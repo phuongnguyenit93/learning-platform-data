@@ -1,48 +1,48 @@
-# Thiết kế quyền sở hữu giao dịch khi nhiều DAO được gọi chung
+# Designing Transaction Ownership When Multiple DAOs Are Called Together
 
-> **Chương:** Giao dịch nâng cao  
-> **Ngữ cảnh:** Ứng dụng Java sử dụng **JDBC** với `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` để phối hợp nhiều thao tác CRUD trên cơ sở dữ liệu quan hệ.
+> **Chapter:** Advanced Transactions  
+> **Context:** A Java application using **JDBC** with `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` to coordinate multiple CRUD operations on a relational database.
 
-Giả sử một yêu cầu chuyển tiền cần gọi `AccountDao` để trừ số dư người gửi, gọi tiếp `AccountDao` để cộng cho người nhận, rồi gọi `TransferDao` để ghi lịch sử. Nếu lần ghi lịch sử thất bại, hai cập nhật số dư phải được **rollback cùng nhau**. Khi mỗi DAO tự mở kết nối, thực hiện SQL và commit, ứng dụng có thể để lại dữ liệu không nhất quán.
+Suppose a money transfer request needs to call `AccountDao` to debit the sender's balance, call `AccountDao` again to credit the recipient, and then call `TransferDao` to record the history. If recording the history fails, both balance updates must be **rolled back together**. When each DAO opens its own connection, runs SQL, and commits, the application can leave data in an inconsistent state.
 
-Vấn đề cốt lõi là **quyền sở hữu giao dịch (transaction ownership)**: thành phần nào quyết định bắt đầu, commit, rollback và kết thúc giao dịch; thành phần nào chỉ tham gia bằng cách chạy SQL trên kết nối đã được cấp? Với JDBC thuần, một thiết kế rõ ràng thường đặt quyền sở hữu ở **service/use case** điều phối toàn bộ nghiệp vụ, còn DAO chỉ xử lý SQL và mapping dữ liệu.
+The core issue is **transaction ownership**: which component decides to start, commit, roll back, and end the transaction, and which components merely participate by running SQL on a provided connection? With plain JDBC, a clean design typically places ownership in the **service/use case** orchestrating the entire business flow, while DAOs handle only SQL and data mapping.
 
-Bài học hướng dẫn thiết kế hợp đồng đó, triển khai qua nhiều DAO trên **cùng một `Connection`**, xử lý lỗi đúng thứ tự, phân biệt savepoint với transaction lồng nhau và kiểm thử khả năng rollback toàn bộ. Ví dụ dùng Java 17+, JDBC chuẩn và schema PostgreSQL; những khác biệt liên quan đến SQL dialect, isolation, pool và driver được ghi rõ.
+This lesson guides you through designing that contract, implementing across multiple DAOs on **the same `Connection`**, handling errors in the right order, distinguishing savepoints from nested transactions, and testing full rollback capability. Examples use Java 17+, standard JDBC, and a PostgreSQL schema; differences related to SQL dialects, isolation, pools, and drivers are noted explicitly.
 
-## 1. Xác định ranh giới giao dịch từ bất biến nghiệp vụ
+## 1. Defining Transaction Boundaries from Business Invariants
 
-Hãy bắt đầu bằng câu hỏi: *Những thay đổi nào phải thành công hoặc thất bại như một đơn vị?*
+Start by asking: *Which changes must succeed or fail as a single unit?*
 
-Với thao tác chuyển tiền nội bộ một cơ sở dữ liệu, các thay đổi liên quan là:
+For an internal single-database money transfer, the related changes are:
 
-1. Kiểm tra đủ tiền và trừ số dư tài khoản nguồn.
-2. Cộng số dư tài khoản đích.
-3. Ghi một bản ghi lịch sử chuyển tiền có định danh yêu cầu.
-4. Chỉ xác nhận thành công cho client khi toàn bộ thay đổi đã commit.
+1. Verify sufficient funds and debit the source account's balance.
+2. Credit the destination account's balance.
+3. Insert a transfer history record with the request identifier.
+4. Confirm success to the client only after all changes have committed.
 
-Nếu bất kỳ thao tác nào thất bại, cơ sở dữ liệu phải trở về trạng thái trước yêu cầu. Vì vậy ranh giới giao dịch bao phủ **cả ba thao tác ghi**, không kết thúc sau từng DAO.
+If any operation fails, the database must return to its state before the request. Therefore, the transaction boundary covers **all three write operations**, not ending after each individual DAO.
 
-| Cách tổ chức | Điều gì xảy ra nếu DAO ghi lịch sử thất bại? | Đánh giá |
+| Organization approach | What happens if the history DAO fails? | Assessment |
 |---|---|---|
-| Mỗi DAO mở connection, chạy với `autoCommit=true` | Hai lần cập nhật số dư có thể đã commit | Không đáp ứng tính nguyên tử |
-| Mỗi DAO tự mở transaction rồi commit | Các transaction riêng biệt không thể được rollback bởi transaction của service | Không đáp ứng tính nguyên tử |
-| Service mở **một connection**, tắt auto-commit, gọi các DAO rồi quyết định commit/rollback | Cả ba SQL statement nằm trong cùng một transaction của DBMS | Mô hình phù hợp |
-| Service A gọi một microservice B qua HTTP | Transaction của A không bao trùm database của B | Cần mô hình phân tán, không giải quyết bằng việc truyền JDBC connection |
+| Each DAO opens a connection and runs with `autoCommit=true` | Both balance updates may already be committed | Does not satisfy atomicity |
+| Each DAO opens its own transaction and commits | Separate transactions cannot be rolled back by the service's transaction | Does not satisfy atomicity |
+| Service opens **one connection**, disables auto-commit, calls the DAOs, then decides commit/rollback | All three SQL statements reside in the same DBMS transaction | Suitable model |
+| Service A calls microservice B over HTTP | A's transaction does not span B's database | Needs a distributed model; not solved by passing a JDBC connection |
 
-**Phân biệt phạm vi nghiệp vụ và phạm vi connection.** Một transaction JDBC thông thường gắn với **một connection tới một cơ sở dữ liệu**. Có cùng `DataSource` không đồng nghĩa cùng transaction: hai lần `dataSource.getConnection()` thường nhận hai connection/phiên làm việc khác nhau, kể cả khi cùng dùng một pool.
+**Distinguish business scope from connection scope.** A typical JDBC transaction is bound to **one connection to one database**. Sharing the same `DataSource` does not imply sharing the same transaction: two calls to `dataSource.getConnection()` normally return two separate connections/sessions, even when using the same pool.
 
-## 2. Hợp đồng sở hữu: service điều phối, DAO tham gia
+## 2. Ownership Contract: Service Coordinates, DAOs Participate
 
-Hai vai trò nên được quy định rõ:
+The two roles should be clearly defined:
 
-| Thành phần | Được làm | Không được tự ý làm trong giao dịch do service sở hữu |
+| Component | Allowed to do | Must not arbitrarily do inside a service-owned transaction |
 |---|---|---|
-| **Service / Unit of Work** | Nhận `Connection` từ `DataSource`, quyết định ranh giới nghiệp vụ, đặt auto-commit, gọi nhiều DAO, `commit`/`rollback`, đóng connection | Giao quyền commit cho một DAO giữa chừng |
-| **DAO / Repository** | Nhận connection từ caller, tạo và đóng `PreparedStatement`/`ResultSet`, bind tham số, thực hiện SQL, trả kết quả hoặc ném lỗi | `commit`, `rollback`, `setAutoCommit`, `close` connection được truyền vào |
-| **Transaction helper** (nếu có) | Đóng gói cơ chế begin/commit/rollback và cleanup theo chính sách thống nhất | Tự tạo transaction mới cho mỗi lời gọi DAO bên trong cùng một use case |
-| **Database** | Thực thi SQL và bảo vệ ràng buộc, khóa, isolation | Không tự hiểu được ranh giới nghiệp vụ nếu ứng dụng commit giữa các bước |
+| **Service / Unit of Work** | Acquire `Connection` from `DataSource`, define business boundary, set auto-commit, invoke multiple DAOs, `commit`/`rollback`, close connection | Hand over commit authority to a DAO mid-way |
+| **DAO / Repository** | Receive connection from caller, create and close `PreparedStatement`/`ResultSet`, bind parameters, execute SQL, return results or throw errors | `commit`, `rollback`, `setAutoCommit`, or `close` the passed-in connection |
+| **Transaction helper** (if any) | Encapsulate begin/commit/rollback and cleanup under a consistent policy | Create a new transaction per DAO call within the same use case |
+| **Database** | Execute SQL and enforce constraints, locks, isolation | Cannot infer business boundaries if the app commits between steps |
 
-Sơ đồ thực thi:
+Execution flow diagram:
 
 ```mermaid
 flowchart TD
@@ -51,14 +51,14 @@ flowchart TD
     C --> D["AccountDao.debit(connection, ...)"]
     D --> E["AccountDao.credit(connection, ...)"]
     E --> F["TransferDao.record(connection, ...)"]
-    F --> G{"Tất cả thành công?"}
-    G -->|Có| H["connection.commit()"]
-    G -->|Không| I["connection.rollback()"]
-    H --> J["Đóng/hoàn trả connection"]
+    F --> G{"All succeeded?"}
+    G -->|Yes| H["connection.commit()"]
+    G -->|No| I["connection.rollback()"]
+    H --> J["Close/return connection"]
     I --> J
 ```
 
-Một thiết kế DAO tham gia giao dịch có thể thể hiện ngay trong chữ ký:
+A DAO design that participates in a transaction can be expressed directly in its method signatures:
 
 ```java
 int debit(Connection connection, long accountId, BigDecimal amount)
@@ -72,37 +72,37 @@ void record(Connection connection, UUID requestId,
         throws SQLException;
 ```
 
-Việc truyền tham chiếu `Connection` làm rõ trách nhiệm: **caller sở hữu**, DAO **mượn** trong thời gian thực hiện phương thức. DAO vẫn tự đóng `PreparedStatement` và `ResultSet` mà nó tạo, vì các resource đó thuộc phạm vi DAO.
+Passing the `Connection` reference clarifies responsibility: **the caller owns it**, and the DAO **borrows** it for the duration of the method call. The DAO still closes the `PreparedStatement` and `ResultSet` it creates, since those resources belong to the DAO's scope.
 
-**Không giữ `Connection` trong một field singleton của DAO.** `Connection` có trạng thái transaction, không nên dùng đồng thời giữa nhiều request/thread. Đối tượng DAO có thể được tái sử dụng nếu không lưu connection đang hoạt động vào state chia sẻ.
+**Do not store `Connection` in a DAO singleton field.** A `Connection` carries transaction state and should not be used concurrently across multiple requests/threads. DAO instances can be reused as long as they do not hold active connections in shared state.
 
-## 3. Cơ sở JDBC: auto-commit, commit, rollback và close
+## 3. JDBC Fundamentals: Auto-Commit, Commit, Rollback, and Close
 
-JDBC thường cung cấp connection mới ở chế độ `autoCommit=true`: mỗi SQL statement được commit khi hoàn tất theo quy định của JDBC/driver. Để tạo một transaction trải qua nhiều statement, chủ sở hữu sử dụng:
+JDBC normally supplies new connections in `autoCommit=true` mode: each SQL statement is committed upon completion per JDBC/driver rules. To create a transaction spanning multiple statements, the owner uses:
 
 ```java
 Connection connection = dataSource.getConnection();
 
-connection.setAutoCommit(false); // Bắt đầu quản lý transaction thủ công.
-// ... thực thi SQL trên CHÍNH connection này
-connection.commit();            // Hoặc connection.rollback()
-connection.close();             // Hoàn trả/đóng connection
+connection.setAutoCommit(false); // Begin manual transaction management.
+// ... execute SQL on THIS SAME connection
+connection.commit();            // Or connection.rollback()
+connection.close();             // Return/close connection
 ```
 
-Đây chỉ là **khung giải thích**, chưa phải code xử lý lỗi an toàn. Những điểm phải nhớ:
+This is only an **explanatory skeleton**, not safe error-handling code. Points to remember:
 
-- `setAutoCommit(false)` bật chế độ điều khiển commit thủ công; trên nhiều DBMS, transaction thực tế bắt đầu khi chạy statement đầu tiên. Không cần viết SQL `BEGIN` riêng nếu đã điều khiển bằng API JDBC.
-- `commit()` xác nhận các thay đổi của transaction hiện hành. DAO không được gọi sớm vì các bước sau sẽ không còn khả năng hủy những thay đổi đã commit.
-- `rollback()` yêu cầu hủy các thay đổi chưa commit của transaction hiện hành.
-- **`close()` không được dùng thay cho `rollback()`**. Khi đóng connection còn transaction chưa kết thúc, hành vi phụ thuộc implementation/driver/pool; luôn chủ động xử lý transaction trước khi đóng.
-- Đổi `setAutoCommit(true)` khi transaction chưa hoàn tất **có thể khiến transaction được commit theo quy định của JDBC**. Vì vậy không bật lại auto-commit bừa bãi trong `finally` nếu rollback đã thất bại hoặc trạng thái connection không xác định.
-- Nếu lấy connection từ pool, `close()` trên proxy thường **hoàn trả connection** về pool, không nhất thiết đóng kết nối mạng vật lý. Pool cần có cấu hình/kiểm thử để dọn trạng thái transaction bị lỗi, nhưng service vẫn chịu trách nhiệm gọi rollback và quản lý scope hợp lý.
+- `setAutoCommit(false)` enables manual commit control; on many DBMSs, the physical transaction starts when the first statement runs. There is no need to issue a separate SQL `BEGIN` if you control it via the JDBC API.
+- `commit()` confirms the changes of the current transaction. DAOs must not call it early, because later steps would lose the ability to undo committed changes.
+- `rollback()` asks to discard uncommitted changes of the current transaction.
+- **`close()` must not be used as a substitute for `rollback()`**. When closing a connection with an unfinished transaction, behavior depends on the implementation/driver/pool; always handle the transaction explicitly before closing.
+- Calling `setAutoCommit(true)` while a transaction is unfinished **can cause the transaction to be committed under JDBC rules**. Therefore, do not blindly re-enable auto-commit in `finally` if rollback failed or connection state is uncertain.
+- When obtaining a connection from a pool, `close()` on the proxy usually **returns the connection** to the pool rather than closing the physical network socket. The pool should be configured/tested to clean up failed transaction states, while the service remains responsible for calling rollback and managing scope properly.
 
-Một transaction không nên mở rồi đi thực hiện cuộc gọi HTTP chậm, chờ người dùng nhập liệu, gửi email hoặc xử lý CPU kéo dài: thời gian giữ connection và database lock tăng, làm giảm throughput và tăng nguy cơ deadlock. Đưa những việc đó ra ngoài transaction hoặc dùng thiết kế outbox/saga phù hợp.
+A transaction should not remain open while making slow HTTP calls, waiting for user input, sending emails, or running long CPU work: connection hold time and database lock duration increase, reducing throughput and increasing deadlock risk. Move such work outside the transaction or use an appropriate outbox/saga design.
 
-## 4. Chuẩn bị schema ví dụ
+## 4. Preparing the Example Schema
 
-Ví dụ dưới đây giả định thao tác chuyển tiền giữa **hai tài khoản cùng đơn vị tiền tệ**, trong **cùng PostgreSQL database**. Các ràng buộc giữ số dư không âm và phát hiện cùng một `request_id` được ghi lặp:
+The example below assumes a transfer between **two accounts in the same currency**, inside **the same PostgreSQL database**. Constraints keep balances non-negative and detect duplicate writes for the same `request_id`:
 
 ```sql
 CREATE TABLE bank_accounts (
@@ -124,9 +124,9 @@ INSERT INTO bank_accounts (account_id, balance)
 VALUES (101, 1000.00), (202, 300.00);
 ```
 
-`money_transfers` là lịch sử giao dịch đã được ghi nhận, dùng `request_id` như khóa ổn định của yêu cầu. Nó giúp phát hiện request trùng, **nhưng một khóa duy nhất chưa tự giải quyết mọi trường hợp retry**: client vẫn cần phân biệt request cũ thành công với request mới có payload khác.
+`money_transfers` is the recorded transfer history, using `request_id` as a stable request key. It helps detect duplicate requests, **but a single unique key does not by itself solve every retry case**: the client still needs to distinguish a previously successful request from a new request with a different payload.
 
-Để tránh lỗi cạnh tranh khi hai request đồng thời trừ tiền, DAO không làm theo cách “đọc số dư rồi kiểm tra bằng Java, sau đó UPDATE không điều kiện”. Thay vào đó, SQL trừ tiền gắn luôn điều kiện số dư:
+To avoid race conditions when two requests debit concurrently, the DAO does not follow the pattern "read balance, check in Java, then run an unconditional UPDATE." Instead, the debit SQL embeds the balance condition directly:
 
 ```sql
 UPDATE bank_accounts
@@ -135,11 +135,11 @@ WHERE account_id = ?
   AND balance >= ?;
 ```
 
-Với `amount > 0` và kiểu `NUMERIC(19,2)`, một hàng được cập nhật khi tài khoản tồn tại và số dư đáp ứng điều kiện tại thời điểm câu SQL thực sự cập nhật. Cơ chế locking/isolation của DBMS chịu trách nhiệm xử lý các cập nhật đồng thời theo quy tắc của nó. Dù đã có ràng buộc `CHECK (balance >= 0)`, điều kiện `balance >= ?` vẫn cho phép báo thất bại nghiệp vụ mà không cần đợi lỗi constraint.
+With `amount > 0` and type `NUMERIC(19,2)`, a row is updated when the account exists and the balance satisfies the condition at the moment the SQL statement actually performs the update. The DBMS's locking/isolation mechanism handles concurrent updates according to its rules. Even with `CHECK (balance >= 0)`, the `balance >= ?` predicate lets you report a business failure without waiting for a constraint violation error.
 
-## 5. Triển khai hai DAO tham gia cùng một transaction
+## 5. Implementing Two DAOs Participating in the Same Transaction
 
-Mỗi phương thức sau nhận `Connection` từ caller, dùng `PreparedStatement` và **không gọi commit, rollback hay close trên connection**. Java 17+ và PostgreSQL JDBC được dùng cho ví dụ mã hoàn chỉnh.
+Each method below receives `Connection` from the caller, uses `PreparedStatement`, and **never calls commit, rollback, or close on the connection**. Java 17+ and PostgreSQL JDBC are used for the complete code example.
 
 ```java
 import java.math.BigDecimal;
@@ -198,7 +198,7 @@ final class TransferDao {
             """;
 
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setObject(1, requestId); // UUID PostgreSQL qua JDBC driver.
+            ps.setObject(1, requestId); // PostgreSQL UUID via JDBC driver.
             ps.setLong(2, fromId);
             ps.setLong(3, toId);
             ps.setBigDecimal(4, amount);
@@ -211,15 +211,15 @@ final class TransferDao {
 }
 ```
 
-DAO biết cách thao tác dữ liệu và báo số hàng được cập nhật. **Nó không biết** rằng ba SQL statement đang tạo thành nghiệp vụ chuyển tiền; service sẽ quyết định xử lý tình huống mất tài khoản, thiếu số dư hoặc ghi lịch sử thất bại.
+A DAO knows how to manipulate data and report the affected row count. **It does not know** that the three SQL statements form a money transfer operation; the service decides how to handle missing accounts, insufficient funds, or history-recording failures.
 
-Nếu hệ thống cần DAO dùng độc lập ở nơi khác, hãy tạo một service/use case riêng làm chủ transaction tại điểm gọi đó. Tránh thay đổi hành vi DAO thành “tự commit nếu chưa có transaction” vì API như vậy khó xác định ranh giới và dễ gây partial commit.
+If the system needs a DAO method to be used standalone elsewhere, create a separate service/use case that owns the transaction at that call site. Avoid changing DAO behavior to "auto-commit if no transaction exists," because such an API obscures boundaries and easily causes partial commits.
 
-## 6. Service sở hữu transaction từ đầu đến cuối
+## 6. Service Owning the Transaction from Start to Finish
 
-`TransferService` nhận request, kiểm tra input, lấy **một** connection từ `DataSource` rồi dùng chính connection đó xuyên suốt `debit`, `credit` và `record`.
+`TransferService` accepts the request, validates input, acquires **one** connection from `DataSource`, and uses that same connection across `debit`, `credit`, and `record`.
 
-Để ví dụ minh họa rõ việc phục hồi connection, code giả định pool trả connection mới với `autoCommit=true`. Đây là một **hợp đồng riêng của service**; nếu ứng dụng đang chạy trong transaction được framework/container quản lý, phải để framework làm chủ ranh giới và không dùng service này để tạo transaction thủ công bên trong.
+To illustrate connection recovery clearly, the code assumes the pool returns fresh connections with `autoCommit=true`. This is a **service-specific contract**; if the application runs inside a framework/container-managed transaction, let the framework own the boundary and do not use this service to manually manage a transaction inside it.
 
 ```java
 import java.math.BigDecimal;
@@ -262,7 +262,7 @@ public final class TransferService {
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Chỉ nhận connection chưa nằm trong transaction của caller.
+            // Only accept a connection not already inside a caller transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException("Expected autoCommit=true");
             }
@@ -298,7 +298,7 @@ public final class TransferService {
                     amount
                 );
 
-                // Chỉ service quyết định kết thúc transaction.
+                // Only the service decides to end the transaction.
                 connection.commit();
                 transactionEnded = true;
 
@@ -315,8 +315,8 @@ public final class TransferService {
                 throw failure;
 
             } finally {
-                // Chỉ phục hồi auto-commit khi commit hoặc rollback
-                // đã hoàn tất; bật lại sớm có thể commit phần còn lại.
+                // Only restore auto-commit once commit or rollback
+                // has completed; re-enabling early could commit remaining work.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(true);
@@ -329,18 +329,18 @@ public final class TransferService {
                     }
                 }
             }
-            // try-with-resources đóng hoặc trả connection về pool.
+            // try-with-resources closes or returns the connection to the pool.
         }
     }
 }
 ```
 
-Ví dụ gọi service:
+Example service invocation:
 
 ```java
 TransferService service = new TransferService(dataSource);
 
-// Tạo ID một lần cho yêu cầu, giữ lại để đối soát khi timeout.
+// Generate ID once per request, retain it for reconciliation on timeout.
 UUID requestId = UUID.randomUUID();
 TransferRequest request = new TransferRequest(
     requestId, 101L, 202L, new BigDecimal("125.50")
@@ -349,104 +349,104 @@ TransferRequest request = new TransferRequest(
 service.transfer(request);
 ```
 
-Sau khi commit thành công, trạng thái mong đợi từ dữ liệu thử là:
+After a successful commit, the expected state from the test data is:
 
-| Bảng/hàng | Trước | Sau |
+| Table/row | Before | After |
 |---|---:|---:|
 | `bank_accounts`, ID 101 | `1000.00` | `874.50` |
 | `bank_accounts`, ID 202 | `300.00` | `425.50` |
-| `money_transfers` với `request_id` vừa tạo | Chưa có | Được thêm một hàng với `amount = 125.50` |
+| `money_transfers` with generated `request_id` | Not present | One row inserted with `amount = 125.50` |
 
-Ở ví dụ này, `setScale(2, UNNECESSARY)` tránh việc Java âm thầm làm tròn số tiền có nhiều hơn hai chữ số thập phân. Trong ứng dụng thực tế, quy tắc tiền tệ, định danh tài khoản, phân quyền và phân biệt “không tồn tại” với “không đủ tiền” cần được mô hình hóa rõ hơn; chúng không thay đổi nguyên tắc **một transaction do service sở hữu**.
+In this example, `setScale(2, UNNECESSARY)` prevents Java from silently rounding an amount with more than two decimal places. In a real application, currency rules, account identifiers, authorization, and distinguishing "does not exist" from "insufficient funds" should be modeled more explicitly; they do not change the principle of **a single service-owned transaction**.
 
-### Phân tích nhánh lỗi
+### Error Branch Analysis
 
-- Nếu `debit` trả `0` vì không có tài khoản hoặc thiếu tiền, service ném exception và rollback.
-- Nếu đã trừ tiền nhưng `credit` trả `0`, rollback hủy cả khoản trừ.
-- Nếu cập nhật hai số dư xong nhưng `money_transfers` vi phạm `PRIMARY KEY`/`FOREIGN KEY`, `SQLException` khiến rollback cả hai update.
-- Nếu mọi câu SQL thành công nhưng `commit()` thất bại, service thử rollback và báo lỗi. **Client không thể suy ra chắc chắn transaction đã hay chưa được commit chỉ từ lỗi đường truyền ở thời điểm commit**; cần đối soát bằng `request_id` trước khi retry.
-- Nếu `rollback()` cũng thất bại, mã giữ lỗi rollback dưới dạng *suppressed exception* và **không gọi `setAutoCommit(true)`** khi trạng thái transaction chưa xác định. Connection được đóng/trả pool; phải dựa vào pool/driver để loại bỏ hoặc reset connection lỗi theo cấu hình thực tế.
-- Nếu thao tác khôi phục auto-commit thất bại **sau khi commit đã thành công**, caller cũng có thể nhận `SQLException`. Điều đó không có nghĩa dữ liệu chưa lưu: cần xử lý trạng thái kết quả không chắc chắn như trường hợp lỗi ở ranh giới commit.
+- If `debit` returns `0` because the account is missing or funds are insufficient, the service throws an exception and rolls back.
+- If money was debited but `credit` returns `0`, rollback cancels the debit as well.
+- If both balances were updated but `money_transfers` violates `PRIMARY KEY`/`FOREIGN KEY`, the `SQLException` triggers rollback of both updates.
+- If all SQL statements succeed but `commit()` fails, the service attempts rollback and reports the error. **The client cannot deduce with certainty whether the transaction committed or not solely from a network error at commit time**; reconcile using `request_id` before retrying.
+- If `rollback()` also fails, the code preserves the rollback error as a *suppressed exception* and **does not call `setAutoCommit(true)`** while the transaction state is unknown. The connection is closed/returned to the pool; you must rely on the pool/driver to evict or reset the broken connection per actual configuration.
+- If restoring auto-commit fails **after commit already succeeded**, the caller may also receive an `SQLException`. That does not mean data was not saved: treat the uncertain outcome just like an error at the commit boundary.
 
-### Ai đóng resource?
+### Who Closes Resources?
 
-| Resource | Nơi tạo | Nơi đóng |
+| Resource | Where created | Where closed |
 |---|---|---|
-| `Connection` | `TransferService` lấy từ `DataSource` | `TransferService` qua try-with-resources |
-| `PreparedStatement` để trừ/cộng số dư | `AccountDao` | `AccountDao` qua try-with-resources |
-| `PreparedStatement` để ghi lịch sử | `TransferDao` | `TransferDao` qua try-with-resources |
-| `ResultSet`, nếu có câu `SELECT` | DAO thực hiện câu `SELECT` | DAO đó qua try-with-resources |
+| `Connection` | `TransferService` acquires from `DataSource` | `TransferService` via try-with-resources |
+| `PreparedStatement` for debit/credit | `AccountDao` | `AccountDao` via try-with-resources |
+| `PreparedStatement` for history | `TransferDao` | `TransferDao` via try-with-resources |
+| `ResultSet`, if a `SELECT` exists | DAO executing the `SELECT` | That DAO via try-with-resources |
 
-Không đóng connection trong DAO vì DAO không sở hữu nó. Trả connection về pool giữa hai câu `UPDATE` sẽ phá vỡ tính nguyên tử của nghiệp vụ.
+Do not close the connection inside a DAO because the DAO does not own it. Returning the connection to the pool between two `UPDATE` statements breaks the operation's atomicity.
 
-## 7. Những cách triển khai gây lỗi và cách nhận diện
+## 7. Faulty Implementations and How to Spot Them
 
-### Lỗi 1: mỗi DAO tự lấy connection
+### Mistake 1: Each DAO Acquires Its Own Connection
 
 ```java
-// Không phù hợp cho use case cần một transaction xuyên nhiều DAO.
+// Unsuitable for a use case needing one transaction across multiple DAOs.
 void debitWrong(DataSource dataSource, long accountId, BigDecimal amount)
         throws SQLException {
     try (Connection connection = dataSource.getConnection()) {
-        // Statement có thể được auto-commit ngay.
+        // Statement may auto-commit immediately.
         // UPDATE bank_accounts SET balance = balance - ? ...
     }
 }
 ```
 
-Dù `debitWrong()` và `creditWrong()` dùng cùng `DataSource`, chúng **không** cùng transaction. Cách sửa là truyền connection do service sở hữu vào từng DAO.
+Even if `debitWrong()` and `creditWrong()` use the same `DataSource`, they are **not** in the same transaction. The fix is to pass the service-owned connection into each DAO.
 
-### Lỗi 2: DAO tự commit
+### Mistake 2: DAO Commits on Its Own
 
 ```java
 void recordWrong(Connection connection) throws SQLException {
     // INSERT money_transfers ...
-    connection.commit(); // DAO kết thúc transaction của caller!
+    connection.commit(); // DAO ends the caller's transaction!
 }
 ```
 
-Một DAO không biết còn bao nhiêu bước service sẽ gọi tiếp. Nếu nó commit, service không thể rollback các bước vừa được xác nhận khi bước sau thất bại.
+A DAO does not know how many more steps the service will call next. If it commits, the service cannot roll back the newly confirmed steps when a later step fails.
 
-### Lỗi 3: DAO đóng connection được mượn
+### Mistake 3: DAO Closes the Borrowed Connection
 
 ```java
 void updateWrong(Connection connection) throws SQLException {
     try (Connection borrowed = connection) {
         // UPDATE ...
-    } // borrowed.close() cũng đóng handle do service đang sở hữu.
+    } // borrowed.close() also closes the handle owned by the service.
 }
 ```
 
-Chỉ đóng statement/result set trong DAO. `Connection` được truyền vào là tài nguyên **mượn**, không chuyển quyền sở hữu.
+Close only statements/result sets inside a DAO. The passed-in `Connection` is a **borrowed** resource, not a transfer of ownership.
 
-### Lỗi 4: che giấu lỗi rồi cho service commit
+### Mistake 4: Hiding Errors and Letting the Service Commit
 
 ```java
 void writeWrong(Connection connection) {
     try {
-        // Thực thi INSERT/UPDATE bằng PreparedStatement.
+        // Execute INSERT/UPDATE using PreparedStatement.
     } catch (SQLException exception) {
         System.err.println(exception.getMessage());
-        // Không báo thất bại cho service.
+        // Does not report failure to the service.
     }
 }
 ```
 
-Nếu DAO nuốt exception, service có thể gọi `commit()` dù thao tác thiết yếu đã lỗi. Với một số DBMS như PostgreSQL, transaction còn có thể bị đánh dấu lỗi và các lệnh sau thất bại cho đến khi rollback. DAO nên **ném lỗi hoặc trả kết quả được service kiểm tra rõ ràng**, không lặng lẽ chuyển thất bại thành thành công.
+If a DAO swallows an exception, the service may call `commit()` even though an essential operation failed. On some DBMSs such as PostgreSQL, the transaction can even be marked aborted so subsequent statements fail until rollback. DAOs should **throw errors or return results explicitly checked by the service**, never silently turning failure into success.
 
-### Lỗi 5: service lồng nhau tự mở transaction khác
+### Mistake 5: Nested Services Opening Separate Transactions
 
 ```text
 CheckoutService.checkout()
   ├─ InventoryService.reserve()  -> connection A, commit
-  └─ OrderService.create()        -> connection B, lỗi, rollback
+  └─ OrderService.create()       -> connection B, error, rollback
 ```
 
-Khi cả hai service tự sở hữu transaction, transaction ngoài không thể rollback phần đã commit ở connection A. Với nhiều use case lồng nhau, hãy thiết kế tách **phương thức điều phối transaction** khỏi **phương thức tham gia transaction** (nhận `Connection`/unit of work), hoặc dùng một transaction manager có propagation rõ ràng. Không áp dụng `setAutoCommit(false)` bừa bãi trong phương thức service được gọi lồng.
+When both services own separate transactions, the outer transaction cannot roll back what already committed on connection A. For nested use cases, separate **transaction-coordinating methods** from **transaction-participating methods** (accepting `Connection`/unit of work), or use a transaction manager with clear propagation. Do not indiscriminately call `setAutoCommit(false)` inside nested service methods.
 
-## 8. Savepoint là rollback từng phần, không phải transaction độc lập
+## 8. Savepoints Are Partial Rollback, Not Independent Transactions
 
-Đôi khi một thao tác **không bắt buộc** có thể được thử trong transaction chính: ví dụ ghi một ghi chú phụ, nếu thất bại thì vẫn cho phép lưu hóa đơn. Nếu DBMS và driver hỗ trợ savepoint, **chủ sở hữu transaction** có thể chủ động đánh dấu điểm khôi phục:
+Sometimes an **optional** operation may be attempted inside the main transaction: for instance, writing a secondary note where the invoice may still be saved if writing the note fails. If the DBMS and driver support savepoints, **the transaction owner** can intentionally mark a recovery point:
 
 ```java
 import java.sql.Connection;
@@ -458,50 +458,50 @@ void writeOptionalNote(Connection connection, NoteDao noteDao)
     Savepoint mark = connection.setSavepoint();
 
     try {
-        noteDao.insert(connection); // DAO không tạo transaction riêng.
+        noteDao.insert(connection); // DAO does not create a separate transaction.
         connection.releaseSavepoint(mark);
     } catch (SQLException noteFailure) {
         connection.rollback(mark);
-        // Ghi nhận lỗi phù hợp và tiếp tục công việc được phép.
-        // Nếu rollback đến savepoint thất bại, exception được ném lên.
+        // Handle/log appropriately and continue permitted work.
+        // If rolling back to the savepoint fails, the exception propagates.
     }
 }
 ```
 
-**Điều kiện tiên quyết:** `connection` đang trong transaction thủ công (`autoCommit=false`), driver/DBMS hỗ trợ savepoint, và ghi chú thật sự là bước **không bắt buộc** theo hợp đồng nghiệp vụ. Có thể kiểm tra `connection.getMetaData().supportsSavepoints()` trước khi dùng nếu cần tương thích nhiều hệ quản trị.
+**Prerequisites:** `connection` is in a manual transaction (`autoCommit=false`), the driver/DBMS supports savepoints, and the note is genuinely an **optional** step under the business contract. You can check `connection.getMetaData().supportsSavepoints()` beforehand if cross-DBMS compatibility is needed.
 
-Savepoint **không phải transaction lồng nhau có commit riêng**:
+Savepoints are **not nested transactions with separate commits**:
 
-- `rollback(savepoint)` chỉ hủy phần thay đổi sau savepoint trong cùng một transaction.
-- `releaseSavepoint(savepoint)` bỏ mốc khôi phục, **không commit** dữ liệu đã ghi sau mốc.
-- Nếu transaction ngoài rollback, các thay đổi “đã qua savepoint” cũng rollback.
-- Không dùng savepoint để bỏ qua lỗi của bước bắt buộc như trừ tiền hoặc ghi lịch sử chuyển tiền. Với nghiệp vụ phải nguyên tử, lỗi nào cũng phải rollback toàn transaction.
+- `rollback(savepoint)` only discards changes after the savepoint within the same transaction.
+- `releaseSavepoint(savepoint)` drops the recovery marker; it **does not commit** data written after the marker.
+- If the outer transaction rolls back, changes "past the savepoint" roll back too.
+- Do not use savepoints to ignore errors in mandatory steps such as debiting funds or recording transfer history. For operations that must be atomic, any failure must roll back the entire transaction.
 
-Một số ràng buộc, DDL hoặc tài nguyên không hoạt động giống nhau dưới savepoint trên mọi DBMS. Cần kiểm thử logic rollback từng phần bằng database/driver mục tiêu.
+Certain constraints, DDL, or resources behave differently under savepoints across DBMSs. Always test partial rollback logic against the target database/driver.
 
-## 9. Isolation, khóa và đồng thời: quyền sở hữu cũng bao gồm chính sách giao dịch
+## 9. Isolation, Locking, and Concurrency: Ownership Also Includes Transaction Policy
 
-Một connection cho phép đặt mức isolation bằng `setTransactionIsolation()`; ví dụ:
+A connection allows setting the isolation level via `setTransactionIsolation()`; for example:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Cấu hình trên connection sạch, trước khi chạy SQL của transaction.
+    // Configure on a clean connection, before running transaction SQL.
     connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
     connection.setAutoCommit(false);
-    // Các DAO sẽ dùng cùng connection và cùng mức isolation này.
+    // DAOs will use the same connection and the same isolation level.
 }
 ```
 
-Đoạn trên **chỉ minh họa cấu hình**, không phải transaction hoàn chỉnh vì chưa có xử lý commit/rollback. Với code thật, nên gộp cùng cơ chế cleanup ở mục 6, khôi phục isolation và `readOnly` theo hợp đồng pool sau khi transaction kết thúc; đừng đổi chúng giữa chừng khi đã thực thi SQL.
+The snippet above **only illustrates configuration**, not a complete transaction since it lacks commit/rollback handling. In real code, combine it with the cleanup mechanism in section 6, restoring isolation and `readOnly` per the pool's contract after the transaction ends; never change them midway after SQL has run.
 
-Mức isolation ảnh hưởng những gì một DAO nhìn thấy từ giao dịch khác, ví dụ non-repeatable read, phantom và serialization conflict. Tuy nhiên, **isolation không thay thế việc gom nhiều DAO vào cùng transaction**. Ngay cả `SERIALIZABLE` cũng không cứu được use case đã chia thành hai transaction độc lập và commit riêng.
+The isolation level affects what a DAO sees from other transactions, such as non-repeatable reads, phantoms, and serialization conflicts. However, **isolation does not replace grouping multiple DAOs into the same transaction**. Even `SERIALIZABLE` cannot rescue a use case split into two independent transactions that commit separately.
 
-Ở ví dụ chuyển tiền, các câu cập nhật số dư dùng điều kiện trực tiếp trong SQL. Nhưng nếu hai chuyển tiền đối chiều cập nhật hai hàng theo thứ tự ngược nhau, vẫn có thể phát sinh **deadlock**. Có thể giảm rủi ro bằng chính sách khóa tài khoản theo thứ tự cố định trước khi thay đổi (theo cơ chế DBMS, ví dụ PostgreSQL `SELECT ... FOR UPDATE`) hoặc chiến lược tương đương; đồng thời phải xử lý deadlock/serialization failure theo chính sách retry có giới hạn.
+In the transfer example, balance updates place conditions directly in SQL. Yet if two opposite-direction transfers update two rows in reverse order, **deadlocks** can still occur. You can reduce risk with a policy of locking accounts in a deterministic order before modifying them (per DBMS mechanism, such as PostgreSQL `SELECT ... FOR UPDATE`) or an equivalent strategy; simultaneously, handle deadlock/serialization failures with a bounded retry policy.
 
-Một quy trình khóa có thể được thiết kế như sau:
+A locking flow can be designed as follows:
 
 ```sql
--- Ví dụ riêng cho PostgreSQL, thực thi trong transaction trước UPDATE.
+-- PostgreSQL-specific example, executed inside the transaction before UPDATE.
 SELECT account_id
 FROM bank_accounts
 WHERE account_id IN (?, ?)
@@ -509,45 +509,45 @@ ORDER BY account_id
 FOR UPDATE;
 ```
 
-Phải xác minh tìm thấy đủ hai tài khoản và đảm bảo mọi luồng chuyển tiền tuân thủ cùng quy tắc khóa. Chỉ xác định thứ tự trong code mà không thực sự kiểm soát khóa DBMS chưa đủ để khẳng định không có deadlock.
+You must verify that both accounts were found and ensure every transfer flow follows the same locking rule. Ordering in code alone without actual DBMS lock enforcement is not enough to claim deadlock freedom.
 
-**Thread ownership:** Một `Connection` đang mang transaction không nên được chia cho các luồng chạy song song. Chạy hai DAO bất đồng bộ với cùng connection có thể đan xen SQL và làm thứ tự commit/rollback khó kiểm soát. Nếu cần xử lý song song, chỉ tách các công việc độc lập ngoài transaction hoặc thiết kế cơ chế phối hợp phù hợp, không dùng connection như tài nguyên thread-safe mặc định.
+**Thread ownership:** An active transactional `Connection` must not be shared across parallel threads. Running two DAOs asynchronously on the same connection can interleave SQL and make commit/rollback ordering unpredictable. If parallel work is needed, separate only independent tasks outside the transaction or design an appropriate coordination mechanism; do not treat a connection as thread-safe by default.
 
-## 10. Retry, idempotency và trạng thái commit không chắc chắn
+## 10. Retries, Idempotency, and Uncertain Commit Outcomes
 
-Một transaction có thể thất bại do lỗi tạm thời như deadlock, serialization conflict hoặc mất kết nối. Nhưng **không phải mọi `SQLException` đều có thể retry**:
+A transaction can fail due to transient errors such as deadlock, serialization conflict, or lost connection. However, **not every `SQLException` can be retried**:
 
-| Tình huống | Xử lý ưu tiên |
+| Situation | Preferred handling |
 |---|---|
-| Thiếu số dư, không tồn tại tài khoản | Báo thất bại nghiệp vụ; không retry mù |
-| Trùng `request_id` | Kiểm tra yêu cầu cũ và đối chiếu payload/kết quả; không tạo một chuyển tiền mới |
-| Deadlock hoặc serialization failure | Cân nhắc retry **toàn bộ transaction** trên connection mới, với số lần và backoff giới hạn |
-| Mất kết nối trong/đúng lúc `commit()` | Đối soát trạng thái bằng định danh yêu cầu ổn định trước khi quyết định retry |
-| Vi phạm constraint khác | Phân tích nguyên nhân; không đổi ID hoặc chạy lại vô hạn |
+| Insufficient balance, account missing | Report business failure; do not blindly retry |
+| Duplicate `request_id` | Inspect prior request and compare payload/result; do not create a new transfer |
+| Deadlock or serialization failure | Consider retrying the **entire transaction** on a fresh connection, with bounded attempts and backoff |
+| Lost connection during/right at `commit()` | Reconcile state using a stable request identifier before deciding to retry |
+| Other constraint violation | Analyze root cause; do not change IDs or retry infinitely |
 
-Trong PostgreSQL, SQLSTATE `40P01` thường chỉ deadlock detected, `40001` là serialization failure và `23505` là unique violation. Những mã này **là thông tin đặc thù DBMS**; khi dùng driver/hệ quản trị khác, phải dùng quy ước lỗi của hệ đó.
+In PostgreSQL, SQLSTATE `40P01` typically indicates deadlock detected, `40001` is serialization failure, and `23505` is unique violation. These codes are **DBMS-specific information**; when using another driver/DBMS, follow that system's error conventions.
 
-Ví dụ luồng idempotency cho `TransferRequest.requestId()`:
+Example idempotency flow for `TransferRequest.requestId()`:
 
-1. Client/service tạo `requestId` **một lần** và giữ nguyên cho mọi lần gửi lại cùng yêu cầu.
-2. Câu `INSERT money_transfers` dùng `request_id` làm `PRIMARY KEY`, đảm bảo chỉ một giao dịch có thể chèn cùng ID.
-3. Nếu nhận lỗi trùng ID hoặc lỗi không rõ kết quả commit, đọc lại `money_transfers` theo `request_id` trên một connection/transaction mới.
-4. So sánh `from_account_id`, `to_account_id`, `amount` và thông tin định danh liên quan; nếu trùng với yêu cầu đã thành công, có thể trả lại kết quả cũ theo hợp đồng API. Nếu không trùng, báo xung đột.
-5. Nếu xác minh chưa có bản ghi và điều kiện retry phù hợp, thực hiện lại **toàn bộ** use case với **cùng requestId**; không chỉ chạy lại `credit` hoặc `record`.
+1. Client/service generates `requestId` **once** and keeps it identical across all retries of the same request.
+2. `INSERT money_transfers` uses `request_id` as `PRIMARY KEY`, ensuring only one transaction can insert the same ID.
+3. If a duplicate-ID error or unknown commit outcome occurs, query `money_transfers` by `request_id` on a fresh connection/transaction.
+4. Compare `from_account_id`, `to_account_id`, `amount`, and related identifying fields; if they match the succeeded request, return the prior result per API contract. If they do not match, report a conflict.
+5. If verified absent and retry conditions apply, re-execute the **entire** use case with the **same requestId**; do not re-run only `credit` or `record`.
 
-Để tránh kết luận từ dữ liệu còn chưa visible do một transaction khác đang chạy, việc xử lý retry/idempotency trong hệ thống thực cần quy tắc rõ về timeout, visibility, isolation và cách chờ/khóa cùng request key.
+To avoid drawing conclusions from data not yet visible due to another in-flight transaction, real-world retry/idempotency handling needs clear rules for timeouts, visibility, isolation, and how to wait on or lock the same request key.
 
-Nếu thao tác nghiệp vụ bao gồm gửi email, gọi thanh toán ngoài hoặc phát sự kiện tới broker, những hệ thống đó **không tự tham gia vào transaction JDBC**. Có thể áp dụng **transactional outbox**: ghi trạng thái và một hàng outbox trên **cùng connection/transaction**, commit xong mới có worker phát sự kiện ra ngoài, kèm cơ chế xử lý trùng. Không gửi yêu cầu ra bên ngoài rồi giả định `connection.rollback()` có thể hoàn tác nó.
+If the business operation includes sending emails, calling external payments, or publishing events to a broker, those systems **do not automatically participate in the JDBC transaction**. You can apply a **transactional outbox**: write state and an outbox row on **the same connection/transaction**, and only after commit does a worker publish events externally, along with duplicate handling. Do not send external requests and assume `connection.rollback()` can undo them.
 
-## 11. Khi dùng framework quản lý transaction
+## 11. When Using a Transaction Management Framework
 
-Trong ứng dụng Spring hoặc môi trường Jakarta EE/JTA, transaction thường được quản lý bằng interceptor/transaction manager. Khi đó hợp đồng ownership thay đổi: **framework/container** là chủ giao dịch và DAO tham gia qua connection gắn với ngữ cảnh giao dịch theo cơ chế cấu hình phù hợp.
+In Spring applications or Jakarta EE/JTA environments, transactions are usually managed by an interceptor/transaction manager. The ownership contract then changes: the **framework/container** owns the transaction, and DAOs participate via connections bound to the transaction context through the configured mechanism.
 
-Ví dụ ý tưởng với Spring:
+Conceptual example with Spring:
 
 ```java
-// Chỉ minh họa: Spring quản lý transaction và hai DAO
-// phải dùng DataSource/transaction manager đã cấu hình đúng.
+// Illustrative only: Spring manages the transaction and both DAOs
+// must use a properly configured DataSource/transaction manager.
 @Transactional
 public void transfer(TransferRequest request) {
     accountDao.debit(...);
@@ -556,28 +556,28 @@ public void transfer(TransferRequest request) {
 }
 ```
 
-Không thể suy ra transaction chỉ bằng việc thêm annotation vào bất kỳ phương thức nào: cần đảm bảo bean được proxy/áp dụng interceptor, phương thức được gọi qua proxy theo cấu hình, DAO lấy connection transaction-aware, và chính sách rollback cho checked exception phù hợp. Ví dụ Spring thường rollback mặc định với `RuntimeException`/`Error`; `SQLException` là checked exception nên phải cấu hình `rollbackFor` hoặc cách xử lý tương ứng khi cần rollback.
+You cannot assume a transaction exists merely by adding an annotation to any method: ensure the bean is proxied/intercepted, the method is invoked through the proxy as configured, DAOs acquire transaction-aware connections, and the rollback policy for checked exceptions is configured appropriately. For example, Spring rolls back by default on `RuntimeException`/`Error`; `SQLException` is a checked exception, so `rollbackFor` or equivalent handling must be configured when rollback is required.
 
-**Không tự gọi `dataSource.getConnection()` và `setAutoCommit(false)` ở nơi framework đã làm chủ**, trừ khi đã chủ ý dùng API phù hợp với transaction manager. Một connection độc lập lấy trực tiếp từ pool có thể không tham gia transaction framework đang điều phối. Ngược lại, khi dùng JDBC thuần không có transaction manager, việc truyền `Connection` vào DAO như ví dụ là một hợp đồng rõ ràng và dễ kiểm thử.
+**Do not manually call `dataSource.getConnection()` and `setAutoCommit(false)` where a framework already owns the transaction**, unless intentionally using an API compatible with the transaction manager. An independent connection taken directly from the pool may not join the framework-coordinated transaction. Conversely, in plain JDBC without a transaction manager, passing `Connection` into DAOs as shown is a clear, easily testable contract.
 
-Một hệ thống gọi nhiều database riêng biệt hoặc nhiều dịch vụ cần giải pháp rộng hơn một transaction JDBC local: XA/JTA nếu yêu cầu và hạ tầng hỗ trợ, hoặc outbox/saga với bù trừ và idempotency. Phạm vi bài này là **nhiều DAO cùng thao tác trên một database/connection**.
+A system calling multiple separate databases or services needs a solution broader than a local JDBC transaction: XA/JTA if requirements and infrastructure support it, or outbox/saga with compensation and idempotency. The scope of this lesson is **multiple DAOs operating on a single database/connection**.
 
-## 12. Kiểm thử ranh giới transaction và giao diện DAO
+## 12. Testing Transaction Boundaries and DAO Interfaces
 
-Kiểm thử quan trọng nhất là **integration test với database thật hoặc môi trường tương đương**, vì mock DAO không chứng minh được commit/rollback và mức isolation của database.
+The most important tests are **integration tests against a real database or equivalent environment**, because mocked DAOs do not prove database commit/rollback or isolation behavior.
 
-| Tình huống kiểm thử | Cách tạo tình huống | Kết quả phải quan sát |
+| Test scenario | How to construct | What must be observed |
 |---|---|---|
-| Tất cả DAO thành công | Chuyển `125.50` từ tài khoản 101 sang 202 | Hai số dư đổi đúng và có đúng một hàng lịch sử |
-| Lỗi ngay tại DAO đầu | Số dư không đủ | Không đổi số dư, không có hàng lịch sử |
-| Lỗi tại DAO thứ hai | Tài khoản đích không tồn tại | Khoản đã trừ ở bước đầu **được rollback** |
-| Lỗi tại DAO cuối | Dùng `request_id` đã tồn tại hoặc tạo vi phạm FK | Hai số dư được giữ nguyên |
-| Concurrent debit | Hai yêu cầu cùng rút gần hết số dư | Không có số dư âm; các kết quả phù hợp với cập nhật nguyên tử |
-| Cập nhật ngược chiều | Hai transfer đồng thời A→B và B→A | Có thể xảy ra deadlock; kiểm tra retry giới hạn và toàn vẹn dữ liệu |
-| Commit không rõ kết quả | Giả lập sự cố kết nối gần thời điểm commit | Dùng `request_id` để đối soát; tránh ghi hai lần |
-| DAO gọi ngoài service | Gọi trên connection do test sở hữu, rollback sau thao tác | DAO **không tự commit** và không đóng connection của caller |
+| All DAOs succeed | Transfer `125.50` from account 101 to 202 | Both balances change properly and exactly one history row exists |
+| Error at first DAO | Insufficient balance | No balance changes, no history row |
+| Error at second DAO | Destination account does not exist | Debit from first step **is rolled back** |
+| Error at final DAO | Existing `request_id` or FK violation | Both balances remain unchanged |
+| Concurrent debit | Two requests withdrawing nearly the whole balance | No negative balance; results consistent with atomic updates |
+| Opposite-direction updates | Two concurrent transfers A→B and B→A | Deadlocks may occur; verify bounded retry and data integrity |
+| Uncertain commit outcome | Simulate connection failure near commit time | Use `request_id` to reconcile; avoid double recording |
+| DAO called outside service | Call on a test-owned connection, roll back afterward | DAO **does not auto-commit** and does not close caller's connection |
 
-Ví dụ kiểm tra trạng thái sau khi cố chuyển tới tài khoản không tồn tại:
+Example state check after attempting to transfer to a non-existent account:
 
 ```sql
 SELECT account_id, balance
@@ -590,18 +590,18 @@ FROM money_transfers
 ORDER BY request_id;
 ```
 
-Nếu `TransferService` đã trừ tiền ở bước đầu rồi bước cộng tiền thất bại, sau rollback mọi số dư phải trở về đúng giá trị trước yêu cầu, và không có lịch sử của yêu cầu lỗi.
+If `TransferService` debited in the first step and the credit step failed, after rollback all balances must match their pre-request values, and there must be no history row for the failed request.
 
-Để kiểm thử đường đi lỗi đáng tin cậy, không cần sửa DAO để nuốt exception; hãy tạo dữ liệu đầu vào gây lỗi constraint hoặc cấu hình một điểm chèn lỗi kiểm thử trong service, sau đó **đối chiếu dữ liệu đã lưu trong database**.
+To test error paths reliably, do not modify DAOs to swallow exceptions; instead, supply inputs that trigger constraint failures or inject a test fault point in the service, then **verify the data stored in the database**.
 
-### Bài thực hành
+### Hands-On Exercises
 
-1. Tạo schema và dữ liệu mẫu ở mục 4. Chạy `TransferService.transfer()` với request mới, kiểm tra hai số dư và hàng trong `money_transfers`.
-2. Thay tài khoản đích bằng một ID không tồn tại. Chứng minh bằng `SELECT` rằng khoản trừ trước đó không còn sau khi service rollback.
-3. Viết một phiên bản DAO tự `getConnection()` rồi commit, chạy lại kịch bản lỗi ở bước 2. Giải thích vì sao xuất hiện partial commit và sửa lại bằng cách truyền chung connection.
-4. Đặt `connection.commit()` vào `AccountDao.credit()` trong môi trường thử nghiệm. Quan sát vì sao lỗi ghi lịch sử không thể hoàn tác hai lần cập nhật số dư.
-5. Thêm một tác vụ ghi chú **không bắt buộc** sau bước ghi lịch sử; thử `Savepoint` để rollback riêng ghi chú. Giải thích tại sao savepoint không cho phép commit riêng một DAO.
-6. Chạy hai request đồng thời liên quan cùng hai tài khoản, kiểm thử tính đúng đắn của số dư, xử lý deadlock và chính sách retry toàn transaction.
-7. Thiết kế một helper `inTransaction(ConnectionWork<T>)` hoặc cơ chế unit of work để dùng lại ranh giới service; nêu rõ ai mở, commit, rollback, phục hồi trạng thái và đóng connection.
+1. Create the schema and sample data from section 4. Run `TransferService.transfer()` with a new request and inspect both balances and the row in `money_transfers`.
+2. Replace the destination account with a non-existent ID. Prove with `SELECT` that the earlier debit is gone after the service rolls back.
+3. Write a DAO version that calls `getConnection()` and commits itself, then re-run the failure scenario from step 2. Explain why a partial commit occurs and fix it by passing a shared connection.
+4. Place `connection.commit()` inside `AccountDao.credit()` in a test environment. Observe why a history-recording failure cannot undo the two balance updates.
+5. Add an **optional** note-writing task after recording the history; try `Savepoint` to roll back only the note. Explain why a savepoint does not allow committing a single DAO independently.
+6. Run two concurrent requests involving the same two accounts, testing balance correctness, deadlock handling, and full-transaction retry policy.
+7. Design an `inTransaction(ConnectionWork<T>)` helper or unit-of-work mechanism to reuse service boundaries; state clearly who opens, commits, rolls back, restores state, and closes the connection.
 
-**Tiêu chí hoàn thành:** người học chỉ rõ được một chủ sở hữu transaction cho mỗi use case JDBC; truyền chung một connection cho các DAO tham gia; đảm bảo commit/rollback đúng khi DAO bất kỳ thất bại; phân biệt close, auto-commit, savepoint và transaction lồng nhau; đồng thời thiết kế được kiểm thử và chiến lược xử lý retry/idempotency phù hợp với ranh giới giao dịch.
+**Completion criteria:** learners can identify a single transaction owner per JDBC use case; pass a shared connection to participating DAOs; guarantee proper commit/rollback when any DAO fails; distinguish close, auto-commit, savepoints, and nested transactions; and design tests as well as retry/idempotency strategies aligned with transaction boundaries.

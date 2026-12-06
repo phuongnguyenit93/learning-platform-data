@@ -1,22 +1,22 @@
-# Giữ nguyên cơ chế ràng buộc tham số khi dựng SQL bằng Java
+# Preserving Parameter Binding When Building SQL in Java
 
-Dựng SQL bằng Java không có nghĩa phải tự chèn giá trị vào chuỗi truy vấn. Với MyBatis, Java nên quyết định **fragment SQL nào xuất hiện**, còn các giá trị đầu vào vẫn được biểu diễn bằng `#{...}` để MyBatis bind qua JDBC.
+Building SQL in Java does not mean inserting values directly into query strings. With MyBatis, Java should decide **which SQL fragments appear**, while input values remain represented by `#{...}` so MyBatis binds them via JDBC.
 
-Một Provider có thể trả về chuỗi chứa `#{query.status}` giống như SQL trong XML. Sau đó MyBatis tạo dấu `?`, ghi nhận cách lấy giá trị từ đối tượng tham số và dùng `TypeHandler` để gán vào prepared statement. Giữ nguyên đường đi này giúp các truy vấn động không làm mất hợp đồng tên, kiểu dữ liệu và cách xử lý null đã được thiết kế.
+A Provider can return a string containing `#{query.status}` just like SQL in XML. MyBatis then generates `?`, records how to extract the value from the parameter object, and uses a `TypeHandler` to set it on the prepared statement. Preserving this path ensures dynamic queries do not break the designed name, data type, and null-handling contracts.
 
-## 1. Tách cấu trúc truy vấn khỏi giá trị dữ liệu
+## 1. Separating Query Structure from Data Values
 
-Hai phần của một truy vấn có vai trò khác nhau:
+The two parts of a query serve different roles:
 
 ```text
-Cấu trúc SQL:
-  SELECT, FROM, JOIN, tên cột, phép so sánh, số lượng placeholder
+SQL Structure:
+  SELECT, FROM, JOIN, column names, comparison operators, number of placeholders
 
-Giá trị:
-  tenantId, email, trạng thái, thời điểm, số tiền, từng id trong danh sách
+Values:
+  tenantId, email, status, timestamp, amount, each id in a list
 ```
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 SQL sql = new SQL()
@@ -27,30 +27,30 @@ SQL sql = new SQL()
 return sql.toString();
 ```
 
-Ví dụ làm mất binding:
+Example that loses binding:
 
 ```java
 return "SELECT id FROM app_user WHERE tenant_id = " + tenantId
         + " AND email = '" + email + "'";
 ```
 
-Ở ví dụ sau, email đã trở thành một phần của cú pháp SQL. Dấu nháy trong dữ liệu có thể làm câu lệnh hỏng hoặc đổi ý nghĩa. Việc tự thay dấu nháy bằng các chuỗi escape không thay thế đầy đủ cơ chế bind của JDBC.
+In the second example, `email` has become part of SQL syntax. Quotes in data can break the statement or alter its meaning. Manually replacing quotes with escape sequences does not fully replace JDBC binding.
 
-Lớp `org.apache.ibatis.jdbc.SQL` chỉ ghép các mệnh đề. Nó không tự phân biệt một fragment an toàn với một fragment chứa dữ liệu bị nội suy. Cách dùng builder với placeholder được minh họa trong [tài liệu SQL Builder](https://mybatis.org/mybatis-3/statement-builders.html).
+`org.apache.ibatis.jdbc.SQL` only assembles clauses. It does not distinguish a safe fragment from a fragment containing interpolated data. Using the builder with placeholders is illustrated in the [SQL Builder documentation](https://mybatis.org/mybatis-3/statement-builders.html).
 
-## 2. Đường đi của một placeholder trong MyBatis
+## 2. The Path of a Placeholder in MyBatis
 
 ```text
-Mapper nhận đối số
-    -> Hình thành đối tượng/vùng tên tham số
-    -> Provider tạo SQL còn #{...}
-    -> MyBatis tạo BoundSql và ParameterMapping
-    -> PreparedStatement nhận SQL có dấu ?
-    -> TypeHandler gán từng giá trị
-    -> Database thực thi
+Mapper receives arguments
+    -> Parameter object/namespace is formed
+    -> Provider generates SQL still containing #{...}
+    -> MyBatis creates BoundSql and ParameterMapping
+    -> PreparedStatement receives SQL with ?
+    -> TypeHandler binds each value
+    -> Database executes
 ```
 
-Nếu Provider trả:
+If the Provider returns:
 
 ```sql
 SELECT id FROM app_user
@@ -58,7 +58,7 @@ WHERE tenant_id = #{query.tenantId}
   AND status = #{query.status,jdbcType=VARCHAR}
 ```
 
-thì JDBC nhận SQL dạng:
+then JDBC receives SQL shaped like:
 
 ```sql
 SELECT id FROM app_user
@@ -66,51 +66,51 @@ WHERE tenant_id = ?
   AND status = ?
 ```
 
-Thông tin `query.tenantId` và `query.status` không biến mất; nó được giữ trong mapping để MyBatis tìm đúng giá trị cho từng vị trí. Xem [tài liệu tham số của MyBatis](https://mybatis.org/mybatis-3/sqlmap-xml.html#parameters).
+Information about `query.tenantId` and `query.status` is not lost; it is kept in the mappings so MyBatis locates the right value for each position. See the [MyBatis parameters documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#parameters).
 
-Không tự thay `#{...}` bằng dấu `?` bên trong Provider chỉ vì JDBC cuối cùng dùng `?`. Với cách dùng MyBatis thông thường, một dấu `?` được viết tay không tự có `ParameterMapping` tương ứng để MyBatis biết cần lấy thuộc tính nào và gán kiểu gì.
+Do not replace `#{...}` with `?` manually inside a Provider just because JDBC ultimately uses `?`. Under standard MyBatis usage, a hand-written `?` does not automatically have a corresponding `ParameterMapping` telling MyBatis which property to read and how to bind its type.
 
-Cũng không gọi `toString()` trên ngày giờ hoặc số tiền để ghép vào SQL. Giữ các kiểu Java phù hợp như `BigDecimal`, kiểu thời gian hoặc wrapper số để MyBatis và driver thực hiện chuyển đổi theo mapping đã cấu hình.
+Nor should you call `toString()` on dates/times or monetary amounts to concatenate them into SQL. Keep appropriate Java types such as `BigDecimal`, temporal types, or numeric wrappers so MyBatis and the driver convert them according to the configured mappings.
 
-## 3. Phân biệt #{...}, ${...} và dấu nháy
+## 3. Distinguishing #{...}, ${...}, and Quotes
 
-| Cách biểu diễn | Vai trò |
+| Representation | Role |
 |---|---|
-| `#{email}` | Placeholder giá trị do MyBatis bind |
-| `${email}` | Chèn nội dung vào chuỗi SQL, không phải bind giá trị |
-| `?` viết tay trong Provider | Dấu tham số JDBC nhưng chưa tự có mapping thuộc tính MyBatis |
-| `'#{email}'` | Đặt placeholder trong dấu nháy SQL, làm sai cách dùng binding |
+| `#{email}` | Value placeholder bound by MyBatis |
+| `${email}` | Inserts content directly into the SQL string, not value binding |
+| Hand-written `?` in Provider | JDBC parameter marker without an automatic MyBatis property mapping |
+| `'#{email}'` | Places placeholder inside SQL quotes, breaking binding usage |
 
-Không bọc placeholder bằng dấu nháy:
+Do not wrap placeholders in quotes:
 
 ```java
-// Đúng
+// Correct
 sql.WHERE("u.email = #{query.email,jdbcType=VARCHAR}");
 
-// Sai cách dùng
+// Incorrect usage
 sql.WHERE("u.email = '#{query.email}'");
 ```
 
-MyBatis không cần dấu nháy để biết đó là chuỗi. Kiểu giá trị và `TypeHandler` quyết định cách gán vào statement. Dấu nháy quanh placeholder có thể khiến database/driver nhìn dấu `?` như một ký tự trong literal hoặc phát sinh lỗi số lượng tham số.
+MyBatis does not need quotes to know a value is a string. The value type and `TypeHandler` govern how it is set on the statement. Quotes around a placeholder can cause the database/driver to see `?` as a character inside a string literal or raise a parameter count error.
 
-Với `LIKE`, tạo pattern như một giá trị đầu vào rồi bind cả pattern:
+For `LIKE`, construct the pattern as an input value and bind the entire pattern:
 
 ```java
 sql.WHERE("u.email LIKE #{query.emailPattern,jdbcType=VARCHAR}");
 ```
 
-Không tạo mẫu SQL dạng `LIKE '%#{term}%'`. Nếu ứng dụng cần tìm literal chứa `%` hoặc `_`, còn phải có chính sách escape wildcard của `LIKE`; đó là vấn đề ngữ nghĩa tìm kiếm, khác với việc bind để tách dữ liệu khỏi cấu trúc SQL.
+Do not build SQL patterns such as `LIKE '%#{term}%'`. If the application needs to search for literals containing `%` or `_`, a `LIKE` wildcard-escaping policy is also required; that is a search-semantics issue, distinct from binding to separate data from SQL structure.
 
-## 4. Tên placeholder phải theo cấu trúc tham số của Mapper
+## 4. Placeholder Names Must Follow the Mapper Parameter Structure
 
-Ví dụ Mapper:
+Mapper example:
 
 ```java
 @SelectProvider(type = UserSqlProvider.class, method = "search")
 List<Long> search(@Param("query") UserSearch query);
 ```
 
-Đối tượng tìm kiếm nằm dưới tên gốc `query`. Provider có thể nhận đối tượng đó:
+The search object lives under the root name `query`. The Provider can accept that object:
 
 ```java
 public static String search(@Param("query") UserSearch query) {
@@ -119,62 +119,62 @@ public static String search(@Param("query") UserSearch query) {
 }
 ```
 
-Có hai hợp đồng tên cần giữ:
+Two naming contracts must be preserved:
 
-1. Tên giúp MyBatis chọn đối số cho phương thức Provider, ở đây là `@Param("query")`.
-2. Đường dẫn placeholder trong SQL, được giải theo cấu trúc tham số của phương thức Mapper.
+1. The name allowing MyBatis to select the argument for the Provider method, here `@Param("query")`.
+2. Placeholder paths in the SQL, resolved against the Mapper method's parameter structure.
 
-Dù thân Provider đang nhận trực tiếp biến `UserSearch query`, SQL trả về vẫn bind từ lời gọi Mapper ban đầu. Vì vậy, `#{query.tenantId}` là đường dẫn phù hợp; không tự đổi thành `#{tenantId}` chỉ vì đã vào phương thức Provider.
+Even though the Provider body receives the `UserSearch query` variable directly, the returned SQL is still bound from the original Mapper call. Therefore, `#{query.tenantId}` is the appropriate path; do not change it to `#{tenantId}` just because you are inside the Provider method.
 
-Cách tạo `BoundSql` tiếp tục dùng đối tượng tham số được thể hiện trong [ProviderSqlSource của MyBatis](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/ProviderSqlSource.html).
+How `BoundSql` continues to use the parameter object is shown in [MyBatis ProviderSqlSource](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/ProviderSqlSource.html).
 
-Một số hình dạng đầu vào:
+Common input shapes:
 
-| Chữ ký Mapper | Placeholder thông thường |
+| Mapper Signature | Typical Placeholder |
 |---|---|
 | `find(@Param("tenantId") Long tenantId)` | `#{tenantId}` |
-| `find(UserSearch query)` với một POJO không đặt tên | `#{tenantId}` theo thuộc tính của POJO |
+| `find(UserSearch query)` with an unnamed POJO | `#{tenantId}` matching the POJO property |
 | `find(@Param("query") UserSearch query)` | `#{query.tenantId}` |
-| Nhiều đối số có `@Param` | Dùng từng tên đã khai báo, như `#{tenantId}`, `#{status}` |
-| Một Map có tên `query` | `#{query.keyName}` theo key thật sự có trong Map |
+| Multiple arguments with `@Param` | Use each declared name, e.g. `#{tenantId}`, `#{status}` |
+| A Map named `query` | `#{query.keyName}` matching an actual key in the Map |
 
-Đổi tên biến Java không nhất thiết đổi tên đã khai báo bằng `@Param`. Ngược lại, thêm `@Param` cho một POJO có thể làm thay đổi tiền tố cần dùng. Khi refactor, kiểm tra cả chữ ký Mapper, chữ ký Provider và placeholder.
+Renaming a Java variable does not necessarily change the name declared with `@Param`. Conversely, adding `@Param` to a POJO can change the required prefix. When refactoring, check the Mapper signature, Provider signature, and placeholders together.
 
-## 5. Biến cục bộ của Provider không tự trở thành tham số SQL
+## 5. Local Variables in a Provider Do Not Automatically Become SQL Parameters
 
-Ví dụ sau tạo một giá trị Java cục bộ:
+The following example creates a local Java value:
 
 ```java
 String normalizedEmail = query.getEmail().trim().toLowerCase(java.util.Locale.ROOT);
 ```
 
-Nhưng viết `#{normalizedEmail}` trong SQL không làm MyBatis tự truy cập được biến cục bộ đó. Binding không đọc các biến trên stack của phương thức Provider.
+However, writing `#{normalizedEmail}` in SQL does not give MyBatis access to that local variable. Binding does not read stack variables of the Provider method.
 
-Nếu cần một giá trị đã chuẩn hóa, nên đưa giá trị ấy vào đối tượng tham số trước khi gọi Mapper:
+If a normalized value is needed, place it in the parameter object before calling the Mapper:
 
 ```text
 Request
-   -> Kiểm tra và chuẩn hóa theo nghiệp vụ
-   -> UserSearch chứa email chuẩn hóa
+   -> Business validation and normalization
+   -> UserSearch containing normalized email
    -> Mapper
-   -> Provider chỉ chọn cấu trúc SQL
+   -> Provider only chooses SQL structure
 ```
 
-Không âm thầm sửa đối tượng đầu vào hoặc thêm các key tùy tiện vào một Map dùng chung trong Provider chỉ để tạo biến bind mới. Những thiết kế có tham số bổ sung cần sử dụng cơ chế rõ ràng, có thể kiểm chứng; một phương thức Provider trả `String` không đồng thời trả một Map tham số mới thay cho đối tượng Mapper.
+Do not silently mutate the input object or insert arbitrary keys into a shared Map inside a Provider just to create new bound variables. Designs requiring extra parameters should use explicit, testable mechanisms; a Provider method returning `String` does not simultaneously return a new parameter Map in place of the Mapper arguments.
 
-`ProviderContext` cũng không tự trở thành key `context` trong SQL. Nó có thể giúp chọn fragment theo metadata, nhưng giá trị request vẫn cần được truyền qua hợp đồng tham số Mapper.
+`ProviderContext` does not automatically become a `context` key in SQL either. It can help select fragments based on metadata, while request values must still travel through the Mapper parameter contract.
 
-## 6. Ví dụ đầy đủ: bộ lọc tùy chọn và danh sách id
+## 6. Complete Example: Optional Filter and ID List
 
-Giả sử bảng `app_user` có `tenant_id`, `id`, `status`. Hợp đồng tìm kiếm:
+Suppose `app_user` has `tenant_id`, `id`, and `status`. Search contract:
 
-- Tenant luôn bắt buộc.
-- `status == null`: không thêm bộ lọc trạng thái.
-- `ids == null`: không yêu cầu lọc theo danh sách id.
-- `ids` rỗng: yêu cầu một tập ứng viên rỗng, nên kết quả phải rỗng.
-- `ids` có phần tử: bind từng id riêng.
+- Tenant is always required.
+- `status == null`: do not add a status filter.
+- `ids == null`: do not require filtering by an ID list.
+- `ids` empty: requests an empty candidate set, so the result must be empty.
+- `ids` non-empty: bind each ID individually.
 
-### 6.1. Đầu vào có kiểu và giữ danh sách ổn định
+### 6.1. Typed Input Keeping the List Stable
 
 ```java
 package com.example.users;
@@ -214,7 +214,7 @@ public final class UserSearch {
 }
 ```
 
-Sao chép danh sách giúp tránh tình huống cấu trúc SQL được tạo theo kích thước danh sách tại một thời điểm, còn phần bind nhìn thấy danh sách đã bị bên ngoài thay đổi.
+Copying the list prevents situations where the SQL structure is built for the list's size at one moment while binding sees a list modified externally.
 
 ### 6.2. Mapper
 
@@ -231,7 +231,7 @@ public interface UserMapper {
 }
 ```
 
-### 6.3. Provider giữ nguyên placeholder
+### 6.3. Provider Preserving Placeholders
 
 ```java
 package com.example.users;
@@ -276,9 +276,9 @@ public final class UserSqlProvider {
 }
 ```
 
-Phần nối chuỗi trong vòng lặp chỉ tạo **đường dẫn placeholder có chỉ số**. Nó không chèn giá trị của `ids.get(i)` vào SQL.
+String concatenation inside the loop only constructs **indexed placeholder paths**. It does not insert the values of `ids.get(i)` into the SQL.
 
-Với tenant `10`, trạng thái `ACTIVE`, danh sách `[2, 7]`, Provider tạo nội dung tương đương:
+With tenant `10`, status `ACTIVE`, and list `[2, 7]`, the Provider produces output equivalent to:
 
 ```sql
 SELECT u.id
@@ -292,55 +292,55 @@ WHERE u.tenant_id = #{query.tenantId,jdbcType=BIGINT}
 ORDER BY u.id ASC
 ```
 
-JDBC nhận bốn vị trí bind: tenant, trạng thái, id thứ nhất và id thứ hai.
+JDBC receives four bind positions: tenant, status, first ID, and second ID.
 
-## 7. Không bind cả danh sách như một giá trị scalar của IN
+## 7. Do Not Bind an Entire List as a Single Scalar Value for IN
 
-Cách sau không tự mở rộng collection thành nhiều placeholder:
+The following does not automatically expand a collection into multiple placeholders:
 
 ```java
 sql.WHERE("u.id IN (#{query.ids})");
 ```
 
-Một collection Java không mặc nhiên tương đương danh sách scalar trong cú pháp SQL `IN`. Tùy database và kiểu dữ liệu, có thể có cơ chế array chuyên biệt, nhưng cần SQL/TypeHandler riêng và không giống việc mở rộng `IN` thông thường.
+A Java collection is not inherently equivalent to a scalar list in SQL `IN` syntax. Depending on the database and data type, a dedicated array mechanism may exist, but it requires specific SQL/`TypeHandler` support and differs from standard `IN` expansion.
 
-Cũng không chuyển danh sách thành chuỗi `"2,7"` rồi bind vào một `?` với kỳ vọng database hiểu thành hai số. Đó vẫn là một giá trị, không phải hai phần tử cú pháp SQL.
+Nor should you convert the list into the string `"2,7"` and bind it to a single `?` expecting the database to interpret it as two numbers. That is still a single value, not two SQL syntax elements.
 
-Trong ví dụ, mỗi phần tử có một placeholder theo chỉ số. Một lựa chọn khác là Provider trả một `<script>` dùng `<foreach>` khi LanguageDriver và cách thiết kế của dự án phù hợp. Dù chọn cách nào, cần giữ sự tương ứng giữa từng placeholder và dữ liệu được bind.
+In the example, each element has an indexed placeholder. Another option is for the Provider to return a `<script>` using `<foreach>` when the `LanguageDriver` and project design fit. Whichever approach you choose, keep the correspondence between each placeholder and the bound data.
 
-Danh sách rất lớn còn bị giới hạn bởi số bind parameter, độ dài statement và khả năng tối ưu của database. Khi đó cần đánh giá chia tập, bảng tạm, array hoặc một chiến lược khác phù hợp. Không giải quyết giới hạn bằng cách bỏ binding rồi ghép toàn bộ giá trị vào chuỗi.
+Very large lists are also constrained by bind parameter limits, statement length, and database optimizer capabilities. In such cases, evaluate batching, temporary tables, arrays, or another suitable strategy. Do not work around limits by dropping binding and concatenating all values into a string.
 
-## 8. Null, jdbcType và TypeHandler vẫn giữ vai trò cũ
+## 8. Null, jdbcType, and TypeHandler Retain Their Original Roles
 
-Dựng SQL bằng Java không làm mất các tùy chọn trong placeholder:
+Building SQL in Java does not remove placeholder options:
 
 ```java
 sql.SET("note = #{command.note,jdbcType=VARCHAR}");
 ```
 
-Khi `note` là null và hợp đồng cho phép xóa ghi chú, MyBatis vẫn có thông tin kiểu JDBC để bind giá trị null phù hợp. Nếu không khai báo `jdbcType`, hành vi null còn phụ thuộc cấu hình như `jdbcTypeForNull` và driver.
+When `note` is null and the contract permits clearing the note, MyBatis still has the JDBC type information to bind the null value properly. If `jdbcType` is omitted, null behavior also depends on settings such as `jdbcTypeForNull` and the driver.
 
-`TypeHandler` tiếp tục chuyển giá trị Java sang thao tác gán JDBC thích hợp. Không cần tự gọi `setString`, `setLong` hoặc serialize mọi giá trị trong Provider. Cơ chế lấy giá trị, chọn kiểu và gọi handler được thể hiện trong [DefaultParameterHandler](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/scripting/defaults/DefaultParameterHandler.html).
+`TypeHandler` continues to translate Java values into appropriate JDBC binding calls. You do not need to call `setString`, `setLong`, or manually serialize every value inside the Provider. How values are extracted, types are chosen, and handlers are invoked is shown in [DefaultParameterHandler](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/scripting/defaults/DefaultParameterHandler.html).
 
-Với kiểu tùy biến như JSON hoặc enum có quy tắc lưu riêng, có thể dùng handler đã đăng ký hoặc chỉ rõ `typeHandler` theo hợp đồng của dự án. Chuỗi SQL do Java tạo không phải lý do để bỏ handler rồi ghép kết quả `toString()` của đối tượng vào SQL.
+For custom types such as JSON or enums with specific storage rules, you can use registered handlers or specify `typeHandler` per project conventions. Java-generated SQL strings are not a reason to bypass handlers and concatenate an object's `toString()` into SQL.
 
-Cần phân biệt hai câu hỏi:
+Two questions must be distinguished:
 
-1. Điều kiện/cột có xuất hiện trong SQL không?
-2. Nếu xuất hiện, giá trị được bind là gì, với kiểu nào?
+1. Does the condition/column appear in the SQL?
+2. If it appears, what value is bound and with what type?
 
-Ví dụ bỏ qua bộ lọc khi `status` null khác hoàn toàn với sinh `status IS NULL`. Tương tự, bỏ cột khỏi `INSERT` để dùng default khác với chèn SQL `NULL`.
+For example, skipping a filter when `status` is null is completely different from generating `status IS NULL`. Similarly, omitting a column from `INSERT` to use its default differs from inserting SQL `NULL`.
 
-## 9. Tên bảng, tên cột và hướng sắp xếp là cấu trúc SQL
+## 9. Table Names, Column Names, and Sort Directions Are SQL Structure
 
-Giá trị không thể thay mọi thành phần của SQL bằng placeholder:
+You cannot replace every SQL element with a value placeholder:
 
 ```java
-// Không tạo ra việc chọn bảng và sắp xếp theo identifier được truyền vào.
+// Does not achieve table selection and sorting by a passed-in identifier.
 return "SELECT id FROM #{tableName} ORDER BY #{sortColumn}";
 ```
 
-Tên bảng, tên cột và từ khóa `ASC`/`DESC` thuộc cấu trúc truy vấn. Nếu cần lựa chọn động, ánh xạ một tập lựa chọn hợp lệ sang fragment cố định:
+Table names, column names, and `ASC`/`DESC` keywords belong to query structure. If dynamic selection is needed, map a set of valid choices to fixed fragments:
 
 ```java
 switch (sort) {
@@ -355,15 +355,15 @@ switch (sort) {
 }
 ```
 
-Đoạn này giả định `sort` là enum nghiệp vụ có các giá trị `EMAIL`, `ID`. Dữ liệu lọc như tenant, trạng thái, email vẫn dùng `#{...}`. Không dùng `${...}` hoặc nối nguyên chuỗi từ request chỉ vì placeholder không thể bind identifier.
+This snippet assumes `sort` is a business enum with values `EMAIL` and `ID`. Filter data such as tenant, status, and email still use `#{...}`. Do not use `${...}` or raw string concatenation from requests just because placeholders cannot bind identifiers.
 
-Giữ tập fragment cấu trúc nhỏ và được mã nguồn kiểm soát làm ranh giới giữa “SQL động” và “SQL tùy ý” dễ kiểm tra hơn.
+Keeping the set of structural fragments small and source-controlled makes the boundary between "dynamic SQL" and "arbitrary SQL" easier to audit.
 
-## 10. Kiểm chứng BoundSql để phát hiện mất binding
+## 10. Verifying BoundSql to Catch Lost Binding
 
-Chỉ in chuỗi Provider trả về chưa đủ. Cần kiểm tra sau khi MyBatis đã phân tích placeholder, vì lỗi có thể nằm ở đường dẫn tham số hoặc mapping kiểu.
+Just printing the string returned by the Provider is not enough. Check after MyBatis has parsed placeholders, because bugs can reside in parameter paths or type mappings.
 
-Ví dụ JUnit 5 cho Mapper và Provider ở trên:
+JUnit 5 example for the Mapper and Provider above:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -408,38 +408,38 @@ class UserSqlBindingTest {
 }
 ```
 
-Kiểm chứng này xác nhận từng giá trị vẫn có mapping và trạng thái không bị nội suy vào SQL. Nó không thay thế việc thực thi trên database để kiểm tra kiểu JDBC, cú pháp và kết quả.
+This verification confirms every value still has a mapping and the status was not interpolated into SQL. It does not replace executing against a database to verify JDBC types, syntax, and results.
 
-Trong bài, `params` là Map mô phỏng đúng tên gốc `query` mà `@Param` tạo. Truyền trực tiếp một `UserSearch` vào `getBoundSql` trong kiểm thử này có thể không mô phỏng đúng lời gọi Mapper thực tế.
+In this test, `params` is a Map simulating the exact root name `query` created by `@Param`. Passing a `UserSearch` directly into `getBoundSql` in this test may not mirror the actual Mapper call.
 
-Nếu dùng `<foreach>` hoặc `<bind>`, `BoundSql` có thể chứa các tham số bổ sung do LanguageDriver tạo. Khi chẩn đoán một trường hợp như vậy, không chỉ tìm giá trị trong POJO gốc rồi kết luận binding bị thiếu.
+If using `<foreach>` or `<bind>`, `BoundSql` may contain additional parameters generated by the `LanguageDriver`. When diagnosing such a case, do not just look for the value in the root POJO and conclude binding is missing.
 
-## 11. Các tình huống kiểm thử tích hợp quan trọng
+## 11. Key Integration Test Scenarios
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Chuỗi có dấu nháy đơn | Giá trị được bind và truy vấn vẫn đúng cú pháp |
-| Chuỗi có nội dung giống SQL | Được xử lý như dữ liệu, không thay cấu trúc câu lệnh |
-| Status null | Không có placeholder trạng thái ngoài ý muốn |
-| ids null | Không thêm bộ lọc id theo hợp đồng |
-| ids rỗng | Trả tập rỗng, không mở rộng phạm vi truy vấn |
-| ids nhiều phần tử | Mỗi phần tử có một binding đúng kiểu |
-| Hai tenant có cùng id | Điều kiện tenant vẫn có mặt và nhận đúng giá trị |
-| Cập nhật giá trị thành null | Cột nhận SQL NULL theo hợp đồng và driver |
-| Đổi tên @Param | Kiểm thử phát hiện đường dẫn placeholder không còn khớp |
-| Danh sách đầu vào bị sửa từ bên ngoài | Đối tượng tham số giữ tập giá trị ổn định như thiết kế |
+| String with single quote | Value is bound and query remains syntactically valid |
+| String with SQL-like content | Handled as data, does not alter statement structure |
+| Status null | No unintended status placeholder |
+| ids null | No ID filter added per contract |
+| ids empty | Returns empty set, does not widen query scope |
+| ids with multiple elements | Each element has a properly typed binding |
+| Two tenants with matching IDs | Tenant condition remains present and receives right value |
+| Updating a value to null | Column receives SQL NULL per contract and driver |
+| Renaming @Param | Tests catch mismatched placeholder paths |
+| Input list mutated externally | Parameter object retains the stable set of values as designed |
 
-Các lỗi thường có hướng kiểm tra khác nhau:
+Different symptoms point to different checks:
 
-| Biểu hiện | Khả năng cần xem xét |
+| Symptom | Possibilities to Examine |
 |---|---|
-| `Parameter ... not found` | Sai tên gốc, thiếu hoặc thừa tiền tố `@Param` |
-| Không đọc được thuộc tính lồng nhau | Getter/key, đường dẫn hoặc chỉ số collection sai |
-| Driver báo chỉ số tham số không hợp lệ | Placeholder có dấu nháy hoặc tự viết `?` không khớp mapping |
-| Lỗi gán null | JDBC type, handler, cấu hình và khả năng của driver |
-| SQL chứa nguyên giá trị đầu vào | Có nội suy/nối chuỗi ở Provider hoặc helper |
-| Chuỗi SQL có vẻ đúng nhưng lọc sai | Giá trị bind, kiểu dữ liệu hoặc logic điều kiện chưa đúng |
+| `Parameter ... not found` | Wrong root name, missing or extra `@Param` prefix |
+| Unable to read nested property | Wrong getter/key, path, or collection index |
+| Driver reports invalid parameter index | Quoted placeholder or hand-written `?` mismatching mapping |
+| Error binding null | JDBC type, handler, configuration, and driver capabilities |
+| SQL contains raw input value | Interpolation/concatenation in Provider or helper |
+| SQL looks right but filters wrongly | Bound value, data type, or condition logic is wrong |
 
-Khi xem log, nên phân biệt SQL có placeholder với danh sách giá trị và kiểu được bind. Một log đã render giá trị để dễ đọc không đồng nghĩa MyBatis thực thi bằng cách nối chuỗi; ngược lại, một Provider có builder cũng không chứng minh nó đang bind đúng. Hãy kiểm tra mapping và hành vi thực tế.
+When reading logs, distinguish SQL containing placeholders from the list of bound values and types. A log that renders values for readability does not mean MyBatis executes via string concatenation; conversely, a Provider using a builder does not prove it is binding properly. Check actual mappings and runtime behavior.
 
-Quy tắc xuyên suốt là để Java quyết định hình dạng truy vấn, giữ `#{...}` cho dữ liệu và để MyBatis thực hiện binding. Khi đường dẫn tham số, kiểu dữ liệu và quy tắc null còn nguyên, việc chuyển SQL từ XML sang Java không làm thay đổi hợp đồng truy cập dữ liệu của ứng dụng.
+The consistent rule is to let Java decide query shape, keep `#{...}` for data, and let MyBatis perform binding. When parameter paths, data types, and null rules remain intact, moving SQL from XML to Java does not alter the application's data-access contract.

@@ -1,14 +1,14 @@
-# Bảo toàn số tiền, thời điểm và mã định danh qua vòng đọc ghi
+# Preserving Monetary Amounts, Timestamps, and Identifiers Across Round-Trips
 
-Trong một ứng dụng Java, Jackson thường chuyển DTO thành JSON để lưu trữ hoặc trao đổi, rồi đọc JSON trở lại thành object. Một vòng đọc ghi tưởng như đơn giản vẫn có thể làm sai dữ liệu nếu ứng dụng không quy định rõ cách biểu diễn số tiền, thời điểm và mã định danh. Các lỗi thường gặp gồm dùng double cho tiền, mất precision khi client JavaScript đọc số nguyên lớn, biến mã có số 0 đầu thành số, hoặc làm thời điểm thay đổi do timezone và độ chính xác phần giây.
+In a Java application, Jackson frequently converts DTOs to JSON for storage or exchange, then reads the JSON back into objects. A seemingly simple round-trip can still corrupt data if the application does not clearly specify how monetary amounts, timestamps, and identifiers are represented. Common bugs include using `double` for money, losing precision when JavaScript clients read large integers, turning codes with leading zeros into numbers, or shifting timestamps due to timezone and sub-second precision differences.
 
-Muốn dữ liệu giữ nguyên ý nghĩa qua vòng đọc ghi, cần thiết kế hợp đồng JSON cho từng nhóm giá trị, chọn kiểu Java phù hợp, cấu hình Jackson nhất quán và kiểm thử bằng dữ liệu biên. **Serialization thành công không đồng nghĩa dữ liệu được bảo toàn.** Cần so sánh giá trị theo đúng semantics: tiền theo số học và scale được quy định, thời điểm theo instant/offset/precision, còn định danh theo chuỗi ký tự chính xác.
+To ensure data preserves its meaning across round-trips, you must design a JSON contract for each value group, choose appropriate Java types, configure Jackson consistently, and test with boundary data. **Successful serialization does not mean data was preserved.** Values must be compared according to their true semantics: money by arithmetic value and specified scale, timestamps by instant/offset/precision, and identifiers by exact character string.
 
-Bài học này tập trung vào ba nhóm dữ liệu thường gây lỗi trong hệ thống nghiệp vụ: tiền, thời điểm và mã định danh. Các ví dụ dùng Jackson Databind với JSON, nhưng nguyên tắc hợp đồng cũng áp dụng khi dữ liệu được lưu trong database, gửi qua message broker hoặc được tiêu thụ bởi client không phải Java.
+This lesson focuses on three data groups that frequently cause bugs in business systems: money, timestamps, and identifiers. The examples use Jackson Databind with JSON, though the contract principles also apply when data is stored in databases, sent over message brokers, or consumed by non-Java clients.
 
-## 1. Vòng đọc ghi cần bảo toàn điều gì?
+## 1. What Must a Round-Trip Preserve?
 
-Một vòng đọc ghi cơ bản:
+A basic round-trip:
 
 ```text
 Java object
@@ -23,85 +23,85 @@ JSON payload
 ObjectMapper.readValue(...)
     │
     ▼
-Java object mới
+New Java object
 ```
 
-Có thể biểu diễn bằng code:
+Expressed in code:
 
 ```java
 String json = mapper.writeValueAsString(original);
 Payment restored = mapper.readValue(json, Payment.class);
 ```
 
-Với một object đơn giản, ta thường kiểm tra equals. Nhưng phép so sánh này chỉ có ý nghĩa nếu equals của model phản ánh đúng semantics. Ví dụ BigDecimal.equals phân biệt scale; byte array trong record được so sánh theo identity; LocalDateTime không chứa timezone; một ID dạng số có thể đã mất số 0 đầu trước khi được tạo object.
+For a simple object, we often check `equals`. However, this comparison is only meaningful if the model's `equals` accurately reflects its semantics. For example, `BigDecimal.equals` distinguishes scale; byte arrays inside records are compared by identity; `LocalDateTime` lacks a timezone; and a numeric ID may have already lost leading zeros before the object was constructed.
 
-Vì vậy cần xác định điều kiện bảo toàn riêng cho từng field:
+Therefore, preservation conditions must be defined per field:
 
-| Nhóm dữ liệu | Điều cần giữ |
+| Data Group | What Must Be Preserved |
 | --- | --- |
-| Số tiền | Giá trị chính xác, currency, scale/quy tắc làm tròn và đơn vị |
-| Thời điểm | Instant, offset/timezone theo hợp đồng và độ chính xác |
-| Mã định danh | Toàn bộ ký tự, kể cả số 0 đầu, chữ hoa/thường và dấu phân cách |
-| Số nguyên lớn | Toàn bộ giá trị, không bị làm tròn bởi consumer |
-| Giá trị tùy chọn | Phân biệt missing, null, zero và empty nếu nghiệp vụ yêu cầu |
+| Monetary amount | Exact value, currency, scale/rounding rules, and unit |
+| Timestamp | Instant, contracted offset/timezone, and precision |
+| Identifier | All characters, including leading zeros, casing, and separators |
+| Large integer | Full value, not rounded by consumers |
+| Optional value | Distinguish missing, null, zero, and empty if required by business rules |
 
-Không nên mặc định JSON number, JSON string và Java type là các biểu diễn thay thế tương đương. Kiểu wire là một phần của hợp đồng API.
+Do not assume JSON number, JSON string, and Java types are interchangeable representations. Wire types are part of the API contract.
 
-## 2. Chọn kiểu Java đúng trước khi cấu hình Jackson
+## 2. Choose the Right Java Types Before Configuring Jackson
 
-Jackson chỉ có thể bảo toàn dữ liệu mà kiểu Java còn giữ được. Nếu dữ liệu đã bị làm tròn hoặc mất thông tin trước khi gọi writeValue, serializer không thể khôi phục lại.
+Jackson can only preserve data that the Java type still retains. If data has already been rounded or truncated before `writeValue` is called, the serializer cannot recover it.
 
-Ví dụ tiền:
+Money example:
 
 ```java
 double amount = 0.1 + 0.2;
-System.out.println(amount); // Có thể hiển thị 0.30000000000000004
+System.out.println(amount); // May print 0.30000000000000004
 ```
 
-Sai số đã xuất hiện trong phép tính binary floating point. Chuyển giá trị đó thành JSON không làm nó trở thành số thập phân chính xác.
+The precision error occurred in binary floating-point arithmetic. Converting that value to JSON does not turn it into an exact decimal.
 
-Dùng BigDecimal cho số tiền và số thập phân cần precision xác định:
+Use `BigDecimal` for money and decimals requiring exact precision:
 
 ```java
 BigDecimal amount = new BigDecimal("0.30");
 ```
 
-Không tạo BigDecimal từ một biểu thức double nếu muốn giữ giá trị thập phân dự kiến:
+Never construct a `BigDecimal` from a `double` expression if you want the expected decimal value:
 
 ```java
-// Không nên dùng cho tiền:
+// Do not use for money:
 BigDecimal wrong = new BigDecimal(0.1);
 
-// Dùng chuỗi thập phân hoặc value đã được parse chính xác:
+// Use a decimal string or an accurately parsed value:
 BigDecimal correct = new BigDecimal("0.1");
 ```
 
-Với thời điểm, chọn kiểu theo ý nghĩa:
+For timestamps, choose the type by meaning:
 
-- **Instant**: một điểm duy nhất trên UTC timeline, phù hợp event timestamp và thời điểm tạo record.
-- **OffsetDateTime**: thời điểm kèm offset UTC cụ thể, ví dụ +07:00.
-- **ZonedDateTime**: thời điểm gắn với vùng timezone có quy tắc lịch sử như Asia/Ho_Chi_Minh.
-- **LocalDate**: ngày lịch không có giờ.
-- **LocalDateTime**: ngày và giờ địa phương không chứa offset/timezone.
+- **Instant**: a single point on the UTC timeline, suitable for event timestamps and record creation times.
+- **OffsetDateTime**: a point in time paired with a specific UTC offset, such as `+07:00`.
+- **ZonedDateTime**: a point in time tied to a timezone region with historical rules, such as `Asia/Ho_Chi_Minh`.
+- **LocalDate**: a calendar date without a time of day.
+- **LocalDateTime**: a local date and time without an offset/timezone.
 
-Với định danh, ưu tiên String hoặc value object chứa String nếu ID là mã, không phải đại lượng dùng để tính toán. Ví dụ "0001042" và "1042" có thể là hai mã khác nhau dù cùng giá trị số học.
+For identifiers, prefer `String` or a value object wrapping a `String` when the ID is a code rather than an arithmetic quantity. For instance, `"0001042"` and `"1042"` can be two distinct codes despite having the same numeric value.
 
-## 3. Bảo toàn số tiền bằng BigDecimal
+## 3. Preserving Monetary Amounts with `BigDecimal`
 
-### 3.1. Vì sao không dùng float hoặc double?
+### 3.1. Why Not Use `float` or `double`?
 
-float và double lưu số theo biểu diễn nhị phân dấu phẩy động. Nhiều số thập phân hữu hạn không thể được biểu diễn chính xác trong hệ nhị phân. Điều này có thể tạo sai số tích lũy khi cộng, trừ, nhân hoặc chia.
+`float` and `double` store numbers in binary floating-point representation. Many finite decimal fractions cannot be represented exactly in binary. This can cause cumulative errors during addition, subtraction, multiplication, or division.
 
-Ví dụ:
+Example:
 
 ```java
 double total = 0.1 + 0.2;
 System.out.println(total); // 0.30000000000000004
 ```
 
-Nếu serialize giá trị này, JSON có thể chứa một số dài hơn giá trị nghiệp vụ mong muốn. Nếu client parse sang binary floating point, sai số tiếp tục tồn tại.
+If this value is serialized, the JSON may contain a longer number than intended by business rules. If the client parses it into binary floating point, the error persists.
 
-Với tiền, dùng:
+For money, use:
 
 ```java
 BigDecimal unitPrice = new BigDecimal("19.95");
@@ -110,20 +110,20 @@ BigDecimal quantity = new BigDecimal("3");
 BigDecimal total = unitPrice.multiply(quantity);
 ```
 
-Kết quả số học thập phân chính xác theo giá trị và scale của các operand.
+Decimal arithmetic results are exact according to the operands' values and scales.
 
-### 3.2. Không tạo BigDecimal từ double
+### 3.2. Do Not Construct `BigDecimal` from `double`
 
-Hai cách tạo sau không tương đương:
+These two constructions are not equivalent:
 
 ```java
 BigDecimal fromText = new BigDecimal("0.1");
 BigDecimal fromDouble = new BigDecimal(0.1);
 ```
 
-fromText giữ đúng decimal 0.1. fromDouble nhận giá trị binary floating point đã được làm tròn trước khi tạo BigDecimal và có thể chứa nhiều chữ số ngoài dự kiến.
+`fromText` preserves the exact decimal `0.1`. `fromDouble` receives a binary floating-point value already rounded before constructing `BigDecimal` and may contain unexpected trailing digits.
 
-Nếu nguồn đầu vào là JSON decimal, deserialize trực tiếp vào field BigDecimal:
+If the input source is a JSON decimal, deserialize directly into a `BigDecimal` field:
 
 ```java
 public record InvoiceLine(
@@ -137,11 +137,11 @@ public record InvoiceLine(
 InvoiceLine line = mapper.readValue(json, InvoiceLine.class);
 ```
 
-Không đọc giá trị thành double rồi mới chuyển sang BigDecimal.
+Do not read the value as a `double` and then convert it to `BigDecimal`.
 
-### 3.3. BigDecimal có cả value và scale
+### 3.3. `BigDecimal` Has Both Value and Scale
 
-BigDecimal biểu diễn một giá trị bằng unscaled integer và scale. Vì vậy hai giá trị có thể bằng nhau về số học nhưng không bằng nhau theo equals:
+`BigDecimal` represents a value using an unscaled integer and a scale. Thus, two values can be numerically equal while failing `equals`:
 
 ```java
 BigDecimal a = new BigDecimal("19.9");
@@ -153,18 +153,18 @@ System.out.println(a.scale());           // 1
 System.out.println(b.scale());           // 2
 ```
 
-Cần quyết định scale có thuộc hợp đồng hay không:
+Decide whether scale belongs to the contract:
 
-- Nếu chỉ quan tâm giá trị số học, dùng compareTo trong assertion.
-- Nếu tiền luôn phải có hai chữ số thập phân, validate scale hoặc chuẩn hóa tại boundary nghiệp vụ.
-- Nếu scale thể hiện độ chính xác đo lường, không tự ý loại bỏ trailing zero.
-- Nếu hệ thống lưu scale gốc để audit, cần giữ lexical/scale theo chính sách đã chọn.
+- If only arithmetic value matters, use `compareTo` in assertions.
+- If money must always have two decimal places, validate scale or normalize at the business boundary.
+- If scale represents measurement precision, do not arbitrarily strip trailing zeros.
+- If the system keeps the original scale for auditing, retain lexical/scale representation per policy.
 
-Không dùng stripTrailingZeros một cách vô điều kiện nếu scale là thông tin cần bảo toàn. Phương thức này có thể thay đổi scale và đôi khi tạo biểu diễn exponent.
+Do not call `stripTrailingZeros` unconditionally if scale is information that must be preserved. That method alters scale and can sometimes produce exponential notation.
 
-### 3.4. Chọn JSON number hay JSON string cho tiền
+### 3.4. Choosing JSON Number or JSON String for Money
 
-Có hai cách biểu diễn thường gặp.
+There are two common representations.
 
 JSON number:
 
@@ -184,15 +184,15 @@ JSON string:
 }
 ```
 
-JSON number phù hợp khi hợp đồng xác định decimal semantics và consumer có parser giữ precision. JavaScript Number dùng binary floating point, vì vậy consumer có thể mất độ chính xác khi xử lý các số thập phân hoặc số lớn. JSON string có thể phù hợp khi cần bảo toàn lexical decimal qua nhiều hệ thống, nhưng consumer phải parse theo decimal type và schema phải công bố field là string.
+JSON number works well when the contract specifies decimal semantics and consumers have precision-preserving parsers. JavaScript `Number` uses binary floating point, so consumers can lose precision with decimals or large numbers. JSON string fits well when preserving lexical decimals across multiple systems, provided consumers parse it with a decimal type and the schema declares the field as a string.
 
-Không đổi number thành string tùy tiện vì đó là thay đổi wire type. Chọn một dạng theo consumer và version hóa nếu cần đổi.
+Do not switch between number and string arbitrarily, as that changes the wire type. Pick one based on consumers and version it if a change is required.
 
-### 3.5. Money phải chứa cả amount và currency
+### 3.5. `Money` Must Contain Both Amount and Currency
 
-Một số 19.95 không đủ để mô tả tiền nếu không biết currency. 19.95 USD, 19.95 EUR và 19.95 VND có ý nghĩa khác nhau.
+A bare number like `19.95` is insufficient to describe money without knowing the currency. `19.95 USD`, `19.95 EUR`, and `19.95 VND` have different meanings.
 
-Có thể dùng value object:
+A value object can be used:
 
 ```java
 public record Money(
@@ -206,7 +206,7 @@ public record Money(
 }
 ```
 
-DTO response:
+Response DTO:
 
 ```java
 public record MoneyResponse(
@@ -235,11 +235,11 @@ JSON:
 }
 ```
 
-Nếu ứng dụng cần một quy tắc scale theo currency, hãy định nghĩa ở domain layer hoặc money policy. Không giả định mọi currency đều có hai chữ số thập phân. Cũng không dùng format hiển thị theo locale như 1.250,00 ₫ làm dữ liệu trao đổi máy đọc được.
+If the application needs a scale rule per currency, define it in the domain layer or money policy. Never assume every currency has two decimal digits. Also never use locale display formats like `1.250,00 ₫` as machine-readable exchange data.
 
-### 3.6. Làm tròn là quyết định nghiệp vụ
+### 3.6. Rounding Is a Business Decision
 
-Các phép chia có thể tạo decimal vô hạn. Cần chỉ định scale và rounding mode ở đúng bước nghiệp vụ:
+Division operations can produce non-terminating decimals. Specify scale and rounding mode at the right business step:
 
 ```java
 BigDecimal taxRate = new BigDecimal("0.10");
@@ -248,11 +248,11 @@ BigDecimal tax = new BigDecimal("19.95")
     .setScale(2, RoundingMode.HALF_UP);
 ```
 
-Không để serializer tự làm tròn số tiền. Serialization nên biểu diễn giá trị đã được domain quyết định. Nếu làm tròn trong custom serializer, các đường ghi khác như database, message hoặc export có thể tạo kết quả khác nhau.
+Do not let the serializer round monetary amounts itself. Serialization should reflect the value already decided by the domain. If rounding occurs in a custom serializer, other output paths like databases, messages, or exports can produce different results.
 
-### 3.7. Cấu hình Jackson cho BigDecimal
+### 3.7. Configuring Jackson for `BigDecimal`
 
-Với field có kiểu BigDecimal, Jackson Databind có thể serialize thành JSON number và deserialize trực tiếp về BigDecimal:
+For fields typed as `BigDecimal`, Jackson Databind can serialize to a JSON number and deserialize directly back into `BigDecimal`:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -276,7 +276,7 @@ Payment payment = mapper.readValue(
 );
 ```
 
-Với untyped data như Object hoặc Map<String, Object>, JSON floating number có thể được ánh xạ thành Double theo mặc định. Nếu cần dùng BigDecimal cho floating values trong untyped binding, cân nhắc USE_BIG_DECIMAL_FOR_FLOATS:
+For untyped data like `Object` or `Map<String, Object>`, JSON floating numbers may map to `Double` by default. If `BigDecimal` is needed for floating values in untyped binding, consider `USE_BIG_DECIMAL_FOR_FLOATS`:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -284,22 +284,22 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Cấu hình này ảnh hưởng untyped number handling; nó không thay thế việc khai báo field nghiệp vụ bằng BigDecimal. Hãy kiểm tra kiểu thực tế khi đọc vào Map hoặc Object.
+This setting affects untyped number handling; it does not replace declaring business fields as `BigDecimal`. Check the actual runtime types when reading into a `Map` or `Object`.
 
-### 3.8. Kiểm thử số tiền
+### 3.8. Testing Monetary Amounts
 
-Fixture cần có các trường hợp:
+Fixtures should include cases for:
 
-- Giá trị nhỏ như 0.01.
-- Giá trị có trailing zero như 19.9500.
-- Giá trị lớn.
-- Giá trị âm nếu nghiệp vụ cho phép.
+- Small values like `0.01`.
+- Values with trailing zeros like `19.9500`.
+- Large values.
+- Negative values if permitted by business rules.
 - Zero.
-- Scale khác nhau.
-- Số có exponent notation nếu producer có thể phát.
-- Giá trị vượt giới hạn hoặc sai kiểu.
+- Different scales.
+- Numbers with exponent notation if producers might emit them.
+- Out-of-bounds or mistyped values.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -320,13 +320,13 @@ void preservesMoneyValueAndScaleThroughJson() throws Exception {
 }
 ```
 
-Nếu scale không thuộc contract, bỏ assertion scale và dùng compareTo. Nếu scale có ý nghĩa, giữ assertion riêng như ví dụ.
+If scale is not part of the contract, remove the scale assertion and use `compareTo`. If scale is meaningful, keep the separate assertion as shown.
 
-## 4. Bảo toàn thời điểm và timezone
+## 4. Preserving Timestamps and Timezones
 
-### 4.1. Phân biệt Instant, OffsetDateTime và LocalDateTime
+### 4.1. Distinguishing `Instant`, `OffsetDateTime`, and `LocalDateTime`
 
-Ba kiểu thường bị nhầm:
+Three frequently confused types:
 
 ```java
 Instant instant = Instant.parse("2026-11-12T03:30:00Z");
@@ -340,17 +340,17 @@ LocalDateTime local = LocalDateTime.parse(
 );
 ```
 
-- Instant xác định một điểm duy nhất trên UTC timeline.
-- OffsetDateTime xác định thời điểm cùng offset.
-- LocalDateTime chỉ là ngày/giờ trên đồng hồ địa phương; nó không xác định duy nhất một instant.
+- `Instant` identifies a unique point on the UTC timeline.
+- `OffsetDateTime` identifies a point in time together with an offset.
+- `LocalDateTime` is only a date/time on a local wall clock; it does not uniquely identify an instant.
 
-2026-11-12T03:30:00Z và 2026-11-12T10:30:00+07:00 là cùng một instant. Nhưng nếu hợp đồng cần giữ offset ban đầu, chỉ so sánh instant là chưa đủ.
+`2026-11-12T03:30:00Z` and `2026-11-12T10:30:00+07:00` represent the exact same instant. However, if the contract must retain the original offset, comparing only instants is insufficient.
 
-LocalDateTime không nên dùng cho event timestamp toàn hệ thống nếu consumer cần biết chính xác thời điểm xảy ra. Nó phù hợp với giờ hẹn địa phương hoặc thời gian trên lịch chưa gắn timezone, nhưng cần một timezone rule riêng khi chuyển thành instant.
+`LocalDateTime` should not be used for system-wide event timestamps when consumers need to know the exact occurrence time. It fits local appointments or calendar times not yet bound to a timezone, though a separate timezone rule is needed when converting to an instant.
 
-### 4.2. Chọn biểu diễn JSON cho timestamp
+### 4.2. Choosing JSON Representations for Timestamps
 
-Dạng ISO-8601 string dễ đọc:
+Readable ISO-8601 string form:
 
 ```json
 {
@@ -358,7 +358,7 @@ Dạng ISO-8601 string dễ đọc:
 }
 ```
 
-Dạng timestamp số:
+Numeric timestamp form:
 
 ```json
 {
@@ -366,20 +366,20 @@ Dạng timestamp số:
 }
 ```
 
-Số timestamp cần quy định rõ epoch và đơn vị:
+Numeric timestamps must clearly specify epoch and units:
 
 - Epoch seconds.
 - Epoch milliseconds.
-- Có fractional seconds hay không.
-- Giá trị có phải UTC không.
+- Whether fractional seconds exist.
+- Whether the value is UTC.
 
-Nếu consumer không biết đơn vị, cùng một số có thể bị hiểu thành thời điểm khác nhau hàng nghìn lần. Với API công khai, ISO-8601 UTC string thường dễ hiểu hơn và tránh mơ hồ đơn vị epoch.
+If consumers do not know the unit, the same number can be misinterpreted by a factor of a thousand. For public APIs, ISO-8601 UTC strings are usually clearer and avoid epoch unit ambiguity.
 
-### 4.3. Đăng ký JavaTimeModule
+### 4.3. Registering `JavaTimeModule`
 
-Jackson dùng module jackson-datatype-jsr310 để hỗ trợ các kiểu java.time.
+Jackson uses the `jackson-datatype-jsr310` module to support `java.time` types.
 
-Maven dependency khi dùng Jackson BOM:
+Maven dependency when using the Jackson BOM:
 
 ```xml
 <dependency>
@@ -388,7 +388,7 @@ Maven dependency khi dùng Jackson BOM:
 </dependency>
 ```
 
-Cấu hình mapper:
+Mapper configuration:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -397,13 +397,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Với cấu hình này, các kiểu Java Time thường được ghi dưới dạng chuỗi ISO thay vì timestamp dạng số/array. Hình dạng chính xác tùy kiểu dữ liệu và version/module; hãy lưu fixture cho từng kiểu được dùng.
+With this setup, Java Time types are typically written as ISO strings instead of numeric/array timestamps. Exact shapes depend on the data type and version/module; keep fixtures for each type used.
 
-Nếu dùng Spring Boot, mapper có thể được auto-configure và module được tự đăng ký qua dependency. Tránh tạo mapper mới ngoài cấu hình ứng dụng nếu muốn giữ cùng behavior.
+With Spring Boot, the mapper may be auto-configured and the module auto-registered via dependencies. Avoid creating separate mappers outside the application configuration if you want consistent behavior.
 
-### 4.4. Instant là lựa chọn tốt cho thời điểm sự kiện
+### 4.4. `Instant` Is a Good Choice for Event Timestamps
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record AuditEvent(
@@ -421,9 +421,9 @@ JSON:
 }
 ```
 
-Instant không lưu timezone vùng hoặc offset ban đầu; nó lưu thời điểm trên timeline. Nếu nghiệp vụ cần biết người dùng nhập giờ ở vùng nào, lưu thêm zone ID hoặc offset như một field riêng.
+`Instant` does not store a region timezone or original offset; it stores a point on the timeline. If business rules need to know which region the user entered the time in, store the zone ID or offset as a separate field.
 
-Ví dụ lịch hẹn:
+Appointment example:
 
 ```java
 public record Appointment(
@@ -441,33 +441,33 @@ JSON:
 }
 ```
 
-Khi chuyển thành Instant, dùng ZoneId tương ứng và xác định chính sách cho thời điểm ambiguous hoặc nonexistent do daylight saving time ở những vùng có DST. Không giả định LocalDateTime tự mang timezone.
+When converting to `Instant`, use the corresponding `ZoneId` and define a policy for ambiguous or nonexistent times caused by daylight saving time in regions with DST. Do not assume `LocalDateTime` inherently carries a timezone.
 
-### 4.5. Offset không giống timezone region
+### 4.5. Offsets Are Not Timezone Regions
 
-Offset như +07:00 chỉ là độ lệch so với UTC tại một thời điểm. Zone ID như Asia/Ho_Chi_Minh đại diện cho bộ quy tắc thời gian của vùng, có thể bao gồm thay đổi lịch sử hoặc chính sách tương lai.
+An offset like `+07:00` is only the difference from UTC at a specific instant. A Zone ID like `Asia/Ho_Chi_Minh` represents a region's set of time rules, which can include historical changes or future policies.
 
-Nếu chỉ cần biết instant, lưu Instant. Nếu cần giữ offset do client gửi, lưu OffsetDateTime. Nếu cần tái tạo lịch địa phương theo quy tắc vùng, lưu zone ID cùng local date/time hoặc mô hình thời gian phù hợp.
+If you only need the instant, store `Instant`. If you need to preserve the client-sent offset, store `OffsetDateTime`. If you need to reconstruct local schedules under regional rules, store the zone ID alongside local date/time or an appropriate time model.
 
-Đừng chỉ lưu +07:00 nếu nghiệp vụ cần quy tắc vùng. Cũng đừng dùng timezone của máy chủ làm timezone mặc định ngầm cho mọi payload.
+Do not store just `+07:00` if business logic requires regional rules. Also never use the server's local timezone as an implicit default across payloads.
 
-### 4.6. Precision phần giây
+### 4.6. Sub-Second Precision
 
-Java Instant hỗ trợ nanosecond precision. Hệ thống khác có thể chỉ giữ milliseconds hoặc microseconds. Khi serialize rồi deserialize trong Jackson, cần xác định precision hợp đồng và kiểm thử.
+Java `Instant` supports nanosecond precision. Other systems may retain only milliseconds or microseconds. When serializing and deserializing with Jackson, define the contract precision and test it.
 
-Ví dụ:
+Example:
 
 ```java
 Instant original = Instant.parse("2026-11-12T03:30:00.123456789Z");
 ```
 
-Nếu database column chỉ giữ milliseconds, dữ liệu có thể bị truncate trước khi Jackson đọc lại. Nếu client parse timestamp thành kiểu chỉ giữ milliseconds, precision cũng có thể mất ở client.
+If a database column retains only milliseconds, data can be truncated before Jackson reads it back. If a client parses timestamps into a millisecond-only type, precision can also be lost on the client.
 
-Không dùng string comparison nếu hợp đồng chỉ yêu cầu cùng instant sau khi làm tròn đến precision đã công bố. Nhưng nếu API phải giữ nanoseconds, kiểm tra cả fractional digits và giá trị sau parse.
+Do not use string comparison if the contract only requires the same instant after rounding to the published precision. However, if the API must retain nanoseconds, check both fractional digits and parsed values.
 
-### 4.7. @JsonFormat và định dạng tường minh
+### 4.7. `@JsonFormat` and Explicit Formats
 
-Có thể dùng @JsonFormat khi contract yêu cầu một pattern cụ thể:
+`@JsonFormat` can be used when the contract requires a specific pattern:
 
 ```java
 public record LegacyEvent(
@@ -479,13 +479,13 @@ public record LegacyEvent(
 ) {}
 ```
 
-Cần cẩn thận với pattern không chứa offset/timezone. Một timestamp chỉ có ngày giờ không thể tự xác định instant. Nếu pattern custom được dùng, hãy ghi rõ timezone/offset policy và test parse/serialize hai chiều.
+Be careful with patterns lacking an offset/timezone. A date-time-only timestamp cannot uniquely determine an instant. If a custom pattern is used, document the timezone/offset policy and test two-way parsing/serialization.
 
-Không trộn nhiều format cho cùng field mà không có migration policy. Nếu cần đọc cả timestamp số cũ và ISO string mới, dùng DTO version hoặc custom deserializer có kiểm soát.
+Do not mix multiple formats on the same field without a migration policy. If reading both old numeric timestamps and new ISO strings is needed, use versioned DTOs or a controlled custom deserializer.
 
-### 4.8. Kiểm thử thời điểm
+### 4.8. Testing Timestamps
 
-Một test cho Instant:
+A test for `Instant`:
 
 ```java
 @Test
@@ -503,7 +503,7 @@ void preservesInstantThroughJson() throws Exception {
 }
 ```
 
-Với OffsetDateTime, nếu cần giữ offset ban đầu, kiểm tra cả offset:
+For `OffsetDateTime`, if retaining the original offset is required, check the offset as well:
 
 ```java
 assertEquals(
@@ -512,33 +512,33 @@ assertEquals(
 );
 ```
 
-Nếu chỉ cần cùng instant, so sánh toInstant. Nếu cần cùng local wall time và zone ID, kiểm tra các thành phần đó riêng. Assertion phải phản ánh contract thay vì chọn phép so sánh tiện nhất.
+If only the same instant is required, compare `toInstant`. If the same local wall time and zone ID are needed, check those components individually. Assertions must reflect the contract rather than choosing the most convenient comparison.
 
-## 5. Bảo toàn mã định danh
+## 5. Preserving Identifiers
 
-### 5.1. ID là mã, không phải số học
+### 5.1. IDs Are Codes, Not Arithmetic Numbers
 
-Các giá trị như:
+Values such as:
 
-- Customer code "0001042".
-- Account number "001234567890".
-- Postal code "700000".
-- Product SKU "000-A12".
-- UUID "8f14e45f-ea4a-4f2b-9a3b-8c0e2f4d6a10".
+- Customer code `"0001042"`.
+- Account number `"001234567890"`.
+- Postal code `"700000"`.
+- Product SKU `"000-A12"`.
+- UUID `"8f14e45f-ea4a-4f2b-9a3b-8c0e2f4d6a10"`.
 
-thường là định danh. Không cộng, trừ hoặc nhân chúng. Dùng String giúp giữ nguyên số 0 đầu, dấu gạch nối và chữ cái.
+are typically identifiers. You do not add, subtract, or multiply them. Using `String` preserves leading zeros, hyphens, and letters.
 
-Nếu đọc "0001042" thành integer 1042, thông tin ban đầu đã mất. Khi serialize lại, Jackson không thể biết có bao nhiêu số 0 cần thêm.
+If `"0001042"` is read into integer `1042`, the original information is lost. When serializing back, Jackson cannot know how many zeros to prepend.
 
-### 5.2. Số nguyên lớn và JavaScript Number
+### 5.2. Large Integers and JavaScript `Number`
 
-Java long có thể chứa số nguyên lớn hơn giới hạn integer an toàn của JavaScript Number. JavaScript Number chỉ biểu diễn chính xác mọi integer trong khoảng:
+Java `long` can hold integers larger than JavaScript `Number`'s safe integer range. JavaScript `Number` accurately represents every integer only within:
 
 ```text
--(2^53 - 1) đến +(2^53 - 1)
+-(2^53 - 1) to +(2^53 - 1)
 ```
 
-Nếu API gửi ID dạng JSON number vượt giới hạn này, client JavaScript có thể làm tròn khi parse JSON. Ví dụ:
+If an API sends IDs as JSON numbers beyond this limit, JavaScript clients can round them when parsing JSON. For example:
 
 ```json
 {
@@ -546,9 +546,9 @@ Nếu API gửi ID dạng JSON number vượt giới hạn này, client JavaScri
 }
 ```
 
-Một Java backend có thể deserialize chính xác vào long, nhưng trình duyệt hoặc Node.js dùng JSON.parse có thể không giữ nguyên integer đó.
+A Java backend can deserialize this accurately into `long`, but a browser or Node.js using `JSON.parse` may fail to preserve that exact integer.
 
-Với ID lớn được trao đổi qua nhiều ngôn ngữ, JSON string thường an toàn hơn:
+For large IDs exchanged across multiple languages, JSON strings are usually safer:
 
 ```json
 {
@@ -556,11 +556,11 @@ Với ID lớn được trao đổi qua nhiều ngôn ngữ, JSON string thườ
 }
 ```
 
-Đây là quyết định wire contract. Nếu field hiện tại là number, đổi thành string là breaking change đối với client cần migration/versioning.
+This is a wire contract decision. If the current field is a number, changing it to a string is a breaking change requiring client migration/versioning.
 
-### 5.3. Serialize Long thành string khi contract yêu cầu
+### 5.3. Serializing `Long` as String When Required by the Contract
 
-Nếu domain dùng Long nhưng JSON contract yêu cầu ID dạng string, có thể dùng DTO String:
+If the domain uses `Long` but the JSON contract requires string IDs, a `String` DTO can be used:
 
 ```java
 public record CustomerResponse(
@@ -578,7 +578,7 @@ new CustomerResponse(
 );
 ```
 
-Hoặc dùng serializer ToStringSerializer cho field:
+Or use `ToStringSerializer` on the field:
 
 ```java
 public record CustomerResponse(
@@ -588,11 +588,11 @@ public record CustomerResponse(
 ) {}
 ```
 
-Cách DTO String thường làm wire type rõ ràng hơn. Khi đọc lại, dùng Long.parseLong ở boundary nếu domain thật sự cần Long; validate range và format trước khi chuyển đổi.
+The `String` DTO approach usually makes the wire type clearer. When reading back, use `Long.parseLong` at the boundary if the domain genuinely requires `Long`; validate range and format before converting.
 
-### 5.4. UUID và mã có format cố định
+### 5.4. UUIDs and Fixed-Format Codes
 
-UUID nên được trao đổi dưới dạng string canonical:
+UUIDs should be exchanged as canonical strings:
 
 ```java
 UUID id = UUID.fromString(
@@ -600,13 +600,13 @@ UUID id = UUID.fromString(
 );
 ```
 
-Jackson có thể serialize UUID thành chuỗi. Nếu ứng dụng yêu cầu chữ thường, dạng có dấu gạch nối hoặc một representation riêng, hãy quy định trong contract và test output.
+Jackson can serialize `UUID` into a string. If the application requires lowercase, hyphenated form, or a specific representation, specify it in the contract and test the output.
 
-Đừng chuẩn hóa ID bằng cách trim, uppercase/lowercase hoặc bỏ dấu phân cách nếu hệ thống nguồn xem các ký tự đó có ý nghĩa. Một số loại identifier không phân biệt hoa thường, nhưng đó phải là quy tắc của chính identifier chứ không phải giả định chung.
+Do not normalize IDs by trimming, uppercasing/lowercasing, or stripping separators if the source system considers those characters significant. Some identifier types are case-insensitive, but that must be a rule of the identifier itself rather than a general assumption.
 
-### 5.5. Value object cho ID
+### 5.5. Value Objects for IDs
 
-Có thể tạo kiểu riêng để tránh truyền nhầm các loại ID:
+Dedicated types can be created to prevent passing the wrong kind of ID:
 
 ```java
 public record CustomerId(String value) {
@@ -619,7 +619,7 @@ public record CustomerId(String value) {
 }
 ```
 
-Một cách ánh xạ scalar JSON string là dùng @JsonValue và @JsonCreator:
+One way to map a scalar JSON string is with `@JsonValue` and `@JsonCreator`:
 
 ```java
 public record CustomerId(String value) {
@@ -644,13 +644,13 @@ JSON:
 }
 ```
 
-Field Java có thể dùng CustomerId, nhưng wire representation vẫn là string. Cần kiểm thử cả deserialize và serialize, đặc biệt với null, empty, whitespace và mã không hợp lệ.
+The Java field can use `CustomerId`, while the wire representation stays a string. Test both deserialization and serialization, especially with null, empty, whitespace, and invalid codes.
 
-### 5.6. Không dùng ID làm key số nếu cần giữ lexical form
+### 5.6. Do Not Use Numeric Keys for IDs If Lexical Form Matters
 
-JSON object property name luôn là string. Tuy nhiên, nếu code parse Map key thành Integer hoặc Long, lexical form có thể bị mất.
+JSON object property names are always strings. However, if code parses `Map` keys into `Integer` or `Long`, the lexical form can be lost.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -661,11 +661,11 @@ Ví dụ:
 }
 ```
 
-Nếu chuyển key sang integer, hai key có thể trở thành cùng giá trị số 12. Dùng Map<String, ...> nếu key là mã. Nếu cần custom key type, viết key deserializer giữ nguyên chuỗi và validate format.
+If keys are converted to integers, both keys can collapse to the numeric value `12`. Use `Map<String, ...>` if keys are codes. If a custom key type is needed, write a key deserializer that preserves the original string and validates format.
 
-## 6. Đặt tiền, thời điểm và ID trong cùng một DTO
+## 6. Putting Money, Timestamps, and IDs Together in One DTO
 
-Một model payment có thể định nghĩa:
+A payment model can be defined as:
 
 ```java
 public record PaymentEvent(
@@ -689,18 +689,18 @@ JSON contract:
 }
 ```
 
-Các lựa chọn có chủ đích:
+Intentional choices:
 
-- ID là string để giữ format và tránh giới hạn integer an toàn của client.
-- Amount là decimal, không qua double.
-- Currency là mã ISO 4217.
-- Timestamp là ISO-8601 UTC string để tránh mơ hồ đơn vị epoch.
+- IDs are strings to preserve formatting and avoid client safe-integer limits.
+- Amount is decimal, bypassing `double`.
+- Currency is an ISO 4217 code.
+- Timestamp is an ISO-8601 UTC string to avoid epoch unit ambiguity.
 
-DTO không nên chứa format hiển thị theo locale. Ví dụ 1.250,00 ₫ phù hợp UI nhưng không phù hợp làm wire value nếu consumer cần tính toán.
+DTOs should not contain locale display formatting. For instance, `1.250,00 ₫` fits UI display but not wire values if consumers must compute with them.
 
-## 7. Cấu hình ObjectMapper nhất quán
+## 7. Consistent `ObjectMapper` Configuration
 
-Một mapper cho model trên:
+A mapper for the model above:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -709,11 +709,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Nếu ứng dụng có Spring Boot, hãy dùng mapper do application context quản lý và đăng ký module theo cơ chế cấu hình chung. Không tạo mapper riêng cho một controller nếu nó có feature khác với mapper được dùng ở nơi khác.
+In a Spring Boot application, use the mapper managed by the application context and register modules through shared configuration mechanisms. Do not create a custom mapper for one controller if it has features differing from the mapper used elsewhere.
 
-Sau khi mapper được sử dụng, tránh thay đổi cấu hình tùy tiện. Tạo mapper, đăng ký module và cấu hình feature trong startup; sau đó tái sử dụng thread-safe mapper.
+Once the mapper is in use, avoid mutating its configuration. Build the mapper, register modules, and configure features at startup; then reuse the thread-safe mapper.
 
-Có thể tạo ObjectReader/ObjectWriter theo type hoặc feature riêng nếu endpoint có contract khác:
+You can create typed `ObjectReader`/`ObjectWriter` instances or per-feature variants if an endpoint has a different contract:
 
 ```java
 ObjectWriter paymentWriter =
@@ -723,13 +723,13 @@ ObjectReader paymentReader =
     mapper.readerFor(PaymentEvent.class);
 ```
 
-Reader/writer giúp đóng gói kiểu đích và một số cấu hình cho boundary cụ thể. Chúng không thay thế việc xác định schema.
+Readers/writers encapsulate the target type and certain configurations for a specific boundary. They do not substitute for defining the schema.
 
-## 8. Custom serializer/deserializer chỉ khi hợp đồng cần
+## 8. Custom Serializers/Deserializers Only When Required by the Contract
 
-Nếu Money có wire format đặc biệt, có thể viết serializer/deserializer. Tuy nhiên, không nên tạo custom code khi BigDecimal và DTO đơn giản đã đáp ứng contract.
+If `Money` has a special wire format, a custom serializer/deserializer can be written. However, avoid writing custom code when `BigDecimal` and a simple DTO already satisfy the contract.
 
-Ví dụ serializer Money thành object có amount và currency:
+Example serializing `Money` into an object with `amount` and `currency`:
 
 ```java
 public final class MoneySerializer
@@ -752,7 +752,7 @@ public final class MoneySerializer
 }
 ```
 
-Deserializer cần đọc đúng kiểu decimal, không chuyển qua double:
+The deserializer must read the proper decimal type, without converting via `double`:
 
 ```java
 public final class MoneyDeserializer
@@ -775,13 +775,13 @@ public final class MoneyDeserializer
 }
 ```
 
-Ví dụ này minh họa mapping cơ bản; code production cần kiểm tra field thiếu/null, node sai kiểu, precision, currency hợp lệ và exception message. Nếu cần hỗ trợ schema cũ, deserializer phải có policy rõ thay vì âm thầm đoán.
+This example illustrates basic mapping; production code must check missing/null fields, wrong node types, precision, valid currencies, and exception messages. If legacy schemas must be supported, the deserializer must have an explicit policy instead of silently guessing.
 
-Với timestamp custom, tránh dùng timezone mặc định của JVM. Với ID custom, giữ chuỗi gốc và validate thay vì parse thành số nếu mã không có semantics số học.
+For custom timestamps, avoid using the JVM default timezone. For custom IDs, preserve the original string and validate instead of parsing as numbers when codes lack numeric semantics.
 
-## 9. Round-trip test cho toàn bộ DTO
+## 9. Round-Trip Test for the Entire DTO
 
-Một test tổng hợp:
+A combined test:
 
 ```java
 class PaymentEventSerializationTest {
@@ -815,36 +815,36 @@ class PaymentEventSerializationTest {
 }
 ```
 
-Test này kiểm tra:
+This test verifies:
 
-- ID có số 0 đầu được giữ nguyên.
-- ID lớn hơn giới hạn integer an toàn của JavaScript vẫn là string.
-- BigDecimal giữ value và scale theo contract.
-- Currency không bị bỏ.
-- Instant giữ đúng nanosecond precision.
+- IDs with leading zeros remain intact.
+- IDs exceeding JavaScript's safe integer range remain strings.
+- `BigDecimal` retains value and scale per the contract.
+- Currency is not dropped.
+- `Instant` preserves full nanosecond precision.
 
-Nếu hợp đồng chỉ yêu cầu giữ giá trị tiền mà không yêu cầu scale, có thể bỏ assertion scale. Nếu timestamp chỉ giữ milliseconds, hãy chuẩn hóa expected đến milliseconds trước khi so sánh và ghi rõ giới hạn đó.
+If the contract only requires preserving monetary value without requiring scale, you can omit the scale assertion. If timestamps only retain milliseconds, normalize expected values to milliseconds before comparing and document that limit.
 
-## 10. Kiểm thử lexical JSON và semantic value
+## 10. Testing Lexical JSON vs. Semantic Values
 
-Có hai loại kiểm thử khác nhau.
+There are two distinct kinds of tests.
 
-**Lexical/contract test** kiểm tra JSON có đúng kiểu và hình dạng đã công bố:
+**Lexical/contract tests** verify the JSON has the published types and shape:
 
-- paymentId là string.
-- amount là number hoặc string theo contract.
-- currency là string.
-- occurredAt là ISO string hoặc timestamp số theo contract.
-- Không xuất hiện field ngoài ý muốn.
+- `paymentId` is a string.
+- `amount` is a number or string per the contract.
+- `currency` is a string.
+- `occurredAt` is an ISO string or numeric timestamp per the contract.
+- No unexpected fields appear.
 
-**Semantic round-trip test** đọc JSON trở lại object và so sánh ý nghĩa:
+**Semantic round-trip tests** read the JSON back into objects and compare meaning:
 
-- Decimal đúng giá trị/scale.
-- Instant đúng thời điểm/precision.
-- ID giữ nguyên ký tự.
-- Currency giữ đúng mã.
+- Decimal has exact value/scale.
+- Instant has exact point in time/precision.
+- IDs retain exact characters.
+- Currency retains exact code.
 
-Ví dụ kiểm tra tree:
+Example tree verification:
 
 ```java
 JsonNode tree = mapper.readTree(json);
@@ -856,25 +856,25 @@ assertTrue(tree.get("currency").isTextual());
 assertTrue(tree.get("occurredAt").isTextual());
 ```
 
-Tree test xác nhận wire types. Nó không thay thế deserialize test. Một field có thể là string đúng kiểu nhưng chứa ID đã bị chuẩn hóa sai; semantic assertion mới phát hiện được điều đó.
+Tree tests verify wire types. They do not replace deserialization tests. A field can be a string of the right type yet hold an improperly normalized ID; semantic assertions catch that.
 
-## 11. Test dữ liệu biên và trường hợp lỗi
+## 11. Testing Boundary Data and Error Cases
 
-Không chỉ test một payment mẫu. Nên lưu fixture cho:
+Do not test only one sample payment. Maintain fixtures for:
 
-| Nhóm | Dữ liệu cần thử |
+| Group | Data to Test |
 | --- | --- |
-| Money | zero, âm, số lớn, scale 0/2/4, trailing zero, decimal exponent |
-| Currency | mã hợp lệ, mã không hỗ trợ, thiếu currency |
-| Instant | UTC, offset, fractional seconds, thời điểm trước epoch |
-| LocalDate | cuối tháng, năm nhuận, ngày không hợp lệ |
-| LocalDateTime | thiếu zone, zone ID sai, giờ ambiguous nếu có chuyển DST |
-| ID | số 0 đầu, chữ hoa/thường, dấu gạch nối, Unicode nếu contract cho phép |
-| Long ID | giá trị sát và vượt ±(2^53−1) |
-| Missing/null | field thiếu, null tường minh, empty string |
-| Invalid | number sai kiểu, timestamp sai format, ID rỗng |
+| Money | zero, negative, large numbers, scale 0/2/4, trailing zeros, decimal exponents |
+| Currency | valid codes, unsupported codes, missing currency |
+| Instant | UTC, offsets, fractional seconds, pre-epoch timestamps |
+| LocalDate | month-end, leap year, invalid dates |
+| LocalDateTime | missing zone, invalid zone ID, ambiguous times during DST transitions |
+| ID | leading zeros, uppercase/lowercase, hyphens, Unicode if permitted by contract |
+| Long ID | values near and beyond ±(2^53−1) |
+| Missing/null | absent field, explicit null, empty string |
+| Invalid | wrong number type, malformed timestamp, empty ID |
 
-Ví dụ test ID không được trim:
+Example testing that IDs are not trimmed:
 
 ```java
 @Test
@@ -889,11 +889,11 @@ void preservesIdentifierCharacters() throws Exception {
 }
 ```
 
-Nếu contract không cho phép whitespace đầu/cuối, test đúng phải xác nhận input bị từ chối hoặc được normalize theo quy tắc công khai. Không để serializer tự thay đổi ID.
+If the contract forbids leading/trailing whitespace, the proper test should verify the input is rejected or normalized according to published rules. Never let the serializer alter IDs implicitly.
 
-## 12. Đừng nhầm null, zero và missing
+## 12. Do Not Confuse Null, Zero, and Missing
 
-Với tiền, các trạng thái sau có thể khác nhau:
+For money, the following states can differ:
 
 ```json
 {}
@@ -917,94 +917,94 @@ Với tiền, các trạng thái sau có thể khác nhau:
 }
 ```
 
-- Missing có thể nghĩa là field chưa được cung cấp.
-- Null có thể nghĩa là không xác định hoặc không áp dụng.
-- Zero là giá trị tiền bằng không.
-- 0.00 có thể mang scale 2 theo contract.
+- Missing may mean the field was not provided.
+- Null may mean undefined or not applicable.
+- Zero is a monetary value of zero.
+- `0.00` may carry scale 2 per the contract.
 
-Với timestamp, missing khác null và khác epoch zero. Với ID, empty string không tương đương với null hoặc field bị thiếu.
+For timestamps, missing differs from null and from epoch zero. For IDs, an empty string is not equivalent to null or a missing field.
 
-Không dùng primitive long hoặc double nếu cần phân biệt missing/null với zero. Dùng wrapper type hoặc DTO có presence semantics phù hợp, rồi validate tại boundary.
+Do not use primitive `long` or `double` if you need to distinguish missing/null from zero. Use wrapper types or DTOs with suitable presence semantics, then validate at the boundary.
 
-## 13. Kiểm tra dữ liệu qua nhiều hệ thống
+## 13. Verifying Data Across Multiple Systems
 
-Một vòng Java-to-Java không đủ nếu JSON được tiêu thụ bởi JavaScript, Python, Go, database JSON column hoặc message broker.
+A Java-to-Java round-trip is insufficient if the JSON is consumed by JavaScript, Python, Go, database JSON columns, or message brokers.
 
-Các consumer có thể khác nhau về:
+Consumers may differ in:
 
-- Precision của số.
-- Kiểu integer/decimal.
-- Timezone và timestamp parser.
-- Cách xử lý fractional seconds.
-- Chuẩn hóa UUID.
-- String Unicode.
-- Missing/null/default.
-- Kiểu Map key.
+- Number precision.
+- Integer/decimal types.
+- Timezone and timestamp parsers.
+- Handling of fractional seconds.
+- UUID normalization.
+- Unicode strings.
+- Missing/null/default handling.
+- Map key types.
 
-Vì vậy, nếu API có nhiều consumer, hãy lưu contract fixture dùng chung hoặc tạo contract test ở mỗi client. Với JavaScript, test đặc biệt các ID lớn và decimal. Nếu dùng decimal library phía client, bảo đảm parser không chuyển qua Number trước khi tạo decimal object.
+Therefore, if an API has multiple consumers, maintain shared contract fixtures or write contract tests in each client. With JavaScript, specifically test large IDs and decimals. If using a client-side decimal library, ensure the parser does not go through `Number` before constructing the decimal object.
 
-Với database, kiểm tra column type và precision/scale. Lưu BigDecimal vào column decimal phù hợp; nếu column là floating type, dữ liệu có thể mất precision trước khi Jackson đọc lại.
+With databases, check column types and precision/scale. Store `BigDecimal` in an appropriate `decimal` column; if the column is a floating type, data can lose precision before Jackson reads it again.
 
-Với timestamp database, kiểm tra column type có timezone hay không và driver/JPA mapping có chuyển đổi theo session timezone không. Với ID, giữ column kiểu string/varchar nếu mã có lexical format hoặc số 0 đầu.
+With database timestamps, verify whether the column type includes a timezone and whether the driver/JPA mapping converts using session timezones. With IDs, keep columns as string/varchar if codes have lexical formats or leading zeros.
 
-## 14. Migration khi hợp đồng hiện tại đã sai
+## 14. Migrating When Current Contracts Are Broken
 
-Nếu API trước đây đã phát tiền dưới dạng double, timestamp không có timezone hoặc ID dưới dạng number lớn, thay đổi trực tiếp có thể làm client cũ lỗi.
+If an API previously emitted money as `double`, timestamps without timezones, or IDs as large numbers, changing directly can break existing clients.
 
-Quy trình an toàn:
+Safe process:
 
-1. Ghi lại wire format cũ và các lỗi đã tồn tại.
-2. Xác định dữ liệu nào đã được lưu hoặc consumer nào đang dùng.
-3. Định nghĩa schema mới với decimal, timestamp và ID semantics rõ.
-4. Tạo DTO/version mới hoặc endpoint version mới nếu wire type thay đổi.
-5. Hỗ trợ đọc payload cũ trong giai đoạn chuyển tiếp.
-6. Viết migration test bằng fixture lịch sử.
-7. Cập nhật client và tài liệu contract.
-8. Theo dõi consumer cũ trước khi ngừng phát format cũ.
+1. Document the old wire format and existing bugs.
+2. Identify what data is already stored or which consumers are active.
+3. Define the new schema with clear decimal, timestamp, and ID semantics.
+4. Create new DTOs/versions or a new endpoint version if wire types change.
+5. Support reading old payloads during the transition period.
+6. Write migration tests using historical fixtures.
+7. Update clients and contract documentation.
+8. Monitor old consumers before retiring the old format.
 
-Không đổi JSON number thành string, milliseconds thành ISO string hoặc Long thành String mà không xem đó là thay đổi hợp đồng. JsonAlias chỉ giải quyết tên property; nó không tự giải quyết đổi kiểu hoặc đổi semantics.
+Never switch JSON number to string, milliseconds to ISO string, or `Long` to `String` without treating it as a contract change. `@JsonAlias` only handles property names; it does not handle type or semantic changes.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Tổng tiền thành 0.30000000000000004 | Dùng double cho decimal | Dùng BigDecimal từ string hoặc JSON decimal |
-| BigDecimal round-trip không bằng equals | Scale khác nhau | Xác định scale contract; dùng compareTo nếu chỉ cần numeric equality |
-| Tiền mất currency | Chỉ serialize amount | Dùng Money gồm amount và currency |
-| Decimal bị làm tròn ở client | Client parse JSON number thành binary Number | Dùng decimal parser hoặc string contract có version |
-| Timestamp lệch nhiều giờ | LocalDateTime hoặc timezone mặc định | Dùng Instant/offset và contract timezone rõ |
-| Timestamp mất phần lẻ giây | Database/client/parser giới hạn precision | Chốt precision và test end-to-end |
-| Timestamp số bị hiểu sai | Không quy định seconds hay milliseconds | Công bố epoch unit hoặc dùng ISO string |
-| ID mất số 0 đầu | Parse ID thành number | Dùng String/value object |
-| ID lớn bị đổi ở JavaScript | Number vượt integer safe range | Gửi ID dưới dạng JSON string |
-| UUID đổi format | Normalize không theo contract | Chốt canonical representation và test |
-| Map key "0012" bị gộp với "12" | Parse key thành integer | Giữ key là String |
-| Missing và null bị gộp | DTO/default/coercion không rõ | Test presence semantics và validate |
-| Round-trip pass nhưng client vẫn sai | Chỉ test Java mapper | Contract test với wire type và consumer thực tế |
+| Total becomes `0.30000000000000004` | Used `double` for decimal | Use `BigDecimal` from string or JSON decimal |
+| `BigDecimal` round-trip fails `equals` | Different scales | Define scale contract; use `compareTo` if only numeric equality is needed |
+| Money loses currency | Serialized only amount | Use `Money` containing amount and currency |
+| Decimal rounded on client | Client parsed JSON number into binary `Number` | Use decimal parser or versioned string contract |
+| Timestamp shifted by hours | `LocalDateTime` or default timezone | Use `Instant`/offset and explicit timezone contract |
+| Timestamp loses sub-second fraction | Database/client/parser precision limit | Lock down precision and test end-to-end |
+| Numeric timestamp misinterpreted | Unspecified seconds vs. milliseconds | Publish epoch unit or use ISO string |
+| ID loses leading zeros | Parsed ID as number | Use `String`/value object |
+| Large ID altered in JavaScript | Number exceeded safe integer range | Send ID as JSON string |
+| UUID changes format | Uncontracted normalization | Lock down canonical representation and test |
+| Map key `"0012"` merged with `"12"` | Parsed key as integer | Keep key as `String` |
+| Missing and null conflated | Unclear DTO/default/coercion | Test presence semantics and validate |
+| Round-trip passes but client fails | Tested only Java mapper | Contract test with wire types and actual consumers |
 
-## 16. Quy trình thiết kế và kiểm thử
+## 16. Design and Testing Workflow
 
-Khi xây dựng DTO JSON có tiền, thời điểm và ID:
+When designing JSON DTOs containing money, timestamps, and IDs:
 
-1. Xác định semantics nghiệp vụ của từng field.
-2. Chọn kiểu Java chính xác: BigDecimal, Instant/OffsetDateTime và String/value object cho ID.
-3. Chốt JSON type cho từng field: number hay string.
-4. Chốt currency, scale, rounding và decimal precision.
-5. Chốt timestamp format, timezone/offset, epoch unit và fractional precision.
-6. Chốt lexical form của ID, bao gồm số 0 đầu và case.
-7. Cấu hình ObjectMapper cùng JavaTimeModule và date feature trong startup.
-8. Dùng DTO/value object thay vì format hiển thị theo locale.
-9. Viết round-trip test cho semantic values.
-10. Viết contract test cho JSON token types và property names.
-11. Lưu fixture cho giá trị biên, missing/null và invalid input.
-12. Kiểm thử với consumer ngoài Java nếu API được chia sẻ.
-13. Kiểm tra database column precision/scale, timezone và identifier type.
-14. Version hóa nếu cần đổi wire type hoặc semantics.
-15. Lưu lại contract và fixture để tránh regression trong lần nâng Jackson tiếp theo.
+1. Identify the business semantics of each field.
+2. Choose exact Java types: `BigDecimal`, `Instant`/`OffsetDateTime`, and `String`/value objects for IDs.
+3. Lock down the JSON type for each field: number or string.
+4. Lock down currency, scale, rounding, and decimal precision.
+5. Lock down timestamp format, timezone/offset, epoch unit, and fractional precision.
+6. Lock down the lexical form of IDs, including leading zeros and casing.
+7. Configure `ObjectMapper` with `JavaTimeModule` and date features at startup.
+8. Use DTOs/value objects rather than locale display formats.
+9. Write round-trip tests for semantic values.
+10. Write contract tests for JSON token types and property names.
+11. Save fixtures for boundary values, missing/null, and invalid inputs.
+12. Test with non-Java consumers if the API is shared.
+13. Verify database column precision/scale, timezones, and identifier types.
+14. Version the API if wire types or semantics must change.
+15. Keep contracts and fixtures to catch regressions on the next Jackson upgrade.
 
-## 17. Bài thực hành tổng hợp
+## 17. Comprehensive Practice Exercise
 
-Tạo DTO:
+Create the DTO:
 
 ```java
 public record TransferEvent(
@@ -1017,7 +1017,7 @@ public record TransferEvent(
 ) {}
 ```
 
-Dùng dữ liệu:
+Use the data:
 
 ```java
 TransferEvent original = new TransferEvent(
@@ -1030,48 +1030,48 @@ TransferEvent original = new TransferEvent(
 );
 ```
 
-Thực hiện:
+Steps:
 
-1. Cấu hình ObjectMapper với JavaTimeModule.
-2. Tắt WRITE_DATES_AS_TIMESTAMPS nếu contract dùng ISO string.
-3. Serialize TransferEvent thành JSON.
-4. Kiểm tra ba ID đều là JSON string.
-5. Kiểm tra amount là JSON number nếu contract chọn decimal number.
-6. Kiểm tra currency là mã ISO.
-7. Kiểm tra requestedAt là ISO UTC string có precision theo contract.
-8. Deserialize JSON về TransferEvent.
-9. So sánh ID bằng exact string equality.
-10. So sánh BigDecimal bằng compareTo và kiểm tra scale riêng.
-11. So sánh Instant chính xác đến nanoseconds.
-12. Thử thay amount bằng số rất lớn và số có nhiều chữ số thập phân.
-13. Thử amount null, missing, zero và 0.00.
-14. Thử ID có số 0 đầu, khoảng trắng và dấu phân cách.
-15. Thử ID lớn hơn 2^53−1 qua một client JavaScript.
-16. Thử timestamp có offset +07:00 và xác nhận cùng instant.
-17. Thử LocalDateTime không có zone và xác định policy.
-18. Thử payload sai kiểu và xác nhận lỗi được báo rõ.
-19. Lưu JSON fixture làm contract sample.
-20. Chạy lại test sau khi thay đổi Jackson version hoặc DTO.
+1. Configure `ObjectMapper` with `JavaTimeModule`.
+2. Disable `WRITE_DATES_AS_TIMESTAMPS` if the contract uses ISO strings.
+3. Serialize `TransferEvent` to JSON.
+4. Verify all three IDs are JSON strings.
+5. Verify `amount` is a JSON number if the contract chooses decimal numbers.
+6. Verify `currency` is an ISO code.
+7. Verify `requestedAt` is an ISO UTC string with precision matching the contract.
+8. Deserialize the JSON back into `TransferEvent`.
+9. Compare IDs using exact string equality.
+10. Compare `BigDecimal` using `compareTo` and check scale separately.
+11. Compare `Instant` accurately to nanoseconds.
+12. Test replacing `amount` with very large numbers and numbers with many decimal digits.
+13. Test `amount` as null, missing, zero, and `0.00`.
+14. Test IDs with leading zeros, spaces, and separators.
+15. Test IDs larger than `2^53−1` through a JavaScript client.
+16. Test timestamps with offset `+07:00` and verify the same instant.
+17. Test `LocalDateTime` without a zone and define the policy.
+18. Test mistyped payloads and confirm errors are reported clearly.
+19. Save the JSON fixture as a contract sample.
+20. Re-run tests after changing Jackson versions or DTOs.
 
-Bài thực hành hoàn thành khi dữ liệu sau vòng đọc ghi giữ đúng amount/currency/scale, đúng instant/precision và nguyên vẹn từng ký tự ID; đồng thời JSON phát ra đúng wire type mà consumer đã thống nhất.
+The practice is complete when data after a round-trip preserves exact amount/currency/scale, exact instant/precision, and every single character of IDs, while the emitted JSON matches the wire types agreed upon with consumers.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key Takeaways
 
-- Jackson không thể phục hồi precision hoặc ký tự đã mất trước khi serialization.
-- Dùng BigDecimal cho tiền; tạo từ string hoặc deserialize trực tiếp, tránh đi qua double.
-- BigDecimal có value và scale; chọn compareTo hay equals theo contract.
-- Tiền cần currency cùng amount; rounding là quyết định nghiệp vụ, không phải việc của serializer.
-- JSON number và string là hai wire type khác nhau; chọn theo khả năng của consumer.
-- Dùng Instant cho thời điểm tuyệt đối; OffsetDateTime khi cần giữ offset; LocalDateTime không tự xác định instant.
-- Công bố timezone, epoch unit và precision phần giây.
-- Dùng JavaTimeModule và cấu hình date serialization nhất quán.
-- ID là mã, thường nên là String/value object; giữ số 0 đầu, case và dấu phân cách.
-- ID lớn hơn giới hạn integer an toàn của JavaScript nên được truyền dưới dạng string.
-- Không parse Map key dạng mã thành number nếu lexical form có ý nghĩa.
-- Phân biệt missing, null, zero và empty.
-- Kiểm tra cả semantic round-trip lẫn JSON contract/token type.
-- Test với consumer ngoài Java và database thực tế khi dữ liệu đi qua nhiều hệ thống.
-- Thay đổi wire type cần versioning/migration, không chỉ sửa annotation.
-- Lưu fixture biên để phát hiện regression khi nâng Jackson hoặc thay DTO.
+- Jackson cannot recover precision or characters lost prior to serialization.
+- Use `BigDecimal` for money; construct from strings or deserialize directly, avoiding `double`.
+- `BigDecimal` has both value and scale; choose `compareTo` or `equals` per the contract.
+- Money requires currency alongside amount; rounding is a business decision, not the serializer's job.
+- JSON number and string are two different wire types; choose according to consumer capabilities.
+- Use `Instant` for absolute points in time; `OffsetDateTime` when offsets must be preserved; `LocalDateTime` does not independently specify an instant.
+- Publish timezone, epoch unit, and sub-second precision.
+- Use `JavaTimeModule` and consistent date serialization settings.
+- IDs are codes, typically best as `String`/value objects; preserve leading zeros, casing, and separators.
+- IDs exceeding JavaScript's safe integer range should be transmitted as strings.
+- Do not parse code-based `Map` keys into numbers if lexical form is meaningful.
+- Distinguish missing, null, zero, and empty.
+- Verify both semantic round-trips and JSON contracts/token types.
+- Test with non-Java consumers and real databases when data crosses multiple systems.
+- Changing wire types requires versioning/migration, not just annotation tweaks.
+- Keep boundary fixtures to catch regressions when upgrading Jackson or changing DTOs.
 
-Bảo toàn dữ liệu qua vòng đọc ghi bắt đầu từ việc chọn đúng kiểu và định nghĩa đúng hợp đồng. Khi tiền giữ decimal chính xác cùng currency, thời điểm giữ đúng instant và precision, còn ID giữ nguyên chuỗi ký tự, Jackson có thể thực hiện vai trò của nó một cách nhất quán: chuyển dữ liệu giữa Java và JSON mà không làm thay đổi ý nghĩa nghiệp vụ.
+Preserving data across round-trips begins with choosing the right types and defining the right contract. When money retains exact decimals with currency, timestamps retain exact instants and precision, and IDs preserve exact character strings, Jackson can perform its role consistently: converting data between Java and JSON without altering business meaning.

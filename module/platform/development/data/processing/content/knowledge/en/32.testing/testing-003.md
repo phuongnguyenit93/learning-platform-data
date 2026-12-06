@@ -1,167 +1,167 @@
-# Kiểm thử trùng khóa, sai thứ tự và xung đột phiên bản
+# Testing Duplicate Keys, Out-of-Order Events, and Version Conflicts
 
-## 1. Vì sao ba loại lỗi này đặc biệt nguy hiểm?
+## 1. Why Are These Three Bug Types Especially Dangerous?
 
-Trong module **DATA_PROCESSING**, pipeline Java thường chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu bằng Java Collections, Stream API hoặc một engine xử lý dữ liệu. Đầu vào thực tế có thể đến từ batch, message broker, database CDC hoặc nhiều worker phân tán. Khi ấy, **trùng khóa**, **sự kiện đến sai thứ tự** và **xung đột phiên bản** có thể làm kết quả sai dù chương trình vẫn chạy và không xuất hiện exception.
+In the **DATA_PROCESSING** module, Java pipelines often normalize, filter, transform, group, join, and aggregate data using Java Collections, the Stream API, or a data processing engine. Real-world inputs can arrive from batch files, message brokers, database CDC, or multiple distributed workers. Under those conditions, **duplicate keys**, **out-of-order events**, and **version conflicts** can corrupt results even while the program runs cleanly without throwing any exceptions.
 
-Ví dụ, hệ thống xử lý thay đổi trạng thái đơn hàng. Cùng một sự kiện được gửi lại sau timeout làm tổng tiền bị cộng hai lần; sự kiện phiên bản `v3` đến trước `v2` khiến trạng thái bị quay ngược; hai nguồn cùng phát ra `v5` với giá trị khác nhau khiến các bản sao dữ liệu không nhất quán. Cả ba trường hợp đều cần **hợp đồng dữ liệu, quy tắc giải quyết và bài kiểm thử có thể lặp lại**.
+For example, consider a system processing order state changes. The same event re-sent after a timeout causes the monetary total to be added twice; version `v3` arriving before `v2` causes state to roll backward; two sources both emitting `v5` with different values leave data replicas inconsistent. All three scenarios require **data contracts, resolution rules, and repeatable tests**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trùng **event ID**, trùng **business key**, trùng **khóa join** và trùng **version**; biết khi nào trùng là hợp lệ.
-- Kiểm thử thứ tự đến khác thứ tự nghiệp vụ, bao gồm replay, retry, dữ liệu đến muộn, cửa sổ thời gian và nhiều partition.
-- Phát hiện và xử lý một version cũ, version bằng nhau nhưng payload khác nhau, event ID bị tái sử dụng và các lần cập nhật cạnh tranh.
-- Viết unit test, property/metamorphic test và integration test cho batch, streaming và pipeline phân tán.
-- Đưa ra tiêu chí PASS/FAIL bằng kết quả dữ liệu, invariant, metric và bằng chứng khôi phục.
+- Distinguish duplicate **event IDs**, duplicate **business keys**, duplicate **join keys**, and duplicate **versions**; know when duplication is valid.
+- Test arrival order differing from business order, including replays, retries, late data, time windows, and multiple partitions.
+- Detect and handle stale versions, equal versions with different payloads, reused event IDs, and concurrent updates.
+- Write unit tests, property/metamorphic tests, and integration tests for batch, streaming, and distributed pipelines.
+- Define PASS/FAIL criteria using output data, invariants, metrics, and recovery evidence.
 
-## 2. Thiết kế hợp đồng dữ liệu trước khi viết test
+## 2. Design the Data Contract Before Writing Tests
 
-Không thể kiểm thử “trùng khóa” nếu chưa xác định **khóa nào cần duy nhất**. Một bản ghi biến động có thể mang nhiều định danh khác nhau:
+You cannot test “duplicate keys” without first defining **which key must be unique**. A change record can carry several different identifiers:
 
-| Trường | Ý nghĩa | Quy tắc điển hình |
+| Field | Meaning | Typical Rule |
 | --- | --- | --- |
-| `eventId` | Định danh của **một sự kiện** bất biến | Hai lần nhận cùng ID phải có cùng nội dung; nếu nội dung khác là lỗi nghiêm trọng. |
-| `orderId`/`entityKey` | Khóa nghiệp vụ của thực thể | Nhiều sự kiện có thể cùng khóa; chỉ trạng thái cuối cùng của projection mới duy nhất theo khóa. |
-| `version` | Thứ tự cập nhật **của một thực thể** | Với cùng khóa, version lớn hơn biểu diễn trạng thái mới hơn nếu nhà phát hành cam kết version tăng đơn điệu. |
-| `eventTime` | Thời điểm phát sinh sự kiện tại nguồn | Phục vụ event-time windows; không mặc định là version hoặc thứ tự phân phối. |
-| `ingestTime` | Thời điểm hệ thống tiếp nhận | Phục vụ quan sát độ trễ; không chứng minh sự kiện nào mới hơn. |
-| `schemaVersion` | Phiên bản cấu trúc payload | Dùng chọn schema/deserializer, **không** thay thế version nghiệp vụ. |
-| `source`/`partition`/`offset` | Nguồn và vị trí đọc | Offset thường chỉ có thứ tự trong partition tương ứng, không suy ra thứ tự toàn cục. |
+| `eventId` | Identifier of **one immutable event** | Receiving the same ID twice must have identical contents; differing contents indicate a serious error. |
+| `orderId`/`entityKey` | Business key of the entity | Multiple events may share a key; only the final projection state is unique per key. |
+| `version` | Update sequence **of an entity** | For the same key, a higher version represents newer state if the publisher guarantees monotonically increasing versions. |
+| `eventTime` | Timestamp when event originated at the source | Used for event-time windows; do not assume it equals version or delivery order. |
+| `ingestTime` | Timestamp when the system ingested the event | Used for latency observation; does not prove which event is newer. |
+| `schemaVersion` | Payload structure version | Used to pick schema/deserializer; does **not** replace business version. |
+| `source`/`partition`/`offset` | Source and read position | Offsets usually define order only within a partition, not global order. |
 
-Ngoài ra cần thống nhất normalization của khóa: có phân biệt hoa/thường không, có trim khoảng trắng không, có chuẩn Unicode hay không, có cho phép `null`/chuỗi rỗng hay không. Chẳng hạn `"ORDER-7"` và `" order-7 "` có được coi là một khóa hay hai khóa? Câu trả lời phải được quyết định trong hợp đồng dữ liệu và được kiểm thử ở bước chuẩn hóa.
+Key normalization must also be agreed upon: is it case-sensitive, whitespace-trimmed, Unicode-normalized, and are `null`/empty strings allowed? For instance, are `"ORDER-7"` and `" order-7 "` treated as one key or two? The answer must be decided in the data contract and tested at the normalization step.
 
-**Chọn mô hình dữ liệu đúng:** Với **event log cộng dồn** như `ItemPurchased`, mỗi sự kiện hợp lệ thường phải được áp dụng đúng một lần theo `eventId`; chỉ lấy version lớn nhất sẽ bỏ sót giao dịch. Với **snapshot/update** như `OrderBalanceChanged`, giá trị ở version lớn hơn có thể thay thế giá trị ở version cũ. Bài này dùng mô hình **snapshot theo thực thể** để minh họa reducer; phần kiểm thử tổng hợp sự kiện cộng dồn được nêu riêng.
+**Choose the right data model:** For an **append-only event log** like `ItemPurchased`, each valid event typically must be applied exactly once by `eventId`; keeping only the highest version would drop transactions. For a **snapshot/update** like `OrderBalanceChanged`, a higher-version value can overwrite an older one. This lesson uses an **entity snapshot** model to illustrate the reducer; testing additive event aggregation is discussed separately.
 
-## 3. Các bất biến cần giữ trong mọi lần chạy
+## 3. Invariants to Maintain on Every Run
 
-Trước khi triển khai, hãy viết thành câu rõ ràng điều gì phải luôn đúng. Một pipeline snapshot thường có những bất biến sau:
+Before implementing, write down explicitly what must always hold. A snapshot pipeline typically has the following invariants:
 
-1. **Đơn trị theo khóa:** projection cuối cùng có tối đa một trạng thái cho mỗi `entityKey`.
-2. **Không thụt lùi version:** version đã chấp nhận của một khóa không giảm khi nhận một update cũ hơn.
-3. **Idempotency:** áp dụng lại cùng một sự kiện bất biến không làm thay đổi trạng thái hoặc tổng hợp cuối cùng.
-4. **Xung đột quan sát được:** hai giá trị khác nhau cho cùng `(entityKey, version)` phải sinh tín hiệu xung đột; không bị âm thầm chọn theo thứ tự đến.
-5. **Tái lập kết quả:** nếu các version cho một khóa nhất quán và đã được nhìn thấy đầy đủ, hoán vị thứ tự đến không được đổi snapshot cuối cùng.
-6. **Không mất bản ghi:** các bản ghi bị loại hoặc cách ly phải có lý do và bộ đếm; số lượng input phải đối soát với các nhóm kết quả phù hợp với chính sách đã chọn.
+1. **Key uniqueness:** the final projection contains at most one state per `entityKey`.
+2. **No version regression:** the accepted version for a key never decreases when an older update arrives.
+3. **Idempotency:** re-applying the exact same immutable event does not change the final state or aggregation.
+4. **Observable conflicts:** two different values for the same `(entityKey, version)` must emit a conflict signal rather than silently picking by arrival order.
+5. **Reproducible results:** if versions for a key are consistent and all are observed, permuting arrival order must not alter the final snapshot.
+6. **No dropped records:** excluded or quarantined records must have reasons and counters; input counts must reconcile with outcome groups per the chosen policy.
 
-Bất biến số 5 có **điều kiện**: nếu hai sự kiện cùng version nhưng payload mâu thuẫn, việc chọn một giá trị đầu tiên và giữ nó sẽ phụ thuộc thứ tự đến. Chính sách đúng phải báo lỗi, cách ly hoặc dùng quy tắc giải quyết xung đột xác định từ trước; test không được giả định rằng mọi tập dữ liệu có thể hội tụ nếu hợp đồng chưa quy định cách hòa giải.
+Invariant #5 has a **condition**: if two events share the same version with conflicting payloads, picking the first value and keeping it depends on arrival order. The right policy must report an error, quarantine, or apply a pre-defined deterministic resolution rule; tests must not assume every dataset converges if the contract has not defined reconciliation.
 
-## 4. Lập bảng ca kiểm thử vàng (golden cases)
+## 4. Building a Golden Cases Table
 
-Với mỗi ca, tạo trạng thái khởi đầu riêng để test độc lập. Ví dụ các sự kiện có trường `(eventId, key, version, amountCents)`; tiền dùng **số nguyên đơn vị nhỏ nhất** để tránh sai khác do số thực.
+For each case, start from an isolated initial state so tests stay independent. Suppose events have fields `(eventId, key, version, amountCents)`; money uses **integer smallest units** to avoid floating-point discrepancies.
 
-| Ca | Trạng thái đầu | Sự kiện đưa vào | Kết quả kỳ vọng |
+| Case | Initial State | Incoming Event | Expected Outcome |
 | --- | --- | --- | --- |
-| T01 — lần đầu | Rỗng | `(E1, A, 1, 100)` | Tạo `A -> (v1, 100)`; `APPLIED`. |
-| T02 — retry y hệt | Sau T01 | Phát lại đúng `E1` | `DUPLICATE_EVENT`; trạng thái vẫn `(v1, 100)`. |
-| T03 — version mới | `A=(v1,100)` | `(E2, A, 2, 150)` | `APPLIED`; trạng thái thành `(v2,150)`. |
-| T04 — đến muộn | `A=(v2,150)` | `(E3, A, 1, 100)` | `STALE`; không quay về v1. |
-| T05 — cùng version, khác payload | `A=(v2,150)` | `(E4, A, 2, 999)` | `VERSION_CONFLICT`; báo lỗi và giữ nguyên trạng thái cho tới khi được hòa giải. |
-| T06 — trùng ID nhưng đổi payload | Đã thấy `(E2,A,2,150)` | `(E2, A, 2, 151)` | `EVENT_ID_COLLISION`; không được coi là retry hợp lệ. |
-| T07 — cùng version, cùng giá trị | `A=(v2,150)` | `(E5, A, 2, 150)` | `REDUNDANT_VERSION` theo policy projection; không thay đổi trạng thái. |
-| T08 — nhiều khóa | `A=(v2,150)` | `(E6, B, 1, 200)` | B được cập nhật, A giữ nguyên. |
-| T09 — version có khoảng trống | `A=(v1,100)` | `(E7, A, 3, 170)` | Phải theo policy: snapshot có thể nhận v3; event-log yêu cầu đủ v2 có thể phải buffer hoặc báo thiếu. |
-| T10 — khóa không hợp lệ | Bất kỳ | `key=null` hoặc rỗng | Validation fail/quarantine, không tạo nhóm khóa `null`. |
+| T01 — first seen | Empty | `(E1, A, 1, 100)` | Create `A -> (v1, 100)`; `APPLIED`. |
+| T02 — identical retry | After T01 | Replay exact `E1` | `DUPLICATE_EVENT`; state stays `(v1, 100)`. |
+| T03 — newer version | `A=(v1,100)` | `(E2, A, 2, 150)` | `APPLIED`; state becomes `(v2,150)`. |
+| T04 — stale arrival | `A=(v2,150)` | `(E3, A, 1, 100)` | `STALE`; does not regress to v1. |
+| T05 — same version, different payload | `A=(v2,150)` | `(E4, A, 2, 999)` | `VERSION_CONFLICT`; report error and keep state until reconciled. |
+| T06 — duplicate ID, changed payload | Already saw `(E2,A,2,150)` | `(E2, A, 2, 151)` | `EVENT_ID_COLLISION`; must not be treated as a valid retry. |
+| T07 — same version, same value | `A=(v2,150)` | `(E5, A, 2, 150)` | `REDUNDANT_VERSION` per projection policy; no state change. |
+| T08 — multiple keys | `A=(v2,150)` | `(E6, B, 1, 200)` | B is updated, A stays unchanged. |
+| T09 — version gap | `A=(v1,100)` | `(E7, A, 3, 170)` | Follow policy: snapshot may accept v3; event-log requiring contiguous v2 may buffer or report missing. |
+| T10 — invalid key | Any | `key=null` or empty | Validation fails/quarantined, no `null` key group created. |
 
-Một bảng golden chỉ hữu ích khi lưu **input**, **expected snapshot**, **expected result code**, **số bản ghi lỗi/cách ly** và chính sách đang được kiểm thử. Đừng ghi PASS chỉ vì job không crash.
+A golden table is useful only when it records **input**, **expected snapshot**, **expected result code**, **error/quarantine counts**, and the policy under test. Never mark PASS merely because the job did not crash.
 
-## 5. Kiểm thử trùng khóa: phân biệt các loại trùng
+## 5. Testing Duplicate Keys: Distinguishing Types of Duplicates
 
-### 5.1. Trùng event ID do retry/replay
+### 5.1. Duplicate Event ID from Retries/Replays
 
-Trong hệ thống có retry, consumer restart hoặc giao hàng *at-least-once*, cùng một message có thể được đọc nhiều lần. Trường hợp này là **giao hàng lặp**, không nhất thiết là dữ liệu nguồn sai. Muốn idempotent, kiểm thử phải chứng minh:
+In systems with retries, consumer restarts, or *at-least-once* delivery, the same message can be read multiple times. This is **duplicate delivery**, not necessarily bad source data. To prove idempotency, tests must demonstrate:
 
-- Đọc lại sự kiện giống hệt giữ nguyên kết quả; counter của duplicate tăng theo chính sách.
-- Đọc lại sự kiện sau restart/checkpoint vẫn không làm cập nhật lần thứ hai.
-- Hai message mang cùng `eventId` nhưng payload khác được báo **ID collision**.
-- Dedup key không bị làm mất chỉ vì reset bộ nhớ; nếu dùng TTL/window, phải nêu rõ giới hạn đảm bảo khi sự kiện được gửi lại sau TTL.
+- Re-reading an identical event preserves the state; duplicate counters increment per policy.
+- Re-reading an event after a restart/checkpoint still does not apply a second update.
+- Two messages with the same `eventId` but different payloads are flagged as **ID collision**.
+- Dedup keys are not lost simply due to an in-memory reset; if a TTL/window is used, state the guarantee boundaries when an event is resent after the TTL expires.
 
-Ví dụ với pipeline cộng dồn tiền: nhận giao dịch `E9` trị giá 100 hai lần mà tổng tăng 200 là lỗi. Khử trùng theo `orderId` cũng sai nếu một đơn hàng có nhiều giao dịch khác nhau. Cần dùng khóa phù hợp như `eventId` hoặc idempotency key của nghiệp vụ.
+For example, in a money-summing pipeline: receiving transaction `E9` worth 100 twice and increasing the total by 200 is a bug. Deduplicating by `orderId` is also wrong if one order has multiple distinct transactions. Use an appropriate key such as `eventId` or a business idempotency key.
 
-### 5.2. Trùng business key là điều bình thường trong chuỗi cập nhật
+### 5.2. Duplicate Business Keys Are Normal in Update Streams
 
-Hai bản cập nhật `(E10, A, v1, 100)` và `(E11, A, v2, 150)` có cùng `A` nhưng không phải duplicate. Nếu dùng `Stream.distinct()` trên toàn record, chúng vẫn khác nhau; nếu `distinct()` trên `orderId` rồi giữ record đầu tiên, ta có thể làm mất v2. Muốn lấy snapshot cuối, reducer phải so version và xử lý trường hợp bằng version.
+Two updates `(E10, A, v1, 100)` and `(E11, A, v2, 150)` share `A` but are not duplicates. Calling `Stream.distinct()` on the whole record treats them as distinct; calling `distinct()` on `orderId` and keeping the first record could drop v2. To get the latest snapshot, the reducer must compare versions and handle version ties.
 
-Trong Java, đoạn code dưới đây có hành vi cần chủ động kiểm thử:
+In Java, the snippet below exhibits behavior that should be tested deliberately:
 
 ```java
-// Khi hai phần tử có cùng key, toMap không có merge function sẽ ném
-// IllegalStateException. Đây là tín hiệu hữu ích để phát hiện khóa trùng
-// nếu hợp đồng yêu cầu mỗi key chỉ xuất hiện một lần trong batch.
+// When two elements share a key, toMap without a merge function throws
+// IllegalStateException. This is a useful signal to detect duplicate keys
+// if the contract requires each key to appear only once in a batch.
 Map<String, Order> unique = orders.stream()
     .collect(Collectors.toMap(Order::id, Function.identity()));
 ```
 
-`(oldValue, newValue) -> newValue` là merge function phổ biến nhưng chọn **bản ghi đến sau**, nên không thích hợp làm chính sách lấy version mới nhất khi input không có thứ tự ổn định. Trong parallel stream, không dựa vào cách encounter order hoặc quá trình gộp của collector để giải quyết xung đột nghiệp vụ. Nếu cần hợp nhất bằng `toMap`, merge function phải có tính chất phù hợp, kết quả độc lập thứ tự với dữ liệu hợp lệ và có chiến lược báo lỗi cho trường hợp xung đột.
+`(oldValue, newValue) -> newValue` is a common merge function, yet it picks the **later-arriving record**, making it unsuitable as a policy for picking the newest version when input lacks a stable order. In parallel streams, never rely on encounter order or collector merge order to resolve business conflicts. If merging with `toMap`, the merge function must have appropriate algebraic properties, yield order-independent results on valid data, and have an error-reporting strategy for conflicts.
 
-### 5.3. Trùng khóa join tạo ra nhiều hàng ngoài dự kiến
+### 5.3. Duplicate Join Keys Produce Unexpected Extra Rows
 
-Giả sử `orders` có một dòng cho `orderId=O1`, còn `customers` có hai dòng cho `customerId=C1`. Join theo `customerId` có thể nhân thành hai dòng cho O1; tổng doanh thu sau join tăng gấp đôi dù input đơn hàng ban đầu đúng.
+Suppose `orders` has one row for `orderId=O1`, while `customers` has two rows for `customerId=C1`. Joining on `customerId` can multiply O1 into two rows; post-join total revenue doubles even though the original order input was valid.
 
-Kiểm thử cardinality cần xác nhận một phía join có thật sự duy nhất theo khóa hay không. Với quan hệ một-nhiều hợp lệ, kiểm thử dựa trên số lượng/cấu trúc mong đợi của quan hệ, không áp điều kiện một-một một cách máy móc.
+Cardinality testing must verify whether one side of a join is truly unique by key. For valid one-to-many relationships, test based on the expected count/structure of the relationship rather than mechanically enforcing a one-to-one rule.
 
 ```sql
--- Chạy ở bảng dự kiến duy nhất theo khóa logic.
+-- Run against a table expected to be unique by logical key.
 SELECT customer_id, COUNT(*) AS occurrences
 FROM customers_snapshot
 GROUP BY customer_id
 HAVING COUNT(*) > 1;
 ```
 
-Kết hợp số lượng trước/sau join, tập khóa, số dòng null/missing và tổng số tiền để phát hiện duplicate join. Khi normalization khóa có thể gây collision, kiểm thử cả giá trị gốc và giá trị chuẩn hóa.
+Combine pre/post-join counts, key sets, null/missing rows, and total monetary sums to detect join duplication. When key normalization could introduce collisions, test both raw and normalized values.
 
-## 6. Kiểm thử sai thứ tự: arrival order khác business order
+## 6. Testing Out-of-Order Events: Arrival Order Differs from Business Order
 
-Một message đến sớm không đồng nghĩa nó mới hơn về nghiệp vụ. Sự kiện `A,v2` có thể đến trước `A,v1` vì retry, đường truyền, nhiều consumer, CDC snapshot hoặc rebalance.
+Arriving earlier does not mean an event is newer in business terms. Event `A,v2` can arrive before `A,v1` due to retries, network paths, multiple consumers, CDC snapshots, or rebalances.
 
 ```mermaid
 sequenceDiagram
-    participant Source as Nguồn
+    participant Source as Source
     participant Pipe as Pipeline
     participant State as Projection
     Source->>Pipe: A, version 2, amount 150
-    Pipe->>State: Ghi A = (v2,150)
-    Source-->>Pipe: A, version 1, amount 100 (đến muộn)
-    Pipe->>State: So version: v1 < v2, bỏ qua update cũ
-    Note over State: Giữ A = (v2,150)
+    Pipe->>State: Write A = (v2,150)
+    Source-->>Pipe: A, version 1, amount 100 (arrives late)
+    Pipe->>State: Compare version: v1 < v2, ignore stale update
+    Note over State: Keep A = (v2,150)
 ```
 
-Hai kịch bản bắt buộc phải so sánh:
+Two mandatory scenarios to compare:
 
-| Thứ tự nhận | Với phép gán ngây thơ `state[key] = record` | Với policy **version lớn hơn thắng** |
+| Arrival Order | Naive `state[key] = record` Assignment | **Higher Version Wins** Policy |
 | --- | --- | --- |
-| v1 rồi v2 | Kết thúc ở v2 | Kết thúc ở v2. |
-| v2 rồi v1 | **Sai:** kết thúc ở v1 | Kết thúc ở v2; v1 bị phân loại `STALE`. |
+| v1 then v2 | Ends at v2 | Ends at v2. |
+| v2 then v1 | **Wrong:** ends at v1 | Ends at v2; v1 classified as `STALE`. |
 
-Ngoài hai hoán vị đơn giản, cần kiểm thử `v3, v1, v2`, nhiều khóa xen kẽ nhau, cùng khóa đi qua nhiều lần restart, version có khoảng trống, và message đến muộn sau khi trạng thái dedup đã hết TTL.
+Beyond two simple permutations, test `v3, v1, v2`, multiple interleaved keys, the same key spanning multiple restarts, gaps in versions, and messages arriving late after dedup state TTL expires.
 
-**Không đánh đồng version và timestamp.** Clock của các producer có thể lệch; timestamp trùng nhau; các message có thể được backfill. Nếu business version là số tăng đơn điệu thì ưu tiên so version, không dùng `eventTime` hoặc `System.currentTimeMillis()` làm tiêu chí chọn snapshot mới nhất. Nếu không có version đáng tin, phải xác định nguồn thứ tự thay thế (ví dụ source offset/sequence theo khóa) cùng giới hạn bảo đảm của nó.
+**Do not equate version with timestamp.** Producer clocks can skew; timestamps can collide; messages can be backfilled. If a business version is monotonically increasing, prefer comparing versions rather than using `eventTime` or `System.currentTimeMillis()` to pick the latest snapshot. When no reliable version exists, define an alternative ordering source (such as per-key source offset/sequence) along with its guarantee limits.
 
-### Sai thứ tự trong cửa sổ streaming
+### Out-of-Order Events in Streaming Windows
 
-Với event-time windows, một sự kiện có `eventTime` cũ có thể đến sau sự kiện mới. Windowing cần kiểm thử riêng về `watermark`, `allowed lateness`, window closure, late-event output và cơ chế cập nhật kết quả đã phát. Ví dụ window doanh thu 10:00–10:05 đã đóng, rồi một giao dịch có eventTime 10:03 mới đến: hệ thống phải thực hiện chính sách đã công bố (bỏ có ghi nhận, side output, hoặc hiệu chỉnh kết quả), không âm thầm mất dòng.
+In event-time windows, an event with an older `eventTime` can arrive after a newer one. Windowing requires dedicated tests for `watermark`, `allowed lateness`, window closure, late-event output, and result update mechanisms. For example, the 10:00–10:05 revenue window has closed, and a transaction with eventTime 10:03 arrives later: the system must execute the published policy (drop with accounting, side output, or retract/update results) without silently losing rows.
 
-Phân biệt rõ hai loại thứ tự:
+Distinguish two types of ordering clearly:
 
-- **Thứ tự trạng thái của thực thể:** version/sequence theo `entityKey`, dùng để chống update cũ ghi đè update mới.
-- **Thứ tự thời gian sự kiện:** event time/watermark, dùng để quyết định cửa sổ nhận dữ liệu và cách xử lý dữ liệu đến muộn.
+- **Entity state order:** version/sequence per `entityKey`, preventing stale updates from overwriting newer ones.
+- **Event time order:** event time/watermark, determining window assignment and late-data handling.
 
-Một pipeline có thể đúng với thứ tự version nhưng vẫn tính sai window do cấu hình watermark. Cần test cả hai trục.
+A pipeline can handle version ordering correctly while still miscalculating windows due to watermark configuration. Both axes must be tested.
 
-## 7. Kiểm thử xung đột phiên bản và chính sách hòa giải
+## 7. Testing Version Conflicts and Reconciliation Policies
 
-“Xung đột phiên bản” có nhiều nghĩa. Trong kiểm thử bản ghi, ba dạng đặc biệt quan trọng:
+“Version conflict” has multiple meanings. In record-level testing, three forms are particularly important:
 
-| Tình huống | Dấu hiệu | Policy hợp lý |
+| Scenario | Signal | Sensible Policy |
 | --- | --- | --- |
-| Version cũ | `incoming.version < current.version` | Bỏ qua/cách ly là `STALE`, tùy hợp đồng có cần bổ sung sự kiện lịch sử. |
-| Cùng `(key,version)` và cùng giá trị nghiệp vụ | Hai sự kiện khác eventId mang trạng thái tương đương | Xem là redundant hoặc báo duplicate theo policy; không ghi thêm hiệu ứng phụ. |
-| Cùng `(key,version)` nhưng giá trị nghiệp vụ khác | Hai nguồn hoặc hai writer cùng sinh một revision mâu thuẫn | Phát hiện `VERSION_CONFLICT`, chặn cập nhật tự động và ghi bằng chứng. |
-| Cùng `eventId` nhưng nội dung thay đổi | Producer tái sử dụng ID hoặc dữ liệu đã bị sửa | `EVENT_ID_COLLISION`, điều tra nguồn, không chấp nhận như replay. |
-| Version nhảy `v1 -> v3` | Thiếu v2 hoặc nguồn đang gửi snapshot cách quãng | Với snapshot có thể nhận; với delta cần yêu cầu chuỗi liên tục/buffer. |
+| Stale version | `incoming.version < current.version` | Ignore/quarantine as `STALE`, depending on whether historical audit events are needed. |
+| Same `(key,version)` and same business value | Two events with different eventIds carrying equivalent state | Treat as redundant or report duplicate per policy; emit no extra side effects. |
+| Same `(key,version)` but different business value | Two sources or writers produced conflicting revisions | Detect `VERSION_CONFLICT`, block automatic update, and record evidence. |
+| Same `eventId` with altered content | Producer reused an ID or data was modified | `EVENT_ID_COLLISION`, investigate source, do not accept as a replay. |
+| Version jumps `v1 -> v3` | Missing v2 or source sends spaced snapshots | Snapshot model may accept; delta model requiring continuity must buffer or report gap. |
 
-Không thể tự ý áp dụng `last-write-wins` dựa vào arrival time để giải quyết hai payload cùng version vì kết quả thay đổi theo cách phân phối message. Cũng không nên lấy `max(version)` rồi bỏ qua tình huống **hai giá trị khác nhau cùng version**: `max` không định nghĩa duy nhất một bản ghi. Chỉ dùng tie-breaker như `(version, sourcePriority, eventId)` khi nghiệp vụ thật sự cho phép, quy tắc được ghi rõ, ổn định giữa các worker và có test xung đột.
+You cannot arbitrarily apply `last-write-wins` based on arrival time to resolve two payloads with the same version, because outcomes change depending on message delivery. Nor should you blindly take `max(version)` while ignoring **two different values with the same version**: `max` does not uniquely identify a single record. Only use tie-breakers like `(version, sourcePriority, eventId)` when business truly allows it, with explicit, worker-consistent rules and conflict tests.
 
-Với cập nhật cạnh tranh vào cùng bản ghi lưu trữ, kiểm thử **optimistic locking**. Ví dụ bảng có `version=7`:
+For concurrent updates to the same stored record, test **optimistic locking**. For example, a table row currently has `version=7`:
 
 ```sql
 UPDATE orders_projection
@@ -171,13 +171,13 @@ WHERE order_id = :orderId
   AND version = :expectedVersion;
 ```
 
-Hai writer cùng đọc `expectedVersion=7` và định cập nhật lên 8: hệ thống phải bảo đảm cập nhật là nguyên tử, chỉ một writer thành công (`affectedRows=1`); writer còn lại nhận `affectedRows=0` và phải đọc lại, retry có kiểm soát hoặc báo conflict. Không thể dùng `SELECT` rồi `UPDATE` không điều kiện và kỳ vọng test đơn luồng sẽ bắt được lost update.
+When two writers both read `expectedVersion=7` and attempt to update to 8: the system must ensure the update is atomic so only one writer succeeds (`affectedRows=1`); the other receives `affectedRows=0` and must re-read, retry in a controlled way, or report a conflict. You cannot do an unconditional `SELECT` followed by `UPDATE` and expect single-threaded tests to catch lost updates.
 
-## 8. Hiện thực reducer nhỏ để kiểm thử bằng Java
+## 8. Implementing a Minimal Reducer for Java Testing
 
-Ví dụ sau sử dụng Java 17+, `record` và Java Collections. Đây là reducer **snapshot**: một entity có một giá trị `amountCents` hiện hành. Nó lưu dấu `eventId` để phát hiện replay, dùng version để chọn snapshot và trả mã kết quả thay vì âm thầm bỏ lỗi.
+The following example uses Java 17+, `record`, and Java Collections. It is a **snapshot** reducer: an entity holds one current `amountCents` value. It tracks `eventId` to detect replays, uses version to pick snapshots, and returns result codes instead of silently swallowing errors.
 
-Đặt mã trong `src/main/java/example/processing/VersionedReducer.java`:
+Place the code in `src/main/java/example/processing/VersionedReducer.java`:
 
 ```java
 package example.processing;
@@ -221,7 +221,7 @@ public final class VersionedReducer {
     public Result accept(Event incoming) {
         Objects.requireNonNull(incoming, "incoming");
 
-        // Kiểm tra event ID trước version để phát hiện ID tái sử dụng.
+        // Check event ID before version to detect reused IDs.
         Event first = seenEvents.putIfAbsent(incoming.eventId(), incoming);
         if (first != null) {
             return first.equals(incoming)
@@ -249,11 +249,11 @@ public final class VersionedReducer {
 }
 ```
 
-**Phạm vi của ví dụ:** reducer giữ trạng thái trong RAM, hoạt động theo một luồng và so sánh payload nghiệp vụ bằng `amountCents`; nó không phải triển khai production cho consumer đa luồng, không lưu dedup state bền vững và chưa thực hiện transaction cho side effects. Trong production phải định nghĩa đầy đủ những trường tham gia so sánh, persist trạng thái/dedup nếu cần, phân vùng đúng khóa, dùng cập nhật nguyên tử và phối hợp checkpoint/offset với kết quả đã ghi. Reducer cũng chưa cưỡng chế version liên tục vì đang xét snapshot, không phải delta log.
+**Scope of the example:** the reducer keeps state in RAM, runs single-threaded, and compares business payloads via `amountCents`; it is not a production implementation for multi-threaded consumers, does not persist dedup state durably, and does not provide transactional side effects. In production, you must define all fields included in comparison, persist state/dedup as needed, partition properly by key, use atomic updates, and coordinate checkpoints/offsets with written outputs. The reducer also does not enforce contiguous versions because it models snapshots rather than a delta log.
 
-## 9. JUnit 5 kiểm chứng retry, đảo thứ tự và conflict
+## 9. JUnit 5 Tests Verifying Retries, Reordering, and Conflicts
 
-Đặt các test vào `src/test/java/example/processing/VersionedReducerTest.java`. Dự án cần có JUnit Jupiter trong test dependencies và cấu hình runner tương ứng. Mỗi test tạo reducer mới để không rò trạng thái giữa các ca.
+Put the tests in `src/test/java/example/processing/VersionedReducerTest.java`. The project needs JUnit Jupiter in its test dependencies and an appropriate test runner configuration. Each test creates a fresh reducer so state never leaks between cases.
 
 ```java
 package example.processing;
@@ -340,136 +340,136 @@ class VersionedReducerTest {
 }
 ```
 
-Các assertion tập trung vào **kết quả và phân loại sự kiện**. Test đảo thứ tự cố ý không yêu cầu chuỗi `Result` giống nhau: nhận v1 trước sẽ `APPLIED`, nhưng nhận v1 sau v2 sẽ `STALE`; điều cần bất biến là snapshot cuối cùng. Ngược lại, ca có xung đột phải xác nhận được tín hiệu conflict và không âm thầm ghi đè.
+Assertions focus on **outcomes and event classification**. The out-of-order test intentionally does not require identical `Result` sequences: receiving v1 first yields `APPLIED`, whereas receiving v1 after v2 yields `STALE`; the invariant is the final snapshot. Conversely, conflict cases must verify the conflict signal and ensure no silent overwrite occurs.
 
-## 10. Kiểm thử nâng cao bằng thuộc tính và hoán vị
+## 10. Advanced Testing with Properties and Permutations
 
-Fixture cố định dễ đọc nhưng không phủ hết tổ hợp. Với bộ sinh sự kiện có điều kiện, ta có thể kiểm tra các *property*:
+Fixed fixtures are readable, yet they do not cover all combinations. With conditional event generators, we can verify *properties*:
 
-| Property | Cách sinh dữ liệu | Assertion |
+| Property | Data Generation Strategy | Assertion |
 | --- | --- | --- |
-| **Idempotency** | Sinh N event ID khác nhau; chèn thêm bản sao nguyên vẹn của mỗi sự kiện | Snapshot cuối không đổi, số bản duplicate tăng phù hợp. |
-| **Permutation invariance** | Các update cùng khóa có version duy nhất; đảo ngẫu nhiên thứ tự | Snapshot cuối có version và payload lớn nhất theo version. |
-| **Isolation by key** | Trộn hai tập update của khóa A và B | State A không bị thay đổi bởi sự kiện chỉ dành cho B. |
-| **No downgrade** | Sinh các version không âm, cho version nhỏ hơn đến sau | Version đã áp dụng không giảm. |
-| **Conflict detection** | Cố tình tạo hai payload khác nhau cùng `(key,version)` | Có ít nhất một kết quả/record conflict, tùy policy; không coi như dữ liệu nhất quán. |
-| **Event ID integrity** | Giữ nguyên ID nhưng thay payload của một event | Phải có tín hiệu ID collision và không có side effect từ bản mâu thuẫn. |
-| **Replay after restart** | Lưu state/dedup, khởi động lại, đưa lại các event đã commit | Kết quả không tăng/ghi lặp; trạng thái hồi phục giống trước restart. |
+| **Idempotency** | Generate N distinct event IDs; interleave exact copies of each event | Final snapshot unchanged; duplicate count increments appropriately. |
+| **Permutation invariance** | Updates to the same key with unique versions; randomly shuffle order | Final snapshot holds the highest version and its corresponding payload. |
+| **Isolation by key** | Interleave two update streams for keys A and B | State of A is unaffected by events targeting only B. |
+| **No downgrade** | Generate non-negative versions, deliver smaller versions later | Applied version never decreases. |
+| **Conflict detection** | Deliberately create two distinct payloads for the same `(key,version)` | At least one conflict result/record appears per policy; not treated as consistent data. |
+| **Event ID integrity** | Keep ID identical while altering one event's payload | ID collision signal emitted and no side effect from conflicting copy. |
+| **Replay after restart** | Persist state/dedup, restart, replay committed events | Results do not grow/duplicate; recovered state matches pre-restart state. |
 
-Property-based testing (ví dụ jqwik hoặc tự tạo generator có seed) nên ghi lại `seed`, danh sách input tối thiểu và thứ tự phát để tái lập khi thất bại. Với N nhỏ, có thể liệt kê toàn bộ hoán vị; với N lớn, lấy mẫu bằng seed cố định. Không nên áp dụng thuộc tính hoán vị cho **event có tác dụng cộng dồn không giao hoán**, các update phụ thuộc trình tự hoặc bộ dữ liệu chứa conflict mà chưa có chính sách giải quyết xác định.
+Property-based testing (e.g., jqwik or custom seeded generators) should log the `seed`, minimal input list, and emission order for reproducing failures. For small N, enumerate all permutations; for large N, sample using a fixed seed. Do not apply permutation invariance to **non-commutative cumulative events**, sequence-dependent updates, or datasets containing conflicts without a deterministic resolution policy.
 
-Một chiến lược bổ sung là **metamorphic test**: chạy pipeline với input gốc, rồi chạy lại khi thêm duplicate, xáo trộn thứ tự trong giới hạn hợp đồng, chia batch khác nhau hoặc đổi số worker. So sánh kết quả nghiệp vụ và các invariant thay vì dựa vào thời gian hoàn thành hoặc thứ tự xuất kết quả không được bảo đảm.
+A complementary strategy is **metamorphic testing**: run the pipeline with original input, then rerun with added duplicates, shuffled order within contract bounds, different batch splits, or varied worker counts. Compare business results and invariants rather than relying on completion times or unguaranteed output order.
 
-## 11. Phân biệt test batch, streaming và xử lý phân tán
+## 11. Distinguishing Batch, Streaming, and Distributed Testing
 
-### 11.1. Batch với Java Collections và Stream API
+### 11.1. Batch with Java Collections and Stream API
 
-Batch có thể kiểm soát thứ tự input, nên cần cố tình tạo các lần chạy đảo thứ tự, dữ liệu trùng sau join và các file có nhiều record cùng khóa. Một pipeline dùng `groupingBy(Order::id)` phải kiểm tra số phần tử trong từng nhóm; một pipeline dùng `toMap` cần xác nhận chính sách merge có hợp đồng rõ ràng. Nếu yêu cầu chọn phiên bản mới nhất, không dùng `(a,b)->b` như phép xử lý mặc định cho input không có thứ tự ổn định.
+Batch jobs can control input order, so tests should intentionally force reversed-order runs, post-join duplicates, and files with multiple records sharing a key. A pipeline using `groupingBy(Order::id)` should verify the element count in each group; one using `toMap` must confirm the merge policy matches a clear contract. When selecting the latest version, never use `(a,b)->b` as a default merge for unordered inputs.
 
-Ví dụ test tổng doanh thu theo đơn hàng sau khi join phải phát hiện trường hợp một dòng trong bảng tham chiếu bị nhân đôi. Kiểm tra ít nhất count/số key duy nhất, số bản ghi bị reject và tổng tiền trước/sau join theo quy tắc nghiệp vụ. Số dòng đầu ra *không luôn bằng* số dòng đầu vào vì filter và aggregation, nên invariant phải phản ánh rõ từng bước biến đổi.
+For instance, a post-join revenue test must catch a duplicate row in a reference table. Check at least count/unique key count, rejected record count, and pre/post-join monetary sums per business rules. Output row counts *do not always equal* input row counts because of filters and aggregations, so invariants must reflect each transformation step explicitly.
 
-### 11.2. Streaming và event-time windows
+### 11.2. Streaming and Event-Time Windows
 
-Giả lập các trường hợp: duplicate được gửi sau ACK timeout; sự kiện v2 đến trước v1; một sự kiện đến sau watermark; consumer bị restart trước/sau checkpoint; sự kiện đã gửi ra sink nhưng chưa commit offset; backpressure khiến hàng đợi tăng; state hết TTL trước khi duplicate quay lại. Với window, kiểm tra **kết quả cuối, late-event handling và các lần cập nhật lại** chứ không chỉ quan sát số dòng đến sink ở lần đầu.
+Simulate scenarios: duplicates resent after ACK timeout; v2 arriving before v1; an event arriving past the watermark; consumer restarting before/after a checkpoint; events emitted to sink before committing offsets; backpressure causing queue growth; state TTL expiring before a duplicate returns. For windows, check **final results, late-event handling, and re-emitted updates**, not just the first rows arriving at the sink.
 
-Các bảo đảm *at-most-once*, *at-least-once* và *exactly-once* phụ thuộc phạm vi nguồn, state, checkpoint và sink. Không suy ra “exactly-once end-to-end” chỉ từ cấu hình consumer. Khi sink không hỗ trợ transaction/atomic commit, cần idempotent write hoặc cơ chế tương đương và kiểm thử khi crash đúng ranh giới commit.
+*At-most-once*, *at-least-once*, and *exactly-once* guarantees depend on the combined scope of source, state, checkpoint, and sink. Never infer “end-to-end exactly-once” solely from consumer settings. When a sink does not support transactions/atomic commits, use idempotent writes or an equivalent mechanism and test crashes right at commit boundaries.
 
-### 11.3. Xử lý phân tán, partition và concurrency
+### 11.3. Distributed Processing, Partitions, and Concurrency
 
-Thứ tự thường chỉ được duy trì trong một partition hoặc một luồng xử lý theo khóa. Nếu cùng một `entityKey` bị phân tán sang nhiều partition không đúng quy tắc, hai worker có thể ghi cùng trạng thái theo thứ tự khác nhau. Cần test:
+Ordering is usually maintained only within a single partition or a key-partitioned stream. If the same `entityKey` is routed across multiple partitions inconsistently, two workers can write the same state in different orders. Test:
 
-- Partitioning có đưa các bản cập nhật của cùng khóa về đúng nơi xử lý hay không.
-- Rebalance, scale-out/scale-in, retry task có giữ được invariant version và dedup không.
-- Hai writer cạnh tranh cùng version có bị khóa/đối soát bằng transaction hoặc compare-and-swap không.
-- Checkpoint/state được lưu và phục hồi đúng khi worker bị kill giữa hai thao tác đọc và ghi.
-- Metric conflict, duplicate, stale có được tổng hợp mà không đếm thiếu/đếm lại khi retry không.
+- Whether partitioning routes updates for the same key to the same processor.
+- Whether rebalances, scale-out/scale-in, and task retries preserve version and dedup invariants.
+- Whether two writers competing on the same version are serialized/reconciled via transactions or compare-and-swap.
+- Whether checkpoints/state are persisted and restored accurately when a worker is killed between read and write.
+- Whether conflict, duplicate, and stale metrics aggregate without undercounting or double-counting during retries.
 
-Trong ví dụ reducer ở trên, `HashMap` là cấu trúc **không an toàn cho cập nhật đồng thời**. Không được gọi `accept` đồng thời từ nhiều thread rồi xem unit test đơn luồng là bằng chứng correctness. Kiểm thử concurrency cần chạy trên kho trạng thái và phương thức ghi nguyên tử thực tế của ứng dụng; dùng barrier/latch để chủ động tạo cạnh tranh và assert chỉ một phiên bản thắng theo policy.
+In the reducer example above, `HashMap` is **not safe for concurrent updates**. Never invoke `accept` concurrently from multiple threads and treat single-threaded unit tests as proof of correctness. Concurrency tests must run against the application's actual state store and atomic write methods; use barriers/latches to actively provoke contention and assert only one version wins per policy.
 
-## 12. Kiểm thử phiên bản schema và khả năng đọc dữ liệu cũ
+## 12. Testing Schema Versions and Backward Compatibility
 
-`version` nghiệp vụ và `schemaVersion` cần bộ test khác nhau. Ví dụ schema v1 có `amountCents` bắt buộc; schema v2 thêm `currency` với default được quy định. Một consumer mới có đọc được dữ liệu v1 đã lưu không? Một consumer cũ còn hoạt động có đọc được dữ liệu do producer mới viết không? Cần kiểm tra dựa trên quy tắc compatibility của format/schema registry đang dùng, không giả định mọi thay đổi thêm trường đều tương thích ở hai chiều.
+Business `version` and `schemaVersion` need separate test suites. Suppose schema v1 has required `amountCents`; schema v2 adds `currency` with a specified default. Can a new consumer read stored v1 data? Can an older still-running consumer read data written by a new producer? Verify against the compatibility rules of the actual serialization format/schema registry rather than assuming every added field is bidirectionally compatible.
 
-Ma trận cơ bản:
+Basic compatibility matrix:
 
-| Writer | Reader | Ca kiểm thử |
+| Writer | Reader | Test Case |
 | --- | --- | --- |
-| Schema v1 | Reader v1 | Tình huống nền; deserialize và validate bình thường. |
-| Schema v1 | Reader v2 | Replay dữ liệu lịch sử, giá trị mặc định và semantics của trường mới. |
-| Schema v2 | Reader v1 | Khả năng bỏ qua trường mới hoặc từ chối, tùy định dạng/hợp đồng. |
-| Schema v2 lỗi | Reader v2 | Thiếu trường, sai kiểu, null bất hợp lệ, precision sai. |
+| Schema v1 | Reader v1 | Baseline case; normal deserialization and validation. |
+| Schema v1 | Reader v2 | Historical data replay, default values, and new-field semantics. |
+| Schema v2 | Reader v1 | Ability to ignore new fields or reject cleanly, per format/contract. |
+| Invalid Schema v2 | Reader v2 | Missing fields, wrong types, illegal nulls, precision errors. |
 
-Đặc biệt cần test payload trùng `eventId` nhưng khác **schema encoding**: phải quyết định cách nhận diện cùng sự kiện theo business payload sau chuẩn hóa hay theo bytes gốc. Nếu schema thay đổi làm thay đổi ý nghĩa giá trị, cùng `version` nghiệp vụ có thể trở thành conflict dù việc deserialize thành công.
+In particular, test duplicate `eventId` payloads encoded with different **schema encodings**: decide whether event equivalence is evaluated on normalized business payloads or raw bytes. If a schema change alters value interpretation, the same business `version` can become a conflict even when deserialization succeeds.
 
-Phiên bản framework, connector và JDK cũng cần đối chiếu trước khi deploy vì có thể làm serializer hoặc state format thay đổi. Đó là kiểm thử **tương thích môi trường**, khác với quy tắc chọn version mới nhất của một entity; cả hai đều có thể ảnh hưởng đến khả năng replay/checkpoint.
+Framework, connector, and JDK versions must also be verified before deployment because they can alter serializers or state formats. That is **environment compatibility testing**, distinct from picking an entity's latest version; both can affect replay/checkpoint viability.
 
-## 13. Tạo bài kiểm thử tích hợp có thể lặp lại
+## 13. Building Repeatable Integration Tests
 
-Một bài test tích hợp end-to-end nên thực hiện theo chuỗi sau:
+An end-to-end integration test should follow this sequence:
 
-1. **Khởi tạo sạch và cô lập:** tạo topic/table/state riêng cho từng case, chọn seed cố định, phiên bản schema cụ thể và thiết lập thời gian giả lập khi cần.
-2. **Nạp golden input:** gồm bản gốc, duplicate, đổi thứ tự, sự kiện trễ, thiếu version và ít nhất một conflict có chủ đích.
-3. **Kích hoạt lỗi có kiểm soát:** restart consumer, kill worker sau khi ghi sink nhưng trước khi commit offset, rebalance/scale khi phù hợp.
-4. **Chờ điều kiện kết thúc có giới hạn:** ví dụ watermark vượt cuối window, tất cả offset mục tiêu được consume, hoặc batch hoàn thành; tránh `sleep` cố định như tiêu chí duy nhất.
-5. **Đối soát trạng thái và đầu ra:** truy xuất snapshot theo key, version cuối, totals, số dòng dedup/stale/conflict/quarantine, audit log và DLQ.
-6. **Chạy lại/replay:** nạp cùng sự kiện lần nữa, kiểm tra idempotency qua restart và bảo đảm sink không phát sinh side effect ngoài dự kiến.
-7. **Lưu bằng chứng:** input, expected output, actual output, seed, thời gian, offset, version ứng dụng/schema, config checkpoint và log/metric liên quan.
+1. **Clean, isolated initialization:** create dedicated topics/tables/state per test case, choose a fixed seed, specific schema version, and mock time if needed.
+2. **Feed golden input:** include originals, duplicates, reordered events, late events, version gaps, and at least one intentional conflict.
+3. **Trigger controlled failures:** restart consumers, kill workers after sink writes but before offset commits, trigger rebalance/scaling where relevant.
+4. **Wait for bounded completion:** e.g., watermark passes window end, all target offsets consumed, or batch finishes; avoid fixed `sleep` as the sole condition.
+5. **Reconcile state and outputs:** query per-key snapshots, final versions, totals, dedup/stale/conflict/quarantine counts, audit logs, and DLQs.
+6. **Rerun/replay:** feed the same events again, verify idempotency across restarts, and confirm the sink triggers no unexpected side effects.
+7. **Archive evidence:** inputs, expected output, actual output, seed, timestamps, offsets, app/schema versions, checkpoint config, and relevant logs/metrics.
 
-Chỉ dùng clock hệ thống để đo thời gian, timeout và lateness khi kiểm thử cần thiết; với logic quyết định version hoặc window, hãy dùng **clock có thể điều khiển** hoặc dữ liệu eventTime cố định để giảm flaky test. Mỗi lần chạy nên có run ID để phân biệt số liệu giữa các ca.
+Only use the system clock for measuring elapsed time, timeouts, and lateness when genuinely required; for version or window decision logic, use a **controllable clock** or fixed `eventTime` data to prevent flaky tests. Each run should carry a run ID to separate metrics across test cases.
 
-## 14. Tiêu chí PASS/FAIL và quan sát sau triển khai
+## 14. PASS/FAIL Criteria and Post-Deployment Observability
 
-| Chỉ số/đối soát | Kỳ vọng kiểm thử | Khi nào FAIL |
+| Metric / Reconciliation | Test Expectation | When It FAILS |
 | --- | --- | --- |
-| `duplicates_detected` | Đúng số bản phát lại đã cài trong fixture | Duplicate làm thêm side effect hoặc không được nhận diện theo chính sách. |
-| `stale_events` | Version cũ bị nhận diện và không ghi đè snapshot mới | State version giảm hoặc số liệu sai sau đảo thứ tự. |
-| `version_conflicts` | Bắt được mọi cặp `(key,version)` khác payload trong phạm vi dữ liệu đã nhận | Xung đột bị merge âm thầm. |
-| `event_id_collisions` | ID giống nhưng nội dung khác được cách ly/báo lỗi | Payload bị coi là retry bình thường. |
-| `output_invariants` | Số key, tổng, count, join cardinality phù hợp golden dataset | Dữ liệu bị nhân bản hoặc bị bỏ sót. |
-| `replay/restart` | Trạng thái và side effect giữ nguyên sau restart/reprocess theo hợp đồng | Double count, mất ghi hoặc replay không hội tụ. |
-| `late_events` | Theo đúng chính sách watermark/allowed lateness | Sự kiện muộn bị mất hoặc thêm sai vào window. |
-| `concurrent_writes` | Cập nhật cạnh tranh được giải quyết theo atomic policy | Lost update, nhiều writer cùng ghi thành công trái hợp đồng. |
+| `duplicates_detected` | Matches exact replay count planted in fixture | Duplicates cause extra side effects or go unrecognized per policy. |
+| `stale_events` | Older versions recognized without overwriting newer snapshot | State version regresses or metrics skew after reordering. |
+| `version_conflicts` | Catches every `(key,version)` pair with differing payloads in received scope | Conflicts are silently merged. |
+| `event_id_collisions` | Same ID with different content quarantined/errored | Conflicting payload is treated as a normal retry. |
+| `output_invariants` | Key count, sums, counts, join cardinality match golden dataset | Data is duplicated or dropped. |
+| `replay/restart` | State and side effects remain intact after restart/reprocess per contract | Double count, lost write, or non-convergent replay. |
+| `late_events` | Matches watermark/allowed-lateness policy | Late events are dropped silently or misapplied to windows. |
+| `concurrent_writes` | Competing updates resolved via atomic policy | Lost updates or multiple writers succeed against contract. |
 
-Ở production, nên giám sát tỷ lệ duplicate, stale, conflict theo source/topic/schema version; consumer lag, state size, TTL expiry, checkpoint failure, retry rate và DLQ. Một tỷ lệ duplicate nhỏ có thể là hiện tượng bình thường của at-least-once; **ngưỡng cảnh báo** cần dựa vào baseline thực tế. Trái lại, ID collision và version conflict có thể yêu cầu dừng cập nhật khóa liên quan vì chúng trực tiếp đe dọa tính đúng đắn của dữ liệu.
+In production, monitor duplicate, stale, and conflict rates by source/topic/schema version; consumer lag, state size, TTL expirations, checkpoint failures, retry rates, and DLQ volume. A small duplicate rate may be normal under at-least-once delivery; **alert thresholds** should reflect real baselines. Conversely, ID collisions and version conflicts may require halting updates for the affected keys because they directly threaten data correctness.
 
-## 15. Sai lầm thường gặp và cách thiết kế test bắt lỗi
+## 15. Common Mistakes and How to Design Tests to Catch Them
 
-| Sai lầm | Vì sao sai | Test nên có |
+| Mistake | Why It Is Wrong | Test You Should Have |
 | --- | --- | --- |
-| Dùng `distinct()` trên toàn record để khử trùng giao dịch | Duplicate theo business key và duplicate theo event ID có định nghĩa khác nhau | Cùng `eventId` đổi payload; cùng key khác eventId; nhiều event hợp lệ một key. |
-| Dùng `(old, new) -> new` làm merge mặc định | Kết quả phụ thuộc input arrival order | Đảo `v1,v2` thành `v2,v1`, chạy cả batch/parallel nếu được hỗ trợ. |
-| Chỉ kiểm tra kết quả khi input được sắp xếp | Không phản ánh retry và out-of-order | Hoán vị `v3,v1,v2`, trộn nhiều key và restart. |
-| Chọn `max(version)` và bỏ qua payload | Không thấy hai bản cùng version mâu thuẫn | Hai event khác ID, cùng version, khác giá trị. |
-| Dùng `eventTime` như phiên bản cập nhật | Clock có thể lệch, backfill có thể cũ, nhiều event cùng timestamp | Timestamp đảo với version; cùng timestamp khác nội dung. |
-| Dedup chỉ trong RAM nhưng tuyên bố an toàn qua restart | Restart mất tập event đã thấy | Ghi kết quả, restart, phát lại event cũ. |
-| Kiểm tra đúng snapshot nhưng bỏ qua side effect | DB đúng nhưng email/notification/sink bị gửi hai lần | Replay quanh ranh giới commit và đếm tác dụng phụ. |
-| Kiểm thử chỉ trên một worker | Không bắt được race và partition skew | Hai writer dùng barrier; rebalance và scale thử nghiệm. |
-| Dùng version nghiệp vụ để đo tương thích schema | Cùng entity revision vẫn có thể bị đọc sai encoding | Ma trận writer/reader nhiều phiên bản và replay dữ liệu cũ. |
+| Using `distinct()` on whole records to deduplicate transactions | Duplicate by business key and duplicate by event ID have different meanings | Same `eventId` altered payload; same key different eventId; multiple valid events per key. |
+| Using `(old, new) -> new` as default merge | Result depends on input arrival order | Reverse `v1,v2` to `v2,v1`; run batch/parallel if supported. |
+| Checking outputs only on sorted inputs | Does not reflect retries and out-of-order delivery | Permute `v3,v1,v2`, interleave keys, and restart. |
+| Picking `max(version)` while ignoring payload | Misses two conflicting records sharing the same version | Two events with different IDs, same version, different values. |
+| Using `eventTime` as update version | Clocks can skew, backfills can be old, multiple events share timestamps | Reverse timestamp vs. version; same timestamp different contents. |
+| In-memory dedup yet claiming restart safety | Restart loses set of seen events | Write output, restart, replay old event. |
+| Verifying snapshot correctness but ignoring side effects | DB is right while email/notification/sink fires twice | Replay around commit boundaries and count side effects. |
+| Testing only on one worker | Misses races and partition skew | Two writers using barriers; rebalance and scaling tests. |
+| Using business version to gauge schema compatibility | Same entity revision can still fail encoding deserialization | Multi-version writer/reader matrix and historical replay. |
 
-## 16. Bài thực hành tự đánh giá
+## 16. Self-Assessment Practice Exercise
 
-**Bối cảnh:** Một hệ thống nhập thay đổi tồn kho từ hai worker Kafka, sau đó cập nhật bảng `inventory_snapshot` và tính báo cáo. Input có các record `(eventId, sku, version, quantity)`:
+**Scenario:** An inventory system ingests stock changes from two Kafka workers, updates the `inventory_snapshot` table, and builds reports. Input records `(eventId, sku, version, quantity)` are:
 
 ```text
 I1, SKU-9, 1, 10
 I2, SKU-9, 3, 7
 I1, SKU-9, 1, 10   # replay
-I3, SKU-9, 2, 8    # stale so với v3
-I4, SKU-9, 3, 99   # conflict với v3
+I3, SKU-9, 2, 8    # stale compared to v3
+I4, SKU-9, 3, 99   # conflict with v3
 I5, SKU-8, 1, 5
-I2, SKU-9, 3, 77   # cùng eventId nhưng khác payload
+I2, SKU-9, 3, 77   # same eventId but different payload
 ```
 
-Hãy trả lời và kiểm chứng bằng test:
+Answer and verify with tests:
 
-1. Trạng thái kỳ vọng của `SKU-9` và `SKU-8` nếu chính sách là snapshot “version lớn hơn thắng, cùng version khác giá trị thì cách ly”? Liệt kê mã kết quả cho từng input.
-2. Nếu đảo thành `I3, I2, I1` (bỏ các record conflict), trạng thái cuối có đổi không? Vì sao chuỗi mã kết quả có thể khác?
-3. Nếu `quantity` là **delta tăng/giảm** thay vì snapshot tuyệt đối, chính sách chỉ lấy version lớn nhất còn hợp lệ không? Phải đổi golden data và invariant nào?
-4. Nếu `I2` đã ghi ra database rồi consumer crash trước khi commit offset, bạn sẽ kiểm thử khả năng replay và idempotent sink ra sao?
-5. Nếu cùng `SKU-9` có thể được xử lý bởi hai writer đồng thời, cập nhật version trong database phải có tính nguyên tử thế nào?
+1. What are the expected states of `SKU-9` and `SKU-8` under a snapshot policy “higher version wins; same version with different value gets quarantined”? List the result code for each input.
+2. If reordered to `I3, I2, I1` (omitting conflict records), does the final state change? Why can the sequence of result codes differ?
+3. If `quantity` is an **incremental/decremental delta** rather than an absolute snapshot, is picking only the highest version still valid? Which golden data and invariants must change?
+4. If `I2` was written to the database and the consumer crashed before committing its offset, how would you test replay safety and an idempotent sink?
+5. If `SKU-9` can be processed by two concurrent writers, how must the database version update be made atomic?
 
-**Gợi ý đối chiếu:** Với snapshot, sau I2 trạng thái `SKU-9=(v3,7)`; I1 phát lại là `DUPLICATE_EVENT`; I3 là `STALE`; I4 là `VERSION_CONFLICT`; I5 tạo `SKU-8=(v1,5)`; I2 có payload khác là `EVENT_ID_COLLISION`. Nếu nghiệp vụ là delta, việc loại v1/v2 chỉ vì v3 cao hơn sẽ bỏ sót thay đổi hợp lệ: cần xử lý từng event ID đúng một lần, đồng thời xử lý sequence/gap theo hợp đồng và đối soát kết quả tổng hợp.
+**Reference check:** Under the snapshot policy, after I2 `SKU-9=(v3,7)`; replayed I1 is `DUPLICATE_EVENT`; I3 is `STALE`; I4 is `VERSION_CONFLICT`; I5 creates `SKU-8=(v1,5)`; I2 with altered payload is `EVENT_ID_COLLISION`. If the business model is delta-based, discarding v1/v2 simply because v3 is higher drops valid changes: every event ID must be processed exactly once, alongside sequence/gap handling per contract and aggregated reconciliation.
 
-## 17. Tổng kết
+## 17. Summary
 
-Kiểm thử trùng khóa, sai thứ tự và xung đột phiên bản là kiểm thử **đúng dữ liệu theo hợp đồng**, không chỉ kiểm thử chương trình có chạy hay không. Với **DATA_PROCESSING**, cần tách event identity khỏi business key, tách version trạng thái khỏi timestamp và schema version, rồi xác nhận từng chính sách bằng golden cases, test hoán vị, replay, cạnh tranh và phục hồi. Một pipeline đáng tin cậy phải có khả năng đưa ra kết quả nhất quán cho dữ liệu hợp lệ và phát hiện, ghi nhận rõ ràng dữ liệu mâu thuẫn để không làm sai trạng thái và phép tổng hợp ở các bước tiếp theo.
+Testing duplicate keys, out-of-order events, and version conflicts means testing **data correctness under the contract**, not just whether the program runs without crashing. In **DATA_PROCESSING**, separate event identity from business keys, separate state versions from timestamps and schema versions, and validate each policy with golden cases, permutation tests, replays, concurrency, and recovery tests. A trustworthy pipeline must produce consistent results for valid data while explicitly detecting and recording conflicting data so downstream state and aggregations are never corrupted.

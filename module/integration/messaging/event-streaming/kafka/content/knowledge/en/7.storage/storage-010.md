@@ -1,26 +1,26 @@
-# Segment roll, log cleaner và tác động đến dung lượng
+# Segment Rolling, Log Cleaner, and Storage Capacity Impact
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka lưu dữ liệu của mỗi partition dưới dạng một log được chia thành nhiều segment. Broker ghi record vào segment đang hoạt động; khi segment đạt ngưỡng kích thước hoặc thời gian, Kafka đóng segment đó và tạo segment mới. Việc chuyển segment được gọi là *segment roll*. Các segment đã đóng sau đó có thể được xử lý bởi retention hoặc log cleaner tùy chính sách của topic.
+Kafka stores each partition's data as a log divided into multiple segments. Brokers append records to the active segment; when a segment reaches a size or time threshold, Kafka closes that segment and creates a new one. Switching segments is called a *segment roll*. Closed segments can then be processed by retention or the log cleaner depending on the topic's policy.
 
-Segment roll, retention và log cleaner có liên hệ trực tiếp đến dung lượng đĩa, số lượng file, độ trễ dọn dữ liệu và tải I/O của broker. Bài học này giải thích vòng đời segment, cách log cleaner compact dữ liệu theo key, cách chọn cấu hình và cách ước lượng dung lượng để tránh broker hết đĩa.
+Segment rolling, retention, and the log cleaner directly impact disk usage, file count, cleanup latency, and broker I/O load. This lesson explains the segment lifecycle, how the log cleaner compacts data by key, how to choose configurations, and how to estimate storage to avoid running brokers out of disk space.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả cấu trúc log directory, partition và segment.
-- Giải thích điều kiện roll theo kích thước, thời gian và jitter.
-- Phân biệt segment roll, retention delete và log compaction.
-- Giải thích cách log cleaner chọn log, loại record cũ và xử lý tombstone.
-- Đánh giá tác động của kích thước segment và chính sách cleanup đến dung lượng.
-- Ước lượng storage theo ingest rate, retention, replication factor và headroom.
-- Kiểm tra cấu hình topic, log directory và dấu hiệu cleaner không theo kịp.
+- Describe the structure of log directories, partitions, and segments.
+- Explain roll conditions based on size, time, and jitter.
+- Distinguish segment rolling, delete retention, and log compaction.
+- Explain how the log cleaner selects logs, removes older records, and handles tombstones.
+- Assess the impact of segment size and cleanup policies on storage capacity.
+- Estimate storage based on ingest rate, retention, replication factor, and headroom.
+- Inspect topic configurations, log directories, and signs that the cleaner is falling behind.
 
-## 1. Cấu trúc lưu trữ của một partition
+## 1. Storage Structure of a Partition
 
-Topic là đơn vị logic mà producer và consumer sử dụng. Bên trong topic, mỗi partition là một log độc lập được lưu trên broker đang giữ replica của partition đó. Một partition không được lưu trong một file duy nhất; log được chia thành nhiều segment để Kafka có thể ghi, đọc, compact và xóa dữ liệu theo từng phần.
+A topic is the logical unit used by producers and consumers. Inside a topic, each partition is an independent log stored on the brokers holding replicas for that partition. A partition is not stored in a single file; the log is split into multiple segments so Kafka can write, read, compact, and delete data in parts.
 
-Ví dụ một partition có các segment:
+Example of a partition with segments:
 
 ~~~mermaid
 flowchart LR
@@ -35,22 +35,22 @@ flowchart LR
     S2 --- I2[Log index]
 ~~~
 
-Mỗi segment có một base offset, thường được thể hiện trong tên file. Segment chứa record batch theo thứ tự offset. Segment cuối cùng đang nhận record mới được gọi là *active segment*. Các segment trước đó đã đóng và có thể trở thành ứng viên cho retention hoặc compaction.
+Each segment has a base offset, typically reflected in its filename. A segment contains record batches in offset order. The final segment currently receiving new records is called the *active segment*. Earlier segments are closed and can become candidates for retention or compaction.
 
-### 1.1. Các file thường thấy
+### 1.1. Commonly seen files
 
-Trong log directory của Kafka, một partition có thể có các file như:
+In Kafka's log directory, a partition can contain files such as:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| «00000000000000000000.log» | Record batch được lưu trong segment có base offset tương ứng |
-| «00000000000000000000.index» | Offset index thưa, giúp tìm vị trí byte gần offset cần đọc |
-| «00000000000000000000.timeindex» | Timestamp index, hỗ trợ tìm record theo thời gian |
-| «00000000000000000000.txnindex» | Transaction index, dùng cho thông tin transaction/aborted transaction khi cần |
+| `00000000000000000000.log` | Record batches stored in the segment with the corresponding base offset |
+| `00000000000000000000.index` | Sparse offset index, helping locate the byte position near a target offset |
+| `00000000000000000000.timeindex` | Timestamp index, supporting lookup of records by time |
+| `00000000000000000000.txnindex` | Transaction index, used for transaction/aborted transaction information when needed |
 
-Không phải mọi segment đều có đủ mọi loại file phụ trợ trong mọi thời điểm. Kafka có thể tạo hoặc mở rộng index khi log hoạt động. Index là dữ liệu phụ trợ để định vị nhanh, không phải bản sao nội dung record.
+Not every segment has every auxiliary file type at all times. Kafka can create or expand indexes while the log is active. Indexes are auxiliary structures for fast lookup, not duplicate copies of record contents.
 
-Ví dụ cấu trúc thư mục:
+Example directory layout:
 
 ~~~text
 /var/lib/kafka/data/
@@ -66,147 +66,147 @@ Ví dụ cấu trúc thư mục:
     00000000000000000245.timeindex
 ~~~
 
-Tên thư mục «orders-0» minh họa partition 0 của topic «orders». Cấu trúc thực tế còn có thể chứa checkpoint, metadata và các file khác do phiên bản Kafka quản lý. Không chỉnh sửa hoặc xóa trực tiếp các file này khi broker đang chạy.
+The directory name `orders-0` represents partition 0 of the `orders` topic. Actual layouts may also contain checkpoints, metadata, and other files managed by the Kafka version. Do not modify or delete these files directly while the broker is running.
 
-### 1.2. Vì sao Kafka chia log thành segment?
+### 1.2. Why does Kafka split logs into segments?
 
-Segment giúp Kafka quản lý log lớn theo từng đơn vị hữu hạn:
+Segments allow Kafka to manage large logs in finite units:
 
-- Broker ghi nối tiếp vào active segment, giảm việc phải cập nhật file cũ.
-- Index theo segment giúp định vị record mà không phải quét toàn bộ partition.
-- Retention có thể xóa các segment cũ đủ điều kiện thay vì xóa từng record.
-- Log cleaner có thể compact các segment đã đóng trong khi active segment tiếp tục nhận ghi.
-- Việc roll giới hạn kích thước file và tạo ranh giới quản lý rõ ràng.
+- Brokers append sequentially to the active segment, reducing updates to older files.
+- Per-segment indexes help locate records without scanning the entire partition.
+- Retention can delete eligible older segments instead of deleting individual records.
+- The log cleaner can compact closed segments while the active segment keeps accepting writes.
+- Rolling bounds file sizes and establishes clear management boundaries.
 
-Segment không phải một partition mới. Một partition vẫn giữ một dãy offset liên tục theo logic của log, dù dữ liệu vật lý nằm trong nhiều segment.
+A segment is not a new partition. A partition maintains one continuous logical sequence of offsets even though physical data spans multiple segments.
 
-## 2. Segment roll hoạt động như thế nào?
+## 2. How Does Segment Rolling Work?
 
-Segment roll là quá trình đóng active segment và tạo segment mới. Roll không đồng nghĩa với xóa dữ liệu. Các record trong segment vừa đóng vẫn còn trên đĩa và có thể tiếp tục được consumer đọc theo offset.
+Segment rolling is the process of closing the active segment and creating a new one. Rolling does not mean deleting data. Records in the newly closed segment remain on disk and remain readable by consumers by offset.
 
 ~~~mermaid
 flowchart TD
-    A[Producer gửi record] --> B[Broker append vào active segment]
-    B --> C{Đạt điều kiện roll?}
-    C -->|Chưa| B
-    C -->|Rồi| D[Đóng segment hiện tại]
-    D --> E[Tạo active segment mới]
-    E --> F[Segment cũ chờ cleanup policy]
+    A[Producer sends record] --> B[Broker appends to active segment]
+    B --> C{Roll condition met?}
+    C -->|No| B
+    C -->|Yes| D[Close current segment]
+    D --> E[Create new active segment]
+    E --> F[Old segment awaits cleanup policy]
     F --> G{cleanup.policy}
-    G -->|delete| H[Retention xóa segment đủ điều kiện]
-    G -->|compact| I[Log cleaner compact segment]
-    G -->|compact,delete| J[Cleaner và retention cùng áp dụng]
+    G -->|delete| H[Retention deletes eligible segments]
+    G -->|compact| I[Log cleaner compacts segments]
+    G -->|compact,delete| J[Both cleaner and retention apply]
 ~~~
 
-### 2.1. Roll theo kích thước
+### 2.1. Size-based rolling
 
-«segment.bytes» là cấu hình topic xác định kích thước segment mục tiêu. Khi segment đạt ngưỡng, Kafka roll sang segment mới. Nếu topic không đặt override, broker dùng giá trị mặc định «log.segment.bytes».
+`segment.bytes` is a topic configuration specifying the target segment size. When a segment reaches the threshold, Kafka rolls to a new segment. If the topic does not set an override, the broker uses its default `log.segment.bytes`.
 
-Ví dụ cấu hình topic:
+Example topic config:
 
 ~~~properties
 segment.bytes=268435456
 ~~~
 
-Giá trị trên tương đương 256 MiB. Đây là ngưỡng roll, không phải cam kết rằng mọi file segment sẽ có kích thước chính xác bằng 256 MiB. Việc append theo record batch, kích thước record và thời điểm kiểm tra điều kiện roll có thể khiến kích thước thực tế chênh lệch.
+This value equals 256 MiB. This is a roll threshold, not a guarantee that every segment file will be exactly 256 MiB. Appending by record batch, record sizes, and when roll conditions are evaluated can cause actual file sizes to vary.
 
-Segment nhỏ tạo nhiều file và index hơn. Segment lớn giảm số lượng file nhưng làm đơn vị retention/compaction lớn hơn và có thể khiến dữ liệu cũ chờ lâu hơn mới trở thành segment đã đóng.
+Smaller segments create more files and indexes. Larger segments reduce file count, but make the retention/compaction unit larger and can make old data wait longer to become a closed segment.
 
-### 2.2. Roll theo thời gian
+### 2.2. Time-based rolling
 
-«segment.ms» đặt khoảng thời gian tối đa mà Kafka cho phép một segment tiếp tục hoạt động trước khi roll theo điều kiện thời gian. Broker có cấu hình mặc định «log.roll.ms»; cấu hình topic có thể override bằng «segment.ms».
+`segment.ms` sets the maximum time Kafka allows a segment to remain active before rolling due to age. Brokers have a default setting `log.roll.ms`; topic configs can override it with `segment.ms`.
 
-Ví dụ:
+Example:
 
 ~~~properties
 segment.ms=3600000
 ~~~
 
-Giá trị này tương đương một giờ. Điều kiện thời gian hữu ích với topic có tốc độ ghi thấp: nếu chỉ dựa vào kích thước, active segment có thể mở rất lâu và các segment trước đó ít có cơ hội được đóng để cleanup.
+This equals one hour. Time-based rolling helps topics with low write rates: relying solely on size could leave an active segment open indefinitely, giving earlier segments little opportunity to close for cleanup.
 
-Điều kiện roll được đánh giá trong quá trình log nhận hoạt động. Không nên hiểu «segment.ms» là bộ hẹn giờ đảm bảo file mới được tạo chính xác vào đúng mili giây khi hết hạn, đặc biệt khi topic không có record mới.
+Roll conditions are evaluated as the log receives activity. Do not treat `segment.ms` as a timer guaranteeing a new file is created at the exact millisecond it expires, especially when a topic receives no new records.
 
 ### 2.3. Segment jitter
 
-«segment.jitter.ms» cho phép thêm độ lệch ngẫu nhiên vào thời gian roll. Ở cấp broker có cấu hình «log.roll.jitter.ms».
+`segment.jitter.ms` adds random jitter to roll timing. At the broker level, there is `log.roll.jitter.ms`.
 
-Jitter giúp tránh tình huống nhiều partition được tạo cùng lúc và cùng thời điểm roll, dẫn đến tải I/O dồn cục bộ trên broker. Điều này hữu ích khi broker có nhiều partition với nhịp ghi tương tự nhau.
+Jitter prevents scenarios where many partitions created at the same time all roll simultaneously, causing sudden I/O spikes on the broker. This is helpful when a broker hosts many partitions with similar write cadences.
 
-### 2.4. Cấu hình topic và broker
+### 2.4. Topic and broker configurations
 
-Các cấu hình phổ biến:
+Common configurations:
 
-| Cấu hình topic | Cấu hình broker mặc định | Ý nghĩa |
+| Topic configuration | Broker default configuration | Meaning |
 |---|---|---|
-| «segment.bytes» | «log.segment.bytes» | Ngưỡng kích thước segment |
-| «segment.ms» | «log.roll.ms» | Ngưỡng thời gian roll |
-| «segment.jitter.ms» | «log.roll.jitter.ms» | Độ lệch ngẫu nhiên thời gian roll |
+| `segment.bytes` | `log.segment.bytes` | Segment size threshold |
+| `segment.ms` | `log.roll.ms` | Roll time threshold |
+| `segment.jitter.ms` | `log.roll.jitter.ms` | Random roll time jitter |
 
-Khi debug, hãy xem cấu hình hiệu lực của topic thay vì chỉ đọc «server.properties». Giá trị ở cấp topic có thể ghi đè giá trị mặc định của broker.
+When debugging, inspect the effective topic configuration rather than only reading `server.properties`. Topic-level settings can override broker defaults.
 
-## 3. Segment roll tác động đến dung lượng ra sao?
+## 3. How Does Segment Rolling Affect Storage Capacity?
 
-Segment roll tự nó không làm giảm dung lượng log. Nó chỉ đóng file hiện tại và mở file mới. Dung lượng chỉ giảm khi một cleanup policy thực sự loại bỏ dữ liệu và hệ thống file thu hồi các block tương ứng.
+Segment rolling itself does not reduce log disk usage. It merely closes the current file and opens a new one. Disk usage only drops when a cleanup policy actually removes data and the filesystem reclaims those blocks.
 
-Roll ảnh hưởng gián tiếp đến dung lượng và vận hành theo các cách:
+Rolling indirectly affects capacity and operations in several ways:
 
-- Tạo thêm segment file và index file, làm tăng số file và metadata filesystem.
-- Tạo ranh giới để retention có thể xóa segment cũ.
-- Tạo segment đã đóng để log cleaner có thể xử lý.
-- Segment quá nhỏ làm tăng số lượng index, file handle và công việc scan.
-- Segment quá lớn có thể làm cleanup theo lô thô hơn và tăng lượng dữ liệu phải xử lý trong một lần.
+- Creates additional segment and index files, increasing file count and filesystem metadata.
+- Creates boundaries allowing retention to delete older segments.
+- Creates closed segments so the log cleaner can process them.
+- Overly small segments increase index counts, open file handles, and scanning overhead.
+- Overly large segments make batch cleanup coarser and increase the data processed in a single pass.
 
-### 3.1. Segment nhỏ và segment lớn
+### 3.1. Small segments vs. large segments
 
-| Tiêu chí | Segment nhỏ | Segment lớn |
+| Criterion | Small segments | Large segments |
 |---|---|---|
-| Số lượng file | Nhiều | Ít |
-| Số index và metadata file | Tăng | Giảm tương đối |
-| Tần suất roll | Cao hơn | Thấp hơn |
-| Độ hạt retention | Nhỏ hơn | Lớn hơn |
-| Đơn vị công việc cleaner | Nhỏ hơn, nhiều segment | Lớn hơn, ít segment |
-| Khả năng tạo I/O dồn cục bộ | Có thể tăng do nhiều lần roll | Có thể tăng khi một segment lớn cần xử lý |
+| File count | Many | Few |
+| Index and metadata file count | Increases | Relatively lower |
+| Roll frequency | Higher | Lower |
+| Retention granularity | Finer | Coarser |
+| Cleaner unit of work | Smaller, many segments | Larger, fewer segments |
+| Potential for clustered I/O bursts | Can increase due to frequent rolls | Can increase when one large segment needs processing |
 
-Không có một kích thước segment tốt cho mọi topic. Topic có throughput cao, topic ít record và compacted topic có đặc tính khác nhau. Hãy chọn ngưỡng theo lưu lượng, retention, số partition, năng lực disk và khả năng xử lý cleanup.
+No single segment size suits every topic. High-throughput topics, low-volume topics, and compacted topics each have different characteristics. Choose thresholds based on traffic, retention, partition count, disk capacity, and cleanup throughput.
 
-### 3.2. Retention xóa theo segment
+### 3.2. Retention deletes by segment
 
-Với «cleanup.policy=delete», Kafka xóa các segment cũ khi chúng đủ điều kiện theo «retention.ms» hoặc «retention.bytes». Kafka không thường xuyên cắt bỏ từng record cũ nằm giữa một segment đang còn hiệu lực.
+With `cleanup.policy=delete`, Kafka deletes old segments when they satisfy `retention.ms` or `retention.bytes`. Kafka does not routinely excise individual expired records from the middle of an active segment.
 
-Hệ quả là:
+As a result:
 
-- Record đã quá tuổi retention có thể vẫn còn cho đến khi segment chứa nó đủ điều kiện xóa.
-- Một segment có record mới hơn ở cuối có thể tiếp tục được giữ dù một số record đầu segment đã cũ.
-- Segment roll ảnh hưởng đến độ hạt và thời điểm dữ liệu trở thành ứng viên xóa.
-- «retention.bytes» được áp dụng theo log của từng partition, không phải một giới hạn tổng duy nhất cho toàn topic.
+- Records past retention age can remain until their containing segment becomes eligible for deletion.
+- A segment with newer records at its tail may stay retained even though records at the start of the segment are old.
+- Segment rolling influences the granularity and timing at which data becomes eligible for deletion.
+- `retention.bytes` applies per partition log, not as a single total limit across the whole topic.
 
-Vì vậy, retention là chính sách lưu trữ theo segment và không nên xem như cam kết xóa chính xác từng record ngay khi hết hạn.
+Thus, retention is a segment-level storage policy and should not be treated as a promise to delete individual records the instant they expire.
 
-## 4. Log cleaner và log compaction
+## 4. Log Cleaner and Log Compaction
 
-Log cleaner là tiến trình nền trên broker dùng để compact các log có «cleanup.policy=compact». Compaction giữ lại phiên bản mới nhất của record theo key trong vùng log đã được xử lý, từ đó giảm dữ liệu lặp và hỗ trợ khôi phục trạng thái hiện tại.
+The log cleaner is a background broker process used to compact logs configured with `cleanup.policy=compact`. Compaction preserves the latest version of records by key within the processed log region, reducing redundant data and supporting restoration of current state.
 
-Ví dụ topic «account-state» nhận:
+Example `account-state` topic receiving:
 
 | Offset | Key | Value |
 |---:|---|---|
-| 0 | «account-1» | «balance=100» |
-| 1 | «account-2» | «balance=50» |
-| 2 | «account-1» | «balance=130» |
-| 3 | «account-1» | «balance=120» |
+| 0 | `account-1` | `balance=100` |
+| 1 | `account-2` | `balance=50` |
+| 2 | `account-1` | `balance=130` |
+| 3 | `account-1` | `balance=120` |
 
-Sau compaction, Kafka có thể loại bỏ các phiên bản cũ của «account-1» và giữ lại phiên bản mới nhất «balance=120», cùng phiên bản mới nhất của «account-2».
+After compaction, Kafka can discard older versions of `account-1` and keep the latest version `balance=120`, alongside the latest version of `account-2`.
 
 ~~~mermaid
 flowchart LR
-    subgraph BEFORE[Log trước compaction]
+    subgraph BEFORE[Log before compaction]
         A0["0: account-1 = 100"]
         A1["1: account-2 = 50"]
         A2["2: account-1 = 130"]
         A3["3: account-1 = 120"]
         A0 --> A1 --> A2 --> A3
     end
-    subgraph AFTER[Record còn lại sau compaction]
+    subgraph AFTER[Remaining records after compaction]
         B1["1: account-2 = 50"]
         B3["3: account-1 = 120"]
         B1 --> B3
@@ -214,87 +214,87 @@ flowchart LR
     BEFORE -->|Cleaner| AFTER
 ~~~
 
-Compaction không biến Kafka thành một bảng key-value thông thường. Log vẫn giữ offset gốc của record còn lại; sau khi loại record cũ, offset có thể có khoảng trống. Consumer vẫn đọc theo offset của partition.
+Compaction does not turn Kafka into a conventional key-value table. The log preserves the original offsets of surviving records; after older records are removed, offsets can have gaps. Consumers still read by partition offset.
 
-### 4.1. Cleaner xử lý log như thế nào?
+### 4.1. How does the cleaner process logs?
 
-Quy trình tổng quát:
+General workflow:
 
-1. Cleaner tìm các partition có «cleanup.policy=compact» và vùng log đủ điều kiện xử lý.
-2. Cleaner xác định ranh giới giữa vùng đã clean và vùng dirty.
-3. Cleaner xây dựng offset map từ key đến offset mới nhất trong vùng cần compact.
-4. Cleaner đọc các segment đã đóng, bỏ record cũ có key đã có phiên bản mới hơn.
-5. Cleaner ghi các segment đã compact ra file thay thế.
-6. Khi segment mới sẵn sàng, Kafka thay thế segment cũ và cập nhật trạng thái checkpoint.
+1. The cleaner identifies partitions with `cleanup.policy=compact` and log regions eligible for processing.
+2. The cleaner determines the boundary between the clean region and the dirty region.
+3. The cleaner builds an offset map from keys to their latest offsets in the region to compact.
+4. The cleaner reads closed segments, skipping older records whose keys have newer versions.
+5. The cleaner writes compacted segments out to replacement files.
+6. Once replacement segments are ready, Kafka swaps out old segments and updates checkpoint state.
 
-Active segment đang nhận record mới thường không được compact như segment đã đóng. Vì vậy segment roll là điều kiện quan trọng để cleaner có thêm dữ liệu có thể xử lý.
+The active segment receiving new records is generally not compacted like closed segments. Segment rolling is therefore essential to give the cleaner more processable data.
 
-Cleaner hoạt động nền và không nhất thiết compact ngay sau mỗi lần producer ghi một key mới. Có độ trễ giữa lúc record được ghi và lúc phiên bản cũ được loại bỏ.
+The cleaner runs in the background and does not necessarily compact immediately after a producer writes a new key. There is lag between when a record is written and when older versions are removed.
 
 ### 4.2. Dirty ratio
 
-«min.cleanable.dirty.ratio» điều khiển tỷ lệ vùng log chưa được compact so với phần log được xem xét trước khi cleaner coi log là đủ điều kiện. Giá trị thấp làm cleaner có thể chạy thường xuyên hơn, giảm thời gian dữ liệu trùng tồn tại nhưng tăng I/O và CPU. Giá trị cao giảm tần suất cleanup nhưng có thể khiến nhiều phiên bản cũ nằm trên đĩa lâu hơn.
+`min.cleanable.dirty.ratio` controls the ratio of uncompacted log to total examined log required before the cleaner considers the log eligible. A low value can trigger the cleaner more frequently, shortening duplicate lifetime at the cost of higher I/O and CPU. A high value reduces cleanup frequency, allowing older versions to remain on disk longer.
 
-Ví dụ cấu hình topic:
+Example topic configuration:
 
 ~~~properties
 cleanup.policy=compact
 min.cleanable.dirty.ratio=0.3
 ~~~
 
-Giá trị 0.3 chỉ là ví dụ để thảo luận, không phải giá trị tối ưu chung. Khi chọn, cần quan sát tốc độ ghi, số lượng key, dung lượng dirty log và tài nguyên cleaner.
+The value `0.3` is an example for discussion, not a universal optimum. When tuning, observe write rate, key count, dirty log size, and cleaner resources.
 
 ### 4.3. Compaction lag
 
-Hai cấu hình liên quan đến thời gian:
+Two time-related configurations:
 
-- «min.compaction.lag.ms»: khoảng thời gian tối thiểu record phải tồn tại trước khi có thể bị compact. Nó hữu ích khi consumer cần một khoảng thời gian để quan sát mọi phiên bản mới.
-- «max.compaction.lag.ms»: giới hạn thời gian mà record chưa được compact có thể chờ trước khi trở thành ứng viên cleanup theo cơ chế cấu hình.
+- `min.compaction.lag.ms`: minimum time a record must remain in the log before it can be compacted. Useful when consumers need a window to observe every intermediate version.
+- `max.compaction.lag.ms`: limit on how long an uncompacted record can wait before becoming a cleanup candidate under configured behavior.
 
-Các giá trị này không biến cleaner thành tác vụ thời gian thực. Cleaner vẫn cần tài nguyên và thời gian để đọc, lập offset map, ghi lại segment. Nếu cleaner bị quá tải, dữ liệu cũ có thể tồn tại lâu hơn dự kiến.
+These settings do not make the cleaner real-time. The cleaner still needs resources and time to read, build offset maps, and rewrite segments. If the cleaner is overloaded, old data can persist longer than expected.
 
-### 4.4. Tombstone
+### 4.4. Tombstones
 
-Trong compacted topic, record có key và value «null» được gọi là tombstone. Tombstone biểu thị rằng key đó đã bị xóa logic.
+In a compacted topic, a record with a key and a `null` value is called a tombstone. A tombstone indicates that the key has been logically deleted.
 
-Ví dụ:
+Example:
 
 ~~~text
 offset=10 key=account-7 value=balance=100
 offset=25 key=account-7 value=null
 ~~~
 
-Sau khi compaction xử lý vùng log, phiên bản value cũ của «account-7» có thể bị loại bỏ. Tombstone được giữ trong khoảng thời gian theo «delete.retention.ms» để consumer có cơ hội nhìn thấy tín hiệu xóa; sau thời gian này, tombstone cũng có thể bị cleaner loại bỏ.
+Once compaction processes the log region, older value versions of `account-7` can be removed. The tombstone is kept for the duration configured by `delete.retention.ms` so consumers have an opportunity to observe the delete signal; after this duration, the cleaner can remove the tombstone as well.
 
-Điều này có ý nghĩa với ứng dụng dựng lại state từ compacted topic: consumer cần có cơ hội đọc tombstone trong cửa sổ lưu giữ. Không dùng null key để biểu diễn xóa; tombstone cần key xác định và value null.
+This matters for applications rebuilding state from compacted topics: consumers need the opportunity to read tombstones within the retention window. Do not use a `null` key to represent deletion; a tombstone requires an explicit key and a `null` value.
 
-### 4.5. Record nào được giữ lại?
+### 4.5. Which records are retained?
 
-- Với cùng một key, cleaner giữ phiên bản mới nhất trong vùng đã compact.
-- Record không có key không thể được khử trùng lặp theo key như record có key.
-- Record có key khác nhau đều có thể được giữ lại.
-- Tombstone được giữ tạm thời theo «delete.retention.ms», sau đó có thể bị loại bỏ.
-- Offset của record còn lại không bị đánh số lại sau compaction.
+- For the same key, the cleaner retains the latest version in the compacted region.
+- Keyless records cannot be deduplicated by key like keyed records.
+- Records with distinct keys can all be retained.
+- Tombstones are retained temporarily according to `delete.retention.ms`, then can be removed.
+- Offsets of surviving records are not renumbered after compaction.
 
-Compaction phù hợp cho topic biểu diễn trạng thái mới nhất như cấu hình, trạng thái tài khoản hoặc bảng tra cứu. Nếu cần giữ toàn bộ lịch sử nghiệp vụ để audit hoặc replay mọi thay đổi, hãy chọn retention delete phù hợp hoặc một thiết kế lưu trữ lịch sử riêng.
+Compaction fits topics representing current state such as configurations, account statuses, or lookup tables. If full business history must be retained for audits or replaying every change, choose an appropriate delete retention or a dedicated historical store.
 
-## 5. Phân biệt delete, compact và compact,delete
+## 5. Distinguishing `delete`, `compact`, and `compact,delete`
 
-«cleanup.policy» quyết định Kafka xử lý dữ liệu cũ như thế nào:
+`cleanup.policy` determines how Kafka handles older data:
 
-| Chính sách | Hành vi | Trường hợp phù hợp |
+| Policy | Behavior | Suitable use case |
 |---|---|---|
-| «delete» | Xóa segment đủ điều kiện theo retention time/size | Event history cần giữ trong một khoảng thời gian |
-| «compact» | Giữ phiên bản mới nhất theo key trong log đã compact | Topic biểu diễn trạng thái hiện tại |
-| «compact,delete» | Vừa compact theo key vừa áp dụng giới hạn retention | State topic cần giới hạn tuổi dữ liệu |
+| `delete` | Deletes eligible segments by time/size retention | Event history needing retention over a window |
+| `compact` | Retains latest version per key in compacted log | Topics representing current state |
+| `compact,delete` | Both compacts by key and enforces retention limits | State topics requiring bounded data age |
 
-Ví dụ topic «orders» cần lưu lịch sử sự kiện bảy ngày có thể dùng «delete». Topic «account-state» cần giữ trạng thái mới nhất theo account key có thể dùng «compact». Không chọn «compact» cho event history nếu nghiệp vụ yêu cầu mọi phiên bản phải còn nguyên.
+For example, an `orders` topic needing seven days of event history can use `delete`. An `account-state` topic keeping the latest state per account key can use `compact`. Do not choose `compact` for event history if business requirements demand keeping every version intact.
 
-## 6. Cấu hình segment và cleaner
+## 6. Configuring Segments and Cleaner
 
-### 6.1. Cấu hình ở cấp topic
+### 6.1. Topic-level configuration
 
-Ví dụ tạo topic compacted với segment nhỏ hơn để dễ quan sát trong lab:
+Example creating a compacted topic with smaller segments for easier observation in a lab:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -307,229 +307,229 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --config delete.retention.ms=86400000
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- «segment.bytes=10485760» tương đương 10 MiB.
-- «segment.ms=60000» đặt ngưỡng thời gian roll một phút.
-- «min.cleanable.dirty.ratio=0.3» là ngưỡng dirty ratio minh họa.
-- «delete.retention.ms=86400000» là một ngày lưu tombstone.
-- «replication-factor=1» chỉ phù hợp cho lab một broker, không có bản sao dự phòng.
+- `segment.bytes=10485760` equals 10 MiB.
+- `segment.ms=60000` sets a one-minute roll threshold.
+- `min.cleanable.dirty.ratio=0.3` is an illustrative dirty ratio threshold.
+- `delete.retention.ms=86400000` is one day of tombstone retention.
+- `replication-factor=1` is only suitable for a single-broker lab with no backup replicas.
 
-Kích thước nhỏ và thời gian roll ngắn giúp quan sát nhiều segment nhanh hơn, nhưng không phải cấu hình khuyến nghị cho production.
+Small sizes and short roll times help observe multiple segments faster, but are not recommended production settings.
 
-### 6.2. Cấu hình ở cấp broker
+### 6.2. Broker-level configuration
 
-Một số broker setting thường được quản trị viên quan tâm:
+Some broker settings administrators commonly examine:
 
 ~~~properties
-# Segment mặc định nếu topic không override.
+# Default segment settings if not overridden by topic.
 log.segment.bytes=1073741824
 log.roll.ms=604800000
 log.roll.jitter.ms=0
 
-# Chu kỳ kiểm tra retention.
+# Retention check interval.
 log.retention.check.interval.ms=300000
 
-# Cleaner cho compacted topics.
+# Cleaner for compacted topics.
 log.cleaner.enable=true
 log.cleaner.threads=1
 log.cleaner.dedupe.buffer.size=134217728
 ~~~
 
-Các giá trị trên là ví dụ cấu hình minh họa; hãy đối chiếu default và giới hạn của đúng phiên bản Kafka trước khi áp dụng. Không cần đặt mọi thuộc tính trong mọi cụm. Topic config có thể override một số mặc định broker như segment size hoặc segment time.
+These values are illustrative configuration examples; cross-check defaults and limits for your exact Kafka version before applying. Not every property needs to be explicitly set in every cluster. Topic configs can override certain broker defaults such as segment size or segment time.
 
-«log.cleaner.threads» điều khiển số luồng cleaner. Tăng số thread có thể tăng khả năng xử lý đồng thời nhưng cũng làm tăng cạnh tranh CPU, RAM và disk I/O. «log.cleaner.dedupe.buffer.size» là bộ nhớ dùng cho cấu trúc map phục vụ khử trùng lặp key; nếu dữ liệu có rất nhiều key duy nhất, buffer không đủ có thể làm giảm hiệu quả xử lý mỗi lượt.
+`log.cleaner.threads` controls the number of cleaner threads. Adding threads can increase parallel processing, but also increases CPU, RAM, and disk I/O contention. `log.cleaner.dedupe.buffer.size` is memory used by the deduplication map; if data has a huge number of unique keys, an insufficient buffer can reduce per-pass efficiency.
 
-### 6.3. Xem cấu hình hiệu lực của topic
+### 6.3. Viewing effective topic configuration
 
 ~~~bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name account-state --describe
 ~~~
 
-Đọc cả cấu hình topic và cấu hình broker để hiểu giá trị nào đang áp dụng. Nếu topic có override «segment.bytes», thay đổi «log.segment.bytes» ở broker sẽ không thay đổi ngưỡng của topic đó.
+Read both topic and broker configurations to understand what values apply. If a topic overrides `segment.bytes`, changing `log.segment.bytes` on the broker will not alter that topic's threshold.
 
-## 7. Ước lượng dung lượng lưu trữ
+## 7. Estimating Storage Capacity
 
-Dung lượng cần thiết phụ thuộc vào tốc độ dữ liệu vào, thời gian lưu, replication factor, compression, phân bố partition, index và khoảng trống cần thiết cho cleanup.
+Required storage depends on ingest rate, retention duration, replication factor, compression, partition distribution, indexes, and workspace needed for cleanup.
 
-### 7.1. Công thức ước lượng ban đầu
+### 7.1. Initial estimation formula
 
-Gọi:
+Let:
 
-- «R»: tốc độ dữ liệu ghi vào sau compression, tính bằng byte/giây.
-- «T»: thời gian retention, tính bằng giây.
-- «RF»: replication factor.
-- «H»: hệ số headroom cho index, metadata, cleaner workspace và dao động tải.
+- `R`: post-compression write rate in bytes/second.
+- `T`: retention duration in seconds.
+- `RF`: replication factor.
+- `H`: headroom factor for indexes, metadata, cleaner workspace, and load fluctuations.
 
-Ước lượng dung lượng toàn cluster cho topic dùng delete retention:
+Approximate cluster-wide storage for a topic using delete retention:
 
 \[
 Storage \approx R \times T \times RF \times (1 + H)
 \]
 
-Ví dụ topic ghi trung bình 2 MiB/s, giữ bảy ngày, replication factor bằng ba và dự trù headroom 25%:
+Example topic writing an average of 2 MiB/s, retained for seven days, replication factor three, and 25% headroom:
 
 \[
 2 \times 1024^2 \times 604800 \times 3 \times 1.25
 \]
 
-Kết quả là ước lượng dung lượng toàn cluster cho topic đó. Khi chia dung lượng cho từng broker, phải xét replica placement, số partition, các broker đang giữ leader/follower và mức phân bố thực tế; không mặc định mọi broker có dung lượng sử dụng bằng nhau.
+The result estimates cluster-wide storage for that topic. When dividing across individual brokers, account for replica placement, partition count, which brokers hold leaders/followers, and actual skew; never assume every broker holds identical disk usage.
 
-Đây là công thức sizing ban đầu. Với nhiều topic, hãy tính từng topic rồi cộng lại, đồng thời cộng thêm internal topic, metadata, log khác và dung lượng dành cho vận hành.
+This is an initial sizing formula. With multiple topics, calculate each topic and sum them, plus internal topics, metadata, other logs, and operational reserve.
 
-### 7.2. Replication làm tăng dung lượng vật lý
+### 7.2. Replication increases physical storage
 
-Nếu một partition có replication factor bằng ba, dữ liệu của partition đó được lưu trên ba broker. Dung lượng vật lý của cluster vì thế lớn hơn dung lượng logical của topic. Tăng replication factor cải thiện khả năng chịu lỗi nhưng tăng disk usage và replication traffic.
+If a partition has replication factor three, its data is stored on three brokers. Cluster physical storage is therefore larger than the topic's logical size. Raising replication factor improves fault tolerance, but increases disk usage and replication traffic.
 
-### 7.3. Compacted topic có mô hình dung lượng khác
+### 7.3. Compacted topics have a different storage model
 
-Với «cleanup.policy=compact», dung lượng ổn định phụ thuộc nhiều vào số key duy nhất và kích thước phiên bản mới nhất của mỗi key, cộng với:
+With `cleanup.policy=compact`, steady-state size depends largely on the number of unique keys and the size of each key's latest version, plus:
 
-- Các phiên bản cũ đang chờ cleaner xử lý.
-- Tombstone còn trong thời gian lưu giữ.
-- Active segment chưa đóng.
-- Segment đang được cleaner tạo lại và khoảng trống cần cho quá trình thay thế.
-- Index và metadata của từng segment.
+- Older versions awaiting cleaner processing.
+- Tombstones still within their retention window.
+- Unclosed active segments.
+- Segments being rewritten by the cleaner and space needed during replacement.
+- Indexes and metadata for each segment.
 
-Không sizing compacted topic chỉ bằng số key hiện tại. Trong thời gian cleaner chưa theo kịp, log có thể lớn hơn nhiều so với tập trạng thái cuối cùng.
+Do not size compacted topics solely from the current key set. While the cleaner lags behind, the log can grow significantly larger than the final state dataset.
 
-### 7.4. Cleaner cần khoảng trống đĩa
+### 7.4. The cleaner needs spare disk space
 
-Khi compaction, Kafka đọc segment cũ và ghi segment đã compact trước khi thay thế file cũ. Trong giai đoạn chuyển đổi, cả dữ liệu cũ lẫn dữ liệu mới có thể cùng chiếm dung lượng. Nếu disk gần đầy, cleaner có thể không có đủ chỗ để hoàn tất công việc, khiến dữ liệu cũ tiếp tục tích tụ.
+During compaction, Kafka reads older segments and writes compacted replacement segments before deleting the old files. During this transition, both old and new data can occupy disk space simultaneously. If a disk is nearly full, the cleaner may lack enough space to finish, causing uncompacted data to keep accumulating.
 
-Vì vậy, headroom phải tính cả peak storage trong lúc cleaner làm việc, không chỉ dung lượng ổn định sau cleanup. Tránh đặt ngưỡng cảnh báo disk quá sát 100%.
+Therefore, headroom must include peak storage while the cleaner works, not just steady-state usage after cleanup. Avoid setting disk alert thresholds too close to 100%.
 
-## 8. Số lượng segment và chi phí vận hành
+## 8. Segment Count and Operational Cost
 
-Một ước lượng thô về số segment:
+A rough estimate of segment count:
 
 \[
 SegmentCount \approx \frac{RetainedBytesPerPartition}{segment.bytes}
 \]
 
-Đây chỉ là ước lượng vì segment cuối có thể chưa đầy, segment có thể roll theo thời gian và compaction/retention làm thay đổi số segment.
+This is only an estimate because the final segment may be partially full, segments can roll by time, and compaction/retention alter segment counts.
 
-Khi có nhiều partition, số segment và index file tăng theo tổng số partition trên broker. Quá nhiều segment có thể làm tăng:
+With many partitions, segment and index file counts grow proportionally with total partitions on the broker. Too many segments can increase:
 
-- Số file cần mở và quản lý.
-- Metadata filesystem và chi phí directory scan.
-- Số index file và chi phí cache.
-- Công việc kiểm tra retention và lập lịch cleaner.
-- Thời gian khởi động, phục hồi và kiểm tra log directory trong một số tình huống.
+- Open files to track and manage.
+- Filesystem metadata and directory scan overhead.
+- Index file counts and cache overhead.
+- Retention checking and cleaner scheduling work.
+- Startup, recovery, and log directory verification times in some scenarios.
 
-Ngược lại, segment quá lớn làm chậm khả năng cleanup theo từng phần và có thể làm tăng peak disk usage trong lúc compact. Cần cân bằng giữa số file, kích thước cleanup unit và đặc tính workload.
+Conversely, overly large segments slow down incremental cleanup and can increase peak disk usage during compaction. Balance file count, cleanup unit size, and workload traits.
 
-## 9. Quan sát storage và cleaner bằng công cụ
+## 9. Observing Storage and Cleaner with Tools
 
-### 9.1. Kiểm tra topic và partition
+### 9.1. Inspecting topics and partitions
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic account-state
 ~~~
 
-Lệnh cho biết partition, leader, replica và ISR. Nó không hiển thị trực tiếp kích thước từng segment, nhưng giúp xác định partition được đặt trên broker nào.
+This command reports partitions, leaders, replicas, and ISR. It does not directly display individual segment sizes, but identifies which brokers host each partition.
 
-### 9.2. Kiểm tra log directory của broker
+### 9.2. Inspecting broker log directories
 
 ~~~bash
 kafka-log-dirs.sh --bootstrap-server localhost:9092 \
   --describe --broker-list 0
 ~~~
 
-Thay broker ID theo cụm thực tế. Kết quả có thể cung cấp log directory, topic-partition và kích thước log trên broker. Đối chiếu với số liệu filesystem để tìm broker hoặc volume đang tăng dung lượng nhanh.
+Substitute broker IDs for your cluster. Output provides log directories, topic-partitions, and log sizes on the broker. Cross-reference with filesystem metrics to pinpoint brokers or volumes growing rapidly.
 
-### 9.3. Kiểm tra cấu hình cleanup
+### 9.3. Inspecting cleanup configurations
 
 ~~~bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name account-state --describe
 ~~~
 
-Kiểm tra «cleanup.policy», «segment.bytes», «segment.ms», «min.cleanable.dirty.ratio», «min.compaction.lag.ms», «max.compaction.lag.ms», «delete.retention.ms» và retention settings có liên quan.
+Verify `cleanup.policy`, `segment.bytes`, `segment.ms`, `min.cleanable.dirty.ratio`, `min.compaction.lag.ms`, `max.compaction.lag.ms`, `delete.retention.ms`, and related retention settings.
 
-### 9.4. Theo dõi metric
+### 9.4. Monitoring metrics
 
-Kết hợp JMX/exporter và hệ thống monitoring để theo dõi:
+Combine JMX/exporters and monitoring systems to track:
 
-- Disk usage và tốc độ tăng dung lượng theo broker/log directory.
-- Số partition, số segment và số file trong log directory.
-- Log cleaner backlog hoặc mức độ dirty log còn chờ cleanup.
-- Cleaner I/O, thời gian xử lý và mức sử dụng buffer.
-- CPU, heap, garbage collection và disk latency của broker.
-- Under-replicated partition và replica lag để phân biệt cleanup issue với replication issue.
+- Disk usage and growth rate per broker/log directory.
+- Partition count, segment count, and file count in log directories.
+- Log cleaner backlog or amount of dirty log awaiting cleanup.
+- Cleaner I/O, processing duration, and buffer utilization.
+- Broker CPU, heap, garbage collection, and disk latency.
+- Under-replicated partitions and replica lag to separate cleanup issues from replication issues.
 
-Tên metric cụ thể thay đổi theo phiên bản và cách export JMX. Hãy lấy metric từ broker đang chạy, xác nhận MBean/metric mapping trước khi viết alert cố định.
+Exact metric names vary by version and JMX exporter setup. Pull metrics from running brokers and verify MBean/metric mappings before writing fixed alerts.
 
-## 10. Chẩn đoán sự cố thường gặp
+## 10. Troubleshooting Common Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 |---|---|---|
-| Disk tăng liên tục ở topic delete | Retention dài, segment chưa đủ điều kiện xóa, retention check chậm hoặc ingest tăng | Kiểm tra «retention.ms», «retention.bytes», segment roll và log directory |
-| Compacted topic lớn hơn dự kiến | Cleaner backlog, dirty ratio cao, key cardinality lớn hoặc tombstone còn hạn | Kiểm tra cleaner metrics, compaction lag, dirty log và phân bố key |
-| Cleaner dùng nhiều CPU/I/O | Quá nhiều log cần compact, nhiều key duy nhất hoặc cleaner thread hoạt động mạnh | Theo dõi backlog và disk latency; điều chỉnh thread/buffer/throttle dựa trên benchmark |
-| Cleaner không giải phóng dung lượng | Active segment chưa đóng, cleaner chưa xử lý đến vùng dirty hoặc topic không bật compact | Kiểm tra «cleanup.policy», segment roll và trạng thái cleaner |
-| Số lượng file rất lớn | Segment quá nhỏ, quá nhiều partition hoặc retention dài | Đánh giá «segment.bytes», «segment.ms», partition count và filesystem |
-| Broker hết đĩa trong lúc compaction | Không còn headroom cho segment thay thế | Khôi phục dung lượng an toàn, giảm tải ghi nếu cần và kiểm tra cleaner; không xóa thủ công file log |
-| Tombstone biến mất trước khi ứng dụng thấy | Consumer không đọc trong cửa sổ «delete.retention.ms» hoặc group lag quá lớn | Điều chỉnh retention tombstone và đảm bảo consumer catch up trong thời gian yêu cầu |
-| Retention xóa chậm hơn mong đợi | Segment chưa roll hoặc cleanup check chưa đến chu kỳ | Kiểm tra segment age, traffic mới và «log.retention.check.interval.ms» |
+| Disk grows steadily on a `delete` topic | Long retention, segments not eligible yet, slow retention checks, or rising ingest | Check `retention.ms`, `retention.bytes`, segment rolls, and log directories |
+| Compacted topic larger than expected | Cleaner backlog, high dirty ratio, high key cardinality, or unexpired tombstones | Check cleaner metrics, compaction lag, dirty log, and key distribution |
+| Cleaner uses high CPU/I/O | Too much dirty log, many unique keys, or aggressive cleaner threads | Monitor backlog and disk latency; tune threads/buffers/throttles based on benchmarks |
+| Cleaner does not free space | Active segment still open, cleaner has not reached dirty region, or `compact` not enabled | Check `cleanup.policy`, segment rolls, and cleaner status |
+| Very high file count | Segments too small, too many partitions, or long retention | Review `segment.bytes`, `segment.ms`, partition count, and filesystem |
+| Broker runs out of disk during compaction | Insufficient headroom for replacement segments | Safely reclaim capacity, throttle writes if needed, and check cleaner; never delete log files manually |
+| Tombstones vanish before applications observe them | Consumers did not read within `delete.retention.ms` or lag is too large | Tune tombstone retention and ensure consumers catch up within required windows |
+| Retention deletes slower than expected | Segments not rolled yet or cleanup check cycle has not run | Check segment age, new traffic, and `log.retention.check.interval.ms` |
 
-Không xóa trực tiếp «.log», «.index» hoặc «.timeindex» để lấy dung lượng. Xóa file thủ công có thể làm hỏng log và metadata mà broker đang quản lý. Hãy dùng retention, reassignment hoặc quy trình vận hành được hỗ trợ.
+Never delete `.log`, `.index`, or `.timeindex` files directly to reclaim disk space. Manual deletion can corrupt logs and metadata managed by the broker. Use retention, reassignment, or supported operational procedures.
 
-## 11. Quy trình chọn cấu hình trong thực tế
+## 11. Practical Configuration Selection Workflow
 
-Khi thiết kế topic mới, thực hiện theo trình tự:
+When designing a new topic, proceed in order:
 
-1. **Xác định loại dữ liệu:** event history hay state theo key. Chọn «delete», «compact» hoặc «compact,delete» theo yêu cầu đọc lại.
-2. **Ước lượng ingest:** đo bytes/giây sau compression và tốc độ tăng trong giờ cao điểm.
-3. **Chọn retention:** xác định thời gian lưu và giới hạn dung lượng theo partition.
-4. **Chọn segment:** cân bằng «segment.bytes» và «segment.ms» với tốc độ ghi, số partition và cleanup latency.
-5. **Chọn compaction settings:** nếu dùng compact, đánh giá dirty ratio, min/max compaction lag, tombstone retention và số key duy nhất.
-6. **Tính replication:** nhân dung lượng logical với replication factor và phân bổ theo broker.
-7. **Dành headroom:** tính index, cleaner workspace, rebalance/reassignment và tăng trưởng đột biến.
-8. **Đo trong staging:** tạo tải gần thực tế, quan sát segment roll, cleaner throughput, disk usage và consumer lag.
-9. **Thiết lập cảnh báo:** cảnh báo sớm theo disk utilization, tốc độ tăng, cleaner backlog và replication health.
+1. **Identify data type:** event history or keyed state. Pick `delete`, `compact`, or `compact,delete` per replay requirements.
+2. **Estimate ingest:** measure bytes/second post-compression and peak growth rates.
+3. **Choose retention:** determine retention duration and per-partition size limits.
+4. **Choose segment settings:** balance `segment.bytes` and `segment.ms` against write rate, partition count, and cleanup latency.
+5. **Choose compaction settings:** if using compact, evaluate dirty ratio, min/max compaction lag, tombstone retention, and unique key count.
+6. **Account for replication:** multiply logical size by replication factor and distribute across brokers.
+7. **Reserve headroom:** account for indexes, cleaner workspace, rebalances/reassignments, and traffic bursts.
+8. **Measure in staging:** apply realistic load and observe segment rolls, cleaner throughput, disk usage, and consumer lag.
+9. **Configure alerts:** set early alerts on disk utilization, growth rate, cleaner backlog, and replication health.
 
-Không có một bộ cấu hình segment/cleaner phù hợp cho mọi topic. Hãy cấu hình theo đặc tính từng luồng dữ liệu và kiểm tra tác động trên broker thật trước khi mở rộng.
+No single set of segment/cleaner settings fits every topic. Tailor settings to each stream's traits and verify behavior on real brokers before scaling out.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Hands-On Exercises and Self-Check Questions
 
-### Bài tập 1: Quan sát segment roll
+### Exercise 1: Observe segment rolling
 
-1. Tạo topic «segment-lab» với một partition và replication factor bằng một.
-2. Đặt «segment.bytes» nhỏ, ví dụ 1 MiB, trong môi trường lab.
-3. Gửi đủ record để log vượt nhiều lần ngưỡng segment.
-4. Dùng «kafka-log-dirs.sh» và filesystem để quan sát kích thước log directory.
-5. Giải thích vì sao segment roll không làm dung lượng giảm ngay.
+1. Create topic `segment-lab` with one partition and replication factor one.
+2. Set a small `segment.bytes`, such as 1 MiB, in a lab environment.
+3. Send enough records for the log to exceed the segment threshold multiple times.
+4. Use `kafka-log-dirs.sh` and filesystem inspection to observe log directory size.
+5. Explain why segment rolling does not reduce storage immediately.
 
-### Bài tập 2: Quan sát log cleaner
+### Exercise 2: Observe log cleaner
 
-1. Tạo topic «state-lab» với «cleanup.policy=compact».
-2. Gửi nhiều phiên bản value cho cùng một tập key.
-3. Dùng key có độ phân tán khác nhau để so sánh số record còn lại sau compaction.
-4. Quan sát cleaner metrics và disk usage trong lúc cleaner chạy.
-5. Giải thích vì sao dung lượng không giảm ngay khi producer ghi phiên bản mới.
+1. Create topic `state-lab` with `cleanup.policy=compact`.
+2. Send multiple value versions for the same set of keys.
+3. Use keys with different cardinality/spread to compare surviving records after compaction.
+4. Observe cleaner metrics and disk usage while the cleaner runs.
+5. Explain why disk usage does not drop immediately when a producer writes a new version.
 
-### Bài tập 3: So sánh delete và compact
+### Exercise 3: Compare `delete` and `compact`
 
-1. Tạo «events-lab» với «cleanup.policy=delete» và retention ngắn.
-2. Tạo «state-lab» với «cleanup.policy=compact».
-3. Gửi dữ liệu tương đương vào hai topic.
-4. Theo dõi số segment và dung lượng qua nhiều chu kỳ roll/cleanup.
-5. So sánh record nào còn lại và vì sao hai topic có dung lượng khác nhau.
+1. Create `events-lab` with `cleanup.policy=delete` and short retention.
+2. Create `state-lab` with `cleanup.policy=compact`.
+3. Send comparable data to both topics.
+4. Track segment counts and sizes across multiple roll/cleanup cycles.
+5. Compare which records remain and why the two topics differ in storage usage.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Segment khác partition ở điểm nào?
-2. Segment roll có trực tiếp xóa dữ liệu không?
-3. Vì sao segment đã đóng quan trọng với retention và log cleaner?
-4. «segment.bytes» và «segment.ms» điều khiển hai điều kiện roll nào?
-5. «min.cleanable.dirty.ratio» ảnh hưởng thế nào đến cleaner I/O và dung lượng?
-6. Tombstone có vai trò gì trong compacted topic?
-7. Vì sao cleaner cần disk headroom trong lúc ghi segment thay thế?
-8. Replication factor ảnh hưởng thế nào đến dung lượng vật lý toàn cluster?
-9. Tại sao «retention.bytes» cần được đánh giá theo từng partition?
-10. Khi disk tăng liên tục, cần kiểm tra những chỉ số nào trước khi thay đổi cấu hình?
+1. How does a segment differ from a partition?
+2. Does segment rolling directly delete data?
+3. Why are closed segments important for retention and the log cleaner?
+4. Which two roll conditions do `segment.bytes` and `segment.ms` govern?
+5. How does `min.cleanable.dirty.ratio` affect cleaner I/O and disk usage?
+6. What role do tombstones play in compacted topics?
+7. Why does the cleaner need disk headroom while writing replacement segments?
+8. How does replication factor affect total cluster physical storage?
+9. Why must `retention.bytes` be evaluated per partition?
+10. When disk grows steadily, which metrics should be checked before changing configurations?
 
-Khi hiểu segment roll là ranh giới vật lý của log, retention là cơ chế xóa segment theo chính sách và log cleaner là cơ chế compact theo key, người vận hành có thể dự báo dung lượng, kiểm soát I/O cleanup và tránh để broker cạn storage.
+By understanding segment rolling as the physical boundary of logs, retention as policy-driven segment deletion, and the log cleaner as key-based compaction, operators can forecast capacity, control cleanup I/O, and prevent brokers from exhausting storage.

@@ -1,107 +1,107 @@
-# Network driver và phạm vi sử dụng của bridge, host, none, overlay
+# Network Drivers and the Scope of bridge, host, none, and overlay
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Khi triển khai ứng dụng bằng Docker, việc container “đã chạy” không đồng nghĩa với “có thể kết nối được”. Một API có thể lắng nghe cổng 8080 bên trong container nhưng người dùng không truy cập được; hai container có thể cùng ở một máy nhưng không phân giải được tên nhau; hoặc dịch vụ chạy trên hai Docker host khác nhau không thể liên lạc bằng mạng bridge cục bộ. Trong những tình huống này, cần xác định **network driver**, network namespace, địa chỉ/cổng, DNS và phạm vi mạng trước khi sửa mã ứng dụng.
+When deploying applications with Docker, a container being “running” does not mean it is “reachable.” An API may listen on port 8080 inside a container yet remain unreachable to users; two containers may sit on the same machine yet fail to resolve each other's names; or services running on two different Docker hosts cannot communicate via a local bridge network. In these situations, you need to identify the **network driver**, network namespace, address/port, DNS, and network scope before modifying application code.
 
-Docker hỗ trợ nhiều kiểu mạng; bốn driver thường gặp trong hành trình học Docker Engine và triển khai dịch vụ là:
+Docker supports several networking models; four drivers commonly encountered when learning Docker Engine and deploying services are:
 
-- **bridge:** mạng riêng của các container trên **một Docker Engine**, thường thông qua Linux bridge và các quy tắc chuyển tiếp/NAT khi áp dụng.
-- **host:** container dùng chung **network namespace của host** trong môi trường hỗ trợ, giảm mức cô lập mạng và không cần publish cổng theo kiểu bridge.
-- **none:** container có network namespace nhưng **không được Docker cấu hình kết nối mạng thông thường**, chủ yếu còn loopback.
-- **overlay:** mạng logic có thể nối container/service **trên nhiều Docker host**, điển hình là các node của một **Docker Swarm**.
+- **bridge:** a private network for containers on **a single Docker Engine**, typically via a Linux bridge and forwarding/NAT rules where applicable.
+- **host:** the container shares the **host's network namespace** in supported environments, reducing network isolation and eliminating bridge-style port publishing.
+- **none:** the container has a network namespace but **is not configured by Docker with standard network connectivity**, leaving primarily loopback.
+- **overlay:** a logical network that can connect containers/services **across multiple Docker hosts**, typically nodes in a **Docker Swarm**.
 
-Bài thuộc chương **Mạng container** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. Mục tiêu của module là nắm Docker Engine, image, container, network, volume, Dockerfile, BuildKit, Compose và vận hành/bảo mật triển khai. Việc chọn network driver vì thế không chỉ là một tham số `docker run`, mà còn liên quan service discovery, quyền truy cập, tài nguyên, khả năng mở rộng và xử lý sự cố.
+This lesson belongs to the **Container Networking** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module. The module's goal is to master Docker Engine, images, containers, networking, volumes, Dockerfiles, BuildKit, Compose, and deployment operations/security. Choosing a network driver is therefore not just a `docker run` flag; it directly affects service discovery, access control, resources, scalability, and troubleshooting.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích network namespace, endpoint, Docker network và cách container kết nối vào một hoặc nhiều network.
-2. Chọn giữa **bridge, host, none, overlay** theo phạm vi một host/nhiều host và nhu cầu cô lập.
-3. Phân biệt địa chỉ IP của container, địa chỉ host, DNS nội bộ và cổng được publish.
-4. Sử dụng user-defined bridge để các container liên lạc bằng tên mà không cần publish cổng nội bộ.
-5. Hiểu giới hạn của host networking, sự khác biệt với `-p` và rủi ro xung đột cổng.
-6. Dùng none khi ứng dụng không cần kết nối mạng, đồng thời nhận ra giới hạn bảo mật của lựa chọn này.
-7. Hiểu điều kiện của overlay/Swarm, service discovery, routing mesh và các cổng giữa node.
-8. Tạo các bài lab an toàn, quan sát bằng `docker network inspect` và chẩn đoán lỗi kết nối có hệ thống.
+1. Explain network namespaces, endpoints, Docker networks, and how a container connects to one or more networks.
+2. Choose among **bridge, host, none, and overlay** based on single-host vs. multi-host scope and isolation requirements.
+3. Distinguish container IP addresses, host addresses, internal DNS, and published ports.
+4. Use a user-defined bridge so containers communicate by name without publishing internal ports.
+5. Understand the limitations of host networking, how it differs from `-p`, and the risk of port conflicts.
+6. Use `none` when an application needs no network connectivity, while recognizing the security limits of this choice.
+7. Understand the prerequisites of overlay/Swarm, service discovery, routing mesh, and inter-node ports.
+8. Build safe labs, inspect configurations with `docker network inspect`, and diagnose connectivity errors systematically.
 
-## 2. Nền tảng: container không có một “mạng Docker” duy nhất
+## 2. Foundation: Containers Do Not Have a Single “Docker Network”
 
-### 2.1 Network namespace và endpoint
+### 2.1 Network Namespace and Endpoint
 
-Trên Linux, **network namespace** tách biệt các đối tượng như network interfaces, bảng định tuyến, địa chỉ IP và cổng TCP/UDP đang lắng nghe. Container chạy với network namespace riêng trong các kiểu mạng cô lập thông thường, nhưng kiểu `host` có thể dùng chung namespace với host.
+On Linux, a **network namespace** isolates objects such as network interfaces, routing tables, IP addresses, and listening TCP/UDP ports. Containers run with their own network namespace in standard isolated network modes, whereas `host` mode can share the host's namespace.
 
-Khi container được nối vào một Docker network, Engine/driver tạo **network endpoint** và cấu hình kết nối theo cơ chế của loại mạng. Với bridge, hình ảnh khái niệm thường là một cặp virtual Ethernet (`veth`) nối namespace container vào bridge trên host; với overlay, lưu lượng qua nhiều host còn cần cơ chế encapsulation/định tuyến của mạng overlay.
+When a container connects to a Docker network, the Engine/driver creates a **network endpoint** and configures connectivity according to that network type's mechanism. With bridge, the conceptual model is typically a virtual Ethernet (`veth`) pair linking the container namespace to a bridge on the host; with overlay, cross-host traffic also requires overlay encapsulation and routing.
 
 ```mermaid
 flowchart LR
-    CLIENT["Client bên ngoài"] -->|"Host IP : published port"| HOST["Docker host"]
-    HOST -->|"NAT / proxy theo cấu hình"| BR["User-defined bridge"]
+    CLIENT["External client"] -->|"Host IP : published port"| HOST["Docker host"]
+    HOST -->|"NAT / proxy per config"| BR["User-defined bridge"]
     BR -->|"veth / endpoint"| API["Container API : 8080"]
     BR -->|"veth / endpoint"| DB["Container DB : 5432"]
-    API -->|"DNS tên service + private port"| DB
-    HOST --> ENGINE["Docker Engine quản lý network"]
+    API -->|"Service DNS name + private port"| DB
+    HOST --> ENGINE["Docker Engine managing network"]
 ```
 
-Sơ đồ minh họa một trường hợp bridge trên Linux. Không phải mọi platform/rootless/Desktop dùng chính xác cùng datapath, bridge device, firewall backend hoặc cơ chế proxy. Điều quan trọng là nhận biết **đường đi logic**, không ghi cứng tên interface hay iptables chain từ ví dụ vào thiết kế.
+This diagram illustrates a bridge case on Linux. Not every platform, rootless setup, or Desktop environment uses the exact same datapath, bridge device, firewall backend, or proxy mechanism. What matters is recognizing the **logical path**, rather than hardcoding interface names or iptables chains from examples into your design.
 
-### 2.2 Bốn khái niệm thường bị trộn lẫn
+### 2.2 Four Concepts Frequently Confused
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Network driver** | Cơ chế kết nối và phạm vi của Docker network | `bridge`, `host`, `none`, `overlay` |
-| **Network** | Tập kết nối/định tuyến do Engine quản lý | `project_backend`, `team_app_net` |
-| **Container endpoint** | Điểm nối của container vào network được chọn | IP/route của container trong bridge |
-| **Published port** | Ánh xạ quyền truy cập từ host tới cổng container trong chế độ hỗ trợ | `-p 127.0.0.1:18080:80` |
+| **Network driver** | Connectivity mechanism and scope of a Docker network | `bridge`, `host`, `none`, `overlay` |
+| **Network** | A set of connectivity/routing managed by the Engine | `project_backend`, `team_app_net` |
+| **Container endpoint** | A container's attachment point on a selected network | Container's IP/route inside the bridge |
+| **Published port** | Access mapping from the host to a container port in supported modes | `-p 127.0.0.1:18080:80` |
 
-Không xem `EXPOSE 8080` trong Dockerfile là lệnh mở cổng ra Internet. `EXPOSE` chủ yếu khai báo cổng dự kiến trong metadata; việc publish cổng thuộc cấu hình tạo container/service, như `docker run -p` hoặc `ports:` trong Compose.
+Do not treat `EXPOSE 8080` in a Dockerfile as a command that opens a port to the Internet. `EXPOSE` mainly declares expected ports in metadata; publishing ports belongs to container/service creation configuration, such as `docker run -p` or `ports:` in Compose.
 
-### 2.3 “localhost” là của ai?
+### 2.3 Whose “localhost” Is It?
 
-Địa chỉ `127.0.0.1` / `localhost` luôn chỉ **loopback của network namespace nơi tiến trình đang chạy**:
+The address `127.0.0.1` / `localhost` always refers to the **loopback of the network namespace in which the process is running**:
 
-- Trong container bridge: `127.0.0.1` là **container đó**, không phải host, không phải container database bên cạnh.
-- Trong hai container bridge riêng: mỗi container có loopback riêng.
-- Với chế độ host trên Linux: tiến trình dùng network namespace host, nên `127.0.0.1` liên hệ tới namespace host.
-- Với overlay: các container ở host khác nhau vẫn có loopback riêng; gọi `localhost` không giúp truy cập service trên node khác.
+- Inside a bridge container: `127.0.0.1` is **that container**, not the host, and not the neighboring database container.
+- Across two separate bridge containers: each container has its own loopback.
+- In host mode on Linux: the process uses the host network namespace, so `127.0.0.1` reaches the host namespace.
+- With overlay: containers on different hosts still have separate loopbacks; calling `localhost` will not reach a service on another node.
 
-Nguyên tắc chẩn đoán: muốn container A gọi container B, dùng **tên DNS/service hoặc địa chỉ phù hợp của B trên network chung**, không dùng `localhost` theo thói quen.
+Diagnostic principle: for container A to call container B, use **B's DNS/service name or appropriate address on the shared network**, not `localhost` out of habit.
 
-## 3. Ma trận so sánh bốn driver
+## 3. Comparison Matrix of the Four Drivers
 
-| Tiêu chí | bridge | host | none | overlay |
+| Criterion | bridge | host | none | overlay |
 | --- | --- | --- | --- | --- |
-| Phạm vi chính | Một Docker Engine/host | Network namespace host | Một container bị cô lập kết nối mạng thông thường | Nhiều Docker Engine trong Swarm |
-| Network namespace | Thường riêng từng container | Chia sẻ namespace host khi hỗ trợ | Riêng, không có endpoint mạng thông thường | Riêng, nối với network ảo qua nhiều host |
-| IP container | Thường có IP trong subnet bridge | Không có IP bridge riêng của chế độ host | Không có IP từ network driver, chủ yếu loopback | Có IP trong mạng overlay, phụ thuộc cấu hình |
-| Giao tiếp với container khác | Qua network chung; user-defined bridge có DNS tên | Qua cổng/địa chỉ host, không qua DNS bridge theo mặc định | Không có đường kết nối IP thông thường | Qua mạng overlay và cơ chế khám phá dịch vụ |
-| Truy cập từ ngoài | Thường dùng `-p` / publish; hoặc định tuyến có chủ đích | Tiến trình bind trực tiếp cổng host | Không nhận lưu lượng IP ngoài qua driver này | Service có thể publish qua Swarm; tùy ingress/host mode |
-| NAT / port mapping | Thường có theo cấu hình Linux bridge | `-p` không có tác dụng kiểu bridge | Không có | Overlay vận chuyển giữa nodes; publish service là cơ chế riêng |
-| Mức cô lập | Cô lập mạng ở phạm vi network nhưng không thay firewall đầy đủ | Giảm cô lập mạng vì dùng chung stack host | Không có mạng IP thông thường, nhưng vẫn cần biện pháp khác | Phân tách network logic giữa services/nodes |
-| Điều kiện đặc biệt | Có trên Docker Engine phổ biến | Phụ thuộc OS/backend, có giới hạn Desktop/rootless | Rất đơn giản, có trên Engine phổ biến | Swarm và kết nối node phù hợp; driver/network có giới hạn |
-| Trường hợp chính | Web/API/DB trên cùng host; Compose | Workload gắn chặt stack mạng host, giám sát hoặc hiệu năng đặc thù | Batch offline, xử lý file không cần mạng | Service/task trải nhiều node trong Swarm |
+| Primary scope | Single Docker Engine/host | Host network namespace | Single container isolated from standard networking | Multiple Docker Engines in Swarm |
+| Network namespace | Usually separate per container | Shares host namespace when supported | Separate, with no standard network endpoint | Separate, connected to a virtual network across hosts |
+| Container IP | Usually has an IP in the bridge subnet | No separate bridge IP in host mode | No IP from a network driver; primarily loopback | Has an IP in the overlay network, depending on config |
+| Communication with other containers | Over a shared network; user-defined bridge provides name DNS | Via host ports/addresses; no bridge DNS by default | No standard IP communication path | Over the overlay network and service discovery |
+| External access | Usually via `-p` / publish, or intentional routing | Process binds host ports directly | Receives no external IP traffic through this driver | Services can publish via Swarm; depends on ingress/host mode |
+| NAT / port mapping | Commonly present per Linux bridge config | `-p` has no bridge-style effect | None | Overlay transports between nodes; service publishing is a separate mechanism |
+| Isolation level | Network-scoped isolation, but does not replace a full firewall | Reduced network isolation due to sharing the host stack | No standard IP networking, though other measures are still needed | Logical network separation between services/nodes |
+| Special prerequisites | Available on standard Docker Engine | OS/backend dependent; limitations on Desktop/rootless | Very simple; available on standard Engines | Swarm and appropriate node connectivity; driver/network constraints apply |
+| Primary use case | Web/API/DB on the same host; Compose | Workloads tightly coupled to the host network stack, monitoring, or specific performance needs | Offline batch jobs, file processing without networking | Services/tasks spanning multiple nodes in Swarm |
 
-Không chọn driver chỉ bằng cảm giác “cái nào nhanh hơn”. Lựa chọn phụ thuộc **khả năng kết nối bắt buộc, phạm vi hạ tầng, mô hình đe dọa, độ phức tạp và khả năng hỗ trợ của nền tảng**.
+Do not pick a driver simply by guessing “which one is faster.” The choice depends on **required connectivity, infrastructure scope, threat model, complexity, and platform support**.
 
-### 3.1 Cây quyết định thực dụng
+### 3.1 Practical Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Workload cần kết nối IP?"] -->|"Không"| NONE["none (khi thật sự không cần mạng)"]
-    A -->|"Có"| B{"Các thành phần ở nhiều Docker hosts?"}
-    B -->|"Có, dùng Swarm"| O["overlay"]
-    B -->|"Không, một host"| C{"Cần dùng trực tiếp network stack host?"}
-    C -->|"Có, đã đánh giá quyền/cổng"| H["host"]
-    C -->|"Không"| BR["User-defined bridge"]
-    B -->|"Có, không dùng Swarm"| OTHER["Xem CNI / mạng của nền tảng điều phối khác; không giả định Docker overlay tự hoạt động"]
+    A["Does the workload need IP connectivity?"] -->|"No"| NONE["none (when networking is truly unnecessary)"]
+    A -->|"Yes"| B{"Are components across multiple Docker hosts?"}
+    B -->|"Yes, using Swarm"| O["overlay"]
+    B -->|"No, single host"| C{"Need direct access to the host network stack?"}
+    C -->|"Yes, privileges/ports evaluated"| H["host"]
+    C -->|"No"| BR["User-defined bridge"]
+    B -->|"Yes, not using Swarm"| OTHER["Look at CNI / networking of the other orchestrator; do not assume Docker overlay works automatically"]
 ```
 
-Khi không có yêu cầu đặc biệt, **user-defined bridge** thường là lựa chọn khởi đầu phù hợp cho nhiều ứng dụng Docker chạy trên một host.
+Without special requirements, a **user-defined bridge** is usually the right starting choice for most Docker applications running on a single host.
 
-## 4. Bridge driver: mặc định thực dụng trên một Docker Engine
+## 4. Bridge Driver: The Practical Default on One Docker Engine
 
-### 4.1 Cách bridge hoạt động
+### 4.1 How Bridge Works
 
-Trên Linux Docker Engine, bridge driver tạo một mạng bridge cục bộ để container có thể kết nối qua endpoint riêng. Container cùng user-defined bridge thường có thể trao đổi bằng cổng nội bộ của nhau, trong khi lưu lượng ra ngoài host có thể được NAT/masquerade theo cấu hình.
+On Linux Docker Engine, the bridge driver creates a local bridge network so containers can connect through dedicated endpoints. Containers on the same user-defined bridge can typically communicate over each other's internal ports, while outbound traffic leaving the host can be NAT/masqueraded per configuration.
 
 ```bash
 docker network ls
@@ -109,36 +109,36 @@ docker network create --driver bridge app-net-002
 docker network inspect app-net-002
 ```
 
-`docker network create` cần quyền tạo đối tượng trên Engine; dùng trong Engine thử nghiệm với tên chưa có. Docker bridge driver có **phạm vi cục bộ**, không tự mở rộng đến container trên một Engine khác chỉ vì hai host cùng subnet vật lý.
+`docker network create` requires permission to create objects on the Engine; run it on a test Engine with an unused name. The Docker bridge driver has **local scope** and does not automatically extend to containers on another Engine merely because both hosts share a physical subnet.
 
-### 4.2 Default bridge và user-defined bridge khác nhau
+### 4.2 Default Bridge vs. User-Defined Bridge
 
-Docker Engine thường có một network tên `bridge` được tạo sẵn. Đây là **default bridge** (legacy) và khác về khả năng sử dụng so với **user-defined bridge** do bạn tự tạo.
+Docker Engine typically comes with a pre-created network named `bridge`. This is the **default bridge** (legacy) and differs in usability from a **user-defined bridge** that you create yourself.
 
-| Khả năng | Default `bridge` | User-defined bridge |
+| Capability | Default `bridge` | User-defined bridge |
 | --- | --- | --- |
-| Chỉ định khi chạy | Mặc định trong một số cấu hình `docker run` không nêu `--network` | `--network app-net-002` |
-| DNS phân giải bằng tên container | Không tự có service-name DNS theo cách user-defined bridge; các cơ chế legacy khác có giới hạn | Có phân giải tên container/alias qua embedded DNS |
-| Cô lập theo ứng dụng | Nhiều container không chỉ định network có thể cùng nằm trên default bridge | Tách mạng theo project/workload |
-| Tùy chỉnh subnet/bridge options | Chủ yếu cấu hình daemon cho default bridge | Tạo network riêng với IPAM/options thích hợp |
-| Kết nối/ngắt khi container hoạt động | Tùy giới hạn của default network | Thường hỗ trợ `docker network connect/disconnect` theo tình huống |
+| Selection at runtime | Default in some `docker run` setups when `--network` is omitted | Selected via `--network app-net-002` |
+| Container-name DNS resolution | No automatic service-name DNS like user-defined bridge; legacy alternatives have limitations | Resolves container names/aliases via embedded DNS |
+| Grouping by application | Unspecified containers may all share the default bridge | Separates networks per project/workload |
+| Customizing subnet/bridge options | Mostly daemon-level configuration for the default bridge | Dedicated network with custom IPAM/options |
+| Connect/disconnect while running | More constrained in the default model | Typically supports `docker network connect/disconnect` depending on context |
 
-**Khuyến nghị:** nếu một ứng dụng có API và database cùng trên một host, tạo **user-defined bridge** hoặc dùng mạng mặc định do Compose tạo. Nhờ DNS tên dịch vụ, API không cần hardcode IP container có thể đổi sau khi recreate.
+**Recommendation:** if an application has an API and a database on the same host, create a **user-defined bridge** or use the default network created by Compose. Thanks to service-name DNS, the API does not need to hardcode container IPs that can change after recreation.
 
-### 4.3 Container-to-container không cần publish cổng
+### 4.3 Container-to-Container Without Publishing Ports
 
-Giả sử container `api` và `db` cùng user-defined bridge. API có thể truy cập `db:5432` theo tên khi database thực sự lắng nghe cổng đó. Bạn **không cần publish cổng database ra host** chỉ để API kết nối.
+Suppose containers `api` and `db` are on the same user-defined bridge. The API can reach `db:5432` by name when the database is actually listening on that port. You **do not need to publish the database port to the host** just so the API can connect.
 
 ```text
 API container --(bridge DNS: db -> container IP)--> DB container:5432
-                  Không cần -p 5432:5432
+                  No -p 5432:5432 needed
 ```
 
-Lệnh `-p` tạo đường truy cập qua host cho tác nhân nằm ngoài network container, chứ không phải điều kiện để hai container ở cùng bridge nói chuyện. Một ứng dụng chạy ở các network khác nhau cần network chung, gateway/router hợp lệ hoặc một phương án giao tiếp được cấu hình cụ thể.
+The `-p` flag creates access through the host for actors outside the container network; it is not a prerequisite for two containers on the same bridge to talk. An application running across separate networks needs a shared network, a valid gateway/router, or a specifically configured communication path.
 
-### 4.4 Publish port và NAT
+### 4.4 Port Publishing and NAT
 
-Ví dụ cho phép người dùng trên **host Docker** truy cập cổng HTTP của container:
+Example allowing users on the **Docker host** to reach a container's HTTP port:
 
 ```bash
 docker run -d --name web-bridge-002 \
@@ -147,20 +147,20 @@ docker run -d --name web-bridge-002 \
   nginx:alpine
 ```
 
-Ý nghĩa: ánh xạ `127.0.0.1:18080` ở **host** vào cổng `80` của container theo cơ chế publish được hỗ trợ. Chỉ container có HTTP listener ở cổng 80 thì mapping mới có ích.
+Meaning: maps `127.0.0.1:18080` on the **host** to port `80` in the container using the supported publishing mechanism. The mapping is only useful if the container actually has an HTTP listener on port 80.
 
-- `-p 18080:80` không nêu host IP; thông thường có thể bind rộng trên host tùy mặc định của Docker/network, cần đánh giá firewall/IPv4/IPv6.
-- `-p 127.0.0.1:18080:80` nhằm giới hạn truy cập qua loopback host trong môi trường hỗ trợ; vẫn cần kiểm tra hành vi phiên bản Engine, Docker Desktop/remote Engine và firewall thực tế.
-- Nếu Docker CLI đang kết nối Engine từ xa, `127.0.0.1` được hiểu ở phía host chạy daemon, **không phải máy tính của người chạy CLI**.
-- Network bridge hỗ trợ cơ chế NAT/routing tùy cấu hình; không mặc định mọi đường truy cập đều đi qua một iptables rule giống nhau.
+- `-p 18080:80` omits a host IP; by default it may bind broadly on the host depending on Docker/network settings, requiring evaluation of firewall/IPv4/IPv6 rules.
+- `-p 127.0.0.1:18080:80` aims to restrict access to the host loopback in supported environments; still verify Engine version behavior, Docker Desktop/remote Engine behavior, and actual firewall rules.
+- If Docker CLI connects to a remote Engine, `127.0.0.1` is evaluated on the daemon host, **not the machine running the CLI**.
+- Bridge networks support NAT/routing per configuration; do not assume every access path goes through an identical iptables rule.
 
-**Bảo mật:** published port có thể mở dịch vụ ngoài ý muốn. Chỉ publish những cổng cần phục vụ người dùng hoặc gateway, dùng host IP/firewall thích hợp và xác thực ở tầng ứng dụng.
+**Security:** published ports can expose services unintentionally. Publish only ports needed by users or gateways, apply appropriate host IPs/firewalls, and enforce application-layer authentication.
 
-### 4.5 DNS trong user-defined bridge
+### 4.5 DNS in a User-Defined Bridge
 
-Docker tích hợp một DNS resolver cho các container trên user-defined network theo cách Engine hỗ trợ. Container có thể giải tên nhau bằng **container name**, **network alias** hoặc tên dịch vụ Compose phù hợp.
+Docker embeds a DNS resolver for containers on user-defined networks as supported by the Engine. Containers can resolve one another by **container name**, **network alias**, or Compose service name.
 
-Ví dụ:
+Example:
 
 ```bash
 docker network create --driver bridge lab-bridge-002
@@ -172,128 +172,128 @@ docker run --rm --network lab-bridge-002 \
   busybox:1.36 nslookup web-lab-002
 ```
 
-Lệnh cuối dùng BusyBox trong **một container khác** để tra DNS của `web-lab-002`. IP trả về thuộc network đó, không phải một địa chỉ bất biến cần lưu vào cấu hình ứng dụng. Tên có thể chỉ được phân giải từ các container tham gia network phù hợp.
+The last command runs BusyBox in **another container** to look up DNS for `web-lab-002`. The returned IP belongs to that network and is not an immutable address to store in application configuration. Names may only resolve from containers attached to the matching network.
 
-Resolver DNS giải quyết tên **không chứng minh TCP/HTTP thành công**: còn phải kiểm tra listener, network/firewall, cổng và sức khỏe ứng dụng.
+Successful DNS resolution **does not prove TCP/HTTP works**: you must still verify the listener, network/firewall, port, and application health.
 
-### 4.6 Chế độ internal và phân tách bridge
+### 4.6 Internal Mode and Bridge Segmentation
 
-Có thể tạo bridge dành riêng cho giao tiếp nội bộ:
+You can create a bridge dedicated to internal communication:
 
 ```bash
 docker network create --driver bridge --internal backend-internal-002
 ```
 
-`--internal` hướng tới hạn chế đường đi ra bên ngoài network theo ngữ nghĩa driver/Engine; nó không thay thế một chính sách firewall/zero-trust đầy đủ. Nếu một container đồng thời nối vào network internal và một network có đường ra ngoài, container vẫn có thể dùng đường đi do các network khác cung cấp.
+`--internal` aims to restrict outbound connectivity from that network per driver/Engine semantics; it does not replace a complete firewall/zero-trust policy. If a container is simultaneously attached to an internal network and another network with external routing, the container can still use paths provided by the other network.
 
-Muốn tách database khỏi bên ngoài, thường kết hợp **không publish DB port**, chỉ nối backend service tới network phù hợp, cấp credentials tối thiểu và áp dụng chính sách firewall/host access.
+To isolate a database from the outside, typically combine **not publishing the DB port**, attaching only required backend services to the network, granting least-privilege credentials, and enforcing firewall/host access policies.
 
-### 4.7 Giới hạn và đánh đổi của bridge
+### 4.7 Limitations and Trade-offs of Bridge
 
-- Chỉ bao phủ các container tham gia network cục bộ của **cùng Docker Engine**.
-- Container IP có thể đổi khi recreate; không hardcode nếu có DNS tên dịch vụ.
-- Publish port cần đánh giá firewall và xung đột host port.
-- Có overhead từ virtual networking/NAT tùy workload, nhưng không thể kết luận host mode luôn tốt hơn trên mọi ứng dụng.
-- Không coi “khác Docker network” là đảm bảo an ninh tuyệt đối: container/host có đặc quyền, port đã publish hoặc dịch vụ bị tấn công vẫn có thể tạo đường giao tiếp ngoài dự kiến.
-- Định tuyến tới subnet khác, IPv6, rootless hoặc Docker Desktop có thể khác mặc định Linux rootful; cần xác minh điều kiện triển khai thực tế.
+- Covers only containers attached to a local network of the **same Docker Engine**.
+- Container IPs can change on recreation; do not hardcode them when service-name DNS is available.
+- Publishing ports requires evaluating firewalls and host port conflicts.
+- Virtual networking/NAT introduces some overhead depending on workload, though you cannot conclude host mode is always better for every application.
+- Do not treat “different Docker network” as an absolute security guarantee: privileged containers, published ports, or compromised services can still create unintended paths.
+- Routing to other subnets, IPv6, rootless mode, or Docker Desktop can differ from rootful Linux defaults; verify actual deployment conditions.
 
-## 5. Host driver: chia sẻ network stack của host
+## 5. Host Driver: Sharing the Host's Network Stack
 
-### 5.1 Host networking có nghĩa gì?
+### 5.1 What Does Host Networking Mean?
 
-Ở môi trường Linux hỗ trợ `host` networking, container dùng **network namespace của host** thay vì một namespace mạng riêng gắn bridge. Vì vậy tiến trình trong container thấy các interfaces/địa chỉ/cổng của host theo phạm vi đặc quyền và quyền process. Nó không được cấp một địa chỉ IP bridge riêng để publish theo cách thông thường.
+In Linux environments supporting `host` networking, the container uses the **host's network namespace** instead of a separate network namespace attached to a bridge. Processes inside the container therefore see the host's interfaces, addresses, and ports within their privilege and process permissions. The container is not assigned a separate bridge IP for conventional publishing.
 
 ```mermaid
 flowchart LR
-    USER["Client"] --> NIC["Host IP và network stack"]
-    NIC --> P1["Ứng dụng host: :9000"]
-    NIC --> P2["Tiến trình trong container --network host: :8080"]
-    NIC --> D["Các dịch vụ khác trên host"]
+    USER["Client"] --> NIC["Host IP and network stack"]
+    NIC --> P1["Host application: :9000"]
+    NIC --> P2["Process in --network host container: :8080"]
+    NIC --> D["Other services on host"]
 ```
 
-Ví dụ chạy trên Linux Engine thử nghiệm:
+Example on a test Linux Engine:
 
 ```bash
 docker run --rm --network host \
   busybox:1.36 ip addr
 ```
 
-Output thể hiện interfaces theo network namespace của host ở môi trường hỗ trợ. Thực hành có thể khác trên Docker Desktop/Windows/rootless; không dùng lệnh này để kết luận mọi container ở mọi platform đều thấy nguyên vẹn network stack host.
+The output reflects interfaces in the host's network namespace on supported environments. Behavior may differ on Docker Desktop, Windows, or rootless setups; do not use this command to conclude every container on every platform sees the full host network stack unmodified.
 
-### 5.2 Tại sao `-p` không còn ý nghĩa?
+### 5.2 Why Does `-p` Lose Its Meaning?
 
-Khi dùng host networking trên Linux, không cần `-p HOST_PORT:CONTAINER_PORT` vì ứng dụng đã dùng cổng của network namespace host. Docker thường cảnh báo những cờ publish port bị bỏ qua khi container dùng host network.
+When using host networking on Linux, `-p HOST_PORT:CONTAINER_PORT` is unnecessary because the application already uses ports in the host network namespace. Docker typically warns that port-publishing flags are ignored when a container uses the host network.
 
-Ví dụ nếu chương trình trong container bind `0.0.0.0:8080`, nó đang dùng cổng 8080 trên host theo cơ chế host networking. Nếu tiến trình khác đã chiếm cổng đó, container có thể khởi chạy nhưng ứng dụng báo lỗi bind, hoặc container kết thúc tùy cách xử lý.
+For example, if a program inside the container binds `0.0.0.0:8080`, it uses port 8080 on the host via host networking. If another process already occupies that port, the container may start and the app may fail to bind, or the container may exit depending on error handling.
 
-**Không được nhầm:** chọn `--network host` không tự làm ứng dụng lắng nghe mọi interface. Ứng dụng bind `127.0.0.1` vẫn chỉ nghe loopback; ứng dụng bind `0.0.0.0` thường nghe rộng hơn. Cần xét IPv4/IPv6, firewall và chính sách cấp quyền port.
+**Do not confuse this:** choosing `--network host` does not automatically make an app listen on all interfaces. An app binding `127.0.0.1` still listens only on loopback; an app binding `0.0.0.0` listens more broadly. You must consider IPv4/IPv6, firewalls, and port-binding permissions.
 
-### 5.3 Khi nào host hợp lý?
+### 5.3 When Is Host Mode Reasonable?
 
-Một số trường hợp có thể cân nhắc sau khi đánh giá:
+Some cases to consider after evaluation:
 
-- Công cụ quan sát hoặc giám sát cần nhìn network stack host trong phạm vi nhiệm vụ.
-- Workload cần tương tác trực tiếp với các socket/port/interface host và các lựa chọn bridge không đáp ứng.
-- Một ứng dụng có yêu cầu đặc biệt về performance, multicast/broadcast hoặc mô hình kết nối, đã đo thử và chấp nhận giảm cô lập.
-- Một tác vụ mạng hệ thống được vận hành có kiểm soát trong môi trường riêng.
+- Observability or monitoring tools that must inspect the host network stack as part of their job.
+- Workloads needing direct interaction with host sockets/ports/interfaces where bridge options fall short.
+- Applications with specialized requirements for performance, multicast/broadcast, or connectivity patterns, after benchmarking and accepting reduced isolation.
+- Controlled system networking tasks operated in an isolated environment.
 
-Không chọn host chỉ vì “không hiểu cách publish port của bridge”. Với nhiều web API/database thông thường, user-defined bridge cho ranh giới vận hành rõ hơn và giảm xung đột cổng.
+Do not choose host mode just because you “don't understand how bridge port publishing works.” For standard web APIs and databases, a user-defined bridge provides clearer operational boundaries and avoids port conflicts.
 
-### 5.4 Đánh đổi bảo mật và phạm vi
+### 5.4 Security and Scope Trade-offs
 
-- **Cổng chung:** hai container host-mode không thể đồng thời bind cùng host IP/port theo cách thông thường.
-- **Giảm cô lập mạng:** tiến trình container có thể thấy/hưởng ảnh hưởng từ network namespace host; cần xem capabilities, user, seccomp và giới hạn khác.
-- **Không có DNS theo bridge:** container không tự trở thành thành viên user-defined bridge chỉ vì cùng host.
-- **Port publish bỏ qua:** cấu hình Compose `ports:` và host networking không hoạt động như kỳ vọng nếu người dùng quen bridge.
-- **Khả năng hỗ trợ khác nhau:** Docker Desktop có những phiên bản hỗ trợ host networking theo chế độ cấu hình riêng; Windows containers, rootless mode hoặc mạng qua VM có giới hạn khác. Không áp một mô tả Linux Engine cho mọi hệ điều hành.
-- **Không đồng nghĩa đặc quyền root:** host networking là chia sẻ **mạng**, không tự cung cấp mọi đặc quyền host hay chia sẻ toàn bộ filesystem/process namespace.
+- **Shared ports:** two host-mode containers cannot bind the same host IP/port simultaneously in normal usage.
+- **Reduced network isolation:** container processes can see or be affected by the host network namespace; review capabilities, user, seccomp, and other constraints.
+- **No bridge DNS:** the container does not automatically become a member of a user-defined bridge just by being on the same host.
+- **Published ports ignored:** Compose `ports:` configurations and host networking do not behave as someone used to bridge might expect.
+- **Platform support varies:** certain Docker Desktop versions support host networking via opt-in configuration; Windows containers, rootless mode, and VM-backed networking have different limitations. Do not apply one Linux Engine description to all operating systems.
+- **Not equivalent to root privileges:** host networking shares **networking**, not all host privileges or the entire filesystem/process namespace.
 
-Cần kết hợp host firewall, quyền runtime tối thiểu và audit khi dùng host driver.
+Combine host firewalls, minimal runtime privileges, and auditing when using the host driver.
 
-## 6. None driver: container không có mạng IP thông thường
+## 6. None Driver: Container Without Standard IP Networking
 
-### 6.1 Cơ chế
+### 6.1 Mechanism
 
-`none` tạo một môi trường container không được Docker nối vào bridge, overlay hay một mạng bên ngoài. Trên Linux, container chủ yếu có interface **loopback (`lo`)**, không có Ethernet endpoint do Docker thiết lập, không có đường ra Internet thông qua network driver này.
+`none` creates a container environment that Docker does not attach to a bridge, overlay, or external network. On Linux, the container primarily has a **loopback (`lo`)** interface, no Ethernet endpoint set up by Docker, and no route to the Internet through this network driver.
 
 ```bash
 docker run --rm --network none \
   busybox:1.36 ip addr
 ```
 
-Thông thường output sẽ không có interface kiểu `eth0` đã được Docker cấu hình như ở bridge. Cần phân biệt **không có kết nối IP thông thường** với “không thể giao tiếp ra ngoài bằng bất kỳ cơ chế nào”.
+Typically the output will not show an `eth0`-style interface configured by Docker as seen with bridge. Distinguish **having no standard IP connectivity** from “being unable to communicate externally by any mechanism.”
 
-### 6.2 Trường hợp phù hợp
+### 6.2 Suitable Use Cases
 
-- Batch job chỉ xử lý file từ input volume và ghi output trở lại volume.
-- Chương trình chạy thử không cần tải package, API ngoài, DNS hoặc kết nối dịch vụ khác.
-- Công cụ biến đổi định dạng/tính toán có thể chạy với nguồn dữ liệu được cấp sẵn.
-- Bài kiểm tra bảo đảm một ứng dụng **không phụ thuộc** mạng để thực hiện chức năng của nó.
+- Batch jobs that only process files from an input volume and write output back to a volume.
+- Test runs that do not need package downloads, external APIs, DNS, or connections to other services.
+- Format conversion or computation tools operating on pre-supplied data sources.
+- Tests verifying that an application **does not depend** on the network to perform its function.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm --network none \
   busybox:1.36 sh -c 'printf "offline result\n"'
 ```
 
-Lệnh chỉ in ra stdout, không cần mạng. Trong công việc thật, nên gắn volume chỉ đọc cho input và volume/thư mục output theo quyền tối thiểu.
+This command prints to stdout and needs no network. In real work, mount input volumes read-only and output volumes/directories with least privilege.
 
-### 6.3 Giới hạn cần hiểu đúng
+### 6.3 Limitations to Understand Properly
 
-- Một ứng dụng cần kết nối database, DNS, HTTP API hoặc package registry sẽ không hoạt động như trên bridge khi đặt `--network none`.
-- `-p` không giúp “mở cổng” cho container none vì không có đường network endpoint thích hợp của driver.
-- Các đường giao tiếp khác, như **Unix socket được bind mount**, file chia sẻ hoặc Docker socket có đặc quyền, vẫn có thể tạo tương tác với bên ngoài. Vì vậy none không phải sandbox bảo mật tuyệt đối.
-- Image/volume/secret vẫn có thể được chuẩn bị ở bên ngoài network namespace của container theo cơ chế triển khai; none không mã hóa hay xóa dữ liệu.
-- Nếu workload buộc cần một external service, phải chọn network driver và chính sách kết nối phù hợp thay vì cố ép none.
+- An application requiring a database, DNS, HTTP API, or package registry will not work as on bridge when `--network none` is set.
+- `-p` cannot “open a port” for a `none` container because the driver provides no suitable network endpoint.
+- Other communication channels, such as **bind-mounted Unix sockets**, shared files, or a privileged Docker socket, can still create external interaction. Thus `none` is not an absolute security sandbox.
+- Images, volumes, and secrets can still be prepared outside the container's network namespace depending on deployment mechanics; `none` neither encrypts nor erases data.
+- If a workload genuinely needs an external service, choose an appropriate network driver and connectivity policy rather than forcing `none`.
 
-**Không dùng `none` như biện pháp an ninh duy nhất** khi chạy code không tin cậy. Cần còn user namespaces, rootless, capabilities, seccomp/AppArmor/SELinux, mount permissions, resource limits và quản trị Docker API tùy mô hình đe dọa.
+**Do not rely on `none` as the sole security measure** when running untrusted code. User namespaces, rootless mode, capabilities, seccomp/AppArmor/SELinux, mount permissions, resource limits, and Docker API governance remain necessary depending on the threat model.
 
-## 7. Overlay driver: mạng logic xuyên nhiều Docker hosts
+## 7. Overlay Driver: Logical Networking Across Multiple Docker Hosts
 
-### 7.1 Điều kiện sử dụng và sơ đồ
+### 7.1 Prerequisites and Architecture
 
-`overlay` thường dùng trong **Docker Swarm**, nơi nhiều Engine cùng tham gia một cluster. Network overlay hỗ trợ các service task ở những node khác nhau giao tiếp trên cùng một mạng logic dù chúng nằm trên các host vật lý riêng.
+`overlay` is commonly used in **Docker Swarm**, where multiple Engines participate in a cluster. An overlay network allows service tasks on different nodes to communicate over the same logical network even though they reside on separate physical hosts.
 
 ```mermaid
 flowchart LR
@@ -312,13 +312,13 @@ flowchart LR
     M -.-> V2
 ```
 
-Overlay xây trên **mạng vật lý hoặc mạng ảo bên dưới (underlay)** đã kết nối được các node. Nó không thay thế việc thiết lập địa chỉ host, routing, firewall và khả năng giao tiếp giữa các node.
+Overlay builds on an **underlying physical or virtual network (underlay)** that already connects the nodes. It does not replace setting up host addresses, routing, firewalls, and inter-node reachability.
 
-Một mạng bridge trên host A và một mạng bridge cùng tên trên host B **không tự tạo ra overlay**. Swarm cần control plane/membership và driver overlay phù hợp.
+A bridge network on host A and a bridge network of the same name on host B **do not automatically form an overlay**. Swarm requires a control plane/membership and the overlay driver.
 
-### 7.2 Tạo network overlay trong Swarm
+### 7.2 Creating an Overlay Network in Swarm
 
-Trên **Swarm manager của cụm thử nghiệm đã được cấu hình**, có thể tạo:
+On a **configured test Swarm manager**, you can create one:
 
 ```bash
 docker info --format '{{.Swarm.LocalNodeState}}'
@@ -326,16 +326,16 @@ docker network create --driver overlay --attachable overlay-lab-002
 docker network inspect overlay-lab-002
 ```
 
-- `--driver overlay` chọn kiểu mạng nhiều node.
-- `--attachable` cho phép container độc lập tham gia network overlay ngoài các service task, trong phạm vi và điều kiện được hỗ trợ.
-- `docker network inspect` giúp xem driver, scope, IPAM, options và các endpoint nhìn thấy từ node/Engine tương ứng.
-- Nếu Engine không ở Swarm phù hợp hoặc lệnh chạy trên worker node không có quyền quản lý network, việc tạo overlay có thể thất bại.
+- `--driver overlay` selects the multi-node network type.
+- `--attachable` allows standalone containers to join the overlay network in addition to service tasks, within supported scope and conditions.
+- `docker network inspect` shows driver, scope, IPAM, options, and endpoints visible from that node/Engine.
+- If the Engine is not in an active Swarm or the command runs on a worker node without network management rights, creating an overlay will fail.
 
-**Không tự chạy `docker swarm init` hoặc `docker swarm join` trên hạ tầng đang vận hành chỉ để thử một lệnh:** những thao tác này thay đổi vai trò/membership và network control plane của Engine. Hãy dùng cluster lab riêng đã được cho phép.
+**Do not run `docker swarm init` or `docker swarm join` on live production infrastructure just to test a command:** those operations alter the Engine's role, membership, and network control plane. Use a dedicated, authorized lab cluster.
 
-### 7.3 Swarm service và container độc lập
+### 7.3 Swarm Services and Standalone Containers
 
-Overlay thường được sử dụng với **Swarm services**:
+Overlay is typically used with **Swarm services**:
 
 ```bash
 docker service create \
@@ -345,36 +345,36 @@ docker service create \
   nginx:alpine
 ```
 
-Lệnh yêu cầu Swarm manager và quyền tạo service. `--replicas 2` chỉ yêu cầu hai task; Swarm có thể đặt cả hai trên cùng node nếu điều kiện/constraint cho phép. Muốn chứng minh overlay **xuyên host**, cần kiểm tra vị trí thực tế từng task:
+This requires a Swarm manager and permission to create services. `--replicas 2` only requests two tasks; Swarm may place both on the same node if constraints and resources allow. To prove overlay works **across hosts**, inspect the actual placement of each task:
 
 ```bash
 docker service ps web-overlay-002
 docker network inspect overlay-lab-002
 ```
 
-Với cluster có ít nhất hai node đủ điều kiện, hãy xác minh task thực sự được phân phối trên nhiều node trước khi kết luận bài thử đã kiểm tra lưu lượng cross-host.
+With a cluster of at least two eligible nodes, verify that tasks are actually scheduled on different nodes before concluding a test verified cross-host traffic.
 
-Một container thường chạy bằng `docker run` có thể tham gia network overlay **attachable** theo quyền và điều kiện Swarm/daemon; network không attachable chỉ dành cho service task theo mô hình áp dụng.
+A standard container started with `docker run` can join an **attachable** overlay network per Swarm/daemon permissions and conditions; non-attachable networks are reserved for service tasks under that model.
 
-### 7.4 Service discovery trong Swarm
+### 7.4 Service Discovery in Swarm
 
-Swarm có cơ chế khám phá service qua DNS trên các overlay networks phù hợp. Theo cấu hình endpoint/service, DNS có thể trả về **virtual IP (VIP)** của service, hoặc bản ghi hướng tới từng task khi dùng chế độ **DNS round-robin (DNSRR)**.
+Swarm provides DNS-based service discovery on compatible overlay networks. Depending on the service's endpoint mode, DNS can return the service's **virtual IP (VIP)** or records pointing to individual tasks when using **DNS round-robin (DNSRR)** mode.
 
-| Khái niệm | Vai trò | Lưu ý |
+| Concept | Role | Note |
 | --- | --- | --- |
-| **Service name** | Tên ổn định cho nhóm task | Chỉ phân giải trong phạm vi network/task được cấu hình |
-| **VIP** | Địa chỉ ảo đại diện service, phân phối tới các task | Không phải IP cố định của một container |
-| **DNSRR** | Phân giải về các địa chỉ task theo chế độ dịch vụ | Client/load balancer phải xử lý nhiều địa chỉ và thay đổi task |
-| **Task IP** | IP của một task/endpoint cụ thể | Có thể thay đổi khi reschedule/recreate |
-| **Published port** | Đường vào từ ngoài overlay tới service | Tách biệt với giao tiếp nội bộ service-to-service |
+| **Service name** | Stable name for a group of tasks | Resolves only within the configured network/task scope |
+| **VIP** | Virtual address representing the service, distributing to tasks | Not a fixed IP of a single container |
+| **DNSRR** | Resolves to task addresses per service mode | Clients/load balancers must handle multiple addresses and task changes |
+| **Task IP** | IP of a specific task/endpoint | Can change on reschedule/recreate |
+| **Published port** | Entry point from outside the overlay to the service | Separate from internal service-to-service communication |
 
-Trong mô hình ứng dụng nội bộ, các service cùng overlay có thể liên lạc bằng tên dịch vụ/cổng đích **mà không cần publish tất cả cổng ra Internet**. DNS trả tên phù hợp không bảo đảm ứng dụng sẵn sàng: cần health/readiness, TCP/HTTP test, logs và metric.
+In internal application architectures, services on the same overlay can communicate via service name and target port **without publishing every port to the Internet**. DNS returning a valid name does not guarantee the app is ready: health/readiness checks, TCP/HTTP tests, logs, and metrics are still required.
 
-### 7.5 Overlay của service và ingress routing mesh không giống nhau
+### 7.5 Service Overlays and the Ingress Routing Mesh Are Not the Same
 
-Docker Swarm có mạng `ingress` đặc biệt phục vụ **routing mesh** khi publish cổng service theo kiểu ingress. Một **user-defined overlay** giúp kết nối các task trong mạng ứng dụng; nó không mặc nhiên mở cổng dịch vụ ra host.
+Docker Swarm has a special `ingress` network for the **routing mesh** when publishing service ports in ingress mode. A **user-defined overlay** connects tasks within the application network; it does not automatically expose service ports to the host.
 
-Ví dụ service công bố cổng HTTP:
+Example publishing an HTTP service port:
 
 ```bash
 docker service create \
@@ -384,33 +384,33 @@ docker service create \
   nginx:alpine
 ```
 
-Trong Swarm hỗ trợ routing mesh, publish mặc định theo ingress có thể cho phép kết nối vào port được công bố trên các Swarm nodes phù hợp, rồi routing tới task thực tế. Điều này khác hoàn toàn `docker run -p` trên một bridge cục bộ.
+In Swarm with routing mesh support, default ingress publishing can allow connections to the published port on eligible Swarm nodes, routing them to an active task. This differs completely from `docker run -p` on a local bridge.
 
-Nếu cấu hình publish `mode=host` cho service, việc publish có đặc tính node-local khác routing mesh. Đừng nhầm **Swarm service publish mode=host** với việc container chọn **network driver host**; chúng liên quan cổng/định tuyến nhưng không phải cùng một tham số.
+If you configure `mode=host` publishing for a service, publishing has node-local behavior distinct from the routing mesh. Do not confuse **Swarm service publish `mode=host`** with a container selecting the **`host` network driver**; they both relate to ports/routing but are not the same parameter.
 
-Thực thi lệnh publish phải được kiểm soát vì nó có thể mở cổng trên cluster. Dùng cluster lab, kiểm tra cổng rảnh và chỉ cấp quyền mạng thật sự cần.
+Executing publish commands must be controlled because they can open ports across the cluster. Use a lab cluster, check available ports, and grant only required network access.
 
-### 7.6 Các cổng giữa Swarm nodes
+### 7.6 Ports Between Swarm Nodes
 
-Với Docker Swarm/overlay phổ biến, cần xem xét các luồng giữa node:
+For standard Docker Swarm/overlay deployments, review the inter-node traffic flows:
 
-| Cổng/giao thức | Vai trò phổ biến | Nguyên tắc |
+| Port / protocol | Common role | Principle |
 | --- | --- | --- |
-| **TCP 2377** | Swarm cluster management/control plane, đặc biệt tới manager | Chỉ mở cho các node/quản trị được phép |
-| **TCP và UDP 7946** | Node discovery/gossip/communication | Cho phép giữa các node thuộc cluster, không đưa ra Internet công khai |
-| **UDP 4789** | VXLAN overlay data-plane | Cho phép theo mạng hạ tầng đáng tin; hạn chế nguồn truy cập |
-| **ESP (IP protocol 50)** khi overlay encryption dùng cơ chế IPsec phù hợp | Vận chuyển dữ liệu overlay mã hóa theo khả năng hỗ trợ | Kiểm tra firewall, platform và cơ chế mã hóa thực tế |
+| **TCP 2377** | Swarm cluster management/control plane, especially to managers | Open only to authorized nodes/administrators |
+| **TCP and UDP 7946** | Node discovery/gossip/communication | Allow among cluster nodes; do not expose to the public Internet |
+| **UDP 4789** | VXLAN overlay data plane | Allow across trusted infrastructure networks; restrict sources |
+| **ESP (IP protocol 50)** when overlay encryption uses the applicable IPsec mechanism | Encrypted overlay data transport as supported | Check firewall, platform, and actual encryption mechanism |
 
-Danh sách có thể thay đổi theo cấu hình `--data-path-port`, platform và topology. Đừng mở rộng tất cả các cổng này ra công khai; phải cấu hình theo **đường đi giữa các node được tin cậy** và tài liệu phiên bản Engine đang vận hành.
+This list can change depending on `--data-path-port`, platform, and topology. Do not open all these ports publicly; configure them along **paths between trusted nodes** and check documentation for your Engine version.
 
-Nếu một node thông `2377` nhưng mất UDP `4789`, membership/control plane có thể còn hoạt động trong khi **data plane overlay không thông**. Đây là ví dụ điển hình vì sao “Swarm thấy task running” chưa chứng minh traffic giữa task ổn định.
+If a node reaches `2377` but loses UDP `4789`, cluster membership/control plane may stay up while the **overlay data plane fails**. This is a classic example of why “Swarm shows tasks running” does not prove inter-task traffic is healthy.
 
-### 7.7 Overlay encryption và MTU
+### 7.7 Overlay Encryption and MTU
 
-Overlay có cơ chế hỗ trợ mã hóa dữ liệu giữa nodes với tùy chọn driver khi nền tảng cho phép, ví dụ tạo network với `--opt encrypted`. Mã hóa bổ sung overhead CPU/packet và có giới hạn về tính năng, đặc biệt cần kiểm tra khả năng tương thích của Windows/Linux và các phiên bản Engine.
+Overlay supports encrypting data between nodes via a driver option where supported by the platform, for example creating a network with `--opt encrypted`. Encryption adds CPU/packet overhead and has feature limitations; in particular, verify compatibility across Windows/Linux and Engine versions.
 
 ```bash
-# Chỉ là ví dụ cho Swarm thử nghiệm được phép cấu hình.
+# Example only for an authorized test Swarm.
 docker network create \
   --driver overlay \
   --attachable \
@@ -418,23 +418,23 @@ docker network create \
   private-overlay-lab-002
 ```
 
-Không mặc định mọi overlay tự mã hóa payload end-to-end của ứng dụng. Mã hóa transport của overlay và **TLS ở tầng ứng dụng** giải quyết các phạm vi khác nhau, cần đánh giá độc lập.
+Do not assume every overlay automatically provides end-to-end application payload encryption. Overlay transport encryption and **application-layer TLS** protect different scopes and must be evaluated independently.
 
-Overlay thường dùng encapsulation, chẳng hạn VXLAN, nên có overhead và **MTU hiệu dụng** có thể nhỏ hơn underlay. Triệu chứng có thể là truyền gói nhỏ bình thường nhưng yêu cầu lớn bị treo hoặc mất gói. Phải kiểm tra path MTU, cấu hình mạng và log thay vì chỉ tăng timeout ứng dụng.
+Overlay typically uses encapsulation such as VXLAN, which adds overhead and reduces the **effective MTU** compared to the underlay. Symptoms can include small packets succeeding while large requests hang or drop. Check path MTU, network configuration, and logs rather than simply increasing application timeouts.
 
-### 7.8 Khi nào không nên dùng overlay?
+### 7.8 When Should You Not Use Overlay?
 
-- Chỉ có một Docker Engine, ứng dụng đủ dùng bridge.
-- Không vận hành Docker Swarm và không có control plane tương thích.
-- Workload yêu cầu mô hình mạng của Kubernetes/CNI hoặc nền tảng khác: Docker overlay Swarm không thay CNI đó.
-- Không thể quản lý firewall/nodes, monitoring hoặc kiểm soát tài nguyên cần thiết.
-- Có yêu cầu network isolation/performance mà đội vận hành chưa kiểm tra khả năng đáp ứng của overlay trên hạ tầng hiện tại.
+- Only a single Docker Engine exists, and bridge suffices for the application.
+- You are not running Docker Swarm and have no compatible control plane.
+- Workloads require Kubernetes/CNI networking or another platform's model: Docker Swarm overlay does not replace that CNI.
+- You cannot manage node firewalls, monitoring, or required resource controls.
+- Network isolation or performance requirements have not been validated on overlay in the current infrastructure.
 
-Overlay là giải pháp cho **phạm vi nhiều node**, không phải lựa chọn “cao cấp hơn bridge nên luôn phải dùng”.
+Overlay is a solution for **multi-node scope**, not a “superior version of bridge that must always be used.”
 
-## 8. Container có nhiều network: DNS và định tuyến cần được hiểu rõ
+## 8. Multi-Network Containers: DNS and Routing Must Be Understood Clearly
 
-Một container có thể tham gia nhiều user-defined Docker networks theo điều kiện driver và cấu hình. Ví dụ một web service được nối vào **frontend** để nhận yêu cầu và **backend** để truy cập database, trong khi database chỉ ở backend.
+A container can join multiple user-defined Docker networks depending on driver and configuration constraints. For example, a web service attaches to **frontend** to receive requests and **backend** to access a database, while the database sits only on backend.
 
 ```mermaid
 flowchart LR
@@ -444,42 +444,42 @@ flowchart LR
     BACK --> DB["Database container"]
 ```
 
-Mô hình phân đoạn hợp lý:
+A sound segmentation model:
 
-- Web có thể nói chuyện với DB trên backend network qua tên/cổng của DB.
-- DB không có `ports:` để mở trực tiếp ra host nếu không có nhu cầu.
-- Frontend và backend là các network riêng; service nào không nối vào một network thì không có endpoint trên mạng đó.
-- Nếu web tham gia cả một network có đường ra bên ngoài và một network `internal`, đừng suy ra mọi traffic của web đều không thể đi ra ngoài.
-- Một container đa network có thể có nhiều IP và đường định tuyến; kiểm tra kết nối theo đúng interface/network đích.
+- Web can talk to DB on the backend network using DB's name/port.
+- DB has no `ports:` exposing it directly to the host if unnecessary.
+- Frontend and backend are separate networks; a service not attached to a network has no endpoint on that network.
+- If web attaches to both an externally routed network and an `internal` network, do not assume none of web's traffic can leave externally.
+- A multi-network container can have multiple IPs and routing paths; verify connectivity over the intended interface/network.
 
-Ví dụ nối thêm một container vào user-defined bridge:
+Example attaching an existing container to another user-defined bridge:
 
 ```bash
 docker network connect backend-lab-002 some-container
 docker network inspect backend-lab-002
 ```
 
-Đây là cú pháp minh họa; `backend-lab-002` và `some-container` phải tồn tại và được phép thay đổi trước khi chạy. Hành vi nhiều network không áp dụng giống nhau với `host` hoặc `none`; cần xem ràng buộc từng network mode.
+This is illustrative syntax; `backend-lab-002` and `some-container` must exist and be safe to modify before running. Multi-network behavior does not apply the same way to `host` or `none`; inspect each network mode's constraints.
 
-### 8.1 Phân biệt Docker DNS và DNS của hệ thống host
+### 8.1 Distinguishing Docker DNS from Host System DNS
 
-Trong user-defined bridge, Docker có thể cung cấp embedded DNS để phân giải tên/alias container, đồng thời xử lý hoặc chuyển tiếp truy vấn tên ngoài theo cấu hình. Docker DNS không biến mọi service trên Internet thành service-name nội bộ.
+On a user-defined bridge, Docker provides embedded DNS to resolve container names/aliases while handling or forwarding external name queries per configuration. Docker DNS does not turn every external Internet service into an internal service name.
 
-Nếu container phân giải được `db` nhưng không phân giải được một tên miền public, kiểm tra:
+If a container resolves `db` but fails to resolve a public domain name, check:
 
-1. Container có network và DNS config đúng không?
-2. Có đường ra ngoài và DNS upstream được phép không?
-3. Network có `--internal` hoặc firewall chặn egress không?
-4. Docker Engine có dùng proxy/VPN/custom DNS không?
-5. Ứng dụng có yêu cầu DNS search domain hoặc special resolver behavior không?
+1. Does the container have the right network and DNS configuration?
+2. Is there outbound connectivity and an allowed upstream DNS server?
+3. Is the network `--internal` or is a firewall blocking egress?
+4. Does Docker Engine use a proxy, VPN, or custom DNS?
+5. Does the application require specific DNS search domains or resolver behavior?
 
-Tránh sửa DNS bằng cách hardcode IP container trong application config; địa chỉ đó có thể đổi khi redeploy.
+Avoid fixing DNS by hardcoding container IPs in application configs; those addresses can change on redeploy.
 
-## 9. Docker Compose: mạng mặc định và mạng chỉ định
+## 9. Docker Compose: Default Networks and Explicit Networks
 
-### 9.1 Compose thường tạo user-defined bridge
+### 9.1 Compose Normally Creates a User-Defined Bridge
 
-Với Compose trên Docker Engine standalone, một dự án có thể tự tạo network mặc định để các service liên lạc bằng **tên service**. Ví dụ:
+With Compose on a standalone Docker Engine, a project automatically creates a default network so services can communicate by **service name**. Example:
 
 ```yaml
 services:
@@ -492,16 +492,16 @@ services:
     image: redis:7-alpine
 ```
 
-Ở mô hình mặc định, hai service thuộc cùng project network; một container được phép truy cập service `cache` theo tên trên network. **Nginx mặc định không tự dùng Redis**; đây là ví dụ về quyền kết nối mạng và DNS, không phải cấu hình ứng dụng hoàn chỉnh.
+In the default setup, both services belong to the same project network; one container can reach the `cache` service by name on the network. **Nginx does not use Redis by default**; this illustrates network reachability and DNS, not a complete application configuration.
 
-Phân biệt:
+Distinguish:
 
-- `ports:` của `web` cho phép client trên host truy cập HTTP.
-- `cache` không cần `ports:` để web hoặc service khác trên network gọi cổng `6379`.
-- Compose `depends_on`, nếu thêm, thường giải quyết thứ tự/điều kiện được cấu hình chứ không thay cơ chế healthcheck/retry của application.
-- Tên network thực có thể có prefix từ **Compose project name**. Đọc bằng `docker compose config` và `docker network ls`, không hardcode tên được tạo ngẫu nhiên.
+- `ports:` on `web` allows clients on the host to access HTTP.
+- `cache` does not need `ports:` for `web` or another service on the network to call port `6379`.
+- Compose `depends_on`, if added, handles configured startup order/conditions rather than replacing application healthchecks and retries.
+- The actual network name may be prefixed by the **Compose project name**. Check via `docker compose config` and `docker network ls` instead of hardcoding guessed names.
 
-### 9.2 Compose với mạng frontend/backend tách biệt
+### 9.2 Compose with Separate Frontend/Backend Networks
 
 ```yaml
 services:
@@ -526,9 +526,9 @@ networks:
     internal: true
 ```
 
-Ví dụ này mô tả một front service tham gia hai network; cache chỉ tham gia backend nội bộ. Tùy chính sách triển khai thực tế, cần thêm authentication, TLS, firewall và cấu hình web proxy phù hợp. Đặt mạng backend `internal` không thay thế bảo mật dịch vụ hoặc bảo vệ Docker host.
+This example shows a front service attached to two networks; cache attaches only to the internal backend. Depending on real deployment policy, add authentication, TLS, firewalls, and proper web proxy configuration. Setting backend to `internal` does not replace service-level security or protecting the Docker host.
 
-Dùng các lệnh đọc cấu hình trong dự án thử nghiệm:
+Inspect configuration in a test project:
 
 ```bash
 docker compose config
@@ -537,11 +537,11 @@ docker compose ps
 docker network ls
 ```
 
-`docker compose up -d` tạo/chạy service và network, nên chỉ sử dụng khi đang ở project và môi trường được phép; đây không phải bước bắt buộc để học lý thuyết.
+`docker compose up -d` creates/starts services and networks, so run it only in an authorized project and environment; it is not mandatory for reading theory.
 
-### 9.3 Compose standalone khác Swarm stack
+### 9.3 Standalone Compose Differs from Swarm Stack
 
-Mạng `driver: bridge` trong Compose standalone phù hợp một Docker Engine. Nếu muốn nhiều host bằng Swarm, phải dùng dịch vụ/stack và network `overlay` theo mô hình Swarm, chẳng hạn:
+A `driver: bridge` network in standalone Compose targets a single Docker Engine. For multi-host Swarm deployments, use services/stacks and `overlay` networks per Swarm's model, such as:
 
 ```yaml
 services:
@@ -557,15 +557,15 @@ networks:
     driver: overlay
 ```
 
-Đây là mô hình minh họa, image URL là placeholder. `docker stack deploy` cần Swarm manager và registry mà các node truy cập được. Một số tùy chọn Compose không áp dụng giống nhau trong Stack/Swarm. **Không mặc định `docker compose up` trên một Engine đơn lẻ sẽ biến overlay thành mạng cross-host.**
+This is an illustrative model, and the image URL is a placeholder. `docker stack deploy` requires a Swarm manager and a registry reachable by the nodes. Some Compose options do not apply identically in Stack/Swarm. **Do not assume `docker compose up` on a single Engine turns an overlay into a cross-host network.**
 
-## 10. Thực hành A: bridge, DNS và publish port
+## 10. Lab A: Bridge, DNS, and Port Publishing
 
-**Mục tiêu:** chứng minh ba điều riêng biệt: (1) container cùng bridge phân giải tên nhau, (2) truy cập nội bộ không cần publish cổng, (3) publish cổng tạo đường vào từ host.
+**Goal:** prove three distinct things: (1) containers on the same bridge resolve each other's names, (2) internal access needs no published port, and (3) publishing a port creates an entry point from the host.
 
-**Điều kiện:** Docker Engine thử nghiệm, có quyền pull `nginx:alpine` và `busybox:1.36`, các tên lab chưa tồn tại, port 18080 host chưa bị chiếm. Khi CLI kết nối Engine từ xa, thử HTTP từ chính host Engine hoặc endpoint được truy cập hợp lệ; **không cho rằng localhost laptop là localhost daemon**.
+**Prerequisites:** a test Docker Engine, permission to pull `nginx:alpine` and `busybox:1.36`, lab names not yet taken, and host port 18080 unused. When the CLI connects to a remote Engine, test HTTP from the Engine host itself or a valid reachable endpoint; **do not assume your laptop's localhost is the daemon's localhost**.
 
-### Bước 1 — Kiểm tra tên để tránh ghi đè đối tượng có sẵn
+### Step 1 — Check Names to Avoid Overwriting Existing Objects
 
 ```bash
 docker context show
@@ -574,9 +574,9 @@ docker ps -a --filter name=web-lab-002
 docker ps -a --filter name=web-published-lab-002
 ```
 
-Nếu network/container cùng tên đã có, hãy chọn tên thí nghiệm riêng và thay đồng nhất trong mọi lệnh. **Không xóa tài nguyên không thuộc bài lab**.
+If a network/container with those names already exists, pick distinct lab names and substitute them consistently in every command. **Do not delete resources that do not belong to the lab.**
 
-### Bước 2 — Tạo bridge và web container chưa publish
+### Step 2 — Create a Bridge and an Unpublished Web Container
 
 ```bash
 docker network create --driver bridge lab-bridge-002
@@ -586,9 +586,9 @@ docker run -d --name web-lab-002 \
   nginx:alpine
 ```
 
-Container `web-lab-002` đã chạy HTTP trong mạng Docker, nhưng lệnh chưa dùng `-p`. Không nên suy ra người dùng bên ngoài host có thể truy cập HTTP qua host port chỉ vì container chạy cổng 80.
+Container `web-lab-002` serves HTTP on the Docker network, but the command omits `-p`. Do not conclude that users outside the host can reach HTTP on a host port just because the container runs on port 80.
 
-### Bước 3 — Tra DNS và HTTP từ container khác trên cùng bridge
+### Step 3 — Query DNS and HTTP from Another Container on the Same Bridge
 
 ```bash
 docker run --rm --network lab-bridge-002 \
@@ -598,9 +598,9 @@ docker run --rm --network lab-bridge-002 \
   busybox:1.36 wget -qO- http://web-lab-002/
 ```
 
-Kết quả dự kiến: tên `web-lab-002` được phân giải thành IP nội bộ và BusyBox tải được trang HTTP mặc định của nginx. Thực hành cho thấy **container-to-container** hoạt động không cần publish cổng 80 ra host.
+Expected result: `web-lab-002` resolves to an internal IP and BusyBox retrieves nginx's default HTTP page. This demonstrates **container-to-container** communication works without publishing port 80 to the host.
 
-### Bước 4 — Tạo container thứ hai có published port
+### Step 4 — Create a Second Container with a Published Port
 
 ```bash
 docker run -d --name web-published-lab-002 \
@@ -612,15 +612,15 @@ docker port web-published-lab-002
 docker network inspect lab-bridge-002
 ```
 
-Trên host chạy Linux Docker Engine thích hợp, có thể thử:
+On a suitable Linux Docker Engine host, you can test:
 
 ```bash
 curl http://127.0.0.1:18080/
 ```
 
-Nếu CLI ở máy khác, lệnh `curl` trên laptop không tự truy cập được loopback host của daemon. Nếu máy lab không có `curl`, có thể dùng HTTP client khác; không cần cài curl vào container nginx chỉ để thử published port.
+If the CLI is on another machine, running `curl` on your laptop will not automatically reach the daemon host's loopback. If the lab machine lacks `curl`, use another HTTP client; do not install `curl` into the nginx container just to test a published port.
 
-### Bước 5 — Quan sát và dọn tài nguyên lab
+### Step 5 — Inspect and Clean Up Lab Resources
 
 ```bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' web-lab-002
@@ -629,52 +629,52 @@ docker rm -f web-lab-002 web-published-lab-002
 docker network rm lab-bridge-002
 ```
 
-Chỉ dọn khi xác nhận đó chính là các đối tượng vừa tạo. Nếu network còn container khác tham gia, Docker có thể từ chối xóa; phải xác định owner trước, không force phá môi trường chung.
+Clean up only after confirming these are the exact objects you created. If other containers remain attached to the network, Docker may refuse to remove it; identify the owner first rather than forcing removal in a shared environment.
 
-**Kết luận lab:** user-defined bridge cung cấp DNS cho container cùng network; publish port chỉ cần khi muốn tạo đường vào từ host/ngoài Docker network, còn container name/IP nội bộ không nên bị hardcode.
+**Lab conclusion:** a user-defined bridge provides DNS for containers on the same network; port publishing is only required when you want an entry path from the host/outside the Docker network, and internal container names/IPs should not be hardcoded.
 
-## 11. Thực hành B: so sánh none và host trên Linux Engine
+## 11. Lab B: Comparing `none` and `host` on Linux Engine
 
-**Mục tiêu:** quan sát sự khác nhau giữa việc container không có network endpoint và việc container dùng network namespace host. Bài này không yêu cầu mở cổng public.
+**Goal:** observe the difference between a container without a network endpoint and a container sharing the host's network namespace. This lab requires no public ports.
 
-### Bước 1 — Quan sát none
+### Step 1 — Observe `none`
 
 ```bash
 docker run --rm --network none busybox:1.36 ip addr
 ```
 
-Kiểm tra những interfaces được liệt kê. Trên Linux Engine thông thường sẽ chủ yếu thấy `lo`; không có địa chỉ `eth0` của user-defined bridge.
+Check the listed interfaces. On a typical Linux Engine you will mainly see `lo`, without the `eth0` address of a user-defined bridge.
 
-Không dùng việc một file `/etc/resolv.conf` tồn tại làm bằng chứng DNS có thể kết nối: tên máy chủ có thể được cấu hình trên đĩa dù network path không có.
+Do not use the presence of `/etc/resolv.conf` as proof that DNS is reachable: a nameserver can be written on disk even when no network path exists.
 
-### Bước 2 — Quan sát host (chỉ khi nền tảng hỗ trợ)
+### Step 2 — Observe `host` (Only When Supported by the Platform)
 
 ```bash
 docker run --rm --network host busybox:1.36 ip addr
 ```
 
-Trên Linux Engine hỗ trợ host networking, kết quả phản ánh interfaces trong namespace host, khác rõ với none. Khi dùng Docker Desktop có chế độ host networking riêng hoặc môi trường rootless/Windows, kết quả có thể khác. Nếu lệnh bị từ chối vì không được hỗ trợ, **ghi nhận giới hạn platform** thay vì bật thêm đặc quyền không cần thiết.
+On a Linux Engine supporting host networking, the output reflects interfaces in the host namespace, clearly differing from `none`. With Docker Desktop's dedicated host-networking mode or rootless/Windows environments, results may vary. If the command is rejected as unsupported, **note the platform limitation** rather than enabling unnecessary privileges.
 
-### Bước 3 — So sánh hành vi publish
+### Step 3 — Compare Publishing Behavior
 
-Trong một network bridge, container cần `-p` để tạo ánh xạ host-to-container thông thường. Với host networking, `-p` không áp dụng theo cách đó vì tiến trình đã dùng network stack host. Với none, `-p` cũng không tạo ra endpoint IP mà container không có.
+In a bridge network, a container needs `-p` to create a standard host-to-container mapping. With host networking, `-p` does not apply that way because the process already uses the host network stack. With `none`, `-p` also cannot create an IP endpoint that the container does not have.
 
-Không cần chạy container host-mode mở port thật để chứng minh điểm này; chỉ cần giải thích khác biệt namespace và kiểm tra tài liệu/lệnh help của Engine. Nếu thử một HTTP server host-mode, hãy dùng port chưa có ứng dụng khác sử dụng và chỉ thực hiện trên host lab.
+You do not need to run a host-mode container opening a real port to prove this; explaining the namespace difference and checking the Engine docs/help suffices. If you do test a host-mode HTTP server, pick an unused port and run only on a lab host.
 
-### Bước 4 — Trả lời
+### Step 4 — Answers
 
-1. Vì sao `none` không giúp công cụ xử lý file tải dependency từ Internet? Vì nó không có kết nối IP thông thường.
-2. Vì sao host mode dễ đụng cổng? Vì tiến trình trong container và tiến trình host chia sẻ namespace/cổng.
-3. Vì sao ứng dụng trong bridge gọi `localhost:5432` thường không tới DB ở container khác? Vì loopback thuộc namespace riêng.
-4. Có thể dùng none như biện pháp ngăn mọi truy cập tài nguyên host không? Không; file/socket mounts và quyền Docker API vẫn phải được kiểm soát.
+1. Why doesn't `none` let a file-processing tool download dependencies from the Internet? Because it has no standard IP connectivity.
+2. Why does host mode easily cause port collisions? Because processes inside the container and processes on the host share the same namespace/ports.
+3. Why does an app on bridge calling `localhost:5432` normally fail to reach a DB in another container? Because loopback belongs to its own namespace.
+4. Can `none` be used to block all access to host resources? No; file/socket mounts and Docker API permissions must still be controlled.
 
-## 12. Thực hành C: overlay trên Swarm thử nghiệm
+## 12. Lab C: `overlay` on a Test Swarm
 
-**Mục tiêu:** nhận diện network overlay, service tasks và phạm vi nhiều host mà không tạo thay đổi trên production.
+**Goal:** identify overlay networks, service tasks, and multi-host scope without making changes to production.
 
-**Chỉ thực hiện khi có Swarm lab** đã cấu hình và được cho phép. Không tự init/join production Engine, không mở cổng liên node ra Internet, không sử dụng tag/image chưa được phê duyệt trong cluster chung.
+**Run only if you have a configured and authorized Swarm lab.** Do not run `init`/`join` on a production Engine, do not expose inter-node ports to the Internet, and do not use unapproved tags/images in a shared cluster.
 
-### Bước 1 — Kiểm tra Swarm
+### Step 1 — Check Swarm
 
 ```bash
 docker context show
@@ -683,18 +683,18 @@ docker node ls
 docker network ls
 ```
 
-`docker node ls` cần quyền Swarm manager; nếu không có manager, dừng phần tạo service/network. Không nên chỉnh cluster membership để “chạy cho đủ bài”.
+`docker node ls` requires Swarm manager privileges; if no manager is available, stop before creating services/networks. Do not alter cluster membership just to “finish the lab.”
 
-### Bước 2 — Tạo overlay attachable
+### Step 2 — Create an Attachable Overlay
 
 ```bash
 docker network create --driver overlay --attachable overlay-lab-002
 docker network inspect overlay-lab-002
 ```
 
-Kiểm tra `Driver` là `overlay`, `Scope` thích hợp và network không trùng với network đang dùng. Khi cần dữ liệu truyền giữa nodes được mã hóa theo cơ chế overlay, phải thiết kế network encryption từ đầu và xác minh platform/performance; không đổi vội tùy chọn trên cluster đang có dịch vụ.
+Verify `Driver` is `overlay`, `Scope` is appropriate, and the network name does not collide with active networks. When inter-node traffic requires overlay encryption, design network encryption up front and validate platform/performance; do not toggle options hastily on a cluster serving live services.
 
-### Bước 3 — Tạo service có hai replica
+### Step 3 — Create a Service with Two Replicas
 
 ```bash
 docker service create \
@@ -707,31 +707,31 @@ docker service ps web-overlay-lab-002
 docker service inspect web-overlay-lab-002
 ```
 
-Các task có thể nằm trên cùng một node. Nếu bài lab có nhiều node và yêu cầu thử liên lạc **xuyên host**, kiểm tra node đặt task, routing/firewall và thử từ client phù hợp trên overlay. Không khẳng định kiểm thử multi-host đã đạt chỉ từ `Replicas: 2/2`.
+Tasks may land on the same node. If the lab has multiple nodes and requires testing **cross-host** communication, verify task placement, routing/firewalls, and test from an appropriate client on the overlay. Do not claim multi-host verification solely from `Replicas: 2/2`.
 
-### Bước 4 — Kiểm tra DNS trong overlay attachable (tùy chọn)
+### Step 4 — Test DNS in an Attachable Overlay (Optional)
 
 ```bash
 docker run --rm --network overlay-lab-002 \
   busybox:1.36 nslookup web-overlay-lab-002
 ```
 
-Nếu môi trường hỗ trợ container độc lập trên overlay attachable, DNS có thể phân giải service theo cơ chế Swarm. Cần thêm phép thử HTTP có ý nghĩa nếu muốn xác minh data plane, vì DNS và task trạng thái running chưa chứng minh ứng dụng giao tiếp ổn định.
+If the environment supports standalone containers on attachable overlays, DNS can resolve the service via Swarm's mechanism. Add a meaningful HTTP test if you want to verify the data plane, since DNS and running task state do not prove stable application communication.
 
-### Bước 5 — Dọn sau lab
+### Step 5 — Clean Up After the Lab
 
 ```bash
 docker service rm web-overlay-lab-002
 docker network rm overlay-lab-002
 ```
 
-Nếu network còn được tham chiếu hoặc service đang trong quá trình gỡ task, network removal có thể bị từ chối; hãy kiểm tra lại trạng thái, **không xóa nhầm network của service khác**. Không dùng `docker swarm leave --force` hoặc reset cluster để dọn riêng bài lab này.
+If the network is still referenced or tasks are still tearing down, network removal may be refused; re-check status and **do not accidentally delete another service's network**. Do not use `docker swarm leave --force` or reset the cluster just to clean up this lab.
 
-**Bài học:** overlay làm việc trong phạm vi các node được cấu hình và có kết nối underlay đúng; service discovery, published ports và khả năng chạy giữa nodes cần kiểm tra riêng.
+**Lesson learned:** overlay operates across configured nodes with valid underlay connectivity; service discovery, published ports, and cross-node reachability must each be verified separately.
 
-## 13. Quan sát và chẩn đoán network driver bằng Docker CLI
+## 13. Observing and Diagnosing Network Drivers via Docker CLI
 
-### 13.1 Các lệnh đọc thông tin
+### 13.1 Read-Only Inspection Commands
 
 ```bash
 docker context show
@@ -744,18 +744,18 @@ docker port my-container
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-Thay `lab-bridge-002` và `my-container` bằng đối tượng thực. Không phải mọi container đều có port mapping hoặc `NetworkSettings.Networks` giống bridge; host và none có hình thức khác.
+Replace `lab-bridge-002` and `my-container` with real objects. Not every container has port mappings or bridge-style `NetworkSettings.Networks`; `host` and `none` look different.
 
-- `docker context show` xác định Docker Engine đích.
-- `docker network ls/inspect` cho biết network hiện có, driver, scope, IPAM và attached endpoints trong phạm vi quan sát.
-- `HostConfig.NetworkMode` cho biết network mode/container configuration.
-- `NetworkSettings.Networks` cho biết endpoint trên những network được gắn, tùy loại/mode.
-- `docker port` cho biết published port bindings của container khi có.
-- `docker ps` giúp đối chiếu cổng, nhưng không thay thế firewall/traffic test.
+- `docker context show` identifies the target Docker Engine.
+- `docker network ls/inspect` shows existing networks, drivers, scopes, IPAM, and attached endpoints within your visibility.
+- `HostConfig.NetworkMode` shows the container's network mode configuration.
+- `NetworkSettings.Networks` shows endpoints on attached networks, depending on mode/type.
+- `docker port` shows the container's published port bindings when present.
+- `docker ps` helps cross-check ports, though it does not replace firewall/traffic tests.
 
-### 13.2 Kiểm tra từ phía container
+### 13.2 Inspecting from Inside a Container
 
-Trong image có công cụ phù hợp:
+On images containing suitable tools:
 
 ```bash
 docker exec my-container ip addr
@@ -763,191 +763,190 @@ docker exec my-container ip route
 docker exec my-container cat /etc/resolv.conf
 ```
 
-Các lệnh phụ thuộc tool có sẵn. Image distroless, `scratch` hoặc nhiều runtime image tối giản **không có `ip`, `sh`, `cat`**; không kết luận container lỗi chỉ vì lệnh debug không tồn tại.
+These commands depend on available binaries. Distroless, `scratch`, or minimal runtime images **do not include `ip`, `sh`, or `cat`**; do not conclude a container is broken simply because a debug command is missing.
 
-Có thể dùng container debug riêng trên network phù hợp nếu được phép, hoặc công cụ observability ở host, mà không buộc thêm tool vào image production. Không gắn Docker socket hoặc chạy `--privileged` chỉ để xem một tên DNS.
+You can run a separate debug container on the right network if permitted, or use host observability tools, without having to add tools to production images. Do not mount the Docker socket or run `--privileged` just to inspect a DNS name.
 
-### 13.3 Theo dõi sự kiện network
+### 13.3 Watching Network Events
 
 ```bash
 docker events --filter 'type=network'
 ```
 
-Sự kiện có thể bao gồm network `create`, `connect`, `disconnect` và `destroy` tùy thao tác. Event cho biết Engine đã ghi nhận một thay đổi, **không phải bằng chứng ứng dụng giao tiếp HTTP thành công**. Hãy đối chiếu container logs, network inspect, healthcheck và metric.
+Events can include network `create`, `connect`, `disconnect`, and `destroy` depending on actions taken. An event indicates the Engine recorded a change, **not proof that HTTP communication succeeds**. Correlate with container logs, network inspect, healthchecks, and metrics.
 
-### 13.4 Chẩn đoán bằng bốn lớp
+### 13.4 Four-Layer Diagnostics
 
-1. **Đúng network?** Kiểm tra network driver, scope, Engine context, endpoint và aliases.
-2. **Đúng tên/IP?** Dùng DNS trong cùng network, kiểm tra target và địa chỉ thay vì hardcode.
-3. **Đúng port và listener?** App có lắng nghe cổng container, địa chỉ bind phù hợp? Có port publish cần thiết không?
-4. **Đúng đường đi và chính sách?** NAT/routing, firewall, DNS, overlay underlay, host ACL, MTU và các chính sách bảo mật khác.
+1. **Right network?** Check network driver, scope, Engine context, endpoints, and aliases.
+2. **Right name/IP?** Use DNS on the same network; check target and address instead of hardcoding.
+3. **Right port and listener?** Is the app listening on the container port and proper bind address? Is any required port published?
+4. **Right path and policy?** NAT/routing, firewall, DNS, overlay underlay, host ACLs, MTU, and other security policies.
 
-Ví dụ “connection refused” thường nghiêng về không có listener ở đích hoặc reject, trong khi “timeout” có thể liên quan route/firewall/mất gói hoặc ứng dụng không đáp ứng. Hai hiện tượng không thể kết luận tuyệt đối nếu chưa xem dữ liệu thực.
+For example, “connection refused” generally points toward no listener at the destination or an active rejection, whereas “timeout” can relate to routing, firewalling, packet loss, or an unresponsive app. Neither symptom is conclusive until real data is inspected.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Errors and How to Handle Them
 
-| Hiện tượng | Driver/bối cảnh liên quan | Hướng kiểm tra |
+| Symptom | Related driver/context | What to check |
 | --- | --- | --- |
-| Container API chạy nhưng host không truy cập được | bridge | App bind cổng nào? Có `-p` đúng host IP/port không? Firewall/remote Engine? |
-| Hai container cùng host không phân giải được tên nhau | default bridge hoặc khác network | Tạo user-defined bridge, nối cả hai và dùng tên/alias đúng |
-| API gọi `localhost:5432` nhưng DB ở container khác | bridge/overlay | Dùng DNS tên DB trên network chung, không dùng loopback của API |
-| Thêm `EXPOSE 8080` nhưng port vẫn không truy cập từ host | bridge | `EXPOSE` không publish; cấu hình `-p`/Compose `ports:` và xác minh app listen |
-| Cổng published bị chiếm | bridge/host | Xem host port đang dùng; đổi host port hoặc thiết kế gateway |
-| `-p` không có hiệu lực | host hoặc none | Hiểu network mode; host dùng trực tiếp port host, none không có IP endpoint |
-| Host networking hoạt động trên Linux nhưng không giống trên Desktop | host | Xem phiên bản, chế độ opt-in/backend và giới hạn nền tảng |
-| Container none không gọi được DNS/API | none | Đúng hành vi; chỉ dùng none cho job không cần mạng hoặc chọn driver khác |
-| DB bị lộ cổng ra ngoài | bridge/Compose | Bỏ `ports:` của DB nếu không cần, phân mạng, firewall và xác thực |
-| Container ở host khác không nói chuyện dù network cùng tên | bridge | Bridge chỉ local; cần overlay Swarm hoặc giải pháp networking khác |
-| `docker network create -d overlay` lỗi | overlay | Chưa có Swarm phù hợp, không ở manager hoặc thiếu quyền |
-| Service Swarm running nhưng liên lạc cross-node timeout | overlay | Kiểm tra UDP 4789, TCP/UDP 7946, routing/firewall và MTU |
-| Swarm join được nhưng overlay data-plane lỗi | overlay | Control plane khác data plane; kiểm tra VXLAN và đường liên node |
-| Overlay có hai replicas nhưng chưa chứng minh cross-host | overlay | Xem `docker service ps` và node placement, thử traffic giữa nodes |
-| `no such network` hoặc nhầm network tên project | Compose | `docker compose config`, `docker network ls`, project name và context |
-| DNS trả IP cũ sau recreate | bridge/overlay | Kiểm tra TTL/client caching, tên/alias, endpoint hiện tại và retry logic |
-| Một service có nhiều network nhưng không đi ra Internet | bridge/internal | Kiểm tra default route, network internal, DNS và firewall trên mỗi đường |
-| Ứng dụng bind `127.0.0.1` nên không truy cập được từ container khác | bridge/overlay | Bind địa chỉ phù hợp trong container và giới hạn truy cập qua network/policy |
-| HTTP gói nhỏ chạy nhưng upload lớn treo | overlay | Kiểm tra MTU, encapsulation, fragmentation, proxy và packet loss |
-| Hiệu năng overlay chậm hơn kỳ vọng | overlay/encrypted | Đo CPU, throughput, latency, MTU, encryption và native runner/underlay |
-| Chạy image distroless không có `ping`/`ip` | mọi driver | Dùng debug image/host observability thay vì kết luận container mất mạng |
-| Port 80 mở trên Docker host dù tưởng chỉ nội bộ | bridge/host | Kiểm tra `-p`/`ports:`, binding host IP, firewall, Docker context |
-| Client bên ngoài không truy cập service Swarm published port | overlay/ingress | Kiểm tra `--publish`, ingress/host publish mode, các node, firewall |
-| Rootless Docker có hành vi network khác lab Linux rootful | bridge/host | Kiểm tra backend/rootless limitations; không suy diễn từ host rootful |
+| API container runs but host cannot reach it | bridge | Which port does the app bind? Is `-p` set with the right host IP/port? Firewall/remote Engine? |
+| Two containers on the same host cannot resolve each other's names | default bridge or different networks | Create a user-defined bridge, attach both, and use the right name/alias |
+| API calls `localhost:5432` while DB is in another container | bridge/overlay | Use DB's DNS name on a shared network, not the API's loopback |
+| Added `EXPOSE 8080` yet port is unreachable from host | bridge | `EXPOSE` does not publish; configure `-p`/Compose `ports:` and verify the app listens |
+| Published port already in use | bridge/host | Find which process uses the host port; change host port or design a gateway |
+| `-p` has no effect | host or none | Check network mode; host uses host ports directly, `none` has no IP endpoint |
+| Host networking works on Linux but behaves differently on Desktop | host | Check version, opt-in/backend mode, and platform limits |
+| `none` container cannot reach DNS/API | none | Expected behavior; use `none` only for network-free jobs or choose another driver |
+| DB port exposed externally | bridge/Compose | Remove DB `ports:` if unneeded, segment networks, apply firewalls and auth |
+| Containers on different hosts do not talk despite same network name | bridge | Bridge is local only; needs Swarm overlay or another networking solution |
+| `docker network create -d overlay` fails | overlay | Swarm not initialized/eligible, not on manager, or insufficient permissions |
+| Swarm service running but cross-node traffic times out | overlay | Check UDP 4789, TCP/UDP 7946, routing/firewalls, and MTU |
+| Swarm join succeeds but overlay data plane fails | overlay | Control plane differs from data plane; check VXLAN and inter-node paths |
+| Overlay has two replicas but cross-host is unproven | overlay | Check `docker service ps` and node placement; test traffic between nodes |
+| `no such network` or wrong project-prefixed network name | Compose | `docker compose config`, `docker network ls`, project name, and context |
+| DNS returns old IP after recreation | bridge/overlay | Check TTL/client caching, name/alias, current endpoint, and retry logic |
+| Multi-network service has no Internet access | bridge/internal | Check default route, internal networks, DNS, and firewalls on each path |
+| App binds `127.0.0.1` so other containers cannot reach it | bridge/overlay | Bind the appropriate address in the container and restrict access via network/policy |
+| Small HTTP packets work while large uploads hang | overlay | Check MTU, encapsulation, fragmentation, proxy, and packet loss |
+| Overlay throughput slower than expected | overlay/encrypted | Measure CPU, throughput, latency, MTU, encryption, and native runner/underlay |
+| Distroless image lacks `ping`/`ip` | all drivers | Use a debug image or host observability instead of concluding the container lost networking |
+| Port 80 open on Docker host when thought internal-only | bridge/host | Check `-p`/`ports:`, host bind IP, firewall, Docker context |
+| External client cannot reach Swarm service published port | overlay/ingress | Check `--publish`, ingress/host publish mode, nodes, firewall |
+| Rootless Docker behaves differently from rootful Linux lab | bridge/host | Check backend/rootless limitations; do not infer directly from rootful host behavior |
 
-### 14.1 Bốn câu hỏi trước khi sửa cấu hình
+### 14.1 Four Questions Before Editing Configuration
 
-- **Container nào gọi container nào?** Đúng tên, đúng network chung và đúng cổng hay chưa?
-- **Giao tiếp nội bộ hay truy cập từ ngoài?** Nội bộ trên bridge/overlay thường không cần publish.
-- **Một Docker Engine hay nhiều node?** Bridge không xuyên host; overlay phụ thuộc Swarm/underlay.
-- **Giới hạn bảo mật nào cần giữ?** Đừng mở cổng public, chuyển sang host networking hoặc cấp `--privileged` chỉ để xử lý lỗi DNS.
+- **Which container calls which container?** Are the name, shared network, and port all correct?
+- **Internal communication or external access?** Internal traffic on bridge/overlay usually needs no publishing.
+- **One Docker Engine or multiple nodes?** Bridge does not span hosts; overlay depends on Swarm/underlay.
+- **Which security boundaries must stay intact?** Do not open public ports, switch to host networking, or grant `--privileged` just to work around a DNS issue.
 
-## 15. Bảo mật, tài nguyên và kiểm soát phạm vi mạng
+## 15. Security, Resources, and Network Scope Control
 
-### 15.1 Network driver không thay thế authorization
+### 15.1 Network Drivers Do Not Replace Authorization
 
-Một user-defined bridge tạo ranh giới kết nối tốt hơn để tổ chức ứng dụng, nhưng container vẫn cần:
+A user-defined bridge gives better connectivity boundaries for organizing an application, but containers still require:
 
-- Xác thực và phân quyền ở API/database.
-- TLS khi dữ liệu nhạy cảm hoặc đường truyền cần bảo vệ.
-- Giới hạn published ports và firewall/ACL thích hợp.
-- Runtime user không đặc quyền, capabilities tối thiểu, seccomp/AppArmor/SELinux và giới hạn mount.
-- Quản lý secrets an toàn, không truyền mật khẩu trong image hoặc Dockerfile.
-- Theo dõi network events, DNS, traffic và dữ liệu từ application logs.
+- Authentication and authorization in APIs and databases.
+- TLS when sensitive data or transport protection is required.
+- Restricted published ports and proper firewalls/ACLs.
+- Unprivileged runtime users, minimal capabilities, seccomp/AppArmor/SELinux, and mount restrictions.
+- Secure secrets management, without embedding passwords in images or Dockerfiles.
+- Monitoring network events, DNS, traffic, and application logs.
 
-Đặc biệt, **host network giảm cô lập của network namespace**; dùng nó phải có lý do và đánh giá tác động đến host. Ngược lại, **none không chặn** mọi kênh giao tiếp nếu vẫn mount các socket/quyền hệ thống nhạy cảm.
+In particular, **host networking reduces network namespace isolation**; use it only with justification and after assessing host impact. Conversely, **`none` does not block** every communication channel if sensitive sockets or system privileges are mounted.
 
-### 15.2 Overlay cần bảo vệ cả control plane và data plane
+### 15.2 Overlay Requires Protecting Both Control Plane and Data Plane
 
-- Không mở Swarm/overlay ports ra Internet nếu không có yêu cầu và kiểm soát chặt.
-- Hạn chế các node đủ quyền join và quản trị Swarm.
-- Đánh giá encryption data-path và chứng thực dịch vụ ở lớp ứng dụng.
-- Quản lý MTU, CPU và network bandwidth vì encapsulation/encryption tiêu thụ tài nguyên.
-- Giới hạn các service có thể tham gia cùng overlay; không dùng một mạng phẳng cho mọi nhóm có mức tin cậy khác nhau.
-- Ghi nhận node placement, network topology và phiên bản Engine để chẩn đoán sự cố.
+- Do not expose Swarm/overlay ports to the Internet without strict requirements and controls.
+- Restrict which nodes are authorized to join and administer the Swarm.
+- Evaluate data-path encryption and application-layer authentication.
+- Manage MTU, CPU, and network bandwidth because encapsulation/encryption consumes resources.
+- Restrict which services may join the same overlay; do not place groups with different trust levels on one flat network.
+- Record node placement, network topology, and Engine versions for incident diagnostics.
 
-### 15.3 CPU, memory và port exhaustion
+### 15.3 CPU, Memory, and Port Exhaustion
 
-Network driver ảnh hưởng cách traffic đi qua host và network, nhưng giới hạn tài nguyên vẫn thuộc cgroups/host/service. Một container quá tải CPU có thể làm HTTP timeout giống lỗi mạng. Một gateway có hàng chục nghìn kết nối đồng thời có thể gặp cạn ephemeral ports/conntrack, không phải chỉ do “bridge kém”.
+The network driver affects how traffic traverses the host and network, while resource limits still belong to cgroups/host/services. A CPU-starved container can cause HTTP timeouts that look like network errors. A gateway handling tens of thousands of concurrent connections can exhaust ephemeral ports or conntrack tables, rather than simply having a “slow bridge.”
 
-Khi đo hiệu năng, cần tách:
+When measuring performance, separate:
 
-| Chỉ số | Nguồn kiểm tra | Vì sao hữu ích |
+| Metric | Measurement source | Why it helps |
 | --- | --- | --- |
-| Latency, error rate, request timeout | Application metrics/traces | Phân biệt lỗi ứng dụng với đường truyền |
-| CPU/memory | `docker stats`, host metrics | Phát hiện tài nguyên cạn dẫn đến chậm |
-| TCP retransmit/packet loss | Host/network observability | Khoanh vùng vấn đề tầng mạng |
-| Network bandwidth và connection count | Host/interface metrics | Đánh giá bottleneck hoặc conntrack |
-| DNS query latency/failures | Resolver/app logs | Khoanh vùng name resolution |
-| MTU/fragmentation | Network diagnostics theo quyền | Phát hiện overhead overlay/VXLAN |
-| Service task placement | `docker service ps` | Xác minh lưu lượng có đi qua nhiều node |
+| Latency, error rate, request timeout | Application metrics/traces | Separates app failures from transport issues |
+| CPU/memory | `docker stats`, host metrics | Detects resource exhaustion causing slowdowns |
+| TCP retransmits/packet loss | Host/network observability | Isolates network-layer problems |
+| Network bandwidth and connection count | Host/interface metrics | Evaluates bottlenecks or conntrack pressure |
+| DNS query latency/failures | Resolver/app logs | Isolates name resolution issues |
+| MTU/fragmentation | Authorized network diagnostics | Detects overlay/VXLAN overhead |
+| Service task placement | `docker service ps` | Verifies whether traffic actually crosses nodes |
 
-Đừng mặc định chọn host networking là “tối ưu” nếu chưa có benchmark với cùng workload và chính sách bảo mật tương đương.
+Do not assume host networking is “optimal” without benchmarking under the same workload and equivalent security policies.
 
-## 16. Tình huống thiết kế và lựa chọn driver
+## 16. Design Scenarios and Driver Selection
 
-### 16.1 Web API + PostgreSQL trên một máy
+### 16.1 Web API + PostgreSQL on One Machine
 
-**Phương án thường hợp lý:** user-defined bridge hoặc mạng Compose mặc định, chỉ publish cổng web/gateway. PostgreSQL chỉ nằm trên backend network, API gọi database theo tên service.
+**Usually sound approach:** a user-defined bridge or Compose default network, publishing only the web/gateway port. PostgreSQL sits only on the backend network, and the API calls the database by service name.
 
-Tránh dùng host cho cả API và DB khi không cần; rủi ro xung đột port và giảm khả năng kiểm soát bề mặt truy cập.
+Avoid using `host` for both API and DB when unnecessary; it risks port collisions and reduces control over the access surface.
 
-### 16.2 Job xử lý tài liệu offline
+### 16.2 Offline Document Processing Job
 
-**Phương án có thể dùng:** `none` với input/output volumes theo quyền phù hợp. Job không cần DB, API hay package download ở runtime.
+**Usable approach:** `none` with input/output volumes under appropriate permissions. The job needs no DB, API, or package downloads at runtime.
 
-Vẫn phải xem quyền mounts và cách xử lý dữ liệu, bởi không có mạng không đồng nghĩa không thể đọc/ghi tệp nhạy cảm.
+Still review mount permissions and data handling, because lacking a network does not prevent reading or writing sensitive files.
 
-### 16.3 Công cụ thu thập network metrics của host
+### 16.3 Tool Collecting Host Network Metrics
 
-**Phương án có thể cân nhắc:** host networking trên Linux Engine được phép, kết hợp capabilities/quyền tối thiểu và tài liệu vận hành. Công cụ có thể cần nhìn interfaces hoặc socket host, nhưng không phải mọi metric collector đều bắt buộc dùng host mode.
+**Approach to consider:** host networking on an authorized Linux Engine, combined with minimal capabilities/privileges and operational documentation. The tool may need to observe host interfaces or sockets, though not every metric collector strictly requires host mode.
 
-Nếu chỉ cần scrape một endpoint trên host, bridge + địa chỉ truy cập thích hợp đôi khi đủ; phải chọn theo nhu cầu thật.
+If it only scrapes a single endpoint on the host, bridge plus a suitable host access address sometimes suffices; choose based on actual needs.
 
-### 16.4 API nhiều replica trên hai Swarm nodes
+### 16.4 Multi-Replica API Across Two Swarm Nodes
 
-**Phương án thường hợp lý:** user-defined overlay cho giao tiếp nội bộ task/service, thêm published port ingress hoặc load balancer bên ngoài theo kiến trúc. Kiểm soát UDP 4789, TCP/UDP 7946, manager plane, DNS và MTU.
+**Usually sound approach:** a user-defined overlay for internal task/service communication, plus an ingress published port or external load balancer per architecture. Control UDP 4789, TCP/UDP 7946, the manager plane, DNS, and MTU.
 
-Khi không dùng Docker Swarm, không mặc định có thể thay mạng orchestrator bằng một tên overlay. Cần tuân thủ mô hình mạng của nền tảng thực tế.
+When not using Docker Swarm, do not assume you can substitute an orchestrator's networking simply by naming a network `overlay`. Follow the actual platform's networking model.
 
-### 16.5 Công cụ build ứng dụng bằng Dockerfile/BuildKit
+### 16.5 Building Applications with Dockerfile/BuildKit
 
-Network của **container runtime** và network được sử dụng trong **quá trình build** không phải một. BuildKit có tùy chọn/quy tắc network cho các bước `RUN` khi build; image cuối có thể được triển khai trên bridge/host/none/overlay độc lập với cách builder đã tải dependency.
+**Container runtime** networking and the networking used **during a build** are not the same thing. BuildKit has its own network options/rules for `RUN` steps during builds; the resulting image can later be deployed on bridge/host/none/overlay independently of how the builder fetched dependencies.
 
-Không chèn token vào build args hay cố cấp host network cho build chỉ để giải quyết truy cập package registry mà chưa xem proxy, secret mount và chính sách mạng builder. Hãy xác minh bước nào cần kết nối mạng và chỉ cấp phạm vi phù hợp.
+Do not embed tokens in build args or grant host networking to builds just to fix package registry access without checking proxies, secret mounts, and builder network policies. Verify which steps require network connectivity and grant only the required scope.
 
-## 17. Checklist trước khi đưa mạng container vào vận hành
+## 17. Pre-Production Container Networking Checklist
 
-### Thiết kế
+### Design
 
-- [ ] Đã xác định đúng số Docker hosts và có/không Docker Swarm.
-- [ ] Có sơ đồ những service cần gọi nhau và những dịch vụ cần tiếp nhận traffic từ ngoài.
-- [ ] Chọn **bridge** cho ứng dụng một host khi không có yêu cầu đặc biệt.
-- [ ] Chỉ chọn **host** khi cần chia sẻ stack mạng và chấp nhận rủi ro/cổng chung.
-- [ ] Chọn **none** cho job thật sự không cần mạng, không coi đây là sandbox tuyệt đối.
-- [ ] Chỉ chọn **overlay** khi có hạ tầng Swarm/underlay đáp ứng và đã bảo vệ các cổng liên node.
-- [ ] Cấu hình DNS/service name/alias thay vì IP container cứng.
-- [ ] Chỉ publish port cần thiết, chọn host IP và firewall hợp lý.
-- [ ] Xem giới hạn OS, Docker Desktop, rootless và image platform.
-- [ ] Đảm bảo image/service có healthcheck/logging/metrics phù hợp.
+- [ ] Identified the exact number of Docker hosts and whether Docker Swarm is used.
+- [ ] Diagrammed which services call each other and which services accept external traffic.
+- [ ] Selected **bridge** for single-host applications unless special requirements apply.
+- [ ] Selected **host** only when sharing the network stack is needed and shared-port/isolation risks are accepted.
+- [ ] Selected **none** for jobs truly needing no networking, without treating it as a complete sandbox.
+- [ ] Selected **overlay** only when Swarm/underlay infrastructure supports it and inter-node ports are protected.
+- [ ] Configured DNS/service names/aliases instead of hardcoded container IPs.
+- [ ] Published only necessary ports, with sensible host IPs and firewalls.
+- [ ] Accounted for OS, Docker Desktop, rootless, and image platform limitations.
+- [ ] Ensured images/services have proper healthchecks, logging, and metrics.
 
-### Nghiệm thu
+### Verification
 
-- [ ] `docker network inspect` xác nhận đúng driver, scope và endpoints.
-- [ ] Tra DNS từ **đúng container/network** thành công.
-- [ ] Thử TCP/HTTP tới **đúng port và listener** thành công.
-- [ ] Kiểm tra host-to-container chỉ hoạt động ở các cổng dự kiến.
-- [ ] Xác nhận network isolation hợp lý: database không bị publish không cần thiết.
-- [ ] Với overlay, kiểm tra vị trí task thực và traffic xuyên node, không chỉ task running.
-- [ ] Đo latency, packet loss, MTU và tài nguyên theo nhu cầu.
-- [ ] Kiểm tra khả năng phục hồi khi container/task recreate, DNS/IP đổi và node lỗi.
-- [ ] Ghi lại cấu hình, phương án rollback và giới hạn được chấp nhận.
+- [ ] `docker network inspect` confirms the right driver, scope, and endpoints.
+- [ ] DNS queries from the **right container/network** succeed.
+- [ ] TCP/HTTP tests to the **right port and listener** succeed.
+- [ ] Host-to-container access works only on expected ports.
+- [ ] Confirmed network isolation: databases are not unnecessarily published.
+- [ ] For overlay, verified actual task placement and cross-node traffic, not merely running tasks.
+- [ ] Measured latency, packet loss, MTU, and resources as needed.
+- [ ] Tested resilience when containers/tasks recreate, DNS/IPs change, or nodes fail.
+- [ ] Documented configuration, rollback plan, and accepted limitations.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Bridge driver thường dùng trong phạm vi nào?** Các container trên cùng một Docker Engine/host.
-2. **Vì sao nên dùng user-defined bridge thay vì default bridge cho ứng dụng nhiều container?** Có DNS tên/alias thuận tiện và ranh giới network theo workload.
-3. **Hai container cùng bridge có cần `-p` để gọi nhau không?** Thường không; chúng gọi cổng nội bộ qua tên/IP phù hợp trên network chung.
-4. **`EXPOSE 8080` có tự publish HTTP ra host không?** Không. Cần cấu hình publish ở container/service nếu muốn đường vào đó.
-5. **Tại sao API container gọi `localhost` không tới DB container khác?** Vì loopback của API nằm trong network namespace riêng.
-6. **Host networking khác bridge về địa chỉ và port thế nào?** Tiến trình dùng network stack host; `-p` không áp dụng như bridge và có thể xung đột cổng host.
-7. **Host network có tự cấp root/đặc quyền toàn host không?** Không; nó liên quan network namespace, nhưng giảm cô lập mạng và cần đánh giá quyền runtime.
-8. **None có interface mạng nào?** Thường chỉ loopback trong namespace, không có endpoint IP ngoài do Docker cấu hình.
-9. **None có ngăn container truy cập Unix socket được mount không?** Không; cần chính sách mount/permission riêng.
-10. **Overlay được dùng chủ yếu ở đâu?** Swarm nhiều Docker nodes và các service/task cần một mạng logic xuyên host.
-11. **Hai host có bridge cùng tên đã tạo một overlay chưa?** Chưa; tên trùng không thiết lập kết nối xuyên host.
-12. **`--attachable` có ý nghĩa gì ở overlay?** Cho phép container độc lập tham gia network overlay khi Swarm/Engine hỗ trợ.
-13. **Vì sao hai replicas Swarm không chắc nằm trên hai host?** Scheduler có thể đặt nhiều task trên cùng node tùy tài nguyên và constraint.
-14. **Swarm ingress khác overlay ứng dụng thế nào?** Ingress phục vụ routing mesh khi publish service port; overlay ứng dụng dùng cho giao tiếp giữa các task/service.
-15. **Cổng/giao thức nào thường quan trọng cho overlay data plane?** UDP 4789 cho VXLAN; còn có giao tiếp cluster TCP/UDP 7946 theo cấu hình phổ biến.
-16. **Chỉ mở TCP 2377 có đủ để overlay data plane hoạt động không?** Không. Cần kiểm tra đường dữ liệu và firewall node-to-node.
-17. **Overlay encryption có tự thay thế TLS ứng dụng không?** Không. Chúng bảo vệ những phạm vi khác nhau.
-18. **Vì sao overlay có thể gặp vấn đề MTU?** Encapsulation thêm overhead, làm MTU hiệu dụng nhỏ hơn đường mạng bên dưới.
-19. **Compose standalone thường tạo network gì?** Một user-defined network theo project, thường dùng bridge trên Engine độc lập.
-20. **Container có thể tham gia nhiều bridge networks không?** Có trong điều kiện hỗ trợ; cần hiểu các endpoint/route và phân tách truy cập.
-21. **Khi DNS phân giải tên dịch vụ đúng nhưng HTTP vẫn lỗi, kiểm tra gì?** Cổng/lắng nghe, endpoint, firewall/route, sức khỏe ứng dụng và logs.
-22. **Docker context có quan trọng với xử lý lỗi port không?** Có, vì published port và host network thuộc Docker Engine đích, có thể ở máy từ xa.
-23. **Chọn host có chắc tăng hiệu năng mọi workload không?** Không; phải benchmark và tính cả rủi ro vận hành/bảo mật.
-24. **Một container dùng none có thể chạy job cần đọc/ghi volume không?** Có, nếu đã cấp mounts/permissions thích hợp và không cần mạng.
-25. **Docker network driver có tự bảo vệ ứng dụng khỏi truy cập trái phép không?** Không; phải thêm authentication, TLS, firewall, policy và runtime security.
+1. **Within what scope is the bridge driver typically used?** Containers on the same Docker Engine/host.
+2. **Why use a user-defined bridge instead of the default bridge for multi-container apps?** It provides convenient name/alias DNS and workload-level network boundaries.
+3. **Do two containers on the same bridge need `-p` to call each other?** Usually no; they call internal ports via matching names/IPs on the shared network.
+4. **Does `EXPOSE 8080` automatically publish HTTP to the host?** No. You need publish configuration on the container/service if you want that entry path.
+5. **Why does an API container calling `localhost` not reach a DB in another container?** Because the API's loopback resides in its own network namespace.
+6. **How does host networking differ from bridge regarding addresses and ports?** Processes use the host network stack; `-p` does not apply as with bridge and host port conflicts can occur.
+7. **Does host networking automatically grant root/full host privileges?** No; it relates to the network namespace, though it reduces network isolation and requires reviewing runtime permissions.
+8. **What network interfaces does `none` have?** Typically only loopback in its namespace, with no external IP endpoint configured by Docker.
+9. **Does `none` prevent a container from accessing a mounted Unix socket?** No; separate mount/permission policies are required.
+10. **Where is `overlay` primarily used?** Multi-node Docker Swarm clusters and services/tasks needing a cross-host logical network.
+11. **Do two hosts with identically named bridge networks form an overlay?** No; matching names do not establish cross-host connectivity.
+12. **What does `--attachable` mean on an overlay?** It lets standalone containers join the overlay network when supported by Swarm/Engine.
+13. **Why might two Swarm replicas not land on two different hosts?** The scheduler can place multiple tasks on the same node depending on resources and constraints.
+14. **How does Swarm `ingress` differ from an application overlay?** Ingress serves the routing mesh when publishing service ports; application overlays handle task/service communication.
+15. **Which ports/protocols are commonly critical for the overlay data plane?** UDP 4789 for VXLAN, alongside cluster communication on TCP/UDP 7946 in common configurations.
+16. **Is opening TCP 2377 alone enough for the overlay data plane to work?** No. You must also check the data path and node-to-node firewalls.
+17. **Does overlay encryption automatically replace application TLS?** No. They protect different scopes.
+18. **Why can overlay encounter MTU issues?** Encapsulation adds overhead, making the effective MTU smaller than the underlying network.
+19. **What network does standalone Compose normally create?** A project-scoped user-defined network, usually using bridge on a single Engine.
+20. **Can a container join multiple bridge networks?** Yes, where supported; you must understand endpoints/routes and access separation.
+21. **When DNS resolves a service name properly yet HTTP still fails, what do you check?** Port/listener, endpoint, firewall/route, application health, and logs.
+22. **Does Docker context matter when debugging port issues?** Yes, because published ports and host networking belong to the target Docker Engine, which may be remote.
+23. **Does choosing `host` guarantee higher performance for every workload?** No; you must benchmark and weigh operational/security risks.
+24. **Can a `none` container run a job that reads/writes volumes?** Yes, if appropriate mounts/permissions are provided and no network is needed.
+25. **Do Docker network drivers automatically protect applications from unauthorized access?** No; you must add authentication, TLS, firewalls, policies, and runtime security.
 
-**Ghi nhớ:** **bridge** phù hợp các service trên một Docker Engine và cung cấp DNS trên user-defined networks; **host** dùng chung network stack host, đánh đổi cô lập và bỏ cơ chế publish cổng kiểu bridge; **none** loại bỏ kết nối IP thông thường nhưng không thay mọi biện pháp sandbox; **overlay** phục vụ service trên nhiều Docker hosts trong Swarm và phụ thuộc control plane, data plane, DNS, firewall/MTU. Hãy chọn driver từ **phạm vi kết nối cần thiết**, sau đó nghiệm thu bằng network inspect, DNS, TCP/HTTP test và quan sát thực tế thay vì chỉ nhìn trạng thái container running.
-
+**Takeaway:** **bridge** suits services on a single Docker Engine and provides DNS on user-defined networks; **host** shares the host network stack, trading away isolation and bridge-style port publishing; **none** removes standard IP connectivity without replacing full sandboxing; **overlay** connects services across multiple Docker hosts in Swarm and depends on control plane, data plane, DNS, and firewall/MTU alignment. Choose the driver from the **required connectivity scope**, then verify with `docker network inspect`, DNS, TCP/HTTP tests, and live observation rather than relying solely on a container's running state.

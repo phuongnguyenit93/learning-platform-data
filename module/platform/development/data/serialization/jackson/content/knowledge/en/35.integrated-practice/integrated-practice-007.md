@@ -1,29 +1,29 @@
-# Ghi JSON theo luồng và xử lý lỗi khi đầu ra chưa hoàn tất
+# Streaming JSON Output and Handling Mid-Stream Failures
 
-Khi serialize một object nhỏ, gọi `ObjectMapper.writeValueAsString()` rồi trả về chuỗi thường rất tiện. Nhưng với batch lớn, export file hoặc response có nhiều record, tạo toàn bộ JSON trong một String hay byte array có thể làm tăng mạnh bộ nhớ và độ trễ. Ghi trực tiếp qua `OutputStream` hoặc `JsonGenerator` giúp dữ liệu đi ra theo từng phần, giảm nhu cầu giữ toàn bộ output trong heap.
+When serializing a small object, calling `ObjectMapper.writeValueAsString()` and returning a string is very convenient. However, for large batches, file exports, or multi-record responses, building all JSON in a single `String` or byte array can dramatically increase memory usage and latency. Writing directly via `OutputStream` or `JsonGenerator` lets data flow incrementally, reducing the need to hold the entire output in the heap.
 
-Streaming output cũng tạo ra một vấn đề vận hành: nếu serializer, nguồn dữ liệu hoặc output stream thất bại giữa chừng, đích có thể đã nhận một phần JSON. Một phần JSON không nhất thiết là một tài liệu hợp lệ; ngay cả khi generator tự đóng dấu ngoặc lúc close, nội dung có thể vẫn thiếu record. Vì vậy, ứng dụng cần xác định rõ **khi nào tài liệu được xem là hoàn tất**, **ai sở hữu stream**, và **cách công bố output chỉ sau khi ghi thành công**.
+Streaming output also introduces an operational problem: if the serializer, data source, or output stream fails mid-way, the destination may have already received partial JSON. Partial JSON is not necessarily a valid document; even if the generator auto-closes brackets upon close, the content may still be missing records. Therefore, the application must clearly define **when a document is considered complete**, **who owns the stream**, and **how to publish output only after writing succeeds**.
 
-Bài này trình bày cách ghi một JSON document hoặc một mảng lớn theo luồng bằng Jackson, quản lý `JsonGenerator` và `SequenceWriter`, phân biệt JSON array với chuỗi nhiều root value, xử lý lỗi khi output chưa hoàn tất, ghi file theo kiểu atomic publish, và chọn giao thức phù hợp cho HTTP hoặc NDJSON.
+This article explains how to stream a JSON document or large array using Jackson, manage `JsonGenerator` and `SequenceWriter`, distinguish a JSON array from a sequence of root values, handle incomplete output failures, perform atomic file publishing, and choose suitable protocols for HTTP or NDJSON.
 
-## 1. Streaming output giải quyết vấn đề gì?
+## 1. What Problem Does Streaming Output Solve?
 
-Cách đơn giản:
+The naive approach:
 
 ~~~java
 String json = mapper.writeValueAsString(orders);
 Files.writeString(path, json, StandardCharsets.UTF_8);
 ~~~
 
-Cách này thường tạo ít nhất một bản biểu diễn JSON đầy đủ trong bộ nhớ. Nếu dữ liệu lớn, heap có thể đồng thời giữ:
+This typically creates at least one complete JSON representation in memory. If data is large, the heap may simultaneously hold:
 
-- Object graph nguồn.
-- String JSON.
-- Byte buffer khi encode.
-- Buffer của thư viện hoặc HTTP client.
-- Các bản sao tạm thời do framework tạo ra.
+- Source object graph.
+- JSON `String`.
+- Encoding byte buffers.
+- Library or HTTP client buffers.
+- Temporary copies created by frameworks.
 
-Ghi trực tiếp vào stream:
+Writing directly to a stream:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -31,36 +31,36 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Jackson có thể serialize trực tiếp vào output stream, tránh tạo một String chứa toàn bộ JSON. Tuy nhiên, ví dụ này vẫn giả định `orders` đã tồn tại đầy đủ trong bộ nhớ. Streaming output không tự động làm object graph nguồn trở thành streaming.
+Jackson can serialize directly to an output stream, avoiding allocating a `String` containing all JSON. However, this example still assumes `orders` already exists completely in memory. Streaming output does not automatically make the source object graph streaming.
 
-Nếu nguồn dữ liệu cũng được đọc từng phần, có thể kết hợp iterator/cursor với writer để không cần gom cả batch vào một List.
+If the data source is also read incrementally, an iterator/cursor can be paired with a writer so the entire batch never needs to be collected into a `List`.
 
-### 1.1. Ba loại bộ nhớ cần phân biệt
+### 1.1. Three Types of Memory to Distinguish
 
-| Thành phần | Streaming output có giảm được không? |
+| Component | Does Streaming Output Reduce It? |
 |---|---|
-| String/byte array chứa toàn bộ JSON | Có, nếu ghi trực tiếp ra stream |
-| Object graph nguồn đã được load toàn bộ | Không, cần nguồn dữ liệu dạng iterator/cursor |
-| Buffer của generator và output stream | Vẫn tồn tại, nhưng thường có kích thước hữu hạn |
+| `String`/byte array holding full JSON | Yes, when writing directly to stream |
+| Fully loaded source object graph | No, requires an iterator/cursor data source |
+| Generator and output stream buffers | Still present, but typically bounded in size |
 
-Streaming chủ yếu giảm bộ nhớ dành cho output trung gian. Nếu ứng dụng gọi repository `.findAll()` rồi truyền List cho Jackson, dữ liệu nguồn vẫn có thể chiếm phần lớn heap.
+Streaming primarily reduces intermediate output memory. If the application calls repository `.findAll()` and passes the `List` to Jackson, source data can still occupy most of the heap.
 
-### 1.2. Khi nào nên dùng streaming?
+### 1.2. When Should You Use Streaming?
 
-Phù hợp với:
+Suitable for:
 
-- Export hàng trăm nghìn hoặc hàng triệu record.
-- Ghi batch JSON ra file.
-- Phát response lớn cho client.
-- Xử lý dữ liệu tuần tự từ database cursor hoặc message source.
-- Tạo NDJSON để consumer xử lý từng record độc lập.
-- Pipeline mà không cần giữ toàn bộ output trong RAM.
+- Exporting hundreds of thousands or millions of records.
+- Writing large JSON batches to files.
+- Streaming large responses to clients.
+- Processing data sequentially from database cursors or message sources.
+- Producing NDJSON so consumers can process records independently.
+- Pipelines that must avoid holding full outputs in RAM.
 
-Với payload nhỏ, `writeValueAsString()` thường dễ đọc và đủ hiệu quả. Chỉ chuyển sang streaming khi kích thước, memory pressure hoặc latency cho thấy lợi ích thực tế.
+For small payloads, `writeValueAsString()` is usually more readable and efficient enough. Switch to streaming when size, memory pressure, or latency demonstrates tangible benefits.
 
-## 2. Luồng ghi JSON trong Jackson
+## 2. JSON Writing Flow in Jackson
 
-Jackson có thể ghi qua `JsonGenerator`, một abstraction phát token JSON xuống target. Databind dùng serializer để chuyển object Java thành các token đó.
+Jackson can write through `JsonGenerator`, an abstraction emitting JSON tokens to a target. Databind uses serializers to turn Java objects into those tokens.
 
 ~~~text
 Java object / record iterator
@@ -78,15 +78,15 @@ Java object / record iterator
        Destination
 ~~~
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-- `ObjectMapper`: cấu hình, tìm serializer và điều phối databinding.
-- `ObjectWriter`: cấu hình bất biến cho một lần ghi hoặc một kiểu root.
-- `SequenceWriter`: ghi nhiều root value theo một sequence, hoặc bọc chúng trong một JSON array.
-- `JsonGenerator`: ghi token mức thấp như start object, field name, string, number, start/end array.
-- `OutputStream`/`Writer`: nơi nhận bytes hoặc characters.
+- `ObjectMapper`: configuration, serializer lookup, and databinding coordination.
+- `ObjectWriter`: immutable configuration for a single write operation or root type.
+- `SequenceWriter`: writes multiple root values in a sequence, or wraps them in a JSON array.
+- `JsonGenerator`: writes low-level tokens such as start object, field name, string, number, start/end array.
+- `OutputStream`/`Writer`: receives bytes or characters.
 
-### 2.1. Ghi một object trực tiếp ra OutputStream
+### 2.1. Writing One Object Directly to `OutputStream`
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(Order.class);
@@ -96,21 +96,21 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Cách này tránh tạo String JSON trung gian. `writeValue(OutputStream, value)` quản lý generator được tạo bên trong; cần đọc tài liệu phiên bản Jackson đang dùng về việc đóng target stream. Mặc định, generator có thể đóng target khi đóng generator.
+This avoids creating an intermediate JSON `String`. `writeValue(OutputStream, value)` manages the internally created generator; consult your Jackson version's documentation regarding closing the target stream. By default, the generator may close the target when the generator closes.
 
-Nếu stream do caller quản lý và phải tiếp tục sử dụng sau khi Jackson ghi xong, cấu hình quyền sở hữu rõ ràng hoặc tạo generator từ stream bên ngoài rồi tắt `AUTO_CLOSE_TARGET` trên generator đó.
+If the stream is owned by the caller and must remain open after Jackson finishes writing, configure ownership explicitly or create the generator from the external stream and disable `AUTO_CLOSE_TARGET` on that generator.
 
-### 2.2. Ghi bytes thay vì String
+### 2.2. Writing Bytes Instead of `String`
 
 ~~~java
 byte[] json = mapper.writeValueAsBytes(order);
 ~~~
 
-Đây vẫn là cách materialize toàn bộ output vào một byte array. Nó hữu ích khi cần ký payload, gửi qua API yêu cầu byte array hoặc tính hash, nhưng không phải streaming cho tài liệu lớn.
+This still materializes the full output into a byte array. It is useful when signing payloads, calling APIs expecting byte arrays, or computing hashes, but it is not streaming for large documents.
 
-## 3. Ghi một JSON array lớn bằng SequenceWriter
+## 3. Writing a Large JSON Array with `SequenceWriter`
 
-Khi cần tạo một JSON document có root là array, `ObjectWriter.writeValuesAsArray(...)` cung cấp `SequenceWriter` để ghi từng phần tử. Writer tự quản lý dấu ngoặc array và việc ghi từng root value.
+When creating a JSON document whose root is an array, `ObjectWriter.writeValuesAsArray(...)` provides a `SequenceWriter` to write element by element. The writer manages array brackets and writing each root value.
 
 ~~~java
 ObjectWriter orderWriter = mapper.writerFor(Order.class);
@@ -123,7 +123,7 @@ try (SequenceWriter sequence =
 }
 ~~~
 
-Hình dạng output:
+Output shape:
 
 ~~~json
 [
@@ -133,28 +133,28 @@ Hình dạng output:
 ]
 ~~~
 
-Mỗi lần gọi `sequence.write(order)`, Jackson serialize một phần tử. Ứng dụng không cần tạo List chứa toàn bộ JSON output.
+Each call to `sequence.write(order)` serializes one element. The application does not need to build a `List` holding the entire JSON output.
 
-### 3.1. Vì sao cần writeValuesAsArray?
+### 3.1. Why Use `writeValuesAsArray`?
 
-`writeValues(...)` và `writeValuesAsArray(...)` có contract khác nhau:
+`writeValues(...)` and `writeValuesAsArray(...)` have different contracts:
 
-| API | Hình thức root output | Mục đích |
+| API | Root Output Shape | Purpose |
 |---|---|---|
-| `writeValues(...)` | Nhiều root value nối tiếp, phân cách bằng root value separator | Protocol chấp nhận nhiều JSON value liên tiếp |
-| `writeValuesAsArray(...)` | Một JSON array chứa các phần tử | Một JSON document chuẩn có root array |
+| `writeValues(...)` | Consecutive root values separated by root value separator | Protocols accepting multiple consecutive JSON values |
+| `writeValuesAsArray(...)` | A single JSON array containing elements | Standard single JSON document with array root |
 
-Ví dụ sequence không bọc array có thể trông như:
+An unwrapped sequence can look like:
 
 ~~~text
 {"id":"O-1"} {"id":"O-2"} {"id":"O-3"}
 ~~~
 
-Đây không phải một JSON document đơn lẻ theo contract thông thường. Một JSON parser chỉ mong đợi một root value có thể từ chối dữ liệu này. Nếu consumer yêu cầu một JSON document, dùng `writeValuesAsArray` hoặc ghi array bằng generator.
+This is not a single JSON document under normal contracts. A JSON parser expecting one root value will reject this data. If consumers require a single JSON document, use `writeValuesAsArray` or write array tokens via generator.
 
-### 3.2. Ghi từ iterator hoặc cursor
+### 3.2. Writing from an Iterator or Cursor
 
-Nếu nguồn dữ liệu hỗ trợ iterator:
+If the data source supports iteration:
 
 ~~~java
 try (SequenceWriter sequence =
@@ -167,25 +167,25 @@ try (SequenceWriter sequence =
 }
 ~~~
 
-Nếu iterator mở database cursor hoặc resource khác, resource đó cũng cần được đóng đúng vòng đời. SequenceWriter chỉ quản lý phần output; nó không tự đóng iterator nguồn trừ khi code ứng dụng làm việc đó.
+If the iterator holds a database cursor or another resource, that resource must also be closed in its proper lifecycle. `SequenceWriter` only manages the output side; it does not close the source iterator unless application code does so.
 
-### 3.3. SequenceWriter phải được đóng thành công
+### 3.3. `SequenceWriter` Must Close Successfully
 
-Khi đóng SequenceWriter, Jackson hoàn tất array và đóng generator theo vòng đời của writer. Vì vậy, `close()` là một phần của quá trình serialize, không chỉ là cleanup.
+When closing `SequenceWriter`, Jackson finalizes the array and closes the generator according to the writer's lifecycle. Therefore, `close()` is part of serialization, not merely cleanup.
 
-Một lỗi có thể xảy ra khi:
+Failures can occur during:
 
-- Ghi một phần tử.
-- Ghi dấu đóng array.
-- Flush buffer.
-- Đóng generator.
-- Đóng output stream.
+- Writing an element.
+- Writing the closing array bracket.
+- Flushing buffers.
+- Closing the generator.
+- Closing the output stream.
 
-Không được đánh dấu file hoặc response là hoàn tất trước khi sequence writer đóng thành công.
+Never mark a file or response as complete before the sequence writer closes without exception.
 
-## 4. Ghi token trực tiếp bằng JsonGenerator
+## 4. Writing Tokens Directly with `JsonGenerator`
 
-Khi cần kiểm soát cấu trúc JSON ở mức token, có thể dùng `JsonGenerator`:
+When token-level control over JSON structure is required, use `JsonGenerator`:
 
 ~~~java
 try (JsonGenerator generator =
@@ -212,51 +212,51 @@ try (JsonGenerator generator =
 }
 ~~~
 
-Generator giúp kiểm soát chính xác thứ tự token và tránh phải dựng một DTO lớn chỉ để tạo một cấu trúc export đơn giản.
+The generator offers exact control over token ordering and avoids building a large DTO just to emit a simple export layout.
 
-### 4.1. Các cặp start/end phải cân bằng
+### 4.1. Start/End Pairs Must Balance
 
-Các lệnh thường gặp:
+Common commands:
 
-| Mở | Đóng |
+| Open | Close |
 |---|---|
 | `writeStartObject()` | `writeEndObject()` |
 | `writeStartArray()` | `writeEndArray()` |
 | `writeObjectFieldStart(name)` | `writeEndObject()` |
 | `writeArrayFieldStart(name)` | `writeEndArray()` |
 
-Generator kiểm tra cấu trúc token và có thể ném exception nếu ứng dụng ghi field/value sai vị trí. Với nested structure, nên tổ chức code thành các method nhỏ có trách nhiệm đóng cấu trúc mà chúng mở.
+The generator tracks token structure and throws exceptions if fields/values are written in invalid positions. For nested structures, organize code into small methods responsible for closing whatever structures they open.
 
-### 4.2. Không tự nối JSON bằng chuỗi
+### 4.2. Never Concatenate JSON Strings Manually
 
-Không dùng:
+Do not write:
 
 ~~~java
 output.write(("{\"id\":\"" + id + "\"}").getBytes(UTF_8));
 ~~~
 
-Cách nối chuỗi dễ làm hỏng escape khi dữ liệu chứa quote, backslash, newline hoặc control character. Nó cũng có nguy cơ tạo JSON injection nếu value không được escape đúng.
+String concatenation easily breaks escaping when data contains quotes, backslashes, newlines, or control characters. It also introduces JSON injection risks if values are not properly escaped.
 
-Dùng `JsonGenerator` cho token mức thấp hoặc Databind serializer cho object. Cả hai đều hiểu quy tắc escaping JSON.
+Use `JsonGenerator` for low-level tokens or Databind serializers for objects. Both understand JSON escaping rules.
 
-### 4.3. Kết hợp generator và databinding đúng cách
+### 4.3. Combining Generators and Databinding Properly
 
-Nếu cần ghi nhiều object trong một array, ưu tiên SequenceWriter vì nó quản lý sequence và generator lifecycle. Không gọi một API ghi root value đóng generator lặp đi lặp lại trên cùng generator mà chưa kiểm tra contract của API đó.
+When writing multiple objects in an array, prefer `SequenceWriter` because it manages sequence state and generator lifecycle. Do not repeatedly call root-value write APIs that close the generator on the same generator without checking that API's contract.
 
-Một pattern an toàn là để SequenceWriter điều phối từng root object; dùng JsonGenerator trực tiếp khi ứng dụng tự ghi token và chịu trách nhiệm cấu trúc.
+A safe pattern is letting `SequenceWriter` orchestrate root objects; use `JsonGenerator` directly when the application emits tokens itself and manages structure.
 
-## 5. JSON chỉ hoàn chỉnh khi nào?
+## 5. When Is JSON Truly Complete?
 
-Một JSON document có thể được xem là hoàn tất khi:
+A JSON document can be considered complete when:
 
-1. Tất cả record dự kiến đã được ghi.
-2. Các object/array đã được đóng đúng cấu trúc.
-3. Generator/SequenceWriter hoàn tất mà không ném lỗi.
-4. Buffer được flush theo contract.
-5. Đóng tài nguyên đầu ra thành công nếu close là bước commit dữ liệu.
-6. Tầng lưu trữ hoặc transport xác nhận thao tác ghi thành công.
+1. All expected records have been written.
+2. Objects/arrays have been structurally closed.
+3. The generator/`SequenceWriter` completes without throwing errors.
+4. Buffers are flushed per contract.
+5. Output resources close cleanly if closing commits the data.
+6. The storage or transport layer confirms write success.
 
-Ví dụ, một array cần có dấu đóng:
+For example, an array requires a closing bracket:
 
 ~~~json
 [
@@ -265,7 +265,7 @@ Ví dụ, một array cần có dấu đóng:
 ]
 ~~~
 
-Nếu output dừng ở:
+If output stops at:
 
 ~~~json
 [
@@ -273,94 +273,94 @@ Nếu output dừng ở:
   {"id":"O-2"}
 ~~~
 
-thì document bị truncate và parser thông thường sẽ báo lỗi cú pháp.
+the document is truncated and normal parsers will report a syntax error.
 
-### 5.1. Có bytes không đồng nghĩa có document hoàn chỉnh
+### 5.1. Having Bytes Does Not Mean Having a Complete Document
 
-Một file có kích thước lớn hơn 0 không chứng minh nó hợp lệ. Một response đã gửi nhiều kilobytes cũng chưa chứng minh root array đã đóng.
+A file larger than zero bytes does not prove validity. A response that has already sent many kilobytes does not prove the root array closed.
 
-Hãy có trạng thái xử lý riêng:
+Maintain explicit processing states:
 
-- `WRITING`: output đang được tạo.
-- `COMPLETED`: toàn bộ dữ liệu và bước finalize đã thành công.
-- `FAILED`: lỗi xảy ra trước khi công bố.
-- `ABORTED`: ứng dụng chủ động dừng trước khi hoàn tất.
+- `WRITING`: output is being generated.
+- `COMPLETED`: all data and finalization steps succeeded.
+- `FAILED`: an error occurred prior to publishing.
+- `ABORTED`: the application intentionally stopped before completion.
 
-Không suy ra trạng thái từ việc file tồn tại hoặc stream đã nhận một số bytes.
+Never infer completion state from file existence or a stream having received some bytes.
 
-## 6. Điều gì xảy ra khi lỗi giữa chừng?
+## 6. What Happens on Mid-Stream Failure?
 
-Giả sử ứng dụng đang ghi array gồm 100.000 record. Đến record thứ 40.000, getter ném exception hoặc output stream hết dung lượng.
+Suppose the application is writing an array of 100,000 records. At record 40,000, a getter throws an exception or the output stream runs out of disk space.
 
-Một số bytes đã được ghi. Phần còn lại không được tạo. Tùy vị trí lỗi và cấu hình generator, output có thể:
+Some bytes were written; the rest were never produced. Depending on failure point and generator settings, output may:
 
-- Kết thúc giữa một token.
-- Kết thúc giữa object.
-- Kết thúc giữa array.
-- Có một số record hoàn chỉnh nhưng thiếu các record sau.
-- Nhận thêm dấu đóng khi generator được close tự động.
-- Gặp lỗi tiếp theo khi flush hoặc close.
+- End mid-token.
+- End mid-object.
+- End mid-array.
+- Have several complete records while missing subsequent ones.
+- Receive extra closing brackets when the generator auto-closes.
+- Hit secondary errors during flush or close.
 
-Dù output sau close có vẻ parse được, nó vẫn có thể thiếu record và vi phạm contract nghiệp vụ.
+Even if output appears parseable after close, it may still be missing records and violate the business contract.
 
-### 6.1. Phân biệt lỗi serialize với lỗi ghi
+### 6.1. Distinguishing Serialization Errors from Write Errors
 
-| Lỗi | Ví dụ | Tầng phát sinh |
+| Error | Example | Origin Layer |
 |---|---|---|
-| Mapping/serialization | Getter ném lỗi, custom serializer thất bại | Jackson Databind |
-| Generation | Token được ghi sai cấu trúc | JsonGenerator |
-| I/O | Disk full, socket reset, stream đóng | OutputStream/Writer |
-| Source iteration | Database cursor hoặc iterator thất bại | Nguồn dữ liệu |
-| Finalization | Flush/close thất bại | Generator/target |
+| Mapping/serialization | Getter throws exception, custom serializer fails | Jackson Databind |
+| Generation | Token written in invalid structural position | `JsonGenerator` |
+| I/O | Disk full, socket reset, closed stream | `OutputStream`/`Writer` |
+| Source iteration | Database cursor or iterator fails | Data source |
+| Finalization | Flush/close fails | Generator/target |
 
-Cần giữ nguyên nguyên nhân để log và xử lý. Không biến mọi lỗi thành “JSON không hợp lệ” vì có thể lỗi thực tế là disk full hoặc client đã ngắt kết nối.
+Preserve the original cause for logging and handling. Never turn every error into "invalid JSON" when the real cause might be a full disk or a disconnected client.
 
-### 6.2. Không tiếp tục ghi error JSON vào document đã hỏng
+### 6.2. Do Not Append Error JSON into a Corrupted Document
 
-Một cách xử lý sai là catch exception rồi ghi thêm:
+An anti-pattern is catching an exception and writing:
 
 ~~~json
 {"error":"export failed"}
 ~~~
 
-vào cuối array đang dở. Kết quả có thể là JSON không hợp lệ hoặc một document có hình dạng sai contract. Nếu output đã có một phần dữ liệu, không thể tùy tiện thay nó bằng một error document khác.
+onto the end of an unfinished array. The result may be invalid JSON or a document with a schema-violating shape. Once output contains partial data, you cannot arbitrarily replace it with a different error document.
 
-Lỗi cần được báo ở tầng protocol hoặc trạng thái job phù hợp.
+Errors must be reported at the protocol layer or job status level as appropriate.
 
-## 7. AUTO_CLOSE_JSON_CONTENT không phải cơ chế phục hồi
+## 7. `AUTO_CLOSE_JSON_CONTENT` Is Not a Recovery Mechanism
 
-Jackson có feature `JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT`. Khi generator được đóng trong lúc còn object/array mở, feature này có thể khiến generator cố ghi các dấu đóng còn thiếu.
+Jackson has `JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT`. When a generator closes with open objects/arrays remaining, this feature can cause the generator to emit missing closing brackets.
 
-Điều đó hữu ích để đóng cấu trúc trong một số tình huống bình thường, nhưng không phải cơ chế rollback hoặc phục hồi document.
+This is useful for closing structures in certain normal scenarios, yet it is not a rollback or document recovery mechanism.
 
-Ví dụ, nếu một array dự kiến có 10.000 record nhưng lỗi xảy ra sau record thứ 2.000, việc tự ghi `]` có thể tạo một JSON array cú pháp hợp lệ chỉ gồm 2.000 record. Consumer có thể parse thành công nhưng nhận một batch thiếu dữ liệu.
+For example, if an array is expected to hold 10,000 records and fails after record 2,000, auto-writing `]` produces a syntactically valid JSON array containing only 2,000 records. Consumers may parse it cleanly yet receive an incomplete batch.
 
-Do đó:
+Therefore:
 
-- Ghi nhận lỗi trước khi finalize.
-- Không công bố output nếu bất kỳ record nào thất bại.
-- Không coi việc generator close thành công là bằng chứng rằng tất cả record nguồn đã được xử lý.
-- Dùng số record dự kiến/thực tế hoặc completion metadata nếu contract cần xác nhận completeness.
+- Record failures prior to finalizing.
+- Never publish output if any record fails.
+- Never treat successful generator close as proof that all source records were processed.
+- Use expected/actual record counts or completion metadata if the contract needs completeness verification.
 
-### 7.1. writeEndArray phải là bước có chủ đích
+### 7.1. `writeEndArray` Must Be an Intentional Step
 
-Với code dùng generator thủ công, gọi `writeEndArray()` sau khi vòng lặp hoàn tất. Nếu vòng lặp thất bại, không chạy đường publish.
+In manual generator code, call `writeEndArray()` only after the loop succeeds. If the loop fails, skip the publish path.
 
-Với SequenceWriter bọc array, việc đóng sequence hoàn tất array. Chỉ đánh dấu thành công sau khi close trả về mà không có exception.
+With an array-wrapping `SequenceWriter`, closing the sequence finishes the array. Only mark success after `close()` returns without exception.
 
-## 8. Flush, close và quyền sở hữu stream
+## 8. Flush, Close, and Stream Ownership
 
-Ba thao tác có ý nghĩa khác nhau:
+Three operations carry distinct meanings:
 
-- `flush()`: đẩy dữ liệu từ buffer xuống target theo khả năng của stream.
-- `close()`: hoàn tất và giải phóng tài nguyên; generator có thể đóng target tùy feature.
-- `force()/sync`: yêu cầu tầng file system ghi dữ liệu xuống thiết bị lưu trữ theo API tương ứng; flush không tương đương durable commit.
+- `flush()`: pushes buffered data down to the target stream as supported by the stream.
+- `close()`: finalizes and releases resources; the generator may close the target depending on features.
+- `force()`/`sync`: asks the filesystem to flush data to the physical storage device via respective APIs; `flush` is not a durable commit.
 
-### 8.1. AUTO_CLOSE_TARGET
+### 8.1. `AUTO_CLOSE_TARGET`
 
-Mặc định, JsonGenerator có thể đóng target stream khi generator được đóng. Feature `JsonGenerator.Feature.AUTO_CLOSE_TARGET` kiểm soát hành vi này.
+By default, `JsonGenerator` may close the target stream when the generator closes. `JsonGenerator.Feature.AUTO_CLOSE_TARGET` controls this behavior.
 
-Nếu caller sở hữu stream và cần giữ nó mở:
+If the caller owns the stream and needs it kept open:
 
 ~~~java
 try (JsonGenerator generator =
@@ -374,45 +374,45 @@ try (JsonGenerator generator =
     generator.flush();
 }
 
-// outputStream vẫn thuộc caller và được caller đóng.
+// outputStream still belongs to the caller and is closed by the caller.
 ~~~
 
-Generator vẫn được đóng, nhưng target không bị generator đóng. Caller phải tự flush/close output stream theo vòng đời của nó.
+The generator still closes, while the target is not closed by the generator. The caller remains responsible for flushing/closing the output stream according to its lifecycle.
 
-### 8.2. Ai tạo tài nguyên thì cần rõ ai đóng
+### 8.2. Whoever Creates a Resource Must Have Clear Responsibility for Closing It
 
-Một số quy tắc dễ áp dụng:
+Practical rules:
 
-- Nếu method nhận OutputStream do caller truyền vào, tài liệu API phải nói rõ method có đóng stream hay không.
-- Nếu method tự mở file hoặc socket, method đó thường chịu trách nhiệm đóng.
-- Nếu tạo JsonGenerator từ stream bên ngoài, cấu hình AUTO_CLOSE_TARGET theo ownership.
-- Nếu dùng SequenceWriter, kiểm tra việc close sequence có đóng generator/target hay không.
-- Không đóng cùng tài nguyên từ nhiều nơi theo các lifecycle không rõ ràng.
+- If a method accepts an `OutputStream` passed by a caller, API docs must clarify whether the method closes the stream.
+- If a method opens a file or socket itself, it usually owns closing it.
+- When creating `JsonGenerator` from an external stream, configure `AUTO_CLOSE_TARGET` to match ownership.
+- When using `SequenceWriter`, verify whether closing the sequence closes the generator/target.
+- Never close the same resource from multiple places with unclear lifecycles.
 
-Đóng hai lần một số stream phổ biến là an toàn, nhưng không nên dựa vào đó cho mọi custom stream.
+Double-closing common standard streams is safe, yet never rely on that for arbitrary custom streams.
 
-### 8.3. Flush mỗi record hay theo batch?
+### 8.3. Flush Per Record or Per Batch?
 
-Flush sau từng record có thể giảm độ trễ quan sát được nhưng tăng số lần system call và làm giảm throughput. Không flush sau mỗi field. Chọn policy theo protocol:
+Flushing after every record lowers observable latency yet increases system calls and reduces throughput. Never flush after every field. Choose policy by protocol:
 
-- File export: thường để buffer hoạt động và finalize ở cuối.
-- HTTP streaming: flush theo batch hoặc khi cần đẩy progress.
-- NDJSON: có thể flush sau mỗi record nếu consumer cần nhận record sớm.
-- Message broker: dùng producer batching/ack semantics của broker thay vì coi flush của JsonGenerator là commit message.
+- File export: typically let buffers work and finalize at the end.
+- HTTP streaming: flush per batch or when progress must be pushed.
+- NDJSON: may flush per record if consumers need records immediately.
+- Message broker: use broker producer batching/ack semantics rather than treating `JsonGenerator.flush()` as a message commit.
 
-Flush không bảo đảm dữ liệu đã bền vững trên disk hoặc client đã nhận và xử lý bytes.
+Flushing does not guarantee data is durable on disk or received and processed by the client.
 
-## 9. Ghi file theo kiểu atomic publish
+## 9. Atomic File Publishing
 
-Nếu ứng dụng ghi trực tiếp vào file đích và gặp lỗi giữa chừng, file cũ có thể bị truncate hoặc bị thay bằng một file mới chỉ chứa một phần dữ liệu.
+If an application writes directly to the target file and fails mid-way, the old file may be truncated or overwritten with partial data.
 
-Với file export, một pattern hữu ích là:
+For file exports, a useful pattern is:
 
-1. Tạo file tạm trong cùng thư mục với file đích.
-2. Ghi toàn bộ JSON vào file tạm.
-3. Đóng SequenceWriter/generator và stream thành công.
-4. Chỉ sau đó mới move file tạm thành file đích.
-5. Nếu bất kỳ bước nào thất bại, xóa file tạm và giữ file đích cũ.
+1. Create a temporary file in the same directory as the destination file.
+2. Write all JSON into the temporary file.
+3. Close `SequenceWriter`/generator and stream cleanly.
+4. Only then move the temporary file onto the destination file.
+5. If any step fails, delete the temporary file and leave the old destination file untouched.
 
 ~~~text
 target.json (previous complete file)
@@ -436,7 +436,7 @@ target.json (previous complete file)
                       target.json (new complete file)
 ~~~
 
-### 9.1. Ví dụ ghi array vào file tạm
+### 9.1. Example Writing an Array to a Temporary File
 
 ~~~java
 public static <T> void writeJsonArrayAtomically(
@@ -465,7 +465,7 @@ public static <T> void writeJsonArrayAtomically(
             }
         }
 
-        // Chỉ publish sau khi SequenceWriter đã close thành công.
+        // Publish only after SequenceWriter closes successfully.
         Files.move(
                 temporary,
                 target,
@@ -482,38 +482,38 @@ public static <T> void writeJsonArrayAtomically(
 }
 ~~~
 
-File tạm nằm cùng thư mục với target để tăng khả năng cả hai cùng filesystem. SequenceWriter đóng thành công trước khi move. Nếu serialization, source iteration hoặc close thất bại, code không thực hiện bước publish.
+The temporary file sits in the same directory as `target` to increase the likelihood both share the same filesystem. `SequenceWriter` closes cleanly before moving. If serialization, source iteration, or closing fails, publishing does not run.
 
-### 9.2. Atomic move phụ thuộc filesystem
+### 9.2. Atomic Move Depends on the Filesystem
 
-`ATOMIC_MOVE` chỉ được hỗ trợ nếu filesystem/provider cung cấp thao tác đó. Hành vi thay thế target đang tồn tại cũng cần được kiểm tra trên nền tảng triển khai.
+`ATOMIC_MOVE` is only supported if the underlying filesystem/provider supports that operation. Replacement behavior when `target` already exists must also be tested on the deployment platform.
 
-Nếu atomic move không được hỗ trợ, đừng âm thầm giả định một move/copy thường có cùng guarantee. Có thể:
+If atomic move is unsupported, never silently assume a regular move/copy shares the same guarantee. You can:
 
-- Dừng publish và báo lỗi rõ ràng.
-- Dùng tên file versioned bất biến rồi cập nhật một manifest/pointer bằng thao tác atomic đã được hỗ trợ.
-- Dùng storage API có transaction hoặc multipart-complete semantics.
-- Chọn một filesystem/provider có atomic rename phù hợp.
+- Abort publishing and report an explicit error.
+- Use immutable versioned filenames and atomically update a manifest/pointer where supported.
+- Use a storage API offering transactions or multipart-complete semantics.
+- Choose a filesystem/provider supporting atomic rename.
 
-Ví dụ trên cần được kiểm tra trên filesystem thực tế của production, đặc biệt khi target đã tồn tại. Atomic visibility và durability sau mất điện là hai guarantee khác nhau.
+Test the snippet above on the real production filesystem, especially when `target` already exists. Atomic visibility and power-loss durability are two different guarantees.
 
-### 9.3. Dọn file tạm khi tiến trình bị kill
+### 9.3. Cleaning Up Temporary Files When Processes Are Killed
 
-Khối `finally` chỉ chạy khi JVM còn cơ hội thực thi. Nếu process bị kill hoặc máy mất điện, file tạm có thể còn lại.
+`finally` blocks run only when the JVM has a chance to execute them. If a process is killed or power fails, temporary files can be left behind.
 
-Có thể đặt tên file tạm theo prefix, ghi metadata thời điểm tạo và có job cleanup file cũ. Job cleanup phải chỉ xóa file tạm thuộc ứng dụng và đủ tuổi; không xóa file export đang được một process khác ghi.
+Name temp files with a prefix, record creation timestamps in metadata, and run a cleanup job for stale files. The cleanup job must only delete temp files belonging to the application that are sufficiently old; never delete export files actively being written by another process.
 
-### 9.4. Flush và durability của file
+### 9.4. File Flush and Durability
 
-Đóng stream thường flush buffer của Java xuống OS, nhưng chưa chắc dữ liệu đã được ghi bền vững xuống thiết bị lưu trữ. Nếu yêu cầu durability mạnh, có thể dùng FileChannel.force(true) hoặc cơ chế tương ứng trước khi publish, đồng thời xem xét sync thư mục sau rename theo khả năng nền tảng.
+Closing a stream generally flushes Java buffers to the OS, yet does not guarantee data is persisted to the physical storage device. If strict durability is required, use `FileChannel.force(true)` or equivalent mechanisms before publishing, and consider directory sync after rename per platform capabilities.
 
-Đừng thêm force/sync cho mọi export nếu không có yêu cầu durability; thao tác này có chi phí và behavior phụ thuộc filesystem.
+Do not add force/sync to every export without a durability requirement; it has performance costs and filesystem-dependent behavior.
 
-## 10. Không thể rollback bytes đã gửi qua HTTP
+## 10. Bytes Sent Over HTTP Cannot Be Rolled Back
 
-File tạm có thể được giữ riêng cho tới khi hoàn tất, nhưng HTTP response streaming có một giới hạn khác: sau khi response đã commit và bytes đã được gửi, server không thể rút lại những bytes đó.
+Temporary files can stay isolated until finished, but HTTP response streaming has another constraint: once a response commits and bytes are sent, the server cannot retract those bytes.
 
-Nếu đang stream một JSON array:
+If streaming a JSON array:
 
 ~~~json
 [
@@ -521,21 +521,21 @@ Nếu đang stream một JSON array:
   {"id":"O-2"},
 ~~~
 
-và database cursor lỗi, server không thể đổi status code thành 500 rồi thay body bằng JSON error một cách đáng tin cậy. Header/status có thể đã gửi; body đã có prefix JSON.
+and the database cursor fails, the server cannot reliably change the status code to 500 and replace the body with an error JSON. Headers/status are already sent; the body already contains a JSON prefix.
 
-### 10.1. Ba chiến lược cho HTTP
+### 10.1. Three Strategies for HTTP
 
-| Chiến lược | Cách hoạt động | Trade-off |
+| Strategy | How It Works | Trade-off |
 |---|---|---|
-| Buffer trước khi trả | Serialize hoàn chỉnh vào memory hoặc temp file, rồi mới gửi | Có thể đảm bảo không gửi JSON dở dang; tăng latency và storage/memory |
-| Stream một JSON document | Ghi trực tiếp array/object ra response | Ít buffer; lỗi giữa chừng làm response không hoàn chỉnh |
-| Dùng protocol record-based | Mỗi record độc lập, ví dụ NDJSON | Consumer có thể giữ các record hoàn chỉnh trước lỗi |
+| Buffer before responding | Serialize completely to memory or temp file, then send | Guarantees no partial JSON sent; increases latency and storage/memory |
+| Stream single JSON document | Write array/object directly to response | Minimal buffering; mid-stream failure yields incomplete response |
+| Record-based protocol | Independent records, e.g., NDJSON | Consumers can keep complete records prior to failure |
 
-Chọn theo contract API và kích thước payload. Nếu client cần một JSON document all-or-nothing, buffer hoặc spool hoàn chỉnh trước khi commit response là cách rõ ràng hơn.
+Choose based on API contract and payload size. If clients require an all-or-nothing single JSON document, buffering or spooling completely before committing the response is cleaner.
 
-### 10.2. Không append error object vào JSON array đang dở
+### 10.2. Never Append Error Objects to an In-Progress JSON Array
 
-Không làm:
+Do not do:
 
 ~~~text
 [
@@ -545,26 +545,26 @@ Không làm:
 ]
 ~~~
 
-trừ khi schema của API định nghĩa rõ mỗi phần tử là một union giữa success và error. Nếu contract chỉ định array các Order, error object sẽ làm thay đổi schema và khiến consumer lỗi.
+unless the API schema explicitly defines each element as a union of success and error. If the contract specifies an array of `Order`s, an error object breaks the schema and crashes consumers.
 
-Nếu cần truyền trạng thái lỗi trong streaming protocol, định nghĩa protocol riêng có record type hoặc error event rõ ràng.
+If failure state must be communicated in a streaming protocol, design a dedicated protocol with explicit record types or error events.
 
-### 10.3. Response đã commit thì log và kết thúc stream
+### 10.3. Once Response Is Committed, Log and Terminate the Stream
 
-Khi lỗi xảy ra sau commit:
+When an error occurs post-commit:
 
-- Dừng ghi thêm dữ liệu nghiệp vụ.
-- Đóng tài nguyên và ghi nhận lỗi.
-- Đánh dấu trace/span là failed.
-- Ghi correlation ID để client hỗ trợ điều tra.
-- Không giả vờ response đã hoàn tất.
-- Không ghi thêm một JSON root value tùy tiện.
+- Stop writing further business data.
+- Close resources and record the failure.
+- Mark the trace/span as failed.
+- Log a correlation ID to assist client investigation.
+- Never pretend the response completed cleanly.
+- Never write another arbitrary JSON root value.
 
-Client cần xử lý EOF hoặc parse failure như một response chưa hoàn chỉnh. Nếu API yêu cầu client biết trạng thái cuối cùng trong cùng stream, hãy thiết kế framing và completion record ngay từ đầu.
+Clients must treat EOF or parse failures as incomplete responses. If the API requires clients to learn the final outcome inside the same stream, design framing and completion records from the beginning.
 
-## 11. NDJSON cho stream gồm nhiều record độc lập
+## 11. NDJSON for Streams of Independent Records
 
-NDJSON (newline-delimited JSON) biểu diễn mỗi record bằng một JSON value trên một dòng:
+NDJSON (newline-delimited JSON) represents each record as one JSON value per line:
 
 ~~~text
 {"id":"O-1","amount":10}
@@ -572,9 +572,9 @@ NDJSON (newline-delimited JSON) biểu diễn mỗi record bằng một JSON val
 {"id":"O-3","amount":30}
 ~~~
 
-Đây không phải một JSON array. Mỗi dòng là một JSON document riêng, được phân cách bằng newline. Consumer có thể parse và xử lý từng dòng khi nhận được.
+This is not a JSON array. Each line is a separate JSON document separated by a newline. Consumers can parse and process each line upon arrival.
 
-### 11.1. Ghi NDJSON từng record
+### 11.1. Writing NDJSON Record-by-Record
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(OrderEvent.class);
@@ -591,19 +591,19 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Mỗi record được serialize hoàn chỉnh vào byte array trước khi ghi. Bộ nhớ trung gian được giới hạn theo kích thước một record, không phải toàn bộ batch. Newline được ghi sau khi record serialize thành công.
+Each record is serialized completely into a byte array before writing. Intermediate memory is bounded by a single record's size, not the whole batch. The newline is written after the record serializes successfully.
 
-Nếu output stream thất bại giữa khi ghi byte array, dòng cuối có thể bị thiếu newline và không hoàn chỉnh. Consumer nên chỉ xử lý các dòng đã kết thúc bằng delimiter theo contract.
+If the output stream fails while writing the byte array, the last line may lack a newline and be incomplete. Consumers should only process lines terminated by the contracted delimiter.
 
-### 11.2. Newline trong string JSON
+### 11.2. Newlines Inside JSON Strings
 
-JSON serializer escape newline bên trong string thành chuỗi ký tự escape, ví dụ `\\n`. Vì vậy newline vật lý có thể dùng làm record delimiter trong NDJSON mà không bị nhầm với newline thuộc string value, miễn là mỗi record được ghi dưới dạng một JSON value hợp lệ trên một dòng.
+JSON serializers escape newlines inside strings as escape sequences, e.g., `\n`. Thus, physical newlines can serve as record delimiters in NDJSON without colliding with newlines inside string values, provided each record is written as one valid JSON value per line.
 
-Không dùng pretty printer cho từng record NDJSON vì pretty-printed JSON có thể chứa newline vật lý bên trong một record và phá framing theo dòng.
+Never enable a pretty printer per NDJSON record, because pretty-printed JSON introduces physical newlines within a record and breaks line-based framing.
 
-### 11.3. Xử lý lỗi sau một số record
+### 11.3. Handling Failures After Several Records
 
-Giả sử đã ghi ba dòng hoàn chỉnh rồi record thứ tư lỗi:
+Suppose three complete lines were written and the fourth record failed:
 
 ~~~text
 {"id":"O-1"}
@@ -612,13 +612,13 @@ Giả sử đã ghi ba dòng hoàn chỉnh rồi record thứ tư lỗi:
 {"id":"O-4"
 ~~~
 
-Consumer có thể xử lý ba dòng đầu và bỏ dòng cuối chưa có delimiter. Điều này khác với một JSON array bị truncate, nơi toàn bộ document thường không parse được.
+Consumers can process the first three lines and discard the trailing unterminated line. This differs from a truncated JSON array, where the whole document usually fails to parse.
 
-NDJSON không tự bảo đảm mọi record đã được xử lý bền vững. Consumer vẫn cần idempotency, checkpoint hoặc acknowledgment nếu xử lý có side effect.
+NDJSON does not guarantee every record was durably processed. Consumers still need idempotency, checkpoints, or acknowledgments when processing causes side effects.
 
-### 11.4. Completion marker nếu cần biết stream đã kết thúc bình thường
+### 11.4. Completion Markers When Normal Stream End Must Be Verified
 
-Một protocol có thể thêm record cuối cùng:
+A protocol can append a final record:
 
 ~~~json
 {"recordType":"data","id":"O-1"}
@@ -626,13 +626,13 @@ Một protocol có thể thêm record cuối cùng:
 {"recordType":"complete","count":2}
 ~~~
 
-Consumer chỉ xem batch là hoàn tất khi nhận được record `complete` và kiểm tra count/metadata theo contract. Nếu stream bị ngắt trước marker, batch được xem là incomplete dù các record trước đó parse được.
+Consumers consider the batch complete only upon receiving the `complete` record and verifying count/metadata per contract. If the stream disconnects prior to the marker, the batch is treated as incomplete even if prior records parsed cleanly.
 
-Completion marker phải được định nghĩa trong schema; không thêm tùy tiện vào một feed chỉ chứa data records.
+Completion markers must be part of the schema; never insert them arbitrarily into feeds defined to hold only data records.
 
-## 12. SequenceWriter cho nhiều root value
+## 12. `SequenceWriter` for Multiple Root Values
 
-Jackson `SequenceWriter` có thể ghi nhiều root values. Cần phân biệt rõ hai chế độ:
+Jackson's `SequenceWriter` can write multiple root values. Clearly distinguish two modes:
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(OrderEvent.class);
@@ -643,9 +643,9 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ~~~
 
-Đây là sequence root values; separator được điều khiển bởi root value separator của writer. Mặc định, các root value có thể được phân cách bằng khoảng trắng. Một số parser/protocol cho phép nhiều root value, nhưng một JSON document thông thường không cho phép nhiều root độc lập.
+This emits a sequence of root values; separators are controlled by the writer's root value separator. By default, root values may be separated by spaces. Some parsers/protocols allow multiple root values, whereas a standard JSON document does not allow multiple independent roots.
 
-Nếu cần NDJSON, có thể cấu hình separator newline:
+If NDJSON is needed, a newline separator can be configured:
 
 ~~~java
 ObjectWriter ndjsonWriter = mapper.writerFor(OrderEvent.class)
@@ -657,15 +657,15 @@ try (SequenceWriter sequence = ndjsonWriter.writeValues(outputStream)) {
 }
 ~~~
 
-Cần xác định rõ newline cuối cùng và flush policy trong contract. Nếu consumer yêu cầu newline sau mỗi record kể cả record cuối, cách ghi từng byte array rồi thêm newline tường minh ở phần trước làm behavior đó rõ ràng hơn.
+Clearly define trailing newlines and flush policies in the contract. If consumers require a newline after every record including the last, writing per-record byte arrays with explicit newlines as shown earlier makes that behavior unambiguous.
 
-Nếu cần một JSON array duy nhất, luôn chọn `writeValuesAsArray`.
+When a single JSON array is needed, always choose `writeValuesAsArray`.
 
-## 13. Backpressure và tốc độ của output stream
+## 13. Backpressure and Output Stream Speed
 
-Streaming không có nghĩa writer luôn ghi nhanh. Nếu consumer đọc chậm, network socket hoặc pipe có thể block khi buffer đầy. Đây là backpressure tự nhiên của stream đồng bộ.
+Streaming does not mean the writer always writes fast. If a consumer reads slowly, network sockets or pipes can block when buffers fill. This is natural backpressure in synchronous streams.
 
-Một pipeline:
+A pipeline:
 
 ~~~text
 Database cursor
@@ -680,33 +680,33 @@ Buffered output
 Network / file consumer
 ~~~
 
-Khi output chậm, thread serialize có thể phải chờ. Điều này giữ tài nguyên như database cursor, connection và request thread lâu hơn.
+When output is slow, the serialization thread can block waiting. This holds resources like database cursors, connections, and request threads longer.
 
-Các biện pháp:
+Countermeasures:
 
-- Đặt timeout cho nguồn dữ liệu và network.
-- Giới hạn số export đồng thời.
-- Dùng pagination/cursor có lifecycle phù hợp.
-- Không prefetch vô hạn record vào queue.
-- Dùng bounded queue nếu producer và writer chạy ở thread khác.
-- Theo dõi thời gian serialize, thời gian blocked write và số bytes.
-- Hủy query/cursor khi client disconnect nếu framework hỗ trợ.
+- Set timeouts on data sources and networks.
+- Limit concurrent exports.
+- Use pagination/cursors with appropriate lifecycles.
+- Do not prefetch unbounded records into queues.
+- Use bounded queues if producer and writer run on separate threads.
+- Monitor serialization duration, blocked write duration, and byte counts.
+- Cancel queries/cursors on client disconnect when supported by the framework.
 
-### 13.1. Không tạo queue không giới hạn
+### 13.1. Do Not Create Unbounded Queues
 
-Nếu đọc database nhanh hơn network, một queue không giới hạn có thể giữ hàng triệu object trong heap. Khi cần tách producer và writer, dùng bounded queue và xác định behavior khi đầy: block producer, pause source hoặc cancel job.
+If reading the database is faster than the network, an unbounded queue can hold millions of objects in the heap. When decoupling producer and writer, use a bounded queue and define full-queue behavior: block producer, pause source, or cancel job.
 
-### 13.2. Client disconnect là một lỗi output
+### 13.2. Client Disconnect Is an Output Failure
 
-Trong HTTP, client có thể đóng socket giữa chừng. Server thường nhận IOException từ response stream hoặc framework-specific exception. Không retry ghi tiếp trên cùng response.
+Over HTTP, clients can close sockets mid-stream. Servers typically receive an `IOException` from the response stream or a framework-specific exception. Never retry writing onto the same response.
 
-Ghi nhận đây là client disconnect/cancel nếu có thể phân biệt, không nhất thiết là bug serializer. Dừng nguồn dữ liệu và đóng cursor để tránh tiếp tục đọc database vô ích.
+Record this as a client disconnect/cancellation when distinguishable, not necessarily a serializer bug. Stop the data source and close cursors to avoid continuing useless database reads.
 
-## 14. Buffering và kích thước chunk
+## 14. Buffering and Chunk Sizes
 
-Jackson generator có buffer nội bộ; output stream có thể được bọc thêm bởi BufferedOutputStream. Không cần flush sau mỗi token.
+Jackson's generator has an internal buffer; output streams can be further wrapped in `BufferedOutputStream`. No need to flush after every token.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (OutputStream file = Files.newOutputStream(path);
@@ -720,50 +720,50 @@ try (OutputStream file = Files.newOutputStream(path);
 }
 ~~~
 
-SequenceWriter đóng generator và có thể đóng buffered stream theo cấu hình. Vì try-with-resources đóng theo thứ tự ngược, buffered stream cũng được đóng sau khi sequence writer kết thúc. Double-close trên các stream chuẩn thường không gây vấn đề, nhưng nếu ownership cần chính xác, dùng generator ngoài với `AUTO_CLOSE_TARGET=false`.
+`SequenceWriter` closes the generator and may close the buffered stream per configuration. Because try-with-resources closes in reverse order, the buffered stream also closes after the sequence writer finishes. Double-closing standard streams generally causes no issues, though if exact ownership matters, use an external generator with `AUTO_CLOSE_TARGET=false`.
 
-Buffer lớn hơn có thể giảm số lần write system call nhưng tăng memory trên mỗi export đồng thời. Chọn theo concurrency và throughput đo được, không chọn kích thước tùy tiện.
+Larger buffers can reduce write system calls while increasing memory per concurrent export. Choose based on concurrency and measured throughput rather than arbitrary guesses.
 
-## 15. Serialization exception và I/O exception
+## 15. Serialization Exceptions and I/O Exceptions
 
-Khi ghi, các lỗi thường đi qua `IOException` hoặc subtype Jackson.
+When writing, errors typically propagate as `IOException` or Jackson subtypes.
 
-Một số ví dụ:
+Examples:
 
-- `JsonMappingException`: lỗi khi serialize một property hoặc object graph.
-- `JsonGenerationException`: lỗi cấu trúc hoặc thao tác generator.
-- `IOException`: output stream không ghi được.
-- Runtime exception: getter, iterator hoặc business code ném lỗi không được Jackson chuyển đổi theo cách mong đợi.
+- `JsonMappingException`: failure serializing a property or object graph.
+- `JsonGenerationException`: structural or generator operation failure.
+- `IOException`: output stream cannot write.
+- Runtime exceptions: getters, iterators, or business code throwing unexpected errors not wrapped by Jackson.
 
-### 15.1. Giữ nguyên exception và nguyên nhân
+### 15.1. Preserve Exceptions and Causes
 
-Không nên catch tất cả rồi chỉ ném:
+Do not catch everything and throw only:
 
 ~~~java
 throw new RuntimeException("JSON export failed");
 ~~~
 
-Điều này làm mất loại lỗi và cause hữu ích. Có thể wrap ở application boundary nhưng giữ cause:
+This discards exception types and useful causes. You can wrap at the application boundary while preserving the cause:
 
 ~~~java
 try {
     writeExport();
 } catch (IOException ex) {
-    throw new ExportException("Không thể hoàn tất JSON export", ex);
+    throw new ExportException("Unable to complete JSON export", ex);
 }
 ~~~
 
-Tầng gọi có thể phân biệt lỗi mapping, lỗi source và lỗi destination qua cause chain hoặc exception category nội bộ.
+Callers can distinguish mapping failures, source failures, and destination failures via the cause chain or internal exception categories.
 
-### 15.2. Không retry cùng output stream sau lỗi
+### 15.2. Do Not Retry on the Same Output Stream After Error
 
-Sau IOException, trạng thái stream có thể không xác định: một phần buffer đã được ghi, socket có thể đóng hoặc file có thể chứa prefix. Không tiếp tục ghi từ vị trí logic cũ trừ khi protocol và destination hỗ trợ resume có offset/checkpoint rõ.
+After an `IOException`, stream state can be indeterminate: partial buffers may have flushed, sockets may be closed, or files may hold a prefix. Never resume writing from the old logical position unless the protocol and destination support offset/checkpoint-based resume.
 
-Với file, tạo file tạm mới và chạy lại từ đầu hoặc resume theo cơ chế versioned chunk đã thiết kế. Với HTTP, response đã commit không thể restart trên cùng connection.
+For files, create a new temporary file and restart or resume using designed versioned chunks. For HTTP, committed responses cannot restart on the same connection.
 
-## 16. Kiểm thử output bị lỗi giữa chừng
+## 16. Testing Mid-Stream Output Failures
 
-Một test hữu ích dùng OutputStream giả lập chỉ cho phép ghi một số byte rồi ném IOException. Điều này kiểm tra code không coi một phần output là thành công.
+A useful test uses a mock `OutputStream` that allows writing a certain number of bytes before throwing `IOException`. This verifies code does not treat partial output as success.
 
 ~~~java
 final class FailingOutputStream extends OutputStream {
@@ -823,26 +823,26 @@ void shouldPropagateFailureWhenOutputStreamStopsAcceptingBytes() {
 }
 ~~~
 
-Test xác nhận exception được truyền ra khi target ngừng nhận bytes. Nó không khẳng định output partial có thể được dùng; output đó phải bị loại bỏ hoặc được đánh dấu incomplete.
+This test verifies exceptions propagate when the target stops accepting bytes. It does not claim partial output is usable; that output must be discarded or marked incomplete.
 
-### 16.1. Kiểm thử lỗi từ serializer hoặc nguồn dữ liệu
+### 16.1. Testing Serializer or Data Source Failures
 
-Ngoài lỗi I/O, cần có test cho:
+Besides I/O errors, test:
 
-- Custom serializer ném exception.
-- Getter ném exception.
-- Iterator ném exception giữa vòng lặp.
-- Database cursor bị lỗi.
-- Generator close/flush thất bại nếu có thể giả lập.
-- Client disconnect trong integration test HTTP.
+- Custom serializer throwing an exception.
+- Getter throwing an exception.
+- Iterator throwing an exception mid-loop.
+- Database cursor failing.
+- Generator close/flush failing where mockable.
+- Client disconnect in HTTP integration tests.
 
-Điểm cần xác nhận là job không publish file/manifest thành công và không ghi completion marker khi bất kỳ bước nào thất bại.
+The key invariant is that the job never publishes a successful file/manifest and never writes a completion marker when any step fails.
 
-## 17. Kiểm thử atomic file output
+## 17. Testing Atomic File Output
 
-Test file nên có một target cũ đã hoàn chỉnh. Sau khi giả lập lỗi trong lúc tạo file tạm, xác nhận target cũ không bị thay bằng partial JSON.
+File tests should start with an existing complete target. After simulating a failure while creating the temporary file, verify the old target was not overwritten by partial JSON.
 
-Ý tưởng:
+Idea:
 
 ~~~java
 @Test
@@ -864,23 +864,23 @@ void shouldKeepPreviousFileWhenNewExportFails() throws Exception {
 }
 ~~~
 
-`exportUsingFailingSource` là helper test dùng iterator ném lỗi sau một số record và thực hiện cùng quy trình temp-file/publish như production. Test nên kiểm tra thêm không còn temp file thuộc job sau cleanup.
+`exportUsingFailingSource` is a test helper using an iterator that throws after several records while running the same temp-file/publish pipeline as production. Tests should also verify no job temp files remain after cleanup.
 
-### 17.1. Test move failure
+### 17.1. Testing Move Failures
 
-Cần kiểm tra behavior khi atomic move không hỗ trợ hoặc target không thể thay thế:
+Verify behavior when atomic move is unsupported or target cannot be replaced:
 
-- File tạm được dọn hoặc được đánh dấu để cleanup.
-- Target cũ vẫn còn nguyên nếu publish chưa thành công.
-- Job báo failure.
-- Không tạo completion marker giả.
-- Không fallback âm thầm sang thao tác không đáp ứng yêu cầu atomicity.
+- Temporary file is deleted or marked for cleanup.
+- Old target remains intact when publish fails.
+- Job reports failure.
+- No fake completion marker is written.
+- Does not silently fall back to non-atomic operations when atomicity is required.
 
-Test trên filesystem tạm của build agent có thể không đại diện cho NFS, container volume hoặc object storage production. Bổ sung integration test trên loại storage được triển khai nếu atomicity là yêu cầu quan trọng.
+Tests on a build agent's local temporary filesystem may not reflect production NFS, container volumes, or object storage. Add integration tests on actual deployment storage when atomicity is a strict requirement.
 
-## 18. Kiểm thử JSON hoàn chỉnh sau khi ghi
+## 18. Testing Complete JSON After Writing
 
-Với file đã ghi thành công, đọc lại bằng parser độc lập hoặc ObjectMapper để xác nhận root structure và record count:
+For successfully written files, read them back with an independent parser or `ObjectMapper` to confirm root structure and record count:
 
 ~~~java
 @Test
@@ -903,11 +903,11 @@ void shouldWriteCompleteArrayThatCanBeReadBack() throws Exception {
 }
 ~~~
 
-Readback này kiểm tra cú pháp và một số giá trị. Nếu contract có count hoặc checksum, kiểm tra chúng riêng. Một JSON array hợp lệ vẫn có thể thiếu record nếu source iterator kết thúc sớm mà không báo lỗi.
+This readback checks syntax and some values. If the contract includes counts or checksums, verify them separately. A valid JSON array can still miss records if the source iterator terminated early without raising an error.
 
-### 18.1. So sánh expected count
+### 18.1. Comparing Expected Counts
 
-Nếu biết số record dự kiến, đếm số đã ghi:
+If expected record count is known, count written records:
 
 ~~~java
 long expectedCount = source.count();
@@ -927,11 +927,11 @@ if (writtenCount != expectedCount) {
 }
 ~~~
 
-Trong code thực tế, không gọi `count()` trên stream/cursor nếu việc đó tiêu thụ hoặc chạy lại query không mong muốn. Lấy expected count từ query metadata hoặc batch manifest đã được xác định trước.
+In real code, do not call `count()` on a stream/cursor if that consumes or re-executes queries undesirably. Obtain expected counts from query metadata or pre-determined batch manifests.
 
-## 19. Ghi manifest hoặc completion metadata
+## 19. Writing Manifests or Completion Metadata
 
-Với export lớn, có thể tạo manifest bên cạnh file dữ liệu:
+For large exports, a manifest can be written alongside the data file:
 
 ~~~json
 {
@@ -943,53 +943,53 @@ Với export lớn, có thể tạo manifest bên cạnh file dữ liệu:
 }
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Ghi file dữ liệu tạm.
-2. Hoàn tất và đóng writer.
-3. Tính record count/checksum.
-4. Publish file dữ liệu.
-5. Ghi manifest tạm.
-6. Publish manifest cuối cùng như tín hiệu completion.
+1. Write temporary data file.
+2. Finalize and close writer.
+3. Compute record count/checksum.
+4. Publish data file.
+5. Write temporary manifest.
+6. Publish manifest last as the completion signal.
 
-Consumer chỉ xử lý file có manifest trạng thái complete. Nếu dữ liệu đã publish nhưng manifest chưa được công bố, consumer bỏ qua và job có thể retry/reconcile theo policy.
+Consumers only process files with manifests in `complete` status. If data was published without a published manifest, consumers ignore it and jobs can retry/reconcile per policy.
 
-Manifest không tự tạo transaction hai file. Nếu cần consistency giữa data và manifest, dùng versioned filenames cùng một pointer/commit record được publish atomic, hoặc storage/database hỗ trợ transaction phù hợp.
+A manifest does not create a two-file transaction. If strict consistency between data and manifest is needed, use versioned filenames with a single atomically published pointer/commit record, or storage/databases supporting proper transactions.
 
-## 20. Ghi vào object storage hoặc message broker
+## 20. Writing to Object Storage or Message Brokers
 
-Không phải destination nào cũng hỗ trợ rename atomic như filesystem.
+Not every destination supports atomic renames like filesystems.
 
-### 20.1. Object storage
+### 20.1. Object Storage
 
-Với object storage, thường có thể:
+With object storage, you can typically:
 
-- Upload vào key staging/versioned.
-- Dùng multipart upload.
-- Chỉ complete multipart sau khi tất cả part thành công.
-- Kiểm tra checksum/size.
-- Publish manifest hoặc cập nhật pointer sau completion.
-- Abort multipart upload khi lỗi.
+- Upload to staging/versioned keys.
+- Use multipart uploads.
+- Complete multipart only after all parts succeed.
+- Verify checksums/sizes.
+- Publish a manifest or update a pointer upon completion.
+- Abort multipart uploads on failure.
 
-Hành vi atomicity, consistency và overwrite phụ thuộc nhà cung cấp. Không áp dụng giả định POSIX rename cho object storage.
+Atomicity, consistency, and overwrite behavior depend on the provider. Do not apply POSIX rename assumptions to object storage.
 
-### 20.2. Message broker
+### 20.2. Message Brokers
 
-Nếu ghi JSON vào broker, mỗi message thường là một đơn vị commit riêng. Không coi flush của JsonGenerator là broker acknowledgment. Serialize một message hoàn chỉnh trước khi gửi; sau đó chờ producer acknowledgment theo semantics của broker.
+When writing JSON to a broker, each message is usually its own commit unit. Do not treat `JsonGenerator.flush()` as a broker acknowledgment. Serialize one complete message before sending, then await producer acknowledgment per broker semantics.
 
-Với batch nhiều record, quyết định rõ atomicity:
+For multi-record batches, define atomicity clearly:
 
-- Mỗi record độc lập: một số record có thể đã publish trước khi lỗi.
-- Batch atomic: cần transaction hoặc staging/commit mechanism của broker.
-- At-least-once: consumer phải idempotent vì retry có thể gửi lại record.
+- Independent records: some records may already be published before a failure.
+- Atomic batches: requires broker transactions or staging/commit mechanisms.
+- At-least-once: consumers must be idempotent because retries can redeliver records.
 
 ### 20.3. Database BLOB/CLOB
 
-Nếu JSON được lưu trong database, ghi vào transaction và commit sau khi serialize thành công. Nếu dùng streaming API của JDBC, kiểm tra driver có hỗ trợ stream đúng như mong muốn và transaction rollback có giữ được row cũ hay không.
+When storing JSON in a database, write within a transaction and commit after serialization succeeds. If using JDBC streaming APIs, check whether the driver supports streaming as expected and whether transaction rollbacks preserve old rows.
 
-## 21. Compression và streaming
+## 21. Compression and Streaming
 
-Có thể bọc output stream bằng GZIPOutputStream:
+Output streams can be wrapped in `GZIPOutputStream`:
 
 ~~~java
 try (OutputStream file = Files.newOutputStream(path);
@@ -1003,21 +1003,21 @@ try (OutputStream file = Files.newOutputStream(path);
 }
 ~~~
 
-Khi đóng SequenceWriter, generator có thể đóng gzip stream; GZIPOutputStream cần close để ghi trailer/checksum. Nếu gzip stream chưa close thành công, file nén có thể không hoàn chỉnh ngay cả khi phần JSON bên trong đã ghi gần hết.
+When closing `SequenceWriter`, the generator may close the gzip stream; `GZIPOutputStream` must close to write its trailer/checksum. If the gzip stream fails to close cleanly, the compressed file may be corrupt even if nearly all inner JSON was written.
 
-Với atomic file output, ghi compressed data vào file tạm, đóng mọi layer thành công rồi mới publish. Đừng move file trước khi GZIPOutputStream hoàn tất trailer.
+For atomic file output, write compressed data to a temporary file, close all layers cleanly, and only then publish. Never move the file before `GZIPOutputStream` writes its trailer.
 
-### 21.1. Compression làm thay đổi cách giới hạn tài nguyên
+### 21.1. Compression Alters Resource Limits
 
-Kích thước file nén nhỏ không có nghĩa JSON giải nén nhỏ. Consumer cần giới hạn kích thước sau giải nén. Producer cũng cần theo dõi CPU compression và output throughput.
+A small compressed file does not mean small decompressed JSON. Consumers must bound decompressed sizes. Producers also need to monitor compression CPU and output throughput.
 
-## 22. Pretty printing và streaming
+## 22. Pretty Printing and Streaming
 
-Pretty printer thêm whitespace và line breaks để dễ đọc. Nó không làm thay đổi semantics JSON, nhưng có thể tăng output size và làm NDJSON framing sai nếu dùng pretty printing trên từng record.
+Pretty printers add whitespace and line breaks for readability. They do not change JSON semantics, yet increase output size and break NDJSON framing if enabled per record.
 
-Với JSON array lớn, pretty printing có thể hữu ích cho file debug nhưng thường không cần thiết cho machine-to-machine exchange. Với NDJSON, mỗi record phải là một JSON value trên một dòng; không bật pretty printer.
+For large JSON arrays, pretty printing can help debug files yet is usually unnecessary for machine-to-machine exchange. For NDJSON, each record must be a single JSON value on one line; never enable a pretty printer.
 
-Có thể chọn writer riêng:
+You can select dedicated writers:
 
 ~~~java
 ObjectWriter compactWriter = mapper.writerFor(Order.class);
@@ -1025,34 +1025,34 @@ ObjectWriter prettyWriter = mapper.writerFor(Order.class)
         .withDefaultPrettyPrinter();
 ~~~
 
-Không thay đổi cấu hình global của mapper theo request đồng thời. Dùng ObjectWriter bất biến để tách policy output.
+Never mutate global mapper settings per concurrent request. Use immutable `ObjectWriter` instances to separate output policies.
 
-## 23. Hủy tác vụ và cancellation
+## 23. Cancellation
 
-Một export lớn có thể bị hủy bởi:
+A large export can be cancelled by:
 
-- Người dùng cancel.
+- User cancellation.
 - HTTP client disconnect.
-- Deadline của job.
-- Shutdown ứng dụng.
+- Job deadline.
+- Application shutdown.
 - Database cursor timeout.
-- Destination không còn khả dụng.
+- Destination becoming unavailable.
 
-Khi hủy:
+Upon cancellation:
 
-1. Ngừng lấy record mới.
-2. Dừng writer và không publish file tạm.
-3. Đóng cursor/transaction.
-4. Đóng generator/stream.
-5. Xóa temp file hoặc đánh dấu cleanup.
-6. Ghi outcome `ABORTED` hoặc `FAILED` theo policy.
-7. Không ghi completion marker.
+1. Stop fetching new records.
+2. Stop the writer and do not publish the temp file.
+3. Close cursors/transactions.
+4. Close the generator/stream.
+5. Delete the temp file or flag it for cleanup.
+6. Record `ABORTED` or `FAILED` outcome per policy.
+7. Do not write a completion marker.
 
-Không bắt InterruptedException rồi tiếp tục serialize như không có gì. Khôi phục interrupt flag khi cần và để cancellation truyền qua các layer.
+Never swallow `InterruptedException` and continue serializing as if nothing happened. Restore the interrupt flag when needed and allow cancellation to propagate across layers.
 
-## 24. Metrics cho streaming output
+## 24. Metrics for Streaming Output
 
-Có thể theo dõi các metric:
+Useful metrics to track:
 
 - `json_export_started_total`
 - `json_export_completed_total`
@@ -1063,76 +1063,76 @@ Có thể theo dõi các metric:
 - `json_export_duration_seconds`
 - `json_export_output_write_duration_seconds`
 
-Labels nên là export type, contract version, destination class đã chuẩn hóa và outcome. Không dùng filename, user ID, document ID hoặc exception message làm metric label.
+Labels should include export type, contract version, normalized destination class, and outcome. Never use filename, user ID, document ID, or exception message as metric labels.
 
-Một export hoàn tất khi close/finalization và publish đều thành công. Nếu ghi temp thành công nhưng move thất bại, outcome cuối vẫn là failed.
+An export succeeds only when close/finalization and publish both succeed. If temp writing succeeds yet move fails, the final outcome is still failed.
 
-### 24.1. Phân biệt serialization time với output wait time
+### 24.1. Separating Serialization Time from Output Wait Time
 
-Nếu cần tìm bottleneck, đo riêng:
+When diagnosing bottlenecks, measure separately:
 
-- Thời gian Jackson chuyển object thành token.
-- Thời gian write bị block ở destination.
-- Tổng thời gian export.
-- Bytes và records.
-- Thời gian chờ source iterator/database.
+- Time Jackson spends converting objects into tokens.
+- Time writes spend blocked on the destination.
+- Total export duration.
+- Bytes and record counts.
+- Time waiting on source iterators/databases.
 
-Một Timer duy nhất quanh toàn bộ export chỉ cho biết end-to-end duration, không chỉ ra phần nào chậm.
+A single timer wrapping the entire export only shows end-to-end duration, not which stage is slow.
 
-## 25. Các lỗi thường gặp
+## 25. Common Mistakes
 
-**Tạo String JSON lớn rồi mới ghi file.** Tăng heap và tạo bản sao output. Dùng OutputStream hoặc SequenceWriter khi dữ liệu lớn.
+**Building a huge JSON `String` before writing a file.** Spikes heap usage and duplicates output. Use `OutputStream` or `SequenceWriter` for large data.
 
-**Dùng writeValues() nhưng consumer cần một JSON array.** Sequence root values không tương đương một document array. Dùng writeValuesAsArray().
+**Using `writeValues()` when the consumer expects a JSON array.** A sequence of root values is not equivalent to an array document. Use `writeValuesAsArray()`.
 
-**Gọi close rồi coi mọi output là đầy đủ.** Generator có thể tự đóng dấu ngoặc dù source chưa cung cấp đủ record. Chỉ publish khi toàn bộ vòng lặp và finalize thành công.
+**Calling `close()` and assuming output is complete.** The generator may auto-close brackets even though the source supplied fewer records. Publish only after the full loop and finalization succeed.
 
-**Ghi trực tiếp vào file đích.** Lỗi giữa chừng có thể phá file cũ. Ghi temp rồi publish sau khi close thành công.
+**Writing directly to the destination file.** Mid-stream failures can corrupt the previous file. Write to a temp file and publish after closing cleanly.
 
-**Fallback từ atomic move sang move thường mà không đánh giá.** Guarantee có thể thay đổi. Xác định policy khi filesystem không hỗ trợ atomic move.
+**Falling back from atomic move to regular move without evaluation.** Guarantees may change. Define policies when filesystems lack atomic move support.
 
-**Không phân biệt flush và durable storage.** Flush không phải fsync hoặc commit transaction.
+**Confusing `flush` with durable storage.** Flush is not `fsync` or a transaction commit.
 
-**Đóng stream không rõ ownership.** Generator có thể đóng target. Đặt rõ AUTO_CLOSE_TARGET và resource lifecycle.
+**Closing streams with unclear ownership.** Generators may close targets. Explicitly set `AUTO_CLOSE_TARGET` and resource lifecycles.
 
-**Append error JSON vào response đã bắt đầu.** Body có thể thành JSON sai contract. Thiết kế protocol lỗi riêng hoặc buffer trước khi commit.
+**Appending error JSON to an already started response.** Produces schema-invalid JSON. Design separate error protocols or buffer prior to commit.
 
-**Dùng NDJSON nhưng pretty-print từng record.** Newline nội bộ phá framing. Dùng compact writer.
+**Using NDJSON while pretty-printing records.** Embedded newlines break framing. Use a compact writer.
 
-**Không kiểm tra record count.** JSON parse được nhưng có thể thiếu dữ liệu. So sánh count/checksum hoặc completion manifest.
+**Skipping record count verification.** Parseable JSON can still be missing records. Verify counts/checksums or completion manifests.
 
-**Bỏ qua lỗi close.** Flush/close có thể là nơi lỗi được phát hiện. Đưa finalize vào điều kiện thành công.
+**Ignoring close errors.** Flush/close is often where write errors surface. Include finalization in success criteria.
 
-**Không dừng source khi output lỗi.** Database cursor tiếp tục đọc dù destination đã chết. Hủy source và giải phóng resource.
+**Not stopping the source on output failure.** Database cursors keep reading after the destination died. Cancel sources and release resources.
 
-## 26. Quy trình triển khai
+## 26. Implementation Workflow
 
-Khi xây dựng một JSON export lớn:
+When building a large JSON export:
 
-1. Xác định consumer cần một JSON document, một array, hay record stream như NDJSON.
-2. Chọn ObjectWriter, SequenceWriter hoặc JsonGenerator theo cấu trúc output.
-3. Lấy dữ liệu nguồn theo iterator/cursor có giới hạn thay vì gom toàn bộ batch nếu phù hợp.
-4. Xác định quyền sở hữu OutputStream và cấu hình AUTO_CLOSE_TARGET.
-5. Ghi từng record và quản lý backpressure.
-6. Xem write, flush và close đều là các bước có thể thất bại.
-7. Với file, ghi vào temp trong cùng filesystem và chỉ publish sau khi close thành công.
-8. Với HTTP, quyết định có buffer/spool trước commit hay chấp nhận stream có thể incomplete.
-9. Với NDJSON, định nghĩa newline framing và completion semantics.
-10. Giữ record count/checksum nếu cần chứng minh completeness.
-11. Viết test giả lập serializer, source và output stream failure.
-12. Kiểm tra file cuối bằng parser và contract assertions.
-13. Đo memory, throughput, output wait và cancellation trên workload thực tế.
-14. Theo dõi completion/failure metrics và cleanup các file tạm còn sót.
+1. Determine whether consumers expect a single JSON document, an array, or a record stream like NDJSON.
+2. Choose `ObjectWriter`, `SequenceWriter`, or `JsonGenerator` matching output structure.
+3. Read source data via bounded iterators/cursors rather than loading entire batches where suitable.
+4. Define `OutputStream` ownership and configure `AUTO_CLOSE_TARGET`.
+5. Write record-by-record and manage backpressure.
+6. Treat write, flush, and close as fallible steps.
+7. For files, write to a temp file on the same filesystem and publish only after closing cleanly.
+8. For HTTP, decide whether to buffer/spool prior to commit or accept potentially incomplete streams.
+9. For NDJSON, define newline framing and completion semantics.
+10. Keep record counts/checksums if completeness must be proven.
+11. Write tests simulating serializer, source, and output stream failures.
+12. Validate final files with parsers and contract assertions.
+13. Measure memory, throughput, output wait times, and cancellation under realistic workloads.
+14. Track completion/failure metrics and clean up orphaned temporary files.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Ghi JSON theo luồng giúp tránh materialize toàn bộ output trong một String hoặc byte array. Với một root array lớn, `SequenceWriter.writeValuesAsArray()` ghi từng phần tử và quản lý cấu trúc array; `JsonGenerator` phù hợp khi cần kiểm soát token trực tiếp. Cần phân biệt array document với nhiều root value nối tiếp, vì hai hình thức có contract khác nhau.
+Streaming JSON output avoids materializing entire outputs inside a `String` or byte array. For large root arrays, `SequenceWriter.writeValuesAsArray()` writes elements incrementally while managing array structure; `JsonGenerator` suits direct token-level control. Distinguish array documents from sequences of root values, since the two forms carry different contracts.
 
-Lỗi giữa chừng có thể để lại một prefix JSON. Việc generator tự đóng object/array khi close không chứng minh tài liệu đầy đủ; một JSON parse được vẫn có thể thiếu record. Chỉ xem output là hoàn tất khi nguồn đã được xử lý hết, writer finalize thành công và destination xác nhận ghi thành công. Với file, dùng temp file và publish sau cùng; với HTTP, nhớ rằng bytes đã commit không thể rollback; với NDJSON, định nghĩa framing và completion marker để consumer phân biệt record hoàn chỉnh với stream bị ngắt.
+Mid-stream failures can leave a JSON prefix behind. A generator automatically closing objects/arrays on `close()` does not prove a document is complete; parseable JSON can still be missing records. Treat output as complete only when the source finishes, the writer finalizes cleanly, and the destination confirms writes. For files, use temp files and publish last; for HTTP, remember committed bytes cannot be rolled back; for NDJSON, define framing and completion markers so consumers distinguish complete records from interrupted streams.
 
-Quản lý ownership của stream, flush/close, backpressure, cancellation và cleanup là một phần của thiết kế serialization. Kiểm thử bằng output stream cố ý thất bại, source iterator lỗi và file target cũ giúp bảo đảm ứng dụng không công bố output dở dang như một export thành công.
+Managing stream ownership, flush/close, backpressure, cancellation, and cleanup is part of serialization design. Testing with intentionally failing output streams, failing source iterators, and pre-existing target files ensures the application never publishes partial output as a successful export.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — ObjectWriter API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectWriter.html)
 - [Jackson Databind — SequenceWriter API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/SequenceWriter.html)
@@ -1142,4 +1142,3 @@ Quản lý ownership của stream, flush/close, backpressure, cancellation và c
 - [Java Files API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
 - [Java StandardCopyOption API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html)
 - [NDJSON specification](https://github.com/ndjson/ndjson-spec)
-

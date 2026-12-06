@@ -1,462 +1,462 @@
-# Điều phối failover khu vực với nhóm hạ tầng và dữ liệu
+# Coordinating Regional Failover with Infrastructure and Data Teams
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Xác định khi nào sự cố tại một region cần kích hoạt regional disaster recovery (DR) hoặc failover dựa trên tác động dịch vụ, failure domain, khả năng khôi phục tại chỗ và tiêu chí đã phê duyệt.
-- Phân biệt failover hạ tầng, failover dữ liệu, chuyển hướng traffic và chuyển quyền ghi (writer ownership); hiểu vì sao các thao tác này phải được điều phối như một thay đổi thống nhất.
-- Đọc và áp dụng RTO, RPO, replication lag, recovery point, capacity headroom và dependency map theo từng dịch vụ.
-- Tổ chức Incident Command với các workstream Infrastructure, Network/DNS, Platform, Database/Data, Application, Security/Identity và Communications.
-- Đánh giá region nguồn còn hoạt động một phần hay đã mất; phân biệt lỗi data plane, control plane, shared dependency và mất observability.
-- Bảo vệ tính toàn vẹn dữ liệu bằng fencing, writer lease, quorum, replication checks, write freeze và quy trình chống split-brain.
-- Chọn chiến lược phù hợp: active-active, active-passive, warm standby, pilot light hoặc restore từ backup; hiểu trade-off về consistency, chi phí, thời gian và độ phức tạp.
-- Điều phối trình tự khôi phục network, identity, secrets, keys, compute, storage, database, queue, cache, DNS/global traffic management và application.
-- Chuyển traffic theo từng bước có canary, guardrail, rollback/forward-recovery và xác nhận end-to-end.
-- Thực hiện failback an toàn sau khi region nguồn ổn định, đồng bộ dữ liệu, chuyển writer có fencing và tránh quay lại quá sớm.
-- Truyền thông chính xác về impact, RTO/RPO, dữ liệu có thể mất, phạm vi phục hồi và quyết định đang chờ authority.
-- Viết runbook, diễn tập tabletop/game day và postmortem không đổ lỗi với action có owner, deadline và bằng chứng retest.
+- Determine when a single-region incident requires activating regional disaster recovery (DR) or failover based on service impact, failure domain, local recoverability, and approved criteria.
+- Distinguish infrastructure failover, data failover, traffic shifting, and writer-ownership transfer; explain why these must be coordinated as a unified change.
+- Read and apply RTO, RPO, replication lag, recovery point, capacity headroom, and dependency maps per service.
+- Organize Incident Command across Infrastructure, Network/DNS, Platform, Database/Data, Application, Security/Identity, and Communications workstreams.
+- Assess whether the source region remains partially active or lost; separate data-plane failures, control-plane failures, shared dependencies, and lost observability.
+- Protect data integrity via fencing, writer leases, quorum, replication checks, write freezes, and anti-split-brain workflows.
+- Pick appropriate strategies—active-active, active-passive, warm standby, pilot light, or backup restore—understanding trade-offs in consistency, cost, time, and complexity.
+- Coordinate the recovery sequence across networking, identity, secrets, keys, compute, storage, databases, queues, caches, DNS/global traffic management, and applications.
+- Shift traffic incrementally with canaries, guardrails, rollback/forward-recovery, and end-to-end validation.
+- Execute safe failback after the source region stabilizes, syncing data, transferring writers with fencing, and avoiding premature return.
+- Communicate accurately about impact, RTO/RPO, potential data loss, recovery scope, and pending authority decisions.
+- Author runbooks, conduct tabletop/game-day drills, and run blameless postmortems with owned, deadlined, retested action items.
 
-Bài thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Regional failover là hoạt động phối hợp nhiều lớp: Infrastructure có thể khởi tạo compute/network ở region dự phòng, nhưng chỉ Data owner mới có thể xác nhận điểm khôi phục, quyền ghi và tính nhất quán. Application/Service owner xác nhận hành trình người dùng; IC điều phối quyết định và nguồn lực.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from **detection, impact triage, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvements, and response drills**. Regional failover is a multi-layer coordinated effort: Infrastructure can spin up compute/networking in the standby region, yet only the Data owner can confirm the recovery point, write authority, and consistency. Application/Service owners validate user journeys; the IC coordinates decisions and resources.
 
-> **Nguyên tắc:** Chuyển traffic sang region dự phòng không đồng nghĩa dữ liệu đã sẵn sàng để ghi. Một database replica có thể đang chạy nhưng còn lag; một DNS record có thể đã đổi nhưng client vẫn cache địa chỉ cũ; một cloud control API có thể báo operation complete trong khi endpoint chưa phục vụ. Failover chỉ an toàn khi **quyền ghi được xác định duy nhất, recovery point được Data owner chấp nhận, dependency đủ dùng và traffic được xác minh bằng giao dịch thực**.
+> **Principle:** Shifting traffic to a standby region does not mean data is ready for writes. A database replica may be running yet lagging; a DNS record may update while clients cache old addresses; a cloud control API may report operation complete before endpoints serve traffic. Failover is safe only when **write authority is uniquely established, recovery point is accepted by the Data owner, dependencies suffice, and traffic is verified with real transactions**.
 
-## 1. Regional failover là gì?
+## 1. What Is Regional Failover?
 
-Regional failover là quá trình chuyển dịch vụ hoặc một phần workload từ region đang gặp sự cố sang region khác theo kế hoạch DR. Tùy kiến trúc, hoạt động này có thể bao gồm:
+Regional failover moves a service or workload subset from an impaired region to another region under a DR plan. Depending on architecture, it may involve:
 
-- Chuyển traffic public và internal sang endpoint ở region dự phòng.
-- Chuyển quyền ghi của database hoặc distributed datastore.
-- Kích hoạt compute, Kubernetes cluster, storage, network và dependency đã chuẩn bị.
-- Khôi phục queue, object, cache, search index, secrets và identity.
-- Thay đổi DNS, global load balancer, anycast/BGP hoặc routing policy.
-- Chuyển lịch chạy job, consumer, scheduler và background worker.
-- Cập nhật monitoring, alert routing, paging và support ownership.
-- Điều phối customer communication và trạng thái dịch vụ.
+- Steering public and internal traffic to endpoints in the standby region.
+- Transferring write authority for databases or distributed datastores.
+- Activating pre-staged compute, Kubernetes clusters, storage, networking, and dependencies.
+- Restoring queues, object stores, caches, search indexes, secrets, and identity.
+- Updating DNS, global load balancers, anycast/BGP, or routing policies.
+- Shifting scheduled jobs, consumers, schedulers, and background workers.
+- Updating monitoring, alert routing, paging, and support ownership.
+- Coordinating customer communications and service status.
 
-Failover có thể áp dụng cho toàn bộ hệ thống, một business capability, một shard, một tenant hoặc một workload. Phạm vi phải được xác định theo dependency map và dữ liệu, không mặc định “regional failover” luôn có nghĩa chuyển tất cả dịch vụ.
+Failover may apply to an entire platform, one business capability, a shard, a tenant, or a single workload. Scope must follow the dependency map and data layout—never assume "regional failover" automatically means moving every service.
 
-### 1.1. Failover khác với các thao tác liên quan
+### 1.1. Failover Differs from Related Operations
 
-| Thuật ngữ | Ý nghĩa | Câu hỏi cần trả lời |
+| Term | Meaning | Questions to Answer |
 | --- | --- | --- |
-| **Failover** | Chuyển hoạt động sang thành phần/region dự phòng | Region đích có thể tiếp nhận workload và traffic không? |
-| **Traffic shift** | Chuyển một phần hoặc toàn bộ request | Backend đích đã đủ khỏe và đúng dữ liệu chưa? |
-| **Database promotion** | Chuyển replica thành writer/primary | Writer cũ đã được fence chưa, recovery point là gì? |
-| **Restore** | Khôi phục từ backup/snapshot/log | Dữ liệu phục hồi tới thời điểm nào, có đạt RPO không? |
-| **Failback** | Chuyển dịch vụ trở lại region nguồn sau khi sửa | Dữ liệu hai phía đã hội tụ và writer ownership đã rõ chưa? |
-| **Disaster declaration** | Authority xác nhận kích hoạt quy trình DR theo policy | Ai có quyền tuyên bố và phạm vi quyết định là gì? |
-| **Degraded mode** | Tiếp tục một phần chức năng với giới hạn | Chức năng nào tắt, dữ liệu nào được phép ghi? |
+| **Failover** | Switching operations to a standby component/region | Can the target region carry workloads and traffic? |
+| **Traffic shift** | Redirecting part or all requests | Are target backends healthy and backed by valid data? |
+| **Database promotion** | Promoting a replica to writer/primary | Is the old writer fenced, and what is the recovery point? |
+| **Restore** | Recovering from backups/snapshots/logs | Up to what timestamp is data restored, and does it meet RPO? |
+| **Failback** | Returning service to the source region once fixed | Have both sides converged and is writer ownership clear? |
+| **Disaster declaration** | Authority authorizing DR procedures per policy | Who holds authority to declare and what is the decision scope? |
+| **Degraded mode** | Continuing partial functionality with limits | Which features are off, and what writes are permitted? |
 
-Không dùng các từ này thay thế nhau trong bridge hoặc status update. Ví dụ “đã failover” cần nói rõ đã chuyển traffic, đã promote writer, hay mới khởi tạo workload dự phòng.
+Never use these terms interchangeably on bridges or status updates. Saying "we failed over" must clarify whether traffic shifted, the writer promoted, or standby compute was merely initialized.
 
-### 1.2. Failure domain theo region
+### 1.2. Regional Failure Domains
 
-Region thường chứa nhiều Availability Zones (AZ), nhưng ranh giới thực tế phụ thuộc nhà cung cấp và kiến trúc. Một sự cố có thể chỉ ảnh hưởng:
+A region usually spans multiple Availability Zones (AZs), though exact isolation boundaries depend on provider and architecture. An incident might affect only:
 
-- Một AZ hoặc một subnet.
-- Một dịch vụ managed trong region.
-- Regional control plane trong khi workload/data plane còn chạy.
-- Network egress, DNS resolver, identity hoặc KMS.
-- Storage/replication path giữa các region.
-- Toàn region hoặc một số tenant/account.
+- One AZ or one subnet.
+- One managed service inside the region.
+- Regional control plane while workloads/data planes still run.
+- Network egress, DNS resolvers, identity, or KMS.
+- Cross-region storage/replication paths.
+- An entire region or subset of tenants/accounts.
 
-Không nâng lên regional disaster chỉ vì một AZ hoặc một API lỗi. Ngược lại, một shared dependency có thể làm nhiều region cùng mất khả năng phục vụ dù compute ở region dự phòng vẫn chạy.
+Do not escalate to a regional disaster solely because one AZ or API fails. Conversely, a shared dependency can impair multiple regions simultaneously even while compute in the standby region stays up.
 
-## 2. Điều kiện kích hoạt và quyền quyết định
+## 2. Activation Triggers and Decision Authority
 
-### 2.1. Không có một ngưỡng chung cho mọi hệ thống
+### 2.1. No Single Threshold Fits Every System
 
-Quyết định failover dựa trên:
+Failover decisions weigh:
 
-- User-facing impact và business criticality.
-- Dự báo thời gian khôi phục tại region nguồn.
-- RTO/RPO của dịch vụ và dữ liệu.
-- Mức độ tin cậy của telemetry/provider status.
-- Khả năng phục hồi của region đích và shared dependencies.
-- Tình trạng replication, quorum, backup và writer fencing.
-- Nguy cơ làm xấu thêm tình hình nếu chuyển region.
-- Authority và policy DR đã được tổ chức phê duyệt.
+- User-facing impact and business criticality.
+- Estimated recovery time in the source region.
+- Service and data RTO/RPO.
+- Reliability of telemetry and provider status.
+- Readiness of the target region and shared dependencies.
+- State of replication, quorum, backups, and writer fencing.
+- Risk of making things worse by switching regions.
+- Organizational DR policy and authority.
 
-Một lỗi ngắn ở control API chưa chắc cần failover. Một lỗi data plane rộng, thời gian phục hồi không rõ và region đích đã sẵn sàng có thể cần kích hoạt sớm hơn. IC điều phối bằng chứng và escalation; quyền tuyên bố disaster/failover phải theo ma trận authority của tổ chức.
+A brief control-API glitch rarely justifies failover. A broad data-plane outage with unknown recovery time when the target region is ready may justify early activation. The IC coordinates evidence and escalation; declaring disaster/failover must follow the organization's authority matrix.
 
-### 2.2. Trigger mẫu
+### 2.2. Sample Triggers
 
-| Trigger | Bằng chứng cần có | Hành động ban đầu |
+| Trigger | Required Evidence | Initial Action |
 | --- | --- | --- |
-| Public service mất trên diện rộng | Synthetic/client SLI từ nhiều vantage points | Mở incident, xác định failure domain |
-| Nhiều AZ trong region không phục vụ | Provider status, LB/compute/network telemetry | Đánh giá regional impact |
-| Database primary không thể phục hồi trong RTO | DB health, replication state, provider ETA | Gọi Data authority và DR approver |
-| Region control plane lỗi nhưng data plane còn phục vụ | External SLI tốt, API/management lỗi | Đánh giá recovery risk, không tự động chuyển |
-| Region nguồn có nguy cơ mất dữ liệu hoặc storage integrity | Data alarms, I/O/replication errors | Bảo vệ dữ liệu, dừng thao tác ghi nguy hiểm |
-| Shared dependency ảnh hưởng cả source và target | DNS/IAM/KMS/network/provider evidence | Xác minh target có thực sự độc lập |
-| RTO dự kiến sẽ bị vượt | Incident timeline, recovery estimate | Chuẩn bị quyết định failover sớm |
+| Widespread public service outage | Synthetics/client SLIs from multiple vantage points | Open incident, identify failure domain |
+| Multiple AZs in region down | Provider status, LB/compute/network telemetry | Assess regional impact |
+| Primary database unrecoverable within RTO | DB health, replication state, provider ETA | Engage Data authority and DR approver |
+| Regional control plane down while data plane serves | External SLIs healthy, management APIs broken | Assess recovery risk; do not auto-failover |
+| Source region risks data loss or storage integrity | Data alarms, I/O/replication errors | Protect data, halt risky writes |
+| Shared dependency hits both source and target | DNS/IAM/KMS/network/provider evidence | Verify whether target is genuinely independent |
+| Projected recovery exceeds RTO | Incident timeline, recovery estimate | Prepare early failover decision |
 
-### 2.3. Decision authority
+### 2.3. Decision Authority
 
-| Vai trò | Quyền/trách nhiệm điển hình |
+| Role | Typical Authority / Responsibility |
 | --- | --- |
-| Incident Commander (IC) | Điều phối, severity, timeline, phân công và nhịp cập nhật |
-| DR/Business authority | Tuyên bố disaster hoặc cho phép failover theo policy |
-| Infrastructure lead | Xác nhận khả năng region đích và điều phối compute/network/platform |
-| Data authority / DBA lead | Chấp nhận recovery point, writer promotion, fencing và data risk |
-| Service owner | Xác nhận business impact, degraded mode và service validation |
-| Security authority | Quyết định security exception, identity/key exposure và access changes |
-| Change approver | Phê duyệt thay đổi khẩn cấp theo quy trình |
-| Operator | Thực hiện change đã được duyệt và báo kết quả |
-| Communications lead | Phát thông tin theo nội dung đã xác minh |
-| Scribe | Ghi quyết định, owner, timestamp, evidence và outcome |
+| Incident Commander (IC) | Coordination, severity, timeline, delegation, and update cadence |
+| DR/Business authority | Declaring disaster or authorizing failover per policy |
+| Infrastructure lead | Confirming target region capability and coordinating compute/network/platform |
+| Data authority / DBA lead | Accepting recovery point, writer promotion, fencing, and data risk |
+| Service owner | Confirming business impact, degraded mode, and service validation |
+| Security authority | Decisions on security exceptions, identity/key exposure, and access changes |
+| Change approver | Approving emergency changes per governance |
+| Operator | Executing approved changes and reporting outcomes |
+| Communications lead | Publishing verified status updates |
+| Scribe | Logging decisions, owners, timestamps, evidence, and outcomes |
 
-Một người có thể kiêm vai trò khi incident nhỏ, nhưng quyết định dữ liệu phải có Data authority. IC không tự thay thế DBA/Data owner để chấp nhận mất dữ liệu hoặc promote writer.
+One person may fill multiple roles in smaller incidents, yet data decisions always require Data authority. The IC never substitutes for the DBA/Data owner to accept data loss or promote writers.
 
-## 3. RTO, RPO và các mốc khôi phục
+## 3. RTO, RPO, and Recovery Milestones
 
 ### 3.1. RTO
 
-**Recovery Time Objective (RTO)** là mục tiêu thời gian tối đa để khôi phục một dịch vụ hoặc capability sau gián đoạn theo định nghĩa của tổ chức. Cần ghi rõ điểm bắt đầu và điểm kết thúc:
+**Recovery Time Objective (RTO)** is the maximum acceptable duration to restore a service or capability post-disruption per organizational definition. Specify start and end points clearly:
 
-- Bắt đầu từ lúc service impact hay lúc incident được khai báo?
-- Kết thúc khi endpoint trả health check, khi business transaction thành công, hay khi service đạt SLO?
-- Có tính thời gian xác minh dữ liệu và capacity không?
-- RTO áp dụng cho service, từng dependency hay toàn bộ business process?
+- Does the clock start at service impact or incident declaration?
+- Does it end at endpoint health check, successful business transaction, or SLO compliance?
+- Does it include data and capacity verification time?
+- Does RTO apply per service, per dependency, or end-to-end business process?
 
-Không dùng “cluster đã lên” làm mốc RTO nếu người dùng vẫn chưa hoàn tất được giao dịch.
+Never mark RTO met at "cluster up" if users still cannot complete transactions.
 
 ### 3.2. RPO
 
-**Recovery Point Objective (RPO)** là mức mất dữ liệu tối đa được chấp nhận theo thời gian hoặc chính sách. RPO phải gắn với loại dữ liệu và business capability:
+**Recovery Point Objective (RPO)** is the maximum acceptable data loss measured by time or policy. RPO must be tied to data class and business capability:
 
-- Transactional database có thể có RPO khác object uploads.
-- Event stream/queue có thể có lag và retention riêng.
-- Search index có thể tái tạo từ source of truth.
-- Cache thường có thể rebuild, nhưng cache chứa session/authorization có thể nhạy cảm.
-- Audit/financial records có thể có yêu cầu không mất hoặc reconciliation bắt buộc.
+- Transactional databases may carry tighter RPOs than object uploads.
+- Event streams/queues have distinct lag and retention bounds.
+- Search indexes can rebuild from a source of truth.
+- Caches can usually rebuild, yet session/auth caches may be sensitive.
+- Audit/financial records may mandate zero loss or mandatory reconciliation.
 
-RPO không phải lời hứa rằng replica luôn có dữ liệu mới nhất. Trong asynchronous replication, failover có thể mất các commit chưa được chuyển sang region đích.
+RPO is not a guarantee that replicas always hold the latest writes. Under asynchronous replication, failover can lose commits not yet shipped to the target region.
 
-### 3.3. Các khái niệm dữ liệu cần phân biệt
+### 3.3. Data Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Replication lag** | Khoảng trễ hoặc lượng dữ liệu chưa áp dụng tại replica |
-| **Recovery point** | Mốc dữ liệu cuối cùng có thể phục hồi và được xác nhận |
-| **RPO achieved** | Mức mất dữ liệu ước tính so với policy |
-| **Commit acknowledged** | Client nhận xác nhận commit theo semantics của hệ thống |
-| **Durability** | Khả năng dữ liệu đã xác nhận vẫn tồn tại theo guarantee |
-| **Consistency** | Các lần đọc/ghi tuân theo model/constraint của hệ thống |
-| **Quorum** | Số thành viên cần thiết để một quyết định/commit được chấp nhận |
-| **Fencing** | Cơ chế ngăn writer/leader cũ tiếp tục ghi |
-| **Reconciliation** | Đối chiếu và xử lý khác biệt dữ liệu sau khi các phía hoạt động lại |
+| **Replication lag** | Time delay or unapplied data volume at replica |
+| **Recovery point** | Latest confirmed recoverable data point |
+| **RPO achieved** | Estimated data loss relative to policy |
+| **Commit acknowledged** | Client received commit confirmation per system semantics |
+| **Durability** | Guarantee that confirmed data persists |
+| **Consistency** | Reads/writes obey the system's consistency model/constraints |
+| **Quorum** | Members required for a decision/commit to succeed |
+| **Fencing** | Mechanism preventing old writers/leaders from continuing writes |
+| **Reconciliation** | Comparing and resolving data divergence once both sides operate again |
 
-### 3.4. RTO/RPO là mục tiêu, không phải bằng chứng
+### 3.4. RTO/RPO Are Targets, Not Proof
 
-RTO 30 phút không chứng minh hệ thống có thể failover trong 30 phút. RPO 5 phút không chứng minh replica lag hiện tại luôn dưới 5 phút. Phải đo qua drill, metrics và bằng chứng phục hồi. Nếu RPO không thể xác định trong incident, ghi `unknown` và gọi Data authority; không tự tuyên bố đạt.
+A 30-minute RTO does not prove a system can fail over in 30 minutes. A 5-minute RPO does not prove current lag stays under 5 minutes. Measure via drills, metrics, and recovery evidence. If RPO cannot be determined mid-incident, mark `unknown` and engage Data authority—never claim compliance blindly.
 
-## 4. Kiến trúc DR và lựa chọn chiến lược
+## 4. DR Architectures and Strategy Selection
 
-### 4.1. Backup and restore
+### 4.1. Backup and Restore
 
-Region đích không chạy workload liên tục; khi có disaster, đội tạo hạ tầng và restore từ backup/snapshot/log.
+Target region does not run workloads continuously; during disaster, teams provision infrastructure and restore from backups/snapshots/logs.
 
-- Chi phí standby thấp hơn.
-- RTO thường dài do cần provision và restore.
-- RPO phụ thuộc backup frequency, log shipping và integrity.
-- Cần kiểm tra khả năng truy cập backup, key, catalog và credentials khi source region lỗi.
+- Lower standby cost.
+- Longer RTO due to provisioning and restoration.
+- RPO depends on backup frequency, log shipping, and integrity.
+- Verify backup, key, catalog, and credential accessibility when the source region is down.
 
-Phù hợp workload có thể chịu RTO dài hơn hoặc dữ liệu có thể phục hồi theo backup policy.
+Suited to workloads tolerating longer RTOs or backup-policy recovery.
 
-### 4.2. Pilot light
+### 4.2. Pilot Light
 
-Một số thành phần nền tảng quan trọng đã tồn tại ở region đích, như network, IAM integration, key access, image/artifact, database replication hoặc automation. Capacity/application được scale lên khi cần.
+Core foundational components live in the target region—networking, IAM integrations, key access, images/artifacts, database replication, or automation. Compute/application capacity scales up when needed.
 
-- Khởi động nhanh hơn backup/restore.
-- Phải kiểm tra thành phần tối thiểu có thực sự độc lập.
-- Có thể phát hiện quá muộn rằng image, secret hoặc quota không đủ.
+- Faster startup than backup/restore.
+- Verify minimal components are genuinely independent.
+- Risk discovering missing images, secrets, or quotas too late.
 
-### 4.3. Warm standby
+### 4.3. Warm Standby
 
-Region đích có môi trường chạy ở capacity thấp, dữ liệu được replicate và health được giám sát. Khi failover, scale capacity và chuyển traffic.
+Target region runs a scaled-down live environment with replicated data and active health monitoring. On failover, scale capacity up and shift traffic.
 
-- RTO thường thấp hơn pilot light.
-- Cần kiểm tra headroom và quota khi tăng tải.
-- Cần giữ config/secret/schema tương thích với source.
+- Usually lower RTO than pilot light.
+- Verify headroom and quotas under load surge.
+- Keep configs/secrets/schemas synced with source.
 
-### 4.4. Hot standby / active-passive
+### 4.4. Hot Standby / Active-Passive
 
-Workload ở region đích đã chạy và thường xuyên được kiểm tra, nhưng một region là writer hoặc primary cho từng dữ liệu quan trọng.
+Target workloads run continuously and undergo regular checks, while one region serves as active writer/primary for critical data.
 
-- Có thể chuyển traffic nhanh.
-- Rủi ro tập trung ở writer promotion, fencing và consistency.
-- Hai region cùng nhận ghi ngoài ý muốn có thể gây split-brain.
+- Fast traffic switching.
+- Risk concentrates in writer promotion, fencing, and consistency.
+- Unintended dual writes across both regions cause split-brain.
 
-### 4.5. Active-active
+### 4.5. Active-Active
 
-Nhiều region cùng phục vụ traffic và có thể cùng nhận ghi tùy data model.
+Multiple regions serve traffic simultaneously and may accept writes depending on data model.
 
-- Không phải mọi database đều hỗ trợ multi-region writes an toàn.
-- Cần giải quyết conflict, ordering, idempotency và ownership theo shard/tenant.
-- Failover có thể là traffic rebalancing thay vì promote một primary.
-- Một region mất có thể khiến capacity còn lại quá tải.
+- Not all databases safely support multi-region writes.
+- Must handle conflicts, ordering, idempotency, and per-shard/tenant ownership.
+- Failover may be traffic rebalancing rather than promoting one primary.
+- Losing one region can overload surviving capacity.
 
-### 4.6. Bảng lựa chọn
+### 4.6. Selection Matrix
 
-| Mô hình | RTO tương đối | RPO tương đối | Điểm khó |
+| Model | Relative RTO | Relative RPO | Key Challenges |
 | --- | --- | --- | --- |
-| Backup/restore | Cao hơn | Phụ thuộc backup/log | Restore time, backup access, data validation |
-| Pilot light | Trung bình đến cao | Phụ thuộc replication/backup | Provision và scale đúng thứ tự |
-| Warm standby | Trung bình đến thấp | Phụ thuộc replication | Capacity, config drift, writer switch |
-| Hot standby | Thấp hơn | Có thể thấp nếu replication phù hợp | Fencing, promotion, split-brain |
-| Active-active | Có thể rất thấp cho traffic | Phụ thuộc data design | Conflict resolution, global capacity, consistency |
+| Backup/restore | Higher | Backup/log dependent | Restore duration, backup access, data validation |
+| Pilot light | Medium to high | Replication/backup dependent | Ordered provisioning and scaling |
+| Warm standby | Medium to low | Replication dependent | Capacity, config drift, writer switch |
+| Hot standby | Lower | Can be low if replication suits | Fencing, promotion, split-brain |
+| Active-active | Very low for traffic | Data-design dependent | Conflict resolution, global capacity, consistency |
 
-Không xếp hạng mô hình chỉ theo RTO/RPO lý thuyết. Chi phí, complexity, operational maturity, data semantics và khả năng diễn tập quan trọng không kém.
+Never rank architectures solely on theoretical RTO/RPO. Cost, complexity, operational maturity, data semantics, and drillability matter just as much.
 
-## 5. Bản đồ phụ thuộc trước khi chuyển region
+## 5. Dependency Map Before Switching Regions
 
-### 5.1. Các lớp cần kiểm kê
+### 5.1. Layers to Inventory
 
-| Lớp | Câu hỏi trước failover |
+| Layer | Pre-Failover Questions |
 | --- | --- |
-| DNS / global traffic manager | Control API, authoritative/serving path và TTL có độc lập không? |
-| Network | VPC/VNet, subnet, route, firewall, NAT, egress, private link đã có chưa? |
-| Identity / IAM | Workload và operator có thể xác thực ở region đích không? |
-| KMS / secrets | Key và secret có thể truy cập/unwrap ở region đích không? |
-| PKI / certificate | Cert, trust chain, renewal và mTLS identities có hợp lệ không? |
-| Compute / Kubernetes | Quota, nodes, autoscaler, images, registries và runtime đã sẵn sàng? |
-| Storage | Volume/object access, replication và encryption keys có hoạt động? |
-| Database | Replica lag, recovery point, writer ownership và connection endpoint? |
-| Queue / streaming | Partition ownership, consumer offsets, backlog và duplicate handling? |
-| Cache / session | Có thể rebuild? Session affinity/TTL có ảnh hưởng user? |
-| Search / analytics | Index có source of truth và khả năng rebuild không? |
-| Observability | Metrics/logs/traces, synthetic, alerting và paging có chạy độc lập? |
-| Third-party | Provider, payment, email, identity, SaaS allowlists có chấp nhận egress mới? |
-| Operations | Runbook, access, approval, break-glass, contacts và support contract? |
+| DNS / global traffic manager | Are control APIs, authoritative/serving paths, and TTLs independent? |
+| Network | Are VPC/VNets, subnets, route tables, firewalls, NAT, egress, and private links ready? |
+| Identity / IAM | Can workloads and operators authenticate in the target region? |
+| KMS / secrets | Are keys and secrets accessible/unwrappable in the target region? |
+| PKI / certificates | Are certs, trust chains, renewals, and mTLS identities valid? |
+| Compute / Kubernetes | Are quotas, nodes, autoscalers, images, registries, and runtimes ready? |
+| Storage | Do volume/object access, replication, and encryption keys work? |
+| Database | What are replica lag, recovery point, writer ownership, and connection endpoints? |
+| Queues / streaming | Partition ownership, consumer offsets, backlog, and duplicate handling? |
+| Caches / sessions | Can caches rebuild? Do session affinity/TTLs impact users? |
+| Search / analytics | Do indexes have a source of truth and rebuild capacity? |
+| Observability | Do metrics/logs/traces, synthetics, alerting, and paging run independently? |
+| Third-party | Do payment/email/identity/SaaS allowlists accept the new region's egress? |
+| Operations | Runbooks, access, approvals, break-glass, contacts, and support contracts? |
 
-### 5.2. Shared dependency có thể phá hỏng DR
+### 5.2. Shared Dependencies Can Defeat DR
 
-Region đích có thể dùng chung:
+The target region may share:
 
-- Global IAM/control API.
-- DNS registrar hoặc global DNS management.
-- KMS root/account-level key service.
-- Artifact registry hoặc container image registry.
-- Secret manager.
-- CI/CD control plane.
-- Monitoring, paging hoặc chat/incident bridge.
-- Network backbone, transit gateway, identity federation.
-- Third-party API allowlist chỉ cho source region.
+- Global IAM/control APIs.
+- DNS registrars or global DNS management.
+- Account-level KMS root key services.
+- Artifact or container image registries.
+- Secret managers.
+- CI/CD control planes.
+- Monitoring, paging, or chat/incident bridges.
+- Network backbones, transit gateways, identity federation.
+- Third-party API allowlists pinned solely to source-region IPs.
 
-Nếu dependency chung hỏng, “region thứ hai” không đồng nghĩa với “đường khôi phục độc lập”. Phải xác định dependency nào regional, zonal, global/account-level và external.
+If a shared dependency fails, "a second region" does not equal "an independent recovery path." Classify each dependency as regional, zonal, global/account-level, or external.
 
-### 5.3. Independence test
+### 5.3. Independence Testing
 
-Với mỗi dependency quan trọng, ghi:
+For each critical dependency, record:
 
-- Nơi chạy và failure domain.
-- Cách xác thực khi source region mất.
-- Endpoint/route được dùng từ region đích.
-- Owner và escalation contact.
-- Bằng chứng đã thử khi cô lập source region trong môi trường drill.
-- Hành vi khi chính control plane của dependency bị lỗi.
+- Hosting location and failure domain.
+- How authentication works when the source region is down.
+- Endpoints/routes used from the target region.
+- Owners and escalation contacts.
+- Evidence from drills isolating the source region.
+- Behavior if the dependency's own control plane fails.
 
-## 6. Infrastructure workstream: nhiệm vụ và bằng chứng
+## 6. Infrastructure Workstream: Tasks and Evidence
 
-### 6.1. Network và traffic
+### 6.1. Network and Traffic
 
-Infrastructure/Network team xác minh:
+Infrastructure/Network team verifies:
 
-- Region đích có VPC/VNet, subnet, route table, firewall/security policy đúng.
-- NAT/egress, private endpoint, peering/transit và IP allowlist.
-- Load balancer/Gateway listeners, target registration và health check.
-- DNS zone/record, global LB policy, health probes, TTL và resolver behavior.
-- TLS certificates, SNI, trust bundle và mTLS giữa các region.
-- Capacity của network, connection tracking, bandwidth và cross-region link.
-- Egress tới third-party và return path.
+- Target region holds accurate VPC/VNets, subnets, route tables, and firewall/security policies.
+- NAT/egress, private endpoints, peering/transit, and IP allowlists.
+- Load balancer/Gateway listeners, target registrations, and health checks.
+- DNS zones/records, global LB policies, health probes, TTLs, and resolver behavior.
+- TLS certificates, SNI, trust bundles, and cross-region mTLS.
+- Network capacity, connection tracking, bandwidth, and cross-region links.
+- Egress to third parties and return paths.
 
-### 6.2. Compute và platform
+### 6.2. Compute and Platform
 
-- Quota/limit cho VM, CPU, IP, LB, storage, GPU hoặc managed services.
-- Kubernetes nodes, autoscaler, admission policy, CNI/CSI và ingress.
-- Container images, package/artifact, bootstrap scripts và version compatibility.
-- Secrets, config, certificates, service account và workload identity.
-- Node pool/instance type và capacity headroom khi traffic tăng.
-- CronJobs, scheduled tasks, consumers, singleton workers và leader election.
-- Observability agents và alert routing.
+- Quotas/limits for VMs, CPUs, IPs, LBs, storage, GPUs, or managed services.
+- Kubernetes nodes, autoscalers, admission policies, CNI/CSI, and ingress.
+- Container images, packages/artifacts, bootstrap scripts, and version compatibility.
+- Secrets, configs, certificates, service accounts, and workload identities.
+- Node pools/instance types and headroom under traffic spikes.
+- CronJobs, scheduled tasks, consumers, singleton workers, and leader elections.
+- Observability agents and alert routing.
 
-### 6.3. Infrastructure readiness checklist
+### 6.3. Infrastructure Readiness Checklist
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Network | Route/ACL và synthetic connectivity tới dependency |
-| Compute | Nodes/instances Ready, quota và capacity |
+| Network | Routes/ACLs and synthetic connectivity to dependencies |
+| Compute | Nodes/instances Ready, quotas, and capacity |
 | Platform | Cluster/API, CNI/CSI, ingress/gateway health |
-| Images | Artifact digest/version có thể pull |
-| Identity | Workload token/role và operator access |
-| Secrets/keys | Có thể retrieve/decrypt theo policy |
-| Certificates | Endpoint trình cert đúng; mTLS handshake thành công |
-| LB/DNS | Target health, traffic policy và resolver probe |
-| Monitoring | Metrics, logs, traces, paging và synthetic |
-| External dependencies | Allowlist, callback URL và credential hoạt động |
+| Images | Artifact digests/versions pullable |
+| Identity | Workload tokens/roles and operator access |
+| Secrets/keys | Retrievable/decryptable per policy |
+| Certificates | Endpoints present valid certs; mTLS handshakes pass |
+| LB/DNS | Target health, traffic policies, and resolver probes |
+| Monitoring | Metrics, logs, traces, paging, and synthetics |
+| External dependencies | Allowlists, callback URLs, and credentials working |
 
-Infrastructure không tự kết luận dữ liệu sẵn sàng. Trạng thái “cluster Ready” chỉ là một phần của điều kiện DR.
+Infrastructure never independently declares data ready. "Cluster Ready" is only one piece of DR readiness.
 
-## 7. Data workstream: nhiệm vụ và bằng chứng
+## 7. Data Workstream: Tasks and Evidence
 
 ### 7.1. Database
 
-Data/DB team xác minh:
+Data/DB team verifies:
 
-- Primary/writer hiện tại và trạng thái của replica.
-- Replication mode: synchronous, asynchronous, quorum-based hoặc log shipping.
-- Lag theo thời gian và lượng transaction/LSN/position.
-- Last durable/acknowledged commit và recovery point.
-- Replication channel có đang apply, paused, errored hoặc diverged không.
-- Backup, snapshot, WAL/binlog/transaction log có thể truy cập và restore không.
-- Encryption key, KMS grants, credential và endpoint.
-- Schema/version migration tương thích với application ở target.
-- Fencing token, writer lease, leader/quorum và khả năng ngăn source ghi tiếp.
+- Current primary/writer and replica status.
+- Replication mode: synchronous, asynchronous, quorum-based, or log shipping.
+- Lag in time and transaction/LSN/log position.
+- Last durable/acknowledged commit and recovery point.
+- Whether replication channels are actively applying, paused, errored, or diverged.
+- Accessibility and restorability of backups, snapshots, WAL/binlogs/transaction logs.
+- Encryption keys, KMS grants, credentials, and endpoints.
+- Schema/version migration compatibility with target-region apps.
+- Fencing tokens, writer leases, leader/quorum, and proof source cannot keep writing.
 
-Không có một chỉ số lag duy nhất phù hợp mọi engine. Data team phải dùng semantics của database/replication engine.
+No single lag metric fits every engine. Data teams must apply the database/replication engine's true semantics.
 
-### 7.2. Queue và event stream
+### 7.2. Queues and Event Streams
 
-Cần xác minh:
+Verify:
 
 - Partition/consumer group ownership.
-- Offset/sequence đã commit và replication lag.
-- Message retention có đủ cho thời gian outage.
-- Duplicate delivery và at-least-once processing.
-- Idempotency key và deduplication window.
-- Dead-letter queue, retry storm và poison messages.
-- Producer endpoint/metadata và consumer scaling.
-- Ordering guarantee theo partition/key.
+- Committed offsets/sequences and replication lag.
+- Message retention covering outage duration.
+- Duplicate delivery and at-least-once semantics.
+- Idempotency keys and deduplication windows in target.
+- Dead-letter queues, retry storms, and poison messages.
+- Producer endpoints/metadata and consumer scaling.
+- Key/partition ordering guarantees.
 
-Chuyển consumer sang region đích khi source consumer còn chạy có thể xử lý trùng. Cần fencing hoặc xác nhận consumer ownership và offset.
+Starting target consumers while source consumers keep running risks duplicate processing. Enforce fencing or verify consumer ownership and offsets.
 
-### 7.3. Object storage, cache và search
+### 7.3. Object Storage, Caches, and Search
 
-- Object versioning/replication, delete markers và consistency semantics.
-- Replication backlog và object checksum/integrity.
-- Encryption keys và policy ở region đích.
-- Cache warm-up, session state và TTL.
-- Search index version, watermark và nguồn rebuild.
-- Backup catalog và restore access khi source control plane không dùng được.
+- Object versioning/replication, delete markers, and consistency semantics.
+- Replication backlogs and object checksums/integrity.
+- Target encryption keys and policies.
+- Cache warm-up, session state, and TTLs.
+- Search index versions, watermarks, and rebuild sources.
+- Backup catalogs and restore access when the source control plane is unreachable.
 
-### 7.4. Data readiness checklist
+### 7.4. Data Readiness Checklist
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Writer ownership | Một writer hợp lệ; source đã fence hoặc được xác nhận không thể ghi |
-| Recovery point | LSN/position/timestamp và Data authority chấp nhận |
-| RPO | Ước lượng mất dữ liệu có căn cứ |
-| Replication | Lag, apply state, errors và consistency |
-| Backup | Restore point, checksum, key access và test evidence |
-| Queue | Offsets, consumer ownership, duplicate/retry plan |
-| Object data | Replication status, version/checksum và key access |
-| Schema | App compatibility, migration state và rollback/forward plan |
-| Reconciliation | Quy trình phát hiện và xử lý chênh lệch sau recovery |
+| Writer ownership | Single valid writer; source fenced or proven unable to write |
+| Recovery point | LSN/position/timestamp accepted by Data authority |
+| RPO | Grounded estimate of potential data loss |
+| Replication | Lag, apply state, errors, and consistency |
+| Backups | Restore points, checksums, key access, and test evidence |
+| Queues | Offsets, consumer ownership, duplicate/retry plans |
+| Object data | Replication status, versions/checksums, and key access |
+| Schema | App compatibility, migration state, and rollback/forward plan |
+| Reconciliation | Process to detect and resolve divergence post-recovery |
 
-## 8. Bảo vệ dữ liệu: fencing, quorum và split-brain
+## 8. Protecting Data: Fencing, Quorum, and Split-Brain
 
-### 8.1. Split-brain là gì?
+### 8.1. What Is Split-Brain?
 
-Split-brain xảy ra khi hai node/region cùng tin rằng mình là primary/writer hoặc cùng nhận lệnh ghi cho một logical dataset. Khi hai phía tiếp tục nhận write, dữ liệu có thể diverge, mất update, tạo duplicate hoặc vi phạm business invariants.
+Split-brain happens when two nodes/regions both believe they are primary/writer or accept writes for the same logical dataset. Concurrent writes diverge data, lose updates, create duplicates, or violate business invariants.
 
-Không được promote replica chỉ vì source region không trả lời. Network partition có thể khiến source không truy cập được từ operator nhưng vẫn nhận write từ client khác.
+Never promote a replica solely because the source region stops answering. A network partition can isolate operators from the source while other clients still send writes to it.
 
 ### 8.2. Fencing
 
-Fencing là cơ chế ngăn writer cũ tiếp tục ghi sau khi quyền ownership đã chuyển. Tùy hệ thống có thể dùng:
+Fencing prevents an old writer from continuing writes after ownership moves. Mechanisms vary by system:
 
-- Fencing token/epoch tăng đơn điệu.
-- Lease/consensus với quorum.
-- Storage-level reservation hoặc generation check.
-- Network isolation có xác minh.
-- Credential/role revocation có kiểm soát.
-- Provider/database-specific force failover có semantics rõ.
+- Monotonically increasing fencing tokens/epochs.
+- Quorum-based leases/consensus.
+- Storage-level reservations or generation checks.
+- Verified network isolation.
+- Controlled credential/role revocation.
+- Provider/engine force-failover mechanisms with strict semantics.
 
-Một thao tác tắt VM hoặc block network không luôn đủ để fence nếu có writer khác, route khác hoặc control path chưa xác minh. Data owner cần hiểu fencing thực sự được enforce ở đâu.
+Stopping one VM or blocking one network path is not always enough if alternate writers, paths, or control paths remain unverified. Data owners must know where fencing is actually enforced.
 
-### 8.3. Quorum và majority
+### 8.3. Quorum and Majority
 
-Một số hệ thống yêu cầu quorum để bầu leader hoặc commit write. Khi mất region, số thành viên còn lại có thể không đạt quorum; ép promote có thể gây mất consistency hoặc split-brain. Không thay đổi quorum/voter membership trong incident nếu chưa hiểu protocol và policy.
+Some systems require quorum to elect leaders or commit writes. Losing a region can leave surviving members short of majority; forcing promotion can break consistency or cause split-brain. Never alter quorum/voter membership mid-incident without deep protocol and policy knowledge.
 
-### 8.4. Read-only và write freeze
+### 8.4. Read-Only and Write Freezes
 
-Khi không thể chứng minh writer ownership hoặc recovery point, có thể cân nhắc:
+When writer ownership or recovery points cannot be verified, consider:
 
-- Tạm ngừng write ở ingress/application.
-- Chuyển capability sang read-only nếu dữ liệu đọc còn đáng tin.
-- Queue write requests ở nơi có durability và idempotency rõ.
-- Tắt một số background workers để tránh side effects.
-- Giữ endpoint trả thông báo degraded thay vì nhận giao dịch có nguy cơ mất.
+- Halting writes at ingress/application.
+- Switching capabilities to read-only if read data stays trustworthy.
+- Queueing writes in locations with clear durability and idempotency.
+- Pausing background workers to avoid side effects.
+- Returning degraded notices rather than accepting transactions prone to loss.
 
-Đây là quyết định business/data owner, cần nêu rõ chức năng bị hạn chế, dữ liệu tạm giữ ở đâu và cách xử lý sau khi phục hồi.
+This is a business/data-owner decision, explicitly stating disabled features, temporary data holding locations, and post-recovery processing.
 
-## 9. Quy trình điều phối failover: từ detection tới decision
+## 9. Failover Coordination Workflow: From Detection to Decision
 
-### 9.1. Giai đoạn 1 — mở incident và dựng tình hình
+### 9.1. Phase 1 — Open Incident and Build Situational Awareness
 
-IC ghi:
+IC records:
 
-- Incident ID, severity, thời điểm bắt đầu và timezone.
-- Region/AZ/service/tenant và user journeys bị ảnh hưởng.
-- Primary/backup ACK, Incident Commander, technical lead và scribe.
-- Nguồn quan sát độc lập và giới hạn của từng nguồn.
-- Provider status/ticket, change gần đây và failure domain.
-- RTO/RPO mục tiêu của capability quan trọng.
-- Trạng thái source và target region.
+- Incident ID, severity, start time, and timezone.
+- Affected regions/AZs/services/tenants and user journeys.
+- Primary/backup ACKs, Incident Commander, technical lead, and scribe.
+- Independent telemetry sources and each source's limits.
+- Provider status/tickets, recent changes, and failure domains.
+- Target RTO/RPO for critical capabilities.
+- Source and target region status.
 
-### 9.2. Giai đoạn 2 — tách workstream
+### 9.2. Phase 2 — Split Workstreams
 
-| Workstream | Câu hỏi đầu ra |
+| Workstream | Output Question |
 | --- | --- |
-| Infrastructure/Platform | Region đích có thể chạy workload và nhận traffic không? |
-| Network/DNS | Traffic có thể chuyển và quay lại có kiểm soát không? |
-| Database/Data | Recovery point, writer ownership và fencing có an toàn không? |
-| Application | Config, dependencies, schema và business flows có tương thích không? |
-| Security/Identity | Operator/workload identity, key, secret, cert và policy có đúng không? |
-| Observability | Có đo được target region và customer outcome không? |
-| Communications | Impact, quyết định, RTO/RPO và cập nhật tiếp theo là gì? |
+| Infrastructure/Platform | Can the target region run workloads and receive traffic? |
+| Network/DNS | Can traffic shift and return under control? |
+| Database/Data | Are recovery point, writer ownership, and fencing safe? |
+| Application | Are configs, dependencies, schemas, and business flows compatible? |
+| Security/Identity | Are operator/workload identities, keys, secrets, certs, and policies right? |
+| Observability | Can we measure target region and customer outcomes? |
+| Communications | What are verified impact, decisions, RTO/RPO, and next updates? |
 
-Mỗi workstream có owner, deputy, deliverable và thời điểm báo cáo. IC không cần chờ root cause cuối cùng để chuẩn bị target region, nhưng không được cho phép ghi nếu Data authority chưa xác nhận.
+Each workstream has an owner, deputy, deliverables, and reporting checkpoint. The IC does not wait for final root cause to ready the target region, yet must block writes until Data authority confirms readiness.
 
-### 9.3. Giai đoạn 3 — quyết định có chuyển hay không
+### 9.3. Phase 3 — Go/No-Go Failover Decision
 
-Decision packet tối thiểu:
+Minimum decision packet:
 
-1. User impact và failure domain.
-2. Khả năng khôi phục tại source region, provider ETA và uncertainty.
-3. RTO/RPO target và dự báo có vượt không.
-4. Target readiness: network, compute, identity, secrets, keys, capacity, observability.
-5. Data readiness: replication, recovery point, lag, backup, fencing, schema.
-6. Shared dependencies có thể cùng lỗi không.
-7. Blast radius và tác động khi failover.
-8. Approver/authority, operator và change record.
-9. Stop conditions, rollback/forward-recovery và communications.
-10. Kế hoạch failback hoặc trạng thái chạy tạm ở target.
+1. User impact and failure domain.
+2. Source region recoverability, provider ETA, and uncertainty.
+3. Target RTO/RPO and whether projections exceed them.
+4. Target readiness: networking, compute, identity, secrets, keys, capacity, observability.
+5. Data readiness: replication, recovery point, lag, backups, fencing, schema.
+6. Shared dependencies at risk of simultaneous failure.
+7. Blast radius and failover side effects.
+8. Approvers/authority, operators, and change record.
+9. Stop conditions, rollback/forward-recovery, and communications.
+10. Failback plan or interim target operating plan.
 
-### 9.4. Giai đoạn 4 — ghi quyết định rõ ràng
+### 9.4. Phase 4 — Explicit Decision Record
 
-Ví dụ decision log:
+Sample decision log:
 
-| Trường | Giá trị mẫu |
+| Field | Sample Value |
 | --- | --- |
 | Decision ID | DR-DEC-014 |
-| Phạm vi | Checkout API + transactional DB, Region A → Region B |
-| Căn cứ | Source data endpoint unavailable; target replica lag 42 giây |
-| RPO | Policy 5 phút; Data authority chấp nhận recovery point với 42 giây dữ liệu chưa replicate có nguy cơ mất |
-| Writer fencing | Source writer fenced qua cơ chế DB/provider đã kiểm chứng |
-| Approval | DR authority + Data authority + Security nếu cần |
-| Operator | Một DBA được chỉ định; một Infrastructure operator cho traffic |
-| Guardrail | Canary 1%, business transaction, DB error/lag và duplicate monitoring |
-| Stop condition | Writer ambiguity, integrity error, target capacity breach hoặc canary SLI giảm |
-| Next review | Mốc do IC chỉ định, có timezone |
+| Scope | Checkout API + transactional DB, Region A → Region B |
+| Rationale | Source data endpoints unavailable; target replica lag 42 seconds |
+| RPO | Policy 5 minutes; Data authority accepts recovery point with 42s unreplicated data at risk |
+| Writer fencing | Source writer fenced via verified DB/provider mechanism |
+| Approval | DR authority + Data authority + Security if needed |
+| Operator | One designated DBA; one Infrastructure operator for traffic |
+| Guardrails | 1% canary, business transactions, DB error/lag, and duplicate monitoring |
+| Stop conditions | Writer ambiguity, integrity errors, target capacity breach, or canary SLI drop |
+| Next review | IC-designated checkpoint with timezone |
 
-Đây là ví dụ giả định. Không sao chép RPO/lag/approval như giá trị mặc định.
+This is a hypothetical example—never copy these RPO/lag/approval numbers as defaults.
 
-## 10. Trình tự kỹ thuật của regional failover
+## 10. Technical Sequence of Regional Failover
 
-Trình tự thực tế tùy kiến trúc. Các bước dưới đây là khung phối hợp; Data và Infrastructure owner phải điều chỉnh theo semantics của hệ thống.
+Exact sequence depends on architecture. The steps below form a coordination framework; Data and Infrastructure owners adapt to system semantics.
 
 ~~~mermaid
 flowchart TD
@@ -477,550 +477,550 @@ flowchart TD
     O --> P["Operate in target and plan failback separately"]
 ~~~
 
-### 10.1. Trước khi chuyển traffic
+### 10.1. Before Shifting Traffic
 
-- Xác nhận source writer đã được fence hoặc cơ chế ownership bảo đảm không ghi.
-- Data authority ghi recovery point và mức RPO thực tế.
-- Target database đã promote hoặc mở đúng read/write mode.
-- Network route/firewall, LB target, ingress, certificate và DNS sẵn sàng.
-- Workload identity, secrets, KMS và external allowlists hoạt động.
-- Application version/config/schema tương thích với target data.
-- Queue consumers/background jobs có ownership rõ.
-- Synthetic và monitoring target đã được xác minh.
-- Customer communication đã được chuẩn bị.
+- Confirm source writer is fenced or ownership guarantees zero source writes.
+- Data authority logs recovery point and actual RPO exposure.
+- Target database is promoted or opened in proper read/write mode.
+- Network routes/firewalls, LB targets, ingress, certificates, and DNS are ready.
+- Workload identities, secrets, KMS, and external allowlists work.
+- App versions/configs/schemas match target data.
+- Queue consumers/background jobs have explicit ownership.
+- Synthetics and target monitoring are verified.
+- Customer communications are drafted.
 
-### 10.2. Chuyển traffic theo giai đoạn
+### 10.2. Staged Traffic Shifting
 
-Một cách tiếp cận có thể là:
+One typical progression:
 
-1. Internal synthetic hoặc test tenant.
-2. Operator-controlled smoke test với dữ liệu thử idempotent.
-3. Canary cohort nhỏ hoặc tỷ lệ traffic nhỏ nếu global traffic manager hỗ trợ.
-4. Theo dõi error rate, latency, saturation, DB writes, queue lag và duplicate.
-5. Mở rộng từng bước theo policy.
-6. Dừng nếu stop condition xuất hiện.
-7. Sau khi chuyển toàn bộ, tiếp tục theo dõi trong thời gian ổn định do runbook quy định.
+1. Internal synthetics or test tenants.
+2. Operator-controlled smoke tests using idempotent test data.
+3. Small canary cohort or traffic weight if supported by global traffic manager.
+4. Watch error rates, latency, saturation, DB writes, queue lag, and duplicates.
+5. Expand in stages per policy.
+6. Halt immediately if stop conditions trigger.
+7. After 100% cutover, keep observing across the runbook's stabilization window.
 
-Không có tỷ lệ canary chung. Chọn theo khả năng traffic steering, sample size, business risk và mức độ cô lập tenant.
+No universal canary percentage fits all; pick based on traffic-steering granularity, sample size, business risk, and tenant isolation.
 
-### 10.3. DNS và cache
+### 10.3. DNS and Caching
 
-DNS change không đồng nghĩa client lập tức chuyển endpoint:
+Updating DNS does not switch clients immediately:
 
-- Resolver cache có thể giữ record tới hết TTL.
-- OS/runtime/browser có thể cache lâu hơn theo implementation.
-- Existing TCP/HTTP2/WebSocket connections có thể tiếp tục tới region cũ.
-- Mobile clients và third-party resolvers có hành vi khác nhau.
-- DNSSEC, delegation và authoritative health có thể tạo lỗi riêng.
-- Negative caching có thể giữ NXDOMAIN/SERVFAIL sau khi record đã sửa.
+- Resolver caches retain old records until TTL expires.
+- OSes/runtimes/browsers may cache longer per implementation.
+- Existing TCP/HTTP2/WebSocket connections continue hitting the old region.
+- Mobile clients and third-party resolvers vary in behavior.
+- DNSSEC, delegation, and authoritative health introduce separate failure modes.
+- Negative caching can linger `NXDOMAIN`/`SERVFAIL` even after records are fixed.
 
-Cần kiểm tra authoritative answer, recursive resolver và client vantage points. TTL thấp phải được thiết kế trước sự cố; giảm TTL ngay khi incident bắt đầu không xóa cache đã được lưu với TTL cũ.
+Check authoritative answers, recursive resolvers, and client vantage points. Short TTLs must be set ahead of incidents; lowering TTL mid-incident does not expire existing cached records.
 
-### 10.4. Global load balancer, anycast và BGP
+### 10.4. Global Load Balancers, Anycast, and BGP
 
-Với global traffic manager, CDN, anycast hoặc BGP, chuyển traffic có thể dựa trên health policy, route advertisement hoặc weight. Cần:
+With global traffic managers, CDNs, anycast, or BGP, steering relies on health policies, route advertisements, or weights. Ensure:
 
-- Xác minh health check đủ sâu và không chỉ trả TCP open.
-- Kiểm tra route propagation và traffic distribution.
-- Đánh giá asymmetric routing, egress IP, firewall allowlists và return path.
-- Tránh thay đổi BGP/route rộng khi không có network authority.
-- Kiểm tra client cohort thực tế, không chỉ control portal.
+- Health checks verify deep functionality, not merely TCP open.
+- Check route propagation and traffic distribution.
+- Account for asymmetric routing, egress IPs, firewall allowlists, and return paths.
+- Avoid broad BGP/route edits without network authority.
+- Verify real client cohorts rather than relying solely on control portals.
 
-## 11. Database promotion và recovery point
+## 11. Database Promotion and Recovery Points
 
-### 11.1. Trước promotion
+### 11.1. Pre-Promotion
 
-Data authority phải xác nhận:
+Data authority must confirm:
 
-- Primary/source còn reachable từ đâu và có thể đang nhận write không.
-- Replica nào có recovery point tốt nhất và trạng thái apply.
-- Replication lag/last received/last applied position.
-- Các commit acknowledged gần thời điểm lỗi có thể mất không.
-- Replication channel có gap hoặc corruption không.
-- Có backup/log đủ để recover nếu replica không dùng được không.
-- Fencing mechanism đã enforce và có bằng chứng.
-- Quorum/leader/lease semantics của engine.
-- Application có thể kết nối endpoint/writer mới không.
+- Where primary/source remains reachable and whether it might still accept writes.
+- Which replica holds the best recovery point and apply state.
+- Replication lag / last received / last applied positions.
+- Whether recently acknowledged commits risk loss.
+- Whether replication channels show gaps or corruption.
+- Whether backups/logs suffice if replicas are unusable.
+- Proof fencing is enforced.
+- Engine quorum/leader/lease semantics.
+- Whether apps can connect to the new writer endpoint.
 
-### 11.2. Asynchronous replication
+### 11.2. Asynchronous Replication
 
-Trong asynchronous replication, source có thể xác nhận commit trước khi target nhận/apply. Khi source mất đột ngột:
+In asynchronous replication, source commits may acknowledge before targets receive/apply them. On sudden source loss:
 
-- Target có thể thiếu các transaction gần nhất.
-- Replication lag có thể được đo theo time, bytes hoặc log position.
-- Mất dữ liệu thực tế phụ thuộc write rate và trạng thái network/replica.
-- Một con số lag ở dashboard có thể stale hoặc không đại diện transaction đã commit cuối cùng.
+- Targets may miss the latest transactions.
+- Replication lag may be reported in time, bytes, or log positions.
+- Real data loss depends on write rate and network/replica state.
+- A dashboard lag number may be stale or fail to reflect the last committed transaction.
 
-Không tuyên bố RPO đạt chỉ từ một metric lag. So log position/commit metadata và semantics của engine.
+Never claim RPO compliance from a single lag graph. Check log positions/commit metadata and engine semantics.
 
-### 11.3. Synchronous replication và quorum
+### 11.3. Synchronous Replication and Quorum
 
-Synchronous replication có thể giảm nguy cơ mất commit nhưng phụ thuộc topology, quorum, acknowledgment semantics và failure handling. Một số cấu hình yêu cầu replica xác nhận durable write; cấu hình khác chỉ xác nhận nhận log hoặc có quorum theo protocol riêng. Đọc guarantee của database thực tế, không suy từ chữ “sync”.
+Synchronous replication reduces lost commits yet depends on topology, quorum, acknowledgment semantics, and failure behavior. Some configs require durable replica writes; others acknowledge log receipt or engine-specific quorum. Read the actual database guarantees rather than assuming from the word "sync."
 
-### 11.4. Promotion, fencing và endpoint
+### 11.4. Promotion, Fencing, and Endpoints
 
-Sau khi promote:
+Post-promotion:
 
-- Xác minh target là writer duy nhất.
-- Source cũ không thể ghi hoặc được giữ cô lập.
-- Endpoint/service discovery trỏ tới writer mới.
-- Connection pool/client DNS cache được xử lý theo runbook.
-- Schema/DDL/migration state không diverge.
-- Replication về phía cũ được quản lý; không tự động reverse replication trước khi kiểm tra.
-- Transaction smoke test có idempotency và đối chiếu commit.
+- Verify target is the sole writer.
+- Ensure old source cannot write or remains isolated.
+- Point endpoints/service discovery to the new writer.
+- Clear/refresh connection pools and client DNS caches per runbook.
+- Keep schema/DDL/migration state aligned.
+- Manage replication back toward the old source; never auto-enable reverse replication before inspecting state.
+- Run idempotent transaction smoke tests and verify commits.
 
-### 11.5. Không có recovery point đáng tin
+### 11.5. When No Trustworthy Recovery Point Exists
 
-Nếu replica lỗi hoặc recovery point không rõ:
+If replicas fail or recovery points are unclear:
 
-- Không giả vờ đạt RPO.
-- Gọi Data authority/Business authority.
-- Đánh giá restore từ backup/log và thời gian cần thiết.
-- Cân nhắc read-only/degraded mode.
-- Thông báo rõ khả năng mất dữ liệu và phạm vi chưa xác minh.
-- Ghi decision log và approval trước khi mở write ở target.
+- Never pretend RPO is met.
+- Engage Data authority and Business authority.
+- Assess backup/log restore feasibility and duration.
+- Consider read-only/degraded mode.
+- State potential data loss and unverified scope transparently.
+- Log decisions and approvals before opening writes on the target.
 
-## 12. Queue, event và background worker trong failover
+## 12. Queues, Events, and Background Workers During Failover
 
-### 12.1. Ownership và duplicate processing
+### 12.1. Ownership and Duplicate Processing
 
-Queue/event systems có thể giao message ít nhất một lần. Khi source và target cùng chạy consumer, một message có thể được xử lý hai lần. Cần:
+Queue/event systems commonly guarantee at-least-once delivery. Running consumers simultaneously in source and target processes messages twice. Require:
 
-- Fence consumer group hoặc xác nhận source consumer dừng.
-- Xác định offset/sequence/partition owner.
-- Bảo đảm idempotency key và dedupe store có sẵn tại target.
-- Kiểm tra visibility timeout, retry policy và dead-letter.
-- Không reset offset chỉ để “làm queue xanh”.
-- Giữ ordering theo key/partition nếu business yêu cầu.
+- Fencing consumer groups or confirming source consumers stopped.
+- Pinpointing committed offsets/sequences/partition owners.
+- Ensuring idempotency keys and dedupe stores are ready in target.
+- Checking visibility timeouts, retry policies, and dead-letter queues.
+- Never resetting offsets merely to "turn queues green."
+- Preserving per-key/partition ordering where business logic requires it.
 
-### 12.2. Background jobs và singleton tasks
+### 12.2. Background Jobs and Singleton Tasks
 
-Các tác vụ như billing, settlement, report generation, email, scheduler, leader worker hoặc cleanup cần ownership rõ. Chuyển app traffic mà để scheduler cũ chạy có thể tạo side effects kép.
+Jobs like billing, settlement, report generation, emails, schedulers, leader workers, or cleanup need explicit ownership. Shifting app traffic while leaving old schedulers running triggers duplicate side effects.
 
-### 12.3. Replay và reconciliation
+### 12.3. Replay and Reconciliation
 
-Trước khi replay backlog:
+Before replaying backlogs:
 
-- Xác định transaction đã commit nhưng message chưa ACK.
-- Dùng idempotency và deduplication.
-- Kiểm tra consumer lag, oldest age và DLQ.
-- Thử với cohort nhỏ.
-- Data owner xác minh số lượng và business invariant.
-- Theo dõi downstream rate limit/capacity.
+- Identify transactions committed in DB whose queue messages were never ACKed.
+- Enforce idempotency and deduplication.
+- Inspect consumer lag, oldest message age, and DLQs.
+- Test on a small cohort first.
+- Have Data owners verify counts and business invariants.
+- Watch downstream rate limits/capacity.
 
-## 13. Capacity và overload tại region đích
+## 13. Capacity and Overload in the Target Region
 
-Region dự phòng có thể chạy ở capacity thấp. Khi nhận 100% traffic:
+Standby regions often run scaled down. Receiving 100% traffic can trigger:
 
-- CPU/memory, connection pool và DB IOPS có thể quá tải.
-- Egress, NAT ports, bandwidth, load balancer quota và IP capacity có thể cạn.
-- Autoscaler có thể không scale vì quota, image pull hoặc control API.
-- Shared dependencies như KMS, identity hoặc third-party API có rate limit.
-- Cache cold-start tạo spike tới database/origin.
-- Retry storm làm tăng tải gấp nhiều lần traffic ban đầu.
+- Exhausted CPU/memory, connection pools, and DB IOPS.
+- Depleted egress, NAT ports, bandwidth, LB quotas, and IP pools.
+- Autoscaler failures due to quotas, image pulls, or control API limits.
+- Rate limits on shared KMS, identity, or third-party APIs.
+- Cache cold-starts spiking DB/origin load.
+- Retry storms multiplying initial traffic load.
 
-### 13.1. Capacity gate
+### 13.1. Capacity Gate
 
-| Thành phần | Kiểm tra |
+| Component | Checks |
 | --- | --- |
-| Compute | N+1/N-1, node count, CPU/memory, quota, autoscaling |
-| Database | Connections, IOPS, storage, CPU, replica apply, lock/transaction |
+| Compute | N+1/N-1, node counts, CPU/memory, quotas, autoscaling |
+| Database | Connections, IOPS, storage, CPU, replica apply, locks/transactions |
 | Network | Bandwidth, NAT/conntrack, egress, firewall and LB limits |
-| Queue | Partition count, consumer capacity, retention and backlog |
-| Cache | Warm-up, hit rate, eviction, origin load |
-| Third-party | Rate limits, IP allowlist, callback endpoints |
+| Queues | Partition counts, consumer capacity, retention, and backlog |
+| Caches | Warm-up, hit rates, evictions, origin load |
+| Third-party | Rate limits, IP allowlists, callback endpoints |
 | Observability | Ingest capacity, alert routing, log volume |
-| Cost guardrail | Burst capacity and DR cost authority |
+| Cost guardrails | Burst capacity and DR spend authority |
 
-### 13.2. Load shedding và degraded mode
+### 13.2. Load Shedding and Degraded Mode
 
-Nếu target không đủ capacity, Service owner có thể:
+If target lacks full capacity, Service owners may:
 
-- Ưu tiên critical user journeys.
-- Tắt non-critical background work.
-- Giới hạn expensive reports/search/export.
-- Bật queue/backpressure với durability rõ.
-- Giới hạn request rate hoặc concurrency.
-- Dùng read-only mode khi write safety chưa được bảo đảm.
-- Tạm hoãn các job không thiết yếu.
+- Prioritize critical user journeys.
+- Disable non-critical background jobs.
+- Limit expensive reports/searches/exports.
+- Queue/backpressure with clear durability.
+- Cap request rates or concurrency.
+- Use read-only mode if write safety is unverified.
+- Defer non-essential batch jobs.
 
-Mọi degraded mode cần thông báo rõ và có owner khôi phục chức năng sau incident.
+Every degraded mode must be communicated clearly with an owner assigned to restore full features post-incident.
 
-## 14. Security, identity, secrets và keys
+## 14. Security, Identity, Secrets, and Keys
 
-Regional failover có thể thay đổi source IP, workload identity, network path và key locality. Xác minh:
+Regional failover alters source IPs, workload identities, network paths, and key locality. Verify:
 
-- Operator access và break-glass có hoạt động mà không phụ thuộc source region.
-- IAM roles/policies và workload identity được cấu hình ở target.
-- KMS key có thể dùng tại region đích và policy cho phép đúng principal.
-- Secret manager/replication có đủ secret version và audit.
-- TLS certificate, trust bundle, mTLS identities và DNS names phù hợp.
-- Third-party allowlists/callback URLs đã cập nhật.
-- Security monitoring và audit logs có thể truy cập.
-- Không mở rộng quyền hoặc tắt security control chỉ để làm traffic chuyển được.
+- Operator access and break-glass work independently of the source region.
+- IAM roles/policies and workload identities are configured in target.
+- KMS keys are usable in target and policies grant the right principals.
+- Secret managers/replication hold current secret versions and audits.
+- TLS certificates, trust bundles, mTLS identities, and DNS names match.
+- Third-party IP allowlists/callback URLs are updated.
+- Security monitoring and audit logs remain accessible.
+- Never broaden privileges or disable security controls just to force traffic through.
 
-Nếu key hoặc identity bị compromise, failover không được mang credential bị nghi ngờ sang region mới mà chưa có Security authority đánh giá.
+If keys or identities are compromised, never carry suspect credentials into the standby region without Security authority review.
 
-## 15. Khi control plane của region nguồn cũng bị lỗi
+## 15. When the Source Region Control Plane Also Fails
 
-Một regional incident có thể làm management API không truy cập được dù workload còn chạy. Cần phân biệt:
+A regional incident can break management APIs while workloads stay running. Distinguish:
 
-- Data plane còn phục vụ nhưng không thể scale/repair.
-- Control plane lỗi khiến không thể thay đổi LB/DNS/database settings.
-- Regional service status không đại diện tenant-specific resource.
-- Cloud global control plane có thể dùng được dù regional endpoint lỗi, hoặc ngược lại.
-- API timeout có thể xảy ra sau khi operation đã thành công.
+- Data plane still serving yet unable to scale/repair.
+- Control plane down blocking LB/DNS/DB changes.
+- Regional service status not reflecting tenant-specific resources.
+- Cloud global control plane working while regional endpoints fail, or vice versa.
+- API timeouts occurring after operations already succeeded.
 
-### 15.1. Quy tắc xử lý
+### 15.1. Handling Rules
 
-- Dùng provider operation IDs và audit/status trước khi retry.
-- Không tạo resource trùng do client timeout.
-- Kiểm tra target region có control path và quota độc lập không.
-- Chuẩn bị break-glass đã được phê duyệt.
-- Không thực hiện thao tác thủ công ngoài runbook chỉ vì console không truy cập được.
-- Duy trì incident bridge, runbook và status channel ngoài failure domain.
+- Check provider operation IDs and audits/statuses before retrying.
+- Avoid creating duplicate resources from client timeouts.
+- Verify target region has independent control paths and quotas.
+- Keep approved break-glass ready.
+- Avoid ad-hoc off-runbook commands merely because consoles are unreachable.
+- Maintain incident bridges, runbooks, and status channels outside the failure domain.
 
-## 16. Vai trò và giao tiếp giữa Infrastructure và Data
+## 16. Roles and Communication Between Infrastructure and Data
 
-### 16.1. Hai nhóm có đầu ra khác nhau
+### 16.1. Two Groups with Distinct Outputs
 
-**Infrastructure** chịu trách nhiệm chứng minh target region có thể chạy dịch vụ:
+**Infrastructure** proves the target region can run the service:
 
-- Network, compute, platform, storage plumbing, IAM integration, keys/secrets access.
-- Traffic steering, DNS/LB, certificate và capacity.
-- Monitoring/paging và external connectivity.
+- Networking, compute, platform, storage plumbing, IAM integration, key/secret access.
+- Traffic steering, DNS/LBs, certificates, and capacity.
+- Monitoring/paging and external connectivity.
 
-**Data** chịu trách nhiệm chứng minh target region có thể phục vụ dữ liệu đúng:
+**Data** proves the target region can serve accurate data:
 
-- Recovery point, replication lag, consistency và data integrity.
-- Writer ownership, fencing, quorum và promotion.
-- Queue offsets, duplicate/replay và schema compatibility.
-- Backup/restore, reconciliation và data validation.
+- Recovery point, replication lag, consistency, and data integrity.
+- Writer ownership, fencing, quorum, and promotion.
+- Queue offsets, duplicates/replay, and schema compatibility.
+- Backups/restores, reconciliation, and data validation.
 
-Hai nhóm cần trao đổi qua một contract rõ: Infrastructure không mở write path trước khi Data xác nhận writer; Data không promote nếu Infrastructure chưa xác minh target có network/identity/storage đủ điều kiện.
+Both groups operate under an explicit contract: Infrastructure never opens write traffic before Data confirms the writer; Data never promotes until Infrastructure verifies target networking/identity/storage meet preconditions.
 
-### 16.2. Read-back giữa workstreams
+### 16.2. Workstream Read-Back
 
-Mỗi checkpoint, owner báo:
+At every checkpoint, owners report:
 
-- Trạng thái: READY / NOT READY / UNKNOWN / BLOCKED.
-- Bằng chứng và thời điểm đo.
-- Phạm vi: region, AZ, service, tenant, shard.
-- Rủi ro và điều kiện còn thiếu.
-- Người có quyền chấp thuận.
-- Thời gian cập nhật tiếp theo.
+- Status: READY / NOT READY / UNKNOWN / BLOCKED.
+- Evidence and measurement timestamp.
+- Scope: region, AZ, service, tenant, shard.
+- Risks and missing preconditions.
+- Approving authority.
+- Next update timestamp.
 
-Không dùng “xong rồi” nếu chưa có evidence và owner xác nhận.
+Never accept "it's done" without evidence and owner confirmation.
 
-### 16.3. Decision gate mẫu
+### 16.3. Sample Decision Gates
 
-| Gate | Infrastructure | Data | IC/Authority |
+| Gate | Infrastructure | Data | IC / Authority |
 | --- | --- | --- | --- |
-| G1: target reachable | Network/compute/identity path | Replica reachable | IC ghi nhận |
-| G2: data safe to promote | Target storage/network ready | Recovery point, fencing, quorum | Data authority approve |
-| G3: application ready | LB/ingress/cert/capacity | Writer endpoint, schema, queue | Service owner approve |
-| G4: traffic canary | Traffic policy/monitoring | Transaction correctness | IC/change authority approve |
-| G5: expand traffic | Capacity and dependency headroom | Lag/backlog/consistency stable | IC tiếp tục hoặc dừng |
-| G6: recovery declared | Platform/observability healthy | Data validated | Authority/IC theo policy |
+| G1: target reachable | Network/compute/identity path | Replica reachable | IC records |
+| G2: data safe to promote | Target storage/network ready | Recovery point, fencing, quorum | Data authority approves |
+| G3: application ready | LB/ingress/certs/capacity | Writer endpoint, schema, queues | Service owner approves |
+| G4: traffic canary | Traffic policy/monitoring | Transaction correctness | IC/change authority approves |
+| G5: expand traffic | Capacity and dependency headroom | Lag/backlog/consistency steady | IC continues or stops |
+| G6: recovery declared | Platform/observability healthy | Data validated | Authority/IC per policy |
 
-## 17. Runbook thực hiện failover theo checkpoint
+## 17. Checkpoint-Based Failover Runbook
 
-### 17.1. Trước failover
+### 17.1. Pre-Failover
 
-1. Mở incident, ACK responder và xác lập IC.
-2. Xác định user impact, failure domain và provider status.
-3. Ghi RTO/RPO theo từng capability.
-4. Gọi Infrastructure, Data, Application, Security và Communications.
-5. Kiểm tra source region có còn nhận write/traffic không.
-6. Kiểm tra target region, shared dependencies và capacity.
-7. Thu thập replication lag/recovery point và xác định Data authority.
-8. Chuẩn bị decision packet, approval và change record.
-9. Chuẩn bị customer update và degraded mode.
-10. Xác định stop conditions và đường rollback/forward recovery.
+1. Open incident, ACK responder, and establish IC.
+2. Identify user impact, failure domain, and provider status.
+3. Log RTO/RPO by capability.
+4. Engage Infrastructure, Data, Application, Security, and Communications.
+5. Check whether source region still accepts writes/traffic.
+6. Check target region, shared dependencies, and capacity.
+7. Gather replication lag/recovery point and engage Data authority.
+8. Prepare decision packet, approvals, and change record.
+9. Prepare customer updates and degraded modes.
+10. Define stop conditions and rollback/forward-recovery paths.
 
-### 17.2. Khi thực hiện
+### 17.2. During Execution
 
-1. Authority tuyên bố failover theo policy.
-2. Source write được freeze/fence theo cơ chế đã kiểm chứng.
-3. Data owner xác minh recovery point và chấp thuận promotion.
-4. DBA/operator promote target theo runbook của engine.
-5. Infrastructure xác minh network, identity, keys, secrets, compute, ingress và LB.
-6. Application owner xác minh config/schema/dependency.
-7. Queue/scheduler/worker ownership được chuyển có kiểm soát.
-8. Internal synthetic và business smoke tests được chạy.
-9. Chuyển traffic canary, quan sát guardrails.
-10. Mở rộng theo giai đoạn và ghi mốc quyết định.
+1. Authority declares failover per policy.
+2. Source writes frozen/fenced via verified mechanism.
+3. Data owner verifies recovery point and approves promotion.
+4. DBA/operator promotes target per engine runbook.
+5. Infrastructure confirms networking, identity, keys, secrets, compute, ingress, and LBs.
+6. Application owner verifies configs/schemas/dependencies.
+7. Queue/scheduler/worker ownership transfers under control.
+8. Internal synthetics and business smoke tests execute.
+9. Canary traffic shifts while watching guardrails.
+10. Expand in stages and log decision milestones.
 
-### 17.3. Sau failover
+### 17.3. Post-Failover
 
-1. Xác minh public và internal user journeys.
-2. Kiểm tra writer duy nhất, replication, commit và data invariants.
-3. Kiểm tra queue backlog, retry, DLQ và duplicate.
-4. Kiểm tra capacity, latency, error rate và dependency.
-5. Kiểm tra monitoring, paging, logs/traces và support ownership.
-6. Gửi status update về phạm vi đã phục hồi và RPO thực tế.
-7. Ghi các chức năng degraded và owner.
-8. Bảo vệ source region khỏi tự động quay lại nhận write.
-9. Lập kế hoạch vận hành tạm thời và failback riêng.
-10. Handover qua ca với read-back/ACK.
+1. Verify public and internal user journeys.
+2. Verify single writer, replication, commits, and data invariants.
+3. Check queue backlogs, retries, DLQs, and duplicates.
+4. Check capacity, latency, error rates, and dependencies.
+5. Check monitoring, paging, logs/traces, and support ownership.
+6. Send status update detailing restored scope and actual RPO.
+7. Record degraded features and their owners.
+8. Protect the source region against automatically resuming writes.
+9. Plan interim operations and separate failback.
+10. Complete shift handover with read-back/ACK.
 
-## 18. Failback: quay lại region nguồn
+## 18. Failback: Returning to the Source Region
 
-Failback là một incident/change riêng có mức rủi ro tương đương hoặc cao hơn failover. Không tự động quay lại ngay khi provider báo region nguồn healthy.
+Failback is a separate incident/change carrying equal or higher risk than failover. Never fail back automatically the instant a provider marks the source region healthy.
 
-### 18.1. Điều kiện trước failback
+### 18.1. Pre-Failback Preconditions
 
-- Root cause tại source region đã được khắc phục hoặc có biện pháp containment.
-- Source infrastructure, network, identity, keys, secrets và capacity đã được xác minh.
-- Data replication từ target về source đã hoàn tất hoặc đạt điểm được Data authority chấp nhận.
-- Schema/version tương thích.
-- Queue offsets và background worker ownership có kế hoạch.
-- Source không còn writer cũ hoặc trạng thái stale.
-- Có maintenance/change window và authority.
-- Có rollback/forward recovery nếu failback gặp lỗi.
+- Source-region root cause fixed or reliably contained.
+- Source infrastructure, networking, identity, keys, secrets, and capacity verified.
+- Data replication from target back to source caught up or accepted by Data authority.
+- Schemas/versions compatible.
+- Queue offsets and background worker ownership planned.
+- No stale writer or stale state left in source.
+- Maintenance/change window and approvals secured.
+- Rollback/forward-recovery plan ready if failback breaks.
 
-### 18.2. Trình tự failback
+### 18.2. Failback Sequence
 
-1. Duy trì target làm writer/source of truth.
-2. Khôi phục source region ở trạng thái không nhận write.
-3. Thiết lập replication từ target về source theo engine-supported procedure.
-4. Xác minh lag, consistency và recovery point.
-5. Fence writer ở target theo protocol trước khi promote source.
-6. Data authority xác nhận source có thể nhận write.
-7. Cập nhật endpoint/traffic từng bước.
-8. Chạy canary, transaction, queue và capacity validation.
-9. Mở rộng traffic, theo dõi cả hai region.
-10. Chỉ decommission/cleanup tài nguyên tạm khi có owner và approval.
+1. Keep target as active writer/source of truth.
+2. Recover source region in a non-writable standby state.
+3. Establish replication from target to source per engine-supported procedures.
+4. Verify lag, consistency, and recovery point.
+5. Fence target writer per protocol before promoting source.
+6. Data authority confirms source may accept writes.
+7. Shift endpoints/traffic incrementally.
+8. Run canary, transaction, queue, and capacity validation.
+9. Expand traffic while monitoring both regions.
+10. Decommission/clean up temporary target resources only with owner and approval.
 
-### 18.3. Khi nào nên chưa failback?
+### 18.3. When to Defer Failback?
 
-- Source region vẫn chập chờn.
-- Data divergence chưa giải quyết.
-- Replication reverse chưa ổn định.
-- Target đang có traffic/capacity tốt và business không yêu cầu chuyển gấp.
-- Rủi ro chuyển lại cao hơn lợi ích.
-- Chưa có đủ người/authority để điều phối.
+- Source region remains unstable.
+- Data divergence unresolved.
+- Reverse replication unstable.
+- Target handles traffic/capacity smoothly and business does not demand rushing back.
+- Cost/risk of switching back outweighs benefits.
+- Insufficient staffing/authority to coordinate safely.
 
-Có thể vận hành tạm tại target region lâu hơn dự kiến nếu security, cost, compliance và capacity được authority chấp thuận. Ghi rõ đây là trạng thái DR operating mode, có owner và ngày review.
+A service may run temporarily in the target region longer than planned if security, cost, compliance, and capacity are authorized. Mark this explicitly as **DR operating mode** with an owner and review date.
 
-## 19. Rollback, stop conditions và forward recovery
+## 19. Rollback, Stop Conditions, and Forward Recovery
 
-### 19.1. Stop conditions
+### 19.1. Stop Conditions
 
-Dừng mở rộng traffic nếu:
+Halt traffic expansion if:
 
-- Writer ownership không rõ hoặc source có thể tiếp tục ghi.
-- Recovery point vượt RPO và chưa được authority chấp nhận.
-- Transaction/data correctness fail.
-- mTLS/identity/authorization lỗi.
-- Target capacity hoặc dependency headroom không đủ.
-- Error rate/latency tăng vượt guardrail.
-- Queue duplicate/replay tạo side effect.
-- Observability không đủ để đánh giá trạng thái.
-- Provider/control operation có trạng thái không xác định.
+- Writer ownership turns ambiguous or source may still be writing.
+- Recovery point exceeds RPO without authority approval.
+- Transaction/data correctness fails.
+- mTLS/identity/authorization fails.
+- Target capacity or dependency headroom runs short.
+- Error rate/latency breaches guardrails.
+- Queue duplicates/replay cause bad side effects.
+- Observability cannot assess system state.
+- Provider/control operations enter unknown states.
 
-### 19.2. Rollback có thể không đơn giản
+### 19.2. Rollback Is Not Always Simple
 
-Sau khi target đã nhận write, chuyển traffic về source không phải rollback đơn thuần. Source có thể stale. Việc quay lại có thể cần reverse replication, fencing và promotion mới. Nếu không thể quay lại an toàn, chọn **forward recovery** tại target: sửa lỗi trên region đang làm source of truth.
+Once the target accepts writes, shifting traffic back to source is not a trivial rollback—the source is now stale. Returning requires reverse replication, fencing, and re-promotion. When returning safely is impossible, use **forward recovery** in the target region: fix faults where the current source of truth lives.
 
-### 19.3. Change record
+### 19.3. Change Record
 
-Mỗi change phải ghi:
+Every change logs:
 
-- Giả thuyết, evidence và mục tiêu.
-- Scope, service, region, tenant và blast radius.
-- Approver, một operator và observer.
-- Baseline, canary và stop condition.
-- Rollback/forward recovery.
-- Kết quả sau change và mốc cập nhật.
+- Hypothesis, evidence, and goal.
+- Scope, service, region, tenant, and blast radius.
+- Approver, one operator, and observer.
+- Baseline, canary, and stop conditions.
+- Rollback/forward-recovery plan.
+- Post-change outcome and next checkpoint.
 
-## 20. Xác minh recovery end-to-end
+## 20. End-to-End Recovery Verification
 
-### 20.1. Không dừng ở health check
+### 20.1. Do Not Stop at Health Checks
 
-Health check có thể chỉ kiểm tra process/port. Recovery cần kiểm tra:
+Health checks often test only a process/port. Recovery requires verifying:
 
-| Lớp | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| DNS/traffic | Resolver answers, routing, client cohort và traffic distribution |
-| TLS/security | Certificate, SNI, trust, mTLS, IAM, token |
-| Application | Login, checkout, API, business transaction |
-| Database | Writer, commit, consistency, replication và integrity |
-| Queue | Consumer ownership, offsets, backlog, DLQ, duplicate |
-| Storage | Read/write, checksum, encryption key, object/version |
+| DNS/traffic | Resolver answers, routing, client cohorts, and traffic split |
+| TLS/security | Certificates, SNI, trust, mTLS, IAM, tokens |
+| Application | Logins, checkouts, APIs, business transactions |
+| Database | Writer, commits, consistency, replication, and integrity |
+| Queues | Consumer ownership, offsets, backlog, DLQ, duplicates |
+| Storage | Reads/writes, checksums, encryption keys, objects/versions |
 | Capacity | CPU/memory, DB connections, IOPS, egress, quotas |
-| Observability | Metrics/logs/traces, synthetic, paging, alert ACK |
-| Operations | Runbook, access, provider ticket, support owner |
-| Business | Critical journey, customer cohort, reconciliation |
+| Observability | Metrics/logs/traces, synthetics, paging, alert ACKs |
+| Operations | Runbooks, access, provider tickets, support owners |
+| Business | Critical journeys, customer cohorts, reconciliation |
 
-### 20.2. Mốc trạng thái
+### 20.2. Status Milestones
 
-- **Prepared:** target được chuẩn bị, chưa nhận production traffic.
-- **Failover in progress:** chuyển ownership/traffic đang diễn ra.
-- **Mitigated:** impact đã giảm theo tiêu chí, có thể còn degraded capability hoặc RPO work.
-- **Recovered:** critical user journeys, data integrity và operational controls đạt policy.
-- **Fully restored:** redundancy, replication, monitoring, capacity và intended architecture đã khôi phục; failback có thể là change riêng.
-- **DR operating mode:** target tiếp tục chạy thay source trong thời gian kéo dài, có authority, owner và review date.
+- **Prepared:** target readied, not yet taking production traffic.
+- **Failover in progress:** ownership/traffic switch underway.
+- **Mitigated:** impact dropped per criteria; degraded features or RPO work may persist.
+- **Recovered:** critical user journeys, data integrity, and operational controls meet policy.
+- **Fully restored:** redundancy, replication, monitoring, capacity, and intended topology restored; failback may be a separate change.
+- **DR operating mode:** target runs instead of source long-term, with authority, owner, and review date.
 
-Không tuyên bố “fully restored” chỉ vì traffic đã chạy ở target.
+Never claim "fully restored" solely because traffic moved to target.
 
-## 21. Observability và bằng chứng độc lập trong regional incident
+## 21. Observability and Independent Evidence in Regional Incidents
 
-Khi region nguồn lỗi, monitoring đặt trong region đó có thể mất cùng hệ thống. Cần:
+When the source region fails, monitoring hosted inside it often fails alongside. Maintain:
 
-- Synthetic từ nhiều region/provider/network.
-- Client-side telemetry theo cohort.
+- Synthetics from multiple regions/providers/networks.
+- Client-side telemetry by cohort.
 - Cloud provider regional/global status.
 - LB/global traffic metrics.
-- Database replication telemetry ở target.
-- Independent DNS probes và authoritative/recursive measurements.
-- Node/host telemetry được forward ra failure domain khác.
-- Paging/bridge ngoài region nguồn.
-- Logs/audit có timestamp UTC và nguồn thời gian đáng tin.
+- Database replication telemetry in target.
+- Independent DNS probes and authoritative/recursive measurements.
+- Node/host telemetry forwarded out of the failure domain.
+- Paging/bridges outside the source region.
+- Audit logs stamped in UTC with trusted time sources.
 
-Nếu không có telemetry, ghi `unknown/unobservable`, không ghi healthy. So timestamp và clock skew trước khi kết hợp logs từ nhiều region.
+If telemetry is missing, log `unknown/unobservable`—never "healthy." Check timestamps and clock skew before correlating cross-region logs.
 
-## 22. Case study A: Region nguồn mất data plane, target warm standby
+## 22. Case Study A: Source Region Loses Data Plane, Warm Standby Target
 
-**Bối cảnh giả định:** Một API và transactional database phục vụ từ Region A. Sự cố network/storage khiến phần lớn request ở A thất bại. Region B có warm standby và asynchronous replica. Đây là ví dụ đào tạo, không mô tả một hệ thống thật.
+**Hypothetical scenario:** An API and transactional DB serve from Region A. A network/storage fault breaks most requests in A. Region B runs warm standby with an asynchronous replica. This is a training example, not a real system.
 
 ### 22.1. Timeline
 
-| Thời điểm ICT | Bằng chứng | Quyết định/diễn giải |
+| Time ICT | Evidence | Decisions / Interpretation |
 | --- | --- | --- |
-| **09:00** | External synthetic ở A tăng timeout; B health tốt | Xác nhận user impact và target ban đầu |
-| **09:04** | LB ở A mất nhiều healthy targets | Data-plane impact rộng |
-| **09:08** | Provider báo regional network degradation, ETA chưa rõ | IC mở Infrastructure/Data workstreams |
-| **09:12** | DB replica B có lag 70 giây; policy RPO 5 phút | Chưa promotion; Data xác minh position và commit |
-| **09:18** | Source A còn một số writer connection | Cần fence, tránh hai writer |
-| **09:24** | DR authority phê duyệt failover có điều kiện; Data authority chấp nhận recovery point và ghi nhận exposure | Quyết định có record |
-| **09:30** | Source writer fenced; Data xác minh target replica | Promotion được phép |
-| **09:36** | Target B promote thành writer duy nhất | Data path nội bộ được thử |
-| **09:42** | Ingress/cert/egress/identity ở B đạt smoke test | Infrastructure READY |
-| **09:48** | 1% canary traffic chuyển B | Theo dõi SLI và transaction |
-| **10:00** | Error rate/latency ổn, queue lag tăng nhẹ nhưng trong guardrail | Mở rộng theo batch |
-| **10:15** | Critical journey đạt; Data reconciliation tiếp tục | Mitigated/recovered theo policy, chưa fully restored |
+| **09:00** | External synthetics in A spike timeouts; B healthy | Confirm user impact and initial target health |
+| **09:04** | LB in A loses many healthy targets | Broad data-plane impact |
+| **09:08** | Provider reports regional network degradation, no ETA | IC opens Infrastructure/Data workstreams |
+| **09:12** | Target DB replica B lags 70s; RPO policy is 5m | Hold promotion; Data checks log position and commits |
+| **09:18** | Source A retains active writer connections | Must fence to prevent dual writers |
+| **09:24** | DR authority approves conditional failover; Data authority accepts recovery point and logs exposure | Decision recorded |
+| **09:30** | Source writer fenced; Data verifies target replica | Promotion cleared |
+| **09:36** | Target B promoted as sole writer | Internal data path tested |
+| **09:42** | B ingress/certs/egress/identity pass smoke tests | Infrastructure READY |
+| **09:48** | 1% canary traffic shifted to B | Watch SLIs and transactions |
+| **10:00** | Error rate/latency stable, queue lag ticks up within guardrails | Expand in batches |
+| **10:15** | Critical journeys pass; Data reconciliation continues | Mitigated/recovered per policy, not yet fully restored |
 
-### 22.2. Điều phối
+### 22.2. Coordination
 
-- IC điều phối, DR authority phê duyệt, Data authority chấp nhận recovery point.
-- Infrastructure chỉ chuyển traffic sau khi Data xác nhận writer/fencing.
-- Application kiểm tra schema/config/dependency.
-- Communications thông báo rõ dữ liệu có nguy cơ mất trong replication lag và trạng thái thực tế.
-- Scribe ghi từng mốc và operator.
+- IC coordinates, DR authority approves, Data authority accepts recovery point.
+- Infrastructure shifts traffic only after Data confirms writer/fencing.
+- Application validates schemas/configs/dependencies.
+- Communications transparently shares replication-lag exposure risk and actual state.
+- Scribe logs every gate and operator.
 
-### 22.3. Bài học
+### 22.3. Lessons Learned
 
-- Target health không chứng minh dữ liệu mới nhất đã replicate.
-- Source region còn một writer connection là lý do phải fencing.
-- Traffic shift sau promotion, không chạy song song với writer ambiguity.
-- RPO exposure phải được nói rõ và được authority chấp nhận.
-- Queue và data reconciliation có thể còn việc sau khi user journey phục hồi.
+- Target health does not prove latest data replicated.
+- Lingering source writer connections are why fencing is mandatory.
+- Traffic shifts follow promotion rather than running amid writer ambiguity.
+- RPO exposure must be explicit and authority-approved.
+- Queues and data reconciliation often continue after user journeys recover.
 
-## 23. Case study B: Control plane region nguồn lỗi nhưng data plane còn phục vụ
+## 23. Case Study B: Source Control Plane Fails While Data Plane Still Serves
 
-**Bối cảnh giả định:** Management API của Region A không truy cập được. Workload, database và LB hiện hữu vẫn phục vụ; HPA và khả năng repair/scale bị hạn chế. Region B có thể chạy nhưng chưa cần nhận traffic.
+**Hypothetical scenario:** Region A management APIs go unreachable. Existing workloads, databases, and LBs keep serving; HPA and repair/scaling are blocked. Region B can run yet does not yet need traffic.
 
-### 23.1. Cách đánh giá
+### 23.1. Assessment
 
-- Synthetic/client SLI ở A còn tốt.
-- LB/backend metrics và database transactions còn tốt.
-- Control API, autoscaler và provisioning lỗi.
-- Capacity headroom ở A đang giảm.
-- Region B target readiness và data replication được xác minh độc lập.
-- Provider chưa có ETA chắc chắn.
+- Synthetics/client SLIs in A remain healthy.
+- LB/backend metrics and DB transactions stay healthy.
+- Control APIs, autoscaler, and provisioning fail.
+- Capacity headroom in A is gradually tightening.
+- Region B readiness and data replication are verified independently.
+- Provider gives no firm ETA.
 
-### 23.2. Quyết định
+### 23.2. Decision
 
-Không failover chỉ vì control plane lỗi. IC và authority đánh giá recovery risk, headroom và khả năng một lỗi thứ hai làm sập data plane. Chuẩn bị B, nhưng giữ traffic tại A cho đến khi trigger/policy được đáp ứng hoặc authority quyết định khác. Nếu failover, vẫn phải kiểm tra writer/fencing và recovery point.
+Do not fail over solely for a control-plane outage. The IC and authority assess recovery risk, headroom, and whether a second fault would drop the data plane. Keep B warm/ready while holding traffic in A unless policy triggers fire or authority decides otherwise. If failing over later, still verify writer/fencing and recovery point.
 
-### 23.3. Bài học
+### 23.3. Lessons Learned
 
-Một regional control-plane incident có thể cần incident management và DR readiness mà chưa cần traffic failover. Chuyển region khi data plane vẫn ổn có thể thêm rủi ro DNS, replication và capacity không cần thiết.
+A regional control-plane outage may warrant incident management and DR readiness without immediate traffic failover. Switching regions while the data plane stays healthy can add unnecessary DNS, replication, and capacity risk.
 
-## 24. Case study C: Failover thành công về traffic nhưng dữ liệu không an toàn
+## 24. Case Study C: Traffic Failover Succeeds Yet Data Is Unsafe
 
-**Bối cảnh giả định:** Traffic được chuyển sang Region B khi A không phản hồi. Source A thực tế vẫn có một số application worker ghi vào database. B được promote nhưng không có fencing xác thực. Sau đó network partition hồi phục, hai phía đều nhận write.
+**Hypothetical scenario:** Traffic moved to Region B when A stopped answering. Source A actually kept several app workers writing to its database. B was promoted without verified fencing. Later, the network partition healed and both sides accepted writes.
 
-### 24.1. Tín hiệu
+### 24.1. Signals
 
-- Cùng business key có hai phiên bản cập nhật.
-- Audit log cho thấy hai writer/epoch trong cùng khoảng thời gian.
-- Replication channel báo conflict hoặc divergence.
-- Queue consumer chạy ở cả A và B.
-- Customer thấy kết quả không nhất quán.
+- Same business key holds two conflicting versions.
+- Audit logs show two writers/epochs overlapping in time.
+- Replication channel throws conflicts or divergence.
+- Queue consumers ran in both A and B.
+- Customers observe inconsistent results.
 
-### 24.2. Ứng phó
+### 24.2. Response
 
-1. IC gọi Data/Security authority ngay và dừng mở rộng traffic.
-2. Data owner xác định writer, epoch, thời điểm divergence và phạm vi dữ liệu.
-3. Fence một phía theo protocol đã xác minh; không tự chọn bản ghi mới hơn chỉ theo timestamp.
-4. Giữ evidence, backup/snapshot và transaction logs.
-5. Xác định source of truth theo business invariant và commit semantics.
-6. Lập reconciliation plan có kiểm thử và approval.
-7. Kiểm tra queue/consumer duplicate và idempotency.
-8. Chỉ mở write khi có một writer hợp lệ và data authority chấp thuận.
-9. Thông báo chính xác phạm vi dữ liệu có thể sai/mất.
-10. Postmortem tập trung vào fencing/decision gate và kiểm thử.
+1. IC engages Data/Security authorities immediately and halts traffic expansion.
+2. Data owner identifies writers, epochs, divergence timestamp, and data scope.
+3. Fence one side via verified protocol; never pick the "newer" record by wall-clock timestamp alone.
+4. Preserve evidence, backups/snapshots, and transaction logs.
+5. Determine source of truth via business invariants and commit semantics.
+6. Build a tested, approved reconciliation plan.
+7. Check queue/consumer duplicates and idempotency.
+8. Re-open writes only with one valid writer and Data authority sign-off.
+9. Communicate accurately about potentially corrupt/lost data scope.
+10. Focus postmortem on fencing/decision gates and drill gaps.
 
-### 24.3. Bài học
+### 24.3. Lessons Learned
 
-Traffic availability không thể thay thế data integrity. Fencing phải được xác minh trước promotion; không coi network partition là bằng chứng writer cũ đã dừng.
+Traffic availability cannot compensate for broken data integrity. Fencing must be verified before promotion; never treat a network partition as proof the old writer stopped.
 
-## 25. Truyền thông và cập nhật stakeholders
+## 25. Stakeholder Communications and Updates
 
-### 25.1. Nội dung cập nhật cần có
+### 25.1. Required Content
 
-- Incident ID, thời điểm và timezone.
-- Dịch vụ, region, user journey và cohort bị ảnh hưởng.
-- Điều đã xác minh, điều chưa biết và độ tin cậy.
-- RTO/RPO mục tiêu và recovery point nếu Data authority đã chấp nhận công bố.
-- Quyết định failover/failback và authority.
-- Tình trạng traffic, data, capacity và degraded features.
-- Hành động đang thực hiện, owner và thời điểm cập nhật tiếp theo.
+- Incident ID, timestamp, and timezone.
+- Affected services, regions, user journeys, and cohorts.
+- Verified facts, unknowns, and confidence levels.
+- Target RTO/RPO and recovery point if approved by Data authority for disclosure.
+- Failover/failback decisions and authorities.
+- Status of traffic, data, capacity, and degraded features.
+- Ongoing actions, owners, and next update time.
 
-### 25.2. Mẫu cập nhật trước khi failover
+### 25.2. Pre-Failover Update Template
 
-> **[INC-EXAMPLE-830 | Regional service disruption | 09:20 ICT]** Một phần giao dịch tại Region A đang thất bại do sự cố network/storage. Region B hiện có hạ tầng dự phòng và đang được kiểm tra cùng nhóm Infrastructure và Data. Database replica tại B có độ trễ cần xác minh; chưa chuyển quyền ghi hoặc traffic production. Incident Commander đang phối hợp DR authority và Data authority để quyết định theo RTO/RPO và tính toàn vẹn dữ liệu. Cập nhật tiếp theo sẽ được gửi theo mốc đã công bố.
+> **[INC-EXAMPLE-830 | Regional service disruption | 09:20 ICT]** A subset of transactions in Region A is failing due to network/storage issues. Standby infrastructure in Region B is currently under readiness verification by Infrastructure and Data teams. The database replica in B shows replication lag requiring validation; write authority and production traffic have not yet moved. The Incident Commander is coordinating DR and Data authorities to decide based on RTO/RPO and data integrity. Next update on the announced schedule.
 
-### 25.3. Mẫu cập nhật sau failover
+### 25.3. Post-Failover Update Template
 
-> **[INC-EXAMPLE-830 | Regional failover | 10:05 ICT]** Dịch vụ đã chuyển một phần traffic sang Region B sau khi Data team xác nhận writer duy nhất và recovery point được authority chấp thuận. Các giao dịch kiểm thử quan trọng đang thành công; đội tiếp tục theo dõi latency, queue backlog, capacity và đối chiếu dữ liệu. Một số chức năng nền vẫn ở chế độ hạn chế. Chúng tôi chưa tuyên bố fully restored và sẽ cập nhật sau vòng xác minh tiếp theo.
+> **[INC-EXAMPLE-830 | Regional failover | 10:05 ICT]** Partial service traffic has shifted to Region B after the Data team confirmed a single active writer and an authority-approved recovery point. Key validation transactions are succeeding; teams continue monitoring latency, queue backlog, capacity, and data reconciliation. Certain background functions remain in degraded mode. We have not yet declared fully restored and will update after the next verification cycle.
 
-Không đưa số liệu RPO, dữ liệu mất hoặc thời gian phục hồi dự kiến ra ngoài khi chưa được owner/authority xác nhận.
+Never release RPO exposure numbers, data loss figures, or ETAs externally before owners/authorities confirm them.
 
-## 26. Handover và quản lý ca trực
+## 26. Handover and Shift Management
 
-Regional failover có thể kéo dài qua nhiều ca. Handover phải bao gồm:
+Regional failovers often span multiple shifts. Handovers must cover:
 
-- IC hiện tại, backup, next IC và ACK.
-- Region source/target, traffic split và writer owner.
-- Recovery point, RPO exposure, replication lag và fencing status.
-- Queue ownership, consumer offsets và background jobs.
+- Current IC, backup, incoming IC, and ACK.
+- Source/target regions, traffic split, and writer owner.
+- Recovery point, RPO exposure, replication lag, and fencing status.
+- Queue ownership, consumer offsets, and background jobs.
 - Capacity, dependency limits, third-party allowlists.
-- Open changes, operation IDs, stop conditions và rollback/forward plan.
-- Provider tickets, authority decisions và next update time.
-- Monitoring coverage, alerts mới và escalation path.
-- Customer communications và điều chưa được công bố.
-- Việc còn mở, owner, deadline và read-back.
+- Open changes, operation IDs, stop conditions, and rollback/forward plans.
+- Provider tickets, authority decisions, and next update time.
+- Monitoring coverage, new alerts, and escalation paths.
+- Customer communications and undisclosed items.
+- Open work, owners, deadlines, and read-back.
 
-Người nhận ca phải đọc lại các rủi ro critical, đặc biệt writer ownership, source fencing và recovery point.
+The incoming shift must read back critical risks—especially writer ownership, source fencing, and recovery point.
 
-## 27. Runbook mẫu: regional failover
+## 27. Sample Runbook: Regional Failover
 
 ~~~markdown
 # Regional failover runbook — <service>
 
-## 1. Incident context
+## 1. Incident Context
 - Incident ID / severity / start time (UTC):
 - Source region / target region:
-- User journeys / tenants / regions affected:
+- Affected user journeys / tenants / regions:
 - IC / backup / technical lead / scribe:
 - DR authority / Data authority / Security approver:
 - RTO / RPO by capability:
 - Provider status / support ticket:
 
-## 2. Source region
+## 2. Source Region
 - Data plane status:
 - Control plane status:
 - Current writer/leader and source fencing:
@@ -1028,22 +1028,22 @@ Người nhận ca phải đọc lại các rủi ro critical, đặc biệt wri
 - Recovery estimate and confidence:
 - Observability limitations:
 
-## 3. Target infrastructure
-- Network / route / firewall / egress:
-- Compute / cluster / quota / capacity:
+## 3. Target Infrastructure
+- Network / routes / firewalls / egress:
+- Compute / clusters / quotas / capacity:
 - LB / ingress / DNS / traffic manager:
 - IAM / KMS / secrets / certificates:
-- Images / config / schema / external allowlists:
-- Monitoring / paging / synthetic:
+- Images / configs / schemas / external allowlists:
+- Monitoring / paging / synthetics:
 
-## 4. Target data
-- Database engine / replica / replication mode:
+## 4. Target Data
+- Database engine / replicas / replication mode:
 - Last received/applied position:
 - Replication lag and last acknowledged commit:
 - Recovery point and estimated RPO exposure:
 - Quorum / writer lease / fencing evidence:
-- Queue offsets / consumer ownership / DLQ:
-- Object replication / checksum / backup:
+- Queue offsets / consumer ownership / DLQs:
+- Object replication / checksums / backups:
 - Data authority approval:
 
 ## 5. Decision
@@ -1059,33 +1059,33 @@ Người nhận ca phải đọc lại các rủi ro critical, đặc biệt wri
 - Target promoted / single writer verified:
 - Infrastructure READY:
 - Application and dependency smoke tests:
-- Internal synthetic:
-- Canary traffic stage and result:
+- Internal synthetics:
+- Canary traffic stage and outcome:
 - Expansion approval:
 - Queue/scheduler ownership transferred:
 
-## 7. Recovery and handover
+## 7. Recovery and Handover
 - Business transactions and data integrity:
 - Traffic distribution / latency / errors:
-- Capacity / backlog / dependency:
+- Capacity / backlog / dependencies:
 - Mitigated / recovered / fully restored / DR operating mode:
 - Remaining data reconciliation:
 - Failback owner and prerequisites:
-- Open risks / owner / due date:
+- Open risks / owners / due dates:
 - Next IC read-back and ACK:
 
 ## 8. Postmortem
-- Timeline, evidence and decision log:
+- Timeline, evidence, and decision log:
 - RTO/RPO achieved:
 - Fencing/replication/traffic lessons:
 - Runbook/drill improvements:
-- Action owner, due date and retest:
+- Action owners, due dates, and retests:
 ~~~
 
-## 28. Pseudo-policy cho failover
+## 28. Failover Pseudo-Policy
 
 ~~~yaml
-# PSEUDO-POLICY — minh họa học tập, không phải cấu hình triển khai.
+# PSEUDO-POLICY — learning illustration, not deployable config.
 service_id: payments-api-production
 
 disaster_recovery:
@@ -1134,257 +1134,255 @@ communications:
   maintain_update_cadence_and_handover: true
 ~~~
 
-## 29. Ma trận diễn tập regional failover
+## 29. Regional Failover Drill Matrix
 
-Thực hiện bằng tabletop, staging, isolated sandbox hoặc production change window được phê duyệt. Không cố ý làm mất region production, tắt replication hoặc tạo split-brain thật để thử. Mỗi scenario phải có scope, blast radius, stop condition, rollback/forward-recovery, người điều phối và bằng chứng.
+Execute via tabletop, staging, isolated sandboxes, or approved production change windows. Never intentionally take down a production region, kill replication, or trigger live split-brain to test. Every scenario needs scope, blast radius, stop conditions, rollback/forward-recovery, a coordinator, and evidence.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **RF01** | Mất một AZ, region vẫn phục vụ | Không kích hoạt regional failover quá sớm; đánh giá N+1 |
-| **RF02** | Regional data plane outage | IC xác định impact và mở đúng workstreams |
-| **RF03** | Regional control plane outage, workload còn phục vụ | Đánh giá recovery risk và giữ data path an toàn |
-| **RF04** | Provider ETA vượt RTO | Decision packet và DR authority được kích hoạt |
-| **RF05** | Region target thiếu quota compute | Phát hiện trước traffic shift, có capacity plan |
-| **RF06** | Target network route/egress chưa đủ | Chặn readiness gate trước khi mở traffic |
-| **RF07** | IAM/KMS là shared dependency | Xác minh target độc lập và key access |
-| **RF08** | DNS control API lỗi nhưng serving còn tốt | Dùng đường traffic steering dự phòng đã duyệt |
-| **RF09** | DNS TTL/cache khiến client chuyển chậm | Đo resolver/client cohorts và existing connections |
-| **RF10** | Global LB health check quá nông | Dùng business synthetic trước khi chuyển |
-| **RF11** | Target database replica lag vượt RPO | Data authority không promote khi chưa chấp nhận |
-| **RF12** | Async replica có commit chưa replicate | Ghi RPO exposure và quyết định rõ |
-| **RF13** | Sync replication mất quorum | Không ép promote hoặc thay quorum thiếu hiểu biết |
-| **RF14** | Source region vẫn có writer sau network partition | Fencing được xác minh trước target promotion |
-| **RF15** | Hai region cùng nhận write | Dừng mở traffic, bảo vệ evidence và xử lý split-brain |
-| **RF16** | Source region phục hồi khi target đã nhận write | Không tự động failback; giữ target làm source of truth |
-| **RF17** | Queue consumers chạy ở cả hai region | Fencing/offset ownership và idempotency được kiểm tra |
-| **RF18** | Retry storm sau failover | Backpressure, dedupe và downstream protection |
-| **RF19** | Background scheduler chạy kép | Singleton ownership được chuyển có kiểm soát |
-| **RF20** | Object replication lag và delete markers | Data owner đánh giá version/checksum và recovery |
-| **RF21** | Search index stale nhưng database đúng | Rebuild/reindex theo source of truth |
-| **RF22** | Target certificate/SNI không khớp hostname | TLS/mTLS được xác minh trước public traffic |
-| **RF23** | Third-party allowlist chỉ cho source IP cũ | Egress/callback dependencies được kiểm tra |
-| **RF24** | Container image registry ở source region mất | Target có artifact/digest và supply chain path |
-| **RF25** | Secret manager không truy cập được từ target | Workload identity/secret fallback được kiểm tra |
-| **RF26** | Monitoring/paging nằm trong source region | Independent telemetry và bridge hoạt động |
-| **RF27** | Clock skew giữa hai region | Token/certificate/log timeline được xác minh |
-| **RF28** | Region target warm standby quá tải ở 100% traffic | Load shedding/capacity plan đạt |
-| **RF29** | Database promotion thành công nhưng app schema không tương thích | Application/Data gate ngăn mở traffic |
-| **RF30** | Backup restore khi replica không dùng được | Restore point, checksum, key và RPO được chứng minh |
-| **RF31** | Control API timeout sau operation thành công | Operation ID/resource state được kiểm tra trước retry |
-| **RF32** | Operator mất quyền khi source region down | Break-glass access có approval và audit |
-| **RF33** | Security compromise cùng lúc với regional outage | Security authority và credential rotation được phối hợp |
-| **RF34** | Failback khi source vừa phục hồi nhưng chưa ổn định | Giữ target, không chuyển lại quá sớm |
-| **RF35** | Reverse replication có lag/divergence | Data authority xác nhận recovery point trước failback |
-| **RF36** | Traffic shift làm tăng latency/5xx | Canary stop condition và forward recovery được thực hiện |
-| **RF37** | Client giữ connection tới source sau DNS change | Existing connection behavior được đo và xử lý |
-| **RF38** | Nhiều business capability phụ thuộc cùng database | Dependency graph và thứ tự phục hồi rõ |
-| **RF39** | Incident kéo dài qua nhiều ca | Handover writer, RPO, traffic split, risks và ACK |
-| **RF40** | Một Sev1 khác xảy ra trong lúc failover | Backup/responder nhận alert và IC giữ coverage |
-| **RF41** | Data reconciliation phát hiện duplicate/lost event | Owner, evidence và replay/idempotency plan rõ |
-| **RF42** | Region target có capacity nhưng downstream rate limit thấp | Third-party/dependency capacity gate đạt |
-| **RF43** | RTO đạt nhưng RPO không đạt | Status không che giấu data exposure, authority chấp nhận |
-| **RF44** | Traffic đã chuyển nhưng alert route vẫn về source | Paging/observability ownership chuyển đúng |
-| **RF45** | Postmortem và retest regional failover | Action có owner, deadline và evidence drill |
+| **RF01** | One AZ lost, region keeps serving | Avoid premature regional failover; evaluate N+1 |
+| **RF02** | Regional data-plane outage | IC scopes impact and opens right workstreams |
+| **RF03** | Regional control-plane outage, workloads still serve | Assess recovery risk and keep data path safe |
+| **RF04** | Provider ETA exceeds RTO | Decision packet and DR authority engaged |
+| **RF05** | Target region lacks compute quota | Caught pre-traffic shift; capacity plan applied |
+| **RF06** | Target network routes/egress incomplete | Readiness gate blocks opening traffic |
+| **RF07** | IAM/KMS is a shared dependency | Verify target independence and key access |
+| **RF08** | DNS control API fails while serving holds | Use approved backup traffic steering |
+| **RF09** | DNS TTL/cache slows client shift | Track resolver/client cohorts and persistent connections |
+| **RF10** | Global LB health check too shallow | Run business synthetics before shifting |
+| **RF11** | Target DB replica lag exceeds RPO | Data authority blocks promotion until accepted |
+| **RF12** | Async replica misses unreplicated commits | Log RPO exposure and explicit decision |
+| **RF13** | Sync replication loses quorum | Avoid blind promotion or naive quorum edits |
+| **RF14** | Source retains writer after network partition | Fencing verified prior to target promotion |
+| **RF15** | Both regions accept writes | Halt traffic expansion, preserve evidence, handle split-brain |
+| **RF16** | Source recovers after target accepted writes | Do not auto-failback; retain target as source of truth |
+| **RF17** | Queue consumers run in both regions | Fencing/offset ownership and idempotency verified |
+| **RF18** | Retry storm post-failover | Backpressure, dedupe, and downstream protection |
+| **RF19** | Duplicate background schedulers run | Singleton ownership transferred cleanly |
+| **RF20** | Object replication lag and delete markers | Data owner evaluates versions/checksums and recovery |
+| **RF21** | Search index stale while DB accurate | Rebuild/reindex from source of truth |
+| **RF22** | Target cert/SNI mismatches hostname | TLS/mTLS verified before public traffic |
+| **RF23** | Third-party allowlist pins old source IP | Egress/callback dependencies verified |
+| **RF24** | Container image registry in source region lost | Target has artifacts/digests and supply-chain path |
+| **RF25** | Secret manager unreachable from target | Workload identity/secret fallback verified |
+| **RF26** | Monitoring/paging lives inside source region | Independent telemetry and bridges operate |
+| **RF27** | Clock skew between regions | Tokens/certificates/log timelines verified |
+| **RF28** | Warm standby target overloads at 100% traffic | Load shedding/capacity plan passes |
+| **RF29** | DB promotion succeeds yet app schema incompatible | App/Data gate blocks opening traffic |
+| **RF30** | Backup restore when replicas unusable | Restore point, checksums, keys, and RPO proven |
+| **RF31** | Control API times out after succeeding | Operation ID/resource state checked before retry |
+| **RF32** | Operators locked out when source region fails | Break-glass access works with approval and audit |
+| **RF33** | Security compromise coincides with regional outage | Security authority and credential rotation coordinated |
+| **RF34** | Failback attempted while source still unstable | Keep target; avoid premature return |
+| **RF35** | Reverse replication shows lag/divergence | Data authority confirms recovery point prior to failback |
+| **RF36** | Traffic shift spikes latency/5xx | Canary stop conditions and forward recovery execute |
+| **RF37** | Clients hold connections to source post-DNS cutover | Existing connection behavior measured and handled |
+| **RF38** | Multiple business capabilities share one DB | Dependency graph and recovery sequence clear |
+| **RF39** | Incident spans multiple shifts | Handover of writer, RPO, traffic split, risks, and ACK |
+| **RF40** | Concurrent Sev1 arrives during failover | Backup catches new alert; IC maintains coverage |
+| **RF41** | Data reconciliation finds duplicate/lost events | Owner, evidence, and replay/idempotency plan clear |
+| **RF42** | Target has capacity yet downstream rate limits are tight | Third-party/dependency capacity gate passes |
+| **RF43** | RTO met while RPO missed | Status never hides data exposure; authority approves |
+| **RF44** | Traffic shifted yet alerts still route to source | Paging/observability ownership moves cleanly |
+| **RF45** | Postmortem and regional failover retest | Actions have owners, deadlines, and drill evidence |
 
-### 29.1. Bằng chứng phải lưu
+### 29.1. Evidence to Preserve
 
-- Scenario ID, service, region, environment và approval.
-- Timeline UTC, incident roles, ACK và authority decisions.
-- Source/target infrastructure readiness và failure domain.
-- RTO/RPO mục tiêu, actual recovery point, replication lag và RPO exposure.
-- Fencing evidence, writer epoch/lease/quorum và promotion result.
-- DNS/LB/route, traffic percentage, canary metrics và stop condition.
-- Transaction correctness, queue offsets, duplicates, backlog và reconciliation.
-- Capacity, external dependencies, IAM/KMS/secrets và observability.
-- PASS/FAIL/BLOCKED, open risks, owner, due date và retest.
+- Scenario ID, service, regions, environment, and approvals.
+- UTC timeline, incident roles, ACKs, and authority decisions.
+- Source/target infrastructure readiness and failure domains.
+- Target RTO/RPO, actual recovery point, replication lag, and RPO exposure.
+- Fencing evidence, writer epoch/lease/quorum, and promotion outcome.
+- DNS/LB/routes, traffic percentages, canary metrics, and stop conditions.
+- Transaction correctness, queue offsets, duplicates, backlog, and reconciliation.
+- Capacity, external dependencies, IAM/KMS/secrets, and observability.
+- PASS/FAIL/BLOCKED, open risks, owners, due dates, and retests.
 
-## 30. Chỉ số đánh giá năng lực DR
+## 30. Metrics for Evaluating DR Capability
 
-| Chỉ số | Mục đích | Giới hạn |
+| Metric | Purpose | Limitations |
 | --- | --- | --- |
-| **RTO achieved by capability** | Đo thời gian phục hồi theo business journey | Cần định nghĩa start/end |
-| **RPO achieved by data class** | Đo mức mất dữ liệu thực tế | Cần recovery point và commit semantics |
-| **Failover decision time** | Đo thời gian có decision packet/authority | Không khuyến khích quyết định vội khi thiếu dữ liệu |
-| **Target readiness coverage** | Đo dependency/capacity sẵn sàng | Checklist xanh cần evidence thực |
-| **Replication lag at decision** | Đo exposure lúc promotion | Một metric có thể stale/không đại diện commit |
-| **Writer fencing verification** | Đo khả năng ngăn split-brain | Phải test theo semantics thực |
-| **Traffic shift convergence** | Đo thời gian client thực sự chuyển | DNS cache/connection giữ có thể khác |
-| **Business transaction success** | Xác minh phục vụ thực | Cần cohort/region đại diện |
-| **Queue recovery time** | Đo backlog/consumer trở lại | Không chỉ nhìn queue depth |
-| **Target capacity headroom** | Đánh giá chịu tải sau failover | Phải load test theo peak |
-| **Failback completion and safety** | Đo khả năng quay lại có kiểm soát | Failback không phải lúc nào cũng cần ngay |
-| **Independent observability coverage** | Đo khả năng quan sát khi source region down | Nguồn có thể cùng failure domain |
-| **Decision log completeness** | Kiểm tra authority/operator/evidence | Có record không đồng nghĩa decision đúng |
-| **Drill retest closure** | Đảm bảo action đã được kiểm chứng | Ticket đóng chưa phải evidence |
+| **RTO achieved by capability** | Measure recovery time per business journey | Requires explicit start/end definitions |
+| **RPO achieved by data class** | Measure actual data loss | Needs recovery point and commit semantics |
+| **Failover decision time** | Time to assemble decision packet/authority | Never incentivize rushing with missing data |
+| **Target readiness coverage** | Measure dependency/capacity readiness | Green checklists need real evidence |
+| **Replication lag at decision** | Measure exposure at promotion | Single metric can be stale or miss last commits |
+| **Writer fencing verification** | Measure split-brain prevention | Must test against real semantics |
+| **Traffic shift convergence** | Time until clients actually switch | DNS caches/open connections vary |
+| **Business transaction success** | Verify real serving | Needs representative cohorts/regions |
+| **Queue recovery time** | Measure backlog/consumer restoration | Look beyond raw queue depth |
+| **Target capacity headroom** | Assess post-failover load survival | Must load-test at peak |
+| **Failback completion and safety** | Measure controlled return | Failback is not always immediately necessary |
+| **Independent observability coverage** | Measure visibility when source is down | Sources may share failure domain |
+| **Decision log completeness** | Audit authority/operators/evidence | Records do not guarantee decisions were optimal |
+| **Drill retest closure** | Confirm actions were validated | Closed tickets alone are not evidence |
 
-### 30.1. Báo cáo riêng service và data recovery
+### 30.1. Report Service and Data Recovery Separately
 
-Không gộp tất cả thành một availability number. Báo cáo ít nhất:
+Never collapse everything into one availability figure. Report at minimum:
 
-- **Service availability:** user journeys có hoạt động ở target không?
-- **Data recovery:** recovery point, RPO exposure, integrity và reconciliation ra sao?
-- **Operational readiness:** capacity, security, monitoring, support và failback còn gì?
-- **DR state:** prepared, failover in progress, mitigated, recovered, fully restored hay DR operating mode?
+- **Service availability:** do user journeys work in target?
+- **Data recovery:** recovery point, RPO exposure, integrity, and reconciliation?
+- **Operational readiness:** capacity, security, monitoring, support, and failback?
+- **DR state:** prepared, failover in progress, mitigated, recovered, fully restored, or DR operating mode?
 
-## 31. Postmortem không đổ lỗi
+## 31. Blameless Postmortem
 
-### 31.1. Câu hỏi điều tra
+### 31.1. Investigation Questions
 
-1. Trigger failover có được phát hiện và phân cấp đúng không?
-2. Provider ETA và recovery confidence có đủ để ra quyết định?
-3. Region target có shared dependency nào cùng failure domain?
-4. RTO/RPO được định nghĩa theo business capability và data class chưa?
-5. Replication lag/recovery point có đáng tin và được Data authority chấp nhận?
-6. Source writer đã được fence bằng cơ chế nào, evidence ra sao?
-7. Queue consumer, scheduler và background jobs có ownership rõ?
-8. Traffic shift có kiểm tra DNS cache, existing connection và third-party allowlist?
-9. Target capacity có đủ peak load, cache warm-up và downstream limits?
-10. Identity, KMS, secrets, certificate và observability có độc lập?
-11. Có thao tác nào retry operation chưa rõ hoặc tạo split-brain risk?
-12. Failback có bị thực hiện sớm hoặc thiếu reverse replication?
-13. Customer communication có nêu đúng RPO exposure và degraded features?
-14. Handover có giữ nguyên writer ownership, traffic split và open risks?
-15. Action nào có owner, deadline và drill retest?
+1. Were failover triggers detected and triaged accurately?
+2. Were provider ETAs and recovery confidence solid enough for decisions?
+3. Did target region share any dependencies in the same failure domain?
+4. Were RTO/RPO defined per business capability and data class?
+5. Were replication lag/recovery points trustworthy and approved by Data authority?
+6. How was the source writer fenced, and what proved it?
+7. Did queue consumers, schedulers, and background jobs have clear ownership?
+8. Did traffic shifting account for DNS caches, persistent connections, and third-party allowlists?
+9. Did target capacity handle peak load, cache warm-up, and downstream limits?
+10. Were identity, KMS, secrets, certificates, and observability independent?
+11. Did any step retry unclear operations or introduce split-brain risk?
+12. Was failback attempted too soon or without reverse replication?
+13. Did customer communications accurately disclose RPO exposure and degraded features?
+14. Did shift handovers preserve writer ownership, traffic splits, and open risks?
+15. Which actions have owners, deadlines, and drill retests?
 
-### 31.2. Action items mẫu
+### 31.2. Sample Action Items
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Target quota không đủ | Capacity reservation và quota alert | RF05/28 |
-| Replication lag không gắn với RPO | Dashboard recovery point theo data class | RF11/12 |
-| Source writer chưa fence | Fencing mechanism và promotion gate | RF14/15 |
-| DNS change nhưng client vẫn tới source | Multi-vantage synthetic và connection tracking | RF08/09/37 |
-| Queue consumer chạy kép | Ownership/offset runbook và idempotency | RF17/19/41 |
-| KMS/IAM phụ thuộc source region | Target independence test | RF07/32 |
-| Monitoring cùng region | External synthetic và paging độc lập | RF26/44 |
-| Failback làm mất dữ liệu mới | Reverse replication + writer transfer drill | RF16/34/35 |
-| RTO đạt nhưng RPO vượt | Data authority decision record và communication template | RF43 |
-| Chưa có owner cho DR operating mode | Review date, cost/security owner và exit criteria | RF39 |
+| Target lacked quota | Capacity reservations and quota alerts | RF05/28 |
+| Replication lag disconnected from RPO | Per-data-class recovery-point dashboard | RF11/12 |
+| Source writer unfenced | Fencing mechanism and promotion gate | RF14/15 |
+| DNS changed yet clients kept hitting source | Multi-vantage synthetics and connection tracking | RF08/09/37 |
+| Duplicate queue consumers | Ownership/offset runbooks and idempotency | RF17/19/41 |
+| KMS/IAM tied to source region | Target independence test | RF07/32 |
+| Monitoring shared source region | Independent external synthetics and paging | RF26/44 |
+| Failback lost new data | Reverse replication + writer-transfer drill | RF16/34/35 |
+| RTO met yet RPO missed | Data authority decision record and comms template | RF43 |
+| No owner for DR operating mode | Review date, cost/security owners, and exit criteria | RF39 |
 
-Postmortem tập trung vào điều kiện hệ thống, dependency, decision gate và thông tin responder có tại thời điểm quyết định. Không quy lỗi cho cá nhân vì một dependency chưa có trong sơ đồ nếu tổ chức chưa cung cấp inventory hoặc công cụ để nhìn thấy nó.
+Postmortems focus on systemic conditions, dependencies, decision gates, and information available at decision time. Never blame individuals for missing an unmapped dependency if the organization lacked inventory or tooling to expose it.
 
-## 32. Bài thực hành: điều phối failover giữa Infrastructure và Data
+## 32. Practice Exercise: Coordinating Failover Between Infrastructure and Data
 
-### 32.1. Tình huống
+### 32.1. Scenario
 
-Một dịch vụ đặt hàng production chạy ở Region A với database primary, queue và Kubernetes cluster. Region B có warm standby và asynchronous database replica. Lúc **16:20 ICT**, sự cố regional network/storage xảy ra. Dữ liệu giả định:
+A production ordering service runs in Region A with a primary database, queue, and Kubernetes cluster. Region B holds a warm standby and asynchronous database replica. At **16:20 ICT**, a regional network/storage incident strikes. Hypothetical facts:
 
-- External synthetic ở A thất bại từ ba vantage points; B trả health check thành công.
-- Provider xác nhận degradation trong A nhưng chưa đưa ETA phục hồi.
-- Database primary A không truy cập được từ một số mạng; chưa chứng minh primary đã dừng nhận write hoàn toàn.
-- Replica B có lag 95 giây; policy RPO của đơn hàng là 60 giây.
-- Target B có đủ compute ở tải trung bình nhưng chưa kiểm tra peak capacity.
-- DNS TTL là 300 giây; một số client giữ connection lâu.
-- Queue consumer tại A chưa xác nhận đã dừng; B consumer đang standby.
-- KMS/key access ở B hoạt động; third-party payment allowlist chưa xác minh IP egress B.
-- Primary responder đã ACK; IC, Infrastructure lead, Data authority, App owner và Security SME tham gia.
+- External synthetics in A fail from three vantage points; B passes health checks.
+- Provider confirms degradation in A with no recovery ETA.
+- Primary database A is unreachable from several networks; it is not yet proven to have stopped all writes.
+- Replica B lags 95 seconds; order RPO policy is 60 seconds.
+- Target B has enough compute at average load yet peak capacity is untested.
+- DNS TTL is 300 seconds; some clients hold long-lived connections.
+- Source A queue consumers are not confirmed stopped; B consumers sit on standby.
+- KMS/key access in B works; third-party payment allowlist has not verified B's egress IPs.
+- Primary responder ACKed; IC, Infrastructure lead, Data authority, App owner, and Security SME are engaged.
 
-### 32.2. Câu hỏi
+### 32.2. Questions
 
-1. Health check của B có đủ để tuyên bố region B sẵn sàng nhận production không?
-2. Có thể promote replica B ngay khi lag 95 giây, trong khi RPO là 60 giây không?
-3. Vì sao cần xác minh primary A còn nhận write hay không?
-4. Ai có quyền chấp nhận RPO exposure nếu phải vượt 60 giây?
-5. Infrastructure cần xác minh những gì trước traffic shift?
-6. Data cần xác minh writer, recovery point, queue offsets và idempotency ra sao?
-7. Có thể chuyển traffic trước khi dừng/fence queue consumer A không?
-8. DNS TTL 300 giây và existing connections ảnh hưởng timeline như thế nào?
-9. Third-party payment allowlist có thể gây lỗi gì sau chuyển region?
-10. Nếu source A bất ngờ phục hồi sau khi B đã nhận write, có nên tự động quay lại không?
-11. Nêu stop conditions trước khi mở rộng traffic.
-12. Viết status update trước khi quyết định failover.
-13. Sau khi user journey phục hồi, cần những bằng chứng nào để tuyên bố recovered?
-14. Chọn ít nhất năm scenario RF phù hợp để retest.
+1. Is B's passing health check enough to declare Region B ready for production?
+2. Can replica B be promoted immediately when lag is 95s vs a 60s RPO?
+3. Why must we verify whether primary A can still accept writes?
+4. Who holds authority to accept RPO exposure if it must exceed 60 seconds?
+5. What must Infrastructure verify before shifting traffic?
+6. What must Data verify around writers, recovery points, queue offsets, and idempotency?
+7. Can traffic shift before stopping/fencing queue consumers in A?
+8. How do the 300-second DNS TTL and active connections affect the timeline?
+9. What failures might the third-party payment allowlist cause post-cutover?
+10. If source A unexpectedly recovers after B accepted writes, should traffic auto-failback?
+11. State stop conditions prior to expanding traffic.
+12. Draft a status update before deciding on failover.
+13. Once user journeys recover, what evidence is required to declare recovered?
+14. Select at least five relevant RF scenarios to retest.
 
-### 32.3. Gợi ý trả lời
+### 32.3. Suggested Solution Guide
 
-**1.** Không. Health check chỉ là một tín hiệu. Cần network/egress, identity, KMS, certificate, database writer, queue, app config, capacity, third-party allowlist và business synthetic.
+**1.** No. Health checks are only one signal. Verify networking/egress, identity, KMS, certificates, DB writer, queues, app config, capacity, third-party allowlists, and business synthetics.
 
-**2.** Không tự động. Lag 95 giây vượt RPO 60 giây. Data authority phải xác minh recovery point, khả năng giảm lag hoặc backup/log restore, rồi DR/business authority chấp nhận rủi ro bằng quyết định có record trước promotion.
+**2.** Not automatically. 95s lag exceeds the 60s RPO. Data authority must verify recovery points, catch-up feasibility, or backup/log restores, then DR/business authority must record risk acceptance before promotion.
 
-**3.** Vì network partition có thể khiến operator không truy cập được nhưng primary vẫn nhận write từ client/worker khác. Nếu B được promote khi A còn writer, split-brain có thể xảy ra.
+**3.** Because a network partition may block operator reachability while the primary still takes writes from other clients/workers. Promoting B while A writes risks split-brain.
 
-**4.** Data authority xác nhận data risk; DR/business authority chấp nhận tác động nghiệp vụ theo policy. IC điều phối và ghi quyết định, không tự chấp nhận thay họ.
+**4.** Data authority validates data risk; DR/business authority accepts business exposure per policy. The IC coordinates and logs the decision rather than approving on their behalf.
 
-**5.** Network route/egress/firewall, LB/DNS, compute quota/peak capacity, Kubernetes/CNI/CSI, identity, secrets/KMS, certificates, image registry, monitoring/paging và third-party allowlist.
+**5.** Network routes/egress/firewalls, LB/DNS, compute quotas/peak capacity, Kubernetes/CNI/CSI, identity, secrets/KMS, certificates, image registries, monitoring/paging, and third-party allowlists.
 
-**6.** Kiểm tra replication position/lag, last acknowledged commit, writer lease/quorum, fencing A, promote B thành writer duy nhất, queue ownership/offset và idempotency trước replay.
+**6.** Verify replication position/lag, last acknowledged commit, writer leases/quorum, fencing A, promoting B as sole writer, queue ownership/offsets, and idempotency before replay.
 
-**7.** Không nếu A consumer vẫn có thể xử lý message. Phải fence/stop ownership hoặc có protocol đảm bảo không duplicate side effects; kiểm tra consumer group và offsets.
+**7.** Not if A consumers can still process messages. Fence/stop ownership or enforce protocols preventing duplicate side effects; inspect consumer groups and offsets.
 
-**8.** Resolver cache có thể tiếp tục trỏ A tới hết TTL; connection hiện tại có thể giữ lâu hơn. Cần multi-vantage probes, drain/connection policy và theo dõi traffic distribution; TTL mới không xóa cache cũ.
+**8.** Resolver caches can keep pointing to A until TTL expires; open connections may persist even longer. Run multi-vantage probes, draining/connection policies, and watch traffic splits; lowering TTL now does not clear old caches.
 
-**9.** Payment provider có thể từ chối egress IP mới hoặc callback về endpoint cũ, khiến checkout thất bại dù nội bộ B khỏe.
+**9.** The payment provider may reject new egress IPs or send callbacks to old endpoints, failing checkouts even when B looks internally healthy.
 
-**10.** Không. B đã nhận write nên có thể là source of truth. Failback cần reverse replication, fencing, Data authority và change riêng.
+**10.** No. B has accepted writes and is the source of truth. Failback needs reverse replication, fencing, Data authority, and a separate change.
 
-**11.** Writer ambiguity, recovery point chưa được chấp nhận, target capacity thiếu, mTLS/identity fail, payment allowlist chưa hoạt động, queue consumer ownership không rõ, data integrity fail hoặc observability thiếu.
+**11.** Writer ambiguity, unaccepted recovery point, missing target capacity, mTLS/identity failures, unverified payment allowlist, unclear queue consumer ownership, data integrity failure, or lost observability.
 
-**12.** Ví dụ: “Đơn hàng tại Region A đang gặp lỗi kết nối diện rộng. Region B có warm standby và health check ban đầu thành công, nhưng database replica hiện có lag 95 giây so với mục tiêu RPO 60 giây; nhóm Data đang xác minh recovery point và khả năng fence writer nguồn. Infrastructure đang kiểm tra peak capacity, payment egress và traffic routing. Chưa chuyển quyền ghi hoặc production traffic; quyết định sẽ được đưa ra cùng DR/Data authority.”
+**12.** Example: "Orders in Region A are experiencing widespread connectivity failures. Region B warm standby passes initial health checks, yet its database replica currently lags 95 seconds against our 60-second RPO target; Data team is checking recovery points and source writer fencing. Infrastructure is verifying peak capacity, payment egress, and traffic routing. Neither write authority nor production traffic has moved; decisions will be made with DR/Data authorities."
 
-**13.** Business transactions, data correctness/recovery point, writer duy nhất, queue/backlog/duplicate, latency/error, capacity, payment callbacks, monitoring/paging và degraded feature list.
+**13.** Business transactions, data correctness/recovery point, sole writer, queues/backlog/duplicates, latency/errors, capacity, payment callbacks, monitoring/paging, and degraded feature lists.
 
-**14.** Ví dụ RF11, RF14, RF17, RF23, RF28, RF34, RF37 và RF43.
+**14.** E.g., RF11, RF14, RF17, RF23, RF28, RF34, RF37, and RF43.
 
-### 32.4. Tiêu chí đạt
+### 32.4. Passing Criteria
 
-Người học đạt khi:
+- Never equates health checks with target readiness.
+- Catches the 60s RPO breach and requires authority approval prior to promotion.
+- Verifies old writer and fencing before opening a new writer.
+- Coordinates Infrastructure/Data via readiness gates and evidence.
+- Accounts for queues, schedulers, third parties, DNS caches, and capacity.
+- Includes canaries, stop conditions, traffic validation, and failback plans.
+- Status updates separate verified facts, unknowns, and pending decisions.
 
-- Không đánh đồng health check với target readiness.
-- Nhận biết RPO 60 giây bị vượt và yêu cầu authority chấp nhận trước promotion.
-- Xác định writer cũ và fencing trước khi mở writer mới.
-- Điều phối Infrastructure/Data bằng readiness gates và evidence.
-- Tính đến queue, scheduler, third-party, DNS cache và capacity.
-- Có canary, stop conditions, traffic validation và failback plan.
-- Status update phân biệt điều đã xác minh, unknown và quyết định đang chờ.
+## 33. Regional Failover On-Call Checklist
 
-## 33. Checklist trực vận hành regional failover
+### Incident and Decision
 
-### Incident và quyết định
+- [ ] Incident ID, severity, start time/timezone, and primary/backup ACKs logged.
+- [ ] IC, Infrastructure lead, Data authority, Service owner, Security, and Communications assigned.
+- [ ] User impact, failure domain, provider status, and observability limits verified.
+- [ ] RTO/RPO by capability/data class recorded.
+- [ ] Decision packet includes evidence, authority, scope, operators, and change IDs.
+- [ ] Stop conditions and rollback/forward-recovery defined.
 
-- [ ] Incident ID, severity, start time/timezone và primary/backup ACK được ghi.
-- [ ] IC, Infrastructure lead, Data authority, Service owner, Security và Communications được phân vai.
-- [ ] User impact, failure domain, provider status và observability limitations được xác minh.
-- [ ] RTO/RPO theo capability/data class được ghi.
-- [ ] Decision packet có evidence, authority, scope, operator và change ID.
-- [ ] Stop conditions và rollback/forward-recovery được xác định.
+### Infrastructure Readiness
 
-### Infrastructure readiness
+- [ ] Network, routes, firewalls, NAT, egress, and private links ready.
+- [ ] Compute quotas, node pools, autoscalers, and peak capacity sufficient.
+- [ ] Kubernetes/platform, CNI/CSI, ingress/gateways, and storage paths healthy.
+- [ ] Images, artifacts, configs, secrets, IAM/KMS, and certificates accessible.
+- [ ] DNS/global LB/traffic manager and client behaviors verified.
+- [ ] Third-party allowlists, callbacks, and rate limits confirmed.
+- [ ] Independent monitoring, synthetics, alerting, paging, and incident bridge working.
 
-- [ ] Network, route, firewall, NAT, egress và private connectivity sẵn sàng.
-- [ ] Compute quota, node pool, autoscaler và peak capacity đủ.
-- [ ] Kubernetes/platform, CNI/CSI, ingress/gateway và storage path khỏe.
-- [ ] Images, artifact, config, secrets, IAM/KMS và certificates có thể truy cập.
-- [ ] DNS/global LB/traffic manager và client behavior được kiểm tra.
-- [ ] Third-party allowlists, callbacks và rate limits được xác minh.
-- [ ] Monitoring, synthetic, alerting, paging và incident bridge độc lập hoạt động.
+### Data Readiness
 
-### Data readiness
+- [ ] Current writer/leader and source region state determined.
+- [ ] Replication mode, lag, last applied/received positions, and recovery point recorded.
+- [ ] RPO exposure accepted by Data authority if applicable.
+- [ ] Source writer fenced before target promotion.
+- [ ] Target verified as sole writer or valid multi-writer protocol.
+- [ ] Backups, logs, checksums, encryption keys, and restore access checked.
+- [ ] Queue offsets, consumer ownership, duplicates/replay, and schedulers controlled.
+- [ ] Schemas, data invariants, idempotency, and reconciliation plans ready.
 
-- [ ] Current writer/leader và trạng thái source region được xác định.
-- [ ] Replication mode, lag, last applied/received position và recovery point được ghi.
-- [ ] RPO exposure được Data authority chấp nhận nếu có.
-- [ ] Source writer đã được fence trước target promotion.
-- [ ] Target là writer duy nhất hoặc multi-writer protocol được xác minh.
-- [ ] Backup, log, checksum, encryption key và restore access được kiểm tra.
-- [ ] Queue offsets, consumer ownership, duplicate/replay và scheduler được kiểm soát.
-- [ ] Schema, data invariant, idempotency và reconciliation plan sẵn sàng.
+### Traffic Shift and Recovery
 
-### Traffic shift và recovery
+- [ ] Internal smoke tests/business synthetics succeed.
+- [ ] Canary runs with guardrails and observer.
+- [ ] Traffic expands in stages with stop conditions.
+- [ ] DNS caches/active connections and traffic split monitored.
+- [ ] Transactions, data integrity, queue backlog, and duplicates verified.
+- [ ] Capacity, latency, errors, and downstream dependencies stable.
+- [ ] Mitigated/recovered/fully restored/DR operating mode distinguished.
+- [ ] Failback planned separately with reverse replication, fencing, and approvals.
+- [ ] Handover includes read-back/ACK, writer owner, traffic split, RPO exposure, and open risks.
+- [ ] Postmortem and drill retests have owners, deadlines, and evidence.
 
-- [ ] Internal smoke/business synthetic thành công.
-- [ ] Canary có guardrail và observer.
-- [ ] Traffic được mở rộng theo giai đoạn, có stop condition.
-- [ ] DNS cache/existing connections và traffic distribution được quan sát.
-- [ ] Transaction, data integrity, queue backlog và duplicate được xác minh.
-- [ ] Capacity, latency, errors và downstream dependencies ổn định.
-- [ ] Mitigated/recovered/fully restored/DR operating mode được phân biệt.
-- [ ] Failback là kế hoạch riêng, có reverse replication, fencing và approval.
-- [ ] Handover có read-back/ACK, writer owner, traffic split, RPO exposure và open risks.
-- [ ] Postmortem và drill retest có owner, deadline và evidence.
+## Summary
 
-## Tổng kết
+Regional failover is a coordinated operational and data decision—not merely flipping DNS or starting a cluster elsewhere. Infrastructure must prove the target region has networking, compute, identity, keys, secrets, certificates, capacity, and traffic paths ready. Data must verify replication, recovery points, RPO exposure, writer ownership, fencing, queue offsets, and integrity. The IC orchestrates workstreams, while DR/Data/Security authorities approve decisions within their remit.
 
-Regional failover là một quyết định vận hành và dữ liệu phối hợp, không chỉ là thay DNS hoặc bật cluster ở region khác. Infrastructure phải chứng minh region đích có network, compute, identity, keys, secrets, certificate, capacity và traffic path sẵn sàng. Data phải xác nhận replication, recovery point, RPO exposure, writer ownership, fencing, queue offsets và tính toàn vẹn. IC tổ chức các workstream, còn DR/Data/Security authority phê duyệt các quyết định thuộc quyền của họ.
-
-Trình tự đáng tin cậy là **xác định user impact và failure domain → đánh giá RTO/RPO và recovery estimate → chuẩn bị target cùng shared dependencies → xác minh recovery point và fence writer cũ → promote dữ liệu có authority → xác minh application/infrastructure → chuyển traffic canary → kiểm tra business transaction, data, queue, capacity và observability → mở rộng có guardrail → vận hành tại target và lập failback riêng**. Chỉ tuyên bố recovered khi dịch vụ và dữ liệu đều đạt tiêu chí; không để áp lực khôi phục traffic làm mờ quyền sở hữu dữ liệu hoặc nguy cơ split-brain.
+A reliable sequence is **determine user impact and failure domain → evaluate RTO/RPO and recovery estimates → ready target and shared dependencies → verify recovery point and fence old writer → promote data with authority → verify application/infrastructure → shift canary traffic → verify business transactions, data, queues, capacity, and observability → expand with guardrails → operate in target and plan failback separately**. Declare recovery only when both services and data satisfy criteria; never let traffic-restoration urgency obscure data ownership or split-brain risks.

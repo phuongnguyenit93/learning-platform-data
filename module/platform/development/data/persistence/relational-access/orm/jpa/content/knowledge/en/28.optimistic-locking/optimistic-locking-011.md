@@ -1,74 +1,74 @@
-# Kiểm thử hai giao dịch cập nhật cùng một entity trong JPA
+# Testing Two Concurrent Transactions Updating the Same Entity in JPA
 
-**Khóa lạc quan (optimistic locking)** giải quyết một vấn đề rất thực tế trong hệ thống nhiều người dùng: hai giao dịch cùng đọc một entity, cùng thay đổi dữ liệu và cố ghi vào database. Nếu không kiểm soát xung đột, bản cập nhật sau có thể ghi đè bản cập nhật trước mà người dùng không hay biết — một dạng **lost update**.
+**Optimistic locking** solves a very practical problem in multi-user systems: two transactions read the same entity, modify data, and try to write back to the database. Without conflict detection, the later update can overwrite the earlier update without anyone noticing—a form of **lost update**.
 
-Jakarta Persistence (JPA) hỗ trợ kiểm tra phiên bản entity bằng `@Version`. Để hiểu và sử dụng đúng cơ chế này, cần kiểm thử **hai giao dịch thật sự độc lập** cùng làm việc với một entity đã được versioned, thay vì chỉ gọi `find()` hai lần trong cùng một `EntityManager`.
+Jakarta Persistence (JPA) supports entity version checking via `@Version`. To understand and use this mechanism properly, you must test **two genuinely independent transactions** operating on a versioned entity, rather than calling `find()` twice within a single `EntityManager`.
 
-Bài học thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Khóa lạc quan**, tập trung vào **“Kiểm thử hai giao dịch cập nhật cùng một entity”**. Nội dung trình bày mô hình version, cách tổ chức hai persistence contexts, một bài integration test bằng JUnit 5, vị trí phát hiện `OptimisticLockException`, rollback, kiểm chứng trạng thái cuối cùng, test đa luồng, Spring transactions và các lỗi kiểm thử thường gặp.
+This lesson belongs to the **Data Persistence Relational Access ORM JPA** topic, chapter **Optimistic Locking**, focusing on **"Testing Two Transactions Updating the Same Entity"**. It covers the version model, structuring two persistence contexts, a JUnit 5 integration test, where `OptimisticLockException` surfaces, rollback, verifying final state, multi-threaded tests, Spring transactions, and common testing mistakes.
 
-**Kết quả cần chứng minh:** khi T1 và T2 cùng đọc phiên bản V, T1 ghi và commit trước, thì T2 không được âm thầm ghi đè dữ liệu bằng state chứa phiên bản V đã cũ.
+**Outcome to prove:** when T1 and T2 both read version V, and T1 writes and commits first, T2 must not silently overwrite the data using state carrying stale version V.
 
 ---
 
-## 1. Tình huống lost update
+## 1. The Lost Update Scenario
 
-Giả sử database có mặt hàng:
+Suppose the database contains an item:
 
 | id | sku | quantity | version |
 | ---: | --- | ---: | ---: |
 | 101 | SKU-A | 10 | 3 |
 
-Hai giao dịch:
+Two transactions:
 
 ~~~text
-Thời điểm     Giao dịch T1                Giao dịch T2
+Time          Transaction T1              Transaction T2
 ---------     ------------                ------------
-t1            Đọc quantity=10,
+t1            Reads quantity=10,
               version=3
 
-t2                                         Đọc quantity=10,
+t2                                         Reads quantity=10,
                                            version=3
 
-t3            Đổi quantity=15
+t3            Changes quantity=15
 
-t4                                         Đổi quantity=7
+t4                                         Changes quantity=7
 
-t5            UPDATE thành công
+t5            UPDATE succeeds
               COMMIT, version -> 4
 
-t6                                         UPDATE với version=3
-                                           Không còn row phù hợp
+t6                                         UPDATE with version=3
+                                           No matching row remains
                                            -> optimistic conflict
 
-t7            Giá trị DB vẫn là 15
+t7            DB value remains 15
 ~~~
 
-Nếu không có version check và database cho phép cả hai updates hoàn tất, T2 có thể lưu `7` sau khi T1 đã lưu `15`. Kết quả của T1 bị mất.
+Without version checking, if the database lets both updates complete, T2 could save `7` after T1 saved `15`. T1's result would be lost.
 
-`@Version` làm cho thao tác stale update bị phát hiện, nhưng **không quyết định thay người dùng** liệu quantity nên là 15, 7 hay một giá trị được hợp nhất.
+`@Version` ensures the stale update gets detected, yet **does not decide on behalf of users** whether quantity ought to be 15, 7, or a merged value.
 
-### 1.1. Những bằng chứng bài test phải có
+### 1.1. Evidence the Test Must Provide
 
-Một bài test đúng nên xác nhận:
+A proper test should confirm:
 
-1. Entity có version field được JPA quản lý.
-2. Fixture được ghi và commit **trước** hai giao dịch cạnh tranh.
-3. T1 và T2 có **hai EntityManager/persistence contexts** riêng.
-4. Cả hai đọc cùng entity ID và **cùng version ban đầu**.
-5. Cả hai đều tạo thay đổi thật sự trên managed entity.
-6. T1 flush/commit thành công.
-7. T2 cố flush/commit với version cũ và bị từ chối.
-8. Test nhận diện đúng lỗi optimistic locking, kể cả khi nó bị wrapper.
-9. Transaction T2 được rollback/dọn dẹp.
-10. Một context mới đọc lại database và thấy giá trị đã commit của T1.
-11. Test không nhầm exception khóa database/connection với optimistic conflict.
-12. Test không dựa vào `Thread.sleep()` hoặc lịch chạy ngẫu nhiên.
+1. The entity has a JPA-managed version field.
+2. The fixture is written and committed **before** the two competing transactions begin.
+3. T1 and T2 have **two separate EntityManagers / persistence contexts**.
+4. Both read the same entity ID and **the same initial version**.
+5. Both make genuine modifications to their managed entity.
+6. T1 flushes/commits successfully.
+7. T2 attempts to flush/commit with the old version and is rejected.
+8. The test recognizes the optimistic locking error accurately, even when wrapped.
+9. Transaction T2 is rolled back and cleaned up.
+10. A fresh context reads the database back and sees T1's committed value.
+11. The test does not confuse DB lock/connection exceptions with optimistic conflicts.
+12. The test does not rely on `Thread.sleep()` or nondeterministic scheduling.
 
-Đây là **integration test**, bởi mock `EntityManager` không thể kiểm chứng SQL UPDATE, affected-row count và hành vi transaction của một JPA provider thực.
+This is an **integration test**, because a mocked `EntityManager` cannot verify SQL `UPDATE` statements, affected-row counts, or a real JPA provider's transaction behavior.
 
-## 2. Khai báo entity với @Version
+## 2. Declaring an Entity with `@Version`
 
-Ví dụ dùng Java 17+, `jakarta.persistence.*`:
+Example using Java 17+ and `jakarta.persistence.*`:
 
 ~~~java
 package com.example.inventory.domain;
@@ -139,19 +139,19 @@ public class InventoryItem {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `@Id` quản lý identity.
-- `@Version` báo cho provider biết field nào dùng kiểm tra optimistic concurrency.
-- `quantity` là trường mà hai giao dịch cùng muốn thay đổi.
-- `changeQuantity(...)` thay đổi object Java managed; SQL có thể chỉ được gửi khi flush.
-- `version` **không có public setter**, vì application không nên tự nâng phiên bản để vượt cơ chế kiểm tra.
+- `@Id` manages identity.
+- `@Version` tells the provider which field controls optimistic concurrency checking.
+- `quantity` is the field both transactions try to change.
+- `changeQuantity(...)` mutates the managed Java object; SQL may only be sent at flush.
+- `version` **exposes no public setter**, because the application should never bump versions manually to bypass checks.
 
-Có thể dùng các kiểu version phù hợp với Jakarta Persistence/provider. Ví dụ dùng `Long` để dễ quan sát; đừng suy luận mọi provider/version type khởi tạo hoặc tăng giống hệt nhau.
+You can use version types compatible with Jakarta Persistence / your provider. The example uses `Long` for clarity; do not assume every provider/version type initializes or increments identically.
 
-### 2.1. Schema minh họa
+### 2.1. Illustrative Schema
 
-Với PostgreSQL:
+With PostgreSQL:
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -164,19 +164,19 @@ CREATE TABLE inventory_items (
 );
 ~~~
 
-Schema ví dụ chỉ minh họa. Trong dự án thật, chạy migration phù hợp với database, provider và chiến lược sinh ID/version được sử dụng.
+This schema is illustrative only. In real projects, run migrations matched to your database, provider, and ID/version generation strategy.
 
-**Không hardcode version ban đầu bằng `0` trong assertion.** Hãy persist fixture, commit rồi đọc giá trị version thực.
+**Never hardcode initial version as `0` in assertions.** Persist the fixture, commit, and read the actual version value.
 
-## 3. Cơ chế SQL khi optimistic locking hoạt động
+## 3. SQL Mechanics When Optimistic Locking Runs
 
-Giả sử T1 đã đọc:
+Suppose T1 read:
 
 ~~~text
 id=101, quantity=10, version=3
 ~~~
 
-Một SQL mà JPA provider có thể phát sinh khi update:
+An UPDATE SQL statement a JPA provider might emit on update:
 
 ~~~sql
 UPDATE inventory_items
@@ -186,16 +186,16 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-T1 bind giá trị mới, điều kiện old version:
+T1 binds new values with the old version condition:
 
 ~~~text
-quantity mới = 15
-version mới  = 4
+new quantity = 15
+new version  = 4
 id           = 101
-version cũ   = 3
+old version  = 3
 ~~~
 
-Sau khi T1 commit, database lưu version mới. T2 vẫn giữ version cũ nên:
+After T1 commits, the database holds the new version. T2 still holds the old version, so:
 
 ~~~sql
 UPDATE inventory_items
@@ -205,51 +205,51 @@ WHERE id = 101
   AND version = 3;
 ~~~
 
-không khớp row nào, nếu giá trị hiện hành là version 4. Provider nhận biết stale update và báo lỗi optimistic locking.
+matches zero rows once the stored version is 4. The provider detects the stale update and reports an optimistic locking error.
 
-**Đây là SQL minh họa.** Provider có thể tạo SQL khác về alias, thứ tự cột, cách binding hoặc version strategy. Điều cốt lõi là **bản cập nhật dựa trên version đã đọc không được phép ghi đè entity đã được cập nhật bởi giao dịch khác**.
+**This is illustrative SQL.** Providers may vary aliases, column order, parameter bindings, or version strategies. The core rule is that **an update based on a previously read version must not overwrite an entity updated by another transaction**.
 
-### 3.1. Không được tự sửa @Version
+### 3.1. Never Edit `@Version` Manually
 
-Sai:
+Incorrect:
 
 ~~~java
 item.setVersion(item.getVersion() + 1);
 ~~~
 
-Một ứng dụng không nên cung cấp setter để tự chỉnh version với mục đích “chữa conflict”. JPA provider chịu trách nhiệm quản lý giá trị version của entity.
+An application should never expose setters to adjust versions manually to "fix conflicts." The JPA provider owns managing entity version values.
 
-### 3.2. Version là cấp entity
+### 3.2. Versioning Operates at Entity Level
 
-Nếu cả hai transactions cùng sửa một row entity nhưng sửa **hai field khác nhau**, version check vẫn có thể báo conflict. Nó không chỉ so sánh những field có cùng tên mà hai giao dịch đã đụng tới.
+If two transactions update the same entity row yet touch **two different fields**, the version check can still raise a conflict. It does not compare only identically named fields touched by both transactions.
 
-Nếu T1/T2 sửa **hai entity khác nhau**, mỗi entity có version riêng; không tự phát sinh conflict chỉ vì cùng table hoặc cùng request.
+If T1 and T2 modify **two different entities**, each has its own version; conflicts do not arise merely from sharing a table or request.
 
 ---
 
-## 4. Hai EntityManager thật sự cần thiết
+## 4. Two EntityManagers Are Genuinely Required
 
-Trong một persistence context:
+Inside one persistence context:
 
 ~~~java
 InventoryItem itemA = em.find(InventoryItem.class, id);
 InventoryItem itemB = em.find(InventoryItem.class, id);
 
-System.out.println(itemA == itemB); // Thường là true.
+System.out.println(itemA == itemB); // Usually true.
 ~~~
 
-Theo identity map của JPA, hai lần tìm cùng entity identity trong một context thường trả cùng managed instance.
+Under JPA's identity map, finding the same entity identity twice within one context typically returns the same managed instance.
 
-Nếu sửa `itemA` rồi sửa `itemB`, đó có thể chỉ là thay đổi cùng một object trước một transaction commit, **không có hai snapshots độc lập**.
+Modifying `itemA` and then `itemB` is simply mutating the same object before one commit—**not two independent snapshots**.
 
-Để kiểm thử conflict:
+To test conflicts:
 
 ~~~java
 EntityManager em1 = emf.createEntityManager();
 EntityManager em2 = emf.createEntityManager();
 ~~~
 
-Mỗi EntityManager có persistence context riêng:
+Each EntityManager owns its own persistence context:
 
 ~~~text
           EntityManager em1        EntityManager em2
@@ -262,24 +262,24 @@ Mỗi EntityManager có persistence context riêng:
                   +------- DATABASE -------+
 ~~~
 
-Hai instance có cùng entity ID nhưng là **hai Java objects độc lập**. Chúng giữ version snapshot tương ứng với lần đọc ở mỗi transaction.
+Both instances share the same entity ID yet are **two distinct Java objects**. Each retains the version snapshot from its own transaction's read.
 
-### 4.1. Transaction khác cũng phải rõ ràng
+### 4.1. Distinct Transactions Must Also Be Explicit
 
 ~~~java
 em1.getTransaction().begin();
 em2.getTransaction().begin();
 ~~~
 
-Đây là mô hình `RESOURCE_LOCAL`. Với JTA/Spring, transaction do container/transaction manager tạo; không trộn `EntityTransaction` vào một JTA-managed EntityManager.
+This is the `RESOURCE_LOCAL` model. With JTA/Spring, the container/transaction manager creates transactions; never mix `EntityTransaction` onto a JTA-managed EntityManager.
 
-### 4.2. Không cần hai thread cho test đầu tiên
+### 4.2. Two Threads Are Not Needed for the First Test
 
-Hai EntityManager trên **cùng test thread** nhưng giao dịch độc lập vẫn có thể tái hiện lost-update interleaving. Điều quan trọng là **thứ tự đọc và ghi**, không phải cứ có hai Java threads mới có optimistic conflict.
+Two EntityManagers on the **same test thread** with independent transactions can still reproduce lost-update interleaving. What matters is the **order of reads and writes**, not having two Java threads to trigger optimistic conflicts.
 
-Test tuần tự có điều phối giúp giảm flaky behavior và tách version conflict khỏi lock-wait test.
+Deterministic sequential testing reduces flakiness and separates version conflicts from lock-wait behavior.
 
-## 5. Kịch bản test cần điều phối
+## 5. Coordinated Test Scenario
 
 ~~~text
 Fixture: persist entity quantity=10, commit
@@ -313,13 +313,13 @@ Fixture: persist entity quantity=10, commit
                     New EntityManager reads quantity=15
 ~~~
 
-**Thứ tự không thể thiếu:** cả hai đã đọc version V **trước khi** T1 commit. Nếu em2 chỉ đọc sau T1 commit, em2 có thể nhận version V' và ghi thành công như một cập nhật tuần tự hợp lệ.
+**Essential ordering:** both read version V **before** T1 commits. If `em2` reads only after T1 commits, `em2` gets version V' and succeeds as a valid sequential update.
 
 ---
 
-## 6. Cấu hình JPA để kiểm thử tích hợp
+## 6. Configuring JPA for Integration Testing
 
-Một persistence unit `RESOURCE_LOCAL` trong `META-INF/persistence.xml` có thể được cấu hình:
+A `RESOURCE_LOCAL` persistence unit in `META-INF/persistence.xml` can be configured as:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -356,34 +356,34 @@ Một persistence unit `RESOURCE_LOCAL` trong `META-INF/persistence.xml` có th�
 </persistence>
 ~~~
 
-Cấu hình chỉ nhằm minh họa một **database test cô lập**. Trong hệ thống thực, đọc thông tin kết nối từ secrets/test environment và sử dụng provider/JDBC driver/migrations tương thích.
+This configuration illustrates only an **isolated test database**. In real projects, read connection details from test secrets/environment variables and use compatible providers, JDBC drivers, and migrations.
 
-Test này cần:
+This test requires:
 
-- Một database đã có bảng `inventory_items`.
-- EntityManagerFactory và JPA provider được khởi tạo.
-- Hai EntityManager riêng.
-- Hai transaction được commit/rollback rõ ràng.
+- A database containing the `inventory_items` table.
+- Initialized `EntityManagerFactory` and JPA provider.
+- Two separate EntityManagers.
+- Explicit commit/rollback on both transactions.
 - JUnit 5.
-- Mỗi test nên có fixture riêng để tránh cạnh tranh giữa các test song song.
+- Dedicated fixtures per test to avoid cross-test interference when running in parallel.
 
-### 6.1. Vì sao không dùng mock?
+### 6.1. Why Not Use Mocks?
 
-Mock có thể làm cho:
+Mocks can make:
 
 ~~~java
 when(entityManager.find(...)).thenReturn(fakeEntity);
 ~~~
 
-trả về hai objects. Nhưng mock không thực thi SQL `UPDATE ... WHERE version`, không đếm affected rows và không thực hiện transaction commit.
+return two objects. Yet mocks do not execute `UPDATE ... WHERE version` SQL, count affected rows, or execute real database transaction commits.
 
-**Mock dùng để test business branches, không phải bằng chứng optimistic locking của ORM/database.**
+**Mocks test business branches, not ORM/database optimistic locking.**
 
 ---
 
-## 7. Helper tạo fixture và dọn dẹp transaction
+## 7. Fixture Creation and Transaction Cleanup Helpers
 
-Ví dụ một class kiểm thử với JUnit 5:
+Example test class with JUnit 5:
 
 ~~~java
 package com.example.inventory.test;
@@ -465,22 +465,22 @@ class OptimisticLockIntegrationTest {
         return false;
     }
 
-    // Phương thức @Test sẽ được thêm bên dưới.
+    // @Test method added below.
 }
 ~~~
 
-Những điểm quan trọng:
+Key points:
 
-- Fixture **được commit trước** hai transactions đang cạnh tranh.
-- ID không bị hardcode; `GenerationType.IDENTITY` có thể cần INSERT khi persist/flush.
-- SKU là giá trị riêng cho từng test.
-- Rollback được thực hiện nếu transaction còn active.
-- `hasOptimisticLockCause` hỗ trợ wrapper ở tầng commit.
-- Các helper phục vụ kiểm thử **JPA resource-local**, không dùng `em.getTransaction()` trên JTA-managed context.
+- The fixture **commits before** the two competing transactions start.
+- IDs are not hardcoded; `GenerationType.IDENTITY` may execute INSERT during persist/flush.
+- Each test uses a unique SKU.
+- Rollback runs whenever a transaction remains active.
+- `hasOptimisticLockCause` handles commit-layer wrapping.
+- These helpers target **resource-local JPA testing**; never call `em.getTransaction()` on JTA-managed contexts.
 
-## 8. Test hoàn chỉnh: T1 thành công, T2 bị conflict
+## 8. Complete Test: T1 Succeeds, T2 Hits Conflict
 
-Thêm vào class ở trên:
+Add inside the class above:
 
 ~~~java
 @Test
@@ -497,7 +497,7 @@ void staleSecondTransactionCannotOverwriteFirstCommit() {
         em1.getTransaction().begin();
         em2.getTransaction().begin();
 
-        // Cùng đọc trước khi bên nào commit.
+        // Both read before either commits.
         InventoryItem fromT1 =
             em1.find(InventoryItem.class, id);
 
@@ -524,15 +524,15 @@ void staleSecondTransactionCannotOverwriteFirstCommit() {
         assertEquals(10, fromT1.getQuantity());
         assertEquals(10, fromT2.getQuantity());
 
-        // Hai thay đổi thật sự.
+        // Two genuine modifications.
         fromT1.changeQuantity(15);
         fromT2.changeQuantity(7);
 
-        // Giao dịch thứ nhất thắng.
+        // First transaction wins.
         em1.flush();
         em1.getTransaction().commit();
 
-        // Giao dịch thứ hai vẫn mang version V cũ.
+        // Second transaction still holds stale version V.
         RuntimeException conflict = assertThrows(
             RuntimeException.class,
             () -> {
@@ -554,7 +554,7 @@ void staleSecondTransactionCannotOverwriteFirstCommit() {
         em1.close();
     }
 
-    // Dùng context hoàn toàn mới để xem database.
+    // Use a completely fresh context to inspect database state.
     EntityManager verify = emf.createEntityManager();
 
     try {
@@ -580,68 +580,68 @@ void staleSecondTransactionCannotOverwriteFirstCommit() {
 }
 ~~~
 
-Kịch bản này cần điều kiện:
+This scenario requires:
 
-- T1/T2 bắt đầu transactions độc lập.
-- Cả hai cùng đọc version V trước khi T1 ghi.
-- T1 thay quantity thành 15 và commit.
-- T2 cố đưa quantity về 7 dựa trên version V.
-- T2 bị từ chối.
-- Data cuối là 15.
+- T1 and T2 start independent transactions.
+- Both read version V before T1 writes.
+- T1 updates quantity to 15 and commits.
+- T2 attempts to set quantity to 7 using version V.
+- T2 is rejected.
+- Final stored data is 15.
 
-**Đây là ví dụ kiểm thử tích hợp, không phải kết quả đã thực thi trong bài.** Để chạy, cần cấu hình persistence unit, database và dependency phù hợp.
+**This is an integration test example, not executed output captured in this article.** Running it requires matching persistence unit, database, and dependency configuration.
 
-### 8.1. Vì sao assertNotSame?
+### 8.1. Why `assertNotSame`?
 
 ~~~java
 assertNotSame(fromT1, fromT2);
 ~~~
 
-khẳng định đây là hai Java object độc lập được quản lý trong hai contexts. Nếu test vô tình dùng lại một EntityManager, assertion có thể làm lộ lỗi thiết kế trước khi đến bước optimistic check.
+verifies these are two independent Java objects managed by two separate contexts. If a test accidentally reuses one EntityManager, this assertion exposes the test bug before reaching the optimistic check.
 
-### 8.2. Vì sao assertEquals(version, version)?
+### 8.2. Why `assertEquals(version, version)`?
 
 ~~~java
 assertEquals(fromT1.getVersion(), fromT2.getVersion());
 ~~~
 
-xác nhận cả hai giao dịch làm việc từ **một snapshot version**. Nếu T2 đã đọc version mới sau khi T1 commit, bài test không còn là stale update.
+confirms both transactions work from **the same version snapshot**. If T2 read the new version after T1 committed, the test would no longer test a stale update.
 
-### 8.3. Vì sao quantity khác nhau?
+### 8.3. Why Different Quantities?
 
 ~~~java
 fromT1.changeQuantity(15);
 fromT2.changeQuantity(7);
 ~~~
 
-Hai giá trị khác với giá trị ban đầu, nên provider có cơ sở đánh dấu entity dirty và phát UPDATE. Nếu cả hai chỉ gán lại quantity=10, dirty checking có thể xem đây là no-op và không có optimistic update để kiểm thử.
+Both values differ from the initial value, so the provider marks both entities dirty and emits SQL UPDATEs. If both simply re-assigned `quantity=10`, dirty checking might treat it as a no-op with no optimistic update to test.
 
-### 8.4. Vì sao đọc lại bằng verify EntityManager?
+### 8.4. Why Reload with a Verification EntityManager?
 
-`fromT2.getQuantity()` vẫn có thể là 7 sau rollback — đó chỉ là trạng thái của Java object đã được gán, **không phải dữ liệu database**.
+`fromT2.getQuantity()` may still be 7 after rollback—that is just the mutated Java object state, **not database state**.
 
-Một context mới giúp xác minh giá trị đã commit thật sự. Nếu ứng dụng dùng second-level cache, cần biết cơ chế cache/invalidation hoặc có bước kiểm chứng trực tiếp ở database cho test đòi hỏi xác minh state vật lý.
+A fresh context verifies the truly committed database value. If a second-level cache is enabled, account for cache/invalidation behavior or verify directly against the database when testing physical state strictly.
 
 ---
 
-## 9. Lỗi có thể xuất hiện ở flush hoặc commit
+## 9. Errors Can Surface at Flush or Commit
 
-Trong JPA:
+In JPA:
 
-- `changeQuantity(...)` sửa managed state.
-- `flush()` đồng bộ dirty changes thành SQL.
-- `commit()` hoàn tất giao dịch; provider có thể flush trước commit.
+- `changeQuantity(...)` mutates managed state.
+- `flush()` synchronizes dirty changes into SQL.
+- `commit()` finishes the transaction; providers may flush prior to commit.
 
-Xung đột optimistic có thể được nhận diện khi SQL UPDATE được thực thi trong flush, hoặc ở giai đoạn hoàn tất transaction, tùy provider.
+An optimistic conflict may be recognized when SQL UPDATE executes during flush, or while completing the transaction, depending on the provider.
 
-| Vị trí | Tình huống |
+| Location | Situation |
 | --- | --- |
-| `em2.flush()` | Provider gửi stale UPDATE và phát hiện zero-row update |
-| `em2.getTransaction().commit()` | Provider flush/check trong commit, có thể bọc exception |
-| JPQL query chen giữa | AUTO flush có thể xảy ra trước SELECT |
-| `em.lock(entity, OPTIMISTIC)` | Kiểm tra version có thể được trì hoãn theo semantics locking |
+| `em2.flush()` | Provider emits stale UPDATE and sees zero rows updated |
+| `em2.getTransaction().commit()` | Provider flushes/checks at commit, possibly wrapping the exception |
+| Intervening JPQL query | AUTO flush may occur before SELECT |
+| `em.lock(entity, OPTIMISTIC)` | Version checking may be deferred per locking semantics |
 
-Vì vậy test dùng:
+Therefore the test uses:
 
 ~~~java
 RuntimeException error = assertThrows(
@@ -653,22 +653,22 @@ RuntimeException error = assertThrows(
 );
 ~~~
 
-Sau đó **kiểm tra cause chain** để không coi mọi RuntimeException là optimistic conflict.
+Then **checks the cause chain** so arbitrary RuntimeExceptions are never treated as optimistic conflicts.
 
-### 9.1. OptimisticLockException và RollbackException
+### 9.1. `OptimisticLockException` and `RollbackException`
 
-Các loại thường gặp:
+Common types:
 
 ~~~java
 jakarta.persistence.OptimisticLockException
 jakarta.persistence.RollbackException
 ~~~
 
-Một implementation có thể ném `OptimisticLockException` trực tiếp; implementation khác có thể ném `RollbackException` ở commit, chứa optimistic cause.
+One implementation may throw `OptimisticLockException` directly; another may throw `RollbackException` at commit wrapping an optimistic cause.
 
-Test **không nên chỉ assert một top-level class** nếu mục tiêu là portable trên nhiều providers/versions. Nhưng test cũng **không được chấp nhận lỗi bất kỳ** như SQL syntax, connection timeout, missing column hoặc constraint violation.
+A test **should not assert strictly one top-level class** if portability across providers/versions is desired. At the same time, it **must never accept arbitrary errors** like SQL syntax, connection timeout, missing column, or constraint violations.
 
-### 9.2. Kiểm tra helper cause chain
+### 9.2. Checking the Cause-Chain Helper
 
 ~~~java
 private static boolean hasOptimisticLockCause(
@@ -682,89 +682,89 @@ private static boolean hasOptimisticLockCause(
 }
 ~~~
 
-Đây là cách nhận diện ở tầng **JPA trực tiếp**. Trong Spring, framework có thể dịch exception thành một lớp khác như `ObjectOptimisticLockingFailureException`; test qua service cần điều chỉnh assertion phù hợp contract của tầng đó.
+This checks at the **direct JPA layer**. In Spring, the framework may translate exceptions to classes such as `ObjectOptimisticLockingFailureException`; service-layer tests should assert against that layer's contract.
 
-## 10. Vì sao không cho T2 flush khi T1 chưa commit?
+## 10. Why Not Flush T2 Before T1 Commits?
 
-Một trình tự khó kiểm thử:
+A tricky interleaving:
 
 ~~~text
-T1 đọc V
-T2 đọc V
-T1.flush()  -> UPDATE, giữ lock row
-T2.flush()  -> UPDATE cùng row khi T1 chưa commit
+T1 reads V
+T2 reads V
+T1.flush()  -> UPDATE, holds row lock
+T2.flush()  -> UPDATE same row while T1 is uncommitted
 ~~~
 
-T2 có thể **bị chặn bởi row lock**, hoặc database trả lock timeout, deadlock hay serialization error. Điều đó chưa chắc là lỗi `@Version` mà test muốn chứng minh.
+T2 may **block on the row lock**, or hit a lock timeout, deadlock, or serialization error. That is not necessarily the `@Version` stale check the test aims to prove.
 
-Để kiểm tra stale optimistic version một cách xác định:
+To test stale optimistic versions deterministically:
 
-1. T1 và T2 cùng đọc V.
-2. T1 flush và **commit thành công**.
-3. Chỉ sau đó T2 mới thử flush/commit.
+1. T1 and T2 both read V.
+2. T1 flushes and **commits successfully**.
+3. Only afterward does T2 attempt to flush/commit.
 
-Khi T1 đã commit, T2 kiểm tra version cũ trên database hiện tại, và rủi ro test bị treo do row lock của T1 được giảm đi.
+Once T1 commits, T2 evaluates the stale version against current committed state without hanging on T1's row lock.
 
-### 10.1. Database isolation có thể ảnh hưởng lỗi
+### 10.1. Database Isolation Can Affect Errors
 
-Nếu dùng mức isolation cao như REPEATABLE READ hoặc SERIALIZABLE, một số database có thể phát lỗi cập nhật đồng thời/serialization thay vì trình tự kiểm tra version như ở READ COMMITTED.
+Under stricter isolation levels such as `REPEATABLE READ` or `SERIALIZABLE`, some databases raise concurrent-update or serialization errors rather than following `READ COMMITTED`'s version-predicate update path.
 
-Đừng khẳng định mọi database luôn trả một lớp exception/SQLState giống nhau. Với bài kiểm thử tập trung `@Version`, dùng provider/database và isolation được xác định, quan sát SQL và kiểm tra exception đúng nghĩa.
+Never claim every database returns the exact same exception class or SQLState. For tests focused on `@Version`, choose a defined provider, database, and isolation level, observe generated SQL, and assert meaningful errors.
 
 ---
 
-## 11. Ba kịch bản đối chứng
+## 11. Three Control Scenarios
 
-Để hiểu optimistic locking, nên có cả test bị conflict lẫn test không conflict.
+To fully understand optimistic locking, test both conflicting and non-conflicting cases.
 
-### 11.1. Kịch bản A — T1 thắng, T2 stale
-
-~~~text
-T1 read V
-T2 read V
-T1 update/commit -> V'
-T2 update -> conflict
-DB cuối = T1
-~~~
-
-Đây là **bài test chính**.
-
-### 11.2. Kịch bản B — T2 thắng, T1 stale
+### 11.1. Scenario A — T1 Wins, T2 Stale
 
 ~~~text
-T1 read V
-T2 read V
-T2 update/commit -> V'
-T1 update -> conflict
-DB cuối = T2
+T1 reads V
+T2 reads V
+T1 updates/commits -> V'
+T2 updates -> conflict
+Final DB = T1
 ~~~
 
-Optimistic locking không thiên vị transaction tên T1 hay T2; **bên ghi thành công trước** theo điều kiện version có thể thắng.
+This is the **primary test**.
 
-### 11.3. Kịch bản C — hai updates tuần tự hợp lệ
+### 11.2. Scenario B — T2 Wins, T1 Stale
 
 ~~~text
-T1 read V
-T1 update/commit -> V'
-T2 read V'
-T2 update/commit -> V''
+T1 reads V
+T2 reads V
+T2 updates/commits -> V'
+T1 updates -> conflict
+Final DB = T2
 ~~~
 
-Không có stale version. Cả hai giao dịch có thể thành công.
+Optimistic locking does not favor a transaction named T1 or T2; **whichever writes successfully first** against the matching version wins.
 
-Điểm rút ra: **hai transaction cùng sửa một ID không đủ tạo conflict**. Phải có tình huống *both read the same old version*.
+### 11.3. Scenario C — Two Valid Sequential Updates
 
-## 12. Thay đổi no-op có thể không tạo update
+~~~text
+T1 reads V
+T1 updates/commits -> V'
+T2 reads V'
+T2 updates/commits -> V''
+~~~
 
-Nếu ứng dụng gọi:
+No stale version occurs. Both transactions succeed.
+
+Takeaway: **two transactions editing the same ID is not enough to trigger a conflict**. *Both must read the same old version.*
+
+## 12. No-Op Changes May Skip Generating an Update
+
+If the application calls:
 
 ~~~java
 item.changeQuantity(item.getQuantity());
 ~~~
 
-giá trị không đổi. Provider có thể không phát SQL UPDATE vì entity không dirty, và không có stale UPDATE để báo lỗi.
+the value has not changed. The provider may omit SQL UPDATE because the entity is not dirty, yielding no stale UPDATE error.
 
-Trong test, chọn hai giá trị khác nhau và khác fixture:
+In tests, choose two distinct new values different from the fixture:
 
 ~~~java
 int original = 10;
@@ -772,25 +772,25 @@ int t1Value = 15;
 int t2Value = 7;
 ~~~
 
-Nếu muốn kiểm tra version dù entity không thay đổi, xem lock mode `OPTIMISTIC`/`OPTIMISTIC_FORCE_INCREMENT` theo semantics JPA; đó là một use case khác với dirty update conflict.
+If you need version checking even when fields do not change, look at `OPTIMISTIC` / `OPTIMISTIC_FORCE_INCREMENT` lock modes under JPA semantics—a separate use case from dirty-update conflicts.
 
-## 13. Sau exception phải rollback
+## 13. Always Roll Back After the Exception
 
-Không làm:
+Never do:
 
 ~~~java
 try {
     em.flush();
 } catch (OptimisticLockException ex) {
-    // Bỏ qua, tiếp tục commit.
+    // Ignore, proceed to commit.
 }
 
 em.getTransaction().commit();
 ~~~
 
-Sau optimistic failure, transaction có thể rollback-only hoặc không còn phù hợp để commit. Dữ liệu trong context có thể stale và thay đổi Java đã thực hiện vẫn tồn tại trên object.
+After an optimistic failure, the transaction may be rollback-only or unfit for commit. Persistence context data may be stale, and mutated Java fields remain on the in-memory object.
 
-Xử lý:
+Correct handling:
 
 ~~~java
 try {
@@ -804,21 +804,21 @@ try {
 }
 ~~~
 
-Khi muốn retry, **không tái sử dụng transaction/context lỗi**. Mở một unit of work mới, đọc lại state mới và quyết định nghiệp vụ lại từ đầu.
+When retrying, **never reuse the failed transaction or context**. Open a fresh unit of work, reload fresh state, and re-evaluate business rules from scratch.
 
-### 13.1. Rollback không quay ngược object Java
+### 13.1. Rollback Does Not Revert Java Objects
 
-Sau rollback:
+After rollback:
 
 ~~~java
-fromT2.getQuantity(); // Có thể vẫn là 7.
+fromT2.getQuantity(); // May still be 7.
 ~~~
 
-Nhưng DB có thể đang là 15. Đừng suy luận state database từ object đã tham gia một transaction thất bại.
+Meanwhile the DB holds 15. Never infer database state from objects that participated in a failed transaction.
 
-## 14. Spring @Transactional: lưu ý transaction scope
+## 14. Spring `@Transactional`: Transaction Scope Caveats
 
-Trong Spring, các phương thức service thường có:
+In Spring, service methods typically use:
 
 ~~~java
 @Transactional
@@ -831,26 +831,26 @@ public void changeQuantity(Long id, int quantity) {
 }
 ~~~
 
-Nếu gọi hai lần trong **cùng một transaction**, đó không phải hai competing transactions. Ngoài ra, một method test gắn `@Transactional` có thể bao mọi thao tác setup/act/assert trong một context khiến test sai mục tiêu.
+Calling this twice within **the same transaction** does not create two competing transactions. Moreover, annotating a test method itself with `@Transactional` can wrap setup, act, and assert inside one single context, invalidating the test.
 
-Cần kiểm soát transaction bằng:
+Control transactions explicitly via:
 
-- Hai calls qua service/proxies với boundaries thực sự riêng.
-- `TransactionTemplate` hoặc propagation `REQUIRES_NEW`.
-- Hai EntityManager `RESOURCE_LOCAL` độc lập như bài test chính.
-- Test integration nhiều thread với mỗi thread có transaction manager scope riêng.
+- Two calls across service proxies with genuinely distinct boundaries.
+- `TransactionTemplate` or `REQUIRES_NEW` propagation.
+- Two independent `RESOURCE_LOCAL` EntityManagers as in the primary test.
+- Multi-threaded integration tests where each thread obtains its own transaction manager scope.
 
-### 14.1. Spring exception translation
+### 14.1. Spring Exception Translation
 
-Khi optimistic exception đi qua Spring JPA/repository/transaction infrastructure, có thể thấy:
+When optimistic exceptions pass through Spring JPA/repository/transaction infrastructure, you may observe:
 
 ~~~java
 org.springframework.orm.ObjectOptimisticLockingFailureException
 ~~~
 
-hoặc subtype/wrapper tương ứng tùy phiên bản và provider. Vì vậy test ở tầng service nên assert theo exception contract của framework; test JPA trực tiếp ưu tiên optimistic cause của JPA.
+or related subtypes/wrappers depending on versions and providers. Service-layer tests should assert against the framework's exception contract; direct JPA tests inspect JPA optimistic causes.
 
-### 14.2. Self-invocation làm REQUIRES_NEW không hiệu lực
+### 14.2. Self-Invocation Disables `REQUIRES_NEW`
 
 ~~~java
 @Service
@@ -858,7 +858,7 @@ class InventoryService {
 
     @Transactional
     public void outer() {
-        inner(); // Có thể bypass Spring proxy.
+        inner(); // May bypass the Spring proxy.
     }
 
     @Transactional(
@@ -869,13 +869,13 @@ class InventoryService {
 }
 ~~~
 
-Với Spring proxy-based AOP, lời gọi nội bộ `this.inner()` có thể không kích hoạt transactional advice, nên **không mở transaction mới**.
+With Spring proxy-based AOP, internal `this.inner()` calls usually bypass transactional advice and **do not start a new transaction**.
 
-Để test đúng, dùng hai beans khác nhau, gọi qua proxy hoặc `TransactionTemplate`.
+To test accurately, use two separate beans, invoke through proxies, or use `TransactionTemplate`.
 
-## 15. Spring TransactionTemplate: interleaving trong cùng test thread
+## 15. Spring `TransactionTemplate`: Interleaving on the Same Test Thread
 
-Có thể tạo một transaction ngoài T1 và transaction trong T2 với `REQUIRES_NEW`:
+You can create an outer transaction T1 and an inner transaction T2 using `REQUIRES_NEW`:
 
 ~~~java
 TransactionTemplate outer =
@@ -893,71 +893,71 @@ inner.setPropagationBehavior(
 );
 ~~~
 
-Ví dụ cấu trúc test:
+Test structure example:
 
 ~~~java
 RuntimeException conflict = assertThrows(
     RuntimeException.class,
     () -> outer.executeWithoutResult(outerStatus -> {
 
-        // T1 bắt đầu, đọc version V.
+        // T1 begins, reads version V.
         InventoryItem first =
             em.find(InventoryItem.class, id);
 
         first.changeQuantity(15);
 
-        // Tạm ngưng T1 và chạy T2 với context riêng.
+        // Suspend T1 and run T2 in its own context.
         inner.executeWithoutResult(innerStatus -> {
             InventoryItem second =
                 em.find(InventoryItem.class, id);
 
             second.changeQuantity(7);
 
-            // Inner commit trước khi quay lại T1.
+            // Inner commits before returning to T1.
         });
 
-        // T1 vẫn giữ version V, hiện đã stale.
+        // T1 still holds version V, now stale.
         em.flush();
     })
 );
 ~~~
 
-Ở đây T2 **thắng**, T1 stale. Mẫu này chỉ đúng khi `em` là Spring-managed transaction-scoped proxy, `JpaTransactionManager` và persistence context được cấu hình thích hợp. `REQUIRES_NEW` thường cần một connection/transaction độc lập; connection pool quá nhỏ có thể gây chờ hoặc cạn tài nguyên.
+Here T2 **wins** and T1 goes stale. This pattern works only when `em` is a Spring-managed transaction-scoped proxy and `JpaTransactionManager` and persistence contexts are properly configured. `REQUIRES_NEW` typically demands an independent connection/transaction; too small a connection pool can block or starve.
 
-Kiểm tra exception sau `assertThrows` theo Spring/JPA cause chain và đọc database ở transaction mới để xác nhận state của T2.
+Inspect the thrown exception's Spring/JPA cause chain after `assertThrows`, and verify database state in a separate fresh transaction to confirm T2's committed update.
 
-**Không dùng lại nguyên helper `em.getTransaction()` của RESOURCE_LOCAL test trong code đang do Spring transaction manager điều phối.**
+**Never reuse `RESOURCE_LOCAL` `em.getTransaction()` helpers in Spring-managed transaction code.**
 
-## 16. Khi nào nên test hai thread thật?
+## 16. When Should You Test with Two Real Threads?
 
-Một bài kiểm thử đa thread bổ sung giá trị khi cần chứng minh:
+A multi-threaded test adds value when proving:
 
-- Hai request thật sự dùng hai JDBC connections.
-- Transaction manager gắn context theo thread.
-- Connection pool và timeout đủ cho concurrency.
-- Xử lý response/metrics khi hai requests cạnh tranh.
-- Blocking behavior của database.
+- Two requests genuinely acquire two JDBC connections.
+- The transaction manager binds contexts per thread correctly.
+- Connection pool sizing and timeouts handle real concurrency.
+- Request metrics/responses behave properly under concurrent calls.
+- Database blocking behavior under real load.
 
-Nhưng test đa thread **không bắt buộc** để chứng minh stale version với `@Version`.
+However, multi-threading **is not mandatory** just to verify `@Version` stale-write detection.
 
-### 16.1. Không dùng Thread.sleep làm điểm đồng bộ
+### 16.1. Never Use `Thread.sleep` as a Synchronization Point
 
-Sai:
+Incorrect:
 
 ~~~java
 Thread.sleep(200);
 ~~~
 
-rồi hy vọng T1 đã commit trước T2. CPU, CI load, driver và database latency làm thời điểm không ổn định.
+hoping T1 committed before T2. CPU load, CI noise, driver behavior, and database latency make timing unstable.
 
-Dùng primitives:
+Use synchronization primitives:
 
 ~~~java
 CountDownLatch bothRead = new CountDownLatch(2);
 CountDownLatch firstCommitted = new CountDownLatch(1);
 ~~~
 
-Luồng điều khiển:
+Control flow:
 
 ~~~text
 Thread T1                      Thread T2
@@ -972,33 +972,33 @@ firstCommitted.countDown  ---> quantity = 7
                                flush/commit -> conflict
 ~~~
 
-Các bước trên là **pseudo-code** mô tả lịch chạy, chưa bao gồm toàn bộ exception handling. Một test thật cần:
+These steps are **pseudocode** showing schedule coordination, omitting complete exception handling. A real test needs:
 
-- `await(timeout, TimeUnit.SECONDS)` để tránh treo.
-- `Future.get(timeout)` để bắt lỗi trong worker threads.
-- Mỗi thread tạo/đóng **EntityManager riêng**.
-- `try/finally` đảm bảo rollback và đóng context.
-- Signal ở `finally` nếu một nhánh lỗi để thread kia không chờ vô hạn.
-- `ExecutorService.shutdownNow()`/await termination trong cleanup.
-- Không chia sẻ EntityManager giữa các threads.
+- `await(timeout, TimeUnit.SECONDS)` to avoid hangs.
+- `Future.get(timeout)` to propagate worker-thread errors.
+- Each thread creating and closing its **own EntityManager**.
+- `try/finally` guaranteeing rollback and context close.
+- Counting down latches in `finally` if one branch fails so the peer thread never deadlocks forever.
+- `ExecutorService.shutdownNow()` / `awaitTermination` in cleanup.
+- Never sharing an EntityManager across threads.
 
-### 16.2. Đừng nhầm race scheduling với lỗi JPA
+### 16.2. Do Not Confuse Race Scheduling with JPA Bugs
 
-Nếu test thỉnh thoảng xanh, thỉnh thoảng đỏ, trước tiên kiểm tra:
+If a concurrent test passes intermittently, check first:
 
-- Cả hai có đọc trước commit không?
-- Có dùng chung EntityManager không?
-- Có cache/fixture khiến version khác không?
-- Có flush bất ngờ trước barrier không?
-- Có thực sự chờ T1 commit, hay chỉ chờ T1 gọi flush?
+- Did both read before either committed?
+- Is an EntityManager shared accidentally?
+- Are caches or fixtures causing mismatched versions?
+- Did an unexpected flush happen before the barrier?
+- Did T2 actually wait for T1 to commit, or only wait for T1 to flush?
 
-Kiểm thử concurrency phải **điều phối được trạng thái**, không chỉ tạo nhiều threads rồi xem chuyện gì xảy ra.
+Concurrency tests must **coordinate state explicitly**, rather than spawning threads to see what happens by chance.
 
 ---
 
-## 17. @Version và LockModeType.OPTIMISTIC
+## 17. `@Version` and `LockModeType.OPTIMISTIC`
 
-JPA hỗ trợ các lock modes như:
+JPA supports lock modes such as:
 
 ~~~java
 LockModeType.OPTIMISTIC
@@ -1007,7 +1007,7 @@ LockModeType.PESSIMISTIC_READ
 LockModeType.PESSIMISTIC_WRITE
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 InventoryItem item = em.find(
@@ -1017,39 +1017,39 @@ InventoryItem item = em.find(
 );
 ~~~
 
-`OPTIMISTIC` yêu cầu kiểm tra version theo semantics JPA. `OPTIMISTIC_FORCE_INCREMENT` còn yêu cầu version được tăng theo cơ chế phù hợp, hữu ích khi một aggregate root cần đánh dấu thay đổi dù scalar fields của root không bị dirty theo cách thông thường.
+`OPTIMISTIC` requests version verification per JPA semantics. `OPTIMISTIC_FORCE_INCREMENT` additionally requests incrementing the version appropriately, useful when an aggregate root needs a version bump even when scalar root fields did not become dirty normally.
 
-Tuy nhiên, bài test chính **không cần** gọi lock mode đặc biệt: entity có `@Version`, cả hai contexts sửa managed state và flush là đủ để kiểm tra cơ chế optimistic update thường dùng.
+Still, the core test **does not require** explicit lock modes: an entity with `@Version`, mutated managed state in both contexts, and flushing suffice to verify normal optimistic updates.
 
-### 17.1. Đừng dùng PESSIMISTIC_WRITE cho test optimistic
+### 17.1. Never Use `PESSIMISTIC_WRITE` in an Optimistic Test
 
-Nếu T1 đọc với `PESSIMISTIC_WRITE`, database có thể giữ row lock và ngăn T2 đọc/ghi. Đó là một bài kiểm thử **pessimistic locking/lock timeout**, không phải một bài test thuần stale version check.
+If T1 reads with `PESSIMISTIC_WRITE`, the database can hold a row lock blocking T2 from reading or writing. That tests **pessimistic locking / lock timeouts**, not pure stale-version detection.
 
-Hãy tách hai chủ đề để kết quả test có ý nghĩa rõ ràng.
+Keep both topics separate so test results stay unambiguous.
 
-## 18. Detached entity và merge cũng có thể tạo conflict
+## 18. Detached Entities and `merge()` Can Also Trigger Conflicts
 
-Một request đọc entity `version=3` rồi chuyển state thành detached. Request khác cập nhật entity lên `version=4`. Request đầu gửi entity đã sửa trở lại và gọi:
+One request reads an entity at `version=3` and detaches it. Another updates the entity to `version=4`. The first request sends back the edited detached entity and calls:
 
 ~~~java
 em.merge(detachedItem);
 ~~~
 
-Provider có thể phát hiện optimistic version stale khi merge, flush hoặc commit tùy implementation/state.
+The provider can detect the stale optimistic version at merge, flush, or commit depending on implementation and state.
 
-Cần test riêng khi ứng dụng thực sự dùng detached merge:
+Write dedicated tests whenever an app genuinely uses detached merging:
 
-- Request DTO hoặc detached entity có mang version cũ không?
-- Code có tự gán/mất version không?
-- Merge có ghi đè những field không chủ đích không?
-- Transaction được rollback khi conflict không?
-- Exception được chuyển thành API response thế nào?
+- Does the request DTO or detached entity retain the old version?
+- Does mapping accidentally overwrite or drop the version?
+- Could merge overwrite unintended fields?
+- Does the transaction roll back on conflict?
+- How is the exception translated to an API response?
 
-**`merge` không tự “hợp nhất ý định” hai người dùng.** Nó là cơ chế đồng bộ detached entity state, phải đi cùng chiến lược concurrency và nghiệp vụ rõ ràng.
+**`merge` does not automatically "merge two users' intents."** It merely synchronizes detached entity state and requires an explicit concurrency and business strategy.
 
-## 19. HTTP API và expectedVersion
+## 19. HTTP APIs and `expectedVersion`
 
-Một API sửa mặt hàng có thể nhận:
+An item update API might accept:
 
 ~~~json
 {
@@ -1059,16 +1059,16 @@ Một API sửa mặt hàng có thể nhận:
 }
 ~~~
 
-Service có thể:
+The service can:
 
-1. Xác thực caller và quyền sửa item.
-2. Tải managed entity.
-3. Kiểm tra expectedVersion của client so với version hiện tại.
-4. Áp dụng thay đổi.
-5. Flush/commit để JPA tiếp tục chống race trước thời điểm ghi.
-6. Trả version mới hoặc conflict response.
+1. Authenticate the caller and authorization to edit the item.
+2. Load the managed entity.
+3. Compare client `expectedVersion` against the current version.
+4. Apply the modification.
+5. Flush/commit so JPA guards against races up until write time.
+6. Return the new version or conflict response.
 
-Ví dụ kiểm tra ban đầu:
+Initial check example:
 
 ~~~java
 if (!request.expectedVersion().equals(
@@ -1079,69 +1079,69 @@ if (!request.expectedVersion().equals(
 item.changeQuantity(request.newQuantity());
 ~~~
 
-**So sánh version trong Java chưa đủ**. Giao dịch khác có thể commit sau phép so sánh; `@Version` vẫn là hàng rào tại thời điểm cập nhật database.
+**Java version comparison alone is not enough.** Another transaction may commit right after the comparison; `@Version` remains the guard at database write time.
 
-Với REST, `409 Conflict` thường phù hợp với xung đột trạng thái. Với API dùng ETag và `If-Match`, `412 Precondition Failed` có thể phù hợp theo contract HTTP. Không chuyển mọi database RuntimeException thành 409.
+In REST, `409 Conflict` fits state conflicts well. For APIs using ETag and `If-Match`, `412 Precondition Failed` matches HTTP contracts. Never map every database `RuntimeException` blindly to `409`.
 
-## 20. Retry: chỉ khi ý định nghiệp vụ cho phép
+## 20. Retries: Only When Business Intent Allows
 
-Sau conflict:
+After conflict:
 
 ~~~text
 T2: rollback
     |
     v
-Mở context + transaction mới
+Open fresh context + transaction
     |
     v
-Đọc quantity/version hiện tại
+Read current quantity/version
     |
     v
-Tính lại command nghiệp vụ
+Recompute business command
     |
     v
-Thử update/commit
+Attempt update/commit
 ~~~
 
-Nhưng **không retry mù quáng**.
+Yet **never retry blindly**.
 
-Ví dụ T2 ban đầu đọc quantity=10 và muốn giảm 3:
+Suppose T2 originally read `quantity=10` intending to decrease by 3:
 
-- Nếu request là “**set quantity = 7**”, sau khi T1 đổi thành 15, tự động ghi 7 có thể bỏ qua ý định T1.
-- Nếu request là “**decrease by 3 if enough stock**”, retry có thể đọc lại 15 và giảm xuống 12, nếu invariant vẫn hợp lệ.
+- If the request meant "**set quantity = 7**", blindly writing 7 after T1 raised it to 15 discards T1's intent.
+- If the request meant "**decrease by 3 if enough stock**", retrying can reload 15 and adjust down to 12 if the invariant still holds.
 
-Vì vậy retry cần:
+Therefore retries need:
 
-- Transaction/persistence context mới mỗi lần.
-- Giới hạn số lần thử.
-- Phân biệt optimistic conflicts với lỗi khác.
-- Kiểm tra điều kiện nghiệp vụ trên state mới.
-- Bảo đảm idempotency hoặc tránh lặp side effects.
-- Có metric theo dõi tỷ lệ conflict/retry.
+- A new transaction and persistence context per attempt.
+- Bounded attempt limits.
+- Distinguishing optimistic conflicts from other errors.
+- Re-checking business rules against fresh state.
+- Idempotency or side-effect safeguards.
+- Conflict/retry metrics.
 
-Không retry trong transaction đã rollback-only.
+Never retry inside a rollback-only transaction.
 
 ---
 
-## 21. Khi hai giao dịch thay đổi child entities
+## 21. When Two Transactions Modify Child Entities
 
-Giả sử `PurchaseOrder` có `@Version` nhưng hai transactions sửa hai `OrderLine` khác nhau.
+Suppose `PurchaseOrder` has `@Version`, while two transactions edit two different `OrderLine` instances.
 
-`@Version` trên order root **không tự bảo đảm** version root luôn tăng nếu chỉ có các row child được sửa. Điều này tùy ownership/mapping/provider và loại thao tác.
+`@Version` on the order root **does not automatically guarantee** the root version advances when only child rows change. Behavior depends on ownership, mapping, provider, and operation type.
 
-Nếu invariant thuộc aggregate root, cần xác định chiến lược:
+If an invariant spans the aggregate root, choose a clear strategy:
 
-- Gắn version cho từng child nếu chúng được cập nhật độc lập.
-- Yêu cầu optimistic lock/version increment trên root cho thao tác phải tuần tự theo aggregate.
-- Sử dụng `OPTIMISTIC_FORCE_INCREMENT` nếu phù hợp.
-- Áp dụng database constraint hoặc atomic DML cho invariant quan trọng.
-- Viết integration test riêng cho thao tác nhiều child.
+- Version each child individually if child updates are independent.
+- Require root optimistic locking / version bumps for operations that must serialize per aggregate.
+- Use `OPTIMISTIC_FORCE_INCREMENT` when appropriate.
+- Enforce database constraints or atomic DML for critical invariants.
+- Write dedicated integration tests covering multi-child concurrent edits.
 
-**Test của bài này chứng minh hai giao dịch cập nhật cùng một versioned entity, không tự chứng minh mọi thay đổi trong object graph đều gây conflict root.**
+**This lesson's test proves two transactions updating the same versioned entity; it does not imply every mutation in an object graph causes a root conflict.**
 
-## 22. Bulk JPQL/native UPDATE có thể bỏ qua version check tự động
+## 22. Bulk JPQL/Native UPDATE Can Bypass Automatic Version Checks
 
-Ví dụ bulk JPQL:
+Bulk JPQL example:
 
 ~~~java
 em.createQuery(
@@ -1156,11 +1156,11 @@ em.createQuery(
 .executeUpdate();
 ~~~
 
-Bulk DML không đồng nghĩa với việc JPA load managed entity rồi dirty-check `@Version`. Nó có thể không tự thêm version predicate hoặc increment như update qua managed entity.
+Bulk DML is not equivalent to loading a managed entity and dirty-checking `@Version`. It neither adds version predicates nor increments versions automatically like managed updates do.
 
-Nếu cùng bảng có các đường ghi bulk/native, test optimistic locking với hai managed entities **không tự bảo vệ** những đường ghi khác.
+If the same table accepts bulk or native writes, testing optimistic locking with two managed entities **does not automatically protect** those other write paths.
 
-Có thể thiết kế explicit compare-and-set cho version kiểu số:
+For numeric versions, an explicit compare-and-set JPQL update can be written:
 
 ~~~jpql
 UPDATE InventoryItem i
@@ -1170,34 +1170,34 @@ WHERE i.id = :id
   AND i.version = :expectedVersion
 ~~~
 
-Sau `executeUpdate()`, số rows bị ảnh hưởng bằng 0 cho biết không có row khớp; service cần phân biệt entity không tồn tại, không có quyền hoặc xung đột version theo nghiệp vụ. Đoạn này cần test theo provider/dialect và không làm thay đổi managed state tự động như sửa entity thông thường.
+After `executeUpdate()`, zero affected rows signals no row matched; the service must distinguish missing entities, missing permissions, and version conflicts according to business rules. Test this per provider/dialect, noting it does not update already-loaded managed entities automatically.
 
-### 22.1. Không sửa SQL làm mất điều kiện version
+### 22.1. Never Drop the Version Predicate in SQL
 
-Nếu provider tạo:
+If a provider generates:
 
 ~~~sql
 WHERE id = ? AND version = ?
 ~~~
 
-thì không nên vì mục tiêu “tăng hiệu năng” mà dùng UPDATE không kiểm tra version trên cùng đường nghiệp vụ, rồi kỳ vọng optimistic locking vẫn hoạt động.
+never try to "optimize performance" by writing an UPDATE omitting the version check on the same workflow while expecting optimistic locking to keep working.
 
-## 23. Đọc SQL log để xác nhận hành vi
+## 23. Reading SQL Logs to Verify Behavior
 
-Trong môi trường Hibernate 6 development/test:
+In Hibernate 6 development/test environments:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Hibernate 5 thường dùng namespace bind logger khác:
+Hibernate 5 commonly uses a different bind logger namespace:
 
 ~~~properties
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ~~~
 
-Một log minh họa:
+Illustrative log:
 
 ~~~text
 T1:
@@ -1216,213 +1216,213 @@ T2:
   OptimisticLockException
 ~~~
 
-Đây **không phải output đã chạy**, chỉ thể hiện loại bằng chứng cần quan sát. Dạng SQL/bind/alias phụ thuộc provider và database.
+This is **not actual captured test output**; it merely illustrates the evidence to inspect. Exact SQL formatting, bindings, and aliases vary by provider and database.
 
-Cần kết hợp SQL với assertions:
+Combine SQL inspection with assertions checking:
 
-- Hai reads có cùng version ban đầu.
-- Câu UPDATE sử dụng version predicate.
-- T1 commit và T2 bị conflict.
-- Database cuối cùng vẫn giữ thay đổi T1.
+- Both reads observed the same initial version.
+- The UPDATE used a version predicate.
+- T1 committed and T2 hit conflict.
+- The database retains T1's committed change.
 
-Không lưu raw bind logging chứa dữ liệu cá nhân/thông tin nhạy cảm trong môi trường production thiếu kiểm soát.
+Never enable raw bind logging containing personal or sensitive data in uncontrolled production environments.
 
-## 24. Không đánh đồng mọi lỗi cạnh tranh
+## 24. Do Not Lumping All Concurrency Errors Together
 
-| Hiện tượng | Có thể là | Cách phân biệt |
+| Symptom | Possible Cause | How to Distinguish |
 | --- | --- | --- |
-| JPA báo OptimisticLockException | Stale version/entity update | Kiểm tra version, update count, cause |
-| Lock timeout | Row lock bị giữ quá lâu | Kiểm tra thứ tự flush/commit và DB locks |
-| Deadlock | Hai transactions lấy locks ngược thứ tự | Xem deadlock report DB |
-| Serialization failure | Isolation/snapshot không cho phép lịch cập nhật | Xem SQLState/isolation/driver |
-| Unique constraint violation | Hai transactions insert/update dữ liệu vi phạm unique | Không coi là optimistic locking |
-| Connection timeout | Hết connection pool, DB chậm hoặc mất kết nối | Kiểm tra pool/transport |
-| UnexpectedRollbackException | Transaction bị đánh dấu rollback-only | Kiểm tra cause gốc |
-| Không exception, không UPDATE | Entity không dirty hoặc operation không có tác dụng | Xem state/SQL flush |
+| JPA throws `OptimisticLockException` | Stale version / entity update | Check version, update count, cause |
+| Lock timeout | Row lock held too long | Check flush/commit ordering and DB locks |
+| Deadlock | Two transactions acquired locks in opposite order | Inspect DB deadlock report |
+| Serialization failure | Isolation/snapshot disallows commit history | Check SQLState, isolation, driver |
+| Unique constraint violation | Two transactions inserted/updated duplicate keys | Do not treat as optimistic locking |
+| Connection timeout | Exhausted pool, slow DB, or lost connection | Check pool and transport |
+| `UnexpectedRollbackException` | Transaction was marked rollback-only | Inspect root cause |
+| No exception, no UPDATE | Entity wasn't dirty or operation was no-op | Inspect entity state and flushed SQL |
 
-Test dùng:
+Tests writing:
 
 ~~~java
 assertThrows(RuntimeException.class, operation);
 ~~~
 
-mà không xem exception type/cause rất dễ **xanh giả**. Chỉ coi test thành công khi đúng cơ chế xung đột được chứng minh.
+without verifying exception type/cause easily produce **false positives**. Declare success only when the true conflict mechanism is proven.
 
 ---
 
-## 25. Test trên database đích, không chỉ H2
+## 25. Test on Your Target Database, Not Just H2
 
-H2 có thể hữu ích cho một số bài kiểm tra JPA cơ bản, nhưng không thay thế hoàn toàn PostgreSQL, MySQL, Oracle hay SQL Server về:
+H2 is convenient for basic JPA checks, yet never fully substitutes for PostgreSQL, MySQL, Oracle, or SQL Server on:
 
 - Isolation levels.
-- Row locks và wait behavior.
-- JDBC driver errors.
+- Row locking and wait behavior.
+- JDBC driver error codes.
 - Schema generation.
 - Version column types.
-- SQL rendering/dialect.
-- Connection/transaction semantics.
+- SQL rendering and dialects.
+- Connection and transaction semantics.
 
-Nếu production dùng PostgreSQL, test optimistic locking quan trọng nên có ít nhất một lượt trên PostgreSQL/version được hỗ trợ, chẳng hạn thông qua môi trường integration hoặc Testcontainers.
+If production runs PostgreSQL, run critical optimistic locking tests at least once against a supported PostgreSQL version, such as in CI integration tests or Testcontainers.
 
-Không suy luận test H2 xanh là mọi mã SQLState và thứ tự exception sẽ giống database production.
+Never assume a green H2 run guarantees identical SQLStates or exception behavior on production databases.
 
-## 26. Kiểm soát cache và fixture
+## 26. Controlling Caches and Fixtures
 
-First-level cache lưu managed entities trong EntityManager. Nếu fixture được tạo, rồi test tiếp tục dùng **cùng context**, có thể đọc dữ liệu từ bộ nhớ thay vì database và làm mất ý nghĩa hai independent snapshots.
+The first-level cache stores managed entities inside an `EntityManager`. If a test creates a fixture and continues using the **same context**, it reads from memory instead of the database, defeating having two independent snapshots.
 
-Một quy trình đáng tin cậy:
+Reliable sequence:
 
-1. Tạo fixture trong transaction riêng.
-2. Commit fixture.
-3. Đóng EntityManager tạo fixture.
-4. Mở **em1** và **em2** mới.
-5. Cả hai đọc cùng ID/version.
-6. Để T1 commit trước, T2 stale update.
-7. Dọn cả hai contexts.
-8. Đọc lại bằng **verify EntityManager** mới.
+1. Create the fixture in its own transaction.
+2. Commit the fixture.
+3. Close the fixture EntityManager.
+4. Open fresh **em1** and **em2**.
+5. Have both read the same ID and version.
+6. Let T1 commit first, then let T2 attempt its stale update.
+7. Clean up both contexts.
+8. Re-read using a fresh **verify EntityManager**.
 
-Nếu second-level cache được bật, hiểu cơ chế invalidation sau commit. Khi cần xác minh database vật lý một cách chặt chẽ, có thể dùng query/JDBC ở một connection mới trong test chuyên biệt hoặc tắt/kiểm soát cache đúng phạm vi.
+If a second-level cache is active, verify post-commit invalidation semantics. When testing physical database state strictly, query via a new connection or explicitly manage cache scope.
 
-## 27. Các lỗi test thường gặp
+## 27. Common Testing Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Hai lần `find` trong một EntityManager | Chỉ một managed instance | Dùng hai EntityManager |
-| T2 đọc sau T1 commit | T2 không stale | Hai bên đọc trước khi commit |
-| T2 flush khi T1 còn giữ row lock | Blocking/timeout thay vì version conflict | T1 commit rồi T2 flush |
-| Test chỉ assert RuntimeException | False positive | Kiểm tra optimistic cause |
-| Test chỉ đọc `fromT2.getQuantity()` | Đọc Java object sau rollback | Dùng context verify mới |
-| Test không commit fixture | Hai transactions không thấy cùng dữ liệu | Commit fixture trước |
-| Fixture dùng cùng SKU giữa tests | Unique constraint/cross-test interference | Tạo fixture unique |
-| Chỉ gán cùng giá trị cũ | Không dirty UPDATE | Dùng hai giá trị mới khác nhau |
-| `@Version` chưa được mapping | Không có version protection | Sửa entity/schema |
-| Chỉ kiểm tra version=0 | Phụ thuộc provider/init | Đọc version thực ban đầu |
-| Test Spring tự `@Transactional` | Có thể chỉ một transaction | Điều phối transaction rõ |
-| REQUIRES_NEW bị self-invocation | Không có T2 mới | Dùng proxy/bean/TransactionTemplate |
-| Dùng sleep để tạo race | Flaky | Barrier/latch + timeout |
-| Dùng cùng EntityManager ở hai threads | Không thread-safe | Context riêng mỗi thread |
-| T2 thất bại rồi tiếp tục dùng context | State/transaction không đáng tin | Rollback, close, mở mới |
-| Test bulk UPDATE như managed UPDATE | Bypass optimistic version | Thiết kế query/version riêng |
-| T1/T2 sửa các child khác nhau | Không tự gây root conflict | Thiết kế aggregate locking |
-| Test lệch database production | Exception/isolation khác | Integration test DB đích |
+| Two `find` calls on one `EntityManager` | Returns one shared managed instance | Use two EntityManagers |
+| T2 reads after T1 commits | T2 is not stale | Both read before either commits |
+| T2 flushes while T1 still holds a row lock | Lock blocking/timeout instead of version conflict | Commit T1 before flushing T2 |
+| Asserting only `RuntimeException` | False positives | Verify optimistic cause chain |
+| Asserting `fromT2.getQuantity()` directly | Reads rolled-back in-memory object | Reload via a fresh verify context |
+| Forgetting to commit the fixture | Competing transactions cannot read consistent fixture | Commit fixture first |
+| Reusing the same SKU across tests | Unique constraint / cross-test pollution | Generate unique fixtures |
+| Assigning the exact old value | No dirty UPDATE generated | Assign two distinct new values |
+| Missing `@Version` mapping | No version protection | Fix entity mapping / schema |
+| Hardcoding `version == 0` check | Fragile across providers/init | Compare dynamically read initial version |
+| Putting `@Transactional` on the Spring test method | Runs everything in one transaction | Coordinate transactions explicitly |
+| Self-invocation bypassing `REQUIRES_NEW` | No second transaction T2 starts | Use separate bean/proxy or `TransactionTemplate` |
+| Using `sleep` to force races | Flaky tests | Use latches/barriers with timeouts |
+| Sharing an `EntityManager` across two threads | Unsafe concurrency, corrupted context | Dedicated EM per thread |
+| Reusing failed T2 context after exception | Stale state / rollback-only transaction | Roll back, close, open fresh |
+| Testing bulk UPDATE like managed UPDATE | Bypasses automatic `@Version` | Test explicit CAS SQL/version handling separately |
+| T1/T2 edit different children | Does not automatically conflict at root | Design aggregate locking explicitly |
+| Testing on a different DB than production | Divergent exceptions and isolation | Run integration tests on target DBMS |
 
-## 28. Bài tập thực hành có lời giải
+## 28. Practice Exercises with Solutions
 
-### Bài 1. Có phải hai transaction?
+### Exercise 1. Is This Two Transactions?
 
 ~~~java
 InventoryItem a = em.find(InventoryItem.class, id);
 InventoryItem b = em.find(InventoryItem.class, id);
 ~~~
 
-**Đáp án:** Không. Hai biến nằm trong cùng persistence context; thường là cùng managed instance. Muốn test conflict cần contexts/transactions độc lập.
+**Answer:** No. Both variables belong to the same persistence context and usually reference the exact same managed instance. Testing conflicts requires independent contexts and transactions.
 
-### Bài 2. T2 đọc sau T1 commit
+### Exercise 2. T2 Reads After T1 Commits
 
-**Đáp án:** T2 có thể thấy version mới và ghi hợp lệ. Kịch bản stale update phải đảm bảo T2 đọc V trước commit của T1.
+**Answer:** T2 sees the new version and writes validly. A stale-update test must ensure T2 reads V before T1 commits.
 
-### Bài 3. UPDATE WHERE version không khớp
+### Exercise 3. `UPDATE WHERE` Version Mismatch
 
-Database có version 4, T2 update với điều kiện version 3.
+Database holds version 4; T2 updates with `version = 3`.
 
-**Đáp án:** Câu UPDATE có thể ảnh hưởng 0 hàng và provider báo optimistic conflict.
+**Answer:** The UPDATE affects 0 rows, and the provider raises an optimistic conflict.
 
-### Bài 4. Exception ở flush
+### Exercise 4. Exception at Flush
 
-**Đáp án:** Hợp lệ. Flush có thể gửi SQL và kiểm tra version. Không buộc exception chỉ ném ở commit.
+**Answer:** Expected. Flush emits SQL and runs version checks. Never assume exceptions occur only at commit.
 
-### Bài 5. Commit ném RollbackException
+### Exercise 5. Commit Throws `RollbackException`
 
-**Đáp án:** Kiểm tra cause có OptimisticLockException hoặc exception translation phù hợp. Không coi wrapper làm mất ý nghĩa optimistic conflict.
+**Answer:** Inspect the cause chain for `OptimisticLockException` or framework translation. Never treat wrapper exceptions as disproving an optimistic conflict.
 
-### Bài 6. Lock timeout thay vì OptimisticLockException
+### Exercise 6. Lock Timeout Instead of `OptimisticLockException`
 
-**Đáp án:** T2 có thể flush khi T1 chưa commit và đang giữ row lock. Phân biệt DB lock contention với stale version check.
+**Answer:** T2 likely flushed while T1 remained uncommitted holding a row lock. Separate DB lock contention from stale version checks.
 
-### Bài 7. Object T2 vẫn giữ quantity=7
+### Exercise 7. T2's Java Object Still Holds `quantity=7`
 
-**Đáp án:** Java object vẫn chứa giá trị gán trước rollback. Đọc DB bằng context mới để biết persisted state.
+**Answer:** The Java object keeps values assigned prior to rollback. Query DB via a fresh context for true persisted state.
 
-### Bài 8. T1 sửa name, T2 sửa quantity trên cùng entity
+### Exercise 8. T1 Edits `name`, T2 Edits `quantity` on the Same Entity
 
-**Đáp án:** Nếu cùng versioned row và cả hai tạo managed UPDATE, T2 stale vẫn có thể conflict dù sửa field khác nhau.
+**Answer:** On one versioned row, if both produce managed UPDATEs, stale T2 still conflicts even though they changed different fields.
 
-### Bài 9. Setter không đổi giá trị
+### Exercise 9. Setter Assigns Unchanged Value
 
-**Đáp án:** Provider có thể không phát UPDATE vì không dirty. Test conflict cần sửa dữ liệu thật.
+**Answer:** The provider may skip UPDATE because the entity is not dirty. Conflict tests require real state changes.
 
-### Bài 10. Spring self-invocation
+### Exercise 10. Spring Self-Invocation
 
-**Đáp án:** `this.innerRequiresNew()` có thể bỏ qua transaction proxy. Dùng bean/proxy khác hoặc TransactionTemplate.
+**Answer:** `this.innerRequiresNew()` may bypass the transaction proxy. Use another bean/proxy or `TransactionTemplate`.
 
-### Bài 11. Multi-thread và Thread.sleep
+### Exercise 11. Multi-Threading and `Thread.sleep`
 
-**Đáp án:** Không ổn định. Dùng CountDownLatch/CyclicBarrier với timeout và error propagation.
+**Answer:** Unreliable. Use `CountDownLatch`/`CyclicBarrier` with timeouts and error propagation.
 
-### Bài 12. Retry trong cùng transaction đã lỗi
+### Exercise 12. Retrying Inside the Failed Transaction
 
-**Đáp án:** Không an toàn. Rollback, mở context/transaction mới, đọc version hiện tại và áp dụng command lại nếu hợp lệ.
+**Answer:** Unsafe. Roll back, open a fresh context and transaction, reload current version, and reapply the command if valid.
 
-### Bài 13. Retry một lệnh set quantity
+### Exercise 13. Retrying a "Set Quantity" Command
 
-**Đáp án:** Không nên tự ghi đè ý định của người khác. Có thể cần client xác nhận.
+**Answer:** Never blindly overwrite another user's update. Client confirmation may be required.
 
-### Bài 14. Retry một lệnh giảm quantity
+### Exercise 14. Retrying a "Decrease Quantity" Command
 
-**Đáp án:** Có thể tính lại trên state mới nếu đủ hàng, giới hạn retry và đảm bảo idempotency của side effects.
+**Answer:** Can recompute against fresh state if stock suffices, with bounded retries and idempotent side effects.
 
-### Bài 15. Bulk JPQL UPDATE
+### Exercise 15. Bulk JPQL UPDATE
 
-**Đáp án:** Không tự tương đương với dirty checking `@Version`. Nếu cần concurrency protection, dùng explicit version predicate/increment hoặc đường ghi managed entity.
+**Answer:** Not equivalent to dirty-checked `@Version` updates. Use explicit version predicates/increments or managed entity writes when concurrency control is needed.
 
-### Bài 16. Hai child entities khác nhau
+### Exercise 16. Two Different Child Entities
 
-**Đáp án:** Root version có thể không tự tăng khi chỉ sửa child rows. Cần chiến lược root/aggregate locking riêng.
+**Answer:** Root version does not necessarily increment when only child rows are updated. Choose an explicit root/aggregate locking strategy.
 
-### Bài 17. H2 xanh, PostgreSQL lỗi
+### Exercise 17. Green on H2, Red on PostgreSQL
 
-**Đáp án:** DB isolation/driver/dialect có khác biệt. Kiểm thử trên PostgreSQL mục tiêu để xác minh contract thực.
+**Answer:** DBMS isolation, drivers, and dialects differ. Test against target PostgreSQL to confirm real behavior.
 
-### Bài 18. Test chỉ kiểm tra ném exception
+### Exercise 18. Test Asserts Only That an Exception Was Thrown
 
-**Đáp án:** Chưa đủ. Phải assert precondition cùng version, lỗi optimistic đúng loại và final DB state không bị overwrite.
+**Answer:** Insufficient. Assert matching initial versions, an optimistic exception cause, and intact committed DB state from the winner.
 
-## 29. Checklist kiểm thử hai giao dịch
+## 29. Two-Transaction Testing Checklist
 
-Trước khi kết luận bài test đã hoàn thành:
+Before marking the test complete:
 
-1. Entity dùng `@Version` đúng mapping?
-2. Cột version đã có trong schema?
-3. Fixture được commit trước?
-4. T1 và T2 thật sự độc lập về EntityManager?
-5. T1/T2 dùng transactions riêng?
-6. Hai bên cùng đọc một ID và version V?
-7. Hai Java instances khác nhau?
-8. Hai bên tạo dirty state?
-9. T1 đã commit trước T2 flush?
-10. Exception được assert theo optimistic cause/wrapper?
-11. Không vô tình chấp nhận lock timeout hay SQL syntax error?
-12. T2 được rollback và đóng context?
-13. Không tái sử dụng transaction thất bại?
-14. Verify bằng một context mới?
-15. Trạng thái cuối database giữ thay đổi T1?
-16. Version sau T1 khác V?
-17. Test không dựa vào sleep/race?
-18. Nếu Spring, propagation có thực sự tạo hai contexts?
-19. Connection pool/isolation đủ cho test?
-20. Test có thể chạy trên database production-compatible?
-21. Cache/fixture không che khuất SQL?
-22. Những đường bulk/native updates có được đánh giá riêng?
-23. API có chiến lược conflict/retry rõ ràng?
-24. Không tự cập nhật version bằng Java setter?
-25. Test parallel có dữ liệu riêng, không tranh fixture?
+1. Is the entity's `@Version` validly mapped?
+2. Is the version column present in the schema?
+3. Did the fixture commit before competing transactions started?
+4. Do T1 and T2 use genuinely separate EntityManagers?
+5. Do T1 and T2 use separate transactions?
+6. Did both read the same ID and initial version V?
+7. Did `assertNotSame` confirm two Java instances?
+8. Did both create dirty state?
+9. Did T1 commit before T2 flushed?
+10. Are exceptions asserted against optimistic cause/wrappers?
+11. Does the test avoid falsely accepting lock timeouts or SQL syntax errors?
+12. Is T2 rolled back and its context closed?
+13. Are failed transactions never reused?
+14. Does verification run inside a fresh context?
+15. Does final DB state preserve T1's change?
+16. Did the post-T1 version differ from V?
+17. Does the test avoid `sleep`/timing races?
+18. In Spring, does propagation actually open two contexts?
+19. Are pool size and isolation suitable for the test?
+20. Does the test run cleanly on a production-compatible DBMS?
+21. Are caches/fixtures prevented from hiding SQL?
+22. Are bulk/native write paths evaluated separately?
+23. Does the API define a clear conflict/retry policy?
+24. Do Java setters refrain from manually altering version?
+25. Do parallel tests isolate their own data without fixture contention?
 
-## 30. Tổng kết
+## 30. Summary
 
-Kiểm thử khóa lạc quan trong JPA không phải thao tác “sửa entity hai lần rồi kiểm tra exception”. Nó là một **kịch bản transaction có thứ tự được điều phối**.
+Testing optimistic locking in JPA is not "modify an entity twice and check for an exception." It is a **coordinated, ordered multi-transaction scenario**.
 
 ~~~text
-Fixture quantity=10, version=V (đã commit)
+Fixture quantity=10, version=V (committed)
                     |
             +-------+-------+
             |               |
@@ -1453,16 +1453,16 @@ Fixture quantity=10, version=V (đã commit)
                 quantity=15, version=V'
 ~~~
 
-Những nguyên tắc quan trọng nhất:
+Most important rules:
 
-- **`@Version` phát hiện stale writes**, không khóa row ngay từ lúc đọc.
-- Hai lần `find` trong cùng persistence context **không phải hai transactions cạnh tranh**.
-- Cả T1 và T2 phải đọc **cùng version trước khi T1 commit**.
-- T1 commit trước, rồi T2 flush/commit để tránh nhầm với lock blocking của database.
-- Optimistic exception có thể xuất hiện ở `flush` hoặc `commit` và có thể bị bọc.
-- Sau xung đột, phải rollback và không dùng lại context lỗi.
-- Kiểm chứng **database từ EntityManager mới**, không chỉ giá trị còn nằm trong object đã rollback.
-- Retry cần unit of work mới và phải tôn trọng **ý định nghiệp vụ**, không ghi đè mù quáng.
-- Bulk SQL, child entity updates và pessimistic locks là những kịch bản cần test riêng.
+- **`@Version` detects stale writes**; it does not lock rows at read time.
+- Two `find` calls in one persistence context **are not two competing transactions**.
+- Both T1 and T2 must read **the same version before T1 commits**.
+- Commit T1 first, then flush/commit T2 to avoid confusing version conflicts with DB row locks.
+- Optimistic exceptions may surface at `flush` or `commit` and may be wrapped.
+- After conflict, always roll back and discard the failed context.
+- Verify **database state from a fresh EntityManager**, not fields left on a rolled-back Java object.
+- Retries need a new unit of work and must respect **business intent**, avoiding blind overwrites.
+- Bulk SQL, child updates, and pessimistic locks require dedicated tests.
 
-**Một bài kiểm thử optimistic locking đúng phải chứng minh đủ ba điều: hai transaction đọc cùng phiên bản, transaction stale bị từ chối và thay đổi đã commit của transaction còn lại được giữ nguyên trong database.**
+**A sound optimistic locking test proves three things: two transactions read the same version, the stale transaction is rejected, and the winning transaction's committed change remains intact in the database.**

@@ -1,72 +1,72 @@
-# Quản lý batch executor khi tham gia giao dịch Spring
+# Managing the Batch Executor in Spring Transactions
 
-Batch executor của MyBatis giúp gom nhiều lần thực thi DML thành các lệnh JDBC batch. Khi ứng dụng dùng Spring để quản lý giao dịch, việc gom lệnh và việc kết thúc giao dịch thuộc hai tầng khác nhau: MyBatis quản lý hàng đợi batch, còn transaction manager của Spring quyết định commit hoặc rollback connection.
+MyBatis's batch executor combines multiple DML executions into JDBC batch commands. When an application uses Spring to manage transactions, command batching and transaction completion belong to two different layers: MyBatis manages the batch queue, while Spring's transaction manager decides whether to commit or roll back the connection.
 
-Hiểu rõ sự phân chia này giúp tránh ba lỗi thường gặp: tưởng rằng gọi mapper thành công nghĩa là dữ liệu đã được ghi; tưởng rằng `flushStatements()` đã commit; và dùng mapper BATCH lẫn mapper SIMPLE trong cùng giao dịch mà không kiểm soát cách chúng lấy `SqlSession`.
+Understanding this separation prevents three common mistakes: assuming a successful mapper call means data is written; assuming `flushStatements()` commits; and using BATCH and SIMPLE mappers in the same transaction without controlling how they acquire `SqlSession`.
 
-Bài học tập trung vào ứng dụng Java dùng MyBatis-Spring hoặc MyBatis Spring Boot Starter, một cơ sở dữ liệu hỗ trợ giao dịch và transaction manager JDBC của Spring.
+This lesson focuses on Java applications using MyBatis-Spring or MyBatis Spring Boot Starter, a transaction-capable database, and Spring's JDBC transaction manager.
 
-## 1. Bốn thành phần phối hợp với nhau
+## 1. Four Components Working Together
 
-| Thành phần | Trách nhiệm trong giao dịch |
+| Component | Responsibility in the transaction |
 |---|---|
-| Mapper proxy | Chuyển lời gọi phương thức Java thành mapped statement và tham số SQL |
-| `SqlSessionTemplate` | Cung cấp cách sử dụng `SqlSession` an toàn khi tích hợp Spring; lấy session phù hợp với giao dịch hiện tại |
-| `ExecutorType.BATCH` | Giữ các thao tác update/insert/delete trong JDBC batch và thực thi chúng khi cần flush |
-| Transaction manager của Spring | Quản lý connection được ràng buộc với giao dịch và quyết định commit/rollback vật lý |
+| Mapper proxy | Translates Java method calls into mapped statements and SQL parameters |
+| `SqlSessionTemplate` | Provides thread-safe `SqlSession` usage in Spring integration; acquires the session matching the active transaction |
+| `ExecutorType.BATCH` | Holds update/insert/delete operations in a JDBC batch and executes them upon flush |
+| Spring transaction manager | Manages the transaction-bound connection and performs physical commit/rollback |
 
-`SqlSessionTemplate` có thể được chia sẻ giữa các luồng. Một `SqlSession` lấy trực tiếp từ `SqlSessionFactory.openSession()` không có cùng cam kết đó. Với tích hợp Spring, application code nên dùng mapper qua template thay vì tự mở, giữ và đóng session.
+`SqlSessionTemplate` can be shared across threads. A `SqlSession` obtained directly from `SqlSessionFactory.openSession()` does not carry that guarantee. With Spring integration, application code should use mappers through templates rather than manually opening, holding, and closing sessions.
 
-Trong một giao dịch Spring, MyBatis-Spring thường tái sử dụng một session được ràng buộc theo `SqlSessionFactory` và giao dịch hiện tại. Session này có loại executor cố định. Nó cũng dùng connection gắn với giao dịch Spring nếu cấu hình transaction factory và `DataSource` tương thích.
+Within a Spring transaction, MyBatis-Spring typically reuses a session bound by `SqlSessionFactory` and the current transaction. That session has a fixed executor type. It also uses the connection bound to the Spring transaction if the transaction factory and `DataSource` configuration are compatible.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Bên gọi
-    participant Proxy as Proxy giao dịch Spring
+    participant Caller as Caller
+    participant Proxy as Spring Transaction Proxy
     participant Service as ImportService
     participant Session as Mapper / SqlSessionTemplate BATCH
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     Caller->>Proxy: importProducts(rows)
-    Proxy->>Service: bắt đầu phương thức trong giao dịch
-    loop Mỗi sản phẩm
+    Proxy->>Service: start method in transaction
+    loop Each product
         Service->>Session: insert(row)
-        Note over Session: đưa tham số vào JDBC batch
+        Note over Session: add parameters to JDBC batch
     end
     Service->>Session: flushStatements()
     Session->>DB: executeBatch()
-    Note over DB: DML đã thực thi nhưng giao dịch còn mở
-    Service-->>Proxy: kết thúc bình thường
-    Proxy->>Session: đồng bộ kết thúc SqlSession
-    Note over Session: flush phần batch còn lại nếu có
+    Note over DB: DML executed, transaction still open
+    Service-->>Proxy: normal return
+    Proxy->>Session: synchronize SqlSession completion
+    Note over Session: flush remaining batch if any
     Proxy->>DB: commit connection
-    Proxy-->>Caller: trả về thành công
+    Proxy-->>Caller: return success
 ```
 
-Sơ đồ thể hiện luồng thành công thông thường; lỗi tại flush hoặc lúc hoàn tất giao dịch có thể khiến lời gọi cuối cùng ném exception thay vì trả về thành công.
+The diagram shows the normal success path; errors during flush or transaction completion can cause the outer call to throw an exception rather than returning normally.
 
-## 2. Phân biệt đưa vào batch, flush và commit
+## 2. Distinguish Batching, Flushing, and Committing
 
-Ba mốc dưới đây không thay thế được nhau.
+These three milestones are not interchangeable.
 
-| Mốc | Điều có thể kết luận | Điều chưa thể kết luận |
+| Milestone | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Mapper `insert()` đã trả về | MyBatis đã tiếp nhận thao tác vào batch hoặc hoàn thành phần chuẩn bị cần thiết | Chưa chắc SQL đã được gửi và cơ sở dữ liệu chấp nhận |
-| `flushStatements()` thành công | Những batch đang chờ đã được yêu cầu thực thi; có thể nhận `BatchResult` | Chưa commit giao dịch Spring |
-| Phương thức giao dịch được gọi qua proxy đã trả về thành công | Spring đã hoàn tất bước commit thông thường trước khi trả điều khiển cho bên gọi | Không bảo đảm dữ liệu sẽ tồn tại nếu sau đó có tác nhân khác thay đổi |
+| Mapper `insert()` returned | MyBatis accepted the operation into the batch or finished needed preparation | SQL has definitely been sent and accepted by the database |
+| `flushStatements()` succeeded | Pending batches were asked to execute; `BatchResult` can be read | Spring transaction has committed |
+| Transactional method called via proxy returned normally | Spring completed normal commit before returning control to caller | Data cannot be modified afterward by another actor |
 
-Trong BATCH executor, giá trị `int` trả về từ mapper update không phải số dòng bị ảnh hưởng cuối cùng. MyBatis có thể trả về một giá trị đánh dấu nội bộ vì JDBC chưa thực thi batch. Không cộng các giá trị này để báo số dòng nhập thành công.
+Under the BATCH executor, the `int` returned from a mapper update is not the final affected row count. MyBatis may return an internal marker because JDBC has not executed the batch yet. Do not sum these values to report successfully imported rows.
 
-`flushStatements()` làm giảm phần dữ liệu đang chờ ở phía executor/driver và tạo một điểm phát hiện lỗi. Nó không:
+`flushStatements()` shrinks pending data on the executor/driver side and provides an error-detection point. It does not:
 
-- Làm cho các dòng trước đó tồn tại độc lập với rollback của giao dịch hiện tại.
-- Giải phóng mọi khóa hoặc tài nguyên gắn với giao dịch cơ sở dữ liệu.
-- Chia một giao dịch lớn thành nhiều giao dịch nhỏ.
+- Make earlier rows persist independently of rolling back the current transaction.
+- Release all locks or resources attached to the database transaction.
+- Split one large transaction into multiple smaller transactions.
 
-Ví dụ, flush sau mỗi 500 dòng trong một giao dịch 10.000 dòng vẫn cho một giao dịch 10.000 dòng. Nếu lỗi ở dòng 9.999 và toàn bộ giao dịch rollback, những DML đã thực thi ở các lần flush trước cũng bị rollback, với điều kiện bảng và các thao tác liên quan có tính giao dịch.
+For example, flushing every 500 rows in a 10,000-row transaction still yields one 10,000-row transaction. If row 9,999 fails and the whole transaction rolls back, DML executed in earlier flushes rolls back as well, provided the tables and operations are transactional.
 
-## 3. Cấu hình một đường truy cập BATCH rõ ràng
+## 3. Configuring a Clear BATCH Access Path
 
-Ví dụ sau dành riêng package `com.example.importing.mapper` cho mapper chạy bằng BATCH. `SqlSessionFactory` được MyBatis Spring Boot Starter cấu hình từ cùng `DataSource` mà transaction manager sử dụng.
+The following example dedicates package `com.example.importing.mapper` to mappers running with BATCH. `SqlSessionFactory` is configured by MyBatis Spring Boot Starter from the same `DataSource` used by the transaction manager.
 
 ```java
 package com.example.importing.config;
@@ -105,20 +105,20 @@ public class ImportPersistenceConfig {
 }
 ```
 
-Nếu ứng dụng đã có transaction manager thích hợp, hãy tái sử dụng nó và dùng đúng tên bean trong `@Transactional`; không cần tạo thêm manager chỉ vì sử dụng BATCH. Với nhiều `DataSource` hoặc nhiều factory, thêm `@Qualifier` để quan hệ giữa factory, template và transaction manager không phụ thuộc vào lựa chọn bean mặc định.
+If the application already has an appropriate transaction manager, reuse it and reference its bean name in `@Transactional`; there is no need to add another manager solely for BATCH. With multiple `DataSource`s or factories, add `@Qualifier` so relationships among factory, template, and transaction manager do not rely on default bean resolution.
 
-Những điều kiện cần kiểm tra:
+Conditions to verify:
 
-1. `SqlSessionFactory` và transaction manager dùng đúng `DataSource` của cùng tài nguyên giao dịch. Hai pool cùng trỏ đến một URL cơ sở dữ liệu vẫn có thể cung cấp hai connection và hai giao dịch khác nhau.
-2. Factory sử dụng tích hợp giao dịch của MyBatis-Spring, thông thường là `SpringManagedTransactionFactory`. Không thay bằng transaction factory tự quản lý JDBC trong cấu hình này.
-3. Mapper import được scan qua `batchSqlSessionTemplate`. Chỉ inject template BATCH vào service không làm mapper đã gắn với template khác đổi executor.
-4. Không scan cùng mapper package qua nhiều cấu hình khiến bean mapper bị đăng ký chồng hoặc gắn nhầm template.
+1. `SqlSessionFactory` and the transaction manager use the exact same `DataSource` for the transactional resource. Two pools pointing to the same database URL can still hand out two separate connections and two separate transactions.
+2. The factory uses MyBatis-Spring's transaction integration, typically `SpringManagedTransactionFactory`. Do not replace it with a standalone JDBC transaction factory in this setup.
+3. Import mappers are scanned with `batchSqlSessionTemplate`. Merely injecting a BATCH template into a service does not change the executor of mappers bound to a different template.
+4. Do not scan the same mapper package across multiple configurations, causing duplicate mapper bean registrations or binding to the wrong template.
 
-Nếu ứng dụng có cả template SIMPLE và BATCH, hãy đặt tên rõ ràng, khai báo đường scan tương ứng và inject bằng qualifier. Trong Spring Boot, tự khai báo template có thể ảnh hưởng đến các bean được tự động cấu hình; cần kiểm tra wiring thực tế thay vì giả định luôn có thêm một template mặc định.
+If an application has both SIMPLE and BATCH templates, give them clear names, declare corresponding scan paths, and inject via qualifiers. In Spring Boot, declaring a template manually can affect auto-configured beans; verify actual wiring instead of assuming a second default template always remains available.
 
-## 4. Một service import trong một giao dịch
+## 4. An Import Service Within One Transaction
 
-Dữ liệu ví dụ có khóa `sku` do đầu vào cung cấp, nên không phụ thuộc vào việc lấy khóa tự sinh ngay sau mỗi insert.
+The sample data uses input-provided `sku` keys, avoiding dependence on retrieving auto-generated keys immediately after each insert.
 
 ```java
 package com.example.importing.model;
@@ -129,7 +129,7 @@ public record ImportProduct(String sku, String name, BigDecimal price) {
 }
 ```
 
-Mapper dùng cùng một hình dạng SQL cho mọi dòng:
+The mapper uses the same SQL shape for every row:
 
 ```java
 package com.example.importing.mapper;
@@ -148,7 +148,7 @@ public interface ProductImportMapper {
 }
 ```
 
-Service điều khiển thời điểm flush, còn Spring quản lý ranh giới giao dịch:
+The service controls flush timing while Spring manages transaction boundaries:
 
 ```java
 package com.example.importing.service;
@@ -198,57 +198,57 @@ public class ProductImportService {
 }
 ```
 
-Các mã Java sử dụng text block và record nên giả định Java 17 trở lên. `FLUSH_SIZE = 500` chỉ là giá trị minh họa; lựa chọn thực tế phụ thuộc kích thước tham số, driver, giới hạn bộ nhớ và hành vi cơ sở dữ liệu.
+Java snippets use text blocks and records, assuming Java 17 or newer. `FLUSH_SIZE = 500` is purely illustrative; practical choices depend on parameter sizes, driver, memory limits, and database behavior.
 
-Điểm quan trọng của ví dụ là mapper và lời gọi `flushStatements()` đi qua template có cùng factory và cùng executor BATCH. Nếu dùng nhầm template SIMPLE để flush, ứng dụng có thể gặp lỗi đổi executor trong giao dịch thay vì flush đúng session import.
+The key point of the example is that the mapper and `flushStatements()` share a template with the same factory and the same BATCH executor. Accidentally using a SIMPLE template to flush can trigger an executor-switch error inside the transaction instead of flushing the import session.
 
-Lần flush cuối không bắt buộc cho việc commit thông thường: MyBatis-Spring sẽ đồng bộ session và flush phần còn chờ khi giao dịch hoàn tất. Gọi tường minh giúp đặt phần lớn lỗi thực thi batch vào vị trí dễ quan sát trong service và lấy kết quả khi cần. Nó không bảo đảm mọi lỗi sẽ xuất hiện trước khi service kết thúc; lỗi commit hoặc constraint được kiểm tra muộn vẫn có thể xuất hiện lúc hoàn tất giao dịch.
+The final flush is not strictly required for normal commit: MyBatis-Spring synchronizes the session and flushes remaining work when the transaction completes. Calling it explicitly places most batch execution errors at an easy-to-observe point in the service and lets you retrieve results when needed. It does not guarantee all errors surface before the service method exits; commit errors or deferred constraint checks can still surface at transaction completion.
 
-Không gọi `commit()`, `rollback()` hay `close()` trên `SqlSessionTemplate`. Template không cho application code tự điều khiển các thao tác này. Spring và MyBatis-Spring sẽ quản lý chúng theo vòng đời giao dịch.
+Never call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate`. The template forbids application code from invoking those lifecycle methods manually. Spring and MyBatis-Spring manage them according to the transaction lifecycle.
 
-## 5. Đảm bảo giao dịch thực sự có hiệu lực
+## 5. Ensuring the Transaction Actually Takes Effect
 
-### 5.1. Gọi qua proxy Spring
+### 5.1. Call Through a Spring Proxy
 
-Với cách dùng proxy thông thường của Spring, `@Transactional` chỉ có hiệu lực khi lời gọi đi qua proxy. Trường hợp sau không tạo ranh giới giao dịch như nhiều người kỳ vọng:
+With Spring's standard proxy mode, `@Transactional` only takes effect when invoked through the proxy. The following does not create a transaction boundary as many expect:
 
 ```java
 @Service
 public class IncorrectImportService {
     public void runImport(List<ImportProduct> rows) {
-        this.writeRows(rows); // Self-invocation: không đi qua proxy.
+        this.writeRows(rows); // Self-invocation: bypasses the proxy.
     }
 
     @Transactional(transactionManager = "importTransactionManager")
     public void writeRows(List<ImportProduct> rows) {
-        // Gọi mapper BATCH ở đây không bảo đảm có giao dịch Spring.
+        // Calling a BATCH mapper here does not guarantee a Spring transaction.
     }
 }
 ```
 
-Đặt phương thức giao dịch ở một bean khác rồi gọi qua bean đó, hoặc dùng `TransactionTemplate` để thể hiện ranh giới giao dịch bằng mã. Đừng tự tạo service bằng `new` rồi kỳ vọng Spring áp dụng annotation.
+Place the transactional method on a separate bean and invoke it through that bean, or use `TransactionTemplate` to express boundaries programmatically. Never instantiate a service with `new` and expect Spring to apply annotations.
 
-### 5.2. Giao dịch không tự truyền sang luồng khác
+### 5.2. Transactions Do Not Propagate Automatically to Other Threads
 
-Trong mô hình JDBC thông thường, trạng thái giao dịch Spring gắn với luồng hiện tại. `parallelStream()`, `CompletableFuture` hoặc tác vụ `@Async` không tự thừa hưởng connection và session của luồng gọi.
+In the standard JDBC model, Spring transaction state is bound to the current thread. `parallelStream()`, `CompletableFuture`, or `@Async` tasks do not automatically inherit the calling thread's connection and session.
 
-Nếu cần chạy nhiều chunk song song, mỗi tác vụ phải có giao dịch riêng được thiết lập qua cơ chế Spring phù hợp. Đồng thời cần giới hạn số tác vụ theo connection pool, tải ghi và khả năng khóa của cơ sở dữ liệu. Không truyền một `SqlSession` tự mở giữa các luồng.
+If chunks must run in parallel, each task must establish its own transaction through an appropriate Spring mechanism. Also bound concurrency to fit connection pool size, write load, and database locking capacity. Never pass a manually opened `SqlSession` across threads.
 
-### 5.3. Không chạy import dưới giao dịch chỉ đọc
+### 5.3. Do Not Run Imports Under Read-Only Transactions
 
-Không dùng `@Transactional(readOnly = true)` cho phương thức ghi batch. Cách thực thi read-only tùy transaction manager, driver và cơ sở dữ liệu; nó có thể chỉ là gợi ý hoặc có thể ngăn ghi. Nó không phải cơ chế “chạy thử rồi tự rollback”.
+Do not use `@Transactional(readOnly = true)` for batch write methods. Read-only enforcement varies by transaction manager, driver, and database; it may be a hint or may block writes. It is not a "dry run that auto-rolls back" mechanism.
 
-Nếu phương thức BATCH tham gia giao dịch đã tồn tại với propagation mặc định `REQUIRED`, các thuộc tính của giao dịch vật lý bên ngoài vẫn chi phối. Annotation của phương thức bên trong không tự biến một giao dịch đang tồn tại thành giao dịch ghi độc lập.
+If a BATCH method joins an existing transaction under default `REQUIRED` propagation, attributes of the outer physical transaction govern behavior. Inner method annotations do not turn an existing transaction into an independent writable transaction.
 
-### 5.4. Không có giao dịch thì batch khó có giá trị mong muốn
+### 5.4. Without a Transaction, Batching Rarely Delivers Expected Value
 
-Khi dùng `SqlSessionTemplate` ngoài giao dịch Spring, mỗi thao tác được template hoàn tất và đóng session theo vòng đời riêng, kèm commit khi cần. Nhiều lần gọi mapper liên tiếp không mặc nhiên chia sẻ một hàng đợi batch dài.
+When using `SqlSessionTemplate` outside a Spring transaction, each operation completes and closes its session per its own lifecycle, committing as needed. Consecutive mapper calls do not automatically share a long batch queue.
 
-Vì vậy, việc cấu hình `ExecutorType.BATCH` mà thiếu ranh giới giao dịch có thể khiến ứng dụng vẫn thực thi gần như từng lời gọi riêng lẻ. Đây còn là khác biệt về tính nguyên tử: một lỗi ở giữa không rollback được những thao tác đã hoàn tất trước đó.
+Hence, configuring `ExecutorType.BATCH` without a transaction boundary can leave the application executing nearly statement-by-statement. It also changes atomicity: an error mid-way cannot roll back earlier completed operations.
 
-## 6. Không đổi executor giữa một giao dịch đã gắn session
+## 6. Do Not Switch Executors Mid-Transaction When a Session Is Bound
 
-Giả sử hai template cùng dùng một `SqlSessionFactory`:
+Suppose two templates share one `SqlSessionFactory`:
 
 ```java
 SqlSessionTemplate simple =
@@ -258,103 +258,103 @@ SqlSessionTemplate batch =
     new SqlSessionTemplate(factory, ExecutorType.BATCH);
 ```
 
-Nếu trong cùng giao dịch Spring, một thao tác đã gắn session SIMPLE vào factory này, thao tác tiếp theo yêu cầu BATCH không thể thay executor của session đang có. MyBatis-Spring sẽ từ chối và thường báo lỗi có ý nghĩa: `Cannot change the ExecutorType when there is an existing transaction`.
+If, within the same Spring transaction, an operation already bound a SIMPLE session for this factory, a subsequent operation requesting BATCH cannot change the executor of the active session. MyBatis-Spring rejects it and typically throws a clear error: `Cannot change the ExecutorType when there is an existing transaction`.
 
-Thứ tự ngược lại cũng gây vấn đề: bắt đầu bằng BATCH rồi gọi mapper gắn với SIMPLE trong cùng giao dịch. Việc cả hai mapper đều “chỉ dùng MyBatis” không làm hai executor tương thích.
+The reverse order causes trouble too: starting with BATCH and then calling a SIMPLE-bound mapper in the same transaction. Both mappers "just using MyBatis" does not make the two executors compatible.
 
-Các cách thiết kế phù hợp:
+Clean design options:
 
-- Cho toàn bộ mapper tham gia ca sử dụng này dùng BATCH, kể cả các truy vấn cần chạy trong chính giao dịch đó.
-- Đặt import vào ranh giới giao dịch riêng nếu nghiệp vụ cho phép commit độc lập.
-- Dùng các giao dịch tuần tự riêng biệt khi không cần một đơn vị nguyên tử chung.
+- Have all mappers participating in this use case use BATCH, including queries that must run inside that transaction.
+- Place the import into its own transaction boundary if business rules permit independent commits.
+- Use separate sequential transactions when a single atomic unit is unnecessary.
 
-Không đổi `defaultExecutorType` trong đối tượng cấu hình toàn cục ở thời gian chạy để chữa lỗi; cấu hình dùng chung và session đã tạo không phù hợp với cách chuyển đổi đó.
+Do not mutate `defaultExecutorType` on the global configuration object at runtime to work around this error; shared configuration and already-created sessions are incompatible with switching that way.
 
-Một factory khác có thể tạo khóa quản lý session khác và tránh đúng lỗi đổi executor, nhưng tự tạo thêm factory không phải giải pháp kiến trúc mặc định. Nó làm phức tạp transaction, cache và wiring; cần thiết kế chủ động nếu thực sự phải sử dụng.
+A separate factory creates a distinct session key and avoids that exact executor-switch error, yet introducing extra factories is not a default architectural fix. It complicates transactions, caching, and wiring; design it deliberately if truly required.
 
-`REQUIRES_NEW` cũng không phải cách sửa tự động cho mọi lỗi executor. Nó tạo giao dịch vật lý mới, đình chỉ giao dịch ngoài và có thể cần thêm connection trong khi connection ngoài vẫn được giữ. Giao dịch trong đã commit sẽ không bị rollback theo giao dịch ngoài.
+`REQUIRES_NEW` is not an automatic fix for every executor error either. It opens a new physical transaction, suspends the outer one, and may require an extra connection while the outer connection stays held. An inner committed transaction will not roll back with the outer transaction.
 
-## 7. Truy vấn trong BATCH có thể gây flush sớm
+## 7. Queries Inside BATCH Can Trigger Early Flushes
 
-BATCH executor vẫn hỗ trợ select. Khi truy vấn thực sự đi xuống executor để đọc từ cơ sở dữ liệu, nó flush các batch đang chờ trước khi thực thi truy vấn. Hệ quả là một truy vấn xen giữa vòng lặp có thể làm batch bị chia nhỏ hơn dự kiến.
+The BATCH executor still supports selects. When a query actually reaches the executor to read from the database, it flushes pending batches before executing the query. As a result, a query interleaved in a loop can fragment batches more than expected.
 
 ```java
 for (ImportProduct row : rows) {
     mapper.insert(row);
-    // Nếu thực hiện một SELECT xuống DB ở đây,
-    // các DML đang chờ có thể bị flush mỗi vòng.
+    // If a SELECT goes to the DB here,
+    // pending DML may be flushed on every iteration.
 }
 ```
 
-Không dùng select như một cách biểu đạt ngầm cho “flush ngay”; cache và đường thực thi truy vấn khiến cách hiểu đó khó kiểm soát. Khi cần một mốc flush rõ ràng, hãy gọi `flushStatements()`.
+Do not use a select as an implicit way to say "flush now"; caching and query routing make that behavior hard to control. When an explicit flush point is needed, call `flushStatements()`.
 
-Nếu nghiệp vụ cần kiểm tra trước khi ghi, cân nhắc tải tập khóa tham chiếu cần thiết trước vòng lặp hoặc truy vấn theo nhóm. Cần giữ constraint ở cơ sở dữ liệu để bảo vệ tính đúng đắn khi có thao tác cạnh tranh; kiểm tra trước trong Java không loại bỏ race condition.
+If business logic needs pre-write checks, consider preloading needed reference keys before the loop or querying in batches. Keep database constraints to enforce correctness under concurrent operations; Java pre-checks do not eliminate race conditions.
 
-Với khóa tự sinh, thời điểm gán khóa phụ thuộc chiến lược tạo khóa. Nếu dùng JDBC generated keys, không giả định khóa đã có sau từng lần gọi mapper BATCH; chúng thường chỉ được xử lý khi batch thực thi và còn phụ thuộc hỗ trợ của driver. Cơ chế như `selectKey` chạy trước insert có hành vi khác. Nếu phải dùng khóa cha để tạo bản ghi con, hãy thiết kế thứ tự và điểm flush phù hợp.
+For auto-generated keys, key assignment timing depends on the key-generation strategy. With JDBC generated keys, do not assume keys exist right after each BATCH mapper call; they are typically populated when the batch executes and depend on driver support. Mechanisms like `selectKey` running before insert behave differently. If parent keys are needed for child records, design appropriate ordering and flush points.
 
-## 8. Flush nhiều lần vẫn là một đơn vị rollback
+## 8. Multiple Flushes Still Form One Rollback Unit
 
-Trong ví dụ 1.200 dòng, giả sử flush mỗi 500 dòng:
+In a 1,200-row example, suppose you flush every 500 rows:
 
 ```text
-Bắt đầu giao dịch
-  Dòng 1–500       -> flush A thành công
-  Dòng 501–1.000   -> flush B thành công
-  Dòng 1.001–1.200 -> flush C lỗi do trùng SKU
-Rollback giao dịch
+Begin transaction
+  Rows 1–500     -> flush A succeeded
+  Rows 501–1,000 -> flush B succeeded
+  Rows 1,001–1,200 -> flush C failed due to duplicate SKU
+Rollback transaction
 ```
 
-Nếu exception được truyền ra và transaction manager rollback giao dịch, dữ liệu của A và B cũng bị rollback. Cơ sở dữ liệu có thể đã thực thi một phần C trước khi JDBC báo lỗi; các thay đổi có tính giao dịch trong C cũng thuộc cùng rollback.
+If the exception propagates and the transaction manager rolls back the transaction, data from A and B rolls back too. The database may have executed part of C before JDBC raised the error; transactional changes in C belong to the same rollback.
 
-Tính chất này không bao trùm tác dụng phụ ngoài giao dịch: gọi HTTP, gửi email, ghi file hoặc thao tác trên tài nguyên không tham gia giao dịch không được hoàn tác chỉ vì JDBC rollback. Với sự kiện cần phát sau commit, có thể dùng cơ chế sự kiện sau commit hoặc mẫu outbox có giao dịch theo yêu cầu của hệ thống.
+This property does not cover non-transactional side effects: HTTP calls, emails, file writes, or operations on non-participating resources are not undone by JDBC rollback. For events that should fire post-commit, use post-commit event mechanisms or a transactional outbox pattern as system requirements dictate.
 
-### 8.1. Không nuốt lỗi batch
+### 8.1. Do Not Swallow Batch Errors
 
-Đoạn mã sau tạo cảm giác service đã xử lý được lỗi, trong khi trạng thái giao dịch có thể không còn thích hợp để tiếp tục:
+The following code makes it look as though the service handled the error, when the transaction state may no longer be fit to continue:
 
 ```java
 try {
     batchTemplate.flushStatements();
 } catch (RuntimeException ex) {
-    log.warn("Batch bị lỗi", ex);
-    // Tiếp tục và trả kết quả thành công là sai hợp đồng nghiệp vụ.
+    log.warn("Batch failed", ex);
+    // Continuing and returning success violates the business contract.
 }
 ```
 
-Tùy nguồn lỗi và cơ sở dữ liệu, giao dịch có thể đã bị đánh dấu rollback-only, đã mất khả năng tiếp tục, hoặc vẫn chứa một phần thao tác đã thực thi. Không dựa vào một hành vi duy nhất cho mọi driver.
+Depending on error source and database, the transaction may already be marked rollback-only, have lost viability, or hold partially executed operations. Never rely on one uniform behavior across all drivers.
 
-Thông thường, hãy bổ sung ngữ cảnh rồi ném lại exception để Spring quyết định rollback:
+Normally, add context and rethrow so Spring decides rollback:
 
 ```java
 try {
     batchTemplate.flushStatements();
 } catch (RuntimeException ex) {
     throw new IllegalStateException(
-        "Không thể thực thi chunk import hiện tại", ex);
+        "Unable to execute current import chunk", ex);
 }
 ```
 
-MyBatis-Spring có thể dịch exception từ tầng persistence/JDBC sang hệ thống `DataAccessException` của Spring. Khi chẩn đoán, cần xem nguyên nhân gốc thay vì chỉ tên exception ngoài cùng.
+MyBatis-Spring may translate persistence/JDBC exceptions into Spring's `DataAccessException` hierarchy. When diagnosing, examine root causes rather than only the outermost exception class.
 
-Theo quy tắc mặc định, Spring rollback với `RuntimeException` và `Error`. Nếu service dùng checked exception để biểu diễn thất bại cần rollback, hãy khai báo phù hợp, ví dụ `@Transactional(rollbackFor = ImportRejectedException.class)`. Không chuyển lỗi batch thành checked exception mà quên điều chỉnh quy tắc rollback.
+By default, Spring rolls back on `RuntimeException` and `Error`. If a service uses a checked exception to represent a rollback-worthy failure, declare it explicitly, such as `@Transactional(rollbackFor = ImportRejectedException.class)`. Never convert batch errors into checked exceptions while forgetting to update rollback rules.
 
-### 8.2. Lỗi có thể nằm ở ranh giới commit
+### 8.2. Errors Can Occur at the Commit Boundary
 
-Đoạn `try/catch` bên trong thân phương thức không bao phủ toàn bộ commit do proxy thực hiện sau khi phương thức trả về. Một lỗi ở bước hoàn tất giao dịch có thể chỉ được bên gọi proxy quan sát.
+A `try/catch` inside the method body does not cover the commit performed by the proxy after the method returns. A failure during transaction completion may only be observed by the proxy's caller.
 
-Do đó, chỉ công bố tác vụ thành công sau khi lời gọi giao dịch hoàn tất. Khi retry, hãy retry cả đơn vị giao dịch phù hợp, có khóa định danh hoặc cơ chế chống ghi lặp. Không phát lại mù phần “có vẻ chưa chạy” dựa trên suy đoán từ một exception.
+Therefore, announce job completion only after the transactional call finishes. When retrying, retry the appropriate transaction unit with an identifying key or duplicate-write protection. Do not blindly replay what "looks unexecuted" by guessing from an exception.
 
-## 9. Khi nào cần giao dịch riêng cho từng chunk?
+## 9. When Should Each Chunk Have Its Own Transaction?
 
-Nếu yêu cầu là “lỗi một dòng thì hủy toàn bộ file”, một giao dịch chung có ý nghĩa rõ ràng. Nếu yêu cầu là “giữ các chunk đã nhập, báo chunk lỗi để chạy lại”, hãy tạo giao dịch riêng cho từng chunk.
+If the requirement is "one bad row aborts the entire file", one shared transaction makes clear sense. If the requirement is "keep successfully imported chunks and report failed chunks for rerun", create a separate transaction per chunk.
 
-| Thiết kế | Tính nguyên tử | Đặc điểm cần chấp nhận |
+| Design | Atomicity | Trade-offs to accept |
 |---|---|---|
-| Một transaction, nhiều flush | Toàn bộ tác vụ | Giao dịch có thể dài, giữ khóa và tài nguyên lâu |
-| Mỗi chunk một transaction | Mỗi chunk | Các chunk đã commit vẫn tồn tại nếu chunk sau lỗi |
-| Mỗi dòng một transaction | Mỗi dòng | Chi phí giao dịch cao, ít cơ hội tận dụng batch qua nhiều dòng |
+| One transaction, multiple flushes | Entire task | Transaction can run long, holding locks and resources longer |
+| One transaction per chunk | Per chunk | Committed chunks remain if a later chunk fails |
+| One transaction per row | Per row | High transaction overhead, little opportunity for multi-row batching |
 
-Một thiết kế dễ kiểm soát là coordinator không có giao dịch ngoài, gọi một bean writer có giao dịch cho mỗi chunk:
+An easy-to-reason-about design is a non-transactional coordinator invoking a transactional writer bean per chunk:
 
 ```java
 @Service
@@ -365,8 +365,8 @@ public class ImportCoordinator {
         this.writer = writer;
     }
 
-    // Phải được gọi từ đường xử lý không có transaction bao ngoài
-    // nếu muốn mỗi lần writer được gọi là một transaction riêng.
+    // Must be called from a path with no outer transaction
+    // if each writer call is meant to be an independent transaction.
     public void importChunks(List<List<ImportProduct>> chunks) {
         for (List<ImportProduct> chunk : chunks) {
             writer.importProducts(chunk);
@@ -375,15 +375,15 @@ public class ImportCoordinator {
 }
 ```
 
-`ProductImportService` ở ví dụ trước dùng `REQUIRED`, nên nếu coordinator thực tế bị gọi trong một giao dịch ngoài, các chunk sẽ cùng tham gia giao dịch đó. Hãy kiểm soát hợp đồng này ở đường gọi; nếu nghiệp vụ yêu cầu chunk luôn độc lập kể cả khi có giao dịch ngoài, khai báo `REQUIRES_NEW` trên writer và đánh giá nhu cầu connection, khóa cùng hậu quả commit độc lập.
+`ProductImportService` in the earlier example uses `REQUIRED`, so if the coordinator is actually invoked inside an outer transaction, chunks will join that transaction. Control this contract at the call path; if business rules demand independent chunks even inside an outer transaction, declare `REQUIRES_NEW` on the writer and evaluate connection usage, locking, and independent-commit consequences.
 
-Ranh giới chunk nên gắn với trạng thái tiến độ và khả năng chạy lại. Chẳng hạn, mã import cộng số thứ tự dòng có thể tạo khóa duy nhất giúp retry không chèn trùng. Việc ghi tiến độ của chunk nên thống nhất với commit dữ liệu của chính chunk đó.
+Chunk boundaries should pair with progress state and rerun capability. For example, an import ID plus row sequence number can form a unique key so retries do not insert duplicates. Recording chunk progress should stay consistent with committing that chunk's data.
 
-## 10. Đọc kết quả batch đúng cách
+## 10. Reading Batch Results Properly
 
-`flushStatements()` trả về `List<BatchResult>`. Một phần tử thường đại diện cho một nhóm statement mà MyBatis đã gom; nó không tương ứng cố định với một chunk nghiệp vụ.
+`flushStatements()` returns `List<BatchResult>`. An element typically represents a statement group accumulated by MyBatis; it does not map statically to a business chunk.
 
-MyBatis gom theo mapped statement và SQL thực tế liên tiếp. Nếu SQL động làm hình dạng SQL thay đổi, hoặc các loại statement được gọi xen kẽ, một lần flush có thể tạo nhiều nhóm batch.
+MyBatis groups by mapped statement and contiguous identical SQL. If dynamic SQL varies SQL shape or statement types interleave, one flush can produce multiple batch groups.
 
 ```java
 List<org.apache.ibatis.executor.BatchResult> results =
@@ -393,53 +393,53 @@ for (org.apache.ibatis.executor.BatchResult result : results) {
     int[] counts = result.getUpdateCounts();
     for (int count : counts) {
         if (count == java.sql.Statement.SUCCESS_NO_INFO) {
-            // JDBC xác nhận thành công nhưng không cho số dòng chính xác.
+            // JDBC confirmed success without giving an exact row count.
         } else if (count == java.sql.Statement.EXECUTE_FAILED) {
-            // Một phần tử được đánh dấu thất bại nếu driver trả thông tin này.
+            // An item was marked failed if the driver supplies this status.
         } else if (count >= 0) {
-            // Số dòng ảnh hưởng do driver cung cấp.
+            // Affected row count supplied by the driver.
         }
     }
 }
 ```
 
-Khi driver ném `BatchUpdateException`, lời gọi flush có thể ném exception trước khi trả danh sách kết quả bình thường. Thông tin update counts một phần cần được đọc từ chuỗi nguyên nhân JDBC khi chẩn đoán, và cách driver dừng hay tiếp tục batch sau lỗi có thể khác nhau.
+When the driver throws `BatchUpdateException`, the flush call may throw before returning a normal result list. Partial update counts must be read from the JDBC cause chain during diagnostics, and how drivers stop or continue batches after errors can differ.
 
-Không đồng nhất “số phần tử đã được JDBC xử lý” với “số bản ghi đã commit”. Nếu giao dịch sau đó rollback, các kết quả thực thi trước đó không đại diện cho dữ liệu đã lưu bền vững.
+Do not equate "items processed by JDBC" with "records committed". If the transaction later rolls back, earlier execution results do not represent durably saved data.
 
-## 11. Kiểm thử đúng ranh giới giao dịch
+## 11. Testing the Right Transaction Boundaries
 
-Một kiểm thử tích hợp hữu ích cần cơ sở dữ liệu có hành vi tương thích môi trường triển khai. Cơ sở dữ liệu nhúng có thể không tái hiện đúng hỗ trợ batch, generated keys, constraint hoặc giới hạn của driver sản xuất.
+Useful integration tests require a database behaving compatibly with the deployment environment. Embedded databases may not reproduce production driver batch support, generated keys, constraints, or limits accurately.
 
-Các kịch bản quan trọng:
+Important scenarios:
 
-1. **Thành công qua nhiều lần flush:** gọi service qua bean Spring, nhập nhiều hơn `FLUSH_SIZE`, đợi lời gọi hoàn tất rồi truy vấn kiểm tra dữ liệu từ một giao dịch mới.
-2. **Lỗi sau một lần flush thành công:** tạo lỗi constraint ở nhóm sau, xác nhận toàn bộ giao dịch chung không để lại dữ liệu của nhóm trước.
-3. **Trộn executor:** tái hiện SIMPLE rồi BATCH trên cùng factory trong một giao dịch, xác nhận cấu hình hoặc thiết kế hiện tại không vô tình rơi vào trường hợp này.
-4. **Checked exception nghiệp vụ:** phát sinh lỗi theo đúng hợp đồng và kiểm tra quy tắc rollback đã khai báo.
-5. **Giao dịch từng chunk:** làm chunk thứ hai thất bại, kiểm tra chunk đầu tồn tại nếu đó là chính sách commit đã chọn.
+1. **Success across multiple flushes:** invoke the service via the Spring bean, import more than `FLUSH_SIZE`, wait for the call to return, and then query data from a fresh transaction.
+2. **Failure after a successful flush:** trigger a constraint violation in a later group and verify the shared transaction leaves no data from earlier groups.
+3. **Executor mixing:** reproduce SIMPLE then BATCH on the same factory in one transaction to verify current config/design does not fall into it unintentionally.
+4. **Business checked exception:** raise the error per contract and test declared rollback rules.
+5. **Per-chunk transactions:** fail the second chunk and verify the first chunk persists if that is the chosen commit policy.
 
-Nếu bản thân phương thức test được đánh dấu `@Transactional`, lời gọi service với `REQUIRED` có thể tham gia giao dịch test thay vì tạo một lần commit thật. Test cũng có thể tự rollback khi kết thúc. Vì vậy, để kiểm tra commit hoặc rollback của chính service, hãy gọi từ test không có giao dịch bao ngoài, hoặc chủ động kết thúc giao dịch test trước khi xác minh bằng giao dịch mới.
+If the test method itself is annotated `@Transactional`, calling a service with `REQUIRED` may join the test transaction instead of performing a real commit. The test may also roll back when it finishes. Therefore, to test the service's own commit or rollback, call from a test without an outer transaction, or explicitly end the test transaction before verifying from a fresh transaction.
 
-Đừng chỉ đếm số lần mapper được gọi trong mock test để kết luận batch hoạt động. Cần quan sát được việc gửi batch, trạng thái dữ liệu và ranh giới commit/rollback trong kiểm thử tích hợp.
+Do not merely count mapper invocations in mock tests and conclude batching works. Observe batch dispatch, data state, and commit/rollback boundaries in integration tests.
 
-## 12. Chẩn đoán các triệu chứng thường gặp
+## 12. Diagnosing Common Symptoms
 
-| Triệu chứng | Hướng kiểm tra |
-|---|---|
-| BATCH nhưng vẫn giống ghi từng dòng | Giao dịch có thật sự có hiệu lực, có self-invocation hoặc select xen giữa không? |
-| Báo không đổi được `ExecutorType` | Mapper nào đã mở session trước, template nào gắn với từng mapper, có cùng factory không? |
-| Lỗi xuất hiện sau vòng lặp | Batch chỉ thực thi khi flush hoặc khi transaction hoàn tất |
-| Flush thành công nhưng không thấy dữ liệu ở connection khác | Giao dịch chưa commit; khả năng quan sát còn phụ thuộc isolation của cơ sở dữ liệu |
-| Có dữ liệu còn lại sau lỗi import | Có giao dịch từng chunk, lời gọi ngoài transaction, nuốt lỗi hoặc tài nguyên không có tính giao dịch không? |
-| Hết connection khi thêm `REQUIRES_NEW` | Giao dịch ngoài giữ connection trong khi giao dịch trong cần thêm connection |
-| Bộ nhớ giảm sau flush nhưng khóa vẫn giữ lâu | Flush không kết thúc transaction; cần đánh giá ranh giới commit |
-| ID chưa được gán ngay sau insert | Kiểm tra chiến lược generated keys, điểm flush và hỗ trợ của driver |
+| Symptom | Where to check |
+| --- | --- |
+| BATCH still behaves like row-by-row writes | Is the transaction really active, or are self-invocation or interleaved selects occurring? |
+| Error saying `ExecutorType` cannot be changed | Which mapper opened the session first, which template binds to each mapper, and do they share a factory? |
+| Errors appear after the loop | Batches execute only on flush or at transaction completion |
+| Flush succeeded but data invisible on another connection | Transaction has not committed; visibility also depends on database isolation |
+| Data remains after import failure | Are per-chunk transactions, non-transactional calls, swallowed errors, or non-transactional resources involved? |
+| Connection exhaustion after adding `REQUIRES_NEW` | Outer transaction holds its connection while inner transaction needs an extra connection |
+| Memory drops after flush yet locks stay held long | Flushing does not end the transaction; evaluate commit boundaries |
+| IDs not populated right after insert | Check generated-key strategy, flush points, and driver support |
 
-Nhật ký hữu ích nên ghi mã tác vụ import, số thứ tự chunk, phạm vi dòng đầu vào và thời điểm flush. Có thể ghi số nhóm `BatchResult` và kết quả JDBC nếu phù hợp, đồng thời tránh log nguyên dữ liệu nhạy cảm. Tách thời gian chuẩn bị dữ liệu, thời gian flush và thời gian hoàn tất giao dịch giúp xác định đúng phần chậm.
+Useful logs should record the import job ID, chunk sequence number, input row range, and flush timing. Log `BatchResult` group counts and JDBC statuses if appropriate while avoiding raw sensitive data. Separating data-preparation time, flush time, and transaction-completion time pinpoints where latency sits.
 
-## 13. Nguyên tắc áp dụng
+## 13. Principles for Application
 
-Để quản lý batch executor trong giao dịch Spring, hãy xác định đơn vị cần nguyên tử trước, gắn mapper với một template BATCH rõ ràng và để transaction manager quản lý connection. Dùng flush để điều khiển kích thước phần công việc đang chờ và điểm phát hiện lỗi; dùng ranh giới giao dịch để quyết định phần dữ liệu nào được commit cùng nhau.
+To manage the batch executor in Spring transactions, define the atomic unit first, bind mappers to an explicit BATCH template, and let the transaction manager own connections. Use flushes to control pending queue size and error-detection points; use transaction boundaries to decide which data commits together.
 
-Một thiết kế nhất quán cần trả lời được bốn điều: mapper đang dùng executor nào, session đang thuộc giao dịch nào, lần flush gần nhất đã thực thi phần nào và lỗi tiếp theo sẽ rollback đến đâu.
+A consistent design can answer four questions: which executor each mapper uses, which transaction each session belongs to, what the latest flush executed, and how far a subsequent failure will roll back.

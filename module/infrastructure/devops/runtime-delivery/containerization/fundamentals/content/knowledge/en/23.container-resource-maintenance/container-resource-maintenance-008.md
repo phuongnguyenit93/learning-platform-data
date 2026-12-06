@@ -1,40 +1,40 @@
-# Hiểu phạm vi từng lệnh prune trước khi áp dụng bộ lọc
+# Understanding the Scope of Each Prune Command Before Applying Filters
 
-Trong chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi Docker host tích lũy container đã dừng, image cũ, network không còn sử dụng, volume và build cache, các lệnh prune giúp thu hồi dung lượng. Tuy nhiên, mỗi lệnh có phạm vi tài nguyên riêng; chọn sai lệnh hoặc bộ lọc có thể xóa dữ liệu cần giữ, làm mất khả năng rollback hoặc khiến lần build sau phải tải và biên dịch lại.
+In the chapter **Resource Maintenance and Keeping the Practice Environment Stable**, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. As a Docker host accumulates stopped containers, old images, unused networks, volumes, and build cache, prune commands help reclaim disk space. However, each command has its own resource scope; choosing the wrong command or filter can delete data that must be kept, destroy rollback capability, or force future builds to re-download and recompile.
 
-Nguyên tắc quan trọng là **xác định loại tài nguyên mà lệnh có thể xóa trước, sau đó mới dùng filter để thu hẹp tập ứng viên**. Filter không biến một lệnh prune thành lệnh khác và cũng không tự bảo đảm dữ liệu an toàn. Cần biết rõ Docker context đang trỏ tới daemon nào, tài nguyên nào được coi là unused, tùy chọn nào mở rộng phạm vi và dữ liệu nào không thể khôi phục sau khi xóa.
+The key principle is to **identify which resource types a command can delete first, then apply filters to narrow the candidate set**. Filters do not transform one prune command into another, nor do they inherently guarantee data safety. You must know which daemon the Docker context points to, what counts as unused, which options widen scope, and which data cannot be recovered once deleted.
 
-## 1. Prune là gì?
+## 1. What Is Pruning?
 
-Prune là thao tác dọn dẹp tài nguyên không còn được tham chiếu hoặc không còn được sử dụng theo tiêu chí của Docker. Các lệnh prune không có cùng phạm vi:
+Pruning is the cleanup of resources no longer referenced or used according to Docker's criteria. Prune commands do not share the same scope:
 
-| Lệnh | Loại tài nguyên chính | Phạm vi mặc định |
+| Command | Primary Resource Type | Default Scope |
 | --- | --- | --- |
-| docker container prune | Container | Container đã dừng |
-| docker image prune | Image | Image dangling, thường là image không còn tag |
-| docker network prune | Network | Network không được container nào sử dụng |
-| docker volume prune | Volume | Volume local không được container tham chiếu; mặc định tập trung vào anonymous volume |
-| docker builder prune | Build cache | Cache build không còn được giữ theo chính sách builder |
-| docker buildx prune | Build cache của builder Buildx | Cache thuộc builder được chọn |
-| docker system prune | Nhiều loại tài nguyên | Container đã dừng, network không dùng, dangling image và build cache; volume cần tùy chọn riêng |
+| `docker container prune` | Container | Stopped containers |
+| `docker image prune` | Image | Dangling images, typically untagged images |
+| `docker network prune` | Network | Networks not used by any container |
+| `docker volume prune` | Volume | Local volumes not referenced by containers; defaults focus on anonymous volumes |
+| `docker builder prune` | Build cache | Build cache no longer retained per builder policy |
+| `docker buildx prune` | Buildx builder cache | Cache belonging to the selected builder |
+| `docker system prune` | Multiple resource types | Stopped containers, unused networks, dangling images, and build cache; volumes require separate options |
 
-Từ “unused” phải được hiểu theo loại tài nguyên. Ví dụ, một container đã dừng vẫn có thể tham chiếu volume; volume đó chưa chắc là unused. Một image có thể không còn tag nhưng vẫn được container hiện có sử dụng. Một network có thể không có traffic nhưng vẫn được container kết nối.
+"Unused" must be interpreted per resource type. For instance, a stopped container can still reference a volume; that volume is not necessarily unused. An image may have no tag yet still be used by an existing container. A network may carry no traffic yet still have containers attached.
 
-Prune thường tác động lên Docker daemon hoặc builder đang được chọn, không phải toàn bộ registry hay mọi máy trong hệ thống. Vì vậy, xác định target trước khi chạy lệnh là bước bắt buộc.
+Pruning generally affects the currently selected Docker daemon or builder, not the entire registry or every machine in the infrastructure. Confirming the target before running the command is mandatory.
 
-## 2. Phân biệt phạm vi từng lệnh prune
+## 2. Distinguishing the Scope of Each Prune Command
 
-### docker container prune
+### `docker container prune`
 
-Lệnh này xóa các container đã dừng. Container đang chạy không thuộc tập ứng viên của container prune.
+This command deletes stopped containers. Running containers are excluded from `container prune` candidates.
 
 ~~~bash
 docker container prune
 ~~~
 
-Các container đã exited có thể vẫn chứa metadata, log hoặc writable layer hữu ích cho điều tra. Khi xóa container, writable layer và log gắn với container đó cũng mất. Dữ liệu đã ghi vào volume riêng thường vẫn còn nếu volume chưa bị xóa.
+Exited containers may still contain metadata, logs, or writable layers useful for investigation. Deleting a container also deletes its writable layer and attached logs. Data written to separate volumes normally persists if those volumes are not deleted.
 
-Dùng filter để chỉ chọn container cũ hoặc có nhãn phù hợp:
+Use filters to select only old containers or those carrying matching labels:
 
 ~~~bash
 docker container prune \
@@ -42,23 +42,23 @@ docker container prune \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Ví dụ này hướng tới container đã dừng, đủ cũ theo điều kiện until và có label ci.ephemeral=true. until của container prune dựa trên thời điểm tạo container theo semantics của Docker; nó không nhất thiết có nghĩa “đã dừng được bảy ngày”. Cần kiểm tra help và tài liệu đúng phiên bản daemon nếu dựa vào mốc thời gian cho policy.
+This example targets stopped containers that are old enough per `until` and carry `ci.ephemeral=true`. For `container prune`, `until` is based on container creation time per Docker semantics; it does not necessarily mean "stopped for seven days." Check `--help` and documentation for your daemon version if policies depend on time thresholds.
 
-### docker image prune
+### `docker image prune`
 
-Mặc định, lệnh xóa dangling images: image không còn tag và không được container tham chiếu.
+By default, this deletes dangling images: images without tags and without container references.
 
 ~~~bash
 docker image prune
 ~~~
 
-Tùy chọn -a hoặc --all mở rộng phạm vi tới tất cả image không được container hiện có sử dụng, bao gồm cả image còn tag. Vì vậy, image đã pull để rollback nhưng chưa có container sử dụng có thể bị xóa nếu chạy image prune -a.
+The `-a` or `--all` flag expands scope to all images not used by existing containers, including tagged images. Thus, images pulled for rollback without active containers can be deleted if `image prune -a` runs.
 
 ~~~bash
 docker image prune -a
 ~~~
 
-Có thể lọc theo tuổi hoặc label:
+You can filter by age or label:
 
 ~~~bash
 docker image prune -a \
@@ -66,17 +66,17 @@ docker image prune -a \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Image prune không xóa image đang được container tham chiếu. Tuy nhiên, khi image bị xóa, các layer chỉ được thu hồi nếu không còn image nào khác tham chiếu chúng. Layer dùng chung có thể vẫn chiếm dung lượng.
+Image prune does not delete images currently referenced by containers. However, when an image is deleted, layers are reclaimed only if no other image still references them. Shared layers can continue occupying disk space.
 
-### docker network prune
+### `docker network prune`
 
-Lệnh này xóa network không được container nào sử dụng. Network mặc định do Docker tạo như bridge, host và none không phải mục tiêu dọn dẹp thông thường của lệnh này.
+This command deletes networks not used by any container. Default Docker-created networks such as `bridge`, `host`, and `none` are not normal cleanup targets for this command.
 
 ~~~bash
 docker network prune
 ~~~
 
-Có thể lọc theo label hoặc thời điểm tạo nếu phiên bản hỗ trợ:
+You can filter by label or creation time if supported by your version:
 
 ~~~bash
 docker network prune \
@@ -84,46 +84,46 @@ docker network prune \
   --filter "label=owner=ci"
 ~~~
 
-Một network không có traffic vẫn có thể đang được container gắn vào. Docker xét quan hệ tham chiếu của container, không chỉ lưu lượng mạng. Kiểm tra network trước khi xóa nếu nó thuộc Compose project, môi trường tích hợp hoặc hệ thống dùng chung.
+A network with no traffic may still be attached to containers. Docker evaluates container reference relationships, not merely network traffic. Inspect a network before deleting if it belongs to a Compose project, integration environment, or shared system.
 
-### docker volume prune
+### `docker volume prune`
 
-Volume thường chứa dữ liệu lâu dài như database, upload hoặc state của ứng dụng. Đây là nhóm cần thận trọng nhất.
+Volumes often store long-lived data such as databases, uploads, or application state. This group requires the greatest caution.
 
 ~~~bash
 docker volume prune
 ~~~
 
-Mặc định, volume prune tập trung vào anonymous volumes không còn được container tham chiếu. Tùy chọn --all mở rộng phạm vi tới cả named volumes không được container tham chiếu:
+By default, `volume prune` focuses on anonymous volumes not referenced by containers. The `--all` flag expands scope to all named volumes not referenced by containers:
 
 ~~~bash
 docker volume prune --all
 ~~~
 
-Kết hợp filter khi có nhãn quản lý:
+Combine with filters when management labels exist:
 
 ~~~bash
 docker volume prune --all \
   --filter "label=retention=ephemeral"
 ~~~
 
-Chỉ dùng filter label nếu volume đã được gắn nhãn theo quy ước tin cậy. Volume có thể chứa dữ liệu quan trọng dù tên có vẻ tạm thời. Trước khi xóa, cần kiểm tra volume inspect, owner, mục đích, backup và khả năng restore.
+Use label filters only when volumes are labeled under a trusted convention. A volume may contain vital data even if its name sounds temporary. Before deleting, inspect the volume, check owner, purpose, backups, and restore capability.
 
-### docker builder prune
+### `docker builder prune`
 
-Lệnh này dọn build cache của builder mặc định mà Docker CLI sử dụng:
+This command cleans build cache for the default builder used by the Docker CLI:
 
 ~~~bash
 docker builder prune
 ~~~
 
-Tùy chọn --all mở rộng từ cache dangling sang toàn bộ build cache không còn được giữ theo tiêu chí của builder:
+The `--all` flag expands from dangling cache to all build cache no longer retained per builder criteria:
 
 ~~~bash
 docker builder prune --all
 ~~~
 
-Có thể giữ lại một phần dung lượng cache hoặc lọc cache theo thời gian, tùy phiên bản CLI/builder:
+You can retain a portion of cache storage or filter cache by age, depending on CLI/builder version:
 
 ~~~bash
 docker builder prune \
@@ -131,11 +131,11 @@ docker builder prune \
   --keep-storage 20GB
 ~~~
 
-Xóa cache không xóa image đã được push lên registry, nhưng có thể khiến lần build sau tải dependency và chạy lại các bước tốn thời gian. Cache dùng chung cũng có thể phục vụ nhiều project; cần đánh giá tác động tới tốc độ và chi phí build.
+Deleting cache does not remove images pushed to registries, though subsequent builds may re-download dependencies and re-run costly steps. Shared cache can also serve multiple projects; evaluate impact on build speed and cost.
 
-### docker buildx prune
+### `docker buildx prune`
 
-Buildx có thể quản lý nhiều builder và cache ở các worker khác nhau. Lệnh prune tác động tới builder đang được chọn hoặc builder được chỉ định bằng tùy chọn tương ứng của phiên bản CLI:
+Buildx can manage multiple builders and caches across different workers. The prune command affects the currently selected builder or a builder specified via the CLI option for your version:
 
 ~~~bash
 docker buildx ls
@@ -144,155 +144,155 @@ docker buildx du
 docker buildx prune
 ~~~
 
-Buildx builder có thể là docker driver, docker-container driver, Kubernetes hoặc remote driver. Cache có thể nằm ngoài daemon local. Không mặc định rằng docker system df hiển thị toàn bộ cache của mọi Buildx builder. Hãy kiểm tra builder đang chọn và dùng lệnh du của Buildx để xem dung lượng/cache record liên quan.
+Buildx builders can use `docker`, `docker-container`, Kubernetes, or remote drivers. Cache may reside outside the local daemon. Do not assume `docker system df` displays cache across all Buildx builders. Check the active builder and use Buildx `du` commands to view relevant cache usage and records.
 
-### docker system prune
+### `docker system prune`
 
-Đây là lệnh tổng hợp, có thể xóa nhiều loại tài nguyên cùng lúc:
+This is a combined command that can delete multiple resource types at once:
 
 ~~~bash
 docker system prune
 ~~~
 
-Phạm vi mặc định gồm:
+Default scope includes:
 
-- Container đã dừng.
-- Network không được container sử dụng.
+- Stopped containers.
+- Networks not used by containers.
 - Dangling images.
-- Build cache không còn được giữ theo tiêu chí của builder.
+- Build cache no longer retained per builder criteria.
 
-Tùy chọn -a hoặc --all mở rộng image cleanup tới tất cả image không được container sử dụng, kể cả image còn tag:
+The `-a` or `--all` flag expands image cleanup to all images not used by containers, including tagged images:
 
 ~~~bash
 docker system prune --all
 ~~~
 
-Tùy chọn --volumes thêm bước dọn anonymous volumes không còn được container tham chiếu:
+The `--volumes` option adds cleanup of anonymous volumes not referenced by containers:
 
 ~~~bash
 docker system prune --all --volumes
 ~~~
 
-Lệnh tổng hợp không đồng nghĩa với xóa mọi named volume. Muốn dọn named volume không được tham chiếu, cần xem xét docker volume prune --all riêng. Không dùng system prune --all --volumes như một lệnh “giải phóng dung lượng chung” khi chưa kiểm kê image rollback và dữ liệu volume.
+This combined command does not automatically delete every named volume. To clean unreferenced named volumes, examine `docker volume prune --all` separately. Never use `system prune --all --volumes` as a generic "free up space" command without first inventorying rollback images and volume data.
 
-## 3. Nhìn phạm vi bằng sơ đồ
+## 3. Visualizing Scope with a Diagram
 
 ~~~mermaid
 flowchart TD
-    P[docker system prune] --> C[Container đã dừng]
-    P --> N[Network không được dùng]
+    P[docker system prune] --> C[Stopped containers]
+    P --> N[Unused networks]
     P --> I[Dangling images]
     P --> B[Build cache]
-    A[--all / -a] --> IA[Mở rộng image tới mọi image không được container dùng]
-    V[--volumes] --> VA[Thêm anonymous volumes không được tham chiếu]
-    VP[docker volume prune --all] --> VN[Thêm named volumes không được tham chiếu]
-    BP[docker builder/buildx prune] --> BC[Cache của builder được chọn]
+    A[--all / -a] --> IA[Expands images to all images not used by containers]
+    V[--volumes] --> VA[Adds unreferenced anonymous volumes]
+    VP[docker volume prune --all] --> VN[Adds unreferenced named volumes]
+    BP[docker builder/buildx prune] --> BC[Cache of the selected builder]
 ~~~
 
-Sơ đồ thể hiện phạm vi khái quát. Tùy chọn và loại cache cụ thể có thể khác theo Docker CLI, Engine, builder driver và phiên bản. Luôn xem help của lệnh đang dùng trước khi áp dụng trong automation.
+This diagram illustrates general scope. Specific options and cache types may vary by Docker CLI, Engine, builder driver, and version. Always review `--help` for the command in use before applying it in automation.
 
-## 4. “Unused” không có cùng nghĩa với “không chạy”
+## 4. "Unused" Does Not Mean "Not Running"
 
-Một tài nguyên có thể không hoạt động nhưng vẫn đang được tham chiếu:
+A resource can be inactive yet still referenced:
 
-| Tài nguyên | Trạng thái | Có thể bị prune không? |
+| Resource | Status | Eligible for Prune? |
 | --- | --- | --- |
-| Container đã dừng | Không chạy | Có, container prune có thể xóa |
-| Container đang chạy | Đang chạy | Không thuộc container prune |
-| Image được container đã dừng tham chiếu | Không nhất thiết đang chạy | Thường vẫn được giữ vì còn được tham chiếu |
-| Network được container đã dừng tham chiếu | Không có traffic | Vẫn được xem là đang dùng |
-| Volume được container đã dừng tham chiếu | Không có ghi mới | Vẫn được xem là đang dùng |
-| Named volume không còn container tham chiếu | Có thể chứa dữ liệu cũ | Có thể bị volume prune --all xóa |
-| Build cache cũ | Không phải container/image runtime | Có thể bị builder prune xóa theo policy |
+| Stopped container | Not running | Yes, `container prune` can delete it |
+| Running container | Running | Excluded from `container prune` |
+| Image referenced by stopped container | Not necessarily running | Usually retained because it is still referenced |
+| Network referenced by stopped container | No traffic | Still considered in use |
+| Volume referenced by stopped container | No new writes | Still considered in use |
+| Named volume with no container references | May hold old data | Can be deleted by `volume prune --all` |
+| Old build cache | Not a runtime container/image | Can be deleted by `builder prune` per policy |
 
-Điểm cần nhớ: container stopped vẫn tồn tại và có thể giữ tham chiếu tới image, network và volume. Xóa container có thể làm những tài nguyên liên quan trở thành unused, khiến lần prune sau có thể chọn chúng.
+Key point: stopped containers still exist and can hold references to images, networks, and volumes. Deleting containers can make related resources become unused, making them eligible for subsequent prunes.
 
-Vì vậy, không nên chạy một chuỗi prune liên tiếp mà không kiểm tra tác động của từng bước. Xóa container trước có thể làm volume hoặc network trước đó còn được tham chiếu trở thành ứng viên cho lệnh tiếp theo.
+Therefore, do not run a back-to-back sequence of prune commands without checking the impact of each step. Deleting containers first can turn previously referenced volumes or networks into targets for the next command.
 
-## 5. Filter thu hẹp tập ứng viên như thế nào?
+## 5. How Filters Narrow the Candidate Set
 
-Filter là điều kiện bổ sung cho tập tài nguyên mà lệnh prune vốn đã quản lý. Filter không thay đổi loại tài nguyên của lệnh.
+Filters are additional conditions applied to the resource set a prune command already manages. Filters do not alter the command's resource type.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker image prune -a --filter "until=168h"
 ~~~
 
-Lệnh vẫn chỉ dọn image; -a mở rộng phạm vi image không được container sử dụng, còn until giới hạn theo tuổi image. Nó không xóa container, network hoặc volume.
+This command still cleans only images; `-a` expands scope to images not used by containers, while `until` restricts by image age. It does not delete containers, networks, or volumes.
 
-Các loại filter thường gặp:
+Common filter types:
 
-| Filter | Ý nghĩa tổng quát | Lưu ý |
+| Filter | General Meaning | Notes |
 | --- | --- | --- |
-| until | Chọn tài nguyên cũ hơn mốc thời gian hoặc khoảng thời gian | Cách diễn giải phụ thuộc loại tài nguyên/lệnh |
-| label | Chọn tài nguyên có label phù hợp | Label phải tồn tại trên resource được xét |
-| label!= | Loại trừ tài nguyên có label phù hợp | Chỉ dùng nếu lệnh/phiên bản hỗ trợ |
-| Filter riêng của builder | Chọn cache theo trạng thái, loại hoặc thuộc tính cache | Không dùng filter của image/container cho build cache nếu builder không hỗ trợ |
+| `until` | Selects resources older than a timestamp or duration | Interpretation depends on resource type/command |
+| `label` | Selects resources with matching labels | Label must exist on the evaluated resource |
+| `label!=` | Excludes resources with matching labels | Use only if supported by command/version |
+| Builder-specific filters | Selects cache by state, type, or cache properties | Do not apply image/container filters to build cache unless builder supports them |
 
-Ví dụ lọc container ephemeral:
+Example filtering ephemeral containers:
 
 ~~~bash
 docker container prune \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Ví dụ loại trừ image được đánh dấu giữ lại:
+Example excluding images marked to keep:
 
 ~~~bash
 docker image prune -a \
   --filter "label!=retention=keep"
 ~~~
 
-Ví dụ lọc network thuộc CI:
+Example filtering CI-owned networks:
 
 ~~~bash
 docker network prune \
   --filter "label=owner=ci"
 ~~~
 
-Cú pháp filter label và các khóa hỗ trợ phải được xác nhận bằng help/tài liệu của lệnh và phiên bản đang chạy. Đừng giả định mọi prune command hỗ trợ cùng một tập filter.
+Label filter syntax and supported keys must be verified via `--help`/documentation for your running version. Do not assume all prune commands support the exact same set of filters.
 
-### Filter không thay thế tùy chọn mở rộng phạm vi
+### Filters Do Not Replace Scope-Expanding Flags
 
-| Thành phần lệnh | Vai trò |
+| Command Component | Role |
 | --- | --- |
-| docker image prune | Chọn nhóm dangling images |
-| docker image prune -a | Mở rộng tới image không được container dùng |
-| docker volume prune | Dọn anonymous volume unused theo mặc định |
-| docker volume prune --all | Mở rộng tới named volume unused |
-| docker system prune | Chạy cleanup trên nhiều nhóm tài nguyên mặc định |
-| docker system prune --all | Mở rộng phạm vi image |
-| docker system prune --volumes | Thêm anonymous volume vào phạm vi |
-| --filter | Thu hẹp tập ứng viên trong phạm vi lệnh/tùy chọn đã chọn |
-| --force | Bỏ bước xác nhận tương tác; không phải bộ lọc |
+| `docker image prune` | Targets dangling images |
+| `docker image prune -a` | Expands to images not used by containers |
+| `docker volume prune` | Cleans unused anonymous volumes by default |
+| `docker volume prune --all` | Expands to unused named volumes |
+| `docker system prune` | Runs cleanup across multiple default resource groups |
+| `docker system prune --all` | Expands image scope |
+| `docker system prune --volumes` | Adds anonymous volumes to scope |
+| `--filter` | Narrows candidates within the selected command/options |
+| `--force` | Skips interactive confirmation; not a filter |
 
-Một lệnh có filter rất hẹp vẫn có thể nguy hiểm nếu tùy chọn -a hoặc --all đã mở rộng loại tài nguyên được chọn. Ngược lại, filter không làm một lệnh container prune bắt đầu xóa image.
+A command with a very narrow filter can still be dangerous if `-a` or `--all` has expanded the targeted resource classes. Conversely, a filter never causes `container prune` to start deleting images.
 
-## 6. Hiểu filter until trước khi chọn thời hạn
+## 6. Understanding the `until` Filter Before Setting Timeouts
 
-Filter until thường nhận thời điểm hoặc khoảng thời gian. Ví dụ:
+The `until` filter typically accepts a timestamp or duration. Example:
 
 ~~~bash
 docker image prune -a --filter "until=168h"
 ~~~
 
-Ý định thường là chỉ xét image cũ hơn khoảng bảy ngày. Tuy nhiên, mốc thời gian được so sánh với metadata thời gian của loại resource mà lệnh đang xử lý; nó không phải lúc nào cũng là thời điểm resource ngừng được sử dụng.
+The usual intent is to target only images older than roughly seven days. However, that cutoff is compared against the timestamp metadata of the resource type the command processes; it is not always the time the resource stopped being used.
 
-Cần phân biệt:
+Distinguish between:
 
-- Tuổi image thường dựa trên thời điểm image được tạo.
-- Tuổi container dựa trên thời điểm container được tạo, không nhất thiết là thời gian kể từ khi stop.
-- Network và volume có metadata thời gian riêng.
-- Build cache có semantics tuổi/last-used do builder quản lý.
+- Image age is usually based on image creation time.
+- Container age is based on container creation time, not necessarily time since stopping.
+- Networks and volumes have their own timestamp metadata.
+- Build cache has age/last-used semantics managed by the builder.
 
-Một policy “xóa tài nguyên không hoạt động trong bảy ngày” không thể được triển khai chính xác bằng cách áp dụng until=168h cho mọi loại prune mà không kiểm tra semantics từng lệnh.
+A policy to "delete resources inactive for seven days" cannot be accurately implemented simply by applying `until=168h` to every prune command without checking per-command semantics.
 
-Khi chạy trên daemon remote, thời gian được diễn giải ở phía daemon/builder theo cơ chế của công cụ. Hãy đồng bộ thời gian hệ thống và ghi lại thời điểm chạy cleanup.
+When running against a remote daemon, timestamps are evaluated on the daemon/builder side per the tool's mechanism. Keep system clocks synchronized and record cleanup execution times.
 
-## 7. Dùng label làm chính sách giữ/xóa
+## 7. Using Labels as Retention/Deletion Policies
 
-Label giúp phân loại resource ngay khi tạo. Ví dụ container CI:
+Labels help classify resources upon creation. Example CI container:
 
 ~~~bash
 docker run -d \
@@ -302,14 +302,14 @@ docker run -d \
   example/orders-api:test
 ~~~
 
-Sau đó có thể chọn container có label phù hợp:
+Then you can target containers with matching labels:
 
 ~~~bash
 docker container prune \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Image cũng có thể được gắn label trong Dockerfile:
+Images can also be labeled in a Dockerfile:
 
 ~~~dockerfile
 LABEL ci.ephemeral=true
@@ -317,54 +317,54 @@ LABEL owner=team-orders
 LABEL retention=7d
 ~~~
 
-Không phải mọi metadata label đều được truyền hoặc áp dụng giống nhau cho mọi loại resource. Với image, label trong image config có thể được dùng để lọc image; với container, label có thể được thêm khi tạo container; với volume/network, cần khai báo label lúc tạo resource.
+Not all label metadata propagates or applies identically across every resource type. For images, labels in the image config filter images; for containers, labels can be added at container creation; for volumes/networks, labels must be declared when creating those resources.
 
-Một quy ước label nên có:
+A labeling convention should include:
 
-- owner hoặc team chịu trách nhiệm.
-- môi trường như dev/test/staging/prod.
-- mục đích resource.
-- retention class.
-- trạng thái giữ lại hoặc loại trừ cleanup.
-- ticket/change reference nếu resource cần tồn tại tạm thời.
+- Responsible owner or team.
+- Environment such as `dev`/`test`/`staging`/`prod`.
+- Resource purpose.
+- Retention class.
+- Keep or cleanup-exclusion status.
+- Ticket/change reference if the resource is temporary.
 
-Không dùng label do mã không tin cậy tự khai báo làm căn cứ duy nhất để xóa resource nhạy cảm. Pipeline cleanup nên kiểm tra owner, project và phạm vi daemon.
+Do not rely solely on self-declared labels from untrusted code to delete sensitive resources. Cleanup pipelines must verify owner, project, and daemon scope.
 
-## 8. Kiểm kê trước khi prune
+## 8. Inventorying Before Pruning
 
-Docker không cung cấp một chế độ dry-run phổ quát cho mọi prune command. Lệnh docker system df giúp xem mức sử dụng, nhưng không phải bản mô phỏng chính xác danh sách sẽ bị xóa.
+Docker does not provide a universal dry-run mode across every prune command. `docker system df` shows usage, but it is not an exact simulation of the list that will be deleted.
 
-Bắt đầu bằng việc xác nhận daemon/context:
+Start by confirming the daemon/context:
 
 ~~~bash
 docker context show
 docker info
 ~~~
 
-Nếu context trỏ tới remote daemon, các lệnh prune sẽ tác động lên daemon đó. Không dựa vào hostname của terminal để đoán target.
+If the context points to a remote daemon, prune commands affect that daemon. Do not guess the target from your terminal's hostname.
 
-Xem dung lượng:
+Check space usage:
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Liệt kê container:
+List containers:
 
 ~~~bash
 docker ps -a
 docker ps -a --filter status=exited
 ~~~
 
-Liệt kê image:
+List images:
 
 ~~~bash
 docker image ls -a
 docker image ls --filter dangling=true
 ~~~
 
-Liệt kê network và volume:
+List networks and volumes:
 
 ~~~bash
 docker network ls
@@ -372,7 +372,7 @@ docker volume ls
 docker volume inspect VOLUME_NAME
 ~~~
 
-Xem Buildx builder/cache:
+Check Buildx builders/cache:
 
 ~~~bash
 docker buildx ls
@@ -380,42 +380,42 @@ docker buildx inspect
 docker buildx du
 ~~~
 
-Các lệnh liệt kê hỗ trợ xác định ứng viên nhưng không thay thế việc kiểm tra quan hệ tham chiếu, owner và retention policy. Với dữ liệu quan trọng, cần xác nhận backup/restore trước khi xóa.
+Listing commands help identify candidates, though they do not replace checking reference relationships, owners, and retention policies. For critical data, confirm backup/restore capability before deleting.
 
-## 9. Vì sao docker system df không phải dry-run?
+## 9. Why `docker system df` Is Not a Dry-Run
 
-docker system df báo cáo dung lượng Docker đang sử dụng và phần có thể reclaim theo cách Docker tính toán. Nó không nhất thiết cho biết chính xác resource nào sẽ bị xóa sau một chuỗi lệnh prune có filter.
+`docker system df` reports Docker's disk usage and reclaimable space as calculated by Docker. It does not necessarily tell you exactly which resources will be deleted after a series of filtered prune commands.
 
-Các lý do:
+Reasons:
 
-- Layer có thể được chia sẻ giữa nhiều image.
-- Image không được container dùng có thể vẫn cần cho rollback.
-- Volume có thể chứa dữ liệu không thể tái tạo.
-- Filter label hoặc until thay đổi tập ứng viên.
-- Buildx cache có thể nằm ở builder khác.
-- Resource có thể được tạo hoặc sử dụng trong lúc kiểm kê.
-- Remote context có thể trỏ tới daemon khác với daemon người vận hành nghĩ.
+- Layers can be shared across multiple images.
+- Images unused by containers may still be needed for rollback.
+- Volumes may contain irreplaceable data.
+- Label or `until` filters alter the candidate set.
+- Buildx cache may reside on other builders.
+- Resources may be created or used during inventorying.
+- Remote contexts may point to a different daemon than expected.
 
-Hãy xem df là bước quan sát dung lượng, rồi kiểm tra resource cụ thể bằng ps, image ls, volume inspect, network inspect và builder du. Nếu yêu cầu chính xác danh sách sẽ xóa, cần công cụ inventory riêng mô phỏng cùng điều kiện filter hoặc kiểm tra từng resource; không giả định lệnh prune có dry-run.
+Treat `df` as a usage observation step, then inspect specific resources via `ps`, `image ls`, `volume inspect`, `network inspect`, and `builder du`. If an exact deletion list is required, use a dedicated inventory tool simulating the same filter criteria or inspect resources individually; never assume prune commands offer a dry-run.
 
-## 10. Quy trình dọn dẹp an toàn theo từng loại
+## 10. Safe Cleanup Workflow by Resource Type
 
-Một runbook thận trọng có thể gồm:
+A cautious runbook might include:
 
-1. Xác nhận Docker context và builder target.
-2. Ghi lại dung lượng trước cleanup bằng docker system df -v và docker buildx du.
-3. Liệt kê resource theo loại.
-4. Xác định owner, môi trường, label và mục đích.
-5. Kiểm tra image có cần cho rollback/offline deployment không.
-6. Kiểm tra volume có dữ liệu cần giữ và backup restore đã thử chưa.
-7. Chọn lệnh prune cụ thể, không bắt đầu bằng system prune rộng.
-8. Dùng filter hẹp đã kiểm chứng.
-9. Đọc prompt xác nhận và số lượng resource trước khi tiếp tục.
-10. Chạy cleanup trong maintenance window nếu host dùng chung.
-11. Kiểm tra lại resource, dung lượng và workload sau cleanup.
-12. Ghi log người chạy, daemon target, lệnh, filter, thời gian và kết quả.
+1. Confirm Docker context and target builder.
+2. Record pre-cleanup usage with `docker system df -v` and `docker buildx du`.
+3. List resources by type.
+4. Identify owner, environment, labels, and purpose.
+5. Check whether images are needed for rollback/offline deployment.
+6. Check whether volumes hold data to preserve and whether backup restoration has been tested.
+7. Choose a specific prune command; do not start with a broad `system prune`.
+8. Apply verified narrow filters.
+9. Read the confirmation prompt and resource counts before proceeding.
+10. Run cleanup within a maintenance window on shared hosts.
+11. Re-verify resources, space, and workloads after cleanup.
+12. Log operator, target daemon, command, filters, timestamp, and outcome.
 
-Ví dụ dọn container CI cũ:
+Example cleaning old CI containers:
 
 ~~~bash
 docker container prune \
@@ -423,7 +423,7 @@ docker container prune \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Sau đó mới xem xét image candidate cùng label:
+Only afterward evaluate candidate images with the same label:
 
 ~~~bash
 docker image prune -a \
@@ -431,13 +431,13 @@ docker image prune -a \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Hai lệnh có phạm vi khác nhau. Xóa container có thể làm image/volume/network mất tham chiếu; hãy kiểm tra dữ liệu trước khi chạy lệnh tiếp theo.
+The two commands have different scopes. Deleting containers can cause images/volumes/networks to lose references; inspect data before running the next command.
 
-## 11. Ví dụ chính sách cleanup theo từng nhóm
+## 11. Example Cleanup Policies by Group
 
-### Container tạm của CI
+### Temporary CI Containers
 
-Gắn label khi tạo container:
+Label containers at creation:
 
 ~~~bash
 docker run --label ci.ephemeral=true \
@@ -445,7 +445,7 @@ docker run --label ci.ephemeral=true \
   example/test-runner:latest
 ~~~
 
-Cleanup container đã dừng theo tuổi và label:
+Clean stopped containers by age and label:
 
 ~~~bash
 docker container prune \
@@ -453,9 +453,9 @@ docker container prune \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Nếu container vẫn chạy, container prune không xóa nó. Cần có quy trình stop/terminate riêng sau khi xác định job đã kết thúc và không còn cần process.
+If a container is still running, `container prune` does not delete it. A separate stop/terminate workflow is needed once you confirm the job finished and the process is no longer needed.
 
-### Image build tạm
+### Temporary Build Images
 
 ~~~bash
 docker image prune -a \
@@ -463,9 +463,9 @@ docker image prune -a \
   --filter "label=ci.ephemeral=true"
 ~~~
 
-Chỉ dùng nếu image được tạo với label phù hợp và không cần giữ làm release candidate. Image release nên có retention policy khác và được giữ theo digest.
+Use only if images were built with matching labels and do not need to be kept as release candidates. Release images should follow a different retention policy and be preserved by digest.
 
-### Build cache
+### Build Cache
 
 ~~~bash
 docker builder prune \
@@ -473,181 +473,181 @@ docker builder prune \
   --keep-storage 20GB
 ~~~
 
-Mục tiêu là dọn cache cũ và giữ một mức dung lượng cache theo khả năng của builder/CLI. Trước khi đưa vào cron hoặc CI, kiểm tra docker builder prune --help vì cờ và filter hỗ trợ có thể khác phiên bản.
+The goal is to clean old cache while keeping a target amount of cache storage as supported by the builder/CLI. Before placing into cron or CI, check `docker builder prune --help` because supported flags and filters can vary by version.
 
-### Volume tạm
+### Temporary Volumes
 
 ~~~bash
 docker volume prune \
   --filter "label=retention=ephemeral"
 ~~~
 
-Lệnh mặc định không bao gồm named volume trong cùng phạm vi với tùy chọn --all. Nếu dùng:
+The default command does not cover named volumes within the same scope as `--all`. If you run:
 
 ~~~bash
 docker volume prune --all \
   --filter "label=retention=ephemeral"
 ~~~
 
-thì named volume không còn được container tham chiếu cũng có thể trở thành ứng viên. Không gắn label ephemeral cho volume chứa database hoặc dữ liệu người dùng.
+then unreferenced named volumes can also become candidates. Never apply an ephemeral label to volumes holding databases or user data.
 
-## 12. Tác động tới Compose project
+## 12. Impact on Compose Projects
 
-Compose có lệnh down riêng:
+Compose has its own `down` command:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container cùng network do Compose project tạo, nhưng mặc định giữ named volumes được khai báo trong project. Tùy chọn -v hoặc --volumes có thể xóa named volumes khai báo trong Compose file và anonymous volumes gắn với container; external volumes không bị xóa theo cách đó.
+This stops and removes containers and networks created by the Compose project, while keeping named volumes declared in the project by default. The `-v` or `--volumes` option can delete named volumes declared in the Compose file and anonymous volumes attached to containers; external volumes are not deleted that way.
 
 ~~~bash
 docker compose down --volumes
 ~~~
 
-Đây không phải lệnh prune. Nó có phạm vi theo project Compose và có thể xóa dữ liệu persistent của project. Không dùng down --volumes như bước cleanup mặc định cho database development hoặc production.
+This is not a prune command. It is scoped to the Compose project and can erase the project's persistent data. Never use `down --volumes` as a default cleanup step for development or production databases.
 
-Docker prune hoạt động trên tài nguyên của daemon theo tiêu chí unused, không chỉ một Compose project. Nếu nhiều project dùng chung daemon, một lệnh prune rộng có thể tác động tới tài nguyên của project khác nếu tài nguyên đó đủ điều kiện.
+Docker prune operates on daemon resources based on unused criteria, not just a single Compose project. If multiple projects share a daemon, a broad prune command can affect another project's resources if they meet the eligibility criteria.
 
-## 13. Build cache và chi phí của việc dọn quá thường xuyên
+## 13. Build Cache and the Cost of Pruning Too Frequently
 
-Build cache giúp tránh chạy lại các bước không thay đổi. Khi cache bị xóa:
+Build cache prevents re-running unchanged steps. When cache is deleted:
 
-- Dependency có thể phải tải lại.
-- Package manager phải resolve/cài lại.
-- Compiler phải biên dịch lại.
-- Build multi-stage có thể tốn thời gian hơn.
-- CI có thể tăng network egress và tải lên registry.
-- Nhiều job đồng thời có thể cạnh tranh tài nguyên khi cache lạnh.
+- Dependencies may need to be re-downloaded.
+- Package managers must re-resolve/re-install.
+- Compilers must recompile.
+- Multi-stage builds take longer.
+- CI may increase network egress and registry load.
+- Concurrent jobs may contend for resources on cold caches.
 
-Không nên đặt lịch prune toàn bộ build cache quá thường xuyên chỉ vì dung lượng tăng. Cần đo cache hit rate, thời gian build, dung lượng và tốc độ tăng cache trước khi chọn retention.
+Do not schedule full build cache pruning too frequently merely because disk usage grows. Measure cache hit rates, build durations, cache sizes, and growth rates before selecting retention.
 
-Với Buildx remote builder, cache có thể được chia sẻ hoặc lưu ở worker riêng. Dọn cache trên builder A không đồng nghĩa cache trên builder B được dọn. Ghi rõ builder name và storage target trong automation.
+With Buildx remote builders, cache may be shared or stored on separate workers. Cleaning cache on builder A does not mean cache on builder B is cleaned. Explicitly record builder name and storage target in automation.
 
-## 14. Bảo vệ volume và dữ liệu lâu dài
+## 14. Protecting Volumes and Long-Lived Data
 
-Volume có thể chứa dữ liệu mà image không thể tái tạo:
+Volumes can store data an image cannot regenerate:
 
 - Database files.
-- Upload của người dùng.
+- User uploads.
 - Queue state.
-- Index hoặc search data.
-- Chứng thư và file cấu hình được quản lý riêng.
-- Dữ liệu phục vụ test có giá trị.
+- Indexes or search data.
+- Separately managed certificates and config files.
+- Valuable test datasets.
 
-Trước khi prune volume:
+Before pruning volumes:
 
-1. Kiểm tra volume inspect để xem driver, mountpoint và labels.
-2. Xác định container nào từng dùng volume.
-3. Xác nhận dữ liệu có thể tái tạo hay không.
-4. Kiểm tra backup gần nhất và thử restore.
-5. Kiểm tra retention, owner và môi trường.
-6. Xóa theo label hoặc danh sách được phê duyệt.
-7. Xác minh ứng dụng còn dữ liệu cần thiết sau cleanup.
+1. Run `docker volume inspect` to view driver, mountpoint, and labels.
+2. Identify which containers previously used the volume.
+3. Confirm whether the data can be regenerated.
+4. Check the most recent backup and test restoration.
+5. Verify retention, owner, and environment.
+6. Delete by label or approved list.
+7. Verify applications still retain required data after cleanup.
 
-Một volume không được container tham chiếu không đồng nghĩa dữ liệu vô dụng. Có thể nó là bản backup tạm, dữ liệu chờ migration hoặc volume của container đã bị xóa ngoài quy trình.
+An unreferenced volume does not mean useless data. It might be a temporary backup, data awaiting migration, or a volume from a container deleted outside standard workflows.
 
-## 15. Prune trên host dùng chung và CI runner
+## 15. Pruning on Shared Hosts and CI Runners
 
-Docker daemon dùng chung là vùng tài nguyên chung. Một job cleanup có thể ảnh hưởng tới build hoặc test của job khác.
+A shared Docker daemon is a shared resource pool. One cleanup job can impact another job's build or test.
 
-Rủi ro:
+Risks:
 
-- Job khác đang cần image local để test offline.
-- Cache bị xóa khi pipeline khác sắp build.
-- Container đã dừng nhưng đang được giữ để debug.
-- Network/volume được tạo cho một workflow chưa kết thúc.
-- Runner đang phục vụ project khác có retention khác nhau.
+- Another job needs a local image for offline testing.
+- Cache is wiped just as another pipeline prepares to build.
+- Stopped containers kept for debugging are lost.
+- Networks/volumes created for an unfinished workflow disappear.
+- Runners serve different projects with different retention policies.
 
-Biện pháp:
+Safeguards:
 
-- Tách daemon/runner theo nhóm tin cậy và mức độ quan trọng.
-- Dùng label chứa owner, project và retention class.
-- Chạy cleanup theo lịch và có lock khi cần.
-- Không chạy prune rộng trong mỗi job pull request.
-- Giới hạn quyền thực thi prune cho identity quản trị runner.
-- Giữ image release và cache quan trọng theo policy.
-- Ghi audit log và gửi thông báo khi cleanup vượt ngưỡng.
-- Với runner ephemeral, ưu tiên hủy toàn bộ VM/worker sau job thay vì dọn thủ công nhiều resource dùng chung.
+- Isolate daemons/runners by trust group and criticality.
+- Use labels carrying owner, project, and retention class.
+- Run scheduled cleanup with locking when necessary.
+- Avoid broad pruning inside every pull-request job.
+- Restrict prune permissions to runner-administration identities.
+- Retain release images and critical cache per policy.
+- Log audit records and alert when cleanup exceeds thresholds.
+- For ephemeral runners, prefer destroying the entire VM/worker after jobs instead of manually cleaning shared resources.
 
-Nếu runner dùng remote Docker context, cleanup cần được điều phối ở đúng nơi quản lý daemon. Không để một job từ repository không tin cậy tự chọn context rồi chạy prune trên shared host.
+If runners use remote Docker contexts, coordinate cleanup where the daemon is managed. Never let jobs from untrusted repositories choose contexts and run prune on shared hosts.
 
-## 16. Prune local daemon khác với xóa image trên registry
+## 16. Local Daemon Pruning Differs from Deleting Registry Images
 
-Các lệnh docker image prune và docker system prune dọn tài nguyên local của daemon đang được chọn. Chúng không xóa image trên registry như Docker Hub hoặc private registry.
+`docker image prune` and `docker system prune` clean local resources on the selected daemon. They do not delete images on registries like Docker Hub or private registries.
 
-Xóa artifact trên registry là thao tác quản lý repository/tag/manifest/blob riêng. Garbage collection của registry có thể có tác động lớn và chính sách retention riêng.
+Deleting artifacts on a registry is a separate repository/tag/manifest/blob management operation. Registry garbage collection can have major impact and its own retention policies.
 
-Cần phân biệt:
+Distinguish between:
 
-| Nơi lưu | Cách quản lý |
+| Storage Location | Management Method |
 | --- | --- |
-| Local Docker images | docker image prune hoặc system prune |
-| Local containers/networks/volumes | Các lệnh prune theo loại |
-| Local/selected builder cache | docker builder prune hoặc docker buildx prune |
-| Remote registry tags/manifests | Registry API, retention policy hoặc công cụ quản trị registry |
-| Registry blob storage | Garbage collection theo quy trình của registry |
-| Backup volume/database | Backup lifecycle và storage retention riêng |
+| Local Docker images | `docker image prune` or `system prune` |
+| Local containers/networks/volumes | Per-type prune commands |
+| Local/selected builder cache | `docker builder prune` or `docker buildx prune` |
+| Remote registry tags/manifests | Registry API, retention policies, or registry admin tools |
+| Registry blob storage | Registry garbage collection workflows |
+| Volume/database backups | Separate backup lifecycle and storage retention |
 
-Xóa image local không làm mất artifact trong registry, nhưng nếu registry đã xóa artifact hoặc mất quyền truy cập, local prune có thể làm mất bản cuối cùng còn dùng được. Kiểm tra registry retention trước khi xóa image local quan trọng.
+Deleting local images does not delete artifacts in a registry, yet if the registry has already purged the artifact or access is lost, local pruning can remove the last usable copy. Check registry retention before deleting critical local images.
 
-## 17. Các lỗi thường gặp khi chọn sai phạm vi
+## 17. Common Mistakes When Choosing Scope
 
-| Triệu chứng | Nguyên nhân | Cách phòng tránh |
+| Symptom | Cause | Prevention |
 | --- | --- | --- |
-| Mất image rollback | Dùng image prune -a trên image không có container tham chiếu | Giữ release digest theo retention policy |
-| Database không còn dữ liệu | Dùng volume prune --all hoặc compose down -v | Kiểm tra volume và backup trước khi xóa |
-| Build CI chậm đột ngột | Xóa build cache quá rộng/quá thường xuyên | Theo dõi cache hit rate và giữ storage hợp lý |
-| Network test bị mất | Prune network khi container/project chưa được kiểm kê | Kiểm tra network inspect và project owner |
-| Resource ở daemon khác bị xóa | Docker context đang trỏ remote host | Xác nhận docker context show và docker info |
-| Filter không chọn đúng | Label thiếu/sai hoặc filter không được lệnh hỗ trợ | Kiểm tra resource labels và command help |
-| Tài nguyên mới tạo cũng bị chọn | Dùng until không hiểu semantics của loại resource | Xác nhận mốc thời gian và metadata |
-| Dọn xong vẫn thiếu dung lượng | Layer dùng chung hoặc dữ liệu nằm ngoài phạm vi prune | Xem system df -v và storage host |
-| Cleanup ảnh hưởng job khác | Shared daemon và không có điều phối | Runner riêng, lock và cleanup theo owner |
-| Nghĩ registry đã bị xóa | Nhầm local prune với registry deletion | Kiểm tra local daemon và registry riêng |
+| Lost rollback images | Used `image prune -a` on unreferenced images | Retain release digests per retention policy |
+| Database lost data | Used `volume prune --all` or `compose down -v` | Inspect volumes and backups before deleting |
+| CI builds suddenly slow | Cleaned build cache too broadly/frequently | Monitor cache hit rates and keep reasonable storage |
+| Test network vanished | Pruned networks before inventorying containers/projects | Run network inspect and check project owners |
+| Resources deleted on another daemon | Docker context pointed to remote host | Confirm `docker context show` and `docker info` |
+| Filter selected wrong items | Missing/wrong labels or unsupported filter | Check resource labels and command `--help` |
+| Newly created resources selected | Used `until` without knowing resource semantics | Verify timestamps and metadata |
+| Still short on disk after cleanup | Shared layers or data outside prune scope | Check `system df -v` and host storage |
+| Cleanup disrupted other jobs | Shared daemon without coordination | Dedicated runners, locks, and owner-scoped cleanup |
+| Assumed registry was cleaned | Confused local pruning with registry deletion | Check local daemon and registry separately |
 
-## 18. Checklist trước khi chạy prune
+## 18. Checklist Before Running Prune
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 | --- | --- |
-| Target | Docker context và daemon có đúng host không? |
-| Scope | Lệnh đang xóa container, image, network, volume hay cache? |
-| Expansion | Có dùng -a, --all hoặc --volumes làm rộng phạm vi không? |
-| References | Resource có đang được container hoặc project tham chiếu không? |
-| Labels | Label có phản ánh owner và retention policy đáng tin cậy không? |
-| Age | until được diễn giải theo thời điểm nào của loại resource này? |
-| Volumes | Dữ liệu có cần giữ và backup có thể restore không? |
-| Images | Image có cần cho rollback hoặc môi trường offline không? |
-| Cache | Xóa cache ảnh hưởng thời gian/chi phí build ra sao? |
-| Builder | Buildx đang dùng builder nào và cache nằm ở đâu? |
-| Shared host | Có job/project khác đang dùng cùng daemon không? |
-| Preview | Đã kiểm kê resource cụ thể chưa; có hiểu df không phải dry-run không? |
-| Confirmation | Có bỏ qua prompt bằng --force không? Có thật sự cần không? |
-| Audit | Có lưu command, filter, target, người chạy và kết quả không? |
-| Verification | Đã kiểm tra dung lượng và workload sau cleanup chưa? |
+| Target | Do Docker context and daemon match the right host? |
+| Scope | Is the command deleting containers, images, networks, volumes, or cache? |
+| Expansion | Are `-a`, `--all`, or `--volumes` widening the scope? |
+| References | Are resources still referenced by containers or projects? |
+| Labels | Do labels reliably reflect owners and retention policies? |
+| Age | Which timestamp does `until` evaluate for this resource type? |
+| Volumes | Must data be preserved, and are backups restorable? |
+| Images | Are images required for rollback or offline environments? |
+| Cache | How will clearing cache affect build times and costs? |
+| Builder | Which Buildx builder is active and where does its cache reside? |
+| Shared host | Do other jobs/projects share the same daemon? |
+| Preview | Have specific resources been inventoried; is it clear `df` is not a dry-run? |
+| Confirmation | Is `--force` bypassing prompts? Is it truly necessary? |
+| Audit | Are command, filters, target, operator, and results logged? |
+| Verification | Have disk usage and workloads been checked after cleanup? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“docker system prune xóa tất cả tài nguyên Docker.”** Lệnh chỉ dọn các nhóm tài nguyên thuộc phạm vi mặc định và điều kiện unused; volumes cần tùy chọn, named volumes có quy tắc riêng, còn registry là hệ thống khác.
+**"docker system prune deletes all Docker resources."** It only cleans resource groups within default scope under unused conditions; volumes require flags, named volumes follow separate rules, and registries are separate systems.
 
-**“Filter until=168h nghĩa là mọi thứ không hoạt động bảy ngày.”** until được áp dụng theo metadata và semantics của từng loại tài nguyên; với container, mốc có thể dựa trên thời điểm tạo chứ không phải lúc dừng.
+**"Filter until=168h means everything inactive for seven days."** `until` applies based on each resource type's metadata and semantics; for containers, the cutoff may be creation time rather than stop time.
 
-**“Image còn tag thì image prune không thể xóa.”** image prune -a có thể xóa image còn tag nếu không được container tham chiếu.
+**"Tagged images cannot be deleted by image prune."** `image prune -a` can delete tagged images if no container references them.
 
-**“Volume không được container chạy dùng thì có thể xóa.”** Container đã dừng vẫn có thể tham chiếu volume. Ngược lại, volume không còn container tham chiếu vẫn có thể chứa dữ liệu cần giữ.
+**"Volumes not used by running containers can be deleted."** Stopped containers can still reference volumes. Conversely, volumes with no container references may still hold data that must be retained.
 
-**“Mount volume không có nghĩa dữ liệu lâu dài.”** Volume là cơ chế lưu trữ; độ bền và khả năng phục hồi phụ thuộc driver, host/storage backend và backup policy.
+**"Mounting a volume means data is permanent."** Volumes are a storage mechanism; durability and recoverability depend on drivers, host/storage backends, and backup policies.
 
-**“docker system df là dry-run.”** Đây là báo cáo dung lượng, không mô phỏng chính xác danh sách resource sẽ bị xóa bởi filter cụ thể.
+**"docker system df is a dry-run."** It is a disk usage report, not an exact simulation of which resources a specific filter will delete.
 
-**“Read-only hoặc filter label tự bảo đảm an toàn.”** Filter chỉ giới hạn ứng viên theo điều kiện; cần xác minh label, target daemon và nội dung dữ liệu.
+**"Read-only or label filters guarantee safety."** Filters only narrow candidates by condition; you must verify labels, target daemon, and data contents.
 
-**“Prune local sẽ xóa image trên registry.”** Local daemon và registry có vòng đời riêng. Xóa local image không đồng nghĩa xóa remote artifact.
+**"Local pruning deletes images in the registry."** Local daemons and registries have separate lifecycles. Deleting local images does not delete remote artifacts.
 
-**“Chạy prune thường xuyên luôn tốt.”** Dọn quá rộng làm mất cache, tăng thời gian build và có thể xóa artifact cần cho rollback.
+**"Frequent pruning is always good."** Overly broad cleanup destroys cache, slows builds, and can remove artifacts needed for rollback.
 
-## Kết luận
+## Conclusion
 
-Mỗi lệnh prune quản lý một nhóm tài nguyên và có định nghĩa riêng về unused. Container prune xóa container đã dừng; image prune mặc định tập trung vào dangling images và -a mở rộng tới image không được container dùng; network prune dọn network không được container tham chiếu; volume prune cần đặc biệt chú ý anonymous và named volume; builder/buildx prune quản lý cache của builder; system prune kết hợp nhiều nhóm nhưng không thay thế mọi lệnh cleanup chuyên biệt.
+Each prune command manages a specific resource group and defines "unused" differently. `container prune` deletes stopped containers; `image prune` defaults to dangling images and `-a` expands to images not used by containers; `network prune` cleans unreferenced networks; `volume prune` requires special attention to anonymous vs. named volumes; `builder`/`buildx prune` manages builder cache; and `system prune` combines multiple groups without replacing specialized cleanup commands.
 
-Trước khi áp dụng filter, hãy xác nhận Docker context, hiểu phạm vi mặc định, nhận diện tùy chọn mở rộng như -a, --all và --volumes, rồi mới chọn until hoặc label. Dùng system df, danh sách resource, inspect và builder du để kiểm kê; nhớ rằng các báo cáo này không phải dry-run. Với volume, image rollback và shared builder, cần retention, backup và approval rõ ràng. Cleanup an toàn là thao tác có mục tiêu, có bằng chứng và có thể kiểm tra sau khi chạy, không phải một lệnh prune rộng được đưa vào cron mà không hiểu tác động.
+Before applying filters, confirm the Docker context, understand default scopes, identify scope-expanding options like `-a`, `--all`, and `--volumes`, and only then choose `until` or label filters. Use `system df`, resource listings, `inspect`, and `builder du` to inventory; remember these reports are not dry-runs. For volumes, rollback images, and shared builders, require explicit retention, backups, and approvals. Safe cleanup is a targeted, evidence-backed, and post-verified operation—not a broad prune dropped into cron without understanding its impact.

@@ -1,58 +1,58 @@
-# Dữ liệu cơ sở dữ liệu và yêu cầu dừng hoặc snapshot đúng cách khi backup
+# Database Data and Requirements for Stopping or Snapshotting Properly During Backup
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Với database chạy trong container, dữ liệu thường nằm trong volume gắn vào data directory. Sao lưu volume đúng cách đòi hỏi hiểu trạng thái giao dịch, buffer trong bộ nhớ, write-ahead log (WAL) hoặc transaction log và cách database ghi dữ liệu xuống storage.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. For databases running in containers, data usually resides in a volume attached to the data directory. Backing up that volume properly requires understanding transaction states, in-memory buffers, write-ahead logs (WAL) or transaction logs, and how the database writes data to storage.
 
-Sao chép file trong volume khi database vẫn đang hoạt động không tự động tạo ra một bản backup nhất quán. Database có thể đang ghi nhiều file liên quan, cập nhật page trong bộ nhớ và ghi log theo thứ tự riêng. Một bản sao chụp tùy ý có thể chứa file dữ liệu ở thời điểm này nhưng WAL hoặc metadata ở thời điểm khác. Kết quả có thể không khôi phục được hoặc chỉ khôi phục tới trạng thái không mong muốn.
+Copying files inside a volume while the database is still running does not automatically produce a consistent backup. A database may be writing multiple related files, updating in-memory pages, and writing logs in its own order. An arbitrary snapshot may capture data files at one point in time while WAL or metadata come from another point in time. The result may fail to recover or only recover to an unintended state.
 
-Có ba cách tiếp cận thường gặp: dừng database sạch rồi sao chép dữ liệu (offline backup), dùng công cụ backup trực tuyến của chính database, hoặc phối hợp database với storage để tạo snapshot nhất quán. Lựa chọn phụ thuộc yêu cầu downtime, kích thước dữ liệu, engine, storage backend và mục tiêu khôi phục.
+There are three common approaches: stopping the database cleanly before copying data (offline backup), using the database's own online backup tools, or coordinating the database with storage to take a consistent snapshot. The choice depends on downtime requirements, data size, engine, storage backend, and recovery objectives.
 
-## 1. Vì sao backup database khác backup file thông thường?
+## 1. Why does database backup differ from ordinary file backup?
 
-Database quản lý dữ liệu qua nhiều lớp:
+Databases manage data across multiple layers:
 
-- **Buffer/cache trong bộ nhớ:** transaction có thể đã thay đổi page nhưng page chưa được ghi xuống data file.
-- **Data files:** chứa bảng, index và metadata của database.
-- **WAL/redo log/transaction log:** ghi lại thay đổi để phục hồi sau crash và duy trì tính nhất quán.
-- **Checkpoint:** đưa các thay đổi cần thiết từ bộ nhớ xuống storage và đánh dấu điểm phục hồi.
-- **Transaction state:** xác định giao dịch đã commit, rollback hoặc đang dang dở.
-- **Nhiều file hoặc volume:** data directory, WAL, tablespace, binary log hoặc file cấu hình có thể nằm ở các vị trí khác nhau.
+- **In-memory buffers/caches:** transactions may have modified pages that have not yet been written to data files.
+- **Data files:** contain database tables, indexes, and metadata.
+- **WAL/redo log/transaction log:** records changes for crash recovery and maintaining consistency.
+- **Checkpoints:** flush necessary changes from memory to storage and mark a recovery point.
+- **Transaction state:** determines whether transactions are committed, rolled back, or in progress.
+- **Multiple files or volumes:** data directory, WAL, tablespaces, binary logs, or configuration files may reside in different locations.
 
-Ví dụ PostgreSQL có thể ghi thay đổi vào WAL trước khi page tương ứng được ghi vào data file. Nếu snapshot lấy data file và WAL ở các thời điểm không đồng bộ, database có thể không có đủ log để phục hồi. MySQL/InnoDB cũng dựa vào redo log, undo log và trạng thái checkpoint. SQLite với WAL mode có thể có file database, file -wal và file -shm; chỉ sao chép file database chính trong lúc đang ghi có thể bỏ sót transaction đã commit.
+For example, PostgreSQL may write changes to the WAL before the corresponding pages are written to data files. If a snapshot captures data files and WAL at out-of-sync timestamps, the database may lack the logs required to recover. MySQL/InnoDB likewise relies on redo logs, undo logs, and checkpoint state. SQLite in WAL mode can have the main database file, a `-wal` file, and a `-shm` file; copying only the main database file while writes occur can miss committed transactions.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng gửi transaction] --> B[Database engine]
-    B --> C[Buffer/cache trong RAM]
-    B --> D[WAL hoặc transaction log]
-    D --> E[Data files trên volume]
+    A[Application sends transaction] --> B[Database engine]
+    B --> C[Buffer/cache in RAM]
+    B --> D[WAL or transaction log]
+    D --> E[Data files on volume]
     C --> E
-    F[Backup] --> G{Phương pháp nhất quán?}
-    G -->|Dừng sạch| H[Sao chép bộ file khi database đã dừng]
-    G -->|Online backup| I[Database API/tool tạo snapshot logic hoặc vật lý]
-    G -->|Storage snapshot| J[Phối hợp checkpoint/backup mode và snapshot]
+    F[Backup] --> G{Consistent method?}
+    G -->|Clean stop| H[Copy file set once database has stopped]
+    G -->|Online backup| I[Database API/tool creates logical or physical snapshot]
+    G -->|Storage snapshot| J[Coordinate checkpoint/backup mode and snapshot]
 ~~~
 
-Một bản backup cần bảo toàn mối quan hệ giữa data files và log để engine có thể mở database, hoàn tất phục hồi hoặc khôi phục tới đúng thời điểm.
+A backup must preserve the relationship between data files and logs so the engine can open the database, complete recovery, or recover to a specific point in time.
 
-## 2. Các mức độ nhất quán của backup
+## 2. Backup consistency levels
 
-Không phải mọi snapshot đều có cùng bảo đảm. Cần phân biệt:
+Not every snapshot offers the same guarantees. Distinguish:
 
-| Loại nhất quán | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Crash-consistent | Tương tự trạng thái sau một lần máy bị mất điện; engine cần recovery từ log | Snapshot block storage tại một thời điểm, không có phối hợp database |
-| Database-consistent | Database đã hoàn tất thao tác flush/checkpoint hoặc dùng backup mode/API phù hợp | Native physical backup hoặc snapshot có tích hợp database |
-| Application-consistent | Ứng dụng ngừng ghi hoặc hoàn tất công việc nghiệp vụ trước khi database backup | Maintenance mode, drain request, đóng batch job rồi backup |
+| Consistency Level | Meaning | Example |
+|---|---|---|
+| Crash-consistent | Similar to state after a power outage; engine needs log recovery | Point-in-time block storage snapshot without database coordination |
+| Database-consistent | Database completed flush/checkpoint operations or used appropriate backup mode/API | Native physical backup or database-integrated snapshot |
+| Application-consistent | Application stopped writing or finished business tasks before database backup | Maintenance mode, draining requests, closing batch jobs before backup |
 
-Crash-consistent snapshot có thể đủ cho một số database có cơ chế recovery phù hợp, nhưng không được mặc định coi mọi bản sao file là crash-consistent. Database-consistent backup sử dụng cơ chế của engine để bảo đảm các file và log cần thiết có thể phục hồi. Application-consistent backup còn phối hợp với ứng dụng để tránh snapshot giữa một nghiệp vụ nhiều bước.
+A crash-consistent snapshot may suffice for some databases with adequate recovery mechanisms, yet not every file copy should be assumed crash-consistent by default. Database-consistent backups use engine mechanisms to ensure required files and logs are recoverable. Application-consistent backups also coordinate with the application to avoid snapshotting mid-way through a multi-step business operation.
 
-Với database quan trọng, hãy ưu tiên công cụ backup được engine hỗ trợ hoặc quy trình snapshot đã được nhà cung cấp database và storage xác nhận.
+For critical databases, prefer engine-supported backup tools or snapshot procedures validated by the database and storage vendors.
 
-## 3. Xác định data directory và volume trước khi backup
+## 3. Identifying data directories and volumes before backing up
 
-Trước khi chọn phương pháp, xác định chính xác dữ liệu nằm ở đâu. Không giả định database chỉ ghi vào một thư mục hoặc mọi dữ liệu đều nằm trong writable layer của container.
+Before selecting a method, pinpoint exactly where data resides. Do not assume the database writes to a single directory or that all data sits in the container's writable layer.
 
-Ví dụ Compose cho PostgreSQL:
+Compose example for PostgreSQL:
 
 ~~~yaml
 services:
@@ -81,14 +81,14 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- PostgreSQL ghi data directory vào named volume pgdata.
-- Compose có thể tạo tên volume thực tế kèm project prefix, ví dụ project_pgdata.
-- stop_grace_period cho phép Compose chờ container dừng trong thời gian đã cấu hình.
-- Secret chỉ minh họa cách cấp password; file secret cần được quản lý an toàn.
+- PostgreSQL writes its data directory to the named volume `pgdata`.
+- Compose may generate the actual volume name with a project prefix, e.g., `project_pgdata`.
+- `stop_grace_period` lets Compose wait for the container to stop for the configured duration.
+- The secret merely illustrates password delivery; secret files must be managed securely.
 
-Xem mount thực tế của container:
+Inspect actual container mounts:
 
 ~~~bash
 docker compose ps
@@ -96,55 +96,55 @@ docker compose ps -q db
 docker inspect "$(docker compose ps -q db)" --format '{{json .Mounts}}'
 ~~~
 
-Kiểm tra cả data directory, WAL directory, tablespace và các volume phụ nếu database được cấu hình lưu chúng riêng. Với volume driver từ xa, cách snapshot hoặc export có thể khác volume local do Docker quản lý.
+Check the data directory, WAL directory, tablespaces, and any secondary volumes if the database is configured to store them separately. With remote volume drivers, snapshotting or exporting can differ from Docker-managed local volumes.
 
-## 4. Phương pháp 1: dừng database sạch rồi sao chép volume
+## 4. Method 1: stop the database cleanly before copying the volume
 
-Offline backup là cách dễ hiểu và phù hợp khi có thể chấp nhận downtime. Trình tự quan trọng là ngừng mọi writer, yêu cầu database dừng sạch, xác nhận tiến trình đã dừng, rồi mới sao chép dữ liệu.
+Offline backup is straightforward and appropriate when downtime is acceptable. The critical sequence is to stop all writers, request the database to stop cleanly, confirm the process has exited, and only then copy the data.
 
-### 4.1. Dừng ứng dụng ghi dữ liệu trước
+### 4.1. Stop applications writing data first
 
-Nếu API, worker, scheduler hoặc batch job vẫn gửi transaction, database có thể nhận ghi trong lúc đang chuẩn bị backup. Hãy đưa ứng dụng vào maintenance mode hoặc dừng các writer trước.
+If APIs, workers, schedulers, or batch jobs still send transactions, the database can receive writes while preparing the backup. Put the application into maintenance mode or stop writers first.
 
-Với Compose:
+With Compose:
 
 ~~~bash
 docker compose stop -t 120 api
 docker compose stop -t 120 worker
 ~~~
 
-Tên service cần thay theo project. Nếu có nhiều service hoặc job ghi database, phải dừng hoặc drain tất cả writer liên quan.
+Substitute service names per project. If multiple services or jobs write to the database, stop or drain all related writers.
 
-### 4.2. Dừng database bằng graceful shutdown
+### 4.2. Stop the database via graceful shutdown
 
 ~~~bash
 docker compose stop -t 120 db
 ~~~
 
-Docker gửi stop signal được cấu hình cho container (mặc định thường là SIGTERM) và chờ tối đa thời gian timeout. Database cần xử lý signal, ngừng nhận transaction mới, hoàn tất hoặc rollback công việc đang chạy, flush dữ liệu cần thiết và đóng file sạch.
+Docker sends the configured stop signal to the container (typically `SIGTERM` by default) and waits up to the timeout. The database must handle the signal, stop accepting new transactions, complete or roll back in-flight work, flush required data, and close files cleanly.
 
-Nếu hết timeout, Docker có thể gửi SIGKILL. Khi đó database không có cơ hội hoàn tất shutdown bình thường. Tăng timeout nếu database cần thời gian dừng lâu hơn; xem log và exit status để xác nhận shutdown đã sạch.
+If the timeout expires, Docker may send `SIGKILL`. In that case, the database has no chance to finish normal shutdown. Increase the timeout if the database needs longer to stop; inspect logs and exit status to verify a clean shutdown.
 
-Kiểm tra container đã dừng:
+Check that the container has stopped:
 
 ~~~bash
 DB_CID=$(docker compose ps -aq db)
 docker inspect "$DB_CID" --format '{{.State.Status}} {{.State.ExitCode}} {{.State.FinishedAt}}'
 ~~~
 
-Trạng thái cần là exited. Exit code và log cần được kiểm tra theo image/entrypoint; không chỉ dựa vào việc lệnh docker compose stop đã trả về.
+The status must be `exited`. Exit code and logs should be checked per image/entrypoint; do not rely solely on `docker compose stop` returning.
 
-Không dùng docker kill với SIGKILL để thay cho graceful shutdown. docker pause cũng không phải thao tác dừng database sạch: nó đóng băng tiến trình nhưng không yêu cầu engine hoàn tất transaction hoặc flush theo giao thức backup.
+Never use `docker kill` with `SIGKILL` in place of graceful shutdown. `docker pause` is also not a clean database stop: it freezes processes without asking the engine to finish transactions or flush per backup protocols.
 
-### 4.3. Sao chép volume sau khi database đã dừng
+### 4.3. Copy the volume after the database has stopped
 
-Tạo thư mục backup trên host:
+Create the backup directory on the host:
 
 ~~~bash
 mkdir -p ./backups
 ~~~
 
-Sao lưu volume bằng container helper. Thay project_pgdata bằng tên volume thực tế đã xác định ở bước inspect:
+Back up the volume using a helper container. Replace `project_pgdata` with the actual volume name identified during inspection:
 
 ~~~bash
 docker run --rm \
@@ -154,11 +154,11 @@ docker run --rm \
   tar --numeric-owner -czpf /backup/pgdata-offline.tar.gz -C /source .
 ~~~
 
-Helper mount volume nguồn ở chế độ chỉ đọc và ghi archive vào thư mục backup trên host. tar --numeric-owner giúp giữ thông tin UID/GID dạng số trong archive khi công cụ và filesystem hỗ trợ. Với dữ liệu quan trọng, cần xem xét thêm ACL, extended attributes, sparse files và metadata đặc thù của storage.
+The helper mounts the source volume read-only and writes the archive to the host backup directory. `tar --numeric-owner` preserves numeric UID/GID information inside the archive where supported by tooling and filesystems. For critical data, also evaluate ACLs, extended attributes, sparse files, and storage-specific metadata.
 
-Nếu data directory, WAL hoặc tablespace nằm trên nhiều volume, phải backup tất cả thành phần ở cùng trạng thái nhất quán. Không chỉ backup volume chính rồi giả định database có thể phục hồi.
+If the data directory, WAL, or tablespaces reside on multiple volumes, back up all components in the same consistent state. Never back up only the main volume and assume the database can recover.
 
-### 4.4. Khởi động database và ứng dụng lại
+### 4.4. Restart the database and application
 
 ~~~bash
 docker compose start db
@@ -166,39 +166,39 @@ docker compose ps
 docker compose logs --tail=100 db
 ~~~
 
-Xác nhận database sẵn sàng và kiểm tra health trước khi bật lại writer:
+Confirm the database is ready and check health before bringing writers back online:
 
 ~~~bash
 docker compose start api worker
 docker compose ps
 ~~~
 
-Nếu database chưa ready, không nên khởi động các writer chỉ dựa trên việc container đã ở trạng thái running. Dùng healthcheck hoặc lệnh kiểm tra readiness của engine.
+If the database is not ready yet, do not start writers merely because the container is in the `running` state. Use healthchecks or engine readiness commands.
 
-### 4.5. Ưu và nhược điểm của offline backup
+### 4.5. Pros and cons of offline backup
 
-**Ưu điểm:**
+**Pros:**
 
-- Quy trình file-level đơn giản, dễ giải thích và dễ kiểm tra.
-- Tránh sao chép file khi database đang thay đổi.
-- Có thể tạo archive toàn bộ data directory và metadata cần thiết.
+- Simple file-level procedure, easy to explain and verify.
+- Avoids copying files while the database is changing.
+- Can archive the entire data directory and necessary metadata.
 
-**Nhược điểm:**
+**Cons:**
 
-- Cần downtime cho database và thường cần dừng writer.
-- Thời gian dừng tăng theo kích thước dữ liệu và tốc độ backup.
-- Không phù hợp với hệ thống cần availability cao nếu không có cửa sổ bảo trì.
-- Vẫn cần quy trình restore và kiểm tra tương thích phiên bản.
+- Requires database downtime and typically stopping writers.
+- Outage duration grows with data size and backup speed.
+- Unsuitable for systems needing high availability without maintenance windows.
+- Still requires restore procedures and version compatibility checks.
 
-## 5. Phương pháp 2: dùng công cụ backup trực tuyến của database
+## 5. Method 2: using the database's online backup tools
 
-Online backup cho phép database tiếp tục phục vụ trong khi công cụ của engine tạo bản sao nhất quán. Công cụ biết cách xử lý transaction, log và snapshot nội bộ. Đây thường là lựa chọn tốt khi không thể dừng database để sao chép volume.
+Online backups allow the database to keep serving while an engine tool creates a consistent copy. The tool understands how to handle transactions, logs, and internal snapshots. This is typically the preferred choice when the database cannot be stopped to copy volumes.
 
-### 5.1. PostgreSQL: logical backup bằng pg_dump
+### 5.1. PostgreSQL: logical backup with pg_dump
 
-pg_dump tạo bản backup logic của một database. Nó sử dụng snapshot giao dịch nhất quán trong quá trình dump, nên có thể chạy khi database vẫn nhận các transaction khác.
+`pg_dump` creates a logical backup of a single database. It uses a consistent transaction snapshot during the dump, so it can run while the database continues accepting other transactions.
 
-Ví dụ xuất database ở custom format:
+Example exporting a database in custom format:
 
 ~~~bash
 mkdir -p ./backups
@@ -208,9 +208,9 @@ docker exec orders-db \
   > ./backups/orders.dump
 ~~~
 
-Không cấp -t cho docker exec khi redirect output nhị phân. -Fc tạo custom archive phù hợp với pg_restore.
+Do not pass `-t` to `docker exec` when redirecting binary output. `-Fc` creates a custom archive compatible with `pg_restore`.
 
-Nếu cần backup role và global object, có thể lưu riêng:
+If roles and global objects need backing up, save them separately:
 
 ~~~bash
 docker exec orders-db \
@@ -218,9 +218,9 @@ docker exec orders-db \
   > ./backups/postgres-globals.sql
 ~~~
 
-pg_dump chỉ backup một database. Nó không tự bao gồm mọi role, tablespace và cấu hình toàn cluster. Ghi lại phiên bản PostgreSQL, encoding, extension và thông tin cần thiết để phục hồi môi trường.
+`pg_dump` backs up only one database. It does not automatically include all roles, tablespaces, and cluster-wide settings. Record the PostgreSQL version, encoding, extensions, and details needed to recreate the environment.
 
-Khôi phục thử vào database mới:
+Test restoring into a new database:
 
 ~~~bash
 docker exec orders-db createdb -U postgres orders_restore
@@ -230,24 +230,24 @@ docker exec -i orders-db \
   < ./backups/orders.dump
 ~~~
 
-Sau restore, kiểm tra schema, số lượng bảng, dữ liệu mẫu, extension và truy vấn nghiệp vụ. Không restore đè production trong lần thử đầu tiên.
+After restoring, check schemas, table counts, sample data, extensions, and business queries. Never restore over production on a first test run.
 
 ### 5.2. PostgreSQL: physical backup
 
-Với database lớn hoặc yêu cầu point-in-time recovery, physical backup có thể phù hợp hơn. pg_basebackup tạo bản sao vật lý của cluster và có thể stream WAL cần thiết:
+For large databases or point-in-time recovery requirements, physical backup may be more appropriate. `pg_basebackup` creates a physical copy of the cluster and can stream required WAL:
 
 ~~~bash
 pg_basebackup -h orders-db -U backup_user \
   -D /backup/base -Fp -Xs -P
 ~~~
 
-Lệnh cần replication role, cấu hình xác thực và một thư mục backup được mount vào container thực thi. -Xs yêu cầu stream WAL trong quá trình backup. Bản physical backup phải được khôi phục theo quy trình PostgreSQL và đi kèm WAL/archive cần thiết cho mục tiêu phục hồi.
+The command requires a replication role, authentication configuration, and a backup directory mounted into the executing container. `-Xs` streams WAL during the backup. Physical backups must be restored following PostgreSQL procedures and paired with the WAL/archives needed for the recovery target.
 
-Không sao chép tùy ý data directory đang chạy rồi gọi đó là physical backup. Hãy dùng pg_basebackup, backup mode và WAL archive theo tài liệu đúng phiên bản PostgreSQL.
+Do not arbitrarily copy a running data directory and call it a physical backup. Use `pg_basebackup`, backup mode, and WAL archiving per the exact PostgreSQL version documentation.
 
-### 5.3. MySQL hoặc MariaDB: logical dump
+### 5.3. MySQL or MariaDB: logical dump
 
-Với bảng InnoDB, mysqldump --single-transaction tạo consistent snapshot transaction cho dữ liệu transactional mà không cần dừng toàn bộ server:
+For InnoDB tables, `mysqldump --single-transaction` creates a transaction-consistent snapshot for transactional data without stopping the whole server:
 
 ~~~bash
 docker exec orders-db sh -c \
@@ -255,22 +255,22 @@ docker exec orders-db sh -c \
   > ./backups/orders.sql
 ~~~
 
-File cấu hình client chứa credential cần được mount an toàn trong container. Không ghi password trực tiếp vào command line hoặc file script dùng chung.
+The client config file holding credentials must be mounted securely inside the container. Do not put passwords directly on the command line or in shared scripts.
 
-Lưu ý:
+Notes:
 
-- --single-transaction phù hợp với InnoDB và các storage engine hỗ trợ transaction.
-- Không bảo đảm snapshot nhất quán cho bảng non-transactional như MyISAM.
-- Tránh chạy DDL như ALTER TABLE, DROP TABLE, RENAME TABLE đồng thời với dump; DDL có thể làm kết quả không nhất quán hoặc khiến dump thất bại.
-- --routines, --events và --triggers giúp bao gồm các đối tượng tương ứng; hãy kiểm tra theo phiên bản và yêu cầu ứng dụng.
+- `--single-transaction` suits InnoDB and storage engines supporting transactions.
+- Does not guarantee consistent snapshots for non-transactional tables like MyISAM.
+- Avoid running DDL such as `ALTER TABLE`, `DROP TABLE`, `RENAME TABLE` concurrently with dumps; DDL can make results inconsistent or cause dumps to fail.
+- `--routines`, `--events`, and `--triggers` include the respective objects; verify per version and application requirements.
 
-Với dữ liệu lớn, cân nhắc công cụ physical backup được hỗ trợ như MySQL Enterprise Backup, Percona XtraBackup hoặc MariaBackup tùy engine/phiên bản. Các công cụ này có cơ chế phối hợp với redo log và backup lock riêng.
+For large datasets, consider supported physical backup tools such as MySQL Enterprise Backup, Percona XtraBackup, or MariaBackup depending on engine/version. These tools have dedicated mechanisms to coordinate with redo logs and backup locks.
 
-### 5.4. SQLite: dùng online backup API
+### 5.4. SQLite: using the online backup API
 
-SQLite có thể chạy với journal mode WAL. Khi đó, dữ liệu mới có thể nằm trong file -wal trước khi checkpoint vào file database chính. Chỉ copy file database trong lúc ứng dụng đang ghi có thể tạo bản sao thiếu transaction đã commit.
+SQLite can run with `WAL` journal mode. In that mode, recent data may sit in the `-wal` file before being checkpointed into the main database file. Simply copying the database file while the app writes can produce a copy missing committed transactions.
 
-Dùng lệnh .backup của SQLite CLI để gọi online backup API:
+Use the `.backup` command of the SQLite CLI to invoke the online backup API:
 
 ~~~bash
 docker exec orders-db \
@@ -278,77 +278,77 @@ docker exec orders-db \
   ".backup '/backup/orders.db'"
 ~~~
 
-Ví dụ giả định container database có thư mục /backup được mount tới nơi lưu backup. SQLite backup API tạo bản sao nhất quán trong khi database vẫn hoạt động. Cũng có thể dùng API backup tương ứng trong ứng dụng.
+The example assumes the database container has `/backup` mounted to a backup destination. The SQLite backup API creates a consistent copy while the database stays active. You can also use the corresponding backup API inside the application.
 
-Không xóa file -wal hoặc -shm thủ công khi database đang chạy. Hãy để SQLite quản lý checkpoint và vòng đời các file sidecar.
+Do not manually delete `-wal` or `-shm` files while the database is running. Let SQLite manage checkpoints and the lifecycle of sidecar files.
 
-## 6. Phương pháp 3: storage snapshot có phối hợp với database
+## 6. Method 3: storage snapshots coordinated with the database
 
-Storage snapshot tạo bản chụp tại tầng block/filesystem hoặc dịch vụ lưu trữ. Ví dụ gồm LVM snapshot, ZFS snapshot, snapshot của cloud block volume hoặc snapshot do storage platform cung cấp.
+Storage snapshots capture point-in-time images at the block/filesystem layer or storage service. Examples include LVM snapshots, ZFS snapshots, cloud block volume snapshots, or snapshots provided by a storage platform.
 
-Snapshot nhanh hơn việc sao chép toàn bộ dữ liệu lớn, nhưng snapshot storage không tự hiểu transaction database. Để có backup nhất quán, cần phối hợp database và storage theo quy trình phù hợp.
+Snapshots are faster than copying large datasets, yet storage snapshots do not inherently understand database transactions. For consistent backups, coordinate the database and storage under an appropriate procedure.
 
-### Quy trình tổng quát
+### General workflow
 
-1. **Drain hoặc chặn ghi từ ứng dụng:** ngừng job và request có thể làm thay đổi dữ liệu nếu yêu cầu application-consistent backup.
-2. **Đưa database vào trạng thái backup phù hợp:** chạy checkpoint/flush, backup mode, backup lock hoặc API được engine hỗ trợ.
-3. **Đồng bộ các volume liên quan:** xác định data, WAL/redo log, tablespace và metadata có nằm trên nhiều volume hay không.
-4. **Tạo snapshot nhất quán:** snapshot đồng thời hoặc theo cơ chế consistency group để mọi volume phản ánh cùng một thời điểm.
-5. **Kết thúc backup mode:** để database hoàn tất quy trình và tạo/giữ lại log cần thiết theo hướng dẫn engine.
-6. **Resume ghi:** cho ứng dụng hoạt động lại sau khi snapshot đã được xác nhận.
-7. **Lưu log và metadata:** ghi snapshot ID, database version, checkpoint/LSN/GTID hoặc thông tin tương đương.
+1. **Drain or block writes from the application:** stop jobs and requests that modify data if application-consistent backups are required.
+2. **Put the database into an appropriate backup state:** run checkpoint/flush, backup mode, backup locks, or engine-supported APIs.
+3. **Synchronize related volumes:** check whether data, WAL/redo logs, tablespaces, and metadata reside across multiple volumes.
+4. **Take a consistent snapshot:** snapshot simultaneously or via a consistency group so all volumes reflect the same point in time.
+5. **End backup mode:** let the database finish the workflow and create/retain required logs per engine guidance.
+6. **Resume writes:** let the application resume once the snapshot is confirmed.
+7. **Record logs and metadata:** save snapshot ID, database version, checkpoint/LSN/GTID, or equivalent info.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant DB as Database
     participant Storage as Storage backend
-    App->>DB: Ngừng ghi / drain request
-    DB->>DB: Checkpoint hoặc backup mode
-    DB->>Storage: Xác nhận điểm backup
-    Storage->>Storage: Snapshot data + log liên quan
-    Storage-->>DB: Snapshot hoàn tất
-    DB->>DB: Kết thúc backup mode
-    DB-->>App: Cho phép ghi trở lại
-    Storage-->>App: Backup artifact và snapshot ID
+    App->>DB: Stop writes / drain requests
+    DB->>DB: Checkpoint or backup mode
+    DB->>Storage: Confirm backup point
+    Storage->>Storage: Snapshot data + related logs
+    Storage-->>DB: Snapshot complete
+    DB->>DB: End backup mode
+    DB-->>App: Allow writes again
+    Storage-->>App: Backup artifact and snapshot ID
 ~~~
 
-### Snapshot nhiều volume
+### Multi-volume snapshots
 
-Nếu database lưu data và WAL ở hai volume khác nhau, snapshot riêng lẻ ở hai thời điểm có thể không tạo thành một bộ dữ liệu nhất quán. Cần dùng consistency group hoặc cơ chế snapshot đồng bộ của storage platform. Nếu backend không hỗ trợ snapshot nguyên tử nhiều volume, hãy dùng database-native backup thay vì tự giả định các snapshot gần thời điểm nhau là tương đương.
+If a database stores data and WAL on two separate volumes, taking individual snapshots at two different moments may not produce a consistent dataset. Use consistency groups or the storage platform's synchronized snapshot mechanism. If the backend does not support atomic multi-volume snapshots, use database-native backups instead of assuming near-simultaneous snapshots are equivalent.
 
-### Filesystem freeze không thay thế database backup mode
+### Filesystem freeze does not replace database backup mode
 
-fsfreeze có thể tạm dừng ghi ở filesystem để hỗ trợ snapshot nhất quán ở tầng filesystem. Tuy nhiên, nó không tự bảo đảm ứng dụng đã hoàn tất transaction hoặc database đã tạo checkpoint theo yêu cầu. Với database đang hoạt động, phải phối hợp database-aware backup procedure và hướng dẫn storage. Không dùng docker pause như một cách thay thế checkpoint, flush hoặc backup lock.
+`fsfreeze` can temporarily pause filesystem writes to assist filesystem-level consistent snapshots. However, it does not automatically ensure the application has completed transactions or the database has performed required checkpoints. For active databases, follow database-aware backup procedures and storage guidelines. Do not use `docker pause` as a substitute for checkpoints, flushes, or backup locks.
 
-### Snapshot không phải bản backup độc lập
+### Snapshots are not independent backups
 
-Snapshot có thể vẫn phụ thuộc vào cùng storage account, region hoặc hệ thống quản lý. Nếu storage gốc bị xóa, lỗi hoặc bị tấn công, snapshot cùng nơi có thể mất theo. Hãy sao chép/export snapshot hoặc backup artifact sang vị trí độc lập, có mã hóa, retention và quyền truy cập riêng.
+Snapshots may still depend on the same storage account, region, or management plane. If the source storage is deleted, fails, or is compromised, co-located snapshots can be lost with it. Copy/export snapshots or backup artifacts to an independent location with separate encryption, retention, and access permissions.
 
-## 7. Chọn phương pháp theo engine và yêu cầu vận hành
+## 7. Choosing a method by engine and operational requirements
 
-| Phương pháp | Downtime | Tính nhất quán | Phù hợp |
+| Method | Downtime | Consistency | Suitable For |
 | --- | --- | --- | --- |
-| Dừng sạch rồi tar volume | Có | Tốt nếu dừng sạch và backup đủ file liên quan | Lab, hệ thống nhỏ, cửa sổ bảo trì |
-| PostgreSQL pg_dump | Thường không cần dừng | Logical snapshot nhất quán cho một database | Backup logic, chuyển phiên bản, database vừa/nhỏ |
-| PostgreSQL pg_basebackup | Không cần dừng toàn cluster | Physical backup có WAL theo quy trình | Database lớn, phục hồi vật lý/PITR |
-| MySQL mysqldump --single-transaction | Thường không cần dừng | Transaction-consistent với InnoDB; hạn chế DDL | Logical backup |
-| SQLite .backup | Không cần dừng | Online backup API | SQLite, kể cả khi dùng WAL |
-| DB-aware storage snapshot | Có thể rất ngắn hoặc không downtime | Phụ thuộc quy trình engine + consistency group | Database lớn, storage hỗ trợ snapshot |
+| Clean stop then tar volume | Yes | Good if cleanly stopped and all related files are backed up | Labs, small systems, maintenance windows |
+| PostgreSQL `pg_dump` | Usually no stop needed | Consistent logical snapshot for one database | Logical backups, version upgrades, small/medium databases |
+| PostgreSQL `pg_basebackup` | No full-cluster stop needed | Physical backup with WAL per procedure | Large databases, physical recovery/PITR |
+| MySQL `mysqldump --single-transaction` | Usually no stop needed | Transaction-consistent for InnoDB; restrict DDL | Logical backups |
+| SQLite `.backup` | No stop needed | Online backup API | SQLite, including when using WAL |
+| DB-aware storage snapshot | Very brief or zero downtime | Depends on engine procedure + consistency group | Large databases, snapshot-capable storage |
 
-Chọn phương pháp theo RPO (mức mất dữ liệu tối đa chấp nhận được), RTO (thời gian phục hồi), dung lượng, tốc độ backup, khả năng dừng dịch vụ và yêu cầu point-in-time recovery.
+Choose the method based on RPO (maximum acceptable data loss), RTO (recovery time), capacity, backup speed, service downtime tolerance, and point-in-time recovery requirements.
 
-## 8. Dừng container database đúng cách
+## 8. Stopping a database container properly
 
-Database container cần có đủ thời gian nhận stop signal và hoàn tất shutdown. Docker mặc định gửi SIGTERM; sau timeout, engine có thể gửi SIGKILL.
+Database containers need sufficient time to receive the stop signal and complete shutdown. Docker sends `SIGTERM` by default; after the timeout, the engine can send `SIGKILL`.
 
 ~~~bash
 docker stop --time 120 orders-db
 ~~~
 
-Có thể cấu hình STOPSIGNAL trong Dockerfile hoặc stop_signal trong Compose nếu image/database yêu cầu signal khác. Tuy nhiên, không tự đổi signal nếu chưa biết engine hỗ trợ gì.
+You can configure `STOPSIGNAL` in the Dockerfile or `stop_signal` in Compose if the image/database requires another signal. However, do not change the signal without knowing what the engine supports.
 
-Một container có thể ở trạng thái exited dù tiến trình đã bị buộc dừng. Hãy xem exit code và log:
+A container can be in the `exited` state even if the process was forcefully killed. Check exit codes and logs:
 
 ~~~bash
 docker inspect orders-db \
@@ -357,15 +357,15 @@ docker inspect orders-db \
 docker logs --tail=200 orders-db
 ~~~
 
-Các dấu hiệu cần điều tra gồm exit code bất thường, thông báo shutdown timeout, recovery khi khởi động lại hoặc log cho biết tiến trình bị kill. Nếu database không dừng sạch, không tiếp tục coi file-level copy vừa tạo là offline backup hợp lệ.
+Signs to investigate include abnormal exit codes, shutdown timeout messages, recovery on next startup, or logs indicating the process was killed. If the database did not shut down cleanly, do not treat the resulting file-level copy as a valid offline backup.
 
-docker compose stop giữ container và volume để có thể start lại. docker compose down xóa container và network nhưng mặc định giữ named volume. docker compose down -v có thể xóa volume của project; không dùng lệnh này như một thao tác backup.
+`docker compose stop` keeps containers and volumes so they can be started again. `docker compose down` removes containers and networks while preserving named volumes by default. `docker compose down -v` can delete project volumes; never use this command as a backup step.
 
-## 9. Docker volume backup: ví dụ offline hoàn chỉnh
+## 9. Docker volume backup: complete offline example
 
-Giả sử Compose có service api ghi vào PostgreSQL service db, dữ liệu database nằm trong named volume project_pgdata.
+Suppose Compose has an `api` service writing to a PostgreSQL `db` service, with database data stored in the named volume `project_pgdata`.
 
-### Chuẩn bị
+### Preparation
 
 ~~~bash
 mkdir -p ./backups
@@ -373,18 +373,18 @@ docker compose ps
 docker inspect "$(docker compose ps -q db)" --format '{{json .Mounts}}'
 ~~~
 
-Xác nhận volume thực tế, data directory và mọi volume chứa WAL/tablespace.
+Confirm the actual volume, data directory, and any volumes holding WAL/tablespaces.
 
-### Ngừng writer rồi dừng database
+### Stop writers then stop the database
 
 ~~~bash
 docker compose stop -t 120 api
 docker compose stop -t 120 db
 ~~~
 
-Kiểm tra trạng thái database container và log. Chỉ tiếp tục khi database đã dừng sạch.
+Check the database container status and logs. Only proceed once the database has stopped cleanly.
 
-### Backup volume
+### Back up the volume
 
 ~~~bash
 docker run --rm \
@@ -394,30 +394,30 @@ docker run --rm \
   tar --numeric-owner -czpf /backup/pgdata.tar.gz -C /source .
 ~~~
 
-Tạo checksum:
+Generate checksum:
 
 ~~~bash
 sha256sum ./backups/pgdata.tar.gz \
   > ./backups/pgdata.tar.gz.sha256
 ~~~
 
-### Khởi động lại dịch vụ
+### Restart services
 
 ~~~bash
 docker compose start db
 docker compose logs --tail=100 db
 ~~~
 
-Chờ database ready rồi mới khởi động writer:
+Wait for the database to be ready before starting writers:
 
 ~~~bash
 docker compose start api
 docker compose ps
 ~~~
 
-### Restore vào volume mới để kiểm tra
+### Restore into a new volume to verify
 
-Không giải nén thử đè lên volume production. Tạo volume test riêng:
+Do not extract onto the production volume. Create a separate test volume:
 
 ~~~bash
 docker volume create pgdata-restore-test
@@ -429,54 +429,54 @@ docker run --rm \
   tar --numeric-owner -xzpf /backup/pgdata.tar.gz -C /target
 ~~~
 
-Khởi tạo một container PostgreSQL thử nghiệm với đúng major version và cấu hình tương thích, mount volume pgdata-restore-test, rồi kiểm tra database có thể khởi động và truy vấn được. Physical data directory của PostgreSQL không nên được mở bằng major version không tương thích.
+Start a test PostgreSQL container with the exact compatible major version and configuration, mount the `pgdata-restore-test` volume, and verify the database starts and can be queried. PostgreSQL physical data directories should not be opened with an incompatible major version.
 
-## 10. Lập lịch backup và giữ WAL/transaction log
+## 10. Scheduling backups and retaining WAL/transaction logs
 
-Một bản full backup đơn lẻ chỉ khôi phục được tới trạng thái của bản backup đó. Nếu cần point-in-time recovery, phải lưu thêm WAL hoặc transaction log liên tục và giữ chúng theo chính sách.
+A single full backup can only recover to the state of that backup. If point-in-time recovery is required, you must continuously save WAL or transaction logs and retain them per policy.
 
-Với PostgreSQL, PITR thường kết hợp base backup với WAL archive liên tục. Với MySQL, có thể kết hợp full backup với binary log. Thứ tự và khoảng trống log cần được kiểm tra để phục hồi tới thời điểm mong muốn.
+With PostgreSQL, PITR typically pairs a base backup with continuous WAL archiving. With MySQL, you can pair full backups with binary logs. Log ordering and continuity must be verified to recover to the desired point in time.
 
-Một chính sách backup có thể gồm:
+A backup policy may include:
 
-- Full backup định kỳ.
-- Incremental/differential backup nếu công cụ hỗ trợ.
-- WAL/binlog archive liên tục.
-- Retention theo yêu cầu nghiệp vụ và quy định.
-- Bản sao ngoài host/region hoặc hệ thống lưu trữ độc lập.
-- Mã hóa khi truyền và khi lưu.
-- Kiểm tra checksum và restore định kỳ.
+- Periodic full backups.
+- Incremental/differential backups if supported by tools.
+- Continuous WAL/binlog archiving.
+- Retention per business and regulatory requirements.
+- Copies off-host/off-region or on an independent storage system.
+- Encryption in transit and at rest.
+- Periodic checksum verification and test restores.
 
-Không xóa WAL hoặc binary log chỉ vì đã tạo một bản snapshot. Database có thể cần log đó để phục hồi hoặc replica có thể vẫn cần đọc. Dùng công cụ/retention policy của database để quản lý vòng đời log.
+Do not delete WAL or binary logs simply because a snapshot was created. The database may need those logs for recovery, or replicas may still need to read them. Use database tools/retention policies to manage log lifecycles.
 
-## 11. Database replication và backup
+## 11. Database replication and backups
 
-Replication và backup giải quyết các vấn đề khác nhau. Replica có thể giúp tăng availability hoặc đọc phân tải, nhưng lỗi logic, lệnh xóa nhầm hoặc dữ liệu hỏng có thể được replicate sang replica khác. Vì vậy, replica không thay thế backup.
+Replication and backup solve different problems. Replicas can increase availability or offload reads, yet logical errors, accidental deletes, or corrupted data can replicate to other replicas. Therefore, replication does not replace backups.
 
-Khi backup từ replica:
+When backing up from a replica:
 
-- Xác định replica đã replay tới vị trí log nào.
-- Ghi nhận LSN/GTID hoặc trạng thái replication tại thời điểm backup.
-- Đảm bảo backup tool hỗ trợ chạy trên replica và cấu hình đó.
-- Xác định replica có thể bị lag hoặc bị promote trong lúc backup hay không.
-- Phối hợp snapshot với failover policy và các volume liên quan.
+- Determine which log position the replica has replayed to.
+- Record LSN/GTID or replication status at backup time.
+- Ensure the backup tool supports running against a replica and that configuration.
+- Determine whether the replica may lag or be promoted during backup.
+- Coordinate snapshots with failover policies and related volumes.
 
-Với cluster nhiều node, dùng backup tooling hoặc orchestrator hiểu topology. Không snapshot ngẫu nhiên data directory của nhiều node rồi giả định chúng thuộc cùng một trạng thái cluster.
+For multi-node clusters, use topology-aware backup tooling or orchestrators. Do not randomly snapshot data directories across multiple nodes and assume they belong to a single consistent cluster state.
 
-## 12. Bảo mật và quản lý backup artifact
+## 12. Securing and managing backup artifacts
 
-Backup thường chứa toàn bộ dữ liệu nhạy cảm của ứng dụng. Cần bảo vệ tương đương hoặc cao hơn database production.
+Backups usually contain all sensitive data of the application. Protect them at a level equal to or higher than the production database.
 
-- Mã hóa backup trước khi chuyển tới object storage hoặc nơi lưu trữ ngoài host.
-- Hạn chế quyền đọc/ghi backup cho service account cần thiết.
-- Không lưu credential database trong command history hoặc archive.
-- Tách quyền backup khỏi quyền xóa backup nếu có thể.
-- Bật versioning hoặc immutable retention cho bản sao quan trọng.
-- Ghi nhận checksum, thời điểm, database version, backup method và trạng thái hoàn thành.
-- Không để file backup trong writable layer của container vì vòng đời container có thể làm mất file.
-- Không chỉ lưu bản backup trên cùng host hoặc cùng volume với database.
+- Encrypt backups before transferring to object storage or off-host locations.
+- Restrict backup read/write permissions to required service accounts.
+- Do not store database credentials in command history or archives.
+- Separate backup creation permissions from backup deletion permissions if possible.
+- Enable versioning or immutable retention for critical copies.
+- Record checksums, timestamps, database versions, backup methods, and completion status.
+- Do not leave backup files in the container's writable layer because the container lifecycle can lose them.
+- Do not store backups solely on the same host or same volume as the database.
 
-Ví dụ metadata đi kèm một bản backup:
+Example metadata accompanying a backup:
 
 ~~~text
 database_engine=PostgreSQL
@@ -490,78 +490,78 @@ wal_included=true
 checksum_sha256=<sha256>
 ~~~
 
-Các giá trị trên chỉ minh họa. Metadata thực tế cần khớp với log và output của công cụ backup.
+The values above are illustrative. Real metadata must match logs and outputs from the backup tool.
 
-## 13. Kiểm chứng backup bằng restore test
+## 13. Verifying backups with restore tests
 
-Thông báo “backup completed” hoặc file archive tồn tại không chứng minh dữ liệu có thể khôi phục. Restore test là bước xác nhận quan trọng.
+A "backup completed" message or the presence of an archive file does not prove data can be recovered. Restore testing is the essential validation step.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Xác minh checksum và kích thước artifact.
-2. Khôi phục vào volume hoặc database cô lập.
-3. Dùng phiên bản database tương thích với backup.
-4. Kiểm tra log recovery, WAL/binlog và lỗi thiếu file.
-5. Chạy truy vấn kiểm tra bảng, index, extension và số lượng bản ghi quan trọng.
-6. Chạy kiểm thử nghiệp vụ hoặc smoke test.
-7. Đo thời gian restore để so với RTO.
-8. Ghi nhận thời điểm dữ liệu khôi phục để xác nhận RPO.
+1. Verify artifact checksum and size.
+2. Restore into an isolated volume or database.
+3. Use a database version compatible with the backup.
+4. Check recovery logs, WAL/binlogs, and missing-file errors.
+5. Run queries checking tables, indexes, extensions, and key record counts.
+6. Run business validations or smoke tests.
+7. Measure restore duration against RTO.
+8. Record the recovered data timestamp to confirm RPO.
 
-Với logical dump, kiểm tra schema và dữ liệu sau import. Với physical backup, xác nhận engine hoàn tất recovery và database mở được. Với snapshot storage, kiểm tra toàn bộ volume liên quan và log cần thiết đã được khôi phục cùng nhau.
+For logical dumps, verify schemas and data after import. For physical backups, confirm the engine completes recovery and opens the database. For storage snapshots, verify all related volumes and required logs are restored together.
 
-Không thực hiện restore thử trên volume production. Dùng môi trường cô lập và dữ liệu backup đã mã hóa/kiểm soát truy cập.
+Never perform test restores on production volumes. Use isolated environments and encrypted/access-controlled backup data.
 
-## 14. Các lỗi thường gặp khi backup database trong container
+## 14. Common errors when backing up containerized databases
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
-| --- | --- | --- |
-| Archive có nhưng database không khởi động | Copy file khi database đang ghi hoặc thiếu WAL/log | Dùng native backup hoặc offline backup sau shutdown sạch |
-| Restore báo thiếu WAL/binlog | Chỉ lưu data snapshot mà không lưu log cần thiết | Bổ sung log archive theo quy trình PITR |
-| Volume backup thiếu tablespace | Database dùng thêm mount/đường dẫn ngoài data directory chính | Kiểm tra mount và cấu hình tablespace trước backup |
-| Database bị kill khi dừng container | Stop timeout quá ngắn hoặc signal không được xử lý | Tăng grace period, kiểm tra log và shutdown behavior |
-| MySQL dump không nhất quán | Có bảng non-transactional hoặc DDL chạy đồng thời | Dùng lock/backup tool phù hợp, kiểm soát DDL |
-| SQLite restore thiếu giao dịch gần nhất | Chỉ copy file database chính trong WAL mode | Dùng .backup hoặc dừng sạch và xử lý toàn bộ file liên quan |
-| Snapshot nhiều volume không đồng bộ | Snapshot riêng lẻ ở các thời điểm khác nhau | Dùng consistency group và DB-aware backup mode |
-| Restore chạy được nhưng dữ liệu thiếu | Backup chỉ chứa một database hoặc thiếu global objects | Backup roles, schema, log và metadata cần thiết |
-| Không thể tải lại backup | Artifact chỉ lưu trên host bị lỗi | Sao chép sang storage độc lập, kiểm tra quyền và retention |
-| Backup chạy lâu làm đầy disk | Không giới hạn dung lượng, không theo dõi output | Ước lượng dung lượng, streaming/compression và giám sát |
+| Symptom | Possible Cause | Resolution |
+|---|---|---|
+| Archive exists, yet database fails to start | Copied files while database was writing or missing WAL/logs | Use native backup or offline backup after clean shutdown |
+| Restore reports missing WAL/binlogs | Saved data snapshot without required logs | Add log archiving per PITR procedure |
+| Volume backup misses tablespaces | Database uses extra mounts/paths outside main data directory | Check mounts and tablespace config before backup |
+| Database killed when stopping container | Stop timeout too short or signal unhandled | Increase grace period; check logs and shutdown behavior |
+| MySQL dump inconsistent | Non-transactional tables or concurrent DDL | Use appropriate locking/backup tool; control DDL |
+| SQLite restore misses recent transactions | Copied only main database file in WAL mode | Use `.backup` or stop cleanly and handle all related files |
+| Multi-volume snapshot out of sync | Separate snapshots taken at different times | Use consistency groups and DB-aware backup mode |
+| Restore runs, yet data is missing | Backup covers only one database or lacks global objects | Back up roles, schemas, logs, and required metadata |
+| Cannot retrieve backup | Artifact stored only on failed host | Copy to independent storage; verify permissions and retention |
+| Long-running backup fills disk | No capacity limits or output monitoring | Estimate size, use streaming/compression, and monitor |
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common misconceptions
 
-**“Chỉ cần tar volume là backup database an toàn.”** Tar chỉ sao chép file. Nếu database đang thay đổi, archive có thể không nhất quán. Cần dừng sạch hoặc dùng database-aware backup.
+**"Just tarring the volume is a safe database backup."** `tar` only copies files. If the database is changing, the archive may be inconsistent. Stop cleanly or use database-aware backups.
 
-**“docker pause tương đương dừng database.”** Pause chỉ đóng băng tiến trình. Nó không yêu cầu database hoàn tất transaction, flush hay checkpoint.
+**"`docker pause` is equivalent to stopping the database."** Pause only freezes processes. It does not ask the database to finish transactions, flush, or checkpoint.
 
-**“Snapshot storage luôn nhất quán.”** Snapshot có thể chỉ crash-consistent. Cần phối hợp database và storage để bảo đảm dữ liệu, WAL và các volume liên quan đồng bộ.
+**"Storage snapshots are always consistent."** Snapshots may only be crash-consistent. Coordinate database and storage to keep data, WAL, and related volumes synchronized.
 
-**“Replica thay thế được backup.”** Lỗi logic và thao tác xóa nhầm có thể lan sang replica. Cần backup độc lập và kiểm thử restore.
+**"Replicas replace backups."** Logical bugs and accidental deletes propagate to replicas. Independent backups and restore tests are required.
 
-**“docker compose down -v là cách dọn sau backup.”** Lệnh này có thể xóa named volume của project. Chỉ dùng khi chủ đích xóa dữ liệu, không dùng như bước kết thúc backup thông thường.
+**"`docker compose down -v` is how you clean up after backup."** This command can delete project named volumes. Only use it when intentionally deleting data, never as a normal post-backup step.
 
-**“File backup tồn tại nghĩa là có thể phục hồi.”** Chỉ restore test mới xác nhận được archive, log, phiên bản và quy trình khôi phục hoạt động.
+**"Backup file exists means it can be recovered."** Only restore tests confirm the archive, logs, version, and recovery workflow actually work.
 
-**“Dừng container bằng mọi cách đều giống nhau.”** Graceful stop cho database cơ hội flush và đóng file. SIGKILL hoặc timeout không đủ dài có thể khiến lần khởi động sau phải recovery và làm bản sao file-level không còn là offline backup sạch.
+**"Stopping a container in any way is the same."** Graceful stop gives the database a chance to flush and close files. `SIGKILL` or too short a timeout can force recovery on next start and render a file-level copy an unclean offline backup.
 
-## 16. Checklist trước và sau backup
+## 16. Pre-backup and post-backup checklist
 
-| Giai đoạn | Câu hỏi cần xác nhận |
-| --- | --- |
-| Trước backup | Engine, version và data directory đã được xác định chưa? |
-| Trước backup | Data, WAL/redo log, tablespace và volume phụ đã được liệt kê chưa? |
-| Trước backup | Đã chọn offline, native online backup hay DB-aware snapshot chưa? |
-| Trước backup | RPO/RTO và cửa sổ downtime đã được thống nhất chưa? |
-| Offline | Writer đã dừng/drain trước database chưa? |
-| Offline | Database đã graceful shutdown và exit/log được kiểm tra chưa? |
-| Online | Công cụ backup có hỗ trợ engine/version và loại bảng hiện tại không? |
-| Snapshot | Database đã vào backup mode/checkpoint phù hợp chưa? |
-| Snapshot | Các volume liên quan có snapshot đồng bộ không? |
-| Sau backup | Artifact, log và checksum đã được lưu chưa? |
-| Sau backup | Bản sao đã được chuyển tới storage độc lập và mã hóa chưa? |
-| Sau backup | Restore test có thành công và đáp ứng RTO/RPO không? |
-| Vận hành | WAL/binlog retention và lịch backup có được giám sát không? |
+| Phase | Question to Confirm |
+|---|---|
+| Pre-backup | Have engine, version, and data directory been identified? |
+| Pre-backup | Have data, WAL/redo logs, tablespaces, and secondary volumes been listed? |
+| Pre-backup | Was offline, native online backup, or DB-aware snapshot selected? |
+| Pre-backup | Were RPO/RTO and downtime windows agreed upon? |
+| Offline | Were writers stopped/drained before the database? |
+| Offline | Did the database perform a clean graceful shutdown with exit/logs verified? |
+| Online | Does the backup tool support the current engine/version and table types? |
+| Snapshot | Did the database enter backup mode/checkpoint properly? |
+| Snapshot | Were related volumes snapshotted synchronously? |
+| Post-backup | Were artifacts, logs, and checksums saved? |
+| Post-backup | Was the copy transferred to independent storage and encrypted? |
+| Post-backup | Did the restore test succeed and meet RTO/RPO? |
+| Operations | Are WAL/binlog retention and backup schedules monitored? |
 
-## Kết luận
+## Conclusion
 
-Backup database trong container phải bảo toàn tính nhất quán giữa transaction, data files và WAL/transaction log. Nếu chấp nhận downtime, hãy dừng writer, graceful stop database với timeout đủ dài, xác nhận tiến trình đã dừng sạch rồi mới sao chép tất cả volume liên quan. Nếu cần database tiếp tục hoạt động, dùng công cụ online backup như pg_dump, pg_basebackup, mysqldump phù hợp với engine hoặc SQLite online backup API. Với storage snapshot, cần phối hợp checkpoint/backup mode của database và snapshot đồng bộ mọi volume liên quan.
+Backing up containerized databases must preserve consistency across transactions, data files, and WAL/transaction logs. If downtime is acceptable, stop writers, gracefully stop the database with an adequate timeout, confirm processes exited cleanly, and only then copy all related volumes. If the database must stay online, use online backup tools such as `pg_dump`, `pg_basebackup`, engine-appropriate `mysqldump`, or the SQLite online backup API. With storage snapshots, coordinate database checkpoints/backup modes and snapshot all related volumes synchronously.
 
-Volume chỉ là nơi lưu dữ liệu; nó không tự tạo bản backup nhất quán. Hãy bảo vệ backup artifact ở storage độc lập, giữ WAL/binlog theo yêu cầu phục hồi và thường xuyên restore test. Khi chọn đúng phương pháp theo engine, downtime, RPO và RTO, nhóm vận hành có thể phục hồi database đáng tin cậy sau sự cố hoặc nâng cấp container.
+Volumes are simply where data resides; they do not automatically produce consistent backups. Protect backup artifacts on independent storage, retain WAL/binlogs per recovery requirements, and conduct regular restore tests. Choosing the right method for your engine, downtime tolerance, RPO, and RTO enables operations teams to reliably recover databases after incidents or container upgrades.

@@ -1,93 +1,93 @@
-# SSH signing và yêu cầu theo hợp đồng endpoint
+# SSH Signing and Endpoint Contract Requests
 
-Trong chương **Engine mở rộng**, HashiCorp Vault không chỉ lưu secret KV, cấp chứng thư PKI hay thực hiện Transit encryption. **SSH secrets engine** có thể đóng vai trò *SSH Certificate Authority (SSH CA)*: nhận khóa công khai của một người dùng hoặc máy chủ, kiểm tra các giới hạn của role và phát hành **chứng thư SSH ngắn hạn** để OpenSSH xác thực.
+In the **Extended Engines** chapter, HashiCorp Vault does more than store KV secrets, issue PKI certificates, or perform Transit encryption. The **SSH secrets engine** can act as an *SSH Certificate Authority (SSH CA)*: it receives a user's or host's public key, checks role constraints, and issues **short-lived SSH certificates** for OpenSSH authentication.
 
-Khi lập trình Java với **Spring Vault**, điểm quan trọng là phải hiểu **hợp đồng của endpoint**: đường dẫn, HTTP method, trường bắt buộc, quyền token, giới hạn của role, dạng response và lỗi dự kiến. Một lời gọi `VaultTemplate.write(...)` trả kết quả thành công **chưa chứng minh** máy chủ SSH sẽ cho phép đăng nhập; phía OpenSSH còn kiểm tra CA đáng tin cậy, principal, hiệu lực chứng thư và các chính sách cục bộ.
+When programming in Java with **Spring Vault**, the key is understanding the **endpoint contract**: path, HTTP method, required fields, token permissions, role constraints, response shape, and expected errors. A successful `VaultTemplate.write(...)` call **does not guarantee** that the SSH server will permit login; OpenSSH also verifies the trusted CA, principal, certificate validity window, and local policies.
 
-Bài này sử dụng ví dụ dịch vụ tự động triển khai có danh tính workload, được cấp phép yêu cầu Vault ký khóa công khai cho tài khoản `deploy` trên máy chủ nội bộ. Các thao tác tạo SSH CA và role thuộc trách nhiệm quản trị; ứng dụng Spring chỉ thực hiện yêu cầu ký theo hợp đồng đã công bố.
+This lesson uses an automated deployment service running with a workload identity that is authorized to ask Vault to sign a public key for the `deploy` account on an internal server. Creating the SSH CA and roles is an administrative responsibility; the Spring application only issues signing requests according to the published contract.
 
-## 1. SSH certificate signing giải quyết vấn đề gì?
+## 1. What Problem Does SSH Certificate Signing Solve?
 
-Trong cách cấu hình truyền thống, mỗi máy chủ SSH giữ danh sách khóa công khai của người được phép đăng nhập trong `authorized_keys`. Khi số máy chủ, kỹ sư và workload tăng, việc phát tán, xóa và đổi từng khóa trở nên phức tạp.
+In traditional setups, every SSH server keeps a list of authorized public keys in `authorized_keys`. As the number of servers, engineers, and workloads grows, distributing, removing, and rotating individual keys becomes complex.
 
-Với mô hình SSH CA:
+With the SSH CA model:
 
-1. Người dùng hoặc workload tạo cặp khóa SSH và **giữ private key ở phía mình**.
-2. Vault SSH engine ký **public key** theo role và tạo SSH *user certificate* có hiệu lực ngắn.
-3. Máy chủ `sshd` đã được cấu hình tin **public key của SSH CA** do Vault quản lý.
-4. Người dùng trình cả private key (để chứng minh sở hữu khóa) và chứng thư SSH tương ứng; `sshd` kiểm tra chữ ký CA, principal, hiệu lực và các hạn chế khác.
+1. A user or workload generates an SSH key pair and **keeps the private key on its side**.
+2. The Vault SSH engine signs the **public key** according to a role and produces a short-lived SSH *user certificate*.
+3. The `sshd` server is configured to trust the **SSH CA public key** managed by Vault.
+4. The user presents both the private key (to prove key ownership) and the corresponding SSH certificate; `sshd` verifies the CA signature, principal, validity window, and other restrictions.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Java workload
     participant V as Vault SSH signer
     participant S as sshd
-    W->>W: Giữ private key, lấy public key
+    W->>W: Keep private key, read public key
     W->>V: POST /ssh-client-signer/sign/deploy-user
-    Note over W,V: Xác thực workload và kiểm tra Vault policy/role
+    Note over W,V: Authenticate workload and check Vault policy/role
     V-->>W: data.signed_key, data.serial_number
-    W->>W: Lưu chứng thư SSH ngắn hạn
+    W->>W: Store short-lived SSH certificate
     W->>S: SSH handshake: public cert + proof of private key
     S->>S: Verify trusted CA, principal, time, options
-    S-->>W: Chấp nhận hoặc từ chối đăng nhập
+    S-->>W: Accept or reject login
 ~~~
 
-SSH CA **không phải** CA X.509 của PKI engine. Chứng thư `ssh-ed25519-cert-v01@openssh.com` hoặc `ssh-rsa-cert-v01@openssh.com` là định dạng chứng thư SSH của OpenSSH; chúng **không phải** PEM certificate dùng cho HTTPS/mTLS. Tương tự, SSH signing cũng **khác** thao tác Transit sign dùng chữ ký cho dữ liệu ứng dụng.
+An SSH CA is **not** an X.509 CA from the PKI engine. Certificates such as `ssh-ed25519-cert-v01@openssh.com` or `ssh-rsa-cert-v01@openssh.com` are OpenSSH certificate formats; they are **not** PEM certificates for HTTPS/mTLS. Similarly, SSH signing is **different** from the Transit sign operation used for signing application data.
 
-| Cơ chế | Dữ liệu và endpoint | Mục đích |
+| Mechanism | Data and Endpoint | Purpose |
 | --- | --- | --- |
-| **SSH signer** | Khóa công khai SSH → `ssh-client-signer/sign/<role>` | Cấp chứng thư SSH để xác thực user/host trong OpenSSH |
-| **Vault PKI** | CSR hoặc yêu cầu cấp khóa → `pki/sign/<role>`, `pki/issue/<role>` | Cấp X.509 cho TLS/mTLS |
-| **Vault Transit** | Dữ liệu byte hoặc digest → `transit/sign/<key>` | Ký dữ liệu ứng dụng; kết quả không tự trở thành SSH certificate |
-| **SSH OTP** | SSH engine `creds/<role>` và `verify` | Cơ chế SSH one-time password, khác quy trình CA signing |
+| **SSH signer** | SSH public key → `ssh-client-signer/sign/<role>` | Issues SSH certificates to authenticate users/hosts in OpenSSH |
+| **Vault PKI** | CSR or key issuance request → `pki/sign/<role>`, `pki/issue/<role>` | Issues X.509 certificates for TLS/mTLS |
+| **Vault Transit** | Byte payload or digest → `transit/sign/<key>` | Signs application data; the result does not become an SSH certificate |
+| **SSH OTP** | SSH engine `creds/<role>` and `verify` | SSH one-time password mechanism, distinct from CA signing |
 
-Tài liệu này tập trung vào **SSH CA signing**. Các phương án SSH OTP có thiết lập máy chủ và hợp đồng API khác.
+This document focuses on **SSH CA signing**. SSH OTP approaches have different server setups and API contracts.
 
-## 2. Trách nhiệm giữa Vault, workload và OpenSSH
+## 2. Responsibilities Across Vault, Workload, and OpenSSH
 
-| Thành phần | Sở hữu | Phải kiểm tra |
+| Component | Owns | Must Verify |
 | --- | --- | --- |
-| Quản trị Vault | Mount SSH engine, SSH CA signing key, role và policy | CA key được bảo vệ; role chỉ ký cho danh tính được cấp |
-| Workload Java | Public key, request ký, token Vault từ workload authentication | Đúng mount/role, TTL, principal, dữ liệu response |
-| Chủ sở hữu private key | Khóa SSH bí mật nằm trên thiết bị, agent hoặc secret store phù hợp | Private key không xuất hiện trong request `sign`, logs hay source |
-| Máy chủ SSH | `TrustedUserCAKeys`, account và quy tắc `sshd` | CA signature, thời hạn, principal, revocation policy và local authorization |
-| Hệ thống vận hành | Lịch cấp chứng thư mới, kiểm thử đăng nhập, cảnh báo | Chứng thư không hết hạn trước khi job hoàn tất; lỗi xác thực được phân loại |
+| Vault Admin | SSH engine mount, SSH CA signing key, roles, and policies | CA key is protected; roles only sign for authorized identities |
+| Java Workload | Public key, sign request, Vault token from workload authentication | Exact mount/role, TTL, principal, response payload |
+| Private Key Owner | Secret SSH key stored on device, agent, or an appropriate secret store | Private key never appears in `sign` requests, logs, or source code |
+| SSH Server | `TrustedUserCAKeys`, accounts, and `sshd` rules | CA signature, validity window, principal, revocation policy, and local authorization |
+| Operations System | Certificate renewal schedule, login tests, alerts | Certificates do not expire before jobs finish; auth failures are classified |
 
-Hệ thống giữ CA public key trên máy chủ SSH để xác minh chữ ký. Bất kỳ ai có public key CA **không thể** tự ký chứng thư; SSH CA private key cần được bảo vệ trong Vault hoặc hệ thống khóa được Vault quản lý.
+The system places the CA public key on SSH servers to verify signatures. Anyone holding the CA public key **cannot** sign certificates themselves; the SSH CA private key must remain protected inside Vault or a Vault-managed key system.
 
-### User certificate và host certificate
+### User Certificates vs. Host Certificates
 
-- **User certificate** (`cert_type=user`): chứng minh người/workload đăng nhập đã được CA ký; máy chủ thường dùng `TrustedUserCAKeys` để tin CA. `valid_principals` là tên tài khoản hoặc danh tính mà cert cho phép.
-- **Host certificate** (`cert_type=host`): chứng minh danh tính máy chủ SSH; phía client dùng `@cert-authority` trong `known_hosts` để tin CA host. Vai trò này cần role cho phép host certificates và giới hạn hostname.
+- **User certificate** (`cert_type=user`): proves the logging-in user/workload was signed by the CA; servers typically use `TrustedUserCAKeys` to trust the CA. `valid_principals` specifies the account names or identities allowed by the cert.
+- **Host certificate** (`cert_type=host`): proves the identity of the SSH server; clients use `@cert-authority` in `known_hosts` to trust the host CA. This requires a role permitting host certificates and restricting hostnames.
 
-Nên sử dụng **CA/role tách biệt cho user signing và host signing** để giảm ảnh hưởng nếu một loại quyền bị cấu hình sai.
+Use **separate CAs/roles for user signing and host signing** to limit blast radius if one permission set is misconfigured.
 
-## 3. Hợp đồng API của endpoint SSH sign
+## 3. API Contract of the SSH Sign Endpoint
 
-Ví dụ: SSH engine được mount ở `ssh-client-signer/`; role `deploy-user`; tài khoản SSH mục tiêu `deploy`. Dù tên mount có chữ “client”, Vault vẫn gọi đường dẫn theo tên mount thực tế, không tự thêm tiền tố `ssh/`.
+Example: the SSH engine is mounted at `ssh-client-signer/`; role `deploy-user`; target SSH account `deploy`. Even though the mount name includes "client", Vault routes requests by the actual mount name and does not automatically prepend `ssh/`.
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| HTTP method | `POST` | Gửi yêu cầu cấp chứng thư; thao tác tạo ra kết quả mới |
-| Vault API path | `/v1/ssh-client-signer/sign/deploy-user` | `sign` + tên role, không phải tên khóa public |
-| Spring Vault path | `ssh-client-signer/sign/deploy-user` | Đường dẫn tương đối cho `VaultOperations.write`; không thêm `/v1/` |
-| Authentication | Vault token hợp lệ | Được tạo từ workload auth và có policy phù hợp |
-| Request Content-Type | `application/json` | Body dùng JSON, `public_key` là một chuỗi OpenSSH |
-| Response | `data.signed_key`, `data.serial_number` | Chứng thư SSH đã ký và serial để theo dõi/audit |
+| HTTP method | `POST` | Submits a certificate issuance request; produces a new artifact |
+| Vault API path | `/v1/ssh-client-signer/sign/deploy-user` | `sign` + role name, not the public key name |
+| Spring Vault path | `ssh-client-signer/sign/deploy-user` | Relative path for `VaultOperations.write`; do not prepend `/v1/` |
+| Authentication | Valid Vault token | Obtained via workload auth with an appropriate policy |
+| Request Content-Type | `application/json` | JSON body where `public_key` is an OpenSSH public key string |
+| Response | `data.signed_key`, `data.serial_number` | Signed SSH certificate and serial for tracking/auditing |
 
-### Các tham số request
+### Request Parameters
 
-| Trường | Bắt buộc? | Ví dụ | Vai trò / điều kiện |
+| Field | Required? | Example | Role / Condition |
 | --- | --- | --- | --- |
-| `public_key` | **Có** | `ssh-ed25519 AAAAC3... deploy-lab` | Public key OpenSSH cần ký; không gửi private key |
-| `valid_principals` | Có nếu role không định nghĩa default principal phù hợp | `deploy` | Danh tính SSH mà chứng thư cho phép; bị ràng buộc bởi role |
-| `ttl` | Không | `15m` | Thời hạn mong muốn, không vượt giới hạn role/mount |
-| `cert_type` | Không | `user` hoặc `host` | Mặc định `user`; role phải cho phép loại yêu cầu |
-| `key_id` | Không | `deploy-job-20261125` | Dùng để định danh/audit; role có thể không cho caller tự đặt |
-| `extensions` | Không | `{"permit-pty": ""}` | Chức năng được phép của SSH cert; role kiểm soát |
-| `critical_options` | Không | tùy cấu hình | Giới hạn bắt buộc mà SSH client/server hỗ trợ và tuân theo |
+| `public_key` | **Yes** | `ssh-ed25519 AAAAC3... deploy-lab` | OpenSSH public key to sign; never send the private key |
+| `valid_principals` | Yes if role lacks a suitable default principal | `deploy` | SSH identity permitted by the certificate; constrained by the role |
+| `ttl` | No | `15m` | Requested lifetime, capped by role/mount limits |
+| `cert_type` | No | `user` or `host` | Defaults to `user`; role must allow the requested type |
+| `key_id` | No | `deploy-job-20261125` | Used for identification/audit; role may disallow caller-supplied values |
+| `extensions` | No | `{"permit-pty": ""}` | Permitted SSH cert capabilities; controlled by the role |
+| `critical_options` | No | config-dependent | Mandatory restrictions enforced by SSH client/server |
 
-Một request tối thiểu có thể là:
+A minimal request might look like:
 
 ~~~json
 {
@@ -98,9 +98,9 @@ Một request tối thiểu có thể là:
 }
 ~~~
 
-Đây chỉ là ví dụ minh họa định dạng public key; chuỗi có dấu `...` **không phải khóa hợp lệ để gọi thật**. Client cần truyền nguyên một public key thực được lấy từ khóa trong workload.
+This only illustrates the public key format; a string containing `...` **is not a valid key for real calls**. The client must pass a full real public key read from the workload's key pair.
 
-Response thành công điển hình:
+Typical success response:
 
 ~~~json
 {
@@ -112,35 +112,35 @@ Response thành công điển hình:
 }
 ~~~
 
-Các trường bổ sung như `request_id`, `lease_id`, `lease_duration` và metadata khác phụ thuộc phiên bản/đường đi; **không nên buộc logic ứng dụng vào response giả lập ở trên**. Phần quan trọng là kiểm tra `data.signed_key` không rỗng và xác nhận nội dung SSH certificate được OpenSSH chấp nhận. Vault ký và trả chứng thư nhưng **không giữ hộ bản cert đã cấp để có thể lấy lại theo serial**; cần lưu/triển khai response khi còn cần dùng.
+Additional fields such as `request_id`, `lease_id`, `lease_duration`, and other metadata depend on version/routing; **do not tightly couple application logic to the mock response above**. The essential part is verifying `data.signed_key` is non-empty and confirming the SSH certificate contents are accepted by OpenSSH. Vault signs and returns the certificate, **but does not store issued certs for later retrieval by serial**; save/deploy the response while still needed.
 
-**Các ràng buộc cần đối chiếu trước khi gửi request:**
+**Constraints to cross-check before sending requests:**
 
-1. **Role** `deploy-user` tồn tại dưới đúng mount, có `key_type=ca` và `allow_user_certificates=true`.
-2. **Principal** mong muốn được role cho phép, ví dụ `allowed_users=deploy`; mặc định của role cũng có thể cấp principal mà không cần tham số từ request.
-3. **TTL** không vượt `max_ttl`; không nhận cert có hiệu lực quá ngắn so với công việc triển khai.
-4. **Khóa công khai** thuộc loại/độ dài mà Vault cho phép; người gửi phải sở hữu private key khớp.
-5. **SSH server** đã tin đúng SSH CA và có account/authorized principals theo thiết kế.
-6. **Policy Vault** cho phép endpoint ký; quyền gọi `/config/ca` hoặc `/roles` không được suy ra từ quyền ký.
+1. **Role** `deploy-user` exists under the right mount, with `key_type=ca` and `allow_user_certificates=true`.
+2. Desired **principal** is permitted by the role, e.g., `allowed_users=deploy`; a role default may also supply the principal without a request parameter.
+3. **TTL** does not exceed `max_ttl`; do not accept a cert whose lifetime is too short for the deployment job.
+4. **Public key** uses a key type and length permitted by Vault; the caller holds the matching private key.
+5. **SSH server** trusts the exact SSH CA and has the account/authorized principals configured as designed.
+6. **Vault policy** allows the sign endpoint; permission to call `/config/ca` or `/roles` must not follow from signing permission.
 
-Không lấy các giá trị `valid_principals`, `cert_type`, `extensions`, `critical_options` trực tiếp từ tham số người dùng rồi chuyển nguyên vào API ký. Workload phải liên kết danh tính đã xác thực với role/giới hạn đã được duyệt.
+Never take `valid_principals`, `cert_type`, `extensions`, or `critical_options` directly from untrusted user parameters and forward them verbatim to the sign API. The workload must bind its authenticated identity to approved roles and limits.
 
-## 4. Thiết lập SSH CA và role cho môi trường thực hành
+## 4. Setting Up the SSH CA and Role for the Practice Environment
 
-Các lệnh bên dưới chạy bởi người quản trị Vault; đây **không phải** công việc của ứng dụng Spring Vault ở runtime.
+The commands below are run by a Vault administrator; this is **not** a runtime task of the Spring Vault application.
 
 ~~~bash
-# Tạo engine tại mount được chọn (chỉ làm một lần).
+# Enable the engine at the chosen mount (one-time setup).
 vault secrets enable -path=ssh-client-signer ssh
 
-# Tạo SSH CA signing key tại Vault và nhận public key CA.
+# Generate the SSH CA signing key in Vault and expose the CA public key.
 vault write ssh-client-signer/config/ca generate_signing_key=true
 
-# Đọc public key CA để phân phối qua kênh quản trị đáng tin cậy.
+# Read the CA public key for distribution through a trusted admin channel.
 vault read -format=raw ssh-client-signer/public_key
 ~~~
 
-Role giới hạn SSH user certificate cho account `deploy`. Ở ví dụ này, chỉ cho phép PTY khi cần tương tác; không tự mở agent forwarding hoặc port forwarding:
+A role restricting SSH user certificates to the `deploy` account. In this example, only PTY is allowed when interactive access is needed; agent forwarding and port forwarding are not enabled by default:
 
 ~~~bash
 vault write ssh-client-signer/roles/deploy-user - <<'JSON'
@@ -162,22 +162,22 @@ vault write ssh-client-signer/roles/deploy-user - <<'JSON'
 JSON
 ~~~
 
-Giới hạn role cần được thẩm định theo mô hình truy cập thật; role có `allowed_users="*"`, `allow_empty_principals=true` hoặc cho phép mọi extension sẽ tăng rủi ro. Vault role kiểm soát những gì CA **được phép ký**, còn máy chủ đích kiểm tra chứng thư và thực thi quyền ở tầng OpenSSH/OS.
+Role restrictions must be reviewed against the real access model; roles with `allowed_users="*"`, `allow_empty_principals=true`, or arbitrary extensions increase risk. The Vault role controls what the CA **is allowed to sign**, while the target server validates certificates and enforces permissions at the OpenSSH/OS layer.
 
-Máy chủ Linux muốn tin SSH CA user key phải được quản trị viên phân phối **public key của CA** vào file chỉ đọc thích hợp, ví dụ:
+To make a Linux server trust the SSH CA user key, an administrator must distribute the **CA public key** to an appropriate read-only file, for example:
 
 ~~~text
 # /etc/ssh/sshd_config
 TrustedUserCAKeys /etc/ssh/trusted-user-ca-keys.pub
 ~~~
 
-Với user certificate, OpenSSH thường đối chiếu principal với tài khoản đăng nhập; triển khai phức tạp hơn có thể dùng `AuthorizedPrincipalsFile` hoặc `AuthorizedPrincipalsCommand` để giới hạn danh tính. Sau khi cấu hình, quản trị viên phải chạy `sshd -t` để kiểm tra cú pháp và reload/restart `sshd` theo cơ chế hệ điều hành, đồng thời giữ kênh quản trị dự phòng để tránh tự khóa truy cập.
+For user certificates, OpenSSH typically matches the principal against the login account; more complex setups may use `AuthorizedPrincipalsFile` or `AuthorizedPrincipalsCommand` to constrain identities. After configuring, the administrator must run `sshd -t` to validate syntax and reload/restart `sshd` per OS procedures while keeping a backup admin channel to avoid locking themselves out.
 
-**Trust của SSH CA phải được phân phối trước khi ứng dụng thử đăng nhập.** Chỉ cấu hình Vault signer mà chưa cấu hình `sshd` sẽ khiến chứng thư được cấp nhưng bị server từ chối.
+**SSH CA trust must be distributed before applications attempt to log in.** Configuring only the Vault signer without configuring `sshd` causes certificates to be issued but rejected by the server.
 
-### Phân quyền Vault theo workload
+### Workload Vault Permissions
 
-Ví dụ policy cho đúng một endpoint ký:
+Example policy scoped to a single signing endpoint:
 
 ~~~hcl
 path "ssh-client-signer/sign/deploy-user" {
@@ -185,19 +185,19 @@ path "ssh-client-signer/sign/deploy-user" {
 }
 ~~~
 
-Đây là policy giới hạn đường dẫn. Với các endpoint `POST`, các bản Vault thường yêu cầu capability `update`; tài liệu HTTP SSH API cũng đề cập `create` và `update` cho thao tác ký. Vì vậy, ví dụ thể hiện cả hai capability **trên đúng path được giao**, không cấp quyền quản trị mount, CA hoặc role. Trong môi trường thực tế, kiểm thử policy với phiên bản Vault đang vận hành để xác định tập quyền nhỏ nhất đủ cho endpoint.
+This is a path-scoped policy. For `POST` endpoints, Vault versions generally require the `update` capability; the SSH HTTP API docs also reference `create` and `update` for signing. Therefore, the example includes both capabilities **on the exact assigned path**, without granting mount, CA, or role administration permissions. In production environments, test policies against your running Vault version to confirm the minimal required capability set.
 
-Không đưa Vault token vào YAML cấu hình ứng dụng hoặc Git. Cấu hình workload auth (như Kubernetes auth/AppRole) và session management của Spring Vault phải bảo đảm caller có token hợp lệ, tự xử lý token hết hạn theo mô hình đã chọn và ghi nhận lỗi xác thực một cách an toàn.
+Never place Vault tokens in application YAML configs or Git. Workload auth (such as Kubernetes auth/AppRole) and Spring Vault session management must ensure the caller holds a valid token, handles token expiration per the chosen model, and logs auth failures safely.
 
-## 5. Thực hành gọi SSH signing bằng Vault CLI
+## 5. Practicing SSH Signing with the Vault CLI
 
-Trên máy client (ví dụ máy chạy automation), tạo cặp khóa SSH riêng nếu chưa có. Không dùng `ssh-keygen` để ghi đè file khóa đang sử dụng.
+On the client machine (e.g., an automation runner), generate a dedicated SSH key pair if one does not already exist. Do not overwrite an existing key file with `ssh-keygen`.
 
 ~~~bash
-# Tạo khóa test; ssh-keygen có thể hỏi passphrase tương tác.
+# Generate test keys; ssh-keygen may interactively prompt for a passphrase.
 ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_deploy" -C "deploy-lab"
 
-# Gửi PUBLIC KEY, nhận CHỨNG THƯ SSH (không phải private key).
+# Send the PUBLIC KEY and receive an SSH CERTIFICATE (not a private key).
 vault write -field=signed_key ssh-client-signer/sign/deploy-user \
   public_key=@"$HOME/.ssh/id_ed25519_deploy.pub" \
   valid_principals=deploy \
@@ -205,36 +205,36 @@ vault write -field=signed_key ssh-client-signer/sign/deploy-user \
   ttl=15m \
   > "$HOME/.ssh/id_ed25519_deploy-cert.pub"
 
-# Kiểm tra certificate type, principal, signing CA, validity và extensions.
+# Inspect certificate type, principal, signing CA, validity, and extensions.
 ssh-keygen -Lf "$HOME/.ssh/id_ed25519_deploy-cert.pub"
 
-# Chỉ thử với host đã cấu hình TrustedUserCAKeys cho signer này.
+# Test only against a host configured with TrustedUserCAKeys for this signer.
 ssh -i "$HOME/.ssh/id_ed25519_deploy" \
   -o CertificateFile="$HOME/.ssh/id_ed25519_deploy-cert.pub" \
   deploy@server.example.internal
 ~~~
 
-Tên file hậu tố `-cert.pub` giúp OpenSSH có thể tự nhận biết chứng thư tương ứng private key; ở đây chỉ định `CertificateFile` rõ ràng để tránh phụ thuộc việc tự phát hiện. Chứng thư SSH là dữ liệu public, nhưng file private key `id_ed25519_deploy` phải được bảo vệ nghiêm ngặt; passphrase và SSH agent cần theo chính sách workload.
+The `-cert.pub` suffix helps OpenSSH automatically recognize the certificate paired with the private key; here `CertificateFile` is explicitly specified to avoid relying on auto-discovery. The SSH certificate is public data, whereas the private key file `id_ed25519_deploy` must be strictly protected; passphrase and SSH agent handling must follow workload policy.
 
-Nếu dùng lệnh chỉ chạy tác vụ tự động không tương tác, cần xem xét việc cấp `permit-pty` có thật sự cần thiết không. Không tự bật agent forwarding, X11 forwarding hoặc port forwarding nếu chức năng triển khai không sử dụng.
+If running purely non-interactive automation tasks, evaluate whether granting `permit-pty` is genuinely necessary. Never enable agent forwarding, X11 forwarding, or port forwarding if deployment tasks do not use them.
 
-### Kiểm tra khi SSH thất bại
+### Troubleshooting SSH Failures
 
-Một response Vault 200 cùng `data.signed_key` **không bảo đảm** đăng nhập thành công. Nếu `ssh` trả `Permission denied (publickey)`:
+A Vault 200 response containing `data.signed_key` **does not guarantee** login success. If `ssh` returns `Permission denied (publickey)`:
 
-- Đọc output `ssh-keygen -Lf` để xác minh hiệu lực, principal `deploy`, CA và extensions.
-- Xác nhận private key thực dùng tương ứng public key đã gửi Vault ký.
-- Kiểm tra `TrustedUserCAKeys` và cấu hình `sshd` ở **đúng máy chủ**, không nhầm CA của SSH host certificate.
-- Kiểm tra account `deploy`, quy định `AuthorizedPrincipalsFile` và log `sshd` tại thời điểm từ chối.
-- Dùng `ssh -vvv` để xem quá trình chọn identity/certificate; hạn chế chia sẻ log chứa thông tin cấu hình nội bộ.
+- Inspect `ssh-keygen -Lf` output to verify validity, principal `deploy`, CA, and extensions.
+- Confirm the private key actually used matches the public key sent to Vault for signing.
+- Check `TrustedUserCAKeys` and `sshd` configuration on the **target server**, without confusing it with the SSH host certificate CA.
+- Check the `deploy` account, `AuthorizedPrincipalsFile` rules, and `sshd` logs at the time of rejection.
+- Use `ssh -vvv` to trace identity/certificate selection; restrict sharing logs that reveal internal configuration details.
 
-Nếu client báo `REMOTE HOST IDENTIFICATION HAS CHANGED` hoặc lỗi host key verification, đó là **xác thực máy chủ SSH**, không phải kết luận role user signing sai. Cần kiểm tra CA/host key/known_hosts ở phía client, không tắt `StrictHostKeyChecking` chỉ để cho kết nối chạy.
+If the client reports `REMOTE HOST IDENTIFICATION HAS CHANGED` or a host key verification error, that concerns **SSH server verification**, not a broken user signing role. Check the CA/host key/`known_hosts` on the client side; never disable `StrictHostKeyChecking` just to force the connection through.
 
-## 6. Java + Spring Vault: gọi theo hợp đồng endpoint
+## 6. Java + Spring Vault: Calling According to the Endpoint Contract
 
-Spring Vault cung cấp `VaultTemplate`/`VaultOperations` cho các API Vault; trong các phiên bản Spring Vault phổ biến, không có API nghiệp vụ SSH signing dạng `opsForSsh()` giống `opsForPki()`. Ta dùng `VaultOperations.write(path, request)` để gửi JSON đến endpoint của SSH engine.
+Spring Vault provides `VaultTemplate`/`VaultOperations` for Vault APIs; in common Spring Vault versions, there is no domain-specific `opsForSsh()` API like `opsForPki()`. Instead, we use `VaultOperations.write(path, request)` to send JSON to the SSH engine endpoint.
 
-Ví dụ dùng Java 17+ và Spring. Giả sử bean `VaultOperations` đã được cấu hình **đúng Vault server, TLS và workload authentication**; `publicKeyOpenSsh` là chuỗi thực đọc từ file public key hoặc nhận từ thành phần quản lý khóa:
+The example uses Java 17+ and Spring. Assume the `VaultOperations` bean is configured with the **exact Vault server, TLS, and workload authentication**; `publicKeyOpenSsh` is a real string read from a public key file or obtained from a key management component:
 
 ~~~java
 import java.util.Map;
@@ -247,7 +247,7 @@ import org.springframework.vault.support.VaultResponse;
 @Service
 public class SshCertificateSigningService {
 
-    // Chỉ role/mount đã được quản trị cấp cho workload.
+    // Only the role/mount granted by admins to this workload.
     private static final String SIGN_PATH =
             "ssh-client-signer/sign/deploy-user";
 
@@ -260,29 +260,29 @@ public class SshCertificateSigningService {
     public SignedSshCertificate signDeployUser(String publicKeyOpenSsh) {
         Objects.requireNonNull(publicKeyOpenSsh, "publicKeyOpenSsh");
         if (publicKeyOpenSsh.isBlank()) {
-            throw new IllegalArgumentException("SSH public key không được rỗng");
+            throw new IllegalArgumentException("SSH public key cannot be blank");
         }
 
-        // Server Vault thực thi giới hạn role và policy:
-        // valid_principals/ttl không được để bên gọi tùy ý leo thang.
+        // Vault server enforces role and policy limits:
+        // callers must not be allowed to escalate valid_principals/ttl arbitrarily.
         Map<String, Object> request = Map.of(
                 "public_key", publicKeyOpenSsh,
                 "valid_principals", "deploy",
                 "cert_type", "user",
                 "ttl", "15m");
 
-        // VaultTemplate tự quản lý API prefix /v1/, endpoint và token.
+        // VaultTemplate handles the /v1/ API prefix, endpoint, and token automatically.
         VaultResponse response = vault.write(SIGN_PATH, request);
         Map<String, Object> data =
                 response == null ? null : response.getData();
         if (data == null) {
-            throw new IllegalStateException("Vault SSH sign thiếu data");
+            throw new IllegalStateException("Vault SSH sign response missing data");
         }
 
         Object signed = data.get("signed_key");
         if (!(signed instanceof String cert) || cert.isBlank()) {
             throw new IllegalStateException(
-                    "Vault SSH sign thiếu data.signed_key");
+                    "Vault SSH sign response missing data.signed_key");
         }
 
         Object serial = data.get("serial_number");
@@ -297,81 +297,81 @@ public class SshCertificateSigningService {
 }
 ~~~
 
-Ghi chú về ví dụ:
+Notes on the example:
 
-- **Không** tự ghép `/v1/` vào `SIGN_PATH`: `VaultTemplate` xử lý tiền tố API và endpoint đã cấu hình.
-- **Không** tự thêm `X-Vault-Token` vào JSON hay log token; Spring Vault sử dụng session/token từ cơ chế auth.
-- Request chỉ chứa public key, principal, cert type và TTL **đã được cố định theo hợp đồng nghiệp vụ**; role Vault kiểm tra một lần nữa.
-- `VaultResponse.getData()` chứa `signed_key` (chuỗi OpenSSH certificate) và `serial_number`; không ép dữ liệu thành X.509 `CertificateBundle`.
-- Nếu `vault.write(...)` ném exception do lỗi Vault/TLS/quyền, **không** biến lỗi đó thành “cert không hợp lệ” hoặc trả chứng thư cũ đã hết hạn một cách im lặng.
-- Response chỉ nên đi đến thành phần thực hiện SSH; nếu lưu vào secret store, cần gắn TTL/expiration và cơ chế cleanup. Không ghi private key vào cùng log/request.
+- **Do not** prepend `/v1/` to `SIGN_PATH`: `VaultTemplate` handles the API prefix and configured endpoint.
+- **Do not** manually insert `X-Vault-Token` into JSON or log tokens; Spring Vault uses the session/token from its auth mechanism.
+- The request includes only the public key, principal, cert type, and TTL **fixed by the domain contract**; the Vault role enforces them again.
+- `VaultResponse.getData()` contains `signed_key` (the OpenSSH certificate string) and `serial_number`; do not force it into an X.509 `CertificateBundle`.
+- If `vault.write(...)` throws an exception due to Vault/TLS/permission failures, **do not** mask the error as an "invalid cert" or silently fall back to an expired certificate.
+- The response should flow only to the component executing SSH; if stored in a secret store, attach TTL/expiration and cleanup. Never include the private key in logs or requests.
 
-Sau khi nhận response, thành phần điều phối lưu `signedKey` vào file certificate được phân quyền phù hợp và ghép với **private key tương ứng** có sẵn. Việc biến chuỗi thành file để OpenSSH dùng, kiểm tra fingerprint/principals, gọi SSH và triển khai dự phòng là trách nhiệm của hệ thống vận hành — `VaultTemplate.write` không trực tiếp thực hiện đăng nhập SSH.
+After receiving the response, the orchestrating component writes `signedKey` to a properly permissioned certificate file and pairs it with the existing **corresponding private key**. Turning the string into an OpenSSH-usable file, verifying fingerprints/principals, invoking SSH, and handling fallback deployment are operational responsibilities—`VaultTemplate.write` does not perform the SSH login itself.
 
-### Phân loại lỗi theo từng tầng
+### Classifying Errors by Layer
 
-| Tầng | Lỗi | Cách hiểu và xử lý |
+| Layer | Error | Interpretation and Handling |
 | --- | --- | --- |
-| Client Java | Public key rỗng hoặc chuỗi không đúng định dạng | Validate đầu vào trước khi gọi; không retry dữ liệu sai |
-| Vault auth/ACL | HTTP 403 | Token/workload auth hoặc policy thiếu quyền; kiểm tra chính xác `ssh-client-signer/sign/deploy-user` |
-| Vault request/role | HTTP 400 | Public key, principal, cert type, TTL, critical options/extension không phù hợp role |
-| Vault path | HTTP 404 | Nhầm mount hoặc role không tồn tại; đối chiếu lại path hợp đồng |
-| Vault availability | Timeout, 429, 5xx | Retry giới hạn có backoff/jitter; phát cảnh báo, không tạo file cert rỗng |
-| OpenSSH server | `Permission denied (publickey)` | CA trust, principal, thời hạn, private key tương ứng hoặc chính sách SSH server |
-| OpenSSH client | Host key/certificate verification lỗi | Kiểm tra host CA, known_hosts và hostname; không bỏ qua xác thực host |
+| Java client | Blank or malformed public key string | Validate input before calling; do not retry bad input |
+| Vault auth/ACL | HTTP 403 | Token/workload auth or policy lacks permission; verify exact `ssh-client-signer/sign/deploy-user` |
+| Vault request/role | HTTP 400 | Public key, principal, cert type, TTL, critical options, or extensions violate role constraints |
+| Vault path | HTTP 404 | Wrong mount or nonexistent role; check against contract path |
+| Vault availability | Timeout, 429, 5xx | Bounded retries with backoff/jitter; alert and do not write empty cert files |
+| OpenSSH server | `Permission denied (publickey)` | CA trust, principal, validity period, matching private key, or SSH server policy |
+| OpenSSH client | Host key/certificate verification error | Check host CA, `known_hosts`, and hostname; never bypass host verification |
 
-Với endpoint ký, mỗi lần gọi có thể tạo **chứng thư mới với serial mới**. Vì vậy retry sau timeout không bảo đảm idempotent: request đầu có thể đã ký xong nhưng response thất lạc. Giới hạn số retry, ghi correlation/request ID khi có, và tránh hiểu việc có hai cert cùng public key là hai danh tính độc lập.
+With signing endpoints, every call can generate **a new certificate with a new serial**. Retrying after a timeout is therefore not guaranteed idempotent: the first request may have completed signing while the response was lost. Cap retries, record correlation/request IDs when available, and do not treat two certs for the same public key as two independent identities.
 
-## 7. Vì sao hợp đồng của role quan trọng hơn JSON đầu vào?
+## 7. Why Role Contracts Matter More Than Input JSON
 
-HTTP API cho phép caller đề xuất `ttl`, `valid_principals`, `extensions` hoặc `key_id`, nhưng role Vault phải là nơi ra quyết định cuối cùng. Xem một số cấu hình có rủi ro:
+The HTTP API lets callers propose `ttl`, `valid_principals`, `extensions`, or `key_id`, but the Vault role must serve as the final authority. Consider several risky configurations:
 
-| Thiết kế | Rủi ro | Cách giới hạn |
+| Design | Risk | How to Constrain |
 | --- | --- | --- |
-| Role cho `allowed_users=*` | Workload bị lộ có thể thử yêu cầu principal đặc quyền | Tạo role riêng cho account/nhóm nhiệm vụ và gắn Vault policy tương ứng |
-| `allow_empty_principals=true` | Cert không chỉ rõ danh tính cần xác thực | Giữ `false`; yêu cầu principal cụ thể |
-| Caller tùy ý đặt `key_id` | Audit khó gắn chứng thư với workload thực | Để Vault gán token display name hoặc dùng `key_id_format` đã kiểm soát |
-| Caller tự chọn mọi `extensions` | Có thể bật port/agent/X11 forwarding ngoài nhu cầu | Dùng `default_extensions` và giới hạn `allowed_extensions` |
-| TTL quá dài | Chứng thư bị mất khó thu hồi hiệu quả | TTL ngắn, cấp lại theo phiên/lượt chạy, kiểm tra `valid_before` thực |
-| CA user tin trên quá nhiều host | Một role bị lạm dụng ảnh hưởng phạm vi lớn | Tách CA/trust domain, dùng principal và quyền hệ điều hành tối thiểu |
+| Role sets `allowed_users=*` | A compromised workload could request privileged principals | Create dedicated roles per account/task group and attach matching Vault policies |
+| `allow_empty_principals=true` | Cert does not specify the identity being authenticated | Keep `false`; require explicit principals |
+| Caller sets arbitrary `key_id` | Audits struggle to tie certificates to real workloads | Let Vault assign the token display name or use a controlled `key_id_format` |
+| Caller chooses any `extensions` | Could enable port/agent/X11 forwarding unnecessarily | Use `default_extensions` and restrict `allowed_extensions` |
+| Overly long TTL | Lost certificates are hard to revoke effectively | Short TTLs, re-issue per session/run, verify actual `valid_before` |
+| User CA trusted across too many hosts | Abuse of one role impacts a wide blast radius | Separate CAs/trust domains; apply least-privilege principals and OS permissions |
 
-SSH cert chứa thời gian hiệu lực riêng (ví dụ `valid_after`/`valid_before`) và chữ ký CA. Đừng coi khả năng gia hạn **Vault token** hoặc **Vault lease** là cách kéo dài chứng thư SSH đã cấp; khi cần thời hạn mới, phải lấy chứng thư mới. Cơ chế thu hồi ngoài chứng thư ngắn hạn phụ thuộc OpenSSH (ví dụ KRL hoặc đổi CA/trust), không nên giả định gọi revoke Vault token sẽ ngay lập tức làm máy chủ từ chối cert đã được ký.
+An SSH cert embeds its own validity timestamps (e.g., `valid_after`/`valid_before`) and CA signature. Do not treat **Vault token** or **Vault lease** renewal as a way to extend an already-issued SSH certificate; when a fresh validity window is needed, request a new certificate. Revocation outside short lifetimes depends on OpenSSH mechanisms (such as KRLs or rotating the CA/trust); never assume revoking a Vault token immediately causes SSH servers to reject an already-signed cert.
 
-Trong production, nên quy định vòng đời:
+In production, define a clear lifecycle:
 
-1. Xác định thời gian thực tế job cần kết nối SSH.
-2. Cấp chứng thư ngay trước khi sử dụng, có đủ biên an toàn.
-3. Kiểm tra cert được ký đúng principal/role và còn hiệu lực ở thời điểm bắt đầu lẫn khi kết nối lại.
-4. Không tái dùng private key/cert rộng rãi giữa các workload không cùng danh tính hoặc quyền.
-5. Thu hồi/loại bỏ file cert khỏi workspace sau job; nếu có nghi vấn lộ private key, thực hiện quy trình ứng cứu và cô lập danh tính.
+1. Determine how long the job actually needs SSH connectivity.
+2. Issue the certificate right before use with an adequate safety margin.
+3. Verify the cert is signed for the right principal/role and still valid both at start and on reconnect.
+4. Do not share private keys/certs broadly across workloads with different identities or privileges.
+5. Remove/clean up cert files from the workspace after the job finishes; if private key exposure is suspected, trigger incident response and isolate identities.
 
-## 8. Kiểm thử tích hợp và giám sát
+## 8. Integration Testing and Monitoring
 
-Lab kiểm thử cần có Vault test instance đã mount SSH engine, role/policy test, một OpenSSH server được cấu hình tin CA test và một keypair test. Tách account quản trị CA khỏi workload chỉ ký chứng thư.
+A test lab needs a Vault test instance with the SSH engine mounted, test roles/policies, an OpenSSH server configured to trust the test CA, and a test key pair. Separate the CA admin account from the signing-only workload.
 
-| Trường hợp | Thao tác | Kỳ vọng |
+| Case | Action | Expected Outcome |
 | --- | --- | --- |
-| Sign thành công | Gửi public key hợp lệ, principal `deploy`, TTL 15m | Response có `data.signed_key` và serial; `ssh-keygen -Lf` đọc được |
-| Không có quyền | Token chỉ được đọc KV, gọi `/sign/deploy-user` | Vault từ chối 403, không có cert để sử dụng |
-| Principal vượt role | Gửi `valid_principals=root` cho role chỉ cho `deploy` | Vault từ chối/không cấp cert cho quyền ngoài role |
-| TTL vượt ngưỡng | Gửi TTL vượt `max_ttl` | Request bị chặn hoặc bị giới hạn theo hợp đồng API/version; kiểm tra hiệu lực thực |
-| Khóa sai định dạng | Gửi chuỗi không phải public key OpenSSH | Vault trả lỗi; client không ghi file cert giả |
-| SSH trust chưa cấu hình | Vault cấp cert nhưng `sshd` chưa tin CA | Đăng nhập bị từ chối dù sign API đã thành công |
-| Principal không khớp | Ký cho `deploy` nhưng kết nối bằng user khác | Đăng nhập bị từ chối theo chính sách principal/server |
-| Private key khác | Dùng cert ký cho key A nhưng chứng minh sở hữu key B | SSH authentication thất bại |
-| Hết hạn chứng thư | Thử đăng nhập lại sau `valid_before` | OpenSSH từ chối cert; cấp lại theo policy |
-| Vault mất kết nối | Simulate timeout/5xx khi sign | Ứng dụng báo lỗi có phân loại, retry hữu hạn; không log token/private key |
+| Successful sign | Send valid public key, principal `deploy`, TTL 15m | Response includes `data.signed_key` and serial; readable via `ssh-keygen -Lf` |
+| Unauthorized | Token only allowed to read KV calls `/sign/deploy-user` | Vault rejects with 403; no certificate issued |
+| Principal exceeds role | Send `valid_principals=root` to a role allowing only `deploy` | Vault rejects/refuses to issue cert outside role bounds |
+| TTL exceeds cap | Send TTL larger than `max_ttl` | Request is rejected or capped per API/version contract; verify effective validity |
+| Malformed key | Send a non-OpenSSH public key string | Vault returns an error; client writes no dummy cert file |
+| Missing SSH trust | Vault issues cert, but `sshd` does not trust the CA | Login rejected even though sign API succeeded |
+| Principal mismatch | Signed for `deploy` but connecting as another user | Login rejected per principal/server policy |
+| Different private key | Present cert signed for key A while proving key B | SSH authentication fails |
+| Expired certificate | Attempt login after `valid_before` | OpenSSH rejects cert; re-issue according to policy |
+| Vault unreachable | Simulate timeout/5xx during signing | App classifies errors, performs bounded retries, and logs no tokens/private keys |
 
-Trong giám sát, nên có số lần `sign` thành công/thất bại theo role, tỉ lệ lỗi 4xx/5xx, latency, thời gian hiệu lực cert đầu ra, kết quả SSH auth cuối cùng và số request retry. Có thể gắn `request_id` từ Vault với mã job, kèm serial number để truy dấu mà không lưu raw token/private key.
+For observability, track `sign` successes/failures by role, 4xx/5xx error rates, latency, output certificate validity duration, final SSH auth outcomes, and retry counts. You can correlate Vault's `request_id` with the job ID alongside the serial number for traceability without storing raw tokens or private keys.
 
-Các tên metric như `ssh_sign_request_total`, `ssh_sign_failure_total`, `ssh_certificate_remaining_seconds` là **đề xuất cho ứng dụng Micrometer**, không phải metric mặc định mà Spring Vault chắc chắn cung cấp. Không log nguyên public key nếu nó chứa thông tin định danh không cần thiết; log fingerprint và role theo chính sách tổ chức.
+Metric names such as `ssh_sign_request_total`, `ssh_sign_failure_total`, and `ssh_certificate_remaining_seconds` are **suggestions for Micrometer instrumentation**, not default metrics guaranteed by Spring Vault. Never log full public keys if they contain unnecessary identifying comments; log fingerprints and roles per organizational policy.
 
-## 9. Khi ký SSH host key thay vì user key
+## 9. When Signing SSH Host Keys Instead of User Keys
 
-Trường hợp cần máy khách xác thực chính máy chủ SSH, nên sử dụng SSH host certificate. Quản trị viên có thể mount signer riêng ở `ssh-host-signer/`, role chỉ cho phép host certificates và giới hạn domain:
+When clients need to authenticate the SSH server itself, use SSH host certificates. Administrators can mount a separate signer at `ssh-host-signer/`, with a role allowing only host certificates and restricting domains:
 
 ~~~bash
-# Chạy bởi quản trị viên; giả định mount/CA đã tồn tại.
+# Run by administrator; assumes mount/CA already exist.
 vault write ssh-host-signer/roles/hosts \
   key_type=ca \
   allow_host_certificates=true \
@@ -380,32 +380,32 @@ vault write ssh-host-signer/roles/hosts \
   allow_subdomains=true \
   ttl=24h
 
-# SSH host cần gửi PUBLIC KEY để Vault ký chứng thư loại host.
+# SSH host submits its PUBLIC KEY for Vault to sign a host certificate.
 vault write ssh-host-signer/sign/hosts \
   cert_type=host \
   public_key=@/etc/ssh/ssh_host_ed25519_key.pub \
   valid_principals=server.example.internal
 ~~~
 
-Sau khi nhận `signed_key`, máy chủ cấu hình `HostCertificate` tương ứng với `HostKey`; các client tin SSH CA host bằng mục `@cert-authority` trong `known_hosts`, theo domain được duyệt. Nếu hostname/SNI hoặc principal không khớp, khách sẽ không tự động chấp nhận máy chủ. Hợp đồng endpoint ký vẫn là `POST /<mount>/sign/<role>`, nhưng policy, role, `cert_type`, principal và bên lưu chứng thư khác với user signing.
+After receiving `signed_key`, the server configures `HostCertificate` paired with `HostKey`; clients trust the host SSH CA via `@cert-authority` entries in `known_hosts` for approved domains. If the hostname/SNI or principal does not match, clients will not automatically accept the server. The signing endpoint contract remains `POST /<mount>/sign/<role>`, while policy, role, `cert_type`, principals, and certificate storage differ from user signing.
 
-## 10. Ghi nhớ và tự kiểm tra
+## 10. Key Takeaways and Self-Check
 
-**SSH signing là một hợp đồng giữa ba nơi**: Vault kiểm soát quyền ký theo endpoint và role; Spring Vault gửi yêu cầu JSON chính xác và xử lý `data.signed_key`; OpenSSH quyết định cuối cùng có chấp nhận chứng thư dựa trên CA trust, principal, thời hạn và policy máy chủ hay không. Chứng thư SSH dùng cho OpenSSH, không thay thế chứng thư X.509 của TLS.
+**SSH signing is a three-party contract**: Vault enforces signing permissions by endpoint and role; Spring Vault sends exact JSON requests and handles `data.signed_key`; OpenSSH makes the final decision on whether to accept the certificate based on CA trust, principal, validity window, and server policy. SSH certificates are for OpenSSH and do not replace X.509 certificates for TLS.
 
-Hãy thử trả lời:
+Try answering:
 
-1. Vì sao gửi `public_key` đến Vault SSH signer không làm lộ private key, và lúc đăng nhập private key vẫn cần thiết?
-2. Trong `VaultTemplate.write`, vì sao dùng `ssh-client-signer/sign/deploy-user` thay cho `/v1/ssh-client-signer/sign/deploy-user`?
-3. Vì sao đặt `valid_principals=deploy` trong request **chưa đủ** để đảm bảo server cho phép SSH?
-4. Vault trả `data.signed_key` nhưng `ssh` báo `Permission denied`: cần kiểm tra những lớp nào?
-5. Những quyền nào cần tách giữa administrator của SSH CA, người quản lý role và workload chỉ được ký?
-6. Khi Vault token bị thu hồi sau khi cert đã ký, có thể kết luận SSH cert đó lập tức vô hiệu ở mọi máy chủ không? Vì sao?
+1. Why does sending `public_key` to the Vault SSH signer not expose the private key, and why is the private key still needed at login?
+2. In `VaultTemplate.write`, why do we use `ssh-client-signer/sign/deploy-user` instead of `/v1/ssh-client-signer/sign/deploy-user`?
+3. Why is setting `valid_principals=deploy` in the request **not sufficient** to guarantee the server allows SSH login?
+4. Vault returns `data.signed_key`, yet `ssh` reports `Permission denied`: which layers should you inspect?
+5. Which permissions should be separated between the SSH CA administrator, the role manager, and the signing-only workload?
+6. If a Vault token is revoked after a cert has been signed, can we conclude that the SSH cert is immediately invalidated across all servers? Why or why not?
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — SSH secrets engine](https://developer.hashicorp.com/vault/docs/secrets/ssh)
 - [HashiCorp Vault — Signed SSH certificates](https://developer.hashicorp.com/vault/docs/secrets/ssh/signed-ssh-certificates)
 - [HashiCorp Vault — SSH secrets engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/ssh)
 - [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
-- [Spring Vault — Vault client access và xử lý lỗi](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
+- [Spring Vault — Vault client access and error handling](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)

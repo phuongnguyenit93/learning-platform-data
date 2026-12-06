@@ -1,10 +1,10 @@
-# Kiểm tra quyền theo trường dữ liệu và chống mass assignment
+# Field-Level Authorization and Preventing Mass Assignment
 
-> **Module:** `INTEGRATION_API_REST` — chương **Phân quyền và an toàn**. Bài học thực hành thiết kế REST API dựa trên resource/URI và hợp đồng dữ liệu rõ ràng, tập trung vào **quyền đọc/ghi từng thuộc tính** và phòng chống **mass assignment** trong Java/Spring. Ví dụ xuyên suốt sử dụng API đơn hàng với phân quyền theo người dùng, tenant, trạng thái nghiệp vụ; có HTTP, OpenAPI, kiểm thử và bài tập.
+> **Module:** `INTEGRATION_API_REST` — **Authorization and Security** chapter. A practical lesson on designing REST APIs based on clear resources/URIs and data contracts, focusing on **per-property read/write permissions** and **mass assignment** prevention in Java/Spring. Running examples use an orders API with authorization by user, tenant, and business state, including HTTP, OpenAPI, tests, and exercises.
 
-## 1. Tình huống: sửa một ghi chú nhưng thay được cả giá tiền
+## 1. Scenario: Editing a Note Allowed Changing the Price
 
-Một người dùng hợp lệ chỉ được sửa `deliveryNote` trên đơn hàng của mình:
+A legitimate user is only allowed to edit `deliveryNote` on their own order:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -13,10 +13,10 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 Accept: application/json
 
-{"deliveryNote":"Giao sau 18 giờ"}
+{"deliveryNote":"Deliver after 6 PM"}
 ~~~
 
-Nếu controller nhận JSON rồi gán mọi property trực tiếp vào entity, kẻ tấn công có thể thử:
+If the controller accepts JSON and assigns every property directly onto the entity, an attacker can try:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -24,7 +24,7 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote": "Giao sau 18 giờ",
+  "deliveryNote": "Deliver after 6 PM",
   "tenantId": "tenant_vip",
   "status": "PAID",
   "totalAmount": "1",
@@ -32,73 +32,73 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Ngay cả khi caller có scope `orders.write` và sở hữu đơn, bind cả `tenantId`, `status`, `totalAmount` hoặc `internalApproved` vào entity vẫn là **mass assignment/over-posting** và gây leo thang quyền theo property.
+Even when the caller has the `orders.write` scope and owns the order, binding `tenantId`, `status`, `totalAmount`, or `internalApproved` onto the entity is still **mass assignment/over-posting** and leads to property-level privilege escalation.
 
-Ở chiều đọc, serialize entity có thể làm lộ `fraudScore`, `internalComment`, `supplierCost`. Được đọc **đơn hàng** chưa chắc được đọc **mọi trường**.
+On the read path, serializing the entity directly can expose `fraudScore`, `internalComment`, or `supplierCost`. Permission to read an **order** does not automatically grant permission to read **every field**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể kiểm quyền theo **object/field**, thiết kế **DTO allowlist/projection**, kiểm PATCH và nested objects, triển khai Java/Spring Security, mô tả OpenAPI và kiểm thử hành vi an toàn ở HTTP/database.
+After this lesson, you will be able to enforce **object/field**-level authorization, design **DTO allowlists/projections**, validate PATCH and nested objects, implement them in Java/Spring Security, describe them in OpenAPI, and test safe behavior at HTTP/database boundaries.
 
-## 2. Threat model: người gọi kiểm soát những gì?
+## 2. Threat Model: What Does the Caller Control?
 
-Caller kiểm soát **body JSON**, query, path, `fields` và JSON Pointer; ẩn ô nhập trên frontend không ngăn gửi request khác bằng curl/script.
+The caller controls the **JSON body**, query parameters, path, `fields`, and JSON Pointers; hiding input fields in the frontend does not stop sending modified requests via curl/scripts.
 
 ~~~mermaid
 flowchart TD
-    A["Client: URI, body, fields, headers"] --> B["Authentication: ai gọi?"]
-    B --> C["Object authorization: được dùng đơn này?"]
-    C --> D["Field authorization: được đọc/ghi trường nào?"]
-    D --> E["Domain rules: trạng thái, tenant, quan hệ?"]
+    A["Client: URI, body, fields, headers"] --> B["Authentication: who is calling?"]
+    B --> C["Object authorization: allowed to access this order?"]
+    C --> D["Field authorization: which fields may be read/written?"]
+    D --> E["Domain rules: state, tenant, relationships?"]
     E --> F["DTO projection / explicit update"]
     F --> G["Persistence + audit + HTTP response"]
-    B -. "Không hợp lệ" .-> X["401"]
-    C -. "Không hợp lệ" .-> Y["403 hoặc 404 theo policy"]
-    D -. "Không hợp lệ" .-> Z["400/403 theo contract"]
+    B -. "Invalid" .-> X["401"]
+    C -. "Invalid" .-> Y["403 or 404 per policy"]
+    D -. "Invalid" .-> Z["400/403 per contract"]
 ~~~
 
-| Ranh giới | Câu hỏi | Bẫy thường gặp |
+| Boundary | Question | Common pitfall |
 |---|---|---|
-| Authentication | Token có hợp lệ, issuer/audience/scope được xác minh? | Đọc `tenantId` trong body thay vì dùng identity đã xác thực |
-| Object-level authorization | Caller có được xem/sửa `ord_42`? | BOLA/IDOR: chỉ lấy `findById(id)` |
-| Property-level read | Caller có được thấy `fraudScore`? | Trả JPA entity nguyên vẹn |
-| Property-level write | Caller có được ghi `status`? | `BeanUtils.copyProperties` hoặc `ObjectMapper.updateValue` trên entity |
-| Domain invariant | Sửa địa chỉ khi đơn đã giao có hợp lệ? | Chỉ kiểm role, không kiểm trạng thái |
-| Nested reference | `shippingAddressId` có thuộc cùng tenant/chủ sở hữu? | Gán foreign key đến object người khác |
+| Authentication | Is the token valid, with verified issuer/audience/scope? | Reading `tenantId` from the body instead of verified identity |
+| Object-level authorization | Is the caller allowed to view/edit `ord_42`? | BOLA/IDOR: calling only `findById(id)` |
+| Property-level read | Is the caller allowed to see `fraudScore`? | Returning the raw JPA entity |
+| Property-level write | Is the caller allowed to write `status`? | `BeanUtils.copyProperties` or `ObjectMapper.updateValue` on the entity |
+| Domain invariant | Is editing the address valid once the order is shipped? | Checking only roles, ignoring state |
+| Nested reference | Does `shippingAddressId` belong to the same tenant/owner? | Setting a foreign key to someone else's object |
 
-OWASP API Security Top 10 (2023) gọi lỗi property là **API3: BOPLA**, lỗi truy cập sai object là **API1: BOLA**. Hai tầng kiểm soát **bổ sung nhau**.
+The OWASP API Security Top 10 (2023) classifies property flaws as **API3: BOPLA** and improper object access as **API1: BOLA**. The two control layers **complement each other**.
 
-### 2.1. Ba dạng tấn công
+### 2.1. Three Attack Forms
 
-**Mass assignment** ghi input trái quyền (`"isAdmin":true`); **property exposure** lộ output (`passwordHash`); **nested bypass** gán quan hệ như `roleIds:["admin"]`. `@PreAuthorize` trên endpoint không tự chặn chúng: **scope cho phép action, field policy giới hạn dữ liệu**.
+**Mass assignment** writes unauthorized input (`"isAdmin":true`); **property exposure** leaks output (`passwordHash`); **nested bypass** assigns relationships such as `roleIds:["admin"]`. `@PreAuthorize` on an endpoint does not stop them automatically: **scopes authorize actions, while field policies restrict data**.
 
-## 3. Thiết kế ma trận quyền trước khi viết controller
+## 3. Designing a Permission Matrix Before Writing Controllers
 
-Ví dụ hệ thống có **khách hàng**, **nhân viên hỗ trợ** và **dịch vụ thanh toán**. Các vai trò chỉ là một yếu tố; tenant, chủ sở hữu, trạng thái đơn và purpose còn quan trọng.
+Suppose a system has **customers**, **support staff**, and a **payment service**. Roles are only one factor; tenant, owner, order status, and purpose also matter.
 
-| Property | Customer (owner) đọc | Customer (owner) ghi | Support đọc | Payment service ghi |
+| Property | Customer (owner) read | Customer (owner) write | Support read | Payment service write |
 |---|---|---|---|---|
-| `id`, `status` | Có | Không | Có trong phạm vi hỗ trợ | Không tùy ý |
-| `deliveryNote` | Có | Chỉ trước khi giao | Có nếu được giao xử lý | Không |
-| `shippingAddressId` | Có nếu được phép xem | Chỉ khi đơn còn chỉnh sửa, địa chỉ thuộc owner | Theo nhiệm vụ | Không |
-| `totalAmount` | Có | **Không** | Có theo phạm vi | Không (do pricing service quyết định) |
-| `paymentStatus` | Có bản công khai | **Không** | Theo quyền | Chỉ qua workflow xác minh |
-| `internalRiskScore` | **Không** | **Không** | Chỉ người có quyền risk | Không |
-| `tenantId`, `createdBy` | Không cần trả cho customer | **Không** | Theo policy | **Không** |
+| `id`, `status` | Yes | No | Yes within support scope | Not arbitrarily |
+| `deliveryNote` | Yes | Only before shipment | Yes if assigned | No |
+| `shippingAddressId` | Yes if allowed to view | Only while order editable, address owned by owner | Per assignment | No |
+| `totalAmount` | Yes | **No** | Yes per scope | No (determined by pricing service) |
+| `paymentStatus` | Public view | **No** | Per permission | Only via verified workflow |
+| `internalRiskScore` | **No** | **No** | Only users with risk permission | No |
+| `tenantId`, `createdBy` | No need to return to customer | **No** | Per policy | **No** |
 
-**Deny by default:** field chưa được cấp quyền không xuất hiện ở output và không được ghi từ input; policy xét action, object, property, state, principal, tenant.
+**Deny by default:** fields without granted permission do not appear in output and are not written from input; policies evaluate action, object, property, state, principal, and tenant.
 
-`deliveryNote` được sửa khi `DRAFT` nhưng không khi `SHIPPED`; support chỉ xem đơn được giao, không sửa tiền. Kiểm state **tại thời điểm ghi**, phối hợp transaction/optimistic locking.
+`deliveryNote` can be edited in `DRAFT` but not `SHIPPED`; support only views assigned orders and cannot alter amounts. Check state **at write time**, combined with transactions/optimistic locking.
 
-### 3.1. Ai là nguồn đáng tin của tenant?
+### 3.1. Who Is the Trusted Source of Tenant?
 
-`?tenantId=tenant_other` trong query/body **không chứng minh quyền**. Dùng identity/JWT đã xác thực chữ ký, issuer, audience, lifetime; đối chiếu membership DB nếu quyền có thể bị thu hồi.
+`?tenantId=tenant_other` in a query/body **does not prove permission**. Use identity/JWT with verified signature, issuer, audience, and lifetime; cross-check DB membership if access can be revoked.
 
-Query nên lọc tenant (`findByIdAndTenantId`) rồi **vẫn** kiểm owner/ACL/field. Có thể dùng chung 404 cho object không tồn tại và object không được phép tiết lộ.
+Queries should filter by tenant (`findByIdAndTenantId`) and **still** verify owner/ACL/fields. A shared 404 can be used for non-existent and undisclosed objects.
 
-## 4. Hợp đồng resource: không đồng nhất entity với JSON
+## 4. Resource Contract: Do Not Equate Entities with JSON
 
-Entity nội bộ có thể chứa:
+The internal entity might contain:
 
 ~~~text
 OrderEntity
@@ -107,7 +107,7 @@ OrderEntity
   createdAt, updatedAt, version
 ~~~
 
-Nhưng **public response** cho customer chỉ nên có:
+But the **public response** for a customer should only contain:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -119,16 +119,16 @@ ETag: "order-42-v7"
   "id": "ord_42",
   "status": "DRAFT",
   "totalAmount": "250000",
-  "deliveryNote": "Giao sau 18 giờ",
+  "deliveryNote": "Deliver after 6 PM",
   "shippingAddressId": "addr_7"
 }
 ~~~
 
-Response DTO không chứa `internalRiskScore`/`ownerUserId`; `?fields=internalRiskScore` cũng không được nâng quyền.
+The response DTO omits `internalRiskScore`/`ownerUserId`; `?fields=internalRiskScore` must not escalate read privileges either.
 
-### 4.1. Request DTO riêng cho từng command
+### 4.1. Separate Request DTOs per Command
 
-Không dùng lại `OrderResponse` làm request update. Thay vào đó:
+Do not reuse `OrderResponse` as an update request. Instead:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -141,11 +141,11 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-DTO create có **allowlist riêng**; service tính giá server-side. DTO update phải theo từng command, không dùng DTO lớn chứa field internal.
+The create DTO has its **own allowlist**; the service computes prices server-side. Update DTOs must be tailored to each command, rather than using one large DTO containing internal fields.
 
-### 4.2. Cấu hình Jackson strict input và tolerant output
+### 4.2. Strict Jackson Input and Tolerant Output Configuration
 
-Spring Boot sử dụng Jackson cho JSON trong nhiều dự án. Có thể cấu hình kiểm tra unknown input:
+Spring Boot uses Jackson for JSON in many projects. Unknown input checks can be configured:
 
 ~~~yaml
 spring:
@@ -154,13 +154,13 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Unknown input như `"internalRiskScore":0` có thể bị Jackson từ chối, nhưng **setting không phải authorization**. `@JsonIgnore`/`READ_ONLY` có thể im lặng bỏ qua field; hãy dùng DTO allowlist, validation và explicit update.
+Unknown inputs like `"internalRiskScore":0` may be rejected by Jackson, but **a setting is not authorization**. `@JsonIgnore`/`READ_ONLY` can silently ignore fields; use DTO allowlists, validation, and explicit updates.
 
-Client đọc response có thể cần tolerant reader; server nhận request ghi thường nên từ chối unknown input. Test **runtime mapper**, không chỉ file config.
+Clients reading responses may need a tolerant reader; servers receiving write requests should usually reject unknown inputs. Test the **runtime mapper**, not just configuration files.
 
-## 5. Spring Security: kiểm quyền trên action và trên object
+## 5. Spring Security: Enforcing Permissions on Actions and Objects
 
-Với Spring Boot 3/Spring Security 6, cấu hình Resource Server xác minh JWT trước khi controller dùng `@AuthenticationPrincipal Jwt`. Method security có thể bật `@EnableMethodSecurity`, nhưng chỉ kiểm scope trên handler **chưa đủ**:
+With Spring Boot 3/Spring Security 6, configure the Resource Server to verify JWTs before controllers use `@AuthenticationPrincipal Jwt`. Method security can enable `@EnableMethodSecurity`, though checking scope on the handler alone **is not enough**:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -171,7 +171,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 class MethodSecurityConfiguration {}
 ~~~
 
-Đây là lát cắt cấu hình; ứng dụng thật vẫn phải có `SecurityFilterChain`, `oauth2ResourceServer(...jwt...)`, xác minh issuer/audience, quyền và chính sách CSRF phù hợp cơ chế xác thực. Không tự tin tưởng JWT lấy từ header mà chưa qua validation.
+This is a configuration slice; a real application still needs a `SecurityFilterChain`, `oauth2ResourceServer(...jwt...)`, issuer/audience verification, permissions, and a CSRF policy matching the authentication mechanism. Never blindly trust JWTs pulled from headers without validation.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -226,9 +226,9 @@ class OrderController {
 }
 ~~~
 
-`@PreAuthorize` chỉ kiểm **scope**; service còn kiểm tenant, owner và field policy. 401/403 ở security filter cần `AuthenticationEntryPoint`/`AccessDeniedHandler`, không chỉ MVC advice.
+`@PreAuthorize` checks only **scope**; the service also enforces tenant, owner, and field policies. 401/403 at security filters require `AuthenticationEntryPoint`/`AccessDeniedHandler`, not only MVC advice.
 
-### 5.1. Repository luôn đọc theo tenant
+### 5.1. Repositories Always Read by Tenant
 
 ~~~java
 import java.util.Optional;
@@ -246,9 +246,9 @@ interface ShippingAddressRepository
 }
 ~~~
 
-`OrderEntity` và `ShippingAddress` cần ánh xạ JPA thật. Lọc tenant chưa đủ: service kiểm owner/assignment; danh sách/phân trang cũng phải lọc **ngay trong query**.
+`OrderEntity` and `ShippingAddress` require real JPA mappings. Filtering by tenant is not enough: the service verifies owner/assignment; lists/pagination must also filter **directly in the query**.
 
-### 5.2. DTO projection: output chỉ chứa dữ liệu được phép
+### 5.2. DTO Projections: Output Contains Only Allowed Data
 
 ~~~java
 public record CustomerOrderView(
@@ -269,30 +269,30 @@ public record CustomerOrderView(
 }
 ~~~
 
-`CustomerOrderView` chỉ chứa những property đã duyệt. Không dùng `BeanUtils.copyProperties(entity, response)` hoặc serializer duyệt toàn bộ entity với blacklist `@JsonIgnore`: field mới thêm vào entity có thể vô tình xuất hiện trên wire.
+`CustomerOrderView` includes only approved properties. Avoid `BeanUtils.copyProperties(entity, response)` or serializers scanning the entire entity with a `@JsonIgnore` blacklist: newly added entity fields can accidentally appear on the wire.
 
-Support/customer nên có DTO/projection theo quyền. `?fields=fraudScore` chỉ được chọn field **đã cấp quyền**, không thể nâng quyền.
+Support and customers should have permission-specific DTOs/projections. `?fields=fraudScore` may only select **already-authorized** fields and cannot escalate permissions.
 
-## 6. Đọc dữ liệu: không lộ field qua các ngả phụ
+## 6. Reading Data: Do Not Leak Fields Through Side Paths
 
-Đừng chỉ kiểm GET detail:
+Do not check only GET detail:
 
-- **Pagination và search:** filter, sort hoặc thông báo lỗi không được để lộ giá trị private (ví dụ `sort=internalRiskScore`). Chỉ công bố các field filter/sort có quyền.
-- **Export/CSV/NDJSON:** dùng cùng read policy với JSON detail; export thường bị bỏ quên vì đi qua code khác.
-- **Cache và ETag:** cache theo principal/tenant nếu dữ liệu thay theo quyền; `Cache-Control: private` hoặc `no-store` theo độ nhạy. `Vary: Authorization` **không** thay cho chính sách cache cá nhân an toàn.
-- **Log, audit, trace:** không ghi raw request/response chứa PII, token, risk score; log sự kiện được phép với mã field/decision, không nhất thiết ghi giá trị.
-- **Error/validation:** không phản chiếu entity nội bộ, rejected value nhạy cảm hoặc SQL/ORM message.
-- **OpenAPI và SDK:** schema public không chứa field server-only; test generated clients không tự serialize nguyên entity.
+- **Pagination and search:** filters, sorts, or error messages must not expose private values (e.g., `sort=internalRiskScore`). Expose only authorized filter/sort fields.
+- **Export/CSV/NDJSON:** apply the same read policy as JSON detail; exports are often missed because they run through separate code paths.
+- **Cache and ETag:** key caches by principal/tenant when data varies by permission; use `Cache-Control: private` or `no-store` per sensitivity. `Vary: Authorization` **does not** replace a safe per-user caching policy.
+- **Logs, audits, traces:** do not record raw requests/responses containing PII, tokens, or risk scores; log authorized events with field/decision codes without necessarily logging values.
+- **Errors/validation:** do not reflect internal entities, sensitive rejected values, or SQL/ORM messages.
+- **OpenAPI and SDKs:** public schemas must omit server-only fields; test that generated clients do not serialize whole entities automatically.
 
-`200 OK` nhưng lộ `internalRiskScore` vẫn là lỗi bảo mật.
+`200 OK` that leaks `internalRiskScore` is still a security vulnerability.
 
-## 7. PATCH và nested object: kiểm mọi field trước khi thay đổi
+## 7. PATCH and Nested Objects: Validate Every Field Before Mutating
 
-JSON Merge Patch (RFC 7396) dùng **vắng mặt** để giữ nguyên, **giá trị mới** để thay, `null` để xóa property và merge đệ quy với object lồng nhau.
+JSON Merge Patch (RFC 7396) uses **absence** to preserve, **new value** to replace, `null` to delete a property, and recursive merging for nested objects.
 
-Endpoint này giới hạn Merge Patch vào **hai field top-level** `deliveryNote`/`shippingAddressId`; cấm nested object/array và mọi field server-owned. Đây là tập con có chủ đích, không phải engine RFC 7396 tổng quát.
+This endpoint restricts Merge Patch to **two top-level fields** (`deliveryNote`/`shippingAddressId`), forbidding nested objects/arrays and all server-owned fields. This is an intentional subset, not a general-purpose RFC 7396 engine.
 
-### 7.1. Kiểm tra toàn bộ input trước khi đụng entity
+### 7.1. Validate All Input Before Touching the Entity
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -319,8 +319,8 @@ final class CustomerPatchParser {
         while (fields.hasNext()) {
             String field = fields.next();
             if (!ALLOWED.contains(field)) {
-                // Cả field chưa biết lẫn field cấm đều bị từ chối,
-                // không công bố chi tiết quyền nội bộ.
+                // Both unknown and forbidden fields are rejected,
+                // without disclosing internal permission details.
                 throw new InvalidPatchException(
                     "Unsupported patch property");
             }
@@ -354,11 +354,11 @@ class InvalidPatchException extends RuntimeException {
 }
 ~~~
 
-Parser **kiểm tất cả field trước khi mutate**; bật duplicate-key detection nếu cần để các tầng không hiểu khác nhau về cùng một property.
+The parser **validates all fields before mutating**; enable duplicate-key detection if needed so layers do not interpret the same property differently.
 
-`@JsonIgnoreProperties(ignoreUnknown=true)` có thể nuốt field cấm. Chọn **400** cho property không hỗ trợ, **403** cho thiếu quyền trên property đã biết nếu contract chọn, không lộ field bí mật.
+`@JsonIgnoreProperties(ignoreUnknown=true)` can silently swallow forbidden fields. Use **400** for unsupported properties or **403** for lacking permission on known properties if the contract chooses, without leaking secret fields.
 
-### 7.2. Service kiểm object, field, trạng thái và quan hệ
+### 7.2. Service Checks Object, Field, State, and Relationships
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -387,7 +387,7 @@ public class OrderApplicationService {
     @Transactional
     public CustomerOrderView patchCustomerEditable(
             String tenant, String user, String id, JsonNode body) {
-        // Validate toàn bộ shape và field trước khi mutate.
+        // Validate full shape and fields before mutating.
         AllowedPatch p = CustomerPatchParser.parse(body);
         OrderEntity order = authorizedCustomerOrder(
             tenant, user, id);
@@ -405,13 +405,13 @@ public class OrderApplicationService {
         }
 
         if (p.hasDeliveryNote()) {
-            // null theo contract nghĩa là xóa ghi chú.
+            // null per contract means clearing the note.
             order.setDeliveryNote(p.deliveryNote());
         }
         if (p.hasAddress()) {
             order.setShippingAddressId(p.addressId());
         }
-        // JPA dirty checking sẽ persist khi transaction commit.
+        // JPA dirty checking persists changes on transaction commit.
         return CustomerOrderView.from(order);
     }
 
@@ -430,29 +430,29 @@ class OrderNotFoundException extends RuntimeException {}
 class OrderStateConflictException extends RuntimeException {}
 ~~~
 
-Các entity/repository là skeleton. Service chỉ gán hai field rõ ràng, không `entityManager.merge(requestBody)`; địa chỉ phải đúng tenant và owner.
+The entities/repositories are skeletons. The service assigns only two explicit fields rather than calling `entityManager.merge(requestBody)`; the address must belong to the same tenant and owner.
 
-`@Transactional` rollback khi validation/auth ném runtime exception, **không tự kiểm quyền hoặc chống lost update**. Dùng JPA `@Version`; nếu có `If-Match`, đối chiếu validator trong transaction và xử lý xung đột cả lúc flush/commit.
+`@Transactional` rolls back when validation/auth throws a runtime exception, **it does not check permissions or prevent lost updates on its own**. Use JPA `@Version`; if `If-Match` is present, verify the validator inside the transaction and handle conflicts at flush/commit as well.
 
-### 7.3. PUT, JSON Patch và nested fields
+### 7.3. PUT, JSON Patch, and Nested Fields
 
-Chọn cơ chế cập nhật và validate đúng ngữ nghĩa:
+Choose an update mechanism and validate with accurate semantics:
 
-| Định dạng hoặc cách ghi | Rủi ro | Thiết kế an toàn |
+| Format or write method | Risk | Safe design |
 |---|---|---|
-| `PUT` toàn resource JSON | Client gửi cả field server-owned | Cung cấp representation cập nhật riêng; từ chối field cấm, định nghĩa rõ full replacement |
-| JSON Merge Patch | `null` xóa field; nested object bị merge | Allowlist **đường dẫn** được sửa, schema từng field, quyền tại thời điểm commit |
-| JSON Patch `application/json-patch+json` | `op=move/copy`, `path`, `from` hoặc index array đi qua field nhạy cảm | Validate từng operation và cả source/destination; canonicalize JSON Pointer trước authorization |
-| Form/query binding | Binder tự bind property nested hoặc collection | Chỉ bind vào DTO cụ thể và giới hạn tên field |
-| Mapping DTO → entity | Mapper tự động thêm field mới sau refactor | Chỉ mapping field được phê duyệt, test regression |
+| Full-resource JSON `PUT` | Client sends server-owned fields as well | Provide a dedicated update representation; reject forbidden fields, define full replacement clearly |
+| JSON Merge Patch | `null` deletes fields; nested objects merge | Allowlist editable **paths**, per-field schemas, permissions at commit time |
+| JSON Patch `application/json-patch+json` | `op=move/copy`, `path`, `from`, or array index traverses sensitive fields | Validate every operation plus both source/destination; canonicalize JSON Pointers before authorization |
+| Form/query binding | Binder automatically binds nested properties or collections | Bind only to specific DTOs and restrict field names |
+| DTO → entity mapping | Mapper automatically picks up new fields after refactoring | Map only approved fields, add regression tests |
 
-JSON Patch không dùng `path.startsWith("/deliveryNote")` vì khớp nhầm `/deliveryNoteInternal`. Parse JSON Pointer (`~0`/`~1`), so từng đoạn và kiểm cả `path/from`, kể cả `move/copy` và array path như `/roles/0`.
+For JSON Patch, never use `path.startsWith("/deliveryNote")` because it accidentally matches `/deliveryNoteInternal`. Parse JSON Pointers (`~0`/`~1`), compare segments, and check both `path/from`, including `move/copy` and array paths like `/roles/0`.
 
-Validate **invariant toàn document** sau patch, không chỉ field đơn lẻ.
+Validate **whole-document invariants** after patching, not just individual fields.
 
-## 8. Quyền theo field không chỉ là role: ABAC, state và purpose
+## 8. Field Permissions Are More Than Roles: ABAC, State, and Purpose
 
-RBAC cho `orders.read/write` là điều kiện đầu; property nhạy cảm thường cần **ABAC** theo object và ngữ cảnh:
+RBAC for `orders.read/write` is only the first requirement; sensitive properties often require **ABAC** based on object and context:
 
 ~~~text
 allow(customer, UPDATE, order.deliveryNote)
@@ -466,46 +466,46 @@ allow(support, READ, order.internalComment)
   and support.hasPrivilege("orders.internal.read")
 ~~~
 
-`ADMIN` không luôn có quyền với mọi mục đích. Đặt policy trong service/component tái sử dụng giữa REST, batch, message consumer và export.
+`ADMIN` does not automatically have permission for every purpose. Place policies in reusable services/components shared across REST, batch, message consumers, and exports.
 
-Chỉ dùng `@JsonView` để che property vẫn có thể lấy/log dữ liệu trái quyền ở tầng khác. Với dữ liệu nhạy cảm, chọn DB projection tối thiểu; field mới mặc định **không đọc/ghi**.
+Relying solely on `@JsonView` to hide properties still allows unauthorized data to be fetched/logged in other layers. For sensitive data, choose minimal DB projections; new fields default to **unreadable/unwritable**.
 
-### 8.1. Lỗi TOCTOU và phiên bản tài nguyên
+### 8.1. TOCTOU Flaws and Resource Versions
 
-Nếu state đổi từ `DRAFT` sang `SHIPPED` giữa check và write, cần optimistic locking:
+If state changes from `DRAFT` to `SHIPPED` between check and write, optimistic locking is required:
 
 ~~~java
 @jakarta.persistence.Version
 private Long version;
 ~~~
 
-Client cũng có thể gửi HTTP precondition:
+Clients can also send HTTP preconditions:
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
 If-Match: "order-42-v7"
 Content-Type: application/merge-patch+json
 
-{"deliveryNote":"Giao cổng phía Đông"}
+{"deliveryNote":"Deliver at East Gate"}
 ~~~
 
-ETag sai → **412**; thiếu precondition bắt buộc → **428**. `@Version`/ETag phải nhất quán; lỗi commit phải rollback, không retry bằng cách bỏ qua quyền/state.
+Mismatched ETag → **412**; missing required precondition → **428**. `@Version`/ETag must stay consistent; commit failures must roll back and never retry by bypassing permission/state checks.
 
-## 9. HTTP response khi field hoặc quyền không hợp lệ
+## 9. HTTP Responses When Fields or Permissions Are Invalid
 
-| Tình huống | Status điển hình | Lưu ý |
+| Scenario | Typical status | Notes |
 |---|---|---|
-| Chưa xác thực/token không hợp lệ | `401 Unauthorized` | Qua security entry point, challenge phù hợp |
-| Thiếu scope/action privilege | `403 Forbidden` | Không tự retry bằng token khác |
-| Object không tồn tại hoặc không được tiết lộ | `404 Not Found` | Cùng thông điệp cho cross-tenant nếu policy chọn |
-| Body JSON malformed / field không hỗ trợ / sai kiểu | `400 Bad Request` | Không silent ignore |
-| Property đã biết nhưng caller không được ghi | `403` hoặc `400` theo policy | Không lộ metadata nhạy cảm |
-| Object đang ở trạng thái không cho sửa | `409 Conflict` | GET lại trạng thái, không tự ép update |
-| Field đúng kiểu nhưng vi phạm domain invariant | `422 Unprocessable Content` nếu API chọn | Contract phải thống nhất |
-| `If-Match` stale / thiếu | `412` / `428` | Không ghi đè phiên bản mới |
-| Lỗi DB, mapper, bug không mong đợi | `500` hoặc `503` | Không phơi SQL/stack trace |
+| Unauthenticated / invalid token | `401 Unauthorized` | Via security entry point, appropriate challenge |
+| Missing scope / action privilege | `403 Forbidden` | Do not retry automatically with another token |
+| Object does not exist or is undisclosed | `404 Not Found` | Same message for cross-tenant if policy chooses |
+| Malformed JSON / unsupported field / wrong type | `400 Bad Request` | Never silently ignore |
+| Known property but caller cannot write it | `403` or `400` per policy | Do not leak sensitive metadata |
+| Object is in a state that disallows editing | `409 Conflict` | GET latest state, do not force update |
+| Valid field type but violates domain invariant | `422 Unprocessable Content` if API chooses | Contract must be consistent |
+| Stale / missing `If-Match` | `412` / `428` | Do not overwrite newer version |
+| DB, mapper, or unexpected bug | `500` or `503` | Never expose SQL/stack traces |
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -517,13 +517,13 @@ Cache-Control: no-store
   "title": "Invalid patch document",
   "status": 400,
   "code": "INVALID_PATCH",
-  "detail": "Yêu cầu chứa thuộc tính không được hỗ trợ."
+  "detail": "Request contains an unsupported property."
 }
 ~~~
 
-Ứng dụng có thể dùng `@RestControllerAdvice`/`@ExceptionHandler` để map `InvalidPatchException` → 400, `OrderNotFoundException` → 404 và `OrderStateConflictException` → 409. Problem Details (RFC 9457) giúp client xử lý `type/status/code`; không phản chiếu raw body, field private, rejected value hoặc exception stack. Với 401/403 ở Spring Security filter, cần cấu hình error handler thích hợp — advice MVC không bảo đảm bắt lỗi phát sinh trước `DispatcherServlet`.
+Applications can use `@RestControllerAdvice`/`@ExceptionHandler` to map `InvalidPatchException` → 400, `OrderNotFoundException` → 404, and `OrderStateConflictException` → 409. Problem Details (RFC 9457) helps clients handle `type/status/code`; never echo raw bodies, private fields, sensitive rejected values, or exception stacks. For 401/403 in Spring Security filters, configure appropriate error handlers—MVC advice is not guaranteed to catch errors raised before `DispatcherServlet`.
 
-## 10. OpenAPI 3.1: mô tả input cho phép và output công khai
+## 10. OpenAPI 3.1: Documenting Allowed Inputs and Public Outputs
 
 ~~~yaml
 openapi: 3.1.0
@@ -539,14 +539,14 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200':
-          description: Thông tin đơn cho customer được phép xem
+          description: Order information visible to customer
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CustomerOrder'}
-        '404': {description: Không tìm thấy hoặc không được công bố}
+        '404': {description: Not found or not disclosed}
     patch:
       security: [{bearerAuth: []}]
-      summary: Chỉ sửa ghi chú và địa chỉ khi đơn ở DRAFT
+      summary: Edit only deliveryNote and shippingAddressId while order is DRAFT
       requestBody:
         required: true
         content:
@@ -554,15 +554,15 @@ paths:
             schema: {$ref: '#/components/schemas/CustomerPatch'}
       responses:
         '200':
-          description: Cập nhật thành công
+          description: Update succeeded
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CustomerOrder'}
-        '400': {description: JSON, kiểu hoặc property không hợp lệ}
-        '403': {description: Thiếu quyền thao tác}
-        '404': {description: Đơn hoặc địa chỉ không được phép truy cập}
-        '409': {description: Trạng thái đơn không cho sửa}
-        '412': {description: Precondition không còn khớp, nếu áp dụng}
+        '400': {description: Invalid JSON, type, or property}
+        '403': {description: Missing operation permission}
+        '404': {description: Order or address not accessible}
+        '409': {description: Order state does not allow editing}
+        '412': {description: Precondition no longer matches, if applicable}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
@@ -575,11 +575,11 @@ components:
         deliveryNote:
           type: [string, 'null']
           maxLength: 500
-          description: Null để xóa ghi chú
+          description: Null to clear delivery note
         shippingAddressId:
           type: string
           minLength: 1
-          description: Phải thuộc cùng tenant và owner
+          description: Must belong to same tenant and owner
     CustomerOrder:
       type: object
       required: [id, status, totalAmount]
@@ -591,31 +591,31 @@ components:
         shippingAddressId: {type: string}
 ~~~
 
-`additionalProperties: false`/`minProperties: 1` khớp parser allowlist. OpenAPI `readOnly` chỉ là annotation, **không thực thi quyền**.
+`additionalProperties: false`/`minProperties: 1` match the allowlist parser. OpenAPI `readOnly` is only an annotation and **does not enforce permissions**.
 
-## 11. Kiểm thử quyền theo field ở HTTP và database
+## 11. Testing Field-Level Permissions at HTTP and Database Layers
 
-Test phải chứng minh **không đổi DB khi bị từ chối**, không lộ output và không có bypass qua nested/alternate endpoint.
+Tests must prove **the DB does not change when rejected**, output does not leak, and no bypass exists via nested/alternate endpoints.
 
-| Input / hành vi | Kỳ vọng |
+| Input / behavior | Expected |
 |---|---|
-| Customer sửa `deliveryNote` trên đơn DRAFT của mình | 200; chỉ note thay đổi |
-| Body chứa `deliveryNote` và `totalAmount=1` | 400; **không** cập nhật cả note |
-| Gửi `status=PAID`, `tenantId=tenant_other` hoặc `internalRiskScore` | 400; database không đổi |
-| Gửi `shippingAddressId` của chủ sở hữu khác | 404/403 theo policy; không đổi FK |
-| Sửa đơn của tenant hoặc owner khác | 404/403 theo policy; không lộ đơn |
-| Đơn đã SHIPPED nhưng patch note hợp lệ | 409; không ghi |
-| `deliveryNote:null` | Xóa note; không xóa field khác |
-| `shippingAddressId:null` hoặc nested object | 400, không sửa |
-| JSON object có duplicate keys khác giá trị | Từ chối hoặc có parser policy nhất quán, không phụ thuộc thứ tự parser |
-| GET đơn có `internalRiskScore` trong entity | JSON **không chứa** property đó |
-| `?fields=internalRiskScore` hoặc export/CSV | Không nâng quyền đọc |
-| Thiếu token, thiếu scope, token tenant khác | 401/403/404 thích hợp, không gọi mutation |
-| Hai lần PATCH cạnh tranh, ETag stale | Không có lost update; 412 khi hợp đồng dùng `If-Match` |
+| Customer edits `deliveryNote` on own DRAFT order | 200; only note changes |
+| Body contains `deliveryNote` and `totalAmount=1` | 400; **not even** the note is updated |
+| Sends `status=PAID`, `tenantId=tenant_other`, or `internalRiskScore` | 400; database unchanged |
+| Sends `shippingAddressId` of another owner | 404/403 per policy; FK unchanged |
+| Edits order of another tenant or owner | 404/403 per policy; order not disclosed |
+| Order already SHIPPED with valid note patch | 409; no write |
+| `deliveryNote:null` | Clears note; other fields unchanged |
+| `shippingAddressId:null` or nested object | 400, no edit |
+| JSON object with duplicate keys having different values | Rejected or consistent parser policy, independent of parser ordering |
+| GET order containing `internalRiskScore` in entity | JSON **does not contain** that property |
+| `?fields=internalRiskScore` or export/CSV | Cannot escalate read permissions |
+| Missing token, missing scope, other-tenant token | Appropriate 401/403/404, no mutation invoked |
+| Two competing PATCH requests, stale ETag | No lost update; 412 when contract uses `If-Match` |
 
-### 11.1. MockMvc với JWT test principal
+### 11.1. MockMvc with a JWT Test Principal
 
-Các assertion sau giả định `@SpringBootTest`/`@AutoConfigureMockMvc` đã dựng app, test security dùng `spring-security-test`, và có fixture đơn `ord_42` thuộc `user_1`/`tenant_a`. Đây là snippet kiểm thử, không tự tạo fixture hay `@Version`:
+The following assertions assume `@SpringBootTest`/`@AutoConfigureMockMvc` boots the app, test security uses `spring-security-test`, and a fixture order `ord_42` belongs to `user_1`/`tenant_a`. This is a test snippet and does not create fixtures or `@Version` by itself:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -630,39 +630,39 @@ mockMvc.perform(patch("/v1/orders/ord_42")
         .contentType("application/merge-patch+json")
         .accept("application/json")
         .content("""
-            {"deliveryNote":"Hợp lệ","totalAmount":"1"}
+            {"deliveryNote":"Valid","totalAmount":"1"}
             """))
     .andExpect(status().isBadRequest());
 
-// Đọc lại DB bằng repository ở integration test:
+// Re-read DB via repository in integration test:
 // assertEquals("250000", order.getTotalAmount().toPlainString());
-// assertEquals("Ghi chú cũ", order.getDeliveryNote());
+// assertEquals("Old note", order.getDeliveryNote());
 ~~~
 
-Mock service **không chứng minh** authorization/rollback. Dùng integration test service thật và DB cho tenant/FK, optimistic locking; `@WebMvcTest` chỉ xác minh HTTP/security slice.
+Mocking services **does not prove** authorization/rollback. Use real service and DB integration tests for tenant/FK checks and optimistic locking; `@WebMvcTest` only verifies the HTTP/security slice.
 
-### 11.2. Fuzz input có cấu trúc
+### 11.2. Fuzzing Structured Input
 
-Kiểm thử thêm các dạng tấn công: tên field khác chữ hoa/thường, field lồng như `{"payment":{"status":"PAID"}}`, array chứa ID liên kết trái quyền, string quá dài, unknown property, JSON Pointer với escape `~0`/`~1`, null và duplicate keys. Đừng chỉ viết một test `"isAdmin": true`; một refactor tự động thêm field vào DTO có thể mở lỗ hổng mới mà test cũ không phát hiện.
+Also test attack patterns such as: differently cased field names, nested fields like `{"payment":{"status":"PAID"}}`, arrays containing unauthorized link IDs, overly long strings, unknown properties, JSON Pointers with `~0`/`~1` escapes, nulls, and duplicate keys. Do not write only a single `"isAdmin": true` test; a refactor that automatically adds a field to a DTO can open a new vulnerability missed by old tests.
 
-## 12. Bài thực hành: khóa quyền ở thuộc tính của API
+## 12. Practice Lab: Locking Down Permissions at API Properties
 
-**Bối cảnh:** API `/v1/accounts/{id}` cho customer đổi `displayName` và `phone`. Entity còn `role`, `tenantId`, `creditLimit`, `isVerified`, `passwordHash`. Nhân viên support chỉ được xem số điện thoại của tài khoản được giao xử lý; chỉ workflow nghiệp vụ nội bộ được đổi `creditLimit`.
+**Context:** API `/v1/accounts/{id}` allows customers to change `displayName` and `phone`. The entity also has `role`, `tenantId`, `creditLimit`, `isVerified`, and `passwordHash`. Support staff may only view the phone number of assigned accounts; only internal business workflows may change `creditLimit`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập ma trận quyền **đọc/ghi** theo customer, support, internal service và trạng thái tài khoản.
-2. Thiết kế request DTO create/update và response DTO riêng; không trả `passwordHash`, không bind `role/creditLimit`.
-3. Viết `PATCH` chỉ cho `displayName`/`phone`, xác định semantics của null/vắng mặt và kiểm nested field.
-4. Thực thi kiểm tenant/owner/assignment ở service, không lấy tenant từ JSON.
-5. Chọn HTTP status khi input field cấm, caller ngoài tenant, không đủ quyền và state conflict; dùng Problem Details an toàn.
-6. Tài liệu hóa OpenAPI 3.1 (`additionalProperties: false`, request vs response) nhưng không coi schema là authorization.
-7. Viết tối thiểu mười test HTTP/database, gồm over-posting hợp lệ+cấm cùng body, cross-tenant reference, serialization leak và concurrent update.
+1. Build a **read/write** permission matrix across customer, support, internal service, and account state.
+2. Design separate create/update request DTOs and response DTOs; never return `passwordHash` and never bind `role/creditLimit`.
+3. Write `PATCH` allowing only `displayName`/`phone`, define null/absent semantics, and check nested fields.
+4. Enforce tenant/owner/assignment checks in the service, never taking tenant from JSON.
+5. Choose HTTP status codes for forbidden field inputs, cross-tenant callers, insufficient permissions, and state conflicts; use safe Problem Details.
+6. Document in OpenAPI 3.1 (`additionalProperties: false`, request vs. response) without treating schemas as authorization.
+7. Write at least ten HTTP/database tests, including valid+forbidden over-posting in one body, cross-tenant references, serialization leaks, and concurrent updates.
 
-**Tiêu chí đạt:** field hợp lệ sửa được, property nhạy cảm không đọc/ghi được, request lỗi không cập nhật từng phần; thêm field entity không mở quyền.
+**Acceptance criteria:** valid fields are editable, sensitive properties cannot be read/written, failing requests do not partially update; adding an entity field does not open permissions.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Có quyền trên resource không đồng nghĩa có quyền trên mọi field.** Chống mass assignment và rò property bằng **DTO allowlist/projection, kiểm tenant/owner/field/state tại service và transaction**.
+**Permission on a resource does not imply permission on every field.** Prevent mass assignment and property leaks using **DTO allowlists/projections and service/transaction checks for tenant, owner, field, and state**.
 
-Frontend, `@JsonIgnore`, OpenAPI `readOnly` hay scope tổng quát không thay authorization server. Chứng minh bằng **HTTP/database tests** cho nested payload, field mới, concurrency và export.
+Frontends, `@JsonIgnore`, OpenAPI `readOnly`, or broad scopes do not replace server-side authorization. Prove safety with **HTTP/database tests** covering nested payloads, new fields, concurrency, and exports.

@@ -1,29 +1,29 @@
-# Xử lý xung đột khai báo và phân quyền configure
+# Handling Declaration Conflicts and Configure Permissions
 
-Một ứng dụng **Spring Boot** có thể đăng nhập RabbitMQ thành công nhưng vẫn không gửi hoặc nhận được thông điệp. Hai nguyên nhân đặc biệt thường gặp là **xung đột khi khai báo topology** và **thiếu quyền cấu hình tài nguyên**:
+A **Spring Boot** application may log into RabbitMQ successfully yet still fail to send or receive messages. Two especially common causes are **topology declaration conflicts** and **missing resource configuration permissions**:
 
-- Broker đã có queue `orders.created` với `durable=true`, nhưng bản triển khai mới khai báo cùng tên với `durable=false`. RabbitMQ trả về `406 PRECONDITION_FAILED` và đóng **channel** chứa lệnh khai báo.
-- Ứng dụng đăng nhập bằng một tài khoản chỉ được `read` từ queue, nhưng `RabbitAdmin` cố khai báo queue/exchange/binding. Broker trả về `403 ACCESS_REFUSED` cho lệnh thiếu quyền và đóng **channel** liên quan.
+- The broker already has queue `orders.created` with `durable=true`, while a new deployment declares the same name with `durable=false`. RabbitMQ returns `406 PRECONDITION_FAILED` and closes the **channel** carrying the declaration command.
+- The application logs in with an account permitted only to `read` from a queue, yet `RabbitAdmin` attempts to declare the queue/exchange/binding. The broker returns `403 ACCESS_REFUSED` for the unauthorized command and closes the associated **channel**.
 
-Đây là hai lỗi khác nhau. Xung đột cần **thống nhất mô tả tài nguyên**, còn thiếu quyền cần **điều chỉnh trách nhiệm provisioning hoặc quyền của tài khoản**. Tự xóa queue, retry vô hạn hay bật chế độ bỏ qua tất cả ngoại lệ có thể làm hệ thống không nhận thông điệp mà không dễ phát hiện.
+These are two distinct errors. A conflict requires **reconciling resource definitions**, whereas missing permissions require **adjusting provisioning responsibilities or account permissions**. Deleting queues automatically, retrying endlessly, or enabling modes that ignore all exceptions can leave the system silently failing to receive messages.
 
-Bài thuộc chương **Spring Boot và topology** của module RabbitMQ. Kiến thức áp dụng cho hệ thống nhắn tin bất đồng bộ sử dụng exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry và DLQ qua **Spring AMQP / AMQP 0-9-1** với `spring-boot-starter-rabbitmq`.
+This lesson belongs to the **Spring Boot and topology** chapter of the RabbitMQ module. The knowledge applies to asynchronous messaging systems using exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, and DLQs over **Spring AMQP / AMQP 0-9-1** with `spring-boot-starter-rabbitmq`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả thời điểm `RabbitAdmin` khai báo exchange, queue và binding, kể cả khi ứng dụng khởi động và kết nối lại.
-2. Nhận diện `PRECONDITION_FAILED - inequivalent arg`, `ACCESS_REFUSED` và `NOT_FOUND` từ log, xác định lệnh AMQP bị lỗi.
-3. Phân biệt thuộc tính khai báo bất biến, optional queue arguments và những tham số có thể đổi qua policy.
-4. Ánh xạ chính xác các quyền `configure`, `write` và `read` cho `exchange.declare`, `queue.declare`, `queue.bind`, publish và consume.
-5. Tách **provisioning topology** khỏi tài khoản producer/consumer chỉ cần quyền runtime.
-6. Kiểm soát `RabbitAdmin` bằng `spring.rabbitmq.dynamic`, `setIgnoreDeclarationExceptions`, `setShouldDeclare` và theo dõi `DeclarationExceptionEvent`.
-7. Khắc phục xung đột an toàn qua thay đổi cấu hình, policy hoặc tạo tài nguyên phiên bản mới; kiểm tra lại sau khi sửa.
+1. Describe when `RabbitAdmin` declares exchanges, queues, and bindings, including at application startup and on reconnection.
+2. Recognize `PRECONDITION_FAILED - inequivalent arg`, `ACCESS_REFUSED`, and `NOT_FOUND` in logs and identify which AMQP command failed.
+3. Distinguish immutable declaration properties, optional queue arguments, and parameters changeable via policy.
+4. Accurately map `configure`, `write`, and `read` permissions to `exchange.declare`, `queue.declare`, `queue.bind`, publish, and consume.
+5. Separate **topology provisioning** from producer/consumer accounts that only need runtime permissions.
+6. Control `RabbitAdmin` using `spring.rabbitmq.dynamic`, `setIgnoreDeclarationExceptions`, `setShouldDeclare`, and listen for `DeclarationExceptionEvent`.
+7. Safely resolve conflicts via configuration updates, policies, or versioned resources, and re-verify after fixing.
 
-## 2. Topology của một ứng dụng Spring Boot được khai báo thế nào?
+## 2. How Is a Spring Boot Application's Topology Declared?
 
-Trong Spring AMQP, bạn thường khai báo các bean `Exchange`, `Queue`, `Binding`. `RabbitAdmin` phát lệnh AMQP 0-9-1 tới broker để tạo những tài nguyên này trong **virtual host** được cấu hình trên connection.
+In Spring AMQP, you typically declare `Exchange`, `Queue`, and `Binding` beans. `RabbitAdmin` issues AMQP 0-9-1 commands to the broker to create those resources inside the **virtual host** configured on the connection.
 
 ```mermaid
 flowchart LR
@@ -39,14 +39,14 @@ flowchart LR
     R --> C["@RabbitListener / RabbitTemplate"]
 ```
 
-Theo cấu hình chuẩn Spring Boot:
+Under standard Spring Boot configuration:
 
-- `spring.rabbitmq.dynamic=true` (mặc định) cho phép Boot tạo bean `AmqpAdmin`; triển khai RabbitMQ tương ứng là `RabbitAdmin`.
-- Với `CachingConnectionFactory` dùng cache mode `CHANNEL`, auto-declaration qua `RabbitAdmin` diễn ra **khi connection đầu tiên được mở** (lazy), không nhất thiết ngay lúc tạo các bean.
-- Các bean `Exchange`, `Queue`, `Binding` và tập `Declarables` được tìm trong `ApplicationContext`; admin có thể khai báo lại sau khi connection phục hồi.
-- `@RabbitListener(queues = "orders.created")` lắng nghe tên queue, nhưng không có nghĩa là ứng dụng luôn có quyền tạo queue đó. Các kiểu annotation tự tạo topology khác như `queuesToDeclare` hoặc `bindings` có ngữ nghĩa riêng và cũng cần quyền tương ứng.
+- `spring.rabbitmq.dynamic=true` (default) lets Boot create an `AmqpAdmin` bean; the RabbitMQ implementation is `RabbitAdmin`.
+- With `CachingConnectionFactory` using `CHANNEL` cache mode, auto-declaration via `RabbitAdmin` happens **when the first connection opens** (lazily), not necessarily immediately when the beans are instantiated.
+- `Exchange`, `Queue`, `Binding`, and `Declarables` beans are discovered in the `ApplicationContext`; the admin can redeclare them after connection recovery.
+- `@RabbitListener(queues = "orders.created")` listens on that queue name, but does not mean the application always has permission to create that queue. Other annotation forms that auto-create topology, such as `queuesToDeclare` or `bindings`, have their own semantics and likewise require corresponding permissions.
 
-Ví dụ topology có thể chạy với tài khoản được cấp đủ quyền:
+Example topology runnable with an account granted sufficient permissions:
 
 ```java
 package example.orders;
@@ -83,35 +83,35 @@ public class OrdersTopology {
 }
 ```
 
-Ví dụ này tạo **durable direct exchange** `orders.events`, **durable queue** `orders.created` và binding có routing key `created`. Khi các tài nguyên đã có và **thuộc tính tương đương**, gọi declare lần nữa là hợp lệ; đây là tính chất cần thiết khi nhiều instance của cùng ứng dụng khởi động.
+This example creates a **durable direct exchange** `orders.events`, a **durable queue** `orders.created`, and a binding with routing key `created`. When the resources already exist with **equivalent attributes**, calling declare again is valid; this property is essential when multiple instances of the same application start up.
 
-## 3. Xung đột khai báo: broker so sánh thuộc tính như thế nào?
+## 3. Declaration Conflicts: How Does the Broker Compare Attributes?
 
-Khi client gửi `queue.declare`, RabbitMQ:
+When a client sends `queue.declare`, RabbitMQ:
 
-1. Tạo queue nếu tên đó chưa tồn tại trong vhost và client có quyền.
-2. Nếu queue đã tồn tại, kiểm tra những thuộc tính/arguments cần **tương đương** với khai báo mới.
-3. Nếu tương đương, trả thành công mà không tạo queue khác.
-4. Nếu không tương đương, trả `406 PRECONDITION_FAILED` với thông tin như `inequivalent arg 'durable'` hoặc `inequivalent arg 'x-message-ttl'` rồi đóng channel.
+1. Creates the queue if that name does not yet exist in the vhost and the client has permission.
+2. If the queue already exists, checks whether the required properties/arguments are **equivalent** to the new declaration.
+3. If equivalent, succeeds without creating another queue.
+4. If not equivalent, returns `406 PRECONDITION_FAILED` with details such as `inequivalent arg 'durable'` or `inequivalent arg 'x-message-ttl'` and closes the channel.
 
-Exchange cũng có kiểm tra tương đương, ví dụ không thể khai báo cùng tên một lần là `direct`, lần sau thành `topic` mà coi đây là cùng một exchange.
+Exchanges undergo equivalence checks too—for instance, you cannot declare the same name once as `direct` and later as `topic` and expect them to be treated as the same exchange.
 
-| Thuộc tính | Ví dụ xung đột | Cách khắc phục |
+| Attribute | Conflict example | Resolution |
 |---|---|---|
-| `durable` của queue | Trên broker `true`; code mới `false` | Sửa code khớp broker hoặc tạo queue mới có tên khác |
-| `auto-delete` của queue | Broker `false`; code mới `true` | Làm rõ vòng đời mong muốn, thống nhất cấu hình |
-| `exclusive` của queue | Hai connection tranh cùng một queue exclusive | Dùng queue phục vụ đúng vòng đời connection hoặc queue chung không exclusive |
-| `x-queue-type` | Broker là `quorum`, code yêu cầu `classic` | Không thể đổi loại queue tại chỗ; thực hiện migration |
-| `x-message-ttl` | Broker không có TTL, code thêm TTL cứng bằng x-argument | Xem xét policy hoặc migration cấu hình |
-| `x-max-priority` | Số mức ưu tiên được khai báo khác nhau | Tạo queue mới nếu thay đổi bất biến là cần thiết |
-| Exchange `type` | Broker `direct`, code `topic` | Đổi lại code hoặc tạo exchange phiên bản mới |
-| Exchange `durable` / `auto-delete` | Hai service dùng cùng tên với cấu hình khác nhau | Thống nhất contract khai báo giữa các service |
+| Queue `durable` | Broker has `true`; new code has `false` | Update code to match broker or create a new queue with a different name |
+| Queue `auto-delete` | Broker has `false`; new code has `true` | Clarify desired lifecycle and align configuration |
+| Queue `exclusive` | Two connections compete over the same exclusive queue | Use a connection-scoped queue or a shared non-exclusive queue |
+| `x-queue-type` | Broker has `quorum`; code requests `classic` | Cannot change queue type in place; perform a migration |
+| `x-message-ttl` | Broker has no TTL; code hardcodes TTL via x-argument | Consider a policy or configuration migration |
+| `x-max-priority` | Declared priority levels differ | Create a new queue if an immutable change is required |
+| Exchange `type` | Broker has `direct`; code has `topic` | Revert code or create a new versioned exchange |
+| Exchange `durable` / `auto-delete` | Two services use the same name with different settings | Align the declaration contract across services |
 
-**Lưu ý về queue type:** RabbitMQ phiên bản mới có **default queue type (DQT)** và có thể cấu hình nới lỏng kiểm tra tương đương riêng cho queue type. Không dựa vào ngoại lệ này để coi `classic`, `quorum` và `stream` có thể đổi qua lại. **Loại queue hiện hữu vẫn bất biến**. Quy trình thay đổi loại queue là tạo queue khác và chuyển dữ liệu/consumer có kiểm soát.
+**Note on queue types:** Newer RabbitMQ versions support a **default queue type (DQT)** and may have specific equivalence-relaxation settings for queue type. Do not rely on such exceptions to treat `classic`, `quorum`, and `stream` as interchangeable. **An existing queue's type remains immutable.** Changing queue type means creating another queue and migrating data and consumers in a controlled way.
 
-### Đọc thông báo lỗi đúng trọng tâm
+### Reading Error Messages Focused on the Root Cause
 
-Một lỗi thường gặp có dạng:
+A common error looks like:
 
 ```text
 Shutdown Signal: channel error
@@ -122,19 +122,19 @@ received 'false' but current is 'true'
 class-id=50, method-id=10
 ```
 
-Các giá trị trong ví dụ chỉ để minh họa. Thông báo thực tế sẽ chỉ ra **queue/exchange nào**, vhost, thuộc tính nào và giá trị broker đang có. Ưu tiên trích xuất những dữ kiện này trước khi thay đổi Spring config.
+Values in this example are illustrative. Actual messages identify **which queue/exchange**, which vhost, which attribute, and what value the broker currently holds. Extract those facts before modifying Spring config.
 
-Đừng nhầm `406 PRECONDITION_FAILED` của khai báo topology với `406` do ACK trùng delivery tag hoặc các lỗi protocol khác: mã lỗi giống nhau nhưng **command, method-id và nội dung reply-text** khác nhau.
+Do not confuse topology declaration `406 PRECONDITION_FAILED` with `406` caused by acknowledging a duplicate delivery tag or other protocol errors: the code is the same, while the **command, `method-id`, and `reply-text` content** differ.
 
-### Channel bị đóng ảnh hưởng gì?
+### What Impact Does Closing the Channel Have?
 
-Lỗi khai báo tương đương ở mức channel sẽ khiến broker đóng **channel gây lỗi**, chứ không mặc định đóng toàn bộ TCP connection. Các thao tác publish/consume trên channel đó không còn hợp lệ. Trong Spring, lỗi có thể được bọc qua `AmqpIOException`, `AmqpConnectException`, `AmqpException` hoặc các exception liên quan tới listener/container, tùy đường gọi. Hãy xem **nested cause / ShutdownSignalException / reply-text** để tìm mã AMQP thật.
+A channel-level equivalence failure causes the broker to close **the offending channel**, rather than necessarily closing the entire TCP connection. Subsequent publish/consume calls on that channel are invalid. In Spring, the error may be wrapped in `AmqpIOException`, `AmqpConnectException`, `AmqpException`, or listener/container exceptions depending on the call path. Inspect the **nested cause / `ShutdownSignalException` / `reply-text`** to find the true AMQP code.
 
-Application có thể vẫn khởi động dù việc auto-declare thất bại ở một thời điểm, đặc biệt khi declaration được kích hoạt muộn. Chỉ thấy tiến trình Java còn sống hoặc health HTTP còn trả lời **không chứng minh topology đã đúng**.
+The application may still stay up even if auto-declaration failed at some point, especially when declaration is triggered lazily. Merely seeing the Java process alive or HTTP health checks responding **does not prove the topology is valid**.
 
-## 4. Vì sao thay đổi TTL hoặc DLX dễ gây xung đột?
+## 4. Why Do TTL or DLX Changes Easily Cause Conflicts?
 
-Các optional queue arguments có tiền tố `x-` thường được đặt trong code qua `QueueBuilder`:
+Optional queue arguments prefixed with `x-` are often set in code via `QueueBuilder`:
 
 ```java
 @Bean
@@ -146,21 +146,21 @@ Queue ordersQueue() {
 }
 ```
 
-Nếu queue `orders.created` đã tồn tại mà **không có các x-arguments tương ứng**, việc thay đổi khai báo theo đoạn mã này có thể gặp `inequivalent arg`. Cùng tên queue không có nghĩa RabbitMQ tự thêm hay thay optional arguments.
+If `orders.created` already exists **without those corresponding x-arguments**, changing the declaration to the snippet above can trigger `inequivalent arg`. Having the same queue name does not cause RabbitMQ to add or alter optional arguments automatically.
 
-Phân biệt hai nhóm:
+Distinguish two categories:
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Category | Examples | How to manage |
 |---|---|---|
-| Bất biến khi khai báo | `x-queue-type`, `x-max-priority` | Cần quyết định ngay khi tạo; đổi bằng migration |
-| Hỗ trợ cập nhật động bằng policy | Message TTL, queue length limit, DLX trong các trường hợp hỗ trợ | Ưu tiên policy cho cấu hình vận hành thay đổi theo môi trường |
+| Immutable upon declaration | `x-queue-type`, `x-max-priority` | Must be decided at creation time; change via migration |
+| Dynamically updatable via policy | Message TTL, queue length limit, DLX in supported cases | Prefer policies for operational settings that vary by environment |
 
-**Policy** của RabbitMQ giúp thay đổi cấu hình phù hợp cho nhiều queue mà không phải sửa x-arguments trong từng service. Đối với cùng một khóa cấu hình, thông thường **client-provided x-argument có độ ưu tiên cao hơn user policy**; operator policy có quy tắc ưu tiên/giới hạn riêng. Vì vậy nếu muốn quản lý TTL bằng policy, **đừng đồng thời hard-code `x-message-ttl` trong code** và kỳ vọng policy sẽ ghi đè nó.
+RabbitMQ **policies** let you adjust applicable settings across many queues without changing x-arguments in every service. For a given configuration key, **client-provided x-arguments normally take precedence over user policies**; operator policies have their own precedence and guardrail rules. Therefore, if you intend to manage TTL via policy, **do not simultaneously hardcode `x-message-ttl` in code** expecting the policy to override it.
 
-Ví dụ thiết lập TTL qua policy trong vhost `orders-dev`, chạy từ shell của container RabbitMQ:
+Example setting TTL via a policy in vhost `orders-dev`, run inside the RabbitMQ container shell:
 
 ```bash
-# Chạy các lệnh sau bên trong container RabbitMQ.
+# Run these commands inside the RabbitMQ container.
 rabbitmqctl set_policy \
   -p orders-dev orders-ttl \
   '^orders[.]created$' \
@@ -170,58 +170,58 @@ rabbitmqctl set_policy \
 rabbitmqctl list_policies -p orders-dev
 ```
 
-Ở đây `message-ttl` là **policy key**, khác `x-message-ttl` trong queue arguments. Nếu queue đã tồn tại mà một service trước đó khai báo TTL cứng, cần giải quyết nguồn cấu hình đó trước khi chuyển ownership sang policy.
+Here `message-ttl` is a **policy key**, distinct from `x-message-ttl` in queue arguments. If the queue already existed with a hardcoded TTL declared by a service earlier, resolve that configuration source before handing ownership over to a policy.
 
-> **Cẩn trọng với DLX:** Khi khai báo queue có `x-dead-letter-exchange`, ngoài quyền `configure` trên queue còn phải xét quyền `write` trên DLX và `read` trên queue theo kiểm tra quyền của RabbitMQ. Đừng chỉ cấp quyền read queue rồi thêm DLX trong Spring và kỳ vọng auto-declare thành công.
+> **Caution with DLX:** When declaring a queue with `x-dead-letter-exchange`, in addition to `configure` permission on the queue, RabbitMQ permission checks can also involve `write` on the DLX and `read` on the queue. Do not grant only `read` on a queue, add a DLX in Spring, and expect auto-declare to succeed.
 
-## 5. Phân quyền RabbitMQ: configure, write, read
+## 5. RabbitMQ Permissions: `configure`, `write`, `read`
 
-RabbitMQ kiểm soát quyền theo **user + virtual host + tên tài nguyên**. Mỗi user có ba regex riêng: `configure`, `write`, `read`. Những regex này được áp dụng cho tên exchange/queue của lệnh AMQP tương ứng, chứ không phải cho tên lớp Java hoặc routing key.
+RabbitMQ enforces permissions by **user + virtual host + resource name**. Each user has three distinct regexes: `configure`, `write`, and `read`. These regexes are evaluated against the exchange/queue names in the AMQP command, not against Java class names or routing keys.
 
-| Lệnh AMQP | configure | write | read |
+| AMQP command | configure | write | read |
 |---|---|---|---|
-| `exchange.declare("orders.events")` | Trên exchange `orders.events` | — | — |
-| `queue.declare("orders.created")` | Trên queue `orders.created` | — | — |
-| `queue.bind(queue, exchange, "created")` | — | Trên **queue đích** `orders.created` | Trên **exchange nguồn** `orders.events` |
-| `basic.publish(exchange, key, ...)` | — | Trên exchange được publish | — |
-| `basic.consume(queue, ...)` | — | — | Trên queue được consume |
-| `basic.get(queue)` | — | — | Trên queue |
-| `queue.delete(queue)` | Trên queue | — | — |
+| `exchange.declare("orders.events")` | On exchange `orders.events` | — | — |
+| `queue.declare("orders.created")` | On queue `orders.created` | — | — |
+| `queue.bind(queue, exchange, "created")` | — | On **destination queue** `orders.created` | On **source exchange** `orders.events` |
+| `basic.publish(exchange, key, ...)` | — | On target exchange being published to | — |
+| `basic.consume(queue, ...)` | — | — | On queue being consumed |
+| `basic.get(queue)` | — | — | On queue |
+| `queue.delete(queue)` | On queue | — | — |
 
-Với queue có DLX/alternate exchange hoặc các thuộc tính đặc biệt, có thêm kiểm tra quyền theo đối tượng phụ thuộc. Bảng này trình bày các lệnh phổ biến nhất để xác định quyền tối thiểu.
+For queues with DLX, alternate exchanges, or special attributes, additional permission checks apply to dependent objects. This table lists the most common commands for determining least-privilege permissions.
 
-**Một nhầm lẫn thường gặp:** với `queue.bind`, user cần **write trên queue đích và read trên exchange nguồn**; không phải write exchange và read queue như luồng publish/consume. Ngược lại, producer cần write exchange, consumer cần read queue.
+**A frequent point of confusion:** for `queue.bind`, the user needs **write on the destination queue and read on the source exchange**—not write on the exchange and read on the queue as in publish/consume flows. Conversely, producers need write on the exchange and consumers need read on the queue.
 
-### Passive declaration và các phiên bản RabbitMQ
+### Passive Declaration and RabbitMQ Versions
 
-Lệnh `queueDeclarePassive()` xác nhận queue có tồn tại, **không** tạo queue mới và không yêu cầu các thuộc tính cấu hình tương đương như active declare. Từ RabbitMQ **4.3.1**, passive declaration yêu cầu user có **ít nhất một quyền** trong `configure/write/read` đối với tài nguyên mục tiêu, trong khi active declaration cần `configure`. Phiên bản broker cũ hơn có thể có hành vi kiểm soát quyền khác; kiểm tra chính sách thực tế của phiên bản đang vận hành.
+The `queueDeclarePassive()` command verifies whether a queue exists; it **does not** create a new queue and does not check full attribute equivalence like active declare. As of RabbitMQ **4.3.1**, passive declaration requires the user to hold **at least one** of `configure/write/read` on the target resource, whereas active declaration requires `configure`. Older broker versions may enforce different permission checks; verify the exact behavior of the version you operate.
 
-Do đó, kiểm tra thụ động và khai báo topology là hai hành vi khác nhau. **Không tự cấp thêm quyền configure cho consumer chỉ vì cần kiểm tra queue tồn tại.**
+Thus, passive checking and topology declaration are distinct actions. **Do not grant extra `configure` permission to a consumer just to check if a queue exists.**
 
-## 6. Tạo vhost và ba tài khoản có trách nhiệm rõ ràng
+## 6. Creating a Vhost and Three Accounts with Clear Responsibilities
 
-Giả sử RabbitMQ có vhost `orders-dev`, exchange `orders.events` và queue `orders.created`. Một mô hình quyền phù hợp là:
+Suppose RabbitMQ has vhost `orders-dev`, exchange `orders.events`, and queue `orders.created`. A clean permission model is:
 
-| Vai trò | configure regex | write regex | read regex |
+| Role | configure regex | write regex | read regex |
 |---|---|---|---|
 | `orders_topology` (provisioner) | `^orders[.](events\|created)$` | `^orders[.]created$` | `^orders[.]events$` |
 | `orders_publisher` (runtime) | `^$` | `^orders[.]events$` | `^$` |
 | `orders_consumer` (runtime) | `^$` | `^$` | `^orders[.]created$` |
 
-Quyền của provisioner đủ để khai báo exchange, queue và binding ở ví dụ phần 2. Với DLX/retry queue khác, phải bổ sung các tên tài nguyên và những quyền phụ thuộc tương ứng. Regex `^$` được dùng để không cho phép thao tác với tài nguyên có tên thông thường ở nhóm quyền đó.
+The provisioner's permissions cover declaring the exchange, queue, and binding in the Section 2 example. For additional DLX/retry queues, expand the resource names and dependent permissions accordingly. The `^$` regex disallows matching normal resource names for that permission category.
 
-Lệnh minh họa bên trong shell Linux của RabbitMQ (thay mật khẩu theo trình tự quản lý secret của môi trường):
+Illustrative commands inside a RabbitMQ Linux shell (replace passwords using your environment's secret management workflow):
 
 ```bash
-# Chỉ thao tác trên broker thử nghiệm hoặc qua pipeline provisioning.
+# Run only on a test broker or through a provisioning pipeline.
 rabbitmqctl add_vhost orders-dev
 
-# Lệnh hỏi password qua terminal tương tác.
+# Prompts for password interactively.
 rabbitmqctl add_user orders_topology
 rabbitmqctl add_user orders_publisher
 rabbitmqctl add_user orders_consumer
 
-# Tham số sau username lần lượt là configure, write, read.
+# Parameters after username are configure, write, read respectively.
 rabbitmqctl set_permissions -p orders-dev orders_topology \
   '^orders[.](events|created)$' '^orders[.]created$' '^orders[.]events$'
 
@@ -235,13 +235,13 @@ rabbitmqctl list_permissions -p orders-dev
 rabbitmqctl list_user_permissions orders_consumer
 ```
 
-Trong thực tế, dùng hệ thống provisioning như definitions import, HTTP API hoặc IaC và secret manager. **Không hard-code password vào CLI lịch sử shell, source code hay YAML trong repository.** Một tài khoản runtime không cần tag `administrator` và không nên có toàn quyền `.*` trên mọi tài nguyên chỉ để xử lý lỗi thiếu `configure`.
+In practice, use a provisioning system such as definitions import, HTTP API, or IaC with a secret manager. **Never hardcode passwords in CLI shell history, source code, or repository YAML files.** A runtime account does not need the `administrator` tag and should not be given blanket `.*` permissions on all resources just to silence a missing `configure` error.
 
-**Lưu ý:** quyền có thể được cache trên connection/channel ở một số tình huống. Sau khi thay `set_permissions`, tạo lại connection ứng dụng nếu vẫn nhận lỗi quyền cũ. Kiểm tra đúng vhost; hai queue cùng tên ở hai vhost là **hai tài nguyên khác nhau**.
+**Note:** permissions may be cached on connections/channels in certain scenarios. After changing `set_permissions`, recreate application connections if old permission errors persist. Double-check the vhost; two queues with the same name in two vhosts are **two separate resources**.
 
-## 7. Spring Boot: cấu hình connection và cách khai báo topology
+## 7. Spring Boot: Connection and Declaration Configuration
 
-Trong `pom.xml`:
+In `pom.xml`:
 
 ```xml
 <dependency>
@@ -250,7 +250,7 @@ Trong `pom.xml`:
 </dependency>
 ```
 
-Cấu hình phát triển khi app **có nhiệm vụ khai báo topology**:
+Development configuration when the app **is responsible for declaring topology**:
 
 ```yaml
 # application-topology.yml
@@ -264,9 +264,9 @@ spring:
     dynamic: true
 ```
 
-Với `dynamic=true`, auto-configured `AmqpAdmin` có thể khai báo các `Queue`, `Exchange`, `Binding` bean từ `ApplicationContext`. Nếu cả `orders_publisher` và `orders_consumer` đều dùng cùng Java configuration bean mà không tắt auto-declare, chúng sẽ cùng phát lệnh khai báo; cả hai tài khoản runtime ở mục 6 **không đủ quyền** để làm điều đó.
+With `dynamic=true`, the auto-configured `AmqpAdmin` can declare `Queue`, `Exchange`, and `Binding` beans from the `ApplicationContext`. If both `orders_publisher` and `orders_consumer` load the same Java configuration beans without disabling auto-declare, both will issue declare commands; neither runtime account in Section 6 **has sufficient permissions** for that.
 
-Cấu hình cho ứng dụng **runtime-only** khi đã provision topology bằng tài khoản riêng:
+Configuration for **runtime-only** applications once topology has been provisioned by a dedicated account:
 
 ```yaml
 # application-runtime.yml
@@ -280,9 +280,9 @@ spring:
     dynamic: false
 ```
 
-`spring.rabbitmq.dynamic=false` ngăn **Spring Boot tự tạo bean AmqpAdmin mặc định**; nó **không xóa** một bean `RabbitAdmin` tùy chỉnh mà chính ứng dụng khai báo. Nếu bạn vẫn tự tạo `RabbitAdmin` có auto-startup, nó có thể tiếp tục khai báo topology. Kiểm tra ApplicationContext để xác định có admin nào đang hoạt động.
+`spring.rabbitmq.dynamic=false` stops **Spring Boot from auto-creating the default `AmqpAdmin` bean**; it **does not remove** a custom `RabbitAdmin` bean declared by the application itself. If you still define a `RabbitAdmin` with auto-startup enabled, it can continue declaring topology. Inspect the `ApplicationContext` to see which admins are active.
 
-Ví dụ publisher và consumer chỉ dùng topology đã provision:
+Example publisher and consumer using pre-provisioned topology:
 
 ```java
 package example.orders;
@@ -312,27 +312,27 @@ public class OrderMessaging {
 }
 ```
 
-Ví dụ trên minh họa API dùng chung. Trong triển khai tách role, producer và consumer là những service/deployment riêng, mỗi service chỉ dùng các chức năng đúng quyền. Một **service chứa cả publish và consume** cần tổng hợp quyền `write exchange` và `read queue` cho account của nó.
+The snippet above shows the shared API. In a role-separated deployment, producer and consumer are distinct services/deployments, each invoking only the operations allowed by its permissions. A **service that both publishes and consumes** needs the combined permissions of `write` on the exchange and `read` on the queue for its account.
 
-Khi không tự declare topology, trước khi bật listener cần chắc chắn queue đã tồn tại; nếu chưa, listener container có thể retry hoặc báo thiếu queue. `dynamic=false` không tự tạo queue và cũng không ngăn mọi loại declaration xuất phát từ custom code/annotations khác.
+When not auto-declaring topology, verify the queue already exists before starting listeners; otherwise the listener container may retry or report the missing queue. `dynamic=false` neither creates queues nor blocks every form of declaration originating from custom code or annotations.
 
-## 8. Xử lý xung đột: quy trình an toàn từng bước
+## 8. Resolving Conflicts: Safe Step-by-Step Procedure
 
-Khi nhận `PRECONDITION_FAILED`, **không xóa queue ngay**. Queue có thể chứa dữ liệu chưa xử lý, trong khi consumer khác đang dùng và có lịch sử ACK/offset, DLQ hoặc chính sách retention.
+When encountering `PRECONDITION_FAILED`, **do not immediately delete the queue**. The queue may hold unprocessed messages while other consumers rely on it and have existing ACK/offset state, DLQs, or retention policies.
 
-Quy trình đề xuất:
+Recommended procedure:
 
-1. **Lấy đúng lỗi gốc**: reply code, reply text, tên tài nguyên, vhost, thuộc tính xung đột và command đang chạy.
-2. **Đọc broker state**: query exchange/queue arguments, durable, type, auto-delete và các policy thực tế, kiểm tra queue depth/consumer count.
-3. **So sánh desired topology** ở Spring bean, `@RabbitListener(bindings = ...)`, provisioning definitions và các phiên bản ứng dụng đang chạy.
-4. **Xác định nguồn cấu hình có thẩm quyền**: code, broker policy hay provisioning pipeline; tránh hai service cùng quản lý một queue bằng hai contract khác nhau.
-5. **Chọn phương án**: sửa code cho khớp topology hiện có; chuyển tham số có thể đổi động sang policy; hoặc tạo queue/exchange phiên bản mới để migration.
-6. **Thử trong môi trường riêng**: kiểm tra declare, publish/consume, DLX và độ bền trước khi rollout.
-7. **Deploy và kiểm chứng lại**: xác nhận broker không còn lỗi 406, container listener hoạt động, binding đúng, không có message chưa xử lý bị bỏ.
+1. **Capture the exact root error**: reply code, reply text, resource name, vhost, conflicting attribute, and executing command.
+2. **Inspect broker state**: query exchange/queue arguments, durable flag, type, auto-delete, active policies, queue depth, and consumer count.
+3. **Compare desired topology** across Spring beans, `@RabbitListener(bindings = ...)`, provisioning definitions, and running app versions.
+4. **Identify the authoritative configuration source**: code, broker policy, or provisioning pipeline; avoid two services managing one queue with conflicting contracts.
+5. **Choose the remediation**: update code to match existing topology; move dynamically changeable parameters to policy; or create a versioned queue/exchange for migration.
+6. **Test in an isolated environment**: verify declarations, publish/consume, DLX, and durability before rollout.
+7. **Deploy and re-verify**: confirm the broker no longer raises 406, listener containers are healthy, bindings are accurate, and no unprocessed messages were dropped.
 
-### Tình huống A: code sai, broker đã đúng
+### Scenario A: Code Is Wrong, Broker Is Already Right
 
-Broker có `orders.created` là durable queue. Một service mới vô tình khai báo `QueueBuilder.nonDurable("orders.created")`. Sửa lại thành:
+The broker has `orders.created` as a durable queue. A new service accidentally declares `QueueBuilder.nonDurable("orders.created")`. Fix it to:
 
 ```java
 @Bean
@@ -341,33 +341,33 @@ Queue ordersQueue() {
 }
 ```
 
-Giữ queue và dữ liệu; rollout phiên bản code thống nhất. Không cần xóa queue.
+Keep the queue and its data; roll out the aligned code version. No queue deletion is needed.
 
-### Tình huống B: cần thay TTL của queue
+### Scenario B: Queue TTL Needs to Change
 
-Queue đang chạy, không có `x-message-ttl` cứng và policy có thể áp dụng. Chuyển TTL vận hành sang policy `message-ttl` như phần 4, đồng thời bỏ argument TTL hard-coded trong bean để tránh hai nguồn cấu hình. Kiểm tra việc thay TTL ảnh hưởng đến thông điệp cũ: message hết hạn có thể bị xóa hoặc dead-letter theo cấu hình, vì vậy đánh giá tác động nghiệp vụ trước khi áp dụng.
+The queue is running without a hardcoded `x-message-ttl` and policies are applicable. Move operational TTL into the `message-ttl` policy as in Section 4, and remove hardcoded TTL arguments from the bean to avoid dual configuration sources. Check how changing TTL affects existing messages: expired messages may be dropped or dead-lettered depending on setup, so evaluate business impact before applying.
 
-### Tình huống C: thay classic sang quorum
+### Scenario C: Migrating from Classic to Quorum
 
-Không thể cập nhật `x-queue-type` của queue hiện tại bằng cách redeclare. Một migration khả thi:
+You cannot update `x-queue-type` on an existing queue by redeclaring it. A feasible migration:
 
-1. Tạo queue mới `orders.created.v2` là quorum bằng provisioning, giữ queue cũ.
-2. Tạo binding route phù hợp, xác định thời điểm chuyển producer/consumer để tránh mất/nhân bản message.
-3. Cho consumer drain backlog cũ hoặc thực hiện chuyển dữ liệu có đối soát.
-4. Kiểm tra idempotency và xác nhận luồng mới hoạt động ổn định.
-5. Chỉ ngừng sử dụng/xóa tài nguyên cũ **sau khi đã kiểm kê dữ liệu và có phê duyệt vận hành**.
+1. Create a new quorum queue `orders.created.v2` via provisioning while keeping the old queue.
+2. Create matching routing bindings and schedule the producer/consumer cutover to avoid losing or duplicating messages.
+3. Let consumers drain the old backlog or run a reconciled data migration.
+4. Verify idempotency and confirm the new flow runs stably.
+5. Retire/delete the old resource **only after data inventory and operational approval**.
 
-Quá trình chuyển đổi có thể yêu cầu dual-publish hoặc chuyển routing theo giai đoạn; cụ thể tùy SLA, producer confirms, DLX và yêu cầu thứ tự nghiệp vụ. Không coi đổi tên queue là phép thay loại queue tự động.
+Transitions may require dual-publishing or phased routing switches depending on SLA, producer confirms, DLX, and business ordering requirements. Never treat renaming a queue as an automatic in-place type conversion.
 
-### Tình huống D: hai service cùng khai báo một tên khác thuộc tính
+### Scenario D: Two Services Declare the Same Name with Different Attributes
 
-Service A dùng `orders.created` `durable=true`, Service B dùng `durable=false`. Hai cấu hình này không tương thích dù cả hai đều có quyền `configure`. Cách lâu dài là có **một topology contract được version hóa** và một chủ sở hữu provisioning rõ ràng. Mỗi service runtime chỉ dùng resource theo contract, không tạo lại theo định nghĩa riêng.
+Service A declares `orders.created` with `durable=true`; Service B declares `durable=false`. These two definitions are incompatible even if both accounts hold `configure` permission. The durable fix is **one versioned topology contract** and one clear provisioning owner. Each runtime service simply uses resources per contract rather than re-declaring its own definition.
 
-## 9. RabbitAdmin: kiểm soát lỗi khai báo thay vì bỏ qua tùy tiện
+## 9. `RabbitAdmin`: Controlling Declaration Errors Instead of Blindly Ignoring Them
 
-Mặc định, `RabbitAdmin` **dừng chuỗi khai báo** khi gặp một declaration exception. Điều này có thể khiến các exchange/queue/binding nằm sau không được tạo và listener chờ queue thiếu.
+By default, `RabbitAdmin` **aborts the declaration chain** upon hitting a declaration exception. That can prevent subsequent exchanges/queues/bindings from being created and leave listeners waiting for missing queues.
 
-Spring AMQP cho phép cấu hình:
+Spring AMQP lets you configure:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -381,20 +381,20 @@ class RabbitAdminConfiguration {
     RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
         RabbitAdmin admin = new RabbitAdmin(connectionFactory);
 
-        // Mặc định false: lỗi khai báo phải được điều tra.
+        // Default is false: declaration errors must be investigated.
         admin.setIgnoreDeclarationExceptions(false);
         return admin;
     }
 }
 ```
 
-Nếu đặt `admin.setIgnoreDeclarationExceptions(true)`, admin **log lỗi và tiếp tục khai báo những phần tử khác**. Chế độ này có thể hữu ích với một số thành phần tùy chọn, nhưng không biến khai báo sai thành thành công; tài nguyên gặp lỗi vẫn không được sửa. Với queue bắt buộc cho đơn hàng, nên giữ `false` và dừng rollout/alert khi topology không tương thích.
+If set to `admin.setIgnoreDeclarationExceptions(true)`, the admin **logs the error and continues declaring remaining elements**. That mode can help with optional components, yet it does not turn a broken declaration into a success; the failing resource stays unmodified. For critical order queues, keep `false` and halt rollout/alert when topology is incompatible.
 
-Ngoài thiết lập global, một số `Declarable` (queue/exchange/binding) cho phép `setIgnoreDeclarationExceptions(true)` **cho đúng phần tử đó**. Đây cũng chỉ là cơ chế bỏ qua lỗi khi khai báo, không phải cách vượt kiểm tra tương đương của RabbitMQ.
+Beyond the global setting, individual `Declarable` items (queue/exchange/binding) support `setIgnoreDeclarationExceptions(true)` **for that element alone**. That too only ignores declaration errors and does not bypass RabbitMQ's equivalence checks.
 
-### Theo dõi sự kiện DeclarationExceptionEvent
+### Listening for `DeclarationExceptionEvent`
 
-Spring AMQP phát `DeclarationExceptionEvent` khi có lỗi khai báo. Ứng dụng có thể log tên resource và nguyên nhân:
+Spring AMQP publishes `DeclarationExceptionEvent` on declaration failures. Applications can log the resource name and root cause:
 
 ```java
 import org.slf4j.Logger;
@@ -411,38 +411,38 @@ class TopologyDeclarationObserver {
 
     @EventListener
     public void onDeclarationFailure(DeclarationExceptionEvent event) {
-        Declarable element = event.getDeclarable(); // có thể null
+        Declarable element = event.getDeclarable(); // may be null
         log.error("RabbitMQ topology declaration failed, element={}",
                 element, event.getThrowable());
-        // Production: gửi metric/alert, đánh dấu unhealthy nếu critical.
+        // Production: emit metric/alert, mark unhealthy if critical.
     }
 }
 ```
 
-Nhật ký cần giữ root cause: `inequivalent arg` hay `ACCESS_REFUSED`, tên tài nguyên, vhost và giai đoạn auto-declare. Không log mật khẩu hoặc toàn bộ URI chứa credentials.
+Logs should preserve the root cause: `inequivalent arg` vs. `ACCESS_REFUSED`, resource name, vhost, and the auto-declare phase. Never log passwords or full URIs containing credentials.
 
-### Không nên coi ignore-declaration-exceptions là fix
+### Do Not Treat `ignore-declaration-exceptions` as a Fix
 
-| Cách làm | Hậu quả |
+| Practice | Consequence |
 |---|---|
-| `ignoreDeclarationExceptions=true` trên admin khi queue critical sai | App có thể tiếp tục, queue/binding chưa đúng; dữ liệu không đi theo route mong muốn |
-| Xóa queue để khai báo lại | Nguy cơ mất mọi message đang nằm trong queue và ảnh hưởng consumer khác |
-| Cho runtime user quyền `.*` để hết `ACCESS_REFUSED` | Mở rộng quyền vượt yêu cầu nghiệp vụ |
-| Retry liên tục cùng khai báo xung đột | Broker tiếp tục đóng channel, tăng log và độ trễ |
-| Đồng bộ contract, dùng policy hoặc versioned migration | Kiểm soát được sự thay đổi và bảo toàn dữ liệu |
+| `ignoreDeclarationExceptions=true` on admin when a critical queue is wrong | App keeps running while queue/binding is wrong; data fails to route as intended |
+| Deleting the queue to redeclare | Risks losing every message in the queue and disrupting other consumers |
+| Granting runtime user `.*` permission to stop `ACCESS_REFUSED` | Expands permissions beyond business requirements |
+| Continuously retrying the same conflicting declaration | Broker keeps closing channels, increasing log noise and latency |
+| Aligning contract, using policies, or versioned migration | Changes stay controlled and data is preserved |
 
-## 10. Nhiều RabbitAdmin: tránh một bean được khai báo trên mọi broker
+## 10. Multiple `RabbitAdmin` Instances: Preventing One Bean from Being Declared on Every Broker
 
-Một ứng dụng có thể kết nối nhiều broker hoặc vhost, hoặc có admin riêng cho provisioning. Theo mặc định, các `RabbitAdmin` có thể xử lý các `Declarable` trong cùng context, khiến cùng một queue được khai báo trên broker/vhost không mong muốn.
+An application may connect to multiple brokers or vhosts, or use a dedicated admin for provisioning. By default, `RabbitAdmin` instances can process all `Declarable` beans in the same context, causing a queue to be declared on an unintended broker/vhost.
 
-Cách kiểm soát:
+Controls available:
 
-- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: admin chỉ xử lý những đối tượng được chỉ định rõ thuộc admin đó.
-- `Declarable#setAdminsThatShouldDeclare(...)`: gắn queue/exchange/binding với admin được chọn.
-- `Declarable#setShouldDeclare(false)`: giữ bean phục vụ tham chiếu trong context nhưng **không** tự khai báo từ `RabbitAdmin`.
-- `RabbitAdmin#setAutoStartup(false)`: không tự động khai báo trên lần mở connection; có thể khai báo thủ công theo lifecycle riêng.
+- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: the admin only processes objects explicitly assigned to it.
+- `Declarable#setAdminsThatShouldDeclare(...)`: binds a queue/exchange/binding to chosen admin(s).
+- `Declarable#setShouldDeclare(false)`: keeps the bean in the context for referencing, while **not** auto-declaring it via `RabbitAdmin`.
+- `RabbitAdmin#setAutoStartup(false)`: does not auto-declare on connection open; allows manual declaration under a dedicated lifecycle.
 
-Ví dụ khi đã provision queue bên ngoài nhưng vẫn muốn inject bean tên queue:
+Example when a queue is provisioned externally yet you still want to inject a queue-name bean:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -460,23 +460,23 @@ class RuntimeQueueReference {
 }
 ```
 
-Lưu ý: nếu cùng context còn `DirectExchange` và `Binding` beans, chúng cũng có thể được admin tự khai báo **trừ khi** được cấu hình tương tự hoặc không đăng ký ở runtime. Quyền runtime-only nên đi cùng cách quản lý topology rõ ràng. Khi có nhiều admin, xác định admin nào nối tới vhost nào và resource nào được phép khai báo.
+Note: if the same context also holds `DirectExchange` and `Binding` beans, they can still be auto-declared by the admin **unless** configured similarly or omitted at runtime. Runtime-only permissions should go hand-in-hand with clear topology governance. With multiple admins, map which admin connects to which vhost and which resources it may declare.
 
-## 11. Chẩn đoán theo lỗi gốc: 403, 404 hay 406?
+## 11. Diagnosing by Root Error: 403, 404, or 406?
 
-Ba thông báo sau thường xuất hiện trong log Spring AMQP nhưng cần hành động khác nhau:
+These three messages frequently appear in Spring AMQP logs and require different actions:
 
-| Lỗi AMQP | Ví dụ | Diễn giải | Bước đầu tiên |
+| AMQP error | Example | Interpretation | First step |
 |---|---|---|---|
-| `403 ACCESS_REFUSED` | `access to queue 'orders.created' refused for user ...` | Thiếu quyền với thao tác hiện tại hoặc vhost | Xem username, vhost và lệnh AMQP; tra permissions |
-| `404 NOT_FOUND` | `no queue 'orders.created' in vhost 'orders-dev'` | Tài nguyên không tồn tại (hoặc sai vhost) | Kiểm tra tên, vhost và provisioning |
-| `406 PRECONDITION_FAILED` | `inequivalent arg 'durable' ...` | Tên resource có rồi nhưng thuộc tính/argument không khớp | So sánh broker state với Spring topology |
+| `403 ACCESS_REFUSED` | `access to queue 'orders.created' refused for user ...` | Lacks permission for the current operation or vhost | Check username, vhost, and AMQP command; inspect permissions |
+| `404 NOT_FOUND` | `no queue 'orders.created' in vhost 'orders-dev'` | Resource does not exist (or wrong vhost) | Check name, vhost, and provisioning |
+| `406 PRECONDITION_FAILED` | `inequivalent arg 'durable' ...` | Resource name exists, but attributes/arguments mismatch | Compare broker state against Spring topology |
 
-Đối với `403`, cần biết lệnh là `queue.declare`, `queue.bind` hay `basic.consume`. User có quyền consume có thể vẫn thiếu quyền bind hoặc declare. Với `404`, đừng cấp configure như phản xạ đầu tiên: nếu service chỉ consume, queue phải được tạo từ hệ thống provisioning đúng vhost. Với `406`, tăng quyền cũng không giải quyết khác biệt thuộc tính.
+For `403`, identify whether the command was `queue.declare`, `queue.bind`, or `basic.consume`. A user allowed to consume may still lack bind or declare permissions. For `404`, do not grant `configure` as a reflex: if the service only consumes, the queue must be created by provisioning in the right vhost. For `406`, granting higher permissions will not resolve an attribute mismatch.
 
-### Lệnh kiểm tra ngay trên broker
+### Direct Broker Inspection Commands
 
-Ví dụ chạy trên node/container RabbitMQ với quyền vận hành:
+Example commands run on a RabbitMQ node/container with operator privileges:
 
 ```bash
 rabbitmqctl list_vhosts
@@ -495,30 +495,30 @@ rabbitmqctl list_bindings -p orders-dev \
 rabbitmqctl list_policies -p orders-dev
 ```
 
-Kiểm tra thêm RabbitMQ Management ở đúng vhost; không nhầm **policies** với x-arguments do client khai báo. Trong RabbitMQ Management, queue còn hiển thị loại queue, current arguments, effective policy và số message. Các option/field của CLI có thể thay đổi theo phiên bản; dùng `rabbitmqctl list_queues --help` nếu broker của bạn không hỗ trợ một cột.
+Also inspect the RabbitMQ Management UI in the right vhost; do not confuse **policies** with client-declared x-arguments. In RabbitMQ Management, each queue displays its type, current arguments, effective policy, and message counts. CLI options/columns can vary by version; run `rabbitmqctl list_queues --help` if your broker does not support a column.
 
-### Thứ tự điều tra hữu ích
+### Helpful Investigation Sequence
 
 ```mermaid
 flowchart TD
-    S["Spring log: declare/consume lỗi"] --> C{"Mã lỗi broker?"}
-    C -->|"403 ACCESS_REFUSED"| P["Kiểm tra user/vhost/regex và lệnh"]
-    C -->|"404 NOT_FOUND"| N["Kiểm tra resource tồn tại, vhost, provisioning"]
-    C -->|"406 PRECONDITION_FAILED"| M["So sánh durable/type/arguments"]
-    C -->|"Mã khác"| O["Đọc reply-text, root cause, network/connection"]
-    P --> V["Sửa đúng quyền hoặc tách runtime/provisioner"]
-    N --> V2["Provision đúng topology"]
-    M --> V3["Sửa contract, policy hoặc migration"]
-    V --> R["Redeploy + kiểm tra routing, consumer, dữ liệu"]
+    S["Spring log: declare/consume failed"] --> C{"Broker error code?"}
+    C -->|"403 ACCESS_REFUSED"| P["Check user/vhost/regex and command"]
+    C -->|"404 NOT_FOUND"| N["Check resource existence, vhost, provisioning"]
+    C -->|"406 PRECONDITION_FAILED"| M["Compare durable/type/arguments"]
+    C -->|"Other code"| O["Read reply-text, root cause, network/connection"]
+    P --> V["Fix permissions or split runtime/provisioner"]
+    N --> V2["Provision proper topology"]
+    M --> V3["Align contract, policy, or migration"]
+    V --> R["Redeploy + verify routing, consumers, data"]
     V2 --> R
     V3 --> R
 ```
 
-## 12. Thực hành: cố ý tạo xung đột trên môi trường demo
+## 12. Hands-On: Intentionally Triggering Conflicts in a Demo Environment
 
-Thực hành nên chạy trong broker **thử nghiệm riêng**, không dùng queue nghiệp vụ đang có dữ liệu.
+Perform labs on a **dedicated test broker**, never on business queues holding live data.
 
-### Bước 1: tạo broker và vhost
+### Step 1: Create the Broker and Vhost
 
 ```bash
 docker run -d --name rabbitmq-declaration-lab \
@@ -533,31 +533,31 @@ docker exec rabbitmq-declaration-lab rabbitmqctl set_permissions \
   '^orders[.]created$' '^orders[.]events$'
 ```
 
-Các cổng mặc định: AMQP 5672, Management 15672. Chạy lệnh trên môi trường Docker có cổng chưa bị chương trình khác chiếm; `add_user` sẽ yêu cầu mật khẩu và cần gõ tương tác.
+Default ports: AMQP 5672, Management 15672. Run in a Docker environment where those ports are free; `add_user` prompts for a password interactively.
 
-### Bước 2: khai báo topology chuẩn
+### Step 2: Declare the Standard Topology
 
-Tạo Spring Boot project với starter RabbitMQ, bean `OrdersTopology` ở mục 2 và cấu hình `application-topology.yml` ở mục 7. Cấp password của user `orders_topology` qua `RABBITMQ_PASSWORD` rồi chạy ứng dụng đến khi mở kết nối RabbitMQ.
+Create a Spring Boot project with the RabbitMQ starter, the `OrdersTopology` bean from Section 2, and `application-topology.yml` from Section 7. Provide the `orders_topology` password via `RABBITMQ_PASSWORD` and run the app until it opens a RabbitMQ connection.
 
-Kiểm tra trong Management vhost `orders-dev`: `orders.events` là direct exchange durable, `orders.created` là durable queue, binding có key `created`.
+Verify in Management under vhost `orders-dev`: `orders.events` is a durable direct exchange, `orders.created` is a durable queue, and the binding uses key `created`.
 
-### Bước 3: gây lỗi 406 và quan sát
+### Step 3: Trigger a 406 Error and Observe
 
-Chỉ trong nhánh demo, sửa bean:
+Only in a demo branch, edit the bean:
 
 ```java
 @Bean
 Queue ordersQueue() {
-    // SAI CÓ CHỦ ĐÍCH: broker đã tạo durable=true.
+    // INTENTIONALLY WRONG: broker already created durable=true.
     return QueueBuilder.nonDurable("orders.created").build();
 }
 ```
 
-Khởi động phiên bản này và tìm trong log `PRECONDITION_FAILED - inequivalent arg 'durable'`. Xem RabbitMQ Management: queue hiện hữu vẫn có `durable=true`. Sau đó **trả code về `QueueBuilder.durable(...)`** và xác nhận khai báo thành công.
+Start this version and look in the logs for `PRECONDITION_FAILED - inequivalent arg 'durable'`. Check RabbitMQ Management: the existing queue still has `durable=true`. Then **revert the code back to `QueueBuilder.durable(...)`** and confirm declaration succeeds.
 
-### Bước 4: gây lỗi 403 do thiếu configure
+### Step 4: Trigger a 403 Error Due to Missing `configure`
 
-Tạo thêm user consumer chỉ có quyền read:
+Create a consumer user with read-only permissions:
 
 ```bash
 docker exec -it rabbitmq-declaration-lab rabbitmqctl add_user orders_consumer
@@ -565,86 +565,86 @@ docker exec rabbitmq-declaration-lab rabbitmqctl set_permissions \
   -p orders-dev orders_consumer '^$' '^$' '^orders[.]created$'
 ```
 
-Đổi Spring credentials sang `orders_consumer` nhưng **giữ `dynamic=true` và bean topology**. Trên lần auto-declare, bạn sẽ gặp lỗi quyền cho thao tác declare/bind thay vì 406 do mismatch. Quan sát xem lỗi là trên exchange, queue hay binding.
+Switch Spring credentials to `orders_consumer` while **keeping `dynamic=true` and the topology beans**. During auto-declare, you will see permission errors on declare/bind instead of a 406 mismatch. Observe whether the error occurs on the exchange, queue, or binding.
 
-Sửa hợp lý: provisioning đã hoàn thành ở bước 2, nên dùng `dynamic=false`, bỏ custom `RabbitAdmin` có auto-declare, giữ runtime listener `@RabbitListener(queues = "orders.created")`. Khi đó tài khoản chỉ có `read` queue có thể consume, với điều kiện queue và binding đã có và broker/client hỗ trợ đúng kiểm tra quyền cho các lệnh thụ động.
+Proper fix: provisioning already completed in Step 2, so set `dynamic=false`, remove any custom auto-declaring `RabbitAdmin`, and keep the runtime listener `@RabbitListener(queues = "orders.created")`. The account holding only `read` on the queue can then consume, provided the queue and binding already exist and the broker/client support the required permission checks for passive commands.
 
-### Bước 5: xác nhận message được route và tiêu thụ
+### Step 5: Verify Messages Route and Consume
 
-Dùng một publisher có quyền `write` trên `orders.events` gửi thông điệp với routing key `created`. Consumer nhận được thông điệp từ `orders.created`; kiểm tra RabbitMQ Management giảm số `Ready/Unacked` khi xử lý/ACK hoàn tất.
+Use a publisher with `write` permission on `orders.events` to send a message with routing key `created`. The consumer receives the message from `orders.created`; verify in RabbitMQ Management that `Ready/Unacked` drops once processing/ACK completes.
 
-**Kết quả mong đợi của bài lab:** bạn phân biệt được hai mẫu lỗi qua reply code và nguyên nhân, sửa bằng **khớp topology contract** và **phân tách quyền runtime/provisioning**. Sau đó dừng/xóa broker thử nghiệm theo quy trình riêng để không ảnh hưởng ứng dụng đang dùng môi trường local khác.
+**Expected lab outcome:** you distinguish the two error patterns by reply code and root cause, fixing them by **aligning the topology contract** and **separating runtime/provisioning permissions**. Afterward, stop/remove the test broker per your cleanup process so it does not interfere with other local environments.
 
-## 13. Các tình huống nâng cao trong production
+## 13. Advanced Production Scenarios
 
-### Nhiều phiên bản ứng dụng cùng tồn tại
+### Multiple Application Versions Coexisting
 
-Khi rolling deployment, bản cũ và bản mới có thể khởi động đồng thời. Nếu chúng khai báo **cùng tên queue với arguments khác nhau**, bản nào khởi động trước không giải quyết xung đột cho bản còn lại; instance còn lại sẽ nhận `406`. Cần đảm bảo schema topology tương thích qua rollout hoặc chuyển queue/exchange sang tên phiên bản mới với kế hoạch cutover.
+During rolling deployments, old and new versions can run concurrently. If they declare **the same queue name with different arguments**, whichever starts first does not resolve the conflict for the other; the remaining instances will receive `406`. Ensure topology schemas stay compatible across rollouts or move queues/exchanges to versioned names with a cutover plan.
 
-### Thay đổi quyền khi connection đã mở
+### Permission Changes While Connections Are Open
 
-Một user có thể được cấp thêm quyền nhưng channel hiện hữu vẫn hiển thị kết quả access control được cache. Sau khi chỉnh quyền, hãy reconnect để xác nhận hiệu lực và kiểm tra container có thực sự tái đăng ký. Với môi trường dùng credentials rotation, đảm bảo khả năng kết nối mới trước khi đóng connection cũ.
+A user may be granted additional permissions while an existing channel still reflects cached access control decisions. After adjusting permissions, reconnect to confirm they take effect and verify containers re-register properly. During credential rotation, ensure new connections succeed before closing old ones.
 
-### DLX, retry và quorum queue
+### DLX, Retries, and Quorum Queues
 
-Khi queue có DLX, retry TTL, delivery limit hoặc loại quorum, xung đột có thể nằm ở **arguments của queue chính, retry queue, DLQ hoặc exchange DLX**. Phải kiểm kê **cả chuỗi topology**. Các thay đổi chính sách retry có thể dẫn đến việc một số message được dead-letter sớm hơn; không chỉnh hoặc xóa queue chỉ để hết cảnh báo mà chưa đánh giá ảnh hưởng đến message đang xử lý.
+When queues have DLX, retry TTL, delivery limits, or quorum type, conflicts can occur in **arguments of the main queue, retry queue, DLQ, or DLX exchange**. Audit **the entire topology chain**. Changing retry policies may cause some messages to be dead-lettered sooner; never modify or delete a queue just to clear alerts without assessing the impact on in-flight messages.
 
-### Quyền đối với default exchange
+### Permissions for the Default Exchange
 
-RabbitMQ ánh xạ tên exchange mặc định rỗng (`""`) thành `amq.default` khi kiểm tra ACL. Producer publish trực tiếp bằng default exchange có thể cần `write` cho `amq.default`; quyền `write` chỉ trên `orders.events` không đủ cho thao tác publish qua default exchange.
+RabbitMQ maps the empty default exchange name (`""`) to `amq.default` during ACL checks. Producers publishing directly via the default exchange may require `write` on `amq.default`; having `write` only on `orders.events` is not enough for default-exchange publishing.
 
-### Readiness không thể chỉ nhìn connection
+### Readiness Cannot Rely on Connection Alone
 
-Một connection AMQP mở được nhưng binding không tồn tại vẫn có thể khiến producer publish thành công về mặt giao thức và message không được route. Khi triển khai critical flow, kết hợp quan sát declaration events, kiểm tra consumer count, publish với `mandatory` + returns/publisher confirms và kiểm thử routing end-to-end. Publisher confirms **không tự bảo đảm** message đã vào đúng queue.
+An AMQP connection can open while a missing binding still allows a producer to publish successfully at the protocol level without routing any message. For critical flows, combine monitoring declaration events, checking consumer counts, publishing with `mandatory` + returns/publisher confirms, and end-to-end routing checks. Publisher confirms **do not by themselves guarantee** a message reached the intended queue.
 
-## 14. Bảng xử lý lỗi nhanh
+## 14. Quick Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân ưu tiên kiểm tra | Cách sửa đúng |
+| Symptom | First cause to check | Proper fix |
 |---|---|---|
-| `inequivalent arg 'durable'` | Khác durable flag của queue | Sửa code cho khớp; không xóa queue có dữ liệu |
-| `inequivalent arg 'x-queue-type'` | Khác loại queue | Migration sang queue mới, không chuyển loại in-place |
-| `inequivalent arg 'x-message-ttl'` | Code và broker có TTL arguments không tương đương | Dùng policy nếu phù hợp; bỏ hardcoded conflicting argument |
-| `inequivalent arg 'type'` với exchange | Exchange name đã có nhưng type khác | Thống nhất exchange type hoặc versioning |
-| `ACCESS_REFUSED` tại `queue.declare` | User thiếu `configure` trên queue | Tách provisioning hoặc cấp configure đúng scope |
-| `ACCESS_REFUSED` tại `queue.bind` | Thiếu `write` queue hoặc `read` exchange nguồn | Cấp quyền binding đúng resource |
-| `ACCESS_REFUSED` tại `basic.consume` | Thiếu `read` queue | Sửa ACL vhost/resource |
-| `NOT_FOUND` tại `basic.consume` | Queue chưa có hoặc sai vhost | Provision trước, kiểm tra tên/vhost |
-| App không báo lỗi nhưng consumer không có | `RabbitAdmin` bị tắt/ignore exception; queue thiếu | Kiểm tra declaration events, bean, health, broker state |
-| Một instance chạy, instance khác lỗi 406 | Hai bản triển khai có topology contract khác nhau | Đồng bộ version/config, sửa rollout |
-| Đổi quyền rồi vẫn thấy 403 | Wrong vhost/regex, connection cache quyền | Kiểm tra quyền thực tế, reconnect có kiểm soát |
-| Không thấy DLX hoạt động sau đổi config | DLX chưa được khai báo/binding thiếu, quyền hoặc arguments/policy sai | Kiểm tra toàn bộ retry/DLX topology và effective policy |
+| `inequivalent arg 'durable'` | Queue durable flag mismatch | Fix code to match; do not delete queues holding data |
+| `inequivalent arg 'x-queue-type'` | Queue type mismatch | Migrate to a new queue; do not convert type in place |
+| `inequivalent arg 'x-message-ttl'` | Code and broker have inequivalent TTL arguments | Use a policy if appropriate; remove conflicting hardcoded argument |
+| `inequivalent arg 'type'` on exchange | Exchange name exists with a different type | Align exchange type or version it |
+| `ACCESS_REFUSED` on `queue.declare` | User lacks `configure` on the queue | Split provisioning or grant scoped `configure` |
+| `ACCESS_REFUSED` on `queue.bind` | Missing `write` on queue or `read` on source exchange | Grant binding permissions on the exact resources |
+| `ACCESS_REFUSED` on `basic.consume` | Missing `read` on queue | Fix vhost/resource ACL |
+| `NOT_FOUND` on `basic.consume` | Queue missing or wrong vhost | Provision beforehand; check name/vhost |
+| App reports no errors yet consumer gets nothing | `RabbitAdmin` disabled/ignoring exceptions; missing queue | Check declaration events, beans, health, broker state |
+| One instance runs, another gets 406 | Two deployments carry conflicting topology contracts | Align versions/config; fix rollout |
+| Still seeing 403 after changing permissions | Wrong vhost/regex or connection cached permissions | Verify actual permissions; perform controlled reconnect |
+| DLX doesn't work after config change | DLX undeclared/binding missing, or wrong permissions/arguments/policy | Audit entire retry/DLX topology and effective policy |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao khai báo lại một queue đã tồn tại là hợp lệ khi thuộc tính tương đương, nhưng có thể trả `406 PRECONDITION_FAILED` khi thay `durable`?
-2. Nếu broker có quorum queue và code khai báo classic cùng tên, tăng quyền configure có giải quyết không?
-3. `queue.bind("orders.created", "orders.events", "created")` yêu cầu quyền nào trên queue và exchange?
-4. Vì sao user chỉ có `read` queue có thể bị `ACCESS_REFUSED` khi Spring Boot khởi động?
-5. Sự khác nhau giữa `spring.rabbitmq.dynamic=false` và `RabbitAdmin#setIgnoreDeclarationExceptions(true)` là gì?
-6. Nếu admin có `ignoreDeclarationExceptions=true` và queue bắt buộc không được khai báo, hệ thống có tự an toàn không?
-7. Tại sao nên quản lý TTL bằng policy, và vì sao hardcoded `x-message-ttl` có thể ngăn user policy ghi đè?
-8. Cần làm gì nếu phải chuyển `orders.created` từ classic sang quorum mà vẫn bảo toàn message đang chờ?
-9. Có thể có một queue `orders.created` ở vhost `orders-dev` và một queue cùng tên ở `orders-prod` không?
-10. Khi log chỉ thấy `AmqpException`, thông tin nào trong root cause giúp phân biệt 403, 404 và 406?
+1. Why is redeclaring an existing queue valid when attributes match, yet returns `406 PRECONDITION_FAILED` if `durable` changes?
+2. If the broker has a quorum queue and code declares a classic queue with the same name, does increasing `configure` permission solve it?
+3. What permissions on the queue and exchange are required by `queue.bind("orders.created", "orders.events", "created")`?
+4. Why can a user with only `read` permission on a queue hit `ACCESS_REFUSED` when Spring Boot starts up?
+5. What is the difference between `spring.rabbitmq.dynamic=false` and `RabbitAdmin#setIgnoreDeclarationExceptions(true)`?
+6. If an admin sets `ignoreDeclarationExceptions=true` and a mandatory queue fails to declare, is the system automatically safe?
+7. Why should TTL be managed via policies, and why can a hardcoded `x-message-ttl` prevent a user policy from taking effect?
+8. What must be done if `orders.created` needs to change from classic to quorum while preserving waiting messages?
+9. Can there be an `orders.created` queue in vhost `orders-dev` and another queue of the same name in `orders-prod`?
+10. When logs only show `AmqpException`, what root-cause details distinguish 403, 404, and 406?
 
-**Gợi ý đáp án:** (1) RabbitMQ kiểm tra thuộc tính tương đương của tài nguyên hiện có; (2) không, queue type bất biến; (3) write trên queue đích và read trên exchange nguồn; (4) Spring `RabbitAdmin` đang auto-declare cần configure; (5) một bên không tạo admin mặc định, một bên vẫn khai báo nhưng bỏ qua lỗi; (6) không, phải kiểm tra hiệu lực topology; (7) policy linh hoạt hơn nhưng x-argument từ client thường ưu tiên hơn; (8) versioned migration, drain/backfill và cutover; (9) có, hai vhost tách biệt; (10) reply-code, reply-text, command, tên resource và vhost.
+**Suggested answers:** (1) RabbitMQ checks equivalence against existing resource attributes; (2) no, queue type is immutable; (3) `write` on destination queue and `read` on source exchange; (4) Spring's `RabbitAdmin` auto-declaration requires `configure`; (5) the former disables creating Boot's default admin, while the latter still declares and suppresses errors; (6) no, effective topology must be verified; (7) policies are more flexible, and client x-arguments normally take precedence; (8) versioned migration, drain/backfill, and cutover; (9) yes, the two vhosts are isolated; (10) `reply-code`, `reply-text`, command, resource name, and vhost.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **`406 PRECONDITION_FAILED`** là lỗi thuộc tính khai báo không tương đương; **`403 ACCESS_REFUSED`** là lỗi quyền; **`404 NOT_FOUND`** là lỗi tài nguyên không tồn tại. Đọc root cause trước khi sửa.
-- `configure` cần cho khai báo exchange/queue; `queue.bind` cần **write queue** và **read exchange**; publish cần write exchange, consume cần read queue.
-- `RabbitAdmin` có thể tự khai báo các bean topology ở lần mở connection; `spring.rabbitmq.dynamic=false` tắt AmqpAdmin mặc định của Boot, nhưng không tắt admin tùy chỉnh.
-- `ignoreDeclarationExceptions` giúp tiếp tục khai báo phần tử sau khi có lỗi, **không sửa được xung đột hay cấp lại quyền**.
-- Dùng **một topology contract nhất quán**, policy cho các tham số cập nhật động và migration có kiểm soát cho thay đổi bất biến.
-- Tách **provisioning** và **runtime** để producer/consumer chỉ có quyền tối thiểu; kiểm chứng kết quả trên broker và qua publish/consume end-to-end.
+- **`406 PRECONDITION_FAILED`** indicates inequivalent declaration attributes; **`403 ACCESS_REFUSED`** indicates a permission error; **`404 NOT_FOUND`** indicates a missing resource. Read the root cause before changing anything.
+- `configure` is required to declare exchanges/queues; `queue.bind` requires **`write` on queue** and **`read` on exchange**; publishing requires `write` on exchange, and consuming requires `read` on queue.
+- `RabbitAdmin` can auto-declare topology beans on connection open; `spring.rabbitmq.dynamic=false` disables Boot's default `AmqpAdmin`, but does not disable custom admins.
+- `ignoreDeclarationExceptions` allows declaring subsequent items after a failure; it **does not resolve conflicts or grant missing permissions**.
+- Use a **consistent topology contract**, policies for dynamically updated parameters, and controlled migrations for immutable changes.
+- Separate **provisioning** from **runtime** so producers/consumers hold least-privilege permissions; verify results on the broker and via end-to-end publish/consume tests.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Queues: Declaration and Property Equivalence](https://www.rabbitmq.com/docs/queues): thuộc tính tương đương, `PRECONDITION_FAILED`, x-arguments, chính sách và queue type.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): bảng quyền `configure/write/read` theo từng lệnh AMQP 0-9-1, bao gồm `queue.bind` và passive declaration.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): vhost, default queue type và phạm vi tài nguyên.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policies, operator policies và cấu hình động.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables`, `ignoreDeclarationExceptions`, conditional declaration và `DeclarationExceptionEvent`.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starter AMQP 0-9-1, Spring Boot auto-configuration và broker topology.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.dynamic` cùng các connection properties.
-- [Spring AMQP — Resilience](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener recovery và automatic declaration khi connection phục hồi.
+- [RabbitMQ — Queues: Declaration and Property Equivalence](https://www.rabbitmq.com/docs/queues): property equivalence, `PRECONDITION_FAILED`, x-arguments, policies, and queue types.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): `configure/write/read` permission table by AMQP 0-9-1 command, including `queue.bind` and passive declaration.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): vhosts, default queue type, and resource scoping.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): user policies, operator policies, and dynamic configuration.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables`, `ignoreDeclarationExceptions`, conditional declaration, and `DeclarationExceptionEvent`.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): AMQP 0-9-1 starter, Spring Boot auto-configuration, and broker topology.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.dynamic` and connection properties.
+- [Spring AMQP — Resilience](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener recovery and automatic declaration upon connection recovery.

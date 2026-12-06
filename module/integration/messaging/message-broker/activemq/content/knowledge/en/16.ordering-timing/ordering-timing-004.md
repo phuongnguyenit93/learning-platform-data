@@ -1,38 +1,38 @@
-# Đóng nhóm, phân phối lại nhóm và giới hạn khi một nhóm quá tải
+# Closing Groups, Rebalancing Groups, and Limits When One Group Overloads
 
-> **Chương:** Thứ tự và thời gian  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue/topic, routing, Java/JMS, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Đóng **JMS message group**, gán lại quyền sở hữu khi nhóm kết thúc hoặc consumer thay đổi, và xử lý **hot group** khi một khóa nhóm chiếm phần lớn lưu lượng. Ví dụ Java dùng ActiveMQ Artemis 2.40.0 với `jakarta.jms`; khác biệt của ActiveMQ Classic được nêu riêng.
+> **Chapter:** Ordering and Timing  
+> **Course Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous messaging with queues/topics, routing, Java/JMS, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Focus:** Closing a **JMS message group**, reassigning ownership when a group ends or consumers change, and handling a **hot group** when one group key accounts for most of the traffic. Java examples use ActiveMQ Artemis 2.40.0 with `jakarta.jms`; ActiveMQ Classic differences are called out separately.
 
-## 1. Bài toán: có bốn consumer nhưng một nhóm vẫn tắc
+## 1. Problem: Four Consumers Yet One Group Still Bottlenecks
 
-Queue `lab.order.groups` nhận message cập nhật đơn hàng. Mỗi message được gắn `JMSXGroupID = orderId` nhằm giữ các thay đổi của **cùng đơn hàng** trên cùng một consumer trong lúc nhóm đang được sở hữu. Có bốn worker, nhưng một order hoặc tenant có lưu lượng rất cao tạo ra phần lớn message.
+Queue `lab.order.groups` receives order-update messages. Each message sets `JMSXGroupID = orderId` so changes for the **same order** stay on the same consumer while the group is owned. There are four workers, but one high-volume order or tenant generates most of the messages.
 
 ~~~text
 ANYCAST queue lab.order.groups
 │
-├── order-hot: H1,H2,H3,H4,H5,H6,... -> Consumer W1 (giữ group)
+├── order-hot: H1,H2,H3,H4,H5,H6,... -> Consumer W1 (holds group)
 ├── order-021: A1,A2,A3           -> Consumer W2
 ├── order-022: B1,B2              -> Consumer W3
 └── order-023: C1,C2              -> Consumer W4
 
-W1 bận liên tục, W2..W4 có thể nhàn rỗi.
-Thêm W5 không tự biến H1..H6 thành công việc song song.
+W1 is constantly busy, while W2..W4 may sit idle.
+Adding W5 does not automatically turn H1..H6 into parallel work.
 ~~~
 
-Vì thông điệp của **một group** cần được xử lý theo một chuỗi logic, message grouping tạo **affinity** giữa nhóm và consumer. Đây chính là lý do cơ chế này hữu ích cho tính đúng đắn nhưng có thể gây nghẽn.
+Because messages of **one group** must be processed in one logical sequence, message grouping creates **affinity** between a group and a consumer. That is precisely why this mechanism helps correctness yet can create bottlenecks.
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-1. **Đóng nhóm:** phát message đặc biệt `JMSXGroupSeq=-1` để báo ranh giới kết thúc một chuỗi logic và cho phép broker giải phóng group association.
-2. **Phân phối lại nhóm:** broker có thể chọn consumer khác khi group không còn bị giữ, khi consumer mất hoặc khi có cơ chế rebalance phù hợp.
-3. **Giải quyết quá tải nhóm:** thay group key, giảm thời gian xử lý hoặc giới hạn lưu lượng khi invariant nghiệp vụ cho phép; **close hoặc rebalance không tự tăng số consumer đồng thời xử lý một group**.
+1. **Closing a group:** sending the special message `JMSXGroupSeq=-1` to signal the boundary ending a logical sequence and allow the broker to release the group association.
+2. **Reassigning/rebalancing groups:** the broker can choose another consumer when a group is no longer held, when a consumer drops, or when an appropriate rebalance mechanism triggers.
+3. **Resolving group overload:** changing the group key, reducing processing time, or throttling traffic when business invariants permit; **closing or rebalancing does not automatically increase the number of concurrent consumers processing a single group**.
 
-Bài này đi sâu ba vấn đề đó thay vì lặp phần tổng quan queue/topic.
+This lesson dives deep into these three areas rather than repeating the queue/topic overview.
 
-## 2. Group ownership thực sự hoạt động thế nào?
+## 2. How Does Group Ownership Actually Work?
 
-JMS producer đặt ít nhất thuộc tính `JMSXGroupID`:
+A JMS producer sets at least the `JMSXGroupID` property:
 
 ~~~java
 TextMessage message = session.createTextMessage("order updated");
@@ -41,110 +41,110 @@ message.setIntProperty("JMSXGroupSeq", 7);
 producer.send(message);
 ~~~
 
-| Trường | Vai trò | Giới hạn |
+| Field | Role | Limitation |
 |---|---|---|
-| `JMSXGroupID` | Khóa chuỗi cho group; broker dùng để duy trì affinity của các message cùng group trên một queue | Không phải khóa idempotency; không là mutex toàn bộ hệ thống |
-| `JMSXGroupSeq > 0` | Chỉ số do producer cung cấp cho chuỗi logic | Không ép broker sắp xếp lại các message producer đã gửi sai thứ tự |
-| `JMSXGroupSeq = -1` | Marker đóng group | Không xóa queue, không hủy dữ liệu, không tự chuyển hết backlog sang worker khác |
-| `JMSXGroupFirstForConsumer` | Dấu hiệu first-for-consumer do một số provider/cấu hình cung cấp | Không được mặc định tồn tại hoặc mang nghĩa “seq=1” |
-| `eventId`, `aggregateVersion` | Trường nghiệp vụ để dedup, kiểm tra thứ tự cập nhật DB | Không thay thế cơ chế group ownership của broker |
+| `JMSXGroupID` | Sequence key for the group; used by the broker to maintain affinity for messages in the same group on one queue | Not an idempotency key; not a system-wide mutex |
+| `JMSXGroupSeq > 0` | Producer-supplied index for a logical sequence | Does not force the broker to reorder messages the producer sent out of order |
+| `JMSXGroupSeq = -1` | Group-closing marker | Does not purge the queue, discard data, or automatically move the entire backlog to another worker |
+| `JMSXGroupFirstForConsumer` | First-for-consumer indicator provided by certain providers/configs | Must not be assumed to exist by default or to mean “seq=1” |
+| `eventId`, `aggregateVersion` | Business fields for deduplication and DB update ordering checks | Do not replace the broker's group ownership mechanism |
 
-Điểm hay bị bỏ sót là **chuẩn hóa group ID**. `tenant-1` và `Tenant-1` là các chuỗi khác nhau; vô tình tạo hai group có thể cho cùng aggregate được xử lý song song. Nếu nhiều producer cùng phát tới một aggregate, tất cả phải dùng **cùng quy tắc sinh key**.
+An often-overlooked detail is **group ID normalization**. `tenant-1` and `Tenant-1` are different strings; accidentally creating two groups lets the same aggregate be processed in parallel. If multiple producers emit for one aggregate, all must use the **same key-generation rule**.
 
-### 2.1. Bản đồ sở hữu group
+### 2.1. Group Ownership State Map
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Free: Chưa có consumer sở hữu group
-    Free --> W1: Broker gán khi dispatch
-    W1 --> W1: Các message tiếp theo cùng JMSXGroupID
-    W1 --> Free: Đóng nhóm / consumer rời / rebalance
-    Free --> W2: Có thể chọn consumer khác
-    Free --> W1: Cũng có thể chọn lại consumer cũ
-    W2 --> Free: Đóng / rời / rebalance
+    [*] --> Free: No consumer owns the group yet
+    Free --> W1: Broker assigns on dispatch
+    W1 --> W1: Subsequent messages with same JMSXGroupID
+    W1 --> Free: Group closed / consumer leaves / rebalance
+    Free --> W2: May pick another consumer
+    Free --> W1: May also pick the same consumer again
+    W2 --> Free: Close / leave / rebalance
 ~~~
 
-- Broker cố gắng giữ các delivery của cùng group về **một owner tại một thời điểm** theo group policy.
-- Ownership có thể thay đổi khi một điều kiện giải phóng xảy ra.
-- **Không bảo đảm** rằng group sau khi đóng sẽ đến consumer khác.
-- Consumer mới tham gia **không mặc nhiên** làm broker tái phân bố tất cả group đang hoạt động.
-- Hành vi cần xem cùng backlog, in-flight delivery, ACK, routing và policy của phiên bản broker.
+- The broker attempts to keep deliveries of the same group on **one owner at a time** per group policy.
+- Ownership can change when a release condition occurs.
+- **There is no guarantee** that a group after closing will go to a different consumer.
+- A newly joining consumer **does not by default** cause the broker to redistribute all active groups.
+- Behavior must be evaluated alongside backlog, in-flight deliveries, ACKs, routing, and the broker version's policies.
 
-Một `JMSXGroupID` trên **hai queue khác nhau** không tạo ra một owner chung xuyên queue. Với topic/multicast, các subscription có các queue tiêu thụ riêng. Nếu có nhiều broker/cluster, cấu hình grouping giữa các node phải được xem xét riêng, không suy rằng chuỗi property giống nhau tự động tạo khóa toàn cluster.
+The same `JMSXGroupID` across **two different queues** does not create a shared cross-queue owner. With topics/multicast, subscriptions have separate consumption queues. If there are multiple brokers/clusters, grouping configuration across nodes must be evaluated separately; do not assume identical property strings automatically create a cluster-wide lock.
 
-### 2.2. Grouping không là bộ sắp xếp lại theo số
+### 2.2. Grouping Is Not a Sequence-Number Reorderer
 
-Ví dụ producer P1 gửi `seq=3`, producer P2 gửi `seq=2`, rồi P1 gửi `seq=1` từ các connection khác nhau. Broker **không mặc nhiên giữ message 3 và 2 chờ 1** như một reorder buffer. `JMSXGroupSeq` không thay thế thứ tự enqueue thực tế và một versioning protocol của ứng dụng.
+For example, producer P1 sends `seq=3`, producer P2 sends `seq=2`, and then P1 sends `seq=1` from different connections. The broker **does not inherently hold messages 3 and 2 waiting for 1** like a reorder buffer. `JMSXGroupSeq` does not replace actual enqueue order or an application versioning protocol.
 
-Nếu cần thứ tự **business commit** theo aggregate, thiết kế nguồn `aggregateVersion` tin cậy (ví dụ version DB/outbox), bảo đảm gửi theo chuỗi phù hợp, và consumer có version guard. Group affinity chỉ là **một mắt xích**.
+If **business commit** ordering per aggregate is required, design a reliable `aggregateVersion` source (such as DB versioning/outbox), ensure appropriately sequenced emission, and enforce a version guard on the consumer. Group affinity is only **one link in the chain**.
 
-## 3. Đóng một nhóm bằng message có `JMSXGroupSeq=-1`
+## 3. Closing a Group with a `JMSXGroupSeq=-1` Message
 
-Producer gửi một message với **cùng `JMSXGroupID`** và số thứ tự **-1**. Message này vẫn được delivery tới consumer như một message bình thường; consumer cần xử lý và ACK/commit theo hợp đồng đã chọn.
+The producer sends a message with the **same `JMSXGroupID`** and sequence number **-1**. This message is still delivered to the consumer like a normal message; the consumer must process and ACK/commit it according to the chosen contract.
 
 ~~~text
-                  Broker queue                   Consumer đang giữ G
-send(G,seq=1)  ------------------------------->  xử lý G1 -> ACK
-send(G,seq=2)  ------------------------------->  xử lý G2 -> ACK
-send(G,seq=3)  ------------------------------->  xử lý G3 -> ACK
-send(G,seq=-1) ------------------------------->  nhận CLOSE -> ACK/commit
+                  Broker queue                   Consumer holding G
+send(G,seq=1)  ------------------------------->  process G1 -> ACK
+send(G,seq=2)  ------------------------------->  process G2 -> ACK
+send(G,seq=3)  ------------------------------->  process G3 -> ACK
+send(G,seq=-1) ------------------------------->  receive CLOSE -> ACK/commit
                                                         |
-                                             group đủ điều kiện giải phóng
+                                             group eligible for release
                                                         |
-send(G,epoch2) ------> broker chọn owner mới hoặc cũ --> nhận tiếp
+send(G,epoch2) ------> broker picks new or old owner --> receive next
 ~~~
 
-**Marker -1 không phải thao tác quản trị xóa dữ liệu.** Nó có ý nghĩa đối với **group assignment**. Message đóng cần đi qua routing và delivery bình thường; nếu producer send/commit marker xong, **chưa thể kết luận** consumer đã ACK marker.
+**The -1 marker is not a data-deletion administrative operation.** It carries meaning for **group assignment**. The closing message must pass through normal routing and delivery; once the producer sends/commits the marker, **you cannot conclude** the consumer has already ACKed it.
 
-### 3.1. Khi nào có thể coi đợt cũ đã đóng an toàn?
+### 3.1. When Can the Old Batch Be Considered Safely Closed?
 
-Nếu yêu cầu nghiệp vụ là “không xử lý event của epoch mới trước khi epoch cũ hoàn tất”, thì ứng dụng phải tổ chức **hàng rào xử lý**:
+If the business requirement is “do not process events of the new epoch before the old epoch completes,” the application must enforce a **processing barrier**:
 
-1. Producer (hoặc bộ điều phối các producer) xác nhận không còn message cũ đang được phát cho group.
-2. Gửi marker `JMSXGroupSeq=-1` **sau** các event thuộc epoch cũ theo thứ tự gửi đã được bảo đảm.
-3. Consumer xử lý message trước đó, nhận marker và chỉ ACK/commit marker khi điều kiện kết thúc epoch đã thực sự thỏa mãn.
-4. Một **tín hiệu hoàn tất đáng tin cậy của ứng dụng** (ví dụ status DB/completion event) cho phép producer bắt đầu epoch mới khi invariant yêu cầu rào chắn nghiêm ngặt.
+1. The producer (or producer coordinator) confirms no older messages are still being emitted for the group.
+2. Send the `JMSXGroupSeq=-1` marker **after** the old-epoch events in guaranteed send order.
+3. The consumer processes prior messages, receives the marker, and ACKs/commits the marker only once the epoch-end condition is genuinely satisfied.
+4. A **reliable application completion signal** (e.g., DB status/completion event) authorizes the producer to start the new epoch when invariants demand a strict barrier.
 
-Điều kiện thứ tư đặc biệt quan trọng nếu nhiều producer hoặc nhiều dịch vụ cùng phát group. **JMS producer commit marker không phải ACK nghiệp vụ từ consumer.**
+The fourth condition is especially critical when multiple producers or services publish to the same group. **A JMS producer committing the marker is not a business ACK from the consumer.**
 
-Khi consumer rollback message marker, message có thể redeliver; không tuyên bố chắc nhóm đã đóng theo dự định chỉ vì có log “close sent”. Chi tiết thời điểm release ownership cần kiểm tra theo phiên bản/broker và trạng thái ACK.
+If a consumer rolls back the marker message, it can be redelivered; do not declare the group closed as intended solely from a “close sent” log. Exact ownership-release timing should be verified per broker/version and ACK state.
 
-### 3.2. Đóng nhóm không nhất thiết chuyển nó sang worker khác
+### 3.2. Closing a Group Does Not Necessarily Move It to Another Worker
 
-Giả sử W1 đang sở hữu `order-42` và W2 đang rảnh. Sau marker -1 được xử lý, broker được phép tạo association tiếp theo. Tùy dispatch, consumer availability và group map, nó có thể **lại gán cho W1**.
+Suppose W1 owns `order-42` and W2 is idle. After the -1 marker is processed, the broker is permitted to form the next association. Depending on dispatch, consumer availability, and the group map, it may **assign it back to W1**.
 
-Vì thế phép thử chỉ được kết luận:
+Therefore, a test may only conclude:
 
-- Đã nhận và commit **close marker**.
-- Event sau marker được xử lý theo association tiếp theo của group.
-- Nếu group chuyển sang W2 thì đó là **kết quả có thể xảy ra**, không phải điều kiện bắt buộc để test PASS.
+- The **close marker** was received and committed.
+- Events after the marker were processed under the group's subsequent association.
+- If the group moves to W2, that is a **possible outcome**, not a mandatory pass criterion.
 
-Nếu muốn thử một phép **reassignment** dễ nhìn, có thể cho worker giữ group đóng connection sau khi xử lý xong, rồi gửi event mới và quan sát worker còn sống. Nhưng cần ghi rõ **consumer leave** cũng là một nguyên nhân giải phóng association; khi đó không được gán mọi kết quả riêng cho close marker.
+If you want to demonstrate an easily visible **reassignment**, you can have the owning worker close its connection after finishing, then send a new event and observe the surviving worker. However, note explicitly that **consumer leave** is also a cause of association release; do not attribute all results solely to the close marker.
 
-## 4. Đóng, rebalance và failover là các sự kiện khác nhau
+## 4. Close, Rebalance, and Failover Are Different Events
 
-| Sự kiện | Phạm vi | Lưu ý kiểm chứng |
+| Event | Scope | Verification Note |
 |---|---|---|
-| `JMSXGroupSeq=-1` | Chủ động kết thúc một **group** | Đợi xử lý/ACK marker; không đồng nghĩa xóa queue |
-| Consumer `close()` | Consumer rời queue; những group do nó giữ có thể gán lại | Kiểm tra message chưa ACK, reconnect và timing |
-| Connection mất/process crash | Broker phát hiện worker không còn, có thể redeliver | Idempotency bắt buộc khi DB đã commit trước ACK |
-| Consumer mới được thêm | Thay đổi số consumer có sẵn | Nhóm cũ có thể tiếp tục dính owner nếu không có rebalance |
-| Group rebalance | Broker điều chỉnh association giữa các group | Không tách một group thành nhiều owner xử lý song song |
-| Broker restart/HA failover | Thay đổi topology/ownership | Có thể thay đổi assignment, cần kiểm thử replay và thứ tự nghiệp vụ |
+| `JMSXGroupSeq=-1` | Actively ends a **group** | Wait for marker processing/ACK; does not mean deleting the queue |
+| Consumer `close()` | Consumer leaves the queue; groups it held can be reassigned | Check unACKed messages, reconnect, and timing |
+| Connection loss/process crash | Broker detects worker is gone, may redeliver | Idempotency mandatory if DB committed before ACK |
+| New consumer added | Changes available consumer count | Existing groups may stay pinned to current owners without rebalancing |
+| Group rebalance | Broker adjusts associations across groups | Does not split a single group across multiple parallel owners |
+| Broker restart/HA failover | Topology/ownership changes | Can change assignments; test replay and business order |
 
-### 4.1. Classic và Artemis khác nhau ở lớp cấu hình
+### 4.1. Classic and Artemis Differ at the Configuration Layer
 
-**ActiveMQ Classic 5.x** dùng `JMSXGroupID`, hỗ trợ marker `JMSXGroupSeq=-1`, và có các chiến lược group map như bucket/hash và cache. Khi nhiều group được ánh xạ vào cùng bucket, chúng có thể cùng gắn vào một consumer, làm mất cơ hội song song giữa các group vốn độc lập. Provider có thể đặt `JMSXGroupFirstForConsumer` để ứng dụng biết khi message đầu của group được giao cho consumer.
+**ActiveMQ Classic 5.x** uses `JMSXGroupID`, supports the `JMSXGroupSeq=-1` marker, and provides group map strategies such as buckets/hashing and caching. When multiple groups map into the same bucket, they can bind to the same consumer, losing concurrency between otherwise independent groups. The provider can set `JMSXGroupFirstForConsumer` so the application knows when a group's first message is delivered to a consumer.
 
-**ActiveMQ Artemis** có `group-buckets`, `group-rebalance`, `group-rebalance-pause-dispatch`, `group-first-key` ở address settings trên các bản hỗ trợ. Các lựa chọn đó điều khiển ánh xạ và phân phối lại **các group**, nhưng không làm giảm yêu cầu tuần tự của **một group**.
+**ActiveMQ Artemis** provides `group-buckets`, `group-rebalance`, `group-rebalance-pause-dispatch`, and `group-first-key` in queue/address settings on supported versions. Those options govern mapping and redistribution **across groups**, without relaxing the sequential requirement of **a single group**.
 
-Artemis Core API thuần có biểu diễn group ID native riêng (ví dụ header `_AMQ_GROUP_ID`). Ví dụ Java trong bài dùng **JMS**, nên cấu hình `JMSXGroupID` và `JMSXGroupSeq` ở JMS message.
+Pure Artemis Core API has its own native group ID representation (e.g., header `_AMQ_GROUP_ID`). The Java examples in this lesson use **JMS**, so `JMSXGroupID` and `JMSXGroupSeq` are set on the JMS message.
 
-Không copy XML `broker.xml` Artemis sang `activemq.xml` của Classic, hoặc chọn client Classic chỉ vì cả hai broker có cổng 61616. Muốn so sánh hành vi, giữ nguyên mục tiêu thí nghiệm và chọn **broker/client/config đúng phiên bản**.
+Do not copy Artemis `broker.xml` XML into Classic's `activemq.xml`, or pick the Classic client merely because both brokers listen on port 61616. To compare behaviors, keep the experiment goal clear and pick the **matching broker/client/config version**.
 
-## 5. Cấu hình Artemis để quan sát vòng đời group
+## 5. Configuring Artemis to Observe Group Lifecycle
 
-Với Artemis có queue ANYCAST riêng cho lab, trích đoạn dưới được thêm **bên trong `<addresses>` đang tồn tại** của `broker.xml`:
+For Artemis with a dedicated ANYCAST lab queue, the snippet below is placed **inside the existing `<addresses>`** of `broker.xml`:
 
 ~~~xml
 <address name="lab.order.groups">
@@ -154,11 +154,11 @@ Với Artemis có queue ANYCAST riêng cho lab, trích đoạn dưới được 
 </address>
 ~~~
 
-Nếu queue đã tồn tại hoặc môi trường thử có auto-create, không tạo trùng address/queue. Dữ liệu lab cần chạy trên queue tách khỏi production.
+If the queue already exists or the test environment has auto-create enabled, do not create duplicate addresses/queues. Lab data should run on a queue isolated from production.
 
-### 5.1. Address settings cho rebalance/bucket
+### 5.1. Address Settings for Rebalance/Buckets
 
-Trích đoạn **bên trong `<address-settings>`** của Artemis:
+Snippet **inside `<address-settings>`** of Artemis:
 
 ~~~xml
 <address-setting match="lab.order.groups">
@@ -169,26 +169,26 @@ Trích đoạn **bên trong `<address-settings>`** của Artemis:
 </address-setting>
 ~~~
 
-Nếu đã có `<address-setting match="lab.order.groups">`, hãy **hợp nhất thuộc tính** cùng rule thay vì thêm cấu hình trùng/mâu thuẫn. Đây là ví dụ cho một phiên bản Artemis có hỗ trợ các phần tử trên; cần xác minh lại với broker đang chạy trước khi áp dụng và restart/reload theo quy trình cấu hình.
+If `<address-setting match="lab.order.groups">` already exists, **merge the attributes** into the same rule instead of adding duplicate/conflicting configuration. This example targets an Artemis version supporting these elements; verify against the running broker before applying and restart/reload per the configuration procedure.
 
-| Thuộc tính | Mục đích | Đánh đổi |
+| Attribute | Purpose | Trade-off |
 |---|---|---|
-| `group-buckets` | Giới hạn số bucket để broker quản lý mapping group | Bucket collision có thể khiến nhiều group cùng consumer; giá trị 128 chỉ dùng cho lab |
-| `group-rebalance` | Cho phép rebalance association theo thay đổi tập consumer được cơ chế hỗ trợ | Group ownership có thể chuyển và tạo thêm chi phí điều phối |
-| `group-rebalance-pause-dispatch` | Phối hợp pause dispatch khi rebalance theo cách broker hỗ trợ để xử lý các delivery liên quan | Có thể tăng độ trễ khi membership thay đổi |
-| `group-first-key` | Tên property broker gắn để nhận biết message đầu của group tới một consumer | Chỉ là tín hiệu assignment, không đồng nghĩa `seq=1` hay đã xử lý lịch sử |
+| `group-buckets` | Limits bucket count for broker group-mapping management | Bucket collisions can put multiple groups on the same consumer; 128 is for lab use only |
+| `group-rebalance` | Allows rebalancing associations when the consumer set changes per supported mechanism | Group ownership can shift and add coordination overhead |
+| `group-rebalance-pause-dispatch` | Coordinates pausing dispatch during rebalance per broker support to drain affected deliveries | Can increase latency during membership changes |
+| `group-first-key` | Property name set by the broker to identify a group's first message to a consumer | Assignment signal only; does not mean `seq=1` or processed history |
 
-**Lưu ý:** explicit close có thể sử dụng **mà không cần bật group rebalance**. Rebalance phục vụ phân phối lại các group khi tập consumer thay đổi, không thay thế ranh giới logic do producer tạo ra.
+**Note:** explicit close can be used **without enabling group rebalance**. Rebalancing serves to redistribute groups when the consumer set changes; it does not replace logical boundaries created by the producer.
 
-Không suy rằng tăng `group-buckets` sẽ tự sửa hot group: collision của **nhiều group** và một group quá nóng là **hai nguyên nhân khác nhau**.
+Do not assume increasing `group-buckets` automatically fixes a hot group: collision among **multiple groups** and one overly hot group are **two different causes**.
 
-## 6. Lab Java: hai consumer cạnh tranh và marker đóng nhóm
+## 6. Java Lab: Two Competing Consumers and the Group-Closing Marker
 
-Ví dụ dùng **JDK 17**, **Artemis 2.40.0**, Jakarta JMS 3.1. Giả định broker Artemis đã chạy tại `tcp://127.0.0.1:61616` với acceptor phù hợp client native, user có quyền send/consume queue `lab.order.groups`.
+Examples use **JDK 17**, **Artemis 2.40.0**, and Jakarta JMS 3.1. Assume an Artemis broker is running at `tcp://127.0.0.1:61616` with an acceptor suitable for the native client and a user permitted to send/consume queue `lab.order.groups`.
 
 ### 6.1. Maven
 
-Cấu trúc:
+Structure:
 
 ~~~text
 group-lifecycle-lab/
@@ -240,9 +240,9 @@ group-lifecycle-lab/
 </project>
 ~~~
 
-### 6.2. Producer và worker có thể chạy trong các terminal riêng
+### 6.2. Producer and Worker Runnable in Separate Terminals
 
-Tạo `src/main/java/lab/GroupLifecycleLab.java`:
+Create `src/main/java/lab/GroupLifecycleLab.java`:
 
 ~~~java
 package lab;
@@ -279,7 +279,7 @@ public final class GroupLifecycleLab {
 
         if ("worker".equals(args[0])) {
             if (args.length != 2) {
-                throw new IllegalArgumentException("worker cần tên");
+                throw new IllegalArgumentException("worker requires a name");
             }
             runWorker(factory, user, password, args[1]);
             return;
@@ -319,7 +319,7 @@ public final class GroupLifecycleLab {
                     }
                 }
                 default -> throw new IllegalArgumentException(
-                        "Mode không hợp lệ: " + args[0]);
+                        "Invalid mode: " + args[0]);
             }
         }
     }
@@ -336,7 +336,7 @@ public final class GroupLifecycleLab {
         ctx.createProducer()
             .setDeliveryMode(DeliveryMode.PERSISTENT)
             .send(queue, m);
-        ctx.commit(); // Chốt giao dịch JMS phía producer.
+        ctx.commit(); // Commit the producer-side JMS transaction.
 
         System.out.println("PUBLISHED group=" + group
                 + " seq=" + seq + " epoch=" + epoch);
@@ -345,7 +345,7 @@ public final class GroupLifecycleLab {
     private static void runWorker(ConnectionFactory factory,
             String user, String password, String name) throws Exception {
 
-        // Mỗi process dùng một transacted Session/Consumer.
+        // Each process uses one transacted Session/Consumer.
         try (JMSContext ctx = factory.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
             JMSConsumer consumer = ctx.createConsumer(
@@ -378,11 +378,11 @@ public final class GroupLifecycleLab {
                             + " body=" + body);
 
                     if (HOT.equals(group) && seq != -1) {
-                        Thread.sleep(300); // Mô phỏng hot group.
+                        Thread.sleep(300); // Simulate hot group.
                     }
 
-                    // Production: DB transaction + idempotency trước ACK.
-                    ctx.commit(); // ACK của delivery qua JMS transaction.
+                    // Production: DB transaction + idempotency before ACK.
+                    ctx.commit(); // ACK delivery via JMS transaction.
                     System.out.println((seq == -1
                             ? "CLOSE_MARKER_COMMITTED"
                             : "MESSAGE_COMMITTED")
@@ -392,7 +392,7 @@ public final class GroupLifecycleLab {
                 } catch (Exception e) {
                     System.err.println("WORKER_FAILED " + e.getMessage());
                     ctx.rollback();
-                    throw e; // Không lặp poison message vô hạn trong lab.
+                    throw e; // Do not loop a poison message infinitely in the lab.
                 }
             }
             System.out.println("WORKER_STOP " + name);
@@ -402,34 +402,34 @@ public final class GroupLifecycleLab {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu " + name);
+            throw new IllegalArgumentException("Missing " + name);
         }
         return value;
     }
 }
 ~~~
 
-**Các quyết định quan trọng:**
+**Important design choices:**
 
-- `publish` dùng **`JMSXGroupID`**, `JMSXGroupSeq` và `ctx.commit()`; producer commit **không** nói consumer đã ACK.
-- Mỗi worker có **Session riêng**; vì vậy hai worker có thể nhận các group khác nhau. Các callback/worker không chia sẻ một JMS Session.
-- Consumer ACK qua `ctx.commit()` **sau** xử lý mô phỏng; việc log thành công không phải DB transaction thực. Production cần business commit và dedup theo `eventId` trước JMS commit.
-- `CLOSE_MARKER_COMMITTED` được in khi consumer đã commit marker. Nó là điểm quan sát thích hợp để điều phối bài lab thành các pha; với production nên có completion/status protocol thực.
-- `firstForConsumer` có thể thiếu nếu broker không gắn property; `false` không có nghĩa chắc chắn group không được gán lại.
-- `eventId` chỉ minh họa từ group/epoch/seq. Không dùng `JMSXGroupSeq` làm khóa idempotency toàn hệ thống.
+- `publish` uses **`JMSXGroupID`**, `JMSXGroupSeq`, and `ctx.commit()`; producer commit does **not** mean the consumer has ACKed.
+- Each worker has its **own Session**; therefore, two workers can receive different groups. Callbacks/workers never share a single JMS Session.
+- Consumer ACKs via `ctx.commit()` **after** simulated processing; logging success is not a real DB transaction. Production requires a business commit and deduplication by `eventId` before JMS commit.
+- `CLOSE_MARKER_COMMITTED` is printed once the consumer commits the marker. It is a convenient observation point for phasing the lab; production should use a real completion/status protocol.
+- `firstForConsumer` may be absent if the broker does not attach the property; `false` does not guarantee the group was never reassigned.
+- `eventId` here is illustrative from group/epoch/seq. Never use `JMSXGroupSeq` as a system-wide idempotency key.
 
-### 6.3. Chạy hai worker để quan sát affinity
+### 6.3. Running Two Workers to Observe Affinity
 
-Đặt biến môi trường của broker lab (PowerShell):
+Set the lab broker environment variables (PowerShell):
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 $env:BROKER_USER = "lab"
-$env:BROKER_PASSWORD = "mat-khau-broker-lab"
+$env:BROKER_PASSWORD = "lab-broker-password"
 mvn -q -DskipTests package
 ~~~
 
-Mở hai terminal worker, cùng thư mục Maven, cùng bộ biến môi trường:
+Open two worker terminals, in the same Maven directory, with the same set of environment variables:
 
 ~~~powershell
 # Terminal W1
@@ -441,13 +441,13 @@ mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=worker W1
 mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=worker W2"
 ~~~
 
-Mỗi worker chạy khoảng **120 giây**. Ở terminal thứ ba, gửi dữ liệu ban đầu:
+Each worker runs for about **120 seconds**. In a third terminal, send the initial batch:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=seed"
 ~~~
 
-Kết quả ví dụ **không bắt buộc assignment y hệt**:
+Example output (**exact assignment is not mandatory**):
 
 ~~~text
 RECEIVED worker=W1 group=order-hot seq=1 ...
@@ -458,156 +458,156 @@ RECEIVED worker=W2 group=order-cold seq=1 ...
 MESSAGE_COMMITTED worker=W2 group=order-cold seq=1
 ~~~
 
-Có thể cả `order-hot` và `order-cold` cùng được broker gán về một worker; đó không phải lỗi test. Đối chiếu owner/chuỗi xử lý theo **từng group**.
+Both `order-hot` and `order-cold` may be assigned by the broker to the same worker; that is not a test failure. Verify the owner and processing sequence **per individual group**.
 
-Đợi log đã commit cả **5 message hot và 3 message cold**. Gửi close marker:
+Wait until logs show all **5 hot messages and 3 cold messages** committed. Send the close marker:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=close"
 ~~~
 
-Đợi worker in:
+Wait for a worker to print:
 
 ~~~text
 RECEIVED ... group=order-hot seq=-1 ... END_EPOCH_1
 CLOSE_MARKER_COMMITTED worker=... group=order-hot seq=-1
 ~~~
 
-Sau khi marker được xử lý, gửi epoch tiếp theo:
+Once the marker is processed, send the next epoch:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=next"
 ~~~
 
-Quan sát worker sở hữu `order-hot` ở epoch mới. **W1 vẫn có thể tiếp tục nhận**; phép thử không yêu cầu đổi sang W2. Nếu cần minh họa điều kiện reassignment rõ hơn, hãy cho worker đang giữ group rời đi một cách có kiểm soát và quan sát worker còn lại, nhưng đó là kịch bản **consumer leave** cùng với close.
+Observe which worker owns `order-hot` in the new epoch. **W1 may still continue receiving it**; the test does not require switching to W2. To demonstrate reassignment more visibly, you can have the owning worker leave gracefully and observe the remaining worker, though that combines **consumer leave** with closing.
 
-### 6.4. Thử một hot group
+### 6.4. Testing a Hot Group
 
-Trong môi trường queue thử riêng đã được xử lý hết message cũ, chạy:
+In an isolated test queue with old messages already drained, run:
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.GroupLifecycleLab" "-Dexec.args=stress"
 ~~~
 
-Producer phát **60 message** vào đúng một group `order-hot` và **20 message** cho 20 group lạnh khác nhau. Worker mô phỏng mỗi message hot tốn **300 ms**, nên 60 message hot cần xấp xỉ **18 giây xử lý tuần tự**, chưa kể overhead.
+The producer publishes **60 messages** into a single group `order-hot` and **20 messages** across 20 cold groups. The worker simulates **300 ms** per hot message, so 60 hot messages require roughly **18 seconds of sequential processing**, excluding overhead.
 
-Tăng số worker từ 2 lên 4 có thể giúp các group lạnh được phân phối nhanh hơn nhưng **không khiến hai consumer xử lý đồng thời một group nóng**. Nếu queue đang tồn từ một lần chạy trước, hoặc các consumer khác đang hoạt động, hãy đối chiếu message ID/event ID trước khi suy ra bottleneck.
+Increasing workers from 2 to 4 helps distribute cold groups faster, but **does not make two consumers process a single hot group concurrently**. If messages remain from a previous run or other consumers are active, reconcile message IDs/event IDs before diagnosing a bottleneck.
 
-## 7. Công thức giải thích tại sao hot group không scale tuyến tính
+## 7. Formula Explaining Why a Hot Group Does Not Scale Linearly
 
-Ký hiệu:
+Let:
 
-- \(\lambda\): tốc độ message vào queue, tính theo message/giây.
-- \(p\): tỷ lệ message của một group nóng `G`.
-- \(\lambda_G=p\lambda\): tốc độ đến của group nóng.
-- \(s_G\): thời gian xử lý trung bình cho một message trong group.
-- \(\mu_G\approx 1/s_G\): tốc độ phục vụ lý tưởng của **một luồng xử lý tuần tự** cho group.
+- \(\lambda\): message arrival rate to the queue, in messages/second.
+- \(p\): fraction of messages belonging to one hot group `G`.
+- \(\lambda_G=p\lambda\): arrival rate of the hot group.
+- \(s_G\): average processing time for one message in the group.
+- \(\mu_G\approx 1/s_G\): ideal service rate of **one sequential processing stream** for the group.
 
-Điều kiện không tích backlog lâu dài của group (trong mô hình đơn giản) là:
+The condition for not accumulating unbounded backlog for that group (in a simple model) is:
 
 \[
 \lambda_G<\mu_G.
 \]
 
-**Ví dụ:** queue nhận **120 msg/s**; một tenant đóng góp **60%**, tức \(\lambda_G=72\) msg/s. Worker cần **100 ms** cho một message của tenant, tức \(\mu_G\approx 10\) msg/s. Dòng đến của group vượt khả năng xử lý khoảng **62 msg/s**, và backlog riêng nhóm tiếp tục tăng. Thêm nhiều consumer **không đổi** bất đẳng thức này nếu vẫn phải giữ một group tuần tự.
+**Example:** the queue receives **120 msg/s**; one tenant accounts for **60%**, so \(\lambda_G=72\) msg/s. A worker needs **100 ms** per message of that tenant, so \(\mu_G\approx 10\) msg/s. The group's arrival rate exceeds capacity by about **62 msg/s**, and that group's backlog grows continuously. Adding more consumers **does not change** this inequality while that group must stay sequential.
 
-Vì vậy cần hỏi **nhu cầu giữ thứ tự đặt ở mức nào**, thay vì chỉ tăng số consumer theo tổng message rate.
+Hence, ask **at what level ordering is actually required**, rather than scaling consumer count solely by total message rate.
 
-### 7.1. Một group thật sự nóng khác collision do bucket
+### 7.1. A Truly Hot Group Differs from Bucket Collisions
 
-| Hiện tượng | Bản chất | Biện pháp |
+| Phenomenon | Nature | Mitigation |
 |---|---|---|
-| **Hot group thật** | Một `JMSXGroupID` chiếm phần lớn message | Giảm thời gian xử lý, rate limit, chia key nếu invariant cho phép |
-| **Bucket collision** | Nhiều group độc lập hash vào cùng bucket và bị gắn chung consumer | Tuning group map/buckets và kiểm tra phân bố thực tế |
-| **Worker chậm** | DB/API/GC/lock kéo dài trên owner hiện hành | Profile/timeout/downstream capacity |
-| **Prefetch quá rộng** | Client giữ nhiều delivery và làm phân phối thiếu công bằng | Cân chỉnh prefetch/consumer window, đo latency |
-| **Producer sai thứ tự** | Nhiều producer cùng aggregate không có nguồn sequence đáng tin | Aggregate version, serialize send hoặc kiểm tra state ở DB |
+| **Truly hot group** | A single `JMSXGroupID` dominates traffic | Reduce service time, rate limit, split keys if invariants allow |
+| **Bucket collision** | Independent groups hash to the same bucket and get pinned to one consumer | Tune group map/buckets and inspect actual distribution |
+| **Slow worker** | Prolonged DB/API/GC/locks on current owner | Profile/timeouts/downstream capacity |
+| **Overly wide prefetch** | Client holds many deliveries, skewing distribution | Tune prefetch/consumer window, measure latency |
+| **Out-of-order producer** | Multiple producers per aggregate lack a reliable sequence source | Aggregate versioning, serialize sends, or DB state checks |
 
-Không thể kết luận collision chỉ từ “hai group nằm trên cùng worker”: broker hoàn toàn có thể chọn cùng worker **ngay cả khi không collision**. Cần đo nhiều group/buckets và so sánh policy.
+You cannot conclude a collision merely from “two groups landed on the same worker”: the broker can legitimately choose the same worker **even without any collision**. Measure many groups/buckets and compare policies.
 
-### 7.2. Tại sao đóng nhóm liên tục không giải quyết throughput?
+### 7.2. Why Closing Groups Repeatedly Does Not Solve Throughput
 
-Chia một chuỗi 100 message cần thứ tự nghiêm ngặt thành 10 epoch, gửi marker -1 sau mỗi epoch. Nếu epoch mới **chỉ bắt đầu sau epoch trước xử lý xong**, 100 message vẫn nối tiếp nhau theo thời gian. Việc đổi worker giữa epoch không biến chúng thành 100 công việc song song.
+Splitting a strictly ordered 100-message sequence into 10 epochs and sending a -1 marker after each epoch still keeps all 100 messages serialized in time if a new epoch **starts only after the previous epoch finishes**. Switching workers between epochs does not turn them into 100 parallel jobs.
 
-Nếu cho các epoch **chồng lấn** để nhanh hơn, bạn đã **nới invariant thứ tự nghiệp vụ**. Điều này có thể đúng nếu tác vụ độc lập/commutative, nhưng cần version guard và kiểm chứng riêng, không phải tính năng miễn phí của marker -1.
+If you allow epochs to **overlap** for speed, you have **relaxed the business ordering invariant**. That may be valid if operations are independent or commutative, but requires version guards and dedicated verification—not a free feature of the -1 marker.
 
-## 8. Chiến lược xử lý group quá tải
+## 8. Strategies for Handling an Overloaded Group
 
-### 8.1. Chọn key hẹp nhất còn bảo vệ đúng nghiệp vụ
+### 8.1. Choose the Narrowest Key That Still Protects Business Correctness
 
-Nếu yêu cầu là **các update của cùng order theo thứ tự**, nhưng `JMSXGroupID=tenantId`, một tenant lớn sẽ vô tình serialize **tất cả order** của họ.
+If the requirement is **updates of the same order in sequence**, yet `JMSXGroupID=tenantId`, one large tenant accidentally serializes **all of its orders**.
 
-Có thể đổi sang `JMSXGroupID=orderId`:
+You can switch to `JMSXGroupID=orderId`:
 
 ~~~text
-Trước:
-tenant-1 -> [order A, B, C, D ...] -> Một consumer
+Before:
+tenant-1 -> [order A, B, C, D ...] -> One consumer
 
-Sau:
+After:
 order-A -> [A1,A2,A3] -> Consumer X
 order-B -> [B1,B2]    -> Consumer Y
 order-C -> [C1,C2]    -> Consumer Z
 ~~~
 
-Chỉ làm điều này nếu các order độc lập. Nếu bài toán là **số dư tài khoản** và cần thứ tự trên toàn account, không được tùy tiện đổi `accountId` thành `transactionId` chỉ để tăng throughput.
+Do this only if orders are independent. If the problem is an **account balance** requiring ordering across the whole account, do not arbitrarily replace `accountId` with `transactionId` just to boost throughput.
 
-### 8.2. Chia luồng công việc, nhưng giữ invariant rõ ràng
+### 8.2. Split Workstreams While Keeping Invariants Explicit
 
-Một số tác vụ có thể chia key theo loại subtask, ví dụ `orderId:notification` và `orderId:invoice`, **nếu** hai luồng thật sự có thể chạy độc lập. Nếu chúng cùng cập nhật một state, cần cơ chế version/cas/optimistic locking.
+Some workloads can split keys by subtask type, e.g., `orderId:notification` and `orderId:invoice`, **if** those two streams can genuinely run independently. If both mutate the same state, versioning/CAS/optimistic locking is required.
 
-Dùng **random suffix** trên cùng aggregate chỉ để chia tải là nguy hiểm: nó phá vỡ affinity và làm các thao tác phụ thuộc nhau được xử lý đồng thời.
+Adding a **random suffix** on the same aggregate merely to spread load is dangerous: it destroys affinity and causes dependent operations to execute concurrently.
 
-### 8.3. Giảm service time
+### 8.3. Reduce Service Time
 
-Nếu bắt buộc giữ đúng một group:
+If you must keep a single group:
 
-- Tối ưu query/index/transaction DB, tránh giữ transaction khi gọi API chậm.
-- Đặt timeout và giới hạn concurrency tới downstream, dùng connection pool có capacity hợp lý.
-- Tách side effect có thể thực hiện sau ra pipeline khác **nếu handoff bền vững**; không ACK message gốc khi chỉ mới đẩy task vào hàng đợi RAM.
-- Tận dụng thao tác gộp/batch nghiệp vụ **khi vẫn bảo đảm đúng thứ tự và tính nguyên tử**.
-- Dùng idempotency và aggregate version để xử lý lại khi có redelivery.
+- Optimize DB queries/indexes/transactions; avoid holding transactions open across slow API calls.
+- Configure timeouts and concurrency limits to downstream services, with appropriately sized connection pools.
+- Offload deferrable side effects to another pipeline **if handoff is durable**; never ACK the original message after merely pushing a task to an in-memory queue.
+- Leverage business batching/coalescing **when ordering and atomicity remain preserved**.
+- Use idempotency and aggregate versioning for safe redelivery handling.
 
-Nếu external API giới hạn tốc độ, thêm worker thường chỉ tạo thêm lỗi 429; khi ấy cần rate limiting/backpressure chứ không phải nhiều connection hơn.
+If an external API rate-limits requests, adding workers usually just creates more 429 errors; rate limiting/backpressure is needed rather than more connections.
 
-### 8.4. Tách lane cho nhóm nóng
+### 8.4. Separate Lanes for Hot Groups
 
-Có thể chuyển group nóng sang queue/lane riêng để không kéo chậm các nhóm khác. Nhưng quá trình migration phải có **barrier/drain**: tránh một thời điểm cùng aggregate đang được xử lý trên queue cũ và queue mới. Message grouping chỉ giữ affinity **bên trong queue**, không tự tạo thứ tự giữa hai queue.
+You can route a hot group to a dedicated queue/lane so it does not slow down other groups. However, migration requires a **barrier/drain**: avoid processing the same aggregate concurrently on both the old and new queues. Message grouping maintains affinity only **within a queue**, and does not enforce cross-queue ordering.
 
-## 9. Sự cố làm rõ giới hạn của ordering
+## 9. Incidents That Clarify Ordering Boundaries
 
-### 9.1. Consumer chết sau DB commit, trước JMS ACK
+### 9.1. Consumer Crashes After DB Commit, Before JMS ACK
 
 ~~~text
 G: m1 -> m2 -> m3 ...
-Consumer A nhận m1, ghi DB thành công.
-A chết trước JMS ACK/commit.
-Broker phát hiện A mất; m1 có thể được redeliver.
-Group được gán lại; consumer B có thể xử lý lại m1.
+Consumer A receives m1, writes DB successfully.
+A crashes before JMS ACK/commit.
+Broker detects A is gone; m1 may be redelivered.
+Group is reassigned; consumer B may reprocess m1.
 ~~~
 
-Đây là **at-least-once delivery**, không phải bug message grouping. Consumer B phải dedup bằng `eventId`, kiểm tra `aggregateVersion` rồi chỉ tạo tác dụng nghiệp vụ nếu chưa làm. `JMSXGroupSeq` **không đủ** làm khóa dedup: seq có thể lặp lại ở epoch mới hoặc producer không bảo đảm uniqueness.
+This is **at-least-once delivery**, not a message grouping bug. Consumer B must deduplicate by `eventId`, check `aggregateVersion`, and apply the business effect only if not already done. `JMSXGroupSeq` is **not enough** as a dedup key: sequence numbers can repeat in new epochs, or producers may not guarantee uniqueness.
 
-### 9.2. ACK sớm phá hỏng ranh giới đóng
+### 9.2. Early ACK Breaks the Closing Boundary
 
-Giả sử A đã nhận `m3`, nhưng đưa việc xử lý `m3` sang thread pool, rồi ACK ngay. A nhận tiếp marker -1, ACK marker, broker giải phóng group. Consumer B bắt đầu epoch mới trong khi thread pool của A còn đang ghi DB cho `m3`.
+Suppose A receives `m3`, hands processing of `m3` off to a thread pool, and ACKs immediately. A then receives the -1 marker, ACKs it, and the broker releases the group. Consumer B starts the new epoch while A's thread pool is still writing `m3` to the DB.
 
-Đây là lỗi ứng dụng **ACK trước khi business commit**, chứ không phải group mechanism bảo đảm sai. Giải pháp: chỉ ACK sau xử lý thật sự hoàn tất; khi dùng DB và JMS transaction riêng, vẫn cần idempotency.
+This is an application bug—**ACKing before business commit**—not a failure of the grouping guarantee. Fix: ACK only after processing truly finishes; when DB and JMS transactions are separate, idempotency is still required.
 
-### 9.3. Poison message và DLQ không bảo vệ hoàn chỉnh thứ tự nghiệp vụ
+### 9.3. Poison Messages and DLQ Do Not Completely Protect Business Order
 
-Nếu `m5` liên tục rollback và bị đưa DLQ sau max attempts, broker có thể tiếp tục dispatch `m6` theo policy. Nhưng trạng thái nghiệp vụ **đã thiếu bước m5**; chuyển vào DLQ không làm application invariant trở lại đúng.
+If `m5` rolls back repeatedly and moves to the DLQ after max attempts, the broker can proceed to dispatch `m6` per policy. Yet the business state is **missing step m5**; moving to DLQ does not restore the application invariant.
 
-Cần quy định rõ: message nào có thể skip, message nào phải khóa group, DLQ re-drive cần kiểm tra version ra sao và khi nào cho phép gửi close marker. Không suy rằng broker tự từ chối `JMSXGroupSeq=6` vì `seq=5` đã vào DLQ.
+Define clear policies: which messages can be skipped, which must halt the group, how DLQ re-drives verify versions, and when close markers may be sent. Do not assume the broker automatically rejects `JMSXGroupSeq=6` because `seq=5` went to the DLQ.
 
-### 9.4. Producer đồng thời và thứ tự DB commit
+### 9.4. Concurrent Producers and DB Commit Order
 
-Một producer session gửi `seq=1,2,3` liên tiếp là điều kiện đơn giản để quan sát. Nhưng hai producer cùng group, một bản tin bị retry hoặc một outbox relay gửi chậm có thể làm **enqueue order** khác thứ tự nghiệp vụ. Group affinity không tự sắp xếp lại theo `JMSXGroupSeq`.
+A single producer session sending `seq=1,2,3` back-to-back is a simplified condition for observation. Two producers for the same group, a retried message, or a delayed outbox relay can make **enqueue order** differ from business order. Group affinity does not sort messages by `JMSXGroupSeq`.
 
-Thiết kế nguồn `aggregateVersion` đáng tin cậy và kiểm tra ở consumer, hoặc serialize publication theo aggregate. Không mặc định dùng “group đã đúng” để bỏ qua version guard.
+Design a reliable `aggregateVersion` source and verify it on the consumer, or serialize publication per aggregate. Never skip version guards just because “grouping should keep things in order.”
 
-## 10. Kiểm chứng vận hành: nhìn gì trên broker và trong log?
+## 10. Operational Verification: What to Look For on the Broker and in Logs
 
-Một dòng log có giá trị:
+A useful log line:
 
 ~~~text
 timestamp, brokerId, queue, workerId,
@@ -616,85 +616,85 @@ JMSMessageID, JMSRedelivered, JMSXDeliveryCount,
 receivedAt, businessCommittedAt, jmsCommittedAt
 ~~~
 
-Đừng đưa `groupId` nguyên trạng vào metric label nếu có cardinality cao hoặc ID khách hàng nhạy cảm. Có thể dùng bucket/cohort, hash có kiểm soát trong log và sampling.
+Do not emit raw `groupId` into metric labels if cardinality is high or customer IDs are sensitive. Use buckets/cohorts, controlled hashing in logs, and sampling.
 
-| Chỉ số | Câu hỏi |
+| Metric | Question Answered |
 |---|---|
-| Queue depth, oldest-message age | Backlog có đang phá SLA? |
-| Enqueue/dequeue rate | Tải toàn queue và năng lực xử lý tổng thể? |
-| Delivering/in-flight | Message đã dispatch nhưng chưa ACK có nhiều không? |
-| Consumer count | Có worker còn đăng ký nhận không? |
-| Processing duration phân nhóm | Một group/key cohort có kéo dài bất thường không? |
-| Redelivery/DLQ count | Có poison/retry đang làm nghẽn luồng không? |
-| Group association/group-map statistics nếu có | Có nhiều group dính một owner hoặc collision không? |
-| Rebalance count/first-group marker nếu có | Ownership có thay đổi liên tục sau deploy không? |
+| Queue depth, oldest-message age | Is backlog breaching SLA? |
+| Enqueue/dequeue rate | Total queue load and overall processing capacity? |
+| Delivering/in-flight | Are many messages dispatched yet unACKed? |
+| Consumer count | Are workers still subscribed? |
+| Per-group processing duration | Is one group/key cohort taking abnormally long? |
+| Redelivery/DLQ count | Are poison messages or retries clogging the stream? |
+| Group association/group-map statistics (if available) | Are many groups pinned to one owner or colliding? |
+| Rebalance count/first-group marker (if available) | Is ownership flapping continuously after deploys? |
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Test | Thao tác | Bằng chứng hợp lý |
+| Test | Action | Reasonable Evidence |
 |---|---|---|
-| Affinity | Hai worker, nhiều message cùng group | Ổn định một owner trong điều kiện không lỗi |
-| Đóng group | Gửi `seq=-1`, đợi consumer ACK | Marker được xử lý; group đủ điều kiện association tiếp theo |
-| Sau close | Gửi epoch mới cùng group ID | Message mới được nhận; owner **có thể giống hoặc khác** |
-| Worker rời | Đóng worker đang giữ group khi có backlog | Broker gán lại; unacked delivery có thể redeliver |
-| Thêm consumer | Bổ sung worker khi nhóm cũ đang hoạt động | Xem policy có rebalance hay không, không giả định |
-| Hot key | 60 hot / 20 cold, tăng số worker | Hot vẫn tuần tự, cold có cơ hội scale |
-| Bucket collision | So sánh grouping với số buckets khác trong broker lab | Đo nhiều group/assignment, tránh kết luận từ một lần |
-| Failure/rollback | Mô phỏng consumer lỗi giữa group | Idempotency, DLQ và aggregate version bảo vệ nghiệp vụ |
+| Affinity | Two workers, multiple messages in same group | Stable single owner under fault-free conditions |
+| Close group | Send `seq=-1`, wait for consumer ACK | Marker processed; group eligible for next association |
+| Post-close | Send new epoch with same group ID | New messages received; owner **may stay the same or change** |
+| Worker leaves | Close worker holding a group while backlog exists | Broker reassigns; unacked deliveries may redeliver |
+| Add consumer | Add a worker while existing groups are active | Check whether policy rebalances or not; do not assume |
+| Hot key | 60 hot / 20 cold, increase worker count | Hot stays sequential, cold gains scaling opportunity |
+| Bucket collision | Compare grouping with different bucket counts in lab broker | Measure many groups/assignments; avoid single-run conclusions |
+| Failure/rollback | Simulate consumer failure mid-group | Idempotency, DLQ, and aggregate version protect business state |
 
-Không test bằng cách purge một queue production chưa được ủy quyền. Dùng queue riêng, seed có định danh rõ, và đọc trạng thái sau từng pha. Khi kết quả khác nhau giữa Classic/Artemis hay bản broker, kiểm tra **phiên bản, config và in-flight state** thay vì dựa vào log số lượng cố định.
+Never test by purging an unauthorized production queue. Use dedicated queues, clearly identified seeds, and inspect state after each phase. When results differ across Classic/Artemis or broker releases, inspect **version, config, and in-flight state** rather than relying on hardcoded count expectations.
 
-## 11. Những nhận định sai cần loại bỏ
+## 11. Misconceptions to Eliminate
 
-| Nhận định | Phản biện |
+| Misconception | Rebuttal |
 |---|---|
-| “Tăng worker sẽ chia đều một group nóng.” | Group affinity chủ ý giữ cùng group tại một owner trong giai đoạn ổn định |
-| “Đóng group đồng nghĩa xóa message cuối.” | Marker -1 vẫn là message cần xử lý/ACK |
-| “Sau close, broker bắt buộc chọn consumer khác.” | Có thể chọn lại consumer cũ |
-| “`JMSXGroupSeq` là số broker dùng để tự sắp xếp message.” | Producer khai báo sequence; business order cần được đảm bảo riêng |
-| “Bật rebalance đủ để xử lý hot key.” | Rebalance giữa các group, không nhân bản một group thành N lane |
-| “First-for-consumer tức là message đầu tiên của epoch.” | Nó mô tả assignment/dispatch, không phải bằng chứng producer sequence |
-| “Group ID giống nhau bảo đảm thứ tự trên mọi queue và broker.” | Association có scope theo queue/topology, không phải global lock |
-| “ACK JMS nghĩa là DB nghiệp vụ thành công.” | Chỉ đúng nếu ứng dụng đã commit DB đúng thứ tự và xử lý lỗi |
-| “Marker -1 có thể gửi bất cứ lúc nào.” | Nếu còn producer khác hoặc business effect cũ in-flight, close sớm có thể phá ordering |
+| “Adding workers splits a hot group evenly.” | Group affinity intentionally keeps the same group on one owner during stable operation |
+| “Closing a group deletes the last message.” | The -1 marker is still a message that must be processed/ACKed |
+| “After close, the broker must pick a different consumer.” | It may pick the previous consumer again |
+| “`JMSXGroupSeq` is used by the broker to auto-sort messages.” | Producer declares sequence; business order must be enforced separately |
+| “Enabling rebalance solves hot keys.” | Rebalancing redistributes across groups, not splitting one group into N lanes |
+| “First-for-consumer means the first message of the epoch.” | It describes assignment/dispatch, not proof of producer sequence |
+| “Identical group IDs guarantee order across all queues and brokers.” | Association is scoped per queue/topology, not a global lock |
+| “JMS ACK means the business DB succeeded.” | True only if the application committed the DB in order and handled errors |
+| “The -1 marker can be sent anytime.” | If other producers or old business effects are in-flight, closing early can break ordering |
 
-## 12. Bài tập suy luận
+## 12. Reasoning Exercises
 
-**Câu hỏi 1 — Đã gửi close marker và ngay lập tức gửi epoch mới. Có chắc consumer cũ đã xử lý xong?**  
-Không. Producer commit chỉ là mốc gửi thành công; nếu nghiệp vụ cần hàng rào, phải chờ bằng chứng marker/chuỗi cũ **đã xử lý và ACK**, hoặc có protocol hoàn tất riêng.
+**Question 1 — A close marker was sent and immediately followed by a new epoch. Are you sure the old consumer finished processing?**  
+No. Producer commit only marks send success; if business logic requires a barrier, wait for proof that the marker/old sequence was **processed and ACKed**, or use a separate completion protocol.
 
-**Câu hỏi 2 — Close marker đã ACK nhưng epoch mới vẫn do W1 nhận, dù W2 rảnh. Broker lỗi?**  
-Không. Đóng làm group đủ điều kiện gán lại, không áp đặt consumer phải khác.
+**Question 2 — The close marker was ACKed, yet W1 still receives the new epoch even though W2 is idle. Is the broker buggy?**  
+No. Closing makes the group eligible for reassignment; it does not force a different consumer.
 
-**Câu hỏi 3 — Một tenant chiếm 90% queue và group ID đang là `tenantId`. 16 worker thay cho 4 worker có giúp không?**  
-Không giải quyết giới hạn tuần tự của tenant đó. Cần xem invariant có cho phép dùng `orderId` hoặc lane độc lập hơn không; nếu không, giảm service time và rate limit.
+**Question 3 — One tenant accounts for 90% of the queue and group ID is `tenantId`. Will 16 workers instead of 4 help?**  
+It will not solve that tenant's sequential bottleneck. Check whether invariants allow `orderId` or more independent lanes; if not, reduce service time and apply rate limiting.
 
-**Câu hỏi 4 — Worker đã DB commit, crash trước JMS ACK; sau reassignment, message được giao lại. Cách đúng?**  
-Dedup theo event ID, kiểm tra aggregate version; lần giao lại không tạo side effect lần hai nhưng được ACK sau khi xác nhận trạng thái nghiệp vụ.
+**Question 4 — A worker committed the DB and crashed before JMS ACK; after reassignment, the message is redelivered. What is the right behavior?**  
+Deduplicate by event ID and check aggregate version; the redelivery produces no second side effect yet is ACKed after confirming business state.
 
-**Câu hỏi 5 — Vì sao tăng số bucket có thể giúp nhiều nhóm nhưng không giúp một hot group?**  
-Bucket collision có thể ép **các group độc lập** cùng consumer; giảm collision giúp cân phân bố nhiều group. Một hot group vẫn cần xử lý tuần tự, không phụ thuộc bucket count.
+**Question 5 — Why can increasing bucket count help many groups but not a single hot group?**  
+Bucket collisions force **independent groups** onto the same consumer; reducing collisions improves distribution across many groups. A single hot group still must be processed sequentially regardless of bucket count.
 
-**Câu hỏi 6 — Khi nào nên dùng `JMSXGroupSeq=-1`?**  
-Khi tồn tại một **ranh giới kết thúc chuỗi logic** mà producer có thể bảo đảm và consumer có thể xác nhận, không phải cứ sau N message để “tăng tốc” một group vẫn cần ordering.
+**Question 6 — When should `JMSXGroupSeq=-1` be used?**  
+When a **logical sequence-ending boundary** exists that the producer can guarantee and the consumer can confirm—not arbitrarily every N messages to “speed up” a group that still requires ordering.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Group ID được chuẩn hóa và chọn theo invariant, tránh serialize quá rộng.
-- [ ] Producer cùng aggregate có nguồn thứ tự/version và phối hợp việc gửi marker kết thúc.
-- [ ] Marker close đúng group ID, `JMSXGroupSeq=-1`, và được ACK/commit như một message thực.
-- [ ] Epoch mới chỉ bắt đầu sau ranh giới an toàn nếu business effect không được chồng lấn.
-- [ ] Phân biệt **close group**, **rebalance**, **consumer leave** và **broker failover**.
-- [ ] Không hứa owner sau close sẽ khác owner trước đó.
-- [ ] Chính sách group map/buckets được đo với cardinality và skew thực tế.
-- [ ] Không ACK sớm; có idempotency + aggregate version guard khi redelivery.
-- [ ] DLQ/re-drive có quy định rõ tác động lên thứ tự nghiệp vụ.
-- [ ] Không dùng chung cấu hình XML Artemis và Classic.
-- [ ] Có metric backlog, processing latency, distribution/group ownership và consumer health.
-- [ ] Đã thử ít nhất một hot group, consumer crash và group close/next.
+- [ ] Group ID is normalized and scoped to invariants, avoiding overly broad serialization.
+- [ ] Producers for the same aggregate have a sequence/version source and coordinate sending closing markers.
+- [ ] Close marker uses the exact group ID, `JMSXGroupSeq=-1`, and is ACKed/committed as a real message.
+- [ ] New epoch starts only after a safe boundary if business effects must not overlap.
+- [ ] Distinguished **close group**, **rebalance**, **consumer leave**, and **broker failover**.
+- [ ] Does not promise the post-close owner will differ from the previous owner.
+- [ ] Group map/bucket policy measured against actual cardinality and skew.
+- [ ] No early ACKs; idempotency + aggregate version guards handle redeliveries.
+- [ ] DLQ/re-drive has explicit rules on impact to business ordering.
+- [ ] Artemis and Classic XML configurations are not mixed.
+- [ ] Metrics cover backlog, processing latency, distribution/group ownership, and consumer health.
+- [ ] Tested at least one hot group, consumer crash, and group close/next cycle.
 
-## 14. Kết luận kỹ thuật
+## 14. Technical Conclusion
 
-**`JMSXGroupSeq=-1` đóng một chuỗi message group để broker có thể giải phóng association; nó không xóa queue, không làm mất yêu cầu ACK và không bảo đảm consumer kế tiếp phải khác.** Rebalance giúp điều chỉnh mapping **giữa nhiều group** khi điều kiện broker thay đổi, nhưng không tạo năng lực xử lý song song trong **một group** vẫn phải bảo toàn thứ tự.
+**`JMSXGroupSeq=-1` closes a message group sequence so the broker can release the association; it does not purge the queue, remove the ACK requirement, or guarantee the next consumer will be different.** Rebalancing adjusts mappings **across multiple groups** when broker conditions change, but creates no parallel capacity within **a single group** that still must preserve order.
 
-Nếu nhóm quá tải, cần giải đúng **giới hạn tuần tự**: chọn group key nhỏ nhất vẫn giữ invariant, giảm thời gian xử lý, điều tiết nguồn vào hoặc tách tác vụ thành các luồng độc lập khi nghiệp vụ cho phép. Dù dùng ActiveMQ Classic hay Artemis, vẫn phải kết hợp **ACK sau business commit, idempotency, version check, redelivery/DLQ có kiểm soát và giám sát theo group** để đảm bảo thứ tự có ý nghĩa ở tầng nghiệp vụ.
+When a group overloads, solve the true **serialization constraint**: choose the narrowest group key that still preserves invariants, shorten processing time, throttle incoming load, or split tasks into independent streams when business rules allow. Whether on ActiveMQ Classic or Artemis, you must still combine **ACK after business commit, idempotency, version checks, controlled redelivery/DLQ, and per-group monitoring** to guarantee meaningful ordering at the business layer.

@@ -1,111 +1,111 @@
-# Nguyên tắc cấp quyền tối thiểu cho tài khoản ứng dụng
+# Principle of Least Privilege for Application Accounts
 
-Trong chương **An toàn dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, bảo vệ dữ liệu không chỉ là mã hóa kết nối hay tránh SQL injection. Mỗi ứng dụng Java đăng nhập vào hệ quản trị cơ sở dữ liệu bằng **một danh tính có quyền cụ thể**. Nếu danh tính đó được cấp quyền quá rộng, một lỗi lập trình, tài khoản bị lộ hoặc điểm chèn SQL có thể biến thành hành động xóa bảng, thay dữ liệu ngoài phạm vi nghiệp vụ, đọc thông tin nhạy cảm hay sửa cấu trúc database.
+In the **Data Safety** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, protecting data is not just encrypting connections or avoiding SQL injection. Every Java application logs into the database management system using **an identity with specific privileges**. If that identity is granted overly broad privileges, a programming bug, leaked credential, or SQL injection point can turn into dropping tables, modifying data outside business scope, reading sensitive information, or altering database structure.
 
-**Nguyên tắc cấp quyền tối thiểu (principle of least privilege)** yêu cầu mỗi danh tính chỉ có **những quyền cần thiết, trên đối tượng cần thiết, trong thời gian cần thiết** để thực hiện nhiệm vụ đã được phê duyệt. Điều này áp dụng cho tài khoản runtime của API, batch job, consumer, công cụ migration, báo cáo, backup và vận hành.
+The **principle of least privilege** requires that every identity have only **the permissions it needs, on the objects it needs, for the time it needs** to perform approved tasks. This applies to API runtime accounts, batch jobs, consumers, migration tools, reporting, backups, and operations.
 
-Bài học tập trung vào ranh giới persistence Java: cách nhận diện quyền thực sự cần, phân biệt phân quyền ứng dụng và database, thực hiện `GRANT`/`REVOKE` bằng ví dụ PostgreSQL, quản lý bí mật và connection pool, bảo vệ dữ liệu đa tenant, thử nghiệm quyền trong CI và tránh nâng quyền ngoài ý muốn.
+This lesson focuses on the Java persistence boundary: identifying genuinely needed privileges, distinguishing application authorization from database privileges, applying `GRANT`/`REVOKE` with PostgreSQL examples, managing secrets and connection pools, protecting multi-tenant data, testing privileges in CI, and preventing unintended privilege escalation.
 
-## 1. Vì sao tài khoản database là một ranh giới an toàn?
+## 1. Why Is a Database Account a Security Boundary?
 
-Giả sử dịch vụ đơn hàng dùng tài khoản có thể:
+Suppose an order service uses an account that can:
 
-- `SELECT`, `INSERT`, `UPDATE`, `DELETE` trên mọi bảng của tất cả dịch vụ.
-- `CREATE`, `ALTER`, `DROP` các đối tượng trong schema.
-- Đọc bảng chứa token thanh toán và dữ liệu nội bộ.
-- Sử dụng đặc quyền quản trị hoặc bỏ qua row-level security.
+- `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every table of every service.
+- `CREATE`, `ALTER`, `DROP` objects in the schema.
+- Read tables containing payment tokens and internal data.
+- Use administrative privileges or bypass row-level security.
 
-Trong happy path, mã Java có thể chỉ chạy vài câu SQL đúng nghiệp vụ. Nhưng nếu endpoint bị SQL injection, thư viện bị chiếm quyền thực thi hoặc credential bị lộ, kẻ tấn công có thể dùng **toàn bộ quyền của tài khoản**, không chỉ các câu SQL lập trình viên dự định chạy.
+On the happy path, the Java code may run only a few valid business SQL statements. But if an endpoint has SQL injection, a library suffers remote code execution, or credentials leak, an attacker can use **all privileges of the account**, not just the SQL statements the developer intended to run.
 
-Nếu tài khoản API chỉ được đọc các cột cần thiết và cập nhật `orders.status`, database có thể từ chối nhiều hành động không thuộc chức năng của service. Hạn chế này giúp **giảm phạm vi thiệt hại (blast radius)** khi một lớp bảo vệ khác thất bại.
+If the API account can only read required columns and update `orders.status`, the database can reject many actions outside the service's responsibilities. This restriction **reduces the blast radius** when another defense layer fails.
 
 ```text
 HTTP / Message
       |
       v
 Java Application Service
-(xác thực, phân quyền, domain policy)
+(authentication, authorization, domain policy)
       |
       v
 JDBC / JPA / Connection Pool
       |
       v
 DB role: shop_api
-   SELECT  shop.orders             -> được phép theo GRANT/RLS
-   UPDATE  shop.orders.status      -> được phép theo GRANT/RLS
-   DELETE  shop.orders             -> từ chối
-   SELECT  billing.payment_tokens  -> từ chối
-   ALTER   shop.orders             -> từ chối
+   SELECT  shop.orders             -> allowed per GRANT/RLS
+   UPDATE  shop.orders.status      -> allowed per GRANT/RLS
+   DELETE  shop.orders             -> denied
+   SELECT  billing.payment_tokens  -> denied
+   ALTER   shop.orders             -> denied
       |
       v
 Database: transactions, WAL, backups
 ```
 
-**Least privilege là phòng thủ nhiều lớp**, không thay thế xác thực, quyền nghiệp vụ, query parameterization, giao dịch, backup hay giám sát. Một tài khoản vẫn có thể gây tác hại bằng chính quyền hợp lệ của nó: quyền `UPDATE status` vẫn có thể bị lạm dụng để đổi trạng thái hàng loạt nếu không có kiểm tra chủ sở hữu và điều kiện nghiệp vụ.
+**Least privilege is defense in depth**, not a substitute for authentication, business authorization, query parameterization, transactions, backups, or monitoring. An account can still cause harm using its legitimate privileges: `UPDATE status` can still be abused to bulk-change statuses if ownership checks and business conditions are missing.
 
-## 2. Phân biệt xác thực, phân quyền database và quyền nghiệp vụ
+## 2. Distinguishing Authentication, Database Authorization, and Business Authorization
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Kết nối đại diện cho danh tính nào? | Driver PostgreSQL xác thực role `shop_api`. |
-| **Database authorization** | Danh tính đó được làm gì trên đối tượng nào? | `shop_api` được `SELECT shop.orders`, không được `DELETE`. |
-| **Business authorization** | Người dùng cuối được làm gì với bản ghi nào? | Khách A chỉ được xem đơn của A. |
-| **Data governance** | Ai phê duyệt, giám sát, lưu giữ và khôi phục dữ liệu? | Quy định truy cập thông tin nhạy cảm, audit, backup. |
+| **Authentication** | Which identity does the connection represent? | PostgreSQL driver authenticates role `shop_api`. |
+| **Database authorization** | What can that identity do on which objects? | `shop_api` may `SELECT shop.orders`, not `DELETE`. |
+| **Business authorization** | What can the end user do with which records? | Customer A may only view A's orders. |
+| **Data governance** | Who approves, monitors, retains, and recovers data? | Rules for accessing sensitive info, audits, backups. |
 
-Ứng dụng dùng connection pool thường phục vụ nhiều người dùng cuối qua **cùng một role database**. PostgreSQL có thể biết `current_user = shop_api` nhưng **không tự biết khách hàng nào đã gửi HTTP request**, trừ khi kiến trúc truyền một ngữ cảnh tin cậy hoặc dùng cơ chế phân biệt danh tính ở DB.
+Applications using a connection pool typically serve many end users through **the same database role**. PostgreSQL knows `current_user = shop_api` but **does not automatically know which customer sent the HTTP request**, unless the architecture passes a trusted context or uses a mechanism to distinguish identities at the DB.
 
-Không suy diễn rằng vì role có `SELECT` nên tất cả người dùng được phép đọc mọi hàng. Quyền database xác định **năng lực tối đa của process**, còn quyền nghiệp vụ giới hạn **ai được sử dụng năng lực đó và với dữ liệu nào**.
+Never assume that because a role has `SELECT`, every user is allowed to read every row. Database privileges define the **maximum capability of the process**, while business authorization restricts **who can exercise that capability and on which data**.
 
-## 3. Lập ma trận quyền theo nhiệm vụ
+## 3. Building a Role-to-Task Privilege Matrix
 
-Một ma trận quyền tốt trả lời bốn câu hỏi:
+A good privilege matrix answers four questions:
 
-1. **Ai?** API runtime, worker, reporting, migrator, backup, vận hành.
-2. **Trên đâu?** Database, schema, bảng, cột, sequence, function, view.
-3. **Được làm gì?** `CONNECT`, `USAGE`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `EXECUTE`, `CREATE`, ownership và đặc quyền quản trị.
-4. **Khi nào/ở phạm vi nào?** Production hoặc staging, tenant, phiên bản triển khai, cửa sổ bảo trì, quyền tạm thời.
+1. **Who?** API runtime, worker, reporting, migrator, backup, operations.
+2. **On what?** Database, schema, table, column, sequence, function, view.
+3. **Allowed to do what?** `CONNECT`, `USAGE`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `EXECUTE`, `CREATE`, ownership, and admin attributes.
+4. **When/in what scope?** Production or staging, tenant, deployment version, maintenance window, temporary access.
 
-Ví dụ cho hệ thống bán hàng:
+Example for an e-commerce system:
 
-| Danh tính | Nhu cầu hợp lệ | Quyền thường cân nhắc | Quyền không nên có |
+| Identity | Legitimate need | Typical privileges to consider | Privileges to avoid |
 | --- | --- | --- | --- |
-| `shop_api` | Đọc, tạo, chuyển trạng thái đơn. | DML trên đúng bảng/cột; RLS nếu cần. | DDL, owner, quyền schema khác. |
-| `shop_consumer` | Xử lý sự kiện, inbox/outbox. | DML trên bảng điều phối được cấp. | Quyền sửa dữ liệu ngoài service. |
-| `shop_report` | Xem tổng hợp đã phê duyệt. | `SELECT` trên view/projection báo cáo. | Ghi đơn, đọc dữ liệu thô nhạy cảm. |
-| `shop_migrator` | Tạo/sửa schema khi triển khai. | DDL đúng môi trường theo quy trình. | Dùng làm credential API lâu dài. |
-| `backup_agent` | Sao lưu/kiểm tra khôi phục. | Quyền đặc thù theo công cụ và DBMS. | Tài khoản toàn quyền nếu không cần. |
-| Tài khoản khẩn cấp | Khắc phục sự cố có phê duyệt. | Quyền cao hơn **tạm thời**, được audit. | Dùng chung thường trực. |
+| `shop_api` | Read, create, transition order status. | DML on specific tables/columns; RLS if needed. | DDL, owner, access to other schemas. |
+| `shop_consumer` | Process events, inbox/outbox. | DML on granted coordination tables. | Modifying data outside the service. |
+| `shop_report` | View approved aggregations. | `SELECT` on reporting views/projections. | Writing orders, reading raw sensitive data. |
+| `shop_migrator` | Create/alter schemas on deploy. | DDL in the right environment via workflow. | Long-lived API runtime credential. |
+| `backup_agent` | Back up/test restores. | Privileges specific to the tool and DBMS. | Full-access account if unnecessary. |
+| Emergency account | Incident remediation with approval. | Elevated **temporary** access, audited. | Permanent shared usage. |
 
-Không phải dự án nào cũng cần rất nhiều role; mức tách phải tương xứng rủi ro và chi phí vận hành. Nhưng **dùng cùng một tài khoản toàn quyền cho mọi service** là tín hiệu thiếu ranh giới.
+Not every project needs dozens of roles; separation should be proportional to risk and operational cost. However, **sharing a single full-privilege account across every service** signals missing boundaries.
 
-## 4. PostgreSQL: role, ownership, PUBLIC và quyền kế thừa
+## 4. PostgreSQL: Roles, Ownership, PUBLIC, and Inherited Privileges
 
-PostgreSQL dùng **role** để quản lý danh tính và quyền. Role có thể `LOGIN` để được dùng làm danh tính kết nối hoặc `NOLOGIN` để gom quyền và làm chủ sở hữu object.
+PostgreSQL uses **roles** to manage identities and privileges. A role can have `LOGIN` to act as a connection identity, or `NOLOGIN` to group privileges and own objects.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-- **Object owner:** chủ sở hữu có quyền kiểm soát và thay đổi object; tài khoản runtime không nên sở hữu schema/bảng nghiệp vụ.
-- **GRANT/REVOKE:** cấp hoặc thu hồi quyền trên những loại object hỗ trợ.
-- **Role membership/inheritance:** quyền hiệu lực có thể đến từ role khác, tùy cấu hình inheritance và khả năng `SET ROLE`.
-- **PUBLIC:** nhóm đặc biệt bao gồm mọi role; quyền cấp cho `PUBLIC` có thể làm một lệnh `REVOKE` chỉ nhắm vào role riêng không đủ.
-- **SUPERUSER, CREATEDB, CREATEROLE, REPLICATION, BYPASSRLS:** là đặc quyền/thuộc tính không phù hợp với tài khoản runtime thông thường.
+- **Object owner:** the owner has control and modification rights over the object; runtime accounts should not own business schemas/tables.
+- **GRANT/REVOKE:** grants or revokes privileges on supported object types.
+- **Role membership/inheritance:** effective privileges can come from other roles, depending on inheritance settings and `SET ROLE` capability.
+- **PUBLIC:** a special group including all roles; privileges granted to `PUBLIC` can make a `REVOKE` targeting only a specific role insufficient.
+- **SUPERUSER, CREATEDB, CREATEROLE, REPLICATION, BYPASSRLS:** privileges/attributes unsuitable for normal runtime accounts.
 
-Quyền trên database, schema và table là **những lớp khác nhau**:
+Database, schema, and table privileges are **separate layers**:
 
-| Quyền | Ý nghĩa khái quát | Không đồng nghĩa với |
+| Privilege | General meaning | Does not equate to |
 | --- | --- | --- |
-| `CONNECT ON DATABASE` | Cho phép kết nối tới database theo các kiểm soát khác. | Quyền đọc toàn bộ bảng. |
-| `USAGE ON SCHEMA` | Cho phép tham chiếu đối tượng trong schema theo quyền object tương ứng. | Quyền `SELECT` trên mọi bảng. |
-| `CREATE ON SCHEMA` | Cho phép tạo object trong schema. | Quyền cần cho một API CRUD bình thường. |
-| `SELECT ON TABLE` | Cho phép đọc bảng hoặc cột được cấp. | Quyền `UPDATE` hoặc đọc bảng khác. |
-| `UPDATE (column)` | Cho phép sửa những cột cụ thể. | Quyền sửa mọi cột hay mọi hàng theo chính sách nghiệp vụ. |
-| `EXECUTE ON FUNCTION` | Cho phép gọi một function. | Bảo đảm function chỉ đọc dữ liệu. |
+| `CONNECT ON DATABASE` | Allows connecting to the database subject to other controls. | Permission to read all tables. |
+| `USAGE ON SCHEMA` | Allows referencing objects in the schema per object grants. | `SELECT` permission on every table. |
+| `CREATE ON SCHEMA` | Allows creating objects in the schema. | Permission needed by a normal CRUD API. |
+| `SELECT ON TABLE` | Allows reading the table or granted columns. | `UPDATE` permission or reading other tables. |
+| `UPDATE (column)` | Allows modifying specific columns. | Modifying all columns or all rows regardless of business policy. |
+| `EXECUTE ON FUNCTION` | Allows calling a function. | Guaranteeing the function only reads data. |
 
-Trong PostgreSQL, quyền sở hữu thường không thể bị “lấy lại” đơn giản như một `GRANT` đối với chính owner. Cần **không để runtime trở thành owner ngay từ đầu**.
+In PostgreSQL, ownership typically cannot simply be "revoked" like a `GRANT` from the owner itself. You must **avoid making runtime the owner from the beginning**.
 
-## 5. Tách tài khoản migration và tài khoản runtime
+## 5. Separating Migration Accounts from Runtime Accounts
 
-Thiết kế phổ biến là: schema owner không login, migration runner có quyền điều hành DDL khi cần, còn application principal chỉ có quyền DML cần thiết.
+A common design is: a non-login schema owner, a migration runner able to run DDL when needed, and an application principal with only required DML rights.
 
 ```text
 CI/CD migration:
@@ -120,12 +120,12 @@ CI/CD migration:
 Java service:
     shop_api (LOGIN)
           |
-    SELECT/INSERT/UPDATE các cột được phép
+    SELECT/INSERT/UPDATE permitted columns
           |
     tables owned by shop_owner
 ```
 
-Ví dụ PostgreSQL, chạy bởi quản trị viên có quyền thích hợp:
+PostgreSQL example, executed by an administrator with appropriate privileges:
 
 ```sql
 CREATE ROLE shop_owner NOLOGIN;
@@ -135,7 +135,7 @@ CREATE ROLE shop_report LOGIN;
 
 GRANT shop_owner TO shop_migrator;
 
--- Chạy trong database mục tiêu, ví dụ shopdb.
+-- Run in target database, e.g., shopdb.
 CREATE SCHEMA shop AUTHORIZATION shop_owner;
 
 GRANT CONNECT ON DATABASE shopdb
@@ -143,11 +143,11 @@ GRANT CONNECT ON DATABASE shopdb
 GRANT USAGE ON SCHEMA shop TO shop_api, shop_report;
 ```
 
-Ví dụ không chứa password thật. Việc tạo role `LOGIN` **không tự tạo credential dùng được qua password authentication**; secret/cơ chế xác thực phải được provision riêng theo platform.
+The example contains no real passwords. Creating a `LOGIN` role **does not automatically provision password authentication credentials**; secrets/authentication mechanisms must be provisioned separately per platform.
 
-**Quan trọng:** nếu `CONNECT` đã được cấp cho `PUBLIC` theo mặc định hoặc từ trước, các dòng `GRANT CONNECT` trên **không biến database thành whitelist độc quyền**. Quản trị viên phải kiểm kê quyền hiện hành và cân nhắc `REVOKE CONNECT ON DATABASE shopdb FROM PUBLIC` trong một migration có đánh giá tác động, không chạy tùy tiện khi production có nhiều dịch vụ dùng chung.
+**Important:** if `CONNECT` is already granted to `PUBLIC` by default or previously, the `GRANT CONNECT` lines above **do not turn the database into an exclusive whitelist**. Administrators must inventory existing privileges and consider `REVOKE CONNECT ON DATABASE shopdb FROM PUBLIC` in an impact-assessed migration, never running it casually when production databases are shared across services.
 
-Một migration có thể chạy qua `shop_migrator` rồi chuyển role trước khi tạo đối tượng:
+A migration can run via `shop_migrator` and switch roles before creating objects:
 
 ```sql
 SET ROLE shop_owner;
@@ -164,34 +164,34 @@ CREATE TABLE shop.orders (
 RESET ROLE;
 ```
 
-Role thực hiện `SET ROLE` cần cấu hình membership và quyền phù hợp phiên bản PostgreSQL đang dùng. **shop_api không phải thành viên shop_owner** và không có khả năng chuyển sang role này. Migration phải được review/version-control; tài khoản DDL không được đưa vào cấu hình ứng dụng chạy lâu dài.
+The role executing `SET ROLE` needs membership and settings compatible with the PostgreSQL version in use. **shop_api is not a member of shop_owner** and cannot switch into that role. Migrations must be reviewed/version-controlled; DDL accounts must not appear in long-lived application runtime configurations.
 
-## 6. Cấp quyền bảng và cột thay vì `GRANT ALL`
+## 6. Granting Table and Column Privileges Instead of `GRANT ALL`
 
-Giả sử API chỉ cần tạo và đọc đơn, sau đó chuyển trạng thái hợp lệ. Với bảng `shop.orders`:
+Suppose the API only needs to create and read orders, then transition valid statuses. For `shop.orders`:
 
 ```sql
--- Đọc các cột mà API thực sự cần.
+-- Read only columns the API actually needs.
 GRANT SELECT (id, tenant_id, status, total_cents, created_at)
 ON TABLE shop.orders TO shop_api;
 
--- Tạo đơn, nhưng không cho API tự thay created_at.
+-- Create orders, without letting the API arbitrarily set created_at.
 GRANT INSERT (id, tenant_id, status, total_cents)
 ON TABLE shop.orders TO shop_api;
 
--- Chỉ được sửa trạng thái, không được đổi số tiền hoặc tenant.
+-- Only allowed to modify status, not amount or tenant.
 GRANT UPDATE (status)
 ON TABLE shop.orders TO shop_api;
 
--- Cố ý không cấp DELETE, TRUNCATE, TRIGGER, REFERENCES,
--- CREATE ON SCHEMA, ownership hoặc quyền trên billing.*.
+-- Intentionally omit DELETE, TRUNCATE, TRIGGER, REFERENCES,
+-- CREATE ON SCHEMA, ownership, or privileges on billing.*.
 ```
 
-Nếu code bị lỗi và chạy `UPDATE shop.orders SET total_cents = ...`, PostgreSQL từ chối do không có quyền `UPDATE` trên cột này. Role cũng không được phép `DELETE FROM shop.orders` hay `TRUNCATE` theo thiết kế.
+If buggy code runs `UPDATE shop.orders SET total_cents = ...`, PostgreSQL rejects it for lacking `UPDATE` privilege on that column. The role is also unable to `DELETE FROM shop.orders` or `TRUNCATE` by design.
 
-### Quyền cần cho biểu thức và `RETURNING`
+### Privileges Needed for Expressions and `RETURNING`
 
-Ví dụ câu cập nhật có điều kiện:
+Example conditional update:
 
 ```sql
 UPDATE shop.orders
@@ -200,35 +200,35 @@ WHERE id = :order_id AND status = 'DRAFT'
 RETURNING id, status;
 ```
 
-PostgreSQL còn cần quyền `SELECT` trên các cột được đọc trong điều kiện/biểu thức hoặc `RETURNING`. Các placeholder `:order_id` biểu diễn giá trị cần bind qua JDBC hoặc công cụ SQL, không phải cú pháp JDBC `PreparedStatement` trực tiếp.
+PostgreSQL also requires `SELECT` privileges on columns read in conditions/expressions or `RETURNING`. Placeholders like `:order_id` represent bound values in JDBC or SQL tools, not direct JDBC `PreparedStatement` syntax.
 
-**Cấp quyền UPDATE trên một cột không đồng nghĩa đã bảo vệ toàn bộ quy tắc nghiệp vụ.** API vẫn phải kiểm tra người gọi, tenant và chuyển trạng thái; câu `UPDATE ... WHERE status = 'DRAFT'`/constraint/RLS có thể tạo thêm lớp bảo vệ tại thời điểm ghi. Đừng dùng GRANT để thay cho domain policy.
+**Granting UPDATE on a column does not protect all business rules.** The API must still verify the caller, tenant, and state transitions; `UPDATE ... WHERE status = 'DRAFT'`, constraints, and RLS provide extra write-time guards. Do not use GRANTs as a substitute for domain policies.
 
-## 7. Quyền trên sequence, function và view có ý nghĩa riêng
+## 7. Sequence, Function, and View Privileges Have Distinct Meanings
 
-Một ứng dụng đủ quyền trên bảng vẫn có thể thiếu quyền sử dụng sequence hoặc gọi function được phê duyệt. Cách xử lý là **cấp đúng quyền còn thiếu**, không nâng role thành owner.
+An application with sufficient table privileges can still lack permission to use a sequence or invoke an approved function. The fix is to **grant the specific missing privilege**, not elevate the role to owner.
 
 ### Sequence
 
 ```sql
 CREATE SEQUENCE shop.order_number_seq;
 
--- Khi ứng dụng thực sự cần gọi nextval của sequence này:
+-- When the application actually needs nextval on this sequence:
 GRANT USAGE ON SEQUENCE shop.order_number_seq TO shop_api;
 ```
 
-Trong PostgreSQL, `nextval` cần các quyền sequence thích hợp (`USAGE` hoặc `UPDATE`); `currval` và `setval` có yêu cầu riêng. Với cột identity hoặc ORM sinh ID theo cách khác, phải kiểm tra SQL thực thi trước khi cấp quyền. Không cấp `ALL ON ALL SEQUENCES IN SCHEMA shop` chỉ vì một lần lấy ID lỗi.
+In PostgreSQL, `nextval` requires appropriate sequence privileges (`USAGE` or `UPDATE`); `currval` and `setval` have their own requirements. With identity columns or ORM-generated IDs, inspect the executed SQL before granting privileges. Do not grant `ALL ON ALL SEQUENCES IN SCHEMA shop` just because one ID fetch failed.
 
 ### Function
 
 ```sql
--- Hàm đã được tạo và review trong migration.
+-- Function created and reviewed in migration.
 GRANT EXECUTE ON FUNCTION shop.submit_order(uuid) TO shop_api;
 ```
 
-Quyền `EXECUTE` không có nghĩa hàm vô hại. Một function có thể ghi dữ liệu và có thể chạy bằng quyền owner nếu dùng `SECURITY DEFINER`. PostgreSQL thường cấp `EXECUTE` trên function mới cho `PUBLIC` theo default privileges nếu không được thay đổi. Các function nhạy cảm cần xem lại default privileges và thu hồi quyền không mong muốn **trong cùng migration transaction nếu khả thi**, tránh cửa sổ truy cập.
+`EXECUTE` privilege does not mean a function is harmless. A function can write data and can run with owner privileges if defined as `SECURITY DEFINER`. PostgreSQL often grants `EXECUTE` on new functions to `PUBLIC` by default unless altered. Sensitive functions require reviewing default privileges and revoking unwanted access **within the same migration transaction if feasible**, avoiding exposure windows.
 
-### View báo cáo
+### Reporting View
 
 ```sql
 CREATE VIEW shop.order_status_report AS
@@ -239,18 +239,18 @@ GROUP BY status;
 GRANT SELECT ON shop.order_status_report TO shop_report;
 ```
 
-View giúp chỉ công bố một phần dữ liệu, nhưng phải review quyền owner/invoker, RLS và khả năng suy diễn dữ liệu nhạy cảm từ thống kê tập quá nhỏ. Một view không tự làm an toàn mọi truy vấn hay mọi schema.
+Views help expose a subset of data, but you must review owner/invoker privileges, RLS, and potential inference of sensitive data from small aggregates. A view does not automatically make every query or schema secure.
 
-## 8. Default privileges và bảng được tạo sau này
+## 8. Default Privileges and Future Tables
 
-Một lỗi deployment: runtime được cấp quyền trên các bảng cũ, nhưng migration tạo bảng mới, sau đó API nhận `permission denied`. Ngược lại, cấp `ALL ON ALL TABLES` mỗi lần deploy có thể làm rò dữ liệu bảng mới chưa review.
+A deployment error: runtime has grants on older tables, then a migration creates a new table and the API gets `permission denied`. Conversely, granting `ALL ON ALL TABLES` on every deploy can leak unreviewed new tables.
 
-Hai cách:
+Two approaches:
 
-1. **Whitelist tường minh:** mỗi migration cấp đúng quyền cột/bảng mà phiên bản ứng dụng cần. Phù hợp khi schema chứa dữ liệu nhạy cảm hoặc trách nhiệm không đồng nhất.
-2. **Default privileges theo chính sách:** chỉ dùng khi một role thực sự được phép thao tác trên **mọi object tương lai** thuộc phạm vi đó.
+1. **Explicit whitelist:** each migration grants exact table/column privileges needed by that application version. Suitable when schemas hold sensitive data or heterogeneous responsibilities.
+2. **Policy-driven default privileges:** use only when a role is genuinely permitted to operate on **every future object** in that scope.
 
-Ví dụ, nếu đã có quyết định rằng `shop_read_all` được xem mọi bảng mới trong schema shop:
+For example, if it is decided that `shop_read_all` may view every new table in schema `shop`:
 
 ```sql
 CREATE ROLE shop_read_all NOLOGIN;
@@ -258,48 +258,48 @@ CREATE ROLE shop_read_all NOLOGIN;
 ALTER DEFAULT PRIVILEGES FOR ROLE shop_owner IN SCHEMA shop
     GRANT SELECT ON TABLES TO shop_read_all;
 
--- Không tự động GRANT shop_read_all TO shop_api.
+-- Do not automatically GRANT shop_read_all TO shop_api.
 ```
 
-Các giới hạn:
+Limitations:
 
-- Default privileges ảnh hưởng **đối tượng tạo trong tương lai**, không hồi tố bảng hiện tại.
-- Cấu hình `FOR ROLE shop_owner` áp dụng cho những object **được tạo dưới shop_owner**; nếu migration tạo object bằng role khác, quy tắc có thể không áp dụng.
-- `GRANT SELECT ON TABLES` cho tất cả bảng mới có thể quá rộng nếu schema xuất hiện bảng chứa secrets.
-- Quyền mặc định của function, sequence và schema cần xem riêng.
+- Default privileges affect **future created objects**, not existing tables retroactively.
+- `FOR ROLE shop_owner` applies to objects **created under `shop_owner`**; if a migration creates objects under a different role, the rule may not apply.
+- `GRANT SELECT ON TABLES` on all new tables can be overly broad if a table containing secrets is later added to the schema.
+- Default privileges for functions, sequences, and schemas must be reviewed separately.
 
-Nếu mỗi bảng cần kiểm tra bảo mật riêng, **GRANT tường minh trong migration** là lựa chọn rõ ràng và dễ audit hơn.
+When each table requires individual security review, **explicit GRANTs in migrations** are clearer and easier to audit.
 
-## 9. Multi-service: vì sao cần tách DataSource theo trách nhiệm?
+## 9. Multi-Service: Why Separate DataSources by Responsibility?
 
-Một ứng dụng có API, consumer và báo cáo không nhất thiết phải dùng cùng credential:
+An application with an API, consumer, and reporting does not necessarily need to share credentials:
 
 ```text
 HTTP API       -> DataSource(shop_api)
                    READ + INSERT + UPDATE(status)
 
 Async consumer -> DataSource(shop_consumer)
-                   Inbox/outbox và state cần thiết
+                   Inbox/outbox and required state
 
 Reporting      -> DataSource(shop_report)
-                   SELECT trên report views
+                   SELECT on report views
 
-Migration      -> shop_migrator qua pipeline riêng
-                   DDL theo phiên bản
+Migration      -> shop_migrator via separate pipeline
+                   Versioned DDL
 ```
 
-Tách role giúp lỗi ở dashboard không thể sửa dữ liệu đơn hàng, API không tự ghi bảng của worker và credential migration không tồn tại trong process runtime.
+Separating roles ensures a dashboard bug cannot modify orders, the API cannot write directly to worker tables, and migration credentials do not exist in runtime processes.
 
-**Đánh đổi:** nếu một nghiệp vụ bắt buộc ghi hai bảng trong **cùng transaction**, không thể tùy tiện tách các bước sang hai datasource độc lập rồi tin rằng `@Transactional` sẽ làm chúng nguyên tử. Phải chọn phân ranh giới phù hợp cơ chế transaction hoặc thiết kế giao thức khác. Least privilege phải phối hợp với atomicity, không phá vỡ nó.
+**Trade-off:** if a business operation must write to two tables in the **same transaction**, you cannot arbitrarily split those steps across two independent datasources and expect `@Transactional` to keep them atomic. Choose boundaries compatible with your transaction mechanism or design another protocol. Least privilege must cooperate with atomicity, not break it.
 
-## 10. Multi-tenant: quyền DB không thay cho quyền từng khách hàng
+## 10. Multi-Tenant: DB Privileges Do Not Replace Per-Customer Authorization
 
-Một role có `SELECT shop.orders` về kỹ thuật vẫn có thể đọc hàng của nhiều tenant. Nếu service phục vụ nhiều tenant:
+A role with `SELECT shop.orders` can technically still read rows belonging to multiple tenants. If a service is multi-tenant:
 
-1. Lấy tenant từ **authentication context tin cậy**, không tin trực tiếp vào tham số từ client.
-2. Giới hạn mọi đường đọc/ghi theo tenant; có thể bổ sung **row-level security (RLS)** trong PostgreSQL khi phù hợp threat model.
+1. Obtain the tenant from a **trusted authentication context**, never blindly trusting client parameters.
+2. Restrict all read/write paths by tenant; supplement with PostgreSQL **row-level security (RLS)** when appropriate for the threat model.
 
-Ví dụ SQL có phạm vi:
+Scoped SQL example:
 
 ```sql
 SELECT id, status, total_cents
@@ -309,14 +309,14 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-`:authenticated_tenant_id` là giá trị do backend xác định từ quyền của caller, không phải thông tin có thể tự khai tùy ý.
+`:authenticated_tenant_id` is determined by the backend from the caller's permissions, not arbitrarily asserted input.
 
-### Chính sách RLS trên PostgreSQL
+### PostgreSQL RLS Policy
 
-Một phương án minh họa:
+An illustrative approach:
 
 ```sql
--- Chạy dưới quyền owner/migration có kiểm soát.
+-- Run under controlled owner/migration privileges.
 ALTER TABLE shop.orders ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY shop_orders_tenant_policy
@@ -332,17 +332,17 @@ WITH CHECK (
 );
 ```
 
-`USING` hạn chế những hàng có thể nhìn thấy/tác động theo policy; `WITH CHECK` kiểm tra giá trị mới khi insert/update. Nếu `app.tenant_id` không có, biểu thức không khớp hàng; nếu được đặt với chuỗi UUID không hợp lệ, truy vấn có thể lỗi chuyển kiểu. RLS **không cấp quyền bảng**: role vẫn cần GRANT tương ứng.
+`USING` restricts which rows can be seen/affected per policy; `WITH CHECK` validates new values on insert/update. If `app.tenant_id` is absent, the expression matches no rows; if set to an invalid UUID string, queries may fail on cast. RLS **does not grant table privileges**: the role still needs corresponding GRANTs.
 
-Giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Owner có thể bỏ qua RLS theo mặc định, trừ những trường hợp cấu hình `FORCE ROW LEVEL SECURITY`; superuser và role có `BYPASSRLS` vẫn là các ngoại lệ đặc biệt. Runtime không nên là owner hay mang đặc quyền đó.
-- Một role có thể thực thi SQL tùy ý có thể tự đặt custom setting `app.tenant_id`; policy chỉ dựa vào biến do chính role có thể đổi **không phải tường bảo vệ tuyệt đối trước SQL injection**. Cần bind tham số, phân quyền ứng dụng, kiểm soát SQL và cân nhắc cách cô lập tenant mạnh hơn nếu threat model yêu cầu.
-- View, function, role khác và policy bổ sung có thể ảnh hưởng hành vi thực tế; phải test end-to-end.
+- Owners can bypass RLS by default unless `FORCE ROW LEVEL SECURITY` is configured; superusers and `BYPASSRLS` roles remain special exceptions. Runtime must not be the owner or hold those privileges.
+- A role able to execute arbitrary SQL can set `app.tenant_id` itself; a policy relying solely on a variable mutable by the role itself **is not an absolute wall against SQL injection**. Parameter binding, application authorization, SQL controls, and stronger tenant isolation must be considered if the threat model demands it.
+- Views, functions, other roles, and additional policies can affect actual behavior; test end-to-end.
 
-### Ngữ cảnh tenant trong Spring JDBC và connection pool
+### Tenant Context in Spring JDBC and Connection Pools
 
-Đặt tenant trong **transaction-local setting** để tránh session cũ rò sang request tiếp theo:
+Set the tenant in a **transaction-local setting** so stale session state does not leak to subsequent requests:
 
 ```java
 import java.util.List;
@@ -383,23 +383,23 @@ public final class TenantOrderReader {
 }
 ```
 
-Với `set_config(..., true)`, thay đổi chỉ có hiệu lực trong transaction hiện hành; cần đảm bảo cả hai câu SQL chạy trên **cùng connection do Spring transaction manager quản lý**. Tenant ID phải lấy từ nguồn xác thực đáng tin. Dùng `SET app.tenant_id = ...` theo session mà không reset khi trả connection về pool có nguy cơ **request B nhận tenant context của A**.
+With `set_config(..., true)`, the change applies only within the current transaction; ensure both SQL calls execute on **the same connection managed by the Spring transaction manager**. The tenant ID must come from a trusted auth source. Using session-scoped `SET app.tenant_id = ...` without resetting on pool return risks **request B receiving A's tenant context**.
 
-Ví dụ RLS này không phải cấu hình production hoàn chỉnh; cần test với chính role runtime, driver, transaction manager, các đường batch/report, owner privilege và khả năng injection.
+This RLS example is not a complete production configuration; test with the real runtime role, driver, transaction manager, batch/report paths, owner privileges, and injection scenarios.
 
-## 11. SQL injection và least privilege là hai lớp bổ sung
+## 11. SQL Injection and Least Privilege Are Complementary Layers
 
-Nếu Java nối đầu vào người dùng trực tiếp thành SQL, role ít quyền vẫn có thể bị khai thác **trong phạm vi quyền được cấp**.
+If Java concatenates user input directly into SQL, even a low-privilege role can still be exploited **within its granted permissions**.
 
-**Không nên làm:**
+**Avoid:**
 
 ```java
 String sql = "SELECT status FROM shop.orders WHERE id = '" +
         orderIdFromRequest + "'";
-// Dữ liệu không tin cậy bị ghép trực tiếp vào câu SQL.
+// Untrusted data concatenated directly into SQL.
 ```
 
-**Dùng JDBC PreparedStatement:**
+**Use JDBC PreparedStatement:**
 
 ```java
 import java.sql.Connection;
@@ -422,23 +422,23 @@ public final class JdbcOrderLookup {
 }
 ```
 
-Mã này minh họa bind, **chưa có authorization theo tenant** nếu ứng dụng không bật/thiết kế RLS hoặc thêm điều kiện tenant. Với identifier như tên bảng/cột, JDBC không bind bằng `?` như giá trị; dùng **allowlist** ánh xạ từ lựa chọn bên ngoài sang identifier cố định, không chèn raw string.
+This code illustrates binding and **does not provide tenant authorization** unless the app enables/designs RLS or adds a tenant predicate. For identifiers such as table/column names, JDBC does not bind them via `?` as values; use an **allowlist** mapping external choices to fixed identifiers rather than inserting raw strings.
 
-**Parameter binding ngăn chèn SQL** ở điểm xây query, còn **least privilege giảm phạm vi thiệt hại** nếu một đường thực thi SQL độc hại vẫn xuất hiện. Hai lớp không thay thế nhau.
+**Parameter binding prevents SQL injection** at query construction, while **least privilege reduces blast radius** if a malicious SQL execution path still arises. Neither replaces the other.
 
-## 12. `search_path` và `SECURITY DEFINER` có thể tạo đường nâng quyền
+## 12. `search_path` and `SECURITY DEFINER` Can Create Escalation Paths
 
-Trong PostgreSQL, một tên bảng hoặc function không chỉ rõ schema có thể được phân giải qua `search_path`. Nếu role không đáng tin có quyền tạo object trong schema nằm trên đường phân giải, SQL nhạy cảm có thể bị dẫn tới object không mong muốn.
+In PostgreSQL, an unqualified table or function name is resolved via `search_path`. If an untrusted role can create objects in a schema on the resolution path, sensitive SQL can be redirected to unintended objects.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng identifier có schema như `shop.orders` trong các query nhạy cảm.
-- Không cấp `CREATE ON SCHEMA` cho runtime khi không cần.
-- Review quyền `CREATE` trong schema `public` và những schema thuộc `search_path`.
-- Hạn chế `SECURITY DEFINER`; khi dùng phải review owner, cố định `search_path` tin cậy, tránh SQL động không kiểm soát và thu hẹp `EXECUTE`.
-- Không xem function là “chỉ đọc” chỉ vì caller dùng `SELECT function_name(...)`.
+- Use schema-qualified identifiers such as `shop.orders` in sensitive queries.
+- Do not grant `CREATE ON SCHEMA` to runtime when unnecessary.
+- Review `CREATE` privileges on `public` and schemas in `search_path`.
+- Limit `SECURITY DEFINER`; when used, review the owner, pin a trusted `search_path`, avoid uncontrolled dynamic SQL, and narrow `EXECUTE`.
+- Do not treat a function as "read-only" just because callers invoke `SELECT function_name(...)`.
 
-Ví dụ khung function cần review cẩn thận:
+Example function skeleton needing careful review:
 
 ```sql
 CREATE FUNCTION shop.read_order_count()
@@ -451,20 +451,20 @@ AS $func$
 $func$;
 ```
 
-Nếu function chạy bằng quyền owner, caller có thể đọc kết quả tổng hợp mà bản thân không có quyền đọc bảng nguồn, tùy cấu hình. Việc đó chỉ hợp lệ khi **cố ý thiết kế một API dữ liệu có kiểm soát**. Phải kiểm tra chính sách RLS/owner và quyền EXECUTE mặc định của PUBLIC, tránh tạo một đường đọc dữ liệu nhạy cảm không được review.
+If the function executes with owner privileges, callers can read aggregate results without having direct read privileges on the source table, depending on configuration. This is valid only when **deliberately designing a controlled data API**. Check RLS/owner policies and default `PUBLIC` EXECUTE grants to avoid creating an unreviewed sensitive data read path.
 
-## 13. Tài khoản runtime không được tự chạy migration
+## 13. Runtime Accounts Must Never Run Migrations Automatically
 
-Một sai lầm phổ biến là dùng chính tài khoản tạo bảng lúc phát triển làm tài khoản cho ứng dụng production. Khi đó nó sở hữu object và có thể thay đổi/drop chúng theo quyền owner.
+A common mistake is using the same account that created tables during development as the production application account. It then owns the objects and can alter/drop them as owner.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. **Provisioning:** quản trị tạo database, role, schema, cơ chế authentication và chính sách mạng.
-2. **Migration:** pipeline riêng chạy DDL bằng migrator/owner, có review, rollback/recovery plan.
-3. **Runtime:** Java service dùng tài khoản chỉ có DML cần thiết.
-4. **Maintenance/backup:** công cụ chuyên dụng dùng role riêng theo nhiệm vụ.
+1. **Provisioning:** admin creates databases, roles, schemas, authentication mechanisms, and network policies.
+2. **Migration:** separate pipeline runs DDL as migrator/owner, with review and rollback/recovery plans.
+3. **Runtime:** Java service uses an account with only needed DML.
+4. **Maintenance/backup:** dedicated tools use separate task-specific roles.
 
-Ví dụ cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ```yaml
 spring:
@@ -477,73 +477,73 @@ spring:
       ddl-auto: validate
 ```
 
-`${DB_APP_PASSWORD}` chỉ là placeholder, không phải mật khẩu. Credential phải được cấp từ secret manager hoặc cơ chế an toàn tương đương. `ddl-auto: validate` chỉ phù hợp khi thực sự dùng JPA/Hibernate và muốn kiểm tra mapping; nó không thay thế migration hay cơ chế phân quyền.
+`${DB_APP_PASSWORD}` is only a placeholder, not a password. Credentials must be supplied from a secret manager or equivalent secure mechanism. `ddl-auto: validate` is appropriate only when actually using JPA/Hibernate and wanting mapping validation; it does not replace migrations or privilege controls.
 
-Nếu validate/schema mismatch thất bại, ứng dụng nên báo lỗi triển khai và dừng theo quy trình, **không tự đổi sang tài khoản migrator** để sửa schema lúc runtime.
+If schema validation/mismatch fails, the application should report a deployment failure and halt per procedure, **never switch to the migrator account** to patch the schema at runtime.
 
-## 14. Tài khoản báo cáo cũng cần giới hạn quyền và tài nguyên
+## 14. Reporting Accounts Also Need Privilege and Resource Limits
 
-Tài khoản đọc báo cáo thường không cần quyền ghi. Tách `shop_report` khỏi `shop_api` giúp giảm rủi ro sửa dữ liệu nếu dashboard bị lỗi hoặc credential bị lộ.
+Reporting accounts typically do not need write privileges. Separating `shop_report` from `shop_api` reduces the risk of corrupting data if a dashboard has a bug or credentials leak.
 
-Tuy nhiên một role “chỉ đọc” vẫn có thể làm lộ thông tin hoặc gây tải nặng. Vì vậy:
+However, a "read-only" role can still leak sensitive information or cause heavy load. Therefore:
 
-- Cấp `SELECT` trên view/projection cần thiết, không mặc định tất cả bảng thô.
-- Bảo vệ dữ liệu theo tenant và chính sách suy diễn từ thống kê tổng hợp.
-- Có giới hạn statement timeout, quota/concurrency theo khả năng của hệ thống.
-- Định tuyến đến read replica nếu yêu cầu độ mới và topology cho phép; replica không tự thay thế authorization.
-- Không chia sẻ credential reporting với đối tác khác phạm vi quyền.
+- Grant `SELECT` on required views/projections, not all raw tables by default.
+- Protect tenant data and guard against inference from aggregated statistics.
+- Enforce statement timeouts and quotas/concurrency limits suited to system capacity.
+- Route to read replicas if freshness requirements and topology permit; replicas do not replace authorization.
+- Do not share reporting credentials with partners outside that privilege scope.
 
-Độ bí mật, tính toàn vẹn và khả năng sẵn sàng đều là mục tiêu của cấp quyền tối thiểu.
+Confidentiality, integrity, and availability are all goals of least privilege.
 
-## 15. Quản lý secrets, TLS và kết nối tồn tại sau rotation
+## 15. Secret Management, TLS, and Existing Connections After Rotation
 
-Credential database phải được coi là khả năng truy cập hệ thống. Không hard-code password trong Git, hướng dẫn deploy, JDBC URL được ghi log hoặc SQL script chia sẻ rộng.
+Database credentials must be treated as system access capability. Never hardcode passwords in Git, deployment guides, logged JDBC URLs, or widely shared SQL scripts.
 
-Thực hành:
+Practices:
 
-- Tách credential production, staging và development.
-- Mỗi workload/service có danh tính phù hợp; tránh chia sẻ một account giữa nhiều service không cần.
-- Cấp secrets từ secret manager hoặc cơ chế platform có phân quyền.
-- Dùng TLS và kiểm tra định danh máy chủ nếu triển khai yêu cầu; kết hợp cấu hình mạng/firewall/pg_hba.
-- Hạn chế nơi credential xuất hiện trong environment dumps, logs, tracing hoặc debug screens.
-- Có chính sách rotation, thu hồi, giám sát và ứng cứu khi nghi bị lộ.
+- Separate production, staging, and development credentials.
+- Give each workload/service an appropriate identity; avoid sharing one account across services unnecessarily.
+- Deliver secrets from a secret manager or access-controlled platform mechanism.
+- Use TLS and verify server identity if required by deployment; combine with network/firewall/`pg_hba` configuration.
+- Restrict where credentials appear in environment dumps, logs, traces, or debug screens.
+- Maintain rotation, revocation, monitoring, and incident response policies for suspected exposure.
 
-### Vì sao đổi password chưa đủ?
+### Why Changing a Password Is Not Enough
 
-Giả sử HikariCP đang giữ 20 connection được xác thực bằng `shop_api`. Khi quản trị đổi password, những **session đã xác thực có thể tiếp tục tồn tại** đến khi kết nối bị đóng. Đổi password không phải bằng chứng mọi session cũ đã bị thu hồi ngay lập tức.
+Suppose HikariCP holds 20 authenticated connections as `shop_api`. When an administrator changes the password, **already authenticated sessions may continue running** until closed. Rotating a password does not prove all old sessions were immediately revoked.
 
-Quy trình rotation có kiểm soát:
+Controlled rotation procedure:
 
-1. Provision credential mới an toàn, theo cách có thể chuyển đổi.
-2. Cập nhật cấu hình workload và recycle connection pool/instance.
-3. Xác minh connection mới thành công bằng quyền runtime.
-4. Thu hồi credential cũ và kiểm tra các session hiện hữu.
-5. Kiểm tra log/audit nếu đây là sự cố lộ credential, theo runbook bảo mật.
+1. Provision new credentials securely in a switchable manner.
+2. Update workload config and recycle connection pools/instances.
+3. Verify new connections succeed with runtime privileges.
+4. Revoke old credentials and inspect existing sessions.
+5. Check logs/audits if responding to a credential exposure incident, following security runbooks.
 
-Việc đóng session có thể làm hủy transaction đang chạy nên phải theo quy trình vận hành có thẩm quyền. Với sự cố bảo mật, cần kiểm tra cả khả năng đã bị truy cập dữ liệu trước khi credential được xoay.
+Terminating sessions can abort active transactions and must follow authorized operational procedures. In security incidents, also investigate potential unauthorized data access before rotation completed.
 
-## 16. Thay đổi schema và quyền trong rolling deployment
+## 16. Schema and Privilege Changes During Rolling Deployments
 
-Least privilege phải được duy trì khi schema thay đổi. Ví dụ phiên bản mới cần `UPDATE orders.shipping_status` nhưng migration chưa cấp quyền UPDATE cột đó; kết quả là `permission denied` sau deploy.
+Least privilege must be preserved as schemas evolve. For instance, a new version needs `UPDATE orders.shipping_status`, yet the migration forgot to grant UPDATE on that column, resulting in `permission denied` after deploy.
 
-Quy trình hợp lý:
+A sound workflow:
 
-1. Thiết kế thay đổi theo **expand–migrate–contract** nếu nhiều phiên bản ứng dụng chạy song song.
-2. Review câu SQL mới và những quyền cần cho runtime, job, report.
-3. Triển khai schema và GRANT phù hợp ở thời điểm có thể duy trì tương thích.
-4. Integration test với **credential runtime thật**, không chỉ migrator.
-5. Triển khai ứng dụng và theo dõi lỗi SQL/quyền.
-6. Thu hồi quyền không còn cần sau khi phiên bản cũ và job liên quan đã dừng.
-7. Lưu GRANT/REVOKE trong migration và review diff privilege trước/sau.
+1. Design changes using **expand–migrate–contract** when multiple app versions run concurrently.
+2. Review new SQL statements and privileges required by runtime, jobs, and reports.
+3. Apply schema and appropriate GRANTs at a compatible rollout step.
+4. Integration-test using **real runtime credentials**, not only the migrator.
+5. Deploy the application and monitor SQL/privilege errors.
+6. Revoke obsolete privileges once older versions and related jobs have stopped.
+7. Keep GRANT/REVOKE in migrations and review privilege diffs before/after.
 
-Tránh tạm cấp `ALL PRIVILEGES` “cho chắc” mà không có thời hạn hoặc cơ chế tự kiểm tra thu hồi. Các quyền tạm thời rất dễ trở thành quyền vĩnh viễn.
+Avoid temporarily granting `ALL PRIVILEGES` "just to be safe" without an expiration or automated revocation check. Temporary grants easily become permanent.
 
-## 17. Kiểm tra quyền hiệu lực trên PostgreSQL
+## 17. Verifying Effective Privileges in PostgreSQL
 
-Quyền hiệu lực có thể đến từ nhiều đường: grant trực tiếp, membership, PUBLIC, ownership và function. Vì vậy, không thể chỉ nhìn file SQL migration rồi kết luận.
+Effective privileges can come from multiple paths: direct grants, memberships, `PUBLIC`, ownership, and functions. Therefore, you cannot inspect only migration SQL files and draw conclusions.
 
 ```sql
--- Thuộc tính role runtime.
+-- Runtime role attributes.
 SELECT
     rolname,
     rolcanlogin,
@@ -555,7 +555,7 @@ SELECT
 FROM pg_roles
 WHERE rolname = 'shop_api';
 
--- Kiểm tra quyền database/schema/table.
+-- Check database/schema/table privileges.
 SELECT
     has_database_privilege('shop_api', 'shopdb', 'CONNECT')
         AS can_connect,
@@ -571,7 +571,7 @@ SELECT
         AS can_delete_orders;
 ```
 
-**Lưu ý:** `has_table_privilege(..., 'SELECT')` có thể trả false khi role chỉ có quyền SELECT ở mức **một số cột**. Với GRANT theo cột, kiểm tra từng cột:
+**Note:** `has_table_privilege(..., 'SELECT')` may return false when a role only has SELECT on **specific columns**. For column-level GRANTs, check each column:
 
 ```sql
 SELECT
@@ -585,33 +585,33 @@ SELECT
 SELECT current_user, session_user, current_database();
 ```
 
-Nếu service API đáng lẽ chạy `shop_api` nhưng `current_user` là owner/migrator, cần điều tra ngay. `current_user` và `session_user` có thể khác nhau do `SET ROLE` theo thiết kế; phải hiểu ngữ cảnh trước khi kết luận.
+If an API service should run as `shop_api` yet `current_user` is owner/migrator, investigate immediately. `current_user` and `session_user` can differ intentionally via `SET ROLE`; understand the context before concluding.
 
-Các hàm kiểm tra quyền không thay cho **chạy SQL thật bằng role runtime trong môi trường kiểm thử**, đặc biệt khi RLS, view và SECURITY DEFINER có thể thay đổi kết quả.
+Privilege-inspection functions do not replace **running real SQL as the runtime role in a test environment**, especially when RLS, views, and `SECURITY DEFINER` can alter behavior.
 
-## 18. Negative tests: xác nhận điều bị cấm thực sự bị cấm
+## 18. Negative Tests: Confirming Prohibited Actions Are Actually Prohibited
 
-Không chỉ kiểm tra những thao tác được phép; cần kiểm thử **quyền phải từ chối**:
+Do not test only permitted operations; test that **prohibited actions are denied**:
 
-| Kịch bản | Kỳ vọng với role `shop_api` |
+| Scenario | Expectation for `shop_api` |
 | --- | --- |
-| Kết nối vào database mục tiêu với credential hợp lệ. | Thành công. |
-| `SELECT` các cột được cấp của `shop.orders`. | Thành công, bị giới hạn tenant nếu có RLS. |
-| `INSERT` đơn hợp lệ vào các cột đã cấp. | Thành công khi constraint/policy thỏa. |
-| `UPDATE shop.orders SET status = ...`. | Thành công nếu điều kiện nghiệp vụ/RLS thỏa. |
-| `UPDATE shop.orders SET total_cents = ...`. | **Bị từ chối quyền**. |
-| `DELETE FROM shop.orders`. | **Bị từ chối quyền**. |
-| `TRUNCATE shop.orders`. | **Bị từ chối quyền**. |
-| `CREATE TABLE shop.extra ...`. | **Bị từ chối** do không có CREATE. |
-| `ALTER/DROP TABLE shop.orders`. | **Bị từ chối** do không sở hữu đối tượng. |
-| `SELECT billing.payment_tokens`. | **Bị từ chối** ngoài phạm vi dịch vụ. |
-| Đọc/sửa hàng tenant B dưới ngữ cảnh A. | Không truy cập được nếu tenant isolation được thiết kế đúng. |
-| Gọi function nhạy cảm ngoài danh sách được phép. | **Bị từ chối** sau khi xét quyền PUBLIC. |
-| Chuyển sang owner bằng `SET ROLE`. | **Bị từ chối**. |
+| Connect to target database with valid credentials. | Succeeds. |
+| `SELECT` granted columns of `shop.orders`. | Succeeds, tenant-scoped if RLS enabled. |
+| `INSERT` valid order into granted columns. | Succeeds when constraints/policies hold. |
+| `UPDATE shop.orders SET status = ...`. | Succeeds if business/RLS conditions hold. |
+| `UPDATE shop.orders SET total_cents = ...`. | **Permission denied**. |
+| `DELETE FROM shop.orders`. | **Permission denied**. |
+| `TRUNCATE shop.orders`. | **Permission denied**. |
+| `CREATE TABLE shop.extra ...`. | **Denied** due to missing CREATE. |
+| `ALTER/DROP TABLE shop.orders`. | **Denied** due to not owning object. |
+| `SELECT billing.payment_tokens`. | **Denied** outside service scope. |
+| Read/modify tenant B row under context A. | Inaccessible when tenant isolation is designed properly. |
+| Call sensitive unapproved function. | **Denied** after accounting for PUBLIC privileges. |
+| Switch to owner via `SET ROLE`. | **Denied**. |
 
-Các test có tác dụng phụ phải chạy ở **database cô lập**, không thử câu `DROP`/`TRUNCATE` trên production. Trong test, nếu câu `DELETE ... WHERE id = random_uuid` trả 0 hàng **mà không báo lỗi quyền**, đó có thể là dấu hiệu role thực sự đã được cấp DELETE, không phải một negative test thành công.
+Tests with destructive side effects must run against an **isolated database**, never trying `DROP`/`TRUNCATE` against production. In tests, if `DELETE ... WHERE id = random_uuid` returns 0 rows **without a permission error**, that may signal the role actually holds DELETE privilege rather than a successful negative test.
 
-### Khung Spring/JDBC integration test
+### Spring/JDBC Integration Test Skeleton
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -622,7 +622,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class RuntimePrivilegeTest {
-    // Inject JdbcTemplate cấu hình bằng shop_api ở môi trường test.
+    // Inject JdbcTemplate configured as shop_api in the test environment.
     private JdbcTemplate jdbc;
 
     @Test
@@ -644,116 +644,116 @@ class RuntimePrivilegeTest {
 }
 ```
 
-Đoạn này là **khung test** cần Spring test context, dependency injection, dữ liệu fixture và PostgreSQL thật. Mock JDBC hoặc một in-memory DB không nhất thiết tái hiện role, GRANT, RLS và ownership của PostgreSQL. Test tenant cần xác nhận khi thiếu setting, khi transaction kết thúc và sau khi cùng pooled connection được dùng lại cho request khác.
+This snippet is a **test skeleton** requiring a Spring test context, dependency injection, fixtures, and real PostgreSQL. Mock JDBC or an in-memory DB may not reproduce PostgreSQL roles, GRANTs, RLS, and ownership. Tenant tests must verify missing settings, transaction completion, and reusing the same pooled connection for another request.
 
-**Không xử lý lỗi permission denied bằng cách tự kết nối lại bằng tài khoản admin.** Đó là một đường nâng quyền ẩn. Lỗi thiếu quyền là lỗi triển khai/cấu hình cần fail rõ, ghi log an toàn và sửa bằng migration/grant được review.
+**Never handle a permission denied error by automatically reconnecting as an admin account.** That creates a hidden privilege escalation path. Missing permissions are deployment/configuration defects that must fail clearly, log safely, and be resolved via reviewed migrations/grants.
 
-## 19. Quan sát, audit và kiểm tra quyền mở rộng bất thường
+## 19. Observability, Auditing, and Detecting Abnormal Privilege Expansion
 
-Các sự kiện nên có khả năng truy vết:
+Events worth tracking:
 
-- Tạo/xóa role hoặc thay đổi thuộc tính `SUPERUSER`, `CREATEROLE`, `BYPASSRLS`.
-- `GRANT`/`REVOKE` trên database/schema/table/sequence/function, membership, ownership.
-- Migration đổi schema hoặc default privileges.
-- Kết nối từ workload/địa chỉ bất thường, login thất bại, credential bị lộ.
-- Permission denied tăng sau deploy hoặc truy vấn sang schema khác trách nhiệm.
-- Truy vấn lượng dữ liệu nhạy cảm bất thường, thao tác DDL ngoài cửa sổ bảo trì.
-- Rotation credential và session tồn tại kéo dài.
+- Role creation/deletion or changes to `SUPERUSER`, `CREATEROLE`, `BYPASSRLS`.
+- `GRANT`/`REVOKE` on databases/schemas/tables/sequences/functions, memberships, ownership.
+- Migrations changing schemas or default privileges.
+- Connections from unusual workloads/addresses, failed logins, exposed credentials.
+- Spikes in permission denied errors after deploy or queries hitting out-of-scope schemas.
+- Abnormal volumes of sensitive data queries, DDL outside maintenance windows.
+- Credential rotation and unusually long-lived sessions.
 
-Cần phối hợp database audit/log, log ứng dụng, events từ secret manager và hệ thống giám sát. Không có một câu SQL duy nhất chứng minh mọi hành động nguy hiểm đã được ghi lại. Khi logging, tránh ghi password, token và dữ liệu cá nhân; tên role, application name, trace ID, operation name và mã lỗi phù hợp thường hữu ích hơn dữ liệu bind thô.
+Coordinate database audits/logs, application logs, secret manager events, and monitoring systems. No single SQL query proves all dangerous actions were recorded. When logging, avoid passwords, tokens, and personal data; role names, application names, trace IDs, operation names, and appropriate error codes are typically more useful than raw bind data.
 
-Các công cụ observability cũng phải được cấp quyền tối thiểu. Một hệ thống log tập trung lưu mọi câu SQL kèm thông tin nhạy cảm nhưng được nhiều người đọc sẽ tạo **bề mặt rò rỉ mới**.
+Observability tools themselves must also follow least privilege. A centralized log store capturing every SQL statement with sensitive data yet readable by many people creates a **new leak surface**.
 
-## 20. Quyền khẩn cấp, backup và giới hạn vận hành
+## 20. Emergency Access, Backups, and Operational Boundaries
 
-Có nhiệm vụ hợp lệ cần quyền cao hơn runtime: restore, migration khẩn, sửa dữ liệu có phê duyệt hoặc điều tra sự cố. Không giải quyết bằng cách đổi cấu hình API sang tài khoản DBA.
+Legitimate tasks require higher privileges than runtime: restores, emergency migrations, approved data fixes, or incident investigation. Do not solve these by switching the API config to a DBA account.
 
-Quy trình **break-glass** nên có:
+A **break-glass** procedure should include:
 
-1. Mục đích, đối tượng và thao tác cụ thể.
-2. Danh tính riêng, xác thực mạnh, cấp quyền tạm thời và có thời hạn.
-3. Phê duyệt/audit theo rủi ro và kế hoạch phục hồi.
-4. Giới hạn phạm vi, kiểm tra trạng thái sau thao tác.
-5. Thu hồi quyền, kiểm tra session còn sống và ghi lại kết quả.
+1. Specific purpose, target objects, and operations.
+2. Separate identity, strong authentication, temporary time-bound elevation.
+3. Risk-based approval/audit and a recovery plan.
+4. Narrow scope and post-operation state verification.
+5. Privilege revocation, checking remaining live sessions, and documenting results.
 
-Với backup, role và công cụ phải có quyền đúng mô hình database. Nhưng **bản backup đầy đủ cũng chứa dữ liệu nhạy cảm**: cần bảo vệ file, khóa giải mã, quyền truy cập và kiểm thử restore. API runtime không nên có quyền đọc tất cả database chỉ vì hệ thống có yêu cầu sao lưu.
+For backups, roles and tools must match the database's model. Yet **full backups also contain sensitive data**: protect files, decryption keys, access permissions, and restore tests. API runtime should never get permission to read the entire database just because the system requires backups.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “API chạy nội bộ nên dùng superuser cho tiện.” | Bug, injection, dependency và credential lộ vẫn có thể xảy ra. |
-| “Cấp `GRANT ALL` rồi sửa sau.” | Quyền thừa dễ tồn tại lâu dài; cấp theo SQL thật và test. |
-| “`USAGE ON SCHEMA` là đọc được mọi bảng.” | Còn cần quyền trên từng object/cột. |
-| “REVOKE quyền trực tiếp là role chắc chắn hết quyền.” | Có thể còn quyền qua PUBLIC, membership hoặc ownership. |
-| “Chỉ có quyền SELECT thì không gây sự cố.” | Có thể rò dữ liệu hoặc gây tải đọc lớn. |
-| “Tenant ID trong custom setting là bảo mật tuyệt đối.” | Phải tin cậy nguồn, reset theo transaction và chống injection. |
-| “EXECUTE function nghĩa là chỉ đọc.” | Function có thể ghi hoặc chạy với quyền owner. |
-| “Migration có thể dùng account API và tự cấp quyền.” | Tách owner/migrator/runtime theo nhiệm vụ. |
-| “Password mới làm mọi session cũ biến mất ngay.” | Session đã xác thực có thể còn sống. |
-| “Test bằng tài khoản owner đã chứng minh runtime an toàn.” | Phải chạy test bằng role runtime và negative test. |
-| “Permission denied nghĩa là khách hàng làm sai.” | Thường là lỗi cấu hình/quyền của dịch vụ, cần xử lý kỹ thuật. |
-| “GRANT, RLS và PreparedStatement thay thế nhau.” | Chúng bảo vệ các ranh giới khác nhau, phải phối hợp. |
+| "The API runs internally, so superuser is fine for convenience." | Bugs, injection, dependencies, and credential leaks can still happen. |
+| "Grant `GRANT ALL` and tighten later." | Excess privileges persist long-term; grant based on real SQL and tests. |
+| "`USAGE ON SCHEMA` lets you read every table." | Object/column privileges are still required. |
+| "Revoking a direct grant guarantees the role has no access." | Privileges may remain via PUBLIC, memberships, or ownership. |
+| "Read-only SELECT cannot cause an incident." | It can still leak data or trigger heavy read load. |
+| "A tenant ID in a custom setting is absolute security." | Must trust the source, reset per transaction, and prevent injection. |
+| "`EXECUTE` on a function means read-only." | Functions can write or run with owner privileges. |
+| "Migrations can use the API account and self-grant." | Separate owner/migrator/runtime by responsibility. |
+| "A new password makes all old sessions vanish immediately." | Authenticated sessions can stay alive. |
+| "Tests passing as owner prove runtime is secure." | Must test with the runtime role and negative tests. |
+| "Permission denied means the client did something wrong." | Usually a service config/privilege bug needing an engineering fix. |
+| "GRANT, RLS, and PreparedStatement replace each other." | They guard different boundaries and must work together. |
 
-## 22. Checklist cấp quyền tối thiểu cho ứng dụng Java
+## 22. Least-Privilege Checklist for Java Applications
 
-1. Runtime, consumer, report, migrator, backup có identity/credential tách biệt hợp lý?
-2. Runtime không mang `SUPERUSER`, `CREATEDB`, `CREATEROLE`, `REPLICATION`, `BYPASSRLS` hoặc ownership không cần?
-3. Đã đối chiếu từng SQL thực thi với quyền bảng/cột cần thiết?
-4. Đã review schema, sequence, view, function, `PUBLIC` và default privileges?
-5. Đã kiểm tra role membership và khả năng `SET ROLE`?
-6. Mọi đường API, consumer, job, report có tenant authorization/RLS đúng thiết kế?
-7. Connection pool có thiết lập/reset ngữ cảnh tenant và xử lý rotation đúng?
-8. Bí mật không nằm trong mã/log, có TLS và rotation theo chính sách?
-9. Migration grant phù hợp trong rolling deployment và có quy trình thu hồi quyền cũ?
-10. Integration test sử dụng role runtime và xác minh cả **hành động bị cấm**?
-11. Có audit phát hiện nâng quyền, truy cập bất thường và lỗi permission denied?
-12. Có runbook thu hồi credential, break-glass và phục hồi dữ liệu?
+1. Do runtime, consumer, report, migrator, and backup have properly separated identities/credentials?
+2. Does runtime lack `SUPERUSER`, `CREATEDB`, `CREATEROLE`, `REPLICATION`, `BYPASSRLS`, and unnecessary ownership?
+3. Has every executed SQL statement been cross-checked against required table/column privileges?
+4. Have schemas, sequences, views, functions, `PUBLIC`, and default privileges been reviewed?
+5. Have role memberships and `SET ROLE` capabilities been checked?
+6. Do all API, consumer, job, and report paths enforce proper tenant authorization/RLS?
+7. Does the connection pool set/reset tenant context and handle rotation properly?
+8. Are secrets kept out of code/logs, with TLS and policy-driven rotation?
+9. Do migration grants fit rolling deployments and include a revocation workflow for old privileges?
+10. Do integration tests use the runtime role and verify **prohibited actions**?
+11. Is auditing in place to detect privilege escalation, anomalous access, and permission denied errors?
+12. Are runbooks ready for credential revocation, break-glass access, and data recovery?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Vì sao API chỉ đọc và tạo đơn không nên kết nối PostgreSQL bằng superuser?
+**Question 1.** Why should an API that only reads and creates orders not connect to PostgreSQL as superuser?
 
-Vì superuser có khả năng vượt xa nhu cầu, làm tăng thiệt hại khi code, dependency hoặc credential bị lộ. API cần role runtime với đúng quyền DML.
+Because superuser capabilities far exceed its needs, increasing blast radius if code, dependencies, or credentials are compromised. The API needs a runtime role with only required DML privileges.
 
-**Câu 2.** Role được cấp `UPDATE(status)`. Vì sao câu `UPDATE ... WHERE id = ? RETURNING id, status` vẫn cần quyền đọc?
+**Question 2.** A role is granted `UPDATE(status)`. Why does `UPDATE ... WHERE id = ? RETURNING id, status` still need read privileges?
 
-Vì các cột được đọc trong điều kiện/`RETURNING` còn cần `SELECT` tương ứng. Quyền sửa một cột không cấp quyền đọc tất cả cột.
+Because columns read in conditions/`RETURNING` still require corresponding `SELECT` privileges. Permission to update one column does not grant permission to read all columns.
 
-**Câu 3.** Vì sao cấp `CONNECT ON DATABASE shopdb TO shop_api` chưa chứng minh các role khác không thể kết nối?
+**Question 3.** Why does `GRANT CONNECT ON DATABASE shopdb TO shop_api` not prove other roles cannot connect?
 
-Vì quyền có thể được cấp cho `PUBLIC` hoặc qua role khác; còn phụ thuộc chính sách mạng và authentication. Cần kiểm tra quyền hiệu lực.
+Because privileges may be granted to `PUBLIC` or via other roles; network policies and authentication configs also apply. Effective privileges must be checked.
 
-**Câu 4.** Migration tạo bảng mới, runtime báo permission denied. Cần kiểm tra gì?
+**Question 4.** A migration creates a new table, and runtime hits permission denied. What should be checked?
 
-Kiểm tra owner tạo object, GRANT theo bảng/cột, USAGE trên schema, default privileges của đúng role tạo object và câu SQL thực thi. Không tự nâng thành superuser.
+Check the object-creating owner, table/column GRANTs, schema USAGE, default privileges on the right object-creating role, and the executed SQL. Do not elevate to superuser.
 
-**Câu 5.** GRANT SELECT trên bảng đơn có tự bảo vệ tenant A khỏi xem đơn tenant B không?
+**Question 5.** Does `GRANT SELECT` on the orders table automatically prevent tenant A from seeing tenant B's orders?
 
-**Không.** Cần authorization nghiệp vụ và/hoặc RLS có ngữ cảnh tenant đáng tin cậy.
+**No.** Business authorization and/or RLS with a trusted tenant context is required.
 
-**Câu 6.** Vì sao đặt tenant ID theo session mà không reset trong JDBC pool nguy hiểm?
+**Question 6.** Why is setting a tenant ID at the session level without resetting in a JDBC pool dangerous?
 
-Vì connection có thể được tái sử dụng cho tenant khác. Nên dùng transaction-local setting cùng connection, phân quyền và kiểm thử rò rỉ context.
+Because the connection may be reused for another tenant. Use transaction-local settings on the same connection, proper authorization, and context-leak tests.
 
-**Câu 7.** Đổi password shop_api có bảo đảm mọi connection cũ đóng lập tức?
+**Question 7.** Does changing `shop_api`'s password guarantee all old connections close immediately?
 
-**Không.** Session đã xác thực có thể tồn tại; cần kế hoạch recycle/thu hồi theo runbook.
+**No.** Authenticated sessions can persist; a recycle/revocation plan per runbook is required.
 
-**Câu 8.** Function có `SECURITY DEFINER` cần xem những yếu tố nào?
+**Question 8.** What factors must be reviewed for a `SECURITY DEFINER` function?
 
-Owner, `search_path`, SQL động, quyền EXECUTE từ PUBLIC, dữ liệu truy cập, RLS và tham số do caller cung cấp.
+Owner, `search_path`, dynamic SQL, `EXECUTE` grants from `PUBLIC`, accessed data, RLS, and caller-supplied arguments.
 
-**Câu 9.** Test chạy bằng owner thành công có chứng minh runtime được cấp đúng quyền không?
+**Question 9.** Does a test passing as owner prove runtime has the right privileges?
 
-**Không.** Cần test bằng credential runtime và có negative tests về DELETE/ALTER, truy cập bảng nhạy cảm và khác tenant.
+**No.** Must test with runtime credentials and include negative tests for `DELETE`/`ALTER`, sensitive tables, and cross-tenant access.
 
-**Câu 10.** Khi gặp permission denied, API có nên tự chuyển sang shop_migrator rồi retry không?
+**Question 10.** When hitting permission denied, should the API switch to `shop_migrator` and retry?
 
-**Không.** Đó là đường nâng quyền ngầm; phải báo lỗi kỹ thuật, cảnh báo và sửa grant qua quy trình.
+**No.** That is a hidden escalation path; report a technical error, alert, and fix grants through the proper workflow.
 
-## Kết luận
+## Conclusion
 
-**Cấp quyền tối thiểu là một ranh giới cốt lõi của an toàn dữ liệu**, không phải bước cấu hình sau cùng. Tài khoản runtime Java cần đúng quyền trên đúng bảng/cột/schema/function; migration và tác vụ quản trị dùng danh tính riêng; quyền hiệu lực được kiểm tra cả qua role inheritance, `PUBLIC`, ownership và đường gọi gián tiếp.
+**Least privilege is a core boundary of data safety**, not a final configuration afterthought. Java runtime accounts need exact privileges on the right tables/columns/schemas/functions; migrations and admin tasks use separate identities; effective privileges are verified across role inheritance, `PUBLIC`, ownership, and indirect call paths.
 
-Khi thiết kế persistence, hãy kết hợp **GRANT/REVOKE có chủ đích**, SQL tham số hóa, business authorization, RLS khi phù hợp, bảo vệ credential, tách nhiệm vụ và kiểm thử bằng tài khoản runtime thật. Những bảo đảm về giao dịch, backup, schema evolution và hiệu năng vẫn quan trọng, nhưng chúng không giúp hệ thống an toàn nếu một tài khoản ứng dụng có thể làm nhiều hơn nhiệm vụ mà nó được phép thực hiện.
+When designing persistence, combine **intentional `GRANT`/`REVOKE`**, parameterized SQL, business authorization, RLS where appropriate, credential protection, separation of duties, and testing with the real runtime account. Guarantees around transactions, backups, schema evolution, and performance remain essential, yet they cannot keep a system safe if an application account can do more than the task it is authorized to perform.

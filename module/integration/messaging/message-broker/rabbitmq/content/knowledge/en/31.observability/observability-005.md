@@ -1,39 +1,39 @@
-# Consumer capacity, số consumer và phát hiện thiếu năng lực xử lý
+# Consumer Capacity, Consumer Count, and Detecting Insufficient Processing Capacity
 
-> **Chương:** Quan sát hệ thống  
-> **Phạm vi:** RabbitMQ AMQP 0-9-1, classic/quorum queues, Java và Spring AMQP. Tập trung vào chỉ số **consumer capacity**, số consumer, số consumer đang hoạt động, prefetch, delivery/ACK rate, `messages_ready`, `messages_unacknowledged`, backlog age, xác định nút thắt xử lý, scaling, cảnh báo Prometheus và thực hành kiểm thử tải. Các chỉ số của stream protocol/offset lag được phân biệt riêng.
+> **Chapter:** Observability  
+> **Scope:** RabbitMQ AMQP 0-9-1, classic/quorum queues, Java, and Spring AMQP. Focuses on **consumer capacity**, consumer count, active consumers, prefetch, delivery/ACK rates, `messages_ready`, `messages_unacknowledged`, backlog age, bottleneck isolation, scaling, Prometheus alerting, and load testing practice. Stream protocol/offset lag metrics are distinguished separately.
 
-## 1. Tình huống: 20 consumer kết nối nhưng đơn hàng vẫn tồn đọng
+## 1. Scenario: 20 Consumers Connected Yet Orders Keep Piling Up
 
-Một ứng dụng đặt hàng publish sự kiện vào RabbitMQ với tốc độ trung bình 240 message/giây. Dashboard cho thấy:
+An ordering application publishes events to RabbitMQ at an average rate of 240 messages/second. The dashboard shows:
 
-- `orders.created.q` có **20 consumers** được đăng ký.
-- `messages_ready` tăng từ 5.000 lên 20.000 trong vài phút.
-- `messages_unacknowledged` thường xuyên gần giới hạn prefetch.
-- `consumer capacity` thấp hơn nhiều so với 100%.
-- Số lần ACK thành công/giây không tăng tương ứng với tốc độ publish.
-- Database downstream tăng thời gian chờ connection pool.
+- `orders.created.q` has **20 registered consumers**.
+- `messages_ready` climbs from 5,000 to 20,000 within minutes.
+- `messages_unacknowledged` stays persistently near the prefetch limit.
+- `consumer capacity` is far below 100%.
+- Successful ACKs/second do not increase to match the publish rate.
+- Downstream database connection pool wait time is rising.
 
-Nhìn vào “20 consumers” rồi kết luận hệ thống có đủ năng lực là sai. Số consumer chỉ cho biết có **bao nhiêu đăng ký nhận message**, chứ không nói mỗi consumer xử lý được bao nhiêu message/giây, bao nhiêu consumer thực sự active, hay database có trở thành nút thắt chung không.
+Seeing "20 consumers" and assuming the system has plenty of capacity is a mistake. Consumer count only indicates how many **subscriptions are registered** to receive messages—not how many messages/second each consumer processes, how many are truly active, or whether the database has become a shared bottleneck.
 
-Ngược lại, một queue có **2 consumers**, capacity 100% và không có backlog có thể hoàn toàn khỏe khi traffic thấp. **Consumer count cao không đồng nghĩa throughput cao; capacity 100% không đồng nghĩa business latency luôn đạt SLO.**
+Conversely, a queue with **2 consumers**, 100% capacity, and zero backlog can be completely healthy under low traffic. **High consumer count does not imply high throughput; 100% capacity does not guarantee business latency meets SLO.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích đúng ý nghĩa `consumer capacity` (trước đây gọi là `consumer utilisation`).
-2. Phân biệt số **registered consumers**, `active` consumers, concurrency của Spring, threads, channels và pods.
-3. Đọc `ready`, `unacked`, arrival/delivery/ACK rate và processing latency **cùng nhau**.
-4. Phân tích prefetch, ACK mode, database/HTTP latency, retries, redelivery và Single Active Consumer (SAC).
-5. Ước lượng throughput và nhu cầu mở rộng consumer từ số liệu đo được và headroom mục tiêu.
-6. Lấy metrics qua Management UI/API, CLI, RabbitMQ Prometheus plugin và Micrometer.
-7. Tạo dashboard và alert có điều kiện giảm false positives.
-8. Thực hiện kiểm thử tải, kiểm chứng scaling và lập runbook khi queue xử lý không kịp.
+1. Explain accurately what `consumer capacity` (formerly `consumer utilisation`) means.
+2. Distinguish **registered consumers**, `active` consumers, Spring concurrency, threads, channels, and pods.
+3. Read `ready`, `unacked`, arrival/delivery/ACK rates, and processing latency **together**.
+4. Analyze prefetch, ACK modes, database/HTTP latency, retries, redeliveries, and Single Active Consumer (SAC).
+5. Estimate throughput and consumer scaling needs from measured figures and target headroom.
+6. Retrieve metrics via Management UI/API, CLI, the RabbitMQ Prometheus plugin, and Micrometer.
+7. Build dashboards and conditional alerts that reduce false positives.
+8. Run load tests, validate scaling, and establish a runbook when a queue falls behind.
 
-## 2. Consumer trong RabbitMQ là gì?
+## 2. What Is a Consumer in RabbitMQ?
 
-Một **consumer** là một đăng ký nhận message từ một queue, thường được tạo bằng `basic.consume` hoặc framework tương ứng. Broker quản lý một `consumer tag` cho mỗi đăng ký. Đăng ký đó liên kết với **channel**, và channel thuộc một **connection**.
+A **consumer** is a registration to receive messages from a queue, typically created via `basic.consume` or a framework equivalent. The broker tracks a `consumer tag` per registration. Each registration is tied to a **channel**, and that channel belongs to a **connection**.
 
 ```mermaid
 flowchart TD
@@ -47,70 +47,70 @@ flowchart TD
     Q --> DB[(Downstream database)]
 ```
 
-| Đơn vị | Ý nghĩa | Có bằng nhau không? |
+| Unit | Meaning | Are They 1:1? |
 | --- | --- | --- |
-| Pod/VM/process | Một instance triển khai ứng dụng | Không nhất thiết có một consumer |
-| Connection | Một kết nối TCP/AMQP tới broker | Có thể có nhiều channels |
-| Channel | Luồng logic multiplexed trên connection | Có thể có consumer registration |
-| Consumer | Đăng ký nhận deliveries từ queue | Không nhất thiết tương ứng một OS thread cố định |
-| Consumer thread | Thread thực thi callback/listener | Do client/framework quản lý |
-| **Active consumer** | Consumer hiện có thể được chọn giao message theo mode/queue state | Có thể ít hơn total consumers |
-| Business worker | Đơn vị làm side effect thực sự | Có thể là DB/API/worker pool ngoài callback |
+| Pod/VM/process | One deployed application instance | Not necessarily one consumer |
+| Connection | One TCP/AMQP connection to the broker | Can host multiple channels |
+| Channel | Logical stream multiplexed on a connection | Can host consumer registrations |
+| Consumer | Registration to receive deliveries from a queue | Does not necessarily map to one fixed OS thread |
+| Consumer thread | Thread executing callbacks/listeners | Managed by client/framework |
+| **Active consumer** | Consumer currently eligible to receive deliveries based on mode/queue state | May be fewer than total consumers |
+| Business worker | Unit actually executing the side effect | May be a DB/API/worker pool outside the callback |
 
-Vì vậy **20 registered consumers** không chắc tương đương **20 tác vụ nghiệp vụ đang xử lý song song**, nhất là khi listener submit sang executor, có Single Active Consumer, có khóa phân tán hoặc downstream chỉ cho phép vài concurrent requests.
+Hence **20 registered consumers** do not necessarily mean **20 business tasks executing in parallel**, especially if listeners offload to an executor, Single Active Consumer is active, distributed locks serialize work, or downstream only permits a few concurrent calls.
 
-### Định nghĩa đếm consumer
+### Definition of Consumer Count
 
-RabbitMQ Management UI/API thường hiển thị `consumers` theo từng queue. Đây là **registered consumers**, không phải số message/giây. Một consumer có thể:
+RabbitMQ Management UI/API usually reports `consumers` per queue. This is **registered consumers**, not messages/second. A consumer may be:
 
-- Rảnh vì không có message.
-- Đang chờ xử lý vì prefetch đã đầy.
-- Giao message nhanh nhưng business side effect bị kẹt.
-- Được đăng ký nhưng **inactive** với Single Active Consumer.
-- Bị consumer cancellation hoặc connection/channel failure trong quá trình recovery.
+- Idle because there are no messages.
+- Waiting because prefetch is full.
+- Receiving deliveries rapidly while the business side effect is blocked.
+- Registered yet **inactive** under Single Active Consumer.
+- Undergoing consumer cancellation or connection/channel recovery.
 
-Không đánh đồng consumer count với replica count của quorum queue. **Ba queue replicas** là cơ chế đồng thuận lưu message; **ba consumers** là số ứng dụng đăng ký nhận. Hai khái niệm giải quyết hai vấn đề khác nhau.
+Do not equate consumer count with quorum queue replica count. **Three queue replicas** are a consensus storage mechanism; **three consumers** are client applications subscribed to receive messages. These concepts solve entirely different problems.
 
-## 3. Consumer capacity là gì?
+## 3. What Is Consumer Capacity?
 
-RabbitMQ Management UI và monitoring endpoints có một chỉ số gọi là **consumer capacity**, tên cũ **consumer utilisation**. Theo tài liệu RabbitMQ, đây là **tỷ lệ thời gian queue có thể ngay lập tức phân phối message cho consumer**. Nó là tín hiệu để xem queue có thể giao message nhanh hơn khi thêm consumers, rút ngắn xử lý hoặc điều chỉnh prefetch hay không.
+RabbitMQ Management UI and monitoring endpoints expose a metric called **consumer capacity**, formerly **consumer utilisation**. Per RabbitMQ documentation, it is the **fraction of time a queue is able to immediately deliver messages to consumers**. It serves as a hint as to whether a queue could deliver faster by adding consumers, shortening processing, or tuning prefetch.
 
 ```text
 consumer capacity ≈
   fraction of observed time that the queue could immediately
   deliver to a consumer when delivery is needed
 
-Dashboard Management UI thường hiển thị dưới dạng 0%..100%.
-Prometheus thường xuất giá trị phân số 0..1: 0.75 ≈ 75%.
+Management UI typically displays this as 0%..100%.
+Prometheus typically exports a 0..1 fraction: 0.75 ≈ 75%.
 ```
 
-**Không** diễn giải theo cách sau:
+**Do NOT** interpret it as follows:
 
-- “Capacity = 75% nghĩa là CPU consumer sử dụng 75%” → **sai**.
-- “Capacity = 75% nghĩa là broker có thể tăng throughput đúng 25%” → **sai**.
-- “Capacity = 100% nghĩa là đã đạt tối đa throughput” → **sai**.
-- “Capacity = 100% nghĩa là consumer đang xử lý mọi message đúng hạn” → **sai**.
+- "Capacity = 75% means consumer CPU is at 75%" → **false**.
+- "Capacity = 75% means the broker can raise throughput by exactly 25%" → **false**.
+- "Capacity = 100% means maximum throughput is reached" → **false**.
+- "Capacity = 100% means consumers process every message on time" → **false**.
 
-### Các trường hợp dễ gây hiểu nhầm
+### Commonly Misinterpreted States
 
-| Trạng thái | Consumer capacity có thể hiển thị | Cách diễn giải đúng |
+| State | Displayed Consumer Capacity | Correct Interpretation |
 | --- | --- | --- |
-| **0 consumer** | **0%** | Queue không có người đăng ký nhận |
-| Có consumer, **không có message flow** | **100%** | Consumer sẵn sàng nhưng chưa được kiểm thử dưới tải |
-| Có messages, consumer nhận ngay | Gần **100%** | Queue ít bị chặn ở bước giao message, **chưa khẳng định business success** |
-| Consumer bận, prefetch đầy | Thấp hơn **100%** | Queue thường phải chờ slot delivery |
-| Consumer nhận nhanh nhưng ACK trước business COMMIT | Có thể cao | Chỉ số đẹp nhưng semantics xử lý có thể không an toàn |
-| Broker/disk/quorum/routing gặp sự cố | Tùy trạng thái và đường message | Capacity riêng lẻ **không chỉ ra nguyên nhân** |
+| **0 consumers** | **0%** | Queue has no registered subscribers |
+| Consumers present, **no message flow** | **100%** | Consumers are ready, though untested under load |
+| Messages present, consumers accept immediately | Near **100%** | Queue is rarely blocked at dispatch; **does not confirm business success** |
+| Consumers busy, prefetch full | Below **100%** | Queue frequently waits for delivery slots |
+| Consumers accept fast but ACK before business COMMIT | Can be high | Metric looks clean while processing semantics may be unsafe |
+| Broker/disk/quorum/routing fault | Varies with state and message path | Capacity alone **does not reveal the cause** |
 
-RabbitMQ coi consumer capacity là **gợi ý quan sát**, không phải SLA độc lập. Nó không thay thế metrics về xử lý thực tế của ứng dụng.
+RabbitMQ treats consumer capacity as an **observability hint**, not a standalone SLA. It does not replace metrics measuring actual application processing.
 
-### Vì sao cần nhìn theo cửa sổ thời gian?
+### Why Look Over a Time Window?
 
-Giá trị capacity tại một thời điểm bị ảnh hưởng bởi traffic burst và trạng thái queue. Ví dụ trong một phút ít message, capacity có thể đạt 100% dù consumer không đủ sức chịu burst 10 phút tiếp theo. Hãy xem trend dưới tải ổn định, áp dụng rolling average và đối chiếu queue depth/ACK rate.
+Instantaneous capacity is skewed by traffic bursts and queue state. For example, during a quiet minute capacity can show 100% even if consumers cannot handle the next 10-minute burst. Inspect trends under steady load, apply rolling averages, and cross-check queue depth and ACK rates.
 
-## 4. Số consumer, active consumer và Single Active Consumer
+## 4. Consumer Count, Active Consumers, and Single Active Consumer
 
-RabbitMQ có cờ `active` cho từng consumer trong Management UI và `rabbitmqctl list_consumers`. Với cơ chế **Single Active Consumer (SAC)**, nhiều consumers có thể đăng ký nhưng **chỉ một consumer active** để nhận message tại một thời điểm; các consumer còn lại chờ thay thế.
+RabbitMQ exposes an `active` flag per consumer in the Management UI and `rabbitmqctl list_consumers`. With **Single Active Consumer (SAC)**, multiple consumers can register while **only one consumer is active** receiving messages at a time; the others wait on standby.
 
 ```mermaid
 flowchart LR
@@ -120,105 +120,105 @@ flowchart LR
     C1 --> DB[(Business DB)]
 ```
 
-| Queue mode | Registered consumers | Active consumers | Ý nghĩa khi scale |
+| Queue Mode | Registered Consumers | Active Consumers | Scaling Implication |
 | --- | ---: | ---: | --- |
-| Competing consumers bình thường | 5 | Thường gần 5 nếu khỏe | Có thể tăng parallelism |
-| SAC | 5 | Thường **1** | Thêm 4 consumer chỉ tăng standby/failover, không tăng throughput đồng thời |
-| Consumer priority | 5 | Có thể cùng đăng ký nhưng thứ tự giao không đều | Ưu tiên cao có thể nhận phần lớn tải |
-| Connection vừa failover | 5 theo snapshot cũ | Có thể thay đổi khi cancel/recover | Kiểm tra reconnect và thời gian metric |
-| Queue tạm ngừng giao vì prefetch đầy | 5 | Có thể vẫn là 5 theo flag active | `active` không đo free processing slots |
+| Normal competing consumers | 5 | Typically ~5 if healthy | Can increase parallelism |
+| SAC | 5 | Typically **1** | Adding 4 consumers adds standby/failover only, not concurrent throughput |
+| Consumer priority | 5 | All registered, yet dispatch skews | Higher-priority consumers take most of the load |
+| Connection just failed over | 5 in stale snapshot | May change during cancel/recover | Check reconnects and metric freshness |
+| Queue paused dispatch due to full prefetch | 5 | May still show `active` flag for all 5 | `active` does not measure free processing slots |
 
-**Cờ active không phải đồng hồ bấm thời gian xử lý**. Với quorum queue, trạng thái active còn phản ánh một số tình huống node kết nối consumer bị nghi ngờ offline. Cần xem semantics theo queue mode/version.
+**The `active` flag is not a processing stopwatch.** For quorum queues, active status can also reflect situations where the node hosting a consumer is suspected offline. Check exact semantics for your queue mode and version.
 
-### Ràng buộc thứ tự nghiệp vụ
+### Business Ordering Constraints
 
-Một số workflow cần xử lý tuần tự cho một `aggregateId`. Khi đã bật SAC hoặc serialize theo khóa, việc tăng `concurrency` có thể không tăng tốc. Muốn throughput cao hơn cần thay đổi thiết kế: nhiều queues/partitions theo aggregate, xử lý dữ liệu song song có giới hạn, hoặc tối ưu thao tác phía consumer. Đó là quyết định về **business ordering**, không chỉ RabbitMQ tuning.
+Some workflows require sequential processing per `aggregateId`. When SAC or lock-based serialization is enabled, raising `concurrency` will not speed things up. Higher throughput requires a design change: multiple queues/partitions by aggregate, bounded parallelization, or optimizing per-message consumer work. That is a **business ordering** decision, not mere RabbitMQ tuning.
 
-## 5. Những metric cần xem cùng consumer capacity
+## 5. Metrics to Inspect Alongside Consumer Capacity
 
-| Metric | Ý nghĩa | Khi tăng/giảm cần hỏi gì? |
+| Metric | Meaning | Questions When Rising/Falling |
 | --- | --- | --- |
-| `consumers` | Số đăng ký consumer trên queue | Có consumer biến mất hay scale mới không? |
-| `active` | Trạng thái hoạt động của từng consumer | Có SAC, priority hoặc node lỗi không? |
-| `consumer capacity` | Khả năng queue giao ngay cho consumer theo thời gian | Có thiếu slot giao, prefetch thấp hay consumer xử lý chậm không? |
-| `messages_ready` | Message có thể được giao nhưng đang chờ | Backlog tăng do thiếu throughput hay tăng traffic? |
-| `messages_unacknowledged` | Message đã giao và chưa ACK | Worker đang xử lý, bị treo hay ACK bị chậm? |
-| `messages` | Tổng ready + unacked | Đừng coi ready bằng 0 là hết công việc |
-| Publish/arrival rate | Message đang đi vào queue | Đầu vào có tăng đột biến không? |
-| Delivery rate | Broker giao message cho consumer | Có deliver được nhưng ACK không theo kịp không? |
-| ACK rate | Số delivery được broker ACK/giây | Có thể không bằng business success |
-| Redelivery rate | Message được giao lại | Retry loop hoặc connection churn? |
-| Consumer processing duration | Thời gian xử lý thực trong app | DB/API/CPU bottleneck? |
-| Business commit rate | Logical events thành công lần đầu | Có duplicate/retry làm inflated ACK rate không? |
-| Oldest pending age | Event cũ nhất chưa hoàn tất | Có vi phạm SLA không? |
-| Retry/DLQ depth | Message lỗi đang nằm ở đâu | Processing failure có bị giấu khỏi queue chính? |
+| `consumers` | Registered consumer count on queue | Did consumers drop or scale up? |
+| `active` | Active status of each consumer | Is SAC, priority, or a node fault involved? |
+| `consumer capacity` | Queue's ability to immediately dispatch to consumers over time | Lack of delivery slots, low prefetch, or slow consumers? |
+| `messages_ready` | Deliverable messages waiting in queue | Backlog growing from under-capacity or traffic spike? |
+| `messages_unacknowledged` | Delivered messages awaiting ACK | Workers processing, hung, or ACKs delayed? |
+| `messages` | Total ready + unacked | Never assume ready=0 means zero work remaining |
+| Publish/arrival rate | Messages entering the queue | Did ingress jump suddenly? |
+| Delivery rate | Broker deliveries to consumers | Delivering fast while ACKs fall behind? |
+| ACK rate | Deliveries ACKed per second | May not equal business successes |
+| Redelivery rate | Messages delivered again | Retry loop or connection churn? |
+| Consumer processing duration | Actual execution time inside app | DB/API/CPU bottleneck? |
+| Business commit rate | First-time successful logical events | Are duplicates/retries inflating ACK rate? |
+| Oldest pending age | Oldest incomplete event | Is SLA being breached? |
+| Retry/DLQ depth | Where failed messages sit | Are failures hidden from the main queue? |
 
-**Chỉ dùng một số đơn lẻ dễ dẫn tới quyết định sai.** Ví dụ:
+**Relying on a single number invites bad decisions.** For example:
 
-- `ready=0` và `unacked=10.000`: queue không trống về công việc, worker có thể đang giữ hết deliveries.
-- `consumers=10` và `capacity=100%` khi không có traffic: chưa chứng minh chịu được tải peak.
-- `ACK rate=2.000/s` nhưng `business commit rate=500/s`: có thể là duplicate deliveries, ACK sớm hoặc consumer làm sai ranh giới transaction.
-- `capacity=60%` nhưng CPU cao ở database: thêm consumers có thể làm DB nghẽn nặng hơn.
+- `ready=0` and `unacked=10,000`: the queue is not free of work; workers may be holding all deliveries.
+- `consumers=10` and `capacity=100%` with zero traffic: proves nothing about peak capacity.
+- `ACK rate=2,000/s` while `business commit rate=500/s`: may indicate duplicate deliveries, premature ACKs, or broken transaction boundaries.
+- `capacity=60%` while database CPU is maxed out: adding consumers can worsen DB contention.
 
-## 6. Đọc `ready`, `unacked`, ACK và backlog age theo kịch bản
+## 6. Reading `ready`, `unacked`, ACK, and Backlog Age Across Scenarios
 
-| Ready | Unacked | ACK rate | Capacity | Khả năng nguyên nhân |
+| Ready | Unacked | ACK Rate | Capacity | Likely Causes |
 | --- | --- | --- | --- | --- |
-| Tăng mạnh | Thấp | Thấp | 0%, consumers = 0 | Consumer deployment chết/chưa subscribe |
-| Tăng mạnh | Gần tổng prefetch | Thấp | Thấp | Worker chậm, DB/API block, prefetch hết slot |
-| Cao | Cao | Tương đối cao nhưng thấp hơn arrival | Thấp/trung bình | Throughput không theo kịp input |
-| Gần 0 | Cao | Rất thấp | Tùy | Worker nhận hết message rồi treo |
-| Gần 0 | Gần 0 | Gần 0 | 100% nếu còn consumer | **Có thể chỉ là idle bình thường** |
-| Gần 0 | Gần 0 | Cao | Gần 100% | Hệ thống có thể khỏe, vẫn cần business SLO |
-| Tăng | Dao động | Redelivery rate cao | Tùy | Retry storm, NACK/requeue, client reconnect |
-| Không tăng | Thấp | Thấp | Có thể 100% | Publisher không route đúng, upstream dừng |
-| Thấp | Thấp | Thấp | 0%, consumers = 0 | Không có consumers nhưng cũng không có tải; chỉ alert nếu queue cần luôn sẵn sàng |
+| Rising sharply | Low | Low | 0%, consumers = 0 | Consumer deployment dead / not subscribed |
+| Rising sharply | Near total prefetch | Low | Low | Slow workers, DB/API blocking, prefetch exhausted |
+| High | High | Moderate, below arrival | Low/medium | Throughput trailing input |
+| Near 0 | High | Very low | Varies | Workers took everything and then hung |
+| Near 0 | Near 0 | Near 0 | 100% if consumers exist | **May simply be healthy idle state** |
+| Near 0 | Near 0 | High | Near 100% | System may be healthy; still verify business SLO |
+| Rising | Fluctuating | High redelivery rate | Varies | Retry storm, NACK/requeue, client reconnects |
+| Flat | Low | Low | Can be 100% | Publisher misrouting or upstream stopped |
+| Low | Low | Low | 0%, consumers = 0 | No consumers and no load; alert only if always-on required |
 
-Đây là **mẫu phân tích**, không phải biểu đồ quyết định tuyệt đối. Một queue quorum mất majority có thể không deliver được dù còn đăng ký consumers. Nếu cluster có resource alarm, disk pressure hoặc network partition, nguyên nhân có thể nằm ở broker trước khi thuộc consumer application.
+These are **diagnostic patterns**, not rigid decision trees. A quorum queue without majority cannot deliver even with registered consumers. During cluster resource alarms, disk pressure, or network partitions, the root cause may sit at the broker before the consumer application.
 
-### Queue depth giảm chưa chắc nghiệp vụ tốt lên
+### Falling Queue Depth Does Not Guarantee Better Business Health
 
-Message có thể rời queue chính vì:
+Messages can leave the primary queue via:
 
-- Consumer ACK sau xử lý đúng.
-- Consumer **ACK sớm** hoặc nuốt exception.
-- Message bị dead-letter sang DLQ/retry queue.
-- TTL hết hạn hoặc overflow policy loại message.
-- Operator purge/delete queue.
-- Queue được drain sang nơi khác.
+- Consumer ACK after valid processing.
+- Consumer **premature ACK** or swallowed exceptions.
+- Dead-lettering to a DLQ/retry queue.
+- TTL expiration or overflow drop policies.
+- Operator purge/delete of the queue.
+- Draining into another queue.
 
-Báo cáo năng lực xử lý phải có **business completion** và luồng lỗi/DLQ; không lấy việc `ready` giảm về 0 làm “đã xử lý xong”.
+Capacity reports must include **business completion** and error/DLQ flows; never treat `ready` returning to 0 as "all work completed."
 
-## 7. Nền tảng throughput: tốc độ đến và tốc độ hoàn tất
+## 7. Throughput Fundamentals: Arrival Rate vs. Completion Rate
 
-Ký hiệu:
+Notation:
 
-- `λ` (*lambda*): tốc độ **logical events** đi vào queue, message/giây.
-- `μ` (*mu*): thông lượng **một consumer** đạt được trong điều kiện đo, logical events thành công/giây.
-- `N`: số consumers thực sự có khả năng xử lý song song.
-- `C_actual`: throughput toàn pipeline đo được, có thể nhỏ hơn `N×μ` vì broker, DB, CPU hoặc API là bottleneck.
+- `λ` (*lambda*): arrival rate of **logical events** into the queue, messages/second.
+- `μ` (*mu*): throughput achieved by **one consumer** under measured conditions, successful logical events/second.
+- `N`: number of consumers actually able to process in parallel.
+- `C_actual`: measured end-to-end pipeline throughput, which may be below `N×μ` due to broker, DB, CPU, or API bottlenecks.
 
-Ước lượng cơ bản khi mọi thứ ổn định:
+Baseline estimates under steady conditions:
 
 ```text
 capacity_nominal = N × μ  (messages/second)
 backlog_growth ≈ max(0, λ - C_actual)
 
-Nếu λ > C_actual đủ lâu:
-  số message đang chờ sẽ tăng,
-  thời gian chờ của message cũ tăng,
-  cuối cùng có thể vi phạm SLA và retention.
+If λ > C_actual for long enough:
+  waiting messages accumulate,
+  oldest message wait time grows,
+  and eventually SLA and retention may breach.
 ```
 
-**Không** nhầm throughput của broker **delivery** với throughput của **business commit**. Nếu cùng message bị nhận 10 lần rồi ACK nhiều lần, delivery/ACK rate có thể cao trong khi chỉ một logical event được xử lý thành công.
+**Do not** confuse broker **delivery** throughput with **business commit** throughput. If the same message is received and ACKed 10 times, delivery/ACK rates can look high while only one logical event succeeded.
 
-### Ví dụ số liệu
+### Numerical Example
 
-Giả sử:
+Suppose:
 
-- `λ = 240` sự kiện/giây.
-- Mỗi consumer xử lý độc lập trung bình `μ = 35` sự kiện/giây trong thử nghiệm tải đại diện.
-- Muốn vận hành không quá **80%** năng lực hữu ích để có headroom.
+- `λ = 240` events/second.
+- Each independent consumer averages `μ = 35` events/second in representative load testing.
+- Target operating ceiling is **80%** of useful capacity for headroom.
 
 ```text
 N_required ≈ ceil( λ / (μ × 0.8) )
@@ -226,47 +226,47 @@ N_required ≈ ceil( λ / (μ × 0.8) )
            = 9 active workers
 
 N = 9 => nominal throughput ≈ 9 × 35 = 315/s
-Headroom instantaneous ≈ 75/s ở giả định throughput tuyến tính.
+Instantaneous headroom ≈ 75/s assuming linear scaling.
 ```
 
-Phép tính chỉ là **capacity planning sơ bộ**; nếu cả 9 workers dùng chung database có giới hạn 200 commits/giây, throughput thực vẫn không thể là 315/s. Khi đó không nên tự động scale lên 30 consumers chỉ để thấy `capacity` cao.
+This is **preliminary capacity planning**; if all 9 workers share a database capped at 200 commits/second, real throughput still cannot reach 315/s. In that case, do not autoscale to 30 consumers just to push `capacity` higher.
 
-### Một bài toán drain backlog
+### Backlog Drain Calculation
 
-Giả sử backlog có 18.000 logical events và ứng dụng xử lý được **315/s** trong khi dòng vào vẫn **240/s**:
+Suppose backlog is 18,000 logical events and the app processes **315/s** while arrivals remain **240/s**:
 
 ```text
 net_drain_rate = 315 - 240 = 75 messages/s
 estimated_drain_time = 18,000 / 75 = 240 seconds = 4 minutes
 ```
 
-Nếu `λ ≥ C_actual`, backlog không giảm bền vững và công thức drain time không còn hữu ích. Nếu tốc độ đến/đi thay đổi, dùng rate thực tế theo cửa sổ thời gian và ước lượng lại; đừng đưa “4 phút” thành SLO mặc định.
+If `λ ≥ C_actual`, backlog will not drain sustainably and the drain-time formula no longer applies. If arrival or completion rates shift, recompute using windowed real rates rather than treating "4 minutes" as a fixed SLO.
 
-## 8. Little's Law và số message đang xử lý
+## 8. Little's Law and In-Flight Message Counts
 
-Little's Law trong hệ thống ổn định:
+Little's Law in a stable system:
 
 ```text
 L ≈ λ_effective × W
 
-L: số công việc trung bình đang nằm trong phần hệ thống đo
-λ_effective: throughput logic của phần đó
-W: thời gian trung bình mỗi công việc ở phần đó
+L: average number of items inside the measured subsystem
+λ_effective: logical throughput of that subsystem
+W: average residence time per item in that subsystem
 ```
 
-Ví dụ mỗi consumer xử lý 0,2 giây/message, một worker serial chỉ có thể xử lý khoảng 5 msg/s nếu không overlap I/O. Khi tăng concurrent workers và xử lý độc lập, throughput có thể tăng tới khi gặp nút thắt chung.
+For example, if each consumer takes 0.2 seconds per message, one serial worker processes roughly 5 msg/s without I/O overlap. Increasing concurrent workers with independent work scales throughput until hitting a shared bottleneck.
 
-Không dùng Little's Law để suy ra consumer count chỉ từ `messages_ready` một lần: phải biết điểm đo (queue wait hay cả xử lý), tính ổn định và tốc độ xử lý thực. Messages có thể bị redeliver, retry hoặc dead-letter làm “throughput hữu ích” khác “delivery rate”.
+Do not apply Little's Law to derive consumer count from a single `messages_ready` snapshot: you must specify the boundary (queue wait vs. processing), ensure steady state, and know real completion rates. Redeliveries, retries, and dead-lettering cause "useful throughput" to diverge from "delivery rate."
 
-### Một dự báo nhanh từ tuổi backlog
+### Quick Forecast from Backlog Age
 
-Nếu backlog hiện 10.000 messages và throughput hoàn tất khoảng 100/s, **thời gian tối thiểu để tiêu hết backlog** (khi không có arrivals mới) là khoảng 100 giây, chưa gồm retry/transaction variance.
+If backlog is 10,000 messages and completion throughput is ~100/s, the **minimum time to clear the backlog** (with zero new arrivals) is ~100 seconds, excluding retries and transaction variance.
 
-Nếu arrivals vẫn 90/s, tốc độ giảm ròng chỉ 10/s và thời gian gần **1.000 giây**. Cùng “10.000 messages” nhưng SLA hoàn toàn khác. Vì vậy đo **oldest pending event age** quan trọng hơn threshold queue depth cố định.
+If arrivals continue at 90/s, net drain is only 10/s and drain time approaches **1,000 seconds**. Same "10,000 messages," completely different SLA impact. That is why measuring **oldest pending event age** matters more than fixed queue-depth thresholds.
 
-## 9. Prefetch quyết định số deliveries đang giữ
+## 9. Prefetch Governs How Many Deliveries Are Held
 
-Với AMQP 0-9-1 manual acknowledgements, `basic.qos(prefetch)` đặt trần số message **unacknowledged** được broker cho phép in-flight. RabbitMQ áp dụng prefetch theo **mỗi consumer** khi dùng `global=false` (một điểm khác với cách diễn giải thuần AMQP theo channel).
+In AMQP 0-9-1 manual acknowledgement mode, `basic.qos(prefetch)` caps the number of **unacknowledged** messages the broker allows in flight. RabbitMQ applies prefetch **per consumer** when `global=false` (a departure from strict per-channel AMQP interpretation).
 
 ```mermaid
 flowchart LR
@@ -278,44 +278,44 @@ flowchart LR
     ACK --> Q
 ```
 
-Ví dụ `prefetch=10` và `concurrency=5` có thể cho phép **khoảng 50 unacked deliveries** ở container nếu mỗi consumer đăng ký đúng và các giới hạn khác không bó hẹp. Đây không phải guarantee luôn có 50 message: có thể queue rỗng, SAC, channel/global QoS và framework settings làm số thực khác.
+For instance, `prefetch=10` and `concurrency=5` can allow **roughly 50 unacked deliveries** per container if every consumer subscribes properly and no other limits interfere. That is not a guarantee of always seeing 50 messages: empty queues, SAC, channel/global QoS, or framework settings change the actual count.
 
-| Prefetch | Điểm mạnh | Rủi ro |
+| Prefetch | Strengths | Risks |
 | --- | --- | --- |
-| 1 | Fairness và giới hạn unacked nhỏ; thuận tiện workload nhạy thứ tự | RTT/ACK round-trip có thể giới hạn throughput |
-| 10–50 | Cho phép pipeline processing với buffer vừa phải | Cần đo memory, độ trễ, khả năng redelivery |
-| Rất cao | Có thể giảm chờ credit trong vài workload | Unacked bùng nổ, một consumer giữ nhiều message, failover redelivery storm |
-| 0 (không giới hạn ở AMQP) | Bỏ giới hạn client | Rủi ro memory; một số queue type áp dụng giới hạn riêng |
+| 1 | High fairness and minimal unacked count; helpful for order-sensitive workloads | RTT/ACK round-trips can limit throughput |
+| 10–50 | Enables pipelined processing with moderate buffering | Must watch memory, latency, and redelivery blast radius |
+| Very high | Reduces credit stalls in select workloads | Unacked spikes, one consumer hoarding messages, failover redelivery storms |
+| 0 (unlimited in AMQP) | Removes client-side limit | Memory risk; certain queue types enforce internal limits |
 
-RabbitMQ quorum queues áp trần prefetch consumer (tài liệu hiện hành nêu **2.000**); tăng từ vài trăm lên vài nghìn thường không cải thiện throughput đáng kể. **Đừng dùng unlimited prefetch như giải pháp mặc định**.
+RabbitMQ quorum queues enforce a consumer prefetch ceiling (current docs state **2,000**); raising prefetch from a few hundred to thousands rarely improves throughput noticeably. **Do not default to unlimited prefetch.**
 
-### Prefetch không phải concurrency
+### Prefetch Is Not Concurrency
 
-- **Prefetch**: bao nhiêu deliveries consumer/channel có thể giữ chưa ACK.
-- **Concurrency**: bao nhiêu listener invocations/công việc có thể xử lý cùng lúc.
-- **Threads**: tài nguyên thực thi của process; không nhất thiết bằng consumers.
-- **Max in-flight downstream calls**: còn bị giới hạn bởi DB pool, HTTP connection pool, semaphores và rate limits.
+- **Prefetch**: how many unACKed deliveries a consumer/channel may hold.
+- **Concurrency**: how many listener invocations/tasks execute simultaneously.
+- **Threads**: process execution resources; not necessarily equal to consumer count.
+- **Max in-flight downstream calls**: still bounded by DB pools, HTTP connection pools, semaphores, and rate limits.
 
-Nâng prefetch lên 1.000 trong một listener đồng bộ chỉ có một thread **không tạo 1.000 business workers**. Nó có thể đơn giản làm broker đẩy nhiều message vào buffer của client.
+Setting prefetch to 1,000 on a single-threaded synchronous listener **does not create 1,000 business workers**. It simply lets the broker push more messages into client buffers.
 
-### ACK và khoảng trống credit
+### ACKs and Credit Headroom
 
-Khi consumer xử lý xong và ACK, broker có thể giao message tiếp theo. Nếu ứng dụng giữ ACK đến cuối một transaction dài, prefetch credit bị chiếm. Đây có thể là hành vi đúng để bảo đảm xử lý an toàn; cần tối ưu transaction hoặc mở concurrency vừa phải, không chuyển bừa sang auto-ack.
+Once a consumer finishes and ACKs, the broker can dispatch the next message. If the app withholds ACKs until a long transaction completes, prefetch credit remains occupied. That can be the right safety behavior; optimize the transaction or adjust concurrency moderately rather than blindly switching to auto-ack.
 
-## 10. ACK mode ảnh hưởng phép đo năng lực như thế nào?
+## 10. How ACK Mode Affects Capacity Measurements
 
-Trong RabbitMQ Java client:
+In the RabbitMQ Java client:
 
-- `autoAck=true`: delivery được broker coi đã ACK ngay khi gửi, không có bảo đảm worker đã xử lý.
-- `autoAck=false`: ứng dụng gửi `basic.ack`/`basic.nack` sau xử lý.
+- `autoAck=true`: broker treats a delivery as ACKed immediately upon sending, with no guarantee the worker processed it.
+- `autoAck=false`: application sends `basic.ack`/`basic.nack` after processing.
 
-Trong Spring AMQP:
+In Spring AMQP:
 
-- `AcknowledgeMode.AUTO`: **Spring container tự ACK sau khi listener synchronous hoàn tất thành công**.
-- `AcknowledgeMode.MANUAL`: listener code gửi `basicAck`/`basicNack`.
+- `AcknowledgeMode.AUTO`: **Spring container ACKs automatically after a synchronous listener finishes successfully**.
+- `AcknowledgeMode.MANUAL`: listener code sends `basicAck`/`basicNack`.
 - `AcknowledgeMode.NONE`: broker automatic acknowledgement.
 
-Không được nhầm **Spring AUTO** với **AMQP autoAck=true**. Đối với ứng dụng cần đảm bảo xử lý, ưu tiên ACK sau business COMMIT và idempotency.
+Never confuse **Spring AUTO** with **AMQP `autoAck=true`**. For reliable applications, prefer ACKing after business COMMIT along with idempotency.
 
 ```mermaid
 sequenceDiagram
@@ -329,15 +329,15 @@ sequenceDiagram
     Note over Q,C: Prefetch credit becomes available again
 ```
 
-Nếu ứng dụng chỉ đưa job vào executor rồi listener return ngay, `AcknowledgeMode.AUTO` có thể ACK **trước khi job chạy xong**. Điều đó làm ready/unacked trông “đẹp” hơn nhưng có nguy cơ mất side effect khi process chết.
+If an app submits work to an async executor and returns from the listener immediately, `AcknowledgeMode.AUTO` can ACK **before the job finishes**. That makes ready/unacked look "clean" while risking lost side effects if the process crashes.
 
-### Chậm ACK có phải lỗi không?
+### Is Slow ACK Always an Error?
 
-Không nhất thiết. Một message lớn cần xử lý 20 giây có thể hợp lệ. Vấn đề là **thời gian chờ đó có vượt SLO**, có gây cạn prefetch slots và làm backlog tăng, hay có rủi ro consumer acknowledgement timeout?
+Not necessarily. A large message legitimately needing 20 seconds to process may be valid. What matters is whether **that wait breaches SLO**, starves prefetch slots causing backlog growth, or risks consumer acknowledgement timeouts.
 
-Trong RabbitMQ 4.3, delivery acknowledgement timeout chỉ áp dụng cho **quorum queues** theo tài liệu hiện hành. Với version cũ, phạm vi áp dụng có thể khác. Không coi một cấu hình timeout cố định là đúng cho mọi queue type và mọi RabbitMQ version.
+In RabbitMQ 4.3, delivery acknowledgement timeout applies only to **quorum queues** per current documentation. In older versions, applicability may differ. Never assume one timeout configuration applies uniformly across all queue types and RabbitMQ versions.
 
-## 11. Phân biệt bottleneck ở consumer, broker và downstream
+## 11. Distinguishing Consumer, Broker, and Downstream Bottlenecks
 
 ```mermaid
 flowchart TD
@@ -355,22 +355,22 @@ flowchart TD
     S --> VERIFY
 ```
 
-Một checklist chẩn đoán theo thứ tự:
+Ordered diagnostic checklist:
 
-1. **Traffic đến có tăng?** So sánh incoming logical event rate với baseline.
-2. **Consumers có còn đăng ký?** Xem `consumers`, `active`, pod readiness, logs, authentication failures.
-3. **Queue có còn quorum/leader không?** Với quorum queue, kiểm tra membership và node health, không chỉ port mở.
-4. **Unacked gần giới hạn prefetch?** Nếu có, xem listener blocked/slow.
-5. **ACK rate và business commit rate ra sao?** Nếu chênh lớn, xem retries/duplicates/ACK sớm.
-6. **CPU, memory, GC, thread pools, DB pool, HTTP 429/5xx?** Đây thường là nút thắt downstream.
-7. **Redelivery/requeue/DLQ tăng?** Poison messages có thể làm hệ thống liên tục xử lý lại.
-8. **Có Single Active Consumer?** Nếu có, tăng consumers không tăng parallel processing.
-9. **Chỉ một queue leader bị giới hạn CPU?** Có thể cần sharding thay vì thêm vô hạn consumers.
-10. **Thử thay đổi một biến và đo lại.** Không tăng đồng thời concurrency, prefetch và DB pool rồi kết luận biến nào giúp ích.
+1. **Did incoming traffic surge?** Compare logical event ingress against baseline.
+2. **Are consumers still registered?** Check `consumers`, `active`, pod readiness, logs, and auth errors.
+3. **Does the queue still have quorum/leader?** For quorum queues, inspect membership and node health, not just open ports.
+4. **Is Unacked near prefetch limits?** If yes, inspect slow/blocked listeners.
+5. **How do ACK rate and business commit rate compare?** Large gaps point to retries, duplicates, or premature ACKs.
+6. **CPU, memory, GC, thread pools, DB pool, HTTP 429/5xx?** Downstream contention is a frequent culprit.
+7. **Are redeliveries/requeues/DLQ rising?** Poison messages may be spinning the system.
+8. **Is Single Active Consumer enabled?** If so, adding consumers will not increase parallel processing.
+9. **Is a single queue leader CPU-bound?** Sharding may be needed rather than adding endless consumers.
+10. **Change one variable at a time and re-measure.** Never raise concurrency, prefetch, and DB pool simultaneously and guess which helped.
 
-## 12. Tình huống A — Không có consumer
+## 12. Scenario A — Zero Consumers
 
-Giả sử:
+Suppose:
 
 ```text
 queue=orders.created.q
@@ -382,21 +382,21 @@ publish_rate=80/s
 ack_rate=0/s
 ```
 
-Các giả thuyết ưu tiên:
+Primary hypotheses:
 
-- Deployment consumer bị scale về 0, crash loop hoặc không được scheduler chạy.
-- Spring `@RabbitListener` không được đăng ký do bean profile/feature flag.
-- Sai tên vhost/queue hoặc chưa có permission `read`.
-- AMQP/TLS credentials hết hạn; connection/channel không được tái lập.
-- Queue declare thất bại (queue type/arguments mismatch).
-- Consumer bị cancel do queue delete, policy hoặc timeout.
-- Application startup phụ thuộc DB/HTTP và chưa khởi động listeners.
+- Consumer deployment scaled to 0, crash-looping, or unscheduled.
+- Spring `@RabbitListener` disabled by profile/feature flag.
+- Wrong vhost/queue name or missing `read` permission.
+- Expired AMQP/TLS credentials preventing connection/channel re-establishment.
+- Queue declaration failed (queue type/arguments mismatch).
+- Consumer cancelled due to queue deletion, policy, or timeout.
+- App startup blocked on DB/HTTP before listeners started.
 
-Hướng xử lý: khôi phục consumer **sau khi xác minh nguyên nhân**. Không restart RabbitMQ broker khi chỉ có một deployment consumer bị lỗi. Nếu app cần luôn có ít nhất một consumer, tạo alert trên **consumers=0 + backlog>0** trong vài phút thay vì alert bất cứ khi nào consumers=0.
+Remediation: restore consumers **after confirming root cause**. Never restart the RabbitMQ broker when only a consumer deployment failed. If the app must always keep at least one consumer, alert on **`consumers=0` + `backlog>0`** sustained for a few minutes rather than alerting on `consumers=0` alone.
 
-## 13. Tình huống B — Nhiều consumer nhưng thiếu throughput
+## 13. Scenario B — Many Consumers Yet Insufficient Throughput
 
-Giả sử:
+Suppose:
 
 ```text
 consumers=12
@@ -409,23 +409,23 @@ incoming=190/s
 DB connection pool active=100%, pending requests rising
 ```
 
-`unacked≈consumers×prefetch`, capacity thấp và ACK rate thấp hơn incoming cho thấy deliveries thường chờ consumer giải phóng slot. Nhưng **nguyên nhân gốc nhiều khả năng là DB pool**, không phải số consumers.
+`unacked≈consumers×prefetch`, low capacity, and ACK rate below incoming show deliveries frequently wait for consumers to free slots. Yet the **root cause is likely the DB pool**, not too few consumers.
 
-**Tăng 12 → 24 consumers** có thể khiến database phải xếp hàng thêm; throughput business có thể vẫn quanh 65/s, ACK latency tăng, timeout và redelivery nhiều hơn.
+**Scaling 12 → 24 consumers** will queue even more work against the database; business throughput may stay around 65/s while ACK latency, timeouts, and redeliveries worsen.
 
-Thứ tự cải thiện:
+Remediation order:
 
-1. Đo database query duration, connection pool wait, lock contention, slow queries.
-2. Tối ưu transaction, index và khối lượng I/O.
-3. Nếu DB có spare capacity, tăng concurrency theo từng nấc (12 → 16 → 20), đo lại.
-4. Điều chỉnh prefetch để tránh starvation nhưng kiểm tra unacked memory.
-5. Dùng rate limiter/traffic smoothing nếu upstream vượt năng lực bền vững.
-6. Nếu chỉ một hàng đợi trở thành nút thắt broker, xem xét sharding.
-7. Đối chiếu kết quả với **business commit rate và oldest pending age**, không chỉ capacity.
+1. Measure database query duration, connection pool wait, lock contention, and slow SQL.
+2. Optimize transactions, indexes, and I/O volume.
+3. Only if the DB has spare capacity, step concurrency up gradually (12 → 16 → 20) and re-measure.
+4. Tune prefetch to prevent starvation while keeping unacked memory bounded.
+5. Apply rate limiting/traffic smoothing if upstream exceeds sustainable capacity.
+6. If a single queue is the broker bottleneck, consider sharding.
+7. Validate results against **business commit rate and oldest pending age**, not capacity alone.
 
-## 14. Tình huống C — Capacity 100% nhưng SLA vẫn thất bại
+## 14. Scenario C — 100% Capacity Yet SLA Still Fails
 
-Ví dụ:
+Example:
 
 ```text
 consumer_capacity=1.0
@@ -437,36 +437,36 @@ business_success≈0
 publisher_returns↑
 ```
 
-Capacity 100% có thể do **không có message được giao**. Nếu producer đang publish sai routing key, queue không có traffic và consumer vẫn rảnh. Dashboard “100% capacity” lúc này chỉ trả lời rằng queue sẵn sàng giao ngay **nếu có message**, không chứng minh hệ thống gửi đúng.
+Capacity 100% can occur because **zero messages are being delivered**. If the producer publishes with a bad routing key, the queue gets no traffic and consumers sit idle. A "100% capacity" gauge only means the queue could dispatch immediately **if messages arrived**—it does not verify upstream delivery.
 
-Hãy kiểm tra:
+Inspect:
 
-- Producer publisher confirms/mandatory returns.
-- Exchange, bindings, vhost và routing keys.
-- Upstream event generation rate và outbox backlog.
-- RabbitMQ queue message ingress, không chỉ consumer metric.
-- Synthetic end-to-end probe có event ID riêng và business completion.
-- Nếu dùng federation/Shovel, link state và message flow qua biên hệ thống.
+- Producer publisher confirms and mandatory returns.
+- Exchanges, bindings, vhosts, and routing keys.
+- Upstream event generation rate and outbox backlog.
+- RabbitMQ queue message ingress, not just consumer metrics.
+- Synthetic end-to-end probes with dedicated event IDs and business completion checks.
+- If using Federation/Shovel, link state and cross-boundary flow.
 
-**Bài học:** consumer capacity là chỉ báo phía queue, không thay thế xác minh toàn bộ pipeline.
+**Lesson:** consumer capacity is a queue-side indicator, not a substitute for end-to-end pipeline verification.
 
-## 15. Tình huống D — Retry storm và throughput ảo
+## 15. Scenario D — Retry Storms and Phantom Throughput
 
-Một consumer nhận message lỗi schema, xử lý không thành công, `basic.nack(requeue=true)` và lặp ngay. Broker có thể ghi nhận delivery và re-delivery rate rất cao, nhưng không có event nào được xử lý thành công.
+A consumer receives a schema-invalid message, fails processing, calls `basic.nack(requeue=true)`, and loops immediately. The broker records very high delivery and redelivery rates, yet zero events succeed.
 
-| Tín hiệu | Có thể thấy |
+| Signal | Observed Behavior |
 | --- | --- |
-| Delivery rate | Cao |
-| Redelivery rate | Rất cao |
-| ACK rate | Có thể thấp, hoặc cao nếu handler bắt lỗi rồi ACK |
-| Business commit rate | Thấp/gần 0 |
-| Queue ready/unacked | Dao động, không phản ánh tiến độ thật |
-| Consumer CPU | Tăng do giải mã/exception/logging |
-| DLQ | Có thể bằng 0 nếu requeue vô hạn |
+| Delivery rate | High |
+| Redelivery rate | Very high |
+| ACK rate | Low, or falsely high if handler catches errors and ACKs anyway |
+| Business commit rate | Low / near 0 |
+| Queue ready/unacked | Fluctuating without real progress |
+| Consumer CPU | Elevated from deserialization/exceptions/logging |
+| DLQ | Can stay 0 under infinite requeue |
 
-Không “sửa” bằng cách thêm consumers. Cần phân loại lỗi **transient** với **permanent**, bounded retry, DLX/DLQ, backoff và dead-letter strategy phù hợp. Với quorum queues, delivery limit/poison-message behavior phụ thuộc version/policy; phải đặt chính sách rõ và test.
+Do not "fix" this by adding consumers. Separate **transient** from **permanent** errors, enforce bounded retries, DLX/DLQ, backoff, and dead-letter policies. For quorum queues, delivery limit/poison-message handling depends on version/policy; configure explicitly and test it.
 
-Một pipeline đáng tin cậy cần đo:
+A reliable pipeline measures:
 
 ```text
 useful_success_rate = unique logical event IDs committed/s
@@ -474,31 +474,31 @@ retry_delivery_rate = redelivered attempts/s
 failure_ratio = failed attempts / attempted deliveries
 ```
 
-**Consumer capacity cao, delivery rate cao không tự chứng minh useful throughput cao.**
+**High consumer capacity and high delivery rates do not prove high useful throughput.**
 
-## 16. Cách xem các chỉ số qua CLI và Management API
+## 16. Viewing Metrics via CLI and Management API
 
-Trong môi trường có quyền quản trị trên đúng broker/vhost:
+In an environment with admin permissions for the target broker/vhost:
 
 ```bash
-# Thống kê queue tại vhost orders.
+# Queue stats in vhost orders.
 rabbitmqctl list_queues -p orders \
   name type state consumers messages_ready \
   messages_unacknowledged messages
 
-# Đọc danh sách consumer registrations.
+# List consumer registrations.
 rabbitmqctl list_consumers -p orders \
   queue_name channel_pid consumer_tag ack_required prefetch_count active
 
-# Đối với quorum queue, kiểm tra leader/member:
+# For quorum queues, inspect leader/members:
 rabbitmq-queues quorum_status -p orders orders.created.q
 ```
 
-Một số trường CLI/định dạng output thay đổi theo RabbitMQ version. Nếu một field không được hỗ trợ, xem `rabbitmqctl help list_queues` hoặc `help list_consumers` và Management API tương ứng. Các lệnh này dùng Erlang distribution/CLI cookie; **CLI không kết nối được chưa đủ để kết luận ứng dụng AMQP bị hỏng**.
+Some CLI fields and output formats vary across RabbitMQ versions. If a field is unsupported, check `rabbitmqctl help list_queues` or `help list_consumers` and the corresponding Management API. These commands rely on Erlang distribution/CLI cookies; **CLI connectivity failure alone does not prove AMQP clients are broken**.
 
 ### Management HTTP API
 
-Với `rabbitmq_management` được bật:
+With `rabbitmq_management` enabled:
 
 ```text
 GET /api/queues/{vhost}/{name}
@@ -506,7 +506,7 @@ GET /api/queues/{vhost}
 GET /api/consumers/{vhost}
 ```
 
-Ví dụ nội dung **minh họa** từ queue detail response:
+**Illustrative** snippet from a queue detail response:
 
 ```json
 {
@@ -520,9 +520,9 @@ Ví dụ nội dung **minh họa** từ queue detail response:
 }
 ```
 
-Các field khác còn có thể xuất hiện và một số field tùy queue type/version. Vhost/tên queue trong URL phải **percent-encode** theo đúng path segment; ví dụ vhost `/` không được chèn thô vào path.
+Additional fields may be present, and some vary by queue type/version. Vhost and queue names in URLs must be **percent-encoded** per path segment; e.g., vhost `/` cannot appear unencoded in the path.
 
-Ví dụ gọi API qua HTTPS, credential cất trong file cấu hình curl do hạ tầng cấp:
+Example HTTPS API call with credentials stored in an infrastructure-managed curl config file:
 
 ```bash
 curl --fail --silent --show-error \
@@ -530,63 +530,63 @@ curl --fail --silent --show-error \
   'https://mq-monitor.example.net:15671/api/queues/orders/orders.created.q'
 ```
 
-Không đưa password vào shell history hoặc tắt TLS certificate verification bằng `-k` để tiện chẩn đoán production. API có thể thiếu một vài trường ở queue không active/không có statistics collection; phải kiểm tra data freshness.
+Never put passwords in shell history or disable TLS certificate verification with `-k` for production troubleshooting convenience. API responses may omit fields on inactive queues or when stats collection is off; verify data freshness.
 
-## 17. Prometheus: thu thập hiệu quả mà không làm quá tải broker
+## 17. Prometheus: Collecting Efficiently Without Overloading the Broker
 
-RabbitMQ có plugin `rabbitmq_prometheus`, endpoint mặc định `15692`. Phải scrape **mọi node cần quan sát**, nhưng không nhất thiết scrape **mọi metric của mọi queue/channel** ở độ phân giải 1 giây.
+RabbitMQ provides the `rabbitmq_prometheus` plugin, defaulting to port `15692`. Scrape **every node you want to observe**, without necessarily scraping **every metric of every queue/channel** at 1-second resolution.
 
 ```bash
-# Chỉ trên node test/đã được cấp quyền.
+# Only on test/authorized nodes.
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Endpoint mặc định, thường giới hạn trong private network.
+# Default endpoint, typically restricted to a private network.
 curl --fail --silent --show-error \
   http://rmq1.internal:15692/metrics
 ```
 
-Theo tài liệu RabbitMQ, có các endpoint:
+Per RabbitMQ documentation, available endpoints include:
 
-| Endpoint | Cách dùng |
+| Endpoint | Usage |
 | --- | --- |
-| `/metrics` | Metrics tổng hợp, thường rẻ hơn, phù hợp baseline monitoring |
-| `/metrics/per-object` | Nhiều metrics từng entity; đắt khi số queues/channels lớn |
-| `/metrics/detailed` | Chọn metric families và lọc vhost/queue; phù hợp dashboards chi tiết |
+| `/metrics` | Aggregated metrics, generally cheaper, suited for baseline monitoring |
+| `/metrics/per-object` | Rich per-entity metrics; expensive when queue/channel counts are high |
+| `/metrics/detailed` | Select specific metric families and filter vhost/queue; suited for detailed dashboards |
 
-`/metrics/detailed` **không tự trả metric families nào nếu không chỉ định**. Ví dụ:
+`/metrics/detailed` **returns no metric families unless specified**. For example:
 
 ```text
 GET /metrics/detailed?vhost=orders&family=queue_coarse_metrics&family=queue_consumer_count
 ```
 
-Lệnh trên cho `ready`, `unacked`, `messages` và consumer count. Nếu cần capacity cùng delivery/ACK rates:
+This returns `ready`, `unacked`, `messages`, and consumer count. To also collect capacity plus delivery/ACK rates:
 
 ```text
 GET /metrics/detailed?vhost=orders&queue=^orders[.]created[.]q$&family=queue_metrics&family=queue_delivery_metrics
 ```
 
-**Lưu ý hiệu năng:** `queue_metrics` có thể tốn tài nguyên hơn `queue_coarse_metrics` và `queue_consumer_count`. Chỉ scrape capacity cho các queues quan trọng hoặc giảm tần suất; trên cluster hàng chục nghìn queues, đừng bật `per-object` toàn bộ chỉ để lấy một tín hiệu.
+**Performance note:** `queue_metrics` can be heavier than `queue_coarse_metrics` and `queue_consumer_count`. Scrape capacity only for critical queues or at a lower frequency; on clusters with tens of thousands of queues, never enable full `per-object` just to fetch one signal.
 
-### Tên metric chính thức cần biết
+### Official Metric Names to Know
 
-| Metric với `/metrics/detailed` | Family | Ý nghĩa |
+| Metric under `/metrics/detailed` | Family | Meaning |
 | --- | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | `queue_coarse_metrics` | Messages ready |
-| `rabbitmq_detailed_queue_messages_unacked` | `queue_coarse_metrics` | Messages unacknowledged |
-| `rabbitmq_detailed_queue_messages` | `queue_coarse_metrics` | Tổng ready + unacked |
-| `rabbitmq_detailed_queue_consumers` | `queue_consumer_count` hoặc `queue_metrics` | Registered consumers |
-| `rabbitmq_detailed_queue_consumer_capacity` | `queue_metrics` | Consumer capacity theo phân số |
-| `rabbitmq_detailed_queue_consumer_utilisation` | `queue_metrics` | Tên tương đương legacy |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | `queue_delivery_metrics` | Deliveries với manual acknowledgement |
-| `rabbitmq_detailed_queue_messages_delivered_total` | `queue_delivery_metrics` | Deliveries với automatic acknowledgement |
-| `rabbitmq_detailed_queue_messages_acked_total` | `queue_delivery_metrics` | ACKs từ consumers |
+| `rabbitmq_detailed_queue_messages_ready` | `queue_coarse_metrics` | Ready messages |
+| `rabbitmq_detailed_queue_messages_unacked` | `queue_coarse_metrics` | Unacknowledged messages |
+| `rabbitmq_detailed_queue_messages` | `queue_coarse_metrics` | Total ready + unacked |
+| `rabbitmq_detailed_queue_consumers` | `queue_consumer_count` or `queue_metrics` | Registered consumers |
+| `rabbitmq_detailed_queue_consumer_capacity` | `queue_metrics` | Consumer capacity as a fraction |
+| `rabbitmq_detailed_queue_consumer_utilisation` | `queue_metrics` | Legacy equivalent name |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | `queue_delivery_metrics` | Deliveries with manual acknowledgement |
+| `rabbitmq_detailed_queue_messages_delivered_total` | `queue_delivery_metrics` | Deliveries with automatic acknowledgement |
+| `rabbitmq_detailed_queue_messages_acked_total` | `queue_delivery_metrics` | ACKs from consumers |
 | `rabbitmq_detailed_queue_messages_redelivered_total` | `queue_delivery_metrics` | Redeliveries |
 
-Không cộng `delivered_ack_total` và `delivered_total` mà không hiểu nghĩa manual/auto acknowledgement. Với listener Spring AUTO, broker vẫn dùng **manual acknowledgement** ở giao thức, nên delivery thường thuộc family `delivered_ack_total`.
+Do not sum `delivered_ack_total` and `delivered_total` without understanding manual vs. auto acknowledgement semantics. For Spring `AUTO` listeners, the broker still uses **manual acknowledgement** on the wire, so deliveries belong to `delivered_ack_total`.
 
-Các tên trên có trong tài liệu RabbitMQ cho detailed metrics; khi viết query production cần xác nhận **metric và labels thực sự xuất hiện ở broker version đó**. Prometheus có thể scrape từ nhiều node và dùng cùng vhost/queue names, nên cần nhãn **cluster/environment** để tránh trộn dữ liệu nhiều cụm.
+These names come from RabbitMQ detailed-metrics documentation; when writing production queries, confirm the **exact metric names and labels emitted by your broker version**. Prometheus may scrape multiple nodes sharing the same vhost/queue names, so add **`cluster`/`environment` labels** to avoid mixing clusters.
 
-## 18. Prometheus scrape config và truy vấn minh họa
+## 18. Illustrative Prometheus Scrape Config and Queries
 
 ```yaml
 scrape_configs:
@@ -620,9 +620,9 @@ scrape_configs:
           cluster: orders-prod
 ```
 
-Ví dụ dành cho môi trường private network, nơi RabbitMQ Prometheus listener đã có bảo vệ tương ứng; **không expose port metrics công khai**. Nếu dùng Kubernetes, có thể thay bằng ServiceMonitor/PodMonitor và cấu hình TLS/auth theo hạ tầng.
+Example intended for private networks where RabbitMQ Prometheus listeners are properly secured; **never expose metrics ports publicly**. In Kubernetes, substitute ServiceMonitor/PodMonitor with infrastructure-appropriate TLS/auth.
 
-### PromQL: consumer count theo queue
+### PromQL: Consumer Count per Queue
 
 ```promql
 max by (cluster, vhost, queue) (
@@ -634,7 +634,7 @@ max by (cluster, vhost, queue) (
 )
 ```
 
-### PromQL: ready/unacked
+### PromQL: Ready/Unacked
 
 ```promql
 max by (cluster, vhost, queue) (
@@ -652,9 +652,9 @@ max by (cluster, vhost, queue) (
 )
 ```
 
-**Vì sao dùng `max by` trong ví dụ?** Với metrics queue per-node được thu thập từ nhiều RabbitMQ nodes, không được cộng mọi giá trị per-queue trên các nodes một cách mù quáng. `max` được dùng như ví dụ bảo thủ để không nhân đôi các gauge có thể xuất hiện trùng. Nhưng khi queue leader chuyển, scrape stale hoặc replica reporting khác nhau, cần hiểu **nơi metric được xuất**; dashboard production nên map theo queue leader/metric ownership đúng version và chỉ tổng hợp khi có căn cứ. Không áp `max` lên mọi counter/rate mà không kiểm tra semantics.
+**Why use `max by` in this example?** With per-node queue metrics scraped from multiple RabbitMQ nodes, never blindly sum per-queue gauges across nodes. `max` is used conservatively here to avoid duplicating gauges that may appear multiple times. However, across leader migrations, stale scrapes, or replica reporting differences, understand **where metrics are emitted**; production dashboards should align with queue leader/metric ownership for your version and aggregate only with justification. Do not blindly apply `max` to counters/rates without verifying semantics.
 
-### PromQL: consumer capacity
+### PromQL: Consumer Capacity
 
 ```promql
 max by (cluster, vhost, queue) (
@@ -664,9 +664,9 @@ max by (cluster, vhost, queue) (
 )
 ```
 
-Trong Grafana có thể hiển thị `0.64` thành **64%** bằng unit percent (0–1). Tránh nhân 100 rồi lại chọn unit percent 0–1, vì sẽ xuất hiện giá trị 6.400%.
+In Grafana, display `0.64` as **64%** using the Percent (0.0–1.0) unit. Avoid multiplying by 100 while keeping the 0–1 unit, which would display 6,400%.
 
-### PromQL: ACK rate (đếm deliveries được ACK)
+### PromQL: ACK Rate (Counting ACKed Deliveries)
 
 ```promql
 sum by (cluster, vhost, queue) (
@@ -676,25 +676,25 @@ sum by (cluster, vhost, queue) (
 )
 ```
 
-**Cảnh báo về double count và leader migration:** đây là ví dụ cách lấy rate từ một counter. Trước khi sử dụng `sum by` trên metrics queue được scrape từ nhiều nodes, phải xác minh counter chỉ xuất trên một node/leader cho queue ở mỗi thời điểm và xử lý reset/leader change. Nếu cùng counter được báo trên nhiều nodes, phép cộng sẽ nhân đôi; cần dedup theo ownership hoặc recording rules tương ứng.
+**Warning on double-counting and leader migration:** this illustrates computing a rate from a counter. Before using `sum by` on queue metrics scraped across multiple nodes, verify the counter is emitted on only one node/leader per queue at any time and handle resets/leader moves. If the same counter is exported by multiple nodes, summing doubles it; deduplicate via ownership or recording rules.
 
-### Lấy ingress rate từ đâu?
+### Where Should Ingress Rate Come From?
 
-Ưu tiên app instrument **logical publish confirmed events** theo business ID, thay vì suy mỗi publish attempt là một event mới. RabbitMQ có các counter publish theo queue/exchange/channel tùy metric family, nhưng có thể có duplicates, returns, TTL/overflow và nhiều đường routing. Bài test capacity nên dùng **observed enqueue rate + business commit rate** với cách đếm nhất quán.
+Prefer application instrumentation of **logical publish-confirmed events** keyed by business ID rather than treating every publish attempt as a new event. RabbitMQ offers per-queue/exchange/channel publish counters depending on metric family, yet duplicates, returns, TTL/overflow, and multi-path routing exist. Capacity tests should compare **observed enqueue rate + business commit rate** under consistent counting.
 
-## 19. Alerting: phát hiện thiếu năng lực mà không gây alarm giả
+## 19. Alerting: Detecting Under-Capacity Without False Alarms
 
-Chỉ cảnh báo `consumer capacity < 80%` là quá đơn giản: một queue có traffic ngắt quãng và capacity thấp nhất thời chưa chắc vi phạm SLA; một queue idle có capacity 100% vẫn có thể có lỗi routing.
+Alerting solely on `consumer capacity < 80%` is too simplistic: a queue with sporadic traffic and transiently low capacity rarely violates SLA, whereas an idle queue at 100% capacity can still suffer from routing errors.
 
-Một cảnh báo có hành động thường kết hợp:
+An actionable alert usually combines:
 
-1. **Có backlog hoặc backlog age tăng.**
-2. **Tốc độ hoàn tất thấp hơn tốc độ đến** trong một cửa sổ đủ dài.
-3. **Consumer count/active count/capacity** cho biết điểm nghi vấn.
-4. **Business SLO** đã hoặc sắp bị vi phạm.
-5. Có ownership/on-call và runbook rõ.
+1. **Existing backlog or rising backlog age.**
+2. **Completion rate trailing arrival rate** over a sustained window.
+3. **Consumer count/active count/capacity** pointing to the likely bottleneck.
+4. **Business SLO** already breached or at risk.
+5. Clear ownership/on-call routing and runbook.
 
-### Alert A — Queue quan trọng có backlog nhưng không có consumers
+### Alert A — Critical Queue Has Backlog But No Consumers
 
 ```yaml
 groups:
@@ -726,9 +726,9 @@ groups:
           description: "Inspect listener deployment, permissions and recovery."
 ```
 
-Alert này cần cả hai metric families `queue_coarse_metrics` và `queue_consumer_count`. Nếu metric **vắng hẳn** vì scrape lỗi hoặc queue bị xóa, biểu thức so sánh với 0 có thể không bắt được; cần alert target down/missing queue riêng.
+This alert requires both `queue_coarse_metrics` and `queue_consumer_count`. If metrics are **completely absent** due to a scrape failure or queue deletion, comparing to 0 will not fire; maintain separate target-down and missing-queue alerts.
 
-### Alert B — Capacity thấp và backlog đang tăng
+### Alert B — Low Capacity Alongside Growing Backlog
 
 ```promql
 (
@@ -748,11 +748,11 @@ and on (cluster,vhost,queue)
 )
 ```
 
-Đây là **biểu thức khởi đầu**: `delta` là ước lượng biến động gauge qua cửa sổ, không phải tốc độ event chính xác, và có thể nhiễu khi queue leader chuyển hoặc metric thưa. Cần hiệu chỉnh khoảng thời gian/ngưỡng và đo latency nghiệp vụ; khi có nhiều series duplicate từ nodes, phải normalize trước khi average/delta.
+This is a **starter expression**: `delta` approximates gauge change over a window rather than an exact event rate, and can be noisy on leader moves or sparse scrapes. Tune windows/thresholds alongside business latency; when duplicate series come from multiple nodes, normalize before averaging or taking deltas.
 
-### Alert C — SLO age bị vi phạm
+### Alert C — Age SLO Breached
 
-Nếu ứng dụng xuất metric riêng `app_orders_oldest_pending_age_seconds` (định nghĩa chính xác: tuổi sự kiện chờ xử lý lâu nhất):
+If the application exposes a custom metric `app_orders_oldest_pending_age_seconds` (strictly defined as the age of the oldest pending event):
 
 ```promql
 max by (cluster, service) (
@@ -760,15 +760,15 @@ max by (cluster, service) (
 ) > 300
 ```
 
-Đây là **metric do ứng dụng tự tạo**, không phải RabbitMQ metric có sẵn. Ví dụ SLA 5 phút chỉ là minh họa. Có thể có message head timestamp trong detailed queue metrics, nhưng không nên coi nó luôn phản ánh **business enqueue age** hay mọi dạng retry/DLQ. Đối với nghiệp vụ quan trọng, đo bằng event/outbox ledger.
+This is a **custom application metric**, not a built-in RabbitMQ metric. The 5-minute SLA threshold is illustrative only. Detailed queue metrics may expose a head message timestamp, though it does not reliably reflect **business enqueue age** or all retry/DLQ flows. For critical workflows, track this via an event/outbox ledger.
 
-### Có nên alert capacity bằng một ngưỡng cố định?
+### Should You Alert on Capacity Using a Static Threshold?
 
-Chỉ sau khi biết baseline/peak load. Ví dụ `capacity=70%` nhưng oldest age vẫn 0,05 giây, arrival rate ổn định và database có headroom thì chưa chắc cần can thiệp. Ngược lại capacity 95% nhưng backlog age vượt SLA trong burst có thể vẫn cần scale hoặc admission control.
+Only after establishing baseline/peak load behavior. For example, if `capacity=70%` while oldest age stays 0.05 seconds, arrival rate is steady, and the database has headroom, intervention may be unnecessary. Conversely, 95% capacity while backlog age breaches SLA during a burst may still demand scaling or admission control.
 
-## 20. Spring Boot listener concurrency: cấu hình và phép đo
+## 20. Spring Boot Listener Concurrency: Configuration and Measurement
 
-Ví dụ `SimpleRabbitListenerContainerFactory` do Spring Boot auto-configured:
+Example auto-configured `SimpleRabbitListenerContainerFactory`:
 
 ```yaml
 spring:
@@ -790,43 +790,43 @@ spring:
         default-requeue-rejected: false
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `concurrency=4` là số consumer ban đầu cho Simple listener container, phụ thuộc số queue/container.
-- `max-concurrency=12` cho phép container điều chỉnh số consumers trong phạm vi đó theo điều kiện tăng/giảm động của **SMLC**.
-- `prefetch=20` là số unacked deliveries tối đa theo consumer trong semantics RabbitMQ thông dụng, không phải 20 threads.
-- `acknowledge-mode=auto` là Spring container ACK sau khi listener hoàn tất thành công.
-- `default-requeue-rejected=false` có thể reject không requeue khi listener lỗi; cần **DLX/DLQ đã provision** để tránh silent discard.
-- Kết nối AMQPS và password nên inject qua secrets; không lưu plain password ở Git.
+- `concurrency=4` sets initial consumers for the Simple listener container, depending on queues/containers.
+- `max-concurrency=12` allows the container to scale consumers dynamically up to that cap under **SMLC** scaling conditions.
+- `prefetch=20` caps unacked deliveries per consumer under standard RabbitMQ semantics, not 20 threads.
+- `acknowledge-mode=auto` means the Spring container ACKs after the listener completes successfully.
+- `default-requeue-rejected=false` rejects without requeueing on listener error; requires **provisioned DLX/DLQ** to prevent silent discard.
+- AMQPS connections and passwords should be injected via secrets; never store plain passwords in Git.
 
-### Simple vs Direct listener container
+### Simple vs. Direct Listener Container
 
-| Đặc điểm | SimpleMessageListenerContainer | DirectMessageListenerContainer |
+| Feature | SimpleMessageListenerContainer | DirectMessageListenerContainer |
 | --- | --- | --- |
-| Concurrency | `concurrentConsumers` và `maxConcurrentConsumers` | `consumersPerQueue` |
-| Cơ chế thực thi | Container quản lý consumers và executors | Consumer dispatch được gắn trực tiếp với client threads |
-| Điều chỉnh | Có cơ chế scaling nội bộ theo activity | Có thể cấu hình consumers/queue và thay đổi |
-| Tuning | Chú ý task executor và batch/ACK settings | Chú ý executor client, số queues và consumer registrations |
+| Concurrency | `concurrentConsumers` and `maxConcurrentConsumers` | `consumersPerQueue` |
+| Execution model | Container manages consumers and executors | Consumer dispatch runs directly on client threads |
+| Scaling | Built-in dynamic scaling by activity | Configurable consumers/queue and modifiable |
+| Tuning | Watch task executor and batch/ACK settings | Watch client executor, queue counts, and registrations |
 
-Với Boot property `spring.rabbitmq.listener.type=direct`, cần dùng nhóm `spring.rabbitmq.listener.direct.*` thay vì giả định `simple.concurrency` còn tác dụng. Kiểm tra **phiên bản Spring Boot** và effective container type; không chỉ nhìn file YAML.
+With Boot property `spring.rabbitmq.listener.type=direct`, use `spring.rabbitmq.listener.direct.*` rather than assuming `simple.concurrency` still applies. Verify your **Spring Boot version** and effective container type rather than reading YAML in isolation.
 
-### SMLC max concurrency không phải autoscaling toàn hệ thống
+### SMLC Max Concurrency Is Not System-Wide Autoscaling
 
-Container có thể tăng consumers bên trong một pod khi workload tăng, nhưng:
+The container can add consumers inside a single pod as load rises, yet it:
 
-- Không tự tạo thêm Kubernetes pods.
-- Không mở rộng DB connections không giới hạn.
-- Không nâng năng lực broker queue leader.
-- Có thể cạnh tranh CPU/heap với chính process app.
-- Dynamic consumer scaling có thời gian phản ứng và điều kiện activity riêng.
+- Does not spin up extra Kubernetes pods.
+- Does not expand database connection limits indefinitely.
+- Does not increase broker queue leader capacity.
+- Can compete for CPU/heap within the same app process.
+- Scales dynamically according to its own reaction intervals and activity thresholds.
 
-Đo `queue consumers` sau khi deploy để xác minh cấu hình thực sự có hiệu lực, thay vì chỉ tin vào `max-concurrency=12`.
+Verify `queue consumers` after deployment to confirm the settings took effect rather than blindly trusting `max-concurrency=12`.
 
-## 21. Spring AMQP: đo thời gian xử lý và business outcomes
+## 21. Spring AMQP: Measuring Processing Time and Business Outcomes
 
-RabbitMQ metrics cho biết queue, nhưng không biết toàn bộ tác vụ nghiệp vụ. Dùng **Micrometer** trong Spring Boot để đo thời gian và outcome của listener, kết hợp trace/correlation ID.
+RabbitMQ metrics show queue state, not full business work. Use **Micrometer** in Spring Boot to measure listener duration and outcomes alongside trace/correlation IDs.
 
-Ví dụ listener gọi service transactional, chỉ đếm **business success sau khi service hoàn tất**:
+Example listener calling a transactional service, counting **business success only after the service finishes**:
 
 ```java
 package com.example.orders.messaging;
@@ -859,8 +859,8 @@ public class OrderEventListener {
     @RabbitListener(queues = QUEUE)
     public void onEvent(OrderCreated event) {
         try {
-            // service.processOnce là public @Transactional method
-            // của bean khác, commit trước khi method return.
+            // service.processOnce is a public @Transactional method
+            // on another bean, committing before returning.
             processingTimer.record(() -> service.processOnce(event));
 
             meters.counter(
@@ -869,7 +869,7 @@ public class OrderEventListener {
                     "outcome", "success"
             ).increment();
 
-            // Spring AUTO ACK khi listener return bình thường.
+            // Spring AUTO ACKs when the listener returns normally.
         } catch (RuntimeException ex) {
             meters.counter(
                     "app.rabbitmq.consumer.processed",
@@ -877,33 +877,33 @@ public class OrderEventListener {
                     "outcome", "failure"
             ).increment();
 
-            // Propagate để container retry/NACK/DLQ theo policy.
+            // Propagate so container applies retry/NACK/DLQ policy.
             throw ex;
         }
     }
 }
 ```
 
-Đoạn code giả định `OrderCreated` có converter tương thích và `OrderEventService.processOnce` là bean transactional xử lý đồng bộ. Nếu business service là async, cần chờ completion/thiết kế ACK tương ứng; không đo timer chỉ đến lúc submit task rồi coi là xử lý xong.
+This assumes `OrderCreated` has a compatible converter and `OrderEventService.processOnce` is a synchronous transactional bean. If the business service is async, await completion or adjust ACKs accordingly; never stop the timer upon task submission and call processing done.
 
-### Đo idempotency riêng
+### Measuring Idempotency Separately
 
-Trong `processOnce`, cần một `eventId` ổn định và bảng unique constraint `processed_events` hoặc idempotency store. Khi duplicate đến:
+Inside `processOnce`, require a stable `eventId` and a unique-constrained `processed_events` table or idempotency store. When a duplicate arrives:
 
-- Không làm lại side effect.
-- Vẫn ACK message hợp lệ sau khi xác định đã xử lý.
-- Ghi metric `outcome=duplicate` riêng, tránh đếm duplicate là **new business success**.
-- Không dùng `deliveryTag` hoặc cờ `redelivered` làm khóa dedup toàn hệ thống.
+- Do not repeat the side effect.
+- Still ACK the message properly once confirmed as already processed.
+- Record a separate `outcome=duplicate` metric to avoid counting duplicates as **new business successes**.
+- Never use `deliveryTag` or the `redelivered` flag as a global deduplication key.
 
-Nếu một workflow có external HTTP side effect ngoài transaction DB, phải dùng idempotency key ở API đích hoặc outbox/saga; RabbitMQ không bảo đảm exactly-once business processing.
+If a workflow performs external HTTP side effects outside the DB transaction, use an idempotency key on the target API or outbox/saga patterns; RabbitMQ does not provide exactly-once business processing.
 
-### Cardinality của metrics
+### Metric Cardinality
 
-Các tags nên có số giá trị giới hạn: `queue` trong danh sách quản lý, `service`, `outcome`, `region`. **Không** tag `eventId`, order ID, customer ID, dynamic routing keys hoặc exception message vào metrics. Chúng làm Prometheus series bùng nổ. Tracing/logs có thể giữ correlation ID được kiểm soát quyền/PII riêng.
+Tags must have bounded cardinality: managed `queue` names, `service`, `outcome`, `region`. **Never** tag `eventId`, order ID, customer ID, dynamic routing keys, or raw exception messages onto metrics—they explode Prometheus series. Tracing/logs can carry correlation IDs under separate access and PII controls.
 
-## 22. Java RabbitMQ client thuần: basicQos và manual ACK
+## 22. Pure RabbitMQ Java Client: `basicQos` and Manual ACK
 
-Ví dụ Java client thuần:
+Pure Java client example:
 
 ```java
 package com.example.orders.consumer;
@@ -922,43 +922,43 @@ public class BasicConsumerExample {
         Connection connection = factory.newConnection("orders-consumer");
         Channel channel = connection.createChannel();
 
-        channel.basicQos(10, false); // Per-consumer prefetch theo RabbitMQ.
+        channel.basicQos(10, false); // Per-consumer prefetch in RabbitMQ.
 
         DeliverCallback callback = (consumerTag, delivery) -> {
             long tag = delivery.getEnvelope().getDeliveryTag();
             try {
-                // Xử lý đồng bộ và lưu trạng thái nghiệp vụ bền vững.
+                // Process synchronously and persist business state durably.
                 processBusinessEvent(delivery.getBody());
 
-                // Chỉ ACK sau khi việc xử lý hoàn tất thành công.
+                // ACK only after processing succeeds.
                 channel.basicAck(tag, false);
             } catch (Exception failure) {
-                // Cần DLX/DLQ hoặc retry phù hợp; không requeue vô hạn.
+                // Requires DLX/DLQ or proper retry; avoid infinite requeue.
                 channel.basicNack(tag, false, false);
             }
         };
 
         channel.basicConsume("orders.created.q", false, callback, tag -> {});
 
-        // Đây là ví dụ minh họa; process thực tế giữ connection sống,
-        // thực hiện graceful shutdown và đóng channels khi kết thúc.
+        // Illustrative example; production keeps connection alive,
+        // handles graceful shutdown, and closes channels on exit.
     }
 
     private static void processBusinessEvent(byte[] body) {
-        // Implementation có transaction, idempotency và metrics.
+        // Implementation with transaction, idempotency, and metrics.
     }
 }
 ```
 
-**Giới hạn ví dụ:** không có TLS/credential production, storage/idempotency implementation hoặc thread lifecycle thực. `Channel` không được chia sẻ để thao tác đồng thời không kiểm soát giữa nhiều threads. Nếu consumer callback chạy lâu, chú ý callback dispatch và executor của Java client. Đối với dự án Spring, ưu tiên để `@RabbitListener` container quản lý concurrency/ACK thay vì tự tạo channel.
+**Example limitations:** omits production TLS/credentials, storage/idempotency implementations, and full thread lifecycle. A `Channel` must not be shared for uncontrolled concurrent operations across threads. For long-running consumer callbacks, pay attention to Java client callback dispatch and executors. In Spring projects, prefer `@RabbitListener` containers to manage concurrency/ACKs instead of hand-rolling channels.
 
-## 23. Autoscaling: khi nào tăng consumers là đúng?
+## 23. Autoscaling: When Is Adding Consumers the Right Move?
 
-Có ba cách cải thiện throughput:
+There are three ways to raise throughput:
 
-1. **Scale up trong ứng dụng:** thêm consumers/threads trong cùng pod/process nếu CPU, heap và DB có headroom.
-2. **Scale out ứng dụng:** tăng số pods/instances, mỗi pod có giới hạn consumers/prefetch rõ.
-3. **Thay đổi kiến trúc:** chia một hot queue thành nhiều queues/shards, batch xử lý, partition theo aggregate ID, tối ưu database, giảm cost/message.
+1. **Scale up inside the app:** add consumers/threads per pod/process if CPU, heap, and DB have headroom.
+2. **Scale out the app:** add pods/instances, each with explicit consumer/prefetch limits.
+3. **Architectural changes:** split a hot queue into multiple queues/shards, batch processing, partition by aggregate ID, optimize the DB, or lower per-message cost.
 
 ```mermaid
 flowchart TD
@@ -972,41 +972,41 @@ flowchart TD
     B --> V
 ```
 
-### Một queue không scale vô hạn
+### A Single Queue Does Not Scale Infinitely
 
-Một queue RabbitMQ có giới hạn về mức song song xử lý ở **queue process/leader**. Khi nhiều consumers đã có đầy đủ credit và broker CPU/disk/network trở thành nút thắt, tăng consumers thêm nữa không chắc giúp ích. Với workload throughput rất cao, RabbitMQ khuyến nghị xem xét **nhiều queues/partitioning**, hoặc stream/partitioned streams khi phù hợp use case, thay vì chỉ nâng prefetch vô hạn.
+A RabbitMQ queue has parallelism limits at its **queue process/leader**. Once consumers have ample credit and broker CPU/disk/network becomes the bottleneck, adding more consumers will not help. For very high-throughput workloads, RabbitMQ recommends considering **multiple queues/partitioning**, or streams/partitioned streams where suitable, rather than raising prefetch indefinitely.
 
-### Autoscaling dựa trên queue depth
+### Autoscaling on Queue Depth
 
-KEDA/HPA hoặc controller khác có thể scale theo queue length, nhưng cần:
+KEDA/HPA or similar controllers can scale on queue length, provided you configure:
 
-- **Minimum replicas** nếu phải tránh consumer count = 0 ở hệ thống nhạy latency.
-- **Maximum replicas** theo DB/API capacity, tránh scale làm nghẽn hạ tầng phụ thuộc.
-- **Cooldown/stabilization windows** để tránh oscillation.
-- **Backlog age/SLO** thay vì chỉ số message.
-- **Message processing cost** thay đổi theo payload type.
-- **Retry/DLQ traffic** để không nhầm lỗi độc hại với tải hữu ích.
-- **SAC/ordering**: tăng pods không tăng active consumers.
-- **Graceful shutdown**: xử lý in-flight và requeue có kiểm soát.
+- **Minimum replicas** if latency-sensitive flows cannot tolerate `consumers=0`.
+- **Maximum replicas** capped by DB/API capacity to avoid cascading overload.
+- **Cooldown/stabilization windows** to prevent oscillation.
+- **Backlog age/SLO** rather than raw message counts alone.
+- **Per-message cost** variations across payload types.
+- **Retry/DLQ traffic** so poison loops are not mistaken for healthy demand.
+- **SAC/ordering**: adding pods does not add active consumers.
+- **Graceful shutdown**: finish in-flight deliveries and requeue cleanly.
 
-Không chạy autoscaling trực tiếp từ `consumer_capacity < 0.8` mà không xét business throughput và giới hạn downstream. Capacity thấp không chứng minh thêm consumers sẽ giải quyết được nút thắt.
+Never trigger autoscaling directly from `consumer_capacity < 0.8` without checking business throughput and downstream limits. Low capacity does not prove more consumers will clear the bottleneck.
 
-## 24. Capacity planning theo peak và khả năng chịu lỗi
+## 24. Capacity Planning for Peaks and Fault Tolerance
 
-Lập kế hoạch không chỉ cho traffic bình quân. Cần tính cả:
+Do not plan for average traffic alone. Account for:
 
-- Peak `λ` theo giờ/ngày, burst kéo dài bao lâu.
-- Consumer processing p95/p99, không chỉ average.
-- Retry ratio và poison-message volume.
-- Phần headroom khi một pod/availability zone thất bại.
-- Database connections, CPU/memory limits, broker queue throughput.
-- Độ dài backlog cho phép và **RTO để drain**.
-- SLA thời gian xử lý của message cũ nhất.
-- Quorum queue node loss/leader failover và consumer reconnect.
+- Hourly/daily peak `λ` and burst duration.
+- Consumer processing p95/p99, not just average.
+- Retry ratio and poison-message volume.
+- Headroom when losing a pod or availability zone.
+- Database connections, CPU/memory limits, and broker queue throughput.
+- Acceptable backlog length and **RTO to drain**.
+- Oldest message age SLA.
+- Quorum queue node loss/leader failover and consumer reconnects.
 
-### Ví dụ khi mất một availability zone
+### Example: Losing One Availability Zone
 
-Nếu deployment 3 AZ có tổng 12 active consumers (4 mỗi AZ), mỗi consumer xử lý ổn định 25 msg/s:
+If a 3-AZ deployment runs 12 active consumers total (4 per AZ), each steadily handling 25 msg/s:
 
 ```text
 normal capacity ≈ 12 × 25 = 300/s
@@ -1019,27 +1019,27 @@ peak arrival = 240/s
 backlog growth during incident ≈ 40 msg/s
 ```
 
-Hệ thống có thể đáp ứng bình thường nhưng **thiếu khả năng xử lý khi mất AZ**. Capacity planning đúng cần dự báo thời gian outage, retention TTL và tốc độ xử lý sau khi phục hồi. Nếu chỉ nhìn tổng consumers khi cluster bình thường, sẽ bỏ qua trường hợp này.
+The system handles normal traffic fine yet **falls short during an AZ outage**. Proper capacity planning models outage duration, retention TTL, and post-recovery drain speed. Looking only at healthy-state consumer counts misses this scenario.
 
-### Workload có chi phí không đồng đều
+### Uneven Workload Cost
 
-Nếu 90% events xử lý 10 ms nhưng 10% cần call API 5 giây, throughput phụ thuộc vào phân phối thời gian xử lý và fairness. Một consumer bị giữ bởi “slow events” có thể làm ACK latency p99 tăng. Có thể dùng queue riêng cho slow jobs, classifier, prefetch thấp cho workload mất cân đối hoặc worker pool có semaphore; không dùng một trung bình duy nhất để xác định capacity.
+If 90% of events take 10 ms while 10% invoke a 5-second API, throughput depends on the latency distribution and fairness. Consumers stuck on "slow events" spike ACK p99 latency. Isolate slow jobs to dedicated queues, use classifiers, lower prefetch for skewed workloads, or use semaphore-guarded worker pools; never size capacity from a single mean latency.
 
-## 25. Dashboard quan sát consumer capacity
+## 25. Dashboard for Observing Consumer Capacity
 
-Một dashboard thực dụng chia thành các nhóm:
+A practical dashboard groups panels into:
 
-| Khu vực | Panels | Câu hỏi |
+| Area | Panels | Question |
 | --- | --- | --- |
-| **Business SLO** | Oldest pending age, p95/p99 end-to-end, unique success rate | Khách hàng có được phục vụ đúng hạn không? |
-| **Queue backlog** | Ready, unacked, total, DLQ/retry | Công việc đang chờ ở đâu? |
-| **Flow rates** | Publish/enqueue, deliver, ACK, redelivery | Tốc độ vào/ra có cân bằng? |
-| **Consumers** | Registered, active count, capacity | Thiếu consumers hay slots giao? |
-| **Application** | Handler p95/p99, transaction failures, DB pool waits, CPU/heap | Nút thắt nằm ở worker hay dependency? |
-| **Broker** | Quorum leader/members, disk/memory alarms, connection churn | Node/cluster có khỏe không? |
-| **Recovery** | Reconnects, consumer cancellations, duplicate hits | Khả năng phục hồi có làm tăng tải? |
+| **Business SLO** | Oldest pending age, p95/p99 E2E, unique success rate | Are customers served on time? |
+| **Queue backlog** | Ready, unacked, total, DLQ/retry | Where is pending work waiting? |
+| **Flow rates** | Publish/enqueue, deliver, ACK, redelivery | Are ingress and egress balanced? |
+| **Consumers** | Registered, active count, capacity | Missing consumers or delivery slots? |
+| **Application** | Handler p95/p99, transaction failures, DB pool waits, CPU/heap | Is the bottleneck in workers or dependencies? |
+| **Broker** | Quorum leader/members, disk/memory alarms, connection churn | Are nodes and the cluster healthy? |
+| **Recovery** | Reconnects, consumer cancellations, duplicate hits | Is recovery adding extra load? |
 
-### Ba hình phải xem cùng
+### Three Views That Must Appear Together
 
 ```mermaid
 flowchart LR
@@ -1052,23 +1052,23 @@ flowchart LR
     R --> DEC
 ```
 
-Không dùng consumer capacity thay mọi biểu đồ khác. Nó đặc biệt hữu ích khi queue có traffic và có consumers; còn khi không có message flow, hãy ưu tiên pipeline/producer metrics và synthetic probes.
+Do not replace other panels with consumer capacity. It is most informative when a queue has both traffic and consumers; during zero message flow, rely on pipeline/producer metrics and synthetic probes.
 
-### Hiển thị metric 0..1 cho chính xác
+### Displaying the 0..1 Metric Correctly
 
-Nếu Prometheus trả `rabbitmq_detailed_queue_consumer_capacity=0.42`, panel phải ghi **42%**. Với Grafana unit “Percent (0.0–1.0)” thì giữ nguyên 0.42; với unit “Percent (0–100)” mới nhân 100. Đặt label “Consumer capacity (delivery availability, not CPU)” để người trực không hiểu sai.
+If Prometheus returns `rabbitmq_detailed_queue_consumer_capacity=0.42`, the panel must read **42%**. With Grafana unit "Percent (0.0–1.0)", keep 0.42 as-is; multiply by 100 only with unit "Percent (0–100)". Label the panel "Consumer capacity (delivery availability, not CPU)" so on-call engineers do not misread it.
 
-## 26. Runbook khi phát hiện queue xử lý không kịp
+## 26. Runbook When a Queue Cannot Keep Up
 
-### Bước 1 — Xác minh cảnh báo và phạm vi
+### Step 1 — Verify the Alert and Scope
 
-- Queue, vhost và cluster nào?
-- Bắt đầu từ khi nào, có release/scale/cert rotation gần đây không?
-- Oldest pending age hay p99 SLA đã bị vi phạm chưa?
-- Incoming logical events và successful business commit rate thay đổi ra sao?
-- Có các retries/duplicates làm méo metric không?
+- Which queue, vhost, and cluster?
+- When did it start; was there a recent release, scaling event, or cert rotation?
+- Are oldest pending age or p99 SLAs already breached?
+- How did incoming logical events and successful business commit rates change?
+- Are retries/duplicates distorting metrics?
 
-### Bước 2 — Đối chiếu consumer và queue
+### Step 2 — Cross-Check Consumers and Queue
 
 ```bash
 rabbitmqctl list_queues -p orders \
@@ -1081,240 +1081,240 @@ rabbitmq-diagnostics -q alarms
 rabbitmq-queues quorum_status -p orders orders.created.q
 ```
 
-Đồng thời xem app deployments, logs và Actuator/Micrometer. Nếu consumer count bằng 0, điều tra startup/auth/queue trước. Nếu count lớn và unacked cao, nhìn processing/downstream.
+Simultaneously check app deployments, logs, and Actuator/Micrometer. If consumer count is 0, investigate startup/auth/queue first. If consumer count is normal and unacked is high, inspect processing/downstream.
 
-### Bước 3 — Xác định giới hạn thực
+### Step 3 — Identify the Real Limit
 
-- CPU/GC/thread pool có đầy?
-- Database pool waiting, locks, slow SQL?
-- HTTP downstream có timeouts/`429`/`5xx`?
-- Prefetch có làm consumer giữ nhiều message hơn năng lực xử lý?
-- SAC hoặc business serialisation giới hạn chỉ một active worker?
-- RabbitMQ queue leader CPU/disk hoặc quorum bị nghẽn?
-- Retry loop/DLQ tăng?
-- Có consumer group/stream offset lag khác queue AMQP thường không?
+- Are CPU/GC/thread pools saturated?
+- Are DB pools waiting, locked, or running slow SQL?
+- Are downstream HTTP calls timing out or returning `429`/`5xx`?
+- Is prefetch letting consumers hoard more messages than they can process?
+- Does SAC or business serialization constrain execution to one active worker?
+- Is the RabbitMQ queue leader CPU/disk or quorum congested?
+- Is a retry loop or DLQ growing?
+- Is a stream consumer group's offset lag involved rather than a standard AMQP queue?
 
-### Bước 4 — Can thiệp ít rủi ro nhất
+### Step 4 — Apply the Lowest-Risk Intervention
 
-1. Nếu consumer chết: khôi phục app, không restart broker vô cớ.
-2. Nếu downstream nghẽn: khắc phục dependency, giảm admission/parallelism nếu cần.
-3. Nếu đủ headroom: tăng concurrency/pods từng bước.
-4. Tuning prefetch có kiểm soát, không đặt unlimited.
-5. Với poison messages: áp dụng bounded retry/DLQ và sửa schema.
-6. Khi cần throughput cao hơn single queue: phân vùng/partition theo aggregate key.
-7. Theo dõi backlog drain và ID được business commit đúng.
-8. Rollback scaling nếu latency/timeout/DB lock tăng.
+1. If consumers died: restore the app; do not restart the broker unnecessarily.
+2. If downstream is congested: fix the dependency, throttle admission/parallelism if needed.
+3. If headroom exists: step up concurrency/pods gradually.
+4. Tune prefetch carefully—never set unlimited.
+5. For poison messages: enforce bounded retries/DLQ and fix schema issues.
+6. When single-queue throughput maxes out: shard/partition by aggregate key.
+7. Monitor backlog drain and verified business-committed IDs.
+8. Roll back scaling if latency/timeouts/DB locks worsen.
 
-### Bước 5 — Chứng minh đã phục hồi
+### Step 5 — Prove Recovery
 
-Không chỉ kiểm tra `consumer_capacity=100%`. Cần:
+Do not check only `consumer_capacity=100%`. Verify:
 
-- Arrival và useful business throughput cân bằng trong traffic bình thường.
-- Ready/unacked ổn định hoặc giảm đúng kỳ vọng.
-- Oldest event age về dưới SLO.
-- Retry/DLQ, duplicate rate không tăng ngoài baseline.
-- DB/API error, GC/CPU và connection pool trở về vùng an toàn.
-- Đối soát logical event IDs nếu đã có in-doubt/replayed events.
+- Arrival and useful business throughput balance under normal traffic.
+- Ready/unacked stabilize or drain as expected.
+- Oldest event age drops back within SLO.
+- Retry/DLQ and duplicate rates return to baseline.
+- DB/API errors, GC/CPU, and connection pools return to safe margins.
+- Logical event IDs are reconciled if in-doubt/replayed events occurred.
 
-## 27. Thiết kế kiểm thử tải tái tạo thiếu consumer capacity
+## 27. Designing Load Tests to Reproduce Insufficient Consumer Capacity
 
-**Lưu ý an toàn:** chỉ chạy tải/chaos test trên RabbitMQ lab hoặc môi trường performance được cấp riêng. Không bơm hàng trăm nghìn message vào vhost production để “xem capacity có lên 100% không”.
+**Safety note:** run load/chaos tests only on a RabbitMQ lab or dedicated performance environment. Never inject hundreds of thousands of messages into a production vhost just to "watch capacity hit 100%."
 
-Một setup gợi ý:
+Suggested setup:
 
-- Broker test có exchange `orders.events` và queue `orders.created.q` đã tạo đúng type.
-- Producer lưu event IDs, dùng publisher confirms.
-- Consumer Spring AMQP đồng bộ, ACK sau transaction.
-- Database test có unique constraint để chống duplicate.
-- Micrometer/Prometheus đo processing p95, success/failure, backlog age.
-- Script phát event theo rate cố định rồi tăng dần.
+- Test broker with `orders.events` exchange and `orders.created.q` of the target queue type.
+- Producer recording event IDs and using publisher confirms.
+- Synchronous Spring AMQP consumer ACKing after transaction commit.
+- Test database with a unique constraint preventing duplicates.
+- Micrometer/Prometheus measuring processing p95, success/failure, and backlog age.
+- Load script ramping arrival rate in controlled steps.
 
-### Test 1 — Idle baseline
+### Test 1 — Idle Baseline
 
-1. Start 2 consumers và xác minh đã subscribe.
-2. Không publish message trong một khoảng ngắn.
-3. Ghi `consumers=2`, capacity có thể **100%**.
-4. Ghi business throughput = 0 đúng vì không có traffic.
-5. Giải thích vì sao capacity 100% ở đây **không chứng minh** khả năng xử lý peak.
+1. Start 2 consumers and confirm subscriptions.
+2. Publish zero messages briefly.
+3. Observe `consumers=2` and capacity potentially at **100%**.
+4. Record business throughput = 0 because there is no traffic.
+5. Explain why 100% capacity here **does not prove** peak readiness.
 
-### Test 2 — Tăng tải vượt throughput
+### Test 2 — Load Exceeding Throughput
 
-1. Publish 100 msg/s khi app chỉ xử lý ~50 msg/s.
-2. Đo `ready` tăng, unacked, capacity, ACK/s và business commits/s.
-3. Ước lượng backlog growth ~50 msg/s trong giả định ổn định.
-4. Xác minh oldest pending age tăng.
-5. Kiểm tra alert có nhận diện “consumer dưới năng lực yêu cầu” không.
+1. Publish 100 msg/s while the app handles ~50 msg/s.
+2. Measure rising `ready`, unacked, capacity, ACK/s, and business commits/s.
+3. Estimate backlog growth (~50 msg/s under steady assumptions).
+4. Verify oldest pending age increases.
+5. Confirm alerts detect "consumers under required capacity."
 
-### Test 3 — Điều chỉnh prefetch
+### Test 3 — Tuning Prefetch
 
-1. Giữ consumer count và traffic cố định.
-2. Thử prefetch lần lượt 1, 10, 50.
-3. Đo throughput, memory, unacked, p99 processing và redelivery khi restart.
-4. Chọn giá trị cân bằng không làm consumer giữ quá nhiều deliveries.
-5. Không kết luận prefetch=50 luôn tốt hơn 10 nếu bottleneck là DB.
+1. Hold consumer count and traffic constant.
+2. Test prefetch values 1, 10, and 50 sequentially.
+3. Measure throughput, memory, unacked, p99 processing, and redeliveries on restart.
+4. Pick a balanced value without allowing consumers to hoard excessive deliveries.
+5. Note that prefetch=50 is not automatically better than 10 when DB is the bottleneck.
 
-### Test 4 — Tăng concurrency
+### Test 4 — Scaling Concurrency
 
-1. Từ 2 active consumers tăng lên 4 rồi 8 theo nấc.
-2. Giữ nguồn traffic, database và payload workload ổn định.
-3. Kiểm tra active consumer count, throughput hữu ích, CPU/DB pool.
-4. Nếu throughput plateau nhưng DB latency tăng, ghi rõ bottleneck downstream.
-5. Đảm bảo idempotency, ACK và DLQ behavior vẫn đúng.
+1. Step active consumers from 2 → 4 → 8.
+2. Keep traffic, database, and payload profile steady.
+3. Record active consumer count, useful throughput, and CPU/DB pool stats.
+4. If throughput plateaus while DB latency rises, document the downstream bottleneck.
+5. Confirm idempotency, ACK, and DLQ behavior remain intact.
 
 ### Test 5 — Single Active Consumer
 
-1. Trên queue test riêng, bật SAC khi tạo queue.
-2. Đăng ký 5 consumers.
-3. Xác minh chỉ một consumer active theo flag và delivery.
-4. Tăng replicas/pods; xác nhận throughput không tăng tuyến tính.
-5. Thử active consumer failover và nhận diện duplicate/redelivery.
+1. On a dedicated test queue, enable SAC at declaration time.
+2. Register 5 consumers.
+3. Verify only one consumer shows active and receives deliveries.
+4. Scale replicas/pods and verify throughput does not scale linearly.
+5. Fail over the active consumer and observe duplicate/redelivery handling.
 
-### Test 6 — Consumer crash và redelivery
+### Test 6 — Consumer Crash and Redelivery
 
-1. Cho listener nhận message với prefetch xác định.
-2. Kill consumer test trước ACK.
-3. Kiểm tra unacked messages trở lại trạng thái có thể redeliver khi connection đóng.
-4. Khôi phục consumer, đo duplicate deliveries và drain time.
-5. Xác minh không có duplicate business side effects.
+1. Let a listener receive messages with a defined prefetch.
+2. Kill the test consumer before ACK.
+3. Confirm unacked messages return to redeliverable state once the connection closes.
+4. Restore the consumer and measure duplicate deliveries and drain time.
+5. Verify zero duplicate business side effects.
 
-### Test 7 — Downstream DB bottleneck
+### Test 7 — Downstream DB Bottleneck
 
-1. Giới hạn database pool hoặc tạo query chậm có kiểm soát trong lab.
-2. Quan sát consumer capacity giảm nếu prefetch slots bị chiếm, unacked tăng.
-3. Tăng consumers trong giới hạn an toàn, đo DB wait/timeout.
-4. Chứng minh “thêm consumer không tự tăng throughput nếu bottleneck chung”.
-5. Khôi phục DB, đo thời gian xử lý backlog.
+1. Cap the database pool or inject controlled slow queries in the lab.
+2. Observe consumer capacity fall as prefetch slots fill and unacked grows.
+3. Increase consumers within safe limits and measure DB wait/timeouts.
+4. Prove "adding consumers does not increase throughput against a shared bottleneck."
+5. Restore the DB and time the backlog drain.
 
-### Test 8 — Alert và telemetry failure
+### Test 8 — Alert and Telemetry Failure
 
-1. Dừng consumer và để queue có backlog: alert “no consumers” phải xuất hiện.
-2. Bỏ scrape một RabbitMQ node: target down alert hoạt động, không báo sai capacity=0.
-3. Gây một spike ngắn dưới cửa sổ `for`: không cần kích hoạt pager.
-4. Khôi phục metrics và consumer, xác minh alert tự resolve đúng.
-5. Đối chiếu dashboard với business ledger, không dùng metric stale.
+1. Stop consumers while leaving backlog in the queue: "no consumers" alert must fire.
+2. Stop scraping one RabbitMQ node: target-down alert fires without falsely reporting capacity=0.
+3. Inject a brief spike shorter than `for`: pager must not fire.
+4. Restore metrics and consumers, confirming alerts auto-resolve cleanly.
+5. Cross-check dashboard against the business ledger rather than stale metrics.
 
-## 28. Bài thực hành tổng hợp: sizing cho dịch vụ xử lý đơn hàng
+## 28. Capstone Exercise: Sizing an Order Processing Service
 
-**Yêu cầu:** một hệ thống nhận trung bình 180 events/s, peak 300 events/s trong 10 phút. Một consumer ở tải đại diện đạt 30 unique business commits/s; DB chịu tối đa khoảng 250 commits/s; backlog tuổi tối đa 5 phút theo SLO.
+**Requirements:** a system receives an average of 180 events/s, peaking at 300 events/s for 10 minutes. One consumer achieves 30 unique business commits/s under representative load; the DB caps around 250 commits/s; maximum backlog age SLO is 5 minutes.
 
-### Phần A — Ước lượng sơ bộ
+### Part A — Preliminary Estimation
 
-1. Tính số consumers để chịu trung bình 180/s ở 80% headroom.
-2. Tính số consumers để chịu peak 300/s theo cùng giả định.
-3. So sánh `N×μ` với DB cap 250/s.
-4. Giải thích tại sao tăng consumer không đạt được 300/s khi DB cap 250/s.
-5. Với peak kéo dài 600 giây và DB cap 250/s, ước lượng backlog tăng khoảng `(300-250)×600=30.000` events nếu input ổn định và không có backpressure.
-6. Nếu sau peak incoming quay lại 180/s, tốc độ drain tối đa ~70/s theo giả định; 30.000 events cần ~429 giây để hết backlog, có thể ảnh hưởng SLO.
-7. Đề xuất capacity tăng ở downstream, giảm admission/giới hạn peak hoặc đặt thiết kế phù hợp backlog age SLO.
+1. Calculate consumer count for 180/s average at 80% target load.
+2. Calculate consumer count for 300/s peak under the same assumption.
+3. Compare `N×μ` against the 250/s DB cap.
+4. Explain why adding consumers cannot sustain 300/s when the DB caps at 250/s.
+5. Over a 600-second peak against a 250/s DB cap, estimate backlog growth of roughly `(300-250)×600=30,000` events assuming steady input and no backpressure.
+6. When arrivals drop back to 180/s afterward, maximum net drain is ~70/s; clearing 30,000 events takes ~429 seconds, risking the 5-minute SLO.
+7. Propose downstream capacity upgrades, admission control/peak shaping, or architectural adjustments to meet the age SLO.
 
-### Phần B — Kiểm thử thực tế
+### Part B — Live Testing
 
-1. Triển khai queue test, consumer và DB có số liệu kiểm chứng.
-2. Tạo tải 180/s, ghi `consumers`, `capacity`, ready/unacked, p95/p99.
-3. Tạo peak 300/s trong thời gian giới hạn phù hợp lab.
-4. Đo throughput thực và backlog age; so với phép tính.
-5. Điều chỉnh consumer concurrency/prefetch và **một biến mỗi lần**.
-6. Kiểm tra business commit vs ACK và redelivery/DLQ.
-7. Viết kết luận: giới hạn ở consumer, broker hay DB? Mức tăng capacity phù hợp và rủi ro scaling.
+1. Deploy the test queue, consumer, and instrumented DB.
+2. Drive 180/s and record `consumers`, `capacity`, ready/unacked, and p95/p99.
+3. Drive a 300/s peak for a bounded lab interval.
+4. Measure actual throughput and backlog age and compare with estimates.
+5. Adjust consumer concurrency/prefetch **one variable at a time**.
+6. Compare business commits vs. ACKs and redelivery/DLQ behavior.
+7. Write a conclusion identifying whether the limit lies in consumers, broker, or DB, with safe scaling recommendations and risks.
 
-### Phần C — Báo cáo chuẩn
+### Part C — Standard Report
 
-Báo cáo cần:
+The report must include:
 
-- Thông số cluster/queue type và số consumers active/registered.
-- Prefetch, ACK mode, container type, pods và resource requests/limits.
-- Incoming rate, delivery rate, ACK rate và **unique business success**.
-- Consumer capacity trend với đúng đơn vị 0..1 hoặc %.
-- Ready/unacked/backlog age và thời gian drain.
-- CPU, heap, DB pool wait, downstream errors, retries/DLQ.
-- Số event IDs thành công/trùng/thất bại, khả năng khôi phục.
-- Kịch bản mất một pod/AZ và ước lượng headroom.
-- SLO đạt/không đạt, đề xuất có bằng chứng, rollback plan.
+- Cluster/queue type specs and registered/active consumer counts.
+- Prefetch, ACK mode, container type, pods, and resource requests/limits.
+- Incoming rate, delivery rate, ACK rate, and **unique business success**.
+- Consumer capacity trend with exact unit (0..1 or %).
+- Ready/unacked/backlog age and drain time.
+- CPU, heap, DB pool wait, downstream errors, and retries/DLQ.
+- Counts of succeeded/duplicate/failed event IDs and recovery behavior.
+- Single pod/AZ loss scenario and headroom estimate.
+- SLO pass/fail verdict, evidence-backed proposals, and rollback plan.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Người học **không** chỉ nói “consumer capacity dưới 100% thì tăng consumer”. Phải dùng các metric và business evidence để xác định bottleneck, giải thích khi nào capacity 100% vẫn không đủ, biết lúc nào SAC/prefetch/downstream giới hạn và chọn cải thiện dựa trên SLO.
+Learners must **not** merely say "consumer capacity is under 100%, so add consumers." They must use metrics and business evidence to locate bottlenecks, explain when 100% capacity is still insufficient, recognize SAC/prefetch/downstream limits, and choose SLO-driven remediations.
 
-## 29. Những sai lầm phổ biến
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Consumer count = số threads đang làm việc | Ước lượng concurrency sai | Phân biệt subscriptions/channels/threads |
-| Capacity 80% = CPU consumer 80% | Chẩn đoán sai | Hiểu là khả năng queue giao ngay |
-| Capacity 100% = performance tối ưu | Có thể chỉ queue rỗng | Xem traffic, ACK, business success |
-| Consumers=0 luôn là incident | Queue có thể intentionally idle | Kết hợp backlog/SLO |
-| Thấy 10 consumers nên nghĩ có 10 active workers | SAC có thể chỉ 1 active | Kiểm tra active flag/queue mode |
-| Chỉ xem `messages_ready` | Bỏ qua unacked, DLQ | Ready + unacked + business ledger |
-| ACK rate cao = business throughput cao | Duplicate/ACK sớm có thể che lỗi | Đếm unique committed IDs |
-| Delivery rate cao = xử lý tốt | Requeue storm có thể inflate delivery | Theo dõi redelivery/failure |
-| Tăng prefetch để tăng thread count | Không tạo concurrency, tăng unacked | Điều chỉnh consumers/worker pool riêng |
-| Prefetch=0 cho mọi workload | Rủi ro memory/in-flight | Prefetch hữu hạn theo tải |
-| Chỉ tăng consumer khi DB nghẽn | Tăng lock/connection contention | Fix downstream hoặc backpressure |
-| Scale vô hạn một queue | Queue leader/broker có giới hạn | Sharding/partition hoặc stream |
-| Hard-code consumer count theo số pods | Một pod có thể tạo nhiều subscriptions | Quan sát đăng ký thực |
-| Đem app Rabbit health vào liveness | Broker outage làm pods restart storm | Liveness app nhẹ; monitoring riêng |
-| Alert capacity thấp trong 1 scrape | Alert nhiễu | Rolling window + backlog age |
-| Dùng per-object metrics toàn cluster 1s | Overhead lớn | Detailed filtered endpoint |
-| Gộp metrics cùng queue name từ hai clusters | Trộn dữ liệu | Gắn cluster/vhost labels |
-| Sum gauges qua nodes khi cùng queue xuất hiện nhiều nơi | Đếm đôi | Xác định owner và dedup |
-| Không xử lý leader migration/stale metrics | Dashboard rate/alert sai | Data freshness và ownership-aware rules |
-| Nuốt exception trong listener | Spring AUTO ACK sai | Propagate exception và DLQ |
-| Dùng message ID làm Prometheus label | Cardinality explosion | Tags low cardinality |
-| Chỉ tune average processing time | p99 chậm và slow jobs bị bỏ sót | Percentiles, histogram, backlog age |
-| Retry vô hạn để “giữ message” | Redelivery loop và DB overload | Bounded retry, DLQ, backoff |
-| Chạy stress test vào broker chung | Gây ảnh hưởng dịch vụ khác | Lab/performance cluster riêng |
-| Tăng consumers dù business cần ordering | Phá ngữ nghĩa per-key | SAC/partition theo aggregate ID |
+| Consumer count = active worker threads | Misestimates concurrency | Distinguish subscriptions/channels/threads |
+| Capacity 80% = consumer CPU 80% | Misdiagnosis | Understand it as immediate queue dispatch availability |
+| Capacity 100% = optimal performance | May simply be an empty queue | Check traffic, ACKs, and business success |
+| Consumers=0 is always an incident | Queue may be intentionally idle | Combine with backlog/SLO |
+| 10 consumers means 10 active workers | SAC allows only 1 active | Inspect `active` flag and queue mode |
+| Looking only at `messages_ready` | Misses unacked and DLQ | Track Ready + unacked + business ledger |
+| High ACK rate = high business throughput | Duplicates/early ACKs hide bugs | Count unique committed IDs |
+| High delivery rate = healthy processing | Requeue storms inflate deliveries | Track redeliveries/failures |
+| Raising prefetch to add threads | Creates zero concurrency, inflates unacked | Tune consumers/worker pools separately |
+| Setting prefetch=0 for all workloads | Memory/in-flight risk | Use finite prefetch sized to load |
+| Scaling consumers when DB is congested | Increases lock/connection contention | Fix downstream or apply backpressure |
+| Scaling one queue endlessly | Queue leader/broker hits limits | Shard/partition or use streams |
+| Hardcoding consumer count from pod count | One pod can open multiple subscriptions | Observe actual registrations |
+| Putting RabbitMQ health into app liveness | Broker outage triggers pod restart storms | Keep app liveness lightweight; monitor separately |
+| Alerting on low capacity in 1 scrape | Noisy alerts | Use rolling windows + backlog age |
+| Scraping cluster-wide per-object metrics every 1s | Heavy broker overhead | Use filtered `/metrics/detailed` |
+| Mixing same queue names from two clusters | Corrupted metrics | Attach `cluster`/`vhost` labels |
+| Summing queue gauges across nodes when duplicated | Double-counting | Identify owner and deduplicate |
+| Ignoring leader migration/stale metrics | Wrong dashboard rates/alerts | Track freshness and ownership-aware rules |
+| Swallowing exceptions in listeners | Spring AUTO ACKs falsely | Propagate exceptions and use DLQs |
+| Putting message IDs in Prometheus labels | Cardinality explosion | Keep low-cardinality tags |
+| Tuning only average processing time | Slow p99 and tail jobs missed | Track percentiles, histograms, backlog age |
+| Retrying infinitely to "keep messages" | Redelivery loops and DB overload | Bounded retries, DLQ, backoff |
+| Running stress tests against a shared broker | Impacts other services | Use dedicated lab/perf clusters |
+| Adding consumers despite business ordering | Breaks per-key ordering | Use SAC or partition by aggregate ID |
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Consumer capacity là gì? Vì sao nó không phải CPU utilisation?
-2. Capacity 100% khi queue rỗng có chứng minh chịu được peak không?
-3. Capacity bằng 0 khi nào?
-4. Consumer count, active consumers, channels, threads và pods khác nhau thế nào?
-5. Single Active Consumer ảnh hưởng mối quan hệ giữa consumer count và throughput như thế nào?
-6. `messages_ready` khác `messages_unacknowledged` ở đâu?
-7. Vì sao `ready=0` nhưng `unacked=10.000` vẫn có thể là incident?
-8. Vì sao phải so delivery/ACK rate với unique business commit rate?
-9. Prefetch khác concurrency ra sao?
-10. RabbitMQ `basicQos(10,false)` áp dụng giới hạn theo consumer như thế nào?
-11. Tại sao prefetch rất lớn có thể gây vấn đề khi consumer chết?
-12. Spring `AcknowledgeMode.AUTO` có đồng nghĩa AMQP autoAck=true không?
-13. Khi nào tăng consumer không cải thiện throughput?
-14. Nếu database connection pool đã bão hòa, điều chỉnh gì trước?
-15. Một queue có giới hạn song song ở broker như thế nào?
-16. Tại sao cần quan sát oldest pending event age thay vì queue depth một mình?
-17. Ý nghĩa của công thức `N≈ceil(λ/(μ×utilisation_target))` là gì?
-18. Với λ=240/s, μ=35/s, target load 80%, số workers ước lượng là bao nhiêu?
-19. Tại sao `/metrics/detailed` cần truyền `family`?
-20. `queue_coarse_metrics` khác `queue_metrics` về chi phí thu thập thế nào?
-21. Những metric nào giúp phát hiện no-consumer và capacity bottleneck?
-22. Vì sao không được cộng queue gauges từ nhiều nodes tùy tiện?
-23. Vì sao cần label cluster trong Prometheus khi có nhiều RabbitMQ clusters?
-24. Thế nào là một alert “consumer thiếu năng lực” có ích thay vì chỉ threshold 80%?
-25. Khi nào nên dùng DLQ/poison handling thay vì tăng consumer count?
-26. Khi scaling consumer, cần kiểm chứng điều gì về ordering/idempotency?
-27. Metrics stream consumer lag khác queue consumer capacity ra sao?
-28. Khi nào nên dùng sharding hoặc streams thay vì chỉ thêm consumers?
-29. Vì sao một lần retry thành công không chứng minh business exactly-once?
-30. Báo cáo capacity phải chứa những bằng chứng nào để nhóm vận hành tin cậy?
+1. What is consumer capacity, and why is it not CPU utilisation?
+2. Does 100% capacity on an empty queue prove peak load readiness?
+3. When does capacity equal 0?
+4. How do consumer count, active consumers, channels, threads, and pods differ?
+5. How does Single Active Consumer alter the relationship between consumer count and throughput?
+6. How does `messages_ready` differ from `messages_unacknowledged`?
+7. Why can `ready=0` with `unacked=10,000` still be an incident?
+8. Why must you compare delivery/ACK rates against unique business commit rate?
+9. How does prefetch differ from concurrency?
+10. How does RabbitMQ `basicQos(10,false)` apply limits per consumer?
+11. Why can an overly large prefetch cause trouble when a consumer crashes?
+12. Does Spring `AcknowledgeMode.AUTO` mean AMQP `autoAck=true`?
+13. When does adding consumers fail to increase throughput?
+14. If the database connection pool is already saturated, what should you adjust first?
+15. How is a single queue's parallelism constrained on the broker?
+16. Why should you monitor oldest pending event age rather than queue depth alone?
+17. What does `N≈ceil(λ/(μ×utilisation_target))` express?
+18. With λ=240/s, μ=35/s, and 80% target load, roughly how many workers are needed?
+19. Why does `/metrics/detailed` require passing `family`?
+20. How do `queue_coarse_metrics` and `queue_metrics` differ in collection cost?
+21. Which metrics detect no-consumer faults and capacity bottlenecks?
+22. Why must you never arbitrarily sum queue gauges from multiple nodes?
+23. Why is a `cluster` label needed in Prometheus when managing multiple RabbitMQ clusters?
+24. What makes an "under-capacity consumer" alert useful compared to a bare 80% threshold?
+25. When should you use DLQ/poison handling instead of raising consumer count?
+26. When scaling consumers, what must you verify about ordering and idempotency?
+27. How do stream consumer lag metrics differ from queue consumer capacity?
+28. When should you choose sharding or streams rather than adding more consumers?
+29. Why does a successful retry not prove business exactly-once?
+30. What evidence must a capacity report contain for operations teams to trust it?
 
-## 31. Phân biệt queue consumer capacity với stream offset lag
+## 31. Distinguishing Queue Consumer Capacity from Stream Offset Lag
 
-Bài này chủ yếu áp dụng cho **RabbitMQ queues với AMQP consumers**. Với RabbitMQ Streams/partitioned streams, consumer position/offset, retention và **offset lag** mới là tín hiệu chủ đạo để theo dõi tiến độ xử lý. Ví dụ RabbitMQ Prometheus exporter có `rabbitmq_detailed_stream_consumer_max_offset_lag` trong family liên quan stream consumer metrics.
+This lesson applies primarily to **RabbitMQ queues with AMQP consumers**. For RabbitMQ Streams/partitioned streams, consumer position/offset, retention, and **offset lag** are the primary progress signals. For example, the RabbitMQ Prometheus exporter provides `rabbitmq_detailed_stream_consumer_max_offset_lag` in the stream consumer metrics family.
 
-Không lấy `consumer capacity` của một queue AMQP để kết luận stream consumer đang bắt kịp head offset. Tùy protocol và consumer group/offset tracking, cần xem rate ingest, committed offsets, stream age, phân vùng và business processing.
+Never use an AMQP queue's `consumer capacity` to conclude that a stream consumer is keeping up with the head offset. Depending on protocol and consumer group/offset tracking, inspect ingest rate, committed offsets, stream age, partitions, and business processing.
 
-Ngay cả với streams, event ID và idempotency vẫn cần khi ứng dụng có retry hoặc side effects. Broker/stream offset không tự làm business transaction trở thành exactly-once.
+Even with streams, event IDs and idempotency remain necessary whenever applications retry or execute side effects. Broker/stream offsets do not automatically make business transactions exactly-once.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Consumer capacity** cho biết tỷ lệ thời gian RabbitMQ queue có thể **giao message ngay cho consumers**, không phải phần trăm CPU hay số message đã xử lý thành công. Capacity bằng 0 khi không có consumers; có consumers nhưng không có message flow thì capacity có thể 100%. Vì vậy đọc chỉ số này **cùng số registered/active consumers, ready, unacked, incoming rate, delivery/ACK, redelivery, business commit rate và oldest pending age**.
+**Consumer capacity** shows the fraction of time a RabbitMQ queue can **immediately deliver messages to consumers**—not CPU percentage or successfully processed message counts. Capacity is 0 when there are no consumers; with consumers and zero message flow, capacity can be 100%. Always read this metric **alongside registered/active consumers, ready, unacked, incoming rate, delivery/ACK, redelivery, business commit rate, and oldest pending age**.
 
-Số consumers chỉ là lượng đăng ký; throughput phụ thuộc prefetch, concurrency thực, queue leader, SAC/ordering và khả năng của database/API. Khi thiếu năng lực, đừng tăng consumers một cách máy móc: **xác định bottleneck, tính headroom, thử từng thay đổi và đo lại SLO**. Prefetch quá lớn có thể giữ nhiều unacked deliveries; ACK sớm có thể tạo metric đẹp nhưng làm sai ngữ nghĩa xử lý. Retry loop cũng có thể nâng delivery rate trong khi business success gần bằng 0.
+Consumer count only reflects subscriptions; throughput depends on prefetch, actual concurrency, queue leader, SAC/ordering, and database/API capacity. When capacity falls short, do not scale consumers blindly: **locate the bottleneck, calculate headroom, apply one change at a time, and re-measure against SLO**. Excessive prefetch holds too many unacked deliveries; premature ACKs produce pretty metrics while breaking semantics; and retry loops can inflate delivery rates while business success sits near zero.
 
-Một hệ thống quan sát tốt sử dụng **RabbitMQ Management/CLI và Prometheus** cho queue/cluster metrics, **Micrometer/Actuator** cho Java/Spring AMQP outcomes, alerts có điều kiện và runbook dựa trên tác động người dùng. Mọi kết luận cần gắn với traffic, fault model, retention và **bằng chứng nghiệp vụ**, không chỉ một gauge màu xanh.
+Solid observability pairs **RabbitMQ Management/CLI and Prometheus** for queue/cluster metrics with **Micrometer/Actuator** for Java/Spring AMQP outcomes, conditional alerts, and user-impact-driven runbooks. Every conclusion must be backed by traffic, fault model, retention, and **business evidence**—not a single green gauge.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RabbitMQ — Consumers (Consumer Capacity Metric)](https://www.rabbitmq.com/docs/consumers)
 - [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch)

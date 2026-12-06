@@ -1,109 +1,109 @@
-# Tổng hợp kết quả và xác định trạng thái hoàn thành toàn công việc
+# Aggregating Results and Determining Whole-Job Completion Status
 
-> **Chương:** Xử lý theo lô  
+> **Chapter:** Batch Processing  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Tập hợp kết quả từ nhiều phần việc độc lập, xác nhận đã xử lý đúng phạm vi đầu vào, đối soát số liệu và chỉ đánh dấu toàn bộ batch job thành công sau khi đầu ra đã được công bố an toàn.
+> **Focus:** Collecting results from independent units of work, confirming exact input scope coverage, reconciling figures, and marking the entire batch job succeeded only after outputs are safely published.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hoàn thành một task/partition**, **đã xử lý hết đầu vào**, **đã hợp nhất kết quả**, **đã công bố đầu ra** và **hoàn thành toàn công việc**.
-2. Thiết kế **job manifest** mô tả snapshot, danh sách phần việc dự kiến, ranh giới đầu vào, phiên bản quy tắc và tiêu chí chấp nhận.
-3. Sử dụng **fan-in/barrier** để chờ đúng tập kết quả, không nhầm số message thành công với số partition đã hoàn tất.
-4. Gộp chính xác các partial aggregate theo khóa với **`count`/`sum`/`min`/`max`**, phân biệt phép gộp hợp lệ với việc cộng trùng hoặc gộp nhầm dữ liệu.
-5. Xây dựng **máy trạng thái job** có `RUNNING`, `VERIFYING`, `PUBLISHING`, `SUCCEEDED`, `FAILED` và các trạng thái chờ/chưa đầy đủ.
-6. Dùng **Java 17, Collections và Stream API** để mô phỏng nhiều task, retry, duplicate report, kiểm tra thiếu partition, đối soát và ghi kết quả idempotent.
-7. Giải thích những điều kiện cần cho **batch, micro-batch, streaming và hệ thống phân tán**: state, window, backpressure, retry, checkpoint, atomic commit và khả năng khôi phục.
+1. Distinguish **completing a task/partition**, **processing all input**, **merging results**, **publishing output**, and **completing the entire job**.
+2. Design a **job manifest** specifying snapshot, expected work units, input bounds, rule version, and acceptance criteria.
+3. Use **fan-in/barriers** to wait for the exact expected result set, avoiding confusing successful message count with completed partition count.
+4. Merge per-key partial aggregates accurately using **`count`/`sum`/`min`/`max`**, distinguishing valid merges from duplicate additions or invalid combinations.
+5. Build a **job state machine** with `RUNNING`, `VERIFYING`, `PUBLISHING`, `SUCCEEDED`, `FAILED`, and waiting/incomplete states.
+6. Use **Java 17, Collections, and the Stream API** to simulate multi-task runs, retries, duplicate reports, missing-partition checks, reconciliation, and idempotent output writes.
+7. Explain requirements for **batch, micro-batch, streaming, and distributed systems**: state, windows, backpressure, retries, checkpoints, atomic commits, and recoverability.
 
-## 1. “Đã chạy xong” không đồng nghĩa “công việc đã thành công”
+## 1. "Finished Running" Does Not Equal "Job Succeeded"
 
-Giả sử một batch xử lý giao dịch bán hàng được chia cho **ba partition** `P0`, `P1`, `P2`:
+Suppose a batch processing sales transactions splits across **three partitions** `P0`, `P1`, `P2`:
 
 ~~~text
-P0: hoàn tất, doanh thu 45.000 VND
-P1: đang retry do worker bị lỗi
-P2: hoàn tất, doanh thu 80.000 VND
+P0: complete, revenue 45,000 VND
+P1: retrying due to worker failure
+P2: complete, revenue 80,000 VND
 ~~~
 
-Nếu một coordinator nhìn thấy **hai báo cáo thành công** rồi tạo dashboard với tổng 125.000 VND, kết quả bị thiếu dữ liệu của `P1`. Nguy hiểm hơn, nếu `P0` được gửi báo cáo thành công hai lần sau timeout, coordinator có thể **nhầm hai message** ấy là hai phần việc khác nhau.
+If a coordinator sees **two success reports** and builds a dashboard showing 125,000 VND, `P1` data is missing. Worse, if `P0` resends its success report after a timeout, the coordinator could **mistake two messages** for two distinct partitions.
 
-Vì vậy, batch job cần trả lời **nhiều câu hỏi độc lập**:
+Hence a batch job must answer **multiple independent questions**:
 
-- **Tập đầu vào phải xử lý là gì?** Snapshot nào, những tệp/range/partition nào?
-- **Mỗi phần việc đã kết thúc thật chưa?** Có báo lỗi, retry, dữ liệu chờ hoặc bị huỷ không?
-- **Kết quả task thuộc đúng snapshot và rule version không?**
-- **Kết quả từ các task có chồng lấn không?** Có double counting do replay không?
-- **Đã đối soát mọi nhánh chưa?** Accepted, invalid, duplicate, filtered, pending?
-- **Việc merge có bảo toàn số liệu và đơn vị không?**
-- **Kết quả cuối đã được ghi bền vững và nhìn thấy nhất quán ở sink chưa?**
-- **Trạng thái thành công có được ghi sau bước xác nhận sink không?**
+- **What input dataset must be processed?** Which snapshot, which files/ranges/partitions?
+- **Has every unit of work truly ended?** Are any failing, retrying, pending, or canceled?
+- **Do task results match the right snapshot and rule version?**
+- **Do task outputs overlap?** Is there double-counting from replays?
+- **Are all branches reconciled?** Accepted, invalid, duplicate, filtered, pending?
+- **Does merging preserve values and units?**
+- **Is final output durably persisted and consistently visible at the sink?**
+- **Was success status written only after sink confirmation?**
 
-### 1.1. Phạm vi của bài học
+### 1.1. Scope of the Lesson
 
-Trong module **DATA_PROCESSING**, batch job thường gồm nhiều bước:
+In **DATA_PROCESSING**, a batch job typically has multiple steps:
 
 ~~~mermaid
 flowchart LR
-    A["Chốt input snapshot / manifest"] --> B["Chia partition"]
+    A["Freeze input snapshot / manifest"] --> B["Split partitions"]
     B --> C1["Task P0"]
     B --> C2["Task P1"]
     B --> C3["Task P2"]
     C1 --> D["Fan-in + barrier"]
     C2 --> D
     C3 --> D
-    D --> E["Đối soát & kiểm tra chất lượng"]
+    D --> E["Reconciliation & quality checks"]
     E --> F["Staging / atomic publish"]
     F --> G["Job SUCCEEDED"]
-    E -->|Không đạt| H["FAILED / INCOMPLETE"]
+    E -->|Failed| H["FAILED / INCOMPLETE"]
 ~~~
 
-Mỗi task có thể làm các bước **chuẩn hóa, lọc, biến đổi, khử trùng lặp, gom nhóm và tổng hợp** bằng Java Collections/Stream API. Coordinator không nhất thiết giữ tất cả bản ghi gốc: nó có thể nhận **partial aggregate + metadata + bằng chứng về phạm vi đầu vào** rồi hợp nhất.
+Each task may perform **normalization, filtering, transformation, deduplication, grouping, and aggregation** using Java Collections/Stream API. The coordinator does not have to collect all raw records: it can receive **partial aggregates + metadata + input coverage proof** and merge them.
 
-**Kết luận quan trọng:** Thành công toàn job là **một cam kết về phạm vi, tính đúng và công bố kết quả**, không phải chỉ là `allThreadsFinished == true`.
+**Key conclusion:** Whole-job success is **a commitment over scope, correctness, and publication**, not merely `allThreadsFinished == true`.
 
-## 2. Phân biệt các cấp hoàn thành
+## 2. Distinguishing Completion Levels
 
-| Cấp | Điều kiện điển hình | Chưa chứng minh được điều gì? |
+| Level | Typical Condition | What It Still Does Not Prove |
 | --- | --- | --- |
-| **Bản ghi** | Decode, validate và phân loại xong | Các bản ghi khác cùng batch đã xử lý |
-| **Task attempt** | Một lần thử đã kết thúc | Các attempt khác của cùng task không làm trùng output |
-| **Task/partition** | Một kết quả của partition được coordinator chấp nhận | Những partition còn lại đã hoàn tất |
-| **Stage** | Đủ các task bắt buộc của stage | Stage downstream hoặc sink đã commit |
-| **Job computation** | Đủ partial, merge và đối soát hợp lệ | Đầu ra đã publish bền vững |
-| **Job end-to-end** | Output được commit/đối chiếu và trạng thái terminal đã lưu | Downstream đã đọc, sử dụng hoặc đạt SLA kinh doanh |
+| **Record** | Decoded, validated, and classified | Other records in the batch are processed |
+| **Task attempt** | One execution try ended | Other attempts of the same task won't duplicate output |
+| **Task/partition** | One partition result accepted by coordinator | Remaining partitions are complete |
+| **Stage** | All mandatory tasks of the stage present | Downstream stages or sink committed |
+| **Job computation** | All partials present, merged, and reconciled | Output durably published |
+| **Job end-to-end** | Output committed/verified and terminal status saved | Downstream read it, used it, or business SLA met |
 
-### 2.1. Task attempt khác task identity
+### 2.1. Task Attempt Differs from Task Identity
 
-Một task logic `P1` có thể được chạy nhiều lần:
+One logical task `P1` may run multiple times:
 
 ~~~text
 P1 attempt-1 → FAILED
 P1 attempt-2 → SUCCEEDED
-P1 attempt-3 → chạy lại do coordinator chưa nhận được ack
+P1 attempt-3 → rerun because coordinator missed ack
 ~~~
 
-**Task identity** là `P1`; **attempt identity** là một lần thử. Job cần đúng **một kết quả logic có hiệu lực cho P1**, không được tính số lần thử là số partition.
+**Task identity** is `P1`; **attempt identity** is a single try. The job needs **one effective logical result for P1**, never counting attempt count as partition count.
 
-Nếu một attempt báo thành công nhưng coordinator hoặc sink mất kết nối, task có thể gửi lại. Đây là hành vi bình thường ở nhiều hệ thống **at-least-once**; coordinator phải chống tác động trùng theo khóa công việc.
+If an attempt reports success and loses connection with coordinator or sink, the task may resend. This is normal in **at-least-once** systems; the coordinator must prevent duplicate effects per task key.
 
-### 2.2. “Không còn chạy” khác “đã được chấp nhận”
+### 2.2. "No Longer Running" Differs from "Accepted"
 
-Một task đã ngừng có thể là:
+A stopped task may be:
 
-- `SUCCEEDED`: có kết quả hợp lệ và đã được nhận/commit ở phạm vi task.
-- `FAILED`: hết retry hoặc gặp lỗi không thể tiếp tục.
-- `CANCELLED`: bị huỷ theo yêu cầu hoặc do job bị hủy.
-- `TIMED_OUT`: không có heartbeat/tiến độ đúng hạn, cần xác định retry.
-- `UNKNOWN`: mất liên lạc, chưa có bằng chứng kết quả.
+- `SUCCEEDED`: produced valid output accepted/committed at task scope.
+- `FAILED`: exhausted retries or hit a fatal error.
+- `CANCELLED`: canceled on request or due to job cancellation.
+- `TIMED_OUT`: missed heartbeat/deadline; requires retry decision.
+- `UNKNOWN`: lost contact; result status unverified.
 
-Không nên đưa tất cả các trạng thái này vào cùng cột `finished=true` rồi coi là thành công.
+Never lump all of these under `finished=true` and treat them as success.
 
-## 3. Job manifest: câu trả lời cho “đủ” là gì?
+## 3. Job Manifest: Defining What "Complete" Means
 
-Một coordinator **không thể chứng minh đã nhận đủ kết quả** nếu trước đó không biết chính xác những kết quả nào được mong đợi.
+A coordinator **cannot prove it received all results** without knowing upfront exactly which results are expected.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 jobId: sales-2026-11-01-v1
@@ -126,28 +126,28 @@ publish:
   mode: replace-versioned-snapshot
 ~~~
 
-Đây là **mẫu hợp đồng minh họa**, không phải cấu hình bắt buộc của một batch framework cụ thể.
+This is an **illustrative contract template**, not a mandatory config for any specific batch framework.
 
-### 3.1. Trường nào cần có trong thực tế?
+### 3.1. Fields Needed in Practice
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `jobId`/`runId` | Định danh một lần chạy, giúp retry và ghi sink idempotent |
-| `inputSnapshot` hoặc watermark đóng băng | Tránh nguồn thay đổi trong khi các task đọc |
-| `sourceId` và danh sách file/range/partition | Xác định chính xác phần dữ liệu phải bao phủ |
-| `expectedPartitions` | Cho phép kiểm tra đủ **tập ID**, không chỉ đủ số lượng |
-| `expectedRows`/size/checksum (nếu biết) | Phát hiện đọc thiếu, sai phân vùng hoặc input đổi |
-| `rulesVersion`, `schemaVersion` | Bảo đảm mọi task dùng cùng cách chuẩn hóa/lọc |
-| `dedupScope` và `partitionStrategy` | Xác định key có thể xuất hiện ở nhiều partition không |
-| `currency`, `numericUnit`, `timezone` | Ngăn merge số liệu khác đơn vị hoặc window |
-| `qualityPolicy` | Điều kiện chấp nhận lỗi dữ liệu, quarantine và xung đột |
-| `outputNamespace` và publish policy | Chỉ nơi/cách ghi một bản cuối nhất quán |
+| `jobId`/`runId` | Identifies one run, enabling retries and idempotent sink writes |
+| `inputSnapshot` or frozen watermark | Prevents source mutations while tasks read |
+| `sourceId` and file/range/partition list | Specifies exact data slice to cover |
+| `expectedPartitions` | Checks completeness by **exact ID set**, not just count |
+| `expectedRows`/size/checksum (if known) | Detects missed reads, wrong splits, or mutated inputs |
+| `rulesVersion`, `schemaVersion` | Ensures all tasks normalize/filter identically |
+| `dedupScope` and `partitionStrategy` | Clarifies whether keys can span partitions |
+| `currency`, `numericUnit`, `timezone` | Prevents merging mismatched units or windows |
+| `qualityPolicy` | Acceptance rules for data errors, quarantine, and conflicts |
+| `outputNamespace` and publish policy | Specifies where/how one consistent final version writes |
 
-**Manifest phải được chốt trước khi quyết định completion.** Nếu task tự phát sinh thêm partition trong lúc chạy, coordinator cần mở rộng manifest bằng **giao thức có kiểm soát và version**; không được vô tình tuyên bố hoàn tất theo một danh sách cũ.
+**The manifest must be frozen before deciding completion.** If tasks dynamically spawn extra partitions mid-run, the coordinator must expand the manifest via a **controlled, versioned protocol**, never mistakenly declaring completion against an outdated list.
 
-### 3.2. Đủ số lượng chưa chắc đủ định danh
+### 3.2. Matching Count Does Not Guarantee Matching Identity
 
-Giả sử `expectedPartitions={P0,P1,P2}`. Coordinator nhận:
+Suppose `expectedPartitions={P0,P1,P2}`. The coordinator receives:
 
 ~~~text
 P0 success
@@ -155,14 +155,14 @@ P0 success (replay)
 P2 success
 ~~~
 
-Ba message **không phải ba partition**. Kiểm tra phải là:
+Three messages **are not three partitions**. The check must be:
 
 \[
 \operatorname{keys}(\text{acceptedTaskResults})
 =\operatorname{expectedPartitions}
 \]
 
-và mỗi giá trị của map đã qua kiểm tra. Nếu chỉ kiểm tra:
+with every map value verified. Checking only:
 
 ~~~java
 if (messages.size() == expectedPartitions.size()) {
@@ -170,25 +170,25 @@ if (messages.size() == expectedPartitions.size()) {
 }
 ~~~
 
-thì có thể **bỏ sót P1 và tính P0 hai lần**.
+can **miss P1 and count P0 twice**.
 
-### 3.3. Độ đầy đủ của dữ liệu không chỉ là số dòng
+### 3.3. Data Completeness Is More Than Row Count
 
-Hai partition cùng đọc **4 dòng** vẫn có thể đọc hai tập khác nhau. `expectedRows=4` giúp phát hiện thiếu ở mức thô nhưng **không chứng minh đầy đủ**.
+Two partitions both reading **4 rows** can still read two different sets. `expectedRows=4` catches coarse omissions yet **does not prove completeness**.
 
-Với pipeline nghiêm ngặt, nên kết hợp:
+Strict pipelines combine:
 
-1. Snapshot/range nguồn bất biến hoặc version được chốt.
-2. Phân vùng **không chồng lấn và bao phủ toàn bộ phạm vi**.
-3. Fingerprint/checksum đối với input hoặc định danh file và ETag/độ dài.
-4. Kiểm soát offset, transaction boundary và số lượng bản ghi theo nguồn.
-5. Đối soát với snapshot/counter độc lập tại cùng mốc nếu có.
+1. Immutable source snapshots/ranges or pinned versions.
+2. **Non-overlapping partitions covering the full scope**.
+3. Input fingerprints/checksums or file IDs with ETag/length.
+4. Offset tracking, transaction boundaries, and source-side row counts.
+5. Cross-checking against independent snapshots/counters at the same cutoff when available.
 
-**Không coi checksum là phép bảo đảm tính đúng tuyệt đối** nếu không biết thuật toán và phạm vi được hash. Hash giúp phát hiện thay đổi với mức bảo đảm xác định bởi thuật toán, không thay thế hợp đồng nghiệp vụ.
+**Never treat checksums as absolute proof of correctness** without knowing the hash algorithm and hashed scope. Hashes detect alterations within algorithmic guarantees; they do not replace business contracts.
 
-## 4. Fan-out, fan-in và completion barrier
+## 4. Fan-Out, Fan-In, and Completion Barriers
 
-**Fan-out** chia một công việc lớn thành nhiều phần. **Fan-in** gom kết quả các phần về một hoặc nhiều tầng tổng hợp. **Barrier** là điểm không cho bước kế tiếp công bố thành công cho đến khi các điều kiện tiên quyết được đáp ứng.
+**Fan-out** splits a large job into parts. **Fan-in** gathers results into one or more aggregation tiers. A **barrier** blocks downstream steps from publishing success until prerequisites pass.
 
 ~~~mermaid
 flowchart TD
@@ -199,69 +199,69 @@ flowchart TD
     P0 --> R["Registry keyed by partitionId"]
     P1 --> R
     P2 --> R
-    R --> C{"Đúng tập P0,P1,P2?"}
-    C -->|Chưa| W["WAITING / RETRY"]
-    C -->|Đủ| V["MERGE + VERIFY"]
-    V --> D{"Count, quality, số liệu OK?"}
-    D -->|Không| F["FAILED / NEEDS_RECONCILIATION"]
-    D -->|Có| S["PUBLISH → VERIFY → SUCCEEDED"]
+    R --> C{"Exact set P0,P1,P2?"}
+    C -->|Not yet| W["WAITING / RETRY"]
+    C -->|Complete| V["MERGE + VERIFY"]
+    V --> D{"Counts, quality, totals OK?"}
+    D -->|No| F["FAILED / NEEDS_RECONCILIATION"]
+    D -->|Yes| S["PUBLISH → VERIFY → SUCCEEDED"]
 ~~~
 
-### 4.1. Bốn yêu cầu của một barrier đúng
+### 4.1. Four Requirements of a Sound Barrier
 
-1. **Completeness:** Đủ mọi `partitionId` mong đợi.
-2. **Validity:** Mỗi partition có kết quả hợp lệ cho đúng `jobId`, snapshot, schema và rule version.
-3. **Uniqueness:** Một partition không được đóng góp nhiều lần vì retry/duplicate report.
-4. **Durability:** Kết quả được chấp nhận phải lưu được qua lỗi ở coordinator hoặc có thể khôi phục/replay chính xác.
+1. **Completeness:** Every expected `partitionId` is present.
+2. **Validity:** Each partition carries valid output for the exact `jobId`, snapshot, schema, and rule version.
+3. **Uniqueness:** No partition contributes more than once due to retries/duplicate reports.
+4. **Durability:** Accepted results survive coordinator crashes or can be accurately recovered/replayed.
 
-Nếu một phần việc còn `PENDING`, barrier **chưa vượt qua**. Nếu có một task lỗi không thể retry và hợp đồng yêu cầu toàn bộ input, job phải `FAILED` hoặc `INCOMPLETE`, không công bố `SUCCEEDED`.
+If any unit stays `PENDING`, the barrier is **not cleared**. If a task fails unrecoverably and the contract mandates full input, the job becomes `FAILED` or `INCOMPLETE`, never `SUCCEEDED`.
 
-### 4.2. Có lúc nào được công bố partial?
+### 4.2. When Is Publishing Partial Output Acceptable?
 
-Có, nếu đầu ra **được gắn nhãn rõ**:
+Yes, if outputs are **explicitly labeled**:
 
-- `PROVISIONAL`: kết quả tạm, có thể thay đổi.
-- `PARTIAL`: chỉ bao phủ một tập partition được chỉ ra.
-- `FINAL`: đủ phạm vi và tiêu chí chốt theo hợp đồng.
+- `PROVISIONAL`: temporary result subject to change.
+- `PARTIAL`: covers only an enumerated subset of partitions.
+- `FINAL`: satisfies full scope and finalization rules per contract.
 
-Ví dụ dashboard phục vụ quan sát trong lúc job chạy có thể hiển thị `P0+P2=125.000 VND`, **nhưng phải ghi rõ `P1 missing`** và tuyệt đối không dùng nó thay cho báo cáo doanh thu cuối.
+For instance, an operational monitoring dashboard might show `P0+P2=125,000 VND` while running, **provided it explicitly displays `P1 missing`** and is never substituted for final revenue reporting.
 
-## 5. Gộp partial aggregate mà không tính trùng
+## 5. Merging Partial Aggregates Without Double-Counting
 
-Giả sử mỗi task đã hoàn tất chuẩn hóa, validation, dedup theo phạm vi được thiết kế và gửi một partial:
+Suppose each task finished normalization, validation, and scoped dedup and emitted a partial:
 
 ~~~text
 Partition P0:
-  PEN  events=2, units=5, revenue=25.000 VND
-  BOOK events=1, units=1, revenue=20.000 VND
+  PEN  events=2, units=5, revenue=25,000 VND
+  BOOK events=1, units=1, revenue=20,000 VND
 
 Partition P1:
-  PEN  events=1, units=1, revenue=5.000 VND
-  BOOK events=1, units=2, revenue=40.000 VND
+  PEN  events=1, units=1, revenue=5,000 VND
+  BOOK events=1, units=2, revenue=40,000 VND
 
 Partition P2:
-  BOOK events=1, units=1, revenue=20.000 VND
-  USB  events=1, units=2, revenue=60.000 VND
+  BOOK events=1, units=1, revenue=20,000 VND
+  USB  events=1, units=2, revenue=60,000 VND
 ~~~
 
-Fan-in đúng:
+Correct fan-in:
 
-| SKU | Số sự kiện | Tổng sản phẩm | Doanh thu |
+| SKU | Events | Total Units | Revenue |
 | --- | ---: | ---: | ---: |
-| BOOK | 3 | 4 | **80.000 VND** |
-| PEN | 3 | 6 | **30.000 VND** |
-| USB | 1 | 2 | **60.000 VND** |
-| **Tổng** | **7** | **12** | **170.000 VND** |
+| BOOK | 3 | 4 | **80,000 VND** |
+| PEN | 3 | 6 | **30,000 VND** |
+| USB | 1 | 2 | **60,000 VND** |
+| **Total** | **7** | **12** | **170,000 VND** |
 
-### 5.1. Phép gộp phù hợp với `count` và `sum`
+### 5.1. Merge Operations Suitable for `count` and `sum`
 
-Trạng thái cho mỗi SKU:
+State per SKU:
 
 \[
 S=(events,units,revenueVnd)
 \]
 
-Hai partial \(A\) và \(B\) được gộp:
+Two partials \(A\) and \(B\) merge as:
 
 \[
 A\oplus B
@@ -270,7 +270,7 @@ A\oplus B
   A.revenue+B.revenue)
 \]
 
-Sử dụng `Math.addExact` để phát hiện overflow:
+Use `Math.addExact` to catch overflow:
 
 ~~~java
 record Metric(long events, long units, long revenueVnd) {
@@ -284,40 +284,40 @@ record Metric(long events, long units, long revenueVnd) {
 }
 ~~~
 
-Khi `events`, `units`, `revenue` là các đóng góp không âm và tất cả đều cùng đơn vị, phép cộng toán học có tính kết hợp/giao hoán và phù hợp để fan-in. **Kiểm tra overflow cũng phải xảy ra khi gộp các partial**, không chỉ trong từng task.
+When `events`, `units`, and `revenue` are non-negative contributions in matching units, addition is associative/commutative and suits fan-in. **Overflow checks must also run during partial merges**, not just inside each task.
 
-### 5.2. Điều kiện tiên quyết: các phần dữ liệu không chồng lấn
+### 5.2. Prerequisite: Non-Overlapping Data Slices
 
-Tính kết hợp của phép cộng **không ngăn cộng trùng**. Hai worker cùng xử lý `E-01` rồi đều cộng 10.000 VND sẽ làm tổng tăng 20.000 VND dù cả hai partial nhìn có vẻ hợp lệ.
+Associativity of addition **does not stop duplicate additions**. Two workers both processing `E-01` and adding 10,000 VND inflate totals to 20,000 VND even though both partials look locally valid.
 
-Cần ít nhất một trong những điều kiện:
+At least one condition must hold:
 
-- Source ranges đã được thiết kế không chồng lấn, bảo đảm một event logic chỉ xuất hiện một lần.
-- **Partition theo dedup key**, khiến mọi replay cùng `eventId` đi vào một vùng xử lý có trạng thái nhất quán.
-- Dedup toàn cục trước fan-in, hoặc một cơ chế idempotency tương đương bảo đảm đúng phạm vi.
+- Source ranges are designed non-overlapping, guaranteeing one logical event appears once.
+- **Partition by dedup key**, ensuring all replays of an `eventId` route to one consistent stateful slice.
+- Global dedup prior to fan-in, or an equivalent idempotency mechanism covering the whole scope.
 
-**Không được kết luận** việc dùng `Set<eventId>` riêng trong mỗi task tự động cung cấp dedup **xuyên partition**.
+**Never assume** a per-task `Set<eventId>` automatically deduplicates **across partitions**.
 
-### 5.3. Những aggregate không được gộp theo cách ngây thơ
+### 5.3. Aggregates That Must Not Merge Naively
 
-| Chỉ số | Phép gộp đúng | Sai lầm cần tránh |
+| Metric | Correct Merge | Mistake to Avoid |
 | --- | --- | --- |
-| `count` | Cộng count | Đếm report retry hai lần |
-| `sum` | Cộng sum cùng đơn vị với overflow check | Cộng dữ liệu chồng lấn |
-| `min/max` | Gộp `min`/`max`, xử lý nhóm rỗng | Coi 0 là min của nhóm rỗng |
-| `average` | Gộp `(sum,count)` rồi chia | Lấy trung bình của hai trung bình không trọng số |
-| `p95/p99` | Merge dữ liệu hoặc histogram/sketch tương thích | Lấy trung bình các giá trị p95 của task |
-| Distinct count | Hợp tập khóa hoặc cấu trúc sketch hợp lệ | Cộng các số distinct của partition khi key có thể trùng |
-| Top-k | Merge ứng viên theo thuật toán đúng | Gộp danh sách top-k rồi tin luôn đã đủ khi có tie/restriction |
-| State có `SET/ADD` | Xử lý theo thứ tự/version nghiệp vụ | Xem như phép cộng không phụ thuộc thứ tự |
+| `count` | Add counts | Counting retried reports twice |
+| `sum` | Add same-unit sums with overflow checks | Summing overlapping data |
+| `min/max` | Merge `min`/`max`, handle empty groups | Treating 0 as min of an empty group |
+| `average` | Merge `(sum,count)` then divide | Taking unweighted mean of averages |
+| `p95/p99` | Merge raw data or compatible histograms/sketches | Averaging per-task p95s |
+| Distinct count | Union key sets or valid sketches | Summing per-partition distinct counts when keys can repeat |
+| Top-k | Merge candidates with exact algorithm | Merging top-k lists blindly when ties/filters apply |
+| `SET/ADD` state | Process by business order/version | Treating as order-independent addition |
 
-## 6. Đối soát trước khi công bố kết quả
+## 6. Reconciling Before Publishing Results
 
-Đừng chỉ kiểm tra `sumBySku` cuối cùng. Cần kiểm chứng **số lượng bản ghi** và **nhánh phân loại**.
+Do not check only the final `sumBySku`. Verify **record counts** and **classification branches**.
 
-### 6.1. Bất biến phân loại trong một partition
+### 6.1. Per-Partition Classification Invariant
 
-Với mỗi input row được phân loại đúng một nhánh:
+When every input row gets classified into exactly one branch:
 
 \[
 N_{\mathrm{input}}=
@@ -329,11 +329,11 @@ N_{\mathrm{filtered}}+
 N_{\mathrm{pending}}
 \]
 
-Những nhánh không sử dụng có giá trị 0. Bài thực hành dưới đây dùng `ACCEPTED`, `DUPLICATE`, `INVALID`, `CONFLICT` và **không có** `FILTERED` hay `PENDING`.
+Unused branches equal 0. The practice example below uses `ACCEPTED`, `DUPLICATE`, `INVALID`, `CONFLICT` and **has no** `FILTERED` or `PENDING`.
 
-### 6.2. Bất biến cho toàn job
+### 6.2. Whole-Job Invariants
 
-Khi partition là những phạm vi không chồng lấn:
+When partitions cover non-overlapping ranges:
 
 \[
 N_{\mathrm{job-input}}=\sum_{p\in P}N_{\mathrm{input}}(p)
@@ -348,18 +348,18 @@ Revenue_{\mathrm{job}}=
 \sum_{sku}\sum_{p\in P}Revenue_{p,sku}
 \]
 
-**Các đẳng thức này phải được tính trên cùng manifest/snapshot.** Nếu `P1` còn thiếu, tổng đang thấy chỉ là **partial**, kể cả khi các phép cộng đều đúng.
+**These equations must evaluate on the same manifest/snapshot.** If `P1` is missing, the visible sum is only **partial**, even if every addition is accurate.
 
-### 6.3. Ví dụ đối soát 11 lần nhận
+### 6.3. Reconciliation Example with 11 Deliveries
 
-| Partition | Input | Accepted | Duplicate | Invalid | Conflict | Doanh thu |
+| Partition | Input | Accepted | Duplicate | Invalid | Conflict | Revenue |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| P0 | 4 | 3 | 1 | 0 | 0 | 45.000 VND |
-| P1 | 3 | 2 | 0 | 1 | 0 | 45.000 VND |
-| P2 | 4 | 2 | 1 | 1 | 0 | 80.000 VND |
-| **Toàn job** | **11** | **7** | **2** | **2** | **0** | **170.000 VND** |
+| P0 | 4 | 3 | 1 | 0 | 0 | 45,000 VND |
+| P1 | 3 | 2 | 0 | 1 | 0 | 45,000 VND |
+| P2 | 4 | 2 | 1 | 1 | 0 | 80,000 VND |
+| **Whole job** | **11** | **7** | **2** | **2** | **0** | **170,000 VND** |
 
-Đối soát:
+Reconciliation:
 
 \[
 11=7_{\mathrm{accepted}}+
@@ -368,78 +368,78 @@ Revenue_{\mathrm{job}}=
 0_{\mathrm{conflict}}
 \]
 
-Nhưng **11 = 7 + 2 + 2** vẫn chưa chứng minh đủ dữ liệu **nguồn** nếu manifest sai, một range bị bỏ qua hoặc hai range đọc trùng. Cần kết hợp **coverage** và **reconciliation độc lập**.
+Yet **11 = 7 + 2 + 2** still fails to prove **source** completeness if the manifest was wrong, a range skipped, or two ranges overlapped. Pair it with **coverage** and **independent reconciliation**.
 
-### 6.4. Chính sách chất lượng: lỗi nào được chấp nhận?
+### 6.4. Quality Policy: Which Errors Are Tolerated?
 
-Ví dụ hợp đồng minh họa chấp nhận:
+Example illustrative acceptance contract:
 
-- `invalid <= 2` với điều kiện **mỗi dòng invalid được lưu/ghi nhận ở nhánh quarantine theo quy trình thực tế**.
+- `invalid <= 2` provided **each invalid row is durably persisted/logged in quarantine per real operational workflow**.
 - `conflict == 0`.
-- **Không có pending task, không có partition bị thiếu**.
-- Tổng hợp không overflow.
-- Đầu ra đã commit và được xác nhận.
+- **Zero pending tasks, zero missing partitions**.
+- Aggregations free of overflow.
+- Output committed and verified.
 
-Đây là một **quyết định nghiệp vụ**, không phải quy tắc chung rằng mọi batch có tối đa hai dòng lỗi đều thành công. Với báo cáo kế toán đòi đầy đủ tuyệt đối, có thể phải đặt `maxInvalid=0` hoặc trạng thái **COMPLETED_WITH_REJECTIONS** riêng; không dùng nhãn `SUCCEEDED` mà giấu dữ liệu bị bỏ.
+This is a **business policy choice**, not a universal rule that every batch with at most two bad rows succeeds. Financial accounting reports requiring 100% completeness may set `maxInvalid=0` or use a distinct **COMPLETED_WITH_REJECTIONS** status; never hide dropped data behind `SUCCEEDED`.
 
-## 7. Máy trạng thái toàn job
+## 7. Whole-Job State Machine
 
-Máy trạng thái giúp loại bỏ sự mơ hồ của một cờ `done`.
+A state machine removes the ambiguity of a single `done` boolean.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> RUNNING: Đã chốt manifest
-    RUNNING --> WAITING_RETRY: Một task lỗi tạm thời
-    WAITING_RETRY --> RUNNING: Đã lập lịch thử lại
-    RUNNING --> VERIFYING: Đủ task results
-    VERIFYING --> PUBLISHING: Merge và đối soát đạt
-    VERIFYING --> FAILED: Sai manifest / conflict / policy
-    PUBLISHING --> SUCCEEDED: Commit và xác minh sink
-    PUBLISHING --> RECOVERING: Chưa rõ publish đã commit hay chưa
-    RECOVERING --> PUBLISHING: Đã đối soát trạng thái ghi
-    RUNNING --> FAILED: Lỗi không thể xử lý
-    WAITING_RETRY --> FAILED: Hết retry budget
-    RUNNING --> CANCELLED: Huỷ có chủ đích
+    CREATED --> RUNNING: Manifest frozen
+    RUNNING --> WAITING_RETRY: Task transient failure
+    WAITING_RETRY --> RUNNING: Retry scheduled
+    RUNNING --> VERIFYING: All task results received
+    VERIFYING --> PUBLISHING: Merge & reconciliation pass
+    VERIFYING --> FAILED: Manifest/conflict/policy violation
+    PUBLISHING --> SUCCEEDED: Sink commit & verification
+    PUBLISHING --> RECOVERING: Publish commit outcome unknown
+    RECOVERING --> PUBLISHING: Write state reconciled
+    RUNNING --> FAILED: Unrecoverable error
+    WAITING_RETRY --> FAILED: Retry budget exhausted
+    RUNNING --> CANCELLED: Intentional cancellation
     FAILED --> [*]
     CANCELLED --> [*]
     SUCCEEDED --> [*]
 ~~~
 
-### 7.1. Ý nghĩa của từng trạng thái
+### 7.1. Meaning of Each State
 
-| Trạng thái | Điều kiện | Có được báo job thành công? |
+| State | Condition | May Report Job Succeeded? |
 | --- | --- | --- |
-| `CREATED` | Đã tạo job/manifest | Không |
-| `RUNNING` | Có task đang thực hiện hoặc chờ nhận báo cáo | Không |
-| `WAITING_RETRY` | Có lỗi tạm thời, chưa hết retry policy | Không |
-| `VERIFYING` | Đủ báo cáo logic, đang merge và đối soát | Không |
-| `PUBLISHING` | Chuẩn bị/ghi đầu ra | Không |
-| `RECOVERING` | Không rõ kết quả commit hoặc khôi phục sau crash | Không |
-| `SUCCEEDED` | Đủ coverage, quality pass, sink commit/readback theo hợp đồng | **Có** |
-| `FAILED` | Vi phạm điều kiện bắt buộc hoặc hết khả năng khôi phục | Không |
-| `CANCELLED` | Hủy theo yêu cầu; có thể cần cleanup staging | Không |
+| `CREATED` | Job/manifest created | No |
+| `RUNNING` | Tasks executing or awaiting reports | No |
+| `WAITING_RETRY` | Transient error, retry budget remaining | No |
+| `VERIFYING` | All logical reports arrived; merging and reconciling | No |
+| `PUBLISHING` | Staging/writing final output | No |
+| `RECOVERING` | Commit outcome unknown or recovering post-crash | No |
+| `SUCCEEDED` | Full coverage, quality pass, sink commit/readback per contract | **Yes** |
+| `FAILED` | Mandatory condition violated or recovery exhausted | No |
+| `CANCELLED` | Canceled on request; may require staging cleanup | No |
 
-**Không đặt `SUCCEEDED` khi `lastTaskFinished=true` rồi mới ghi sink.** Nếu sink lỗi sau đó, trạng thái job đã công bố sẽ sai.
+**Never set `SUCCEEDED` when `lastTaskFinished=true` and write the sink afterward.** If the sink fails afterward, the published job status is a lie.
 
-### 7.2. Trạng thái terminal phải tồn tại bền vững
+### 7.2. Terminal State Must Be Durable
 
-Khi ứng dụng coordinator bị restart, nó cần biết:
+When the coordinator process restarts, it must know:
 
-- Manifest/runId nào đang chạy.
-- Kết quả task nào đã được chấp nhận.
-- Những attempt nào đã lỗi, còn retry bao nhiêu.
-- Partial aggregate nào đã được lưu ở staging.
-- Publish có thể đã commit chưa, và kết quả sink hiện tại là gì.
-- Job đã ở terminal state hay chưa.
+- Which manifest/`runId` was executing.
+- Which task results were accepted.
+- Which attempts failed and how many retries remain.
+- Which partial aggregates were persisted in staging.
+- Whether publish may already have committed, and current sink state.
+- Whether the job is already in a terminal state.
 
-Chỉ giữ mọi thông tin trong `HashMap` của một tiến trình **không đủ** cho sản xuất. Trong bài Java ở dưới, bộ nhớ RAM chỉ dùng để minh họa **quy tắc quyết định**.
+Keeping everything in one process's `HashMap` is **insufficient** for production. In the Java code below, RAM structures illustrate **decision rules** only.
 
-## 8. Retry, duplicate report và speculative execution
+## 8. Retries, Duplicate Reports, and Speculative Execution
 
-### 8.1. Retry có thể tạo nhiều kết quả từ cùng task
+### 8.1. Retries Can Produce Multiple Reports from the Same Task
 
-Một task có thể thành công nhưng acknowledgment bị mất:
+A task may succeed while its acknowledgment gets lost:
 
 ~~~mermaid
 sequenceDiagram
@@ -447,140 +447,140 @@ sequenceDiagram
     participant C as Coordinator
     participant S as Staging/Sink
     W->>C: Result P0, attempt 1
-    C->>C: Chấp nhận key P0
-    C-->>W: ACK bị thất lạc
-    W->>C: Gửi lại Result P0
-    C->>C: Đã có P0, so nội dung
+    C->>C: Accept under key P0
+    C-->>W: ACK lost
+    W->>C: Resend Result P0
+    C->>C: P0 already present, compare content
     C-->>W: REPLAY_IGNORED
-    Note over C: P0 đóng góp đúng một lần
+    Note over C: P0 contributes exactly once
 ~~~
 
-Coordinators thường lưu `Map<partitionId, acceptedResult>` thay vì `List<allReports>`.
+Coordinators store `Map<partitionId, acceptedResult>` rather than `List<allReports>`.
 
-### 8.2. Hai attempt thành công nhưng dữ liệu khác nhau
+### 8.2. Two Successful Attempts with Different Data
 
-Giả sử `P0 attempt 1` ghi doanh thu **45.000 VND**, còn `P0 attempt 2` báo **46.000 VND**. Nếu cả hai được cho là chạy trên cùng snapshot, schema và rules:
+Suppose `P0 attempt 1` reports revenue **45,000 VND**, while `P0 attempt 2` reports **46,000 VND**. If both supposedly ran on the same snapshot, schema, and rules:
 
-- Không được âm thầm **cộng** thành 91.000 VND.
-- Không nên tùy ý chọn attempt mới hơn và bỏ qua khác biệt.
-- Cần đánh dấu **CONFLICTING_RESULT**, ngừng công bố hoặc thực hiện đối soát/recompute theo hợp đồng.
+- Never silently **add** them to get 91,000 VND.
+- Never arbitrarily take the newer attempt and ignore the discrepancy.
+- Flag **CONFLICTING_RESULT**, block publication, and reconcile/recompute per contract.
 
-Đôi khi sự khác nhau xuất phát từ input không được snapshot, thuật toán ngẫu nhiên không seed, sử dụng clock hiện tại, phụ thuộc thứ tự, dữ liệu cấu hình đổi hoặc bug. Đây là tín hiệu **không tái lập được**, không phải chỉ một vấn đề scheduling.
+Discrepancies often stem from unsnapshotted inputs, unseeded randomness, wall clocks, order dependencies, mutated config, or bugs. This signals **non-reproducibility**, not merely a scheduling hiccup.
 
-### 8.3. Speculative execution
+### 8.3. Speculative Execution
 
-Hệ thống có thể cố ý chạy nhiều attempt của cùng một task để giảm ảnh hưởng của worker chậm. Vì vậy:
+Systems may intentionally run multiple attempts of one task to mitigate stragglers. Therefore:
 
-- Mỗi attempt nên ghi output riêng trong **staging namespace**.
-- Coordinator chọn/commit **một kết quả logic** cho mỗi task.
-- Nên kiểm tra tính tương đương của kết quả khi cần bảo đảm tái lập.
-- Không cho nhiều attempt append trực tiếp vào cùng aggregate cuối nếu không có transaction/idempotency.
+- Each attempt writes to its own **staging namespace**.
+- The coordinator picks/commits **one logical result** per task.
+- Verify result equivalence when reproducibility is required.
+- Never allow multiple attempts to append straight into the same final aggregate without transactions/idempotency.
 
-Lấy **attempt ID** làm khóa duy nhất của aggregate cuối là sai phạm vi: nhiều attempt hợp lệ của cùng task vẫn đại diện **một đơn vị công việc**.
+Using **attempt ID** as the unique key of a final aggregate has the wrong scope: multiple valid attempts of one task still represent **one unit of work**.
 
-## 9. Công bố đầu ra: staging, atomic commit và idempotency
+## 9. Publishing Output: Staging, Atomic Commit, and Idempotency
 
-### 9.1. Vì sao merge xong vẫn chưa hoàn thành?
+### 9.1. Why Merging Alone Is Not Complete
 
-Kết quả trong RAM của coordinator có thể chính xác, nhưng:
+Coordinator memory may hold the exact right totals, yet:
 
-- Sink chưa nhận được dữ liệu.
-- Sink mới nhận **một phần** các SKU.
-- Sink nhận đủ nhưng ACK thất lạc.
-- Job restart và chạy lại bước publish.
-- Downstream nhìn thấy file/bảng ở trạng thái viết dở.
+- The sink has not received the data.
+- The sink received only **part** of the SKUs.
+- The sink received everything yet the ACK was lost.
+- The job restarts and reruns the publish step.
+- Downstream observes files/tables mid-write.
 
-**Hoàn thành end-to-end** cần một giao thức ghi kết quả có phạm vi được xác định.
+**End-to-end completion** requires a well-scoped write protocol.
 
-### 9.2. Mẫu staging rồi commit
+### 9.2. Stage-Then-Commit Pattern
 
 ~~~mermaid
 flowchart TD
-    A["Đủ partition + VERIFY PASS"] --> B["Ghi artifact tạm theo runId"]
-    B --> C["Kiểm tra count/checksum/schema"]
-    C --> D{"Publish atomic hoặc có marker commit?"}
-    D -->|Chưa| E["RETRY/RECOVER, không SUCCEEDED"]
-    D -->|Đã commit| F["Đọc lại trạng thái publish / metadata"]
-    F --> G["Lưu terminal SUCCEEDED"]
+    A["All partitions + VERIFY PASS"] --> B["Write temp artifacts per runId"]
+    B --> C["Verify counts/checksums/schema"]
+    C --> D{"Atomic publish or commit marker?"}
+    D -->|Not yet| E["RETRY/RECOVER, not SUCCEEDED"]
+    D -->|Committed| F["Read back publish state / metadata"]
+    F --> G["Persist terminal SUCCEEDED"]
 ~~~
 
-Tùy hệ lưu trữ:
+Depending on the storage engine:
 
-- Trong DB, có thể dùng **transaction**, bảng staging, upsert theo khóa `(jobId,version)` và commit.
-- Trong object storage, có thể ghi artifact bất biến rồi **công bố manifest/commit marker** hoặc con trỏ phiên bản; không tự giả định nhiều file được rename nguyên tử cùng lúc.
-- Với message queue, có thể phát **snapshot có jobId/version** để downstream upsert, không cộng các bản snapshot như delta.
-- Với một hệ batch có cơ chế **output committer**, cần tuân thủ bảo đảm thật của committer khi task retry/speculate.
+- In a DB, use a **transaction**, staging table, upsert under `(jobId,version)`, and commit.
+- In object storage, write immutable artifacts then **publish a manifest/commit marker** or version pointer; never assume multiple files rename atomically together.
+- On a message queue, emit a **versioned snapshot with `jobId/version`** so downstream upserts instead of summing snapshots like deltas.
+- In batch engines with an **output committer**, obey the committer's true guarantees under task retries/speculation.
 
-**Một file `.done` chỉ đáng tin nếu có giao thức bảo đảm:** nó phải được tạo sau khi mọi artifact bắt buộc đã commit và có khả năng xác minh; viết file `.done` sớm không biến output còn thiếu thành đúng.
+**A `.done` file is trustworthy only with a real backing protocol:** it must be created after all mandatory artifacts commit and remain verifiable; writing `.done` prematurely does not make missing output right.
 
-### 9.3. Sink idempotent
+### 9.3. Idempotent Sink
 
-Nếu cùng `jobId` được publish lại do ACK thất lạc, sink nên:
+If the same `jobId` republishes after a lost ACK, the sink should:
 
-1. Phát hiện đã có phiên bản tương đương và **không tạo tác động trùng**.
-2. Báo **conflict** nếu cùng khóa job/version nhưng nội dung khác.
-3. Chỉ công bố trạng thái thành công khi có thể xác nhận bản ghi/artifact hiện hữu đúng.
+1. Recognize the existing equivalent version and **add no duplicate effect**.
+2. Raise a **conflict** if the same job/version key carries different contents.
+3. Report success only once the expected artifact/record is verifiable.
 
-Một ví dụ về snapshot overwrite:
+Example of snapshot overwrite:
 
 ~~~text
 key = (jobId, reportVersion)
-value = {BOOK=80.000, PEN=30.000, USB=60.000}
+value = {BOOK=80,000, PEN=30,000, USB=60,000}
 ~~~
 
-Khác với:
+Unlike:
 
 ~~~text
-APPEND revenueDelta=170.000 (mỗi lần retry lại cộng 170.000)
+APPEND revenueDelta=170,000 (each retry adds another 170,000)
 ~~~
 
-**Snapshot và delta không thể thay thế lẫn nhau** nếu downstream không biết giao thức.
+**Snapshots and deltas are not interchangeable** unless downstream understands the protocol.
 
-### 9.4. Crash sau commit nhưng trước khi lưu SUCCEEDED
+### 9.4. Crash After Commit Before Saving SUCCEEDED
 
-Nếu sink đã commit kết quả nhưng coordinator crash trước khi ghi terminal state:
+If the sink committed output while the coordinator crashed before persisting terminal state:
 
-- Không được **đoán publish thất bại** và append thêm toàn bộ tổng.
-- Cũng không được đoán publish thành công nếu không có bằng chứng.
-- Coordinator cần đọc lại `jobId/reportVersion` ở sink hoặc tra transaction/commit marker.
-- Sau khi xác minh output đúng, mới ghi `SUCCEEDED`; nếu vẫn không biết, tiếp tục trạng thái `RECOVERING`.
+- Never **guess publish failed** and append the whole total again.
+- Nor guess publish succeeded without evidence.
+- The coordinator reads back `jobId/reportVersion` from the sink or checks transaction/commit markers.
+- Only after verifying exact output does it persist `SUCCEEDED`; if still unknown, stay in `RECOVERING`.
 
-## 10. Thực hành: job doanh thu chia làm ba partition
+## 10. Hands-On: Revenue Job Split into Three Partitions
 
-**Giả định của ví dụ:** đầu vào đã decode thành các record Java; một snapshot cố định chia thành ba partition được chỉ định rõ trong manifest. Mọi lần nhận của **cùng `eventId`** trong tập này nằm cùng một partition, nên dedup cục bộ theo ID đủ cho **bộ dữ liệu minh họa**. Với dữ liệu phân tán thật, bắt buộc xác minh chiến lược phân vùng hoặc có dedup toàn cục.
+**Example assumptions:** input is already decoded into Java records; a frozen snapshot is explicitly split into three manifested partitions. Every occurrence of the **same `eventId`** in this set resides in the same partition, so local per-ID dedup suffices for **this illustrative dataset**. In real distributed data, verify partitioning strategy or apply global dedup.
 
-### 10.1. Dữ liệu nguồn
+### 10.1. Source Data
 
-| Partition | Row | Event ID | SKU | Quantity | Unit price VND | Phân loại |
+| Partition | Row | Event ID | SKU | Quantity | Unit price VND | Classification |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| P0 | R-01 | E-01 | ` pen ` | 2 | 5.000 | ACCEPTED |
-| P0 | R-02 | E-02 | BOOK | 1 | 20.000 | ACCEPTED |
-| P0 | R-03 | E-03 | PEN | 3 | 5.000 | ACCEPTED |
-| P0 | R-04 | E-02 | BOOK | 1 | 20.000 | DUPLICATE |
-| P1 | R-05 | E-04 | BOOK | 2 | 20.000 | ACCEPTED |
-| P1 | R-06 | E-05 | PEN | 1 | 5.000 | ACCEPTED |
-| P1 | R-07 | E-06 | PEN | **−1** | 5.000 | INVALID |
-| P2 | R-08 | E-07 | BOOK | 1 | 20.000 | ACCEPTED |
-| P2 | R-09 | E-08 | USB | 2 | 30.000 | ACCEPTED |
-| P2 | R-10 | E-09 | BOOK | **0** | 20.000 | INVALID |
-| P2 | R-11 | E-08 | USB | 2 | 30.000 | DUPLICATE |
+| P0 | R-01 | E-01 | ` pen ` | 2 | 5,000 | ACCEPTED |
+| P0 | R-02 | E-02 | BOOK | 1 | 20,000 | ACCEPTED |
+| P0 | R-03 | E-03 | PEN | 3 | 5,000 | ACCEPTED |
+| P0 | R-04 | E-02 | BOOK | 1 | 20,000 | DUPLICATE |
+| P1 | R-05 | E-04 | BOOK | 2 | 20,000 | ACCEPTED |
+| P1 | R-06 | E-05 | PEN | 1 | 5,000 | ACCEPTED |
+| P1 | R-07 | E-06 | PEN | **−1** | 5,000 | INVALID |
+| P2 | R-08 | E-07 | BOOK | 1 | 20,000 | ACCEPTED |
+| P2 | R-09 | E-08 | USB | 2 | 30,000 | ACCEPTED |
+| P2 | R-10 | E-09 | BOOK | **0** | 20,000 | INVALID |
+| P2 | R-11 | E-08 | USB | 2 | 30,000 | DUPLICATE |
 
-`sku` được cắt khoảng trắng và viết hoa với `Locale.ROOT`; `quantity` và `unitPriceVnd` phải dương. `eventId` được cắt khoảng trắng và phân biệt hoa/thường. Các số tiền là **VND nguyên**.
+`sku` is trimmed and uppercased with `Locale.ROOT`; `quantity` and `unitPriceVnd` must be positive. `eventId` is trimmed and case-sensitive. Amounts are **integer VND**.
 
-### 10.2. Diễn biến task
+### 10.2. Task Timeline
 
 ~~~text
-P0 attempt 1 → SUCCEEDED, gửi result
-P2 attempt 1 → SUCCEEDED, gửi result
-P1 attempt 1 → FAILED, chưa có result được chấp nhận
-Coordinator → WAITING (thiếu P1)
-P1 attempt 2 → SUCCEEDED, gửi result
-P0 attempt 2 → gửi lại nội dung tương đương (retry report)
-Coordinator → bỏ qua P0 retry, vẫn chỉ có 3 partition
+P0 attempt 1 → SUCCEEDED, sent result
+P2 attempt 1 → SUCCEEDED, sent result
+P1 attempt 1 → FAILED, no accepted result yet
+Coordinator → WAITING (missing P1)
+P1 attempt 2 → SUCCEEDED, sent result
+P0 attempt 2 → resent equivalent payload (retry report)
+Coordinator → ignored P0 retry, still only 3 partitions
 Coordinator → MERGE → VERIFY → PUBLISH → SUCCEEDED
 ~~~
 
-### 10.3. Kết quả kỳ vọng
+### 10.3. Expected Output
 
 ~~~text
 input=11 accepted=7 duplicate=2 invalid=2 conflict=0
@@ -590,25 +590,25 @@ USB=60000 VND
 grandTotal=170000 VND
 ~~~
 
-Trong mô hình học, chúng ta **chấp nhận 2 dòng invalid có kiểm đếm**. Một hệ thống sản xuất phải có cơ chế quarantine bền vững/kiểm toán nếu chính sách cho phép hoàn thành với dữ liệu loại bỏ.
+In this learning model, we **accept 2 invalid rows with explicit counts**. A production system must have durable quarantine/auditing if policy permits completing with rejected records.
 
-## 11. Java 17: coordinator chờ đủ task, merge, verify và publish
+## 11. Java 17: Coordinator Waiting for All Tasks, Merging, Verifying, and Publishing
 
-Chương trình dùng:
+The program uses:
 
 - `record Row`, `Payload`, `Metric`, `PartitionResult`, `JobManifest`, `FinalReport`.
-- Worker giả lập xử lý từng danh sách bằng `Collections` và kiểm tra số học `Math.*Exact`.
-- `Coordinator` giữ **một báo cáo trên mỗi partition ID**.
-- Giao thức `sameContent(...)` bỏ qua **attempt number**, nhưng đòi nội dung báo cáo tương đương trên cùng snapshot.
-- `prepare()` yêu cầu **đúng tập partition** và quality gate.
-- `InMemorySink` minh họa ghi theo `jobId` có idempotency và kiểm tra đọc lại.
-- `Collectors` và `Stream API` dùng để tính đầu ra đối chiếu.
+- Simulated workers processing lists with `Collections` and `Math.*Exact` overflow checks.
+- `Coordinator` storing **one report per partition ID**.
+- `sameContent(...)` ignoring **attempt number** while enforcing equivalent payload under the same snapshot.
+- `prepare()` enforcing the **exact partition set** and quality gates.
+- `InMemorySink` illustrating idempotent `jobId`-keyed writes and readback checks.
+- `Collectors` and the `Stream API` for reconciliation sums.
 
-**Giới hạn quan trọng:** Đây là **mô phỏng trong RAM**. `InMemorySink` không phải sink bền vững, `JobManifest` trong code chỉ kiểm tra `snapshotId` và `expectedRows`, không kiểm chứng byte-level checksum của nguồn. Bài này dạy **điều kiện quyết định completion**, không khẳng định cung cấp transactional exactly-once của một framework.
+**Important limitation:** This is an **in-RAM simulation**. `InMemorySink` is not durable, and `JobManifest` in code checks only `snapshotId` and `expectedRows`, not byte-level source checksums. This lesson teaches **completion criteria**, not transactional exactly-once guarantees of a framework.
 
-### 11.1. Mã nguồn hoàn chỉnh
+### 11.1. Complete Source Code
 
-Lưu thành **BatchJobCompletionDemo.java**, dùng **Java 17 trở lên**:
+Save as **BatchJobCompletionDemo.java**, using **Java 17 or newer**:
 
 ~~~java
 import java.util.*;
@@ -649,7 +649,7 @@ public class BatchJobCompletionDemo {
             );
         }
 
-        // Hai attempt cung partition va snapshot phai cho cung payload.
+        // Two attempts of same partition and snapshot must match payload.
         boolean sameContent(PartitionResult other) {
             return other != null
                 && partitionId.equals(other.partitionId())
@@ -692,7 +692,7 @@ public class BatchJobCompletionDemo {
             raw.trim().toUpperCase(Locale.ROOT);
     }
 
-    // Mot worker xu ly du lieu thuoc DUNG partition duoc giao.
+    // A worker processes ONLY its assigned partition data.
     static PartitionResult processPartition(
         String partitionId, String snapshotId, int attempt,
         List<Row> rows
@@ -820,7 +820,7 @@ public class BatchJobCompletionDemo {
             long conflicts = 0L;
             Map<String, Metric> merged = new TreeMap<>();
 
-            // Co dinh thu tu de log/merge de tai lap khi can.
+            // Pin order for reproducible logging and merging.
             for (String partitionId :
                     new TreeSet<>(accepted.keySet())) {
                 PartitionResult r = accepted.get(partitionId);
@@ -846,8 +846,8 @@ public class BatchJobCompletionDemo {
                     "JOB_COUNT_MISMATCH");
             }
 
-            // Minh hoa policy: co toi da 2 invalid, khong conflict.
-            // Production can luu quarantine ben vung.
+            // Policy demo: allow at most 2 invalid, zero conflicts.
+            // Production must persist quarantine durably.
             if (invalid > 2L || conflicts > 0L) {
                 throw new IllegalStateException(
                     "QUALITY_GATE_FAILED");
@@ -891,7 +891,7 @@ public class BatchJobCompletionDemo {
         JobStatus status() { return status; }
     }
 
-    // GIA LAP sink RAM, KHONG co durability/transaction that.
+    // In-RAM sink SIMULATION, NO real durability/transactions.
     static final class InMemorySink {
         private final Map<String, FinalReport> reports =
             new HashMap<>();
@@ -947,7 +947,7 @@ public class BatchJobCompletionDemo {
         System.out.println("P2=" + coordinator.receive(
             processPartition("P2", manifest.snapshotId(), 1, p2)));
 
-        // Mot worker P1 gap loi truoc khi co result duoc chap nhan.
+        // P1 worker fails before producing an accepted result.
         System.out.println("P1 attempt1=FAILED_SIMULATED");
         System.out.println(
             "missingBeforeRetry=" + coordinator.missingPartitions());
@@ -972,7 +972,7 @@ public class BatchJobCompletionDemo {
         FinalReport result = coordinator.prepare();
         InMemorySink sink = new InMemorySink();
         coordinator.publish(result, sink);
-        sink.publishIdempotently(result); // Thu replay publish.
+        sink.publishIdempotently(result); // Test replay publish.
 
         Map<String, Metric> expected = Map.of(
             "BOOK", new Metric(3, 4, 80_000),
@@ -1013,14 +1013,14 @@ public class BatchJobCompletionDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac BatchJobCompletionDemo.java
 java BatchJobCompletionDemo
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
 P0=RECORDED
@@ -1038,201 +1038,201 @@ jobStatus=SUCCEEDED
 sinkReadback=PASS
 ~~~
 
-### 11.2. Vì sao điều kiện completion trong ví dụ đúng phạm vi?
+### 11.2. Why Are Completion Checks in the Example Properly Scoped?
 
-| Thành phần | Quy tắc | Nếu bỏ qua thì sao? |
+| Component | Rule | What Breaks If Omitted? |
 | --- | --- | --- |
-| `JobManifest` | Cố định `P0/P1/P2`, snapshot và số dòng | Không biết đủ input hay chưa |
-| `receive` | Chỉ nhận partition thuộc manifest và snapshot đúng | Có thể trộn kết quả hai run |
-| `sameContent` | Retry cùng task phải cho kết quả tương đương | Có thể cộng lại hoặc chọn kết quả sai |
-| `missingPartitions` | Tính hiệu tập expected − accepted | Nhầm số report với số task |
-| `classifiedRows` | Mọi input trong task thuộc đúng một nhánh | Mất dòng trong lúc lọc/parse |
-| `prepare` | Chỉ chạy khi đủ task, merge và quality pass | Xuất partial thành báo cáo cuối |
-| `Math.addExact` | Kiểm tra các phép cộng tổng | Tràn số làm sai báo cáo |
-| `publishIdempotently` | Cùng `jobId` không gây append trùng | Retry có thể nhân đôi doanh thu |
-| `readback` | Chỉ gắn `SUCCEEDED` sau xác minh sink | Báo success khi chưa ghi đủ |
+| `JobManifest` | Pins `P0/P1/P2`, snapshot, and row counts | No way to tell if input is complete |
+| `receive` | Accepts only partitions in manifest with matching snapshot | Results from two runs could mix |
+| `sameContent` | Retrying same task must match prior payload | Double-adding or picking wrong value |
+| `missingPartitions` | Set difference expected − accepted | Confusing report count with task count |
+| `classifiedRows` | Every task input goes to one branch | Dropping rows during filter/parse |
+| `prepare` | Runs only when all tasks pass quality checks | Emitting partial output as final report |
+| `Math.addExact` | Checks total additions | Overflow corrupting reports |
+| `publishIdempotently` | Same `jobId` never double-appends | Retries doubling revenue |
+| `readback` | Sets `SUCCEEDED` only after sink verification | Reporting success on incomplete writes |
 
-**Hai điểm chưa được mô phỏng trong code** nhưng bắt buộc cân nhắc thực tế:
+**Two things not simulated in code** yet mandatory in practice:
 
-1. `expectedRows` và `snapshotId` không chứng minh input thực sự bất biến hoặc không chồng lấn. Cần coverage/range/file fingerprint và chính sách dedup xuyên partition.
-2. Chưa có **transaction, durable checkpoint và phục hồi sau crash**. `publishIdempotently()` ở đây chỉ chống duplicate trong một `HashMap` RAM; không bảo đảm kết quả tồn tại sau khi tiến trình dừng.
+1. `expectedRows` and `snapshotId` do not prove input is truly immutable or non-overlapping. You need coverage/range/file fingerprints and cross-partition dedup policies.
+2. There are no **transactions, durable checkpoints, or crash recovery**. `publishIdempotently()` here guards only inside an in-RAM `HashMap`; it does not guarantee persistence across process restarts.
 
-### 11.3. Vì sao không sửa mã để “bỏ qua P1”?
+### 11.3. Why Not Edit the Code to "Skip P1"?
 
-Nếu bỏ P1 mà vẫn gắn `SUCCEEDED`, tổng còn:
+If you drop P1 while still marking `SUCCEEDED`, the sum is:
 
 \[
 45000+80000=125000\ \text{VND}
 \]
 
-so với tổng đúng **170.000 VND**, thiếu **45.000 VND**. Hệ thống chỉ có thể công bố số 125.000 VND dưới dạng **partial** có ghi rõ `missingPartitions=["P1"]`, không được giả vờ nó là final.
+versus the true total **170,000 VND**, short by **45,000 VND**. The system may expose 125,000 VND only as a **partial** result explicitly stating `missingPartitions=["P1"]`, never pretending it is final.
 
-## 12. Những trạng thái kết thúc đặc biệt
+## 12. Special Terminal States
 
-### 12.1. `SUCCEEDED_WITH_REJECTIONS` có cần thiết không?
+### 12.1. Is `SUCCEEDED_WITH_REJECTIONS` Needed?
 
-Có thể cần nếu doanh nghiệp muốn phân biệt:
+It can be useful when the business wants to distinguish:
 
-- Batch hoàn tất kỹ thuật và có **quarantine được chấp nhận**.
-- Batch hoàn tất và **mọi bản ghi đều được xử lý như kỳ vọng**.
-- Batch **hoàn thành một phần** nhưng thiếu partition bắt buộc.
+- Batch finished technically with **accepted quarantine records**.
+- Batch finished with **every record processed as expected**.
+- Batch **partially completed** missing mandatory partitions.
 
-Ví dụ của bài chấp nhận `invalid=2` theo quality policy. Nếu hệ thống không có cơ chế ghi/kiểm toán quarantine, không được tuyên bố chất lượng đầy đủ chỉ vì hai dòng lỗi đã được đếm trong RAM.
+The lesson example allows `invalid=2` under the quality policy. Without persistent quarantine/auditing, never claim full quality compliance just because two invalid rows were counted in RAM.
 
-Một thiết kế có thể dùng `SUCCEEDED_WITH_REJECTIONS` hoặc giữ `SUCCEEDED` với `qualityStatus=ACCEPTED_REJECTIONS` và chi tiết count. Quy tắc được chọn phải **thống nhất giữa scheduler, dashboard và người nhận**.
+A design may adopt `SUCCEEDED_WITH_REJECTIONS` or keep `SUCCEEDED` with `qualityStatus=ACCEPTED_REJECTIONS` and explicit counts. The chosen convention must be **consistent across scheduler, dashboards, and consumers**.
 
-### 12.2. Job thất bại sau khi ghi partial output
+### 12.2. Job Failed After Writing Partial Outputs
 
-Nếu mỗi worker đã ghi một phần output trước khi job thất bại, cần:
+If workers wrote partial outputs before the job failed:
 
-- Dọn staging theo `runId`, hoặc lưu lại để điều tra có kiểm soát.
-- Không cho downstream đọc staging như bản final.
-- Ghi trạng thái thất bại có reason, task ID, attempt ID và source range.
-- Khi rerun, dùng `runId`/version phù hợp để không trộn kết quả mới với output cũ.
-- Nếu sản phẩm cho phép **resume**, xác minh partial có đúng cùng snapshot/rule version và còn toàn vẹn.
+- Clean staging by `runId`, or retain in a controlled manner for investigation.
+- Block downstream from reading staging as final.
+- Record failure state with reason, task ID, attempt ID, and source range.
+- On rerun, use an appropriate `runId`/version so fresh outputs do not mix with stale ones.
+- If the product supports **resume**, verify partials match the exact snapshot/rule version and remain intact.
 
-Không xóa tuỳ tiện dữ liệu cần cho forensic/đối soát nếu hệ thống có yêu cầu kiểm toán.
+Never blindly purge data required for forensics/reconciliation if the system has audit requirements.
 
-### 12.3. Timeout không đồng nghĩa task thất bại chắc chắn
+### 12.3. Timeout Does Not Guarantee Task Failure
 
-Một worker có thể chậm, mất heartbeat hoặc mạng bị ngắt nhưng vẫn đang xử lý. Coordinator cần quy tắc **lease, attempt fencing hoặc token** để tránh hai attempt cùng publish kết quả cuối. Các attempt cũ không còn quyền commit sau khi bị thay thế phải bị từ chối ở ranh giới ghi quan trọng.
+A worker may be slow, drop heartbeats, or face network partitions while still processing. The coordinator needs **leases, attempt fencing, or tokens** so two attempts cannot both publish final outputs. Expired attempts must be rejected at critical write boundaries.
 
-## 13. Phân biệt batch job với micro-batch và streaming
+## 13. Distinguishing Batch Jobs from Micro-Batch and Streaming
 
-### 13.1. Batch hữu hạn
+### 13.1. Finite Batch
 
-Batch có một **tập đầu vào đóng** nên khái niệm hoàn tất rõ hơn:
+A batch has a **closed input dataset**, making completion well-defined:
 
-1. Manifest cố định phạm vi nguồn.
-2. Mọi task bắt buộc kết thúc.
-3. Fan-in/merge và đối soát hoàn tất.
-4. Output commit.
-5. Ghi terminal status.
+1. Manifest freezes source scope.
+2. Every mandatory task finishes.
+3. Fan-in/merge and reconciliation complete.
+4. Output commits.
+5. Terminal status is persisted.
 
-Nếu nguồn không bất biến, trước hết phải tạo **snapshot hoặc mốc truy vấn nhất quán**; nếu không, hai task chạy ở hai thời điểm khác nhau có thể đọc hai phiên bản dữ liệu.
+If the source is mutable, first create a **snapshot or consistent query point**; otherwise two tasks running at different times read two different data versions.
 
-### 13.2. Micro-batch
+### 13.2. Micro-Batch
 
-Micro-batch xử lý liên tiếp nhiều khoảng offset hoặc event-time windows:
+Micro-batches process sequential offset ranges or event-time windows:
 
 ~~~text
-micro-batch #41 → hoàn tất → committed offset 1200
-micro-batch #42 → retry     → chưa được coi là committed
-micro-batch #43 → không được tự ghi đè kết quả #42
+micro-batch #41 → complete → committed offset 1200
+micro-batch #42 → retrying → not yet committed
+micro-batch #43 → must not blindly overwrite #42's state
 ~~~
 
-Mỗi micro-batch có thể dùng cùng giao thức manifest/barrier/publish như một batch nhỏ. Nhưng cần:
+Each micro-batch can use the same manifest/barrier/publish protocol as a tiny batch. Still, you must:
 
-- Xác định mốc offset hoặc phạm vi window của từng micro-batch.
-- Phối hợp **state/checkpoint + sink** để retry không nhân đôi đóng góp.
-- Đảm bảo mốc commit không vượt quá dữ liệu chưa được bảo toàn.
-- Nếu xử lý out-of-order micro-batch, quy tắc update/version phải rõ.
+- Pin offset marks or window bounds for each micro-batch.
+- Coordinate **state/checkpoint + sink** so retries never double-count contributions.
+- Ensure commit marks never advance past unpersisted data.
+- For out-of-order micro-batches, define explicit update/version rules.
 
-### 13.3. Streaming vô hạn
+### 13.3. Unbounded Streaming
 
-Một luồng **không kết thúc** không thể chờ “mọi bản ghi của luồng” để gắn job completed như batch. Thay vào đó, có thể công bố hoàn tất **theo window, checkpoint hoặc một mốc nguồn**.
+An **unending stream** cannot wait for "all records of the stream" to mark a job completed like batch. Instead, completion is signaled **per window, checkpoint, or source mark**.
 
-| Khía cạnh | Batch | Streaming |
+| Aspect | Batch | Streaming |
 | --- | --- | --- |
-| Tập dữ liệu | Đóng ở snapshot/range đã định | Liên tục có sự kiện mới |
-| Barrier | Đủ task/partition của job | Barrier theo epoch/checkpoint/window |
-| Final output | Sau khi xử lý toàn phạm vi | Theo watermark/allowed lateness hoặc snapshot phiên bản |
-| State | Thường hữu hạn trong batch | Cần TTL/retention và state backend |
-| Retry | Rerun task/job | Replay từ checkpoint/offset |
-| Completion | Terminal job | Không có terminal toàn luồng trừ khi ngừng nguồn có chủ đích |
+| Dataset | Closed at defined snapshot/range | Continuously receiving new events |
+| Barrier | All tasks/partitions of the job | Barriers per epoch/checkpoint/window |
+| Final output | After processing full scope | Per watermark/allowed lateness or versioned snapshot |
+| State | Usually finite within batch | Needs TTL/retention and state backend |
+| Retry | Rerun task/job | Replay from checkpoint/offset |
+| Completion | Terminal job | No stream-wide terminal state unless intentionally stopped |
 
-**Watermark không chứng minh tuyệt đối dữ liệu cũ không còn đến.** Nếu nghiệp vụ cho phép late events, một window đã báo `FINAL` có thể cần quy tắc correction/backfill; mức “final” phải gắn hợp đồng rõ ràng.
+**Watermarks do not prove absolutely that old data will stop arriving.** When business rules permit late events, a window already marked `FINAL` may need correction/backfill rules; "finality" requires an explicit contract.
 
-### 13.4. Distributed batch
+### 13.4. Distributed Batch
 
-Ở cluster có nhiều node, coordinator cần:
+On a multi-node cluster, the coordinator must:
 
-- Nhận diện task logic dù attempt được chuyển sang node khác.
-- Chỉ chấp nhận result có **epoch/fencing token** hợp lệ khi cần.
-- Ghi state coordinator/manifest bền vững để leader failover không quên task đã hoàn tất.
-- Gộp partial theo khóa và rule version, tránh state double-count.
-- Đặt giới hạn **số task chạy đồng thời**, kích thước staging và bộ đệm fan-in.
-- Theo dõi worker mất liên lạc, stragglers, skew/hot partitions và độ trễ commit.
+- Identify logical tasks even when attempts reschedule across nodes.
+- Accept results only with valid **epoch/fencing tokens** when needed.
+- Persist coordinator/manifest state durably so leader failover does not forget finished tasks.
+- Merge partials by key and rule version without state double-counting.
+- Cap **concurrent tasks**, staging sizes, and fan-in buffers.
+- Monitor lost workers, stragglers, skew/hot partitions, and commit latency.
 
-**Không lấy `parallelStream()` trong một JVM làm hệ thống phân tán đầy đủ.** Java Stream API hỗ trợ xử lý collection, nhưng **không tự cung cấp task scheduler, distributed checkpoint, retry, object storage committer hoặc leader election**.
+**Do not mistake single-JVM `parallelStream()` for a full distributed system.** The Java Stream API processes collections, yet **does not provide task schedulers, distributed checkpoints, retries, object-storage committers, or leader election**.
 
-## 14. Bộ nhớ, backpressure và hiệu năng khi hợp nhất kết quả
+## 14. Memory, Backpressure, and Performance During Result Merging
 
-### 14.1. Fan-in có thể là nút nghẽn
+### 14.1. Fan-In Can Be a Bottleneck
 
-Giả sử 500 worker cùng phát partial aggregate chứa hàng triệu SKU. Nếu coordinator đọc hết và giữ tất cả partial dạng `List<Event>`, bộ nhớ có thể bùng nổ.
+Suppose 500 workers simultaneously emit partial aggregates holding millions of SKUs. If the coordinator reads and holds everything as `List<Event>`, memory explodes.
 
-Chọn mức biểu diễn phù hợp:
+Choose suitable representations:
 
-- Chỉ chuyển **partial state cần thiết** (`count`, `units`, `revenue`) thay vì mọi raw row nếu hợp đồng cho phép.
-- Ghi partial lớn vào staging/store rồi coordinator đọc theo chunk.
-- Có thể merge từng task vào accumulator **chỉ sau khi result được chấp nhận duy nhất**, không merge mọi retry.
-- Dùng **hierarchical fan-in** nhiều tầng với manifest của từng tầng nếu số worker lớn.
-- Ghi metadata như count, schema, checksums, min/max và nguồn gốc để kiểm chứng.
+- Transmit only **needed partial state** (`count`, `units`, `revenue`) instead of raw rows when the contract allows.
+- Write large partials to staging/stores and have the coordinator read in chunks.
+- Merge each task into the accumulator **only after its unique acceptance**, never merging every retry.
+- Use **hierarchical multi-tier fan-in** with per-tier manifests when worker counts are huge.
+- Record metadata like counts, schemas, checksums, min/max, and lineage for verification.
 
-**Không gộp dần vào final result có thể được công bố** nếu job còn khả năng thất bại và không có cách rollback/version chính xác.
+**Do not incrementally merge into a publishable final output** while the job can still fail without clean rollback/versioning.
 
-### 14.2. Ước lượng bộ nhớ merge
+### 14.2. Estimating Merge Memory
 
-Nếu có \(K\) nhóm và mỗi nhóm cần \(B\) byte cho key/accumulator/index, bộ nhớ state merge xấp xỉ:
+With \(K\) groups each taking \(B\) bytes for key/accumulator/index, merge state memory is roughly:
 
 \[
 M_{\mathrm{merge}}\approx K\times B + M_{\mathrm{overhead}}
 \]
 
-Đây chỉ là **ước lượng**: với `HashMap`, `TreeMap`, `String`, object headers, GC và buffer, số byte thực khác nhau theo JVM và workload.
+This is only an **estimate**: with `HashMap`, `TreeMap`, `String`, object headers, GC, and buffers, actual byte usage varies by JVM and workload.
 
-Trong trường hợp một SKU cực nóng, vấn đề có thể là **thông lượng cập nhật một key**, không phải tổng số nhóm K. Hãy đo branch contention, lock, I/O và kích thước phần việc thay vì chỉ tăng heap.
+If a single SKU is extremely hot, the bottleneck may be **update throughput on one key** rather than total group count K. Measure branch contention, locks, I/O, and work-unit sizing instead of blindly raising heap.
 
-### 14.3. Backpressure và giới hạn retry
+### 14.3. Backpressure and Retry Bounds
 
-Khi sink hoặc coordinator không xử lý kịp:
+When the sink or coordinator falls behind:
 
-- Giới hạn số kết quả task đang chờ merge.
-- Dùng queue bền vững hoặc staging có quota nếu cần.
-- Điều tiết số task/attempt đồng thời, thay vì tạo retry không giới hạn.
-- Sử dụng backoff và deadline có chủ đích.
-- Không bỏ báo cáo task đã hoàn tất để giảm tải mà vẫn gắn job thành công.
-- Theo dõi log/source retention nếu phải tạm dừng đọc.
+- Cap task results queued for merging.
+- Use durable queues or quota-bounded staging if needed.
+- Throttle concurrent tasks/attempts instead of spawning unbounded retries.
+- Apply intentional backoff and deadlines.
+- Never drop completed task reports to shed load while still marking the job succeeded.
+- Monitor log/source retention if reads must pause.
 
-**Lỗi tính toán không thể sửa chỉ bằng retry**, ví dụ một aggregate đã overflow hoặc source schema sai; phải sửa dữ liệu/quy tắc/kiểu số theo thẩm quyền.
+**Compute errors cannot be fixed by retrying**—for instance, an overflowed aggregate or malformed source schema requires fixing the data, rules, or numeric types under proper authority.
 
-## 15. Kiểm thử completion và các trường hợp lỗi
+## 15. Testing Completion and Failure Modes
 
-### 15.1. Bộ kiểm thử tối thiểu
+### 15.1. Minimum Test Suite
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Không có task trong manifest | Chính sách riêng cho **empty job**, không tự suy luôn thành công |
-| Chưa nhận report nào | `RUNNING`, missing toàn bộ |
-| Đã nhận P0 và P2 nhưng thiếu P1 | Chưa được `prepare/publish` final |
-| P0 được gửi cùng nội dung hai lần | `REPLAY_IGNORED`, không tăng count/revenue |
-| P0 gửi lại với doanh thu khác | `CONFLICTING_PARTITION_RESULT`, không tự chọn |
-| Report từ P9 không nằm trong manifest | `UNEXPECTED_PARTITION` |
-| Report có snapshot khác | `SNAPSHOT_MISMATCH` |
-| Input count trong report không đúng manifest | Không chấp nhận |
-| `accepted+duplicate+invalid+conflict != input` | Báo lỗi đối soát task |
-| Conflict vượt quality policy | Không công bố `SUCCEEDED` |
-| Các partial cộng lại gây overflow | Không công bố số bị wraparound |
-| Có cùng eventId ở hai partition | Dedup toàn cục hoặc xem lại partition strategy |
-| Worker crash giữa chừng | Retry đúng task; không tự tính partial cũ hai lần |
-| Sink ghi một phần rồi lỗi | Không `SUCCEEDED`; khôi phục/atomic publish |
-| Sink đã commit nhưng mất ACK | Đọc lại theo jobId/version, retry idempotent |
-| Coordinator crash trước khi lưu status | Phục hồi manifest/results/commit marker |
-| Attempt cũ gửi output sau khi mất lease | Fencing/token ngăn ghi đè |
-| Backfill cùng kỳ với rule version mới | Publish version mới, không trộn trạng thái |
-| Partial aggregate từ hai đơn vị tiền | Từ chối merge nếu chưa có quy tắc chuyển đổi |
-| Cùng một partition đọc nguồn đổi trong lúc retry | Phát hiện fingerprint/rule mismatch |
+| No tasks in manifest | Dedicated **empty job** policy; never assume automatic success |
+| Zero reports received yet | `RUNNING`, all partitions missing |
+| Received P0 and P2, missing P1 | Blocked from final `prepare/publish` |
+| P0 sent twice with identical content | `REPLAY_IGNORED`, counts/revenue unchanged |
+| P0 resent with differing revenue | `CONFLICTING_PARTITION_RESULT`, never auto-pick |
+| Report from P9 outside manifest | `UNEXPECTED_PARTITION` |
+| Report with wrong snapshot | `SNAPSHOT_MISMATCH` |
+| Report input count disagrees with manifest | Rejected |
+| `accepted+duplicate+invalid+conflict != input` | Fails task reconciliation |
+| Conflicts exceed quality policy | Never publishes `SUCCEEDED` |
+| Merged partials overflow | Never publishes wrapped numbers |
+| Same `eventId` in two partitions | Global dedup or re-evaluate partitioning strategy |
+| Worker crashes mid-task | Retries exact task; old partial never double-counted |
+| Sink fails after partial write | Not `SUCCEEDED`; recovers via atomic publish |
+| Sink committed, ACK lost | Reads back by `jobId/version`; idempotent retry |
+| Coordinator crashes before saving status | Restores manifest/results/commit markers |
+| Stale attempt submits after losing lease | Fencing/token blocks overwrite |
+| Backfill same period with new rule version | Publishes new version; never mixes states |
+| Partial aggregates in two currencies | Rejects merge without explicit conversion rules |
+| Partition source mutates mid-retry | Detects fingerprint/rule mismatch |
 
-### 15.2. Các bất biến cần tự động kiểm tra
+### 15.2. Automated Invariants to Check
 
-**Đầy đủ partition:**
+**Partition completeness:**
 
 \[
 P_{\mathrm{accepted}}=P_{\mathrm{expected}}
 \]
 
-**Đầy đủ phân loại:**
+**Classification completeness:**
 
 \[
 N_{\mathrm{input}}=
@@ -1242,14 +1242,14 @@ N_{\mathrm{invalid}}+
 N_{\mathrm{conflict}}
 \]
 
-**Tổng hợp nhất quán:**
+**Aggregation consistency:**
 
 \[
 \sum_{p}\sum_{sku}Revenue_{p,sku}
 =\sum_{sku}Revenue_{\mathrm{final},sku}
 \]
 
-**Công bố:**
+**Publication:**
 
 ~~~text
 jobStatus == SUCCEEDED
@@ -1258,44 +1258,44 @@ jobStatus == SUCCEEDED
 ⇒ final output version committed and verified
 ~~~
 
-Chiều ngược lại không tự đúng: nhìn thấy một artifact ở sink chưa chắc job đủ coverage hoặc đã được đánh dấu thành công. Cần kiểm tra cả **commit metadata và job status**.
+The converse does not automatically hold: spotting an artifact in the sink does not prove full coverage or job success. Check both **commit metadata and job status**.
 
-### 15.3. Kiểm thử property/differential
+### 15.3. Property / Differential Testing
 
-Với batch nhỏ có thể tạo một **oracle**:
+For small batches, build an **oracle**:
 
-1. Ghép toàn bộ input từ manifest thành một tập nguồn tham chiếu.
-2. Dùng một đường xử lý tuần tự độc lập (validate/dedup/aggregate) theo đúng phạm vi khóa.
-3. So kết quả với fan-in từ nhiều partition.
-4. Đảo thứ tự report, gửi trùng report, giả lập retry; kết quả final **không đổi** nếu dữ liệu và hợp đồng không đổi.
-5. Thử thiếu partition, conflicts, overflow, invalid và sink timeout; đảm bảo không có `SUCCEEDED` sai.
+1. Combine all inputs from the manifest into one reference set.
+2. Run an independent sequential pass (validate/dedup/aggregate) across the full key scope.
+3. Compare against fan-in across multiple partitions.
+4. Permute report arrival order, duplicate reports, and simulate retries; final output **remains invariant** if data and contract stay fixed.
+5. Inject missing partitions, conflicts, overflow, invalid rows, and sink timeouts; confirm no false `SUCCEEDED`.
 
-Lưu ý: **oracle cũng cần đúng chính sách dedup xuyên partition**; nếu bản thân phép gộp có khóa không đúng, hai cách cùng sai vẫn có thể khớp nhau.
+Note: **the oracle itself must implement cross-partition dedup policy properly**; if the merge key itself is wrong, two matching wrong runs can still agree.
 
-## 16. Quan sát vận hành và báo cáo trạng thái
+## 16. Operational Observability and Status Reporting
 
-Một dashboard job nên tách rõ **tiến độ**, **chất lượng**, **đầu ra** và **trạng thái cuối**.
+A job dashboard should separate **progress**, **quality**, **output**, and **terminal status**.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `expected_partition_count` | Số task logic phải hoàn tất |
-| `accepted_partition_count` | Số task logic đã có result được chấp nhận |
-| `missing_partition_count` | Số task chưa qua barrier |
-| `task_attempts_total`, `task_retries_total` | Áp lực retry/worker failure |
-| `duplicate_task_report_count` | Report lặp vì mạng/ACK/retry |
-| `conflicting_result_count` | Cùng partition cho hai kết quả khác nhau |
-| `input_rows`, `accepted_rows`, `invalid_rows` | Phạm vi và chất lượng dữ liệu |
-| `reconciliation_mismatch_count` | Phép đối soát không đạt |
-| `merge_duration_p95`, `fan_in_queue_depth` | Chi phí điều phối/gộp |
-| `staging_bytes`, `staging_age` | Tài nguyên và artifact chưa commit |
-| `publish_attempts`, `publish_conflicts` | Trạng thái ghi output |
-| `job_status`, `job_terminal_reason` | Kết quả công việc với nguyên nhân |
-| `job_elapsed_time`, `critical_path_task` | Thời gian, straggler và tối ưu lịch |
-| `checkpoint_age`, `recovery_duration` | Khả năng khôi phục và độ mới state |
+| `expected_partition_count` | Logical tasks that must finish |
+| `accepted_partition_count` | Logical tasks with accepted results |
+| `missing_partition_count` | Tasks still behind the barrier |
+| `task_attempts_total`, `task_retries_total` | Retry / worker failure pressure |
+| `duplicate_task_report_count` | Duplicate reports from network/ACK/retries |
+| `conflicting_result_count` | Same partition emitting two differing results |
+| `input_rows`, `accepted_rows`, `invalid_rows` | Data scope and quality |
+| `reconciliation_mismatch_count` | Failed reconciliation checks |
+| `merge_duration_p95`, `fan_in_queue_depth` | Coordination/merge cost |
+| `staging_bytes`, `staging_age` | Resources and uncommitted artifacts |
+| `publish_attempts`, `publish_conflicts` | Output write state |
+| `job_status`, `job_terminal_reason` | Job outcome with reason |
+| `job_elapsed_time`, `critical_path_task` | Duration, stragglers, and schedule optimization |
+| `checkpoint_age`, `recovery_duration` | Recoverability and state freshness |
 
-### 16.1. Một bản manifest kết quả cuối
+### 16.1. A Final Result Manifest
 
-Ví dụ metadata có thể công bố sau khi commit:
+Example metadata published after commit:
 
 ~~~json
 {
@@ -1317,92 +1317,92 @@ Ví dụ metadata có thể công bố sau khi commit:
 }
 ~~~
 
-Đây là **ví dụ định dạng**, không phải hợp đồng mặc định của thư viện hay engine nào. Trên hệ thống thật, mỗi trường nên có provenance rõ và dữ liệu nhạy cảm phải được kiểm soát quyền truy cập.
+This is an **example format**, not a default contract of any library or engine. In real systems, every field should have clear provenance and sensitive data must be access-controlled.
 
-### 16.2. Báo cáo cho người vận hành
+### 16.2. Operator Reporting
 
-Thay vì ghi:
+Instead of logging:
 
 > Job finished, all tasks done.
 
-Nên ghi thông tin có thể kiểm chứng:
+Log verifiable details:
 
-> Job `sales-2026-11-01-v1`: đã xác nhận **3/3 partition** của snapshot đã chốt; **11** lần nhận được phân loại thành **7 accepted, 2 duplicate, 2 invalid**; tổng doanh thu accepted **170.000 VND**; quality policy cho phép 2 invalid; kết quả đầu ra phiên bản v1 đã commit và xác minh; trạng thái **SUCCEEDED**.
+> Job `sales-2026-11-01-v1`: verified **3/3 partitions** of frozen snapshot; **11** deliveries classified into **7 accepted, 2 duplicate, 2 invalid**; total accepted revenue **170,000 VND**; quality policy permits 2 invalid; output version v1 committed and verified; status **SUCCEEDED**.
 
-Nếu chỉ mới nhận P0 và P2, phải báo **`RUNNING / missing P1`** kèm tổng tạm, không trá hình thành final.
+If only P0 and P2 arrived, report **`RUNNING / missing P1`** alongside provisional totals—never disguise it as final.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Tất cả thread đã kết thúc tức job thành công.” | Thread có thể fail/cancel; output còn phải verify và commit. |
-| “Nhận đủ 3 message success nghĩa là đủ 3 task.” | Report có thể lặp; phải so đúng tập partition ID. |
-| “Attempt 2 là một task mới.” | Là lần thử khác của cùng task logic. |
-| “Cứ cộng mọi partial từ task retry sẽ có tổng đầy đủ hơn.” | Có thể cộng trùng đóng góp. |
-| “P0 và P2 đã xong nên có thể báo SUCCEEDED khi P1 đang retry.” | Chỉ có partial, phải ghi rõ thiếu P1. |
-| “Đối soát count bằng nhau chứng minh đã đọc đúng tập input.” | Hai tập khác nhau có thể cùng số dòng; cần snapshot/coverage/fingerprint. |
-| “Mỗi task dedup local thì toàn job không thể trùng.” | Key có thể xuất hiện ở nhiều partition nếu route sai. |
-| “Gộp average bằng trung bình các average.” | Cần `(sum,count)` hoặc trọng số tương ứng. |
-| “Gộp p95 bằng trung bình các p95 task.” | Cần dữ liệu gốc hoặc state histogram/sketch có merge hợp lệ. |
-| “Mỗi partial vừa `long` nên tổng job không overflow.” | Fan-in có thể vượt miền số. |
-| “Khi merge xong là ghi SUCCEEDED được.” | Còn phải publish output an toàn và xác minh. |
-| “Ghi file `.done` bất kỳ lúc nào cũng đủ.” | Marker phải tuân thủ giao thức commit và tính đầy đủ artifact. |
-| “Sink mất ACK thì cứ append lại toàn bộ tổng.” | Có thể nhân đôi; cần idempotent snapshot/upsert và readback. |
-| “Checkpoint state tự đảm bảo exactly-once ở mọi sink.” | Cần phối hợp state, offset, transaction/idempotency của sink. |
-| “Streaming vô hạn có một thời điểm tất cả dữ liệu đã xong.” | Chỉ completion theo window/epoch hoặc dừng nguồn có chủ đích. |
-| “Tăng retry sẽ giải quyết mọi vấn đề.” | Overflow, schema sai hoặc kết quả không xác định cần điều tra/sửa. |
+| "All threads finished means job succeeded." | Threads can fail/cancel; output still needs verification and commit. |
+| "Receiving 3 success messages means 3 tasks done." | Reports can repeat; check the exact partition ID set. |
+| "Attempt 2 is a new task." | It is another try of the same logical task. |
+| "Summing every partial from retried tasks gives a fuller total." | It double-counts contributions. |
+| "P0 and P2 finished so report SUCCEEDED while P1 retries." | That is partial only; explicitly flag missing P1. |
+| "Matching reconciliation counts proves exact input read." | Two different datasets can share row count; need snapshots/coverage/fingerprints. |
+| "Local per-task dedup prevents job-wide duplicates." | Keys can span partitions under bad routing. |
+| "Merge averages by averaging averages." | Requires `(sum,count)` or proper weights. |
+| "Merge p95 by averaging task p95s." | Needs raw data or valid mergeable histogram/sketch state. |
+| "Each partial fits in `long` so job total won't overflow." | Fan-in can still exceed numeric bounds. |
+| "Once merged, immediately mark SUCCEEDED." | Output still needs safe publish and verification. |
+| "Writing `.done` at any point suffices." | Markers must obey commit protocol and artifact completeness. |
+| "Sink lost ACK, so append the whole total again." | Can double-count; use idempotent snapshot/upsert and readback. |
+| "Checkpointed state guarantees exactly-once on every sink." | Must coordinate state, offsets, and sink transactions/idempotency. |
+| "Unbounded streaming has a point where all data is done." | Completion applies only per window/epoch or intentional source stop. |
+| "More retries fix everything." | Overflow, bad schemas, or non-determinism need investigation/fixes. |
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt `task attempt`, `partition result`, `stage completion` và `job SUCCEEDED`.
-2. Với manifest `{P0,P1,P2}`, nếu coordinator nhận ba message thành công `P0,P0,P2`, job đã đủ chưa? Vì sao?
-3. Nếu `P1` thất bại ở attempt đầu rồi thành công ở attempt thứ hai, số partition đã hoàn tất tăng bao nhiêu?
-4. Tại sao coordinator phải lưu `snapshotId` và `rulesVersion` cùng partial result?
-5. Nếu P0 có 4 dòng nhưng đọc nhầm 4 dòng khác, kiểm tra `expectedRows=4` có phát hiện được không? Cần thêm gì?
-6. Khi hai attempt của P0 cùng thành công nhưng doanh thu khác nhau, có được chọn attempt mới nhất không?
-7. Với ba partial `P0=45.000`, `P1=45.000`, `P2=80.000` VND, tổng toàn job là bao nhiêu?
-8. Trong bảng thực hành, có 11 input, 7 accepted, 2 duplicate và 2 invalid. Bất biến đối soát là gì?
-9. Nếu job chỉ nhận P0 và P2, có thể báo tổng bao nhiêu và ở trạng thái nào?
-10. Vì sao dùng `Math.addExact` khi gộp partial là cần thiết ngay cả khi từng task đã kiểm tra phép nhân?
-11. Hai task đã tính p95 riêng. Có thể lấy trung bình hai p95 để có p95 toàn job không?
-12. Nếu sink commit thành công nhưng ACK thất lạc, bước tiếp theo an toàn là gì?
-13. Tại sao `SUCCEEDED` nên được ghi **sau** commit/readback đầu ra thay vì ngay sau merge?
-14. Với hai partition có cùng `eventId`, điều kiện nào ngăn một sự kiện bị tính hai lần?
-15. Streaming vô hạn thường dùng ranh giới completion nào thay cho “hết toàn bộ input”?
-16. Khi có hai dòng invalid được chấp nhận theo quality policy, cần thêm điều kiện gì ở production để công bố `SUCCEEDED` trung thực?
-17. Nếu coordinator crash trong lúc `PUBLISHING`, trạng thái hồi phục nên dùng cơ chế nào để không append trùng?
-18. Nêu ít nhất năm chỉ số vận hành giúp biết job đang kẹt do task, merge hay sink.
+1. Distinguish `task attempt`, `partition result`, `stage completion`, and `job SUCCEEDED`.
+2. With manifest `{P0,P1,P2}`, if the coordinator receives three success messages `P0,P0,P2`, is the job complete? Why?
+3. If `P1` fails on attempt 1 and succeeds on attempt 2, how many completed partitions are added?
+4. Why must the coordinator store `snapshotId` and `rulesVersion` with partial results?
+5. If P0 has 4 rows yet wrongly reads 4 different rows, will checking `expectedRows=4` catch it? What else is needed?
+6. When two attempts of P0 succeed with different revenues, can we pick the latest attempt?
+7. Given three partials `P0=45,000`, `P1=45,000`, `P2=80,000` VND, what is the job total?
+8. In the practice table, there are 11 inputs, 7 accepted, 2 duplicate, and 2 invalid. What is the reconciliation invariant?
+9. If the job only received P0 and P2, what total may be shown and under what status?
+10. Why is `Math.addExact` needed during partial merge even when each task checked multiplication?
+11. Two tasks computed local p95. Can you average both p95s for the job p95?
+12. If the sink committed successfully yet ACK was lost, what is the safe next step?
+13. Why should `SUCCEEDED` be written **after** output commit/readback rather than right after merging?
+14. When two partitions share an `eventId`, what prevents an event from being counted twice?
+15. Unbounded streaming typically uses what completion boundaries instead of "end of all input"?
+16. When two invalid rows are allowed by quality policy, what else is needed in production to publish `SUCCEEDED` honestly?
+17. If the coordinator crashes during `PUBLISHING`, how should recovery avoid duplicate appends?
+18. Name at least five operational metrics revealing whether a job is stuck on tasks, merge, or sink.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Attempt** là một lần thử; **partition result** là đầu ra logic của task; **stage completion** cần đủ task của stage; **job SUCCEEDED** còn cần các stage, đối soát và publish theo hợp đồng.
-2. **Chưa.** Tập ID nhận được là `{P0,P2}`; còn thiếu `P1`.
-3. Tăng **1 partition**, không phải 2: cả hai attempt đều thuộc một task logic.
-4. Để không trộn dữ liệu của hai snapshot hoặc hai quy tắc chuẩn hóa/lọc khác nhau; cùng partition ID chưa đủ xác định đầu vào.
-5. **Không.** Cần snapshot/range bất biến, checksum/fingerprint và đối soát coverage, hoặc bằng chứng tương đương.
-6. **Không tự động.** Đây là `CONFLICTING_PARTITION_RESULT`; phải điều tra và tái tính/quyết định theo chính sách.
-7. **170.000 VND**.
-8. **11 = 7 + 2 + 2**, với điều kiện mỗi lần nhận được phân loại đúng một nhánh.
-9. Có thể hiển thị **125.000 VND** dưới dạng **PARTIAL/PROVISIONAL**, kèm `missing P1`; không báo SUCCEEDED.
-10. Vì fan-in của nhiều tổng hợp lệ có thể vượt miền `long`; phép cộng thường không tự ném overflow.
-11. **Không.** Cần merge dữ liệu hoặc histogram/sketch đúng phép gộp.
-12. **Đọc lại trạng thái sink/commit marker theo jobId/version**, rồi retry theo giao thức idempotent nếu cần.
-13. Vì một kết quả merge đúng trong RAM vẫn có thể chưa được ghi hoặc được ghi dở ở sink.
-14. Partition routing theo dedup key, dedup toàn cục hoặc cơ chế đảm bảo duy nhất khác trên phạm vi toàn job.
-15. Theo **checkpoint epoch, micro-batch hoặc event-time window** với lateness policy phù hợp.
-16. Quarantine bền vững, giới hạn lỗi được phê duyệt, báo cáo quality status/count minh bạch và không giấu dữ liệu loại bỏ.
-17. Dùng **RECOVERING**, truy vấn sink theo khóa idempotency/commit marker, khôi phục coordinator state rồi xác nhận trước khi ghi terminal status.
-18. Ví dụ: `missing_partition_count`, `task_retries_total`, `fan_in_queue_depth`, `merge_duration_p95`, `staging_bytes`, `publish_attempts`, `checkpoint_age`, `reconciliation_mismatch_count`.
+1. **Attempt** is one try; **partition result** is the logical output of a task; **stage completion** requires all tasks of that stage; **job SUCCEEDED** also requires downstream stages, reconciliation, and contracted publication.
+2. **No.** Received IDs are `{P0,P2}`; `P1` is still missing.
+3. Adds **1 partition**, not 2: both attempts belong to one logical task.
+4. To avoid mixing data from two snapshots or two normalization/filter rules; matching partition ID alone doesn't prove matching input.
+5. **No.** You need immutable snapshots/ranges, checksums/fingerprints, and coverage reconciliation, or equivalent proof.
+6. **Not automatically.** This is `CONFLICTING_PARTITION_RESULT`; investigate and recompute/resolve per policy.
+7. **170,000 VND**.
+8. **11 = 7 + 2 + 2**, assuming each delivery is classified into one branch.
+9. May display **125,000 VND** as **PARTIAL/PROVISIONAL** with `missing P1`; never report `SUCCEEDED`.
+10. Because fan-in across multiple valid sums can still exceed `long` range; regular addition wraps silently.
+11. **No.** Requires merging raw data or properly mergeable histograms/sketches.
+12. **Read back sink state/commit marker by `jobId/version`**, then retry via idempotent protocol if needed.
+13. Because an accurate merged total in RAM might still be unwritten or half-written at the sink.
+14. Partition routing by dedup key, global dedup, or another job-wide uniqueness guarantee.
+15. **Checkpoint epochs, micro-batches, or event-time windows** with matching lateness policies.
+16. Durable quarantine, approved error caps, transparent quality status/counts, never hiding dropped data.
+17. Transition to **RECOVERING**, query the sink by idempotency key/commit marker, restore coordinator state, and verify before writing terminal status.
+18. E.g., `missing_partition_count`, `task_retries_total`, `fan_in_queue_depth`, `merge_duration_p95`, `staging_bytes`, `publish_attempts`, `checkpoint_age`, `reconciliation_mismatch_count`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Completion không chỉ là hết task:** job chỉ được công bố thành công khi đã có **đủ phạm vi đầu vào, đủ task logic, dữ liệu hợp lệ theo quality policy, merge đúng và output commit**.
-- **Manifest là nền tảng của completeness.** Đếm message không thay được so sánh tập partition ID; số dòng không thay được bằng chứng coverage nguồn.
-- **Retry và speculative execution có thể tạo nhiều report của cùng task.** Chỉ một result logic được đóng góp; result không tương đương phải được xử lý như conflict.
-- **Partial aggregate phải merge đúng ngữ nghĩa**, không đếm trùng; `count/sum` có thể cộng theo khóa với overflow check, còn average/p95/distinct có quy tắc khác.
-- **Kết quả tạm và kết quả cuối phải có trạng thái riêng.** Không công bố partial như final hoặc đánh dấu `SUCCEEDED` trước khi sink đã commit và được xác minh.
-- **Batch, micro-batch, streaming và phân tán** đều cần cơ chế checkpoint/recovery, idempotency, backpressure và giám sát, nhưng ranh giới “hoàn tất” khác nhau.
+- **Completion is more than finishing tasks:** a job is published as succeeded only with **full input coverage, all logical tasks, quality-compliant data, sound merges, and committed outputs**.
+- **Manifests ground completeness.** Counting messages cannot replace comparing partition ID sets; row counts cannot replace source coverage proof.
+- **Retries and speculative execution can emit multiple reports per task.** Only one logical result contributes; non-matching reports must raise conflicts.
+- **Partial aggregates must merge semantically**, never double-counting; `count/sum` add by key with overflow checks, while average/p95/distinct follow different rules.
+- **Provisional and final results need distinct statuses.** Never publish partials as final or mark `SUCCEEDED` before sink commit and verification.
+- **Batch, micro-batch, streaming, and distributed execution** all require checkpoints/recovery, idempotency, backpressure, and monitoring, though their "completion" boundaries differ.
 
-Trong **DATA_PROCESSING**, việc tổng hợp kết quả một batch không hoàn thành chỉ vì tất cả phép `map/filter/groupingBy/reduce` đã trả về. Bảo đảm quan trọng nhất là **mọi phần dữ liệu dự kiến đều đã được xử lý theo cùng hợp đồng, các partial không trùng và kết quả cuối có thể được kiểm chứng, khôi phục và công bố một cách nhất quán**.
+In **DATA_PROCESSING**, aggregating a batch does not finish just because every `map/filter/groupingBy/reduce` call returned. The crucial guarantee is that **every expected slice of data was processed under the same contract, partials never overlap, and the final result can be verified, recovered, and published consistently**.

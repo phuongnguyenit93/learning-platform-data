@@ -1,174 +1,174 @@
-# Phối hợp readiness với warm-up và việc đăng ký backend
+# Coordinating Readiness with Warm-Up and Backend Registration
 
-## 1. Vì sao readiness phải phối hợp với warm-up và đăng ký backend?
+## 1. Why Must Readiness Coordinate with Warm-Up and Backend Registration?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro. Khi triển khai một phiên bản mới, Pod có thể đã được tạo và process đã chạy nhưng ứng dụng vẫn chưa đủ điều kiện nhận request thật. Ứng dụng có thể còn đang nạp cấu hình, tạo connection pool, khởi tạo cache, biên dịch JIT, tải model hoặc đồng bộ dữ liệu ban đầu.
+In module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk. When deploying a new version, Pods may already exist and processes may already be running while the application is still unqualified to handle live requests. It might still be loading config, building connection pools, warming caches, JIT-compiling, loading models, or syncing initial data.
 
-Nếu hệ thống đánh dấu Pod Ready quá sớm, Kubernetes hoặc load balancer có thể gửi traffic vào backend chưa hoàn tất warm-up. Người dùng sẽ gặp latency cao, lỗi timeout, response thiếu dữ liệu hoặc lỗi kết nối. Nếu readiness chỉ chuyển sang Ready sau warm-up nhưng backend registration diễn ra chậm hoặc có cơ chế riêng, cần theo dõi cả hai giai đoạn để biết traffic thực sự đã được phép đi tới backend hay chưa.
+If the system marks a Pod Ready too early, Kubernetes or load balancers can route traffic into a backend before warm-up completes. Users experience high latency, timeouts, incomplete responses, or connection errors. Conversely, if readiness waits until after warm-up yet backend registration is slow or governed by its own mechanism, both stages must be tracked to know whether traffic is genuinely permitted to reach the backend.
 
-**Readiness** cho biết một instance có thể nhận traffic tại thời điểm hiện tại hay không. **Warm-up** chuẩn bị tài nguyên và trạng thái cần thiết để instance xử lý request ổn định. **Backend registration** đưa instance vào danh sách backend của Service, ingress, service mesh hoặc load balancer. Ba việc có quan hệ chặt chẽ nhưng không đồng nghĩa với nhau.
+**Readiness** indicates whether an instance can accept traffic right now. **Warm-up** prepares resources and state so the instance handles requests stably. **Backend registration** adds the instance to the backend list of a Service, ingress, service mesh, or load balancer. All three are closely related, yet none means the same thing.
 
-Bài học này tập trung vào cách phối hợp:
+This lesson focuses on coordinating:
 
-- Khởi động process và hoàn thành warm-up.
-- Công bố trạng thái readiness đúng thời điểm.
-- Đưa Pod vào EndpointSlice hoặc service discovery.
-- Đăng ký target với ingress hoặc cloud load balancer.
-- Chờ backend đạt trạng thái healthy trước khi tăng traffic.
-- Drain và deregister backend khi Pod dừng hoặc cần thay phiên bản.
+- Process startup and warm-up completion.
+- Publishing readiness at the right moment.
+- Adding Pods to `EndpointSlice` or service discovery.
+- Registering targets with ingress or cloud load balancers.
+- Waiting for backends to reach healthy state before ramping traffic.
+- Draining and deregistering backends when Pods stop or versions rotate.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt startup, liveness và readiness probe.
-2. Thiết kế warm-up có giới hạn thời gian và không gây quá tải dependency.
-3. Xác định điều kiện để một Pod được xem là sẵn sàng phục vụ.
-4. Giải thích luồng từ readiness tới EndpointSlice, service mesh và cloud load balancer.
-5. Phát hiện race condition giữa warm-up, readiness và backend registration.
-6. Phối hợp readiness với Rolling Update, Blue-Green và Canary.
-7. Thiết kế drain, deregistration và termination grace period phù hợp.
-8. Theo dõi thời gian warm-up, registration, first request và chất lượng traffic.
-9. Thực hành triển khai Kubernetes có startupProbe, readinessProbe và livenessProbe.
+1. Distinguish startup, liveness, and readiness probes.
+2. Design time-bounded warm-up without overloading dependencies.
+3. Define criteria for when a Pod is considered ready to serve.
+4. Explain the flow from readiness to `EndpointSlice`, service mesh, and cloud load balancers.
+5. Detect race conditions across warm-up, readiness, and backend registration.
+6. Coordinate readiness with Rolling Update, Blue-Green, and Canary.
+7. Design appropriate draining, deregistration, and termination grace periods.
+8. Measure warm-up time, registration delay, first request, and traffic quality.
+9. Practice Kubernetes deployments with `startupProbe`, `readinessProbe`, and `livenessProbe`.
 
-## 2. Phân biệt trạng thái process, readiness và backend health
+## 2. Distinguishing Process State, Readiness, and Backend Health
 
-Một process đang chạy chưa chắc đã xử lý request được. Một Pod Ready cũng chưa chắc đã được mọi tầng định tuyến bên ngoài nhận diện ngay lập tức.
+A running process cannot automatically handle requests. Nor does a Ready Pod immediately register across every external routing tier.
 
-Có thể hình dung vòng đời một backend như sau:
+A backend lifecycle can be pictured as:
 
-| Trạng thái | Ý nghĩa | Có nhận traffic production? |
+| State | Meaning | Receives Production Traffic? |
 |---|---|---|
-| Created | Pod được tạo, container chưa chạy | Không |
-| Starting | Process đang khởi động | Không |
-| Warming | Đang nạp cấu hình, cache, pool hoặc dữ liệu | Không |
-| Ready | Ứng dụng đáp ứng điều kiện nhận request | Có thể bắt đầu được đưa vào routing |
-| Registered | Backend đã được công bố/đăng ký với tầng định tuyến | Chỉ khi health gate của tầng đó cũng đạt |
-| Serving | Backend thực sự nhận và xử lý traffic | Có |
-| Draining | Ngừng nhận request mới, hoàn tất request đang chạy | Không nhận request mới |
-| Terminating | Đang kết thúc process/container | Không |
+| Created | Pod created, container not yet running | No |
+| Starting | Process starting up | No |
+| Warming | Loading config, caches, pools, or data | No |
+| Ready | Application satisfies request-serving criteria | Eligible to enter routing |
+| Registered | Backend announced/registered with routing tier | Only once that tier's health gate also passes |
+| Serving | Backend actively receiving and handling traffic | Yes |
+| Draining | Stopped accepting new requests, finishing in-flight ones | No new requests |
+| Terminating | Shutting down process/container | No |
 
-Trong thực tế, Kubernetes Pod condition Ready, EndpointSlice conditions và target health của cloud load balancer là các trạng thái khác nhau. Chúng có thể hội tụ sau một khoảng thời gian. Không nên suy luận rằng Pod vừa chuyển Ready thì mọi gateway, proxy và load balancer đã lập tức gửi traffic tới nó.
+In practice, Kubernetes Pod `Ready` conditions, `EndpointSlice` conditions, and cloud load balancer target health are distinct states that converge over time. Never assume that because a Pod just flipped Ready, every gateway, proxy, and load balancer instantly sends traffic to it.
 
-### 2.1. Startup probe
+### 2.1. Startup Probe
 
-Startup probe kiểm tra ứng dụng đã hoàn tất giai đoạn khởi động ban đầu hay chưa. Khi startup probe chưa thành công, Kubernetes chưa chạy readiness và liveness probe cho container đó.
+The startup probe checks whether the application completed initial startup. While the startup probe has not succeeded, Kubernetes does not run readiness or liveness probes for that container.
 
-Startup probe phù hợp với ứng dụng có thời gian khởi động dài hoặc biến động, ví dụ:
+Startup probes fit applications with long or variable startup times, such as:
 
-- Nạp cấu hình và secret.
-- Tạo schema/client nội bộ.
-- Nạp model hoặc ruleset.
-- Khởi tạo framework và route.
-- Mở kết nối bắt buộc tới dependency.
-- Thực hiện warm-up ban đầu trước khi process có thể trả lời health endpoint.
+- Loading config and secrets.
+- Building internal schemas/clients.
+- Loading models or rulesets.
+- Initializing frameworks and routes.
+- Opening mandatory dependency connections.
+- Running initial warm-up before the process can even answer health endpoints.
 
-Startup probe giúp tránh việc liveness probe giết process hợp lệ chỉ vì ứng dụng cần nhiều thời gian khởi động. Nó không thay thế readiness: sau khi startup thành công, ứng dụng vẫn có thể chưa sẵn sàng nhận traffic.
+Startup probes prevent liveness from killing valid processes simply because startup takes time. They do not replace readiness: once startup succeeds, the application may still not be ready for traffic.
 
-### 2.2. Readiness probe
+### 2.2. Readiness Probe
 
-Readiness probe kiểm tra ứng dụng có thể phục vụ request mới hay không. Nếu probe thất bại, Pod được đánh dấu NotReady và endpoint tương ứng thường không còn được chọn cho traffic thông thường qua Service.
+Readiness checks whether the app can serve new requests. When it fails, the Pod is marked NotReady and its endpoint is normally excluded from standard Service traffic.
 
-Readiness có thể phụ thuộc vào:
+Readiness may depend on:
 
-- Warm-up bắt buộc đã hoàn tất.
-- Cấu hình và route đã được nạp.
-- Connection pool đã có khả năng phục vụ.
-- Cache bắt buộc đã được khởi tạo hoặc có fallback an toàn.
-- Ứng dụng không ở trạng thái draining.
-- Các dependency tối thiểu cần cho request quan trọng đang khả dụng.
+- Mandatory warm-up completed.
+- Config and routes loaded.
+- Connection pools capable of serving.
+- Mandatory caches initialized or safe fallbacks ready.
+- Application not draining.
+- Minimum dependencies required for critical requests available.
 
-Readiness không nên là một bài kiểm tra sâu gọi đồng bộ tất cả hệ thống bên ngoài mỗi vài giây. Một dependency chập chờn có thể khiến toàn bộ Pod đồng loạt NotReady, làm traffic dồn vào số Pod còn lại và tạo sự cố dây chuyền. Hãy kiểm tra các điều kiện cục bộ nhanh, có timeout ngắn và chỉ kiểm tra dependency thực sự quyết định khả năng phục vụ.
+Readiness should not synchronously query every external system every few seconds. A flaky dependency can flip all Pods NotReady at once, concentrating traffic onto remaining Pods and causing cascading failures. Check fast local conditions with short timeouts and only dependencies that truly govern serving capability.
 
-### 2.3. Liveness probe
+### 2.3. Liveness Probe
 
-Liveness probe kiểm tra process có còn hoạt động đúng mức tối thiểu hay không. Nếu thất bại liên tiếp theo ngưỡng cấu hình, kubelet có thể restart container.
+Liveness checks whether the process remains minimally functional. Upon consecutive failures reaching the threshold, kubelet may restart the container.
 
-Liveness không nên phụ thuộc vào database, cache hoặc API bên ngoài. Nếu database ngừng hoạt động, việc restart mọi Pod vì liveness thất bại có thể làm tình hình tệ hơn và không sửa được nguyên nhân.
+Liveness should not depend on databases, caches, or external APIs. If the database goes down, restarting every Pod over liveness failures worsens the outage without fixing the root cause.
 
-Một cách phân chia thường dùng:
+A common split:
 
-- Startup: ứng dụng đã khởi động xong phần bắt buộc chưa?
-- Readiness: ứng dụng có thể nhận request mới lúc này không?
-- Liveness: process có bị kẹt hoặc không thể tự phục hồi không?
+- Startup: has the app finished mandatory startup?
+- Readiness: can the app accept new requests right now?
+- Liveness: is the process stuck or unable to self-recover?
 
-### 2.4. Không dùng chung một endpoint cho mọi probe một cách máy móc
+### 2.4. Do Not Mechanically Share One Endpoint for Every Probe
 
-Một endpoint /health tổng quát có thể khiến readiness và liveness có semantics khác nhau nhưng lại trả cùng kết quả. Ví dụ database lỗi làm /health trả 500; nếu liveness dùng endpoint đó, Kubernetes restart Pod liên tục dù process vẫn khỏe.
+A generic `/health` endpoint can force readiness and liveness—despite different semantics—to return identical results. For example, a database error makes `/health` return 500; if liveness uses it, Kubernetes restarts Pods repeatedly even though processes are healthy.
 
-Nên định nghĩa endpoint hoặc handler riêng, hoặc ít nhất phân tách logic theo loại probe. Tên endpoint không quan trọng bằng hợp đồng rõ ràng và hành vi đúng.
+Define separate endpoints or handlers, or at least separate logic per probe type. Exact names matter less than explicit contracts and correct behavior.
 
-## 3. Warm-up gồm những công việc gì?
+## 3. What Work Belongs in Warm-Up?
 
-Warm-up là các bước chuẩn bị để giảm chi phí hoặc lỗi của những request đầu tiên. Không phải mọi công việc khởi tạo đều cần hoàn thành trước khi Ready. Hãy phân biệt công việc bắt buộc với công việc có thể diễn ra nền sau khi đã bắt đầu phục vụ.
+Warm-up comprises preparatory steps reducing first-request cost or errors. Not every initialization step must finish before Ready. Separate mandatory tasks from background tasks that can run after serving begins.
 
-### 3.1. Cấu hình và metadata
+### 3.1. Configuration and Metadata
 
-Các việc có thể cần trước readiness:
+Items potentially needed before readiness:
 
-- Đọc cấu hình đã được validate.
-- Lấy secret và chứng thư cần thiết.
-- Nạp route, feature flag và policy.
-- Nạp danh sách tenant hoặc metadata cần thiết.
-- Kiểm tra cấu hình release và compatibility.
-- Khởi tạo client cho dịch vụ nội bộ.
+- Reading validated configuration.
+- Fetching required secrets and certificates.
+- Loading routes, feature flags, and policies.
+- Loading tenant lists or required metadata.
+- Checking release compatibility settings.
+- Initializing internal service clients.
 
-Nếu cấu hình không hợp lệ hoặc thiếu secret bắt buộc, ứng dụng nên ở NotReady và phát cảnh báo rõ ràng. Không nên báo Ready rồi để request thật phát hiện lỗi cấu hình.
+If config is invalid or mandatory secrets are missing, the app should stay NotReady and emit clear alerts. Do not report Ready and let live user requests discover bad config.
 
-### 3.2. Connection pool
+### 3.2. Connection Pools
 
-Ứng dụng có thể tạo pool cho database, Redis, broker hoặc HTTP client. Warm-up có thể:
+Apps may build pools for databases, Redis, brokers, or HTTP clients. Warm-up can:
 
-- Tạo một số kết nối ban đầu.
-- Kiểm tra authentication và TLS.
-- Xác nhận connection có thể thực hiện truy vấn nhẹ.
-- Khởi tạo prepared statement hoặc client metadata.
-- Xác định pool size và timeout phù hợp.
+- Open an initial set of connections.
+- Verify authentication and TLS.
+- Confirm connections can execute lightweight checks.
+- Initialize prepared statements or client metadata.
+- Apply appropriate pool sizes and timeouts.
 
-Không nên mở đồng loạt hàng trăm kết nối từ tất cả Pod mới cùng lúc. Khi Rolling Update hoặc scale-out, một đợt warm-up có thể tạo connection storm lên database. Cần giới hạn pool khởi tạo, stagger Pod hoặc dùng connection proxy.
+Avoid opening hundreds of connections from all new Pods simultaneously. During Rolling Updates or scale-outs, synchronized warm-up can trigger a database connection storm. Cap initial pool sizes, stagger Pods, or use connection proxies.
 
-### 3.3. Cache và dữ liệu tham chiếu
+### 3.3. Caches and Reference Data
 
-Cache warm-up có thể tải:
+Cache warm-up may load:
 
-- Cấu hình sản phẩm.
-- Bảng giá hoặc danh mục.
-- Policy và quyền.
-- Metadata tenant.
-- Lookup table thường dùng.
-- Route hoặc mapping cần cho request.
+- Product configurations.
+- Pricing tables or catalogs.
+- Policies and permissions.
+- Tenant metadata.
+- Frequently accessed lookup tables.
+- Routes or mappings needed for requests.
 
-Cần xác định cache nào là bắt buộc. Nếu cache có thể miss và fallback an toàn về database, Pod có thể Ready trước khi toàn bộ cache được làm nóng. Nếu một bảng policy cần thiết cho mọi request chưa có, Pod phải tiếp tục NotReady.
+Identify which caches are mandatory. If a cache can miss and fall back safely to the database, Pods can turn Ready before the entire cache warms. If an essential policy table required by every request is missing, Pods must remain NotReady.
 
-Warm-up cache có thể gây tải đọc lớn. Dùng batch, rate limit, jitter, TTL phù hợp và giới hạn số key nạp. Tránh để tất cả replica cùng tải toàn bộ cache tại cùng thời điểm.
+Cache warm-up can generate heavy read load. Use batching, rate limits, jitter, appropriate TTLs, and bounded key counts. Avoid having every replica load the entire cache at the exact same instant.
 
-### 3.4. Runtime, JIT và model
+### 3.4. Runtime, JIT, and Models
 
-Một số runtime cần thời gian biên dịch JIT, load class, tạo thread pool hoặc khởi tạo serializer. Dịch vụ AI hoặc phân tích có thể cần nạp model vào RAM/GPU.
+Some runtimes need time for JIT compilation, class loading, thread pool creation, or serializer setup. AI or analytics services may load models into RAM/GPU.
 
-Có thể dùng synthetic request hoặc warm-up route nội bộ để kích hoạt code path phổ biến. Tuy nhiên, synthetic request phải:
+Internal warm-up routes or synthetic requests can exercise hot code paths. However, internal warm-up requests must:
 
-- Không tạo side effect nghiệp vụ.
-- Dùng dữ liệu test an toàn.
-- Không gửi thông báo hoặc thanh toán thật.
-- Có timeout và giới hạn tải.
-- Không làm tăng metric nghiệp vụ như giao dịch thành công.
+- Produce zero business side effects.
+- Use safe test data.
+- Never send real notifications or payments.
+- Enforce timeouts and load limits.
+- Not inflate business metrics such as successful transactions.
 
-Nếu warm-up cần nhiều phút, hãy đo p50/p95/p99 và xác định thời gian tối đa. Không dùng một delay cố định dài thay cho tín hiệu hoàn tất thực tế.
+If warm-up takes several minutes, measure p50/p95/p99 and determine upper bounds. Never rely on a long fixed sleep instead of real completion signals.
 
-### 3.5. Công việc có thể chạy sau readiness
+### 3.5. Work That Can Run After Readiness
 
-Một số cache ít dùng, báo cáo nền hoặc dữ liệu không thiết yếu có thể được nạp sau khi Pod đã Ready. Trong trường hợp đó, request phải có fallback và hệ thống cần theo dõi cache hit, miss và latency.
+Rarely used caches, background reports, or non-essential data can load after the Pod becomes Ready. In those cases, requests need fallbacks and the system must monitor cache hits, misses, and latency.
 
-Quy tắc quyết định:
+Decision rule:
 
-- Nếu thiếu tài nguyên làm request có thể sai hoặc thất bại, giữ NotReady.
-- Nếu thiếu tài nguyên chỉ làm request chậm nhưng vẫn có fallback an toàn, có thể phục vụ và tiếp tục warm-up nền.
-- Nếu warm-up nền tạo tải đáng kể, giới hạn tốc độ và tránh cạnh tranh với traffic thật.
+- If missing a resource causes requests to fail or return wrong results, hold NotReady.
+- If missing a resource only slows requests while safe fallbacks exist, serve and continue background warm-up.
+- If background warm-up creates significant load, rate-limit it to avoid competing with live traffic.
 
-## 4. Thiết kế trạng thái warm-up rõ ràng
+## 4. Designing Explicit Warm-Up State
 
-Ứng dụng nên quản lý trạng thái khởi tạo bằng một state machine đơn giản thay vì dựa vào thời gian ngủ cố định.
+Applications should manage initialization via a simple state machine rather than fixed sleeps.
 
-Ví dụ:
+Example:
 
 ~~~text
 INIT
@@ -179,25 +179,25 @@ INIT
   -> DRAINING
   -> STOPPED
 
-Bất kỳ bước bắt buộc nào thất bại:
+If any mandatory step fails:
   -> FAILED
 ~~~
 
-Mỗi bước cần có:
+Each step requires:
 
-- Điều kiện bắt đầu và kết thúc.
-- Timeout.
-- Số lần retry và backoff.
-- Phân loại lỗi retryable/non-retryable.
-- Metric thời gian thực hiện.
-- Log có release ID và tên bước.
-- Hành vi khi quá thời hạn warm-up.
+- Start and completion criteria.
+- Timeouts.
+- Retry counts and backoff.
+- Classification of retryable vs. non-retryable errors.
+- Duration metrics.
+- Logs carrying release ID and step name.
+- Behavior when warm-up exceeds its deadline.
 
-Không để warm-up retry vô hạn. Nếu cấu hình sai hoặc credential không hợp lệ, retry liên tục chỉ làm tăng tải và che khuất lỗi. Hãy phân biệt lỗi tạm thời với lỗi cần can thiệp.
+Do not let warm-up retry infinitely. If config is wrong or credentials are invalid, endless retries add load and obscure errors. Separate transient faults from errors needing intervention.
 
-### 4.1. Readiness chỉ chuyển true khi điều kiện bắt buộc đạt
+### 4.1. Readiness Flips True Only When Mandatory Conditions Pass
 
-Endpoint readiness nên trả kết quả dựa trên trạng thái ứng dụng, ví dụ:
+Readiness endpoints should return state derived from application status, for example:
 
 ~~~text
 ready =
@@ -209,23 +209,23 @@ ready =
   AND NOT fatal_error
 ~~~
 
-Đây là logic minh họa. Mỗi dịch vụ phải chọn điều kiện dựa trên request path thực tế. Không đưa mọi dependency tùy chọn vào biểu thức readiness.
+This is illustrative logic. Every service chooses conditions matching its real request paths. Do not stuff optional dependencies into the readiness expression.
 
-### 4.2. Readiness phải phản ánh trạng thái hiện tại
+### 4.2. Readiness Must Reflect Current State
 
-Một Pod đã Ready có thể mất khả năng phục vụ sau đó, ví dụ session store không còn truy cập được hoặc pool cạn kiệt. Readiness cần có cách chuyển về false khi ứng dụng không thể nhận request mới an toàn.
+A Ready Pod can lose serving capability later—for instance, if a session store becomes unreachable or pools saturate. Readiness must be able to revert to false when the app cannot safely take new requests.
 
-Tuy nhiên, readiness không nên flap vì một lỗi ngắn hoặc một request chậm. Cần dùng timeout, failure threshold, hysteresis hoặc circuit breaker để tránh thay đổi endpoint liên tục.
+Still, readiness must not flap on brief errors or slow requests. Use timeouts, failure thresholds, hysteresis, or circuit breakers to prevent continuous endpoint churn.
 
-### 4.3. Warm-up idempotent và có thể tiếp tục
+### 4.3. Idempotent and Resumable Warm-Up
 
-Nếu container restart giữa warm-up, ứng dụng cần biết bước nào phải chạy lại. Công việc warm-up nên idempotent hoặc có checkpoint. Không tạo tài nguyên trùng lặp, không chạy migration database không kiểm soát và không thực hiện side effect nghiệp vụ.
+If a container restarts mid-warm-up, the app must know which steps to rerun. Warm-up tasks should be idempotent or checkpointed. Avoid duplicating resources, running uncontrolled database migrations, or causing business side effects.
 
-Migration database nên được quản lý như một bước release riêng với concurrency control; không coi readiness warm-up là nơi chạy migration nặng từ mọi replica.
+Database migrations belong in dedicated release steps with concurrency control; never run heavy migrations from every replica during readiness warm-up.
 
-## 5. Từ readiness tới backend registration
+## 5. From Readiness to Backend Registration
 
-Khi ứng dụng chuyển Ready, các thành phần điều phối cần cập nhật danh sách backend. Luồng điển hình trên Kubernetes:
+Once an application turns Ready, orchestration tiers update backend lists. Typical Kubernetes flow:
 
 ~~~mermaid
 flowchart TD
@@ -240,64 +240,64 @@ flowchart TD
     I --> J["Traffic gradually reaches backend"]
 ~~~
 
-Luồng thực tế có thể khác tùy CNI, ingress controller, service mesh và cloud provider. Một số load balancer đăng ký node rồi route tới NodePort; một số đăng ký trực tiếp Pod IP. Có hệ thống dùng controller riêng để đồng bộ target group. Hãy xác minh đúng datapath của cluster.
+Actual flows vary across CNIs, ingress controllers, service meshes, and cloud providers. Some load balancers register nodes and route to NodePorts; others register Pod IPs directly. Some use dedicated controllers to sync target groups. Verify your cluster's exact datapath.
 
 ### 5.1. EndpointSlice
 
-Kubernetes dùng EndpointSlice để biểu diễn các endpoint của Service. Endpoint được cập nhật dựa trên Pod và Service selector cùng trạng thái liên quan. Readiness thường ảnh hưởng tới điều kiện ready của endpoint, giúp loại Pod chưa sẵn sàng khỏi traffic thông thường.
+Kubernetes uses `EndpointSlice` to represent Service endpoints. Endpoints update based on Pods, Service selectors, and related states. Readiness typically controls endpoint `ready` conditions, omitting unready Pods from normal traffic.
 
-Các controller và data plane cần thời gian để quan sát thay đổi. Trong khoảng hội tụ, có thể tồn tại một khoảng trễ giữa thời điểm Pod Ready và thời điểm mọi node/proxy đã cập nhật endpoint.
+Controllers and data planes take time to observe updates. During convergence, a lag exists between Pod Ready and every node/proxy updating its endpoints.
 
-Nếu Service cấu hình publishNotReadyAddresses, hành vi công bố endpoint có thể khác. Không bật tùy chọn này cho traffic production thông thường nếu chưa hiểu tác động.
+If a Service configures `publishNotReadyAddresses`, endpoint publication behaves differently. Do not enable this option for standard production traffic without understanding its impact.
 
-### 5.2. Ingress và service mesh
+### 5.2. Ingress and Service Mesh
 
-Ingress controller hoặc service mesh có thể theo dõi EndpointSlice hoặc nguồn discovery khác để cập nhật upstream. Quá trình này có thể gồm:
+Ingress controllers or service meshes watch `EndpointSlice` or other discovery sources to update upstreams. Steps may include:
 
-- Nhận thay đổi endpoint.
-- Cập nhật route/cluster.
-- Kiểm tra endpoint.
-- Đồng bộ cấu hình tới proxy.
-- Giữ hoặc đóng connection pool cũ.
+- Receiving endpoint changes.
+- Updating routes/clusters.
+- Checking endpoints.
+- Syncing config to proxies.
+- Retaining or closing old connection pools.
 
-Một Pod đã Ready nhưng proxy chưa cập nhật có thể chưa nhận traffic. Ngược lại, nếu proxy giữ endpoint cũ quá lâu, request có thể còn đi tới Pod đang drain. Cần theo dõi trạng thái endpoint và backend thực tế, không chỉ đọc Pod condition.
+A Pod already Ready whose proxy has not updated yet receives no traffic. Conversely, proxies holding stale endpoints too long can keep sending requests to draining Pods. Monitor actual endpoint and backend states rather than reading Pod conditions alone.
 
-### 5.3. Cloud load balancer
+### 5.3. Cloud Load Balancers
 
-Cloud load balancer có thể cần đăng ký target, đợi health check thành công rồi mới gửi traffic. Quá trình có thể gồm:
+Cloud load balancers may need to register targets and wait for health checks to pass before forwarding traffic:
 
-1. Controller phát hiện Pod/Node mới.
-2. Target được đăng ký vào target group.
-3. Health check được gửi từ load balancer.
-4. Target đạt ngưỡng healthy.
-5. Target được đưa vào pool nhận traffic.
+1. Controller detects new Pod/Node.
+2. Target registers into target group.
+3. Load balancer sends health checks.
+4. Target passes healthy threshold.
+5. Target enters the serving traffic pool.
 
-Thời gian này phụ thuộc provider, loại target, interval, timeout, healthy threshold và cấu hình health check. Một target được đăng ký chưa có nghĩa là healthy. Một target healthy ở LB cũng chưa chứng minh mọi route nghiệp vụ đều hoạt động đúng.
+Duration depends on provider, target type, interval, timeout, healthy threshold, and health check config. Registered does not equal healthy. Healthy at the LB also does not prove every business route works.
 
-### 5.4. Backend registration có thể là một readiness gate bổ sung
+### 5.4. Backend Registration as an Additional Readiness Gate
 
-Trong một số kiến trúc, Pod Ready là điều kiện để bắt đầu đăng ký backend, nhưng yêu cầu thực tế là chỉ phục vụ sau khi cloud LB hoặc service mesh xác nhận target healthy. Có thể cần custom readiness gate hoặc controller cập nhật condition để Pod chỉ được xem là available sau khi registration hoàn tất.
+In some architectures, Pod Ready triggers backend registration, yet actual requirements demand serving only after cloud LBs or service meshes confirm target health. A custom readiness gate or controller can update conditions so Pods count as available only after registration completes.
 
-Readiness gate chỉ có tác dụng nếu một controller thực sự cập nhật condition tương ứng. Kubernetes không tự động biết target đã healthy ở cloud load balancer chỉ từ tên condition tùy chỉnh.
+Readiness gates work only if a controller actually updates the condition. Kubernetes cannot infer cloud LB target health from a custom condition name alone.
 
-Không nên tạo vòng phụ thuộc: readiness đợi LB đăng ký, trong khi LB chỉ đăng ký Pod Ready. Thiết kế cần xác định rõ sự kiện nào khởi tạo registration và sự kiện nào cho phép traffic.
+Avoid circular dependencies: readiness waiting on LB registration while the LB registers only Ready Pods. Designs must clearly specify which event triggers registration and which admits traffic.
 
-## 6. Phân biệt Pod Ready, endpoint ready và target healthy
+## 6. Distinguishing Pod Ready, Endpoint Ready, and Target Healthy
 
-| Trạng thái | Ai xác định? | Điều gì được chứng minh? | Điều gì chưa được chứng minh? |
+| State | Who Determines It? | What Is Proven? | What Is Not Yet Proven? |
 |---|---|---|---|
-| Container running | Kubelet/runtime | Process đã chạy | Ứng dụng có thể phục vụ |
-| Startup succeeded | Startup probe | Khởi động ban đầu hoàn tất theo endpoint | Warm-up tùy chọn hoặc backend registration đã xong |
-| Pod Ready | Kubelet và các readiness conditions | Pod đáp ứng readiness contract | Mọi proxy/LB đã cập nhật |
-| EndpointSlice ready | EndpointSlice controller | Endpoint đủ điều kiện cho routing thông thường | Cloud LB target đã healthy |
-| LB target healthy | Load balancer | Health check của LB thành công | Luồng nghiệp vụ end-to-end không lỗi |
-| Serving verified | Synthetic/real traffic và telemetry | Backend thực sự xử lý traffic theo tiêu chí | Mọi edge case đã được kiểm chứng |
+| Container running | Kubelet/runtime | Process is running | App can serve requests |
+| Startup succeeded | Startup probe | Initial startup complete per endpoint | Optional warm-up or backend registration done |
+| Pod Ready | Kubelet and readiness conditions | Pod meets readiness contract | All proxies/LBs updated |
+| `EndpointSlice` ready | EndpointSlice controller | Endpoint eligible for normal routing | Cloud LB target is healthy |
+| LB target healthy | Load balancer | LB health check succeeded | End-to-end business flows work |
+| Serving verified | Synthetic/real traffic and telemetry | Backend actively handles traffic per criteria | All edge cases validated |
 
-Một release gate tốt kết hợp các tín hiệu cần thiết. Ví dụ: Pod Ready, EndpointSlice có endpoint, LB target healthy, synthetic request thành công và error rate trong ngưỡng.
+A solid release gate combines required signals: Pod Ready, `EndpointSlice` populated, LB target healthy, synthetic requests passing, and error rates within limits.
 
-## 7. Cấu hình probe trên Kubernetes
+## 7. Configuring Probes in Kubernetes
 
-Ví dụ Deployment sau tách startup, readiness và liveness. Các endpoint giả định do ứng dụng triển khai.
+The Deployment example below separates startup, readiness, and liveness. Endpoints are assumed to be implemented by the app.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -352,23 +352,23 @@ spec:
             failureThreshold: 3
 ~~~
 
-Các con số chỉ là ví dụ. Startup probe ở đây cho phép tối đa khoảng 5 phút theo chu kỳ và failure threshold, cộng thời gian timeout/độ trễ scheduling. Hãy tính budget dựa trên phân phối warm-up thực tế, không sao chép cấu hình mẫu.
+Numbers are examples. Here the startup probe allows up to roughly 5 minutes from period and failure threshold, plus timeout/scheduling delays. Calculate budgets from measured warm-up distributions rather than copying sample configs.
 
-### 7.1. Ý nghĩa minReadySeconds
+### 7.1. Meaning of `minReadySeconds`
 
-minReadySeconds yêu cầu Pod phải duy trì trạng thái Ready trong một khoảng thời gian trước khi Deployment tính Pod là Available. Nó giúp tránh promote một Pod vừa chạm Ready nhưng nhanh chóng mất readiness.
+`minReadySeconds` requires a Pod to stay Ready for a configured duration before the Deployment marks it `Available`. It avoids promoting a Pod that briefly flips Ready then loses readiness immediately.
 
-minReadySeconds không thực hiện warm-up và không đợi cloud load balancer healthy nếu condition đó chưa được tích hợp vào readiness. Nó chỉ dựa trên trạng thái Ready mà controller quan sát.
+`minReadySeconds` does not perform warm-up and does not wait for cloud LBs to become healthy unless that condition is wired into readiness. It inspects only the Ready state observed by the controller.
 
-### 7.2. Ý nghĩa progressDeadlineSeconds
+### 7.2. Meaning of `progressDeadlineSeconds`
 
-progressDeadlineSeconds xác định khoảng thời gian Deployment chờ rollout tiến triển trước khi báo ProgressDeadlineExceeded. Đây là tín hiệu để operator hoặc automation điều tra; bản thân Deployment không tự rollback ứng dụng chỉ vì deadline này hết.
+`progressDeadlineSeconds` defines how long the Deployment waits for rollout progress before reporting `ProgressDeadlineExceeded`. This signals operators or automation to investigate; Deployment itself does not auto-rollback simply because the deadline expired.
 
-Hãy đặt deadline đủ lớn cho startup, warm-up, registration và rollout nhưng không quá dài để che một release bị kẹt.
+Set the deadline long enough to cover startup, warm-up, registration, and rollout, yet short enough not to hide a wedged release.
 
-### 7.3. Readiness gate tùy chỉnh
+### 7.3. Custom Readiness Gates
 
-Nếu cần chờ một controller bên ngoài xác nhận điều kiện, có thể khai báo readinessGates:
+When waiting on an external controller condition, declare `readinessGates`:
 
 ~~~yaml
 spec:
@@ -376,185 +376,185 @@ spec:
     - conditionType: networking.example.com/target-healthy
 ~~~
 
-Đây là ví dụ tên condition tùy chỉnh. Một controller cần cập nhật condition này khi target registration/health đã đạt. Nếu không có controller, condition sẽ không tự chuyển true và Pod có thể bị giữ NotReady.
+This is an illustrative custom condition name. A controller must update this condition once target registration/health succeeds. Without a controller, the condition never turns true and Pods stay stuck NotReady.
 
-Dùng readiness gate khi có integration rõ ràng và cần điều kiện đó để bảo đảm an toàn. Tránh thêm condition chỉ để phản ánh trạng thái không cần thiết hoặc không có owner.
+Use readiness gates when clear integration exists and safety requires that condition. Avoid adding conditions without owners or real necessity.
 
-## 8. Phối hợp warm-up với Rolling Update
+## 8. Coordinating Warm-Up with Rolling Updates
 
-Rolling Update tạo Pod mới trước hoặc trong khi Pod cũ được giảm theo chiến lược maxSurge/maxUnavailable. Readiness quyết định Pod mới có được tính là sẵn sàng và tham gia Service hay không.
+Rolling Updates create new Pods ahead of or alongside reducing old Pods per `maxSurge`/`maxUnavailable`. Readiness decides whether new Pods count as ready and join the Service.
 
-Một trình tự phù hợp:
+A typical sequence:
 
-1. Tạo Pod candidate.
-2. Startup probe chờ process hoàn tất khởi động ban đầu.
-3. Ứng dụng chạy warm-up bắt buộc.
-4. Readiness chuyển true.
-5. EndpointSlice và các proxy cập nhật endpoint.
-6. Cloud LB hoặc ingress đăng ký và health check target nếu cần.
-7. Target nhận traffic.
-8. Deployment chờ minReadySeconds và tiếp tục rollout.
-9. Pod cũ được drain theo termination flow.
+1. Create candidate Pod.
+2. Startup probe waits for initial process startup.
+3. Application runs mandatory warm-up.
+4. Readiness turns true.
+5. `EndpointSlice` and proxies update endpoints.
+6. Cloud LB or ingress registers and health-checks the target if needed.
+7. Target receives traffic.
+8. Deployment waits `minReadySeconds` and continues rollout.
+9. Old Pods drain per termination flow.
 
-Nếu maxSurge quá thấp, rollout có thể chậm khi warm-up mất nhiều thời gian. Nếu maxSurge quá cao, nhiều Pod mới cùng warm-up có thể tạo tải lớn lên database, Redis hoặc broker. Cần tính capacity cho cả traffic thật và warm-up.
+If `maxSurge` is too low, rollouts drag when warm-up takes long. If `maxSurge` is too high, multiple Pods warming up simultaneously can overload databases, Redis, or brokers. Budget capacity for both live traffic and warm-up.
 
-### 8.1. Giữ đủ capacity trong lúc warm-up
+### 8.1. Maintaining Capacity During Warm-Up
 
-Ví dụ có 6 replica, mỗi Pod mới cần 90 giây để nạp cache. Nếu tạo nhiều Pod cùng lúc, hệ thống cache có thể bị quá tải. Có thể:
+Suppose 6 replicas exist and each new Pod takes 90 seconds to load caches. Spawning too many Pods together can overwhelm caches. Options:
 
-- Giới hạn maxSurge.
-- Giới hạn số warm-up đồng thời bằng semaphore hoặc queue.
-- Nạp cache theo batch và có rate limit.
-- Dùng cache dùng chung đã được prewarm.
-- Chia warm-up theo shard hoặc tenant.
-- Đo connection pool và database load.
+- Cap `maxSurge`.
+- Limit concurrent warm-ups via semaphores or queues.
+- Load caches in rate-limited batches.
+- Share prewarmed caches.
+- Partition warm-up by shard or tenant.
+- Monitor connection pools and database load.
 
-Không giảm maxUnavailable về 0 rồi giả định hệ thống tự đủ capacity. Nếu resource quota hoặc node capacity không đủ để chạy surge Pod, rollout có thể Pending.
+Do not set `maxUnavailable` to 0 and assume capacity automatically holds. If resource quotas or node capacity cannot fit surge Pods, rollouts stall in `Pending`.
 
-### 8.2. Readiness flapping
+### 8.2. Readiness Flapping
 
-Nếu readiness chuyển Ready rồi NotReady liên tục do warm-up cache bị eviction hoặc dependency chập chờn, Deployment có thể không tiến triển và traffic dao động.
+If readiness toggles Ready and NotReady due to cache evictions during warm-up or flaky dependencies, Deployments can stall while traffic oscillates.
 
-Cần xác định readiness phản ánh điều kiện bắt buộc nào, đặt ngưỡng và hysteresis phù hợp, đồng thời tránh phụ thuộc vào metric nhiễu. Với cache có thể miss an toàn, không nên làm Pod NotReady chỉ vì hit ratio giảm trong một khoảng ngắn.
+Specify which mandatory conditions readiness reflects, set proper thresholds and hysteresis, and avoid noisy metrics. For caches that can miss safely, do not turn Pods NotReady merely on transient hit-ratio dips.
 
-## 9. Phối hợp với Blue-Green và Canary
+## 9. Coordinating with Blue-Green and Canary
 
 ### 9.1. Blue-Green
 
-Trong Blue-Green, pool Green cần hoàn tất warm-up và được xác nhận healthy trước khi chuyển traffic. Một quy trình:
+In Blue-Green, the Green pool must complete warm-up and pass health checks before shifting traffic:
 
-1. Deploy Green song song Blue.
-2. Giữ Green NotReady trong khi warm-up bắt buộc.
-3. Xác minh Pod Ready và EndpointSlice.
-4. Chờ ingress/cloud LB đăng ký target và health check đạt.
-5. Chạy synthetic request qua đúng đường routing production.
-6. Chuyển một phần hoặc toàn bộ traffic sang Green.
-7. Theo dõi error rate, latency và business metric.
-8. Giữ Blue trong cửa sổ rollback và drain trước khi dừng.
+1. Deploy Green alongside Blue.
+2. Keep Green NotReady during mandatory warm-up.
+3. Verify Pod Ready and `EndpointSlice`.
+4. Wait for ingress/cloud LB target registration and passing health checks.
+5. Run synthetic requests over the real production routing path.
+6. Shift partial or full traffic to Green.
+7. Monitor error rates, latency, and business metrics.
+8. Keep Blue through the rollback window and drain before stopping.
 
-Nếu đổi selector của Service ngay khi Green mới Ready, cần hiểu việc EndpointSlice và proxy cập nhật có độ trễ. Không nên xóa Blue trước khi xác nhận Green thực sự nhận traffic và có thể phục vụ.
+If switching Service selectors immediately when Green turns Ready, account for `EndpointSlice` and proxy propagation delays. Do not delete Blue before proving Green actually receives and serves traffic.
 
 ### 9.2. Canary
 
-Canary cần candidate đã warm-up trước khi nhận traffic thử nghiệm. Nếu 1% traffic đầu tiên rơi vào cache lạnh hoặc JIT chưa hoàn tất, metric có thể phản ánh cold start thay vì chất lượng bản phát hành.
+Canary requires candidates to warm up before receiving experimental traffic. If the initial 1% hits cold caches or unfinished JIT, metrics reflect cold starts instead of release quality.
 
-Có thể dùng hai pha:
+Use two phases:
 
-- **Warm-up phase:** candidate chưa nhận traffic user; synthetic traffic nội bộ kích hoạt các code path an toàn.
-- **Canary phase:** candidate nhận một tỷ lệ traffic thật có kiểm soát.
+- **Warm-up phase:** candidate receives zero user traffic; internal synthetic traffic safely exercises code paths.
+- **Canary phase:** candidate receives a controlled fraction of real traffic.
 
-Synthetic traffic phải tách khỏi metric business và không tạo side effect. Khi mở canary, cần kiểm tra backend health và warm-up state của từng Pod, không chỉ một Pod đại diện.
+Synthetic traffic must stay separate from business metrics and cause zero side effects. When enabling Canary, inspect backend health and warm-up state for every Pod, not just one sample Pod.
 
-### 9.3. Registration theo weight
+### 9.3. Weighted Registration
 
-Một số gateway/LB cho phép target healthy rồi tăng weight dần. Có thể bắt đầu 1%, 5%, 10%, 25%, 50% và 100% theo thời gian quan sát. Tỷ lệ và thời gian là ví dụ; quyết định dựa trên error budget, sample size và rủi ro.
+Some gateways/LBs let healthy targets ramp weights gradually—for example, 1%, 5%, 10%, 25%, 50%, and 100% across observation windows. Percentages and durations are examples; decisions depend on error budgets, sample sizes, and risk.
 
-Nếu một target mới chỉ nhận traffic sau khi đạt healthy threshold, hãy bảo đảm health check không chỉ kiểm tra process mà còn phản ánh warm-up bắt buộc.
+If new targets take traffic as soon as healthy thresholds pass, ensure health checks verify mandatory warm-up rather than just process liveness.
 
-## 10. Backend registration và slow start
+## 10. Backend Registration and Slow Start
 
-### 10.1. Vì sao cần slow start?
+### 10.1. Why Is Slow Start Needed?
 
-Một Pod vừa Ready có thể chưa có cache nóng, connection pool chưa đạt trạng thái ổn định hoặc runtime vẫn đang tối ưu code path. Nếu load balancer gửi ngay lượng traffic lớn, backend có thể bị quá tải ngay trong phút đầu.
+A newly Ready Pod may still have cold caches, warming connection pools, or unoptimized runtime code paths. Sending full traffic immediately can overload the backend within its first minute.
 
-Slow start tăng traffic tới target mới theo thời gian thay vì đưa ngay về tỷ trọng đầy đủ. Nó hữu ích khi target có khả năng phục vụ nhưng cần thời gian tăng tải.
+Slow start ramps traffic toward new targets gradually instead of jumping straight to full weight. It helps when targets can serve yet need time to ramp load.
 
-Slow start không thay thế warm-up bắt buộc. Nếu Pod chưa thể xử lý request đúng, phải giữ NotReady; không dùng slow start để gửi một ít request vào backend chưa sẵn sàng.
+Slow start does not replace mandatory warm-up. If a Pod cannot process requests accurately yet, keep it NotReady; never use slow start to trickle traffic into an unready backend.
 
-### 10.2. Health check và slow start
+### 10.2. Health Checks and Slow Start
 
-Cần phân biệt:
+Distinguish:
 
-- Health check: target có đủ điều kiện nhận traffic không?
-- Slow start: tăng tải tới target healthy theo lộ trình nào?
-- Readiness: ứng dụng có thể nhận request mới không?
-- Warm-up: tài nguyên và state nào cần chuẩn bị trước hoặc sau khi Ready?
+- Health check: is the target eligible to accept traffic?
+- Slow start: along what curve should load ramp to a healthy target?
+- Readiness: can the app accept new requests?
+- Warm-up: which resources and states are prepared before or after Ready?
 
-Một target có thể healthy nhưng vẫn cần slow start. Một target NotReady không nên nhận traffic chỉ vì slow start được bật.
+A target can be healthy while still needing slow start. A NotReady target must not get traffic just because slow start is enabled.
 
-### 10.3. Registration delay và target health
+### 10.3. Registration Delay and Target Health
 
-Đo các mốc thời gian:
+Measure timestamps:
 
-- T0: container bắt đầu.
-- T1: startup probe thành công.
-- T2: warm-up bắt buộc hoàn tất.
-- T3: readiness thành công.
-- T4: endpoint được công bố.
-- T5: LB target được đăng ký.
+- T0: container starts.
+- T1: startup probe succeeds.
+- T2: mandatory warm-up finishes.
+- T3: readiness succeeds.
+- T4: endpoint published.
+- T5: LB target registered.
 - T6: target healthy.
-- T7: request đầu tiên đi qua LB.
-- T8: target đạt traffic weight dự kiến.
+- T7: first request arrives through LB.
+- T8: target reaches expected traffic weight.
 
-Khoảng T3–T6 phản ánh độ trễ registration/health. Khoảng T6–T8 phản ánh quá trình mở traffic. Nếu T7 xảy ra trước T2, có thể readiness hoặc registration gate đang sai.
+The T3–T6 span captures registration/health delay. T6–T8 captures traffic ramping. If T7 happens before T2, either readiness or the registration gate is wrong.
 
-## 11. Ngăn race condition khi Pod khởi động
+## 11. Preventing Race Conditions at Pod Startup
 
-### 11.1. Readiness chuyển true quá sớm
+### 11.1. Readiness Turns True Too Early
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Health endpoint chỉ kiểm tra process còn sống.
-- Warm-up chạy background nhưng không được đưa vào readiness state.
-- Cache được tạo object nhưng chưa nạp dữ liệu.
-- Pool được tạo nhưng chưa có connection hoạt động.
-- Ứng dụng trả 200 trước khi nạp policy hoặc route.
-- Health check của LB chỉ gọi root path trả trang tĩnh.
+- Health endpoint checks only that the process is alive.
+- Warm-up runs in the background without updating readiness state.
+- Cache objects exist before data is populated.
+- Pools initialize with zero active connections.
+- App returns 200 before loading policies or routes.
+- LB health checks hit a static root path returning 200.
 
-Khắc phục bằng cách định nghĩa ready contract theo khả năng phục vụ thực tế và test endpoint trước khi đưa Pod vào Service.
+Fix by defining the ready contract around true serving capability and testing endpoints before admitting Pods to Services.
 
-### 11.2. Backend đăng ký trước khi ứng dụng sẵn sàng
+### 11.2. Backend Registers Before App Is Ready
 
-Có thể xảy ra khi cloud controller đăng ký Node hoặc Pod theo sự kiện khác với Pod Ready, hoặc một custom target registration script chạy quá sớm.
+This happens if a cloud controller registers Nodes or Pods on events other than Pod Ready, or a custom registration script fires prematurely.
 
-Cần xác minh controller chỉ đưa target vào pool traffic sau khi readiness/health gate đạt. Nếu không, dùng cơ chế deregister/disable target cho tới khi warm-up xong.
+Verify controllers admit targets into traffic pools only after readiness/health gates pass. Otherwise, keep targets deregistered/disabled until warm-up finishes.
 
-### 11.3. Load balancer health check quá dễ
+### 11.3. Overly Permissive Load Balancer Health Checks
 
-Một endpoint trả 200 chỉ vì HTTP server đã bind port không chứng minh route nghiệp vụ hoạt động. Health check nên kiểm tra một tập điều kiện nhỏ, nhanh và có ý nghĩa.
+An endpoint returning 200 just because the HTTP server bound a port does not prove business routes work. Health checks should test a small, fast, meaningful set of conditions.
 
-Không nên làm health endpoint thực hiện truy vấn nặng hoặc gọi nhiều dependency mỗi lần. Có thể ứng dụng cập nhật readiness state nội bộ dựa trên warm-up/health monitor, rồi endpoint chỉ đọc trạng thái đó.
+Avoid running heavy queries or calling multiple dependencies per health check. Have the app update internal readiness state from warm-up/health monitors, and let endpoints simply read that state.
 
-### 11.4. Pod Ready nhưng LB chưa cập nhật
+### 11.4. Pod Ready While LB Has Not Updated
 
-Đây thường là độ trễ hội tụ. Không nên coi là lỗi ngay lập tức nếu nằm trong budget. Tuy nhiên, nếu vượt ngưỡng, cần điều tra controller, quota target group, API throttling, health check path, security group, network policy hoặc registration failure.
+Usually this is normal convergence delay. Do not treat it as an immediate failure while within budget. If it exceeds thresholds, check controllers, target group quotas, API throttling, health check paths, security groups, network policies, or registration errors.
 
-### 11.5. Registration thành công nhưng traffic không tới
+### 11.5. Registration Succeeds Yet Traffic Never Arrives
 
-Kiểm tra:
+Inspect:
 
-- Service selector và EndpointSlice.
-- Ingress route và upstream configuration.
-- Target group/target health.
-- Security group, firewall và network policy.
-- DNS, node port hoặc Pod IP mode.
-- Weight/priority của backend.
-- Connection pool của proxy.
-- Đường đi thực tế từ client tới Pod.
+- Service selectors and `EndpointSlice`.
+- Ingress routes and upstream configs.
+- Target groups/target health.
+- Security groups, firewalls, and network policies.
+- DNS, NodePort, or Pod IP modes.
+- Backend weights/priorities.
+- Proxy connection pools.
+- Actual client-to-Pod path.
 
-Không kết luận registration đúng chỉ vì control plane hiển thị target đã được thêm.
+Never conclude registration worked just because the control plane lists the target as added.
 
-## 12. Drain và deregistration khi Pod dừng
+## 12. Drain and Deregistration on Pod Termination
 
-Readiness không chỉ dùng khi khởi động. Khi Pod cần dừng, ứng dụng phải ngừng nhận request mới trước khi process kết thúc.
+Readiness matters not just at startup. When a Pod stops, the app must stop accepting new requests before the process terminates.
 
-Một quy trình thường dùng:
+A typical sequence:
 
-1. Chuyển ứng dụng sang trạng thái draining để readiness trả false.
-2. Kubernetes cập nhật Pod/EndpointSlice; endpoint được đánh dấu không còn ready cho traffic mới.
-3. Proxy, ingress và cloud LB quan sát thay đổi và ngừng gửi request mới.
-4. Backend chờ propagation/deregistration.
-5. Request đang chạy và stream được hoàn tất hoặc đóng có kiểm soát.
-6. Ứng dụng flush state cần thiết và nhận SIGTERM.
-7. Process kết thúc trước khi termination grace period hết.
+1. Switch the app to draining state so readiness returns false.
+2. Kubernetes updates Pod/`EndpointSlice`; endpoint is no longer marked ready for new traffic.
+3. Proxies, ingress, and cloud LBs observe the change and stop routing new requests.
+4. Backend waits for propagation/deregistration.
+5. In-flight requests and streams finish or close gracefully.
+6. Application flushes required state and handles SIGTERM.
+7. Process exits before termination grace period expires.
 
-Khi Pod bị xóa, EndpointSlice có thể đánh dấu endpoint terminating và ready false. Tuy nhiên, kết nối đã mở vẫn có thể tồn tại; readiness không tự đóng WebSocket, HTTP/2 hoặc TCP connection.
+When a Pod is deleted, `EndpointSlice` can mark endpoints terminating and ready false. Still, existing open connections remain; readiness does not automatically close WebSockets, HTTP/2, or TCP connections.
 
-### 12.1. preStop và SIGTERM
+### 12.1. `preStop` and SIGTERM
 
-preStop hook có thể gọi một lệnh hoặc endpoint nội bộ để bật chế độ drain, sau đó chờ một khoảng thời gian propagation. Hook này chạy trước khi container nhận tín hiệu dừng và thời gian hook được tính vào termination grace period.
+A `preStop` hook can invoke a command or internal endpoint to enable drain mode, then wait a propagation window. Hooks run before the container receives the stop signal and consume time from the termination grace period.
 
-Ví dụ manifest rút gọn:
+Shortened manifest example:
 
 ~~~yaml
 spec:
@@ -568,11 +568,11 @@ spec:
               - /app/bin/drain-hook
 ~~~
 
-drain-hook là chương trình do ứng dụng cung cấp, cần idempotent và có timeout. Nó có thể yêu cầu app chuyển readiness false, dừng nhận request mới và chờ trạng thái drain. Không nên giả định một câu lệnh sleep cố định bảo đảm mọi load balancer đã deregister target.
+`drain-hook` is an application-provided utility that should be idempotent and timeout-bounded. It tells the app to flip readiness false, stop taking new requests, and wait for drain state. Never assume a hardcoded sleep guarantees every load balancer finished deregistering the target.
 
-### 12.2. Tính termination grace period
+### 12.2. Calculating Termination Grace Period
 
-Có thể ước lượng budget:
+Estimate the budget:
 
 ~~~text
 terminationGracePeriodSeconds >=
@@ -584,21 +584,21 @@ terminationGracePeriodSeconds >=
   + safety_margin
 ~~~
 
-Các khoảng thời gian có thể chồng lấp tùy nền tảng. Cần đo thực tế và xác nhận hook không chiếm hết grace period trước khi ứng dụng kịp xử lý SIGTERM.
+Intervals may overlap depending on the platform. Measure real timings and verify hooks do not eat the entire grace period before the app can handle SIGTERM.
 
-Nếu LB deregistration delay dài hơn termination grace period, Pod có thể bị kill khi LB vẫn gửi request. Nếu grace period quá dài, rollout hoặc node drain có thể bị chậm. Cần phối hợp timeout của ứng dụng, proxy và cloud LB.
+If LB deregistration delay exceeds termination grace period, Pods get killed while the LB still forwards requests. If grace periods are too long, rollouts or node drains slow down. Coordinate timeouts across app, proxy, and cloud LB.
 
 ### 12.3. PodDisruptionBudget
 
-PodDisruptionBudget giúp giới hạn số Pod có thể bị gián đoạn bởi một số voluntary disruption như drain node. Nó không thay thế readiness, không đảm bảo warm-up thành công và không thay thế chiến lược maxUnavailable của Deployment. Cần hiểu loại disruption nào tôn trọng PDB và cấu hình phù hợp với capacity thực tế.
+PodDisruptionBudgets limit voluntary disruptions such as node drains. They do not replace readiness, guarantee warm-up, or replace Deployment `maxUnavailable` strategies. Understand which disruptions honor PDBs and align them with real capacity.
 
-## 13. Đặt timeout và ngưỡng probe
+## 13. Setting Probe Timeouts and Thresholds
 
-### 13.1. Startup budget
+### 13.1. Startup Budget
 
-Đo thời gian từ container start đến khi warm-up bắt buộc hoàn tất qua nhiều lần deploy và nhiều điều kiện tải. Dùng phân vị cao như p95/p99 cộng safety margin để chọn startup budget.
+Measure time from container start until mandatory warm-up finishes across multiple deploys and load levels. Use high percentiles like p95/p99 plus a safety margin to pick the startup budget.
 
-Một cách ước lượng:
+Estimation formula:
 
 ~~~text
 startup_budget =
@@ -607,140 +607,140 @@ startup_budget =
   + scheduling_and_dependency_margin
 ~~~
 
-Nếu warm-up có thể kéo dài do cache lớn, hãy tách thành bước theo batch và theo dõi progress thay vì chỉ tăng failureThreshold vô hạn.
+If large caches lengthen warm-up, split loading into batched steps and track progress rather than raising `failureThreshold` indefinitely.
 
-### 13.2. Readiness interval
+### 13.2. Readiness Interval
 
-Probe quá dày tạo request kiểm tra không cần thiết. Probe quá thưa làm chậm phát hiện Pod đã sẵn sàng hoặc đã mất readiness. Chọn period, timeout và failure threshold theo tốc độ thay đổi của ứng dụng và mức độ nhạy cảm của traffic.
+Overly frequent probes generate needless check traffic. Overly sparse probes delay noticing when Pods turn ready or lose readiness. Pick period, timeout, and failure threshold based on how fast app state changes and traffic sensitivity.
 
-Readiness handler nên nhanh, không block trên tác vụ warm-up đang chạy. Nó chỉ đọc trạng thái đã được cập nhật bởi quá trình khởi tạo.
+Readiness handlers must be fast and never block on ongoing warm-up tasks. They should just read state updated by initialization routines.
 
-### 13.3. Liveness threshold
+### 13.3. Liveness Threshold
 
-Liveness nên cho process đủ thời gian tự phục hồi với lỗi tạm thời. Nếu timeout quá thấp, một lúc CPU bị throttling có thể khiến tất cả Pod restart cùng lúc. Tránh đặt liveness timeout nhỏ hơn độ trễ bình thường của endpoint health trong điều kiện tải cao.
+Liveness should give processes time to self-recover from transient issues. Too-short timeouts during CPU throttling can restart all Pods together. Avoid setting liveness timeout lower than normal health endpoint latency under heavy load.
 
-### 13.4. Health check ở nhiều tầng
+### 13.4. Multi-Layer Health Checks
 
-Có thể có các health check riêng:
+Separate health checks may exist at:
 
 - Kubernetes readiness.
 - Ingress upstream health.
 - Cloud load balancer target health.
 - Service mesh outlier detection.
-- Synthetic transaction từ bên ngoài.
-- Business-level monitor.
+- External synthetic transactions.
+- Business-level monitors.
 
-Mỗi tầng có mục tiêu và ngưỡng riêng. Không nên để các tầng mâu thuẫn, ví dụ Kubernetes coi Pod Ready nhưng LB liên tục đánh unhealthy vì health path khác.
+Each layer has distinct goals and thresholds. Avoid conflicting configurations—such as Kubernetes seeing a Pod Ready while the LB marks it unhealthy over a mismatched health path.
 
-## 14. Observability: đo warm-up và registration end-to-end
+## 14. Observability: Measuring Warm-Up and Registration End-to-End
 
-Cần đo thời gian và tỷ lệ thành công cho từng giai đoạn, không chỉ đếm Pod Ready.
+Measure duration and success rate at every stage instead of merely counting Ready Pods.
 
-| Nhóm | Metric | Mục đích |
+| Group | Metric | Purpose |
 |---|---|---|
-| Startup | Process startup duration | Phát hiện khởi động chậm |
-| Warm-up | Warm-up duration theo bước | Tìm cache/pool/model khởi tạo chậm |
-| Readiness | Probe success/failure, transition count | Phát hiện readiness quá sớm hoặc flapping |
-| Endpoint | Thời gian từ Pod Ready tới EndpointSlice update | Đo propagation trong cluster |
-| Registration | Target registration latency/failure | Phát hiện controller/LB chậm hoặc lỗi |
-| LB health | Time to healthy, unhealthy count | Biết target có vượt health check không |
-| Traffic | Time to first request, request rate per target | Xác minh traffic thực sự tới backend |
-| Quality | 5xx, timeout, p95/p99 latency | Phát hiện cold-start regression |
-| Capacity | CPU, memory, pool saturation, cache hit | Đánh giá tác động warm-up |
-| Drain | Deregistration duration, active requests at exit | Phát hiện Pod kết thúc quá sớm |
+| Startup | Process startup duration | Detect slow startups |
+| Warm-up | Warm-up duration per step | Find slow cache/pool/model init |
+| Readiness | Probe success/failure, transition counts | Detect premature readiness or flapping |
+| Endpoint | Time from Pod Ready to `EndpointSlice` update | Measure in-cluster propagation |
+| Registration | Target registration latency/failures | Detect slow or broken controllers/LBs |
+| LB health | Time to healthy, unhealthy counts | Confirm targets clear health checks |
+| Traffic | Time to first request, request rate per target | Verify traffic actually reaches backends |
+| Quality | 5xx, timeouts, p95/p99 latency | Catch cold-start regressions |
+| Capacity | CPU, memory, pool saturation, cache hits | Assess warm-up overhead |
+| Drain | Deregistration duration, active requests at exit | Catch Pods exiting prematurely |
 
-### 14.1. Correlation và release metadata
+### 14.1. Correlation and Release Metadata
 
-Log và metric nên có:
+Logs and metrics should include:
 
-- Release ID hoặc image digest.
-- Pod name/UID và node/zone.
+- Release ID or image digest.
+- Pod name/UID and node/zone.
 - Warm-up step.
-- Thời điểm readiness transition.
+- Readiness transition timestamp.
 - Endpoint/target identity.
 - Backend track: stable/candidate.
-- Kết quả health check.
+- Health check result.
 - Drain start/end.
 
-Không đưa user ID, session ID hoặc token thô làm metric label vì cardinality và privacy. Dùng các dimension có giới hạn như release, namespace, zone, service và target state.
+Never attach user IDs, session IDs, or raw tokens as metric labels due to cardinality and privacy. Use bounded dimensions like release, namespace, zone, service, and target state.
 
-### 14.2. Alert và rollout gate
+### 14.2. Alerts and Rollout Gates
 
-Ví dụ điều kiện giữ rollout:
+Example rollout hold conditions:
 
-- Warm-up p95 vượt budget đã đặt.
-- Pod Ready nhưng chưa có EndpointSlice trong thời gian cho phép.
-- Target registration failure tăng.
-- LB healthy nhưng synthetic request thất bại.
-- Error rate hoặc p95 latency tăng sau first traffic.
-- Readiness flapping vượt ngưỡng.
-- Pod bị kill trước khi drain hoàn tất.
+- Warm-up p95 exceeds budget.
+- Pod Ready yet absent from `EndpointSlice` beyond allowed time.
+- Rising target registration failures.
+- LB healthy yet synthetic requests fail.
+- Error rate or p95 latency spikes after first traffic.
+- Readiness flapping exceeds threshold.
+- Pods killed before draining completes.
 
-Khi telemetry của registration bị thiếu, không nên tự động promote chỉ dựa vào Pod Ready. Trạng thái thiếu bằng chứng cần được điều tra hoặc giữ rollout.
+When registration telemetry is missing, never auto-promote based on Pod Ready alone. Missing evidence warrants investigation or holding the rollout.
 
-## 15. Bài thực hành: warm-up và đăng ký backend có kiểm soát
+## 15. Lab Exercise: Controlled Warm-Up and Backend Registration
 
-### Mục tiêu
+### Objective
 
-Triển khai một dịch vụ catalog trên Kubernetes với startup, readiness và liveness probe riêng. Mô phỏng warm-up cache và connection pool, quan sát EndpointSlice, sau đó đưa candidate qua gateway hoặc load balancer thử nghiệm.
+Deploy a catalog service on Kubernetes with separate startup, readiness, and liveness probes. Simulate cache and connection pool warm-up, inspect `EndpointSlice`, and route candidates through a test gateway or load balancer.
 
-### Chuẩn bị
+### Preparation
 
-- Một Kubernetes cluster thử nghiệm.
-- Namespace dành cho bài lab.
-- Deployment stable và candidate.
-- Service trỏ tới Pod theo label.
-- Ứng dụng có các endpoint /startupz, /readyz, /livez và endpoint drain nội bộ.
-- Một bước warm-up có thời gian quan sát được.
-- Dashboard hoặc lệnh xem Pod, EndpointSlice và target health.
-- Gateway/ingress hoặc cloud LB nếu môi trường hỗ trợ.
+- A test Kubernetes cluster.
+- A dedicated lab namespace.
+- Stable and candidate Deployments.
+- A Service selecting Pods by label.
+- App endpoints `/startupz`, `/readyz`, `/livez`, and an internal drain endpoint.
+- An observable warm-up step.
+- Dashboards or commands to inspect Pods, `EndpointSlice`, and target health.
+- Gateway/ingress or cloud LB if supported.
 
-### Kịch bản A — Readiness quá sớm
+### Scenario A — Premature Readiness
 
-1. Deploy ứng dụng có readiness chỉ kiểm tra HTTP server đã bind port.
-2. Cố ý làm cache warm-up mất 30 giây.
-3. Gửi traffic ngay sau Pod Ready.
-4. Ghi nhận cache miss, latency và lỗi trong khoảng warm-up.
-5. Thay readiness để chỉ trả true khi điều kiện bắt buộc hoàn tất.
-6. Lặp lại và so sánh first-request latency.
+1. Deploy an app whose readiness only checks that the HTTP server bound its port.
+2. Deliberately make cache warm-up take 30 seconds.
+3. Send traffic right after Pod Ready.
+4. Record cache misses, latency, and errors during warm-up.
+5. Change readiness to return true only after mandatory conditions pass.
+6. Repeat and compare first-request latency.
 
-### Kịch bản B — Registration chậm
+### Scenario B — Slow Registration
 
-1. Deploy candidate với readiness đúng.
-2. Theo dõi thời điểm Pod Ready và EndpointSlice có endpoint.
-3. Theo dõi thời điểm ingress/LB đăng ký target.
-4. Ghi thời điểm target healthy và request đầu tiên tới candidate.
-5. So sánh các khoảng thời gian với budget.
-6. Nếu target không healthy, kiểm tra health path, network và controller events.
+1. Deploy a candidate with accurate readiness.
+2. Record timestamps for Pod Ready and `EndpointSlice` population.
+3. Record when ingress/LB registers the target.
+4. Record target healthy and first request hitting the candidate.
+5. Compare spans against budgets.
+6. If targets stay unhealthy, inspect health paths, networking, and controller events.
 
-### Kịch bản C — Warm-up gây quá tải dependency
+### Scenario C — Warm-Up Overloading Dependencies
 
-1. Scale candidate lên nhiều replica.
-2. Cho mọi Pod đồng thời nạp cache và mở connection pool.
-3. Theo dõi database connection, Redis load và warm-up duration.
-4. Giới hạn warm-up concurrency và thêm jitter.
-5. Lặp lại để so sánh tải đỉnh và thời gian toàn rollout.
-6. Chọn maxSurge và warm-up limit phù hợp.
+1. Scale candidate to multiple replicas.
+2. Have all Pods load caches and open connection pools simultaneously.
+3. Monitor database connections, Redis load, and warm-up duration.
+4. Cap warm-up concurrency and add jitter.
+5. Repeat to compare peak load and total rollout duration.
+6. Pick suitable `maxSurge` and warm-up limits.
 
-### Kịch bản D — Drain và deregistration
+### Scenario D — Drain and Deregistration
 
-1. Mở request dài hoặc WebSocket tới một Pod.
-2. Bắt đầu xóa Pod hoặc rollout.
-3. Theo dõi readiness false, EndpointSlice update và LB deregistration.
-4. Xác minh request mới không tới Pod draining.
-5. Xác minh request/stream hiện tại hoàn tất hoặc reconnect.
-6. Kiểm tra process kết thúc trước termination grace period.
-7. Lặp lại với grace period quá ngắn để quan sát lỗi có thể xảy ra.
+1. Open long requests or WebSockets to a Pod.
+2. Start Pod deletion or rollout.
+3. Watch readiness false, `EndpointSlice` updates, and LB deregistration.
+4. Verify zero new requests arrive at the draining Pod.
+5. Verify existing requests/streams finish or reconnect.
+6. Confirm process exits before termination grace period expires.
+7. Repeat with an overly short grace period to observe resulting errors.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Giai đoạn | Timestamp | Duration | Thành công? | Metric/bằng chứng |
-|---|---|---:|---|---|
+| Stage | Timestamp | Duration | Success? | Metric / Evidence |
+|---|---|---|---|---|
 | Container start |  |  |  |  |
 | Startup probe success |  |  |  |  |
 | Warm-up complete |  |  |  |  |
 | Readiness true |  |  |  |  |
-| EndpointSlice updated |  |  |  |  |
+| `EndpointSlice` updated |  |  |  |  |
 | LB target registered |  |  |  |  |
 | LB target healthy |  |  |  |  |
 | First request |  |  |  |  |
@@ -748,60 +748,59 @@ Triển khai một dịch vụ catalog trên Kubernetes với startup, readiness
 | Deregistration complete |  |  |  |  |
 | Process exit |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao process đã chạy không có nghĩa Pod đã Ready?
-- Startup probe và readiness probe có vai trò khác nhau ra sao?
-- Nếu warm-up tiếp tục sau khi startup probe thành công, readiness cần hoạt động thế nào?
-- Vì sao readiness không nên gọi tất cả dependency bên ngoài ở mỗi lần probe?
-- EndpointSlice Ready có bảo đảm cloud LB target đã healthy không?
-- Làm thế nào phát hiện Pod Ready nhưng chưa nhận traffic?
-- Khi nào nên dùng custom readiness gate?
-- Vì sao slow start không thể thay thế warm-up bắt buộc?
-- Làm thế nào để warm-up không tạo connection storm?
-- Vì sao readiness false không tự đóng WebSocket hoặc HTTP/2 connection?
+- Why does a running process not mean a Ready Pod?
+- How do startup probe and readiness probe roles differ?
+- If warm-up continues after the startup probe succeeds, how should readiness behave?
+- Why shouldn't readiness call every external dependency on each probe?
+- Does `EndpointSlice` Ready guarantee cloud LB targets are healthy?
+- How do you detect a Ready Pod not yet receiving traffic?
+- When should you use custom readiness gates?
+- Why can't slow start replace mandatory warm-up?
+- How do you prevent warm-up from causing a connection storm?
+- Why doesn't readiness false automatically close WebSocket or HTTP/2 connections?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có ba probe với semantics riêng và endpoint đúng.
-- Pod chỉ Ready sau warm-up bắt buộc.
-- Có bằng chứng EndpointSlice được cập nhật.
-- Nếu có LB, xác minh target registration và healthy state.
-- Đo được time-to-ready và time-to-first-request.
-- Warm-up có timeout, retry/backoff và giới hạn concurrency.
-- Rolling Update không làm mất capacity vượt ngưỡng.
-- Drain/deregistration hoàn tất trước khi process bị kill.
-- Có dashboard/log đủ để xác định chậm ở warm-up, readiness hay registration.
+- Three probes have distinct semantics and accurate endpoints.
+- Pods turn Ready only after mandatory warm-up.
+- Evidence confirms `EndpointSlice` updates.
+- If using an LB, target registration and healthy states are verified.
+- Measured time-to-ready and time-to-first-request.
+- Warm-up has timeouts, retry/backoff, and concurrency caps.
+- Rolling Updates do not drop capacity past thresholds.
+- Drain/deregistration finishes before process kill.
+- Dashboards/logs clearly pinpoint slowdowns in warm-up, readiness, or registration.
 
-## 16. Checklist trước khi mở traffic tới backend mới
+## 16. Checklist Before Opening Traffic to a New Backend
 
-- [ ] Startup, readiness và liveness có semantics riêng.
-- [ ] Startup probe đủ budget cho process startup và warm-up bắt buộc.
-- [ ] Readiness chỉ true khi ứng dụng có thể phục vụ request an toàn.
-- [ ] Readiness handler nhanh, có timeout và không gọi dependency nặng liên tục.
-- [ ] Liveness không phụ thuộc database hoặc dịch vụ bên ngoài.
-- [ ] Warm-up có danh sách bước, timeout, retry và trạng thái quan sát được.
-- [ ] Warm-up không tạo side effect nghiệp vụ.
-- [ ] Warm-up concurrency được giới hạn để tránh connection/cache storm.
-- [ ] Cache có fallback an toàn hoặc được xem là điều kiện bắt buộc rõ ràng.
-- [ ] Pod Ready được đối chiếu với EndpointSlice.
-- [ ] Ingress/service mesh/cloud LB registration được xác minh.
-- [ ] Target healthy trước khi tăng traffic theo policy.
-- [ ] Synthetic request không tạo giao dịch thật và được tách khỏi business metric.
-- [ ] minReadySeconds và progressDeadlineSeconds phù hợp với warm-up/rollout.
-- [ ] maxSurge/maxUnavailable không làm thiếu capacity hoặc quá tải dependency.
-- [ ] Có kế hoạch slow start nếu target cần tăng tải dần.
-- [ ] Readiness chuyển false khi bắt đầu drain.
-- [ ] Deregistration, request draining và termination grace period đã được tính.
-- [ ] WebSocket/gRPC có chiến lược reconnect hoặc graceful shutdown.
-- [ ] Có metric cho warm-up duration, registration latency, target health và first request.
-- [ ] Có rollback/pause gate khi registration hoặc health check không đạt.
+- [ ] Startup, readiness, and liveness have distinct semantics.
+- [ ] Startup probe has enough budget for process startup and mandatory warm-up.
+- [ ] Readiness flips true only when the app can serve requests safely.
+- [ ] Readiness handlers are fast, timeout-bounded, and avoid repeated heavy dependency calls.
+- [ ] Liveness does not depend on databases or external services.
+- [ ] Warm-up has listed steps, timeouts, retries, and observable state.
+- [ ] Warm-up creates zero business side effects.
+- [ ] Warm-up concurrency is bounded to avoid connection/cache storms.
+- [ ] Caches have safe fallbacks or are explicit mandatory conditions.
+- [ ] Pod Ready is cross-checked against `EndpointSlice`.
+- [ ] Ingress/service mesh/cloud LB registration is verified.
+- [ ] Targets are healthy before ramping traffic per policy.
+- [ ] Synthetic requests create no real transactions and are separated from business metrics.
+- [ ] `minReadySeconds` and `progressDeadlineSeconds` align with warm-up/rollout.
+- [ ] `maxSurge`/`maxUnavailable` avoid starving capacity or overloading dependencies.
+- [ ] Slow start is planned if targets need gradual load ramping.
+- [ ] Readiness flips false when draining starts.
+- [ ] Deregistration, request draining, and termination grace period are accounted for.
+- [ ] WebSocket/gRPC connections have reconnect or graceful shutdown strategies.
+- [ ] Metrics cover warm-up duration, registration latency, target health, and first request.
+- [ ] Rollback/pause gates exist when registration or health checks fail.
 
-## 17. Tự đánh giá
+## 17. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích đầy đủ đường đi từ container startup tới request đầu tiên qua backend. Người học cần phân biệt process running, startup complete, Pod Ready, EndpointSlice ready, target healthy và serving verified. Người học cũng phải xác định warm-up nào bắt buộc, warm-up nào có thể chạy nền, và cách đo độ trễ registration.
+Learners complete this lesson when they can trace the full path from container startup to first request through the backend. Learners must distinguish container running, startup complete, Pod Ready, `EndpointSlice` ready, target healthy, and serving verified. Learners must also identify which warm-up steps are mandatory vs. background, and how to measure registration latency.
 
-**Sai lầm cần tránh:** trả readiness thành công ngay khi port mở; dùng liveness để kiểm tra database; cho rằng Pod Ready đồng nghĩa load balancer đã gửi traffic; dùng sleep cố định thay cho warm-up state; bật slow start cho backend chưa đủ điều kiện; chạy warm-up đồng loạt gây quá tải; và xóa Pod khi LB hoặc connection vẫn còn gửi request.
+**Mistakes to avoid:** returning readiness success as soon as the port opens; using liveness to check databases; assuming Pod Ready means the load balancer already sends traffic; replacing warm-up state with fixed sleeps; enabling slow start for unqualified backends; running synchronized warm-up causing overload; and deleting Pods while LBs or connections still send requests.
 
-Kết quả cuối cùng là một quy trình khởi động và đăng ký backend có thể quan sát: ứng dụng warm-up theo điều kiện, readiness phản ánh khả năng phục vụ, các tầng định tuyến xác nhận target healthy rồi mới mở traffic; khi dừng, backend được đánh dấu draining, deregister và hoàn tất kết nối trước khi process kết thúc. Nhờ vậy, rollout giảm lỗi cold-start và tránh đưa traffic vào backend chưa sẵn sàng.
-
+The end result is an observable startup and backend registration workflow: applications warm up conditionally, readiness reflects serving capability, routing tiers confirm targets are healthy before opening traffic, and on shutdown backends enter draining, deregister, and finish connections before process exit. As a result, rollouts cut cold-start errors and prevent sending traffic to unready backends.

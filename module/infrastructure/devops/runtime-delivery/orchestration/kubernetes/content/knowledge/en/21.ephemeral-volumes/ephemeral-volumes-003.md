@@ -1,62 +1,62 @@
-# EmptyDir dùng bộ nhớ và cách tính vào giới hạn tài nguyên
+# Memory-Backed EmptyDir and How It Counts Toward Resource Limits
 
-> **Chương: Volume tạm thời.** Bài thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **nguyên tắc trạng thái mong muốn và vận hành an toàn**. Chủ đề này đi sâu vào `emptyDir` có `medium: Memory` (tmpfs): lưu dữ liệu tạm ở đâu, bộ nhớ được tính cho ai, các giới hạn nào thực sự khống chế dữ liệu, và làm sao tránh OOM hoặc thiếu tài nguyên node.
+> **Chapter: Ephemeral Volumes.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on a cluster according to **desired state principles and safe operations**. This topic dives into `emptyDir` with `medium: Memory` (tmpfs): where temporary data lives, whom the memory is charged to, which limits actually constrain the data, and how to prevent OOMs or node resource exhaustion.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả vòng đời `emptyDir` và sự khác nhau giữa **volume trên bộ nhớ** và **volume dùng lưu trữ cục bộ của node**.
-2. Giải thích tác dụng của `emptyDir.medium: Memory`, `emptyDir.sizeLimit` và tại sao tmpfs không phải PVC, cũng không phải vùng RAM được cấp phát trước.
-3. Phân biệt **`requests.memory`**, **`limits.memory`**, **`sizeLimit`** và **`requests/limits.ephemeral-storage`**.
-4. Mô tả cơ chế trang bộ nhớ tmpfs được tính vào **memory cgroup của container ghi/cấp phát**, cũng như rủi ro khi hai container chia sẻ một volume.
-5. Phân biệt tình huống **`ENOSPC`** do giới hạn dung lượng tmpfs, **`OOMKilled`** do memory cgroup và **Evicted** do áp lực tài nguyên trên node.
-6. Đọc được manifest Pod gồm hai container chia sẻ `emptyDir` trên RAM, đo dung lượng và mức dùng bộ nhớ mà không tạo áp lực nguy hiểm lên cluster.
-7. Thiết kế `sizeLimit` và memory request/limit có headroom cho ứng dụng, chọn lại disk-backed `emptyDir` hoặc PVC khi yêu cầu không phù hợp.
-8. Chẩn đoán Pod bị restart, file biến mất khi Pod thay thế, hoặc dashboard lưu trữ tạm không thể hiện phần dữ liệu tmpfs.
+1. Describe the `emptyDir` lifecycle and the difference between a **memory-backed volume** and a **volume using node local storage**.
+2. Explain the effects of `emptyDir.medium: Memory`, `emptyDir.sizeLimit`, and why tmpfs is neither a PVC nor pre-allocated RAM.
+3. Distinguish **`requests.memory`**, **`limits.memory`**, **`sizeLimit`**, and **`requests/limits.ephemeral-storage`**.
+4. Describe how tmpfs memory pages are charged to the **memory cgroup of the writing/allocating container**, as well as risks when two containers share one volume.
+5. Distinguish **`ENOSPC`** from tmpfs capacity limits, **`OOMKilled`** from memory cgroups, and **Evicted** from node resource pressure.
+6. Read a Pod manifest with two containers sharing a RAM-backed `emptyDir`, and measure capacity and memory usage without putting dangerous pressure on the cluster.
+7. Design `sizeLimit` and memory requests/limits with headroom for the application, switching back to disk-backed `emptyDir` or a PVC when requirements do not fit.
+8. Diagnose restarted Pods, files disappearing on Pod replacement, or ephemeral-storage dashboards not reflecting tmpfs data.
 
-## 1. EmptyDir là gì và dữ liệu sống trong bao lâu?
+## 1. What Is EmptyDir and How Long Does Data Live?
 
-`emptyDir` là một **volume tạm thời gắn với vòng đời Pod**. Kubernetes tạo không gian lưu trữ khi Pod được gán vào node; các container của cùng Pod có thể mount và chia sẻ volume đó ở cùng hoặc các đường dẫn khác nhau.
+`emptyDir` is an **ephemeral volume tied to the Pod lifecycle**. Kubernetes creates the storage space when the Pod is assigned to a node; containers in the same Pod can mount and share that volume at identical or different paths.
 
-Đặc tính cốt lõi:
+Core characteristics:
 
-- Khi Pod được tạo và gán node, volume bắt đầu **rỗng**.
-- Các container trong **cùng Pod** có thể đọc/ghi cùng file theo quyền hệ điều hành.
-- Nếu một **container** crash và được kubelet restart **trong cùng Pod trên cùng node**, nội dung `emptyDir` thông thường **vẫn còn**.
-- Nếu **Pod bị xóa, thay thế, bị evict hoặc được tái tạo trên node khác**, dữ liệu của volume cũ **không được chuyển theo** và mất khi volume cũ bị dọn.
-- `emptyDir` không dùng cho backup, database bền vững hoặc trạng thái cần tồn tại qua việc thay Pod.
+- When the Pod is created and assigned to a node, the volume starts **empty**.
+- Containers in the **same Pod** can read/write the same files subject to OS permissions.
+- If a **container** crashes and is restarted by the kubelet **within the same Pod on the same node**, `emptyDir` contents normally **remain**.
+- If the **Pod is deleted, replaced, evicted, or recreated on another node**, data in the old volume **is not transferred** and is lost when the old volume is cleaned up.
+- `emptyDir` is not for backups, durable databases, or state that must survive Pod replacement.
 
 ```mermaid
 flowchart TD
-    P["Pod UID 1 trên Node A"] --> V["emptyDir: scratch<br/>bắt đầu trống"]
-    V --> W["Container writer<br/>ghi /scratch/result.bin"]
-    V --> R["Container reader<br/>đọc /scratch/result.bin"]
-    W --> C["Writer bị restart<br/>Pod UID vẫn là 1"]
+    P["Pod UID 1 on Node A"] --> V["emptyDir: scratch<br/>starts empty"]
+    V --> W["Writer container<br/>writes /scratch/result.bin"]
+    V --> R["Reader container<br/>reads /scratch/result.bin"]
+    W --> C["Writer restarts<br/>Pod UID is still 1"]
     C --> V
-    P --> D["Pod bị xóa / thay thế"]
-    D --> X["Volume cũ bị dọn<br/>dữ liệu không theo Pod mới"]
-    D --> N["Pod UID 2<br/>emptyDir mới bắt đầu trống"]
+    P --> D["Pod deleted / replaced"]
+    D --> X["Old volume cleaned up<br/>data does not follow new Pod"]
+    D --> N["Pod UID 2<br/>new emptyDir starts empty"]
 ```
 
-**Điểm cần phân biệt:** “Pod có cùng tên” không có nghĩa là “cùng Pod”. Một Pod được tạo lại với cùng `metadata.name` nhưng **UID mới** nhận một `emptyDir` mới. Với Deployment, Pod thay do rollout thường đổi cả tên và UID.
+**Key distinction:** "Pod with the same name" does not mean "the same Pod." A Pod recreated with the same `metadata.name` but a **new UID** receives a new `emptyDir`. In a Deployment, Pods replaced during a rollout typically change both name and UID.
 
-### 1.1 Ba dạng sử dụng trong thực tế
+### 1.1 Three Real-World Usage Patterns
 
-| Tình huống | Vì sao dùng `emptyDir`? | Rủi ro |
+| Scenario | Why use `emptyDir`? | Risks |
 |---|---|---|
-| Container xử lý dữ liệu sinh file trung gian | Hai bước xử lý trong cùng Pod cần chia sẻ output. | Mất output khi Pod thay; dữ liệu lớn có thể chiếm tài nguyên. |
-| Sidecar và ứng dụng chia sẻ file cục bộ | Không phải dùng mạng/Service chỉ để chia sẻ file trong một Pod. | Cần quyền file phù hợp; một container có thể làm đầy volume. |
-| Cache có thể tạo lại | Đọc/ghi nhanh và không yêu cầu persistence. | Cold start sau rollout, tăng tải backend khi cache bị mất. |
-| Database, hàng đợi bền vững hoặc lưu dữ liệu người dùng | **Thường không phù hợp.** | Mất dữ liệu, không có cơ chế phục hồi lâu dài. |
+| Data-processing container producing intermediate files | Two processing steps in the same Pod need to share output. | Output lost on Pod replacement; large data can exhaust resources. |
+| Sidecar and application sharing local files | Avoids network/Services just to share files inside one Pod. | Requires matching file permissions; one container can fill the volume. |
+| Rebuildable cache | Fast read/write without persistence requirements. | Cold starts after rollouts, higher backend load when cache is lost. |
+| Databases, durable queues, or user data storage | **Usually unsuitable.** | Data loss, no long-term recovery mechanism. |
 
-**Các volume tạm thời khác không đồng nghĩa với `emptyDir`:** generic ephemeral volumes có thể dùng PVC được tạo theo Pod và cấu hình StorageClass; CSI ephemeral volumes có semantics khác tùy driver. Bài này chỉ tập trung vào `emptyDir`, đặc biệt loại memory-backed.
+**Other ephemeral volumes are not synonymous with `emptyDir`:** generic ephemeral volumes can use PVCs created per Pod and StorageClass settings; CSI ephemeral volumes have driver-dependent semantics. This lesson focuses strictly on `emptyDir`, especially the memory-backed variant.
 
-## 2. `emptyDir: {}` và `emptyDir.medium: Memory` khác nhau thế nào?
+## 2. How Do `emptyDir: {}` and `emptyDir.medium: Memory` Differ?
 
-Một Pod có thể khai báo:
+A Pod can declare:
 
-**Phương án A — `emptyDir` thông thường, dựa trên lưu trữ cục bộ của node:**
+**Option A — Standard `emptyDir`, backed by node local storage:**
 
 ```yaml
 volumes:
@@ -65,7 +65,7 @@ volumes:
       sizeLimit: 1Gi
 ```
 
-**Phương án B — `emptyDir` trên bộ nhớ:**
+**Option B — Memory-backed `emptyDir`:**
 
 ```yaml
 volumes:
@@ -75,30 +75,30 @@ volumes:
       sizeLimit: 64Mi
 ```
 
-Với `medium: Memory`, Kubernetes thiết lập volume bằng **tmpfs** trên hệ thống hỗ trợ (điển hình Linux). Dữ liệu được giữ dưới dạng các trang bộ nhớ của filesystem và được **tính vào sử dụng bộ nhớ** theo cơ chế kernel/cgroup, thay vì được hạch toán như dung lượng local ephemeral storage trên đĩa.
+With `medium: Memory`, Kubernetes backs the volume with **tmpfs** on supported systems (typically Linux). Data is held as filesystem memory pages and **counted toward memory usage** under kernel/cgroup mechanics, rather than accounted as disk-based local ephemeral storage.
 
-| Khía cạnh | `emptyDir: {}` / medium mặc định | `emptyDir.medium: Memory` |
+| Aspect | `emptyDir: {}` / default medium | `emptyDir.medium: Memory` |
 |---|---|---|
-| Môi trường lưu trữ chính | Lưu trữ cục bộ node được kubelet quản lý. | tmpfs, dữ liệu chiếm bộ nhớ. |
-| Mục tiêu phù hợp | File scratch, log/artefact tạm, dữ liệu khá lớn có thể mất. | File nhỏ, truy cập nhanh, cache có kích thước giới hạn. |
-| Tài nguyên hạch toán chủ yếu | **Local ephemeral-storage** cho emptyDir trên đĩa (cộng các nguồn local storage khác theo khả năng đo của kubelet). | **Memory usage** của container/Pod theo cgroup; không tính như disk emptyDir vào `ephemeral-storage`. |
-| Có thể bị giới hạn bởi | `sizeLimit`, `ephemeral-storage` limit, dung lượng đĩa và node disk pressure. | `sizeLimit`, memory cgroup limit và memory pressure của node. |
-| Nếu chạm ngưỡng | Kubelet có thể evict Pod do vượt giới hạn local storage hoặc node disk pressure; lỗi ghi phụ thuộc filesystem. | Ghi có thể báo `No space left on device` nếu tmpfs đầy; OOM/OOMKill hoặc node pressure nếu hết RAM trước. |
-| Có bền vững sau khi Pod bị xóa? | Không. | Không. |
-| `sizeLimit` có cấp sẵn dung lượng không? | Không. | Không. |
-| Tác động tới memory app | Page cache/IO vẫn có tác động RAM node, dù accounting khác. | File data tmpfs tiêu thụ ngân sách RAM trực tiếp. |
+| Primary storage medium | Node local storage managed by kubelet. | tmpfs, data occupies memory. |
+| Best suited for | Scratch files, temporary logs/artifacts, fairly large disposable data. | Small files, fast access, bounded-size caches. |
+| Primary accounted resource | **Local ephemeral-storage** for disk emptyDir (plus other local storage sources per kubelet measurement). | Container/Pod **memory usage** per cgroup; not counted as disk emptyDir in `ephemeral-storage`. |
+| Can be constrained by | `sizeLimit`, `ephemeral-storage` limit, disk space, and node disk pressure. | `sizeLimit`, memory cgroup limit, and node memory pressure. |
+| When threshold is reached | Kubelet may evict Pod for exceeding local storage limit or node disk pressure; write errors depend on filesystem. | Writes may return `No space left on device` if tmpfs fills; OOM/OOMKill or node pressure if RAM runs out first. |
+| Durable after Pod deletion? | No. | No. |
+| Does `sizeLimit` pre-allocate capacity? | No. | No. |
+| Impact on app memory | Page cache/I/O still affects node RAM, though accounting differs. | Tmpfs file data consumes the RAM budget directly. |
 
-Một số máy có cài **swap** và cấu hình node cho phép sử dụng swap. Không tự khẳng định tmpfs “không bao giờ có byte nào liên quan tới đĩa”: trên Linux, các trang tmpfs có thể chịu hành vi swap theo chính sách kernel/Kubernetes. Nếu dùng dữ liệu nhạy cảm, cần kiểm tra node swap, quyền file và threat model; `medium: Memory` **không phải một cơ chế mã hóa dữ liệu**.
+Some machines have **swap** enabled and node configurations allowing swap usage. Do not assert that tmpfs "never touches disk bytes": on Linux, tmpfs pages can be subject to swap behavior per kernel/Kubernetes policy. When handling sensitive data, check node swap, file permissions, and threat models; `medium: Memory` **is not a data encryption mechanism**.
 
-### 2.1 `medium: Memory` không đồng nghĩa vùng RAM riêng dành sẵn
+### 2.1 `medium: Memory` Does Not Mean a Pre-Reserved Pool of RAM
 
-`sizeLimit: 64Mi` **không có nghĩa** scheduler giữ riêng 64Mi RAM cho Pod hoặc kubelet cấp phát sẵn 64Mi ngay khi mount. Đây là một **giới hạn dung lượng volume**, còn mức sử dụng tài nguyên tăng khi ứng dụng thực sự ghi/đọc dữ liệu và kernel quản lý trang.
+`sizeLimit: 64Mi` **does not mean** the scheduler sets aside 64Mi of RAM for the Pod or the kubelet allocates 64Mi immediately upon mount. It is a **volume capacity limit**, while actual resource consumption grows as the application reads/writes data and the kernel allocates pages.
 
-Ngược lại, đặt `requests.memory: 64Mi` **không** có nghĩa volume có 64Mi dữ liệu miễn phí hoặc app được tự động cấp một tmpfs 64Mi. Memory request tham gia scheduling và cơ chế tài nguyên theo phiên bản; memory limit mới là một ranh giới cưỡng chế quan trọng.
+Conversely, setting `requests.memory: 64Mi` **does not** give the volume 64Mi of free data or automatically allocate a 64Mi tmpfs for the app. Memory requests participate in scheduling and version-dependent resource controls; the memory limit is a critical enforcement boundary.
 
-## 3. Ba khái niệm dễ nhầm: sizeLimit, memory và ephemeral-storage
+## 3. Three Easily Confused Concepts: `sizeLimit`, `memory`, and `ephemeral-storage`
 
-Đặt cạnh nhau:
+Placed side by side:
 
 ```yaml
 apiVersion: v1
@@ -128,174 +128,174 @@ spec:
         sizeLimit: 96Mi
 ```
 
-Ở ví dụ này có **ba kiểu ngưỡng độc lập**:
+In this example there are **three independent threshold types**:
 
-1. **`emptyDir.sizeLimit: 96Mi`** — giới hạn dung lượng file được ghi vào **riêng volume tmpfs**; bản thân trường này không đặt request/limit memory của container.
-2. **`resources.requests.memory: 64Mi`, `limits.memory: 192Mi`** — request để scheduler xét phân bổ và limit cho sử dụng bộ nhớ theo container; bao gồm memory của tiến trình và **trang tmpfs được quy cho container**.
-3. **`requests/limits.ephemeral-storage`** — ngân sách **local ephemeral storage** theo hạch toán storage của kubelet như writable container layer, logs và disk-backed `emptyDir`; không dùng trường này để giới hạn RAM do `medium: Memory`.
+1. **`emptyDir.sizeLimit: 96Mi`** — limits the size of files written to **only that tmpfs volume**; this field itself does not set container memory requests or limits.
+2. **`resources.requests.memory: 64Mi`, `limits.memory: 192Mi`** — request used by the scheduler for placement and limit on container memory usage; covers process memory plus **tmpfs pages charged to the container**.
+3. **`requests/limits.ephemeral-storage`** — budget for **local ephemeral storage** per kubelet storage accounting such as writable container layers, logs, and disk-backed `emptyDir`; do not use this field to constrain RAM consumed by `medium: Memory`.
 
-**Sai lầm thường gặp:** người vận hành đặt `limits.ephemeral-storage: 400Mi`, ghi 300Mi vào `emptyDir.medium: Memory` rồi kỳ vọng hạn mức disk scratch quản lý dữ liệu đó. Với tmpfs, rào chắn trực tiếp hơn là **sizeLimit và memory accounting**, chứ không phải hạn mức storage trên đĩa.
+**Common mistake:** an operator sets `limits.ephemeral-storage: 400Mi`, writes 300Mi to `emptyDir.medium: Memory`, and expects the disk scratch limit to govern that data. For tmpfs, the direct guardrails are **`sizeLimit` and memory accounting**, not disk storage limits.
 
-### 3.1 Bảng câu hỏi và giới hạn chính xác
+### 3.1 Questions and Exact Limit Mechanisms
 
-| Câu hỏi | Cơ chế trả lời | Không nên suy ra |
+| Question | Governing mechanism | What not to infer |
 |---|---|---|
-| Pod được scheduler đặt node dựa trên bao nhiêu RAM yêu cầu? | `requests.memory` và quy tắc effective Pod request. | Kubelet dành riêng một phần RAM vật lý cố định ngay từ lúc schedule. |
-| Tiến trình và file tmpfs có thể làm container vượt RAM cho phép không? | `limits.memory` và cgroup. | `sizeLimit` bảo vệ mọi trường hợp OOM. |
-| Bao nhiêu dữ liệu có thể nằm trong một tmpfs emptyDir? | `emptyDir.sizeLimit`, cùng giới hạn memory/node thực tế. | Dung lượng volume chắc chắn ghi đầy được dù node ít RAM. |
-| Disk-backed emptyDir dùng bao nhiêu local storage? | Kubelet đo local ephemeral storage theo cấu hình/khả năng node. | Một giới hạn RAM là đủ quản lý dung lượng đĩa. |
-| Memory-backed emptyDir có đếm trong `ephemeral-storage` limit không? | **Không theo cách hạch toán local ephemeral storage thông thường**; nó được tính vào memory. | Dashboard “ephemeral-storage thấp” đồng nghĩa RAM tmpfs thấp. |
-| Nếu không khai báo `sizeLimit` thì tmpfs vô hạn? | Không; vẫn bị ràng buộc bởi dung lượng có thể dùng của node/cgroup và thiết lập tmpfs. | Không cần hạn mức vì đã có memory request. |
+| How much RAM does the scheduler use to place the Pod? | `requests.memory` and effective Pod request rules. | That the kubelet locks down a fixed chunk of physical RAM at schedule time. |
+| Can the process and tmpfs files push the container past allowed RAM? | `limits.memory` and cgroups. | That `sizeLimit` prevents every OOM scenario. |
+| How much data can fit inside a tmpfs `emptyDir`? | `emptyDir.sizeLimit`, along with actual node/memory limits. | That the full volume capacity can always be written even if the node lacks RAM. |
+| How much local storage does a disk-backed `emptyDir` use? | Kubelet measures local ephemeral storage per node config/capabilities. | That a memory limit alone manages disk space. |
+| Does a memory-backed `emptyDir` count toward `ephemeral-storage` limits? | **Not under standard local ephemeral storage accounting**; it is charged to memory. | That a "low ephemeral-storage" dashboard means tmpfs RAM is low. |
+| If `sizeLimit` is omitted, is tmpfs unlimited? | No; still bounded by usable node/cgroup capacity and tmpfs defaults. | That no cap is needed just because memory requests exist. |
 
-### 3.2 Mặc định khi `sizeLimit` không được đặt
+### 3.2 Default Behavior When `sizeLimit` Is Omitted
 
-Theo hành vi Kubernetes thường gặp, một memory-backed `emptyDir` không chỉ định `sizeLimit` có thể nhận giới hạn mount dựa trên **node allocatable memory**. Nếu container **không có memory limit**, tmpfs có thể dùng phần lớn bộ nhớ node trước khi gặp giới hạn thực khác.
+Under common Kubernetes behavior, a memory-backed `emptyDir` without `sizeLimit` may receive a mount limit based on **node allocatable memory**. If the container also **lacks a memory limit**, tmpfs can consume most of the node's memory before hitting another hard boundary.
 
-Điều này **rất rủi ro** trên node chạy nhiều Pod. Không dựa vào giới hạn mount mặc định để bảo vệ node khỏi một ứng dụng ghi cache vô hạn. Nên thiết kế cả:
+This is **very risky** on nodes running multiple Pods. Do not rely on default mount caps to protect a node from an app writing an unbounded cache. Design all of the following together:
 
-- `sizeLimit` đủ nhỏ so với nhu cầu hợp lý;
-- `requests.memory` phản ánh mức sử dụng ứng dụng **cộng phần tmpfs dự kiến**;
-- `limits.memory` có headroom cho tiến trình và trang tmpfs;
-- metrics/alerts cho memory pressure, OOM, container restart và lượng dữ liệu volume.
+- `sizeLimit` small enough to fit reasonable needs;
+- `requests.memory` reflecting application usage **plus expected tmpfs usage**;
+- `limits.memory` with headroom for the process and tmpfs pages;
+- Metrics/alerts for memory pressure, OOMs, container restarts, and volume usage.
 
-Nếu có `LimitRange` hoặc `ResourceQuota` trong namespace, chúng có thể áp giới hạn mặc định hoặc từ chối Pod theo quy tắc admission; luôn kiểm tra hiệu lực trước khi coi manifest lab là production-ready.
+If `LimitRange` or `ResourceQuota` exists in the namespace, they can apply default limits or reject Pods under admission rules; always check effective enforcement before treating a lab manifest as production-ready.
 
-## 4. Bộ nhớ tmpfs được tính cho container nào?
+## 4. Which Container Is Charged for tmpfs Memory?
 
-Đây là điểm học thuật quan trọng nhất của bài.
+This is the single most important technical takeaway of this lesson.
 
-Với `emptyDir.medium: Memory`, khi một container **tạo/ghi và làm cấp phát trang tmpfs**, các trang bộ nhớ đó được **hạch toán vào memory cgroup của container theo cơ chế kernel**. Kubernetes giải thích đơn giản là **bộ nhớ volume được tính vào mức sử dụng bộ nhớ của container đã ghi dữ liệu**. Việc file ở đường mount không làm nó được miễn memory limit.
+With `emptyDir.medium: Memory`, when a container **creates/writes and allocates tmpfs pages**, those memory pages are **charged to the container's memory cgroup per kernel mechanics**. Kubernetes summarizes this simply as **volume memory counts against the memory usage of the container that wrote the data**. Putting files under a mount point does not exempt them from memory limits.
 
-Ví dụ Pod có hai container chia sẻ cùng volume:
+Consider a Pod with two containers sharing the same volume:
 
-- Container `writer` có memory limit **128Mi**.
-- Container `reader` có memory limit **64Mi**.
-- Writer ghi một file **40Mi** vào `/scratch`.
-- Reader chỉ đọc file đó.
+- Container `writer` has memory limit **128Mi**.
+- Container `reader` has memory limit **64Mi**.
+- `writer` writes a **40Mi** file to `/scratch`.
+- `reader` only reads that file.
 
-Trong mô hình thông thường, 40Mi trang tmpfs được tính chủ yếu về phía **container đã ghi/cấp phát**, tức writer, **không tự động chia đôi 20Mi cho mỗi container**. Reader vẫn tốn bộ nhớ riêng cho tiến trình/cache của mình. Nếu writer đã có 95Mi sử dụng bộ nhớ khác, 40Mi file tmpfs có thể đưa nó vượt 128Mi và gặp OOM **dù sizeLimit của volume là 64Mi và reader còn nhiều RAM**.
+In the typical model, the 40Mi of tmpfs pages are charged primarily toward the **container that wrote/allocated them**, i.e., `writer`, **not automatically split 20Mi per container**. `reader` still incurs its own memory cost for its process/buffers. If `writer` already uses 95Mi for other memory, the 40Mi tmpfs file can push it over 128Mi and trigger an OOM **even though the volume `sizeLimit` is 64Mi and `reader` still has plenty of RAM**.
 
 ```mermaid
 flowchart TD
-    subgraph POD["Pod có emptyDir Memory dùng chung"]
+    subgraph POD["Pod sharing a Memory emptyDir"]
         W["Container writer<br/>limit 128Mi"]
         R["Container reader<br/>limit 64Mi"]
         TMP["tmpfs /scratch<br/>sizeLimit 64Mi"]
-        W -->|"Ghi/cấp phát trang 40Mi"| TMP
-        TMP -->|"Đọc file"| R
+        W -->|"Writes/allocates 40Mi pages"| TMP
+        TMP -->|"Reads file"| R
     end
-    TMP -.-> ACCOUNT["Trang tmpfs được hạch toán<br/>vào memory cgroup cấp phát/ghi"]
+    TMP -.-> ACCOUNT["Tmpfs pages are charged<br/>to allocating/writing memory cgroup"]
     ACCOUNT --> W
-    W --> OVER["Nếu process memory + tmpfs<br/>vượt limit: có nguy cơ OOM"]
+    W --> OVER["If process memory + tmpfs<br/>exceeds limit: OOM risk"]
 ```
 
-**Không đồng nhất file size với số byte cgroup:** memory accounting có page cache, metadata, filesystem/kernel overhead và chia sẻ trang. Con số `du -sh`, `df -h`, `kubectl top` và `memory.current` có thể khác nhau vì đo **những đại lượng khác nhau**. Với cgroup v1/v2, kernel, charge ownership và hành vi reclaim/swap, phép quy trách nhiệm chính xác cho trang chia sẻ có thể phức tạp. Hãy dùng mô hình “bên ghi có thể chịu chi phí bộ nhớ” để thiết kế ngân sách, không dùng nó làm định luật rằng mọi byte sẽ luôn xuất hiện đúng trong một cột dashboard.
+**Do not equate file size 1:1 with cgroup bytes:** memory accounting includes page cache, metadata, filesystem/kernel overhead, and page sharing. Numbers from `du -sh`, `df -h`, `kubectl top`, and `memory.current` can differ because they measure **different quantities**. Across cgroup v1/v2, kernels, charge ownership, and reclaim/swap behavior, exact attribution of shared pages can be complex. Use the "writer may bear the memory cost" model for budgeting, rather than assuming every byte always shows up identically in a single dashboard column.
 
-### 4.1 Cùng một volume, nhiều container: nguy cơ phân bổ không đều
+### 4.1 One Volume, Multiple Containers: Risk of Uneven Allocation
 
-| Trường hợp | Tác động thường gặp |
+| Case | Common impact |
 |---|---|
-| Một container writer ghi nhiều, reader đọc ít | Writer có thể chạm limit memory trước, dù reader chưa chạm limit. |
-| Sidecar ghi log/buffer vào tmpfs lớn | Sidecar có thể OOM dù container chính gần như không dùng RAM. |
-| App và sidecar cùng ghi volume | Chi phí memory được quy theo các trang được cấp phát/ghi, không chia đều theo “số container”. |
-| Writer crash rồi được restart trong cùng Pod | File emptyDir vẫn còn; **không** giả định toàn bộ memory cost của file biến mất theo process restart. |
-| Container reader mở file lớn | Đọc file có thể phát sinh thêm chi phí memory riêng như buffer/application heap. |
-| Pod bị thay thế | File và volume cũ mất; Pod mới nhận emptyDir trống dù tên workload/Deployment vẫn như cũ. |
+| One writer writes heavily, reader reads lightly | Writer can hit its memory limit first even while reader is far from its limit. |
+| Sidecar writes large logs/buffers into tmpfs | Sidecar can OOM even while the main container uses little RAM. |
+| App and sidecar both write to the volume | Memory cost is charged per allocated/written pages, not split evenly by "container count." |
+| Writer crashes and restarts inside the same Pod | `emptyDir` files remain; **do not** assume all memory cost of those files vanishes when the process restarts. |
+| Reader opens a large file | Reading files can still incur separate reader memory costs such as buffers/application heap. |
+| Pod is replaced | Old files and volume are lost; new Pod receives an empty `emptyDir` even if workload/Deployment name is unchanged. |
 
-**Vì vậy, giới hạn của volume là giới hạn dữ liệu dùng chung, không phải cơ chế bảo đảm “mỗi container có quota riêng”**. Nếu ứng dụng cần cô lập chi phí giữa các container, cân nhắc volume riêng, giới hạn ghi của ứng dụng hoặc thay đổi kiến trúc.
+**Therefore, the volume cap limits shared data capacity, not a guarantee of "each container gets its own quota."** If an application needs cost isolation between containers, consider separate volumes, app-level write caps, or architectural changes.
 
-### 4.2 Memory request có tính phần tmpfs không?
+### 4.2 Does Memory Request Account for tmpfs?
 
-Scheduler xem **memory request khai báo** của container/Pod, không thể đoán ứng dụng sẽ ghi bao nhiêu dữ liệu vào tmpfs trong tương lai. Nếu writer có base memory khoảng 40Mi và thường tạo file cache 50Mi, đặt `requests.memory: 32Mi` có thể dẫn đến **undersized scheduling**, dù YAML được chấp nhận.
+The scheduler looks at the **declared memory requests** of the container/Pod; it cannot predict how much data the app will write into tmpfs in the future. If `writer` has ~40Mi base memory and typically creates 50Mi of cache files, setting `requests.memory: 32Mi` can lead to **undersized scheduling**, even though the YAML is accepted.
 
-Một nguyên tắc lập ngân sách thực dụng:
+A pragmatic budgeting rule of thumb:
 
 ```text
-Memory request dự kiến
-≈ mức tiến trình hoạt động bình thường
- + lượng dữ liệu tmpfs thường tồn tại
- + phần headroom hợp lý cho dao động.
+Expected memory request
+≈ normal process usage
+ + typical steady-state tmpfs data
+ + reasonable headroom for fluctuations.
 
-Memory limit cần xem xét
-≥ mức tiến trình đỉnh dự kiến
- + lượng dữ liệu tmpfs đỉnh thực tế
- + overhead phù hợp,
-nhưng vẫn phải nằm trong năng lực node và quota.
+Memory limit to evaluate
+≥ expected peak process usage
+ + actual peak tmpfs data
+ + appropriate overhead,
+while staying within node capacity and quotas.
 ```
 
-Đây là **mô hình ước tính**, không phải công thức bảo đảm. Một số trang có thể được chia sẻ, reclaim hoặc chịu overhead khác; HPA, VPA, limits/requests và môi trường Java/Go/Node.js có hành vi bộ nhớ riêng. Cần đo bằng workload thử nghiệm thực, có sự cố/traffic gần với production.
+This is an **estimation model**, not a guaranteed formula. Some pages may be shared, reclaimed, or carry different overhead; HPA, VPA, limits/requests, and Java/Go/Node.js runtimes each have distinct memory behaviors. Measure with realistic load tests simulating production traffic and failure modes.
 
-### 4.3 Pod-level memory resources (khi cluster hỗ trợ)
+### 4.3 Pod-Level Memory Resources (When Cluster Supports Them)
 
-Các phiên bản Kubernetes mới có thể hỗ trợ **Pod-level resources** (ví dụ `Pod.spec.resources.requests/limits.memory`) và tùy phiên bản/feature gate có cơ chế điều chỉnh tài nguyên tại chỗ. Tuy nhiên:
+Newer Kubernetes versions may support **Pod-level resources** (e.g., `Pod.spec.resources.requests/limits.memory`) and, depending on version/feature gates, in-place resource resizing. However:
 
-- Không suy rằng mọi cluster đã hỗ trợ `Pod.spec.resources`; cần kiểm tra Kubernetes version/feature gate/node/OS.
-- Khi có ngân sách memory cấp Pod, tổng sử dụng bộ nhớ các container và tmpfs chịu ràng buộc ở các tầng được runtime hỗ trợ.
-- Pod-level limit **không thay** `emptyDir.sizeLimit`; vẫn phải quản lý dung lượng file tmpfs và hành vi từng container.
-- In-place resize Pod/Container resources không bảo đảm ứng dụng tự giảm cache, cũng không hồi sinh dữ liệu emptyDir đã mất khi Pod bị thay.
+- Do not assume every cluster already supports `Pod.spec.resources`; verify Kubernetes version, feature gates, node, and OS.
+- When a Pod-level memory budget exists, combined container and tmpfs memory usage is constrained at the layers supported by the runtime.
+- A Pod-level limit **does not replace** `emptyDir.sizeLimit`; you must still manage tmpfs file sizes and individual container behavior.
+- In-place resizing of Pod/Container resources does not make an application shrink its cache, nor does it restore lost `emptyDir` data when a Pod is replaced.
 
-Nếu không có nhu cầu dùng Pod-level resources, ví dụ chính của bài chỉ dùng **container-level resources** phổ biến để tránh phụ thuộc feature gate mới.
+Unless Pod-level resources are specifically needed, the primary examples in this lesson stick to standard **container-level resources** to avoid relying on newer feature gates.
 
-## 5. Phân biệt `sizeLimit` với tình trạng OOM và ENOSPC
+## 5. Distinguishing `sizeLimit` from OOM and ENOSPC
 
-### 5.1 Trường hợp A — Volume đầy trước khi RAM chạm limit
+### 5.1 Case A — Volume Fills Up Before RAM Hits the Limit
 
-Giả sử:
+Suppose:
 
 - `emptyDir.sizeLimit = 16Mi`;
 - container memory limit = `256Mi`;
-- tiến trình đang dùng khoảng 30Mi và cố ghi một file 20Mi.
+- process currently uses ~30Mi and attempts to write a 20Mi file.
 
-Tmpfs có thể hết dung lượng ở ngưỡng 16Mi trước khi đạt memory limit. Lệnh ghi có thể nhận lỗi **`No space left on device` (ENOSPC)**, dù node còn RAM và container chưa OOM.
+Tmpfs can run out of space at the 16Mi cap before hitting the memory limit. The write operation can fail with **`No space left on device` (ENOSPC)**, even though the node still has RAM and the container has not OOMed.
 
-Tại thời điểm đó:
+At that moment:
 
-- Pod **không nhất thiết bị restart**; tiến trình có thể xử lý lỗi ghi.
-- Không khẳng định mọi lần vượt `sizeLimit` sẽ gây `OOMKilled`.
-- Nâng memory limit riêng lẻ **không tăng được sizeLimit của volume**.
+- The Pod **does not necessarily restart**; the process may handle the write error.
+- Do not claim every `sizeLimit` breach causes `OOMKilled`.
+- Raising the memory limit alone **does not increase the volume's `sizeLimit`**.
 
-### 5.2 Trường hợp B — Container OOM trước khi volume đầy
+### 5.2 Case B — Container OOMs Before the Volume Fills Up
 
-Giả sử:
+Suppose:
 
 - `emptyDir.sizeLimit = 512Mi`;
 - container memory limit = `128Mi`;
-- ứng dụng/heap đang dùng 100Mi và writer muốn ghi thêm 80Mi.
+- app/heap currently uses 100Mi and `writer` attempts to write another 80Mi.
 
-Dù tmpfs còn sức chứa, **cgroup memory limit có thể bị chạm trước**. Kernel có thể OOM kill container hoặc tiến trình liên quan, tùy tình trạng bộ nhớ và cơ chế kernel/kubelet. Pod có thể hiển thị `OOMKilled`, `restartCount` tăng.
+Even though tmpfs has remaining capacity, the **cgroup memory limit can be hit first**. The kernel may OOM-kill the container or relevant process depending on memory conditions and kernel/kubelet behavior. The Pod may show `OOMKilled` with an incremented `restartCount`.
 
-**Không xem `sizeLimit: 512Mi` là bảo đảm có thể ghi 512Mi file**. Với memory-backed volume, ngân sách memory của tiến trình và file phải được xét chung.
+**Do not treat `sizeLimit: 512Mi` as a guarantee that 512Mi of files can be written.** For memory-backed volumes, process memory and file data must be budgeted together.
 
-### 5.3 Trường hợp C — Memory request thấp, không có memory limit
+### 5.3 Case C — Low Memory Request, No Memory Limit
 
-Pod không có memory limit hoặc LimitRange không áp limit; `sizeLimit` rất lớn hoặc không có. Scheduler có thể đặt Pod dựa trên request nhỏ, nhưng lúc runtime app ghi nhiều vào tmpfs, node có thể chịu **MemoryPressure**. Kubelet có thể evict Pod theo chính sách tài nguyên; trong tình huống nghiêm trọng còn có OOM từ kernel/node.
+A Pod has no memory limit and no `LimitRange` applies a limit; `sizeLimit` is huge or absent. The scheduler may place the Pod based on a small request, yet at runtime the app writes heavily into tmpfs, pushing the node into **MemoryPressure**. The kubelet may evict Pods per resource policy; in severe cases, kernel/node-level OOMs can occur.
 
-Một container thiếu memory limit **không** có nghĩa nó được node cấp RAM vô hạn. Đây là rủi ro cho cả những workload khác trên node.
+A container lacking a memory limit **does not** receive unlimited RAM from the node. This poses a risk to all other workloads on the node.
 
-### 5.4 Trường hợp D — Disk-backed emptyDir vượt local storage limit
+### 5.4 Case D — Disk-Backed `emptyDir` Exceeds Local Storage Limit
 
-Khi dùng `emptyDir: {}` trên lưu trữ cục bộ node, việc đo `ephemeral-storage` là phù hợp hơn: kubelet có thể tính writable layer, logs và disk emptyDir theo cơ chế hiện có. Nếu vượt giới hạn hoặc node thiếu disk, có thể xuất hiện **eviction do local ephemeral storage / DiskPressure**.
+When using `emptyDir: {}` on node local storage, `ephemeral-storage` measurement is the relevant signal: the kubelet can track writable layers, logs, and disk `emptyDir` per current mechanisms. Exceeding limits or running out of node disk can cause **eviction due to local ephemeral storage / DiskPressure**.
 
-Đừng lấy kết luận đó áp nguyên xi lên `emptyDir.medium: Memory`. Có thể cả hai gây ảnh hưởng node nhưng **cơ chế hạch toán và cách chẩn đoán khác nhau**.
+Do not apply that conclusion verbatim to `emptyDir.medium: Memory`. Both can impact the node, yet **accounting mechanisms and diagnostics differ**.
 
-### 5.5 Bảng phân biệt triệu chứng
+### 5.5 Symptom Differentiation Table
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Điều cần kiểm chứng |
+| Symptom | Likely cause | What to verify |
 |---|---|---|
-| Lệnh ghi file báo `No space left on device` | Tmpfs đạt `sizeLimit` hoặc rào cản dung lượng filesystem. | `df -h /scratch`, `du -sh /scratch`, Pod volume spec. |
-| Container terminated reason `OOMKilled` | Vượt memory cgroup (process + tmpfs và các trang liên quan). | `describe pod`, `containerStatuses[].lastState`, memory metrics, sizeLimit. |
-| Pod status `Evicted`, node MemoryPressure | Thiếu bộ nhớ node, kubelet chọn Pod để evict. | Node conditions, Pod events, usage/requests, nguồn memory pressure. |
-| Pod `Evicted` do ephemeral-storage | Vượt local ephemeral storage hoặc disk pressure. | Disk emptyDir, logs, writable layer, `ephemeral-storage`; không chỉ nhìn memory tmpfs. |
-| Dashboard storage thấp, container memory tăng | Tmpfs hạch toán memory, không phải local ephemeral storage. | `medium: Memory`, cgroup metrics, `du`/`df`. |
-| Container restart nhưng file vẫn có | `emptyDir` còn vì Pod chưa thay. | Pod UID, restart count, volume mount. |
-| Sau rollout file biến mất | Pod mới có `emptyDir` mới. | Pod UID trước/sau, Deployment revision/ReplicaSet. |
-| Reader không đọc được file | File ownership/mode, mountPath hoặc SELinux/permissions. | `securityContext`, `fsGroup`, `ls -l`, application error. |
+| File write fails with `No space left on device` | Tmpfs reached `sizeLimit` or filesystem capacity boundary. | `df -h /scratch`, `du -sh /scratch`, Pod volume spec. |
+| Container terminated reason `OOMKilled` | Exceeded memory cgroup (process + tmpfs and related pages). | `describe pod`, `containerStatuses[].lastState`, memory metrics, `sizeLimit`. |
+| Pod status `Evicted`, node `MemoryPressure` | Node low on memory; kubelet selected Pod for eviction. | Node conditions, Pod events, usage/requests, source of memory pressure. |
+| Pod `Evicted` due to `ephemeral-storage` | Exceeded local ephemeral storage or disk pressure. | Disk `emptyDir`, logs, writable layer, `ephemeral-storage`; do not look only at tmpfs memory. |
+| Storage dashboard low, container memory rising | Tmpfs is accounted as memory, not local ephemeral storage. | `medium: Memory`, cgroup metrics, `du`/`df`. |
+| Container restarts yet files remain | `emptyDir` survived because Pod was not replaced. | Pod UID, restart count, volume mount. |
+| Files disappear after rollout | New Pod got a new `emptyDir`. | Pod UID before/after, Deployment revision/ReplicaSet. |
+| Reader cannot read file | File ownership/mode, `mountPath`, or SELinux/permissions. | `securityContext`, `fsGroup`, `ls -l`, application error. |
 
-## 6. Lab: Pod hai container chia sẻ memory-backed emptyDir
+## 6. Lab: Two-Container Pod Sharing a Memory-Backed `emptyDir`
 
-> **An toàn:** chỉ chạy trên namespace lab được cấp quyền. Bài dùng một tệp giả 8Mi trong volume được giới hạn **32Mi**, writer memory limit **128Mi** và reader memory limit **64Mi**. Không chạy lệnh ghi vô hạn hoặc thử ép OOM trên node dùng chung. Không dùng dữ liệu nhạy cảm trong file lab.
+> **Safety:** run only in an authorized lab namespace. The exercise uses a dummy **8Mi** file in a volume capped at **32Mi**, writer memory limit **128Mi**, and reader memory limit **64Mi**. Do not run unbounded write loops or try to force OOM on a shared node. Do not use sensitive data in lab files.
 
-### 6.1 Chuẩn bị và kiểm tra context
+### 6.1 Preparation and Context Check
 
 ```bash
 kubectl config current-context
@@ -304,18 +304,18 @@ kubectl get namespace volume-lab
 kubectl get limitrange,resourcequota -n volume-lab
 ```
 
-Nếu namespace chưa tồn tại và bạn **được phép tạo trên cluster lab**:
+If the namespace does not exist yet and you are **permitted to create it on the lab cluster**:
 
 ```bash
-# LỆNH GHI chỉ dùng ở cluster lab đã được cấp quyền.
+# WRITE COMMAND: use only on an authorized lab cluster.
 kubectl create namespace volume-lab
 ```
 
-Nếu policy yêu cầu admission/registry khác, cần dùng image do tổ chức phê duyệt. Không hạ Pod Security hoặc dùng privileged/root một cách tùy tiện để chạy lab.
+If policy requires a different admission setup or registry, use an organization-approved image. Do not weaken Pod Security or arbitrarily use `privileged`/root to run the lab.
 
-### 6.2 Manifest hoàn chỉnh
+### 6.2 Complete Manifest
 
-Lưu tệp `memory-emptydir-demo.yaml`:
+Save the file `memory-emptydir-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -391,42 +391,42 @@ spec:
           drop: ["ALL"]
 ```
 
-**Giải thích manifest:**
+**Manifest explanation:**
 
-- Một `volume scratch` có `medium: Memory`, `sizeLimit: 32Mi`.
-- Hai container dùng **cùng volume**, nhưng mount dưới hai đường dẫn khác nhau: `/scratch` (writer) và `/observe` (observer).
-- Observer mount `readOnly: true` để giảm nguy cơ tình cờ ghi; điều này **không** làm dữ liệu trở thành bền vững.
-- Writer ghi tệp giả **8Mi**, an toàn hơn so với thử lấp đầy memory limit.
-- Memory limit writer **128Mi** và observer **64Mi** là ranh giới container riêng; **32Mi sizeLimit không được cộng tự động vào requests**.
-- `securityContext.runAsNonRoot`, `fsGroup` và các quyền hạn chế giúp biểu diễn cách mount trong Pod giảm quyền. Một số runtime/security policy có thể điều chỉnh quyền file theo cách khác; cần kiểm tra khi bị `Permission denied`.
-- `readOnlyRootFilesystem: true` chỉ khóa ghi vào root filesystem của container; volume mount writable `/scratch` vẫn có thể ghi theo cấu hình.
-- `exec sleep 3600` giữ container chạy để quan sát; **đây không phải tiến trình ứng dụng production**.
+- One `scratch` volume with `medium: Memory`, `sizeLimit: 32Mi`.
+- Both containers use the **same volume**, mounted under two different paths: `/scratch` (`writer`) and `/observe` (`observer`).
+- `observer` mounts `readOnly: true` to reduce the risk of accidental writes; this **does not** make the data persistent.
+- `writer` writes a dummy **8Mi** file, which is safer than attempting to fill the memory limit.
+- Memory limits of **128Mi** (`writer`) and **64Mi** (`observer`) are per-container boundaries; **the 32Mi `sizeLimit` is not automatically added to requests**.
+- `securityContext.runAsNonRoot`, `fsGroup`, and restricted permissions illustrate least-privilege mounting inside a Pod. Some runtimes/security policies may handle file permissions differently; inspect if `Permission denied` occurs.
+- `readOnlyRootFilesystem: true` only locks writes to the container's root filesystem; the writable `/scratch` volume mount remains writable per configuration.
+- `exec sleep 3600` keeps the containers alive for observation; **this is not a production application process**.
 
-**Không thử đặt `limits.memory: 16Mi` để “được quyền ghi 32Mi”**. Dữ liệu tmpfs tính vào bộ nhớ writer, có thể làm container OOM.
+**Do not try setting `limits.memory: 16Mi` just to "be allowed to write 32Mi."** Tmpfs data counts against `writer`'s memory and can OOM the container.
 
-### 6.3 Kiểm tra YAML trước khi ghi và triển khai
+### 6.3 Validate YAML Before Writing and Deploying
 
 ```bash
 kubectl apply --dry-run=server -f memory-emptydir-demo.yaml
 kubectl diff -f memory-emptydir-demo.yaml
 
-# LỆNH GHI, sau khi xác nhận context/namespace lab:
+# WRITE COMMAND, after confirming lab context/namespace:
 kubectl apply -f memory-emptydir-demo.yaml
 
-# Quan sát trạng thái:
+# Observe status:
 kubectl get pod memory-emptydir-demo -n volume-lab -o wide
 kubectl describe pod memory-emptydir-demo -n volume-lab
 kubectl logs pod/memory-emptydir-demo -n volume-lab -c writer
 kubectl logs pod/memory-emptydir-demo -n volume-lab -c observer
 ```
 
-Kỳ vọng: Pod Running, logs chỉ thông báo file sẵn sàng, **không có dữ liệu nhạy cảm**. `kubectl diff` có thể trả exit code 1 nếu có thay đổi dự kiến; server dry-run **không chứng minh** node còn đủ RAM tại thời điểm chạy.
+Expected: Pod Running, logs only report that the file is ready, **with no sensitive data**. `kubectl diff` may return exit code 1 when changes are expected; server dry-run **does not prove** the node has enough free RAM at runtime.
 
-Nếu Pod Pending, đọc `describe pod`: image pull/admission/LimitRange/ResourceQuota/scheduling đều có thể là nguyên nhân. Nếu lỗi ghi `Permission denied`, kiểm tra mount/group/file mode trước khi nâng quyền.
+If the Pod stays Pending, inspect `describe pod`: image pull, admission, `LimitRange`, `ResourceQuota`, or scheduling could be the cause. If writing fails with `Permission denied`, check mount/group/file mode before elevating privileges.
 
-### 6.4 Kiểm tra tmpfs capacity và dữ liệu đã ghi
+### 6.4 Inspect tmpfs Capacity and Written Data
 
-Từ writer:
+From `writer`:
 
 ```bash
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- df -h /scratch
@@ -434,32 +434,32 @@ kubectl exec -n volume-lab memory-emptydir-demo -c writer -- du -sh /scratch
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- ls -lh /scratch
 ```
 
-Từ observer:
+From `observer`:
 
 ```bash
 kubectl exec -n volume-lab memory-emptydir-demo -c observer -- df -h /observe
 kubectl exec -n volume-lab memory-emptydir-demo -c observer -- ls -lh /observe
 ```
 
-Cần giải thích kết quả:
+How to interpret the output:
 
-- `df -h` hiển thị tổng/đã dùng/còn lại của **mount tmpfs** theo filesystem, không phải tổng RAM hiện dùng của container.
-- `du -sh` ước lượng dung lượng file dưới đường dẫn; có thể khác `df` do metadata, block allocation, file đã unlink mà còn mở.
-- Hai container nhìn **cùng nội dung volume**, nhưng không đồng nghĩa chi phí memory chia đôi.
-- `sizeLimit: 32Mi` thường thể hiện trong giới hạn mount; nếu khác, đọc Kubernetes/kubelet/runtime của cluster và policy áp lên Pod.
+- `df -h` shows total/used/available space of the **tmpfs mount** at the filesystem level, not total current container RAM usage.
+- `du -sh` estimates file sizes under the path; it can differ from `df` due to metadata, block allocation, or unlinked-but-open files.
+- Both containers see the **same volume contents**, which does not mean memory cost is split in half.
+- `sizeLimit: 32Mi` typically shows up in mount limits; if it differs, check your cluster's Kubernetes/kubelet/runtime version and Pod policies.
 
-### 6.5 Xem memory usage và memory limit
+### 6.5 Check Memory Usage and Memory Limit
 
-Nếu metrics-server được cài và bạn có quyền:
+If metrics-server is installed and you have permissions:
 
 ```bash
 kubectl top pod memory-emptydir-demo -n volume-lab --containers
 kubectl get pod memory-emptydir-demo -n volume-lab -o yaml
 ```
 
-`kubectl top` phản ánh metrics sử dụng RAM theo nguồn metrics được cài đặt, **không phải công cụ đo chính xác byte tmpfs** và không nhất thiết cho biết toàn bộ ownership cgroup. Để hiểu sâu hơn, có thể xem các chỉ số cgroup **chỉ đọc** trong container lab.
+`kubectl top` reflects RAM usage metrics from the installed metrics source; it **is not an exact tmpfs byte meter** and does not necessarily expose full cgroup ownership. For deeper insight, you can inspect cgroup metrics **read-only** inside the lab container.
 
-Ví dụ kiểm tra cgroup v2/v1 tùy node:
+Example inspecting cgroup v2/v1 depending on node:
 
 ```bash
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- sh -c '
@@ -479,16 +479,16 @@ kubectl exec -n volume-lab memory-emptydir-demo -c writer -- sh -c '
 '
 ```
 
-Không phải mọi runtime/container đều expose đúng layout trên. Nếu không đọc được, **không nâng Pod thành privileged chỉ để đọc cgroup**. Nhờ đội platform xem metrics kubelet/cAdvisor, node hoặc công cụ observability đã duyệt.
+Not every runtime/container exposes this exact layout. If unreadable, **do not elevate the Pod to `privileged` just to read cgroups**. Ask the platform team to inspect kubelet/cAdvisor, node, or approved observability tools.
 
-Trên cgroup v2 có thể xem một số thành phần sử dụng memory qua `memory.stat`, nhưng diễn giải `shmem`, `file`, `anon` và cache cần hiểu cách kernel accounting. **Tổng memory usage không bằng tổng dung lượng file trên tmpfs**, và một lần đo không đủ cho sizing production.
+On cgroup v2, you can inspect some memory components via `memory.stat`, though interpreting `shmem`, `file`, `anon`, and cache requires understanding kernel accounting. **Total memory usage does not equal total tmpfs file size**, and a single measurement is insufficient for production sizing.
 
-### 6.6 Phép ghi bổ sung an toàn, không thử OOM
+### 6.6 Safe Additional Write Without Testing OOM
 
-Nếu Pod vẫn khỏe, writer có thể ghi thêm một tệp nhỏ **4Mi** trong volume 32Mi (tổng file lab khoảng 12Mi, chưa kể metadata):
+If the Pod remains healthy, `writer` can write one more small **4Mi** file inside the 32Mi volume (total lab files ~12Mi, excluding metadata):
 
 ```bash
-# LỆNH GHI vào volume lab; không chạy lặp vô hạn.
+# WRITE COMMAND into lab volume; do not run in an infinite loop.
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- \
   dd if=/dev/zero of=/scratch/second.bin bs=1M count=4
 
@@ -497,45 +497,45 @@ kubectl exec -n volume-lab memory-emptydir-demo -c writer -- du -sh /scratch
 kubectl top pod memory-emptydir-demo -n volume-lab --containers
 ```
 
-So trước/sau: dung lượng tmpfs tăng theo file mới và container memory có thể thay đổi. Tuy nhiên metrics có **độ trễ** và memory của process/runtime cũng biến động. Đừng yêu cầu các số phải khớp chính xác 4Mi.
+Compare before/after: tmpfs usage grows with the new file and container memory may change. However, metrics have **collection lag**, and process/runtime memory also fluctuates. Do not demand the numbers match 4Mi down to the exact byte.
 
-Nếu thấy Pod `OOMKilled`, tăng restart, memory pressure hoặc timeout bất thường, **dừng thử nghiệm**, xem events và rà soát resource limits/điều kiện node. Không tiếp tục ghi file để “chứng minh OOM”.
+If you observe `OOMKilled`, rising restarts, memory pressure, or unusual timeouts, **stop the test**, inspect events, and review resource limits/node conditions. Do not keep writing files to "prove OOM."
 
-## 7. Thực hành về vòng đời: restart container khác thay Pod
+## 7. Lifecycle Practice: Container Restart vs. Pod Replacement
 
-Trong lab, sau khi ghi tệp `lab.bin`, bạn cần biết **điều gì làm mất dữ liệu**.
+In the lab, after writing `lab.bin`, you need to know **what causes data loss**.
 
-| Hành động | Có cùng Pod UID sau hành động? | EmptyDir có còn dữ liệu cũ không? |
+| Action | Same Pod UID afterward? | Does `emptyDir` still hold old data? |
 |---|---|---|
-| Container writer restart trong cùng Pod | Có. | Thông thường **còn**, trừ khi app tự xóa/ghi đè. |
-| Observer container restart trong cùng Pod | Có. | Thông thường **còn**. |
-| `kubectl delete pod` rồi tạo Pod mới cùng tên | Không (UID mới). | **Không**, volume mới bắt đầu trống. |
-| Deployment rollout tạo Pod thay thế | Pod mới có UID khác. | **Không**, mỗi Pod nhận emptyDir riêng. |
-| Pod bị evict hoặc node mất và controller tạo Pod thay | Pod mới khác. | **Không thể dựa vào volume cũ**; dữ liệu tạm không di chuyển theo. |
-| Restart tiến trình bên trong container mà container vẫn chạy | Pod UID giữ nguyên. | Còn, nếu app không dọn file. |
+| Container `writer` restarts in same Pod | Yes. | Usually **yes**, unless the app deletes/overwrites it. |
+| Container `observer` restarts in same Pod | Yes. | Usually **yes**. |
+| `kubectl delete pod` then create new Pod with same name | No (new UID). | **No**, new volume starts empty. |
+| Deployment rollout creates replacement Pod | New Pod has different UID. | **No**, each Pod receives its own `emptyDir`. |
+| Pod evicted or node lost and controller creates replacement | Different new Pod. | **Cannot rely on old volume**; temporary data does not migrate. |
+| Restarting a process inside the container while container stays running | Pod UID unchanged. | Remains, if app does not clean up files. |
 
-### 7.1 Bài thực hành kiểm tra Pod bị tạo lại
+### 7.1 Exercise Verifying Pod Recreation
 
-Manifest ở phần 6 luôn ghi `lab.bin` khi writer khởi động, nên nếu xóa và tạo lại Pod, bạn **vẫn thấy `lab.bin` trong volume mới**. Đừng dùng việc file đó xuất hiện làm bằng chứng volume cũ được giữ lại.
+The manifest in Section 6 always writes `lab.bin` when `writer` starts, so if you delete and recreate the Pod, you **will still see `lab.bin` in the new volume**. Do not use that file's presence as proof the old volume was retained.
 
-Để chứng minh đúng, tạo một **marker riêng mà startup script không tự tạo**:
+To prove it properly, create a **custom marker that the startup script does not create**:
 
 ```bash
-# LỆNH GHI nhỏ trong namespace lab:
+# Small WRITE COMMAND in lab namespace:
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- \
   sh -c 'echo old-pod-marker > /scratch/manual-marker'
 
-# Đọc Pod UID và marker để ghi nhận trước:
+# Read Pod UID and marker to record beforehand:
 kubectl get pod memory-emptydir-demo -n volume-lab \
   -o jsonpath='{.metadata.uid}{"\n"}'
 kubectl exec -n volume-lab memory-emptydir-demo -c observer -- \
   ls -l /observe/manual-marker
 ```
 
-Nếu được phép thử tạo lại Pod lab:
+If permitted to test recreating the lab Pod:
 
 ```bash
-# LỆNH GHI: chỉ xóa đúng Pod lab của bạn.
+# WRITE COMMAND: delete only your lab Pod.
 kubectl delete pod memory-emptydir-demo -n volume-lab
 kubectl apply -f memory-emptydir-demo.yaml
 
@@ -543,125 +543,125 @@ kubectl get pod memory-emptydir-demo -n volume-lab -o wide
 kubectl get pod memory-emptydir-demo -n volume-lab \
   -o jsonpath='{.metadata.uid}{"\n"}'
 
-# Kiểm tra marker không được tái tạo trong volume mới:
+# Verify the marker was not recreated in the new volume:
 kubectl exec -n volume-lab memory-emptydir-demo -c writer -- \
   sh -c 'if [ ! -e /scratch/manual-marker ]; then echo "New Pod has no old marker"; else echo "Unexpected marker exists"; fi'
 ```
 
-Kỳ vọng: **UID thay đổi**, marker chỉ có trong Pod cũ không còn; `lab.bin` có thể xuất hiện vì startup script vừa ghi lại tệp **mới**, không phải do volume persistent.
+Expected: **UID changes**, and the marker present only in the old Pod is gone; `lab.bin` appears because the startup script just wrote a **new** file, not because the volume was persistent.
 
-**Không thực hiện bài thử này với workload production** có data/caches khó tạo lại hoặc có yêu cầu sẵn sàng cao.
+**Do not perform this test on production workloads** with hard-to-rebuild data/caches or high-availability requirements.
 
-### 7.2 Init container và dữ liệu tmpfs
+### 7.2 Init Containers and tmpfs Data
 
-Một trường hợp thường gặp: **init container** tải/generate một file rồi app container dùng sau. EmptyDir tồn tại trong suốt Pod, nên app có thể đọc file từ init container ngay cả khi init container đã hoàn tất.
+A common pattern: an **init container** downloads/generates a file for the app container to use afterward. Because `emptyDir` exists throughout the Pod, the app can read files from the init container even after the init container has completed.
 
-Nhưng cần lưu ý:
+Keep in mind:
 
-- File tmpfs vẫn là dữ liệu của volume; **không** mặc định giải phóng bộ nhớ chỉ vì init process kết thúc.
-- Cách charge pages cho cgroup và tái sử dụng volume phụ thuộc kernel/runtime; hãy theo dõi **tổng memory Pod, container cgroups và node** theo môi trường thực.
-- Các quy tắc **effective Pod requests/limits** cho init containers khác container thông thường; không tính bằng tổng đơn giản.
-- Dữ liệu init viết vào memory-backed emptyDir có thể khiến app gặp áp lực RAM ngay sau khi khởi động.
+- Tmpfs files remain volume data; memory is **not** automatically freed just because the init process exited.
+- How pages are charged to cgroups and volume reuse depend on the kernel/runtime; monitor **total Pod memory, container cgroups, and node** in your real environment.
+- **Effective Pod requests/limits** rules for init containers differ from regular containers; they are not computed by simple summation.
+- Data written by init into a memory-backed `emptyDir` can put the app under RAM pressure immediately upon startup.
 
-**Không nên** dùng init container để tạo file khổng lồ trên tmpfs rồi giả định app container có đầy đủ memory limit của riêng nó mà không chịu chi phí dữ liệu chung.
+**Do not** use an init container to generate huge files on tmpfs and assume the app container gets its full memory limit without bearing the cost of shared data.
 
-## 8. Hướng dẫn sizing và kiểm soát rủi ro
+## 8. Sizing Guidelines and Risk Control
 
-### 8.1 Xác định dữ liệu thực sự cần nằm trên RAM
+### 8.1 Determine Which Data Truly Needs to Reside in RAM
 
-Trước khi chọn `medium: Memory`, hãy hỏi:
+Before choosing `medium: Memory`, ask:
 
-1. Dữ liệu tồn tại bao lâu, kích thước bình thường và lớn nhất là bao nhiêu?
-2. Cache có thể tạo lại khi Pod thay thế không? Nếu không, cần storage bền vững hơn.
-3. Có thể giới hạn writer ở cấp ứng dụng không (quota, TTL, max-cache-size, max-items)?
-4. Tải peak có thể khiến tmpfs tăng đột biến không?
-5. Node có đủ RAM khi nhiều Pod cùng ghi dữ liệu không?
-6. Nhu cầu performance có thực sự đủ để đánh đổi RAM thay vì disk-backed emptyDir không?
-7. Các ứng dụng chạy ở Linux/Windows, cgroup v1/v2, swap policy nào?
-8. Có các sidecar/init container cũng ghi chung volume không?
-9. Khi OOM, Pod có thể tự phục hồi mà không mất dữ liệu quan trọng không?
-10. Có metric/alert phát hiện gần đầy volume và memory limit không?
+1. How long does the data live, and what are its typical and maximum sizes?
+2. Can the cache be rebuilt when the Pod is replaced? If not, use more durable storage.
+3. Can the writer be capped at the application layer (quota, TTL, `max-cache-size`, `max-items`)?
+4. Can peak traffic cause tmpfs to spike suddenly?
+5. Does the node have enough RAM when multiple Pods write data simultaneously?
+6. Is the performance requirement truly high enough to trade RAM instead of disk-backed `emptyDir`?
+7. What OS (Linux/Windows), cgroup v1/v2, and swap policy do the applications run under?
+8. Do sidecars/init containers also write to the same shared volume?
+9. During an OOM, can the Pod recover without losing critical data?
+10. Are metrics/alerts in place to detect nearly full volumes and memory limits?
 
-### 8.2 Ví dụ lập ngân sách định lượng
+### 8.2 Quantitative Budgeting Example
 
-Giả sử một ứng dụng tiêu thụ:
+Suppose an application consumes:
 
-| Thành phần | Bộ nhớ dự kiến |
+| Component | Expected memory |
 |---|---:|
-| RSS/heap của tiến trình lúc tải bình thường | 90Mi |
-| Buffer/ngăn xếp/overhead hệ điều hành trong cgroup | 20Mi |
-| Dữ liệu tmpfs thường tồn tại | 40Mi |
-| Dao động tải/GC/cache/metadata | 30Mi |
-| **Tổng sizing tham khảo** | **180Mi** |
+| Process RSS/heap under normal load | 90Mi |
+| Buffers/stacks/OS overhead in cgroup | 20Mi |
+| Steady-state tmpfs data | 40Mi |
+| Load/GC/cache/metadata fluctuations | 30Mi |
+| **Total reference sizing** | **180Mi** |
 
-Một cách thiết kế thử nghiệm **không phải giá trị bắt buộc**:
+An experimental design approach (**not mandatory values**):
 
-- `requests.memory` xấp xỉ mức bình thường cộng phần tmpfs thường dùng, ví dụ **160Mi**, theo dữ liệu đo.
-- `limits.memory` có headroom, ví dụ **256Mi** nếu node và quota cho phép.
-- `sizeLimit` được giới hạn theo nhu cầu file, ví dụ **64Mi**, không đặt 256Mi chỉ vì memory limit là 256Mi.
-- Theo dõi peak heap/working set/tmpfs và điều chỉnh qua load test thực.
+- `requests.memory` roughly equals normal usage plus steady-state tmpfs, e.g., **160Mi**, based on measured data.
+- `limits.memory` includes headroom, e.g., **256Mi** if node and quota permit.
+- `sizeLimit` is scoped to actual file needs, e.g., **64Mi**, rather than setting 256Mi just because the memory limit is 256Mi.
+- Monitor peak heap/working set/tmpfs and tune via realistic load tests.
 
-**Không cộng requests.memory và sizeLimit thành hai reservation của scheduler.** Request là ngân sách scheduling; sizeLimit là ngưỡng dung lượng filesystem. Tuy nhiên khi **ước tính request hợp lý**, phải tính phần dữ liệu tmpfs dự kiến vào nhu cầu memory tổng thể.
+**Do not sum `requests.memory` and `sizeLimit` as two separate scheduler reservations.** Requests are the scheduling budget; `sizeLimit` is the filesystem size cap. However, when **estimating a reasonable request**, include expected tmpfs data in overall memory demand.
 
-### 8.3 Vì sao đặt sizeLimit nhỏ đôi khi tốt hơn memory limit lớn?
+### 8.3 Why a Small `sizeLimit` Is Sometimes Better Than a Large Memory Limit
 
-Nếu ứng dụng vô tình ghi vô hạn vào cache:
+If an application accidentally writes endlessly into a cache:
 
-- Với `sizeLimit` nhỏ, filesystem trả lỗi ghi khi gần đầy; ứng dụng có cơ hội xử lý và xóa cache theo logic.
-- Nếu `sizeLimit` rất lớn nhưng memory limit nhỏ, container có thể bị OOMKill trước khi app kịp xử lý lỗi ghi.
-- Nhưng `sizeLimit` quá nhỏ cũng gây lỗi chức năng nếu app cần file lớn hơn hợp lệ.
-- Vì vậy cần **cả giới hạn file và ngân sách RAM**, kết hợp handling lỗi ở ứng dụng và alert.
+- With a small `sizeLimit`, the filesystem returns write errors when nearly full; the app has a chance to handle the error and evict old cache entries logically.
+- If `sizeLimit` is huge while the memory limit is small, the container can be OOMKilled before the app gets a chance to handle a write error.
+- Conversely, an overly small `sizeLimit` causes functional errors if the app legitimately needs larger files.
+- Thus you need **both a file limit and a RAM budget**, paired with application error handling and alerts.
 
-Không biến `sizeLimit` thành thay thế thiết kế xử lý lỗi: app phải biết xóa file cũ, hạn chế số lượng file, xử lý write failure và không ghi đè dữ liệu đang dùng một cách không an toàn.
+Do not treat `sizeLimit` as a substitute for error-handling design: the app must purge old files, cap file counts, handle write failures, and avoid corrupting active data.
 
-### 8.4 Multi-container/sidecar: ai có thể làm cạn bộ nhớ?
+### 8.4 Multi-Container/Sidecar: Who Can Exhaust Memory?
 
-Với Pod có app, sidecar proxy và agent log:
+In a Pod with an app, sidecar proxy, and log agent:
 
-- Tránh mount chung một thư mục tmpfs writable cho nhiều container nếu không có lý do.
-- Dùng `readOnly: true` cho container chỉ cần đọc.
-- Mỗi writer cần giới hạn dữ liệu ứng dụng, không chỉ tin vào volume sizeLimit chung.
-- Giới hạn RAM của **container tạo dữ liệu** phải có headroom cho tmpfs.
-- Hạn chế thư mục chứa dữ liệu nhạy cảm; file permissions/SELinux, securityContext và mount path phải được kiểm tra.
-- Dùng metric per-container **và** per-Pod/node để phát hiện một writer gây áp lực cho cả Pod.
+- Avoid mounting a shared writable tmpfs directory into multiple containers without a reason.
+- Use `readOnly: true` for read-only consumers.
+- Each writer needs application-level data caps, not just reliance on a shared volume `sizeLimit`.
+- The RAM limit of **the container creating data** must include headroom for tmpfs.
+- Restrict directories holding sensitive data; file permissions/SELinux, `securityContext`, and mount paths must be verified.
+- Use per-container **and** per-Pod/node metrics to spot a single writer pressuring the entire Pod.
 
-### 8.5 Dữ liệu nhạy cảm và swap
+### 8.5 Sensitive Data and Swap
 
-Tmpfs không phải cơ chế kiểm soát bí mật. Dữ liệu trên volume vẫn được tiến trình trong Pod có quyền file đọc được; container bị chiếm có thể sao chép dữ liệu ra mạng. Tùy cấu hình node, swap có thể làm rủi ro lưu trữ dữ liệu nhạy cảm thay đổi.
+Tmpfs is not a secret-management control. Data on the volume remains readable by processes in the Pod with file access; a compromised container can exfiltrate data over the network. Depending on node configuration, swap can alter the storage risk profile of sensitive data.
 
-Nếu là thông tin xác thực, cân nhắc Kubernetes Secret/projected volume, Secrets Store CSI Driver, workload identity hoặc cơ chế do đội security duyệt. Nhưng bất kể cơ chế nào, ứng dụng sử dụng bí mật vẫn cần bảo vệ quyền, log, memory dumps, core dumps và network egress.
+For credentials, consider Kubernetes Secrets/projected volumes, the Secrets Store CSI Driver, workload identity, or mechanisms approved by security teams. Regardless of mechanism, applications using secrets must still protect permissions, logs, memory dumps, core dumps, and network egress.
 
-## 9. Đo đạc và quan sát sản xuất
+## 9. Production Measurement and Observability
 
-### 9.1 Nhìn ba lớp song song
+### 9.1 Watch Three Layers in Parallel
 
-Khi workload dùng tmpfs, nên quan sát:
+When a workload uses tmpfs, observe:
 
-| Lớp | Tín hiệu | Ý nghĩa |
+| Layer | Signal | Meaning |
 |---|---|---|
-| Filesystem tmpfs | `df` capacity/used/free, `du` và số file | Phát hiện volume sắp đầy, lỗi ENOSPC. |
-| Memory container/Pod | RSS/working set/usage, `OOMKilled`, restartCount, cgroup usage | Phát hiện chi phí bộ nhớ của dữ liệu và process. |
-| Node | Node MemoryPressure, allocatable vs actual, evictions, kubelet events | Phát hiện oversubscription hoặc áp lực toàn node. |
+| tmpfs filesystem | `df` capacity/used/free, `du`, and file count | Detect volume nearing full, ENOSPC errors. |
+| Container/Pod memory | RSS/working set/usage, `OOMKilled`, `restartCount`, cgroup usage | Detect memory cost of data and processes. |
+| Node | Node `MemoryPressure`, allocatable vs. actual, evictions, kubelet events | Detect oversubscription or node-wide pressure. |
 
-Không chỉ xem biểu đồ `ephemeral-storage` vì memory-backed emptyDir **không được hạch toán như disk-backed emptyDir**. Dữ liệu tmpfs có thể tăng mà local ephemeral-storage chart trông vẫn bình thường.
+Do not look solely at `ephemeral-storage` charts because memory-backed `emptyDir` **is not accounted like disk-backed `emptyDir`**. Tmpfs data can grow while the local `ephemeral-storage` chart still looks normal.
 
-### 9.2 Chỉ số và cảnh báo nên thiết lập
+### 9.2 Metrics and Alerts to Configure
 
-Gợi ý hướng metric/alert (tên cụ thể tùy stack Prometheus, kubelet, cAdvisor và CNI):
+Suggested metric/alert directions (exact names depend on your Prometheus, kubelet, cAdvisor, and CNI stack):
 
-- Tỷ lệ dung lượng tmpfs đang dùng so với `sizeLimit` hoặc mount size, nếu có metric đáng tin.
-- Memory usage/container working set so với memory limit, kèm **trend**, không chỉ một điểm.
-- Tần suất `OOMKilled`, container restart và crash loop.
-- Kubelet eviction events và Node MemoryPressure.
-- Thời gian tạo lại cache sau Pod rollout, latency hoặc error rate khi tmpfs bị xóa.
-- Tần suất lỗi `ENOSPC` và phản ứng của ứng dụng.
-- Số Pod cùng dùng memory-backed volumes trên một node; nguy cơ tổng yêu cầu/bùng RAM.
+- Tmpfs usage ratio relative to `sizeLimit` or mount size, where reliable metrics exist.
+- Memory usage/container working set relative to memory limit, with **trends**, not just a single point.
+- Frequency of `OOMKilled`, container restarts, and crash loops.
+- Kubelet eviction events and Node `MemoryPressure`.
+- Cache rebuild time after Pod rollouts, latency, or error rates when tmpfs is wiped.
+- Frequency of `ENOSPC` errors and application response.
+- Number of Pods using memory-backed volumes on the same node; risk of aggregate demand/RAM spikes.
 
-**Thận trọng:** `kubectl top pod` và một số dashboard phản ánh working set thay vì toàn bộ page accounting; cgroup v1/v2 và runtime có thể khác cách biểu diễn tmpfs. Hãy kiểm chứng pipeline metrics trước khi dùng một alert threshold làm cam kết tài nguyên.
+**Caution:** `kubectl top pod` and some dashboards reflect working set rather than complete page accounting; cgroup v1/v2 and runtimes may represent tmpfs differently. Verify your metrics pipeline before treating an alert threshold as a resource guarantee.
 
-### 9.3 Bài tập đọc trạng thái Pod
+### 9.3 Exercise: Reading Pod Status
 
-Các lệnh sau chỉ đọc API, không cần sửa node:
+The following commands only read the API and require no node edits:
 
 ```bash
 kubectl get pod memory-emptydir-demo -n volume-lab -o wide
@@ -675,164 +675,164 @@ kubectl get pod memory-emptydir-demo -n volume-lab \
 kubectl get events -n volume-lab --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu container đã restart, đọc nguyên nhân từ `lastState.terminated.reason`, exit code, message và events; đừng phán đoán OOM chỉ vì tiến trình bị kill. Nếu Pod đã bị Evicted, Pod object có thể không còn Running và volume dữ liệu cũ không còn truy cập; cần dùng node events/metrics lưu trữ sẵn.
+If a container restarted, read the reason from `lastState.terminated.reason`, exit code, message, and events; do not assume OOM merely because a process was killed. If a Pod was Evicted, the Pod object may no longer be Running and old volume data is inaccessible; rely on node events and retained metrics.
 
-## 10. Runbook khi Pod lỗi với memory-backed emptyDir
+## 10. Runbook When a Pod Fails with Memory-Backed `emptyDir`
 
-### 10.1 Pod bị OOMKilled
+### 10.1 Pod Is `OOMKilled`
 
-1. Xác nhận đúng context, Pod UID, namespace và container nào terminated.
-2. Đọc `describe pod`, `lastState.terminated.reason`, `restartCount` và node conditions.
-3. Đọc `volumes[].emptyDir.medium/sizeLimit`, `resources.requests/limits.memory` của **từng container**.
-4. Xem container writer nào tạo dữ liệu; kiểm tra `du/df` khi còn truy cập được.
-5. So memory process/heap với tmpfs usage, cgroup metrics và lưu lượng thực.
-6. Nếu app có giới hạn cache riêng, giảm số byte/file, dùng TTL, dọn file không còn dùng.
-7. Đánh giá lại memory request/limit và `sizeLimit` **cùng nhau**, không chỉ tăng limit theo phản xạ.
-8. Nếu RAM không đủ cho dữ liệu, chuyển scratch sang disk-backed emptyDir hoặc storage phù hợp; thử staging trước.
-9. Nếu đang production, cân nhắc tính chất dữ liệu mất khi Pod bị thay và có kế hoạch rollback.
+1. Confirm the right context, Pod UID, namespace, and which container terminated.
+2. Read `describe pod`, `lastState.terminated.reason`, `restartCount`, and node conditions.
+3. Inspect `volumes[].emptyDir.medium/sizeLimit`, and `resources.requests/limits.memory` for **each container**.
+4. Identify which writer container created data; check `du`/`df` if still accessible.
+5. Compare process/heap memory against tmpfs usage, cgroup metrics, and real traffic.
+6. If the app has its own cache limits, reduce byte/file limits, enforce TTLs, and clean up unused files.
+7. Re-evaluate memory requests/limits and `sizeLimit` **together**, rather than reflexively raising limits.
+8. If RAM is insufficient for the data, move scratch to disk-backed `emptyDir` or appropriate storage; test in staging first.
+9. If in production, consider what data is lost on Pod replacement and prepare a rollback plan.
 
-### 10.2 Ghi file lỗi ENOSPC nhưng Pod vẫn Running
+### 10.2 File Write Fails with `ENOSPC` While Pod Remains `Running`
 
-1. Đọc error của tiến trình: `No space left on device` không nhất thiết là node disk đầy.
-2. Dùng `df -h` tại đúng mount path để kiểm tra tmpfs size/used.
-3. So với `emptyDir.sizeLimit`, xác định file cũ/temporary files đang chiếm chỗ.
-4. Xem ứng dụng có handle write failure hoặc xóa cache cũ không.
-5. Không tăng `sizeLimit` vượt ngân sách memory limit/node hiện có chỉ để tắt lỗi.
-6. Nếu cần dung lượng file lớn và ưu tiên tính ổn định, cân nhắc disk-backed volume hoặc storage khác.
+1. Read the process error: `No space left on device` does not necessarily mean the node disk is full.
+2. Run `df -h` at the exact mount path to inspect tmpfs size/used.
+3. Compare with `emptyDir.sizeLimit` and identify old/temporary files consuming space.
+4. Check whether the app handles write failures or purges stale cache entries.
+5. Do not increase `sizeLimit` beyond available memory limits/node budgets just to silence the error.
+6. If large file capacity and stability are priorities, consider a disk-backed volume or different storage.
 
-### 10.3 Pod bị Evicted do MemoryPressure
+### 10.3 Pod Is `Evicted` Due to `MemoryPressure`
 
-1. Xác minh event reason và node condition thực, không nhầm với `DiskPressure`.
-2. Kiểm kê các Pod trên node, requests/limits và memory-backed volumes.
-3. Xác định container writer có request thấp so với usage thực không.
-4. Kiểm tra lịch sử áp lực node, scheduling/overcommit, autoscaler và QoS.
-5. Giảm cache/hạn mức cho workload hoặc tăng capacity theo chính sách.
-6. Không coi `emptyDir` là lưu trữ bền vững sau eviction; phục hồi dữ liệu từ nguồn chính nếu có.
+1. Verify the actual event reason and node condition; do not confuse with `DiskPressure`.
+2. Inventory Pods on the node, their requests/limits, and memory-backed volumes.
+3. Determine whether a writer container has requests set too low relative to actual usage.
+4. Check node pressure history, scheduling/overcommit, autoscaler behavior, and QoS.
+5. Lower workload cache/limits or add capacity per policy.
+6. Do not treat `emptyDir` as durable storage after eviction; recover data from the primary source if applicable.
 
-### 10.4 Ma trận lỗi và hướng điều tra
+### 10.4 Error and Investigation Matrix
 
-| Triệu chứng | Lớp nghi vấn | Việc cần làm đầu tiên |
+| Symptom | Suspect layer | First thing to do |
 |---|---|---|
-| `OOMKilled` sau khi cache tăng | Container memory cgroup | So memory limit, tmpfs usage, process memory và container writer. |
-| File tạm mất sau rollout | Pod lifecycle | Kiểm tra Pod UID mới và việc startup script có tự tạo lại file không. |
-| `No space left on device` trên `/scratch` | tmpfs mount size | `df -h /scratch` và `sizeLimit`, không mặc định node disk full. |
-| Chỉ observer đọc file lỗi | File ownership/readOnly mount/UID/GID | Xem `ls -l`, `fsGroup`, đường mount và mode. |
-| Memory Pod tăng dù disk storage ổn | `medium: Memory` | Xem memory usage và tmpfs mount thay vì chỉ ephemeral-storage. |
-| Container writer restart liên tục | Memory hoặc startup logic | `lastState`, `kubectl logs --previous`, volume size và application errors. |
-| Node MemoryPressure dù requests thấp | Underestimated memory requests/oversubscription | So request và usage thực, cache tmpfs, workload khác. |
-| Pod mới Pending vì không đủ memory | Scheduling request lớn/LimitRange | Xem FailedScheduling, quota/requests và node allocatable. |
-| `kubectl top` không tăng đúng 8Mi | Metric delay/working set/cgroup accounting | Đợi chu kỳ metrics, so cgroup stats và `df/du`, không đòi chính xác. |
-| Writer chạy được nhưng observer bị `Permission denied` | SecurityContext/fsGroup/mount | Kiểm tra runAsUser/group, mode file và mount readOnly. |
-| DiskPressure nhưng volume memory-backed | Những nguồn disk khác trên node | Xem logs, writable layer, disk-backed emptyDir của các Pod khác; không quy hết cho tmpfs. |
-| Trên node dùng swap, nhạy cảm dữ liệu | Swap/kernel/node security | Kiểm tra chính sách swap và threat model, không coi tmpfs là mã hóa. |
+| `OOMKilled` after cache grows | Container memory cgroup | Compare memory limit, tmpfs usage, process memory, and writer container. |
+| Temporary files lost after rollout | Pod lifecycle | Check new Pod UID and whether startup script recreates files. |
+| `No space left on device` on `/scratch` | tmpfs mount size | `df -h /scratch` and `sizeLimit`; do not assume node disk is full. |
+| Only `observer` fails reading file | File ownership/`readOnly` mount/UID/GID | Check `ls -l`, `fsGroup`, mount paths, and modes. |
+| Pod memory grows while disk storage is flat | `medium: Memory` | Inspect memory usage and tmpfs mounts instead of only `ephemeral-storage`. |
+| `writer` container restarts repeatedly | Memory or startup logic | `lastState`, `kubectl logs --previous`, volume size, and application errors. |
+| Node `MemoryPressure` despite low requests | Underestimated memory requests / oversubscription | Compare requests vs. actual usage, tmpfs caches, and other workloads. |
+| New Pod `Pending` due to insufficient memory | Large scheduling request / `LimitRange` | Inspect `FailedScheduling`, quotas/requests, and node allocatable. |
+| `kubectl top` does not jump by exact 8Mi | Metric delay / working set / cgroup accounting | Wait for metrics cycle, compare cgroup stats and `df`/`du`, do not expect exact match. |
+| `writer` runs fine but `observer` hits `Permission denied` | `securityContext`/`fsGroup`/mount | Check `runAsUser`/group, file mode, and `readOnly` mount. |
+| `DiskPressure` despite memory-backed volume | Other disk sources on the node | Inspect logs, writable layers, and disk-backed `emptyDir` of other Pods; do not blame tmpfs. |
+| Sensitive data on a node with swap enabled | Swap/kernel/node security | Check swap policy and threat model; do not treat tmpfs as encryption. |
 
-## 11. So sánh lựa chọn storage và tác động tài nguyên
+## 11. Comparing Storage Choices and Resource Impact
 
-| Nhu cầu | Lựa chọn nên đánh giá | Vì sao |
+| Need | Option to evaluate | Why |
 |---|---|---|
-| File scratch nhỏ, truy cập nhanh, tạo lại được | `emptyDir.medium: Memory` với `sizeLimit`. | Độ trễ thấp nhưng dùng ngân sách RAM; cần tránh OOM. |
-| File scratch lớn hoặc streaming dữ liệu nhiều | Disk-backed `emptyDir`, `sizeLimit` và ephemeral-storage controls. | Ít chiếm memory trực tiếp hơn nhưng chịu node disk pressure/IO. |
-| Dữ liệu cần tồn tại qua Pod rollout/restart | PVC/PV hoặc object storage. | EmptyDir gắn với Pod nên không đảm bảo persistence. |
-| Chia sẻ file giữa nhiều Pod trên node khác nhau | NFS/CSI/PVC RWX hoặc object storage tùy workload. | EmptyDir chỉ nằm trong một Pod, không phải shared cluster filesystem. |
-| Bí mật ngắn hạn cho Pod | Secret/projected/Secrets Store CSI và kiểm soát quyền phù hợp. | Tmpfs scratch không tự cung cấp quản trị bí mật/rotation/identity. |
-| Cache cho nhiều replica | External cache/distributed cache hoặc cache riêng từng Pod theo nhu cầu. | EmptyDir của Pod A không được Pod B chia sẻ hoặc đồng bộ. |
-| App cần limit dung lượng file nhưng không muốn OOM | Disk-backed EmptyDir có hạn mức, hoặc object storage. | Tmpfs vẫn tiêu thụ RAM bất kể `sizeLimit`. |
+| Small, fast-access, rebuildable scratch files | `emptyDir.medium: Memory` with `sizeLimit`. | Low latency, yet consumes RAM budget; must avoid OOM. |
+| Large scratch files or heavy streaming data | Disk-backed `emptyDir`, `sizeLimit`, and `ephemeral-storage` controls. | Less direct RAM consumption, subject to node disk pressure/I/O. |
+| Data that must survive Pod rollouts/restarts | PVC/PV or object storage. | `emptyDir` is tied to Pod and provides no persistence guarantee. |
+| File sharing across multiple Pods on different nodes | NFS/CSI/RWX PVC or object storage per workload. | `emptyDir` stays inside one Pod, not a cluster-wide shared filesystem. |
+| Short-lived secrets for a Pod | Secret/projected/Secrets Store CSI with proper access control. | Tmpfs scratch provides no secret governance, rotation, or identity. |
+| Cache for multiple replicas | External/distributed cache or per-Pod cache as needed. | Pod A's `emptyDir` is not shared or synced with Pod B. |
+| App needs file size limits without OOM risk | Bounded disk-backed `emptyDir`, or object storage. | Tmpfs still consumes RAM regardless of `sizeLimit`. |
 
-### 11.1 EmptyDir Memory không phải “RAM disk rẻ hơn PVC” trong mọi trường hợp
+### 11.1 Memory EmptyDir Is Not a "Cheaper RAM Disk Than PVC" in All Cases
 
-Dùng RAM cho file tăng hiệu suất nhất định nhưng giảm phần bộ nhớ có sẵn cho heap, page cache và các Pod khác. Trên một node có 20 Pod cùng cho phép ghi tmpfs tối đa 512Mi, tổng dung lượng lý thuyết rất lớn **không được scheduler đặt riêng** chỉ vì có 20 trường `sizeLimit`.
+Using RAM for files offers certain performance gains while reducing memory available for heaps, page caches, and other Pods. On a node running 20 Pods each permitted to write up to 512Mi of tmpfs, that huge theoretical sum **is not reserved by the scheduler** merely because 20 `sizeLimit` fields exist.
 
-Vì vậy cần tính **tổng memory requests và peak usage trên node**, không chỉ xem từng Pod còn trong limit. Nếu workload có thể sử dụng nhiều hơn request, overcommit phải được đánh giá theo SLO của node và QoS.
+Therefore, compute **aggregate memory requests and peak usage on the node**, rather than only checking if each Pod stays below its limit. If workloads can exceed requests, overcommit must be evaluated against node SLOs and QoS.
 
-### 11.2 Khi nào có thể điều chỉnh mà không mất dữ liệu?
+### 11.2 When Can Changes Be Made Without Losing Data?
 
-Sửa `PodSpec.volumes[].emptyDir.medium` của **Pod đang chạy** không phải một thao tác thông thường có thể áp live; nhiều trường PodSpec bị hạn chế cập nhật. Thay đổi Pod template của Deployment để đổi từ disk-backed sang memory-backed `emptyDir` thường tạo **Pod mới**, đồng nghĩa dữ liệu emptyDir cũ mất.
+Editing `PodSpec.volumes[].emptyDir.medium` on a **running Pod** is not a standard live operation; many PodSpec fields are immutable or restricted. Changing a Deployment's Pod template to switch between disk-backed and memory-backed `emptyDir` normally creates **new Pods**, meaning old `emptyDir` data is lost.
 
-Ngay cả nếu phiên bản hỗ trợ in-place resize CPU/memory ở container/Pod, điều đó **không** đồng nghĩa bạn có thể đổi loại filesystem của volume đang mount hoặc biến emptyDir thành PVC mà giữ nguyên dữ liệu.
+Even if your version supports in-place CPU/memory resizing on containers/Pods, that **does not** let you swap the filesystem type of a mounted volume or turn an `emptyDir` into a PVC while keeping data.
 
-Trước khi rollout sự thay đổi loại volume, hãy xác nhận dữ liệu có thể tái tạo, chạy canary và có phương án fallback.
+Before rolling out a volume-type change, verify data can be regenerated, run a canary, and prepare a fallback plan.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-### 12.1 Bài tập dự đoán
+### 12.1 Prediction Exercises
 
-**Bài 1 — Chọn rào chắn nào?** Một Pod có `emptyDir.medium: Memory`, `sizeLimit: 32Mi` và writer `limits.memory: 512Mi`. Nếu app cố ghi tệp 80Mi, lỗi nào có thể xảy ra trước?
+**Exercise 1 — Which guardrail trips?** A Pod has `emptyDir.medium: Memory`, `sizeLimit: 32Mi`, and writer `limits.memory: 512Mi`. If the app tries to write an 80Mi file, which error is likely to happen first?
 
-**Gợi ý:** có thể chạm giới hạn tmpfs và nhận `ENOSPC` khi gần 32Mi. Tình trạng thực còn tùy memory node, ứng dụng và filesystem overhead; không suy rằng memory limit 512Mi cho phép ghi 80Mi.
+**Hint:** it will likely hit the tmpfs limit and get `ENOSPC` near 32Mi. Actual behavior depends on node memory, the app, and filesystem overhead; do not assume a 512Mi memory limit allows writing 80Mi.
 
-**Bài 2 — Memory limit thấp hơn sizeLimit.** Một writer giới hạn RAM 96Mi, process dùng 70Mi, volume sizeLimit 256Mi. Writer ghi thêm 50Mi. Có chắc file ghi thành công không?
+**Exercise 2 — Memory limit lower than `sizeLimit`.** A writer has a 96Mi RAM limit, the process uses 70Mi, and volume `sizeLimit` is 256Mi. Writer writes another 50Mi. Will the file write definitely succeed?
 
-**Gợi ý:** không. Memory process và tmpfs có thể khiến cgroup chạm memory limit trước khi volume đầy, dẫn tới OOM hoặc lỗi khác theo kernel/app.
+**Hint:** no. Process memory plus tmpfs can push the cgroup into the memory limit before the volume fills, causing OOM or other kernel/app errors.
 
-**Bài 3 — Hai container dùng chung.** Writer tạo file tmpfs 40Mi; reader chỉ đọc. Mỗi container có limit riêng. Có thể tự cộng 20Mi vào mỗi container để sizing không?
+**Exercise 3 — Two containers sharing.** Writer creates a 40Mi tmpfs file; reader only reads. Each container has its own limit. Can you simply add 20Mi to each container for sizing?
 
-**Gợi ý:** không. Trang được charge theo allocation/ghi, thường chủ yếu về writer; thêm chi phí đọc/process riêng. Kiểm tra metrics của cả hai.
+**Hint:** no. Pages are charged per allocation/write, generally primarily to the writer; add separate read/process overhead. Check metrics for both.
 
-**Bài 4 — Local ephemeral storage.** Một Pod dùng `medium: Memory` ghi 60Mi vào tmpfs, `limits.ephemeral-storage: 1Gi`. Vì sao storage usage có thể gần như không đổi trong dashboard?
+**Exercise 4 — Local ephemeral storage.** A Pod using `medium: Memory` writes 60Mi into tmpfs with `limits.ephemeral-storage: 1Gi`. Why might storage usage stay nearly unchanged in the dashboard?
 
-**Gợi ý:** tmpfs được hạch toán memory chứ không phải disk-backed emptyDir local ephemeral storage.
+**Hint:** tmpfs is accounted as memory, not disk-backed `emptyDir` local ephemeral storage.
 
-**Bài 5 — Pod bị thay.** Deployment tạo Pod mới sau rollout. Startup script ghi lại file `cache.bin` cùng tên. Điều đó chứng minh cache cũ vẫn tồn tại?
+**Exercise 5 — Replaced Pod.** A Deployment creates a new Pod after a rollout. Its startup script recreates `cache.bin` with the same filename. Does that prove the old cache survived?
 
-**Gợi ý:** không; Pod mới có emptyDir mới, file được tái tạo. So UID và marker không được startup script viết.
+**Hint:** no; the new Pod has a new `emptyDir`, and the file was recreated. Compare UIDs and a marker not written by the startup script.
 
-### 12.2 Tình huống thực tế
+### 12.2 Real-World Scenarios
 
-**Tình huống A — Sidecar OOM nhưng app chính còn RAM.** Sidecar thu thập log ghi vào emptyDir Memory chung; app chỉ đọc. Sidecar memory limit 64Mi, app limit 512Mi. Sau tăng traffic, sidecar bị OOMKilled.
+**Scenario A — Sidecar OOMs while main app still has RAM.** A log-collecting sidecar writes into a shared Memory `emptyDir`; the main app only reads. Sidecar memory limit is 64Mi; app limit is 512Mi. After a traffic spike, the sidecar is `OOMKilled`.
 
-Phân tích vì sao RAM limit lớn của app **không tự “cho sidecar mượn”** theo giới hạn container; đề xuất giảm buffer, tăng sidecar memory budget hợp lý hoặc chuyển log scratch sang giải pháp phù hợp.
+Analyze why the app's large RAM limit **does not automatically "lend RAM" to the sidecar** across container limits; propose reducing buffer size, raising the sidecar memory budget reasonably, or moving log scratch to an appropriate solution.
 
-**Tình huống B — Namespace có ResourceQuota.** Pod được tạo nhưng admission áp memory limit mặc định nhỏ hơn nhu cầu tmpfs. Hãy kiểm tra LimitRange/ResourceQuota, effective resources của Pod sau admission, và cách thay manifest trong Git. Không xóa quota để vượt qua giới hạn.
+**Scenario B — Namespace with `ResourceQuota`.** A Pod is created, yet admission applies a default memory limit smaller than tmpfs demand. Inspect `LimitRange`/`ResourceQuota`, effective Pod resources after admission, and how to update the manifest in Git. Do not delete the quota to bypass limits.
 
-**Tình huống C — Temp files nhạy cảm trên node dùng swap.** Đội bảo mật yêu cầu “không ghi dữ liệu bí mật ra đĩa”. Có đủ nếu đặt `emptyDir.medium: Memory`?
+**Scenario C — Sensitive temp files on a node using swap.** Security requires "no sensitive data written to disk." Is setting `emptyDir.medium: Memory` enough?
 
-Phân tích swap, core dumps, logs, quyền truy cập Pod/node và cơ chế secret management. Không tuyên bố `medium: Memory` là bảo đảm mã hóa/không lưu trên mọi tầng.
+Analyze swap, core dumps, logs, Pod/node access, and secret-management mechanisms. Do not claim `medium: Memory` guarantees encryption or non-persistence across every layer.
 
-**Tình huống D — Đổi từ tmpfs sang disk-backed emptyDir.** Ứng dụng yêu cầu file lớn hơn, node RAM quá thấp. Sửa `medium` trong Deployment template sẽ tạo thay thế Pod theo rollout. Xác định dữ liệu nào mất, cách tải lại, quota ephemeral-storage, readiness và kế hoạch rollout an toàn.
+**Scenario D — Switching from tmpfs to disk-backed `emptyDir`.** The application needs larger files and node RAM is too tight. Changing `medium` in the Deployment template replaces Pods during rollout. Identify which data is lost, how it is reloaded, `ephemeral-storage` quotas, readiness, and a safe rollout plan.
 
-**Tình huống E — Dữ liệu còn sau container restart nhưng mất sau eviction.** Giải thích khác nhau về Pod lifecycle, volume cleanup và cách quan sát qua UID/Events.
+**Scenario E — Data survives container restart yet disappears after eviction.** Explain the difference in Pod lifecycle, volume cleanup, and how to observe it via UID/Events.
 
-### 12.3 Câu hỏi ôn tập
+### 12.3 Review Questions
 
-1. `emptyDir` được tạo khi nào và gắn với vòng đời đối tượng nào?
-2. Một container restart trong cùng Pod có làm mất emptyDir không?
-3. Pod bị xóa và tạo lại cùng tên có giữ emptyDir cũ không?
-4. `medium: Memory` dùng loại filesystem nào trên Linux?
-5. `emptyDir.sizeLimit` có đặt trước lượng RAM cho Pod không?
-6. Memory-backed emptyDir có được hạch toán như disk-backed emptyDir trong `ephemeral-storage` không?
-7. Vì sao dữ liệu tmpfs có thể khiến container `OOMKilled`?
-8. Khi hai container cùng mount một tmpfs emptyDir, chi phí memory nhất thiết chia đều không?
-9. `requests.memory` khác `limits.memory` như thế nào?
-10. Một volume sizeLimit 2Gi với writer memory limit 128Mi có ghi đầy 2Gi được không?
-11. `No space left on device` trên tmpfs có nhất thiết nghĩa là node disk đầy không?
-12. Vì sao `df`, `du` và `kubectl top` có thể khác số liệu?
-13. Vì sao `kubectl top` không thể là bằng chứng duy nhất của trang tmpfs được charge?
-14. Pod không có memory limit có thể làm node MemoryPressure không?
-15. Volume tmpfs có bền vững qua Deployment rollout không?
-16. Vì sao application cache phải hỗ trợ tái tạo sau khi Pod thay?
-17. Khi nào disk-backed emptyDir là lựa chọn phù hợp hơn?
-18. Khi nào cần PVC thay vì emptyDir?
-19. Dữ liệu memory-backed emptyDir có thể bị ảnh hưởng bởi swap không?
-20. Tại sao chạy Pod `privileged` để debug memory là lựa chọn có rủi ro?
-21. Vì sao không nên thử OOM trên cluster production?
-22. Nếu init container ghi dữ liệu lớn vào tmpfs, app container sau đó có thể chịu ảnh hưởng gì?
-23. Một writer chỉ có memory request 16Mi nhưng thường dùng 200Mi tmpfs sẽ ảnh hưởng scheduling thế nào?
-24. Có thể cập nhật `emptyDir.medium` tại chỗ mà không thay Pod theo cách thông thường không?
-25. Những tín hiệu nào cần quan sát để phân biệt `ENOSPC`, `OOMKilled` và `Evicted`?
+1. When is `emptyDir` created, and which object's lifecycle is it tied to?
+2. Does a container restart inside the same Pod destroy `emptyDir`?
+3. Does deleting a Pod and recreating it with the same name preserve the old `emptyDir`?
+4. Which filesystem type does `medium: Memory` use on Linux?
+5. Does `emptyDir.sizeLimit` pre-reserve RAM for the Pod?
+6. Is a memory-backed `emptyDir` accounted like a disk-backed `emptyDir` under `ephemeral-storage`?
+7. Why can tmpfs data cause a container to be `OOMKilled`?
+8. When two containers mount the same tmpfs `emptyDir`, is the memory cost necessarily split evenly?
+9. How does `requests.memory` differ from `limits.memory`?
+10. Can a volume with `sizeLimit: 2Gi` and a writer memory limit of `128Mi` be filled to 2Gi?
+11. Does `No space left on device` on tmpfs necessarily mean the node disk is full?
+12. Why can `df`, `du`, and `kubectl top` show different numbers?
+13. Why cannot `kubectl top` be the sole proof of charged tmpfs pages?
+14. Can a Pod without a memory limit push a node into `MemoryPressure`?
+15. Is a tmpfs volume durable across a Deployment rollout?
+16. Why must an application cache support rebuilding after Pod replacement?
+17. When is a disk-backed `emptyDir` the better choice?
+18. When is a PVC required instead of `emptyDir`?
+19. Can memory-backed `emptyDir` data be affected by swap?
+20. Why is running a `privileged` Pod to debug memory a risky choice?
+21. Why should you not test OOM on a production cluster?
+22. If an init container writes large data into tmpfs, how can subsequent app containers be affected?
+23. How does a writer with only a 16Mi memory request that regularly uses 200Mi of tmpfs affect scheduling?
+24. Can `emptyDir.medium` normally be updated in place without replacing the Pod?
+25. Which signals should you inspect to distinguish `ENOSPC`, `OOMKilled`, and `Evicted`?
 
-**Gợi ý đáp án ngắn:** (1) Khi Pod được gán node, gắn vòng đời Pod. (2) Không thông thường. (3) Không. (4) tmpfs. (5) Không, giới hạn dung lượng mount. (6) Không; tính vào memory. (7) Trang dữ liệu tmpfs được tính vào cgroup memory. (8) Không; phụ thuộc bên cấp phát/ghi và memory accounting. (9) Request dùng scheduling, limit là ràng buộc runtime. (10) Không thể mặc định; thường OOM/đụng tài nguyên trước. (11) Không, có thể đầy tmpfs. (12) Đo mount bytes/file data/working set khác nhau. (13) Metric delay và accounting khác nhau. (14) Có. (15) Không. (16) Volume mới trống. (17) Khi scratch lớn không nên tiêu tốn RAM. (18) Khi cần bền vững qua Pod thay. (19) Có thể tùy chính sách node. (20) Tăng bề mặt tấn công và nguy cơ lộ dữ liệu. (21) Gây gián đoạn và áp lực node. (22) Dữ liệu vẫn chiếm volume và có thể ảnh hưởng ngân sách memory. (23) Node bị đặt quá tải vì request thấp hơn peak usage. (24) Không theo cách cập nhật Pod thông thường. (25) Lỗi ghi/df, container lastState/cgroup, Pod eviction event/node conditions.
+**Short answer hints:** (1) When the Pod is assigned to a node, tied to the Pod lifecycle. (2) Normally no. (3) No. (4) tmpfs. (5) No, it caps mount size. (6) No; it counts toward memory. (7) Tmpfs data pages are charged to cgroup memory. (8) No; it depends on allocation/writing and memory accounting. (9) Requests are for scheduling; limits are runtime constraints. (10) Not by default; it typically hits OOM/resource limits first. (11) No, tmpfs itself may be full. (12) They measure mount bytes, file data, and working set differently. (13) Metric delay and different accounting. (14) Yes. (15) No. (16) The new volume starts empty. (17) When large scratch should not consume RAM. (18) When durability across Pod replacements is needed. (19) Possibly, depending on node policy. (20) Expands attack surface and data exposure risk. (21) Causes disruption and node pressure. (22) Data still occupies the volume and can impact the memory budget. (23) Nodes become overloaded because requests are lower than peak usage. (24) Not via standard Pod updates. (25) Write errors/`df`, container `lastState`/cgroup, Pod eviction events/node conditions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Volumes — emptyDir](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) — vòng đời, `medium: Memory`, `sizeLimit` và đặc tính chia sẻ giữa container.
-- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — memory request/limit, Pod/container accounting và memory-backed emptyDir.
-- [Kubernetes: Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage) — disk-backed emptyDir, writable layers và logs so với tmpfs.
-- [Kubernetes: Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — MemoryPressure/DiskPressure và eviction.
-- [Kubernetes: Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — restart container, thay Pod và ý nghĩa UID.
-- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — khi cần storage tồn tại qua Pod thay.
-- [Kubernetes: Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) và [Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/) — ràng buộc memory/storage ở namespace.
-- [Kubernetes: Swap Memory Management](https://kubernetes.io/docs/concepts/cluster-administration/swap-memory-management/) — lưu ý node swap và ảnh hưởng tới dữ liệu trên memory-backed volume.
+- [Kubernetes: Volumes — emptyDir](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) — lifecycle, `medium: Memory`, `sizeLimit`, and cross-container sharing characteristics.
+- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — memory requests/limits, Pod/container accounting, and memory-backed `emptyDir`.
+- [Kubernetes: Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage) — disk-backed `emptyDir`, writable layers, and logs vs. tmpfs.
+- [Kubernetes: Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — `MemoryPressure`/`DiskPressure` and eviction.
+- [Kubernetes: Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — container restarts, Pod replacement, and UID significance.
+- [Kubernetes: Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — when storage must survive Pod replacement.
+- [Kubernetes: Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) and [Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/) — namespace memory/storage constraints.
+- [Kubernetes: Swap Memory Management](https://kubernetes.io/docs/concepts/cluster-administration/swap-memory-management/) — node swap considerations and effects on memory-backed volume data.
 
-## Kết luận
+## Conclusion
 
-**`emptyDir.medium: Memory` tạo một volume tmpfs tạm thời, không phải một phần RAM được cấp miễn phí hoặc một PVC bền vững.** Dữ liệu file mà container ghi có thể được **tính vào memory cgroup của container đã cấp phát/ghi trang**, nên **sizeLimit, memory request/limit và mức dùng tiến trình phải được thiết kế cùng nhau**. `sizeLimit` bảo vệ dung lượng volume và có thể dẫn tới **ENOSPC**; `limits.memory` bảo vệ ngân sách RAM và có thể dẫn tới **OOMKilled**; thiếu memory node có thể gây **Evicted/MemoryPressure**. Dữ liệu tmpfs **không được hạch toán như local disk `ephemeral-storage`**, và sẽ mất khi Pod bị thay dù container restart trong cùng Pod thường giữ được file. Hãy dùng file lab giới hạn kích thước, đo `df/du` cùng memory/cgroup/Pod events, cấp headroom và chọn disk-backed emptyDir hoặc PVC nếu cần. Đây là cách duy trì trạng thái mong muốn, hiệu suất và an toàn vận hành Kubernetes.
+**`emptyDir.medium: Memory` creates a temporary tmpfs volume, not free RAM or a durable PVC.** File data written by a container can be **charged to the memory cgroup of the allocating/writing container**, so **`sizeLimit`, memory requests/limits, and process consumption must be designed together**. `sizeLimit` protects volume capacity and can yield **ENOSPC**; `limits.memory` protects the RAM budget and can yield **OOMKilled**; node memory exhaustion can cause **Evicted/MemoryPressure**. Tmpfs data **is not accounted like disk-backed local `ephemeral-storage`**, and it is lost when the Pod is replaced even though container restarts within the same Pod normally preserve files. Use bounded lab files, measure `df`/`du` alongside memory/cgroup/Pod events, leave headroom, and choose disk-backed `emptyDir` or a PVC when appropriate. This is how you maintain desired state, performance, and safe Kubernetes operations.

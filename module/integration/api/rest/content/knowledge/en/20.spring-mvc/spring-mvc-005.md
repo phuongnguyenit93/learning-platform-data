@@ -1,27 +1,27 @@
-# @RequestBody và HttpMessageConverter
+# @RequestBody and HttpMessageConverter
 
-> **Chương:** Spring MVC  
-> **Module:** `INTEGRATION_API_REST` — học thiết kế REST API theo resource, URI, HTTP methods/status codes và hợp đồng dữ liệu; thực hành xác thực, phân quyền, xử lý lỗi, OpenAPI và kiểm thử với Java/Spring.
+> **Chapter:** Spring MVC  
+> **Module:** `INTEGRATION_API_REST` — learn REST API design across resources, URIs, HTTP methods/status codes, and data contracts; practice authentication, authorization, error handling, OpenAPI, and testing with Java/Spring.
 
-Một client gửi `POST /api/orders` với `Content-Type: application/json` và body `{"productId":15,"quantity":2}`. Controller Java khai báo `@RequestBody CreateOrderRequest` nhưng **ai đọc bytes từ HTTP request, giải mã JSON, tạo DTO, áp validation và quyết định trả `400` hay `415` khi có lỗi?**
+A client sends `POST /api/orders` with `Content-Type: application/json` and body `{"productId":15,"quantity":2}`. The Java controller declares `@RequestBody CreateOrderRequest`, yet **who reads bytes from the HTTP request, decodes JSON, constructs the DTO, applies validation, and decides whether to return `400` or `415` on errors?**
 
-Trong **Spring MVC**, `@RequestBody` không phải JSON parser. Nó yêu cầu MVC lấy nội dung request và dùng một **`HttpMessageConverter` phù hợp với Java type và media type** để chuyển thành argument của controller. Phân biệt trách nhiệm này giúp thiết kế API chính xác, kiểm thử lỗi ở đúng tầng và tránh những lỗi deserialization âm thầm trở thành lỗ hổng bảo mật.
+In **Spring MVC**, `@RequestBody` is not a JSON parser. It instructs MVC to take the request body and use an **`HttpMessageConverter` matching the Java type and media type** to turn it into a controller argument. Separating these responsibilities helps design accurate APIs, test errors at the right layer, and prevent silent deserialization quirks from becoming security flaws.
 
-Bài học dùng Spring Boot 3 / Spring Framework 6 với JSON, Jackson và Jakarta Bean Validation. Một số hành vi mặc định thay đổi theo phiên bản và cấu hình; luôn kiểm chứng trên ứng dụng thực tế thay vì coi mọi ví dụ là luật chung cho tất cả converter.
+This lesson uses Spring Boot 3 / Spring Framework 6 with JSON, Jackson, and Jakarta Bean Validation. Certain default behaviors vary by version and configuration; always verify against a real application rather than treating every example as universal across all converters.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả đường đi từ HTTP body qua `DispatcherServlet`, argument resolver, converter đến DTO và response.
-2. Chọn đúng `@RequestBody`, `@RequestParam`, `@ModelAttribute` hoặc `@RequestPart` theo vị trí và media type của dữ liệu.
-3. Phân biệt `Content-Type`, `Accept`, `consumes`, `produces` và các mã lỗi `400`, `415`, `406`.
-4. Áp dụng Jackson DTO, `@Valid`, Bean Validation và Problem Details mà không nhầm parse error với lỗi nghiệp vụ.
-5. Thiết kế input DTO bảo mật: không mass assignment, không tin tenant ID từ body, giới hạn kích thước và kiểm soát polymorphic deserialization.
-6. Viết MockMvc/integration tests cho JSON hợp lệ, body rỗng, kiểu sai, validation, media type, quyền truy cập và phản hồi.
-7. Biết khi nào cần thay đổi cấu hình converter và vì sao không nên sửa converter toàn cục một cách tùy tiện.
+1. Describe the path from HTTP body bytes through `DispatcherServlet`, argument resolver, and converter to DTO and response.
+2. Choose between `@RequestBody`, `@RequestParam`, `@ModelAttribute`, or `@RequestPart` based on data location and media type.
+3. Distinguish `Content-Type`, `Accept`, `consumes`, `produces`, and status codes `400`, `415`, `406`.
+4. Apply Jackson DTOs, `@Valid`, Bean Validation, and Problem Details without confusing parse errors with business errors.
+5. Design secure input DTOs: no mass assignment, never trusting tenant IDs from bodies, enforcing size limits, and controlling polymorphic deserialization.
+6. Write MockMvc/integration tests for valid JSON, empty bodies, wrong types, validation, media types, permissions, and responses.
+7. Recognize when converter customization is warranted and why global converter changes should not be made casually.
 
-## 1. Pipeline Spring MVC: từ bytes đến DTO
+## 1. Spring MVC Pipeline: From Bytes to DTO
 
 ```mermaid
 flowchart TD
@@ -29,21 +29,21 @@ flowchart TD
     B --> C["DispatcherServlet → HandlerMapping"]
     C --> D["RequestMappingHandlerAdapter"]
     D --> E["@RequestBody argument resolver"]
-    E --> F{"Converter hỗ trợ<br/>Java type + media type?"}
-    F -- "Không" --> G["415 / lỗi đọc phù hợp"]
-    F -- "Có" --> H["HttpMessageConverter đọc body<br/>Jackson nếu JSON"]
+    E --> F{"Converter supports<br/>Java type + media type?"}
+    F -- "No" --> G["415 / appropriate read error"]
+    F -- "Yes" --> H["HttpMessageConverter reads body<br/>Jackson for JSON"]
     H --> I["@Valid / @Validated"]
     I --> J["Controller → Service / authz"]
-    J --> K["ResponseEntity / @ResponseBody<br/>converter ghi response"]
+    J --> K["ResponseEntity / @ResponseBody<br/>converter writes response"]
 ```
 
-`@RequestBody` không phải JSON parser: Spring MVC thường dùng `RequestResponseBodyMethodProcessor` (argument resolver) chọn `HttpMessageConverter` để đọc body thành tham số Java. Với JSON, Jackson deserializer có thể được converter gọi; sau đó `@Valid` mới kiểm tra DTO. Nếu conversion/validation lỗi, controller thường **không được gọi**.
+`@RequestBody` is not a JSON parser: Spring MVC typically uses `RequestResponseBodyMethodProcessor` (an argument resolver) to select an `HttpMessageConverter` that reads the body into the Java parameter. For JSON, the converter may invoke a Jackson deserializer; only afterward does `@Valid` inspect the DTO. If conversion or validation fails, the controller method usually **is not invoked**.
 
-Chiều trả về diễn ra ngược lại: `@ResponseBody` hoặc `ResponseEntity` được converter ghi thành response bytes theo media type. `@RestController` mang semantics `@ResponseBody`. Routing (`consumes`/`produces`), security filters, exception handlers và converter registration ảnh hưởng đường đi thực tế.
+The return path runs in reverse: `@ResponseBody` or `ResponseEntity` is written into response bytes by a converter matching the media type. `@RestController` carries `@ResponseBody` semantics. Routing (`consumes`/`produces`), security filters, exception handlers, and converter registration all shape the actual path.
 
-**Điểm tách trách nhiệm:** HTTP routing chọn handler; converter giải mã/serialize; Bean Validation kiểm tra ràng buộc cấu trúc; service kiểm tra quyền và nghiệp vụ. JSON hợp lệ không chứng minh user được phép thay đổi resource.
+**Separation of concerns:** HTTP routing picks the handler; converters decode/serialize; Bean Validation checks structural constraints; services enforce permissions and business rules. Valid JSON does not prove a user is permitted to modify a resource.
 
-## 2. Khi nào dùng @RequestBody thay vì annotation khác?
+## 2. When to Use @RequestBody Instead of Other Annotations?
 
 ```http
 POST /api/orders HTTP/1.1
@@ -60,32 +60,32 @@ ResponseEntity<?> create(@Valid @RequestBody CreateOrderRequest input) {
 }
 ```
 
-`@RequestBody(required=true)` là mặc định: body vắng thường gây `400 Bad Request`. `required=false` chỉ cho phép vắng body, **không** biến JSON hỏng thành hợp lệ.
+`@RequestBody(required=true)` is the default: an omitted body usually results in `400 Bad Request`. `required=false` only permits an absent body; it **does not** make malformed JSON valid.
 
-| Annotation | Nguồn | Use case |
+| Annotation | Source | Use Case |
 | --- | --- | --- |
 | `@PathVariable` | URI path `/orders/{id}`. | Resource ID. |
-| `@RequestParam` | Query/form request parameters. | `page`, `size`, filter. |
-| `@ModelAttribute` | Request/form parameters gắn vào object. | Form HTML truyền thống. |
-| **`@RequestBody`** | Body qua `HttpMessageConverter`. | JSON DTO của POST/PUT/PATCH. |
-| `@RequestPart` | Một part trong multipart body. | File cùng metadata JSON. |
-| `@ResponseBody` | **Ghi response body**. | Trả DTO/JSON, không đọc request. |
+| `@RequestParam` | Query/form request parameters. | `page`, `size`, filters. |
+| `@ModelAttribute` | Request/form parameters bound to an object. | Traditional HTML forms. |
+| **`@RequestBody`** | Body via `HttpMessageConverter`. | JSON DTOs for POST/PUT/PATCH. |
+| `@RequestPart` | One part of a multipart body. | File alongside JSON metadata. |
+| `@ResponseBody` | **Writes response body**. | Returning DTO/JSON, not reading requests. |
 
-HTTP có **một body stream**; không khai báo hai `@RequestBody` để nhận hai JSON object độc lập. Với GET, đừng phụ thuộc request body để gửi filter: HTTP không định nghĩa ngữ nghĩa GET content phổ quát và nhiều client/proxy xử lý không nhất quán.
+HTTP has **one body stream**; do not declare two `@RequestBody` parameters expecting two independent JSON objects. For GET, do not depend on a request body to send filters: HTTP defines no universal semantics for GET content, and many clients/proxies handle it inconsistently.
 
-## 3. HttpMessageConverter lựa chọn converter như thế nào?
+## 3. How Does HttpMessageConverter Select a Converter?
 
-`HttpMessageConverter` đọc từ `HttpInputMessage` và ghi ra `HttpOutputMessage`; các khả năng `canRead`/`canWrite` dựa trên **target Java type**, **media type** và các converters đã được đăng ký. Thứ tự converters cũng có thể ảnh hưởng khi nhiều converter cùng hỗ trợ.
+`HttpMessageConverter` reads from `HttpInputMessage` and writes to `HttpOutputMessage`; `canRead`/`canWrite` capabilities depend on the **target Java type**, **media type**, and registered converters. Converter ordering can also matter when multiple converters support the same types.
 
-| Converter thông dụng | Đầu vào/đầu ra |
+| Common Converter | Input/Output |
 | --- | --- |
-| `MappingJackson2HttpMessageConverter` | JSON ↔ object với Jackson; thường hỗ trợ `application/json`, `application/*+json`. |
-| `StringHttpMessageConverter` | `String` ↔ text thô; không tự parse JSON object. |
-| `ByteArrayHttpMessageConverter` | `byte[]` ↔ bytes; không có JSON validation. |
-| `FormHttpMessageConverter` / `AllEncompassingFormHttpMessageConverter` | Form data và các hỗ trợ ghi multipart. |
-| Converter XML nếu có dependency/cấu hình | XML ↔ object, cần kiểm soát an toàn parser. |
+| `MappingJackson2HttpMessageConverter` | JSON ↔ objects via Jackson; commonly supports `application/json`, `application/*+json`. |
+| `StringHttpMessageConverter` | `String` ↔ raw text; does not auto-parse JSON objects. |
+| `ByteArrayHttpMessageConverter` | `byte[]` ↔ bytes; no JSON validation. |
+| `FormHttpMessageConverter` / `AllEncompassingFormHttpMessageConverter` | Form data and multipart writing support. |
+| XML converters if dependencies/config present | XML ↔ objects; requires parser safety controls. |
 
-Danh sách thực phụ thuộc dependency và cấu hình Spring MVC. Không kết luận “Spring luôn dùng Jackson” hoặc mọi converter luôn được đăng ký.
+The actual converter list depends on dependencies and Spring MVC configuration. Never conclude "Spring always uses Jackson" or that every converter is always registered.
 
 ```http
 POST /api/orders HTTP/1.1
@@ -94,16 +94,16 @@ Content-Type: text/plain
 {"productId":15,"quantity":2}
 ```
 
-Body nhìn như JSON nhưng **không tự động được đọc như JSON** vào `CreateOrderRequest`. Endpoint `consumes=application/json` phải từ chối media type không phù hợp (`415`). Dùng DTO cụ thể thay vì `Map<String,Object>` để giữ schema, validation và type safety. `@RequestBody String` thường lấy text thô qua String converter; `JsonNode` phù hợp hơn khi cần xử lý JSON động có kiểm soát.
+A body that looks like JSON is **not automatically read as JSON** into `CreateOrderRequest`. An endpoint declaring `consumes=application/json` must reject mismatched media types (`415`). Use concrete DTOs rather than `Map<String,Object>` to retain schema, validation, and type safety. `@RequestBody String` typically receives raw text via the String converter; `JsonNode` is more suitable when controlled dynamic JSON handling is required.
 
-## 4. Content-Type, Accept, consumes và produces
+## 4. Content-Type, Accept, consumes, and produces
 
-Cần phân biệt hai chiều của HTTP content negotiation:
+Distinguish the two directions of HTTP content negotiation:
 
-- **`Content-Type` của request:** cho biết **client đang gửi loại dữ liệu gì**.
-- **`Accept` của request:** cho biết **client có thể nhận những kiểu representation nào**.
-- **`consumes`:** mapping Spring MVC giới hạn media type mà endpoint **nhận**.
-- **`produces`:** mapping Spring MVC giới hạn media type mà endpoint **có thể trả**.
+- **Request `Content-Type`:** declares **what kind of data the client is sending**.
+- **Request `Accept`:** declares **which representations the client can receive**.
+- **`consumes`:** Spring MVC mapping restricting which media types the endpoint **accepts**.
+- **`produces`:** Spring MVC mapping restricting which media types the endpoint **can return**.
 
 ```java
 @PostMapping(
@@ -117,24 +117,24 @@ ResponseEntity<OrderView> create(
 }
 ```
 
-| Request | Điều gì xảy ra | Status điển hình |
+| Request | What Happens | Typical Status |
 | --- | --- | --- |
-| `Content-Type: application/json`, JSON đúng kiểu và hợp lệ. | Converter đọc DTO, controller xử lý. | `200/201` tùy contract. |
-| `Content-Type: text/plain` với body trông như JSON. | `consumes` không khớp hoặc converter không đọc được kiểu đích. | **415**. |
-| `Content-Type: application/json` nhưng JSON thiếu dấu đóng. | Media type hỗ trợ, Jackson parse lỗi. | **400**. |
-| JSON đúng cú pháp nhưng `quantity` là object thay vì integer. | Deserialization/type binding lỗi. | **400** trong nhiều cấu hình. |
-| JSON parse được nhưng `quantity=0`, vi phạm `@Min(1)`. | Bean Validation thất bại. | **400** mặc định thông dụng; có thể tùy chỉnh **422** theo contract. |
-| `Accept: text/plain` nhưng endpoint chỉ `produces=application/json`. | Không có representation response phù hợp. | **406 Not Acceptable**. |
-| Body vắng khi `@RequestBody(required=true)`. | Không có nội dung cần thiết để bind. | **400** thông thường. |
-| Thiếu xác thực hoặc bị từ chối quyền. | Security có thể xử lý **trước** converter. | **401/403**, không nhất thiết thấy 400/415 trước. |
+| `Content-Type: application/json`, rightly typed and valid JSON. | Converter reads DTO, controller runs. | `200/201` per contract. |
+| `Content-Type: text/plain` with JSON-looking body. | `consumes` mismatch or converter cannot read target type. | **415**. |
+| `Content-Type: application/json` with unclosed JSON. | Media type supported, Jackson parsing fails. | **400**. |
+| Syntactically valid JSON where `quantity` is an object instead of integer. | Deserialization/type binding error. | **400** in most configs. |
+| Parseable JSON with `quantity=0`, violating `@Min(1)`. | Bean Validation fails. | Common default **400**; customizable to **422** per contract. |
+| `Accept: text/plain` when endpoint only `produces=application/json`. | No matching response representation. | **406 Not Acceptable**. |
+| Missing body when `@RequestBody(required=true)`. | Required content missing for binding. | Usually **400**. |
+| Unauthenticated or forbidden caller. | Security may act **before** converters. | **401/403**, may not reach 400/415. |
 
-`406` nói về **khả năng tạo response theo `Accept`**, còn `415` nói về **request payload media type**. Đừng nhầm vì cả hai đều có chữ “media type”. Việc khách hàng gửi `Accept: application/json` **không thay thế** `Content-Type: application/json`.
+`406` concerns **the ability to produce a response matching `Accept`**, while `415` concerns **the request payload media type**. Do not confuse them just because both say "media type." Sending `Accept: application/json` **does not substitute for** `Content-Type: application/json`.
 
-Một endpoint nhận JSON nhưng trả `204 No Content` không nhất thiết phát JSON body; `produces` cần thiết kế theo response thực, tránh khai báo media type không phù hợp. Các handler lỗi có thể trả `application/problem+json` ngay cả khi response thành công dùng `application/json`, nhưng phải tuân negotiation và error contract của ứng dụng.
+An endpoint accepting JSON and returning `204 No Content` does not emit a JSON body; design `produces` around actual responses and avoid declaring inappropriate media types. Error handlers may emit `application/problem+json` even when success responses use `application/json`, provided negotiation and the application's error contract align.
 
-## 5. Java/Spring: dùng DTO tách biệt entity và validation
+## 5. Java/Spring: Separating DTOs from Entities and Validation
 
-Giả sử tạo đơn hàng bằng `POST /api/orders`. Controller nên nhận **request DTO** dành riêng cho API, không deserialize trực tiếp entity JPA mang các field nhạy cảm như `tenantId`, `ownerId` hoặc `status`.
+Suppose an order is created via `POST /api/orders`. The controller should accept an API-specific **request DTO**, never directly deserializing a JPA entity carrying sensitive fields like `tenantId`, `ownerId`, or `status`.
 
 ```java
 import jakarta.validation.Valid;
@@ -153,7 +153,7 @@ record CreateOrderRequest(
 record OrderView(long id, String status, long totalMinor) {}
 
 interface OrderService {
-    // Service xác minh principal, tenant và business invariants.
+    // Service verifies principal, tenant, and business invariants.
     OrderView createAuthorized(String principalName, CreateOrderRequest input);
 }
 
@@ -183,29 +183,29 @@ class OrderController {
 }
 ```
 
-Đây là **skeleton có chủ đích**: chưa có implementation service, security filters, exception handlers và persistence. Với Spring Security, `Principal` phải là danh tính đã được xác minh; không được tin giá trị `userId` hoặc `tenantId` do client tự gửi trong body để quyết định quyền.
+This is an **intentional skeleton**: it omits service implementation, security filters, exception handlers, and persistence. With Spring Security, `Principal` must be a verified identity; never trust a `userId` or `tenantId` sent by the client in the body for authorization decisions.
 
-### Kiểm tra cấu trúc và semantics riêng
+### Structural Checks vs. Domain Semantics
 
-`@Valid` kích hoạt Bean Validation cho DTO nếu ứng dụng có provider tương ứng (thường qua `spring-boot-starter-validation`). Nó có thể kiểm tra `@NotNull`, `@Min`, `@Max`, `@Size`. Nhưng:
+`@Valid` triggers Bean Validation on the DTO when a provider is configured (usually via `spring-boot-starter-validation`). It can enforce `@NotNull`, `@Min`, `@Max`, and `@Size`. However:
 
-- `@NotNull` chỉ bắt null; `@NotBlank` phù hợp hơn với chuỗi bắt buộc không được blank.
-- `@Min(1)` không đủ cho `Integer` vắng vì nhiều constraint chấp nhận null; kết hợp `@NotNull`.
-- `@Valid` không kiểm tra sản phẩm đã hết hàng hay người gọi có quyền tạo đơn; đây là **service/domain validation**.
-- Record/DTO nhận được dữ liệu sau Jackson conversion; nếu JSON sai kiểu, Bean Validation có thể **chưa chạy** vì conversion đã thất bại.
-- Nếu schema OpenAPI đánh dấu `additionalProperties: false`, runtime phải được cấu hình hoặc validate tương ứng: nhiều cấu hình Jackson/Spring Boot **có thể bỏ qua unknown properties**.
+- `@NotNull` only rejects null; `@NotBlank` fits required non-blank strings better.
+- `@Min(1)` is insufficient for a missing `Integer` because many constraints allow null; combine with `@NotNull`.
+- `@Valid` does not check whether a product is out of stock or the caller is allowed to place orders; that belongs to **service/domain validation**.
+- The record/DTO receives values after Jackson conversion; if JSON has wrong types, Bean Validation may **not run** because conversion failed earlier.
+- If the OpenAPI schema specifies `additionalProperties: false`, runtime must be configured or validated accordingly: many Jackson/Spring Boot defaults **silently ignore unknown properties**.
 
-Một request hợp lệ về JSON:
+A structurally valid JSON request:
 
 ```http
 POST /api/orders HTTP/1.1
 Content-Type: application/json
 Accept: application/json
 
-{"productId":15,"quantity":2,"note":"Giao giờ hành chính"}
+{"productId":15,"quantity":2,"note":"Deliver during business hours"}
 ```
 
-Response nếu tạo thành công:
+Response upon successful creation:
 
 ```http
 HTTP/1.1 201 Created
@@ -215,18 +215,18 @@ Content-Type: application/json
 {"id":42,"status":"NEW","totalMinor":259000}
 ```
 
-`Location` phải trỏ tới tài nguyên thực tế, không phát ID đoán trước nếu chưa commit. Trả `201` là quyết định của controller/business logic sau khi tạo resource; **converter không tự tạo `201`** chỉ vì Java trả một DTO.
+`Location` must point to the actual created resource, not a guessed ID prior to commit. Returning `201` is a controller/business decision after persistence; **converters do not automatically emit `201`** simply because Java returns a DTO.
 
-## 6. Jackson: tên trường, null, coercion và type safety
+## 6. Jackson: Field Names, Nulls, Coercion, and Type Safety
 
-| JSON đầu vào | Điều cần kiểm tra |
+| Input JSON | What to Verify |
 | --- | --- |
-| `{"quantity":"2"}` | Có chấp nhận string → integer không? Jackson coercion phụ thuộc cấu hình. |
-| `{"quantity":2.5}` | Không được âm thầm mất phần lẻ nếu contract đòi integer. |
-| `{"quantity":null}` hoặc thiếu field | `@Min` không thay `@NotNull`; phân biệt null/absent theo nghiệp vụ. |
-| `{"quantity":2,"role":"ADMIN"}` | Field lạ bị từ chối hay bỏ qua? Không mass assign. |
-| `{"quantity":2,"quantity":9}` | Duplicate keys: parser/config cần quy tắc rõ, test không dựa thứ tự. |
-| `{"createdAt":"2026-11-18T09:00:00Z"}` | Mapping `Instant`/timezone và serialization thống nhất. |
+| `{"quantity":"2"}` | Should string → integer be accepted? Jackson coercion depends on config. |
+| `{"quantity":2.5}` | Must not silently truncate decimals if the contract requires an integer. |
+| `{"quantity":null}` or omitted field | `@Min` does not replace `@NotNull`; distinguish null vs. absent per domain. |
+| `{"quantity":2,"role":"ADMIN"}` | Are unknown fields rejected or ignored? No mass assignment. |
+| `{"quantity":2,"quantity":9}` | Duplicate keys: parser/config need explicit rules; do not rely on key order. |
+| `{"createdAt":"2026-11-18T09:00:00Z"}` | Consistent `Instant`/timezone mapping and serialization. |
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -240,13 +240,13 @@ record RenameUserRequest(
 ) {}
 ```
 
-`@JsonAlias` giúp **đọc tên cũ**; nó không tự phát cả hai tên khi serialize response. Nếu client gửi cả hai alias và tên mới, dùng chính sách rõ để tránh chọn theo thứ tự JSON. `@JsonIgnore`, `@JsonView`, naming strategy hay module thời gian cũng có thể làm JSON khác property Java.
+`@JsonAlias` helps **read legacy names**; it does not emit both names when serializing responses. If a client sends both the alias and the new name, define an explicit policy instead of relying on JSON key order. `@JsonIgnore`, `@JsonView`, naming strategies, or time modules can also make JSON differ from Java properties.
 
-OpenAPI `additionalProperties:false` không tự buộc Jackson từ chối unknown fields: phải có cấu hình/runtime validation tương ứng. Tránh bật polymorphic default typing không an toàn với dữ liệu không đáng tin. Mọi thay đổi mapper toàn cục cần regression tests cho DTO cũ.
+OpenAPI `additionalProperties: false` does not make Jackson reject unknown fields on its own: matching configuration or runtime validation is required. Avoid enabling unsafe polymorphic default typing on untrusted input. Any global mapper change requires regression tests for existing DTOs.
 
-## 7. Bean Validation được gọi khi nào?
+## 7. When Is Bean Validation Invoked?
 
-Pipeline cho DTO đơn giản:
+Pipeline for a simple DTO:
 
 ```text
 JSON syntax/tokenization
@@ -257,27 +257,27 @@ JSON syntax/tokenization
   → Response mapping
 ```
 
-Nếu JSON không parse được, argument chưa hình thành đúng, nên không có ý nghĩa kỳ vọng `@Min` xử lý lỗi đó. Cần phân loại rõ:
+If JSON fails to parse, no argument object exists yet, so expecting `@Min` to catch that error makes no sense. Categorize failures cleanly:
 
-| Lớp lỗi | Ví dụ | Exception Spring MVC thường gặp | Status mặc định thường gặp |
+| Error Class | Example | Common Spring MVC Exception | Common Default Status |
 | --- | --- | --- | --- |
-| Body vắng hoặc JSON không đọc được. | `{"quantity":` | `HttpMessageNotReadableException` | **400** |
-| JSON có type không bind được. | Object thay cho integer. | `HttpMessageNotReadableException` | **400** |
-| DTO bind được nhưng vi phạm constraint. | `quantity=0`. | `MethodArgumentNotValidException` cho `@Valid @RequestBody` phổ biến. | **400** |
-| Media type request không hỗ trợ. | `text/plain` khi chỉ JSON. | `HttpMediaTypeNotSupportedException` / mapping không phù hợp. | **415** |
-| Client không chấp nhận response. | `Accept: text/plain` khi chỉ JSON. | `HttpMediaTypeNotAcceptableException` / negotiation. | **406** |
-| Trạng thái nghiệp vụ không cho tạo. | Hết kho, đơn đã khóa. | Exception của domain/service. | **409/422** theo contract |
-| Không có quyền với resource. | Caller truy cập tenant khác. | Security/authorization exception. | **401/403/404** theo policy |
+| Missing body or unreadable JSON. | `{"quantity":` | `HttpMessageNotReadableException` | **400** |
+| JSON type cannot bind. | Object instead of integer. | `HttpMessageNotReadableException` | **400** |
+| DTO binds but violates constraints. | `quantity=0`. | `MethodArgumentNotValidException` for common `@Valid @RequestBody`. | **400** |
+| Unsupported request media type. | `text/plain` when JSON only. | `HttpMediaTypeNotSupportedException` / unmatched mapping. | **415** |
+| Client cannot accept response. | `Accept: text/plain` when JSON only. | `HttpMediaTypeNotAcceptableException` / negotiation. | **406** |
+| Business state disallows creation. | Out of stock, locked order. | Domain/service exception. | **409/422** per contract |
+| Unauthorized for resource. | Caller accesses another tenant. | Security/authorization exception. | **401/403/404** per policy |
 
-Spring MVC có thể hỗ trợ method validation theo các cơ chế và exception khác nhau giữa các phiên bản, đặc biệt khi thêm constraint trực tiếp vào tham số controller. Bài này tập trung vào `@Valid @RequestBody`; đừng giả định một exception class bao trùm mọi dạng validation.
+Spring MVC supports method validation with varying mechanisms and exceptions across versions, particularly when placing constraints directly on controller parameters. This lesson focuses on `@Valid @RequestBody`; do not assume one exception class covers every validation mode.
 
-**`400` so với `422`:** Spring MVC mặc định thường dùng `400` cho lỗi đọc/bind và Bean Validation ở body. Nếu API công bố `422 Unprocessable Content` cho validation nghiệp vụ hoặc field-level, phải ánh xạ exception **có chủ ý** và đảm bảo OpenAPI, tests, SDK thống nhất. Không chuyển **JSON sai cú pháp** thành `422` chỉ vì mong mọi lỗi body có cùng mã.
+**`400` vs. `422`:** Spring MVC commonly defaults to `400` for body read/bind errors and Bean Validation. If an API publishes `422 Unprocessable Content` for business or field-level validation, map the exception **deliberately** and keep OpenAPI, tests, and SDKs aligned. Do not map **malformed JSON** to `422` just to give all body errors the same code.
 
-## 8. Trả lỗi nhất quán với Problem Details
+## 8. Consistent Errors with Problem Details
 
-Spring Framework 6 cung cấp `ProblemDetail` để thể hiện thông tin lỗi (RFC 9457). Tầng exception handler có thể trả lỗi có `code` ứng dụng ổn định mà không lộ stack trace hay giá trị nhạy cảm.
+Spring Framework 6 provides `ProblemDetail` to represent error responses (RFC 9457). The exception handling layer can return stable application `code` values without leaking stack traces or sensitive values.
 
-Ví dụ `@RestControllerAdvice`:
+Example `@RestControllerAdvice`:
 
 ```java
 import java.net.URI;
@@ -322,15 +322,15 @@ class ApiBodyErrors {
 }
 ```
 
-Đây là skeleton: ứng dụng dùng `ResponseEntityExceptionHandler` hoặc có handler khác cần đảm bảo không xử lý trùng/ghi đè các exception MVC; security/filter exceptions có thể nằm ngoài phạm vi advice. Trong production có thể thêm `errors[]` gồm `field` và `code` để client highlight form, nhưng tránh trả `rejectedValue` nguyên văn khi chứa mật khẩu, token hoặc PII.
+This is a skeleton: apps extending `ResponseEntityExceptionHandler` or defining other handlers must avoid duplicate handling or overriding MVC exceptions; security/filter exceptions may sit outside advice scope. Production APIs may add `errors[]` containing `field` and `code` so clients can highlight form fields, while avoiding echoing raw `rejectedValue` when it contains passwords, tokens, or PII.
 
-**Không** trả chuỗi `Exception.getMessage()` từ Jackson thẳng cho client: nó có thể lộ property nội bộ, cấu trúc Java hoặc một phần dữ liệu request. Log nội bộ cần correlation ID, redaction và sampling phù hợp.
+**Never** return Jackson's raw `Exception.getMessage()` directly to clients: it can expose internal property names, Java class structure, or fragments of request data. Internal logs need correlation IDs, redaction, and appropriate sampling.
 
-## 9. Multipart và form: không ép mọi body thành JSON
+## 9. Multipart and Forms: Don't Force Every Body into JSON
 
-Không phải mọi request có body đều là `application/json`.
+Not every request with a body uses `application/json`.
 
-### Multipart: metadata JSON + file
+### Multipart: JSON Metadata + File
 
 ```http
 POST /api/imports HTTP/1.1
@@ -350,7 +350,7 @@ id,quantity
 --abc--
 ```
 
-Controller phù hợp:
+Matching controller:
 
 ```java
 record ImportMetadata(
@@ -363,75 +363,75 @@ record ImportMetadata(
 ResponseEntity<Void> upload(
     @Valid @RequestPart("metadata") ImportMetadata metadata,
     @RequestPart("file") MultipartFile file) {
-    // Kiểm tra authz, giới hạn size, định dạng, scan và lưu tạm an toàn.
+    // Check authz, size limits, format, scan, and store temporarily safely.
     return ResponseEntity.accepted().build();
 }
 ```
 
-`@RequestPart` cho phép part `metadata` được xử lý theo converter tương thích với **Content-Type của part**. Cần import `MultipartFile`, `@Valid` và các Spring annotations trong dự án. Nếu client chỉ gửi part metadata không có `Content-Type: application/json`, ứng dụng có thể không chọn được converter phù hợp — phải test với HTTP multipart thật.
+`@RequestPart` lets the `metadata` part be processed by a converter matching the **part's `Content-Type`**. Ensure `MultipartFile`, `@Valid`, and Spring annotations are imported in the project. If a client sends the `metadata` part without `Content-Type: application/json`, the app may fail to select a matching converter—always test with real HTTP multipart payloads.
 
-Với form `application/x-www-form-urlencoded` truyền thống, `@RequestParam` hoặc `@ModelAttribute` thường phù hợp; đừng áp JSON converter cho form body rồi mong Jackson parse. Với upload lớn, đặt giới hạn multipart ở server/gateway và xử lý stream/storage thay vì giữ toàn bộ dữ liệu trong RAM.
+For traditional `application/x-www-form-urlencoded` forms, `@RequestParam` or `@ModelAttribute` usually fits; do not apply JSON converters to form bodies expecting Jackson to parse them. For large uploads, enforce multipart limits at server/gateway and stream to storage rather than buffering the entire file in RAM.
 
-## 10. Request body stream và hiệu năng
+## 10. Request Body Streams and Performance
 
-Servlet body là **stream**, thường được tiêu thụ khi MVC xử lý `@RequestBody`, trước khi controller chạy. Đừng đọc hết trong filter rồi kỳ vọng converter đọc lại nếu không dùng wrapper/replay mechanism đúng. `ContentCachingRequestWrapper` có thể ghi cache bytes đã đọc nhưng không tự biến mọi input stream thành có thể đọc lại tùy ý.
+A Servlet request body is a **stream**, typically consumed when MVC resolves `@RequestBody` before the controller runs. Never read it completely in a filter and expect converters to re-read it without a proper wrapper/replay mechanism. `ContentCachingRequestWrapper` caches bytes once read, but does not automatically turn every input stream into an arbitrarily re-readable one.
 
-Với JSON lớn hoặc lồng sâu, áp giới hạn body ở gateway/server, parser depth/string/number limits, timeout và rate limit; `@RequestBody byte[]` hay một DTO chứa triệu phần tử có thể tốn nhiều heap. Upload lớn nên dùng multipart/streaming/batch thay vì giữ toàn bộ tệp trong RAM. Gateway có thể trả `413 Content Too Large` trước MVC: kiểm thử cả external HTTP path, không chỉ MockMvc.
+For large or deeply nested JSON, enforce body limits at gateway/server, parser depth/string/number limits, timeouts, and rate limits; `@RequestBody byte[]` or a DTO holding millions of elements can exhaust heap. Large uploads should use multipart/streaming/batching rather than loading everything into RAM. Gateways may return `413 Content Too Large` before MVC: test the external HTTP path as well, not just MockMvc.
 
-## 11. Bảo mật tại ranh giới deserialization
+## 11. Security at the Deserialization Boundary
 
-Những nguyên tắc bắt buộc:
+Mandatory principles:
 
-| Rủi ro | Ví dụ | Phòng vệ |
+| Risk | Example | Defense |
 | --- | --- | --- |
-| **Mass assignment** | Client gửi `{"ownerId":99,"role":"ADMIN"}` dù chỉ được đổi `note`. | DTO allowlist, không bind request trực tiếp lên JPA entity. |
-| **Cross-tenant access** | Body có `tenantId` khác tenant đăng nhập. | Tenant/owner lấy từ security context và kiểm tra ở service/query. |
-| **Polymorphic deserialization** | JSON quyết định class cần tạo theo tên type tùy ý. | Tránh default typing không an toàn; subtype allowlist nếu thật sự cần. |
-| **DoS qua body** | JSON cực lớn/lồng sâu, chuỗi dài, mảng hàng triệu phần tử. | Giới hạn gateway/server, depth/length, timeout và rate limit. |
-| **Sensitive logging** | Filter log toàn bộ JSON chứa token/PII. | Redact, không log raw body mặc định, phân quyền truy cập logs. |
-| **XML parser** | Bật XML converter cho input không tin cậy. | Kiểm tra parser config và chặn XXE/external entities khi có XML support. |
-| **Coercion ngoài hợp đồng** | `"2"` được bind thành integer dù OpenAPI yêu cầu integer. | Kiểm thử và cấu hình Jackson theo contract, tránh đổi ngầm. |
+| **Mass assignment** | Client sends `{"ownerId":99,"role":"ADMIN"}` when only `note` is editable. | DTO allowlists; never bind requests directly onto JPA entities. |
+| **Cross-tenant access** | Body contains a `tenantId` different from logged-in tenant. | Derive tenant/owner from security context and enforce in service/query. |
+| **Polymorphic deserialization** | JSON dictates which class to instantiate via arbitrary type names. | Avoid unsafe default typing; use strict subtype allowlists if truly needed. |
+| **Body-based DoS** | Huge/deeply nested JSON, giant strings, multi-million element arrays. | Gateway/server limits, depth/length caps, timeouts, and rate limits. |
+| **Sensitive logging** | Filter logs raw JSON containing tokens/PII. | Redact, never log raw bodies by default, restrict log access. |
+| **XML parsers** | Enabling XML converters for untrusted input. | Lock down parser config and block XXE/external entities if XML is supported. |
+| **Out-of-contract coercion** | `"2"` bound as integer when OpenAPI requires integer. | Test and configure Jackson to match contract; avoid silent shifts. |
 
-**`@Valid` không thay thế authentication/authorization.** Một DTO có mọi constraint hợp lệ vẫn có thể gửi yêu cầu tạo đơn cho tài khoản khác nếu service tin ID do client cung cấp. Và `Content-Type` không phải dấu bảo đảm an toàn: client có thể nói JSON nhưng gửi bytes độc hại hoặc sai cấu trúc.
+**`@Valid` does not replace authentication/authorization.** A DTO passing every constraint can still try to create an order on another account if the service trusts client-provided IDs. Nor is `Content-Type` a safety guarantee: a client can claim JSON while sending malicious or malformed bytes.
 
-## 12. Khi nào cần tùy biến converter?
+## 12. When Should Converters Be Customized?
 
-Converter mặc định thường đủ cho JSON. Chỉ bổ sung cấu hình khi API cần media type/định dạng chuyên biệt (ví dụ protobuf, CBOR), Jackson serializer riêng hoặc chính sách parsing đã được đánh giá.
+Default converters are usually sufficient for JSON. Customize only when the API needs specialized media types/formats (such as Protobuf or CBOR), custom Jackson serializers, or an evaluated parsing policy.
 
-- `WebMvcConfigurer.extendMessageConverters` cho phép điều chỉnh danh sách đã có, ít nguy cơ làm mất converter mặc định hơn.
-- `configureMessageConverters` cần đặc biệt cẩn trọng: thay cấu hình không đúng có thể khiến MVC thiếu JSON/form converters.
-- Ưu tiên DTO, Jackson annotations hoặc serializer/deserializer theo **type riêng** trước khi thay toàn bộ ObjectMapper.
-- Custom converter cần giới hạn rõ Java type/media type, có test `canRead/canWrite` và không đăng ký quá rộng.
-- JSON converter nhiều cấu hình đã hỗ trợ `application/*+json`; **không** vì vậy mà tự cho phép mọi request media type. `consumes` cần nêu đúng contract.
+- `WebMvcConfigurer.extendMessageConverters` adjusts the existing list with lower risk of dropping default converters.
+- `configureMessageConverters` requires great care: misconfiguration can leave MVC without JSON/form converters.
+- Prefer DTOs, Jackson annotations, or **type-specific** serializers/deserializers before altering the global `ObjectMapper`.
+- Custom converters should tightly scope supported Java types/media types, have `canRead`/`canWrite` tests, and avoid overly broad registration.
+- Many JSON converter configs already match `application/*+json`; **do not** let that silently admit arbitrary request media types. Declare exact contracts in `consumes`.
 
-Sau thay đổi converter, kiểm thử lại `application/json`, `text/plain`, multipart, `application/vnd.example.order+json` và response `Accept` của các endpoint cũ; thứ tự converters có thể tạo regression ngoài ý muốn.
+After changing converters, re-test `application/json`, `text/plain`, multipart, `application/vnd.example.order+json`, and `Accept` responses on existing endpoints; converter ordering can trigger unexpected regressions.
 
-## 13. MockMvc và integration tests: kiểm tra hợp đồng thật
+## 13. MockMvc and Integration Tests: Verifying the Real Contract
 
-Một bộ test đúng cần đưa request qua MVC argument binding và converters, không chỉ gọi thẳng Java controller method với DTO đã tạo sẵn.
+A proper test suite pushes requests through MVC argument binding and converters rather than calling the Java controller method directly with a pre-built DTO.
 
-| Test | Request | Kỳ vọng |
+| Test | Request | Expectation |
 | --- | --- | --- |
-| T01 | JSON hợp lệ, `Content-Type: application/json`. | Service nhận DTO đúng, `201` với `Location`. |
-| T02 | Body rỗng khi `required=true`. | `400`, service không chạy. |
-| T03 | JSON lỗi cú pháp. | `400`, `code=INVALID_JSON_BODY`. |
-| T04 | JSON sai kiểu, `quantity={}`. | `400`, không ghi order. |
-| T05 | JSON đúng kiểu nhưng `quantity=0`. | `400` hoặc `422` theo contract, `code=VALIDATION_FAILED` nếu chọn. |
-| T06 | Thiếu `productId`/`quantity`. | Bean Validation bắt được `@NotNull`; không ghi. |
-| T07 | `Content-Type: text/plain`. | `415` khi endpoint chỉ `consumes=application/json`. |
-| T08 | `Accept: text/plain`. | `406` khi endpoint chỉ trả `application/json`. |
-| T09 | JSON chứa `ownerId` hoặc field lạ. | Không mass assign; từ chối hoặc bỏ qua **đúng policy công bố**. |
-| T10 | Client không đăng nhập. | `401`, service không chạy; tùy Spring Security config. |
-| T11 | Token tenant B tạo/sửa cho tenant A. | `403/404` theo policy; DB không đổi. |
-| T12 | Body JSON rất lớn hoặc quá sâu. | Giới hạn 413/4xx hoặc chặn ở gateway theo contract; không OOM. |
-| T13 | Multipart có JSON metadata và CSV. | `@RequestPart` nhận đúng DTO/file, kiểm tra quyền/size. |
-| T14 | Converter được tùy biến. | Media type mới hoạt động mà JSON/form cũ không bị hỏng. |
+| T01 | Valid JSON, `Content-Type: application/json`. | Service gets exact DTO, `201` with `Location`. |
+| T02 | Empty body when `required=true`. | `400`, service never called. |
+| T03 | Syntactically invalid JSON. | `400`, `code=INVALID_JSON_BODY`. |
+| T04 | Wrong-typed JSON, `quantity={}`. | `400`, no order persisted. |
+| T05 | Valid JSON types, `quantity=0`. | `400` or `422` per contract, `code=VALIDATION_FAILED` if chosen. |
+| T06 | Missing `productId`/`quantity`. | Bean Validation catches `@NotNull`; nothing written. |
+| T07 | `Content-Type: text/plain`. | `415` when endpoint only `consumes=application/json`. |
+| T08 | `Accept: text/plain`. | `406` when endpoint only produces `application/json`. |
+| T09 | JSON containing `ownerId` or extra fields. | No mass assignment; rejected or ignored **per published policy**. |
+| T10 | Unauthenticated client. | `401`, service never called; per Spring Security config. |
+| T11 | Tenant B token creating/modifying for tenant A. | `403/404` per policy; DB unchanged. |
+| T12 | Very large or deeply nested JSON body. | Capped at 413/4xx or blocked at gateway per contract; no OOM. |
+| T13 | Multipart with JSON metadata and CSV. | `@RequestPart` binds DTO/file cleanly, enforces permissions/size. |
+| T14 | Customized converter. | New media type works without breaking existing JSON/forms. |
 
-### MockMvc: ba ví dụ điển hình
+### MockMvc: Three Representative Examples
 
 ```java
-// Skeleton JUnit 5 + Spring MockMvc + Mockito + Spring Security Test.
-// Giả sử controller/service test double đã được cấu hình.
+// JUnit 5 + Spring MockMvc + Mockito + Spring Security Test skeleton.
+// Assumes controller/service test doubles are configured.
 @Test
 void validJsonCreatesOrder() throws Exception {
     when(service.createAuthorized(eq("alice"), any()))
@@ -439,7 +439,7 @@ void validJsonCreatesOrder() throws Exception {
 
     mvc.perform(post("/api/orders")
             .with(user("alice"))
-            .with(csrf())  // nếu cấu hình Spring Security test yêu cầu CSRF
+            .with(csrf())  // if Spring Security test setup requires CSRF
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON)
             .content("{\"productId\":15,\"quantity\":2}"))
@@ -470,20 +470,20 @@ void unsupportedRequestMediaTypeReturns415() throws Exception {
 }
 ```
 
-Các import như `MockMvcRequestBuilders.post`, `MockMvcResultMatchers`, `SecurityMockMvcRequestPostProcessors.user/csrf` và `Mockito.*` phải có trong dự án. Đây là test skeleton; nếu test dùng security filter, cấu hình auth và CSRF phải khớp production. `verifyNoInteractions(service)` chỉ đúng khi test cô lập controller và lỗi bị bắt trước service.
+Required imports such as `MockMvcRequestBuilders.post`, `MockMvcResultMatchers`, `SecurityMockMvcRequestPostProcessors.user/csrf`, and `Mockito.*` must exist in the project. This is a test skeleton; if security filters are active, auth and CSRF setup must reflect production. `verifyNoInteractions(service)` holds only when isolating the controller and rejecting errors before the service.
 
-### Test vượt quá MockMvc
+### Testing Beyond MockMvc
 
-- **Integration test với DB thật** xác minh JSON hợp lệ tạo đúng một order, validation/binding lỗi không ghi dữ liệu; bảo vệ owner/tenant tại query.
-- **Test qua gateway** xác minh giới hạn body, Content-Type, Accept, response `413/415/406` và header forwarding.
-- **OpenAPI contract test** xác minh `requestBody.required`, `application/json`, schema field/type/range và các error responses khớp runtime.
-- **Regression test** sau khi thay ObjectMapper/converters để phát hiện một DTO khác bị đổi kiểu, định dạng ngày hoặc enum ngoài ý muốn.
+- **Real DB integration tests** prove valid JSON inserts exactly one order while validation/binding errors write nothing; verify owner/tenant enforcement at query level.
+- **Gateway tests** verify body limits, `Content-Type`, `Accept`, `413/415/406` responses, and header forwarding.
+- **OpenAPI contract tests** verify `requestBody.required`, `application/json`, field schemas/types/ranges, and error responses match runtime.
+- **Regression tests** after modifying `ObjectMapper`/converters catch unintended changes to types, date formats, or enums on other DTOs.
 
-Một unit test gọi `controller.create(principal, new CreateOrderRequest(...))` **không chạy converter** nên không chứng minh Jackson có bind body hay Spring trả đúng `400/415`.
+A unit test calling `controller.create(principal, new CreateOrderRequest(...))` **never executes converters** and thus fails to prove Jackson binds the body or Spring returns `400/415`.
 
-## 14. Bài thực hành: tạo hóa đơn bằng JSON
+## 14. Practice Exercise: Creating an Invoice with JSON
 
-Thiết kế `POST /api/invoices` nhận:
+Design `POST /api/invoices` accepting:
 
 ```http
 POST /api/invoices HTTP/1.1
@@ -491,14 +491,14 @@ Content-Type: application/json
 Accept: application/json
 Authorization: Bearer <token>
 
-{"customerId":105,"items":[{"productId":15,"quantity":2}],"note":"Gửi qua email"}
+{"customerId":105,"items":[{"productId":15,"quantity":2}],"note":"Send via email"}
 ```
 
-Yêu cầu: `customerId` dương và được **ủy quyền**; `items` không rỗng, mỗi item có `productId` dương và `quantity` từ 1 tới 50; `note` tối đa 200 ký tự. Chỉ nhận JSON, thành công trả `201` với `Location` và DTO response; JSON lỗi ⇒ `400`, media type sai ⇒ `415`, `Accept` không tương thích ⇒ `406` theo contract.
+Requirements: `customerId` must be positive and **authorized**; `items` non-empty, each item having a positive `productId` and `quantity` between 1 and 50; `note` max 200 characters. Accept JSON only, return `201` with `Location` and DTO response on success; invalid JSON ⇒ `400`, wrong media type ⇒ `415`, incompatible `Accept` ⇒ `406` per contract.
 
-**Nhiệm vụ:** viết records với Bean Validation và `@Valid` lồng nhau; controller `@PostMapping(consumes="application/json",produces="application/json")`; Problem Details cho conversion/validation; ít nhất sáu MockMvc tests: thành công, thiếu body, JSON hỏng, quantity 0, `415`, cross-tenant `403/404`. Giải thích vì sao upload PDF cần `@RequestPart`/multipart thay vì nhét `MultipartFile` vào JSON DTO.
+**Tasks:** write records with Bean Validation and nested `@Valid`; controller `@PostMapping(consumes="application/json",produces="application/json")`; Problem Details for conversion/validation; at least six MockMvc tests: success, missing body, malformed JSON, quantity 0, `415`, cross-tenant `403/404`. Explain why uploading a PDF requires `@RequestPart`/multipart rather than embedding `MultipartFile` in a JSON DTO.
 
-Gợi ý DTO:
+Suggested DTOs:
 
 ```java
 record InvoiceItemRequest(
@@ -513,18 +513,18 @@ record CreateInvoiceRequest(
 ) {}
 ```
 
-`@Valid` trên phần tử list giúp validate item; service vẫn phải kiểm tra quyền, giá, sản phẩm còn tồn tại và trạng thái hóa đơn. Một body parse/validate thành công **không** trao quyền ghi lên khách hàng khác.
+`@Valid` on the list element validates each item; the service must still check permissions, pricing, product availability, and invoice state. A body that parses and validates cleanly **never** grants permission to write on behalf of another customer.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] `Content-Type`/`Accept`, `consumes`/`produces` đúng hợp đồng.
-- [ ] `@RequestBody` dùng DTO rõ ràng, không bind entity nhạy cảm.
-- [ ] Phân biệt body vắng, JSON hỏng, sai Java type, Bean Validation và domain errors.
-- [ ] `@NotNull/@NotBlank/@Valid`, min/max và null behavior khớp OpenAPI.
-- [ ] Có Problem Details và test `400/415/406`.
-- [ ] Unknown properties, coercion, duplicate keys và media type được kiểm soát.
-- [ ] Security/service kiểm tra owner/tenant; body không quyết định quyền.
-- [ ] Giới hạn body size/depth, multipart, logging và deserialization.
-- [ ] Tùy biến converter có regression tests; MockMvc/integration tests chạy qua converter thật.
+- [ ] `Content-Type`/`Accept`, `consumes`/`produces` match the contract.
+- [ ] `@RequestBody` uses explicit DTOs, never binding sensitive entities.
+- [ ] Missing bodies, malformed JSON, wrong Java types, Bean Validation, and domain errors are clearly separated.
+- [ ] `@NotNull/@NotBlank/@Valid`, min/max, and null behavior match OpenAPI.
+- [ ] Problem Details implemented and `400/415/406` tested.
+- [ ] Unknown properties, coercion, duplicate keys, and media types are controlled.
+- [ ] Security/service checks owner/tenant; request bodies do not dictate permissions.
+- [ ] Body size/depth limits, multipart handling, logging redaction, and deserialization safety are enforced.
+- [ ] Converter customizations have regression tests; MockMvc/integration tests exercise real converters.
 
-**Kết luận:** `@RequestBody` yêu cầu Spring MVC **đọc HTTP body**; `HttpMessageConverter` chuyển bytes thành object phù hợp **Java type và media type**. Jackson đọc JSON, Bean Validation kiểm tra ràng buộc DTO và service quyết định quyền/nghiệp vụ. Tách đúng vai trò giúp xử lý chuẩn `400/415/406`, không làm lệch OpenAPI và bảo vệ API trước payload không đáng tin.
+**Conclusion:** `@RequestBody` tells Spring MVC to **read the HTTP body**; `HttpMessageConverter` converts bytes into an object matching the **Java type and media type**. Jackson reads JSON, Bean Validation checks DTO constraints, and the service decides permissions and business rules. Separating these roles cleanly ensures accurate `400/415/406` handling, keeps OpenAPI aligned, and protects APIs against untrusted payloads.

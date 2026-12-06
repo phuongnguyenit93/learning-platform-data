@@ -1,8 +1,8 @@
-# Lớp chuyển đổi giữa hợp đồng bên ngoài và mô hình nghiệp vụ bên trong
+# Translation Layer Between External Contracts and Internal Business Models
 
-## 1. Khi hai hệ thống cùng nói về “đơn hàng” nhưng không nói cùng một ngôn ngữ
+## 1. When Two Systems Both Talk About "Orders" Without Speaking the Same Language
 
-Một nền tảng thương mại điện tử cung cấp API để đối tác ERP tạo đơn hàng. Hợp đồng HTTP bên ngoài nhận:
+An e-commerce platform exposes an API for ERP partners to create orders. The external HTTP contract accepts:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -22,7 +22,7 @@ Idempotency-Key: partner-a-order-000017
 }
 ```
 
-Trong nội bộ, Order Domain có thể dùng:
+Internally, the Order Domain might use:
 
 ```text
 PlaceOrder(
@@ -35,37 +35,37 @@ PlaceOrder(
 )
 ```
 
-Hai hình dạng dữ liệu có vẻ giống nhau, nhưng không thể thay nhau:
+The two data shapes look similar, yet cannot be used interchangeably:
 
-- `externalOrderId` là **mã do đối tác cấp**, giữ nguyên cả số 0 đầu; `OrderId` nội bộ là định danh do hệ thống mình cấp.
-- `unitPriceMinor` là **số tiền theo đơn vị nhỏ nhất của đồng tiền**; domain cần một `Money` có currency và quy tắc làm tròn/độ lớn phù hợp.
-- `customerId` có thể là **mã khách hàng bên đối tác**, không phải primary key nội bộ; cần giải quyết danh tính trong đúng tenant.
-- `requestedDeliveryDate` chỉ là **ngày địa phương**, không được tự gán là timestamp UTC nửa đêm.
-- Caller gửi `quantity=2` là một yêu cầu; domain còn phải kiểm hàng hóa hợp lệ, trạng thái khách hàng, quyền đặt hàng và chính sách tồn kho.
-- `Idempotency-Key` là dấu nhận diện một **lần thực hiện ý định**, không phải thuộc tính tùy tiện của Order Aggregate.
+- `externalOrderId` is a **partner-issued identifier**, preserving leading zeros; internal `OrderId` is an identifier issued by our system.
+- `unitPriceMinor` is an **amount in the currency's smallest unit**; the domain needs a `Money` type with currency and proper rounding/precision rules.
+- `customerId` may be a **customer code in the partner's system**, not an internal primary key; identity resolution must occur within the correct tenant.
+- `requestedDeliveryDate` is purely a **local date**, which must not be arbitrarily converted into a midnight UTC timestamp.
+- The caller sending `quantity=2` is a request; the domain still must verify valid merchandise, customer status, ordering permissions, and inventory policies.
+- `Idempotency-Key` identifies an **execution attempt of an intent**, not an arbitrary attribute of the Order Aggregate.
 
-Nếu controller chuyển trực tiếp JSON thành entity database hoặc truyền DTO qua mọi tầng, thay đổi hợp đồng tích hợp có thể làm đổi lõi nghiệp vụ. Ngược lại, một lần refactor domain có thể vô tình làm bên ngoài nhận JSON, mã lỗi hoặc trạng thái khác.
+If the controller converts JSON directly into a database entity or passes the DTO through every layer, changes to the integration contract can alter the business core. Conversely, a domain refactor can inadvertently change the JSON, error codes, or statuses received externally.
 
-Giải pháp là một **lớp chuyển đổi có chủ đích tại ranh giới** giữa hợp đồng giao tiếp và mô hình nghiệp vụ. Bài học này thuộc chương **Thiết kế API tại ranh giới nhiều hệ thống** của module `INTEGRATION_API_FUNDAMENTALS`: xây nền tảng thiết kế API như hợp đồng từ request-response, dữ liệu và HTTP đến lỗi, versioning và compatibility, đồng thời cân nhắc bảo mật, độ tin cậy và hiệu năng khi tích hợp.
+The solution is an **intentional translation layer at the boundary** between the communication contract and the business model. This lesson belongs to the **Designing APIs at Multi-System Boundaries** chapter of the `INTEGRATION_API_FUNDAMENTALS` module: building a foundation for API design as a contract from request-response, data, and HTTP to errors, versioning, and compatibility, while considering security, reliability, and performance in integration.
 
-**Ý chính:** **Lớp chuyển đổi không chỉ đổi tên trường JSON.** Nó bảo vệ ý nghĩa, quyền sở hữu dữ liệu và các bất biến của cả hai phía, để giao diện bên ngoài và domain bên trong có thể tiến hóa độc lập trong giới hạn đã cam kết.
+**Key takeaway:** **A translation layer does more than rename JSON fields.** It protects meaning, data ownership, and invariants on both sides so that the external interface and the internal domain can evolve independently within committed bounds.
 
-## 2. Bốn mô hình dữ liệu cần phân biệt
+## 2. Four Data Models to Distinguish
 
-| Mô hình | Thuộc về ai? | Ví dụ | Điều không nên gánh |
+| Model | Owned by | Examples | What it should not carry |
 | --- | --- | --- | --- |
-| **External API contract / DTO** | Provider công bố với consumer. | `CreateOrderRequestV1`, `OrderResponseV1`. | ORM entity, database locks, private risk score. |
-| **Application command/query** | Application use case. | `PlaceOrderCommand`, `GetOrderQuery`. | HTTP headers/status, cấu trúc JSON phục vụ phiên bản. |
-| **Domain model** | Bounded context chịu trách nhiệm business rules. | `Order`, `OrderLine`, `Money`, `OrderStatus`. | Định dạng API đối tác và concerns của gateway. |
-| **Persistence/integration model** | Adapter tới DB hoặc hệ thống khác. | `OrderRecord`, `ErpPurchaseOrderMessage`. | Định nghĩa duy nhất của domain semantics. |
+| **External API contract / DTO** | Provider published to consumers. | `CreateOrderRequestV1`, `OrderResponseV1`. | ORM entities, database locks, private risk scores. |
+| **Application command/query** | Application use case. | `PlaceOrderCommand`, `GetOrderQuery`. | HTTP headers/statuses, version-specific JSON structures. |
+| **Domain model** | Bounded context responsible for business rules. | `Order`, `OrderLine`, `Money`, `OrderStatus`. | Partner API formats and gateway concerns. |
+| **Persistence/integration model** | Adapter to DB or external systems. | `OrderRecord`, `ErpPurchaseOrderMessage`. | Sole definition of domain semantics. |
 
-Một domain object có thể biểu diễn cùng thông tin với một DTO nhưng vẫn là **hai khái niệm khác nhau**. Tách chúng giúp đổi JSON field hay SQL column mà không buộc mọi consumer cập nhật cùng lúc.
+A domain object may represent the same information as a DTO, yet they remain **two distinct concepts**. Separating them lets you change JSON fields or SQL columns without forcing every consumer to update simultaneously.
 
-### 2.1. Inbound và outbound đều là chuyển đổi
+### 2.1. Both Inbound and Outbound Are Translations
 
 ```mermaid
 flowchart LR
-    C["Đối tác / Consumer"] -->|HTTP JSON| A["API Controller"]
+    C["Partner / Consumer"] -->|HTTP JSON| A["API Controller"]
     A -->|Validate wire contract| I["Inbound Mapper"]
     I -->|PlaceOrderCommand| U["Application Use Case"]
     U -->|Call| D["Domain Model"]
@@ -76,21 +76,21 @@ flowchart LR
     P --> R["DB Adapter"]
 ```
 
-Ở đây:
+Here:
 
-- **Inbound mapper** biến một external representation hợp lệ thành lệnh/query mang ý nghĩa ứng dụng.
-- **Application service/use case** điều phối transaction, permissions và chính sách use case.
-- **Domain model** giữ invariants và state transitions.
-- **Outbound mapper** biến kết quả có thẩm quyền thành representation/status/header đã cam kết.
-- **Persistence/integration adapters** chuyển đổi thêm khi đọc/ghi hệ ngoài.
+- **Inbound mapper** transforms a valid external representation into an application-meaningful command/query.
+- **Application service/use case** coordinates transactions, permissions, and use-case policies.
+- **Domain model** enforces invariants and state transitions.
+- **Outbound mapper** transforms an authoritative outcome into the committed representation/status/headers.
+- **Persistence/integration adapters** perform further translation when reading/writing external systems.
 
-Đó là một cách phân tách trách nhiệm, **không phải số class bắt buộc**. Với API rất nhỏ có thể tổ chức ít file hơn, miễn không trộn lẫn protocol với business semantics và biết nơi mỗi quyết định thuộc về.
+This is a separation of responsibilities, **not a mandatory class count**. Very small APIs may use fewer files, provided protocol concerns are not mixed with business semantics and it is clear where each decision belongs.
 
-## 3. Liên hệ với Anti-Corruption Layer, Ports & Adapters và Bounded Context
+## 3. Relationship to Anti-Corruption Layer, Ports & Adapters, and Bounded Contexts
 
-Trong Domain-Driven Design, một **Bounded Context** có ngôn ngữ và quy tắc nghiệp vụ riêng. “Order” của nền tảng bán hàng không nhất thiết đồng nghĩa với “Purchase Order” của ERP hay “Shipment” của WMS.
+In Domain-Driven Design, a **Bounded Context** has its own language and business rules. "Order" in the sales platform does not necessarily mean the same thing as "Purchase Order" in an ERP or "Shipment" in a WMS.
 
-**Anti-Corruption Layer (ACL)** là lớp bảo vệ mô hình của một context khỏi bị các khái niệm bên ngoài “xâm nhập” không kiểm soát. Một inbound API adapter có thể thực hiện một phần vai trò này; khi tích hợp legacy ERP, có thể cần ACL riêng giữa hai hệ.
+An **Anti-Corruption Layer (ACL)** protects a context's model from uncontrolled "intrusion" by external concepts. An inbound API adapter can fulfill part of this role; when integrating a legacy ERP, a dedicated ACL between the two systems may be needed.
 
 ```mermaid
 flowchart LR
@@ -101,46 +101,46 @@ flowchart LR
     W --> S["Warehouse context: shipment"]
 ```
 
-### 3.1. Hexagonal Architecture không có nghĩa chỉ tạo nhiều folders
+### 3.1. Hexagonal Architecture Does Not Mean Just Creating Many Folders
 
-Trong kiến trúc **Ports and Adapters (Hexagonal)**, business use case định nghĩa những interfaces/ports cần thiết, còn REST controllers, SQL repositories và message clients là adapters.
+In **Ports and Adapters (Hexagonal)** architecture, business use cases define the interfaces/ports they require, while REST controllers, SQL repositories, and message clients are adapters.
 
-Ví dụ `PlaceOrderUseCase` có thể nhận `PlaceOrderCommand` và trả `PlaceOrderOutcome`; nó không cần biết `HttpServletRequest`, `Express.Response`, OpenAPI annotations hay `Content-Type`. HTTP adapter phải biết gọi use case thế nào nhưng domain không phụ thuộc ngược vào HTTP adapter.
+For example, `PlaceOrderUseCase` can accept `PlaceOrderCommand` and return `PlaceOrderOutcome`; it does not need to know about `HttpServletRequest`, `Express.Response`, OpenAPI annotations, or `Content-Type`. The HTTP adapter must know how to invoke the use case, while the domain has no reverse dependency on the HTTP adapter.
 
-### 3.2. Phân biệt boundary của API và boundary của hệ thống khác
+### 3.2. Distinguishing API Boundaries from External System Boundaries
 
-Có hai lớp chuyển đổi khác nhau nhưng dễ bị gọi chung là “mapper”:
+There are two distinct translation layers that often get lumped together as "mappers":
 
 1. **Public API mapper:** JSON `CreateOrderRequestV1` ↔ application command, application outcome ↔ `OrderResponseV1`.
-2. **ERP/WMS integration mapper:** internal domain events/commands ↔ XML, EDI, SOAP hoặc HTTP contract của hệ thống khác.
+2. **ERP/WMS integration mapper:** internal domain events/commands ↔ XML, EDI, SOAP, or HTTP contracts of other systems.
 
-Nếu ERP gọi public API và nền tảng lại gọi WMS, mỗi ranh giới có **ngôn ngữ, schema, policy và version riêng**. Không nên tái sử dụng `ErpOrderDTO` làm `WmsShipmentDTO` chỉ vì các fields trông giống nhau.
+If an ERP calls the public API and the platform calls the WMS, each boundary has **its own language, schema, policy, and version**. Do not reuse `ErpOrderDTO` as `WmsShipmentDTO` just because the fields look similar.
 
-### 3.3. Không phải mọi transformation đều là ACL phức tạp
+### 3.3. Not Every Transformation Is a Complex ACL
 
-Đổi `created_at` thành `createdAt` có thể chỉ là serializer mapping. Nhưng đổi “ERP status 7 = delivered-to-carrier” thành “domain status shipped” cần review **nghĩa**, nguồn thẩm quyền và transition. ACL đáng đầu tư khi sự khác nhau ở semantics, lifecycle, ownership, chất lượng dữ liệu hoặc tốc độ tiến hóa của các hệ thống.
+Renaming `created_at` to `createdAt` may just be serializer mapping. However, translating "ERP status 7 = delivered-to-carrier" into "domain status shipped" requires reviewing **meaning**, authoritative sources, and transitions. An ACL is worth investing in when systems differ in semantics, lifecycles, ownership, data quality, or rates of evolution.
 
-## 4. Phân định trách nhiệm theo từng lớp
+## 4. Assigning Responsibilities by Layer
 
-| Quyết định | Lớp chủ trì | Vì sao? |
+| Decision | Lead Layer | Why? |
 | --- | --- | --- |
-| Parse JSON, media type, URI, headers | HTTP/API adapter | Đây là protocol contract. |
-| Request schema, required vs null, query format | API boundary validation | Chặn dữ liệu không đúng wire contract. |
-| Xác thực bearer token | Security middleware/gateway + trusted resource server | Xác minh principal trước khi tin request. |
-| Xác định tenant/permission cho operation | Application authorization + domain policy tùy use case | Phân quyền dựa vào context thực, không chỉ DTO. |
-| Resolve external customer code thành internal ID | Application service qua resolver port | Phụ thuộc dữ liệu và namespace/tenant. |
-| Chuyển minor units thành Money | Boundary/application factory theo domain rule | Không để số tiền thô trôi vào domain. |
-| Kiểm còn tồn kho, trạng thái chuyển tiếp | Domain/application transaction | Invariants cần dữ liệu hiện hành và đồng thời. |
-| Bắt lỗi unique constraint | Persistence adapter rồi map lỗi có cấu trúc | DB error không được lộ trực tiếp cho consumer. |
-| Map result thành `201/202/409/422` và Problem Details | API presenter/error mapper | HTTP semantics và external error taxonomy. |
-| Ghi audit, trace, quotas | Cross-cutting middleware + use case | Quan sát, giới hạn và accountability. |
-| Thay đổi DTO `v1/v2` | Version-specific boundary layer | Tránh ép domain mang version flags. |
+| Parse JSON, media types, URIs, headers | HTTP/API adapter | This is the protocol contract. |
+| Request schema, required vs null, query format | API boundary validation | Blocks data violating the wire contract. |
+| Verify bearer token | Security middleware/gateway + trusted resource server | Verifies the principal before trusting the request. |
+| Determine tenant/permission for operation | Application authorization + domain policy per use case | Authorization depends on real context, not just the DTO. |
+| Resolve external customer code to internal ID | Application service via resolver port | Depends on data and namespace/tenant. |
+| Convert minor units to Money | Boundary/application factory per domain rule | Prevents raw numeric amounts from drifting into the domain. |
+| Check stock availability, valid transitions | Domain/application transaction | Invariants require current data and concurrency control. |
+| Catch unique constraint errors | Persistence adapter, then map to structured error | DB errors must never be leaked directly to consumers. |
+| Map result to `201/202/409/422` and Problem Details | API presenter/error mapper | HTTP semantics and external error taxonomy. |
+| Write audits, traces, quotas | Cross-cutting middleware + use case | Observability, rate limiting, and accountability. |
+| Evolve `v1/v2` DTOs | Version-specific boundary layer | Avoids forcing version flags into the domain. |
 
-Không có bảng này là bất biến của mọi kiến trúc; vài quyết định có thể nằm ở một domain service hay application service khác. **Nguyên tắc chung là đặt một quy tắc ở tầng hiểu được nó và có đủ dữ liệu để thực thi chính xác**.
+This table is not immutable across all architectures; some decisions may reside in a domain service or a different application service. **The general rule is to place each rule in the layer that understands it and has sufficient data to enforce it accurately.**
 
-## 5. Chuyển đổi theo hướng request: từ JSON sang ý định nghiệp vụ
+## 5. Request Translation: From JSON to Business Intent
 
-Một pipeline inbound điển hình:
+A typical inbound pipeline:
 
 ```text
 HTTP framing/TLS + rate/size limits
@@ -154,9 +154,9 @@ HTTP framing/TLS + rate/size limits
   → use-case outcome
 ```
 
-Thứ tự một vài bước có thể khác theo middleware/gateway, ví dụ chặn unauthenticated request **trước khi** giải nén payload lớn. Nhưng không bỏ bất kỳ kiểm tra cần thiết nào tại trust boundaries.
+The order of some steps may vary by middleware/gateway—for instance, rejecting unauthenticated requests **before** decompressing large payloads. However, never skip any required check at trust boundaries.
 
-### 5.1. DTO và command khác nhau thế nào?
+### 5.1. How Do DTOs and Commands Differ?
 
 ```typescript
 type CreateOrderRequestV1 = {
@@ -185,13 +185,13 @@ type PlaceOrderCommand = {
 };
 ```
 
-**Các domain types ở ví dụ là conceptual types**, không phải TypeScript built-in. Tùy ngôn ngữ, `Money`, `TenantId` hay `PositiveQuantity` có thể là value objects/class hoặc opaque/branded types được kiểm tra runtime.
+**The domain types in this example are conceptual types**, not TypeScript built-ins. Depending on the language, `Money`, `TenantId`, or `PositiveQuantity` can be value objects/classes or runtime-checked opaque/branded types.
 
-DTO biểu diễn **đầu vào caller khai**, command biểu diễn **ý định có context đáng tin cậy**. Ví dụ `tenant` không lấy từ `request.body.tenantId` mà từ principal đã xác thực. `customer` có thể phải được resolve trong tenant; không chuyển raw `customerId` thành domain ID trước bước này.
+The DTO represents **caller-declared input**; the command represents **intent carrying trusted context**. For example, `tenant` is never taken from `request.body.tenantId`, but from the authenticated principal. `customer` may need to be resolved within the tenant; never turn a raw `customerId` into a domain ID before that step.
 
-### 5.2. Mapper thuần và resolver có I/O
+### 5.2. Pure Mappers vs. I/O Resolvers
 
-Tách hai bước:
+Separate the two steps:
 
 ```text
 Pure mapping:
@@ -201,82 +201,82 @@ Pure mapping:
 
 Context resolution:
   (tenant A, partner customer "CUST-009")
-  → internal CustomerIdentity(abc123) sau kiểm quyền/trạng thái
+  → internal CustomerIdentity(abc123) after permission/status check
 ```
 
-Nếu mapper vừa đổi fields vừa gọi DB, kiểm auth, tạo transaction và catch mọi exception, nó dễ trở thành **God Mapper** khó test. Thường nên giữ **pure conversions** riêng và để application service điều phối operations cần I/O, transaction hoặc authorization.
+If a mapper simultaneously renames fields, queries the DB, checks auth, opens transactions, and catches all exceptions, it easily turns into a hard-to-test **God Mapper**. Usually, **pure conversions** should stay separate, letting the application service coordinate operations involving I/O, transactions, or authorization.
 
-## 6. Validation ở ba tầng: cú pháp, ý nghĩa và bất biến
+## 6. Three-Layer Validation: Syntax, Semantics, and Invariants
 
-Không phải mọi “dữ liệu sai” đều giống nhau.
+Not all "invalid data" is the same.
 
-| Tầng | Ví dụ | Nơi xử lý phù hợp | Response thường cân nhắc |
+| Layer | Example | Appropriate Handler | Common Response to Consider |
 | --- | --- | --- | --- |
-| **Transport/parse** | JSON không đóng dấu ngoặc, Content-Type sai. | HTTP parser/middleware. | `400`/`415` theo nguyên nhân. |
-| **Contract/schema** | `quantity` là chuỗi, `items` rỗng, thiếu `externalOrderId`. | Boundary schema validator. | `400` hoặc `422` theo contract. |
-| **Semantic reference** | `customerId` không tồn tại trong tenant. | Resolver/use case. | `404`/`422` tùy semantics/privacy. |
-| **Business invariant** | Không được hủy đơn đã giao. | Domain state machine. | `409` kèm stable error code. |
-| **Concurrency/precondition** | `If-Match` không đúng ETag, duplicate key. | Application/persistence. | `412`/`409`. |
-| **Authorization** | Caller đọc order tenant khác. | Security/application policy. | `403` hoặc `404` theo policy. |
-| **Overload/quota** | Caller vượt max requests, DB quá tải. | Gateway/app admission. | `429`/`503`. |
+| **Transport/parse** | Unclosed JSON braces, wrong Content-Type. | HTTP parser/middleware. | `400`/`415` based on cause. |
+| **Contract/schema** | `quantity` is a string, empty `items`, missing `externalOrderId`. | Boundary schema validator. | `400` or `422` per contract. |
+| **Semantic reference** | `customerId` does not exist in tenant. | Resolver/use case. | `404`/`422` depending on semantics/privacy. |
+| **Business invariant** | Cannot cancel an already delivered order. | Domain state machine. | `409` with stable error code. |
+| **Concurrency/precondition** | `If-Match` mismatches ETag, duplicate key. | Application/persistence. | `412`/`409`. |
+| **Authorization** | Caller reading another tenant's order. | Security/application policy. | `403` or `404` per policy. |
+| **Overload/quota** | Caller exceeds max requests, DB overloaded. | Gateway/app admission. | `429`/`503`. |
 
-### 6.1. Không chỉ dùng DTO decorators để chứng minh mọi quy tắc
+### 6.1. Do Not Rely Solely on DTO Decorators to Enforce Every Rule
 
-`@Min(1)` trên `quantity` có thể ngăn số âm ở boundary, nhưng không giải quyết tồn kho; `@NotBlank` với `externalOrderId` không ngăn trùng reference khi hai requests đến đồng thời. Business invariants cần kiểm **trong transaction/use case đúng**.
+`@Min(1)` on `quantity` can stop negative numbers at the boundary, but it does not solve inventory availability; `@NotBlank` on `externalOrderId` does not prevent duplicate references when two requests arrive concurrently. Business invariants must be checked **inside the proper transaction/use case**.
 
-### 6.2. Phân biệt reject và normalize
+### 6.2. Distinguish Rejection from Normalization
 
-Normalization có thể hợp lý với những điều đã được hợp đồng cho phép, như chuẩn hóa Unicode theo quy tắc đã công bố hoặc trim một field không có ý nghĩa khoảng trắng. Nhưng:
+Normalization can make sense for contract-permitted rules, such as normalizing Unicode per a documented standard or trimming whitespace in fields where whitespace is non-significant. However:
 
-- Không tự đổi `"000017"` thành `"17"`.
-- Không tự sửa `quantity:-1` thành `quantity:1`.
-- Không tự đổi currency không hợp lệ sang `VND`.
-- Không tự làm tròn tiền trước khi xác định đơn vị/rounding policy.
-- Không tự bỏ các items lỗi rồi “tiếp tục đặt đơn phần còn lại” nếu hợp đồng yêu cầu atomic order.
+- Do not automatically convert `"000017"` into `"17"`.
+- Do not silently fix `quantity:-1` to `quantity:1`.
+- Do not default an invalid currency to `VND`.
+- Do not round monetary values before establishing unit/rounding policies.
+- Do not drop invalid items and "proceed with ordering the rest" if the contract requires an atomic order.
 
-“Làm sạch dữ liệu” không được **thay đổi ý định nghiệp vụ của caller** mà không có quy tắc/đồng ý rõ.
+"Data sanitization" must never **alter the caller's business intent** without an explicit rule or agreement.
 
-### 6.3. Kiểm kích thước và chi phí trước khi map
+### 6.3. Check Size and Cost Before Mapping
 
-Một request JSON có `items` gồm một triệu dòng có thể đúng kiểu nhưng cạn RAM/CPU. Cần giới hạn body bytes (compressed và decompressed nếu cho nén), số dòng, độ sâu nesting, số lượng nested expansions và concurrency. Mapper không được là nơi đầu tiên phát hiện body đã làm cạn tài nguyên.
+A JSON request with one million `items` lines might be well-typed yet exhaust RAM/CPU. Limit body bytes (both compressed and decompressed if compression is enabled), line counts, nesting depth, nested expansions, and concurrency. The mapper must not be the first place to discover that a body has exhausted resources.
 
-## 7. Ranh giới định danh: external ID, internal ID và namespace
+## 7. Identifier Boundaries: External IDs, Internal IDs, and Namespaces
 
-Hai hệ thống có thể cùng dùng `orderId` nhưng ý nghĩa khác:
+Two systems may both use `orderId` with different meanings:
 
 ```text
-ERP.orderNo = "000017"                 (do đối tác cấp)
-OrderDomain.orderId = "ord_83a..."     (do nền tảng cấp)
-WMS.shipmentRef = "SHP-547"            (do kho cấp)
+ERP.orderNo = "000017"                 (partner-issued)
+OrderDomain.orderId = "ord_83a..."     (platform-issued)
+WMS.shipmentRef = "SHP-547"            (warehouse-issued)
 ```
 
-**Không nên đồng nhất ba mã thành một cột “id” rồi dùng thay nhau.**
+**Do not equate these three codes into a single "id" column and use them interchangeably.**
 
-### 7.1. Khóa ánh xạ phải có scope
+### 7.1. Mapping Keys Must Be Scoped
 
-Nếu hai đối tác A và B đều gửi `externalOrderId:"000017"`, đây có thể là hai đơn khác nhau. Unique reference thường cần scope:
+If partners A and B both send `externalOrderId:"000017"`, those may be two distinct orders. Unique references usually require a scope:
 
 ```text
 (tenantId, sourceSystem, externalOrderId) -> internal OrderId
 ```
 
-Khóa chính xác phụ thuộc hợp đồng; có hệ dùng account/merchant/region. Không suy uniqueness global từ một string do đối tác kiểm soát.
+The exact key depends on the contract; some systems use account/merchant/region. Never assume global uniqueness from a partner-controlled string.
 
-### 7.2. Tránh lộ internal ID như external capability
+### 7.2. Avoid Exposing Internal IDs as External Capabilities
 
-Có thể trả internal resource ID ra API nếu contract thiết kế như vậy, nhưng không coi ID là **giấy phép truy cập**. Dù là UUID khó đoán, server vẫn phải kiểm object-level authorization. Ngược lại, đối tác có thể cần một `externalReference` để đối soát; không buộc họ lưu DB primary key của nền tảng nếu không nằm trong contract.
+You may return internal resource IDs in the API if designed that way in the contract, but never treat an ID as an **access credential**. Even with hard-to-guess UUIDs, the server must still enforce object-level authorization. Conversely, partners may need an `externalReference` for reconciliation; do not force them to store the platform's DB primary key if not part of the contract.
 
-### 7.3. Giữ nguyên số 0 đầu và semantics opaque
+### 7.3. Preserve Leading Zeros and Opaque Semantics
 
-`"000017"` là string identifier, không phải số 17. Chuyển qua JSON number hay JavaScript `Number(...)` có thể làm mất leading zeros; với ID rất dài có thể mất precision. Nếu identifier là opaque, không parse để suy thứ tự tạo, tenant, region hoặc checksum trừ khi hợp đồng nói rõ.
+`"000017"` is a string identifier, not the number 17. Converting through a JSON number or JavaScript `Number(...)` can strip leading zeros; very long IDs can lose precision. If an identifier is opaque, do not parse it to infer creation order, tenant, region, or checksum unless explicitly defined in the contract.
 
-### 7.4. Khi reference không resolve được
+### 7.4. When a Reference Cannot Be Resolved
 
-Không tự tạo customer mới chỉ vì mã `CUST-009` chưa tồn tại, trừ khi use case cho phép. Response cần phân biệt invalid reference, resource bị ẩn vì quyền và reference đang pending synchronization. Đối với eventual consistency giữa hệ, có thể trả `202` và operation monitor hoặc một state pending, nhưng đó là **quyết định API contract mới**, không phải thao tác mapper tự động.
+Do not auto-create a new customer just because `CUST-009` does not exist yet, unless the use case permits it. Responses must distinguish invalid references, resources hidden due to permissions, and references pending synchronization. For eventual consistency between systems, returning `202` with an operation monitor or a pending state may work, but that is a **new API contract decision**, not an automatic mapper action.
 
-## 8. Tiền tệ và số đo: mapping phải giữ đơn vị, precision và quy tắc làm tròn
+## 8. Currency and Measurements: Mappings Must Preserve Units, Precision, and Rounding Rules
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -286,27 +286,27 @@ Ví dụ:
 }
 ```
 
-Domain có thể tạo `Money(currency="VND", minorUnits=125000)`. Nếu một đối tác khác gửi `amount:"125000.00"` theo đơn vị tiền chính, **không thể dùng cùng mapper mà không công bố đơn vị và precision**.
+The domain can construct `Money(currency="VND", minorUnits=125000)`. If another partner sends `amount:"125000.00"` in major units, **the same mapper cannot be reused without declaring the unit and precision**.
 
-### 8.1. Thường dùng integer minor units khi phù hợp
+### 8.1. Prefer Integer Minor Units When Appropriate
 
-Một cách biểu diễn phổ biến là integer cho đơn vị nhỏ nhất được contract định nghĩa. Nhưng số chữ số thập phân **phụ thuộc đồng tiền/nguồn/quy tắc nghiệp vụ**, không phải mọi currency đều có 2 chữ số. Không tự nhân mọi `amount` với 100.
+A common representation is an integer in the smallest unit defined by the contract. However, the number of decimal places **depends on the currency, source, and business rules**; not every currency has 2 decimal places. Never blindly multiply every `amount` by 100.
 
-### 8.2. Kiểm tràn số và kiểu dữ liệu
+### 8.2. Overflow Checks and Data Types
 
-Với JavaScript, integers lớn hơn `Number.MAX_SAFE_INTEGER` không thể bảo đảm chính xác khi dùng `number`. Nếu business scale vượt giới hạn, cân nhắc integer string trên wire và decoder BigInt/decimal-aware theo hợp đồng. Trong Java, tránh `double` cho số tiền đòi hỏi độ chính xác; dùng integer minor units hoặc `BigDecimal` với scale và rounding policy rõ.
+In JavaScript, integers larger than `Number.MAX_SAFE_INTEGER` cannot be represented accurately using `number`. If business scale exceeds this limit, consider integer strings on the wire and BigInt/decimal-aware decoders per contract. In Java, avoid `double` for exact monetary amounts; use integer minor units or `BigDecimal` with an explicit scale and rounding policy.
 
-### 8.3. Currency và amount là một cặp
+### 8.3. Currency and Amount Are a Pair
 
-Không convert 125.000 VND thành 125.000 USD chỉ vì field name giống. Nếu tích hợp nhiều currency, domain `Money` phải biết currency; quy đổi tỷ giá là một **use case có nguồn tỷ giá và thời điểm hiệu lực**, không phải phép map fields.
+Do not convert 125,000 VND into 125,000 USD just because the field names match. When integrating multiple currencies, domain `Money` must be currency-aware; exchange-rate conversion is a **use case with an exchange rate source and effective timestamp**, not a field-mapping operation.
 
-### 8.4. Cân nhắc thuế, phí và tổng tiền
+### 8.4. Consider Taxes, Fees, and Totals
 
-Nếu đối tác gửi `unitPriceMinor` nhưng nền tảng là nguồn thẩm quyền về giá, cần quyết định có **tin giá đối tác hay chỉ dùng để đối soát**. Domain có thể lấy catalog price rồi trả discrepancy; không để caller sửa doanh thu thông qua một field DTO. Đặt rõ nguồn dữ liệu có thẩm quyền trước khi lập mapper.
+If a partner submits `unitPriceMinor` while the platform is the pricing authority, decide whether to **trust the partner's price or use it only for reconciliation**. The domain may look up catalog prices and flag discrepancies; never let callers alter revenue via a DTO field. Establish the authoritative data source before writing the mapper.
 
-## 9. Thời gian: instant, local date, timezone và độ chính xác
+## 9. Time: Instants, Local Dates, Timezones, and Precision
 
-Hai giá trị sau không có cùng nghĩa:
+These two values do not share the same meaning:
 
 ```json
 {
@@ -315,25 +315,25 @@ Hai giá trị sau không có cùng nghĩa:
 }
 ```
 
-- `createdAt` là **instant** tuyệt đối, có thể biểu diễn bằng RFC 3339 timestamp và lưu kiểu thời gian tương ứng.
-- `requestedDeliveryDate` là **ngày địa phương**, không có giờ; không tự diễn giải thành `2026-12-02T00:00:00Z`.
-- Một `deliveryWindow` như `09:00–12:00 Asia/Ho_Chi_Minh` cần timezone/định nghĩa ngày nếu các bên khác múi giờ.
+- `createdAt` is an absolute **instant**, representable as an RFC 3339 timestamp and stored in an appropriate temporal type.
+- `requestedDeliveryDate` is a **local date** with no time component; never assume it means `2026-12-02T00:00:00Z`.
+- A `deliveryWindow` such as `09:00–12:00 Asia/Ho_Chi_Minh` needs a timezone/date definition when parties span multiple timezones.
 
-### 9.1. Date-only khác timestamp
+### 9.1. Date-Only Differs from Timestamp
 
-Java có thể dùng `LocalDate` cho ngày giao hàng, `Instant` cho thời điểm tạo đơn, và `ZonedDateTime`/`OffsetDateTime` khi giao thức đòi hỏi offset/zone. Sử dụng một loại thời gian duy nhất cho tất cả gây lệch ngày ở biên timezone và DST tại một số khu vực.
+Java can use `LocalDate` for delivery dates, `Instant` for order creation instants, and `ZonedDateTime`/`OffsetDateTime` when protocols require an offset/zone. Using a single temporal type for everything causes off-by-one-day bugs across timezone boundaries and DST transitions in certain regions.
 
-### 9.2. Ranh giới UTC và offset
+### 9.2. UTC and Offset Boundaries
 
-`2026-11-27T09:00:00+07:00` và `2026-11-27T02:00:00Z` là cùng một instant. API nên nêu rõ field là instant hay wall time; nếu nhận nhiều offsets hợp lệ, domain phải so theo instant, không so lexical strings bừa bãi.
+`2026-11-27T09:00:00+07:00` and `2026-11-27T02:00:00Z` represent the exact same instant. The API should specify whether a field is an instant or wall time; if multiple valid offsets are accepted, the domain must compare them as instants rather than performing naive lexical string comparisons.
 
-### 9.3. Precision và timestamp do ai cấp
+### 9.3. Precision and Timestamp Authority
 
-Nếu `updatedAt` do server cấp, không nhận giá trị client tự gửi như một bằng chứng về thứ tự cập nhật. Nếu event từ ERP có `occurredAt`, nó có thể đến muộn; cần phân biệt `occurredAt` và `ingestedAt`, checkpoint/sequence và việc xử lý clock skew. Mapper không thể tự sửa thứ tự sự kiện bằng cách sắp chuỗi thời gian đơn giản.
+If `updatedAt` is server-issued, do not accept a client-supplied value as proof of update ordering. If an ERP event carries `occurredAt`, it may arrive late; distinguish `occurredAt` from `ingestedAt`, use checkpoints/sequences, and account for clock skew. A mapper cannot fix event ordering simply by sorting timestamp strings.
 
-## 10. Enum và trạng thái: tương tự tên không đồng nghĩa giống nghiệp vụ
+## 10. Enums and Statuses: Similar Names Do Not Mean Identical Business Logic
 
-Một hệ ERP có mã:
+An ERP uses codes:
 
 ```text
 ERP 10 = received
@@ -343,26 +343,26 @@ ERP 40 = shipped_to_carrier
 ERP 90 = cancelled
 ```
 
-Domain nền tảng lại có:
+Meanwhile, the platform domain has:
 
 ```text
 OrderStatus = Draft | Confirmed | Fulfilled | Cancelled
 ```
 
-Tương ứng không nhất thiết một-một:
+They do not necessarily map one-to-one:
 
-| Trạng thái ERP | Domain state tiềm năng | Cần xác minh |
+| ERP Status | Potential Domain State | Needs Verification |
 | --- | --- | --- |
-| `received` | Có thể vẫn là Draft. | Đã qua validation chưa? |
-| `accepted` | Draft hoặc Confirmed tùy nghĩa. | “Chấp nhận” có hứa giữ hàng chưa? |
-| `allocated` | Có thể Confirmed. | Đã giữ hàng bền vững chưa? |
-| `shipped_to_carrier` | Có thể Fulfilled hoặc state khác. | “Fulfilled” là giao vận hay giao thành công? |
-| `cancelled` | Cancelled nếu transition hợp lệ. | Đã phát sinh shipment/refund chưa? |
+| `received` | May still be Draft. | Has it passed validation? |
+| `accepted` | Draft or Confirmed depending on meaning. | Does "accepted" guarantee inventory reservation? |
+| `allocated` | Likely Confirmed. | Is stock durably reserved? |
+| `shipped_to_carrier` | Could be Fulfilled or another state. | Does "Fulfilled" mean handed to carrier or delivered? |
+| `cancelled` | Cancelled if transition is valid. | Have shipments or refunds already occurred? |
 
-### 10.1. Mapping phải dựa vào semantics, không chỉ mã
+### 10.1. Mapping Must Rely on Semantics, Not Just Codes
 
 ```typescript
-// Chỉ là ví dụ: mapping cần được phê duyệt theo business process.
+// Example only: mapping must be approved per business process.
 function toDomainStatus(status: ErpStatus): DomainOrderStatus {
   switch (status) {
     case "allocated": return "Confirmed";
@@ -377,22 +377,22 @@ function toDomainStatus(status: ErpStatus): DomainOrderStatus {
 }
 ```
 
-Không phải mọi status đều có mapping trực tiếp; thay vì ép thành một giá trị sai, application use case có thể cần **dịch thành sự kiện/command phù hợp** (`ReserveInventory`, `MarkShipped`) hoặc giữ trạng thái bên ngoài trong integration record để chờ dữ liệu bổ sung.
+Not every status has a direct mapping; instead of forcing an inaccurate value, the application use case may need to **translate it into an appropriate event/command** (`ReserveInventory`, `MarkShipped`) or hold the external state in an integration record awaiting additional data.
 
-### 10.2. Unknown status có chính sách rõ
+### 10.2. Clear Policy for Unknown Statuses
 
-Nếu ERP thêm mã 25 `partially_allocated`, mapper không nên tự coi là `Confirmed`. Các lựa chọn:
+If the ERP adds code 25 `partially_allocated`, the mapper must not assume it means `Confirmed`. Options include:
 
-- Từ chối có cấu trúc và cảnh báo đối tác.
-- Đưa sự kiện vào hàng chờ/quarantine với mã mapping chưa hỗ trợ.
-- Có trạng thái `UnknownExternalStatus` ở integration layer, **không tự đẩy vào domain invariant**.
-- Version hóa hợp đồng và hỗ trợ mã mới có kiểm thử.
+- Structured rejection and partner alert.
+- Routing the event to a quarantine/queue with an unsupported mapping code.
+- Having an `UnknownExternalStatus` at the integration layer, **without forcing it into domain invariants**.
+- Versioning the contract and supporting the new code with tests.
 
-Chọn theo mức nghiêm trọng; hệ thống tài chính/kho vận không nên “default success” với status chưa hiểu.
+Choose based on severity; financial/logistics systems should never "default to success" for unrecognized statuses.
 
-## 11. Phân biệt field vắng mặt, `null`, giá trị rỗng và xóa dữ liệu
+## 11. Distinguishing Absent Fields, `null`, Empty Values, and Deletion
 
-Ở API tạo mới, một optional field có thể đơn giản biểu thị “không có yêu cầu”. Trong API cập nhật, **field vắng mặt** và **field có giá trị `null`** có thể mang hai ý nghĩa khác nhau:
+In a creation API, an optional field can simply indicate "no preference." In an update API, an **absent field** and a **field with value `null`** can carry two different meanings:
 
 ```http
 PATCH /v1/orders/ORD-42 HTTP/1.1
@@ -402,40 +402,40 @@ If-Match: "order-42-v3"
 {"deliveryNote": null}
 ```
 
-Theo **JSON Merge Patch (RFC 7396)**, `null` trong patch object thường biểu thị **xóa member** ở target object, còn field vắng mặt là **không yêu cầu sửa field đó**. Nhưng nếu API dùng `application/json` cùng một PATCH format tự định nghĩa, semantics có thể khác. Không được mặc định mọi PATCH JSON đều là JSON Merge Patch.
+Under **JSON Merge Patch (RFC 7396)**, `null` in a patch object generally means **removing the member** from the target object, while an absent field means **no change requested for that field**. However, if an API uses `application/json` with a custom PATCH format, semantics may differ. Never assume all JSON PATCH requests follow JSON Merge Patch.
 
-### 11.1. DTO phải giữ được ba trạng thái khi cần
+### 11.1. DTOs Must Preserve Three States When Needed
 
 ```text
 Patch field deliveryNote:
-  Absent        → không thay đổi
-  Present(null) → xóa ghi chú (nếu contract cho phép)
-  Present("...")→ đặt ghi chú mới
+  Absent        → leave unchanged
+  Present(null) → remove note (if contract permits)
+  Present("...")→ set new note
 ```
 
-Nếu mapper đưa cả `Absent` và `Present(null)` về Java `null` hoặc TypeScript `undefined`, domain không thể biết caller muốn **giữ nguyên hay xóa**. Có thể dùng wrapper như `PatchField<T> = Absent | Set(T) | Clear`, hoặc thư viện JSON Patch theo semantics đã chọn.
+If a mapper collapses both `Absent` and `Present(null)` into Java `null` or TypeScript `undefined`, the domain cannot tell whether the caller wants to **keep or delete** the value. You can use a wrapper like `PatchField<T> = Absent | Set(T) | Clear`, or a JSON Patch library matching the chosen semantics.
 
-### 11.2. JSON Patch là một hợp đồng khác
+### 11.2. JSON Patch Is a Different Contract
 
 ```http
 PATCH /v1/orders/ORD-42 HTTP/1.1
 Content-Type: application/json-patch+json
 
 [
-  {"op":"replace","path":"/deliveryNote","value":"Giao cổng B"},
+  {"op":"replace","path":"/deliveryNote","value":"Deliver to Gate B"},
   {"op":"test","path":"/status","value":"confirmed"}
 ]
 ```
 
-**JSON Patch (RFC 6902)** là tập operations với cú pháp và semantics riêng; không phải một DTO partial object thông thường. Áp JSON Patch trực tiếp lên ORM entity với các private fields có thể gây **mass assignment** và bypass invariants. Cần allowlist paths, quyền trên từng field, version/preconditions và mapping operations vào use case.
+**JSON Patch (RFC 6902)** is a sequence of operations with its own syntax and semantics; it is not an ordinary partial DTO object. Applying JSON Patch directly to an ORM entity with private fields can cause **mass assignment** and bypass invariants. Enforce path allowlists, per-field permissions, version/preconditions, and map operations into use cases.
 
-### 11.3. Với PUT, đừng mặc định field thiếu là “giữ nguyên”
+### 11.3. For PUT, Do Not Assume Missing Fields Mean "Keep Existing"
 
-HTTP `PUT` có semantics thay thế state của target resource bằng representation được gửi, theo contract server áp dụng. Nếu provider chọn projection/partial update cho PUT, phải mô tả thật rõ. Không được dùng chung `mergePartialDto()` cho cả PUT và PATCH nếu semantics khác nhau.
+HTTP `PUT` carries semantics of replacing the target resource's state with the submitted representation, per the server's contract. If a provider opts for projection/partial update behavior on PUT, it must document that very clearly. Never reuse `mergePartialDto()` across both PUT and PATCH if their semantics differ.
 
-## 12. Mapping chiều ra: domain result không phải JSON response
+## 12. Outbound Mapping: Domain Results Are Not JSON Responses
 
-Giả sử application use case trả:
+Suppose an application use case returns:
 
 ```text
 OrderView {
@@ -450,7 +450,7 @@ OrderView {
 }
 ```
 
-Public API có thể chỉ được trả:
+The public API might only be permitted to return:
 
 ```http
 HTTP/1.1 201 Created
@@ -467,32 +467,32 @@ Content-Type: application/json
 }
 ```
 
-**Outbound mapper/presenter** phải chủ động chọn fields, định dạng, status và headers. Không serialize nguyên domain object rồi hy vọng annotations sẽ tự ẩn toàn bộ dữ liệu nội bộ.
+The **outbound mapper/presenter** must actively select fields, formats, statuses, and headers. Never serialize a whole domain object and hope annotations will automatically hide all internal data.
 
-### 12.1. Response mapping cần context và quyền
+### 12.1. Response Mapping Requires Context and Permissions
 
-Hai callers có thể nhận projections khác nhau:
+Two callers may receive different projections:
 
-| Caller | Trường có thể được phép | Không nên nhận |
+| Caller | Permitted fields | Should not receive |
 | --- | --- | --- |
-| Đối tác đặt đơn | ID/resource status, external reference, tổng tiền trong scope. | Internal fraud score, merchant secrets, tokens. |
-| Người mua | Dữ liệu của chính họ theo policy. | Customer PII của tenant khác. |
-| Hệ kho | SKU, quantity, địa chỉ giao hàng nếu scope cho phép. | Payment card details, risk model inputs. |
-| Admin nội bộ | Các trường theo role/audit. | Secrets không cần thiết ngay cả với admin. |
+| Ordering partner | ID/resource status, external reference, scoped totals. | Internal fraud scores, merchant secrets, tokens. |
+| Buyer | Their own data per policy. | Customer PII from other tenants. |
+| Warehouse system | SKU, quantity, shipping address if scope permits. | Payment card details, risk model inputs. |
+| Internal admin | Fields per role/audit policy. | Unnecessary secrets, even for admins. |
 
-Mapper không được dùng một boolean `isAdmin` do caller gửi để quyết định fields. Quyền cần đến từ principal/scope đã xác thực và được kiểm theo resource.
+The mapper must never use a caller-supplied `isAdmin` boolean to decide which fields to return. Permissions must come from the verified principal/scope and be checked per resource.
 
-### 12.2. Server-issued fields
+### 12.2. Server-Issued Fields
 
-`createdAt`, `updatedAt`, `version` và `resourceId` thường do server cấp. Nếu API nhận các field này từ input do mass assignment, consumer có thể giả mạo trạng thái hoặc bypass concurrency controls. Dùng **request DTO riêng** và **response DTO riêng** thường dễ quản trị hơn việc tái sử dụng một `OrderDto` có tất cả fields.
+`createdAt`, `updatedAt`, `version`, and `resourceId` are typically server-issued. If the API accepts these fields from input via mass assignment, consumers can forge state or bypass concurrency controls. Using **separate request DTOs** and **separate response DTOs** is usually easier to govern than reusing a single all-inclusive `OrderDto`.
 
-### 12.3. Không trả domain enum trực tiếp chỉ vì trùng tên
+### 12.3. Do Not Return Domain Enums Directly Just Because Names Match
 
-Domain có thể chuyển `Confirmed` thành một state `ReadyForFulfillment` sau refactor. Public API vẫn có thể cần trả `"confirmed"` cho consumer v1 nếu postcondition cũ còn đúng. Outbound mapping là chỗ bảo vệ backward compatibility, **nhưng không nên nói sai** về trạng thái thật chỉ để giữ một chuỗi cũ.
+The domain might split `Confirmed` into a `ReadyForFulfillment` state after a refactor. The public API might still need to return `"confirmed"` to v1 consumers if the old postcondition remains true. Outbound mapping is where backward compatibility is protected, **but never lie** about the true state merely to preserve an old string.
 
-## 13. HTTP status và Problem Details là một phép dịch có ngữ nghĩa
+## 13. HTTP Statuses and Problem Details Are a Semantic Translation
 
-Domain nên trả outcome/error có tên mang ý nghĩa:
+The domain should return meaningfully named outcomes/errors:
 
 ```text
 PlaceOrderOutcome =
@@ -504,30 +504,30 @@ PlaceOrderOutcome =
   | ConflictWithExistingOperation
 ```
 
-HTTP adapter có thể dịch outcome sang status/body hợp đồng:
+The HTTP adapter can translate outcomes into contract statuses/bodies:
 
-| Domain/application outcome | HTTP status thường cân nhắc | Public error code / semantics |
+| Domain/application outcome | Common HTTP status to consider | Public error code / semantics |
 | --- | --- | --- |
 | `Created(order)` | `201 Created` | `Location` + OrderResponse. |
 | `AcceptedForAsyncProcessing` | `202 Accepted` | Operation resource/monitor. |
 | `DuplicateExternalReference` | `409 Conflict` | `EXTERNAL_ORDER_DUPLICATE`. |
-| `CustomerNotEligible` | `409` hoặc `422` tùy nguyên nhân/contract | `CUSTOMER_NOT_ELIGIBLE`, không lộ internal flags. |
-| `StockUnavailable` | `409` theo business contract | `STOCK_UNAVAILABLE`, có recovery guidance. |
+| `CustomerNotEligible` | `409` or `422` depending on cause/contract | `CUSTOMER_NOT_ELIGIBLE`, do not leak internal flags. |
+| `StockUnavailable` | `409` per business contract | `STOCK_UNAVAILABLE`, with recovery guidance. |
 | `CurrencyUnsupported` | `422 Unprocessable Content` | `UNSUPPORTED_CURRENCY`. |
-| `InvalidInput` | `400`/`422` theo contract | `INVALID_REQUEST`, chi tiết được lọc. |
-| `AuthenticationFailure` | `401 Unauthorized` | Challenge khi phù hợp. |
-| `AuthorizationDenied` | `403` hoặc `404` theo privacy policy | Không leak resource existence. |
-| `StaleVersion` | `412 Precondition Failed` nếu `If-Match` fail | Re-fetch ETag; không ghi đè. |
-| `QuotaExceeded` | `429 Too Many Requests` | `Retry-After` nếu phù hợp. |
-| `DependencyUnavailable` | `503` nếu provider không thể phục vụ tạm | Backoff và đối soát side effects. |
+| `InvalidInput` | `400`/`422` per contract | `INVALID_REQUEST`, filtered details. |
+| `AuthenticationFailure` | `401 Unauthorized` | Challenge when appropriate. |
+| `AuthorizationDenied` | `403` or `404` per privacy policy | Do not leak resource existence. |
+| `StaleVersion` | `412 Precondition Failed` if `If-Match` fails | Re-fetch ETag; do not overwrite. |
+| `QuotaExceeded` | `429 Too Many Requests` | `Retry-After` if appropriate. |
+| `DependencyUnavailable` | `503` if provider cannot temporarily serve | Backoff and reconcile side effects. |
 
-Đây là **mapping gợi ý có điều kiện**, không phải “một domain exception luôn có một HTTP status chuẩn”. `StockUnavailable` có thể được mô hình hóa như một business response khác ở API khác, miễn hợp đồng rõ và client xử lý đúng.
+These are **conditional suggested mappings**, not "one domain exception always maps to one standard HTTP status." `StockUnavailable` may be modeled differently as a business response in another API, as long as the contract is clear and clients handle it properly.
 
-### 13.1. Domain không nên throw HttpException
+### 13.1. Domains Should Not Throw HttpException
 
-Nếu `Order.confirm()` ném `HttpConflictException(409)`, domain bị khóa vào HTTP. Khi cùng use case chạy từ Kafka consumer hay CLI job, exception `409` không còn mang nghĩa tự nhiên. Domain có thể trả `OrderCannotBeConfirmed`; HTTP adapter quyết định `409` và event consumer quyết định dead-letter/retry/compensation.
+If `Order.confirm()` throws `HttpConflictException(409)`, the domain becomes coupled to HTTP. When the same use case runs from a Kafka consumer or CLI job, a `409` exception no longer makes natural sense. The domain can return `OrderCannotBeConfirmed`; the HTTP adapter decides `409`, while an event consumer decides dead-letter/retry/compensation.
 
-### 13.2. Problem Details với stable code
+### 13.2. Problem Details with Stable Codes
 
 ```http
 HTTP/1.1 409 Conflict
@@ -537,15 +537,15 @@ X-Request-ID: req-777
 
 {
   "type": "https://api.shop.example/problems/order-duplicate",
-  "title": "Mã đơn của đối tác đã được sử dụng",
+  "title": "Partner order reference has already been used",
   "status": 409,
   "code": "EXTERNAL_ORDER_DUPLICATE"
 }
 ```
 
-Trong **RFC 9457**, `type`, `title`, `status` và `detail` có semantics chuẩn; `code` là **extension** do API tự đặt. Không bắt client parse text `title`/`detail` làm machine key. Cũng không đưa raw SQL unique index names, exception stack hay internal IDs của tenant khác vào response.
+In **RFC 9457**, `type`, `title`, `status`, and `detail` have standard semantics; `code` is an API-defined **extension**. Never force clients to parse `title`/`detail` prose as machine keys. Likewise, never include raw SQL unique index names, exception stacks, or another tenant's internal IDs in responses.
 
-### 13.3. Lỗi từ DB/ERP không được lộ nguyên bản
+### 13.3. DB/ERP Errors Must Never Be Exposed Raw
 
 ```text
 DB error: UniqueConstraintViolation("orders_tenant_ref_key")
@@ -555,14 +555,14 @@ DB error: UniqueConstraintViolation("orders_tenant_ref_key")
 ERP HTTP 502 after timeout
 → Integration adapter: UpstreamOutcomeUnknown
 → Application: OperationPendingReconciliation
-→ HTTP API: 202 + operation monitor hoặc lỗi thích hợp đã công bố
+→ HTTP API: 202 + operation monitor or appropriate documented error
 ```
 
-Ở ví dụ thứ hai, **không có lựa chọn HTTP chung cho mọi “upstream timeout”**; phụ thuộc operation có được nhận bền vững hay chưa, trạng thái commit, policy retry và khả năng đối soát. Tuyệt đối không tự trả `201 Created` khi chưa có bằng chứng resource đã được tạo.
+In the second example, **there is no universal HTTP choice for every "upstream timeout"**; it depends on whether the operation was durably accepted, commit state, retry policy, and reconciliation capability. Never return `201 Created` without proof that the resource was created.
 
-## 14. Bảo mật ở ranh giới: identity, authorization, trust và mass assignment
+## 14. Security at the Boundary: Identity, Authorization, Trust, and Mass Assignment
 
-Một request có thể mang:
+A request might carry:
 
 ```json
 {
@@ -574,32 +574,32 @@ Một request có thể mang:
 }
 ```
 
-Nếu controller gán trực tiếp body vào entity, caller có thể **đổi tenant, trạng thái hoặc giá**. Một lớp chuyển đổi an toàn nên:
+If the controller binds the body directly onto an entity, the caller can **alter the tenant, status, or price**. A secure translation layer should:
 
-1. Chỉ chấp nhận fields thuộc request contract, có allowlist rõ.
-2. Lấy `tenantId`/principal/scope từ authentication context, không từ body.
-3. Resolve `customerId` trong tenant hiện hành; kiểm quan hệ resource.
-4. Không cho caller set server-owned status/risk/version fields.
-5. Kiểm field-level authorization cho những fields có quyền sửa.
-6. Kiểm business policies/price source-of-truth trong use case.
-7. Giới hạn size, nesting depth và resource/cost budget.
-8. Tránh leak dữ liệu nhạy cảm trong response, logs và error messages.
+1. Accept only fields in the request contract via an explicit allowlist.
+2. Extract `tenantId`/principal/scope from the authentication context, never from the body.
+3. Resolve `customerId` within the current tenant; verify resource relationships.
+4. Prohibit callers from setting server-owned status/risk/version fields.
+5. Enforce field-level authorization on modifiable fields.
+6. Verify business policies/price sources of truth inside the use case.
+7. Limit size, nesting depth, and resource/cost budgets.
+8. Avoid leaking sensitive data in responses, logs, and error messages.
 
-### 14.1. Authentication ≠ authorization
+### 14.1. Authentication ≠ Authorization
 
-Bearer token hợp lệ chỉ cho biết caller có identity/claims hợp lệ theo hệ thống xác thực. Nó **không tự cấp** quyền đọc mọi order ID. Controller/adapter có thể xác thực token, application/domain phải kiểm các permissions theo resource/tenant trước khi trả dữ liệu.
+A valid bearer token only indicates that the caller holds a valid identity/claims per the authentication system. It **does not automatically grant** permission to read every order ID. The controller/adapter may validate the token, while application/domain layers must verify resource/tenant permissions before returning data.
 
-### 14.2. Bảo mật không nên chỉ dựa vào mapper
+### 14.2. Security Should Not Rely Only on the Mapper
 
-Mapper bỏ `internalRiskScore` từ response là defense-in-depth, nhưng nếu repository query không giới hạn tenant, code khác vẫn có thể leak rows. Cần authorization tại đúng use case và data-access boundaries; test IDOR/BOLA (Broken Object Level Authorization), kể cả khi sử dụng opaque IDs.
+Having the mapper drop `internalRiskScore` from responses provides defense-in-depth, but if repository queries lack tenant filtering, other code paths can still leak rows. Authorization is needed at the right use-case and data-access boundaries; test for IDOR/BOLA (Broken Object Level Authorization), even when using opaque IDs.
 
-### 14.3. Không tin headers do caller tự đặt làm authority
+### 14.3. Do Not Trust Caller-Supplied Headers as Authority
 
-`X-Tenant-ID`, `X-User-ID` hay `X-Role` chỉ được tin nếu được **gateway đáng tin cậy** thiết lập sau authentication và hop-by-hop trust được bảo vệ. Đừng nhận raw headers từ Internet rồi biến thành `TenantId` domain. Với service-to-service, kiểm mTLS/identity/token scopes theo kiến trúc đã chọn.
+`X-Tenant-ID`, `X-User-ID`, or `X-Role` may only be trusted if set by a **trusted gateway** after authentication and hop-by-hop trust is protected. Never accept raw Internet headers and convert them into a domain `TenantId`. For service-to-service traffic, verify mTLS/identity/token scopes per the chosen architecture.
 
-## 15. Application ports: giữ use case độc lập với REST và storage
+## 15. Application Ports: Keeping Use Cases Independent of REST and Storage
 
-Một interface nghiệp vụ có thể được định nghĩa:
+A business interface can be defined as:
 
 ```typescript
 interface PlaceOrderUseCase {
@@ -622,26 +622,26 @@ interface OrderRepositoryPort {
 }
 ```
 
-Types ở đây là **pseudocode hướng thiết kế**, không có implement mặc định. Các use cases có thể thực thi thông qua:
+The types here are **design-oriented pseudocode**, with no default implementation. Use cases can be invoked via:
 
-- REST/HTTP controller inbound.
-- Message consumer nhận `order.requested`.
-- Scheduled reconciliation job.
-- Administrative CLI theo quyền.
+- An inbound REST/HTTP controller.
+- A message consumer receiving `order.requested`.
+- A scheduled reconciliation job.
+- An authorized administrative CLI.
 
-Các adapters khác nhau chuyển **input contract tương ứng** thành command cùng ngữ nghĩa, tránh copy-paste business logic vào mỗi entrypoint.
+Different adapters translate **their respective input contracts** into commands with identical semantics, avoiding copy-pasting business logic into every entrypoint.
 
-### 15.1. Cẩn thận khi tái sử dụng một command
+### 15.1. Be Careful When Reusing a Command
 
-REST request từ đối tác và event đã được xác thực từ hệ thống nội bộ có nguồn tin cậy khác nhau. Dù dùng cùng `PlaceOrderCommand`, application layer vẫn cần kiểm principal/operation context phù hợp; không bỏ authorization chỉ vì command type giống nhau.
+A partner REST request and an authenticated internal system event have different trust origins. Even when sharing `PlaceOrderCommand`, the application layer must verify the appropriate principal/operation context; never skip authorization simply because the command type is the same.
 
-### 15.2. Domain event không phải external integration event
+### 15.2. Domain Events Are Not External Integration Events
 
-`OrderConfirmed` nội bộ có thể chứa aggregate references và details không công khai. Outbound event mapper tạo `order.confirmed.v1` với schema, payload, event ID và PII policy riêng. Publish raw domain object trực tiếp lên event bus public dễ làm schema thay khi domain refactor.
+An internal `OrderConfirmed` event might carry aggregate references and private details. An outbound event mapper produces `order.confirmed.v1` with its own schema, payload, event ID, and PII policy. Publishing raw domain objects directly onto a public event bus causes schemas to break whenever the domain is refactored.
 
-## 16. Chuyển đổi bên ngoài có thể là workflow, không chỉ hàm
+## 16. External Translation Can Be a Workflow, Not Just a Function
 
-Một mã khách hàng từ ERP có thể chưa có mapping trong hệ thống; việc resolve có thể cần gọi Master Data Service. Khi đó “mapping” là một **quá trình có I/O, timeout và trạng thái chưa biết**:
+A customer code from an ERP might not yet have a mapping in our system; resolution might require calling a Master Data Service. In that case, "mapping" becomes a **process with I/O, timeouts, and unknown states**:
 
 ```mermaid
 sequenceDiagram
@@ -666,21 +666,21 @@ sequenceDiagram
     end
 ```
 
-### 16.1. Timeout không chứng minh lookup thất bại
+### 16.1. A Timeout Does Not Prove a Lookup Failed
 
-Nếu resolver timeout, có thể chỉ là network error; customer mapping vẫn có trong hệ nguồn. Không chuyển mọi timeout thành `CUSTOMER_NOT_FOUND` hay tự tạo customer mới. Cần retry với giới hạn, cache policy và khả năng phục hồi/async nếu use case phù hợp.
+If the resolver times out, it may simply be a network error; the customer mapping might still exist in the source system. Do not turn every timeout into `CUSTOMER_NOT_FOUND` or auto-create a new customer. Use bounded retries, caching policies, and recovery/async patterns where the use case permits.
 
-### 16.2. Tái sử dụng reference mapping có giới hạn
+### 16.2. Reusing Reference Mappings Has Limits
 
-Cache external-to-internal ID giúp giảm số network calls, nhưng mapping có thể bị thu hồi/thay tenant. Cần TTL/invalidation và kiểm quyền khi dùng; không cache toàn cục theo `externalCode` mà bỏ tenant scope.
+Caching external-to-internal IDs reduces network calls, yet mappings can be revoked or reassigned across tenants. Implement TTL/invalidation and permission checks on use; never cache globally by `externalCode` alone without tenant scoping.
 
-### 16.3. Khóa nhất quán khi mapping thay
+### 16.3. Key Consistency When Mappings Change
 
-Nếu external customer code được reassigned cho người khác, một đơn mới không được tự nối vào khách hàng cũ vì cache stale. Business contract nên định nghĩa external codes có immutable hay reusable, và reference version/snapshot cần thiết. Đây là câu hỏi **data ownership** không thể sửa bằng một mapper one-liner.
+If an external customer code is reassigned to someone else, a new order must not attach to the old customer due to a stale cache. The business contract should define whether external codes are immutable or reusable, along with any needed reference versions/snapshots. This is a **data ownership** question that cannot be fixed with a one-liner mapper.
 
-## 17. Idempotency ở ranh giới và trạng thái kết quả chưa rõ
+## 17. Idempotency at the Boundary and Ambiguous Outcome States
 
-Client có thể gửi lại cùng request vì timeout. Một API layer thường nhận:
+Clients may resend the same request after a timeout. An API layer often receives:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -690,30 +690,30 @@ Content-Type: application/json
 {"externalOrderId":"000017","customerId":"CUST-009","items":[...]}
 ```
 
-`Idempotency-Key` cần được gắn với **tenant/principal, operation type và request fingerprint** theo policy. Đây là metadata thực hiện operation; không phải `OrderId` domain.
+`Idempotency-Key` must be bound to **tenant/principal, operation type, and request fingerprint** per policy. This is execution metadata for the operation; it is not the domain `OrderId`.
 
-### 17.1. Trình tự tránh hai lần tạo
+### 17.1. Sequence to Prevent Duplicate Creation
 
 ```text
-1. Validate key + request fingerprint trong trusted scope.
+1. Validate key + request fingerprint within trusted scope.
 2. Atomically reserve/lookup logical operation record.
-3. Nếu đã completed với cùng fingerprint → replay/result theo contract.
-4. Nếu in progress → xử lý wait/conflict/operation lookup theo contract.
-5. Nếu cùng key khác fingerprint → conflict, không tạo order.
-6. Nếu key mới → thực hiện use case với uniqueness/invariants.
-7. Commit outcome + idempotency record đủ bền, theo transaction/recovery design.
+3. If already completed with same fingerprint → replay/result per contract.
+4. If in progress → handle wait/conflict/operation lookup per contract.
+5. If same key with different fingerprint → conflict, do not create order.
+6. If new key → execute use case with uniqueness/invariants.
+7. Commit outcome + idempotency record durably per transaction/recovery design.
 ```
 
-Một mapper chỉ copy key vào command không bảo đảm idempotency nếu storage/service không atomically điều phối.
+A mapper that merely copies the key into the command does not ensure idempotency unless storage/services coordinate atomically.
 
-### 17.2. Idempotency key và business unique reference khác nhau
+### 17.2. Idempotency Keys and Business Unique References Differ
 
-- **Idempotency key:** một logical attempt, giúp retry cùng ý định không nhân side effects trong phạm vi/TTL.
-- **Business key:** `(tenant, source, externalOrderId)` xác định business uniqueness nếu contract yêu cầu.
+- **Idempotency key:** one logical attempt, preventing retries of the same intent from multiplying side effects within the scope/TTL.
+- **Business key:** `(tenant, source, externalOrderId)` establishes business uniqueness when required by contract.
 
-Hai requests có **keys khác nhau** nhưng cùng externalOrderId vẫn cần bảo vệ uniqueness ở transaction/database. Nếu key hết TTL, business unique constraint vẫn có thể ngăn tạo một order mới cho cùng reference theo policy.
+Two requests with **different keys** but the same `externalOrderId` still need transaction/database uniqueness protection. If the key expires past its TTL, a business unique constraint can still prevent creating a duplicate order for the same reference per policy.
 
-### 17.3. Timeout sau commit
+### 17.3. Timeout After Commit
 
 ```mermaid
 sequenceDiagram
@@ -730,11 +730,11 @@ sequenceDiagram
     A-->>C: Stable result according to contract
 ```
 
-Nếu controller retry downstream calls bằng **idempotency key mới**, protection bị vô hiệu. Client phải được hướng dẫn giữ cùng key, provider cần lưu kết quả/operation ID đủ lâu, và các bên phải đối soát trạng thái mơ hồ.
+If the controller retries downstream calls with a **new idempotency key**, the protection is defeated. Clients must be instructed to reuse the same key, providers must retain results/operation IDs long enough, and parties must reconcile ambiguous states.
 
-## 18. Transaction boundaries, outbox và eventual consistency
+## 18. Transaction Boundaries, Outbox, and Eventual Consistency
 
-Một use case tạo order có thể cần phát event để WMS:
+An order creation use case may need to emit an event to a WMS:
 
 ```text
 DB: Order created
@@ -742,56 +742,56 @@ Event bus: order.created
 WMS: Create shipment request
 ```
 
-Nếu transaction ghi DB và publish event ở hai hệ riêng không có coordination, có thể gặp:
+If the DB write transaction and event publishing occur on two separate systems without coordination, you can encounter:
 
 ```text
-Scenario A: DB commit thành công, publish event thất bại.
-Scenario B: publish event thành công, DB transaction rollback.
-Scenario C: event publish thành công nhưng response ACK mất; publisher retry.
+Scenario A: DB commit succeeds, event publish fails.
+Scenario B: event publish succeeds, DB transaction rolls back.
+Scenario C: event publish succeeds but ACK response is lost; publisher retries.
 ```
 
-Một thiết kế thường dùng **Transactional Outbox**:
+A common design uses the **Transactional Outbox**:
 
-1. Ghi Order và OutboxEvent trong cùng database transaction.
-2. Worker đọc outbox và publish event ra broker, có retry.
-3. Consumer xử lý idempotently theo event ID/aggregate version.
-4. Theo dõi delivery lag, retries, dead-letter và reconciliation.
+1. Write `Order` and `OutboxEvent` inside the same database transaction.
+2. A worker reads the outbox and publishes the event to the broker, with retries.
+3. Consumers process idempotently by event ID/aggregate version.
+4. Monitor delivery lag, retries, dead-letter queues, and reconciliation.
 
-Outbox giúp tránh một số dual-write inconsistencies, **không tự bảo đảm exactly-once end-to-end** hoặc event order toàn hệ thống. Event payload cần mapper riêng và version contract; WMS có thể nhận duplicate/out-of-order messages.
+An outbox avoids certain dual-write inconsistencies, **but does not automatically guarantee end-to-end exactly-once processing** or global event ordering. Event payloads require their own mappers and version contracts; the WMS may receive duplicate or out-of-order messages.
 
-### 18.1. Mapper outbound không tự gửi event trong domain constructor
+### 18.1. Outbound Mappers Should Not Emit Events Inside Domain Constructors
 
-Nếu `Order.create()` thực hiện HTTP POST tới WMS, domain bị ràng buộc network và transaction khó kiểm soát. Tốt hơn để application/service quản lý event records và adapter publish từ outbox; domain event biểu thị điều đã xảy ra trong bounded context.
+If `Order.create()` makes an HTTP POST to the WMS, the domain becomes tied to network calls and hard-to-control transactions. It is better for the application/service to manage event records and have an adapter publish from the outbox; domain events represent facts that occurred within a bounded context.
 
-### 18.2. Khi external system không hỗ trợ transaction chung
+### 18.2. When External Systems Do Not Share a Transaction
 
-Đừng nghĩ hai hệ có thể rollback nguyên tử như một transaction SQL nội bộ. Với workflows nhiều dịch vụ, có thể cần saga/process manager, explicit status transitions và compensation, ví dụ hủy reservation ở WMS khi payment fail. Compensation là một **hành động nghiệp vụ riêng**, không nhất thiết đảo ngược mọi side effect như chưa từng xảy ra.
+Do not assume two systems can roll back atomically like a local SQL transaction. Multi-service workflows may require a saga/process manager, explicit status transitions, and compensation—for instance, cancelling a WMS reservation if payment fails. Compensation is a **separate business action**, not necessarily a clean reversal of every side effect as if it never happened.
 
-### 18.3. Không ép external event vào command sai ngữ nghĩa
+### 18.3. Do Not Force External Events into Semantically Wrong Commands
 
-Một event `shipment.dispatched` là **fact đã xảy ra ở WMS**, không phải yêu cầu `DispatchShipment`. Khi dịch vào Order Domain, có thể cần `RecordShipmentDispatched` với idempotency/event version; không gọi lại `ShipOrder` và vô tình phát một shipment thứ hai.
+A `shipment.dispatched` event is a **fact that already occurred in the WMS**, not a `DispatchShipment` request. When translating into the Order Domain, you may need `RecordShipmentDispatched` with idempotency/event versioning; do not re-invoke `ShipOrder` and accidentally dispatch a second shipment.
 
-## 19. Retry, timeout và circuit breaker: chuyển đổi cả kết quả không chắc chắn
+## 19. Retries, Timeouts, and Circuit Breakers: Translating Uncertain Outcomes Too
 
-Khi Order Service gọi ERP hoặc WMS, không phải lỗi nào cũng chắc chắn “đã thất bại”:
+When the Order Service calls an ERP or WMS, not every error means "definitively failed":
 
-| Tín hiệu từ downstream | Điều biết được | Điều chưa biết | Hướng xử lý |
+| Signal from downstream | What is known | What is unknown | Recommended handling |
 | --- | --- | --- | --- |
-| HTTP `200` với business status success | HTTP request có response success. | Side effects khác có thể chưa hoàn tất. | Theo contract của downstream. |
-| HTTP `409` business conflict | Xung đột được provider xác nhận. | Có thể cần tra resource hiện tại. | Map stable domain conflict, tránh retry mù. |
-| HTTP `429` | Quota/rate policy ở downstream. | Khi nào chắc chắn thành công. | `Retry-After`/backoff với budget. |
-| HTTP `503` | Downstream tạm không thể phục vụ. | Request đã commit side effect chưa nếu response mơ hồ. | Idempotency/reconciliation. |
-| Connection reset trước response | Không có authoritative HTTP result. | Request có được commit không. | Tra operation hoặc retry cùng key. |
-| Timeout sau khi gửi body | Response không đến kịp. | Side effect có thể đã xảy ra. | Đừng tự coi fail để tạo lần hai. |
-| Invalid JSON/contract drift | Response không đọc được theo hợp đồng. | Business operation có thể đã thành công. | Record as integration failure, đối soát, không biến thành success. |
+| HTTP `200` with business status success | HTTP request received a success response. | Other side effects might not have finished yet. | Follow downstream contract. |
+| HTTP `409` business conflict | Conflict confirmed by provider. | May need to fetch current resource state. | Map stable domain conflict, avoid blind retries. |
+| HTTP `429` | Downstream quota/rate policy hit. | When a call will succeed. | `Retry-After`/backoff with budget. |
+| HTTP `503` | Downstream temporarily unavailable. | Whether the request committed a side effect if response is ambiguous. | Idempotency/reconciliation. |
+| Connection reset before response | No authoritative HTTP result. | Whether the request was committed. | Query operation or retry with same key. |
+| Timeout after sending body | Response did not arrive in time. | Side effect may have occurred. | Do not assume failure and create a second attempt. |
+| Invalid JSON/contract drift | Response unreadable per contract. | Business operation may have succeeded. | Record as integration failure, reconcile, never turn into success. |
 
-### 19.1. Retry là một policy, không phải catch-all trong mapper
+### 19.1. Retries Are a Policy, Not a Catch-All Inside the Mapper
 
-Chỉ retry operations an toàn theo semantics/contract; dùng total deadline, backoff có jitter, rate limits và circuit breaker khi cần. Không để mapper vừa gọi network vừa retry vô hạn: điều đó che lỗi và tăng tải. Khi open circuit, application phải biết “dịch vụ tạm không thể xác minh” thay vì “resource chắc chắn không tồn tại”.
+Only retry operations that are safe per semantics/contract; use total deadlines, backoff with jitter, rate limits, and circuit breakers where needed. Never let a mapper make network calls and retry indefinitely: that masks errors and amplifies load. When a circuit opens, the application must know "service temporarily cannot verify" rather than "resource definitively does not exist."
 
-### 19.2. Phân biệt failure categories trong domain/application
+### 19.2. Distinguish Failure Categories in the Domain/Application
 
-Một kiểu outcome:
+An outcome type:
 
 ```text
 CustomerResolution =
@@ -802,11 +802,11 @@ CustomerResolution =
   | OutcomeUnknown
 ```
 
-Nếu gom hết thành `null`, application không thể phân biệt 404 business absence với timeout. Từ đó dễ tạo dữ liệu trùng hoặc báo sai trạng thái. Không phải mọi SDK cần đúng năm variants như trên, nhưng outcome **không nên làm mất thông tin thiết yếu cho quyết định phục hồi**.
+Collapsing all of these into `null` prevents the application from distinguishing a 404 business absence from a timeout, easily causing duplicate data or inaccurate status reporting. Not every SDK needs these exact five variants, but outcomes **must not discard information essential for recovery decisions**.
 
-## 20. Thích ứng theo phiên bản: một domain, nhiều hợp đồng bên ngoài
+## 20. Adapting by Version: One Domain, Multiple External Contracts
 
-Provider có thể phục vụ song song:
+A provider may serve simultaneously:
 
 ```text
 Public API v1: status="ready"; amountMinor=250000
@@ -814,7 +814,7 @@ Public API v2: status="confirmed"; total={amount:"250000", currency:"VND"}
 Internal domain: OrderStatus.Confirmed; Money(VND, 250000)
 ```
 
-Một kiến trúc tốt có thể có:
+A clean architecture may look like:
 
 ```mermaid
 flowchart TD
@@ -830,23 +830,23 @@ flowchart TD
     R2 --> O2["HTTP v2 response contract"]
 ```
 
-### 20.1. Versioning không có nghĩa nhân đôi domain
+### 20.1. Versioning Does Not Mean Duplicating the Domain
 
-Nếu v2 chỉ đổi representation/field names, giữ một domain và mappers riêng có thể giảm chi phí. Nhưng nếu v2 thực sự đổi **business policy hoặc lifecycle**, không được giả rằng đổi mapper là đủ; có thể cần use case version, capability negotiation hoặc migration domain state.
+If v2 only changes representation/field names, keeping a single domain with separate mappers reduces costs. However, if v2 truly changes **business policies or lifecycles**, do not assume swapping mappers suffices; versioned use cases, capability negotiation, or domain state migration may be required.
 
-### 20.2. Đổi field không được đổi ý nghĩa lặng lẽ
+### 20.2. Changing Fields Must Never Silently Change Meaning
 
-Nếu v1 `totalMinor` là tiền sau giảm giá, v2 `total.amount` là tiền trước giảm giá, đó **không chỉ là đổi shape**. Cần public semantics/version rõ và kiểm business mapping; tuyệt đối không dùng một field domain bất kỳ chỉ vì type khớp.
+If v1 `totalMinor` is post-discount while v2 `total.amount` is pre-discount, that **is not merely a shape change**. Publish clear semantics/versions and verify business mapping; never pick an arbitrary domain field simply because its type matches.
 
-### 20.3. Chấm dứt v1 có kỷ luật
+### 20.3. Retiring v1 with Discipline
 
-Đội nên theo dõi consumer versions, công bố deprecation/sunset, hỗ trợ SDK/migration và kiểm cả clients cũ đang chạy. Một v1 adapter có thể là nơi giữ compatibility, nhưng không được duy trì lỗ hổng authorization/privacy chỉ vì client cũ dựa vào behavior không an toàn.
+Teams should track consumer versions, announce deprecation/sunset, support SDKs/migrations, and test active older clients. A v1 adapter can preserve compatibility, but must never retain authorization/privacy vulnerabilities just because an old client depends on unsafe behavior.
 
-## 21. Ví dụ mã TypeScript: mapper thuần, use case và presenter tách trách nhiệm
+## 21. TypeScript Code Example: Pure Mapper, Use Case, and Presenter Separation
 
-Ví dụ sau minh họa cấu trúc của một API, không nhằm trở thành framework production. Mục tiêu là cho thấy **hợp đồng HTTP v1 không đi thẳng vào Order entity**, đồng thời giữ nguồn tenant đáng tin cậy.
+The following example illustrates API structure and is not meant as a production framework. The goal is to demonstrate **how the HTTP v1 contract does not flow straight into the Order entity**, while preserving a trusted tenant source.
 
-### 21.1. DTO, command và các value objects đơn giản
+### 21.1. DTOs, Commands, and Simple Value Objects
 
 ```typescript
 type CreateOrderRequestV1 = {
@@ -863,7 +863,7 @@ type CreateOrderRequestV1 = {
 
 type TrustedIdentity = {
   principalId: string;
-  tenantId: string;  // Đến từ authentication context được xác minh.
+  tenantId: string;  // Comes from verified authentication context.
   scopes: ReadonlySet<string>;
 };
 
@@ -882,16 +882,16 @@ type PlaceOrderCommand = {
   tenantId: string;
   principalId: string;
   externalOrderReference: string;
-  customerExternalCode: string;  // Resolver sẽ chuyển thành CustomerIdentity.
+  customerExternalCode: string;  // Resolver will convert to CustomerIdentity.
   lines: OrderLine[];
   requestedLocalDate: string | null;
   idempotencyKey: string;
 };
 ```
 
-Trong ví dụ, domain `Money.minorUnits` dùng `bigint` để minh họa tránh precision loss. **JSON không hỗ trợ BigInt trực tiếp**; outbound presenter phải chuyển có quy tắc sang number trong safe range hoặc string theo contract. Khai báo `TrustedIdentity` không tự tạo ra tính tin cậy: middleware vẫn phải xác minh token và không cho caller tự cấp giá trị.
+In this example, domain `Money.minorUnits` uses `bigint` to illustrate avoiding precision loss. **JSON does not support BigInt natively**; the outbound presenter must convert systematically to a number within the safe range or a string per contract. Declaring `TrustedIdentity` does not create trust on its own: middleware must still verify the token and prevent callers from supplying these values directly.
 
-### 21.2. Tạo command từ DTO đã validate
+### 21.2. Building a Command from a Validated DTO
 
 ```typescript
 function toSafeMinorUnits(value: number): bigint {
@@ -904,12 +904,12 @@ function toSafeMinorUnits(value: number): bigint {
 function parseLocalDate(date: string | null | undefined): string | null {
   if (date == null) return null;
 
-  // Chỉ kiểm hình dạng ban đầu; thực tế cần parser calendar nghiêm ngặt.
+  // Initial shape check only; production requires a strict calendar parser.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error("INVALID_LOCAL_DATE");
   }
-  // Ví dụ 2026-02-30 có hình dạng đúng nhưng ngày không tồn tại.
-  // Boundary validation thực tế phải kiểm calendar date hợp lệ.
+  // E.g. 2026-02-30 matches the format but is not a real calendar date.
+  // Real boundary validation must verify valid calendar dates.
   return date;
 }
 
@@ -918,7 +918,7 @@ function mapV1ToCommand(
   identity: TrustedIdentity,
   idempotencyKey: string
 ): PlaceOrderCommand {
-  // Giả sử JSON schema validation đã chạy trước mapper.
+  // Assumes JSON schema validation already ran before the mapper.
   if (!identity.scopes.has("orders:create")) {
     throw new Error("FORBIDDEN");
   }
@@ -963,9 +963,9 @@ function mapV1ToCommand(
 }
 ```
 
-Đây là ví dụ giới hạn để thấy **data flow**. Production phải kiểm kiểu dữ liệu runtime sau parse (tránh `dto.items` không phải array), kiểm tên field/length, ngày lịch hợp lệ, Unicode policy, overflow khi nhân số lượng, cost limits và currency-specific rules. Một số validate steps có thể được làm ở schema validator; không chỉ dựa vào TypeScript types vì HTTP JSON là input không đáng tin.
+This is a limited example to demonstrate **data flow**. Production code must verify runtime data types after parsing (e.g., guarding against `dto.items` not being an array), check field names/lengths, valid calendar dates, Unicode policies, multiplication overflow, cost limits, and currency-specific rules. Some validation steps can be handled by a schema validator; never rely solely on TypeScript types because HTTP JSON is untrusted input.
 
-### 21.3. Resolve customer và thực thi domain invariants
+### 21.3. Resolving the Customer and Enforcing Domain Invariants
 
 ```typescript
 interface CustomerResolver {
@@ -1017,9 +1017,9 @@ async function placeOrder(
 }
 ```
 
-**`orders.placeAuthorized` là một port được kỳ vọng có implementation transaction/authorization/idempotency đầy đủ**. Đừng đọc `findByExternalRef` rồi `insert` mà thiếu DB unique constraint, bởi hai requests đồng thời có thể cùng thấy “chưa tồn tại”.
+**`orders.placeAuthorized` is a port expected to provide a complete transactional/authorization/idempotency implementation.** Never run `findByExternalRef` followed by `insert` without a DB unique constraint, as two concurrent requests can both observe "does not exist yet."
 
-### 21.4. Presenter chỉ ánh xạ outcome thành HTTP
+### 21.4. The Presenter Only Maps Outcomes to HTTP
 
 ```typescript
 type HttpResponse = {
@@ -1064,7 +1064,7 @@ function problem(status: number, code: string): HttpResponse {
     },
     body: {
       type: "https://api.shop.example/problems/" + code.toLowerCase(),
-      title: "Không thể thực hiện yêu cầu",
+      title: "Unable to process request",
       status,
       code
     }
@@ -1072,24 +1072,24 @@ function problem(status: number, code: string): HttpResponse {
 }
 ```
 
-Đây là **presenter minh họa**, cố ý không có đầy đủ auth/error branches, locale-specific texts, external reference resolution, JSON serialization và response filtering. `ETag` ở đây là chuỗi mẫu; production cần strong/weak validator semantics theo representation thực và không dùng version number đơn lẻ nếu không đủ bảo đảm.
+This is an **illustrative presenter**, intentionally omitting full auth/error branches, locale-specific texts, external reference resolution, JSON serialization, and response filtering. `ETag` here is a sample string; production needs strong/weak validator semantics matching the actual representation and must not rely on a bare version number if insufficient.
 
-### 21.5. Điểm học được từ phân tách này
+### 21.5. Lessons from This Separation
 
-- Controller biết HTTP; use case biết ý định; domain biết bất biến.
-- Mapper dùng context đáng tin cậy, không tự tin body của caller.
-- External IDs được giữ nguyên; internal IDs resolve ở service có đủ dữ liệu.
-- Outcome có kiểu rõ trước khi đổi thành HTTP status.
-- Có thể thêm `v2` presenters mà không thêm `if (apiVersion)` khắp domain.
-- Các đoạn “không triển khai trong mẫu” được nêu rõ để không nhầm pseudo-demo là production correctness.
+- The controller knows HTTP; the use case knows intent; the domain knows invariants.
+- Mappers use trusted context instead of trusting the caller's body.
+- External IDs are preserved; internal IDs are resolved in a service with sufficient data.
+- Outcomes are explicitly typed before translation into HTTP statuses.
+- `v2` presenters can be added without scattering `if (apiVersion)` throughout the domain.
+- Parts "not implemented in the sample" are explicitly noted so pseudo-demos are not mistaken for production correctness.
 
-## 22. Một lớp chuyển đổi mỏng hay dày? Tiêu chí lựa chọn
+## 22. Thin or Thick Translation Layer? Selection Criteria
 
-Không có quy tắc “mapper phải đúng 20 dòng” hay “mỗi field một class”.
+There is no rule saying "a mapper must be exactly 20 lines" or "one class per field."
 
-### 22.1. Lớp mỏng khi hai phía gần nhau về nghĩa
+### 22.1. Thin Layer When Both Sides Share Close Meanings
 
-Một internal service API và một application use case có thể gần như một-một:
+An internal service API and an application use case may align nearly one-to-one:
 
 ```text
 GET /internal/v1/customers/{id}
@@ -1098,45 +1098,45 @@ GET /internal/v1/customers/{id}
   → CustomerResponse
 ```
 
-Nếu cùng bounded context, cùng quyền và lifecycle, mapper chủ yếu đổi representation, không cần ACL phức tạp. Tuy nhiên, vẫn nên tách public DTO khỏi DB entity để giữ compatibility/security.
+If within the same bounded context, permissions, and lifecycle, the mapper primarily transforms representations and needs no heavy ACL. Still, keep public DTOs separate from DB entities for compatibility and security.
 
-### 22.2. Lớp dày khi hệ thống khác nhau về semantics
+### 22.2. Thick Layer When Systems Differ Semantically
 
-ERP có status codes legacy, external customer references, currency conventions, async acknowledgments và batch retries. Khi đó ACL có thể cần:
+An ERP has legacy status codes, external customer references, currency conventions, async acknowledgments, and batch retries. In such cases, an ACL may require:
 
-1. Mapping registry theo tenant/source.
-2. Resolver với cache/invalidation.
-3. Semantic translation và quarantining unknown values.
+1. A mapping registry scoped by tenant/source.
+2. Resolvers with caching and invalidation.
+3. Semantic translation and quarantining of unknown values.
 4. Retry/timeout/outcome-unknown handling.
-5. Idempotency và duplicate detection.
+5. Idempotency and duplicate detection.
 6. Version-specific serializers.
-7. Audit/trace/reconciliation.
+7. Audits/traces/reconciliation.
 
-Nhưng **không nên nhồi tất cả vào một class mapper**. Hãy thiết kế components nhỏ có ownership rõ: translator, resolver, policy, adapter, dispatcher.
+Yet **do not cram everything into a single mapper class**. Design small components with clear ownership: translator, resolver, policy, adapter, dispatcher.
 
-### 22.3. Chỉ số lựa chọn
+### 22.3. Selection Indicators
 
-| Dấu hiệu | Thiết kế thường phù hợp |
+| Signal | Usually Appropriate Design |
 | --- | --- |
-| 5–10 fields, cùng semantics | Pure mapper + validation. |
-| Nhiều external identifiers có scopes | Typed IDs + resolver/registry. |
-| Một trạng thái ngoài tương ứng nhiều domain transitions | Application workflow/orchestrator. |
-| External system unreliable | Adapter có retry budget/circuit breaker, reconciliation. |
+| 5–10 fields, identical semantics | Pure mapper + validation. |
+| Multiple scoped external identifiers | Typed IDs + resolver/registry. |
+| One external status maps to multiple domain transitions | Application workflow/orchestrator. |
+| Unreliable external system | Adapter with retry budget/circuit breaker, reconciliation. |
 | Multiple external API versions | Versioned DTOs/presenters. |
-| Cần audit mọi mapping decision | Structured audit event và correlation IDs. |
-| Dữ liệu lớn và nested relations | Streaming/batching và projection/cost budgets. |
-| Team APIs thay đổi độc lập | CDC/provider contract tests + versioning. |
+| Audit required for every mapping decision | Structured audit events and correlation IDs. |
+| Large datasets and nested relations | Streaming/batching and projection/cost budgets. |
+| API teams evolve independently | CDC/provider contract tests + versioning. |
 
-## 23. Mapping collection, sorting và pagination không phải một phép rename
+## 23. Mapping Collections, Sorting, and Pagination Is Not a Simple Rename
 
-Đối tác có thể yêu cầu:
+Partners may request:
 
 ```http
 GET /v1/orders?sort=createdAt:desc&limit=50&cursor=abc HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Domain query service có thể dùng một model riêng:
+The domain query service may use its own model:
 
 ```text
 SearchOrders(
@@ -1148,9 +1148,9 @@ SearchOrders(
 )
 ```
 
-### 23.1. Sort whitelist và tie-breaker
+### 23.1. Sort Allowlist and Tie-Breaker
 
-Không đưa raw query `sort` trực tiếp vào SQL `ORDER BY`. Map từ public sort names sang **allowlist internal fields** và tạo total order bằng tie-breaker đủ ổn định:
+Never interpolate raw `sort` query parameters directly into SQL `ORDER BY`. Map public sort names to an **allowlist of internal fields** and enforce a total order using a stable tie-breaker:
 
 ```sql
 SELECT id, created_at, status
@@ -1167,17 +1167,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ```
 
-Đây là **mẫu cho ordering cụ thể** (`createdAt DESC, id DESC`), không dùng nguyên khi sort thay hướng/nullable columns hoặc collations khác. Query phải kiểm quyền tenant và filter cả khi tiếp trang.
+This is a **pattern for a specific ordering** (`createdAt DESC, id DESC`); do not apply it blindly when sort directions, nullable columns, or collations differ. Queries must enforce tenant permissions and filters across every page continuation.
 
-### 23.2. Cursor opaque và ràng buộc
+### 23.2. Opaque Cursors and Constraints
 
-Cursor có thể chứa sort position, filter digest, snapshot version, tenant scope, issued/expiry và token version. Nếu chỉ Base64 encode, caller có thể sửa; phải validate integrity/signature hoặc lưu state server-side theo threat model. **Cursor không thay authentication**.
+A cursor may encode sort position, filter digest, snapshot version, tenant scope, issued/expiry times, and token version. If merely Base64-encoded, callers can tamper with it; validate integrity/signatures or store state server-side per the threat model. **Cursors never replace authentication.**
 
-### 23.3. Mapping không tạo ra snapshot consistency
+### 23.3. Mapping Does Not Create Snapshot Consistency
 
-Nếu bảng đang insert/delete/update, offset pagination có thể duplicate/miss records, còn keyset có thể bỏ những records có sort key bị sửa nhảy qua cursor. Một mapper chuyển `nextCursor` ↔ internal continuation token không giải quyết yêu cầu snapshot; cần query/storage consistency model, watermark hoặc export artifact.
+If a table undergoes concurrent inserts/deletes/updates, offset pagination can duplicate/skip records, and keyset pagination can skip records whose sort keys changed past the cursor. A mapper translating `nextCursor` ↔ internal continuation tokens does not solve snapshot requirements; you need query/storage consistency models, watermarks, or export artifacts.
 
-### 23.4. Response shape và kết thúc
+### 23.4. Response Shape and Termination
 
 ```json
 {
@@ -1191,20 +1191,20 @@ Nếu bảng đang insert/delete/update, offset pagination có thể duplicate/m
 }
 ```
 
-Client có thể dựa vào `hasNextPage`/`nextCursor` để dừng. Không tự thay `200 + items:[]` thành `204` chỉ vì domain list rỗng nếu external contract hứa body dạng trang. Lớp chuyển đổi cũng phải bảo vệ **behavioral compatibility**.
+Clients may rely on `hasNextPage`/`nextCursor` to terminate. Do not turn `200 + items:[]` into `204` merely because the domain list is empty if the external contract promises a paged body. The translation layer must also protect **behavioral compatibility**.
 
-## 24. Streaming và batch mapping khi dữ liệu lớn
+## 24. Streaming and Batch Mapping for Large Datasets
 
-Một API export một triệu orders có thể tiêu rất nhiều RAM nếu làm:
+An API exporting one million orders can consume excessive RAM if implemented as:
 
 ```typescript
-// Anti-pattern: tất cả records được materialize cùng lúc.
+// Anti-pattern: all records materialized in memory at once.
 const rows = await repository.findAllOrdersForTenant(tenantId);
 const dto = rows.map(toPublicOrderDto);
 return JSON.stringify(dto);
 ```
 
-Tách mapping từng record có thể giảm peak memory:
+Mapping record by record reduces peak memory:
 
 ```text
 DB cursor / bounded pages
@@ -1215,25 +1215,25 @@ DB cursor / bounded pages
   → HTTP stream / object storage
 ```
 
-### 24.1. Streaming cần backpressure end-to-end
+### 24.1. Streaming Requires End-to-End Backpressure
 
-Nếu DB trả rows nhanh hơn network/client nhận, buffers có thể tăng vô hạn. Cần dừng/giảm tốc upstream khi downstream không tiêu thụ kịp, giới hạn per-request buffers, số streams đồng thời, query cost và timeouts. Không dùng `streaming` như lý do bỏ pagination/filters/field selection.
+If the DB yields rows faster than the network/client consumes them, buffers can grow unboundedly. Pause/throttle upstream when downstream cannot keep up, and bound per-request buffers, concurrent streams, query cost, and timeouts. Never use `streaming` as an excuse to drop pagination/filters/field selection.
 
-### 24.2. Mapper có thể tạo N+1 queries
+### 24.2. Mappers Can Trigger N+1 Queries
 
-Nếu với mỗi Order, mapper gọi `customerService.getName(order.customerId)`, danh sách 1.000 orders có thể tạo 1.000 network calls. Hãy tách orchestration lấy dữ liệu theo batch/joins/prefetch trong application/query service rồi dùng pure mapper. Tránh một DTO mapping 1 dòng lại gây hàng trăm calls ẩn.
+If for every Order the mapper calls `customerService.getName(order.customerId)`, a list of 1,000 orders triggers 1,000 network calls. Separate data retrieval using batches/joins/prefetching in the application/query service, then run a pure mapper. Avoid single-row DTO mappings that trigger hundreds of hidden calls.
 
-### 24.3. Lỗi giữa stream
+### 24.3. Mid-Stream Errors
 
-Sau khi HTTP `200` headers đã gửi và một phần rows đã ra, provider không thể quay lại đổi status thành `500`. Consumer cần completeness marker/checkpoint/reconciliation theo contract nếu dữ liệu quan trọng. Streaming **không tự bảo đảm resume** hoặc exactly-once processing.
+Once HTTP `200` headers are flushed and partial rows are sent, the provider cannot rewind and change the status to `500`. Consumers need completeness markers/checkpoints/reconciliation per contract when data matters. Streaming **does not automatically provide resume** or exactly-once processing.
 
-### 24.4. Bản export là một snapshot hoặc live stream?
+### 24.4. Is an Export a Snapshot or a Live Stream?
 
-Nếu consumer dùng export để đối soát tiền, cần biết tập dữ liệu đã được chốt tại mốc nào, total records/digest, và cách phát hiện file chưa đầy đủ. Đừng để mapper lặng lẽ xuất các pages ở những thời điểm khác nhau rồi gắn nhãn “snapshot” nếu không có bảo đảm từ tầng dữ liệu.
+If consumers use exports for financial reconciliation, they must know the cutoff point of the dataset, total records/digest, and how to detect an incomplete file. Never let a mapper silently stream pages across shifting timestamps and label it a "snapshot" without data-layer guarantees.
 
-## 25. OpenAPI 3.1: mô tả hợp đồng ngoài, không rò domain
+## 25. OpenAPI 3.1: Describing the External Contract Without Leaking the Domain
 
-Một API schema rút gọn nên mô tả **đúng những gì consumer cần**, thay vì phản chiếu cấu trúc aggregate/repository:
+An abbreviated API schema should describe **exactly what consumers need**, rather than mirroring aggregate/repository structures:
 
 ```yaml
 openapi: 3.1.0
@@ -1258,19 +1258,19 @@ components:
           minLength: 1
           maxLength: 120
           description: >
-            Opaque reference do partner cấp, unique theo tenant và
-            source system. Không bỏ số 0 ở đầu.
+            Partner-issued opaque reference, unique per tenant and
+            source system. Do not strip leading zeros.
         customerId:
           type: string
           minLength: 1
-          description: Mã customer external trong phạm vi tenant.
+          description: External customer code within tenant scope.
         currency:
           type: string
           enum: [VND, USD]
         requestedDeliveryDate:
           type: [string, "null"]
           format: date
-          description: Ngày giao hàng địa phương, không phải UTC instant.
+          description: Local delivery date, not a UTC instant.
         items:
           type: array
           minItems: 1
@@ -1291,16 +1291,16 @@ components:
                 type: integer
                 minimum: 0
                 description: >
-                  Số nguyên trong đơn vị nhỏ nhất theo currency.
-                  Nếu client runtime không giữ integer an toàn,
-                  cần đàm phán representation phù hợp.
+                  Integer in the currency's smallest unit.
+                  If client runtimes cannot hold integers safely,
+                  negotiate an appropriate representation.
     OrderResponse:
       type: object
       required: [id, externalOrderId, status, totalMinor, currency]
       properties:
         id:
           type: string
-          description: Opaque ID do provider cấp.
+          description: Provider-issued opaque ID.
         externalOrderId:
           type: string
         status:
@@ -1325,18 +1325,16 @@ components:
           type: string
         code:
           type: string
-          description: Application extension, không bắt buộc bởi RFC 9457.
+          description: Application extension, not required by RFC 9457.
 paths:
   /orders:
     post:
       operationId: placeOrder
-      summary: Tạo đơn hàng từ partner reference
+      summary: Create order from partner reference
       description: >
-        Tenant và permissions lấy từ xác thực, không nhận từ body.
-        Idempotency-Key được ràng buộc với tenant, operation
-        và logical request theo chính sách công bố.
-        Giá và tồn kho được kiểm theo business policy, không
-        chỉ theo kiểu dữ liệu trong schema.
+        Tenant and permissions are derived from authentication, never accepted from the body.
+        Idempotency-Key is bound to tenant, operation, and logical request per published policy.
+        Pricing and inventory are checked per business policy, not solely by schema types.
       security:
         - bearerAuth: []
       parameters:
@@ -1355,7 +1353,7 @@ paths:
               $ref: "#/components/schemas/CreateOrderRequest"
       responses:
         "201":
-          description: Order resource đã được tạo
+          description: Order resource created
           headers:
             Location:
               schema:
@@ -1368,21 +1366,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
         "400":
-          description: Request malformed
+          description: Malformed request
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền
+          description: Forbidden
         "409":
-          description: Xung đột business key/state/idempotency
+          description: Business key/state/idempotency conflict
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "412":
-          description: Conditional request precondition thất bại
+          description: Conditional request precondition failed
         "422":
-          description: Request hợp lệ về cú pháp nhưng sai semantic
+          description: Syntactically valid request with semantic error
           content:
             application/problem+json:
               schema:
@@ -1390,58 +1388,58 @@ paths:
         "429":
           description: Quota exceeded
         "503":
-          description: Tạm không thể phục vụ
+          description: Temporarily unavailable
 ```
 
-### 25.1. OpenAPI là hợp đồng, không phải executable business policy
+### 25.1. OpenAPI Is a Contract, Not an Executable Business Policy
 
-Schema có thể nói `unitPriceMinor` là integer không âm, nhưng không tự chứng minh đó là **giá có thẩm quyền**, không kiểm tồn kho, DB uniqueness, cross-tenant authorization hay exactly-once. Mô tả semantics trong `description` phải được chuyển thành use case logic và tests. `securitySchemes` cũng **không tự xác thực token**.
+A schema can state that `unitPriceMinor` is a non-negative integer, but it cannot verify that it is the **authoritative price**, nor check inventory, DB uniqueness, cross-tenant authorization, or exactly-once execution. Semantics documented in `description` must be implemented in use-case logic and verified by tests. Nor do `securitySchemes` **automatically authenticate tokens**.
 
-### 25.2. Tránh lộ internal domain types
+### 25.2. Avoid Exposing Internal Domain Types
 
-Đừng xuất raw `OrderAggregate` với private audit fields, outbox IDs, repository version history vào OpenAPI. Public schema có version/ownership riêng. Khi domain refactor, hãy xem external DTO có thật sự cần thay hay không, thay vì để generator đổi hàng loạt schema và SDK methods ngoài ý muốn.
+Never export a raw `OrderAggregate` containing private audit fields, outbox IDs, and repository version histories into OpenAPI. Public schemas have their own versioning and ownership. When refactoring the domain, evaluate whether external DTOs actually need to change instead of letting code generators alter schemas and SDK methods unintentionally.
 
-### 25.3. Required, optional và null phải đúng
+### 25.3. Required, Optional, and Null Must Be Accurate
 
-Với `requestedDeliveryDate` không nằm trong `required` và có `type:[string,"null"]`, API ví dụ cho phép **vắng mặt**, **null** và **date string**; nếu muốn ba trạng thái có nghĩa khác nhau ở POST, phải công bố. Với PATCH Merge Patch, `null` có thể mang nghĩa xóa; không dùng cùng semantics một cách mặc định.
+Because `requestedDeliveryDate` is omitted from `required` and has `type:[string,"null"]`, the example API permits **absent**, **null**, and **date string**; if those three states carry different meanings on POST, document them explicitly. For PATCH Merge Patch, `null` may mean deletion; never apply the same semantics by default.
 
-## 26. Data ownership: tránh tạo nhiều nguồn sự thật
+## 26. Data Ownership: Avoiding Multiple Sources of Truth
 
-Một lớp chuyển đổi không thể thay thế quyết định ai sở hữu dữ liệu:
+A translation layer cannot substitute for deciding who owns the data:
 
-| Dữ liệu | Nguồn có thẩm quyền (minh họa) | Cách API đối xử |
+| Data | Authoritative source (illustrative) | How the API treats it |
 | --- | --- | --- |
-| `externalOrderId` | Đối tác ERP cấp trong namespace của họ. | Lưu như reference, kiểm uniqueness theo scope. |
-| `OrderId` | Order Service cấp. | Public resource ID, không cho caller tùy ý set. |
-| `unitPrice` | Catalog/Pricing Service theo policy. | Giá caller gửi có thể dùng đối soát, không tự làm authoritative. |
-| `CustomerIdentity` | Customer/Identity Service. | Resolve external code qua trusted port. |
-| `PaymentCaptured` | Payment Service. | Nhận fact/event có chứng cứ, không gán state tùy ý. |
-| `ShipmentDispatched` | WMS/Shipping Service. | Dịch event và update workflow theo version. |
-| `OrderStatus` | Order bounded context theo business flow. | Tính từ state transitions, không copy từ ERP status tùy ý. |
+| `externalOrderId` | Partner ERP issued in their namespace. | Stored as a reference; scoped uniqueness checked. |
+| `OrderId` | Order Service issued. | Public resource ID; callers cannot set arbitrarily. |
+| `unitPrice` | Catalog/Pricing Service per policy. | Caller-supplied price may be reconciled, never authoritative by default. |
+| `CustomerIdentity` | Customer/Identity Service. | Resolve external code via trusted port. |
+| `PaymentCaptured` | Payment Service. | Accept evidenced fact/event; never assign state arbitrarily. |
+| `ShipmentDispatched` | WMS/Shipping Service. | Translate event and update workflow by version. |
+| `OrderStatus` | Order bounded context per business flow. | Computed from state transitions, not copied blindly from ERP status. |
 
-### 26.1. Quy tắc “last write wins” có thể phá nghĩa nghiệp vụ
+### 26.1. "Last Write Wins" Can Break Business Meaning
 
-Nếu ERP gửi một status cũ sau khi WMS đã đánh dấu shipment dispatched, việc `UPDATE orders SET status=:erp_status` có thể kéo đơn về trạng thái trước và làm phát lệnh giao hàng lần hai. Lớp chuyển đổi phải phân biệt nguồn, ordering/version và **fact vs command**; domain quyết định transition hợp lệ.
+If the ERP sends an older status after the WMS has already marked a shipment dispatched, executing `UPDATE orders SET status=:erp_status` can regress the order to an earlier state and trigger a second shipment command. The translation layer must distinguish source, ordering/versioning, and **fact vs. command**; the domain decides valid transitions.
 
-### 26.2. Conflict resolution phải được công bố
+### 26.2. Conflict Resolution Must Be Documented
 
-Khi hai hệ cập nhật address hoặc contact, ai được ghi đè ai? Có thể định nghĩa:
+When two systems update an address or contact, who overrides whom? You can define:
 
-- Một trường thuộc độc quyền một owner.
-- Field-level ownership (ERP sở hữu billing reference, Customer Service sở hữu verified contact).
-- Workflow chấp thuận xung đột có người kiểm.
-- Version/ETag và conditional updates.
-- Sự kiện phiên bản mới hơn thắng nếu có **sequence thẩm quyền**; không dùng system clock không đồng bộ làm oracle.
+- Single exclusive owner per field.
+- Field-level ownership (ERP owns billing reference, Customer Service owns verified contact).
+- Conflict approval workflow with human review.
+- Versioning/ETag and conditional updates.
+- Higher-version event wins when an **authoritative sequence** exists; never use unsynchronized system clocks as an oracle.
 
-Không có một mô hình phù hợp mọi tổ chức; điều quan trọng là **một luật quyết định có thể kiểm chứng**, không để mapper chọn ngẫu nhiên dữ liệu “đến sau”.
+No single model fits every organization; what matters is a **verifiable decision rule**, rather than letting a mapper arbitrarily pick whichever data arrived last.
 
-### 26.3. Mapping registry cũng có lifecycle
+### 26.3. Mapping Registries Also Have a Lifecycle
 
-Nếu external customer ID được ánh xạ sang internal ID, registry cần xử lý **tạo mới, đổi, hết hiệu lực, merge/split, sai mapping và audit**. Một dữ liệu mapping đã tồn tại không đồng nghĩa đang hợp lệ mãi. Thiết kế TTL/version/history theo các tác động nghiệp vụ và khả năng đối soát.
+When mapping external customer IDs to internal IDs, the registry must handle **creation, changes, expiration, merges/splits, bad mappings, and audits**. An existing mapping record does not mean it remains valid forever. Design TTL/versioning/history according to business impact and reconciliation needs.
 
-## 27. Quan sát tại ranh giới: trace, audit và reconciliation
+## 27. Boundary Observability: Tracing, Auditing, and Reconciliation
 
-Mọi sự cố tích hợp đều khó hơn khi không biết request bên ngoài đã biến thành command và event nào:
+Every integration incident becomes harder when you cannot trace which command and events an external request produced:
 
 ```text
 requestId=req-77
@@ -1457,41 +1455,41 @@ httpStatus=201
 processingTimeMs=...
 ```
 
-Đây là **các fields telemetry minh họa**, không phải một schema logging chuẩn. Không nên log raw access tokens, địa chỉ khách hàng, payment details hoặc toàn bộ request body. Hash các references có thể giảm trực tiếp lộ dữ liệu nhưng vẫn có rủi ro suy đoán với tập giá trị nhỏ; phải áp policy PII phù hợp.
+These are **illustrative telemetry fields**, not a standard logging schema. Never log raw access tokens, customer addresses, payment details, or full request bodies. Hashing references reduces direct exposure, yet carries guessing risks for small value spaces; apply appropriate PII policies.
 
-### 27.1. Phân biệt request ID, correlation ID, idempotency key và trace ID
+### 27.1. Distinguish Request ID, Correlation ID, Idempotency Key, and Trace ID
 
-| Định danh | Mục đích | Sai lầm phổ biến |
+| Identifier | Purpose | Common Mistake |
 | --- | --- | --- |
-| `requestId` | Gắn một HTTP request/response cụ thể. | Dùng làm business key. |
-| `correlationId` | Liên kết nhiều bước của một workflow qua systems. | Tin header từ Internet làm authorization identity. |
-| `traceId` | Phân tán trace across services. | Công bố thông tin nhạy cảm trong baggage/span attributes. |
-| `idempotencyKey` | Nhận diện logical operation để retry an toàn. | Tạo key mới ở mỗi attempt. |
-| `externalOrderId` | Business reference của đối tác theo namespace. | Dùng làm global unique without tenant. |
-| `OrderId` | Resource identity của provider. | Coi là quyền truy cập bearer capability. |
+| `requestId` | Identifies a specific HTTP request/response. | Using it as a business key. |
+| `correlationId` | Links multiple workflow steps across systems. | Trusting an Internet-supplied header as authorization identity. |
+| `traceId` | Distributed tracing across services. | Exposing sensitive data in baggage/span attributes. |
+| `idempotencyKey` | Identifies a logical operation for safe retries. | Generating a new key on each attempt. |
+| `externalOrderId` | Partner business reference within namespace. | Using as globally unique without tenant. |
+| `OrderId` | Provider resource identity. | Treating it as a bearer access capability. |
 
-Không nên ép tất cả thành một `transactionId` rồi dùng lẫn lộn trong logs, mapping, authorization và retry.
+Never collapse all of these into a single `transactionId` used interchangeably across logs, mappings, authorization, and retries.
 
-### 27.2. Metric nào giúp phát hiện mapping lỗi?
+### 27.2. Which Metrics Help Catch Mapping Bugs?
 
-- Tỷ lệ `INVALID_EXTERNAL_REFERENCE` theo source/version.
-- Số unknown external statuses được quarantine.
-- Số request mapping validation failure.
-- Lỗi `409` duplicate theo tenant/source, không gắn raw IDs vào metric labels.
-- Resolver cache hit/miss/stale rate, latency p95/p99.
-- Downstream timeout/outcome unknown và reconciliation backlog.
-- Idempotency replay/conflict, duplicate event suppression.
-- Tỷ lệ deserialize failures của từng external schema version.
-- Outbox lag và delivery retries, orphaned operations.
-- Số unauthorized mapping attempts và cross-tenant denies.
+- Rate of `INVALID_EXTERNAL_REFERENCE` by source/version.
+- Count of quarantined unknown external statuses.
+- Count of request mapping validation failures.
+- `409` duplicate errors by tenant/source, without attaching raw IDs to metric labels.
+- Resolver cache hit/miss/stale rates, p95/p99 latency.
+- Downstream timeouts/unknown outcomes and reconciliation backlog.
+- Idempotency replays/conflicts, duplicate event suppression.
+- Deserialization failure rates per external schema version.
+- Outbox lag and delivery retries, orphaned operations.
+- Count of unauthorized mapping attempts and cross-tenant denials.
 
-### 27.3. Audit là fact, không phải log debug
+### 27.3. Audits Are Facts, Not Debug Logs
 
-Khi một request làm thay đổi số tiền/trạng thái, hệ thống có thể cần audit trail: actor, before/after business state, source evidence, mapping version và reason. Audit records cần access control, integrity và retention. Không dùng raw debug logs (dễ bị xoá, lộ PII hoặc thiếu ngữ nghĩa) làm nguồn duy nhất phục vụ đối soát tài chính.
+When a request alters monetary amounts or statuses, the system may need an audit trail: actor, before/after business state, source evidence, mapping version, and reason. Audit records require access control, integrity, and retention. Never rely on raw debug logs (easily rotated away, leaking PII, or lacking semantics) as the sole source for financial reconciliation.
 
-## 28. Kiểm thử lớp chuyển đổi ở nhiều cấp
+## 28. Testing the Translation Layer at Multiple Levels
 
-Một chiến lược hợp lý đi từ chuyển đổi thuần đến hành vi thực:
+A sound testing strategy progresses from pure transformations to real behavior:
 
 ```mermaid
 flowchart TD
@@ -1502,26 +1500,26 @@ flowchart TD
     E --> F["Observability & reconciliation in deployment"]
 ```
 
-### 28.1. Unit tests: kiểm mapping chính xác
+### 28.1. Unit Tests: Verifying Exact Mappings
 
-Một bộ fixtures cần bao gồm:
+A fixture suite should cover:
 
 ```text
-External ID "000017" → giữ "000017"
-External ID "17"     → giữ "17" (khác reference với "000017")
+External ID "000017" → preserves "000017"
+External ID "17"     → preserves "17" (distinct reference from "000017")
 quantity 2           → PositiveQuantity(2)
-quantity 0/-1/1.5    → reject, không tự sửa
+quantity 0/-1/1.5    → reject, do not auto-correct
 unitPriceMinor 125000 VND → Money(VND, 125000)
-unitPriceMinor unsafe number → reject hoặc dùng string codec đã công bố
+unitPriceMinor unsafe number → reject or use published string codec
 local date "2026-12-02" → LocalDate(2026-12-02)
 local date "2026-02-30" → reject calendar-invalid
 null vs missing PATCH field → Clear vs Unchanged
-unknown ERP status 25 → explicit error/quarantine, không mặc định Confirmed
+unknown ERP status 25 → explicit error/quarantine, never default to Confirmed
 ```
 
-### 28.2. Property-based tests: những quy tắc không phụ thuộc một fixture
+### 28.2. Property-Based Tests: Rules Independent of a Single Fixture
 
-Với các mapping có thể đảo chiều hợp lệ:
+For mappings designed to be validly reversible:
 
 ```text
 For every valid external ID string s:
@@ -1534,113 +1532,113 @@ For every supported enum mapping:
   no unmapped external value is silently treated as a success state
 ```
 
-Những bất biến này chỉ áp khi **mapping được định nghĩa đảo chiều**. Nếu chuyển nhiều external statuses về một domain state thì không có song ánh; không viết test `decode(encode(x))=x` khi contract cố ý mất thông tin. Thay vào đó test rằng mất thông tin là có chủ đích, được document và không ảnh hưởng quyết định cần phục hồi.
+These invariants apply only when **the mapping is defined to be reversible**. Folding multiple external statuses into one domain state is not a bijection; do not write `decode(encode(x))=x` tests where the contract intentionally drops information. Instead, test that the information loss is intentional, documented, and does not impair required recovery decisions.
 
-### 28.3. Application tests: resolve và authorization
+### 28.3. Application Tests: Resolution and Authorization
 
-Test resolver với:
+Test the resolver for:
 
-- External customer thuộc tenant đúng → resolve thành trusted internal ID.
-- Cùng external code ở tenant khác → ra ID khác hoặc denied theo policy.
-- Reference không tồn tại → outcome rõ, không tự create.
-- Resolver timeout → `Unavailable/OutcomeUnknown`, không biến thành NotFound.
-- Customer bị disable sau khi cache mapping → kiểm trạng thái/quyền tại nơi thích hợp.
+- External customer in the right tenant → resolves to trusted internal ID.
+- Same external code in a different tenant → resolves to a different ID or denied per policy.
+- Non-existent reference → clear outcome, never auto-created.
+- Resolver timeout → `Unavailable/OutcomeUnknown`, never turned into NotFound.
+- Customer disabled after mapping was cached → check status/permissions at the right layer.
 
-### 28.4. Contract tests: hình dạng không đủ nếu sai semantics
+### 28.4. Contract Tests: Shape Alone Is Insufficient if Semantics Are Wrong
 
-HTTP test kiểm status, headers, body, Problem Details, unknown fields, null/absent, version-specific responses và conditional behavior. Với provider/consumer contract, thêm exact business statuses mà client dựa vào. Nếu test chỉ `status is string`, server trả `"cancelled"` cho đơn confirmed vẫn có thể pass sai.
+HTTP tests check statuses, headers, bodies, Problem Details, unknown fields, null/absent, version-specific responses, and conditional behavior. For provider/consumer contracts, include the exact business statuses clients depend on. If a test only checks `status is string`, a server returning `"cancelled"` for a confirmed order still passes erroneously.
 
-### 28.5. Integration tests: kiểm transaction và transport thật
+### 28.5. Integration Tests: Testing Transactions and Real Transport
 
-Các tests quan trọng:
+Essential tests:
 
-1. Hai POST cùng `(tenant, externalRef)` đến đồng thời → không có hai orders.
-2. Same idempotency key và fingerprint → không nhân side effects.
-3. Same key khác payload → conflict theo contract.
-4. DB commit xong response bị mất → retry đúng operation.
-5. Outbox publish duplicate → consumer deduplicate event ID.
-6. Event đến sai thứ tự → state transition không lùi sai.
-7. `If-Match` cũ → `412`, không ghi đè.
-8. Token tenant B đọc order A → deny và không leak state.
-9. Response v1 và v2 cùng thể hiện đúng business state theo contract riêng.
-10. Quota/timeout/retry không khiến mapper hay worker tiêu tài nguyên vô hạn.
+1. Two concurrent POSTs with the same `(tenant, externalRef)` → never create two orders.
+2. Same idempotency key and fingerprint → no duplicate side effects.
+3. Same key with different payload → conflict per contract.
+4. DB commits, then response is lost → retry returns the right operation.
+5. Duplicate outbox publish → consumer deduplicates by event ID.
+6. Out-of-order events → state transitions do not regress incorrectly.
+7. Stale `If-Match` → `412`, no overwrite.
+8. Tenant B token reading Order A → denied without leaking state.
+9. Both v1 and v2 responses accurately reflect business state per their respective contracts.
+10. Quotas/timeouts/retries never cause mappers or workers to consume unbounded resources.
 
-## 29. Ma trận kiểm thử ranh giới đa hệ thống
+## 29. Multi-System Boundary Test Matrix
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Category | Scenario | Expectation |
 | --- | --- | --- |
-| JSON types | Integer được gửi dưới dạng chuỗi hoặc số thực | Validation reject hoặc decode theo contract rõ. |
-| Null vs absent | PATCH thiếu field vs field null | Phân biệt Unchanged/Clear đúng media type. |
-| Mass assignment | Caller gửi `status`, `riskScore`, `tenantId` không hợp đồng | Không cập nhật server-owned fields; reject/ignore theo policy. |
-| Customer ID | Hai tenants dùng cùng `CUST-009` | Không resolve cross-tenant. |
-| Opaque reference | `"000017"` và `"17"` | Không bị nhập làm một. |
-| Money | Sai currency, unsafe integer, negative | Không làm tròn hoặc convert im lặng. |
-| Decimal rounding | Giá cần scale/round theo business rule | Domain chính xác, không float drift. |
-| Date-only | `2026-02-30` hoặc offset timezone | Reject ngày không có thật; không đổi local date thành UTC instant. |
-| Enum | Status ERP chưa biết | Không tự map thành business success. |
-| State transition | Shipping đã hoàn tất nhưng status cũ đến sau | Không đưa order trở lại Draft. |
-| Error | DB unique violation | `409` + stable code, không lộ table/index. |
-| Auth | Token đúng nhưng resource tenant khác | Không truy cập/tiết lộ dữ liệu. |
-| Missing scope | Caller chưa có `orders:create` | Không chạy use case tạo order. |
-| Idempotency | Replay same key/body | Stable result, một logical effect. |
-| Business key | Keys khác nhau cùng externalRef | Unique constraint bảo vệ. |
-| Outage | Customer resolver timeout | Không map thành “customer absent” chắc chắn. |
-| Reconciliation | Response mất sau commit | Lookup/retry không tạo đơn mới. |
-| Outbox | DB commit, publish worker crash | Event còn để publish lại sau recovery. |
-| Duplicate event | Hai deliveries cùng eventId | Không nhân shipment. |
-| Event ordering | Event version cũ đến sau mới | Không ghi lùi state sai. |
-| Cursor | Giữ filter/sort/tenant và validator | Trang tiếp đúng scope và contract. |
-| Cache | Caller/tenant/version khác | Không leak response cached. |
-| V1/V2 | Hai DTO khác shape, cùng domain view | Mỗi version giữ semantics đã hứa. |
-| Streaming | Client đọc chậm, cursor nhiều rows | Bounded buffers, cleanup khi abort. |
-| Observability | Mapper failure | Correlation/audit đủ điều tra, không log secrets. |
-| Contracts | Provider đổi error code/status | Consumer contract phát hiện breaking behavior. |
-| Performance | Một nghìn orders với customer names | Không N+1 unbounded downstream calls. |
+| JSON types | Integer sent as string or float | Validation rejects or decodes per explicit contract. |
+| Null vs absent | PATCH missing field vs null field | Distinguishes Unchanged/Clear per media type. |
+| Mass assignment | Caller sends non-contract `status`, `riskScore`, `tenantId` | Does not update server-owned fields; rejects/ignores per policy. |
+| Customer ID | Two tenants use same `CUST-009` | Never resolves cross-tenant. |
+| Opaque reference | `"000017"` and `"17"` | Never merged into one. |
+| Money | Invalid currency, unsafe integer, negative | No silent rounding or conversion. |
+| Decimal rounding | Price requires scaling/rounding per business rule | Domain stays accurate, no float drift. |
+| Date-only | `2026-02-30` or timezone offset | Rejects non-existent date; never turns local date into UTC instant. |
+| Enum | Unknown ERP status | Never auto-maps to business success. |
+| State transition | Shipping completed but stale status arrives later | Never reverts order back to Draft. |
+| Error | DB unique violation | `409` + stable code, no table/index leak. |
+| Auth | Valid token targeting another tenant's resource | Access/data disclosure blocked. |
+| Missing scope | Caller lacks `orders:create` | Order creation use case does not run. |
+| Idempotency | Replay same key/body | Stable result, single logical effect. |
+| Business key | Different keys with same externalRef | Protected by unique constraint. |
+| Outage | Customer resolver timeout | Never mapped to definitive "customer absent." |
+| Reconciliation | Response lost after commit | Lookup/retry creates no new order. |
+| Outbox | DB commits, publish worker crashes | Event persists for republishing after recovery. |
+| Duplicate event | Two deliveries with same eventId | Shipment not duplicated. |
+| Event ordering | Older event version arrives after newer | Never overwrites state backward. |
+| Cursor | Preserves filter/sort/tenant and validator | Next page stays within scope and contract. |
+| Cache | Different caller/tenant/version | Cached responses never leak. |
+| V1/V2 | Two DTO shapes, same domain view | Each version preserves promised semantics. |
+| Streaming | Slow-reading client, cursor over many rows | Bounded buffers, cleanup on abort. |
+| Observability | Mapper failure | Correlation/audit sufficient for investigation, no secret logs. |
+| Contracts | Provider changes error code/status | Consumer contract catches breaking behavior. |
+| Performance | One thousand orders with customer names | No unbounded N+1 downstream calls. |
 
-### 29.1. Không chỉ so output JSON sau khi bỏ qua authorization
+### 29.1. Do Not Just Compare Output JSON While Skipping Authorization
 
-Một unit test mapper từ object đã lấy từ database không phát hiện controller đã query **order của tenant khác**. Phải có test qua authentication, application scope và repository filter thật ở nơi phù hợp. Tương tự, API response đúng hình dạng không chứng minh order đã commit hoặc event được phát đúng một lần.
+A mapper unit test running on an object already fetched from the database will not catch a controller that queried **another tenant's order**. Tests must exercise authentication, application scope, and real repository filters where appropriate. Likewise, a well-formed API response does not prove an order committed or an event emitted exactly once.
 
-### 29.2. Đồng bộ với OpenAPI version
+### 29.2. Syncing with OpenAPI Versions
 
-Nếu v1 `totalMinor` là integer nhưng v2 trả string để hỗ trợ giá trị lớn, test SDK của mỗi version phải giữ số chính xác; không tự dùng `Number(...)` trong adapter v2 chỉ để tái sử dụng domain method cũ. Contract test cần cả request serialization lẫn response deserialization.
+If v1 `totalMinor` is an integer while v2 returns a string to support large values, SDK tests for each version must preserve exact numbers; never cast via `Number(...)` in the v2 adapter merely to reuse an old domain method. Contract tests must verify both request serialization and response deserialization.
 
-## 30. Các anti-pattern thường gặp và cách sửa
+## 30. Common Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | Fix |
 | --- | --- | --- |
-| **Controller trả ORM entity trực tiếp** | Lộ fields, đổi SQL schema làm đổi API, serialization cycles. | Outbound DTO với allowlist và presenter. |
-| **DTO v1 đi sâu vào domain** | Domain bị ràng buộc API version và tên fields. | DTO → typed command trong boundary. |
-| **Mapper gọi nhiều services ngầm** | N+1, timeout khó thấy, test không thuần. | Resolve/batch ở application use case. |
-| **Catch-all null/default success** | Timeout/unknown status bị coi không tồn tại/đã thành công. | Outcome/error variants rõ, fail safely. |
-| **Copy tenantId từ request body** | Cross-tenant access và privilege escalation. | Trusted principal + authorization. |
-| **Lấy ID bên ngoài làm PK nội bộ toàn cục** | Collisions, reassignment, lộ structure. | Scoped external-reference mapping. |
-| **Mọi money dùng float/double** | Precision, rounding/currency drift. | Money value object, unit/scale explicit. |
-| **Mọi time là ISO string** | Nhầm LocalDate/Instant/time zone. | Typed temporal semantics. |
-| **Switch enum default = Confirmed** | Unknown status biến thành success nguy hiểm. | Quarantine/explicit error/versioning. |
-| **DB exception trả nguyên cho client** | Leak internals, unstable codes. | Application error → Problem Details mapper. |
-| **Một mapper dùng chung mọi API versions** | Đổi v2 phá v1, conditional rối. | Versioned mappers/presenters. |
-| **HTTP status code nằm trong domain** | Domain phụ thuộc REST. | Domain outcome; adapter quyết HTTP. |
-| **Publish event trong DB transaction qua HTTP** | Dual-write và timeout ambiguity. | Outbox/async dispatch/reconciliation. |
-| **Idempotency key đổi theo retry** | Duplicate side effects. | Stable logical operation identity và server dedup. |
-| **Silent normalizing invalid values** | Thay ý định caller; sai dữ liệu. | Validate/reject hoặc normalize theo contract. |
-| **Cache mapping không scope tenant** | ID trùng gây rò data hoặc sai customer. | Tenant/source-aware keys, invalidation. |
-| **Bật streaming nhưng buffer vào array** | Peak RAM vẫn O(n). | End-to-end backpressure và bounded batches. |
-| **Mapper là nơi giữ toàn bộ business policies** | “God Mapper”, transaction và rule fragmentation. | Đặt invariants ở domain/application layer. |
+| **Controller returns ORM entity directly** | Leaks fields, SQL schema changes break API, serialization cycles. | Outbound DTO with allowlist and presenter. |
+| **V1 DTO leaks deep into domain** | Domain coupled to API version and field names. | DTO → typed command at the boundary. |
+| **Mapper calls multiple services silently** | N+1 queries, hidden timeouts, impure tests. | Resolve/batch in application use case. |
+| **Catch-all null/default success** | Timeouts/unknown statuses treated as absent/succeeded. | Explicit outcome/error variants, fail safely. |
+| **Copy tenantId from request body** | Cross-tenant access and privilege escalation. | Trusted principal + authorization. |
+| **Use external ID as global internal PK** | Collisions, reassignments, structure leaks. | Scoped external-reference mapping. |
+| **Use float/double for all money** | Precision, rounding/currency drift. | Money value object, explicit unit/scale. |
+| **Treat every time as ISO string** | Confuses LocalDate/Instant/timezones. | Typed temporal semantics. |
+| **Switch enum default = Confirmed** | Unknown statuses dangerously turn into success. | Quarantine/explicit error/versioning. |
+| **Return raw DB exceptions to clients** | Leaks internals, unstable codes. | Application error → Problem Details mapper. |
+| **Share one mapper across all API versions** | V2 changes break v1, messy conditionals. | Versioned mappers/presenters. |
+| **Put HTTP status codes in domain** | Domain coupled to REST. | Domain outcomes; adapter picks HTTP status. |
+| **Publish event via HTTP inside DB transaction** | Dual-write bugs and timeout ambiguity. | Outbox/async dispatch/reconciliation. |
+| **Change idempotency key per retry** | Duplicate side effects. | Stable logical operation identity and server dedup. |
+| **Silently normalize invalid values** | Alters caller intent; corrupts data. | Validate/reject or normalize per contract. |
+| **Cache mappings without tenant scope** | Duplicate IDs cause data leaks or wrong customers. | Tenant/source-aware keys, invalidation. |
+| **Enable streaming while buffering into an array** | Peak RAM remains O(n). | End-to-end backpressure and bounded batches. |
+| **Mapper holds all business policies** | "God Mapper," fragmented transactions and rules. | Place invariants in domain/application layers. |
 
-### 30.1. Đổi tên class không sửa được sai ranh giới
+### 30.1. Renaming a Class Does Not Fix Wrong Boundaries
 
-Một controller đổi tên thành `AntiCorruptionLayer` nhưng vẫn gán raw JSON vào ORM entity, tự retry vô hạn và trả stack trace thì kiến trúc vẫn sai. Đánh giá dựa trên **quyền sở hữu dữ liệu, dependency direction và hành vi khi lỗi**, không dựa vào nhãn folder/classes.
+Renaming a controller `AntiCorruptionLayer` while still binding raw JSON to an ORM entity, retrying infinitely, and returning stack traces still leaves the architecture broken. Evaluate based on **data ownership, dependency direction, and failure behavior**, not folder or class names.
 
-### 30.2. Tránh abstraction quá sớm
+### 30.2. Avoid Premature Abstraction
 
-Với một API nhỏ nội bộ, tạo hàng chục interfaces chỉ để chuyển `name` ↔ `name` có thể làm code khó theo dõi. Bắt đầu bằng một mapper rõ, testable; tách thành resolver/adapters khi có I/O, nhiều versions, semantic gaps hoặc nhiều hệ cần tích hợp.
+For a small internal API, creating dozens of interfaces just to map `name` ↔ `name` makes code harder to follow. Start with a clear, testable mapper; split out resolvers/adapters when I/O, multiple versions, semantic gaps, or multiple external systems require integration.
 
-## 31. Case study: ERP gửi đơn, WMS nhận shipment và lớp chuyển đổi bị bỏ qua
+## 31. Case Study: ERP Sends Orders, WMS Receives Shipments, and the Translation Layer Is Bypassed
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Nền tảng nhận đơn từ hai đối tác ERP và gửi yêu cầu xử lý tới WMS:
+A platform receives orders from two ERP partners and sends fulfillment requests to a WMS:
 
 ```text
 ERP A: orderNo "000017", status=20 (accepted)
@@ -1650,10 +1648,10 @@ Order Domain: OrderId, CustomerId, Confirmed/Fulfilled
 WMS: shipmentReference, dispatchStatus, deliveryWindow
 ```
 
-Một đội triển khai ban đầu viết controller:
+An initial team wrote the controller as:
 
 ```typescript
-// Anti-pattern: trực tiếp tin và gán tất cả properties.
+// Anti-pattern: blindly trusting and assigning all properties.
 async function postOrder(req: Request, db: OrderDatabase) {
   const order = await db.orders.create(req.body);
   await fetch("https://wms.example/shipments", {
@@ -1664,20 +1662,20 @@ async function postOrder(req: Request, db: OrderDatabase) {
 }
 ```
 
-**Đây là pseudocode cố tình không an toàn**, không chứa auth/error handling và không phải đoạn nên triển khai. Vấn đề:
+**This is intentionally unsafe pseudocode**, lacking auth/error handling and unsuitable for deployment. Issues:
 
-1. Hai ERP có cùng `orderNo` dẫn tới collision vì không scope source/tenant.
-2. Body có thể chứa `tenantId`, `status`, `price` hoặc `riskScore` tự khai.
-3. ERP status 20 được coi như Confirmed dù chưa reserve hàng.
-4. Raw DB entity đi thẳng vào WMS, khiến WMS biết các fields nội bộ không cần.
-5. HTTP call WMS được thực hiện ngay sau insert nhưng không có transaction/outbox, nên có thể DB commit mà WMS không nhận.
-6. Nếu WMS đã nhận nhưng HTTP response mất, retry có thể tạo hai shipments.
-7. `req.body.externalOrderId` bị ép thành number 17 ở một luồng xử lý, làm mất `000017`.
-8. Response trả raw entity có thể lộ internal risk score, version hoặc PII.
-9. Không phân biệt reference chưa tồn tại với timeout của Customer Service.
-10. Đổi DB column hoặc domain status có thể phá API/đối tác ngay.
+1. Two ERPs sharing `orderNo` cause collisions due to missing source/tenant scoping.
+2. The body can contain self-declared `tenantId`, `status`, `price`, or `riskScore`.
+3. ERP status 20 is treated as Confirmed even though stock is not reserved.
+4. The raw DB entity goes straight to the WMS, exposing unnecessary internal fields.
+5. The WMS HTTP call runs immediately after insert without a transaction/outbox, allowing the DB to commit while the WMS misses the request.
+6. If the WMS accepts the request but the HTTP response drops, retries can create two shipments.
+7. `req.body.externalOrderId` gets coerced to number 17 in one processing path, losing `"000017"`.
+8. Returning the raw entity can leak internal risk scores, versions, or PII.
+9. Does not distinguish a non-existent reference from a Customer Service timeout.
+10. Changing a DB column or domain status immediately breaks the API/partners.
 
-### 31.2. Tổ chức lại kiến trúc
+### 31.2. Reorganizing the Architecture
 
 ```mermaid
 flowchart LR
@@ -1694,25 +1692,25 @@ flowchart LR
     PRES --> GA
 ```
 
-**Bước 1 — Hợp đồng và security.** Công bố `CreateOrderRequestV1` chỉ chứa fields caller được phép set. Authenticate caller, scope tenant/source từ trusted claims, validate body/rate/size.
+**Step 1 — Contract and security.** Publish `CreateOrderRequestV1` containing only caller-writable fields. Authenticate the caller, scope tenant/source from trusted claims, and validate body/rate/size.
 
-**Bước 2 — Định danh.** Lưu `(tenantId, sourceSystem, externalOrderId)` và map tới internal `OrderId`; giữ nguyên leading zeros. Resolve customer trong đúng tenant.
+**Step 2 — Identifiers.** Store `(tenantId, sourceSystem, externalOrderId)` and map to internal `OrderId`; preserve leading zeros. Resolve the customer within the right tenant.
 
-**Bước 3 — Ý nghĩa tiền/ngày/state.** Tạo `Money` với currency + exact amount, `LocalDate` cho ngày giao, và dịch ERP status thành command/event được phép. Mã `accepted` không tự biến thành confirmed khi thiếu bằng chứng reserve.
+**Step 3 — Money/date/state semantics.** Create `Money` with currency + exact amount, `LocalDate` for delivery date, and translate ERP statuses into permitted commands/events. Code `accepted` does not automatically become confirmed without reservation proof.
 
-**Bước 4 — Domain transaction.** Kiểm order invariant, price source, uniqueness, idempotency và customer authorization. Ghi Order + OutboxEvent cùng transaction khi phù hợp.
+**Step 4 — Domain transaction.** Verify order invariants, price source, uniqueness, idempotency, and customer authorization. Write `Order` + `OutboxEvent` in the same transaction where appropriate.
 
-**Bước 5 — Gửi WMS qua ACL riêng.** Map `OrderConfirmed` sang `CreateShipmentRequest`, có event ID/idempotency và recovery. WMS status được dịch thành fact riêng để domain xử lý, không ghi đè OrderStatus bừa bãi.
+**Step 5 — Send to WMS via a dedicated ACL.** Map `OrderConfirmed` to `CreateShipmentRequest` with event ID/idempotency and recovery. WMS statuses are translated into separate facts for domain processing rather than blindly overwriting `OrderStatus`.
 
-**Bước 6 — HTTP presenter.** Map result thành `201` + resource ID, `409` duplicate, `422` invalid data, `503/202` tùy operation state; không đưa private DB fields cho đối tác.
+**Step 6 — HTTP presenter.** Map results to `201` + resource ID, `409` duplicate, `422` invalid data, `503/202` depending on operation state; withhold private DB fields from partners.
 
-**Bước 7 — Quan sát/đối soát.** Lưu correlation, source/tenant scope, mapping version, outbox lag và reconciliation jobs cho những operations chưa rõ kết quả.
+**Step 7 — Observability/reconciliation.** Record correlation, source/tenant scope, mapping version, outbox lag, and reconciliation jobs for operations with unknown outcomes.
 
-### 31.3. Vì sao không gom tất cả vào một transaction toàn cục?
+### 31.3. Why Not Wrap Everything in One Global Transaction?
 
-ERP, Order DB và WMS có công nghệ và phạm vi sở hữu riêng; rất khó hoặc không thể yêu cầu một ACID transaction end-to-end. Use case có thể đảm bảo **local transaction** và thực hiện **eventual consistency** qua outbox/saga/compensation. API contract phải nói rõ `201` nghĩa Order resource được tạo, **không mặc định** WMS shipment đã xử lý trọn vẹn. Nếu cần “đã chấp nhận để xử lý sau”, `202 + operation monitor` có thể phù hợp hơn — đó là quyết định protocol/behavior.
+The ERP, Order DB, and WMS have separate technologies and ownership boundaries; requiring an end-to-end ACID transaction is difficult or impossible. The use case can guarantee a **local transaction** and achieve **eventual consistency** via outbox/saga/compensation. The API contract must clarify that `201` means the Order resource was created, **not necessarily** that the WMS shipment finished processing. If "accepted for later processing" is needed, `202 + operation monitor` may fit better—which is a protocol/behavior decision.
 
-### 31.4. Phân biệt thành công kỹ thuật với thành công nghiệp vụ
+### 31.4. Distinguishing Technical Success from Business Success
 
 ```text
 HTTP 201 order created:
@@ -1720,261 +1718,261 @@ HTTP 201 order created:
   WMS fulfillment may still be pending
 
 HTTP 200 GET /operations/OP-9:
-  GET thành công; body.status có thể là failed
+  GET succeeded; body.status may be failed
 
 WMS HTTP 200:
-  Đã nhận response; cần kiểm business status nếu contract riêng nói vậy
+  Response received; inspect business status if specified by its contract
 ```
 
-Không công bố “shipment delivered” chỉ vì có HTTP `200` từ WMS ở API lấy trạng thái. Các bên cần biết **postcondition được bảo đảm** ở từng điểm.
+Do not declare "shipment delivered" simply because an HTTP `200` came back from a WMS status API. All parties must know the **guaranteed postconditions** at each point.
 
-### 31.5. Phép thử chấp nhận
+### 31.5. Acceptance Tests
 
-Một acceptance test hợp lý:
+A sound acceptance test suite:
 
-- ERP A và B cùng gửi `"000017"` → hai references được phân biệt.
-- Cùng ERP A gửi lại key cũ sau mất response → không tạo order/shipments trùng.
-- Giá/currency sai → không commit order âm thầm.
-- ERP unknown status → quarantine/error đúng policy.
-- Customer Service timeout → không tự biến thành NotFound/create customer.
-- Token tenant B thử đọc Order A → deny.
-- DB commit, publisher crash → outbox còn, event có thể retry idempotently.
-- WMS duplicate event → không giao cùng một đơn hai lần do event retry.
-- Domain field mới/DB schema refactor → API v1 response không lộ thêm nội bộ ngoài contract.
-- Outbound status/event version mới → WMS adapter tests phát hiện drift trước release.
+- ERP A and B both submit `"000017"` → two references remain distinct.
+- ERP A resends the same key after a lost response → no duplicate order/shipments created.
+- Invalid price/currency → order is not silently committed.
+- Unknown ERP status → quarantined/errored per policy.
+- Customer Service timeout → never turned into NotFound or auto-created customer.
+- Tenant B token attempts to read Order A → denied.
+- DB commits, publisher crashes → outbox remains, event retries idempotently.
+- Duplicate WMS event → same order is not shipped twice due to event retry.
+- New domain field/DB schema refactor → API v1 response leaks no extra internal data outside contract.
+- New outbound status/event version → WMS adapter tests detect drift before release.
 
-## 32. Quy trình ra quyết định khi thiết kế lớp chuyển đổi
+## 32. Decision Process When Designing a Translation Layer
 
-Khi gặp một API giữa hai hệ thống, có thể bắt đầu từ sáu câu hỏi theo thứ tự:
+When designing an API between two systems, start with six questions in order:
 
-### 32.1. Điều gì là một cam kết bên ngoài?
+### 32.1. What Is the External Commitment?
 
-Viết ra:
+Write down:
 
 ```text
 Request:
   method/path/media type/headers
   required vs optional vs null
   IDs, units, enums, timestamps
-  authentication và idempotency requirements
+  authentication and idempotency requirements
 
 Response:
   success status/body/headers
   error status/type/code
   pagination/caching/consistency semantics
-  compatibility và version guarantees
+  compatibility and version guarantees
 ```
 
-**Nếu chưa có hợp đồng rõ, không nên vội viết mapper** vì mọi field “tương tự” sẽ bị chuyển theo giả định.
+**Without a clear contract, do not rush into writing a mapper**, because every "similar" field will be converted based on assumptions.
 
-### 32.2. Ai là nguồn có thẩm quyền?
+### 32.2. Who Is the Authoritative Source?
 
-Với mỗi business attribute, đánh dấu owner: caller, Order Domain, Customer Service, Pricing Service, Payment Service hay WMS. Một consumer-supplied field không đương nhiên là authoritative, nhất là tiền, trạng thái, tenant hoặc timestamps.
+For each business attribute, mark the owner: caller, Order Domain, Customer Service, Pricing Service, Payment Service, or WMS. A consumer-supplied field is not automatically authoritative, especially money, status, tenant, or timestamps.
 
-### 32.3. Khác biệt chỉ là hình dạng hay khác semantics?
+### 32.3. Is the Difference Purely Structural or Semantic?
 
-| Trường hợp | Cách xử lý |
+| Case | Approach |
 | --- | --- |
-| `snake_case` ↔ `camelCase` | Serializer/pure mapper thường đủ. |
+| `snake_case` ↔ `camelCase` | Serializer/pure mapper usually suffices. |
 | `"000017"` ↔ internal `OrderId` | Scoped reference resolver. |
-| `125000 minor VND` ↔ Money | Typed conversion với đơn vị và validation. |
-| ERP `accepted` ↔ domain `Confirmed` | Review business postcondition; có thể cần workflow, không phải rename. |
-| DTO v1/v2 khác fields nhưng cùng use case | Versioned boundary mappers/presenters. |
-| External event xảy ra trễ, có duplicate | Event ACL + version/order + idempotent processing. |
+| `125000 minor VND` ↔ Money | Typed conversion with unit and validation. |
+| ERP `accepted` ↔ domain `Confirmed` | Review business postconditions; may need a workflow, not a rename. |
+| DTO v1/v2 differ in fields for same use case | Versioned boundary mappers/presenters. |
+| External event arrives late with duplicates | Event ACL + version/ordering + idempotent processing. |
 
-### 32.4. Quyết định khi không thể ánh xạ
+### 32.4. Decide What to Do When Mapping Is Impossible
 
-Một chuyển đổi **không có đủ dữ liệu** có thể trả `UnsupportedMapping`, `ReferenceNotFound`, `TemporarilyUnavailable` hay `OutcomeUnknown`. Không lặng lẽ chọn default business state. Nếu payload hợp lệ nhưng cần xử lý sau, có thể tạo operation bất đồng bộ theo contract; nếu không có khả năng xử lý an toàn, từ chối có mã lỗi rõ.
+A translation **lacking sufficient data** can return `UnsupportedMapping`, `ReferenceNotFound`, `TemporarilyUnavailable`, or `OutcomeUnknown`. Never silently pick a default business state. If the payload is valid but needs deferred processing, create an asynchronous operation per contract; if it cannot be processed safely, reject with a clear error code.
 
-### 32.5. Quyết định nơi giữ lỗi, retry và transaction
+### 32.5. Decide Where Errors, Retries, and Transactions Live
 
-- **Pure mapper:** chuyển kiểu/dữ liệu xác định, không I/O.
-- **Resolver/application service:** đọc nguồn dữ liệu, kiểm quyền, điều phối use case.
-- **Domain:** invariants và transitions.
+- **Pure mapper:** deterministic data/type conversion, no I/O.
+- **Resolver/application service:** reads data sources, checks permissions, coordinates use cases.
+- **Domain:** invariants and transitions.
 - **Persistence/integration adapters:** DB constraints, external client/protocol quirks.
-- **API presenter:** status/body/headers và public error contract.
-- **Infrastructure policy:** retry budgets, circuit breaker, tracing/metrics.
+- **API presenter:** status/body/headers and public error contract.
+- **Infrastructure policy:** retry budgets, circuit breakers, tracing/metrics.
 
-Một số cross-cutting concerns trải nhiều tầng, nhưng mỗi quyết định cần owner và nguồn dữ liệu rõ.
+Some cross-cutting concerns span layers, yet every decision needs a clear owner and data source.
 
-### 32.6. Xác nhận bằng test và telemetry
+### 32.6. Validate with Tests and Telemetry
 
-Trước release, trả lời:
+Before release, answer:
 
-1. Mapping có giữ chính xác ý nghĩa khi round-trip hoặc khi mất thông tin có chủ đích?
-2. Inputs xấu/không biết/thiếu quyền có bị từ chối an toàn?
-3. Retry sau timeout có làm nhân side effects?
-4. Status/error/headers của API có đúng contract đang hoạt động?
-5. Mapper hoặc resolver có gây N+1, cache leak, memory/CPU amplification?
-6. Đã có tiêu chí đối soát và khả năng điều tra vấn đề theo operation/source?
+1. Does the mapping preserve exact meaning on round-trip or when information loss is intentional?
+2. Are invalid/unknown/unauthorized inputs rejected safely?
+3. Do retries after timeouts multiply side effects?
+4. Do API statuses/errors/headers match the active contract?
+5. Do mappers or resolvers introduce N+1 queries, cache leaks, or memory/CPU amplification?
+6. Are reconciliation criteria and per-operation/source troubleshooting capabilities in place?
 
-## 33. Bài tập vận dụng
+## 33. Practice Exercises
 
-**Bài 1 — Phân lớp.** `CreateOrderRequestV1`, `PlaceOrderCommand`, `OrderAggregate`, `OrderRecord` là bốn loại gì? Vì sao không dùng một class cho cả bốn mặc định?
+**Exercise 1 — Layering.** What are the four types: `CreateOrderRequestV1`, `PlaceOrderCommand`, `OrderAggregate`, and `OrderRecord`? Why not use a single class for all four by default?
 
-**Bài 2 — ACL.** ERP `accepted` có luôn tương đương Order Domain `Confirmed` không? Khi nào cần ACL thay vì đổi tên enum?
+**Exercise 2 — ACL.** Does ERP `accepted` always equal Order Domain `Confirmed`? When is an ACL needed rather than renaming an enum?
 
-**Bài 3 — Trusted tenant.** Caller gửi `tenantId:"tenant-B"` nhưng bearer token thuộc tenant A. Application use case nên dùng tenant nào?
+**Exercise 3 — Trusted tenant.** The caller sends `tenantId:"tenant-B"`, but the bearer token belongs to tenant A. Which tenant should the application use case use?
 
-**Bài 4 — External ID.** ERP A và ERP B cùng gửi `externalOrderId:"000017"`. Có nên coi là một đơn hay hai? Điều gì quyết định?
+**Exercise 4 — External ID.** ERP A and ERP B both send `externalOrderId:"000017"`. Should they be treated as one order or two? What decides this?
 
-**Bài 5 — Leading zeros.** Mapping `"000017"` → number `17` có thể tạo lỗi gì trong đối soát?
+**Exercise 5 — Leading zeros.** What reconciliation bugs can occur when mapping `"000017"` → number `17`?
 
-**Bài 6 — Money.** Client gửi `unitPriceMinor:125000` và `currency:"VND"`. Tại sao domain cần `Money` chứ không chỉ `number`?
+**Exercise 6 — Money.** The client sends `unitPriceMinor:125000` and `currency:"VND"`. Why does the domain need `Money` rather than just a `number`?
 
-**Bài 7 — Giá có thẩm quyền.** Giá client gửi thấp hơn catalog. Mapper có nên ghi thẳng giá đó vào đơn không?
+**Exercise 7 — Authoritative price.** The client submits a price lower than the catalog price. Should the mapper write that price straight into the order?
 
-**Bài 8 — int64.** External amount lên tới 9.007.199.254.740.993 minor units. Vì sao dùng JavaScript `number` có nguy cơ sai?
+**Exercise 8 — int64.** An external amount reaches 9,007,199,254,740,993 minor units. Why does using a JavaScript `number` risk inaccuracy?
 
-**Bài 9 — Date-only.** `requestedDeliveryDate:"2026-12-02"` có phải `2026-12-02T00:00:00Z` không?
+**Exercise 9 — Date-only.** Is `requestedDeliveryDate:"2026-12-02"` equal to `2026-12-02T00:00:00Z`?
 
-**Bài 10 — Timestamp.** `09:00+07:00` và `02:00Z` cùng ngày có phải cùng instant? Nếu sort theo instant, dùng so chuỗi nguyên văn có an toàn không?
+**Exercise 10 — Timestamp.** Do `09:00+07:00` and `02:00Z` on the same date represent the same instant? If sorting by instant, is raw string comparison safe?
 
-**Bài 11 — Enum mới.** ERP thêm `partially_allocated`. Mapper có default sang `Confirmed` để tránh lỗi không?
+**Exercise 11 — New enum.** The ERP adds `partially_allocated`. Should the mapper default to `Confirmed` to avoid errors?
 
-**Bài 12 — Null vs absent.** Với `application/merge-patch+json`, thiếu `deliveryNote` và `"deliveryNote":null` thường khác gì?
+**Exercise 12 — Null vs absent.** Under `application/merge-patch+json`, how do an omitted `deliveryNote` and `"deliveryNote":null` usually differ?
 
-**Bài 13 — PUT/PATCH.** Dùng một generic partial mapper cho cả PUT và PATCH mà không nêu semantics có an toàn không?
+**Exercise 13 — PUT/PATCH.** Is it safe to reuse one generic partial mapper for both PUT and PATCH without documenting semantics?
 
-**Bài 14 — Mass assignment.** Request JSON chứa `status:"fulfilled"` dù người dùng chỉ được tạo đơn. Rủi ro và phòng vệ?
+**Exercise 14 — Mass assignment.** The JSON request includes `status:"fulfilled"` even though the user is only creating an order. What are the risks and defenses?
 
-**Bài 15 — Response leak.** Controller serialize toàn `OrderAggregate` có `internalRiskScore`. Cần làm gì?
+**Exercise 15 — Response leak.** A controller serializes the entire `OrderAggregate` containing `internalRiskScore`. What should be done?
 
-**Bài 16 — HTTP error.** DB unique constraint ném `ConstraintViolation(orders_tenant_ref_key)`. Có nên trả nguyên lỗi đó cho client?
+**Exercise 16 — HTTP error.** A DB unique constraint throws `ConstraintViolation(orders_tenant_ref_key)`. Should that raw error be returned to the client?
 
-**Bài 17 — Error taxonomy.** Vì sao `CustomerNotFound`, `CustomerResolverTimeout` và `CustomerUnauthorized` không nên cùng được map thành `null`?
+**Exercise 17 — Error taxonomy.** Why shouldn't `CustomerNotFound`, `CustomerResolverTimeout`, and `CustomerUnauthorized` all be mapped to `null`?
 
-**Bài 18 — Retry.** Client POST tạo order, server commit thành công nhưng trả response bị mất. Client nên tạo `Idempotency-Key` mới hay giữ key cũ?
+**Exercise 18 — Retry.** A client POSTs an order, the server commits successfully, but the response is lost. Should the client generate a new `Idempotency-Key` or keep the old key?
 
-**Bài 19 — Hai keys.** Cùng externalOrderId được gửi với hai idempotency keys khác nhau. Idempotency theo key đã đủ bảo vệ business uniqueness chưa?
+**Exercise 19 — Two keys.** The same `externalOrderId` is sent with two different idempotency keys. Is key-based idempotency alone enough to protect business uniqueness?
 
-**Bài 20 — Outbox.** DB đã commit nhưng publish event sang WMS thất bại. Transactional Outbox giúp gì? Nó có cam kết exactly-once end-to-end không?
+**Exercise 20 — Outbox.** The DB commits, but publishing the event to the WMS fails. How does Transactional Outbox help? Does it guarantee end-to-end exactly-once?
 
-**Bài 21 — Fact và command.** Nhận event `shipment.dispatched` từ WMS, có nên dịch thẳng thành command `DispatchShipment` để gọi WMS thêm lần nữa không?
+**Exercise 21 — Fact vs command.** Upon receiving `shipment.dispatched` from the WMS, should it be translated straight into a `DispatchShipment` command calling the WMS again?
 
-**Bài 22 — HTTP 200.** WMS trả `HTTP 200` cho `GET /shipments/SHP-1` với body `status:"failed"`. Hành động shipment có thành công không?
+**Exercise 22 — HTTP 200.** The WMS returns `HTTP 200` for `GET /shipments/SHP-1` with body `status:"failed"`. Did the shipment action succeed?
 
-**Bài 23 — V1/V2.** Domain đổi tên enum nội bộ từ `Confirmed` sang `ReadyToShip`. Có bắt buộc đổi `status` public v1 không?
+**Exercise 23 — V1/V2.** The domain renames an internal enum from `Confirmed` to `ReadyToShip`. Must public v1 `status` change?
 
-**Bài 24 — Public compatibility.** V2 đổi từ integer `totalMinor` sang string `total.amount`. Vì sao không nên âm thầm thay shape trên v1?
+**Exercise 24 — Public compatibility.** V2 changes integer `totalMinor` to string `total.amount`. Why shouldn't the shape be silently altered on v1?
 
-**Bài 25 — Query cost.** Mapping 1.000 orders, mỗi row gọi Customer Service lấy tên. Hiệu năng có thể gặp vấn đề gì?
+**Exercise 25 — Query cost.** Mapping 1,000 orders, calling Customer Service per row to get the name. What performance problems can arise?
 
-**Bài 26 — Cursor.** Tại sao mapper chuyển `nextCursor` thành một string opaque không tự bảo đảm không mất/lặp records khi bảng thay đổi?
+**Exercise 26 — Cursor.** Why does a mapper converting `nextCursor` into an opaque string not automatically prevent missing/duplicate records while the table changes?
 
-**Bài 27 — CDC.** Consumer test với mock đọc đúng `id/status`. Đã chứng minh provider thật giữ authorization và transaction chưa?
+**Exercise 27 — CDC.** A consumer test with a mock reads `id/status` properly. Does that prove the real provider enforces authorization and transactions?
 
-**Bài 28 — Cache mapping.** Resolver cache key chỉ dùng `externalCustomerCode`, không dùng tenant. Rủi ro?
+**Exercise 28 — Cache mapping.** A resolver cache key uses only `externalCustomerCode`, without tenant. What is the risk?
 
-**Bài 29 — Timeout.** Gọi ERP bị connection reset sau khi gửi body. Có nên map thành “ERP từ chối yêu cầu” chắc chắn không?
+**Exercise 29 — Timeout.** Calling the ERP encounters a connection reset after sending the body. Should it be mapped to a definitive "ERP rejected request"?
 
-**Bài 30 — Event dedup.** Outbox publisher phát lại cùng `order.created` sau mất ACK. Consumer WMS cần làm gì?
+**Exercise 30 — Event dedup.** An outbox publisher resends the same `order.created` after losing an ACK. What must the WMS consumer do?
 
-**Bài 31 — Audit.** `requestId` và `idempotencyKey` có cùng chức năng không? Tại sao nên phân biệt?
+**Exercise 31 — Audit.** Do `requestId` and `idempotencyKey` serve the same function? Why distinguish them?
 
-**Bài 32 — Chọn kiến trúc.** Một service nội bộ và domain có fields giống nhau; một ERP legacy có mã trạng thái khác biệt và thường timeout. Cả hai có cần ACL phức tạp như nhau không?
+**Exercise 32 — Architecture choice.** One internal service shares fields with the domain; a legacy ERP has distinct status codes and frequent timeouts. Do both require equally complex ACLs?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Theo thứ tự: external DTO, application command, domain aggregate và persistence record. Chúng khác owner/lifecycle/validation/schema và thay đổi độc lập; một class duy nhất làm các ranh giới bị coupling.
-2. Không. `accepted` có thể chưa giữ hàng hoặc chưa hoàn thành business postcondition của Confirmed. Cần review semantics, state machine và có thể đưa qua workflow/ACL riêng.
-3. Tenant A từ trusted authentication context; không tin `tenantId` của caller. Còn phải kiểm quyền operation/resource, không chỉ lấy đúng ID.
-4. Có thể là hai đơn nếu business uniqueness được scope theo `(tenant, source, externalRef)`. Hợp đồng và data ownership quyết định.
-5. Mất định danh opaque, nhầm hai references, lỗi lookup/uniqueness và reconciliation; phải giữ nguyên string.
-6. `Money` gắn số lượng với currency/units/precision/rounding; number trần có thể bị coi sai tiền hoặc trộn currency.
-7. Không tự động. Cần chính sách owner giá, đối chiếu hoặc từ chối discrepancy; không cho caller thay giá có thẩm quyền bằng DTO tùy ý.
-8. Vượt `Number.MAX_SAFE_INTEGER`, JS `number` không biểu diễn mọi integer chính xác. Cần wire contract string/precise codec và bigint/decimal bên trong.
-9. Không. Đó là local date chưa có time zone; gán UTC midnight có thể làm lệch ngày/ý nghĩa giao hàng.
-10. Cùng instant. So lexical chuỗi có offsets khác có thể sai; cần chuẩn hóa/so temporal instant.
-11. Không. Unknown status phải có handling tường minh (reject/quarantine/versioning) và review workflow, tránh biến trạng thái chưa biết thành success.
-12. Field thiếu thường là “giữ nguyên”, `null` là “xóa member” theo JSON Merge Patch; phải giữ khác biệt ở patch mapper.
-13. Không. PUT và PATCH có HTTP semantics/format riêng, cần public contract và validation tương ứng.
-14. Caller có thể ép server-owned state. Dùng request DTO allowlist, reject fields ngoài hợp đồng theo policy, auth và domain invariants.
-15. Dùng outbound presenter/response DTO chủ động chọn fields theo principal/resource scope, không serialize aggregate raw.
-16. Không. Dịch thành domain/app duplicate outcome rồi `409 + stable code` theo contract; lọc SQL/internal details.
-17. Ba điều kiện dẫn tới recovery khác nhau: absent, unavailable và denied; gom thành null gây tạo trùng hoặc rò/chặn sai.
-18. Giữ cùng logical idempotency key theo scope/TTL, truy vấn operation nếu cần; không tự tạo key mới vì mất ACK.
-19. Chưa. Cần unique business constraint `(tenant, source, externalRef)` và concurrency protection.
-20. Ghi Order + OutboxEvent trong transaction nội bộ giúp tránh bỏ quên event khi publish fail; dispatcher retry. Không tự bảo đảm exactly-once delivery/processing end-to-end.
-21. Không. `shipment.dispatched` là fact đã xảy ra; domain nên record fact/transition có idempotency, không gửi thêm lệnh dispatch.
-22. Không nhất thiết. HTTP GET thành công, nhưng business status là failed. Cần đọc đúng response contract.
-23. Không nhất thiết nếu external semantics vẫn giữ được. Outbound mapper bảo vệ v1; nếu postcondition đổi thật, cần version/migration.
-24. Clients v1 đang parse integer; đổi type/shape là breaking, cần v2 hoặc opt-in migration với tests.
-25. N+1 downstream calls, tăng latency/traffic/quota, timeout; nên batch/prefetch ở application query service rồi map thuần.
-26. Mapper không kiểm DB snapshot/ordering; cursor còn phụ thuộc consistent query, sort key và dataset mutations. Cần data consistency protocol/reconciliation.
-27. Chưa. Mock test shape/request, provider integration/security/transaction tests mới kiểm behavior thực.
-28. Hai tenants có cùng external code bị resolve sang customer của nhau, nguy cơ sai đơn và lộ dữ liệu. Cache key phải scope theo tenant/source, có invalidation.
-29. Không. Outcome có thể đã commit. Cần OutcomeUnknown, operation lookup/retry theo idempotency và đối soát.
-30. Dedupe theo event ID/aggregate version, lưu processed record đủ bền và bảo vệ business action không bị lặp.
-31. Không. Request ID mô tả một HTTP attempt; idempotency key mô tả logical operation qua nhiều attempts. Dùng lẫn làm mất dedup hoặc trace.
-32. Không. Ranh giới đơn giản có thể dùng pure DTO mapper; ERP legacy khác semantics cần resolver, ACL, retry/reconciliation và versioning. Độ phức tạp theo rủi ro chứ không theo nhãn kiến trúc.
+1. In order: external DTO, application command, domain aggregate, and persistence record. They have different owners, lifecycles, validations, and schemas and change independently; one single class couples all boundaries together.
+2. No. `accepted` may not yet have reserved inventory or satisfied the business postconditions of Confirmed. Review semantics, state machines, and potentially route through a separate workflow/ACL.
+3. Tenant A from the trusted authentication context; never trust caller-declared `tenantId`. Operation/resource permissions must still be checked, not just picking the right ID.
+4. They can be two orders if business uniqueness is scoped by `(tenant, source, externalRef)`. Contracts and data ownership determine this.
+5. Loss of opaque identity, conflating two references, lookup/uniqueness bugs, and reconciliation errors; preserve as a string.
+6. `Money` binds quantity with currency/units/precision/rounding; a bare number risks misinterpreting currency or mixing currencies.
+7. Not automatically. Apply pricing ownership policy, reconcile, or reject discrepancies; never let callers overwrite authoritative prices via arbitrary DTOs.
+8. Exceeding `Number.MAX_SAFE_INTEGER`, JS `number` cannot represent every integer accurately. Requires a string/precise wire contract and internal bigint/decimal handling.
+9. No. It is a local date with no timezone; assigning UTC midnight can shift the delivery date and meaning.
+10. Same instant. Lexical comparison of strings with differing offsets can be wrong; normalize/compare as temporal instants.
+11. No. Unknown statuses require explicit handling (reject/quarantine/versioning) and workflow review, avoiding turning unknown states into success.
+12. Missing field usually means "leave unchanged," while `null` means "delete member" under JSON Merge Patch; preserve the difference in the patch mapper.
+13. No. PUT and PATCH have distinct HTTP semantics/formats requiring corresponding public contracts and validation.
+14. Callers could force server-owned states. Use allowlisted request DTOs, reject out-of-contract fields per policy, auth, and domain invariants.
+15. Use an outbound presenter/response DTO actively selecting fields per principal/resource scope; never serialize raw aggregates.
+16. No. Translate into a domain/app duplicate outcome, then `409 + stable code` per contract; strip SQL/internal details.
+17. These three conditions require different recovery paths: absent, unavailable, and denied; collapsing into null causes duplicate creation or improper leaks/blocks.
+18. Keep the same logical idempotency key per scope/TTL, and query the operation if needed; never generate a new key because of a lost ACK.
+19. Not sufficient. Requires a `(tenant, source, externalRef)` unique business constraint and concurrency protection.
+20. Writing `Order + OutboxEvent` in a local transaction prevents dropping events on publish failure; a dispatcher retries. It does not automatically guarantee end-to-end exactly-once delivery/processing.
+21. No. `shipment.dispatched` is an already-occurred fact; the domain should idempotently record the fact/transition, not emit another dispatch command.
+22. Not necessarily. The HTTP GET succeeded, but the business status is failed. Read the response contract properly.
+23. Not necessarily if external semantics still hold. The outbound mapper protects v1; if postconditions genuinely change, versioning/migration is needed.
+24. V1 clients parse integers; changing types/shapes is breaking and requires v2 or an opt-in migration with tests.
+25. N+1 downstream calls, increased latency/traffic/quota usage, and timeouts; batch/prefetch in the application query service, then run a pure mapper.
+26. The mapper does not control DB snapshots/ordering; cursors also rely on consistent queries, sort keys, and dataset mutations. Data consistency protocols/reconciliation are needed.
+27. No. Mocks test shapes/requests; provider integration, security, and transaction tests verify real behavior.
+28. Two tenants sharing an external code get resolved to each other's customers, risking wrong orders and data leaks. Cache keys must be scoped by tenant/source with invalidation.
+29. No. The outcome may have committed. Use `OutcomeUnknown`, operation lookup/retry per idempotency, and reconciliation.
+30. Deduplicate by event ID/aggregate version, persist processed records durably, and guard the business action against repetition.
+31. No. Request ID tracks a single HTTP attempt; idempotency key tracks a logical operation across retries. Mixing them breaks deduplication or tracing.
+32. No. Simple boundaries can use pure DTO mappers; legacy ERPs with semantic gaps require resolvers, ACLs, retries/reconciliation, and versioning. Complexity follows risk, not architectural labels.
 
 </details>
 
-## 34. Checklist đánh giá lớp chuyển đổi trước khi phát hành
+## 34. Pre-Release Checklist for Evaluating a Translation Layer
 
-1. **Ngữ cảnh:** Đã xác định rõ hai bên thuộc bounded contexts nào và đâu là public API boundary?
-2. **Contract:** Request/response/status/headers/media types và các tính chất tương thích đã được công bố?
-3. **Ownership:** Mỗi field có owner/source of truth; không tin giá, trạng thái hoặc quyền do caller tự khai?
-4. **Inbound validation:** Parse, schema, length/depth/size, enum và unknown fields được kiểm trước use case?
-5. **Trusted identity:** Tenant/principal/scope đến từ authentication context, không từ JSON body/headers không tin?
-6. **Authorization:** Có object/field-level permissions và data-access tenant isolation ở nơi có thẩm quyền?
-7. **Identifiers:** External ID và internal ID được tách, uniqueness có scope, leading zeros được giữ?
-8. **Customer/reference resolution:** Có quy tắc resolve, invalidation, missing/unavailable/denied phân biệt?
-9. **Money:** Currency, minor/major units, precision, overflow, rounding và giá có thẩm quyền rõ?
-10. **Time:** Date-only, local time, instant, timezone/offset, precision và timestamp authority rõ?
-11. **Enums:** Unknown values không tự default thành business success; mappings có business review?
-12. **PATCH semantics:** Missing/null/clear và JSON Merge Patch/JSON Patch/PUT được phân biệt?
-13. **Commands:** Application command mang ý định và trusted context, không mang raw HTTP/ORM semantics?
-14. **Domain invariants:** State transitions, validations có tính transaction và business source of truth?
-15. **Errors:** Domain outcomes được map thành HTTP codes/Problem Details ổn định, không lộ internal exceptions?
-16. **Success:** `201` nghĩa resource đã tạo, `202` nghĩa accepted để xử lý; postcondition đúng?
-17. **Response projection:** Chỉ trả fields được phép và đúng version, không serialize domain entity trực tiếp?
-18. **Idempotency:** Logical operation key có scope/fingerprint/TTL, replay và concurrent requests được xử lý?
-19. **Business uniqueness:** DB constraints/transaction ngăn duplicate khi keys khác nhau?
-20. **Downstream failure:** Timeout/lost ACK được giữ là outcome unknown khi không có bằng chứng chắc chắn?
-21. **Retry policy:** Có budget/backoff/circuit breaker, không retry mù operations có side effects?
-22. **Outbox/event:** Domain event và integration event tách, DB/event dual-write được xử lý?
-23. **External messages:** Fact/command, event ordering, dedup, schema versions và WMS/ERP ACL rõ?
-24. **Consistency:** Khi dữ liệu thay đổi hoặc eventual consistency, API có hứa đúng điều mình kiểm được?
-25. **Pagination:** Sort/filter/tenant/cursor bound đúng, stable ordering và page completion rõ?
-26. **Cache:** Không dùng cached external mappings/responses vượt tenant, TTL/validation theo policy?
-27. **Performance:** Mapping có N+1 I/O, unbounded memory, object expansion hoặc slow streaming không?
-28. **Versioning:** DTOs/presenters v1/v2 độc lập, không lôi API version flags vào khắp domain?
-29. **Testability:** Pure mappers, application use cases, HTTP contracts, DB/concurrency/security và end-to-end faults đều có nơi test?
-30. **Observability:** Mapping version/source, correlation, operation state, audit và reconciliation có đủ điều tra?
-31. **Privacy:** Logs, errors, events, external references và response fields không lộ secrets/PII ngoài quyền?
-32. **Unknown mappings:** Không silently coerce dữ liệu không hiểu; có reject/quarantine/recovery?
-33. **Compatibility:** Có consumer-driven contract, OpenAPI diff và kế hoạch deprecation/sunset khi cần?
-34. **Thiết kế vừa đủ:** Lớp chuyển đổi được chia theo trách nhiệm, không là “God Mapper”, cũng không tạo abstractions vô ích?
-35. **Xác minh business correctness:** Chạy kiểm thực tế trên trạng thái, side effects và data consistency, không chỉ JSON parse/HTTP 2xx?
+1. **Context:** Are both bounded contexts and the public API boundary clearly defined?
+2. **Contract:** Are request/response/status/headers/media types and compatibility properties published?
+3. **Ownership:** Does each field have an owner/source of truth; are caller-declared prices, statuses, and permissions untrusted?
+4. **Inbound validation:** Are parsing, schemas, lengths/depths/sizes, enums, and unknown fields checked before the use case?
+5. **Trusted identity:** Do tenant/principal/scopes come from authentication context rather than untrusted JSON bodies/headers?
+6. **Authorization:** Are object/field-level permissions and data-access tenant isolation enforced at authoritative boundaries?
+7. **Identifiers:** Are external IDs separated from internal IDs, uniqueness scoped, and leading zeros preserved?
+8. **Customer/reference resolution:** Are resolution rules, invalidation, and missing/unavailable/denied states distinguished?
+9. **Money:** Are currency, minor/major units, precision, overflow, rounding, and authoritative pricing clear?
+10. **Time:** Are date-only, local time, instant, timezone/offset, precision, and timestamp authority clear?
+11. **Enums:** Do unknown values avoid defaulting to business success; have mappings had business review?
+12. **PATCH semantics:** Are missing/null/clear and JSON Merge Patch/JSON Patch/PUT distinguished?
+13. **Commands:** Do application commands carry intent and trusted context without raw HTTP/ORM semantics?
+14. **Domain invariants:** Are state transitions and validations transactional and backed by business sources of truth?
+15. **Errors:** Are domain outcomes mapped to stable HTTP codes/Problem Details without leaking internal exceptions?
+16. **Success:** Does `201` mean resource created and `202` mean accepted for processing, with accurate postconditions?
+17. **Response projection:** Are only authorized, version-appropriate fields returned without directly serializing domain entities?
+18. **Idempotency:** Are logical operation keys scoped/fingerprinted/TTL-bound with replay and concurrent request handling?
+19. **Business uniqueness:** Do DB constraints/transactions prevent duplicates across different keys?
+20. **Downstream failures:** Are timeouts/lost ACKs kept as unknown outcomes when definitive proof is absent?
+21. **Retry policy:** Are budgets/backoff/circuit breakers configured without blindly retrying operations with side effects?
+22. **Outbox/events:** Are domain events separated from integration events, with DB/event dual-writes handled?
+23. **External messages:** Are fact/command, event ordering, dedup, schema versions, and WMS/ERP ACLs clear?
+24. **Consistency:** Under changing data or eventual consistency, does the API promise only what it can enforce?
+25. **Pagination:** Are sort/filter/tenant/cursor properly bounded with stable ordering and page completion?
+26. **Caching:** Are cached external mappings/responses isolated by tenant with policy-driven TTL/validation?
+27. **Performance:** Do mappings avoid N+1 I/O, unbounded memory, object expansion, or slow streaming?
+28. **Versioning:** Are v1/v2 DTOs/presenters independent without pulling API version flags into the domain?
+29. **Testability:** Are pure mappers, application use cases, HTTP contracts, DB/concurrency/security, and E2E faults tested?
+30. **Observability:** Are mapping versions/sources, correlation, operation states, audits, and reconciliation sufficient for investigation?
+31. **Privacy:** Do logs, errors, events, external references, and responses avoid leaking secrets/PII beyond permissions?
+32. **Unknown mappings:** Is unrecognized data never silently coerced, instead using reject/quarantine/recovery?
+33. **Compatibility:** Are consumer-driven contracts, OpenAPI diffs, and deprecation/sunset plans in place when needed?
+34. **Right-sized design:** Is the translation layer split by responsibility—neither a "God Mapper" nor useless abstractions?
+35. **Business correctness verification:** Do tests verify actual state, side effects, and data consistency rather than only JSON parsing/HTTP 2xx?
 
-## 35. Tài liệu tham khảo và những điểm cần ghi nhớ
+## 35. References and Key Takeaways
 
-- [Eric Evans — Domain-Driven Design](https://www.domainlanguage.com/ddd/): khái niệm bounded contexts, ubiquitous language và Anti-Corruption Layer. Đây là nguồn đọc nền tảng về modeling, không phải chuẩn HTTP.
-- [Martin Fowler — Anti-Corruption Layer](https://martinfowler.com/bliki/AntiCorruptionLayer.html): lý do dùng translation layer để bảo vệ domain model khi tích hợp hệ thống khác.
-- [Alistair Cockburn — Hexagonal Architecture](https://alistair.cockburn.us/hexagonal-architecture/): Ports and Adapters, giảm phụ thuộc domain vào UI/DB/transport.
-- [Chris Richardson — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox): xử lý dual-write database và message publishing, kèm giới hạn của at-least-once delivery.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, status, representation, authentication-related responses, conditional requests và nguyên tắc idempotent methods.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): thông báo lỗi có cấu trúc và application extensions.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): ý nghĩa `null` và thiếu field trong merge patch.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): các thao tác `add/remove/replace/move/copy/test` cho patch documents.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): cách PATCH biểu thị partial modifications theo patch document format.
-- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamp biểu thị time/offset; không thay thế business meaning của local date.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): contract requests/responses, schemas, headers, security schemes và versioned documentation.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): required/optional, nullable unions và constraints cho JSON payload validation.
-- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): Broken Object Level Authorization, unrestricted property access và resource consumption.
-- [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html): lý do không bind request trực tiếp vào domain/persistence models; allowlists và DTO design.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): authorization, validation, lỗi API, logging và headers.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): đọc mở rộng về nguồn dữ liệu có thẩm quyền, distributed failures, consistency, messages và reconciliation.
+- [Eric Evans — Domain-Driven Design](https://www.domainlanguage.com/ddd/): concepts of bounded contexts, ubiquitous language, and Anti-Corruption Layers. This is foundational reading on modeling, not an HTTP standard.
+- [Martin Fowler — Anti-Corruption Layer](https://martinfowler.com/bliki/AntiCorruptionLayer.html): rationale for using a translation layer to protect domain models when integrating external systems.
+- [Alistair Cockburn — Hexagonal Architecture](https://alistair.cockburn.us/hexagonal-architecture/): Ports and Adapters, decoupling the domain from UI/DB/transport.
+- [Chris Richardson — Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox): handling database and message-publishing dual writes, along with limits of at-least-once delivery.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, statuses, representations, authentication-related responses, conditional requests, and idempotent method principles.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error notifications and application extensions.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): semantics of `null` and missing fields in merge patches.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): `add/remove/replace/move/copy/test` operations for patch documents.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): how PATCH expresses partial modifications via patch document formats.
+- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamps expressing time/offset; never substitutes for the business meaning of local dates.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request/response contracts, schemas, headers, security schemes, and versioned documentation.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): required/optional, nullable unions, and constraints for JSON payload validation.
+- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): Broken Object Level Authorization, unrestricted property access, and resource consumption.
+- [OWASP Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html): why not to bind requests directly to domain/persistence models; allowlists and DTO design.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): authorization, validation, API errors, logging, and headers.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): further reading on authoritative data sources, distributed failures, consistency, messages, and reconciliation.
 
-**Điểm ghi nhớ:** Tại một **ranh giới nhiều hệ thống**, hợp đồng JSON/HTTP và mô hình domain thường khác nhau không chỉ về tên field mà cả **ngôn ngữ nghiệp vụ, quyền sở hữu, định danh, trạng thái, tiền, thời gian và cách phục hồi khi lỗi**. Lớp chuyển đổi đúng làm nhiệm vụ **hiểu và bảo vệ ý nghĩa**, chứ không chỉ copy dữ liệu:
+**Key takeaway:** At a **multi-system boundary**, JSON/HTTP contracts and domain models typically differ not only in field names, but also in **business language, ownership, identifiers, statuses, money, time, and failure recovery**. A proper translation layer serves to **understand and protect meaning**, not merely copy data:
 
-- **Inbound:** nhận đúng contract, xác thực/kiểm quyền, chuyển external DTO thành command có trusted context; chỉ resolve references và thực thi invariants ở tầng có đủ dữ liệu.
-- **Outbound:** chuyển domain outcome thành public representation/status/error đã cam kết, không làm lộ internals, giữ compatibility theo phiên bản.
-- **Giữa hệ thống:** dùng ACL/ports/adapters để bảo vệ bounded contexts; xử lý idempotency, unique references, outbox, retries, events và trạng thái không chắc chắn bằng workflows rõ.
-- **Khi tiến hóa:** thay DTO/mapping ở boundary nếu chỉ đổi representation; nếu thay business semantics thì phải review domain policy, contract version và migration. Không mặc định mapper có thể che mọi breaking change.
-- **Để tin cậy:** kiểm thử cả wire contract lẫn quyền, transaction, concurrency, mất ACK, eventual consistency và data completeness; quan sát mapping/reconciliation trong vận hành thật.
+- **Inbound:** accept the exact contract, authenticate/authorize, and convert external DTOs into commands with trusted context; resolve references and enforce invariants only in layers with sufficient data.
+- **Outbound:** translate domain outcomes into committed public representations/statuses/errors without leaking internals, preserving versioned compatibility.
+- **Between systems:** use ACLs/ports/adapters to protect bounded contexts; handle idempotency, unique references, outbox, retries, events, and uncertain states through explicit workflows.
+- **During evolution:** change DTOs/mappings at the boundary if only representation changes; if business semantics change, review domain policies, contract versions, and migrations. Never assume mappers can hide every breaking change.
+- **For reliability:** test not only wire contracts, but also permissions, transactions, concurrency, lost ACKs, eventual consistency, and data completeness; observe mappings/reconciliation in live operations.
 
-Một API tích hợp tốt **không buộc đối tác hiểu cấu trúc domain hoặc database của mình, cũng không buộc domain sống theo các mã trạng thái của đối tác**. Nó tạo một đường dịch có thể hiểu, có thể kiểm thử và có trách nhiệm giữa các hệ thống — đồng thời giữ đúng những điều đã hứa với consumer.
+A good integration API **neither forces partners to understand your domain or database structure, nor forces your domain to live by partner status codes**. It establishes an understandable, testable, and accountable translation path between systems—while upholding every promise made to consumers.

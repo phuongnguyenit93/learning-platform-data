@@ -1,35 +1,35 @@
-# Phân biệt cấu hình luồng với dữ liệu và trạng thái lúc chạy
+# Distinguishing Flow Configuration from Runtime Data and Runtime State
 
-Khi thiết kế một pipeline xử lý dữ liệu, có ba nhóm thông tin thường xuất hiện trong cùng một chương trình: **cấu hình luồng** quy định *pipeline phải làm gì*, **dữ liệu lúc chạy** là *những gì pipeline đang xử lý*, và **trạng thái lúc chạy** ghi nhớ *những gì đã xảy ra để xử lý tiếp cho đúng*. Nhầm lẫn các nhóm này dễ dẫn đến kết quả không tái lập, bản ghi bị cộng trùng, không khôi phục được sau lỗi hoặc thay đổi cấu hình làm hỏng kết quả đang tính dở.
+When designing a data processing pipeline, three categories of information routinely appear inside the same program: **flow configuration** specifies *what the pipeline must do*, **runtime data** is *what the pipeline is currently processing*, and **runtime state** remembers *what has already happened so subsequent processing remains accurate*. Confusing these categories easily leads to non-reproducible results, double-counted records, inability to recover from failures, or configuration changes corrupting in-flight calculations.
 
-Bài nằm trong chương **Thiết kế luồng** của module **DATA_PROCESSING**. Ta dùng ví dụ chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections và Stream API, rồi xét hệ quả khi vận hành theo batch, streaming hoặc phân tán. Những khái niệm **window, state, checkpoint, watermark, backpressure, replay** chỉ có thể dùng đúng khi xác định được thông tin nào thuộc về cấu hình, dữ liệu hay trạng thái.
+This lesson sits in the **Flow Design** chapter of the **DATA_PROCESSING** module. We use normalization, filtering, transformation, joining, grouping, and aggregation examples with Java Collections and the Stream API, then examine implications for batch, streaming, and distributed execution. Concepts like **window, state, checkpoint, watermark, backpressure, and replay** can only be applied properly once you distinguish what belongs to configuration, data, or state.
 
-## 1. Ba khái niệm, ba vai trò
+## 1. Three Concepts, Three Roles
 
-| Nhóm | Câu hỏi trả lời | Ví dụ | Ai tạo/cập nhật? | Vòng đời điển hình |
+| Category | Question Answered | Examples | Who Creates/Updates? | Typical Lifecycle |
 | --- | --- | --- | --- | --- |
-| **Cấu hình luồng** (*flow configuration/definition*) | **Xử lý theo quy tắc và cấu trúc nào?** | Các bước `normalize → filter → enrich → group → sum`; múi giờ báo cáo; kích thước cửa sổ; phiên bản luật tính; giới hạn số tác vụ đồng thời | Người thiết kế, cấu hình triển khai hoặc hệ điều phối; thay đổi qua quy trình quản lý phiên bản | Được nạp và cố định cho một phiên chạy hoặc phiên bản pipeline |
-| **Dữ liệu lúc chạy** (*runtime data*) | **Sự kiện/bản ghi cụ thể nào đang đi qua pipeline?** | Sự kiện `E-101`, số tiền `100000 VND`, `customerId=C1`, `eventTime=10:03`; bản ghi đã chuẩn hóa; kết quả join | Nguồn phát và các phép biến đổi sinh ra | Thay đổi theo từng bản ghi/lô; có thể lưu lại hoặc phát đi |
-| **Trạng thái lúc chạy** (*runtime state*) | **Pipeline cần nhớ điều gì từ những lần xử lý trước?** | Tổng tạm theo cửa sổ, tập `eventId` đã nhận, bản ghi chờ join, offset đã xử lý, watermark, tiến độ checkpoint | Engine/worker duy trì khi xử lý; có thể snapshot và khôi phục | Thay đổi theo sự kiện, bị giới hạn vòng đời và cần phục hồi khi có lỗi |
+| **Flow configuration** (*flow configuration/definition*) | **Under which rules and structure do we process?** | Steps `normalize → filter → enrich → group → sum`; reporting timezone; window size; rule version; concurrency limits | Designer, deployment config, or orchestrator; changed via version control | Loaded and fixed for a given run or pipeline version |
+| **Runtime data** | **Which concrete event/record is flowing through the pipeline?** | Event `E-101`, amount `100000 VND`, `customerId=C1`, `eventTime=10:03`; normalized records; join results | Emitted by sources and produced by transformations | Changes per record/batch; can be stored or emitted |
+| **Runtime state** | **What must the pipeline remember from prior processing?** | Running window totals, seen `eventId` set, records awaiting join, processed offsets, watermarks, checkpoint progress | Maintained by engine/workers during processing; snapshotted and restored | Evolves with events, bounded in lifetime, and must recover on failure |
 
-Một **cấu hình** có thể chứa giá trị như `windowSize=5 phút`; một **bản ghi** chứa `eventTime=10:03`; còn **trạng thái** có thể chứa `total[(10:00, VIP)] = 350000`. Ba giá trị ấy có quan hệ nhân quả nhưng khác nhau về vai trò và cách quản lý.
+A **configuration** may hold `windowSize=5 minutes`; a **record** holds `eventTime=10:03`; and **state** may hold `total[(10:00, VIP)] = 350000`. These three values are causally linked, yet differ in role and management.
 
 ```mermaid
 flowchart TB
-    C["Cấu hình luồng v3: các bước, quy tắc, cửa sổ"] -. "chi phối" .-> P["Pipeline: nhận → chuẩn hóa → lọc → join → tổng hợp"]
-    D["Dữ liệu: sự kiện đơn hàng liên tục"] --> P
-    R[("Trạng thái: ID đã thấy, tổng cửa sổ, offset")] <--> P
-    P --> O["Kết quả: doanh thu theo nhóm"]
-    R -. "snapshot / khôi phục" .-> K[("Checkpoint")]
+    C["Flow configuration v3: steps, rules, windows"] -. "governs" .-> P["Pipeline: ingest → normalize → filter → join → aggregate"]
+    D["Data: continuous order events"] --> P
+    R[("State: seen IDs, window totals, offsets")] <--> P
+    P --> O["Output: revenue by group"]
+    R -. "snapshot / restore" .-> K[("Checkpoint")]
 ```
 
-**Điểm cốt lõi:** cùng một cấu hình có thể xử lý hàng triệu bản ghi; mỗi bản ghi đi qua các bước để tạo dữ liệu mới; trạng thái tổng hợp ghi nhớ kết quả tích lũy giữa các bản ghi. Một thành phần hạ tầng có thể chứa cả ba loại, nhưng cách **lưu, thay đổi và kiểm chứng** chúng vẫn cần tách rõ.
+**Core point:** the same configuration can process millions of records; each record passes through steps to produce new data; aggregate state remembers accumulated values across records. One piece of infrastructure might store all three, yet how we **store, modify, and verify** them must stay separate.
 
-## 2. Cấu hình luồng: bản thiết kế các phép xử lý
+## 2. Flow Configuration: The Processing Blueprint
 
-Cấu hình mô tả **cấu trúc xử lý** và những lựa chọn có chủ đích của người thiết kế. Một flow có thể được khai báo bằng file YAML, JSON, mã Java, builder API, giao diện kéo thả hoặc kết hợp các hình thức đó. Hình thức lưu không quyết định bản chất; một object Java bất biến cũng có thể đại diện cho cấu hình.
+Configuration describes the **processing structure** and the designer's deliberate choices. A flow can be declared using YAML, JSON, Java code, a builder API, a drag-and-drop UI, or a combination of these. Storage format does not dictate nature; an immutable Java object can also represent configuration.
 
-Một ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 flowId: paid-revenue-by-segment
@@ -59,36 +59,36 @@ output:
   writeMode: upsert
 ```
 
-Đây là **bản mô tả thiết kế**, chưa phải chương trình streaming hoàn chỉnh. Engine thực tế phải hiểu và triển khai các bước, cơ chế giữ state, watermark, checkpoint và giới hạn tải. `allowedLateness` là **quy tắc cho phép trễ**; watermark hiện tại là **trạng thái quan sát**. `maxInFlight` là **giới hạn được cấu hình**; số phần tử đang chờ hiện tại là **số đo trạng thái vận hành**.
+This is a **design specification**, not a complete streaming program. An actual engine must interpret and implement the steps, state management, watermarks, checkpoints, and load limits. `allowedLateness` is a **configured lateness rule**; the current watermark is **observed state**. `maxInFlight` is a **configured limit**; the current number of waiting items is an **operational runtime metric**.
 
-### 2.1. Những gì nên nằm trong cấu hình
+### 2.1. What Belongs in Configuration
 
-- **Định tuyến và topology:** nguồn, đích, thứ tự bước, nhánh phân luồng lỗi, tên của các phép biến đổi và sơ đồ phụ thuộc.
-- **Quy tắc nghiệp vụ:** trạng thái nào được tính, cách định nghĩa doanh thu, đơn vị tiền, khóa join/khóa nhóm, phiên bản chỉ số.
-- **Quy tắc thời gian:** múi giờ báo cáo, kiểu cửa sổ, kích thước cửa sổ, chính sách watermark và khoảng cho phép đến muộn.
-- **Ràng buộc vận hành:** số worker hoặc tác vụ, giới hạn đồng thời/buffer, chính sách retry, thời gian giữ state, chu kỳ checkpoint và ngưỡng cảnh báo.
-- **Phiên bản và tham chiếu:** phiên bản schema, mã quy tắc, phiên bản snapshot của bảng tra cứu và nơi lưu kết quả.
+- **Routing and topology:** sources, sinks, step order, error routing branches, transformation names, and dependency graph.
+- **Business rules:** which statuses count, revenue definition, currency unit, join/grouping keys, metric version.
+- **Time rules:** reporting timezone, window type, window size, watermark policy, and allowed lateness interval.
+- **Operational bounds:** worker or task counts, concurrency/buffer limits, retry policies, state retention duration, checkpoint intervals, and alert thresholds.
+- **Versions and references:** schema version, rule ID, lookup table snapshot version, and output destination.
 
-Tốt nhất một phiên xử lý có **định danh cấu hình và phiên bản rõ ràng**. Khi cần tái tính một lô cũ, phải biết đã dùng rule nào, múi giờ nào và dữ liệu tham chiếu phiên bản nào. Chỉ biết “chạy code mới nhất” là không đủ nếu luật tính đã đổi.
+Ideally, every processing run has an **explicit configuration ID and version**. When recomputing an older batch, you must know which rules, timezone, and reference data version were applied. Knowing only "ran the latest code" is insufficient if calculation rules have changed.
 
-### 2.2. Cấu hình không phải nơi nhét dữ liệu đang thay đổi
+### 2.2. Configuration Is Not Where Changing Data Belongs
 
-Các giá trị sau thường **không thuộc cấu hình luồng**:
+The following values generally **do not belong in flow configuration**:
 
-| Giá trị | Phân loại phù hợp | Lý do |
+| Value | Proper Classification | Reason |
 | --- | --- | --- |
-| `eventId = E-101` trong thông điệp đến | Dữ liệu đầu vào | Khác nhau theo từng sự kiện |
-| `amountVnd = 100000` của một đơn hàng | Dữ liệu đầu vào | Là nội dung nghiệp vụ được xử lý |
-| Tổng doanh thu đang tích lũy cho cửa sổ 10:00 | Trạng thái lúc chạy | Thay đổi sau từng sự kiện |
-| Offset broker đã xử lý đến 8217 | Trạng thái tiến độ | Phụ thuộc phiên chạy và partition |
-| `currentQueueDepth = 850` | Quan sát vận hành ở thời điểm hiện tại | Biến động theo tải; có thể xuất ra metric |
-| Bảng khách hàng có 500.000 hàng | **Dữ liệu tham chiếu** | Là dữ liệu để join; cấu hình có thể trỏ đến **phiên bản** của nó |
+| `eventId = E-101` in incoming message | Input data | Varies per event |
+| `amountVnd = 100000` of an order | Input data | Business payload being processed |
+| Accumulated revenue for the 10:00 window | Runtime state | Changes after each event |
+| Processed broker offset up to 8217 | Progress state | Depends on run and partition |
+| `currentQueueDepth = 850` | Current runtime observation | Fluctuates with load; can be exported as a metric |
+| Customer table with 500,000 rows | **Reference data** | Data used for joining; configuration can point to its **version** |
 
-Ví dụ `customerSegmentSnapshot=customers-2026-11-28` trong YAML là **tham chiếu cấu hình**; hàng `{customerId: C1, segment: VIP}` bên trong snapshot lại là **dữ liệu tham chiếu**. Không nên hiểu mọi dữ liệu được load khi khởi động là cấu hình. Một bảng tra cứu lớn vẫn là dữ liệu, dù được cache trong bộ nhớ để join nhanh.
+For instance, `customerSegmentSnapshot=customers-2026-11-28` in YAML is a **configuration reference**; the row `{customerId: C1, segment: VIP}` inside that snapshot is **reference data**. Do not treat every dataset loaded at startup as configuration. A large lookup table remains data even when cached in memory for fast joins.
 
-## 3. Dữ liệu lúc chạy: mỗi bản ghi mang nội dung nghiệp vụ
+## 3. Runtime Data: Each Record Carries Business Content
 
-Dữ liệu lúc chạy là phần đi vào, di chuyển giữa các bước và rời khỏi luồng. Ví dụ nguồn phát sự kiện thanh toán:
+Runtime data is what enters, moves between steps, and leaves the flow. Example payment event source:
 
 ```json
 {
@@ -100,9 +100,9 @@ Dữ liệu lúc chạy là phần đi vào, di chuyển giữa các bước và
 }
 ```
 
-Luồng **chuẩn hóa** có thể tạo một object mới với `status=PAID`, `amountVnd=BigDecimal(100000)` và `eventTime` được parse thành `Instant`. Sau **join**, object có thể được bổ sung `segment=VIP`. Sau **group/aggregate**, một hoặc nhiều bản ghi đầu vào góp vào một hàng tổng theo `(windowStart, segment)`.
+The **normalize** stage can produce a new object with `status=PAID`, `amountVnd=BigDecimal(100000)`, and `eventTime` parsed into an `Instant`. After **join**, the object gains `segment=VIP`. After **group/aggregate**, one or more input records contribute to a summary row keyed by `(windowStart, segment)`.
 
-Trong các bước này, dữ liệu có thể đổi **hình dạng** và **ý nghĩa**:
+Across these steps, data changes **shape** and **meaning**:
 
 ```text
 RawOrderEvent --normalize--> ParsedOrderEvent
@@ -112,11 +112,11 @@ EnrichedEvent --group-->   WindowContribution
 WindowContribution --sum--> WindowRevenue
 ```
 
-`RawOrderEvent` và `EnrichedEvent` đều là dữ liệu, không biến thành cấu hình chỉ vì chúng là object Java. **Tổng doanh thu cuối được phát ra** là dữ liệu đầu ra; **tổng đang giữ để chờ sự kiện tiếp theo** là trạng thái nội bộ. Đôi khi hai giá trị bằng nhau tại một thời điểm, nhưng vai trò và vòng đời khác nhau.
+Both `RawOrderEvent` and `EnrichedEvent` are data; they do not become configuration just because they are Java objects. The **final emitted total revenue** is output data; the **running sum kept while waiting for the next event** is internal state. Sometimes both hold the same numeric value at an instant, yet their roles and lifecycles differ.
 
-### 3.1. Tính bất biến của bản ghi giúp dễ truy vết
+### 3.1. Record Immutability Aids Traceability
 
-Trong Java, có thể dùng `record` để biểu diễn các giá trị dữ liệu, tạo object mới tại mỗi bước thay vì sửa đi sửa lại trường của cùng một object. Ví dụ:
+In Java, you can use `record`s to represent data values, creating a new object at each step rather than repeatedly mutating fields of one object. For example:
 
 ```java
 record RawOrder(String eventId, String amountText, String statusText) {}
@@ -129,89 +129,89 @@ ParsedOrder parsed = new ParsedOrder(
     raw.statusText().trim().toUpperCase(java.util.Locale.ROOT));
 ```
 
-`record` tạo một lớp giữ dữ liệu gọn và các trường tham chiếu là `final`; tuy nhiên **không tự bảo đảm bất biến sâu** nếu trường giữ `List` hoặc `Map` còn sửa được. Khi cần bất biến sâu, nên kiểm soát việc sao chép/phơi bày các collection. Dữ liệu được giữ trong `List` của một batch có thể hữu hạn; dữ liệu được nhận từ broker có thể đến liên tục. Cả hai vẫn là **dữ liệu lúc chạy**, dù cách nhận khác nhau.
+A `record` defines a concise data carrier with `final` field references; however, it **does not guarantee deep immutability** if a field holds a mutable `List` or `Map`. When deep immutability is needed, control copying and collection exposure. Data held in a batch `List` may be bounded; data received from a broker may arrive continuously. Both remain **runtime data** despite different ingestion mechanisms.
 
-### 3.2. Metadata đi kèm dữ liệu không nhất thiết là state
+### 3.2. Metadata Accompanying Data Is Not Necessarily State
 
-Một message có thể được đóng gói cùng `source`, `partition`, `offset`, `ingestedAt` và `schemaVersion`. Chúng là **metadata của lần nhận cụ thể**. Ngược lại, `lastCommittedOffset` do consumer lưu để biết khởi động lại từ đâu là **trạng thái tiến độ**. Phân biệt hai vai trò giúp tránh nhầm *offset nằm trong envelope* với *offset đã được xử lý an toàn*.
+A message may be wrapped with `source`, `partition`, `offset`, `ingestedAt`, and `schemaVersion`. These are **metadata of that specific delivery**. By contrast, `lastCommittedOffset` saved by the consumer to know where to resume is **progress state**. Separating these two roles prevents confusing *an offset inside an envelope* with *an offset safely processed*.
 
-## 4. Trạng thái lúc chạy: bộ nhớ logic của pipeline
+## 4. Runtime State: The Pipeline's Logical Memory
 
-Các phép chỉ dựa trên từng bản ghi như `map` hoặc `filter` có thể xử lý không cần nhớ bản ghi cũ. Nhưng **deduplication, group/aggregate tăng dần, join hai dòng dữ liệu hoặc phát kết quả theo cửa sổ** thường cần nhớ những gì đã đi qua. Đó là trạng thái lúc chạy.
+Per-record operations like `map` or `filter` can run without remembering past records. However, **deduplication, incremental grouping/aggregation, two-stream joins, and windowed emissions** usually require remembering what has passed through. That is runtime state.
 
-| Loại state | Ví dụ | Vì sao cần? | Khi nào được dọn? |
+| State Type | Example | Why Needed? | When Cleared? |
 | --- | --- | --- | --- |
-| **Deduplication state** | Tập `(sourceId, eventId)` đã xử lý | Một sự kiện được gửi lại không làm cộng thêm tiền | Theo cửa sổ chống trùng và thời hạn phát lại của nguồn |
-| **Aggregation state** | `sum[(10:00, VIP)] = 350000` | Cập nhật kết quả khi sự kiện mới đến | Sau khi cửa sổ đóng và hết thời hạn cập nhật trễ |
-| **Join state** | Sự kiện thanh toán đang chờ bản ghi khách hoặc bản ghi đối ứng | Ghép các sự kiện đến không đồng thời | Theo thời hạn chờ, TTL và quy tắc xử lý trường hợp thiếu |
-| **Progress state** | Offset/partition đã xử lý an toàn | Khôi phục từ vị trí phù hợp sau lỗi | Được cập nhật và checkpoint theo tiến độ |
-| **Time state** | Watermark, timer, cửa sổ chờ phát kết quả | Biết khi nào có thể đóng hoặc cập nhật cửa sổ | Theo tiến độ sự kiện và chính sách cho phép trễ |
-| **Operational state/metric** | Queue depth, in-flight requests, số lần retry đang chờ | Điều tiết tải, giám sát sức khỏe hệ thống | Thay đổi theo tải; không nhất thiết là state nghiệp vụ cần checkpoint |
+| **Deduplication state** | Set of processed `(sourceId, eventId)` | Replayed events do not add duplicate money | Based on dedup window and source replay horizon |
+| **Aggregation state** | `sum[(10:00, VIP)] = 350000` | Update totals as new events arrive | After window closes and allowed lateness expires |
+| **Join state** | Payment events waiting for customer or matching record | Pair events arriving asynchronously | Based on wait timeout, TTL, and missing-match rules |
+| **Progress state** | Safely processed offsets/partitions | Resume from the right position after failure | Updated and checkpointed with progress |
+| **Time state** | Watermark, timers, pending emission windows | Know when to close or update windows | Based on event progress and lateness policy |
+| **Operational state/metrics** | Queue depth, in-flight requests, pending retry count | Load throttling, system health monitoring | Varies with load; not necessarily checkpointed business state |
 
-**State không nhất thiết nằm trong RAM.** Một engine có thể giữ state trong bộ nhớ, trong kho key-value, trên đĩa hoặc hệ lưu trữ phân tán; snapshot của state được lưu bền vững để khôi phục. Ngược lại, dữ liệu thô được lưu trong database vẫn là **dữ liệu nguồn**, không tự trở thành trạng thái chỉ vì nó tồn tại trên đĩa.
+**State does not have to live in RAM.** An engine can keep state in memory, a key-value store, disk, or distributed storage; state snapshots are persisted durably for recovery. Conversely, raw data stored in a database remains **source data**—it does not become runtime state simply because it resides on disk.
 
-### 4.1. Một thay đổi ở cùng khóa nhóm làm state biến đổi thế nào?
+### 4.1. How Changes on the Same Group Key Evolve State
 
-Giả sử cấu hình dùng cửa sổ cố định 5 phút, chỉ tính `PAID` và join phân khúc `VIP`:
+Suppose configuration uses a 5-minute tumbling window, includes only `PAID`, and joins segment `VIP`:
 
-| Lượt nhận | Dữ liệu mới | Thao tác lên state | `total[(10:00, VIP)]` |
+| Delivery | New Data | Operation on State | `total[(10:00, VIP)]` |
 | --- | --- | --- | ---: |
-| 1 | `E-1`, 100.000, lúc 10:01 | Ghi `E-1` đã thấy, cộng 100.000 | 100.000 |
-| 2 | `E-2`, 200.000, lúc 10:03 | Ghi `E-2` đã thấy, cộng 200.000 | 300.000 |
-| 3 | Phát lại chính `E-2` | Nhận diện trùng, **không cộng** | 300.000 |
-| 4 | `E-3`, 50.000, lúc 10:04 | Ghi `E-3` đã thấy, cộng 50.000 | 350.000 |
+| 1 | `E-1`, 100,000, at 10:01 | Mark `E-1` seen, add 100,000 | 100,000 |
+| 2 | `E-2`, 200,000, at 10:03 | Mark `E-2` seen, add 200,000 | 300,000 |
+| 3 | Replay of `E-2` | Detect duplicate, **do not add** | 300,000 |
+| 4 | `E-3`, 50,000, at 10:04 | Mark `E-3` seen, add 50,000 | 350,000 |
 
-**Cấu hình cửa sổ 5 phút không đổi** sau bốn lượt. **Dữ liệu** khác nhau ở từng lượt. **Trạng thái** chuyển qua các giá trị 100.000 → 300.000 → 300.000 → 350.000. Nếu chỉ lưu định nghĩa flow mà mất `seenIds` và tổng đang tính, khởi động lại có thể cộng trùng hoặc mất phần tổng chưa ghi bền vững.
+**The 5-minute window configuration never changed** across all four deliveries. **Data** differed on each delivery. **State** transitioned through 100,000 → 300,000 → 300,000 → 350,000. If you save only the flow definition and lose `seenIds` plus running totals, a restart can double-count or lose unpersisted sums.
 
-### 4.2. Watermark, checkpoint và backpressure thuộc nhóm nào?
+### 4.2. Where Do Watermark, Checkpoint, and Backpressure Belong?
 
-Phân biệt **quy tắc cấu hình** với **giá trị hiện hành**:
+Distinguish **configured rules** from **current runtime values**:
 
-| Cặp khái niệm | Cấu hình luồng | Trạng thái/quan sát khi chạy |
+| Concept Pair | Flow Configuration | Runtime State / Observation |
 | --- | --- | --- |
-| Window | `windowSize = PT5M`, `windowType = tumbling` | Tổng, số bản ghi và timer đang giữ cho từng window |
-| Late event | `allowedLateness = PT10M` | Watermark hiện tại; window còn được phép cập nhật hay không |
-| Checkpoint | `checkpointInterval = PT30S` | Checkpoint gần nhất đã hoàn tất, nội dung state/offset trong snapshot |
-| Backpressure | `maxInFlight = 1000`, giới hạn buffer | Hiện có 870 phần tử chờ, lag tăng, tốc độ xử lý thực tế |
-| Retry | `maxRetries = 3`, khoảng nghỉ giữa các lần thử | Bản ghi nào đang retry, đã thử bao nhiêu lần |
-| Partitioning | Chia state theo `customerId` hoặc `(windowStart, segment)` | Partition đang được worker nào sở hữu; trạng thái thực tế của từng khóa |
+| Window | `windowSize = PT5M`, `windowType = tumbling` | Current totals, record counts, and active timers per window |
+| Late event | `allowedLateness = PT10M` | Current watermark; whether a window can still be updated |
+| Checkpoint | `checkpointInterval = PT30S` | Latest completed checkpoint, state/offset contents inside snapshot |
+| Backpressure | `maxInFlight = 1000`, buffer limits | Currently 870 pending items, rising lag, actual throughput |
+| Retry | `maxRetries = 3`, backoff intervals | Which records are retrying and attempt counts |
+| Partitioning | Partition state by `customerId` or `(windowStart, segment)` | Which worker owns which partition; actual per-key state |
 
-Đối với hệ xử lý dữ liệu liên tục, **watermark là tiến độ ước lượng theo event time**, không phải dấu thời gian cấu hình cố định. Cách phát watermark là quy tắc; **watermark đang ở mốc nào** là trạng thái phát sinh từ dữ liệu đã quan sát và cơ chế của engine. Watermark tiến qua cuối cửa sổ không chứng minh tuyệt đối rằng sẽ không có sự kiện cũ, nên vẫn phải có chính sách cho sự kiện đến muộn.
+For continuous streaming systems, a **watermark is an estimate of event-time progress**, not a fixed configured timestamp. How watermarks are generated is a rule; **where the watermark currently stands** is state derived from observed data and engine mechanics. A watermark passing a window's end does not strictly prove no older events remain, so a late-event policy is still necessary.
 
-## 5. Vòng đời của cấu hình, dữ liệu và state
+## 5. Lifecycle of Configuration, Data, and State
 
-Một chu trình triển khai thường gồm các giai đoạn:
+A deployment lifecycle typically follows these stages:
 
 ```mermaid
 flowchart LR
-    A["Định nghĩa flow + phiên bản"] --> B["Kiểm tra cấu hình và schema"]
-    B --> C["Khởi động worker, tải reference data"]
-    C --> D["Nhận bản ghi và xử lý"]
-    D --> E["Cập nhật state / ghi kết quả"]
-    E --> F["Checkpoint state và tiến độ"]
+    A["Define flow + version"] --> B["Validate configuration and schema"]
+    B --> C["Start worker, load reference data"]
+    C --> D["Receive and process records"]
+    D --> E["Update state / write results"]
+    E --> F["Checkpoint state and progress"]
     F --> D
-    F -. "khôi phục sau lỗi" .-> C
+    F -. "recover after failure" .-> C
 ```
 
-1. **Thiết kế:** định nghĩa các bước, hợp đồng nguồn/đích, schema, quy tắc join, nhóm, window và cách xử lý lỗi. Cấu hình cần được kiểm tra trước khi chạy.
-2. **Khởi động:** nạp cấu hình theo phiên bản cụ thể và dữ liệu tham chiếu tương ứng; khởi tạo state rỗng hoặc khôi phục một snapshot tương thích.
-3. **Xử lý:** dữ liệu đầu vào đến, tạo dữ liệu trung gian rồi đọc/cập nhật state; phát bản ghi đầu ra khi thỏa quy tắc.
-4. **Ghi nhận tiến độ:** phối hợp checkpoint của state với vị trí đọc và hiệu ứng ghi đầu ra để phát lại không nhân đôi hoặc bỏ sót kết quả.
-5. **Dừng hoặc chuyển phiên bản:** bảo đảm có điểm khôi phục thích hợp; không dùng state cũ với một định nghĩa khóa/window mới khi chưa có kế hoạch tương thích hoặc chuyển đổi.
+1. **Design:** define steps, source/sink contracts, schemas, join/group/window rules, and error handling. Configuration must be validated before running.
+2. **Startup:** load configuration of a specific version along with matching reference data; initialize empty state or restore a compatible snapshot.
+3. **Processing:** incoming data creates intermediate data and reads/updates state; output records emit when rules trigger.
+4. **Progress tracking:** coordinate state checkpoints with read positions and sink write effects so replays neither duplicate nor drop results.
+5. **Stopping or upgrading versions:** ensure a clean recovery point; never apply old state to a changed key/window definition without a compatibility or migration plan.
 
-**Ví dụ về lỗi:** worker cộng `E-5` vào tổng trong RAM nhưng bị dừng trước checkpoint. Nếu nguồn cho phép phát lại, worker đọc lại `E-5` và tái lập state từ snapshot cũ. Việc phát lại đúng hay sai phụ thuộc vào **cách snapshot, offset và nơi ghi kết quả được phối hợp**. Việc có một `Set` nhận diện trùng trong RAM không đủ để cam kết chính xác một lần (*exactly-once effects*).
+**Failure example:** a worker adds `E-5` to an in-memory total then crashes before checkpointing. If the source supports replay, the worker re-reads `E-5` and rebuilds state from the prior snapshot. Whether replay succeeds depends on **how snapshots, offsets, and sink writes are coordinated**. Keeping a deduplication `Set` in RAM alone does not guarantee *exactly-once effects*.
 
-## 6. Java 17: tách FlowConfig, dữ liệu bản ghi và RuntimeState
+## 6. Java 17: Separating FlowConfig, Record Data, and RuntimeState
 
-Ví dụ tiếp theo mô phỏng một worker xử lý sự kiện thanh toán theo **ngày và cửa sổ 5 phút của giờ Việt Nam**, rồi tổng hợp số tiền theo phân khúc khách. Cùng cấu hình có thể xử lý nhiều bản ghi. Dữ liệu tham chiếu khách hàng là một snapshot riêng có ID, còn state ghi nhận `eventId`, tổng theo nhóm, các bộ đếm và vị trí đã xử lý trong lần chạy.
+The following example simulates a worker processing payment events by **Vietnam business day and 5-minute windows**, summing amounts by customer segment. The same configuration processes multiple records. Customer reference data is an immutable snapshot with an ID, while state tracks seen `eventId`s, group totals, counters, and the last processed position in the run.
 
-Các giả định để minh họa:
+Illustrative assumptions:
 
-- `eventId` duy nhất trong phạm vi nguồn; bản ghi gửi lại với cùng ID và nội dung đã chuẩn hóa là trùng hợp lệ, còn cùng ID nhưng nội dung khác bị cách ly.
-- `amountVnd` là số VND nguyên không âm, `eventTime` có UTC offset, `status` thuộc `PAID` hoặc `CANCELLED`. Chỉ `PAID` đóng góp vào tổng.
-- `segmentByCustomer` có tối đa một phân khúc cho mỗi `customerId`, được chốt trong phiên bản snapshot đã chọn. Không tìm thấy khách là lỗi cần cách ly.
-- Cửa sổ là các khoảng **cố định 5 phút** tính từ mốc Unix epoch; ngày báo cáo lấy theo `Asia/Ho_Chi_Minh`. Mỗi sự kiện đủ điều kiện thuộc đúng một cửa sổ.
-- Các offset tăng theo thứ tự nhận trong **một partition giả lập**. Code chỉ giữ state trong RAM; chưa thực hiện checkpoint hoặc khôi phục thật.
+- `eventId` is unique within the source; replayed records with the same ID and normalized content are valid duplicates, while same ID with different content is quarantined.
+- `amountVnd` is a non-negative integer VND amount, `eventTime` has a UTC offset, and `status` is `PAID` or `CANCELLED`. Only `PAID` contributes to totals.
+- `segmentByCustomer` has at most one segment per `customerId`, frozen in the selected snapshot version. Missing customers are quarantined as errors.
+- Windows are **fixed 5-minute** intervals aligned to the Unix epoch; reporting date uses `Asia/Ho_Chi_Minh`. Each eligible event belongs to exactly one window.
+- Offsets increment in arrival order within **a simulated partition**. Code keeps state in RAM only; real checkpointing and recovery are not implemented.
 
 ```java
 import java.math.BigDecimal;
@@ -230,7 +230,7 @@ import java.util.Objects;
 import java.util.TreeMap;
 
 public class FlowConfigDataStateDemo {
-    // 1. CẤU HÌNH: cố định cho một phiên chạy, quản lý theo version.
+    // 1. CONFIGURATION: fixed for a run, managed by version.
     record FlowConfig(String flowId, int version, ZoneId reportZone,
                       Duration windowSize, String includedStatus,
                       String customerSnapshotId) {
@@ -246,12 +246,12 @@ public class FlowConfigDataStateDemo {
                 throw new IllegalArgumentException("INVALID_FLOW_CONFIG");
             }
             if (!includedStatus.equals("PAID")) {
-                throw new IllegalArgumentException("Ví dụ chỉ tính PAID");
+                throw new IllegalArgumentException("Example only counts PAID");
             }
         }
     }
 
-    // Reference data là dữ liệu join, không phải runtime state của phép tổng.
+    // Reference data is join data, not runtime state of the summation.
     record CustomerSnapshot(String id, Map<String, String> segmentByCustomer) {
         CustomerSnapshot {
             Objects.requireNonNull(id);
@@ -259,7 +259,7 @@ public class FlowConfigDataStateDemo {
         }
     }
 
-    // 2. DỮ LIỆU: mỗi lần nhận mang một offset và sự kiện riêng.
+    // 2. DATA: each delivery carries its own offset and event.
     record RawEvent(String eventId, String customerId, String amountVnd,
                     String status, String eventTime) {}
     record Envelope(long offset, RawEvent data) {}
@@ -277,7 +277,7 @@ public class FlowConfigDataStateDemo {
         }
     }
 
-    // 3. STATE: biến đổi theo lượt nhận; đây chưa phải state bền vững.
+    // 3. STATE: evolves per delivery; not yet durable state.
     static final class RuntimeState {
         final Map<String, OrderEvent> seenEvents = new HashMap<>();
         final Map<GroupKey, BigDecimal> runningTotals = new TreeMap<>();
@@ -364,10 +364,10 @@ public class FlowConfigDataStateDemo {
         CustomerSnapshot customers = new CustomerSnapshot("customers-v7",
             Map.of("C1", "VIP", "C2", "NEW"));
         if (!config.customerSnapshotId().equals(customers.id())) {
-            throw new IllegalStateException("Sai phiên bản tham chiếu");
+            throw new IllegalStateException("Mismatched reference snapshot version");
         }
 
-        // Danh sách chỉ mô phỏng những lần nhận sự kiện liên tục.
+        // List merely simulates continuous event deliveries.
         List<Envelope> deliveries = List.of(
             new Envelope(100, new RawEvent("E1", "C1", "100000", "PAID",
                 "2026-11-28T10:01:00+07:00")),
@@ -378,19 +378,19 @@ public class FlowConfigDataStateDemo {
             new Envelope(103, new RawEvent("E4", "C1", "40000", "PAID",
                 "2026-11-28T10:07:00+07:00")),
             new Envelope(104, new RawEvent("E2", "C2", "60000", "paid",
-                "2026-11-28T10:02:00+07:00")), // gửi lại
+                "2026-11-28T10:02:00+07:00")), // replay
             new Envelope(105, new RawEvent("E5", "C9", "12000", "PAID",
-                "2026-11-28T10:04:00+07:00")), // thiếu tham chiếu
+                "2026-11-28T10:04:00+07:00")), // missing reference
             new Envelope(106, new RawEvent("E6", "C1", "-100", "PAID",
-                "2026-11-28T10:08:00+07:00")), // số tiền lỗi
+                "2026-11-28T10:08:00+07:00")), // invalid amount
             new Envelope(107, new RawEvent("E4", "C1", "43000", "PAID",
-                "2026-11-28T10:07:00+07:00"))  // ID trùng, payload khác
+                "2026-11-28T10:07:00+07:00"))  // duplicate ID, different payload
         );
 
         RuntimeState state = new RuntimeState();
         for (Envelope delivery : deliveries) {
             processOne(config, customers, delivery.data(), state);
-            // Đây là tiến độ xử lý trong RAM, CHƯA phải offset đã commit.
+            // In-memory processing progress, NOT yet a committed offset.
             state.lastHandledOffset = delivery.offset();
         }
 
@@ -406,7 +406,7 @@ public class FlowConfigDataStateDemo {
         int rejected = state.rejected.size();
         if (state.received != state.included + state.excluded
                 + state.duplicates + rejected) {
-            throw new IllegalStateException("Đối soát số lần nhận sai");
+            throw new IllegalStateException("Delivery reconciliation failed");
         }
         System.out.printf("flowVersion=%d snapshot=%s%n",
             config.version(), config.customerSnapshotId());
@@ -418,7 +418,7 @@ public class FlowConfigDataStateDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 2026-11-28 | 10:00 | NEW | 60000 VND
@@ -428,141 +428,141 @@ flowVersion=3 snapshot=customers-v7
 received=8 included=3 excluded=1 duplicates=1 rejected=3 lastOffset=107 total=200000
 ```
 
-Chương trình có ba ranh giới rõ ràng:
+The program exhibits three clean boundaries:
 
-- **`FlowConfig`** mô tả luật tính: version, múi giờ, cửa sổ, status được tính và snapshot tham chiếu. Object này **không thay đổi theo mỗi sự kiện**.
-- **`Envelope`/`RawEvent`/`OrderEvent`** là dữ liệu đầu vào và dữ liệu trung gian. Bản ghi `E4` mang số tiền 40.000 và thời điểm xảy ra 10:07, không phải một giá trị cấu hình.
-- **`RuntimeState`** giữ `seenEvents`, `runningTotals`, số đếm và `lastHandledOffset`. Sau khi nhận bản ghi, các giá trị này **được cập nhật**, và sẽ mất nếu chương trình tắt mà không có cơ chế lưu lại.
+- **`FlowConfig`** describes calculation rules: version, timezone, window, included status, and reference snapshot. This object **does not change per event**.
+- **`Envelope`/`RawEvent`/`OrderEvent`** are input and intermediate data. Record `E4` carries amount 40,000 and occurrence time 10:07, not a configuration value.
+- **`RuntimeState`** holds `seenEvents`, `runningTotals`, counters, and `lastHandledOffset`. After receiving a record, these values **are updated**, and will be lost on shutdown without a persistence mechanism.
 
-Đối soát minh họa: **8 lượt nhận = 3 góp tổng + 1 loại theo nghiệp vụ + 1 gửi lại + 3 bị từ chối**; tổng ba nhóm = **200.000 VND**. `lastHandledOffset=107` chỉ là dấu vết trong bộ nhớ sau khi `processOne` trở về bình thường, **chưa phải checkpoint bền vững hoặc offset đã commit**. Trong hệ thống thật cần lưu tiến độ cùng state và phối hợp nơi ghi đầu ra; một exception không được bắt có thể xảy ra sau khi một phần state đã thay đổi.
+Illustrative reconciliation: **8 deliveries = 3 included + 1 excluded by business rule + 1 replay + 3 rejected**; sum across three groups = **200,000 VND**. `lastHandledOffset=107` is merely an in-memory trace after `processOne` returns normally, **not a durable checkpoint or committed offset**. Real systems must persist progress alongside state and coordinate output writes; an uncaught exception can occur after part of state has mutated.
 
-**Giới hạn của ví dụ:** chỉ xử lý một danh sách hữu hạn giả lập dòng liên tục; không có consumer broker, watermark, state backend, sự kiện đến muộn, backpressure hoặc transaction thật. `RuntimeState` và `HashMap` không được thiết kế cho nhiều thread đồng thời; muốn phân tán cần bảo đảm cùng khóa đi đến đúng nơi và snapshot nhất quán. Code minh họa một dạng xử lý cộng dồn sự kiện `PAID`; nếu đơn hàng có revision thay đổi số tiền hoặc hoàn tiền, phải xây dựng quy tắc rút đóng góp cũ và tính lại phù hợp.
+**Limitations of the example:** processes only a bounded list simulating a continuous stream; has no broker consumer, watermark, state backend, late events, backpressure, or real transactions. `RuntimeState` and `HashMap` are not thread-safe; distributed execution requires routing matching keys to the right owner and consistent snapshots. The code demonstrates cumulative summation of `PAID` events; if orders have revisions changing amounts or refunds, rules for retracting old contributions and recomputing are required.
 
-## 7. Mở rộng sang batch, streaming và xử lý phân tán
+## 7. Scaling to Batch, Streaming, and Distributed Processing
 
-Các loại cấu hình, dữ liệu và state vẫn tồn tại ở cả ba mô hình nhưng có **đặc điểm vận hành khác nhau**:
+Configuration, data, and state exist in all three models, yet exhibit **different operational characteristics**:
 
-| Mô hình | Cấu hình | Dữ liệu lúc chạy | Trạng thái lúc chạy |
+| Model | Configuration | Runtime Data | Runtime State |
 | --- | --- | --- | --- |
-| **Batch hữu hạn** | Nguồn snapshot, schema, các phép biến đổi, quy tắc nhóm, đích và phiên bản job | Các file/hàng thuộc một phạm vi đầu vào đã chốt | Bộ đếm và tổng đang tính, tập khóa chống trùng, các partition đã hoàn tất; có thể hủy sau job nếu đầu ra đã commit an toàn |
-| **Streaming liên tục** | Chính sách event time, window, watermark, late event, state TTL, checkpoint, retry | Các sự kiện đến theo thời gian, bao gồm phát lại và đến sai thứ tự | Tổng cửa sổ, event IDs đã thấy, join buffer, watermark, timer, offset; cần giới hạn kích thước và khôi phục |
-| **Xử lý phân tán** | Khóa phân vùng, parallelism, cách shuffle, chiến lược checkpoint và ghi sink | Các partition dữ liệu đi đến nhiều worker | State chia theo khóa/partition; tiến độ và snapshot phải phối hợp khi rebalance hoặc mất worker |
+| **Bounded batch** | Source snapshot, schema, transformations, grouping rules, sink, and job version | Files/rows belonging to a fixed input scope | Counters and running totals, dedup key set, completed partitions; can be discarded after job if output commits safely |
+| **Continuous streaming** | Event-time policy, window, watermark, late events, state TTL, checkpoint, retry | Events arriving over time, including replays and out-of-order | Window totals, seen event IDs, join buffers, watermarks, timers, offsets; requires size bounds and recovery |
+| **Distributed processing** | Partition key, parallelism, shuffle strategy, checkpoint and sink write strategy | Data partitions arriving across multiple workers | State sharded by key/partition; progress and snapshots must coordinate during rebalance or worker loss |
 
-### 7.1. Batch: cùng flow, nhiều lần chạy
+### 7.1. Batch: Same Flow, Multiple Runs
 
-Một job tính doanh thu mỗi đêm có thể giữ **cùng cấu hình xử lý**, nhưng mỗi lần chạy đọc **snapshot đầu vào khác nhau**. Tập dữ liệu ngày 28/11 và ngày 29/11 là hai đầu vào, không phải hai định nghĩa flow. Để tái tính, nên lưu `flowVersion`, `inputSnapshotId`, `referenceSnapshotId`, thời gian chạy và checksum/offset đầu vào. Có thể dùng Collections/Stream API trong một JVM khi tập vừa RAM; dữ liệu lớn có thể chia phần hoặc phân tán mà không thay đổi hợp đồng đầu ra.
+A nightly revenue job can keep **the same processing configuration**, while each run reads a **different input snapshot**. Datasets for Nov 28 and Nov 29 are two inputs, not two flow definitions. For recomputation, record `flowVersion`, `inputSnapshotId`, `referenceSnapshotId`, run timestamp, and input checksum/offsets. Collections/Stream API in a single JVM suffices when data fits in RAM; larger data can be chunked or distributed without changing the output contract.
 
-### 7.2. Streaming: cấu hình cố định, state phát triển liên tục
+### 7.2. Streaming: Fixed Configuration, Continuously Evolving State
 
-Trong streaming, cùng một cấu hình có thể chạy hàng tháng. `windowSize=5 phút` không đổi, nhưng state **mở rồi đóng hàng nghìn cửa sổ**, mỗi cửa sổ có khóa, tổng tạm và thời hạn giữ. Nếu sự kiện `eventTime=10:03` đến sau khi pipeline đã thấy một sự kiện `10:08`, luật xử lý phụ thuộc watermark và **chính sách late event**; không được suy ra mọi sự kiện đến sau đều thuộc cửa sổ mới.
+In streaming, the same configuration can run for months. `windowSize=5 minutes` stays constant, yet state **opens and closes thousands of windows**, each with its keys, running totals, and retention period. If an event with `eventTime=10:03` arrives after the pipeline has seen a `10:08` event, handling depends on the watermark and **late-event policy**; never assume every later-arriving event belongs to a newer window.
 
-Trạng thái chống trùng và join cũng phải có TTL/cách dọn dẹp. Nếu nguồn có thể phát lại dữ liệu trong 7 ngày mà state chống trùng chỉ giữ 10 phút, một sự kiện rất cũ có thể được cộng lại. Khi hệ thống bị quá tải, `maxInFlight` là **ngưỡng cấu hình**, nhưng queue depth, độ trễ và lag là **giá trị vận hành đang biến động** cần theo dõi để backpressure hoạt động đúng.
+Deduplication and join state also require TTL/cleanup rules. If a source can replay events for 7 days while dedup state only retains 10 minutes, an old event can be double-counted. Under overload, `maxInFlight` is a **configured threshold**, whereas queue depth, latency, and lag are **fluctuating runtime observations** to monitor so backpressure behaves properly.
 
-### 7.3. Phân tán: một định nghĩa, nhiều bản state theo partition
+### 7.3. Distributed: One Definition, Multiple Partitioned State Instances
 
-Cùng một `FlowConfig` có thể được triển khai trên nhiều worker. Không nên mỗi worker tự ý sửa luật lọc hoặc snapshot khách hàng của riêng mình. State lại được phân chia: worker A có thể giữ tổng cho nhóm `VIP`, worker B giữ tổng cho nhóm `NEW`. Khi thay đổi số worker hoặc partition, hệ thống phải di chuyển/khôi phục state tương ứng và tránh ghi trùng.
+The same `FlowConfig` can be deployed across multiple workers. Workers must not independently alter filtering rules or customer snapshots. State, however, is partitioned: worker A may hold totals for `VIP` while worker B holds totals for `NEW`. When worker or partition counts change, the system must migrate/restore corresponding state and avoid duplicate writes.
 
-Các phép `map`/`filter` thường dễ chạy độc lập; `join` và `groupBy` cần **đưa những bản ghi liên quan về cùng khóa** hoặc thực hiện bước gộp cục bộ rồi gộp toàn cục. `parallelStream()` trong Java sử dụng song song trong một JVM và không tự cung cấp checkpoint phân tán, di chuyển state hoặc cơ chế giao dịch giữa nguồn và đích.
+`map`/`filter` operations usually run independently; `join` and `groupBy` require **routing related records to the same key** or performing local aggregation followed by global merging. Java's `parallelStream()` parallelizes within one JVM and does not provide distributed checkpoints, state migration, or cross-source-to-sink transactional guarantees.
 
-## 8. Thay đổi cấu hình khi pipeline đang chạy
+## 8. Changing Configuration While a Pipeline Is Running
 
-Đây là tình huống dễ gây sai dữ liệu nhất: **không phải mọi thay đổi cấu hình đều có thể áp dụng trực tiếp lên state cũ**.
+This is the easiest situation to corrupt data: **not every configuration change can be applied directly on top of old state**.
 
-| Thay đổi | Ảnh hưởng đến dữ liệu/state | Cách xử lý nên cân nhắc |
+| Change | Impact on Data/State | Handling to Consider |
 | --- | --- | --- |
-| Tăng `maxInFlight` từ 1000 lên 1500 | Chủ yếu ảnh hưởng tài nguyên, độ trễ và tải | Kiểm tra khả năng chịu tải; áp dụng theo cơ chế cấu hình của engine |
-| Đổi `windowSize` từ 5 lên 10 phút | **Khóa nhóm và nội dung state tổng hợp thay đổi** | Tạo `flowVersion` mới, chuyển đổi state có kiểm chứng hoặc chạy lại từ dữ liệu gốc |
-| Đổi múi giờ từ UTC sang `Asia/Ho_Chi_Minh` | Ngày/nhóm báo cáo có thể thay đổi | Tái tính các kỳ bị ảnh hưởng; cập nhật định nghĩa chỉ số |
-| Đổi trạng thái được tính từ `PAID` sang thêm `REFUNDED` | Ý nghĩa doanh thu và cách cộng/trừ thay đổi | Định nghĩa lại hợp đồng nghiệp vụ, version metric, đối soát dữ liệu lịch sử |
-| Đổi snapshot phân khúc khách | Kết quả join của các bản ghi cũ có thể khác | Chốt snapshot theo phiên chạy hoặc dùng temporal join; xác định có cần backfill |
-| Đổi khóa chống trùng | State `seenIds` cũ không còn tương thích | Chuyển đổi có kiểm tra hoặc khởi động phiên bản mới với kế hoạch replay |
-| Tăng số worker | State theo khóa có thể phải phân phối lại | Dùng cơ chế rebalance/checkpoint của engine, bảo vệ hiệu ứng ghi đích |
+| Increase `maxInFlight` from 1000 to 1500 | Mainly affects resources, latency, and load | Verify capacity; apply via engine config mechanism |
+| Change `windowSize` from 5 to 10 minutes | **Group keys and aggregate state contents change** | Create new `flowVersion`, migrate state with verification or rerun from source data |
+| Change timezone from UTC to `Asia/Ho_Chi_Minh` | Reporting dates/groups can shift | Recompute affected periods; update metric definitions |
+| Change counted statuses from `PAID` to also include `REFUNDED` | Revenue semantics and add/subtract rules change | Redefine business contract, metric version, reconcile historical data |
+| Change customer segment snapshot | Join results for past records may differ | Pin snapshot per run or use temporal join; decide if backfill is needed |
+| Change deduplication key | Old `seenIds` state is no longer compatible | Controlled migration or launch new version with a replay plan |
+| Increase worker count | Per-key state may need redistribution | Use engine rebalance/checkpoint mechanisms, protect sink write effects |
 
-### 8.1. Quy tắc thay đổi cấu hình an toàn
+### 8.1. Rules for Safe Configuration Changes
 
-1. **Gắn phiên bản:** lưu `flowId`, `flowVersion`, schema version, metric version và phiên bản dữ liệu tham chiếu ở đầu ra hoặc metadata điều hành.
-2. **Phân loại thay đổi:** thay đổi thuần tài nguyên, thay đổi tương thích state, hay thay đổi ý nghĩa đầu ra. Mỗi loại cần cách áp dụng khác nhau.
-3. **Kiểm tra tương thích:** state của khóa/window cũ có còn đọc được và mang đúng nghĩa với cấu hình mới không? Nếu không, lập kế hoạch migration hoặc backfill.
-4. **Có điểm khôi phục:** chỉ cutover khi đã chốt nguồn, state và sink theo cơ chế engine; tránh hai phiên bản cùng ghi một khóa đầu ra mà không có quy tắc hòa giải.
-5. **Đối soát trước và sau:** cùng một tập đầu vào, quy tắc nào dự kiến giữ kết quả và quy tắc nào cố ý đổi kết quả phải được ghi rõ.
+1. **Attach versions:** persist `flowId`, `flowVersion`, schema version, metric version, and reference data version in outputs or operational metadata.
+2. **Classify changes:** pure resource tuning, state-compatible changes, or output-meaning changes. Each category requires a different rollout approach.
+3. **Check compatibility:** can old key/window state still be read and retain the right meaning under the new config? If not, plan migration or backfill.
+4. **Have a recovery point:** cut over only after pinning sources, state, and sinks per engine mechanics; avoid two versions writing the same output key without reconciliation rules.
+5. **Reconcile before and after:** for the same input set, explicitly document which rules should preserve outputs and which intentionally change them.
 
-Một giá trị cấu hình đọc từ hệ quản lý cấu hình có thể được **thay đổi lúc chạy**, nhưng sự thay đổi đó vẫn là **một sự kiện quản trị cấu hình cần kiểm soát**, không tự trở thành “state nghiệp vụ”. Nếu engine hỗ trợ cập nhật nóng (*hot reload*), phải xác định rõ tác động tới những bản ghi đang chờ và state được tạo theo phiên bản trước.
+A configuration value read from a config service can be **modified at runtime**, yet that modification remains a **controlled configuration governance event**, not "business state". If an engine supports *hot reload*, specify its exact impact on in-flight records and state built under the prior version.
 
-## 9. Các ranh giới trách nhiệm trong thiết kế code Java
+## 9. Responsibility Boundaries in Java Code Design
 
-Có thể tổ chức mã theo hướng:
+Code can be structured along these lines:
 
 ```text
-FlowDefinition / FlowConfig (bất biến, có phiên bản)
-    ├── source/sink, schema và thứ tự bước
-    ├── rules: chuẩn hóa, lọc, join, group, aggregate
+FlowDefinition / FlowConfig (immutable, versioned)
+    ├── source/sink, schema, and step ordering
+    ├── rules: normalize, filter, join, group, aggregate
     └── timing/limits: zone, window, retry, backpressure
 
-RawEvent -> ParsedEvent -> EnrichedEvent -> Result (dữ liệu)
+RawEvent -> ParsedEvent -> EnrichedEvent -> Result (data)
 
-RuntimeState (thay đổi, có thể checkpoint)
+RuntimeState (mutable, checkpointable)
     ├── dedup IDs, window totals, join buffers
     └── timers, watermark, progress/offset
 
-ExecutionContext (kết nối các thành phần lúc chạy)
-    ├── phiên bản FlowConfig được chọn
-    ├── snapshot/reference data tương ứng
-    ├── state backend và checkpoint coordination
-    └── metrics/logs và kết nối source/sink
+ExecutionContext (wires runtime components)
+    ├── selected FlowConfig version
+    ├── corresponding snapshot/reference data
+    ├── state backend and checkpoint coordination
+    └── metrics/logs and source/sink connections
 ```
 
-`ExecutionContext` là **đối tượng tập hợp phụ thuộc** cho một phiên chạy; nó có thể chứa tham chiếu đến config, state và connection nhưng không có nghĩa bản thân mọi trường trong đó đều thuộc cùng loại. Không cần tạo một lớp tên `ExecutionContext` trong mọi dự án: điều quan trọng là tách trách nhiệm và hạn chế sửa đổi nhầm.
+`ExecutionContext` is a **dependency-bundling object** for a run; it may hold references to config, state, and connections without implying every field inside belongs to the same category. You do not need a literal class named `ExecutionContext` in every project: what matters is separating responsibilities and preventing accidental mutation.
 
-Một số quy tắc triển khai hữu ích:
+Useful implementation guidelines:
 
-- Tránh để giá trị `windowSize`, `reportZone` hoặc `includedStatus` là biến toàn cục có thể bị sửa tùy ý trong lúc các bản ghi đang xử lý; ưu tiên config bất biến theo phiên bản.
-- Tránh để phép `map()` vừa sửa state toàn cục, vừa gọi API không idempotent và vừa tạo dữ liệu đầu ra nếu không có hợp đồng rõ ràng. Phép chuyển đổi thuần dữ liệu dễ kiểm thử hơn.
-- Không dùng `static HashMap` như state của một phiên chạy nếu có thể có nhiều flow/tenant cùng chạy trong JVM; state cần phạm vi sở hữu và vòng đời xác định.
-- Không copy bảng tra cứu lớn vào YAML như cấu hình. Tách **địa chỉ/phiên bản** tham chiếu khỏi **nội dung dữ liệu** và xác định chính sách đồng bộ snapshot.
-- Không coi số `lastProcessedOffset` trong RAM là offset đã an toàn; tách khái niệm **đã xử lý tạm thời**, **đã checkpoint**, **đã commit nguồn** và **đã ghi sink**.
+- Avoid making `windowSize`, `reportZone`, or `includedStatus` mutable global variables that can change while records are in flight; prefer immutable versioned configs.
+- Avoid writing `map()` lambdas that mutate global state, call non-idempotent APIs, and produce output data without a clear contract. Pure data transformations are far easier to test.
+- Do not use a `static HashMap` as run state when multiple flows or tenants can run in the same JVM; state needs explicit ownership scope and lifecycle.
+- Do not copy large lookup tables into YAML as configuration. Separate the **reference address/version** from the **data contents** and define snapshot sync policies.
+- Do not treat an in-memory `lastProcessedOffset` as a safe offset; distinguish **provisionally processed**, **checkpointed**, **source-committed**, and **sink-written**.
 
-## 10. Kiểm chứng cấu hình, dữ liệu và state
+## 10. Verifying Configuration, Data, and State
 
-Mỗi nhóm có các tiêu chí đúng khác nhau:
+Each category has distinct correctness criteria:
 
-| Phạm vi kiểm tra | Ví dụ kiểm chứng |
+| Verification Scope | Verification Examples |
 | --- | --- |
-| **Cấu hình** | `windowSize > 0`, zone hợp lệ, các bước có thứ tự đúng, nguồn và đích tồn tại, key nhóm khớp schema, snapshot tham chiếu sẵn sàng, version không rỗng |
-| **Dữ liệu** | Schema đúng phiên bản, `amountVnd` parse được và không âm, `eventTime` có offset, `eventId` có phạm vi duy nhất, join tìm thấy tham chiếu hoặc ghi lỗi có lý do |
-| **State** | Không cộng lại sự kiện trùng, tổng nhóm đúng, watermark tiến theo chính sách, TTL được thực thi, khôi phục checkpoint không làm thay đổi hiệu ứng cuối |
-| **Quan hệ giữa ba nhóm** | Một kết quả cho biết đã dùng flow version/snapshot nào, lấy từ khoảng offset nào, và sau replay có thể tái tạo được theo cùng hợp đồng |
+| **Configuration** | `windowSize > 0`, valid zone, steps properly ordered, sources and sinks exist, group keys match schema, reference snapshot ready, non-empty version |
+| **Data** | Schema matches version, `amountVnd` parseable and non-negative, `eventTime` includes offset, `eventId` unique in scope, join finds reference or logs error reason |
+| **State** | Duplicate events not re-added, group totals accurate, watermark advances per policy, TTL enforced, checkpoint recovery preserves final effects |
+| **Cross-category links** | Outputs identify which flow version/snapshot was used, which offset range contributed, and replays reproduce results under the same contract |
 
-### 10.1. Bất biến số lượng và tổng tiền
+### 10.1. Count and Amount Invariants
 
-Với hợp đồng của ví dụ Java và **cùng một tập lượt nhận**, một phép đối soát là:
+Under the Java example's contract and **the same set of deliveries**, one reconciliation check is:
 
 ```text
 received = included + excludedByRule + duplicateDelivery + rejected
-sum(windowTotals) = sum(amountVnd của những sự kiện included)
+sum(windowTotals) = sum(amountVnd of included events)
 ```
 
-Phép đối soát đầu chỉ đúng khi các nhóm **loại trừ nhau và bao phủ tất cả lượt nhận**. Nếu có nhánh `pending` chờ join, phải thêm nhóm pending hoặc xác định thời điểm nào bản ghi được coi là hoàn tất. Với streaming, các số đếm phải có cùng ranh giới offset/checkpoint trước khi so sánh; việc so hai bản snapshot ở hai thời điểm khác nhau có thể tạo ra sai lệch giả.
+The first equation holds only when groups are **mutually exclusive and cover every delivery**. If there is a `pending` branch waiting for a join, add a pending group or specify when a record is considered finalized. In streaming, counts must share the exact same offset/checkpoint boundary before comparison; comparing two snapshots taken at different times produces false discrepancies.
 
-Ví dụ Java có `received=8`, `included=3`, `excluded=1`, `duplicates=1`, `rejected=3`; `8 = 3 + 1 + 1 + 3`. Tổng `60000 + 100000 + 40000 = 200000 VND`, khớp tổng ba khóa nhóm. Khi tổng tiền dùng `BigDecimal`, nếu có khác biệt scale hợp lệ thì nên so giá trị bằng `compareTo(...) == 0` thay vì dựa trên `equals()`.
+The Java example yields `received=8`, `included=3`, `excluded=1`, `duplicates=1`, `rejected=3`; `8 = 3 + 1 + 1 + 3`. The total `60000 + 100000 + 40000 = 200000 VND` matches the sum across the three group keys. When totals use `BigDecimal`, if valid scale differences can occur, compare numeric values via `compareTo(...) == 0` rather than relying on `equals()`.
 
-### 10.2. Các tình huống cần kiểm thử
+### 10.2. Test Scenarios to Include
 
-| Tình huống | Phát hiện điều gì? |
+| Scenario | What Does It Catch? |
 | --- | --- |
-| Cùng dữ liệu và **cùng cấu hình phiên bản** chạy lại | Kết quả nghiệp vụ lặp lại được trong điều kiện đầu vào/snapshot tương đương |
-| Đổi `windowSize=5 phút` thành `10 phút` | Khóa nhóm và số nhóm có thể thay đổi; state cũ phải được xử lý tương thích |
-| Sự kiện ở đúng biên `10:05` | Với cửa sổ `[10:00,10:05)` và `[10:05,10:10)`, vào cửa sổ sau |
-| Sự kiện 10:03 đến sau sự kiện 10:08 | Dùng event time, xử lý late event đúng chính sách |
-| Cùng `eventId`, payload khác | Cách ly xung đột, không âm thầm coi là gửi lại bình thường |
-| Một `customerId` có hai hàng snapshot | Cảnh báo sai cardinality join, tránh nhân đôi doanh thu |
-| Worker lỗi sau ghi sink nhưng trước commit offset | Khôi phục không mất hoặc cộng lại hiệu ứng ngoài hợp đồng |
-| Buffer đầy/lag tăng | Backpressure theo giới hạn, state không tăng vô hạn |
-| Thay snapshot khách giữa một lô chưa xong | Phát hiện tính không nhất quán và cố định version theo cam kết |
-| Scale từ 2 sang 4 worker | State phân vùng được di chuyển/khôi phục đúng khóa và không nhân đôi đầu ra |
+| Rerun with same data and **same config version** | Business results are reproducible under equivalent inputs/snapshots |
+| Change `windowSize=5 minutes` to `10 minutes` | Group keys and group counts can change; legacy state must be handled compatibly |
+| Event right on boundary `10:05` | With `[10:00,10:05)` and `[10:05,10:10)`, lands in the latter window |
+| Event at 10:03 arriving after event at 10:08 | Uses event time, handles late events per policy |
+| Same `eventId`, different payload | Quarantines conflict rather than silently treating as normal replay |
+| One `customerId` has two snapshot rows | Alerts on wrong join cardinality, avoiding doubled revenue |
+| Worker fails after sink write but before offset commit | Recovery neither loses data nor double-counts outside contract |
+| Full buffer / rising lag | Backpressure respects limits, state does not grow unboundedly |
+| Customer snapshot changes mid-batch | Detects inconsistency and pins version per commitment |
+| Scale from 2 to 4 workers | Partitioned state migrates/restores to right keys without duplicating outputs |
 
-## 11. Tình huống thực hành
+## 11. Practice Scenarios
 
-**Tình huống A — Đọc trạng thái hệ thống.** Một dashboard vận hành hiển thị:
+**Scenario A — Reading System Status.** An operations dashboard displays:
 
 ```text
 flowVersion       = 8
@@ -575,18 +575,18 @@ maxInFlight       = 1000
 lastCheckpoint    = cp-317
 ```
 
-Hãy phân loại từng dòng thành cấu hình, state cần khôi phục hoặc thông số quan sát lúc chạy. Giải thích vì sao đổi `windowSize` khác với tăng `queueDepth`, và giá trị `lastCheckpoint` có phải cấu hình checkpoint hay không.
+Classify each line as configuration, recoverable state, or runtime observation. Explain why changing `windowSize` differs from `queueDepth` increasing, and whether `lastCheckpoint` is checkpoint configuration.
 
-**Tình huống B — Dữ liệu tham chiếu.** Flow ghi `segmentSnapshot=customers-v7`. Trong snapshot có dòng `C1 → VIP`, sau đó bảng nghiệp vụ chuyển `C1 → NEW`. Nếu pipeline đang chạy dùng `customers-v7` để tái tính lịch sử, nó có nên tự chuyển sang dữ liệu mới không? Nếu yêu cầu nghiệp vụ đổi sang phân khúc hiện tại, cần thay hợp đồng và version đầu ra như thế nào?
+**Scenario B — Reference Data.** A flow records `segmentSnapshot=customers-v7`. Inside that snapshot, `C1 → VIP`; later, the operational table changes `C1 → NEW`. If the running pipeline uses `customers-v7` to recompute history, should it automatically switch to the new data? If business rules change to use the current segment, how must the contract and output version change?
 
-**Tình huống C — Worker khởi động lại.** Worker đã xử lý `E1` và `E2`, trong RAM có `seenIds={E1,E2}` và tổng 300.000 VND. State snapshot gần nhất mới có `E1`. Sau lỗi, nguồn gửi lại `E2`. Hãy xác định dữ liệu nào được phát lại, state nào cần khôi phục và điều kiện gì phải giữ để không cộng trùng hoặc mất 200.000 VND đã ghi ở sink.
+**Scenario C — Worker Restart.** A worker processed `E1` and `E2`, holding `seenIds={E1,E2}` and total 300,000 VND in RAM. The latest state snapshot only has `E1`. After a failure, the source replays `E2`. Identify which data is replayed, which state must be restored, and what condition prevents double-counting or losing the 200,000 VND already written to the sink.
 
-**Tình huống D — Tách code.** Một lớp Java duy nhất có các field mutable `windowSize`, `currentTotal`, `lastOffset`, `customerMap`, `currentEvent` và `retryCount`. Hãy đề xuất cách tách thành cấu hình, dữ liệu, dữ liệu tham chiếu, trạng thái nghiệp vụ, trạng thái tiến độ và metric vận hành. Trường nào cần gắn phiên bản? Trường nào được checkpoint? Trường nào phải được xử lý riêng khi đổi cấu hình?
+**Scenario D — Separating Code.** A single Java class has mutable fields `windowSize`, `currentTotal`, `lastOffset`, `customerMap`, `currentEvent`, and `retryCount`. Propose how to split them into configuration, data, reference data, business state, progress state, and operational metrics. Which fields need versioning? Which are checkpointed? Which require special handling when configuration changes?
 
-**Gợi ý tự đối chiếu:** A có `flowVersion`, `windowSize`, `allowedLateness`, `maxInFlight` thuộc cấu hình; `currentWatermark` và `lastCheckpoint` thuộc tiến độ, `activeWindowCount`/`queueDepth` là quan sát runtime. B phải nêu rõ phiên bản snapshot và chính sách join. C phải phối hợp checkpoint, replay, dedup và sink idempotent. D cần tránh để cấu hình thay đổi theo từng bản ghi hay state của mọi flow dùng chung một biến toàn cục.
+**Self-check hints:** In A, `flowVersion`, `windowSize`, `allowedLateness`, and `maxInFlight` belong to configuration; `currentWatermark` and `lastCheckpoint` belong to progress/state, while `activeWindowCount`/`queueDepth` are runtime observations. B must specify snapshot version and join policy. C must coordinate checkpoints, replays, deduplication, and idempotent sinks. D must avoid letting configuration mutate per record or sharing one global state variable across all flows.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Cấu hình luồng** mô tả *các bước, quy tắc, thời gian và giới hạn*; nên được kiểm tra và quản lý phiên bản. **Dữ liệu lúc chạy** là *bản ghi đi qua các bước*, gồm dữ liệu gốc, dữ liệu trung gian, dữ liệu tham chiếu và kết quả được phát ra. **Trạng thái lúc chạy** là *bộ nhớ logic của tiến trình xử lý* như dedup, tổng cửa sổ, join buffer, watermark và tiến độ; cần quản lý vòng đời và khôi phục an toàn.
+**Flow configuration** describes *steps, rules, timing, and limits*; it should be validated and versioned. **Runtime data** consists of *records passing through steps*, including raw data, intermediate data, reference data, and emitted results. **Runtime state** is the *processing job's logical memory*, such as deduplication sets, window totals, join buffers, watermarks, and progress; it requires lifecycle management and safe recovery.
 
-Phân biệt ba nhóm giúp thiết kế đúng cả pipeline Java đơn giản lẫn batch, streaming hoặc xử lý phân tán. Cùng một cấu hình có thể xử lý nhiều dữ liệu khác nhau, còn state thay đổi theo dữ liệu; mọi thay đổi cấu hình làm đổi khóa nhóm, định nghĩa chỉ số hoặc ý nghĩa state cần được kiểm soát và đối soát trước khi áp dụng.
+Distinguishing these three categories helps design both simple Java pipelines and batch, streaming, or distributed systems accurately. One configuration can process diverse datasets while state evolves with data; any configuration change altering group keys, metric definitions, or state meaning must be controlled and reconciled before rollout.

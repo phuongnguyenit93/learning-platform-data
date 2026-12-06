@@ -1,32 +1,32 @@
-# Hiểu thứ tự dừng và tác động của dependency khi thao tác từng service
+# Understanding Shutdown Order and Dependency Impact When Operating on Individual Services
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Phụ thuộc và thứ tự chạy** của module **DEVOPS_DOCKER_COMPOSE**, ứng dụng nhiều container thường có API, worker, Redis hoặc database. API cần cache để xử lý yêu cầu; worker lại cần API để hoàn thành tác vụ. Docker Compose cho phép mô tả các quan hệ đó qua `depends_on`.
+In the **Dependencies and Startup Order** chapter of the **DEVOPS_DOCKER_COMPOSE** module, multi-container applications often include an API, a worker, Redis, or a database. The API needs a cache to handle requests; the worker needs the API to complete tasks. Docker Compose lets you describe those relationships via `depends_on`.
 
-Lúc khởi động, ta quan tâm **dependency có chạy trước hay chưa**. Nhưng lúc dừng hoặc bảo trì, những câu hỏi sau còn quan trọng hơn:
+At startup, we care about **whether the dependency runs first**. Yet during shutdown or maintenance, the following questions matter even more:
 
-- Nếu dừng Redis trước, các API và worker đang chạy sẽ bị ảnh hưởng thế nào?
-- Nếu chỉ dừng worker, Compose có tự dừng API và Redis không?
-- Khi gọi `docker compose restart cache`, service phụ thuộc có được restart không?
-- Nếu Redis tự crash rồi được Docker Engine khởi động lại, liệu `depends_on` tự chạy lại chuỗi service?
-- `stop`, `down`, `start`, `restart` và `up --no-deps` khác nhau ở điểm nào?
+- If Redis stops first, how are the running API and worker affected?
+- If only the worker is stopped, does Compose automatically stop the API and Redis?
+- When running `docker compose restart cache`, do dependent services get restarted?
+- If Redis crashes on its own and is restarted by Docker Engine, does `depends_on` re-run the service chain?
+- How do `stop`, `down`, `start`, `restart`, and `up --no-deps` differ?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc dependency graph và dự đoán thứ tự **khởi động, dừng, gỡ container**.
-2. Phân biệt điều kiện `service_started`, `service_healthy` và `service_completed_successfully`.
-3. Hiểu tác động của `depends_on.restart: true` so với `restart:` tại cấp service.
-4. Dừng hoặc restart **một service cụ thể** mà không lầm tưởng Compose tự điều phối toàn bộ hệ thống.
-5. Dùng `stop_signal`, `stop_grace_period` và log để đánh giá graceful shutdown.
-6. Thực hành stack ba service **Redis → Python API → Python worker** có healthcheck và named volume.
-7. Thiết kế ứng dụng có retry/reconnect khi dependency không còn sẵn sàng.
+1. Read a dependency graph and predict **startup, stop, and container removal** order.
+2. Distinguish `service_started`, `service_healthy`, and `service_completed_successfully`.
+3. Understand the effect of `depends_on.restart: true` compared with service-level `restart:`.
+4. Stop or restart **one specific service** without mistakenly assuming Compose automatically orchestrates the entire system.
+5. Use `stop_signal`, `stop_grace_period`, and logs to evaluate graceful shutdown.
+6. Practice with a three-service **Redis → Python API → Python worker** stack featuring healthchecks and a named volume.
+7. Design applications with retries/reconnects when a dependency becomes unavailable.
 
-**Nguyên tắc:** `depends_on` mô tả quan hệ điều phối vòng đời **do Compose thực hiện**. Nó **không thay thế** logic xử lý lỗi, retry, reconnect, hoàn tất công việc khi dừng hoặc cơ chế giám sát liên tục bên trong ứng dụng.
+**Principle:** `depends_on` describes lifecycle orchestration **performed by Compose**. It **does not replace** error handling, retries, reconnects, finishing in-flight work on shutdown, or continuous monitoring inside the application.
 
-## 1. Xác định chiều của quan hệ phụ thuộc
+## 1. Determining Dependency Direction
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -44,31 +44,31 @@ services:
       - api
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `api` **phụ thuộc** vào `cache`; `cache` là dependency của API.
-- `worker` **phụ thuộc** vào `api`; `worker` là dependent của API.
-- `cache` không phụ thuộc worker chỉ vì worker có thể truy cập cache qua API.
+- `api` **depends** on `cache`; `cache` is the API's dependency.
+- `worker` **depends** on `api`; `worker` is the API's dependent.
+- `cache` does not depend on `worker` simply because `worker` may reach `cache` through `api`.
 
 ~~~mermaid
 flowchart LR
-    C["cache / Redis"] -->|"API cần cache"| A["api"]
-    A -->|"Worker cần API"| W["worker"]
+    C["cache / Redis"] -->|"API needs cache"| A["api"]
+    A -->|"Worker needs API"| W["worker"]
 ~~~
 
-| Pha của toàn stack | Thứ tự cần hiểu | Lý do |
+| Full-Stack Phase | Order to Understand | Reason |
 | --- | --- | --- |
-| **Start/create** | `cache → api → worker` | Chạy dependency trước dependent |
-| **Stop** | `worker → api → cache` | Dừng dependent trước khi tắt thành phần nó đang dùng |
-| **Remove bằng `down`** | `worker → api → cache` | Gỡ container theo chiều ngược của phụ thuộc |
+| **Start/create** | `cache → api → worker` | Run dependency before dependent |
+| **Stop** | `worker → api → cache` | Stop dependent before turning off the component it uses |
+| **Remove via `down`** | `worker → api → cache` | Remove containers in reverse dependency order |
 
-Khi hai service **không phụ thuộc nhau**, Compose không cần bảo đảm một thứ tự tuyệt đối giữa chúng. Các bước độc lập có thể diễn ra đồng thời. Đừng suy từ thứ tự dòng trong YAML rằng service được dừng theo thứ tự hiển thị.
+When two services **do not depend on each other**, Compose does not enforce a strict ordering between them. Independent steps may proceed concurrently. Do not infer from YAML line order that services are stopped in display order.
 
-**Dependency graph không phải sơ đồ mạng:** hai container có thể giao tiếp trên cùng network mà không có `depends_on`. Ngược lại, khai báo `depends_on` không tự làm chương trình kết nối, xác thực hoặc mở cổng.
+**A dependency graph is not a network diagram:** two containers can communicate on the same network without `depends_on`. Conversely, declaring `depends_on` does not make programs connect, authenticate, or open ports automatically.
 
-## 2. Dạng ngắn và dài của `depends_on`
+## 2. Short and Long Forms of `depends_on`
 
-### 2.1. Dạng ngắn chỉ đảm bảo startup ordering
+### 2.1. Short Form Only Ensures Startup Ordering
 
 ~~~yaml
 services:
@@ -81,9 +81,9 @@ services:
     image: redis:7-alpine
 ~~~
 
-Compose đưa `cache` vào quy trình start trước `api`, nhưng dạng ngắn **không chờ `cache` healthy**. Redis có thể ở trạng thái container `running` trong khi ứng dụng đang khởi tạo và chưa phản hồi `PING`.
+Compose puts `cache` into the start sequence before `api`, yet short form **does not wait for `cache` to become healthy**. Redis can be in container state `running` while still initializing and not answering `PING` yet.
 
-Dạng dài tương đương về điều kiện:
+The equivalent long form for the condition:
 
 ~~~yaml
 depends_on:
@@ -91,7 +91,7 @@ depends_on:
     condition: service_started
 ~~~
 
-### 2.2. Chờ dependency healthy
+### 2.2. Waiting for Dependency Healthy
 
 ~~~yaml
 services:
@@ -110,19 +110,19 @@ services:
       retries: 6
 ~~~
 
-Khi `api` được Compose khởi động trong graph này, `cache` cần đạt trạng thái healthy theo healthcheck đã khai báo.
+When Compose starts `api` in this graph, `cache` must reach the healthy state according to its declared healthcheck.
 
-| Điều kiện | Khi nào đạt? | Dùng cho |
+| Condition | When Is It Satisfied? | Used For |
 | --- | --- | --- |
-| `service_started` | Container dependency đã được khởi động | Service đơn giản, client có retry |
-| `service_healthy` | Dependency có healthcheck và kết quả healthy | Redis, database, HTTP API có readiness probe |
-| `service_completed_successfully` | Dependency chạy đến khi thoát thành công | Bước chuẩn bị hoặc migration được biểu diễn bằng service một lần |
+| `service_started` | Dependency container has started | Simple services, clients with retries |
+| `service_healthy` | Dependency has a healthcheck and passes healthy | Redis, databases, HTTP APIs with readiness probes |
+| `service_completed_successfully` | Dependency runs until exiting successfully | Preparation or migration steps modeled as one-shot services |
 
-Một healthcheck tốt phải đo **khả năng thực sự phục vụ yêu cầu cần thiết**, không chỉ kiểm tra có tiến trình đang chạy. `redis-cli ping` đo Redis phản hồi, nhưng không chứng minh toàn bộ dữ liệu đã được migration thành công.
+A good healthcheck must measure **actual ability to serve required requests**, not just check that a process is running. `redis-cli ping` measures whether Redis responds, yet does not prove all data migrations completed.
 
-### 2.3. Dependency tùy chọn với `required: false`
+### 2.3. Optional Dependencies with `required: false`
 
-Từ Docker Compose **2.20.0**, có thể khai báo:
+Starting in Docker Compose **2.20.0**, you can declare:
 
 ~~~yaml
 depends_on:
@@ -131,55 +131,55 @@ depends_on:
     required: false
 ~~~
 
-Nếu một dependency thật sự **tùy chọn** không sẵn sàng, Compose có thể cảnh báo thay vì coi nó là lỗi chặn startup. Ứng dụng vẫn phải có logic hoạt động khi thiếu dependency đó. Không đặt database bắt buộc thành `required: false` để né cảnh báo: như vậy có thể tạo stack báo running nhưng hỏng nghiệp vụ.
+If a genuinely **optional** dependency is unavailable, Compose can warn rather than treating it as a startup-blocking error. The application must still include logic to operate when that dependency is missing. Never mark a mandatory database `required: false` to silence warnings: doing so can produce a running stack with broken business logic.
 
-## 3. Khi dừng toàn bộ stack: thứ tự ngược chiều khởi động
+## 3. Stopping the Entire Stack: Reverse Startup Order
 
-Với graph `cache → api → worker`, khi thao tác trên **tất cả service**:
+With the graph `cache → api → worker`, when operating on **all services**:
 
 ~~~bash
 docker compose stop
 ~~~
 
-Compose dừng theo dependency order: trước tiên xử lý các dependent như `worker`, sau đó `api`, cuối cùng `cache`. Cách này giúp worker có thể hoàn tất công việc với API còn sẵn sàng và API có thời gian xử lý trước khi database/cache ngừng phục vụ.
+Compose stops in dependency order: handling dependents like `worker` first, then `api`, and finally `cache`. This gives the worker a chance to finish work while the API is still available, and gives the API time to process before the database/cache shuts down.
 
-Với lệnh:
+With:
 
 ~~~bash
 docker compose down
 ~~~
 
-Compose cũng phải dừng/gỡ các container theo quan hệ phụ thuộc; với graph trên, worker được gỡ trước API, API trước Redis. `down` còn gỡ network thuộc project, trong khi `stop` giữ container và network.
+Compose also stops/removes containers along the dependency relationships; in the graph above, `worker` is removed before `api`, and `api` before `cache`. `down` also removes project networks, whereas `stop` keeps containers and networks.
 
 ~~~mermaid
 flowchart TD
-    R["cache + api + worker đang chạy"] --> Q{"Lệnh toàn stack"}
-    Q -->|"docker compose stop"| S["Dừng worker → api → cache"]
-    S --> T["Giữ container và network<br/>Có thể start lại"]
-    Q -->|"docker compose down"| U["Dừng/gỡ worker → api → cache"]
-    U --> V["Gỡ container/network<br/>Giữ named volume mặc định"]
+    R["cache + api + worker running"] --> Q{"Full-stack command"}
+    Q -->|"docker compose stop"| S["Stop worker → api → cache"]
+    S --> T["Keep containers and network<br/>Can be started again"]
+    Q -->|"docker compose down"| U["Stop/remove worker → api → cache"]
+    U --> V["Remove containers/network<br/>Keep named volumes by default"]
 ~~~
 
-**Lưu ý:** thời điểm các dòng log xuất hiện có thể bị ảnh hưởng bởi hệ thống ghi log, signal và độ trễ thực thi. Với những service độc lập, thứ tự có thể xen kẽ. Hãy kết hợp `ps`, `logs --timestamps` và tình trạng ứng dụng, không kết luận chỉ dựa vào một dòng console.
+**Note:** the order in which log lines appear can be affected by logging drivers, signals, and execution latency. For independent services, ordering can interleave. Combine `ps`, `logs --timestamps`, and application status rather than concluding solely from a single console line.
 
-### Tại sao thứ tự dừng quan trọng?
+### Why Does Shutdown Order Matter?
 
-Một worker đang xử lý job có thể phải báo kết quả cho API; API còn phải ghi Redis hoặc database trước khi đóng kết nối. Nếu dependency bị tắt trước, thao tác cleanup sẽ lỗi.
+A worker processing a job may need to report results to the API; the API may need to write to Redis or the database before closing connections. If a dependency shuts down first, cleanup operations fail.
 
-Tuy nhiên, Compose **không tự viết logic shutdown** cho các service:
+However, Compose **does not write shutdown logic** for services:
 
-- Worker phải ngừng nhận job mới và hoàn tất/ghi checkpoint job đang xử lý.
-- API phải ngừng nhận request mới, xử lý phần còn lại và đóng kết nối.
-- Redis/database phải lưu dữ liệu theo cấu hình persistence tương ứng.
-- Nếu tiến trình treo hoặc bỏ qua SIGTERM, Docker có thể buộc dừng sau một khoảng chờ.
+- The worker must stop accepting new jobs and finish or checkpoint the active job.
+- The API must stop accepting new requests, finish remaining work, and close connections.
+- Redis/database must persist data according to its persistence settings.
+- If a process hangs or ignores SIGTERM, Docker can force-kill it after a timeout.
 
-Thứ tự dừng chỉ **tạo điều kiện**, không đảm bảo giao dịch hoặc tác vụ đã hoàn thành.
+Shutdown order merely **creates favorable conditions**; it does not guarantee transactions or tasks finished cleanly.
 
-## 4. SIGTERM, grace period và dữ liệu
+## 4. SIGTERM, Grace Period, and Data
 
-Thông thường, Docker gửi stop signal cho tiến trình chính trong container (thường là SIGTERM trên Linux), đợi tiến trình thoát rồi có thể dùng SIGKILL khi quá thời hạn.
+Normally, Docker sends a stop signal to the container's main process (typically SIGTERM on Linux), waits for it to exit, and may send SIGKILL if the deadline expires.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -189,82 +189,82 @@ services:
     stop_grace_period: 15s
 ~~~
 
-- `stop_signal`: tín hiệu khi Docker yêu cầu dừng.
-- `stop_grace_period`: thời gian cho phép ứng dụng shutdown trước khi bị buộc dừng.
-- `docker compose stop -t 20`: có thể đặt timeout của **lệnh** `stop` khi thao tác.
-- Container có thể bị buộc dừng nếu quá thời gian, ngay cả khi dependency graph đã đúng.
+- `stop_signal`: signal sent when Docker requests a stop.
+- `stop_grace_period`: time allowed for the app to shut down before forced termination.
+- `docker compose stop -t 20`: overrides the timeout for the `stop` **command** itself.
+- A container can still be force-killed if it exceeds the timeout, even when the dependency graph is right.
 
-### PID 1 và chuyển tiếp signal
+### PID 1 and Signal Forwarding
 
-Nếu entrypoint của image là một shell chạy lệnh con mà không chuyển tiếp signal, chương trình thật có thể không nhận được SIGTERM như mong đợi. Một entrypoint shell có thể dùng `exec`:
+If an image entrypoint is a shell running a child command without forwarding signals, the real program may never receive SIGTERM as expected. A shell entrypoint can use `exec`:
 
 ~~~sh
 #!/bin/sh
 set -e
-# Chuẩn bị trạng thái rồi thay thế shell bằng process ứng dụng.
+# Prepare state then replace the shell with the application process.
 exec python app.py
 ~~~
 
-Docker Compose cũng hỗ trợ `init: true` khi phù hợp để thêm init process có chức năng chuyển signal và thu gom process con. Đó là cơ chế **bên trong container**, khác với thứ tự **giữa các service**.
+Docker Compose also supports `init: true` where appropriate to add an init process that forwards signals and reaps child processes. That is an **inside-container** mechanism, distinct from ordering **between services**.
 
-### Volume vẫn cần chính sách riêng
+### Volumes Still Need Their Own Policy
 
-Khi Redis gắn named volume vào `/data`, các lệnh `stop` và `down` thông thường không xóa named volume. Nhưng `docker compose down --volumes` có thể **xóa dữ liệu**. Không thêm `-v` chỉ vì muốn reset thứ tự startup.
+When Redis mounts a named volume at `/data`, standard `stop` and `down` commands do not delete the named volume. However, `docker compose down --volumes` can **delete data**. Never add `-v` just to reset startup ordering.
 
-Dù giữ volume, vẫn cần cấu hình Redis persistence và backup phù hợp; việc dừng đúng thứ tự không tự đảm bảo dữ liệu đã được ứng dụng flush thành công.
+Even while preserving volumes, configure appropriate Redis persistence and backups; stopping in the right order does not guarantee applications flushed data successfully.
 
-## 5. Tác động của lệnh chỉ nhắm một service
+## 5. Impact of Commands Targeting a Single Service
 
-**Điểm quan trọng:** `depends_on` điều phối graph khi Compose thực hiện một thao tác có nhiều service liên quan. Không suy ra rằng cứ nhắm vào **một** service thì toàn bộ dependent/dependency luôn tự dừng hoặc tự chạy lại.
+**Key point:** `depends_on` orchestrates the graph when Compose executes an operation involving related services. Do not assume targeting **one** service always stops or restarts every dependent or dependency automatically.
 
-| Lệnh | Thao tác chính | Điều cần kiểm tra |
+| Command | Primary Action | What to Check |
 | --- | --- | --- |
-| `docker compose up -d worker` | Khởi động worker và những dependency cần thiết theo model | API/cache có được start và đạt điều kiện? |
-| `docker compose up -d --no-deps worker` | Khởi động worker **không khởi động dependency** | Worker có lỗi khi API chưa chạy? |
-| `docker compose stop worker` | Dừng worker | API và cache thường **tiếp tục chạy** |
-| `docker compose stop cache` | Dừng Redis | API/worker có thể vẫn running nhưng hoạt động lỗi |
-| `docker compose start worker` | Bật container worker **đã tồn tại** | Có thay đổi model chưa được áp dụng? Dependency đang healthy chưa? |
-| `docker compose restart cache` | Restart Redis | Edge có `depends_on.restart: true` có thể khiến API cũng restart |
-| `docker compose restart --no-deps cache` | Restart Redis **không restart dependent** | API phải tự reconnect |
-| `docker compose stop` | Dừng toàn stack | Dependent được xử lý trước dependency, container vẫn còn |
-| `docker compose down` | Dừng/gỡ toàn stack | Container/network bị gỡ; named volume mặc định được giữ |
+| `docker compose up -d worker` | Starts worker and required dependencies per model | Were API/cache started and did they satisfy conditions? |
+| `docker compose up -d --no-deps worker` | Starts worker **without starting dependencies** | Does worker error when API is not running? |
+| `docker compose stop worker` | Stops worker | API and cache typically **keep running** |
+| `docker compose stop cache` | Stops Redis | API/worker may remain running yet error on requests |
+| `docker compose start worker` | Starts an **existing** worker container | Are there unapplied model changes? Is the dependency healthy? |
+| `docker compose restart cache` | Restarts Redis | Edges with `depends_on.restart: true` can cause API to restart too |
+| `docker compose restart --no-deps cache` | Restarts Redis **without restarting dependents** | API must reconnect on its own |
+| `docker compose stop` | Stops the whole stack | Dependents handled before dependencies; containers remain |
+| `docker compose down` | Stops/removes the whole stack | Containers/networks removed; named volumes preserved by default |
 
-### Dừng riêng worker
+### Stopping Only the Worker
 
 ~~~bash
 docker compose stop worker
 docker compose ps
 ~~~
 
-Không có lý do chỉ vì worker bị dừng mà API và Redis phải dừng. Điều này hữu ích khi muốn ngừng xử lý queue nhưng vẫn giữ API hoạt động hoặc khi debug worker riêng.
+There is no reason stopping the worker should stop the API and Redis. This is useful when halting queue processing while keeping the API serving, or when debugging the worker in isolation.
 
-Khởi động worker theo mô hình Compose:
+Starting the worker via the Compose model:
 
 ~~~bash
 docker compose up -d worker
 ~~~
 
-Nếu chỉ muốn bật lại container đã tồn tại, có thể dùng `docker compose start worker`, nhưng lệnh đó **không cập nhật** image, environment, volume hay các thay đổi YAML mới.
+If you only want to start an existing container again, `docker compose start worker` works, yet it **does not update** image, environment, volume, or new YAML changes.
 
-### Dừng riêng cache
+### Stopping Only the Cache
 
 ~~~bash
 docker compose stop cache
 docker compose ps
 ~~~
 
-API và worker có thể vẫn hiển thị `running`. Tuy nhiên:
+API and worker may still show as `running`. However:
 
-- API không còn nhận phản hồi Redis.
-- Endpoint nghiệp vụ của API có thể trả lỗi 503.
-- Healthcheck API có thể chuyển `unhealthy` sau chu kỳ kiểm tra.
-- Worker có thể tiếp tục retry hoặc bị lỗi, tùy cách lập trình.
+- API no longer receives responses from Redis.
+- API business endpoints may return HTTP 503 errors.
+- API's healthcheck can transition to `unhealthy` after check cycles.
+- Worker may keep retrying or fail, depending on how it is coded.
 
-**Compose không phải bộ giám sát liên tục tự dừng dependent khi dependency vừa unhealthy**. Ngược lại, khi Redis healthy trở lại, Compose cũng không cam kết tự thực thi lại một chu trình start/stop toàn graph.
+**Compose is not a continuous monitor that auto-stops dependents whenever a dependency turns unhealthy**. Conversely, when Redis returns to healthy, Compose does not promise to re-run a full-graph start/stop cycle either.
 
-## 6. Hai ý nghĩa khác nhau của `restart`
+## 6. Two Different Meanings of `restart`
 
-### 6.1. `restart:` tại cấp service: chính sách Docker Engine
+### 6.1. Service-Level `restart:`: Docker Engine Policy
 
 ~~~yaml
 services:
@@ -273,13 +273,13 @@ services:
     restart: unless-stopped
 ~~~
 
-Chính sách này điều chỉnh khả năng Docker Engine khởi động lại **chính container cache** sau sự kiện container dừng/thoát theo quy tắc tương ứng.
+This policy controls whether Docker Engine restarts **the `cache` container itself** after container stop/exit events per the policy rules.
 
-Các giá trị thường gặp là `no`, `on-failure`, `always`, `unless-stopped`. Nó không mô tả việc **API phải restart** khi Redis tự crash rồi runtime tự khôi phục.
+Common values are `no`, `on-failure`, `always`, `unless-stopped`. It does not tell the **API to restart** when Redis crashes on its own and the runtime recovers it.
 
-**`unhealthy` không đồng nghĩa Docker Engine tự restart container.** Restart policy chủ yếu dựa vào sự kiện vòng đời process; healthcheck thay đổi không phải cam kết restart mặc định.
+**`unhealthy` does not mean Docker Engine auto-restarts the container.** Restart policies rely mainly on process lifecycle events; healthcheck changes do not trigger restarts by default.
 
-### 6.2. `restart: true` bên trong `depends_on`
+### 6.2. `restart: true` Inside `depends_on`
 
 ~~~yaml
 services:
@@ -294,36 +294,36 @@ services:
     image: redis:7-alpine
 ~~~
 
-Với Docker Compose **2.17.0 trở lên**, `depends_on.cache.restart: true` có ý nghĩa: sau khi Compose cập nhật hoặc restart dependency `cache` trong một thao tác Compose tường minh được hỗ trợ, Compose sẽ restart dependent `api` để ứng dụng có cơ hội thiết lập lại kết nối.
+In Docker Compose **2.17.0 and later**, `depends_on.cache.restart: true` means: after Compose updates or restarts the `cache` dependency in a supported explicit Compose operation, Compose restarts the dependent `api` so the application can re-establish connections.
 
-Nó **không** có nghĩa mọi lần Redis crash hoặc tự restart theo policy của Docker Engine đều khiến API restart.
+It **does not** mean every time Redis crashes or auto-restarts via Docker Engine's policy, the API will restart.
 
 ~~~mermaid
 flowchart TD
-    X["docker compose restart cache"] --> Y["Compose restart cache"]
+    X["docker compose restart cache"] --> Y["Compose restarts cache"]
     Y --> Z{"api depends_on cache<br/>restart: true?"}
-    Z -->|"Có"| A["Compose restart api"]
-    Z -->|"Không"| B["Không có cam kết tự restart api"]
-    C["cache tự crash / Docker Engine tự restart"] --> D["Không tự kích hoạt cơ chế<br/>depends_on.restart: true"]
+    Z -->|"Yes"| A["Compose restarts api"]
+    Z -->|"No"| B["No guarantee of auto-restarting api"]
+    C["cache crashes / Docker Engine auto-restarts"] --> D["Does not automatically trigger<br/>depends_on.restart: true"]
 ~~~
 
-Tùy chọn CLI `docker compose restart --no-deps cache` có tác dụng tránh restart các dependent trong thao tác đó.
+The CLI flag `docker compose restart --no-deps cache` skips restarting dependents during that operation.
 
-**Không suy rộng cạnh quan hệ.** Nếu worker phụ thuộc API nhưng không có `restart: true` ở cạnh `worker → api`, không có cơ sở khẳng định nó luôn được restart theo API. Hãy kiểm tra từng edge và trạng thái thực tế.
+**Do not generalize across edges.** If worker depends on API without `restart: true` on `worker → api`, there is no basis to assume it restarts alongside API. Verify every edge and observed state.
 
-## 7. Lab: Redis → Python API → worker, kiểm chứng thứ tự dừng
+## 7. Lab: Redis → Python API → Worker, Verifying Shutdown Order
 
-Lab dựng ba service trong một project:
+The lab builds three services in one project:
 
-- **`cache`** là Redis bật AOF và named volume `redis_data`; healthcheck dùng `redis-cli ping`.
-- **`api`** là Python HTTP server, endpoint `/ready` kiểm tra Redis `PING`. API có SIGTERM handler in log trước khi thoát.
-- **`worker`** là Python process gọi API `/ready` định kỳ. Nếu mất kết nối, worker log loại lỗi và retry, không tự exit.
-- API phụ thuộc cache ở điều kiện `service_healthy`, có `restart: true` trên quan hệ này.
-- Worker phụ thuộc API ở điều kiện `service_healthy`, **không có `restart: true`**.
+- **`cache`** is Redis with AOF enabled and named volume `redis_data`; healthcheck uses `redis-cli ping`.
+- **`api`** is a Python HTTP server whose `/ready` endpoint tests Redis `PING`. API has a SIGTERM handler that logs before exiting.
+- **`worker`** is a Python process periodically polling `/ready` on the API. On connection loss, worker logs the error type and retries without exiting.
+- API depends on cache with `service_healthy` and `restart: true` on this edge.
+- Worker depends on API with `service_healthy`, **without `restart: true`**.
 
-**Điều kiện:** Docker Engine/Desktop và Compose hoạt động, có thể tải `redis:7-alpine` và `python:3.12-alpine`, cổng TCP host `18181` chưa bị chiếm. Dùng một thư mục lab riêng, không sử dụng dữ liệu thật.
+**Prerequisites:** Working Docker Engine/Desktop and Compose, able to pull `redis:7-alpine` and `python:3.12-alpine`, host TCP port `18181` unused. Use a dedicated lab directory and no real data.
 
-### Bước 1: Tạo `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: dependency-stop-lab
@@ -457,15 +457,15 @@ volumes:
   redis_data:
 ~~~
 
-**Mục tiêu thiết kế lab:**
+**Lab design goals:**
 
-- API **thực sự cần Redis** để báo `ready`; Redis dừng thì `/ready` trả 503.
-- Worker chịu lỗi bằng retry, minh họa khác biệt giữa ứng dụng còn `running` và dependency còn `healthy`.
-- SIGTERM handler của API/worker in thông báo để quan sát thứ tự shutdown.
-- Redis dùng named volume, không publish cổng ra host. API publish `127.0.0.1:18181:8000` để thử từ host.
-- `depends_on` điều phối startup, nhưng chính mã Python mới thực hiện kết nối và xử lý lỗi.
+- API **genuinely requires Redis** to report `ready`; stopping Redis makes `/ready` return 503.
+- Worker handles errors via retries, illustrating the gap between an app still `running` and its dependency being `healthy`.
+- API/worker SIGTERM handlers print messages so shutdown ordering is observable.
+- Redis uses a named volume and publishes no host ports. API publishes `127.0.0.1:18181:8000` for host testing.
+- `depends_on` orchestrates startup, while Python code performs actual connections and error handling.
 
-### Bước 2: Kiểm tra mô hình trước khi chạy
+### Step 2: Validate the Model Before Running
 
 ~~~bash
 docker compose version
@@ -474,9 +474,9 @@ docker compose config
 docker compose config --services
 ~~~
 
-Xác minh: `cache` có healthcheck; `api` phụ thuộc `cache` healthy và có `restart: true`; `worker` phụ thuộc `api` healthy. Mô hình không tạo chu trình `cache → api → worker → cache`.
+Verify: `cache` has a healthcheck; `api` depends on `cache` healthy and sets `restart: true`; `worker` depends on `api` healthy. The model creates no cycle `cache → api → worker → cache`.
 
-### Bước 3: Khởi động và kiểm tra readiness
+### Step 3: Start Up and Verify Readiness
 
 ~~~bash
 docker compose up -d
@@ -484,29 +484,29 @@ docker compose ps
 docker compose logs --tail=30 cache api worker
 ~~~
 
-Thứ tự mong đợi:
+Expected order:
 
-1. Redis start và healthcheck đạt healthy khi `PING` phản hồi.
-2. Compose start API sau khi cache healthy.
-3. API healthcheck gọi `/ready`; endpoint trả 200 khi Redis healthy.
-4. Worker start sau khi API healthy và in `worker: api status 200`.
+1. Redis starts and its healthcheck reaches healthy when `PING` replies.
+2. Compose starts API after cache is healthy.
+3. API healthcheck calls `/ready`; endpoint returns 200 when Redis is healthy.
+4. Worker starts after API is healthy and prints `worker: api status 200`.
 
-Trên Docker host:
+On the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18181/ready
 ~~~
 
-Kết quả thường là HTTP 200 và body `ready`. Nếu Docker Engine ở máy remote, `localhost` của người dùng không nhất thiết là Docker host đang publish port.
+Expect HTTP 200 with body `ready`. If Docker Engine runs on a remote host, your local `localhost` is not necessarily the Docker host publishing the port.
 
-Ghi dữ liệu Redis để kiểm chứng persistence:
+Write Redis data to verify persistence:
 
 ~~~bash
 docker compose exec cache redis-cli SET shutdown_lesson "persisted"
 docker compose exec cache redis-cli GET shutdown_lesson
 ~~~
 
-### Bước 4: Dừng **chỉ worker**
+### Step 4: Stop **Only Worker**
 
 ~~~bash
 docker compose stop worker
@@ -514,14 +514,14 @@ docker compose ps
 docker compose logs --tail=15 worker
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Container `worker` chuyển sang trạng thái stopped.
-- `api`, `cache` tiếp tục hoạt động.
-- Log worker có `worker: SIGTERM` và `worker: shutdown complete`.
-- Endpoint API vẫn trả HTTP 200 nếu cache đang khỏe.
+- `worker` container enters stopped state.
+- `api` and `cache` continue running.
+- Worker logs show `worker: SIGTERM` and `worker: shutdown complete`.
+- API endpoint still returns HTTP 200 while cache stays healthy.
 
-Xác minh:
+Verify:
 
 ~~~bash
 curl -i http://127.0.0.1:18181/ready
@@ -529,9 +529,9 @@ docker compose up -d worker
 docker compose ps
 ~~~
 
-Dùng `up` để Compose xét model hiện tại; `start worker` chỉ khởi động container cũ mà không tự cập nhật cấu hình.
+Use `up` so Compose evaluates the current model; `start worker` only starts the existing container without applying config updates.
 
-### Bước 5: Dừng **chỉ cache** và quan sát dependent
+### Step 5: Stop **Only Cache** and Observe Dependents
 
 ~~~bash
 docker compose stop cache
@@ -539,22 +539,22 @@ docker compose ps
 docker compose logs --tail=20 api worker
 ~~~
 
-Sau khi healthcheck chạy lại:
+After healthchecks rerun:
 
-- Redis ở trạng thái stopped.
-- API có thể vẫn **running** nhưng `/ready` trả HTTP 503 và healthcheck chuyển unhealthy.
-- Worker có thể vẫn **running**, nhưng ghi `worker: api unavailable HTTPError` hoặc lỗi tương đương.
-- Compose không bắt buộc tự dừng hoặc restart worker khi một dependency đang chạy trước đó chuyển unhealthy.
+- Redis is stopped.
+- API may stay **running**, yet `/ready` returns HTTP 503 and its healthcheck turns unhealthy.
+- Worker may stay **running**, yet logs `worker: api unavailable HTTPError` or a matching error.
+- Compose does not force-stop or restart worker when an already-running dependency turns unhealthy.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 curl -i http://127.0.0.1:18181/ready
 ~~~
 
-HTTP 503 là **kết quả chủ ý của thí nghiệm**. Nếu không kết nối được, kiểm tra `docker compose ps` và `logs` để phân biệt API đã dừng hay chưa.
+HTTP 503 is the **intended experimental result**. If you cannot connect at all, inspect `docker compose ps` and `logs` to verify whether API itself stopped.
 
-Khôi phục Redis:
+Restore Redis:
 
 ~~~bash
 docker compose up -d cache
@@ -562,11 +562,11 @@ docker compose ps
 docker compose exec cache redis-cli GET shutdown_lesson
 ~~~
 
-Sau khi Redis healthy, API và worker có thể phục hồi qua lần thử tiếp theo nhờ **logic ứng dụng kiểm tra và retry**. Không nên coi đây là bằng chứng Compose đã tự chạy lại `depends_on` liên tục.
+Once Redis is healthy, API and worker recover on their next check/retry thanks to **application checking and retry logic**. Do not treat that as evidence that Compose continuously re-runs `depends_on`.
 
-### Bước 6: Restart cache bằng Compose và xem tác động cạnh `restart: true`
+### Step 6: Restart Cache with Compose and Observe the `restart: true` Edge
 
-Bảo đảm cache/API hoạt động trở lại, sau đó:
+Ensure cache/API are active again, then:
 
 ~~~bash
 docker compose restart cache
@@ -574,11 +574,11 @@ docker compose ps
 docker compose logs --timestamps --tail=35 cache api worker
 ~~~
 
-Do API khai báo `depends_on.cache.restart: true`, thao tác Compose restart cache được hỗ trợ sẽ khiến API được restart theo. Trong log API có thể xuất hiện `api: SIGTERM` và `api: listening on 8000` lần nữa.
+Because API declared `depends_on.cache.restart: true`, a supported Compose restart of cache also restarts API. API logs show `api: SIGTERM` and `api: listening on 8000` again.
 
-**Không khẳng định worker sẽ tự restart**: cạnh `worker → api` không khai báo `restart: true`. Worker vẫn phải chịu được khoảng gián đoạn API bằng retry.
+**Do not assume worker restarts automatically**: the `worker → api` edge does not declare `restart: true`. Worker still has to tolerate the brief API interruption using retries.
 
-So sánh:
+Compare with:
 
 ~~~bash
 docker compose restart --no-deps cache
@@ -586,9 +586,9 @@ docker compose ps
 docker compose logs --timestamps --tail=25 api worker
 ~~~
 
-`--no-deps` yêu cầu không restart dependent services trong thao tác restart này. Cả hai cách vẫn có thể tạo khoảng mất kết nối tới Redis. Vì thế `restart: true` **không thay thế** reconnect/timeout ở ứng dụng.
+`--no-deps` instructs Compose not to restart dependent services in this restart command. Either way can create a brief Redis disconnection window, which is why `restart: true` **does not replace** application reconnects/timeouts.
 
-### Bước 7: Dừng **toàn bộ** và quan sát thứ tự ngược
+### Step 7: Stop **All** and Observe Reverse Order
 
 ~~~bash
 docker compose stop
@@ -596,14 +596,14 @@ docker compose ps -a
 docker compose logs --timestamps --tail=100 worker api cache
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Worker in SIGTERM và hoàn tất shutdown trước API.
-- API in SIGTERM và hoàn tất shutdown trước Redis.
-- Redis log quá trình dừng; các container vẫn tồn tại ở trạng thái stopped.
-- Nếu có biến động timestamp/log, kiểm tra thêm cấu hình và trạng thái thật, không suy ra mọi thao tác dừng diễn ra tức thời.
+- Worker prints SIGTERM and finishes shutdown before API.
+- API prints SIGTERM and finishes shutdown before Redis.
+- Redis logs its shutdown process; containers remain in stopped state.
+- If timestamps/logs fluctuate slightly, check config and actual states rather than assuming every stop happens instantaneously.
 
-Dựng lại:
+Bring back up:
 
 ~~~bash
 docker compose up -d
@@ -611,9 +611,9 @@ docker compose ps
 docker compose exec cache redis-cli GET shutdown_lesson
 ~~~
 
-Redis vẫn có `"persisted"` nhờ AOF và named volume.
+Redis still holds `"persisted"` thanks to AOF and the named volume.
 
-### Bước 8: So sánh dừng với gỡ project
+### Step 8: Comparing Stop vs. Project Removal
 
 ~~~bash
 docker compose down
@@ -621,192 +621,192 @@ docker compose ps -a
 docker volume ls --filter "label=com.docker.compose.project=dependency-stop-lab"
 ~~~
 
-Khác `stop`, lệnh `down` gỡ container và network. Log chỉ nằm ở container bị xóa có thể không còn xem được bằng `docker compose logs`; nếu cần điều tra, **thu thập trước khi `down`**.
+Unlike `stop`, `down` removes containers and networks. Logs stored solely inside removed containers are no longer accessible via `docker compose logs`; if needed for investigation, **collect logs before `down`**.
 
-Named volume Redis vẫn còn theo mặc định. Thử:
+The Redis named volume remains by default. Test:
 
 ~~~bash
 docker compose up -d
 docker compose exec cache redis-cli GET shutdown_lesson
 ~~~
 
-Giá trị `"persisted"` vẫn được kỳ vọng tồn tại.
+`"persisted"` is expected to still exist.
 
-Chỉ khi dữ liệu **thực sự là dữ liệu lab có thể xóa**:
+Only when data is **genuinely disposable lab data**:
 
 ~~~bash
 docker compose down --volumes
 ~~~
 
-`--volumes` có thể xóa named volume `redis_data`; không dùng trên database cần giữ.
+`--volumes` removes the `redis_data` named volume; never run on databases you need to keep.
 
-## 8. Những lưu ý khi sử dụng từng lệnh
+## 8. Things to Keep in Mind When Using Each Command
 
-### `docker compose start` không thay `up`
+### `docker compose start` Does Not Replace `up`
 
 ~~~bash
 docker compose start api
 ~~~
 
-Lệnh `start` khởi động container API **đã tồn tại**, không tạo container mới nếu chưa có và không tự lấy thay đổi image, environment, ports hoặc mounts mới từ YAML. Với thay đổi config hoặc muốn Compose đánh giá dependency theo model hiện tại, `docker compose up -d api` phù hợp hơn.
+`start` starts an **already existing** API container; it does not create a missing one and does not pick up new image, environment, port, or mount changes from YAML. For config changes or having Compose evaluate dependencies against the current model, `docker compose up -d api` is appropriate.
 
-### `up --no-deps` cố ý bỏ qua dependency
+### `up --no-deps` Intentionally Skips Dependencies
 
 ~~~bash
 docker compose up -d --no-deps api
 ~~~
 
-Tùy chọn `--no-deps` bỏ việc khởi động dependency. Nó hữu ích cho phép thử resilience, nhưng nếu API bắt buộc phải có Redis thì cách chạy này có thể khiến API báo lỗi. Không dùng mặc định trong đường khởi động chính khi đang trông cậy vào `service_healthy`.
+`--no-deps` skips starting dependencies. It helps test resilience, though if API strictly requires Redis, starting it this way can make API report errors. Do not use it by default on your main startup path when relying on `service_healthy`.
 
-### `run --no-deps` tạo container một lần
+### `run --no-deps` Creates a One-Off Container
 
 ~~~bash
 docker compose run --rm --no-deps worker python -c "print('one-off check')"
 ~~~
 
-Lệnh này tạo container one-off dùng cấu hình service `worker` và không khởi động dependency. Nó **không restart container worker** đã chạy từ `up`. Các quy tắc port publishing của `run` cũng khác `up`; không dùng một lần chạy `run` để suy ra toàn bộ lifecycle của stack.
+This creates a one-off container using the `worker` service config without starting dependencies. It **does not restart the running `worker` container** created by `up`. Port publishing rules for `run` also differ from `up`; do not infer full stack lifecycle behavior from a single `run` invocation.
 
-### `restart` không áp dụng thay đổi YAML mới
+### `restart` Does Not Apply New YAML Changes
 
 ~~~bash
 docker compose restart api
 ~~~
 
-Restart thao tác với container hiện có. Nếu đã sửa Compose file hoặc nguồn environment, `restart` không tự tạo lại container để cập nhật những thay đổi đó. Dùng `docker compose up -d api` khi cần áp dụng model mới.
+Restart operates on the existing container. If you modified the Compose file or environment sources, `restart` does not recreate the container to apply those changes. Use `docker compose up -d api` when applying an updated model.
 
-### `kill` khác graceful stop
+### `kill` Differs from Graceful Stop
 
 ~~~bash
 docker compose kill worker
 ~~~
 
-`kill` thường gửi SIGKILL để buộc container dừng, không có bảo đảm tiến trình sẽ chạy các handler SIGTERM và flush dữ liệu. Chỉ dùng khi hiểu hậu quả; với job quan trọng, ưu tiên `stop` và graceful shutdown.
+`kill` typically sends SIGKILL to force-stop a container without guaranteeing the process runs SIGTERM handlers or flushes data. Use it only when you accept the consequences; for critical jobs, prefer `stop` and graceful shutdown.
 
-## 9. Tại sao `depends_on` không phải cơ chế tự phục hồi liên tục?
+## 9. Why Is `depends_on` Not a Continuous Self-Healing Mechanism?
 
 ~~~mermaid
 flowchart TD
     A["up: cache healthy"] --> B["api healthy"]
     B --> C["worker started"]
-    C --> D["cache mất kết nối / dừng"]
-    D --> E["api có thể vẫn running<br/>nhưng /ready trả 503"]
-    E --> F["worker có thể vẫn running<br/>nhưng HTTP request lỗi"]
-    F --> G["Ứng dụng phải retry/reconnect<br/>hoặc được điều phối phục hồi"]
+    C --> D["cache loses connectivity / stops"]
+    D --> E["api may remain running<br/>but /ready returns 503"]
+    E --> F["worker may remain running<br/>but HTTP requests fail"]
+    F --> G["App must retry/reconnect<br/>or be orchestrated for recovery"]
 ~~~
 
-Các phân biệt cần giữ:
+Distinctions to keep clear:
 
-- **`running` khác `ready`:** tiến trình vẫn sống không đồng nghĩa phục vụ được request.
-- **`unhealthy` khác `stopped`:** healthcheck lỗi nhưng tiến trình có thể vẫn chạy.
-- **`restart: always` khác health monitoring:** Docker Engine không mặc định restart container chỉ vì healthcheck thất bại.
-- **`depends_on.restart: true` khác recovery tự động:** không áp dụng cho mọi lần crash/runtime restart.
-- **Graceful stop khác việc hoàn tất transaction:** ứng dụng phải thiết kế idempotency, checkpoint, acknowledgment và chiến lược shutdown riêng.
+- **`running` differs from `ready`:** a live process does not mean it can serve requests.
+- **`unhealthy` differs from `stopped`:** healthcheck fails while the process may keep running.
+- **`restart: always` differs from health monitoring:** Docker Engine does not restart containers by default just because healthchecks fail.
+- **`depends_on.restart: true` differs from automatic recovery:** does not cover arbitrary crashes or runtime restarts.
+- **Graceful stop differs from completing transactions:** applications must design their own idempotency, checkpoints, acknowledgments, and shutdown strategy.
 
-Trong một worker thực tế, nên ngừng nhận việc mới trước khi exit, hoàn thành hoặc ghi checkpoint job hiện tại, và không báo thành công cho queue trước khi dữ liệu đã được xác nhận. Tùy nghiệp vụ, thêm timeout, exponential backoff, jitter và circuit breaker. Compose không sinh ra các cơ chế đó.
+In a real worker, stop accepting new work before exiting, finish or checkpoint the current job, and never acknowledge success to the queue before data is durably committed. Depending on business needs, add timeouts, exponential backoff, jitter, and circuit breakers. Compose does not generate those mechanisms.
 
-## 10. Bảng chẩn đoán sự cố
+## 10. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API lỗi kết nối Redis ngay sau `up` | `depends_on` dạng ngắn chỉ chờ started | Dùng Redis healthcheck và `service_healthy`, thêm retry ứng dụng |
-| Worker chạy khi API chưa sẵn sàng | Healthcheck chưa phản ánh readiness, chạy `--no-deps` hoặc sai graph | Kiểm tra `config`, healthcheck, startup logs |
-| Dừng cache nhưng API vẫn running | `stop cache` nhắm service cụ thể | Đây có thể đúng; kiểm tra API health, 503 và retry |
-| Redis đã stopped nhưng API vẫn healthy | API healthcheck chỉ đo HTTP server, không đo cache | Dùng endpoint readiness có kiểm tra dependency cần thiết |
-| API unhealthy nhưng runtime không restart | Healthcheck không đồng nghĩa process exit | Chẩn đoán root cause; thêm cơ chế recovery phù hợp |
-| `restart cache` kéo theo API | Có `depends_on.cache.restart: true` | Kiểm tra cạnh và dùng `--no-deps` khi muốn cô lập thao tác |
-| Redis tự crash rồi được Engine restart nhưng API không restart | Runtime restart không kích hoạt `depends_on.restart` | Thiết kế reconnect, kiểm tra restart policy |
-| Worker bị SIGKILL hoặc mất job | Quá grace period, signal handler sai hoặc job không được checkpoint | Kiểm tra `stop_signal`, `stop_grace_period`, PID 1, job logic |
-| `start api` không lấy config mới | `start` không recreate container | Dùng `up -d api` để áp dụng cấu hình |
-| `down` làm mất log container | Container được xóa | Xuất log trước `down` hoặc dùng thu thập log tập trung |
-| Redis mất dữ liệu sau dọn | Đã dùng `down -v` hoặc đổi volume/project name | Kiểm tra mount và backup, không tự dùng `-v` để sửa startup |
-| Một service dừng mà dependency không dừng | Targeted operation không nhất thiết điều phối toàn graph | Phân biệt thao tác một service với `stop` toàn stack |
-| Thứ tự log ngược dự kiến | Graph có cạnh khác, service độc lập hoặc log flush trễ | Kiểm tra model, `ps`, timestamps và log thực tế |
+| API fails connecting to Redis right after `up` | Short `depends_on` only waits for started | Use Redis healthcheck and `service_healthy`, add app retries |
+| Worker runs before API is ready | Healthcheck does not reflect readiness, `--no-deps` passed, or wrong graph | Check `config`, healthcheck, startup logs |
+| Stopped cache yet API stays running | `stop cache` targets a single service | Expected behavior; inspect API health, 503s, and retries |
+| Redis stopped yet API stays healthy | API healthcheck only checks HTTP server, not cache | Use a readiness endpoint testing required dependencies |
+| API unhealthy yet runtime does not restart it | Healthcheck failure does not equal process exit | Diagnose root cause; add suitable recovery mechanisms |
+| `restart cache` also restarts API | `depends_on.cache.restart: true` is configured | Inspect edge and use `--no-deps` to isolate operations |
+| Redis crashes and Engine restarts it, yet API doesn't restart | Runtime restarts do not trigger `depends_on.restart` | Design reconnects, verify restart policies |
+| Worker receives SIGKILL or loses a job | Exceeded grace period, broken signal handler, or uncheckpointed job | Check `stop_signal`, `stop_grace_period`, PID 1, job logic |
+| `start api` ignores new config | `start` does not recreate containers | Use `up -d api` to apply configuration |
+| `down` wipes container logs | Containers were removed | Export logs before `down` or use centralized logging |
+| Redis loses data after cleanup | Used `down -v` or changed volume/project name | Verify mounts and backups; never use `-v` to fix startup |
+| Stopping one service does not stop its dependency | Targeted operations do not necessarily orchestrate the entire graph | Distinguish single-service commands from full-stack `stop` |
+| Log order looks reversed from expectation | Different graph edges, independent services, or log buffer flush timing | Check model, `ps`, timestamps, and actual logs |
 
-### Bộ lệnh kiểm tra
+### Diagnostic Command Set
 
 ~~~bash
-# Compose đã hiểu quan hệ phụ thuộc nào?
+# Which dependency relationships did Compose parse?
 docker compose config --quiet
 docker compose config
 
-# Service nào stopped, running hoặc unhealthy?
+# Which services are stopped, running, or unhealthy?
 docker compose ps -a
 
-# Dòng log và thời gian shutdown?
+# Log lines and shutdown timing?
 docker compose logs --timestamps --tail=100 cache api worker
 
-# Kiểm tra Redis (khi container còn đang chạy):
+# Test Redis (while container is running):
 docker compose exec cache redis-cli PING
 
-# API còn ready không?
+# Is API still ready?
 curl -i http://127.0.0.1:18181/ready
 ~~~
 
-Nếu `exec cache` thất bại vì container stopped, đó là kết quả khác với Redis đang running nhưng không trả PONG. Không sửa bằng cách thay `depends_on` một cách mù quáng; phân biệt **container lifecycle**, **network connectivity**, **health** và **nghiệp vụ**.
+If `exec cache` fails because the container is stopped, that is a different situation from Redis running yet failing to answer PONG. Do not blindly alter `depends_on` to fix errors; separate **container lifecycle**, **network connectivity**, **health**, and **business logic**.
 
-## 11. Checklist trước khi bảo trì dependency
+## 11. Pre-Maintenance Checklist for Dependencies
 
-1. **Đúng phạm vi chưa?** Kiểm tra Docker context, project name `-p`, file `-f` và profiles.
-2. **Graph là gì?** Service nào dùng Redis trực tiếp? Dependent nào dùng API?
-3. **Mục tiêu cụ thể?** Muốn dừng worker, restart cache hay hạ cả stack? Chọn `stop SERVICE`, `restart SERVICE` hoặc `down` đúng mục đích.
-4. **Readiness được định nghĩa ra sao?** Healthcheck có đo đúng đường nghiệp vụ cần phục vụ không?
-5. **Ứng dụng có chịu lỗi tạm thời không?** Timeout, retry, reconnect, job acknowledgment và idempotency đã có chưa?
-6. **Restart propagation thế nào?** Cạnh nào khai báo `depends_on.restart: true`? Có cần `--no-deps` cho phép thử không?
-7. **Graceful shutdown có đủ thời gian không?** SIGTERM tới đúng process; grace period phù hợp job, có checkpoint/flush?
-8. **Dữ liệu được giữ ở đâu?** Redis/database có named volume và backup không? Có tránh `down -v` khi chỉ muốn restart không?
-9. **Có thể xác nhận kết quả?** Chuẩn bị `ps`, logs, healthcheck và phép thử nghiệp vụ sau thao tác.
-10. **Khôi phục thế nào?** Có kế hoạch đưa dependency trở lại, kiểm tra readiness và xử lý job lỗi không?
+1. **Right scope?** Verify Docker context, project name `-p`, `-f` files, and profiles.
+2. **What is the graph?** Which services use Redis directly? Which dependents use API?
+3. **Specific goal?** Stopping worker, restarting cache, or tearing down the whole stack? Pick `stop SERVICE`, `restart SERVICE`, or `down` intentionally.
+4. **How is readiness defined?** Does the healthcheck test the required business path?
+5. **Does the app tolerate transient errors?** Are timeouts, retries, reconnects, job acknowledgments, and idempotency in place?
+6. **How does restart propagation work?** Which edges declare `depends_on.restart: true`? Is `--no-deps` needed for testing?
+7. **Is graceful shutdown long enough?** Does SIGTERM reach the right process; does grace period fit the job with checkpoint/flush?
+8. **Where is data kept?** Do Redis/databases have named volumes and backups? Are you avoiding `down -v` when merely restarting?
+9. **Can you verify the outcome?** Prepare `ps`, logs, healthcheck, and business tests afterward.
+10. **How to recover?** Have a plan to bring the dependency back, verify readiness, and handle failed jobs.
 
-Quy trình dev/test ít rủi ro là: **kiểm tra graph → ghi nhận trạng thái → thao tác đúng service → quan sát dependent → khôi phục dependency → xác nhận readiness và dữ liệu**.
+A low-risk dev/test workflow is: **check graph → record baseline state → act on targeted service → observe dependents → restore dependency → verify readiness and data**.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-**Câu 1.** `worker` phụ thuộc `api`, `api` phụ thuộc `cache`. Khi dừng toàn stack, service nào xử lý trước?  
-**Đáp án:** Worker trước, API sau, cache cuối cùng.
+**Question 1.** `worker` depends on `api`, and `api` depends on `cache`. When stopping the entire stack, which service is processed first?  
+**Answer:** Worker first, API second, cache last.
 
-**Câu 2.** `depends_on: [cache]` có đợi Redis trả PONG không?  
-**Đáp án:** Không. Dạng ngắn chỉ đảm bảo dependency được started, không chờ healthy.
+**Question 2.** Does `depends_on: [cache]` wait for Redis to reply PONG?  
+**Answer:** No. Short syntax only ensures the dependency is started, not healthy.
 
-**Câu 3.** Muốn API chỉ start khi Redis healthy, cần gì?  
-**Đáp án:** Redis có healthcheck; API dùng `depends_on.cache.condition: service_healthy`.
+**Question 3.** What is needed for API to start only once Redis is healthy?  
+**Answer:** Redis needs a healthcheck; API needs `depends_on.cache.condition: service_healthy`.
 
-**Câu 4.** Dùng `docker compose stop cache`, worker có bắt buộc tự dừng không?  
-**Đáp án:** Không. Dependent có thể tiếp tục running nhưng request lỗi; xác minh trạng thái và ứng dụng.
+**Question 4.** Running `docker compose stop cache`, must worker automatically stop?  
+**Answer:** No. Dependents can remain running while requests fail; verify status and application handling.
 
-**Câu 5.** `restart: unless-stopped` trên Redis có nghĩa API được restart khi Redis tự crash không?  
-**Đáp án:** Không. Đó là chính sách restart cho Redis, không phải dependency propagation.
+**Question 5.** Does `restart: unless-stopped` on Redis mean API restarts when Redis crashes?  
+**Answer:** No. That is a restart policy for Redis itself, not dependency propagation.
 
-**Câu 6.** `depends_on.cache.restart: true` kích hoạt trong tình huống nào?  
-**Đáp án:** Khi Compose cập nhật/restart cache bằng thao tác Compose tường minh được hỗ trợ, Compose restart dependent API; không phải mọi runtime restart.
+**Question 6.** Under what circumstances does `depends_on.cache.restart: true` trigger?  
+**Answer:** When Compose updates/restarts cache via a supported explicit Compose operation, Compose restarts the dependent API; not on every runtime restart.
 
-**Câu 7.** `docker compose restart --no-deps cache` dùng để làm gì?  
-**Đáp án:** Restart cache mà không restart các dependent qua dependency graph.
+**Question 7.** What is `docker compose restart --no-deps cache` used for?  
+**Answer:** Restarting cache without restarting dependents through the dependency graph.
 
-**Câu 8.** Vì sao `docker compose start api` không thay `docker compose up -d api`?  
-**Đáp án:** `start` chỉ bật container đã tồn tại; `up` xử lý model hiện tại và có thể tạo/tạo lại container, khởi động dependency.
+**Question 8.** Why does `docker compose start api` not replace `docker compose up -d api`?  
+**Answer:** `start` only boots an existing container; `up` evaluates the current model and can create/recreate containers and start dependencies.
 
-**Câu 9.** Thứ tự dừng đúng nhưng worker mất job vẫn có thể xảy ra không?  
-**Đáp án:** Có. Ứng dụng phải xử lý SIGTERM, checkpoint/acknowledgment và thời gian graceful shutdown.
+**Question 9.** Can worker still lose a job even when shutdown ordering is right?  
+**Answer:** Yes. The app must handle SIGTERM, checkpointing/acknowledgment, and graceful shutdown timing.
 
-**Câu 10.** `stop` và `down` khác nhau ở điểm quan trọng nào?  
-**Đáp án:** `stop` giữ container để start lại; `down` gỡ container/network nhưng mặc định giữ named volume.
+**Question 10.** What is the key difference between `stop` and `down`?  
+**Answer:** `stop` preserves containers for starting again; `down` removes containers/networks while keeping named volumes by default.
 
-**Câu 11.** API running nhưng readiness trả 503 có được coi là sẵn sàng không?  
-**Đáp án:** Không. Running là trạng thái tiến trình; readiness phản ánh khả năng phục vụ.
+**Question 11.** If API is running yet readiness returns 503, should it be considered ready?  
+**Answer:** No. Running is a process state; readiness reflects ability to serve.
 
-**Câu 12.** Có nên chạy `down -v` để “bảo đảm restart đúng thứ tự” không?  
-**Đáp án:** Không. `-v` có thể xóa volume/dữ liệu và không điều khiển thứ tự shutdown.
+**Question 12.** Should you run `down -v` to "guarantee restarting in the right order"?  
+**Answer:** No. `-v` can delete volumes/data and does not control shutdown order.
 
-**Ghi nhớ:** Compose start dependency trước dependent và dừng toàn stack theo chiều ngược, nhưng **thao tác từng service không đồng nghĩa dừng hoặc phục hồi toàn graph**. Hãy tách rõ **lifecycle của Compose**, **health của service** và **khả năng chịu lỗi của ứng dụng**.
+**Key takeaway:** Compose starts dependencies before dependents and stops the whole stack in reverse order, yet **operating on an individual service does not mean stopping or recovering the entire graph**. Keep **Compose lifecycle**, **service health**, and **application fault tolerance** clearly separated.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/): thứ tự start/stop, healthcheck và `restart: true`.
-- Docker Docs — [Compose Workload Specification: `depends_on`](https://docs.docker.com/reference/compose-file/workload-spec/#depends_on): dạng ngắn/dài, `condition`, `restart`, `required` và thứ tự gỡ service.
-- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/): dừng service, giữ container và timeout.
-- Docker Docs — [`docker compose start`](https://docs.docker.com/reference/cli/docker/compose/start/): khởi động container đã tồn tại.
-- Docker Docs — [`docker compose restart`](https://docs.docker.com/reference/cli/docker/compose/restart/): thao tác restart, `--no-deps`, không cập nhật cấu hình mới.
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): tạo/start và cập nhật container, `--no-deps`.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): gỡ container/network và tùy chọn `--volumes`.
+- Docker Docs — [Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/): start/stop order, healthchecks, and `restart: true`.
+- Docker Docs — [Compose Workload Specification: `depends_on`](https://docs.docker.com/reference/compose-file/workload-spec/#depends_on): short/long syntax, `condition`, `restart`, `required`, and service removal order.
+- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/): stopping services, preserving containers, and timeouts.
+- Docker Docs — [`docker compose start`](https://docs.docker.com/reference/cli/docker/compose/start/): starting existing containers.
+- Docker Docs — [`docker compose restart`](https://docs.docker.com/reference/cli/docker/compose/restart/): restart behavior, `--no-deps`, does not apply new config.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): creating/starting/updating containers, `--no-deps`.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): removing containers/networks and `--volumes` option.
 - Docker Docs — [Compose services: `stop_signal`, `stop_grace_period`](https://docs.docker.com/reference/compose-file/services/): graceful shutdown.
-- Docker Docs — [Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies ở Docker Engine.
+- Docker Docs — [Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies in Docker Engine.

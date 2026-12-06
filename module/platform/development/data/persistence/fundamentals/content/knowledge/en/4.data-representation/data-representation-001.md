@@ -1,26 +1,26 @@
-# Dữ liệu logic và biểu diễn vật lý bằng byte
+# Logical Data and Physical Byte Representation
 
-Một ứng dụng Java có thể làm việc với một đơn hàng có mã `42`, số lượng `3`, số tiền `125000.50` và tên hàng `"Cà phê"`. Đối với lập trình viên, đây là **các giá trị mang ý nghĩa nghiệp vụ**. Nhưng khi truyền qua mạng hoặc lưu vào tệp, hệ thống phải chuyển những giá trị đó thành **dãy byte**. Cơ sở dữ liệu cũng phải tổ chức thông tin lên các phương tiện lưu trữ theo một biểu diễn vật lý nhất định.
+A Java application may work with an order that has ID `42`, quantity `3`, amount `125000.50`, and item name `"Cà phê"`. To a developer, these are **values with business meaning**. However, when transmitting them over a network or saving them to a file, the system must convert those values into a **sequence of bytes**. A database must also organize information onto storage media according to a specific physical representation.
 
-Hai cách nhìn này trả lời hai câu hỏi khác nhau:
+These two perspectives answer two different questions:
 
-- **Dữ liệu logic là gì?** Giá trị nào đang được biểu diễn, thuộc kiểu gì, có ý nghĩa và ràng buộc nào?
-- **Biểu diễn vật lý bằng byte là gì?** Giá trị ấy được mã hóa thành những byte nào, được phân định ranh giới ra sao và được diễn giải lại bằng quy tắc nào?
+- **What is logical data?** Which value is being represented, what type does it have, and what meaning and constraints apply to it?
+- **What is physical byte representation?** Into which bytes is that value encoded, how are its boundaries delimited, and by what rules is it reinterpreted?
 
-Bài học thuộc chương **Biểu diễn dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Nắm được sự khác biệt này giúp người học thiết kế mô hình dữ liệu và lược đồ, hiểu các lựa chọn truy vấn và chỉ mục, xử lý serialization, thiết kế ranh giới persistence trong Java, đồng thời chuẩn bị cho những chủ đề về giao dịch, kiểm soát đồng thời, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+This lesson belongs to the **Data Representation** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. Understanding this distinction helps learners design data models and schemas, understand query and index choices, handle serialization, design persistence boundaries in Java, and prepare for topics such as transactions, concurrency control, schema evolution, security, backup, and performance.
 
-## 1. Cùng một dữ liệu có nhiều lớp biểu diễn
+## 1. The Same Data Has Multiple Representation Layers
 
-Xét một sản phẩm:
+Consider a product:
 
 ~~~text
-Mã sản phẩm: 42
-Tên:         Cà phê
-Số lượng:    3
-Đơn giá:     125000.50 VND
+Product ID:  42
+Name:        Cà phê
+Quantity:    3
+Unit price:  125000.50 VND
 ~~~
 
-Ở tầng nghiệp vụ, hệ thống có thể mô tả sản phẩm qua một cấu trúc:
+At the business layer, the system might describe the product through a structure:
 
 ~~~java
 import java.math.BigDecimal;
@@ -33,7 +33,7 @@ public record Product(
 ) {}
 ~~~
 
-Một phiên bản trao đổi qua API có thể là JSON:
+A version exchanged over an API might be JSON:
 
 ~~~json
 {
@@ -44,9 +44,9 @@ Một phiên bản trao đổi qua API có thể là JSON:
 }
 ~~~
 
-JSON là văn bản có thể mã hóa bằng UTF-8 thành byte để gửi qua mạng hoặc ghi vào tệp. Việc đặt `unitPrice` dưới dạng chuỗi là **một quyết định của hợp đồng API** nhằm tránh một số vấn đề về số thập phân khi phía nhận sử dụng số dấu phẩy động; các hệ thống khác có thể dùng JSON number kèm quy tắc xử lý thập phân chính xác.
+JSON is text that can be UTF-8 encoded into bytes to send over a network or write to a file. Placing `unitPrice` as a string is **an API contract decision** to avoid certain decimal issues when the receiving side uses floating-point numbers; other systems may use a JSON number along with exact decimal handling rules.
 
-Trong cơ sở dữ liệu quan hệ, ta có thể khai báo:
+In a relational database, we might declare:
 
 ~~~sql
 CREATE TABLE products (
@@ -57,111 +57,111 @@ CREATE TABLE products (
 );
 ~~~
 
-Ba hình thức trên có thể cùng biểu diễn **một sản phẩm về mặt logic**, nhưng **không cùng cách bố trí byte**. Java lưu đối tượng theo cơ chế runtime, JSON dùng văn bản, còn bộ máy database quyết định cách biểu diễn hàng, cột, chỉ mục, trang và nhật ký trên đĩa.
+These three forms can represent **the same product logically**, yet they **do not share the same byte layout**. Java stores objects according to its runtime mechanism, JSON uses text, and the database engine decides how rows, columns, indexes, pages, and logs are represented on disk.
 
 ~~~mermaid
 flowchart TD
-    A["Ý nghĩa nghiệp vụ: sản phẩm 42"] --> B["Mô hình logic: ID, tên, số lượng, đơn giá"]
-    B --> C["Đối tượng Java"]
-    B --> D["Hàng trong bảng SQL"]
-    B --> E["JSON / định dạng truyền dữ liệu"]
-    C --> F["Biểu diễn nội bộ của JVM"]
-    D --> G["Trang dữ liệu, chỉ mục và log do DB quản lý"]
-    E --> H["Byte UTF-8 hoặc định dạng nhị phân"]
-    F --> I["Bộ nhớ máy tính"]
-    G --> J["Tệp / thiết bị lưu trữ"]
-    H --> K["Mạng hoặc thiết bị lưu trữ"]
+    A["Business meaning: product 42"] --> B["Logical model: ID, name, quantity, unit price"]
+    B --> C["Java object"]
+    B --> D["Row in SQL table"]
+    B --> E["JSON / data transfer format"]
+    C --> F["JVM internal representation"]
+    D --> G["Data pages, indexes, and logs managed by DB"]
+    E --> H["UTF-8 bytes or binary format"]
+    F --> I["Computer memory"]
+    G --> J["Files / storage devices"]
+    H --> K["Network or storage devices"]
 ~~~
 
-Lược đồ logic không quyết định một cách duy nhất biểu diễn vật lý. Hai hệ quản trị có thể cho cùng kết quả của câu `SELECT` nhưng có định dạng trang, chỉ mục và write-ahead log hoàn toàn khác nhau.
+A logical schema does not uniquely determine a physical representation. Two database management systems can produce the exact same result for a `SELECT` query while having completely different page formats, indexes, and write-ahead logs.
 
-## 2. Dữ liệu logic: giá trị, kiểu, quan hệ và bất biến
+## 2. Logical Data: Values, Types, Relationships, and Invariants
 
-**Dữ liệu logic (logical data)** là cách mô tả dữ liệu theo những giá trị và quy tắc có ý nghĩa đối với ứng dụng, không phụ thuộc trực tiếp vào vị trí byte trong RAM hay trên đĩa.
+**Logical data** describes data in terms of values and rules that are meaningful to the application, without depending directly on byte locations in RAM or on disk.
 
-Với đối tượng `Product`, các yếu tố logic gồm:
+For the `Product` object, the logical elements include:
 
-| Thành phần | Ý nghĩa logic | Ví dụ |
+| Component | Logical Meaning | Example |
 | --- | --- | --- |
-| Định danh | Phân biệt các sản phẩm | `id = 42` |
-| Văn bản | Tên có thể hiển thị cho người dùng | `name = "Cà phê"` |
-| Số nguyên | Số lượng đơn vị | `quantity = 3` |
-| Số thập phân | Số tiền yêu cầu độ chính xác thập phân | `unitPrice = 125000.50` |
-| Ràng buộc | Giá trị hợp lệ trong nghiệp vụ | Số lượng và đơn giá không âm |
-| Quan hệ | Liên kết với đơn hàng, danh mục, tồn kho | Mã sản phẩm được tham chiếu từ dòng đơn hàng |
+| Identifier | Distinguishes products | `id = 42` |
+| Text | Displayable name for users | `name = "Cà phê"` |
+| Integer | Number of units | `quantity = 3` |
+| Decimal | Monetary amount requiring decimal precision | `unitPrice = 125000.50` |
+| Constraint | Valid business values | Non-negative quantity and unit price |
+| Relationship | Links to orders, categories, inventory | Product ID referenced from order lines |
 
-Một giá trị không thể được hiểu đầy đủ chỉ dựa vào byte của nó. Dãy byte `00 00 00 2A` có thể mang nghĩa số nguyên **42** khi đọc theo kiểu số nguyên 32-bit big-endian, hoặc có thể là bốn byte nhị phân của một mã định danh, một phần ảnh hay dữ liệu nén.
+A value cannot be fully understood solely from its bytes. The byte sequence `00 00 00 2A` may mean the integer **42** when read as a 32-bit big-endian integer, or it may be four binary bytes of an identifier, part of an image, or compressed data.
 
-**Kiểu và lược đồ cung cấp ngữ cảnh để diễn giải byte.** Cần biết ít nhất cách mã hóa, độ dài, thứ tự byte, quy tắc nhận diện các trường và phiên bản định dạng.
+**Types and schemas provide the context to interpret bytes.** At a minimum, you must know the encoding, length, byte order, field identification rules, and format version.
 
-Cũng cần phân biệt:
+It is also important to distinguish:
 
-- **Mô hình nghiệp vụ (domain model):** đối tượng và quy tắc như “số lượng bán không vượt tồn kho”.
-- **Mô hình dữ liệu logic:** cấu trúc, các kiểu trường, khóa, quan hệ và ràng buộc.
-- **Biểu diễn vật lý:** byte, thứ tự, trang, bản ghi lưu trữ và cơ chế truy xuất.
+- **Domain model:** objects and rules such as "sold quantity must not exceed available stock."
+- **Logical data model:** structures, field types, keys, relationships, and constraints.
+- **Physical representation:** bytes, ordering, pages, storage records, and access mechanisms.
 
-Một ràng buộc logic có thể được áp dụng ở nhiều tầng: Java validation, kiểm tra nghiệp vụ và database `CHECK` hoặc khóa ngoại. Việc chọn cách lưu byte không tự bảo đảm ràng buộc đó luôn đúng.
+A logical constraint can be enforced across multiple layers: Java validation, business checks, and database `CHECK` or foreign keys. Choosing how bytes are stored does not by itself guarantee that the constraint always holds.
 
-## 3. Byte là gì và vì sao phải có quy tắc giải mã?
+## 3. What Is a Byte, and Why Are Decoding Rules Required?
 
-**Byte** là đơn vị thông tin gồm **8 bit** trong hầu hết hệ thống tính toán hiện đại; một byte có 256 mẫu bit có thể có, từ `00000000` đến `11111111`. Các mẫu này thường được viết gọn bằng **hexadecimal (hệ 16)**:
-
-~~~text
-Nhị phân:  0010 1010
-Hex:       2A
-Thập phân: 42 (nếu diễn giải là số nguyên không dấu 8-bit)
-~~~
-
-Bản thân byte **không mang nhãn “đây là tên”, “đây là giá tiền” hay “đây là timestamp”**. Chương trình cần quy ước để đọc dữ liệu.
-
-Ví dụ:
+A **byte** is an information unit consisting of **8 bits** in most modern computing systems; a single byte has 256 possible bit patterns, from `00000000` to `11111111`. These patterns are commonly written concisely in **hexadecimal (base 16)**:
 
 ~~~text
-Byte: 34 32
-Giải mã ASCII/UTF-8: chuỗi "42"
-Giải mã như số nguyên 16-bit big-endian: số 13362
+Binary:  0010 1010
+Hex:     2A
+Decimal: 42 (if interpreted as an 8-bit unsigned integer)
 ~~~
 
-Hai byte `34 32` trong hex là ký tự `'4'` và `'2'` khi đọc bằng ASCII/UTF-8. Nhưng khi ghép như một số nguyên không dấu 16-bit big-endian, chúng biểu diễn `0x3432 = 13362`. Ý nghĩa phụ thuộc **hợp đồng giải mã**, không phụ thuộc việc byte đã được lưu ở đâu.
+Bytes themselves **do not carry labels saying "this is a name," "this is a price," or "this is a timestamp."** A program needs conventions to read the data.
 
-### Bit, byte và định dạng tệp
+For example:
 
-Một tệp chỉ là một chuỗi byte từ góc nhìn của chương trình đọc. Phần đuôi `.json`, `.png` hay `.bin` gợi ý định dạng nhưng không đảm bảo nội dung hợp lệ. Để đọc chính xác, cần:
+~~~text
+Bytes: 34 32
+ASCII/UTF-8 decoding: string "42"
+16-bit big-endian integer decoding: number 13362
+~~~
 
-1. Biết hoặc phát hiện **định dạng**.
-2. Biết **phiên bản định dạng**.
-3. Xác định **độ dài và ranh giới trường**.
-4. Giải mã theo **charset/endianness/kiểu dữ liệu**.
-5. Kiểm tra **tính toàn vẹn và ràng buộc** trước khi đưa vào xử lý nghiệp vụ.
+The two bytes `34 32` in hex are the characters `'4'` and `'2'` when read as ASCII/UTF-8. However, when combined as an unsigned 16-bit big-endian integer, they represent `0x3432 = 13362`. Meaning depends on the **decoding contract**, not on where the bytes were stored.
 
-Một số định dạng có **magic bytes** ở đầu để nhận diện loại tệp; định dạng khác sử dụng metadata ở bên ngoài. Không có một bố cục chung áp dụng cho mọi hệ lưu trữ.
+### Bits, Bytes, and File Formats
 
-## 4. Số nguyên: cùng giá trị, nhiều cách mã hóa byte
+A file is simply a sequence of bytes from the perspective of the reading program. Extensions like `.json`, `.png`, or `.bin` suggest a format but do not guarantee valid content. To read accurately, you need to:
 
-Giá trị logic **42** có thể được biểu diễn bằng nhiều định dạng:
+1. Know or detect the **format**.
+2. Know the **format version**.
+3. Determine **field lengths and boundaries**.
+4. Decode according to **charset/endianness/data type**.
+5. Verify **integrity and constraints** before passing data into business processing.
 
-| Kiểu biểu diễn | Byte minh họa | Dung lượng | Lưu ý |
+Some formats have **magic bytes** at the beginning to identify the file type; other formats use external metadata. There is no universal layout that applies to every storage system.
+
+## 4. Integers: Same Value, Multiple Byte Encodings
+
+The logical value **42** can be represented in multiple formats:
+
+| Representation | Illustrative Bytes | Size | Notes |
 | --- | --- | ---: | --- |
-| Văn bản ASCII/UTF-8 `"42"` | `34 32` | 2 byte | Hai ký tự chữ số |
-| Số nguyên 8-bit không dấu | `2A` | 1 byte | Miền giá trị 0–255 |
-| Số nguyên 32-bit big-endian | `00 00 00 2A` | 4 byte | Byte trọng số lớn trước |
-| Số nguyên 32-bit little-endian | `2A 00 00 00` | 4 byte | Byte trọng số nhỏ trước |
-| Số nguyên 64-bit big-endian | `00 00 00 00 00 00 00 2A` | 8 byte | Độ rộng lớn hơn |
+| ASCII/UTF-8 text `"42"` | `34 32` | 2 bytes | Two digit characters |
+| 8-bit unsigned integer | `2A` | 1 byte | Value range 0–255 |
+| 32-bit big-endian integer | `00 00 00 2A` | 4 bytes | Most significant byte first |
+| 32-bit little-endian integer | `2A 00 00 00` | 4 bytes | Least significant byte first |
+| 64-bit big-endian integer | `00 00 00 00 00 00 00 2A` | 8 bytes | Wider bit width |
 
-Trong Java, `byte` là kiểu **số nguyên 8-bit có dấu** (miền `-128` đến `127`). `int` thường được hiểu ở mức ngôn ngữ là **số nguyên 32-bit có dấu**, còn `long` là **64-bit có dấu**. Quy tắc mã hóa ra một dãy byte bên ngoài JVM phải được chỉ rõ, thay vì suy từ việc khai báo `int`.
+In Java, `byte` is an **8-bit signed integer** (range `-128` to `127`). `int` is understood at the language level as a **32-bit signed integer**, and `long` is **64-bit signed**. The rules for encoding into a byte sequence outside the JVM must be explicitly specified rather than inferred from declaring `int`.
 
-### Endianness: thứ tự byte
+### Endianness: Byte Order
 
-Với số nguyên `0x01020304`:
+For the integer `0x01020304`:
 
 ~~~text
 Big-endian:     01 02 03 04
 Little-endian:  04 03 02 01
 ~~~
 
-Ở big-endian, byte có trọng số cao đứng trước; little-endian đặt byte có trọng số thấp trước. Nếu một bên ghi little-endian và bên nhận đọc big-endian, giá trị giải mã sẽ khác.
+In big-endian, the most significant byte comes first; little-endian places the least significant byte first. If one side writes little-endian and the receiver reads big-endian, the decoded value will differ.
 
-Java `ByteBuffer` cho phép kiểm soát rõ thứ tự:
+Java's `ByteBuffer` allows explicit control over byte order:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -190,36 +190,36 @@ int restored = ByteBuffer.wrap(big)
 System.out.println(restored == value); // true
 ~~~
 
-`ByteBuffer` mặc định dùng big-endian, nhưng khai báo tường minh giúp người đọc biết hợp đồng và tránh sai sót khi tích hợp với hệ thống khác.
+`ByteBuffer` uses big-endian by default, but declaring it explicitly lets readers know the contract and prevents mistakes when integrating with other systems.
 
-### Số âm và overflow
+### Negative Numbers and Overflow
 
-Số nguyên có dấu Java sử dụng **biểu diễn bù hai (two's complement)**. Trong biểu diễn 32-bit, `-1` có các bit `11111111` lặp bốn byte, thường viết hex là `FF FF FF FF`. Nếu đọc cùng byte đó như số 32-bit không dấu, kết quả là `4.294.967.295`. Đây là một ví dụ khác cho thấy **cùng byte, khác kiểu và ý nghĩa**.
+Java signed integers use **two's complement representation**. In a 32-bit representation, `-1` has the bits `11111111` repeated across four bytes, commonly written in hex as `FF FF FF FF`. If those same bytes are read as a 32-bit unsigned integer, the result is `4,294,967,295`. This is another example showing **same bytes, different type and meaning**.
 
-Khi chọn kiểu số, cần kiểm soát:
+When choosing a numeric type, you must control:
 
-- Miền giá trị và khả năng overflow khi tính toán.
-- Signed/unsigned khi kết nối định dạng nhị phân không thuộc Java.
-- Độ rộng và thứ tự byte.
-- Quy tắc biểu diễn giá trị không tồn tại hoặc không hợp lệ.
+- Value range and the possibility of overflow during calculations.
+- Signed/unsigned semantics when interfacing with non-Java binary formats.
+- Bit width and byte order.
+- Rules for representing nonexistent or invalid values.
 
-Không tự sử dụng giá trị đặc biệt như `-1` để chỉ `NULL` nếu hợp đồng dữ liệu chưa quy định rõ, vì `-1` có thể là dữ liệu hợp lệ của một miền khác.
+Do not arbitrarily use a special value such as `-1` to signify `NULL` if the data contract has not explicitly specified it, because `-1` may be valid data in another domain.
 
-## 5. Số thập phân: đừng nhầm giá trị tiền với dấu phẩy động nhị phân
+## 5. Decimals: Do Not Confuse Monetary Values with Binary Floating-Point
 
-Nhiều nghiệp vụ yêu cầu các số thập phân **chính xác**, chẳng hạn tiền, thuế, đơn giá hoặc khối lượng được định lượng. Các kiểu `float` và `double` dùng IEEE 754 dạng dấu phẩy động nhị phân trong Java; nhiều số thập phân như `0.1` không thể được biểu diễn chính xác hữu hạn ở dạng nhị phân này.
+Many business domains require **exact** decimal numbers, such as money, taxes, unit prices, or measured quantities. Java's `float` and `double` types use IEEE 754 binary floating-point; many decimal numbers like `0.1` cannot be represented finitely and exactly in this binary form.
 
 ~~~java
 System.out.println(0.1 + 0.2); // 0.30000000000000004
 ~~~
 
-Với tiền, nên cân nhắc:
+For money, consider:
 
-- **`BigDecimal` trong Java**, được tạo từ chuỗi thập phân hoặc phương thức phù hợp; không dùng `new BigDecimal(0.1)` nếu muốn biểu diễn chính xác giá trị thập phân 0.1.
-- **`DECIMAL(p, s)` / `NUMERIC` trong SQL** để diễn đạt số thập phân có độ chính xác và scale được quản lý.
-- **Số nguyên đơn vị nhỏ nhất** (ví dụ đơn vị đồng hoặc xu) nếu đơn vị, phạm vi và các phép tính được xác định rõ.
+- **`BigDecimal` in Java**, constructed from a decimal string or an appropriate factory method; do not use `new BigDecimal(0.1)` if you want to represent the exact decimal value 0.1.
+- **`DECIMAL(p, s)` / `NUMERIC` in SQL** to express decimal numbers with managed precision and scale.
+- **Smallest-unit integers** (for example, dong or cents) if the unit, range, and arithmetic operations are clearly defined.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -234,31 +234,31 @@ BigDecimal total = price.multiply(quantity)
 System.out.println(total.toPlainString()); // 375001.50
 ~~~
 
-Nếu tự thiết kế định dạng nhị phân, có thể biểu diễn giá trị dưới dạng **unscaled integer + scale**. Chẳng hạn:
+If designing your own binary format, you can represent a value as **unscaled integer + scale**. For example:
 
 ~~~text
-Giá trị logic: 125000.50
+Logical value:  125000.50
 Unscaled value: 12500050
-Scale: 2
-Giải mã: 12500050 × 10^(-2) = 125000.50
+Scale:          2
+Decoding:       12500050 × 10^(-2) = 125000.50
 ~~~
 
-Đó chỉ là **một quy ước**; cách database lưu `DECIMAL` vật lý có thể khác và không nên đoán từ cách Java lưu `BigDecimal`. Cũng cần chỉ rõ quy tắc làm tròn, đơn vị tiền tệ và cách xử lý tràn miền giá trị.
+That is only **one convention**; how a database physically stores `DECIMAL` may differ and should not be guessed from how Java stores `BigDecimal`. You also need to specify rounding rules, currency units, and how value range overflow is handled.
 
-## 6. Chuỗi ký tự: Unicode, charset và số byte
+## 6. Character Strings: Unicode, Charset, and Byte Count
 
-Chuỗi logic `"Cà phê"` là các ký tự Unicode. Để lưu/truyền, ta phải chọn một **character encoding** như UTF-8.
+The logical string `"Cà phê"` consists of Unicode characters. To store or transmit it, we must choose a **character encoding** such as UTF-8.
 
-UTF-8 biểu diễn mỗi Unicode code point bằng 1–4 byte. Vì thế, **số ký tự không nhất thiết bằng số byte**. Ví dụ:
+UTF-8 represents each Unicode code point using 1–4 bytes. Therefore, **the number of characters does not necessarily equal the number of bytes**. For example:
 
-| Giá trị logic | Các byte UTF-8 (hex) | Dung lượng |
+| Logical Value | UTF-8 Bytes (hex) | Size |
 | --- | --- | ---: |
 | `"A"` | `41` | 1 byte |
-| `"é"` (U+00E9) | `C3 A9` | 2 byte |
-| `"ắ"` (U+1EAF) | `E1 BA AF` | 3 byte |
-| `"😀"` (U+1F600) | `F0 9F 98 80` | 4 byte |
+| `"é"` (U+00E9) | `C3 A9` | 2 bytes |
+| `"ắ"` (U+1EAF) | `E1 BA AF` | 3 bytes |
+| `"😀"` (U+1F600) | `F0 9F 98 80` | 4 bytes |
 
-Trong Java:
+In Java:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -267,14 +267,14 @@ import java.util.HexFormat;
 String value = "Cà phê";
 byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
 
-System.out.println(utf8.length);                      // Số byte UTF-8
-System.out.println(HexFormat.of().formatHex(utf8));  // Dữ liệu nhị phân dạng hex
+System.out.println(utf8.length);                      // Number of UTF-8 bytes
+System.out.println(HexFormat.of().formatHex(utf8));  // Binary data in hex form
 
 String restored = new String(utf8, StandardCharsets.UTF_8);
 System.out.println(restored.equals(value));          // true
 ~~~
 
-Java `String.length()` đếm **đơn vị mã UTF-16**, không phải số code point Unicode và cũng không phải số byte UTF-8. Ví dụ emoji `"😀"` thường chiếm **2 đơn vị mã UTF-16**, **1 code point** và **4 byte UTF-8**.
+Java's `String.length()` counts **UTF-16 code units**, not Unicode code points and not UTF-8 bytes. For example, the emoji `"😀"` occupies **2 UTF-16 code units**, **1 code point**, and **4 UTF-8 bytes**.
 
 ~~~java
 String emoji = "😀";
@@ -284,9 +284,9 @@ System.out.println(emoji.codePointCount(0, emoji.length())); // 1 code point
 System.out.println(emoji.getBytes(StandardCharsets.UTF_8).length); // 4 bytes
 ~~~
 
-### Unicode normalization: nhìn giống nhau chưa chắc byte giống nhau
+### Unicode Normalization: Looking Identical Does Not Guarantee Identical Bytes
 
-Chữ **é** có thể biểu diễn bằng một code point U+00E9 hoặc bằng chữ `e` U+0065 kết hợp dấu sắc U+0301. Chúng có thể hiển thị giống nhau nhưng khác chuỗi code point và khác byte UTF-8.
+The character **é** can be represented by a single code point U+00E9 or by the letter `e` U+0065 combined with the acute accent U+0301. They may render identically yet have different code point sequences and different UTF-8 bytes.
 
 ~~~java
 import java.text.Normalizer;
@@ -301,65 +301,65 @@ System.out.println(
 ); // true
 ~~~
 
-Điều này quan trọng khi so sánh chuỗi, tạo khóa, tính hash, kiểm tra trùng lặp hoặc tạo chữ ký số. Việc database so sánh chuỗi thế nào còn phụ thuộc **collation** và cấu hình; không mặc định mọi database coi hai cách mã hóa là bằng nhau.
+This matters when comparing strings, generating keys, computing hashes, checking duplicates, or generating digital signatures. How a database compares strings also depends on **collation** and configuration; never assume every database treats both encodings as equal.
 
-### Lỗi mã hóa và bảo mật
+### Encoding Errors and Security
 
-Nếu một phía dùng UTF-8 còn phía nhận đoán một charset khác, tên tiếng Việt có thể bị lỗi ký tự (*mojibake*). Với dữ liệu không tin cậy, cần xác định chính sách xử lý chuỗi byte không hợp lệ: báo lỗi hay thay ký tự. Dữ liệu nhị phân tùy ý **không nên được chuyển sang `String` bằng charset mặc định** rồi kỳ vọng luôn phục hồi nguyên vẹn.
+If one side uses UTF-8 while the receiver guesses a different charset, Vietnamese names can suffer character corruption (*mojibake*). For untrusted data, you must define a policy for handling invalid byte sequences: report an error or replace characters. Arbitrary binary data **should not be converted into a `String` using the default charset** with the expectation of lossless recovery.
 
-Nếu cần biểu diễn byte tùy ý bằng văn bản, có thể dùng **hex** hoặc **Base64** theo hợp đồng đã xác định; Base64 là **mã hóa biểu diễn**, không phải nén hoặc mã hóa bảo mật.
+If you need to represent arbitrary bytes as text, you can use **hex** or **Base64** according to an established contract; Base64 is a **representation encoding**, not compression or security encryption.
 
-## 7. Ranh giới trường: đọc bao nhiêu byte là một giá trị?
+## 7. Field Boundaries: How Many Bytes Make Up a Value?
 
-Giả sử có các byte biểu diễn:
+Suppose you have bytes representing:
 
 ~~~text
 Product(id=42, name="Cà phê", quantity=3)
 ~~~
 
-Nếu ghi nối liền `id`, `name` và `quantity`, bên nhận phải biết:
+If `id`, `name`, and `quantity` are written back-to-back, the receiver must know:
 
-- `id` dài bao nhiêu byte?
-- `name` dài bao nhiêu byte?
-- Có trường nào được phép vắng mặt hoặc `NULL`?
-- Trường nào trước, trường nào sau?
-- Định dạng có thay đổi giữa phiên bản cũ và mới không?
+- How many bytes long is `id`?
+- How many bytes long is `name`?
+- Can any field be absent or `NULL`?
+- Which field comes first, and which comes next?
+- Does the format change between old and new versions?
 
-Các cách phân tách thường gặp:
+Common delimiting approaches:
 
-| Cách | Ví dụ | Ưu điểm / giới hạn |
+| Approach | Example | Advantages / Limitations |
 | --- | --- | --- |
-| **Độ dài cố định** | `id` luôn 8 byte | Đọc nhanh, nhưng không hợp chuỗi có độ dài thay đổi |
-| **Length prefix** | Số byte chuỗi + byte UTF-8 của chuỗi | Biết chính xác ranh giới; phải chặn length âm/quá lớn |
-| **Delimiter** | Dấu xuống dòng giữa các bản ghi văn bản | Dễ đọc; cần escaping nếu dữ liệu có delimiter |
-| **Tag–length–value** | Mã trường + độ dài + nội dung | Cho phép thêm trường linh hoạt nếu thiết kế tốt |
-| **Schema bên ngoài** | Avro/Protobuf theo schema | Có cấu trúc và quy tắc phiên bản; cần phối hợp schema |
-| **Cấu trúc tệp chuẩn** | JSON, CSV, XML, Parquet | Quy tắc và công cụ có sẵn; vẫn cần kiểm soát encoding/kiểu |
+| **Fixed length** | `id` is always 8 bytes | Fast to read, but unsuitable for variable-length strings |
+| **Length prefix** | Byte count of string + UTF-8 bytes of string | Exact boundaries known; must reject negative/excessive lengths |
+| **Delimiter** | Newline between text records | Human-readable; requires escaping if data contains the delimiter |
+| **Tag–length–value** | Field tag + length + content | Allows flexible field additions if well-designed |
+| **External schema** | Avro/Protobuf with schema | Structured with versioning rules; requires schema coordination |
+| **Standard file structures** | JSON, CSV, XML, Parquet | Existing rules and tooling; still requires encoding/type control |
 
-Đối với định dạng tự xây, tối thiểu cần công bố **endianness, độ rộng trường, charset, cách biểu diễn NULL, giới hạn kích thước, phiên bản và quy tắc mở rộng**. Thiếu một trong những điều này có thể khiến dữ liệu ghi hôm nay không đọc được về sau.
+For a custom-built format, you must publish at a minimum the **endianness, field widths, charset, NULL representation, size limits, versioning, and extension rules**. Missing any of these can render data written today unreadable in the future.
 
-## 8. Ví dụ Java: mã hóa một bản ghi logic thành dãy byte có phiên bản
+## 8. Java Example: Encoding a Logical Record into a Versioned Byte Sequence
 
-Ta thiết kế một **định dạng minh họa** cho bản ghi tồn kho:
+Let us design an **illustrative format** for an inventory record:
 
 ~~~text
 ProductStock(id: long, quantity: int, name: String)
 ~~~
 
-Bố cục byte được chọn, theo thứ tự:
+The chosen byte layout, in order:
 
-| Trường | Độ dài | Diễn giải |
+| Field | Length | Interpretation |
 | --- | ---: | --- |
-| Magic `DPF1` | 4 byte | Nhận diện loại dữ liệu |
-| Format version | 2 byte | Số nguyên 16-bit big-endian, hiện là `1` |
-| ID | 8 byte | Số nguyên 64-bit big-endian |
-| Quantity | 4 byte | Số nguyên 32-bit big-endian |
-| Name length | 4 byte | Số byte UTF-8 của tên, không phải số ký tự |
-| Name bytes | `name length` byte | Chuỗi tên mã hóa UTF-8 |
+| Magic `DPF1` | 4 bytes | Identifies the data type |
+| Format version | 2 bytes | 16-bit big-endian integer, currently `1` |
+| ID | 8 bytes | 64-bit big-endian integer |
+| Quantity | 4 bytes | 32-bit big-endian integer |
+| Name length | 4 bytes | UTF-8 byte count of the name, not character count |
+| Name bytes | `name length` bytes | UTF-8 encoded name string |
 
-Đây là **định dạng ứng dụng tự định nghĩa** để minh họa; không phải bố cục lưu trữ của PostgreSQL, MySQL hay Java serialization mặc định.
+This is a **custom application-defined format** for illustration; it is not the storage layout of PostgreSQL, MySQL, or default Java serialization.
 
-Một lớp Java sử dụng các API có sẵn trong JDK:
+A Java class using standard JDK APIs:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -381,14 +381,14 @@ public final class StockCodec {
     public static byte[] encode(ProductStock stock) {
         if (stock == null || stock.name() == null
                 || stock.quantity() < 0) {
-            throw new IllegalArgumentException("Bản ghi không hợp lệ");
+            throw new IllegalArgumentException("Invalid record");
         }
 
         byte[] nameBytes =
             stock.name().getBytes(StandardCharsets.UTF_8);
 
         if (nameBytes.length > MAX_NAME_BYTES) {
-            throw new IllegalArgumentException("Tên quá dài");
+            throw new IllegalArgumentException("Name too long");
         }
 
         ByteBuffer buffer = ByteBuffer
@@ -408,18 +408,18 @@ public final class StockCodec {
     public static ProductStock decode(byte[] data)
             throws CharacterCodingException {
         if (data == null || data.length < HEADER_BYTES) {
-            throw new IllegalArgumentException("Thiếu header");
+            throw new IllegalArgumentException("Missing header");
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(data)
             .order(ByteOrder.BIG_ENDIAN);
 
         if (buffer.getInt() != MAGIC) {
-            throw new IllegalArgumentException("Sai magic");
+            throw new IllegalArgumentException("Invalid magic");
         }
 
         if (buffer.getShort() != VERSION) {
-            throw new IllegalArgumentException("Version không hỗ trợ");
+            throw new IllegalArgumentException("Unsupported version");
         }
 
         long id = buffer.getLong();
@@ -429,7 +429,7 @@ public final class StockCodec {
         if (quantity < 0 || nameLength < 0
                 || nameLength > MAX_NAME_BYTES
                 || nameLength != buffer.remaining()) {
-            throw new IllegalArgumentException("Dữ liệu không hợp lệ");
+            throw new IllegalArgumentException("Invalid data");
         }
 
         byte[] nameBytes = new byte[nameLength];
@@ -446,7 +446,7 @@ public final class StockCodec {
 }
 ~~~
 
-Gọi thử:
+Sample invocation:
 
 ~~~java
 StockCodec.ProductStock original =
@@ -456,20 +456,20 @@ byte[] encoded = StockCodec.encode(original);
 StockCodec.ProductStock restored = StockCodec.decode(encoded);
 
 System.out.println(original.equals(restored)); // true
-System.out.println(encoded.length); // Header + độ dài UTF-8 của tên
+System.out.println(encoded.length); // Header + UTF-8 length of name
 ~~~
 
-**Đọc ví dụ đúng phạm vi:**
+**Understanding the scope of the example:**
 
-1. `encode()` tạo **byte trong RAM**. Chưa có hoạt động persistence cho đến khi byte được ghi vào nơi lưu trữ thích hợp.
-2. `decode()` đọc và kiểm tra bố cục, version, độ dài và UTF-8 lỗi. Nhưng còn cần xác thực quy tắc nghiệp vụ chuyên sâu và chính sách bảo mật.
-3. Có giới hạn `MAX_NAME_BYTES` để tránh một số trường hợp cấp phát quá lớn từ input. Hệ thống thực cần giới hạn cả tổng dung lượng thông điệp và tài nguyên xử lý.
-4. Định dạng chưa có **checksum**, **chữ ký**, **mã hóa**, **schema evolution** hoặc kiểm tra toàn vẹn dữ liệu dài hạn. Không nên coi ví dụ là giao thức production hoàn chỉnh.
-5. `getBytes(StandardCharsets.UTF_8)` sẽ xử lý chuỗi Java chứa surrogate không hợp lệ theo chính sách của encoder mặc định; nếu cần chặn dữ liệu văn bản không hợp lệ một cách chặt chẽ, hãy dùng `CharsetEncoder` với `CodingErrorAction.REPORT` khi mã hóa.
+1. `encode()` creates **bytes in RAM**. No persistence occurs until those bytes are written to an appropriate storage location.
+2. `decode()` reads and validates the layout, version, length, and invalid UTF-8. However, deep business rule validation and security policies are still needed.
+3. `MAX_NAME_BYTES` bounds allocation to prevent certain oversized allocations from input. Real systems must bound both total message size and processing resources.
+4. The format does not yet include a **checksum**, **signature**, **encryption**, **schema evolution**, or long-term data integrity verification. Do not treat this example as a complete production protocol.
+5. `getBytes(StandardCharsets.UTF_8)` handles Java strings containing invalid surrogates using the default encoder policy; if invalid text data must be strictly rejected, use a `CharsetEncoder` with `CodingErrorAction.REPORT` when encoding.
 
-### Từ byte trong RAM đến persistence
+### From Bytes in RAM to Persistence
 
-Giả sử muốn lưu bản ghi đã mã hóa vào một tệp:
+Suppose you want to save the encoded record to a file:
 
 ~~~java
 import java.nio.file.Files;
@@ -489,46 +489,46 @@ byte[] readBack = Files.readAllBytes(file);
 StockCodec.ProductStock restored = StockCodec.decode(readBack);
 ~~~
 
-`CREATE_NEW` thất bại nếu file đã tồn tại. Đọc lại kiểm tra tính tương thích giữa dữ liệu ghi và codec, nhưng **chưa chứng minh mức độ bền vững trước mất điện**, cũng chưa có cơ chế thay thế nguyên tử, khóa file, sao lưu hoặc phục hồi. Với các bản ghi nghiệp vụ quan trọng, các yêu cầu durability và đồng thời phải được thiết kế riêng.
+`CREATE_NEW` fails if the file already exists. Reading back checks compatibility between the written data and the codec, but **does not prove durability against power loss**, nor does it provide atomic replacement, file locking, backup, or recovery. For critical business records, durability and concurrency requirements must be designed explicitly.
 
-Tương tự, có thể lưu dãy byte này vào cột kiểu nhị phân như `BYTEA` hoặc `VARBINARY` tùy database, nhưng lúc đó database chỉ biết đó là **payload nhị phân** trừ khi ứng dụng xây dựng thêm metadata/schema và cách truy vấn. Các trường `quantity` hay `name` nằm bên trong blob sẽ khó được lọc, đánh index hoặc ràng buộc như các cột có kiểu riêng.
+Similarly, this byte sequence can be stored in a binary column such as `BYTEA` or `VARBINARY` depending on the database, but then the database only sees an **opaque binary payload** unless the application builds additional metadata/schema and query mechanisms. Fields like `quantity` or `name` inside the blob will be harder to filter, index, or constrain compared to dedicated typed columns.
 
-## 9. NULL, trường tùy chọn và dữ liệu thiếu
+## 9. NULL, Optional Fields, and Missing Data
 
-**Giá trị `NULL`** trong SQL thể hiện thiếu/không biết giá trị theo mô hình SQL. Nó không đồng nhất với:
+**`NULL`** in SQL represents a missing/unknown value in the SQL model. It is not identical to:
 
-- Số `0`.
-- Chuỗi rỗng `""`.
-- Byte `00`.
-- Trường chưa có trong một phiên bản schema.
-- Tham chiếu `null` của Java trong mọi ngữ cảnh.
+- The number `0`.
+- The empty string `""`.
+- The byte `00`.
+- A field not yet present in a schema version.
+- Java's `null` reference in every context.
 
-Nếu tự tạo định dạng byte, phải quyết định cách thể hiện tính tùy chọn. Ví dụ có thể dùng:
+If you create your own byte format, you must decide how to represent optionality. For example, you could use:
 
 ~~~text
-hasDescription: 1 byte (00 = không có, 01 = có)
-descriptionLength: 4 byte (chỉ xuất hiện nếu hasDescription = 01)
-description: N byte UTF-8
+hasDescription: 1 byte (00 = absent, 01 = present)
+descriptionLength: 4 bytes (present only if hasDescription = 01)
+description: N bytes UTF-8
 ~~~
 
-Một định dạng khác dùng `length = -1` để phân biệt `NULL` và độ dài `0` cho chuỗi rỗng. Cả hai là lựa chọn hợp lệ **nếu được ghi rõ trong hợp đồng** và parser kiểm tra chúng.
+Another format uses `length = -1` to distinguish `NULL` from length `0` for an empty string. Both are valid choices **if clearly documented in the contract** and checked by the parser.
 
-Khi đưa dữ liệu từ Java vào SQL, không nên tự quy ước mọi giá trị `null` thành chuỗi rỗng. Dùng phương thức JDBC và kiểu cột phù hợp, ví dụ `PreparedStatement.setNull(index, Types.VARCHAR)` khi cần truyền SQL NULL.
+When passing data from Java into SQL, do not convert all `null` values into empty strings by convention. Use the appropriate JDBC method and column type, such as `PreparedStatement.setNull(index, Types.VARCHAR)`, when passing SQL NULL is required.
 
-## 10. Tầng dữ liệu logic không đồng nhất với cách database lưu byte
+## 10. The Logical Data Layer Is Not Identical to How the Database Stores Bytes
 
-Trong database quan hệ, ứng dụng thao tác trên **bảng, cột, hàng, khóa và kiểu SQL**. Còn hệ quản trị xử lý nhiều cấu trúc vật lý bên dưới, tùy triển khai:
+In a relational database, the application operates on **tables, columns, rows, keys, and SQL types**. Meanwhile, the database management system handles many underlying physical structures depending on the implementation:
 
-| Khái niệm logic | Một số cơ chế vật lý có thể liên quan |
+| Logical Concept | Related Physical Mechanisms |
 | --- | --- |
-| Hàng dữ liệu | Record/tuple đặt trong trang lưu trữ; có header và metadata |
-| Cột `INTEGER` / `DECIMAL` | Mã hóa riêng của hệ quản trị cho kiểu tương ứng |
-| Giá trị văn bản | Charset/encoding, độ dài, collation, metadata tùy hệ |
-| Khóa chính hoặc chỉ mục | B-tree, hash hoặc cấu trúc index khác theo engine |
-| Giao dịch đã ghi | Transaction log, WAL/redo, checkpoint, flush |
-| Truy cập đồng thời | Lock, phiên bản MVCC hoặc cơ chế kiểm soát khác |
+| Data row | Record/tuple placed in a storage page; has headers and metadata |
+| `INTEGER` / `DECIMAL` column | Engine-specific encoding for the corresponding type |
+| Text value | Charset/encoding, length, collation, engine-specific metadata |
+| Primary key or index | B-tree, hash, or other index structures depending on the engine |
+| Written transaction | Transaction log, WAL/redo, checkpoint, flush |
+| Concurrent access | Locks, MVCC versions, or other control mechanisms |
 
-Ví dụ câu lệnh:
+Consider the query:
 
 ~~~sql
 SELECT id, name, quantity
@@ -536,13 +536,13 @@ FROM products
 WHERE id = 42;
 ~~~
 
-Ứng dụng nhận các giá trị theo kiểu dữ liệu và API truy xuất. Nó **không cần** và cũng **không nên** giả định rằng giá trị số `42` trong file nội bộ database được lưu chính xác bằng bốn byte `00 00 00 2A`.
+The application receives values via data types and retrieval APIs. It **does not need** and **should not** assume that the numeric value `42` in the database's internal files is stored as the exact four bytes `00 00 00 2A`.
 
-Hệ quản trị có thể sử dụng định dạng lưu trữ riêng, cấu trúc trang, các phiên bản bản ghi và tối ưu hóa như nén. Cấu trúc vật lý có thể thay đổi theo phiên bản engine, loại dữ liệu hoặc cấu hình. Các tệp dữ liệu nội bộ không phải giao thức trao đổi di động để ứng dụng tự giải mã.
+A database management system may use proprietary storage formats, page structures, record versions, and optimizations such as compression. Physical structures can change across engine versions, data types, or configurations. Internal data files are not a portable interchange protocol for applications to decode on their own.
 
-### Bố cục logic và thứ tự vật lý
+### Logical Layout and Physical Ordering
 
-Không có bảo đảm rằng các hàng được lưu trên đĩa đúng thứ tự của `INSERT` hoặc thứ tự khóa chính. Muốn nhận kết quả sắp xếp, truy vấn phải chỉ định `ORDER BY`.
+There is no guarantee that rows are stored on disk in `INSERT` order or primary key order. To receive sorted results, the query must specify `ORDER BY`.
 
 ~~~sql
 SELECT id, name
@@ -550,21 +550,21 @@ FROM products
 ORDER BY id;
 ~~~
 
-Chỉ mục có thể cải thiện truy xuất theo điều kiện phù hợp, nhưng không tự làm dữ liệu trả về có thứ tự khi truy vấn không yêu cầu. Bố trí byte và index thực tế là quyết định của engine và query planner.
+An index can improve retrieval for matching predicates, but it does not automatically make returned data ordered when the query does not request ordering. Actual byte layout and index usage are decisions made by the engine and query planner.
 
-## 11. Serialization, object mapping và persistence nằm ở đâu?
+## 11. Where Do Serialization, Object Mapping, and Persistence Fit?
 
-Ba khái niệm thường xuất hiện liền nhau nhưng giữ trách nhiệm riêng:
+These three concepts often appear together, yet each holds a distinct responsibility:
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Object mapping** | Chuyển giữa các mô hình có cấu trúc khác nhau thế nào? | `ProductEntity` → `ProductResponse` |
-| **Serialization** | Chuyển giá trị thành biểu diễn truyền/lưu được thế nào? | `ProductResponse` → JSON UTF-8 hoặc protobuf bytes |
-| **Persistence** | Lưu và khôi phục dữ liệu qua vòng đời tiến trình theo yêu cầu thế nào? | Ghi hàng SQL, ghi tệp hoặc gửi dữ liệu đến kho lưu bền |
+| **Object mapping** | How do we convert between models with different structures? | `ProductEntity` → `ProductResponse` |
+| **Serialization** | How do we convert values into a transmittable/storable representation? | `ProductResponse` → UTF-8 JSON or protobuf bytes |
+| **Persistence** | How do we save and restore data across process lifetimes as required? | Writing SQL rows, writing files, or sending data to a durable store |
 
-Một Java `record` có các trường logic; bộ serializer quyết định byte của JSON hoặc định dạng nhị phân; tầng repository/DAO quyết định các thao tác trên kho dữ liệu; database quyết định format vật lý của bảng và log. **Chuyển đối tượng thành byte chưa có nghĩa là byte đã được lưu bền vững**.
+A Java `record` holds logical fields; the serializer decides the bytes for JSON or a binary format; the repository/DAO layer decides the operations on the data store; the database decides the physical format of tables and logs. **Converting an object into bytes does not mean the bytes have been durably persisted.**
 
-Ví dụ dùng Jackson để tạo JSON UTF-8:
+Example using Jackson to produce UTF-8 JSON:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -583,26 +583,26 @@ byte[] bytes = mapper.writeValueAsBytes(product);
 String json = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn mã giả định có Jackson và kiểu `Product` ở đầu bài. Kết quả `bytes` vẫn tồn tại trong bộ nhớ. Nếu đưa byte qua HTTP, ghi vào file hay lưu thành blob, cần một bước I/O tiếp theo; nếu muốn kiểm soát transaction cần một hợp đồng riêng.
+This snippet assumes Jackson and the `Product` type from earlier in the lesson. The resulting `bytes` still live only in memory. Sending the bytes over HTTP, writing them to a file, or storing them as a blob requires a subsequent I/O step; controlling transactions requires a separate contract.
 
-## 12. Tiến hóa schema và khả năng đọc dữ liệu cũ
+## 12. Schema Evolution and Ability to Read Legacy Data
 
-Định dạng lưu dài hạn thường sống lâu hơn một phiên bản ứng dụng. Ví dụ phiên bản 1 có `id`, `quantity`, `name`; phiên bản 2 thêm `category` hoặc đổi tên trường. Nếu reader của v1 chỉ biết độ dài cố định mà v2 chèn thêm byte vào giữa, dữ liệu cũ hoặc mới có thể bị đọc sai.
+Long-term storage formats often outlive a single application version. Suppose version 1 has `id`, `quantity`, `name`; version 2 adds `category` or renames a field. If the v1 reader only expects fixed lengths and v2 inserts bytes in the middle, old or new data can be misread.
 
-Những chiến lược cơ bản:
+Basic strategies:
 
-1. **Gắn version vào định dạng.** Khi decode, chọn quy tắc tương ứng hoặc báo lỗi rõ ràng nếu version chưa hỗ trợ.
-2. **Thiết kế khả năng bỏ qua trường không biết.** Dùng tag–length–value hoặc định dạng có quy tắc backward/forward compatibility nếu nhu cầu phù hợp.
-3. **Giữ quy tắc mã hóa ổn định.** Charset, endianness, độ rộng, đơn vị, scale và cách diễn giải thời gian cần được công bố.
-4. **Đặt chính sách mặc định cho trường mới.** Dữ liệu cũ không có trường `category` có thể phải nhận giá trị mặc định hoặc cần migration; không được suy đoán tùy ý.
-5. **Thử đọc dữ liệu cũ bằng code mới.** Có bộ mẫu byte đại diện từng version và kiểm tra round-trip khi cần.
-6. **Quản lý schema database độc lập với API.** Thay một cột SQL không nhất thiết bắt buộc thay JSON; cần mapping/migration rõ ràng ở ranh giới.
+1. **Attach a version to the format.** When decoding, select the matching rules or fail explicitly if the version is unsupported.
+2. **Design for skipping unknown fields.** Use tag–length–value or a format with backward/forward compatibility rules where appropriate.
+3. **Keep encoding rules stable.** Charset, endianness, widths, units, scale, and time interpretation must be documented.
+4. **Define default policies for new fields.** Old records lacking `category` may need a default value or a migration; do not guess arbitrarily.
+5. **Test reading old data with new code.** Maintain representative byte fixtures for each version and verify round-trips as needed.
+6. **Manage database schemas independently from APIs.** Changing a SQL column should not automatically force a JSON change; maintain explicit mappings/migrations at the boundary.
 
-### Thời gian cũng cần ngữ nghĩa, không chỉ byte
+### Time Also Needs Semantics, Not Just Bytes
 
-Một giá trị `1700000000` có thể là epoch seconds, epoch milliseconds, số ngày, mã phiên hoặc một số nguyên bình thường. Không có metadata thì không thể suy ra ý nghĩa.
+A value `1700000000` could be epoch seconds, epoch milliseconds, a day count, a session ID, or a plain integer. Without metadata, its meaning cannot be deduced.
 
-Trong Java, một mốc thời gian tuyệt đối có thể được biểu diễn bằng `Instant`. Khi truyền/lưu dạng epoch, cần quy định **đơn vị** (`seconds`, `milliseconds`, `microseconds`), **gốc thời gian**, **miền giá trị**, và cách xử lý múi giờ khi hiển thị.
+In Java, an absolute point in time can be represented by `Instant`. When transmitting or storing as an epoch value, specify the **unit** (`seconds`, `milliseconds`, `microseconds`), **epoch origin**, **value range**, and how time zones are handled on display.
 
 ~~~java
 import java.time.Instant;
@@ -614,87 +614,87 @@ Instant restored = Instant.ofEpochMilli(epochMillis);
 System.out.println(restored.equals(createdAt)); // true
 ~~~
 
-Ví dụ có độ chính xác tới mili giây nên round-trip theo millisecond không mất phần nano. Với một `Instant` có nano giây không chia hết cho mili giây, chuyển sang `epochMillis` sẽ mất độ chính xác dưới mili giây. Khi ánh xạ sang SQL timestamp, cần kiểm tra quy tắc timezone và precision của driver và database.
+This example has millisecond precision, so a millisecond round-trip loses no nanoseconds. For an `Instant` with nanoseconds not divisible by a millisecond, converting to `epochMillis` loses sub-millisecond precision. When mapping to a SQL timestamp, check the timezone and precision rules of the driver and database.
 
-## 13. Tác động của biểu diễn byte đến bảo mật, hiệu năng và sao lưu
+## 13. Impact of Byte Representation on Security, Performance, and Backup
 
-### Dung lượng và tốc độ I/O
+### Size and I/O Speed
 
-Định dạng văn bản như JSON dễ kiểm tra bằng mắt, nhưng có thể chứa tên trường lặp lại và biểu diễn số bằng nhiều chữ số. Định dạng nhị phân được thiết kế tốt có thể giảm dung lượng hoặc chi phí parse cho từng loại tải, nhưng **không mặc định nhanh hơn trong mọi ứng dụng**. Kết quả phụ thuộc kích thước dữ liệu, schema, nén, truy cập ngẫu nhiên, CPU, mạng và pattern truy vấn.
+Text formats like JSON are easy to inspect visually, but may contain repeated field names and multi-digit numeric text. A well-designed binary format can reduce size or parsing cost for certain workloads, yet it is **not automatically faster in every application**. Results depend on data size, schema, compression, random access, CPU, network, and query patterns.
 
-Ví dụ, cột SQL có kiểu riêng thường giúp lọc và đánh index hơn một blob JSON nhị phân tự đóng gói. Ngược lại, định dạng cột như Parquet phù hợp một số truy vấn phân tích nhờ lưu theo cột và nén; nó không được tạo ra để thay thế mọi thao tác giao dịch nhỏ.
+For example, typed SQL columns generally support filtering and indexing better than a self-packaged binary JSON blob. Conversely, columnar formats like Parquet suit certain analytical queries thanks to columnar storage and compression; they are not meant to replace all small transactional operations.
 
-### Nén, mã hóa và checksum không đồng nghĩa
+### Compression, Encryption, and Checksums Are Not Synonymous
 
-- **Encoding:** chuyển giá trị sang byte theo quy tắc, ví dụ UTF-8 hoặc `int32` big-endian.
-- **Compression:** giảm số byte bằng cách khai thác cấu trúc/lặp lại; cần giải nén trước khi diễn giải theo định dạng gốc nếu giao thức quy định như vậy.
-- **Encryption:** bảo vệ tính bí mật dữ liệu theo khóa và thuật toán; không tự cung cấp mọi đặc tính toàn vẹn nếu không có cơ chế xác thực phù hợp.
-- **Checksum/hash:** hỗ trợ phát hiện thay đổi hoặc sai hỏng, nhưng checksum không có khóa không thay thế cơ chế xác thực chống sửa đổi có chủ ý.
+- **Encoding:** converts values to bytes by rule, such as UTF-8 or big-endian `int32`.
+- **Compression:** reduces byte count by exploiting structure/repetition; requires decompression before interpreting in the original format if dictated by the protocol.
+- **Encryption:** protects data confidentiality using keys and algorithms; does not by itself provide full integrity guarantees without proper authentication.
+- **Checksum/hash:** helps detect changes or corruption, but an unkeyed checksum does not replace authentication against intentional tampering.
 
-Thiết kế cần phân biệt mục tiêu. Đưa dữ liệu nhạy cảm qua Base64 **không phải mã hóa bảo mật**. Ghi byte xuống đĩa cũng không tự tạo checksum, backup hay kiểm tra quyền truy cập.
+Design must distinguish these goals. Passing sensitive data through Base64 **is not security encryption**. Writing bytes to disk does not automatically create checksums, backups, or access controls.
 
-### Backup và phục hồi
+### Backup and Recovery
 
-Sao lưu có thể chứa các byte của bảng dữ liệu, tệp, index, log và metadata. Nhưng **chỉ có dãy byte chưa đủ** để phục hồi thành dữ liệu logic có ý nghĩa nếu thiếu định dạng, version, khóa mã hóa, schema và cơ chế nhất quán.
+Backups can contain bytes of data tables, files, indexes, logs, and metadata. However, **having only the byte sequences is not enough** to restore meaningful logical data without the format, version, encryption keys, schema, and consistency mechanisms.
 
-Khi lập kế hoạch backup/restore:
+When planning backup/restore:
 
-- Xác định các thành phần vật lý và metadata cần khôi phục cùng nhau.
-- Bảo đảm tương thích phiên bản engine và công cụ restore.
-- Quản lý khóa mã hóa riêng và an toàn.
-- Thử phục hồi để xác nhận dữ liệu logic đọc được, ràng buộc thỏa mãn và yêu cầu RPO/RTO khả thi.
-- Tránh sao chép tệp dữ liệu đang thay đổi mà không sử dụng cơ chế sao lưu nhất quán do hệ quản trị hỗ trợ.
+- Identify the physical components and metadata that must be restored together.
+- Ensure version compatibility across the engine and restore tools.
+- Manage encryption keys separately and securely.
+- Test restoration to confirm logical data is readable, constraints are satisfied, and RPO/RTO targets are achievable.
+- Avoid copying live changing data files without using a consistent backup mechanism supported by the DBMS.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-**“Dữ liệu logic là các byte được ghi lên đĩa.”** Không. Dữ liệu logic là giá trị và quy tắc có ý nghĩa; byte chỉ là một biểu diễn có thể dùng để lưu hoặc truyền giá trị ấy.
+**"Logical data is the bytes written to disk."** No. Logical data consists of meaningful values and rules; bytes are merely one representation used to store or transmit those values.
 
-**“Nếu hai chuỗi nhìn giống nhau thì byte UTF-8 phải giống nhau.”** Không. Unicode normalization có thể tạo chuỗi code point khác nhau nhưng hiển thị tương tự.
+**"If two strings look the same, their UTF-8 bytes must be the same."** No. Unicode normalization can produce different code point sequences that render similarly.
 
-**“`String.length()` là số byte của tên.”** Không. Java tính đơn vị mã UTF-16; phải encode theo charset cụ thể để lấy số byte.
+**"`String.length()` is the byte count of a name."** No. Java counts UTF-16 code units; you must encode with a specific charset to get the byte count.
 
-**“Số nguyên `42` luôn là `00 00 00 2A`.”** Không. Nó có thể là text `34 32`, số 64-bit, little-endian, varint hoặc định dạng khác.
+**"The integer `42` is always `00 00 00 2A`."** No. It could be text `34 32`, a 64-bit integer, little-endian, varint, or another format.
 
-**“Đã có `@Entity` thì có thể đọc file database để tìm byte của trường Java.”** Không. ORM làm việc với mô hình quan hệ và engine; file nội bộ database phụ thuộc cách triển khai riêng.
+**"Once you have `@Entity`, you can read the database file to find the bytes of a Java field."** No. ORMs operate through relational models and database engines; internal database files depend on engine-specific implementations.
 
-**“`0.1` dưới dạng `double` chính xác như số thập phân 0.1.”** Không. Dấu phẩy động nhị phân có giới hạn biểu diễn; cần chọn kiểu phù hợp cho nghiệp vụ.
+**"`0.1` as a `double` is as exact as the decimal number 0.1."** No. Binary floating-point has representation limits; choose an appropriate type for the business domain.
 
-**“Serialize xong là dữ liệu đã tồn tại sau khi ứng dụng khởi động lại.”** Không. Serialization tạo một biểu diễn; persistence đòi hỏi lưu và khôi phục theo hợp đồng.
+**"Once serialized, the data survives an application restart."** No. Serialization produces a representation; persistence requires storing and recovering it under a durability contract.
 
-**“Có checksum tức là dữ liệu đã được bảo mật.”** Không. Checksum thường kiểm tra sai hỏng ngẫu nhiên; quyền truy cập, mã hóa và xác thực là các yêu cầu khác.
+**"Having a checksum means the data is secure."** No. Checksums generally detect accidental corruption; access control, encryption, and authentication are separate requirements.
 
-**“Thêm trường vào định dạng byte luôn đọc được bằng chương trình cũ.”** Không. Khả năng tương thích phụ thuộc cách bố trí và quy tắc bỏ qua trường/phiên bản.
+**"Adding a field to a byte format is always readable by older programs."** No. Compatibility depends on layout and field-skipping/versioning rules.
 
-## 15. Câu hỏi tự kiểm tra và bài tập thực hành
+## 15. Self-Check Questions and Practice Exercises
 
-**Câu 1.** Hai byte `34 32` là số nguyên 42 hay chuỗi `"42"`?
+**Question 1.** Are the two bytes `34 32` the integer 42 or the string `"42"`?
 
-**Đáp án:** Chỉ từ byte không thể kết luận. Theo UTF-8/ASCII, đây là chuỗi `"42"`. Theo số nguyên không dấu 16-bit big-endian, nó là `13362`. Cần biết schema và cách mã hóa.
+**Answer:** From the bytes alone, you cannot conclude. Under UTF-8/ASCII, it is the string `"42"`. As a 16-bit unsigned big-endian integer, it is `13362`. You must know the schema and encoding.
 
-**Câu 2.** Chương trình Java gửi `int` `0x01020304` qua mạng bằng big-endian. Bên nhận dùng little-endian. Điều gì xảy ra?
+**Question 2.** A Java program sends the `int` `0x01020304` over the network in big-endian. The receiver uses little-endian. What happens?
 
-**Đáp án:** Bên nhận sẽ đọc sai giá trị nếu diễn giải cùng bốn byte theo little-endian; cả hai phải thống nhất thứ tự byte theo giao thức.
+**Answer:** The receiver will decode the wrong value if it interprets the same four bytes as little-endian; both sides must agree on byte order per the protocol.
 
-**Câu 3.** Vì sao `"😀".length()` là 2 nhưng UTF-8 chỉ có một emoji?
+**Question 3.** Why is `"😀".length()` equal to 2 even though UTF-8 represents a single emoji?
 
-**Đáp án:** Java `String.length()` đếm đơn vị mã UTF-16; emoji này là một code point ngoài BMP nên chiếm hai code unit UTF-16, được encode thành bốn byte UTF-8.
+**Answer:** Java's `String.length()` counts UTF-16 code units; this emoji is a code point outside the BMP and therefore occupies two UTF-16 code units, encoded as four UTF-8 bytes.
 
-**Câu 4.** Một hệ thống sử dụng `DECIMAL(19,2)` trong SQL và `BigDecimal` trong Java. Có được giả định byte mà database lưu giống byte của Java `BigDecimal` không?
+**Question 4.** A system uses `DECIMAL(19,2)` in SQL and `BigDecimal` in Java. Can we assume the bytes stored by the database match the bytes of Java's `BigDecimal`?
 
-**Đáp án:** Không. Kiểu dữ liệu logic có thể tương đương về giá trị, nhưng biểu diễn vật lý và cấu trúc nội bộ do mỗi runtime/database quyết định.
+**Answer:** No. The logical data types may be equivalent in value, but physical representation and internal structure are decided by each runtime/database.
 
-**Câu 5.** Hệ thống thêm trường `category` vào bản ghi phiên bản 2. Khi đọc tệp phiên bản 1, chương trình cần làm gì?
+**Question 5.** A system adds a `category` field to version 2 records. When reading a version 1 file, what should the program do?
 
-**Đáp án:** Nhận diện phiên bản, đọc theo format v1 và áp dụng chính sách chuyển đổi/mặc định có định nghĩa; không đọc quá số byte tồn tại hoặc tự đoán ý nghĩa trường.
+**Answer:** Identify the version, read according to the v1 format, and apply a defined conversion/default policy; do not read past existing bytes or guess field meaning.
 
-**Câu 6.** Đã gọi `StockCodec.encode(stock)` và nhận `byte[]` trong Java. Tệp trên đĩa có được tạo ra chưa?
+**Question 6.** `StockCodec.encode(stock)` has been called and returned a `byte[]` in Java. Has a file on disk been created yet?
 
-**Đáp án:** Chưa. `encode` chỉ tạo biểu diễn trong bộ nhớ. Phải có thao tác I/O riêng và xác định bảo đảm durability thích hợp.
+**Answer:** Not yet. `encode` only creates an in-memory representation. Separate I/O operations and appropriate durability guarantees are required.
 
-**Bài thực hành A — đọc byte:** Hãy mã hóa số `258` thành số nguyên không dấu 16-bit theo big-endian và little-endian. Dự kiến: big-endian `01 02`, little-endian `02 01`. Viết `ByteBuffer` kiểm tra cả hai.
+**Exercise A — Reading bytes:** Encode the number `258` as a 16-bit unsigned integer in big-endian and little-endian. Expected: big-endian `01 02`, little-endian `02 01`. Write a `ByteBuffer` check for both.
 
-**Bài thực hành B — thiết kế codec:** Mở rộng `StockCodec` để lưu một trường `description` có thể `null`. Tự định nghĩa biểu diễn `null` khác chuỗi rỗng, tăng version, giới hạn độ dài và viết các trường hợp đọc v1/v2. Thử đưa byte thiếu, length âm, version không hỗ trợ hoặc UTF-8 sai để quan sát decoder từ chối input.
+**Exercise B — Codec design:** Extend `StockCodec` to store a nullable `description` field. Define a `null` representation distinct from an empty string, increment the version, enforce a length limit, and write v1/v2 read cases. Test feeding truncated bytes, negative lengths, unsupported versions, or invalid UTF-8 to observe the decoder rejecting bad input.
 
-**Bài thực hành C — kết nối persistence:** Với một đối tượng `Product` có số tiền thập phân, hãy so sánh ba cách lưu: (1) các cột SQL có kiểu; (2) JSON UTF-8 trong một tệp; (3) blob byte tự định nghĩa. Nêu cách truy vấn theo giá tiền, cách migration, yêu cầu kiểm tra dữ liệu, khả năng backup/restore và chi phí bảo trì của từng cách.
+**Exercise C — Connecting to persistence:** For a `Product` object with a decimal price, compare three storage approaches: (1) typed SQL columns; (2) UTF-8 JSON in a file; (3) a custom binary blob. State how price-based querying, migrations, data validation requirements, backup/restore capability, and maintenance costs differ for each approach.
 
-Khi làm việc với persistence, luôn tách hai lớp: **ý nghĩa và ràng buộc của giá trị** ở tầng logic, cùng **quy tắc chuyển giá trị thành byte rồi đọc lại** ở tầng biểu diễn. Lựa chọn byte ảnh hưởng đến tính tương thích, dung lượng, hiệu năng và phục hồi; nhưng byte chỉ có ý nghĩa khi đi cùng kiểu, schema và hợp đồng dữ liệu rõ ràng.
+When working with persistence, always separate two layers: **the meaning and constraints of values** at the logical layer, and **the rules for converting values into bytes and reading them back** at the representation layer. Byte choices affect compatibility, storage footprint, performance, and recovery; yet bytes only have meaning when paired with clear types, schemas, and data contracts.

@@ -1,130 +1,130 @@
-# Chọn Federation, Shovel hoặc ứng dụng chuyển tiếp trong RabbitMQ
+# Choosing Federation, Shovel, or a Relay Application in RabbitMQ
 
-Khi một doanh nghiệp có hai hệ thống ở hai trung tâm dữ liệu hoặc hai khu vực địa lý, nhu cầu “đưa message từ RabbitMQ A sang RabbitMQ B” nghe có vẻ đơn giản. Tuy nhiên, câu hỏi **chuyển để làm gì?** quyết định kiến trúc:
+When an enterprise operates two systems across two data centers or geographic regions, the requirement to "send messages from RabbitMQ A to RabbitMQ B" sounds simple. However, the question **why are we transferring them?** determines the architecture:
 
-- Nếu các nhóm consumer ở nhiều khu vực cần nhận **cùng luồng sự kiện** mà vẫn quản trị RabbitMQ độc lập, có thể chọn **exchange federation**.
-- Nếu consumer cần được phục vụ ở nơi có công việc đang chờ và muốn cân bằng nhu cầu tiêu thụ giữa các broker, cân nhắc **queue federation**.
-- Nếu cần **di chuyển liên tục hoặc một lần** message từ một queue đã biết đến một queue/exchange khác, không cần diễn giải nghiệp vụ, thường chọn **Shovel**.
-- Nếu cần **chuyển đổi schema, che thông tin nhạy cảm, gọi REST API, phân loại nghiệp vụ, ghi database/outbox hoặc áp dụng quy tắc đặc thù**, cần **ứng dụng chuyển tiếp (custom bridge/relay)**.
+- If consumer groups in multiple regions need to receive the **same event stream** while still managing RabbitMQ independently, choose **exchange federation**.
+- If consumers should be served wherever pending work sits and you want to balance consumption demand across brokers, consider **queue federation**.
+- If you need **continuous or one-time movement** of messages from a known queue to another queue/exchange without interpreting business payloads, usually choose **Shovel**.
+- If you need **schema transformation, sensitive-data masking, REST API calls, business classification, database/outbox writes, or custom rules**, build a **relay application (custom bridge/relay)**.
 
-Chọn sai cơ chế có thể gây các vấn đề khó phát hiện: sự kiện bị **consume khỏi nguồn** khi lẽ ra phải copy, message chuyển qua WAN không được idempotent, queue federated không nhận công việc khi upstream vẫn có consumer, hoặc một bridge tự viết ack nguồn trước khi broker đích thực sự nhận message.
+Choosing the wrong mechanism causes subtle bugs: events get **consumed away from the source** when they should have been copied, messages crossing a WAN are not idempotent, a federated queue receives no jobs because upstream still has local consumers, or a custom bridge ACKs the source before the destination broker actually persists the message.
 
-Bài thuộc chương **Kết nối nhiều hệ thống** của module RabbitMQ. Ta sẽ so sánh ba lựa chọn, cấu hình lab hai broker độc lập qua AMQP 0-9-1, phân tích độ tin cậy, bảo mật và chuyển đổi dữ liệu với Java/Spring AMQP. Các lệnh tham chiếu RabbitMQ 4.x, đặc biệt các tài liệu RabbitMQ 4.4; kiểm tra phiên bản broker đang vận hành trước khi áp dụng.
+This lesson belongs to the **Multi-System Connectivity** chapter of the RabbitMQ module. We will compare all three options, configure a two-independent-broker lab over AMQP 0-9-1, and analyze reliability, security, and data transformation with Java/Spring AMQP. Commands reference RabbitMQ 4.x, particularly RabbitMQ 4.4 documentation; verify your running broker version before applying them.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cluster RabbitMQ** với **Federation, Shovel và ứng dụng bridge**.
-- Chọn đúng giữa **exchange federation** và **queue federation**, không gọi chung cả hai là “nhân bản queue”.
-- Hiểu quan hệ `upstream`/`downstream` và hướng khởi tạo kết nối federation.
-- Phân biệt **copy luồng sự kiện** với **move/compete tiêu thụ công việc**.
-- Cấu hình federation upstream và policy, dynamic shovel và chế độ ack `on-confirm`.
-- Viết khung Java Client bridge chuyển message từ queue A sang exchange/queue B theo quy tắc nghiệp vụ.
-- Giải thích vì sao ack/confirm không mang lại exactly-once giữa hai broker.
-- Đánh giá WAN partition, ordering, routing, DLQ, TTL, replay, backpressure và security.
-- Thiết kế bài thử ngắt mạng, dừng đích, restart relay và kiểm tra duplicate/mất message.
-- Lập ma trận quyết định cho migration, multi-region, phân tích sự kiện và tích hợp liên doanh nghiệp.
+- Distinguish a **RabbitMQ cluster** from **Federation, Shovel, and a bridge application**.
+- Choose accurately between **exchange federation** and **queue federation**, without calling both "queue replication."
+- Understand the `upstream`/`downstream` relationship and which side initiates federation connections.
+- Distinguish **copying an event stream** from **moving/competing to consume work**.
+- Configure federation upstreams and policies, dynamic shovels, and `on-confirm` ack mode.
+- Write a Java Client bridge skeleton forwarding messages from queue A to exchange/queue B under business rules.
+- Explain why ack/confirm does not provide exactly-once delivery across two brokers.
+- Evaluate WAN partitions, ordering, routing, DLQs, TTL, replay, backpressure, and security.
+- Design tests for network cuts, destination shutdowns, relay restarts, and duplicate/lost message verification.
+- Build a decision matrix for migrations, multi-region setups, event analytics, and B2B integration.
 
-## 2. Ba loại liên kết hệ thống không phải là một cluster
+## 2. Three Inter-System Connectors Are Not a Cluster
 
-RabbitMQ **clustering** gộp các node thành một broker logic: users, vhosts, exchanges và metadata được dùng chung; quorum queue/streams có cơ chế nhân bản nội cluster. Các node trong một cluster cần phiên bản tương thích và kết nối mạng ổn định, độ trễ LAN phù hợp.
+RabbitMQ **clustering** merges nodes into a single logical broker: users, vhosts, exchanges, and metadata are shared; quorum queues/streams replicate inside the cluster. Nodes in one cluster require compatible versions and stable, low-latency LAN-grade networking.
 
-Ngược lại, **Federation/Shovel** kết nối **những broker/cluster độc lập**, mỗi bên có tài khoản, vhost, queue và chu kỳ nâng cấp riêng, qua kết nối client AMQP có thể chịu mất mạng gián đoạn. **Ứng dụng chuyển tiếp** cũng dùng các kết nối độc lập nhưng tự quản lý luồng chuyển bằng Java, Spring AMQP hoặc ngôn ngữ khác.
+By contrast, **Federation/Shovel** connects **independent brokers/clusters**, each with its own accounts, vhosts, queues, and upgrade cycles, over AMQP client connections that tolerate intermittent drops. A **relay application** also uses independent connections while managing forwarding flow in Java, Spring AMQP, or another language.
 
 ```mermaid
 flowchart TB
-    subgraph A["Hệ thống A — RabbitMQ cluster riêng"]
+    subgraph A["System A — Separate RabbitMQ cluster"]
       AP["Producer A"] --> AX{{"orders.events"}}
       AX --> AQ["orders.bridge"]
     end
-    subgraph B["Hệ thống B — RabbitMQ cluster riêng"]
+    subgraph B["System B — Separate RabbitMQ cluster"]
       BX{{"orders.events"}} --> BQ["billing.orders"]
       BQ --> BC["Consumer B"]
     end
-    AX -. "Exchange Federation: sao chép luồng" .-> BX
-    AQ -. "Shovel / custom bridge: consume rồi republish" .-> BX
+    AX -. "Exchange Federation: copy stream" .-> BX
+    AQ -. "Shovel / custom bridge: consume then republish" .-> BX
 ```
 
-Các đường nét đứt là **các phương án thay thế**, không có nghĩa nên bật đồng thời cả hai cho cùng một message. Nếu vừa federation exchange vừa shovel queue trùng sự kiện, downstream có thể nhận hai bản ngoài dự kiến.
+The dashed lines are **alternatives**, not meant to be enabled simultaneously for the same message. If you both federate an exchange and shovel a queue carrying the same event, downstream can receive two unexpected copies.
 
-| Tiêu chí | Cluster | Federation | Shovel | Ứng dụng chuyển tiếp |
+| Criterion | Cluster | Federation | Shovel | Relay Application |
 | --- | --- | --- | --- | --- |
-| Hệ thống ở hai đầu | Một cluster logic | Broker/cluster độc lập | Broker/cluster độc lập | Broker/cluster hoặc HTTP/DB/bus độc lập |
-| Kết nối WAN dễ gián đoạn | Không phải giả định lý tưởng | Hỗ trợ liên kết bất đồng bộ | Hỗ trợ reconnect/AMQP acknowledgements | Tùy implementation |
-| Logic routing/chuyển dữ liệu | Nội bộ broker | Theo exchange/queue federation | Consume và republish theo định tuyến cấu hình | Tự thiết kế và code |
-| Biến đổi JSON/DTO theo nghiệp vụ | Không | Không | Không phải nhiệm vụ chính | **Có** |
-| Định nghĩa bằng policy/runtime parameter | Không cho cross-broker | **Có** | Dynamic shovel **có** | Không, qua code/config ứng dụng |
-| Trạng thái/lifecycle | Cluster administration | Federation links | Shovel workers | App deployment/observability |
-| Exactly-once cross-system | Không phải mục đích | Không tự có | Không tự có | Không tự có nếu thiếu transaction/idempotency |
+| Endpoints | One logical cluster | Independent brokers/clusters | Independent brokers/clusters | Independent brokers/clusters or HTTP/DB/bus |
+| Flaky WAN links | Not an ideal assumption | Supports asynchronous links | Supports reconnect/AMQP acknowledgements | Depends on implementation |
+| Routing/forwarding logic | Internal to broker | Per exchange/queue federation | Consume and republish per configured route | Custom-designed and coded |
+| Business JSON/DTO transformation | No | No | Not primary purpose | **Yes** |
+| Configured via policy/runtime parameter | Not for cross-broker | **Yes** | Dynamic shovel **yes** | No, via application code/config |
+| Lifecycle/state | Cluster administration | Federation links | Shovel workers | App deployment/observability |
+| Cross-system exactly-once | Not its purpose | Not automatic | Not automatic | Not automatic without transactions/idempotency |
 
-**Không chọn cluster kéo qua nhiều region chỉ vì muốn chuyển vài loại sự kiện.** Việc tách thành các cluster độc lập với federation, shovel hoặc một bridge rõ ranh giới thường giảm coupling mạng và chu kỳ triển khai.
+**Do not stretch a cluster across multiple regions just to move a few event types.** Keeping separate clusters with federation, shovel, or a well-bounded bridge reduces network coupling and deployment lockstep.
 
-## 3. Federation: hai mô hình thực chất khác nhau
+## 3. Federation: Two Fundamentally Different Models
 
-Federation là plugin `rabbitmq_federation`. Link được tạo từ **downstream** đến một hay nhiều **upstream** đã khai báo; cấu hình upstream URI và policy nằm ở **bên downstream**. “Upstream” là nguồn nhận dữ liệu, không có nghĩa upstream luôn phải mở TCP connection tới downstream.
+Federation is provided by the `rabbitmq_federation` plugin. Links are established from **downstream** to one or more declared **upstreams**; upstream URI and policy configuration live on the **downstream side**. "Upstream" is the data source, not necessarily the side initiating TCP connections.
 
-### 3.1. Exchange federation — **copy một luồng publish**
+### 3.1. Exchange Federation — **Copy a Publish Stream**
 
-Hai cluster có exchange cùng vai trò, ví dụ `orders.events`. Cluster B đặt exchange được federate đến cluster A (upstream). Message publish tới exchange A có thể được truyền qua link tới exchange B **nếu phù hợp nhu cầu routing/bindings ở downstream**.
+Both clusters define exchanges in the same role, such as `orders.events`. Cluster B marks its exchange federated to cluster A (upstream). Messages published to exchange A can travel across the link to exchange B **if they match routing/binding demand downstream**.
 
 ```mermaid
 flowchart LR
     P["Order service"] --> XA{{"A: orders.events<br/>topic"}}
     XA --> QA["A: local.audit"]
-    XA -. "Federation link<br/>copy theo downstream bindings" .-> XB{{"B: orders.events<br/>topic"}}
+    XA -. "Federation link<br/>copy per downstream bindings" .-> XB{{"B: orders.events<br/>topic"}}
     XB --> QB["B: billing.orders"]
     XB --> QC["B: analytics.orders"]
 ```
 
-Đặc điểm:
+Characteristics:
 
-- **Nguồn không mất message chỉ vì downstream có bản sao:** message publish ở A vẫn được route tới local queues của A; federation tạo luồng copy phù hợp sang B.
-- Federation exchange có cơ chế **lan truyền binding** từ downstream lên upstream và tối ưu việc chuyển thông điệp không cần thiết. Nó **không phải mirror toàn bộ lịch sử exchange** (exchange không lưu message quá khứ).
-- Nếu B không có binding/queue liên quan, không nên kỳ vọng mọi message A đều được copy qua WAN.
-- Áp dụng tốt cho **pub/sub theo khu vực**, fan-out sự kiện sang nhiều site, warm standby theo một thiết kế có retention/định tuyến phù hợp.
-- Nên giữ exchange type tương thích hai đầu; **default exchange `""` không được federate**.
-- Với topology phức tạp, `max-hops` giới hạn đường đi qua federation links, nhưng **nhiều đường đến cùng nơi vẫn có thể gây duplicate**.
+- **Source does not lose messages because downstream gets a copy:** messages published in A still route to A's local queues; federation creates a matching copy stream to B.
+- Exchange federation **propagates bindings** from downstream to upstream to avoid transferring unneeded messages. It **does not mirror historical exchange traffic** (exchanges do not store past messages).
+- If B has no matching binding/queue, do not expect A's messages to cross the WAN.
+- Well suited for **regional pub/sub**, multi-site event fan-out, and warm standby when paired with proper retention/routing.
+- Keep exchange types compatible on both ends; the **default exchange `""` cannot be federated**.
+- In complex topologies, `max-hops` limits traversal across federation links, yet **multiple paths to the same destination can still produce duplicates**.
 
-**Trường hợp phù hợp:** Hai miền vận hành cần phân tích sự kiện `orders.created` độc lập. Consumer ở A và B đều cần thấy sự kiện, không phải chia nhau việc xử lý một queue duy nhất.
+**Good fit:** Two operational domains need independent `orders.created` analytics. Consumers in both A and B need to see the events rather than splitting work from one queue.
 
-### 3.2. Queue federation — **di chuyển công việc theo nhu cầu consumer**
+### 3.2. Queue Federation — **Move Work Based on Consumer Demand**
 
-Queue federation liên kết các queue ngang hàng trên nhiều broker. Nó **không copy mỗi message đến mọi queue**. Một queue downstream kéo message từ upstream **khi không còn message local, có consumer cần việc và upstream có công việc có thể chuyển**; ưu tiên phục vụ consumer local ở nơi message đang nằm.
+Queue federation links peer queues across brokers. It **does not copy every message to every queue**. A downstream queue pulls messages from upstream **when it has no local messages left, has active consumers needing work, and upstream has transferable spare work**; local consumers where messages already sit take priority.
 
 ```mermaid
 flowchart LR
-    PA["Producer ở A"] --> QA[("A: jobs.shared")]
-    CA["Consumer A"] <-->|"ưu tiên tiêu thụ local"| QA
-    QA -. "Chỉ chuyển khi B cần việc<br/>và upstream có spare messages" .-> QB[("B: jobs.shared")]
+    PA["Producer in A"] --> QA[("A: jobs.shared")]
+    CA["Consumer A"] <-->|"prioritizes local consumption"| QA
+    QA -. "Moves only when B needs work<br/>and upstream has spare messages" .-> QB[("B: jobs.shared")]
     QB --> CB["Consumer B"]
 ```
 
-Những điểm dễ nhầm:
+Common misconceptions:
 
-1. Nếu A vẫn có local consumers đang sử dụng công việc, B không tự kéo toàn bộ message từ A; **không thể dùng queue federation làm một máy copy 1:1 theo lịch**.
-2. Queue federation hướng tới **một logical work queue phân tán** hoặc một số quy trình migration/blue-green nhất định; không đồng nghĩa replication/quorum của một queue trong cluster.
-3. Queue federation **không lan truyền queue bindings** như exchange federation. Cần quản lý routing/topology hai bên.
-4. `basic.get` (polling đồng bộ) trên queue downstream **không chủ động kéo message từ upstream khi local queue rỗng**; dùng `basic.consume`/long-running consumer khi cần federation theo nhu cầu.
-5. Khi message qua nhiều bước hoặc nhiều đường, **ordering tổng thể không được bảo đảm**. TTL và các giới hạn queue được áp dụng riêng tại từng queue; TTL có thể được đặt lại khi message chuyển.
+1. If A still has local consumers draining jobs, B will not automatically pull everything from A; **queue federation cannot serve as a scheduled 1:1 copier**.
+2. Queue federation models **one distributed logical work queue** or certain blue-green migrations; it is not intra-cluster queue replication/quorum.
+3. Queue federation **does not propagate queue bindings** like exchange federation. Manage routing/topology on both sides.
+4. `basic.get` (synchronous polling) on the downstream queue **does not actively pull messages from upstream when the local queue is empty**; use `basic.consume`/long-lived consumers for demand-driven federation.
+5. Across multiple hops or paths, **global ordering is not guaranteed**. TTL and queue limits apply independently per queue; TTL may reset when a message moves.
 
-**Trường hợp phù hợp:** Nhóm worker ở hai địa điểm cùng xử lý công việc có thể chia sẻ được; khi ở B có demand và tại A không có consumer local, B nhận một phần công việc. Nếu nghiệp vụ cần **mọi site cùng nhận mọi event**, đây không phải lựa chọn đúng.
+**Good fit:** Worker pools in two sites process shared tasks; when B has capacity and A lacks local consumers, B picks up part of the work. If the business requires **every site to receive every event**, this is the wrong choice.
 
-### 3.3. So sánh hai dạng Federation
+### 3.3. Comparing Both Federation Types
 
-| Hành vi | Exchange federation | Queue federation |
+| Behavior | Exchange Federation | Queue Federation |
 | --- | --- | --- |
-| Đơn vị liên kết | Exchange → exchange | Queue → queue |
-| Mục tiêu | Copy luồng sự kiện publish được route | Di chuyển message theo demand của consumer |
-| Local consumers ở A | Không ngăn B nhận bản copy theo bindings | Được ưu tiên tiêu thụ message ở A |
-| Downstream bindings | Có thể được lan truyền/tối ưu | Không lan truyền queue bindings |
-| Phù hợp | Regional pub/sub, analytics fan-out | Workload sharing, một số migration |
-| Có thể gây reorder/duplicate | Có, theo nhiều đường/retry | Có, theo đường chuyển/retry |
-| Bảo đảm mọi thông điệp lịch sử | **Không** | **Không** |
+| Linked unit | Exchange → exchange | Queue → queue |
+| Goal | Copy routed publish event stream | Move messages per consumer demand |
+| Local consumers on A | Do not prevent B from getting binding-matched copies | Prioritized to consume messages on A |
+| Downstream bindings | Propagated/optimized upstream | Queue bindings not propagated |
+| Best for | Regional pub/sub, analytics fan-out | Workload sharing, certain migrations |
+| Can reorder/duplicate | Yes, across multiple paths/retries | Yes, across transfer paths/retries |
+| Guarantees all historical messages | **No** | **No** |
 
-## 4. Shovel: **đẩy chủ động** từ một nguồn đến một đích
+## 4. Shovel: **Actively Pumping** from One Source to One Destination
 
-Plugin `rabbitmq_shovel` chạy một “message pump”: kết nối vào source và destination, consume từ queue (hoặc topology nguồn được cấu hình), republish tại đích rồi xác nhận xử lý nguồn theo ack mode. Shovel phù hợp khi ta biết rõ **nguồn, đích và hướng chuyển**, không cần hiểu nội dung JSON.
+The `rabbitmq_shovel` plugin runs a "message pump": it connects to source and destination, consumes from a queue (or configured source topology), republishes at the destination, and acknowledges the source according to `ack-mode`. Shovel fits when you know the **exact source, destination, and direction**, without inspecting JSON contents.
 
 ```mermaid
 flowchart LR
@@ -134,47 +134,47 @@ flowchart LR
     QB --> C["Consumer B"]
 ```
 
-Khác exchange federation: trong cấu hình nguồn là queue, Shovel **tiêu thụ message khỏi queue nguồn** khi chuyển thành công theo ack mode. Nếu một consumer khác cũng đọc chính queue A, hai bên là **competing consumers**; bạn không còn bản nguồn dành riêng cho cả hai. Muốn vừa local consume vừa gửi bản độc lập sang B, hãy dùng **hai source queues** với bindings riêng hoặc một exchange federation phù hợp.
+Unlike exchange federation, when configured with a source queue, Shovel **consumes messages out of the source queue** upon successful transfer per `ack-mode`. If another consumer reads the same queue A, both are **competing consumers**; neither gets a private copy of every message. To both consume locally and forward an independent copy to B, use **two source queues** with separate bindings or exchange federation.
 
-### 4.1. Khi nào Shovel nổi bật?
+### 4.1. Where Does Shovel Shine?
 
-- Chuyển message từ broker cũ sang broker mới theo một hướng, gồm migration/blue-green với cutover rõ ràng.
-- Di chuyển backlog queue giữa vhost hoặc cluster, ví dụ `orders.retry-old` → `orders.retry-new`.
-- Kết nối các broker với các phiên bản/chu kỳ nâng cấp độc lập, có thể ở WAN.
-- Cầu nối AMQP 0-9-1 ↔ AMQP 1.0 ở những cặp protocol/endpoint được hỗ trợ.
-- Chuyển theo routing key hoặc đích được cấu hình, không cần chạy một Java microservice chỉ để republish.
+- Moving messages one way from an old broker to a new broker, including migrations/blue-green cutovers with clear boundaries.
+- Draining queue backlogs across vhosts or clusters, e.g., `orders.retry-old` → `orders.retry-new`.
+- Connecting brokers with independent versions/upgrade schedules, including over WAN.
+- Bridging AMQP 0-9-1 ↔ AMQP 1.0 across supported protocol/endpoint pairs.
+- Forwarding by configured routing key or destination without deploying a Java microservice solely to republish.
 
-Từ RabbitMQ 4.2 có **local shovels** dùng API nội bộ cho chuyển trong cùng cluster, không phải client AMQP kết nối tới broker khác. Các lựa chọn này phụ thuộc phiên bản và khác với cách dùng Shovel qua hai broker độc lập.
+From RabbitMQ 4.2, **local shovels** use internal APIs for transfers within the same cluster rather than client AMQP connections to another broker. Those options are version-dependent and differ from using Shovel across two independent brokers.
 
-### 4.2. Dynamic Shovel và Static Shovel
+### 4.2. Dynamic Shovel vs. Static Shovel
 
-| Đặc điểm | Dynamic Shovel | Static Shovel |
+| Feature | Dynamic Shovel | Static Shovel |
 | --- | --- | --- |
-| Cách khai báo | Runtime parameter, CLI/API/UI | `advanced.config` trên node |
-| Khởi động/dừng/chỉnh | Không phải restart node khi đổi định nghĩa | Chỉnh config có thể cần restart |
-| Export/import definitions | Hỗ trợ qua broker definitions | Quản trị qua file cấu hình |
-| Phù hợp | Phần lớn use case hiện đại, automation/migration | Trường hợp config Erlang tĩnh đặc thù |
-| Khuyến nghị | **Ưu tiên mặc định** | Chọn khi có lý do vận hành rõ |
+| How declared | Runtime parameter, CLI/API/UI | `advanced.config` on node |
+| Start/stop/edit | No node restart needed when changing definitions | Config edits may require restart |
+| Export/import definitions | Supported via broker definitions | Managed via configuration files |
+| Suitable for | Most modern use cases, automation/migration | Specific static Erlang config setups |
+| Recommendation | **Default preference** | Choose only with clear operational reason |
 
-Một dynamic shovel được gắn với vhost về mặt **quản lý runtime parameter**, nhưng `src-uri` và `dest-uri` có thể trỏ sang **hai vhost/cluster khác nhau**. Nó không bị ràng buộc phải chuyển trong cùng vhost.
+A dynamic shovel is scoped to a vhost for **runtime parameter management**, yet `src-uri` and `dest-uri` can point to **two completely different vhosts/clusters**. It is not restricted to intra-vhost transfers.
 
-### 4.3. Ba chế độ acknowledge của Shovel
+### 4.3. Three Shovel Acknowledge Modes
 
-| `ack-mode` | Thời điểm ack source | Hệ quả khi dest/network lỗi |
+| `ack-mode` | When Source Is Acked | Result When Dest/Network Fails |
 | --- | --- | --- |
-| `on-confirm` (mặc định) | Sau khi destination **xác nhận publish** | Hướng tới at-least-once; có thể duplicate khi confirm/ack bị mất |
-| `on-publish` | Sau khi gửi publish đến destination, **chưa chờ confirm** | Có thể mất message nếu publish không được broker đích chấp nhận |
-| `no-ack` | Source dùng automatic ack | Nhanh hơn nhưng có nguy cơ mất message khi relay/destination lỗi |
+| `on-confirm` (default) | After destination **confirms publish** | Aims for at-least-once; duplicates possible if confirm/ack lost |
+| `on-publish` | After sending publish to destination, **without waiting for confirm** | Can lose messages if publish is not accepted by destination broker |
+| `no-ack` | Source uses automatic ack | Faster, but risks losing messages on relay/destination faults |
 
-**Với dữ liệu nghiệp vụ, ưu tiên `on-confirm`.** Nhưng publisher confirm xác nhận phía broker đích đã xử lý publish, **không chứng minh consumer B đã hoàn tất**, và còn phải xét **unroutable** nếu publish tới exchange không có binding phù hợp. Với nguồn/đích trực tiếp là các queue đã khai báo, rủi ro route sai dễ kiểm soát hơn.
+**For business data, prefer `on-confirm`.** Still, publisher confirm proves only that the destination broker handled the publish; it **does not prove consumer B finished**, and **unroutable** publishes to exchanges without matching bindings must still be checked. Targeting predeclared queues directly makes misrouting risks easier to control.
 
-### 4.4. Shovel không phải ETL engine
+### 4.4. Shovel Is Not an ETL Engine
 
-Shovel hỗ trợ đổi đích exchange/routing key và một số message properties; nó **không chạy code Java để parse JSON, gọi API giá, đổi schema phức tạp hoặc quản lý bảng nghiệp vụ**. Nếu yêu cầu là `CustomerV1 → CustomerV3` với validation/quarantine, chọn ứng dụng chuyển tiếp hoặc pipeline biến đổi chuyên dụng.
+Shovel can override destination exchange/routing keys and a few message properties; it **does not run Java code to parse JSON, call pricing APIs, transform complex schemas, or update business tables**. If the requirement is `CustomerV1 → CustomerV3` with validation/quarantine, choose a relay application or dedicated transformation pipeline.
 
-## 5. Ứng dụng chuyển tiếp: khi nào nên tự viết một bridge?
+## 5. Relay Application: When Should You Build a Custom Bridge?
 
-**Custom bridge** là một ứng dụng đọc message từ A, xử lý theo quy tắc của tổ chức và publish sang B. Có thể dùng Java Client, Spring AMQP (`@RabbitListener` + `RabbitTemplate`), Node.js, Python hoặc tích hợp ngoài RabbitMQ.
+A **custom bridge** is an application reading messages from A, processing them under organizational rules, and publishing to B. You can use Java Client, Spring AMQP (`@RabbitListener` + `RabbitTemplate`), Node.js, Python, or external integration stacks.
 
 ```mermaid
 flowchart LR
@@ -184,77 +184,77 @@ flowchart LR
     BR -. "invalid / unsupported" .-> DLQ[("A: bridge.quarantine")]
 ```
 
-### Những khả năng chỉ code ứng dụng mới thực hiện tốt
+### Capabilities Only Application Code Handles Well
 
-- **Đổi schema có version:** ví dụ `customer.name` cũ → `customer.firstName/lastName` mới, phân biệt những trường không suy ra được.
-- **Enrichment** từ database hoặc REST API, masking/redaction dữ liệu nhạy cảm.
-- **Phân loại động:** routing dựa trên payload, config hoặc quyền/tenant.
-- **Chuyển giao thức không được plugin hỗ trợ:** RabbitMQ → Kafka, HTTP API, S3, gRPC, database, webhook.
-- **Quy trình lỗi đặc thù:** validate, DLQ/quarantine theo lý do, retry có giới hạn, manual replay.
-- **Transactional outbox/inbox:** bảo đảm thay đổi database và ý định gửi đi commit cùng nhau, xử lý duplicate bằng khóa nghiệp vụ.
-- **Audit và truy vết:** correlation ID, log nghiệp vụ, kiểm soát số lượng và báo cáo đối soát.
+- **Versioned schema evolution:** e.g., legacy `customer.name` → new `customer.firstName/lastName`, handling non-derivable fields.
+- **Enrichment** from databases or REST APIs, plus sensitive-data masking/redaction.
+- **Dynamic classification:** routing driven by payload, config, or tenant/permissions.
+- **Bridging non-plugin protocols:** RabbitMQ → Kafka, HTTP API, S3, gRPC, database, webhook.
+- **Custom error workflows:** validation, reason-tagged DLQ/quarantine, bounded retries, manual replay.
+- **Transactional outbox/inbox:** committing DB changes and outbound intent together, deduplicating by business keys.
+- **Auditing and tracing:** correlation IDs, business logs, count checks, and reconciliation reports.
 
-### Chi phí của bridge
+### Cost of a Custom Bridge
 
-Một bridge tự viết phải tự giải quyết connection recovery, publisher confirms, mandatory returns, source acknowledgement, retry/backoff, dead-lettering, idempotency, scaling, concurrency, resource usage, bảo mật và metrics. **Nếu chỉ muốn chuyển nguyên message giữa hai queue**, Shovel thường ít code và ít rủi ro vận hành hơn.
+A self-written bridge must implement connection recovery, publisher confirms, mandatory returns, source acknowledgements, retry/backoff, dead-lettering, idempotency, scaling, concurrency, resource limits, security, and metrics. **If you only need to move raw messages between two queues**, Shovel requires less code and lower operational risk.
 
-**Bridge không tự mang lại exactly-once** dù dùng Spring Boot và transaction database. Source RabbitMQ ack và destination RabbitMQ publish là hai tài nguyên độc lập. Khi đích đã nhận message nhưng ACK nguồn bị mất, nguồn có thể giao lại; downstream phải idempotent bằng `eventId` ổn định.
+**A bridge does not automatically provide exactly-once** even with Spring Boot and database transactions. Source RabbitMQ ack and destination RabbitMQ publish are two independent resources. If destination receives the message and source ACK is lost, source redelivers; downstream must be idempotent using a stable `eventId`.
 
-## 6. Bảng quyết định: chọn đúng theo mục tiêu
+## 6. Decision Matrix: Pick by Objective
 
-| Nhu cầu | Lựa chọn ưu tiên | Vì sao | Điều cần kiểm thử |
+| Need | Preferred Option | Why | What to Test |
 | --- | --- | --- | --- |
-| Hai khu vực cần **cùng dòng sự kiện** | **Exchange Federation** | Copy luồng phù hợp theo downstream bindings | Fan-out, reconnect, duplicate, TTL |
-| Chia công việc của một logical queue theo **consumer demand** | **Queue Federation** | Chuyển khi nơi khác cần việc, ưu tiên consumer local | Khi local consumer còn chạy, `basic.consume`, reorder |
-| Di chuyển backlog queue A → queue B **không biến đổi** | **Shovel `on-confirm`** | Consume rồi republish, đơn giản vận hành | Ack/confirm, replay khi đứt mạng |
-| Chuyển vhost hoặc cluster có đích cố định | **Shovel** | Cấu hình source/dest rõ ràng | Quyền, queue type, data safety |
-| Bridge AMQP 0-9-1 → AMQP 1.0 được hỗ trợ | **Shovel** | Hỗ trợ hai protocol | Headers/properties/type mapping |
-| Chuyển RabbitMQ → HTTP/Kafka/DB | **Ứng dụng chuyển tiếp** | Shovel/Federation không phải connector đa giao thức tùy ý | Error semantics, backpressure, dead-letter |
-| Đổi JSON schema, enrich, redact, authorization | **Ứng dụng chuyển tiếp** | Cần business logic | Contract tests, quarantine, idempotency |
-| Tạo warm standby dữ liệu qua WAN | **Exchange Federation + kế hoạch DR rõ** | Nhân luồng theo routing, bất đồng bộ | Retention, consistency, RPO/RTO, replay |
-| Cần *đồng bộ hai chiều* dữ liệu có conflict resolution | **Thiết kế ứng dụng riêng** (có thể dùng federation làm vận chuyển) | Transport không giải quyết conflict nghiệp vụ | Conflict, ordering, loop, idempotency |
-| Một nhóm RabbitMQ node cần replication nội LAN | **Quorum queue/cluster** | Đây là vấn đề HA nội cụm, không phải bridge | Quorum, failover, publisher confirm |
+| Two regions need the **same event stream** | **Exchange Federation** | Copies matching stream per downstream bindings | Fan-out, reconnects, duplicates, TTL |
+| Share one logical queue's work by **consumer demand** | **Queue Federation** | Moves work when elsewhere needs it, favors local consumers | When local consumer runs, `basic.consume`, reordering |
+| Move backlog queue A → queue B **unchanged** | **Shovel `on-confirm`** | Consumes then republishes; simple to operate | Ack/confirm, replay on network drops |
+| Move across vhosts or clusters with fixed destination | **Shovel** | Explicit source/dest config | Permissions, queue types, data safety |
+| Supported AMQP 0-9-1 → AMQP 1.0 bridge | **Shovel** | Supports both protocols | Headers/properties/type mapping |
+| Forward RabbitMQ → HTTP/Kafka/DB | **Relay application** | Shovel/Federation are not arbitrary multi-protocol connectors | Error semantics, backpressure, dead-letter |
+| Change JSON schema, enrich, redact, authorize | **Relay application** | Needs business logic | Contract tests, quarantine, idempotency |
+| Cross-WAN warm standby data | **Exchange Federation + clear DR plan** | Replicates stream by routing, asynchronously | Retention, consistency, RPO/RTO, replay |
+| *Bidirectional* sync with conflict resolution | **Custom app design** (possibly using federation as transport) | Transport never resolves business conflicts | Conflicts, ordering, loops, idempotency |
+| Intra-LAN node replication for RabbitMQ nodes | **Quorum queue/cluster** | Intra-cluster HA problem, not bridging | Quorum, failover, publisher confirms |
 
-**Quy tắc nhanh:** Nếu chỉ cần *phân phối event giữa các broker* → Federation; *vận chuyển message theo đường đã định* → Shovel; *hiểu và biến đổi ý nghĩa message* → ứng dụng. Sau đó dùng điều kiện reliability, routing và topology để quyết định cụ thể, thay vì chọn theo cảm tính hoặc vì plugin “ít code”.
+**Quick rule:** need to *distribute events across brokers* → Federation; *move messages along a fixed route* → Shovel; *interpret and transform message meaning* → application. Then evaluate reliability, routing, and topology constraints rather than guessing or picking a plugin just for "less code."
 
-## 7. Chuẩn bị lab: hai RabbitMQ broker **độc lập**
+## 7. Preparing the Lab: Two **Independent** RabbitMQ Brokers
 
-Để quan sát sự khác nhau, ta dùng hai RabbitMQ broker/cluster riêng. Không gọi `join_cluster` giữa chúng.
+To observe differences, use two separate RabbitMQ brokers/clusters. Do not run `join_cluster` between them.
 
-| Thuộc tính | Source A | Destination B |
+| Property | Source A | Destination B |
 | --- | --- | --- |
-| AMQP URI (lab ví dụ) | `amqp://source-broker:5672/integration_lab` | `amqp://dest-broker:5672/integration_lab` |
+| AMQP URI (lab example) | `amqp://source-broker:5672/integration_lab` | `amqp://dest-broker:5672/integration_lab` |
 | Vhost | `integration_lab` | `integration_lab` |
-| Topic exchange của event | `lab.orders.events` | `lab.orders.events` |
-| Local queue cho exchange federation | `lab.orders.audit` | `lab.orders.remote` |
-| Queue cho Shovel | `lab.transfer.source` | `lab.transfer.destination` |
-| User connector | Chỉ quyền tối thiểu cần consume/declare | Chỉ quyền tối thiểu cần publish/declare |
+| Event topic exchange | `lab.orders.events` | `lab.orders.events` |
+| Local queue for exchange federation | `lab.orders.audit` | `lab.orders.remote` |
+| Queue for Shovel | `lab.transfer.source` | `lab.transfer.destination` |
+| Connector user | Minimal permissions to consume/declare | Minimal permissions to publish/declare |
 
-**Tên vhost bằng nhau không làm hai broker thành một:** mỗi vhost ở broker A/B là namespace độc lập. Nếu lab chạy hai broker cùng máy, map AMQP ports khác nhau (ví dụ 5672 và 5673), Management UI cũng khác port. Tên `source-broker`/`dest-broker` là hostname **giả định** trong cùng mạng container/lab; thay theo DNS thực tế.
+**Identical vhost names do not merge two brokers:** each vhost on broker A or B is an independent namespace. If both lab brokers run on one host, map different AMQP ports (e.g., 5672 and 5673) and distinct Management UI ports. Names `source-broker`/`dest-broker` are **hypothetical** hostnames within the same container/lab network; adjust to real DNS.
 
-### 7.1. Tạo vhost và user lab
+### 7.1. Create Lab Vhosts and Users
 
-Thực hiện trên **mỗi broker lab** với account quản trị tương ứng:
+Run on **each lab broker** with its respective admin account:
 
 ```bash
-# Trên broker A hoặc B (không phải lệnh chạy một lần cho cả hai):
+# On broker A or B (not a single command for both):
 rabbitmqctl add_vhost integration_lab
 
-# Tạo những user connector riêng (nếu user chưa tồn tại).
-# Không dùng mật khẩu production và không lưu secret vào Git.
+# Create dedicated connector users (if not already present).
+# Never use production passwords or store secrets in Git.
 rabbitmqctl add_user lab_link_user 'CHANGE_THIS_LAB_ONLY'
 
-# Cấp rộng chỉ để tập trung vào routing trong vhost lab;
-# production phải dùng regex quyền tối thiểu.
+# Broad grants here only to keep lab focus on routing;
+# production must use least-privilege regex permissions.
 rabbitmqctl set_permissions -p integration_lab \
   lab_link_user '.*' '.*' '.*'
 ```
 
-**Khi triển khai thật:** Federation/Shovel mở AMQP connection như một client bình thường. Nguồn cần quyền đọc queue/thao tác topology mà plugin sử dụng, đích cần quyền publish/configure phù hợp. Dùng TLS (`amqps://`), client authentication, vhost/regex permissions đúng và credentials tách biệt. Nếu URI trong runtime parameter có password, nó có thể xuất hiện qua định nghĩa được export, UI hoặc logs; quản lý quyền xem definitions và chọn cách cấp secret an toàn.
+**In real deployments:** Federation/Shovel opens AMQP connections like any normal client. Source needs queue read/topology rights used by the plugin; destination needs publish/configure rights as required. Use TLS (`amqps://`), client authentication, scoped vhost/regex permissions, and separate credentials. If runtime parameter URIs contain passwords, they can appear in exported definitions, UI, or logs; restrict definitions access and use secure secret provisioning.
 
-### 7.2. Khai báo topology trước khi bật connector
+### 7.2. Declare Topology Before Enabling Connectors
 
-Với exchange federation, khai báo:
+For exchange federation, declare:
 
 ```text
 A:
@@ -268,24 +268,24 @@ B:
   binding         lab.orders.events --orders.created--> lab.orders.remote
 ```
 
-Với Shovel, khai báo hai queue **riêng**:
+For Shovel, declare two **separate** queues:
 
 ```text
 A: lab.transfer.source        (source queue)
 B: lab.transfer.destination   (destination queue)
 ```
 
-Để tạo topology qua Java Client, ví dụ trên mỗi broker:
+To create topology via Java Client on each broker:
 
 ```java
-// Chạy trên broker A, channel đã kết nối đến integration_lab:
+// Run on broker A, channel connected to integration_lab:
 channel.exchangeDeclare("lab.orders.events", "topic", true);
 channel.queueDeclare("lab.orders.audit", true, false, false, null);
 channel.queueBind("lab.orders.audit",
         "lab.orders.events", "orders.#");
 channel.queueDeclare("lab.transfer.source", true, false, false, null);
 
-// Chạy trên broker B, channel riêng kết nối đến integration_lab:
+// Run on broker B, separate channel connected to integration_lab:
 channel.exchangeDeclare("lab.orders.events", "topic", true);
 channel.queueDeclare("lab.orders.remote", true, false, false, null);
 channel.queueBind("lab.orders.remote",
@@ -294,44 +294,44 @@ channel.queueDeclare("lab.transfer.destination",
         true, false, false, null);
 ```
 
-Đoạn Java là **hai kịch bản chạy trên hai connection khác nhau**, không phải các lệnh khai báo cùng lúc trên một channel. Queue durable không bảo đảm tự động persistent message: publish phải cấu hình persistence và confirms theo yêu cầu.
+This Java snippet shows **two scripts running on two different connections**, not declarations executed together on one channel. A durable queue does not automatically make messages persistent: publishers must set persistence and confirms as required.
 
-## 8. Cấu hình **exchange federation** trên broker B
+## 8. Configuring **Exchange Federation** on Broker B
 
-Exchange federation dùng plugin và policy **tại downstream B**. Upstream A không cần được cấu hình “đẩy sang B”, nhưng phải cho phép link của B truy cập qua AMQP.
+Exchange federation configures the plugin and policies **on downstream B**. Upstream A is not configured to "push to B," though it must allow B's link to connect over AMQP.
 
-### 8.1. Bật plugin ở B
+### 8.1. Enable the Plugin on B
 
 ```bash
-# Trên RabbitMQ B; khi B là cluster thì bật plugin trên các node B.
+# On RabbitMQ B; if B is a cluster, enable on all B nodes.
 rabbitmq-plugins enable rabbitmq_federation
 
-# Tùy chọn: thêm tab federation trong Management UI.
+# Optional: add the federation tab in Management UI.
 rabbitmq-plugins enable rabbitmq_federation_management
 ```
 
-### 8.2. Khai báo upstream A
+### 8.2. Declare Upstream A
 
 ```bash
-# Chạy trên B. URI lab có password mẫu, chỉ thay trên môi trường thử nghiệm.
-# -p là vhost chứa upstream definition và downstream exchange ở B.
+# Run on B. Lab URI has a sample password; replace in test environment only.
+# -p is the vhost holding the upstream definition and downstream exchange on B.
 rabbitmqctl set_parameter -p integration_lab \
   federation-upstream lab-source-a \
   '{"uri":"amqp://lab_link_user:CHANGE_THIS_LAB_ONLY@source-broker:5672/integration_lab","ack-mode":"on-confirm","max-hops":1}'
 ```
 
-Các thuộc tính:
+Properties:
 
-- `uri`: endpoint upstream A, gồm vhost nguồn. Trong production thường là `amqps://` hoặc danh sách endpoint cho nhiều node của **cùng upstream cluster**.
-- `ack-mode=on-confirm`: liên kết giữ cơ chế xác nhận an toàn; không phải bật exactly-once giữa hai broker.
-- `max-hops=1`: giới hạn số federation links cho exchange message; giúp hạn chế cấu trúc vòng/đa hop ngoài dự kiến.
+- `uri`: upstream A endpoint, including source vhost. In production, typically `amqps://` or an endpoint list for multiple nodes of **the same upstream cluster**.
+- `ack-mode=on-confirm`: link maintains safe acknowledgement ordering; does not enable exactly-once across brokers.
+- `max-hops=1`: limits federation link hops for exchange messages; helps prevent unexpected cyclic/multi-hop paths.
 
-Định nghĩa upstream **chưa làm exchange B tự federate**; cần một policy áp lên exchange.
+Defining an upstream **does not make exchange B federated by itself**; a policy targeting the exchange is needed.
 
-### 8.3. Áp policy đúng tên exchange
+### 8.3. Apply the Policy to the Exact Exchange Name
 
 ```bash
-# Trên broker B:
+# On broker B:
 rabbitmqctl set_policy -p integration_lab lab-federate-orders \
   '^lab\.orders\.events$' \
   '{"federation-upstream":"lab-source-a"}' \
@@ -339,18 +339,18 @@ rabbitmqctl set_policy -p integration_lab lab-federate-orders \
   --apply-to exchanges
 ```
 
-Đối với một upstream đã đặt tên, `federation-upstream` là key hợp lệ. Nếu muốn kết nối đến **nhiều upstream khác nhau**, dùng `federation-upstream-set` với một set được khai báo hoặc `all`. Không đặt cả `federation-upstream` lẫn `federation-upstream-set` trong cùng policy.
+For a single named upstream, `federation-upstream` is the valid key. To connect to **multiple distinct upstreams**, use `federation-upstream-set` with a declared set or `all`. Never specify both `federation-upstream` and `federation-upstream-set` in the same policy.
 
-### 8.4. Kiểm tra link và thử phát sự kiện
+### 8.4. Inspect the Link and Publish Test Events
 
 ```bash
-# Trên broker B:
+# On broker B:
 rabbitmqctl list_parameters -p integration_lab
 rabbitmqctl list_policies -p integration_lab
 rabbitmqctl federation_status
 ```
 
-Tại broker A, publish ba sự kiện tới `lab.orders.events`:
+On broker A, publish three events to `lab.orders.events`:
 
 ```text
 routing key = orders.created
@@ -358,42 +358,42 @@ routing key = orders.paid
 routing key = payments.created
 ```
 
-Kết quả dự kiến nếu link đã chạy, queue/bindings đúng và không có consumer lấy message ngay:
+Expected results when the link is running, queues/bindings are correct, and no consumer immediately drains messages:
 
-| Routing key | A: `lab.orders.audit` bind `orders.#` | B: `lab.orders.remote` bind `orders.created` |
+| Routing Key | A: `lab.orders.audit` bound `orders.#` | B: `lab.orders.remote` bound `orders.created` |
 | --- | :---: | :---: |
-| `orders.created` | Có | Có |
-| `orders.paid` | Có | Không |
-| `payments.created` | Không | Không |
+| `orders.created` | Yes | Yes |
+| `orders.paid` | Yes | No |
+| `payments.created` | No | No |
 
-**Lý do:** B chỉ cần luồng `orders.created` theo binding đã khai báo, không có nghĩa federation copy mọi message. `orders.paid` vẫn được tiêu thụ tại A nếu consumer A cần; B không có queue binding tương ứng nên không nhận.
+**Why:** B only demands the `orders.created` stream per its declared binding; federation does not copy every message. `orders.paid` is still consumed in A if A's consumers need it; B has no matching queue binding so it does not receive it.
 
-Khi link A↔B bị gián đoạn, message mới có thể bị giữ tại các **upstream link queues** do federation quản lý tùy TTL, expires, queue type, link topology và thời điểm binding đã lan truyền. **Không thể hứa lưu vô hạn** nếu link đứt nhiều ngày; phải kiểm thử backlog/retention và theo dõi link queue. Exchange federation cũng **không tự hồi sinh message đã publish từ trước khi link/queue/binding được tạo**.
+When the A↔B link is interrupted, new messages may be held in federation-managed **upstream link queues** subject to TTL, `expires`, queue type, link topology, and whether bindings had already propagated. **Infinite retention cannot be promised** across multi-day outages; test backlog/retention and monitor link queues. Exchange federation also **never revives messages published before the link/queue/binding existed**.
 
-### 8.5. Xóa cấu hình sau bài lab
+### 8.5. Remove Lab Config Afterward
 
 ```bash
-# Trên broker B, chỉ gỡ những cấu hình vừa tạo cho vhost lab.
+# On broker B, clean up only config created for the lab vhost.
 rabbitmqctl clear_policy -p integration_lab lab-federate-orders
 rabbitmqctl clear_parameter -p integration_lab \
   federation-upstream lab-source-a
 ```
 
-Gỡ policy/parameter **không tự xóa mọi queue nghiệp vụ hoặc xóa message đã chuyển**. Khi dừng liên kết đang phục vụ production, cần có kế hoạch cutover/backup/replay và quyết định xử lý tồn đọng tại link queue.
+Clearing policies/parameters **does not delete business queues or already-transferred messages**. When stopping a production link, plan cutover/backup/replay and decide how to handle any backlog left in link queues.
 
-## 9. Khi nào cần **queue federation** thay cho exchange federation?
+## 9. When Do You Need **Queue Federation** Instead of Exchange Federation?
 
-Nếu A và B đều có queue `lab.jobs.shared`, những worker ở mỗi site ưu tiên công việc tại local broker và chỉ muốn **mượn công việc từ nơi khác khi thiếu việc**, queue federation là ứng viên.
+If both A and B have queue `lab.jobs.shared`, workers at each site prefer local broker work and only want to **borrow work from the other site when idle**, queue federation is a candidate.
 
-### 9.1. Cấu hình cơ bản ở B
+### 9.1. Basic Configuration on B
 
 ```bash
-# Trên B, đã bật rabbitmq_federation.
+# On B, with rabbitmq_federation enabled.
 rabbitmqctl set_parameter -p integration_lab \
   federation-upstream lab-work-a \
   '{"uri":"amqp://lab_link_user:CHANGE_THIS_LAB_ONLY@source-broker:5672/integration_lab"}'
 
-# Chỉ match queue lab.jobs.shared và chỉ áp cho QUEUES.
+# Match only lab.jobs.shared and apply only to QUEUES.
 rabbitmqctl set_policy -p integration_lab lab-federate-jobs \
   '^lab\.jobs\.shared$' \
   '{"federation-upstream":"lab-work-a"}' \
@@ -401,21 +401,21 @@ rabbitmqctl set_policy -p integration_lab lab-federate-jobs \
   --apply-to queues
 ```
 
-Cần tạo queue cùng tên trên cả A/B và dùng `basic.consume` ở B. Khi A còn consumer local, federation có thể **không chuyển công việc** sang B dù A đang có message; đó là **hành vi thiết kế**, không phải lúc nào cũng là lỗi link.
+Create same-named queues on both A and B and use `basic.consume` on B. While A still has a local consumer, federation may **not move work** to B even if A has queued messages; that is **intended behavior**, not necessarily a broken link.
 
-Không nên cho cùng một queue **vừa áp exchange federation vừa queue federation không được kiểm soát**: message có thể được copy theo exchange rồi lại được chuyển theo queue, tạo nhiều bản khó giải thích. Chỉ định một cơ chế theo một luồng dữ liệu và viết tests cho đường đi.
+Avoid applying **both exchange federation and queue federation uncontrollably** to the same queue: messages may get copied by exchange federation and then moved again by queue federation, creating confusing duplicates. Assign one mechanism per data stream and test paths explicitly.
 
-### 9.2. Bài test chứng minh queue federation là “on demand”
+### 9.2. Test Proving Queue Federation Is "On Demand"
 
-1. Trên A tạo queue `lab.jobs.shared` và publish một batch message.
-2. Trên A bật một consumer local; trên B tạo queue tương ứng, policy federation và một consumer. Quan sát cách A được ưu tiên và thời điểm B bắt đầu nhận việc.
-3. Tắt **consumer A** (không xóa queue), giữ consumer B đang chờ. Quan sát B bắt đầu lấy những công việc có thể chuyển khi cần.
-4. Ghi nhận `messageId` từng message, không coi một event có thể xử lý lại là “một message mới” nếu broker redeliver.
-5. Dùng `basic.get` ở B khi local queue rỗng và **không có consumer đăng ký**: không kỳ vọng nó tự liên hệ upstream để kéo message.
+1. Create `lab.jobs.shared` on A and publish a batch of messages.
+2. Start a local consumer on A; on B, create the matching queue, federation policy, and a consumer. Observe how A gets priority and when B starts receiving work.
+3. Stop **consumer A** (without deleting the queue), keeping consumer B waiting. Observe B beginning to pull transferable work as needed.
+4. Track each message's `messageId`; do not treat a redelivered event as a "new message" if the broker redelivers.
+5. Call `basic.get` on B when the local queue is empty and **no consumer is subscribed**: do not expect it to contact upstream to fetch messages.
 
-**Mục đích:** Chứng minh queue federation khác Shovel **chủ động rút message khỏi source** và khác exchange federation **copy event theo routing**.
+**Goal:** Prove queue federation differs from Shovel **actively draining messages from source** and from exchange federation **copying events by routing**.
 
-### 9.3. Gỡ policy queue federation sau lab
+### 9.3. Clear Queue Federation Policy After Lab
 
 ```bash
 rabbitmqctl clear_policy -p integration_lab lab-federate-jobs
@@ -423,32 +423,32 @@ rabbitmqctl clear_parameter -p integration_lab \
   federation-upstream lab-work-a
 ```
 
-Nếu hệ thống có cả một exchange federation policy khác, việc gỡ riêng `lab-federate-jobs` không ảnh hưởng policy còn lại. Trước khi dừng thật, xem message đang ở A hay B và kiểm tra consumer đang xử lý; queue federation đã **di chuyển** các message nên chỉ gỡ link không “chuyển lại” tự động những message đã sang B.
+If another exchange federation policy exists, clearing `lab-federate-jobs` leaves it untouched. Before stopping in production, check where messages sit (A or B) and what consumers are processing; queue federation **moved** messages, so removing the link will not "move back" messages already transferred to B.
 
-## 10. Dynamic Shovel: chuyển một queue từ broker A sang broker B
+## 10. Dynamic Shovel: Moving a Queue from Broker A to Broker B
 
-Đây là ví dụ hữu ích nhất khi nhu cầu là **“lấy message từ queue cũ và đưa sang queue mới, không đổi nội dung”**. Hai queue đã được tạo sẵn ở phần 7:
+This is the clearest example when the requirement is **"take messages from an old queue and move them to a new queue unchanged."** Both queues were created in section 7:
 
 ```text
-A/integration_lab : lab.transfer.source       (queue đã tồn tại)
-B/integration_lab : lab.transfer.destination  (queue đã tồn tại)
+A/integration_lab : lab.transfer.source       (existing queue)
+B/integration_lab : lab.transfer.destination  (existing queue)
 ```
 
-Chỉ bật Shovel plugin ở **cluster host Shovel**, ở đây chọn broker B:
+Enable the Shovel plugin only on the **Shovel-hosting cluster**, chosen here as broker B:
 
 ```bash
-# Trên RabbitMQ B:
+# On RabbitMQ B:
 rabbitmq-plugins enable rabbitmq_shovel
 
-# Tùy chọn: tab quản trị Shovel status trên Management UI.
+# Optional: Shovel status management tab in Management UI.
 rabbitmq-plugins enable rabbitmq_shovel_management
 ```
 
-### 10.1. Tạo dynamic shovel bằng runtime parameter
+### 10.1. Create a Dynamic Shovel via Runtime Parameter
 
 ```bash
-# Trên RabbitMQ B, vhost chứa định nghĩa Shovel.
-# Các URI/password chỉ là ví dụ LAB, thay bằng cấu hình an toàn.
+# On broker B, vhost hosting the Shovel definition.
+# URIs/passwords are LAB examples only; replace with secure config.
 rabbitmqctl set_parameter -p integration_lab shovel lab-a-to-b \
   '{
     "src-protocol": "amqp091",
@@ -465,42 +465,42 @@ rabbitmqctl set_parameter -p integration_lab shovel lab-a-to-b \
   }'
 ```
 
-Các trường quan trọng:
+Important fields:
 
-| Trường | Ý nghĩa | Tại sao cần |
+| Field | Meaning | Why Needed |
 | --- | --- | --- |
-| `src-protocol`/`dest-protocol` | Loại protocol của endpoint, ở đây `amqp091` | Tránh nhầm AMQP 0-9-1 với AMQP 1.0 |
-| `src-uri` | Broker/vhost nguồn A | Endpoint và credentials nguồn |
-| `src-queue` | Queue mà Shovel consume | Nguồn work queue, không phải upstream exchange |
-| `src-predeclared=true` | Chờ queue nguồn đã khai báo | Không tự tạo classic queue sai loại |
-| `dest-uri` | Broker/vhost đích B | Endpoint và credentials đích |
-| `dest-queue` | Queue đích | Publish thẳng vào queue theo tên |
-| `dest-predeclared=true` | Chờ queue đích sẵn có | Giữ topology/quorum queue của ứng dụng |
-| `ack-mode=on-confirm` | Chỉ ack source sau destination publisher confirm | Chọn at-least-once thay vì mất message dễ dàng |
-| `src-prefetch-count=100` | Giới hạn delivery in-flight chưa ack từ source | Giảm giữ quá nhiều message khi WAN chậm |
-| `reconnect-delay=5` | Delay retry sau mất kết nối | Tránh reconnect storm |
+| `src-protocol`/`dest-protocol` | Endpoint protocol type, here `amqp091` | Avoid confusing AMQP 0-9-1 with AMQP 1.0 |
+| `src-uri` | Source broker/vhost A | Source endpoint and credentials |
+| `src-queue` | Queue Shovel consumes from | Work queue source, not upstream exchange |
+| `src-predeclared=true` | Expects source queue already declared | Prevents auto-creating wrong classic queue type |
+| `dest-uri` | Destination broker/vhost B | Destination endpoint and credentials |
+| `dest-queue` | Destination queue | Publishes directly to queue by name |
+| `dest-predeclared=true` | Expects destination queue to exist | Preserves application topology/quorum queue |
+| `ack-mode=on-confirm` | ACKs source only after dest publisher confirm | Chooses at-least-once over easy message loss |
+| `src-prefetch-count=100` | Bounds unacked in-flight deliveries from source | Avoids buffering too many messages over slow WAN |
+| `reconnect-delay=5` | Retry delay after disconnect | Prevents reconnect storms |
 
-**Vì sao dùng `src-predeclared`/`dest-predeclared`?** Một số Shovel config nếu queue chưa tồn tại và không có queue arguments có thể **tự khai báo classic durable queue**. Nếu kiến trúc yêu cầu quorum queue, điều đó tạo topology sai. Với predeclared, đòi hỏi queue đúng loại/arguments đã tồn tại trước khi Shovel hoạt động.
+**Why use `src-predeclared`/`dest-predeclared`?** If a queue does not exist and no queue arguments are given, some Shovel configs **auto-declare a classic durable queue**. If the architecture calls for a quorum queue, that creates the wrong topology. Predeclared requires the right queue type/arguments to exist before Shovel operates.
 
-Với dữ liệu nhạy cảm, thay `amqp://` bằng `amqps://`, cấu hình TLS CA/client certificate theo RabbitMQ/Erlang client URI và cấp quyền tối thiểu. Không chép lệnh chứa mật khẩu thật vào lịch sử shell hoặc tài liệu chia sẻ.
+For sensitive data, replace `amqp://` with `amqps://`, configure TLS CA/client certificates per RabbitMQ/Erlang client URI rules, and grant least-privilege permissions. Never copy commands with real passwords into shell history or shared docs.
 
-### 10.2. Giám sát và vận hành Shovel
+### 10.2. Monitoring and Operating Shovel
 
 ```bash
-# Trên broker B:
+# On broker B:
 rabbitmqctl shovel_status --formatter=pretty_table
 
-# Xem định nghĩa dynamic runtime parameters của vhost:
+# View dynamic runtime parameter definitions in vhost:
 rabbitmqctl list_parameters -p integration_lab
 
-# Thử restart Shovel sau khi đã xác minh không mất nguồn/destination:
+# Test restarting Shovel after confirming no loss on source/destination:
 rabbitmqctl restart_shovel lab-a-to-b
 
-# Dừng/xóa định nghĩa Shovel SAU KHI cutover, không xóa queue nguồn:
+# Stop/delete Shovel definition AFTER cutover, without deleting source queue:
 rabbitmqctl clear_parameter -p integration_lab shovel lab-a-to-b
 ```
 
-Management HTTP API (nếu plugin quản trị tương ứng bật):
+Management HTTP API (if management plugin is enabled):
 
 ```text
 GET    /api/shovels
@@ -509,21 +509,21 @@ PUT    /api/parameters/shovel/integration_lab/lab-a-to-b
 DELETE /api/parameters/shovel/integration_lab/lab-a-to-b
 ```
 
-Tên vhost đặc biệt như `/` phải URL-encode thành `%2F`. API endpoint tạo dynamic shovel nhận JSON có khóa `value` chứa toàn bộ nội dung cấu hình; không gửi body raw mà thiếu wrapper.
+Special vhost names like `/` must be URL-encoded as `%2F`. The API endpoint creating a dynamic shovel expects JSON with a `value` key wrapping the configuration object; do not send a raw body missing the wrapper.
 
-### 10.3. Kết quả khi chuyển message
+### 10.3. Message Transfer Results
 
-1. Publish hai message vào **queue nguồn** `lab.transfer.source` tại A (ví dụ qua default exchange với routing key là tên queue). Mỗi message có `messageId` riêng và đặt persistent nếu cần.
-2. Khi Shovel chạy, nó consume message từ queue A, publish sang queue B và nhận publisher confirms của B.
-3. Sau khi ack source được broker A nhận, số message sẵn sàng ở queue A giảm.
-4. Queue B nhận message mới; nếu chưa có consumer thì số message ready tăng.
-5. Khi B tạm ngừng, Shovel có thể mất kết nối, retry và **không ack source trước khi nhận confirm hợp lệ**. Các message chưa được ack có thể được A giao lại sau reconnect.
+1. Publish two messages into **source queue** `lab.transfer.source` on A (e.g., via default exchange with queue name as routing key). Give each a distinct `messageId` and mark persistent if needed.
+2. When Shovel runs, it consumes messages from queue A, publishes them to queue B, and receives publisher confirms from B.
+3. Once broker A receives the source ACK, ready message count on queue A drops.
+4. Queue B receives the messages; if no consumer is attached yet, its ready count increases.
+5. When B temporarily stops, Shovel disconnects, retries, and **does not ACK source before valid confirms**. Unacked messages become eligible for redelivery by A after reconnect.
 
-**Cần kiểm chứng bằng event IDs:** Trong một sự cố giữa destination confirm và source ack, cùng logical event có thể tồn tại ở B rồi lại được chuyển từ A lần nữa. Shovel `on-confirm` ưu tiên tránh mất message, **không tránh duplicate tuyệt đối**.
+**Verify by event IDs:** during a fault between destination confirm and source ACK, the same logical event can exist on B and then be transferred again from A. Shovel `on-confirm` prioritizes avoiding loss, **not eliminating duplicates completely**.
 
-### 10.4. Thay queue đích bằng exchange/routing key
+### 10.4. Targeting an Exchange/Routing Key Instead of a Queue
 
-Shovel cũng có thể publish vào exchange B:
+Shovel can also publish to exchange B:
 
 ```json
 {
@@ -539,25 +539,25 @@ Shovel cũng có thể publish vào exchange B:
 }
 ```
 
-Đây là **mẫu JSON minh họa**, không phải URI chạy được: thay `SOURCE_LAB_URI`/`DEST_LAB_URI` bằng URI hợp lệ. Đích `lab.orders.events` phải **được khai báo trước** và có binding vào queue nhận. Không đặt `dest-queue` và `dest-exchange` cùng lúc.
+This is an **illustrative JSON sample**, not a runnable URI: replace `SOURCE_LAB_URI`/`DEST_LAB_URI` with valid URIs. Target `lab.orders.events` must **be predeclared** and bound to a receiving queue. Never set `dest-queue` and `dest-exchange` together.
 
-**Rủi ro quan trọng:** Publisher confirm có thể ack một publish đến exchange **không route được** đến queue nào. Khi cần đảm bảo dữ liệu có nơi chứa ở đích, nên ưu tiên target queue đã predeclare hoặc xác minh routing topology/mandatory-return handling theo khả năng plugin/version. Không coi `on-confirm` một mình là bằng chứng consumer B nhận được message.
+**Critical risk:** publisher confirm can ACK a publish to an exchange that **routes to no queue**. When data must have a destination home, prefer a predeclared target queue or verify routing topology/mandatory-return handling as supported by plugin/version. Never treat `on-confirm` alone as proof consumer B received the message.
 
-### 10.5. Khi cần chuyển *một lượng* message rồi dừng
+### 10.5. Moving *N* Messages and Stopping
 
-Dynamic Shovel hỗ trợ tham số `src-delete-after` cho một số workload chuyển **N messages** rồi tự gỡ định nghĩa, cùng `src-delete-after-duration` để dừng sau thời lượng được cấu hình (tùy loại Shovel). Việc bật giới hạn này tạo **công việc migration có điểm dừng**, không phải cam kết những message phát sinh sau đó đều được chuyển.
+Dynamic Shovel supports `src-delete-after` for moving **N messages** and then auto-deleting its definition, as well as `src-delete-after-duration` to stop after a configured duration (depending on Shovel type). Enabling this creates a **bounded migration job**, not a guarantee that subsequent messages will be transferred.
 
-Trước khi dùng ở production:
+Before using in production:
 
-- Chụp số lượng backlog và tốc độ producer mới; tránh “chuyển xong N” nhưng nguồn tiếp tục nhận thêm dữ liệu.
-- Với `src-delete-after=queue-length`, Shovel dùng độ dài queue nguồn khi bắt đầu để quyết định lượng cần chuyển; đây không phải lệnh đóng băng producer. `src-delete-after-duration` được tính từ lúc kết nối nguồn và có thể bắt đầu lại sau reconnect, không phải một deadline tuyệt đối độc lập mọi sự cố.
-- Xác nhận destination đã có đủ message theo ID/đối soát, không chỉ dựa một counter.
-- Quyết định khi nào ngừng publish ở A, chuyển consumer sang B, và khi nào xóa Shovel.
-- Lưu lại thời điểm cutover, những message chưa confirm và kế hoạch rollback.
+- Snapshot backlog counts and new producer rates; avoid "finishing N" while the source keeps receiving new data.
+- With `src-delete-after=queue-length`, Shovel reads source queue length at startup to decide how many to move; it does not freeze producers. `src-delete-after-duration` runs from source connect time and can reset on reconnect, rather than acting as a global fault-independent deadline.
+- Verify destination holds all expected messages by ID reconciliation, not just a counter.
+- Decide when to stop publishing to A, switch consumers to B, and delete the Shovel.
+- Record cutover timestamp, unconfirmed messages, and the rollback plan.
 
-## 11. Viết ứng dụng chuyển tiếp bằng Java Client
+## 11. Writing a Relay Application with Java Client
 
-Khi bridge cần **xác thực contract rồi biến đổi schema** mới publish sang B, viết code riêng hợp lý. Ví dụ:
+When a bridge must **validate contracts and transform schemas** before publishing to B, custom code makes sense. Example:
 
 ```text
 A queue: lab.bridge.source
@@ -565,10 +565,10 @@ Body v1: {"eventId":"evt-201","orderId":"O-201","amountMinor":5000}
 
 Bridge:
   1. Verify JSON/event ID/amount.
-  2. Map to v2 object, thêm sourceSystem, schemaVersion.
-  3. Publish persistent message tới B.
-  4. Đợi destination confirm (và kiểm tra unroutable).
-  5. Ack A sau khi mọi điều kiện thành công.
+  2. Map to v2 object, adding sourceSystem and schemaVersion.
+  3. Publish persistent message to B.
+  4. Wait for destination confirm (and check unroutable).
+  5. Ack A after all checks succeed.
 
 B queue: lab.bridge.destination
 Body v2: {"eventId":"evt-201","schemaVersion":2,
@@ -576,28 +576,28 @@ Body v2: {"eventId":"evt-201","schemaVersion":2,
           "amountMinor":5000}
 ```
 
-### 11.1. Luồng lỗi cần xử lý
+### 11.1. Error Flow to Handle
 
 ```mermaid
 flowchart TD
     A[("Source queue A")] --> D["Bridge consume<br/>manual ack"]
     D --> V{"JSON/schema valid?"}
-    V -->|"Không"| Q["Quarantine/DLQ<br/>audit nguyên nhân"]
-    V -->|"Có"| T["Transform / redact"]
+    V -->|"No"| Q["Quarantine/DLQ<br/>audit cause"]
+    V -->|"Yes"| T["Transform / redact"]
     T --> B["Publish destination B<br/>persistent + mandatory"]
-    B --> CF{"Destination confirm<br/>và route hợp lệ?"}
-    CF -->|"Có"| ACK["ACK source sau thành công"]
-    CF -->|"Không chắc / timeout"| R["NACK/requeue source<br/>retry hữu hạn/backoff"]
-    ACK --> I["Downstream idempotent<br/>theo eventId"]
+    B --> CF{"Destination confirm<br/>and valid route?"}
+    CF -->|"Yes"| ACK["ACK source after success"]
+    CF -->|"Uncertain / timeout"| R["NACK/requeue source<br/>bounded retry/backoff"]
+    ACK --> I["Downstream idempotent<br/>by eventId"]
 ```
 
-**Không ack nguồn trước khi biết trạng thái đích.** Nếu client đã ack A mà publish sang B thất bại, message có thể bị mất khỏi đường xử lý. Nếu publish B thành công rồi bridge crash trước ack A, A có thể redeliver và B có duplicate; consumer B phải tự chống trùng.
+**Never ACK source before knowing destination outcome.** If the client ACKs A and publishing to B fails, the message can be lost from processing. If publishing to B succeeds and the bridge crashes before ACKing A, A can redeliver and B sees a duplicate; consumer B must deduplicate.
 
-### 11.2. Ví dụ Java một-message lab có kiểm tra JSON
+### 11.2. Single-Message Java Lab Example with JSON Validation
 
-Đây là **mẫu thử có giới hạn**: xử lý một message bằng `basicGet` để quan sát riêng thời điểm ack; **không dùng polling `basicGet` làm cơ chế bridge production**. App thật nên dùng `basicConsume` với prefetch, concurrency và lifecycle có kiểm soát.
+This is a **bounded prototype**: it processes one message with `basicGet` to isolate ACK timing; **never use `basicGet` polling for a production bridge**. Production apps should use `basicConsume` with bounded prefetch, concurrency, and lifecycle management.
 
-Dependency ví dụ: `com.rabbitmq:amqp-client`, Jackson 2 `com.fasterxml.jackson.core:jackson-databind`, Java 17+. Hai queue `lab.bridge.source` và `lab.bridge.destination` **đã tồn tại**, không dùng dữ liệu/credential production.
+Example dependencies: `com.rabbitmq:amqp-client`, Jackson 2 `com.fasterxml.jackson.core:jackson-databind`, Java 17+. Queues `lab.bridge.source` and `lab.bridge.destination` **already exist**; do not use production data or credentials.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -662,7 +662,7 @@ public final class OneMessageBridgeLab {
             dst.confirmSelect();
             AtomicBoolean returned = new AtomicBoolean(false);
 
-            // Lab: đúng MỘT message in-flight trên destination channel.
+            // Lab: strictly ONE in-flight message on destination channel.
             dst.addReturnListener((code, reason, exchange, key, props, bytes) ->
                     returned.set(true));
 
@@ -682,7 +682,7 @@ public final class OneMessageBridgeLab {
                 }
                 output = toVersion2(delivery.getBody(), eventId);
             } catch (Exception invalidPayload) {
-                // Lỗi contract vĩnh viễn: cần DLX/DLQ hoặc quarantine.
+                // Permanent contract error: requires DLX/DLQ or quarantine.
                 src.basicReject(deliveryTag, false);
                 System.err.println("Rejected invalid v1 message: " +
                         invalidPayload.getClass().getSimpleName());
@@ -700,7 +700,7 @@ public final class OneMessageBridgeLab {
             try {
                 dst.basicPublish(
                         "", "lab.bridge.destination",
-                        true, // mandatory: yêu cầu return nếu không route.
+                        true, // mandatory: request return if unroutable.
                         props, output);
 
                 dst.waitForConfirmsOrDie(5_000);
@@ -708,14 +708,14 @@ public final class OneMessageBridgeLab {
                     throw new IllegalStateException("Destination unroutable");
                 }
             } catch (Exception publishFailure) {
-                // Không biết chắc B đã nhận? Không ACK A.
-                // Đây là minh họa, production dùng retry hữu hạn/backoff.
+                // Unsure if B received it? Do NOT ACK A.
+                // Illustrative only; production uses bounded retry/backoff.
                 src.basicNack(deliveryTag, false, true);
                 throw publishFailure;
             }
 
-            // Ack NẰM NGOÀI catch publish: nếu ACK bị lỗi mạng,
-            // để RabbitMQ redeliver và consumer B dedupe eventId.
+            // Ack OUTSIDE publish catch: if ACK hits a network error,
+            // let RabbitMQ redeliver and consumer B deduplicate by eventId.
             src.basicAck(deliveryTag, false);
             System.out.println("Forwarded and acknowledged " + eventId);
         }
@@ -723,29 +723,29 @@ public final class OneMessageBridgeLab {
 }
 ```
 
-**Giới hạn bắt buộc hiểu khi nâng cấp thành bridge production:**
+**Mandatory limits to understand before upgrading to a production bridge:**
 
-1. Demo dùng `basicGet` một lần, không có concurrency; cần thay bằng `basicConsume`, `basicQos` và kiểm soát consumer lifecycle.
-2. `ReturnListener` và publisher confirms được nhận qua callback bất đồng bộ; với **nhiều message đồng thời**, phải tương quan returns và confirms theo từng publish, xử lý cả race/timeout. Không dùng một `AtomicBoolean` toàn cục để quyết định kết quả của batch; đây chỉ là ví dụ một message, destination queue đã predeclare.
-3. Một message lỗi contract được `basicReject(requeue=false)` chỉ vào DLQ nếu source queue có **dead-letter exchange và routing** được cấu hình. Nếu không, nó có thể bị discard. Trong production cần xác nhận đường quarantine bền vững trước khi reject.
-4. `basicNack(requeue=true)` cho lỗi publish tạm thời có thể tạo vòng lặp nóng nếu destination luôn lỗi. Dùng retry có delay, backoff và ngân sách tối đa, rồi cảnh báo/quarantine.
-5. Nếu database của bridge tham gia xử lý, dùng outbox/inbox khi cần atomicity giữa DB state và ý định publish; đừng nhét nhiều bước không atomic vào một `try` rồi coi là transaction.
-6. Ví dụ chỉ chuyển một tập field và chuẩn hóa content type. Với message thực tế phải định nghĩa rõ TTL, correlation ID, trace headers và quyền giữ/chuyển thông tin nhạy cảm.
+1. The demo uses single-shot `basicGet` with no concurrency; replace with `basicConsume`, `basicQos`, and controlled consumer lifecycles.
+2. `ReturnListener` and publisher confirms arrive via asynchronous callbacks; for **multiple concurrent messages**, correlate returns and confirms per publish, handling races and timeouts. Never use a single global `AtomicBoolean` to decide batch outcomes; this is strictly a one-message example with a predeclared destination queue.
+3. A contract-invalid message sent to `basicReject(requeue=false)` only enters a DLQ if the source queue has a **configured dead-letter exchange and routing**. Otherwise it is discarded. In production, verify a durable quarantine path before rejecting.
+4. `basicNack(requeue=true)` on transient publish failures can spin a hot loop if the destination stays down. Use delayed retries, backoff, and a maximum budget before alerting/quarantining.
+5. If a bridge database participates in processing, use outbox/inbox when atomicity between DB state and publish intent is required; do not wrap non-atomic steps in one `try` block and treat it as a transaction.
+6. The example forwards only a small set of fields and normalizes content type. Real messages require explicit TTL, correlation IDs, trace headers, and rules for keeping/forwarding sensitive fields.
 
-### 11.3. Nếu dùng Spring AMQP
+### 11.3. When Using Spring AMQP
 
-Có thể triển khai hai `CachingConnectionFactory` độc lập cho broker A và B, một `SimpleRabbitListenerContainerFactory` lắng nghe A và một `RabbitTemplate` publish B. Với `@RabbitListener` chế độ container ack sau method thành công, đảm bảo method **chỉ return sau khi đích thực sự đạt điều kiện xác nhận**; nếu nhận exception, container quyết định retry/reject theo cấu hình.
+You can deploy two independent `CachingConnectionFactory` beans for brokers A and B, a `SimpleRabbitListenerContainerFactory` listening on A, and a `RabbitTemplate` publishing to B. With `@RabbitListener` container-managed ack after method return, ensure the method **returns only after the destination satisfies confirmation criteria**; if it throws, the container decides retry/reject per config.
 
-Không chỉ gọi `rabbitTemplate.convertAndSend(...)` rồi return để suy rằng B đã lưu message: publish là thao tác bất đồng bộ, confirm có thể đến sau. Dùng correlated publisher confirms, returns, timeout và callback/future phù hợp với phiên bản Spring AMQP, cộng với idempotent consumer B. Khi nhiều listener cùng chuyển, mỗi callback phải ghép đúng event ID và không chia sẻ raw `Channel` không thread-safe.
+Do not simply call `rabbitTemplate.convertAndSend(...)` and return assuming B persisted the message: publishing is asynchronous, and confirms arrive afterward. Use correlated publisher confirms, returns, timeouts, and appropriate callbacks/futures for your Spring AMQP version, paired with an idempotent consumer B. When multiple listeners forward concurrently, each callback must match the right event ID without sharing a non-thread-safe raw `Channel`.
 
-## 12. Độ tin cậy giữa hai broker: không có giao dịch atomic mặc định
+## 12. Cross-Broker Reliability: No Default Atomic Transaction
 
-Giả sử Shovel hoặc custom bridge nhận một message có `eventId=E1` từ A, rồi publish sang B. Có hai xác nhận độc lập:
+Suppose Shovel or a custom bridge receives a message with `eventId=E1` from A and publishes it to B. There are two independent confirmations:
 
-1. **Publisher confirm của B**: broker B đã xử lý publish theo semantics của đích.
-2. **Consumer acknowledgement tại A**: broker A biết relay đã hoàn tất công việc và có thể bỏ delivery khỏi trạng thái chờ xử lý.
+1. **B's publisher confirm**: broker B handled the publish per destination semantics.
+2. **Consumer acknowledgement on A**: broker A learns the relay finished and can remove the delivery from pending state.
 
-Không có thao tác AMQP 0-9-1 tiêu chuẩn nào biến việc **“publish ở B + ack ở A”** thành một transaction phân tán atomic trên hai broker độc lập.
+No standard AMQP 0-9-1 operation turns **"publish on B + ack on A"** into an atomic distributed transaction across two independent brokers.
 
 ```mermaid
 sequenceDiagram
@@ -755,30 +755,30 @@ sequenceDiagram
     A->>R: Delivery E1 (unacked)
     R->>B: Publish E1
     B-->>R: Publisher confirm ACK
-    Note over R: Crash ngay sau confirm
-    A-->>R: Connection mất, requeue E1
-    R->>A: Reconnect và nhận E1 lần nữa
-    R->>B: Publish E1 lần 2
-    Note over B: Có thể có 2 bản cùng eventId
+    Note over R: Crash right after confirm
+    A-->>R: Connection lost, requeue E1
+    R->>A: Reconnect and receive E1 again
+    R->>B: Publish E1 a 2nd time
+    Note over B: Two copies with same eventId may exist
 ```
 
-### 12.1. Ma trận failure windows
+### 12.1. Failure Windows Matrix
 
-| Sự cố xảy ra | Đã có E1 ở B? | A đã ack? | Hành vi đúng |
+| Failure Point | Is E1 on B? | Has A Acked? | Proper Behavior |
 | --- | --- | --- | --- |
-| Trước khi bridge lấy message | Chưa do bridge này | Chưa | Có thể lấy lại từ A |
-| Sau khi lấy A, trước publish B | Chưa | Chưa | Requeue A, retry |
-| Publish B chưa nhận confirm | **Không rõ**: B có thể đã nhận | Chưa | Giữ/requeue A; B phải dedupe nếu gửi lại |
-| B confirm xong, relay chết trước ack A | **Có thể đã có bản tại B** | Chưa | Redelivery từ A; cùng `eventId`, downstream idempotent |
-| A nhận ack thành công | B đã được xác nhận theo contract | Có | A không cần gửi lại delivery đó |
-| Dùng `on-publish`, B hỏng trước persist/confirm | Có thể **chưa** | Có thể đã ack | **Nguy cơ mất message** |
-| Destination confirm nhưng exchange không route | Có thể **không queue nào giữ** | Tùy bridge/Shovel | Cần mandatory returns/topology assertions |
+| Before bridge fetches message | Not via this bridge | No | Can still be fetched from A |
+| After fetching from A, before publishing to B | No | No | Requeue on A, retry |
+| Publish to B sent, confirm not yet received | **Unknown**: B may have received it | No | Hold/requeue on A; B must dedupe on resend |
+| B confirmed, relay dies before ACKing A | **Copy may exist on B** | No | Redelivery from A; same `eventId`, downstream idempotent |
+| A receives ACK cleanly | B confirmed per contract | Yes | A stops redelivering that delivery |
+| Using `on-publish`, B dies before persist/confirm | Possibly **no** | Possibly yes | **Message loss risk** |
+| Destination confirms, yet exchange doesn't route | Possibly **no queue holds it** | Depends on bridge/Shovel | Needs mandatory returns/topology assertions |
 
-**Hãy chọn điều cần bảo vệ:** Với business events quan trọng, chấp nhận duplicate nhưng có thể nhận diện và khử trùng thường tốt hơn “không duplicate nhưng mất message khi lỗi mạng”. `on-confirm` giúp giảm nguy cơ mất nhưng **không bảo đảm exactly-once**.
+**Choose what to protect:** For important business events, tolerating detectable, deduplicatable duplicates is far better than "zero duplicates at the cost of losing messages on network errors." `on-confirm` lowers loss risk, **without guaranteeing exactly-once**.
 
-### 12.2. Cách đảm bảo message có danh tính ổn định
+### 12.2. Ensuring Stable Message Identity
 
-Một contract đơn giản nên có:
+A simple contract should include:
 
 ```json
 {
@@ -793,327 +793,327 @@ Một contract đơn giản nên có:
 }
 ```
 
-Khi relay cùng **một logical event**, giữ nguyên `eventId` dù publish lại, restart hoặc chuyển đổi schema. Có thể đặt AMQP `messageId=eventId` nhưng **không dựa duy nhất vào delivery tag** (tag thay đổi theo channel) hoặc cờ `redelivered` (producer duplicate là hai message publish mới, có thể không có cờ).
+When relaying the **same logical event**, preserve `eventId` across republishes, restarts, and schema conversions. You can set AMQP `messageId=eventId`, **never relying solely on delivery tags** (tags change per channel) or the `redelivered` flag (producer duplicates are fresh publishes without that flag).
 
-Downstream dùng inbox table/unique constraint theo `consumer_name` + `eventId`, và commit inbox **cùng transaction** với side effect. Khi event ID bị tái sử dụng với nội dung nghiệp vụ khác, kiểm tra fingerprint và cảnh báo collision, không im lặng bỏ qua.
+Downstream uses an inbox table/unique constraint on `(consumer_name, eventId)` committed **in the same transaction** as business side effects. If an event ID is ever reused with a different business payload, verify a payload fingerprint and alert on collisions rather than silently ignoring it.
 
-### 12.3. Các tham số reliability cần nhìn cùng nhau
+### 12.3. Viewing Reliability Mechanisms Together
 
-| Cơ chế | Ở đâu? | Bảo vệ gì? | Không bảo vệ gì? |
+| Mechanism | Where? | What Does It Protect? | What Does It Not Protect? |
 | --- | --- | --- | --- |
-| Publisher confirms | B / publisher relay | Biết broker B đã xử lý publish | Consumer B đã hoàn tất |
-| Mandatory returns | B / publisher relay | Phát hiện message không route vào queue | Queue tồn tại/consumer khỏe vĩnh viễn |
-| Manual acknowledgements | A / relay consumer | Không bỏ source trước khi xử lý | Không tạo atomic transaction A↔B |
-| Queue durable/quorum | A/B | Tăng bền vững/sẵn sàng của queue theo thiết kế | Không tự sửa sai route/contract |
-| Persistent messages | Publisher | Giúp lưu giữ message qua broker restart theo queue semantics | Không tạo exactly-once |
-| Retry/backoff | Federation/Shovel/bridge | Hồi phục lỗi mạng tạm thời | Không giải quyết lỗi dữ liệu vĩnh viễn |
-| DLQ/quarantine | A hoặc B | Cách ly message không xử lý được | Không tự tạo nếu chưa cấu hình |
-| Inbox/unique key | Consumer B/DB | Ngăn tác động nghiệp vụ trùng | Không ngăn hai physical messages tồn tại |
-| Outbox | Producer/bridge có DB | Atomic business update + ý định publish trong **một DB** | Không đảm bảo publish B chỉ một lần |
+| Publisher confirms | B / relay publisher | Knows broker B processed publish | Consumer B completion |
+| Mandatory returns | B / relay publisher | Detects message unroutable to any queue | Queue existence/consumer health forever |
+| Manual acknowledgements | A / relay consumer | Avoids dropping source before handling | Cross-broker atomic A↔B transaction |
+| Durable/quorum queues | A/B | Improves queue durability/availability per design | Broken routes/contracts |
+| Persistent messages | Publisher | Helps retain messages across broker restarts per queue semantics | Exactly-once delivery |
+| Retry/backoff | Federation/Shovel/bridge | Recovers from transient network faults | Permanent data/schema errors |
+| DLQ/quarantine | A or B | Isolates unprocessable messages | Not created automatically unless configured |
+| Inbox/unique key | Consumer B/DB | Prevents duplicate business effects | Two physical messages existing |
+| Outbox | Producer/bridge with DB | Atomic business update + publish intent in **one DB** | Publishing to B only once |
 
-### 12.4. Backpressure và điểm nghẽn khi WAN đứt
+### 12.4. Backpressure and Bottlenecks During WAN Outages
 
-Khi B tạm dừng:
+When B pauses:
 
-- **Shovel** với `on-confirm` có thể giữ một số message in-flight tại A; những message chưa ack sẽ quay lại trạng thái sẵn sàng khi connection bị đóng.
-- **Exchange federation** có thể tích lũy message tại những queue nội bộ phía upstream của liên kết. Retention, TTL, loại queue và giới hạn backlog quyết định có giữ đủ khi WAN đứt lâu không.
-- **Queue federation** không kéo công việc nếu không có nhu cầu và điều kiện phù hợp; backlog có thể vẫn ở A.
-- **Bridge** cần giảm tốc đọc khi B chậm, giới hạn concurrency/prefetch, có retry có delay và báo động backlog.
+- **Shovel** with `on-confirm` keeps some in-flight messages on A; unacked ones return to ready state when the connection closes.
+- **Exchange federation** accumulates messages in internal upstream queues on the link. Retention, TTL, queue type, and backlog caps determine whether it holds through long WAN outages.
+- **Queue federation** stops pulling work without demand and qualifying conditions; backlog remains on A.
+- **Custom bridges** must slow reading when B slows, bound concurrency/prefetch, use delayed retries, and alert on backlog.
 
-Không đặt prefetch quá cao chỉ để tăng throughput: hàng nghìn message in-flight làm tăng RAM, thời gian recovery và số message có thể cần redeliver sau crash. Đo batch confirm latency, RTT, kích thước message, network bandwidth và tài nguyên hai broker trước khi nâng concurrency.
+Never crank prefetch sky-high just for throughput: thousands of in-flight messages spike RAM, recovery time, and post-crash redelivery bursts. Measure batch confirm latency, RTT, message sizes, network bandwidth, and resources on both brokers before raising concurrency.
 
-## 13. Routing, ordering, TTL và loop — các rủi ro dễ bị bỏ quên
+## 13. Routing, Ordering, TTL, and Loops — Easily Overlooked Risks
 
-### 13.1. Fan-out sang nhiều site khác với chia một work queue
+### 13.1. Fan-out Across Sites Differs from Sharing a Work Queue
 
-Nếu một event cần được cả site A và site B xử lý, phải tạo **bản logic độc lập cho mỗi nhóm consumer**. Exchange federation thường phù hợp: event được route tại A và copy sang exchange B theo bindings.
+If an event must be processed by both site A and site B, create **independent logical copies for each consumer group**. Exchange federation generally fits: events route on A and copy to exchange B per bindings.
 
-Nếu source queue A chỉ có **một bản message** và Shovel cùng một consumer A cạnh tranh đọc nó, **chỉ một bên nhận một delivery**. Shovel không tạo bản riêng cho A một cách tự động.
+If source queue A holds **one copy** and Shovel competes with consumer A on it, **only one side receives each delivery**. Shovel does not automatically save an extra copy for A.
 
-### 13.2. Ordering không phải cam kết toàn hệ thống
+### 13.2. Ordering Is Not a System-Wide Guarantee
 
-Ngay cả khi một RabbitMQ queue có thứ tự publish nhất định, trên WAN:
+Even when a single RabbitMQ queue maintains publish order under certain conditions, across a WAN:
 
-- Federation có thể có nhiều links, route và queue buffering khác nhau.
-- Queue federation có thể chuyển message qua những tuyến khác nhau theo nhu cầu.
-- Shovel/bridge có retry, nhiều consumers, prefetch và nhiều queue partition.
-- Message E2 có thể tới B trước E1 nếu E1 lỗi/retry hoặc B xử lý đồng thời.
+- Federation can span multiple links, routes, and queue buffers.
+- Queue federation can transfer messages along different paths by demand.
+- Shovel/bridges involve retries, multiple consumers, prefetch, and queue partitions.
+- Message E2 can arrive at B before E1 if E1 hit a retry or B processes concurrently.
 
-Nếu nghiệp vụ đòi thứ tự trong **một aggregate** (ví dụ trạng thái đơn hàng), dùng `aggregateId` + `aggregateVersion` và kiểm soát thứ tự theo entity/partition. Không kỳ vọng một đường Federation/Shovel tự cam kết global FIFO hoặc exactly-once.
+If the domain requires order within **one aggregate** (e.g., order state), use `aggregateId` + `aggregateVersion` and serialize/enforce order per entity/partition. Never expect Federation or Shovel to guarantee global FIFO or exactly-once.
 
-### 13.3. TTL và DLX không tự đồng bộ
+### 13.3. TTL and DLX Do Not Synchronize Automatically
 
-Queue/message TTL, DLX, overflow, quorum queue delivery limit và retry topology được khai báo trên **queue của từng broker**, không tự copy nguyên xi chỉ vì có Federation/Shovel.
+Queue/message TTL, DLX, overflow, quorum delivery limits, and retry topologies are declared on **each broker's queues**, not copied automatically by Federation or Shovel.
 
-- Queue federation có thể làm **timer TTL reset** khi message chuyển đến queue khác, theo semantics được tài liệu mô tả.
-- Exchange federation có internal upstream queues với retention/expires và queue type riêng; phải theo dõi chúng.
-- Shovel có thể giữ/sửa một số message properties, nhưng đích áp dụng TTL/DLX/limits **của chính queue B**.
-- Custom bridge có thể đổi timestamp hoặc content, nhưng phải quyết định chính sách expiration ở đích: giữ age gốc, reset, hay reject khi quá deadline.
+- Queue federation can **reset TTL timers** when messages move to another queue, per documented semantics.
+- Exchange federation maintains internal upstream queues with their own retention/`expires`/queue type; monitor them.
+- Shovel can preserve/modify select message properties, yet the destination enforces **queue B's own** TTL/DLX/limits.
+- A custom bridge may adjust timestamps or bodies, and must decide expiration policy at destination: preserve original age, reset, or reject past deadline.
 
-**Ví dụ:** Message có deadline xử lý trong 5 phút. Nếu nằm tại A 4 phút rồi chuyển sang B, reset TTL từ đầu có thể cho nó thêm 5 phút, làm xử lý quá hạn nghiệp vụ. Gắn `expiresAt`/deadline trong contract và consumer kiểm tra theo thời gian chuẩn, thay vì chỉ trông chờ broker queue TTL.
+**Example:** a message has a 5-minute processing deadline. Sitting 4 minutes on A and moving to B with a reset TTL grants another 5 minutes, breaching business deadlines. Put `expiresAt`/deadline in the contract and check it in consumers against synchronized time rather than relying solely on broker queue TTL.
 
-### 13.4. Tránh vòng lặp khi link hai chiều
+### 13.4. Avoiding Loops on Bidirectional Links
 
-Nếu A federate B và B federate A, hoặc Shovel A→B đồng thời có Shovel B→A, cùng message có thể đi vòng liên tục nếu không có điều kiện kết thúc/giám sát. Exchange federation có `max-hops` và cơ chế tránh một số vòng, **không bảo đảm không duplicate khi có nhiều đường khác nhau**. Shovel đơn giản không tự hiểu semantics của event “đã đi qua đây”.
+If A federates B and B federates A, or Shovel A→B runs alongside Shovel B→A, the same message can cycle endlessly without termination conditions and monitoring. Exchange federation has `max-hops` and certain loop guards, **which do not prevent duplicates across multiple distinct paths**. Basic Shovels have no semantic awareness that an event "already passed through here."
 
-Thiết kế an toàn:
+Safe design:
 
-1. Mỗi luồng có **owner và direction** rõ ràng.
-2. Nếu hai chiều, phân biệt exchange/queue/route theo **nguồn origin** và destination business.
-3. Duy trì `eventId`, `origin`, `schemaVersion` và có thể thêm `hopCount` đối với custom bridge, kèm tối đa hops.
-4. Không tin tùy ý header nguồn bên ngoài như bằng chứng authorization.
-5. Giám sát message rate, duplicate rate và queue growth để phát hiện loop.
+1. Every flow has a clear **owner and direction**.
+2. If bidirectional, segregate exchanges/queues/routes by **origin** and destination domain.
+3. Maintain `eventId`, `origin`, `schemaVersion`, and optionally `hopCount` with a hop cap in custom bridges.
+4. Never blindly trust external source headers as authorization proof.
+5. Monitor message rates, duplicate rates, and queue growth to catch loops early.
 
-## 14. Bảo mật khi nối các broker độc lập
+## 14. Security When Connecting Independent Brokers
 
-Federation/Shovel mở AMQP connections tương tự ứng dụng, không thừa hưởng mọi quyền từ cluster peer. Mỗi site có thể có **vhost, user, TLS CA và policy riêng**.
+Federation/Shovel open AMQP connections just like applications; they do not inherit cluster-peer privileges. Each site can have **separate vhosts, users, TLS CAs, and policies**.
 
-### 14.1. Ma trận quyền tối thiểu
+### 14.1. Least-Privilege Matrix
 
-| Actor | Nguồn A | Đích B |
+| Actor | Source A | Destination B |
 | --- | --- | --- |
-| Federation exchange link | Quyền để consume internal link queue, declare/bind theo yêu cầu plugin | Quyền định nghĩa policy/upstream trên B do admin; link vận hành nội bộ |
-| Shovel A→B | Quyền **read** queue nguồn, có thể cần `configure` nếu tự declare | Quyền **write** exchange/queue đích, có thể cần `configure` nếu tự declare |
-| Custom bridge A→B | Quyền **read** source queue | Quyền **write** destination exchange, không cần admin nếu topology predeclared |
-| Admin/automation | Thay đổi parameters, policies, plugins | Tương tự nhưng qua account quản trị riêng |
+| Federation exchange link | Rights to consume internal link queue, declare/bind as required by plugin | Admin sets policies/upstreams on B; link operates internally |
+| Shovel A→B | `read` source queue, plus `configure` only if auto-declaring | `write` dest exchange/queue, plus `configure` only if auto-declaring |
+| Custom bridge A→B | `read` source queue | `write` destination exchange; no admin needed if topology predeclared |
+| Admin/automation | Modify parameters, policies, plugins | Same, via separate administrative account |
 
-Đừng dùng cùng account `administrator` cho mọi link. Nếu muốn read-only ở A và publish-only ở B, đặt **hai credentials riêng** trên hai broker; regex `read`/`write`/`configure` phải giới hạn đúng tài nguyên, kể cả những queue do Federation tạo nội bộ.
+Never reuse the same `administrator` account across links. To enforce read-only on A and publish-only on B, configure **two distinct credentials** on the two brokers; scope `read`/`write`/`configure` regexes strictly to intended resources, including Federation-created internal queues.
 
-### 14.2. TLS và secrets
+### 14.2. TLS and Secrets
 
-- Sử dụng `amqps://` và peer verification/hostname validation phù hợp các phiên bản RabbitMQ/Erlang và TLS clients.
-- Không tắt kiểm CA chỉ để “cho Shovel kết nối được”.
-- Quản lý CA trust, cert rotation và quyền file private key; nếu dùng mTLS phải xét xác thực client certificate.
-- Với URI có username/password, giữ cấu hình như secret, hạn chế quyền đọc runtime parameters, exported definitions, backup và logs.
-- Tách mạng nội bộ; chỉ mở port AMQP/TLS cần thiết. Management API không cần public Internet.
-- Cân nhắc tenant isolation khi liên kết hai công ty/vùng pháp lý khác nhau; không truyền dữ liệu vượt chính sách chỉ vì routing hoạt động.
+- Use `amqps://` with peer verification/hostname validation matching your RabbitMQ/Erlang and TLS client versions.
+- Never disable CA verification just to "make Shovel connect."
+- Manage CA trust, certificate rotation, and private key file permissions; if using mTLS, verify client certificates properly.
+- Treat URIs with usernames/passwords as secrets; restrict access to runtime parameters, exported definitions, backups, and logs.
+- Isolate internal networks; open only necessary AMQP/TLS ports. Keep the Management API off the public internet.
+- Enforce tenant isolation across separate organizations or jurisdictions; never let routing move restricted data across policy boundaries.
 
-### 14.3. Tin cậy metadata từ upstream
+### 14.3. Trusting Metadata from Upstream
 
-Các header như `userId`, `tenantId`, `origin` không tự biến thành bằng chứng nguồn đáng tin khi chuyển qua broker khác. Federation có tham số `trust-user-id`; **chỉ bật khi thực sự tin upstream và toàn bộ upstream mà nó tin**, vì nó ảnh hưởng cách xử lý validated user-id. Custom bridge nên kiểm tra nguồn/authorization rồi tự gắn trace metadata đã được xác nhận, không kế thừa mọi header bên ngoài.
+Headers like `userId`, `tenantId`, and `origin` do not automatically become trustworthy proof of origin across brokers. Federation offers `trust-user-id`; **enable it only when you fully trust upstream and every upstream it trusts**, as it affects validated user-id handling. Custom bridges should authenticate sources/authorization and attach verified trace metadata rather than inheriting arbitrary external headers.
 
-Không log toàn bộ payload chứa PII/secret khi message lỗi. Logs nên dùng `eventId`, `sourceCluster`, `destinationCluster`, exception class và tương quan, trong giới hạn audit/data retention.
+Never log full payloads containing PII or secrets on message errors. Log `eventId`, `sourceCluster`, `destinationCluster`, exception class, and correlation IDs within audit/retention rules.
 
-## 15. Quan sát liên kết và chẩn đoán sự cố
+## 15. Link Observability and Troubleshooting
 
-Một link “running” chỉ cho thấy một thành phần kết nối đang hoạt động; nó không chứng minh **mọi sự kiện hợp lệ đã được xử lý ở đích**. Cần quan sát đồng thời link status, queue depths, throughput, confirm latency và dữ liệu đối soát.
+A "running" link only shows a transport connector is up; it does not prove **every valid event was processed at the destination**. Monitor link status, queue depths, throughput, confirm latency, and reconciliation data together.
 
-### 15.1. Công cụ quan sát theo cách triển khai
+### 15.1. Observability Tools by Approach
 
-| Phương án | Công cụ quan sát | Điều cần kiểm tra |
+| Option | Observability Tools | What to Verify |
 | --- | --- | --- |
-| Exchange federation | `rabbitmqctl federation_status` trên node/Management `Admin > Federation Status`, `GET /api/federation-links` | Link đang chạy, đúng upstream/exchange, trạng thái lỗi/reconnect |
-| Queue federation | Như trên, cộng queue depth/consumer counts hai bên | Consumer local, demand ở downstream, tốc độ chuyển |
-| Dynamic Shovel | `rabbitmqctl shovel_status`, `GET /api/shovels` | Shovel có running, source/dest URI chính xác, retries |
-| Custom bridge | App metrics, traces, structured logs, deployment health | Event in/out, transform errors, confirms, returns, ack, DLQ |
-| Cả ba | RabbitMQ Management/Prometheus, consumer/business audit | Backlog, end-to-end delay, duplicate rate, loss investigation |
+| Exchange federation | `rabbitmqctl federation_status` on node / Management `Admin > Federation Status`, `GET /api/federation-links` | Link running, right upstream/exchange, error/reconnect state |
+| Queue federation | Same as above, plus queue depths and consumer counts on both sides | Local consumers, downstream demand, transfer rate |
+| Dynamic Shovel | `rabbitmqctl shovel_status`, `GET /api/shovels` | Shovel running, right source/dest URIs, retries |
+| Custom bridge | App metrics, traces, structured logs, deployment health | Events in/out, transform errors, confirms, returns, acks, DLQ |
+| All three | RabbitMQ Management/Prometheus, consumer/business audit | Backlog, end-to-end delay, duplicate rate, loss investigation |
 
-**Chú ý phạm vi CLI:** `rabbitmqctl federation_status` có thể hiển thị trạng thái link trên **node được gọi**, không nhất thiết gom toàn cluster; Management plugin tập hợp thông tin hữu ích ở cấp cluster. Khi một link chạy trên node khác, một lệnh CLI ở node hiện tại có thể không liệt kê nó dù link đang khỏe. Theo hướng dẫn RabbitMQ, exchange federation links có khả năng chuyển sang node khác khi node downstream đang chạy link gặp sự cố.
+**CLI scope caution:** `rabbitmqctl federation_status` can report links only on **the queried node**, not necessarily cluster-wide; the Management plugin aggregates cluster-level details. If a link runs on another node, CLI on the current node may omit it even while healthy. Per RabbitMQ docs, exchange federation links can move to another node if the hosting downstream node fails.
 
-### 15.2. Những chỉ số nên đo
+### 15.2. Metrics to Measure
 
-| Metric/đại lượng | Cách dùng | Cảnh báo gợi ý |
+| Metric / Signal | Purpose | Suggested Alert |
 | --- | --- | --- |
-| Link status và thời gian down | Federation/Shovel state | Link mất kết nối vượt ngân sách RTO |
-| Source `messages_ready` | Queue nguồn hoặc internal federation queue khi quan sát được | Backlog tăng khi đích offline |
-| Source `messages_unacknowledged` | Message đã giao nhưng chưa ack | In-flight tăng liên tục |
-| Destination `messages_ready` | Backlog tại đích | Consumer đích quá chậm |
-| Publisher confirm latency | Shovel/bridge và broker | WAN hoặc quorum dest chậm |
-| `bridge_events_in_total` | App bridge tự khai báo | So sánh với số đầu ra |
-| `bridge_events_out_confirmed_total` | App bridge tự khai báo | Đầu ra được đích xác nhận |
-| `bridge_unroutable_total` | Returns từ publisher | Exchange/bindings sai |
-| `bridge_invalid_payload_total` | Validation/quarantine | Schema chưa tương thích |
-| `bridge_duplicate_seen_total` | Consumer inbox | Redelivery/retry/loop tăng |
-| Tuổi event cũ nhất chưa chuyển | Inventory/queue payload timestamps | Link lag vượt SLO |
+| Link status and downtime | Federation/Shovel state | Link down longer than RTO budget |
+| Source `messages_ready` | Source queue or observable internal federation queue | Backlog climbing while destination offline |
+| Source `messages_unacknowledged` | Delivered but unacked messages | Sustained rise in in-flight messages |
+| Destination `messages_ready` | Backlog at destination | Destination consumer falling behind |
+| Publisher confirm latency | Shovel/bridge and broker | Slow WAN or quorum destination |
+| `bridge_events_in_total` | Custom bridge metric | Compare against egress counts |
+| `bridge_events_out_confirmed_total` | Custom bridge metric | Confirmed outputs at destination |
+| `bridge_unroutable_total` | Publisher returns | Broken exchanges/bindings |
+| `bridge_invalid_payload_total` | Validation/quarantine | Incompatible schemas |
+| `bridge_duplicate_seen_total` | Consumer inbox | Spikes in redelivery/retry/loops |
+| Age of oldest untransferred event | Queue payload inventory/timestamps | Link lag exceeding SLO |
 
-Những metric tên `bridge_*` là **gợi ý do ứng dụng tự instrument**, không phải tên mặc định RabbitMQ. Muốn tính **end-to-end delivery lag**, nên gắn thời gian phát sinh event và ghi thời điểm được consumer B commit; nếu chỉ dùng queue count có thể bỏ sót lỗi message bị chuyển nhưng xử lý không thành công.
+The `bridge_*` names are **application-defined instrumentation examples**, not built-in RabbitMQ metric names. To measure **end-to-end delivery lag**, stamp event creation time and record when consumer B commits; queue counts alone miss messages that transferred yet failed processing.
 
-### 15.3. Triệu chứng thường gặp
+### 15.3. Common Symptoms
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Federation link không xuất hiện | Chưa bật plugin ở downstream, upstream chưa tạo, policy không match | `list_parameters`, `list_policies`, node logs, regex |
-| Federation link chạy nhưng B không nhận event | B không có binding cần thiết, message gửi trước khi link thiết lập | Exchange type, bindings B, publish time, topology |
-| Queue federation B không nhận dù A có backlog | A đang có local consumer, B thiếu demand, dùng `basic.get` | Consumer status ở A/B, đặc tính queue federation |
-| Shovel đứng ở trạng thái waiting/reconnecting | URI/credentials/TLS/permissions sai, queue predeclared chưa có | Logs Shovel, URI, queue type, ACL |
-| Shovel chạy nhưng đích sai | `dest-queue` hoặc `dest-exchange-key` cấu hình nhầm | Parameters, queue/exchange và routing |
-| Message nguồn giảm nhưng đích không thấy | Đích có consumer ăn ngay, routing sai hoặc dùng ack mode rủi ro | Consume rate B, returns/confirm, Shovel ack mode |
-| Đích thấy cùng `eventId` nhiều lần | Mất confirm/ack, restart, loop hoặc hai link trùng | Duplicate audit, link topology và idempotency |
-| Destination queue count tăng mãi | Consumer B lỗi/chậm, retry/dead-letter kẹt | Consumer health, DLQ, processing latency |
-| Message từ A tới B bị sai schema | Bridge mapping lỗi, metadata/coding khác ngôn ngữ | Contract fixtures, JSON Schema, contentType |
-| Link chỉ lỗi khi TLS bật | CA, cert/key, hostname, Erlang TLS options | TLS logs cả hai đầu; không tắt peer verification |
-| Policy federation bị “mất” sau khi thêm policy khác | Nhiều user policies match một resource, priority không đúng | Effective policy; chỉ một policy thắng, không tự merge |
+| Federation link missing | Plugin disabled on downstream, upstream missing, policy doesn't match | `list_parameters`, `list_policies`, node logs, regex |
+| Federation link running, B gets no events | B lacks matching binding, event sent before link ready | Exchange type, B's bindings, publish timestamp, topology |
+| Queue federation B gets nothing despite backlog on A | A has local consumer, B lacks demand, using `basic.get` | Consumer counts on A/B, queue federation rules |
+| Shovel stuck waiting/reconnecting | Wrong URI/credentials/TLS/permissions, missing predeclared queue | Shovel logs, URI, queue type, ACLs |
+| Shovel running, wrong destination | Misconfigured `dest-queue` or `dest-exchange-key` | Parameters, queues/exchanges, and routing |
+| Source messages drop, nothing visible at destination | Destination consumer drains immediately, misrouted, or risky ack mode | B consume rate, returns/confirms, Shovel ack mode |
+| Same `eventId` appears multiple times at destination | Lost confirm/ack, restart, loop, or two overlapping links | Duplicate audit, link topology, idempotency |
+| Destination queue count keeps climbing | Consumer B failing/slow, stuck retry/dead-letter | Consumer health, DLQ, processing latency |
+| Message arrives from A to B with broken schema | Bridge mapping bug, cross-language encoding mismatch | Contract fixtures, JSON Schema, contentType |
+| Link fails only with TLS enabled | CA, cert/key, hostname, Erlang TLS options | TLS logs on both ends; never disable peer verification |
+| Federation policy "disappears" after adding another policy | Multiple user policies match one resource, wrong priority | Effective policy; only one policy wins, no auto-merge |
 
-**Thứ tự debug:** kiểm tra client/producer publish → source exchange và queue → trạng thái connector → WAN/TLS/ACL → destination exchange/binding và queue → consumer B và database. Đừng chỉ nhìn link status rồi kết luận message đã được ứng dụng xử lý.
+**Debugging order:** check client/producer publish → source exchange and queue → connector state → WAN/TLS/ACL → destination exchange/binding and queue → consumer B and database. Never look at link status alone and assume the application processed the messages.
 
-## 16. Migration/cutover: ví dụ di chuyển broker cũ sang broker mới
+## 16. Migration/Cutover: Moving from an Old Broker to a New Broker
 
-Giả sử hệ thống A đang xử lý hàng trăm nghìn message/ngày và cần chuyển sang cluster B. Dùng Shovel cho **backlog move** hoặc queue federation cho một số kịch bản blue-green, nhưng cần kế hoạch để không mất những message phát sinh trong lúc cutover.
+Suppose system A handles hundreds of thousands of messages per day and must move to cluster B. Use Shovel for **backlog draining** or queue federation for certain blue-green scenarios, with a plan to avoid losing messages arriving during cutover.
 
-### 16.1. Các giai đoạn
+### 16.1. Phases
 
-| Giai đoạn | Việc thực hiện | Exit criteria |
+| Phase | Actions | Exit Criteria |
 | --- | --- | --- |
-| **Khảo sát** | Inventory exchanges, queues, bindings, policies, message type, DLQ, schema | Biết rõ luồng và số tồn |
-| **Chuẩn bị B** | Tạo vhost, accounts, TLS, queue/exchange đúng type, permissions, monitoring | B có topology hoạt động và đủ capacity |
-| **Dry-run** | Copy fixture hoặc chuyển queue lab, kiểm tra IDs/properties | Không mất dữ liệu; duplicate được xử lý |
-| **Bật chuyển** | Tạo Shovel `on-confirm` hoặc Federation phù hợp, theo dõi lag | Link ổn định, throughput đủ |
-| **Chốt nguồn mới** | Dừng producer ghi vào A **hoặc** có cơ chế dual-publish/outbox được kiểm soát | Không có dòng sự kiện mới ngoài kế hoạch |
-| **Drain và đối soát** | So IDs/event counts, unacked, DLQ, in-flight, consumer B | Các message cần thiết được xác nhận/tiêu thụ |
-| **Chuyển consumers/producers** | Cutover traffic sang B theo canary/rolling | SLO, latency, ack và business output đạt |
-| **Quan sát sau cutover** | Giữ nguồn A ở chế độ an toàn để rollback, không xóa vội | Không có missing IDs/loop |
-| **Dọn dẹp** | Gỡ Shovel/Federation runtime params/policies và tài nguyên không cần | Có audit/backup và kế hoạch rollback rõ |
+| **Discovery** | Inventory exchanges, queues, bindings, policies, message types, DLQs, schemas | Full map of flows and backlogs |
+| **Prepare B** | Create vhosts, accounts, TLS, typed queues/exchanges, permissions, monitoring | B has working topology and sufficient capacity |
+| **Dry-run** | Replay fixtures or migrate a lab queue; verify IDs/properties | Zero data loss; duplicates handled cleanly |
+| **Enable transfer** | Configure Shovel `on-confirm` or Federation; monitor lag | Link stable, adequate throughput |
+| **Freeze new source writes** | Stop producers writing to A **or** use controlled dual-publish/outbox | No unplanned new event stream |
+| **Drain and reconcile** | Compare IDs/counts, unacked, DLQ, in-flight, consumer B | Required messages confirmed/consumed |
+| **Cut over consumers/producers** | Shift traffic to B via canary/rolling rollout | SLO, latency, acks, and business output met |
+| **Post-cutover observation** | Keep A safe for rollback; do not delete prematurely | No missing IDs or loops |
+| **Cleanup** | Remove Shovel/Federation runtime params/policies and unneeded resources | Audit/backup stored and rollback plan documented |
 
-### 16.2. Không chọn Shovel như “copy backup” mà không cân nhắc
+### 16.2. Do Not Treat Shovel as a "Backup Copy" Without Thought
 
-Vì Shovel consume queue nguồn, nó **di chuyển**, không bảo tồn backlog nguồn cho consumer A và B đồng thời. Nếu yêu cầu là **mirror một luồng event mới** để chạy song song B trước cutover, cân nhắc exchange federation hoặc tạo source queue riêng dành cho Shovel.
+Because Shovel consumes from the source queue, it **moves** messages rather than preserving backlog for both A and B consumers simultaneously. To **mirror a live event stream** to run B in parallel before cutover, consider exchange federation or dedicating a separate source queue for Shovel.
 
-Nếu chạy consumers trên cả A và B trong giai đoạn migration, quyết định message nào cần một kết quả nghiệp vụ và message nào là canary shadow chỉ để đọc. Không để hai hệ thống cùng thực hiện charge/payment thật trên cùng event chỉ vì muốn đánh giá throughput.
+If running consumers on both A and B during migration, decide which messages trigger real business effects and which are shadow/read-only canaries. Never let both systems execute real charges/payments on the same event just to benchmark throughput.
 
-### 16.3. Đối soát dữ liệu thay vì chỉ so queue count
+### 16.3. Reconcile Data Instead of Comparing Queue Counts
 
-Queue A giảm còn 0 không bảo đảm destination xử lý đủ: có thể message bị dead-letter, expired, reject, route sai, hoặc consumer B đã lấy. Dùng:
+Queue A dropping to 0 does not guarantee destination processed everything: messages may have been dead-lettered, expired, rejected, misrouted, or already picked up by consumer B. Track:
 
-- Danh sách `eventId` được producer chấp nhận, chuyển qua bridge và consumer B commit.
-- Unique key/idempotency trên kết quả nghiệp vụ.
-- Số lỗi conversion, quarantine/DLQ, expired và duplicate.
-- Tồn kho unacked/in-flight và backlog của internal queues khi có.
-- Một khoảng quan sát sau cutover đủ dài cho retry và message đến muộn.
+- Lists of `eventId`s accepted by producers, forwarded by the bridge, and committed by consumer B.
+- Unique keys/idempotency on business outcomes.
+- Conversion errors, quarantine/DLQ, expired, and duplicate counts.
+- Unacked/in-flight counts and internal queue backlogs if present.
+- A post-cutover observation window long enough for retries and late arrivals.
 
-**Đối soát bằng logical event IDs** đáng tin cậy hơn so sánh hai queue lengths tại hai thời điểm khác nhau.
+**Reconciliation by logical event IDs** is far more trustworthy than comparing two queue depths at different instants.
 
-### 16.4. Kế hoạch rollback
+### 16.4. Rollback Plan
 
-Nếu B không đạt SLO sau cutover:
+If B misses SLOs after cutover:
 
-1. Chặn producer chuyển sang trạng thái gây split-brain.
-2. Xác định message nào đã được B commit, message nào chỉ được nhận nhưng chưa xử lý, message nào còn ở A.
-3. Quyết định đường replay/copy ngược có **dedupe** và được phê duyệt; không bật Shovel B→A mù quáng khi A→B vẫn chạy.
-4. Duy trì event IDs, contract versions và audit.
-5. Không xóa queue/definitions tại A trước khi xác nhận khôi phục hoàn tất.
+1. Stop producers from writing in a split-brain pattern.
+2. Identify which messages B already committed, which were received but unprocessed, and which remain on A.
+3. Choose an approved, **deduplicated** reverse-replay/copy path; never blindly start Shovel B→A while A→B is still running.
+4. Preserve event IDs, contract versions, and audit logs.
+5. Never delete queues/definitions on A before confirming full recovery.
 
-Với sự kiện bất biến dễ replay, rollback có thể đơn giản hơn với lệnh ghi nghiệp vụ/tài chính; mọi quyết định phải dựa trên contract và nguy cơ tác động lặp.
+For immutable, easily replayable events, rollback differs from financial/mutating commands; base every decision on the contract and duplicate-effect risk.
 
-## 17. Kịch bản thực hành trên hai broker cô lập
+## 17. Hands-On Scenarios Across Two Isolated Brokers
 
-**Chuẩn bị:** Hai RabbitMQ broker lab riêng, Management UI nếu có, quyền bật plugin, Java 17+, RabbitMQ Java Client/Jackson hoặc Spring Boot tùy chọn. Không dùng production credentials, không ngắt đường mạng cluster production.
+**Preparation:** Two separate lab RabbitMQ brokers, Management UI if available, plugin permissions, Java 17+, RabbitMQ Java Client/Jackson or optional Spring Boot. Never use production credentials or disrupt production cluster networks.
 
-### Lab A — chứng minh exchange federation **copy event**
+### Lab A — Prove Exchange Federation **Copies Events**
 
-1. Tạo `lab.orders.events` topic exchange ở A và B, queues/bindings như phần 7.
-2. Bật plugin Federation tại B, khai báo `lab-source-a` và exchange policy `lab-federate-orders`.
-3. Xác minh `rabbitmqctl federation_status` hoặc Management Federation Status báo link chạy.
-4. Publish ở A các routing keys `orders.created`, `orders.paid` và `payments.created` với `messageId` khác nhau.
-5. Xem queue A và B, ghi nhận chỉ `orders.created` xuất hiện tại B theo binding.
-6. Đưa kết nối A↔B vào trạng thái gián đoạn **trong lab**, publish thêm messages, nối lại và đối soát các message còn trong phạm vi retention.
-7. Kiểm tra không có bản sự kiện cũ tự nhiên xuất hiện nếu event đã được publish **trước khi** binding/link được thiết lập.
+1. Create topic exchange `lab.orders.events` on A and B, plus queues/bindings as in section 7.
+2. Enable the Federation plugin on B; declare `lab-source-a` and exchange policy `lab-federate-orders`.
+3. Verify `rabbitmqctl federation_status` or Management Federation Status shows the link running.
+4. On A, publish routing keys `orders.created`, `orders.paid`, and `payments.created` with distinct `messageId`s.
+5. Inspect queues on A and B, noting only `orders.created` appears on B per its binding.
+6. Interrupt the A↔B connection **in the lab**, publish additional messages, reconnect, and reconcile retained messages.
+7. Verify older events published **before** the binding/link existed do not spontaneously replay.
 
-**Điều cần giải thích:** A không nhường message của local queue cho B; federation exchange tạo luồng copy theo downstream routing requirements.
+**What to explain:** A does not surrender its local queue's messages to B; exchange federation creates a copy stream matching downstream routing demands.
 
-### Lab B — chứng minh queue federation là **consumer-driven**
+### Lab B — Prove Queue Federation Is **Consumer-Driven**
 
-1. Tạo `lab.jobs.shared` ở cả A và B.
-2. Bật queue federation policy, chạy consumer A và consumer B.
-3. Publish backlog ở A, quan sát local consumer A được ưu tiên; không dự đoán B tự hút hết backlog.
-4. Dừng consumer A, để consumer B chờ việc; quan sát B có thể lấy message từ A khi cần.
-5. Dùng `basic.get` riêng khi B local queue rỗng và không chạy consumer B để minh họa giới hạn polling.
-6. Ghi lại logical IDs và kết quả xử lý, kiểm tra duplicate/reorder khi restart.
+1. Create `lab.jobs.shared` on both A and B.
+2. Enable queue federation policy; run consumer A and consumer B.
+3. Publish a backlog on A and observe local consumer A being favored; do not expect B to drain it automatically.
+4. Stop consumer A while keeping consumer B waiting for work; observe B pulling messages from A on demand.
+5. Call `basic.get` alone while B's local queue is empty and consumer B is stopped to demonstrate the polling limitation.
+6. Log logical IDs and processing outcomes; check duplicates/reordering on restart.
 
-**Điều cần giải thích:** Queue federation không phải lệnh “copy đầy đủ queue A sang queue B”.
+**What to explain:** Queue federation is not a command to "copy all of queue A to queue B."
 
-### Lab C — chứng minh Shovel chuyển liên tục theo `on-confirm`
+### Lab C — Prove Shovel Moves Continuously via `on-confirm`
 
-1. Tạo `lab.transfer.source` tại A và `lab.transfer.destination` tại B.
-2. Khai báo dynamic shovel `lab-a-to-b` với `on-confirm`, predeclared topology và prefetch hữu hạn.
-3. Publish 20 message có `eventId`/`messageId` riêng vào nguồn.
-4. Quan sát Shovel status, source giảm số message, destination tăng số message khi chưa có consumer.
-5. Tạm dừng broker B hoặc ngắt WAN trong mạng lab; kiểm tra Shovel reconnect và A vẫn có message chưa ack.
-6. Khôi phục B, quan sát có thể nhận duplicate trong failure window; dedupe theo ID.
-7. Thử đổi ack mode **chỉ với message giả không quan trọng** để so sánh `on-confirm` và `on-publish`, không cố ý gây mất dữ liệu thật.
-8. Gỡ Shovel definition sau lab, giữ queue và log để đối soát.
+1. Create `lab.transfer.source` on A and `lab.transfer.destination` on B.
+2. Declare dynamic shovel `lab-a-to-b` with `on-confirm`, predeclared topology, and bounded prefetch.
+3. Publish 20 messages with distinct `eventId`/`messageId` values to the source.
+4. Watch Shovel status, source queue dropping, and destination queue growing when no consumer is running.
+5. Pause broker B or cut lab WAN; confirm Shovel retries reconnecting and A retains unacked messages.
+6. Restore B and observe possible duplicates in the failure window; deduplicate by ID.
+7. Test switching ack mode **only with dummy non-critical messages** to compare `on-confirm` vs. `on-publish`, without intentionally risking real data loss.
+8. Remove the Shovel definition after the lab, keeping queues and logs for reconciliation.
 
-### Lab D — bridge Java thay đổi schema
+### Lab D — Java Bridge Transforming Schemas
 
-1. Tạo `lab.bridge.source` ở A và `lab.bridge.destination` ở B, có DLQ/quarantine ở A.
-2. Publish message v1 hợp lệ `evt-201`, chạy `OneMessageBridgeLab`, xác nhận JSON v2 có `schemaVersion=2` và `eventId` không đổi.
-3. Publish message sai contract (thiếu `orderId` hoặc `amountMinor` là chuỗi); kiểm tra bị reject và tới DLQ **nếu** đã cấu hình.
-4. Cho destination B offline; kiểm tra source không bị ack sớm.
-5. Mô phỏng B đã confirm nhưng bridge crash trước ack A; chạy lại với cùng eventId và xác nhận downstream idempotency.
-6. So sánh số message vật lý tại B với số logical event đã commit: chúng có thể khác nhau do retry.
+1. Create `lab.bridge.source` on A and `lab.bridge.destination` on B, with a DLQ/quarantine on A.
+2. Publish valid v1 message `evt-201`, run `OneMessageBridgeLab`, and confirm JSON v2 has `schemaVersion=2` and unchanged `eventId`.
+3. Publish an invalid-contract message (missing `orderId` or string `amountMinor`); verify rejection and routing to DLQ **when** configured.
+4. Take destination B offline; verify source is not ACKed prematurely.
+5. Simulate B confirming while the bridge crashes before ACKing A; rerun with the same `eventId` and verify downstream idempotency.
+6. Compare physical message count on B against committed logical events: they can differ due to retries.
 
-### Lab E — chọn kiến trúc theo yêu cầu giả lập
+### Lab E — Architecture Selection for Hypothetical Requirements
 
-Với mỗi yêu cầu, viết ra quyết định, routing topology và một test chống lỗi:
+For each requirement, write down your choice, routing topology, and one fault-resilience test:
 
-| Yêu cầu | Gợi ý phương án | Test quan trọng |
+| Requirement | Suggested Option | Key Test |
 | --- | --- | --- |
-| Mỗi region cần bản sự kiện đơn hàng của riêng mình | Exchange Federation | Binding filter và link restart |
-| Công việc batch phân phối nơi có consumer rảnh | Queue Federation | Upstream có/không có local consumer |
-| Chuyển backlog queue cũ sang queue mới | Dynamic Shovel | Destination confirm rồi source ack |
-| Đổi payload Java cũ sang JSON contract mới | Custom bridge | Schema compatibility + quarantine |
-| Đẩy event RabbitMQ sang webhook thanh toán | Custom bridge | Timeout, HTTP idempotency key, outbox |
+| Each region needs its own copy of order events | Exchange Federation | Binding filter and link restart |
+| Batch jobs distributed wherever idle consumers exist | Queue Federation | Upstream with/without local consumers |
+| Drain legacy queue backlog to a new queue | Dynamic Shovel | Destination confirm before source ack |
+| Convert legacy Java payload to new JSON contract | Custom bridge | Schema compatibility + quarantine |
+| Push RabbitMQ events to a payment webhook | Custom bridge | Timeouts, HTTP idempotency key, outbox |
 
-**Tiêu chí hoàn thành:** Có bằng chứng RabbitMQ A/B độc lập, mỗi cơ chế tạo ra đúng **hành vi copy/move/transform**, test được mất kết nối và phân biệt publisher confirm với ack xử lý nghiệp vụ.
+**Completion criteria:** concrete evidence on independent RabbitMQ A/B demonstrating **copy/move/transform** behaviors, tested disconnects, and clear separation between publisher confirms and business-processing acks.
 
-## 18. Checklist quyết định trước khi triển khai production
+## 18. Pre-Production Decision Checklist
 
-| Câu hỏi | Nếu chưa có câu trả lời, cần làm gì? |
+| Question | If Unanswered, What Must You Do? |
 | --- | --- |
-| Message phải được **copy** hay **move**? | Xác định ownership và consumer groups trước khi chọn |
-| Nhu cầu là theo **routing bindings** hay consumer demand? | Phân biệt exchange/queue federation |
-| Có yêu cầu đổi schema, gọi API hoặc cập nhật DB? | Dùng app bridge, contract test và outbox nếu cần |
-| Có phải chuyển một backlog hữu hạn rồi dừng? | Cân nhắc dynamic Shovel `src-delete-after`, cutover rõ |
-| Dữ liệu được phép duplicate không? | Thiết kế idempotency; không kỳ vọng exactly-once |
-| Mất network 30 phút thì dữ liệu nằm ở đâu? | Kiểm tra source/internal queues, retention, capacity |
-| Message có TTL/deadline không? | Kiểm thử việc timer reset và business expiration |
-| Có thể có hai đường A↔B không? | Kiểm tra loops, duplicate routes và max-hops |
-| Có nhiều sites/regions, ai sở hữu policy? | Tổ chức upstreams, permissions, audit và change management |
-| Credentials/TLS ở đâu? | Secret management, CA rotation và least privilege |
-| Consumer B phải xử lý theo thứ tự? | Aggregate version, partition strategy và test reorder |
-| Khi nào coi cutover hoàn tất? | Logical event ID reconciliation và SLO |
-| Nếu bridge/Shovel dừng, ai nhận cảnh báo? | Dashboards, link status, RTO và on-call |
-| Cần rollback không mất dữ liệu? | Giữ source/backup, runbook replay và dedupe |
+| Must messages be **copied** or **moved**? | Define ownership and consumer groups before picking a mechanism |
+| Is demand driven by **routing bindings** or consumer idle capacity? | Distinguish exchange vs. queue federation |
+| Must schemas change, APIs be called, or DBs updated? | Use an app bridge, contract tests, and an outbox if needed |
+| Is this a bounded one-time backlog move? | Consider dynamic Shovel `src-delete-after` with a clear cutover |
+| Can data tolerate duplicates? | Build idempotency; never expect exactly-once |
+| If the network drops for 30 minutes, where does data sit? | Check source/internal queues, retention, and capacity |
+| Do messages have TTL/deadlines? | Test timer resets and business expiration |
+| Could two paths A↔B exist? | Audit loops, duplicate routes, and `max-hops` |
+| Across sites/regions, who owns policies? | Organize upstreams, permissions, auditing, and change management |
+| Where do credentials and TLS live? | Secret management, CA rotation, and least privilege |
+| Must consumer B process strictly in order? | Aggregate versions, partitioning strategy, and reorder tests |
+| When is cutover considered complete? | Logical event ID reconciliation and SLOs |
+| If the bridge/Shovel stops, who gets paged? | Dashboards, link status, RTO, and on-call |
+| Need lossless rollback? | Retain source/backups, replay runbooks, and deduplication |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao không nên kéo một RabbitMQ cluster qua WAN chỉ để chuyển vài sự kiện?
-2. “Upstream” và “downstream” trong Federation nghĩa là gì? Bên nào khai báo policy?
-3. Exchange federation khác queue federation ở **copy** hay **move**?
-4. Vì sao một downstream exchange không có binding có thể không nhận event từ upstream?
-5. Queue federation có phải giải pháp mirror toàn bộ message của queue A sang B không?
-6. Khi upstream còn local consumers, queue federation xử lý nhu cầu downstream thế nào?
-7. `basic.get` trên queue federated có tự kéo message từ remote broker khi local rỗng không?
-8. Dynamic Shovel khác Static Shovel ở cách cấu hình/restart như thế nào?
-9. Vì sao `ack-mode=on-confirm` thường an toàn hơn `on-publish` và `no-ack`?
-10. Nếu Shovel đã nhận confirm tại B nhưng chưa ack A thì crash, chuyện gì có thể xảy ra?
-11. Vì sao một Shovel consume cùng queue với consumer A có thể làm consumer A nhận ít message hơn?
-12. Với bridge đổi schema, tại sao Shovel không thay được ứng dụng?
-13. Vì sao publisher confirm từ B không có nghĩa consumer B đã commit database?
-14. Khi publish đến exchange không có binding, confirm có thể thành công không? Làm sao phát hiện?
-15. Cần giữ định danh nào để dedupe cùng một event khi retry?
-16. `max-hops` giải quyết những trường hợp loop nào và còn rủi ro duplicate gì?
-17. TTL của queue ở B có tự giống TTL của queue A không?
-18. Vì sao đối soát bằng `eventId` quan trọng hơn so hai queue count khi migration?
-19. Nếu chạy song song exchange federation và Shovel cho cùng luồng, rủi ro gì?
-20. Trước khi ngắt nguồn A trong cutover, những điều kiện dữ liệu/capacity nào phải kiểm tra?
-21. Nếu ứng dụng bridge viết dữ liệu vào database rồi publish RabbitMQ, tại sao cần cân nhắc outbox?
-22. Trong trường hợp nào nên dùng queue federation để chia công việc, nhưng không nên dùng để fan-out mọi sự kiện?
+1. Why should you not stretch a RabbitMQ cluster over a WAN just to forward a few events?
+2. What do "upstream" and "downstream" mean in Federation? Which side declares the policy?
+3. How does exchange federation differ from queue federation regarding **copy** vs. **move**?
+4. Why might a downstream exchange without a binding receive no events from upstream?
+5. Is queue federation a tool for mirroring every message from queue A to B?
+6. When upstream still has local consumers, how does queue federation handle downstream demand?
+7. Does `basic.get` on a federated queue pull messages from a remote broker when locally empty?
+8. How does Dynamic Shovel differ from Static Shovel in configuration and restarts?
+9. Why is `ack-mode=on-confirm` usually safer than `on-publish` and `no-ack`?
+10. If Shovel receives confirm at B and crashes before ACKing A, what can happen?
+11. Why can a Shovel reading the same queue as consumer A reduce messages reaching consumer A?
+12. For schema transformation, why can't Shovel replace an application bridge?
+13. Why does a publisher confirm from B not mean consumer B committed its database?
+14. When publishing to an exchange with no bindings, can confirm succeed? How do you detect this?
+15. Which identifier must be preserved to deduplicate the same event across retries?
+16. Which loop cases does `max-hops` address, and what duplicate risks remain?
+17. Does queue B automatically inherit queue A's TTL?
+18. Why is reconciling by `eventId` better than comparing two queue counts during migration?
+19. What is the risk of running exchange federation and Shovel simultaneously on the same flow?
+20. Before shutting down source A during cutover, what data/capacity checks are required?
+21. If a bridge application writes to a database and publishes to RabbitMQ, why consider an outbox?
+22. When should you use queue federation for work sharing, yet avoid it for fanning out all events?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Distributed RabbitMQ](https://www.rabbitmq.com/docs/distributed): đối chiếu clustering, Federation và Shovel, giả định mạng và mô hình phân phối.
-- [RabbitMQ — Federation Plugin](https://www.rabbitmq.com/docs/federation): upstream parameters, policies, federation links, vận hành theo cluster và TLS.
-- [RabbitMQ — Federated Exchanges](https://www.rabbitmq.com/docs/federated-exchanges): sao chép luồng sự kiện, bindings, giới hạn, vòng lặp và `max-hops`.
-- [RabbitMQ — Federated Queues](https://www.rabbitmq.com/docs/federated-queues): di chuyển công việc theo demand, local consumer priority, giới hạn `basic.get` và ordering.
-- [RabbitMQ — Federation Reference](https://www.rabbitmq.com/docs/federation-reference): `federation-upstream`, `federation-upstream-set`, `ack-mode`, `prefetch-count`, `max-hops` và TLS.
-- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): khái niệm message pump, trường hợp sử dụng, AMQP 0-9-1/1.0, cluster failover.
-- [RabbitMQ — Configuring Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic): `set_parameter shovel`, `src-predeclared`, `dest-predeclared`, `ack-mode`, `src-delete-after` và status.
-- [RabbitMQ — Configuring Static Shovels](https://www.rabbitmq.com/docs/shovel-static): static shovel trong `advanced.config` và khác biệt so với dynamic.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác nhau giữa broker publisher confirm và consumer ack.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory returns, reconnect và những kết quả publish không chắc chắn.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, apply-to và một effective user policy trên mỗi resource.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): failure recovery, liên kết giữa cluster, retry và giám sát.
-- [RabbitMQ Java Client — Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): `basicConsume`, `basicGet`, `basicPublish`, `confirmSelect` và `basicAck`.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): gửi message, publisher confirms/returns và các lựa chọn Spring.
+- [RabbitMQ — Distributed RabbitMQ](https://www.rabbitmq.com/docs/distributed): comparing clustering, Federation, and Shovel, network assumptions, and distribution models.
+- [RabbitMQ — Federation Plugin](https://www.rabbitmq.com/docs/federation): upstream parameters, policies, federation links, cluster operations, and TLS.
+- [RabbitMQ — Federated Exchanges](https://www.rabbitmq.com/docs/federated-exchanges): copying event streams, bindings, limits, loops, and `max-hops`.
+- [RabbitMQ — Federated Queues](https://www.rabbitmq.com/docs/federated-queues): demand-driven work movement, local consumer priority, `basic.get` limits, and ordering.
+- [RabbitMQ — Federation Reference](https://www.rabbitmq.com/docs/federation-reference): `federation-upstream`, `federation-upstream-set`, `ack-mode`, `prefetch-count`, `max-hops`, and TLS.
+- [RabbitMQ — Shovel Plugin](https://www.rabbitmq.com/docs/shovel): message-pump concept, use cases, AMQP 0-9-1/1.0, cluster failover.
+- [RabbitMQ — Configuring Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic): `set_parameter shovel`, `src-predeclared`, `dest-predeclared`, `ack-mode`, `src-delete-after`, and status.
+- [RabbitMQ — Configuring Static Shovels](https://www.rabbitmq.com/docs/shovel-static): static shovels in `advanced.config` and differences from dynamic.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinction between broker publisher confirms and consumer acks.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory returns, reconnects, and uncertain publish outcomes.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): priority, apply-to, and single effective user policy per resource.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): failure recovery, cross-cluster links, retries, and monitoring.
+- [RabbitMQ Java Client — Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): `basicConsume`, `basicGet`, `basicPublish`, `confirmSelect`, and `basicAck`.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): sending messages, publisher confirms/returns, and Spring options.
 
-**Ghi nhớ:** **Federation** liên kết các broker để chia sẻ luồng sự kiện hoặc công việc theo cơ chế cụ thể (**exchange** khác **queue**); **Shovel** là bộ bơm message theo hướng đã định, ít code, có ack/confirm; **ứng dụng bridge** phù hợp khi cần hiểu/biến đổi nghiệp vụ. Bất kể chọn phương án nào, **at-least-once, duplicate, TTL, routing, bảo mật và kế hoạch cutover/rollback** phải được thiết kế và kiểm thử rõ ràng thay vì giả định chuyển thông điệp qua WAN là một thao tác atomic.
+**Key takeaway:** **Federation** links brokers to share event streams or work according to explicit semantics (**exchange** vs. **queue**); **Shovel** is a low-code, directional message pump with ack/confirms; a **bridge application** fits when you must understand or transform business payloads. Whichever option you choose, **at-least-once delivery, duplicates, TTL, routing, security, and cutover/rollback plans** must be designed and tested explicitly rather than assuming cross-WAN message transfer is atomic.

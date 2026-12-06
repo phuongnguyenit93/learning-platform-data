@@ -1,23 +1,23 @@
-# Lựa chọn cây dữ liệu khi cấu trúc đầu vào chưa cố định
+# Choosing Data Trees When Input Structure Is Not Fixed
 
-Không phải mọi JSON đều có cấu trúc cố định để ánh xạ trực tiếp vào một DTO. Có API trả về các field khác nhau theo loại sự kiện, message broker chứa metadata do producer tự mở rộng, webhook có payload thay đổi theo phiên bản hoặc một phần dữ liệu chỉ được xác định sau khi đọc discriminator. Trong những trường hợp này, việc tạo một class Java cho mọi biến thể có thể làm mô hình trở nên cồng kềnh và dễ vỡ.
+Not all JSON has a fixed structure suitable for direct mapping into a single DTO. Some APIs return different fields depending on event type, message brokers carry producer-extensible metadata, webhooks have payloads that vary by version, or part of the data can only be determined after reading a discriminator. In these cases, creating a Java class for every variant can make the model bulky and brittle.
 
-Jackson cung cấp **tree model** với lớp nền `JsonNode`. Thay vì yêu cầu một kiểu Java cố định ngay từ đầu, ứng dụng đọc JSON thành một cây node, kiểm tra cấu trúc thực tế rồi quyết định cách xử lý từng nhánh. Tree model cho phép duyệt, kiểm tra, thêm, sửa và xóa node; khi một nhánh đã có cấu trúc rõ ràng, có thể chuyển riêng nhánh đó thành DTO.
+Jackson provides the **tree model** with the base class `JsonNode`. Instead of requiring a fixed Java type upfront, the application reads JSON into a tree of nodes, inspects the actual structure, and then decides how to process each branch. The tree model allows traversing, inspecting, adding, modifying, and removing nodes; once a branch has a clear structure, that branch alone can be converted into a DTO.
 
-Lựa chọn tree model phù hợp khi cấu trúc JSON thay đổi hoặc chỉ biết một phần. Tuy nhiên, cây vẫn được giữ trong bộ nhớ và không tự xác thực quy tắc nghiệp vụ. Cần chọn giữa DTO, `Map<String, Object>`, `JsonNode` và streaming theo mức độ cố định của schema, kích thước payload và kiểu xử lý cần thực hiện.
+Choosing the tree model is appropriate when the JSON structure varies or is only partially known. However, the tree is still held in memory and does not automatically validate business rules. You need to choose among DTO, `Map<String, Object>`, `JsonNode`, and streaming based on schema stability, payload size, and required processing.
 
-## 1. Khi nào cấu trúc JSON chưa cố định?
+## 1. When is the JSON structure not fixed?
 
-Một payload có thể chưa cố định theo nhiều cách:
+A payload can be unfixed in several ways:
 
-- **Field tùy chọn:** các phiên bản producer khác nhau gửi những tập thuộc tính khác nhau.
-- **Field mở rộng:** một object có phần lõi ổn định và một nhóm key do từng khách hàng hoặc plugin tự định nghĩa.
-- **Kiểu node thay đổi:** một field có thể là object ở một trường hợp, array hoặc scalar ở trường hợp khác.
-- **Schema phụ thuộc loại sự kiện:** key `type` quyết định cấu trúc của phần `data`.
-- **Payload từ bên ngoài:** webhook hoặc message từ đối tác có thể bổ sung field mới mà ứng dụng chưa biết.
-- **Chỉ cần một phần dữ liệu:** ứng dụng chỉ quan tâm vài field, không cần model hóa toàn bộ JSON.
+- **Optional fields:** different producer versions send different subsets of properties.
+- **Extension fields:** an object has a stable core and a group of keys custom-defined per customer or plugin.
+- **Varying node types:** a field may be an object in one case, and an array or scalar in another.
+- **Event-type-dependent schema:** a `type` key determines the structure of the `data` section.
+- **External payloads:** webhooks or messages from partners may add new fields unknown to the application.
+- **Partial data needed:** the application only cares about a few fields and does not need to model the entire JSON.
 
-Ví dụ hai message cùng có các field chung nhưng phần `data` khác nhau:
+Example of two messages sharing common fields while having different `data` sections:
 
 ```json
 {
@@ -46,22 +46,22 @@ Ví dụ hai message cùng có các field chung nhưng phần `data` khác nhau:
 }
 ```
 
-Nếu chỉ có một class `Event` với field `data` kiểu `Object`, phần dữ liệu bên trong thường trở thành map và các kiểu lồng nhau không được thể hiện rõ. Nếu tạo một DTO riêng cho từng event type, cần biết loại sự kiện trước khi deserialize. Tree model cho phép đọc envelope chung trước, sau đó chọn cách xử lý nhánh `data`.
+If there is only one `Event` class with a `data` field of type `Object`, the inner data typically turns into a map and nested types are not clearly represented. If you create a separate DTO for each event type, you need to know the event type before deserializing. The tree model allows reading the common envelope first and then choosing how to handle the `data` branch.
 
-## 2. Các lựa chọn biểu diễn JSON trong Jackson
+## 2. Options for representing JSON in Jackson
 
-Jackson có nhiều cách để làm việc với JSON động. Không có một lựa chọn phù hợp cho mọi trường hợp.
+Jackson offers several ways to work with dynamic JSON. No single option fits all cases.
 
-| Cách biểu diễn | Kiểu/API | Điểm mạnh | Giới hạn chính |
+| Representation | Type/API | Strengths | Main limitations |
 |---|---|---|---|
-| DTO/POJO | Class Java, `ObjectMapper` | Kiểu tĩnh, dễ kiểm tra, validation và refactor | Cần schema tương đối ổn định |
-| Map | `Map<String, Object>` | Dễ truy cập key động, gần với cấu trúc object JSON | Kiểu lồng nhau yếu, cần ép kiểu và kiểm tra thủ công |
-| Tree model | `JsonNode`, `ObjectNode`, `ArrayNode` | Giữ cấu trúc JSON, phân biệt object/array/scalar/null, dễ duyệt và sửa | Giữ toàn bộ cây trong bộ nhớ, thao tác runtime |
-| Streaming | `JsonParser`, `JsonGenerator` | Xử lý tuần tự, ít bộ nhớ, phù hợp dữ liệu lớn | Code điều khiển token phức tạp hơn |
+| DTO/POJO | Java class, `ObjectMapper` | Static typing, easy checks, validation, and refactoring | Requires a relatively stable schema |
+| Map | `Map<String, Object>` | Easy access to dynamic keys, close to JSON object structure | Weak nested typing, requires manual casting and checking |
+| Tree model | `JsonNode`, `ObjectNode`, `ArrayNode` | Preserves JSON structure, distinguishes object/array/scalar/null, easy to traverse and edit | Holds entire tree in memory, runtime operations |
+| Streaming | `JsonParser`, `JsonGenerator` | Sequential processing, low memory, fits large data | Token control code is more complex |
 
-### 2.1. Dùng DTO khi schema đã rõ
+### 2.1. Use DTOs when the schema is clear
 
-Nếu API có hợp đồng ổn định, DTO thường là lựa chọn tốt nhất:
+If the API has a stable contract, a DTO is usually the best choice:
 
 ```java
 public class UserCreatedData {
@@ -75,11 +75,11 @@ UserCreatedData data =
         mapper.readValue(json, UserCreatedData.class);
 ```
 
-Kiểu tĩnh giúp compiler hỗ trợ, IDE điều hướng tốt và Bean Validation có thể kiểm tra field. DTO cũng là nơi phù hợp để thể hiện quy tắc bắt buộc, naming và chuyển đổi kiểu.
+Static typing provides compiler assistance, good IDE navigation, and Bean Validation on fields. DTOs are also the right place to express required rules, naming, and type conversions.
 
-### 2.2. Dùng Map khi cấu trúc là object key/value đơn giản
+### 2.2. Use Map when the structure is a simple key/value object
 
-Nếu payload chỉ là object phẳng với các key động, có thể đọc thành map:
+If the payload is just a flat object with dynamic keys, you can read it into a map:
 
 ```java
 Map<String, Object> attributes = mapper.readValue(
@@ -88,32 +88,32 @@ Map<String, Object> attributes = mapper.readValue(
 );
 ```
 
-Cách này thuận tiện cho metadata đơn giản. Nhưng với object lồng nhau, code phải liên tục kiểm tra `instanceof Map`, `List`, `Number` và ép kiểu. Một key có thể mang kiểu khác giữa các message, khiến lỗi xuất hiện ở runtime.
+This is convenient for simple metadata. However, with nested objects, code must continually check `instanceof Map`, `List`, `Number` and cast. A key can also have different types across messages, causing errors at runtime.
 
-### 2.3. Dùng JsonNode khi cần khảo sát cấu trúc thực tế
+### 2.3. Use JsonNode when inspecting actual structure
 
-Tree model giữ node theo đúng hình dạng JSON. Có thể kiểm tra một field là object, array, text, number, boolean hay null trước khi quyết định bước tiếp theo:
+The tree model keeps nodes in their exact JSON shape. You can check whether a field is an object, array, text, number, boolean, or null before deciding the next step:
 
 ```java
 JsonNode root = mapper.readTree(json);
 
 JsonNode data = root.path("data");
 if (data.isObject()) {
-    // Xử lý object
+    // Process object
 } else if (data.isArray()) {
-    // Xử lý array
+    // Process array
 } else if (data.isValueNode()) {
-    // Xử lý scalar hoặc null
+    // Process scalar or null
 }
 ```
 
-Cách này phù hợp khi ứng dụng cần thích nghi với nhiều biến thể nhưng vẫn muốn giữ cấu trúc lồng nhau rõ ràng.
+This approach fits well when an application must adapt to multiple variants while keeping nested structure clear.
 
-## 3. JsonNode và các loại node
+## 3. JsonNode and node types
 
-`JsonNode` là lớp trừu tượng đại diện cho một node trong cây JSON. Jackson cung cấp các lớp con tương ứng với những dạng giá trị JSON.
+`JsonNode` is the abstract class representing a node in a JSON tree. Jackson provides subclasses corresponding to JSON value forms.
 
-| Dạng JSON | Loại node tiêu biểu | Ví dụ |
+| JSON form | Typical node type | Example |
 |---|---|---|
 | Object | `ObjectNode` | `{"id":1,"name":"An"}` |
 | Array | `ArrayNode` | `[1,2,3]` |
@@ -122,13 +122,13 @@ Cách này phù hợp khi ứng dụng cần thích nghi với nhiều biến th
 | Decimal | `DoubleNode`, `DecimalNode` | `12.50` |
 | Boolean | `BooleanNode` | `true` |
 | JSON null | `NullNode` | `null` |
-| Field không tồn tại khi truy cập bằng `path` | `MissingNode` | Không có node tương ứng |
+| Non-existent field when accessed via `path` | `MissingNode` | No corresponding node |
 
-Các kiểu node số cụ thể phụ thuộc giá trị token, node factory và cấu hình Jackson. Nếu độ chính xác số là yêu cầu quan trọng, không nên chỉ dựa vào tên kiểu `JsonNode`; hãy kiểm tra cách parser tạo node và đọc số bằng API chính xác phù hợp.
+Specific numeric node types depend on the token value, node factory, and Jackson configuration. If numeric precision is a critical requirement, do not rely solely on `JsonNode` class names; inspect how the parser builds nodes and read numbers using the appropriate precision API.
 
-### 3.1. Đọc JSON thành cây
+### 3.1. Reading JSON into a tree
 
-Cách đơn giản nhất:
+Simplest way:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -136,15 +136,15 @@ ObjectMapper mapper = new ObjectMapper();
 JsonNode root = mapper.readTree(json);
 ```
 
-`readTree` có thể đọc từ `String`, `byte[]`, `InputStream`, `Reader` và các nguồn mà mapper hỗ trợ. Kết quả là node gốc của cây.
+`readTree` can read from `String`, `byte[]`, `InputStream`, `Reader`, and sources supported by the mapper. The result is the root node of the tree.
 
-Với JSON object, root thường là `ObjectNode`; với JSON array, root là `ArrayNode`; với JSON scalar, root có thể là một value node.
+For a JSON object, the root is usually an `ObjectNode`; for a JSON array, the root is an `ArrayNode`; for a JSON scalar, the root can be a value node.
 
-Đừng giả định root luôn là object. Nếu API có thể trả về array hoặc scalar, hãy kiểm tra trước khi gọi các thao tác dành riêng cho object:
+Do not assume root is always an object. If the API may return an array or scalar, check before calling object-specific operations:
 
 ```java
 if (root == null || root.isNull()) {
-    throw new IllegalArgumentException("JSON root không có giá trị");
+    throw new IllegalArgumentException("JSON root has no value");
 }
 
 if (!root.isObject()) {
@@ -152,9 +152,9 @@ if (!root.isObject()) {
 }
 ```
 
-### 3.2. Phân biệt object, array và scalar
+### 3.2. Distinguishing object, array, and scalar
 
-Một số phương thức kiểm tra hình dạng node:
+Some methods for checking node shape:
 
 ```java
 root.isObject();
@@ -167,28 +167,28 @@ root.isValueNode();
 root.isContainerNode();
 ```
 
-- `isContainerNode()` trả về true cho object và array.
-- `isValueNode()` nhận diện các node giá trị như string, number, boolean và null.
-- `isNumber()` cho biết node thuộc nhóm số; cần kiểm tra thêm kiểu số nếu muốn xử lý integer và decimal khác nhau.
+- `isContainerNode()` returns true for objects and arrays.
+- `isValueNode()` identifies value nodes such as string, number, boolean, and null.
+- `isNumber()` indicates the node is numeric; further numeric checks are needed if integers and decimals must be handled differently.
 
-Ví dụ:
+For example:
 
 ```java
 if (root.isObject()) {
     JsonNode type = root.get("eventType");
-    // Đọc envelope object
+    // Read envelope object
 } else if (root.isArray()) {
-    // Duyệt từng phần tử
+    // Iterate through elements
 } else {
-    // Xử lý root scalar theo hợp đồng
+    // Handle scalar root per contract
 }
 ```
 
-## 4. Truy cập field và khác biệt giữa missing với null
+## 4. Accessing fields and the difference between missing and null
 
-Một điểm quan trọng của tree model là phân biệt key không tồn tại với key tồn tại nhưng mang JSON null.
+A key aspect of the tree model is distinguishing a non-existent key from an existing key carrying JSON null.
 
-Xét hai JSON:
+Consider two JSON documents:
 
 ```json
 {
@@ -203,39 +203,39 @@ Xét hai JSON:
 }
 ```
 
-Trong JSON đầu tiên, field `phone` bị thiếu. Trong JSON thứ hai, field `phone` có mặt và giá trị của nó là null. Hai trạng thái có thể mang ý nghĩa nghiệp vụ khác nhau, đặc biệt trong API cập nhật từng phần.
+In the first JSON, the `phone` field is missing. In the second JSON, the `phone` field is present and its value is null. These two states can have different business meanings, especially in partial update APIs.
 
-### 4.1. get() và path()
+### 4.1. get() and path()
 
-`get(String)` trả về Java `null` nếu field không tồn tại. Nếu field tồn tại với JSON null, nó trả về `NullNode`.
+`get(String)` returns Java `null` if the field does not exist. If the field exists with JSON null, it returns `NullNode`.
 
 ```java
 JsonNode phone = root.get("phone");
 
 if (phone == null) {
-    // Field không tồn tại
+    // Field does not exist
 } else if (phone.isNull()) {
-    // Field có mặt và mang JSON null
+    // Field is present and carries JSON null
 } else {
-    // Có giá trị
+    // Has a value
 }
 ```
 
-`path(String)` không trả Java null khi field không tồn tại; nó trả `MissingNode`:
+`path(String)` does not return Java null when a field does not exist; it returns `MissingNode`:
 
 ```java
 JsonNode phone = root.path("phone");
 
 if (phone.isMissingNode()) {
-    // Field không tồn tại
+    // Field does not exist
 } else if (phone.isNull()) {
-    // Field có mặt và mang JSON null
+    // Field is present and carries JSON null
 } else {
-    // Có giá trị
+    // Has a value
 }
 ```
 
-`path()` hữu ích khi duyệt đường dẫn nhiều tầng vì có thể gọi tiếp `path()` trên node thiếu mà không phát sinh NullPointerException:
+`path()` is useful when traversing multi-level paths because you can continue calling `path()` on a missing node without raising a NullPointerException:
 
 ```java
 String city = root
@@ -245,11 +245,11 @@ String city = root
         .asText("");
 ```
 
-Tuy nhiên, nếu cần phân biệt thiếu với null, đừng chỉ lấy giá trị bằng `asText("")`; hãy kiểm tra node trước.
+However, if you need to distinguish missing from null, do not just extract the value with `asText("")`; check the node first.
 
-### 4.2. has(), hasNonNull() và isMissingNode()
+### 4.2. has(), hasNonNull(), and isMissingNode()
 
-Các phương thức thường dùng:
+Commonly used methods:
 
 ```java
 root.has("phone");
@@ -264,17 +264,17 @@ root.path("phone").isNull();
 | `{"phone":null}` | true | false | false | true |
 | `{"phone":"123"}` | true | true | false | false |
 
-Dùng `has()` khi chỉ cần biết key có xuất hiện hay không. Dùng `hasNonNull()` khi cần biết key có giá trị khác null. Dùng `isMissingNode()` để kiểm tra kết quả truy cập bằng `path()`.
+Use `has()` when you only need to know whether the key appears. Use `hasNonNull()` when you need to know whether the key has a non-null value. Use `isMissingNode()` to check the result of accessing with `path()`.
 
-### 4.3. Giá trị mặc định của asText/asInt/asLong
+### 4.3. Default values of asText/asInt/asLong
 
-Các phương thức như `asText()`, `asInt()`, `asLong()` có thể trả về giá trị mặc định khi node không chuyển đổi được. Ví dụ:
+Methods like `asText()`, `asInt()`, and `asLong()` can return default values when a node cannot be converted. For example:
 
 ```java
 int quantity = root.path("quantity").asInt(0);
 ```
 
-Code trên tiện khi hợp đồng cho phép thiếu hoặc sai kiểu được xem là 0. Nhưng nếu `quantity` là trường bắt buộc, cách này có thể che giấu lỗi dữ liệu. Nên kiểm tra rõ:
+This code is convenient when the contract allows missing or wrong-type values to be treated as 0. However, if `quantity` is a required field, this approach can mask data errors. It is better to check explicitly:
 
 ```java
 JsonNode quantityNode = root.get("quantity");
@@ -282,20 +282,20 @@ JsonNode quantityNode = root.get("quantity");
 if (quantityNode == null || !quantityNode.isIntegralNumber()
         || !quantityNode.canConvertToInt()) {
     throw new IllegalArgumentException(
-            "quantity phải là số nguyên trong miền int"
+            "quantity must be a valid integer in int range"
     );
 }
 
 int quantity = quantityNode.intValue();
 ```
 
-Đối với số nguyên lớn, dùng `bigIntegerValue()`; với số thập phân chính xác, dùng `decimalValue()` sau khi bảo đảm node được tạo và lưu theo độ chính xác mong muốn.
+For large integers, use `bigIntegerValue()`; for exact decimals, use `decimalValue()` after ensuring the node is created and stored with the desired precision.
 
-## 5. Duyệt object và array
+## 5. Traversing objects and arrays
 
-### 5.1. Duyệt các field của object
+### 5.1. Traversing object fields
 
-Có thể duyệt từng cặp tên field và node:
+You can iterate over each pair of field name and node:
 
 ```java
 Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
@@ -310,18 +310,18 @@ while (fields.hasNext()) {
 }
 ```
 
-Hoặc dùng vòng lặp enhanced for:
+Or use an enhanced for loop:
 
 ```java
 for (Map.Entry<String, JsonNode> entry : root.properties()) {
-    // API properties() có trên các phiên bản Jackson mới hơn;
-    // fields() tương thích rộng hơn trong Jackson 2.x.
+    // The properties() API is available on newer Jackson versions;
+    // fields() is more broadly compatible across Jackson 2.x.
 }
 ```
 
-Trong code cần tương thích nhiều phiên bản Jackson 2.x, `fields()` là lựa chọn quen thuộc. Chỉ gọi `fields()` khi node là object; nếu node là array hoặc scalar, cần kiểm tra hình dạng trước.
+In code needing compatibility across many Jackson 2.x versions, `fields()` is a familiar choice. Only call `fields()` when the node is an object; if the node is an array or scalar, check its shape first.
 
-### 5.2. Duyệt phần tử array
+### 5.2. Traversing array elements
 
 ```java
 JsonNode items = root.path("items");
@@ -333,17 +333,17 @@ if (items.isArray()) {
 }
 ```
 
-Có thể truy cập theo index:
+You can access by index:
 
 ```java
 JsonNode first = items.get(0);
 ```
 
-Nếu index không tồn tại, `get(index)` trả Java null. Dùng `path(index)` nếu muốn nhận `MissingNode` để kiểm tra theo cùng một cách.
+If the index does not exist, `get(index)` returns Java null. Use `path(index)` if you want `MissingNode` to check in a uniform way.
 
-### 5.3. Duyệt đệ quy cây JSON
+### 5.3. Recursively traversing the JSON tree
 
-Khi cấu trúc lồng nhau chưa biết trước, có thể viết hàm đệ quy để thăm từng node:
+When nesting structure is unknown upfront, you can write a recursive function to visit every node:
 
 ```java
 void visit(JsonNode node, String path) {
@@ -364,20 +364,20 @@ void visit(JsonNode node, String path) {
 }
 ```
 
-Đây là nền tảng cho các công cụ log cấu trúc, lọc field, kiểm tra dữ liệu tổng quát hoặc chuyển đổi payload. Với dữ liệu không tin cậy, cần giới hạn độ sâu lồng nhau và kích thước node để tránh đệ quy quá sâu hoặc tốn tài nguyên.
+This forms the foundation for structured logging tools, field filtering, generic data checks, or payload transformation. For untrusted data, limit nesting depth and node size to avoid overly deep recursion or resource exhaustion.
 
-## 6. Truy cập theo JSON Pointer
+## 6. Accessing by JSON Pointer
 
-Khi cần lấy một nhánh sâu, có thể dùng JSON Pointer với phương thức `at()`:
+When you need to fetch a deep branch, you can use JSON Pointer with `at()`:
 
 ```java
 JsonNode city = root.at("/customer/address/city");
 JsonNode firstItem = root.at("/items/0");
 ```
 
-JSON Pointer bắt đầu bằng dấu `/` và phân tách từng token bằng dấu `/`. Các ký tự đặc biệt trong tên key được escape theo quy tắc JSON Pointer: `~1` đại diện cho `/`, `~0` đại diện cho `~`.
+JSON Pointer starts with `/` and separates each token with `/`. Special characters in key names are escaped according to JSON Pointer rules: `~1` represents `/`, `~0` represents `~`.
 
-Ví dụ key có dấu slash:
+Example key containing a slash:
 
 ```json
 {
@@ -387,27 +387,27 @@ Ví dụ key có dấu slash:
 }
 ```
 
-Pointer tương ứng:
+Corresponding pointer:
 
 ```java
 JsonNode source = root.at("/metadata/source~1name");
 ```
 
-Nếu đường dẫn không tồn tại, `at()` trả `MissingNode`, không phải Java null. Có thể kiểm tra:
+If the path does not exist, `at()` returns `MissingNode`, not Java null. You can check:
 
 ```java
 JsonNode value = root.at("/customer/address/city");
 
 if (value.isMissingNode()) {
-    // Đường dẫn không tồn tại
+    // Path does not exist
 }
 ```
 
-JSON Pointer hữu ích khi đường dẫn được cấu hình từ bên ngoài hoặc cần đọc một nhánh sâu mà không viết nhiều chuỗi `path()`.
+JSON Pointer is useful when paths are configured externally or when reading a deep branch without writing long `path()` chains.
 
-## 7. Xử lý envelope chung và payload động
+## 7. Handling common envelopes and dynamic payloads
 
-Một pattern phổ biến là envelope có các field chung và payload phụ thuộc event type.
+A common pattern is an envelope with shared fields and a payload that depends on event type.
 
 ```json
 {
@@ -421,7 +421,7 @@ Một pattern phổ biến là envelope có các field chung và payload phụ t
 }
 ```
 
-Có thể đọc toàn bộ cây, lấy metadata chung, rồi chuyển riêng `data` thành DTO tương ứng:
+You can read the whole tree, extract common metadata, and then convert `data` alone into the corresponding DTO:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -431,7 +431,7 @@ String eventId = root.path("eventId").asText(null);
 JsonNode dataNode = root.path("data");
 
 if (eventType == null || dataNode.isMissingNode() || dataNode.isNull()) {
-    throw new IllegalArgumentException("Event thiếu eventType hoặc data");
+    throw new IllegalArgumentException("Event is missing eventType or data");
 }
 
 switch (eventType) {
@@ -449,20 +449,20 @@ switch (eventType) {
 }
 ```
 
-Lợi ích của cách làm này:
+Benefits of this approach:
 
-- Envelope được xử lý một lần.
-- Mỗi loại payload chỉ cần DTO khi schema đã biết.
-- Event type mới có thể được lưu trữ, chuyển tiếp hoặc bỏ qua theo chính sách mà không phải sửa toàn bộ model.
-- Ứng dụng có thể kiểm tra discriminator trước khi chọn kiểu đích.
+- The envelope is processed once.
+- Each payload type only needs a DTO when its schema is known.
+- New event types can be stored, forwarded, or ignored by policy without modifying the entire model.
+- The application can inspect the discriminator before choosing the target type.
 
-Không nên chuyển payload thành class dựa trên tên class tùy ý do JSON cung cấp. Hãy dùng allowlist rõ ràng như switch hoặc registry có kiểm soát để tránh cho dữ liệu ngoài quyết định kiểu Java cần khởi tạo.
+Do not resolve payload classes from arbitrary class names supplied in JSON. Use an explicit allowlist such as a switch or controlled registry to prevent external data from deciding which Java classes get instantiated.
 
-## 8. Kết hợp phần cố định với phần động
+## 8. Combining fixed parts with dynamic parts
 
-Không phải toàn bộ payload đều phải dùng tree model. Một lựa chọn cân bằng là dùng DTO cho phần ổn định và `JsonNode` hoặc `Map` cho phần mở rộng.
+Not the entire payload has to use the tree model. A balanced option is using DTOs for stable parts and `JsonNode` or `Map` for extensible parts.
 
-### 8.1. DTO có phần mở rộng JsonNode
+### 8.1. DTO with a JsonNode extension
 
 ```java
 public class PartnerMessage {
@@ -474,13 +474,13 @@ public class PartnerMessage {
 }
 ```
 
-Jackson ánh xạ hai field đầu thành kiểu tĩnh, còn `attributes` giữ nguyên cây JSON động.
+Jackson maps the first two fields to static types, while `attributes` keeps the dynamic JSON tree intact.
 
-Cách này phù hợp khi envelope ổn định nhưng schema phần mở rộng do từng đối tác định nghĩa.
+This fits well when the envelope is stable while the extension schema is defined per partner.
 
-### 8.2. Dùng @JsonAnySetter để thu thập field chưa biết
+### 8.2. Using @JsonAnySetter to collect unknown fields
 
-Nếu các field mở rộng nằm cùng cấp với field cố định, có thể dùng `@JsonAnySetter`:
+If extension fields sit at the same level as fixed fields, you can use `@JsonAnySetter`:
 
 ```java
 public class PartnerMessage {
@@ -506,11 +506,11 @@ public class PartnerMessage {
 }
 ```
 
-Các property đã biết được gán vào field tương ứng; property còn lại được chuyển vào map `extra`. Dùng `JsonNode` làm value giúp giữ cấu trúc lồng nhau tốt hơn `Object` nếu ứng dụng cần tiếp tục duyệt hoặc chuyển đổi node.
+Known properties are assigned to their corresponding fields; remaining properties are routed into the `extra` map. Using `JsonNode` as the value type preserves nested structures better than `Object` if the application needs to keep traversing or converting nodes.
 
-### 8.3. Giữ lại field lạ khi cần round-trip
+### 8.3. Preserving unknown fields when round-tripping is needed
 
-Nếu ứng dụng đọc message, sửa một vài field đã biết rồi ghi lại, tree model giúp giữ những field chưa biết mà DTO thuần có thể bỏ qua:
+If an application reads a message, edits a few known fields, and writes it back, the tree model preserves unknown fields that a pure DTO might drop:
 
 ```java
 ObjectNode root = (ObjectNode) mapper.readTree(json);
@@ -521,13 +521,13 @@ root.put("processedAt", Instant.now().toString());
 String output = mapper.writeValueAsString(root);
 ```
 
-Vì cây gốc vẫn chứa các field khác, chúng được giữ khi serialize lại, trừ những field ứng dụng chủ động xóa hoặc thay đổi.
+Because the original tree still contains the other fields, they are retained upon re-serialization, except for fields the application actively removes or modifies.
 
-Nếu dùng DTO, có thể lưu field lạ qua `@JsonAnySetter` và phát lại qua `@JsonAnyGetter`, hoặc giữ một node mở rộng riêng.
+If using DTOs, you can store unknown fields via `@JsonAnySetter` and re-emit them via `@JsonAnyGetter`, or retain a dedicated extension node.
 
-## 9. Chuyển một nhánh JsonNode thành POJO
+## 9. Converting a JsonNode branch into a POJO
 
-Tree model không buộc ứng dụng ở lại dạng node mãi mãi. Khi đã nhận diện được cấu trúc, có thể chuyển một nhánh sang DTO.
+The tree model does not force an application to stay in node form forever. Once a structure is recognized, you can convert a branch into a DTO.
 
 ### 9.1. treeToValue()
 
@@ -540,11 +540,11 @@ Customer customer = mapper.treeToValue(
 );
 ```
 
-`treeToValue()` diễn giải node thành kiểu đích và ném lỗi mapping nếu cấu trúc không tương thích.
+`treeToValue()` interprets the node as the target type and throws a mapping error if the structure is incompatible.
 
 ### 9.2. convertValue()
 
-`convertValue()` chuyển đổi giữa object và kiểu khác thông qua cơ chế databinding nội bộ:
+`convertValue()` converts between objects and other types through the internal databinding mechanism:
 
 ```java
 Customer customer = mapper.convertValue(
@@ -553,11 +553,11 @@ Customer customer = mapper.convertValue(
 );
 ```
 
-Có thể dùng nó để chuyển map thành DTO, DTO thành map hoặc node thành kiểu đích. Nó tiện cho chuyển đổi trong bộ nhớ, nhưng không nên xem như một vòng serialize JSON ra chuỗi rồi parse lại. Các khác biệt về custom serializer/deserializer hoặc kiểu đặc biệt có thể ảnh hưởng kết quả.
+You can use it to convert maps to DTOs, DTOs to maps, or nodes to target types. It is convenient for in-memory conversions, though it should not be treated identically to serializing JSON to a string and re-parsing it. Differences in custom serializers/deserializers or special types can affect the outcome.
 
 ### 9.3. valueToTree()
 
-Chiều ngược lại, chuyển một object Java thành cây JSON:
+In the reverse direction, convert a Java object into a JSON tree:
 
 ```java
 Customer customer = loadCustomer();
@@ -565,7 +565,7 @@ Customer customer = loadCustomer();
 JsonNode customerTree = mapper.valueToTree(customer);
 ```
 
-Sau đó có thể kiểm tra hoặc ghép vào một object khác:
+Then you can inspect or attach it to another object:
 
 ```java
 ObjectNode envelope = mapper.createObjectNode();
@@ -573,28 +573,28 @@ envelope.put("eventType", "customer.snapshot");
 envelope.set("data", customerTree);
 ```
 
-### 9.4. Kiểm tra trước khi chuyển đổi
+### 9.4. Validating before converting
 
-Không nên gọi `treeToValue()` trên node thiếu hoặc null nếu hợp đồng yêu cầu object:
+Do not call `treeToValue()` on a missing or null node if the contract requires an object:
 
 ```java
 JsonNode data = root.path("data");
 
 if (data.isMissingNode() || data.isNull() || !data.isObject()) {
-    throw new IllegalArgumentException("data phải là JSON object");
+    throw new IllegalArgumentException("data must be a JSON object");
 }
 
 UserCreatedData eventData =
         mapper.treeToValue(data, UserCreatedData.class);
 ```
 
-Kiểm tra hình dạng node trước giúp thông báo lỗi ở đúng ranh giới dữ liệu, thay vì để lỗi chuyển đổi sâu hơn trở nên khó hiểu.
+Checking the node shape beforehand ensures errors are reported right at the data boundary instead of surfacing obscure conversion errors deeper down.
 
-## 10. Tạo và chỉnh sửa cây JSON
+## 10. Creating and editing a JSON tree
 
-Jackson cho phép tạo node mà không cần parse chuỗi JSON.
+Jackson allows creating nodes without parsing a JSON string.
 
-### 10.1. Tạo ObjectNode và ArrayNode
+### 10.1. Creating ObjectNode and ArrayNode
 
 ```java
 ObjectNode root = mapper.createObjectNode();
@@ -609,9 +609,9 @@ roles.add("reader");
 roles.add("admin");
 ```
 
-Các phương thức `put()` tạo scalar property; `putNull()` ghi JSON null; `putArray()` tạo array và trả về node để thêm phần tử.
+`put()` methods create scalar properties; `putNull()` writes JSON null; `putArray()` creates an array and returns the node to add elements.
 
-### 10.2. Thêm node lồng nhau
+### 10.2. Adding nested nodes
 
 ```java
 ObjectNode customer = root.putObject("customer");
@@ -623,9 +623,9 @@ address.put("city", "Ho Chi Minh City");
 address.put("country", "VN");
 ```
 
-Kết quả là object lồng nhau. Không cần tự ghép dấu ngoặc hay escape chuỗi.
+The result is nested objects. No manual bracket concatenation or string escaping is needed.
 
-### 10.3. Sửa, thay thế và xóa field
+### 10.3. Modifying, replacing, and removing fields
 
 ```java
 ObjectNode object = (ObjectNode) mapper.readTree(json);
@@ -635,18 +635,18 @@ object.put("attempt", 2);
 object.remove("temporaryToken");
 ```
 
-Để thay một node bằng node khác:
+To replace a node with another node:
 
 ```java
 object.set("metadata", mapper.createObjectNode()
         .put("source", "batch-import"));
 ```
 
-`set()` nhận node; `put()` phù hợp với các giá trị scalar như string, boolean và number.
+`set()` takes a node; `put()` is suitable for scalar values such as string, boolean, and number.
 
-### 10.4. Sao chép node trước khi sửa
+### 10.4. Copying nodes before editing
 
-Một node có thể được gắn vào cây khác. Nếu cần chỉnh sửa bản sao mà không ảnh hưởng cây nguồn, dùng `deepCopy()`:
+A node can be attached to another tree. If you need to edit a copy without affecting the source tree, use `deepCopy()`:
 
 ```java
 ObjectNode original = (ObjectNode) mapper.readTree(json);
@@ -655,15 +655,15 @@ ObjectNode copy = original.deepCopy();
 copy.put("status", "reviewed");
 ```
 
-Nếu chỉ gán cùng một node vào hai cấu trúc, cả hai biến có thể cùng tham chiếu đến một object node. Hãy dùng deep copy khi cần hai cây độc lập.
+If you merely attach the same node to two structures, both variables can reference the same object node. Use deep copy when two independent trees are required.
 
-## 11. Xử lý kiểu dữ liệu và giá trị không mong đợi
+## 11. Handling data types and unexpected values
 
-Cấu trúc động đồng nghĩa với việc ứng dụng phải kiểm tra kiểu node trước khi đọc.
+Dynamic structure means the application must check node types before reading.
 
-### 11.1. Không ép kiểu chỉ dựa vào tên field
+### 11.1. Do not coerce based only on field name
 
-Ví dụ API thường gửi `quantity` là number, nhưng một producer lỗi gửi string:
+For example, an API usually sends `quantity` as a number, but a buggy producer sends a string:
 
 ```json
 {
@@ -671,73 +671,73 @@ Ví dụ API thường gửi `quantity` là number, nhưng một producer lỗi 
 }
 ```
 
-Không nên mặc định gọi `asInt()` và chấp nhận 0 nếu không chuyển đổi được. Hãy kiểm tra:
+Do not blindly call `asInt()` and accept 0 when it fails to convert. Check:
 
 ```java
 JsonNode quantity = root.path("quantity");
 
 if (!quantity.isIntegralNumber() || !quantity.canConvertToInt()) {
-    throw new IllegalArgumentException("quantity phải là số nguyên hợp lệ");
+    throw new IllegalArgumentException("quantity must be a valid integer");
 }
 
 int value = quantity.intValue();
 ```
 
-Nếu chấp nhận cả integer JSON và chuỗi số, hãy định nghĩa rõ quy tắc chuyển đổi và báo lỗi khi chuỗi không hợp lệ.
+If both JSON integers and numeric strings are accepted, define explicit conversion rules and raise an error when the string is invalid.
 
-### 11.2. Bảo toàn số nguyên lớn
+### 11.2. Preserving large integers
 
-Với node số nguyên:
+With integer nodes:
 
 ```java
 JsonNode idNode = root.path("id");
 
 if (!idNode.isIntegralNumber()) {
-    throw new IllegalArgumentException("id phải là số nguyên");
+    throw new IllegalArgumentException("id must be an integer");
 }
 
 BigInteger id = idNode.bigIntegerValue();
 ```
 
-Nếu cần bảo đảm giá trị nằm trong miền long, kiểm tra trước khi gọi `longValueExact()` trên BigInteger:
+If you need to guarantee the value lies within the `long` range, verify before calling `longValueExact()` on BigInteger:
 
 ```java
 long idAsLong = id.longValueExact();
 ```
 
-Nếu node được tạo thành kiểu số dấu phẩy động, không thể khôi phục những chữ số đã mất do làm tròn. Khi cần số nguyên lớn chính xác, hãy đọc trực tiếp vào `BigInteger` hoặc bảo đảm tree model tạo integer node chính xác.
+If a node was created as a floating-point type, digits lost due to rounding cannot be recovered. When exact large integers are needed, read directly into `BigInteger` or ensure the tree model constructs exact integer nodes.
 
-### 11.3. Số thập phân và BigDecimal
+### 11.3. Decimals and BigDecimal
 
-Với field tiền hoặc số thập phân cần chính xác:
+For monetary or decimal fields requiring precision:
 
 ```java
 JsonNode amountNode = root.path("amount");
 
 if (!amountNode.isNumber()) {
-    throw new IllegalArgumentException("amount phải là number");
+    throw new IllegalArgumentException("amount must be a number");
 }
 
 BigDecimal amount = amountNode.decimalValue();
 ```
 
-Cần nhớ `decimalValue()` chuyển node hiện tại sang BigDecimal; nếu node trước đó đã được lưu dưới dạng double, sai số double có thể đã xuất hiện. Nếu cần bảo toàn chính xác token decimal, hãy cấu hình cách tạo node phù hợp với phiên bản Jackson hoặc deserialize trực tiếp property thành `BigDecimal`.
+Remember that `decimalValue()` converts the current node to BigDecimal; if the node was previously stored as a double, double precision errors may already exist. If exact decimal tokens must be preserved, configure node creation appropriately for your Jackson version or deserialize the property directly into `BigDecimal`.
 
-### 11.4. Không đồng nhất null, empty và missing
+### 11.4. Do not conflate null, empty, and missing
 
-Ba giá trị sau khác nhau:
+The following three values differ:
 
-- Field không tồn tại: `MissingNode` khi dùng `path()`.
-- Field tồn tại với JSON null: `NullNode`.
-- Field tồn tại với chuỗi rỗng: `TextNode("")`.
+- Field does not exist: `MissingNode` when using `path()`.
+- Field exists with JSON null: `NullNode`.
+- Field exists with empty string: `TextNode("")`.
 
-Một API PATCH có thể quy định missing là không thay đổi, null là xóa và empty string là đặt giá trị rỗng. Cần giữ nguyên sự khác biệt này trong logic xử lý.
+A PATCH API may define missing as no change, null as clear, and empty string as setting an empty value. Preserve this distinction in processing logic.
 
-## 12. JsonNode và JSON Pointer trong kiểm tra schema linh hoạt
+## 12. JsonNode and JSON Pointer in flexible schema validation
 
-Khi cấu trúc không cố định, có thể định nghĩa các đường dẫn quan tâm thay vì viết một DTO khổng lồ.
+When structure is not fixed, you can define paths of interest instead of writing a massive DTO.
 
-Ví dụ một cấu hình mapping:
+Example mapping configuration:
 
 ```java
 List<String> requiredPaths = List.of(
@@ -750,36 +750,36 @@ for (String pointer : requiredPaths) {
 
     if (value.isMissingNode() || value.isNull()) {
         throw new IllegalArgumentException(
-                "Thiếu dữ liệu bắt buộc tại " + pointer
+                "Missing required data at " + pointer
         );
     }
 }
 ```
 
-Sau đó kiểm tra kiểu từng node:
+Then validate each node's type:
 
 ```java
 JsonNode eventId = root.at("/eventId");
 if (!eventId.isTextual() || eventId.textValue().isBlank()) {
-    throw new IllegalArgumentException("eventId phải là chuỗi không rỗng");
+    throw new IllegalArgumentException("eventId must be a non-empty string");
 }
 ```
 
-Cách này có thể hữu ích khi xây dựng một bộ kiểm tra payload tổng quát. Tuy nhiên, nó không thay thế JSON Schema validator nếu cần kiểm tra schema phức tạp như union type, pattern, giới hạn số, cấu trúc array hoặc tham chiếu schema. Tree model chỉ cung cấp cấu trúc để ứng dụng kiểm tra.
+This approach can be useful when building a generic payload validator. However, it does not replace a JSON Schema validator when complex schema rules such as union types, patterns, numeric bounds, array structures, or schema references are required. The tree model only provides the structure for the application to inspect.
 
-## 13. Lựa chọn tree model hay streaming cho payload lớn
+## 13. Choosing tree model or streaming for large payloads
 
-Tree model cần tạo node cho toàn bộ JSON. Với payload nhỏ và trung bình, sự tiện lợi thường đáng giá. Với file hàng trăm MB hoặc stream chứa hàng triệu record, giữ toàn bộ cây có thể tốn nhiều heap.
+The tree model must allocate nodes for the entire JSON. For small and medium payloads, the convenience is usually worthwhile. For files of hundreds of megabytes or streams containing millions of records, holding the entire tree can consume a lot of heap.
 
-Ví dụ tree model:
+Tree model example:
 
 ```java
 JsonNode root = mapper.readTree(inputStream);
-// Toàn bộ cây được giữ trong bộ nhớ
+// Entire tree is held in memory
 process(root);
 ```
 
-Nếu chỉ cần xử lý từng phần tử trong mảng, streaming có thể phù hợp hơn:
+If you only need to process each element in an array, streaming can be more appropriate:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -794,7 +794,7 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ```
 
-Ví dụ này đọc một object tại một thời điểm thành tree node rồi xử lý và giải phóng tham chiếu trước khi đọc phần tử tiếp theo. Như vậy, ứng dụng chỉ giữ một phần tử tree thay vì toàn bộ array. Nếu cấu trúc từng phần tử đã ổn định, có thể bind trực tiếp:
+This example reads one object at a time into a tree node, processes it, and releases the reference before reading the next element. Thus, the application only retains one element's tree instead of the whole array. If each element's structure is stable, you can bind directly:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -809,34 +809,34 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ```
 
-| Tiêu chí | Tree model toàn bộ | Streaming từng phần |
+| Criterion | Full tree model | Partial streaming |
 |---|---|---|
-| Schema | Có thể thay đổi mạnh | Có thể thay đổi, nhưng phải xử lý token thủ công hoặc tạo tree nhỏ |
-| Bộ nhớ | Tỷ lệ với toàn bộ cây | Có thể giới hạn theo phần đang xử lý |
-| Duyệt ngược/tra cứu nhiều lần | Thuận tiện | Khó hơn vì stream tiến về phía trước |
-| Chỉnh sửa cấu trúc | Dễ | Cần ghi token tương ứng |
-| Code | Thường ngắn và trực quan | Nhiều trạng thái parser/generator hơn |
-| Phù hợp | Payload vừa phải, cần khảo sát/chỉnh sửa | File lớn, luồng liên tục, xử lý tuần tự |
+| Schema | Can vary heavily | Can vary, though tokens must be handled manually or small trees created |
+| Memory | Proportional to entire tree | Can be bounded to the part currently being processed |
+| Backtracking/multiple lookups | Convenient | Harder because stream advances forward |
+| Structural editing | Easy | Must write corresponding tokens |
+| Code | Usually short and intuitive | More parser/generator state management |
+| Best suited for | Moderate payloads needing inspection/editing | Large files, continuous streams, sequential processing |
 
-Một lựa chọn trung gian là streaming envelope và chỉ tạo tree cho nhánh payload cần xử lý. Điều này cân bằng giữa khả năng linh hoạt và bộ nhớ.
+A middle-ground option is streaming the envelope and only building a tree for the payload branch that needs processing. This balances flexibility and memory.
 
-## 14. An toàn khi xử lý JSON động
+## 14. Safety when processing dynamic JSON
 
-Payload linh hoạt không đồng nghĩa với payload được phép tùy ý. Một số nguyên tắc quan trọng:
+Flexible payloads do not mean arbitrary payloads should be permitted. Several important principles:
 
-- **Giới hạn kích thước đầu vào:** không đọc tree vô hạn từ nguồn bên ngoài.
-- **Giới hạn độ sâu và kích thước token:** cấu hình parser constraints theo phiên bản Jackson.
-- **Không tạo class tùy ý từ dữ liệu:** dùng discriminator và registry subtype allowlist.
-- **Kiểm tra node type trước khi ép kiểu:** tránh giá trị mặc định che giấu dữ liệu sai.
-- **Xác thực field quan trọng:** tree model không tự bảo đảm field bắt buộc hoặc miền giá trị.
-- **Không log toàn bộ payload nhạy cảm:** tree có thể chứa token, thông tin cá nhân hoặc dữ liệu thanh toán.
-- **Giữ quy tắc tương thích rõ ràng:** quyết định field lạ được giữ, bỏ qua, lưu lại hay từ chối.
+- **Limit input size:** do not read unbounded trees from external sources.
+- **Limit depth and token sizes:** configure parser constraints according to your Jackson version.
+- **Do not instantiate arbitrary classes from data:** use a discriminator and an allowlisted subtype registry.
+- **Check node types before casting:** avoid default values masking invalid data.
+- **Validate critical fields:** the tree model does not automatically enforce required fields or value ranges.
+- **Do not log full sensitive payloads:** trees may contain tokens, personal information, or payment data.
+- **Keep compatibility rules clear:** decide whether unknown fields are kept, ignored, stored, or rejected.
 
-Nếu dùng tree model để chuyển tiếp payload không hiểu hết, cần cẩn thận khi ghi lại: ứng dụng có thể vô tình phát lại field nội bộ hoặc thông tin nhạy cảm. Hãy lọc field theo allowlist nếu payload được chuyển sang một trust boundary khác.
+If using the tree model to forward a payload you do not fully understand, be careful when writing it back: the application could inadvertently re-emit internal fields or sensitive information. Filter fields using an allowlist if the payload crosses into another trust boundary.
 
-## 15. Ví dụ tổng hợp: webhook có schema thay đổi
+## 15. Comprehensive example: webhook with varying schema
 
-Giả sử một webhook gửi envelope chung, còn `payload` thay đổi theo loại sự kiện và có thể chứa field mở rộng:
+Suppose a webhook sends a common envelope, while `payload` varies by event type and may contain extension fields:
 
 ```json
 {
@@ -857,7 +857,7 @@ Giả sử một webhook gửi envelope chung, còn `payload` thay đổi theo l
 }
 ```
 
-Có thể đọc envelope và chuyển phần payload đã biết thành DTO:
+You can read the envelope and convert the known payload part into a DTO:
 
 ```java
 public class OrderShippedData {
@@ -876,7 +876,7 @@ public class Tracking {
 }
 ```
 
-Xử lý:
+Processing:
 
 ```java
 JsonNode root = mapper.readTree(webhookBody);
@@ -886,7 +886,7 @@ String type = requireText(root, "type");
 JsonNode payload = root.path("payload");
 
 if (!payload.isObject()) {
-    throw new IllegalArgumentException("payload phải là object");
+    throw new IllegalArgumentException("payload must be an object");
 }
 
 switch (type) {
@@ -903,7 +903,7 @@ switch (type) {
 }
 ```
 
-Hàm đọc field bắt buộc:
+Helper to read required text fields:
 
 ```java
 private static String requireText(JsonNode object, String field) {
@@ -911,7 +911,7 @@ private static String requireText(JsonNode object, String field) {
 
     if (!node.isTextual() || node.textValue().isBlank()) {
         throw new IllegalArgumentException(
-                field + " phải là chuỗi không rỗng"
+                field + " must be a non-empty string"
         );
     }
 
@@ -919,41 +919,40 @@ private static String requireText(JsonNode object, String field) {
 }
 ```
 
-Ở đây:
+Here:
 
-- Envelope được kiểm tra bằng tree model.
-- Phần `payload` của event đã biết được chuyển thành DTO.
-- Phần `partnerData` chưa có schema được giữ dưới dạng JsonNode.
-- Event type chưa hỗ trợ có thể được lưu lại hoặc xử lý theo chính sách unknown event.
+- The envelope is validated with the tree model.
+- The `payload` section of a known event is converted into a DTO.
+- The schema-less `partnerData` section is retained as a JsonNode.
+- Unsupported event types can be stored or handled under an unknown-event policy.
 
-Cách kết hợp này giữ phần nghiệp vụ quan trọng ở kiểu tĩnh, còn dữ liệu mở rộng ở dạng cây.
+This combination keeps core business data statically typed while keeping extensible data in tree form.
 
-## 16. Cách quyết định trong thực tế
+## 16. How to decide in practice
 
-Khi nhận một JSON chưa biết cấu trúc đầy đủ, có thể đi theo trình tự:
+When receiving JSON whose full structure is unknown, you can follow this sequence:
 
-1. **Kiểm tra root shape:** object, array hay scalar?
-2. **Tìm phần ổn định:** envelope, discriminator, ID, timestamp hoặc field bắt buộc.
-3. **Xác định nhánh động:** field mở rộng, object tùy biến hoặc payload phụ thuộc loại sự kiện.
-4. **Chọn biểu diễn:** DTO cho phần ổn định, JsonNode cho nhánh cần khảo sát; Map chỉ phù hợp với object key/value đơn giản.
-5. **Phân biệt missing và null:** xác định ý nghĩa của key vắng mặt, key null và giá trị rỗng.
-6. **Kiểm tra kiểu trước khi đọc:** không để `asInt()` hoặc `asText()` che giấu token sai.
-7. **Chuyển nhánh đã biết thành DTO:** dùng `treeToValue()` khi schema đã được nhận diện.
-8. **Giữ hoặc loại field lạ có chủ đích:** đặc biệt khi chuyển tiếp payload sang hệ thống khác.
-9. **Cân nhắc bộ nhớ:** nếu tài liệu lớn, streaming toàn bộ hoặc streaming kết hợp tree theo từng phần.
-10. **Validate và kiểm thử biến thể:** kiểm tra payload cũ, mới, thiếu field, null, sai kiểu và event chưa hỗ trợ.
+1. **Check root shape:** object, array, or scalar?
+2. **Locate stable parts:** envelope, discriminator, ID, timestamp, or required fields.
+3. **Identify dynamic branches:** extension fields, custom objects, or event-type-dependent payloads.
+4. **Choose representation:** DTO for stable parts, JsonNode for branches needing inspection; Map only fits simple key/value objects.
+5. **Distinguish missing and null:** determine the meaning of absent keys, null keys, and empty values.
+6. **Check types before reading:** do not let `asInt()` or `asText()` mask invalid tokens.
+7. **Convert known branches to DTOs:** use `treeToValue()` once the schema is recognized.
+8. **Intentionally keep or strip unknown fields:** especially when forwarding payloads to another system.
+9. **Consider memory:** if the document is large, stream everything or combine streaming with per-part trees.
+10. **Validate and test variants:** test old payloads, new payloads, missing fields, null, wrong types, and unsupported events.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Tree model của Jackson phù hợp khi cấu trúc JSON chưa cố định hoặc chỉ một phần payload được biết trước. `JsonNode` giữ hình dạng object, array và scalar để ứng dụng kiểm tra trước khi xử lý; `ObjectNode` và `ArrayNode` cho phép tạo và sửa dữ liệu; `treeToValue()` chuyển một nhánh đã biết thành DTO.
+Jackson's tree model is well suited when JSON structure is not fixed or only part of the payload is known beforehand. `JsonNode` preserves object, array, and scalar shapes so the application can inspect them before processing; `ObjectNode` and `ArrayNode` allow creating and editing data; `treeToValue()` converts a known branch into a DTO.
 
-Hãy dùng DTO cho hợp đồng ổn định, Map cho object key/value đơn giản, tree model cho cấu trúc động cần khảo sát hoặc biến đổi, và streaming cho payload lớn cần xử lý tuần tự. Luôn phân biệt field thiếu với field null, kiểm tra kiểu node trước khi chuyển đổi và validate dữ liệu theo nghiệp vụ. Cách kết hợp phần cố định với phần động thường giúp code vừa có kiểu rõ ràng, vừa thích nghi được với schema thay đổi.
+Use DTOs for stable contracts, Maps for simple key/value objects, the tree model for dynamic structures needing inspection or transformation, and streaming for large payloads needing sequential processing. Always distinguish missing fields from null fields, check node types before converting, and validate data according to business rules. Combining fixed parts with dynamic parts generally keeps code both strongly typed and adaptable to evolving schemas.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — Tree Model](https://github.com/FasterXML/jackson-databind)
 - [Jackson Databind — JsonNode API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonNode.html)
 - [Jackson Databind — ObjectNode API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/node/ObjectNode.html)
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259)
-

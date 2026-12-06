@@ -1,18 +1,18 @@
-# Thiết kế lớp chuyển đổi để cô lập phụ thuộc nhà cung cấp trong JDBC
+# Designing a Converter Layer to Isolate Vendor Dependencies in JDBC
 
-## 1. Bài toán: cùng một giá trị nghiệp vụ, nhiều cách biểu diễn SQL
+## 1. The Problem: One Business Value, Multiple SQL Representations
 
-Trong **JDBC**, các kiểu cơ bản như `INTEGER`, `VARCHAR` hay `DECIMAL` thường có API tương đối trực tiếp: `PreparedStatement.setInt()`, `setString()`, `setBigDecimal()` và những getter tương ứng từ `ResultSet`. Nhưng ở các **kiểu SQL nâng cao** — JSON/JSONB, UUID, ARRAY, kiểu enum do DBMS định nghĩa, XML, dữ liệu không gian, khoảng thời gian hoặc kiểu thời gian có offset — phần chuyển đổi có thể phụ thuộc **driver và hệ quản trị cơ sở dữ liệu (DBMS)**.
+In **JDBC**, basic types such as `INTEGER`, `VARCHAR`, or `DECIMAL` have fairly direct APIs: `PreparedStatement.setInt()`, `setString()`, `setBigDecimal()`, and the corresponding getters on `ResultSet`. However, for **advanced SQL types**—JSON/JSONB, UUID, ARRAY, DBMS-defined enum types, XML, spatial data, intervals, or offset date/time types—conversion can depend on the **driver and database management system (DBMS)**.
 
-Ví dụ, một ứng dụng lưu thông tin sự kiện dưới dạng JSON:
+For example, suppose an application stores event metadata as JSON:
 
-- PostgreSQL hỗ trợ `jsonb`; driver pgJDBC có thể dùng `org.postgresql.util.PGobject` để gán tham số cho kiểu riêng này.
-- Một hệ thống khác lưu nội dung JSON ở cột `VARCHAR`, khi ấy `setString()` và `getString()` thường phù hợp.
-- Một DBMS thứ ba có kiểu JSON và quy tắc ép kiểu riêng. Cùng nội dung JSON nhưng **không thể giả định** cùng một cách binding sẽ làm việc với mọi loại cột.
+- PostgreSQL supports `jsonb`; the pgJDBC driver can use `org.postgresql.util.PGobject` to bind parameters for this custom type.
+- Another system stores JSON content in a `VARCHAR` column, where `setString()` and `getString()` generally fit.
+- A third DBMS has its own JSON type and casting rules. Even with identical JSON content, you **cannot assume** the same binding approach works for every column type.
 
-Nếu để `PGobject`, tên kiểu `jsonb` hoặc `Types.OTHER` xuất hiện trong domain, service và nhiều DAO, việc đổi driver sẽ kéo theo sửa đổi lan rộng. Mục tiêu của **lớp chuyển đổi (codec/adapter)** là đặt những hiểu biết đó vào một ranh giới nhỏ; repository vẫn dùng các API JDBC chuẩn, còn nghiệp vụ chỉ làm việc với giá trị Java.
+If `PGobject`, the `jsonb` type name, or `Types.OTHER` appears throughout domain models, services, and multiple DAOs, switching drivers forces widespread edits. The goal of a **converter layer (codec/adapter)** is to confine those details behind a small boundary; repositories continue using standard JDBC APIs, while business logic works strictly with Java values.
 
-Quan trọng: cô lập phụ thuộc API **không** đồng nghĩa mọi DBMS có ngữ nghĩa lưu trữ giống nhau. Thay nhà cung cấp có thể vẫn yêu cầu migration, đổi câu SQL đặc thù và kiểm tra lại hiệu năng.
+Important: isolating API dependencies **does not** mean every DBMS shares identical storage semantics. Changing vendors may still require migrations, rewriting DBMS-specific SQL, and re-benchmarking performance.
 
 ```mermaid
 flowchart LR
@@ -21,35 +21,35 @@ flowchart LR
     C --> D[JsonTextCodec]
     C --> E[PostgresJsonbCodec]
     D --> F[SQL VARCHAR]
-    E --> G[PGobject của pgJDBC]
+    E --> G[pgJDBC PGobject]
     G --> H[SQL JSONB]
 ```
 
-## 2. Ranh giới trách nhiệm của ba lớp
+## 2. Responsibility Boundaries Across Three Layers
 
-| Lớp | Nên biết | Không nên biết |
+| Layer | Should Know | Should Not Know |
 | --- | --- | --- |
-| **Domain** | Mã sự kiện, nội dung JSON và các quy tắc nghiệp vụ. | `PGobject`, `Types.OTHER`, cách driver tạo SQL ARRAY. |
-| **Repository JDBC** | Câu SQL, vị trí dấu `?`, `Connection`, `PreparedStatement`, `ResultSet`. | Cách tạo lớp Java riêng của driver cho một giá trị. |
-| **Codec tại infrastructure** | Đọc/ghi một giá trị, SQL `NULL`, kiểu SQL tương ứng và API driver cần thiết. | Khi nào chấp nhận đơn hàng, commit hay retry toàn transaction. |
+| **Domain** | Event IDs, JSON contents, and business rules. | `PGobject`, `Types.OTHER`, or how a driver creates SQL ARRAYs. |
+| **JDBC Repository** | SQL statements, `?` positions, `Connection`, `PreparedStatement`, `ResultSet`. | How to construct driver-specific Java classes for a value. |
+| **Infrastructure Codec** | Reading/writing one value, SQL `NULL`, corresponding SQL type, and required driver APIs. | When to accept orders, commit, or retry entire transactions. |
 
-Ví dụ các khác biệt cần cô lập:
+Examples of differences to isolate:
 
-| Kiểu trong schema | Kiểu Java/domain có thể chọn | Vấn đề phụ thuộc |
+| Schema Type | Candidate Java/Domain Type | Dependency Concerns |
 | --- | --- | --- |
-| PostgreSQL `JSONB`, JSON lưu dạng chữ | `String` JSON hoặc cây JSON của ứng dụng | `PGobject` so với `setString()`, chuẩn hóa JSON và cách kiểm tra hợp lệ. |
-| `UUID`, `CHAR(36)`, `BINARY(16)` | `java.util.UUID` | Cách encode/decode chuỗi hay byte và quy tắc byte order. |
-| SQL `ARRAY` | `List<T>` | `Connection.createArrayOf()`, tên kiểu phần tử, vòng đời `java.sql.Array`. |
-| Enum riêng của DBMS | Java `enum` hoặc mã chuỗi | Tên type SQL, giá trị được cho phép và migration. |
-| `SQLXML` hoặc XML trong CLOB | `String` hoặc mô hình XML | Getter, parser, stream, `free()` và mức hỗ trợ driver. |
-| Thời gian có offset | `OffsetDateTime` hoặc `Instant` | Ngữ nghĩa offset/zone, khả năng JDBC 4.2, độ chính xác thời gian. |
-| Kiểu không gian, IP, range | Value object nghiệp vụ | Lớp driver, hệ tọa độ/định dạng và toán tử SQL riêng. |
+| PostgreSQL `JSONB`, text-stored JSON | JSON `String` or application JSON tree | `PGobject` vs. `setString()`, JSON normalization, and validation. |
+| `UUID`, `CHAR(36)`, `BINARY(16)` | `java.util.UUID` | String vs. byte encoding/decoding and byte-order conventions. |
+| SQL `ARRAY` | `List<T>` | `Connection.createArrayOf()`, element type names, `java.sql.Array` lifecycle. |
+| DBMS-specific enum | Java `enum` or string code | SQL type name, allowed values, and migrations. |
+| `SQLXML` or XML in CLOB | `String` or XML model | Getters, parsers, streams, `free()`, and driver support levels. |
+| Offset date/time | `OffsetDateTime` or `Instant` | Offset/zone semantics, JDBC 4.2 support, timestamp precision. |
+| Spatial, IP, range types | Domain value object | Driver classes, coordinate systems/formats, and specialized SQL operators. |
 
-Không nên để một utility tổng quát xử lý mọi `Types.OTHER` như JSONB: mã loại JDBC này có thể được dùng cho **nhiều kiểu đặc thù khác nhau**. Cần biết cột, schema và driver đang dùng, không chỉ một số nguyên trong metadata.
+Never build a catch-all utility that treats every `Types.OTHER` as JSONB: that JDBC type code can represent **many distinct custom types**. You need to know the specific column, schema, and active driver—not just an integer in metadata.
 
-## 3. Một interface chuyển đổi nhỏ và có kiểu
+## 3. A Small, Typed Converter Interface
 
-Đặt contract sau trong phần mã chỉ phụ thuộc `java.sql`:
+Place the following contract in code that depends only on `java.sql`:
 
 ```java
 import java.sql.PreparedStatement;
@@ -64,17 +64,17 @@ public interface JdbcValueCodec<T> {
 }
 ```
 
-Hợp đồng này cố ý giới hạn ở **một giá trị**:
+This contract is intentionally scoped to **a single value**:
 
-1. `bind()` luôn gán vị trí được yêu cầu, **kể cả khi value là Java `null`**; nó không chạy `executeUpdate()`, `addBatch()` hoặc `commit()`.
-2. `read()` đọc một cột của hàng hiện tại, trả về giá trị Java tương ứng và giữ nguyên khác biệt giữa SQL `NULL` và một giá trị hợp lệ.
-3. Khi không thể chuyển đổi đúng, codec ném `SQLException` (hoặc lớp con thích hợp). Không im lặng trả chuỗi rỗng hay đối tượng mặc định.
+1. `bind()` always assigns the requested parameter position, **even when `value` is Java `null`**; it never invokes `executeUpdate()`, `addBatch()`, or `commit()`.
+2. `read()` reads one column from the current row, returns the corresponding Java value, and preserves the distinction between SQL `NULL` and a valid value.
+3. When conversion fails, the codec throws `SQLException` (or an appropriate subclass). Never silently return an empty string or default object.
 
-Interface dùng chỉ số cột 1-based để ví dụ ngắn gọn. Một phiên bản khác có thể nhận `columnLabel` hoặc tách `ParameterBinder<T>` và `ColumnReader<T>`. Chỉ mở rộng khi thực sự có nhu cầu, tránh tạo framework phức tạp.
+The interface uses 1-based column indices to keep the example concise. Another variant might accept `columnLabel` or split into `ParameterBinder<T>` and `ColumnReader<T>`. Expand only when actually needed, avoiding over-engineered frameworks.
 
-### Hai schema minh họa, không tương đương tuyệt đối
+### Two Illustrative Schemas, Not Strictly Equivalent
 
-Phương án PostgreSQL với JSONB:
+PostgreSQL option with JSONB:
 
 ```sql
 CREATE TABLE app_events (
@@ -83,7 +83,7 @@ CREATE TABLE app_events (
 );
 ```
 
-Phương án khác **chủ động** lưu nội dung JSON dưới dạng văn bản:
+Alternative option **explicitly** storing JSON content as text:
 
 ```sql
 CREATE TABLE app_events (
@@ -92,17 +92,17 @@ CREATE TABLE app_events (
 );
 ```
 
-Đây là **hai phương án riêng**, không chạy cả hai `CREATE TABLE` trên cùng schema. Cột văn bản không mặc nhiên xác nhận JSON hợp lệ và có giới hạn độ dài; PostgreSQL JSONB có cơ chế lưu, chuẩn hóa, truy vấn và đánh chỉ mục riêng. Mục tiêu codec là cô lập cách giao tiếp với JDBC chứ không xóa bỏ những khác biệt này.
+These are **two separate options**—do not execute both `CREATE TABLE` statements on the same schema. A text column does not automatically validate JSON syntax and imposes a length cap; PostgreSQL JSONB provides distinct storage, normalization, querying, and indexing mechanisms. A codec isolates how you talk to JDBC rather than erasing these differences.
 
-## 4. Domain và repository không biết `PGobject`
+## 4. Domain and Repository Know Nothing About `PGobject`
 
-Giữ nội dung JSON dưới dạng `String` để ví dụ tập trung vào ranh giới JDBC; việc kiểm tra cấu trúc JSON thuộc tầng nghiệp vụ hoặc thành phần chuyên trách:
+Keep JSON content as a `String` so the example focuses on the JDBC boundary; JSON structure validation belongs in the business layer or a dedicated component:
 
 ```java
 public record Event(long id, String metadataJson) {}
 ```
 
-Repository nhận `Connection` do service sở hữu, nhờ vậy nhiều thao tác có thể cùng tham gia một transaction. Cả `INSERT` và `SELECT` chỉ gọi interface chung:
+The repository receives a `Connection` owned by the service so multiple operations can participate in one transaction. Both `INSERT` and `SELECT` rely solely on the generic interface:
 
 ```java
 import java.sql.Connection;
@@ -132,7 +132,7 @@ public final class EventRepository {
             jsonCodec.bind(ps, 2, event.metadataJson());
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không chèn được đúng một sự kiện");
+                throw new SQLException("Failed to insert exactly one event");
             }
         }
     }
@@ -157,7 +157,7 @@ public final class EventRepository {
                     jsonCodec.read(rs, 2)
                 );
                 if (rs.next()) {
-                    throw new SQLException("Kết quả khóa chính không duy nhất");
+                    throw new SQLException("Primary key query returned multiple rows");
                 }
                 return Optional.of(event);
             }
@@ -166,13 +166,13 @@ public final class EventRepository {
 }
 ```
 
-`EventRepository` không import lớp riêng của driver. Nó chỉ biết rằng tham số/cột số 2 được chuyển đổi bởi `JdbcValueCodec<String>`. Các giá trị vẫn được **tham số hóa** bằng `PreparedStatement`, không nối trực tiếp JSON vào SQL.
+`EventRepository` imports no driver-specific classes. It only knows parameter/column 2 is converted by `JdbcValueCodec<String>`. Values remain **parameterized** via `PreparedStatement`, never concatenated directly into SQL.
 
-Nếu muốn dùng `addBatch()`, repository vẫn phải bind **đủ mọi vị trí ở mỗi bản ghi**, kể cả SQL `NULL`. Codec không được bỏ qua binding khi một giá trị là `null` hoặc chuỗi rỗng, vì có thể khiến tham số của bản ghi trước được tái sử dụng.
+If `addBatch()` is used, the repository must still bind **every parameter slot on each record**, including SQL `NULL`. A codec must never skip binding when a value is `null` or empty, as doing so could leave the previous record's parameter bound.
 
-## 5. Adapter thuần JDBC cho cột văn bản
+## 5. Pure JDBC Adapter for Text Columns
 
-Đây là lựa chọn khi schema thật sự dùng `VARCHAR`:
+This option applies when the schema genuinely uses `VARCHAR`:
 
 ```java
 import java.sql.PreparedStatement;
@@ -198,11 +198,11 @@ public final class JsonTextCodec implements JdbcValueCodec<String> {
 }
 ```
 
-Adapter này **không được mặc nhiên dùng cho mọi kiểu JSON riêng của mọi DBMS**. Có nơi chấp nhận `setString()` và ép kiểu ngầm; có nơi cần cú pháp cast hoặc đối tượng driver. Nếu cột là `CLOB`, có thể phải dùng `setCharacterStream()` và `getCharacterStream()`, xử lý vòng đời tài nguyên riêng. Vì vậy “dùng JDBC chuẩn” vẫn phải gắn với **hợp đồng kiểu cột** cụ thể.
+This adapter **must not be assumed to work for every custom JSON type across every DBMS**. Some accept `setString()` with implicit conversion; others require explicit cast syntax or driver objects. If the column is `CLOB`, you may need `setCharacterStream()` and `getCharacterStream()` with explicit resource-lifecycle handling. Thus, "using standard JDBC" still depends on the concrete **column type contract**.
 
-## 6. Adapter PostgreSQL JSONB bằng `PGobject`
+## 6. PostgreSQL JSONB Adapter Using `PGobject`
 
-Đặt mã sau ở module hạ tầng có dependency vào **pgJDBC** (thư viện chứa `org.postgresql.util.PGobject`). Đây là chỗ phụ thuộc vendor có chủ đích:
+Place the following code in an infrastructure module that depends on **pgJDBC** (the library providing `org.postgresql.util.PGobject`). This is an intentional vendor dependency boundary:
 
 ```java
 import java.sql.PreparedStatement;
@@ -237,33 +237,33 @@ public final class PostgresJsonbCodec implements JdbcValueCodec<String> {
             return value.getValue();
         }
         throw new SQLException(
-            "Kiểu giá trị JSONB không như mong đợi: "
+            "Unexpected JSONB value type: "
                 + raw.getClass().getName());
     }
 }
 ```
 
-`bind()` tạo một `PGobject` **mới cho mỗi lần gán**, thay vì tái sử dụng một đối tượng mutable khi batch nhiều hàng. `setNull(index, Types.OTHER)` phù hợp với ví dụ PostgreSQL và kiểu đặc thù này; codec cho nhà cung cấp khác có thể cần một SQL type khác.
+`bind()` allocates a **new `PGobject` for each binding** rather than reusing a mutable instance across batched rows. `setNull(index, Types.OTHER)` suits this PostgreSQL custom-type example; a codec for another vendor might require a different SQL type.
 
-`read()` kiểm tra rõ lớp và tên kiểu do pgJDBC trả về. Nếu một phiên bản driver trả `String` hoặc kiểu khác, adapter sẽ báo lỗi, giúp phát hiện sai khác của hợp đồng đã chọn. Có thể thay bằng `rs.getString(index)` khi đã **kiểm chứng** phiên bản pgJDBC mục tiêu hỗ trợ đọc JSONB theo cách đó; không vì vậy mà thêm `instanceof PGobject` rải rác vào repository.
+`read()` explicitly checks the class and type name returned by pgJDBC. If a driver version returns `String` or another type, the adapter raises an error to surface contract drift. You may switch to `rs.getString(index)` once you have **verified** your target pgJDBC version reads JSONB that way; do not scatter `instanceof PGobject` checks into repositories because of it.
 
-**Khác biệt ngữ nghĩa:** PostgreSQL JSONB có thể chuẩn hóa khoảng trắng, thứ tự khóa và một số biểu diễn JSON. Chuỗi đọc lại không được bảo đảm giống từng ký tự với chuỗi đã gửi. Nếu nghiệp vụ cần giữ nguyên byte để ký số, so sánh bằng checksum văn bản hay tái tạo tài liệu nguyên bản, cần chọn mô hình lưu trữ khác hoặc lưu thêm bản gốc.
+**Semantic difference:** PostgreSQL JSONB may normalize whitespace, key order, and certain JSON representations. The string read back is not guaranteed to match the submitted string character-for-character. If business logic requires byte-for-byte preservation for digital signatures, raw checksums, or reconstructing exact original text, choose another storage model or store the raw text separately.
 
-## 7. Chọn codec ở điểm khởi tạo, không trong từng repository
+## 7. Select the Codec at Composition Time, Not Inside Each Repository
 
-Hai cách dựng repository dành cho hai schema riêng:
+Two ways to wire the repository for two separate schemas:
 
 ```java
-// Trường hợp app_events.metadata có kiểu JSONB ở PostgreSQL:
+// When app_events.metadata is PostgreSQL JSONB:
 EventRepository pgRepository =
     new EventRepository(new PostgresJsonbCodec());
 
-// Trường hợp một môi trường khác dùng cột VARCHAR:
+// When another environment uses a VARCHAR column:
 EventRepository textRepository =
     new EventRepository(new JsonTextCodec());
 ```
 
-Chọn **một** adapter phù hợp với schema đang kết nối. Service lấy connection qua `DataSource`, sử dụng và đóng kết nối đúng vòng đời:
+Select **one** adapter matching the connected schema. Services obtain connections via `DataSource`, execute work, and close them properly:
 
 ```java
 import javax.sql.DataSource;
@@ -279,9 +279,9 @@ static void saveEvent(
 }
 ```
 
-Ví dụ trên chỉ thực hiện **một INSERT**. Nếu nghiệp vụ gồm nhiều thao tác phải nguyên tử, service cần `setAutoCommit(false)`, `commit()` và `rollback()` trên **cùng connection**. Codec không tự lấy connection, không commit và không retry một phần nghiệp vụ.
+The snippet above executes only **one INSERT**. When a business workflow requires multiple operations to be atomic, the service must call `setAutoCommit(false)`, `commit()`, and `rollback()` on the **same connection**. A codec never acquires connections, commits, or retries partial business operations.
 
-Có thể dùng `DatabaseMetaData` để kiểm chứng môi trường khi khởi động:
+You can use `DatabaseMetaData` to verify the environment at startup:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -291,27 +291,27 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Thông tin này giúp phát hiện việc cấu hình `PostgresJsonbCodec` nhưng thực tế kết nối tới DBMS khác. **Không tự động chuyển sang `JsonTextCodec` sau lỗi**: fallback âm thầm có thể thay đổi tính đúng đắn của dữ liệu. Việc lựa chọn phải dựa trên driver, loại cột, migration và chính sách nghiệp vụ đã định nghĩa.
+This helps detect misconfigurations such as wiring `PostgresJsonbCodec` while connecting to a different DBMS. **Never automatically fall back to `JsonTextCodec` after an error**: silent fallback can alter data correctness. Selection must be driven explicitly by the active driver, column type, migrations, and defined business policies.
 
-## 8. Phân biệt SQL NULL, JSON null và dữ liệu không hợp lệ
+## 8. Distinguishing SQL NULL, JSON null, and Invalid Data
 
-Codec phải có hợp đồng rõ ràng cho các trường hợp dễ nhầm:
+A codec must establish a clear contract for easily confused inputs:
 
-| Giá trị đầu vào | Cột `VARCHAR` dùng `JsonTextCodec` | Cột `JSONB` dùng `PostgresJsonbCodec` |
+| Input Value | `VARCHAR` Column with `JsonTextCodec` | `JSONB` Column with `PostgresJsonbCodec` |
 | --- | --- | --- |
-| Java `null` | SQL `NULL` qua `setNull(..., Types.VARCHAR)`. | SQL `NULL` qua `setNull(..., Types.OTHER)`. |
-| Java `"null"` | Chuỗi có bốn ký tự `null`. | Giá trị **JSON null**, khác SQL `NULL`. |
-| Java `"{}"` | Chuỗi chứa hai dấu ngoặc nhọn. | Đối tượng JSON rỗng. |
-| Java `""` | Chuỗi rỗng có thể hợp lệ trong cột văn bản. | Không phải cú pháp JSON hợp lệ; DBMS sẽ từ chối. |
-| Java `"{invalid}"` | Có thể được lưu nếu không có bộ kiểm tra JSON riêng. | DBMS sẽ từ chối giá trị JSONB sai cú pháp. |
+| Java `null` | SQL `NULL` via `setNull(..., Types.VARCHAR)`. | SQL `NULL` via `setNull(..., Types.OTHER)`. |
+| Java `"null"` | Four-character string `null`. | **JSON null** value, distinct from SQL `NULL`. |
+| Java `"{}"` | String containing two braces. | Empty JSON object. |
+| Java `""` | Empty string, potentially valid in a text column. | Not valid JSON syntax; rejected by the DBMS. |
+| Java `"{invalid}"` | May be stored unless a separate JSON validator exists. | DBMS rejects malformed JSONB syntax. |
 
-Không được thay Java `null` bằng `"null"` hay `"{}"` chỉ để lược nhánh `if`: đó là **thay đổi ngữ nghĩa dữ liệu**. Ở chiều đọc, `ResultSet.getObject() == null` nghĩa là SQL `NULL`; một `PGobject` có `getValue()` là `"null"` lại biểu diễn JSON null.
+Never substitute `"null"` or `"{}"` for Java `null` just to avoid an `if` branch: that **changes data semantics**. On read, `ResultSet.getObject() == null` means SQL `NULL`, whereas a `PGobject` whose `getValue()` is `"null"` represents JSON null.
 
-Nếu domain sử dụng cây JSON của một thư viện, có thể đặt bước parse/serialize ở tầng ứng dụng, rồi giao chuỗi JSON đã hợp lệ cho codec JDBC. Không nên để codec âm thầm nuốt lỗi parse và trả `{}`: làm như vậy che dữ liệu lỗi và khiến kết quả nghiệp vụ sai.
+If the domain uses a library's JSON tree, perform parsing/serialization in the application layer and pass validated JSON strings to the JDBC codec. Never let a codec swallow parse errors and return `{}`: that hides corrupted data and produces wrong business outcomes.
 
-### Đọc metadata để phát hiện lệch kiểu
+### Reading Metadata to Detect Type Drift
 
-`ResultSetMetaData` có thể giúp kiểm tra schema hoặc câu `SELECT` đang trả kiểu gì:
+`ResultSetMetaData` helps verify what types a schema or `SELECT` query returns:
 
 ```java
 try (ResultSet rows = statement.executeQuery()) {
@@ -325,13 +325,13 @@ try (ResultSet rows = statement.executeQuery()) {
 }
 ```
 
-`Types.OTHER` có thể được driver dùng cho JSONB, enum, UUID hoặc kiểu đặc thù khác. `getColumnTypeName()` cũng phản ánh tên kiểu riêng của DBMS. Metadata hữu ích cho chẩn đoán nhưng **không đủ** để suy ra an toàn cách dùng `setObject()` hoặc `getObject()`; vẫn phải kiểm thử đọc/ghi thực tế.
+`Types.OTHER` may be used by a driver for JSONB, enums, UUIDs, or other custom types. `getColumnTypeName()` reflects the DBMS-specific type name. Metadata is helpful for diagnostics, yet **insufficient** to safely deduce `setObject()` or `getObject()` behavior; real read/write tests remain essential.
 
-## 9. Mở rộng sang UUID và ARRAY
+## 9. Extending to UUID and ARRAY
 
-### 9.1. UUID dưới dạng ký tự
+### 9.1. UUID as Characters
 
-Một `UUID` trong domain có thể lưu ở kiểu `uuid` riêng của PostgreSQL, `CHAR(36)` hoặc `BINARY(16)` trên hệ khác. Với cột dạng ký tự đã thống nhất biểu diễn, adapter thuần JDBC có thể viết:
+A domain `UUID` may be stored in PostgreSQL's native `uuid` type, `CHAR(36)`, or `BINARY(16)` on other systems. For a character column with an agreed representation, a pure JDBC adapter can be written as:
 
 ```java
 import java.sql.PreparedStatement;
@@ -362,20 +362,20 @@ public final class TextUuidCodec implements JdbcValueCodec<UUID> {
             return UUID.fromString(raw);
         } catch (IllegalArgumentException invalid) {
             throw new SQLDataException(
-                "UUID không hợp lệ trong kết quả JDBC", invalid);
+                "Invalid UUID in JDBC result", invalid);
         }
     }
 }
 ```
 
-Adapter này dành cho **cột dạng ký tự**; không dùng nguyên xi cho cột `uuid` riêng hoặc `BINARY(16)` mà chưa kiểm thử. Với PostgreSQL, adapter khác có thể sử dụng `setObject(index, uuid)` và `getObject(index, UUID.class)` nếu driver mục tiêu hỗ trợ. Với `BINARY(16)`, phải định nghĩa cách sắp thứ tự byte khi mã hóa và giải mã, không tự đoán từ chuỗi UUID.
+This adapter targets **character columns**; do not apply it unchanged to native `uuid` or `BINARY(16)` columns without testing. For PostgreSQL, another adapter can use `setObject(index, uuid)` and `getObject(index, UUID.class)` when supported by the target driver. For `BINARY(16)`, define explicit byte-ordering rules for encoding and decoding rather than guessing from UUID strings.
 
-### 9.2. ARRAY và vòng đời tài nguyên
+### 9.2. ARRAY and Resource Lifecycles
 
-Với cột mảng được driver hỗ trợ, JDBC định nghĩa `Connection.createArrayOf()` và đối tượng `java.sql.Array`. Ví dụ PostgreSQL có cột `tags TEXT[]`:
+For driver-supported array columns, JDBC defines `Connection.createArrayOf()` and `java.sql.Array`. Example with a PostgreSQL `tags TEXT[]` column:
 
 ```java
-// connection, statement và List<String> tags đã được tạo.
+// connection, statement, and List<String> tags are already created.
 java.sql.Array parameter =
     connection.createArrayOf("text", tags.toArray(String[]::new));
 try {
@@ -386,70 +386,70 @@ try {
 }
 ```
 
-Tên phần tử `"text"`, khả năng hỗ trợ mảng lồng nhau và xử lý phần tử null phụ thuộc DBMS/driver. Với ARRAY, hàm bind thường cần thêm `Connection` để tạo đối tượng SQL, và có thể phải **giữ `Array` sống tới khi statement thực thi xong**. Có thể mở rộng một interface chuyên dụng nhận connection và callback thực thi; không nên ép mọi codec đơn giản chịu vòng đời tài nguyên phức tạp này.
+Element type `"text"`, nested-array support, and null-element handling depend on the DBMS/driver. For ARRAY, binding often requires access to `Connection` to construct the SQL object, and may require **keeping `Array` alive until statement execution finishes**. You can introduce a specialized interface accepting a connection and execution callback rather than forcing simple codecs to carry this complex resource lifecycle.
 
-Đặc biệt với `executeBatch()`, không được giải phóng `Array` quá sớm nếu driver còn đọc bộ tham số vào thời điểm thực thi. Hãy kiểm tra tài liệu và thử nghiệm driver cụ thể. Nếu DBMS không có ARRAY, chuyển sang bảng quan hệ `event_tags(event_id, tag)` là thay đổi **mô hình dữ liệu**, không chỉ thay một dòng `setArray()`.
+Especially with `executeBatch()`, do not free `Array` too early if the driver reads parameter sets at execution time. Consult the documentation and test on the specific driver. If a DBMS lacks ARRAY support, moving to a relational child table `event_tags(event_id, tag)` is a **data-model change**, not just swapping one `setArray()` line.
 
-Các kiểu `SQLXML`, `Blob`, `Clob` cũng có vòng đời tài nguyên riêng với `free()`; cần đọc/ghi hoàn tất trước khi giải phóng. Tầng codec hoặc adapter có thể chịu trách nhiệm cleanup nhưng phải bảo đảm lỗi cleanup không che mất lỗi đọc/ghi chính.
+`SQLXML`, `Blob`, and `Clob` also have their own lifecycles with `free()`; finish reading or writing before freeing them. The codec or adapter layer can handle cleanup, provided cleanup errors never mask primary read/write failures.
 
-## 10. Cô lập cách chuyển đổi không có nghĩa cô lập toàn bộ SQL dialect
+## 10. Isolating Value Conversion Does Not Isolate All SQL Dialects
 
-Codec giải quyết cách bind và đọc **một giá trị**. Nó không thay thế mọi khác biệt giữa các nhà cung cấp:
+A codec solves binding and reading **a single value**. It does not eliminate every vendor difference:
 
-- **DDL:** PostgreSQL `JSONB`, dạng văn bản `VARCHAR`, UUID hay ARRAY là các kiểu cột khác nhau; chuyển đổi có thể cần migration dữ liệu.
-- **Truy vấn:** toán tử JSON, phép tìm trong mảng, hàm xử lý thời gian hoặc phép lọc trên dữ liệu không gian có thể có cú pháp riêng.
-- **Index và hiệu năng:** JSONB có thể được index hoặc tìm kiếm khác với chuỗi JSON; thay cách lưu có thể làm một truy vấn vốn chạy trong database phải tải về Java.
-- **Generated keys:** một số DBMS có cú pháp `RETURNING` riêng; JDBC có `getGeneratedKeys()` nhưng mức hỗ trợ và hành vi có thể khác.
-- **Ràng buộc:** cột kiểu JSON đặc thù có thể kiểm tra cú pháp tại DBMS; cột văn bản thì không tự có cùng bảo đảm.
+- **DDL:** PostgreSQL `JSONB`, text `VARCHAR`, UUID, and ARRAY are distinct column types; switching may require data migrations.
+- **Queries:** JSON operators, array containment checks, temporal functions, or spatial filters have vendor-specific syntax.
+- **Indexes and performance:** JSONB can be indexed and queried differently from text JSON; changing storage can force queries that ran inside the DB to pull data into Java.
+- **Generated keys:** some DBMSs use proprietary `RETURNING` clauses; JDBC offers `getGeneratedKeys()`, though support and behavior vary.
+- **Constraints:** native JSON columns can enforce syntax at the DBMS; plain text columns do not automatically provide that guarantee.
 
-Khi cần hỗ trợ nhiều DBMS, có thể tách thêm thành phần `SqlDialect` ở infrastructure để chọn các câu SQL phù hợp. `JdbcValueCodec` chỉ chuyển giá trị; `SqlDialect` cung cấp SQL đặc thù; service quyết định transaction. Tách rõ trách nhiệm giúp dễ sửa hơn một codec vừa chọn `JOIN`, vừa mở connection, vừa commit, vừa bind dữ liệu.
+When supporting multiple DBMSs, you can extract a `SqlDialect` component in infrastructure to select appropriate SQL statements. `JdbcValueCodec` only converts values; `SqlDialect` supplies vendor SQL; the service decides transaction boundaries. Clear separation of responsibilities is far easier to maintain than a codec that chooses `JOIN`s, opens connections, commits, and binds parameters all at once.
 
-## 11. Xử lý lỗi đúng ranh giới và kiểm thử hợp đồng
+## 11. Boundary Error Handling and Contract Testing
 
-Khi dữ liệu/driver không đúng hợp đồng, adapter nên ném `SQLException` rõ ràng thay vì trả giá trị mặc định. `TextUuidCodec` chuyển lỗi parse thành `SQLDataException` có `cause`; `PostgresJsonbCodec` báo kiểu đọc bất ngờ để phát hiện khác biệt driver/schema. Nếu driver không hỗ trợ API như `getObject(index, UUID.class)` hoặc `createArrayOf()`, có thể nhận `SQLFeatureNotSupportedException` hay `SQLException` khác; không nên retry liên tục mà phải xem xét adapter hoặc lược đồ.
+When data or driver behavior violates the contract, adapters should throw a clear `SQLException` instead of returning default values. `TextUuidCodec` translates parse errors into `SQLDataException` with `cause`; `PostgresJsonbCodec` rejects unexpected types to expose driver/schema drift. If a driver does not support an API such as `getObject(index, UUID.class)` or `createArrayOf()`, it may throw `SQLFeatureNotSupportedException` or another `SQLException`; avoid blindly retrying and instead review the adapter or schema.
 
-Lỗi query timeout, deadlock hoặc mất kết nối cần được xử lý ở **tầng sở hữu transaction**. Khi một nghiệp vụ ghi nhiều hàng gặp lỗi, service phải rollback nếu cần nguyên tử; nếu rollback thất bại, giữ ngoại lệ gốc và đính kèm lỗi cleanup bằng `addSuppressed()`. Codec không tự commit hoặc retry một bước của nghiệp vụ. Không ghi nguyên văn JSON có token hay dữ liệu cá nhân vào log.
+Query timeouts, deadlocks, or lost connections must be handled at the **transaction-owning layer**. When a multi-row write fails, the service must roll back if atomicity is required; if rollback fails, preserve the original exception and attach cleanup errors via `addSuppressed()`. A codec never commits or retries a business step. Never log raw JSON containing tokens or personal data.
 
-Unit test có thể kiểm tra repository gọi `bind()` và `read()` ở đúng chỉ số. Nhưng mock `PreparedStatement`/`ResultSet` **không thể chứng minh** PostgreSQL chấp nhận `PGobject` và driver đọc lại đúng lớp. Hãy chạy integration test trên đúng driver, DBMS và migration:
+Unit tests can verify that a repository invokes `bind()` and `read()` at the right indices. However, mocking `PreparedStatement`/`ResultSet` **cannot prove** PostgreSQL accepts `PGobject` or that the driver reads back the expected class. Run integration tests against the actual driver, DBMS, and migrations:
 
-| Trường hợp | `JsonTextCodec` / `VARCHAR` | `PostgresJsonbCodec` / `JSONB` |
+| Scenario | `JsonTextCodec` / `VARCHAR` | `PostgresJsonbCodec` / `JSONB` |
 | --- | --- | --- |
-| Ghi/đọc `{"active":true}` | Đọc lại nội dung văn bản. | Đọc lại JSONB, so sánh theo ngữ nghĩa JSON. |
+| Write/read `{"active":true}` | Reads text content back. | Reads JSONB back; compare by JSON semantics. |
 | Java `null` | SQL `NULL`. | SQL `NULL`. |
-| Chuỗi `"null"` | Văn bản `null`. | JSON null, khác SQL `NULL`. |
-| JSON không hợp lệ | Có thể được lưu nếu không có validator riêng. | DBMS phải từ chối cú pháp sai. |
-| Khác thứ tự khóa/whitespace | Có thể giữ nguyên cách viết. | Không giả định giữ nguyên từng ký tự. |
-| Schema đổi sai kiểu | Test schema hoặc câu lệnh phát hiện sai khác. | Codec/test phải báo lỗi rõ ràng. |
-| Nâng cấp JDBC driver | Kiểm tra setter/getter và giới hạn cột. | Kiểm tra cách bind và lớp `PGobject` được trả về. |
-| Nhiều hàng batch | Kiểm tra binding đủ tham số, kể cả SQL `NULL`. | Kiểm tra tạo đối tượng mới và dữ liệu của từng hàng. |
+| String `"null"` | Text `null`. | JSON null, distinct from SQL `NULL`. |
+| Invalid JSON | May be stored if no external validator exists. | DBMS must reject malformed syntax. |
+| Different key order/whitespace | Likely preserves original formatting. | Do not assume byte-for-byte preservation. |
+| Schema drifts to wrong type | Schema test or statement surfaces mismatch. | Codec/test must fail loudly. |
+| JDBC driver upgrade | Check setters/getters and column limits. | Verify binding behavior and returned `PGobject` class. |
+| Multi-row batching | Verify every parameter is bound, including SQL `NULL`. | Verify new object creation and per-row values. |
 
-Với JSONB, nếu đã có bộ parse JSON thì nên so sánh **cây JSON**, không so sánh từng byte. Với UUID/ARRAY cần test thêm `NULL`, kiểu phần tử, thứ tự, dữ liệu sai và vòng đời `free()`. Khi nâng cấp driver hoặc chuyển DBMS, chạy lại bộ integration test để phát hiện lỗi chuyển đổi mới.
+With JSONB, if you have a JSON parser available, compare **parsed JSON trees** rather than raw bytes. For UUID/ARRAY, also test `NULL`, element types, ordering, invalid inputs, and `free()` lifecycles. Whenever upgrading drivers or switching DBMSs, re-run the integration test suite to catch new conversion discrepancies.
 
-## 12. Sai lầm thường gặp và checklist triển khai
+## 12. Common Pitfalls and Implementation Checklist
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Import `PGobject` khắp domain và service. | Khóa nghiệp vụ vào pgJDBC. | Giới hạn phụ thuộc trong adapter. |
-| Coi mọi `Types.OTHER` là JSONB. | Đọc nhầm UUID, enum và kiểu riêng khác. | Kiểm tra schema và driver cụ thể. |
-| Dùng `setString()` cho mọi kiểu JSON. | Sai kiểu hoặc ép kiểu ngoài ý muốn. | Codec phù hợp từng kiểu cột. |
-| Bỏ qua `bind()` khi Java `null`. | Thiếu binding hoặc rò rỉ tham số batch trước. | Luôn gán `setNull()` đúng SQL type. |
-| Coi JSON null và SQL `NULL` giống nhau. | Sai dữ liệu lưu và truy vấn. | Có hợp đồng null riêng. |
-| Tái sử dụng `PGobject` mutable qua các hàng. | Rủi ro sai giá trị giữa batch. | Tạo đối tượng mới mỗi lần bind. |
-| Nuốt lỗi parse JSON rồi trả `{}`. | Che dữ liệu hỏng. | Giữ lỗi có nguyên nhân. |
-| Chỉ thay codec khi đổi DBMS. | SQL, DDL, index chưa tương thích. | Quản lý SQL dialect và migration đồng bộ. |
-| Cho codec tự commit hoặc retry. | Phá transaction của cả nghiệp vụ. | Để service sở hữu transaction. |
-| Tự động fallback khi driver không hỗ trợ. | Đổi ngữ nghĩa dữ liệu âm thầm. | Fail fast hoặc lựa chọn rõ ràng có kiểm thử. |
+| Importing `PGobject` across domain and services. | Locks business logic to pgJDBC. | Confine driver dependencies to adapters. |
+| Treating every `Types.OTHER` as JSONB. | Misreads UUIDs, enums, and other custom types. | Inspect the concrete schema and driver. |
+| Using `setString()` for all JSON types. | Type errors or unintended implicit casts. | Use a codec tailored to each column type. |
+| Skipping `bind()` when Java value is `null`. | Missing parameter binding or leaking prior batch parameters. | Always call `setNull()` with the right SQL type. |
+| Conflating JSON null with SQL `NULL`. | Corrupted stored data and broken queries. | Enforce an explicit null contract. |
+| Reusing mutable `PGobject` across rows. | Risk of corrupting values across batches. | Instantiate a fresh object per bind. |
+| Swallowing JSON parse errors and returning `{}`. | Masks corrupted data. | Preserve errors with root causes. |
+| Swapping only the codec when changing DBMSs. | Incompatible SQL, DDL, and indexes. | Coordinate SQL dialects and migrations together. |
+| Letting a codec commit or retry. | Breaks business transaction boundaries. | Keep transaction ownership in services. |
+| Silently falling back when driver lacks support. | Silently alters data semantics. | Fail fast or choose an explicit, tested alternative. |
 
-Quy trình khi thêm một kiểu SQL nâng cao:
+Workflow when introducing an advanced SQL type:
 
-1. Xác định kiểu domain và **ý nghĩa `null`**.
-2. Kiểm tra cột SQL, ràng buộc, default, phiên bản DBMS/driver.
-3. Xây interface bind/read nhỏ, không rò rỉ lớp riêng của nhà cung cấp.
-4. Viết adapter theo kiểu lưu trữ và chọn **tường minh** tại composition root.
-5. Giữ `Connection` và transaction tại service; repository chỉ gọi codec.
-6. Test dữ liệu bình thường, `NULL`, giá trị sai, batch và trường hợp schema drift.
-7. Chạy lại integration test và đo hiệu năng khi đổi driver, DBMS hoặc DDL.
+1. Define the domain type and **`null` semantics**.
+2. Inspect the SQL column, constraints, defaults, and DBMS/driver versions.
+3. Define a small bind/read interface without leaking vendor-specific classes.
+4. Implement storage-specific adapters and wire them **explicitly** at the composition root.
+5. Keep `Connection` and transactions in the service; repositories only invoke the codec.
+6. Test normal values, `NULL`, invalid inputs, batches, and schema drift.
+7. Re-run integration tests and benchmark whenever changing drivers, DBMSs, or DDL.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Trong JDBC, **codec/adapter** cô lập cách một kiểu SQL nâng cao được chuyển đổi giữa Java và database. Domain giữ giá trị nghiệp vụ; repository sử dụng `Connection`, `PreparedStatement` và `ResultSet` qua `JdbcValueCodec<T>`; adapter mới biết `setObject()`, `setNull()`, `PGobject` hoặc kiểu dữ liệu riêng của driver. Khả năng thay đổi codec không làm JSONB, JSON dạng văn bản, UUID hay ARRAY trở thành các kiểu lưu trữ tương đương. Một giải pháp đúng cần **hợp đồng schema rõ ràng, lựa chọn adapter có chủ đích, quản lý transaction độc lập và integration test trên driver/DBMS thực tế**.
+In JDBC, a **codec/adapter** isolates how an advanced SQL type is converted between Java and the database. The domain holds business values; the repository uses `Connection`, `PreparedStatement`, and `ResultSet` through `JdbcValueCodec<T>`; only the adapter knows about `setObject()`, `setNull()`, `PGobject`, or driver-specific types. Being able to swap codecs does not make JSONB, text JSON, UUID, and ARRAY equivalent storage types. A sound solution requires **explicit schema contracts, deliberate adapter selection, independent transaction management, and integration tests against the real driver and DBMS**.

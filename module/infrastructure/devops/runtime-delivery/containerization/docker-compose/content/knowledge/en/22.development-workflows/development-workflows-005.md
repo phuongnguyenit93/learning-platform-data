@@ -1,51 +1,51 @@
-# Loại trừ thư mục phụ thuộc, tệp sinh và dữ liệu nhạy cảm khỏi theo dõi
+# Excluding Dependency Directories, Generated Files, and Sensitive Data from Watching
 
-Trong chương **Quy trình phát triển** của module **DEVOPS_DOCKER_COMPOSE**, một vòng lặp phát triển hiệu quả thường có dạng: sửa mã trên host, Docker Compose nhận biết thay đổi, đồng bộ mã nguồn vào container hoặc rebuild/restart đúng service, sau đó lập trình viên kiểm tra kết quả. Tính năng **Compose Develop Watch** hỗ trợ workflow này qua khai báo `develop.watch` và lệnh `docker compose watch` hoặc `docker compose up --watch` ở những phiên bản CLI có hỗ trợ.
+In the **Development Workflows** chapter of module **DEVOPS_DOCKER_COMPOSE**, an effective development loop typically looks like: edit code on the host, Docker Compose detects the change, syncs source into the container or rebuilds/restarts the right service, and the developer verifies the result. **Compose Develop Watch** supports this workflow via `develop.watch` declarations and `docker compose watch` or `docker compose up --watch` on supported CLI versions.
 
-Nhưng **không phải tệp nào trong dự án cũng nên được theo dõi hoặc đồng bộ**. Thư mục phụ thuộc `node_modules` có thể chứa hàng chục nghìn file và binary theo hệ điều hành; `dist`, `coverage`, `tmp` và log là các tệp sinh ra; `.env`, khóa riêng tư và thư mục `secrets` có thể chứa thông tin nhạy cảm. Nếu coi tất cả chúng như mã nguồn, watcher có thể tạo vòng lặp đồng bộ, làm tăng tải CPU/I/O, đẩy file không tương thích vào container và vô tình đưa bí mật vào filesystem nơi không nên có.
+However, **not every file in a project should be watched or synced**. Dependency folders like `node_modules` can contain tens of thousands of files and OS-specific binaries; `dist`, `coverage`, `tmp`, and logs are generated artifacts; `.env`, private keys, and `secrets` directories can contain sensitive information. Treating all of them like source code can cause watcher sync loops, spike CPU/IO load, push incompatible files into containers, and inadvertently place secrets onto filesystems where they do not belong.
 
-Trọng tâm của bài là sử dụng **`develop.watch.ignore`** để loại trừ đúng những đường dẫn đó, đồng thời hiểu vì sao **`.gitignore`, `.dockerignore` và danh sách ignore của Compose Watch là ba lớp khác nhau**. Bạn sẽ dựng một stack thực hành Node.js + Redis có network, volume, environment và healthcheck, quan sát khi sửa file được theo dõi và khi sửa file bị bỏ qua, rồi xây dựng checklist an toàn cho máy cá nhân và CI.
+This lesson focuses on using **`develop.watch.ignore`** to exclude those paths accurately, while understanding why **`.gitignore`, `.dockerignore`, and Compose Watch's ignore list are three distinct layers**. You will build a hands-on Node.js + Redis stack with networks, volumes, environment variables, and healthchecks, observe edits to watched vs. ignored files, and build a safety checklist for local machines and CI.
 
-## 1. "Theo dõi" ở đây nghĩa là gì?
+## 1. What Does "Tracking / Watching" Mean Here?
 
-Trong một repository phát triển, từ “theo dõi” có ít nhất ba nghĩa dễ nhầm:
+In a development repository, "tracking/watching" has at least three easily confused meanings:
 
-1. **Compose Watch:** quan sát thay đổi của file trên host để thực hiện hành động như đồng bộ file, restart hoặc rebuild container.
-2. **Git tracking:** quyết định file nào được đưa vào lịch sử phiên bản qua `git add`/`commit`.
-3. **Docker build context:** quyết định file nào được gửi vào bộ build và có thể dùng bởi các chỉ thị như `COPY` trong Dockerfile.
+1. **Compose Watch:** monitors host file changes to perform actions like syncing files, restarting, or rebuilding containers.
+2. **Git tracking:** decides which files enter version history via `git add`/`commit`.
+3. **Docker build context:** decides which files are sent to the builder and available to instructions like `COPY` in a Dockerfile.
 
-Ba cơ chế phục vụ các bước khác nhau của quy trình, nên **không có một file ignore duy nhất bảo vệ mọi bước**.
+Because these three mechanisms serve different pipeline stages, **no single ignore file protects every stage**.
 
-| Cơ chế | Vị trí cấu hình | Chặn điều gì? | Không tự chặn điều gì? |
+| Mechanism | Configuration Location | What Does It Block? | What Does It Not Automatically Block? |
 |---|---|---|---|
-| **Compose Watch** | `develop.watch[].ignore` dưới service | File/đường dẫn bị loại khỏi hành động theo dõi **của rule đó**. | Git commit, Docker build context, bind mount được khai báo riêng, file do app chủ động đọc. |
-| **Git** | `.gitignore` và index Git | File **chưa được track** bị bỏ qua khi Git xét file mới. | File đã được Git track từ trước; watch sync và build context. |
-| **Docker build** | `.dockerignore` trong build context (hoặc cơ chế ignore tương ứng) | File bị loại khỏi dữ liệu gửi vào builder theo quy tắc build. | File đã được Git track, Compose Watch và bind mount runtime. |
-| **Filesystem permission / secrets** | Quyền, secret store, `secrets:` của Compose | Giới hạn hoặc điều phối quyền truy cập dữ liệu nhạy cảm. | Không thay thế việc kiểm tra file có bị đưa vào image, log hay Git từ đường khác hay không. |
+| **Compose Watch** | `develop.watch[].ignore` under a service | Files/paths excluded from watch actions **for that rule**. | Git commits, Docker build context, separately declared bind mounts, files read explicitly by the app. |
+| **Git** | `.gitignore` and Git index | **Untracked** files skipped when Git considers new files. | Files already tracked by Git; watch sync and build context. |
+| **Docker build** | `.dockerignore` in the build context (or equivalent ignore mechanism) | Files excluded from data sent to the builder per build rules. | Files already tracked by Git, Compose Watch, and runtime bind mounts. |
+| **Filesystem permissions / secrets** | Permissions, secret stores, Compose `secrets:` | Restricts or coordinates access to sensitive data. | Does not replace verifying whether files leaked into images, logs, or Git through other paths. |
 
-**Ví dụ:** Thêm `api/node_modules/` vào `.gitignore` giúp Git không gợi ý commit thư mục này nếu nó chưa được track. Nhưng rule Compose Watch `path: ./api` vẫn có thể theo dõi nó **nếu không có cấu hình loại trừ phù hợp**. Và Docker build có thể vẫn gửi thư mục đó vào context nếu `.dockerignore` không loại bỏ.
+**Example:** Adding `api/node_modules/` to `.gitignore` prevents Git from suggesting commits for that directory if untracked. Yet a Compose Watch rule with `path: ./api` can still watch it **unless configured with proper exclusions**. And Docker builds can still ship that folder into the build context unless `.dockerignore` excludes it.
 
-### Tại sao một thư mục phải được loại trừ ở nhiều lớp?
+### Why Must a Directory Be Excluded at Multiple Layers?
 
 ```mermaid
 flowchart TB
-    HOST["api/ trên máy phát triển"]
+    HOST["api/ on development machine"]
     HOST --> G["Git: .gitignore"]
     HOST --> B["Docker build: .dockerignore"]
     HOST --> W["Compose Develop Watch: ignore"]
-    G --> HIST["Lịch sử source code / commit"]
+    G --> HIST["Source code / commit history"]
     B --> IMG["Build context → image"]
-    W --> ACT["Sự kiện sync / restart / rebuild"]
-    X["node_modules, dist, logs, .env, secrets"] -.->|"Cần chính sách riêng ở từng lớp"| G
-    X -.->|"Cần chính sách riêng ở từng lớp"| B
-    X -.->|"Cần chính sách riêng ở từng lớp"| W
+    W --> ACT["sync / restart / rebuild events"]
+    X["node_modules, dist, logs, .env, secrets"] -.->|"Needs explicit policy at each layer"| G
+    X -.->|"Needs explicit policy at each layer"| B
+    X -.->|"Needs explicit policy at each layer"| W
 ```
 
-Sơ đồ chỉ mô tả các lớp kiểm soát. **Ignore không phải cơ chế an toàn tuyệt đối**: ứng dụng vẫn có thể đọc secret từ file mà bạn cố ý mount; một script có thể copy secret ra thư mục được theo dõi; và file đã được commit có thể vẫn nằm trong lịch sử Git. Cần kiểm tra cả quyền truy cập, nơi lưu bí mật và hành vi của pipeline.
+This diagram illustrates control layers only. **Ignore rules are not an absolute security boundary**: an application can still read secrets from a file you intentionally mounted; a script can copy secrets into a watched directory; and previously committed files can persist in Git history. You must inspect access permissions, secret storage locations, and pipeline behavior as well.
 
-## 2. Cấu trúc một rule Compose Watch
+## 2. Structure of a Compose Watch Rule
 
-Ví dụ tập trung vào mã nguồn Node.js:
+Example focused on Node.js source code:
 
 ```yaml
 services:
@@ -67,18 +67,18 @@ services:
             - "*.log"
 ```
 
-Giải thích từng phần:
+Breakdown of each part:
 
-- `develop.watch` là danh sách các **rule theo dõi** của service `api`.
-- `action: sync` yêu cầu đồng bộ những thay đổi phù hợp từ đường dẫn host sang target trong container.
-- `path: ./api` là **đường dẫn nguồn trên host** được theo dõi; không phải một đường dẫn bên trong container.
-- `target: /app` là **đường dẫn đích trong filesystem container** cho hành động sync.
-- `ignore` liệt kê file/thư mục **không nên được đồng bộ theo rule này**.
-- Một rule `action: rebuild` theo dõi thay đổi Dockerfile hoặc file khai báo dependencies để build lại image/container thay vì chỉ copy file.
+- `develop.watch` is the list of **watch rules** for the `api` service.
+- `action: sync` requests syncing matching changes from the host path to the target inside the container.
+- `path: ./api` is the **watched host source path**; not a path inside the container.
+- `target: /app` is the **destination path in the container filesystem** for the sync action.
+- `ignore` lists files/directories that **should not be synced by this rule**.
+- A separate `action: rebuild` rule watches changes to the Dockerfile or dependency manifest to rebuild the image/container instead of merely copying files.
 
-### Ignore được hiểu tương đối với path của từng rule
+### `ignore` Is Evaluated Relative to Each Rule's `path`
 
-Đây là chi tiết quan trọng nhất. Với:
+This is the most crucial detail. Given:
 
 ```yaml
 path: ./api
@@ -88,78 +88,78 @@ ignore:
   - .env
 ```
 
-`node_modules/` nghĩa là thư mục tương ứng **bên dưới `./api`**, ví dụ `./api/node_modules`, chứ không phải `./node_modules` ở cấp gốc repository. Nếu đổi rule thành `path: ./api/src` thì các mẫu ignore lại được xét **tương đối với `./api/src`**. Một thư mục `api/node_modules` nằm ngoài `api/src` sẽ không nằm trong phạm vi theo dõi ngay từ đầu.
+`node_modules/` means the directory **beneath `./api`**, i.e., `./api/node_modules`, not `./node_modules` at the repository root. If you change the rule to `path: ./api/src`, the ignore patterns are evaluated **relative to `./api/src`**. An `api/node_modules` folder sitting outside `api/src` isn't within watch scope to begin with.
 
-Các pattern ignore dùng ngữ nghĩa tương tự cú pháp `.dockerignore`; dấu `/` ở cuối làm rõ ý định loại trừ thư mục. Với file nằm sâu nhiều cấp, có thể dùng glob phù hợp như `**/*.log` hoặc `**/*.pem`, nhưng cần kiểm tra cách CLI đang dùng diễn giải pattern, đặc biệt khi dùng ký tự đại diện. Không nên dựa vào một pattern mơ hồ để bảo vệ toàn bộ secret.
+Ignore patterns use semantics similar to `.dockerignore` syntax; trailing `/` clarifies directory exclusions. For deeply nested files, globs like `**/*.log` or `**/*.pem` can work, though you should test how your CLI version interprets patterns, especially wildcards. Never rely on a vague pattern to guard all secrets.
 
-**Một rule ignore chỉ áp dụng cho rule đó.** Nếu service có rule khác theo dõi `./api` hoặc một thư mục cha, cần kiểm tra riêng danh sách ignore của rule thứ hai. Đừng cho rằng loại trừ một nơi sẽ tự động loại trừ mọi hành động `rebuild`/`sync` khác.
+**An `ignore` list applies only to that rule.** If the service has another rule watching `./api` or a parent directory, check the second rule's ignore list separately. Do not assume excluding something in one rule automatically excludes it from other `rebuild`/`sync` actions.
 
-## 3. Những loại file nên loại trừ và những loại file cần giữ
+## 3. File Types to Exclude vs. Files to Keep
 
-### 3.1. Thư mục dependencies được cài cục bộ
+### 3.1. Locally Installed Dependency Directories
 
-Ví dụ thường gặp:
+Common examples:
 
 - Node.js: `node_modules/`.
 - Python: `.venv/`, `venv/`, `__pycache__/`.
-- Java/Gradle: `.gradle/`, `build/` (cần phân biệt cache và artifact build).
-- Java/Maven: `target/` chứa kết quả build.
-- Frontend: cache của bundler và package manager như `.next/cache/` hoặc `.cache/`.
+- Java/Gradle: `.gradle/`, `build/` (distinguish caches from build artifacts).
+- Java/Maven: `target/` containing build outputs.
+- Frontend: bundler and package manager caches like `.next/cache/` or `.cache/`.
 
-Lý do loại trừ:
+Reasons to exclude:
 
-1. **Rất nhiều file:** một thao tác `npm install` có thể phát sinh hàng nghìn sự kiện filesystem.
-2. **Khác nền tảng:** dependency chứa native binary trên macOS/Windows có thể không tương thích Linux trong container.
-3. **Tạo vòng lặp:** container hoặc công cụ build ghi lại output, watcher thấy thay đổi rồi sync/restart liên tục.
-4. **Không phải source cần commit:** dependencies nên được tái tạo từ manifest và lockfile trong workflow được quản lý.
+1. **Massive file counts:** a single `npm install` can generate thousands of filesystem events.
+2. **Cross-platform differences:** dependencies with native binaries built on macOS/Windows may be incompatible with Linux inside the container.
+3. **Sync loops:** containers or build tools write outputs, the watcher sees changes, and sync/restart loops continuously.
+4. **Not source to commit:** dependencies should be recreated cleanly from manifests and lockfiles in managed workflows.
 
-**Không loại trừ nhầm manifest và lockfile.** Với Node.js, `package.json` và `package-lock.json` thường cần theo dõi bằng Git và đưa vào build context để cài dependencies tái tạo được. Chúng có thể cần một **rule rebuild riêng** khi thay đổi, không đồng nghĩa được bỏ hoàn toàn khỏi cơ chế build.
+**Do not accidentally exclude manifests and lockfiles.** For Node.js, `package.json` and `package-lock.json` usually should be tracked in Git and included in the build context for reproducible dependency installs. They may need a dedicated **rebuild rule** when edited, rather than being stripped from the build process altogether.
 
-### 3.2. Tệp sinh ra từ build/test/runtime
+### 3.2. Build/Test/Runtime Generated Files
 
-Ví dụ: `dist/`, `coverage/`, `tmp/`, `logs/`, `*.log`, `*.tsbuildinfo`, `.cache/`, report test hoặc file tạm của editor.
+Examples: `dist/`, `coverage/`, `tmp/`, `logs/`, `*.log`, `*.tsbuildinfo`, `.cache/`, test reports, or editor temp files.
 
-Nhiều artifact có thể tạo ra liên tục và không liên quan tới thay đổi source cần đồng bộ. Nếu watcher theo dõi chúng, mỗi lần chạy test hoặc build có thể kích hoạt rebuild/refresh không cần thiết.
+Many artifacts are regenerated constantly and are unrelated to source edits that need syncing. If the watcher tracks them, every test run or build can trigger unnecessary rebuilds or refreshes.
 
-**Phải xét vai trò thật của artifact:** nếu ứng dụng **chạy trực tiếp từ `dist`**, việc bỏ qua `dist` mà không có rule build tương ứng sẽ khiến container dùng bản cũ. Lúc đó nên thiết kế `source change → rebuild application` hoặc pipeline build rõ ràng, thay vì chỉ thêm `dist/` vào ignore rồi hy vọng app tự cập nhật.
+**Consider the artifact's actual role:** if the app **runs directly out of `dist`**, ignoring `dist` without a corresponding build rule will leave the container running stale code. In that case, design a `source change → rebuild application` flow or explicit build pipeline rather than ignoring `dist/` and hoping the app updates itself.
 
-### 3.3. Dữ liệu nhạy cảm
+### 3.3. Sensitive Data
 
-Các ví dụ phổ biến:
+Common examples:
 
-- `.env`, `.env.local`, `.env.production` chứa mật khẩu/token.
-- `secrets/` hoặc file `credentials.json`, `*.pem`, `*.key`.
-- Private key, chứng chỉ chưa được phép chia sẻ, kubeconfig, cloud credential.
-- File cấu hình có chứa connection string với password, session dump hay data export thực.
+- `.env`, `.env.local`, `.env.production` containing passwords/tokens.
+- `secrets/` or files like `credentials.json`, `*.pem`, `*.key`.
+- Private keys, unshared certificates, kubeconfigs, cloud credentials.
+- Config files holding connection strings with passwords, session dumps, or real data exports.
 
-Cần **vừa loại khỏi Watch, vừa khỏi build context và Git**, đồng thời bảo vệ bằng permission, secret store/`secrets:` và tránh lộ qua log. Đặc biệt, một ignore pattern không tự mã hóa bí mật và không xóa bản copy đã bị đưa vào image, container hoặc Git từ trước.
+Exclude them **from Watch, build context, AND Git**, while protecting them via permissions, secret stores/`secrets:`, and log hygiene. Specifically, an ignore pattern neither encrypts secrets nor removes copies already pushed into images, containers, or Git history.
 
-### 3.4. Bảng quyết định
+### 3.4. Decision Table
 
-| Đường dẫn ví dụ | Compose Watch | Git | Docker build context |
+| Example Path | Compose Watch | Git | Docker Build Context |
 |---|---|---|---|
-| `api/server.js` | **Theo dõi** để sync/restart khi sửa source. | Track. | Đưa vào image. |
-| `api/package.json` | **Rebuild** nếu thay manifest; không chỉ sync. | Track. | Đưa vào image. |
-| `api/package-lock.json` nếu dự án có | Thường rebuild khi thay lockfile. | Track. | Đưa vào image để cài đúng phiên bản. |
-| `api/node_modules/` | Ignore. | Ignore nếu chưa track. | Ignore, cài trong image khi cần. |
-| `api/dist/` của workflow chạy source | Ignore nếu không phải runtime input. | Thường ignore. | Thường ignore; điều chỉnh nếu image cần dist. |
+| `api/server.js` | **Watch** to sync/restart on source edits. | Track. | Include in image. |
+| `api/package.json` | **Rebuild** when manifest changes; don't just sync. | Track. | Include in image. |
+| `api/package-lock.json` (if present) | Usually rebuild when lockfile changes. | Track. | Include in image for exact versions. |
+| `api/node_modules/` | Ignore. | Ignore if untracked. | Ignore; install in image when needed. |
+| `api/dist/` in source-run workflows | Ignore if not a runtime input. | Usually ignore. | Usually ignore; adjust if image requires dist. |
 | `api/coverage/`, `api/logs/` | Ignore. | Ignore. | Ignore. |
-| `api/.env`, `api/secrets/` | Ignore. | Ignore; giữ secret ngoài Git. | Ignore; không COPY bí mật vào image. |
-| `api/.env.example` không có secret | Có thể không cần sync. | **Track** làm mẫu cấu hình. | Tùy image, thường không cần COPY. |
-| `api/Dockerfile` | Trigger **rebuild**, không sync vào `/app`. | Track. | Dùng làm chỉ dẫn build. |
+| `api/.env`, `api/secrets/` | Ignore. | Ignore; keep secrets out of Git. | Ignore; never COPY secrets into image. |
+| `api/.env.example` without secrets | Usually no sync needed. | **Track** as config template. | Depends on image; usually no COPY needed. |
+| `api/Dockerfile` | Trigger **rebuild**, do not sync into `/app`. | Track. | Used as build instructions. |
 
-## 4. Lab chạy được: Compose Watch cho Node.js + Redis
+## 4. Working Lab: Compose Watch for Node.js + Redis
 
-Ta dựng một project nhỏ có:
+Let us build a small project containing:
 
-- **`api`**: HTTP server Node.js, mã nguồn nằm trong `api/server.js` trên host. Compose Watch đồng bộ mã, restart API khi sửa source và rebuild khi thay Dockerfile/package manifest.
-- **`cache`**: Redis có healthcheck `PING` và named volume `redis_data`. Dữ liệu của nó không nằm trong cây source được theo dõi.
-- **`inspector`**: container tùy chọn để kiểm tra kết nối Redis theo tên service khi bật profile `debug`.
-- **`app_net`**: network chung; host chỉ publish HTTP của API trên loopback.
+- **`api`**: Node.js HTTP server with source in `api/server.js` on the host. Compose Watch syncs code, restarts the API on source edits, and rebuilds when the Dockerfile or package manifest changes.
+- **`cache`**: Redis with a `PING` healthcheck and named volume `redis_data`. Its data sits outside the watched source tree.
+- **`inspector`**: optional container to test Redis connectivity by service name when the `debug` profile is enabled.
+- **`app_net`**: shared network; the host only publishes the API HTTP port on loopback.
 
-Lab dùng Node core modules, **không cài package ngoài**, để làm rõ sự khác biệt giữa mã nguồn cần watch và thư mục dependencies giả định của dự án thực. Phần mở rộng sau sẽ bàn cách làm khi có `npm ci` hoặc build pipeline thực.
+The lab uses Node core modules with **no external packages installed** to highlight the boundary between watched source code and hypothetical dependency directories in real projects. Later sections cover workflows using `npm ci` or real build pipelines.
 
-### 4.1. Tạo cấu trúc thư mục
+### 4.1. Create the Directory Structure
 
 ```text
 compose-watch-lab/
@@ -172,9 +172,9 @@ compose-watch-lab/
     └── server.js
 ```
 
-Các thư mục như `api/node_modules`, `api/dist`, `api/coverage` hoặc `api/.env` **không bắt buộc tồn tại** để chạy lab. Bạn có thể tạo file/directory giả an toàn ở bước kiểm chứng ignore, nhưng **không tạo secret thật** chỉ để thực hành.
+Directories like `api/node_modules`, `api/dist`, `api/coverage`, or `api/.env` **do not need to exist** to run the lab. You can create harmless dummy files/directories when verifying ignore rules, but **never create real secrets** just for practice.
 
-File `api/package.json`:
+`api/package.json`:
 
 ```json
 {
@@ -188,13 +188,13 @@ File `api/package.json`:
 }
 ```
 
-File `api/server.js`:
+`api/server.js`:
 
 ```javascript
 const http = require("node:http");
 
 const port = Number(process.env.PORT || "3000");
-const message = "Phiên bản A";
+const message = "Version A";
 
 const server = http.createServer((request, response) => {
   if (request.url === "/health") {
@@ -220,9 +220,9 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Bạn sẽ sửa chuỗi `"Phiên bản A"` thành `"Phiên bản B"` ở phần thực hành; không sửa build image trực tiếp. Endpoint `/health` giúp Compose healthcheck nhận biết Node đang trả HTTP.
+You will change `"Version A"` to `"Version B"` in the hands-on step without manually editing the built image. The `/health` endpoint lets the Compose healthcheck confirm Node is serving HTTP.
 
-File `api/Dockerfile`:
+`api/Dockerfile`:
 
 ```dockerfile
 FROM node:22-alpine
@@ -237,13 +237,13 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-Ở đây target `/app` được cấp quyền ghi cho user `node`, để hành động sync của Compose Watch có thể tạo/cập nhật file dưới target. Watch cần quyền truy cập và các tiện ích filesystem thích hợp trong image; nếu chuyển sang image cực kỳ tối giản hoặc chạy user không có quyền ghi, sync có thể thất bại dù YAML hợp lệ.
+Here, target `/app` is granted write permission for user `node` so Compose Watch `sync` can create/update files beneath it. Watch needs suitable access permissions and filesystem utilities in the image; switching to an ultra-minimal image or a user lacking write permissions can break syncing even when YAML is valid.
 
-Không cần `npm install` vì server mẫu chỉ dùng Node built-in modules. Trong dự án thật, bước cài dependencies nên dựa trên manifest/lockfile và được quản lý riêng trong quá trình build.
+No `npm install` is needed since the sample server uses only Node built-in modules. In real projects, dependency installation should rely on manifests/lockfiles and be managed explicitly during builds.
 
-### 4.2. File .dockerignore: loại khỏi build context
+### 4.2. `.dockerignore` File: Exclude from Build Context
 
-File `api/.dockerignore`:
+`api/.dockerignore`:
 
 ```dockerignore
 node_modules
@@ -261,13 +261,13 @@ secrets
 .git
 ```
 
-Build context của service sẽ là `./api`, nên các pattern trong file `api/.dockerignore` áp dụng cho nội dung của **context đó**. File này giúp tránh gửi dependency host, file sinh và bí mật vào builder khi không cần.
+The service's build context is `./api`, so patterns in `api/.dockerignore` apply to **that context's contents**. This file keeps host dependencies, generated files, and secrets from being sent unnecessarily to the builder.
 
-**Lưu ý:** File `.dockerignore` **không quyết định Git có track file hay không**. Nó cũng không phải lý do để bỏ hẳn `develop.watch.ignore`: mục tiêu của Compose Watch là xử lý sự kiện/đồng bộ khi phát triển, còn Docker build xử lý dữ liệu gửi tới builder.
+**Note:** `.dockerignore` **does not control whether Git tracks a file**. Nor is it a reason to skip `develop.watch.ignore`: Compose Watch handles dev events/syncing, while Docker builds govern data sent to the builder.
 
-### 4.3. File compose.yaml với các rule Watch
+### 4.3. `compose.yaml` with Watch Rules
 
-Đặt file sau tại gốc `compose-watch-lab`:
+Place the following at the root of `compose-watch-lab`:
 
 ```yaml
 name: compose-watch-lab
@@ -353,29 +353,29 @@ networks:
   app_net:
 ```
 
-Những điểm quan trọng:
+Key highlights:
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `develop.watch[0].action: sync+restart` | Với file source không bị ignore, đồng bộ sang `/app` rồi restart container API để Node đọc code mới. |
-| `path: ./api`, `target: /app` | Chọn cây file host và vị trí runtime trong container. |
-| `ignore: node_modules/, dist/, ...` | Tránh đồng bộ dependencies, output sinh, log, secret và một số file chỉ dành cho build. |
-| `action: rebuild` cho Dockerfile/package.json/.dockerignore | Thay file quyết định nội dung image thì build lại thay vì chỉ copy vào `/app`. |
-| `REDIS_HOST: cache` | Ví dụ một cấu hình service DNS nội bộ; server Node mẫu **chưa kết nối Redis**. |
-| `redis_data:/data` | Dữ liệu Redis được giữ trong named volume và **không nằm trong watch path `./api`**. |
-| `healthcheck` | Kiểm tra API HTTP và Redis PING khi stack vận hành. |
-| `inspector.profiles: ["debug"]` | Không tự start mặc định; có thể bật để kiểm tra Redis bằng client có sẵn. |
+| `develop.watch[0].action: sync+restart` | For unignored source files, sync to `/app` and restart the API container so Node reads the new code. |
+| `path: ./api`, `target: /app` | Selects host file tree and container runtime location. |
+| `ignore: node_modules/, dist/, ...` | Avoids syncing dependencies, generated outputs, logs, secrets, and build-only files. |
+| `action: rebuild` for Dockerfile/package.json/.dockerignore | Changing files that determine image contents rebuilds instead of merely copying to `/app`. |
+| `REDIS_HOST: cache` | Example internal service DNS config; the sample Node server **does not connect to Redis yet**. |
+| `redis_data:/data` | Redis data is stored in a named volume **outside watch path `./api`**. |
+| `healthcheck` | Verifies API HTTP and Redis PING while the stack operates. |
+| `inspector.profiles: ["debug"]` | Does not start by default; can be enabled to inspect Redis with an available client. |
 
-**Về phiên bản:** `develop.watch`, hành động `sync+restart` và các tùy chọn liên quan có mức hỗ trợ khác nhau giữa các bản Compose CLI. Trước khi chạy, kiểm tra `docker compose version` và `docker compose watch --help`. Nếu CLI không nhận `sync+restart`, xem phần phương án thay thế; đừng tự sửa YAML để tạo cờ không tồn tại.
+**About versions:** `develop.watch`, `sync+restart`, and related options have varying support across Compose CLI releases. Before running, check `docker compose version` and `docker compose watch --help`. If the CLI rejects `sync+restart`, see the alternative approach section; do not invent nonexistent YAML flags.
 
-**Về bảo mật:** `REDIS_HOST` chỉ là tên host nội bộ, không phải password. Redis trong lab không publish cổng và không có authentication, nên chỉ phù hợp môi trường thực hành cô lập. Khi có secrets thật, cần lưu/cấp chúng bằng cơ chế riêng, không đưa vào `./api` chỉ vì watcher đã có danh sách ignore.
+**About security:** `REDIS_HOST` is only an internal hostname, not a password. Redis in this lab publishes no ports and uses no authentication, making it suitable only for an isolated practice environment. With real secrets, store and supply them through dedicated mechanisms rather than putting them inside `./api` just because the watcher ignores them.
 
-### 4.4. Thêm .gitignore cho repository
+### 4.4. Add `.gitignore` for the Repository
 
-Tại gốc `compose-watch-lab`, file `.gitignore` có thể là:
+At the root of `compose-watch-lab`, `.gitignore` can be:
 
 ```gitignore
-# Dependency và output cục bộ.
+# Local dependencies and outputs.
 api/node_modules/
 api/dist/
 api/coverage/
@@ -384,7 +384,7 @@ api/logs/
 api/.cache/
 *.log
 
-# Bí mật, cấu hình riêng máy, khóa riêng.
+# Secrets, machine-specific configs, private keys.
 .env
 .env.*
 !.env.example
@@ -396,15 +396,15 @@ api/secrets/
 *.key
 ```
 
-File này dành cho **Git**, không phải Compose Watch. Các file như `api/package.json`, `api/server.js`, `api/Dockerfile` và `api/.dockerignore` **vẫn nên được version hóa**. Trong một dự án thực có lockfile, thông thường cũng nên track lockfile để môi trường cài đúng dependency, không đưa nó vào danh sách Git ignore.
+This file is for **Git**, not Compose Watch. Files like `api/package.json`, `api/server.js`, `api/Dockerfile`, and `api/.dockerignore` **should still be version-controlled**. In real projects with lockfiles, lockfiles should normally be tracked so environments install exact dependencies—never add them to Git ignore.
 
-Các dấu `!` trong ví dụ cho phép giữ những file mẫu như `.env.example` nếu chúng không chứa secret. **Không đặt mật khẩu thật vào file mẫu** chỉ vì file đó được Git track.
+The `!` negations allow keeping template files like `.env.example` when they hold no secrets. **Never place real passwords inside template files** just because they are tracked in Git.
 
-## 5. Kiểm tra CLI và bắt đầu theo dõi
+## 5. Check CLI and Start Watching
 
-### 5.1. Kiểm tra Compose đã hiểu cấu hình chưa
+### 5.1. Verify Compose Understands the Configuration
 
-Tại thư mục `compose-watch-lab`:
+In `compose-watch-lab`:
 
 ```bash
 docker compose version
@@ -413,11 +413,11 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-`docker compose config --quiet` xác nhận Compose phân tích cấu hình, nhưng **không chứng minh** sync thật thành công, ignore pattern phù hợp hay filesystem có quyền ghi. Nếu CLI báo không hỗ trợ `develop` hoặc `sync+restart`, cần nâng cấp phù hợp hoặc dùng phương án ở mục 10.
+`docker compose config --quiet` confirms Compose parses the configuration, yet **does not prove** actual syncing will succeed, ignore patterns behave as expected, or the filesystem has write permissions. If the CLI reports `develop` or `sync+restart` is unsupported, upgrade appropriately or use the option in section 10.
 
-Trong một môi trường có biến nhạy cảm, **không đăng nguyên output `docker compose config` lên log công khai**: nó có thể hiển thị giá trị đã nội suy. Bài lab chỉ dùng các biến không nhạy cảm.
+In environments with sensitive variables, **never dump raw `docker compose config` output into public logs**: it can print interpolated values. The lab uses only non-sensitive variables.
 
-### 5.2. Dựng stack ở nền
+### 5.2. Bring Up the Stack in the Background
 
 ```bash
 docker compose up --build -d
@@ -425,75 +425,75 @@ docker compose ps --all
 docker compose logs --tail=50 api
 ```
 
-Kiểm tra API từ Docker host:
+Test the API from the Docker host:
 
 ```bash
 curl http://127.0.0.1:8099/
 curl http://127.0.0.1:8099/health
 ```
 
-Kết quả dự kiến khi server healthy:
+Expected output when the server is healthy:
 
 ```text
-mode=development; message=Phiên bản A
+mode=development; message=Version A
 ok
 ```
 
-Hai lệnh `curl` được chạy riêng nên mỗi lệnh in một phần kết quả tương ứng. Nếu host port 8099 đã bị chiếm, đặt `API_PORT` sang một cổng trống rồi dùng `docker compose up -d` để áp dụng. Từ container cùng network, địa chỉ dịch vụ là `api:3000`, không phải host port 8099.
+The two `curl` commands run separately so each prints its respective output. If host port 8099 is occupied, set `API_PORT` to a free port and run `docker compose up -d` to apply it. From containers on the same network, the service address is `api:3000`, not host port 8099.
 
-### 5.3. Bật Compose Watch
+### 5.3. Start Compose Watch
 
-Trong **terminal thứ hai** và cùng thư mục project, chạy:
+In a **second terminal** in the same project directory, run:
 
 ```bash
 docker compose watch
 ```
 
-Giữ lệnh này đang chạy để nhận sự kiện thay đổi file. Một lựa chọn khác, khi CLI hỗ trợ, là chạy `docker compose up --build --watch` để khởi động và theo dõi trong cùng một terminal; cách đó khác với `up -d` rồi `watch` ở hai terminal.
+Keep this command running to receive file change events. Alternatively, when supported by your CLI, run `docker compose up --build --watch` to start and watch in a single terminal; that differs from running `up -d` then `watch` in two terminals.
 
-Khi đã chạy `docker compose up --build -d`, lệnh `docker compose watch` theo dõi project đang hoạt động. Hành động `sync+restart` chỉ áp dụng khi Watch đang chạy: **chỉ có `develop.watch` trong YAML không đủ để tự đồng bộ file nếu không bật Watch**.
+Once `docker compose up --build -d` has run, `docker compose watch` monitors the active project. `sync+restart` applies only while Watch is running: **having `develop.watch` in YAML alone will not sync files without starting Watch**.
 
-Kết thúc chế độ Watch bằng Ctrl+C trong terminal đang theo dõi. Khi stack được khởi chạy riêng ở nền, việc thoát lệnh Watch **không nên được coi là dọn toàn bộ project**; sau đó dùng `docker compose down` khi thực sự muốn tháo stack.
+Exit Watch mode using Ctrl+C in the watching terminal. When the stack was started separately in the background, exiting `watch` **should not be mistaken for tearing down the whole project**; use `docker compose down` when you actually want to remove the stack.
 
-## 6. Chứng minh file được theo dõi sẽ được cập nhật
+## 6. Prove Watched Files Are Updated
 
-Khi Compose Watch đang chạy, mở `api/server.js` trên host và sửa:
+While Compose Watch is running, open `api/server.js` on the host and edit:
 
 ```javascript
-const message = "Phiên bản B";
+const message = "Version B";
 ```
 
-Lưu file rồi quan sát terminal Watch và log:
+Save the file and inspect the Watch terminal and logs:
 
 ```bash
 docker compose logs --tail=50 api
 curl http://127.0.0.1:8099/
 ```
 
-Với action `sync+restart` hoạt động đúng:
+With `action: sync+restart` working properly:
 
-1. Compose Watch nhận sự kiện thay đổi `server.js` dưới `path: ./api`.
-2. File không khớp ignore rule, nên được đồng bộ vào `/app`.
-3. Container `api` được restart để Node chạy lại mã mới.
-4. Response HTTP sau khi API ready sẽ có `message=Phiên bản B`.
-5. Cache Redis và named volume không phải rebuild/restart chỉ vì source API đổi.
+1. Compose Watch receives the change event for `server.js` under `path: ./api`.
+2. The file matches no ignore rule, so it syncs into `/app`.
+3. Container `api` restarts so Node executes the new code.
+4. Once the API is ready, HTTP responses return `message=Version B`.
+5. The Redis cache and its named volume do not have to rebuild/restart just because API source changed.
 
-Nếu gọi HTTP đúng lúc restart, bạn có thể gặp lỗi kết nối ngắn; hãy đợi healthcheck và thử lại. **Compose Watch không bảo đảm zero downtime** và không thay thế graceful shutdown/retry khi ứng dụng cần liên tục phục vụ.
+If you send HTTP requests right during the restart, you may see a brief connection error; wait for the healthcheck and retry. **Compose Watch does not guarantee zero downtime** and does not replace graceful shutdown/retries when continuous availability is required.
 
-Có thể xác nhận nội dung trong container:
+You can confirm contents inside the container:
 
 ```bash
 docker compose exec api cat /app/server.js
 docker compose ps --all
 ```
 
-Nếu server vẫn báo phiên bản A, hãy kiểm tra Watch còn chạy không, CLI có hiểu action `sync+restart` không, source `./api/server.js` có nằm trong path và target `/app` có quyền ghi không. Đừng vội sửa DNS hoặc xóa Redis volume.
+If the server still returns Version A, check whether Watch is still running, whether your CLI supports `sync+restart`, whether `./api/server.js` is inside `path`, and whether `/app` is writable. Do not rush to edit DNS or delete the Redis volume.
 
-## 7. Chứng minh thư mục dependencies, output và secret bị bỏ qua
+## 7. Prove Dependency, Output, and Secret Directories Are Ignored
 
-### 7.1. Tạo file sinh **không nhạy cảm** để thử
+### 7.1. Create Harmless Dummy Generated Files to Test
 
-Giữ Watch đang chạy. Trong thư mục `compose-watch-lab`, tạo một vài đường dẫn thử nghiệm **chỉ chứa văn bản vô hại**:
+Keep Watch running. Inside `compose-watch-lab`, create a few test paths **containing only harmless text**:
 
 ```text
 api/
@@ -509,45 +509,45 @@ api/
     └── fake-test-only.txt
 ```
 
-Các file này chỉ là dữ liệu minh họa. Không tạo mật khẩu thật hoặc sao chép token production vào `api/secrets` để chứng minh ignore hoạt động.
+These files are illustrative test data only. Never create real passwords or copy production tokens into `api/secrets` to prove ignore rules work.
 
-Trong terminal Watch, việc tạo/sửa chúng **không nên kích hoạt `sync+restart` cho rule đồng bộ source**, bởi `node_modules/`, `dist/`, `coverage/`, `logs/`, `secrets/` đều được ignore. Hãy quan sát log Watch và xem Node có bị restart không.
+In the Watch terminal, creating/editing them **should not trigger `sync+restart` for the source-sync rule**, because `node_modules/`, `dist/`, `coverage/`, `logs/`, and `secrets/` are all ignored. Observe Watch logs and check whether Node restarts.
 
-Để kiểm tra sâu hơn trên container:
+To verify deeper inside the container:
 
 ```bash
 docker compose exec api ls -la /app
 ```
 
-Trong lab sạch và chưa có những file này trong image, các thư mục test bị ignore thường **không được sync sang `/app`**. Nếu vẫn thấy chúng, có thể chúng đã nằm sẵn trong image/container từ một lần build trước, được một rule khác sync, hoặc ứng dụng tự tạo ra chúng. **Ignore chỉ chặn hành động Watch tương ứng; nó không xóa file cũ khỏi container một cách mặc định.**
+In a clean lab where these files weren't in the image, ignored test folders generally **are not synced into `/app`**. If they still appear, they might already exist in the image/container from a previous build, be synced by another rule, or be created by the app itself. **Ignore only blocks the corresponding Watch action; it does not delete pre-existing files from the container by default.**
 
-### 7.2. Kiểm tra file .env và khóa mà không dùng secret thật
+### 7.2. Test `.env` and Key Files Without Using Real Secrets
 
-Bạn có thể tạo file `api/.env` chỉ chứa dòng giả không nhạy cảm như `FAKE_VALUE=example`, rồi kiểm tra watcher không đồng bộ nó. Nhưng tránh để một file có tên `.env` với dữ liệu nhạy cảm trong thư mục được Watch theo dõi ngay từ đầu; ignore là một lớp giảm rủi ro, không phải nơi lưu bí mật đáng tin cậy.
+You can create `api/.env` holding only a harmless dummy line like `FAKE_VALUE=example` and verify the watcher does not sync it. Still, avoid placing `.env` files with sensitive data inside Watch-monitored directories in the first place; ignore is a risk-reduction layer, not trustworthy secret storage.
 
-Với file sâu hơn như `api/config/dev.key` hoặc `api/keys/private.pem`, pattern `**/*.key`/`**/*.pem` có ý định loại trừ cả file nested. Nếu CLI/version/OS xử lý pattern khác điều bạn dự đoán, hãy cập nhật ignore cụ thể và kiểm thử bằng file giả trước khi sử dụng workflow với dữ liệu thực.
+For nested files like `api/config/dev.key` or `api/keys/private.pem`, patterns `**/*.key` and `**/*.pem` intend to exclude nested files too. If your CLI/version/OS evaluates patterns differently than expected, update explicit ignores and test with dummy files before using the workflow with real data.
 
-**Cần nhớ:** Nếu bạn thêm `api/.env` vào Git từ trước, `.gitignore` mới **không tự xóa file khỏi lịch sử Git**. Nếu secret thật đã từng được commit hoặc đưa vào image, phải xử lý lộ bí mật, rotation và làm sạch lịch sử/repository theo quy trình riêng — không coi việc thêm một dòng ignore là đã khắc phục sự cố.
+**Remember:** If you added `api/.env` to Git previously, a new `.gitignore` **does not automatically remove the file from Git history**. If a real secret was ever committed or baked into an image, handle it as a secret leak—revoke/rotate credentials and clean repository history properly rather than treating an ignore line as remediation.
 
-### 7.3. Thay Dockerfile/package.json: dùng rebuild thay vì sync
+### 7.3. Changing Dockerfile/`package.json`: Rebuild Instead of Sync
 
-Sửa một dòng hợp lệ trong `api/Dockerfile`, chẳng hạn thêm một `LABEL` mô tả lab (hoặc sửa metadata không ảnh hưởng ứng dụng), rồi quan sát Watch:
+Edit a valid line in `api/Dockerfile`, such as adding a descriptive lab `LABEL` (or changing metadata without affecting the app), and observe Watch:
 
 ```dockerfile
 LABEL org.example.purpose="compose-watch-lab"
 ```
 
-Dòng này phải được **chèn vào Dockerfile hợp lệ**, không thay toàn bộ nội dung file. Rule `action: rebuild` cho `./api/Dockerfile` sẽ yêu cầu build lại image và recreate service theo cách Compose Watch hỗ trợ.
+This line must be **inserted into a valid Dockerfile**, not replace the entire file. The `action: rebuild` rule for `./api/Dockerfile` triggers an image rebuild and service recreation as supported by Compose Watch.
 
-Tương tự, khi đổi `api/package.json`, rule rebuild riêng có ý nghĩa hơn sync đơn thuần: trong dự án thật, dependency manifest thay đổi có thể cần chạy lại quá trình cài package khi build.
+Similarly, when editing `api/package.json`, a separate `rebuild` rule makes more sense than plain sync: in real projects, dependency manifest changes require re-running package installation during build.
 
-**Ví dụ hiện tại không có dependencies ngoài**, nên thay `package.json` không làm xuất hiện thư viện mới. Với dự án dùng `npm ci`, cần chuẩn bị lockfile, Dockerfile và rule rebuild phù hợp. Không đưa `node_modules` của host vào container để thay cho một bước cài dependency trong image.
+**The current example has no external dependencies**, so editing `package.json` introduces no new packages. In projects using `npm ci`, prepare lockfiles, Dockerfiles, and rebuild rules properly. Never pass host `node_modules` into the container as a substitute for installing dependencies in the image.
 
-## 8. Phân biệt .dockerignore, .gitignore và develop.watch.ignore
+## 8. Distinguishing `.dockerignore`, `.gitignore`, and `develop.watch.ignore`
 
-Ba file/rule có thể chứa các pattern trông giống nhau, nhưng **không cùng điểm áp dụng**.
+These three files/rules can contain similar-looking patterns, yet they **apply at completely different points**.
 
-### .gitignore: bảo vệ repository và giảm nhiễu git status
+### `.gitignore`: Protects the Repository and Reduces `git status` Noise
 
 ```bash
 git status --short
@@ -555,51 +555,51 @@ git check-ignore -v api/node_modules/fake-package.txt
 git check-ignore -v api/dist/generated.txt
 ```
 
-Các lệnh trên **chỉ để người học chạy trong một repository Git thực tế**; lab không yêu cầu phải `git init`. `git check-ignore -v` giúp biết quy tắc nào khiến file chưa track bị ignore.
+These commands are **only for running inside a real Git repository**; the lab does not require running `git init`. `git check-ignore -v` shows which rule causes an untracked file to be ignored.
 
-Nếu một file đã được Git track, thêm nó vào `.gitignore` **không tự bỏ track**. Cần quy trình gỡ khỏi Git index, xử lý lịch sử và bảo vệ/đổi credential nếu từng có secret. Không xóa bừa nội dung thư mục source để “sửa” tracking.
+If a file is already tracked by Git, adding it to `.gitignore` **does not untrack it**. You need a workflow to remove it from the Git index, clean history, and protect/rotate credentials if secrets were present. Never blindly delete source folder contents to "fix" tracking.
 
-### .dockerignore: hạn chế build context
+### `.dockerignore`: Restricts the Build Context
 
 ```bash
 docker compose build api
 ```
 
-File `api/.dockerignore` loại trừ dependencies/output/secret khỏi context khi build `api`. Nhưng nếu image chứa file nhạy cảm từ bước khác, từ base image hoặc được copy/chèn bằng script khác, `.dockerignore` không xóa nó một cách thần kỳ.
+`api/.dockerignore` excludes dependencies/outputs/secrets from the context when building `api`. Yet if the image receives sensitive files from another step, base image, or script, `.dockerignore` won't magically delete them.
 
-Với Dockerfile chỉ `COPY package.json server.js ./` như lab, phạm vi copy đã hẹp. `.dockerignore` vẫn có ích như lớp bảo vệ khi Dockerfile được mở rộng bằng `COPY . .` ở tương lai.
+With a Dockerfile running only `COPY package.json server.js ./` as in the lab, the copy scope is already tight. `.dockerignore` remains helpful as a safeguard if the Dockerfile expands to `COPY . .` in the future.
 
-### develop.watch.ignore: giảm sự kiện và đồng bộ runtime
+### `develop.watch.ignore`: Reduces Events and Runtime Syncing
 
-Compose Watch quan sát thay đổi ở `path` rồi thực hiện `action` đối với các file không bị ignore. Cơ chế này hoạt động khi Watch đang chạy, **không phụ thuộc việc file có được Git track hay không**.
+Compose Watch observes changes at `path` and runs `action` for files not ignored. This mechanism runs whenever Watch is active, **regardless of whether files are tracked by Git**.
 
-Ba câu hỏi kiểm tra tốt là:
+Three good diagnostic questions:
 
-1. “File này có nên xuất hiện trong **commit** không?” → xem `.gitignore` và Git index.
-2. “File này có nên được gửi vào **image build context** không?” → xem `.dockerignore` và Dockerfile.
-3. “Sửa file này có nên kích hoạt **sync/restart/rebuild trong dev** không?” → xem `develop.watch.path`, `ignore` và `action`.
+1. "Should this file appear in a **commit**?" → check `.gitignore` and Git index.
+2. "Should this file be sent to the **image build context**?" → check `.dockerignore` and Dockerfile.
+3. "Should editing this file trigger **dev sync/restart/rebuild**?" → check `develop.watch.path`, `ignore`, and `action`.
 
-**Đừng dùng một cơ chế để thay nhiệm vụ của hai cơ chế còn lại.**
+**Never use one mechanism to perform the job of the other two.**
 
-## 9. An toàn dữ liệu: secrets, logs, mounts và volume
+## 9. Data Safety: Secrets, Logs, Mounts, and Volumes
 
-### Watch ignore không phải security boundary
+### Watch Ignore Is Not a Security Boundary
 
-Các pattern `.env`, `secrets/`, `**/*.pem` chỉ hạn chế file được Compose Watch xử lý trong rule tương ứng. Chúng **không ngăn** một container truy cập secret nếu bạn cố ý cấp bằng bind mount, không mã hóa secret trong repository và không xóa nội dung từng bị lộ qua log.
+Patterns like `.env`, `secrets/`, and `**/*.pem` only restrict which files Compose Watch handles in the corresponding rule. They **do not prevent** a container from accessing secrets if you intentionally supply them via bind mounts, do not encrypt secrets in the repo, and do not scrub previously logged leaks.
 
-Với hệ thống có mật khẩu database, API token hoặc private key:
+For systems with database passwords, API tokens, or private keys:
 
-- Cấp secret qua `secrets:`, secret store hoặc cơ chế quản lý phù hợp với môi trường.
-- Để file nguồn chứa secret ở vị trí được bảo vệ, tránh đặt bên trong cây source được đồng bộ nếu không có nhu cầu.
-- Giới hạn quyền truy cập và tránh in secret qua log, `printenv`, `docker compose config` hoặc healthcheck output.
-- Không dùng dữ liệu production để thử nghiệm ignore/watch.
-- Nếu một secret bị commit hoặc push, xem đó là sự cố cần **thu hồi/rotate credential** và xử lý lịch sử phù hợp.
+- Supply secrets via `secrets:`, secret stores, or environment-appropriate mechanisms.
+- Keep secret source files in a protected location, avoiding placing them inside synced source trees unless necessary.
+- Restrict permissions and avoid printing secrets in logs, `printenv`, `docker compose config`, or healthcheck output.
+- Never use production data to test ignore/watch rules.
+- If a secret is committed or pushed, treat it as an incident requiring **credential revocation/rotation** and appropriate history cleanup.
 
-### Watch không thay named volume cho dữ liệu bền vững
+### Watch Does Not Replace Named Volumes for Persistent Data
 
-Trong lab, Redis lưu AOF vào named volume `redis_data`, không phải vào `./api/data`. Vì vậy, thay `server.js` không kéo theo việc sync database file, và `docker compose down` mặc định không xóa volume.
+In the lab, Redis writes AOF to named volume `redis_data`, not to `./api/data`. Consequently, editing `server.js` does not sync database files, and `docker compose down` preserves the volume by default.
 
-Kiểm tra dữ liệu:
+Verify data persistence:
 
 ```bash
 docker compose exec cache redis-cli SET lesson:watch retained
@@ -609,11 +609,11 @@ docker compose up -d
 docker compose exec cache redis-cli GET lesson:watch
 ```
 
-Khi Redis ghi AOF và dừng bình thường, key thường tồn tại sau recreate. **Không dùng `down --volumes` để xử lý file watcher không hoạt động**, vì lệnh này có thể xóa dữ liệu của service khác trong stack.
+When Redis writes AOF and stops cleanly, the key normally survives recreation. **Never run `down --volumes` to troubleshoot a broken file watcher**, as it can wipe data belonging to other services in the stack.
 
-### Nếu dùng bind mount thay Watch?
+### What If You Use a Bind Mount Instead of Watch?
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -622,18 +622,18 @@ services:
       - "./api:/app"
 ```
 
-Bind mount cho container truy cập trực tiếp source trên host. Nó có những đặc điểm và vấn đề khác Compose Watch:
+A bind mount gives the container direct access to host source. It has different characteristics and issues compared to Compose Watch:
 
-- File trên host được mount vào target, **không đi qua `develop.watch.ignore`** như hành động sync.
-- Thư mục `node_modules` hoặc `.env` vẫn có thể nhìn thấy trong container thông qua mount nếu chúng nằm dưới source và target tương ứng.
-- Bind mount có thể che file/dependencies đã có sẵn trong image, gây lỗi permission hoặc file watching trên Docker Desktop.
-- Với ứng dụng cần hot reload, phải cấu hình watcher của chính framework/process nếu chỉ dùng bind mount.
+- Host files are mounted onto the target, **bypassing `develop.watch.ignore`** unlike sync actions.
+- `node_modules` or `.env` remain visible inside the container through the mount if they sit under that source and target.
+- Bind mounts can shadow files/dependencies preinstalled in the image and cause permission or file-watching issues on Docker Desktop.
+- For apps needing hot reload, you must configure the framework/process's own watcher when using bind mounts alone.
 
-**Không nên vô tư khai báo bind mount cả `./api:/app` và Compose Watch sync lên chính `/app`** trong cùng một workflow: hai cơ chế chồng lên nhau gây khó hiểu về nguồn file, quyền ghi và cơ chế restart. Hãy chọn một phương án chính và thiết kế ngoại lệ có chủ đích.
+**Do not carelessly declare both a bind mount `./api:/app` and Compose Watch sync onto `/app`** in the same workflow: overlapping mechanisms create confusion around file sources, write permissions, and restart behavior. Pick one primary approach and design exceptions intentionally.
 
-## 10. Phương án khi Compose CLI chưa hỗ trợ Watch hoặc sync+restart
+## 10. Options When Compose CLI Does Not Support Watch or `sync+restart`
 
-Kiểm tra công cụ trước:
+Check tools first:
 
 ```bash
 docker compose version
@@ -641,18 +641,18 @@ docker compose watch --help
 docker compose config --quiet
 ```
 
-Nếu `docker compose watch` chưa được hỗ trợ, có thể vẫn phát triển bằng:
+If `docker compose watch` is not supported, you can still develop using:
 
-1. **Bind mount** thư mục source (kèm giới hạn quyền và tránh mount secret/dependencies không cần thiết), sử dụng công cụ hot reload bên trong container; hoặc
-2. **Build lại có chủ đích** khi sửa code rồi `docker compose up -d --build`, chấp nhận chậm hơn nhưng có thể tái tạo; hoặc
-3. Nâng cấp Compose CLI theo chính sách môi trường, sau khi kiểm tra tương thích của `develop.watch` và các action.
+1. **Bind-mounting** the source directory (with restricted permissions and avoiding mounting unnecessary secrets/dependencies), paired with a hot-reload tool inside the container; or
+2. **Intentional rebuilding** after code edits via `docker compose up -d --build`, accepting slower feedback in exchange for reproducibility; or
+3. Upgrading the Compose CLI per environment policy after verifying compatibility with `develop.watch` and its actions.
 
-Nếu CLI có `watch` và `action: sync` nhưng không hỗ trợ `sync+restart`, một biến thể có thể dùng:
+If the CLI has `watch` and `action: sync` but lacks `sync+restart`, an available variant is:
 
 ```yaml
 services:
   api:
-    # Giữ phần build/environment của service thật.
+    # Keep real service build/environment settings.
     develop:
       watch:
         - action: sync
@@ -665,66 +665,66 @@ services:
             - secrets/
 ```
 
-**Nhưng `sync` đơn thuần không tự restart Node process trong lab**, vì code Node đang được load vào bộ nhớ khi tiến trình start. Nếu dùng `sync`, cần chạy ứng dụng với cơ chế hot reload phù hợp (ví dụ `node --watch server.js` khi Node/CLI/nền tảng hỗ trợ) hoặc restart có chủ đích. Đừng mặc định một file đã được sync nghĩa là server đã thực thi bản code mới.
+**However, plain `sync` will not automatically restart the Node process in the lab**, because Node code is loaded into memory at startup. With `sync`, run the app using an appropriate hot-reload mechanism (e.g., `node --watch server.js` where Node/CLI/platform supports it) or restart intentionally. Never assume a synced file means the server is already running the new code.
 
-Với các công nghệ biên dịch như TypeScript, Java, Go hoặc Rust, `sync` source có thể không đủ: cần action rebuild, công cụ compile-watch hoặc quy trình build phù hợp với runtime artifact.
+For compiled technologies such as TypeScript, Java, Go, or Rust, syncing source alone may not suffice: you need `rebuild`, a compile-watch tool, or a build workflow matching the runtime artifact.
 
-## 11. Điều gì xảy ra trên Docker Desktop và môi trường CI?
+## 11. What Happens on Docker Desktop and in CI Environments?
 
-### Docker Desktop/macOS/Windows
+### Docker Desktop / macOS / Windows
 
-File events có thể đi qua filesystem chia sẻ giữa hệ điều hành host và Linux VM. Một số editor dùng **atomic replace**, một số công cụ build ghi rất nhiều file, và filesystem Windows có quy tắc đường dẫn/quyền khác Linux. Điều đó có thể làm watcher nhận nhiều sự kiện, nhận trễ hoặc sync thất bại.
+File events may pass through shared filesystems between the host OS and Linux VM. Some editors use **atomic replace**, some build tools write large batches of files, and Windows filesystems differ from Linux in path/permission rules. This can cause watchers to emit duplicate events, lag, or fail to sync.
 
-Bộ kiểm tra nên theo thứ tự:
+Follow this checklist in order:
 
-1. Xác định Docker context/Engine đúng.
-2. Xác nhận đường dẫn `path` thực sự chứa file đang sửa.
-3. Xác nhận `ignore` không vô tình loại cả source cần sync.
-4. Xem terminal `docker compose watch` và log ứng dụng.
-5. Kiểm tra quyền ghi `target` theo user đang chạy trong container.
-6. Dùng endpoint HTTP/healthcheck để xác nhận code mới thực sự chạy.
+1. Verify the right Docker context/Engine.
+2. Verify `path` actually contains the file being edited.
+3. Verify `ignore` did not accidentally exclude source that needs syncing.
+4. Inspect the `docker compose watch` terminal and application logs.
+5. Check `target` write permissions for the user running inside the container.
+6. Use HTTP endpoints/healthchecks to confirm the new code is actually executing.
 
-Không tăng quyền toàn hệ thống hoặc dùng `chmod 777` chỉ để “làm watcher chạy”; cần biết lỗi đến từ path, permission hay khả năng của CLI.
+Never escalate system-wide privileges or apply `chmod 777` just to "make the watcher work"; identify whether the failure comes from paths, permissions, or CLI capabilities.
 
-### CI: thường không cần chạy Watch liên tục
+### CI: Usually No Need to Run Watch Continuously
 
-Compose Watch hướng tới vòng lặp phát triển tương tác. Trong CI, nguồn code được checkout theo commit và quá trình build/test nên **có điểm bắt đầu/kết thúc rõ ràng**, không dựa vào watcher liên tục chờ file thay đổi.
+Compose Watch targets interactive development loops. In CI, source code is checked out at a commit and builds/tests should have **clear start/end boundaries**, not rely on an endless watcher waiting for edits.
 
-Một chuỗi CI thường là:
+A typical CI sequence:
 
 ```bash
 docker compose -p ci-watch-example config --quiet
 docker compose -p ci-watch-example up -d --build
 docker compose -p ci-watch-example ps --all
 
-# Chạy kiểm thử nghiệp vụ ở đây, với timeout và healthcheck phù hợp.
+# Run business tests here, with proper timeouts and healthchecks.
 
-# Cleanup phải được CI gọi cả khi test thất bại.
+# Cleanup must be invoked by CI even if tests fail.
 docker compose -p ci-watch-example down
 ```
 
-Đây là mẫu quy trình, không tự bảo đảm `down` sẽ chạy nếu runner dừng sau một lệnh lỗi; cần đặt cleanup vào `finally`/`after_script` của CI. Dùng project name riêng theo job, tránh xung đột cổng host và không để workspace chứa secret lẫn với source được copy vào image.
+This is a workflow pattern and does not guarantee `down` executes if the runner aborts on a failing command; place cleanup in CI's `finally`/`after_script` hook. Use a dedicated project name per job, avoid host port collisions, and keep workspaces free of secrets mixed with image-copied source.
 
-**Watch ignore không phải thay thế cho security scanning, build reproducibility hoặc kiểm tra artifact của CI.** Các file sinh trong pipeline và credential phải được quản lý theo vòng đời của pipeline và chính sách tổ chức.
+**Watch ignore does not replace CI security scanning, build reproducibility, or artifact verification.** Pipeline artifacts and credentials must be managed according to pipeline lifecycles and organizational policies.
 
-## 12. Bảng xử lý sự cố theo triệu chứng
+## 12. Symptom-Based Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Check / Fix |
 |---|---|---|
-| `docker compose watch` báo lệnh không tồn tại | Phiên bản CLI chưa hỗ trợ. | `docker compose version`, `watch --help`; dùng phương án fallback. |
-| `config` báo action không hợp lệ | CLI/spec chưa hỗ trợ `sync+restart` hoặc YAML đặt sai. | Kiểm tra phiên bản, thụt lề `develop.watch` và action phù hợp. |
-| Sửa `server.js` nhưng HTTP vẫn hiện phiên bản A | Watch chưa chạy; file bị ignore; sync lỗi; app chưa restart. | Terminal Watch, `exec api cat /app/server.js`, log startup, healthcheck. |
-| Sửa `api/node_modules` làm API restart liên tục | Ignore thiếu, sai rule hoặc phạm vi `path` khác dự đoán. | Kiểm tra `watch[].ignore` **trên từng rule**, đường dẫn tương đối và event log. |
-| Thay `package.json` nhưng dependency không cập nhật | Chỉ sync manifest, không rebuild/cài package trong image. | Thêm rule rebuild và Dockerfile cài dependency từ manifest/lockfile. |
-| Sync thất bại với `permission denied` | User container không được ghi target hoặc image thiếu tiện ích filesystem cần thiết. | Kiểm tra UID/GID, quyền target và image; không chạy privileged tùy tiện. |
-| App không có file dù Watch log báo sync | Target sai, mount khác che target, process đọc path khác. | `docker compose exec api ls /app`, cấu hình `working_dir`, bind mount và log. |
-| File `.env` xuất hiện trong container | Một rule khác theo dõi nó, bind mount đưa vào, Dockerfile COPY hoặc đã tồn tại trước đó. | Đối chiếu cả Watch, mount, Dockerfile/.dockerignore và trạng thái container cũ. |
-| Git vẫn thấy file secret đã ignore | File từng được track; `.gitignore` không tự untrack. | Kiểm tra Git index, thu hồi credential nếu đã lộ, xử lý theo quy trình bảo mật. |
-| CPU/I/O tăng sau khi chạy test | Watch theo dõi output sinh liên tục hoặc node_modules. | Ignore `coverage`/`dist`/`tmp` và xem event log. |
-| Trên macOS/Windows, watcher chậm hoặc không nhận file | File sharing/atomic replace/đặc thù filesystem. | So đường dẫn host–container, sự kiện Watch, Docker Desktop và log. |
-| Redis mất dữ liệu sau khi xử lý lỗi Watch | Xóa nhầm named volume hoặc đổi project name. | `docker compose ps`, `volumes`, kiểm tra `down --volumes` và backup. |
+| `docker compose watch` reports unknown command | CLI version lacks support. | `docker compose version`, `watch --help`; use fallback approach. |
+| `config` reports invalid action | CLI/spec lacks `sync+restart` or invalid YAML. | Check version, `develop.watch` indentation, and valid action. |
+| Edited `server.js` but HTTP still shows Version A | Watch not running; file ignored; sync failed; app didn't restart. | Watch terminal, `exec api cat /app/server.js`, startup logs, healthcheck. |
+| Editing `api/node_modules` restarts API repeatedly | Missing ignore, wrong rule, or unexpected `path` scope. | Check `watch[].ignore` **per rule**, relative paths, and event logs. |
+| Changed `package.json` but dependencies didn't update | Only synced manifest, didn't rebuild/install packages in image. | Add `rebuild` rule and install dependencies from manifest/lockfile in Dockerfile. |
+| Sync fails with `permission denied` | Container user cannot write target or image lacks needed filesystem utilities. | Check UID/GID, target permissions, and image; never run `privileged` carelessly. |
+| App lacks file despite Watch logging sync | Wrong target, another mount shadows target, process reads different path. | `docker compose exec api ls /app`, `working_dir` config, bind mounts, logs. |
+| `.env` file appears inside container | Another rule watches it, bind mount brings it in, Dockerfile COPY, or pre-existing. | Cross-check Watch, mounts, Dockerfile/.dockerignore, and prior container state. |
+| Git still sees ignored secret file | File was previously tracked; `.gitignore` doesn't untrack it. | Check Git index, revoke exposed credentials, follow security incident procedures. |
+| CPU/IO spikes after running tests | Watch tracking continuous generated outputs or `node_modules`. | Ignore `coverage`/`dist`/`tmp` and inspect event logs. |
+| On macOS/Windows, watcher lags or misses files | File sharing/atomic replace/filesystem quirks. | Compare host–container paths, Watch events, Docker Desktop, and logs. |
+| Redis lost data after debugging Watch issues | Accidentally deleted named volume or changed project name. | `docker compose ps`, `volumes`, check `down --volumes` and backups. |
 
-### Bộ lệnh chẩn đoán trong lab
+### Diagnostic Command Set in the Lab
 
 ```bash
 docker compose version
@@ -738,72 +738,72 @@ docker compose exec cache redis-cli PING
 docker context show
 ```
 
-Nếu container `api` chưa start, `docker compose exec api ...` sẽ thất bại. Trước tiên kiểm tra output từ `up --build -d`, Dockerfile, quyền image, healthcheck và terminal Watch; không dùng một lỗi `exec` làm bằng chứng chắc chắn rằng ignore sai.
+If container `api` hasn't started yet, `docker compose exec api ...` will fail. First inspect `up --build -d` output, Dockerfile, image permissions, healthcheck, and Watch terminal; do not treat an `exec` error as definitive proof that `ignore` is misconfigured.
 
-## 13. Checklist thiết kế Watch cho một dự án thật
+## 13. Watch Design Checklist for a Real Project
 
-Trước khi đưa `develop.watch` vào project, hãy trả lời các câu hỏi:
+Before adding `develop.watch` to a project, answer these questions:
 
-| Nhóm | Câu hỏi | Quy tắc thực hành |
+| Category | Question | Practical Rule |
 |---|---|---|
-| **Phạm vi** | `path` có quá rộng không? | Chọn cây source nhỏ nhất có ích; tránh theo dõi cả repository nếu chỉ cần `api/src`. |
-| **Dependencies** | Thư mục dependency trên host có đi vào container không? | Ignore `node_modules`/`.venv`; cài lại dependencies đúng OS/runtime trong image. |
-| **Generated files** | Build/test có tạo output liên tục? | Ignore cache/log/report không dùng làm input; chọn rebuild khi artifact cần thiết. |
-| **Secrets** | Có `.env`, key, credential hoặc dump nhạy cảm trong phạm vi path? | Tránh lưu dưới watch path, ignore nhiều lớp và cấp qua secret store phù hợp. |
-| **Action** | Thay file cần sync, restart hay rebuild? | Source runtime → sync/restart; Dockerfile/manifest → rebuild. |
-| **Target** | Container user có quyền ghi không? | Thiết kế `WORKDIR`, `USER`, quyền thư mục và công cụ filesystem. |
-| **Git** | Những file không nên commit có bị Git bỏ qua? | `.gitignore` và kiểm tra index; không bỏ lockfile cần thiết. |
-| **Build** | Builder có nhận file nhạy cảm/output không? | `.dockerignore`, COPY có chọn lọc và review image build. |
-| **Runtime data** | Database/cache có bị watch nhầm không? | Dùng named volume riêng; không theo dõi thư mục dữ liệu đang ghi. |
-| **Quan sát** | Làm sao biết action đúng? | Watch log, app log, `exec`, healthcheck và endpoint kiểm thử. |
-| **CI** | Workflow này chạy tương tác hay tự động? | CI nên build/test có timeout và cleanup, thường không giữ Watch chạy liên tục. |
+| **Scope** | Is `path` too broad? | Choose the smallest useful source tree; avoid watching the whole repository if only `api/src` is needed. |
+| **Dependencies** | Do host dependency folders enter the container? | Ignore `node_modules`/`.venv`; install dependencies properly for the image OS/runtime. |
+| **Generated files** | Do builds/tests produce continuous output? | Ignore caches/logs/reports not used as inputs; choose `rebuild` when artifacts are required. |
+| **Secrets** | Are `.env`, keys, credentials, or sensitive dumps within `path`? | Avoid storing under watch paths, ignore at multiple layers, supply via proper secret store. |
+| **Action** | Does editing the file need sync, restart, or rebuild? | Runtime source → `sync`/`restart`; Dockerfile/manifest → `rebuild`. |
+| **Target** | Does the container user have write permission? | Design `WORKDIR`, `USER`, directory permissions, and filesystem utilities. |
+| **Git** | Are non-committable files ignored by Git? | `.gitignore` and verify index; do not exclude essential lockfiles. |
+| **Build** | Can the builder receive sensitive files or outputs? | `.dockerignore`, selective `COPY`, and image build review. |
+| **Runtime data** | Are databases/caches accidentally watched? | Use separate named volumes; never watch actively written data directories. |
+| **Observability** | How do you confirm the right action ran? | Watch logs, app logs, `exec`, healthchecks, and test endpoints. |
+| **CI** | Does this workflow run interactively or automatically? | CI should build/test with timeouts and cleanup, typically without keeping Watch running. |
 
-Một cấu hình tốt không phải cấu hình có **càng nhiều pattern ignore càng tốt**. Nó là cấu hình mô tả đúng **file nào là source, file nào là artifact, file nào là secret, thay đổi nào cần sync và thay đổi nào cần rebuild**.
+A good configuration is not the one with **as many ignore patterns as possible**. It is the one that accurately expresses **which files are source, which are artifacts, which are secrets, which changes need sync, and which need rebuild**.
 
-## 14. Bài thực hành và câu hỏi tự kiểm tra
+## 14. Hands-On Exercises and Self-Check Questions
 
-**Bài 1 — Ba lớp ignore.** Giải thích khác nhau giữa `develop.watch.ignore`, `.dockerignore` và `.gitignore`. Nếu chỉ thêm `node_modules` vào `.gitignore`, Compose Watch có tự bỏ qua mọi thay đổi trong thư mục đó không?
+**Exercise 1 — Three ignore layers.** Explain the differences among `develop.watch.ignore`, `.dockerignore`, and `.gitignore`. If you only add `node_modules` to `.gitignore`, does Compose Watch automatically skip changes in that folder?
 
-**Bài 2 — Cơ sở của ignore.** Với `path: ./api` và `ignore: [node_modules/, dist/]`, những đường dẫn nào được loại trừ? Nếu chuyển path thành `./api/src`, ý nghĩa của pattern thay đổi ra sao?
+**Exercise 2 — Relative base of ignore.** With `path: ./api` and `ignore: [node_modules/, dist/]`, which paths are excluded? If you change `path` to `./api/src`, how does the meaning of those patterns change?
 
-**Bài 3 — Source được sync.** Trong lab, sửa `"Phiên bản A"` thành `"Phiên bản B"` và giữ Watch chạy. Bạn mong đợi hành động nào? Những lệnh nào giúp chứng minh file đã đến container **và** Node đã chạy bản mới?
+**Exercise 3 — Synced source.** In the lab, change `"Version A"` to `"Version B"` while Watch is running. Which action do you expect? Which commands prove the file reached the container **and** Node is running the new version?
 
-**Bài 4 — File sinh bị bỏ qua.** Tạo `api/dist/generated.txt` và `api/coverage/summary.txt` với nội dung giả. Vì sao hai file không nên làm API restart? Nếu ứng dụng thật chạy trực tiếp từ `dist`, bạn phải thiết kế lại action như thế nào?
+**Exercise 4 — Generated files ignored.** Create `api/dist/generated.txt` and `api/coverage/summary.txt` with dummy content. Why shouldn't those two files restart the API? If a real app runs directly from `dist`, how must you redesign the action?
 
-**Bài 5 — Dependencies theo hệ điều hành.** Một developer dùng macOS có `api/node_modules` chứa native binary. Vì sao sync cả thư mục sang Linux container có thể lỗi? Cách sử dụng manifest/lockfile và build image giúp tránh điều này ra sao?
+**Exercise 5 — OS-specific dependencies.** A developer on macOS has `api/node_modules` containing native binaries. Why can syncing that entire folder to a Linux container fail? How do manifests/lockfiles and image builds prevent this?
 
-**Bài 6 — Secret mẫu.** Một bạn lưu API token thật ở `api/.env.local` và tin rằng rule ignore đã bảo vệ tuyệt đối. Những con đường nào khác vẫn có thể làm lộ token? Bạn nên đặt/cấp secret như thế nào?
+**Exercise 6 — Secret handling.** Someone saves a real API token in `api/.env.local` believing the ignore rule provides complete protection. What other paths could still expose the token? How should secrets be stored and provided?
 
-**Bài 7 — Thay manifest.** Vì sao thay `package.json` thường nên dùng `action: rebuild` chứ không chỉ `sync`? Lockfile cần được đưa vào nhóm ignore Git hay được kiểm soát phiên bản?
+**Exercise 7 — Manifest changes.** Why should editing `package.json` generally use `action: rebuild` rather than only `sync`? Should lockfiles go into Git ignore or be version-controlled?
 
-**Bài 8 — Khác biệt bind mount.** Nếu khai báo thêm `./api:/app` trong `volumes`, liệu `develop.watch.ignore` có ngăn container nhìn thấy `api/.env` thông qua bind mount không? Vì sao nên tránh chồng hai cơ chế lên cùng target?
+**Exercise 8 — Bind mount difference.** If you also declare `./api:/app` under `volumes`, does `develop.watch.ignore` prevent the container from seeing `api/.env` through the bind mount? Why avoid overlapping two mechanisms on the same target?
 
-**Bài 9 — Container permission.** Watch báo permission denied khi sync `server.js` vào `/app`. Kiểm tra ai đang chạy trong container, quyền của target và Dockerfile như thế nào? Vì sao không nên dùng `privileged` để chữa nhanh?
+**Exercise 9 — Container permissions.** Watch reports permission denied when syncing `server.js` into `/app`. How do you inspect who runs inside the container, target permissions, and the Dockerfile? Why shouldn't you use `privileged` as a quick fix?
 
-**Bài 10 — Chẩn đoán file cũ.** Watch log có vẻ không còn sync một thư mục bị ignore, nhưng file đó vẫn có trong container. Hãy nêu các khả năng về file đã nằm trong image, được sync trước đó hoặc do ứng dụng sinh ra.
+**Exercise 10 — Stale file diagnosis.** Watch logs show an ignored directory is no longer synced, yet it still exists inside the container. List the possibilities regarding files already in the image, previously synced, or generated by the app.
 
-**Bài 11 — Dữ liệu Redis.** Ghi key vào Redis, sửa `server.js`, sau đó `down`/`up -d`. Vì sao key vẫn có thể còn trên named volume? Điều gì xảy ra nếu vô tình dùng `down --volumes`?
+**Exercise 11 — Redis data.** Write a key to Redis, edit `server.js`, then run `down`/`up -d`. Why can the key remain in the named volume? What happens if you accidentally run `down --volumes`?
 
-**Bài 12 — Chọn phạm vi Watch.** Một monorepo có frontend, backend, tài liệu, các cache khổng lồ và secrets. Bạn sẽ tổ chức `path`, `ignore`, `action` theo từng service như thế nào để tránh build lại tất cả khi chỉ sửa tài liệu?
+**Exercise 12 — Choosing Watch scope.** A monorepo has frontend, backend, docs, huge caches, and secrets. How would you organize `path`, `ignore`, and `action` per service to avoid rebuilding everything when editing only docs?
 
-**Bài 13 — Quy trình CI.** Vì sao CI thường nên dùng `up --build -d` và integration test có timeout thay vì giữ `docker compose watch` liên tục? Cần bảo vệ project name, secrets, log và cleanup ra sao?
+**Exercise 13 — CI workflow.** Why should CI typically use `up --build -d` and timed integration tests instead of keeping `docker compose watch` running? How should project names, secrets, logs, and cleanup be protected?
 
-**Bài 14 — Khả năng CLI.** Nếu Compose CLI nhận `sync` nhưng không nhận `sync+restart`, hãy đề xuất workflow thay thế bảo đảm Node nạp mã mới. Bạn cần kiểm tra những khả năng nào trước khi tự động hóa?
+**Exercise 14 — CLI capabilities.** If a Compose CLI supports `sync` but rejects `sync+restart`, propose an alternative workflow ensuring Node reloads new code. Which capabilities must you check before automating?
 
-### Dọn lab an toàn
+### Safe Lab Cleanup
 
-Dừng lệnh `docker compose watch` trong terminal theo dõi bằng Ctrl+C, sau đó tại đúng thư mục `compose-watch-lab`:
+Stop `docker compose watch` in the watching terminal with Ctrl+C, then inside `compose-watch-lab`:
 
 ```bash
 docker compose down
 ```
 
-Lệnh `down` mặc định xóa container/network thuộc project nhưng **giữ named volume `redis_data`**. Các file source và file giả thử ignore trên host không bị xóa bởi Compose; quản lý chúng theo quy trình Git/filesystem thông thường. **Chỉ xóa volume khi chắc chắn không cần dữ liệu**, không dùng `down --volumes` làm biện pháp xử lý watcher.
+By default, `down` removes project containers and networks while **preserving the `redis_data` named volume**. Host source files and dummy ignore test files are not deleted by Compose; manage them via normal Git/filesystem workflows. **Only delete volumes when certain the data isn't needed**; never use `down --volumes` as a watcher troubleshooting step.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **`develop.watch.ignore` là bộ lọc file cho từng rule Compose Watch**, tương đối với `path` của rule đó; nó không tự thay `.gitignore` hay `.dockerignore`.
-- **Loại trừ dependencies, output, cache, log và secrets** khỏi sync không cần thiết: `node_modules/`, `dist/`, `coverage/`, `tmp/`, `.env*` và file khóa nhạy cảm. Kiểm tra phạm vi glob và rule trùng lặp.
-- **Chọn action theo loại thay đổi:** file source có thể `sync`/`sync+restart`; Dockerfile hoặc manifest dependency thường cần `rebuild`. Ignore generated artifact chỉ khi app không cần nó làm runtime input.
-- **Watch ignore không phải cơ chế bảo mật hoàn chỉnh.** Cần Git ignore, build ignore, quyền truy cập, secret store và tránh mount/log dữ liệu nhạy cảm.
-- **Watch dành cho vòng lặp phát triển; CI và dữ liệu bền vững có nhu cầu khác.** Dùng healthcheck, network, named volume, timeout và cleanup đúng phạm vi, không sync database file hay xóa volume để sửa lỗi Watch.
+- **`develop.watch.ignore` filters files per Compose Watch rule**, relative to that rule's `path`; it does not replace `.gitignore` or `.dockerignore`.
+- **Exclude dependencies, outputs, caches, logs, and secrets** from unnecessary syncing: `node_modules/`, `dist/`, `coverage/`, `tmp/`, `.env*`, and sensitive key files. Verify glob scopes and overlapping rules.
+- **Pick actions by change type:** source files can use `sync`/`sync+restart`; Dockerfiles or dependency manifests usually require `rebuild`. Ignore generated artifacts only when the app does not require them as runtime inputs.
+- **Watch ignore is not a complete security boundary.** Combine Git ignore, build ignore, access permissions, secret stores, and avoid mounting/logging sensitive data.
+- **Watch is for the dev loop; CI and persistent data have different requirements.** Use healthchecks, networks, named volumes, timeouts, and properly scoped cleanup—never sync database files or delete volumes to fix Watch issues.

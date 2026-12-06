@@ -1,32 +1,32 @@
-# Tái sử dụng task bằng import_tasks và include_tasks trong Ansible
+# Reusing Tasks with `import_tasks` and `include_tasks` in Ansible
 
-## 1. Vì sao cần tách task thành các tệp dùng lại?
+## 1. Why Split Tasks into Reusable Files?
 
-Khi playbook phát triển, nhiều bước thường xuất hiện lặp lại: kiểm tra điều kiện trước triển khai, cài dependency, tạo thư mục, ghi cấu hình, xác minh dịch vụ hoặc dọn tài nguyên. Nếu chép cùng một nhóm task vào nhiều playbook, mỗi lần sửa phải cập nhật nhiều nơi và dễ tạo ra hành vi khác nhau giữa các môi trường.
+As playbooks grow, many steps appear repeatedly: pre-deployment checks, installing dependencies, creating directories, writing configuration files, verifying services, or cleaning up resources. Copying the same group of tasks into multiple playbooks means every fix requires updating multiple places and easily causes behavioral drift between environments.
 
-Ansible cho phép chia task thành các tệp YAML riêng rồi nạp vào playbook bằng hai cơ chế chính:
+Ansible lets you split tasks into separate YAML files and load them into playbooks via two primary mechanisms:
 
-- **`ansible.builtin.import_tasks`**: nạp tĩnh (static reuse). Ansible xử lý nội dung tệp task trong giai đoạn phân tích playbook.
-- **`ansible.builtin.include_tasks`**: nạp động (dynamic reuse). Ansible xử lý include khi tới task đó trong quá trình chạy.
+- **`ansible.builtin.import_tasks`**: static reuse. Ansible processes the task file content during the playbook parsing phase.
+- **`ansible.builtin.include_tasks`**: dynamic reuse. Ansible processes the include when execution reaches that task.
 
-Cả hai giúp tái sử dụng task, nhưng cách Ansible nhìn thấy và áp dụng điều kiện, vòng lặp, tag hoặc biến có khác biệt. Chọn đúng cơ chế giúp playbook dễ dự đoán và dễ điều tra hơn.
+Both enable task reuse, yet how Ansible sees them and applies conditionals, loops, tags, or variables differs. Choosing the right mechanism makes playbooks predictable and easier to troubleshoot.
 
-Trong module Ansible, việc tái sử dụng task là một phần của tổ chức playbook, role và collections. Một task file thường tập trung vào một trách nhiệm nhỏ, ví dụ `install.yml`, `configure.yml`, `validate.yml` hoặc `cleanup.yml`; playbook chịu trách nhiệm điều phối thứ tự và truyền dữ liệu.
+In the Ansible module, task reuse is part of organizing playbooks, roles, and collections. A task file typically focuses on one small responsibility—such as `install.yml`, `configure.yml`, `validate.yml`, or `cleanup.yml`—while the playbook orchestrates the sequence and passes data.
 
 ~~~mermaid
 flowchart TD
-    P["site.yml"] --> D{"Cách nạp task?"}
-    D -->|"import_tasks"| S["Nạp tĩnh khi parse"]
-    D -->|"include_tasks"| Y["Nạp động khi thực thi"]
-    S --> T["Tasks được mở rộng vào play"]
-    Y --> R["Đánh giá include tại runtime"]
-    T --> X["Thực thi task"]
+    P["site.yml"] --> D{"Task loading method?"}
+    D -->|"import_tasks"| S["Static load at parse time"]
+    D -->|"include_tasks"| Y["Dynamic load at execution time"]
+    S --> T["Tasks expanded into the play"]
+    Y --> R["Include evaluated at runtime"]
+    T --> X["Execute task"]
     R --> X
 ~~~
 
-## 2. import_tasks: nạp tĩnh
+## 2. `import_tasks`: Static Loading
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 ansible-project/
@@ -36,74 +36,74 @@ ansible-project/
     └── deploy.yml
 ~~~
 
-Tệp `tasks/preflight.yml`:
+File `tasks/preflight.yml`:
 
 ~~~yaml
-- name: Kiểm tra biến tên ứng dụng
+- name: Check application name variable
   ansible.builtin.assert:
     that:
       - app_name is defined
       - app_name | length > 0
-    fail_msg: "Cần khai báo app_name"
+    fail_msg: "app_name must be declared"
 
-- name: Kiểm tra cổng ứng dụng
+- name: Check application port
   ansible.builtin.assert:
     that:
       - app_port is defined
       - app_port | int >= 1
       - app_port | int <= 65535
-    fail_msg: "app_port phải nằm trong khoảng 1 đến 65535"
+    fail_msg: "app_port must be between 1 and 65535"
 ~~~
 
-Tệp `site.yml`:
+File `site.yml`:
 
 ~~~yaml
 ---
-- name: Triển khai ứng dụng
+- name: Deploy application
   hosts: app
   gather_facts: true
   vars:
     app_name: catalog-api
     app_port: 8080
   tasks:
-    - name: Nạp các bước kiểm tra trước
+    - name: Load preflight check steps
       ansible.builtin.import_tasks: tasks/preflight.yml
 
-    - name: Nạp các bước triển khai
+    - name: Load deployment steps
       ansible.builtin.import_tasks: tasks/deploy.yml
 ~~~
 
-Khi Ansible phân tích playbook, các task trong `preflight.yml` và `deploy.yml` được mở rộng như thể chúng được viết trực tiếp trong danh sách `tasks` của play. Các task được import là một phần của cấu trúc playbook đã phân tích.
+When Ansible parses the playbook, the tasks in `preflight.yml` and `deploy.yml` are expanded as though they were written directly in the play's `tasks` list. Imported tasks become part of the parsed playbook structure.
 
-Đặc điểm thường gặp của `import_tasks`:
-- Nội dung tệp được nạp trước giai đoạn thực thi task.
-- Có thể xem các task đã import trong `--list-tasks`.
-- Điều kiện `when` đặt trên import được áp dụng cho từng task được import.
-- Không thể đặt `loop` trực tiếp lên một `import_tasks` theo cách áp dụng vòng lặp cho mỗi lần import; khi cần include task file theo từng item, thường dùng `include_tasks`.
-- Đường dẫn file cần được xác định trong giai đoạn parse, nên không thể dựa vào một registered variable được tạo ra trong lúc chạy để chọn tên file import.
+Common characteristics of `import_tasks`:
+- File contents are loaded before the task execution stage.
+- Imported tasks can be viewed in `--list-tasks`.
+- A `when` conditional placed on an import is applied to each imported task.
+- You cannot put `loop` directly on an `import_tasks` to repeat the import per item; when you need to include a task file per item, use `include_tasks`.
+- The file path must be determinable during parsing, so you cannot rely on a registered variable created at runtime to choose the imported filename.
 
-### when trên import được áp dụng cho từng task
+### `when` on an Import Applies to Each Task
 
 ~~~yaml
-- name: Import bước cài package khi host là Debian
+- name: Import package installation steps when host is Debian
   ansible.builtin.import_tasks: tasks/install-debian.yml
   when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Điều kiện được gắn lên các task được import. Nó được đánh giá khi từng task chạy. Nếu một task bên trong import thay đổi biến ảnh hưởng tới điều kiện, kết quả điều kiện của task tiếp theo có thể khác.
+The condition is attached to the imported tasks and evaluated as each task runs. If a task inside the import modifies a variable that affects the condition, the condition outcome for a subsequent task can differ.
 
-Không nên đọc điều kiện trên import như một guard chỉ đánh giá một lần trước khi toàn bộ tệp chạy. Nó được áp dụng tới những task đã được mở rộng.
+Do not read a condition on an import as a guard evaluated only once before the entire file runs. It is applied to the expanded tasks.
 
-## 3. include_tasks: nạp động
+## 3. `include_tasks`: Dynamic Loading
 
-`include_tasks` được xử lý khi Ansible thực thi tới vị trí include. Tên file có thể được tính từ biến có sẵn lúc runtime:
+`include_tasks` is processed when Ansible execution reaches the include position. The filename can be computed from variables available at runtime:
 
 ~~~yaml
-- name: Chọn task theo môi trường
+- name: Select tasks by environment
   ansible.builtin.include_tasks: "tasks/{{ deployment_environment }}.yml"
 ~~~
 
-Cấu trúc:
+Structure:
 
 ~~~text
 ansible-project/
@@ -115,49 +115,49 @@ ansible-project/
 
 ~~~yaml
 ---
-- name: Triển khai theo môi trường
+- name: Deploy by environment
   hosts: app
   gather_facts: true
   vars:
     deployment_environment: staging
   tasks:
-    - name: Nạp task file theo môi trường đang chọn
+    - name: Load task file for selected environment
       ansible.builtin.include_tasks:
         file: "tasks/deploy-{{ deployment_environment }}.yml"
 ~~~
 
-Ansible chỉ nạp tệp được chọn khi task include được thực thi. Nếu biến không hợp lệ hoặc file không tồn tại, include sẽ lỗi tại thời điểm chạy; do đó cần xác thực giá trị môi trường trước.
+Ansible loads the selected file only when the include task executes. If the variable is invalid or the file does not exist, the include will fail at runtime; therefore, validate the environment value beforehand.
 
-Đặc điểm thường gặp của `include_tasks`:
-- Nội dung được nạp động khi tới task include.
-- Có thể đặt `loop` trực tiếp trên include để lặp qua nhiều task file hoặc truyền nhiều bộ biến.
-- Có thể dùng `when` trên include để quyết định có nạp tệp hay không.
-- `when` trên include áp dụng cho chính include; nó không tự động được chép thành điều kiện riêng lên mọi task bên trong như static import.
-- Các task bên trong include động không luôn hiện trong danh sách task tĩnh; cần kiểm tra từng nhánh runtime trong môi trường thử nghiệm.
+Common characteristics of `include_tasks`:
+- Content is loaded dynamically when reaching the include task.
+- You can place `loop` directly on the include to iterate over multiple task files or pass multiple variable sets.
+- You can use `when` on the include to decide whether to load the file.
+- `when` on an include applies to the include itself; it is not automatically copied as an individual condition onto every inner task as in a static import.
+- Tasks inside a dynamic include do not always appear in static task listings; test every runtime branch in a test environment.
 
-## 4. So sánh import_tasks và include_tasks
+## 4. Comparing `import_tasks` and `include_tasks`
 
-| Tiêu chí | `import_tasks` | `include_tasks` |
+| Criterion | `import_tasks` | `include_tasks` |
 |---|---|---|
-| Cách nạp | Static, khi parse playbook | Dynamic, lúc thực thi |
-| Chọn file bằng biến runtime | Không phù hợp | Phù hợp |
-| `loop` trực tiếp trên lời gọi | Không hỗ trợ như dynamic include | Hỗ trợ |
-| `when` trên lời gọi | Áp dụng lên từng task được import | Điều kiện quyết định include có chạy |
-| Tag | Tag ở import được áp dụng cho task được import | Tag ở include điều khiển include; muốn truyền tag vào task con dùng `apply` |
-| Hiển thị task | Task đã import thường hiện trong cấu trúc parse/list | Task con được nạp khi chạy nên có thể không hiện đầy đủ trong static listing |
-| Debug cấu trúc | Dễ xem trước toàn bộ task | Phụ thuộc nhánh runtime được chọn |
-| Trường hợp phù hợp | Chuỗi bước cố định | Chọn nhánh runtime, lặp theo item hoặc điều kiện động |
+| Loading method | Static, when parsing the playbook | Dynamic, at execution time |
+| Choose file with runtime variable | Not suitable | Suitable |
+| `loop` directly on call | Not supported like dynamic include | Supported |
+| `when` on call | Applied to each imported task | Condition decides whether the include runs |
+| Tags | Tag on import applies to imported tasks | Tag on include controls the include; use `apply` to pass tags to child tasks |
+| Task visibility | Imported tasks usually appear in parsed/listed structure | Child tasks load at runtime so may not appear completely in static listings |
+| Structure debugging | Easy to preview all tasks upfront | Depends on the runtime branch taken |
+| Suitable use cases | Fixed sequence of steps | Runtime branching, looping over items, or dynamic conditions |
 
-Đây là khác biệt về mô hình nạp, không phải quy tắc rằng import luôn nhanh hơn hoặc include luôn linh hoạt hơn trong mọi dự án. Hãy chọn theo nhu cầu điều phối cụ thể.
+This is a difference in loading model, not a rule that imports are always faster or includes are always more flexible in every project. Choose based on your specific orchestration needs.
 
-## 5. Truyền biến và phạm vi dữ liệu
+## 5. Passing Variables and Data Scope
 
-Biến có thể được truyền từ play, inventory, role defaults, task vars hoặc tham số include. Task file được nạp trong cùng ngữ cảnh host/play nên có thể truy cập các biến phù hợp theo quy tắc precedence của Ansible.
+Variables can be passed from the play, inventory, role defaults, task vars, or include parameters. Loaded task files operate within the same host/play context and can access eligible variables according to Ansible's precedence rules.
 
-Tệp `tasks/create-directory.yml`:
+File `tasks/create-directory.yml`:
 
 ~~~yaml
-- name: Tạo thư mục ứng dụng
+- name: Create application directory
   ansible.builtin.file:
     path: "{{ app_root }}"
     state: directory
@@ -167,17 +167,17 @@ Tệp `tasks/create-directory.yml`:
   become: true
 ~~~
 
-Nạp bằng import:
+Loading via import:
 
 ~~~yaml
-- name: Tạo thư mục theo cấu hình role
+- name: Create directory per role configuration
   ansible.builtin.import_tasks: tasks/create-directory.yml
 ~~~
 
-Hoặc truyền biến vào include:
+Or passing variables into an include:
 
 ~~~yaml
-- name: Tạo thư mục cho từng component
+- name: Create directory for each component
   ansible.builtin.include_tasks:
     file: tasks/create-directory.yml
     apply:
@@ -193,13 +193,13 @@ Hoặc truyền biến vào include:
     label: "{{ component.name }}"
 ~~~
 
-Trong ví dụ dynamic include, biến `component` thay đổi theo từng item và các task trong tệp được include nhận bộ biến tương ứng của lần lặp đó. Dùng `loop_var` có tên riêng giúp tránh xung đột với biến `item` của một loop lồng bên trong task file.
+In the dynamic include example, `component` changes on each item and the tasks in the included file receive the variable set for that iteration. Using a dedicated `loop_var` avoids colliding with the `item` variable of a nested loop inside the task file.
 
-Khi nhiều task file cùng dùng một biến, hãy thống nhất tên và nguồn của biến. Không tạo nhiều biến trùng ý nghĩa chỉ vì từng file được viết riêng.
+When multiple task files share a variable, standardize its name and source. Do not create multiple variables with overlapping meanings simply because files were authored separately.
 
-## 6. Vòng lặp với include_tasks
+## 6. Looping with `include_tasks`
 
-Một use case quan trọng của `include_tasks` là chạy cùng một nhóm task cho từng đối tượng có cấu hình khác nhau.
+A major use case for `include_tasks` is running the same group of tasks for each object with different configuration values.
 
 ~~~yaml
 applications:
@@ -214,10 +214,10 @@ applications:
 Playbook:
 
 ~~~yaml
-- name: Cấu hình nhiều ứng dụng
+- name: Configure multiple applications
   hosts: app
   tasks:
-    - name: Áp dụng bộ task cho từng ứng dụng
+    - name: Apply task set to each application
       ansible.builtin.include_tasks: tasks/configure-app.yml
       loop: "{{ applications }}"
       loop_control:
@@ -229,38 +229,38 @@ Playbook:
         app_port: "{{ application.port }}"
 ~~~
 
-Tệp `tasks/configure-app.yml`:
+File `tasks/configure-app.yml`:
 
 ~~~yaml
-- name: Tạo thư mục ứng dụng
+- name: Create application directory
   ansible.builtin.file:
     path: "{{ app_root }}"
     state: directory
     mode: '0750'
   become: true
 
-- name: Ghi thông tin cổng
+- name: Write port information
   ansible.builtin.copy:
     dest: "{{ app_root }}/port.txt"
     content: "{{ app_port }}\n"
     mode: '0640'
   become: true
 
-- name: Hiển thị ứng dụng đã cấu hình
+- name: Display configured application
   ansible.builtin.debug:
-    msg: "{{ app_name }} sử dụng cổng {{ app_port }}"
+    msg: "{{ app_name }} uses port {{ app_port }}"
 ~~~
 
-Với mỗi phần tử, Ansible include cùng task file nhưng cung cấp bộ biến khác. Đây là cách tái sử dụng một chuỗi thao tác cho nhiều đối tượng có cấu trúc giống nhau.
+For each element, Ansible includes the same task file while supplying a different set of variables. This is how you reuse a sequence of operations across multiple objects with a similar structure.
 
-`import_tasks` không thể được lặp trực tiếp như một dynamic include. Nếu cần lặp một nhóm task, dùng `include_tasks` hoặc thiết kế lại dữ liệu/role để tránh sao chép.
+`import_tasks` cannot be looped directly like a dynamic include. If you need to repeat a task group, use `include_tasks` or redesign your data/roles to avoid duplication.
 
-## 7. Điều khiển tags bằng apply
+## 7. Controlling Tags with `apply`
 
-Tag giúp chạy chọn lọc một phần playbook. Với static import, tag trên import được áp dụng cho các task được import. Với dynamic include, tag trên include chủ yếu điều khiển việc thực thi include; để truyền một tag vào các task được nạp, dùng `apply`.
+Tags help selectively run part of a playbook. With a static import, tags on the import apply to the imported tasks. With a dynamic include, tags on the include mainly control executing the include itself; to pass a tag down to the loaded tasks, use `apply`.
 
 ~~~yaml
-- name: Nạp tác vụ cấu hình
+- name: Load configuration tasks
   ansible.builtin.include_tasks:
     file: tasks/configure.yml
     apply:
@@ -270,51 +270,51 @@ Tag giúp chạy chọn lọc một phần playbook. Với static import, tag tr
     - configure
 ~~~
 
-Trong ví dụ:
-- `tags` ở ngoài include giúp chọn chính task include.
-- `apply.tags` đưa tag `configure` vào các task bên trong được nạp.
+In this example:
+- `tags` outside the include ensures the include task itself is selected.
+- `apply.tags` attaches the `configure` tag to the inner loaded tasks.
 
-Nếu chỉ đặt `tags` ở ngoài, task con có thể không mang tag theo cách mong muốn. Khi xây dựng playbook có nhiều tag, hãy kiểm tra bằng `--list-tasks`, `--list-tags` và chạy thử với `--tags` trong môi trường không gây tác động.
+If you only place `tags` outside, child tasks may not carry the tag as intended. When building playbooks with multiple tags, verify with `--list-tasks`, `--list-tags`, and test runs using `--tags` in a non-destructive environment.
 
-Có thể áp dụng thêm các thuộc tính task được hỗ trợ qua `apply`, nhưng chỉ dùng những thuộc tính phù hợp với nhu cầu.
+Additional supported task attributes can be passed via `apply`, though you should apply only those attributes appropriate for your requirements.
 
-## 8. Khi nào nên chọn import và khi nào chọn include?
+## 8. When to Choose Import vs. When to Choose Include?
 
-**Ưu tiên import_tasks khi:**
-- Danh sách bước là cố định và biết trước khi parse playbook.
-- Muốn cấu trúc task được mở rộng rõ ràng trong kết quả phân tích.
-- Cần dùng điều kiện import như một thuộc tính được áp dụng tới các task con.
-- Muốn tái sử dụng chuỗi bước cố định mà không cần loop trên lời gọi.
+**Prefer `import_tasks` when:**
+- The step list is fixed and known before parsing the playbook.
+- You want the task structure clearly expanded in analysis output.
+- You want an import-level condition applied to the child tasks.
+- You want to reuse a fixed sequence of steps without looping over the call.
 
-**Ưu tiên include_tasks khi:**
-- Tên task file phụ thuộc vào biến runtime.
-- Muốn loop một bộ task trên nhiều component, ứng dụng hoặc môi trường.
-- Muốn nạp nhánh task theo kết quả của điều kiện lúc chạy.
-- Muốn chia nhỏ workflow mà chỉ nạp phần cần thiết khi tới nhánh đó.
+**Prefer `include_tasks` when:**
+- The task file name depends on runtime variables.
+- You want to loop a task set over multiple components, applications, or environments.
+- You want to load a task branch based on a runtime condition outcome.
+- You want to break up a workflow and only load sections needed when reaching that branch.
 
-Không cần dùng cả hai trong mọi playbook. Một dự án có thể dùng import cho các bước nền tảng cố định và include cho các nhánh runtime, nhưng cần quy ước rõ để người đọc hiểu vì sao mỗi nơi chọn cơ chế đó.
+You do not need both in every playbook. A project can use imports for fixed foundational steps and includes for runtime branches, as long as clear conventions explain why each place uses its mechanism.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Import file lỗi trước khi task chạy | File path không xác định trong giai đoạn parse hoặc file không tồn tại | Kiểm tra đường dẫn tĩnh và cấu trúc dự án |
-| Include không tìm thấy file khi runtime | Biến chọn file sai hoặc nhánh được chọn không có file | Assert biến và chuẩn hóa tên file |
-| Điều kiện trên import được đánh giá lặp | `when` áp dụng cho các task được import | Nếu cần điều kiện ở bước nạp, cân nhắc dynamic include |
-| Điều kiện include không áp dụng cho task con | `when` trên include chỉ quyết định việc include | Đặt when trong task file hoặc dùng apply khi phù hợp |
-| Tag chọn include nhưng không chọn task con | Thiếu `apply.tags` | Dùng apply và thử `--tags` |
-| Loop lồng nhau dùng nhầm item | Tên loop var mặc định bị ghi đè | Đặt `loop_var` riêng |
-| Biến trong task file không có giá trị | Chưa truyền vars hoặc biến không tồn tại trong scope | Kiểm tra nguồn biến và assert trước include |
-| Include lồng nhau quá sâu | Chia nhỏ quá mức hoặc include nhiều tầng | Gom theo trách nhiệm, giới hạn độ sâu và đặt tên rõ |
-| Chạy lại tạo thay đổi không mong muốn | Task file không idempotent | Thiết kế module/state phù hợp và kiểm tra changed/ok |
+| File import errors before tasks run | File path is unknown during parsing or file does not exist | Verify static path and project structure |
+| Include cannot find file at runtime | Variable choosing the file is wrong or selected branch lacks a file | Assert variable and standardize filenames |
+| Condition on import evaluates repeatedly | `when` applies to the imported tasks | If you need a condition at the loading step, consider dynamic include |
+| Include condition does not apply to child tasks | `when` on include only decides whether to include | Place `when` inside the task file or use `apply` where appropriate |
+| Tag selects include but not child tasks | Missing `apply.tags` | Use `apply` and test with `--tags` |
+| Nested loops mistakenly share `item` | Default loop variable name is overwritten | Set distinct `loop_var` names |
+| Variable inside task file has no value | Missing `vars` passed or variable does not exist in scope | Check variable sources and assert before include |
+| Includes nested too deeply | Over-splitting or multi-level includes | Group by responsibility, limit depth, and name clearly |
+| Re-running creates unwanted changes | Task file is not idempotent | Design appropriate modules/states and verify changed/ok |
 
-### Chú ý đường dẫn task file
+### Note on Task File Paths
 
-Đường dẫn tương đối được Ansible phân giải theo ngữ cảnh tìm kiếm task/role và playbook. Trong role, đặt task file dưới `roles/<role>/tasks/` và tham chiếu theo cấu trúc role. Tránh giả định đường dẫn tương đối luôn tính từ thư mục làm việc shell của người chạy.
+Relative paths are resolved by Ansible according to the task/role search context and playbook. Inside a role, place task files under `roles/<role>/tasks/` and reference them per role layout. Avoid assuming relative paths always resolve from the operator's shell working directory.
 
-## 10. Kết hợp với roles và collections
+## 10. Combining with Roles and Collections
 
-`import_tasks`/`include_tasks` giúp tái sử dụng ở cấp task file. Khi nhóm tác vụ tạo thành một đơn vị có defaults, handlers, templates, files, vars và metadata, hãy cân nhắc đóng gói thành **role**.
+`import_tasks`/`include_tasks` enable reuse at the task file level. When a group of operations forms a unit with defaults, handlers, templates, files, vars, and metadata, consider packaging it as a **role**.
 
 ~~~text
 roles/
@@ -332,35 +332,35 @@ roles/
         └── app.conf.j2
 ~~~
 
-`tasks/main.yml` có thể dùng import hoặc include:
+`tasks/main.yml` can use imports or includes:
 
 ~~~yaml
-- name: Kiểm tra điều kiện trước triển khai
+- name: Check pre-deployment conditions
   ansible.builtin.import_tasks: preflight.yml
 
-- name: Cài runtime theo hệ điều hành
+- name: Install runtime by operating system
   ansible.builtin.include_tasks: "install-{{ ansible_facts['os_family'] | lower }}.yml"
 
-- name: Render cấu hình runtime
+- name: Render runtime configuration
   ansible.builtin.import_tasks: configure.yml
 ~~~
 
-Các bước tiền kiểm và cấu hình là chuỗi cố định nên import tĩnh; bước cài đặt chọn task file theo facts lúc thực thi nên include động. Cần bảo đảm các tệp cài đặt theo OS thực sự tồn tại và có điều kiện hỗ trợ rõ ràng cho distro ngoài phạm vi.
+Preflight and configuration steps are fixed sequences so they use static imports; the installation step chooses a task file from runtime facts so it uses a dynamic include. Ensure OS-specific installation files actually exist and explicitly handle unsupported distributions.
 
-Khi role được dùng trong nhiều dự án, có thể đóng gói role vào collection cùng plugin, module hoặc filter liên quan. Việc dùng task include không tự biến task file thành collection; đó là quyết định cấu trúc phân phối riêng.
+When a role is shared across multiple projects, it can be packaged into a collection alongside related plugins, modules, or filters. Using task includes does not automatically turn task files into a collection; that is a separate distribution structure decision.
 
-Ansible còn có `import_role` và `include_role` để tái sử dụng toàn bộ role:
-- `import_role` là static role reuse.
-- `include_role` là dynamic role reuse và có thể kết hợp loop/điều kiện runtime.
+Ansible also provides `import_role` and `include_role` to reuse entire roles:
+- `import_role` is static role reuse.
+- `include_role` is dynamic role reuse and supports loops and runtime conditions.
 
-Chọn task file khi chỉ cần chia nhỏ chuỗi thao tác trong cùng role/play. Chọn role khi cần đơn vị cấu hình có thể tái sử dụng, có defaults và handlers riêng.
+Choose a task file when you only need to break down a sequence of operations within the same role/play. Choose a role when you need a reusable configuration unit with its own defaults and handlers.
 
-## 11. Tác động lên handlers và thứ tự thực thi
+## 11. Impact on Handlers and Execution Order
 
-Task file được import/include vẫn chạy theo thứ tự playbook tại vị trí gọi. Nếu một task bên trong gửi `notify` tới handler, handler được gọi theo tên trong ngữ cảnh play/role phù hợp và thường chạy ở cuối play theo quy tắc handler.
+Imported/included task files still execute in playbook order at the call site. If a task inside triggers `notify` for a handler, the handler is referenced by name in the appropriate play/role context and typically runs at the end of the play per handler rules.
 
 ~~~yaml
-- name: Render cấu hình proxy
+- name: Render proxy configuration
   ansible.builtin.template:
     src: proxy.conf.j2
     dest: /etc/example-proxy/proxy.conf
@@ -369,7 +369,7 @@ Task file được import/include vẫn chạy theo thứ tự playbook tại v�
   notify: Restart example proxy
 ~~~
 
-Handler tương ứng:
+Corresponding handler:
 
 ~~~yaml
 handlers:
@@ -380,11 +380,11 @@ handlers:
     become: true
 ~~~
 
-Khi task file được lặp nhiều lần và các task cùng notify một handler, Ansible thường gộp lần notify theo cơ chế handler thay vì restart một lần cho mỗi item. Điều này có thể giúp tránh restart lặp. Nếu mỗi component cần handler riêng, hãy thiết kế tên handler và luồng điều phối có chủ đích.
+When a task file is looped multiple times and tasks notify the same handler, Ansible normally deduplicates notifications per handler mechanics rather than restarting once per item. This can help prevent repeated restarts. If each component needs its own handler, design handler names and orchestration deliberately.
 
-## 12. Ví dụ thực hành hoàn chỉnh trên localhost
+## 12. Complete Hands-On Example on `localhost`
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 task-reuse-lab/
@@ -395,11 +395,11 @@ task-reuse-lab/
     └── summary.yml
 ~~~
 
-Tệp `site.yml`:
+File `site.yml`:
 
 ~~~yaml
 ---
-- name: Học tái sử dụng task với include_tasks và import_tasks
+- name: Learn task reuse with include_tasks and import_tasks
   hosts: localhost
   connection: local
   gather_facts: false
@@ -412,10 +412,10 @@ Tệp `site.yml`:
         port: 8081
 
   tasks:
-    - name: Nạp tiền kiểm tĩnh
+    - name: Load static preflight checks
       ansible.builtin.import_tasks: tasks/preflight.yml
 
-    - name: Tạo cấu hình cho từng component
+    - name: Create configuration for each component
       ansible.builtin.include_tasks:
         file: tasks/configure-component.yml
       loop: "{{ components }}"
@@ -426,51 +426,51 @@ Tệp `site.yml`:
         component_name: "{{ component.name }}"
         component_port: "{{ component.port }}"
 
-    - name: Nạp phần tổng kết tĩnh
+    - name: Load static summary
       ansible.builtin.import_tasks: tasks/summary.yml
 ~~~
 
-Tệp `tasks/preflight.yml`:
+File `tasks/preflight.yml`:
 
 ~~~yaml
-- name: Xác nhận danh sách component không rỗng
+- name: Confirm components list is non-empty
   ansible.builtin.assert:
     that:
       - components is sequence
       - components is not string
       - components | length > 0
-    fail_msg: "Cần ít nhất một component"
+    fail_msg: "At least one component is required"
 ~~~
 
-Tệp `tasks/configure-component.yml`:
+File `tasks/configure-component.yml`:
 
 ~~~yaml
-- name: Tạo thư mục component
+- name: Create component directory
   ansible.builtin.file:
     path: "{{ lab_root }}/{{ component_name }}"
     state: directory
     mode: '0750'
 
-- name: Ghi cổng component
+- name: Write component port
   ansible.builtin.copy:
     dest: "{{ lab_root }}/{{ component_name }}/port.txt"
     content: "{{ component_port }}\n"
     mode: '0640'
 
-- name: Hiển thị component đã cấu hình
+- name: Display configured component
   ansible.builtin.debug:
-    msg: "{{ component_name }} sử dụng cổng {{ component_port }}"
+    msg: "{{ component_name }} uses port {{ component_port }}"
 ~~~
 
-Tệp `tasks/summary.yml`:
+File `tasks/summary.yml`:
 
 ~~~yaml
-- name: Hiển thị vị trí đầu ra
+- name: Display output location
   ansible.builtin.debug:
-    msg: "Các cấu hình được tạo dưới {{ lab_root }}"
+    msg: "Configurations created under {{ lab_root }}"
 ~~~
 
-Chạy trong thư mục dự án:
+Run in the project directory:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local site.yml --syntax-check
@@ -478,43 +478,43 @@ ansible-playbook -i 'localhost,' -c local site.yml
 ansible-playbook -i 'localhost,' -c local site.yml
 ~~~
 
-Quan sát:
-- `preflight.yml` và `summary.yml` được import tĩnh.
-- `configure-component.yml` được include động cho mỗi phần tử của `components`.
-- Mỗi lần lặp có biến `component_name` và `component_port` riêng.
-- Lần chạy thứ hai không cần tạo lại nội dung khác nếu đầu vào không đổi; module file/copy giữ trạng thái ổn định.
+Observations:
+- `preflight.yml` and `summary.yml` are statically imported.
+- `configure-component.yml` is dynamically included for each element in `components`.
+- Each iteration receives its own `component_name` and `component_port` variables.
+- The second run does not need to recreate different content if inputs are unchanged; the `file` and `copy` modules preserve steady state.
 
-Bài thực hành chỉ tạo thư mục bên dưới `task-reuse-lab-output` trong dự án. Muốn dọn, chỉ xóa đúng thư mục đầu ra sau khi xác nhận không chứa dữ liệu cần giữ.
+This lab only creates directories under `task-reuse-lab-output` within the project. To clean up, delete only that output directory after confirming it holds no data you need to keep.
 
-## 13. Kiểm tra và gỡ lỗi
+## 13. Testing and Debugging
 
 ~~~bash
-# Kiểm tra cú pháp
+# Check syntax
 ansible-playbook -i 'localhost,' -c local site.yml --syntax-check
 
-# Xem task và tag mà Ansible phân tích được
+# Inspect tasks and tags Ansible can parse
 ansible-playbook -i 'localhost,' -c local site.yml --list-tasks
 ansible-playbook -i 'localhost,' -c local site.yml --list-tags
 
-# Thử lọc theo tag trên môi trường lab
+# Test tag filtering in a lab environment
 ansible-playbook -i 'localhost,' -c local site.yml --tags configure
 ~~~
 
-Danh sách task có thể không thể hiện đầy đủ task con của dynamic include, vì nội dung đó chỉ được nạp khi include chạy. Khi cần, dùng verbosity phù hợp và xem log thực thi để biết include nào được chọn, file nào được nạp và biến nào được truyền.
+Task listings may not show all child tasks of dynamic includes, since that content is loaded only when the include executes. When needed, use appropriate verbosity and inspect execution logs to see which include was chosen, which file was loaded, and which variables were passed.
 
-Không dùng `--list-tasks` làm bằng chứng rằng tất cả nhánh runtime đều hợp lệ. Cần kiểm thử từng giá trị biến có thể chọn file và từng nhánh điều kiện quan trọng.
+Do not rely on `--list-tasks` as proof that all runtime branches are valid. Test every variable value that can select a file and every important conditional branch.
 
-## 14. Checklist thiết kế task file có thể tái sử dụng
+## 14. Checklist for Designing Reusable Task Files
 
-Trước khi tách một nhóm task ra file riêng, hãy xác định:
+Before splitting a group of tasks into a separate file, verify:
 
-1. **Trách nhiệm:** nhóm task có một mục tiêu rõ ràng như preflight, install, configure hoặc cleanup không?
-2. **Loại nạp:** cấu trúc cố định thì dùng import; cần chọn file hoặc loop lúc runtime thì dùng include.
-3. **Đầu vào:** các biến bắt buộc có tên, kiểu và giá trị mặc định rõ ràng chưa?
-4. **Phạm vi:** task file có phụ thuộc inventory, facts, become hoặc handler nào không?
-5. **Tag/when:** chính sách có được áp dụng đúng lên include hay task con không?
-6. **Idempotence:** chạy lặp lại có đưa host về cùng trạng thái không?
-7. **Độ sâu:** include/import có lồng nhau quá nhiều khiến luồng khó theo dõi không?
-8. **Kiểm thử:** đã chạy syntax check và thử mỗi nhánh runtime quan trọng chưa?
+1. **Responsibility:** does the task group have a clear purpose such as preflight, install, configure, or cleanup?
+2. **Loading type:** if the structure is fixed, use import; if you need runtime file selection or loops, use include.
+3. **Inputs:** do required variables have clear names, types, and defaults?
+4. **Scope:** does the task file depend on any inventory, facts, `become`, or handlers?
+5. **Tags/`when`:** are policies applied accurately to the include or to child tasks?
+6. **Idempotence:** do repeated runs bring hosts to the same state?
+7. **Depth:** are includes/imports nested too deeply, making the flow hard to trace?
+8. **Testing:** have you run a syntax check and tested every major runtime branch?
 
-`import_tasks` phù hợp với những nhóm task cố định, có thể nạp khi phân tích playbook. `include_tasks` phù hợp với nhóm task được chọn hoặc lặp tại runtime. Khi phân tách theo trách nhiệm, truyền biến rõ ràng và kiểm tra tag/when đúng cơ chế, playbook sẽ dễ tái sử dụng, giảm sao chép và dễ bảo trì hơn trên nhiều môi trường.
+`import_tasks` fits fixed groups of tasks that can be loaded when parsing the playbook. `include_tasks` fits task groups selected or looped at runtime. When you split by responsibility, pass variables explicitly, and verify tags and `when` mechanics properly, playbooks become easier to reuse, have less duplication, and are easier to maintain across environments.

@@ -1,119 +1,119 @@
-# Nhu cầu nhận và điều tiết dữ liệu theo từng chiều
+# Receive demand and per-direction data throttling
 
-Request-channel cho phép client gửi một luồng lệnh đến server đồng thời nhận một luồng sự kiện từ server trong cùng một tương tác RSocket. Hai luồng này có thể chạy với tốc độ khác nhau: client có thể phát lệnh nhanh hơn server xử lý, trong khi server cũng có thể tạo sự kiện nhanh hơn client tiêu thụ. Nếu không giới hạn lượng dữ liệu đang truyền và đang chờ, hàng đợi có thể tăng, bộ nhớ bị chiếm dụng và độ trễ ngày càng lớn.
+Request-channel allows a client to send a stream of commands to a server while simultaneously receiving a stream of events from the server within the same RSocket interaction. These two streams can run at different speeds: the client may emit commands faster than the server processes them, while the server may also generate events faster than the client consumes them. Without bounding the amount of data in flight and queued, queues can grow, memory gets consumed, and latency steadily increases.
 
-RSocket giải quyết vấn đề này bằng cơ chế demand-based flow control. Bên nhận cho biết nó muốn nhận thêm bao nhiêu payload; bên phát chỉ gửi trong phạm vi demand đã được cấp. Với request-channel, demand được quản lý độc lập theo từng chiều. Client cấp demand cho sự kiện server gửi về; server cấp demand cho lệnh client gửi lên. Hiểu đúng hai hướng demand là nền tảng để thiết kế ứng dụng reactive không bị quá tải.
+RSocket solves this problem through demand-based flow control. The receiver indicates how many more payloads it wants to receive; the sender only transmits within the granted demand. With request-channel, demand is managed independently per direction. The client grants demand for events sent back by the server; the server grants demand for commands sent up by the client. Properly understanding both directions of demand is foundational to designing reactive applications that do not get overloaded.
 
-Bài này giải thích producer, consumer, `initialRequestN`, frame `REQUEST_N`, cách demand đi qua Spring/Reactor, lựa chọn buffer khi nguồn dữ liệu không thể dừng, và cách kiểm thử một channel khi hai phía có tốc độ khác nhau.
+This lesson explains producers, consumers, `initialRequestN`, the `REQUEST_N` frame, how demand flows through Spring/Reactor, buffer choices when a data source cannot stop, and how to test a channel when both sides operate at different speeds.
 
-## 1. Demand và backpressure là gì?
+## 1. What are demand and backpressure?
 
-Trong Reactive Streams, một `Publisher` phát các phần tử cho `Subscriber`. Subscriber nhận một `Subscription` và gọi `request(n)` để yêu cầu tối đa `n` phần tử tiếp theo. Publisher không được phát phần tử vượt quá tổng demand mà subscriber đã cấp. Khi subscriber không còn cần dữ liệu, nó có thể hủy subscription.
+In Reactive Streams, a `Publisher` emits elements to a `Subscriber`. The subscriber receives a `Subscription` and calls `request(n)` to request up to `n` next elements. The publisher must not emit more elements than the total demand the subscriber has granted. When the subscriber no longer needs data, it can cancel the subscription.
 
-Demand là tín hiệu từ consumer đến producer. Backpressure là cách áp lực từ tốc độ tiêu thụ được truyền ngược về nguồn phát để nguồn không gửi dữ liệu vượt quá khả năng tiếp nhận.
+Demand is the signal from consumer to producer. Backpressure is how pressure from consumption speed propagates backward to the emitting source so the source does not send data beyond what can be received.
 
-Ví dụ, một server tạo 100 sự kiện mỗi giây nhưng client chỉ xử lý được 20 sự kiện mỗi giây. Nếu server đẩy mọi sự kiện vào một queue không giới hạn, queue sẽ tăng khoảng 80 phần tử mỗi giây. Sau một thời gian, độ trễ và bộ nhớ tăng liên tục. Nếu client chỉ cấp demand theo khả năng xử lý, server phải chờ demand tiếp theo trước khi phát thêm payload trên stream.
+For example, a server generates 100 events per second while a client can only process 20 events per second. If the server pushes every event into an unbounded queue, the queue grows by about 80 elements per second. Over time, latency and memory grow continuously. If the client only grants demand according to its processing capacity, the server must wait for the next demand before emitting more payloads on the stream.
 
 ```mermaid
 flowchart LR
-    P[Producer tạo payload] -->|Payload theo demand| C[Consumer xử lý]
+    P[Producer creates payload] -->|Payload per demand| C[Consumer processes]
     C -->|request n / REQUEST_N| P
-    C -->|Chậm hoặc tạm dừng cấp demand| W[Producer chờ]
-    W -->|Có demand mới| P
+    C -->|Slow or pauses granting demand| W[Producer waits]
+    W -->|New demand arrives| P
 ```
 
-Backpressure không có nghĩa producer phải ngừng tạo dữ liệu ở mọi tầng. Nó chỉ có hiệu quả xuyên suốt khi các thành phần từ nguồn đến subscriber biết tôn trọng demand. Nếu nguồn là callback, cảm biến hoặc API blocking không thể tạm dừng, ứng dụng vẫn phải chọn chính sách buffer, drop, sampling hoặc từ chối dữ liệu.
+Backpressure does not mean the producer must stop generating data at every layer. It is only effective end-to-end when components from source to subscriber respect demand. If the source is a callback, sensor, or blocking API that cannot pause, the application must still choose a buffering, dropping, sampling, or rejection policy.
 
-## 2. Hai chiều request-channel có hai demand riêng
+## 2. Two request-channel directions have two separate demands
 
-Trong request-channel, cùng một stream mang payload theo cả hai hướng. Tuy nhiên, consumer của mỗi hướng là một bên khác nhau, nên mỗi hướng có một dòng demand riêng.
+In request-channel, the same stream carries payloads in both directions. However, the consumer of each direction is a different party, so each direction has its own demand stream.
 
-| Hướng payload | Producer | Consumer | Ai cấp demand? |
+| Payload direction | Producer | Consumer | Who grants demand? |
 |---|---|---|---|
-| Client → Server (lệnh) | Client | Server | Server gửi `REQUEST_N` cho client. |
-| Server → Client (sự kiện) | Server | Client | Client khai báo demand ban đầu trong `initialRequestN`, sau đó gửi `REQUEST_N` khi cần thêm. |
+| Client → Server (commands) | Client | Server | Server sends `REQUEST_N` to client. |
+| Server → Client (events) | Server | Client | Client declares initial demand in `initialRequestN`, then sends `REQUEST_N` when needing more. |
 
-Đây là điểm dễ nhầm: frame `REQUEST_N` luôn đi từ consumer đến producer của chính hướng payload mà nó điều tiết. Vì thế, trong một request-channel, cả client lẫn server đều có thể gửi `REQUEST_N` trên cùng stream ID, nhưng mỗi frame điều tiết một chiều dữ liệu khác nhau.
+Here is a common point of confusion: the `REQUEST_N` frame always travels from the consumer to the producer of the specific payload direction it regulates. Therefore, in a request-channel, both client and server can send `REQUEST_N` on the same stream ID, but each frame regulates a different data direction.
 
-Ví dụ với phiên điều khiển thiết bị:
+For example, in a device control session:
 
-- Client gửi các `DeviceCommand`; server là consumer của hướng client → server. Server yêu cầu thêm lệnh bằng `REQUEST_N`.
-- Server phát các `DeviceEvent`; client là consumer của hướng server → client. Client yêu cầu thêm sự kiện bằng `REQUEST_N`.
+- The client sends `DeviceCommand` items; the server is the consumer for the client → server direction. The server requests more commands using `REQUEST_N`.
+- The server emits `DeviceEvent` items; the client is the consumer for the server → client direction. The client requests more events using `REQUEST_N`.
 
 ```mermaid
 flowchart TB
-    subgraph Up[Client gửi lệnh lên server]
+    subgraph Up[Client sends commands to server]
         CP[Client producer: Command] -->|PAYLOAD| SC[Server consumer]
-        SC -->|REQUEST_N: cần thêm lệnh| CP
+        SC -->|REQUEST_N: need more commands| CP
     end
-    subgraph Down[Server gửi sự kiện về client]
+    subgraph Down[Server sends events to client]
         SP[Server producer: Event] -->|PAYLOAD| CC[Client consumer]
-        CC -->|REQUEST_N: cần thêm sự kiện| SP
+        CC -->|REQUEST_N: need more events| SP
     end
 ```
 
-Hai hướng có thể tiến triển đồng thời. Client có thể tạm dừng yêu cầu sự kiện trong khi vẫn gửi lệnh nếu server còn demand cho chiều lệnh; server cũng có thể yêu cầu thêm lệnh trong khi chờ client tiêu thụ sự kiện. Điều này không có nghĩa hai chiều hoàn toàn không liên quan: chúng vẫn thuộc cùng một stream và cùng chịu ảnh hưởng khi stream bị hủy hoặc connection bị đóng.
+Both directions can progress concurrently. The client can pause requesting events while still sending commands if the server still has demand in the command direction; the server can also request more commands while waiting for the client to consume events. This does not mean the two directions are completely unrelated: they still belong to the same stream and are both affected when the stream is cancelled or the connection is closed.
 
-## 3. `initialRequestN` trong frame mở request-channel
+## 3. `initialRequestN` in the request-channel opening frame
 
-Client mở tương tác bằng frame `REQUEST_CHANNEL`. Frame này mang payload ban đầu của client và trường `initialRequestN`. Giá trị đó thể hiện số payload response mà client ban đầu sẵn sàng nhận từ server, tức demand cho chiều server → client. Payload đầu tiên của client được gửi ngay trong frame mở channel; `initialRequestN` không phải demand cho các command client gửi lên.
+The client opens the interaction with a `REQUEST_CHANNEL` frame. This frame carries the client's initial payload and the `initialRequestN` field. That value represents the number of response payloads the client is initially ready to receive from the server—that is, demand for the server → client direction. The client's first payload is sent immediately inside the channel-opening frame; `initialRequestN` is not demand for the commands the client sends up.
 
-Sau khi mở channel:
+After opening the channel:
 
-1. Client gửi `REQUEST_CHANNEL` với lệnh đầu tiên và `initialRequestN` cho sự kiện trả về.
-2. Server có thể gửi tối đa số payload response đã được client yêu cầu.
-3. Khi cần thêm sự kiện, client gửi `REQUEST_N` trên stream đó.
-4. Để nhận thêm lệnh từ client, server gửi `REQUEST_N` theo chiều ngược lại.
+1. The client sends `REQUEST_CHANNEL` with the first command and `initialRequestN` for returned events.
+2. The server can send up to the number of response payloads requested by the client.
+3. When needing more events, the client sends `REQUEST_N` on that stream.
+4. To receive more commands from the client, the server sends `REQUEST_N` in the opposite direction.
 
-`initialRequestN` không phải số lệnh client dự định gửi. Nó là demand ban đầu của client dành cho các payload response do server phát. Demand cho các lệnh client gửi sẽ được server cấp sau đó bằng `REQUEST_N`.
+`initialRequestN` is not the number of commands the client intends to send. It is the client's initial demand for response payloads emitted by the server. Demand for commands sent by the client will be granted afterward by the server via `REQUEST_N`.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: REQUEST_CHANNEL (command-1, initialRequestN=2)
-    Note over C,S: Client cấp demand 2 event từ server
+    Note over C,S: Client grants demand for 2 events from server
     S-->>C: PAYLOAD (event-1)
     S-->>C: PAYLOAD (event-2)
-    Note over S: Server cần demand mới cho event tiếp theo
+    Note over S: Server needs new demand for next event
     C->>S: REQUEST_N (n=3)
     S-->>C: PAYLOAD (event-3)
     S-->>C: PAYLOAD (event-4)
     S-->>C: PAYLOAD (event-5)
     S->>C: REQUEST_N (n=2)
-    Note over C: Server cấp demand cho 2 command tiếp theo
+    Note over C: Server grants demand for next 2 commands
     C->>S: PAYLOAD (command-2)
     C->>S: PAYLOAD (command-3)
 ```
 
-Sơ đồ minh họa hai bộ đếm demand độc lập. `initialRequestN=2` cho phép server phát hai event đầu tiên. `REQUEST_N(n=3)` từ client cấp thêm ba event. `REQUEST_N(n=2)` từ server cấp quyền nhận hai command tiếp theo từ client.
+The diagram illustrates two independent demand counters. `initialRequestN=2` allows the server to emit the first two events. `REQUEST_N(n=3)` from the client grants three more events. `REQUEST_N(n=2)` from the server grants permission to receive the next two commands from the client.
 
-## 4. `REQUEST_N` điều tiết payload như thế nào?
+## 4. How does `REQUEST_N` regulate payloads?
 
-`REQUEST_N` mang số lượng payload bổ sung mà consumer muốn nhận từ producer trên một stream. Giá trị `n` phải dương. Khi producer đã phát hết demand hiện có, nó phải chờ consumer yêu cầu thêm trước khi phát payload tiếp theo thuộc chiều đó.
+`REQUEST_N` carries the additional number of payloads the consumer wants to receive from the producer on a stream. The value `n` must be positive. Once the producer has emitted all currently available demand, it must wait for the consumer to request more before emitting the next payload in that direction.
 
-Một vài điểm cần nhớ:
+A few points to remember:
 
-- Demand được tính theo số payload, không phải số byte.
-- Mỗi `REQUEST_N` áp dụng cho stream ID cụ thể và hướng producer → consumer tương ứng.
-- Demand mới được cộng vào lượng demand còn lại; nó không có nghĩa thay thế toàn bộ demand trước đó.
-- Producer có thể phát ít hơn demand nếu nguồn chưa có dữ liệu.
-- `REQUEST_N` không yêu cầu producer phải phát ngay lập tức; nó chỉ cho phép phát thêm trong giới hạn đã cấp.
-- `COMPLETE` hoặc `ERROR` là tín hiệu vòng đời stream, không phải payload thông thường bị giới hạn như `NEXT`.
+- Demand is counted in payloads, not bytes.
+- Each `REQUEST_N` applies to a specific stream ID and its corresponding producer → consumer direction.
+- New demand is added to the remaining demand; it does not mean replacing all previous demand.
+- A producer may emit fewer payloads than demand if the source does not have data yet.
+- `REQUEST_N` does not require the producer to emit immediately; it only permits emitting more within the granted limit.
+- `COMPLETE` or `ERROR` are stream lifecycle signals, not regular payloads constrained like `NEXT`.
 
-Ví dụ, client đã cấp demand 5 event. Server mới có 2 event thì chỉ phát 2 event. Ba phần tử demand còn lại vẫn có thể được dùng khi nguồn tạo thêm event. Khi client yêu cầu thêm 4, tổng demand còn lại được cộng thêm theo quy tắc protocol.
+For example, the client granted demand for 5 events. The server only has 2 events so far, so it emits 2 events. The remaining 3 demand units can still be used when the source produces more events. When the client requests 4 more, total remaining demand increases according to protocol rules.
 
-Trong request-channel, server cũng có thể cấp demand 5 command cho client. Nếu client mới có 3 command, nó có thể phát 3 và giữ lại phần demand còn lại cho command sau. Client không được phát payload vượt quá demand server đã cấp.
+In request-channel, the server can also grant demand for 5 commands to the client. If the client only has 3 commands so far, it can emit 3 and keep the remaining demand for later commands. The client must not emit payloads exceeding the demand granted by the server.
 
-## 5. Demand ở tầng protocol và Reactive Streams
+## 5. Demand at the protocol layer and Reactive Streams
 
-Trong Java reactive, `Subscription.request(n)` là tín hiệu demand của Reactive Streams. RSocket ánh xạ nhu cầu đó thành flow control ở tầng protocol. Khi subscriber phía client yêu cầu thêm response, runtime có thể gửi `REQUEST_N` cho server. Khi server subscriber yêu cầu thêm command, runtime gửi `REQUEST_N` cho client.
+In reactive Java, `Subscription.request(n)` is the Reactive Streams demand signal. RSocket maps that demand to protocol-layer flow control. When the client-side subscriber requests more responses, the runtime can send `REQUEST_N` to the server. When the server subscriber requests more commands, the runtime sends `REQUEST_N` to the client.
 
-Với Spring Messaging, developer thường làm việc với `Flux<T>` thay vì tự tạo frame:
+With Spring Messaging, developers typically work with `Flux<T>` rather than creating frames manually:
 
-- `Flux<Command>` là luồng payload client gửi đến server.
-- `Flux<Event>` là luồng payload server trả về client.
-- Subscription và demand của mỗi phía được runtime quản lý, miễn là pipeline reactive giữ đúng semantics.
+- `Flux<Command>` is the payload stream the client sends to the server.
+- `Flux<Event>` is the payload stream the server returns to the client.
+- Subscription and demand on each side are managed by the runtime, as long as the reactive pipeline preserves proper semantics.
 
 ```java
 @Controller
@@ -127,15 +127,15 @@ class DeviceChannelController {
 
     @MessageMapping("device.control")
     Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
-        // Xử lý lần lượt, chỉ prefetch một command vào pipeline.
+        // Process sequentially, prefetching only one command into the pipeline.
         return commands.concatMap(deviceService::handle, 1);
     }
 }
 ```
 
-`concatMap(..., 1)` giúp xử lý tuần tự và giới hạn prefetch ở một phần tử trong pipeline minh họa. Nếu handler gọi một hệ thống downstream chậm, nó chỉ tiếp tục tiêu thụ lệnh theo tiến độ xử lý. Nếu dùng `flatMap` với concurrency cao, server có thể xử lý nhiều lệnh đồng thời; khi đó cần giới hạn concurrency và xác định rõ thứ tự kết quả.
+`concatMap(..., 1)` enables sequential processing and limits prefetch to one element in this illustrative pipeline. If the handler calls a slow downstream system, it only continues consuming commands as processing progresses. If `flatMap` with high concurrency is used, the server can process many commands concurrently; in that case, concurrency must be bounded and result ordering clearly defined.
 
-Client mở request-channel bằng `RSocketRequester`:
+The client opens the request-channel using `RSocketRequester`:
 
 ```java
 Flux<DeviceCommand> commands = Flux.fromIterable(List.of(
@@ -153,21 +153,21 @@ Flux<DeviceEvent> events = requester
 events.subscribe(this::handleEvent, this::handleError);
 ```
 
-`Flux.fromIterable` là nguồn có thể phát theo demand. Ở chiều response, `limitRate(8)` điều tiết cách subscriber yêu cầu dữ liệu upstream theo từng đợt. Runtime RSocket chuyển demand đó thành flow control của channel. Khi subscriber yêu cầu vô hạn, lợi ích giới hạn demand ở downstream có thể mất đi; vì vậy cần xem xét cách subscribe và các operator trong pipeline.
+`Flux.fromIterable` is a source capable of emitting according to demand. In the response direction, `limitRate(8)` regulates how the subscriber requests data from upstream in batches. The RSocket runtime translates that demand into channel flow control. When a subscriber requests unbounded demand, the benefits of bounding demand downstream can be lost; therefore, how you subscribe and the operators in the pipeline must be reviewed.
 
-Đoạn code minh họa API cấp ứng dụng. Ứng dụng thực tế cần có định nghĩa `DeviceCommand`, `DeviceEvent`, `DeviceService`, `handleEvent` và `handleError`, cùng cấu hình `RSocketRequester` phù hợp.
+The code snippet illustrates application-level APIs. A real application needs definitions for `DeviceCommand`, `DeviceEvent`, `DeviceService`, `handleEvent`, and `handleError`, along with an appropriate `RSocketRequester` configuration.
 
-## 6. Điều tiết hai chiều trong một phiên cụ thể
+## 6. Bidirectional regulation in a concrete session
 
-Giả sử client điều khiển một thiết bị. Client có thể phát lệnh nhanh, nhưng server chỉ xử lý được từng lệnh một. Đồng thời, server phát các event trạng thái, còn giao diện client chỉ cập nhật được tối đa 10 event mỗi giây.
+Suppose a client controls a device. The client can emit commands fast, but the server can only process one command at a time. At the same time, the server emits status events, while the client UI can only update at most 10 events per second.
 
-Ta có thể thiết kế:
+We can design:
 
-- Server yêu cầu client từng command hoặc theo batch nhỏ, ví dụ `REQUEST_N(n=1)` khi chỉ muốn xử lý tuần tự.
-- Client ban đầu cấp một lượng demand response vừa đủ, chẳng hạn 10 event.
-- Sau khi UI xử lý event và còn khả năng nhận, client gửi `REQUEST_N` bổ sung.
-- Nếu server xử lý command lâu, nó trì hoãn cấp demand command tiếp theo.
-- Nếu client UI bị chậm, nó tạm thời không cấp thêm demand response.
+- The server requests commands from the client one at a time or in small batches, such as `REQUEST_N(n=1)` when it only wants sequential processing.
+- The client initially grants a sufficient amount of response demand, such as 10 events.
+- After the UI processes events and still has capacity to receive, the client sends additional `REQUEST_N`.
+- If the server takes a long time to process a command, it delays granting demand for the next command.
+- If the client UI slows down, it temporarily stops granting more response demand.
 
 ```mermaid
 sequenceDiagram
@@ -176,117 +176,117 @@ sequenceDiagram
     C->>S: REQUEST_CHANNEL (command-1, initialRequestN=2)
     S-->>C: PAYLOAD (state-1)
     S-->>C: PAYLOAD (state-2)
-    S->>C: REQUEST_N (n=1) - server muốn thêm command
+    S->>C: REQUEST_N (n=1) - server wants another command
     C->>S: PAYLOAD (command-2)
-    Note over S: Xử lý command-2; chưa cấp demand command mới
-    C->>S: REQUEST_N (n=2) - client muốn thêm state
+    Note over S: Processing command-2; not granting new command demand yet
+    C->>S: REQUEST_N (n=2) - client wants more state
     S-->>C: PAYLOAD (state-3)
     S-->>C: PAYLOAD (state-4)
-    S->>C: REQUEST_N (n=1) - server sẵn sàng nhận command kế tiếp
+    S->>C: REQUEST_N (n=1) - server ready for next command
     C->>S: PAYLOAD (command-3)
 ```
 
-Các frame trong ví dụ thuộc cùng một stream. Mũi tên `REQUEST_N` từ server sang client điều tiết command; mũi tên `REQUEST_N` từ client sang server điều tiết state. Cùng tên frame nhưng ý nghĩa hướng phụ thuộc ai đang là consumer.
+The frames in the example belong to the same stream. The `REQUEST_N` arrow from server to client regulates commands; the `REQUEST_N` arrow from client to server regulates state. Same frame name, yet directional meaning depends on who the consumer is.
 
-## 7. Backpressure không phải rate limit hay TCP flow control
+## 7. Backpressure is neither rate limiting nor TCP flow control
 
-Các cơ chế điều tiết có liên quan nhưng không giống nhau:
+Throttling mechanisms are related but not identical:
 
-| Cơ chế | Đơn vị/đối tượng | Mục đích |
+| Mechanism | Unit/Target | Purpose |
 |---|---|---|
-| RSocket demand (`REQUEST_N`) | Payload trên một stream và một hướng | Consumer yêu cầu producer phát thêm số phần tử cụ thể. |
-| Reactive Streams backpressure | Phần tử trong publisher/subscriber pipeline | Truyền nhu cầu tiêu thụ ngược qua các operator. |
-| Rate limiting | Request, event hoặc byte trong một đơn vị thời gian | Giới hạn tốc độ theo chính sách sản phẩm/hệ thống. |
-| TCP flow control | Byte trong receive window | Ngăn sender TCP làm tràn receive buffer của peer. |
-| Congestion control | Traffic trên đường mạng | Điều chỉnh tốc độ truyền theo tình trạng tắc nghẽn mạng. |
+| RSocket demand (`REQUEST_N`) | Payloads on one stream and one direction | Consumer asks producer to emit a specific number of additional elements. |
+| Reactive Streams backpressure | Elements in a publisher/subscriber pipeline | Propagates consumption demand backward through operators. |
+| Rate limiting | Requests, events, or bytes per unit of time | Limits rate according to product/system policy. |
+| TCP flow control | Bytes in the receive window | Prevents TCP sender from overflowing peer's receive buffer. |
+| Congestion control | Traffic on the network path | Adjusts transmission rate based on network congestion state. |
 
-TCP có thể điều tiết byte nhưng không hiểu một command có quan trọng hơn event telemetry hay không. RSocket demand điều tiết số payload, nhưng không tự bảo đảm giới hạn byte nếu payload có kích thước rất khác nhau. Rate limit có thể cần thiết để bảo vệ database hoặc API downstream dù subscriber vẫn cấp demand nhanh.
+TCP can throttle bytes, yet does not know whether a command is more important than a telemetry event. RSocket demand throttles payload counts, yet does not automatically enforce byte limits if payload sizes vary widely. Rate limiting may be needed to protect a database or downstream API even when a subscriber keeps granting demand quickly.
 
-Ví dụ, demand 10 payload có thể tương ứng 10 message nhỏ hoặc 10 message vài megabyte. Vì vậy, ngoài demand, cần giới hạn kích thước payload, frame, tổng buffer và tài nguyên xử lý.
+For example, a demand of 10 payloads might correspond to 10 small messages or 10 messages of several megabytes each. Therefore, in addition to demand, you need to limit payload size, frame size, total buffers, and processing resources.
 
-## 8. Khi nguồn không thể dừng: buffer, drop và sampling
+## 8. When the source cannot stop: buffer, drop, and sampling
 
-Backpressure hoạt động tốt nhất khi nguồn phát có thể tạm dừng hoặc chỉ tạo phần tử khi có demand. Một số nguồn không có khả năng đó: callback từ thiết bị, event listener, SDK bên thứ ba hoặc luồng dữ liệu từ cảm biến. Khi đó, ứng dụng phải chọn cách xử lý dữ liệu đến nhanh hơn consumer.
+Backpressure works best when the emitting source can pause or only generate items on demand. Some sources lack that capability: device callbacks, event listeners, third-party SDKs, or sensor data streams. In those cases, the application must choose how to handle data arriving faster than the consumer.
 
-| Chính sách | Hành vi | Phù hợp với |
+| Policy | Behavior | Suitable for |
 |---|---|---|
-| Bounded buffer | Lưu tối đa một lượng phần tử; khi đầy thì báo lỗi hoặc áp dụng chính sách overflow | Lệnh cần giữ thứ tự, miễn là có thể từ chối khi quá tải |
-| Drop latest | Bỏ phần tử mới khi consumer chưa sẵn sàng | Dữ liệu cập nhật có thể mất và phần tử đang chờ có giá trị hơn |
-| Drop oldest | Bỏ phần tử cũ để giữ dữ liệu mới nhất | Snapshot/trạng thái liên tục, nơi dữ liệu mới thay thế dữ liệu cũ |
-| Latest | Chỉ giữ giá trị mới nhất | Vị trí, nhiệt độ hoặc trạng thái UI không cần mọi mẫu trung gian |
-| Sampling/throttling | Chỉ chuyển một phần dữ liệu theo chu kỳ | Telemetry tần suất cao, biểu đồ hoặc giám sát |
-| Reject/load shed | Từ chối nhận thêm khi vượt giới hạn | Lệnh hoặc tác vụ không thể buffer an toàn |
+| Bounded buffer | Stores up to a maximum number of elements; when full, signals error or applies overflow policy | Commands that need order preserved, provided rejection on overload is acceptable |
+| Drop latest | Discards new elements when consumer is not ready | Update data that can be lost where queued items are more valuable |
+| Drop oldest | Discards old elements to keep the newest data | Continuous snapshots/state where newer data supersedes older data |
+| Latest | Retains only the most recent value | Position, temperature, or UI state not needing every intermediate sample |
+| Sampling/throttling | Forwards only a subset of data periodically | High-frequency telemetry, charts, or monitoring |
+| Reject/load shed | Refuses new items when limit exceeded | Commands or tasks that cannot be buffered safely |
 
-Không có chính sách overflow phù hợp cho mọi loại payload. Với command chuyển tiền hoặc cập nhật cấu hình, drop có thể gây sai nghiệp vụ. Với nhiệt độ hiển thị trên dashboard, giữ giá trị mới nhất thường hữu ích hơn lưu mọi mẫu cũ.
+There is no single overflow policy suitable for every payload type. For fund-transfer or configuration-update commands, dropping can cause business errors. For temperature displayed on a dashboard, keeping the latest value is usually more useful than storing every old sample.
 
-Nếu dùng buffer, hãy đặt giới hạn và metric cho số phần tử đang chờ, số lần overflow, số phần tử bị drop và thời gian chờ. Buffer không giới hạn chỉ chuyển quá tải thành lỗi bộ nhớ xảy ra muộn hơn.
+If using a buffer, set limits and metrics for pending item count, overflow count, dropped item count, and wait time. An unbounded buffer merely turns overload into an out-of-memory error occurring later.
 
-## 9. Chọn kích thước demand và prefetch
+## 9. Choosing demand and prefetch sizes
 
-Demand quá nhỏ làm tăng số lần trao đổi `REQUEST_N` và có thể giảm throughput khi độ trễ mạng cao. Demand quá lớn cho phép nhiều payload đi vào hệ thống cùng lúc, làm tăng bộ nhớ và thời gian chờ nếu consumer chậm.
+Demand that is too small increases the number of `REQUEST_N` exchanges and can reduce throughput when network latency is high. Demand that is too large lets many payloads enter the system at once, increasing memory usage and wait times if the consumer is slow.
 
-Khi chọn batch demand, hãy xem xét:
+When choosing demand batch sizes, consider:
 
-- Thời gian xử lý trung bình và p95/p99 của một payload.
-- Độ trễ mạng giữa hai đầu.
-- Kích thước payload và số lượng stream đồng thời.
-- Khả năng xử lý song song của handler.
-- Bộ nhớ dành cho buffer và queue.
-- Mức độ chấp nhận dữ liệu cũ, mất dữ liệu hoặc từ chối lệnh.
+- Average and p95/p99 processing time of a payload.
+- Network latency between both endpoints.
+- Payload size and number of concurrent streams.
+- Parallel processing capability of the handler.
+- Memory allocated for buffers and queues.
+- Tolerance for stale data, data loss, or command rejection.
 
-`limitRate` và prefetch trong Reactor có thể giúp điều chỉnh cách subscriber yêu cầu dữ liệu theo từng đợt. Ví dụ, `limitRate(32)` có thể phù hợp với consumer xử lý theo batch nhỏ; `concatMap(..., 1)` phù hợp khi muốn xử lý tuần tự. Đây không phải con số tối ưu chung: hãy benchmark bằng workload thực tế và quan sát latency, throughput, queue depth cùng bộ nhớ.
+`limitRate` and prefetch in Reactor can help tune how a subscriber requests data in batches. For example, `limitRate(32)` might suit a consumer processing in small batches; `concatMap(..., 1)` fits when sequential processing is desired. These are not universal optimal numbers: benchmark with realistic workloads and observe latency, throughput, queue depth, and memory.
 
-Không nên tăng demand chỉ để làm cho throughput trung bình cao hơn nếu p99 latency và queue depth tăng mạnh. Mục tiêu là giữ producer và consumer cân bằng trong điều kiện tải bình thường lẫn lúc có spike.
+Do not increase demand just to make average throughput look higher if p99 latency and queue depth spike sharply. The goal is to keep producer and consumer balanced under both normal load and traffic spikes.
 
-## 10. Cancellation, completion và lỗi khi có demand
+## 10. Cancellation, completion, and errors with demand
 
-Demand quyết định producer được phép phát bao nhiêu payload `NEXT`. Nó không thay thế các tín hiệu vòng đời stream:
+Demand determines how many `NEXT` payloads a producer is allowed to emit. It does not replace stream lifecycle signals:
 
-- `PAYLOAD` có flag `COMPLETE` báo một phía đã hoàn tất chiều phát của mình. Phía còn lại có thể tiếp tục gửi payload.
-- `CANCEL` hủy tương tác khi bên khởi tạo không còn muốn tiếp tục nhận dữ liệu.
-- `ERROR` kết thúc stream do lỗi.
-- Khi stream bị hủy hoặc lỗi, các subscription và tài nguyên gắn với hai hướng cần được giải phóng.
+- `PAYLOAD` with the `COMPLETE` flag signals one side has finished its sending direction. The remaining side can continue sending payloads.
+- `CANCEL` cancels the interaction when the initiator no longer wants to continue receiving data.
+- `ERROR` terminates the stream due to an error.
+- When a stream is cancelled or errors, subscriptions and resources bound to both directions must be released.
 
-Ví dụ, client đã gửi hết command nhưng vẫn còn chờ server phát kết quả cuối cùng. Client hoàn tất chiều gửi command; server có thể tiếp tục phát response cho đến khi hoàn tất. Nếu client rời màn hình và không còn cần response, nó hủy channel; server cần dừng subscription hoặc công việc không còn cần thiết.
+For example, the client has sent all commands yet is still waiting for the server to emit final results. The client completes the command sending direction; the server can continue emitting responses until completion. If the client leaves the screen and no longer needs responses, it cancels the channel; the server needs to stop subscriptions or work that is no longer needed.
 
-Không nên dùng demand bằng 0 như một cách thay thế cancellation hoặc session timeout. Nếu không còn cần dữ liệu, hãy hủy stream rõ ràng. Nếu chỉ đang tạm chậm, có thể ngừng cấp thêm demand và tiếp tục khi consumer sẵn sàng.
+Do not use zero demand as a substitute for cancellation or session timeout. If data is no longer needed, explicitly cancel the stream. If processing is only temporarily slow, stop granting additional demand and resume when the consumer is ready.
 
-## 11. Quan sát demand và backpressure
+## 11. Observing demand and backpressure
 
-Để biết channel đang bị nghẽn ở hướng nào, cần tách metric theo hai luồng payload:
+To know which direction of a channel is bottlenecked, separate metrics across the two payload streams:
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 |---|---|
-| `channel_commands_received_total` | Số command server nhận từ client. |
-| `channel_commands_processed_total` | Số command server xử lý xong. |
-| `channel_events_emitted_total` | Số event server phát về client. |
-| `channel_events_consumed_total` | Số event client xử lý xong ở tầng ứng dụng. |
-| `channel_command_queue_depth` | Số command đang chờ server xử lý. |
-| `channel_event_buffer_depth` | Số event đang chờ client tiêu thụ. |
-| `channel_overflow_total` | Số lần buffer đầy hoặc nguồn bị từ chối. |
-| `channel_cancelled_total` | Số channel bị hủy. |
-| `channel_processing_latency` | Thời gian xử lý command/event theo từng hướng. |
+| `channel_commands_received_total` | Number of commands the server received from the client. |
+| `channel_commands_processed_total` | Number of commands the server finished processing. |
+| `channel_events_emitted_total` | Number of events the server emitted back to the client. |
+| `channel_events_consumed_total` | Number of events the client finished processing at the application layer. |
+| `channel_command_queue_depth` | Number of commands waiting for the server to process. |
+| `channel_event_buffer_depth` | Number of events waiting for the client to consume. |
+| `channel_overflow_total` | Number of times buffers filled or sources were rejected. |
+| `channel_cancelled_total` | Number of cancelled channels. |
+| `channel_processing_latency` | Processing duration of commands/events per direction. |
 
-Nếu command queue tăng nhưng event buffer ổn định, server có thể đang xử lý command chậm hoặc client phát lệnh quá nhanh. Nếu event buffer tăng, client tiêu thụ response chậm hoặc server phát event theo chính sách không tôn trọng demand. Nếu cả hai tăng, cần xem xét tải tổng thể, concurrency, event loop và downstream dependency.
+If the command queue grows while the event buffer remains stable, the server may be processing commands slowly or the client is emitting commands too fast. If the event buffer grows, the client is consuming responses slowly or the server is emitting events under a policy that does not respect demand. If both grow, examine overall load, concurrency, event loop, and downstream dependencies.
 
-RSocket `REQUEST_N` là frame điều khiển ở tầng protocol; ứng dụng thường quan sát demand qua metric Reactor, hook hoặc log runtime tùy implementation. Không cần log mọi frame trong production nếu lưu lượng cao; tracing/packet-level logging nên được bật có chọn lọc để điều tra.
+RSocket `REQUEST_N` is a protocol-level control frame; applications typically observe demand via Reactor metrics, hooks, or runtime logs depending on the implementation. There is no need to log every frame in production under high traffic; tracing/packet-level logging should be enabled selectively for investigation.
 
-## 12. Kiểm thử điều tiết từng chiều
+## 12. Testing per-direction throttling
 
-Một bài kiểm thử request-channel cần xác minh cả hai chiều demand độc lập. Những trường hợp nên có:
+A request-channel test must verify both demand directions independently. Cases to include:
 
-1. Client chỉ cấp demand response ban đầu là 2; server không phát event thứ ba trước khi nhận `REQUEST_N` bổ sung.
-2. Server chỉ cấp demand command là 1; client không phát command thứ hai trước khi có demand mới.
-3. Client tiêu thụ event chậm nhưng vẫn có thể gửi command nếu server còn demand ở chiều ngược lại.
-4. Server xử lý command chậm; queue phía server không tăng vô hạn.
-5. Nguồn callback phát nhanh hơn demand; overflow policy được thực thi đúng.
-6. Client hủy channel; server dừng công việc và giải phóng subscription.
-7. Một hướng hoàn tất tự nhiên; hướng còn lại được phép hoàn tất theo hợp đồng.
-8. Lỗi ở một handler được truyền và ghi nhận đúng, không làm nhầm lẫn metric giữa hai hướng.
+1. Client grants an initial response demand of only 2; server does not emit a third event before receiving an additional `REQUEST_N`.
+2. Server grants a command demand of only 1; client does not emit a second command before new demand arrives.
+3. Client consumes events slowly yet can still send commands if the server has demand in the reverse direction.
+4. Server processes commands slowly; server-side queue does not grow without bound.
+5. Callback source emits faster than demand; overflow policy is enforced properly.
+6. Client cancels channel; server stops work and releases subscriptions.
+7. One direction completes naturally; the remaining direction is allowed to complete per contract.
+8. An error in one handler is propagated and recorded properly without mixing metrics between the two directions.
 
-### 12.1. Kiểm thử demand bằng StepVerifier
+### 12.1. Testing demand with StepVerifier
 
-`StepVerifier` cho phép bắt đầu với demand bằng 0, sau đó yêu cầu số phần tử cụ thể. Ví dụ kiểm tra một publisher response:
+`StepVerifier` lets you start with zero demand, then request specific numbers of elements. Example testing a response publisher:
 
 ```java
 StepVerifier.create(eventFlux, 0)
@@ -298,44 +298,44 @@ StepVerifier.create(eventFlux, 0)
     .verify();
 ```
 
-Đoạn này kiểm tra publisher tuân theo demand ở tầng Reactor. Để kiểm tra RSocket protocol, cần integration test client/server thực tế và xác minh server không phát vượt demand đã cấp qua channel. Có thể instrument publisher ở hai phía hoặc bật log frame trong môi trường test.
+This snippet tests that the publisher obeys demand at the Reactor layer. To test the RSocket protocol, run real client/server integration tests and verify the server does not emit beyond the demand granted across the channel. You can instrument publishers on both sides or enable frame logging in the test environment.
 
-### 12.2. Kiểm thử nguồn nhanh hơn consumer
+### 12.2. Testing a source faster than the consumer
 
-Tạo một nguồn phát nhanh và một consumer chậm để xác minh chính sách buffer. Với command, nên kiểm tra queue có giới hạn và khi đầy hệ thống từ chối hoặc báo lỗi theo hợp đồng. Với telemetry có thể drop, kiểm tra số phần tử bị drop và xác minh giá trị mới nhất vẫn được chuyển nếu chọn chính sách latest.
+Create a fast producer and a slow consumer to verify the buffer policy. For commands, verify the queue is bounded and that when full the system rejects or reports an error per contract. For droppable telemetry, check the dropped item count and verify the latest value is still delivered if the latest policy is chosen.
 
-Không chỉ kiểm tra rằng test kết thúc thành công. Hãy xác minh số phần tử đã yêu cầu, số phần tử đã phát, số phần tử đã xử lý, số phần tử bị drop và số phần tử còn chờ.
+Do not merely assert that the test finishes successfully. Verify requested counts, emitted counts, processed counts, dropped counts, and pending counts.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `initialRequestN` là số command client sẽ gửi. | Đây là demand ban đầu của client cho response payload server → client. |
-| Chỉ client mới gửi `REQUEST_N`. | Server cũng gửi `REQUEST_N` để yêu cầu thêm command từ client. |
-| Một `REQUEST_N` điều tiết cả hai hướng. | Mỗi frame áp dụng cho một stream và một hướng producer → consumer cụ thể. |
-| Demand là số byte. | Demand đếm payload; cần giới hạn kích thước payload riêng. |
-| Backpressure tự động làm chậm mọi nguồn dữ liệu. | Nguồn không thể pause cần buffer, drop, sampling hoặc reject. |
-| Tăng demand luôn tăng hiệu năng. | Demand lớn có thể tăng buffer, bộ nhớ và tail latency. |
-| `limitRate` là rate limit theo giây. | `limitRate` điều chỉnh request theo batch; rate limit theo thời gian là chính sách khác. |
-| `COMPLETE` có nghĩa cả channel đã đóng. | Nó hoàn tất chiều phát của bên gửi; chiều còn lại có thể tiếp tục. |
-| Không cấp thêm demand tương đương hủy stream. | Tạm ngừng demand giữ stream; `CANCEL` hủy tương tác. |
+| `initialRequestN` is the number of commands the client will send. | It is the client's initial demand for server → client response payloads. |
+| Only the client sends `REQUEST_N`. | The server also sends `REQUEST_N` to request more commands from the client. |
+| One `REQUEST_N` regulates both directions. | Each frame applies to a specific stream and a specific producer → consumer direction. |
+| Demand is a byte count. | Demand counts payloads; payload sizes must be bounded separately. |
+| Backpressure automatically slows down every data source. | Sources that cannot pause require bounded buffers, dropping, sampling, or rejection. |
+| Increasing demand always improves performance. | Large demand can increase buffering, memory usage, and tail latency. |
+| `limitRate` is a per-second rate limit. | `limitRate` adjusts batched requesting; time-based rate limiting is a different policy. |
+| `COMPLETE` means the entire channel is closed. | It completes the sender's emission direction; the other direction can continue. |
+| Not granting more demand equals cancelling the stream. | Pausing demand keeps the stream alive; `CANCEL` cancels the interaction. |
 
-## 14. Quy trình thiết kế demand cho một channel
+## 14. Workflow for designing demand in a channel
 
-Khi thiết kế request-channel, hãy đi theo trình tự:
+When designing a request-channel, follow this sequence:
 
-1. Xác định payload của từng hướng: client gửi gì, server trả gì?
-2. Xác định producer và consumer ở mỗi hướng.
-3. Chọn demand ban đầu cho response stream qua `initialRequestN` dựa trên khả năng tiêu thụ của client.
-4. Xác định khi nào server cấp `REQUEST_N` cho command stream.
-5. Đảm bảo publisher nguồn tôn trọng demand; nếu không, chọn buffer/drop/reject có giới hạn.
-6. Chọn concurrency và prefetch theo thứ tự nghiệp vụ, latency và tài nguyên.
-7. Định nghĩa hành vi khi một hướng hoàn tất, lỗi hoặc bị hủy.
-8. Đo queue depth, overflow, latency và throughput riêng cho từng hướng.
-9. Kiểm thử với producer nhanh, consumer chậm và mạng có độ trễ.
+1. Identify payloads in each direction: what does the client send, what does the server return?
+2. Identify the producer and consumer in each direction.
+3. Choose initial demand for the response stream via `initialRequestN` based on client consumption capacity.
+4. Decide when the server grants `REQUEST_N` for the command stream.
+5. Ensure source publishers respect demand; otherwise, choose bounded buffering/dropping/rejection.
+6. Choose concurrency and prefetch based on business order, latency, and resources.
+7. Define behavior when one direction completes, errors, or is cancelled.
+8. Measure queue depth, overflow, latency, and throughput separately for each direction.
+9. Test with fast producers, slow consumers, and network latency.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Request-channel là một tương tác hai chiều nhưng có hai dòng demand độc lập. Client là producer của command và consumer của event; server là consumer của command và producer của event. Server gửi `REQUEST_N` để yêu cầu thêm command từ client. Client khai báo `initialRequestN` khi mở channel và gửi `REQUEST_N` tiếp theo để yêu cầu thêm event từ server.
+Request-channel is a bidirectional interaction yet has two independent demand flows. The client is the producer of commands and consumer of events; the server is the consumer of commands and producer of events. The server sends `REQUEST_N` to request more commands from the client. The client declares `initialRequestN` when opening the channel and sends subsequent `REQUEST_N` frames to request more events from the server.
 
-Trong Java/Spring, Reactive Streams và Reactor giúp demand truyền qua các publisher/subscriber, còn runtime RSocket ánh xạ nhu cầu đó thành flow control của protocol. Backpressure chỉ bảo vệ hệ thống khi nguồn dữ liệu tôn trọng demand; các nguồn không thể dừng vẫn cần buffer có giới hạn, drop, sampling hoặc reject. Hãy điều chỉnh demand theo khả năng xử lý thực tế và đo từng hướng riêng để channel giữ được throughput ổn định mà không tạo hàng đợi không giới hạn.
+In Java/Spring, Reactive Streams and Reactor propagate demand across publishers/subscribers, while the RSocket runtime maps that demand to protocol flow control. Backpressure only protects the system when data sources respect demand; sources that cannot stop still require bounded buffers, dropping, sampling, or rejection. Tune demand to actual processing capacity and measure each direction separately so the channel maintains steady throughput without creating unbounded queues.

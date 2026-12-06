@@ -1,32 +1,32 @@
-# Quản lý kết nối, đăng ký dài hạn và tài nguyên dùng chung
+# Managing Connections, Long-Lived Subscriptions, and Shared Resources
 
-RSocket thường giữ kết nối mở để nhiều interaction có thể dùng chung một phiên TCP hoặc WebSocket. Các luồng realtime có thể tồn tại trong thời gian dài, còn payload lớn có thể tạo ra nhiều buffer và fragment trước khi được ứng dụng xử lý. Nếu không quản lý đúng vòng đời của kết nối, subscription, Payload và ByteBuf, ứng dụng dễ gặp rò rỉ bộ nhớ, giữ tài nguyên sau khi client đã rời đi hoặc tăng bộ nhớ đột biến khi tốc độ nhận dữ liệu cao hơn tốc độ xử lý.
+RSocket typically keeps connections open so multiple interactions can share a single TCP or WebSocket session. Realtime streams can stay active for long periods, while large payloads can generate many buffers and fragments before being processed by the application. Without proper lifecycle management for connections, subscriptions, Payloads, and ByteBufs, applications easily suffer memory leaks, retain resources after clients disconnect, or experience memory spikes when receive rates exceed processing rates.
 
-Bài học này tập trung vào cách quản lý tài nguyên trong RSocket Java: chia sẻ kết nối, dọn dẹp đăng ký dài hạn, hiểu reference counting của Netty ByteBuf, giải phóng Payload đúng thời điểm và giới hạn bộ nhớ khi truyền dữ liệu lớn. Nội dung gắn với RSocket qua TCP hoặc WebSocket, các interaction reactive và cách triển khai client/server bằng Java, Spring Boot.
+This lesson focuses on resource management in RSocket Java: sharing connections, cleaning up long-lived subscriptions, understanding Netty ByteBuf reference counting, releasing Payloads on time, and bounding memory when transmitting large data. The content applies to RSocket over TCP or WebSocket, reactive interactions, and client/server implementations in Java and Spring Boot.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vòng đời của kết nối, interaction, subscription, Payload và ByteBuf.
-- Hiểu reference counting và quy tắc retain/release của Netty.
-- Xử lý Payload nhận được mà không gây rò rỉ hoặc truy cập buffer đã giải phóng.
-- Chia dữ liệu lớn thành các chunk có kích thước giới hạn.
-- Phân biệt fragmentation ở tầng giao thức với chunking ở tầng ứng dụng.
-- Giới hạn buffer, concurrency và prefetch để kiểm soát bộ nhớ.
-- Dọn dẹp subscription dài hạn khi hoàn tất, gặp lỗi, hủy hoặc ứng dụng shutdown.
+- Distinguish the lifecycles of connections, interactions, subscriptions, Payloads, and ByteBufs.
+- Understand Netty's reference counting and retain/release rules.
+- Handle received Payloads without leaking or accessing freed buffers.
+- Split large data into bounded chunks.
+- Distinguish protocol-layer fragmentation from application-layer chunking.
+- Bound buffers, concurrency, and prefetch to control memory.
+- Clean up long-lived subscriptions on completion, error, cancellation, or application shutdown.
 
-## 1. Các lớp tài nguyên trong một kết nối RSocket
+## 1. Resource Layers in an RSocket Connection
 
-Một kết nối RSocket có thể phục vụ nhiều interaction đồng thời. Mỗi interaction lại có thể tạo ra các subscription và payload riêng. Khi truyền dữ liệu lớn, payload có thể tham chiếu đến các vùng nhớ do Netty quản lý.
+An RSocket connection can serve multiple concurrent interactions. Each interaction can in turn create its own subscriptions and payloads. When transmitting large data, payloads may reference memory regions managed by Netty.
 
-Cần phân biệt ít nhất năm lớp tài nguyên:
+At least five resource layers should be distinguished:
 
-| Tài nguyên | Vòng đời | Ví dụ |
+| Resource | Lifecycle | Example |
 |---|---|---|
-| Transport connection | Từ lúc kết nối mạng được mở đến khi đóng | TCP channel hoặc WebSocket session |
-| RSocket session | Từ SETUP thành công đến khi session đóng | Đối tượng RSocket |
-| Interaction | Từ khi mở request đến complete, error hoặc cancel | request-stream |
-| Subscription | Từ subscribe đến terminal signal hoặc cancel | Flux theo dõi giá realtime |
-| Payload/ByteBuf | Theo decoder và ownership contract; với zero-copy đến khi reference count về 0 | Data và metadata của một frame |
+| Transport connection | From when the network connection opens until it closes | TCP channel or WebSocket session |
+| RSocket session | From successful SETUP until the session closes | RSocket instance |
+| Interaction | From opening the request until complete, error, or cancel | request-stream |
+| Subscription | From subscribe until terminal signal or cancel | Flux watching realtime prices |
+| Payload/ByteBuf | Per decoder and ownership contract; with zero-copy, until reference count reaches 0 | Data and metadata of a frame |
 
 ~~~mermaid
 flowchart TD
@@ -43,21 +43,21 @@ flowchart TD
     H --> I[release when ownership ends]
 ~~~
 
-Đóng một subscription không nhất thiết đóng toàn bộ RSocket connection. Ngược lại, đóng connection có thể làm nhiều interaction trên connection đó kết thúc. Giải phóng một Payload cũng không có nghĩa connection hoặc subscription đã kết thúc.
+Closing one subscription does not necessarily close the entire RSocket connection. Conversely, closing the connection can terminate many interactions on that connection. Releasing a Payload also does not mean the connection or subscription has ended.
 
-Thiết kế tốt phải xác định rõ ai sở hữu từng tài nguyên và sự kiện nào kết thúc vòng đời của nó.
+A good design clearly specifies who owns each resource and what event ends its lifecycle.
 
-## 2. RSocket và Netty sử dụng buffer có reference counting
+## 2. RSocket and Netty Use Reference-Counted Buffers
 
-RSocket Java dựa trên Netty để truyền dữ liệu. Netty dùng reference counting cho nhiều đối tượng như ByteBuf nhằm giảm cấp phát và sao chép bộ nhớ.
+RSocket Java relies on Netty for data transmission. Netty uses reference counting for many objects such as ByteBuf to reduce memory allocations and copying.
 
-Một ByteBuf có reference count:
+A reference-counted ByteBuf:
 
-- Khi được tạo, buffer thường bắt đầu với reference count bằng 1.
-- retain() tăng reference count khi một thành phần cần giữ buffer lâu hơn quyền sở hữu hiện tại.
-- release() giảm reference count.
-- Khi reference count về 0, vùng nhớ được trả về allocator hoặc pool để tái sử dụng.
-- Truy cập buffer sau khi reference count đã về 0 có thể gây lỗi IllegalReferenceCountException hoặc hành vi không hợp lệ.
+- When created, the buffer usually starts with a reference count of 1.
+- retain() increments the reference count when a component needs to hold the buffer longer than the current ownership.
+- release() decrements the reference count.
+- When the reference count reaches 0, the memory is returned to the allocator or pool for reuse.
+- Accessing a buffer after its reference count reaches 0 can throw IllegalReferenceCountException or cause invalid behavior.
 
 ~~~mermaid
 flowchart TD
@@ -75,13 +75,13 @@ flowchart TD
     K --> L[Memory returned to allocator]
 ~~~
 
-Reference counting không tự động hiểu dữ liệu đã được xử lý xong hay chưa. Ứng dụng phải tuân thủ hợp đồng ownership của API đã nhận buffer.
+Reference counting does not automatically know whether data processing has finished. Applications must follow the ownership contract of the API from which the buffer was received.
 
-### retain và release phải cân bằng
+### retain and release must balance
 
-Nếu gọi retain() một lần, cần có một release() tương ứng cho phần tham chiếu được giữ thêm. Không release quá số lần đã retain và không release một buffer mà thành phần khác vẫn còn quyền sở hữu.
+If retain() is called once, there must be a corresponding release() for the additionally held reference. Do not release more times than retained, and do not release a buffer while another component still holds ownership.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuf retained = source.retainedDuplicate();
@@ -94,43 +94,43 @@ try {
 }
 ~~~
 
-Ví dụ trên minh họa việc tạo một view có reference count được tăng trước khi chuyển cho một tác vụ khác. Tác vụ nhận buffer phải chịu trách nhiệm release đúng một lần khi xử lý xong. Trong code production, cần xử lý cả trường hợp tác vụ bị hủy hoặc không thể được lập lịch để tránh bỏ quên release.
+This example illustrates creating a view with an incremented reference count before handing it off to another task. The receiving task must take responsibility for releasing it exactly once upon completion. In production code, also handle cases where the task is cancelled or fails to be scheduled so release is not missed.
 
-Nếu chỉ cần dữ liệu sau khi xử lý hiện tại kết thúc, thường không cần retain. Hãy decode hoặc copy sang kiểu dữ liệu độc lập rồi release buffer gốc.
+If data is only needed after current processing completes, retaining is usually unnecessary. Decode or copy into an independent data type and release the original buffer.
 
-## 3. Payload cũng là tài nguyên được reference-count
+## 3. Payload Is Also a Reference-Counted Resource
 
-RSocket Java biểu diễn data và metadata của một thông điệp bằng Payload. Cách Payload giữ vùng nhớ phụ thuộc vào PayloadDecoder mà endpoint nhận đã cấu hình.
+RSocket Java represents a message's data and metadata with Payload. How Payload holds memory depends on the PayloadDecoder configured by the receiving endpoint.
 
-RSocket Java có hai lựa chọn chính:
+RSocket Java offers two primary choices:
 
-| Decoder | Cách tạo data/metadata | Có cần ứng dụng tự theo dõi release? |
+| Decoder | How Data/Metadata Are Created | Must Application Track Release? |
 |---|---|---|
-| PayloadDecoder.DEFAULT | Copy độc lập từ frame buffer | Không cần quản lý reference count của frame gốc |
-| PayloadDecoder.ZERO_COPY | Tạo retained slice trên frame buffer | Có; phải release Payload khi xử lý xong |
+| PayloadDecoder.DEFAULT | Independent copy from frame buffer | No need to manage reference count of the original frame |
+| PayloadDecoder.ZERO_COPY | Retained slice on frame buffer | Yes; must release Payload once processing finishes |
 
-DEFAULT là cấu hình mặc định. Nó dễ dùng hơn vì data và metadata được copy, không cần theo dõi và release thủ công. ZERO_COPY giảm sao chép và có thể giảm latency, nhưng chuyển trách nhiệm quản lý vòng đời buffer sang ứng dụng.
+DEFAULT is the default configuration. It is easier to use because data and metadata are copied, requiring no manual tracking or releasing. ZERO_COPY reduces copying and can lower latency, but shifts buffer lifecycle responsibility to the application.
 
-Ví dụ bật zero-copy ở phía client:
+Example enabling zero-copy on the client side:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
     .payloadDecoder(PayloadDecoder.ZERO_COPY);
 ~~~
 
-Nếu không bật ZERO_COPY, không áp dụng máy móc các ví dụ release bên dưới cho mọi Payload. Hãy kiểm tra decoder và ownership contract của endpoint đang nhận dữ liệu.
+If ZERO_COPY is not enabled, do not mechanically apply the release examples below to every Payload. Check the decoder and ownership contract of the endpoint receiving the data.
 
-Khi nhận Payload từ API RSocket mức thấp với PayloadDecoder.ZERO_COPY:
+When receiving Payloads from low-level RSocket APIs with PayloadDecoder.ZERO_COPY:
 
-1. Đọc data và metadata khi payload còn hợp lệ.
-2. Chuyển dữ liệu thành object độc lập hoặc copy sang vùng nhớ có ownership riêng nếu cần giữ lâu.
-3. Gọi release() đúng một lần khi ứng dụng đã xử lý xong payload.
-4. Nếu chuyển quyền sở hữu sang thành phần khác, phải thống nhất rõ bên nào chịu trách nhiệm release.
+1. Read data and metadata while the payload is still valid.
+2. Convert data into an independent object or copy into independently owned memory if needed long-term.
+3. Call release() exactly once when the application finishes processing the payload.
+4. If transferring ownership to another component, explicitly agree on which side is responsible for releasing.
 
-Ví dụ đọc response:
+Example reading a response:
 
 ~~~java
-// Giả sử endpoint nhận đã cấu hình PayloadDecoder.ZERO_COPY.
+// Assumes the receiving endpoint configured PayloadDecoder.ZERO_COPY.
 Mono<OrderView> order =
     socket.requestResponse(requestPayload)
         .map(payload -> {
@@ -142,12 +142,12 @@ Mono<OrderView> order =
         });
 ~~~
 
-decodeOrder cần tạo OrderView độc lập với ByteBuf. Nếu object trả về vẫn giữ slice hoặc reference đến buffer gốc, release trong finally sẽ làm dữ liệu đó không còn hợp lệ.
+decodeOrder must create an OrderView independent of the ByteBuf. If the returned object still retains a slice or reference to the original buffer, releasing in finally will invalidate that data.
 
-Với request-stream, phải release từng payload, không chỉ payload cuối cùng:
+With request-stream, each payload must be released, not just the last payload:
 
 ~~~java
-// Giả sử endpoint nhận đã cấu hình PayloadDecoder.ZERO_COPY.
+// Assumes the receiving endpoint configured PayloadDecoder.ZERO_COPY.
 Flux<Event> events =
     socket.requestStream(requestPayload)
         .map(payload -> {
@@ -159,11 +159,11 @@ Flux<Event> events =
         });
 ~~~
 
-Nếu dùng Spring RSocketRequester và nhận DTO đã được decode, framework quản lý Payload ở tầng chuyển đổi. Không tự release ByteBuf trong DTO nếu DTO không sở hữu ByteBuf. Nếu dùng API RSocket mức thấp hoặc custom codec, cần đọc rõ hợp đồng ownership của API, PayloadDecoder và codec đang sử dụng.
+If using Spring RSocketRequester and receiving decoded DTOs, the framework manages Payloads at the conversion layer. Do not manually release ByteBufs inside DTOs if the DTO does not own a ByteBuf. If using low-level RSocket APIs or custom codecs, carefully read the ownership contract of the API, PayloadDecoder, and codec in use.
 
-### Tránh bỏ qua release khi có lỗi trong chế độ ZERO_COPY
+### Avoid skipping release on errors in ZERO_COPY mode
 
-Với ZERO_COPY, đặt release trong finally để bảo đảm buffer được giải phóng cả khi decoder phát sinh exception:
+With ZERO_COPY, place release in finally to ensure the buffer is freed even if the decoder throws an exception:
 
 ~~~java
 Event decodeAndRelease(Payload payload) {
@@ -175,22 +175,22 @@ Event decodeAndRelease(Payload payload) {
 }
 ~~~
 
-Không viết theo kiểu chỉ release sau khi decode thành công:
+Do not write code that only releases after successful decoding:
 
 ~~~java
-// Không an toàn nếu decodeEvent ném exception.
+// Unsafe if decodeEvent throws an exception.
 Event event = decodeEvent(payload.getData());
 payload.release();
 return event;
 ~~~
 
-Nếu decoder lỗi, đoạn mã thứ hai bỏ qua release và có thể làm rò rỉ buffer.
+If the decoder fails, the second snippet skips release and can leak the buffer.
 
-## 4. Quy tắc ownership khi gửi Payload
+## 4. Ownership Rules When Sending Payloads
 
-Khi gửi Payload qua các API RSocket như requestResponse, fireAndForget, requestStream hoặc requestChannel, hãy tuân thủ hợp đồng ownership của API. Với các API gửi của RSocket Java, payload được chuyển cho tầng RSocket để gửi; caller không nên tiếp tục sử dụng hoặc tự release lại payload sau khi đã chuyển quyền sở hữu, trừ khi tài liệu của API/implementation chỉ rõ một hợp đồng khác.
+When sending Payloads via RSocket APIs such as requestResponse, fireAndForget, requestStream, or requestChannel, follow the API's ownership contract. In RSocket Java's send APIs, the payload is transferred to the RSocket layer for sending; the caller should not continue using or manually re-releasing the payload after transferring ownership, unless the API/implementation documentation specifies a different contract.
 
-Tạo payload mới cho mỗi lần subscribe nếu pipeline có thể được thực thi nhiều lần:
+Create a new payload per subscription if the pipeline may execute multiple times:
 
 ~~~java
 Mono<OrderView> getOrder(RSocket socket, byte[] encodedRequest) {
@@ -211,38 +211,38 @@ Mono<OrderView> getOrder(RSocket socket, byte[] encodedRequest) {
 }
 ~~~
 
-Mono.defer tạo Payload mới cho mỗi subscription. Điều này tránh gửi lại cùng một Payload đã được chuyển ownership hoặc đã bị giải phóng ở lần thực thi trước.
+Mono.defer creates a fresh Payload for each subscription. This avoids resending the same Payload that already transferred ownership or was freed on an earlier execution.
 
-Không dùng chung một ByteBuf có thể thay đổi giữa nhiều request đồng thời. Nếu cần gửi cùng nội dung cho nhiều peer, có thể tạo bản sao độc lập hoặc retain riêng cho từng ownership và release đúng số lần.
+Do not share a mutable ByteBuf across multiple concurrent requests. If sending the same content to multiple peers, create independent copies or retain separately per ownership and release the exact number of times.
 
-### copy, slice và duplicate khác nhau thế nào?
+### How do copy, slice, and duplicate differ?
 
-| API | Tạo vùng dữ liệu mới? | Chia sẻ bộ nhớ gốc? | Reference count |
+| API | Allocates New Data Region? | Shares Original Memory? | Reference Count |
 |---|---|---|---|
-| copy() | Có | Không | Buffer mới có vòng đời riêng |
-| slice() | Không | Có | Không tự tăng reference count |
-| duplicate() | Không | Có | Không tự tăng reference count |
-| retainedSlice() | Không | Có | Tăng reference count |
-| retainedDuplicate() | Không | Có | Tăng reference count |
+| copy() | Yes | No | New buffer has its own lifecycle |
+| slice() | No | Yes | Does not auto-increment reference count |
+| duplicate() | No | Yes | Does not auto-increment reference count |
+| retainedSlice() | No | Yes | Increments reference count |
+| retainedDuplicate() | No | Yes | Increments reference count |
 
-slice() và duplicate() tạo view trên cùng vùng nhớ. Chúng không làm dữ liệu sống lâu hơn. Nếu buffer gốc bị release, view không retained cũng không còn an toàn để truy cập.
+slice() and duplicate() create views over the same memory. They do not make data live longer. If the original buffer is released, non-retained views are also no longer safe to access.
 
-Dùng copy() khi cần dữ liệu độc lập hoặc cần giữ lâu sau khi payload gốc được release. Dùng retainedSlice() hoặc retainedDuplicate() khi muốn chia sẻ vùng nhớ và có thể quản lý ownership rõ ràng ở cả hai phía.
+Use copy() when independent data is needed or must outlive the original payload's release. Use retainedSlice() or retainedDuplicate() when memory sharing is desired and ownership can be clearly managed on both sides.
 
-## 5. Chọn allocator và tránh cấp phát không cần thiết
+## 5. Choosing an Allocator and Avoiding Unnecessary Allocations
 
-Netty hỗ trợ heap buffer, direct buffer và pooled allocator. Pooled allocator tái sử dụng vùng nhớ để giảm chi phí cấp phát, nhưng làm cho việc quản lý reference count trở nên đặc biệt quan trọng.
+Netty supports heap buffers, direct buffers, and pooled allocators. A pooled allocator reuses memory regions to reduce allocation costs, making reference-count management especially critical.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Ưu tiên allocator được transport/framework cung cấp khi có thể.
-- Không tạo buffer lớn hơn nhu cầu thực tế.
-- Tránh copy data nhiều lần giữa byte[], String và ByteBuf.
-- Chỉ giữ buffer khi thực sự cần zero-copy hoặc chia sẻ vùng nhớ.
-- Không giữ ByteBuf trong cache hoặc collection dài hạn nếu chưa thiết kế ownership.
-- Đo direct memory và heap memory riêng khi điều tra sự cố.
+- Prefer the allocator provided by the transport/framework when possible.
+- Do not allocate buffers larger than actually needed.
+- Avoid repeatedly copying data between byte[], String, and ByteBuf.
+- Only retain buffers when zero-copy or memory sharing is truly needed.
+- Do not hold ByteBufs in long-lived caches or collections unless ownership is explicitly designed.
+- Measure direct memory and heap memory separately when investigating issues.
 
-Ví dụ tạo payload từ một mảng byte có bản sao độc lập:
+Example creating a payload from a byte array with an independent copy:
 
 ~~~java
 Payload payload = DefaultPayload.create(
@@ -250,28 +250,28 @@ Payload payload = DefaultPayload.create(
 );
 ~~~
 
-copiedBuffer sao chép byte[] vào ByteBuf. Sau khi tạo, thay đổi mảng byte gốc không làm thay đổi nội dung payload. Nếu dùng wrappedBuffer, ByteBuf có thể chia sẻ mảng byte gốc; khi đó không được sửa mảng trong lúc payload đang được gửi.
+copiedBuffer copies byte[] into a ByteBuf. After creation, modifying the original byte array does not alter payload contents. If wrappedBuffer is used, the ByteBuf may share the original byte array; in that case, do not mutate the array while the payload is being sent.
 
-Không cần gọi retain() chỉ vì buffer đến từ pooled allocator. Hãy tăng reference count khi có thêm một chủ sở hữu thực sự, không phải để "giữ buffer cho chắc".
+There is no need to call retain() simply because a buffer comes from a pooled allocator. Increment the reference count when there is an actual additional owner, not "just to be safe."
 
-## 6. Truyền dữ liệu lớn: fragmentation và chunking
+## 6. Transmitting Large Data: Fragmentation and Chunking
 
-RSocket có thể phân mảnh một payload lớn thành nhiều fragment ở tầng giao thức. Receiver tập hợp các fragment để khôi phục payload của interaction. Cơ chế này giúp payload vượt giới hạn kích thước frame của transport, nhưng không tự động làm cho một thông điệp lớn trở thành luồng dữ liệu có bộ nhớ không giới hạn.
+RSocket can fragment a large payload into multiple frames at the protocol layer. The receiver collects fragments to reconstruct the interaction's payload. This mechanism allows payloads to exceed the transport's frame size limit, but does not automatically turn a large message into an unbounded-memory stream.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cơ chế | Phạm vi | Tác dụng |
+| Mechanism | Scope | Effect |
 |---|---|---|
-| Fragmentation | Tầng giao thức | Chia một payload thành các frame nhỏ hơn để truyền |
-| Chunking | Tầng ứng dụng | Chia một nội dung lớn thành nhiều message có kích thước giới hạn |
-| Request-stream | Một request, nhiều response | Tải dữ liệu theo từng phần từ server |
-| Request-channel | Nhiều request item và nhiều response item | Gửi dữ liệu theo từng phần và nhận phản hồi trong khi truyền |
+| Fragmentation | Protocol layer | Splits a single payload into smaller frames for transmission |
+| Chunking | Application layer | Splits large content into multiple bounded-size messages |
+| Request-stream | One request, multiple responses | Streams data incrementally from server |
+| Request-channel | Multiple request items and multiple response items | Sends data incrementally and receives feedback while transferring |
 
-Nếu receiver cần tập hợp toàn bộ fragment thành một Payload trước khi handler xử lý, tổng bộ nhớ của payload lớn vẫn phải được dành chỗ. Vì vậy, fragmentation không thay thế chunking ở tầng ứng dụng khi dữ liệu có thể rất lớn.
+If the receiver must reassemble all fragments into a single Payload before the handler runs, memory for the entire large payload must still be reserved. Thus, protocol fragmentation does not replace application-layer chunking when data can be very large.
 
-### Khi nào dùng fragmentation?
+### When to use fragmentation?
 
-Dùng fragmentation khi một payload đơn lẻ cần lớn hơn kích thước frame cho phép và cả hai peer hỗ trợ cách phân mảnh đã cấu hình. Trong RSocket Java, `fragment(mtu)` đặt ngưỡng kích thước để payload được chia thành fragment. Phía nhận có thể đặt `maxInboundPayloadSize` để giới hạn kích thước payload sau khi tái lắp ghép:
+Use fragmentation when a single payload must exceed the allowed frame size and both peers support the configured fragmentation settings. In RSocket Java, `fragment(mtu)` sets the size threshold at which payloads are split into fragments. The receiving side can set `maxInboundPayloadSize` to cap payload size after reassembly:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -279,15 +279,15 @@ RSocketConnector connector = RSocketConnector.create()
     .maxInboundPayloadSize(32 * 1024 * 1024);
 ~~~
 
-Trong ví dụ, sender chia frame lớn hơn 16 KiB thành fragment; receiver từ chối payload sau tái lắp ghép nếu vượt 32 MiB. Giá trị `maxInboundPayloadSize` phải lớn hơn hoặc bằng `maxFrameLength` của transport; nếu nhỏ hơn, cấu hình connector không hợp lệ. Nếu không đặt giới hạn này, mặc định của RSocket Java không giới hạn kích thước payload tái lắp ghép ở tầng connector.
+In this example, the sender splits frames larger than 16 KiB into fragments; the receiver rejects reassembled payloads exceeding 32 MiB. `maxInboundPayloadSize` must be greater than or equal to the transport's `maxFrameLength`; if smaller, the connector configuration is invalid. Without setting this limit, RSocket Java defaults to no limit on reassembled payload size at the connector layer.
 
-Chọn MTU/fragment size phù hợp với transport, giới hạn kích thước payload tối đa và kiểm thử trường hợp peer không hỗ trợ hoặc cấu hình khác nhau.
+Choose an MTU/fragment size appropriate for the transport, cap maximum payload size, and test cases where peers lack support or have mismatched configurations.
 
-Fragmentation không làm giảm tổng số byte cần truyền và có thể làm tăng chi phí buffer do phải giữ các fragment trước khi tái lắp ghép. Không dùng nó như một cách để bỏ qua giới hạn kích thước request.
+Fragmentation does not reduce total bytes transmitted and can increase buffer overhead due to holding fragments prior to reassembly. Do not use it as a way to bypass request size limits.
 
-### Khi nào dùng chunking?
+### When to use chunking?
 
-Với file, ảnh, video hoặc dữ liệu nhị phân lớn, thường nên chia dữ liệu thành chunk ở tầng ứng dụng. Ví dụ mỗi chunk chứa:
+For files, images, video, or large binary data, it is usually better to split data into chunks at the application layer. For example, each chunk contains:
 
 ~~~java
 public record FileChunk(
@@ -298,13 +298,13 @@ public record FileChunk(
 ) {}
 ~~~
 
-transferId nhận diện một lần truyền, sequence xác định thứ tự chunk và last báo chunk cuối theo hợp đồng ứng dụng. Có thể bổ sung checksum, kích thước tổng, offset hoặc thông tin resume nếu cần.
+transferId identifies a transfer, sequence establishes chunk ordering, and last signals the final chunk per the application contract. Checksum, total size, offset, or resume metadata can be added if needed.
 
-Giữ kích thước chunk có giới hạn, ví dụ 32 KiB hoặc 64 KiB, rồi đo hiệu năng thực tế để chọn giá trị phù hợp. Chunk quá nhỏ làm tăng số message và overhead; chunk quá lớn làm tăng bộ nhớ mỗi interaction và độ trễ khi buffer.
+Keep chunk size bounded, such as 32 KiB or 64 KiB, and benchmark under realistic load to pick an optimal value. Too-small chunks increase message counts and overhead; too-large chunks raise per-interaction memory and buffering latency.
 
-## 7. Tải dữ liệu lớn bằng request-stream
+## 7. Downloading Large Data with Request-Stream
 
-Khi client tải dữ liệu từ server, responder có thể phát từng chunk bằng Flux:
+When a client downloads data from a server, the responder can emit chunks via a Flux:
 
 ~~~java
 @MessageMapping("files.download")
@@ -316,7 +316,7 @@ public Flux<FileChunk> download(DownloadRequest request) {
 }
 ~~~
 
-Requester nhận từng chunk:
+The requester receives each chunk:
 
 ~~~java
 Flux<FileChunk> chunks =
@@ -325,9 +325,9 @@ Flux<FileChunk> chunks =
         .retrieveFlux(FileChunk.class);
 ~~~
 
-Ứng dụng có thể ghi từng chunk ra file hoặc storage theo thứ tự. Không collectList() toàn bộ chunk nếu file có thể lớn, vì thao tác đó giữ tất cả phần tử trong bộ nhớ trước khi tiếp tục.
+The application can write each chunk sequentially to a file or storage. Do not collectList() all chunks when a file can be large, as that retains every item in memory before continuing.
 
-Một pipeline xử lý tuần tự giúp giới hạn số chunk đang xử lý:
+A sequential processing pipeline limits the number of chunks in flight:
 
 ~~~java
 Mono<Void> saveDownload(Flux<FileChunk> chunks) {
@@ -343,13 +343,13 @@ Mono<Void> saveDownload(Flux<FileChunk> chunks) {
 }
 ~~~
 
-concatMap chờ xử lý xong một chunk trước khi chuyển sang chunk tiếp theo. Nếu storage hỗ trợ ghi song song theo offset, có thể dùng flatMap với concurrency và prefetch hữu hạn; phải bảo đảm thứ tự hoặc offset được kiểm tra rõ ràng.
+concatMap waits for one chunk to finish processing before moving to the next. If storage supports parallel offset writes, flatMap with bounded concurrency and prefetch may be used; ensure ordering or offsets are strictly validated.
 
-## 8. Tải dữ liệu lên bằng request-channel
+## 8. Uploading Large Data with Request-Channel
 
-Khi client gửi nhiều chunk lên server và cần nhận tiến độ hoặc kết quả trong lúc truyền, request-channel là mô hình phù hợp.
+When a client sends multiple chunks to a server and needs progress updates or results during transfer, request-channel is a suitable model.
 
-Handler Spring có thể nhận Flux chunk và trả về Flux trạng thái:
+A Spring handler can accept a Flux of chunks and return a Flux of status updates:
 
 ~~~java
 @MessageMapping("files.upload")
@@ -358,7 +358,7 @@ public Flux<UploadProgress> upload(Flux<FileChunk> chunks) {
 }
 ~~~
 
-Phía client:
+Client side:
 
 ~~~java
 Flux<UploadProgress> progress =
@@ -367,15 +367,15 @@ Flux<UploadProgress> progress =
         .retrieveFlux(UploadProgress.class);
 ~~~
 
-Đầu vào là một luồng chunk; đầu ra là một luồng progress/result. Client và server có thể điều tiết hai hướng dữ liệu theo demand. Khi client hủy subscription, server cần dừng việc ghi hoặc giải phóng tài nguyên tạm theo chính sách của ứng dụng.
+The input is a stream of chunks; the output is a stream of progress/results. Client and server can throttle data in both directions according to demand. When the client cancels the subscription, the server must stop writing or release temporary resources per application policy.
 
-Nếu upload chỉ cần một xác nhận cuối cùng, có thể thiết kế response đơn hoặc một message kết quả cuối tùy API mapping. Điều quan trọng là không gom file lớn vào một byte[] hoặc một Payload khổng lồ nếu luồng chunk có thể đáp ứng yêu cầu.
+If an upload only requires a single final confirmation, a single response or final result message can be designed depending on the API mapping. What matters is not assembling a huge file into a single byte[] or a giant Payload when a chunk stream meets the requirements.
 
-## 9. Giới hạn buffer và backpressure
+## 9. Bounding Buffers and Backpressure
 
-Backpressure giúp subscriber yêu cầu số phần tử mà nó có khả năng xử lý. Tuy nhiên, một số nguồn ngoài như callback thiết bị, event bus hoặc API không reactive có thể phát dữ liệu mà không chờ demand. Khi đó cần một chiến lược buffer hữu hạn.
+Backpressure lets subscribers request only as many items as they can process. However, some external sources such as device callbacks, event buses, or non-reactive APIs may emit data without waiting for demand. In such cases, a bounded buffering strategy is needed.
 
-Ví dụ dùng buffer có giới hạn:
+Example using a bounded buffer:
 
 ~~~java
 Flux<SensorEvent> bounded =
@@ -390,24 +390,24 @@ Flux<SensorEvent> bounded =
         );
 ~~~
 
-Khi buffer đầy, ví dụ trên bỏ phần tử cũ nhất và ghi log. Đây chỉ là chính sách minh họa; nếu mọi event đều quan trọng, không được âm thầm drop. Hãy dùng hàng đợi bền vững hoặc từ chối/đóng stream để bảo toàn dữ liệu.
+When the buffer fills, the example drops the oldest item and logs. This is only an illustrative policy; if every event is critical, never silently drop. Use a durable queue or reject/close the stream to preserve data integrity.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-| Chiến lược | Bộ nhớ | Đánh đổi |
+| Strategy | Memory | Trade-off |
 |---|---|---|
-| Bounded buffer | Có giới hạn | Có chính sách khi đầy |
-| Drop latest | Có giới hạn | Bỏ dữ liệu mới |
-| Drop oldest | Có giới hạn | Bỏ dữ liệu cũ |
-| Latest | Rất nhỏ | Chỉ giữ trạng thái mới nhất |
-| Sample/throttle | Giảm số item | Có thể bỏ cập nhật trung gian |
-| Persist to disk/broker | Chuyển tải khỏi heap | Tăng độ phức tạp và I/O |
+| Bounded buffer | Bounded | Requires an overflow policy when full |
+| Drop latest | Bounded | Discards new data |
+| Drop oldest | Bounded | Discards old data |
+| Latest | Very small | Retains only the most recent state |
+| Sample/throttle | Reduces item count | May skip intermediate updates |
+| Persist to disk/broker | Offloads from heap | Increases complexity and I/O |
 
-Đừng dùng onBackpressureBuffer() không giới hạn cho nguồn có thể phát liên tục. Nếu consumer chậm trong thời gian dài, hàng đợi có thể chiếm hết heap.
+Never use an unbounded onBackpressureBuffer() for a source capable of continuous emission. If a consumer slows down for an extended period, the queue can exhaust the heap.
 
-### Giới hạn concurrency và prefetch
+### Limiting concurrency and prefetch
 
-flatMap có thể chạy nhiều tác vụ song song. Concurrency và prefetch càng lớn thì số item đang chờ hoặc đang xử lý có thể càng nhiều.
+flatMap can run multiple tasks concurrently. Higher concurrency and prefetch mean more items waiting or actively in flight.
 
 ~~~java
 Flux<StoredChunk> stored =
@@ -418,32 +418,32 @@ Flux<StoredChunk> stored =
     );
 ~~~
 
-Trong ví dụ, tối đa bốn tác vụ ghi được xử lý đồng thời và prefetch được đặt ở mức thấp. Chọn giá trị dựa trên năng lực storage và kích thước chunk. Nếu thứ tự bắt buộc, dùng concatMap hoặc ghi theo offset có kiểm tra.
+In this example, at most four write operations execute concurrently and prefetch is kept low. Choose values based on storage capacity and chunk size. If ordering is required, use concatMap or validated offset writes.
 
-limitRate có thể điều tiết demand upstream theo các đợt nhỏ hơn. Tuy nhiên, nó không thay thế giới hạn buffer ở nguồn ngoài không tuân theo demand.
+limitRate can throttle upstream demand into smaller batches. However, it does not replace bounded buffering at external sources that do not respect demand.
 
-## 10. Ước lượng bộ nhớ trước khi triển khai
+## 10. Estimating Memory Before Deployment
 
-Một cách đơn giản để ước lượng bộ nhớ do buffer là:
+A simple way to estimate buffer memory is:
 
 \[
 M_{\text{queue}} \approx N_{\text{items}} \times S_{\text{average}}
 \]
 
-Trong đó:
+Where:
 
-- N_items là số phần tử tối đa có thể nằm trong hàng đợi.
-- S_average là kích thước trung bình của một payload/chunk.
+- N_items is the maximum number of items that can sit in the queue.
+- S_average is the average size of one payload/chunk.
 
-Ví dụ, 256 chunk có kích thước 64 KiB cần khoảng 16 MiB dữ liệu thô cho một hàng đợi:
+For example, 256 chunks of 64 KiB each require about 16 MiB of raw data for one queue:
 
 \[
 256 \times 64 \text{ KiB} = 16 \text{ MiB}
 \]
 
-Nếu có 20 subscription cùng giữ một hàng đợi như vậy, dữ liệu thô có thể lên tới khoảng 320 MiB, chưa tính overhead của object, ByteBuf, metadata, fragment, allocator và các bản sao.
+If 20 subscriptions each hold such a queue, raw data can reach roughly 320 MiB, excluding overhead from objects, ByteBufs, metadata, fragments, the allocator, and copies.
 
-Ước lượng tổng thể nên xét:
+An overall estimate should consider:
 
 \[
 M_{\text{total}} \approx
@@ -454,25 +454,25 @@ M_{\text{fragment-assembly}} +
 M_{\text{application-copies}}
 \]
 
-Không phải mọi thành phần đều nằm trên Java heap. Direct ByteBuf có thể sử dụng native memory. Vì vậy, theo dõi cả heap, direct memory, số lượng buffer đang active và số lần allocation/release.
+Not every component lives on the Java heap. Direct ByteBufs can consume native memory. Therefore, track heap, direct memory, active buffer counts, and allocation/release counts.
 
-### Đặt giới hạn kích thước ở nhiều tầng
+### Enforce size limits at multiple layers
 
-- Giới hạn kích thước data và metadata của mỗi payload.
-- Đặt `maxInboundPayloadSize` ở phía nhận và giới hạn tổng kích thước payload được phép tái lắp ghép.
-- Giới hạn chunk size ở tầng ứng dụng.
-- Giới hạn số chunk đang chờ xử lý.
-- Giới hạn số upload/download đồng thời.
-- Đặt deadline cho một lần truyền.
-- Giới hạn dung lượng file hoặc object theo quyền của người dùng/tenant.
+- Limit data and metadata size per payload.
+- Set `maxInboundPayloadSize` on the receiving side and limit total reassembled payload size.
+- Limit chunk size at the application layer.
+- Limit the number of pending chunks.
+- Limit concurrent uploads/downloads.
+- Set deadlines per transfer.
+- Cap file or object sizes per user/tenant permissions.
 
-Chỉ giới hạn kích thước frame là chưa đủ nếu một payload lớn có thể được chia thành nhiều fragment.
+Limiting frame size alone is not enough if a large payload can be split across many fragments.
 
-## 11. Quản lý subscription dài hạn
+## 11. Managing Long-Lived Subscriptions
 
-Một request-stream realtime có thể tồn tại trong nhiều phút hoặc nhiều giờ. Subscription cần kết thúc khi client rời màn hình, thiết bị ngừng theo dõi hoặc ứng dụng shutdown.
+A realtime request-stream can remain active for minutes or hours. Subscriptions must terminate when the client leaves the screen, a device stops watching, or the application shuts down.
 
-Có thể dùng doFinally để quan sát cả complete, error và cancel:
+Use doFinally to observe complete, error, and cancel signals:
 
 ~~~java
 Flux<PriceUpdate> watch(String symbol) {
@@ -487,7 +487,7 @@ Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Nếu nguồn ngoài yêu cầu đăng ký và hủy đăng ký rõ ràng, hãy gắn cleanup với vòng đời subscription. Ví dụ dùng Flux.using:
+If an external source requires explicit registration and deregistration, bind cleanup to the subscription lifecycle. Example using Flux.using:
 
 ~~~java
 Flux<PriceUpdate> watch(String symbol) {
@@ -499,13 +499,13 @@ Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Flux.using tạo tài nguyên khi có subscription và gọi cleanup khi nguồn complete, error hoặc bị cancel. Với cleanup bất đồng bộ, dùng usingWhen và cung cấp các nhánh cleanup phù hợp.
+Flux.using creates the resource upon subscription and invokes cleanup on complete, error, or cancel. For asynchronous cleanup, use usingWhen and supply appropriate cleanup handlers.
 
-Không dựa vào doOnComplete làm nơi duy nhất để đóng tài nguyên. Khi subscriber hủy, tín hiệu complete không được gửi tới subscriber đã hủy; doFinally hoặc using xử lý cả cancellation.
+Do not rely on doOnComplete as the sole place to close resources. When a subscriber cancels, the complete signal is not sent to the cancelled subscriber; doFinally or using handles cancellation as well.
 
-### Lưu Disposable để chủ động hủy
+### Keep Disposable to cancel proactively
 
-Nếu một thành phần tự subscribe, nó cần giữ Disposable để dừng subscription khi vòng đời thành phần kết thúc:
+If a component subscribes on its own, it must retain the Disposable to stop the subscription when the component's lifecycle ends:
 
 ~~~java
 private Disposable subscription;
@@ -525,40 +525,40 @@ void stop() {
 }
 ~~~
 
-Trong Spring, có thể gọi dispose trong phương thức shutdown hoặc lifecycle callback của bean. Tốt hơn nữa, nếu có thể, hãy trả Flux cho tầng gọi thay vì subscribe ẩn bên trong service để vòng đời được quản lý ở một nơi.
+In Spring, call dispose inside a shutdown method or bean lifecycle callback. Even better, whenever possible, return the Flux to the caller instead of subscribing internally inside a service so lifecycle is managed in one place.
 
-## 12. Chia sẻ kết nối và tài nguyên giữa nhiều request
+## 12. Sharing Connections and Resources Across Requests
 
-Một RSocket connection có thể multiplex nhiều interaction. Ứng dụng thường nên quản lý kết nối theo endpoint và tái sử dụng cho các request, thay vì mở một connection mới cho từng thao tác.
+One RSocket connection can multiplex multiple interactions. Applications should usually manage connections per endpoint and reuse them across requests rather than opening a new connection per operation.
 
-Một connection manager cần:
+A connection manager needs to:
 
-- Tạo một kết nối cho endpoint theo chính sách của ứng dụng.
-- Chia sẻ RSocket/RSocketRequester với các thành phần cần gọi cùng endpoint.
-- Theo dõi onClose và xử lý khi connection bị đóng.
-- Ngừng phát request mới khi kết nối không khả dụng.
-- Đóng connection khi application context shutdown.
-- Giới hạn số connection nếu ứng dụng có nhiều endpoint.
+- Create a connection for an endpoint according to application policy.
+- Share RSocket/RSocketRequester across components calling the same endpoint.
+- Monitor onClose and handle connection closure.
+- Stop issuing new requests when the connection is unavailable.
+- Close the connection during application context shutdown.
+- Bound the number of connections if the application talks to many endpoints.
 
-Không nên gọi connect() cho mỗi event hoặc mỗi chunk. Việc đó tạo nhiều handshake, socket, keepalive task và buffer transport.
+Do not call connect() for every event or chunk. Doing so creates excessive handshakes, sockets, keepalive tasks, and transport buffers.
 
-Lưu ý rằng Mono<RSocket> từ `connect(transport)` tạo một kết nối mới cho mỗi subscriber nếu không bật reconnect hoặc resume. Vì vậy, nếu nhiều thành phần cùng subscribe vào một Mono connect, ứng dụng có thể vô tình mở nhiều connection. Hãy để connection manager sở hữu một session đã kết nối, chia sẻ RSocket cho các caller và dispose khi manager shutdown.
+Note that Mono<RSocket> from `connect(transport)` creates a new connection per subscriber unless reconnect or resume is enabled. Therefore, if multiple components subscribe to the same connect Mono, the application may inadvertently open multiple connections. Let a connection manager own one connected session, share the RSocket with callers, and dispose of it when the manager shuts down.
 
-Đối với một nguồn hot dùng chung, hãy xác định rõ subscriber mới có nhận sự kiện cũ hay chỉ nhận sự kiện từ thời điểm đăng ký. Nếu dùng replay/cache, đặt giới hạn số phần tử hoặc thời gian lưu. Cache/replay không giới hạn trên stream dài hạn có thể làm bộ nhớ tăng mãi.
+For a shared hot source, define clearly whether new subscribers receive past events or only events from subscription time onward. If using replay/cache, set limits on item count or retention duration. Unbounded cache/replay on long-lived streams can cause memory to grow indefinitely.
 
-Không chia sẻ một Payload hoặc ByteBuf mutable giữa các subscriber. Chia sẻ object bất biến đã decode thường an toàn và dễ quản lý hơn. Nếu cần chia sẻ buffer zero-copy, phải thiết kế ownership cho từng subscriber và bảo đảm mỗi retain có release tương ứng.
+Never share a mutable Payload or ByteBuf across subscribers. Sharing decoded immutable objects is typically safer and easier to manage. If zero-copy buffers must be shared, design per-subscriber ownership and ensure every retain has a matching release.
 
-## 13. Cleanup khi upload/download bị hủy hoặc lỗi
+## 13. Cleanup When Uploads/Downloads Are Cancelled or Fail
 
-Truyền dữ liệu lớn có thể bị gián đoạn bởi timeout, disconnect hoặc người dùng hủy. Ứng dụng cần định nghĩa trạng thái của dữ liệu tạm:
+Large transfers can be interrupted by timeouts, disconnects, or user cancellations. The application must define the state of temporary data:
 
-- Chunk đã ghi có được giữ lại để resume không?
-- File tạm có bị xóa khi transfer bị cancel không?
-- Có cần ghi metadata trạng thái để tiếp tục sau reconnect không?
-- Làm sao phát hiện chunk trùng lặp hoặc sai thứ tự?
-- Ai chịu trách nhiệm đóng file handle và giải phóng buffer?
+- Are written chunks retained for resuming?
+- Are temporary files deleted when a transfer is cancelled?
+- Does state metadata need to be persisted to resume after reconnect?
+- How are duplicate or out-of-order chunks detected?
+- Who is responsible for closing file handles and releasing buffers?
 
-Ví dụ quản lý file tạm bằng usingWhen:
+Example managing temporary files with usingWhen:
 
 ~~~java
 Mono<UploadReceipt> receiveUpload(Flux<FileChunk> chunks) {
@@ -576,74 +576,74 @@ Mono<UploadReceipt> receiveUpload(Flux<FileChunk> chunks) {
 }
 ~~~
 
-Ví dụ minh họa cleanup khi hoàn tất, lỗi hoặc hủy. API uploadStore là abstraction của ứng dụng; implementation phải bảo đảm abort/close an toàn khi được gọi đúng một lần theo lifecycle.
+This example illustrates cleanup on completion, error, or cancellation. The uploadStore API is an application abstraction; the implementation must ensure abort/close are safe when invoked once per lifecycle.
 
-Nếu nghiệp vụ cần resume, không xóa dữ liệu tạm khi cancel ngay lập tức. Thay vào đó, lưu trạng thái transfer và thời điểm hết hạn, sau đó dọn các upload bỏ dở bằng một job có giới hạn thời gian.
+If business logic requires resume, do not immediately delete temporary data on cancellation. Instead, record transfer state and an expiration timestamp, then sweep abandoned uploads via a time-bounded cleanup job.
 
-## 14. Phân biệt ByteBuf với Spring DataBuffer
+## 14. Distinguishing ByteBuf from Spring DataBuffer
 
-Khi dùng RSocket Java trực tiếp, ứng dụng thường làm việc với Payload và Netty ByteBuf. Trong một số pipeline Spring, dữ liệu có thể được biểu diễn bằng DataBuffer.
+When using RSocket Java directly, applications typically work with Payload and Netty ByteBuf. In some Spring pipelines, data may be represented by DataBuffer.
 
-DataBuffer cũng có thể dựa trên Netty ByteBuf và có thể yêu cầu release tùy loại implementation. Khi sử dụng Spring Core, hãy dùng các API như DataBufferUtils.release hoặc DataBufferUtils.releaseConsumer theo đúng ownership contract của pipeline.
+DataBuffer can also be backed by Netty ByteBuf and may require releasing depending on the implementation type. When using Spring Core, use APIs such as DataBufferUtils.release or DataBufferUtils.releaseConsumer according to the pipeline's ownership contract.
 
-Không giả định mọi byte[] hoặc DTO đều cần release. Chỉ các kiểu tài nguyên có reference counting hoặc được tài liệu yêu cầu quản lý mới cần thao tác này.
+Do not assume every byte[] or DTO needs releasing. Only reference-counted resource types or types documented as requiring explicit management need this operation.
 
-Quy tắc thực tế:
+Practical rules:
 
-- ByteBuf/Payload ở tầng RSocket Java: theo dõi retain/release.
-- DataBuffer trong Spring: theo dõi ownership và dùng DataBufferUtils khi cần.
-- byte[] hoặc String đã copy: quản lý theo garbage collection thông thường.
-- DTO không giữ tham chiếu tới buffer gốc: không release DTO.
+- ByteBuf/Payload at the RSocket Java layer: track retain/release.
+- DataBuffer in Spring: track ownership and use DataBufferUtils when required.
+- Copied byte[] or String: managed by standard garbage collection.
+- DTOs not holding references to original buffers: do not release DTOs.
 
-## 15. Dấu hiệu rò rỉ và cách quan sát
+## 15. Leak Symptoms and How to Observe Them
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể |
+| Symptom | Possible Cause |
 |---|---|
-| Direct memory tăng liên tục | ByteBuf/Payload không được release |
-| IllegalReferenceCountException | Truy cập buffer sau release hoặc release quá nhiều |
-| Heap tăng theo số subscription | Cache/replay/buffer không giới hạn hoặc giữ subscription cũ |
-| Nhiều socket sau một thời gian | Tạo connection lặp lại mà không dispose |
-| CPU tăng khi payload lớn | Copy/serialize nhiều lần hoặc fragmentation quá dày |
-| Consumer chậm làm memory tăng | Queue lớn hoặc không giới hạn |
-| File handle tăng | Upload/download không cleanup khi cancel/error |
-| Event vẫn được xử lý sau khi client rời đi | Subscription không được hủy hoặc nguồn không phản ứng với cancel |
+| Direct memory grows continuously | ByteBuf/Payload not released |
+| IllegalReferenceCountException | Buffer accessed after release or over-released |
+| Heap grows with subscription count | Unbounded cache/replay/buffer or retained old subscriptions |
+| Many open sockets over time | Repeatedly creating connections without disposing |
+| High CPU on large payloads | Repeated copying/serialization or overly fine fragmentation |
+| Slow consumer causes memory growth | Large or unbounded queue |
+| File handles grow | Upload/download fails to clean up on cancel/error |
+| Events still processed after client leaves | Subscription not cancelled or source ignores cancel |
 
-Có thể bật leak detection của Netty trong môi trường kiểm thử để phát hiện buffer bị bỏ quên. Mức chi tiết cao có thể tạo overhead đáng kể, vì vậy không nên bật mức nhạy nhất liên tục trong production nếu chưa đánh giá tác động.
+Netty leak detection can be enabled in test environments to uncover forgotten buffers. High detail levels can impose significant overhead, so do not enable the most sensitive level continuously in production without assessing impact.
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-- Heap used và direct memory used.
-- Số ByteBuf allocation/release nếu instrumentation hỗ trợ.
-- Số connection và connection lifetime.
-- Số interaction/subscription đang hoạt động.
-- Số upload/download đồng thời.
-- Queue depth, buffer overflow và số chunk bị drop.
-- Payload size và thời gian truyền.
-- Số subscription bị cancel và cleanup thất bại.
+- Heap used and direct memory used.
+- ByteBuf allocation/release counts if instrumentation is available.
+- Connection count and connection lifetime.
+- Active interactions/subscriptions count.
+- Concurrent uploads/downloads count.
+- Queue depth, buffer overflows, and dropped chunks count.
+- Payload sizes and transfer durations.
+- Cancelled subscriptions and cleanup failures count.
 
-## 16. Kiểm thử ownership và vòng đời
+## 16. Testing Ownership and Lifecycle
 
-Kiểm thử phải xác nhận cả kết quả nghiệp vụ lẫn việc tài nguyên được giải phóng.
+Tests must verify both functional outcomes and resource release.
 
-Một số ca kiểm thử quan trọng:
+Key test cases:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Decode thành công với ZERO_COPY | Payload được release sau khi decode |
-| Decoder ném exception với ZERO_COPY | finally vẫn release Payload |
-| Dùng PayloadDecoder.DEFAULT | Data/metadata là bản copy; không cần release thủ công frame buffer gốc |
-| Stream phát nhiều Payload với ZERO_COPY | Mỗi Payload được release đúng một lần |
-| Buffer được giữ qua async boundary | retain/copy và release đúng ownership |
-| Client hủy stream | Nguồn dừng và cleanup được gọi |
-| Upload lỗi giữa chừng | Tài nguyên tạm được abort hoặc giữ theo chính sách resume |
-| Payload vượt maxInboundPayloadSize | Reassembly bị từ chối theo giới hạn đã cấu hình |
-| Consumer chậm | Queue không vượt giới hạn đã đặt |
-| Nhiều subscriber | Không chia sẻ buffer mutable sai ownership |
-| Application shutdown | Subscription và connection được dispose |
+| Successful decode with ZERO_COPY | Payload is released after decoding |
+| Decoder throws exception with ZERO_COPY | finally still releases Payload |
+| Using PayloadDecoder.DEFAULT | Data/metadata are copies; no need to manually release original frame buffer |
+| Stream emits multiple Payloads with ZERO_COPY | Each Payload is released exactly once |
+| Buffer held across async boundary | Proper retain/copy and release matching ownership |
+| Client cancels stream | Source stops and cleanup is invoked |
+| Upload fails mid-way | Temporary resources aborted or retained per resume policy |
+| Payload exceeds maxInboundPayloadSize | Reassembly rejected per configured limit |
+| Slow consumer | Queue does not exceed configured limit |
+| Multiple subscribers | Mutable buffers not shared with broken ownership |
+| Application shutdown | Subscriptions and connections are disposed |
 
-Có thể dùng StepVerifier để kiểm tra cancellation:
+StepVerifier can be used to test cancellation:
 
 ~~~java
 @Test
@@ -662,39 +662,39 @@ void cancellingStreamTriggersCleanup() {
 }
 ~~~
 
-Để kiểm tra reference count ở unit test, tạo ByteBuf/Payload trong test, ghi nhận refCnt trước và sau khi chạy logic, rồi xác nhận buffer đã được release theo ownership contract. Tránh chỉ kiểm tra số refCnt trong code production vì implementation có thể retain nội bộ trong lúc gửi.
+To check reference counts in unit tests, allocate ByteBuf/Payload inside the test, record refCnt before and after running logic, and verify the buffer was released per the ownership contract. Avoid asserting exact refCnt values in production code since implementations may retain internally while sending.
 
-## 17. Quy trình thiết kế tài nguyên cho dữ liệu lớn
+## 17. Resource Design Process for Large Data
 
-Khi xây dựng một tính năng upload, download hoặc realtime stream, hãy thực hiện theo thứ tự:
+When building an upload, download, or realtime stream feature, proceed in order:
 
-1. Xác định connection và interaction nào được chia sẻ, interaction nào có vòng đời riêng.
-2. Chọn request-stream hoặc request-channel nếu dữ liệu cần truyền theo chunk.
-3. Đặt kích thước chunk và giới hạn tổng payload.
-4. Xác định owner của mỗi Payload, ByteBuf hoặc DataBuffer.
-5. Decode/copy dữ liệu trước khi release nếu object cần sống lâu hơn payload.
-6. Dùng buffer hữu hạn, giới hạn concurrency và prefetch.
-7. Gắn cleanup với complete, error, cancel và application shutdown.
-8. Định nghĩa chính sách resume, duplicate chunk và dữ liệu tạm.
-9. Đo heap, direct memory, queue depth, connection và subscription.
-10. Kiểm thử tải lớn, consumer chậm, disconnect và cancellation.
+1. Identify which connections and interactions are shared and which have independent lifecycles.
+2. Choose request-stream or request-channel if data must travel in chunks.
+3. Set chunk sizes and overall payload limits.
+4. Identify the owner of every Payload, ByteBuf, or DataBuffer.
+5. Decode/copy data before releasing if objects must outlive the payload.
+6. Use bounded buffers, limit concurrency, and cap prefetch.
+7. Bind cleanup to complete, error, cancel, and application shutdown.
+8. Define policies for resume, duplicate chunks, and temporary data.
+9. Measure heap, direct memory, queue depth, connections, and subscriptions.
+10. Test heavy loads, slow consumers, disconnects, and cancellations.
 
-Quản lý tài nguyên tốt bắt đầu từ việc xác định ownership và vòng đời. Khi payload được xử lý theo chunk có kích thước giới hạn, buffer được release đúng lúc và subscription được hủy khi không còn cần thiết, một kết nối RSocket lâu dài có thể phục vụ nhiều interaction mà không làm bộ nhớ tăng không kiểm soát.
+Good resource management starts with defining ownership and lifecycle. When payloads are processed in bounded chunks, buffers are released on time, and subscriptions are cancelled when no longer needed, a long-lived RSocket connection can serve many interactions without uncontrolled memory growth.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Connection, RSocket session, interaction, subscription và Payload có vòng đời khác nhau.
-- Mono<RSocket> từ connect(transport) tạo kết nối mới cho mỗi subscriber nếu không bật reconnect hoặc resume; connection manager cần quản lý và chia sẻ session có chủ đích.
-- Với PayloadDecoder.ZERO_COPY, Payload/ByteBuf dùng retained slice; mỗi retain cần một release tương ứng.
-- Với ZERO_COPY, giải phóng Payload trong finally sau khi decode, kể cả khi decoder lỗi; DEFAULT tạo bản copy nên không cần theo dõi frame buffer gốc.
-- slice/duplicate chia sẻ vùng nhớ; copy tạo vùng dữ liệu độc lập.
-- Fragmentation chia một payload thành frame; chunking chia dữ liệu thành nhiều message ở tầng ứng dụng.
-- Dữ liệu lớn nên được truyền theo chunk và xử lý tuần tự hoặc với concurrency hữu hạn.
-- Tránh buffer, cache, replay và queue không giới hạn.
-- Cleanup phải xử lý complete, error, cancel và shutdown.
-- Theo dõi cả heap và direct memory, cùng số connection, subscription và queue depth.
+- Connections, RSocket sessions, interactions, subscriptions, and Payloads have distinct lifecycles.
+- Mono<RSocket> from connect(transport) opens a new connection per subscriber unless reconnect or resume is enabled; a connection manager should purposefully manage and share sessions.
+- With PayloadDecoder.ZERO_COPY, Payloads/ByteBufs use retained slices; every retain needs a corresponding release.
+- With ZERO_COPY, release Payloads in finally after decoding, even if the decoder fails; DEFAULT makes copies so tracking the original frame buffer is unnecessary.
+- slice/duplicate share memory; copy creates an independent data region.
+- Fragmentation splits one payload into frames; chunking splits data into multiple application-level messages.
+- Large data should be transmitted in chunks and processed sequentially or with bounded concurrency.
+- Avoid unbounded buffers, caches, replays, and queues.
+- Cleanup must handle complete, error, cancel, and shutdown.
+- Monitor both heap and direct memory, alongside connection, subscription, and queue depth metrics.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Java](https://github.com/rsocket/rsocket-java)
@@ -704,4 +704,3 @@ Quản lý tài nguyên tốt bắt đầu từ việc xác định ownership v�
 - [Netty — ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)
 - [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 - [Spring Framework — Data Buffers and Codecs](https://docs.spring.io/spring-framework/reference/core/databuffer-codec.html)
-

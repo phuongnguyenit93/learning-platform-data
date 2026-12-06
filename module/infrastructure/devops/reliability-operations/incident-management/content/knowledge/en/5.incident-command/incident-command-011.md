@@ -1,449 +1,449 @@
-# Thiết lập người thay thế khi người phụ trách không thể tham gia
+# Designating Backups When Primary Owners Cannot Participate
 
-Một incident có thể bắt đầu đúng lúc Technical Lead đang ngoài vùng phủ sóng, người trực database đang xử lý sự cố khác hoặc Communications Lead không thể tham gia cuộc gọi. Đội ứng cứu vẫn phải bảo vệ người dùng và dữ liệu, nhưng không thể chỉ viết “đang chờ người phụ trách” rồi ngừng mọi công việc. Ngược lại, tự ý giao vai cho người chưa có năng lực, quyền truy cập hoặc thẩm quyền phê duyệt có thể khiến tình hình tệ hơn.
+An incident can strike right when the Technical Lead is out of cellular coverage, the database on-call is fighting another outage, or the Communications Lead cannot join the bridge. The response team still must protect users and data, yet cannot simply write "waiting on primary owner" and halt all action. Conversely, arbitrarily handing a role to someone lacking competence, access permissions, or approval authority can worsen the situation.
 
-**Thiết lập người thay thế** (*designated backup / alternate / succession*) là việc xác định **trước sự cố** ai có thể nhận trách nhiệm khi người phụ trách chính không sẵn sàng; quy định **khi nào kích hoạt**, **cách liên hệ và xác nhận**, **phạm vi quyền**, **bằng chứng bàn giao** và **phương án tiếp theo nếu người thay thế cũng vắng mặt**. Người thay thế không chỉ là tên trong danh bạ: họ phải có khả năng thực sự tiếp nhận công việc trong điều kiện khẩn cấp.
+**Designating backups** (*designated backup / alternate / succession*) means defining **before an incident** who can take accountability when the primary owner is unavailable; specifying **activation triggers**, **contact and confirmation methods**, **authority bounds**, **handoff evidence**, and **fallback paths if backups are also unavailable**. A backup is not merely a name in a directory: they must be genuinely capable of taking over under emergency conditions.
 
-Bài học thuộc chương **Tổ chức chỉ huy** trong module **DEVOPS_INCIDENT_MANAGEMENT**. Module phát triển kỹ năng quản lý sự cố từ phát hiện, phân cấp tác động và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm của bài này là **thiết kế cơ chế dự phòng vai trò và năng lực phản hồi**, khác với việc chỉ bàn giao IC khi kết thúc ca. Các mốc thời gian, quyền và cấu hình trực dưới đây là minh họa; phải được điều chỉnh theo chính sách, quy mô và rủi ro của tổ chức.
+This lesson belongs to the **Incident Command** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management skills from detection, impact classification, and Incident Command to investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on **designing role redundancy and response resilience**, distinct from routine end-of-shift IC handoffs. Timeframes, authorities, and roster layouts below are illustrative and must adapt to organizational policy, scale, and risk.
 
-> **Nguyên tắc chính:** Khi người chính không thể tham gia, phải có **người được chỉ định và đủ điều kiện nhận vai**, cơ chế kích hoạt có giới hạn thời gian, xác nhận trách nhiệm rõ ràng và lối thoát khi không ai đủ điều kiện. **Thiếu người không tự tạo ra quyền phê duyệt hay quyền thao tác production.**
+> **Core principle:** When the primary owner cannot participate, there must be **a designated, qualified alternate**, a time-bounded activation path, explicit accountability confirmation, and a safe fallback when nobody qualified is available. **Missing responders never create approval authority or production execution permissions.**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt người phụ trách chính, người dự phòng, người kế nhiệm, người được ủy quyền làm thay, người phê duyệt dự phòng và người được gọi hỗ trợ chuyên môn.
-2. Xác định các vai trò trọng yếu trong Incident Command cần có ít nhất một đường dự phòng, kể cả các vai ngoài đội kỹ thuật.
-3. Thiết kế bảng trực và ma trận năng lực–thẩm quyền–khả dụng, không chỉ sao chép tên thành viên.
-4. Tạo quy trình **phát hiện vắng mặt → paging → xác nhận → kích hoạt → cập nhật trạng thái → kiểm chứng**, có đường chuyển cấp khi các đầu mối không phản hồi.
-5. Bảo đảm một IC đương nhiệm, owner từng workstream và người thực thi thay đổi đủ quyền; giữ nguyên yêu cầu approval và kiểm soát độc lập.
-6. Duy trì hành động giảm thiểu **trong phạm vi được phép** khi chưa có người thay thế phù hợp.
-7. Diễn tập các trường hợp người trực mất liên lạc, thiếu approver, người dự phòng quá tải, ca trực nhiều múi giờ và khôi phục sau thay thế.
+1. Distinguish primary owner, secondary backup, successor, acting owner, delegate, backup approver, and backup SME.
+2. Identify critical Incident Command roles needing at least one backup path, including non-engineering roles.
+3. Design on-call rosters and capability–authority–availability matrices rather than copying names blindly.
+4. Build the workflow **detect absence → page → confirm → activate → update status → verify**, with escalation paths for unresponsive contacts.
+5. Maintain one active IC, track owners, and authorized executors while preserving approvals and independent controls.
+6. Keep mitigation moving **within authorized bounds** when no qualified replacement is present yet.
+7. Drill unreachable responders, missing approvers, overloaded backups, cross-timezone shifts, and post-substitution recovery.
 
-## 1. Khái niệm cơ bản: backup không phải một bản sao con người
+## 1. Core Concepts: A Backup Is Not a Human Clone
 
-| Khái niệm | Ý nghĩa trong ứng cứu | Ví dụ |
+| Concept | Meaning during response | Example |
 | --- | --- | --- |
-| **Primary / người phụ trách chính** | Người đang được giao trách nhiệm đầu tiên cho vai hoặc hệ thống. | DBA on-call phụ trách dữ liệu đơn hàng. |
-| **Secondary / người dự phòng** | Người được xác định trước để thay hoặc hỗ trợ khi primary không thể đáp ứng. | DBA dự phòng có thể nhận nhiệm vụ sau khi được kích hoạt. |
-| **Tertiary / đường dự phòng tiếp** | Lớp hỗ trợ khi cả primary và secondary không sẵn sàng; có thể là nhóm hoặc cấp khác. | Database Platform Lead hoặc on-call từ nhóm liên quan. |
-| **Acting owner / người nhận vai tạm thời** | Người được công bố giữ trách nhiệm cụ thể trong một khoảng thời gian. | D trở thành IC tạm thời lúc 02:18 ICT. |
-| **Delegate / người được giao việc** | Nhận một công việc hoặc phần trách nhiệm; không mặc nhiên nhận toàn bộ thẩm quyền của người giao. | TL giao kỹ sư kiểm tra trace read-only. |
-| **Successor / người kế nhiệm** | Người nhận trách nhiệm điều phối chính thức khi người trước không còn giữ vai. | IC dự phòng tiếp quản từ IC cũ theo policy. |
-| **Approver dự phòng** | Người có quyền phê duyệt thay thế theo danh sách ủy quyền hợp lệ. | Emergency Change Approver trực thứ hai. |
-| **SME dự phòng** | Chuyên gia đủ năng lực đánh giá kỹ thuật, có thể chưa có quyền thực thi. | DBA khác hỗ trợ đánh giá replication lag. |
+| **Primary owner** | First person assigned accountability for a role or system. | On-call DBA owning order data. |
+| **Secondary / backup** | Pre-designated person to replace or assist when primary cannot respond. | Backup DBA able to take the task once activated. |
+| **Tertiary / next escalation** | Fallback layer when both primary and secondary are unavailable; may be a team or higher tier. | Database Platform Lead or related team on-call. |
+| **Acting owner** | Person publicly named to hold specific responsibility for a period. | D becomes acting IC at 02:18 ICT. |
+| **Delegate** | Receives one task or scoped duty; does not automatically inherit full authority of delegator. | TL assigns engineer to inspect read-only traces. |
+| **Successor** | Person formally assuming coordination accountability when predecessor steps out. | Backup IC taking over from outgoing IC per policy. |
+| **Backup approver** | Alternate person holding valid approval authority on an official delegation roster. | Second on-call Emergency Change Approver. |
+| **Backup SME** | Specialist competent to perform technical evaluation, possibly lacking execution access. | Another DBA assisting with replication lag analysis. |
 
-**“Người thay thế” là khái niệm theo trách nhiệm, không chỉ theo chức danh.** Một người có thể thay TL để phân tích phương án nhưng không có quyền thay Operator chạy production. Một lãnh đạo có quyền điều phối không mặc nhiên trở thành Data Owner được phép chấp nhận mất dữ liệu. Một peer đủ năng lực giám sát có thể giúp đánh giá, nhưng chưa chắc là approver theo quy định.
+**"Backup" is defined by accountability, not job title alone.** Someone may substitute for the TL to analyze options without holding Operator permissions to touch production. A manager holding coordination authority does not automatically become a Data Owner empowered to accept data loss. A competent peer can review monitoring yet may not qualify as a policy approver.
 
-### Ba trạng thái khác nhau
+### Three Distinct States
 
-- **Được chỉ định:** tên người dự phòng đã nằm trong roster. Chưa có nghĩa họ đã nhận nhiệm vụ ở sự cố hiện tại.
-- **Đã xác nhận khả dụng:** người ấy phản hồi, có thể tham gia trong khung thời gian phù hợp; cần kiểm tra điều kiện và quyền.
-- **Đã kích hoạt vai:** vai được giao, người nhận readback, mốc hiệu lực và đầu mối liên quan đã được cập nhật.
+- **Designated:** the backup's name sits on the roster. Does not mean they accepted duty for this incident.
+- **Confirmed available:** the person responded and can join within the required window; still check conditions and permissions.
+- **Role activated:** role assigned, recipient read back, effective time and contacts updated.
 
-Bỏ qua bước giữa dễ dẫn tới “backup trên giấy”: người có tên nhưng không biết họ đang được mong chờ làm gì, không vào được dashboard hoặc đang nghỉ phép.
+Skipping the middle state creates "paper backups": people listed on rosters who have no idea they are expected, lack dashboard access, or are on leave.
 
-## 2. Vì sao cơ chế thay thế là một kiểm soát độ tin cậy?
+## 2. Why Backup Mechanisms Are a Reliability Control
 
-Một thành phần có thể có nhiều replica, nhưng quy trình ứng cứu vẫn có **single point of failure ở con người**. Khi chỉ một người biết cách khôi phục, chỉ một người có quyền truy cập hoặc chỉ một approver có thể phê duyệt emergency change, mọi biện pháp dự phòng kỹ thuật đều có thể bị chậm.
+A component may have multiple replicas, yet response workflows can still carry a **human single point of failure**. When only one person knows recovery steps, only one person holds access, or only one approver can sign emergency changes, every technical redundancy gets bottlenecked.
 
-### Các rủi ro nếu không có backup
+### Risks Without Real Backups
 
-1. **Chậm nhận biết/tuyên bố incident:** không ai có quyền hoặc sẵn sàng nhận vai IC.
-2. **Đứt nhánh điều tra:** SME sở hữu công nghệ quan trọng vắng mặt và không ai đủ năng lực đánh giá.
-3. **Tắc thay đổi:** phương án đã được đánh giá nhưng thiếu approver/Operator hợp lệ.
-4. **Mất nhịp truyền thông:** không có người giữ status page, Support FAQ hoặc mốc khách hàng.
-5. **Nguy cơ thao tác sai:** người không đủ kỹ năng tự thử lệnh production vì áp lực khôi phục.
-6. **Độ tin cậy thấp sau handoff:** người mới thiếu dữ kiện và làm lại thao tác không idempotent.
-7. **Quá tải nhân sự:** cùng một người bị gọi cho nhiều incident, dẫn đến chuyển ngữ cảnh và kiệt sức.
+1. **Slow incident recognition/declaration:** nobody available or authorized to assume IC.
+2. **Stalled investigation tracks:** SME owning critical tech is absent with no qualified substitute.
+3. **Blocked changes:** plan is ready yet lacks valid approver or Operator.
+4. **Broken communications cadence:** nobody maintains status page, Support FAQ, or customer timelines.
+5. **Risk of bad commands:** under-skilled responder improvises production edits under recovery pressure.
+6. **Low post-handoff reliability:** newcomer lacks context and retries non-idempotent steps.
+7. **Responder burnout:** the same individual gets paged into multiple incidents, causing context-switching errors.
 
-Vì thế mục tiêu không phải “có đủ hai tên trong bảng” mà là **có một đường phản hồi có thể kiểm chứng cho từng chức năng trọng yếu**.
+Thus the goal is not "two names in every spreadsheet cell," but **a verifiable response path for every critical function**.
 
-## 3. Vai trò nào cần được chuẩn bị người thay thế?
+## 3. Which Roles Need Backups Prepared?
 
-Không phải mọi vai phải có một người full-time chờ sẵn. Hãy ưu tiên theo **mức ảnh hưởng nếu vai trống**, khả năng tự động hóa an toàn, thời gian cần phản hồi và yêu cầu chuyên môn/quyền hạn.
+Not every role needs someone sitting idle full-time. Prioritize by **impact if vacant**, safe automation potential, required response speed, and domain/authority gates.
 
-| Vai cần bảo đảm liên tục | Rủi ro khi vắng mặt | Người thay thế cần đáp ứng |
+| Role needing continuity | Risk when vacant | What replacement must satisfy |
 | --- | --- | --- |
-| **Incident Commander** | Không ai giữ mục tiêu chung, ưu tiên, SEV, escalations. | Hiểu quy trình Incident Command, đủ quyền điều phối cho cấp sự cố. |
-| **Technical Lead tổng hợp** | Kết luận nhiều nhánh không hội tụ, phương án thiếu đánh giá chuyên môn. | Năng lực phân tích hệ thống, kết nối SME và định nghĩa guardrail. |
-| **Service Owner / SME ứng dụng** | Không ai biết dependency, feature flag, runbook, phiên bản. | Hiểu kiến trúc, nguồn telemetry, trạng thái và giới hạn dịch vụ. |
-| **DBA / Data Lead** | Rủi ro sai lệch hoặc mất dữ liệu khi rollback/failover/replay. | Có năng lực kiểm tra schema, replication, RPO và đối soát. |
-| **Operator / change executor** | Có kế hoạch nhưng không có người được phép thao tác. | Quyền truy cập đúng môi trường, kỹ năng preflight, rollback, audit. |
-| **Emergency Change Approver** | Change rủi ro cao chờ vô thời hạn hoặc bị tự ý thực hiện. | Có ủy quyền phê duyệt thực sự, độc lập khi policy yêu cầu. |
-| **Security Incident Lead** | Xâm nhập bị xử lý như outage thường, chứng cứ bị phá hủy. | Đúng năng lực/phạm vi phân quyền ứng cứu bảo mật. |
-| **Communications Lead** | Thông báo không nhất quán, trễ cam kết với người dùng. | Biết đối tượng nhận, mẫu thông báo và quyền duyệt/phát. |
-| **Support / Business / Payments** | Không xác minh tác động và recovery trong luồng người dùng. | Truy cập dữ kiện nghiệp vụ đúng quyền, biết tiêu chí xác nhận. |
-| **Scribe / Timekeeper** | Mất timeline, owner, checkpoint, rationale. | Biết record, cách ghi thông tin có nguồn và nhắc cam kết. |
-| **Vendor liaison / bên thứ ba** | Không liên lạc được dependency ngoài tổ chức. | Biết hợp đồng hỗ trợ, số ticket/kênh escalation và người dự phòng. |
+| **Incident Commander** | Nobody holds shared goal, priorities, SEV, escalations. | Knows Incident Command process; holds coordination authority for that SEV. |
+| **Synthesizing Technical Lead** | Multi-track findings diverge; options lack technical rigor. | System-analysis capability, SME alignment, guardrail definition. |
+| **Service Owner / App SME** | Nobody knows dependencies, feature flags, runbooks, versions. | Understands architecture, telemetry sources, state, service bounds. |
+| **DBA / Data Lead** | Risk of data drift or loss during rollback/failover/replay. | Qualified to assess schemas, replication, RPO, reconciliation. |
+| **Operator / change executor** | Plan exists without anyone permitted to run it. | Access to exact environment; preflight, rollback, audit skills. |
+| **Emergency Change Approver** | High-risk changes stall indefinitely or run unauthorized. | Real delegated approval authority; independent if policy mandates. |
+| **Security Incident Lead** | Intrusion treated like ordinary outage; evidence destroyed. | Proper security incident response authority and skills. |
+| **Communications Lead** | Inconsistent notices, missed user commitments. | Knows audiences, templates, approval/publishing rules. |
+| **Support / Business / Payments** | Unable to verify live user-flow impact and recovery. | Authorized access to business facts; knows confirmation criteria. |
+| **Scribe / Timekeeper** | Lost timeline, owners, checkpoints, rationale. | Knows incident record, sourced logging, deadline prompts. |
+| **Vendor liaison / third party** | Cannot reach external dependency support. | Knows support contracts, ticket/escalation paths, backup contacts. |
 
-**Ưu tiên đường dự phòng theo rủi ro**, không mặc định mọi vai đều cần hai người tách biệt ở mọi cấp SEV. Ví dụ ở incident nhỏ, IC có thể kiêm Comms/Scribe tạm thời; nhưng nếu một thao tác đòi phê duyệt độc lập, yêu cầu đó vẫn tồn tại dù đội chỉ có hai người.
+**Prioritize backup paths by risk** rather than mandating two dedicated people per role at every SEV. In a minor incident, IC may temporarily combine Comms/Scribe; yet if an operation demands independent approval, that mandate stands even on a two-person team.
 
-## 4. Thiết kế ma trận primary – backup – escalation
+## 4. Designing a Primary – Backup – Escalation Matrix
 
-Đầu ra quan trọng nhất là **một bảng có người cụ thể, chức năng, phạm vi, quyền và đường tăng viện**. Có thể duy trì trong hệ thống on-call/incident management được phép thay vì một spreadsheet tĩnh.
+The key artifact is **a concrete table naming functions, scopes, authorities, and reinforcement paths**. Maintain it inside authorized on-call/incident systems rather than stale static spreadsheets.
 
-### Các cột tối thiểu của roster
+### Minimal Roster Columns
 
-| Trường | Lý do cần |
+| Field | Why it is needed |
 | --- | --- |
-| Vai / dịch vụ / phạm vi | Backup đang thay đúng phần nào, có bao gồm vùng và ca nào? |
-| Primary | Người được gọi đầu tiên; trạng thái trực hiện tại. |
-| Secondary | Người được gọi nếu primary không phản hồi hoặc không thể nhận. |
-| Tertiary / escalation owner | Đường tiếp khi secondary cũng không khả dụng. |
-| Năng lực và quyền | Được phép đánh giá, phê duyệt, thao tác, công bố đến đâu? |
-| Kênh liên lạc | Pager/bridge/on-call app, kênh dự phòng, quy tắc bảo mật. |
-| Điều kiện kích hoạt | Không phản hồi, từ chối nhận, quá tải, rủi ro mới, xung đột incident. |
-| Hạn acknowledgment theo policy | Khi nào chuyển tầng; phân biệt thời hạn ack với thời gian khôi phục. |
-| Người xác nhận chuyển vai | IC hoặc người được policy trao quyền kích hoạt kế nhiệm. |
-| Trạng thái và lần kiểm thử | Đã kiểm tra pager, quyền, tài liệu và phản hồi gần nhất? |
+| Role / service / scope | Exactly what does the backup cover, including regions and shifts? |
+| Primary | First person paged; current on-call status. |
+| Secondary | Paged if primary is unresponsive or unable to accept. |
+| Tertiary / escalation owner | Next path when secondary is also unavailable. |
+| Capabilities and permissions | Extent of evaluation, approval, execution, or disclosure authority. |
+| Contact channel | Pager/bridge/on-call app, fallback channels, security rules. |
+| Activation triggers | Unresponsive, declined, overloaded, new hazard, concurrent incident. |
+| Policy ack SLA | When to escalate to next tier; distinct from recovery time. |
+| Transfer confirmer | IC or role authorized by policy to activate succession. |
+| Status and last test | Were pager, permissions, docs, and response recently tested? |
 
-### Ma trận mẫu — dữ liệu hoàn toàn giả định
+### Sample Matrix — Purely Hypothetical Data
 
-| Chức năng | Primary | Secondary | Tertiary / escalation | Lưu ý phân quyền |
+| Function | Primary | Secondary | Tertiary / escalation | Authority notes |
 | --- | --- | --- | --- | --- |
-| IC cho SEV-2 | A | D | Major Incident on-call | D chỉ nhận IC khi được kích hoạt, thông báo mốc hiệu lực. |
-| TL checkout | B | H | Checkout Engineering Lead | H đủ đánh giá hệ thống nhưng có thể chưa có quyền deploy. |
-| Operator checkout vùng A | C | J | Platform on-call | Người thay phải có quyền vùng A và preflight. |
-| DBA/Data | E | K | Database Platform Lead | Không suy từ năng lực DBA thành quyền chấp nhận mất dữ liệu. |
-| Change Approver | F | L | Authorized emergency approver roster | Nếu cần độc lập, approver không là operator thực thi. |
-| Comms | G | M | Customer Incident Communications | Nội dung đối ngoại theo quy trình duyệt. |
-| Payments/Business | N | P | Business incident manager | Xác minh giao dịch và quyền đánh đổi nghiệp vụ có thể là hai vai khác. |
+| SEV-2 IC | A | D | Major Incident on-call | D takes IC only upon activation and announced effective time. |
+| Checkout TL | B | H | Checkout Engineering Lead | H can assess system yet may lack deploy rights. |
+| Region A Checkout Operator | C | J | Platform on-call | Replacement must hold region A access and preflight skill. |
+| DBA / Data | E | K | Database Platform Lead | Never infer data-loss acceptance from DBA competence. |
+| Change Approver | F | L | Authorized emergency approver roster | When independence is required, approver cannot execute. |
+| Comms | G | M | Customer Incident Communications | External copy follows approval workflow. |
+| Payments / Business | N | P | Business incident manager | Transaction verification and trade-off authority may differ. |
 
-Dùng **người thực sự được phân công theo ca**, không dùng email chung không ai theo dõi. Đồng thời không đưa số điện thoại riêng, tài khoản đặc quyền, mật khẩu hay token vào tài liệu incident có quyền rộng; tham chiếu roster và kênh có kiểm soát.
+Assign **real rostered individuals**, never unmonitored group aliases. Never place personal phone numbers, privileged accounts, passwords, or tokens inside broadly readable incident docs; reference controlled rosters and channels instead.
 
-## 5. Chọn người dự phòng theo năng lực và thẩm quyền
+## 5. Selecting Backups by Capability and Authority
 
-Một tên trong roster có thể tạo cảm giác an toàn giả nếu người đó không vào được môi trường hoặc chưa từng diễn tập. Cần kiểm tra ít nhất năm chiều.
+A name on a roster creates false security if that person cannot access environments or has never drilled. Evaluate at least five dimensions.
 
-### Ma trận điều kiện đủ
+### Sufficiency Matrix
 
-| Chiều | Câu hỏi kiểm tra | Dấu hiệu chưa đạt |
+| Dimension | Verification question | Red flags |
 | --- | --- | --- |
-| **Khả dụng** | Có nằm trong ca trực, đang nghỉ, đang xử lý incident khác? | Pager không ack, lịch trực lỗi thời. |
-| **Năng lực** | Hiểu hệ thống, runbook, cách đọc metric, giới hạn an toàn? | Chỉ biết tên dịch vụ, không hiểu rollback/replication. |
-| **Quyền truy cập** | Có thể xem dashboard, log, ticket hoặc thao tác đúng scope? | Không vào được cluster hoặc phải mượn credential. |
-| **Thẩm quyền** | Được giao quyền quyết định, phê duyệt hoặc công bố tương ứng? | Một SME bị coi là approver mà không có ủy quyền. |
-| **Năng lực vận hành dưới áp lực** | Có biết điều phối, readback, báo blocker, ghi audit? | Chưa được luyện tình huống mất người hoặc nhiều nhóm. |
+| **Availability** | On shift, on leave, fighting another incident? | Unacked pages, stale schedules. |
+| **Competence** | Understands system, runbooks, metrics, safety limits? | Only knows service name; unfamiliar with rollback/replication. |
+| **Access** | Can view dashboards, logs, tickets, or operate in exact scope? | Lacks cluster access or wants to borrow credentials. |
+| **Authority** | Delegated decision, approval, or disclosure rights? | An SME treated as approver without delegation. |
+| **Execution under pressure** | Knows coordination, readback, blocker reporting, auditing? | Never practiced missing-person or multi-team drills. |
 
-Một ứng viên phù hợp làm **TL dự phòng** không nhất thiết là **Operator dự phòng**. Một manager đủ quyền phân bổ nguồn lực chưa chắc đủ chuyên môn đánh giá rủi ro dữ liệu. Nếu chưa đủ toàn bộ điều kiện, thiết kế **vai thay thế có giới hạn** và gọi người bổ sung đúng năng lực.
+A strong **backup TL** is not automatically a valid **backup Operator**. A manager empowered to allocate staffing may lack competence to assess data risk. Where no single person satisfies all five dimensions, design **scoped substitutions** and pull complementary specialists.
 
-### Không dùng cấp bậc làm phép kiểm tra thay thế
+### Do Not Use Job Rank as a Proxy Check
 
-“Người quản lý có quyền cao nhất” hoặc “người ở công ty lâu nhất” không đảm bảo là IC/TL/approver phù hợp. Quy trình nên ghi **tiêu chuẩn năng lực và ủy quyền rõ ràng** thay vì gán vai bằng thâm niên.
+"Most senior manager" or "longest-tenured employee" does not guarantee a qualified IC/TL/approver. Procedures must specify **explicit competence and delegation standards** rather than assigning roles by seniority.
 
-## 6. Chuẩn bị trước incident: đừng chờ vắng mặt mới tạo backup
+## 6. Pre-Incident Preparation: Don't Wait for Absence to Build Backups
 
-### 6.1. Lập kế hoạch ca trực và vùng giờ
+### 6.1. Shift and Timezone Planning
 
-- Xác định primary/secondary cho từng dịch vụ và loại chức năng quan trọng.
-- Ghi giờ trực, múi giờ, ngày nghỉ, khoảng không thể liên hệ và tuyến thay thế.
-- Tránh đặt cả primary và secondary vào cùng một ca được biết là có nguy cơ vắng mặt chung.
-- Có lịch xác minh roster và đầu mối nhận trách nhiệm cập nhật khi đổi nhân sự.
-- Bảo đảm các dịch vụ phụ thuộc có on-call hoặc escalation theo thỏa thuận hiện hành.
+- Define primary/secondary for every critical service and role.
+- Record shift hours, timezones, PTO, blackout windows, and coverage handoffs.
+- Avoid scheduling primary and secondary in the same cohort likely to be absent together.
+- Schedule regular roster audits with a named owner keeping transitions current.
+- Confirm dependent services maintain on-call or escalation paths per active agreements.
 
-### 6.2. Chuẩn bị tài liệu và năng lực
+### 6.2. Documentation and Readiness
 
-- Runbook chứa điều kiện áp dụng, nguồn metric, guardrail, bước rollback/dừng an toàn.
-- Kiến trúc phụ thuộc: service, queue, database, payment provider, identity, DNS, network.
-- Các hành động thường gặp có mức quyền khác nhau: read-only, thay cấu hình, failover, đổi dữ liệu.
-- Hướng dẫn tạo incident record, decision log, change ticket và thông báo đúng kênh.
-- Hướng dẫn khi primary không phản hồi: ai gọi ai, mốc nào và khi nào chuyển cấp.
+- Runbooks cover applicability conditions, metric sources, guardrails, rollback/safe-stop steps.
+- Dependency architecture: services, queues, databases, payment providers, identity, DNS, networking.
+- Common actions stratified by authority level: read-only, config edits, failovers, data modifications.
+- Guides for opening incident records, decision logs, change tickets, and channel updates.
+- Playbook when primary is unresponsive: who calls whom, at what mark, when to escalate.
 
-### 6.3. Chuẩn bị truy cập, không chia sẻ bí mật
+### 6.3. Provisioning Access Without Sharing Secrets
 
-- Backup cần quyền truy cập đúng nguồn telemetry và công cụ điều phối trong phạm vi chức năng.
-- Quyền production phải cấp qua cơ chế hợp lệ; không mượn token/tài khoản của primary.
-- Nếu có cơ chế break-glass, phải có điều kiện kích hoạt, thời hạn, audit và hậu kiểm.
-- Kiểm tra người dự phòng thực sự có thể đăng nhập, xem cảnh báo, đọc ticket; diễn tập thay đổi nên dùng môi trường an toàn.
-- Giữ credential, dữ liệu cá nhân và chứng cứ bảo mật trong hệ thống có phân quyền.
+- Backups need valid read access to telemetry and coordination tools matching their role.
+- Production permissions come through sanctioned IAM workflows; never borrow primary's tokens or accounts.
+- Any break-glass access requires activation rules, expiration, audit trails, and post-incident review.
+- Verify backups can actually log in, view alerts, and read tickets; drill changes in safe environments.
+- Store credentials, personal data, and security evidence in access-controlled systems.
 
-### 6.4. Kiểm thử tính sẵn sàng
+### 6.4. Testing Readiness
 
-Một roster “đã điền đủ” không phải bằng chứng phản hồi. Tổ chức có thể chạy bài thử pager/ack có kiểm soát, tabletop, diễn tập gọi secondary và kiểm tra quy trình cấp quyền. Lần kiểm thử nên ghi **người chịu trách nhiệm sửa lỗi và trạng thái khắc phục**, không chỉ tỷ lệ thành công.
+A "filled-out" roster is not proof of responsiveness. Run controlled pager/ack tests, tabletops, secondary-paging drills, and permission audits. Track **action owners and fix status**, not merely test pass rates.
 
-## 7. Khi nào coi primary không thể tham gia?
+## 7. When Is a Primary Considered Unavailable?
 
-Không phải lúc nào vắng mặt cũng là “không nghe điện thoại”. Có các dạng:
+Unavailability is not always "didn't answer the phone." Forms include:
 
-1. **Không thể liên lạc:** mất kết nối, thiết bị hỏng, không ack theo quy tắc.
-2. **Không thể nhận vai:** đang nghỉ, bị ốm, ở tình trạng không an toàn để thao tác.
-3. **Đang quá tải:** giữ nhiều incident hoặc nhiều workstream quan trọng.
-4. **Không đủ quyền hoặc chuyên môn cho tình huống hiện tại:** thao tác mới vượt phạm vi trách nhiệm.
-5. **Xung đột vai hoặc kiểm soát:** cùng một người không thể vừa là approver độc lập vừa là executor nếu policy cấm.
-6. **Đã tham gia nhưng tạm mất khả năng thực hiện:** sự cố vào giữa một phiên thao tác hoặc khi đang cần nghỉ/đổi ca.
+1. **Unreachable:** lost connectivity, broken device, missed ack SLA.
+2. **Unable to take the role:** on leave, ill, or unfit to operate safely.
+3. **Overloaded:** already handling other incidents or critical workstreams.
+4. **Lacks authority or domain skill for current state:** new situation exceeds their scope.
+5. **Role or control conflict:** same person cannot serve as independent approver and executor if policy forbids.
+6. **Joined then incapacitated:** dropped mid-operation or hit shift safety limits.
 
-Đội không nên suy đoán lý do cá nhân của primary trong kênh rộng. Chỉ cần ghi **“không khả dụng cho vai X từ thời điểm Y; đã kích hoạt đường thay thế”** cùng dữ kiện cần thiết để duy trì vận hành.
+Never speculate about personal reasons for primary's absence in open channels. Log only **"unavailable for role X as of time Y; activated alternate path"** plus operational facts needed to proceed.
 
-### Ack khác với nhận trách nhiệm
+### Ack Differs from Accepting Accountability
 
-- **Delivered:** hệ thống đã gửi thông báo.
-- **Acknowledged:** có phản hồi đã nhận thông báo.
-- **Accepted:** người được gọi xác nhận sẽ nhận vai/công việc, đáp ứng phạm vi và mốc.
-- **Activated:** IC hoặc người có quyền công bố sự thay đổi vai, cập nhật roster/timeline.
-- **Operational:** người thay thế có tài liệu, quyền cần thiết, đầu mối và đã bắt đầu nhiệm vụ.
+- **Delivered:** system sent the notification.
+- **Acknowledged:** recipient confirmed receipt of alert.
+- **Accepted:** recipient confirmed taking the role/task, meeting scope and deadlines.
+- **Activated:** IC or authorized role announced the transfer and updated roster/timeline.
+- **Operational:** replacement holds docs, access, contacts, and started executing.
 
-Một tin “đã xem” không có nghĩa người đó đủ khả năng điều phối incident, chạy change hoặc duyệt mất dữ liệu.
+A "read receipt" does not mean the person is equipped to command an incident, execute changes, or approve data risk.
 
-## 8. Quy trình kích hoạt backup: phát hiện → gọi → xác nhận → nhận vai
+## 8. Backup Activation Workflow: Detect → Page → Confirm → Assume
 
-### Tám bước vận hành
+### Eight Operational Steps
 
-1. **Nhận diện vai bị trống:** IC/Scribe/TL phát hiện người chính không thể tiếp nhận việc cần làm.
-2. **Xác định tác động:** việc nào bị chặn, có rủi ro an toàn hoặc stakeholder nào cần cập nhật?
-3. **Kiểm tra roster/ủy quyền:** đúng secondary cho chức năng, vùng, cấp SEV và ca trực?
-4. **Gọi theo kênh đã định:** pager, call hoặc hệ thống incident; ghi mốc gửi và ack.
-5. **Kích hoạt escalation khi không phản hồi:** theo thời hạn của policy, không chờ vô hạn.
-6. **Kiểm tra năng lực/quyền của người nhận:** availability, quyền xem/thao tác/approve, phụ thuộc cần hỗ trợ.
-7. **Brief và readback:** tác động, mục tiêu, blocker, quyết định, thay đổi đang chạy, mốc tiếp.
-8. **Công bố nhận vai và kiểm chứng:** cập nhật role roster/timeline, thông báo nhóm liên quan, xác minh checkpoint đầu của người mới.
+1. **Identify empty role:** IC/Scribe/TL spots primary cannot handle needed work.
+2. **Assess impact:** which task is blocked, what safety risk or stakeholder update is affected?
+3. **Check roster/delegation:** exact secondary for function, region, SEV, and shift?
+4. **Page via designated channel:** pager, call, or incident tool; log send and ack timestamps.
+5. **Escalate on non-response:** per policy deadlines—never wait endlessly.
+6. **Verify incoming competence/access:** availability, view/execute/approve rights, needed support.
+7. **Brief and readback:** impact, objectives, blockers, decisions, in-flight changes, next milestone.
+8. **Announce takeover and verify:** update role roster/timeline, notify related tracks, confirm incoming person's first checkpoint.
 
 ~~~mermaid
 flowchart TD
-    A["Vai trọng yếu không có người đáp ứng"] --> B["IC/đầu mối xác định tác động và tính khẩn"]
-    B --> C["Gọi secondary trong roster theo policy"]
-    C --> D{"Secondary ack và nhận được vai?"}
-    D -- "Không" --> E["Escalate tertiary / quản lý trực / người được ủy quyền"]
-    E --> F{"Có người đủ điều kiện?"}
-    F -- "Không" --> G["Giới hạn hành động trong quyền, bảo vệ hệ thống, ghi blocker"]
+    A["Critical role lacks responsive owner"] --> B["IC/lead assesses impact and urgency"]
+    B --> C["Page roster secondary per policy"]
+    C --> D{"Secondary acks and accepts role?"}
+    D -- "No" --> E["Escalate tertiary / direct manager / authorized delegate"]
+    E --> F{"Qualified person available?"}
+    F -- "No" --> G["Limit actions to existing authority, protect system, log blocker"]
     G --> E
-    F -- "Có" --> H["Kiểm tra quyền, nhiệm vụ, công việc đang chạy"]
-    D -- "Có" --> H
-    H --> I["Readback tác động, phạm vi, guardrail và checkpoint"]
-    I --> J["Công bố người nhận + mốc hiệu lực, cập nhật incident record"]
-    J --> K["Kiểm chứng checkpoint đầu và giữ đường dự phòng tiếp"]
+    F -- "Yes" --> H["Verify permissions, tasks, in-flight work"]
+    D -- "Yes" --> H
+    H --> I["Readback impact, scope, guardrails, checkpoints"]
+    I --> J["Announce assignee + effective time; update incident record"]
+    J --> K["Verify first checkpoint and keep fallback path ready"]
 ~~~
 
-Thời hạn ack nên do **mức độ quan trọng và quy trình của tổ chức** quy định, không dùng một ngưỡng chung cho mọi SEV. Nếu xuất hiện rủi ro dữ liệu/bảo mật rõ ràng, người có quyền có thể báo escalations **ngay** thay vì chờ đủ timeout thông thường.
+Ack timeouts should be set by **organizational criticality and policy**, never one universal timer for all SEVs. Whenever clear data/security hazards surface, authorized roles may escalate **immediately** without waiting out routine timeouts.
 
-## 9. Cơ chế paging và escalation đa tầng
+## 9. Multi-Tier Paging and Escalation Mechanics
 
-Một kế hoạch paging hữu ích không kết thúc ở số điện thoại của secondary. Nó cần một **cây chuyển cấp** có điểm dừng và người chịu trách nhiệm theo dõi.
+A useful paging plan does not stop at secondary's phone number. It needs an **escalation tree** with termination rules and an owner tracking it.
 
-| Tầng | Khi áp dụng | Mục tiêu | Điều phải ghi |
+| Tier | When applied | Goal | Must record |
 | --- | --- | --- | --- |
-| **Primary** | Vai cần tham gia, người chính được phân ca. | Xác nhận có thể nhận nhiệm vụ. | Lúc gọi, kênh, ack/accept. |
-| **Secondary** | Primary không phản hồi hoặc từ chối nhận vì không khả dụng. | Nhận vai hoặc xác định giới hạn. | Người nhận, quyền, thời điểm kích hoạt. |
-| **Tertiary / nhóm chuyên trách** | Secondary cũng vắng hoặc thiếu năng lực. | Có người đủ điều kiện ở cấp chuyên môn/điều phối cao hơn. | Blocker, tác động, người đang escalates. |
-| **Quản lý trực / major incident path** | Không còn tuyến phù hợp, nhiều dịch vụ bị ảnh hưởng, quyền rủi ro chưa có. | Điều phối năng lực tổ chức và người được ủy quyền. | Quyết định điều phối, đường xử lý an toàn trong lúc chờ. |
-| **Vendor / đối tác theo hợp đồng** | Sự cố liên quan dependency bên ngoài. | Kích hoạt hỗ trợ theo quyền và quy trình liên lạc. | Ticket, số tham chiếu, người phụ trách nội bộ và lịch tiếp. |
+| **Primary** | Role needed, primary on shift. | Confirm able to take task. | Page time, channel, ack/accept. |
+| **Secondary** | Primary unresponsive or declines as unavailable. | Assume role or clarify limits. | Assignee, permissions, activation time. |
+| **Tertiary / specialist group** | Secondary also absent or lacks competence. | Reach higher-tier domain/coordination capability. | Blocker, impact, who is escalating. |
+| **Direct management / major incident path** | No normal tier fits, multi-service impact, missing risk authority. | Mobilize organizational capacity and delegated authorities. | Coordination decision, safe interim actions. |
+| **Contracted vendor / partner** | Incident touches external dependency. | Engage support per contract and contact rules. | Ticket, reference ID, internal owner, next schedule. |
 
-### Không để đường gọi thành “vòng tròn”
+### Avoid Circular Paging Loops
 
-Nếu primary/secondary/tertiary đều trỏ tới cùng một người hoặc nhóm có lịch nghỉ chung, cơ chế dự phòng là giả. Kiểm tra định kỳ xem có **lỗ hổng giờ trực, liên hệ vòng lặp, người thiếu quyền hoặc cùng lúc nhận quá nhiều page** không.
+If primary, secondary, and tertiary all point to the same person or a team sharing the same off-site, the backup is fake. Audit periodically for **shift gaps, circular paths, missing permissions, or alert overload**.
 
-### Một lần page chưa phải là hành động xong
+### One Page Is Not a Finished Action
 
-Task Tracker/Scribe phải ghi ai theo dõi đường gọi và **khi nào xét lại**. Không nên ghi “DBA đã được gọi” rồi xem blocker đã giải quyết; trạng thái đúng phải là “DBA đang chờ ack”, “secondary đã nhận”, hoặc “đã escalates cấp kế”.
+Task Tracker/Scribe must log who watches the escalation and **when to revisit**. Never log "DBA paged" and treat the blocker as cleared; valid states are "DBA pending ack," "secondary accepted," or "escalated to next tier."
 
-## 10. Kích hoạt backup cho IC: tránh chỉ huy kép và khoảng trống chỉ huy
+## 10. Activating IC Backup: Avoiding Dual Command and Command Vacuums
 
-Thiếu IC là trường hợp đặc biệt vì không ai giữ bức tranh chung. Cần chỉ định **IC kế nhiệm hoặc IC tạm thời được tổ chức cho phép** theo quy trình.
+Missing an IC is critical because nobody holds the global picture. Activate **pre-designated successor IC or policy-authorized acting IC**.
 
-### Khi IC chính dự kiến vắng
+### Planned Absence of Primary IC
 
-- Chọn IC thay có thẩm quyền theo SEV, xác nhận khả dụng.
-- Chuẩn bị incident snapshot, mục tiêu, ưu tiên, quyết định đã chốt, change-in-flight, workstream và lịch Comms.
-- IC thay **readback** và xác nhận mốc nhận vai.
-- Công bố: “Từ 02:18 ICT, D là IC đương nhiệm; A không còn chỉ huy, chỉ hỗ trợ theo vai được giao.”
-- Cập nhật role roster, kênh command, timeline và các đầu mối liên quan.
+- Pick successor IC authorized for the SEV; confirm availability.
+- Prepare incident snapshot, objectives, priorities, locked decisions, changes in flight, workstreams, Comms schedule.
+- Incoming IC **reads back** and confirms acceptance timestamp.
+- Announce: "Effective 02:18 ICT, D is active IC; A steps down from command and assists only in assigned scope."
+- Update role roster, command channel, timeline, and key contacts.
 
-### Khi IC chính mất liên lạc đột ngột
+### Sudden Loss of Primary IC
 
-Không thể yêu cầu người vắng mặt xác nhận. Kích hoạt **succession path đã phê duyệt trước**: người được chỉ định nhận vai, dựa vào Scribe, TL, Comms, Operator và record để dựng lại dữ kiện, công bố hiệu lực, ghi điều chưa xác minh.
+Cannot wait for confirmation from the absent person. Trigger **pre-approved succession path**: designated person takes over, reconstructs context with Scribe, TL, Comms, Operator, and record, announces effective time, and marks unverified items.
 
-Nếu IC cũ quay lại, **không tự động giành lại chỉ huy**. Người ấy nhận cập nhật và chỉ đổi IC theo handoff mới hoặc chính sách của tổ chức. Một incident không được có hai IC đương nhiệm cùng giao việc trong cùng phạm vi.
+If former IC reconnects, **they never automatically seize command back**. They receive an update and resume IC only via a new handoff or organizational policy. One incident never has two active ICs issuing directives over the same scope.
 
-### Nếu IC kế nhiệm cũng không sẵn sàng
+### If Successor IC Is Also Unavailable
 
-Kích hoạt cấp dự phòng tiếp/major incident path. Trong khoảng trống, các trưởng nhánh vẫn phải xử lý **nguy cơ an toàn trong quyền đã được trao**, không thực hiện change vượt thẩm quyền; người được policy trao nhiệm vụ điều phối tạm thời phải công bố vai hợp lệ sớm nhất có thể.
+Trigger the next backup / major incident path. During any gap, track leads handle **immediate safety hazards within delegated bounds** without running out-of-bounds changes; whoever policy empowers to coordinate temporarily announces valid interim command promptly.
 
-## 11. Kích hoạt backup cho TL, trưởng nhánh và chuyên gia kỹ thuật
+## 11. Activating Backups for TL, Track Leads, and Technical Specialists
 
-Một TL dự phòng phải làm nhiều hơn việc “vào call”. Họ cần biết:
+A backup TL must do more than "hop on the call." They need:
 
-- **Tác động:** dịch vụ, vùng, luồng người dùng, metric và nguồn.
-- **Giả thuyết:** điều đã kiểm tra, điều bị bác và độ chắc chắn.
-- **Phương án:** rollback, feature flag, routing, failover, cô lập; rủi ro và điều kiện tiên quyết.
-- **Ranh giới:** hệ thống nào họ phụ trách, chỗ nào cần DBA/Security/Service Owner khác.
-- **Thời điểm:** checkpoint, deadline cho approval, lịch thử nghiệm và truyền thông liên quan.
-- **Công việc đang chạy:** thay đổi có thể làm metric nhiễu, operator đang giữ quyền điều khiển.
+- **Impact:** services, regions, user journeys, metrics, sources.
+- **Hypotheses:** what was checked, what was disproven, certainty.
+- **Options:** rollback, feature flag, routing, failover, isolation; risks and preconditions.
+- **Boundaries:** which systems they own vs. where DBA/Security/other Service Owners sit.
+- **Timings:** checkpoints, approval deadlines, test windows, related communications.
+- **In-flight work:** active changes that could skew metrics; who holds execution control.
 
-### Chuyển vai khi đang có nhiều nhánh
+### Rotating Tracks Mid-Investigation
 
-Giả sử App TL B mất kết nối, nhưng Database Lead và Platform Lead còn hoạt động. IC không tự coi hai người này thay được mọi chức năng App TL. Cần:
-1. Chọn App TL dự phòng đủ năng lực ứng dụng, hoặc tạm giao **người tích hợp kỹ thuật** giữ nhịp và gọi SME chuyên sâu.
-2. Công bố workstream owner mới và những nhánh phụ thuộc phải báo cho ai.
-3. Bàn giao quyết định pending, trace/version, blocker schema, giới hạn thao tác.
-4. Kiểm tra tình trạng kỹ thuật trong checkpoint đầu để tránh lặp phép thử hoặc bỏ một giả thuyết quan trọng.
+Suppose App TL B drops offline while Database Lead and Platform Lead remain active. The IC must not assume those two replace every App TL duty. Instead:
+1. Summon backup App TL fluent in the app, or temporarily task **technical integrator** to hold cadence while pulling app SMEs.
+2. Announce new workstream owner and tell dependent tracks whom to report to.
+3. Hand off pending decisions, traces/versions, schema blockers, execution bounds.
+4. Check technical state at the first checkpoint to avoid repeating tests or dropping hypotheses.
 
-**Backup chuyên môn có giới hạn:** một kỹ sư Platform có thể giúp thu log ứng dụng read-only nếu đủ quyền, nhưng không mặc nhiên được phê duyệt thay đổi database hoặc kết luận tính đúng đắn giao dịch.
+**Domain backups have boundaries:** a Platform engineer may help pull read-only app logs if permitted, yet cannot automatically approve database edits or certify transaction correctness.
 
-## 12. Người thay cho Operator: quyền thực thi là kiểm soát riêng
+## 12. Replacing the Operator: Execution Rights Are a Separate Control
 
-Operator dự phòng phải có **quyền truy cập đúng tài nguyên, kỹ năng thực hiện change và khả năng ghi audit**. Việc IC/TL giao việc không tạo quyền production mới.
+A backup Operator must hold **access to exact target resources, change execution skill, and audit logging capability**. Assignments from IC/TL never mint production permissions.
 
-### Trước khi Operator dự phòng chạy thao tác
+### Before Backup Operator Touches Anything
 
-1. Xác nhận ai đang **giữ điều khiển hiện tại**; không để hai Operator cùng thay cùng tài nguyên thiếu phối hợp.
-2. Xác minh change ticket, approval, môi trường, region/cluster, phiên bản, target.
-3. Kiểm tra trạng thái bất đồng bộ: lệnh trước đã kết thúc chưa, có an toàn để retry không?
-4. Readback điều kiện dừng, guardrail, rollback/fallback và người quan sát telemetry.
-5. Kiểm tra tài khoản/role được cấp hợp lệ; không dùng credential của người vắng mặt.
-6. Ghi thời điểm nhận thao tác và từng bước thực hiện theo quy trình.
+1. Confirm who **currently holds control**; never let two Operators touch the same resource uncoordinated.
+2. Verify change ticket, approval, environment, region/cluster, version, target.
+3. Check asynchronous state: did prior command finish; is retry safe?
+4. Read back abort conditions, guardrails, rollback/fallback, telemetry watcher.
+5. Use valid personal/role access; never log in with the absent person's credentials.
+6. Record takeover timestamp and each execution step per procedure.
 
-### Khi người đang thực thi mất liên lạc
+### When the Active Operator Drops Offline
 
-Một change có thể vẫn chạy dù Operator mất mạng. **Không tự chạy lại chỉ vì terminal không phản hồi**. TL/Operator thay cần kiểm tra trạng thái thực tế từ công cụ triển khai, change log và telemetry, xác định tính idempotent, rồi mới quyết định bước tiếp trong quyền.
+A change may still be running after the Operator disconnects. **Never blindly rerun just because a terminal froze.** TL/replacement Operator inspect actual state from deployment tooling, change logs, and telemetry, check idempotency, then decide next in-authority steps.
 
-Đặc biệt với migration dữ liệu hoặc failover, **tự ngắt hoặc retry giữa chừng có thể làm mất tính nhất quán**. Áp dụng runbook và gọi đúng chuyên gia trước thao tác không thể đảo ngược.
+Especially for data migrations or failovers, **killing or retrying mid-flight can destroy consistency**. Follow runbooks and summon specialists before irreversible steps.
 
-## 13. Người phê duyệt dự phòng: không thay quyền bằng lời nói
+## 13. Backup Approvers: Never Replace Authority with Verbal Workarounds
 
-Đây là nhóm vai trò phải phân biệt rõ **primary không tham gia** với **approval vẫn chưa tồn tại**.
+Here teams must cleanly distinguish **primary absent** from **approval nonexistent**.
 
-### Quyền phê duyệt có thể gồm nhiều loại
+### Approval Types May Include Multiple Authorities
 
-- Emergency Change Approver: cho phép thay đổi production cụ thể.
-- Data Owner: đánh giá hoặc chấp nhận rủi ro dữ liệu theo quyền được giao.
-- Business/Risk Owner: chấp nhận đánh đổi kinh doanh hoặc tài chính.
-- Security Lead/Approver: cho phép hành động bảo mật nhạy cảm.
-- Privacy/Legal/Comms Approver: duyệt nội dung có nghĩa vụ pháp lý hoặc dữ liệu cá nhân.
+- Emergency Change Approver: authorizes specific production changes.
+- Data Owner: evaluates or accepts data risk per delegated power.
+- Business/Risk Owner: accepts commercial or financial trade-offs.
+- Security Lead/Approver: authorizes sensitive security actions.
+- Privacy/Legal/Comms Approver: signs off regulatory or personal-data notices.
 
-Một người có thể được tổ chức giao nhiều quyền, nhưng **không suy từ quyền duyệt thay đổi ứng dụng thành quyền chấp nhận mất dữ liệu hay công bố bảo mật**.
+One person may hold multiple delegations in an organization, yet **never infer authority to accept data loss or publish security claims from app change-approval authority**.
 
-### Khi approver chính không phản hồi
+### When Primary Approver Is Unresponsive
 
 ~~~text
 BLOCKER AP-02 | 02:21 ICT
-Hành động: failover database sang vùng B.
-Thiếu: phê duyệt rủi ro dữ liệu và emergency change theo policy.
-Đã gọi primary: 02:16 | Chưa có acceptance hợp lệ.
-Đã gọi secondary: 02:20 | Đang chờ phản hồi.
-Nguy cơ: replica lag chưa rõ, có thể thiếu giao dịch mới.
-Owner escalations: IC A + DBA Lead E.
-Phương án trong quyền: đang đánh giá read-only/cô lập ghi nếu runbook cho phép.
+Action: database failover to region B.
+Missing: data-risk approval and emergency change approval per policy.
+Paged primary: 02:16 | No valid acceptance yet.
+Paged secondary: 02:20 | Awaiting response.
+Risk: replica lag unclear; recent transactions could be missing.
+Escalation owners: IC A + DBA Lead E.
+In-authority options: evaluating read-only / write-isolation if runbook permits.
 Checkpoint: 02:25 ICT.
-Không xem “không phản đối” hoặc “đã nhắn” là APPROVED.
+Do NOT treat "no objection" or "pinged" as APPROVED.
 ~~~
 
-Nếu cả approver chính và dự phòng không sẵn sàng, hãy dùng **đường escalation chính thức**, hoặc hành động đã được pre-authorized trong runbook khi điều kiện thỏa. **Không dùng mức SEV cao, áp lực doanh thu hay lời chỉ đạo của IC để tự tạo ngoại lệ approval.**
+If both primary and secondary approvers are unavailable, use the **formal escalation path**, or a runbook-pre-authorized measure when conditions pass. **Never use high SEV, revenue pressure, or IC directives to invent approval exceptions.**
 
-### Phân tách nhiệm vụ
+### Separation of Duties
 
-Nếu policy yêu cầu người duyệt **khác** người thực thi, không chọn cùng một người làm “approver dự phòng” và “Operator thay thế” cho cùng hành động. Kiêm nhiệm có thể hợp lệ ở một số trường hợp được chính sách cho phép; nếu không, phải tìm approver độc lập.
+Where policy mandates the approver be **different** from the executor, never pick the same person as "backup approver" and "backup Operator" for the same change. Consolidation is valid only where policy explicitly permits; otherwise find an independent approver.
 
-## 14. Người thay cho Communications Lead và Support
+## 14. Backups for Communications Lead and Support
 
-Khi Comms vắng mặt, sự cố có thể vẫn được xử lý kỹ thuật nhưng stakeholder nhận thông tin trễ hoặc sai. Một Comms dự phòng cần biết **không chỉ viết thông báo**, mà còn quản lý cam kết đã công bố.
+When Comms is absent, engineering may keep debugging while stakeholders receive late or inaccurate updates. A backup Comms needs **more than writing ability**—they must manage outstanding communication commitments.
 
-### Bàn giao thông tin tối thiểu
+### Minimal Info Handoff
 
-| Nội dung | Phải chuyển |
+| Area | Must transfer |
 | --- | --- |
-| Kênh và nhóm nhận | Status page, Support, khách hàng doanh nghiệp, lãnh đạo; quyền công bố từng kênh. |
-| Bản gần nhất | Nội dung, thời điểm, người duyệt, nhóm đã nhận. |
-| Lịch hẹn | Bản cập nhật tiếp theo, múi giờ, kênh, owner. |
-| Dữ kiện đã xác minh | Tác động, phạm vi, biện pháp thực hiện, kết quả đo. |
-| Điều chưa xác minh | Root cause, ETA, dữ liệu giao dịch, nghi vấn bảo mật. |
-| Bản chờ duyệt | Ai có quyền duyệt, nội dung nào chưa được phép phát. |
-| FAQ và hỗ trợ | Hướng dẫn nào đã kiểm chứng, khi nào cần chuyển ticket cho Payments/Service Owner. |
+| Channels and audiences | Status page, Support, enterprise accounts, leadership; publish rights per channel. |
+| Latest notice | Text, timestamp, approver, recipients. |
+| Promised schedule | Next update time, timezone, channel, owner. |
+| Verified facts | Impact, scope, applied measures, observed metrics. |
+| Unverified items | Root cause, ETA, transaction state, security suspicions. |
+| Pending drafts | Who approves, which content remains unpublishable. |
+| FAQ and support | Verified guidance, when to escalate tickets to Payments/Service Owner. |
 
-Nếu chưa có Comms mới, IC hoặc người được phân quyền có thể sử dụng **mẫu cập nhật đã được ủy quyền** trong phạm vi phù hợp. Điều đó không trao quyền công bố rò rỉ dữ liệu, cam kết bồi thường hay ETA không có căn cứ.
+Before a new Comms takes over, the IC or delegated role may use **pre-authorized update templates** within approved bounds. That never grants authority to disclose breaches, promise compensation, or invent ETAs.
 
-### Mẫu thông báo không có người phụ trách cũ
+### Sample Internal Notice When Prior Owner Drops
 
 ~~~text
-INC-052 | 02:25 ICT | Cập nhật người phụ trách truyền thông nội bộ
-Comms G không thể tiếp tục vai kể từ 02:22.
-M đã xác nhận nhận Comms từ 02:25, dưới cơ chế phê duyệt hiện hành.
-Bản status page gần nhất: 02:15, trạng thái investigating.
-Bản tiếp theo cần phát: 02:30 ICT; nội dung chờ IC/TL xác minh.
-Điều chưa xác nhận: root cause, ETA khôi phục và giao dịch tồn.
-Nguồn dữ kiện: incident record [link], người duyệt nội dung [vai trò].
+INC-052 | 02:25 ICT | Internal communications owner update
+Comms G is unable to continue as of 02:22.
+M confirmed assuming Comms at 02:25 under active approval rules.
+Latest status page post: 02:15, status investigating.
+Next update due: 02:30 ICT; copy awaiting IC/TL fact check.
+Unconfirmed: root cause, recovery ETA, and legacy transaction backlog.
+Fact sources: incident record [link], copy approver [role].
 ~~~
 
-Thông báo nhân sự nội bộ thường không cần đưa ra khách hàng; người dùng cần tình trạng dịch vụ và mốc cập nhật đúng.
+Internal staffing switches rarely belong on customer status pages; users need service state and reliable update schedules.
 
-## 15. Khi thiếu Service Owner, Business Owner hoặc Payments Owner
+## 15. When Service Owner, Business Owner, or Payments Owner Is Missing
 
-Có thể dịch vụ đã hết lỗi 5xx, nhưng **chưa ai đủ quyền xác nhận giao dịch thực** hoặc chấp nhận rủi ro tồn đọng. Đây không chỉ là khoảng trống vận hành; nó có thể ngăn quyết định recovery/resolved.
+A service may stop throwing 5xx errors while **nobody qualified is present to confirm real transactions** or accept backlog risk. That is more than an administrative gap; it blocks recovery/resolved decisions.
 
-Các vai thay thế cần:
-1. Hiểu hành trình người dùng và tiêu chí nghiệp vụ của dịch vụ.
-2. Có quyền xem nguồn đối soát phù hợp mà không lộ dữ liệu nhạy cảm.
-3. Phân biệt trạng thái **giao dịch mới** với **giao dịch cũ chưa giải quyết**.
-4. Biết quy trình xử lý ticket, hoàn tiền, thông báo và chấp nhận rủi ro.
-5. Biết khi nào cần Data/Risk Owner có quyền cao hơn.
+Substitutes must:
+1. Understand user journeys and business criteria for the service.
+2. Hold authorized read access to reconciliation tools without exposing sensitive data.
+3. Separate **new transaction health** from **unresolved legacy transactions**.
+4. Know ticket handling, refund, notice, and risk-acceptance workflows.
+5. Know when higher-authorized Data/Risk Owners are required.
 
-Nếu người thay chỉ có thể **thu thập dữ kiện** nhưng không được chấp nhận đánh đổi tài chính, hãy ghi phạm vi nhận vai rõ. Không suy rằng người biết dùng dashboard được quyền cam kết “mọi khoản tiền đã an toàn”.
+If a substitute can only **collect facts** without financial trade-off authority, document that scope explicitly. Never assume someone able to read a dashboard holds authority to declare "all funds are safe."
 
-## 16. Phụ thuộc bên ngoài: nhà cung cấp và đội khác vùng giờ
+## 16. External Dependencies: Vendors and Cross-Timezone Teams
 
-Một dịch vụ có thể phụ thuộc payment gateway, cloud provider, identity provider hoặc dịch vụ mạng bên thứ ba. Nhân viên nội bộ thay thế đúng vai vẫn không giúp được nếu không biết **đường liên lạc và quyền hỗ trợ của vendor**.
+Services rely on payment gateways, cloud providers, identity providers, or third-party networks. Internal backups still stall if nobody knows **vendor contact and support entitlement paths**.
 
-### Thông tin phải chuẩn bị
+### Information to Prepare
 
-- Kênh hỗ trợ, phương thức tạo ticket, cấp độ ưu tiên và yêu cầu cung cấp bằng chứng.
-- Người liên hệ primary/backup nội bộ chịu trách nhiệm giữ liên lạc với vendor.
-- Quy tắc phân quyền khi chia sẻ log và dữ liệu khách hàng.
-- Số tham chiếu ticket, thời điểm mở, người phản hồi, cập nhật tiếp.
-- Phương án giảm tác động nội bộ nếu vendor không thể khôi phục ngay.
-- Giờ trực và múi giờ của các nhóm tham gia, các kỳ nghỉ tạo nguy cơ thiếu người.
+- Support portals, ticket submission steps, priority tiers, required diagnostic bundles.
+- Internal primary/backup liaisons owning vendor communication.
+- Data-sharing access rules for logs and customer records.
+- Ticket reference numbers, open times, responder names, next check-in.
+- Internal impact-reduction options if vendor cannot restore promptly.
+- Shift hours and timezones across teams, plus holiday coverage risks.
 
-**Vendor liaison không nhất thiết có quyền kỹ thuật hoặc quyền công bố.** Họ truyền thông và theo dõi cam kết. Nếu cần thay đổi production hoặc công bố thông tin hợp đồng, vẫn phải qua vai có thẩm quyền.
+**A vendor liaison does not automatically hold technical or disclosure authority.** They coordinate facts and track commitments. Production edits or contractual disclosures still pass through authorized roles.
 
-## 17. Mô hình “chế độ ứng cứu giới hạn” khi không có người đủ điều kiện
+## 17. "Bounded Response Mode" When No Qualified Person Is Available
 
-Có trường hợp cả primary, secondary và tertiary đều không thể tham gia, hoặc người có mặt **không đủ quyền** để làm biện pháp đề xuất. Đội phải lựa chọn giữa trì hoãn và hành động có kiểm soát, không phải giữa “làm liều” và “bỏ mặc”.
+Sometimes primary, secondary, and tertiary all fail to join, or present responders **lack authority** for proposed changes. The team chooses between pausing and controlled action—not between "reckless improvisation" and "doing nothing."
 
-### Những việc có thể cân nhắc trong quyền
+### Actions to Consider Within Authority
 
-- Thu thập metric, log và dấu hiệu ảnh hưởng bằng quyền read-only được cấp.
-- Kích hoạt cảnh báo, ticket, escalation, kênh incident, người dự phòng liên nhóm.
-- Áp dụng **runbook giảm thiểu đã được phê duyệt trước** nếu người hiện có đáp ứng đầy đủ điều kiện.
-- Tạm dừng **những thay đổi mới chưa được phép**, giữ ổn định hệ thống để tránh nhiễu điều tra.
-- Gửi thông báo tình trạng đã xác minh bằng kênh và nội dung được ủy quyền.
-- Ghi rõ blocker, tác động tăng/giảm, người cần tham gia và checkpoint.
+- Collect metrics, logs, and impact signals using granted read-only access.
+- Trigger alerts, tickets, escalations, incident channels, and cross-team backups.
+- Execute **pre-approved mitigation runbooks** only if present responders satisfy every condition.
+- Freeze **unapproved new changes**, stabilizing the system to avoid investigation noise.
+- Publish verified status via authorized channels and pre-approved templates.
+- Log blockers, rising/falling impact, required roles, and next checkpoint.
 
-### Những việc không được tự hợp thức hóa
+### Actions Never to Self-Authorize
 
-- Tự cấp quyền admin hoặc mượn credential của người vắng mặt.
-- Tự phê duyệt thay người có quyền độc lập khi policy cấm.
-- Xóa/replay giao dịch, failover dữ liệu hoặc migration ngoài runbook vì “không còn ai khác”.
-- Khẳng định hệ thống đã recovered chỉ vì không có chuyên gia kiểm chứng.
-- Công bố kết luận bảo mật hoặc thông tin khách hàng chưa được duyệt.
+- Granting yourself admin rights or borrowing an absent colleague's credentials.
+- Self-approving in place of an independent authority when policy forbids it.
+- Purging/replaying transactions, failing over data, or running unapproved migrations because "nobody else is here."
+- Declaring recovered simply because no specialist is available to verify.
+- Publishing unapproved security conclusions or customer data.
 
-### Một bản trạng thái trung thực
+### An Honest Status Message
 
-> “Biện pháp đề xuất đang chờ đánh giá từ DBA có thẩm quyền. Trong thời gian chờ, đội đang theo dõi tác động, duy trì các bước giảm rủi ro đã được phép và chuyển cấp theo quy trình. Chúng tôi chưa xác nhận thời gian khôi phục.”
+> "The proposed measure is awaiting review from an authorized DBA. Meanwhile, the team is monitoring impact, maintaining authorized risk-mitigation steps, and escalating per policy. We have not confirmed a recovery time yet."
 
-Thông điệp này phản ánh thực tế mà không đổ lỗi cho cá nhân vắng mặt.
+This reflects reality without blaming absent individuals.
 
-## 18. Tránh một người dự phòng trở thành điểm nghẽn mới
+## 18. Preventing One Backup from Becoming a New Bottleneck
 
-Một số tổ chức có danh sách backup nhưng mọi vai đều trỏ tới một chuyên gia “giải cứu”. Khi nhiều incident xảy ra cùng lúc, chính người này trở thành **single point of failure**.
+Some organizations maintain backup lists where every row points to one "hero" specialist. During concurrent incidents, that person becomes a **single point of failure**.
 
-### Biện pháp giảm nguy cơ
+### Risk-Reduction Measures
 
-- Lập ma trận backup theo **năng lực và tải**, không chỉ theo mức độ nổi tiếng của chuyên gia.
-- Tránh primary và secondary cùng thuộc một tuyến có nguy cơ vắng đồng thời; cân nhắc vùng giờ và lịch nghỉ.
-- Có **đường tertiary đủ quyền** cho quyết định rủi ro lớn.
-- Đặt giới hạn WIP khi một người bị gọi nhiều incident, dùng IC để xếp ưu tiên liên sự cố.
-- Cross-train trên runbook và mô phỏng tình huống, thay vì để kiến thức ở một người.
-- Theo dõi backup có thực sự được gọi và nhận vai được không; cập nhật roster khi chuyển nhóm.
-- Có người dự phòng cho **người đang giữ Comms và Scribe** nếu sự cố kéo dài nhiều giờ.
+- Build backup matrices by **capability and load**, not just a specialist's reputation.
+- Avoid putting primary and secondary in cohorts likely absent together; weigh timezones and leave calendars.
+- Maintain **authorized tertiary paths** for high-risk decisions.
+- Cap WIP when someone is paged across multiple incidents; use IC to arbitrate cross-incident priorities.
+- Cross-train on runbooks and tabletops rather than trapping knowledge in one head.
+- Track whether backups actually accept and perform; update rosters on team moves.
+- Provide backups for **Comms and Scribe** during multi-hour incidents.
 
-Nếu một người được gọi cho hai SEV cùng lúc, họ phải báo khả năng thực tế; IC/Major Incident Lead hoặc người điều phối có quyền phân bổ nguồn lực tìm đường thay thế, không xem hai lượt “đã ack” là hai cam kết hoàn thành đồng thời.
+If one responder gets paged into two SEVs at once, they must state realistic capacity; IC/Major Incident Lead reallocates resources to alternates instead of treating two "acks" as two parallel guarantees.
 
-## 19. Tài liệu sống: role roster và activation log
+## 19. Living Documentation: Role Roster and Activation Log
 
-Một cơ chế tốt cần cả **bảng chuẩn bị trước** lẫn **nhật ký kích hoạt thực tế**. Bảng trước sự cố có thể ghi “secondary là D”; activation log phải ghi “D đã nhận IC từ lúc nào”.
+Effective redundancy needs both **pre-incident plans** and **actual activation records**. Rosters say "secondary is D"; activation logs record "D assumed IC at time T."
 
-### Ví dụ cấu hình roster — dữ liệu giả định
+### Example Roster Config — Hypothetical Data
 
 ~~~yaml
-# Ví dụ tài liệu vận hành; không chứa dữ liệu cá nhân hoặc credential.
+# Operational documentation example; contains no PII or credentials.
 service: "checkout-api"
 timezone: "Asia/Ho_Chi_Minh"
 roles:
@@ -476,294 +476,294 @@ ack_policy: "per-severity-and-role; no universal timeout"
 last_review: "2026-12-01"
 ~~~
 
-Đây là **mẫu mô tả logic**, không phải cấu hình chuẩn của một công cụ paging cụ thể. Giữ roster thực tế trong hệ thống có quyền và người chịu trách nhiệm cập nhật.
+This is a **logical descriptive template**, not a vendor-specific paging config. Store live rosters in access-controlled tooling with an update owner.
 
-### Mẫu nhật ký kích hoạt backup
+### Sample Backup Activation Log
 
 ~~~text
 INC-052 | ROLE ACTIVATION ACT-03
-Vai cần thay: Technical Lead checkout.
-Primary B: đang xử lý incident khác, không thể nhận; ghi lúc 02:16 ICT.
-Secondary H: được page lúc 02:17, ack 02:18, chấp nhận vai 02:19.
-Điều kiện: H đủ kiến thức checkout; quyền xem telemetry hợp lệ.
-Giới hạn: H chưa được cấp quyền deploy production; Operator vẫn là C.
-Brief: IC A nêu tác động, blocker schema, hai phương án đang đánh giá.
-Readback H: nhận TL checkout; kiểm tra feature flag và version,
-           checkpoint 02:25; chưa yêu cầu thực thi change.
-Kích hoạt: A công bố H nhận TL từ 02:20 ICT.
-Timeline/role roster: đã cập nhật; nhánh App và DB đã được thông báo.
-Người theo dõi checkpoint đầu: Scribe F.
+Role needing backup: Checkout Technical Lead.
+Primary B: engaged in another incident, unavailable; logged 02:16 ICT.
+Secondary H: paged 02:17, acked 02:18, accepted role 02:19.
+Conditions: H knows checkout architecture; telemetry read access valid.
+Limits: H lacks production deploy rights; Operator remains C.
+Brief: IC A summarized impact, schema blocker, two options under review.
+Readback H: assumes Checkout TL; inspecting flag and versions,
+            checkpoint 02:25; not requesting change execution yet.
+Activation: A announced H assumes TL effective 02:20 ICT.
+Timeline/role roster: updated; App and DB tracks notified.
+First-checkpoint watcher: Scribe F.
 ~~~
 
-**Chấp nhận vai** và **có quyền thực thi** được ghi riêng để tránh hiểu nhầm.
+**Role acceptance** and **execution permissions** are logged separately to avoid misunderstandings.
 
-## 20. Closed-loop: giao vai phải có xác nhận
+## 20. Closed-Loop: Role Assignment Requires Confirmation
 
-Một thông điệp kiểu “D xử lý giúp nhé” dễ bị bỏ sót. Dùng chuỗi bốn bước:
+A casual "D, please help with this" easily slips through cracks. Use a four-step loop:
 
-1. **Giao rõ:** “D, bạn nhận IC cho INC-052 từ 02:20 ICT theo policy?”
-2. **Người nhận nhắc lại:** “Tôi nhận IC từ 02:20; TL là H, Operator là C; checkpoint 02:25 và update status 02:30.”
-3. **Người có quyền xác nhận:** “Đúng, D là IC. Kênh command và roster được cập nhật.”
-4. **Báo tình trạng sau nhận:** “Checkpoint đầu hoàn tất; blocker approval AP-02 đã được chuyển cấp.”
+1. **Assign explicitly:** "D, do you accept IC for INC-052 starting 02:20 ICT per policy?"
+2. **Recipient reads back:** "I assume IC at 02:20; TL is H, Operator is C; checkpoint 02:25 and status update 02:30."
+3. **Authorized role confirms:** "Confirmed, D is IC. Command channel and roster updated."
+4. **Post-takeover check-in:** "First checkpoint complete; approval blocker AP-02 escalated."
 
-### Với chuyên gia dự phòng
+### With a Backup Specialist
 
 ~~~text
-IC: H, bạn có nhận vai TL checkout đến hết checkpoint 02:30 không?
-H: Tôi nhận vai TL, có quyền đọc dashboard/trace, chưa có quyền deploy.
-IC: Đã rõ. C vẫn là Operator; đừng triển khai nếu chưa có approval.
-H: Tôi sẽ trả đánh giá rollback/flag và rủi ro dữ liệu lúc 02:25.
-Scribe: Đã cập nhật role roster, phạm vi H và checkpoint.
+IC: H, do you accept Checkout TL through the 02:30 checkpoint?
+H: I assume TL; I have dashboard/trace read access, no deploy rights.
+IC: Understood. C remains Operator; hold deployment until approval arrives.
+H: I will deliver rollback/flag assessment and data risk by 02:25.
+Scribe: Updated role roster, H's scope, and checkpoint.
 ~~~
 
-Một người “ack trang pager” mà không nói **có thể nhận vai** phải được đánh dấu là *acknowledged, acceptance pending* cho đến khi rõ.
+Someone who "acked the pager" without confirming **ability to assume the role** must be tracked as *acknowledged, acceptance pending* until explicit.
 
-## 21. Tình huống xuyên suốt: checkout lỗi và các người phụ trách vắng mặt
+## 21. End-to-End Scenario: Checkout Errors and Absent Owners
 
-*Tình huống giả định để diễn tập. Mốc giờ, SEV, kiến trúc và quyền chỉ minh họa, không phải chuẩn chung.*
+*Hypothetical drill scenario. Times, SEV, architecture, and authorities are illustrative, not universal standards.*
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Hệ thống thương mại điện tử có checkout-api, database đơn hàng, queue sự kiện và payment provider. Lúc **02:05 ICT**, lỗi 5xx checkout vùng A tăng từ **0,2% lên 22%**, p95 latency tăng từ 400 ms lên 3,8 giây. Support nhận phản ánh “thanh toán đã trừ nhưng chưa có đơn”. Một release mới r42 vừa triển khai, nhưng chưa đủ dữ kiện kết luận nguyên nhân.
+An e-commerce system runs `checkout-api`, orders DB, event queue, and payment provider. At **02:05 ICT**, region A checkout 5xx spikes from **0.2% to 22%**, p95 latency rises from 400 ms to 3.8s. Support gets "payment deducted, no order" reports. Release r42 deployed recently, unproven as cause.
 
-A được xác định là IC. B là TL checkout primary, H là secondary. C là Operator vùng A; J là secondary. DBA chính E và DBA dự phòng K. Emergency Change Approver chính F, dự phòng L. G giữ Comms, M có thể thay.
+A is IC. B is primary Checkout TL; H is secondary. C is region A Operator; J is secondary. Primary DBA E and backup DBA K. Primary Emergency Change Approver F; backup L. G owns Comms; M is backup.
 
-### 21.2. Diễn biến nhiều thiếu hụt đồng thời
+### 21.2. Cascading Absences Progression
 
-| Giờ ICT | Sự kiện | Hành động điều phối / kiểm soát |
+| Time ICT | Event | Coordination / control action |
 | --- | --- | --- |
-| **02:08** | IC A tuyên bố SEV-2 tạm thời theo policy. | Công bố một IC, mục tiêu giảm lỗi mà bảo toàn giao dịch, mở record. |
-| **02:11** | TL chính B báo đang ứng cứu incident khác. | A page TL dự phòng H; ghi B không thể nhận vai, không coi B vẫn là owner. |
-| **02:14** | H ack và nhận TL; có quyền đọc trace nhưng không deploy. | A công bố H/TL, C vẫn là Operator; H readback và đặt checkpoint 02:20. |
-| **02:16** | H phát hiện rollback r42 chưa rõ tương thích dữ liệu. | Ghi blocker kỹ thuật, gọi DBA E, không ép rollback. |
-| **02:18** | DBA E không phản hồi theo ngưỡng của tình huống. | Gọi K/DBA dự phòng và ghi đường escalation; chưa kết luận DB an toàn. |
-| **02:21** | K nhận nhiệm vụ, cung cấp trạng thái migration. | K đánh giá schema, H tổng hợp; A chọn ưu tiên kiểm tra flag. |
-| **02:23** | C/Operator mất kết nối trước thao tác. | Không để H tự chạy vì chưa có quyền; gọi J/Operator dự phòng. |
-| **02:25** | J nhận vai, xác minh quyền vùng A và preflight. | Ghi rõ J kiểm soát thay đổi; chưa có approval nên chưa thực hiện. |
-| **02:27** | Approver F không phản hồi; L là approver dự phòng hợp lệ. | A kích hoạt L theo policy, gửi decision brief có scope, rủi ro và guardrail. |
-| **02:30** | L phê duyệt tắt flag F chỉ vùng A. | L không đồng thời là Operator; J readback đúng target và điều kiện dừng. |
-| **02:32** | J thực thi flag; G/Comms cập nhật đang giảm thiểu. | Có audit, không khẳng định đã recovered chỉ từ lệnh. |
-| **02:38** | 5xx giảm còn 0,9% nhưng queue lag vẫn cao. | H cùng K và Payments kiểm chứng dữ liệu; A giữ trạng thái monitoring có điều kiện. |
-| **02:43** | G báo không thể tiếp tục Comms. | M được kích hoạt, nhận lịch status page, thông điệp đã duyệt và FAQ. |
-| **02:50** | Ticket giao dịch tồn được giao Payments Owner và Support. | A chỉ xem xét resolved khi tiêu chí kỹ thuật/nghiệp vụ và policy được đáp ứng. |
+| **02:08** | IC A declares provisional SEV-2 per policy. | Announces single IC, goal to cut errors while protecting transactions, opens record. |
+| **02:11** | Primary TL B reports fighting another incident. | A pages backup TL H; marks B unavailable rather than leaving B as owner. |
+| **02:14** | H acks and accepts TL; holds trace access, not deploy. | A announces H/TL, C stays Operator; H reads back and sets 02:20 checkpoint. |
+| **02:16** | H spots r42 rollback data compatibility unclear. | Logs technical blocker, pages DBA E; refuses to force rollback. |
+| **02:18** | DBA E misses scenario response threshold. | Pages backup DBA K and logs escalation; avoids concluding DB is safe. |
+| **02:21** | K accepts duty, supplies migration state. | K checks schema, H synthesizes; A prioritizes evaluating feature flag. |
+| **02:23** | C/Operator drops offline pre-change. | Prohibits H from running without rights; pages backup Operator J. |
+| **02:25** | J accepts role, checks region A rights and preflight. | Logs J controls change; holds execution lacking approval. |
+| **02:27** | Primary Approver F unresponsive; L is valid backup. | A activates L per policy, sends decision brief with scope, risks, guardrails. |
+| **02:30** | L approves disabling flag F strictly in region A. | L is not also Operator; J reads back target and abort criteria. |
+| **02:32** | J toggles flag; G/Comms updates mitigating status. | Audited; avoids claiming recovered from command alone. |
+| **02:38** | 5xx drops to 0.9% while queue lag stays elevated. | H, K, and Payments verify data; A holds conditional monitoring status. |
+| **02:43** | G reports unable to continue Comms. | M activates, receives status page schedule, approved copy, FAQ. |
+| **02:50** | Backlogged transaction tickets routed to Payments Owner and Support. | A considers resolved only once tech/business and policy criteria pass. |
 
-### 21.3. Vì sao mô hình có hiệu lực?
+### 21.3. Why Did This Model Hold?
 
-- Vai nào thiếu đều có **owner thay thế và mốc nhận**, không để công việc “nằm giữa B và H”.
-- H/TL có quyền đánh giá nhưng **không được biến thành Operator** chỉ vì C mất mạng.
-- Approval từ L **đúng phạm vi**, không phải do F im lặng.
-- K/DBA quyết định đánh giá tương thích chuyên môn; IC vẫn điều phối ưu tiên và mốc.
-- M/Comms nhận cả lịch cập nhật, không chỉ tài khoản để đăng bài.
-- Phục hồi được chứng minh bằng **trạng thái giao dịch**, không chỉ 5xx.
+- Every gap got a **replacement owner and takeover timestamp**, avoiding tasks falling "between B and H."
+- H/TL evaluated solutions yet **never turned into Operator** just because C dropped offline.
+- Approval from L was **explicitly scoped**, never inferred from F's silence.
+- K/DBA decided compatibility domain checks while IC held priority and deadlines.
+- M/Comms inherited update commitments, not merely login credentials.
+- Recovery rested on **live transaction state**, not 5xx alone.
 
-### 21.4. Nếu cả H và J đều không có mặt
+### 21.4. If Both H and J Were Also Unavailable
 
-A kích hoạt tertiary và major incident escalation theo policy, ghi rõ các việc bị chặn. Nhóm tiếp tục giám sát, phối hợp Support/Payments và dùng biện pháp an toàn đã được cho phép nếu có; **không tự mượn credential hoặc chạy rollback không đủ người có quyền**. Đây là tình huống phải cải tiến roster sau sự cố.
+A triggers tertiary and major incident escalation per policy, logging blocked items. Team keeps monitoring, aligns Support/Payments, and applies pre-authorized safe measures if any—**never borrowing credentials or running unauthorized rollbacks**. Roster gaps become mandatory post-incident fixes.
 
-## 22. Tình huống 2: IC chính mất liên lạc giữa lúc thay đổi đang chạy
+## 22. Scenario 2: Primary IC Drops Mid-Change
 
-Lúc 14:20 ICT, IC A mất kết nối; D là IC dự phòng. Operator C đang chạy rollout có kiểm soát, kết quả chưa hoàn tất. Comms E đã hứa bản cập nhật lúc 14:30.
+At 14:20 ICT, IC A disconnects; D is backup IC. Operator C is executing a controlled rollout still in progress. Comms E promised a 14:30 update.
 
-### Các bước nên thực hiện
+### Steps to Execute
 
-1. Theo succession policy, xác minh A không phản hồi qua kênh cần thiết và kích hoạt D.
-2. TL và Operator báo **thao tác đang chạy, target, approval, guardrail, trạng thái bất đồng bộ**, không làm thay đổi chỉ huy đồng nghĩa chuyển quyền terminal.
-3. E chuyển mốc cập nhật 14:30 vào packet; Scribe cung cấp timeline và quyết định chưa xong.
-4. D readback ưu tiên, rủi ro, người sở hữu change và thời gian checkpoint.
-5. D công bố nhận vai IC từ **14:24 ICT** theo quy trình, không chờ A xác nhận khi A không thể liên lạc.
-6. C tiếp tục hoặc dừng theo runbook kỹ thuật được phép, không retry chỉ vì D mới đến.
-7. Khi A trở lại, D vẫn là IC tới khi có handoff mới.
+1. Per succession policy, verify A is unreachable across required channels and activate D.
+2. TL and Operator report **in-flight action, target, approval, guardrails, async state**, without treating command transfer as terminal takeover.
+3. E carries 14:30 update deadline into packet; Scribe supplies timeline and open decisions.
+4. D reads back priorities, risks, change owner, checkpoint time.
+5. D announces assuming IC effective **14:24 ICT** per procedure, without waiting on unreachable A.
+6. C continues or stops per authorized technical runbook; never retries just because D arrived.
+7. When A reconnects, D remains IC until a fresh handoff occurs.
 
-**Điểm học:** backup IC giải quyết **trống quyền điều phối**, không tự thay trách nhiệm chuyên môn hoặc quyền kiểm soát thay đổi. Bài chi tiết về handoff có kế hoạch được áp dụng bổ sung khi có IC cũ tham gia chuyển giao.
+**Key takeaway:** backup IC resolves **the coordination gap** without replacing domain judgment or change controls. Planned-handoff guidance applies when outgoing IC participates.
 
-## 23. Tình huống 3: cần phê duyệt dữ liệu, nhưng chỉ còn một kỹ sư đủ quyền production
+## 23. Scenario 3: Data Approval Needed While Only One Production-Authorized Engineer Remains
 
-Một queue thanh toán tích tụ; TL đề xuất replay message. Operator C có quyền chạy script. Data Owner chính đang nghỉ, approver dự phòng chưa đáp ứng. Một quản lý sản phẩm yêu cầu làm ngay để giảm khiếu nại.
+A payment queue backs up; TL proposes message replay. Operator C holds script rights. Primary Data Owner is on leave; backup approver hasn't answered. A product manager demands immediate execution to curb complaints.
 
-Điều phải làm:
+Required actions:
 
-- Cùng Payments/Data SME kiểm tra idempotency, trạng thái giao dịch, nguy cơ ghi trùng và đường đối soát.
-- Dùng read-only/dry-run **chỉ nếu runbook và quyền cho phép**; chưa replay production.
-- Gọi Data Owner/approver dự phòng rồi tertiary theo chính sách; ghi blocker và mốc.
-- Phân biệt quản lý sản phẩm đồng ý về **mục tiêu kinh doanh** với phê duyệt **thay đổi dữ liệu**.
-- Không để Operator tự làm approver độc lập nếu policy yêu cầu tách vai.
-- Sau thao tác được phép, xác minh số đơn, giao dịch trùng, queue lag, trạng thái payment và ticket khách.
+- With Payments/Data SME, inspect idempotency, transaction states, duplicate risks, reconciliation path.
+- Run read-only checks or dry-runs **only if runbook and permissions allow**; hold production replay.
+- Page backup Data Owner/approver then tertiary per policy; log blocker and deadline.
+- Separate product manager agreeing on **business goal** from **data-change approval**.
+- Never let Operator double as independent approver if policy mandates separation.
+- Post-authorized execution, verify order counts, duplicates, queue lag, payment states, customer tickets.
 
-Nếu không có người có quyền chấp nhận rủi ro, tiếp tục giảm thiểu trong **phạm vi được phép** và chuyển cấp, không tự tạo approval vì “đội đang thiếu người”.
+Without an authorized risk acceptor, continue mitigating **within existing bounds** and escalate instead of inventing approval because "the team is short-staffed."
 
-## 24. Chỉ số đánh giá sức khỏe cơ chế dự phòng
+## 24. Metrics for Backup Mechanism Health
 
-Đo lường giúp phát hiện “backup trên giấy”, nhưng không nên tạo động cơ để mọi người ack ngay cả khi không thể thực hiện.
+Measurement spots "paper backups," though should never incentivize acking when unable to perform.
 
-| Chỉ số hoặc kiểm tra | Ý nghĩa | Lưu ý |
+| Metric or audit | Meaning | Caution |
 | --- | --- | --- |
-| **Coverage theo vai và ca** | Có primary/secondary và đường tertiary cho chức năng trọng yếu không? | Kiểm tra cả năng lực và quyền, không chỉ tên. |
-| **Thời gian ack và accept** | Mất bao lâu để có người thật sự nhận nhiệm vụ? | Ack đơn thuần chưa là availability. |
-| **Tỷ lệ kích hoạt thành công** | Backup được gọi có nhận và xử lý được không? | Đọc kèm độ khó, nguyên nhân thất bại. |
-| **Thời gian vai trống** | Incident thiếu IC/TL/Operator/Comms trong bao lâu? | Cần định nghĩa rõ “trống vai”. |
-| **Lỗ hổng approval** | Có change nào bị chặn vì không có approver hợp lệ? | Không sửa bằng cách bỏ policy. |
-| **Kiểm thử quyền truy cập** | Backup có đủ telemetry và quyền theo scope không? | Dùng diễn tập an toàn, không chạy production bừa. |
-| **Độ rõ handoff/activation log** | Có biết ai nhận vai ở mốc nào và giới hạn gì? | Đánh giá khả năng ca sau dựng lại quyết định. |
-| **Trễ thông báo sau thay người** | Cam kết Comms có bị mất khi chuyển vai? | Không đánh đồng giờ thông báo với ETA. |
-| **Phân bố tải dự phòng** | Có một người bị gọi cho nhiều vai/incident? | Cần đào tạo chéo và roster thay thế thực chất. |
+| **Coverage by role and shift** | Primary/secondary and tertiary path exist for critical roles? | Audit competence and access, not names alone. |
+| **Time to ack and accept** | How long until someone genuinely assumes the duty? | Ack alone is not availability. |
+| **Activation success rate** | Can paged backups actually take and execute? | Read alongside difficulty and failure causes. |
+| **Role-vacancy duration** | How long did incidents lack IC/TL/Operator/Comms? | Define "vacant" explicitly. |
+| **Approval gaps** | Were changes blocked lacking valid approvers? | Never fix by waiving policy. |
+| **Access readiness tests** | Do backups hold scoped telemetry and operational rights? | Use safe drills, never reckless production tests. |
+| **Handoff / activation clarity** | Can we tell who took which role at what time and bounds? | Test whether next shift can reconstruct decisions. |
+| **Post-swap update lag** | Were Comms commitments dropped during substitutions? | Never equate update times with ETAs. |
+| **Backup load distribution** | Is one person paged for multiple roles/incidents? | Requires cross-training and genuinely independent rosters. |
 
-Các ngưỡng phù hợp tùy loại vai và SEV. Mục tiêu đo là **tìm lỗ hổng năng lực tổ chức**, không phạt người phải báo mình không thể nhận việc.
+Suitable thresholds vary by role and SEV. Measure to **expose organizational resilience gaps**, not punish responders for honestly declining when overloaded.
 
-## 25. Anti-pattern và biện pháp khắc phục
+## 25. Anti-Patterns and Remedies
 
-| Anti-pattern | Vì sao nguy hiểm | Biện pháp |
+| Anti-pattern | Why dangerous | Remedy |
 | --- | --- | --- |
-| Backup là tên một người đã rời nhóm. | Không ai thật sự nhận cảnh báo. | Đối soát roster với lịch trực và review định kỳ. |
-| Backup “có mặt trên chat” nhưng chưa nhận vai. | Owner vẫn mơ hồ. | Acceptance, readback, activation có mốc hiệu lực. |
-| Cùng một người là backup của mọi vai. | Điểm nghẽn con người khi nhiều sự cố đồng thời. | Phân tải, tertiary độc lập và đào tạo chéo. |
-| Chọn người không có quyền production làm Operator dự phòng. | Áp lực dùng credential trái phép. | Ma trận năng lực/quyền, cơ chế IAM và người thực thi được cấp quyền. |
-| Người có chuyên môn bị coi là approver. | Quyết định vượt ủy quyền. | Tách technical recommendation khỏi risk/change approval. |
-| Approver không phản hồi được coi là đồng ý. | Thay đổi không hợp lệ. | Gọi approver dự phòng, escalation, không bỏ guardrail. |
-| IC cũ quay lại và tự nắm chỉ huy. | Hai IC phát lệnh trái nhau. | Công bố một IC đương nhiệm, handoff có xác nhận. |
-| Không bàn giao change đang chạy. | Retry trùng, thao tác sai target. | Readback operator/target/trạng thái bất đồng bộ. |
-| Comms dự phòng chỉ nhận tài khoản đăng status. | Không biết bản đã gửi và lời hẹn mới. | Bàn giao communication obligations, fact/unknown/approval. |
-| Chỉ dựa vào dashboard 5xx để resolved. | Bỏ sót giao dịch và backlog. | Kiểm chứng kỹ thuật và nghiệp vụ với owner phù hợp. |
-| Không có đường khi tertiary cũng vắng. | Blocker vô hạn hoặc tự ý vượt quyền. | Kích hoạt major incident path, chế độ hành động giới hạn. |
-| Diễn tập chỉ gọi điện mà không kiểm tra quyền/runbook. | Backup trên giấy vẫn không thể ứng cứu. | Game day end-to-end và thử tài liệu, quyền trong môi trường an toàn. |
+| Backup listed is someone who left the team. | Alerts go completely unanswered. | Sync rosters with live shift schedules and audit regularly. |
+| Backup "in chat" without accepting role. | Ownership remains ambiguous. | Formal acceptance, readback, timestamped activation. |
+| Same person backs up every role. | Human bottleneck during simultaneous incidents. | Load-balance, independent tertiary paths, cross-training. |
+| Picking someone lacking production access as backup Operator. | Pressures sharing unauthorized credentials. | Capability/access matrix, IAM readiness, authorized executors. |
+| Treating domain SME as an approver. | Out-of-authority decisions. | Separate technical recommendation from risk/change approval. |
+| Treating unresponsive approver as consent. | Unauthorized production edits. | Page backup approver, escalate, preserve guardrails. |
+| Returning primary IC seizes command back. | Dual ICs issue conflicting orders. | Declare single active IC; require confirmed handoff. |
+| Omitting in-flight changes on swap. | Duplicate retries, wrong targets. | Read back operator/target/async status. |
+| Backup Comms only gets status-page login. | Misses sent notices and active promises. | Hand off communication obligations, facts/unknowns/approvals. |
+| Closing solely from green 5xx dashboard. | Drops stuck orders and backlogs. | Verify technical and business recovery with proper owners. |
+| No path when tertiary is also absent. | Endless stalls or rule-breaking. | Trigger major incident path and bounded response mode. |
+| Drills only test ringing phones, not access/runbooks. | Paper backups still fail under load. | End-to-end game days testing docs and rights safely. |
 
-## 26. Checklist triển khai chương trình backup vai trò
+## 26. Role-Backup Program Implementation Checklist
 
-### Trước incident — Service Owner và người quản lý vận hành
+### Pre-Incident — Service Owner and Operations Leads
 
-- [ ] Đã xác định các vai trọng yếu cần đường dự phòng theo rủi ro.
-- [ ] Mỗi vai có primary, secondary, tertiary/escalation rõ, không trỏ vòng.
-- [ ] Người dự phòng có năng lực, thẩm quyền và truy cập theo đúng phạm vi.
-- [ ] Tách yêu cầu approver độc lập khỏi Operator và TL khi policy bắt buộc.
-- [ ] Roster phản ánh nghỉ phép, vùng giờ, incident đồng thời, liên hệ và lịch trực.
-- [ ] Có runbook, dashboard, incident record, mẫu change và communication.
-- [ ] Có chính sách ack/accept/escalation theo mức sự cố và vai trò.
-- [ ] Đã kiểm thử paging, quyền, khả năng readback và ghi nhận lỗ hổng.
+- [ ] Identified critical roles needing backup paths by risk.
+- [ ] Every role has clear primary, secondary, tertiary/escalation with zero loops.
+- [ ] Backups hold required competence, authority, and scoped access.
+- [ ] Independent approver requirement kept separate from Operator/TL where policy mandates.
+- [ ] Rosters reflect PTO, timezones, concurrent incidents, contacts, and schedules.
+- [ ] Runbooks, dashboards, incident records, change and comms templates exist.
+- [ ] Ack/accept/escalation policies tailored by severity and role.
+- [ ] Tested paging, access, readback readiness, and logged gaps.
 
-### Khi phát hiện người chính không thể tham gia — IC / Task Tracker
+### When Primary Is Unavailable — IC / Task Tracker
 
-- [ ] Tôi đã ghi vai bị trống, ảnh hưởng, thời điểm và owner theo dõi.
-- [ ] Tôi đã gọi secondary và biết trạng thái **page/ack/accept/activate**.
-- [ ] Nếu không phản hồi, tôi đã escalates theo ngưỡng và tìm tertiary.
-- [ ] Tôi xác nhận người thay có năng lực/quyền, không gán chức danh thay quyền.
-- [ ] Tôi bàn giao bối cảnh, quyết định, change-in-flight và lịch thông báo.
-- [ ] Người nhận đã readback và một thông báo chuyển vai có timestamp được phát.
-- [ ] Người chính nếu trở lại không tự lấy lại vai đang do người khác giữ.
-- [ ] Không có hành động nguy hiểm được thực hiện ngoài approval/runbook.
+- [ ] Logged vacant role, impact, timestamp, and tracking owner.
+- [ ] Paged secondary and tracked **page/ack/accept/activate** states separately.
+- [ ] On non-response, escalated per thresholds toward tertiary.
+- [ ] Confirmed replacement's competence/access rather than assuming from titles.
+- [ ] Handed off context, decisions, changes in flight, comms schedule.
+- [ ] Recipient read back and timestamped role-transfer notice published.
+- [ ] Returning primary does not seize back an active role unilaterally.
+- [ ] Zero risky changes run outside approvals/runbooks.
 
-### Sau khi kích hoạt — Người thay thế
+### Post-Activation — Replacement Responder
 
-- [ ] Tôi biết mục tiêu, tác động, metric và điều chưa được chứng minh.
-- [ ] Tôi biết vai nào mình nhận, phạm vi nào không thuộc quyền mình.
-- [ ] Tôi đã nhận các việc, blocker, checkpoint và người cần liên hệ.
-- [ ] Tôi biết ai là IC, TL, Operator, Comms và approver đương nhiệm.
-- [ ] Tôi hiểu thay đổi đang chạy, các thao tác không an toàn để retry và guardrail.
-- [ ] Tôi đã báo kết quả checkpoint đầu và ghi các khoảng trống quyền/năng lực.
-- [ ] Tôi xác nhận điều kiện phục hồi bằng nguồn kỹ thuật/nghiệp vụ phù hợp.
+- [ ] I know objectives, impact, metrics, and unproven claims.
+- [ ] I know which role I hold and what lies outside my authority.
+- [ ] I accepted tasks, blockers, checkpoints, and contacts.
+- [ ] I know current IC, TL, Operator, Comms, and approvers.
+- [ ] I understand in-flight changes, unsafe retries, and guardrails.
+- [ ] I reported first checkpoint outcome and logged capability/access gaps.
+- [ ] I verify recovery using proper technical/business sources.
 
-### Sau incident — Postmortem / Runbook Owner
+### Post-Incident — Postmortem / Runbook Owner
 
-- [ ] Mọi vai trống hoặc paging thất bại có mốc, tác động và nguồn ghi.
-- [ ] Phân tích nguyên nhân hệ thống, không đổ lỗi cá nhân không thể phản hồi.
-- [ ] Roster, đường dự phòng, hướng dẫn, cấp quyền và diễn tập được cập nhật.
-- [ ] Mỗi action có owner, hạn, điều kiện hoàn tất và phép kiểm thử lại.
+- [ ] All vacant roles or paging misses logged with timestamps, impact, sources.
+- [ ] Analyzed systemic causes without blaming unreachable individuals.
+- [ ] Updated rosters, backup paths, guides, access, and drills.
+- [ ] Every action carries owner, deadline, completion criteria, and re-test.
 
-## 27. Bài tập ứng dụng và diễn tập
+## 27. Exercises and Drills
 
-### Bài tập A — Chọn backup đúng chức năng
+### Exercise A — Picking Functionally Accurate Backups
 
-Đội có A là IC, B là TL ứng dụng, C là Operator, D là DBA và E là Business Owner. B mất liên lạc. Người duy nhất sẵn sàng ngay là C, hiểu thao tác deploy nhưng chưa từng thiết kế phương án rollback; H là TL dự phòng có thể phản hồi qua pager.
+Team has A (IC), B (App TL), C (Operator), D (DBA), E (Business Owner). B drops offline. Only C is immediately on call—skilled in deployment yet never designed rollbacks; H is backup TL reachable by pager.
 
-**Yêu cầu:** Có nên công bố C là TL? Viết trình tự điều phối thay người với mốc và phạm vi.
+**Task:** Should C be declared TL? Draft the substitution coordination flow with timestamps and scope.
 
-*Gợi ý:* C có thể giữ Operator, hỗ trợ thu dữ kiện được phép nhưng không tự nhận toàn bộ TL. Gọi H theo roster, xác nhận năng lực và quyền, giao vai rõ, readback và cập nhật IC. Nếu H chưa phản hồi, dùng tertiary và ghi blocker; không ép C đưa quyết định ngoài năng lực.
+*Hint:* C keeps Operator and gathers authorized facts without assuming full TL. Page H per roster, verify competence and rights, assign role clearly, read back, and update IC. While H is pending, trigger tertiary and log blocker; never force C into decisions beyond competence.
 
-### Bài tập B — Phân biệt ack và acceptance
+### Exercise B — Separating Ack from Acceptance
 
-System báo “pager delivered 02:10, ack 02:12”. IC công bố secondary đã nhận vai. Đến 02:18, secondary nói đang tham gia một SEV-1 khác nên không thể tiếp tục. Quy trình thiếu bước nào?
+Tool logs "pager delivered 02:10, ack 02:12." IC announces secondary took the role. At 02:18, secondary reveals they are fighting another SEV-1 and cannot assist. What step was skipped?
 
-*Gợi ý:* Thiếu **xác nhận khả dụng và chấp nhận vai**, phạm vi và checkpoint. IC phải ghi secondary không thể nhận, kích hoạt tertiary, công bố owner mới và xem lại cải tiến roster.
+*Hint:* Skipped **confirming availability and role acceptance**, scope, and checkpoint. IC must mark secondary unavailable, activate tertiary, announce new owner, and flag roster improvements.
 
-### Bài tập C — Không có change approver
+### Exercise C — Missing Change Approver
 
-Một thay đổi liên quan failover có nguy cơ mất dữ liệu. DBA đã đánh giá kỹ thuật; Change Approver chính và secondary chưa phản hồi. IC là người có cấp bậc cao nhất trong cầu thoại. Có thể cho Operator chạy không?
+A failover carries data-loss risk. DBA completed technical review; primary and secondary Change Approvers haven't replied. IC is the highest-ranking person on the bridge. May IC instruct Operator to run it?
 
-*Gợi ý:* Không tự suy rằng có quyền duyệt. Kiểm tra pre-approved runbook và điều kiện; nếu cần approval thì ghi PENDING, escalates đúng người, chọn biện pháp trong quyền và cập nhật stakeholder. Nếu yêu cầu Data Owner chấp nhận rủi ro, đó còn là một lớp quyết định riêng.
+*Hint:* Cannot self-invent approval authority. Check pre-approved runbooks and conditions; if fresh approval is needed, mark PENDING, escalate properly, take safe in-authority measures, and update stakeholders. If Data Owner risk acceptance is needed, that is an extra distinct layer.
 
-### Bài tập D — Backup có quyền đọc nhưng không có quyền chạy
+### Exercise D — Backup Has Read Access, Not Execution Access
 
-TL checkout dự phòng H có thể xem trace và xác định flag F có thể giảm lỗi, nhưng không được deploy. Operator chính C mất kết nối, J là Operator dự phòng. H có được dùng tài khoản C không?
+Backup checkout TL H inspects traces and finds flag F should cut errors, yet lacks deploy rights. Primary Operator C lost internet; J is backup Operator. May H use C's account?
 
-*Gợi ý:* Không. H giữ đánh giá chuyên môn và đề xuất; gọi J, xác minh quyền và approval rồi J mới thao tác với audit riêng. Không chia sẻ credential.
+*Hint:* No. H retains domain assessment and recommendation; summon J, confirm permissions and approval, then J executes under personal audit trail. Never share credentials.
 
-### Bài tập E — Comms vắng ngay trước mốc cập nhật
+### Exercise E — Comms Absent Right Before Update Deadline
 
-Status page đã hẹn 03:00 ICT. Communications Lead G không thể tham gia từ 02:55, M là backup. Viết một bản activation log 6 dòng và mô tả cách bảo toàn cam kết.
+Status page promised 03:00 ICT. Communications Lead G drops out at 02:55; M is backup. Write a 6-line activation log and describe how to protect the commitment.
 
-*Gợi ý:* Ghi nguồn thông tin cuối, bản đã duyệt, bản đang chờ, giờ 03:00, người có quyền phê duyệt nội dung và M xác nhận nhận vai. Nếu chưa có ETA, vẫn cập nhật trạng thái đã kiểm chứng đúng giờ theo policy.
+*Hint:* Capture latest fact source, approved copy, pending copy, 03:00 deadline, copy approver, and M accepting duty. Even without an ETA, publish verified status on time per policy.
 
-### Bài tập F — Người chính quay lại sau khi đã được thay
+### Exercise F — Primary Returns After Being Replaced
 
-IC A mất kết nối; D nhận quyền lúc 01:20. A quay lại 01:28 và gửi ngay yêu cầu rollback. Bạn là Operator. Phản ứng phù hợp?
+IC A disconnected; D took command at 01:20. A returns at 01:28 and immediately orders a rollback. You are Operator. How do you respond?
 
-*Gợi ý:* Xác nhận D là IC đương nhiệm, báo A và D về thông tin mới, không thực hiện yêu cầu chỉ dựa trên chức danh cũ. Bất kỳ rollback nào vẫn cần đánh giá TL và approval/target phù hợp. Chỉ đổi IC khi có thủ tục bàn giao mới.
+*Hint:* Confirm D is active IC, share new info with both A and D, refuse acting solely on former title. Any rollback still needs TL assessment and valid approval/target. Rotate IC only via a new handoff.
 
-### Bài tập G — Game day 30 phút, nhiều đường dự phòng thất bại
+### Exercise G — 30-Minute Game Day with Multiple Backup Failures
 
-Thiết kế ca diễn tập với các vai IC, TL, DBA, Operator, Change Approver, Communications, Scribe và Payments. Người điều phối đưa sự kiện theo từng mốc:
+Design a drill with IC, TL, DBA, Operator, Change Approver, Communications, Scribe, and Payments. Facilitator injects events:
 
-1. Phút 0: checkout 5xx tăng; có giao dịch mơ hồ.
-2. Phút 4: TL chính không thể nhận vì đang ứng cứu incident khác.
-3. Phút 7: TL secondary ack nhưng không có quyền production.
-4. Phút 10: Operator chính mất mạng trong lúc chuẩn bị preflight.
-5. Phút 13: DBA chính không phản hồi; tertiary có chuyên môn nhưng chưa biết incident.
-6. Phút 16: Change Approver chính không có mặt, người dự phòng ở múi giờ khác.
-7. Phút 20: Operator mới phát hiện target CLI không khớp approval.
-8. Phút 24: biện pháp hợp lệ đã được thực thi; metric API tốt hơn nhưng queue lag còn cao.
-9. Phút 27: Communications Lead phải rời vai trước giờ hẹn status.
-10. Phút 30: IC kiểm tra owner phần tồn và checkpoint tiếp.
+1. Min 0: checkout 5xx spikes; ambiguous transactions appear.
+2. Min 4: primary TL cannot join due to another incident.
+3. Min 7: secondary TL acks yet lacks production access.
+4. Min 10: primary Operator drops offline during preflight.
+5. Min 13: primary DBA unresponsive; tertiary has expertise yet lacks incident context.
+6. Min 16: primary Change Approver absent; backup sits in another timezone.
+7. Min 20: incoming Operator spots CLI target mismatching approval.
+8. Min 24: valid measure executed; API metrics improve while queue lag stays high.
+9. Min 27: Communications Lead must step off right before status deadline.
+10. Min 30: IC checks backlog owners and next checkpoint.
 
-Người quan sát chấm:
-- Có ghi trạng thái delivered, ack, accepted và activated riêng không?
-- Ai có quyền điều phối, chuyên môn, duyệt, thực thi và xác minh?
-- Có việc nào trống owner, chỉ có “người đang được gọi” không?
-- Có thao tác nào dùng credential người khác hoặc approval sai scope không?
-- Có người dự phòng thực sự quá tải hoặc thiếu kỹ năng không?
-- Lịch cập nhật người dùng có được giữ không?
-- Metric giảm có được xác minh bằng giao dịch thực không?
-- Có action cải tiến roster và runbook sau game day không?
+Observers grade on:
+- Were delivered, ack, accepted, and activated tracked separately?
+- Who held coordination, domain, approval, execution, and verification authority?
+- Did any task sit unowned, marked merely "someone paged"?
+- Did anyone borrow credentials or run out-of-scope approvals?
+- Was any backup genuinely overloaded or under-skilled?
+- Were customer update schedules honored?
+- Were improved metrics verified with real transactions?
+- Did game day produce roster and runbook improvement actions?
 
-## 28. Postmortem không đổ lỗi: tìm điểm yếu của hệ thống dự phòng
+## 28. Blameless Postmortem: Finding Weaknesses in the Backup System
 
-Việc người phụ trách **không thể tham gia** không tự chứng minh họ thiếu trách nhiệm: có thể lịch trực sai, kênh paging lỗi, trùng incident, quyền thiếu, ca trực kéo dài hoặc phụ thuộc một chuyên gia duy nhất. Hậu kiểm nên xem **cơ chế tổ chức và công cụ**.
+An owner **being unable to participate** never automatically proves irresponsibility: causes include stale shift schedules, broken paging, concurrent incidents, missing permissions, marathon shifts, or single-expert dependency. Post-incident reviews examine **organizational design and tooling**.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vai nào từng không có người, kéo dài bao lâu và tác động đến quyết định gì?
-2. Primary đã được gọi đúng kênh, đúng ca và đúng ngưỡng chưa?
-3. Secondary có thật sự nhận trách nhiệm hay chỉ ack?
-4. Người dự phòng có đủ tài liệu, quyền truy cập và năng lực không?
-5. Đường tertiary có độc lập và được kiểm thử chưa?
-6. Có người bị gọi cho quá nhiều incident hoặc nhiều vai xung đột cùng lúc không?
-7. Approval/kiểm soát độc lập có bị nhầm với việc “có đủ hai người” không?
-8. Role roster và activation log có ghi mốc hiệu lực rõ không?
-9. Thay người có khiến status page trễ hoặc recovery bị kết luận sớm không?
-10. Diễn tập và runbook thiếu điều kiện nào khiến người thay phải đoán?
+1. Which roles ever went unstaffed, for how long, and what decisions stalled?
+2. Was the primary paged via the right channel, shift, and threshold?
+3. Did secondary genuinely accept accountability or merely ack?
+4. Did backups hold sufficient docs, access permissions, and skills?
+5. Were tertiary paths independent and tested?
+6. Was anyone paged into too many concurrent incidents or conflicting roles?
+7. Was independent approval/control confused with "two people present"?
+8. Did rosters and activation logs record explicit effective timestamps?
+9. Did substitutions delay status updates or cause premature recovery calls?
+10. Where did drills and runbooks fall short, forcing backups to guess?
 
-### Biến phát hiện thành thay đổi kiểm chứng được
+### Turning Findings into Verifiable Changes
 
-| Phát hiện | Cải tiến | Cách kiểm chứng |
+| Finding | Improvement | Verification method |
 | --- | --- | --- |
-| Secondary ack nhưng đang bận incident khác. | Thêm bước xác nhận availability/acceptance và tertiary tự động. | Game day hai incident đồng thời. |
-| TL dự phòng không vào được dashboard. | Rà soát truy cập, runbook và quyền quan sát định kỳ. | Diễn tập đọc telemetry bằng tài khoản backup hợp lệ. |
-| Không rõ ai có quyền duyệt failover. | Cập nhật ma trận emergency approver và đường Data/Risk Owner. | Diễn tập approver chính vắng mặt. |
-| Operator dự phòng muốn mượn credential. | Chuẩn hóa quyền riêng, audit, quy trình truy cập khẩn cấp. | Tabletop sai quyền và preflight. |
-| Hai IC cùng đưa chỉ đạo sau khi người cũ trở lại. | Bổ sung activation/handoff có mốc hiệu lực và quy tắc reentry. | Diễn tập IC mất kết nối rồi quay lại. |
-| Comms thay nhưng quên mốc status page. | Thêm communication obligations vào packet. | Diễn tập người Comms rời trước hạn cập nhật. |
-| Một chuyên gia là backup cho bốn dịch vụ. | Cross-train, chia tải và thêm tuyến dự phòng độc lập. | Diễn tập nhiều cảnh báo cùng thời điểm. |
-| API cải thiện nhưng đơn còn treo. | Bổ sung Payments/Support backup và DoD nghiệp vụ. | Game day metric xanh nhưng queue lag cao. |
+| Secondary acked while fighting another incident. | Add availability/acceptance confirmation and automatic tertiary escalation. | Game day with two concurrent incidents. |
+| Backup TL couldn't open dashboards. | Periodically audit telemetry, runbook, and viewer permissions. | Drill reading telemetry using valid backup accounts. |
+| Unclear who approves failover. | Update emergency approver matrix and Data/Risk Owner paths. | Drill with primary approver absent. |
+| Backup Operator wanted to borrow credentials. | Standardize individual rights, audit trails, emergency access process. | Tabletop on wrong permissions and preflight. |
+| Dual IC directives after former IC reconnected. | Add timestamped activation/handoff and reentry rules. | Drill IC disconnecting and returning. |
+| Backup Comms missed status page time. | Include communication obligations in handoff packet. | Drill Comms exiting right before update deadline. |
+| One specialist backs up four services. | Cross-train, redistribute load, add independent backup tiers. | Drill firing simultaneous alerts. |
+| API improved while orders stayed stuck. | Add Payments/Support backups and business DoDs. | Game day with green API metrics and high queue lag. |
 
-Mỗi action cần **owner, hạn, điều kiện hoàn thành và bài kiểm thử lại**. Không biến postmortem thành đánh giá lỗi cá nhân vì họ không thể thức dậy, thiếu sóng hoặc đang xử lý một sự cố nghiêm trọng khác; mục đích là thiết kế khả năng phản hồi có độ tin cậy cao hơn.
+Every action needs **owner, due date, completion criteria, and re-test**. Never turn postmortems into blaming people for sleeping through alerts, losing signal, or handling another critical outage; design higher-reliability response resilience instead.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Người thay thế chỉ hữu ích khi được chọn trước, đủ năng lực và thẩm quyền, có đường gọi rõ, xác nhận nhận vai và biết phải làm gì sau khi kích hoạt.** Mỗi chức năng quan trọng của Incident Command cần cơ chế primary–secondary–escalation phù hợp với rủi ro. Phải phân biệt **đã gửi page, đã ack, đã chấp nhận và đã nhận vai**; công bố một IC đương nhiệm, owner từng nhánh và mốc bàn giao. Thiếu người không hợp thức hóa việc bỏ approval, chia sẻ quyền production hoặc kết luận phục hồi khi chưa có chứng cứ. Nhờ chuẩn bị roster, readback, giới hạn hành động trong quyền và diễn tập cả tình huống mất nhiều đầu mối, đội ứng cứu có thể duy trì điều phối liên tục, giảm thiểu an toàn và học từ sự cố bằng postmortem không đổ lỗi.
+**Backups work only when pre-selected, competent and authorized, clearly reachable, explicitly confirmed, and guided after activation.** Every critical Incident Command function needs risk-appropriate primary–secondary–escalation tiers. Distinguish **paged, acked, accepted, and activated**; announce one active IC, track owners, and handoff timestamps. Missing people never legitimize skipping approvals, sharing production credentials, or declaring recovery unverified. By preparing rosters, readbacks, in-authority boundaries, and drilling multi-absence scenarios, response teams sustain continuous coordination, mitigate safely, and learn through blameless postmortems.

@@ -1,112 +1,112 @@
-# Xác minh nguồn role, collection và image trước khi sử dụng trong Ansible
+# Verifying the Source of Roles, Collections, and Images Before Using Them in Ansible
 
-## 1. Vì sao đây là bước bảo mật bắt buộc?
+## 1. Why Is This a Mandatory Security Step?
 
-Ansible có thể tự động hóa cấu hình nhiều máy dựa trên **inventory**, **playbook**, **module**, **role**, **collection** và các **execution environment (EE)**. Điều này đem lại tính nhất quán nhưng cũng làm tăng *tầm ảnh hưởng* của một dependency không đáng tin cậy: một module độc hại hoặc một container image bị thay thế có thể chạy trên controller, trong môi trường thực thi hoặc tác động đến nhiều máy được quản lý khi playbook hoạt động với quyền cao.
+Ansible automates configuration across many machines based on **inventories**, **playbooks**, **modules**, **roles**, **collections**, and **execution environments (EE)**. This brings consistency, yet also increases the *blast radius* of an untrusted dependency: a malicious module or a swapped container image can execute on the controller, inside the execution environment, or across many managed hosts when playbooks run with elevated privileges.
 
-Ví dụ: một kỹ sư tải role có tên gần giống role phổ biến; role đó chứa task gọi shell tải script bên ngoài. Nếu job template của AWX/Automation Controller có SSH credential dùng `become: true`, việc vô tình chạy role có thể khiến script được thực thi trên hàng chục máy production.
+For example: an engineer installs a role whose name closely resembles a popular role; that role contains a task invoking a shell to download an external script. If an AWX/Automation Controller Job Template holds SSH credentials with `become: true`, running that role accidentally can execute the script across dozens of production machines.
 
-Trong chương **Bảo mật** của lộ trình Ansible, bài này tập trung vào kiểm tra **nguồn gốc (provenance)**, **tính toàn vẹn (integrity)**, **danh tính bên phát hành (authenticity)** và **mức rủi ro (risk)** trước khi cho phép một artifact đi vào playbook/role, collection hoặc image.
+Within the **Security** chapter of the Ansible learning path, this lesson focuses on verifying **provenance**, **integrity**, **publisher authenticity**, and **risk** before admitting an artifact into playbooks/roles, collections, or images.
 
-**Sau khi học, bạn có thể:**
+**After learning, you will be able to:**
 
-- Phân biệt được các tầng tin cậy của role, collection, container image và image máy ảo.
-- Kiểm tra namespace/owner, repository, phiên bản, commit/tag, dependency và hành vi mã nguồn trước khi nhận role.
-- Biết **khi nào** Ansible Galaxy có thể kiểm tra chữ ký GPG của collection và khi nào phải dùng biện pháp khác.
-- Ghim version/digest, dùng nguồn phân phối được duyệt, xây dựng bảng kiểm review và một pipeline với gate bảo mật.
-- Xác minh image của Ansible Execution Environment, phân biệt digest, chữ ký, SBOM và quét lỗ hổng.
-- Từ chối artifact đáng ngờ mà không phá cấu hình đang hoạt động hoặc vô hiệu hóa TLS/chữ ký để “cho qua”.
+- Distinguish the trust layers of roles, collections, container images, and VM images.
+- Verify namespace/owner, repository, version, commit/tag, dependencies, and source code behavior before adopting a role.
+- Know **when** Ansible Galaxy can verify a collection's GPG signature and when alternative controls are required.
+- Pin versions/digests, use approved distribution sources, build review checklists, and implement a pipeline with security gates.
+- Verify Ansible Execution Environment images, distinguishing digests, signatures, SBOMs, and vulnerability scans.
+- Reject suspicious artifacts without breaking working configurations or disabling TLS/signature checks just to "get through."
 
-> **Nguyên tắc:** “Tải được”, “chạy được”, “có nhiều lượt download” và “không báo lỗ hổng” không đồng nghĩa với “đã chứng minh được nguồn đáng tin”. Một artifact đáng tin cần có **danh tính nguồn được phê duyệt**, **phiên bản xác định**, **bằng chứng toàn vẹn/xác thực tương ứng** và **kiểm thử hành vi**.
+> **Principle:** "It downloads," "it runs," "it has many downloads," and "it reports zero CVEs" do not mean "its trusted origin is proven." A trusted artifact needs an **approved source identity**, a **pinned specific version**, **corresponding integrity/authenticity evidence**, and **behavioral testing**.
 
-## 2. Bề mặt tấn công trong chuỗi cung ứng Ansible
+## 2. Attack Surface in the Ansible Supply Chain
 
-Chuỗi cung ứng automation có thể hình dung như sau:
+The automation supply chain can be pictured as follows:
 
 ```mermaid
 flowchart TD
-    A["Repository playbook nội bộ"] --> B["requirements.yml: roles + collections"]
+    A["Internal playbook repository"] --> B["requirements.yml: roles + collections"]
     B --> C["Galaxy / Automation Hub / SCM"]
     C --> D["Module / plugin / role code"]
-    E["Registry container"] --> F["Execution Environment image"]
-    D --> G["Ansible controller hoặc EE"]
+    E["Container registry"] --> F["Execution Environment image"]
+    D --> G["Ansible controller or EE"]
     F --> G
-    G --> H["Credential: SSH, WinRM, cloud, Vault"]
+    G --> H["Credentials: SSH, WinRM, cloud, Vault"]
     H --> I["Managed hosts / Cloud APIs / Kubernetes"]
     J["AMI / VM template"] --> I
-    K["Kiểm tra nguồn, version, signature, digest, policy"] -. "Gate" .-> C
+    K["Verify source, version, signature, digest, policy"] -. "Gate" .-> C
     K -. "Gate" .-> F
     K -. "Gate" .-> J
 ```
 
-Các cách làm sai thường gặp:
+Common mistakes:
 
-| Rủi ro | Ví dụ | Hậu quả |
+| Risk | Example | Consequence |
 | --- | --- | --- |
-| **Typosquatting** | Chọn namespace/role có tên rất giống tên đã được duyệt. | Cài mã do bên khác phát hành. |
-| **Dependency confusion** | Tên package/collection nội bộ bị phân giải sang public registry. | Lấy nhầm dependency do người ngoài kiểm soát. |
-| **Tag bị thay thế** | Ghim Git tag hoặc Docker tag nhưng tag được sửa để trỏ nội dung mới. | Hai lần build cùng tag dùng mã khác nhau. |
-| **Maintainer bị chiếm quyền** | Tài khoản phát hành role/collection bị lộ token. | Bản phát hành mới có thể độc hại dù namespace quen thuộc. |
-| **Artifact bị sửa trên đường phân phối** | Tarball hoặc image bị thay đổi trong registry/mirror không tin cậy. | Mã không còn khớp bản được phê duyệt. |
-| **Image nền cũ** | EE chứa hệ điều hành/package có CVE chưa xử lý. | Lỗ hổng ảnh hưởng job runner và dữ liệu job. |
-| **Dependency bắc cầu** | Một collection kéo package Python/collection khác qua metadata. | Có code chưa review được cài vào EE. |
-| **Đánh giá sai chữ ký** | Ký hợp lệ bằng một public key bất kỳ tự tải cùng artifact. | Chữ ký xác minh kỹ thuật được, nhưng chưa chứng minh người ký là publisher tin cậy. |
-| **Quyền thực thi quá rộng** | Chạy role chưa review với `become` và cloud token production. | Một dependency có khả năng tác động nhiều tài nguyên. |
+| **Typosquatting** | Picking a namespace/role name very similar to an approved one. | Installs code published by another party. |
+| **Dependency confusion** | Internal package/collection name resolves to a public registry. | Pulls an externally controlled dependency by mistake. |
+| **Mutable tag replacement** | Pinning a Git tag or Docker tag that is later moved to new content. | Two builds using the same tag run different code. |
+| **Maintainer account compromise** | Publisher account token for a role/collection is leaked. | New releases can be malicious despite a familiar namespace. |
+| **Artifact tampering in transit** | Tarball or image altered inside an untrusted registry/mirror. | Code no longer matches the approved build. |
+| **Outdated base image** | EE contains OS/packages with unpatched CVEs. | Vulnerabilities affect job runners and job data. |
+| **Transitive dependencies** | A collection pulls other Python packages or collections via metadata. | Unreviewed code gets installed into the EE. |
+| **Misjudging signatures** | Valid signature verified with an arbitrary public key fetched beside the artifact. | Signature checks out technically, yet fails to prove a trusted publisher. |
+| **Overly broad execution rights** | Running an unreviewed role with `become` and production cloud tokens. | One dependency can impact many resources. |
 
-Đây là mối đe dọa ở **nguồn đầu vào**, không chỉ ở bước chạy job. Ansible Vault bảo vệ biến bí mật lúc lưu trữ; nó **không xác minh** role, collection hay image và không ngăn code được phép chạy sử dụng dữ liệu đã giải mã.
+This is an **input origin** threat, not merely a job-runtime threat. Ansible Vault protects secret variables at rest; it **does not verify** roles, collections, or images and does not stop permitted code from using decrypted data.
 
-## 3. Bốn câu hỏi xác minh trước khi chấp nhận artifact
+## 3. Four Verification Questions Before Accepting Any Artifact
 
-Một quy trình kiểm tra nên trả lời bốn câu hỏi độc lập:
+A verification workflow should answer four independent questions:
 
-1. **Nguồn này là ai?** Namespace, maintainer, tổ chức phát hành, URL repository/registry, tài khoản cloud owner và kênh phân phối có được phê duyệt không?
-2. **Chính xác artifact nào?** Role/collection version hoặc Git commit nào; image tag/digest nào; VM image ID nào ở region/account nào?
-3. **Nội dung có đúng với bản đã phê duyệt?** Chữ ký GPG/Sigstore có xác minh với public key hoặc identity **đã tin cậy từ trước** không; checksum có đến từ kênh độc lập không; manifest/file list có bị sửa không?
-4. **Artifact có được phép thực thi trong môi trường đích?** Dependency tương thích, không có hành vi bất thường, không có lỗ hổng vượt ngưỡng, đã test trên môi trường giới hạn và phù hợp chính sách quyền?
+1. **Who is the source?** Are the namespace, maintainer, publishing organization, repository/registry URL, cloud owner account, and distribution channel approved?
+2. **Which exact artifact?** Which role/collection version or Git commit; which image tag/digest; which VM image ID in which region/account?
+3. **Do the contents match what was approved?** Does a GPG/Sigstore signature verify against a **pre-established trusted** public key or identity; did checksums come from an independent channel; were manifests/file lists tampered with?
+4. **Is the artifact authorized to run in the target environment?** Are dependencies compatible, free of anomalous behavior, within vulnerability thresholds, tested in a restricted environment, and aligned with authorization policies?
 
-| Bằng chứng | Chứng minh điều gì? | **Không** chứng minh điều gì? |
+| Evidence | What Does It Prove? | What Does It **Not** Prove? |
 | --- | --- | --- |
-| Version chính xác | Chọn bản release xác định theo metadata hiện có. | Không đảm bảo bản phát hành an toàn; một số tag có thể bị thay. |
-| Git commit SHA | Chọn object Git với nội dung xác định theo hash. | Không chứng minh ai đã review hoặc commit đó an toàn. |
-| SHA-256 checksum | Dữ liệu có khớp digest kỳ vọng. | Không chứng minh publisher nếu digest cũng lấy từ nguồn đã bị chiếm. |
-| Chữ ký số hợp lệ | Artifact/manifest được ký bởi khóa/danh tính đã kiểm tra. | Người ký có thể vẫn phát hành code có lỗi hoặc có CVE. |
-| SBOM | Liệt kê các thành phần/phụ thuộc mà công cụ tìm thấy. | Không chứng minh mọi component an toàn hoặc đầy đủ. |
-| Vulnerability scan | Phát hiện lỗ hổng đã biết theo database và policy hiện tại. | Không loại trừ logic độc hại, backdoor hay zero-day. |
-| Test Ansible/Molecule | Chứng minh behavior đo được trong môi trường test. | Không chứng minh provenance hay an toàn trên production. |
+| Exact version | Selects a specific release according to current metadata. | Does not guarantee the release is safe; some tags can be moved. |
+| Git commit SHA | Selects a Git object with content fixed by hash. | Does not prove who reviewed it or that the commit is safe. |
+| SHA-256 checksum | Data matches the expected digest. | Does not prove the publisher if the digest came from the same compromised source. |
+| Valid digital signature | Artifact/manifest was signed by a verified key/identity. | The signer might still publish buggy code or CVEs. |
+| SBOM | Lists components/dependencies detected by the tool. | Does not prove every component is safe or complete. |
+| Vulnerability scan | Detects known vulnerabilities per current database and policy. | Does not rule out malicious logic, backdoors, or zero-days. |
+| Ansible/Molecule tests | Demonstrates measurable behavior in a test environment. | Does not prove provenance or safety in production. |
 
-Không thay thế nhiều bằng chứng yếu bằng một nhãn “verified”. Nên áp dụng kết hợp kiểm tra nguồn, nội dung và hành vi.
+Do not substitute a single "verified" label for multiple pieces of evidence. Combine origin, integrity, and behavioral checks.
 
-## 4. Phân biệt role, collection, image và vị trí thực thi
+## 4. Distinguishing Roles, Collections, Images, and Execution Locations
 
-**Role** chứa các task, handlers, templates, files, defaults và metadata để thực hiện một nhóm cấu hình. Một role lấy từ Galaxy hoặc Git có thể chứa `shell`/`command`, sửa `sudoers`, tải binary hoặc gọi API cloud.
+**Roles** contain tasks, handlers, templates, files, defaults, and metadata to perform a set of configurations. A role pulled from Galaxy or Git can invoke `shell`/`command`, modify `sudoers`, download binaries, or call cloud APIs.
 
-**Collection** là gói namespaced có thể chứa roles **và** plugins như module, lookup, filter, connection, inventory, action. Plugin có thể chạy logic trên controller/EE ngay khi playbook sử dụng, không nhất thiết chỉ ở managed host.
+**Collections** are namespaced packages that can bundle roles **and** plugins such as modules, lookups, filters, connection plugins, inventory plugins, and action plugins. Plugins can execute logic on the controller/EE whenever a playbook uses them, not necessarily only on managed hosts.
 
-**Container image** trong Ansible thường là **Execution Environment image**, chứa `ansible-core`, collections, Python libraries và system packages. Image này chạy automation trong AWX/Automation Controller hoặc `ansible-navigator`; nếu image không tin cậy, mã có thể truy cập dữ liệu job và credential được cấp cho job.
+**Container images** in Ansible are usually **Execution Environment images**, containing `ansible-core`, `ansible-runner` or equivalent runtime components, collections, Python libraries, and system packages. This image executes automation in AWX/Automation Controller or `ansible-navigator`; an untrusted image gives code access to job data and credentials supplied to the job.
 
-**VM image** như AWS AMI hoặc image máy ảo nội bộ là template cấp phát managed host. Nó có thể chứa user, dịch vụ, agent, khóa và cấu hình hệ điều hành. Kiểm tra image này khác kiểm tra image EE, vì chứng cứ nguồn thuộc cloud account/publisher hoặc image pipeline của tổ chức.
+**VM images** such as AWS AMIs or internal VM templates provision managed hosts. They can contain users, services, agents, keys, and OS configurations. Verifying VM images differs from verifying EE images, because provenance belongs to a cloud account/publisher or your organization's image pipeline.
 
-Một thay đổi nhỏ ở bất kỳ tầng nào có thể ảnh hưởng kết quả triển khai, nên pipeline phải biết **artifact cụ thể đã được chạy** thay vì chỉ lưu tên playbook.
+A small change at any layer can alter deployment outcomes, so pipelines must record **the exact artifacts executed** rather than only playbook names.
 
-## 5. Xác minh nguồn của role trước khi cài đặt
+## 5. Verifying Role Provenance Before Installation
 
-### 5.1. Thẩm định maintainer, repository và bản phát hành
+### 5.1. Vetting maintainers, repositories, and releases
 
-Trước khi chấp nhận một role từ Galaxy hoặc repository Git:
+Before accepting a role from Galaxy or a Git repository:
 
-- Đối chiếu **namespace và tên** với danh sách được phép dùng; chú ý ký tự gần giống, tên viết sai và fork không được phê duyệt.
-- Kiểm tra liên kết repository gốc, chủ sở hữu, lịch sử commit và người phát hành. Số lượt download, sao hoặc badge chỉ là tín hiệu hỗ trợ, không phải bảo đảm tin cậy.
-- Xem thời điểm phát hành gần nhất, chính sách bảo trì, mức hỗ trợ phiên bản Ansible/OS, changelog, license và issue bảo mật chưa được giải quyết.
-- Đọc `meta/main.yml` để hiểu role dependencies, Galaxy metadata và hỗ trợ OS; không chỉ xem `tasks/main.yml`.
-- Rà soát `handlers/`, `tasks/`, `templates/`, `files/`, `defaults/`, `vars/` và các script/binary đi kèm.
-- Tìm thao tác chạy lệnh từ mạng, thay đổi SSH/sudo, tải artifact không xác minh, ghi credential hoặc gọi endpoint bên ngoài.
-- Xác định cách test role với `--check --diff`, Molecule hoặc VM trước khi cho dùng với credential production.
+- Match **namespace and name** against an approved list; watch for lookalike characters, typos, and unapproved forks.
+- Inspect the upstream repository URL, owner, commit history, and releaser. Download counts, stars, or badges are only supporting signals, not trust guarantees.
+- Check the latest release date, maintenance policy, supported Ansible/OS versions, changelog, license, and open security issues.
+- Read `meta/main.yml` to check role dependencies, Galaxy metadata, and OS support; do not look only at `tasks/main.yml`.
+- Audit `handlers/`, `tasks/`, `templates/`, `files/`, `defaults/`, `vars/`, and any bundled scripts or binaries.
+- Look for commands downloaded from the network, SSH/sudo edits, unverified artifact downloads, credential writes, or outbound calls to external endpoints.
+- Determine how to test the role with `--check --diff`, Molecule, or a VM before allowing production credentials.
 
-Tên file chứa trong role có thể không nhạy cảm nhưng **logic xử lý** vẫn có khả năng tác động mạnh; kiểm tra source code là một phần của phê duyệt nguồn.
+Filenames inside a role may appear harmless while **the execution logic** carries high impact; source code inspection is part of origin approval.
 
-### 5.2. Ghim version trong requirements.yml
+### 5.2. Pinning versions in `requirements.yml`
 
-Ví dụ thư mục lab (chỉ minh họa sử dụng role có trên Galaxy):
+Lab directory example (illustrating syntax for referencing a role on Galaxy):
 
 ```yaml
 ---
@@ -115,7 +115,7 @@ roles:
     version: "3.2.0"
 ```
 
-Dùng bản đã được xác minh theo chính sách của bạn; phiên bản trong ví dụ là cú pháp mẫu, không phải lời khuyên triển khai nó trực tiếp lên production. Cài role vào thư mục tách biệt cho lab:
+Use a version verified per your policy; the version in this example illustrates syntax only, not a recommendation to deploy it directly to production. Install roles into a dedicated lab path:
 
 ```bash
 ansible-galaxy role install \
@@ -125,7 +125,7 @@ ansible-galaxy role install \
 ansible-galaxy role list --roles-path ./vendor_roles
 ```
 
-Có thể chọn từ Git repository với commit cụ thể, ví dụ **đường dẫn/commit giả lập**:
+You can reference a Git repository at a specific commit, shown with **fictitious URL/commit**:
 
 ```yaml
 ---
@@ -136,31 +136,31 @@ roles:
     version: "0123456789abcdef0123456789abcdef01234567"
 ```
 
-Commit `012345...` chỉ là placeholder: nếu không có commit đó trong repo, lệnh cài sẽ thất bại; người học phải thay bằng SHA commit đã được đội quản trị duyệt. Git commit giúp cố định object hơn branch mutable như `main`, nhưng **không chứng minh commit đó do đúng publisher đáng tin phát hành**.
+Commit `012345...` is only a placeholder: if that commit does not exist in the repo, installation will fail; replace it with a commit SHA approved by your admin team. A Git commit pins an object better than a mutable branch like `main`, yet **does not prove the commit was published by a trusted publisher**.
 
-Dùng `git ls-remote` để lấy hash không phải bước xác minh danh tính. Nếu publisher dùng **signed tag** hoặc **signed commit**, có thể kiểm tra bằng Git sau khi lấy repository trong môi trường review:
+Running `git ls-remote` to grab a hash is not identity verification. If the publisher uses **signed tags** or **signed commits**, verify with Git after fetching the repository in a review environment:
 
 ```bash
-# Chạy trong một checkout lab của repository đã phê duyệt.
+# Run inside a lab checkout of an approved repository.
 git verify-tag v1.2.3
 git verify-commit 0123456789abcdef0123456789abcdef01234567
 ```
 
-Hai lệnh trên chỉ thành công khi object thực sự có chữ ký hợp lệ và Git/GPG được cấu hình đúng; không phải repo nào cũng ký. Phải **xác nhận fingerprint/danh tính người ký qua kênh tin cậy**, không chỉ tin public key mới được tải cùng release. Đừng tự chạy ví dụ SHA giả như thể đó là commit thật.
+These commands succeed only when the object actually carries a valid signature and Git/GPG are properly configured; not every repository signs objects. Always **verify the signer's fingerprint/identity via a trusted channel**, rather than blindly trusting a public key downloaded alongside the release. Do not run the placeholder SHA expecting it to resolve as a real commit.
 
-### 5.3. Không đánh đồng role với signed collection
+### 5.3. Do not equate roles with signed collections
 
-Không nên hướng dẫn “dùng `ansible-galaxy collection verify` để xác minh role cài từ Git”. `role` và `collection` là hai kiểu artifact khác nhau. Các tùy chọn chữ ký GPG được Ansible mô tả cụ thể cho **collections được phát hành qua distribution server hỗ trợ ký**; chúng không mặc định cung cấp kiểm chứng tương đương cho mọi role từ Galaxy hay Git.
+Do not instruct teams to "use `ansible-galaxy collection verify` to verify roles installed from Git." `role` and `collection` are different artifact types. Ansible's GPG signature verification options apply specifically to **collections published via distribution servers supporting signing**; they do not automatically provide equivalent verification for roles from Galaxy or Git.
 
-Với role thiếu chữ ký đáng tin, chính sách an toàn có thể yêu cầu duyệt trực tiếp repository/commit, hash artifact qua kênh độc lập, mirror nội bộ đã thẩm định và test trong môi trường giới hạn; nếu không xác minh được nguồn, **không nâng quyền để chạy thử trên production**.
+For roles lacking trusted signatures, a safe policy may require direct repository/commit review, independent artifact hashing, a vetted internal mirror, and testing in a restricted environment; if source provenance cannot be established, **never escalate privileges to test on production**.
 
-## 6. Xác minh collection trước khi sử dụng
+## 6. Verifying Collections Before Use
 
-Collection có thể chứa plugin chạy trên controller và code thực thi trên host/cloud API. Vì vậy cần đánh giá cả package metadata lẫn nội dung plugin.
+Collections can bundle plugins running on the controller as well as code running on hosts or cloud APIs. Evaluate both package metadata and plugin code.
 
-### 6.1. Kiểm tra tên, phiên bản và dependency
+### 6.1. Checking name, version, and dependencies
 
-Ví dụ `requirements.yml` tách phần collections:
+Example `requirements.yml` isolating collections:
 
 ```yaml
 ---
@@ -170,9 +170,9 @@ collections:
     source: https://galaxy.ansible.com
 ```
 
-`1.6.2` là version ví dụ; trước khi cài, đối chiếu sự tồn tại của release và khả năng tương thích với `ansible-core` trong project. Cú pháp `==` yêu cầu chính xác version thay vì chọn bản mới nhất trong khoảng. Với nhiều role và collection, file requirements cũng có thể chứa hai key `roles` và `collections`; theo tài liệu Ansible, có thể dùng `ansible-galaxy install -r requirements.yml` cho cả hai, nhưng các trường hợp chỉ định đường dẫn cài riêng có hạn chế nên thường **tách bước cài role và collection** trong CI để kiểm soát rõ ràng.
+`1.6.2` is an illustrative version; before installing, confirm the release exists and is compatible with your project's `ansible-core` version. The `==` specifier enforces an exact version instead of picking the latest within a range. When managing both roles and collections, a requirements file can hold both `roles` and `collections` keys; per Ansible documentation, `ansible-galaxy install -r requirements.yml` handles both, though installing into custom paths has caveats, so CI often **separates role and collection install steps** for clarity.
 
-Các lệnh chỉ đọc đã cài:
+Read-only inspection commands once installed:
 
 ```bash
 ansible --version
@@ -180,24 +180,24 @@ ansible-galaxy collection list
 ansible-doc ansible.posix.synchronize
 ```
 
-`ansible-doc` xác minh plugin/module hiện có và hiển thị documentation, **không phải** bằng chứng cryptographic provenance. Sau khi tải về cần kiểm tra `galaxy.yml` hoặc metadata manifest, collection dependencies, plugin FQCN thực tế và những package Python/system phụ thuộc.
+`ansible-doc` confirms a plugin/module is present and displays docs; it is **not** cryptographic provenance proof. After downloading, inspect `galaxy.yml` or the manifest metadata, collection dependencies, actual plugin FQCNs, and Python/system package requirements.
 
-### 6.2. Cơ chế chữ ký GPG của Ansible Galaxy
+### 6.2. Ansible Galaxy GPG signature verification
 
-Theo hướng dẫn **Ansible Community Documentation – Installing collections**, các distribution server **có hỗ trợ ký collection** có thể cung cấp chữ ký detached ASCII-armored cho `MANIFEST.json`. Ansible xác minh chữ ký của manifest rồi dùng manifest xác minh các file thuộc collection.
+Per **Ansible Community Documentation – Installing collections**, distribution servers **supporting collection signing** can provide detached ASCII-armored signatures for `MANIFEST.json`. Ansible verifies the manifest signature and then uses the manifest to verify the files inside the collection.
 
-Luồng cần có:
+Required workflow:
 
-1. Chọn **distribution server được duyệt** có hỗ trợ collection signing.
-2. Lấy **public key của publisher/server** qua kênh tin cậy, đối chiếu fingerprint với chính sách tổ chức.
-3. Import key vào một GnuPG keyring **riêng cho kiểm chứng collection**.
-4. Cài collection với `--keyring` và policy yêu cầu có chữ ký hợp lệ.
-5. Chạy lại lệnh `ansible-galaxy collection verify` để kiểm tra artifact đã cài khi cần.
+1. Select an **approved distribution server** supporting collection signing.
+2. Obtain the **publisher/server public key** via a trusted channel and compare its fingerprint against organizational policy.
+3. Import the key into a GnuPG keyring **dedicated to collection verification**.
+4. Install the collection with `--keyring` and a policy requiring valid signatures.
+5. Re-run `ansible-galaxy collection verify` against installed artifacts as needed.
 
-Ví dụ **chỉ chạy khi đã có key được xác nhận và collection do server hỗ trợ ký phát hành**:
+Example **to run only when a verified key exists and the collection is served by a signing-capable server**:
 
 ```bash
-# Public key phải được nhận và xác minh fingerprint qua kênh tin cậy.
+# Public key must be obtained and fingerprint-verified through a trusted channel.
 gpg --no-default-keyring \
   --keyring ~/.ansible/pubring.kbx \
   --import /secure/trust/collection-publisher.asc
@@ -206,16 +206,16 @@ gpg --no-default-keyring \
   --keyring ~/.ansible/pubring.kbx \
   --fingerprint
 
-# Chọn đúng server nội bộ/trusted đã hỗ trợ signed collection.
+# Target an approved internal/trusted server supporting signed collections.
 ansible-galaxy collection install example_ns.example_coll \
   --server https://hub.example.test/api/galaxy/content/published/ \
   --keyring ~/.ansible/pubring.kbx \
   --required-valid-signature-count '+1'
 ```
 
-`example_ns.example_coll` và URL `hub.example.test` chỉ là placeholder để diễn giải giao thức; không khẳng định server này tồn tại hoặc hỗ trợ chữ ký. Chỉ chạy trên collection/distribution server thật đã được phê duyệt. `+1` có ý nghĩa quan trọng: **nếu không có signature hợp lệ, phải fail**, không được âm thầm coi trường hợp không có chữ ký là đã xác minh thành công.
+`example_ns.example_coll` and `hub.example.test` are placeholders illustrating the protocol; do not assume this server exists or supports signing. Run only against real approved collections and distribution servers. `+1` is critical: **if no valid signature exists, installation must fail** rather than silently treating an unsigned artifact as verified.
 
-Sau khi cài có thể xác minh lại:
+After installation, you can re-verify:
 
 ```bash
 ansible-galaxy collection verify example_ns.example_coll \
@@ -224,130 +224,130 @@ ansible-galaxy collection verify example_ns.example_coll \
   --required-valid-signature-count '+1'
 ```
 
-Lệnh verify có thể cần truy cập distribution server để đối chiếu manifest; tùy phiên bản và chế độ offline, phạm vi xác minh có thể khác. **Không** coi “verify không báo lỗi” là chứng cứ nguồn đáng tin nếu chưa thiết lập đúng trusted key và policy.
+Verification may need network access to the distribution server to compare manifests; depending on version and offline mode, verification scope varies. **Never** treat "verify exited without error" as proof of trusted provenance unless trusted keys and enforcement policies are properly configured.
 
-### 6.3. Giới hạn rất quan trọng của chữ ký collection
+### 6.3. Critical limitations of collection signatures
 
-Cơ chế GPG ở trên **không áp dụng cho mọi nguồn cài collection**. Theo tài liệu Ansible, chữ ký do người dùng cung cấp **không được dùng** để kiểm chứng collection cài trực tiếp từ Git repository, source directory, URL hay local tarball. Hỗ trợ ký của server cũng không có trên mọi distribution server.
+The GPG mechanism above **does not apply to every collection install source**. Per Ansible documentation, user-supplied signatures **are not used** to verify collections installed directly from Git repositories, source directories, URLs, or local tarballs. Server-side signing support is also absent from many distribution servers.
 
-Vì vậy:
+Therefore:
 
-- Collection từ **signed Galaxy/Automation Hub server**: dùng keyring và yêu cầu chữ ký thực sự hợp lệ theo policy.
-- Collection từ **Git**: xác minh repository owner, commit hoặc signed tag, review source và build artifact qua pipeline được phê duyệt; không giả định `--signature` của Galaxy giúp xác minh đường Git.
-- Collection dạng **tar.gz**: checksum từ kênh độc lập, signed release hoặc hệ thống artifact nội bộ; `ansible-galaxy collection verify` có giới hạn riêng với tarball và không đồng nghĩa signature verification cho tarball trực tiếp.
-- Không giải quyết lỗi bằng `--disable-gpg-verify`, `--ignore-certs` hoặc bỏ qua các GPG status code như `BADSIG`. Cần điều tra lỗi key, artifact hoặc distribution server trước.
+- Collections from a **signed Galaxy/Automation Hub server**: use a keyring and require valid signatures per policy.
+- Collections from **Git**: verify repository owner, commit or signed tag, review source code, and build artifacts via an approved pipeline; do not assume Galaxy's `--signature` verifies Git sources.
+- Collections as **tar.gz**: verify checksums from an independent channel, signed releases, or an internal artifact repository; `ansible-galaxy collection verify` has specific limitations for tarballs and is not equivalent to direct tarball signature verification.
+- Never bypass errors using `--disable-gpg-verify`, `--ignore-certs`, or ignoring GPG status codes like `BADSIG`. Investigate key, artifact, or distribution server issues first.
 
-Quy trình phải ghi nhận rõ **điều gì đã được xác minh**. Một bản cài chưa có chữ ký có thể được chấp thuận qua một quy trình thay thế khắt khe hơn, nhưng không nên ghi trạng thái “GPG verified” khi không có bằng chứng đó.
+Your process must record accurately **what was actually verified**. An unsigned install may still be accepted via a stricter compensating workflow, yet must never be logged as "GPG verified" without that evidence.
 
-## 7. Đọc metadata và mã nguồn của collection
+## 7. Reading Collection Metadata and Source Code
 
-Cần kiểm tra nội dung thực tế của collection chứ không chỉ tên/phiên bản:
+Inspect a collection's actual contents rather than relying solely on name and version:
 
-| Khu vực | Kiểm tra gì? | Rủi ro ví dụ |
+| Area | What to Inspect? | Example Risks |
 | --- | --- | --- |
-| `galaxy.yml` / `MANIFEST.json` | Namespace, version, authors, dependencies, metadata. | Release giả, phụ thuộc bị thay thế. |
-| `plugins/modules/` | Module chạy trên managed hosts, network/cloud action. | Lệnh ghi/xóa ngoài phạm vi, request tới endpoint khác. |
-| `plugins/action/` | Code chạy ở controller khi task kích hoạt. | Truy cập file/credential local. |
-| `plugins/lookup/` và `plugins/filter/` | Logic có thể thực thi khi render biến/template. | Gọi mạng, đọc môi trường hoặc xử lý dữ liệu nhạy cảm. |
-| `plugins/inventory/` | Kết nối tới nguồn host động, parse dữ liệu. | Chọn nhầm production, gọi API ngoài ý muốn. |
-| `plugins/connection/` | Cách mở phiên tới target. | Bỏ xác minh TLS/host key, logging secret. |
-| `roles/` | Task, handlers, templates, script kèm theo. | Thay file SSH/sudo hoặc chạy URL không xác minh. |
-| Python/system requirements | Package cần cài vào EE. | Version vulnerable, native extension không rõ nguồn. |
+| `galaxy.yml` / `MANIFEST.json` | Namespace, version, authors, dependencies, metadata. | Spoofed releases, altered dependencies. |
+| `plugins/modules/` | Modules running on managed hosts, network/cloud actions. | Out-of-scope writes/deletes, calls to unexpected endpoints. |
+| `plugins/action/` | Code running on the controller when tasks fire. | Access to local files/credentials. |
+| `plugins/lookup/` and `plugins/filter/` | Logic executed during variable/template rendering. | Network calls, reading environment variables, handling sensitive data. |
+| `plugins/inventory/` | Connects to dynamic host sources, parses data. | Targeting production unexpectedly, making unwanted API calls. |
+| `plugins/connection/` | How sessions open to targets. | Disabling TLS/host-key checks, logging secrets. |
+| `roles/` | Included tasks, handlers, templates, scripts. | Modifying SSH/sudo files or fetching unverified URLs. |
+| Python/system requirements | Packages installed into the EE. | Vulnerable versions, native extensions from unknown origins. |
 
-Các dấu hiệu cần review kỹ: `curl | bash`, `wget` tải file vào đường thực thi, `shell`/`command` không giới hạn input, `become: true` rộng, `no_log` được dùng để che thao tác không có lý do, tắt host key checking, thay file `/etc/sudoers` hoặc gửi token tới domain ngoài danh sách cho phép.
+Red flags requiring careful review: `curl | bash`, `wget` pulling files into executable paths, `shell`/`command` with unconstrained inputs, broad `become: true`, `no_log` hiding actions without clear justification, disabling host key checking, editing `/etc/sudoers`, or sending tokens to unapproved domains.
 
-Không phải mọi use-case của `shell` hay `no_log` đều xấu. Phân tích dựa trên mục đích, dữ liệu đầu vào, quyền cần thiết và phép thử. Đặc biệt, phải review logic ở **đúng version/commit sẽ được cài**, không chỉ xem nhánh `main` hiện tại.
+Not every use of `shell` or `no_log` is malicious. Evaluate intent, input handling, required privileges, and tests. Crucially, review logic at **the exact version/commit being installed**, not merely the current `main` branch.
 
-## 8. Container image của Execution Environment: điều gì cần xác minh?
+## 8. Execution Environment Container Images: What Must Be Verified?
 
-Ansible Execution Environment (EE) là container image dùng để chạy job, thường chứa:
+An Ansible Execution Environment (EE) is a container image used to run jobs, typically bundling:
 
-- `ansible-core` và `ansible-runner` hoặc thành phần thực thi phù hợp.
-- Collections và role được đóng gói hoặc dùng trong job.
-- Python packages, thư viện hệ điều hành, binary, certificate bundle và các plugin bổ sung.
-- Base image có hệ điều hành và package manager riêng.
+- `ansible-core` and `ansible-runner` or equivalent execution components.
+- Collections and roles packaged for or used by the job.
+- Python packages, OS libraries, binaries, certificate bundles, and extra plugins.
+- A base image with its own OS and package manager.
 
-Nếu image bị thay, mã chưa được review có thể chạy trong môi trường có khả năng sử dụng credential của job. Vì vậy EE image phải được xem là **một artifact thực thi có đặc quyền theo ngữ cảnh job**, không chỉ là cách đóng gói tiện lợi.
+If an image is swapped, unreviewed code can run in an environment able to use the job's credentials. Therefore, treat an EE image as **a privileged execution artifact within the job's trust context**, not merely a convenient packaging format.
 
-### 8.1. Tag, digest và chữ ký là ba cơ chế khác nhau
+### 8.1. Tags, digests, and signatures are three distinct mechanisms
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Image tag | `registry.example.test/automation/ee:1.4.0` | Tên dễ đọc, có thể được registry/publisher thay đổi để trỏ digest khác. |
-| Image digest | `registry.example.test/automation/ee@sha256:<digest>` | Định danh nội dung manifest OCI cụ thể theo hash. |
-| Chữ ký image | Cosign/Sigstore hoặc Podman simple signing theo policy. | Xác thực artifact tương ứng được ký bởi danh tính/khóa tin cậy nếu chính sách được thực thi. |
-| SBOM | SPDX hoặc CycloneDX mô tả package. | Giúp điều tra dependency, license, CVE và thành phần. |
-| Provenance attestation | Metadata về build source, workflow và builder. | Giúp truy nguồn quá trình tạo image; chỉ đáng tin khi danh tính/provenance được kiểm chứng. |
+| Image tag | `registry.example.test/automation/ee:1.4.0` | Human-readable name that a registry/publisher can reassign to a different digest. |
+| Image digest | `registry.example.test/automation/ee@sha256:<digest>` | Identifies an exact OCI manifest content by cryptographic hash. |
+| Image signature | Cosign/Sigstore or Podman simple signing per policy. | Authenticates that the corresponding artifact was signed by a trusted identity/key when policy is enforced. |
+| SBOM | SPDX or CycloneDX describing packages. | Aids dependency, license, CVE, and component auditing. |
+| Provenance attestation | Metadata on build source, workflow, and builder. | Traces how the image was built; trustworthy only when identity/provenance is verified. |
 
-**Ghim digest không thay thế kiểm tra nguồn.** Digest giúp không lấy một manifest khác khi tag bị thay, nhưng nếu từ đầu bạn chấp nhận digest của image độc hại thì việc pin digest chỉ giúp tái tạo chính image độc hại đó. Cần gắn digest với publisher/build pipeline đã được phê duyệt.
+**Pinning a digest does not replace source verification.** A digest stops a moved tag from pulling a different manifest, yet if you start with the digest of a malicious image, pinning the digest simply reproduces that malicious image reliably. Tie every digest to an approved publisher or build pipeline.
 
-Với image đa kiến trúc, một tag có thể trỏ **OCI index** chứa nhiều manifest theo kiến trúc (amd64/arm64). Khi audit, lưu cả digest reference dùng để pull và thông tin platform thực thi; đừng giả định hai kiến trúc nhận byte layers giống hệt nhau chỉ vì có cùng tag.
+For multi-architecture images, a single tag can point to an **OCI index** referencing multiple architecture manifests (amd64/arm64). During audits, record both the pull digest reference and the runtime architecture; never assume two architectures receive identical layer bytes merely because they share a tag.
 
-### 8.2. Đọc metadata image trước khi đưa vào EE
+### 8.2. Inspecting image metadata before adopting an EE
 
-Trên máy kiểm tra có Podman và quyền truy cập registry được phê duyệt:
+On a verification machine with Podman and access to an approved registry:
 
 ```bash
-# Ví dụ tham khảo: thay bằng registry và artifact đã được duyệt.
+# Reference example: substitute an approved registry and artifact.
 podman pull registry.example.test/automation/ee-base:1.4.0
 
-# Xem metadata của image đã tải.
+# Inspect metadata of the pulled image.
 podman image inspect registry.example.test/automation/ee-base:1.4.0
 
-# Quan sát image và digest được ghi nhận sau pull.
+# Observe recorded images and digests after pulling.
 podman images --digests
 ```
 
-Các lệnh trên **chưa** tự chứng minh image được publisher tin cậy ký. Nếu đang dùng Podman signature policy, cần cấu hình trusted key và `policy.json` để pull được **kiểm tra chữ ký**. Không coi một lần `podman pull` thành công là xác nhận nguồn khi chính sách máy đang cho phép mọi image unsigned.
+These commands **do not** prove the image was signed by a trusted publisher. If using Podman signature policies, configure trusted keys and `policy.json` so pulls **enforce signature verification**. Never treat a successful `podman pull` as origin verification when the machine's policy allows unsigned images.
 
-Các điểm cần thẩm định:
+Items to vet:
 
-1. Registry hostname có thuộc allowlist? TLS và chứng chỉ registry được xác minh?
-2. Repo/namespace có đúng đội phát hành, tên image có bị typosquatting không?
-3. Version/digest có được phê duyệt cùng release note hoặc pipeline build không?
-4. Base image có phải bản được tổ chức bảo trì và còn cập nhật không?
-5. Image chạy bằng user nào, có entrypoint/script nào khác thường, có mount secret hoặc Docker socket không?
-6. Image chứa phiên bản Ansible/collection/Python/system package nào; có CVE hoặc package ngoài danh sách không?
-7. Quy trình quét, ký, attest và phát hành có bằng chứng gắn đúng digest không?
-8. Controller/runner sau này **có thực sự enforce** chính sách xác minh image khi pull không?
+1. Is the registry hostname allowlisted, with TLS and certificates verified?
+2. Do the repo and namespace match the publishing team without typosquatting?
+3. Was the version/digest approved alongside release notes or a build pipeline?
+4. Is the base image maintained by the organization and actively patched?
+5. Which user does the image run as; are there unusual entrypoints/scripts, embedded secrets, or Docker socket mounts?
+6. Which Ansible/collection/Python/system package versions are inside; are there CVEs or unapproved packages?
+7. Do scanning, signing, attestation, and release evidence bind directly to the exact digest?
+8. Will the controller/runner **actually enforce** image verification policies at pull time?
 
-## 9. Chữ ký image: đừng nhầm Cosign với GPG của Ansible Galaxy
+## 9. Image Signatures: Do Not Confuse Cosign with Ansible Galaxy GPG
 
-Có nhiều hệ sinh thái ký image. Hai hướng thực tế là:
+Multiple image-signing ecosystems exist. Two common approaches are:
 
-- **Cosign/Sigstore** với chữ ký OCI và tùy chọn attestations. Client dùng public key hoặc kiểm tra certificate identity/OIDC issuer theo policy để xác minh đúng publisher.
-- **Podman/container image signature policy** (ví dụ chữ ký GPG kiểu simple signing do một registry/Automation Hub hỗ trợ), được enforce qua `policy.json` và khóa đáng tin.
+- **Cosign/Sigstore** with OCI signatures and optional attestations. Clients use public keys or validate certificate identities/OIDC issuers per policy to verify the publisher.
+- **Podman/container image signature policies** (such as GPG simple signing supported by registries/Automation Hub), enforced via `policy.json` and trusted keys.
 
-Đây **không phải** cơ chế GPG cho `MANIFEST.json` của *Ansible collection*. Mỗi kiểu chữ ký cần công cụ, policy và trust root riêng.
+This is **not** the GPG mechanism used for an *Ansible collection*'s `MANIFEST.json`. Each signature type requires its own tooling, policy, and trust root.
 
-### 9.1. Ví dụ Cosign với public key đã kiểm chứng
+### 9.1. Example Cosign verification with a verified public key
 
-Nếu tổ chức phát hành image bằng Cosign và cung cấp public key qua kênh tin cậy, có thể minh họa bước xác minh **image theo digest**:
+If your organization signs images with Cosign and distributes the public key via a trusted channel, **digest-based** verification looks like:
 
 ```bash
-# Thay <APPROVED_DIGEST> bằng 64 ký tự hex thật đã được phê duyệt.
+# Replace <APPROVED_DIGEST> with the actual approved 64-hex-character digest.
 cosign verify \
   --key /secure/trust/ee-publisher.pub \
   registry.example.test/automation/ee@sha256:<APPROVED_DIGEST>
 ```
 
-Lệnh trên chỉ mang tính minh họa, không thể chạy nguyên trạng với placeholder. Phải kiểm chứng **public key và fingerprint** từ policy/đầu mối phát hành có thẩm quyền, không lấy key không xác minh từ cùng một chỗ vừa tải image. Nếu publisher dùng **keyless signing**, phải dùng tùy chọn xác thực certificate identity và OIDC issuer phù hợp thay cho `--key`, theo chính sách Sigstore hiện hành.
+This command is illustrative only and cannot run as-is with placeholders. Verify the **public key and fingerprint** from an authoritative policy or release owner—never pull an unverified key from the same untrusted location as the image. If the publisher uses **keyless signing**, pass the appropriate certificate identity and OIDC issuer verification flags instead of `--key` per current Sigstore policy.
 
-Kết quả xác minh chữ ký chỉ nói lên mối liên hệ của artifact với key/identity đã tin cậy; vẫn cần quét vulnerability, kiểm tra dependencies và test hành vi.
+Signature verification proves only the link between the artifact and a trusted key/identity; you still need vulnerability scanning, dependency checks, and behavioral testing.
 
-### 9.2. Podman policy và Ansible Builder
+### 9.2. Podman policies and Ansible Builder
 
-Ansible Builder hỗ trợ image verification khi dùng **Podman**. Trong tài liệu Ansible Builder, `--container-policy` có các giá trị:
+Ansible Builder supports image verification when using **Podman**. Per Ansible Builder documentation, `--container-policy` accepts:
 
-| Giá trị | Ý nghĩa | Dùng khi nào |
+| Value | Meaning | When to Use |
 | --- | --- | --- |
-| `ignore_all` | Sinh policy không xác minh chữ ký. | Chỉ trong tình huống thử nghiệm không nhạy cảm đã được đánh giá; không dùng làm chính sách production. |
-| `system` | Dùng `policy.json` tại vị trí chuẩn của hệ thống theo cấu hình sẵn. | Máy build đã được quản trị và có policy tin cậy. |
-| `signature_required` | Builder tạo policy từ cấu hình image để yêu cầu chữ ký khi build. | Muốn enforce signature theo cơ chế image/publisher được Builder hỗ trợ. |
+| `ignore_all` | Generates a policy without signature verification. | Only in evaluated, non-sensitive test scenarios; never as production policy. |
+| `system` | Uses the system's standard `policy.json` as preconfigured. | Build machines already managed with trusted policies. |
+| `signature_required` | Builder generates a policy from image settings requiring signatures during build. | When enforcing signatures for images/publishers supported by Builder. |
 
-Trên AAP 2.6, Private Automation Hub có khả năng ký Execution Environment images; client dùng Podman có thể thiết lập policy và public key để chỉ pull image có chữ ký được phép. Giao diện Hub báo image “Signed” cho biết trạng thái ký ở Hub, **không tự chứng minh mọi execution node đã enforce xác minh khi pull**. Cần kiểm tra chính client/runner/policy.
+In AAP 2.6, Private Automation Hub can sign Execution Environment images; Podman clients can configure policies and public keys to pull only authorized signed images. Seeing "Signed" in the Hub UI indicates signing status on the Hub, **not that every execution node actually enforces verification on pull**. Check the client/runner/policy directly.
 
-Ví dụ lệnh build EE dùng policy đã được cài đặt trên máy build:
+Example EE build command using the build host's configured policy:
 
 ```bash
 ansible-builder build \
@@ -356,15 +356,15 @@ ansible-builder build \
   --tag registry.example.test/automation/ee-web:1.4.0
 ```
 
-**Điều kiện:** `policy.json` của hệ thống phải được cấu hình kiểm chứng các image nền với key/trust policy đã duyệt, registry có quyền truy cập phù hợp, và file `execution-environment.yml` hợp lệ. Nếu policy hệ thống chưa được thiết lập, chỉ dùng `--container-policy system` không tự tạo ra chính sách bảo mật.
+**Prerequisites:** the system `policy.json` must be configured to verify base images against approved keys/trust policies, registry access must be authorized, and `execution-environment.yml` must be valid. Passing `--container-policy system` when the host lacks a configured system policy creates no security enforcement.
 
-Khi mirror một image đã ký sang registry khác, identity trong chữ ký có thể vẫn là **tên ở registry gốc**; tài liệu Builder có trường `signature_original_name` để mô tả trường hợp đó. Không vô hiệu hóa signature verification chỉ để vượt qua mismatch: cần thiết kế đúng identity và mirror được phép.
+When mirroring a signed image to another registry, the identity embedded in the signature may still reflect **the original registry name**; Builder documents the `signature_original_name` field for that case. Never disable signature verification to bypass mismatches—configure the proper identity and approved mirror instead.
 
-## 10. Ghim base image và dependency khi xây dựng Execution Environment
+## 10. Pinning Base Images and Dependencies When Building Execution Environments
 
-EE không chỉ chứa image nền; nó có thể cài **collection**, **Python dependencies** và **system packages** trong quá trình build. Một phiên bản collection được pin nhưng Python package không được pin vẫn khiến hai bản build sử dụng nội dung khác nhau.
+An EE is more than its base image; builds can install **collections**, **Python dependencies**, and **system packages**. Pinning a collection version while leaving Python packages unpinned still allows two builds to pull different contents.
 
-Ví dụ cấu trúc dự án minh họa:
+Illustrative project layout:
 
 ```text
 ee-build/
@@ -374,14 +374,14 @@ ee-build/
 └── bindep.txt
 ```
 
-`execution-environment.yml` theo **Ansible Builder definition version 3**:
+`execution-environment.yml` using **Ansible Builder definition version 3**:
 
 ```yaml
 ---
 version: 3
 images:
   base_image:
-    # Giá trị dưới đây là placeholder minh họa, không phải digest thật.
+    # Value below is an illustrative placeholder, not a real digest.
     name: "registry.example.test/approved/ee-base:1.4.0@sha256:<APPROVED_DIGEST>"
 
 dependencies:
@@ -390,7 +390,7 @@ dependencies:
   system: bindep.txt
 ```
 
-Ví dụ `requirements.yml` dùng trong build:
+Example `requirements.yml` used in the build:
 
 ```yaml
 ---
@@ -401,39 +401,39 @@ collections:
     version: "==9.5.0"
 ```
 
-Các version trên minh họa cú pháp pin; trước khi xây dựng cần xác nhận release tồn tại, có tương thích với bản `ansible-core` và có phương án xác minh nguồn. Không mặc định mọi collection trong public Galaxy có chữ ký GPG được cung cấp bởi server.
+These versions illustrate pinning syntax; before building, confirm the releases exist, match your `ansible-core` version, and have verified provenance. Never assume every collection on public Galaxy carries a server-provided GPG signature.
 
-`requirements.txt` và `bindep.txt` cũng là đầu vào chuỗi cung ứng:
+`requirements.txt` and `bindep.txt` are also supply-chain inputs:
 
 ```text
-# requirements.txt (minh họa - phải review và chọn phiên bản thực)
+# requirements.txt (illustrative - review and select real versions)
 requests==2.32.3
 ```
 
 ```text
-# bindep.txt (minh họa cho EE nền RPM, package phải có trên base image)
+# bindep.txt (illustrative for RPM-based EE; packages must exist on base image)
 git
 ```
 
-Với Python, có thể dùng lockfile có hash theo cơ chế `pip --require-hashes` trong quy trình phù hợp. Tuy nhiên Ansible Builder và tập phụ thuộc của collection cần được cấu hình cho phép kiểm soát thực sự; không giả định ghim một package là đã ghim toàn bộ cây phụ thuộc. Một build mới từ repo có thêm dependency sẽ cần review lại **transitive dependency**.
+For Python, hash-verified lockfiles (`pip --require-hashes`) can be integrated in suitable workflows. However, Ansible Builder and collection dependency resolution must be configured to support strict control; never assume pinning one package pins its entire dependency tree. Every build adding dependencies requires reviewing **transitive dependencies**.
 
-Sau khi có image chuẩn và pass kiểm thử, đẩy lên registry được duyệt, ghi nhận **digest sau push**, scan/report và ký artifact theo chính sách. Với Controller/AWX, chọn đúng EE image được phê duyệt cho job template hoặc organization; nếu có thể, tham chiếu theo digest hoặc version bất biến và enforce pull-policy. Không sử dụng tag `latest` làm bằng chứng bản nào đã thực thi.
+Once a compliant image passes tests, push it to an approved registry, record the **post-push digest**, store scan reports, and sign the artifact per policy. In Controller/AWX, assign the approved EE image to the Job Template or Organization; wherever possible, reference it by digest or immutable version and enforce pull policies. Never use the `latest` tag as proof of what ran.
 
-## 11. VM image: xác minh nguồn AMI hoặc image máy chủ
+## 11. VM Images: Verifying AMI or Server Image Provenance
 
-“Image” còn có thể là **VM image/AMI**, không chỉ container EE. Khi Ansible tạo máy cloud, một AMI độc hại hoặc lỗi thời có thể chứa tài khoản backdoor, SSH key cố định, agent không rõ nguồn hoặc package bị cài thêm.
+"Images" can also mean **VM images/AMIs**, not only EE containers. When Ansible provisions cloud machines, a malicious or stale AMI can hold backdoor accounts, hardcoded SSH keys, unknown agents, or extra packages.
 
-Các câu hỏi phải kiểm tra:
+Questions to verify:
 
-1. **Owner/publisher:** AMI thuộc AWS account ID nào? Có phải account chính thức của vendor hoặc image pipeline nội bộ?
-2. **Region và ID:** AMI ID được kiểm chứng trong region cụ thể chưa? Đừng lấy một ID trên blog rồi giả định nó đáng tin trên mọi tài khoản/khu vực.
-3. **Ngày tạo và trạng thái:** image đang available, còn được bảo trì, đã deprecated hay đã có bản thay thế bảo mật?
-4. **Nguồn build:** có pipeline Packer/EC2 Image Builder hoặc quy trình kiểm chứng tạo image, log, signed provenance và SBOM không?
-5. **Nội dung:** OS version, package updates, tài khoản/authorized_keys, cloud-init, agent monitoring, certificate trust, cấu hình SSH và audit policy.
-6. **Quyền truy cập:** image có công khai ngoài ý muốn, có snapshot volume chứa dữ liệu/secret còn sót không?
-7. **Kiểm thử:** có VM lab được dựng từ đúng image, kiểm tra boot, SSH, package, vulnerability và cleanup không?
+1. **Owner/publisher:** Which AWS account ID owns the AMI? Is it an official vendor account or your internal image pipeline?
+2. **Region and ID:** Has the AMI ID been verified in that specific region? Never copy an ID from a blog post assuming it is trusted across accounts or regions.
+3. **Creation date and state:** Is the image available, still maintained, deprecated, or superseded by a security update?
+4. **Build origin:** Is there a Packer/EC2 Image Builder pipeline or auditable build process with logs, signed provenance, and an SBOM?
+5. **Contents:** OS version, package patch level, accounts/`authorized_keys`, `cloud-init`, monitoring agents, trust store certificates, SSH config, and audit policies.
+6. **Access permissions:** Was the image made public unintentionally, or do backing snapshots contain leftover data/secrets?
+7. **Testing:** Has a lab VM been launched from that exact image to verify boot, SSH, packages, vulnerabilities, and cleanup?
 
-Ví dụ lệnh **chỉ đọc** với AWS CLI (phải thay placeholder bằng AMI ID thật và dùng AWS profile được phép):
+Example **read-only** AWS CLI query (substitute a real AMI ID and use an authorized AWS profile):
 
 ```bash
 aws ec2 describe-images \
@@ -443,257 +443,257 @@ aws ec2 describe-images \
   --output table
 ```
 
-Kết quả giúp kiểm tra owner ID, tên, trạng thái, thời gian nhưng **không chứng minh nội dung AMI an toàn**. Cần so account ID với danh sách publisher được duyệt, chấp nhận image theo pipeline riêng, rồi kiểm tra boot + Ansible connectivity và trạng thái hệ điều hành trên VM lab.
+This checks owner ID, name, state, and timestamps, yet **does not prove the AMI contents are safe**. Compare the owner account ID against an approved publisher list, accept images per your pipeline process, and then validate boot, Ansible connectivity, and OS posture on a lab VM.
 
-Nếu dùng image private của doanh nghiệp, quá trình “được tạo bởi account nội bộ” cũng không đủ: account/build pipeline có thể bị chiếm hoặc image đã bị thay đổi ngoài quy trình. Hãy giữ provenance và có cơ chế phê duyệt digest/snapshot/version thích hợp.
+Even for private enterprise images, "created by an internal account" is not sufficient alone: build accounts or pipelines can be compromised, or images altered out-of-band. Maintain provenance and approve specific digests/snapshots/versions.
 
-## 12. SBOM, quét CVE và kiểm thử hành vi
+## 12. SBOMs, CVE Scanning, and Behavioral Testing
 
-Sau khi xác minh nguồn và hash/chữ ký, tiếp tục kiểm tra thành phần và khả năng vận hành:
+After verifying provenance and hashes/signatures, verify components and runtime behavior:
 
-| Bước | Công cụ ví dụ | Kết quả cần lưu | Hạn chế |
+| Step | Example Tools | Evidence to Retain | Limitations |
 | --- | --- | --- | --- |
-| SBOM | Syft, builder metadata, công cụ quản trị dependency. | Danh sách package/libraries + phiên bản, định dạng SPDX/CycloneDX. | Không phải mọi thành phần đều phát hiện hoàn toàn. |
-| Vulnerability scan | Trivy, Grype hoặc scanner tổ chức. | Lỗ hổng, severity, fixed version, exception được phê duyệt. | DB/CVE cập nhật theo thời gian; có false positive/negative. |
-| Static analysis | `ansible-lint`, code review, kiểm tra YAML và shell. | Anti-pattern, hành vi nguy cơ cao, quy tắc policy. | Không tự phát hiện mọi logic độc hại. |
-| Unit/role tests | Molecule, `ansible-playbook --syntax-check`. | Kết quả unit/role, idempotence, resource scope. | Container test không thay thế VM/systemd/network thật. |
-| Runtime integration | Staging/VM/canary, test ứng dụng. | Kết nối, config, handler, health check và rollback. | Không thay thế nguồn gốc và signature validation. |
+| SBOM | Syft, builder metadata, dependency managers. | Package/library list + versions in SPDX/CycloneDX format. | Not every component is detected completely. |
+| Vulnerability scan | Trivy, Grype, or organizational scanner. | Findings, severity, fixed versions, approved exceptions. | CVE databases lag/update over time; false positives/negatives exist. |
+| Static analysis | `ansible-lint`, code review, YAML/shell inspection. | Anti-patterns, high-risk behavior, policy violations. | Does not automatically detect all malicious logic. |
+| Unit/role tests | Molecule, `ansible-playbook --syntax-check`. | Unit/role results, idempotence, resource scope. | Container tests do not replace real VMs/systemd/networking. |
+| Runtime integration | Staging/VM/canary, application tests. | Connectivity, configs, handlers, health checks, rollback. | Does not replace origin and signature validation. |
 
-Ví dụ luồng kiểm tra một EE image đã được chọn đúng digest:
+Example scan of an EE image selected by exact digest:
 
 ```bash
-# Lệnh minh họa: thay tên/digest bằng artifact được phê duyệt.
+# Illustrative command: substitute an approved image name and digest.
 trivy image \
   --severity HIGH,CRITICAL \
   --exit-code 1 \
   registry.example.test/automation/ee@sha256:<APPROVED_DIGEST>
 ```
 
-`trivy` phải được cài trong môi trường kiểm tra; đặt ngưỡng severity và cách xử lý lỗ hổng theo policy của doanh nghiệp. Scanner phát hiện CVE đã biết không thể kết luận collection đã an toàn trước một backdoor không có CVE.
+`trivy` must be installed in the test environment; configure severity thresholds and remediation workflows per corporate policy. Scanners catching known CVEs cannot prove a collection is safe against a backdoor that has no CVE.
 
-Các ngoại lệ (ví dụ CVE false positive hoặc thành phần không bị ảnh hưởng) phải có mã ticket, lý do, người duyệt, thời hạn và cách kiểm chứng, thay vì thêm `--exit-code 0` cho toàn pipeline để làm kết quả pass.
+Exceptions (such as CVE false positives or unaffected components) require a ticket ID, rationale, approver, expiration date, and verification plan—never add `--exit-code 0` pipeline-wide just to force a pass.
 
-## 13. Hash và chữ ký: thực hành kiểm tra tính toàn vẹn
+## 13. Hashes and Signatures: Practicing Integrity Verification
 
-Trong các tình huống cần chuyển artifact qua mirror nội bộ hoặc lưu offline, có thể kiểm tra SHA-256:
+When transferring artifacts through internal mirrors or offline storage, you can check SHA-256:
 
 ```bash
-# Trên Linux, sau khi file đã được nhận từ nguồn cho phép:
+# On Linux, after retrieving the file from an authorized source:
 sha256sum approved-collection.tar.gz
 
-# expected.sha256 phải được lấy qua kênh có xác thực độc lập.
+# expected.sha256 must come through an independently authenticated channel.
 sha256sum -c expected.sha256
 ```
 
-Ví dụ `expected.sha256` có dạng:
+Example `expected.sha256` format:
 
 ```text
 <64_HEX_CHARS_FROM_APPROVED_CHANNEL>  approved-collection.tar.gz
 ```
 
-Đây chỉ là mô tả format; dòng có placeholder **không phải checksum hợp lệ**. Một checksum và artifact tải cùng từ mirror đã bị chiếm có thể bị sửa đồng thời; cần so với checksum đã được phê duyệt qua kênh khác hoặc một chữ ký số hợp lệ gắn với trust anchor.
+This describes format only; the placeholder line **is not a valid checksum**. Both a checksum and an artifact fetched from a compromised mirror can be altered together; compare against an approved checksum from another channel or a valid signature tied to a trust anchor.
 
-**So sánh nhanh:**
+**Quick comparison:**
 
-- `SHA-256`: hash kiểm tra **toàn vẹn** so với giá trị kỳ vọng, không có thông tin danh tính publisher.
-- `GPG signature`: có thể xác minh tính toàn vẹn và khóa ký, nhưng chỉ có ý nghĩa về publisher nếu fingerprint/chuỗi tin cậy được xác nhận.
-- `Cosign/OCI signature`: liên kết chữ ký với image digest và danh tính theo cơ chế cụ thể; không thay thế policy/vulnerability scan.
-- `Git commit hash`: xác định object, nhưng nguồn Git, xác thực repository và trạng thái review vẫn cần kiểm chứng.
+- `SHA-256`: hash verifying **integrity** against an expected value; carries no publisher identity.
+- `GPG signature`: can verify integrity and signing key, yet proves publisher identity only if fingerprints/trust chains are confirmed.
+- `Cosign/OCI signature`: binds a signature to an image digest and identity via specific mechanisms; does not replace policies or vulnerability scans.
+- `Git commit hash`: identifies a Git object, yet Git origin, repo authentication, and review state still need verification.
 
-Một trường hợp mẫu: bạn đã review Git commit A và nhận artifact từ CI build commit A. Chỉ nhìn số version “1.4.0” trong filename không đủ; phải liên kết artifact digest với commit A qua **signed provenance/CI record đáng tin**, nếu không một file khác vẫn có thể được đặt cùng tên.
+Example scenario: you reviewed Git commit A and received an artifact from CI building commit A. Seeing version "1.4.0" in the filename is insufficient; bind the artifact digest to commit A via **trusted signed provenance/CI records**, otherwise a different file could share the same filename.
 
-## 14. Quy trình phê duyệt dependency trước khi nhập vào dự án
+## 14. Dependency Approval Workflow Before Project Adoption
 
-Một quy trình thực tế nên có **đầu vào rõ ràng và trạng thái phê duyệt** thay vì để từng kỹ sư tự cài version mới trên laptop.
+A practical process needs **explicit intake and approval states** rather than letting engineers install new versions ad-hoc on laptops.
 
-### 14.1. Bảng kiểm theo loại artifact
+### 14.1. Evidence checklist by artifact type
 
-| Bằng chứng | Role | Collection | EE/container image | VM image |
+| Evidence | Role | Collection | EE/Container Image | VM Image |
 | --- | --- | --- | --- | --- |
-| Nguồn/phạm vi sở hữu | Galaxy namespace hoặc Git org/repo. | Galaxy/Automation Hub namespace và publisher. | Registry, repository và nhóm phát hành. | Cloud account ID, pipeline và region. |
-| Version cố định | Role release/tag hoặc commit. | Collection exact version/manifest. | Image digest đã được phê duyệt. | AMI ID/image version, snapshot và region. |
-| Xác thực nội dung | Signed tag/commit hoặc checksum từ kênh tin cậy khi có. | GPG signature/manifest khi distribution server hỗ trợ; quy trình thay thế với Git/tarball. | Chữ ký OCI/GPG/Sigstore theo chính sách image; digest. | Provenance của pipeline tạo image, nguồn publisher, integrity metadata. |
-| Review dependency | Role dependencies, script và task. | Galaxy dependencies, Python/system packages, plugin code. | Base image, layers, collections, Python/system packages. | OS packages, agents, startup scripts, tài khoản/SSH. |
-| Thử trong môi trường cô lập | Molecule/VM và `--check` thích hợp. | Plugin test và playbook smoke test. | Chạy job với EE canary trong môi trường hạn chế. | Cấp VM lab rồi kiểm tra OS/network/Ansible. |
-| Kết quả audit | Tên/commit/owner/reviewer. | FQCN/version/signing policy. | Registry@digest, signer, SBOM, CVEs. | Account, AMI ID, version, pipeline và test. |
+| Source/ownership scope | Galaxy namespace or Git org/repo. | Galaxy/Automation Hub namespace and publisher. | Registry, repository, and release team. | Cloud account ID, pipeline, and region. |
+| Pinned version | Role release/tag or commit. | Collection exact version/manifest. | Approved image digest. | AMI ID/image version, snapshot, and region. |
+| Content authenticity | Signed tag/commit or trusted-channel checksum when available. | GPG signature/manifest when server supports it; alternate process for Git/tarballs. | OCI/GPG/Sigstore signature per image policy; digest. | Image pipeline provenance, publisher origin, integrity metadata. |
+| Dependency review | Role dependencies, scripts, and tasks. | Galaxy dependencies, Python/system packages, plugin code. | Base image, layers, collections, Python/system packages. | OS packages, agents, startup scripts, accounts/SSH. |
+| Isolated testing | Molecule/VM and suitable `--check`. | Plugin tests and playbook smoke tests. | Canary job run with EE in restricted environment. | Launch lab VM and test OS/network/Ansible. |
+| Audit record | Name/commit/owner/reviewer. | FQCN/version/signing policy. | Registry@digest, signer, SBOM, CVEs. | Account, AMI ID, version, pipeline, tests. |
 
-**Chỉ sau khi có bằng chứng phù hợp**, artifact mới được đưa vào allowlist hoặc mirror nội bộ. Một artifact không có chữ ký không nhất thiết luôn bị cấm trong mọi tổ chức, nhưng phải có **ngoại lệ hoặc quy trình xác minh thay thế được duyệt**, được ghi đúng mức độ bảo đảm, không được giả vờ đã qua kiểm tra chữ ký.
+**Only after collecting appropriate evidence** should an artifact enter an allowlist or internal mirror. Unsigned artifacts are not necessarily banned in every organization, yet require an **approved exception or compensating verification process** documented at its true assurance level—never claim "signature verified" without signatures.
 
-### 14.2. Ma trận ra quyết định
+### 14.2. Decision flow
 
 ```mermaid
 flowchart TD
-    A["Đề nghị thêm role / collection / image"] --> B{"Publisher/source có trong allowlist?"}
-    B -->|Không| C["Dừng và yêu cầu thẩm định nguồn"]
-    B -->|Có| D{"Version/digest/commit xác định?"}
-    D -->|Không| E["Ghim bản đã duyệt trước khi build"]
-    D -->|Có| F{"Có cơ chế xác thực bắt buộc theo policy?"}
-    F -->|Có| G{"Chữ ký / trust identity hợp lệ?"}
-    G -->|Không| H["BLOCK: không dùng artifact"]
-    G -->|Có| I["Review dependency + CVE + behavior"]
-    F -->|Không| J["Thực hiện xác minh thay thế được duyệt"]
+    A["Request to add role / collection / image"] --> B{"Publisher/source allowlisted?"}
+    B -->|No| C["Stop and request source vetting"]
+    B -->|Yes| D{"Version/digest/commit pinned?"}
+    D -->|No| E["Pin approved version before build"]
+    D -->|Yes| F{"Mandatory verification per policy?"}
+    F -->|Yes| G{"Valid signature / trust identity?"}
+    G -->|No| H["BLOCK: reject artifact"]
+    G -->|Yes| I["Review dependencies + CVEs + behavior"]
+    F -->|No| J["Run approved alternate verification"]
     J --> I
-    I --> K{"Đạt security gate và test?"}
-    K -->|Không| L["Quarantine / sửa / xử lý ngoại lệ có duyệt"]
-    K -->|Có| M["Mirror/approve + lưu bằng chứng"]
-    M --> N["Cấu hình EE / playbook canary"]
+    I --> K{"Passes security gates and tests?"}
+    K -->|No| L["Quarantine / fix / approved exception"]
+    K -->|Yes| M["Mirror/approve + store evidence"]
+    M --> N["Configure canary EE / playbook"]
 ```
 
-Đừng bắt đầu bằng việc **chạy role đáng ngờ** chỉ để xem điều gì xảy ra. Kiểm tra metadata, repository và artifact trong môi trường review có ít quyền trước; nếu cần chạy thử, dùng lab/CI runner cô lập **không** có credential production hoặc quyền đến mạng nội bộ nhạy cảm.
+Never start by **running a suspicious role** just to see what happens. Inspect metadata, repositories, and artifacts in a low-privilege review environment first; when execution testing is required, use an isolated lab/CI runner with **no** production credentials or access to sensitive internal networks.
 
-## 15. Ví dụ pipeline kiểm soát nguồn Ansible
+## 15. Example Ansible Provenance-Control Pipeline
 
-Giả sử một nhóm sử dụng role từ Git đã phê duyệt, collection từ signed Automation Hub và EE image từ private registry. Có thể tổ chức các gate theo thứ tự:
+Suppose a team uses roles from approved Git repos, collections from a signed Automation Hub, and EE images from a private registry. Gates can be ordered as follows:
 
-| Gate | Nội dung | Khi thất bại |
+| Gate | Checks | On Failure |
 | --- | --- | --- |
-| **1. Source policy** | So namespace, Git host, registry và cloud owner với allowlist. | Từ chối artifact không đúng nguồn. |
-| **2. Version policy** | Chặn `latest`/`main` chưa duyệt; yêu cầu exact version/commit/digest. | Yêu cầu ghim bản cụ thể. |
-| **3. Authenticity** | Kiểm tra chữ ký có trusted key/identity theo loại artifact, hoặc cơ chế thay thế đã duyệt. | Dừng; không tự tắt TLS hoặc GPG. |
-| **4. Dependencies** | Rà soát cây phụ thuộc và package được builder tự cài. | Chặn dependency không được phép hoặc có thay đổi ngoài review. |
-| **5. Vulnerability/SBOM** | Tạo SBOM, scan image/package, xét mức rủi ro và ngoại lệ. | Từ chối hoặc yêu cầu đánh giá có người phê duyệt. |
-| **6. Behavior tests** | Syntax, lint, Molecule, unit/integration test trên môi trường giới hạn. | Dừng phát hành hoặc yêu cầu sửa playbook/role. |
-| **7. Release & execution** | Build, sign, lưu digest/provenance và chạy canary; theo dõi job events. | Rollback/dừng rollout theo quy trình. |
+| **1. Source policy** | Match namespaces, Git hosts, registries, and cloud owners against allowlists. | Reject non-compliant sources. |
+| **2. Version policy** | Block unapproved `latest`/`main`; require exact version/commit/digest. | Require explicit pinning. |
+| **3. Authenticity** | Verify signatures with trusted keys/identities per artifact type, or approved alternates. | Halt; never disable TLS or GPG. |
+| **4. Dependencies** | Inspect dependency trees and packages auto-installed by builders. | Block unapproved or unreviewed dependencies. |
+| **5. Vulnerability/SBOM** | Generate SBOM, scan images/packages, evaluate risk and exceptions. | Reject or require approved risk sign-off. |
+| **6. Behavior tests** | Syntax, lint, Molecule, unit/integration tests in restricted env. | Halt release or require playbook/role fixes. |
+| **7. Release & execution** | Build, sign, record digest/provenance, and run canary; watch job events. | Roll back / halt rollout per procedure. |
 
-Ví dụ một chuỗi lệnh **minh họa**, cố ý có placeholder; các phần xác minh phải dùng registry/key/artifact được quản lý thật:
+Illustrative command sequence containing intentional placeholders; real verification must use managed registries, keys, and artifacts:
 
 ```bash
 set -euo pipefail
 
-# 1. Xem công cụ đang chạy trong môi trường build.
+# 1. Inspect tools running in the build environment.
 ansible --version
 ansible-galaxy collection list
 
-# 2. Cài role đã được phê duyệt theo requirements và path riêng.
+# 2. Install approved roles from requirements into a dedicated path.
 ansible-galaxy role install \
   -r requirements.yml \
   --roles-path ./vendor_roles
 
-# 3. Cài collection từ distribution server đã hỗ trợ chữ ký.
+# 3. Install collection from a distribution server supporting signatures.
 ansible-galaxy collection install approved_ns.approved_coll \
   --server https://hub.example.test/api/galaxy/content/published/ \
   --keyring /secure/trust/galaxy-pubring.kbx \
   --required-valid-signature-count '+1'
 
-# 4. Xác minh lại collection đã cài.
+# 4. Re-verify the installed collection.
 ansible-galaxy collection verify approved_ns.approved_coll \
   --server https://hub.example.test/api/galaxy/content/published/ \
   --keyring /secure/trust/galaxy-pubring.kbx \
   --required-valid-signature-count '+1'
 
-# 5. Kiểm tra source/playbook và test role trên lab phù hợp.
+# 5. Validate playbook syntax/lint and test roles in an appropriate lab.
 ansible-playbook -i inventories/lab.ini playbooks/site.yml --syntax-check
 ansible-lint
 ```
 
-Các lệnh trên **không tạo một CI pipeline có thể chạy nguyên trạng**: `approved_ns.approved_coll`, host Automation Hub, keyring và đường dẫn project là placeholder; file `requirements.yml` phải mô tả những role đã được phê duyệt. Bước tải collection có signature sẽ **fail đúng thiết kế** nếu server không hỗ trợ ký hoặc key không khớp. Thay vì thêm `--disable-gpg-verify` để lách gate, phải xem lại nguồn artifact hoặc yêu cầu phê duyệt một quy trình thay thế.
+These commands **do not form a runnable out-of-the-box CI pipeline**: `approved_ns.approved_coll`, the Automation Hub host, keyring, and project paths are placeholders; `requirements.yml` must list approved roles. The signed collection step will **fail by design** if the server does not support signing or the key does not match. Instead of adding `--disable-gpg-verify` to bypass the gate, investigate the artifact source or seek approval for an alternative process.
 
-Nếu dùng signed image, thêm bước xác minh **image theo digest** và chính sách pull của Podman/runner trước khi build/job. Nếu dùng Git dependency, thêm bước đối chiếu commit hoặc signed tag với trusted publisher; không dùng Galaxy signature verification để “bao phủ” đường Git.
+When using signed images, add **digest-based image verification** and Podman/runner pull-policy enforcement before builds or jobs. When using Git dependencies, verify commits or signed tags against trusted publishers; never expect Galaxy signature verification to cover Git paths.
 
-### 15.1. Vì sao chọn fail-closed?
+### 15.1. Why fail closed?
 
-Đối với nguồn được yêu cầu ký, các trạng thái sau phải được xử lý là **chưa đạt**:
+For sources requiring signatures, treat all of the following as **failures**:
 
-- Không có signature trong nguồn phân phối.
-- Public key không nằm trong trust store được phê duyệt.
-- Chữ ký sai, hết hạn hoặc key bị thu hồi theo policy.
-- Version/digest được pull khác bản đã review.
-- Scanner không truy cập được database hoặc bước scan không chạy nhưng pipeline vẫn tính pass.
-- Code review phát hiện task ngoài phạm vi hoặc dependency trỏ tới domain không được phép.
+- Missing signature from the distribution source.
+- Public key absent from the approved trust store.
+- Invalid or expired signature, or revoked key per policy.
+- Pulled version/digest differs from the reviewed one.
+- Scanner cannot reach its database or scan step was skipped yet pipeline still reported pass.
+- Code review finds out-of-scope tasks or dependencies reaching unapproved domains.
 
-Một pipeline “pass” khi tool kiểm tra chết giữa chừng không phải là một security gate đáng tin cậy. Cần phân biệt **scan pass** với **scan skipped/unavailable** và xác định policy khi nguồn dữ liệu tạm gián đoạn.
+A pipeline reporting "pass" when a checker crashes mid-run is not a reliable security gate. Distinguish **scan passed** from **scan skipped/unavailable** and define clear policy for temporary data-feed outages.
 
-## 16. Dùng artifact đã duyệt trong AWX / Automation Controller
+## 16. Using Approved Artifacts in AWX / Automation Controller
 
-Khi chuyển từ CLI sang AWX/Automation Controller, chuỗi cung ứng còn một bước: **đảm bảo job thực thi đúng artifact** đã được thẩm định.
+Moving from CLI to AWX/Automation Controller adds another step: **ensuring jobs execute the exact vetted artifacts**.
 
-### 16.1. Project và nguồn playbook
+### 16.1. Projects and playbook sources
 
-- Project nên trỏ repository Git đã được kiểm soát branch protection, review và release.
-- Trước khi cho job sử dụng, kiểm tra **SCM revision** cụ thể đã được đồng bộ; nhánh `main` có thể đổi sau review.
-- Cấu hình project update và job template sao cho không âm thầm nhận commit chưa được phê duyệt trước khi chạy production.
-- Với role/collection lấy ngoài repo, kiểm tra cách chúng được đóng gói vào EE hoặc tải trong project update; nguồn và version phải thống nhất với build được duyệt.
+- Projects should point to Git repositories enforcing branch protection, code review, and release controls.
+- Before running jobs, verify the exact synced **SCM revision**; mutable branches like `main` can change after review.
+- Configure project updates and Job Templates so unapproved commits cannot slip in silently before production runs.
+- For roles/collections outside the repo, check whether they are baked into the EE or fetched during project update; sources and versions must match approved builds.
 
-Không giả định “job template tên Deploy Prod” là bằng chứng logic playbook hay dependency không thay đổi. Xem job event/source revision, EE image thực tế, inventory, credential và quyền Execute theo run.
+Never treat "Job Template named Deploy Prod" as proof that playbook logic or dependencies have not changed. Inspect job event/source revisions, actual EE images, inventories, credentials, and Execute rights per run.
 
-### 16.2. Execution Environment và registry
+### 16.2. Execution Environments and registries
 
-- Dùng registry/namespace đã duyệt, hạn chế registry credential theo nguyên tắc least privilege.
-- Chọn image theo digest hoặc release bất biến, ghi lại image digest trong hồ sơ phát hành.
-- Đảm bảo image đã ký và **runner/controller/container runtime** enforce policy khi pull. Việc UI hiển thị Signed ở Hub không thay cho kiểm tra client.
-- Không cho user có quyền Execute mở rộng tùy ý chọn EE image không đáng tin, sửa inventory hay thêm credential theo cách vượt chính sách.
-- Test một job canary với EE mới để kiểm tra Python/collections/plugins thực tế.
+- Use approved registries/namespaces and restrict registry credentials under least privilege.
+- Select images by digest or immutable release and record the image digest in release logs.
+- Ensure images are signed and **runners/controllers/container runtimes** enforce pull policies. Showing "Signed" in the Hub UI does not substitute for client verification.
+- Never let users with broad Execute rights pick arbitrary untrusted EE images, swap inventories, or attach unauthorized credentials.
+- Run a canary job with each new EE to verify actual Python, collection, and plugin behavior.
 
-**Bảo vệ secret:** AWX/Controller có thể cấp SSH/cloud credentials cho job; role, collection plugin hoặc EE image có khả năng tiếp cận secret khi được phép chạy trong phiên job. Vault hoặc masked field không phải sandbox chống mã đã được tin cho chạy. Vì vậy **phê duyệt dependency là điều kiện tiên quyết**, không chỉ là bổ sung cho phân quyền RBAC.
+**Protecting secrets:** AWX/Controller injects SSH/cloud credentials into jobs; roles, collection plugins, or EE images can access those secrets once permitted to run in the job session. Vault or masked fields do not sandbox code already trusted to execute. Thus **dependency approval is a prerequisite**, not merely an add-on to RBAC.
 
-### 16.3. Lưu bằng chứng sau mỗi job
+### 16.3. Recording evidence after each job
 
-Một bản ghi audit tối thiểu gồm: job ID, project SCM revision, inventory ID/nhóm host, job template version, execution environment image digest, Ansible/collection versions, signer hoặc nguồn phát hành đã kiểm tra, người/cơ chế phê duyệt và kết quả kiểm thử. Tránh lưu mật khẩu/secret trong log hoặc artifact; dùng `no_log: true` tại các task có dữ liệu nhạy cảm và phân quyền người xem job output.
+A minimal audit record includes: job ID, project SCM revision, inventory ID/host group, job template version, Execution Environment image digest, Ansible/collection versions, verified signer or release origin, approver/approval mechanism, and test results. Never store passwords/secrets in logs or artifacts; set `no_log: true` on tasks handling sensitive data and restrict job output viewers.
 
-## 17. Cập nhật định kỳ và phản ứng khi nguồn bị xâm phạm
+## 17. Periodic Updates and Compromised-Source Response
 
-**Pin phiên bản** giúp ổn định triển khai, nhưng không có nghĩa giữ một dependency có CVE mãi mãi. Cần lịch đánh giá cập nhật và một nhánh ứng phó khi có dấu hiệu publisher bị xâm phạm.
+**Pinning versions** stabilizes deployments, yet does not justify keeping dependencies with known CVEs indefinitely. Maintain an update cadence and an incident branch if a publisher appears compromised.
 
-Quy trình cập nhật có kiểm soát:
+Controlled update workflow:
 
-1. Theo dõi advisory của Ansible, collection/role publisher, base image và vulnerability scanner.
-2. Xác định phiên bản đang sử dụng và các job/EE bị ảnh hưởng.
-3. Chọn bản thay thế được publisher phê duyệt, lấy metadata/chữ ký/digest qua nguồn tin cậy.
-4. Review diff source, dependency, Python/system packages và thay đổi privilege.
-5. Build EE/test role trên môi trường cô lập, thử canary và health check.
-6. Ghi quyết định release mới, cập nhật pin và tài liệu phục hồi.
-7. Thu hồi/loại bỏ artifact cũ khỏi đường sử dụng sau khi hoàn tất thay thế; lưu lại bằng chứng cần thiết theo retention policy.
+1. Monitor advisories from Ansible, role/collection publishers, base images, and vulnerability scanners.
+2. Identify running versions and affected jobs/EEs.
+3. Choose a publisher-approved replacement, fetching metadata/signatures/digests over trusted channels.
+4. Review diffs in source code, dependencies, Python/system packages, and privilege requirements.
+5. Build the EE/test roles in isolation, run a canary, and verify health checks.
+6. Record the new release decision, update pins, and document recovery steps.
+7. Retire/remove old artifacts from active paths once replacement finishes; retain required evidence per retention policy.
 
-Nếu **nghi ngờ nguồn bị chiếm quyền**:
+If **source compromise is suspected**:
 
-- **Ngừng nhận bản mới** từ publisher/registry đang nghi ngờ và cô lập artifact chưa được phê duyệt.
-- Tạm dừng job template/pipeline sử dụng artifact bị ảnh hưởng nếu có nguy cơ thực thi mã độc với credential mạnh.
-- Xác định image digest/collection version/role commit thực sự đã chạy ở từng job, không chỉ tên tag.
-- Rà soát log egress, thay đổi trên host, job events, và dấu hiệu rò rỉ credential theo quy trình incident response.
-- **Xoay credential** đã có khả năng bị mã đáng ngờ tiếp cận; không đủ nếu chỉ rollback package/image.
-- Xác minh nguồn sạch từ publisher/kênh độc lập trước khi phục hồi; có thể rebuild EE từ base image mới và dependency đã review.
+- **Halt ingestion** of new releases from the suspect publisher/registry and quarantine unvetted artifacts.
+- Pause affected Job Templates/pipelines if malicious code might execute with strong credentials.
+- Identify the exact image digests, collection versions, and role commits that actually ran in past jobs—not just tag names.
+- Audit egress logs, host modifications, job events, and indicators of credential exposure per incident response procedures.
+- **Rotate credentials** potentially reachable by suspicious code; simply rolling back a package or image is not enough.
+- Verify clean origins via independent publisher channels before restoring; rebuild EEs from fresh base images and reviewed dependencies if needed.
 
-Rollback từ image tag mới về tag cũ cũng cần kiểm tra digest và chữ ký của bản cũ: không được suy luận bản cũ an toàn chỉ vì “đã chạy được trước đây”.
+Rolling back from a newer image tag to an older tag still requires verifying the older build's digest and signature: never assume an older build is safe just because "it worked before."
 
-## 18. Những lỗi và ngộ nhận thường gặp
+## 18. Common Mistakes and Misconceptions
 
-| Biểu hiện | Ngộ nhận hoặc nguyên nhân | Cách xử lý đúng |
+| Symptom | Misconception or Cause | Correct Practice |
 | --- | --- | --- |
-| Role có nhiều lượt download nên được cho chạy production | Mức phổ biến không chứng minh danh tính hoặc review code. | Kiểm tra namespace, repo owner, commit/tag, task, dependencies và test. |
-| Pin role `main` hoặc image `latest` rồi cho là reproducible | Branch/tag có thể đổi theo thời gian. | Ghim commit SHA, release được xác minh, image digest sau push. |
-| `sha256sum -c` pass nhưng artifact vẫn nghi ngờ | Digest được lấy từ cùng nguồn bị chiếm. | Đối chiếu expected checksum từ kênh độc lập, signed metadata hoặc pipeline được phê duyệt. |
-| GPG “Good signature” nhưng không rõ người ký | Public key không được đối chiếu fingerprint/danh tính. | Xác minh trust anchor; đánh giá key rotation/revocation. |
-| Galaxy collection không có signature | Distribution server không hỗ trợ ký hoặc collection chưa được ký. | Không ghi “signed”; dùng nguồn khác hoặc quy trình thay thế có duyệt. |
-| Collection từ Git không được verify bằng Galaxy GPG | `ansible-galaxy` không áp dụng cơ chế user signature giống signed server cho Git/tarball. | Xác minh Git signature/repository/commit và provenance riêng. |
-| Tắt GPG/TLS để build qua được | Đang phá cơ chế kiểm tra nguồn. | Điều tra CA, keyring, server và policy; chỉ tạo ngoại lệ chính thức khi có cơ sở. |
-| Image theo digest nhưng còn CVE nghiêm trọng | Digest xác định artifact, không kiểm tra mức an toàn. | Dùng SBOM/scan và policy xử lý CVE. |
-| Quét lỗ hổng pass nhưng có script độc hại | Scanner CVE không phát hiện mọi logic hành vi. | Review source, behavior tests và giới hạn quyền. |
-| EE image Signed trong Hub nhưng runner kéo unsigned image | Client chưa enforce policy hoặc đang dùng nguồn khác. | Kiểm tra Podman `policy.json`/registry identity tại môi trường thực thi. |
-| CI collection version đúng nhưng job dùng bản khác | EE cũ, collection path khác hoặc project update tự đồng bộ thêm. | Ghi và đối chiếu EE digest/SCM revision/`ansible-galaxy collection list` trong đúng môi trường job. |
-| AMI có tên “official” nhưng owner ID không khớp | Tên image có thể được bên khác đặt tương tự. | Xác minh owner account ID và pipeline phát hành. |
-| Builder dùng image đã mirror nhưng signature name mismatch | Chữ ký gắn danh tính image gốc. | Thiết kế trust policy và `signature_original_name` đúng theo tài liệu, không tắt xác minh. |
-| Runner test thất bại do package version mới | Dependency range quá rộng hoặc transitive deps thay. | Ghim tập dependency được duyệt, review diff và rebuild có kiểm soát. |
-| Key bị thu hồi vẫn tiếp tục được chấp nhận | Trust store/cache/policy chưa được cập nhật. | Cập nhật trusted keys và kiểm chứng trạng thái signature theo quy trình incident. |
+| Role has high downloads so it runs in prod | Popularity proves neither publisher identity nor code review. | Check namespace, repo owner, commit/tag, tasks, dependencies, and tests. |
+| Pinning role `main` or image `latest` as reproducible | Branches/tags change over time. | Pin commit SHAs, verified releases, and post-push image digests. |
+| `sha256sum -c` passes yet artifact is suspect | Digest was fetched from the same compromised source. | Compare expected checksum from an independent channel, signed metadata, or approved pipeline. |
+| GPG "Good signature" without knowing signer | Public key fingerprint/identity was never verified. | Verify trust anchor; evaluate key rotation/revocation. |
+| Galaxy collection lacks signature | Distribution server lacks signing or collection is unsigned. | Never record "signed"; switch source or follow approved alternate vetting. |
+| Collection from Git not verified by Galaxy GPG | `ansible-galaxy` does not apply user signatures for Git/tarballs like signed servers. | Verify Git signatures/repo/commit and provenance separately. |
+| Disabling GPG/TLS to get builds green | Bypassing origin checks. | Fix CA, keyring, server, and policy; grant formal exceptions only with justification. |
+| Image pinned by digest yet holds critical CVEs | Digest identifies contents, not security posture. | Apply SBOM/scanning and CVE remediation policies. |
+| CVE scan passes yet malicious script exists | CVE scanners do not catch custom malicious logic. | Review code, run behavior tests, and limit privileges. |
+| EE image Signed in Hub yet runner pulls unsigned | Client fails to enforce policy or uses another registry. | Check Podman `policy.json`/registry identity in the execution environment. |
+| CI shows right collection version yet job runs another | Stale EE, different collection path, or auto project sync. | Record and inspect EE digest/SCM revision/`ansible-galaxy collection list` inside the job environment. |
+| AMI named "official" yet owner ID mismatches | Anyone can name an image similarly. | Verify owner account ID and release pipeline. |
+| Builder mirrors signed image yet signature name mismatches | Signatures bind original image identity. | Configure trust policy and `signature_original_name` per docs rather than disabling verification. |
+| Runner tests fail due to newer package version | Broad dependency ranges or changed transitive deps. | Pin approved dependencies, review diffs, and rebuild under control. |
+| Revoked key continues to be accepted | Trust store/cache/policy not updated. | Refresh trusted keys and re-verify signature status per incident plan. |
 
-## 19. Bài tập thực hành không cần cấp quyền production
+## 19. Hands-On Exercises Without Production Privileges
 
-### Bài A — Thẩm định một role trước khi cài
+### Exercise A — Vetting a role before installation
 
-Chọn **một role công khai cho phép review** do giảng viên hoặc nhóm platform duyệt. Không cài thẳng lên host production. Lập phiếu review gồm:
+Select **one publicly reviewable role** approved by an instructor or platform team. Do not install it straight onto production hosts. Fill out a review sheet covering:
 
-1. Namespace, role name, repository URL, publisher, license và release đang xem xét.
-2. Version hoặc Git commit SHA **cụ thể**.
-3. Các file trong `tasks/`, `handlers/`, `templates/`, `files/`, `meta/` có tác dụng gì.
-4. Các lệnh `shell`, tải mã từ internet, quyền `become` hoặc sửa file hệ thống nào cần lý do.
-5. Role dependencies và những package bên ngoài cần cài.
-6. Kết quả `--syntax-check`, lint và Molecule/VM test nếu môi trường có sẵn.
-7. Quyết định **Approve / Reject / Needs review** và lý do.
+1. Namespace, role name, repository URL, publisher, license, and release under review.
+2. **Exact** version or Git commit SHA.
+3. Purpose of files under `tasks/`, `handlers/`, `templates/`, `files/`, and `meta/`.
+4. Any `shell` commands, internet downloads, `become` usage, or system file edits requiring justification.
+5. Role dependencies and external packages required.
+6. `--syntax-check`, lint, and Molecule/VM test outputs if available.
+7. Decision: **Approve / Reject / Needs review** with rationale.
 
-**Câu hỏi:** role có signed tag từ maintainer nhưng chứa script tải từ URL chưa có checksum thì đã đủ an toàn để chạy với credential production chưa? Giải thích vì sao chữ ký của tag chưa xác minh nội dung được tải động tại runtime.
+**Question:** If a role has a maintainer-signed tag yet runs a script fetching code from a URL without a checksum, is it safe enough to run with production credentials? Explain why a tag signature does not verify code fetched dynamically at runtime.
 
-### Bài B — Kiểm tra collection và giới hạn signature
+### Exercise B — Collection verification and signature limits
 
-Đọc documentation của một collection được phân phối qua Galaxy/Automation Hub. Ghi lại FQCN, version được duyệt, dependency và server phân phối. Trên một lab có **signed distribution server và public key đã được xác minh**, thực hành:
+Read the documentation for a collection distributed via Galaxy/Automation Hub. Record its FQCN, approved version, dependencies, and distribution server. In a lab with a **signed distribution server and verified public key**, practice:
 
 ```bash
 ansible-galaxy collection install namespace.collection \
@@ -705,96 +705,96 @@ ansible-galaxy collection verify namespace.collection \
   --required-valid-signature-count '+1'
 ```
 
-Hai lệnh dùng `namespace.collection` giả lập, yêu cầu thay bằng FQCN thực và cung cấp đúng server hỗ trợ signed collections (ví dụ thông qua `--server` hoặc cấu hình Galaxy của lab). Nếu lab không có nguồn ký, **không tự tạo kết quả “verified”**; mô tả vì sao không thể thực hiện bài kiểm tra ký, rồi đề xuất quy trình thay thế kiểm tra nguồn/commit/repository.
+Both commands use a placeholder `namespace.collection`; replace it with a real FQCN and point to a server supporting signed collections (via `--server` or lab Galaxy configuration). If your lab lacks a signed source, **do not fabricate a "verified" result**; explain why signature verification could not run and propose an alternative source/commit/repository check.
 
-**Câu hỏi:** có thể dùng cùng lệnh signature verification cho một collection cài từ Git commit không? Vì sao không?
+**Question:** Can the exact same signature verification command verify a collection installed from a Git commit? Why or why not?
 
-### Bài C — Đọc và đánh giá danh tính của một image
+### Exercise C — Inspecting and assessing an image's identity
 
-Với một EE image từ registry lab được nhóm hạ tầng cho phép:
+Pick an EE image from an infrastructure-approved lab registry:
 
-1. Ghi lại registry, namespace, image name và tag đang đề xuất.
-2. Lấy image digest thật bằng công cụ registry/runtime.
-3. Kiểm chứng chữ ký bằng **trust root đã được duyệt** nếu nguồn có ký. Ghi rõ Cosign/Sigstore hay cơ chế GPG/Podman đang dùng.
-4. Tạo hoặc đọc SBOM, chạy scan CVE theo policy.
-5. Kiểm tra image labels/entrypoint/user, package và Ansible version trong môi trường test.
-6. Chạy job/`ansible-navigator` thử nghiệm với inventory không nhạy cảm; xác nhận dùng đúng image digest.
-7. Ghi quyết định và những điều **chưa thể** xác minh.
+1. Record the proposed registry, namespace, image name, and tag.
+2. Retrieve the real image digest using registry/runtime tools.
+3. Verify the signature using an **approved trust root** if signed. Note whether Cosign/Sigstore or GPG/Podman is used.
+4. Generate or inspect an SBOM and run a CVE scan per policy.
+5. Check image labels/entrypoint/user, packages, and Ansible version inside a test environment.
+6. Run a test job/`ansible-navigator` against a non-sensitive inventory; confirm the exact image digest used.
+7. Record the decision and anything that **could not** be verified.
 
-**Câu hỏi:** vì sao chỉ ghim digest mà không biết ai đã xây image không đáp ứng yêu cầu provenance?
+**Question:** Why does pinning an image digest without knowing who built the image fail provenance requirements?
 
-### Bài D — AMI chính thức hay chỉ có tên giống chính thức?
+### Exercise D — Official AMI or just an official-sounding name?
 
-Cho hai hồ sơ AMI giả định cùng tên `ubuntu-base-secured` nhưng khác `OwnerId`. Đối chiếu owner account ID với danh sách được phê duyệt, region, CreationDate, package baseline và pipeline build. Chỉ chọn image khi đủ bằng chứng. Không tạo VM thực nếu chưa được cấp ngân sách/quyền.
+Given two fictional AMI profiles both named `ubuntu-base-secured` with different `OwnerId` values, cross-check the owner account ID against an approved list, region, `CreationDate`, package baseline, and build pipeline. Select an image only when evidence is complete. Do not launch real VMs without budget/authorization.
 
-**Câu hỏi:** một image tạo từ account nội bộ, nhưng không có build log/SBOM/kiểm thử và chứa secret cố định, có được chấp nhận chỉ vì owner account đúng không?
+**Question:** If an image was built in an internal account yet lacks build logs, SBOM, and tests—and contains hardcoded secrets—should it be accepted merely because the owner account matches?
 
-### Bài E — Thiết kế security gate cho Pull Request
+### Exercise E — Designing a security gate for Pull Requests
 
-Viết một workflow ở mức kế hoạch (không cần chạy CI thật) với các gate: kiểm tra nguồn, exact version/digest, signature policy, dependency audit, SBOM/CVE scan, syntax/lint, Molecule/VM và review trước khi canary. Dự kiến hành vi khi:
+Draft a workflow plan (without needing live CI execution) including gates for: origin check, exact version/digest, signature policy, dependency audit, SBOM/CVE scan, syntax/lint, Molecule/VM tests, and pre-canary review. Specify expected behavior when:
 
-- Public key nhà phát hành không có trong trusted keyring.
-- Collection không được ký mặc dù chính sách yêu cầu.
-- Scanner không tải được vulnerability database.
-- Tag image thay digest sau review.
-- Test pass nhưng role có task tải script `latest.sh` từ bên thứ ba ở runtime.
-- Dependency được phát hành bản vá khẩn cấp.
+- The publisher's public key is missing from the trusted keyring.
+- A collection is unsigned despite policy requiring signatures.
+- The scanner cannot download its vulnerability database.
+- An image tag changes digest after review.
+- Tests pass, yet the role downloads a third-party `latest.sh` script at runtime.
+- An emergency patch is released for a pinned dependency.
 
-**Kết quả mong đợi:** Không có đường đi “skip lỗi và vẫn tự động deploy production” khi bằng chứng bắt buộc chưa đạt; các ngoại lệ có người duyệt, lý do, thời hạn và phương án giảm thiểu.
+**Expected outcome:** There is no path that "skips failures and still auto-deploys to production" when mandatory evidence is missing; exceptions require an approver, rationale, expiration, and compensating controls.
 
-## 20. Checklist nghiệm thu trước khi sử dụng trong môi trường nhiều máy
+## 20. Acceptance Checklist Before Multi-Host Rollout
 
-Có thể dùng checklist sau trong Pull Request, change ticket hoặc form phê duyệt dependency:
+Use this checklist in Pull Requests, change tickets, or dependency approval forms:
 
-| Nội dung | Điều kiện PASS | Nếu chưa PASS |
+| Item | PASS Criterion | If Not PASS |
 | --- | --- | --- |
-| **Danh tính nguồn** | Publisher/namespace/owner/registry nằm trong allowlist. | Đưa artifact vào chờ thẩm định. |
-| **Artifact cụ thể** | Đã xác định version, commit, SHA/digest hoặc AMI ID+owner phù hợp. | Không chạy mã hoặc image không xác định. |
-| **Trust root** | Public key/certificate identity được xác nhận từ kênh đáng tin. | Không coi chữ ký là bằng chứng xác thực publisher. |
-| **Signature đúng cơ chế** | GPG của signed collection, OCI/Podman/Cosign cho image khi policy yêu cầu. | Điều tra; không lách bằng cờ vô hiệu kiểm tra. |
-| **Dependency tree** | Đã review role/collection dependencies, Python/system packages và base image. | Chặn bản build kéo dependency ngoài phạm vi. |
-| **Source code behavior** | Không còn thao tác nguy cơ cao chưa giải thích/phê duyệt. | Review/loại bỏ hoặc cô lập. |
-| **Vulnerability/SBOM** | Đạt threshold; mọi ngoại lệ có ticket, owner, hạn. | Không ghi “scan pass” nếu scanner chưa chạy. |
-| **Kiểm thử** | Syntax, lint, role test, image/VM integration và canary tương ứng rủi ro. | Chưa cho chạy production. |
-| **Quyền thực thi** | IAM/RBAC/credential/inventory chỉ đủ phạm vi cần thiết. | Giảm quyền, sửa template/policy. |
-| **Bằng chứng và truy vết** | Có bản ghi signer, version/digest/commit, job source revision, người duyệt. | Không thể chứng minh artifact đã dùng là bản được review. |
-| **Phục hồi** | Có rollback/replace/revoke credential và quy trình xử lý nguồn bị xâm phạm. | Chưa đạt readiness vận hành. |
+| **Source identity** | Publisher/namespace/owner/registry is on the allowlist. | Hold artifact pending origin vetting. |
+| **Exact artifact** | Version, commit SHA/digest, or AMI ID+owner pinned appropriately. | Never run unpinned code or images. |
+| **Trust root** | Public key/certificate identity confirmed via trusted channel. | Do not treat signatures as publisher proof. |
+| **Proper signature mechanism** | GPG for signed collections; OCI/Podman/Cosign for images when required by policy. | Investigate; never bypass with disable flags. |
+| **Dependency tree** | Role/collection dependencies, Python/system packages, and base image reviewed. | Block builds pulling out-of-scope dependencies. |
+| **Source code behavior** | No unexplained/unapproved high-risk operations. | Review/remove or isolate. |
+| **Vulnerabilities/SBOM** | Meets threshold; exceptions have ticket, owner, and expiry. | Never mark "scan pass" if scanner did not run. |
+| **Testing** | Syntax, lint, role tests, image/VM integration, and canary match risk level. | Hold from production. |
+| **Execution permissions** | IAM/RBAC/credentials/inventories scoped strictly to needs. | Reduce rights; fix templates/policies. |
+| **Evidence and traceability** | Records exist for signer, version/digest/commit, job source revision, and approver. | Cannot prove executed artifact matches reviewed one. |
+| **Recovery** | Rollback/replace/revoke credential plan and compromised-source runbook exist. | Not operationally ready. |
 
-Quy tắc ra quyết định nên được công bố rõ: **Pass** khi đủ bằng chứng; **Reject** khi bằng chứng sai hoặc có nguy cơ không được chấp nhận; **Quarantine/Needs review** khi thông tin chưa đầy đủ. Trong bối cảnh tự động hóa có quyền sửa nhiều host, tình trạng “không biết nguồn” không nên được chuyển thành “mặc định tin cậy”.
+Publish clear decision rules: **Pass** when evidence is complete; **Reject** when evidence fails or poses unacceptable risk; **Quarantine/Needs review** when evidence is incomplete. Where automation can modify many hosts, "unknown origin" must never default to "implicitly trusted."
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Vì sao một role đã được tải từ Galaxy vẫn có thể gây rủi ro bảo mật?
-2. Sự khác nhau giữa *authenticity*, *integrity* và *vulnerability status* là gì?
-3. Git commit SHA và Git signed tag cung cấp những loại bằng chứng khác nhau thế nào?
-4. `ansible-galaxy collection verify` có kiểm chứng được chữ ký GPG cho một collection cài trực tiếp từ Git/tarball không?
-5. Trong chính sách bắt buộc signed collection, tại sao tùy chọn `--required-valid-signature-count '+1'` quan trọng?
-6. Vì sao không nên bỏ qua trạng thái `BADSIG` hay `NO_PUBKEY` chỉ để pipeline tiếp tục?
-7. Một Docker/OCI tag `1.4.0` khác image digest ở điểm nào?
-8. Image đã ký bằng khóa không thuộc trust store được duyệt có thể được coi là an toàn không?
-9. Vì sao một EE image pass CVE scan vẫn có thể chứa code nguy hiểm hoặc dependencies không phù hợp?
-10. SBOM và provenance attestation bổ sung cho chữ ký số ra sao?
-11. Để xác minh AMI, ngoài AMI ID cần đối chiếu thêm những thông tin nào?
-12. Tại sao Ansible Vault không thay thế việc review role/collection/image?
-13. Một job template chỉ có quyền Execute nhưng dùng credential production có thể tạo rủi ro gì khi image không được xác minh?
-14. Nếu phiên bản dependency đang pin bị phát hiện có CVE nghiêm trọng, nên xử lý thế nào mà vẫn giữ quy trình nguồn tin cậy?
-15. Điều kiện nào khiến security gate phải từ chối thay đổi dù build và test đều chạy thành công?
+1. Why can a role downloaded from Galaxy still introduce security risks?
+2. What is the difference between *authenticity*, *integrity*, and *vulnerability status*?
+3. How do a Git commit SHA and a Git signed tag provide different kinds of evidence?
+4. Does `ansible-galaxy collection verify` verify GPG signatures for collections installed directly from Git or tarballs?
+5. Under a policy requiring signed collections, why is `--required-valid-signature-count '+1'` important?
+6. Why must `BADSIG` or `NO_PUBKEY` statuses never be ignored just to keep a pipeline moving?
+7. How does a Docker/OCI tag `1.4.0` differ from an image digest?
+8. Can an image signed with a key outside the approved trust store be considered safe?
+9. Why can an EE image that passes a CVE scan still contain dangerous code or unsuitable dependencies?
+10. How do SBOMs and provenance attestations complement digital signatures?
+11. To verify an AMI, what details beyond the AMI ID must be checked?
+12. Why does Ansible Vault not replace reviewing roles, collections, and images?
+13. What risk does a Job Template with only Execute rights yet production credentials pose if its image is unverified?
+14. If a pinned dependency version gets a critical CVE, how should you handle it while preserving trusted-origin controls?
+15. Which conditions must cause a security gate to reject a change even when builds and tests succeed?
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-Các liên kết dưới đây tập trung vào tài liệu chính thức và hướng dẫn kiểm tra theo cơ chế phù hợp. Khi Ansible, collection, registry hoặc AAP được nâng cấp, cần đối chiếu **đúng version đang vận hành**.
+The links below focus on official documentation and verification guides per mechanism. Whenever Ansible, collections, registries, or AAP are upgraded, consult **the exact version in operation**.
 
-- [Ansible Community Documentation — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): nguồn collection, version constraints, requirements, GPG signature verification và giới hạn theo distribution server.
-- [Ansible Community Documentation — Verifying collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html): `ansible-galaxy collection verify` và kiểm tra nội dung collection đã cài.
-- [Ansible Community Documentation — Galaxy User Guide](https://docs.ansible.com/projects/ansible/latest/galaxy/user_guide.html): role từ Galaxy/Git, ghim version và commit.
-- [Ansible Community Documentation — ansible-galaxy CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html): lệnh role/collection và các tùy chọn kiểm chứng.
-- [Ansible Builder Documentation — Execution environment definition](https://docs.ansible.com/projects/builder/en/stable/definition/): cấu trúc `images`, dependency và chính sách ký image khi dùng Podman.
-- [Ansible Community Documentation — Building an Execution Environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): build EE và kiểm tra image đầu ra.
-- [Red Hat AAP 2.6 — Secure automation with container signing](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-assembly_working_with_signed_containers): ký EE image trong Automation Hub, cấu hình khóa và chính sách xác minh của client.
-- [Red Hat AAP 2.6 — Define and build execution environments](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-define__create__and_build_execution_environments): base image, dependency và công cụ build.
-- [Sigstore Documentation](https://docs.sigstore.dev/): Cosign, identity/certificate và kiểm tra chữ ký OCI.
-- [Open Container Initiative — Image Specification](https://github.com/opencontainers/image-spec): image manifest, digest và multi-platform image index.
-- [OWASP Software Supply Chain Security Guidance](https://owasp.org/www-project-software-supply-chain-security/): các nhóm rủi ro supply chain và biện pháp quản trị.
-- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): tư duy kiểm soát nguồn phát hành, build và artifacts trong vòng đời phần mềm.
+- [Ansible Community Documentation — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): collection sources, version constraints, requirements, GPG signature verification, and distribution server caveats.
+- [Ansible Community Documentation — Verifying collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html): `ansible-galaxy collection verify` and checking installed collection contents.
+- [Ansible Community Documentation — Galaxy User Guide](https://docs.ansible.com/projects/ansible/latest/galaxy/user_guide.html): roles from Galaxy/Git, pinning versions and commits.
+- [Ansible Community Documentation — ansible-galaxy CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html): role/collection commands and verification options.
+- [Ansible Builder Documentation — Execution environment definition](https://docs.ansible.com/projects/builder/en/stable/definition/): `images` structure, dependencies, and image signing policies with Podman.
+- [Ansible Community Documentation — Building an Execution Environment](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): building EEs and inspecting output images.
+- [Red Hat AAP 2.6 — Secure automation with container signing](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-assembly_working_with_signed_containers): signing EE images in Automation Hub, key setup, and client verification policies.
+- [Red Hat AAP 2.6 — Define and build execution environments](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/administer-define__create__and_build_execution_environments): base images, dependencies, and build tooling.
+- [Sigstore Documentation](https://docs.sigstore.dev/): Cosign, certificate identities, and OCI signature verification.
+- [Open Container Initiative — Image Specification](https://github.com/opencontainers/image-spec): image manifests, digests, and multi-platform image indexes.
+- [OWASP Software Supply Chain Security Guidance](https://owasp.org/www-project-software-supply-chain-security/): supply chain risk categories and governance controls.
+- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): securing release origins, builds, and artifacts across the software lifecycle.
 
-**Ghi nhớ:** Trước khi sử dụng một role, collection hoặc image trong Ansible, phải biết **ai phát hành**, **chính xác bản nào**, **bằng chứng xác thực/toàn vẹn nào có thể kiểm chứng** và **nội dung có an toàn cho phạm vi thực thi hay không**. Role nên được kiểm tra namespace, commit và code; signed collection phải được xác minh qua server/keyring hỗ trợ; EE image cần digest, nguồn ký, dependency và chính sách pull; VM image cần owner và provenance. Không dùng lỗi TLS/chữ ký hoặc thiếu bằng chứng làm lý do bỏ qua kiểm soát khi automation có thể tác động nhiều máy.
+**Key takeaway:** Before using a role, collection, or image in Ansible, establish **who published it**, **which exact artifact it is**, **what authenticity/integrity evidence can be verified**, and **whether its contents are safe for the execution scope**. Roles require checking namespaces, commits, and code; signed collections must be verified against supporting servers and keyrings; EE images need digests, trusted signing origins, dependency pinning, and pull policies; VM images need verified owners and provenance. Never let TLS/signature errors or missing evidence become a pretext for skipping controls when automation can impact many hosts.

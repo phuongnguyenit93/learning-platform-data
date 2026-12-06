@@ -1,69 +1,69 @@
-# Gửi JSON, biểu mẫu và multipart rồi quan sát Content-Type
+# Sending JSON, Forms, and Multipart Requests and Observing Content-Type
 
-Ba request `POST` cùng gửi tên `Lan` và thành phố `Hồ Chí Minh` có thể mang **ba định dạng body hoàn toàn khác nhau**: JSON, biểu mẫu URL-encoded hoặc multipart. Cùng một URI và method không bảo đảm máy chủ diễn giải body giống nhau. Điểm quyết định quan trọng là **`Content-Type` của request**, nội dung thực tế được mã hóa theo định dạng đó, và hợp đồng mà endpoint chấp nhận.
+Three `POST` requests all sending the name `Lan` and city `Hồ Chí Minh` can carry **three completely different body formats**: JSON, URL-encoded form, or multipart. Having the same URI and method does not guarantee the server interprets the body the same way. What decides this is the **request's `Content-Type`**, the actual bytes encoded in that format, and the contract accepted by the endpoint.
 
-Ví dụ:
+For example:
 
-- **JSON:** `Content-Type: application/json`; body như `{"name":"Lan","city":"Hồ Chí Minh"}`.
-- **Form URL-encoded:** `Content-Type: application/x-www-form-urlencoded`; body như `name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh`.
-- **Multipart:** `Content-Type: multipart/form-data; boundary=...`; body gồm **nhiều phần**, mỗi phần có `Content-Disposition` và có thể có `Content-Type` riêng, rất tiện khi gửi file cùng trường biểu mẫu.
+- **JSON:** `Content-Type: application/json`; body like `{"name":"Lan","city":"Hồ Chí Minh"}`.
+- **Form URL-encoded:** `Content-Type: application/x-www-form-urlencoded`; body like `name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh`.
+- **Multipart:** `Content-Type: multipart/form-data; boundary=...`; body made of **multiple parts**, each with `Content-Disposition` and optionally its own `Content-Type`, very convenient for sending files alongside form fields.
 
-Bài thuộc chương **Thực hành tổng hợp** của học phần HTTP request–response fundamentals. Ta sẽ chạy một HTTP server nhỏ trên loopback, gửi ba kiểu body bằng `curl`, Java 11+ `HttpClient` và (tùy chọn) biểu mẫu trình duyệt, rồi **so sánh raw request, status, headers, body bytes và framing**. Kỹ năng này liên hệ trực tiếp đến URL, method, content negotiation, cache, redirect, HTTP/1.1–HTTP/3 và lỗi truyền tải.
+This lesson belongs to the **Hands-On Practice** chapter of the HTTP request–response fundamentals module. We will run a small HTTP server on loopback, send all three body types using `curl`, Java 11+ `HttpClient`, and (optionally) browser forms, then **compare raw requests, statuses, headers, body bytes, and framing**. These skills connect directly to URLs, methods, content negotiation, caching, redirects, HTTP/1.1–HTTP/3, and transport errors.
 
-**Điểm cần nhớ ngay:** `Content-Type` **mô tả representation data trong request hoặc response**, còn `Accept` **cho biết loại representation của response mà client chấp nhận/ưu tiên**. Không đặt `Accept: application/json` rồi tưởng body gửi lên tự biến thành JSON.
+**Key takeaway right away:** `Content-Type` **describes the representation data in a request or response**, whereas `Accept` **indicates which response representation types the client accepts/prefers**. Do not set `Accept: application/json` and expect your uploaded body to turn into JSON.
 
-## 1. Mục tiêu, môi trường và sản phẩm cần nộp
+## 1. Objectives, Environment, and Deliverables
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Gửi **cùng một dữ liệu logic** qua ba định dạng body khác nhau và so sánh bytes.
-2. Nhận diện `Content-Type` tổng thể và, với multipart, phân biệt `Content-Type` **của từng part**.
-3. Đọc đúng `Content-Length`, header/body terminator `CRLFCRLF`, percent-encoding, `boundary` và `Content-Disposition`.
-4. Dùng `curl` hoặc Java `HttpClient` gửi JSON, form URL-encoded, multipart, quan sát response.
-5. Hiểu cách trình duyệt tự tạo `multipart/form-data; boundary=...` khi dùng `FormData` hoặc HTML form có `enctype`.
-6. Phân biệt lỗi **`400`, `405`, `413`, `415`** với lỗi xác thực, CORS và lỗi transport.
-7. Giải thích được cách chọn media type theo hợp đồng API, không đoán theo tên file hay trường biểu mẫu.
+1. Send the **same logical data** via three different body formats and compare their bytes.
+2. Identify the overall `Content-Type` and, for multipart, distinguish the `Content-Type` **of each part**.
+3. Read `Content-Length`, the `CRLFCRLF` header/body terminator, percent-encoding, `boundary`, and `Content-Disposition` accurately.
+4. Use `curl` or Java `HttpClient` to send JSON, URL-encoded forms, and multipart payloads and observe responses.
+5. Understand how browsers automatically construct `multipart/form-data; boundary=...` when using `FormData` or HTML forms with `enctype`.
+6. Distinguish **`400`, `405`, `413`, `415`** errors from authentication, CORS, and transport errors.
+7. Explain how to choose a media type based on the API contract rather than guessing from filenames or form fields.
 
-**Cần có:** JDK 11 trở lên, terminal có `curl`, cổng local `8095` đang trống; trình duyệt có DevTools nếu muốn thử HTML form. Không cần Maven, Gradle, database hay dịch vụ ngoài Internet.
+**Prerequisites:** JDK 11 or newer, terminal with `curl`, free local port `8095`; a browser with DevTools if testing HTML forms. No Maven, Gradle, database, or external Internet services are needed.
 
-**Sản phẩm:** Bảng trace cho ba POST có method/URL/`Content-Type`/header `Content-Length`/body bytes/status; một sơ đồ Mermaid; một bản so sánh multipart boundary và part headers; câu trả lời bài tập và tự chấm theo rubric.
+**Deliverables:** A trace table for all three POSTs showing method/URL/`Content-Type`/`Content-Length` header/body bytes/status; one Mermaid diagram; a comparison of multipart boundaries and part headers; exercise answers and rubric self-assessment.
 
-**An toàn:** Chỉ gửi **dữ liệu giả** tới `http://127.0.0.1:8095/inspect`. Mã lab cố ý cho xem lại body để học, vì vậy **không gửi mật khẩu, token, cookie hoặc file thật có thông tin cá nhân**. Đây không phải máy chủ upload production.
+**Safety:** Send only **dummy data** to `http://127.0.0.1:8095/inspect`. The lab code intentionally echoes back the body for learning, so **never send passwords, tokens, cookies, or real files with personal information**. This is not a production upload server.
 
-## 2. Chọn định dạng body theo mục đích
+## 2. Choosing a Body Format by Purpose
 
-| Đặc tính | JSON | Form URL-encoded | Multipart form-data |
+| Property | JSON | Form URL-encoded | Multipart form-data |
 | --- | --- | --- | --- |
 | Top-level `Content-Type` | `application/json` | `application/x-www-form-urlencoded` | `multipart/form-data; boundary=...` |
-| Body | Văn bản JSON | Chuỗi cặp tên/giá trị đã encode | Nhiều part phân tách bằng boundary |
-| Dữ liệu có cấu trúc lồng nhau | Tự nhiên: object, array, number, boolean | Chủ yếu các cặp tên/giá trị dạng text; biểu diễn lồng nhau do API quy ước | Nhiều trường và file; cấu trúc từng part do API quy ước |
-| File nhị phân | Phải tự thiết kế cách mã hóa/đính kèm, ví dụ Base64, gây overhead | Không thích hợp cho upload file nhị phân thông thường | Phù hợp cho file, kể cả bytes nhị phân |
-| Trình duyệt form HTML | Không phải enctype form HTML truyền thống | **Mặc định** với `method="post"` | Khi dùng `enctype="multipart/form-data"` |
-| Cần boundary? | Không | Không | **Có** với multipart |
-| Tên trường | JSON property | Form name | `Content-Disposition: form-data; name="..."` trong từng part |
-| MIME type của file part | Không có khái niệm part mặc định | Không có part | Có thể dùng `Content-Type` riêng cho part file |
+| Body | JSON text | Encoded string of name/value pairs | Multiple parts separated by boundary |
+| Nested structured data | Native: objects, arrays, numbers, booleans | Mostly text name/value pairs; nested conventions depend on API | Multiple fields and files; per-part structure depends on API |
+| Binary files | Requires custom encoding/embedding, e.g., Base64, adding overhead | Unsuitable for typical binary file uploads | Suitable for files, including raw binary bytes |
+| Browser HTML form | Not a traditional HTML form enctype | **Default** for `method="post"` | Used with `enctype="multipart/form-data"` |
+| Requires boundary? | No | No | **Yes** for multipart |
+| Field name | JSON property | Form name | `Content-Disposition: form-data; name="..."` in each part |
+| File part MIME type | No default part concept | No parts | Can specify a per-part `Content-Type` for file parts |
 
-**Không có một định dạng luôn tốt nhất.** JSON phù hợp API trao đổi cấu trúc; form URL-encoded phù hợp biểu mẫu text đơn giản; multipart phù hợp trộn file và trường form. **Server phải hỗ trợ media type tương ứng**. Đổi mỗi `Content-Type` mà giữ nguyên bytes của một định dạng khác là request sai hợp đồng.
+**No single format is always best.** JSON fits structured data exchange APIs; URL-encoded forms fit simple text forms; multipart fits mixing files and form fields. **The server must support the chosen media type**. Changing `Content-Type` while leaving bytes in another format violates the request contract.
 
-### 2.1. Ba request cùng URL nhưng body khác nhau
+### 2.1. Three Requests, Same URL, Different Bodies
 
-Tất cả sẽ gửi đến:
+All three will be sent to:
 
 ```text
 POST http://127.0.0.1:8095/inspect
 ```
 
-| Request | Method | Request target (HTTP/1.1 origin-form) | Body logic |
+| Request | Method | Request Target (HTTP/1.1 Origin-Form) | Logical Body |
 | --- | --- | --- | --- |
-| 1 — JSON | `POST` | `/inspect` | Tên và thành phố |
-| 2 — Form | `POST` | `/inspect` | Tên và thành phố |
-| 3 — Multipart | `POST` | `/inspect` | Trường tên và một file text nhỏ |
+| 1 — JSON | `POST` | `/inspect` | Name and city |
+| 2 — Form | `POST` | `/inspect` | Name and city |
+| 3 — Multipart | `POST` | `/inspect` | Name field and a small text file |
 
-Trong bài, ba POST là **ba thí nghiệm độc lập**; server chỉ phản chiếu thông tin nhận được và **không tạo tài nguyên mới**. Vì vậy response thành công của lab là **`200 OK`**, không phải `201 Created`. Một API tạo tài nguyên thật có thể chọn `201` và `Location` khi thành công.
+In this lesson, the three POSTs are **three independent experiments**; the server merely echoes received metadata and **creates no new resource**. Thus the lab's success response is **`200 OK`**, not `201 Created`. A real resource-creating API may choose `201` and `Location` upon success.
 
-## 3. Nhìn hình dạng HTTP/1.1 trước khi gửi body
+## 3. Inspecting the HTTP/1.1 Shape Before Sending a Body
 
-Một request HTTP/1.1 thường có dạng:
+A typical HTTP/1.1 request looks like:
 
 ```text
 request-line\r\n
@@ -73,9 +73,9 @@ Header-Name: value\r\n
 [body bytes]
 ```
 
-Ký hiệu `\r\n` trong ví dụ là **CRLF**, hai bytes `0D 0A` trên wire. Dòng trống sau headers kết thúc header section; **`Content-Length` nếu xuất hiện đếm bytes body, không tính request-line, header fields hoặc CRLFCRLF**.
+The `\r\n` notation in examples is **CRLF**, two bytes `0D 0A` on the wire. The blank line after headers terminates the header section; **`Content-Length`, if present, counts body bytes, excluding request-line, header fields, and CRLFCRLF**.
 
-Với method `POST`, path `/inspect` và máy chủ loopback:
+With method `POST`, path `/inspect`, and the loopback server:
 
 ```http
 POST /inspect HTTP/1.1
@@ -86,22 +86,22 @@ Content-Length: 38
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-JSON body trong ví dụ có **35 UTF-16 code units của Java String** nhưng **38 byte UTF-8**. Chênh lệch xuất phát từ `ồ` và `í`. Trong một HTTP/1.1 message hoàn chỉnh có body, độ dài phải được xác định đúng theo quy tắc framing; `curl`/`HttpClient` sẽ tự gửi framing thích hợp khi bạn dùng các API thông thường.
+The JSON body in the example has **35 Java String UTF-16 code units** but **38 UTF-8 bytes**. The difference comes from `ồ` and `í`. In a complete HTTP/1.1 message with a body, length must be determined properly per framing rules; `curl`/`HttpClient` automatically apply suitable framing when used normally.
 
-### 3.1. Bốn điều không nên nhầm
+### 3.1. Four Things Not to Confuse
 
-| Bạn đang xem | Dữ liệu cụ thể | Không phải |
+| What You Are Looking At | Concrete Example | What It Is Not |
 | --- | --- | --- |
-| Request line | `POST /inspect HTTP/1.1` | Chuỗi URL đầy đủ có fragment |
-| `Host` | `127.0.0.1:8095` | Trường form hoặc JSON property |
-| `Content-Type` | `application/json` | Tên parser tự động của mọi API |
-| Body | `{"name":"Lan","city":"Hồ Chí Minh"}` | Một HTTP header |
+| Request line | `POST /inspect HTTP/1.1` | Full URL string with fragment |
+| `Host` | `127.0.0.1:8095` | A form field or JSON property |
+| `Content-Type` | `application/json` | Automatic parser name for every API |
+| Body | `{"name":"Lan","city":"Hồ Chí Minh"}` | An HTTP header |
 
-Query trong URL, nếu có, vẫn là một phần request target, **khác** form body. Fragment sau `#` thuộc phía client, **không** được gửi trong HTTP request target. Cùng một endpoint có thể đọc cả query và body nhưng hai nguồn dữ liệu này không tự nhập thành một.
+Any query in the URL remains part of the request target, **distinct from** a form body. Fragments after `#` belong on the client side and are **not** sent in the HTTP request target. An endpoint may read both query and body, but those two data sources do not automatically merge into one.
 
-## 4. Máy chủ lab Java 11+: phản chiếu Content-Type và số byte đã nhận
+## 4. Java 11+ Lab Server: Echoing Content-Type and Received Byte Count
 
-Tạo file `ContentTypeLabServer.java` trong **thư mục học tập local của bạn**. Server chỉ cho phép `POST /inspect`, nhận tối đa **8 KiB** body, kiểm tra sơ bộ top-level media type, rồi trả **text/plain** chứa thông tin quan sát được. Nó **không parse JSON, form fields hoặc multipart parts thành đối tượng nghiệp vụ**; đây là công cụ soi request, không phải backend ứng dụng thực.
+Create `ContentTypeLabServer.java` in **your local study directory**. The server accepts only `POST /inspect`, reads up to **8 KiB** of body, performs a basic top-level media type check, and returns **`text/plain`** with observed details. It **does not parse JSON, form fields, or multipart parts into business objects**; this is a request inspection tool, not a real application backend.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -128,7 +128,7 @@ public class ContentTypeLabServer {
     }
 
     static boolean hasBoundaryParameter(String contentType) {
-        // Chỉ kiểm tra sự hiện diện sơ bộ, KHÔNG phải MIME parser đầy đủ.
+        // Basic presence check only, NOT a full MIME parser.
         for (String parameter : contentType.split(";")) {
             String item = parameter.trim();
             if (item.toLowerCase(Locale.ROOT).startsWith("boundary=")) {
@@ -184,8 +184,8 @@ public class ContentTypeLabServer {
                 return;
             }
 
-            // Chỉ minh họa text/ASCII; bytes file binary có thể không
-            // hiển thị đúng khi ép giải mã thành UTF-8.
+            // Illustrates text/ASCII only; binary file bytes may not
+            // render properly when decoded as UTF-8.
             String preview = new String(bytes, StandardCharsets.UTF_8)
                     .replace("\r", "\\r")
                     .replace("\n", "\\n\n");
@@ -219,42 +219,42 @@ public class ContentTypeLabServer {
 }
 ```
 
-### 4.1. Những giới hạn cần nói rõ
+### 4.1. Limitations to State Explicitly
 
-- Server chỉ **xác định sơ bộ top-level media type**. Với JSON không hợp lệ nhưng header `application/json`, nó vẫn có thể trả `200` vì **không thực sự parse JSON**.
-- Với multipart, code mới kiểm tra có tham số tên `boundary`; nó **không xác minh boundary đó có khớp delimiter trong body**, cũng không parse file hay tên trường.
-- Server giới hạn tổng body **8192 byte**, nhưng không bảo đảm giới hạn riêng từng field/file, chống virus, file path traversal, encoding bất hợp lệ hoặc xác thực người gửi.
-- Response echo có thể chứa dữ liệu request đã gửi. **Chỉ dùng dữ liệu giả**, không gửi bí mật/file thật.
-- Một HTTP client có thể dùng `Transfer-Encoding: chunked` thay cho `Content-Length`. Khi đó server vẫn có thể đo số byte **content đã được HTTP stack giải khung**.
+- The server only **checks the top-level media type superficially**. Invalid JSON with an `application/json` header can still get `200` because it **does not actually parse JSON**.
+- For multipart, the code only checks whether a `boundary` parameter exists; it **does not verify whether that boundary matches delimiters in the body**, nor does it parse files or field names.
+- The server caps total body size at **8192 bytes**, but provides no per-field/file limits, malware scanning, path traversal protection, invalid encoding checks, or sender authentication.
+- The echo response can include sent request data. **Use dummy data only**—do not send secrets or real files.
+- An HTTP client may use `Transfer-Encoding: chunked` instead of `Content-Length`. Even then, the server measures the byte count of the **content after the HTTP stack removes framing**.
 
-Không sử dụng chương trình này như một endpoint upload production.
+Do not use this program as a production upload endpoint.
 
-## 5. Khởi chạy và xác minh đường kết nối
+## 5. Starting the Server and Verifying Connectivity
 
-Trong terminal thứ nhất, tại thư mục chứa file:
+In the first terminal, inside the directory containing the file:
 
 ```bash
 javac --add-modules jdk.httpserver ContentTypeLabServer.java
 java --add-modules jdk.httpserver ContentTypeLabServer
 ```
 
-Máy chủ lắng nghe tại `127.0.0.1:8095`, giao thức HTTP plaintext trên TCP; **không có TLS** và URL dùng IP loopback nên không cần truy vấn DNS hostname qua mạng.
+The server listens at `127.0.0.1:8095`, plaintext HTTP over TCP; **there is no TLS**, and the URL uses a loopback IP so no hostname DNS query over the network is needed.
 
-Trong terminal thứ hai, bạn sẽ chạy các lệnh `curl`. Nếu port đang bị chiếm, đổi `8095` **đồng nhất** trong server, lệnh curl và Java client. Dừng server bằng cách ngắt chương trình trong terminal.
+In the second terminal, you will run `curl` commands. If the port is occupied, change `8095` **consistently** across the server, `curl` commands, and Java client. Stop the server by terminating the program in its terminal.
 
-Thử `GET` vào endpoint chỉ hỗ trợ POST:
+Try `GET` on the POST-only endpoint:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8095/inspect
 ```
 
-Kỳ vọng nhận **`405 Method Not Allowed`** cùng `Allow: POST`, vì endpoint chỉ định xử lý `POST`. Đây là kiểm tra server đang chạy, **chưa phải** một trong ba thí nghiệm gửi body.
+Expect **`405 Method Not Allowed`** with `Allow: POST`, because the endpoint only handles `POST`. This verifies the server is running and is **not yet** one of the three body-sending experiments.
 
-Nếu gặp **connection refused**, nghĩa là chưa thiết lập được kết nối tới listener thích hợp; **không được ghi vào báo cáo rằng server trả `503` hoặc `415`** khi chưa có response HTTP thực sự.
+If you see **connection refused**, no connection was established to an appropriate listener; **do not write in your report that the server returned `503` or `415`** when no actual HTTP response arrived.
 
-## 6. Thí nghiệm A: POST JSON và quan sát application/json
+## 6. Experiment A: POST JSON and Observe application/json
 
-Đầu tiên gửi hai thuộc tính qua JSON:
+First, send two properties via JSON:
 
 ```bash
 curl --http1.1 -i -v \
@@ -264,9 +264,9 @@ curl --http1.1 -i -v \
   http://127.0.0.1:8095/inspect
 ```
 
-`--data-binary` giữ nguyên bytes của đối số (không tự bỏ newline như một số chế độ khác). Với chuỗi UTF-8 ví dụ, body dài **38 byte**. `curl` tự chọn method POST khi dùng `--data-binary`; không cần thêm `-X POST`.
+`--data-binary` preserves the argument's exact bytes (unlike some options that strip newlines). With the sample UTF-8 string, the body is **38 bytes**. `curl` automatically chooses method POST when `--data-binary` is used; `-X POST` is unnecessary.
 
-**Request HTTP/1.1 minh họa (các headers khác có thể được curl tự thêm):**
+**Illustrative HTTP/1.1 request (additional headers may be added automatically by curl):**
 
 ```http
 POST /inspect HTTP/1.1
@@ -278,7 +278,7 @@ Content-Length: 38
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-**Response lab có thể là `200 OK`, Content-Type `text/plain; charset=utf-8`**, với báo cáo tương tự:
+**The lab response may be `200 OK`, Content-Type `text/plain; charset=utf-8`**, with a report like:
 
 ```text
 method=POST
@@ -291,39 +291,39 @@ UTF-8 preview (not a full parser):
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-Đây là **ví dụ đầu ra dự kiến**, không phải kết quả đã chạy trên máy bạn. Nếu terminal hoặc hệ điều hành gửi encoding khác UTF-8, số byte có thể khác; hãy đo bằng trace/server thay vì sửa số liệu cho giống ví dụ.
+This is an **expected sample output**, not results run on your machine. If your terminal or OS sends a non-UTF-8 encoding, the byte count may differ; measure from your trace/server rather than altering numbers to match the sample.
 
-### 6.1. JSON có ý nghĩa gì với ứng dụng?
+### 6.1. What Does JSON Mean to the Application?
 
 ```json
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-JSON là một object có hai property string. Khi **server thực sự parse JSON**, nó có thể đọc các property theo hợp đồng API, kiểm tra schema, xác thực dữ liệu và trả status phù hợp. Nhưng HTTP chỉ biết đây là **representation data được mô tả bằng `Content-Type`**. HTTP không tự biết property `city` có ý nghĩa địa lý gì.
+JSON is an object with two string properties. When a **server actually parses JSON**, it can read the properties per the API contract, validate the schema, authenticate data, and return an appropriate status. HTTP itself only knows this is **representation data described by `Content-Type`**. HTTP does not know what geographical meaning the `city` property has.
 
-**Lưu ý chuẩn:** JSON trao đổi giữa các hệ thống nên được mã hóa **UTF-8** theo RFC 8259. `application/json` không định nghĩa tham số `charset` có hiệu lực theo cách nhiều `text/*` types dùng. Trong lab, ta đặt header `application/json` và gửi UTF-8; không cần thêm tham số charset để JSON hợp lệ.
+**Standards note:** JSON exchanged between systems should be encoded in **UTF-8** per RFC 8259. `application/json` does not define an effective `charset` parameter the way many `text/*` types do. In the lab, we set `application/json` and send UTF-8; there is no need to add a charset parameter for JSON to be valid.
 
-### 6.2. Đổi Content-Type nhưng không đổi body
+### 6.2. Changing Content-Type Without Changing the Body
 
-Nếu gửi **cùng bytes JSON** mà gắn:
+If you send **the same JSON bytes** labeled as:
 
 ```http
 Content-Type: application/x-www-form-urlencoded
 ```
 
-thì một form parser bình thường sẽ không hiểu JSON đó như hai cặp tên/giá trị mong đợi. **Đổi nhãn media type không chuyển đổi dữ liệu**. Server echo của bài có thể vẫn trả 200 vì không parse — đây là **giới hạn demo**, không phải bằng chứng request có ý nghĩa nghiệp vụ.
+a normal form parser will fail to interpret that JSON as the two expected name/value pairs. **Changing the media type label does not convert the data**. The lesson's echo server may still return 200 because it does not parse—this is a **demo limitation**, not proof the request has valid business meaning.
 
-## 7. Thí nghiệm B: POST form URL-encoded
+## 7. Experiment B: POST URL-Encoded Form
 
-Biểu mẫu URL-encoded đặt **các cặp tên/giá trị** trong request body, ví dụ:
+A URL-encoded form places **name/value pairs** in the request body, for example:
 
 ```text
 name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh
 ```
 
-Raw body ở đây **chỉ gồm ký tự ASCII**, dài **38 byte**; khi decode theo quy ước form-urlencoded và UTF-8, giá trị `city` là `Hồ Chí Minh`.
+The raw body here **consists solely of ASCII characters**, totaling **38 bytes**; when decoded per form-urlencoded and UTF-8 rules, the `city` value is `Hồ Chí Minh`.
 
-Gửi một chuỗi có thể kiểm chứng chính xác:
+Send an exact verifiable string:
 
 ```bash
 curl --http1.1 -i -v \
@@ -332,7 +332,7 @@ curl --http1.1 -i -v \
   http://127.0.0.1:8095/inspect
 ```
 
-Raw HTTP/1.1 request minh họa:
+Illustrative raw HTTP/1.1 request:
 
 ```http
 POST /inspect HTTP/1.1
@@ -343,7 +343,7 @@ Content-Length: 38
 name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh
 ```
 
-Server có thể phản hồi:
+The server may reply:
 
 ```text
 method=POST
@@ -355,24 +355,24 @@ UTF-8 preview (not a full parser):
 name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh
 ```
 
-Server **chỉ echo raw body**, không tự decode thành `Hồ Chí Minh`. Khi một framework có form parser, nó thường đưa dữ liệu vào cấu trúc các tham số với giá trị đã được giải mã.
+The server **only echoes the raw body** and does not decode it to `Hồ Chí Minh`. When a framework has a form parser, it typically exposes the parameters with decoded values.
 
-### 7.1. `+`, `%20` và `%2B`
+### 7.1. `+`, `%20`, and `%2B`
 
-Trong quy ước `application/x-www-form-urlencoded`:
+In `application/x-www-form-urlencoded` convention:
 
-| Raw form value | Sau form-decode | Ý nghĩa |
+| Raw Form Value | After Form-Decode | Meaning |
 | --- | --- | --- |
-| `Ho+Chi+Minh` | `Ho Chi Minh` | `+` biểu diễn khoảng trắng |
-| `Ho%20Chi%20Minh` | `Ho Chi Minh` | `%20` biểu diễn byte space |
-| `A%2BB` | `A+B` | `%2B` là dấu cộng literal |
-| `H%E1%BB%93+Ch%C3%AD+Minh` | `Hồ Chí Minh` | Percent-encoded bytes UTF-8 cùng `+` |
+| `Ho+Chi+Minh` | `Ho Chi Minh` | `+` represents a space |
+| `Ho%20Chi%20Minh` | `Ho Chi Minh` | `%20` represents a space byte |
+| `A%2BB` | `A+B` | `%2B` is a literal plus sign |
+| `H%E1%BB%93+Ch%C3%AD+Minh` | `Hồ Chí Minh` | Percent-encoded UTF-8 bytes alongside `+` |
 
-**Đừng áp dụng quy tắc `+` thành khoảng trắng cho mọi thành phần URI.** Nó thuộc cách parse form-urlencoded; trong cú pháp URI nói chung, dấu cộng có thể là ký tự dữ liệu. Cũng không tự decode `%2F` trong path trước khi router xác định path segments.
+**Do not apply the "`+` becomes space" rule to every URI component.** It belongs to form-urlencoded parsing; in general URI syntax, `+` can be a literal data character. Also never auto-decode `%2F` in a path before a router determines path segments.
 
-### 7.2. curl tự encode dữ liệu chưa encode
+### 7.2. Having curl Encode Unencoded Data
 
-Có thể cho curl encode một giá trị:
+You can let curl encode a value:
 
 ```bash
 curl --http1.1 -i \
@@ -381,9 +381,9 @@ curl --http1.1 -i \
   http://127.0.0.1:8095/inspect
 ```
 
-`--data-urlencode` tạo body form URL-encoded. **Cách hiển thị space có thể khác** mẫu dùng `+` (chẳng hạn `%20`), nhưng khi được giải mã đúng quy ước thì giá trị vẫn tương ứng. Hãy đọc raw bytes thực tế thay vì đòi client phải chọn cùng một cách escape.
+`--data-urlencode` builds a URL-encoded form body. **How spaces are encoded may differ** from the `+` example (for instance `%20`), yet when decoded under the same rules the value remains equivalent. Read actual raw bytes rather than insisting a client pick one specific escape style.
 
-### 7.3. Form POST khác query GET
+### 7.3. Form POST Differs from Query GET
 
 ```http
 GET /inspect?name=Lan&city=Ho+Chi+Minh HTTP/1.1
@@ -391,21 +391,21 @@ Host: 127.0.0.1:8095
 
 ```
 
-Đây là **query trong request target**, không phải form **POST body**. Nó có thể trông giống chuỗi form-urlencoded, nhưng **vị trí và method khác nhau**. Trong lab, `GET /inspect` bị từ chối bằng `405`, cho dù query có các tham số giống POST.
+This is a **query in the request target**, not a form **POST body**. It may look like a form-urlencoded string, yet **both location and method differ**. In the lab, `GET /inspect` is rejected with `405`, even if the query has the same parameters as the POST.
 
-## 8. Thí nghiệm C: multipart/form-data gồm text và file
+## 8. Experiment C: multipart/form-data Containing Text and a File
 
-Multipart chia body thành **nhiều part**. Mỗi part có metadata riêng; các part được phân tách bằng **delimiter tạo từ boundary** đã khai báo ở top-level `Content-Type`.
+Multipart splits the body into **multiple parts**. Each part has its own metadata; parts are separated by **delimiters formed from the boundary** declared in the top-level `Content-Type`.
 
-Đầu tiên, trong **thư mục lab của bạn**, tạo file chỉ chứa nội dung demo:
+First, in **your lab directory**, create a file containing only demo text:
 
 ```bash
 printf 'HELLO' > hello.txt
 ```
 
-File mẫu có **5 byte ASCII**, không có newline cuối. Trên PowerShell, các lệnh tạo file có thể thêm newline hoặc chọn encoding khác; hãy tự kiểm tra kích thước nếu dùng công cụ khác.
+The sample file has **5 ASCII bytes**, with no trailing newline. On PowerShell, file-creation commands may append newlines or choose another encoding; check the size yourself if using a different tool.
 
-Gửi một trường text và một file:
+Send a text field and a file:
 
 ```bash
 curl --http1.1 -i -v \
@@ -414,9 +414,9 @@ curl --http1.1 -i -v \
   http://127.0.0.1:8095/inspect
 ```
 
-**Không tự thêm header `Content-Type: multipart/form-data` vào lệnh curl này.** Với `-F`, curl tự sinh `boundary` và header phù hợp với body. Nếu tự đặt một header thiếu/sai boundary, server không biết ranh giới part nào là thật.
+**Do not manually add a `Content-Type: multipart/form-data` header to this curl command.** With `-F`, curl generates a `boundary` and a matching header for the body. If you manually specify a header missing or mismatching the boundary, the server cannot locate real part boundaries.
 
-Response lab có thể hiển thị:
+The lab response may show:
 
 ```text
 method=POST
@@ -435,11 +435,11 @@ HELLO
 ...
 ```
 
-**Các dấu `...` chỉ là chỗ lược bớt, không phải bytes thực.** Boundary do curl sinh có thể khác ở mỗi lần gọi; các giá trị `Content-Length` cũng phụ thuộc boundary, filename, bytes file và CRLF thật.
+**The `...` ellipses represent omitted portions, not actual bytes.** The boundary generated by curl can change on every run; `Content-Length` also depends on the boundary, filename, file bytes, and actual CRLFs.
 
-### 8.1. Một multipart body cố định để đếm được chính xác
+### 8.1. A Fixed Multipart Body for Exact Counting
 
-Để hiểu định dạng, xét **một request được dựng thủ công**, không phải byte-for-byte output của curl ở trên:
+To understand the format, inspect **a manually constructed request**, not byte-for-byte output from curl above:
 
 ```http
 POST /inspect HTTP/1.1
@@ -459,83 +459,83 @@ HELLO
 --LabBoundary123--
 ```
 
-**Để có đúng 210 byte body**, mỗi dòng trong phần multipart trên phải kết thúc bằng **CRLF**, bao gồm cả dòng delimiter kết thúc `--LabBoundary123--`; nội dung file part là **đúng 5 byte `HELLO`** không có newline nội bộ. Trình hiển thị Markdown chỉ vẽ xuống dòng, không phải một công cụ wire dump bảo đảm CRLF.
+**To total exactly 210 body bytes**, every line in the multipart section above must end with **CRLF**, including the closing delimiter line `--LabBoundary123--`; the file part content is **exactly the 5 bytes `HELLO`** with no internal newline. Markdown rendering only displays line breaks and is not a wire dump guaranteeing CRLF.
 
-### 8.2. Đọc cấu trúc từng part
+### 8.2. Reading the Structure of Each Part
 
-| Phần | Mẫu | Ý nghĩa |
+| Part | Sample | Meaning |
 | --- | --- | --- |
-| Top-level Content-Type | `multipart/form-data; boundary=LabBoundary123` | Thông báo boundary để recipient tách parts |
-| Delimiter mở đầu | `--LabBoundary123` | **Hai dấu gạch ngang** ghép với giá trị boundary |
-| Header của part text | `Content-Disposition: form-data; name="name"` | Tên trường là `name` |
-| Dòng trống trong part | CRLFCRLF | Kết thúc part headers, bắt đầu part body |
-| Body part text | `Lan` | Giá trị trường |
-| Header của part file | `Content-Disposition: form-data; name="file"; filename="hello.txt"` | Trường `file`, filename do client cung cấp |
-| Content-Type của part file | `text/plain` | Media type **chỉ của part file** |
-| Body part file | `HELLO` | 5 byte của file demo |
-| Delimiter đóng | `--LabBoundary123--` | Hai dấu `--` **sau** boundary đánh dấu kết thúc multipart |
+| Top-level Content-Type | `multipart/form-data; boundary=LabBoundary123` | Announces the boundary so the recipient can split parts |
+| Opening delimiter | `--LabBoundary123` | **Two hyphens** prepended to the boundary value |
+| Text part header | `Content-Disposition: form-data; name="name"` | Field name is `name` |
+| Blank line inside part | CRLFCRLF | Ends part headers, starts part body |
+| Text part body | `Lan` | Field value |
+| File part header | `Content-Disposition: form-data; name="file"; filename="hello.txt"` | Field `file`, client-supplied filename |
+| File part Content-Type | `text/plain` | Media type **for the file part only** |
+| File part body | `HELLO` | The 5 bytes of the demo file |
+| Closing delimiter | `--LabBoundary123--` | Two `--` **after** the boundary mark the end of multipart |
 
-**Content-Type ở hai tầng không phải một:** `multipart/form-data` mô tả **toàn bộ request body**, còn `text/plain` mô tả **một part**. Để gửi part file JSON, nó có thể có `Content-Type: application/json` riêng, nhưng toàn bộ request vẫn là multipart nếu body được đóng gói như vậy.
+**Content-Type at the two layers is not the same:** `multipart/form-data` describes the **entire request body**, whereas `text/plain` describes **one part**. To send a JSON file part, it can have its own `Content-Type: application/json`, while the entire request remains multipart if packaged that way.
 
-### 8.3. File 5 byte không có nghĩa Content-Length chỉ bằng 5
+### 8.3. A 5-Byte File Does Not Mean Content-Length Is Only 5
 
-Trong ví dụ cố định:
+In the fixed example:
 
-- Body part file `HELLO`: **5 byte**.
-- Body part text `Lan`: **3 byte**.
-- Tổng message content multipart gồm **delimiter, per-part headers, CRLF và cả hai part bodies**: **210 byte**.
+- File part body `HELLO`: **5 bytes**.
+- Text part body `Lan`: **3 bytes**.
+- Total multipart message content including **delimiters, per-part headers, CRLFs, and both part bodies**: **210 bytes**.
 
-Vì vậy `Content-Length: 210` là độ dài của **toàn bộ multipart body**, **không phải** tổng kích thước file upload hoặc số ký tự ở form fields.
+Thus `Content-Length: 210` is the length of the **entire multipart body**, **not** the uploaded file size or form field character count.
 
-### 8.4. Vì sao boundary phải khớp?
+### 8.4. Why Must the Boundary Match?
 
-Nếu top-level header khai `boundary=ABC` nhưng body dùng `--XYZ`, một multipart parser đúng sẽ không tìm được ranh giới theo định dạng đã khai báo. Có thể xảy ra lỗi parse như **`400 Bad Request`** tùy API.
+If the top-level header declares `boundary=ABC` while the body uses `--XYZ`, a proper multipart parser will fail to locate boundaries per the declared format. Parse errors such as **`400 Bad Request`** may occur depending on the API.
 
-**Máy chủ echo của bài chỉ kiểm tra sự hiện diện của tham số boundary, không xác minh delimiter thực sự**. Do đó nó có thể trả 200 cho request multipart sai cấu trúc; đó **không phải** chứng minh một multipart parser production sẽ chấp nhận.
+**This lesson's echo server only checks for the presence of the boundary parameter, without verifying actual delimiters**. Therefore it may return 200 for a malformed multipart request; that is **not** proof that a production multipart parser would accept it.
 
-## 9. So sánh raw bytes của ba thí nghiệm
+## 9. Comparing Raw Bytes Across the Three Experiments
 
-| Mục | JSON | Form URL-encoded | Multipart cố định |
+| Item | JSON | Form URL-Encoded | Fixed Multipart |
 | --- | --- | --- | --- |
-| Request line | `POST /inspect HTTP/1.1` | Giống | Giống |
-| Host | `127.0.0.1:8095` | Giống | Giống |
+| Request line | `POST /inspect HTTP/1.1` | Same | Same |
+| Host | `127.0.0.1:8095` | Same | Same |
 | Top-level Content-Type | `application/json` | `application/x-www-form-urlencoded` | `multipart/form-data; boundary=LabBoundary123` |
-| Body dễ đọc | JSON object | Cặp key-value đã encode | Các part có delimiter và part headers |
-| Body byte count trong ví dụ | **38** | **38** | **210** |
-| Có per-part Content-Disposition? | Không | Không | **Có** |
-| Có filename? | Không mặc định | Không mặc định | Có thể có ở part file |
-| Có thể gửi nhị phân trực tiếp? | Không theo cấu trúc JSON thuần | Không thích hợp | **Có** với part file |
-| Request Content-Length có tính headers ngoài cùng? | **Không** | **Không** | **Không**, chỉ tính bytes toàn multipart body |
+| Readable body | JSON object | Encoded key-value pairs | Parts with delimiters and part headers |
+| Example body byte count | **38** | **38** | **210** |
+| Has per-part Content-Disposition? | No | No | **Yes** |
+| Has filename? | Not by default | Not by default | Can be present on file parts |
+| Can send raw binary directly? | Not in pure JSON syntax | Unsuitable | **Yes**, in file parts |
+| Does request Content-Length count outermost headers? | **No** | **No** | **No**, counts only bytes of whole multipart body |
 
-**Trùng 38 byte của JSON và form là ngẫu nhiên trong dữ liệu mẫu.** Không suy rằng hai kiểu encoding luôn có kích thước bằng nhau.
+**The matching 38 bytes for JSON and form is a coincidence of the sample data.** Do not infer that both encodings always produce equal sizes.
 
-### 9.1. Một request không chứa ba định dạng cùng lúc
+### 9.1. A Single Request Does Not Have Three Formats Simultaneously
 
-Nếu body ngoài cùng là `multipart/form-data` thì bạn có thể đặt **một JSON part** trong đó, nhưng đó **vẫn là multipart request** với boundary và per-part headers. Không đặt đồng thời hai top-level `Content-Type` không tương thích rồi mong server tự chọn parser. Dùng **một media type phù hợp với toàn bộ request body**.
+If the outermost body is `multipart/form-data`, you can put **a JSON part** inside it, yet it **remains a multipart request** with boundaries and per-part headers. Never set two incompatible top-level `Content-Type` headers expecting the server to auto-select a parser. Use **one media type matching the entire request body**.
 
-## 10. Unicode, Content-Length và transfer framing
+## 10. Unicode, Content-Length, and Transfer Framing
 
-Ba con số không phải một:
+These three numbers are not the same:
 
-1. **Số ký tự** hiển thị khi đọc văn bản.
-2. **Số byte** sau khi mã hóa UTF-8.
-3. **Số byte trên đường truyền**, có thể gồm framing như chunk sizes, CRLF, TLS record overhead hoặc HTTP/2/3 frames.
+1. **Character count** displayed when reading text.
+2. **Byte count** after UTF-8 encoding.
+3. **Wire byte count**, which may include framing like chunk sizes, CRLFs, TLS record overhead, or HTTP/2/3 frames.
 
-Với JSON:
+With JSON:
 
 ```json
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-Chuỗi đó có **35 UTF-16 code units** nhưng **38 byte UTF-8**. Với form URL-encoded:
+That string has **35 UTF-16 code units** but **38 UTF-8 bytes**. With URL-encoded form:
 
 ```text
 name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh
 ```
 
-cả body là ASCII với **38 byte**. Với multipart cố định, **210 byte** body bao gồm cả delimiter và part headers.
+the entire body is ASCII at **38 bytes**. With fixed multipart, the **210-byte** body includes delimiters and part headers.
 
-### 10.1. Kiểm chứng byte bằng Java
+### 10.1. Verifying Bytes with Java
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -548,23 +548,23 @@ System.out.println(json.getBytes(StandardCharsets.UTF_8).length); // 38
 System.out.println(form.getBytes(StandardCharsets.UTF_8).length); // 38
 ```
 
-**Không dùng `String.length()` làm `Content-Length` cho Unicode text**.
+**Do not use `String.length()` as `Content-Length` for Unicode text**.
 
-### 10.2. Chunked khác multipart boundary
+### 10.2. Chunked Differs from Multipart Boundary
 
-Trong HTTP/1.1:
+In HTTP/1.1:
 
-- `Content-Length`, nếu có và hợp lệ, mô tả **số byte content**.
-- `Transfer-Encoding: chunked` là một cách **đóng khung message trên kết nối**, với hex chunk sizes và chunk kết thúc cỡ 0.
-- `multipart/form-data; boundary=...` là **cấu trúc của representation content**, không phải cơ chế HTTP chunk framing.
+- `Content-Length`, when present and valid, specifies the **content byte count**.
+- `Transfer-Encoding: chunked` is a way to **frame a message on a connection**, using hex chunk sizes and a 0-sized terminating chunk.
+- `multipart/form-data; boundary=...` is the **structure of the representation content**, not an HTTP chunk framing mechanism.
 
-Multipart **vẫn có thể được vận chuyển bằng chunked transfer coding**; khi ấy server giải mã chunked để nhận **multipart content**, rồi một multipart parser mới dùng **boundary** để chia thành các parts. Sender **không được** gửi `Content-Length` trong cùng message có `Transfer-Encoding` theo quy tắc HTTP/1.1.
+Multipart **can still be transported using chunked transfer coding**; the server decodes chunked framing to obtain the **multipart content**, and then a multipart parser uses the **boundary** to split it into parts. A sender **must not** send `Content-Length` in the same message containing `Transfer-Encoding` per HTTP/1.1 rules.
 
-HTTP/2 và HTTP/3 **không dùng Transfer-Encoding: chunked** để framing DATA frames, nhưng multipart **vẫn có boundary nằm trong representation data**.
+HTTP/2 and HTTP/3 **do not use Transfer-Encoding: chunked** to frame DATA frames, yet multipart **still keeps its boundary inside the representation data**.
 
-## 11. Java 11+ HttpClient gửi ba Content-Type tới cùng endpoint
+## 11. Java 11+ HttpClient Sending Three Content-Types to the Same Endpoint
 
-Tạo file `ContentTypeLabClient.java` ở thư mục lab. Code dùng `java.net.http.HttpClient`, `URLEncoder` để tạo form body, và `BodyPublishers.ofByteArrays` để dựng multipart với **boundary cố định cho mục đích học tập**.
+Create `ContentTypeLabClient.java` in the lab directory. The code uses `java.net.http.HttpClient`, `URLEncoder` to build the form body, and `BodyPublishers.ofByteArrays` to assemble multipart with a **fixed boundary for learning purposes**.
 
 ```java
 import java.net.URI;
@@ -603,14 +603,14 @@ public class ContentTypeLabClient {
         URI uri = URI.create("http://127.0.0.1:8095/inspect");
         HttpClient client = HttpClient.newHttpClient();
 
-        // A. JSON: dữ liệu Unicode, body UTF-8.
+        // A. JSON: Unicode data, UTF-8 body.
         String json = "{\"name\":\"Lan\",\"city\":\"Hồ Chí Minh\"}";
         System.out.println("JSON body bytes: " + utf8(json).length);
         post(client, uri, "application/json",
                 HttpRequest.BodyPublishers.ofString(
                         json, StandardCharsets.UTF_8));
 
-        // B. Form URL-encoded, URLEncoder dùng '+' cho space.
+        // B. Form URL-encoded; URLEncoder uses '+' for space.
         String form = "name=" + URLEncoder.encode(
                 "Lan", StandardCharsets.UTF_8)
                 + "&city=" + URLEncoder.encode(
@@ -621,7 +621,7 @@ public class ContentTypeLabClient {
                 HttpRequest.BodyPublishers.ofString(
                         form, StandardCharsets.UTF_8));
 
-        // C. Multipart form-data với một trường text và file giả.
+        // C. Multipart form-data with a text field and dummy file.
         String boundary = "LabBoundary123";
         List<byte[]> parts = List.of(
                 utf8("--" + boundary + "\r\n"
@@ -642,57 +642,57 @@ public class ContentTypeLabClient {
 }
 ```
 
-Biên dịch/chạy trong terminal mới khi server đang hoạt động:
+Compile and run in a new terminal while the server is running:
 
 ```bash
 javac ContentTypeLabClient.java
 java ContentTypeLabClient
 ```
 
-**Dự kiến:** Chương trình in **38**, **38** và **210** body bytes tương ứng. Server trả `200` và echo Content-Type/byte count từng request. Số Content-Length header khi dùng HTTP stack có thể được thư viện tự quyết định theo publisher; **lấy số byte thực đo được** làm căn cứ, không tự thêm một `Content-Length` mâu thuẫn.
+**Expected:** The program prints **38**, **38**, and **210** body bytes respectively. The server returns `200` and echoes each request's Content-Type and byte count. Whether a `Content-Length` header appears when using an HTTP stack can be decided automatically by the library depending on the publisher; **rely on the actual measured byte count**, and do not inject a conflicting `Content-Length`.
 
-### 11.1. Vì sao code multipart có thể dùng boundary cố định?
+### 11.1. Why Can the Multipart Code Use a Fixed Boundary?
 
-Trong một bài local với nội dung đã biết không chứa chuỗi delimiter, boundary cố định giúp **đối chiếu byte-for-byte**. Trong hệ thống production, bộ tạo multipart phải chọn boundary đáp ứng ràng buộc MIME và tránh va chạm với data parts, đặc biệt khi nội dung file không biết trước.
+In a local exercise with known contents that do not contain the delimiter string, a fixed boundary enables **byte-for-byte verification**. In production systems, multipart builders must choose a boundary meeting MIME constraints and avoiding collisions with part data, especially when file contents are unknown beforehand.
 
-`BodyPublishers.ofByteArrays(parts)` **nối các mảng byte theo thứ tự**; nó **không tự thêm part delimiters, CRLF hoặc Content-Disposition**. Vì vậy code phải tạo đúng cấu trúc trước khi xuất bản body.
+`BodyPublishers.ofByteArrays(parts)` **concatenates byte arrays in order**; it **does not automatically add part delimiters, CRLFs, or Content-Disposition**. Therefore the code must build the complete structure before publishing the body.
 
-### 11.2. Java HttpClient không phải multipart parser
+### 11.2. Java HttpClient Is Not a Multipart Parser
 
-`HttpClient` gửi bytes được cung cấp. Nó **không tự hiểu** nội dung multipart tự dựng hoặc xác minh server có thể parse. Nếu muốn tích hợp production, có thể dùng thư viện multipart phù hợp và server multipart parser đủ kiểm tra giới hạn/cú pháp.
+`HttpClient` sends the bytes provided. It **does not understand** manually assembled multipart content or verify whether the server can parse it. For production integration, use an appropriate multipart library and a server multipart parser with proper limit/syntax checks.
 
-## 12. Trình duyệt: HTML forms và FormData
+## 12. Browser: HTML Forms and FormData
 
-### 12.1. Biểu mẫu HTML mặc định gửi URL-encoded
+### 12.1. Default HTML Forms Send URL-Encoded Data
 
-Ví dụ HTML minh họa:
+Illustrative HTML example:
 
 ```html
 <form action="http://127.0.0.1:8095/inspect" method="post">
   <input name="name" value="Lan">
   <input name="city" value="Hồ Chí Minh">
-  <button type="submit">Gửi form</button>
+  <button type="submit">Submit form</button>
 </form>
 ```
 
-Với `method="post"` và không đặt `enctype` khác, trình duyệt thường dùng **`application/x-www-form-urlencoded`** và mã hóa các trường form theo quy tắc browser. Dùng DevTools → Network để xem request method, Content-Type và payload thực tế.
+With `method="post"` and no other `enctype`, the browser typically uses **`application/x-www-form-urlencoded`** and encodes form fields per browser rules. Use DevTools → Network to inspect the request method, Content-Type, and actual payload.
 
-### 12.2. HTML form có file sử dụng multipart
+### 12.2. HTML Forms with Files Use Multipart
 
 ```html
 <form action="http://127.0.0.1:8095/inspect"
       method="post" enctype="multipart/form-data">
   <input name="name" value="Lan">
   <input name="file" type="file">
-  <button type="submit">Gửi file</button>
+  <button type="submit">Submit file</button>
 </form>
 ```
 
-Trình duyệt tạo **multipart/form-data có boundary**, gửi các form controls hợp lệ và bytes của file được chọn. Nếu không chọn file, body thực tế và thông tin filename có thể khác ví dụ; hãy đọc Network trace thay vì tự tưởng tượng.
+The browser constructs **multipart/form-data with a boundary**, sending valid form controls and the selected file's bytes. If no file is selected, the actual body and filename details may differ from the sample; inspect the Network trace instead of guessing.
 
-### 12.3. JavaScript FormData: không tự đặt multipart Content-Type
+### 12.3. JavaScript FormData: Do Not Set Multipart Content-Type Manually
 
-Ví dụ **minh họa trong môi trường same-origin** có endpoint `/inspect`:
+Illustrative example **in a same-origin environment** with an `/inspect` endpoint:
 
 ```javascript
 const data = new FormData();
@@ -706,24 +706,24 @@ data.append(
 const response = await fetch("/inspect", {
   method: "POST",
   body: data
-  // KHÔNG tự viết Content-Type: multipart/form-data.
+  // DO NOT manually set Content-Type: multipart/form-data.
 });
 console.log(response.status);
 ```
 
-Browser tự tạo boundary và header phù hợp. Nếu bạn đặt:
+The browser generates the boundary and matching header automatically. If you write:
 
 ```javascript
 headers: { "Content-Type": "multipart/form-data" }
 ```
 
-mà không kèm **đúng boundary tương ứng body**, parser phía server có thể từ chối request. Không tự đặt `Content-Length` từ JavaScript; trình duyệt xử lý framing.
+without the **exact boundary matching the body**, server-side parsers may reject the request. Do not set `Content-Length` from JavaScript; the browser handles framing.
 
-**Giới hạn chạy:** Máy chủ Java local chỉ phục vụ `/inspect`, không cung cấp trang JavaScript ở cùng origin. Muốn chạy đoạn `fetch("/inspect")` đúng như minh họa, bạn cần **một trang được phục vụ cùng origin** hoặc cấu hình CORS thích hợp. Với một file HTML mở từ `file://` hoặc một trang từ origin khác, browser có thể chặn kết quả theo chính sách CORS; xem phần CORS bên dưới. Biểu mẫu điều hướng HTML và `fetch` không có cùng ràng buộc hiển thị response cross-origin.
+**Execution constraint:** The local Java server only serves `/inspect` and does not serve a JavaScript page on the same origin. To run `fetch("/inspect")` directly as shown, you need **a page served from the same origin** or appropriate CORS configuration. On an HTML file opened from `file://` or a page from another origin, the browser may block reading the result under CORS policy; see the CORS section below. HTML form navigation and `fetch` do not share the same cross-origin response-reading restrictions.
 
-## 13. Vì sao response vẫn là text/plain dù request là JSON?
+## 13. Why Is the Response Still text/plain Even When the Request Is JSON?
 
-Điều này không có gì mâu thuẫn. Trong lab:
+There is no contradiction here. In the lab:
 
 ```http
 POST /inspect HTTP/1.1
@@ -735,7 +735,7 @@ Content-Length: 38
 {"name":"Lan","city":"Hồ Chí Minh"}
 ```
 
-Server **không trả lại một JSON representation**, mà trả **báo cáo chẩn đoán bằng văn bản**:
+The server **does not return a JSON representation**, but rather a **plain-text diagnostic report**:
 
 ```http
 HTTP/1.1 200 OK
@@ -748,23 +748,23 @@ Content-Type=application/json
 ...
 ```
 
-Đây là **đoạn trích response**, lược bỏ những header như `Content-Length` và nội dung report đầy đủ; **không** dùng làm bản raw wire message hoàn chỉnh.
+This is a **response excerpt**, omitting headers like `Content-Length` and the full report body; **do not** use it as a complete raw wire message.
 
-| Field | Chiều | Mô tả |
+| Field | Direction | Description |
 | --- | --- | --- |
-| **Request `Content-Type: application/json`** | Client → server | Media type của body đang gửi lên |
-| **Request `Accept: text/plain`** | Client → server | Response media type client sẵn sàng nhận |
-| **Response `Content-Type: text/plain`** | Server → client | Media type của báo cáo mà server thật sự gửi |
+| **Request `Content-Type: application/json`** | Client → server | Media type of the uploaded body |
+| **Request `Accept: text/plain`** | Client → server | Response media type the client is ready to receive |
+| **Response `Content-Type: text/plain`** | Server → client | Media type of the report the server actually sends |
 
-Server có thể trả `application/json` trong response nếu nó thiết kế JSON API, nhưng **không bắt buộc response Content-Type giống request Content-Type**. Nếu endpoint không thể cung cấp representation theo `Accept`, nó có thể từ chối bằng `406 Not Acceptable` hoặc xử lý lựa chọn representation theo HTTP semantics và chính sách của nó.
+A server can return `application/json` in the response if designed as a JSON API, but **response Content-Type does not have to match request Content-Type**. If an endpoint cannot provide a representation matching `Accept`, it may reject with `406 Not Acceptable` or handle representation selection per HTTP semantics and its policy.
 
-**Còn một ranh giới khác:** HTTP header `Content-Type` chỉ **tuyên bố loại content**. Nó không chứng minh body tuân thủ cú pháp của media type. Server phải **parse và validate** dữ liệu nếu cần xử lý nghiệp vụ.
+**Another boundary:** The HTTP `Content-Type` header only **declares the content type**. It does not prove the body obeys that media type's syntax. The server must **parse and validate** the data if business processing requires it.
 
-## 14. Multipart: tên trường, filename, nested content và dữ liệu nhị phân
+## 14. Multipart: Field Name, Filename, Nested Content, and Binary Data
 
-### 14.1. Content-Disposition bắt buộc phân biệt part
+### 14.1. Content-Disposition Must Distinguish Each Part
 
-Trong `multipart/form-data`, mỗi part cần `Content-Disposition: form-data` với tham số `name` chỉ tên trường:
+In `multipart/form-data`, each part needs `Content-Disposition: form-data` with a `name` parameter indicating the field name:
 
 ```text
 --LabBoundary123
@@ -773,7 +773,7 @@ Content-Disposition: form-data; name="name"
 Lan
 ```
 
-Với file, part có thể bổ sung `filename`:
+For files, the part can also include `filename`:
 
 ```text
 --LabBoundary123
@@ -783,13 +783,13 @@ Content-Type: text/plain
 HELLO
 ```
 
-**Các đoạn trên là phần trích riêng**, không phải multipart body hoàn chỉnh; khi đưa lên wire, các dòng MIME part và delimiter được phân tách bằng CRLF. Parser cần toàn bộ body, boundary và delimiter kết thúc hợp lệ để tách các part.
+**These snippets are isolated excerpts**, not complete multipart bodies; on the wire, MIME part lines and delimiters are separated by CRLF. Parsers need the entire body, boundary, and valid closing delimiter to separate parts.
 
-`name` cho biết **trường nào**; `filename` cho biết **tên file mà client đề xuất**. Nó **không phải đường dẫn server được phép tin tưởng**. Nếu client đưa `filename="../../secret.txt"`, backend phải loại bỏ/kiểm soát các phần đường dẫn nguy hiểm, đặt tên lưu trữ an toàn và không ghi đè file tùy ý.
+`name` identifies **which field**; `filename` is the **filename suggested by the client**. It is **not a path the server can trust**. If a client sends `filename="../../secret.txt"`, the backend must strip/sanitize dangerous path segments, generate safe storage names, and avoid arbitrary file overwrites.
 
-### 14.2. Có thể có một JSON part trong multipart
+### 14.2. A Multipart Payload Can Include a JSON Part
 
-Ví dụ một API muốn gửi file kèm metadata JSON:
+For example, an API wanting a file alongside JSON metadata:
 
 ```text
 --MixedBoundary
@@ -805,38 +805,38 @@ HELLO
 --MixedBoundary--
 ```
 
-Nếu một client đóng gói hợp lệ theo RFC 7578 với CRLF, top-level field sẽ là:
+If a client packages this validly per RFC 7578 with CRLFs, the top-level field is:
 
 ```http
 Content-Type: multipart/form-data; boundary=MixedBoundary
 ```
 
-**Không** đổi top-level `Content-Type` thành `application/json` chỉ vì part `metadata` là JSON. Multipart vẫn có hai parts và một boundary.
+**Do not** change the top-level `Content-Type` to `application/json` just because the `metadata` part is JSON. Multipart still has two parts and a boundary.
 
-### 14.3. Binary file không phải UTF-8 text
+### 14.3. Binary Files Are Not UTF-8 Text
 
-File PNG, PDF, ZIP hay các bytes nhị phân khác **có thể chứa những byte không biểu diễn được thành UTF-8 text hợp lệ**. Với multipart upload, server phải đọc bytes của file part mà không vô tình biến dữ liệu qua `new String(bytes, UTF_8)` rồi encode lại.
+PNG, PDF, ZIP, or other binary files **may contain bytes that cannot be represented as valid UTF-8 text**. For multipart uploads, the server must read file part bytes without accidentally converting them via `new String(bytes, UTF_8)` and re-encoding.
 
-Máy chủ lab **chỉ dùng file text `HELLO`** vì chức năng preview của nó giải mã toàn bộ body theo UTF-8. Upload file binary vào lab có thể làm preview xuất hiện ký tự thay thế và **không phản ánh trung thực bytes**. Điều đó không có nghĩa chuẩn multipart yêu cầu file phải là text.
+The lab server **uses only the text file `HELLO`** because its preview decodes the entire body as UTF-8. Uploading a binary file to the lab can cause replacement characters in the preview and **not faithfully reflect the bytes**. That does not mean the multipart standard requires files to be text.
 
-### 14.4. Không tin MIME type hay filename do client tự khai
+### 14.4. Do Not Trust Client-Declared MIME Type or Filename
 
-Một attacker có thể gửi:
+An attacker can send:
 
 ```http
 Content-Disposition: form-data; name="file"; filename="picture.png"
 Content-Type: image/png
 ```
 
-nhưng body file thực tế **không phải PNG**. Backend production cần kiểm soát kích thước, chữ ký file khi phù hợp, quyền truy cập, tên và vị trí lưu, hạn chế thực thi, quét nội dung độc hại tùy rủi ro, và tránh phản hồi các bytes upload không được escape phù hợp.
+while the actual file body **is not a PNG**. Production backends must enforce size limits, check file signatures where appropriate, control access permissions, sanitize storage names and paths, restrict execution, scan for malicious content according to risk, and avoid reflecting unescaped uploaded bytes.
 
-**Ghi chú chuẩn:** RFC 7578 có quy định về xử lý filename và tương thích tên file không ASCII. Tham số `filename*` theo RFC 5987 **không được dùng trong multipart/form-data theo RFC 7578 §4.2**, dù bạn có thể gặp nó trong các ngữ cảnh HTTP khác. Không áp dụng máy móc cú pháp `Content-Disposition` của response download cho multipart part upload.
+**Standards note:** RFC 7578 specifies rules for filename handling and non-ASCII filename compatibility. The RFC 5987 `filename*` parameter **is not used in multipart/form-data per RFC 7578 §4.2**, even though you may see it in other HTTP contexts. Do not mechanically apply download-response `Content-Disposition` syntax to multipart upload parts.
 
-## 15. CORS: vì sao JSON fetch dễ gặp preflight còn form HTML thì khác?
+## 15. CORS: Why JSON Fetch Triggers Preflight While HTML Forms Differ
 
-Với **same-origin**, browser có thể gửi các request bình thường mà không cần CORS. Với **cross-origin fetch** (ví dụ trang tại `https://app.example.test` gọi `http://127.0.0.1:8095`), browser thực thi chính sách CORS, còn Java HttpClient/curl thông thường **không tự chặn** theo chính sách CORS của trình duyệt.
+For **same-origin** requests, the browser sends normal requests without CORS checks. For **cross-origin fetch** (e.g., a page at `https://app.example.test` calling `http://127.0.0.1:8095`), the browser enforces CORS policy, whereas Java HttpClient and curl **do not enforce browser CORS restrictions**.
 
-Một request JavaScript:
+A JavaScript request:
 
 ```javascript
 fetch("https://api.example.test/inspect", {
@@ -846,7 +846,7 @@ fetch("https://api.example.test/inspect", {
 });
 ```
 
-thường **cần CORS preflight** nếu cross-origin vì `application/json` không nằm trong ba MIME types Content-Type thuộc nhóm CORS-safelisted. Browser có thể gửi:
+usually **requires a CORS preflight** when cross-origin because `application/json` is not among the three CORS-safelisted Content-Type MIME types. The browser may send:
 
 ```http
 OPTIONS /inspect HTTP/1.1
@@ -857,35 +857,35 @@ Access-Control-Request-Headers: content-type
 
 ```
 
-Để browser chấp nhận cross-origin request theo CORS, response phải đáp ứng các điều kiện về `Access-Control-Allow-Origin` và, với preflight, method/headers được cho phép. Không phải cứ trả `OPTIONS 200` hay `OPTIONS 204` là hợp lệ.
+For the browser to accept the cross-origin request under CORS, the response must meet requirements on `Access-Control-Allow-Origin` and, for preflight, permitted methods and headers. Simply returning `OPTIONS 200` or `OPTIONS 204` is not enough.
 
-### 15.1. Nhóm Content-Type thường có thể không kích hoạt preflight
+### 15.1. Content-Types That Typically May Not Trigger Preflight
 
-Theo quy tắc CORS-safelisted request header về Content-Type, các MIME types liên quan gồm:
+Under CORS-safelisted request header rules for Content-Type, the applicable MIME types are:
 
 - `application/x-www-form-urlencoded`;
 - `multipart/form-data`;
 - `text/plain`.
 
-Nhưng **Content-Type safelisted không bảo đảm cả request là simple request**: method, các headers khác, giá trị/header restrictions và bối cảnh bảo mật vẫn quan trọng. Một header tùy chỉnh như `X-API-Key` có thể dẫn đến preflight dù request body là form.
+However, **a safelisted Content-Type does not guarantee the entire request is a simple request**: method, other headers, header value restrictions, and security context still matter. A custom header like `X-API-Key` can trigger preflight even when the body is a form.
 
-### 15.2. HTML form navigation khác fetch đọc response
+### 15.2. HTML Form Navigation Differs from Reading a Fetch Response
 
-Form HTML có thể gửi cross-origin request theo quy tắc điều hướng biểu mẫu, nhưng JavaScript từ origin khác **không mặc nhiên đọc được response** vì chính sách same-origin/CORS. Các endpoint thay đổi trạng thái cần bảo vệ **CSRF** phù hợp; việc chỉ chấp nhận `application/x-www-form-urlencoded` hoặc `multipart/form-data` **không thay thế** chống CSRF.
+An HTML form can submit a cross-origin request per form navigation rules, while JavaScript from another origin **cannot read the response by default** due to same-origin/CORS policies. State-changing endpoints need proper **CSRF** protection; accepting only `application/x-www-form-urlencoded` or `multipart/form-data` **does not replace** CSRF defenses.
 
-Server local của bài **không thiết lập CORS**. Nếu trình duyệt báo CORS trong khi curl nhận `200`, hãy đọc preflight/response và origin thay vì kết luận Content-Type của multipart sai.
+This lesson's local server **does not configure CORS**. If a browser reports a CORS error while curl gets `200`, inspect preflight/response headers and origin instead of concluding the multipart Content-Type is wrong.
 
-## 16. Thử lỗi: 400, 405, 413 và 415
+## 16. Testing Errors: 400, 405, 413, and 415
 
-Máy chủ học tập được thiết kế để minh họa **một vài lỗi có thể tái hiện**. Những kết quả khác còn phụ thuộc cách HTTP stack xử lý framing và chính sách endpoint.
+The learning server is designed to demonstrate **several reproducible errors**. Other outcomes depend on how the HTTP stack handles framing and endpoint policies.
 
-### 16.1. 405 Method Not Allowed: nhầm method
+### 16.1. 405 Method Not Allowed: Wrong Method
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8095/inspect
 ```
 
-Server chỉ nhận POST, nên thường trả:
+The server only accepts POST, so it usually returns:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -895,9 +895,9 @@ Content-Type: text/plain; charset=utf-8
 Use POST
 ```
 
-Đây là **mẫu trích minh họa**; các header framing thực tế do HttpServer tạo. `Allow` là field phải có ở response `405` theo HTTP semantics để nêu methods được hỗ trợ.
+This is an **illustrative excerpt**; actual framing headers are produced by HttpServer. `Allow` is required in `405` responses per HTTP semantics to state supported methods.
 
-### 16.2. 415 Unsupported Media Type: request body được gắn loại không hỗ trợ
+### 16.2. 415 Unsupported Media Type: Request Body Marked with an Unsupported Type
 
 ```bash
 curl --http1.1 -i \
@@ -906,9 +906,9 @@ curl --http1.1 -i \
   http://127.0.0.1:8095/inspect
 ```
 
-Trong lab, top-level media type `application/xml` không thuộc ba loại chấp nhận, nên handler trả **`415`**. Một API khác có thể hỗ trợ XML; `415` không có nghĩa XML là loại media type không hợp lệ trên toàn Internet.
+In the lab, top-level media type `application/xml` is not among the three accepted types, so the handler returns **`415`**. Another API might support XML; `415` does not mean XML is an invalid media type across the whole Internet.
 
-### 16.3. 400 Bad Request: multipart thiếu boundary parameter
+### 16.3. 400 Bad Request: Multipart Missing Boundary Parameter
 
 ```bash
 curl --http1.1 -i \
@@ -917,104 +917,104 @@ curl --http1.1 -i \
   http://127.0.0.1:8095/inspect
 ```
 
-Trong lab, nhánh kiểm tra sơ bộ thấy **thiếu tham số `boundary`** và trả **`400`**. Nếu tự thêm một boundary bất kỳ nhưng body không khớp, lab hiện **chưa kiểm tra nội dung ấy**, còn một multipart parser thật phải kiểm tra định dạng và có thể từ chối.
+In the lab, the basic check detects the **missing `boundary` parameter** and returns **`400`**. If you add an arbitrary boundary whose body does not match, the lab **currently does not validate that body**, whereas a real multipart parser must validate the format and may reject it.
 
 ### 16.4. 413 Content Too Large
 
-Server giới hạn body **8 KiB**. Nếu request vượt 8192 byte, handler dự kiến trả **`413 Content Too Large`**. Một HTTP server production có thể giới hạn ngay ở proxy/transport hoặc dựa vào `Content-Length` trước khi đọc body, nhưng lab cố ý đọc tối đa **8193 byte** để phát hiện vượt ngưỡng.
+The server limits the body to **8 KiB**. If a request exceeds 8192 bytes, the handler is expected to return **`413 Content Too Large`**. A production HTTP server may enforce limits earlier at the proxy/transport or via `Content-Length` before reading the body, whereas the lab intentionally reads up to **8193 bytes** to detect overflow.
 
-Không thử bằng file lớn có dữ liệu cá nhân. Sử dụng dữ liệu giả và ghi chính xác kích thước bạn đã gửi.
+Do not test with large files containing personal data. Use dummy data and record the exact size you sent.
 
-### 16.5. Parse error nghiệp vụ không đồng nghĩa với 415
+### 16.5. Business Parse Errors Are Not 415
 
-| Tình huống | Một status có thể phù hợp | Lý do |
+| Scenario | Possible Appropriate Status | Reason |
 | --- | --- | --- |
-| Method không được phép với endpoint | **`405`** + Allow | Sai method |
-| Media type request không được endpoint hỗ trợ | **`415`** | Sai Content-Type theo hợp đồng |
-| Multipart thiếu boundary bắt buộc | **`400`** | Message không đủ thông tin để parse |
-| Body quá giới hạn server | **`413`** | Request content vượt giới hạn |
-| JSON sai cú pháp nhưng Content-Type đúng | Có thể **`400`** | Cần parser JSON thật phát hiện cú pháp sai |
-| JSON hợp lệ nhưng dữ liệu không qua validation | Có thể **`422 Unprocessable Content`** | Media type/cú pháp hiểu được nhưng chỉ dẫn/nội dung không xử lý được |
-| Không có quyền gửi request | **`401`/`403`** tùy tình huống | Content-Type không thay xác thực/ủy quyền |
-| Server không lắng nghe cổng | **Không có HTTP status** | Connection refused/timeout |
+| Method disallowed on endpoint | **`405`** + Allow | Wrong method |
+| Request media type unsupported by endpoint | **`415`** | Wrong Content-Type per contract |
+| Multipart missing required boundary | **`400`** | Message lacks info needed to parse |
+| Body exceeds server limit | **`413`** | Request content exceeds limit |
+| Malformed JSON with right Content-Type | May be **`400`** | Requires a real JSON parser to detect syntax error |
+| Valid JSON failing validation rules | May be **`422 Unprocessable Content`** | Media type/syntax understood, but instructions/content cannot be processed |
+| Unauthorized to send request | **`401`/`403`** depending on case | Content-Type does not substitute for authn/authz |
+| Server not listening on port | **No HTTP status** | Connection refused/timeout |
 
-**Giới hạn quan trọng:** Lab **không parse JSON thật**, nên gửi body sai cú pháp cùng `Content-Type: application/json` có thể nhận `200`. Một status 200 từ **echo server** chỉ chứng minh handler đã nhận và báo cáo bytes, **không chứng minh request hợp lệ với một JSON API production**.
+**Key limitation:** The lab **does not actually parse JSON**, so sending malformed syntax with `Content-Type: application/json` can still return `200`. A `200` from an **echo server** only proves the handler received and reported the bytes—**not that the request is valid for a production JSON API**.
 
-## 17. Bảo mật khi upload và xử lý biểu mẫu
+## 17. Security When Uploading and Handling Forms
 
-Khi chuyển từ lab sang server thật, cần kiểm tra:
+When moving from the lab to a real server, check:
 
-1. **Giới hạn kích thước tổng request**, từng part, số part và giới hạn file, cả khi client không gửi `Content-Length`.
-2. **Không tin `filename`**: loại bỏ path segments và tên nguy hiểm; dùng đường dẫn lưu trữ do server kiểm soát.
-3. **Không tin `Content-Type` client khai**: kiểm tra loại file bằng dữ liệu thực nếu nghiệp vụ yêu cầu; có whitelist phù hợp.
-4. **Không tự ý giải mã binary bytes thành String**; giữ nguyên dữ liệu file và xử lý theo encoding/media type thực.
-5. **Bảo vệ CSRF** với browser state-changing endpoints nếu dùng session/cookie; cấu hình CORS không thay thế authorization hoặc CSRF defense.
-6. **Không log nguyên request body chứa secrets**; áp dụng redaction, retention và quyền đọc log.
-7. **Kiểm soát dữ liệu đầu vào**: JSON schema, form field length, repeated keys, Unicode, Content-Disposition và số lượng parts.
-8. **Tránh request smuggling/framing ambiguity**: tuân thủ HTTP/1.1 rules về `Content-Length`/`Transfer-Encoding` và cấu hình proxy đồng nhất.
+1. **Limit total request size**, per-part size, part count, and file size, even when the client omits `Content-Length`.
+2. **Never trust `filename`**: strip path segments and dangerous names; use server-controlled storage paths.
+3. **Never trust client-declared `Content-Type`**: inspect file types from actual contents if business rules require it; enforce an appropriate allowlist.
+4. **Never blindly decode binary bytes to String**; preserve raw file data and process according to real encoding/media type.
+5. **Protect against CSRF** on browser state-changing endpoints using sessions/cookies; CORS settings do not replace authorization or CSRF defense.
+6. **Do not log raw request bodies containing secrets**; apply redaction, retention, and log access controls.
+7. **Validate input data**: JSON schemas, form field lengths, repeated keys, Unicode, Content-Disposition, and part count.
+8. **Prevent request smuggling/framing ambiguity**: follow HTTP/1.1 rules for `Content-Length`/`Transfer-Encoding` and configure proxies consistently.
 
-**Đừng đặt token vào URL query** rồi nghĩ chuyển sang multipart sẽ bảo mật hơn. Authentication và HTTPS là những lớp riêng; media type của body **không tự tạo mã hóa hoặc quyền truy cập**.
+**Do not put tokens in URL queries** thinking switching to multipart makes things secure. Authentication and HTTPS are separate layers; body media type **does not provide encryption or access control**.
 
-## 18. Cache, redirect và content negotiation trong bài upload
+## 18. Caching, Redirects, and Content Negotiation in Uploads
 
-### 18.1. Cache-Control của response thử nghiệm
+### 18.1. Cache-Control on Test Responses
 
-Lab trả:
+The lab returns:
 
 ```http
 Cache-Control: no-store
 ```
 
-để yêu cầu cache **không lưu response** theo quy tắc. Nhưng `no-store` **không chứng minh dữ liệu chưa từng vào bộ nhớ server, log, mạng hoặc lịch sử máy người dùng**; nó là chỉ dẫn HTTP caching.
+to instruct caches **not to store the response** per the rules. However, `no-store` **does not prove data never entered server memory, logs, network captures, or user machine history**; it is an HTTP caching directive.
 
-POST **không mặc nhiên không bao giờ cacheable** theo toàn bộ HTTP semantics, nhưng việc cache response POST và tái sử dụng bị ràng buộc bởi các điều kiện cụ thể. Không coi POST response của lab là một stored representation có thể dùng thay cho GET.
+POST **is not inherently uncacheable in all cases** under HTTP semantics, though caching POST responses and reusing them is tightly constrained by specific conditions. Do not treat the lab's POST response as a stored representation interchangeable with GET.
 
-### 18.2. POST nhận 201 hay redirect?
+### 18.2. Does POST Receive 201 or a Redirect?
 
-Endpoint thật có thể:
+A real endpoint may return:
 
 ```http
 HTTP/1.1 201 Created
 Location: /uploads/17
 ```
 
-để báo **đã tạo tài nguyên**. `Location` trong `201` **không phải redirect 3xx**.
+to report **resource creation**. `Location` in `201` **is not a 3xx redirect**.
 
-Hoặc nó có thể trả:
+Or it may return:
 
 ```http
 HTTP/1.1 303 See Other
 Location: /uploads/17
 ```
 
-để hướng user agent tới một tài nguyên khác thường được lấy bằng `GET`/`HEAD`. Với `307` hoặc `308`, nếu client tự động theo redirect, method/body không được đổi theo yêu cầu của hai mã ấy. **Không tự lặp lại POST có file lớn sang origin khác** mà không xem chính sách redirect và quyền riêng tư.
+to direct the user agent to another resource typically retrieved via `GET`/`HEAD`. For `307` or `308`, if the client follows the redirect automatically, method and body must not change per those codes' rules. **Do not blindly replay a large file POST to a different origin** without reviewing redirect and privacy policies.
 
-### 18.3. Content negotiation ảnh hưởng response, không đổi body request
+### 18.3. Content Negotiation Affects Response, Not Request Body
 
-Client gửi request có:
+A client sending a request with:
 
 ```http
 Content-Type: multipart/form-data; boundary=LabBoundary123
 Accept: application/json
 ```
 
-đang nói **request là multipart**, còn client **muốn response JSON**. Origin có thể trả JSON response nếu hỗ trợ. Khi có nhiều selected representations, `Vary` cùng các request fields liên quan giúp cache chọn đúng stored response.
+is stating **the request is multipart**, while the client **wants a JSON response**. The origin can return a JSON response if supported. When multiple selected representations exist, `Vary` with relevant request fields helps caches pick the right stored response.
 
-**Đừng coi query `?format=json`, `Accept: application/json` và `Content-Type: application/json` là ba thứ tương đương**. Chúng nằm ở các vị trí khác nhau và có ý nghĩa theo HTTP/API contract.
+**Do not treat `?format=json` query, `Accept: application/json`, and `Content-Type: application/json` as equivalent**. They sit in different places and have distinct meanings under HTTP and API contracts.
 
-## 19. HTTP/1.1, HTTP/2 và HTTP/3: media type không thay nghĩa
+## 19. HTTP/1.1, HTTP/2, and HTTP/3: Media Types Keep Their Meaning
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method/target | Request-line + `Host` | Pseudo-headers `:method`, `:scheme`, `:authority`, `:path` | Pseudo-headers tương tự |
-| Content-Type | HTTP field line | HTTP field trong HEADERS block | HTTP field trong HEADERS block |
-| Body JSON/form/multipart | HTTP message content | DATA frames trên HTTP/2 stream | DATA frames trên QUIC stream |
-| Header encoding | Dòng CRLF | HPACK | QPACK |
+| Method/target | Request-line + `Host` | Pseudo-headers `:method`, `:scheme`, `:authority`, `:path` | Similar pseudo-headers |
+| Content-Type | HTTP field line | HTTP field in HEADERS block | HTTP field in HEADERS block |
+| JSON/form/multipart body | HTTP message content | DATA frames on HTTP/2 stream | DATA frames on QUIC stream |
+| Header encoding | CRLF lines | HPACK | QPACK |
 | Transport | TCP | TCP | QUIC |
-| Multipart boundary | Trong top-level Content-Type và body | **Vẫn trong representation data** | **Vẫn trong representation data** |
-| Transfer-Encoding chunked | Có thể dùng framing HTTP/1.1 | **Không dùng chunked** | **Không dùng chunked** |
+| Multipart boundary | In top-level Content-Type and body | **Still inside representation data** | **Still inside representation data** |
+| Transfer-Encoding chunked | Can be used for HTTP/1.1 framing | **Does not use chunked** | **Does not use chunked** |
 
-Với HTTP/2 hoặc HTTP/3, một request có thể được mô tả **logic** như:
+In HTTP/2 or HTTP/3, a request can be represented **logically** as:
 
 ```text
 :method: POST
@@ -1026,284 +1026,284 @@ content-type: multipart/form-data; boundary=LabBoundary123
 DATA: [multipart representation bytes]
 ```
 
-Đây **không phải wire dump HTTP/2/3**, chỉ là cách diễn giải để đọc. Không viết `POST /inspect HTTP/1.1` như một dòng raw thực sự trên HTTP/2 hoặc HTTP/3. Ngữ nghĩa `Content-Type` của request và các per-part headers **không đổi**, nhưng framing/transport thay đổi.
+This **is not an HTTP/2/3 wire dump**, only a readable illustration. Do not write `POST /inspect HTTP/1.1` as a literal raw line on HTTP/2 or HTTP/3. The semantics of request `Content-Type` and per-part headers **do not change**, even though framing and transport do.
 
-### 19.1. Vì sao lỗi network không phải lỗi Content-Type?
+### 19.1. Why Are Network Errors Not Content-Type Errors?
 
-| Quan sát | Có response HTTP? | Điều cần xử lý |
+| Observation | HTTP Response Present? | What to Handle |
 | --- | --- | --- |
-| `HTTP/1.1 415 Unsupported Media Type` | **Có** | Media type không được chấp nhận |
-| `HTTP/1.1 400 Bad Request` | **Có** | Request thiếu thông tin/cú pháp không hợp lệ |
-| Connection refused | **Không** | Server chưa chạy/sai port |
-| TLS handshake failure | **Không nhất thiết** | Kết nối bảo mật không hoàn thành |
-| HTTP/2 stream reset | Có thể chưa nhận final response | Lỗi stream/transport, không suy 415 |
-| Timeout sau POST | Có thể server đã xử lý request | Đối soát trạng thái trước khi retry, nhất là POST không idempotent |
+| `HTTP/1.1 415 Unsupported Media Type` | **Yes** | Media type not accepted |
+| `HTTP/1.1 400 Bad Request` | **Yes** | Request missing info or invalid syntax |
+| Connection refused | **No** | Server not running / wrong port |
+| TLS handshake failure | **Not necessarily** | Secure connection did not complete |
+| HTTP/2 stream reset | May not have received final response | Stream/transport error; do not infer 415 |
+| Timeout after POST | Server may already have processed the request | Reconcile state before retrying, especially for non-idempotent POST |
 
-## 20. Sơ đồ ba POST độc lập cùng endpoint
+## 20. Diagram of Three Independent POSTs to the Same Endpoint
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as curl / Java HttpClient
     participant S as Lab server /inspect
-    C->>S: POST application/json (38 byte)
-    Note over S: Chỉ ghi nhận Content-Type và bytes
-    S-->>C: 200 text/plain, báo cáo JSON request
-    C->>S: POST application/x-www-form-urlencoded (38 byte)
-    Note over S: Thấy raw chuỗi name=...&city=...
-    S-->>C: 200 text/plain, báo cáo form request
-    C->>S: POST multipart/form-data, boundary=LabBoundary123 (210 byte)
-    Note over S: Thấy delimiter và per-part headers
-    S-->>C: 200 text/plain, báo cáo multipart request
+    C->>S: POST application/json (38 bytes)
+    Note over S: Records Content-Type and bytes only
+    S-->>C: 200 text/plain, JSON request report
+    C->>S: POST application/x-www-form-urlencoded (38 bytes)
+    Note over S: Sees raw string name=...&city=...
+    S-->>C: 200 text/plain, form request report
+    C->>S: POST multipart/form-data, boundary=LabBoundary123 (210 bytes)
+    Note over S: Sees delimiters and per-part headers
+    S-->>C: 200 text/plain, multipart request report
 ```
 
-**Sơ đồ biểu diễn ba request độc lập, không phải một request gồm ba bodies.** Body multipart 210 byte chỉ áp dụng cho mẫu boundary cố định; nếu dùng `curl -F` thì boundary và byte count thực tế có thể khác.
+**The diagram depicts three independent requests, not one request carrying three bodies.** The 210-byte multipart body applies only to the fixed-boundary sample; with `curl -F`, the boundary and actual byte count can differ.
 
-### 20.1. Luồng suy luận để chọn parser
+### 20.1. Decision Flow for Selecting a Parser
 
 ```mermaid
 flowchart TD
-    A["Server nhận POST /inspect"] --> B{"Content-Type top-level?"}
-    B -->|"application/json"| C["Parser JSON cho object/array/value"]
+    A["Server receives POST /inspect"] --> B{"Top-level Content-Type?"}
+    B -->|"application/json"| C["JSON parser for object/array/value"]
     B -->|"application/x-www-form-urlencoded"| D["Form decoder: key/value, percent, +"]
-    B -->|"multipart/form-data"| E{"Có boundary hợp lệ và trùng body?"}
-    E -->|"Có"| F["Multipart parser: parts, Content-Disposition, bytes"]
-    E -->|"Không"| G["400 hoặc lỗi parse phù hợp"]
-    B -->|"Loại không hỗ trợ"| H["415 Unsupported Media Type"]
-    C --> I["Validation nghiệp vụ, authorization, xử lý"]
+    B -->|"multipart/form-data"| E{"Valid boundary matching body?"}
+    E -->|"Yes"| F["Multipart parser: parts, Content-Disposition, bytes"]
+    E -->|"No"| G["400 or appropriate parse error"]
+    B -->|"Unsupported type"| H["415 Unsupported Media Type"]
+    C --> I["Business validation, authorization, processing"]
     D --> I
     F --> I
 ```
 
-**Sơ đồ thứ hai mô tả một backend thực sự có parser**. Server Java demo của phần 4 **chỉ echo bytes**, chưa triển khai các node parser/validation này. Đừng hiểu sơ đồ là mã Java demo đã làm hết những bước đó.
+**The second diagram describes a real backend with parsers**. The demo Java server in Section 4 **only echoes bytes** and does not implement those parser/validation nodes. Do not read the diagram as claiming the Java demo performs all those steps.
 
-## 21. Worksheet: thu thập trace và so sánh
+## 21. Worksheet: Collecting Traces and Comparing
 
-Chạy từng lệnh và điền bảng **bằng dữ liệu bạn quan sát**, không chỉ sao chép giá trị kỳ vọng:
+Run each command and fill in the table **using data you actually observed**, not merely copying expected values:
 
-| Trường | JSON | URL-encoded form | Multipart |
+| Field | JSON | URL-Encoded Form | Multipart |
 | --- | --- | --- | --- |
 | Method | … | … | … |
 | Request URL/target | … | … | … |
 | Request Content-Type | … | … | … |
-| Content-Length header | … / không có | … / không có | … / không có |
-| Transfer-Encoding | … / không có | … / không có | … / không có |
-| Actual body bytes từ server | … | … | … |
+| Content-Length header | … / absent | … / absent | … / absent |
+| Transfer-Encoding | … / absent | … / absent | … / absent |
+| Actual body bytes from server | … | … | … |
 | Request body preview | … | … | … |
-| Có boundary? | … | … | … |
-| Có Content-Disposition per part? | … | … | … |
-| Có filename? | … | … | … |
+| Has boundary? | … | … | … |
+| Has per-part Content-Disposition? | … | … | … |
+| Has filename? | … | … | … |
 | Response status | … | … | … |
 | Response Content-Type | … | … | … |
-| Giới hạn quan sát | … | … | … |
+| Observation limitations | … | … | … |
 
-Nguồn bằng chứng có thể là `curl -v`, `curl --trace-ascii -`, Java `HttpClient` và text response của lab. Dấu `>` hoặc `<` trong verbose output của curl là **ký hiệu hướng giao tiếp do công cụ hiển thị**, không phải literal bytes của HTTP start-line.
+Evidence sources can be `curl -v`, `curl --trace-ascii -`, Java `HttpClient`, and the lab's text response. The `>` or `<` markers in curl verbose output are **directional symbols displayed by the tool**, not literal bytes of the HTTP start-line.
 
-### 21.1. Một bảng mẫu (giá trị dự kiến, không phải số đo của bạn)
+### 21.1. A Sample Table (Expected Values, Not Your Measurements)
 
-| Mục | JSON (curl data-binary) | Form (curl data-raw) | Multipart cố định (Java client) |
+| Item | JSON (curl data-binary) | Form (curl data-raw) | Fixed Multipart (Java client) |
 | --- | --- | --- | --- |
 | Method | POST | POST | POST |
 | Target | `/inspect` | `/inspect` | `/inspect` |
 | Top-level Content-Type | `application/json` | `application/x-www-form-urlencoded` | `multipart/form-data; boundary=LabBoundary123` |
-| Byte body | **38** | **38** | **210** |
-| Part Content-Type | Không có | Không có | `text/plain` cho file |
+| Body bytes | **38** | **38** | **210** |
+| Part Content-Type | None | None | `text/plain` for file |
 | Field name | JSON property `name` | Form key `name` | Part `name="name"` |
-| File part | Không có | Không có | `hello.txt`, `HELLO` |
-| Response trong lab | `200 text/plain` | `200 text/plain` | `200 text/plain` |
+| File part | None | None | `hello.txt`, `HELLO` |
+| Response in lab | `200 text/plain` | `200 text/plain` | `200 text/plain` |
 
-**Lưu ý:** Với Java publisher `ofByteArrays`, cách framing HTTP/1.1 có thể là chunked, nên Content-Length request header **có thể không có** dù lab đếm **210 byte multipart content**. Đây là một khác biệt hợp lệ giữa **độ dài content** và **cách truyền content qua HTTP/1.1**.
+**Note:** With Java's `ofByteArrays` publisher, HTTP/1.1 framing may use chunked encoding, so a `Content-Length` request header **may be absent** even though the lab counts **210 bytes of multipart content**. This is a valid distinction between **content length** and **how content is framed over HTTP/1.1**.
 
-## 22. Những lỗi thường gặp và cách chẩn đoán
+## 22. Common Mistakes and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng sửa |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| JSON body được xử lý như một field tên cả chuỗi JSON | Đặt form Content-Type cho JSON bytes | Dùng `application/json` và JSON parser phù hợp |
-| Form value `Ho+Chi+Minh` hiện dấu cộng literal | Không dùng form-urlencoded decoder đúng cách | Decode theo quy ước form, không thay mọi `+` trong URI tùy tiện |
-| Ký tự Việt bị lỗi | Encoding không phải UTF-8 hoặc decode hai lần | Kiểm tra raw bytes và quy tắc charset |
-| Multipart không tách được part | Header boundary thiếu hoặc không khớp delimiter | Để công cụ tạo boundary và kiểm tra raw body |
-| `Content-Type: multipart/form-data` nhưng không có `boundary` | Tự gán header trong browser/fetch | Bỏ header thủ công; để browser tự tạo |
-| Upload file `HELLO` nhưng request body >5 byte | Multipart còn per-part headers và delimiters | Phân biệt file bytes và whole-body bytes |
-| `Content-Length` khác số ký tự | UTF-8, percent encoding hoặc multipart framing | Đếm bytes thực, không đếm ký tự |
-| Multipart request có `Transfer-Encoding: chunked` | HTTP/1.1 framing do publisher quyết định | Không nhầm chunk sizes với multipart boundary |
-| Server echo trả 200 cho JSON sai cú pháp | Echo server chưa parse JSON | Dùng JSON parser thực và validation |
-| 415 khi gửi XML | Lab không hỗ trợ media type XML | Đọc API contract; sửa Content-Type/body |
-| 400 khi thiếu boundary | Multipart thiếu parameter bắt buộc | Để curl/browser tạo header |
-| 405 khi dùng GET /inspect | Lab chỉ chấp nhận POST | Gửi đúng method, xem Allow |
-| 413 khi gửi file lớn | Vượt limit 8 KiB của lab | Giảm dữ liệu demo; production phải giới hạn theo chính sách |
-| Curl thành công nhưng fetch bị chặn | Browser CORS policy | Kiểm tra Origin/preflight/Access-Control-Allow-* |
-| Form submit làm thay đổi tài nguyên không mong muốn | Cross-site form hoặc thiếu CSRF defense | Dùng CSRF protection và authorization |
-| Filename có `../` trong upload | Input client không đáng tin | Sanitize/tự sinh tên và khóa đường dẫn lưu |
-| POST timeout rồi retry tạo trùng | POST không mặc định idempotent | Đối soát hoặc dùng idempotency key theo hợp đồng |
-| H2/h3 trace không có raw request-line HTTP/1.1 | HTTP/2/3 dùng pseudo-headers | Đọc version và HEADERS/DATA thay vì suy CRLF |
+| JSON body treated as a single field named after the whole JSON string | Form Content-Type set on JSON bytes | Use `application/json` and an appropriate JSON parser |
+| Form value `Ho+Chi+Minh` shows literal plus signs | Form-urlencoded decoder not used properly | Decode per form rules; do not blindly replace every `+` in URIs |
+| Vietnamese characters garbled | Non-UTF-8 encoding or double-decoding | Inspect raw bytes and charset rules |
+| Multipart fails to split parts | Boundary header missing or mismatches delimiters | Let the tool generate boundary and inspect raw body |
+| `Content-Type: multipart/form-data` with no `boundary` | Manually setting header in browser/fetch | Remove manual header; let browser generate it |
+| Uploading file `HELLO` gives request body >5 bytes | Multipart includes per-part headers and delimiters | Distinguish file bytes from whole-body bytes |
+| `Content-Length` differs from character count | UTF-8, percent-encoding, or multipart framing | Count actual bytes, not characters |
+| Multipart request has `Transfer-Encoding: chunked` | HTTP/1.1 framing chosen by publisher | Do not confuse chunk sizes with multipart boundary |
+| Echo server returns 200 for invalid JSON | Echo server does not parse JSON | Use a real JSON parser and validation |
+| 415 when sending XML | Lab does not support XML media type | Read API contract; fix Content-Type/body |
+| 400 when missing boundary | Multipart missing required parameter | Let curl/browser generate header |
+| 405 when using GET /inspect | Lab accepts only POST | Send the right method; check Allow |
+| 413 when sending large file | Exceeds 8 KiB lab limit | Reduce demo data; production must enforce policy limits |
+| Curl succeeds while fetch is blocked | Browser CORS policy | Check Origin/preflight/`Access-Control-Allow-*` |
+| Form submit mutates resource unexpectedly | Cross-site form or missing CSRF defense | Use CSRF protection and authorization |
+| Filename contains `../` in upload | Untrusted client input | Sanitize/generate storage names and lock save paths |
+| POST timeout followed by retry creates duplicate | POST is not idempotent by default | Reconcile or use an idempotency key per contract |
+| H2/h3 trace has no raw HTTP/1.1 request-line | HTTP/2/3 use pseudo-headers | Read version and HEADERS/DATA instead of assuming CRLF |
 
-## 23. Bài tập tự làm
+## 23. Self-Directed Exercises
 
-### Bài 1 — Nhận diện Content-Type
+### Exercise 1 — Identifying Content-Type
 
-Ba requests cùng POST tới `/inspect` có headers lần lượt `application/json`, `application/x-www-form-urlencoded` và `multipart/form-data; boundary=B123`. Mỗi header mô tả điều gì?
+Three requests all POST to `/inspect` with headers `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data; boundary=B123`. What does each header describe?
 
-### Bài 2 — JSON bytes
+### Exercise 2 — JSON Bytes
 
-Body là `{"name":"Lan","city":"Hồ Chí Minh"}` mã hóa UTF-8, không thêm newline. `Content-Length` trong HTTP/1.1 request có framing length là bao nhiêu?
+The body is `{"name":"Lan","city":"Hồ Chí Minh"}` encoded as UTF-8, with no added newline. What is the framing length in `Content-Length` for an HTTP/1.1 request?
 
-### Bài 3 — Form URL-encoded
+### Exercise 3 — URL-Encoded Form
 
-Raw body `name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh` dài bao nhiêu byte và giá trị `city` sau form decoding là gì?
+How many bytes long is the raw body `name=Lan&city=H%E1%BB%93+Ch%C3%AD+Minh`, and what is `city` after form decoding?
 
-### Bài 4 — Dấu cộng
+### Exercise 4 — Plus Signs
 
-Giải mã ba form values: `A+B`, `A%20B`, `A%2BB`. Những giá trị nào giống nhau sau form decoding?
+Decode three form values: `A+B`, `A%20B`, `A%2BB`. Which values are identical after form decoding?
 
-### Bài 5 — Query hay body?
+### Exercise 5 — Query or Body?
 
-So sánh `GET /inspect?name=Lan` với `POST /inspect` có body `name=Lan` và Content-Type form-urlencoded. Hai chuỗi `name=Lan` nằm ở đâu?
+Compare `GET /inspect?name=Lan` with `POST /inspect` having body `name=Lan` and form-urlencoded Content-Type. Where do the two `name=Lan` strings live?
 
-### Bài 6 — Boundary
+### Exercise 6 — Boundary
 
-Vì sao `Content-Type: multipart/form-data` mà không có boundary thường không đủ để parse multipart? Delimiter của boundary `B123` trông thế nào?
+Why is `Content-Type: multipart/form-data` without a boundary usually insufficient to parse multipart? What do the delimiters for boundary `B123` look like?
 
-### Bài 7 — Kích thước file khác request
+### Exercise 7 — File Size vs. Request Size
 
-Một multipart body cố định có trường text `Lan` và file `HELLO` 5 byte, đồng thời có part headers và delimiters. Có được đặt `Content-Length: 8` vì 3+5=8 không?
+A fixed multipart body has text field `Lan` and a 5-byte file `HELLO`, plus part headers and delimiters. Can you set `Content-Length: 8` because 3+5=8?
 
-### Bài 8 — Hai tầng Content-Type
+### Exercise 8 — Two Layers of Content-Type
 
-Request có top-level `multipart/form-data; boundary=B123` nhưng file part có `Content-Type: application/pdf`. Toàn request là PDF hay multipart?
+A request has top-level `multipart/form-data; boundary=B123` while the file part has `Content-Type: application/pdf`. Is the whole request PDF or multipart?
 
-### Bài 9 — JavaScript FormData
+### Exercise 9 — JavaScript FormData
 
-Khi gửi `fetch(url, { method: "POST", body: formData })`, có nên tự đặt `Content-Type: multipart/form-data` không? Vì sao?
+When sending `fetch(url, { method: "POST", body: formData })`, should you manually set `Content-Type: multipart/form-data`? Why or why not?
 
-### Bài 10 — JSON part
+### Exercise 10 — JSON Part
 
-Một metadata part chứa JSON còn part thứ hai chứa ảnh. Top-level Content-Type nên là gì và JSON part có thể khai báo gì?
+One metadata part holds JSON and a second part holds an image. What should the top-level Content-Type be, and what can the JSON part declare?
 
-### Bài 11 — Filename bảo mật
+### Exercise 11 — Filename Security
 
-Client gửi `filename="../../admin.txt"`. Server có được dùng nguyên filename làm path lưu trên ổ đĩa không?
+A client sends `filename="../../admin.txt"`. Can the server use that raw filename directly as the disk storage path?
 
-### Bài 12 — 415 hay 400?
+### Exercise 12 — 415 or 400?
 
-Lab nhận `Content-Type: application/xml`, body XML hợp lệ. Lab trả status nào? Nếu nhận `multipart/form-data` mà thiếu boundary, nó trả status nào?
+The lab receives `Content-Type: application/xml` with a valid XML body. Which status does the lab return? If it receives `multipart/form-data` missing a boundary, which status does it return?
 
-### Bài 13 — Echo server có phải parser?
+### Exercise 13 — Is the Echo Server a Parser?
 
-Gửi body `{broken-json` cùng `Content-Type: application/json`, lab có thể trả 200. Điều đó chứng minh JSON hợp lệ không?
+Sending body `{broken-json` with `Content-Type: application/json`, the lab may return 200. Does that prove the JSON is valid?
 
-### Bài 14 — CORS
+### Exercise 14 — CORS
 
-Một trang web khác origin gửi fetch JSON tới lab. Curl nhận 200 nhưng browser chặn. Có phải chắc chắn lỗi multipart/JSON encoding không?
+A web page on another origin sends a JSON fetch to the lab. Curl gets 200 while the browser blocks it. Is it guaranteed to be a multipart/JSON encoding error?
 
-### Bài 15 — Framing
+### Exercise 15 — Framing
 
-Một HTTP/1.1 POST dùng `Transfer-Encoding: chunked` và body sau khi giải khung là multipart. Vì sao server vẫn cần boundary trong Content-Type?
+An HTTP/1.1 POST uses `Transfer-Encoding: chunked`, and the de-framed body is multipart. Why does the server still need the boundary in Content-Type?
 
-### Bài 16 — Response Content-Type
+### Exercise 16 — Response Content-Type
 
-Client gửi `Content-Type: application/json`, `Accept: text/plain` và nhận `Content-Type: text/plain`. Request có tự chuyển thành text/plain không?
+The client sends `Content-Type: application/json`, `Accept: text/plain` and receives `Content-Type: text/plain`. Did the request automatically convert into `text/plain`?
 
-### Bài 17 — Timeout sau POST
+### Exercise 17 — Timeout After POST
 
-Một request upload POST bị timeout trước khi client nhận response. Có chắc origin chưa nhận file? Retry y hệt có chắc không tạo trùng?
+A POST upload request times out before the client receives a response. Is it certain the origin never received the file? Is an identical retry guaranteed not to create a duplicate?
 
-### Bài 18 — Trace thực tế
+### Exercise 18 — Real Traces
 
-Chạy cả ba request từ curl hoặc Java, điền worksheet, rồi tìm một điểm khác giữa **mẫu raw HTTP** trong bài và **traces thực tế**. Nêu nguyên nhân có thể kiểm chứng được.
+Run all three requests from curl or Java, fill in the worksheet, then find one difference between the **raw HTTP examples** in the lesson and your **actual traces**. State a verifiable cause.
 
-## 24. Đáp án và giải thích
+## 24. Answers and Explanations
 
-**Bài 1.** JSON object/array/value → `application/json`; tên-giá trị percent-encoded theo quy ước form → `application/x-www-form-urlencoded`; một body có nhiều parts/delimiters → `multipart/form-data`. Cả ba mô tả **request content**, không phải response parser mặc định.
+**Exercise 1.** JSON object/array/value → `application/json`; percent-encoded name-value pairs per form rules → `application/x-www-form-urlencoded`; a body with multiple parts/delimiters → `multipart/form-data`. All three describe **request content**, not a default response parser.
 
-**Bài 2.** **38 byte UTF-8**. Java `String.length()` của ví dụ là 35 code units; số bytes lớn hơn vì ký tự Việt có multibyte UTF-8.
+**Exercise 2.** **38 UTF-8 bytes**. Java `String.length()` for the sample is 35 code units; the byte count is higher because Vietnamese characters use multibyte UTF-8.
 
-**Bài 3.** **38 byte ASCII** trong raw form body; `city` sau form decoding là **`Hồ Chí Minh`**.
+**Exercise 3.** **38 ASCII bytes** in the raw form body; `city` after form decoding is **`Hồ Chí Minh`**.
 
-**Bài 4.** `A+B` và `A%20B` cùng giải mã thành **`A B`**; `A%2BB` giải mã thành **`A+B`** với dấu cộng literal.
+**Exercise 4.** `A+B` and `A%20B` both decode to **`A B`**; `A%2BB` decodes to **`A+B`** with a literal plus sign.
 
-**Bài 5.** Với GET, `name=Lan` nằm **trong query của request target**. Với POST, nó nằm **trong request body**, được diễn giải bằng `application/x-www-form-urlencoded` khi parser phù hợp.
+**Exercise 5.** With GET, `name=Lan` is **in the query of the request target**. With POST, it is **in the request body**, interpreted as `application/x-www-form-urlencoded` by an appropriate parser.
 
-**Bài 6.** Boundary cho biết parser phải tìm delimiter nào giữa các parts. Với `B123`, một delimiter thông thường là **`--B123`**, còn delimiter kết thúc là **`--B123--`**, với CRLF hợp lệ.
+**Exercise 6.** The boundary tells the parser which delimiter to search for between parts. For `B123`, a regular delimiter is **`--B123`**, and the closing delimiter is **`--B123--`**, with valid CRLFs.
 
-**Bài 7.** **Không.** Content-Length tính **toàn bộ body multipart**, gồm boundary delimiters, part headers, CRLF và part content. Ví dụ cố định ở phần 8 có **210 byte**, dù part bodies chỉ là 3 và 5 byte.
+**Exercise 7.** **No.** Content-Length counts the **entire multipart body**, including boundary delimiters, part headers, CRLFs, and part content. The fixed example in Section 8 is **210 bytes**, even though the part bodies are only 3 and 5 bytes.
 
-**Bài 8.** Toàn bộ request vẫn là **multipart/form-data**; `application/pdf` chỉ mô tả **file part**.
+**Exercise 8.** The entire request is still **multipart/form-data**; `application/pdf` only describes the **file part**.
 
-**Bài 9.** **Không.** Browser tự đặt Content-Type kèm đúng boundary cho FormData. Header thủ công thiếu/mismatch boundary có thể làm server không parse được.
+**Exercise 9.** **No.** The browser automatically sets Content-Type with the matching boundary for FormData. A manual header missing or mismatching the boundary can prevent the server from parsing it.
 
-**Bài 10.** Top-level **`multipart/form-data; boundary=...`**. JSON part có thể khai báo **`Content-Type: application/json`** riêng, bên cạnh file part.
+**Exercise 10.** Top-level **`multipart/form-data; boundary=...`**. The JSON part can declare its own **`Content-Type: application/json`** alongside the file part.
 
-**Bài 11.** **Không.** Filename là input không đáng tin; phải kiểm soát/sanitize tên và đường dẫn lưu, có thể tự sinh tên server-side.
+**Exercise 11.** **No.** Filename is untrusted input; you must validate/sanitize names and storage paths, potentially generating filenames server-side.
 
-**Bài 12.** Trong lab: **`415 Unsupported Media Type`** với XML, **`400 Bad Request`** với multipart thiếu boundary. Đây là chính sách/kiểm tra của server lab, không phải mọi API phải dùng chính xác cùng đường xử lý.
+**Exercise 12.** In the lab: **`415 Unsupported Media Type`** for XML, **`400 Bad Request`** for multipart missing boundary. This is the lab server's policy/validation; not every API must follow the exact same handling path.
 
-**Bài 13.** **Không.** Lab chỉ echo bytes và top-level media type, **không parse JSON**, nên response 200 không chứng minh body hợp lệ.
+**Exercise 13.** **No.** The lab only echoes bytes and top-level media type **without parsing JSON**, so a 200 response does not prove a valid body.
 
-**Bài 14.** **Không.** Browser có CORS policy; `application/json` cross-origin thường dẫn tới preflight, trong khi curl không áp dụng CORS. Cần xem Origin, OPTIONS và response `Access-Control-Allow-*`.
+**Exercise 14.** **No.** Browsers enforce CORS policy; cross-origin `application/json` typically triggers preflight, whereas curl does not enforce CORS. Inspect Origin, OPTIONS, and `Access-Control-Allow-*` response headers.
 
-**Bài 15.** Chunked chỉ xác định **framing HTTP/1.1**. Sau khi giải chunked, body vẫn là **multipart content**; parser multipart cần boundary riêng để tách các parts.
+**Exercise 15.** Chunked only defines **HTTP/1.1 framing**. Once de-chunked, the body is still **multipart content**; the multipart parser needs its own boundary to split parts.
 
-**Bài 16.** **Không.** Request body vẫn JSON vì request Content-Type khai báo JSON và bytes được gửi là JSON; response body là text/plain theo lựa chọn của server.
+**Exercise 16.** **No.** The request body remains JSON because request Content-Type declared JSON and the sent bytes were JSON; the response body is `text/plain` by server choice.
 
-**Bài 17.** Không chắc origin chưa nhận/xử lý. POST không mặc định idempotent; cần **đối soát trạng thái** hoặc cơ chế idempotency phù hợp thay vì tự retry mù quáng.
+**Exercise 17.** Not guaranteed that the origin didn't receive/process it. POST is not idempotent by default; **reconcile state** or use an appropriate idempotency mechanism rather than blindly retrying.
 
-**Bài 18.** Đáp án tùy trace. Ví dụ `curl -F` tự sinh boundary dài khác `LabBoundary123`, nên `Content-Length` có thể khác 210. Java `ofByteArrays` có thể dùng chunked framing, khiến request không có Content-Length header dù body 210 byte.
+**Exercise 18.** Answers depend on the trace. For example, `curl -F` generates a long random boundary different from `LabBoundary123`, so `Content-Length` will differ from 210. Java `ofByteArrays` may use chunked framing, causing the request to omit the `Content-Length` header despite a 210-byte body.
 
-## 25. Rubric tự chấm (100 điểm)
+## 25. Self-Grading Rubric (100 Points)
 
-| Tiêu chí | Điểm | Minh chứng |
+| Criterion | Points | Evidence |
 | --- | ---: | --- |
-| Gửi đúng đủ 3 media types | 20 | Traces JSON, form URL-encoded, multipart |
-| Hiểu Content-Type vs Accept | 10 | Phân biệt request và response fields |
-| Đọc đúng bytes và framing | 20 | 38/38/210 byte theo mẫu, hoặc số đo thực kèm giải thích |
-| Phân tích multipart part headers và boundary | 20 | Content-Disposition, name, filename, part Content-Type |
-| Thực hành curl/Java/Browser | 10 | Một nguồn trace thực tế và ví dụ Java/DevTools nếu chọn |
-| Phân biệt lỗi và CORS | 10 | 400/405/413/415, browser preflight vs curl |
-| Bảo mật và trình bày | 10 | Không upload dữ liệu thật; giới hạn filename/file/CSRF |
-| **Tổng** | **100** | Giải thích dựa trên dữ liệu quan sát, không tự suy metadata |
+| Sent all 3 media types accurately | 20 | Traces for JSON, URL-encoded form, multipart |
+| Understands Content-Type vs. Accept | 10 | Distinguishes request and response fields |
+| Accurately reads bytes and framing | 20 | 38/38/210 bytes per sample, or actual measurements with explanation |
+| Analyzes multipart part headers and boundary | 20 | Content-Disposition, name, filename, part Content-Type |
+| Practiced curl/Java/Browser | 10 | One real trace source plus Java/DevTools examples if chosen |
+| Distinguishes errors and CORS | 10 | 400/405/413/415, browser preflight vs. curl |
+| Security and presentation | 10 | No real data uploaded; filename/file/CSRF limits noted |
+| **Total** | **100** | Explanations grounded in observed data, not fabricated metadata |
 
-## 26. Checklist trước khi nộp
+## 26. Pre-Submission Checklist
 
-- [ ] Đã khởi chạy `ContentTypeLabServer` và xác nhận endpoint `/inspect` đang nghe trên loopback.
-- [ ] Đã gửi JSON với `application/json`, quan sát body và byte count.
-- [ ] Đã gửi form URL-encoded với `application/x-www-form-urlencoded`.
-- [ ] Đã gửi multipart với `multipart/form-data; boundary=...` được tạo đúng.
-- [ ] Đã phân biệt top-level Content-Type với Content-Type của file part.
-- [ ] Đã nhận diện `Content-Disposition: form-data; name="..."` và `filename` nếu có.
-- [ ] Đã đếm bytes content theo UTF-8, không chỉ đếm ký tự.
-- [ ] Đã giải thích vì sao form có `+`/percent-encoding và multipart có delimiter.
-- [ ] Không tự đặt multipart Content-Type thiếu boundary với browser FormData.
-- [ ] Đã đối chiếu `Content-Length`, `Transfer-Encoding` và actual body bytes khi quan sát được.
-- [ ] Đã giải thích vì sao echo server 200 chưa bảo đảm JSON/multipart body hợp lệ.
-- [ ] Đã phân biệt lỗi 400/405/413/415 với network failure và browser CORS.
-- [ ] Đã đọc response Content-Type khác với request Content-Type khi thích hợp.
-- [ ] Không dùng filename do client cung cấp để xây path lưu một cách thiếu kiểm soát.
-- [ ] Không upload file cá nhân, mật khẩu, cookie, token hoặc mã độc.
-- [ ] Đã làm 18 bài tập hoặc ghi rõ phần chưa thử, điền worksheet và tự chấm rubric.
+- [ ] Started `ContentTypeLabServer` and verified `/inspect` is listening on loopback.
+- [ ] Sent JSON with `application/json`, observing body and byte count.
+- [ ] Sent URL-encoded form with `application/x-www-form-urlencoded`.
+- [ ] Sent multipart with a properly constructed `multipart/form-data; boundary=...`.
+- [ ] Distinguished top-level Content-Type from the file part's Content-Type.
+- [ ] Identified `Content-Disposition: form-data; name="..."` and `filename` where present.
+- [ ] Counted content bytes in UTF-8, not just character count.
+- [ ] Explained why forms use `+`/percent-encoding and multipart uses delimiters.
+- [ ] Did not manually set a boundary-less multipart Content-Type with browser FormData.
+- [ ] Cross-checked `Content-Length`, `Transfer-Encoding`, and actual body bytes when observed.
+- [ ] Explained why an echo server's 200 does not guarantee a valid JSON/multipart body.
+- [ ] Distinguished 400/405/413/415 errors from network failures and browser CORS.
+- [ ] Observed response Content-Type differing from request Content-Type where applicable.
+- [ ] Did not use client-provided filenames directly to build uncontrolled storage paths.
+- [ ] Did not upload personal files, passwords, cookies, tokens, or malicious payloads.
+- [ ] Completed the 18 exercises (or noted what was untested), filled the worksheet, and self-graded against the rubric.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **JSON:** body là JSON bytes, request header thường **`Content-Type: application/json`**.
-- **Form URL-encoded:** body là các cặp tên/giá trị được encode; **`+` và percent escapes** cần được decode đúng theo quy ước biểu mẫu.
-- **Multipart:** body có **nhiều parts**, yêu cầu top-level **`boundary`**; mỗi part có **`Content-Disposition`** và có thể có **`Content-Type`** riêng.
-- **File bytes không bằng whole multipart body bytes.** `Content-Length` tính toàn body multipart, bao gồm delimiters và part headers.
-- **Browser FormData tự tạo Content-Type kèm boundary**. Đừng gắn header `multipart/form-data` thủ công thiếu boundary.
-- **Request Content-Type khác response Content-Type và khác Accept.** Server có thể nhận JSON nhưng trả text/plain.
-- **HTTP/1.1 chunked khác multipart boundary**; HTTP/2/3 thay framing nhưng không thay ý nghĩa media types.
-- **Status 415** liên quan media type không được hỗ trợ; **400** liên quan request sai cú pháp/thông tin; **413** quá lớn; **405** sai method trên target.
-- **Echo server không thay JSON parser/multipart parser.** Hãy validate dữ liệu, giới hạn file, kiểm soát authorization, CSRF và filename trong ứng dụng thật.
-- **Đối chiếu trace thực tế** thay vì giả định mọi client có cùng boundary, charset hay Content-Length header.
+- **JSON:** body is JSON bytes; request header is typically **`Content-Type: application/json`**.
+- **Form URL-encoded:** body holds encoded name/value pairs; **`+` and percent escapes** must be decoded according to form rules.
+- **Multipart:** body has **multiple parts**, requiring a top-level **`boundary`**; each part has **`Content-Disposition`** and may have its own **`Content-Type`**.
+- **File bytes do not equal whole multipart body bytes.** `Content-Length` counts the entire multipart body, including delimiters and part headers.
+- **Browser FormData automatically builds Content-Type with boundary**. Do not manually attach a boundary-less `multipart/form-data` header.
+- **Request Content-Type differs from response Content-Type and from Accept.** A server can accept JSON and return `text/plain`.
+- **HTTP/1.1 chunked differs from multipart boundary**; HTTP/2/3 change framing without changing media type semantics.
+- **Status 415** relates to unsupported media type; **400** to invalid request syntax/info; **413** to too large; **405** to wrong method on target.
+- **An echo server is no substitute for JSON/multipart parsers.** Validate data, enforce file limits, and control authorization, CSRF, and filenames in real applications.
+- **Verify with actual traces** rather than assuming every client uses the same boundary, charset, or Content-Length header.
 
-### Tài liệu chuẩn và công cụ
+### Standards and Tools
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): Content-Type, Accept, methods, status codes, representations và content negotiation.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/message framing, Content-Length và Transfer-Encoding.
-- [RFC 7578 — Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): boundary, part Content-Disposition, file fields, encoding và filename.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON syntax và UTF-8 cho trao đổi giữa hệ thống.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): application/x-www-form-urlencoded parser/serializer và percent-encoding.
-- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser requests, FormData, CORS và CORS-safelisted request headers.
-- [WHATWG HTML Standard](https://html.spec.whatwg.org/): HTML form submission và enctype.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): no-store, validation và Vary.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA frames, streams và HTTP semantics.
-- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): HTTP server loopback cho bài lab.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): gửi body qua BodyPublisher và đọc response.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): Content-Type, Accept, methods, status codes, representations, and content negotiation.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request/message framing, Content-Length, and Transfer-Encoding.
+- [RFC 7578 — Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): boundary, part Content-Disposition, file fields, encoding, and filename.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON syntax and UTF-8 for system interchange.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): application/x-www-form-urlencoded parser/serializer and percent-encoding.
+- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser requests, FormData, CORS, and CORS-safelisted request headers.
+- [WHATWG HTML Standard](https://html.spec.whatwg.org/): HTML form submission and enctype.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): no-store, validation, and Vary.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA frames, streams, and HTTP semantics.
+- [Java SE 11 — HttpServer](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback HTTP server for the lab.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): sending bodies via BodyPublisher and reading responses.

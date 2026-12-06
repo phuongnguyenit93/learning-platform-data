@@ -1,45 +1,45 @@
-# Ánh xạ Java record theo khả năng hỗ trợ của phiên bản
+# Mapping Java Records by Version Support Capabilities
 
-## 1. Java record và nhu cầu ánh xạ JSON
+## 1. Java Records and JSON Mapping Requirements
 
-Java `record` là một dạng khai báo lớp tập trung vào việc mang dữ liệu. Các component được khai báo ngay trên phần đầu của record; từ đó Java cung cấp constructor chính tắc (canonical constructor), accessor cho từng component, cùng các phương thức `equals`, `hashCode` và `toString`.
+A Java `record` is a class declaration focused on carrying data. Components are declared directly in the record header; from there, Java provides the canonical constructor, accessors for each component, and `equals`, `hashCode`, and `toString` methods.
 
-Ví dụ:
+Example:
 
 ```java
 public record Customer(String id, String name, int age) {
 }
 ```
 
-Khai báo trên tương đương một kiểu dữ liệu có ba thành phần dữ liệu `id`, `name` và `age`. Accessor của record có tên đúng bằng component, chẳng hạn `customer.name()`, thay vì getter theo quy ước JavaBean như `getName()`. Các component cũng được lưu trong những field final và không có setter thông thường.
+The declaration above defines a data type with three data components: `id`, `name`, and `age`. Record accessors are named directly after the components, such as `customer.name()`, rather than JavaBean-style getters like `getName()`. Components are also stored in final fields with no standard setters.
 
-Đặc điểm này khiến record phù hợp với DTO, message và các đối tượng dữ liệu bất biến. Khi dùng Jackson, ứng dụng thường cần thực hiện hai thao tác:
+These characteristics make records well suited for DTOs, messages, and immutable data objects. When using Jackson, applications typically need two operations:
 
-- **Serialization:** chuyển một record thành JSON dựa trên giá trị các component.
-- **Deserialization:** đọc JSON rồi tạo record bằng constructor chính tắc với các giá trị component tương ứng.
+- **Serialization:** converting a record into JSON based on component values.
+- **Deserialization:** reading JSON and instantiating the record via its canonical constructor with the corresponding component values.
 
-Khả năng ánh xạ phụ thuộc vào phiên bản Jackson Databind. Không thể suy ra rằng mọi phiên bản Jackson đều nhận diện record giống nhau chỉ vì mã nguồn Java biên dịch thành công.
+Mapping capability depends on the Jackson Databind version. You cannot infer that every Jackson version recognizes records the same way merely because the Java source compiles.
 
-## 2. Mốc hỗ trợ record trong Jackson
+## 2. Record Support Milestones in Jackson
 
-Record được đưa vào Java dưới dạng preview ở Java 14 và Java 15, sau đó trở thành tính năng chính thức từ Java 16. Jackson Databind bổ sung hỗ trợ native cho Java record từ dòng **2.12**.
+Records were introduced in Java as a preview feature in Java 14 and Java 15, then became a standard feature starting in Java 16. Jackson Databind added native support for Java records starting in the **2.12** release line.
 
-| Môi trường | Khả năng và lưu ý |
+| Environment | Capabilities and Notes |
 |---|---|
-| Java 14–15 | Record là tính năng preview. Cần bật preview tương ứng khi biên dịch và chạy; đây không phải lựa chọn phù hợp cho ví dụ mới nếu có thể dùng Java đã phát hành chính thức. |
-| Java 16 trở lên + Jackson Databind 2.12 trở lên | Có hỗ trợ native cho record. Jackson nhận diện record component và dùng canonical constructor để tạo đối tượng khi deserialization. |
-| Jackson Databind 2.11 trở về trước | Chưa có hỗ trợ native record như từ 2.12. Không nên giả định record accessor và constructor sẽ được nhận diện đầy đủ theo cơ chế dành riêng cho record. Nên nâng Jackson hoặc dùng một lớp Java thông thường với creator/parameter được annotation tường minh và kiểm tra trên đúng phiên bản đang chạy. |
-| Jackson 2.x mới hơn | Tiếp tục dùng cơ chế hỗ trợ record của dòng 2.x; vẫn cần căn chỉnh phiên bản các artifact Jackson và kiểm tra module cho kiểu dữ liệu bổ sung. |
+| Java 14–15 | Records are a preview feature. Preview flags must be enabled at compile and runtime; this is not a suitable choice for new examples if a GA Java release can be used. |
+| Java 16+ + Jackson Databind 2.12+ | Native record support is available. Jackson recognizes record components and invokes the canonical constructor during deserialization. |
+| Jackson Databind 2.11 and earlier | Lacks native record support as introduced in 2.12. Do not assume record accessors and constructors will be fully recognized by record-specific mechanisms. Upgrade Jackson or use a regular Java class with explicitly annotated creator/parameters, and test on the actual target runtime version. |
+| Newer Jackson 2.x | Continues using the 2.x record support mechanism; still align Jackson artifact versions and verify modules for additional data types. |
 
-Mốc 2.12 nói về hỗ trợ record của **Jackson Databind**. Cần phân biệt điều này với hỗ trợ một kiểu Java cụ thể khác. Ví dụ, Jackson hiểu cấu trúc record không có nghĩa mọi kiểu component đều tự động được hỗ trợ. Nếu component là `Instant`, ứng dụng vẫn cần module Java Time tương ứng.
+The 2.12 milestone refers to **Jackson Databind**'s record support. Distinguish this from support for other specific Java types. For instance, Jackson understanding record structure does not mean every component type is supported automatically. If a component is `Instant`, the application still needs the corresponding Java Time module.
 
-Với dự án mới, một tổ hợp dễ triển khai là Java 17 hoặc mới hơn cùng một phiên bản Jackson 2.x có hỗ trợ record. Java 17 là LTS và record đã là tính năng chính thức, nên không cần bật preview feature.
+For new projects, an easy combination to deploy is Java 17 or newer paired with a Jackson 2.x version supporting records. Java 17 is an LTS release and records are a standard feature, so no preview flags are required.
 
-## 3. Căn chỉnh phiên bản các artifact Jackson
+## 3. Aligning Jackson Artifact Versions
 
-Một ứng dụng dùng record thường cần `jackson-databind`. Artifact này kéo theo các thành phần nền tảng như `jackson-core` và `jackson-annotations`. Nếu record có component thuộc Java Time, cần thêm `jackson-datatype-jsr310`.
+An application using records typically needs `jackson-databind`. That artifact pulls in foundational components such as `jackson-core` and `jackson-annotations`. If a record contains Java Time components, add `jackson-datatype-jsr310`.
 
-Hãy quản lý các artifact Jackson bằng một phiên bản thống nhất. Với Maven, Jackson BOM giúp chọn phiên bản cho các dependency thuộc cùng bộ phát hành:
+Manage Jackson artifacts using a unified version. With Maven, the Jackson BOM selects aligned versions for dependencies in the same release train:
 
 ```xml
 <properties>
@@ -71,9 +71,9 @@ Hãy quản lý các artifact Jackson bằng một phiên bản thống nhất. 
 </dependencies>
 ```
 
-`2.17.2` là phiên bản minh họa được ghim cố định để ví dụ có môi trường xác định, không phải tuyên bố về phiên bản mới nhất. Khi áp dụng vào dự án, chọn phiên bản đã được dự án phê duyệt và cập nhật property đó; BOM sẽ giữ các artifact liên quan đồng bộ.
+`2.17.2` is an illustrative version pinned to give the example a deterministic environment, not a claim about the latest release. When applying to your project, pick an approved version and update that property; the BOM keeps related artifacts synchronized.
 
-Nếu dùng Gradle Kotlin DSL, có thể quản lý tương tự:
+With Gradle Kotlin DSL, manage them similarly:
 
 ```kotlin
 dependencies {
@@ -83,20 +83,20 @@ dependencies {
 }
 ```
 
-Không nên khai báo `jackson-databind` ở một phiên bản nhưng tự chọn `jackson-datatype-jsr310` ở một phiên bản không tương thích. Nếu có dependency bắc cầu kéo một phiên bản khác vào, hãy kiểm tra dependency tree hoặc dependency insight để xác định artifact thực tế trên runtime classpath.
+Do not declare `jackson-databind` at one version while manually picking an incompatible version of `jackson-datatype-jsr310`. If transitive dependencies bring in another version, inspect the dependency tree or dependency insight to verify the actual artifacts on the runtime classpath.
 
-## 4. Jackson tạo record bằng canonical constructor
+## 4. Jackson Instantiates Records via the Canonical Constructor
 
-Với một lớp Java thông thường, Jackson thường có thể tạo đối tượng qua constructor không tham số rồi gán thuộc tính bằng setter hoặc field. Record được thiết kế bất biến và không có setter thông thường, vì vậy cách tạo đối tượng tự nhiên là gọi canonical constructor.
+With a regular Java class, Jackson can often instantiate an object through a no-argument constructor and assign properties via setters or fields. Records are designed to be immutable and have no standard setters, so the natural way to create instances is calling the canonical constructor.
 
-Với record:
+For the record:
 
 ```java
 public record Customer(String id, String name, int age) {
 }
 ```
 
-canonical constructor có các tham số tương ứng với thứ tự component:
+the canonical constructor has parameters matching the component order:
 
 ```java
 public Customer(String id, String name, int age) {
@@ -106,29 +106,29 @@ public Customer(String id, String name, int age) {
 }
 ```
 
-Khi Jackson đọc JSON thành `Customer`, nó ánh xạ các thuộc tính JSON sang component rồi gọi constructor này. Sau khi được tạo, các component không thể được gán lại bằng setter như một POJO mutable thông thường.
+When Jackson reads JSON into `Customer`, it maps JSON properties to components and invokes this constructor. Once created, components cannot be reassigned via setters like in a regular mutable POJO.
 
 ```text
 JSON object
     |
     v
-Nhận diện các record component
+Discover record components
     |
     v
-Ánh xạ giá trị cho từng component
+Map values for each component
     |
     v
-Gọi canonical constructor
+Invoke canonical constructor
     |
     v
-Customer record (đối tượng đã được tạo)
+Customer record (constructed object)
 ```
 
-Vì record không có setter, nếu JSON thiếu component hoặc có giá trị không tương thích, kết quả phụ thuộc vào kiểu component, cấu hình deserialization và kiểm tra trong canonical constructor. Không nên giả định mọi trường hợp thiếu hoặc null đều tự động bị từ chối.
+Because records have no setters, if JSON omits a component or contains an incompatible value, the result depends on component types, deserialization configuration, and checks inside the canonical constructor. Do not assume every missing or null case is automatically rejected.
 
-## 5. Ví dụ cơ bản với record và `ObjectMapper`
+## 5. Basic Example with a Record and `ObjectMapper`
 
-Ví dụ sau dùng Java 17 và Jackson Databind 2.12 trở lên. Record chỉ có các kiểu dữ liệu cơ bản để tập trung vào cơ chế record mapping:
+The following example uses Java 17 and Jackson Databind 2.12 or later. The record uses basic data types to focus on the record-mapping mechanism:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -158,13 +158,13 @@ public class BasicRecordMapping {
 }
 ```
 
-Khi deserialization, Jackson đọc `id`, `name` và `age`, sau đó tạo `Customer` qua canonical constructor. Khi serialization, Jackson đọc giá trị từ các record component để tạo JSON.
+During deserialization, Jackson reads `id`, `name`, and `age`, then constructs `Customer` via its canonical constructor. During serialization, Jackson reads values from the record components to produce JSON.
 
-Không cần thêm setter, cũng không cần tự viết một constructor không tham số cho record. Constructor chính tắc là điểm tạo đối tượng của record.
+No setters are needed, nor do you need to write a no-arg constructor for the record. The canonical constructor serves as the record's instantiation point.
 
-## 6. Đổi tên thuộc tính JSON bằng annotation trên record component
+## 6. Renaming JSON Properties via Annotations on Record Components
 
-Tên component trong Java không nhất thiết phải trùng với tên thuộc tính JSON của API. Có thể đặt `@JsonProperty` trực tiếp trên component:
+Java component names do not have to match the API's JSON property names. You can place `@JsonProperty` directly on a component:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -177,7 +177,7 @@ public record Customer(
 }
 ```
 
-Với định nghĩa trên, JSON dùng `customer_id` và `full_name`, còn mã Java tiếp tục truy cập bằng `customer.id()` và `customer.name()`.
+With this definition, JSON uses `customer_id` and `full_name`, while Java code continues accessing `customer.id()` and `customer.name()`.
 
 ```json
 {
@@ -187,9 +187,9 @@ Với định nghĩa trên, JSON dùng `customer_id` và `full_name`, còn mã J
 }
 ```
 
-Các annotation Jackson thường dùng cho property như `@JsonProperty`, `@JsonAlias`, `@JsonFormat` hoặc `@JsonInclude` có thể được áp dụng cho record component khi mục tiêu và kiểu annotation tương ứng cho phép. Hãy dùng annotation ở component để thể hiện rõ metadata gắn với dữ liệu nào.
+Common Jackson property annotations such as `@JsonProperty`, `@JsonAlias`, `@JsonFormat`, or `@JsonInclude` can be applied to record components when supported by the target and annotation type. Place annotations on components to clearly show which data carries the metadata.
 
-Ví dụ, `@JsonAlias` có thể cho phép nhận thêm tên cũ khi đọc JSON trong giai đoạn chuyển đổi API:
+For example, `@JsonAlias` can accept legacy names when reading JSON during an API transition:
 
 ```java
 public record Customer(
@@ -201,11 +201,11 @@ public record Customer(
 }
 ```
 
-Ở đây, `customer_id` là tên chuẩn được dùng khi serialization; `id` là bí danh có thể được nhận khi deserialization. Cần xác định rõ thời gian duy trì alias để tránh hỗ trợ vô thời hạn những tên API đã ngừng sử dụng.
+Here, `customer_id` is the canonical name used for serialization; `id` is an alias accepted during deserialization. Define a clear retirement timeline for aliases to avoid supporting deprecated API names indefinitely.
 
-## 7. Record có component thuộc Java Time
+## 7. Records with Java Time Components
 
-Record mapping và hỗ trợ kiểu dữ liệu Java Time là hai khả năng riêng. Jackson Databind 2.12+ hiểu cấu trúc record, nhưng để xử lý `Instant`, `LocalDate` hoặc `LocalDateTime`, ứng dụng cần đăng ký `JavaTimeModule` từ artifact `jackson-datatype-jsr310`.
+Record mapping and Java Time type support are two distinct capabilities. Jackson Databind 2.12+ understands record structure, yet to handle `Instant`, `LocalDate`, or `LocalDateTime`, the application must register `JavaTimeModule` from `jackson-datatype-jsr310`.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -242,11 +242,11 @@ public class RecordWithTime {
 }
 ```
 
-Tắt `WRITE_DATES_AS_TIMESTAMPS` để ví dụ ghi `Instant` thành chuỗi ngày giờ ISO-8601. Nếu không đăng ký module Java Time, mapper có thể báo lỗi không tìm được serializer hoặc deserializer phù hợp cho `Instant`, dù record mapping đã được phiên bản Jackson hỗ trợ.
+Disabling `WRITE_DATES_AS_TIMESTAMPS` makes the example write `Instant` as an ISO-8601 date-time string. Without registering the Java Time module, the mapper can fail to find an appropriate serializer or deserializer for `Instant`, even though record mapping is supported by the Jackson version.
 
-## 8. Kiểm tra dữ liệu trong canonical constructor
+## 8. Validating Data in the Canonical Constructor
 
-Một lợi ích của record là có thể đặt quy tắc bất biến ngay trong compact canonical constructor. Jackson gọi constructor khi tạo record, vì vậy các kiểm tra này cũng được thực hiện khi đọc JSON.
+One benefit of records is placing invariant checks directly in the compact canonical constructor. Jackson calls this constructor when instantiating the record, so these checks also execute when reading JSON.
 
 ```java
 import java.math.BigDecimal;
@@ -266,23 +266,23 @@ public record Product(String sku, BigDecimal price, int quantity) {
 }
 ```
 
-Compact constructor cho phép kiểm tra và chuẩn hóa tham số trước khi các field record được gán tự động. Nếu dữ liệu JSON tạo ra một tổ hợp component không hợp lệ, constructor có thể ném ngoại lệ và Jackson sẽ báo lỗi deserialization (thường được bọc trong ngoại lệ mapping của Jackson).
+A compact constructor lets you validate and normalize parameters before record fields are assigned automatically. If JSON data yields an invalid combination of components, the constructor can throw an exception and Jackson reports a deserialization error (usually wrapped in a Jackson mapping exception).
 
-Hãy đặt validation có tính bất biến của kiểu dữ liệu trong constructor, chẳng hạn mã định danh bắt buộc hoặc số lượng không âm. Những quy tắc cần truy cập database, quyền người dùng hoặc trạng thái hệ thống nên được thực hiện ở tầng dịch vụ, vì constructor của record không nên phụ thuộc vào hạ tầng ứng dụng.
+Keep invariant validation intrinsic to the data type inside the constructor, such as required identifiers or non-negative quantities. Rules requiring database access, user permissions, or system state belong in the service layer, because a record constructor should not depend on application infrastructure.
 
-## 9. Xử lý component bị thiếu, null hoặc sai kiểu
+## 9. Handling Missing, Null, or Wrong-Type Components
 
-Record không có setter để bổ sung giá trị sau khi khởi tạo. Vì thế, dữ liệu đầu vào cần được kiểm soát trước hoặc trong lúc Jackson gọi canonical constructor.
+Records have no setters to fill in values after initialization. Therefore, input data must be validated before or while Jackson calls the canonical constructor.
 
-Với component tham chiếu như `String`, `BigDecimal` hoặc `Instant`:
+For reference components such as `String`, `BigDecimal`, or `Instant`:
 
-- Nếu JSON không có thuộc tính tương ứng, giá trị truyền vào constructor phụ thuộc vào cấu hình creator-property và cách Jackson xử lý thuộc tính thiếu.
-- Nếu JSON có thuộc tính với giá trị `null`, Jackson truyền giá trị null cho component tham chiếu, trừ khi cấu hình hoặc kiểu đích áp dụng quy tắc khác.
-- Nếu JSON có kiểu không tương thích, chẳng hạn chuỗi không thể chuyển thành số theo cấu hình hiện tại, quá trình ánh xạ có thể thất bại.
+- If JSON omits the corresponding property, the value passed to the constructor depends on creator-property configuration and how Jackson handles missing properties.
+- If JSON includes the property with value `null`, Jackson passes null for the reference component unless configuration or target type enforces another rule.
+- If JSON has an incompatible type—such as a string that cannot be converted into a number under current settings—mapping may fail.
 
-Với component primitive như `int` hoặc `boolean`, Java không có giá trị null. Nếu muốn từ chối JSON null cho primitive, có thể bật `FAIL_ON_NULL_FOR_PRIMITIVES`. Với creator properties, có thể bật các feature như `FAIL_ON_MISSING_CREATOR_PROPERTIES` và `FAIL_ON_NULL_CREATOR_PROPERTIES` khi hợp đồng dữ liệu yêu cầu mọi component phải được cung cấp và không được null.
+For primitive components such as `int` or `boolean`, Java has no null value. To reject JSON null for primitives, enable `FAIL_ON_NULL_FOR_PRIMITIVES`. For creator properties, enable features like `FAIL_ON_MISSING_CREATOR_PROPERTIES` and `FAIL_ON_NULL_CREATOR_PROPERTIES` when the data contract requires every component to be supplied and non-null.
 
-Ví dụ cấu hình chặt hơn:
+Example stricter configuration:
 
 ```java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -293,13 +293,13 @@ ObjectMapper strictMapper = JsonMapper.builder()
         .build();
 ```
 
-Không nên bật tất cả các feature này một cách máy móc. Chọn chúng theo hợp đồng API: một component có thể là tùy chọn hợp lệ, trong khi component khác là bắt buộc. Nếu constructor đã kiểm tra `null` hoặc giá trị không hợp lệ, cần thống nhất thông báo lỗi và cách ánh xạ ngoại lệ ở tầng API.
+Do not enable all of these features mechanically. Select them according to the API contract: one component might legitimately be optional, while another is mandatory. If the constructor already checks `null` or invalid values, align error messages and exception mapping at the API layer.
 
-## 10. Khi nào cần `@JsonCreator` và `@JsonProperty`?
+## 10. When Are `@JsonCreator` and `@JsonProperty` Needed?
 
-Với record và Jackson Databind 2.12+, cơ chế native record support nhận diện canonical constructor, nên trường hợp thông thường không cần tự thêm `@JsonCreator` chỉ để Jackson tạo record.
+With records and Jackson Databind 2.12+, native record support recognizes the canonical constructor, so in typical cases you do not need to add `@JsonCreator` just for Jackson to instantiate the record.
 
-`@JsonProperty` vẫn hữu ích để đổi tên component JSON hoặc làm rõ tên property. `@JsonCreator` thường quan trọng hơn với lớp Java thông thường có nhiều constructor hoặc constructor không tham số không phù hợp. Khi dùng creator tường minh cho một lớp không phải record, có thể khai báo:
+`@JsonProperty` remains useful for renaming JSON components or clarifying property names. `@JsonCreator` matters more for regular Java classes with multiple constructors or an unsuitable no-arg constructor. When using an explicit creator for a non-record class, you can declare:
 
 ```java
 public class LegacyCustomer {
@@ -325,69 +325,69 @@ public class LegacyCustomer {
 }
 ```
 
-Đây là một kiểu immutable class thông thường, không phải record. Ví dụ cho thấy cách ánh xạ constructor tường minh có thể dùng khi phải duy trì mã nguồn tương thích với phiên bản Jackson chưa có hỗ trợ native record. Cần kiểm tra đúng phiên bản thư viện, compiler parameter metadata và cấu hình annotation của dự án; `ParameterNamesModule` không nên được xem là sự thay thế tự động cho native record support.
+This is a regular immutable class, not a record. The example shows how explicit constructor mapping can be used when maintaining code compatible with Jackson versions lacking native record support. Verify the exact library version, compiler parameter metadata, and project annotation configuration; `ParameterNamesModule` should not be treated as an automatic replacement for native record support.
 
-## 11. Kiểm soát thuộc tính không biết và thay đổi schema
+## 11. Controlling Unknown Properties and Schema Changes
 
-Record có tập component được khai báo cố định. Khi JSON từ hệ thống khác bổ sung thuộc tính mới, mapper có thể xử lý theo chính sách `FAIL_ON_UNKNOWN_PROPERTIES`:
+A record has a fixed set of declared components. When JSON from another system adds new properties, the mapper handles them according to `FAIL_ON_UNKNOWN_PROPERTIES`:
 
-- Bật feature: thuộc tính không được record khai báo có thể làm deserialization thất bại.
-- Tắt feature: thuộc tính lạ thường được bỏ qua, giúp consumer cũ tiếp tục đọc payload có thêm trường.
+- Feature enabled: properties not declared by the record can cause deserialization to fail.
+- Feature disabled: unknown properties are typically ignored, allowing older consumers to continue reading payloads with added fields.
 
-Chọn chính sách dựa trên yêu cầu tương thích. Nếu API cần tiến hóa theo hướng thêm trường mà consumer cũ vẫn hoạt động, bỏ qua thuộc tính mới có thể phù hợp. Nếu payload phải tuân thủ schema nghiêm ngặt, bật lỗi thuộc tính không biết có thể giúp phát hiện sai lệch sớm.
+Choose the policy based on compatibility requirements. If the API evolves by adding fields while older consumers continue working, ignoring new properties may fit. If payloads must adhere strictly to a schema, failing on unknown properties catches mismatches early.
 
-Có thể đặt `@JsonIgnoreProperties(ignoreUnknown = true)` trên record để chỉ định hành vi bỏ qua thuộc tính lạ cho kiểu đó. Hãy tránh vừa bật/tắt feature toàn cục vừa đặt annotation ở nhiều lớp mà không có quy ước rõ ràng, vì chính sách ở cấp lớp và cấp mapper có thể làm người đọc khó dự đoán kết quả.
+You can place `@JsonIgnoreProperties(ignoreUnknown = true)` on a record to ignore unknown properties for that type. Avoid toggling the global feature while also scattering annotations across many classes without a clear convention, since mixing class-level and mapper-level policies makes behavior harder to predict.
 
-Khi đổi tên component JSON, cân nhắc `@JsonAlias` để nhận tên cũ trong giai đoạn chuyển đổi. Serialization vẫn dùng tên chuẩn được chỉ định bởi `@JsonProperty`; alias chủ yếu hỗ trợ chiều đọc. Sau thời gian tương thích, có thể loại bỏ alias cùng với phiên bản API cũ.
+When renaming a JSON component, consider `@JsonAlias` to accept old names during the transition. Serialization still uses the canonical name specified by `@JsonProperty`; aliases primarily assist reading. After the compatibility window ends, you can remove the alias along with the old API version.
 
-## 12. Thiết kế thử nghiệm tương thích theo phiên bản
+## 12. Designing Version Compatibility Tests
 
-Khi kiểm tra một dự án có nhiều phiên bản Jackson, hãy tách câu hỏi “Java có biên dịch record không?” khỏi câu hỏi “Jackson có ánh xạ record không?”. Compiler xác nhận cú pháp Java; Jackson Databind quyết định khả năng mapping lúc chạy.
+When testing a project across multiple Jackson versions, separate the question "Does Java compile the record?" from "Does Jackson map the record?". The compiler checks Java syntax; Jackson Databind governs runtime mapping capability.
 
-Một ma trận thử nghiệm thực tế có thể như sau:
+A practical test matrix might look like:
 
-| Ca thử | Java | Jackson Databind | Mục tiêu |
+| Test Case | Java | Jackson Databind | Goal |
 |---|---|---|---|
-| R01 | 17 | 2.11.x | Xác nhận đây là mốc trước native record support; không kỳ vọng mapping record tự động như dòng mới |
-| R02 | 17 | 2.12.x | Kiểm tra mốc đầu tiên có hỗ trợ record |
-| R03 | 17 | 2.17.2 | Kiểm tra serialization và canonical-constructor deserialization trên phiên bản đã ghim trong ví dụ |
-| R04 | 21 | Phiên bản Jackson dự án đang dùng | Xác nhận tương thích trong runtime JDK mục tiêu của ứng dụng |
+| R01 | 17 | 2.11.x | Confirm this milestone precedes native record support; do not expect automatic record mapping like newer lines |
+| R02 | 17 | 2.12.x | Verify the first milestone with record support |
+| R03 | 17 | 2.17.2 | Verify serialization and canonical-constructor deserialization on the version pinned in the examples |
+| R04 | 21 | Project's Jackson version | Verify compatibility on the application's target JDK runtime |
 
-Mỗi lượt cần ghi lại:
+For each run, record:
 
-- Phiên bản JDK thực tế khi chạy chương trình.
-- Phiên bản `jackson-databind`, `jackson-core`, `jackson-annotations` và các module Jackson liên quan.
-- Kết quả serialization của một record mẫu.
-- Kết quả deserialization từ JSON về record.
-- Cách xử lý component thiếu, null, sai kiểu và thuộc tính lạ.
+- The actual JDK version at runtime.
+- Versions of `jackson-databind`, `jackson-core`, `jackson-annotations`, and related Jackson modules.
+- Serialization output of a sample record.
+- Deserialization result from JSON into the record.
+- Behavior for missing, null, wrong-type components, and unknown properties.
 
-Nếu một phiên bản cũ không ánh xạ record như mong đợi, không nên chỉ đổi annotation rồi kết luận nguyên nhân. Trước hết xác nhận dependency runtime có đúng phiên bản dự định không, sau đó kiểm tra khả năng native support của dòng Jackson đó. Cách giải quyết bền vững thường là nâng lên phiên bản có hỗ trợ record hoặc dùng DTO/class thông thường với constructor được annotation rõ ràng trong thời gian chuyển tiếp.
+If an older version does not map records as expected, do not just tweak annotations and guess the cause. First verify that runtime dependencies match the intended version, then check native support for that Jackson line. A sustainable fix is upgrading to a record-supporting version or using a regular DTO/class with an explicitly annotated constructor during transition.
 
-## 13. Lựa chọn record hay POJO thông thường
+## 13. Choosing Between a Record and a Regular POJO
 
-Record phù hợp khi dữ liệu có cấu trúc cố định, component được xác định ngay khi tạo và đối tượng nên bất biến. Ví dụ gồm response DTO, sự kiện, kết quả truy vấn hoặc cấu trúc dữ liệu trung gian.
+Records fit when data has a fixed structure, components are determined at creation, and objects should be immutable. Examples include response DTOs, events, query results, or intermediate data structures.
 
-POJO thông thường có thể phù hợp hơn khi:
+A regular POJO may fit better when:
 
-- Cần tạo đối tượng rỗng rồi gán thuộc tính qua nhiều bước.
-- Cần setter để hỗ trợ một framework hoặc quy trình binding cụ thể.
-- Có vòng đời mutable rõ ràng.
-- Cần tương thích với phiên bản Jackson cũ chưa có native record support.
-- Mô hình có hành vi phức tạp và không chỉ là một tập giá trị bất biến.
+- You need to construct an empty object and populate properties across multiple steps.
+- Setters are needed to support a specific framework or binding workflow.
+- The object has an explicit mutable lifecycle.
+- Compatibility with older Jackson versions lacking native record support is required.
+- The model has complex behavior rather than simply representing an immutable set of values.
 
-Không nên chuyển mọi lớp DTO sang record chỉ vì cú pháp ngắn hơn. Hãy xét vòng đời đối tượng, validation, khả năng tương thích thư viện và hợp đồng JSON trước khi lựa chọn.
+Do not convert every DTO class into a record solely for shorter syntax. Evaluate object lifecycle, validation, library compatibility, and the JSON contract before choosing.
 
-## 14. Các nguyên tắc triển khai
+## 14. Implementation Principles
 
-- Dùng Java 16 trở lên để sử dụng record như tính năng ngôn ngữ chính thức; Java 17 là lựa chọn LTS phổ biến.
-- Dùng Jackson Databind 2.12 trở lên nếu muốn native record mapping trong dòng Jackson 2.x.
-- Căn chỉnh phiên bản `jackson-databind`, `jackson-core`, `jackson-annotations` và module liên quan bằng BOM.
-- Đăng ký module riêng cho component đặc biệt như Java Time; record support không thay thế datatype module.
-- Dùng `@JsonProperty` trên component khi tên JSON khác tên Java.
-- Đặt validation bất biến trong compact canonical constructor; đặt kiểm tra phụ thuộc hệ thống ở tầng service.
-- Quy định rõ cách xử lý component thiếu, null, sai kiểu và thuộc tính không biết.
-- Thử nghiệm serialization và deserialization trên đúng JDK cùng phiên bản Jackson của môi trường triển khai.
+- Use Java 16 or later to use records as a standard language feature; Java 17 is a common LTS choice.
+- Use Jackson Databind 2.12 or later for native record mapping in the Jackson 2.x line.
+- Align versions of `jackson-databind`, `jackson-core`, `jackson-annotations`, and related modules with a BOM.
+- Register dedicated modules for special components like Java Time; record support does not replace datatype modules.
+- Use `@JsonProperty` on components when JSON names differ from Java names.
+- Put invariant validation inside the compact canonical constructor; put system-dependent checks in the service layer.
+- Specify how missing, null, wrong-type components, and unknown properties are handled.
+- Test both serialization and deserialization on the exact JDK and Jackson versions of the deployment environment.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Jackson Databind hỗ trợ native Java record từ phiên bản 2.12. Với Java 16 trở lên, Jackson có thể nhận diện record component, đọc JSON và gọi canonical constructor để tạo đối tượng; khi serialization, nó lấy giá trị từ các component để tạo JSON. `@JsonProperty` giúp đổi tên thuộc tính và các module riêng như `JavaTimeModule` vẫn cần thiết cho kiểu dữ liệu tương ứng. Khi làm việc với phiên bản cũ hơn, không nên giả định record mapping tự động hoạt động; hãy nâng Jackson hoặc dùng lớp Java thông thường với creator và property được annotation tường minh. Việc khóa phiên bản, kiểm tra cả hai chiều chuyển đổi và quy định rõ dữ liệu thiếu/null giúp chương trình ánh xạ record ổn định theo môi trường chạy.
+Jackson Databind natively supports Java records starting from version 2.12. On Java 16 or later, Jackson can recognize record components, read JSON, and invoke the canonical constructor to instantiate objects; during serialization, it reads component values to produce JSON. `@JsonProperty` renames properties, and separate modules like `JavaTimeModule` remain necessary for their respective data types. When working with older versions, do not assume automatic record mapping works; upgrade Jackson or use a regular Java class with explicitly annotated creators and properties. Pinning versions, testing both conversion directions, and defining missing/null behavior keeps record mapping predictable across runtime environments.

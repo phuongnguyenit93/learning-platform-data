@@ -1,139 +1,139 @@
-# Đăng nhập, đăng xuất và bảo vệ thông tin xác thực
+# Logging in, logging out, and protecting credentials
 
-Docker Registry là nơi lưu trữ và phân phối image. Bạn có thể kéo một image công khai mà không cần đăng nhập, nhưng việc truy cập **repository riêng tư**, đẩy image từ CI hoặc đọc artifact được bảo vệ thường yêu cầu xác thực. Lệnh `docker login` giúp Docker CLI lưu thông tin xác thực cho một registry; lệnh `docker logout` gỡ thông tin đăng nhập cục bộ. Điều quan trọng hơn bản thân hai lệnh là **bí mật được cấp từ đâu, lưu ở đâu, được phép làm gì và bị thu hồi như thế nào**.
+A Docker Registry stores and distributes images. You can pull a public image without logging in, but accessing a **private repository**, pushing images from CI, or reading protected artifacts generally requires authentication. `docker login` lets the Docker CLI store credentials for a registry; `docker logout` removes local login information. Even more important than the two commands themselves is **where secrets are issued from, where they are stored, what they are allowed to do, and how they are revoked**.
 
-Bài thuộc chương **Registry** của mô-đun Docker. Kiến thức sẽ được dùng khi `docker pull`, `docker push`, `docker buildx build --push`, `docker compose pull` và triển khai image cho môi trường phát triển, CI/CD hoặc production. Phạm vi bao gồm Docker Hub và registry tự quản/nhà cung cấp khác; cách quản lý token, credential helper hay quyền của từng dịch vụ có thể khác nhau.
+This lesson belongs to the **Registry** chapter of the Docker module. This knowledge is used in `docker pull`, `docker push`, `docker buildx build --push`, `docker compose pull`, and deploying images to development, CI/CD, or production environments. The scope covers Docker Hub and self-managed/provider-managed registries; token management, credential helpers, and permission models may vary by service.
 
-Sau bài học, bạn có thể đăng nhập và đăng xuất đúng registry, sử dụng `--password-stdin` thay vì để secret trên command line, kiểm tra `config.json` và credential helper một cách an toàn, phân biệt **authentication** với **authorization**, áp dụng nguyên tắc quyền tối thiểu trong CI và xử lý các sự cố `unauthorized`/`denied` mà không làm lộ token.
+After this lesson, you will be able to log in to and log out of the right registry, use `--password-stdin` instead of exposing secrets on the command line, inspect `config.json` and credential helpers safely, distinguish **authentication** from **authorization**, apply least privilege in CI, and troubleshoot `unauthorized`/`denied` errors without leaking tokens.
 
-## 1. Registry, repository và image reference: xác định đúng nơi cần đăng nhập
+## 1. Registry, repository, and image reference: identifying the right login target
 
-Một image reference thường có dạng:
+An image reference usually takes the form:
 
 ```text
 [registry-host[:port]/]namespace/repository[:tag]
 [registry-host[:port]/]namespace/repository@sha256:<digest>
 ```
 
-Ví dụ:
+Examples:
 
-| Image reference | Registry | Repository và ý nghĩa |
+| Image reference | Registry | Repository and meaning |
 | --- | --- | --- |
-| `alpine:3.23` | Docker Hub theo quy tắc tên mặc định | Image `library/alpine`, tag `3.23` |
-| `myteam/api:1.0` | Docker Hub theo quy tắc tên mặc định | Repository `myteam/api` |
+| `alpine:3.23` | Docker Hub by default naming rules | Image `library/alpine`, tag `3.23` |
+| `myteam/api:1.0` | Docker Hub by default naming rules | Repository `myteam/api` |
 | `registry.example.com/team/api:1.0` | `registry.example.com` | Repository `team/api` |
-| `registry.example.com:5000/team/api@sha256:<digest>` | `registry.example.com:5000` | Repository `team/api`, tham chiếu theo digest |
+| `registry.example.com:5000/team/api@sha256:<digest>` | `registry.example.com:5000` | Repository `team/api`, referenced by digest |
 
-**Lệnh login nhận địa chỉ registry, không nhận repository hay image tag**:
+**The login command takes a registry address, not a repository or image tag**:
 
 ```bash
-# Đăng nhập Docker Hub:
+# Log in to Docker Hub:
 docker login
 
-# Đăng nhập registry khác:
+# Log in to another registry:
 docker login registry.example.com
 docker login registry.example.com:5000
 ```
 
-Không dùng `docker login registry.example.com/team/api`. Với registry thông thường, địa chỉ đăng nhập là **hostname và cổng nếu có**, không kèm đường dẫn repository; Docker Hub là trường hợp có địa chỉ lịch sử đặc biệt trong một số cấu hình credential.
+Do not use `docker login registry.example.com/team/api`. For standard registries, the login address is the **hostname and optional port**, without the repository path; Docker Hub is a special case with a legacy address in certain credential configurations.
 
-Một lần đăng nhập thường tạo credential liên quan đến **registry endpoint**, sau đó các lệnh truy cập repository tương ứng có thể dùng credential ấy. Điều đó **không có nghĩa** tài khoản đã có quyền truy cập mọi repository trên registry.
+A single login normally creates credentials associated with a **registry endpoint**, which subsequent commands accessing matching repositories can use. That **does not mean** the account has access to every repository on the registry.
 
-## 2. Tách authentication khỏi authorization
+## 2. Separating authentication from authorization
 
-Hai câu hỏi khác nhau thường bị gộp thành “Docker đã login hay chưa?”:
+Two distinct questions are often lumped together as "Is Docker logged in?":
 
-1. **Authentication (xác thực):** Registry/identity service nhận diện bạn là ai, thông qua phiên trình duyệt, token hoặc thông tin đăng nhập hợp lệ.
-2. **Authorization (phân quyền):** Tài khoản hoặc token có được phép **pull**, **push**, xóa artifact hay truy cập repository cụ thể không?
+1. **Authentication:** The registry/identity service verifies who you are, via a browser session, token, or valid credentials.
+2. **Authorization:** Is that account or token allowed to **pull**, **push**, delete artifacts, or access a specific repository?
 
 ```mermaid
 sequenceDiagram
     participant C as Docker CLI / daemon
     participant R as Registry
-    participant A as Dịch vụ xác thực
-    C->>R: Yêu cầu pull/push image
-    R-->>C: 401 + WWW-Authenticate (nếu cần token)
-    C->>A: Xác thực và yêu cầu scope tương ứng
-    A-->>C: Token có quyền được cấp
-    C->>R: Thực hiện yêu cầu kèm token
-    R-->>C: Cho phép hoặc từ chối theo quyền
+    participant A as Auth service
+    C->>R: Request image pull/push
+    R-->>C: 401 + WWW-Authenticate (if token needed)
+    C->>A: Authenticate and request matching scope
+    A-->>C: Token with granted permissions
+    C->>R: Perform request with token
+    R-->>C: Allow or deny based on permissions
 ```
 
-Trong cơ chế Registry HTTP API v2, registry có thể trả `401 Unauthorized` cùng header `WWW-Authenticate` để client lấy Bearer token theo phạm vi, ví dụ quyền `pull` hoặc `push` cho một repository. Quy trình cụ thể của từng nhà cung cấp có thể có thêm bước xác thực, liên kết danh tính hoặc chính sách tổ chức.
+In the Registry HTTP API v2 mechanism, a registry may return `401 Unauthorized` with a `WWW-Authenticate` header so the client can obtain a scoped Bearer token, such as `pull` or `push` permission for a repository. Exact flows vary by provider and may include additional authentication steps, identity federation, or organizational policies.
 
-| Trạng thái | Ý nghĩa có thể xảy ra | Hướng kiểm tra |
+| Status | Possible meaning | What to check |
 | --- | --- | --- |
-| `docker login` thành công nhưng `docker push` bị từ chối | Đã xác thực nhưng thiếu quyền ghi repository | Quyền token, owner/namespace, repository policy |
-| Có thể kéo public image nhưng không kéo private image | Public pull cho phép anonymous; private yêu cầu xác thực và quyền đọc | Registry, repo, quyền pull, credential hiện tại |
-| Đăng nhập registry A thành công nhưng pull registry B lỗi | Hai registry dùng endpoint/credential khác nhau | Tên host/cổng, cấu hình `credHelpers` |
-| Registry trả `401` hoặc `403` | Credential không hợp lệ, hết hạn, thiếu scope hoặc chính sách deny | Kiểm tra log/thông báo, quyền và trạng thái token |
+| `docker login` succeeds but `docker push` is denied | Authenticated, but lacks repository write permission | Token permissions, owner/namespace, repository policy |
+| Can pull public images but cannot pull private images | Public pulls allow anonymous access; private requires auth and read permission | Registry, repo, pull permission, current credentials |
+| Login to registry A succeeds, pull from registry B fails | Two registries use different endpoints/credentials | Host/port name, `credHelpers` configuration |
+| Registry returns `401` or `403` | Invalid/expired credential, missing scope, or deny policy | Check logs/messages, permissions, and token status |
 
-**Không dùng kết quả “Login Succeeded” làm bằng chứng duy nhất cho phép push vào mọi repository.** Sau đăng nhập, thao tác thử phải đúng **registry**, **repository** và **quyền** mà bạn được cấp.
+**Do not treat "Login Succeeded" as proof that you can push to every repository.** After logging in, test against the exact **registry**, **repository**, and **permissions** you have been granted.
 
-## 3. `docker login`: các hình thức đăng nhập
+## 3. `docker login`: login methods
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 docker login [SERVER]
 ```
 
-Các tùy chọn thường dùng:
+Common options:
 
-| Tùy chọn | Tác dụng | Khi dùng |
+| Option | Effect | When to use |
 | --- | --- | --- |
-| `--username` / `-u` | Chỉ rõ tên người dùng/định danh theo yêu cầu registry | Đăng nhập không dùng luồng trình duyệt |
-| `--password-stdin` | Đọc password hoặc access token từ **stdin** | Tự động hóa, tránh đưa secret lên command line |
-| `--password` / `-p` | Truyền secret qua đối số lệnh | **Không khuyến nghị** vì nguy cơ lộ trong shell history/process list/log |
+| `--username` / `-u` | Explicitly specify the username/identity required by the registry | Non-browser login flows |
+| `--password-stdin` | Read password or access token from **stdin** | Automation, avoiding secrets on the command line |
+| `--password` / `-p` | Pass secret via command argument | **Not recommended** due to leak risk in shell history/process list/logs |
 
-### 3.1. Docker Hub: đăng nhập qua trình duyệt
+### 3.1. Docker Hub: browser-based sign-in
 
-Với Docker Hub, `docker login` trên CLI hiện đại **mặc định sử dụng device-code flow nếu không đưa `--username`**:
+For Docker Hub, `docker login` on modern CLIs **uses a device-code flow by default if `--username` is omitted**:
 
 ```bash
 docker login
 ```
 
-CLI có thể hiển thị một URL xác thực và mã dùng một lần. Bạn mở URL chính thức được CLI cung cấp, đăng nhập tài khoản Docker của mình rồi phê duyệt mã. **Không nhập mã xác thực vào website lạ, không chia sẻ mã với người yêu cầu qua chat hoặc email.**
+The CLI displays a verification URL and a one-time code. You open the official URL provided by the CLI, sign in to your Docker account, and approve the code. **Do not enter the verification code on unfamiliar websites, and never share the code with anyone requesting it via chat or email.**
 
-Khi dùng `docker login -u TEN_TAI_KHOAN`, CLI chuyển sang phương thức hỏi secret trên terminal; tài khoản có thể dùng **Personal Access Token (PAT)** thay cho mật khẩu. Chính sách 2FA/SSO có thể yêu cầu token đối với kiểu đăng nhập này.
+When using `docker login -u ACCOUNT_NAME`, the CLI switches to prompting for the secret in the terminal; the account can use a **Personal Access Token (PAT)** instead of a password. 2FA/SSO policies may require a token for this login method.
 
-### 3.2. Đăng nhập bằng username và token tương tác
+### 3.2. Interactive login with username and token
 
 ```bash
-# Đăng nhập Docker Hub, CLI hỏi secret tương tác:
+# Log in to Docker Hub, CLI prompts interactively for secret:
 docker login --username YOUR_DOCKER_ID
 
-# Đăng nhập registry riêng, CLI hỏi secret:
+# Log in to a private registry, CLI prompts for secret:
 docker login registry.example.com --username YOUR_REGISTRY_USER
 ```
 
-Khi CLI hiện lời nhắc `Password:`, bạn nhập **token hoặc mật khẩu được nhà cung cấp chấp nhận**. Với Docker Hub, nên dùng PAT thích hợp thay cho mật khẩu tài khoản cho những tác vụ cần CLI credentials.
+When the CLI displays `Password:`, enter a **token or password accepted by the provider**. For Docker Hub, use an appropriate PAT instead of your account password for tasks needing CLI credentials.
 
-**Không chép token vào file Dockerfile, commit trong Git hoặc paste nguyên token vào ví dụ trong tài liệu.** Một secret dùng để đăng nhập có giá trị như mật khẩu trong phạm vi quyền mà nó được cấp.
+**Do not copy tokens into a Dockerfile, commit them to Git, or paste real tokens into documentation examples.** A login secret carries the same sensitivity as a password within the scope of its granted permissions.
 
-### 3.3. Registry riêng với cổng không mặc định
+### 3.3. Private registry on a non-default port
 
 ```bash
 docker login registry.internal.example:5000
 ```
 
-Địa chỉ `registry.internal.example:5000` là một registry endpoint khác với `registry.internal.example` theo cách phân giải credential. Khi pull/push image, reference cũng cần dùng đúng host/cổng:
+The address `registry.internal.example:5000` is a different registry endpoint from `registry.internal.example` for credential resolution. When pulling/pushing images, the reference must also use the exact host/port:
 
 ```bash
-# Ví dụ hình thức, chỉ chạy khi registry/repository thật sự tồn tại:
+# Illustrative example; run only when the registry/repository actually exists:
 docker pull registry.internal.example:5000/team/api:1.0
 ```
 
-Docker ưu tiên truyền dữ liệu qua **HTTPS/TLS** với registry được cấu hình phù hợp. Nếu registry dùng CA nội bộ, cần cài CA tin cậy theo tài liệu nền tảng thay vì vô hiệu hóa kiểm tra TLS chỉ để login thành công.
+Docker prefers transmitting data over **HTTPS/TLS** with properly configured registries. If a registry uses an internal CA, install the trusted CA per platform documentation rather than disabling TLS checks just to make login succeed.
 
-## 4. Cách cung cấp secret an toàn với `--password-stdin`
+## 4. Providing secrets safely with `--password-stdin`
 
-Đối với CI, máy không có giao diện trình duyệt hoặc script cần xác thực không tương tác, Docker hỗ trợ `--password-stdin`:
+For CI, headless machines without a browser, or scripts requiring non-interactive authentication, Docker supports `--password-stdin`:
 
 ```bash
-# REGISTRY_USER và REGISTRY_TOKEN phải được cấp sẵn qua
-# secret manager/CI secrets; không hardcode token vào script.
+# REGISTRY_USER and REGISTRY_TOKEN must be pre-supplied via
+# a secret manager/CI secrets; do not hardcode tokens in scripts.
 test -n "$REGISTRY_USER"
 test -n "$REGISTRY_TOKEN"
 
@@ -143,80 +143,80 @@ printf '%s' "$REGISTRY_TOKEN" \
       --password-stdin
 ```
 
-Ở đây:
+Here:
 
-- `printf` chuyển giá trị token qua **stdin**, không đưa token thành đối số của `docker login`.
-- `--username` cho biết danh tính được registry chấp nhận (có thể là username Docker Hub, tên robot/service account hoặc định danh do nhà cung cấp quy định).
-- Thông tin bí mật vẫn tồn tại tại nơi CI lưu trữ/tiêm biến và trong bộ nhớ của process; **stdin không thay thế việc quản lý secret gốc**.
-- Không thêm `set -x`/shell tracing hoặc log toàn bộ environment khi thực thi bước này.
+- `printf` passes the token value via **stdin**, avoiding passing the token as an argument to `docker login`.
+- `--username` specifies the identity accepted by the registry (which could be a Docker Hub username, robot/service account name, or provider-defined identifier).
+- The secret still exists wherever CI stores/injects the variable and in process memory; **stdin does not replace root secret management**.
+- Do not enable `set -x`/shell tracing or dump the entire environment when executing this step.
 
-**Không dùng lệnh kiểu sau:**
+**Do not use commands like this:**
 
 ```bash
-# KHÔNG KHUYẾN NGHỊ: token có thể lộ trong history/process args/log.
+# NOT RECOMMENDED: token can leak in history/process args/logs.
 docker login registry.example.com \
   --username YOUR_USER \
   --password YOUR_SECRET
 ```
 
-Trong ví dụ phản diện, `YOUR_SECRET` là **placeholder**, không phải chuỗi nên sử dụng. Trên các hệ thống hỗ trợ, có thể thay một phần bước lấy token bằng secret store hoặc short-lived credential chuyên biệt của registry.
+In the anti-pattern above, `YOUR_SECRET` is a **placeholder**, not a string to use. On supported systems, you can replace part of the token retrieval step with a secret store or registry-specific short-lived credentials.
 
-### Vì sao “echo token” chưa phải lựa chọn tốt nhất?
+### Why is "echo token" not the best choice?
 
-`echo` có khác biệt xử lý escape/newline giữa shell và môi trường. `printf '%s'` diễn đạt rõ việc truyền đúng chuỗi bí mật không thêm newline. Điều quan trọng hơn là **không đặt token trực tiếp trong mã shell**. Một lệnh `printf 'token-thật' | docker login ...` vẫn có thể bị lưu trong shell history.
+`echo` handles escapes and newlines differently across shells and environments. `printf '%s'` clearly expresses passing the exact secret string without appending a newline. More importantly, **never place the literal token in shell code**. A command like `printf 'real-token' | docker login ...` can still be saved in shell history.
 
-### Terminal Windows và PowerShell
+### Windows Terminal and PowerShell
 
-Với PowerShell, cách đơn giản và ít rủi ro nhất khi sử dụng tương tác là:
+In PowerShell, the simplest and lowest-risk interactive approach is:
 
 ```powershell
 docker login --username YOUR_DOCKER_ID
 docker login registry.example.com --username YOUR_REGISTRY_USER
 ```
 
-CLI sẽ hỏi credential; bạn nhập token trong lời nhắc, không ghi token vào lệnh. Khi tự động hóa trong PowerShell, cần tính đến cách pipeline chuyển chuỗi, encoding và secret handling của runner. Ưu tiên hành động đăng nhập được CI hỗ trợ hoặc cơ chế truyền token qua stdin đã kiểm thử trên phiên bản PowerShell và Docker CLI đang dùng; tránh in token ra terminal hay chuyển qua đối số `-p`.
+The CLI prompts for the credential; you enter the token at the prompt without putting it in the command. When automating in PowerShell, account for how pipelines pass strings, encoding, and the runner's secret handling. Prefer CI-supported login actions or a stdin token-passing mechanism tested on your PowerShell and Docker CLI versions; avoid printing tokens to the terminal or passing them via `-p`.
 
-## 5. Docker lưu thông tin đăng nhập ở đâu?
+## 5. Where does Docker store login credentials?
 
-Docker CLI giữ cấu hình trong một thư mục người dùng, phổ biến:
+The Docker CLI keeps configuration in a user directory, commonly:
 
-| Môi trường CLI | Vị trí cấu hình thường gặp |
+| CLI environment | Common configuration location |
 | --- | --- |
 | Linux | `$HOME/.docker/config.json` |
 | macOS | `$HOME/.docker/config.json` |
 | Windows | `%USERPROFILE%\.docker\config.json` |
-| Có `DOCKER_CONFIG` hoặc `docker --config PATH` | `config.json` trong thư mục được chỉ định |
+| With `DOCKER_CONFIG` or `docker --config PATH` | `config.json` inside the specified directory |
 
-**Docker CLI configuration** và **Docker daemon configuration** không phải một. `~/.docker/config.json` là cấu hình phía client, khác `/etc/docker/daemon.json` hoặc cấu hình Docker Engine. Khi debug, đừng nhầm nơi giữ credential của CLI với cấu hình registry mirror, TLS hoặc daemon.
+**Docker CLI configuration** and **Docker daemon configuration** are not the same thing. `~/.docker/config.json` is client-side configuration, distinct from `/etc/docker/daemon.json` or Docker Engine configuration. When debugging, do not confuse where CLI credentials live with registry mirror, TLS, or daemon settings.
 
-### 5.1. Trường `auths`
+### 5.1. The `auths` field
 
-Nếu **không sử dụng credential store/helper thích hợp**, Docker có thể ghi credential vào `auths` trong `config.json` dưới dạng **Base64**:
+If an **appropriate credential store/helper is not used**, Docker may write credentials into `auths` in `config.json` as **Base64**:
 
 ```json
 {
   "auths": {
     "registry.example.com": {
-      "auth": "<base64-cua-username-colon-secret>"
+      "auth": "<base64-of-username-colon-secret>"
     }
   }
 }
 ```
 
-Đây là **mẫu cấu trúc minh họa, không phải giá trị credential hợp lệ**. Base64 là **mã hóa biểu diễn**, không phải mã hóa bảo mật: người có file cấu hình có thể giải mã và thu lại dữ liệu đăng nhập. Do đó:
+This is an **illustrative structure, not valid credentials**. Base64 is **representation encoding**, not security encryption: anyone with the config file can decode it and recover the login data. Therefore:
 
-- Không commit `config.json` vào Git, kể cả repository private.
-- Không gửi nguyên file `config.json` lên issue, chat, hệ thống ticket hoặc log CI.
-- Không lưu bản backup `config.json` ở nơi không có biện pháp bảo vệ phù hợp.
-- Không cấp quyền đọc thư mục cấu hình cho người dùng không cần thiết.
+- Never commit `config.json` to Git, even in private repositories.
+- Never paste raw `config.json` into issues, chats, ticket systems, or CI logs.
+- Never store backups of `config.json` in unprotected locations.
+- Never grant read permissions on the config directory to unnecessary users.
 
-Nếu sử dụng credential helper, phần `auths` có thể chỉ còn khóa registry hoặc dữ liệu không có secret. **Không được suy rằng “không có auth trong JSON” đồng nghĩa đã logout.**
+When using a credential helper, the `auths` section may contain only the registry key or entries without secrets. **Do not assume "no auth in JSON" means you are logged out.**
 
-### 5.2. `credsStore`: kho credential mặc định
+### 5.2. `credsStore`: default credential store
 
-Docker CLI có thể lưu secret trong **credential store bên ngoài**, thường là keychain của hệ điều hành hoặc chương trình tương ứng. Docker Desktop thường đã tích hợp cơ chế này.
+The Docker CLI can store secrets in an **external credential store**, typically the OS keychain or an equivalent program. Docker Desktop normally integrates this mechanism out of the box.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```json
 {
@@ -224,22 +224,22 @@ Ví dụ cấu hình:
 }
 ```
 
-Với giá trị `osxkeychain`, CLI tìm helper tên `docker-credential-osxkeychain` trên `PATH`. Một số helper được Docker hỗ trợ phổ biến gồm:
+With value `osxkeychain`, the CLI looks for a helper named `docker-credential-osxkeychain` on `PATH`. Common Docker-supported helpers include:
 
-| Nền tảng | Helper thường gặp | Phụ thuộc |
+| Platform | Common helper | Dependency |
 | --- | --- | --- |
-| macOS | `osxkeychain` | macOS Keychain và helper tương ứng |
-| Windows | `wincred` | Windows Credential Manager và helper |
-| Linux | `pass` | Password Store/`pass` được cấu hình |
-| Linux | `secretservice` | D-Bus Secret Service và helper |
+| macOS | `osxkeychain` | macOS Keychain and corresponding helper |
+| Windows | `wincred` | Windows Credential Manager and helper |
+| Linux | `pass` | Configured Password Store/`pass` |
+| Linux | `secretservice` | D-Bus Secret Service and helper |
 
-Tên helper chỉ là **suffix của executable**; không phải tên registry hay chuỗi mật khẩu. Một cấu hình `credsStore` chỉ hoạt động khi helper thực sự tồn tại, có thể thực thi và kho bí mật được khởi tạo phù hợp. Trên Linux không có helper khả dụng, Docker CLI có thể quay về lưu credential bằng Base64 trong `config.json`.
+The helper name is simply an **executable suffix**, not a registry name or password string. A `credsStore` configuration only works when the helper actually exists, is executable, and the secret store is properly initialized. On Linux without an available helper, the Docker CLI may fall back to Base64 storage in `config.json`.
 
-**Không ghi đè cấu hình `credsStore` của Docker Desktop theo một ví dụ tùy tiện.** Xem cấu hình hiện tại, kiểm tra helper có sẵn và tuân theo hướng dẫn cài đặt nền tảng.
+**Do not overwrite Docker Desktop's `credsStore` configuration with an arbitrary example.** Inspect your current configuration, verify available helpers, and follow platform setup guidelines.
 
-### 5.3. `credHelpers`: helper riêng cho từng registry
+### 5.3. `credHelpers`: per-registry helpers
 
-Một nhóm làm việc có thể dùng keychain hệ điều hành cho Docker Hub và một credential helper riêng cho registry doanh nghiệp:
+A team might use the OS keychain for Docker Hub and a separate credential helper for an enterprise registry:
 
 ```json
 {
@@ -251,122 +251,122 @@ Một nhóm làm việc có thể dùng keychain hệ điều hành cho Docker H
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `credsStore` là **mặc định** cho những registry không được chỉ định riêng.
-- `credHelpers` ánh xạ **registry host[/port] → helper suffix**.
-- Với registry có `credHelpers`, helper được chỉ định **ưu tiên** so với store mặc định và dữ liệu `auths` tương ứng.
+- `credsStore` is the **default** for registries not specifically listed.
+- `credHelpers` maps **registry host[/port] → helper suffix**.
+- For a registry listed in `credHelpers`, that specified helper **takes precedence** over the default store and corresponding `auths` entries.
 
-Đây là mô hình cấu hình, **không phải file nên sao chép nguyên xi**. Trên một máy macOS có thể không cài `pass` hoặc `secretservice`; ví dụ cần được điều chỉnh theo hệ điều hành và helper thật sự có sẵn.
+This is a configuration pattern, **not a file to copy verbatim**. A macOS machine might not have `pass` or `secretservice` installed; examples must be adapted to your OS and actually available helpers.
 
-## 6. Credential helper có phải chỉ là một file mã hóa không?
+## 6. Is a credential helper just an encrypted file?
 
-Không. Credential helper là **chương trình** giao tiếp với Docker CLI theo một giao thức đơn giản. Docker gọi chương trình `docker-credential-<suffix>` để lưu, lấy hoặc xóa secret:
+No. A credential helper is a **program** that communicates with the Docker CLI over a simple protocol. Docker invokes `docker-credential-<suffix>` to store, retrieve, or delete secrets:
 
-| Thao tác helper | Ý nghĩa |
+| Helper operation | Meaning |
 | --- | --- |
-| `store` | Lưu credential cho một registry |
-| `get` | Lấy credential khi CLI cần xác thực |
-| `erase` | Xóa credential đã lưu cho registry |
+| `store` | Save credentials for a registry |
+| `get` | Retrieve credentials when the CLI needs to authenticate |
+| `erase` | Remove stored credentials for a registry |
 
-Helper nhận/trả dữ liệu qua stdin/stdout theo quy ước của giao thức. Một helper có thể dùng keychain, kho bí mật doanh nghiệp hoặc cơ chế riêng. Vì thế:
+The helper receives and returns data via stdin/stdout per the protocol specification. A helper may use a keychain, enterprise secret vault, or custom mechanism. Therefore:
 
-1. **Không viết helper giả** chỉ để làm Docker đăng nhập thành công; helper có quyền xử lý token thật.
-2. Chỉ cài helper từ nguồn đáng tin cậy và xem xét chính sách cập nhật.
-3. Không in kết quả `get` ra console hoặc đưa vào log để kiểm tra “token có tồn tại không”.
-4. Nếu helper bị thiếu, lỗi có thể xuất hiện khi `login`, `pull` hoặc `logout`, tùy lúc CLI cần truy cập helper.
+1. **Do not write fake helpers** just to make Docker login succeed; helpers handle real tokens.
+2. Only install helpers from trusted sources and review update policies.
+3. Do not print `get` output to the console or logs to check "whether a token exists."
+4. If a helper is missing, errors may surface during `login`, `pull`, or `logout`, whenever the CLI needs to access the helper.
 
-Credential helper chỉ giải quyết **lưu trữ và truy xuất secret cục bộ**. Nó **không quyết định quyền repository** và không biến một token đã bị thu hồi thành token hợp lệ.
+A credential helper only solves **local storage and retrieval of secrets**. It **does not decide repository permissions** and cannot turn a revoked token into a valid one.
 
-## 7. `docker logout`: xóa đăng nhập cục bộ, không thu hồi token
+## 7. `docker logout`: removes local login, does not revoke tokens
 
-Cú pháp:
+Syntax:
 
 ```bash
-# Đăng xuất registry được chỉ định:
+# Log out from a specified registry:
 docker logout registry.example.com
 docker logout registry.example.com:5000
 
-# Đăng xuất registry mặc định theo cấu hình CLI/daemon:
+# Log out from the default registry per CLI/daemon config:
 docker logout
 ```
 
-`docker logout` yêu cầu Docker CLI **gỡ credential liên quan tới registry** khỏi cơ chế lưu trữ mà CLI đang dùng, ví dụ `auths` hoặc credential helper. Với `credsStore`/`credHelpers`, nó có thể gọi helper để xóa entry phù hợp.
+`docker logout` tells the Docker CLI to **remove credentials associated with the registry** from whatever storage mechanism the CLI uses, such as `auths` or a credential helper. With `credsStore`/`credHelpers`, it calls the helper to erase the matching entry.
 
-Những việc **`docker logout` không tự thực hiện**:
+Things **`docker logout` does NOT do**:
 
-- Không đổi mật khẩu tài khoản Docker Hub.
-- Không thu hồi hay xóa **Personal Access Token/Organization Access Token** tại phía nhà cung cấp.
-- Không xóa image đã `pull` về local hoặc image đã `push` lên registry.
-- Không hủy các session/token đã bị copy sang máy khác.
-- Không bảo đảm xóa secret khỏi log, shell history, bản backup hoặc hệ thống CI khác.
+- It does not change your Docker Hub account password.
+- It does not revoke or delete a **Personal Access Token / Organization Access Token** at the provider.
+- It does not delete images already pulled locally or images already pushed to the registry.
+- It does not invalidate sessions/tokens copied to other machines.
+- It does not guarantee removing secrets from logs, shell history, backups, or other CI systems.
 
-Ví dụ, nếu token bị lộ trên repository công khai, **chạy `docker logout` trên laptop là không đủ**. Bạn phải thu hồi hoặc vô hiệu hóa token tại identity provider/registry, đánh giá mức độ truy cập trái phép và cấp credential mới khi cần.
+For example, if a token is leaked in a public repository, **running `docker logout` on your laptop is not enough**. You must revoke or disable the token at the identity provider/registry, assess unauthorized access, and issue new credentials as needed.
 
-### Đăng nhập và đăng xuất phải cùng registry và cấu hình
+### Login and logout must match registry and config
 
-Nếu đã login `registry.example.com:5000`, việc chạy `docker logout registry.example.com` không nhất thiết xóa entry của **cổng `5000`**. Tương tự, nếu dùng nhiều thư mục `DOCKER_CONFIG` hoặc nhiều helper, phải xem client đang sử dụng **đúng profile và đúng registry** hay không.
+If you logged in to `registry.example.com:5000`, running `docker logout registry.example.com` will not necessarily delete the entry for **port `5000`**. Similarly, if multiple `DOCKER_CONFIG` directories or helpers are used, verify whether the client is using the **right profile and registry**.
 
-Không nên chạy một vòng lặp `docker logout` hàng loạt trên máy dùng chung chỉ vì một bài lab; có thể làm gián đoạn phiên làm việc khác. Trong CI, dùng **profile riêng cho job** và chỉ xóa credential do job đó tạo.
+Avoid running a bulk `docker logout` loop on a shared machine just for a lab; it may disrupt other active sessions. In CI, use a **job-specific profile** and only clear credentials created by that job.
 
-## 8. Lab 1 — Đăng nhập tương tác với cấu hình tạm
+## 8. Lab 1 — Interactive login with a temporary configuration
 
-Lab dùng Docker Hub hoặc một registry thực sự bạn **có quyền truy cập**. Không cần push image hay sửa repository. Người học cần Docker CLI, Internet và tài khoản/credential hợp lệ để làm phần login; nếu không có tài khoản thì có thể đọc thao tác và kiểm tra cấu trúc mà không nhập secret.
+This lab uses Docker Hub or a real registry you **have permission to access**. No image push or repository modification is needed. Learners need Docker CLI, Internet access, and a valid account/credential for the login portion; if you don't have an account, you can read the operations and inspect the structure without entering a secret.
 
-### Bước 1. Xem Docker CLI context
+### Step 1. Check the Docker CLI context
 
 ```bash
 docker context show
 docker version
 ```
 
-Context giúp xác định Docker daemon mà CLI đang kết nối. **Credential của registry thuộc cấu hình phía client**, không phải gắn trực tiếp với một container. Một Docker daemon khác vẫn có thể cần cùng registry credential nếu client gửi thao tác pull/push thông qua context đó. Khi tạo thư mục `--config` mới ở bước tiếp theo, cấu hình **context mặc định có thể thay đổi**; cần kiểm tra lại context trong profile mới nếu bạn dùng remote daemon.
+The context identifies which Docker daemon the CLI connects to. **Registry credentials belong to client-side configuration**, not attached directly to a container. Another Docker daemon may still need the same registry credentials if the client sends pull/push operations through that context. When creating a new `--config` directory in the next step, the **default context may change**; re-check the context in the new profile if you use a remote daemon.
 
-### Bước 2. Tạo thư mục cấu hình riêng cho lab
+### Step 2. Create a separate config directory for the lab
 
-Trong Bash:
+In Bash:
 
 ```bash
 LAB_DOCKER_CONFIG="$(mktemp -d)"
 chmod 700 "$LAB_DOCKER_CONFIG"
-echo "Đã tạo profile Docker CLI riêng cho lab"
+echo "Created a separate Docker CLI profile for the lab"
 ```
 
-**Không in nội dung file config, không in credential.** Thư mục `LAB_DOCKER_CONFIG` chỉ tách **file cấu hình CLI** của bài lab. Nếu Docker vẫn dùng helper/keychain hệ điều hành mặc định, credential có thể được lưu trong **kho chung của người dùng**, không hoàn toàn cô lập chỉ vì có thư mục config riêng.
+**Do not print config file contents or credentials.** `LAB_DOCKER_CONFIG` only isolates the lab's **CLI configuration file**. If Docker still uses the default OS helper/keychain, credentials may be stored in the **user's shared store**, not completely isolated solely because of a separate config directory.
 
-### Bước 3. Login bằng profile đó
+### Step 3. Log in using that profile
 
 ```bash
 docker --config "$LAB_DOCKER_CONFIG" login
 
-# Kiểm tra context mà profile CLI này sẽ sử dụng:
+# Check which context this CLI profile will use:
 docker --config "$LAB_DOCKER_CONFIG" context show
 ```
 
-Làm theo quy trình xác thực mà CLI yêu cầu. Với Docker Hub, có thể là **device-code flow**. Nếu thành công, CLI báo thông điệp tương tự `Login Succeeded`.
+Follow the authentication flow prompted by the CLI. For Docker Hub, this may be the **device-code flow**. On success, the CLI prints a message like `Login Succeeded`.
 
-**Chỉ thực hiện lab này trên tài khoản hoặc môi trường được phép.** Nếu dùng máy làm việc đang giữ credential quan trọng trong keychain, không tiếp tục bước logout cho cùng registry cho đến khi bạn hiểu việc helper dùng chung.
+**Only perform this lab on an authorized account or environment.** If using a work machine holding important credentials in the keychain, do not proceed with the logout step for that same registry until you understand shared helper behavior.
 
-### Bước 4. Thử pull một image
+### Step 4. Try pulling an image
 
 ```bash
 docker --config "$LAB_DOCKER_CONFIG" pull alpine:3.23
 ```
 
-Image `alpine:3.23` là **công khai**, nên việc kéo thành công **không chứng minh credential của bạn có quyền đọc private repository**; anonymous pull cũng có thể thành công. Nếu muốn xác minh quyền thực sự, chọn **private repository thử nghiệm do bạn sở hữu** và chạy pull có kiểm soát, không đưa tên hay secret nội bộ vào tài liệu hoặc log công khai.
+`alpine:3.23` is **public**, so pulling it successfully **does not prove your credentials have read access to private repositories**; an anonymous pull can succeed too. To verify actual permissions, choose a **test private repository you own** and run a controlled pull without putting internal names or secrets into public docs or logs.
 
-### Bước 5. Logout có kiểm soát
+### Step 5. Controlled logout
 
 ```bash
-# Chỉ chạy nếu profile/credential dùng trong lab
-# không ảnh hưởng tới đăng nhập quan trọng đang dùng chung.
+# Only run if the profile/credentials used in the lab
+# do not affect important shared logins.
 docker --config "$LAB_DOCKER_CONFIG" logout
 ```
 
-Sau đó, khi không cần profile nữa, xóa **chính file cấu hình và thư mục tạm của lab**. Với Bash, sau khi xác nhận biến `LAB_DOCKER_CONFIG` vẫn trỏ đến thư mục tạo bằng `mktemp`:
+Afterward, when the profile is no longer needed, delete **only the lab's config file and temporary directory**. In Bash, after confirming `LAB_DOCKER_CONFIG` still points to the directory created by `mktemp`:
 
 ```bash
-# Chỉ chạy nếu đường dẫn là thư mục tạm bạn vừa tạo.
+# Run only if the path is the temporary directory you just created.
 test -n "$LAB_DOCKER_CONFIG"
 printf 'Lab config dir: %s\n' "$LAB_DOCKER_CONFIG"
 rm -f -- "$LAB_DOCKER_CONFIG/config.json"
@@ -374,20 +374,20 @@ rmdir -- "$LAB_DOCKER_CONFIG"
 unset LAB_DOCKER_CONFIG
 ```
 
-`rmdir` chỉ xóa thư mục **trống**; nếu helper hoặc CLI tạo thêm file khác, lệnh sẽ báo lỗi thay vì xóa đệ quy. Khi đó, xem lại nội dung/thẩm quyền truy cập trong môi trường riêng trước khi dọn theo quy trình. Không dùng `rm -rf` đối với đường dẫn chưa được xác minh hoặc đang được tiến trình khác sử dụng.
+`rmdir` only removes an **empty** directory; if a helper or the CLI created extra files, the command fails instead of recursively deleting. In that case, check the contents/access scope in your private environment before cleaning up per procedure. Do not use `rm -rf` on unverified paths or directories used by other processes.
 
-## 9. Lab 2 — Đăng nhập CI bằng token, profile tạm và cleanup
+## 9. Lab 2 — CI login with tokens, temporary profiles, and cleanup
 
-Trong CI, thường không có người mở trình duyệt và các runner có thể được tạo lại liên tục. Mục tiêu là **không lưu token trong source code, image, shell history hoặc log**, và không để lại credential sau khi job kết thúc.
+In CI, usually no human is available to open a browser, and runners may be recreated continuously. The goal is **never storing tokens in source code, images, shell history, or logs**, and leaving no credentials behind after the job ends.
 
-Một cấu trúc Bash điển hình:
+A typical Bash structure:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI phải cấp sẵn hai biến từ secret manager bảo vệ.
-# Không ghi giá trị thật trong repository.
+# CI must pre-supply both variables from a protected secret manager.
+# Never write real values in the repository.
 test -n "$REGISTRY_USER"
 test -n "$REGISTRY_TOKEN"
 
@@ -395,11 +395,11 @@ JOB_DOCKER_CONFIG="$(mktemp -d)"
 chmod 700 "$JOB_DOCKER_CONFIG"
 
 cleanup() {
-  # Logout chỉ đối với registry và profile của job.
+  # Log out only for this job's registry and profile.
   DOCKER_CONFIG="$JOB_DOCKER_CONFIG" \
     docker logout registry.example.com >/dev/null 2>&1 || true
 
-  # Chỉ xóa khi đúng thư mục tạm đã khởi tạo, tránh biến rỗng.
+  # Delete only when it matches the initialized temp directory, avoiding empty vars.
   if test -n "$JOB_DOCKER_CONFIG" && test -d "$JOB_DOCKER_CONFIG"; then
     rm -rf -- "$JOB_DOCKER_CONFIG"
   fi
@@ -412,78 +412,78 @@ printf '%s' "$REGISTRY_TOKEN" \
       --username "$REGISTRY_USER" \
       --password-stdin
 
-# Chỉ đọc image đã có quyền, ví dụ:
+# Read only images you have permission for, for example:
 docker pull registry.example.com/team/api:1.0
 ```
 
-**Đây là mẫu lab, không phải script production sao chép nguyên xi.** Khi áp dụng thật:
+**This is a lab template, not a copy-paste production script.** When applying it in practice:
 
-- Dùng **runner cô lập**, secret manager do CI quản lý và token có scope tối thiểu.
-- Có thể cần credential helper phù hợp; `DOCKER_CONFIG` riêng **không đảm bảo** credential không được lưu trong OS keychain chung nếu helper tự động được dùng.
-- Nếu có thể, ưu tiên **short-lived identity token/OIDC** hoặc cơ chế đăng nhập registry được nền tảng CI hỗ trợ thay vì token lâu hạn.
-- Bước cleanup phải chạy cả khi job lỗi; nếu runner container/VM bị kill đột ngột, phải dựa thêm vào cơ chế hủy môi trường tạm.
-- Không dùng `set -x`, không in toàn bộ environment, và không upload thư mục config làm CI artifact.
-- Chỉ kiểm tra pull hoặc push trên namespace thử nghiệm được cấp quyền; `push` thay đổi dữ liệu registry và cần chính sách phát hành riêng.
+- Use **isolated runners**, a CI-managed secret manager, and minimally scoped tokens.
+- An appropriate credential helper may be needed; a separate `DOCKER_CONFIG` **does not guarantee** credentials aren't stored in a shared OS keychain if a helper is automatically used.
+- Where possible, prefer **short-lived identity tokens / OIDC** or native CI registry login mechanisms over long-lived tokens.
+- Cleanup must run even when the job fails; if the runner container/VM is killed abruptly, also rely on ephemeral environment destruction.
+- Do not use `set -x`, do not print the full environment, and do not upload the config directory as a CI artifact.
+- Only test pull or push on an authorized test namespace; `push` modifies registry data and requires its own release policy.
 
-### Hạn chế lưu token trong environment
+### Limitations of storing tokens in environment variables
 
-Environment variables trong CI tiện dùng nhưng không phải “kho bí mật tuyệt đối”: process cùng quyền, crash dump, debugger hoặc tính năng log sai cấu hình có thể làm lộ. Ưu tiên secret file descriptor/CI integration hoặc token ngắn hạn khi khả dụng; bảo vệ runner và quy trình cấp quyền truy cập.
+Environment variables in CI are convenient but not an "absolute vault": processes with the same privileges, crash dumps, debuggers, or misconfigured logging features can expose them. Prefer secret file descriptors / CI integrations or short-lived tokens when available; harden runners and access-granting workflows.
 
-## 10. Docker Hub PAT, OAT và danh tính cho automation
+## 10. Docker Hub PAT, OAT, and identities for automation
 
-Với Docker Hub, những cách xác thực khác nhau phục vụ những nhu cầu khác nhau:
+With Docker Hub, different authentication methods serve different needs:
 
-| Hình thức | Thuộc về ai? | Thường phù hợp | Giới hạn cần nhớ |
+| Method | Belongs to whom? | Typically suited for | Limitations to remember |
 | --- | --- | --- | --- |
-| **Device-code/browser sign-in** | Phiên người dùng | Máy phát triển có người thao tác | Không phù hợp cho job không tương tác |
-| **Personal Access Token (PAT)** | Tài khoản cá nhân | CLI hoặc automation chạy thay mặt người đó | Có quyền trong phạm vi tài khoản; cần quản lý vòng đời cá nhân |
-| **Organization Access Token (OAT)** | Tổ chức | Automation do tổ chức sở hữu | Phụ thuộc tính năng, gói và scopes được hỗ trợ |
-| **OIDC/federated identity** | Workload/CI identity | Pipeline hỗ trợ trao đổi token ngắn hạn | Phụ thuộc tích hợp và chính sách tổ chức/nhà cung cấp |
-| **Robot/service account của registry khác** | Dịch vụ/đơn vị | CI hoặc hệ thống triển khai | Cách cấp quyền và định dạng username tùy nhà cung cấp |
+| **Device-code/browser sign-in** | User session | Developer workstations with human interaction | Unsuitable for non-interactive jobs |
+| **Personal Access Token (PAT)** | Individual account | CLI or automation running on behalf of that person | Inherits account permissions; requires personal lifecycle management |
+| **Organization Access Token (OAT)** | Organization | Organization-owned automation | Depends on features, plan, and supported scopes |
+| **OIDC/federated identity** | Workload/CI identity | Pipelines supporting short-lived token exchange | Depends on integration and organization/provider policies |
+| **Other registry robot/service accounts** | Service/unit | CI or deployment systems | Permission model and username format vary by provider |
 
-PAT và OAT của Docker Hub có thể được tạo, thay đổi, vô hiệu hóa hoặc thu hồi thông qua cơ chế quản lý token của Docker Hub. Tùy phạm vi của registry và gói dịch vụ, **OAT có thể giới hạn tới repository/scopes cụ thể** và phục vụ job độc lập với việc một nhân viên nghỉ việc. OAT không dùng thay PAT cho mọi tính năng Docker Desktop.
+Docker Hub PATs and OATs can be created, modified, disabled, or revoked via Docker Hub's token management. Depending on the registry's scope and service plan, **an OAT can be restricted to specific repositories/scopes** and keep jobs independent of an employee leaving. OATs do not replace PATs for every Docker Desktop feature.
 
-Không nên ghi câu “mọi Docker Hub PAT đều giới hạn một repository” vì chính sách scope hiện hành của từng loại token có thể khác. Cần xem **quyền hiệu lực của token cụ thể**, thay vì đoán từ tên gọi.
+Do not claim "every Docker Hub PAT is scoped to one repository," as active scope policies differ by token type. Check the **effective permissions of the specific token** rather than guessing from its name.
 
-### Nguyên tắc chọn token
+### Principles for choosing tokens
 
-1. **Dev laptop:** dùng device-code flow/credential helper phù hợp khi có thể; dùng PAT nếu chính sách CLI yêu cầu.
-2. **CI chỉ pull:** token chỉ có quyền **đọc** đúng các repository cần thiết.
-3. **CI push:** tách credential push khỏi credential pull của production; cấp quyền ghi chỉ nơi cần.
-4. **Deploy production:** ưu tiên identity dành cho workload/deploy, scope tối thiểu, thời hạn phù hợp và cơ chế xoay vòng.
-5. **Tổ chức:** ưu tiên credential thuộc tổ chức hoặc federated workload identity khi được hỗ trợ; tránh phụ thuộc PAT của một cá nhân cho job sống nhiều năm.
+1. **Dev laptop:** use device-code flow / appropriate credential helper when possible; use a PAT if CLI policy requires.
+2. **Pull-only CI:** token has **read** access only to the exact required repositories.
+3. **CI push:** separate push credentials from production pull credentials; grant write access only where needed.
+4. **Production deploy:** prefer workload/deploy identities with minimal scope, appropriate lifetime, and rotation.
+5. **Organization:** prefer organization-owned credentials or federated workload identity when supported; avoid relying on an individual's PAT for multi-year jobs.
 
-Token nên có **mô tả mục đích, chủ sở hữu, ngày hết hạn hoặc lịch review, scope và quy trình thu hồi**. Một PAT có thời hạn vô hạn và quyền ghi rộng là một điểm rủi ro cần đánh giá, ngay cả khi Docker login thành công.
+Tokens should have a **purpose description, owner, expiration date or review schedule, scope, and revocation procedure**. A non-expiring PAT with broad write permissions is a risk point to evaluate, even when `docker login` succeeds.
 
-## 11. Credentials khi build, push và deploy
+## 11. Credentials during build, push, and deploy
 
-### 11.1. `docker pull` và `docker push`
+### 11.1. `docker pull` and `docker push`
 
 ```bash
 docker login registry.example.com
 
-# Pull image có sẵn (cần quyền đọc với private repo):
+# Pull an existing image (requires read permission for private repos):
 docker pull registry.example.com/team/api:1.0
 
-# Push chỉ khi có quyền ghi và artifact/tag đúng chủ đích:
+# Push only with write permission and intended artifact/tag:
 docker push registry.example.com/team/api:1.0
 ```
 
-`push` chỉ hoạt động nếu local image đã được tạo/tag tương ứng và tài khoản có quyền. **Không chạy lệnh push mẫu** trên repository sản xuất trừ khi đó là thao tác phát hành đã được phép. Đăng nhập thành công không kiểm tra tính bảo mật hay nguồn gốc của image được đẩy lên.
+`push` only works if the local image has been built/tagged accordingly and the account has permission. **Do not run sample push commands** against production repositories unless it is an authorized release operation. A successful login does not verify the security or provenance of the pushed image.
 
-### 11.2. Buildx và registry
+### 11.2. Buildx and registries
 
 ```bash
-# Dạng lệnh cho pipeline phát hành có quyền push:
+# Command pattern for an authorized release pipeline with push access:
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t registry.example.com/team/api:1.0 \
   --push .
 ```
 
-Buildx dùng thông tin registry authentication phù hợp với client/builder và môi trường của nó. Với remote builder hoặc hệ thống CI phức tạp, **cần xác minh credential được chuyển và sử dụng ở đúng nơi**, đồng thời tránh đưa token vào Dockerfile.
+Buildx uses registry authentication information appropriate to its client/builder and runtime environment. With remote builders or complex CI setups, **verify that credentials are forwarded and used in the right place**, while avoiding putting tokens in the Dockerfile.
 
-**Registry login không phải build secret**. Nếu Dockerfile cần token để cài dependency private từ npm/PyPI/Git, dùng BuildKit `RUN --mount=type=secret` hoặc `type=ssh` phù hợp. Không sử dụng `ARG TOKEN=...` để đưa secret trực tiếp vào Dockerfile layer/history.
+**A registry login is not a build secret.** If a Dockerfile needs a token to install private dependencies from npm/PyPI/Git, use BuildKit `RUN --mount=type=secret` or `type=ssh` as appropriate. Do not use `ARG TOKEN=...` to inject secrets directly into Dockerfile layers/history.
 
 ### 11.3. Compose
 
@@ -495,148 +495,148 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Với registry private, lệnh:
+With a private registry, the commands:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-cần có phương thức xác thực phù hợp để lấy image, tùy client/daemon và môi trường chạy. Compose **không tự tạo quyền truy cập private registry**; lệnh `docker login` hoặc integration của nền tảng cần được thiết lập trước.
+require an appropriate authentication method to fetch the image, depending on the client/daemon and runtime environment. Compose **does not automatically grant access to a private registry**; `docker login` or platform integration must be configured beforehand.
 
 ### 11.4. Kubernetes
 
-Kubernetes không tự đọc credential trong `~/.docker/config.json` trên máy phát triển của bạn. Trong môi trường Kubernetes thường cần **imagePullSecrets**, identity của node/workload hoặc tích hợp credential provider phù hợp.
+Kubernetes does not automatically read credentials from `~/.docker/config.json` on your development machine. Kubernetes environments typically need **`imagePullSecrets`**, node/workload identities, or an appropriate credential provider integration.
 
-**Không sao chép toàn bộ `config.json` cá nhân**, nhất là file chứa token cho nhiều registry, vào Secret của cluster nếu không cần. Cấp quyền đúng namespace và repository, dùng cơ chế secrets quản lý tập trung, rotation và audit theo chính sách của nền tảng.
+**Do not copy your entire personal `config.json`**, especially one containing tokens for multiple registries, into a cluster Secret unnecessarily. Scope permissions to the right namespace and repository, using centrally managed secrets, rotation, and audit per platform policy.
 
-## 12. Quy trình phòng ngừa rò rỉ thông tin xác thực
+## 12. Preventing credential leaks
 
-| Rủi ro | Sai lầm thường gặp | Thực hành phù hợp |
+| Risk | Common mistake | Proper practice |
 | --- | --- | --- |
-| Token lộ qua command history | `docker login -p SECRET` | Dùng lời nhắc tương tác hoặc `--password-stdin` |
-| Token nằm trong Git | Commit `config.json`, `.env` hoặc `.npmrc` | Ignore secret, scan repository, xử lý lịch sử rò rỉ |
-| Token bị lưu yếu ở local | `auths` có Base64 trong `config.json` | Dùng OS keychain/credential helper |
-| Dữ liệu từ Docker config lọt vào CI artifact | Archive toàn bộ home directory | Tách `DOCKER_CONFIG`, không upload credential |
-| CI giữ quyền quá lớn | PAT cá nhân có quyền push nhiều repo | Credential riêng, scope tối thiểu, rotation |
-| Token nằm trong image | `COPY`/`ARG`/`ENV` đưa secret vào build | BuildKit secrets hoặc runtime secret manager |
-| Registry dùng TLS không đáng tin | Vội bật insecure registry để vượt x509 | Cấu hình CA hợp lệ, xác minh hostname/certificate |
-| Token bị lộ nhưng vẫn hợp lệ | Chỉ chạy `docker logout` | Thu hồi token tại nhà cung cấp, cấp mới, rà soát truy cập |
-| Credentials dùng chung giữa nhiều job | Runner persistent, một profile Docker CLI | Runner cô lập, profile riêng, quản lý helper và cleanup |
-| Nhầm host/cổng registry | Login `registry:443`, pull `registry:5000` | Chuẩn hóa image reference và registry endpoint |
+| Token leaked via command history | `docker login -p SECRET` | Use interactive prompt or `--password-stdin` |
+| Token in Git | Committing `config.json`, `.env`, or `.npmrc` | Ignore secrets, scan repositories, remediate leaked history |
+| Weak local token storage | Base64 in `auths` in `config.json` | Use OS keychain / credential helper |
+| Docker config data leaking into CI artifacts | Archiving the entire home directory | Isolate `DOCKER_CONFIG`, never upload credentials |
+| Overprivileged CI | Personal PAT with push access across many repos | Dedicated credentials, least privilege, rotation |
+| Token baked into image | `COPY`/`ARG`/`ENV` injecting secrets at build time | BuildKit secrets or runtime secret manager |
+| Untrusted registry TLS | Quickly enabling insecure registry to bypass x509 | Configure valid CA, verify hostname/certificate |
+| Leaked token remains active | Running only `docker logout` | Revoke token at provider, issue new one, audit access |
+| Credentials shared across jobs | Persistent runner, single Docker CLI profile | Isolated runners, separate profiles, manage helpers and cleanup |
+| Confusing registry host/port | Logging in to `registry:443`, pulling `registry:5000` | Standardize image references and registry endpoints |
 
-### Quy tắc với Git và log
+### Rules for Git and logs
 
-Với repository chứa ứng dụng Docker, nên có ignore rules phù hợp cho các file secret **thật sự được sử dụng trong dự án**. Nhưng `.gitignore` và `.dockerignore` chỉ giảm nguy cơ; chúng **không bảo vệ** những secret đã từng được commit hoặc nằm trong image layer trước đó.
+For repositories containing Docker applications, maintain proper ignore rules for secret files **actually used in the project**. However, `.gitignore` and `.dockerignore` only reduce risk; they **do not protect** secrets already committed or baked into earlier image layers.
 
-Nếu phát hiện credential trong log hoặc Git:
+If credentials are discovered in logs or Git:
 
-1. **Thu hồi/vô hiệu hóa token tại registry/identity provider** ngay khi được phép theo quy trình sự cố.
-2. Tạo credential mới, thay ở CI/vault và kiểm tra quyền tối thiểu.
-3. Đánh giá nơi token đã xuất hiện: Git history, CI logs, artifact, Docker image/layer, file backup.
-4. Rà soát audit/access logs, image tags/digests và khả năng bị push artifact trái phép.
-5. Làm sạch nơi lộ theo chính sách, nhưng **đừng coi việc xóa file khỏi commit mới là đủ** khi token đã bị công khai.
+1. **Revoke/disable the token at the registry/identity provider** immediately as permitted by incident response procedures.
+2. Create a new credential, replace it in CI/vault, and verify least privilege.
+3. Assess everywhere the token appeared: Git history, CI logs, artifacts, Docker images/layers, backup files.
+4. Review audit/access logs, image tags/digests, and potential unauthorized artifact pushes.
+5. Clean up exposed locations per policy, but **do not treat deleting the file in a new commit as sufficient** once a token has been exposed.
 
-**Không in token hoặc credential store data để “chứng minh đã bị lộ”.** Sử dụng metadata, token ID/mô tả và sự kiện audit nếu hệ thống hỗ trợ.
+**Never print tokens or credential store contents to "prove exposure."** Use metadata, token ID/description, and audit events where supported.
 
-## 13. Chẩn đoán `unauthorized`, `denied` và lỗi helper
+## 13. Diagnosing `unauthorized`, `denied`, and helper errors
 
-Khi đăng nhập hoặc pull/push không thành công, tránh thử mọi mật khẩu/tokens nhiều lần theo cách thủ công. Kiểm tra có hệ thống:
+When login or pull/push fails, avoid manually retrying various passwords/tokens repeatedly. Check systematically:
 
-1. **Xác định endpoint:** host, port, có đang dùng Docker Hub hay registry khác, image reference có đúng không?
-2. **Xác định cách CLI chọn credential:** `DOCKER_CONFIG`, `--config`, `credsStore`, `credHelpers`, helper trên `PATH`.
-3. **Xác định danh tính và token:** còn hiệu lực, đúng username, đúng loại token, có bị thu hồi/expired?
-4. **Xác định quyền:** repository có tồn tại, token có `pull`/`push` đúng scope không?
-5. **Kiểm tra TLS/proxy/SSO:** có lỗi CA, proxy, hostname, chính sách tổ chức?
-6. **Kiểm tra môi trường build/deploy:** dùng cùng Docker context/profile/runner không, Buildx/Kubernetes có integration credential riêng không?
+1. **Identify the endpoint:** host, port, whether Docker Hub or another registry is targeted, and whether the image reference is accurate.
+2. **Identify how the CLI selects credentials:** `DOCKER_CONFIG`, `--config`, `credsStore`, `credHelpers`, helpers on `PATH`.
+3. **Verify identity and token:** active status, exact username, right token type, whether revoked/expired.
+4. **Verify permissions:** does the repository exist, and does the token have the right `pull`/`push` scope?
+5. **Check TLS/proxy/SSO:** any CA, proxy, hostname, or organization policy errors?
+6. **Check build/deploy environment:** using the right Docker context/profile/runner? Do Buildx/Kubernetes have separate credential integrations?
 
-| Thông báo/triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Message/symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| `unauthorized: incorrect username or password` | Username/token sai, token hết hạn hoặc loại token không phù hợp | Xác minh danh tính và tạo token mới khi cần; không log secret |
-| `denied: requested access to the resource is denied` | Đã xác thực nhưng thiếu quyền repository hoặc tên repo sai | Kiểm tra namespace, owner, permission/scopes và chính sách |
-| Login được nhưng push bị `denied` | Credential chỉ có quyền đọc | Cấp quyền ghi đúng repository cho job được phép push |
-| `error getting credentials` | Credential helper thiếu, lỗi hoặc kho bí mật chưa hoạt động | Kiểm tra `credsStore`/`credHelpers`, helper trên `PATH` và cấu hình keychain |
-| `exec: "docker-credential-xxx": executable file not found` | Cấu hình suffix helper có nhưng binary chưa cài hoặc không nằm trên `PATH` | Cài/configure helper phù hợp; không sửa bừa file có secret |
-| `x509: certificate signed by unknown authority` | CA của registry/proxy không được tin cậy | Cài chain/CA hợp lệ cho client/daemon theo hướng dẫn |
-| `server gave HTTP response to HTTPS client` | Registry/TLS hoặc proxy endpoint không khớp | Sửa cấu hình TLS/endpoint; không vội bật insecure |
-| `no basic auth credentials` | Client/builder không lấy được credential cần thiết | Kiểm tra profile CLI, helper và credential forwarding |
-| Anonymous pull thành công nhưng private pull lỗi | Public repo không cần xác thực | Thử private repo test có quyền và kiểm tra scope |
-| Logout thành công nhưng token vẫn dùng được ở nơi khác | Logout chỉ xóa bản sao credential cục bộ | Revoke token từ phía nhà cung cấp nếu cần ngăn truy cập |
-| CI local chạy được nhưng runner lỗi | Secret chưa inject, sai registry, helper không có, profile khác | Xem cấu hình CI/runner và metadata, không in token |
-| Docker Hub login yêu cầu browser trên CI | Device-code flow không phù hợp automation | Dùng token/short-lived identity phù hợp và `--password-stdin` |
+| `unauthorized: incorrect username or password` | Wrong username/token, expired token, or incompatible token type | Verify identity and generate a new token if needed; never log secrets |
+| `denied: requested access to the resource is denied` | Authenticated, but lacking repository permission or wrong repo name | Check namespace, owner, permissions/scopes, and policies |
+| Login succeeds, push gets `denied` | Credential only has read permission | Grant write permission to the exact repo only for authorized push jobs |
+| `error getting credentials` | Credential helper missing, failing, or secret store inactive | Check `credsStore`/`credHelpers`, helper on `PATH`, and keychain setup |
+| `exec: "docker-credential-xxx": executable file not found` | Helper suffix configured, but binary not installed or not on `PATH` | Install/configure the proper helper; do not blindly edit files containing secrets |
+| `x509: certificate signed by unknown authority` | Registry/proxy CA is untrusted | Install valid CA/chain for client/daemon per instructions |
+| `server gave HTTP response to HTTPS client` | Registry/TLS or proxy endpoint mismatch | Fix TLS/endpoint config; do not hastily enable insecure |
+| `no basic auth credentials` | Client/builder could not retrieve needed credentials | Check CLI profile, helper, and credential forwarding |
+| Anonymous pull succeeds, private pull fails | Public repo needs no auth | Test an authorized private repo and verify scope |
+| Logout succeeds, token still works elsewhere | Logout only removes the local credential copy | Revoke the token at the provider to block access |
+| Local CI succeeds, runner fails | Secret not injected, wrong registry, missing helper, different profile | Inspect CI/runner config and metadata without printing tokens |
+| Docker Hub login requests browser in CI | Device-code flow unsuitable for automation | Use appropriate token/short-lived identity and `--password-stdin` |
 
-### Kiểm tra cấu hình mà không in bí mật
+### Inspecting config without printing secrets
 
-Có thể xác định thư mục config CLI đang dùng bằng cách kiểm tra biến môi trường/`--config` trong môi trường thích hợp. Khi cần kiểm tra file, **chỉ xem tên khóa cấu hình** trong một môi trường đáng tin cậy; không dùng `cat ~/.docker/config.json` rồi dán nguyên output vào ticket.
+You can check which CLI config directory is active by inspecting environment variables/`--config` in an appropriate environment. When checking the file, **only view configuration key names** in a trusted environment; never run `cat ~/.docker/config.json` and paste the full output into a ticket.
 
-Nếu có `jq` và có quyền truy cập file config:
+If `jq` is available and you have permission to inspect the config file:
 
 ```bash
-# Chỉ hiển thị các tên khóa cấp cao, không in giá trị auth/token:
+# Display only top-level key names, without printing auth/token values:
 jq -r 'keys[]' "$HOME/.docker/config.json"
 ```
 
-Đây là ví dụ chỉ cho CLI dùng file mặc định trên Linux/macOS; nếu `DOCKER_CONFIG` được thay đổi, cần chọn đúng file. Nếu không có `jq`, dùng trình đọc JSON phù hợp với quy định bảo mật của môi trường.
+This example is for the default CLI file on Linux/macOS; if `DOCKER_CONFIG` is overridden, target the right file. If `jq` is absent, use a JSON reader compliant with your environment's security rules.
 
-**Không dùng các lệnh credential helper `get` để in secret phục vụ debugging**. Sự tồn tại và khả năng gọi helper nên được kiểm tra bằng cấu hình/đường dẫn executable/telemetry phù hợp, không lấy secret ra ngoài kho bí mật.
+**Never run credential helper `get` commands to print secrets for debugging.** Helper presence and executability should be verified via configuration, executable path, or appropriate telemetry without extracting secrets out of the vault.
 
-## 14. Câu hỏi và tình huống tự kiểm tra
+## 14. Self-check questions and scenarios
 
-**Câu 1.** Tại sao `docker login` nhận tên registry mà không nhận toàn bộ `registry.example.com/team/api:1.0`?
+**Q1.** Why does `docker login` take a registry name rather than the full `registry.example.com/team/api:1.0`?
 
-**Câu 2.** Đăng nhập Docker Hub bằng `docker login` và `docker login -u alice` có thể khác nhau như thế nào?
+**Q2.** How can logging in to Docker Hub with `docker login` vs `docker login -u alice` differ?
 
-**Câu 3.** Vì sao lệnh `docker login -u alice -p MY_SECRET` là một cách làm rủi ro?
+**Q3.** Why is `docker login -u alice -p MY_SECRET` a risky practice?
 
-**Câu 4.** `--password-stdin` giải quyết nguy cơ nào? Nó có bảo vệ secret khỏi mọi loại rò rỉ không?
+**Q4.** What risk does `--password-stdin` address? Does it protect the secret against all forms of leakage?
 
-**Câu 5.** Nếu `auths` có trường `auth` được Base64-encoded, có thể coi đó là dữ liệu được mã hóa bảo mật không?
+**Q5.** If `auths` contains a Base64-encoded `auth` field, can that be considered securely encrypted data?
 
-**Câu 6.** `credsStore` và `credHelpers` khác nhau ra sao? Khi cùng tồn tại, helper nào được chọn cho registry có mục `credHelpers` riêng?
+**Q6.** How do `credsStore` and `credHelpers` differ? When both exist, which helper is chosen for a registry with a specific `credHelpers` entry?
 
-**Câu 7.** Một job đã `docker login` thành công nhưng `docker push` bị `denied`. Hãy chỉ ra ít nhất ba điều cần kiểm tra.
+**Q7.** A job succeeded at `docker login`, yet `docker push` gets `denied`. Identify at least three things to inspect.
 
-**Câu 8.** `docker logout` có làm token đã lộ trong Git history hết hiệu lực không? Phải làm gì?
+**Q8.** Does `docker logout` invalidate a token leaked in Git history? What must be done?
 
-**Câu 9.** CI có secret riêng cho registry. Vì sao không nên ghi token vào `ARG` của Dockerfile để build nhanh?
+**Q9.** CI has a dedicated registry secret. Why should you not put the token into a Dockerfile `ARG` for quick builds?
 
-**Câu 10.** Dockerfile dùng image private trong `FROM`. Token cần được cấp cho bên nào? Nó khác token mà `RUN npm ci` có thể cần thế nào?
+**Q10.** A Dockerfile uses a private image in `FROM`. To whom must the image registry token be supplied? How does it differ from a token that `RUN npm ci` might need?
 
-**Câu 11.** Vì sao `docker pull alpine:3.23` thành công không đủ chứng minh bạn có quyền với private repository?
+**Q11.** Why does a successful `docker pull alpine:3.23` fail to prove you have access to private repositories?
 
-**Câu 12.** Một registry nội bộ dùng chứng chỉ do CA doanh nghiệp cấp. Docker báo `x509: certificate signed by unknown authority`. Hướng xử lý hợp lý là gì?
+**Q12.** An internal registry uses a certificate issued by a corporate CA. Docker reports `x509: certificate signed by unknown authority`. What is the reasonable fix?
 
-**Câu 13.** Vì sao dùng `DOCKER_CONFIG` riêng cho một CI job vẫn chưa chắc cô lập hoàn toàn secret nếu helper mặc định dùng chung OS keychain?
+**Q13.** Why might isolating `DOCKER_CONFIG` for a CI job still fail to completely isolate secrets if the default helper uses a shared OS keychain?
 
-**Câu 14.** Hãy nêu cấu hình danh tính thích hợp cho ba trường hợp: laptop developer, CI push image và production chỉ pull image.
+**Q14.** State an appropriate identity setup for three cases: developer laptop, CI pushing images, and production pulling images only.
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. Login xác thực tới **registry endpoint**; repository/tag được dùng khi pull/push và phân quyền repository.
-2. Không có `-u`, Docker Hub thường dùng **device-code/browser flow**; có `-u` thì CLI dùng username và hỏi secret/token.
-3. Secret là đối số lệnh nên có thể lộ qua shell history, process listing hoặc log.
-4. Giúp truyền secret qua stdin thay cho command-line argument; vẫn cần bảo vệ biến, secret manager, runtime và logs.
-5. **Không.** Base64 có thể giải mã dễ dàng; dùng credential store/helper và kiểm soát quyền file.
-6. `credsStore` là helper mặc định; `credHelpers` chỉ định helper theo registry và **được ưu tiên** cho registry đó.
-7. Tên repository/namespace, quyền `push` của token, trạng thái token, hostname/cổng registry, user/CI profile thực sự đang dùng.
-8. Không. Phải **revoke/vô hiệu hóa token tại nhà cung cấp**, cấp mới, rà soát log và xử lý nơi lộ.
-9. Build args hoặc layer/history có thể làm lộ secret; dùng registry auth riêng cho pull/push và BuildKit secret mount cho package private trong `RUN`.
-10. Credential để truy cập **registry image** cần có sẵn ở client/builder khi resolve/pull `FROM`. Token npm trong `RUN` là **bí mật của package registry**, nên cấp bằng BuildKit `type=secret`/`ssh` phù hợp.
-11. Vì public image có thể được pull **ẩn danh**; cần kiểm tra private repo được phép hoặc xem policy/authorization thực tế.
-12. Cài/trust CA đúng cho Docker daemon/client và xác minh hostname/chain TLS; không tùy tiện tắt bảo vệ HTTPS.
-13. Config tạm cô lập file CLI, nhưng credential helper dùng **kho hệ điều hành chung** có thể chia sẻ entry giữa nhiều profile; cần kiểm tra helper và runner isolation.
-14. Laptop: browser login/PAT + keychain. CI push: credential tổ chức/workload có quyền push tối thiểu hoặc OIDC. Production pull: identity chỉ đọc đúng repository, rotate được.
+1. Login authenticates to the **registry endpoint**; repository/tag are used during pull/push and repository authorization.
+2. Without `-u`, Docker Hub commonly uses the **device-code/browser flow**; with `-u`, the CLI uses the username and prompts for a secret/token.
+3. The secret is a command-line argument and can leak via shell history, process listings, or logs.
+4. It passes the secret via stdin instead of a command-line argument; you still need to protect variables, secret managers, runtime, and logs.
+5. **No.** Base64 is trivially decoded; use a credential store/helper and restrict file permissions.
+6. `credsStore` is the default helper; `credHelpers` specifies per-registry helpers and **takes precedence** for those registries.
+7. Repository/namespace name, token `push` permission, token status, registry hostname/port, and which user/CI profile is actually active.
+8. No. You must **revoke/disable the token at the provider**, issue a new one, audit logs, and remediate the leak.
+9. Build args or layers/history can leak secrets; use separate registry auth for pull/push and BuildKit secret mounts for private packages in `RUN`.
+10. Credentials for accessing the **registry image** must be available to the client/builder when resolving/pulling `FROM`. An npm token in `RUN` is a **package registry secret**, so pass it via BuildKit `type=secret`/`ssh` as appropriate.
+11. Because public images can be pulled **anonymously**; verify against an authorized private repo or inspect effective policies/authorization.
+12. Install/trust the CA properly for the Docker daemon/client and verify hostname/TLS chain; do not casually disable HTTPS protection.
+13. Temporary config isolates CLI files, but a credential helper using a **shared OS store** can share entries across profiles; verify helper and runner isolation.
+14. Laptop: browser login/PAT + keychain. CI push: org/workload credential with minimal push permissions or OIDC. Production pull: read-only identity scoped to exact repositories, rotatable.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Docker CLI — docker login](https://docs.docker.com/reference/cli/docker/login/): device-code flow, `--username`, `--password-stdin`, credential stores và helpers.
-- [Docker CLI — docker logout](https://docs.docker.com/reference/cli/docker/logout/): đăng xuất khỏi registry.
-- [Docker CLI configuration](https://docs.docker.com/reference/cli/docker/): `config.json`, `DOCKER_CONFIG`, `credsStore` và `credHelpers`.
-- [Docker Hub — Access tokens](https://docs.docker.com/security/access-tokens/): PAT, OAT, OIDC và cách chọn loại token theo workload.
-- [Docker Hub — Personal access tokens](https://docs.docker.com/security/access-tokens/personal-access-tokens/): tạo, thay đổi, vô hiệu hóa và thu hồi PAT.
-- [Docker Hub — Organization access tokens](https://docs.docker.com/security/access-tokens/organization-access-tokens/): nguyên tắc cấp quyền và vòng đời OAT.
-- [Docker Registry authentication](https://docs.docker.com/reference/api/registry/auth/): cơ chế `401`, `WWW-Authenticate`, Bearer token và scopes.
-- [Docker Build — Secrets](https://docs.docker.com/build/building/secrets/): cách cấp bí mật vào lệnh build mà không nhúng chúng vào image.
-- [Docker Engine — Verify repository client certificate](https://docs.docker.com/engine/security/certificates/): cơ chế trust CA và certificates cho private registry.
+- [Docker CLI — docker login](https://docs.docker.com/reference/cli/docker/login/): device-code flow, `--username`, `--password-stdin`, credential stores, and helpers.
+- [Docker CLI — docker logout](https://docs.docker.com/reference/cli/docker/logout/): logging out of a registry.
+- [Docker CLI configuration](https://docs.docker.com/reference/cli/docker/): `config.json`, `DOCKER_CONFIG`, `credsStore`, and `credHelpers`.
+- [Docker Hub — Access tokens](https://docs.docker.com/security/access-tokens/): PAT, OAT, OIDC, and choosing token types per workload.
+- [Docker Hub — Personal access tokens](https://docs.docker.com/security/access-tokens/personal-access-tokens/): creating, modifying, disabling, and revoking PATs.
+- [Docker Hub — Organization access tokens](https://docs.docker.com/security/access-tokens/organization-access-tokens/): permission principles and OAT lifecycle.
+- [Docker Registry authentication](https://docs.docker.com/reference/api/registry/auth/): `401`, `WWW-Authenticate`, Bearer tokens, and scopes.
+- [Docker Build — Secrets](https://docs.docker.com/build/building/secrets/): supplying secrets to build commands without embedding them in images.
+- [Docker Engine — Verify repository client certificate](https://docs.docker.com/engine/security/certificates/): CA trust and certificate mechanisms for private registries.
 
-**Điểm cần ghi nhớ:** `docker login` tạo khả năng xác thực registry, **không tự cấp quyền repository**. Khi thao tác tương tác, ưu tiên browser flow/PAT và credential helper; trong automation, dùng token có scope tối thiểu hoặc identity ngắn hạn và truyền secret qua `--password-stdin`. `docker logout` chỉ gỡ credential **ở phía client**; khi bị lộ phải **thu hồi token tại nhà cung cấp**, đánh giá truy cập và xoay vòng thông tin xác thực.
+**Key takeaway:** `docker login` establishes registry authentication; **it does not grant repository authorization**. When working interactively, prefer browser flow/PATs and credential helpers; in automation, use minimally scoped tokens or short-lived identities and pass secrets via `--password-stdin`. `docker logout` only clears credentials **on the client side**; upon exposure, **revoke the token at the provider**, audit access, and rotate credentials.

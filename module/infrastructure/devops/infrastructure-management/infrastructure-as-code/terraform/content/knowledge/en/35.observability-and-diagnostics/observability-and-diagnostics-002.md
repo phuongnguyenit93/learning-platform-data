@@ -1,70 +1,70 @@
-# Chẩn đoán lỗi init, tải provider và tải module
+# Diagnosing Init, Provider Download, and Module Download Errors
 
-## 1. Vai trò của terraform init
+## 1. The role of terraform init
 
-`terraform init` chuẩn bị một working directory để Terraform có thể validate, plan và apply cấu hình. Trong quá trình khởi tạo, Terraform đọc cấu hình root module, xử lý backend, tìm và cài provider cần thiết, tải các child module và chuẩn bị metadata cục bộ.
+`terraform init` prepares a working directory so Terraform can validate, plan, and apply configurations. During initialization, Terraform reads the root module configuration, processes the backend, locates and installs required providers, downloads child modules, and prepares local metadata.
 
-Lệnh này thường được chạy khi bắt đầu làm việc trong repository, sau khi thay đổi backend/provider/module requirements hoặc khi chuyển sang một máy/runner mới. Lỗi `init` có thể xuất phát từ nhiều lớp khác nhau: cấu hình HCL, backend, registry, Git, xác thực, DNS, proxy, TLS, version constraint, checksum hoặc platform package.
+This command is typically run when starting work in a repository, after changing backend/provider/module requirements, or when switching to a new machine/runner. `init` errors can originate from different layers: HCL configuration, backend, registry, Git, authentication, DNS, proxy, TLS, version constraints, checksums, or platform packages.
 
-Điều quan trọng là phân loại lỗi theo thành phần đang được khởi tạo. Lỗi backend không đồng nghĩa provider bị lỗi; lỗi tải module từ Git không đồng nghĩa Private Registry không hoạt động. Khi tách đúng lớp, ta có thể xác định nguồn lỗi mà không thay đổi version hoặc state ngoài ý muốn.
+It is important to classify the error by the component being initialized. A backend error does not mean a provider is broken; a failure to download a module from Git does not mean the Private Registry is down. Separating the right layer lets us pinpoint the error source without inadvertently changing versions or state.
 
-## 2. Những công việc chính trong terraform init
+## 2. Main tasks in terraform init
 
-| Công việc | Terraform chuẩn bị | Dấu hiệu lỗi thường gặp |
+| Task | What Terraform prepares | Common error signs |
 | --- | --- | --- |
-| Đọc cấu hình | Đọc root module và các yêu cầu Terraform/provider/module | HCL sai cú pháp, source address sai |
-| Backend initialization | Kết nối backend, đọc cấu hình và chuẩn bị state access | Authentication, permission, endpoint hoặc migration error |
-| Provider installation | Chọn phiên bản provider, xác minh checksum và cài package | Version constraint conflict, checksum mismatch, thiếu platform binary |
-| Module installation | Tải child module từ registry, Git hoặc nguồn hỗ trợ | Module version không tồn tại, Git clone/authentication failure |
-| Working directory metadata | Ghi metadata vào `.terraform` và cập nhật lock file khi cần | Quyền ghi file, cache hỏng hoặc cấu hình CLI không hợp lệ |
+| Read configuration | Reads root module and Terraform/provider/module requirements | HCL syntax error, invalid source address |
+| Backend initialization | Connects to backend, reads config, and prepares state access | Authentication, permission, endpoint, or migration error |
+| Provider installation | Selects provider versions, verifies checksums, and installs packages | Version constraint conflict, checksum mismatch, missing platform binary |
+| Module installation | Downloads child modules from registry, Git, or supported sources | Module version does not exist, Git clone/authentication failure |
+| Working directory metadata | Writes metadata to `.terraform` and updates lock file when needed | File write permission, corrupt cache, or invalid CLI configuration |
 
-`terraform init` không triển khai resource. Nó chuẩn bị dependencies và backend để các lệnh tiếp theo có thể làm việc. Dù vậy, init có thể truy cập hệ thống từ xa và ghi metadata hoặc lock file; vì thế CI runner cần network access và credentials phù hợp.
+`terraform init` does not deploy resources. It prepares dependencies and the backend so subsequent commands can work. Even so, `init` can access remote systems and write metadata or the lock file; therefore, CI runners need appropriate network access and credentials.
 
-## 3. Quy trình phân loại lỗi trước khi sửa
+## 3. Error classification workflow before fixing
 
-Khi `terraform init` thất bại, đọc toàn bộ thông báo và tìm thành phần mà Terraform đang xử lý. Một quy trình ban đầu:
+When `terraform init` fails, read the full message and find the component Terraform was processing. An initial workflow:
 
-1. Xác nhận đang ở đúng root module và đúng working directory.
-2. Ghi lại phiên bản Terraform bằng `terraform version`.
-3. Xác định lỗi xảy ra ở backend, provider, module hay kết nối mạng.
-4. Đọc `required_providers`, module `source`, version constraint và `.terraform.lock.hcl` liên quan.
-5. Kiểm tra registry/Git hostname, DNS, proxy, TLS và credential tương ứng.
-6. Chỉ dùng tùy chọn `init` phù hợp với nguyên nhân đã xác định.
-7. Chạy lại init và kiểm tra diff của lock file cùng các thay đổi metadata.
+1. Confirm you are in the right root module and working directory.
+2. Record the Terraform version using `terraform version`.
+3. Determine whether the error occurred in the backend, provider, module, or network connection.
+4. Read `required_providers`, module `source`, version constraints, and the relevant `.terraform.lock.hcl`.
+5. Check the corresponding registry/Git hostname, DNS, proxy, TLS, and credentials.
+6. Only use `init` options that match the identified cause.
+7. Re-run `init` and inspect the lock file diff and metadata changes.
 
-Không chạy `terraform init -upgrade` như phản xạ đầu tiên. Lệnh này có thể chọn provider hoặc module version mới hơn trong phạm vi constraint, làm thay đổi dependency selection và khiến lỗi ban đầu khó tái hiện.
+Do not run `terraform init -upgrade` as a first reflex. This command can select newer provider or module versions within the constraint range, altering dependency selection and making the original error harder to reproduce.
 
-## 4. Sơ đồ luồng chẩn đoán
+## 4. Diagnostic flowchart
 
 ```mermaid
 flowchart TD
-  A[terraform init thất bại] --> B{Thông báo chỉ rõ thành phần?}
-  B -->|Backend| C[Kiểm tra backend config, token và quyền state]
-  B -->|Provider| D[Kiểm tra source, version, lock file và package]
-  B -->|Module| E[Kiểm tra source address, version/ref và Git/Registry auth]
-  B -->|Network/TLS| F[Kiểm tra DNS, proxy, firewall và CA]
-  B -->|Không rõ| G[Kiểm tra Terraform version, log và working directory]
-  C --> H[Khắc phục đúng lớp và chạy lại init]
+  A[terraform init fails] --> B{Does message specify component?}
+  B -->|Backend| C[Check backend config, token, and state permissions]
+  B -->|Provider| D[Check source, version, lock file, and package]
+  B -->|Module| E[Check source address, version/ref, and Git/Registry auth]
+  B -->|Network/TLS| F[Check DNS, proxy, firewall, and CA]
+  B -->|Unclear| G[Check Terraform version, logs, and working directory]
+  C --> H[Fix the right layer and re-run init]
   D --> H
   E --> H
   F --> H
   G --> H
-  H --> I[Review lock file và dependency metadata]
-  I --> J[Tiếp tục validate/plan khi init thành công]
+  H --> I[Review lock file and dependency metadata]
+  I --> J[Continue to validate/plan once init succeeds]
 ```
 
-Nếu lỗi xuất hiện sau khi đổi Terraform version, provider version hoặc backend, so sánh thay đổi gần nhất với trạng thái trước đó. Đừng xóa state hoặc đổi backend chỉ để làm thông báo lỗi biến mất.
+If the error appeared after changing the Terraform version, provider version, or backend, compare the most recent change against the previous state. Do not delete state or switch backends just to make the error message disappear.
 
-## 5. Xác nhận Terraform version và working directory
+## 5. Confirming Terraform version and working directory
 
-Terraform CLI version có thể khác giữa máy phát triển và CI runner. Một cấu hình hợp lệ với phiên bản mới có thể không được hiểu bởi binary cũ.
+The Terraform CLI version can differ between a developer workstation and a CI runner. A configuration valid in a newer version might not be understood by an older binary.
 
 ```bash
 terraform version
 terraform -help
 ```
 
-Kiểm tra `required_version` trong block `terraform`:
+Check `required_version` in the `terraform` block:
 
 ```hcl
 terraform {
@@ -72,30 +72,30 @@ terraform {
 }
 ```
 
-Constraint trên chỉ là ví dụ. Dự án cần đặt minimum version theo tính năng HCL, testing hoặc provider mà dự án thực sự dùng. Nếu CLI không đáp ứng constraint, Terraform thường báo lỗi trước khi hoàn tất init.
+The constraint above is only an example. A project should set the minimum version based on the HCL features, testing, or providers it actually uses. If the CLI does not satisfy the constraint, Terraform usually reports an error before completing `init`.
 
-Trong CI, ghim Terraform CLI version bằng công cụ quản lý toolchain hoặc image đã kiểm soát. Ghi lại version trong log job để có thể so sánh với máy phát triển.
+In CI, pin the Terraform CLI version using a toolchain manager or controlled image. Record the version in job logs so it can be compared with developer machines.
 
-## 6. Đọc lỗi theo giai đoạn
+## 6. Reading errors by phase
 
-Thông báo lỗi thường cho biết Terraform đang tìm backend, provider hay module. Một số cụm từ gợi ý:
+Error messages usually indicate whether Terraform was looking for a backend, provider, or module. Some indicative phrases:
 
-| Cụm từ trong lỗi | Hướng điều tra |
+| Phrase in error | Investigation direction |
 | --- | --- |
-| `Error configuring the backend` | Backend type, endpoint, credentials, quyền và cấu hình migration |
+| `Error configuring the backend` | Backend type, endpoint, credentials, permissions, and migration config |
 | `Failed to query available provider packages` | Provider source address, registry reachability, DNS/TLS/auth |
-| `No available releases match the given constraints` | Các version constraint xung đột hoặc version không tồn tại |
-| `Failed to install provider` | Package URL, checksum, quyền ghi cache và platform binary |
-| `Could not retrieve the list of available versions` | Registry API, proxy, token hoặc giới hạn truy cập |
-| `Failed to download module` | Module source, version, registry token hoặc Git authentication |
-| `Permission denied (publickey)` | SSH key/agent và quyền repository Git |
-| `x509: certificate signed by unknown authority` | CA trust, TLS inspection hoặc certificate chain |
+| `No available releases match the given constraints` | Conflicting version constraints or non-existent version |
+| `Failed to install provider` | Package URL, checksum, cache write permissions, and platform binary |
+| `Could not retrieve the list of available versions` | Registry API, proxy, token, or access restrictions |
+| `Failed to download module` | Module source, version, registry token, or Git authentication |
+| `Permission denied (publickey)` | SSH key/agent and Git repository permissions |
+| `x509: certificate signed by unknown authority` | CA trust, TLS inspection, or certificate chain |
 
-Một lỗi có thể có nhiều nguyên nhân. Ví dụ `Failed to query available provider packages` có thể do sai source address, registry không truy cập được hoặc token không đủ quyền. Hãy kiểm tra thông tin cụ thể trước khi thay cấu hình.
+A single error can have multiple causes. For example, `Failed to query available provider packages` could be due to an incorrect source address, an unreachable registry, or a token with insufficient permissions. Inspect the specific details before changing configuration.
 
-## 7. Kiểm tra provider requirements
+## 7. Checking provider requirements
 
-Provider được khai báo trong `required_providers`, bao gồm local name, source address và version constraint:
+Providers are declared in `required_providers`, including local name, source address, and version constraint:
 
 ```hcl
 terraform {
@@ -113,13 +113,13 @@ terraform {
 }
 ```
 
-Source address xác định nơi Terraform tìm provider. Với public registry, địa chỉ thường có dạng `registry.terraform.io/<namespace>/<type>`; với private registry, hostname là hostname registry của tổ chức.
+The source address determines where Terraform looks for the provider. For the public registry, the address typically has the form `registry.terraform.io/<namespace>/<type>`; for a private registry, the hostname is the organization's registry hostname.
 
-Local name như `internalcloud` là tên dùng trong HCL. Nó không thay thế source address. Nếu module con khai báo cùng provider nhưng dùng source address khác, Terraform có thể coi đó là hai provider khác nhau và phát sinh xung đột.
+A local name such as `internalcloud` is the name used in HCL. It does not replace the source address. If a child module declares the same provider using a different source address, Terraform may treat them as two different providers and cause a conflict.
 
-## 8. Chẩn đoán version constraint conflict
+## 8. Diagnosing version constraint conflicts
 
-Terraform phải tìm một phiên bản provider thỏa mãn tất cả constraint của root module và các module con. Ví dụ:
+Terraform must find a provider version that satisfies all constraints from the root module and child modules. For example:
 
 ```hcl
 # Root module
@@ -133,57 +133,57 @@ terraform {
 }
 ```
 
-Nếu một child module yêu cầu `internalcloud` `< 2.0.0`, không có version nào thỏa mãn đồng thời cả hai yêu cầu. Terraform sẽ báo không tìm được release phù hợp.
+If a child module requires `internalcloud` `< 2.0.0`, no version satisfies both requirements simultaneously. Terraform will report that no matching release was found.
 
-Lệnh sau giúp xem provider requirements trong cấu hình:
+The following command helps inspect provider requirements in the configuration:
 
 ```bash
 terraform providers
 ```
 
-Khi phát hiện conflict:
+When a conflict is detected:
 
-- Xác định module nào đặt constraint quá hẹp hoặc đã lỗi thời.
-- Đối chiếu source address trong root và child modules.
-- Kiểm tra release provider có thực sự tồn tại trong registry không.
-- Chọn constraint tương thích sau khi kiểm thử, không xóa constraint để ép init qua.
-- Review lại provider schema và breaking changes nếu cần nâng major version.
+- Identify which module sets an overly narrow or outdated constraint.
+- Compare source addresses across root and child modules.
+- Check whether the provider release actually exists in the registry.
+- Choose compatible constraints after testing; do not remove constraints just to force `init` through.
+- Review provider schemas and breaking changes if a major version upgrade is needed.
 
-## 9. Vai trò của .terraform.lock.hcl
+## 9. Role of .terraform.lock.hcl
 
-`.terraform.lock.hcl` ghi nhận provider version đã được chọn và checksum package để các lần init sau có thể xác minh cùng dependency. File này thường nên được commit cùng root module.
+`.terraform.lock.hcl` records the selected provider versions and package checksums so subsequent `init` runs can verify the same dependencies. This file should usually be committed alongside the root module.
 
-Lock file giúp:
+The lock file helps:
 
-- Giữ provider version ổn định giữa developer và CI.
-- Xác minh package bằng checksum đã ghi nhận.
-- Làm rõ thay đổi provider version trong code review.
-- Hỗ trợ chuẩn bị checksum cho nhiều platform.
+- Keep provider versions consistent between developers and CI.
+- Verify packages against recorded checksums.
+- Make provider version changes explicit in code reviews.
+- Support pre-populating checksums for multiple platforms.
 
-Lock file không khóa phiên bản Terraform CLI và không phải cơ chế khóa version module registry. Module version được kiểm soát bằng `version` trong module block; Git module thường dùng `ref` trong source URL.
+The lock file does not lock the Terraform CLI version and is not a mechanism for locking registry module versions. Module versions are controlled via `version` in the module block; Git modules typically use `ref` in the source URL.
 
-Không chỉnh sửa checksum bằng tay để vượt qua lỗi. Nếu lock file thiếu checksum cho platform, dùng lệnh quản lý provider lock file để bổ sung checksum từ nguồn tin cậy.
+Do not edit checksums manually to bypass errors. If the lock file lacks a checksum for a platform, use the provider lock management command to add checksums from a trusted source.
 
-## 10. Khi nào dùng terraform init -upgrade?
+## 10. When to use terraform init -upgrade?
 
-`terraform init -upgrade` yêu cầu Terraform tìm các provider/module version mới nhất vẫn thỏa mãn constraints hiện tại và cập nhật dependency selection tương ứng. Đây là thao tác nâng cấp có chủ đích, không phải bước sửa mọi lỗi init.
+`terraform init -upgrade` instructs Terraform to find the newest provider/module versions that still satisfy current constraints and update dependency selection accordingly. This is an intentional upgrade operation, not a fix-all step for `init` errors.
 
 ```bash
 terraform init -upgrade
 ```
 
-Chỉ dùng khi:
+Only use it when:
 
-- Có kế hoạch nâng provider/module.
-- Đã review constraint và release notes.
-- Có test hoặc môi trường sandbox để kiểm tra tương thích.
-- Chấp nhận thay đổi `.terraform.lock.hcl` hoặc module selection metadata.
+- There is a plan to upgrade providers/modules.
+- Constraints and release notes have been reviewed.
+- Tests or a sandbox environment are available to verify compatibility.
+- Changes to `.terraform.lock.hcl` or module selection metadata are acceptable.
 
-Sau khi chạy, review diff lock file, module versions và plan. Không commit thay đổi dependency chỉ vì init đã thành công; cần xác nhận version mới là lựa chọn mong muốn.
+After running, review the lock file diff, module versions, and plan. Do not commit dependency changes simply because `init` succeeded; verify that the new version is the intended choice.
 
-## 11. Khóa provider cho nhiều platform
+## 11. Locking providers for multiple platforms
 
-Một lock file được tạo trên Linux có thể chưa chứa checksum cần thiết cho macOS hoặc Windows. Khi nhiều nền tảng cùng dùng một repository, có thể bổ sung checksum cho các platform mục tiêu:
+A lock file generated on Linux may not yet contain the checksums needed for macOS or Windows. When multiple platforms share a repository, checksums for target platforms can be added:
 
 ```bash
 terraform providers lock \
@@ -193,29 +193,29 @@ terraform providers lock \
   -platform=windows_amd64
 ```
 
-Lệnh cần truy cập nguồn provider đáng tin cậy hoặc mirror đã cấu hình. Chọn đúng OS/architecture mà developer workstation và CI runner sử dụng.
+The command requires access to a trusted provider source or configured mirror. Select the exact OS/architecture used by developer workstations and CI runners.
 
-Checksum là cơ chế xác minh tính toàn vẹn package, không phải chứng minh mọi provider đều an toàn. Với provider nội bộ, cần kiểm soát nguồn build, quyền publish, chữ ký/provenance và quy trình phê duyệt.
+Checksums verify package integrity, not that every provider is safe. For internal providers, control the build source, publishing permissions, signatures/provenance, and approval process.
 
-## 12. Chẩn đoán lỗi checksum mismatch
+## 12. Diagnosing checksum mismatch errors
 
-Checksum mismatch có thể xuất hiện khi package tải về không khớp checksum đã ghi trong lock file hoặc checksum do registry cung cấp.
+A checksum mismatch can appear when a downloaded package does not match the checksum recorded in the lock file or provided by the registry.
 
-Nguyên nhân có thể gồm:
+Possible causes include:
 
-- Package bị thay đổi hoặc tải không đầy đủ.
-- Proxy/cache trả về nội dung không đúng.
-- Lock file bị sửa ngoài quy trình.
-- Provider release hoặc mirror metadata không nhất quán.
-- Package cho platform chưa có checksum phù hợp.
+- The package was altered or incompletely downloaded.
+- A proxy/cache returned incorrect content.
+- The lock file was edited outside the proper process.
+- Provider release or mirror metadata is inconsistent.
+- The package for the platform does not have a matching checksum.
 
-Không xóa lock file hoặc cập nhật checksum để bỏ qua cảnh báo khi chưa xác định nguồn gốc. Kiểm tra registry, mirror, package URL và checksum từ nguồn phát hành tin cậy. Nếu nghi ngờ package bị thay thế, dừng cài đặt và chuyển sự cố cho owner provider/supply-chain.
+Do not delete the lock file or update checksums to ignore the warning before identifying the root cause. Check the registry, mirror, package URL, and checksum from the trusted publisher. If package tampering is suspected, halt installation and escalate the incident to the provider/supply-chain owner.
 
-## 13. Kiểm tra provider installation mirror
+## 13. Inspecting the provider installation mirror
 
-Terraform CLI có thể cài provider từ public/private registry, filesystem mirror hoặc network mirror. Quy tắc cài đặt nằm trong CLI configuration, không nằm trong module `terraform` block.
+Terraform CLI can install providers from a public/private registry, filesystem mirror, or network mirror. Installation rules live in the CLI configuration, not in the module's `terraform` block.
 
-Ví dụ filesystem mirror:
+Filesystem mirror example:
 
 ```hcl
 provider_installation {
@@ -230,13 +230,13 @@ provider_installation {
 }
 ```
 
-Trong ví dụ, provider thuộc pattern được lấy từ filesystem mirror và không được tải trực tiếp từ registry theo nhánh `direct`. Đường dẫn và pattern phải khớp layout mirror thực tế.
+In this example, providers matching the pattern are fetched from the filesystem mirror and are not downloaded directly from the registry via the `direct` branch. Paths and patterns must match the actual mirror layout.
 
-Nếu mirror thiếu package, Terraform có thể không tìm thấy provider dù registry gốc có release. Kiểm tra mirror có đúng namespace/type/version/platform và checksum hay không.
+If the mirror is missing a package, Terraform may fail to find the provider even if the origin registry has the release. Check whether the mirror has the right namespace/type/version/platform and checksums.
 
-## 14. Tạo hoặc cập nhật provider mirror
+## 14. Creating or updating a provider mirror
 
-Lệnh `terraform providers mirror` có thể tạo mirror directory cho provider mà cấu hình hiện tại yêu cầu:
+The `terraform providers mirror` command can create a mirror directory for the providers required by the current configuration:
 
 ```bash
 terraform providers mirror \
@@ -245,32 +245,32 @@ terraform providers mirror \
   ./provider-mirror
 ```
 
-Lệnh này cần được chạy trong working directory có provider requirements phù hợp và có quyền truy cập nguồn package. Thư mục mirror tạo ra cần được publish tới nơi phân phối nội bộ theo quy trình của tổ chức.
+This command must be run in a working directory with matching provider requirements and access to the package source. The generated mirror directory should be published to the internal distribution location according to organizational procedures.
 
-Không dùng mirror cũ mà không kiểm tra freshness. Khi nâng provider version hoặc thêm platform, cần cập nhật mirror và xác minh checksum trước khi các runner chuyển sang sử dụng.
+Do not use an outdated mirror without checking freshness. When upgrading provider versions or adding platforms, update the mirror and verify checksums before runners switch to using it.
 
-## 15. Chẩn đoán plugin cache
+## 15. Diagnosing plugin cache issues
 
-Terraform CLI có thể dùng plugin cache để tránh tải lặp provider package. Cấu hình cache nằm trong CLI configuration, ví dụ:
+Terraform CLI can use a plugin cache to avoid repeatedly downloading provider packages. Cache configuration resides in the CLI configuration, for example:
 
 ```hcl
 plugin_cache_dir = "$HOME/.terraform.d/plugin-cache"
 ```
 
-Trên Windows, đường dẫn cần phù hợp profile và quyền của tài khoản chạy Terraform. Cache chỉ là nơi lưu package đã tải; lock file và checksum vẫn là cơ chế kiểm soát dependency.
+On Windows, the path must match the profile and permissions of the account running Terraform. The cache is only storage for downloaded packages; the lock file and checksums remain the dependency control mechanism.
 
-Nếu nghi cache không đồng bộ:
+If cache desynchronization is suspected:
 
-- Xác định cache directory đang được CLI sử dụng.
-- Kiểm tra quyền đọc/ghi và dung lượng đĩa.
-- Xác minh package trong cache khớp version/checksum của lock file.
-- Chỉ làm sạch cache sau khi xác định đúng thư mục cache và hiểu ảnh hưởng tới các project dùng chung.
+- Identify the cache directory currently used by the CLI.
+- Check read/write permissions and disk space.
+- Verify the package in the cache matches the lock file version/checksum.
+- Only clean the cache after identifying the exact cache directory and understanding the impact on shared projects.
 
-Không xóa toàn bộ `.terraform` hoặc plugin cache theo thói quen. `.terraform` có metadata backend và module; cache có thể dùng chung giữa nhiều repository. Trước khi xóa bất kỳ thư mục nào, kiểm tra nó có chứa dữ liệu cục bộ cần giữ hay không.
+Do not delete the entire `.terraform` directory or plugin cache out of habit. `.terraform` contains backend and module metadata; the cache may be shared across multiple repositories. Before deleting any directory, check whether it contains local data that must be preserved.
 
-## 16. Chẩn đoán tải module từ Registry
+## 16. Diagnosing module downloads from a Registry
 
-Module từ registry thường có source address gồm hostname, organization/namespace, tên module và provider target:
+Registry modules typically have a source address containing hostname, organization/namespace, module name, and target provider:
 
 ```hcl
 module "network" {
@@ -279,33 +279,33 @@ module "network" {
 }
 ```
 
-Các nguyên nhân tải module thất bại:
+Causes of module download failures:
 
-- Sai hostname, organization, module name hoặc provider segment.
-- Version được yêu cầu chưa publish hoặc không thỏa constraint.
-- Token không có quyền đọc private module.
-- Registry không truy cập được qua DNS/proxy/TLS.
-- Module release bị deprecate hoặc bị gỡ theo chính sách registry.
+- Incorrect hostname, organization, module name, or provider segment.
+- Requested version is not published or does not satisfy the constraint.
+- Token lacks permission to read the private module.
+- Registry is unreachable via DNS/proxy/TLS.
+- Module release was deprecated or removed per registry policy.
 
-Kiểm tra source address và version trong module block. Nếu module private, xác minh token có quyền đọc đúng organization/registry. Quyền đọc module registry và quyền truy cập backend state có thể là hai phạm vi khác nhau.
+Verify the source address and version in the module block. If the module is private, verify the token has permission to read the right organization/registry. Registry read permissions and backend state access permissions may belong to two different scopes.
 
-## 17. Xác thực với HCP Terraform hoặc Terraform Enterprise
+## 17. Authenticating with HCP Terraform or Terraform Enterprise
 
-Terraform CLI cần credentials để truy cập private registry. Với phiên làm việc tương tác, `terraform login` có thể mở luồng xác thực và lưu token vào CLI credentials file.
+Terraform CLI requires credentials to access private registries. For interactive sessions, `terraform login` can start the authentication flow and store a token in the CLI credentials file.
 
-Trong CI, dùng token được cấp từ secret store hoặc biến môi trường theo hostname, ví dụ:
+In CI, use a token provisioned from a secret store or hostname-based environment variable, for example:
 
 ```text
 TF_TOKEN_app_terraform_io
 ```
 
-Đối với Terraform Enterprise, hostname trong tên biến phải phản ánh hostname instance theo quy tắc Terraform CLI. Token cần có quyền tối thiểu để đọc module/provider package cần thiết.
+For Terraform Enterprise, the hostname in the variable name must reflect the instance hostname following Terraform CLI rules. The token should have minimum permissions to read the required module/provider packages.
 
-Không đặt token trong HCL, `.tfvars`, URL source hoặc command line có thể bị ghi vào process list/log. CLI credentials file cũng là dữ liệu nhạy cảm và không được commit vào repository hoặc đưa vào artifact công khai.
+Do not place tokens in HCL, `.tfvars`, source URLs, or command lines that might be recorded in process lists/logs. The CLI credentials file is also sensitive data and must not be committed to repositories or included in public artifacts.
 
-## 18. Chẩn đoán tải module từ Git
+## 18. Diagnosing module downloads from Git
 
-Module có thể được tải từ Git bằng source address có tiền tố `git::`:
+Modules can be downloaded from Git using a source address prefixed with `git::`:
 
 ```hcl
 module "network" {
@@ -313,72 +313,72 @@ module "network" {
 }
 ```
 
-Trong ví dụ, `//network` chọn subdirectory trong repository và `ref=v2.4.1` chọn tag/branch/commit. Với module source dạng Git, không dùng thuộc tính `version` như registry module; version selection nằm trong query `ref`.
+In this example, `//network` selects a subdirectory in the repository and `ref=v2.4.1` selects a tag/branch/commit. With Git module sources, do not use the `version` attribute as with registry modules; version selection lives in the `ref` query parameter.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Git executable không có trong PATH.
-- URL hoặc subdirectory sai.
-- Ref không tồn tại.
-- Runner không có SSH key hoặc token cần thiết.
-- Repository private nhưng credential helper/SSH agent chưa được cấu hình.
-- Proxy hoặc firewall chặn Git HTTPS/SSH.
+- Git executable is not in `PATH`.
+- Incorrect URL or subdirectory.
+- `ref` does not exist.
+- Runner lacks the required SSH key or token.
+- Private repository without configured credential helper/SSH agent.
+- Proxy or firewall blocking Git HTTPS/SSH.
 
-Với CI, dùng deploy key hoặc token có quyền đọc repository, thời hạn và phạm vi phù hợp. Không nhúng token trực tiếp vào URL vì URL có thể xuất hiện trong log, process metadata hoặc cache.
+In CI, use a deploy key or token with repository read permissions, appropriate expiration, and scoped access. Do not embed tokens directly in the URL because URLs can appear in logs, process metadata, or caches.
 
-## 19. Kiểm tra Git authentication và ref
+## 19. Checking Git authentication and ref
 
-Đối với SSH source, kiểm tra SSH agent và host key verification. Đối với HTTPS, kiểm tra credential helper hoặc secret injection mà Git CLI sử dụng.
+For SSH sources, check the SSH agent and host key verification. For HTTPS, check the credential helper or secret injection used by the Git CLI.
 
-Ví dụ kiểm tra remote/ref trong môi trường đã có quyền:
+Example checking a remote/ref in an authorized environment:
 
 ```bash
 git ls-remote https://github.com/acme-platform/terraform-modules.git refs/tags/v2.4.1
 ```
 
-Lệnh chỉ đọc thông tin remote và giúp xác định ref có tồn tại hay không. Nếu repository private, cần xác thực theo cơ chế Git được tổ chức cho phép.
+This command only reads remote information and helps determine whether the ref exists. If the repository is private, authenticate via a Git mechanism approved by the organization.
 
-Không tắt host key verification hoặc TLS verification để khắc phục lỗi authentication. Cập nhật known_hosts/CA trust từ nguồn đáng tin cậy và kiểm tra identity đang được sử dụng.
+Do not disable host key verification or TLS verification to work around authentication errors. Update `known_hosts`/CA trust from a trusted source and verify the identity being used.
 
-## 20. Kiểm tra module cache và source metadata
+## 20. Checking module cache and source metadata
 
-Terraform lưu module đã tải trong thư mục `.terraform/modules`. File `.terraform/modules/modules.json` ghi metadata về module key, source, version và directory được cài đặt.
+Terraform stores downloaded modules in `.terraform/modules`. The `.terraform/modules/modules.json` file records metadata about module keys, sources, versions, and installed directories.
 
-Khi nghi module không đúng version/source:
+When suspecting an incorrect module version/source:
 
-- Đối chiếu source/version trong HCL.
-- Kiểm tra module metadata trong `.terraform/modules/modules.json`.
-- Xác nhận runner đang ở đúng working directory.
-- Chạy `terraform init` lại sau khi thay đổi module source/version.
-- Dùng `terraform init -upgrade` chỉ khi muốn cập nhật module theo constraint hiện tại.
+- Compare `source`/`version` in HCL.
+- Inspect module metadata in `.terraform/modules/modules.json`.
+- Confirm the runner is in the right working directory.
+- Re-run `terraform init` after changing module `source`/`version`.
+- Use `terraform init -upgrade` only when intending to update modules within current constraints.
 
-Module cache không phải nơi lưu state backend. Không sửa trực tiếp `modules.json` để ép Terraform nhận module khác; hãy sửa source/version đúng trong HCL rồi chạy init theo quy trình.
+The module cache is not where backend state is stored. Do not manually edit `modules.json` to force Terraform to pick up another module; fix `source`/`version` properly in HCL and run `init` per procedure.
 
-## 21. Chẩn đoán lỗi backend trong lúc init
+## 21. Diagnosing backend errors during init
 
-Backend initialization là một phần của `terraform init`. Lỗi ở đây có thể xảy ra trước khi Terraform tải xong provider hoặc module.
+Backend initialization is part of `terraform init`. Errors here can occur before Terraform finishes downloading providers or modules.
 
-Kiểm tra:
+Check:
 
-- Backend type và hostname/endpoint.
-- Authentication token, cloud role hoặc storage credential.
-- Quyền đọc/ghi/list/lock state theo yêu cầu backend.
-- Network, DNS, proxy, TLS và CA.
-- Backend configuration đã lưu từ lần init trước.
-- State migration có đang được yêu cầu hay không.
+- Backend type and hostname/endpoint.
+- Authentication token, cloud role, or storage credentials.
+- Read/write/list/lock state permissions required by the backend.
+- Network, DNS, proxy, TLS, and CA.
+- Saved backend configuration from a previous `init`.
+- Whether state migration is being requested.
 
-Phân biệt hai tùy chọn:
+Distinguish two options:
 
-- `terraform init -reconfigure`: bỏ qua cấu hình backend đã lưu trước đó và cấu hình lại backend theo cấu hình hiện tại; không yêu cầu migrate state cũ.
-- `terraform init -migrate-state`: yêu cầu Terraform di chuyển state hiện có sang backend configuration mới khi phù hợp.
+- `terraform init -reconfigure`: ignores previously saved backend configuration and reconfigures the backend using the current configuration; does not request migrating old state.
+- `terraform init -migrate-state`: instructs Terraform to migrate existing state to the new backend configuration when appropriate.
 
-Không dùng `-reconfigure` chỉ để vượt lỗi migration nếu thực tế cần chuyển state. Trước khi đổi backend, xác nhận source/destination, backup, quyền truy cập và kế hoạch migration. Không dùng `-force-copy` nếu chưa review rõ thao tác copy state.
+Do not use `-reconfigure` merely to bypass migration errors if state actually needs to be moved. Before changing backends, confirm source/destination, backups, access permissions, and migration plan. Do not use `-force-copy` without thoroughly reviewing the state copy operation.
 
-## 22. Network, DNS và proxy
+## 22. Network, DNS, and proxy
 
-Terraform CLI cần truy cập các endpoint liên quan đến backend, registry, provider package, Git repository và module source. Một runner có thể truy cập GitHub nhưng không truy cập được private registry hoặc package host.
+Terraform CLI needs access to endpoints related to the backend, registry, provider packages, Git repositories, and module sources. A runner might reach GitHub but fail to reach a private registry or package host.
 
-Các biến môi trường proxy thường gặp:
+Common proxy environment variables:
 
 ```text
 HTTPS_PROXY
@@ -386,114 +386,114 @@ HTTP_PROXY
 NO_PROXY
 ```
 
-Kiểm tra hostname đích có được phân giải DNS và kết nối qua proxy/firewall hay không. `NO_PROXY` cần chứa đúng hostname/domain nội bộ cần bypass proxy; cấu hình quá rộng có thể làm request đi sai đường.
+Check whether target hostnames resolve via DNS and connect through the proxy/firewall. `NO_PROXY` should contain the exact internal hostnames/domains that need to bypass the proxy; overly broad settings can misroute requests.
 
-Trong môi trường TLS inspection, runner có thể cần CA certificate của tổ chức trong trust store. Cập nhật CA từ nguồn chính thức và kiểm tra certificate chain. Không tắt TLS verification để làm init thành công.
+In TLS inspection environments, the runner may need the organization's CA certificate in its trust store. Update CAs from official sources and check the certificate chain. Do not disable TLS verification to make `init` pass.
 
-Nếu chỉ một endpoint thất bại, so sánh DNS, proxy, route và firewall cho endpoint đó thay vì thay đổi toàn bộ network policy của runner.
+If only one endpoint fails, compare DNS, proxy, routes, and firewalls for that specific endpoint rather than changing the runner's entire network policy.
 
-## 23. Chẩn đoán lỗi TLS và certificate
+## 23. Diagnosing TLS and certificate errors
 
-Lỗi như `x509: certificate signed by unknown authority` thường chỉ ra runner không tin cậy CA phát hành certificate hoặc proxy đang thay certificate trong quá trình TLS inspection.
+Errors such as `x509: certificate signed by unknown authority` typically indicate the runner does not trust the CA that issued the certificate, or a proxy is replacing certificates during TLS inspection.
 
-Các bước kiểm tra:
+Inspection steps:
 
-1. Xác nhận hostname trong URL và certificate SAN khớp nhau.
-2. Kiểm tra certificate chain và CA root/intermediate.
-3. Xác nhận thời gian hệ thống của runner chính xác.
-4. Kiểm tra trust store của OS và môi trường Terraform/Git.
-5. Nếu có TLS inspection, lấy CA chính thức từ đội network/security và cài vào trust store theo policy.
-6. Thử lại endpoint bằng công cụ network được tổ chức cho phép.
+1. Confirm the hostname in the URL matches the certificate SAN.
+2. Check the certificate chain and root/intermediate CAs.
+3. Confirm the runner's system clock is accurate.
+4. Check the OS trust store and Terraform/Git environment.
+5. If TLS inspection is present, obtain the official CA from the network/security team and install it into the trust store per policy.
+6. Test the endpoint again with organization-approved network tools.
 
-Không dùng `-insecure`, bỏ kiểm tra certificate hoặc chấp nhận certificate không xác minh. Điều đó có thể làm lộ token hoặc cài package đã bị thay thế.
+Do not use `-insecure`, skip certificate validation, or accept unverified certificates. Doing so can expose tokens or lead to installing tampered packages.
 
-## 24. Sử dụng log để điều tra có kiểm soát
+## 24. Using logs for controlled investigation
 
-Khi thông báo mặc định chưa đủ, có thể tăng mức log Terraform:
+When default messages are insufficient, increase Terraform's log level:
 
 ```bash
 TF_LOG=DEBUG terraform init
 ```
 
-Hoặc ghi log ra file:
+Or write logs to a file:
 
 ```bash
 TF_LOG=DEBUG TF_LOG_PATH=terraform-init.log terraform init
 ```
 
-Terraform hỗ trợ các mức như `TRACE`, `DEBUG`, `INFO`, `WARN` và `ERROR`; mức chi tiết có thể tạo lượng log lớn. Một số phiên bản hỗ trợ tách log core/provider bằng `TF_LOG_CORE` và `TF_LOG_PROVIDER`.
+Terraform supports levels such as `TRACE`, `DEBUG`, `INFO`, `WARN`, and `ERROR`; verbose levels can produce large logs. Some versions support separating core/provider logs with `TF_LOG_CORE` and `TF_LOG_PROVIDER`.
 
-Log debug có thể chứa URL, metadata request, thông tin cấu hình hoặc dữ liệu nhạy cảm tùy provider và lỗi. Giới hạn người truy cập, retention ngắn và kiểm tra trước khi chia sẻ. Không paste log thô vào issue công khai nếu chưa rà soát token, URL có credential hoặc state-derived values.
+Debug logs may contain URLs, request metadata, configuration details, or sensitive data depending on the provider and error. Restrict access, keep short retention, and inspect before sharing. Do not paste raw logs into public issues without checking for tokens, URLs with credentials, or state-derived values.
 
-Sau khi điều tra, tắt biến `TF_LOG` và xóa log theo chính sách retention sau khi đã giữ bằng chứng cần thiết. Không để debug mode bật mặc định trên production runner.
+After investigating, unset `TF_LOG` and delete logs per retention policy once necessary evidence is saved. Do not leave debug mode enabled by default on production runners.
 
-## 25. Xử lý lỗi quyền ghi và working directory
+## 25. Handling write permission and working directory errors
 
-`terraform init` cần ghi metadata vào thư mục `.terraform`, cập nhật lock file khi được phép và tải provider/module vào cache hoặc working directory. Lỗi permission có thể xuất hiện dù network và credential đều đúng.
+`terraform init` needs to write metadata into `.terraform`, update the lock file when allowed, and download providers/modules into the cache or working directory. Permission errors can appear even when network and credentials are valid.
 
-Kiểm tra:
+Check:
 
-- User chạy Terraform có quyền ghi trong repository/working directory không?
-- `.terraform` có thuộc owner khác hoặc bị mount read-only không?
-- Cache directory có đủ dung lượng và quyền truy cập không?
-- `.terraform.lock.hcl` có bị read-only trong khi init cần cập nhật không?
-- CI checkout workspace có bị chia sẻ giữa job chạy đồng thời không?
+- Does the user running Terraform have write permissions in the repository/working directory?
+- Is `.terraform` owned by another user or mounted read-only?
+- Does the cache directory have enough disk space and access permissions?
+- Is `.terraform.lock.hcl` read-only while `init` needs to update it?
+- Is the CI checkout workspace shared among concurrent jobs?
 
-Trong CI, mỗi job nên có working directory riêng hoặc cơ chế isolation phù hợp. Tránh hai job đồng thời cùng sửa `.terraform` và lock file trong một workspace.
+In CI, each job should have its own working directory or appropriate isolation. Avoid two concurrent jobs editing `.terraform` and the lock file in the same workspace.
 
-Nếu CI chủ ý không cho phép thay đổi lock file, có thể dùng `terraform init -lockfile=readonly` để yêu cầu init không cập nhật lock file. Khi thiếu checksum cần thiết, init sẽ báo lỗi thay vì tự ghi lock file; hãy cập nhật lock file trong quy trình phát triển được kiểm soát.
+If CI intentionally forbids modifying the lock file, use `terraform init -lockfile=readonly` to instruct `init` not to update the lock file. When required checksums are missing, `init` will report an error instead of writing the lock file; update the lock file in a controlled development workflow.
 
-## 26. Các tùy chọn init và mục đích sử dụng
+## 26. Init options and intended usage
 
-| Tùy chọn | Mục đích | Lưu ý |
+| Option | Purpose | Notes |
 | --- | --- | --- |
-| `-upgrade` | Nâng provider/module trong phạm vi constraints | Có thể thay đổi dependency selection và lock file |
-| `-reconfigure` | Cấu hình lại backend mà không migrate state cũ | Chỉ dùng khi chủ đích không dùng cấu hình backend đã lưu |
-| `-migrate-state` | Di chuyển state sang backend configuration mới | Phải review source/destination và backup |
-| `-backend=false` | Bỏ qua backend initialization | Hữu ích cho một số thao tác kiểm tra, không dùng thay init bình thường khi cần state backend |
-| `-get=false` | Bỏ qua tải module | Chỉ dùng khi có lý do rõ và module đã sẵn sàng cục bộ |
-| `-input=false` | Không hỏi tương tác | CI cần cung cấp đủ mọi input/credentials từ trước |
-| `-lockfile=readonly` | Không cập nhật dependency lock file | Phù hợp CI yêu cầu lock file đã được commit |
-| `-backend-config` | Cung cấp tham số backend bổ sung | Không truyền secret trên command line hoặc commit file có secret |
+| `-upgrade` | Upgrade providers/modules within constraints | Can change dependency selection and lock file |
+| `-reconfigure` | Reconfigure backend without migrating old state | Only use when intentionally discarding saved backend config |
+| `-migrate-state` | Migrate state to new backend configuration | Must review source/destination and backups |
+| `-backend=false` | Skip backend initialization | Useful for certain checks; do not replace normal init when backend state is needed |
+| `-get=false` | Skip downloading modules | Only use with clear reason and modules already available locally |
+| `-input=false` | Disable interactive prompts | CI must provide all required inputs/credentials upfront |
+| `-lockfile=readonly` | Do not update dependency lock file | Suitable for CI requiring a committed lock file |
+| `-backend-config` | Provide additional backend parameters | Do not pass secrets on command line or commit files containing secrets |
 
-Đọc `terraform init -help` theo phiên bản CLI thực tế trước khi dùng tùy chọn. Không kết hợp nhiều flag chỉ để thử vận may; mỗi flag cần có mục đích cụ thể.
+Read `terraform init -help` for your actual CLI version before using options. Do not combine multiple flags blindly out of guesswork; every flag should have a specific purpose.
 
-## 27. Lỗi thường gặp và hướng xử lý
+## 27. Common errors and remediation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Provider không tồn tại | Sai namespace/type hoặc source address | Kiểm tra `required_providers` và registry hostname |
-| Không có version thỏa constraint | Constraints giữa root và child module xung đột | Dùng `terraform providers`, đối chiếu constraints và release |
-| Registry trả 401/403 | Token hết hạn hoặc thiếu quyền | Cấp token đúng scope, kiểm tra hostname và team permissions |
-| Registry trả 404 | Sai package address hoặc version không tồn tại | Kiểm tra namespace, tên module/provider và release |
-| Timeout khi tải provider | Proxy/firewall/DNS hoặc package host không truy cập được | Kiểm tra network từng endpoint và mirror |
-| Checksum mismatch | Package, mirror hoặc lock file không nhất quán | Dừng cài đặt, xác minh nguồn package và checksum |
-| Provider không cài trên một OS | Thiếu package cho platform | Bổ sung platform build/mirror và checksum |
-| Git clone thất bại | Ref sai, credential hoặc SSH key thiếu | Kiểm tra URL/ref, Git auth và known_hosts |
-| Module version không được cập nhật | Cache hoặc selection chưa được nâng | Review constraint và dùng `init -upgrade` khi có chủ đích |
-| Backend không khởi tạo | Endpoint, credential, quyền hoặc config cũ | Phân loại backend riêng và chọn reconfigure/migrate đúng trường hợp |
-| TLS certificate error | CA chưa tin cậy hoặc TLS inspection | Cập nhật CA trust hợp lệ, không tắt verification |
-| Permission denied khi init | Workspace/cache read-only hoặc owner sai | Sửa quyền đúng thư mục và tách workspace CI |
+| Provider does not exist | Wrong namespace/type or source address | Check `required_providers` and registry hostname |
+| No version matches constraints | Conflicting constraints between root and child modules | Use `terraform providers`, compare constraints and releases |
+| Registry returns 401/403 | Expired token or insufficient permissions | Issue token with right scope, check hostname and team permissions |
+| Registry returns 404 | Wrong package address or non-existent version | Check namespace, module/provider name, and release |
+| Timeout downloading provider | Unreachable proxy/firewall/DNS or package host | Check network per endpoint and mirror |
+| Checksum mismatch | Inconsistent package, mirror, or lock file | Stop installation, verify package source and checksum |
+| Provider fails to install on one OS | Missing package for platform | Add platform build/mirror and checksum |
+| Git clone fails | Wrong ref, missing credentials, or missing SSH key | Check URL/ref, Git auth, and `known_hosts` |
+| Module version not updated | Cache or selection not upgraded | Review constraints and use `init -upgrade` intentionally |
+| Backend fails to initialize | Endpoint, credentials, permissions, or old config | Isolate backend issue and choose reconfigure/migrate appropriately |
+| TLS certificate error | Untrusted CA or TLS inspection | Update valid CA trust; do not disable verification |
+| Permission denied during init | Read-only workspace/cache or wrong owner | Fix permissions on the right directory and isolate CI workspaces |
 
-## 28. Checklist trước khi kết luận lỗi init đã được xử lý
+## 28. Checklist before concluding an init error is resolved
 
-- [ ] Đang chạy đúng Terraform CLI version và đúng root module.
-- [ ] Đã xác định lỗi thuộc backend, provider, module, Git hay network/TLS.
-- [ ] Backend hostname, credentials và quyền state đã được xác minh.
-- [ ] Provider source address và version constraints nhất quán.
-- [ ] `.terraform.lock.hcl` được review và không bị sửa để bỏ qua checksum.
-- [ ] Các platform mục tiêu có provider package/checksum phù hợp.
-- [ ] Private registry token có quyền đọc đúng package.
-- [ ] Git module URL, subdirectory, ref và authentication hợp lệ.
-- [ ] Proxy, DNS, firewall và CA trust được kiểm tra theo hostname đích.
-- [ ] Cache và `.terraform` chỉ được làm sạch sau khi xác định đúng phạm vi.
-- [ ] `-upgrade`, `-reconfigure` hoặc `-migrate-state` chỉ dùng đúng mục đích.
-- [ ] Debug log được bảo vệ và không để lộ token/state.
-- [ ] Diff lock file và module metadata được review sau init.
-- [ ] CI runner dùng working directory riêng và credential tối thiểu.
+- [ ] Running the right Terraform CLI version and right root module.
+- [ ] Identified whether the error belongs to backend, provider, module, Git, or network/TLS.
+- [ ] Backend hostname, credentials, and state permissions verified.
+- [ ] Provider source addresses and version constraints are consistent.
+- [ ] `.terraform.lock.hcl` reviewed and not edited to bypass checksums.
+- [ ] Target platforms have matching provider packages/checksums.
+- [ ] Private registry token has read permissions for the right packages.
+- [ ] Git module URL, subdirectory, ref, and authentication are valid.
+- [ ] Proxy, DNS, firewall, and CA trust checked per target hostname.
+- [ ] Cache and `.terraform` cleaned only after scoping properly.
+- [ ] `-upgrade`, `-reconfigure`, or `-migrate-state` used only for their intended purposes.
+- [ ] Debug logs protected and not leaking tokens/state.
+- [ ] Lock file diff and module metadata reviewed after `init`.
+- [ ] CI runner uses an isolated working directory and least-privilege credentials.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Lỗi `terraform init` thường thuộc một trong các lớp: backend, provider, module, Git authentication, network/DNS/proxy/TLS hoặc quyền ghi working directory. Hãy đọc thông báo để phân loại trước khi thay đổi cấu hình. Provider source/version được kiểm soát bằng `required_providers` và `.terraform.lock.hcl`; module registry dùng source/version, còn Git module dùng URL và `ref`. Private registry và backend có thể yêu cầu credentials cùng quyền khác nhau.
+`terraform init` errors typically fall into one of these layers: backend, provider, module, Git authentication, network/DNS/proxy/TLS, or working directory write permissions. Read the message to classify before changing configuration. Provider source/version is controlled via `required_providers` and `.terraform.lock.hcl`; registry modules use `source`/`version`, while Git modules use URL and `ref`. Private registries and backends may require different credentials and permissions.
 
-Chỉ dùng `-upgrade` khi chủ đích cập nhật dependencies; phân biệt `-reconfigure` với `-migrate-state`; giữ checksum và TLS verification như các kiểm soát supply-chain. Khi cần debug, dùng log có thời hạn và bảo vệ dữ liệu nhạy cảm. Sau khi init thành công, review lock file, module metadata và dependency changes trước khi tiếp tục validate/plan. Cách chẩn đoán theo từng lớp giúp xử lý lỗi có căn cứ và giữ môi trường Terraform có thể tái lập.
+Only use `-upgrade` when intentionally updating dependencies; distinguish `-reconfigure` from `-migrate-state`; keep checksum and TLS verification as supply-chain controls. When debugging is needed, use time-bounded logs and protect sensitive data. Once `init` succeeds, review the lock file, module metadata, and dependency changes before continuing to validate/plan. A layered diagnostic approach keeps troubleshooting evidence-based and maintains reproducible Terraform environments.

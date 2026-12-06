@@ -1,26 +1,26 @@
-# So sánh nested select với JOIN bằng số truy vấn và bộ nhớ
+# Comparing Nested Select vs. JOIN by Query Count and Memory
 
-Nested select có thể tạo nhiều lượt truy cập database; JOIN có thể làm dữ liệu của đối tượng gốc lặp trên nhiều hàng. Hai cách đều có thể tạo cùng một đồ thị Java nhưng có chi phí mạng, ánh xạ và bộ nhớ khác nhau. Bài thực hành này thiết kế phép so sánh để quan sát các chi phí đó thay vì mặc định một cách luôn tốt hơn.
+Nested selects can generate multiple database round trips; JOINs can repeat root object data across many rows. Both approaches can build the exact same Java object graph, yet carry different network, mapping, and memory costs. This hands-on exercise designs a comparison to observe those costs rather than assuming one approach is always superior.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **MYBATIS**. Mục tiêu là xây dựng hai mapper lấy trang đơn hàng kèm dòng hàng, giữ kết quả tương đương, rồi đo số SQL thực thi, số hàng đọc, thời gian và bộ nhớ. Ví dụ dùng Java/MyBatis với PostgreSQL; cú pháp `LIMIT` và kế hoạch cần điều chỉnh cho database khác.
+This exercise belongs to the **Integrated Practice** chapter of the **MYBATIS** module. The goal is to build two mappers that fetch a page of orders with their line items, keep the results equivalent, and measure executed SQL count, rows read, latency, and memory. The example uses Java/MyBatis with PostgreSQL; `LIMIT` syntax and execution plans need adjustment for other databases.
 
-## 1. Câu hỏi thực nghiệm
+## 1. Experimental Questions
 
-Với cùng một trang gồm `P` đơn hàng, mỗi đơn có `K` dòng hàng, hãy trả lời:
+For the same page of `P` orders, each having `K` line items, answer:
 
-- Nested select thực thi bao nhiêu SQL?
-- JOIN trả về bao nhiêu hàng và lặp dữ liệu gì?
-- Tổng thời gian để có đồ thị đối tượng đầy đủ là bao nhiêu?
-- Lượng allocation, bộ nhớ đỉnh và đồ thị giữ lại có khác nhau không?
-- Kết quả thay đổi thế nào khi quan hệ lớn, nhiều đơn không có dòng hoặc độ trễ kết nối tăng?
+- How many SQL statements does nested select execute?
+- How many rows does JOIN return, and what data does it repeat?
+- What is the total time to obtain the complete object graph?
+- Do total allocation, peak memory, and retained graph differ?
+- How do results change when relationships grow large, many orders have zero lines, or connection latency increases?
 
-Phạm vi bài là một collection `lines`. Nếu JOIN thêm collection thứ hai, khả năng nhân hàng có thể thay đổi đáng kể và cần một thí nghiệm khác.
+The scope of this exercise is a single `lines` collection. If a JOIN adds a second collection, row multiplication can change significantly and requires a separate experiment.
 
-Không so một danh sách nested lazy chưa được tải với một JOIN đã tải đủ mọi dòng. Đó là hai khối lượng công việc khác nhau.
+Do not compare an unloaded lazy nested list against an eagerly loaded JOIN. Those are two different workloads.
 
-## 2. Schema và dữ liệu thử
+## 2. Schema and Test Dataset
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -45,23 +45,23 @@ CREATE INDEX idx_order_line_parent
 ON order_line (tenant_id, order_id, id);
 ```
 
-Dùng dữ liệu tổng hợp với seed và generator/version đã ghi nhận. Không cần danh tính hay đơn hàng thật để tạo phân bố quan hệ.
+Use synthetic data with a recorded seed and generator/version. Real identities or real orders are not needed to construct relationship distributions.
 
-Ma trận đầu vào:
+Input matrix:
 
-| Biến | Một số trường hợp nên thử |
+| Variable | Cases worth testing |
 | --- | --- |
-| Số đơn trong trang | 0, 10, 50, 200 |
-| Dòng hàng mỗi đơn | 0, 1, 5, 50 |
-| Độ lệch | Đa số đơn ít dòng, một số đơn rất nhiều |
-| Độ rộng hàng gốc | Chuỗi ngắn và dài trong giới hạn schema |
-| Đường kết nối | Môi trường mạng thực tế của bài thử |
+| Orders per page | 0, 10, 50, 200 |
+| Lines per order | 0, 1, 5, 50 |
+| Skew | Most orders have few lines, some orders have very many |
+| Root row width | Short and long strings within schema limits |
+| Connection path | The actual network environment of the test |
 
-Nếu muốn mô phỏng độ trễ mạng, dùng môi trường thử có kiểm soát. Không đưa tác động gây chậm vào một database đang phục vụ chỉ để tạo số liệu.
+If simulating network latency, use a controlled test environment. Never inject artificial slowdowns into a serving database just to produce measurements.
 
-## 3. Đồ thị Java chung cho cả hai cách
+## 3. Shared Java Graph for Both Approaches
 
-Hai phương án phải trả cùng cấu trúc:
+Both approaches must return the same structure:
 
 ```text
 OrderView
@@ -76,9 +76,9 @@ OrderLineView
   quantity: Integer
 ```
 
-Tạo hai JavaBean trong package `com.example.compare`, có constructor không tham số và getter/setter phù hợp. `OrderView.lines` có thể được khởi tạo bằng `new ArrayList<>()`; kiểm tra mapping vẫn giữ collection rỗng cho đơn không có dòng.
+Create two JavaBeans in package `com.example.compare`, with no-arg constructors and appropriate getters/setters. `OrderView.lines` can be initialized with `new ArrayList<>()`; verify that mapping still keeps an empty collection for orders with no lines.
 
-Không thêm logic truy cập database, parse nặng hoặc lazy relation khác trong DTO. Nếu có, đó là yếu tố bổ sung phải được đưa vào thiết kế thí nghiệm.
+Do not add database access logic, heavy parsing, or other lazy relations inside the DTOs. If present, those become extra factors that must be accounted for in the experiment design.
 
 Mapper interface:
 
@@ -106,11 +106,11 @@ public interface ComparisonMapper {
 }
 ```
 
-Giới hạn `limit` ở lớp gọi theo phạm vi thí nghiệm. Mọi lần chạy đều dùng cùng tenant và cùng tập dữ liệu ổn định.
+Bound `limit` in the calling layer according to the experiment scope. Every run uses the same tenant and the same stable dataset.
 
-## 4. Phương án A: nested select eager
+## 4. Approach A: Eager Nested Select
 
-Đặt các khai báo sau trong mapper có namespace `com.example.compare.ComparisonMapper`:
+Place the following declarations in a mapper with namespace `com.example.compare.ComparisonMapper`:
 
 ```xml
 <resultMap id="lineResult"
@@ -155,19 +155,19 @@ Giới hạn `limit` ở lớp gọi theo phạm vi thí nghiệm. Mọi lần c
 </select>
 ```
 
-`column="{tenantId=tenant_id,orderId=order_id}"` tạo tham số ghép cho nested query. Các tên bên trái là property của đối tượng tham số; tên bên phải là cột trong kết quả truy vấn gốc.
+`column="{tenantId=tenant_id,orderId=order_id}"` creates a composite parameter for the nested query. Names on the left are properties of the parameter object; names on the right are columns from the root query result.
 
-`fetchType="eager"` buộc phép so sánh tải collection theo mapping này thay vì để phần công việc nằm ngoài timer. Nó không biến nested select thành JOIN.
+`fetchType="eager"` forces the comparison to load the collection per this mapping rather than pushing that work outside the timer. It does not turn a nested select into a JOIN.
 
-Với `P` đơn có khóa khác nhau, session mới cho mỗi lượt và không có cache dùng lại kết quả giữa lượt, kỳ vọng thông thường là:
+With `P` orders having distinct keys, a fresh session per iteration, and no cache reusing results across runs, the typical expectation is:
 
 ```text
-1 SQL trang gốc + P SQL dòng hàng
+1 root-page SQL + P line-item SQLs
 ```
 
-Ngay cả đơn có 0 dòng vẫn có thể cần query để biết collection rỗng. Khi `P = 0`, chỉ có SQL trang gốc.
+Even an order with 0 lines may still require a query to discover its collection is empty. When `P = 0`, only the root-page SQL runs.
 
-## 5. Phương án B: JOIN sau khi lấy trang gốc
+## 5. Approach B: JOIN After Fetching the Root Page
 
 ```xml
 <resultMap id="joinedOrderResult"
@@ -209,69 +209,69 @@ Ngay cả đơn có 0 dòng vẫn có thể cần query để biết collection 
 </select>
 ```
 
-Trang gốc được chọn trong truy vấn con trước JOIN. Nếu đặt LIMIT trực tiếp lên các hàng JOIN, có thể chỉ lấy một phần collection hoặc ít đối tượng gốc hơn mong muốn.
+The root page is selected in the subquery before the JOIN. Placing LIMIT directly on the JOIN rows could fetch only part of a collection or fewer root objects than desired.
 
-Hai `<id>` ở đối tượng gốc mô tả danh tính theo tenant/id. `<id>` bên collection giúp nhận diện dòng hàng trong mapping. `notNullColumn="line_id"` tránh tạo đối tượng dòng hàng từ phần null của LEFT JOIN khi đơn không có dòng.
+The two `<id>` elements on the root describe identity by tenant/id. `<id>` inside the collection identifies line items during mapping. `notNullColumn="line_id"` prevents creating a line item object from the null side of a LEFT JOIN when an order has no lines.
 
-`resultOrdered="true"` là cam kết với MyBatis rằng các hàng của mỗi đối tượng gốc được nhóm liên tiếp. `ORDER BY o.id, l.id` trong phạm vi một tenant đáp ứng cách nhóm của bài. Không giữ cam kết này nếu sau đó đổi thứ tự khiến các hàng cùng đơn bị xen kẽ.
+`resultOrdered="true"` promises MyBatis that rows for each root object are grouped contiguously. `ORDER BY o.id, l.id` within a single tenant satisfies this exercise's grouping. Do not keep this guarantee if you later alter ordering in a way that interleaves rows of the same order.
 
-Kỳ vọng là một SQL cho cả trang. Nhưng số hàng SQL không phải số `OrderView` cuối cùng.
+The expectation is one SQL statement for the whole page. However, the SQL row count is not the final `OrderView` count.
 
-## 6. Dự đoán số hàng trước khi đo
+## 6. Predicting Row Counts Before Measuring
 
-Gọi `k_i` là số dòng của đơn thứ `i` trong trang.
+Let `k_i` be the line count of the `i`-th order on the page.
 
-Với nested select:
-
-```text
-Số hàng đọc tổng cộng ≈ P + tổng(k_i)
-Số SQL thông thường = 1 + P
-```
-
-Với LEFT JOIN:
+With nested select:
 
 ```text
-Số hàng đọc = tổng(max(1, k_i))
-Số SQL = 1
+Total rows read ≈ P + sum(k_i)
+Typical SQL count = 1 + P
 ```
 
-Các công thức mô tả các result set của hai phương án trong bài, chưa tính truy vấn kiểm tra hoặc tầng khác.
+With LEFT JOIN:
 
-Ví dụ 50 đơn, mỗi đơn 5 dòng:
+```text
+Rows read = sum(max(1, k_i))
+SQL count = 1
+```
 
-| Phương án | SQL | Hàng kết quả đọc |
+These formulas describe the result sets of the two approaches in this exercise, excluding verification queries or other layers.
+
+Example with 50 orders, 5 lines each:
+
+| Approach | SQL | Result rows read |
 | --- | ---: | ---: |
 | Nested select | 51 | 50 + 250 = 300 |
 | JOIN | 1 | 250 |
 
-JOIN có ít hàng hơn trong ví dụ nhưng lặp `tenant_id`, `order_id`, `order_number` cho từng dòng. Số byte có thể khác đáng kể dù số hàng không lớn.
+JOIN has fewer rows in the example, but repeats `tenant_id`, `order_id`, and `order_number` on every row. Byte volume can differ noticeably even when row count is modest.
 
-Nếu đơn có 0 dòng, LEFT JOIN vẫn tạo một hàng cho đơn đó. Nếu tất cả đơn chỉ có một dòng, mức lặp dữ liệu gốc thấp hơn trường hợp mỗi đơn có nhiều dòng.
+If an order has 0 lines, LEFT JOIN still produces one row for that order. If every order has only one line, root-data repetition is lower than when each order has many lines.
 
-Không dùng bảng dự đoán làm kết quả benchmark. Nó là giả thuyết cần đối chiếu bộ đếm và dữ liệu thực tế.
+Do not use the prediction table as benchmark results. It is a hypothesis to compare against actual counters and data.
 
-## 7. Kiểm tra kết quả tương đương trước khi đo tốc độ
+## 7. Verifying Result Equivalence Before Measuring Speed
 
-Với từng cấu hình dữ liệu, khẳng định:
+For each dataset configuration, assert:
 
-- Hai phương án trả cùng danh sách id đơn theo đúng thứ tự.
-- Mỗi đơn có cùng tenant và order number.
-- Collection có cùng id, product name và quantity theo thứ tự đã quy định.
-- Đơn không có dòng vẫn xuất hiện với collection rỗng.
-- Không có đơn hoặc dòng thuộc tenant khác.
-- Trang cuối và trang rỗng hoạt động đúng.
+- Both approaches return the same list of order ids in exact order.
+- Each order has the same tenant and order number.
+- Collections have the same ids, product names, and quantities in the specified order.
+- Orders with zero lines still appear with an empty collection.
+- No orders or lines belong to another tenant.
+- Last page and empty page behave properly.
 
-Có thể so sánh một biểu diễn chuẩn hóa của đồ thị theo trường. Không dựa vào `equals()` mặc định của POJO vì đó thường là so tham chiếu.
+You can compare a field-by-field normalized representation of the graph. Do not rely on default POJO `equals()`, as that usually performs reference comparison.
 
-Một checksum ổn định giúp kiểm tra nhanh dữ liệu ở nhiều lượt, nhưng các test tính đúng ban đầu vẫn cần kiểm tra cấu trúc và trường quan trọng để không che một lỗi mapping bằng checksum thiết kế thiếu.
+A stable checksum helps verify data quickly across many iterations, but initial correctness tests still need to check structure and key fields so an under-specified checksum does not hide a mapping bug.
 
-Phương án nhanh vì thiếu collection hoặc cắt bớt hàng không phải một kết quả tối ưu hợp lệ.
+An approach that is faster because it drops a collection or truncates rows is not a valid optimization result.
 
-## 8. Đặt ranh giới đo bao trùm dữ liệu đầy đủ
+## 8. Setting Measurement Boundaries Covering Full Data
 
-Một lượt đo phải kết thúc khi đồ thị cần dùng đã được tạo đầy đủ, với cùng phạm vi tài nguyên.
+A measurement iteration must end once the required graph has been fully constructed, with identical resource scope.
 
-Pseudo-code Java:
+Java pseudo-code:
 
 ```java
 long started = System.nanoTime();
@@ -288,21 +288,21 @@ long elapsedNanos = System.nanoTime() - started;
 verifyAndConsume(orders);
 ```
 
-`verifyAndConsume` là code của bộ thử để xác nhận/tiêu thụ kết quả. Nó không được phát sinh truy vấn mới; hai mapping ở trên đã chọn tải đầy đủ. Nếu muốn tính cả chuyển DTO hoặc xử lý tiếp, đưa đúng công việc đó vào timer của cả hai phương án.
+`verifyAndConsume` is harness code to verify/consume the result. It must not trigger additional queries; both mappings above already chose eager loading. If you want to include DTO conversion or downstream processing, put that exact same work inside the timer for both approaches.
 
-Ví dụ đo gồm mở/đóng session, nhưng thời điểm lấy connection còn phụ thuộc datasource/giao dịch. Có thể đo thêm thời gian query riêng, miễn là dùng cùng định nghĩa và báo ranh giới rõ.
+The example measures session open/close as well, though connection acquisition timing also depends on the datasource/transaction setup. You can measure pure query time additionally, provided both use the same definition and report boundaries explicitly.
 
-Không lưu mọi danh sách `orders` của mọi lượt vào một collection kết quả benchmark. Điều đó tự giữ lại tất cả đồ thị và làm phép đo bộ nhớ lệch. Lưu số đo/checksum cần thiết rồi bỏ tham chiếu theo cùng cách giữa các lượt.
+Do not accumulate every `orders` list across all iterations into a benchmark results collection. Doing so retains all graphs and skews memory measurements. Store only the needed metrics/checksums and release references identically across runs.
 
-## 9. Đếm SQL tại điểm không bỏ sót nested query
+## 9. Counting SQL Where Nested Queries Cannot Be Missed
 
-Đếm method mapper ở service sẽ chỉ thấy một lời gọi gốc của mỗi phương án, vì nested select không cần đi qua method Java của service.
+Counting mapper method calls at the service layer will only see one root call per approach, because nested selects do not go through a Java service method.
 
-Cũng không giả định một interceptor chặn một overload `Executor.query` sẽ thấy mọi query nội bộ. Lời gọi nội bộ và các lớp proxy/cache có thể làm điểm chặn không phản ánh đầy đủ số SQL JDBC.
+Nor should you assume an interceptor intercepting a single `Executor.query` overload will see all internal queries. Internal invocations and proxy/cache layers can make an interception point miss the true JDBC SQL count.
 
-Để đếm thực thi thực tế, chọn cơ chế quan sát tại JDBC/datasource hoặc công cụ database phù hợp môi trường thử. Kiểm tra nó đếm sự kiện execute, không đếm mọi dòng log prepare/parameter/total như các query riêng.
+To count actual executions, choose an observation point at the JDBC/datasource level or a database tool suited to the test environment. Verify it counts execute events rather than counting separate log lines for prepare, parameters, and totals as distinct queries.
 
-Trong workload này cần phân biệt:
+In this workload, distinguish:
 
 ```text
 mapper call count
@@ -311,107 +311,107 @@ JDBC statement execution count
 network exchange count
 ```
 
-Chúng không luôn bằng nhau. Một câu SQL có thể cần nhiều đợt fetch, nên “JOIN một query” không tự có nghĩa đúng một trao đổi mạng.
+They are not always equal. A single SQL statement may require multiple fetch round trips, so "one-query JOIN" does not automatically mean exactly one network exchange.
 
-## 10. Đo bộ nhớ: allocation, đỉnh và giữ lại
+## 10. Measuring Memory: Allocation, Peak, and Retained
 
-Ba đại lượng có ý nghĩa khác nhau:
+Three quantities have different meanings:
 
-| Đại lượng | Cho biết |
+| Metric | Indicates |
 | --- | --- |
-| Tổng allocation | Bao nhiêu dữ liệu/đối tượng được cấp phát trong quá trình |
-| Bộ nhớ đỉnh | Mức sử dụng cao nhất ở giai đoạn đang quan sát |
-| Đồ thị giữ lại sau hoàn tất | Dữ liệu còn sống vì kết quả vẫn được tham chiếu |
+| Total allocation | How much data/objects were allocated during execution |
+| Peak memory | Highest usage during the observed phase |
+| Retained graph after completion | Data still alive because results remain referenced |
 
-Nếu hai phương án tạo đúng cùng một đồ thị DTO, phần dữ liệu kết quả giữ lại có thể gần nhau. Không kết luận JOIN chắc chắn giữ nhiều đối tượng hơn chỉ vì hàng SQL bị lặp; MyBatis đang gom các hàng theo result map.
+If both approaches construct the exact same DTO graph, the retained result data can be close. Do not conclude that JOIN certainly retains more objects just because SQL rows repeat; MyBatis collapses rows according to the result map.
 
-Nhưng các cấu trúc tạm, driver buffer, metadata ánh xạ và chi phí gom đối tượng có thể khác. Nested select cũng có statement/result set, tham số và dữ liệu trung gian riêng.
+However, temporary structures, driver buffers, mapping metadata, and object-aggregation overhead can differ. Nested selects also have their own statements/result sets, parameters, and intermediate data.
 
-Dùng profiler hoặc công cụ JVM như JFR trong cấu hình phù hợp để quan sát allocation/GC và các loại đối tượng đáng kể. Một phép trừ `heapUsedAfter - heapUsedBefore` đơn lẻ dễ bị GC và đối tượng từ tác vụ khác làm nhiễu.
+Use a profiler or JVM tool like JFR in a suitable configuration to observe allocation/GC and major object types. A single `heapUsedAfter - heapUsedBefore` subtraction is easily distorted by GC and allocations from other tasks.
 
-Không gọi `System.gc()` giữa các đoạn trong timer rồi xem đó là hành vi production. Nếu cần phép đo retained heap chuyên biệt, thiết kế một lượt riêng và mô tả rõ phương pháp.
+Do not call `System.gc()` between blocks inside the timer and treat it as production behavior. If a dedicated retained-heap measurement is needed, design a separate run and describe the methodology clearly.
 
-RSS của tiến trình không đồng nghĩa heap Java. Nó còn có thể gồm native memory, thread stack, code và các vùng khác; không đổi tên RSS thành “bộ nhớ resultMap”.
+Process RSS is not synonymous with Java heap. It can also include native memory, thread stacks, code cache, and other regions; do not rename RSS as "resultMap memory".
 
-## 11. Giữ cache và môi trường nhất quán
+## 11. Keeping Cache and Environment Consistent
 
-Trong mapper bài thực hành, `useCache="false"` tránh đọc cache cấp hai cho các statement đó. Mỗi lượt mở session mới giúp không dùng lại local cache từ lượt trước.
+In the exercise mapper, `useCache="false"` avoids reading the second-level cache for those statements. Opening a fresh session per run avoids reusing local cache from the previous run.
 
-Điều này không tắt cache dữ liệu/kế hoạch ở database hoặc cache của driver/pool. Cần ghi rõ warm-up và trạng thái môi trường, không nói chung rằng “mọi cache đã tắt”.
+This does not disable database data/plan caches or driver/pool caches. Document warm-up and environment state clearly rather than stating broadly that "all caches were disabled".
 
-Dùng cùng:
+Keep the following identical:
 
-- Executor type, driver và datasource/pool.
-- Schema, index và thống kê.
-- Dữ liệu không thay đổi trong lúc so sánh tính đúng.
-- Mức tải đồng thời và cấu hình mạng.
-- Logging: không để một phương án TRACE từng hàng còn phương án kia không ghi.
+- Executor type, driver, and datasource/pool.
+- Schema, indexes, and statistics.
+- Unchanging data during correctness/performance comparisons.
+- Concurrency level and network configuration.
+- Logging: do not enable row-by-row TRACE on one approach while disabling it on the other.
 
-Có thể chạy luân phiên A/B để giảm ảnh hưởng thứ tự, sau warm-up phù hợp. Không chỉ chạy A khi cache lạnh rồi B khi cache nóng và gán toàn bộ khác biệt cho chiến lược mapper.
+You can alternate A/B runs to reduce ordering bias after appropriate warm-up. Do not run A cold and B hot and attribute the entire difference to mapper strategy.
 
-Đối với dữ liệu đang thay đổi, một SQL JOIN và nhiều SQL nested còn có thể có góc nhìn dữ liệu khác nhau theo mức cô lập. Bộ thử hiệu năng ban đầu nên dùng dữ liệu ổn định; nếu use case cần đánh giá nhất quán, tạo kịch bản cạnh tranh riêng.
+For mutating data, a single JOIN SQL and multiple nested SQLs can also observe different data views depending on isolation level. Initial performance benchmarks should use stable data; if a use case requires evaluating consistency, create a dedicated concurrency scenario.
 
-## 12. Mẫu bảng ghi kết quả
+## 12. Result Recording Template
 
-Không điền số đo giả vào kết luận. Dùng bảng sau cho kết quả thực nghiệm:
+Do not fill fabricated numbers into conclusions. Use the following table for experimental results:
 
-| Dataset | P | Phân bố dòng | Cách | JDBC SQL | Hàng đọc | p50/p95 | Allocation | Bộ nhớ đỉnh |
+| Dataset | P | Line distribution | Approach | JDBC SQL | Rows read | p50/p95 | Allocation | Peak memory |
 | --- | ---: | --- | --- | ---: | ---: | --- | --- | --- |
-| Bộ A | 50 | 5/đơn | Nested | đo | đo | đo | đo | đo |
-| Bộ A | 50 | 5/đơn | JOIN | đo | đo | đo | đo | đo |
-| Bộ B | 50 | Lệch | Nested | đo | đo | đo | đo | đo |
-| Bộ B | 50 | Lệch | JOIN | đo | đo | đo | đo | đo |
+| Set A | 50 | 5/order | Nested | measure | measure | measure | measure | measure |
+| Set A | 50 | 5/order | JOIN | measure | measure | measure | measure | measure |
+| Set B | 50 | Skewed | Nested | measure | measure | measure | measure | measure |
+| Set B | 50 | Skewed | JOIN | measure | measure | measure | measure | measure |
 
-Ghi thêm số mẫu, thời lượng, throughput, tỷ lệ lỗi, tải đồng thời và môi trường. Nếu không đo được byte truyền hoặc hàng JDBC đáng tin cậy, để trống và nêu giới hạn thay vì suy từ `orders.size()`.
+Also record sample count, duration, throughput, error rate, concurrency, and environment. If bytes transferred or JDBC rows cannot be measured reliably, leave blank and note the limitation instead of deriving from `orders.size()`.
 
-Không cộng p95 từng nested query để tính p95 toàn lượt. Cần tính phân phối trực tiếp trên các lượt hoàn tất tương ứng.
+Do not sum the p95 of individual nested queries to compute whole-turn p95. Compute the distribution directly over the completed iterations.
 
-## 13. Cách giải thích các kiểu kết quả
+## 13. How to Interpret Result Patterns
 
-### JOIN nhanh hơn rõ khi quan hệ nhỏ
+### JOIN Clearly Faster on Small Relationships
 
-Giả thuyết hợp lý là giảm round trip và overhead statement đem lại lợi ích lớn hơn chi phí gom hàng. Kiểm tra số SQL, lượng dữ liệu và thời gian database để xác nhận.
+A reasonable hypothesis is that eliminating round trips and statement overhead outweighs row-aggregation cost. Verify SQL counts, data volume, and database time to confirm.
 
-### JOIN giảm SQL nhưng bộ nhớ đỉnh hoặc CPU tăng
+### JOIN Reduces SQL but Increases Peak Memory or CPU
 
-Kiểm tra driver buffer, lượng dữ liệu lặp, cấu trúc resultMap và chi phí nhận diện/gom đối tượng. Không kết luận từ số query đơn thuần.
+Inspect driver buffers, repeated data volume, resultMap structure, and object-deduplication/aggregation cost. Do not draw conclusions from query count alone.
 
-### Nested select chậm hơn nhiều khi trang tăng
+### Nested Select Slows Significantly as Page Size Grows
 
-Đối chiếu số query với `P`; nếu tăng theo trang và từng query không nặng, round trip/overhead có thể đang đóng góp lớn. Lazy loading không giúp use case vẫn cần mọi collection.
+Compare query count against `P`; if it scales with page size and individual queries are lightweight, round trips and overhead are likely major contributors. Lazy loading does not help if the use case still requires all collections.
 
-### Hai cách gần nhau trên dữ liệu nhỏ
+### Both Approaches Close on Small Data
 
-Overhead cố định, cache và độ nhiễu có thể chiếm ưu thế. Kết luận chỉ áp dụng cho vùng workload đã thử, không suy ra trang lớn hoặc mạng khác cũng như vậy.
+Fixed overhead, caches, and noise may dominate. Conclusions apply only to the tested workload region; do not extrapolate to large pages or different networks.
 
-### JOIN trả ít đối tượng hoặc thiếu dòng
+### JOIN Returns Fewer Objects or Missing Lines
 
-Ưu tiên lỗi tính đúng: LIMIT sai vị trí, `<id>` thiếu, alias nhầm hoặc mapping LEFT JOIN sai. Chưa dùng số đo đó để chọn chiến lược.
+Prioritize correctness bugs first: misplaced LIMIT, missing `<id>`, wrong aliases, or broken LEFT JOIN mapping. Do not use those measurements to select a strategy.
 
-## 14. Mở rộng: dùng kết quả để chọn thiết kế
+## 14. Next Step: Using Results to Choose a Design
 
-Nếu nested select có N+1 rõ nhưng JOIN lặp dữ liệu nhiều, phương án tiếp theo có thể là:
+If nested select shows clear N+1 overhead while JOIN duplicates too much data, the next option can be:
 
 ```text
-1 query lấy trang đơn
-1 hoặc vài query lấy dòng hàng theo tập id của trang
-ghép collection trong Java
+1 query to fetch the order page
+1 or a few queries to fetch lines by the page's set of ids
+assemble collections in Java
 ```
 
-Đây là chiến lược khác cần đo, không phải một biến thể được phép trộn vào số đo A/B đang chạy. Nó có thêm yêu cầu về collection rỗng, chia nhóm tham số và tính nhất quán giữa các query.
+This is a separate strategy to benchmark, not a variant to mix into ongoing A/B numbers. It adds requirements around empty collections, parameter chunking, and cross-query consistency.
 
-Nếu màn hình chỉ cần số dòng hoặc tổng tiền, có thể chọn projection/tổng hợp theo tập thay vì tải collection. Hợp đồng dữ liệu thay đổi cần được nêu rõ khi so sánh.
+If the screen only needs line counts or total amounts, you can choose a projection/set aggregation instead of loading collections. Any change in data contract must be stated explicitly when comparing.
 
-Không mở rộng một JOIN thành nhiều collection chỉ để giữ số SQL bằng một. Quan hệ nhiều-nhiều giữa các nhánh có thể nhân số hàng mạnh hơn bài một collection này.
+Do not expand a single JOIN across multiple collections just to keep SQL count at one. Many-to-many multiplication across branches can multiply rows far more severely than this single-collection exercise.
 
-## 15. Điều kiện hoàn thành
+## 15. Completion Criteria
 
-1. Hai phương án trả cùng đồ thị, thứ tự và phạm vi tenant.
-2. Trang gốc được giới hạn đúng trước khi JOIN collection.
-3. Số SQL thực tế được đo tại điểm quan sát không bỏ sót nested select.
-4. Số hàng và dữ liệu lặp được phân biệt với số đối tượng Java.
-5. Allocation, bộ nhớ đỉnh và retained graph được mô tả đúng phương pháp.
-6. Warm-up, cache, logging và môi trường được giữ tương đương.
-7. Kết luận chỉ áp dụng cho các phân bố và mức tải đã kiểm chứng.
+1. Both approaches return identical graphs, ordering, and tenant scope.
+2. The root page is bounded properly before joining the collection.
+3. Actual SQL count is measured at an observation point that does not miss nested selects.
+4. Row count and repeated data are distinguished from Java object count.
+5. Allocation, peak memory, and retained graph are described methodologically.
+6. Warm-up, caching, logging, and environment are kept equivalent.
+7. Conclusions apply only to the verified distributions and load levels.
 
-Kết quả tốt của bài không nhất thiết là một phương án thắng trong mọi trường hợp. Đó là khả năng giải thích tại sao số query, lượng dữ liệu và bộ nhớ thay đổi, rồi chọn cách lấy dữ liệu phù hợp với use case MyBatis cụ thể.
+A good outcome from this exercise is not necessarily one approach winning everywhere. It is the ability to explain why query counts, data volume, and memory change, and then choose the data-fetching strategy suited to a specific MyBatis use case.

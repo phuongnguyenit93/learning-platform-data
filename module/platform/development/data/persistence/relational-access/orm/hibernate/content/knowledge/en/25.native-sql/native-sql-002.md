@@ -1,8 +1,8 @@
-# Tạo native query và binding tham số trong Hibernate
+# Creating Native Queries and Binding Parameters in Hibernate
 
-**Native query** cho phép ứng dụng dùng **SQL gốc của cơ sở dữ liệu** thông qua Jakarta Persistence hoặc Hibernate. Khác với HQL/JPQL (truy vấn theo tên entity và thuộc tính Java), native SQL truy vấn trực tiếp tên **bảng, cột, view và cú pháp SQL** mà database hiểu.
+**Native queries** allow an application to run **raw database SQL** through Jakarta Persistence or Hibernate. Unlike HQL/JPQL (which query by entity names and Java properties), native SQL queries directly against **table names, column names, views, and SQL syntax** understood by the database.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -19,23 +19,23 @@ List<?> rows = entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Trong ví dụ này, `book`, `title` và `price` là **tên bảng/cột thật** trong database, còn `:status` và `:minPrice` là **tham số do Hibernate bind**. Lưu ý: named parameters trong native SQL được Hibernate hỗ trợ, nhưng **không được bảo đảm portable giữa mọi JPA provider**. Nếu hệ thống cần portability cao, hãy kiểm tra cách sử dụng positional parameters của provider mục tiêu.
+In this example, `book`, `title`, and `price` are **actual table/column names** in the database, while `:status` and `:minPrice` are **parameters bound by Hibernate**. Note: named parameters in native SQL are supported by Hibernate, but **are not guaranteed to be portable across all JPA providers**. If your system requires high portability, check how positional parameters are used by the target provider.
 
-Các kỹ năng cốt lõi của bài:
+Core skills covered in this lesson:
 
-- Tạo native SELECT và native INSERT/UPDATE/DELETE.
-- Bind tham số đúng kiểu, không ghép raw input vào SQL.
-- Đọc scalar result, entity result và DTO/projection result.
-- Xử lý danh sách `IN`, giá trị NULL và các loại dữ liệu đặc biệt.
-- Hiểu sự khác biệt giữa native SQL và entity lifecycle/persistence context.
-- Sắp xếp, phân trang và kiểm soát SQL injection.
-- Kiểm thử query trên database thực tế.
+- Creating native SELECT and native INSERT/UPDATE/DELETE queries.
+- Binding parameters with proper types without concatenating raw input into SQL.
+- Reading scalar results, entity results, and DTO/projection results.
+- Handling `IN` lists, NULL values, and special data types.
+- Understanding differences between native SQL and the entity lifecycle/persistence context.
+- Sorting, pagination, and preventing SQL injection.
+- Testing queries against a real database.
 
-> **Phạm vi phiên bản:** Các ví dụ sử dụng Hibernate ORM 6.x, Jakarta Persistence (`jakarta.persistence`), Java 17+ khi dùng text block/record. Hibernate 5 thường dùng `javax.persistence`. Những API thuộc `org.hibernate.query.NativeQuery` được ghi rõ là Hibernate-specific. SQL minh họa thiên về PostgreSQL; chi tiết `RETURNING`, boolean, UUID, JSON, casts và pagination thay đổi theo DBMS/dialect.
+> **Version scope:** Examples use Hibernate ORM 6.x, Jakarta Persistence (`jakarta.persistence`), and Java 17+ for text blocks/records. Hibernate 5 typically uses `javax.persistence`. APIs under `org.hibernate.query.NativeQuery` are explicitly noted as Hibernate-specific. Illustrative SQL leans toward PostgreSQL; details for `RETURNING`, booleans, UUIDs, JSON, casts, and pagination vary by DBMS/dialect.
 
-## 1. Native SQL khác HQL/JPQL thế nào?
+## 1. How Does Native SQL Differ from HQL/JPQL?
 
-Giả sử Java entity:
+Suppose we have a Java entity:
 
 ~~~java
 @Entity
@@ -52,7 +52,7 @@ public class Book {
 }
 ~~~
 
-**HQL/JPQL** tham chiếu entity và property:
+**HQL/JPQL** references entities and properties:
 
 ~~~sql
 select b
@@ -61,7 +61,7 @@ where b.price >= :minimum
 order by b.title
 ~~~
 
-**Native SQL** tham chiếu bảng và cột vật lý:
+**Native SQL** references physical tables and columns:
 
 ~~~sql
 SELECT b.id, b.book_title, b.unit_price
@@ -70,21 +70,21 @@ WHERE b.unit_price >= :minimum
 ORDER BY b.book_title
 ~~~
 
-| Tiêu chí | HQL/JPQL | Native SQL |
+| Criterion | HQL/JPQL | Native SQL |
 |---|---|---|
-| Đối tượng được truy vấn | Entity, thuộc tính Java, association. | Bảng, cột, view, expression SQL. |
-| Query được dịch | Hibernate chuyển HQL/JPQL sang SQL. | Hibernate gửi SQL gốc tới DB, có thể xử lý parameter/pagination. |
-| Tính portable | Tương đối cao nếu dùng JPQL chuẩn. | Phụ thuộc cú pháp và kiểu dữ liệu của DBMS. |
-| Mapping kết quả | Gần với mô hình entity. | Có thể trả scalar, object array, entity hoặc DTO khi cấu hình. |
-| Tính năng DB riêng | Có thể bị giới hạn hoặc cần HQL extension. | Có thể dùng CTE, window function, hint, JSON operators, DB functions... theo DB. |
-| An toàn | Cần bind parameters. | Cũng cần bind parameters; SQL gốc không tự an toàn. |
-| Lifecycle | SELECT có thể trả managed entity; bulk JPQL DML không đi qua entity callbacks. | Native DML không đi qua entity lifecycle/cascade callbacks. |
+| Queried target | Entities, Java properties, associations. | Tables, columns, views, SQL expressions. |
+| Query translation | Hibernate translates HQL/JPQL into SQL. | Hibernate sends raw SQL to the DB, optionally handling parameters/pagination. |
+| Portability | Relatively high when using standard JPQL. | Depends on DBMS syntax and data types. |
+| Result mapping | Close to the entity model. | Can return scalars, object arrays, entities, or DTOs when configured. |
+| DB-specific features | May be limited or require HQL extensions. | Can use CTEs, window functions, hints, JSON operators, DB functions, etc. per DB. |
+| Safety | Requires parameter binding. | Also requires parameter binding; raw SQL is not safe on its own. |
+| Lifecycle | SELECT can return managed entities; bulk JPQL DML bypasses entity callbacks. | Native DML bypasses entity lifecycle/cascade callbacks. |
 
-**Không phải cứ dùng native SQL là nhanh hơn HQL.** Một câu HQL đơn giản thường được Hibernate chuyển thành SQL tương đương. Native SQL hữu ích khi cần kiểm soát SQL cụ thể hoặc dùng tính năng DBMS mà HQL không biểu diễn thuận tiện.
+**Using native SQL does not automatically make queries faster than HQL.** A simple HQL query is usually translated by Hibernate into equivalent SQL. Native SQL is useful when you need specific SQL control or DBMS features that HQL cannot express conveniently.
 
-## 2. Mô hình ví dụ xuyên suốt
+## 2. Running Example Model
 
-Giả sử có bảng:
+Suppose we have these tables:
 
 ~~~sql
 CREATE TABLE author (
@@ -106,7 +106,7 @@ CREATE INDEX ix_book_status_price ON book(status, unit_price);
 CREATE INDEX ix_book_author ON book(author_id);
 ~~~
 
-Và entity:
+And the entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -138,7 +138,7 @@ public class Book {
     @Column(name = "published_at")
     private LocalDateTime publishedAt;
 
-    // Constructors, getters/setters lược bớt.
+    // Constructors and getters/setters omitted.
 }
 
 public enum BookStatus {
@@ -146,18 +146,18 @@ public enum BookStatus {
 }
 ~~~
 
-Bài sẽ phân biệt rõ:
+This lesson distinguishes clearly:
 
-- `Book.title` trong HQL tương ứng `book.book_title` trong native SQL.
-- `Book.price` tương ứng `book.unit_price`.
-- `Book.author` là association Java; native SQL truy cập `author_id` và tự quyết định JOIN.
-- `BookStatus.PUBLISHED` là enum Java, còn cột `status` đang lưu chuỗi vì `EnumType.STRING`.
+- `Book.title` in HQL corresponds to `book.book_title` in native SQL.
+- `Book.price` corresponds to `book.unit_price`.
+- `Book.author` is a Java association; native SQL accesses `author_id` and explicitly decides JOINs.
+- `BookStatus.PUBLISHED` is a Java enum, while the `status` column stores strings because of `EnumType.STRING`.
 
-Khi database schema khác ví dụ, phải đổi **tên cột/bảng trong SQL** chứ không tự động dùng tên field Java.
+When your database schema differs from the example, you must change the **table/column names in SQL** rather than using Java field names directly.
 
-## 3. API JPA cơ bản: EntityManager.createNativeQuery()
+## 3. Core JPA API: EntityManager.createNativeQuery()
 
-Jakarta Persistence định nghĩa các overload thường gặp:
+Jakarta Persistence defines the common overloads:
 
 ~~~java
 Query createNativeQuery(String sqlString);
@@ -173,7 +173,7 @@ Query createNativeQuery(
 );
 ~~~
 
-Ví dụ SELECT:
+SELECT example:
 
 ~~~java
 Query query = entityManager.createNativeQuery(
@@ -190,27 +190,27 @@ query.setParameter("status", "PUBLISHED");
 List<?> rows = query.getResultList();
 ~~~
 
-Phương thức `getResultList()` trả kết quả của truy vấn SELECT. Với native query không cấu hình mapping, JPA provider/JDBC driver quyết định kiểu Java của các cột scalar.
+`getResultList()` returns the results of a SELECT query. For a native query without configured mapping, the JPA provider/JDBC driver determines the Java types of scalar columns.
 
-### Luồng thực thi khái niệm
+### Conceptual Execution Flow
 
 ~~~mermaid
 flowchart TD
-    A["Application tạo SQL string"] --> B["EntityManager.createNativeQuery"]
+    A["Application builds SQL string"] --> B["EntityManager.createNativeQuery"]
     B --> C["setParameter: bind values"]
     C --> D["getResultList / getSingleResult / executeUpdate"]
-    D --> E["Hibernate/JDBC chuẩn bị statement"]
-    E --> F["Database thực thi SQL"]
+    D --> E["Hibernate/JDBC prepares statement"]
+    E --> F["Database executes SQL"]
     F --> G["JDBC ResultSet / row count"]
-    G --> H["Hibernate map scalar / entity / DTO"]
-    H --> I["Application dùng kết quả"]
+    G --> H["Hibernate maps scalar / entity / DTO"]
+    H --> I["Application uses results"]
 ~~~
 
-Khi `createNativeQuery()` được gọi, không nên giả định SQL đã được thực thi ngay. Thao tác thực thi thường xảy ra khi gọi `getResultList()`, `getSingleResult()` hoặc `executeUpdate()`.
+When `createNativeQuery()` is called, do not assume the SQL has executed yet. Execution typically happens when `getResultList()`, `getSingleResult()`, or `executeUpdate()` is invoked.
 
-## 4. Native SELECT trả một cột
+## 4. Native SELECT Returning a Single Column
 
-Ví dụ truy vấn danh sách ISBN:
+Example querying a list of ISBNs:
 
 ~~~java
 List<?> rawIsbns = entityManager.createNativeQuery(
@@ -230,11 +230,11 @@ for (Object raw : rawIsbns) {
 }
 ~~~
 
-Khi SELECT **một cột scalar**, mỗi phần tử thông thường là một giá trị Java tương ứng với cột, **không phải** một `Object[]` có một phần tử. Kiểu có thể là `String`, `Integer`, `Long`, `BigDecimal`, `Timestamp`... phụ thuộc kiểu SQL, JDBC driver, Hibernate và mapping.
+When selecting a **single scalar column**, each element is normally a Java value corresponding to the column, **not** a one-element `Object[]`. The type may be `String`, `Integer`, `Long`, `BigDecimal`, `Timestamp`, etc., depending on the SQL type, JDBC driver, Hibernate, and mapping.
 
-Không áp dụng một kiểu cast dựa trên giả định không được kiểm tra. Đặc biệt, cột số nguyên và kết quả aggregate có thể khác kiểu Java giữa dialect/driver.
+Do not cast based on untested assumptions. In particular, integer columns and aggregate results can have different Java types across dialects/drivers.
 
-## 5. Native SELECT trả nhiều cột
+## 5. Native SELECT Returning Multiple Columns
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -261,18 +261,18 @@ for (Object row : rows) {
 }
 ~~~
 
-Cần nhớ:
+Key points:
 
-1. Thứ tự phần tử của `Object[]` tương ứng thứ tự cột trong SELECT.
-2. Alias SQL không tự tạo DTO.
-3. Kiểu scalar có thể bị driver/dialect ảnh hưởng.
-4. Nếu đổi thứ tự cột trong SQL mà không cập nhật code đọc mảng, giá trị có thể bị map sai.
+1. Element order in `Object[]` corresponds to column order in SELECT.
+2. SQL aliases do not automatically create DTOs.
+3. Scalar types can be influenced by the driver/dialect.
+4. Changing column order in SQL without updating array-reading code will mis-map values.
 
-Với nhiều cột và logic ứng dụng nghiêm túc, nên dùng result mapping hoặc DTO thay vì lan truyền `Object[]` khắp service.
+For multiple columns and serious application logic, use a result mapping or DTO rather than passing `Object[]` across services.
 
-## 6. Binding tham số tên (named parameters)
+## 6. Binding Named Parameters
 
-Hibernate hỗ trợ dạng `:parameterName` trong native SQL:
+Hibernate supports `:parameterName` in native SQL:
 
 ~~~java
 Query query = entityManager.createNativeQuery(
@@ -291,18 +291,18 @@ query.setParameter("minPrice", new BigDecimal("150000"));
 List<?> rows = query.getResultList();
 ~~~
 
-Giải thích:
+Explanation:
 
-- `:status` và `:minPrice` là placeholders do Hibernate quản lý.
-- `setParameter("status", ...)` truyền **giá trị**, không phải một đoạn cú pháp SQL.
-- JDBC bind values theo kiểu phù hợp thay vì nối literal trực tiếp vào SQL string.
-- Có thể lặp một named parameter trong SQL nếu Hibernate parser/version hỗ trợ và query được thiết kế phù hợp.
+- `:status` and `:minPrice` are placeholders managed by Hibernate.
+- `setParameter("status", ...)` passes a **value**, not a SQL syntax fragment.
+- JDBC binds values with appropriate types instead of concatenating literals into the SQL string.
+- A named parameter can be repeated in SQL if supported by the Hibernate parser/version and the query is structured properly.
 
-**Portability:** JPA không bảo đảm named parameters được hỗ trợ trong mọi native query implementation. Ví dụ trên dựa vào Hibernate. Nếu chuyển provider, cần kiểm tra tài liệu của provider đó, thường dùng positional parameter chuẩn được provider hỗ trợ.
+**Portability:** JPA does not guarantee named parameters are supported in all native query implementations. The example above relies on Hibernate. If switching providers, check the target provider's documentation and typically use standard positional parameters supported by that provider.
 
-## 7. Binding tham số vị trí (positional parameters)
+## 7. Binding Positional Parameters
 
-Đối với native SQL, dạng marker vị trí kiểu JDBC thường là dấu `?`:
+For native SQL, JDBC-style positional markers are typically `?`:
 
 ~~~java
 Query query = entityManager.createNativeQuery(
@@ -321,23 +321,23 @@ query.setParameter(2, new BigDecimal("150000"));
 List<?> rows = query.getResultList();
 ~~~
 
-Với JPA parameter binding, **vị trí thường bắt đầu từ 1**, không phải 0. Đừng nhầm với chỉ số mảng `Object[]` khi đọc kết quả, vì mảng Java bắt đầu từ 0.
+In JPA parameter binding, **positions typically start at 1**, not 0. Do not confuse this with `Object[]` array indices when reading results, because Java arrays are 0-indexed.
 
-Một số provider/phiên bản hỗ trợ dạng `?1`, `?2` trong native SQL; hỗ trợ cụ thể có khác nhau, vì vậy hãy dùng cú pháp mà Hibernate/JPA provider và JDBC dialect đang sử dụng xác nhận. Không trộn lẫn `?`, `?1` và `:name` tùy tiện trong cùng query.
+Some providers/versions support `?1`, `?2` in native SQL; specific support varies, so use the syntax confirmed by your Hibernate/JPA provider and JDBC dialect. Do not mix `?`, `?1`, and `:name` arbitrarily within the same query.
 
-### Named hay positional?
+### Named vs. Positional?
 
-| Tiêu chí | Named parameter | Positional parameter |
+| Criterion | Named parameter | Positional parameter |
 |---|---|---|
-| Ví dụ | `:status` | `?` |
-| Dễ đọc khi query dài | Cao | Thấp hơn. |
-| Bảo trì khi đổi thứ tự điều kiện | Thường dễ hơn. | Dễ sai nếu quên đổi chỉ số. |
-| Hỗ trợ Hibernate native query | Có. | Có, theo cú pháp hỗ trợ. |
-| Portability giữa JPA providers | Không được bảo đảm. | Thường là lựa chọn portable hơn, theo API/provider. |
+| Example | `:status` | `?` |
+| Readability in long queries | High | Lower. |
+| Maintenance when reordering conditions | Usually easier. | Error-prone if indices are not updated. |
+| Hibernate native query support | Yes. | Yes, per supported syntax. |
+| Portability across JPA providers | Not guaranteed. | Usually the more portable option, per API/provider. |
 
-## 8. Tham số nào được bind?
+## 8. What Can Be Bound as Parameters?
 
-Binding phù hợp cho **dữ liệu/value expressions**:
+Binding is appropriate for **data/value expressions**:
 
 ~~~sql
 WHERE status = :status
@@ -345,19 +345,19 @@ WHERE status = :status
   AND published_at < :cutoff
 ~~~
 
-Binding **không** dùng để thay tên bảng, tên cột, keyword SQL hoặc hướng ORDER BY:
+Binding **cannot** replace table names, column names, SQL keywords, or ORDER BY directions:
 
 ~~~sql
-SELECT * FROM :tableName          -- Sai ý tưởng: tên bảng không là value
-ORDER BY :sortColumn              -- Không sort theo tên cột được bind
-ORDER BY unit_price :direction    -- ASC/DESC không bind như value
+SELECT * FROM :tableName          -- Wrong idea: table name is not a value
+ORDER BY :sortColumn              -- Does not sort by the bound column name
+ORDER BY unit_price :direction    -- ASC/DESC cannot be bound as a value
 ~~~
 
-Nếu thực sự cần dynamic table/column/sort, hãy chọn từ **allowlist cố định** do application định nghĩa, không nối raw input của người dùng.
+If dynamic table/column/sorting is genuinely needed, select from a **fixed allowlist** defined by the application rather than concatenating raw user input.
 
-## 9. Tránh SQL injection: giá trị phải được bind
+## 9. Avoiding SQL Injection: Values Must Be Bound
 
-Không an toàn:
+Unsafe:
 
 ~~~java
 String sql =
@@ -366,9 +366,9 @@ String sql =
 List<?> rows = entityManager.createNativeQuery(sql).getResultList();
 ~~~
 
-Nếu input chứa dấu nháy hoặc các ký tự SQL đặc biệt, nó có thể làm thay đổi logic query, gây lỗi hoặc SQL injection.
+If the input contains quotes or special SQL characters, it can alter the query logic, cause errors, or enable SQL injection.
 
-An toàn hơn:
+Safer:
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -378,9 +378,9 @@ List<?> rows = entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Parameter binding giúp tách dữ liệu khỏi cú pháp SQL. Tuy nhiên, binding **không** tự xử lý mọi vấn đề nghiệp vụ: cần validate giá trị, quyền truy cập, số lượng trả về, giới hạn thời gian truy vấn và khả năng dữ liệu chứa wildcard.
+Parameter binding separates data from SQL syntax. However, binding **does not** handle all business concerns automatically: you still need value validation, access control, result limits, query timeouts, and handling of wildcard characters.
 
-### LIKE cần escape wildcard nếu tìm literal
+### LIKE Needs Wildcard Escaping for Literal Searches
 
 ~~~sql
 SELECT id, book_title
@@ -401,7 +401,7 @@ static String containsLiteralPattern(String input) {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 query.setParameter(
@@ -410,11 +410,11 @@ query.setParameter(
 );
 ~~~
 
-Như vậy, ký tự `%` và `_` do người dùng nhập sẽ được xem như dữ liệu literal, không phải wildcard. Điều kiện chữ hoa/chữ thường và collation vẫn phụ thuộc database.
+Thus, `%` and `_` entered by the user are treated as literal characters rather than wildcards. Case sensitivity and collation behavior still depend on the database.
 
-## 10. Dynamic ORDER BY bằng allowlist
+## 10. Dynamic ORDER BY Using an Allowlist
 
-Khi API cho phép client chọn sort field:
+When an API lets the client choose a sort field:
 
 ~~~java
 String orderColumn = switch (sortField) {
@@ -437,13 +437,13 @@ Query query = entityManager.createNativeQuery(sql);
 query.setParameter("status", "PUBLISHED");
 ~~~
 
-Đoạn trên chỉ an toàn vì `orderColumn` được lấy từ allowlist và `orderDirection` được tạo từ boolean của application. Không thay `switch` bằng cách gắn trực tiếp `sortField` vào SQL.
+This snippet is safe only because `orderColumn` comes from an allowlist and `orderDirection` is derived from an application boolean. Never replace `switch` by inserting `sortField` directly into SQL.
 
-Thêm `b.id` làm tie-breaker để ổn định thứ tự khi nhiều bản ghi có cùng giá trị sort. Nếu sortField mặc định là `id`, ORDER BY có thể chứa ID hai lần; điều đó không cần thiết nhưng không làm thay đổi ý nghĩa.
+Adding `b.id` as a tie-breaker stabilizes ordering when multiple records share the same sort value. If the default `sortField` is `id`, ORDER BY may list the ID twice; that is redundant but does not alter semantics.
 
-## 11. Bind danh sách cho IN với Hibernate NativeQuery
+## 11. Binding Lists for IN with Hibernate NativeQuery
 
-Một nhu cầu phổ biến là tìm theo nhiều ID:
+A common need is searching by multiple IDs:
 
 ~~~sql
 SELECT b.*
@@ -451,7 +451,7 @@ FROM book b
 WHERE b.id IN (:ids)
 ~~~
 
-Hibernate NativeQuery hỗ trợ binding collection bằng `setParameterList()`:
+Hibernate `NativeQuery` supports binding collections via `setParameterList()`:
 
 ~~~java
 import org.hibernate.Session;
@@ -474,11 +474,11 @@ query.setParameterList("ids", List.of(10L, 20L, 30L));
 List<Book> books = query.getResultList();
 ~~~
 
-Hibernate triển khai expansion/binding phù hợp thành các JDBC placeholders. Không nối danh sách raw thành một chuỗi `"10,20,30"` rồi chèn vào SQL.
+Hibernate performs appropriate expansion/binding into JDBC placeholders. Never concatenate a raw list into a string `"10,20,30"` and splice it into SQL.
 
-### Collection rỗng
+### Empty Collections
 
-Đừng mặc định `IN (:ids)` với collection rỗng có cùng behavior trên mọi Hibernate version và dialect. Nên quyết định trước:
+Do not assume `IN (:ids)` with an empty collection behaves identically across all Hibernate versions and dialects. Decide up front:
 
 ~~~java
 if (ids.isEmpty()) {
@@ -486,19 +486,19 @@ if (ids.isEmpty()) {
 }
 ~~~
 
-Đây là lựa chọn đúng khi nghiệp vụ là “chỉ trả những ID được cung cấp”. Nếu empty collection có nghĩa “không lọc theo ID”, cần bỏ predicate `IN` khi dựng query. Hai semantics khác nhau.
+This is the right choice when the business rule is “return only the supplied IDs.” If an empty collection means “do not filter by ID,” omit the `IN` predicate when building the query. Those are two different semantics.
 
-### NULL trong IN/NOT IN
+### NULL in IN/NOT IN
 
-`NOT IN` có bẫy SQL three-valued logic khi danh sách chứa `NULL`. Các rows không khớp vẫn có thể bị loại vì điều kiện thành UNKNOWN. Không cho giá trị null lọt vào danh sách exclusion nếu không có semantics rõ; trong nhiều tình huống kiểm tra không tồn tại, `NOT EXISTS` tốt hơn.
+`NOT IN` has a SQL three-valued logic trap when the list contains `NULL`. Non-matching rows can still be filtered out because the condition evaluates to UNKNOWN. Do not allow null values into an exclusion list without explicit semantics; in many existence checks, `NOT EXISTS` is better.
 
-### Danh sách rất lớn
+### Very Large Lists
 
-Mỗi DBMS có giới hạn và chi phí khác nhau cho số bind parameters hoặc kích thước SQL statement. Nếu danh sách hàng chục/hàng trăm nghìn ID, cân nhắc temp table, table-valued parameters, bulk-loading và JOIN, hoặc chiến lược batch có kiểm soát. Không tự giả định một `IN` cực dài luôn tối ưu.
+Each DBMS has different limits and costs for the number of bind parameters or SQL statement size. For tens or hundreds of thousands of IDs, consider temp tables, table-valued parameters, bulk loading plus JOIN, or controlled batching. Do not assume an enormous `IN` list is always optimal.
 
-## 12. Kiểu số: Integer, Long, BigDecimal và aggregate
+## 12. Numeric Types: Integer, Long, BigDecimal, and Aggregates
 
-Native SQL có thể trả kiểu số khác nhau tùy JDBC driver:
+Native SQL can return different numeric types depending on the JDBC driver:
 
 ~~~java
 Object raw = entityManager.createNativeQuery(
@@ -508,9 +508,9 @@ Object raw = entityManager.createNativeQuery(
 long count = ((Number) raw).longValue();
 ~~~
 
-Cast qua `Number` thường linh hoạt hơn ép cứng một kiểu `Long` khi chưa khai báo scalar mapping. Cần lưu ý conversion và range: `longValue()` có thể mất phần thập phân hoặc overflow nếu dữ liệu không phù hợp; với COUNT thông thường cần giá trị nguyên.
+Casting through `Number` is usually more flexible than hard-casting to `Long` when no scalar mapping is declared. Watch conversions and ranges: `longValue()` can drop fractional parts or overflow if the data does not fit; for `COUNT`, an integer value is normally expected.
 
-Với tiền tệ:
+For currency:
 
 ~~~java
 query.setParameter(
@@ -519,9 +519,9 @@ query.setParameter(
 );
 ~~~
 
-Đừng bind giá bằng `double` khi domain cần độ chính xác thập phân. Schema `NUMERIC(15,2)` kết hợp `BigDecimal` thường hợp lý hơn cho tiền.
+Do not bind prices as `double` when the domain requires decimal precision. `NUMERIC(15,2)` paired with `BigDecimal` is usually more appropriate for money.
 
-### COUNT với GROUP BY
+### COUNT with GROUP BY
 
 ~~~sql
 SELECT status, COUNT(*) AS total
@@ -530,11 +530,11 @@ GROUP BY status
 ORDER BY status
 ~~~
 
-Kết quả nhiều cột thường là `Object[]`, trong đó `total` có thể mang kiểu số khác nhau theo mapping/driver. Hãy chuyển đổi có kiểm soát hoặc khai báo scalar type rõ bằng Hibernate API.
+Multi-column results are normally `Object[]`, where `total` may have different numeric types depending on mapping/driver. Convert deliberately or declare an explicit scalar type with Hibernate APIs.
 
-## 13. Hibernate-specific: addScalar() để khai báo kiểu kết quả
+## 13. Hibernate-Specific: addScalar() to Declare Result Types
 
-Hibernate cung cấp `NativeQuery.addScalar()` để mô tả scalar column:
+Hibernate provides `NativeQuery.addScalar()` to describe scalar columns:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -549,15 +549,15 @@ query.addScalar("total", Long.class);
 Long total = query.getSingleResult();
 ~~~
 
-Tùy Hibernate version/API overload, có thể không cần `resultClass` khi dùng `addScalar`. Ví dụ minh họa một query trả một cột có alias `total` và mong kiểu `Long`. Nếu đang dùng Hibernate 5 hoặc phiên bản API khác, cần dùng overload của `NativeQuery` tương ứng.
+Depending on the Hibernate version/API overload, `resultClass` may not be needed when using `addScalar`. The example illustrates a query returning one column aliased `total` expected as `Long`. If using Hibernate 5 or another API version, use the corresponding `NativeQuery` overload.
 
-Một số lợi ích:
+Benefits include:
 
-- Kiểm soát Java type của cột scalar.
-- Tránh suy luận kiểu từ JDBC metadata khi không cần thiết.
-- Làm rõ alias/cấu trúc kết quả của query.
+- Controlling the Java type of scalar columns.
+- Avoiding unnecessary type inference from JDBC metadata.
+- Clarifying the query's result aliases/structure.
 
-Với nhiều scalar columns:
+With multiple scalar columns:
 
 ~~~java
 NativeQuery<?> query = session.createNativeQuery(
@@ -575,27 +575,27 @@ query.setParameter("status", "PUBLISHED");
 List<?> rows = query.getResultList();
 ~~~
 
-Thứ tự scalars và shape của kết quả cần được xử lý theo mapping/phiên bản đang dùng. Nếu cần kiểu DTO rõ ràng, dùng result set mapping hoặc transformer.
+Scalar order and result shape must be handled per the mapping/version in use. If an explicit DTO type is needed, use a result set mapping or transformer.
 
-## 14. Bind boolean và enum: phải hiểu cột vật lý
+## 14. Binding Booleans and Enums: Understand the Physical Column
 
-Native SQL làm việc với representation của database, không phải lúc nào cũng tự biết mapping field của entity.
+Native SQL operates on database representations and does not always know entity field mappings automatically.
 
-Với cột `status VARCHAR` lưu tên enum:
+For a `status VARCHAR` column storing enum names:
 
 ~~~java
 query.setParameter("status", BookStatus.PUBLISHED.name());
 ~~~
 
-Nếu bind `BookStatus.PUBLISHED` trực tiếp, Hibernate có thể suy luận Java type/enum binding theo ngữ cảnh, nhưng native SQL không luôn có metadata thuộc tính entity để xác định SQL representation như HQL. Vì vậy, với native query, bind biểu diễn tương ứng schema (ví dụ tên enum) hoặc cung cấp kiểu Hibernate/JDBC tường minh nếu cần.
+If you bind `BookStatus.PUBLISHED` directly, Hibernate may infer the Java type/enum binding contextually, but native SQL does not always have entity attribute metadata to determine the SQL representation as HQL does. Therefore, for native queries, bind the schema-matching representation (such as the enum name) or supply an explicit Hibernate/JDBC type if needed.
 
-Với boolean, DB có thể lưu `BOOLEAN` thật, số 0/1, ký tự hoặc representation khác theo DBMS/mapping. Không giả định `true` trong Java luôn là `1` trong database.
+For booleans, the DB may store a real `BOOLEAN`, 0/1 numbers, characters, or another representation depending on DBMS/mapping. Do not assume Java `true` is always `1` in the database.
 
-Nếu SQL query phụ thuộc mapping converter như `AttributeConverter`, cần kiểm tra xem native scalar parameter có sử dụng converter hay không; không mặc định Hibernate sẽ áp dụng converter khi SQL không tham chiếu attribute path có type metadata.
+If a SQL query relies on a mapping converter like `AttributeConverter`, verify whether native scalar parameters apply the converter; do not assume Hibernate applies converters when the SQL does not reference an attribute path with type metadata.
 
-## 15. Bind ngày giờ, timezone và kiểu JDBC
+## 15. Binding Dates/Times, Timezones, and JDBC Types
 
-Ví dụ native SQL:
+Native SQL example:
 
 ~~~sql
 SELECT b.*
@@ -605,7 +605,7 @@ WHERE b.published_at >= :fromTime
 ORDER BY b.published_at
 ~~~
 
-Với Hibernate 6 và Java time types, có thể bind:
+With Hibernate 6 and `java.time` types, you can bind:
 
 ~~~java
 query.setParameter(
@@ -618,35 +618,35 @@ query.setParameter(
 );
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `LocalDate` biểu diễn ngày không có giờ.
-- `LocalDateTime` không chứa timezone/offset.
-- `Instant` biểu diễn thời điểm trên timeline.
-- `OffsetDateTime` có offset.
-- Kiểu cột `TIMESTAMP` và `TIMESTAMP WITH TIME ZONE` có semantics khác nhau giữa DBMS.
+- `LocalDate` represents a date without time.
+- `LocalDateTime` contains no timezone/offset.
+- `Instant` represents a point on the timeline.
+- `OffsetDateTime` includes an offset.
+- `TIMESTAMP` and `TIMESTAMP WITH TIME ZONE` columns have different semantics across DBMSs.
 
-Native query không tự sửa sai nếu application dùng một timezone nhưng DB lưu dữ liệu theo timezone khác. Quy ước lưu UTC/zone và bind type nên nhất quán.
+Native queries do not automatically fix mismatches if the application uses one timezone while the DB stores data in another. UTC/zone storage conventions and bound types must be consistent.
 
-Nếu driver/provider không suy luận được kiểu của một parameter, dùng overload binding có type hoặc chuyển sang JDBC type tương ứng theo API đang dùng. Tránh gửi datetime như chuỗi text rồi dựa vào implicit SQL cast.
+If the driver/provider cannot infer a parameter's type, use a type-aware binding overload or convert to the corresponding JDBC type per the API in use. Avoid passing datetimes as text strings and relying on implicit SQL casts.
 
-## 16. Binding NULL: vì sao đôi khi phải khai báo kiểu?
+## 16. Binding NULL: Why Is Explicit Typing Sometimes Required?
 
-Một cách lọc optional hay thấy:
+A commonly seen optional filter:
 
 ~~~sql
 WHERE (:isbn IS NULL OR b.isbn = :isbn)
 ~~~
 
-Cách này tiện nhưng **không luôn portable trong native SQL**: một số DB/driver khó suy luận type cho một placeholder NULL không có thông tin kiểu. PostgreSQL chẳng hạn có thể báo không xác định được data type của parameter trong một số biểu thức.
+This is convenient, but **not always portable in native SQL**: some DBs/drivers struggle to infer a type for a NULL placeholder without type metadata. PostgreSQL, for instance, may report that it cannot determine the data type of a parameter in certain expressions.
 
-Giải pháp thực tế:
+Practical solutions:
 
-1. Nếu có filter, thêm predicate `b.isbn = :isbn` và bind string.
-2. Nếu không có filter, bỏ predicate khỏi SQL.
-3. Nếu bắt buộc bind NULL, dùng type binding phù hợp với API/dialect hoặc SQL CAST thích hợp.
+1. If the filter is present, add `b.isbn = :isbn` and bind the string.
+2. If absent, omit the predicate from the SQL.
+3. If NULL must be bound, use type binding suited to the API/dialect or an appropriate SQL `CAST`.
 
-Ví dụ dynamic predicate:
+Dynamic predicate example:
 
 ~~~java
 StringBuilder sql = new StringBuilder(
@@ -666,11 +666,11 @@ if (isbn != null) {
 }
 ~~~
 
-Việc chọn thêm/bỏ predicate trong source code an toàn khi chỉ nối các chuỗi SQL **cố định** do application định nghĩa, không chèn raw user input.
+Adding/omitting predicates in source code is safe as long as you concatenate only **fixed** application-defined SQL strings and never insert raw user input.
 
-## 17. Tạo native query trả entity managed
+## 17. Creating Native Queries That Return Managed Entities
 
-Có thể yêu cầu Hibernate/JPA map hàng từ SQL thành entity `Book`:
+You can instruct Hibernate/JPA to map SQL rows into `Book` entities:
 
 ~~~java
 Query query = entityManager.createNativeQuery(
@@ -689,11 +689,11 @@ List<?> raw = query.getResultList();
 
 for (Object item : raw) {
     Book book = (Book) item;
-    // book là entity kết quả được Hibernate map.
+    // book is the result entity mapped by Hibernate.
 }
 ~~~
 
-Nếu cần Hibernate typed API:
+If you need the Hibernate typed API:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -713,17 +713,17 @@ query.setParameter("status", "PUBLISHED");
 List<Book> books = query.getResultList();
 ~~~
 
-**Quan trọng:** Entity mapping cần các cột mà Hibernate yêu cầu để hydrate entity, đặc biệt **primary key**, discriminator (nếu inheritance) và những cột cần cho entity/subclass mapping. `SELECT b.*` thường là lựa chọn khởi đầu khi một bảng chứa các cột entity cần thiết. Với entity phức tạp, secondary tables, formula, inheritance hoặc multi-table mapping, cần kiểm tra đủ cột/alias theo Hibernate.
+**Important:** Entity mapping requires the columns Hibernate needs to hydrate the entity, especially the **primary key**, discriminator (for inheritance), and columns required for entity/subclass mappings. `SELECT b.*` is often a starting choice when one table holds the needed entity columns. For complex entities, secondary tables, formulas, inheritance, or multi-table mappings, you must verify sufficient columns/aliases for Hibernate.
 
-### Managed hay detached?
+### Managed or Detached?
 
-Trong persistence context đang hoạt động, native query trả entity qua ORM mapping thường trả **managed entities** (trừ trường hợp query/EM được cấu hình riêng). Hibernate vẫn áp dụng identity map: cùng entity key trong một persistence context tham chiếu cùng managed instance.
+Within an active persistence context, a native query returning entities via ORM mapping normally returns **managed entities** (unless configured otherwise via query/EM settings). Hibernate still applies the identity map: the same entity key in a persistence context references the same managed instance.
 
-Điều này **không** có nghĩa mọi association sẽ tự động fetch; lazy-loading và fetch plan vẫn phụ thuộc mapping/những gì query cấu hình.
+This does **not** mean all associations are automatically fetched; lazy loading and fetch plans still depend on the mapping and query configuration.
 
-## 18. Không SELECT thiếu cột khi muốn map entity
+## 18. Do Not Select Missing Columns When Mapping Entities
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~java
 entityManager.createNativeQuery(
@@ -732,9 +732,9 @@ entityManager.createNativeQuery(
 );
 ~~~
 
-Nếu `Book` có các thuộc tính persistent như `price`, `status` hoặc các FK mà Hibernate cần hydrate, việc SELECT thiếu cột có thể dẫn tới lỗi column not found, kết quả thiếu state hoặc behavior phụ thuộc mapping/provider.
+If `Book` has persistent properties like `price`, `status`, or FKs that Hibernate needs to hydrate, omitting columns can cause column-not-found errors, incomplete state, or mapping/provider-dependent behavior.
 
-Nếu chỉ cần ID và title, hãy lấy **scalar/DTO projection**:
+If you only need ID and title, use a **scalar/DTO projection**:
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -742,11 +742,11 @@ List<?> rows = entityManager.createNativeQuery(
 ).getResultList();
 ~~~
 
-Không nên ép một row chứa vài cột thành entity đầy đủ khi entity mapping yêu cầu nhiều cột.
+Do not force a few-column row into a full entity when the entity mapping requires more columns.
 
-## 19. JOIN và native entity result mapping
+## 19. JOINs and Native Entity Result Mapping
 
-Native SQL có thể JOIN để lọc:
+Native SQL can JOIN to filter:
 
 ~~~java
 NativeQuery<Book> query = session.createNativeQuery(
@@ -764,13 +764,13 @@ query.setParameter("pattern", "Nguyen%");
 List<Book> books = query.getResultList();
 ~~~
 
-`SELECT b.*` giúp tránh alias collision khi hai bảng đều có `id`, `created_at` hoặc tên cột giống nhau. Truy vấn này **không tự đồng nghĩa fetch join association Author** như `JOIN FETCH` trong HQL. Nó JOIN để lọc SQL rows và map phần `b.*` thành Book.
+`SELECT b.*` avoids alias collisions when both tables share `id`, `created_at`, or identical column names. This query **does not automatically mean fetch-joining the `Author` association** like `JOIN FETCH` in HQL. It joins to filter SQL rows and maps `b.*` into `Book`.
 
-Với quan hệ một-nhiều, JOIN có thể nhân số SQL rows và dẫn tới kết quả trùng theo root entity. Nếu mục tiêu chỉ kiểm tra tồn tại child, `EXISTS` thường rõ hơn. Nếu cần map nhiều entity trong một row, dùng `@SqlResultSetMapping` hoặc Hibernate-specific API phù hợp.
+With one-to-many relationships, JOINs can multiply SQL rows and produce duplicate root entities. If the goal is simply checking child existence, `EXISTS` is usually clearer. If multiple entities must be mapped per row, use `@SqlResultSetMapping` or an appropriate Hibernate-specific API.
 
-## 20. Mapping kết quả thành DTO với @SqlResultSetMapping
+## 20. Mapping Results to DTOs with @SqlResultSetMapping
 
-Khi query tổng hợp nhiều cột và muốn DTO có kiểu rõ:
+When a query aggregates multiple columns and you want a strongly typed DTO:
 
 ~~~java
 public record BookSummary(
@@ -780,7 +780,7 @@ public record BookSummary(
 ) {}
 ~~~
 
-Khai báo result set mapping trên một managed entity (ví dụ Book):
+Declare the result set mapping on a managed entity (for example, `Book`):
 
 ~~~java
 @SqlResultSetMapping(
@@ -799,11 +799,11 @@ Khai báo result set mapping trên một managed entity (ví dụ Book):
 public class Book {
     @Id
     private Long id;
-    // Các thuộc tính khác...
+    // Other properties...
 }
 ~~~
 
-SQL cần alias khớp mapping:
+SQL needs aliases matching the mapping:
 
 ~~~sql
 SELECT
@@ -816,7 +816,7 @@ GROUP BY b.id, b.book_title
 ORDER BY b.id
 ~~~
 
-Thực thi:
+Execution:
 
 ~~~java
 Query query = entityManager.createNativeQuery(
@@ -840,16 +840,16 @@ for (Object row : rows) {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Thứ tự và kiểu `@ColumnResult` phải tương thích constructor/record canonical constructor.
-- `@SqlResultSetMapping` là JPA API, nhưng việc xử lý conversion của `COUNT` sang `Long` cần kiểm tra provider/dialect.
-- SQL alias phải khớp với `@ColumnResult(name=...)`.
-- DTO result **không phải managed entity** và không được dirty checking như entity.
+- The order and types of `@ColumnResult` must be compatible with the constructor/record canonical constructor.
+- `@SqlResultSetMapping` is a JPA API, but conversion of `COUNT` to `Long` should be verified for your provider/dialect.
+- SQL aliases must match `@ColumnResult(name=...)`.
+- DTO results are **not managed entities** and are not dirty-checked as entities.
 
-## 21. Named native query để tái sử dụng SQL
+## 21. Named Native Queries for Reusing SQL
 
-JPA cho phép khai báo `@NamedNativeQuery`:
+JPA allows declaring `@NamedNativeQuery`:
 
 ~~~java
 @NamedNativeQuery(
@@ -871,7 +871,7 @@ public class Book {
 }
 ~~~
 
-Thực thi với Hibernate:
+Executing with Hibernate:
 
 ~~~java
 List<?> books = entityManager.createNamedQuery(
@@ -881,13 +881,13 @@ List<?> books = entityManager.createNamedQuery(
 .getResultList();
 ~~~
 
-**Cảnh báo portability:** Named native SQL có `:status` là dạng Hibernate hỗ trợ; một provider khác có thể chỉ hỗ trợ positional markers. Nếu ứng dụng phải chuyển JPA provider, xác minh parameter syntax và kết quả mapping.
+**Portability warning:** Named native SQL with `:status` is Hibernate-supported; another provider may support only positional markers. If the application might switch JPA providers, verify parameter syntax and result mappings.
 
-Named native query giúp tổ chức truy vấn cố định, tránh lặp SQL string và có thể được provider kiểm tra metadata ở giai đoạn khởi tạo. Nó không tự thay thế việc kiểm thử SQL theo dialect/schema thực tế.
+Named native queries organize static queries, avoid duplicating SQL strings, and can have metadata checked by the provider at startup. They do not replace testing SQL against the actual dialect and schema.
 
-## 22. Native query qua Hibernate Session API
+## 22. Native Queries via the Hibernate Session API
 
-Nếu cần tính năng riêng của Hibernate:
+When Hibernate-specific features are needed:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -902,22 +902,22 @@ query.setParameter("status", "PUBLISHED");
 List<Book> books = query.getResultList();
 ~~~
 
-Những khả năng Hibernate-specific thường dùng:
+Common Hibernate-specific capabilities:
 
-| API/cơ chế | Công dụng |
+| API/Mechanism | Purpose |
 |---|---|
-| `Session.createNativeQuery(sql, Book.class)` | Tạo native query có entity result class. |
-| `NativeQuery.addScalar(...)` | Mô tả cột scalar/Java type rõ ràng. |
-| `NativeQuery.setParameterList(...)` | Bind một collection cho IN predicate. |
-| `NativeQuery.addSynchronizedEntityClass(...)` | Khai báo entity query spaces nhằm hỗ trợ auto-flush và cache synchronization. |
-| `NativeQuery.addSynchronizedQuerySpace(...)` | Khai báo bảng/query space SQL ảnh hưởng đến query. |
-| `Query.setTupleTransformer(...)` | Chuyển tuple thành đối tượng khác theo API Hibernate phù hợp. |
+| `Session.createNativeQuery(sql, Book.class)` | Create a native query with an entity result class. |
+| `NativeQuery.addScalar(...)` | Explicitly describe scalar columns/Java types. |
+| `NativeQuery.setParameterList(...)` | Bind a collection for an IN predicate. |
+| `NativeQuery.addSynchronizedEntityClass(...)` | Declare entity query spaces for auto-flush and cache synchronization. |
+| `NativeQuery.addSynchronizedQuerySpace(...)` | Declare SQL tables/query spaces affected by the query. |
+| `Query.setTupleTransformer(...)` | Transform tuples into other objects per the appropriate Hibernate API. |
 
-Tên method/overload có thể khác giữa Hibernate 5 và 6, nhất là API type mapping, transformer và result mapping. Nếu ứng dụng muốn chỉ phụ thuộc JPA, ưu tiên `EntityManager` và `@SqlResultSetMapping` khi chúng đáp ứng được nhu cầu.
+Method names/overloads can differ between Hibernate 5 and 6, especially for type mapping, transformers, and result mapping APIs. If the application wants to depend only on JPA, prefer `EntityManager` and `@SqlResultSetMapping` whenever they meet requirements.
 
 ## 23. Native INSERT, UPDATE, DELETE
 
-Native DML thường dùng `executeUpdate()`:
+Native DML typically uses `executeUpdate()`:
 
 ~~~java
 int changed = entityManager.createNativeQuery(
@@ -932,7 +932,7 @@ int changed = entityManager.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Lệnh phải chạy trong transaction khi là thao tác ghi:
+Write operations must run inside a transaction:
 
 ~~~java
 @Transactional
@@ -950,7 +950,7 @@ public int updateBookPrice(Long id, BigDecimal price) {
 }
 ~~~
 
-`@Transactional` ở đây là ví dụ Spring transaction management. Trong môi trường application-managed `EntityManager`, dùng `EntityTransaction.begin()/commit()` tương ứng; trong JTA, dùng transaction container.
+`@Transactional` here illustrates Spring transaction management. In an application-managed `EntityManager` environment, use `EntityTransaction.begin()/commit()` accordingly; in JTA, use container transactions.
 
 ### INSERT
 
@@ -973,7 +973,7 @@ int inserted = entityManager.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Ví dụ dùng ID tường minh để tập trung vào binding. Trong ứng dụng thật, phải tuân theo ID generation, constraints và schema DB. Không tự chèn ID vào cột identity nếu schema không cho phép.
+The example uses an explicit ID to focus on binding. In a real application, you must follow DB ID generation, constraints, and schema rules. Do not manually insert IDs into identity columns if the schema forbids it.
 
 ### DELETE
 
@@ -985,11 +985,11 @@ int deleted = entityManager.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Đừng giả định `executeUpdate()` luôn trả đúng số entity objects bị ảnh hưởng. JDBC row count phụ thuộc statement/driver; cascade deletes qua FK/triggers thường không được tính như những row root do câu DML trực tiếp ảnh hưởng.
+Do not assume `executeUpdate()` always returns the exact count of affected entity objects. JDBC row counts depend on the statement/driver; cascade deletes via FKs/triggers are typically not counted as root rows directly affected by the DML statement.
 
-## 24. SQL RETURNING, UPSERT, CTE: các tính năng DB riêng
+## 24. SQL RETURNING, UPSERT, CTE: DB-Specific Features
 
-PostgreSQL hỗ trợ:
+PostgreSQL supports:
 
 ~~~sql
 UPDATE book
@@ -998,9 +998,9 @@ WHERE id = :id
 RETURNING id, unit_price
 ~~~
 
-Vì `RETURNING` trả result set, cách gọi `getResultList()` hay provider-specific mutation API cần tương thích Hibernate version/dialect. Đừng mặc định mọi database hỗ trợ `RETURNING` hoặc mọi JPA method xử lý giống SELECT bình thường.
+Because `RETURNING` yields a result set, calling `getResultList()` or a provider-specific mutation API must be compatible with your Hibernate version/dialect. Do not assume every database supports `RETURNING` or every JPA method handles it like a regular SELECT.
 
-Ví dụ PostgreSQL UPSERT:
+PostgreSQL UPSERT example:
 
 ~~~sql
 INSERT INTO book (id, isbn, book_title, unit_price, status)
@@ -1011,32 +1011,32 @@ DO UPDATE SET
     unit_price = EXCLUDED.unit_price
 ~~~
 
-Ví dụ trên minh họa tính năng database riêng; nếu code hỗ trợ cả MySQL/SQL Server/Oracle, cần chiến lược SQL khác. Dùng native query khi lợi ích kiểm soát DB feature lớn hơn chi phí giảm portability.
+This example illustrates a database-specific feature; if code must support MySQL/SQL Server/Oracle as well, different SQL strategies are needed. Use native queries when the benefit of controlling DB features outweighs the cost of reduced portability.
 
-## 25. Native DML không chạy entity lifecycle callbacks
+## 25. Native DML Does Not Trigger Entity Lifecycle Callbacks
 
-Lệnh:
+The statement:
 
 ~~~sql
 UPDATE book SET unit_price = 180000 WHERE id = 42
 ~~~
 
-không tương đương với:
+is not equivalent to:
 
 ~~~java
 Book book = entityManager.find(Book.class, 42L);
 book.setPrice(new BigDecimal("180000"));
 ~~~
 
-Khi thay đổi managed entity, Hibernate dirty checking và entity lifecycle có thể chạy theo mapping. Native UPDATE đi **thẳng qua SQL**, không gọi setter/domain methods, không tự chạy `@PreUpdate` hay entity listeners cho từng row. Native DELETE cũng không truyền `CascadeType.REMOVE` của JPA đến từng entity.
+When modifying a managed entity, Hibernate dirty checking and entity lifecycle callbacks can run per mapping. Native UPDATE goes **straight through SQL**, does not call setters/domain methods, and does not automatically run `@PreUpdate` or entity listeners per row. Native DELETE also does not propagate JPA's `CascadeType.REMOVE` to individual entities.
 
-Nếu DB có `ON DELETE CASCADE`, database vẫn có thể xóa child rows theo FK action, nhưng Java callbacks trên child không chạy do DB cascade.
+If the DB has `ON DELETE CASCADE`, the database may still delete child rows via the FK action, but Java callbacks on children do not run due to DB cascades.
 
-Nếu entity dùng optimistic locking (`@Version`), native UPDATE không tự động thực thi version check/increment giống entity update của Hibernate. Muốn bảo vệ chống lost updates, phải tự thêm điều kiện `WHERE version = :expectedVersion` và cập nhật version một cách nhất quán, hoặc dùng ORM lifecycle. Đừng bỏ qua version column chỉ vì dùng native SQL.
+If an entity uses optimistic locking (`@Version`), native UPDATE does not automatically perform Hibernate's entity version check/increment. To protect against lost updates, you must explicitly add `WHERE version = :expectedVersion` and update the version consistently, or use the ORM lifecycle. Do not ignore the version column simply because you are using native SQL.
 
-## 26. Persistence context có thể stale sau native DML
+## 26. The Persistence Context Can Become Stale After Native DML
 
-Giả sử:
+Suppose:
 
 ~~~java
 Book book = entityManager.find(Book.class, 42L);
@@ -1051,26 +1051,26 @@ entityManager.createNativeQuery(
 System.out.println(book.getPrice());
 ~~~
 
-`book` vẫn có thể giữ giá **trước** native UPDATE, vì SQL đã thay đổi DB row nhưng Hibernate không tự đồng bộ từng managed entity đã nằm trong first-level cache.
+`book` may still hold the price **before** the native UPDATE, because SQL changed the DB row while Hibernate did not automatically synchronize managed entities already in the first-level cache.
 
-Các lựa chọn:
+Options:
 
-- `entityManager.refresh(book)` để tải lại state của entity còn tồn tại.
-- `entityManager.detach(book)` nếu không cần quản lý instance đó.
-- `entityManager.clear()` để bỏ toàn bộ managed entities (cẩn trọng với pending changes).
-- Kết thúc transaction/`EntityManager` và mở unit of work mới.
+- `entityManager.refresh(book)` to reload the state of an existing entity.
+- `entityManager.detach(book)` if that instance no longer needs to be managed.
+- `entityManager.clear()` to detach all managed entities (be careful with pending changes).
+- End the transaction/`EntityManager` and open a new unit of work.
 
-### Cẩn thận với pending changes
+### Watch Out for Pending Changes
 
-Nếu trước native SQL còn thay đổi managed entities chưa flush, thứ tự thực thi có thể gây kết quả khó đoán. Có thể gọi `entityManager.flush()` ở thời điểm phù hợp trước native DML, khi transaction đang hoạt động, để đưa pending SQL vào DB; sau đó mới chạy native DML và quyết định refresh/clear.
+If there are unflushed modifications on managed entities before native SQL runs, execution ordering can produce unpredictable outcomes. You can call `entityManager.flush()` at an appropriate time before native DML while a transaction is active to send pending SQL to the DB; then run the native DML and decide on refresh/clear.
 
-`clear()` không tự flush; nó có thể bỏ những thay đổi chưa được gửi. Đừng dùng `clear()` vô điều kiện trong service khi có nhiều entity đang được sửa.
+`clear()` does not flush automatically; it can discard unsent changes. Do not call `clear()` unconditionally in a service when multiple entities are being modified.
 
-## 27. Auto-flush và synchronized query spaces
+## 27. Auto-Flush and Synchronized Query Spaces
 
-Native SQL là chuỗi văn bản; Hibernate không luôn suy luận chính xác các table/query spaces liên quan, nhất là với SQL phức tạp. Cơ chế auto-flush khi chạy native query còn phụ thuộc bootstrap qua `EntityManager` hay `Session`, flush mode, Hibernate version và khai báo query synchronization.
+Native SQL is a text string; Hibernate cannot always infer the exact tables/query spaces involved, especially with complex SQL. Auto-flush behavior during native queries also depends on whether Hibernate is bootstrapped via `EntityManager` or `Session`, flush mode, Hibernate version, and query synchronization declarations.
 
-Với Hibernate API có thể khai báo entity/table liên quan:
+With Hibernate APIs you can declare related entities/tables:
 
 ~~~java
 NativeQuery<Book> query = session.createNativeQuery(
@@ -1084,34 +1084,34 @@ query.setParameter("id", 42L);
 Book result = query.getSingleResult();
 ~~~
 
-Hoặc query space:
+Or query space:
 
 ~~~java
 query.addSynchronizedQuerySpace("book");
 ~~~
 
-Tác dụng khái niệm:
+Conceptual effects:
 
-- Cung cấp thông tin bảng/entity được query truy cập.
-- Giúp Hibernate xác định lúc nào pending changes cần auto-flush trước query.
-- Hỗ trợ cơ chế query cache invalidation/synchronization khi cấu hình phù hợp.
+- Provides information about tables/entities accessed by the query.
+- Helps Hibernate determine when pending changes need auto-flushing before the query.
+- Supports query cache invalidation/synchronization when configured appropriately.
 
-Không coi việc khai báo query spaces là lời hứa rằng Hibernate sẽ tự cập nhật mọi managed object sau native UPDATE. Auto-flush **trước** query và làm mới first-level cache **sau** native DML là hai việc khác nhau.
+Do not treat query-space declarations as a guarantee that Hibernate will automatically update all managed objects after a native UPDATE. Auto-flushing **before** a query and refreshing the first-level cache **after** native DML are two separate things.
 
-## 28. Second-level cache và query cache
+## 28. Second-Level Cache and Query Cache
 
-Native UPDATE/DELETE không đi qua vòng đời từng entity. Nếu có Hibernate second-level cache, entity/collection cache entries có thể cần được invalidate/evict theo cơ chế Hibernate hoặc thủ công, nhất là khi SQL do service khác/JDBC ngoài Hibernate thực hiện.
+Native UPDATE/DELETE bypasses the individual entity lifecycle. If Hibernate second-level cache is enabled, entity/collection cache entries may need to be invalidated/evicted via Hibernate mechanisms or manually, especially when SQL is executed by another service or external JDBC.
 
-- Với native SQL chạy qua Hibernate, Hibernate có thể invalidates cache regions dựa vào synchronized query spaces/cấu hình.
-- Nếu query không khai báo rõ affected tables, invalidation có thể rộng hoặc không theo kỳ vọng của ứng dụng, tùy version.
-- Với SQL chạy **ngoài Hibernate**, database không biết cache region của Hibernate và không tự thông báo các ứng dụng.
-- First-level cache của `EntityManager` khác second-level cache; invalidating L2 không tự sửa state của object đã load trong một persistence context khác.
+- For native SQL run through Hibernate, Hibernate may invalidate cache regions based on synchronized query spaces/configuration.
+- If a query does not clearly declare affected tables, invalidation may be broad or not match application expectations, depending on version.
+- For SQL executed **outside Hibernate**, the database does not know about Hibernate cache regions and does not notify applications automatically.
+- The `EntityManager` first-level cache is distinct from the second-level cache; invalidating L2 does not automatically update objects already loaded in another persistence context.
 
-Khi correctness phụ thuộc cache, test native DML với L1/L2/query cache bật trong cấu hình giống production. Không dựa vào một ví dụ nhỏ để kết luận cache đã luôn được đồng bộ.
+When correctness depends on caching, test native DML with L1/L2/query caches enabled in a production-like configuration. Do not extrapolate cache synchronization from a toy example.
 
-## 29. Phân trang native query
+## 29. Paginating Native Queries
 
-Có thể dùng API thay vì tự nối `LIMIT`/`OFFSET`:
+You can use the API instead of manually concatenating `LIMIT`/`OFFSET`:
 
 ~~~java
 List<?> rows = entityManager.createNativeQuery(
@@ -1128,13 +1128,13 @@ List<?> rows = entityManager.createNativeQuery(
 .getResultList();
 ~~~
 
-Hibernate chuyển pagination sang cú pháp DB dialect khi được hỗ trợ. Một số native SQL phức tạp hoặc statement đặc biệt có thể không hỗ trợ cách rewrite pagination; kiểm tra SQL thật.
+Hibernate translates pagination into the DB dialect's syntax when supported. Certain complex native SQL queries or special statements may not support pagination rewriting; verify the generated SQL.
 
-**Luôn có ORDER BY ổn định** khi phân trang. `ORDER BY unit_price ASC` riêng lẻ chưa đủ nếu nhiều sách cùng giá. Thêm `id` làm khóa phân định duy nhất để thứ tự không mơ hồ.
+**Always have a deterministic ORDER BY** when paginating. `ORDER BY unit_price ASC` alone is insufficient when multiple books share the same price. Add `id` as a unique tie-breaker so the order is unambiguous.
 
-### Offset và keyset
+### Offset and Keyset
 
-Với danh sách lớn, OFFSET sâu có thể tốn chi phí bỏ qua rows. Keyset pagination có thể dùng predicate:
+For large lists, deep OFFSETs can be costly because rows must be skipped. Keyset pagination can use a predicate:
 
 ~~~sql
 SELECT id, book_title, unit_price
@@ -1147,11 +1147,11 @@ WHERE status = :status
 ORDER BY unit_price ASC, id ASC
 ~~~
 
-Trường hợp này giả định `unit_price` không NULL, và cursor chứa giá/ID của row cuối trang trước. Nếu các sort keys có NULL hoặc người dùng đổi thứ tự trong khi phân trang, cần thiết kế cursor/predicate phù hợp.
+This case assumes `unit_price` is non-NULL and the cursor carries the price/ID of the last row on the previous page. If sort keys can be NULL or users change sort order while paging, design the cursor/predicate accordingly.
 
-## 30. Native SQL với JOIN, aggregate và subquery
+## 30. Native SQL with JOINs, Aggregates, and Subqueries
 
-Một truy vấn report thường cần SQL mạnh hơn entity query đơn giản:
+A reporting query often needs stronger SQL than a simple entity query:
 
 ~~~sql
 SELECT
@@ -1168,45 +1168,45 @@ HAVING COUNT(b.id) >= :minimumBooks
 ORDER BY book_count DESC, a.id ASC
 ~~~
 
-Điều kiện `b.status = :status` đặt trong `ON` để vẫn giữ author không có book khớp trước khi áp dụng HAVING. Nếu đưa điều kiện đó vào `WHERE`, LEFT JOIN có thể biến thành lọc loại tác giả không có book tương ứng.
+The condition `b.status = :status` is placed in `ON` so authors without matching books are preserved before `HAVING` is applied. Moving that condition to `WHERE` would turn the `LEFT JOIN` into a filter excluding authors without matching books.
 
-Với report, DTO/scalar result mapping thường phù hợp hơn map toàn bộ hàng tổng hợp về một entity. Đặc biệt, `COUNT`/`SUM` có kiểu JDBC và null semantics cần được xử lý rõ.
+For reports, DTO/scalar result mapping is usually more appropriate than mapping aggregated rows to an entity. In particular, `COUNT`/`SUM` have JDBC type and null semantics that need explicit handling.
 
-## 31. PostgreSQL casts và dấu hai chấm trong SQL
+## 31. PostgreSQL Casts and Colons in SQL
 
-Một số database có cú pháp đặc biệt như PostgreSQL cast:
+Some databases have special syntax such as PostgreSQL casts:
 
 ~~~sql
 SELECT :value::date
 ~~~
 
-Hibernate native named-parameter parser cũng dùng dấu `:`; tùy version/parser, cú pháp `::` sát parameter có thể gây nhầm lẫn. Cách rõ hơn:
+Hibernate's native named-parameter parser also uses `:`; depending on version/parser, `::` adjacent to a parameter can confuse parsing. A clearer alternative:
 
 ~~~sql
 SELECT CAST(:value AS DATE)
 ~~~
 
-Tương tự, một số toán tử JSON/array của PostgreSQL dùng dấu `?`, `?|` hoặc `?&` có thể xung đột với cách parser nhận positional placeholder. Nếu truy vấn có DB-specific operators, kiểm tra Hibernate dialect/parser và cân nhắc cú pháp hàm SQL tương đương được hỗ trợ.
+Similarly, some PostgreSQL JSON/array operators use `?`, `?|` or `?&`, which can conflict with how parsers detect positional placeholders. If a query uses DB-specific operators, check the Hibernate dialect/parser and consider supported equivalent SQL functions.
 
-Không tự escape dấu hai chấm hoặc dấu hỏi theo một quy tắc chung chưa được xác nhận; kỹ thuật escape/parser thay đổi theo Hibernate version và dialect.
+Do not blindly escape colons or question marks using an unverified general rule; escaping/parser techniques vary by Hibernate version and dialect.
 
-## 32. Native SQL và converter, UUID, JSON, LOB
+## 32. Native SQL and Converters, UUID, JSON, LOB
 
-Trong HQL, Hibernate có metadata thuộc tính entity để suy luận JDBC mapping. Với native SQL:
+In HQL, Hibernate has entity attribute metadata to infer JDBC mappings. With native SQL:
 
-- UUID có thể được lưu bằng kiểu `uuid`, `binary(16)`, `char(36)` hoặc loại khác.
-- JSON có thể là `jsonb`, `json`, CLOB/VARCHAR hoặc custom type.
-- Enum có thể là string, integer hoặc native enum DB.
-- LOB có thể yêu cầu stream/driver-specific binding.
-- AttributeConverter có thể không tự được áp dụng cho parameter của một scalar native SQL không gắn với attribute mapping.
+- UUIDs may be stored as `uuid`, `binary(16)`, `char(36)`, or another type.
+- JSON may be `jsonb`, `json`, CLOB/VARCHAR, or a custom type.
+- Enums may be strings, integers, or native DB enums.
+- LOBs may require stream/driver-specific binding.
+- `AttributeConverter` may not be applied automatically to parameters of a scalar native SQL query not tied to an attribute mapping.
 
-Nếu `setParameter("value", object)` gây lỗi suy luận type, cần chọn đúng Hibernate type/JDBC type hoặc chuyển sang representation được schema mong đợi. Không nên sửa bằng cách `toString()` mọi thứ, vì có thể mất format, timezone hoặc gây lỗi với byte arrays.
+If `setParameter("value", object)` fails type inference, select the appropriate Hibernate/JDBC type or convert to the schema-expected representation. Do not fix it by calling `toString()` on everything, which can lose format, timezone, or corrupt byte arrays.
 
-Native result mapping cho JSON/custom columns cũng cần kiểm tra các API Hibernate tương ứng; đôi khi nên trả scalar `String`/`PGobject` hoặc dùng entity attribute mapping có custom type phù hợp.
+Native result mapping for JSON/custom columns should also be tested against the corresponding Hibernate APIs; sometimes returning scalar `String`/`PGobject` or using an entity attribute mapping with an appropriate custom type is best.
 
-## 33. Native query trong Spring Data JPA
+## 33. Native Queries in Spring Data JPA
 
-Spring Data JPA cho phép:
+Spring Data JPA enables:
 
 ~~~java
 public interface BookRepository extends JpaRepository<Book, Long> {
@@ -1224,7 +1224,7 @@ public interface BookRepository extends JpaRepository<Book, Long> {
 }
 ~~~
 
-Ở đây `nativeQuery = true` yêu cầu SQL gốc; câu query dùng bảng/cột vật lý. Named parameter trong Spring Data repository được bind qua Spring Data/Hibernate integration; tính portable vẫn phụ thuộc provider.
+Here `nativeQuery = true` specifies raw SQL; the query uses physical tables/columns. Named parameters in Spring Data repositories are bound via Spring Data/Hibernate integration; portability still depends on the provider.
 
 Native DML:
 
@@ -1244,13 +1244,13 @@ int updatePriceNative(
 );
 ~~~
 
-Gọi repository mutation method trong transaction thích hợp. `@Modifying` báo đây là modifying query, nhưng không tự khiến entity callbacks hoặc dirty checking chạy cho từng row. Với persistence context đang chứa Book tương ứng, vẫn có stale state; Spring Data có tùy chọn flush/clear context cho modifying queries, nhưng phải hiểu pending changes trước khi bật.
+Call repository mutation methods inside an appropriate transaction. `@Modifying` marks it as a modifying query, but does not cause entity callbacks or dirty checking to run per row. If the persistence context already holds the corresponding `Book`, stale state still occurs; Spring Data offers flush/clear options on modifying queries, though you must understand pending changes before enabling them.
 
-## 34. Transaction, isolation và khóa
+## 34. Transactions, Isolation, and Locking
 
-Native query không tự tạo transaction boundary. SELECT có thể được thực thi trong bối cảnh transaction hoặc ngoài transaction tùy framework; UPDATE/DELETE/INSERT thường cần transaction đang hoạt động.
+Native queries do not create transaction boundaries automatically. SELECTs may run inside or outside a transaction depending on the framework; UPDATE/DELETE/INSERT generally require an active transaction.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -1268,19 +1268,19 @@ public void increasePrice(Long id, BigDecimal increment) {
 }
 ~~~
 
-Thao tác cộng giá trực tiếp ở DB tránh read-modify-write trong Java cho một cột, nhưng không tự giải quyết mọi quy tắc nghiệp vụ và concurrency. Nếu cần giới hạn giá hay version check, thêm WHERE phù hợp hoặc dùng cơ chế optimistic locking.
+Adding to price directly in the DB avoids a Java read-modify-write for a single column, but does not solve all business rules and concurrency needs on its own. If price limits or version checks are needed, add appropriate WHERE predicates or use optimistic locking.
 
-`SELECT ... FOR UPDATE` là cú pháp SQL khóa hàng ở nhiều DB, nhưng chi tiết, quyền, isolation và hành vi khi kết hợp JOIN/subquery khác nhau. Chỉ dùng khi có chiến lược transaction rõ ràng; đừng giữ transaction dài để chờ remote HTTP call.
+`SELECT ... FOR UPDATE` is SQL row-locking syntax across many DBs, though details, permissions, isolation, and behavior with JOINs/subqueries vary. Use it only with a clear transaction strategy; do not hold long transactions waiting on remote HTTP calls.
 
-## 35. Mẫu thực hành: filter động an toàn
+## 35. Practice Pattern: Safe Dynamic Filters
 
-Giả sử API có `status`, `minPrice`, `maxPrice` và keyword. Thay vì tạo một SQL với nhiều parameter nullable:
+Suppose an API accepts `status`, `minPrice`, `maxPrice`, and `keyword`. Instead of building SQL with many nullable parameters:
 
 ~~~sql
 WHERE (:status IS NULL OR status = :status)
 ~~~
 
-có thể chỉ thêm điều kiện khi có giá trị:
+you can add conditions only when values are present:
 
 ~~~java
 public List<?> searchNative(
@@ -1335,83 +1335,83 @@ public List<?> searchNative(
 }
 ~~~
 
-Hàm `containsLiteralPattern` đã được định nghĩa ở phần LIKE/ESCAPE. Ở đây SQL fragment được nối vào query đều là **hằng số do lập trình viên kiểm soát**, còn user values luôn được bind. Query có ORDER BY với tie-breaker, giới hạn số kết quả và không sinh predicate khi filter null.
+`containsLiteralPattern` was defined in the LIKE/ESCAPE section. Here every SQL fragment appended to the query is a **developer-controlled constant**, while user values are always bound. The query includes an ORDER BY with a tie-breaker, caps the result count, and omits predicates when filters are null.
 
-Trong ứng dụng thật, chuẩn hóa keyword cần cân nhắc locale/collation của database. `Locale.ROOT` chỉ là quy ước normalize phía Java; logic so khớp case/accents của DB có thể không hoàn toàn tương đương.
+In real applications, keyword normalization must account for database locale/collation. `Locale.ROOT` is only a Java-side normalization convention; DB case/accent matching logic may not be strictly equivalent.
 
-## 36. Mapping theo JPA và Hibernate: chọn cách nào?
+## 36. Mapping with JPA and Hibernate: Which Should You Choose?
 
-| Kết quả mong muốn | API thường chọn |
+| Desired Result | Usually Chosen API |
 |---|---|
-| Một giá trị scalar như COUNT | `EntityManager.createNativeQuery(sql)` + `Number`, hoặc Hibernate `addScalar`. |
-| Vài cột không có lifecycle entity | `Object[]` cho demo ngắn; `@SqlResultSetMapping`/DTO cho code lớn. |
-| Một entity đầy đủ | `createNativeQuery(sql, Book.class)`; bảo đảm đủ cột. |
-| Typed entity result với Hibernate | `Session.createNativeQuery(sql, Book.class)`. |
-| Bind collection cho IN | Hibernate `NativeQuery.setParameterList`. |
-| Reusable SQL được đặt tên | `@NamedNativeQuery` và named query APIs. |
-| Native UPDATE/DELETE | `executeUpdate` trong transaction; xử lý cache/context. |
-| Tính năng SQL rất riêng của DB | Native SQL, với integration test theo DBMS mục tiêu. |
+| Single scalar value like COUNT | `EntityManager.createNativeQuery(sql)` + `Number`, or Hibernate `addScalar`. |
+| Few columns without entity lifecycle | `Object[]` for short demos; `@SqlResultSetMapping`/DTO for larger codebases. |
+| Full entity | `createNativeQuery(sql, Book.class)`; ensure all required columns are selected. |
+| Typed entity result with Hibernate | `Session.createNativeQuery(sql, Book.class)`. |
+| Binding a collection for IN | Hibernate `NativeQuery.setParameterList`. |
+| Reusable named SQL | `@NamedNativeQuery` and named query APIs. |
+| Native UPDATE/DELETE | `executeUpdate` inside a transaction; handle cache/context. |
+| Highly DB-specific SQL features | Native SQL, with integration tests on the target DBMS. |
 
-Nên ưu tiên HQL/JPQL nếu truy vấn hoàn toàn diễn tả được theo entity model, vì giảm coupling với schema vật lý. Native SQL phù hợp khi tính năng SQL DBMS mang lại lợi ích rõ ràng hoặc yêu cầu tối ưu đã được đo đạc.
+Prefer HQL/JPQL if the query can be expressed cleanly against the entity model, as it reduces coupling to the physical schema. Native SQL is appropriate when DBMS SQL features offer clear benefits or measured optimizations are required.
 
-## 37. Các lỗi thường gặp và hướng xử lý
+## 37. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| `SQLGrammarException` / syntax error | Dùng tên field Java trong native SQL, hoặc cú pháp DB khác dialect. | Kiểm tra tên bảng/cột vật lý và SQL chạy được trên DB thật. |
-| Named parameter not bound | Quên gọi `setParameter` hoặc sai tên. | Đối chiếu placeholder và binding. |
-| Could not determine parameter type | NULL/custom type thiếu type metadata. | Bind kiểu tường minh hoặc chỉ tạo predicate khi có giá trị. |
-| Column not found khi map entity | SELECT thiếu cột/alias Hibernate cần. | SELECT đủ cột hoặc chuyển sang scalar/DTO. |
-| `ClassCastException` | Giả định kiểu scalar sai. | Xem JDBC type, dùng `Number`/`addScalar`/result mapping. |
-| IN list rỗng lỗi | Hibernate/DB xử lý empty collection khác nhau. | Xác định semantics trước khi query; bỏ/đổi predicate. |
-| Query chậm | Hàm trên cột, thiếu index, IN lớn, sort/offset sâu. | EXPLAIN/ANALYZE và điều chỉnh schema/query. |
-| Giá entity cũ sau native UPDATE | Persistence context chưa được đồng bộ. | `refresh`/`clear` theo phạm vi sau khi xử lý pending changes. |
-| Native DELETE không gọi `@PreRemove` | Native DML bỏ qua entity lifecycle. | ORM remove nếu cần callback hoặc thiết kế audit ở DB/outbox. |
-| SQL injection khi dynamic sort | Nối tên cột/hướng sort từ raw user input. | Allowlist identifiers và bind values. |
-| Sai encoding/Unicode/collation | Driver, schema hoặc collation khác yêu cầu. | Kiểm tra DB encoding, parameter binding và test dữ liệu thực tế. |
-| Query chạy PostgreSQL nhưng lỗi MySQL | SQL chứa `::`, `RETURNING`, `ON CONFLICT` hoặc JSON syntax riêng. | Tách dialect-specific SQL hoặc dùng tính năng portable. |
+| `SQLGrammarException` / syntax error | Java field name used in native SQL, or syntax from another dialect. | Verify physical table/column names and run SQL on the real DB. |
+| Named parameter not bound | Forgot `setParameter` or misspelled name. | Match placeholder names and bindings. |
+| Could not determine parameter type | NULL/custom type missing type metadata. | Bind explicit type or add predicate only when value is present. |
+| Column not found when mapping entity | SELECT missing columns/aliases Hibernate expects. | SELECT all required columns or switch to scalar/DTO. |
+| `ClassCastException` | Wrong assumption about scalar type. | Check JDBC type, use `Number`/`addScalar`/result mapping. |
+| Empty IN list error | Hibernate/DB handles empty collections differently. | Define semantics up front; omit/replace predicate. |
+| Slow query | Function on column, missing index, huge IN, deep sort/offset. | Run EXPLAIN/ANALYZE and adjust schema/query. |
+| Stale entity values after native UPDATE | Persistence context not synchronized. | `refresh`/`clear` within scope after handling pending changes. |
+| Native DELETE does not invoke `@PreRemove` | Native DML bypasses entity lifecycle. | Use ORM remove if callbacks are needed, or design DB/outbox audit. |
+| SQL injection on dynamic sort | Concatenating column name/direction from raw user input. | Allowlist identifiers and bind values. |
+| Encoding/Unicode/collation mismatch | Driver, schema, or collation differs from expectations. | Check DB encoding, parameter binding, and test real data. |
+| Query works on PostgreSQL but fails on MySQL | SQL contains `::`, `RETURNING`, `ON CONFLICT`, or vendor JSON syntax. | Isolate dialect-specific SQL or use portable features. |
 
-## 38. Debug SQL và parameter binding
+## 38. Debugging SQL and Parameter Binding
 
-Khi truy vấn native có kết quả sai, nên kiểm tra:
+When a native query returns unexpected results, check:
 
-1. SQL string thực tế sau khi application ghép các fragment **cố định**.
-2. Tên bảng/cột/alias đúng với schema deploy.
-3. Named/positional placeholders và tất cả `setParameter`.
-4. Java type/SQL JDBC type và null handling.
-5. Transaction, flush order và isolation.
-6. Entity result mapping, số cột/alias/constructor DTO.
-7. ORDER BY, LIMIT/OFFSET và số rows trả về.
-8. Các bảng/query spaces được query tác động và cache invalidation.
-9. SQL execution plan với dữ liệu đại diện.
+1. Actual SQL string after the application composes **fixed** fragments.
+2. Table/column/alias names matching the deployed schema.
+3. Named/positional placeholders and every `setParameter`.
+4. Java types/SQL JDBC types and null handling.
+5. Transactions, flush order, and isolation.
+6. Entity result mapping, column counts/aliases/DTO constructors.
+7. ORDER BY, LIMIT/OFFSET, and returned row counts.
+8. Affected tables/query spaces and cache invalidation.
+9. SQL execution plan with representative data.
 
-Với Hibernate 6 trong Spring Boot, có thể dùng logging:
+With Hibernate 6 in Spring Boot, you can enable logging:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Logger name có thể khác theo Hibernate version. Bind logging có thể chứa dữ liệu nhạy cảm; không bật tùy tiện trên production. Thông số thực thi thực tế nên đo bằng database EXPLAIN/ANALYZE hoặc công cụ giám sát phù hợp thay vì chỉ đếm số dòng log.
+Logger names may differ across Hibernate versions. Bind logging can contain sensitive data; do not turn it on arbitrarily in production. Real execution metrics should be measured with database `EXPLAIN/ANALYZE` or proper monitoring tools rather than counting log lines.
 
-## 39. Kiểm thử native query trên database mục tiêu
+## 39. Testing Native Queries Against the Target Database
 
-Native SQL phụ thuộc schema và dialect nên integration test đặc biệt quan trọng. Với PostgreSQL production, nên dùng PostgreSQL test database (có thể qua Testcontainers), không chỉ dựa vào H2 giả lập.
+Native SQL depends on schema and dialect, making integration tests especially important. With PostgreSQL in production, use a PostgreSQL test database (for example via Testcontainers), rather than relying solely on H2 emulation.
 
-Tối thiểu nên kiểm thử:
+At minimum, test:
 
-- SELECT scalar một cột và nhiều cột.
-- Entity mapping có đủ cột primary key và attribute fields.
-- DTO constructor mapping, đặc biệt `COUNT`, `SUM` và alias.
-- Named/positional binding, NULL và collection IN.
-- LIKE với dấu `%` và `_` literal.
-- Cột enum, decimal, timestamp và timezone.
-- ORDER BY ổn định, giới hạn số row và pagination.
-- Native UPDATE/DELETE cùng transaction rollback và persistence context.
-- DB-specific SQL features, casts, JSON/UUID nếu có.
-- Hành vi cache khi bật L2 cache và khi có nhiều persistence contexts.
+- Single-column and multi-column scalar SELECTs.
+- Entity mappings with full primary key and attribute columns.
+- DTO constructor mappings, especially `COUNT`, `SUM`, and aliases.
+- Named/positional bindings, NULLs, and IN collections.
+- `LIKE` with literal `%` and `_` characters.
+- Enum, decimal, timestamp, and timezone columns.
+- Deterministic ORDER BY, row limits, and pagination.
+- Native UPDATE/DELETE with transaction rollback and persistence context behavior.
+- DB-specific SQL features, casts, JSON/UUID if used.
+- Cache behavior when L2 cache is enabled and across multiple persistence contexts.
 
-### Ví dụ test kết quả SELECT
+### Example SELECT Result Test
 
 ~~~java
 @Test
@@ -1427,31 +1427,31 @@ void nativeQueryFiltersByStatus() {
     .setParameter("status", "PUBLISHED")
     .getResultList();
 
-    // Dữ liệu fixture kiểm soát expected IDs.
-    // assertEquals(...) tùy framework test.
+    // Fixture data controls expected IDs.
+    // assertEquals(...) per test framework.
 }
 ~~~
 
-Kiểm thử bằng dữ liệu fixture có những giá trị đối nghịch nhau: trạng thái khác nhau, ID không liên tiếp, NULL, tiêu đề chứa wildcard và nhiều rows có cùng sort key. Điều này giúp phát hiện các query cho kết quả đúng tình cờ trên dữ liệu quá đơn giản.
+Test with fixtures containing contrasting values: different statuses, non-contiguous IDs, NULLs, titles containing wildcards, and multiple rows sharing the same sort key. This uncovers queries that only pass accidentally on overly simple data.
 
-## 40. Bài tập thực hành
+## 40. Practice Exercises
 
-1. Tạo native query trả toàn bộ sách đã xuất bản có giá trên 100.000 và sort theo giá, ID.
-2. Viết một query dùng named parameters và một query tương đương dùng positional parameters.
-3. Trả một cột `isbn`, sau đó trả ba cột `id`/`title`/`price` và đọc kết quả.
-4. Dùng `createNativeQuery(sql, Book.class)` để lấy danh sách managed Book.
-5. Viết DTO cho thống kê số lượng sách theo tác giả dùng `@SqlResultSetMapping`.
-6. Lấy sách theo danh sách IDs bằng `NativeQuery.setParameterList`; xác định xử lý list rỗng.
-7. Tìm title chứa literal `%` hoặc `_` mà không xem đó là wildcard.
-8. Viết dynamic ORDER BY chỉ cho phép `title`, `price`, `date`.
-9. Viết một native UPDATE giá rồi quan sát Book entity đã load trong cùng persistence context.
-10. Viết một UPDATE có version check để bảo vệ optimistic concurrency.
-11. Thực hiện native DELETE trong transaction rồi rollback, xác nhận row vẫn tồn tại.
-12. So sánh SQL plan của điều kiện `LOWER(book_title)` với predicate trực tiếp và index tương ứng.
-13. Thử native query chứa PostgreSQL `CAST`, `RETURNING` hoặc `ON CONFLICT` trên chính PostgreSQL test database.
-14. Bật logging bind parameters trong môi trường test và kiểm tra giá trị bind có đúng type.
+1. Create a native query returning all published books priced above 100,000, sorted by price and ID.
+2. Write one query using named parameters and an equivalent query using positional parameters.
+3. Return a single `isbn` column, then return three columns (`id`/`title`/`price`) and read the results.
+4. Use `createNativeQuery(sql, Book.class)` to fetch a list of managed `Book` entities.
+5. Write a DTO for book counts per author using `@SqlResultSetMapping`.
+6. Fetch books by a list of IDs using `NativeQuery.setParameterList`; define empty-list handling.
+7. Search for titles containing literal `%` or `_` without treating them as wildcards.
+8. Write a dynamic ORDER BY allowing only `title`, `price`, and `date`.
+9. Write a native price UPDATE and observe a `Book` entity already loaded in the same persistence context.
+10. Write an UPDATE with a version check to protect optimistic concurrency.
+11. Execute a native DELETE in a transaction, then roll back and verify the row still exists.
+12. Compare the SQL plan of a `LOWER(book_title)` condition against a direct predicate and corresponding index.
+13. Test native queries containing PostgreSQL `CAST`, `RETURNING`, or `ON CONFLICT` against an actual PostgreSQL test database.
+14. Enable bind parameter logging in a test environment and verify bound values have the expected types.
 
-### Gợi ý bài version check
+### Hint for the Version Check Exercise
 
 ~~~sql
 UPDATE book
@@ -1461,64 +1461,64 @@ WHERE id = :id
   AND version = :expectedVersion
 ~~~
 
-Giả sử schema thật có cột `version` và mapping optimistic locking phù hợp. Nếu `executeUpdate()` trả 0, có thể row không tồn tại hoặc version đã đổi; application phải xử lý như một optimistic concurrency conflict thay vì giả định update đã thành công.
+Assume the real schema has a `version` column and matching optimistic locking mapping. If `executeUpdate()` returns 0, the row may not exist or the version may have changed; the application must handle it as an optimistic concurrency conflict rather than assuming the update succeeded.
 
-## 41. Checklist trước khi dùng native query trong production
+## 41. Pre-Production Checklist for Native Queries
 
-**SQL và schema**
+**SQL and Schema**
 
-- SQL dùng đúng tên bảng, cột, alias thực tế.
-- Chỉ dùng DB-specific syntax khi hệ thống chấp nhận phụ thuộc dialect.
-- Query không SELECT dư dữ liệu nhạy cảm hoặc cột lớn khi không cần.
-- Index, JOIN cardinality và execution plan được cân nhắc theo workload.
+- SQL uses exact physical table, column, and alias names.
+- DB-specific syntax is used only when the system accepts dialect coupling.
+- Query does not select unnecessary sensitive data or large columns.
+- Indexes, JOIN cardinality, and execution plans are evaluated against workload.
 
-**Parameters và bảo mật**
+**Parameters and Security**
 
-- Tất cả user values được bind; không nối raw values vào SQL.
-- Dynamic table/column/sort được chọn từ allowlist.
-- LIKE literal input được escape nếu có wildcard.
-- Null/empty collection và type binding có semantics rõ ràng.
-- Có giới hạn số rows, truy vấn và phân trang phù hợp.
+- All user values are bound; raw values are never concatenated into SQL.
+- Dynamic table/column/sort identifiers come from an allowlist.
+- Literal `LIKE` inputs escape wildcards.
+- Null/empty collections and type bindings have clear semantics.
+- Appropriate row limits, query limits, and pagination are enforced.
 
-**Kết quả và lifecycle**
+**Results and Lifecycle**
 
-- Scalar/DTO/entity mapping được xác định rõ.
-- Entity result có đủ columns và primary key.
-- Native DML chạy trong transaction đúng.
-- Persistence context được refresh/clear/detach khi cần.
-- Optimistic locking, callbacks và cache invalidation không bị bỏ quên.
-- Các đường xóa ngoài ORM và foreign key constraints được tính đến.
+- Scalar/DTO/entity mapping is explicitly defined.
+- Entity results include all required columns and primary key.
+- Native DML runs inside an appropriate transaction.
+- Persistence context is refreshed/cleared/detached when needed.
+- Optimistic locking, callbacks, and cache invalidation are not overlooked.
+- Non-ORM delete paths and foreign key constraints are accounted for.
 
-**Kiểm thử**
+**Testing**
 
-- Kiểm thử bằng database dialect giống production.
-- Kiểm thử NULL, unicode, enum, decimal, date/time, list rỗng.
-- Kiểm thử thứ tự ổn định và pagination.
-- Kiểm thử rollback, stale entity và concurrency khi quan trọng.
-- Logging bind parameters không làm lộ dữ liệu nhạy cảm.
+- Tested against a database dialect matching production.
+- Tested with NULLs, Unicode, enums, decimals, dates/times, and empty lists.
+- Tested deterministic ordering and pagination.
+- Tested rollback, stale entities, and concurrency where critical.
+- Bind parameter logging does not expose sensitive data.
 
-## 42. Tổng kết
+## 42. Summary
 
 ~~~mermaid
 flowchart TD
-    A["Cần truy vấn dữ liệu"] --> B{"HQL/JPQL biểu diễn đủ?"}
-    B -- "Có" --> C["Ưu tiên HQL/JPQL"]
-    B -- "Không / cần SQL DBMS" --> D["Tạo native query"]
-    D --> E["Chọn EntityManager hoặc Session"]
-    E --> F["Định nghĩa SQL với tên bảng/cột"]
-    F --> G["Bind parameter an toàn"]
-    G --> H{"Kết quả là gì?"}
+    A["Need to query data"] --> B{"Can HQL/JPQL express it?"}
+    B -- "Yes" --> C["Prefer HQL/JPQL"]
+    B -- "No / need DBMS SQL" --> D["Create native query"]
+    D --> E["Choose EntityManager or Session"]
+    E --> F["Define SQL with table/column names"]
+    F --> G["Bind parameters safely"]
+    G --> H{"What is the result?"}
     H -- "Scalar" --> I["Object / Number / addScalar"]
-    H -- "Entity" --> J["Result class đủ cột"]
+    H -- "Entity" --> J["Result class with full columns"]
     H -- "DTO" --> K["SqlResultSetMapping"]
-    H -- "DML" --> L["executeUpdate trong transaction"]
-    I --> M["Kiểm thử trên DB mục tiêu"]
+    H -- "DML" --> L["executeUpdate in transaction"]
+    I --> M["Test on target DB"]
     J --> M
     K --> M
-    L --> N["Đồng bộ context/cache nếu cần"]
+    L --> N["Sync context/cache if needed"]
     N --> M
 ~~~
 
-**Native query** là công cụ để dùng SQL thật khi cần kiểm soát cú pháp hoặc khai thác tính năng riêng của database. Trình tự đúng là **viết SQL theo schema vật lý → tạo query → bind dữ liệu bằng parameter → chọn result mapping phù hợp → thực thi trong transaction cần thiết → xử lý persistence context/cache → kiểm thử trên DB thực tế**.
+**Native queries** are a tool for running real SQL when you need syntax control or database-specific capabilities. The right sequence is **write SQL against the physical schema -> create query -> bind data via parameters -> choose appropriate result mapping -> execute in the needed transaction -> handle persistence context/cache -> test on a real DB**.
 
-Điểm quan trọng nhất không phải thuộc lòng `createNativeQuery()`, mà là phân biệt được **value binding** với dynamic SQL identifiers, **scalar result** với **managed entity**, và **native DML** với **entity lifecycle operations**. Khi nắm các ranh giới đó, bạn có thể sử dụng SQL gốc linh hoạt mà vẫn giữ được an toàn, tính nhất quán và khả năng bảo trì trong ứng dụng Hibernate.
+The most important takeaway is not memorizing `createNativeQuery()`, but distinguishing **value binding** from dynamic SQL identifiers, **scalar results** from **managed entities**, and **native DML** from **entity lifecycle operations**. Once those boundaries are clear, you can use native SQL flexibly while preserving safety, consistency, and maintainability in a Hibernate application.

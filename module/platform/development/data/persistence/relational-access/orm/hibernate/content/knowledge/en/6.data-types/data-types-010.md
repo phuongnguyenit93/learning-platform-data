@@ -1,54 +1,54 @@
-# Tính có thể thay đổi của giá trị và ảnh hưởng đến sao chép với kiểm tra thay đổi trong Hibernate
+# Value Mutability and Its Impact on Copying and Dirty Checking in Hibernate
 
-Khi Hibernate quản lý một entity, nó cần xác định thuộc tính nào đã thay đổi để đồng bộ dữ liệu xuống cơ sở dữ liệu. Với kiểu dữ liệu đơn giản như `String` hoặc `BigDecimal`, cách phát hiện khá trực quan: ứng dụng thường gán một **giá trị mới** thay cho giá trị cũ. Nhưng với `Date`, mảng, danh sách, map hoặc một object JSON có thể bị thay đổi **ngay bên trong cùng một instance**, vấn đề phức tạp hơn.
+When Hibernate manages an entity, it must determine which attributes changed in order to synchronize data to the database. For simple types like `String` or `BigDecimal`, detection is straightforward: the application typically assigns a **new value** replacing the old one. For `Date`, arrays, lists, maps, or a JSON object that can be modified **in place inside the same instance**, things become more nuanced.
 
-Ví dụ:
+For example:
 
 ```java
-// Trường hợp A: gán tham chiếu tới giá trị mới.
-invoice.setDescription("Đã xác nhận");
+// Case A: assigning a reference to a new value.
+invoice.setDescription("Confirmed");
 
-// Trường hợp B: sửa nội dung object đang được tham chiếu.
+// Case B: mutating the contents of the already-referenced object.
 invoice.getTags().add("urgent");
 ```
 
-Trong trường hợp B, reference của thuộc tính `tags` có thể vẫn là cùng một object. Nếu Hibernate lưu bản gốc bằng cách giữ cùng reference đó, mọi thay đổi đối với object hiện tại cũng sẽ làm “bản gốc” thay đổi theo. Hibernate không còn dữ liệu độc lập để so sánh và có thể **bỏ sót thay đổi**.
+In Case B, the reference held by `tags` may remain the exact same object. If Hibernate stored the original state by holding onto that same reference, any mutation to the live object mutates the "original" as well. Hibernate no longer has an independent baseline to compare against and may **miss the change**.
 
-Vì vậy, **mutability (khả năng thay đổi tại chỗ) của giá trị**, cách **sao chép trạng thái ban đầu** và cơ chế **dirty checking** có quan hệ trực tiếp với nhau. Hibernate dùng các thông tin về Java type, đặc biệt cơ chế `MutabilityPlan`, để quyết định khi nào có thể chia sẻ reference và khi nào cần một bản sao độc lập.
+Consequently, **value mutability (ability to change in place)**, **initial-state copying**, and **dirty checking** are directly connected. Hibernate relies on Java type metadata—specifically the `MutabilityPlan` mechanism—to decide when references can be shared and when an independent copy is required.
 
-Bài học tập trung vào giá trị được ánh xạ thành các thuộc tính của entity trong Hibernate/Jakarta Persistence. Cần phân biệt *mutability của một giá trị Java* với *entity có được phép cập nhật vào database hay không*; hai khái niệm có liên quan nhưng không giống nhau.
+This lesson focuses on values mapped as entity attributes in Hibernate/Jakarta Persistence. Distinguish *mutability of a Java value* from *whether an entity or column is allowed to be updated in the database*; the two concepts are related yet distinct.
 
-## 1. Mutable và immutable value khác nhau ở điểm nào?
+## 1. How Do Mutable and Immutable Values Differ?
 
-### 1.1. Immutable value: trạng thái không đổi sau khi tạo
+### 1.1. Immutable Value: State Cannot Change After Creation
 
-Một giá trị **immutable** không cho phép thay đổi trạng thái quan sát được sau khi đã được tạo. Muốn biểu diễn nội dung khác, ứng dụng tạo hoặc lấy một object giá trị khác.
+An **immutable** value permits no observable state changes after construction. To represent different content, the application creates or obtains another value object.
 
 ```java
 String oldName = "draft";
 String newName = oldName.toUpperCase();
 
-// oldName vẫn là "draft".
-// newName là "DRAFT".
+// oldName is still "draft".
+// newName is "DRAFT".
 ```
 
-Những kiểu thường được xem là immutable:
+Types commonly regarded as immutable:
 
-- `String`, `UUID`, các wrapper số như `Integer` và `Long`.
-- `BigInteger` và `BigDecimal`; các phép toán trả về giá trị mới.
-- Các kiểu chính trong `java.time` như `Instant`, `LocalDate` và `LocalDateTime`.
-- Một value object tự định nghĩa chỉ chứa thành phần immutable và không cho phép sửa trạng thái.
+- `String`, `UUID`, and numeric wrappers such as `Integer` and `Long`.
+- `BigInteger` and `BigDecimal`; operations return new instances.
+- Core `java.time` types such as `Instant`, `LocalDate`, and `LocalDateTime`.
+- Custom value objects containing only immutable components and exposing no mutation methods.
 
-**Lưu ý:** `final` chỉ ngăn gán lại biến hoặc field; nó không tự biến object được tham chiếu thành immutable.
+**Note:** `final` only prevents reassigning a variable or field; it does not make the referenced object immutable.
 
 ```java
 final List<String> labels = new ArrayList<>();
-labels.add("new"); // Vẫn thay đổi danh sách được.
+labels.add("new"); // The list can still be modified.
 ```
 
-### 1.2. Mutable value: cùng object nhưng trạng thái bên trong thay đổi
+### 1.2. Mutable Value: Same Object, Changing Internal State
 
-Một giá trị **mutable** có thể đổi nội dung mà reference vẫn giữ nguyên:
+A **mutable** value can change its contents while keeping the same reference:
 
 ```java
 Date scheduledAt = new Date();
@@ -59,26 +59,26 @@ scheduledAt.setTime(scheduledAt.getTime() + 86_400_000L);
 System.out.println(scheduledAt == sameObject); // true
 ```
 
-Một số kiểu mutable thường gặp:
+Common mutable types:
 
-| Kiểu/nhóm | Cách thay đổi tại chỗ | Lưu ý khi ánh xạ |
+| Type/Group | In-Place Mutation | Mapping Considerations |
 |---|---|---|
-| `java.util.Date`, `Calendar` | `setTime(...)`, `add(...)` | Hibernate cần snapshot độc lập để so sánh giá trị cũ và mới |
-| `byte[]`, `char[]`, mảng bất kỳ | Thay phần tử ở một index | Copy reference không đủ; mảng phần tử mutable còn cần copy từng phần tử |
-| `ArrayList`, `HashMap` | `add`, `put`, `remove` | Phân biệt basic value JSON/converter với persistent collection do Hibernate quản lý |
-| POJO có setter | Đổi field của cùng instance | Equality, deep copy và mutability metadata phải nhất quán |
-| Object có trường mutable lồng nhau | `getAddress().setCity(...)` | Bản copy nông có thể vẫn chia sẻ object con |
+| `java.util.Date`, `Calendar` | `setTime(...)`, `add(...)` | Hibernate needs an independent snapshot to compare old vs. new |
+| `byte[]`, `char[]`, any array | Updating an element at an index | Copying the reference is not enough; arrays of mutable elements also require copying elements |
+| `ArrayList`, `HashMap` | `add`, `put`, `remove` | Distinguish basic JSON/converter values from Hibernate-managed persistent collections |
+| POJOs with setters | Changing fields on the same instance | Equality, deep copy, and mutability metadata must align |
+| Objects with nested mutable fields | `getAddress().setCity(...)` | A shallow copy may still share child objects |
 
-Việc một class **trông như immutable** vì không có setter cũng chưa đủ nếu getter làm lộ `List`, `Map` hoặc mảng có thể sửa bên trong.
+Making a class **look immutable** by omitting setters is not enough if getters expose a mutable `List`, `Map`, or array.
 
-### 1.3. Mutable/immutable là thuộc tính của giá trị, không đồng nghĩa khả năng cập nhật entity
+### 1.3. Value Mutability Does Not Equal Entity Updatability
 
-Hai quyết định khác nhau:
+Two separate decisions:
 
-1. **Giá trị Java có thể bị sửa tại chỗ không?** Đây là vấn đề mutability của Java type và cách Hibernate sao chép/so sánh.
-2. **Cột hoặc entity có được Hibernate cập nhật không?** Đây là vấn đề mapping như `@Immutable`, `@Column(updatable = false)` hoặc chính sách nghiệp vụ.
+1. **Can the Java value be mutated in place?** This concerns the Java type's mutability and how Hibernate copies/compares it.
+2. **May Hibernate update the column or entity?** This concerns mapping rules like `@Immutable`, `@Column(updatable = false)`, or business policies.
 
-Ví dụ, một `String` vốn immutable vẫn có thể là thuộc tính *được phép cập nhật*:
+For example, an immutable `String` can still be an *updatable* attribute:
 
 ```java
 @Column(name = "display_name")
@@ -89,36 +89,36 @@ public void rename(String newName) {
 }
 ```
 
-Ngược lại, một `Map` là mutable nhưng được đánh dấu mapping “không cập nhật” vẫn có thể bị Java code sửa trong bộ nhớ. Khi đó object trong RAM và dữ liệu DB có nguy cơ khác nhau về mặt quan sát, dù Hibernate không gửi SQL update.
+Conversely, a mutable `Map` mapped as "non-updatable" can still be mutated in memory by Java code. In that case, the in-memory object and database state can diverge noticeably even though Hibernate emits no SQL update.
 
-## 2. Dirty checking cần trạng thái gốc để so sánh
+## 2. Dirty Checking Needs an Original State for Comparison
 
-Khi một entity trở thành **managed**, Hibernate theo dõi trạng thái cần thiết để xác định những trường được sửa. Trong mô hình snapshot-based dirty checking, Hibernate so sánh **giá trị hiện tại** với **giá trị trước đó** tại thời điểm flush.
+When an entity becomes **managed**, Hibernate tracks the state needed to determine which fields changed. In snapshot-based dirty checking, Hibernate compares **current values** against **previous values** at flush time.
 
 ```mermaid
 flowchart LR
-    A["Tải entity từ DB"] --> B["Lưu snapshot ban đầu"]
-    B --> C["Ứng dụng sửa entity"]
+    A["Load entity from DB"] --> B["Save initial snapshot"]
+    B --> C["Application modifies entity"]
     C --> D["flush / dirty checking"]
-    D --> E{"Trạng thái hiện tại<br/>khác snapshot?"}
-    E -- "Có" --> F["Lên lịch UPDATE<br/>theo mapping"]
-    E -- "Không" --> G["Không cần UPDATE<br/>chỉ vì thuộc tính này"]
+    D --> E{"Current state differs<br/>from snapshot?"}
+    E -- "Yes" --> F["Schedule UPDATE<br/>per mapping"]
+    E -- "No" --> G["No UPDATE needed<br/>for this attribute"]
 ```
 
-Ví dụ với một giá trị immutable:
+Example with an immutable value:
 
 ```java
 Invoice invoice = entityManager.find(Invoice.class, id);
 
-// Giả sử mô tả ban đầu là "DRAFT".
+// Assume initial description is "DRAFT".
 invoice.setDescription("APPROVED");
 
 entityManager.flush();
 ```
 
-Hibernate có thể so sánh `"DRAFT"` với `"APPROVED"`. Vì `String` không bị thay đổi tại chỗ, reference tới giá trị cũ có thể dùng làm snapshot an toàn.
+Hibernate compares `"DRAFT"` with `"APPROVED"`. Since `String` cannot be mutated in place, a reference to the old value safely serves as the snapshot.
 
-Ví dụ với mutable value:
+Example with a mutable value:
 
 ```java
 Invoice invoice = entityManager.find(Invoice.class, id);
@@ -129,15 +129,15 @@ expectedAt.setTime(expectedAt.getTime() + 86_400_000L);
 entityManager.flush();
 ```
 
-Thuộc tính `expectedAt` vẫn trỏ tới cùng `Date`. Để phát hiện thay đổi theo nội dung, Hibernate cần bản snapshot độc lập và chiến lược equality phù hợp. Nếu không, việc so sánh có thể nhìn thấy cùng object ở cả hai phía và bỏ sót chỉnh sửa.
+The `expectedAt` attribute still points to the same `Date` instance. To detect content changes, Hibernate needs an independent snapshot and a compatible equality strategy. Otherwise, comparison sees the exact same object on both sides and misses the edit.
 
-### 2.1. Tại sao snapshot giữ chung reference có thể sai?
+### 2.1. Why Can Sharing References in Snapshots Fail?
 
-Giả sử Hibernate lưu trạng thái bằng cách gán reference:
+Suppose Hibernate stores state by simply copying the reference:
 
 ```java
 List<String> current = new ArrayList<>(List.of("A"));
-List<String> snapshot = current; // Chỉ alias, chưa sao chép.
+List<String> snapshot = current; // Alias only, not copied.
 
 current.add("B");
 
@@ -145,9 +145,9 @@ System.out.println(snapshot); // [A, B]
 System.out.println(snapshot.equals(current)); // true
 ```
 
-“Bản gốc” đã bị sửa cùng lúc với current. Đây là **aliasing**: hai biến cùng trỏ tới một object. So sánh snapshot/current không còn nói được trạng thái từng là gì.
+The "original" was mutated alongside `current`. This is **aliasing**: two variables pointing to one object. Comparing `snapshot` and `current` can no longer tell what the state originally was.
 
-Phải sao chép độc lập nếu muốn phát hiện chỉnh sửa tại chỗ:
+You must copy independently to detect in-place edits:
 
 ```java
 List<String> current = new ArrayList<>(List.of("A"));
@@ -159,11 +159,11 @@ System.out.println(snapshot); // [A]
 System.out.println(snapshot.equals(current)); // false
 ```
 
-Ví dụ này copy danh sách các `String` nên đủ an toàn; với phần tử là object mutable, `new ArrayList<>(current)` chỉ sao chép **cấu trúc danh sách**, chưa copy object bên trong.
+Because list elements here are immutable `String`s, copying the list suffices; if elements are mutable objects, `new ArrayList<>(current)` copies only **the list structure**, not the inner objects.
 
-### 2.2. Dirty checking xảy ra khi nào?
+### 2.2. When Does Dirty Checking Happen?
 
-Hibernate thường đánh giá thay đổi khi cần `flush`, chẳng hạn trước commit hoặc tại một số điểm cần đồng bộ theo flush mode. Gọi `persist`, `setX` hoặc sửa object con không đồng nghĩa lập tức có SQL update.
+Hibernate normally evaluates changes when a `flush` is needed, such as before commit or at points dictated by flush mode. Calling `persist`, `setX`, or mutating a child object does not immediately issue a SQL update.
 
 ```java
 @Transactional
@@ -171,16 +171,16 @@ public void changeDescription(Long id) {
     Invoice invoice = entityManager.find(Invoice.class, id);
     invoice.setDescription("Approved");
 
-    // Chưa nhất thiết có UPDATE ngay tại dòng này.
-    // Khi flush, Hibernate quyết định có cần UPDATE không.
+    // An UPDATE has not necessarily fired on this line yet.
+    // At flush, Hibernate decides whether an UPDATE is needed.
 }
 ```
 
-`flush` khác `commit`. Hibernate có thể đã gửi UPDATE nhưng transaction vẫn có thể rollback. Với entity detached, cơ chế dirty checking của persistence context hiện tại không tự áp dụng cho thay đổi của object detached.
+`flush` is not `commit`. Hibernate may already have sent `UPDATE`, yet the transaction can still roll back. For detached entities, the current persistence context's dirty checking does not automatically track edits on detached objects.
 
-## 3. Shallow copy và deep copy khác nhau thế nào?
+## 3. How Do Shallow Copy and Deep Copy Differ?
 
-### 3.1. Shallow copy: chép vỏ object nhưng dùng chung object con
+### 3.1. Shallow Copy: Copies the Outer Shell While Sharing Child Objects
 
 ```java
 final class NotificationOptions {
@@ -203,13 +203,13 @@ NotificationOptions shallow =
 
 source.getChannels().add("SMS");
 
-// Hai NotificationOptions vẫn chia sẻ cùng List.
+// Both NotificationOptions still share the same List.
 System.out.println(shallow.getChannels()); // [EMAIL, SMS]
 ```
 
-Một snapshot kiểu này không ổn nếu collection con tiếp tục bị sửa.
+A snapshot like this breaks if the nested collection continues to be mutated.
 
-### 3.2. Deep copy: sao chép toàn bộ trạng thái mutable cần độc lập
+### 3.2. Deep Copy: Copies All Mutable State Requiring Isolation
 
 ```java
 final class NotificationOptions {
@@ -235,122 +235,122 @@ NotificationOptions snapshot =
 
 current.getChannels().add("SMS");
 
-// snapshot vẫn chỉ có EMAIL.
+// snapshot still contains only EMAIL.
 ```
 
-Vì phần tử của danh sách là `String` immutable, tạo `new ArrayList<>(source.channels)` đã tách các phần mutable ở ví dụ này.
+Since list elements are immutable `String`s, creating `new ArrayList<>(source.channels)` isolates the mutable parts in this example.
 
-Với cấu trúc lồng nhau như `Map<String, List<Address>>`, cần sao chép từng `List` và từng `Address` mutable bên trong. **Deep copy không có nghĩa cứ gọi `clone()`**: một triển khai `clone()` mặc định hoặc copy constructor hời hợt vẫn có thể chia sẻ object con.
+For nested structures like `Map<String, List<Address>>`, copy each `List` and each mutable `Address` inside. **Deep copy does not mean merely calling `clone()`**: a default `clone()` or superficial copy constructor can still share child objects.
 
-### 3.3. Deep copy không phải serialization một cách mặc định
+### 3.3. Deep Copy Is Not Serialization by Default
 
-Một số ứng dụng chọn JSON round-trip hoặc Java serialization để tạo bản copy. Cách này có thể chạy nhưng thường tốn CPU, bộ nhớ, không bảo toàn mọi kiểu runtime hoặc thiếu an toàn với model đặc biệt. Với object domain có cấu trúc biết trước, copy constructor hoặc hàm deep copy tường minh thường dễ kiểm soát hơn.
+Some applications use JSON round-tripping or Java serialization to copy objects. While functional, this often burns CPU and memory, fails to preserve all runtime types, or introduces safety issues with special models. For domain objects with known structures, explicit copy constructors or deep-copy methods are usually easier to control.
 
-Ngoài ra, tính đúng của deep copy phụ thuộc định nghĩa **giá trị quan sát được**. Nếu một object giữ cache tính toán có thể tái tạo lại, có thể không cần copy cache đó; nhưng những trường tham gia so sánh và lưu trữ phải được tách độc lập.
+Furthermore, deep-copy correctness depends on **observable value** semantics. If an object caches a recomputable derived value, that cache might not need copying; however, all fields participating in comparisons and persistence must be independently copied.
 
-## 4. MutabilityPlan trong hệ thống kiểu dữ liệu của Hibernate
+## 4. MutabilityPlan in Hibernate's Type System
 
-Hibernate có một hệ thống mô tả kiểu rộng hơn tên Java class. Trong Hibernate 6, các khái niệm đáng chú ý:
+Hibernate's type system goes beyond Java class names. In Hibernate 6, notable concepts include:
 
-- **`JavaType<T>`** mô tả cách Hibernate hiểu giá trị phía Java, bao gồm các hoạt động so sánh/equality và chuyển đổi liên quan.
-- **`JdbcType`** mô tả cách giá trị được bind và extract qua JDBC, gắn với biểu diễn SQL.
-- **`MutabilityPlan<T>`** mô tả giá trị có mutable không, cách deep copy và cách chuẩn bị/tái tạo trạng thái phục vụ những cơ chế như cache.
-- **Mapping attribute** nối Java property với cột SQL, converter hoặc cấu trúc persistent tương ứng.
+- **`JavaType<T>`** describes how Hibernate understands a Java value, including equality checks and related conversions.
+- **`JdbcType`** describes how the value is bound and extracted over JDBC, tied to SQL representation.
+- **`MutabilityPlan<T>`** describes whether the value is mutable, how to deep copy it, and how to prepare/reconstruct state for mechanisms like caching.
+- **Attribute mapping** connects the Java property to SQL columns, converters, or persistent structures.
 
 ```mermaid
 flowchart TD
     A["Entity attribute"] --> B["Hibernate JavaType"]
-    B --> C["So sánh giá trị<br/>và dirty checking"]
+    B --> C["Value comparison<br/>and dirty checking"]
     B --> D["MutabilityPlan"]
     D --> E["isMutable"]
     D --> F["deepCopy"]
     D --> G["disassemble / assemble"]
     A --> H["JdbcType / Converter"]
-    H --> I[("Cột SQL")]
+    H --> I[("SQL column")]
 ```
 
-Ý tưởng không phải Hibernate gọi `deepCopy` vô điều kiện cho mọi kiểu, mà là Hibernate có **chiến lược sao chép và theo dõi hợp với tính mutable thực sự**.
+The goal is not for Hibernate to call `deepCopy` unconditionally on every type, but to apply **a copying and tracking strategy matched to actual mutability**.
 
-### 4.1. Vai trò chính của MutabilityPlan
+### 4.1. Key Roles of MutabilityPlan
 
-| Hoạt động | Điều cần biết từ mutability |
+| Operation | What Mutability Tells Hibernate |
 |---|---|
-| Tạo snapshot cho dirty checking | Giá trị có thể chia sẻ reference an toàn hay cần copy độc lập? |
-| So sánh khi flush | Hai giá trị hiện tại/gốc có bằng nhau theo nội dung lưu trữ không? |
-| Second-level cache | Cần tháo lắp và sao chép trạng thái thế nào để dữ liệu cache không bị ứng dụng sửa xuyên reference? |
-| Chuyển trạng thái qua những bước nội bộ | Có thể dùng lại instance hay phải tạo bản sao tránh aliasing? |
-| Tối ưu memory/CPU | Với immutable value không cần deep copy cấu trúc mutable không tồn tại |
+| Creating dirty-checking snapshots | Can references be shared safely, or is an independent copy required? |
+| Comparing on flush | Do current and original values match in persisted content? |
+| Second-level cache | How must state be disassembled/copied so cached entries aren't mutated through shared references? |
+| Passing state through internal steps | Can the instance be reused, or must a copy prevent aliasing? |
+| Memory/CPU optimization | Immutable values avoid unnecessary deep copies of nonexistent mutable structures |
 
-Các phương thức đặc trưng của interface `MutabilityPlan<T>` gồm:
+Representative methods on the `MutabilityPlan<T>` interface include:
 
 ```java
 boolean isMutable();
 T deepCopy(T value);
 
-// Chuyển thành dạng serializable và dựng lại
-// khi làm việc với cơ chế cache, theo API Hibernate.
+// Convert to a serializable form and reconstruct
+// when working with caching mechanisms, per Hibernate API.
 Serializable disassemble(T value, SharedSessionContract session);
 T assemble(Serializable cached, SharedSessionContract session);
 ```
 
-Đây là chữ ký minh họa cho Hibernate 6; tên/tham số API nội bộ có thể thay đổi giữa major release. Khi viết custom plan cần dùng **đúng interface của phiên bản Hibernate đang chạy**.
+These signatures illustrate Hibernate 6; internal API names/parameters can vary across major releases. When implementing a custom plan, use **the exact interface from your running Hibernate version**.
 
-- `isMutable() == false`: giá trị được khai báo bất biến, Hibernate có thể giảm sao chép.
-- `isMutable() == true`: giá trị có thể đổi tại chỗ, nên cần chiến lược copy thực sự độc lập.
-- `deepCopy`: sao chép trạng thái Java.
-- `disassemble/assemble`: tạo và khôi phục biểu diễn phù hợp khi Hibernate đưa giá trị qua cache/ranh giới sao chép tương ứng; không nên trả reference mutable đang được ứng dụng sử dụng.
+- `isMutable() == false`: the value is declared immutable; Hibernate can skip copying.
+- `isMutable() == true`: the value can change in place, requiring an independent copy strategy.
+- `deepCopy`: copies the Java state.
+- `disassemble/assemble`: produces and restores a suitable representation when passing values across cache/copy boundaries; never return a mutable reference still used by application code.
 
-### 4.2. Vì sao khai báo mutable sai có thể làm hỏng dirty checking?
+### 4.2. Why Can Declaring Mutability Incorrectly Break Dirty Checking?
 
-Giả sử custom type `Preferences` chứa một `List` mutable nhưng lại được khai báo immutable:
+Suppose a custom `Preferences` type holds a mutable `List` yet is declared immutable:
 
 ```text
-Giá trị khi load:      Preferences(channels=[EMAIL])
-Snapshot đã giữ:      cùng reference với Preferences
-Ứng dụng sửa tại chỗ: Preferences(channels=[EMAIL,SMS])
-Snapshot nhìn thấy:   Preferences(channels=[EMAIL,SMS])
-So sánh:              có thể xem như không thay đổi
+Value on load:        Preferences(channels=[EMAIL])
+Stored snapshot:      same reference as Preferences
+App mutates in place: Preferences(channels=[EMAIL,SMS])
+Snapshot sees:        Preferences(channels=[EMAIL,SMS])
+Comparison:           appears unchanged
 ```
 
-Hậu quả có thể là:
+Potential consequences:
 
-1. Không có SQL update dù object Java đã thay đổi.
-2. Object đang managed và nội dung database khác nhau.
-3. Bản cache có nguy cơ chịu ảnh hưởng của aliasing nếu kế hoạch cache sao chép không đúng.
-4. Một lần reload sau đó đưa về dữ liệu cũ, làm lỗi trông như “Hibernate làm mất thay đổi”.
+1. No SQL `UPDATE` is emitted even though the Java object changed.
+2. The managed object and database state fall out of sync.
+3. Cache entries risk aliasing corruption if cache copying fails.
+4. A subsequent reload reverts to the old data, making the bug look like "Hibernate lost my update."
 
-Ngược lại, khai báo một object thực sự immutable là mutable có thể khiến Hibernate copy không cần thiết, tốn cấp phát và CPU, đặc biệt khi entity được tải với số lượng lớn.
+Conversely, marking a genuinely immutable object as mutable forces Hibernate to copy unnecessarily, wasting allocations and CPU—especially when loading many entities.
 
-## 5. Ví dụ đơn giản: kiểu bất biến, kiểu mutable và bản sao
+## 5. Simple Examples: Immutable Types, Mutable Types, and Copies
 
-### 5.1. String, BigDecimal và java.time: thường không cần deep copy
+### 5.1. String, BigDecimal, and java.time: Usually No Deep Copy Needed
 
 ```java
 String title = "Pending";
 String oldTitle = title;
 
-title = "Accepted"; // Gán lại reference.
+title = "Accepted"; // Reassigns reference.
 System.out.println(oldTitle); // Pending
 
 BigDecimal amount = new BigDecimal("10.00");
 BigDecimal oldAmount = amount;
 
 amount = amount.add(new BigDecimal("2.50"));
-// oldAmount vẫn là 10.00.
+// oldAmount is still 10.00.
 
 Instant now = Instant.now();
 Instant tomorrow = now.plus(1, ChronoUnit.DAYS);
-// now không đổi.
+// now is unchanged.
 ```
 
-Một snapshot có thể giữ reference đến giá trị cũ vì các instance này không bị sửa nội dung. Hibernate vẫn cần dùng cách equality phù hợp với mapped Java type, nhưng **không cần tạo deep copy chỉ để ngăn đổi trạng thái tại chỗ**.
+A snapshot can retain the reference to the old value because these instances cannot be mutated internally. Hibernate still applies equality rules matching the mapped Java type, yet **does not need deep copies merely to prevent in-place edits**.
 
-### 5.2. java.util.Date là mutable
+### 5.2. java.util.Date Is Mutable
 
 ```java
 Date original = new Date();
 
-Date wrongSnapshot = original; // Chia sẻ reference.
+Date wrongSnapshot = original; // Shares reference.
 Date correctSnapshot = new Date(original.getTime());
 
 original.setTime(original.getTime() + 1000L);
@@ -359,9 +359,9 @@ System.out.println(wrongSnapshot.equals(original)); // true
 System.out.println(correctSnapshot.equals(original)); // false
 ```
 
-Hibernate có hỗ trợ mutability cho nhiều kiểu built-in, nên ứng dụng thường không phải tự viết plan cho `Date`. Nhưng đoạn code này làm rõ vì sao kiểu mutable cần snapshot độc lập. Khi thiết kế mới, `java.time.Instant` thường thuận tiện hơn `Date` nếu biểu diễn một thời điểm không đổi.
+Hibernate provides built-in mutability support for standard types, so applications rarely write plans for `Date`. Still, this snippet illustrates why mutable types need independent snapshots. In new designs, `java.time.Instant` is typically cleaner than `Date` when modeling an immutable point in time.
 
-### 5.3. Mảng byte là mutable dù field reference không thay đổi
+### 5.3. Byte Arrays Are Mutable Even When the Field Reference Does Not Change
 
 ```java
 byte[] data = {1, 2, 3};
@@ -372,13 +372,13 @@ data[0] = 9;
 System.out.println(Arrays.equals(data, snapshot)); // false
 ```
 
-Đối với `byte[]`, sao chép mảng primitive tạo dữ liệu độc lập. Nhưng với `Person[]`, `clone()` chỉ copy mảng chứa references; mỗi `Person` mutable bên trong vẫn có thể được cả hai mảng cùng tham chiếu.
+For `byte[]`, cloning a primitive array creates independent data. For `Person[]`, `clone()` copies only the array of references; each mutable `Person` inside remains shared by both arrays.
 
-Trong Hibernate, những kiểu như `byte[]` có cách xử lý sẵn theo descriptor. Vấn đề chủ yếu xuất hiện khi tự tạo converter/custom type, hoặc khai sai mutability của cấu trúc phức tạp.
+In Hibernate, types like `byte[]` already have built-in descriptor handling. Issues mainly arise when building custom converters/types or misdeclaring mutability on complex structures.
 
-## 6. Value object immutable: cách thiết kế thuận lợi cho Hibernate
+## 6. Immutable Value Objects: A Design That Works Cleanly with Hibernate
 
-Nếu một giá trị có thể xem như **một khối bất biến**, ứng dụng nên hạn chế setter công khai và thay toàn bộ value khi cần đổi. Ví dụ một `Address` dùng như embeddable:
+When a value can be treated as **an immutable unit**, omit public setters and replace the entire value on change. Example `Address` used as an embeddable:
 
 ```java
 import jakarta.persistence.Column;
@@ -394,7 +394,7 @@ public class Address {
     private String city;
 
     protected Address() {
-        // Hibernate/JPA cần constructor phù hợp.
+        // Hibernate/JPA requires an appropriate constructor.
     }
 
     public Address(String street, String city) {
@@ -420,7 +420,7 @@ public class Address {
 }
 ```
 
-Entity sử dụng:
+Entity usage:
 
 ```java
 @Entity
@@ -438,23 +438,23 @@ public class Customer {
 }
 ```
 
-Mã nghiệp vụ gọi `moveTo`, tạo một `Address` khác. Việc không có setter trên `Address` giúp hạn chế sửa bên trong instance, thuận lợi cho việc suy nghĩ về dirty checking.
+Business code calls `moveTo`, constructing a new `Address`. Having no setters on `Address` prevents internal mutation and makes reasoning about dirty checking straightforward.
 
-Một vài chi tiết cần hiểu đúng:
+Details to keep accurate:
 
-- `@Embeddable` được ánh xạ theo cơ chế component/value type, khác với một basic JSON object tùy ý.
-- Trong ví dụ, `Address` được **thiết kế để dùng như value bất biến từ code ứng dụng**, nhưng việc Hibernate gán field khi hydrate object vẫn là một phần cơ chế ORM.
-- `equals` và `hashCode` nên phản ánh trạng thái value, tránh equality chỉ dựa trên reference.
-- Nếu một field `Address` sau này trở thành `List` mutable và getter trả thẳng list, thiết kế immutable ban đầu không còn đúng.
-- Đối với domain object chứa nhiều thành phần, cần quyết định dùng embeddable, basic JSON mapping hay entity quan hệ riêng tùy dữ liệu và truy vấn.
+- `@Embeddable` is mapped via component/value semantics, distinct from an arbitrary basic JSON object.
+- In this example, `Address` is **designed to be used as an immutable value by application code**, while Hibernate assigning fields during hydration remains part of ORM mechanics.
+- `equals` and `hashCode` should reflect value state rather than falling back to reference equality.
+- If an `Address` field later becomes a mutable `List` exposed directly by a getter, the original immutability guarantee breaks.
+- For multi-part domain objects, choose between embeddables, basic JSON mapping, or separate related entities depending on data and query needs.
 
-**Không phải mọi value object đều cần gắn `@Immutable`.** Tính bất biến ở code Java và chính sách Hibernate cho phép cập nhật property là hai vấn đề khác nhau. Ở ví dụ này, ứng dụng vẫn muốn cập nhật các cột địa chỉ khi gán một `Address` mới.
+**Not every value object should be annotated with `@Immutable`.** Immutability in Java code and Hibernate's property-update policy are two separate things. Here, the application still wants address columns updated whenever a new `Address` is assigned.
 
-## 7. Mutable basic value: tình huống custom JSON và MutabilityPlan
+## 7. Mutable Basic Values: Custom JSON and MutabilityPlan
 
-Một trường JSON là ví dụ điển hình: về phía Java là một object có danh sách/map có thể sửa; về phía SQL là một cột chứa toàn bộ JSON. Nếu không phân biệt cách sao chép và equality, Hibernate có thể bỏ sót thay đổi hoặc cập nhật thừa.
+A JSON column is a classic case: on the Java side it is an object with mutable lists/maps; on the SQL side it is one column holding the entire JSON document. Without proper copying and equality, Hibernate can miss updates or emit unnecessary ones.
 
-Giả sử PostgreSQL có bảng:
+Suppose PostgreSQL has the table:
 
 ```sql
 CREATE TABLE user_profiles (
@@ -463,9 +463,9 @@ CREATE TABLE user_profiles (
 );
 ```
 
-Ứng dụng ánh xạ một POJO vào cột `preferences`. Ví dụ sử dụng Hibernate 6 cùng một JSON mapper tương ứng được cấu hình trên classpath.
+The application maps a POJO to the `preferences` column. The example uses Hibernate 6 with a JSON mapper configured on the classpath.
 
-### 7.1. Kiểu giá trị Java thực sự mutable
+### 7.1. A Truly Mutable Java Value Type
 
 ```java
 import java.io.Serializable;
@@ -511,11 +511,11 @@ public class NotificationPreferences implements Serializable {
 }
 ```
 
-`getChannels()` trả trực tiếp list có thể sửa, vì vậy value này **mutable**. Copy constructor tạo list mới; do phần tử là `String` immutable nên copy đó đủ cho cấu trúc ví dụ. Equality dựa trên nội dung list, không dựa trên identity của `NotificationPreferences`.
+`getChannels()` returns the mutable list directly, making this value **mutable**. The copy constructor allocates a new list; because elements are immutable `String`s, that copy suffices for this structure. Equality compares list contents rather than `NotificationPreferences` object identity.
 
-### 7.2. Khai báo một custom mutability plan
+### 7.2. Declaring a Custom Mutability Plan
 
-Hibernate 6 cung cấp `org.hibernate.type.descriptor.java.MutabilityPlan`. Khi cần kiểm soát cách snapshot/copy của một custom basic value, có thể triển khai plan:
+Hibernate 6 provides `org.hibernate.type.descriptor.java.MutabilityPlan`. When you need explicit control over how a custom basic value is snapshotted/copied, implement a plan:
 
 ```java
 import java.io.Serializable;
@@ -554,17 +554,17 @@ public final class NotificationPreferencesPlan
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Plan thông báo value có thể thay đổi tại chỗ.
-- `deepCopy` tránh dùng chung list giữa bản gốc và bản hiện tại.
-- `disassemble` trả một object serializable độc lập với value đang được dùng.
-- `assemble` lại tạo bản độc lập từ dữ liệu đã cache.
-- Code này được viết cho API Hibernate 6; với phiên bản khác, phải kiểm tra lại chữ ký interface và quy định serialization/cache.
+- The plan declares the value can mutate in place.
+- `deepCopy` avoids sharing the list between original and live instances.
+- `disassemble` returns a serializable object isolated from the live value.
+- `assemble` creates an isolated copy from cached data.
+- This code targets Hibernate 6 APIs; for other versions, check interface signatures and serialization/cache rules.
 
-Với value nhiều cấp, copy constructor phải copy **mọi trạng thái mutable có ảnh hưởng tới dữ liệu**. Một plan đánh dấu mutable nhưng `deepCopy` trả lại chính input vẫn có nguy cơ làm hỏng snapshot.
+For multi-level values, the copy constructor must copy **every mutable state affecting data**. A plan marked mutable whose `deepCopy` returns the input unchanged still corrupts snapshots.
 
-### 7.3. Gắn MutabilityPlan với thuộc tính JSON
+### 7.3. Attaching MutabilityPlan to a JSON Attribute
 
 ```java
 import jakarta.persistence.Column;
@@ -601,11 +601,11 @@ public class UserProfile {
 }
 ```
 
-`@JdbcTypeCode(SqlTypes.JSON)` yêu cầu Hibernate dùng mapping JSON tương ứng. `columnDefinition = "jsonb"` là ví dụ gắn với PostgreSQL; nếu đổi DBMS cần chọn SQL type và mapping phù hợp. Hibernate cần một cơ chế JSON serialization/deserialization như thư viện JSON mapper được hỗ trợ trên classpath.
+`@JdbcTypeCode(SqlTypes.JSON)` asks Hibernate to use JSON mapping. `columnDefinition = "jsonb"` is a PostgreSQL-specific example; switching DBMSs requires adjusting SQL type and mapping. Hibernate requires a JSON serialization/deserialization mechanism such as a supported JSON mapper on the classpath.
 
-`@Mutability(NotificationPreferencesPlan.class)` cho Hibernate một chỉ dẫn rõ về đặc tính mutable của Java value này. Khi attribute được ánh xạ như basic value vào một cột JSON, nó **khác** với một `@OneToMany` collection do Hibernate quản lý từng phần tử.
+`@Mutability(NotificationPreferencesPlan.class)` gives Hibernate explicit guidance on the Java value's mutability. Mapping this attribute as a basic value in one JSON column **differs** from a `@OneToMany` collection where Hibernate tracks individual elements.
 
-Ví dụ sử dụng trong transaction:
+Transactional usage example:
 
 ```java
 @Transactional
@@ -615,18 +615,18 @@ public void enableSms(Long profileId) {
 
     profile.getPreferences().addChannel("SMS");
 
-    // Khi flush, Hibernate cần biết JSON value đã đổi
-    // dù reference preferences không đổi.
+    // At flush, Hibernate needs to detect the JSON value changed
+    // even though the preferences reference did not change.
 }
 ```
 
-Nếu snapshot được deep copy đúng và so sánh theo nội dung, thay đổi danh sách có thể được xác định để Hibernate ghi giá trị JSON mới. Những vấn đề như phần tử trùng, giá trị channel hợp lệ và phân quyền vẫn thuộc ứng dụng.
+When snapshots are properly deep-copied and compared by content, list mutations are detected so Hibernate writes the new JSON value. Concerns like duplicate elements, valid channel names, and authorization remain the application's responsibility.
 
-**Quan trọng:** với các kiểu JSON phổ biến, Hibernate có thể đã cung cấp kế hoạch mutability mặc định thích hợp. Custom `@Mutability` hữu ích khi cần làm rõ hoặc sửa một cách xử lý custom type/converter cụ thể; không nhất thiết phải viết plan cho mọi trường JSON.
+**Important:** for standard JSON types, Hibernate may already supply an appropriate default mutability plan. Custom `@Mutability` is useful when clarifying or fixing handling for a specific custom type or converter; you do not necessarily need a custom plan for every JSON field.
 
-## 8. AttributeConverter ảnh hưởng thế nào tới mutability?
+## 8. How Does AttributeConverter Affect Mutability?
 
-JPA `AttributeConverter<X, Y>` chuyển đổi giữa một Java attribute type `X` và kiểu biểu diễn database/JDBC `Y`. Ví dụ, một custom value object có thể được lưu thành chuỗi, JSON hoặc một mã dạng primitive.
+JPA `AttributeConverter<X, Y>` converts between a Java attribute type `X` and a database/JDBC representation type `Y`. For example, a custom value object can be stored as a string, JSON, or a primitive code.
 
 ```java
 @Converter
@@ -645,25 +645,25 @@ public class ColorCodeConverter
 }
 ```
 
-Converter mô tả **cách biến đổi biểu diễn**, không tự chứng minh Java value bất biến hay mutable. Nếu `ColorCode` là value immutable và converter tạo object bất biến, một plan immutable có thể phù hợp. Nếu converter trả POJO chứa `Map` mutable, việc Hibernate cần snapshot/deep copy có thể khác.
+A converter defines **how representations transform**, without proving whether the Java value is immutable or mutable. If `ColorCode` is immutable and the converter returns immutable objects, an immutable plan fits. If a converter returns a POJO containing a mutable `Map`, Hibernate's snapshot/deep-copy requirements differ.
 
-Cần phân biệt ba trách nhiệm:
+Keep three responsibilities distinct:
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question It Answers |
 |---|---|
-| `AttributeConverter` | Chuyển Java value thành database value và ngược lại như thế nào? |
-| Equality của JavaType | Hai giá trị có cùng nội dung về mặt mapping hay không? |
-| `MutabilityPlan` | Có thể dùng chung reference không; nếu không, deep copy/cache thế nào? |
+| `AttributeConverter` | How are Java values converted to database values and back? |
+| `JavaType` equality | Do two values have equal content for mapping purposes? |
+| `MutabilityPlan` | Can references be shared; if not, how are deep copies and cache entries handled? |
 
-Đừng mặc định “đã serialize thành `String` immutable thì Java attribute cũng immutable”: Hibernate có thể đang quản lý một object mutable trước khi converter biến nó thành String.
+Never assume "because it serializes to an immutable `String`, the Java attribute is immutable": Hibernate may still manage a mutable object before the converter turns it into a `String`.
 
-Với converter hoặc custom type đặc biệt, phải kiểm tra cách phiên bản Hibernate đang dùng suy luận mutability. Nếu cần, sử dụng `@Mutability`/`@Immutable` ở cấp phù hợp để khai báo rõ và kiểm chứng behavior theo mapping thực tế.
+For converters or custom types, verify how your running Hibernate version infers mutability. When necessary, use `@Mutability`/`@Immutable` at the proper scope to state intent explicitly and test behavior against the actual mapping.
 
-## 9. @Immutable và @Mutability: hai mục tiêu cần phân biệt
+## 9. @Immutable and @Mutability: Two Goals to Keep Separate
 
-### 9.1. `@Immutable` trên entity
+### 9.1. `@Immutable` on an Entity
 
-Hibernate hỗ trợ `org.hibernate.annotations.Immutable`:
+Hibernate provides `org.hibernate.annotations.Immutable`:
 
 ```java
 import org.hibernate.annotations.Immutable;
@@ -688,13 +688,13 @@ public class ExchangeRateSnapshot {
 }
 ```
 
-Entity được đánh dấu immutable thường được Hibernate xem là read-only đối với các thao tác cập nhật trạng thái: sửa field Java của managed entity **không làm Hibernate phát UPDATE tương ứng**. Hibernate có thể giảm công việc dirty checking/snapshot cho entity immutable.
+An entity marked immutable is treated by Hibernate as read-only for state updates: modifying Java fields on a managed instance **does not cause Hibernate to emit corresponding `UPDATE`s**. Hibernate can skip dirty-checking/snapshot work for immutable entities.
 
-Điều này phù hợp nếu dữ liệu được xem là bất biến sau khi tạo, chẳng hạn bản ghi chụp tỷ giá lịch sử. Nhưng `@Immutable` không tự ngăn người dùng Java gọi setter hay sửa object trong RAM. Nếu có public setter, ứng dụng vẫn có thể nhìn thấy state local khác với state database. Nên thiết kế domain API tương ứng, hạn chế mutation gây nhầm lẫn.
+This fits data considered unchanging after creation, such as historical exchange-rate snapshots. However, `@Immutable` does not stop Java callers from invoking setters or mutating objects in RAM. If public setters exist, the application may observe local state that differs from database state. Design the domain API accordingly to prevent misleading mutations.
 
-`@Immutable` cũng **không phải thay thế quyền UPDATE trên DB**: process khác hoặc native SQL có thể thay đổi bảng nếu có quyền. Chính sách “không bao giờ thay đổi” phải được bảo vệ thêm ở tầng phù hợp khi đó là bất biến quan trọng.
+Nor does `@Immutable` **replace DB `UPDATE` privileges**: other processes or native SQL can still modify the table if permitted. Enforce "never changes" policies at the appropriate layer when it is a critical invariant.
 
-### 9.2. `@Immutable` trên một thuộc tính
+### 9.2. `@Immutable` on an Attribute
 
 ```java
 @Entity
@@ -711,58 +711,58 @@ class CatalogItem {
 }
 ```
 
-Ở đây entity vẫn có thể thay đổi `description`, nhưng `sourceCode` được khai báo không cần theo dõi cập nhật theo mapping Hibernate. `sourceCode` có kiểu `String` vốn immutable về mặt Java, nhưng `@Immutable` biểu đạt thêm rằng **thuộc tính này không được quản lý như trường cập nhật**.
+Here the entity can still update `description`, while `sourceCode` is declared exempt from update tracking in Hibernate's mapping. `sourceCode` is already an immutable Java `String`, yet `@Immutable` further states that **this attribute is not managed as an updatable field**.
 
-Nếu code gán `sourceCode` mới, đừng mong Hibernate sẽ ghi lại giá trị đó. Nếu yêu cầu chỉ không cho cập nhật SQL, `@Column(updatable = false)` cũng có thể được dùng nhưng semantics về dirty checking/snapshot không nhất thiết giống `@Immutable`.
+If code assigns a new `sourceCode`, do not expect Hibernate to persist it. If the goal is simply omitting the column from SQL updates, `@Column(updatable = false)` can also be used, though dirty-checking/snapshot semantics are not necessarily identical to `@Immutable`.
 
-### 9.3. `@Immutable` trên collection persistent
+### 9.3. `@Immutable` on Persistent Collections
 
-Một collection được ORM quản lý như `@OneToMany` hoặc `@ElementCollection` có lifecycle khác với một `List` được serialize vào **một cột JSON**. Hibernate có các quy tắc riêng cho immutable persistent collection; cố thay đổi collection được đánh dấu immutable có thể dẫn đến exception trong quá trình flush.
+An ORM-managed collection such as `@OneToMany` or `@ElementCollection` has a different lifecycle from a `List` serialized into **a single JSON column**. Hibernate enforces specific rules on immutable persistent collections; attempting to modify a collection marked immutable can throw exceptions at flush time.
 
-Không áp dụng máy móc mọi nhận định về `@Immutable` của basic value cho collection persistent. Hãy xem mapping cụ thể và cách collection được Hibernate quản lý.
+Do not mechanically apply statements about basic-value `@Immutable` to persistent collections. Inspect the exact mapping and how Hibernate manages the collection.
 
-### 9.4. `@Mutability` không phải lệnh “cho phép UPDATE”
+### 9.4. `@Mutability` Is Not a Command to "Allow UPDATEs"
 
-`@Mutability(SomePlan.class)` khai báo chiến lược sao chép/mutability của **giá trị Java** để Hibernate xử lý nó đúng. Nó không thay thế:
+`@Mutability(SomePlan.class)` declares the copying/mutability strategy of the **Java value** so Hibernate handles it accurately. It does not replace:
 
-- `@Column(updatable = false)` để chặn cột trong SQL UPDATE.
-- `@Immutable` trên entity hoặc thuộc tính để thay đổi chính sách update tracking.
-- Validation, domain rule và permission của ứng dụng.
-- Ràng buộc/trigger của database.
+- `@Column(updatable = false)` to exclude a column from SQL `UPDATE`s.
+- `@Immutable` on an entity or attribute to change update-tracking policy.
+- Application validation, domain rules, and permissions.
+- Database constraints or triggers.
 
-Đặc biệt, một value mutable không có nghĩa ứng dụng nên cho người dùng tự do chỉnh mọi field của nó.
+Specifically, a mutable value does not mean callers should freely mutate every field inside it.
 
-## 10. Dirty checking dựa vào snapshot và bytecode enhancement
+## 10. Snapshot-Based Dirty Checking vs. Bytecode Enhancement
 
-Hibernate có thể phát hiện thay đổi theo những chiến lược khác nhau. Hai cách thường được nhắc đến:
+Hibernate can detect changes using different strategies. Two commonly referenced approaches are:
 
-1. **Snapshot/diff-based dirty checking**: so sánh trạng thái entity hiện tại với trạng thái đã lưu. Với mutable basic value, snapshot deep copy và equality rất quan trọng.
-2. **Inline dirty tracking bằng bytecode enhancement**: khi được bật và áp dụng, Hibernate có thể instrument entity để đánh dấu những thuộc tính được gán/thay đổi qua các điểm mà enhancement theo dõi.
+1. **Snapshot/diff-based dirty checking**: compares current entity state with stored snapshots. For mutable basic values, snapshot deep copies and equality are crucial.
+2. **Inline dirty tracking via bytecode enhancement**: when enabled and applied, Hibernate instruments entities to mark attributes dirty at field assignment/tracked points.
 
-Không nên hiểu rằng bật enhancement tự động xử lý hoàn hảo **mọi thay đổi bên trong object mutable**.
+Do not assume enabling enhancement automatically handles **every mutation inside mutable objects**.
 
 ```java
-// Assignment vào field:
+// Field assignment:
 profile.setPreferences(newPreferences);
 
-// Mutation trong object đã tồn tại:
+// Mutation inside an existing object:
 profile.getPreferences().addChannel("EMAIL");
 ```
 
-Hai thao tác này khác nhau ở cấp bytecode của entity: thao tác thứ hai có thể **không ghi vào field `preferences`** mà chỉ sửa list bên trong object. Khả năng phát hiện thay đổi phụ thuộc cách Hibernate xử lý mutable type, snapshot, tracking mode và mapping cụ thể. Vì vậy:
+These two operations look different at entity bytecode level: the second **does not reassign the `preferences` field**, instead mutating a list inside the object. Whether changes are detected depends on how Hibernate handles mutable types, snapshots, tracking mode, and specific mappings. Therefore:
 
-- Không đánh dấu một object mutable là immutable chỉ để tăng tốc.
-- Không mặc định bytecode enhancement bắt được mọi nested mutation.
-- Với cấu trúc mutable phức tạp, ưu tiên có `MutabilityPlan`/JavaType metadata phù hợp hoặc thiết kế value bất biến và gán value mới.
-- Kiểm chứng hành vi bằng việc quan sát SQL và trạng thái reload sau flush/clear trên DB đích.
+- Never mark a mutable object immutable just for speed.
+- Never assume bytecode enhancement catches all nested mutations.
+- For complex mutable structures, provide proper `MutabilityPlan`/`JavaType` metadata or design immutable values and replace on change.
+- Verify behavior by observing SQL and reloaded state after flush/clear against the target DB.
 
-Tối ưu dirty tracking chỉ có ý nghĩa khi **không đánh đổi tính đúng đắn của dữ liệu**.
+Dirty-tracking optimizations only make sense when they **never compromise data correctness**.
 
-## 11. Equality là nửa còn lại của câu chuyện
+## 11. Equality Is the Other Half of the Story
 
-Deep copy cho Hibernate một snapshot độc lập; nhưng để quyết định dirty, nó còn cần khái niệm **hai giá trị có bằng nhau hay không**.
+Deep copying gives Hibernate an independent snapshot; yet to decide whether something is dirty, it also needs to know **whether two values are equal**.
 
-Xét POJO:
+Consider the POJO:
 
 ```java
 public final class Threshold {
@@ -778,7 +778,7 @@ public final class Threshold {
 }
 ```
 
-Nếu `Threshold` không override `equals` và `hashCode`, mặc định từ `Object` so sánh theo reference. Hai instance:
+If `Threshold` does not override `equals` and `hashCode`, `Object`'s defaults compare by reference. Two instances:
 
 ```java
 Threshold a = new Threshold(5);
@@ -787,82 +787,82 @@ Threshold b = new Threshold(5);
 System.out.println(a.equals(b)); // false
 ```
 
-mặc dù cùng đại diện ngưỡng 5. Với value type custom, equality theo reference có thể tạo **false positive dirty** nếu snapshot được sao chép thành một instance khác nhưng bằng nội dung.
+even though both represent a threshold of 5. With custom value types, reference equality can trigger **false-positive dirty checks** whenever a snapshot is copied into a distinct instance with identical contents.
 
-Ngược lại, định nghĩa `equals` bỏ qua một field thực sự được lưu:
-
-```java
-// Đừng so sánh chỉ mỗi id nếu value của JSON còn
-// bao gồm settings mà ứng dụng cần persist.
-```
-
-có thể dẫn tới **false negative dirty**, vì JavaType không nhận ra phần nội dung đã thay đổi. Một JavaType custom có thể cung cấp cách kiểm tra equality riêng; khi không có, khai báo `equals/hashCode` nhất quán theo **giá trị được ánh xạ** thường là bước thiết kế quan trọng.
-
-### 11.1. Bình đẳng theo nội dung, không nhất thiết so sánh mọi field
-
-Một value object có thể chứa field dẫn xuất hoặc cache tạm thời. Equality dùng cho persistence nên phản ánh những phần tạo ra ý nghĩa của giá trị được lưu, đồng bộ với converter/mapping. Không nhất thiết đưa một cache nội bộ có thể tái tạo vào equality, nhưng không được bỏ qua field thuộc dữ liệu cần persist.
-
-### 11.2. Tránh dùng giá trị mutable làm key của HashMap/HashSet
-
-Nếu `hashCode` phụ thuộc một field mutable, sửa field đó khi object đang là key trong `HashMap` hoặc phần tử `HashSet` có thể khiến collection không tìm thấy nó.
+Conversely, defining `equals` while omitting a persisted field:
 
 ```java
-// Một key có hashCode dựa trên list mutable
-// có thể làm hỏng giả định của HashMap khi list đổi.
+// Do not compare only id if the JSON value also
+// contains settings that the application needs persisted.
 ```
 
-Đây là vấn đề Java collection độc lập với Hibernate nhưng dễ xuất hiện trong domain model. Nếu một value thường được dùng làm key, ưu tiên thiết kế immutable.
+can cause **false-negative dirty checks**, because `JavaType` fails to see the modified content. A custom `JavaType` can supply custom equality logic; otherwise, defining consistent `equals`/`hashCode` over **all mapped values** is a vital design step.
 
-### 11.3. Không áp dụng bừa value equality cho entity identity
+### 11.1. Content Equality Does Not Require Comparing Every Field
 
-Đối với JPA entity có lifecycle, proxy và khóa định danh, thiết kế `equals/hashCode` cần cân nhắc riêng. Bài học này nói về equality của **basic/custom value được ánh xạ**, không có nghĩa mọi entity nên có `equals` dựa trên tất cả field mutable.
+A value object may hold derived fields or transient caches. Persistence equality should cover the fields representing stored meaning, aligned with the converter/mapping. Recomputable internal caches need not participate in equality, whereas persisted fields must never be omitted.
 
-## 12. Sao chép cho second-level cache và an toàn reference
+### 11.2. Avoid Using Mutable Values as HashMap/HashSet Keys
 
-Hibernate có **persistence context** ở mức `Session/EntityManager` và có thể có **second-level cache** nếu được bật/cấu hình. Cơ chế mutability không chỉ giúp dirty checking; nó còn quan trọng khi dữ liệu đi qua cache.
+If `hashCode` depends on a mutable field, mutating that field while the object is a key in a `HashMap` or element in a `HashSet` can prevent the collection from finding it.
 
-Giả sử cache giữ trực tiếp reference của một `Map` mutable. Nếu Session A thay đổi map đó, Session B có thể nhìn thấy thay đổi **chưa được ghi/commit** nếu cả hai cùng truy cập object cache. Một hệ thống cache đúng phải tránh dùng chung reference mutable ngoài ý muốn.
+```java
+// A key whose hashCode depends on a mutable list
+// can break HashMap invariants when the list changes.
+```
 
-Đó là một lý do `MutabilityPlan` có các thao tác `disassemble` và `assemble` ngoài `deepCopy`.
+This is a general Java collections pitfall independent of Hibernate, though common in domain models. When values serve as keys, prefer immutable designs.
+
+### 11.3. Do Not Blindly Apply Value Equality to Entity Identity
+
+For JPA entities with lifecycles, proxies, and identifier keys, `equals`/`hashCode` design requires separate considerations. This lesson discusses equality of **mapped basic/custom values**, not a rule that entities should base `equals` on all mutable fields.
+
+## 12. Copying for Second-Level Cache and Reference Safety
+
+Hibernate maintains a **persistence context** per `Session`/`EntityManager` and optionally a **second-level cache** when enabled/configured. Mutability matters not only for dirty checking, but also when data crosses cache boundaries.
+
+Suppose a cache holds a direct reference to a mutable `Map`. If Session A mutates that map, Session B could observe **uncommitted/unpersisted changes** if both access the cached instance. A sound caching system must prevent unintended sharing of mutable references.
+
+That is one reason `MutabilityPlan` includes `disassemble` and `assemble` alongside `deepCopy`.
 
 ```mermaid
 flowchart LR
     A["Managed mutable value"] --> B["disassemble / copy"]
     B --> C[("Cache representation")]
     C --> D["assemble / copy"]
-    D --> E["Managed value ở Session khác"]
+    D --> E["Managed value in another Session"]
 ```
 
-Không suy luận rằng tất cả second-level cache provider đều lưu object đúng như sơ đồ trên; hình thức serialization, cấu trúc cache entry và transaction strategy khác nhau. Ý nghĩa cần giữ là **state cache phải được cô lập khỏi việc sửa mutable object không kiểm soát**.
+Do not infer that all second-level cache providers store objects literally like the diagram; serialization formats, cache entry layouts, and transaction strategies differ. The core requirement is that **cached state must stay isolated from uncontrolled mutation of mutable objects**.
 
-Nếu custom plan trả lại reference mutable gốc khi disassemble/assemble, ứng dụng có thể có lỗi aliasing vượt ra ngoài một entity. Ngược lại, deep copy quá nặng ở một value rất lớn có thể làm tốn CPU và bộ nhớ khi đọc nhiều dữ liệu từ cache.
+If a custom plan returns the original mutable reference from `disassemble`/`assemble`, aliasing bugs can escape across entities and sessions. Conversely, heavy deep copies on huge values can add CPU and memory overhead when reading heavily from cache.
 
-## 13. Chi phí hiệu năng của mutability
+## 13. Performance Cost of Mutability
 
-Hãy xem xét hai tình huống:
+Compare two scenarios:
 
-| Tình huống | Thao tác cần thiết | Hệ quả |
+| Scenario | Required Work | Consequence |
 |---|---|---|
-| Value immutable, có thể dùng lại reference | Tránh deep copy cho snapshot theo semantics kiểu | Ít cấp phát, ít áp lực GC |
-| Value mutable, snapshot phải độc lập | Deep copy cấu trúc cần theo dõi | Tốn CPU và memory theo kích thước dữ liệu |
-| Value rất lớn trong cột JSON | Copy và so sánh toàn bộ object graph | Chi phí có thể lớn khi load/flush nhiều entity |
-| Plan báo mutable sai hoặc copy thiếu | Dirty checking có thể không đúng | Rủi ro mất cập nhật hoặc cache không nhất quán |
-| Plan báo immutable cho object thực sự bất biến | Có thể giảm chi phí copy | Tốt khi bất biến là thực chất |
-| Equality quá thô hoặc quá nhạy | Bỏ sót thay đổi hoặc UPDATE thừa | Lỗi dữ liệu hoặc tăng write load |
+| Immutable value; reference can be reused | Skips deep copy for snapshots per type semantics | Fewer allocations, lower GC pressure |
+| Mutable value; snapshot must be isolated | Deep-copies tracked structure | CPU and memory cost proportional to data size |
+| Very large value in JSON column | Copies and compares entire object graph | High overhead when loading/flushing many entities |
+| Plan misreports mutable or under-copies | Dirty checking may fail | Risk of lost updates or inconsistent caches |
+| Plan marks genuinely immutable object immutable | Reduces copy overhead | Beneficial when immutability is genuine |
+| Equality too coarse or too sensitive | Misses edits or emits extra `UPDATE`s | Data bugs or elevated write load |
 
-Ví dụ một entity chứa map JSON hàng chục nghìn phần tử: nếu mỗi lần load cần tạo snapshot deep copy, chi phí có thể đáng kể. Điều này không có nghĩa nên bỏ deep copy. Có thể cân nhắc thiết kế:
+For example, if an entity holds a JSON map with tens of thousands of entries, creating deep-copy snapshots on every load incurs real overhead. That does not mean dropping deep copies—consider design alternatives:
 
-- Chuyển payload lớn thành model immutable và **gán mới** khi chỉnh sửa, nếu phù hợp use case.
-- Chỉ tải trường cần dùng qua projection/DTO thay vì entity đầy đủ.
-- Đưa phần dữ liệu có lifecycle riêng ra bảng/entity riêng nếu cần truy vấn và chỉnh sửa độc lập.
-- Đánh giá mapping JSON có hợp lý không; đối với dữ liệu quan hệ được cập nhật một phần thường xuyên, normalized table đôi khi phù hợp hơn.
-- Đo số entity managed, chi phí flush và SQL sau khi xác nhận tính đúng đắn.
+- Redesign large payloads as immutable models and **assign a new instance** on edits, if suitable for the use case.
+- Fetch only needed fields via projections/DTOs instead of full entities.
+- Move data with independent lifecycles into separate tables/entities when partial queries and updates are common.
+- Reassess whether JSON fits; for relational data updated piecemeal frequently, normalized tables often perform better.
+- Measure managed entity counts, flush cost, and SQL after verifying correctness.
 
-Không đánh đồng tối ưu mutability với `@DynamicUpdate`. `@DynamicUpdate` liên quan cách Hibernate tạo SQL UPDATE với các cột dirty đã biết; nó **không tự phát hiện** được nested mutation nếu thông tin dirty checking sai.
+Never confuse mutability optimization with `@DynamicUpdate`. `@DynamicUpdate` controls how Hibernate builds SQL `UPDATE`s from already-known dirty columns; it **cannot detect** nested mutations if dirty-checking metadata is wrong.
 
-## 14. Truyền value vào getter/setter: phòng tránh aliasing từ ứng dụng
+## 14. Passing Values Through Getters/Setters: Preventing Application Aliasing
 
-Một custom mutable value có thể bị thay đổi từ nơi khác ngay cả khi entity không có setter gọi trong transaction.
+A custom mutable value can be modified from outside even if no setter is called inside the transaction.
 
 ```java
 NotificationPreferences preferences =
@@ -870,13 +870,13 @@ NotificationPreferences preferences =
 
 profile.setPreferences(preferences);
 
-// Code bên ngoài vẫn giữ cùng reference.
+// External code still holds the same reference.
 preferences.addChannel("EMAIL");
 ```
 
-Nếu entity giữ thẳng reference đầu vào, người gọi vẫn có thể sửa trạng thái “qua cửa sau”. Điều này có thể là chủ ý, nhưng cần quản lý cẩn thận.
+If the entity retains the input reference directly, callers can mutate state "through the back door." This may be intentional, or a source of subtle bugs requiring careful management.
 
-Một thiết kế domain có thể dùng defensive copying:
+A domain model can apply defensive copying:
 
 ```java
 public void setPreferences(
@@ -893,26 +893,26 @@ public NotificationPreferences getPreferences() {
 }
 ```
 
-Cách này tránh lộ mutable reference, nhưng cần suy nghĩ lại API cập nhật:
+This prevents leaking mutable references, though it requires updating how callers mutate values:
 
 ```java
-// getPreferences() trả copy, nên sửa kết quả này
-// không làm thay đổi entity:
+// getPreferences() returns a copy, so mutating it
+// does not change the entity:
 profile.getPreferences().addChannel("SMS");
 
-// Nếu muốn thay đổi, ứng dụng phải set bản copy mới:
+// To update, the caller must set the new copy back:
 NotificationPreferences updated = profile.getPreferences();
 updated.addChannel("SMS");
 profile.setPreferences(updated);
 ```
 
-Đây là trade-off thiết kế: **defensive copy giúp giữ biên sở hữu**, nhưng có chi phí copy và thay đổi cách lập trình viên cập nhật giá trị. Với entity có lazy loading hoặc custom enhancement, cách viết getter/setter còn phải phù hợp chiến lược access của Hibernate.
+This is a design trade-off: **defensive copies preserve ownership boundaries**, at the cost of extra copying and explicit setter updates. For entities using lazy loading or custom enhancement, getters/setters must also remain compatible with Hibernate's access strategy.
 
-Nếu một value object thực sự immutable từ đầu, cả getter và setter thường đơn giản hơn vì có thể chia sẻ reference an toàn.
+When a value object is genuinely immutable from the start, both getters and setters are simpler because references can be shared safely.
 
-## 15. Bộ ví dụ theo dõi dirty state trong một transaction
+## 15. Tracing Dirty State Across a Transaction
 
-Giả sử có entity:
+Consider an entity:
 
 ```java
 @Entity
@@ -937,35 +937,35 @@ class AppointmentRecord {
 }
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 AppointmentRecord record =
     entityManager.find(AppointmentRecord.class, id);
 
-// 1. String immutable: thay giá trị.
-record.setNote("Mời khách trước 10 phút");
+// 1. Immutable String: replace value.
+record.setNote("Notify guest 10 minutes early");
 
-// 2. Date mutable: thay nội dung bên trong.
+// 2. Mutable Date: mutate internal state.
 Date scheduled = record.getScheduledAt();
 scheduled.setTime(scheduled.getTime() + 3_600_000L);
 
-// 3. SQL có thể được tạo khi flush.
+// 3. SQL may be generated at flush.
 entityManager.flush();
 ```
 
-Với các Java types built-in mà Hibernate hỗ trợ, provider có thể theo dõi sự thay đổi theo mapping. Để quan sát, bật SQL logging trong môi trường phát triển:
+For built-in Java types supported by Hibernate, the provider tracks changes according to the mapping. To observe this, enable SQL logging in development:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Nếu dùng Spring Boot, đây là logger thông dụng cho SQL Hibernate. Đừng dựa vào log mỗi lần gọi setter: Hibernate thường quyết định SQL ở flush. Không bật log bind parameter chứa dữ liệu cá nhân trong production khi không có mục đích kiểm soát thích hợp.
+In Spring Boot, this is the standard logger for Hibernate SQL. Do not expect SQL logs immediately on setter calls: Hibernate usually generates SQL at flush time. Never enable parameter bind logging containing personal data in production without strict controls.
 
-Bây giờ thử một kiểu custom mutable mà bản sao được triển khai sai:
+Now consider a custom mutable type whose copy method is implemented incorrectly:
 
 ```java
-// Ví dụ LỖI: trả về cùng reference.
+// BUG example: returning the same reference.
 @Override
 public NotificationPreferences deepCopy(
         NotificationPreferences value) {
@@ -973,98 +973,98 @@ public NotificationPreferences deepCopy(
 }
 ```
 
-Về mặt chữ ký phương thức có vẻ đủ, nhưng trả reference gốc khiến snapshot không độc lập. Đó là lỗi semantics chứ không phải lỗi cú pháp. Khi dữ liệu JSON không được cập nhật sau mutation, cần kiểm tra loại lỗi này trước khi cho rằng vấn đề nằm ở transaction.
+The method compiles cleanly, yet returning the original reference leaves the snapshot tied to the live object. This is a semantic bug rather than a syntax error. When JSON changes fail to persist after in-place mutations, check for this bug before blaming transaction management.
 
-### 15.1. Nếu giá trị đã thay đổi nhưng Hibernate không phát UPDATE?
+### 15.1. What If a Value Changed Yet Hibernate Emits No UPDATE?
 
-Các nguyên nhân có thể khác nhau:
+Possible causes vary:
 
-1. Entity không phải managed, hoặc code chỉnh một DTO thay vì entity.
-2. Transaction không chạy hoặc không flush theo kỳ vọng.
-3. Thuộc tính được đánh dấu read-only/`@Immutable` hoặc `updatable=false`.
-4. Mutable value bị khai báo immutable, hoặc deep copy giữ chung reference.
-5. Equality không phản ánh field đã sửa.
-6. Inline dirty tracking không bắt được nested mutation theo mapping thực tế.
-7. Bulk query/native SQL làm trạng thái managed và database lệch nhau.
-8. Lỗi xuất hiện sau flush nhưng transaction bị rollback.
+1. The entity is not managed, or code modified a DTO instead of the entity.
+2. No transaction is active, or flush did not occur as expected.
+3. The attribute is marked read-only/`@Immutable` or `updatable=false`.
+4. A mutable value was declared immutable, or `deepCopy` shared the reference.
+5. `equals` does not cover the modified field.
+6. Inline dirty tracking missed a nested mutation under the active mapping.
+7. Bulk queries or native SQL caused managed state and database state to diverge.
+8. An error occurred after flush and the transaction rolled back.
 
-Không sửa bằng cách gọi `save` lặp đi lặp lại khi chưa xác định nguyên nhân. Đầu tiên hãy quan sát trạng thái managed, mapping, SQL và dữ liệu reload.
+Do not "fix" this by calling `save` repeatedly without finding the root cause. First inspect managed state, mappings, SQL logs, and reloaded database values.
 
-### 15.2. Nếu Hibernate phát UPDATE dù không đổi nội dung?
+### 15.2. What If Hibernate Emits UPDATEs Even When Content Did Not Change?
 
-Có thể do:
+Possible causes:
 
-- Custom value không có equality theo nội dung, mỗi snapshot clone thành object khác và so sánh theo reference.
-- Converter/JavaType báo hai value là khác dù biểu diễn DB không đổi.
-- Setter gán một giá trị mới được xem là dirty theo cơ chế tracking.
-- Entity hoặc mapping có cơ chế update/timestamp riêng.
-- Cấu hình và lifecycle kích hoạt SQL không dựa duy nhất trên một trường đang xét.
+- A custom value lacks content-based equality, so each copied snapshot is a different instance failing reference equality.
+- A converter/`JavaType` reports two values differ even though their DB representations match.
+- A setter assigns a new value flagged dirty by tracking.
+- Another entity mechanism or timestamp update triggers the SQL.
+- Configuration and lifecycle hooks trigger SQL beyond that single field.
 
-Lúc này, xem equality/MutabilityPlan và các mapping liên quan. Tối ưu hiệu năng nên dựa trên SQL thực và yêu cầu dữ liệu, không chỉ số lần gọi setter.
+Inspect equality/`MutabilityPlan` and related mappings. Base performance tuning on actual SQL and data requirements, not just setter call counts.
 
-## 16. Một số ngộ nhận cần tránh
+## 16. Common Misconceptions to Avoid
 
-### “Khai class `final` là Hibernate hiểu value immutable”
+### "Marking a class `final` tells Hibernate the value is immutable"
 
-`final` trên class ngăn kế thừa; `final` trên field ngăn gán lại field. Nếu object chứa `List` hoặc array mutable thì trạng thái vẫn đổi được. Tính immutable phải được bảo đảm bởi thiết kế toàn bộ object graph.
+`final` on a class prevents subclassing; `final` on a field prevents reassigning the field. If the object holds a mutable `List` or array, its state can still change. Immutability must hold across the entire object graph.
 
-### “Bản sao nông lúc nào cũng đủ”
+### "A shallow copy is always good enough"
 
-Copy một `List<String>` mới đủ vì `String` bất biến, nhưng copy một `List<MutableAddress>` mới chưa tách các `MutableAddress`. Phải xem cả phần tử lồng nhau.
+Copying a `List<String>` suffices because `String` is immutable, yet copying a `List<MutableAddress>` does not isolate the `MutableAddress` elements. Check nested elements too.
 
-### “Kiểu được lưu vào cột JSON thì Hibernate luôn so sánh JSON string”
+### "For values in a JSON column, Hibernate always compares JSON strings"
 
-Cách Java value được so sánh phụ thuộc JavaType/converter/MutabilityPlan; không mặc định Hibernate serialize mọi giá trị thành JSON rồi so sánh chuỗi sau mỗi setter. Với custom POJO mutable, thiết kế equality/copy có thể quyết định kết quả dirty checking.
+How Java values are compared depends on `JavaType`, converters, and `MutabilityPlan`; do not assume Hibernate serializes values to JSON and compares strings after every setter. For custom mutable POJOs, your equality and copying design governs dirty checking.
 
-### “`@Immutable` là cách tăng tốc an toàn cho mọi field hiếm thay đổi”
+### "`@Immutable` is a safe speedup for rarely changed fields"
 
-Nếu field vẫn có thể bị sửa trong code, đánh dấu immutable có thể làm những thay đổi hợp lệ không được persist. Chỉ dùng khi bất biến đúng nghĩa, đồng thời thiết kế API thể hiện điều đó.
+If code can still mutate the field, marking it immutable can silently drop valid updates. Use it only when immutability is genuine and reflected in the domain API.
 
-### “Bytecode enhancement phát hiện mọi lần sửa trong nested object”
+### "Bytecode enhancement catches all mutations inside nested objects"
 
-Field của entity có thể không được gán lại khi code chỉ gọi `getPreferences().getChannels().add(...)`. Do đó không mặc định tracking assignment sẽ bắt hết thay đổi bên trong graph mutable; hãy xác định cơ chế tracking và mutability plan đang sử dụng.
+An entity field is not reassigned when callers execute `getPreferences().getChannels().add(...)`. Never assume field-assignment tracking catches every nested mutation inside a mutable graph; verify the active tracking mechanism and mutability plan.
 
-### “Không có UPDATE nghĩa là trạng thái đã giống DB”
+### "No UPDATE means memory state matches the DB"
 
-Hibernate có thể không phát update vì entity được khai immutable, thay đổi không được nhận diện, bị rollback hoặc vì property không được phép ghi. Để xác nhận dữ liệu thực, cần kiểm tra transaction và reload từ database theo bối cảnh.
+Hibernate may skip updates because the entity is marked immutable, changes went undetected, the transaction rolled back, or the property is non-updatable. To confirm actual persistence, verify the transaction and reload from the database.
 
-### “`@Column(updatable = false)` và mutability plan là một”
+### "`@Column(updatable = false)` and a mutability plan are the same"
 
-`updatable=false` điều khiển việc Hibernate đưa cột vào SQL update theo mapping. Mutability plan mô tả bản chất/sao chép của Java value. Hai cơ chế ở hai tầng khác nhau.
+`updatable=false` controls whether Hibernate includes the column in mapped SQL updates. A mutability plan describes the nature and copying of the Java value. They operate at different layers.
 
-### “Second-level cache tự giải quyết aliasing cho custom mutable value”
+### "The second-level cache solves aliasing for custom mutable values automatically"
 
-Cache provider có thể sao chép hoặc serialize theo nhiều cách, nhưng custom type vẫn phải khai báo/cung cấp cơ chế disassemble/assemble hợp lý. Không nên trả reference mutable chung từ plan.
+Cache providers copy or serialize in different ways, yet custom types must still supply proper `disassemble`/`assemble` implementations. Never return shared mutable references from a plan.
 
-## 17. Cách chọn chiến lược cho một giá trị mới
+## 17. Choosing a Strategy for a New Value
 
-Khi thêm một Java type vào entity, hãy trả lời theo thứ tự:
+When adding a Java type to an entity, answer in sequence:
 
-| Câu hỏi | Nếu câu trả lời là... | Hướng thiết kế |
+| Question | If the Answer Is... | Design Direction |
 |---|---|---|
-| Giá trị có thể đổi trạng thái của cùng object? | Không | Value immutable; có thể chia sẻ reference an toàn khi snapshot |
-| Giá trị có object con mutable? | Có | Phải xác định copy sâu đến đâu, hoặc chuyển sang value immutable |
-| Thuộc tính có được cập nhật trong DB? | Không | Cân nhắc mapping read-only/`@Immutable` đúng phạm vi |
-| Hibernate đã có JavaType/MutabilityPlan tích hợp chưa? | Có | Ưu tiên cơ chế sẵn có, tránh custom plan dư |
-| Value custom được converter/JSON map vào một cột? | Có | Kiểm tra equality, mutability inference và cách copy |
-| In-place mutation có được phép qua domain API? | Có | Bảo đảm dirty checking thực sự nhìn thấy nested change |
-| Value dùng trong cache? | Có | Đảm bảo disassemble/assemble không chia sẻ mutable state |
-| Payload lớn và cập nhật thường xuyên? | Có | Đo chi phí copy; cân nhắc phân tách model hoặc replace-on-write |
+| Can the value's state change within the same object? | No | Immutable value; references can be shared safely for snapshots |
+| Does the value contain mutable child objects? | Yes | Define how deep copying must go, or refactor to immutable value |
+| Can the attribute be updated in the DB? | No | Consider read-only/`@Immutable` mapping at the right scope |
+| Does Hibernate have a built-in `JavaType`/`MutabilityPlan`? | Yes | Prefer built-in support; avoid redundant custom plans |
+| Is a custom value mapped to one column via converter/JSON? | Yes | Verify equality, mutability inference, and copy behavior |
+| Are in-place mutations permitted by the domain API? | Yes | Ensure dirty checking genuinely sees nested changes |
+| Is the value cached? | Yes | Ensure `disassemble`/`assemble` never share mutable state |
+| Is the payload large and frequently updated? | Yes | Measure copy overhead; consider splitting the model or replace-on-write |
 
-Một hướng thiết kế rất phổ biến là **làm value object càng bất biến càng tốt**, rồi thay toàn bộ giá trị khi có ý định thay đổi. Khi cần mutable vì yêu cầu giao diện lập trình, dữ liệu lớn hoặc cấu trúc cộng dồn, đảm bảo kế hoạch sao chép và equality chính xác.
+A widely effective design pattern is **making value objects as immutable as practical** and replacing the entire value when changes occur. When mutability is warranted by ergonomics, payload size, or accumulative structures, make sure copying plans and equality are exact.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Mutability quyết định liệu Hibernate có thể an toàn giữ reference cũ hay phải tạo bản copy độc lập.** Dirty checking cần so sánh trạng thái hiện tại với trạng thái gốc; nếu mutable object và snapshot chia sẻ cùng reference, thay đổi tại chỗ có thể không được phát hiện. Nếu equality không phản ánh đúng nội dung, Hibernate có thể bỏ sót thay đổi hoặc phát SQL cập nhật thừa.
+**Mutability determines whether Hibernate can safely retain an old reference or must allocate an independent copy.** Dirty checking compares live state against baseline state; if a mutable object and its snapshot share a reference, in-place changes go undetected. If equality misrepresents content, Hibernate either drops updates or sends redundant SQL updates.
 
-Trong Hibernate, `JavaType`, `MutabilityPlan`, mapping của thuộc tính và cơ chế tracking phối hợp để giải quyết vấn đề này. Với kiểu built-in, Hibernate thường đã có chiến lược thích hợp. Với custom POJO, JSON, converter và object graph mutable, ứng dụng phải thiết kế **deep copy, equality và ownership** theo dữ liệu thực tế. `@Immutable` và `@Column(updatable=false)` điều khiển chính sách ghi, nhưng không phải giấy bảo đảm một object Java bất biến.
+In Hibernate, `JavaType`, `MutabilityPlan`, attribute mappings, and tracking strategies work together to manage this. Built-in types usually come with suitable policies. For custom POJOs, JSON, converters, and mutable object graphs, applications must design **deep copying, equality, and ownership** around actual data behavior. `@Immutable` and `@Column(updatable=false)` govern write policies rather than making a Java object immutable.
 
-Hiểu rõ chuỗi **load entity → giữ snapshot → Java sửa value → so sánh lúc flush → SQL update** giúp viết mapping đúng, tránh mất cập nhật, không làm rò state qua cache và kiểm soát chi phí copy trong ứng dụng Hibernate.
+Understanding the chain **load entity → retain snapshot → Java mutates value → compare at flush → SQL update** helps you write sound mappings, prevent lost updates, avoid cache state leaks, and control copying overhead in Hibernate applications.
 
-### Tài liệu tham khảo theo phiên bản
+### Versioned References
 
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — các mục basic type mapping, mutability, bytecode enhancement và dirty checking.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — tra `org.hibernate.annotations.Mutability`, `Immutable` và interface `org.hibernate.type.descriptor.java.MutabilityPlan`.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — vòng đời entity, trạng thái managed/detached, flush và cơ chế attribute converter.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — sections on basic type mapping, mutability, bytecode enhancement, and dirty checking.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — look up `org.hibernate.annotations.Mutability`, `Immutable`, and `org.hibernate.type.descriptor.java.MutabilityPlan`.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycles, managed/detached states, flushing, and attribute converters.
 
-Khi triển khai custom type hoặc custom mutability plan, cần đối chiếu chữ ký API, khả năng JSON mapping và Hibernate Core version cụ thể của dự án thay vì giả định mọi phiên bản có hành vi y hệt.
+When implementing custom types or custom mutability plans, verify exact API signatures, JSON mapping capabilities, and your project's specific Hibernate Core version rather than assuming identical behavior across releases.

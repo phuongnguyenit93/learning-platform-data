@@ -1,71 +1,71 @@
-# SmartEndpointInterceptor và giới hạn phạm vi theo endpoint
+# SmartEndpointInterceptor and Scoping by Endpoint
 
-## 1. Bài toán: vì sao không nên áp dụng mọi interceptor cho mọi SOAP operation?
+## 1. Problem Statement: Why Should Not Every Interceptor Apply to Every SOAP Operation?
 
-Trong hệ thống tích hợp **Spring Web Services (Spring-WS)**, một ứng dụng SOAP có thể công bố nhiều operation nhưng không phải operation nào cũng cần cùng một logic trước/sau khi thực thi. Ví dụ:
+In **Spring Web Services (Spring-WS)** integrations, a SOAP application may expose multiple operations, yet not every operation needs the same pre/post execution logic. For example:
 
-- `GetOrder` chỉ đọc trạng thái đơn hàng.
-- `CancelOrder` thay đổi trạng thái và phải ghi **dấu vết kiểm toán (*audit*)** chi tiết hơn.
-- Một operation khác có thể yêu cầu log correlation ID hoặc kiểm tra định dạng header đặc thù.
-- Schema validation thường được áp dụng rộng cho các thông điệp thuộc một hợp đồng; còn interceptor audit nghiệp vụ có thể chỉ phù hợp cho nhóm operation nhất định.
+- `GetOrder` only reads order status.
+- `CancelOrder` modifies state and must record a more detailed **audit trail**.
+- Another operation may require correlation ID logging or checking a specialized header format.
+- Schema validation typically applies broadly to messages within a contract, whereas a business audit interceptor may fit only a specific group of operations.
 
-Nếu đăng ký một `EndpointInterceptor` thông thường, ta thường phải kiểm tra điều kiện bên trong `handleRequest(...)`, `handleResponse(...)` và `handleFault(...)`, hoặc chấp nhận logic của interceptor chạy trên các endpoint không liên quan. Khi API có nhiều WSDL hoặc version khác nhau, việc này khiến audit thừa, log nhiễu, tăng chi phí và làm ranh giới trách nhiệm khó kiểm soát.
+If you register a regular `EndpointInterceptor`, you often have to place conditional checks inside `handleRequest(...)`, `handleResponse(...)`, and `handleFault(...)`, or accept the interceptor running on unrelated endpoints. When an API spans multiple WSDLs or versions, this creates redundant auditing, noisy logs, extra overhead, and blurred boundaries of responsibility.
 
-**`SmartEndpointInterceptor`** của Spring-WS giải quyết bài toán **chọn lọc interceptor dựa trên endpoint đã được định tuyến**. Nó mở rộng `EndpointInterceptor` bằng phương thức `shouldIntercept(MessageContext, Object endpoint)`, cho phép quyết định interceptor có được gắn vào chuỗi xử lý của **request hiện tại** hay không.
+Spring-WS's **`SmartEndpointInterceptor`** solves the problem of **selectively applying an interceptor based on the routed endpoint**. It extends `EndpointInterceptor` with `shouldIntercept(MessageContext, Object endpoint)`, deciding whether the interceptor is attached to the processing chain for the **current request**.
 
-Điều này đặc biệt hữu ích trong kiến trúc SOAP **contract-first**: tên operation và phần tử XML được xác định từ XSD/WSDL; server dùng endpoint mapping để chọn Java method phù hợp, sau đó mới quyết định interceptor nào áp dụng.
+This fits **contract-first** SOAP architectures especially well: operation names and XML elements are defined in XSD/WSDL; the server uses endpoint mapping to select the matching Java method, and only then decides which interceptors apply.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `EndpointInterceptor` và `SmartEndpointInterceptor`, hiểu ý nghĩa của `shouldIntercept(...)`.
-2. Xác định đối tượng `endpoint` mà Spring-WS đưa vào interceptor, đặc biệt `MethodEndpoint` khi dùng `@Endpoint`/`@PayloadRoot`.
-3. Giới hạn audit, telemetry hoặc kiểm tra đặc thù đến **một SOAP operation, nhóm method hoặc endpoint bean** mà không cần đọc lại toàn bộ SOAP Body.
-4. Đăng ký smart interceptor trong `WsConfigurerAdapter` và tránh nhầm giữa *registration scope* với *conditional execution*.
-5. Hiểu lifecycle `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion`, kể cả xử lý fault và dừng chuỗi.
-6. Tránh sử dụng bộ lọc chọn lọc như biện pháp bảo mật duy nhất khi cần chính sách **fail-closed**.
-7. Kiểm thử bằng `MockWebServiceClient`, HTTP integration, XSD validation và bộ test âm tính.
+1. Distinguish `EndpointInterceptor` from `SmartEndpointInterceptor` and understand `shouldIntercept(...)`.
+2. Identify the `endpoint` object passed by Spring-WS to interceptors, especially `MethodEndpoint` when using `@Endpoint`/`@PayloadRoot`.
+3. Scope auditing, telemetry, or custom checks to **a single SOAP operation, group of methods, or endpoint bean** without re-reading the entire SOAP Body.
+4. Register smart interceptors in `WsConfigurerAdapter` and avoid confusing *registration scope* with *conditional execution*.
+5. Understand the `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion` lifecycle, including fault handling and stopping the chain.
+6. Avoid using selective filtering as the sole security control where a **fail-closed** policy is required.
+7. Test using `MockWebServiceClient`, HTTP integration, XSD validation, and negative test suites.
 
-Ví dụ xuyên suốt: SOAP dịch vụ đơn hàng `OrdersService` với `GetOrder` và `CancelOrder`, namespace `https://example.org/orders/v1`. Operation `CancelOrder` được đánh dấu cần audit; `GetOrder` không được đánh dấu. Địa chỉ và mã đơn trong bài chỉ là ví dụ.
+Running example: an `OrdersService` SOAP service with `GetOrder` and `CancelOrder` under namespace `https://example.org/orders/v1`. `CancelOrder` is marked for auditing; `GetOrder` is not. Addresses and order IDs in this lesson are illustrative.
 
-## 2. Nắm chắc vị trí interceptor trong Spring-WS pipeline
+## 2. Understanding the Interceptor's Position in the Spring-WS Pipeline
 
-Một SOAP request thường được xử lý qua các tầng khái niệm:
+A SOAP request typically flows through these conceptual layers:
 
 ```mermaid
 flowchart TD
     A["SOAP HTTP POST"] --> B["MessageDispatcherServlet"]
     B --> C["MessageDispatcher"]
-    C --> D{"EndpointMapping tìm được endpoint?"}
-    D -->|Không| E["Không có endpoint mapping"]
-    D -->|Có| F["Endpoint, ví dụ MethodEndpoint"]
-    F --> G["Tập EndpointInterceptor đã đăng ký"]
+    C --> D{"Did EndpointMapping find an endpoint?"}
+    D -->|No| E["No endpoint mapping"]
+    D -->|Yes| F["Endpoint, e.g., MethodEndpoint"]
+    F --> G["Set of registered EndpointInterceptors"]
     G --> H{"SmartEndpointInterceptor.shouldIntercept?"}
-    H -->|false| I["Bỏ qua smart interceptor này"]
-    H -->|true| J["Thêm smart interceptor vào chuỗi hiện tại"]
-    I --> K["Xử lý các interceptor phù hợp còn lại"]
+    H -->|false| I["Skip this smart interceptor"]
+    H -->|true| J["Add smart interceptor to current chain"]
+    I --> K["Process remaining eligible interceptors"]
     J --> K
-    K --> L["EndpointAdapter gọi endpoint method"]
+    K --> L["EndpointAdapter invokes endpoint method"]
     L --> M["SOAP response / SOAP Fault"]
-    M --> N["Xử lý interceptor response/fault/completion"]
+    M --> N["Process response/fault/completion interceptors"]
 ```
 
-Sơ đồ nhằm giải thích **trách nhiệm**. Cơ chế thực tế phụ thuộc endpoint mapping, phiên bản Spring-WS, interceptor chain và các tình huống ngắt sớm. Không nên suy ra từ sơ đồ rằng mọi callback đều chạy trong mọi trường hợp.
+This diagram explains **responsibilities**. Actual mechanics depend on the endpoint mapping, Spring-WS version, interceptor chain, and early-termination scenarios. Do not infer from the diagram that every callback runs in every case.
 
-### 2.1. Phân biệt ba quyết định
+### 2.1. Distinguishing Three Decisions
 
-| Câu hỏi | Thành phần phụ trách | Kết quả |
+| Question | Responsible Component | Outcome |
 |---|---|---|
-| SOAP Body/Action tương ứng với handler nào? | `EndpointMapping` | Chọn endpoint hoặc không tìm thấy |
-| Interceptor chọn lọc này có áp dụng cho endpoint đó không? | `SmartEndpointInterceptor.shouldIntercept(...)` | Chọn hoặc loại interceptor khỏi chuỗi |
-| Endpoint method có chữ ký Java được framework hỗ trợ không? | `EndpointAdapter` và resolvers/handlers | Gọi method hoặc báo lỗi adapter |
+| Which handler matches the SOAP Body/Action? | `EndpointMapping` | Selects endpoint or finds none |
+| Does this selective interceptor apply to that endpoint? | `SmartEndpointInterceptor.shouldIntercept(...)` | Includes or excludes interceptor from chain |
+| Does the endpoint method have a framework-supported Java signature? | `EndpointAdapter` and resolvers/handlers | Invokes method or reports adapter error |
 
-**SmartEndpointInterceptor không thay EndpointMapping hoặc EndpointAdapter.** Nó không tự tạo SOAP operation, không làm JAXB hiểu class còn thiếu, không sửa `@PayloadRoot` sai namespace, cũng không làm một request đến sai servlet tự động được định tuyến.
+**`SmartEndpointInterceptor` does not replace `EndpointMapping` or `EndpointAdapter`.** It does not create SOAP operations, teach JAXB about missing classes, fix `@PayloadRoot` namespace mismatches, or route a request sent to the wrong servlet.
 
-### 2.2. Khác nhau giữa `EndpointInterceptor` và `SmartEndpointInterceptor`
+### 2.2. Difference Between `EndpointInterceptor` and `SmartEndpointInterceptor`
 
-`EndpointInterceptor` cung cấp các callback tiêu biểu:
+`EndpointInterceptor` provides the standard callbacks:
 
 ```java
 boolean handleRequest(MessageContext context, Object endpoint)
@@ -81,36 +81,36 @@ void afterCompletion(MessageContext context, Object endpoint,
                      Exception exception) throws Exception;
 ```
 
-Chữ ký trên là **dạng mô tả API**, không phải một interface Java được định nghĩa đầy đủ. Callback thực tế thuộc `org.springframework.ws.server.EndpointInterceptor`.
+The signatures above are **API descriptions**, not a complete Java interface definition. The actual callbacks belong to `org.springframework.ws.server.EndpointInterceptor`.
 
-`SmartEndpointInterceptor` kế thừa interface đó và thêm:
+`SmartEndpointInterceptor` extends that interface and adds:
 
 ```java
 boolean shouldIntercept(MessageContext context, Object endpoint);
 ```
 
-Nếu `shouldIntercept(...)` trả `false`, interceptor đó không nên được chọn cho endpoint hiện tại bởi endpoint mapping hỗ trợ smart interceptor. Nếu trả `true`, nó có thể tham gia callback request/response/fault/completion theo lifecycle thông thường.
+If `shouldIntercept(...)` returns `false`, that interceptor is not selected for the current endpoint by smart-interceptor-aware endpoint mappings. If it returns `true`, it can participate in request/response/fault/completion callbacks per the normal lifecycle.
 
-**Hai điều kiện đều cần:** interceptor phải **được đăng ký** vào chain của endpoint mapping và `shouldIntercept(...)` phải đánh giá **true** cho request tương ứng. Việc tạo bean smart interceptor trong ApplicationContext nhưng không đăng ký vào mapping **không tự đảm bảo** nó sẽ chạy.
+**Both conditions are required:** the interceptor must be **registered** in the endpoint mapping's chain and `shouldIntercept(...)` must evaluate to **true** for the request. Declaring a smart interceptor bean in the ApplicationContext without registering it on a mapping **does not guarantee** it will run.
 
-### 2.3. Giới hạn phạm vi và thứ tự thực thi là hai khái niệm
+### 2.3. Scoping and Execution Order Are Two Distinct Concepts
 
-- **Phạm vi (*scope*):** interceptor có được chọn cho endpoint hiện tại hay không.
-- **Thứ tự (*order*):** giữa những interceptor đã chọn, interceptor nào chạy trước/sau.
-- **Điều kiện ngắt (*short-circuit*):** một `handleRequest(...)` trả `false` có thể dừng việc gọi endpoint hoặc các interceptor tiếp theo; phản hồi lúc đó phải được xử lý theo đúng contract/policy.
+- **Scope:** whether an interceptor is selected for the current endpoint.
+- **Order:** among selected interceptors, which executes earlier or later.
+- **Short-circuit condition:** a `handleRequest(...)` returning `false` can stop calling the endpoint or downstream interceptors; the response must then conform to the contract/policy.
 
-Đừng dùng `shouldIntercept(false)` để thay thế `handleRequest(false)`: một cái nghĩa là **bỏ qua chính interceptor**, còn cái kia là **ngăn tiến trình bình thường sau khi interceptor đã được chọn**, tùy dispatcher lifecycle.
+Never use `shouldIntercept(false)` as a substitute for `handleRequest(false)`: one means **skip the interceptor itself**, whereas the other means **halt normal progression after the interceptor was selected**, per the dispatcher lifecycle.
 
-## 3. Contract-first: hai operation để thử giới hạn phạm vi
+## 3. Contract-First: Two Operations for Testing Scoping
 
-Hãy giả sử WSDL 1.1 của chúng ta có hai operation:
+Suppose our WSDL 1.1 defines two operations:
 
-| Operation WSDL | Global input element | Global output element | Yêu cầu audit đặc thù |
+| WSDL Operation | Global Input Element | Global Output Element | Special Audit Required |
 |---|---|---|---|
-| `GetOrder` | `{https://example.org/orders/v1}GetOrderRequest` | `GetOrderResponse` | Không |
-| `CancelOrder` | `{https://example.org/orders/v1}CancelOrderRequest` | `CancelOrderResponse` | **Có** |
+| `GetOrder` | `{https://example.org/orders/v1}GetOrderRequest` | `GetOrderResponse` | No |
+| `CancelOrder` | `{https://example.org/orders/v1}CancelOrderRequest` | `CancelOrderResponse` | **Yes** |
 
-### 3.1. XSD mẫu tự chứa
+### 3.1. Self-Contained Sample XSD
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,11 +162,11 @@ Hãy giả sử WSDL 1.1 của chúng ta có hai operation:
 </xs:schema>
 ```
 
-Đây là ví dụ tập trung vào XML payload. Trong WSDL thực, từng input/output element được tham chiếu qua `message/part`, `portType/operation` và `binding`. SOAPAction (SOAP 1.1) hoặc tham số action (SOAP 1.2) được khai báo theo binding, không tự sinh từ tên Java method.
+This example focuses on XML payloads. In an actual WSDL, each input/output element is referenced via `message/part`, `portType/operation`, and `binding`. SOAPAction (SOAP 1.1) or the action parameter (SOAP 1.2) is declared in the binding, not derived automatically from Java method names.
 
-Ví dụ không khai báo typed SOAP Fault; nếu hợp đồng doanh nghiệp đã phê duyệt có `wsdl:fault`, cần giữ nguyên và test XML detail tương ứng.
+The example omits typed SOAP Faults; if an approved enterprise contract includes `wsdl:fault`, preserve it and test the corresponding detail XML.
 
-### 3.2. Request XML mẫu
+### 3.2. Sample Request XML
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="https://example.org/orders/v1">
@@ -181,19 +181,19 @@ Ví dụ không khai báo typed SOAP Fault; nếu hợp đồng doanh nghiệp �
 </ord:CancelOrderRequest>
 ```
 
-Hai đoạn trên là **SOAP Body payload**, không phải Envelope đầy đủ. Với HTTP POST SOAP 1.1, cần gói trong `soap:Envelope` và sử dụng media type `text/xml` phù hợp WSDL binding.
+These two snippets are **SOAP Body payloads**, not full Envelopes. For SOAP 1.1 HTTP POST, wrap them in `soap:Envelope` with media type `text/xml` matching the WSDL binding.
 
-Khi server dùng `@PayloadRoot`, một request được chọn theo **QName của XML root trong SOAP Body**. Khi chọn interceptor theo **Java method annotation**, ta không cần parse lại payload chỉ để quyết định có cần audit hay không.
+When the server uses `@PayloadRoot`, a request is selected by the **QName of the XML root inside the SOAP Body**. Selecting the interceptor by **Java method annotation** avoids re-parsing the payload just to decide whether auditing is needed.
 
-## 4. Chọn phạm vi theo endpoint Java method
+## 4. Scoping by Endpoint Java Method
 
-Spring-WS annotation-based endpoint sử dụng đối tượng như `MethodEndpoint` để biểu diễn method đã được định tuyến. Đối tượng truyền vào `shouldIntercept(MessageContext, Object endpoint)` có thể là một `MethodEndpoint` khi dùng `@Endpoint` và `@PayloadRoot`.
+Annotation-based Spring-WS endpoints use an object like `MethodEndpoint` to represent the routed method. The object passed to `shouldIntercept(MessageContext, Object endpoint)` can be a `MethodEndpoint` when using `@Endpoint` and `@PayloadRoot`.
 
-Vì tham số `endpoint` có kiểu **`Object`**, không nên ép kiểu trực tiếp mà không kiểm tra. Các hệ thống dùng endpoint kiểu khác hoặc adapter mở rộng có thể truyền một loại endpoint object khác.
+Because `endpoint` has type **`Object`**, never cast it directly without checking. Systems using other endpoint styles or custom adapters may pass a different endpoint object type.
 
-### 4.1. Chọn theo annotation phương thức
+### 4.1. Selecting by Method Annotation
 
-Một lựa chọn dễ bảo trì là đánh dấu **chính method cần audit** bằng annotation riêng:
+A maintainable choice is marking **only the method requiring audit** with a dedicated annotation:
 
 ```java
 package org.example.orders.soap.audit;
@@ -209,11 +209,11 @@ public @interface AuditedSoapOperation {
 }
 ```
 
-`@Retention(RUNTIME)` quan trọng: interceptor dùng Java reflection khi request chạy. Nếu annotation chỉ được giữ ở source/class mà không có runtime retention, `method.isAnnotationPresent(...)` sẽ không nhận biết nó.
+`@Retention(RUNTIME)` is essential: the interceptor uses Java reflection at request time. If the annotation were retained only at source/class level, `method.isAnnotationPresent(...)` would not see it.
 
-### 4.2. SOAP endpoint gồm hai method trong cùng bean
+### 4.2. SOAP Endpoint with Two Methods in the Same Bean
 
-Giả định JAXB classes từ XSD mục 3 là `GetOrderRequest`, `GetOrderResponse`, `CancelOrderRequest` và `CancelOrderResponse`. Nếu generator sinh `JAXBElement` thay cho root class, cần điều chỉnh chữ ký theo cách ánh xạ JAXB thực tế.
+Assume the JAXB classes generated from the XSD in section 3 are `GetOrderRequest`, `GetOrderResponse`, `CancelOrderRequest`, and `CancelOrderResponse`. If your generator produces `JAXBElement` instead of root classes, adjust method signatures to match actual JAXB bindings.
 
 ```java
 package org.example.orders.soap.endpoint;
@@ -262,25 +262,25 @@ public class OrdersEndpoint {
 }
 ```
 
-Ví dụ chỉ thể hiện ranh giới SOAP endpoint/Java method. `OrdersService` là service nghiệp vụ phải được triển khai riêng, kèm kiểm soát concurrency, authorization, idempotency và business rules trước khi hủy đơn. Đừng coi annotation audit là bằng chứng người gửi **được quyền** hủy đơn.
+This example shows only the SOAP endpoint/Java method boundary. `OrdersService` is a separate business service that must handle concurrency, authorization, idempotency, and business rules before cancelling an order. Never treat an audit annotation as proof that the sender is **authorized** to cancel the order.
 
-Ở đây, hai operation **cùng một Java endpoint bean**, nhưng chỉ `cancelOrder(...)` có `@AuditedSoapOperation`. Nếu bộ lọc chỉ so sánh **class** `OrdersEndpoint` thì nó sẽ áp dụng cho **cả hai** operation. Vì thế, để chọn chính xác từng operation, phải xét **method**, không chỉ bean.
+Here, both operations live in **the same Java endpoint bean**, yet only `cancelOrder(...)` carries `@AuditedSoapOperation`. If the filter checked only the **class** `OrdersEndpoint`, it would apply to **both** operations. Therefore, to target individual operations accurately, inspect the **method**, not just the bean.
 
-### 4.3. Cần phân biệt «endpoint bean», «endpoint method» và «payload QName»
+### 4.3. Distinguishing "Endpoint Bean," "Endpoint Method," and "Payload QName"
 
-| Phạm vi | Căn cứ lọc | Khi thích hợp |
+| Scope | Filtering Basis | When Appropriate |
 |---|---|---|
-| Toàn bộ endpoint bean | Class/bean type | Mọi operation trong bean cùng cần một policy |
-| Một method cụ thể | `MethodEndpoint.getMethod()` + annotation/method identity | Một số operation cần audit/metric riêng |
-| Nhóm operation có tag | Custom annotation với metadata | Quản lý nhóm nghiệp vụ theo policy được review |
-| Một payload QName | `@PayloadRoot(namespace, localPart)` hoặc đối chiếu mapping | Cần gắn policy với XML contract hơn là Java method |
-| Toàn bộ SOAP API | Interceptor không lọc hoặc policy ở security/gateway | Validation/bảo vệ bắt buộc cho mọi operation |
+| Entire endpoint bean | Class/bean type | Every operation in the bean requires the same policy |
+| Specific method | `MethodEndpoint.getMethod()` + annotation/method identity | Specific operations need distinct audit/metrics |
+| Tagged group of operations | Custom annotation with metadata | Managing business groups under reviewed policies |
+| Specific payload QName | `@PayloadRoot(namespace, localPart)` or mapping check | Tying policy to the XML contract rather than Java method names |
+| Entire SOAP API | Unfiltered interceptor or security/gateway policy | Mandatory validation/protection across every operation |
 
-**Cẩn trọng:** tên method Java như `cancelOrder` là chi tiết triển khai, không nhất thiết trùng tên `wsdl:operation`. Khi áp dụng rule theo QName, hãy dùng namespace và local name đúng từ XSD/WSDL, không suy đoán operation từ tên method.
+**Caution:** Java method names like `cancelOrder` are implementation details and need not match `wsdl:operation` names. When applying QName-based rules, use the exact namespace and local name from the XSD/WSDL rather than guessing operations from method names.
 
-## 5. Viết `SmartEndpointInterceptor` chọn theo method annotation
+## 5. Writing a `SmartEndpointInterceptor` Selecting by Method Annotation
 
-Đây là một ví dụ đầy đủ về **interceptor audit chọn lọc**. Nó ghi các event metadata được phép, không ghi nội dung SOAP request/response và không kiểm tra quyền. Với ứng dụng thật, audit sink phải lưu sự kiện theo chính sách retention và tin cậy, không chỉ dựa vào log thông thường.
+Below is a complete example of a **selective audit interceptor**. It logs permitted metadata events without logging SOAP request/response bodies and without checking permissions. In real applications, an audit sink must persist events according to retention and reliability policies rather than relying solely on plain logs.
 
 ### 5.1. Implementation
 
@@ -365,9 +365,9 @@ public final class OperationAuditInterceptor
 }
 ```
 
-Ví dụ dùng Java 17+ `instanceof` pattern matching và `var` cục bộ. Đường import của `SmartEndpointInterceptor` và `MethodEndpoint` thuộc Spring-WS, không phải Spring MVC.
+This example uses Java 17+ `instanceof` pattern matching and local `var`. `SmartEndpointInterceptor` and `MethodEndpoint` are imported from Spring-WS, not Spring MVC.
 
-### 5.2. Phân tích `shouldIntercept(...)`
+### 5.2. Analyzing `shouldIntercept(...)`
 
 ```java
 if (!(endpoint instanceof MethodEndpoint methodEndpoint)) {
@@ -377,37 +377,37 @@ return methodEndpoint.getMethod()
     .isAnnotationPresent(AuditedSoapOperation.class);
 ```
 
-Đoạn code này nói: **chỉ audit các annotation-method endpoints có annotation `@AuditedSoapOperation`**. Kết quả kỳ vọng:
+This code states: **audit only annotation-method endpoints annotated with `@AuditedSoapOperation`**. Expected results:
 
-| Request | Method được mapping chọn | Annotation? | `shouldIntercept` |
+| Request | Method Selected by Mapping | Annotation? | `shouldIntercept` |
 |---|---|---|---|
-| `GetOrderRequest` | `getOrder(...)` | Không | `false` |
-| `CancelOrderRequest` | `cancelOrder(...)` | Có | `true` |
-| Endpoint object không phải `MethodEndpoint` | Loại khác | Không xác định | `false` |
+| `GetOrderRequest` | `getOrder(...)` | No | `false` |
+| `CancelOrderRequest` | `cancelOrder(...)` | Yes | `true` |
+| Endpoint object not a `MethodEndpoint` | Another type | Unknown | `false` |
 
-Việc trả `false` cho endpoint object không nhận biết là **chính sách tiện cho audit chọn lọc**, không phải chính sách fail-closed dùng để bảo vệ giao dịch. Nếu operation mới hoặc endpoint style mới phải được bắt buộc kiểm tra bảo mật, một filter mặc định bỏ qua kiểu không biết có thể tạo **lỗ hổng bypass**. Mục 11 phân tích thêm.
+Returning `false` for unrecognized endpoint objects is a **convenience policy for selective auditing**, not a fail-closed policy for protecting transactions. If new operations or endpoint styles must undergo mandatory security checks, a filter that skips unknown types creates a **bypass vulnerability**. Section 11 analyzes this further.
 
-### 5.3. Vì sao không đọc XML trong `shouldIntercept`?
+### 5.3. Why Not Read XML Inside `shouldIntercept`?
 
-Khi mục tiêu là chọn operation, Spring-WS **đã chọn endpoint**. Nhìn vào `MethodEndpoint` có lợi hơn tự chạy XPath trên `MessageContext.getRequest().getPayloadSource()`:
+When the goal is operation selection, Spring-WS has **already selected the endpoint**. Inspecting `MethodEndpoint` is superior to running XPath over `MessageContext.getRequest().getPayloadSource()`:
 
-- Không parse lại dữ liệu SOAP chỉ để lấy operation đã được mapping xác định.
-- Không phụ thuộc prefix XML, `SOAPAction` hoặc một field dữ liệu đầu vào dễ thay đổi.
-- Không tiêu thụ nguồn XML streaming theo cách khiến endpoint khó đọc tiếp.
-- Có thể test rõ theo annotation/Java method.
-- Dễ giữ logic audit tách biệt khỏi rule nghiệp vụ.
+- Avoids re-parsing SOAP data just to identify an operation already resolved by mapping.
+- Does not depend on XML prefixes, `SOAPAction`, or mutable input fields.
+- Does not consume streaming XML sources in ways that hinder the endpoint from reading them.
+- Easily unit-tested by annotation/Java method.
+- Keeps audit scoping decoupled from business rules.
 
-Nếu cần thông tin **người dùng, tenant, giá trị request hoặc SOAP Header** để quyết định, phải đọc từ nguồn đã được kiểm tra và có chính sách riêng. `shouldIntercept` chỉ giải quyết **scope theo endpoint**, không phải toàn bộ authorization policy.
+If decisions require **user, tenant, request values, or SOAP Headers**, read them from verified sources under a separate policy. `shouldIntercept` only handles **endpoint-level scoping**, not full authorization policy.
 
-### 5.4. Điều gì xảy ra nếu interceptor ghi log thất bại?
+### 5.4. What Happens If Audit Logging Fails?
 
-Ví dụ trên dùng logger và trả `true`. Trong hệ thống cần **audit bắt buộc và không được mất sự kiện**, logger thông thường có thể không đủ: cần thiết kế persistent audit sink, correlation ID, transaction/outbox hoặc cơ chế ghi sự kiện có độ tin cậy phù hợp, kèm xử lý lỗi và chính sách fail-closed/fail-open đã duyệt.
+The example uses a logger and returns `true`. In systems requiring **mandatory, zero-loss auditing**, plain logging may be insufficient: design a persistent audit sink, correlation IDs, transactions/outbox, or reliable event recording with error handling and an approved fail-closed/fail-open policy.
 
-Đừng chỉ thêm `try/catch` rồi nuốt mọi lỗi nếu việc audit là yêu cầu tuân thủ. Ngược lại, không nên làm toàn bộ SOAP service ngừng hoạt động vì sink telemetry không thiết yếu đang chậm, nếu policy cho phép bỏ qua.
+Do not simply add a `try/catch` that swallows every error if auditing is a compliance requirement. Conversely, do not take down the entire SOAP service because a non-critical telemetry sink is slow if policy allows skipping it.
 
-## 6. Đăng ký smart interceptor vào Spring-WS
+## 6. Registering a Smart Interceptor in Spring-WS
 
-Một `SmartEndpointInterceptor` phải được kết nối vào endpoint mapping/interceptor chain thực tế. Trong cấu hình Spring-WS annotation-driven, có thể dùng `WsConfigurerAdapter`:
+A `SmartEndpointInterceptor` must be wired into the actual endpoint mapping/interceptor chain. In annotation-driven Spring-WS Java configuration, `WsConfigurerAdapter` can be used:
 
 ```java
 package org.example.orders.soap.config;
@@ -438,18 +438,18 @@ public class SoapInterceptorConfiguration
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-1. `@EnableWs` cung cấp hạ tầng annotation-driven của Spring-WS.
-2. `@Bean` tạo interceptor instance.
-3. `addInterceptors(...)` đưa interceptor vào danh sách mà Spring-WS gắn vào endpoint mappings do cấu hình tương ứng quản lý.
-4. Khi một endpoint được chọn, smart filter có thể được gọi để xác định scope của **request hiện tại**.
+1. `@EnableWs` provides Spring-WS annotation-driven infrastructure.
+2. `@Bean` creates the interceptor instance.
+3. `addInterceptors(...)` appends the interceptor to the list that Spring-WS attaches to managed endpoint mappings.
+4. Once an endpoint is resolved, the smart filter is consulted to scope execution for the **current request**.
 
-**Lưu ý:** các phiên bản Spring-WS có API cấu hình khác nhau hoặc ưu tiên interface `WsConfigurer` và bean setup cụ thể. Ví dụ phù hợp cho hướng Java config dùng `WsConfigurerAdapter`; cần kiểm tra API version của dự án. Trong WAR có root và servlet child context, cấu hình interceptor phải thuộc **SOAP context mà servlet dùng**. Đặt bean trong một sibling MVC context không có tác dụng.
+**Note:** Different Spring-WS versions have varying configuration APIs or prefer the `WsConfigurer` interface and specific bean setups. This example suits Java config using `WsConfigurerAdapter`; check your project's API version. In a WAR with root and servlet child contexts, interceptor configuration must live in the **SOAP context used by the servlet**. Placing the bean in a sibling MVC context has no effect.
 
-### 6.1. Cấu hình servlet và endpoint
+### 6.1. Servlet and Endpoint Configuration
 
-Ví dụ đăng ký `MessageDispatcherServlet` thủ công trong Spring Boot:
+Example of manually registering `MessageDispatcherServlet` in Spring Boot:
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -475,11 +475,11 @@ public class SoapServletConfiguration {
 }
 ```
 
-Đoạn code minh họa trường hợp **không sử dụng SOAP servlet auto-registration**. Spring Boot starter có thể đã tự đăng ký `MessageDispatcherServlet`, nên không tạo servlet thứ hai với URL mapping trùng nhau. Endpoint `OrdersEndpoint`, cấu hình `@EnableWs` và interceptor phải được nạp trong cùng pipeline; với WAR nhiều context phải kiểm tra parent/child visibility.
+This snippet illustrates the case **without SOAP servlet auto-registration**. A Spring Boot starter may already auto-register `MessageDispatcherServlet`, so avoid creating a second servlet with an overlapping URL mapping. `OrdersEndpoint`, `@EnableWs` config, and interceptors must load in the same pipeline; in multi-context WARs, verify parent/child visibility.
 
-### 6.2. WSDL và XSD là các phần riêng
+### 6.2. WSDL and XSD Are Separate Pieces
 
-WSDL tĩnh có thể công bố qua `SimpleWsdl11Definition`; WSDL sinh từ XSD có thể dùng `DefaultWsdl11Definition` theo quy trình hợp đồng.
+Static WSDLs can be published via `SimpleWsdl11Definition`; XSD-derived WSDLs can use `DefaultWsdl11Definition` per your contract workflow.
 
 ```java
 @Bean(name = "orders")
@@ -492,11 +492,11 @@ public SimpleWsdl11Definition ordersWsdl() {
 }
 ```
 
-Bean trên cần import `SimpleWsdl11Definition` và `ClassPathResource` phù hợp. Đây là ví dụ WSDL đã được phê duyệt, **không đồng nghĩa việc tạo bean đã đăng ký audit interceptor**. Với mapping `/ws/*`, metadata thường có thể tải ở `GET /ws/orders.wsdl`, còn SOAP POST gửi đến service address được WSDL công bố.
+This bean needs appropriate imports for `SimpleWsdl11Definition` and `ClassPathResource`. It represents an approved WSDL, **not registration of the audit interceptor**. With `/ws/*` mapping, metadata is typically fetched at `GET /ws/orders.wsdl`, while SOAP POSTs target the service address published in the WSDL.
 
-### 6.3. Đừng nhầm bean có tồn tại với interceptor đã được gắn
+### 6.3. Do Not Confuse Bean Existence with Interceptor Attachment
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 @Bean
@@ -505,17 +505,17 @@ public OperationAuditInterceptor operationAuditInterceptor() {
 }
 ```
 
-Đoạn này chỉ tạo bean. Nếu không có `addInterceptors(...)` hoặc cấu hình endpoint mappings tương đương, interceptor **không được bảo đảm** tham gia chuỗi xử lý.
+This only creates the bean. Without `addInterceptors(...)` or equivalent endpoint mapping configuration, the interceptor is **not guaranteed** to join the processing chain.
 
-Cách xác minh tốt nhất là **test request cụ thể** và quan sát event audit của `CancelOrder`, đồng thời chứng minh `GetOrder` không tạo event.
+The best verification is **testing concrete requests**: observe audit events for `CancelOrder` while proving `GetOrder` produces none.
 
-## 7. Giới hạn theo exact payload QName hoặc nhóm operation
+## 7. Scoping by Exact Payload QName or Operation Group
 
-Annotation phương thức thường thích hợp khi nhóm phát triển sở hữu code endpoint. Nhưng trong một số hệ thống, chính sách audit phải bám vào **hợp đồng XML** hoặc danh sách operation được đối tác phê duyệt.
+Method annotations work well when the development team owns endpoint code. In some systems, however, audit policies must align directly with the **XML contract** or a partner-approved operation list.
 
-### 7.1. Lọc theo `@PayloadRoot` đã gắn trên method
+### 7.1. Filtering by `@PayloadRoot` Declared on the Method
 
-Đoạn logic sau có thể dùng trong `shouldIntercept(...)` nếu ứng dụng chỉ dùng mapping kiểu `@PayloadRoot`:
+The following logic can be used inside `shouldIntercept(...)` if the application uses only `@PayloadRoot` mappings:
 
 ```java
 @Override
@@ -535,24 +535,24 @@ public boolean shouldIntercept(
 }
 ```
 
-Ví dụ cần import `PayloadRoot` và `MethodEndpoint`. Cách này không đọc SOAP Body lại, mà dùng annotation mapping đã được khai báo ở Java method.
+This example requires importing `PayloadRoot` and `MethodEndpoint`. Rather than re-reading the SOAP Body, it inspects the mapping annotation declared on the Java method.
 
-**Điều kiện:** một operation được mapping bằng SOAPAction hoặc cơ chế endpoint mapping khác có thể không mang `@PayloadRoot`. Khi đó filter trên trả `false` dù operation thực tế là `CancelOrder`. Không áp dụng ví dụ này cho mọi loại mapping mà không test.
+**Condition:** an operation mapped via SOAPAction or another `EndpointMapping` mechanism might not carry `@PayloadRoot`. In that case, the filter above returns `false` even though the operation is `CancelOrder`. Do not apply this pattern to every mapping style without testing.
 
-### 7.2. Dùng chính xác QName, không so chuỗi tùy tiện
+### 7.2. Use Exact QNames, Not Arbitrary String Comparisons
 
-Nếu có nhiều hợp đồng cùng local name `CancelOrderRequest`, chỉ so `localPart` sẽ chọn nhầm:
+If multiple contracts share the local name `CancelOrderRequest`, comparing only `localPart` will mis-select:
 
 ```text
 {https://example.org/orders/v1}CancelOrderRequest
 {https://example.org/legacy/v1}CancelOrderRequest
 ```
 
-Hai XML elements **khác nhau** vì namespace URI khác nhau. Khi policy gắn với XML contract, kiểm tra **cả namespace URI và local name**, đồng thời version hóa rule phù hợp WSDL/XSD.
+These two XML elements are **distinct** because their namespace URIs differ. When tying policies to an XML contract, check **both namespace URI and local name**, and version rules alongside WSDL/XSD updates.
 
-### 7.3. Dùng annotation với metadata
+### 7.3. Using Annotations with Metadata
 
-Có thể mở rộng annotation tùy biến:
+Custom annotations can carry metadata:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -577,19 +577,19 @@ public CancelOrderResponse cancelOrder(
 }
 ```
 
-Đây là **biến thể thay thế** annotation rỗng ở mục 4, không khai báo đồng thời hai định nghĩa của cùng annotation trong một project. Interceptor có thể dùng `getAnnotation(AuditedSoapOperation.class)` để lấy metadata và ghi event đúng policy.
+This is an **alternative variant** to the marker annotation in section 4—do not declare both definitions of the same annotation in one project. The interceptor can call `getAnnotation(AuditedSoapOperation.class)` to read metadata and emit policy-aligned events.
 
-Không đưa thông tin nhạy cảm vào annotation. Event type/policy version có thể là metadata tĩnh; customer ID, credentials và dữ liệu request phải được xử lý theo chính sách riêng.
+Never put sensitive data inside annotations. Event type/policy version are static metadata; customer IDs, credentials, and request data must be handled under separate policies.
 
-### 7.4. Scope theo cả class hay theo từng method?
+### 7.4. Class-Level vs. Method-Level Scope?
 
-Nếu mọi method trong `OrdersEndpoint` đều cần audit, có thể đặt annotation ở **class** và kiểm tra declaring class/bean class. Tuy nhiên, trong các hệ thống có proxy hoặc interface, class reflection có thể khác class khai báo method thật. Cần kiểm tra việc dùng `AnnotatedElementUtils`/merged annotation semantics phù hợp và test theo runtime proxy.
+If every method in `OrdersEndpoint` needs auditing, you can place the annotation on the **class** and inspect the declaring/bean class. However, with AOP proxies or interfaces, the runtime Java class may be a proxy rather than the source class. When using `MethodEndpoint`, inspect metadata on `getMethod()` and/or the target bean class via Spring's `AnnotatedElementUtils`/merged annotation utilities and test with runtime proxies.
 
-Nếu chỉ `CancelOrder` cần audit, filter theo **method** rõ ràng hơn. Nếu một method trong class được overload và có annotation khác nhau, cần xem chính xác `MethodEndpoint.getMethod()` thay vì so mỗi tên `cancelOrder`.
+If only `CancelOrder` requires auditing, **method-level** filtering is clearer. If overloaded methods carry different annotations, inspect `MethodEndpoint.getMethod()` explicitly instead of matching only the name `cancelOrder`.
 
-## 8. Lifecycle: request, response, fault và completion
+## 8. Lifecycle: Request, Response, Fault, and Completion
 
-Một `SmartEndpointInterceptor` **được chọn** sẽ tham gia các callback thông thường của `EndpointInterceptor`. Trình tự khái niệm khi xử lý thành công:
+A **selected** `SmartEndpointInterceptor` participates in the standard `EndpointInterceptor` callbacks. Conceptual sequence on success:
 
 ```mermaid
 sequenceDiagram
@@ -598,83 +598,83 @@ sequenceDiagram
     participant S as SmartEndpointInterceptor
     participant E as Endpoint method
     C->>D: SOAP Request
-    D->>D: Chọn MethodEndpoint
+    D->>D: Select MethodEndpoint
     D->>S: shouldIntercept(context, endpoint)
-    alt Có áp dụng
+    alt Applicable
         S-->>D: true
         D->>S: handleRequest(...)
         S-->>D: true
-        D->>E: Gọi Java method
+        D->>E: Invoke Java method
         E-->>D: SOAP response payload
         D->>S: handleResponse(...)
         S-->>D: true
-        D->>S: afterCompletion(...), khi phù hợp
-    else Không áp dụng
+        D->>S: afterCompletion(...), when eligible
+    else Not applicable
         S-->>D: false
-        D->>E: Xử lý qua chain còn lại
+        D->>E: Process via remaining chain
     end
     D-->>C: SOAP response
 ```
 
-Trình tự trên mô tả ý tưởng. Trong trường hợp fault, interceptor đã được chọn có thể được gọi `handleFault(...)` thay cho `handleResponse(...)`. `afterCompletion(...)` được dùng cho dọn dẹp và quan sát kết thúc xử lý theo lifecycle của dispatcher; **không nên thiết kế một nghiệp vụ quan trọng dựa vào giả định callback này sẽ luôn chạy trong mọi trường hợp**, kể cả lỗi transport xảy ra trước khi endpoint được chọn.
+This sequence illustrates the happy path. On a fault, selected interceptors may receive `handleFault(...)` instead of `handleResponse(...)`. `afterCompletion(...)` handles cleanup and post-processing observation per the dispatcher lifecycle; **do not build critical business guarantees on the assumption that this callback always runs in every situation**, including transport failures occurring before endpoint selection.
 
-### 8.1. Ý nghĩa của các giá trị boolean
+### 8.1. Meaning of Boolean Return Values
 
-| Phương thức | `true` thường nghĩa là | `false` có thể dẫn tới |
+| Method | `true` Usually Means | `false` Can Lead To |
 |---|---|---|
-| `shouldIntercept` | Chọn interceptor cho endpoint | Bỏ qua interceptor này |
-| `handleRequest` | Tiếp tục request chain/endpoint processing | Dừng tiến trình request thông thường |
-| `handleResponse` | Tiếp tục response processing | Ngắt các bước tiếp theo trong response chain |
-| `handleFault` | Tiếp tục fault processing | Ngắt các bước tiếp theo trong fault chain |
+| `shouldIntercept` | Include interceptor for endpoint | Skip this interceptor |
+| `handleRequest` | Continue request chain/endpoint processing | Stop normal request progression |
+| `handleResponse` | Continue response processing | Halt subsequent response chain steps |
+| `handleFault` | Continue fault processing | Halt subsequent fault chain steps |
 
-**Trả false trong `handleRequest` không tự tạo một SOAP Fault hợp lệ.** Nếu interceptor thực hiện policy gate và muốn chặn request, phải chuẩn bị phản hồi SOAP Fault hoặc cơ chế từ chối theo cách Spring-WS hỗ trợ. Chặn bằng cách trả false nhưng không có response được định nghĩa có thể khiến client gặp timeout, empty response hoặc behavior không mong đợi.
+**Returning `false` in `handleRequest` does not automatically create a valid SOAP Fault.** If an interceptor acts as a policy gate and intends to block a request, it must prepare a SOAP Fault response or rejection mechanism in a Spring-WS-supported way. Blocking by returning `false` without a defined response can cause client timeouts, empty responses, or unexpected behavior.
 
-### 8.2. Thứ tự nhiều interceptors
+### 8.2. Ordering Multiple Interceptors
 
-Giả sử có:
+Suppose you have:
 
-1. Interceptor xác thực/WS-Security.
-2. `PayloadValidatingInterceptor` để kiểm tra XSD.
-3. Smart audit interceptor dành riêng cho `CancelOrder`.
-4. Interceptor telemetry/correlation.
+1. Authentication/WS-Security interceptor.
+2. `PayloadValidatingInterceptor` for XSD checking.
+3. Smart audit interceptor scoped to `CancelOrder`.
+4. Telemetry/correlation interceptor.
 
-Khi cấu hình `addInterceptors(...)`, thứ tự đưa vào chain ảnh hưởng request và response/fault hooks. Trong các pipeline interceptor điển hình, request được xử lý theo thứ tự đăng ký, còn response/fault thường được xử lý theo chiều ngược lại; cần kiểm chứng trên **phiên bản framework và pipeline thực tế**.
+In `addInterceptors(...)`, registration order governs request and response/fault hooks. In typical interceptor pipelines, requests run in registration order and responses/faults run in reverse; verify on your **actual framework version and pipeline**.
 
-Nếu security interceptor chặn request trước audit, audit operation có thể không ghi nhận attempt bị từ chối. Nếu audit chạy trước security, phải tránh ghi nhận như một hành động hủy đơn **đã thành công**. Phân biệt event:
+If the security interceptor rejects a request before auditing, the audit interceptor may not record rejected attempts. If auditing runs before security, avoid logging rejected calls as **successful cancellations**. Distinguish events clearly:
 
-- `CANCEL_REQUEST_RECEIVED`: server đã nhận và chọn endpoint.
-- `CANCEL_AUTHORIZED`: identity/authorization đã qua.
-- `CANCEL_COMPLETED`: nghiệp vụ đã thực hiện và commit.
-- `CANCEL_REJECTED`: request bị từ chối.
-- `CANCEL_FAILED`: xử lý lỗi.
+- `CANCEL_REQUEST_RECEIVED`: server received and selected the endpoint.
+- `CANCEL_AUTHORIZED`: identity/authorization passed.
+- `CANCEL_COMPLETED`: business logic executed and committed.
+- `CANCEL_REJECTED`: request rejected.
+- `CANCEL_FAILED`: processing error.
 
-Một interceptor chỉ biết nhận request/fault không nên tự phát ra event *nghiệp vụ đã commit* trước khi transaction hoàn thành. Audit nghiệp vụ quan trọng thường cần phối hợp với domain service hoặc transactional outbox.
+An interceptor observing only request/fault callbacks should never emit a *business committed* event before the transaction finishes. Critical business auditing generally belongs with domain services or a transactional outbox.
 
-### 8.3. Lỗi xảy ra trước khi endpoint được chọn
+### 8.3. Errors Occurring Before Endpoint Selection
 
-Nếu XML không parse được hoặc servlet không tìm thấy endpoint mapping, `shouldIntercept(...)` có thể **chưa bao giờ được gọi**. Vì thế audit hoặc security cần bao phủ cả **request không có endpoint** phải được thiết kế ở tầng thích hợp hơn: gateway, HTTP filter, SOAP transport/global observability hoặc security mechanism có thể xử lý trước endpoint mapping.
+If XML fails to parse or the servlet finds no endpoint mapping, `shouldIntercept(...)` may **never be called**. Therefore, auditing or security that must cover **unmapped requests** belongs at a broader layer: gateway, HTTP filter, SOAP transport/global observability, or pre-mapping security mechanisms.
 
-## 9. Kết hợp smart interceptor với XSD validation
+## 9. Combining Smart Interceptors with XSD Validation
 
-Spring-WS có `PayloadValidatingInterceptor` để kiểm tra SOAP Body theo XSD. Việc giới hạn phạm vi validator phải dựa trên **ranh giới hợp đồng** và không bỏ sót operation.
+Spring-WS provides `PayloadValidatingInterceptor` to check SOAP Bodies against XSD. Scoping validators must follow **contract boundaries** without leaving operations unprotected.
 
-Ví dụ hai XSD khác nhau cho Orders và Payments. Có thể cần:
+For example, with separate XSDs for Orders and Payments, you may need:
 
-- Một validator cho nhóm operation Orders.
-- Một validator khác cho nhóm Payments.
-- Một smart interceptor audit chỉ áp dụng `CancelOrder`.
+- One validator for the Orders operation group.
+- Another validator for the Payments operation group.
+- A smart audit interceptor scoped only to `CancelOrder`.
 
-Tuy nhiên, không nên dùng filter `shouldIntercept(...)` của **audit** để quyết định validator có chạy hay không. Tránh logic như:
+However, never use the **audit** `shouldIntercept(...)` filter to decide whether the validator runs. Avoid logic like:
 
 ```java
 if (!shouldAudit(endpoint)) {
-    return true; // Bỏ qua cả schema validation
+    return true; // Skips schema validation too
 }
 ```
 
-Điều này có thể cho phép operation không audit nhận XML không hợp lệ. Schema validation và audit là hai yêu cầu độc lập.
+That would let unaudited operations accept invalid XML. Schema validation and auditing are independent requirements.
 
-### 9.1. Ví dụ cấu hình validator riêng
+### 9.1. Separate Validator Bean Configuration Example
 
 ```java
 @Bean
@@ -690,9 +690,9 @@ public PayloadValidatingInterceptor ordersPayloadValidator(
 }
 ```
 
-Chỉ khai báo bean như trên **chưa tự đăng ký** validator vào endpoint mapping. Cần thêm qua cấu hình Spring-WS/`WsConfigurerAdapter` hoặc mapping tương ứng. Nếu server có nhiều nhóm schema với global elements không cùng hợp đồng, cần thiết kế validation scope phù hợp và test mọi root element.
+Declaring the bean alone **does not register** the validator on endpoint mappings. Add it via Spring-WS/`WsConfigurerAdapter` or mapping config. If the server hosts multiple schema groups with different global elements, configure appropriate validation scopes and test every root element.
 
-### 9.2. Một thứ tự cấu hình minh họa
+### 9.2. Illustrative Configuration Order
 
 ```java
 @Override
@@ -705,100 +705,100 @@ public void addInterceptors(
 }
 ```
 
-Đây là **fragment minh họa**: các biến `securityInterceptor`, `ordersPayloadValidator` và `operationAuditInterceptor` là các bean đã được cấu hình đúng, không phải toàn bộ class có thể compile ngay. Đặc biệt:
+This is an **illustrative fragment**: `securityInterceptor`, `ordersPayloadValidator`, and `operationAuditInterceptor` are assumed to be properly configured beans, not a standalone compilable class. Note especially:
 
-- `securityInterceptor` thường yêu cầu WS-Security crypto, policy, truststore và timing configuration.
-- `ordersPayloadValidator` phải áp dụng cho request/response thuộc schema Orders, **không mặc nhiên áp dụng** cho Payments nếu app phục vụ cả hai.
-- `operationAuditInterceptor` chỉ chọn một số method, nên không làm rộng hoặc hẹp phạm vi của hai interceptor còn lại.
-- Thứ tự muốn ghi nhận audit cho security failure hay không phải được quyết định rõ và test bằng negative cases.
+- `securityInterceptor` typically requires WS-Security crypto, policies, truststore, and timestamp config.
+- `ordersPayloadValidator` must apply to Orders schema requests/responses, **not blindly** to Payments if the app serves both.
+- `operationAuditInterceptor` selects only certain methods, without widening or narrowing the scope of the other two interceptors.
+- Whether security failures should be audited by `operationAuditInterceptor` must be decided deliberately and tested with negative cases.
 
-## 10. Khi nào SmartEndpointInterceptor không phù hợp?
+## 10. When Is `SmartEndpointInterceptor` Not Appropriate?
 
-`SmartEndpointInterceptor` không phải giải pháp phổ quát cho mọi chính sách theo operation.
+`SmartEndpointInterceptor` is not a universal solution for every per-operation policy.
 
-| Nhu cầu | Có nên dùng SmartEndpointInterceptor? | Lý do |
+| Requirement | Use `SmartEndpointInterceptor`? | Reason |
 |---|---|---|
-| Audit chọn lọc cho `CancelOrder` | **Có** | Endpoint method đã được chọn là căn cứ rõ |
-| Đo metrics theo endpoint/operation | Có | Có thể lọc hoặc gắn nhãn từ MethodEndpoint |
-| Một SOAP header nghiệp vụ chỉ liên quan vài operation | Có, nếu xử lý sau mapping phù hợp | Scope method giúp tránh kiểm tra thừa |
-| Bảo mật bắt buộc cho toàn bộ SOAP API | **Không dùng smart filter bỏ qua làm lớp duy nhất** | Operation mới/unmapped có thể bypass |
-| Chặn XML quá lớn trước khi parse | Không | Cần transport/gateway/body-size limits |
-| Chặn request chưa xác thực trước endpoint mapping | Không đủ | Filter chỉ chạy khi đã chọn endpoint |
-| Phát hiện SOAP Envelope malformed | Không | Lỗi xảy ra trước khi chọn endpoint |
-| Chọn endpoint dựa trên SOAP Action/payload | Không | Việc của EndpointMapping |
-| Ánh xạ JAXB và XML Schema | Không | Việc của OXM/validator |
-| Kiểm tra quyền hủy đơn theo user và trạng thái DB | Không nên chỉ dùng smart filter | Cần security/domain policy và atomic state validation |
-| Ghi event «hủy đơn đã commit» | Không nên chỉ ở handleRequest | Domain transaction/outbox phù hợp hơn |
+| Selective auditing for `CancelOrder` | **Yes** | Resolved endpoint method is a clear criterion |
+| Per-endpoint/operation metrics | Yes | Can filter or label from `MethodEndpoint` |
+| Business SOAP header relevant to only a few operations | Yes, if handled after mapping | Method scoping avoids unnecessary checks |
+| Mandatory security across the entire SOAP API | **Do not use opt-in smart filter alone** | New/unmapped operations can bypass |
+| Blocking oversized XML before parsing | No | Needs transport/gateway/body-size limits |
+| Blocking unauthenticated requests before endpoint mapping | Insufficient | Filter only runs after endpoint selection |
+| Detecting malformed SOAP Envelopes | No | Fails before endpoint selection |
+| Choosing endpoint by SOAP Action/payload | No | Job of `EndpointMapping` |
+| JAXB and XML Schema binding | No | Job of OXM/validator |
+| Checking cancel permissions by user and DB state | Do not rely solely on smart filter | Requires security/domain policy and atomic state checks |
+| Recording "cancellation committed" event | Do not emit solely in `handleRequest` | Domain transaction/outbox fits better |
 
-### 10.1. Nguyên tắc fail-closed cho bảo mật
+### 10.1. Fail-Closed Principle for Security
 
-Giả sử `CancelOrder` bắt buộc xác thực X.509/WS-Security và kiểm tra quyền. Nếu chỉ dùng:
+Suppose `CancelOrder` requires X.509/WS-Security authentication and authorization. If you write only:
 
 ```java
 return endpoint instanceof MethodEndpoint m
     && m.getMethod().isAnnotationPresent(ProtectedOperation.class);
 ```
 
-rồi chỉ áp dụng **security interceptor** khi trả true, một developer quên annotation ở operation mới có thể khiến endpoint **không được bảo vệ**. Đây là thiết kế fail-open nguy hiểm.
+and only apply the **security interceptor** when it returns true, a developer forgetting the annotation on a new operation leaves that endpoint **unprotected**. That is a dangerous fail-open design.
 
-Một chính sách an toàn hơn:
+A safer policy:
 
-1. Mặc định bảo vệ **toàn bộ SOAP surface** ở transport/WS-Security layer theo contract/security profile.
-2. Khi có ngoại lệ public endpoint, khai báo tường minh, được review và kiểm thử deny/allow.
-3. Với operation thay đổi dữ liệu, kiểm tra **authorization** trong domain/application service dựa trên identity đã xác minh.
-4. Test một operation mới/không có annotation để chứng minh nó **không bypass** security.
-5. Không để SOAPAction hoặc QName do client khai là bằng chứng quyền.
+1. Protect the **entire SOAP surface** by default at the transport/WS-Security layer per contract/security profile.
+2. Any public endpoint exception must be explicitly declared, reviewed, and tested for allow/deny.
+3. For state-changing operations, enforce **authorization** inside the domain/application service based on verified identity.
+4. Test a new/unannotated operation to prove it **cannot bypass** security.
+5. Never treat client-supplied SOAPAction or QName as proof of authorization.
 
-Smart interceptor phù hợp cho **scoping phụ trợ**, không thay thế hệ thống xác thực/ủy quyền chính.
+Smart interceptors work well for **auxiliary scoping**, not as a replacement for core authentication/authorization systems.
 
-### 10.2. Dùng annotation như metadata policy
+### 10.2. Using Annotations as Policy Metadata
 
-Nếu doanh nghiệp cần policy rõ ràng cho từng operation, có thể dùng annotation yêu cầu policy và **startup test** kiểm tra mọi operation đã được phân loại. Ví dụ cần đảm bảo mọi `@PayloadRoot` method đều được gắn `@PublicSoapOperation` hoặc `@ProtectedSoapOperation`, không được thiếu cả hai; cấu hình startup/test không cho phép operation chưa phân loại được public.
+If an enterprise requires explicit policy per operation, require policy annotations alongside a **startup test** verifying every operation is classified. For instance, require every `@PayloadRoot` method to bear either `@PublicSoapOperation` or `@ProtectedSoapOperation`, never neither; startup/tests reject unclassified operations from becoming public.
 
-Đây là chính sách quản trị rộng hơn bản thân `SmartEndpointInterceptor`; có thể dùng reflection/static analysis để phát hiện annotation thiếu và integration test để xác nhận mapping thực thi đúng.
+This governance policy spans beyond `SmartEndpointInterceptor` itself; use reflection/static checks to catch missing annotations and integration tests to verify runtime enforcement.
 
-## 11. Scope theo endpoint class, method và SOAPAction: lựa chọn thế nào?
+## 11. Scope by Endpoint Class, Method, or SOAPAction: How to Choose?
 
-### 11.1. Theo class
+### 11.1. By Class
 
-Nếu mọi method trong `InventoryEndpoint` cần đo thời gian xử lý nhưng `OrdersEndpoint` không, có thể lọc bằng class/bean identity. Tuy nhiên với AOP proxies, Java class thực tế có thể là proxy thay vì class nguồn. Nếu dùng `MethodEndpoint`, kiểm tra metadata từ `getMethod()` và/hoặc bean target class phù hợp, rồi test runtime thực.
+If every method in `InventoryEndpoint` needs timing while `OrdersEndpoint` does not, filtering by class/bean identity works. However, with AOP proxies, the runtime Java class may be a proxy rather than the target class. With `MethodEndpoint`, inspect metadata from `getMethod()` and/or the target bean class and verify at runtime.
 
-Không so chuỗi `getClass().getSimpleName().contains("Inventory")` làm căn cứ bảo mật. Đổi tên class hoặc compiler proxy có thể làm rule sai.
+Never match strings like `getClass().getSimpleName().contains("Inventory")` as a security check. Renaming a class or compiler proxies can break the rule.
 
-### 11.2. Theo method annotation
+### 11.2. By Method Annotation
 
-Phù hợp khi cần phân biệt `GetOrder` và `CancelOrder` trong cùng `OrdersEndpoint`. Code ở mục 5 minh họa lựa chọn này. Nếu method annotation được đặt trên interface, method nguồn, meta-annotation hoặc proxy, cần kiểm chứng liệu `getMethod().isAnnotationPresent(...)` có tìm đúng annotation không; khi cần có thể dùng Spring annotation utilities hỗ trợ merged annotations.
+Ideal when distinguishing `GetOrder` and `CancelOrder` inside the same `OrdersEndpoint`. Section 5's code illustrates this option. If annotations live on interfaces, source methods, meta-annotations, or proxies, verify whether `getMethod().isAnnotationPresent(...)` finds them; use Spring's merged-annotation utilities when needed.
 
-### 11.3. Theo `@PayloadRoot`
+### 11.3. By `@PayloadRoot`
 
-Phù hợp khi nhóm muốn policy bám vào XML root QName do XSD/WSDL công bố. Nhược điểm: nếu một operation được mapping theo `@SoapAction` thay vì `@PayloadRoot`, mã lọc theo annotation payload root có thể không thấy nó.
+Suitable when tying policies directly to XML root QNames published in XSD/WSDL. Drawback: if an operation maps by `@SoapAction` instead of `@PayloadRoot`, filtering by the payload-root annotation will miss it.
 
-### 11.4. Theo SOAPAction
+### 11.4. By SOAPAction
 
-SOAPAction trong SOAP 1.1 hoặc action trong SOAP 1.2 có vai trò routing/intent, nhưng không phải chỉ báo an toàn về identity. Việc map bằng `SoapActionEndpointMapping` hoặc cấu hình tương đương là một quyết định **chọn endpoint**, khác với SmartEndpointInterceptor scope.
+SOAPAction in SOAP 1.1 or `action` in SOAP 1.2 serves routing/intent purposes, not trustworthy identity assertions. Mapping via `SoapActionEndpointMapping` or equivalent is an **endpoint selection** choice, distinct from `SmartEndpointInterceptor` scoping.
 
-Nếu muốn giới hạn audit theo operation đã chọn, so metadata của method/mapping đáng tin hơn chỉ đọc một HTTP header do client cung cấp. Chữ ký, xác thực và quyền vẫn phải được thực thi riêng.
+To scope auditing to a resolved operation, checking method/mapping metadata is more reliable than reading a raw client-supplied HTTP header. Signatures, authentication, and authorization must still be enforced independently.
 
-### 11.5. Theo package hoặc contract version
+### 11.5. By Package or Contract Version
 
-Nếu WSDL v1/v2 cùng tồn tại:
+When WSDL v1 and v2 coexist:
 
 ```text
 org.example.orders.soap.v1.OrdersV1Endpoint
 org.example.orders.soap.v2.OrdersV2Endpoint
 ```
 
-Một smart interceptor có thể lọc theo annotation/version metadata thay vì so package string. Tách scope theo version giúp tránh audit v1 áp vào v2 hoặc ngược lại. Nhưng việc chia v1/v2 cũng phải nhất quán với XSD, QName, JAXB context, endpoint mapping và security policy.
+A smart interceptor can filter by version annotation/metadata rather than fragile package-name string matching. Separating scope by version avoids applying v1 auditing to v2 or vice versa. Splitting v1/v2 must also stay consistent across XSD, QNames, JAXB contexts, endpoint mappings, and security policies.
 
-## 12. Thread-safety và state của singleton smart interceptor
+## 12. Thread-Safety and State in Singleton Smart Interceptors
 
-Spring interceptor thường là singleton bean. Nhiều SOAP requests có thể dùng **cùng instance interceptor** đồng thời.
+Spring interceptors are normally singleton beans. Multiple SOAP requests can share **the same interceptor instance** concurrently.
 
-### 12.1. Điều không nên làm
+### 12.1. What Not to Do
 
 ```java
 public class BadInterceptor implements SmartEndpointInterceptor {
-    private String currentOperation; // Sai: shared mutable state
+    private String currentOperation; // Wrong: shared mutable state
 
     @Override
     public boolean shouldIntercept(
@@ -807,64 +807,64 @@ public class BadInterceptor implements SmartEndpointInterceptor {
         return true;
     }
 
-    // Các callback khác đọc currentOperation...
+    // Other callbacks read currentOperation...
 }
 ```
 
-Đây là **snippet cố ý chưa implement đủ interface** để minh họa anti-pattern. Nếu hai request chạy song song, request B có thể ghi đè `currentOperation` trước khi request A đến `handleResponse`. Audit sẽ gắn sai operation.
+This **intentionally incomplete snippet** illustrates an anti-pattern. Under concurrent requests, request B can overwrite `currentOperation` before request A reaches `handleResponse`, tagging the audit log with the wrong operation.
 
-### 12.2. Thiết kế an toàn hơn
+### 12.2. Safer Design
 
-- Xác định operation từ tham số `endpoint` được truyền vào **mỗi callback**, không lưu vào field mutable của singleton.
-- Với correlation ID hoặc state chỉ thuộc request, dùng cơ chế **request-scoped context**/message properties phù hợp API và lifecycle.
-- Nếu dùng MDC, làm sạch MDC trong `finally` khi request kết thúc; tránh rò context giữa thread pools.
-- Nếu dùng asynchronous audit sink, event phải mang operation/correlation metadata đầy đủ, không lấy từ mutable global field.
-- Không chia sẻ một XML parser/XPath mutable hoặc JAXB Marshaller stateful tùy ý giữa threads.
+- Derive the operation from the `endpoint` parameter passed to **each callback**, never saving it in a mutable singleton field.
+- For correlation IDs or request-only state, use **request-scoped context**/message properties matching the API and lifecycle.
+- If using MDC, clear MDC in `finally` at request completion to avoid leaking context across thread pools.
+- If using an asynchronous audit sink, attach full operation/correlation metadata directly to each event rather than reading a mutable global field.
+- Never share a stateful XML parser/XPath evaluator or stateful JAXB Marshaller arbitrarily across threads.
 
-Ví dụ `OperationAuditInterceptor` ở mục 5 không lưu `endpoint` vào field, nên tránh được lỗi cụ thể trên. Việc logger/sink thread-safe cần xác nhận theo implementation.
+Section 5's `OperationAuditInterceptor` does not store `endpoint` in a field, avoiding that bug. Verify logger/sink thread-safety for your chosen implementation.
 
-## 13. SOAP Fault và thời điểm callback có thể không xảy ra
+## 13. SOAP Faults and When Callbacks May Not Execute
 
-Một smart interceptor được chọn cho `CancelOrder` có thể gặp các tình huống sau:
+A smart interceptor selected for `CancelOrder` can encounter these situations:
 
-| Tình huống | `shouldIntercept` | `handleRequest` | `handleResponse`/`handleFault` |
+| Scenario | `shouldIntercept` | `handleRequest` | `handleResponse`/`handleFault` |
 |---|---|---|---|
-| `CancelOrder` xử lý thành công | Có thể true | Thường chạy | Response callback theo lifecycle |
-| `CancelOrder` gây SOAP Fault nghiệp vụ | Có thể true | Thường chạy | Fault callback theo lifecycle |
-| `GetOrder` không được audit | false | Không chạy ở interceptor này | Không chạy ở interceptor này |
-| XML malformed trước mapping | Có thể không được gọi | Không | Không |
-| SOAP Body QName không có endpoint | Có thể không được gọi | Không | Không |
-| Security interceptor trước đó chặn | Phụ thuộc mapping/interceptor chain | Có thể không chạy | Phụ thuộc chính sách và response |
-| Lỗi transport/connection cắt ngang | Có thể không chạy đủ | Phụ thuộc thời điểm | Không được giả định luôn chạy |
+| `CancelOrder` succeeds | Usually true | Runs | Response callback per lifecycle |
+| `CancelOrder` causes business SOAP Fault | Usually true | Runs | Fault callback per lifecycle |
+| `GetOrder` is unaudited | false | Does not run on this interceptor | Does not run on this interceptor |
+| Malformed XML before mapping | May not be called | No | No |
+| SOAP Body QName has no endpoint | May not be called | No | No |
+| Preceding security interceptor blocks | Depends on mapping/chain | May not run | Depends on policy and response |
+| Transport/connection failure cuts off request | May not complete | Depends on timing | Never assume it always runs |
 
-**Đừng gắn nghĩa «giao dịch thành công» vào riêng `handleResponse` nếu response đã được tạo nhưng transaction domain chưa hoàn tất hoặc bị rollback sau đó.** Audit outcome cần phối hợp với domain transaction và cách lưu sự kiện.
+**Do not equate `handleResponse` alone with "transaction succeeded" if a response was built yet the domain transaction failed or rolled back afterward.** Audit outcomes must coordinate with domain transactions and event persistence.
 
-### 13.1. Có cần tạo SOAP Fault khi audit bị từ chối?
+### 13.1. Should Audit Rejection Create a SOAP Fault?
 
-Smart interceptor ở ví dụ trên **không chặn**; nó chỉ ghi event. Nếu muốn dùng interceptor như một *gate* kiểm tra policy, phải:
+The smart interceptor in our example **does not block**; it only records events. If you build an interceptor acting as a policy *gate*, you must:
 
-1. Xác định policy có yêu cầu bắt buộc hay không.
-2. Bảo đảm scope bao phủ mọi endpoint cần bảo vệ.
-3. Xác thực identity/chữ ký/timestamp trước khi tin input.
-4. Khi từ chối, thiết lập SOAP Fault đúng SOAP version và hợp đồng, không chỉ trả `false`.
-5. Test cả request bị từ chối và request hợp lệ; domain service không được gọi khi không có quyền.
-6. Theo dõi các request không mapping được hoặc bị chặn trước interceptor ở tầng khác.
+1. Determine whether the policy is mandatory.
+2. Ensure scope covers every protected endpoint.
+3. Verify identity/signature/timestamp before trusting inputs.
+4. On rejection, construct a SOAP Fault matching the SOAP version and contract rather than only returning `false`.
+5. Test both rejected and valid requests; domain services must not run when unauthorized.
+6. Monitor unmapped requests or pre-interceptor blocks at another layer.
 
-Trong SOAP 1.1, lỗi phía client thường được biểu diễn với Fault code như `Client`; SOAP 1.2 có mã tương ứng `Sender` và cấu trúc Fault khác. Không tự viết XML Fault bằng string nếu framework cung cấp fault resolver/cơ chế SOAP message thích hợp.
+In SOAP 1.1, client-side errors typically use Fault codes like `Client`; SOAP 1.2 uses `Sender` and a different Fault structure. Never hand-build Fault XML strings when the framework provides fault resolvers or SOAP message APIs.
 
-## 14. Kiểm thử scope bằng `MockWebServiceClient`
+## 14. Testing Scope with `MockWebServiceClient`
 
-Bài toán quan trọng nhất cần chứng minh là:
+The key behavioral assertions to prove are:
 
-- Request tới `CancelOrder` → smart interceptor **được chọn và chạy**.
-- Request tới `GetOrder` → smart interceptor **không được chọn**.
-- Cả hai SOAP requests vẫn được định tuyến đến endpoint tương ứng.
-- SOAP Fault của `CancelOrder` đi qua fault path phù hợp và không log bí mật.
-- Schema invalid hoặc security invalid bị xử lý ở tầng của chúng, không bị smart audit rule «cho qua» ngoài ý muốn.
+- Request to `CancelOrder` → smart interceptor **is selected and runs**.
+- Request to `GetOrder` → smart interceptor **is not selected**.
+- Both SOAP requests still route properly to their respective endpoints.
+- SOAP Faults from `CancelOrder` flow through the fault path without logging secrets.
+- Schema-invalid or security-invalid requests are handled by their respective layers rather than accidentally slipping past smart audit rules.
 
-### 14.1. Tạo audit sink có thể đếm sự kiện trong test
+### 14.1. Creating a Testable Audit Sink to Count Events
 
-Ví dụ production dùng Logger; để test nên đưa thao tác ghi event qua một interface có thể thay bằng fake/spying bean:
+Production examples use a Logger; for testing, route event recording through an interface replaceable by a fake/spy bean:
 
 ```java
 public interface SoapAuditSink {
@@ -872,7 +872,7 @@ public interface SoapAuditSink {
 }
 ```
 
-Một implementation chỉ dùng trong test:
+A test-only implementation:
 
 ```java
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -900,9 +900,9 @@ public final class RecordingSoapAuditSink
 }
 ```
 
-Để dùng sink này, production interceptor nên nhận `SoapAuditSink` bằng constructor injection thay cho gọi Logger trực tiếp; logic `shouldIntercept(...)` không đổi. Đây là **phương án nâng cấp thiết kế** so với class ở mục 5, không phải thêm bean sink rồi tự động làm thay đổi class ví dụ cũ.
+To use this sink, inject `SoapAuditSink` into the production interceptor constructor instead of calling the Logger directly; `shouldIntercept(...)` stays unchanged. This is a **design upgrade** over section 5's class—do not assume adding a sink bean automatically changes the earlier class.
 
-### 14.2. Test hai SOAP operations
+### 14.2. Testing Both SOAP Operations
 
 ```java
 @SpringBootTest
@@ -954,7 +954,7 @@ class ScopedAuditInterceptorTest {
 }
 ```
 
-Đoạn test dùng JUnit 5, `spring-ws-test` và Java 17+, cần import:
+This test uses JUnit 5, `spring-ws-test`, and Java 17+, requiring imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -970,42 +970,42 @@ import static org.springframework.ws.test.server.RequestCreators.withPayload;
 import static org.springframework.ws.test.server.ResponseMatchers.noFault;
 ```
 
-**Điều kiện của test:** `RecordingSoapAuditSink` phải được đăng ký làm bean và interceptor đang chạy phải **inject chính sink này**; các JAXB classes, `OrdersService` test fixture, `@EnableWs`, endpoint mappings và servlet-compatible Spring context cũng phải được tạo. Đây là **test skeleton để thể hiện assertions scope**, không thể copy một mình vào project rồi chạy mà không cấu hình fixture/injection.
+**Test prerequisites:** `RecordingSoapAuditSink` must be registered as a bean and injected into the active interceptor; JAXB classes, an `OrdersService` test fixture, `@EnableWs`, endpoint mappings, and a servlet-compatible Spring context must also exist. This is a **test skeleton illustrating scope assertions**, not copy-pasteable standalone code without fixtures/injection.
 
-Ví dụ `@TestConfiguration` có thể cung cấp fake sink với `@Primary` để thay sink production. Nếu dùng test song song, phải cô lập event store theo test/request thay vì dùng chung `clear()` trên singleton và gây race giữa các case.
+For instance, `@TestConfiguration` can provide a `@Primary` fake sink replacing the production sink. When running tests in parallel, isolate event storage per test/request rather than calling `clear()` on a shared singleton.
 
-### 14.3. Kiểm thử trực tiếp `shouldIntercept`
+### 14.3. Directly Testing `shouldIntercept`
 
-Để kiểm thử filter mà không khởi động SOAP servlet, có thể tạo `MethodEndpoint` đại diện hai method bằng API được phiên bản Spring-WS hiện tại hỗ trợ, rồi gọi `shouldIntercept(...)`:
+To test the filter without starting a SOAP servlet, construct `MethodEndpoint` instances for both methods using your Spring-WS version's API and call `shouldIntercept(...)`:
 
-| Endpoint method | Kỳ vọng |
+| Endpoint Method | Expectation |
 |---|---|
 | `OrdersEndpoint#getOrder(...)` | `false` |
 | `OrdersEndpoint#cancelOrder(...)` | `true` |
-| Endpoint object không phải `MethodEndpoint` | `false` theo ví dụ |
-| Method mới chưa có annotation audit | `false`; test bảo mật phải xem có cần fail-closed không |
+| Non-`MethodEndpoint` endpoint object | `false` per example |
+| New method missing audit annotation | `false`; security tests must check if fail-closed is needed |
 
-Tuy nhiên, **unit test filter không thay integration test**: vẫn cần chứng minh `addInterceptors(...)` được Spring-WS sử dụng, endpoint mapping tạo MethodEndpoint đúng và callback chạy trên request thật.
+Still, **filter unit tests do not replace integration tests**: prove `addInterceptors(...)` is used by Spring-WS, endpoint mapping produces `MethodEndpoint`s properly, and callbacks run on real requests.
 
-### 14.4. Negative test cho lỗi sớm
+### 14.4. Negative Tests for Early Failures
 
-Gửi request XML sai namespace hoặc malformed XML. Nếu chưa chọn được endpoint, audit smart interceptor có thể không chạy; điều này **phù hợp với scope được thiết kế**. Muốn audit cả attempt chưa map được, đặt telemetry ở HTTP transport/global pipeline.
+Send XML with the wrong namespace or malformed XML. If no endpoint is resolved, the smart audit interceptor may not run; this **matches the designed scope**. To audit unmapped attempts too, place telemetry at the HTTP transport/global pipeline layer.
 
-Gửi `CancelOrderRequest` với `orderId` sai pattern từ XSD. Nếu XSD validator từ chối trước audit, audit event có thể không có; nếu audit đã chạy trước validator, event thể hiện *request nhận được*, không thể được diễn giải là *hủy đơn thành công*. Xác định expectation từ thứ tự interceptor và chính sách audit trước khi viết test.
+Send `CancelOrderRequest` with an `orderId` violating the XSD pattern. If the XSD validator rejects before auditing, no audit event may be recorded; if auditing runs before validation, the event means *request received*, not *cancellation succeeded*. Define expectations from your interceptor order and audit policy before writing tests.
 
-## 15. Kiểm thử HTTP thật, WSDL và SOAP interoperability
+## 15. Testing Real HTTP, WSDL, and SOAP Interoperability
 
-`MockWebServiceClient` kiểm thử Spring-WS dispatch bên trong context, nhưng không đầy đủ các lớp:
+`MockWebServiceClient` tests Spring-WS dispatch inside the context, but omits these layers:
 
-- Servlet URL mapping và context path.
+- Servlet URL mapping and context path.
 - HTTP SOAP 1.1 `Content-Type: text/xml` / SOAPAction.
-- SOAP 1.2 `application/soap+xml` và action.
-- Reverse proxy, TLS/mTLS, forwarded headers.
-- WSDL/XSD publication và import URLs.
+- SOAP 1.2 `application/soap+xml` and action.
+- Reverse proxies, TLS/mTLS, forwarded headers.
+- WSDL/XSD publication and import URLs.
 - WS-Security header/signature/certificate validation.
-- Client từ các nền tảng khác.
+- Clients from other platforms.
 
-Để test HTTP thực, lưu SOAP 1.1 Envelope:
+For real HTTP testing, save a SOAP 1.1 Envelope:
 
 ```xml
 <soap:Envelope
@@ -1020,7 +1020,7 @@ Gửi `CancelOrderRequest` với `orderId` sai pattern từ XSD. Nếu XSD valid
 </soap:Envelope>
 ```
 
-Gửi bằng shell POSIX, giả sử `cancel-order-soap11.xml` chứa Envelope trên và hợp đồng WSDL công bố action minh họa:
+Send with a POSIX shell, assuming `cancel-order-soap11.xml` holds the Envelope above and the WSDL declares this illustrative action:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -1029,154 +1029,154 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @cancel-order-soap11.xml
 ```
 
-**Lưu ý:** action chỉ là ví dụ; phải dùng đúng giá trị `soap:operation@soapAction` của WSDL đã được phê duyệt. Không suy ra action từ tên Java method. Nếu gateway yêu cầu HTTPS/mTLS/WS-Security, lệnh curl không kèm các header/chữ ký tương ứng có thể bị từ chối, và điều đó không chứng minh smart interceptor sai.
+**Note:** the action is illustrative; use the exact `soap:operation@soapAction` from your approved WSDL. Never guess actions from Java method names. If a gateway requires HTTPS/mTLS/WS-Security, a bare curl command without those headers/signatures will be rejected, which does not mean the smart interceptor is broken.
 
-### 15.1. Những điều phải kiểm tra trên wire
+### 15.1. What to Verify on the Wire
 
-| Quan sát | Mục đích |
+| Observation | Purpose |
 |---|---|
-| HTTP request vào đúng `MessageDispatcherServlet` | Loại lỗi routing |
-| SOAP Body QName là `CancelOrderRequest` | Mapping chọn đúng method |
-| `shouldIntercept` của audit trả true | Scope hoạt động |
-| `handleRequest` audit chạy đúng một lần | Không duplicate registration |
-| SOAP response/fault đúng schema và binding | Không thay đổi contract |
-| `GetOrder` không tạo audit cancel | Không overmatching |
-| WS-Security invalid bị từ chối | Audit filter không vô hiệu security |
-| WSDL/XSD URL đúng và import được | Client ngoài có thể sinh mã |
-| Client khác stack gọi thành công | Interoperability |
+| HTTP request reaches the right `MessageDispatcherServlet` | Rule out routing errors |
+| SOAP Body QName is `CancelOrderRequest` | Mapping selects the right method |
+| Audit `shouldIntercept` returns true | Scoping works |
+| Audit `handleRequest` runs exactly once | No duplicate registration |
+| SOAP response/fault conforms to schema and binding | Contract preserved |
+| `GetOrder` produces no cancellation audit | No overmatching |
+| Invalid WS-Security is rejected | Audit filter does not disable security |
+| WSDL/XSD URLs are valid and importable | External clients can generate code |
+| Cross-stack clients succeed | Interoperability |
 
-## 16. Lỗi thường gặp và cách chẩn đoán
+## 16. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| `shouldIntercept` không bao giờ chạy | Interceptor bean chưa đăng ký vào mapping | `addInterceptors(...)`, Spring context, endpoint mapping |
-| Có bean nhưng `handleRequest` không chạy | `shouldIntercept=false` hoặc chain bị chặn sớm | Endpoint object thực, annotation và thứ tự interceptors |
-| Audit chạy cho cả `GetOrder` và `CancelOrder` | Đăng ký plain interceptor hoặc filter class thay vì method | `implements SmartEndpointInterceptor` và logic method |
-| Audit không chạy cho `CancelOrder` | Annotation thiếu/retention sai; mapping chọn method khác | Runtime `MethodEndpoint.getMethod()`, test fixture |
-| Lỗi `ClassCastException` | Ép mọi `endpoint` thành `MethodEndpoint` | Dùng `instanceof` và policy cho endpoint style khác |
-| Audit bị nhân đôi | Bean/interceptor đăng ký nhiều lần hoặc nhiều servlet/mappings | Context, `addInterceptors`, auto-configuration |
-| Interceptor chỉ chạy ở test | Test context khác runtime servlet child context | Kiểm tra parent/child và HTTP integration |
-| XML malformed nhưng không có audit | Lỗi xảy ra trước endpoint mapping | Dùng transport/gateway telemetry nếu cần ghi nhận |
-| SOAP Fault nghiệp vụ nhưng không có event hoàn tất | Fault path/chain khác response path | `handleFault`, afterCompletion, order và exception handling |
-| Bật validator làm audit biến mất | Validator chặn request trước audit | Thứ tự và nghĩa event audit |
-| Mọi operation bất ngờ public | Security chỉ áp dụng cho method có annotation, endpoint mới thiếu tag | Fail-closed policy, negative authorization tests |
-| Lỗi `No endpoint mapping found` | QName sai hoặc endpoint chưa được scan | Payload root QName, `@PayloadRoot`, component scanning |
-| Lỗi `No adapter for endpoint` | Method signature không được adapter hỗ trợ | JAXB types, `@RequestPayload`, `@ResponsePayload` |
-| WSDL đúng nhưng client ngoài không gọi được | SOAP address, TLS, SOAPAction, import schema | HTTP/integration tests trên endpoint public |
-| XML response sai XSD | Serializer/JAXB mapping lệch hợp đồng | Response schema validation |
-| Audit lộ PII | Log raw SOAP Body/WS-Security Header | Log metadata tối thiểu, mask/redact và phân quyền |
+| `shouldIntercept` never runs | Interceptor bean not registered on mapping | `addInterceptors(...)`, Spring context, endpoint mapping |
+| Bean exists but `handleRequest` never runs | `shouldIntercept=false` or chain blocked early | Actual endpoint object, annotations, interceptor order |
+| Audit runs for both `GetOrder` and `CancelOrder` | Registered plain interceptor or filtered by class instead of method | `implements SmartEndpointInterceptor` and method logic |
+| Audit does not run for `CancelOrder` | Missing/wrong-retention annotation; mapping picked another method | Runtime `MethodEndpoint.getMethod()`, test fixture |
+| `ClassCastException` | Casting every `endpoint` blindly to `MethodEndpoint` | Use `instanceof` and policy for other endpoint styles |
+| Audit duplicated | Bean/interceptor registered multiple times or multiple servlets/mappings | Context, `addInterceptors`, auto-configuration |
+| Interceptor runs only in tests | Test context differs from runtime servlet child context | Parent/child context hierarchy and HTTP integration |
+| Malformed XML produces no audit | Failure occurred prior to endpoint mapping | Add transport/gateway telemetry if logging needed |
+| Business SOAP Fault missing completion event | Fault path/chain differs from response path | `handleFault`, `afterCompletion`, order, exception handling |
+| Enabling validator makes audit vanish | Validator rejected request before audit | Interceptor order and meaning of audit events |
+| All operations unexpectedly public | Security applied only via opt-in annotation; new endpoint untagged | Fail-closed policy, negative authorization tests |
+| `No endpoint mapping found` error | Wrong QName or endpoint not scanned | Payload root QName, `@PayloadRoot`, component scanning |
+| `No adapter for endpoint` error | Method signature unsupported by adapter | JAXB types, `@RequestPayload`, `@ResponsePayload` |
+| Valid WSDL yet external clients fail | SOAP address, TLS, SOAPAction, schema imports | HTTP/integration tests against public endpoint |
+| Response XML violates XSD | Serializer/JAXB mapping drifted from contract | Response schema validation |
+| Audit leaks PII | Logging raw SOAP Body/WS-Security Header | Log minimal metadata, mask/redact, restrict access |
 
-### Trình tự điều tra thực tế
+### Practical Diagnostic Sequence
 
-1. Xác định request đã tới đúng SOAP servlet chưa; xem URL, context path, SOAP version và payload QName.
-2. Xác định `EndpointMapping` có chọn được method không.
-3. Xem đối tượng `endpoint` trong `shouldIntercept(...)` có phải `MethodEndpoint` không.
-4. Kiểm tra annotation metadata trên **method thực được chọn**.
-5. Kiểm tra interceptor có được đưa vào `addInterceptors(...)` của đúng SOAP ApplicationContext không.
-6. Kiểm tra thứ tự interceptor khác và khả năng short-circuit.
-7. Xác định lỗi thuộc request, response, SOAP Fault hay xảy ra trước mapping.
-8. Thêm regression test 1 operation được chọn, 1 không được chọn, 1 fault và 1 trường hợp lỗi sớm.
-9. Kiểm tra bảo mật độc lập để không tạo lỗ hổng mới do scope nhầm.
+1. Confirm the request reached the right SOAP servlet; check URL, context path, SOAP version, and payload QName.
+2. Confirm `EndpointMapping` selected a method.
+3. Check whether `endpoint` in `shouldIntercept(...)` is a `MethodEndpoint`.
+4. Inspect annotation metadata on the **actual selected method**.
+5. Verify the interceptor was passed to `addInterceptors(...)` of the right SOAP ApplicationContext.
+6. Check ordering against other interceptors and possible short-circuiting.
+7. Identify whether the failure occurred in request, response, SOAP Fault, or pre-mapping.
+8. Add regression tests for 1 selected operation, 1 excluded operation, 1 fault, and 1 early-failure case.
+9. Run independent security checks to prevent accidental scope holes.
 
-## 17. Thiết kế kiểm soát vận hành
+## 17. Operational Control Design
 
-### 17.1. Metric và audit nên có correlation ID
+### 17.1. Metrics and Audits Should Carry Correlation IDs
 
-Một audit event có thể gồm:
+An audit event can include:
 
 ```text
 eventType: CANCEL_REQUEST_RECEIVED
 operation: CancelOrder
 contractVersion: orders-v1
-correlationId: 4d0e... (ví dụ, không phải dữ liệu thật)
+correlationId: 4d0e... (example, not real data)
 stage: REQUEST
 result: RECEIVED
 timestamp: ISO-8601 UTC
 ```
 
-Không ghi raw SOAP Body, private key, token, mật khẩu, chữ ký WS-Security hoặc thông tin thanh toán vào log thường. Nếu correlation ID đến từ client, phải kiểm tra định dạng/giới hạn độ dài trước khi dùng trong logging/tracing.
+Never write raw SOAP Bodies, private keys, tokens, passwords, WS-Security signatures, or payment data into ordinary logs. If a correlation ID comes from the client, validate its format and length before logging/tracing.
 
-### 17.2. Audit request khác audit business transaction
+### 17.2. Request Auditing Differs from Business Transaction Auditing
 
-Một interceptor thấy SOAP response thành công **không nhất thiết** xác nhận database transaction đã commit hoặc một integration event bên ngoài đã được chuyển giao. Nếu cần dấu vết pháp lý, dùng domain event/outbox/transaction hooks và định nghĩa rõ thời điểm **completed**. Smart interceptor phù hợp ghi dấu vết **vào/ra giao thức** và kết nối trace với domain events.
+Seeing a successful SOAP response in an interceptor **does not necessarily** confirm the database transaction committed or an external integration event was delivered. For compliance-grade records, use domain events/outbox/transaction hooks and define **completed** explicitly. Smart interceptors are suited for **protocol ingress/egress** trails linked via trace IDs to domain events.
 
-### 17.3. Tương thích và phiên bản hóa
+### 17.3. Compatibility and Versioning
 
-Khi thêm WSDL operation mới, hãy:
+When adding a new WSDL operation:
 
-- Xác định scope audit/security/validation cho operation đó **trước khi triển khai**.
-- Kiểm tra annotation/whitelist và test kết quả lọc.
-- Không thay SOAPAction, QName hoặc WSDL binding chỉ để tiện interceptor.
-- Thêm ca regression cho operation mới.
-- Xác nhận client cũ vẫn sử dụng được các operation hiện hữu.
+- Define audit/security/validation scope for that operation **before deployment**.
+- Verify annotations/allowlists and test filter results.
+- Never alter SOAPAction, QName, or WSDL binding just to accommodate an interceptor.
+- Add regression tests for the new operation.
+- Confirm existing clients still work on current operations.
 
-Nếu điều kiện lọc dựa trên Java method annotation, refactor method có thể làm mất annotation. Review và test cần bao phủ trường hợp này. Nếu điều kiện dựa trên QName, đổi namespace/version phải cập nhật policy sau khi hợp đồng được phê duyệt.
+If filtering relies on Java method annotations, refactoring a method can accidentally drop an annotation; reviews and tests must catch that. If filtering relies on QNames, changing namespaces/versions requires updating policies once the contract is approved.
 
-## 18. Bài thực hành có hướng dẫn
+## 18. Guided Hands-On Exercise
 
-Giả sử Spring-WS server đang hỗ trợ hai operation `GetOrder` và `CancelOrder`:
+Assume a Spring-WS server supporting `GetOrder` and `CancelOrder`:
 
-1. **Chuẩn bị contract:** tạo XSD ở mục 3; công bố WSDL hoặc sử dụng bản WSDL đã phê duyệt có hai operations.
-2. **Sinh JAXB:** dùng XJC tương thích Spring Boot/JAXB runtime; xác định class root `@XmlRootElement` hoặc `JAXBElement`/`ObjectFactory`.
-3. **Tạo endpoint:** viết `OrdersEndpoint` với hai phương thức như mục 4 và service giả lập.
-4. **Tạo annotation:** `@AuditedSoapOperation` có runtime retention và chỉ đánh dấu `cancelOrder(...)`.
-5. **Cài interceptor:** implement `SmartEndpointInterceptor`, lọc bằng `MethodEndpoint` và annotation.
-6. **Đăng ký:** đưa interceptor vào `WsConfigurerAdapter.addInterceptors(...)` trong SOAP ApplicationContext.
-7. **Test happy path:** `GetOrder` trả response nhưng không tạo event cancel; `CancelOrder` tạo event REQUEST và response.
-8. **Test fault:** `CancelOrder` gây lỗi nghiệp vụ có SOAP Fault; xác định chính xác event nào được ghi.
-9. **Test schema invalid:** `CancelOrderRequest` với orderId sai pattern; validator từ chối và audit semantics khớp thứ tự đã chọn.
-10. **Test endpoint khác:** thêm một endpoint không phải `MethodEndpoint` (nếu project dùng style đó) và giải thích policy mặc định.
-11. **Test bảo mật:** bỏ annotation audit, cố gửi operation sửa trạng thái không có quyền; xác minh authorization vẫn từ chối.
-12. **Test đồng thời:** chạy nhiều request song song, đảm bảo audit không gắn sai operation/correlation ID.
-13. **Test HTTP:** gửi SOAP 1.1/1.2 đúng binding qua servlet và proxy, xác minh WSDL/XSD và SOAP Fault.
-14. **Đưa vào CI:** lưu test scope, annotation metadata và security deny-by-default để phát hiện refactor sai.
+1. **Prepare the contract:** create the XSD from section 3; publish the WSDL or use an approved WSDL with both operations.
+2. **Generate JAXB:** run XJC compatible with your Spring Boot/JAXB runtime; check `@XmlRootElement` root classes or `JAXBElement`/`ObjectFactory`.
+3. **Create the endpoint:** implement `OrdersEndpoint` with both methods as in section 4 and a stub service.
+4. **Create the annotation:** `@AuditedSoapOperation` with runtime retention applied only to `cancelOrder(...)`.
+5. **Implement the interceptor:** implement `SmartEndpointInterceptor`, filtering via `MethodEndpoint` and the annotation.
+6. **Register:** add the interceptor in `WsConfigurerAdapter.addInterceptors(...)` in the SOAP ApplicationContext.
+7. **Test happy path:** `GetOrder` returns a response with no cancellation event; `CancelOrder` emits REQUEST and response events.
+8. **Test fault:** `CancelOrder` triggers a business SOAP Fault; verify exactly which events are recorded.
+9. **Test invalid schema:** `CancelOrderRequest` with a bad `orderId` pattern; validator rejects and audit semantics match the chosen order.
+10. **Test another endpoint style:** add a non-`MethodEndpoint` endpoint (if used in your project) and verify the default policy.
+11. **Test security:** even without the audit annotation, send an unauthorized state-changing request; verify authorization still rejects it.
+12. **Test concurrency:** send concurrent requests and confirm audits never mix operation names or correlation IDs.
+13. **Test HTTP:** send SOAP 1.1/1.2 conforming to bindings through servlet and proxy; verify WSDL/XSD and SOAP Faults.
+14. **Add to CI:** retain scope tests, annotation metadata checks, and deny-by-default security tests to catch bad refactors.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `SmartEndpointInterceptor` khác `EndpointInterceptor` ở phương thức nào và mục đích gì?
-2. Nếu `shouldIntercept(...)` trả false, điều đó có ngăn endpoint thực thi không?
-3. Nếu `handleRequest(...)` trả false, điều gì phải được chuẩn bị để client không nhận phản hồi lỗi mơ hồ?
-4. Vì sao lọc theo Java class `OrdersEndpoint` sẽ áp dụng cả `GetOrder` và `CancelOrder`?
-5. `MethodEndpoint.getMethod()` có lợi gì so với tự đọc SOAP Body để xác định operation?
-6. Khi nào lọc theo `@PayloadRoot` có thể bỏ sót operation dùng SOAPAction mapping?
-7. Vì sao không nên dùng một smart interceptor chọn lọc làm cơ chế authorization duy nhất?
-8. Nếu `CancelOrder` được mapping nhưng không có adapter hỗ trợ chữ ký Java, smart interceptor có tự sửa được không?
-9. Có những tình huống nào `afterCompletion(...)` không được gọi như mong đợi?
-10. Làm thế nào chứng minh interceptor có bean nhưng chưa được đăng ký vào mapping?
-11. Vì sao audit `CANCEL_REQUEST_RECEIVED` khác `CANCEL_COMPLETED`?
-12. Vì sao cần một test operation được chọn **và** một operation bị loại để kiểm tra scope?
-13. Trong môi trường có nhiều SOAP servlet child contexts, cần đặt `@EnableWs` và `WsConfigurer` ở đâu?
-14. Khi WSDL thêm operation mới, test nào giúp tránh security bypass do thiếu annotation?
-15. Có nên log SOAP Header chứa chữ ký số và token để audit dễ hơn không?
+1. What method distinguishes `SmartEndpointInterceptor` from `EndpointInterceptor`, and for what purpose?
+2. If `shouldIntercept(...)` returns false, does that prevent the endpoint from executing?
+3. If `handleRequest(...)` returns false, what must be prepared so the client does not receive an ambiguous error?
+4. Why does filtering by Java class `OrdersEndpoint` affect both `GetOrder` and `CancelOrder`?
+5. What advantages does `MethodEndpoint.getMethod()` have over reading the SOAP Body manually to identify an operation?
+6. When can filtering by `@PayloadRoot` miss an operation mapped via SOAPAction?
+7. Why should a selective smart interceptor not serve as the sole authorization mechanism?
+8. If `CancelOrder` is mapped yet no adapter supports its Java signature, can a smart interceptor fix it?
+9. In what situations might `afterCompletion(...)` not execute as expected?
+10. How do you prove an interceptor bean exists yet was never registered on a mapping?
+11. Why does audit `CANCEL_REQUEST_RECEIVED` differ from `CANCEL_COMPLETED`?
+12. Why do scope tests need both an included operation **and** an excluded operation?
+13. In an environment with multiple SOAP servlet child contexts, where must `@EnableWs` and `WsConfigurer` be placed?
+14. When adding a new WSDL operation, what test prevents security bypasses caused by a missing annotation?
+15. Should SOAP Headers containing digital signatures and tokens be logged to make auditing easier?
 
 ## 19. Definition of Done
 
-Một cơ chế giới hạn interceptor theo endpoint được coi là sẵn sàng tích hợp khi:
+Endpoint-scoped interceptor filtering is integration-ready when:
 
-- [ ] Đã xác định rõ **mục tiêu interceptor**: audit, telemetry, kiểm tra header hay policy khác.
-- [ ] Có danh sách operation/endpoint được áp dụng và **không** được áp dụng, gắn với WSDL/XSD version.
-- [ ] Dùng `SmartEndpointInterceptor.shouldIntercept(...)` trên endpoint object đã được chọn; xử lý an toàn các endpoint không phải `MethodEndpoint`.
-- [ ] Lọc theo method annotation/QName/class với điều kiện rõ ràng, không phụ thuộc string log hoặc dữ liệu client chưa tin.
-- [ ] Interceptor được đăng ký qua đúng `WsConfigurerAdapter` hoặc endpoint mapping của SOAP servlet thực.
-- [ ] Test chứng minh `CancelOrder` được chọn, `GetOrder` bị loại, không duplicate audit.
-- [ ] `handleRequest`, `handleResponse`, `handleFault` và completion được kiểm tra theo lifecycle cần thiết.
-- [ ] Interceptor giữ state per-request an toàn, không lưu dữ liệu request vào mutable singleton field.
-- [ ] Không dùng smart filter audit như lớp bảo mật duy nhất; authorization/WS-Security vẫn **fail-closed**.
-- [ ] Validation XSD và SOAP Fault được kiểm thử độc lập; request sai schema/security không vào nghiệp vụ.
-- [ ] Logging/audit không làm lộ credentials, private keys, WS-Security headers hoặc dữ liệu nhạy cảm.
-- [ ] Có MockWebServiceClient tests, HTTP integration, client interoperability và test thay đổi contract.
-- [ ] Kết quả audit có correlation ID, chính sách retention và định nghĩa rõ event request/commit/fault.
+- [ ] **Interceptor purpose** is clearly defined: audit, telemetry, header inspection, or other policy.
+- [ ] Included and **excluded** operations/endpoints are listed and tied to WSDL/XSD versions.
+- [ ] `SmartEndpointInterceptor.shouldIntercept(...)` operates on the selected endpoint object and safely handles non-`MethodEndpoint` objects.
+- [ ] Filtering by method annotation/QName/class uses explicit rules without relying on log strings or untrusted client data.
+- [ ] The interceptor is registered through the right `WsConfigurerAdapter` or real SOAP servlet endpoint mapping.
+- [ ] Tests prove `CancelOrder` is intercepted, `GetOrder` is excluded, and no duplicate auditing occurs.
+- [ ] `handleRequest`, `handleResponse`, `handleFault`, and completion are tested per required lifecycle.
+- [ ] The interceptor manages per-request state safely without mutable singleton fields.
+- [ ] Selective audit filtering is not the sole security layer; authorization/WS-Security remain **fail-closed**.
+- [ ] XSD validation and SOAP Faults are tested independently; schema/security-invalid requests never reach business logic.
+- [ ] Logging/auditing never leaks credentials, private keys, WS-Security headers, or sensitive data.
+- [ ] `MockWebServiceClient` tests, HTTP integration, client interoperability, and contract-change tests are in place.
+- [ ] Audit records carry correlation IDs, retention policies, and clear definitions of request/commit/fault events.
 
-**Ghi nhớ:** `SmartEndpointInterceptor` là cơ chế **lọc interceptor theo endpoint đã được định tuyến**, giúp áp dụng các hành vi chọn lọc mà không phải nạp chúng lên mọi SOAP operation. Chọn đúng scope cần biết endpoint method/QName; triển khai đúng còn phải đăng ký bean vào mapping, kiểm thử đủ lifecycle, không làm lỏng validation hay authorization và bảo toàn hợp đồng XSD/WSDL.
+**Takeaway:** `SmartEndpointInterceptor` is the mechanism for **filtering interceptors by the routed endpoint**, enabling selective behavior without applying it to every SOAP operation. Choosing the right scope requires knowing endpoint methods/QNames; implementing it reliably also requires registering the bean on the mapping, testing the full lifecycle, never weakening validation or authorization, and preserving the XSD/WSDL contract.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): SOAP contract-first, endpoint mapping, interceptor và cấu hình annotation-driven.
-- [Spring Web Services — SmartEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/SmartEndpointInterceptor.html): `shouldIntercept(...)` và giao diện interceptor chọn lọc.
-- [Spring Web Services — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/EndpointInterceptor.html): các callback request/response/fault/completion.
-- [Spring Web Services — MethodEndpoint API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/endpoint/MethodEndpoint.html): method handler và metadata Java endpoint.
-- [Spring Web Services — WsConfigurerAdapter API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/config/annotation/WsConfigurerAdapter.html): đăng ký interceptors/resolvers trong Spring-WS Java config.
-- [Spring Web Services — MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/test/server/MockWebServiceClient.html): test endpoint dispatch và SOAP pipeline trong Spring context.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): contract-first SOAP, endpoint mapping, interceptors, and annotation-driven configuration.
+- [Spring Web Services — SmartEndpointInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/SmartEndpointInterceptor.html): `shouldIntercept(...)` and selective interceptor interface.
+- [Spring Web Services — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/EndpointInterceptor.html): request/response/fault/completion callbacks.
+- [Spring Web Services — MethodEndpoint API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/server/endpoint/MethodEndpoint.html): method handler and Java endpoint metadata.
+- [Spring Web Services — WsConfigurerAdapter API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/config/annotation/WsConfigurerAdapter.html): registering interceptors/resolvers in Spring-WS Java config.
+- [Spring Web Services — MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/test/server/MockWebServiceClient.html): testing endpoint dispatch and SOAP pipelines in Spring contexts.
 - [Spring Web Services — PayloadValidatingInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.html): request/response schema validation.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html) và [W3C — XML Schema Part 1](https://www.w3.org/TR/xmlschema-1/): hợp đồng SOAP operation, XML namespace/QName và schema validation.
-- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): nguyên tắc bảo vệ SOAP/web services và ranh giới xác thực/ủy quyền.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html) and [W3C — XML Schema Part 1](https://www.w3.org/TR/xmlschema-1/): SOAP operation contracts, XML namespaces/QNames, and schema validation.
+- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): SOAP/web service protection principles and authentication/authorization boundaries.

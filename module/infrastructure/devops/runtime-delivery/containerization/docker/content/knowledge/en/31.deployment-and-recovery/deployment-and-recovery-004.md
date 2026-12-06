@@ -1,172 +1,172 @@
-# Đợi ứng dụng sẵn sàng trước khi chuyển lưu lượng
+# Waiting for Application Readiness Before Shifting Traffic
 
-Một bản phát hành được triển khai bằng Docker. Container mới đã xuất hiện trong `docker ps` với trạng thái `Up`, nhưng ứng dụng vẫn đang nạp cấu hình, khởi tạo connection pool, kiểm tra database và làm nóng cache. Nếu reverse proxy chuyển request ngay lúc đó, người dùng có thể nhận HTTP 502/503, timeout hoặc kết quả sai. Một lần triển khai khác còn nguy hiểm hơn: container mới trả `200 OK` từ `/live` nhưng endpoint nghiệp vụ chưa thể phục vụ vì migrations hoặc dependency bắt buộc chưa sẵn sàng.
+A new release is deployed with Docker. The new container appears in `docker ps` as `Up`, yet the application is still loading configuration, initializing its connection pool, checking the database, and warming caches. If the reverse proxy forwards requests at that moment, users may see HTTP 502/503, timeouts, or incorrect results. Another rollout can be even riskier: the new container returns `200 OK` from `/live`, while business endpoints cannot serve requests because mandatory migrations or dependencies are not ready yet.
 
-Vấn đề không chỉ là **khởi động được container**, mà là **chứng minh phiên bản mới đủ sẵn sàng nhận lưu lượng, kiểm soát thời điểm chuyển route, theo dõi sau chuyển đổi và có đường quay lui**. Docker `HEALTHCHECK` có thể cung cấp tín hiệu hữu ích, nhưng không phải mọi chế độ triển khai Docker đều có một load balancer tự động loại container chưa sẵn sàng. `docker compose up -d` thành công cũng không đồng nghĩa dịch vụ đã đáp ứng tiêu chí nghiệp vụ.
+The challenge is not merely **starting the container**, but **proving the new version is ready to receive traffic, controlling when routes switch, monitoring post-cutover, and keeping a rollback path**. Docker `HEALTHCHECK` can provide a helpful signal, yet not every Docker deployment mode comes with a load balancer that automatically drains unready containers. A successful `docker compose up -d` also does not mean the service meets business criteria.
 
-Bài thuộc chương **Triển khai và phục hồi** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, vận dụng kiến thức Docker Engine, image/container, mạng, volume, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên và bảo mật chuỗi cung ứng để thiết kế quá trình **đợi ứng dụng sẵn sàng trước khi chuyển lưu lượng**.
+This lesson belongs to the **Deployment and Recovery** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, applying Docker Engine, image/container, networking, volume, Dockerfile, BuildKit, Compose, resource control, and supply-chain security concepts to design the workflow for **waiting until an application is ready before shifting traffic**.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt **process running, startup, liveness, readiness** và các loại health checks.
-2. Hiểu **Docker health state**, `start_period`, `interval`, `timeout`, `retries` và giới hạn của `depends_on: condition: service_healthy`.
-3. Tạo **readiness gate chủ động** trước khi cập nhật reverse proxy, DNS, load balancer hoặc deployment routing.
-4. Áp dụng blue–green, rolling và canary theo đúng điều kiện hạ tầng; không khẳng định zero downtime khi chưa đo.
-5. Xử lý kết nối đang tồn tại, SIGTERM, drain, database migrations và rollback an toàn.
-6. Thực hành lab hai phiên bản ứng dụng với gateway chuyển backend sau khi cả Docker health lẫn HTTP readiness đạt.
-7. Xây dựng runbook, tiêu chí dừng rollout và bằng chứng xác nhận phục hồi.
+1. Distinguish **process running, startup, liveness, readiness**, and types of health checks.
+2. Understand **Docker health states**, `start_period`, `interval`, `timeout`, `retries`, and the limits of `depends_on: condition: service_healthy`.
+3. Build an **active readiness gate** before updating reverse proxies, DNS, load balancers, or deployment routing.
+4. Apply blue–green, rolling, and canary strategies to match real infrastructure constraints; never claim zero downtime without measuring.
+5. Handle in-flight connections, SIGTERM, draining, database migrations, and safe rollbacks.
+6. Practice a two-version lab with a gateway switching backends only after both Docker health and HTTP readiness pass.
+7. Build a runbook, rollout stop criteria, and recovery verification evidence.
 
-## 1. Vì sao `running` không có nghĩa `ready`?
+## 1. Why Does `running` Not Mean `ready`?
 
-Docker quản lý vòng đời của tiến trình container; ứng dụng lại có vòng đời **sẵn sàng phục vụ** riêng.
+Docker manages the container process lifecycle; the application has its own **readiness-to-serve** lifecycle.
 
 ```text
-Image đã build xong
+Image built
    ↓
-Container được tạo (created)
+Container created
    ↓
-PID 1 được khởi chạy (running)
+PID 1 started (running)
    ↓
-Ứng dụng khởi tạo cấu hình, listeners, cache, dependencies
+App initializes config, listeners, caches, dependencies
    ↓
-Ứng dụng sẵn sàng nhận nghiệp vụ (ready)
+App is ready for business requests (ready)
    ↓
-Có thể đưa vào tập upstream của load balancer
+Eligible for load balancer upstream pool
    ↓
-Giám sát liên tục; có thể rút khỏi upstream nếu mất readiness
+Continuous monitoring; can be pulled from upstream if readiness drops
 ```
 
-Container có thể `running` trong khi:
+A container can be `running` while:
 
-- HTTP server đã mở socket nhưng database connection pool chưa có kết nối.
-- JVM đang warm-up, worker threads chưa được tạo đủ.
-- Ứng dụng cần đọc secret runtime hoặc cấu hình volume trước khi phục vụ.
-- Service discovery/DNS chưa nhìn thấy dependency.
-- Một migration bắt buộc chưa chạy hoặc schema không tương thích.
-- Model ML hoặc index tìm kiếm chưa nạp vào bộ nhớ.
-- App chỉ phục vụ `/live` nhưng các route nghiệp vụ trả 503.
+- The HTTP server opened its socket, yet the database connection pool has no connections yet.
+- The JVM is warming up and worker threads are not fully initialized.
+- The app still needs to read runtime secrets or volume config before serving.
+- Service discovery/DNS cannot resolve a dependency yet.
+- A mandatory migration has not finished or the schema is incompatible.
+- An ML model or search index has not loaded into memory.
+- The app serves `/live` while business routes return 503.
 
-**Quy tắc:** sự kiện `container start` là mốc tiến trình, không phải mốc chấp nhận traffic của người dùng.
+**Rule:** `container start` is a process milestone, not the moment to accept user traffic.
 
-## 2. Bốn khái niệm phải tách riêng
+## 2. Four Concepts That Must Stay Separate
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ |
+| Signal | Answers the Question | Example |
 | --- | --- | --- |
-| Process/running | PID chính còn chạy? | `docker inspect .State.Running` |
-| Startup progress | Ứng dụng đã hoàn tất các bước khởi tạo? | Init data, migrations có điều kiện, cache warm-up |
-| Liveness | Tiến trình còn khả năng tiến triển hay đã deadlock không hồi phục? | `GET /live` |
-| Readiness | Instance hiện có khả năng phục vụ traffic theo contract? | `GET /ready` |
-| End-to-end service health | Người dùng đi qua ingress có thực sự hoàn thành giao dịch? | Synthetic transaction từ ngoài load balancer |
+| Process/running | Is the main PID still running? | `docker inspect .State.Running` |
+| Startup progress | Has the app completed initialization steps? | Data init, conditional migrations, cache warm-up |
+| Liveness | Can the process still make progress, or is it irrevocably deadlocked? | `GET /live` |
+| Readiness | Is this instance currently capable of serving traffic per contract? | `GET /ready` |
+| End-to-end service health | Do users traversing ingress actually complete transactions? | Synthetic transaction from outside the load balancer |
 
-Một lần thử:
+A response pair:
 
 ```text
 /live  → 200 OK
 /ready → 503 Service Unavailable
 ```
 
-**không phải mâu thuẫn**. Nó có thể là trạng thái đúng trong thời gian khởi động: app còn sống nhưng chưa đủ điều kiện nhận request.
+**is not a contradiction**. It can be the exact right state during startup: the app is alive, yet not eligible to take requests.
 
-### Docker `HEALTHCHECK` không có ba loại probe độc lập
+### Docker `HEALTHCHECK` Does Not Provide Three Separate Probe Types
 
-Docker Engine cung cấp một health state chính cho container khi cấu hình `HEALTHCHECK`: `starting`, `healthy`, `unhealthy`. Nó không có sẵn ba bộ probe riêng theo semantics của hệ điều phối có startup/liveness/readiness độc lập. Ta **có thể thiết kế HEALTHCHECK theo `/ready`**, nhưng phải hiểu đó vẫn là **một tín hiệu Docker health**, không tự động là thao tác routing của mọi load balancer.
+Docker Engine tracks one primary health state per container when `HEALTHCHECK` is configured: `starting`, `healthy`, `unhealthy`. It does not natively separate startup, liveness, and readiness probes with distinct orchestrator semantics. You **can wire `HEALTHCHECK` to `/ready`**, while remembering it remains **a Docker health signal**, not an automatic routing action in every load balancer.
 
-## 3. Sơ đồ trách nhiệm giữa ứng dụng, Docker và bộ định tuyến
+## 3. Responsibility Diagram Across App, Docker, and Router
 
 ```mermaid
 flowchart TD
-    APP["Application process"] --> LIVE["/live: process có thể tiến triển"]
-    APP --> READY["/ready: có thể phục vụ request"]
+    APP["Application process"] --> LIVE["/live: process can make progress"]
+    APP --> READY["/ready: can serve requests"]
     READY --> HC["Docker HEALTHCHECK"]
     HC --> STATE["starting / healthy / unhealthy"]
     READY --> GATE["Deployment readiness gate"]
-    GATE --> POLICY{"Đạt threshold + dependencies + version?"}
-    POLICY -->|Không| HOLD["Giữ route cũ; chờ/điều tra"]
-    POLICY -->|Có| SWITCH["Thay upstream / traffic weights"]
-    SWITCH --> SYN["Synthetic tests qua ingress thật"]
-    SYN --> MON["Theo dõi và rollback nếu cần"]
+    GATE --> POLICY{"Threshold + dependencies + version met?"}
+    POLICY -->|No| HOLD["Keep old route; wait/investigate"]
+    POLICY -->|Yes| SWITCH["Update upstream / traffic weights"]
+    SWITCH --> SYN["Synthetic tests via real ingress"]
+    SYN --> MON["Monitor and roll back if needed"]
 ```
 
-Các lớp này liên quan nhưng **không thay nhau**:
+These layers relate but **do not replace one another**:
 
-- Ứng dụng phải xác định đúng khả năng phục vụ.
-- Docker có thể đo một health endpoint trong container.
-- Automation quyết định lúc nào đủ điều kiện deploy/cutover.
-- Router/LB quyết định request thật đi đến đâu.
-- Monitoring xác minh kết quả từ phía client.
+- The application must accurately report its ability to serve.
+- Docker can execute a health probe inside the container.
+- Automation decides when criteria for deploy/cutover are satisfied.
+- The router/LB decides where live requests actually go.
+- Monitoring verifies outcomes from the client side.
 
-Nếu không có thành phần thực hiện `SWITCH`, việc Docker báo `healthy` **không tự di chuyển** lưu lượng trên một reverse proxy do bạn cấu hình thủ công.
+Without a component executing `SWITCH`, Docker reporting `healthy` **does not automatically shift** traffic on a manually configured reverse proxy.
 
-## 4. Thiết kế `/live` và `/ready` có ý nghĩa
+## 4. Designing Meaningful `/live` and `/ready` Endpoints
 
-Một contract phổ biến:
+A common contract:
 
 ```text
-GET /live  → 200 khi tiến trình có thể tiến triển
-GET /ready → 200 khi instance có thể phục vụ workload
-GET /ready → 503 khi instance chưa thể phục vụ
+GET /live  → 200 when the process can make progress
+GET /ready → 200 when the instance can serve workload
+GET /ready → 503 when the instance cannot serve yet
 ```
 
-### `/live` nên nhẹ và ổn định
+### `/live` Should Be Lightweight and Stable
 
-Không nên fail liveness chỉ vì một database ngoài hệ thống chập chờn vài giây nếu kill/restart ứng dụng không giải quyết được sự cố. Một liveness check quá phụ thuộc external services có thể tạo **restart storm**.
+Do not fail liveness merely because an external database blips for a few seconds if killing/restarting the app will not fix the outage. A liveness check overly coupled to external services can trigger a **restart storm**.
 
-Một liveness check có thể xác nhận:
+A liveness check can verify:
 
-- HTTP event loop hoặc worker xử lý được một request.
-- Tiến trình không mắc deadlock đã biết.
-- Thành phần nội tại tối thiểu còn hoạt động.
+- The HTTP event loop or worker can handle a request.
+- The process is not stuck in a known deadlock.
+- Minimal internal components remain functional.
 
-### `/ready` phải phản ánh đường phục vụ thực tế
+### `/ready` Must Reflect the Real Serving Path
 
-Readiness có thể cần:
+Readiness may require:
 
-- Các tài nguyên bắt buộc đã khởi tạo.
-- Database connection pool có kết nối hoạt động nếu mọi request đều cần DB.
-- Service đã nạp dữ liệu/model/index cần thiết.
-- API tương thích với schema và dependencies hiện tại.
-- Instance không ở trạng thái drain/shutdown.
-- Các thành phần xử lý traffic tối thiểu đáp ứng ngưỡng.
+- Mandatory internal resources initialized.
+- Active database connection pool if every request needs the DB.
+- Required datasets/models/indexes loaded.
+- API compatibility with the current schema and dependencies.
+- Instance is not in drain/shutdown mode.
+- Minimum request-processing components meeting thresholds.
 
-Không cần gọi **mọi external dependency** trong mỗi lần probe. Việc probe quá nhiều dịch vụ có thể làm cả hệ thống liên tục bị đánh dấu unready khi dependency phụ không cần cho request hiện tại.
+Avoid calling **every external dependency** on every single probe. Probing too many downstream services can mark the whole system unready whenever an optional dependency unrelated to core requests degrades.
 
-### Status code và timeout
+### Status Codes and Timeouts
 
-- Thông thường `200` (hoặc `2xx` theo policy) nghĩa là ready.
-- `503` là cách thường dùng để báo chưa sẵn sàng.
-- Bounded timeout tránh để một probe treo vô thời hạn.
-- Trả lỗi có chủ ý, không phát tán credentials, SQL errors hoặc stack traces.
+- Typically `200` (or `2xx` per policy) indicates ready.
+- `503` is standard for not ready.
+- Bounded timeouts prevent probes from hanging indefinitely.
+- Return intentional errors without leaking credentials, SQL errors, or stack traces.
 
-**Contract phải được test**: endpoint trả `200` khi ứng dụng sẵn sàng thật, và trả lỗi khi một dependency tối quan trọng bị ngắt.
+**The contract must be tested**: the endpoint returns `200` when the app is genuinely ready and fails when a critical dependency is severed.
 
-## 5. Readiness là trạng thái có thể thay đổi trong suốt vòng đời
+## 5. Readiness Is Dynamic Throughout the Lifecycle
 
-Một instance đã sẵn sàng lúc 10:00 có thể **mất readiness** lúc 10:05 vì:
+An instance ready at 10:00 can **lose readiness** at 10:05 due to:
 
-- Connection pool đến database bị cắt.
-- Worker queue nội bộ đạt ngưỡng quá tải.
-- Application chuyển sang drain để dừng.
-- Secret runtime/certificate cần reload nhưng chưa thành công.
-- Hệ thống storage/volume cần thiết mất khả năng ghi.
-- Phiên bản backend vừa phát hiện schema incompatibility.
+- Severed database connection pool.
+- Internal worker queue hitting overload thresholds.
+- Application entering drain mode before shutdown.
+- Runtime secret/certificate reload failing.
+- Required storage/volume losing write access.
+- Backend detecting schema incompatibility.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Starting
-    Starting --> Ready: startup + dependencies thành công
-    Starting --> Failed: startup thất bại
-    Ready --> NotReady: dependency lỗi / quá tải / drain
-    NotReady --> Ready: phục hồi
-    Ready --> Draining: chuẩn bị dừng
-    NotReady --> Draining: chuẩn bị dừng
-    Draining --> Stopped: hoàn tất hoặc hết grace
+    Starting --> Ready: startup + dependencies succeed
+    Starting --> Failed: startup fails
+    Ready --> NotReady: dependency error / overload / drain
+    NotReady --> Ready: recovered
+    Ready --> Draining: preparing to stop
+    NotReady --> Draining: preparing to stop
+    Draining --> Stopped: finished or grace expired
 ```
 
-Một readiness gate chỉ chạy **một lần** trước cutover không giải quyết khả năng backend mất sẵn sàng sau đó. Production còn cần LB health checks, service monitoring và rollback/traffic withdrawal policy được thực thi liên tục.
+A **one-shot** readiness gate before cutover does not handle a backend losing readiness later. Production still needs continuous LB health checks, service monitoring, and active traffic-withdrawal/rollback policies.
 
-## 6. Docker `HEALTHCHECK` cung cấp tín hiệu nào?
+## 6. What Signal Does Docker `HEALTHCHECK` Provide?
 
-Trong Dockerfile có thể khai báo:
+In a Dockerfile you can declare:
 
 ```dockerfile
 HEALTHCHECK \
@@ -177,53 +177,53 @@ HEALTHCHECK \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=1).close()"
 ```
 
-Đoạn này giả định image có Python và endpoint HTTP hoạt động ở port 8080. Với distroless/scratch image, có thể không có shell hoặc Python; cần một binary health probe hoặc một cơ chế phù hợp, **không thêm tooling tùy tiện làm tăng attack surface của image production**.
+This assumes the image has Python and an HTTP endpoint listening on port 8080. Distroless/scratch images may lack a shell or Python, requiring a small binary health probe or suitable mechanism—**never install arbitrary tooling that widens the production image's attack surface**.
 
-Khi cấu hình, Docker theo dõi health state:
+When configured, Docker tracks health state transitions:
 
 ```text
 starting → healthy → unhealthy → healthy
 ```
 
-Tín hiệu từ healthcheck thường:
+Standard healthcheck exit codes:
 
-- `0`: probe thành công.
-- `1`: probe thất bại.
-- `2`: reserved theo Docker healthcheck conventions; không dùng như status riêng để tự xây trạng thái mới.
+- `0`: probe succeeded.
+- `1`: probe failed.
+- `2`: reserved by Docker healthcheck conventions; do not assign custom meanings to it.
 
-Nếu healthcheck thất bại đủ nhiều lần liên tiếp, state có thể chuyển sang `unhealthy`. **Docker Engine không mặc định kill/restart container chỉ vì nó `unhealthy`**, và cũng không mặc định cấu hình LB rút container đó khỏi upstream.
+After enough consecutive failures, the state transitions to `unhealthy`. **Docker Engine does not kill or restart a container by default merely because it is `unhealthy`**, nor does it automatically reconfigure external LBs to drop that container.
 
-## 7. Hiểu chính xác timing của healthcheck
+## 7. Understanding Healthcheck Timing Accurately
 
-| Thuộc tính | Ý nghĩa | Sai lầm thường gặp |
+| Attribute | Meaning | Common Mistake |
 | --- | --- | --- |
-| `interval` | Khoảng giữa những lần kiểm tra theo lịch Docker | Giả định probe chạy chính xác từng giây |
-| `timeout` | Giới hạn thời gian một lần probe | Để HTTP client treo lâu hơn probe timeout |
-| `retries` | Số lần thất bại liên tiếp trước khi unhealthy | Coi là tổng số lần thử khởi động |
-| `start_period` | Thời gian grace trong giai đoạn khởi động | Coi là thời gian Docker không chạy probe |
-| `start_interval` | Tần suất probe trong startup trên Engine hỗ trợ | Giả định có trên mọi Docker Engine/Compose version |
+| `interval` | Delay between Docker-scheduled probes | Assuming probes run on exact wall-clock seconds |
+| `timeout` | Time limit for a single probe execution | Letting the HTTP client hang longer than probe timeout |
+| `retries` | Consecutive failures before turning unhealthy | Treating it as total startup attempts |
+| `start_period` | Grace window during container startup | Thinking Docker skips probing during this period |
+| `start_interval` | Probe cadence during startup on supported Engines | Assuming every Docker Engine/Compose version supports it |
 
-`start_period` **không trì hoãn tất cả các lần probe**. Trong giai đoạn ấy, failures được xử lý theo quy tắc grace; nếu healthcheck **thành công sớm**, Docker có thể xem startup đã thành công và những thất bại tiếp theo sẽ được tính theo quy tắc bình thường.
+`start_period` **does not pause probing**. During that window, failures are forgiven under grace rules; if a probe **succeeds early**, Docker marks startup complete and subsequent failures count normally.
 
-### Ví dụ timing
+### Timing Example
 
 ```text
-T+0s   Container start; health = starting
-T+3s   /ready trả 503
-T+6s   /ready trả 503
-T+9s   Cache warm-up hoàn tất; /ready trả 200
-T+9s   Docker chuyển health sang healthy
-T+11s  /ready trả 503 (dependency lỗi)
-T+...  Nếu failures đủ liên tiếp, chuyển unhealthy
+T+0s   Container starts; health = starting
+T+3s   /ready returns 503
+T+6s   /ready returns 503
+T+9s   Cache warm-up completes; /ready returns 200
+T+9s   Docker transitions health to healthy
+T+11s  /ready returns 503 (dependency failure)
+T+...  After enough consecutive failures, transitions to unhealthy
 ```
 
-Điểm cần nhớ: nếu startup có nhiều pha và một probe đạt sớm nhưng chưa phản ánh mọi dependency, việc thiết kế `/ready` **quá dễ dãi** có thể dẫn đến healthy sớm.
+Key takeaway: if startup has multiple phases and an early probe succeeds before all dependencies are ready, an **overly permissive** `/ready` can cause premature `healthy` status.
 
-**Không dùng các thông số `start_period`/`retries` để che ứng dụng thực sự chưa đúng readiness contract.**
+**Never tune `start_period`/`retries` to mask an application that violates its readiness contract.**
 
-## 8. `docker inspect` và `docker events` giúp kiểm chứng
+## 8. Verifying with `docker inspect` and `docker events`
 
-Lệnh read-only:
+Read-only commands:
 
 ```bash
 docker ps
@@ -238,31 +238,31 @@ docker inspect CONTAINER_NAME --format \
   '{{json .State.Health.Log}}'
 ```
 
-Theo dõi events:
+Watch events:
 
 ```bash
 docker events \
   --filter container=CONTAINER_NAME
 ```
 
-Không nên in `docker inspect` không lọc của production vào một CI log công khai: `.Config.Env`, mounts và labels có thể chứa thông tin nội bộ hoặc secret.
+Do not dump unfiltered production `docker inspect` output into public CI logs: `.Config.Env`, mounts, and labels can expose internal metadata or secrets.
 
-### Chỉ trạng thái `healthy` đã đủ cho cutover chưa?
+### Is `healthy` Alone Enough for Cutover?
 
-Chưa. Phải đánh giá thêm:
+No. Verify additionally:
 
-- Có đang inspect **đúng container/version** không?
-- Healthcheck có dùng `/ready` hay chỉ `test -f /tmp/started`?
-- Request từ ingress có tới được backend không?
-- HTTP gateway path và TLS/auth có hoạt động không?
-- Data migration và dependency contracts có tương thích không?
-- Error rate/latency dưới tải thực có trong ngưỡng cho phép không?
+- Are you inspecting the **exact right container/version**?
+- Does the healthcheck hit `/ready`, or just `test -f /tmp/started`?
+- Can ingress actually reach the backend?
+- Do the HTTP gateway path and TLS/auth work?
+- Are data migrations and dependency contracts compatible?
+- Are error rates and latency under real load within thresholds?
 
-Một container `healthy` có thể vẫn khiến reverse proxy trả 502 nếu proxy cấu hình sai host/port hoặc mạng bị chặn.
+A `healthy` container can still cause a reverse proxy to return 502 if the proxy targets the wrong host/port or networking is blocked.
 
-## 9. Compose `depends_on: service_healthy` giúp đến đâu?
+## 9. How Far Does Compose `depends_on: service_healthy` Go?
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -281,124 +281,124 @@ services:
         condition: service_healthy
 ```
 
-Đây là **mẫu minh họa**, chưa có secrets/volumes/postgres config hoàn chỉnh để chạy production.
+This is an **illustrative snippet**, lacking production secrets, volumes, and full Postgres config.
 
-Ở Docker Compose hỗ trợ long-form `depends_on`, `condition: service_healthy` có thể yêu cầu Compose đợi dependency đạt Docker health trước khi tạo/khởi động service phụ thuộc theo semantics của phiên bản.
+In Docker Compose versions supporting long-form `depends_on`, `condition: service_healthy` tells Compose to wait until the dependency reports healthy before creating/starting the dependent service per tool semantics.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-1. Nó chủ yếu giải quyết **thứ tự khởi động dependency**.
-2. Nó không tự khiến ứng dụng tiếp tục chịu được DB bị mất sau startup.
-3. Nó không tự thực hiện traffic switch của một LB bên ngoài.
-4. Nó không bảo đảm service `api` sẵn sàng sau khi `database` healthy.
-5. Nó không thay healthcheck/readiness riêng của `api`.
-6. Nó không phải một orchestrator đa host tự động rolling upgrade.
-7. Trường `depends_on` không có semantics giống nhau trên mọi công cụ dùng Compose file, ví dụ Swarm `docker stack deploy`.
+1. It mainly solves **startup dependency ordering**.
+2. It does not make the app resilient if the DB fails after startup.
+3. It does not perform traffic switching on an external LB.
+4. It does not guarantee `api` is ready once `database` is healthy.
+5. It does not replace `api`'s own healthcheck/readiness.
+6. It is not a multi-host rolling-upgrade orchestrator.
+7. `depends_on` semantics differ across tools consuming Compose files, such as Swarm's `docker stack deploy`.
 
-Đừng lạm dụng `sleep 30` hoặc `depends_on` như bằng chứng readiness nghiệp vụ.
+Never abuse `sleep 30` or `depends_on` as proof of business readiness.
 
-## 10. Vì sao `docker compose up -d` chưa phải “deployment complete”?
+## 10. Why Is `docker compose up -d` Not "Deployment Complete"?
 
-`docker compose up -d` trả kết quả khi Compose đã xử lý những thao tác tạo/khởi động theo mục tiêu của lệnh. Nó **không tự chứng minh**:
+`docker compose up -d` returns once Compose finishes creating/starting containers as requested. It **does not prove**:
 
-- Ứng dụng đã có HTTP listener đáp ứng request.
-- Migrations/database compatibility đạt.
-- External LB đã đưa service vào upstream.
-- WebSocket/gRPC/backend traffic hoạt động.
-- User transaction qua ingress hoàn tất.
-- Monitoring đã quan sát đủ thời gian để phát hiện hồi quy.
+- The app's HTTP listener is serving requests.
+- Migrations/database compatibility succeeded.
+- External LBs added the service to upstream pools.
+- WebSocket/gRPC/backend traffic works.
+- User transactions across ingress succeed.
+- Monitoring has observed long enough to catch regressions.
 
-Với phiên bản Docker Compose hỗ trợ, có `docker compose up --wait` và timeout để chờ services đạt trạng thái running/healthy theo semantics công cụ. Đây là một **tín hiệu khởi động** hữu ích, nhưng vẫn không thay **end-to-end readiness gate và traffic cutover logic**.
+Supported Docker Compose versions offer `docker compose up --wait` and a timeout to wait until services reach running/healthy per tool semantics. That is a useful **startup signal**, yet still does not replace an **end-to-end readiness gate and traffic cutover logic**.
 
-### Cẩn thận với tên lệnh
+### Watch Out for Command Names
 
-`docker wait` chờ container **dừng**, không chờ container **healthy**. Tương tự, lệnh `docker compose wait` trên các bản hỗ trợ có semantics chờ container dừng, không phải một gate readiness tương đương `up --wait`.
+`docker wait` waits for a container to **stop**, not to become **healthy**. Likewise, `docker compose wait` in supported versions waits for containers to exit, not a readiness gate equivalent to `up --wait`.
 
-**Không dùng `docker wait CONTAINER` làm cách đợi ứng dụng sẵn sàng**: lệnh có thể block đến lúc ứng dụng kết thúc.
+**Never use `docker wait CONTAINER` to wait for application readiness**: it will block until the application terminates.
 
-## 11. Ba điểm cần được kiểm soát trước khi chuyển route
+## 11. Three Layers to Verify Before Shifting Routes
 
-Một flow triển khai có thể yêu cầu đủ ba tầng:
+A deployment flow can require passing all three layers:
 
-| Tầng | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| Container | Trạng thái running, image ID/digest đúng, không restart loop |
-| Instance | `/ready` trả HTTP 200 ổn định, `/version` xác nhận đúng bản |
-| Đường mạng | Request từ vị trí ingress tới candidate hoạt động, port/TLS/DNS đúng |
+| Container | Running state, exact image ID/digest, no restart loops |
+| Instance | `/ready` consistently returns HTTP 200; `/version` confirms right build |
+| Network path | Requests from the ingress vantage point reach candidate with valid port/TLS/DNS |
 
-Sau khi đủ, automation mới được phép thực hiện:
+Only once all three pass should automation execute:
 
 ```text
 Set LB upstream candidate
-hoặc
+or
 Switch reverse proxy routing
-hoặc
+or
 Change traffic weights
-hoặc
+or
 Promote deployment slot
 ```
 
-**Cổng đã publish không có nghĩa người dùng đã được chuyển**, nếu một reverse proxy vẫn route tới backend cũ. Ngược lại, thay proxy upstream khi candidate chưa ready có thể gây lỗi ngay cả khi ứng dụng sẽ sẵn sàng vài giây sau đó.
+**A published port does not mean users are routed there** if a reverse proxy still points to the old backend. Conversely, switching proxy upstreams before the candidate is ready causes errors even if the app would have been ready seconds later.
 
-## 12. Blue–green deployment: tách “chuẩn bị” khỏi “chuyển traffic”
+## 12. Blue–Green Deployment: Separating "Preparation" from "Traffic Shift"
 
-Blue–green dùng hai môi trường có thể chạy đồng thời:
+Blue–green runs two environments concurrently:
 
 ```mermaid
 flowchart LR
     USER["Client"] --> GATEWAY["Gateway / Load balancer"]
-    GATEWAY -->|"Trước cutover"| BLUE["Blue - đang phục vụ"]
-    GATEWAY -. "Sau readiness gate" .-> GREEN["Green - phiên bản mới"]
-    GREEN --> DEP["Dependencies/database tương thích"]
+    GATEWAY -->|"Before cutover"| BLUE["Blue - currently serving"]
+    GATEWAY -. "After readiness gate" .-> GREEN["Green - new version"]
+    GREEN --> DEP["Compatible dependencies/database"]
     BLUE --> DEP
     CHECK["Readiness gate + tests"] --> GREEN
-    CHECK --> DECISION{"Đạt policy?"}
-    DECISION -->|"Có"| GATEWAY
-    DECISION -->|"Không"| KEEP["Giữ blue đang phục vụ"]
+    CHECK --> DECISION{"Policy met?"}
+    DECISION -->|"Yes"| GATEWAY
+    DECISION -->|"No"| KEEP["Keep blue serving"]
 ```
 
-Trình tự:
+Sequence:
 
-1. **Blue** tiếp tục phục vụ request.
-2. Deploy **green** nhưng **chưa chuyển** external traffic sang nó.
-3. Green khởi động, hoàn tất startup, được Docker healthcheck kiểm tra.
-4. Deployment gate gọi `/ready` và endpoint nghiệp vụ từ tuyến có quyền tiếp cận candidate.
-5. Chạy smoke test, compatibility check, xác nhận đúng image/version.
-6. Thực hiện chuyển route/weight có kiểm soát.
-7. Theo dõi user-facing success/error/latency.
-8. Giữ blue đủ lâu để có thể rollback khi cần.
-9. Chỉ xóa blue sau thời gian quan sát và xác minh rollback/data policy.
+1. **Blue** continues serving live requests.
+2. Deploy **green** without **routing external traffic** to it yet.
+3. Green starts, completes initialization, and passes Docker healthchecks.
+4. The deployment gate calls `/ready` and business endpoints from a path authorized to reach the candidate.
+5. Run smoke tests, compatibility checks, and verify image/version.
+6. Perform controlled route/weight switching.
+7. Monitor user-facing success, error rate, and latency.
+8. Keep blue running long enough to allow rollback if needed.
+9. Remove blue only after the observation window and data/rollback verification.
 
-**Blue–green không tự là zero downtime**. Khả năng không gián đoạn phụ thuộc router, số replicas, tình trạng kết nối đang sống, data model và thực tế traffic.
+**Blue–green is not automatically zero downtime.** Avoiding disruption depends on the router, replica counts, in-flight connections, data model, and live traffic behavior.
 
-## 13. Rolling deployment: readiness phải tham gia vào từng bước
+## 13. Rolling Deployment: Readiness Must Participate in Every Step
 
-Với nhiều replicas, rolling update thay một nhóm instance mỗi lần:
+With multiple replicas, rolling updates replace a batch of instances at a time:
 
 ```text
-T0: A-old, B-old, C-old  (3 replicas đang phục vụ)
-T1: A-new khởi động, chưa ready
-T2: A-new ready; traffic được chuyển theo policy
-T3: A-old drain, dừng
-T4: B-new tiếp tục ...
+T0: A-old, B-old, C-old  (3 replicas serving)
+T1: A-new starts, not ready yet
+T2: A-new ready; traffic shifted per policy
+T3: A-old drains and stops
+T4: B-new proceeds ...
 ```
 
-Cần đặt **max unavailable**, **surge/overlap capacity**, **batch size** và **health gate** theo công cụ điều phối thực sự dùng. Docker Compose standalone không có cùng API/semantics rolling như một orchestrator chuyên dụng; có thể cần gateway/LB ngoài hoặc blue–green ở cấp Compose project.
+Configure **max unavailable**, **surge/overlap capacity**, **batch size**, and **health gates** per the orchestrator actually used. Standalone Docker Compose lacks a dedicated orchestrator's rolling update API/semantics; it may require an external gateway/LB or Compose-project-level blue–green.
 
-### Những lỗi phổ biến
+### Common Mistakes
 
-- Dừng old trước khi new ready, làm giảm capacity.
-- Router đánh dấu backend ready chỉ vì TCP port đã mở.
-- Healthcheck chưa phản ánh dependency bắt buộc.
-- Thay nhiều replicas cùng lúc, làm DB connection pool tăng đột biến.
-- Không chờ in-flight requests kết thúc.
-- Rollback ứng dụng nhưng DB schema đã bị thay không tương thích.
+- Stopping old before new is ready, reducing capacity.
+- Router marking a backend ready solely because its TCP port opened.
+- Healthchecks omitting critical dependencies.
+- Replacing too many replicas at once, spiking DB connection pools.
+- Failing to wait for in-flight requests to finish.
+- Rolling back the app after an incompatible DB schema change.
 
-**Điều kiện bắt buộc:** phải có chỗ trống tài nguyên để old và new **cùng tồn tại** trong giai đoạn overlap. Nếu host không đủ CPU/RAM/ports, cần chọn chiến lược khác hoặc chấp nhận maintenance window.
+**Mandatory condition:** enough spare capacity must exist for old and new to **coexist** during overlap. If the host lacks CPU/RAM/ports, pick another strategy or schedule a maintenance window.
 
-## 14. Canary deployment: chuyển một phần traffic, không phải chỉ khởi động một container
+## 14. Canary Deployment: Shifting a Traffic Slice, Not Just Starting a Container
 
-Canary đưa **một tỷ lệ traffic** vào phiên bản mới, ví dụ 5% ban đầu, rồi tăng theo policy nếu metrics đạt.
+Canary routes a **percentage of traffic** to the new version—say 5% initially—ramping up under policy as metrics hold.
 
 ```text
 Clients
@@ -408,192 +408,192 @@ Traffic router/LB
   └── Small share → canary release
 ```
 
-Canary có ý nghĩa khi:
+Canary makes sense when:
 
-- Traffic router hỗ trợ weights hoặc routing theo cohort.
-- Metrics được tách theo version để so canary/stable.
-- Đã có readiness gate cho canary trước khi nhận request.
-- Có mức traffic đủ để đánh giá nhưng giới hạn blast radius.
-- Có threshold và rollback trigger được phê duyệt.
+- The traffic router supports weights or cohort routing.
+- Metrics are split by version to compare canary vs. stable.
+- A readiness gate cleared the canary before it took traffic.
+- Traffic volume is high enough to evaluate while bounding blast radius.
+- Approved thresholds and rollback triggers exist.
 
-**Docker `HEALTHCHECK` không tự tạo traffic percentage canary.** Công cụ router/ingress phải thật sự hỗ trợ và được cấu hình.
+**Docker `HEALTHCHECK` does not create percentage-based canary routing.** Your router/ingress must actually support and be configured for it.
 
-### Những chỉ số cần theo dõi
+### Metrics to Monitor
 
 - HTTP success rate, 5xx, timeouts.
-- p95/p99 latency, queue time.
+- p95/p99 latency, queue wait times.
 - CPU/memory/OOM/restarts.
 - DB errors/connection pool exhaustion.
-- Job retry/duplicate processing.
+- Job retries/duplicate processing.
 - Business transaction correctness.
 - Auth/token/session migration failures.
-- Telemetry của gateway/LB chứ không chỉ của container.
+- Gateway/LB telemetry, not just container telemetry.
 
-## 15. Readiness gate: test một lần hay đợi ổn định?
+## 15. Readiness Gate: Single Check or Stability Window?
 
-Một ứng dụng có thể trả `/ready=200` tại một thời điểm rồi 503 ngay sau đó. Có hai tầng bảo vệ khác nhau:
+An app can return `/ready=200` once and `503` moments later. Two complementary protections exist:
 
-1. **Startup gate:** kiểm tra candidate đạt readiness trước cutover.
-2. **Continuous health policy:** LB/automation rút hoặc giảm traffic nếu candidate không còn phục vụ tốt.
+1. **Startup gate:** verifies candidate readiness before cutover.
+2. **Continuous health policy:** LB/automation withdraws or reduces traffic if the candidate degrades later.
 
-Với release quan trọng, có thể yêu cầu `N` lần thành công liên tiếp hoặc khoảng thời gian ổn định, ví dụ:
+For critical releases, require `N` consecutive successes or a stability window, for example:
 
 ```text
-Ready 200 → đợi 3 giây → Ready 200 → đợi 3 giây → Ready 200
-→ Có thể tiến tới smoke test và cutover
+Ready 200 → wait 3s → Ready 200 → wait 3s → Ready 200
+→ Proceed to smoke tests and cutover
 ```
 
-Các con số là ví dụ, không phải chuẩn áp dụng mọi ứng dụng. Quá nhiều lần probe có thể làm tăng tải cho DB hoặc làm chậm rollout vô ích. Policy nên dựa trên SLO, startup distribution và mức rủi ro.
+These numbers are examples, not universal standards. Too many probes can load the DB or needlessly delay rollouts. Base policy on SLOs, startup time distributions, and risk.
 
-### Phải có timeout tổng
+### Always Enforce an Overall Timeout
 
-Không chờ mãi:
+Never wait forever:
 
 ```text
-Candidate không ready sau deadline
-  → DỪNG chuyển route
-  → Giữ phiên bản cũ
-  → Thu logs/metrics
-  → Điều tra hoặc rollback phần candidate
+Candidate not ready by deadline
+  → HALT route switch
+  → Keep previous version
+  → Collect logs/metrics
+  → Investigate or roll back candidate resources
 ```
 
-Một pipeline không có deadline có thể treo vô thời hạn và giữ tài nguyên overlap gây áp lực host.
+A pipeline without a deadline can hang indefinitely while holding overlap resources under pressure.
 
-## 16. “Ready” không đồng nghĩa “đúng phiên bản”
+## 16. "Ready" Does Not Mean "Right Version"
 
-Một HTTP 200 có thể đến từ:
+An HTTP 200 can come from:
 
-- Backend cũ do DNS/proxy cache.
-- Port bị một service khác chiếm.
-- Container mới nhưng image tag vẫn trỏ digest cũ.
-- Một replica mới trong khi gateway vẫn gọi replica cũ.
-- Endpoint `/ready` của proxy thay vì backend thật.
+- The old backend due to DNS/proxy caching.
+- Another service occupying the port.
+- A new container whose image tag still resolved to the old digest.
+- A new replica while the gateway still targets an old replica.
+- A proxy's `/ready` endpoint rather than the real backend.
 
-Do đó readiness gate nên xác minh **identity/version**:
+Therefore, readiness gates should also verify **identity/version**:
 
 ```text
-Image digest được phê duyệt
+Approved image digest
 Git commit/release ID
 Instance version/build ID
 Target host/port/network
-Gateway upstream cấu hình đích
+Actual gateway upstream target
 ```
 
-Có thể dùng `GET /version` trả một release ID **không nhạy cảm**, hoặc so label/metadata đã được kiểm soát.
+Use `GET /version` returning a **non-sensitive** release ID, or compare controlled labels/metadata.
 
-**Không tiết lộ private Git URLs, signing secrets, credentials hoặc full environment** chỉ để dựng một endpoint `/version` phục vụ health gates.
+**Never expose private Git URLs, signing secrets, credentials, or full environment variables** just to build a `/version` endpoint for health gates.
 
-## 17. Dependency readiness: chọn cái gì là bắt buộc?
+## 17. Dependency Readiness: Deciding What Is Mandatory
 
-Một cách phân loại:
+A classification model:
 
-| Dependency | Vai trò | Ảnh hưởng `/ready` |
+| Dependency | Role | Impact on `/ready` |
 | --- | --- | --- |
-| Database primary bắt buộc cho mọi request | Critical | Có thể fail readiness nếu không thể sử dụng |
-| Cache có fallback sang DB | Optional cho correctness, critical cho performance tùy tải | Quyết định theo SLO/load |
-| Metrics collector bị tạm mất | Không trực tiếp phục vụ request | Thường không nên làm app unready chỉ vì metrics |
-| Message queue cho worker chỉ làm queue jobs | Critical với worker | Worker readiness cần kiểm tra consumer/connection |
-| Search index bắt buộc cho search API | Critical với endpoint search | Readiness theo capability/service |
-| External analytics/tracking | Không critical | Không nên kéo toàn service khỏi traffic khi analytics lỗi |
+| Primary DB required for every request | Critical | Fail readiness if unusable |
+| Cache with DB fallback | Optional for correctness, critical for performance under load | Decide per SLO/load |
+| Metrics collector temporarily unreachable | Not directly on the request path | Usually should not mark app unready |
+| Message queue for a queue-only worker | Critical for worker | Worker readiness must check consumer/connection |
+| Search index mandatory for search API | Critical for search endpoints | Per-capability/service readiness |
+| External analytics/tracking | Non-critical | Should not pull the whole service out of traffic when analytics fails |
 
-**Không chạy migrations hoặc ghi dữ liệu trong từng readiness probe.** Probes nên nhẹ, giới hạn timeout và có thể chạy nhiều lần an toàn.
+**Never run migrations or write business data inside readiness probes.** Probes should be lightweight, bounded by timeout, and safe to repeat frequently.
 
-### Tránh readiness cascading failure
+### Avoiding Readiness Cascading Failures
 
-Nếu tất cả replicas đều gọi database bằng một truy vấn nặng mỗi giây, chính hệ thống healthchecks có thể tạo thêm tải khi DB đã suy yếu. Nên dùng cached dependency state/connection status, rate limiting và thiết kế failure policy phù hợp.
+If every replica runs a heavy DB query every second, healthchecks themselves can overload an already struggling DB. Use cached dependency/connection state, rate limiting, and well-designed failure policies.
 
-## 18. Cutover và kết nối đang tồn tại
+## 18. Cutover and In-Flight Connections
 
-Khi gateway đổi backend, không có nghĩa mọi kết nối cũ biến mất ngay.
+Switching a gateway backend does not make existing connections disappear instantaneously.
 
-Các loại giao tiếp cần cân nhắc:
+Traffic types to account for:
 
 - HTTP keep-alive.
-- WebSocket.
+- WebSockets.
 - gRPC streaming.
 - Long-polling.
 - Server-Sent Events.
-- Database transaction qua API.
-- File upload dài.
-- Background job/in-flight queue message.
+- In-flight DB transactions via API.
+- Long file uploads.
+- Background jobs / in-flight queue messages.
 
-Một route switch thường áp dụng cho **request hoặc connection mới** tùy gateway. Kết nối đang tồn tại có thể vẫn tới blue. Nếu xóa blue ngay, người dùng có thể bị reset giữa giao dịch.
+Depending on the gateway, a route switch typically affects **new requests or new connections**. Existing connections can still target blue; deleting blue immediately resets in-flight user transactions.
 
-### Graceful drain
+### Graceful Drain
 
-Trình tự tốt cho một instance rút khỏi traffic:
+Clean withdrawal sequence for an instance:
 
-1. Đánh dấu **not ready** hoặc drain trong routing plane.
-2. Chờ LB ngừng chọn instance cho request mới.
-3. Cho các requests/jobs đang xử lý hoàn tất trong grace budget.
-4. Gửi tín hiệu dừng có kiểm soát, thường `SIGTERM`.
-5. Ứng dụng ngừng accept và hoàn tất in-flight work khi khả thi.
-6. Chỉ dùng `SIGKILL` sau timeout hợp lý theo runtime policy.
-7. Kiểm tra dữ liệu/queue acknowledgments và restart/cleanup.
+1. Mark **not ready** or draining in the routing plane.
+2. Wait for the LB to stop sending new requests to the instance.
+3. Let in-flight requests/jobs finish within a grace budget.
+4. Send a controlled stop signal, typically `SIGTERM`.
+5. App stops accepting new work and completes in-flight work where feasible.
+6. Resort to `SIGKILL` only after an appropriate timeout per runtime policy.
+7. Verify data/queue acknowledgments and clean up.
 
-`docker stop` thường gửi stop signal rồi chờ một khoảng timeout trước khi kết thúc cưỡng bức, với defaults và flags phụ thuộc OS/Engine. Compose có `stop_grace_period` để cấu hình chờ trước khi force kill. **Cấu hình timeout không tự làm ứng dụng xử lý SIGTERM đúng**; PID 1 và code phải hỗ trợ.
+`docker stop` sends the stop signal and waits a timeout before force-killing, with defaults and flags depending on OS/Engine. Compose offers `stop_grace_period` to set the wait before force kill. **Configuring a timeout does not make the app handle `SIGTERM` properly**; PID 1 and application code must support it.
 
-## 19. Dockerfile và PID 1 ảnh hưởng shutdown
+## 19. Dockerfile and PID 1 Impact on Shutdown
 
-Đối với ứng dụng thực:
+For real applications:
 
 ```dockerfile
 CMD ["node", "server.js"]
 ```
 
-Exec form giúp chương trình ứng dụng là process chính, dễ nhận tín hiệu hơn so với một shell wrapper phức tạp không forward signals.
+Exec form runs the application as the main process, receiving signals directly without an intermediate shell wrapper failing to forward them.
 
-Trong shell form:
+In shell form:
 
 ```dockerfile
 CMD node server.js
 ```
 
-có thể có shell process làm PID 1 theo semantics của image/Engine. Nếu shell không chuyển signals, graceful shutdown có thể không diễn ra như mong muốn.
+a shell process can become PID 1 depending on image/Engine semantics. If the shell does not forward signals, graceful shutdown may not occur.
 
-Ứng dụng cần:
+Applications should:
 
-- Xử lý SIGTERM.
-- Thay readiness sang false trước khi dừng hoặc trước khi drain bắt đầu.
-- Đặt timeout cho in-flight requests.
-- Dừng nhận new jobs và xử lý ACK/retry đúng cách.
-- Flush logs/state có giới hạn và bảo đảm transactional semantics.
+- Handle `SIGTERM`.
+- Flip readiness to false before closing or before draining starts.
+- Bound in-flight requests with timeouts.
+- Stop pulling new jobs and handle ACKs/retries properly.
+- Flush logs/state within limits and preserve transactional semantics.
 
-**Không dùng `STOPSIGNAL SIGKILL` để “dừng nhanh” một API stateful**; nó không cho ứng dụng cleanup.
+**Never use `STOPSIGNAL SIGKILL` to "stop faster" on a stateful API**; it skips application cleanup.
 
-## 20. Database migrations và rollback: ranh giới khó nhất
+## 20. Database Migrations and Rollback: The Hardest Boundary
 
-Hai phiên bản có thể chạy cùng lúc:
+Two versions may run side by side:
 
 ```text
-Blue API v1 ─┐
-             ├── Database schema hiện tại
+Blue API v1  ─┐
+              ├── Current database schema
 Green API v2 ┘
 ```
 
-Nếu green tự chạy destructive migration loại bỏ một cột mà blue còn cần **trước cutover**, rollback về blue sẽ thất bại. Khi đó readiness của green có thể `200` nhưng chiến lược phục hồi đã bị phá vỡ.
+If green runs a destructive migration dropping a column blue still needs **before cutover**, rolling back to blue will fail. Green's `/ready` might return `200`, yet the recovery path is broken.
 
-### Expand–migrate–contract
+### Expand–Migrate–Contract
 
-Một quy trình thường có:
+Common workflow:
 
-1. **Expand:** thêm schema/field mới theo cách phiên bản cũ vẫn đọc/ghi được.
-2. Deploy code hỗ trợ cả cấu trúc cũ/mới.
-3. Backfill/migrate data có kiểm soát, đo độ hoàn tất.
-4. Deploy green; test tương thích với schema thực.
-5. Chuyển traffic khi cả runtime lẫn schema gate đạt.
-6. Giữ rollback window, theo dõi.
-7. **Contract:** chỉ xóa schema cũ sau khi chắc chắn không còn client/rollback path cần nó.
+1. **Expand:** add new schema/fields in a way the old version can still read and write.
+2. Deploy code supporting both old and new structures.
+3. Backfill/migrate data under control and measure completion.
+4. Deploy green; test compatibility against the real schema.
+5. Shift traffic only when both runtime and schema gates pass.
+6. Observe through the rollback window.
+7. **Contract:** remove legacy schema only once no clients or rollback paths rely on it.
 
-Không phải hệ thống nào cũng có thể thay schema tương thích hoàn toàn. Nếu không thể, phải chọn maintenance/downtime plan và backup/restore được kiểm chứng.
+Not every schema change can stay 100% backward-compatible. When incompatible changes are unavoidable, schedule maintenance downtime and verified backups/restores.
 
-### Rollback image khác rollback data
+### Image Rollback Differs from Data Rollback
 
-Quay route từ green về blue **không tự hoàn tác database writes** đã xảy ra trong thời gian green phục vụ. Cần làm rõ schema compatibility, event formats, queue messages và dữ liệu do phiên bản mới ghi ra có được phiên bản cũ hiểu không.
+Switching routes from green back to blue **does not undo database writes** performed while green served traffic. Verify schema compatibility, event formats, queue messages, and whether data written by the new version can be handled by the old version.
 
-## 21. Công thức cổng kiểm soát cutover
+## 21. Cutover Control Gate Formula
 
-Một decision gate có thể biểu diễn khái niệm:
+A decision gate can be expressed conceptually as:
 
 \[
 \operatorname{CutoverAllowed} =
@@ -606,63 +606,63 @@ Một decision gate có thể biểu diễn khái niệm:
   \land \operatorname{Approval}
 \]
 
-Đây là công thức logic mô tả policy, **không phải Docker feature tự thực thi**.
+This is a logical policy description, **not a built-in Docker feature**.
 
-Trong thực tế một số thành phần có thể tách gate:
+Responsibilities often split across tools:
 
-| Gate | Ai thực thi? |
+| Gate | Who Enforces It? |
 | --- | --- |
 | Source/build image digest | CI/CD release pipeline |
 | Docker health state | Docker Engine/Compose |
-| HTTP readiness từ đúng network | Deployment script/monitoring |
+| HTTP readiness from right network | Deployment script/monitoring |
 | DB schema compatibility | App release tests/operator |
 | Router route/weight switch | LB/ingress/automation |
-| User-facing availability | Synthetic monitoring và SLO alerts |
-| Rollback decision | Automated policy hoặc người vận hành |
+| User-facing availability | Synthetic monitoring and SLO alerts |
+| Rollback decision | Automated policy or operator |
 
-Nếu automation chỉ nhìn `docker ps` rồi switch, nó mới kiểm **một phần nhỏ** của công thức.
+Automation that checks only `docker ps` and switches routes evaluates **just a small slice** of this formula.
 
-## 22. Thiết kế lab: blue–green với gateway có thể đổi route
+## 22. Lab Design: Blue–Green with a Route-Switchable Gateway
 
-Bài lab dùng **Docker Compose trên một Docker Engine thử nghiệm riêng**, không yêu cầu registry account hoặc external reverse proxy. Ứng dụng và gateway được viết bằng **Python standard library** để tập trung vào readiness/cutover.
+This lab uses **Docker Compose on a dedicated test Docker Engine**, requiring no registry account or external reverse proxy. Both the app and gateway use **Python's standard library** to focus cleanly on readiness and cutover.
 
 ```mermaid
 flowchart LR
     H["Host curl :18100"] --> GW["Gateway :8080"]
     GW -->|"routing/active.txt = blue"| B["blue :8080"]
-    GW -. "sau cutover" .-> G["green :8080"]
+    GW -. "post-cutover" .-> G["green :8080"]
     HB["Host curl :18101"] --> B
     HG["Host curl :18102"] --> G
     B --> N["Compose bridge network"]
     G --> N
 ```
 
-Các backend đều expose cổng ra **loopback của Docker host** để thử trực tiếp:
+Each backend also exposes a port on **the Docker host's loopback** for direct checks:
 
-| Service | Host port | Nội bộ | Mục đích |
+| Service | Host Port | Internal | Purpose |
 | --- | --- | --- | --- |
-| `blue` | `127.0.0.1:18101` | `blue:8080` | Ứng dụng hiện tại |
-| `green` | `127.0.0.1:18102` | `green:8080` | Candidate mới |
-| `gateway` | `127.0.0.1:18100` | `gateway:8080` | Entry point giả lập |
-| `routing/active.txt` | Không phải port | Volume bind read-only vào gateway | Tên backend đang nhận request |
+| `blue` | `127.0.0.1:18101` | `blue:8080` | Current application |
+| `green` | `127.0.0.1:18102` | `green:8080` | New candidate |
+| `gateway` | `127.0.0.1:18100` | `gateway:8080` | Simulated entry point |
+| `routing/active.txt` | Not a port | Read-only bind directory into gateway | Active backend name |
 
-**Đây là proxy giáo dục chỉ xử lý GET với file route, không phải reverse proxy production.** Nó không có TLS, WebSocket, gRPC, circuit breaking, real LB health ejection hoặc cơ chế phân phối đa node. Dùng Nginx/HAProxy/Envoy hoặc LB được quản trị khi triển khai thật.
+**This is an educational GET-only file-routed proxy, not a production reverse proxy.** It lacks TLS, WebSocket, gRPC, circuit breaking, real LB health ejection, or multi-node distribution. Use Nginx/HAProxy/Envoy or managed LBs in real deployments.
 
-### Điều kiện và giới hạn an toàn
+### Prerequisites and Safety Limits
 
-- Chỉ chạy trên Docker Engine/VM thử nghiệm được quyền quản lý; **không trên host có production workloads**.
-- Không có dịch vụ khác dùng ports `18100`, `18101`, `18102`.
-- Có Docker Compose plugin và khả năng pull `python:3.12-alpine`.
-- File system của host hỗ trợ cập nhật file route bằng đổi tên nguyên tử trong cùng thư mục.
-- Lệnh tạo file dùng POSIX shell. PowerShell/Windows cần thao tác file tương ứng.
-- Không dùng passwords, production DB hoặc real customer data.
-- Không mount Docker socket vào gateway hoặc app.
-- Network `bridge` chỉ để lab local; Compose standalone **không tự là multi-host/HA**.
-- Loopback publish giúp giảm phạm vi truy cập, nhưng phải kiểm tra Engine/version và host firewall; các bản Engine cũ có thể có khác biệt về khả năng truy cập port bind loopback từ mạng bên cạnh. Dùng VM cô lập để có biên an toàn chắc chắn.
+- Run only on an authorized test Docker Engine/VM; **never on a host with production workloads**.
+- Ports `18100`, `18101`, `18102` must be free.
+- Docker Compose plugin installed and able to pull `python:3.12-alpine`.
+- Host filesystem supports atomic rename within the same directory for the route file.
+- File creation commands use POSIX shell; adapt file operations on PowerShell/Windows.
+- No passwords, production DBs, or real customer data.
+- Never mount the Docker socket into the gateway or app.
+- The `bridge` network is for local lab use only; standalone Compose **is not multi-host/HA**.
+- Publishing on loopback reduces exposure, yet check your Engine version and host firewall; older Engines can differ in how loopback-bound ports behave from adjacent networks. Use an isolated VM for a strict safety boundary.
 
-## 23. Cấu trúc project của lab
+## 23. Lab Project Structure
 
-Tạo một thư mục mới:
+Create a new directory:
 
 ```text
 ready-cutover-lab/
@@ -676,14 +676,14 @@ ready-cutover-lab/
     └── active.txt
 ```
 
-Trong thư mục `ready-cutover-lab` trên shell POSIX:
+Inside `ready-cutover-lab` on a POSIX shell:
 
 ```bash
 mkdir -p routing
 printf 'blue\n' > routing/active.txt
 ```
 
-File route chứa **đúng một từ** `blue` hoặc `green`, không phải địa chỉ URL tùy ý. Gateway sẽ dùng một allowlist cố định để tránh tùy biến upstream tùy tiện.
+The route file contains **strictly one word**—`blue` or `green`—not an arbitrary URL. The gateway enforces a fixed allowlist to prevent arbitrary upstream routing.
 
 `.dockerignore`:
 
@@ -698,9 +698,9 @@ __pycache__/
 *.pyc
 ```
 
-**Không copy file route vào image:** file sẽ được bind mount dưới dạng directory read-only, cho phép thay version được route mà không rebuild gateway.
+**Do not copy the route file into the image:** the directory is bind-mounted read-only so routes can switch without rebuilding the gateway.
 
-## 24. Viết backend: `app.py` có startup delay và readiness thật
+## 24. Writing the Backend: `app.py` with Startup Delay and Real Readiness
 
 File `app.py`:
 
@@ -755,18 +755,18 @@ if __name__ == "__main__":
     server.serve_forever()
 ```
 
-### Tại sao ví dụ này có ý nghĩa?
+### Why This Example Matters
 
-- Process HTTP **lắng nghe ngay** khi server được tạo.
-- `/live` trả `200` dù ứng dụng còn khởi động.
-- `/ready` trả `503` cho đến khi elapsed time vượt `START_DELAY`.
-- `/version` cũng trả `503` khi chưa sẵn sàng, ngăn khẳng định version đã usable quá sớm.
-- Sau startup, `/ready=200`, `/version` trả đúng `blue` hoặc `green`.
-- Dùng `time.monotonic()` để đo khoảng thời gian, không dùng system clock dễ bị điều chỉnh.
+- The HTTP process **listens immediately** once created.
+- `/live` returns `200` even while the app is still starting.
+- `/ready` returns `503` until elapsed time exceeds `START_DELAY`.
+- `/version` also returns `503` while unready, preventing premature claims of usability.
+- Post-startup, `/ready=200` and `/version` returns `blue` or `green`.
+- Uses `time.monotonic()` to measure elapsed duration rather than a mutable wall-clock timer.
 
-**Giới hạn:** delay là mô phỏng; ứng dụng thật phải đo *điều kiện sẵn sàng* (DB, credentials, cache, model) thay vì coi ngủ đủ số giây là sẵn sàng. Backend lab chưa có graceful SIGTERM drain hoàn chỉnh và không xử lý POST hoặc transactions.
+**Limitations:** the delay is simulated; real apps must measure *actual readiness conditions* (DB, credentials, caches, models) rather than sleeping for fixed seconds. The lab backend lacks full graceful SIGTERM draining and does not handle POSTs or transactions.
 
-## 25. Viết gateway: `gateway.py` chỉ chọn backend được cho phép
+## 25. Writing the Gateway: `gateway.py` Routing Only Allowed Backends
 
 File `gateway.py`:
 
@@ -827,18 +827,18 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-### Cơ chế route
+### Routing Behavior
 
-- Mỗi GET đọc **tên backend từ file**.
-- Chỉ chấp nhận `blue` hoặc `green`; file sai trả 503.
-- DNS `blue`/`green` của Compose bridge network giải quyết IP của service.
-- Gateway có timeout tới upstream và trả 502 nếu không kết nối được.
-- Nếu upstream trả 503 do chưa ready, gateway truyền mã 503.
-- `X-Selected-Backend` giúp xác minh route trong lab, không phải security boundary.
+- Every GET reads the **backend name from file**.
+- Accepts only `blue` or `green`; invalid contents return 503.
+- Compose bridge network DNS resolves `blue`/`green` to the service IP.
+- Gateway enforces an upstream timeout and returns 502 if unreachable.
+- If the upstream returns 503 while starting, the gateway forwards 503.
+- `X-Selected-Backend` aids lab verification and is not a security boundary.
 
-**Đây không phải proxy general-purpose:** nó không forward request bodies/headers, không bảo toàn cookies/auth, không hỗ trợ HTTPS, không xử lý long-lived connections hoặc cân bằng tải. Production phải dùng proxy được thiết kế và kiểm thử chuyên dụng.
+**This is not a general-purpose proxy:** it does not forward request bodies/headers, preserve cookies/auth, support HTTPS, handle long-lived connections, or balance load. Production requires a purpose-built, tested proxy.
 
-## 26. Dockerfiles: đóng gói không dùng root
+## 26. Dockerfiles: Packaging Without Root
 
 File `Dockerfile.app`:
 
@@ -862,11 +862,11 @@ EXPOSE 8080
 CMD ["python", "-u", "gateway.py"]
 ```
 
-Hai images chỉ cần Python standard library. Ứng dụng nghe port 8080 không phải privileged port. Gateway cần **quyền đọc directory** `/routing`, host tạo mặc định với permissions đủ đọc cho UID `10001`; nếu umask quá chặt, điều chỉnh quyền tối thiểu trên **thư mục lab**, không chạy privileged container.
+Both images rely solely on Python's standard library. Port 8080 is non-privileged. The gateway needs **read permission on the `/routing` directory**, which the host creates readable for UID `10001` by default; if your umask is overly restrictive, adjust minimal permissions on the **lab directory** rather than running a privileged container.
 
-Đối với production, nên dùng base digest được phê duyệt, quét image, pin dependencies và kiểm tra multi-platform. Các Dockerfiles trên được giữ đơn giản để kiểm thử readiness chứ không phải security-hardening benchmark hoàn chỉnh.
+For production, use an approved base digest, scan images, pin dependencies, and verify multi-platform support. These Dockerfiles are kept simple to test readiness rather than serving as full security-hardening benchmarks.
 
-## 27. Compose file: ba services, một bridge network và healthcheck
+## 27. Compose File: Three Services, One Bridge Network, and Healthchecks
 
 File `compose.yaml`:
 
@@ -941,22 +941,22 @@ networks:
     driver: bridge
 ```
 
-### Giải thích
+### Explanation
 
-1. `blue` được build từ source và tag `ready-cutover-app:lab`.
-2. `green` dùng **cùng image binary** nhưng có config khác, mô phỏng một release candidate cần khởi tạo lâu. Trong triển khai thật blue/green thường dùng **hai image digests/version khác nhau**.
-3. Cả hai backend có healthcheck gọi `/ready` ngay trong container.
-4. Green có `start_period` dài hơn thời gian startup mô phỏng để tránh bị gắn unhealthy quá sớm.
-5. Gateway chỉ phụ thuộc health của blue **lúc Compose bắt đầu gateway**, không tự đợi green mỗi lần thay route.
-6. Gateway đọc directory `./routing` được mount read-only, không đọc một bind mount gắn trực tiếp từng file.
-7. `create_host_path: false` giúp fail nếu thiếu directory thay vì ngầm tạo đường dẫn trong môi trường Compose hỗ trợ.
-8. Tất cả ports chỉ publish trên host loopback; không cấu hình service Internet-facing.
+1. `blue` builds from source and is tagged `ready-cutover-app:lab`.
+2. `green` uses the **same image binary** with different config, simulating a release candidate with a slow startup. Real blue–green deployments typically use **two different image digests/versions**.
+3. Both backends have healthchecks probing `/ready` inside the container.
+4. Green has a `start_period` longer than its simulated startup delay to avoid premature `unhealthy` flags.
+5. Gateway depends on blue's health **only when Compose starts gateway**; it does not automatically wait on green when routes change.
+6. Gateway mounts the `./routing` directory read-only rather than bind-mounting a single file directly.
+7. `create_host_path: false` fails if the directory is missing instead of silently creating it on supported Compose runtimes.
+8. All ports publish exclusively to host loopback; nothing is Internet-facing.
 
-**Cần dùng Docker Compose plugin hỗ trợ `name`, long-form `depends_on`, healthcheck và bind long syntax.** Nếu một field không được hỗ trợ, kiểm tra `docker compose version` và `docker compose config` trên môi trường lab; không áp dụng một cấu hình chưa parse hợp lệ vào production.
+**Requires a Docker Compose plugin supporting `name`, long-form `depends_on`, healthchecks, and long bind syntax.** If any field is unsupported, check `docker compose version` and `docker compose config` in the lab; never apply unparsed configs in production.
 
-## 28. Lab bước 1: xác minh context, build và khởi động blue
+## 28. Lab Step 1: Verify Context, Build, and Start Blue
 
-Trong thư mục `ready-cutover-lab`:
+Inside `ready-cutover-lab`:
 
 ```bash
 docker context show
@@ -964,23 +964,23 @@ docker compose version
 docker compose config
 ```
 
-`docker compose config` có thể in thông tin nội suy từ môi trường; lab không có secrets, nhưng trên production **không đăng toàn bộ output công khai**.
+`docker compose config` may print interpolated environment variables; the lab has no secrets, yet in production **never post full output publicly**.
 
-Build blue và gateway:
+Build blue and gateway:
 
 ```bash
 docker compose build blue gateway
 ```
 
-Khởi động blue và gateway, **chưa khởi động green**:
+Start blue and gateway, **without starting green yet**:
 
 ```bash
 docker compose up -d blue gateway
 ```
 
-Gateway dùng `depends_on: service_healthy`, nên theo Compose version hỗ trợ, nó đợi blue đạt health state cần thiết để bắt đầu. Đây là **startup dependency gate**, không phải một cơ chế triển khai tự động blue–green.
+Because gateway uses `depends_on: service_healthy`, supported Compose versions wait for blue to reach healthy before starting gateway. That is a **startup dependency gate**, not automated blue–green orchestration.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker compose ps
@@ -990,33 +990,33 @@ curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18100/version
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 ready
 blue
 ```
 
-Nếu gateway chưa lên, kiểm tra `docker compose ps -a`, logs và health status; không dùng `docker compose down -v` để “sửa” sự cố.
+If gateway fails to come up, inspect `docker compose ps -a`, logs, and health status; never run `docker compose down -v` to "fix" issues.
 
-## 29. Lab bước 2: khởi động candidate nhưng chưa chuyển traffic
+## 29. Lab Step 2: Start the Candidate Without Shifting Traffic
 
-Chỉ tạo và chạy green:
+Create and start green alone:
 
 ```bash
 docker compose up -d --no-deps green
 ```
 
-Lệnh này **không sửa file route**, vì vậy gateway vẫn đọc `blue` từ `routing/active.txt`.
+This command **does not touch the route file**, so the gateway continues reading `blue` from `routing/active.txt`.
 
-Ngay sau khi chạy, thử:
+Immediately afterward, probe green:
 
 ```bash
 curl --include --max-time 3 \
   http://127.0.0.1:18102/ready
 ```
 
-Trong khoảng delay khởi động, output có thể là:
+During the startup delay, output will look like:
 
 ```text
 HTTP/1.0 503 Service Unavailable
@@ -1024,18 +1024,18 @@ HTTP/1.0 503 Service Unavailable
 starting
 ```
 
-Nếu người vận hành chờ hơn 25 giây trước khi chạy lệnh, ứng dụng green có thể đã sẵn sàng và trả 200. Đây không phải lỗi bài lab: **readiness có thể thay đổi theo thời gian**.
+If you wait more than 25 seconds before running the command, green will already be ready and return 200. That is not a lab bug: **readiness changes over time**.
 
-### So sánh liveness và readiness
+### Comparing Liveness and Readiness
 
 ```bash
 curl --include --max-time 3 http://127.0.0.1:18102/live
 curl --include --max-time 3 http://127.0.0.1:18102/ready
 ```
 
-Trong giai đoạn startup, `/live` có thể 200 trong khi `/ready` 503.
+During startup, `/live` returns 200 while `/ready` returns 503.
 
-### Quan sát Docker health state
+### Observing Docker Health State
 
 ```bash
 docker compose ps -a
@@ -1048,18 +1048,18 @@ docker inspect \
   'running={{.State.Running}} health={{.State.Health.Status}}'
 ```
 
-Cấu hình green dùng `start_period: 35s` để minh họa startup grace; thành công sớm vẫn có thể chuyển health sang `healthy` trước khi hết 35 giây.
+Green uses `start_period: 35s` to illustrate startup grace; early probe success still transitions health to `healthy` before 35 seconds elapse.
 
-**Không chuyển route sang green chỉ vì container báo `running` hoặc endpoint `/live` trả 200.**
+**Never switch traffic to green simply because the container is `running` or `/live` returns 200.**
 
-## 30. Lab bước 3: tạo một readiness gate có deadline
+## 30. Lab Step 3: Build a Bounded Readiness Gate
 
-Trong môi trường POSIX shell, dùng vòng lặp bounded sau để đợi:
+In a POSIX shell, use the following bounded loop to wait until:
 
-- Green container được Docker đánh dấu `healthy`.
-- Green trực tiếp trả `/ready=200` qua host loopback.
-- Green trả `/version=green`, xác nhận candidate đúng.
-- Hạn chót 60 lượt kiểm tra, mỗi lượt đợi khoảng một giây ngoài thời gian probes.
+- The green container is marked `healthy` by Docker.
+- Green directly returns `/ready=200` over host loopback.
+- Green returns `/version=green`, confirming the right candidate.
+- A deadline of 60 iterations (~1 second sleep between probes plus probe time).
 
 ```bash
 candidate_id="$(docker compose ps -q green)"
@@ -1104,40 +1104,40 @@ fi
 echo "PASS: green healthy, ready, expected version"
 ```
 
-**Chú ý:** đây là đoạn shell dùng để chạy như một đơn vị trong POSIX shell, không phải lệnh gõ từng dòng vào PowerShell. `exit 1` có thể đóng shell đang chạy; trong CI nó là kết quả gate thất bại có chủ đích.
+**Note:** run this block as a unit in a POSIX shell, not pasted line by line into PowerShell. `exit 1` can close an interactive shell; in CI it intentionally fails the gate.
 
-### Một số tình huống cần giữ nguyên blue
+### Scenarios Where You Must Keep Blue
 
-- Green chưa healthy khi hết deadline.
-- `/ready` trả 503, timeout hoặc kết nối lỗi.
-- `/version` trả `blue` hoặc một release ID khác kỳ vọng.
-- `docker inspect` không truy cập được đúng container/daemon.
-- Green restart loop khiến trạng thái thay đổi liên tục.
-- Dependency/migration gate của release chưa đạt.
+- Green is not healthy by the deadline.
+- `/ready` returns 503, times out, or refuses connection.
+- `/version` returns `blue` or an unexpected release ID.
+- `docker inspect` cannot access the right container/daemon.
+- Green is in a restart loop causing flapping status.
+- Release dependency/migration gates have not passed.
 
-**Fail closed:** khi gate không đạt, không đổi `routing/active.txt`.
+**Fail closed:** if the gate does not pass, do not modify `routing/active.txt`.
 
-## 31. Lab bước 4: thực hiện chuyển route nguyên tử
+## 31. Lab Step 4: Execute an Atomic Route Switch
 
-Chỉ sau khi readiness gate PASS, từ thư mục project trên host POSIX:
+Only after the readiness gate PASSES, from the project directory on a POSIX host:
 
 ```bash
 printf 'green\n' > routing/active.next
 mv routing/active.next routing/active.txt
 ```
 
-Gateway mount **cả thư mục** `routing`, mỗi request sẽ mở lại `active.txt`. Với filesystem hỗ trợ rename trong cùng directory, `mv` có thể thay route file **nguyên tử** ở mức file namespace: request mới thường nhìn thấy nội dung file cũ hoặc file mới, không thấy một file chỉ có nửa chuỗi.
+The gateway mounts the **entire `routing` directory** and re-opens `active.txt` on every request. On filesystems supporting atomic same-directory renames, `mv` updates the route file **atomically** in the file namespace: new requests see either the old file or the new file, never a half-written string.
 
-**Vì sao không bind mount trực tiếp `active.txt`?** Một bind mount trỏ tới **một file inode** có thể tiếp tục tham chiếu inode cũ khi host thay file bằng rename; gateway có thể không thấy thay đổi. Mount directory rồi mở lại path giúp cập nhật được quan sát.
+**Why not bind-mount `active.txt` directly?** A bind mount pointing to a **single file inode** can keep pointing at the old inode when the host replaces the file via rename; the gateway might never see the update. Mounting the directory and reopening the path ensures updates are observed.
 
-### Kiểm tra ngay sau switch
+### Verify Immediately After Switching
 
 ```bash
 curl --include --max-time 3 \
   http://127.0.0.1:18100/version
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 HTTP/1.0 200 OK
@@ -1146,26 +1146,26 @@ X-Selected-Backend: green
 green
 ```
 
-Một kiểm tra khác:
+Another check:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18100/
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 backend=green
 ```
 
-Nếu route file là `green` nhưng gateway vẫn trả `blue`, kiểm tra xem mount là **directory**, file đã được rename đúng path và request có đi vào đúng gateway port/context.
+If the route file says `green` yet the gateway still returns `blue`, verify the mount is a **directory**, the file was renamed to the right path, and requests hit the right gateway port/context.
 
-## 32. Lab bước 5: xác minh qua gateway, không chỉ backend
+## 32. Lab Step 5: Verify Through the Gateway, Not Just the Backend
 
-Một readiness gate trước cutover chỉ chứng minh candidate có thể phục vụ trên **đường kiểm tra candidate**. Sau cutover phải chứng minh **đường của người dùng** cũng đúng.
+A pre-cutover readiness gate proves the candidate can serve along the **candidate check path**. Post-cutover, you must prove the **user path** works too.
 
-Thử nhiều lần:
+Probe repeatedly:
 
 ```bash
 for attempt in 1 2 3 4 5; do
@@ -1183,47 +1183,47 @@ done
 echo "PASS: gateway routed five checks to green"
 ```
 
-Đây mới là **smoke test cực nhỏ**. Nó không đo được p99 latency, session persistence, POST transactions, load, request loss giữa các lần probe hay WebSocket behavior.
+This is only a **tiny smoke test**. It does not measure p99 latency, session persistence, POST transactions, load, request drops between probes, or WebSocket behavior.
 
-### Những bằng chứng nên ghi
+### Evidence to Record
 
-- Commit/image digest được triển khai.
-- Docker health của green và thời điểm sẵn sàng.
-- Kết quả `/ready`, `/version` trước switch.
-- Timestamp route switch.
-- Kết quả kiểm tra qua gateway sau switch.
-- Request success/errors và latency theo version.
-- Quyết định tiếp tục hay rollback.
+- Deployed commit/image digest.
+- Green's Docker health status and readiness timestamp.
+- `/ready` and `/version` results before switching.
+- Route switch timestamp.
+- Post-switch probe results through the gateway.
+- Request success/errors and latency per version.
+- Proceed vs. rollback decision.
 
-**Một lần `curl` 200 không đủ tuyên bố zero downtime.** Cần synthetic monitoring/traffic metrics liên tục và xác định độ phân giải probe phù hợp SLO.
+**One `curl` returning 200 does not prove zero downtime.** You need continuous synthetic monitoring/traffic metrics and probe resolution aligned with your SLO.
 
-## 33. Lab bước 6: rollback route khi ứng dụng mới lỗi
+## 33. Lab Step 6: Roll Back the Route When the New App Fails
 
-Giả sử green mất sẵn sàng sau cutover. Trước khi dừng bất kỳ service nào, chứng minh rollback route có thể thực hiện mà không rebuild image:
+Suppose green loses readiness post-cutover. Before stopping any service, verify that route rollback works without rebuilding images:
 
 ```bash
 printf 'blue\n' > routing/active.next
 mv routing/active.next routing/active.txt
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18100/version
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 blue
 ```
 
-Blue vẫn đang chạy trong giai đoạn thử nghiệm nên gateway có thể quay về blue tức thì ở cấp **request mới**. Các request đang xử lý trên green có thể chưa hoàn tất, và nếu từng ghi state khác schema thì rollback route **không tự làm dữ liệu tương thích**.
+Because blue was kept running during the trial window, the gateway can revert to blue immediately for **new requests**. In-flight requests on green may remain incomplete, and if green wrote incompatible schema state, rolling back the route **does not make the data compatible**.
 
-### Negative test tùy chọn: simulate green outage
+### Optional Negative Test: Simulate Green Outage
 
-**Chỉ trên VM lab, sau khi đã hiểu hậu quả và giữ đường rollback:**
+**On a lab VM only, after understanding the impact and keeping the rollback path ready:**
 
 ```bash
 printf 'green\n' > routing/active.next
@@ -1232,34 +1232,34 @@ mv routing/active.next routing/active.txt
 docker compose stop green
 ```
 
-Giờ gateway có thể trả `502` khi không tìm được upstream green:
+Now the gateway returns `502` because green's upstream is unreachable:
 
 ```bash
 curl --include --max-time 3 \
   http://127.0.0.1:18100/version
 ```
 
-Rollback:
+Roll back:
 
 ```bash
 printf 'blue\n' > routing/active.next
 mv routing/active.next routing/active.txt
 ```
 
-Xác nhận:
+Confirm:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18100/version
 ```
 
-Kỳ vọng `blue`.
+Expect `blue`.
 
-**Không dùng negative test trên production.** Mục đích là chứng minh cutover sai/late failure có thể gây lỗi và phải có rollback; không phải chứng minh toàn bộ chiến lược zero-downtime.
+**Never run negative tests in production.** The point is to show that bad cutovers or late failures produce errors requiring rollback—not to claim full zero-downtime resilience.
 
-## 34. Lab bước 7: quan sát và dọn đúng project
+## 34. Lab Step 7: Observe and Clean Up the Right Project
 
-Thu thập:
+Gather logs/status:
 
 ```bash
 docker compose ps -a
@@ -1268,70 +1268,70 @@ docker compose logs --tail 100 green
 docker compose logs --tail 100 gateway
 ```
 
-Nếu green bị dừng trong negative test, trạng thái đó là **có chủ ý**, không phải Docker tự phát hiện lỗi từ ứng dụng rồi loại nó khỏi router. Gateway của lab chỉ làm đúng điều file route nói; nó **không** tự health-eject upstream.
+If green was stopped in the negative test, that state is **intentional**, not Docker auto-ejecting an unhealthy backend from the router. The lab gateway simply follows the route file; it **does not** auto-eject unhealthy upstreams.
 
-Dọn khi đã chắc chắn project là lab và không chứa state cần giữ:
+Clean up once certain the project is the lab and holds no state you need to keep:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa containers và network thuộc project theo semantics Compose; các file source và directory `routing/` trên host vẫn còn. Không cần `down -v` vì bài không tạo named volume và không muốn phát triển thói quen xóa volumes để kết thúc deployment.
+This stops/removes the project's containers and network per Compose semantics; host source files and `routing/` remain intact. `-v` is unnecessary since the lab creates no named volumes—and you should never build the habit of deleting volumes to finish deployments.
 
-**Không chạy `docker system prune` để dọn một bài lab** trên Engine dùng chung. Không xóa một proxy production hoặc route file của dịch vụ khác.
+**Never run `docker system prune` to clean up a lab** on a shared Engine, and never delete a production proxy or another service's route files.
 
-## 35. Đọc kết quả lab mà không suy diễn quá mức
+## 35. Interpreting Lab Results Without Overclaiming
 
-| Hiện tượng | Kết luận được phép |
+| Observation | Permitted Conclusion |
 | --- | --- |
-| Green `running`, `/live=200`, `/ready=503` | Process tồn tại nhưng chưa ready |
-| Green health `starting` | Docker đang ở giai đoạn health startup |
-| Green health `healthy`, `/ready=200` | Probe cấu hình đang thành công |
-| Gateway vẫn trả blue trước cutover | Route chưa được chuyển |
-| Sau rename, gateway `/version=green` | Request mới đang tới green qua gateway |
-| Dừng green khi route vẫn chọn green → 502 | Proxy lab không tự loại unhealthy backend |
-| Đổi route về blue → request mới trả blue | Rollback routing cơ bản hoạt động |
-| Blue và green cùng chạy | Overlap capacity có, nhưng không chứng minh HA đa host |
-| Five probes thành công | Các probes ấy thành công, **không chứng minh không có downtime** |
+| Green `running`, `/live=200`, `/ready=503` | Process is up, not yet ready |
+| Green health `starting` | Docker is in its startup health phase |
+| Green health `healthy`, `/ready=200` | Configured probe is passing |
+| Gateway still returns blue pre-cutover | Route has not been switched yet |
+| Post-rename, gateway `/version=green` | New requests reach green via gateway |
+| Stopping green while routed to green → 502 | Lab proxy does not auto-eject unhealthy backends |
+| Switching route back to blue → new requests return blue | Basic routing rollback works |
+| Blue and green both running | Local overlap capacity exists; does not prove multi-host HA |
+| Five probes succeed | Those five probes succeeded; **does not prove zero downtime** |
 
-### Giới hạn quan trọng của lab
+### Key Lab Limitations
 
-- Blue/green dùng **cùng image** với environment khác, không mô phỏng mọi khác biệt version/dependency.
-- Startup delay mô phỏng một readiness condition, không có DB thật.
-- Gateway không tự loại backend unhealthy hoặc điều khiển tỷ trọng traffic.
-- Không có connection draining/graceful shutdown đầy đủ.
-- Dùng một Docker host nên mất host đồng nghĩa mất tất cả services.
-- Không xử lý WebSockets, gRPC, TLS, auth, cookies và POST.
-- Rename route file là bài học về **atomic config update**, không thay config reload/health management của LB production.
+- Blue and green use the **same image** with different env vars, not simulating all version/dependency differences.
+- Startup delay simulates a readiness condition without a real DB.
+- The gateway does not auto-eject unhealthy backends or split traffic weights.
+- Full connection draining and graceful shutdown are absent.
+- Running on one Docker host means losing the host loses all services.
+- WebSockets, gRPC, TLS, auth, cookies, and POST requests are not covered.
+- Renaming the route file teaches **atomic config updates**, not production LB config reloads or active health management.
 
-## 36. Thay gateway lab bằng reverse proxy/LB production cần gì?
+## 36. What Does Replacing the Lab Gateway with a Production Proxy/LB Require?
 
-Trong thực tế có thể dùng Nginx, HAProxy, Envoy, cloud load balancer hoặc service mesh. Một deployment automation cần:
+In real deployments you may use Nginx, HAProxy, Envoy, a cloud load balancer, or a service mesh. Deployment automation must:
 
-1. **Đăng ký backend mới** ở trạng thái chưa nhận traffic hoặc trọng số 0, nếu LB hỗ trợ.
-2. Chạy readiness checks từ **network của LB** tới backend.
-3. Xác minh app version/digest và TLS/server name/host headers.
-4. Áp dụng route/weight thay đổi bằng API hoặc config reload có kiểm soát.
-5. Kiểm tra router chấp nhận cấu hình mới và upstream đã healthy.
-6. Theo dõi metrics/real traffic.
-7. Khi fail, rollback weights/route; chỉ drain/stop version mới khi an toàn.
-8. Giữ backend cũ qua rollback window.
-9. Ghi audit log, owner và timestamp của quyết định.
+1. **Register the new backend** out of rotation or at weight 0 if supported by the LB.
+2. Run readiness checks from the **LB's network** to the backend.
+3. Verify app version/digest and TLS/server name/host headers.
+4. Apply route/weight updates via API or controlled config reload.
+5. Verify the router accepted the new config and reports the upstream healthy.
+6. Monitor metrics and real traffic.
+7. On failure, revert weights/routes; drain/stop the new version only when safe.
+8. Keep the old backend alive through the rollback window.
+9. Log audit trails, owners, and decision timestamps.
 
-### Những khác biệt cần lưu ý
+### Caveats to Keep in Mind
 
-- Một số LB chỉ health check TCP connect; cần HTTP readiness nếu TCP chưa đủ.
-- Một số LB tiếp tục gửi requests theo keep-alive connections; route switch không phải instant cut mọi connection.
-- DNS cutover chịu tác động cache/TTL và không mang nghĩa atomic toàn bộ Internet.
-- Ingress routing mesh Docker Swarm có semantics riêng, không giống một ứng dụng HTTP proxy.
-- Một backend có thể healthy trong container nhưng không reachable từ LB vì firewall/TLS/DNS.
-- LB có thể health-check `/ready` liên tục, nhưng cần cấu hình explicitly, không dựa vào Docker health state được tự hiểu.
+- Some LBs check only TCP connect; configure HTTP readiness when TCP is insufficient.
+- Some LBs keep sending requests over existing keep-alive connections; a route switch does not cut every connection instantly.
+- DNS cutovers are subject to caching/TTL and are not globally atomic.
+- Docker Swarm's ingress routing mesh has its own semantics, distinct from an application HTTP proxy.
+- A backend can be healthy inside its container yet unreachable from the LB due to firewalls, TLS, or DNS.
+- LBs can poll `/ready` continuously, but this must be explicitly configured—do not assume Docker health state is read automatically.
 
-**Quan sát ở chính network path nhận traffic thực** thay vì chỉ `curl localhost` trên Docker host.
+**Observe from the real traffic network path** instead of only running `curl localhost` on the Docker host.
 
-## 37. Swarm update: những giới hạn của `start-first`
+## 37. Swarm Updates: Limitations of `start-first`
 
-Docker Swarm cho phép policy rolling update với các cờ như:
+Docker Swarm supports rolling update policies with flags such as:
 
 ```bash
 docker service update \
@@ -1343,273 +1343,273 @@ docker service update \
   SERVICE_NAME
 ```
 
-Lệnh này là **mẫu cờ cho một service thật**, có thể kích hoạt update/reconciliation; **không chạy trên production chỉ để thử**. Khi đặt các flags này, cần biết Engine/Swarm đang dùng, image/version, port mode, resources và trạng thái services.
+This is a **flag template for a real service** that triggers updates/reconciliation; **never run it on production just to test**. When setting these flags, account for Engine/Swarm version, image/version, port mode, resources, and service state.
 
-### Điều gì có thể làm được?
+### What It Can Do
 
-- `start-first`: cố gắng khởi động task mới trước khi dừng task cũ theo update policy.
-- `parallelism`: giới hạn số tasks được cập nhật trong một batch.
-- `delay`: khoảng giữa các lần cập nhật theo semantics Swarm.
-- `monitor`: khoảng theo dõi failure theo policy của Swarm update.
-- `failure-action rollback`: khởi tạo rollback theo điều kiện failure Swarm nhận diện.
+- `start-first`: tries to start the new task before stopping the old task per update policy.
+- `parallelism`: caps how many tasks update in a single batch.
+- `delay`: pause between update batches per Swarm semantics.
+- `monitor`: failure observation window per Swarm update policy.
+- `failure-action rollback`: initiates rollback when Swarm detects a failure condition.
 
-### Điều gì không được hứa hẹn?
+### What It Does Not Promise
 
-- `start-first` **không tự bảo đảm HTTP readiness gate mạnh như một hệ điều phối có readiness probes được tích hợp vào traffic routing**.
-- Nếu node không có đủ CPU/RAM, việc giữ old/new đồng thời có thể thất bại.
-- Host-mode fixed ports có thể xung đột khi old/new cùng nằm trên một node.
-- Task `Running` không đồng nghĩa DB migration hoặc toàn bộ API nghiệp vụ ready.
-- Rollback task image không tự rollback dữ liệu ghi vào database.
-- Cần test Swarm routing mesh/external LB behavior với healthcheck thực.
+- `start-first` **does not enforce HTTP readiness gates integrated into traffic routing as strongly as orchestrators built around readiness probes**.
+- If a node lacks CPU/RAM, keeping old and new running concurrently can fail.
+- Host-mode fixed ports can collide when old and new land on the same node.
+- A `Running` task does not mean DB migrations or business APIs are ready.
+- Rolling back task images does not roll back database writes.
+- Test Swarm routing mesh and external LB behavior with real healthchecks.
 
-Đối với service quan trọng, vẫn cần **application-level readiness, synthetic traffic, monitoring và một cách giảm/thu hồi traffic khi cần**.
+For critical services, you still need **application-level readiness, synthetic traffic, monitoring, and a way to throttle/withdraw traffic when needed**.
 
-## 38. Docker Compose standalone không có native zero-downtime routing
+## 38. Standalone Docker Compose Lacks Native Zero-Downtime Routing
 
-Compose rất hữu ích để tổ chức ứng dụng nhiều containers, nhưng:
+Compose excels at organizing multi-container apps, yet:
 
 ```bash
 docker compose up -d --build
 ```
 
-có thể build và recreate services khi image/config thay đổi. Nếu cổng host cố định đã được blue chiếm, bạn không thể đơn giản chạy green trên **cùng cổng** mà không có một layer điều phối traffic khác.
+builds and recreates services when image/config changes. If blue already binds a fixed host port, you cannot simply start green on **the same port** without another traffic-routing layer.
 
-Các hướng khả thi:
+Viable approaches:
 
-- Hai backend dùng **ports khác nhau**, đứng sau một gateway/LB.
-- Hai Compose projects với names/network names riêng, tham gia một network external được cấu hình đúng.
-- Dùng reverse proxy service discovery trên Docker network có access controls phù hợp.
-- Dùng một orchestrator/hạ tầng LB khác để có replicas và rolling release.
-- Với single-host và không đủ overlap capacity, chấp nhận maintenance window có kế hoạch.
+- Two backends on **different ports** behind a gateway/LB.
+- Two Compose projects with distinct names/networks attached to a properly configured external network.
+- Reverse-proxy service discovery on a Docker network with proper access controls.
+- Another orchestrator/LB infrastructure supporting replicas and rolling releases.
+- On a single host lacking overlap capacity, schedule a planned maintenance window.
 
-**`depends_on` không tự cung cấp blue–green routing**; nó chỉ là một phần startup orchestration.
+**`depends_on` does not provide blue–green routing**; it handles only startup ordering.
 
-## 39. Khi nào không nên chuyển traffic dù healthcheck báo healthy?
+## 39. When Not to Shift Traffic Even If Healthcheck Reports Healthy
 
-| Tình huống | Vì sao phải giữ route cũ |
+| Scenario | Why You Must Hold the Old Route |
 | --- | --- |
-| Green trả `/ready=200`, nhưng `/version` không đúng | Có thể deploy sai image/config |
-| DB schema không tương thích với blue hoặc green | Rollback/data correctness không bảo đảm |
-| Smoke test nghiệp vụ thất bại | Health endpoint quá nông |
-| Gateway không kết nối được tới candidate | Routing/network/TLS không đạt |
-| Green restart nhiều lần dù hiện healthy | Trạng thái không ổn định |
-| Memory/CPU gần giới hạn ngay trong warm-up | Nguy cơ OOM/throttle khi nhận tải |
-| Migrations chưa hoàn tất | Truy vấn có thể lỗi hoặc trả dữ liệu sai |
-| Volume mount dữ liệu sai | `/ready` không kiểm tra tài nguyên cần thiết |
-| Readiness endpoint tiết lộ secrets | Phải sửa exposure trước phát hành |
-| Monitoring và rollback route chưa sẵn sàng | Không kiểm soát blast radius |
-| Blue không thể coexist cùng green | Capacity/port conflict |
-| Release chưa qua security/provenance gates | `healthy` không là phê duyệt chuỗi cung ứng |
+| Green returns `/ready=200`, yet `/version` is wrong | Wrong image or config may have been deployed |
+| DB schema incompatible with blue or green | Rollback/data correctness is at risk |
+| Business smoke test fails | Health endpoint is too shallow |
+| Gateway cannot reach candidate | Routing/network/TLS broken |
+| Green restarted repeatedly even though currently healthy | Unstable runtime state |
+| Memory/CPU near limits during warm-up | Risk of OOM/throttling under traffic |
+| Migrations still incomplete | Queries may error or return corrupt data |
+| Wrong data volume mounted | `/ready` missed checking the required storage |
+| Readiness endpoint leaks secrets | Fix exposure before release |
+| Monitoring and rollback route not ready | Blast radius is uncontrolled |
+| Blue cannot coexist with green | Capacity/port conflict |
+| Release failed security/provenance gates | `healthy` is not supply-chain approval |
 
-**Sẵn sàng để nhận HTTP không đồng nghĩa sẵn sàng để được phát hành theo chính sách.** Cả release gates và runtime gates đều quan trọng.
+**Ready to accept HTTP does not mean policy-approved for release.** Both release gates and runtime gates matter.
 
-## 40. Troubleshooting: candidate không đạt readiness
+## 40. Troubleshooting: Candidate Fails to Reach Readiness
 
-| Triệu chứng | Giả thuyết | Hành động kiểm chứng |
+| Symptom | Hypothesis | Verification Action |
 | --- | --- | --- |
-| Container `Exited` | PID 1 crash, config/secret lỗi | `docker compose ps -a`, logs, exit code |
-| Container `running`, health `starting` quá lâu | Startup chậm hoặc `/ready` luôn 503 | App logs, startup steps, probe trực tiếp |
-| `unhealthy` trước warm-up xong | `start_period`/probe contract sai | Timing, startup distribution |
-| `/live=200`, `/ready=503` | Dependency chưa sẵn sàng | Database/queue/cache critical state |
-| `/ready=200` nhưng gateway 502 | Docker DNS/network/port mismatch | Curl từ proxy network, route và logs |
-| Health `healthy` nhưng version sai | Nhầm image/container/port | Digest, environment, `/version` |
-| HTTP 200 ban đầu rồi 503 | Readiness flapping | Time series, dependency pressure |
-| Green healthy nhưng không nhận traffic | Router chưa được switch, policy vẫn 0% | LB config/upstream/weights |
-| Switch xong vẫn trả blue | Cache, wrong gateway, file mount inode | Route config, gateway headers/version |
-| 502 sau switch | Candidate đã stop hoặc proxy timeout | Endpoint health, gateway logs |
-| Canary chỉ fail với payload lớn | MTU, timeouts, memory, DB locks | End-to-end tracing và load test |
-| Rollback blue nhưng data lỗi | Schema/event incompatibility | Migration strategy, DB transaction tests |
-| Old bị stop trước new ready | Deployment order sai | Runbook/automation, batch strategy |
-| Healthcheck tool không có | Image quá tối giản, shell/curl thiếu | Probe binary/runtime support |
-| `docker wait` treo | Sai semantics: đợi container dừng | Dùng readiness polling |
-| Compose wait thành công nhưng LB fail | Chỉ kiểm Docker health | Synthetic ingress probe |
+| Container `Exited` | PID 1 crashed, config/secret error | `docker compose ps -a`, logs, exit code |
+| Container `running`, health `starting` too long | Slow startup or `/ready` stuck at 503 | App logs, startup steps, direct probe |
+| `unhealthy` before warm-up completes | Wrong `start_period`/probe contract | Timing and startup profile |
+| `/live=200`, `/ready=503` | Dependency not ready | Critical DB/queue/cache state |
+| `/ready=200` yet gateway returns 502 | Docker DNS/network/port mismatch | Curl from proxy network, route config, logs |
+| Health `healthy` yet wrong version | Wrong image/container/port | Digest, environment, `/version` |
+| Initially HTTP 200 then 503 | Readiness flapping | Time series, dependency pressure |
+| Green healthy yet receives no traffic | Router not switched; weight still 0% | LB config/upstreams/weights |
+| Switched yet still returns blue | Cache, wrong gateway, file mount inode | Route config, gateway headers/version |
+| 502 after switch | Candidate stopped or proxy timeout | Endpoint health, gateway logs |
+| Canary fails only on large payloads | MTU, timeouts, memory, DB locks | End-to-end tracing and load tests |
+| Rolled back to blue yet data fails | Schema/event incompatibility | Migration strategy, DB transaction tests |
+| Old stopped before new ready | Wrong deployment order | Runbook/automation, batch strategy |
+| Healthcheck tool missing | Minimal image lacks shell/curl | Probe binary/runtime support |
+| `docker wait` hangs | Wrong semantics: waits for stop | Use readiness polling |
+| Compose `--wait` passes yet LB fails | Only checked Docker health | Synthetic ingress probe |
 
-### Trình tự điều tra tối thiểu
+### Minimum Investigation Order
 
 ```text
-Đúng Docker context và container/release?
+Right Docker context and container/release?
   ↓
-Running và health state?
+Running and health state?
   ↓
-/ready từ container rồi từ ingress network?
+/ready from container, then from ingress network?
   ↓
-Version/digest và dependencies?
+Version/digest and dependencies?
   ↓
-Gateway config/route/weight thực tế?
+Actual gateway config/route/weights?
   ↓
-Traffic metrics, logs và dữ liệu?
+Traffic metrics, logs, and data?
   ↓
-Giữ route cũ hoặc rollback trước khi tiếp tục
+Keep old route or roll back before proceeding
 ```
 
-Không đổi nhiều biến cùng lúc như image, schema, proxy và network khi chưa xác định tác nhân gây lỗi.
+Never change multiple variables at once—image, schema, proxy, and network—before isolating the failing component.
 
-## 41. Runbook khi cutover thất bại
+## 41. Runbook When Cutover Fails
 
-### Tình huống
+### Scenario
 
-Green đã được chuyển vào upstream nhưng error rate tăng vượt tiêu chí.
+Green was added to upstream, yet the error rate spikes past thresholds.
 
-**Ưu tiên:**
+**Priorities:**
 
-1. Kích hoạt alert/incident và xác minh đúng release/timestamp.
-2. **Giảm hoặc rút traffic green** theo LB/route policy đã được kiểm thử.
-3. Đảm bảo blue vẫn healthy và có đủ capacity; **không rollback về blue nếu nó cũng không an toàn**.
-4. Nếu có thể, giữ green tách khỏi traffic để điều tra; tránh xóa container/logs ngay.
-5. Kiểm tra state compatibility, DB writes, in-flight jobs và migrations trước khi triển khai lại.
-6. Xác minh user-facing requests qua ingress quay về acceptable SLO.
-7. Ghi lại image digest, route/weight changes, metrics, traces và nguyên nhân.
-8. Sau khi đã ổn định mới chọn rollback image, hotfix hoặc rollout lại.
+1. Trigger alert/incident and verify the exact release/timestamp.
+2. **Reduce or withdraw green traffic** using tested LB/routing controls.
+3. Confirm blue remains healthy with sufficient capacity; **do not roll back to blue if blue is also unsafe**.
+4. Where possible, keep green isolated from traffic for investigation instead of deleting containers/logs immediately.
+5. Check state compatibility, DB writes, in-flight jobs, and migrations before redeploying.
+6. Confirm user-facing requests through ingress return within acceptable SLOs.
+7. Record image digests, route/weight changes, metrics, traces, and root cause.
+8. Only after stabilizing, choose image rollback, hotfix, or re-rollout.
 
-### Stop conditions và rollback signals
+### Stop Conditions and Rollback Signals
 
-Nên có ngưỡng được định nghĩa từ trước:
+Predefine thresholds:
 
 ```text
 HTTP 5xx rate > error budget
-p99 latency vượt ngưỡng trong cửa sổ theo dõi
-Database transaction failure tăng
-Queue lag/duplicate messages tăng bất thường
-OOMKilled hoặc restart loop xuất hiện
-Candidate /ready không ổn định
-Security policy/identity gate thất bại
+p99 latency breaches threshold over monitoring window
+Database transaction failures rise
+Unusual spike in queue lag or duplicate messages
+OOMKilled or restart loop appears
+Candidate /ready flaps
+Security policy/identity gate fails
 ```
 
-Đây là ví dụ loại tín hiệu; giá trị ngưỡng phải do SLO và mức chịu lỗi của hệ thống quyết định. Không mặc định mọi error spike đều do release mới nếu hạ tầng đang xảy ra sự cố độc lập.
+These are signal categories; exact thresholds depend on your system's SLO and error tolerance. Never assume every error spike comes from the new release if underlying infrastructure has an independent outage.
 
-## 42. Monitoring trước, trong và sau chuyển traffic
+## 42. Monitoring Before, During, and After Traffic Shift
 
-| Giai đoạn | Tín hiệu |
+| Phase | Signals |
 | --- | --- |
-| Trước deploy | Baseline stable image/version, error rate, latency, capacity |
-| Startup candidate | Running, Docker health, readiness history, startup latency |
-| Gate candidate | Endpoint contract, correct digest/version, dependency checks |
-| Thời điểm switch | Timestamp, LB configuration revision, target weight |
-| 0–N phút sau switch | HTTP 5xx, p95/p99 latency, CPU/memory, restarts |
-| Trong rollback window | DB errors, queue lag, downstream latency, business KPIs |
-| Khi rút old | Active connections, drain completion, outstanding jobs |
-| Sau release | Sustained SLO, logs, alert integrity, clean up ownership |
+| Pre-deploy | Baseline stable image/version, error rate, latency, capacity |
+| Candidate startup | Running, Docker health, readiness history, startup latency |
+| Candidate gate | Endpoint contract, right digest/version, dependency checks |
+| Switch moment | Timestamp, LB config revision, target weights |
+| 0–N minutes post-switch | HTTP 5xx, p95/p99 latency, CPU/memory, restarts |
+| During rollback window | DB errors, queue lag, downstream latency, business KPIs |
+| Draining old | Active connections, drain completion, outstanding jobs |
+| Post-release | Sustained SLO, logs, alert integrity, cleanup ownership |
 
-### Một probe nên trả lời đúng câu hỏi
+### Each Probe Should Answer Its Specific Question
 
-- Probe `/ready` từ chính container: **app tự thấy sẵn sàng**?
-- Probe từ proxy network tới candidate: **router có đường tới app**?
-- Probe qua published ingress: **client giả lập đi đường đúng**?
-- Synthetic transaction: **nghiệp vụ thực vẫn hoàn thành**?
-- Metrics per-version: **green có tốt bằng blue dưới traffic thật**?
+- `/ready` from inside the container: **does the app consider itself ready**?
+- Probe from the proxy network to candidate: **can the router reach the app**?
+- Probe through published ingress: **do simulated clients traverse the full path**?
+- Synthetic transaction: **does real business logic complete**?
+- Per-version metrics: **does green perform as well as blue under live traffic**?
 
-**Không đặt tất cả probes bên trong chính container vừa được triển khai.** Nếu network ingress hoặc LB lỗi, nó có thể không nhìn thấy sự cố.
+**Never place all probes solely inside the newly deployed container.** If ingress networking or the LB breaks, internal probes will miss the outage.
 
-## 43. Cân nhắc an toàn và bảo mật
+## 43. Safety and Security Considerations
 
-Những sai lầm triển khai có thể thành sự cố bảo mật:
+Deployment mistakes can turn into security incidents:
 
-- Đưa `/ready` ra Internet với thông tin stack traces, credentials hoặc internal topology.
-- Cho gateway access vào Docker socket để tự chọn containers mà không có mô hình quyền nghiêm ngặt.
-- Dùng `curl -k` trong mọi readiness gate, bỏ qua TLS verification.
-- Ghi raw secrets vào logs/health outputs.
-- Sử dụng `--privileged` để healthcheck truy cập host.
-- Đổi DNS/load balancer bằng script không có audit/rollback.
-- Chuyển traffic tới một artifact chưa qua image scanning, signature/provenance policy.
-- Xóa old version trước khi xác minh data compatibility.
-- Bật toàn bộ network/public ports để “debug green không ready”.
-- Để canary/green dùng production write credentials quá rộng trước khi có phê duyệt.
+- Exposing `/ready` to the Internet with stack traces, credentials, or internal topology.
+- Granting the gateway access to the Docker socket to auto-discover containers without strict authorization.
+- Using `curl -k` in readiness gates, bypassing TLS verification.
+- Logging raw secrets in health outputs.
+- Using `--privileged` so healthchecks can reach host resources.
+- Changing DNS/load balancers via scripts lacking audits or rollbacks.
+- Shifting traffic to an artifact that bypassed scanning or signature/provenance policies.
+- Deleting the old version before verifying data compatibility.
+- Opening all network/public ports to "debug why green isn't ready."
+- Giving canary/green overly broad production write credentials prior to approval.
 
-### Thực hành tốt
+### Good Practices
 
-- Restrict health endpoints theo internal network và auth thích hợp với LB.
-- Dùng TLS/mTLS khi cần, kiểm tra chứng chỉ từ đúng route.
-- Readiness không ghi dữ liệu hay thực hiện migrations.
-- CI secrets phải cấp tạm, không đóng gói vào image.
-- Không tiết lộ secret trong `docker inspect`, CI logs hoặc status pages.
-- Quyền thay route/weight chỉ cấp cho deployment automation/operator được phép.
-- Ghi immutable release digest và quyết định phê duyệt.
-- Kiểm tra container memory/CPU và overlap capacity để tránh OOM ngay khi traffic chuyển.
+- Restrict health endpoints to internal networks and appropriate LB auth.
+- Use TLS/mTLS where needed and verify certificates along the real path.
+- Keep readiness probes read-only—never write data or run migrations.
+- Keep CI secrets ephemeral and never bake them into images.
+- Never leak secrets in `docker inspect`, CI logs, or status pages.
+- Restrict route/weight changes to authorized deployment automation/operators.
+- Record immutable release digests and approval decisions.
+- Check container memory/CPU and overlap capacity to prevent OOM when traffic shifts.
 
-## 44. Checklist nghiệm thu trước khi chuyển lưu lượng
+## 44. Acceptance Checklist Before Shifting Traffic
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Image candidate là đúng artifact? | Digest + commit + release ID |
-| Build/security gates đã đạt? | Tests, secrets/CVE scanning, approvals |
-| Container mới có chạy ổn định? | Running, restart count, logs |
-| Có readiness riêng, không nhầm `/live`? | HTTP readiness contract |
-| Healthcheck dùng tooling tồn tại trong image? | Dockerfile/Compose validation |
-| Startup grace/timeout hợp lý? | Startup profile và logs |
-| Readiness từ đúng network path đạt? | Probe từ proxy/LB side |
-| Dependency bắt buộc sẵn sàng? | DB/queue/cache contract checks |
-| Schema tương thích với blue? | Migration/rollback rehearsal |
-| Phiên bản trả về đúng? | `/version` hoặc release metadata |
-| Đủ capacity giữ old và new? | CPU/RAM/port/network budgets |
-| Gateway có switch mechanism được kiểm thử? | Route/weight API hoặc config |
-| Có timeout tổng cho gate? | Pipeline deadline/fail closed |
-| Có yêu cầu stable successes nếu phù hợp? | Readiness sampling policy |
-| Có kế hoạch drain kết nối? | SIGTERM, grace, LB drain settings |
-| Có rollback route nhanh? | Runbook/tài nguyên blue giữ lại |
-| Có lưu ý state/DB writes sau switch? | Expand–contract và recovery plan |
-| Đã phân biệt `up -d` và readiness? | Deployment automation steps |
-| Có theo dõi user-facing metrics? | External probes, 5xx, latency |
-| Có stop criteria rõ? | SLO/error budget threshold |
-| Có canary/rolling policy đúng công cụ? | Router/Swarm/Compose semantics |
-| Có auth/TLS cho probes phù hợp? | Restrict endpoint, cert verification |
-| Có owner, timestamp, audit? | Change ticket và release record |
-| Có kiểm chứng post-cutover qua ingress? | Synthetic transaction, version |
-| Có observation window trước khi xóa old? | Monitoring/rollback budget |
-| Nếu rollback, dữ liệu vẫn tương thích? | DB/event compatibility tests |
+| Is the candidate image the right artifact? | Digest + commit + release ID |
+| Did build/security gates pass? | Tests, secret/CVE scans, approvals |
+| Is the new container running stably? | Running state, restart count, logs |
+| Is readiness separate, not confused with `/live`? | HTTP readiness contract |
+| Does the healthcheck use tooling present in the image? | Dockerfile/Compose validation |
+| Are startup grace/timeouts reasonable? | Startup profile and logs |
+| Does readiness pass from the right network path? | Probe from proxy/LB side |
+| Are critical dependencies ready? | DB/queue/cache contract checks |
+| Is the schema compatible with blue? | Migration/rollback rehearsal |
+| Is the returned version right? | `/version` or release metadata |
+| Is capacity enough for both old and new? | CPU/RAM/port/network budgets |
+| Does the gateway have a tested switch mechanism? | Route/weight API or config |
+| Is there an overall gate timeout? | Pipeline deadline / fail closed |
+| Are consecutive stable successes required if appropriate? | Readiness sampling policy |
+| Is a connection-draining plan in place? | SIGTERM, grace, LB drain settings |
+| Is a fast route rollback available? | Runbook / blue kept alive |
+| Are post-switch state/DB writes accounted for? | Expand–contract and recovery plan |
+| Are `up -d` and readiness kept distinct? | Deployment automation steps |
+| Are user-facing metrics monitored? | External probes, 5xx, latency |
+| Are stop criteria clear? | SLO/error budget thresholds |
+| Does canary/rolling policy match the tool used? | Router/Swarm/Compose semantics |
+| Are probes protected with appropriate auth/TLS? | Endpoint restrictions, cert verification |
+| Are owner, timestamp, and audit recorded? | Change ticket and release record |
+| Is post-cutover ingress verified? | Synthetic transaction, version |
+| Is there an observation window before deleting old? | Monitoring/rollback budget |
+| If rolled back, is data still compatible? | DB/event compatibility tests |
 
-**Điều kiện chấp thuận cutover:** candidate đúng digest, đạt startup/readiness và dependency contracts, có đường mạng từ ingress, có capacity, có rollback và đã có phê duyệt. **Điều kiện hoàn thành release:** monitoring sau chuyển đổi cho thấy traffic và dữ liệu hoạt động đúng, không chỉ Docker báo `healthy`.
+**Cutover approval condition:** candidate matches digest, passes startup/readiness and dependency contracts, is reachable from ingress, has capacity, has rollback ready, and is approved. **Release completion condition:** post-cutover monitoring confirms traffic and data behave properly—not just Docker reporting `healthy`.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-1. Vì sao `docker ps` báo `Up` chưa đủ chứng minh có thể đưa traffic vào instance?
-2. Khác biệt giữa liveness và readiness là gì?
-3. Vì sao `/live=200` và `/ready=503` có thể đồng thời đúng?
-4. Docker `HEALTHCHECK` có bao nhiêu health states chính và giới hạn gì?
-5. Docker Engine có tự restart một container `unhealthy` theo mặc định không?
-6. `start_period` có nghĩa hoàn toàn không chạy healthcheck trong giai đoạn đó không?
-7. Điều gì xảy ra nếu healthcheck thành công sớm trong `start_period` rồi thất bại?
-8. Tại sao `timeout` của HTTP client nên nhỏ hơn healthcheck timeout?
-9. Vì sao `depends_on: condition: service_healthy` không phải LB traffic switch?
-10. `docker compose up -d` thành công có chứng minh HTTP service ready không?
-11. Vì sao `docker wait` không phải readiness gate?
-12. Nếu Compose hỗ trợ `up --wait`, nó vẫn thiếu loại kiểm chứng nào?
-13. Một readiness endpoint nên kiểm tra dependency bắt buộc ra sao?
-14. Vì sao không nên thực hiện migration bên trong `/ready`?
-15. Vì sao healthcheck quá phụ thuộc external DB có thể làm hệ thống không ổn định?
-16. Blue–green giữ blue hoạt động cho đến khi nào?
-17. Đâu là điểm quyết định chuyển route trong blue–green?
-18. Rolling update cần overlap capacity để làm gì?
-19. Vì sao giữ old/new cùng lúc có thể bị xung đột port trên single host?
-20. Canary deployment cần bộ phận nào để kiểm soát traffic weights?
-21. Vì sao cần metrics per-version khi triển khai canary?
-22. Readiness gate chỉ chạy một lần có giải quyết mất readiness sau cutover không?
-23. Vì sao việc candidate trả 200 chưa đủ nếu route thực vẫn trỏ blue?
-24. Cần làm gì để chứng minh đúng image digest và version đang được gọi?
-25. Vì sao healthcheck nội bộ không thay external synthetic probe?
-26. Trong lab, vì sao blue và green dùng cổng host khác nhau?
-27. Lab mô phỏng readiness bằng cách nào và giới hạn của mô phỏng đó là gì?
-28. Vì sao gateway của lab chỉ chấp nhận `blue` hoặc `green` thay URL tùy ý?
-29. Vì sao gateway mount directory `routing/`, không chỉ bind mount riêng `active.txt`?
-30. Vì sao dùng rename trong cùng directory khi đổi file route?
-31. Vì sao green phải đạt cả Docker health và HTTP `/ready` trước cutover?
-32. Vì sao phải kiểm tra `/version` ngoài `/ready`?
-33. Đoạn polling gate cần timeout tổng để làm gì?
-34. Khi green chưa ready sau deadline, route nên giữ ở đâu?
-35. Sau switch, vì sao phải probe qua gateway?
-36. Khi gateway trả HTTP 502, điều đó chứng minh điều gì về router và upstream?
-37. Rollback route từ green sang blue có tự rollback database writes không?
-38. Vì sao không nên xóa blue ngay sau cutover?
-39. Giao tiếp WebSocket/gRPC dài có rủi ro gì trong quá trình drain?
-40. `stop_grace_period` có tự làm ứng dụng xử lý SIGTERM đúng không?
-41. PID 1 và Dockerfile exec form có liên quan gì tới shutdown?
-42. Chiến lược expand–migrate–contract bảo vệ rollback ra sao?
-43. Docker Swarm `start-first` có tự bảo đảm HTTP readiness gate tuyệt đối không?
-44. Vì sao Swarm update `monitor` không đồng nghĩa kiểm tra mọi giao dịch nghiệp vụ?
-45. Compose standalone có native multi-host zero-downtime routing không?
-46. Những nguyên nhân nào khiến Docker health healthy nhưng LB vẫn 502?
-47. Tại sao phải đo CPU/RAM khi blue và green cùng tồn tại?
-48. Trong trường hợp nào release phải bị chặn dù `/ready=200`?
-49. Vì sao health endpoint không nên trả secret/stack trace công khai?
-50. Những bằng chứng nào phải được lưu để điều tra một cutover thất bại?
+1. Why is `docker ps` showing `Up` insufficient to route traffic to an instance?
+2. What is the difference between liveness and readiness?
+3. Why can `/live=200` and `/ready=503` both be accurate at the same time?
+4. How many primary health states does Docker `HEALTHCHECK` track, and what are its limits?
+5. Does Docker Engine automatically restart an `unhealthy` container by default?
+6. Does `start_period` mean healthchecks are completely skipped during that window?
+7. What happens if a healthcheck succeeds early inside `start_period` and later fails?
+8. Why should the HTTP client `timeout` be shorter than the healthcheck timeout?
+9. Why is `depends_on: condition: service_healthy` not an LB traffic switch?
+10. Does a successful `docker compose up -d` prove the HTTP service is ready?
+11. Why is `docker wait` not a readiness gate?
+12. If Compose supports `up --wait`, what verification does it still omit?
+13. How should a readiness endpoint check critical dependencies?
+14. Why should migrations never run inside `/ready`?
+15. Why can a healthcheck overly dependent on an external DB destabilize the system?
+16. How long should blue stay running in a blue–green deployment?
+17. What triggers the decision to switch routes in blue–green?
+18. Why do rolling updates need overlap capacity?
+19. Why can keeping old and new running concurrently cause port conflicts on a single host?
+20. What component does a canary deployment need to control traffic weights?
+21. Why are per-version metrics required during canary rollouts?
+22. Does a one-time readiness gate protect against losing readiness post-cutover?
+23. Why is a candidate returning 200 insufficient if the real route still points to blue?
+24. How do you prove the right image digest and version are actually answering calls?
+25. Why do internal healthchecks not replace external synthetic probes?
+26. In the lab, why do blue and green use different host ports?
+27. How does the lab simulate readiness, and what are its limitations?
+28. Why does the lab gateway accept only `blue` or `green` instead of arbitrary URLs?
+29. Why does the gateway mount the `routing/` directory instead of bind-mounting `active.txt` directly?
+30. Why rename within the same directory when updating the route file?
+31. Why must green pass both Docker health and HTTP `/ready` before cutover?
+32. Why check `/version` in addition to `/ready`?
+33. Why does the polling gate loop need an overall timeout?
+34. When green fails to become ready by the deadline, where should the route stay?
+35. After switching, why probe through the gateway?
+36. When the gateway returns HTTP 502, what does that show about the router and upstream?
+37. Does rolling back the route from green to blue revert database writes?
+38. Why should you not delete blue immediately after cutover?
+39. What risks do long-lived WebSocket/gRPC connections pose during draining?
+40. Does `stop_grace_period` automatically make an app handle `SIGTERM` properly?
+41. How do PID 1 and Dockerfile exec form affect shutdown?
+42. How does expand–migrate–contract protect rollbacks?
+43. Does Docker Swarm `start-first` guarantee an HTTP readiness gate?
+44. Why is Swarm update `monitor` not equivalent to validating all business transactions?
+45. Does standalone Compose offer native multi-host zero-downtime routing?
+46. What causes an LB to return 502 even when Docker reports `healthy`?
+47. Why measure CPU/RAM while blue and green coexist?
+48. When must a release be blocked even if `/ready=200`?
+49. Why must health endpoints never return secrets or stack traces publicly?
+50. What evidence must be preserved to investigate a failed cutover?
 
-**Ghi nhớ:** **Container `running` không đồng nghĩa ứng dụng `ready`**. Thiết kế `/live` và `/ready` theo hợp đồng rõ ràng; dùng Docker `HEALTHCHECK` để quan sát trạng thái nhưng **không coi `healthy` hay Compose `depends_on` là thao tác chuyển lưu lượng tự động**. Giữ phiên bản cũ phục vụ, khởi động phiên bản mới ở đường riêng, chờ **đúng artifact + healthy + HTTP readiness + dependency/network checks**, rồi mới thay route/weight. Sau cutover, **kiểm chứng qua ingress thật và theo dõi SLO**, giữ rollback window, drain kết nối và bảo vệ dữ liệu bằng migration tương thích. Đừng hứa zero downtime chỉ từ một lần `curl 200`; **khả năng phục hồi được chứng minh bằng metrics, tests và rollback đã diễn tập**.
+**Remember:** **Container `running` does not mean application `ready`**. Design `/live` and `/ready` with clear contracts; use Docker `HEALTHCHECK` to observe state, yet **never treat `healthy` or Compose `depends_on` as automatic traffic shifting**. Keep the old version serving, start the new version on a separate path, wait for **exact artifact + healthy + HTTP readiness + dependency/network checks**, and only then switch routes/weights. Post-cutover, **verify via real ingress and monitor SLOs**, maintain a rollback window, drain connections, and protect data with compatible migrations. Never promise zero downtime from a single `curl 200`; **resilience is proven through metrics, tests, and rehearsed rollbacks**.

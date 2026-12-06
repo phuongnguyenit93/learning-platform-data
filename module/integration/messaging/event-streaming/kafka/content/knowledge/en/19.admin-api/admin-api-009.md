@@ -1,29 +1,29 @@
-# Tính lũy đẳng, timeout và kiểm tra kết quả thao tác quản trị
+# Idempotency, Timeouts, and Verifying Administrative Operation Outcomes
 
-Kafka Admin API cho phép ứng dụng tạo topic, tăng số partition, thay đổi cấu hình, quản lý ACL và kiểm tra trạng thái cluster. Các thao tác này thường được thực hiện qua AdminClient và trả kết quả bất đồng bộ. Trong môi trường phân tán, một request có thể đã được broker áp dụng nhưng response bị mất hoặc đến muộn. Vì vậy, ứng dụng không thể kết luận thao tác thất bại chỉ vì phía gọi nhận timeout.
+The Kafka Admin API lets applications create topics, increase partitions, modify configurations, manage ACLs, and inspect cluster state. These operations are typically executed through `AdminClient` and return results asynchronously. In distributed environments, a request may have been applied by the broker while the response was lost or arrived late. Consequently, an application cannot conclude an operation failed simply because the caller received a timeout.
 
-Muốn quản trị an toàn, cần kết hợp ba nguyên tắc:
+Safe administration requires combining three principles:
 
-- **Xác định trạng thái mong muốn:** mô tả topic, partition, config hoặc ACL cần đạt.
-- **Thực hiện thao tác có kiểm soát:** phân loại lỗi, đặt timeout và retry có giới hạn.
-- **Đối soát trạng thái thực tế:** dùng các API describe để xác minh broker đã áp dụng gì trước khi gửi lại thao tác.
+- **Define the desired state:** specify the target topic, partitions, configs, or ACLs.
+- **Execute operations in a controlled manner:** classify errors, configure timeouts, and bound retries.
+- **Reconcile against actual state:** use describe APIs to verify what the broker applied before resending operations.
 
-Đây là cách xây dựng hành vi lũy đẳng ở tầng ứng dụng. Không phải mọi Admin API đều có semantics lũy đẳng giống nhau; phải hiểu ý nghĩa từng thao tác và kiểm tra trạng thái cuối cùng.
+This is how idempotent behavior is built at the application layer. Not every Admin API has the same idempotency semantics; you must understand the meaning of each operation and verify the resulting state.
 
-## 1. Vì sao thao tác quản trị cần tính lũy đẳng?
+## 1. Why do administrative operations need idempotency?
 
-Giả sử một automation gọi CreateTopics để tạo topic orders. Broker tạo topic thành công, nhưng response bị mất do kết nối mạng. Client nhận timeout và không biết topic đã được tạo hay chưa.
+Suppose an automation calls `CreateTopics` to create topic `orders`. The broker creates the topic successfully, but the response is lost due to a network blip. The client gets a timeout and does not know whether the topic was created.
 
-Nếu ứng dụng gửi lại request một cách mù quáng, broker có thể trả TopicExistsException. Đây không nhất thiết là lỗi nghiệp vụ: có thể request đầu đã thành công, hoặc topic đã tồn tại từ trước với cấu hình khác.
+If the application blindly resends the request, the broker may return `TopicExistsException`. This is not necessarily a business error: either the first request succeeded, or the topic already existed beforehand with a different configuration.
 
-Tình huống tương tự xảy ra với các thao tác khác:
+Similar scenarios occur with other operations:
 
-- CreatePartitions đã tăng partition nhưng response bị timeout.
-- IncrementalAlterConfigs đã cập nhật config nhưng caller không nhận được kết quả.
-- DeleteTopics đã yêu cầu xóa nhưng quá trình xóa chưa hoàn tất.
-- Một request quản trị tác động đến nhiều topic, trong đó một số thành công và một số thất bại.
+- `CreatePartitions` increased partitions, but the response timed out.
+- `IncrementalAlterConfigs` updated configs, but the caller did not receive the result.
+- `DeleteTopics` requested deletion, but deletion has not finished yet.
+- An administrative request targets multiple topics, where some succeed and some fail.
 
-Sơ đồ tình huống timeout không xác định:
+Sequence diagram for an ambiguous timeout:
 
 ~~~mermaid
 sequenceDiagram
@@ -32,43 +32,43 @@ sequenceDiagram
 
     App->>Broker: Create topic orders
     Broker->>Broker: Apply topic creation
-    Broker--xApp: Response bị mất
-    Note over App: Caller nhận timeout<br/>không biết thao tác đã áp dụng chưa
+    Broker--xApp: Response lost
+    Note over App: Caller gets timeout<br/>unknown whether operation applied
     App->>Broker: Describe topic orders
-    Broker-->>App: Trạng thái thực tế
-    App->>App: So sánh desired state với actual state
+    Broker-->>App: Actual state
+    App->>App: Compare desired state with actual state
 ~~~
 
-Timeout là kết quả về thời gian chờ của caller. Nó không phải bằng chứng rằng broker đã rollback thao tác.
+A timeout reflects the caller's wait expiration. It is not proof that the broker rolled back the operation.
 
-## 2. Idempotency ở tầng Admin API là gì?
+## 2. What is idempotency at the Admin API layer?
 
-Một thao tác lũy đẳng có thể được gọi lại mà trạng thái cuối cùng vẫn như sau một lần thực hiện. Với quản trị Kafka, cách thiết kế hữu ích là mô tả trạng thái mong muốn rồi đối chiếu với trạng thái thực tế.
+An idempotent operation can be invoked repeatedly while leaving the final state identical to executing it once. For Kafka administration, a practical design is to describe the desired state and reconcile it against the actual state.
 
-Ví dụ mong muốn:
+Desired state example:
 
-- Topic orders tồn tại.
-- Topic có 12 partition.
-- Mỗi partition có replication factor bằng 3.
-- min.insync.replicas bằng 2.
+- Topic `orders` exists.
+- Topic has 12 partitions.
+- Each partition has replication factor 3.
+- `min.insync.replicas` equals 2.
 
-Thay vì chỉ gọi lệnh create mỗi lần chạy, ứng dụng kiểm tra trạng thái trước, thực hiện phần còn thiếu rồi đọc lại để xác nhận.
+Instead of blindly issuing a create command on every run, the application checks existing state first, applies only missing changes, and reads back to confirm.
 
-| Thao tác | Hành vi khi gọi lại | Cách làm an toàn |
+| Operation | Behavior when re-invoked | Safe handling |
 |---|---|---|
-| CreateTopics | Có thể trả TopicExistsException nếu topic đã tồn tại | Describe topic và so sánh partition, replica, config |
-| CreatePartitions | Không thể giảm partition; lặp lại số lượng hiện tại có thể bị từ chối | Đọc số partition hiện tại, chỉ tăng khi thấp hơn mục tiêu |
-| IncrementalAlterConfigs với SET | Đặt config về cùng một giá trị mong muốn | Đọc lại config để xác minh |
-| IncrementalAlterConfigs với DELETE | Xóa override để quay về giá trị mặc định | Xác minh trạng thái override/default |
-| IncrementalAlterConfigs với APPEND | Có thể thêm phần tử vào cấu hình dạng danh sách | Không lặp mù; đọc danh sách trước và sau |
-| DeleteTopics | Topic có thể đang trong quá trình xóa hoặc đã biến mất | Describe và xác nhận trạng thái cuối |
-| CreateAcls | ACL binding có thể đã tồn tại | Describe ACL để so sánh binding thực tế |
+| `CreateTopics` | May return `TopicExistsException` if the topic already exists | Describe topic and compare partitions, replicas, and configs |
+| `CreatePartitions` | Cannot reduce partitions; repeating current count may be rejected | Read current partition count; increase only when below target |
+| `IncrementalAlterConfigs` with `SET` | Sets config to the specified value | Re-read config to verify |
+| `IncrementalAlterConfigs` with `DELETE` | Removes override to fall back to default | Verify override/default state |
+| `IncrementalAlterConfigs` with `APPEND` | Can add elements to list-typed configs | Do not repeat blindly; read list before and after |
+| `DeleteTopics` | Topic may be in deleting state or already gone | Describe and confirm final state |
+| `CreateAcls` | ACL binding may already exist | Describe ACLs to compare actual bindings |
 
-Điểm quan trọng: **lũy đẳng của trạng thái mong muốn khác với lũy đẳng của request giao thức**. Ứng dụng phải xác minh kết quả thay vì giả định mọi request lặp đều an toàn.
+Key distinction: **desired-state idempotency differs from protocol-request idempotency**. The application must verify outcomes rather than assuming every repeated request is safe.
 
-## 3. AdminClient trả kết quả bất đồng bộ
+## 3. AdminClient returns results asynchronously
 
-Java AdminClient cung cấp các API quản trị trả về result object chứa KafkaFuture. Ví dụ:
+Java `AdminClient` exposes administrative APIs returning result objects that contain `KafkaFuture` instances. For example:
 
 ~~~java
 CreateTopicsResult result =
@@ -77,51 +77,51 @@ CreateTopicsResult result =
 result.all().get();
 ~~~
 
-Lời gọi createTopics trả về trước khi toàn bộ thao tác hoàn tất. Phương thức get chờ kết quả. Trong code production, nên dùng timeout rõ ràng và xử lý exception.
+Calling `createTopics` returns before the operation finishes. Calling `get` blocks for the result. In production code, always use explicit timeouts and handle exceptions.
 
-Một số API result có thể cung cấp future theo từng resource:
+Several API results provide per-resource futures:
 
-- CreateTopicsResult có map future theo topic.
-- CreatePartitionsResult có map future theo topic.
-- AlterConfigsResult hoặc IncrementalAlterConfigsResult có future theo ConfigResource.
-- DeleteTopicsResult có future theo tên topic.
+- `CreateTopicsResult` has a future map keyed by topic.
+- `CreatePartitionsResult` has a future map keyed by topic.
+- `AlterConfigsResult` or `IncrementalAlterConfigsResult` has futures keyed by `ConfigResource`.
+- `DeleteTopicsResult` has futures keyed by topic name.
 
-Khi thao tác trên nhiều resource, không giả định tất cả thành công hoặc tất cả thất bại cùng lúc. Một số resource có thể thành công trong khi resource khác lỗi. Hãy kiểm tra kết quả theo từng resource nếu cần phục hồi chính xác.
+When operating on multiple resources, do not assume all succeed or all fail together. Some resources may succeed while others fail. Check per-resource results when accurate recovery is required.
 
-## 4. Phân biệt các loại timeout
+## 4. Distinguishing timeout layers
 
-Có nhiều lớp timeout trong AdminClient. Chúng có ý nghĩa khác nhau.
+`AdminClient` has multiple timeout layers with distinct meanings.
 
-| Cấu hình | Phạm vi | Ý nghĩa |
+| Configuration | Scope | Meaning |
 |---|---|---|
-| request.timeout.ms | Một request mạng | Thời gian client chờ response cho request trước khi xem request timeout |
-| default.api.timeout.ms | Một thao tác Admin API | Timeout mặc định cho API nếu không truyền timeout riêng |
-| Timeout truyền vào Future.get | Thread ứng dụng đang chờ | Giới hạn thời gian caller chờ kết quả future |
-| retry.backoff.ms | Client retry | Khoảng chờ cơ sở giữa các lần retry |
-| retry.backoff.max.ms | Client retry | Giới hạn trên cho backoff tăng dần ở các client hỗ trợ |
-| transaction.timeout.ms | Kafka transaction | Không phải timeout của Admin API |
+| `request.timeout.ms` | Single network request | How long the client waits for a response before marking that request timed out |
+| `default.api.timeout.ms` | Single Admin API operation | Default operation timeout when no explicit timeout is passed |
+| Timeout passed to `Future.get` | Waiting application thread | Bound on how long the caller waits for the future result |
+| `retry.backoff.ms` | Client retries | Base pause between retry attempts |
+| `retry.backoff.max.ms` | Client retries | Upper bound for exponential backoff on supported clients |
+| `transaction.timeout.ms` | Kafka transactions | Not an Admin API timeout |
 
-Không nhầm request timeout với API timeout. Một thao tác quản trị có thể phát sinh nhiều request hoặc cần thời gian coordinator/controller xử lý; default API timeout bao quát thời gian chờ của thao tác ở tầng client.
+Do not confuse request timeout with API timeout. A single administrative operation may trigger multiple requests or require coordinator/controller processing time; the default API timeout covers the client-side operation budget.
 
-### 4.1. Timeout khi chờ Future.get()
+### 4.1. Timeout when waiting on Future.get()
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
     result.all().get(30, TimeUnit.SECONDS);
 } catch (TimeoutException timeout) {
-    // Caller hết thời gian chờ.
+    // Caller wait timed out.
 }
 ~~~
 
-Timeout ở Future.get không chứng minh request đã bị hủy ở broker. Request có thể vẫn được xử lý, hoặc đã thành công nhưng response chưa về.
+A timeout in `Future.get` does not prove the request was canceled at the broker. The request may still be in progress, or may have succeeded while the response has not arrived.
 
-Sau timeout, bước tiếp theo nên là đọc trạng thái thực tế bằng describe API. Chỉ gửi lại thao tác sau khi đã xác định trạng thái hiện tại và quy tắc retry cho thao tác đó.
+After a timeout, the next step should be reading actual state via a describe API. Resend the operation only after determining current state and applying the operation's retry rules.
 
-### 4.2. Timeout của API và timeout của request
+### 4.2. API timeout and request timeout
 
-Có thể cấu hình AdminClient:
+You can configure `AdminClient`:
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092
@@ -132,44 +132,44 @@ retry.backoff.ms=200
 retry.backoff.max.ms=1000
 ~~~
 
-Các giá trị là ví dụ. Cần chọn timeout dựa trên độ trễ mạng, tải controller, kích thước thao tác và SLA của automation.
+These values are examples. Choose timeouts based on network latency, controller load, operation size, and automation SLAs.
 
-Tăng timeout quá cao có thể khiến job treo lâu khi cluster không khỏe. Đặt timeout quá thấp có thể làm ứng dụng báo lỗi dù broker vẫn đang thực hiện thao tác.
+Setting timeouts too high can hang jobs when the cluster is unhealthy. Setting timeouts too low can cause the application to report errors while brokers are still executing the operation.
 
-## 5. Retry nội bộ của AdminClient và retry của ứng dụng
+## 5. AdminClient internal retries vs. application retries
 
-AdminClient có thể tự retry một số lỗi tạm thời theo protocol và cấu hình client. Ứng dụng không nên tạo thêm vòng retry không giới hạn bên ngoài mà không phân loại lỗi.
+`AdminClient` can internally retry certain transient errors per protocol and client configuration. Applications should not wrap calls in unbounded outer retry loops without classifying errors.
 
-Phân nhóm thường gặp:
+Common error categories:
 
-| Nhóm lỗi | Ví dụ | Hành động |
+| Error category | Examples | Action |
 |---|---|---|
-| Lỗi tạm thời | NetworkException, broker/controller unavailable, request timeout | Cho client retry; nếu kết quả cuối không rõ thì reconcile bằng describe |
-| Trạng thái đã tồn tại | TopicExistsException | Describe và so sánh cấu hình mong muốn |
-| Trạng thái không hợp lệ | InvalidPartitionsException, InvalidConfigurationException | Đọc trạng thái hiện tại, sửa desired state hoặc dừng |
-| Quyền truy cập | AuthorizationException | Không retry liên tục; kiểm tra ACL/principal |
-| Cấu hình sai | ConfigException, invalid request | Sửa input hoặc phiên bản client |
-| Resource không tồn tại | UnknownTopicOrPartitionException | Xác minh resource name và trạng thái thao tác |
-| Lỗi không xác định sau timeout | Caller không biết broker đã áp dụng chưa | Đọc trạng thái thực tế trước khi quyết định |
+| Transient errors | `NetworkException`, broker/controller unavailable, request timeout | Let client retry; if final outcome is unknown, reconcile with describe |
+| Already exists | `TopicExistsException` | Describe and compare with desired config |
+| Invalid state | `InvalidPartitionsException`, `InvalidConfigurationException` | Read current state, fix desired state, or halt |
+| Access permissions | `AuthorizationException` | Do not retry repeatedly; check ACLs/principal |
+| Invalid config | `ConfigException`, invalid request | Fix input or client version |
+| Resource not found | `UnknownTopicOrPartitionException` | Verify resource name and operation status |
+| Unknown outcome after timeout | Caller does not know whether broker applied change | Read actual state before deciding |
 
-Retry chỉ phù hợp khi lỗi có khả năng tự phục hồi. Authorization failure hoặc cấu hình sai sẽ không tự biến mất sau vài lần thử.
+Retries only make sense for recoverable errors. Authorization failures or invalid configurations will not resolve themselves across retries.
 
-Một vòng retry ứng dụng nên có:
+An application retry loop should enforce:
 
-- Số lần thử tối đa.
-- Deadline tổng thể.
-- Exponential backoff và jitter.
-- Phân loại retriable/non-retriable.
-- Reconciliation giữa các lần thử.
-- Log và metric cho từng resource.
+- Maximum attempt count.
+- Overall deadline.
+- Exponential backoff and jitter.
+- Retriable vs. non-retriable classification.
+- Reconciliation between attempts.
+- Per-resource logging and metrics.
 
-Không retry toàn bộ batch nếu chỉ một topic thất bại mà các topic khác đã được tạo thành công.
+Do not retry an entire batch if only one topic failed while the other topics were already created successfully.
 
-## 6. Mẫu xử lý CreateTopics an toàn
+## 6. Safe CreateTopics pattern
 
-Mục tiêu không chỉ là gửi CreateTopics mà là bảo đảm topic đạt trạng thái mong muốn.
+The goal is not merely sending `CreateTopics`, but ensuring the topic reaches its desired state.
 
-Ví dụ topic orders cần 6 partition và replication factor 3:
+Example ensuring topic `orders` has 6 partitions and replication factor 3:
 
 ~~~java
 import java.util.List;
@@ -207,11 +207,11 @@ public class TopicProvisioner {
             if (!hasCause(exception, TopicExistsException.class)) {
                 throw exception;
             }
-            // Topic đã tồn tại: cần kiểm tra actual state bên dưới.
+            // Topic already exists: inspect actual state below.
 
         } catch (TimeoutException timeout) {
-            // Kết quả chưa xác định. Không gửi create lặp ngay.
-            // Đối soát bằng describe topic.
+            // Outcome unknown. Do not immediately re-send create.
+            // Reconcile using describe topic.
         }
 
         TopicDescription actual = admin
@@ -257,13 +257,13 @@ public class TopicProvisioner {
 }
 ~~~
 
-Đây là ví dụ kiểm tra topic đã tồn tại và xác minh số partition/replica. Trong triển khai thực tế, khi CreateTopics timeout, describe có thể cần được thử lại trong một deadline ngắn vì thao tác tạo có thể vẫn đang hoàn tất. Nếu topic chưa xuất hiện sau deadline, job cần báo trạng thái chưa xác định hoặc tiếp tục reconciliation theo chính sách; không tạo vòng create vô hạn.
+This example checks if the topic exists and verifies partition count and replication factor. In production implementations, when `CreateTopics` times out, `describeTopics` may need to be retried within a short deadline because creation may still be finishing. If the topic still has not appeared after the deadline, the job should report an unknown state or continue reconciliation per policy; never run an infinite create loop.
 
-Nếu replication factor thực tế khác mục tiêu, tăng replication factor không được thực hiện bằng CreateTopics. Cần lập kế hoạch replica reassignment riêng. Tương tự, partition count chỉ có thể tăng, không thể giảm bằng CreatePartitions.
+If the actual replication factor differs from target, increasing replication factor is not performed via `CreateTopics`. Plan a separate replica reassignment. Similarly, partition counts can only be increased, not decreased, via `CreatePartitions`.
 
-### 6.1. validateOnly không thay thế reconciliation
+### 6.1. validateOnly does not replace reconciliation
 
-CreateTopicsOptions có thể dùng validateOnly để kiểm tra request mà không tạo topic:
+`CreateTopicsOptions` can use `validateOnly` to check a request without creating the topic:
 
 ~~~java
 CreateTopicsOptions options =
@@ -272,11 +272,11 @@ CreateTopicsOptions options =
 admin.createTopics(List.of(request), options);
 ~~~
 
-ValidateOnly hữu ích để phát hiện một số lỗi request trước khi thực hiện. Nó không giữ chỗ tên topic, không ngăn thay đổi cluster giữa lúc validate và create, và không chứng minh thao tác thật sẽ thành công sau đó.
+`validateOnly` helps catch certain request errors before execution. It does not reserve topic names, prevent cluster changes between validation and creation, or prove the real operation will succeed afterward.
 
-## 7. Tăng partition theo desired state
+## 7. Increasing partitions by desired state
 
-CreatePartitions chỉ tăng số partition. Một automation nên đọc số partition hiện tại rồi so sánh với mục tiêu.
+`CreatePartitions` only increases partition counts. Automation should read the current partition count and compare it against the target.
 
 ~~~java
 int currentCount = admin
@@ -297,18 +297,18 @@ if (currentCount < desiredCount) {
     );
 }
 
-// Đọc lại để xác minh số partition thực tế.
+// Read back to verify actual partition count.
 ~~~
 
-Nếu request tăng partition đã thành công nhưng response timeout, lần chạy sau sẽ đọc thấy số partition mới. Khi actual state bằng desired state, không cần gửi lại CreatePartitions.
+If the partition increase succeeded while the response timed out, the next run will observe the new partition count. When actual state matches desired state, there is no need to resend `CreatePartitions`.
 
-Cần lưu ý việc tăng partition có thể làm thay đổi key-to-partition mapping với partitioner mặc định. Record cùng key được gửi sau khi tăng partition có thể đi vào partition khác, ảnh hưởng thứ tự theo key trên toàn topic. Hãy đánh giá tác động nghiệp vụ trước khi tăng partition.
+Note that increasing partitions can change key-to-partition mapping under the default partitioner. Records with the same key sent after the partition increase may route to a different partition, affecting topic-wide key ordering. Evaluate business impact before increasing partitions.
 
-## 8. Thay đổi config bằng IncrementalAlterConfigs
+## 8. Modifying configs with IncrementalAlterConfigs
 
-Với topic configuration, nên ưu tiên IncrementalAlterConfigs trong các phiên bản hỗ trợ thay vì thay toàn bộ config bằng AlterConfigs cũ.
+For topic configurations, prefer `IncrementalAlterConfigs` on supported versions instead of replacing all configs with the legacy `AlterConfigs`.
 
-Ví dụ đặt min.insync.replicas thành 2:
+Example setting `min.insync.replicas` to 2:
 
 ~~~java
 import java.util.List;
@@ -335,18 +335,18 @@ admin.incrementalAlterConfigs(
 ).all().get(30, TimeUnit.SECONDS);
 ~~~
 
-Các operation type:
+Operation types:
 
-| Operation | Ý nghĩa | Lưu ý lũy đẳng |
+| Operation | Meaning | Idempotency notes |
 |---|---|---|
-| SET | Đặt config về giá trị chỉ định | Thường phù hợp với desired-state reconciliation |
-| DELETE | Xóa override để dùng giá trị mặc định | Xác minh effective/default config sau thao tác |
-| APPEND | Thêm giá trị vào config dạng danh sách | Không lặp mù vì có thể thêm phần tử trùng |
-| SUBTRACT | Loại giá trị khỏi config dạng danh sách | Đọc lại để xác nhận danh sách cuối |
+| `SET` | Set config to specified value | Usually suits desired-state reconciliation |
+| `DELETE` | Remove override to use default value | Verify effective/default config afterward |
+| `APPEND` | Add value to list-typed config | Do not repeat blindly as it may duplicate entries |
+| `SUBTRACT` | Remove value from list-typed config | Read back to confirm final list |
 
-Sau khi SET hoặc DELETE, cần describeConfigs để xác minh. Với DELETE, giá trị hiệu lực có thể đến từ default broker hoặc config kế thừa; phân biệt việc xóa override với việc giá trị hiệu lực biến mất.
+After `SET` or `DELETE`, call `describeConfigs` to verify. With `DELETE`, the effective value may come from broker defaults or inherited configs; distinguish removing an override from the effective value disappearing.
 
-### 8.1. Đọc lại config sau khi thay đổi
+### 8.1. Reading back config after modification
 
 ~~~java
 Config actual = admin.describeConfigs(List.of(resource))
@@ -368,28 +368,28 @@ if (!"2".equals(effectiveValue)) {
 }
 ~~~
 
-Một số config có thể được đánh dấu là default hoặc synonym. Nếu mục tiêu là xác minh override cụ thể, cần xem metadata config entry và config synonyms phù hợp với phiên bản Kafka thay vì chỉ so sánh value.
+Some configs may be flagged as default or synonym. If your goal is verifying a specific override, check config entry metadata and config synonyms appropriate for your Kafka version instead of comparing values alone.
 
-## 9. DeleteTopics và trạng thái xóa bất đồng bộ
+## 9. DeleteTopics and asynchronous deletion state
 
-DeleteTopics cũng có kết quả không xác định khi caller timeout. Topic có thể đã nhận yêu cầu xóa nhưng metadata chưa biến mất ngay lập tức.
+`DeleteTopics` also yields an unknown outcome when the caller times out. The topic may have received the deletion request while metadata has not vanished immediately.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Gửi DeleteTopics.
-2. Chờ future trong deadline.
-3. Nếu timeout hoặc response không rõ, gọi DescribeTopics.
-4. Nếu topic không còn tồn tại, xem thao tác đã đạt trạng thái mong muốn.
-5. Nếu topic vẫn tồn tại, kiểm tra trạng thái controller, cấu hình delete.topic.enable, quyền và log broker.
-6. Chỉ gửi lại yêu cầu theo chính sách retry có giới hạn.
+1. Send `DeleteTopics`.
+2. Wait on the future within a deadline.
+3. On timeout or unclear response, call `DescribeTopics`.
+4. If the topic no longer exists, consider the desired state reached.
+5. If the topic still exists, inspect controller status, `delete.topic.enable` config, permissions, and broker logs.
+6. Resend the request only according to bounded retry policies.
 
-Xóa topic là thao tác phá hủy dữ liệu. Automation nên yêu cầu tên resource chính xác, ghi audit log và kiểm tra danh sách topic trước khi xóa. Không coi UnknownTopicOrPartitionException là bằng chứng duy nhất của thành công nếu tên topic có thể bị gõ sai.
+Deleting a topic is a destructive operation. Automation should require exact resource names, write audit logs, and inspect topic listings before deleting. Do not treat `UnknownTopicOrPartitionException` as sole proof of success if the topic name could have been mistyped.
 
-## 10. Nhiều resource có thể thành công một phần
+## 10. Multiple resources can partially succeed
 
-Khi gọi một API trên nhiều topic hoặc ConfigResource, kết quả không nhất thiết nguyên tử trên toàn bộ danh sách.
+When invoking an API across multiple topics or `ConfigResource` items, the outcome is not necessarily atomic across the whole list.
 
-Ví dụ tạo ba topic cùng lúc:
+Example creating three topics at once:
 
 ~~~java
 CreateTopicsResult result = admin.createTopics(List.of(
@@ -399,21 +399,21 @@ CreateTopicsResult result = admin.createTopics(List.of(
 ));
 ~~~
 
-Có thể orders và payments thành công trong khi shipments thất bại vì cấu hình hoặc quyền. Future tổng hợp result.all() có thể báo lỗi nếu một phần thất bại, nhưng không có nghĩa các topic thành công đã bị rollback.
+`orders` and `payments` may succeed while `shipments` fails due to configuration or permissions. The aggregate `result.all()` future may fail if one part fails, but that does not roll back the topics that succeeded.
 
-Cách xử lý:
+How to handle:
 
-- Đọc future theo từng topic từ result.values().
-- Ghi nhận trạng thái riêng cho từng resource.
-- Reconcile từng resource với desired state.
-- Chỉ retry resource thất bại hoặc còn trạng thái chưa xác định.
-- Không xóa các resource đã thành công chỉ để giả lập rollback toàn batch nếu không có kế hoạch rõ ràng.
+- Read futures per topic from `result.values()`.
+- Record status individually per resource.
+- Reconcile each resource against desired state.
+- Retry only failed resources or resources in unknown state.
+- Do not delete succeeded resources merely to simulate batch rollback unless you have a clear plan.
 
-Admin API không phải transaction tổng quát cho nhiều loại thao tác quản trị. Nếu cần thay đổi nhiều resource, hãy thiết kế workflow có checkpoint và khả năng chạy lại.
+The Admin API is not a general-purpose transaction across administrative operations. If you must alter multiple resources, design workflows with checkpoints and re-entrancy.
 
-## 11. Java AdminClient: cấu hình và quản lý lifecycle
+## 11. Java AdminClient: configuration and lifecycle management
 
-Ví dụ tạo AdminClient:
+Example creating `AdminClient`:
 
 ~~~java
 import java.time.Duration;
@@ -433,135 +433,135 @@ props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 30000);
 props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 60000);
 
 try (AdminClient admin = AdminClient.create(props)) {
-    // Thực hiện create/describe/alter/delete và xác minh kết quả.
+    // Perform create/describe/alter/delete and verify results.
 }
 ~~~
 
-AdminClient có tài nguyên mạng và thread nền. Nên tái sử dụng một instance cho nhóm công việc quản trị có vòng đời phù hợp, sau đó đóng bằng try-with-resources hoặc close có timeout.
+`AdminClient` maintains network resources and background threads. Reuse one instance across administrative tasks with an appropriate lifecycle, then close via `try-with-resources` or `close` with a timeout.
 
-Không tạo AdminClient mới cho mỗi request HTTP nếu service có thể tái sử dụng một client thread-safe. Cần quản lý shutdown để các thao tác đang chờ có thời gian hoàn tất hoặc được ghi nhận là chưa xác định.
+Do not create a new `AdminClient` for every HTTP request if a service can reuse a single thread-safe client. Manage shutdown so in-flight operations have time to complete or are recorded as unknown.
 
-## 12. Timeout, deadline và backoff ở tầng ứng dụng
+## 12. Application-layer timeouts, deadlines, and backoff
 
-Một workflow quản trị nên có deadline tổng thể thay vì mỗi bước có thể retry vô hạn.
+An administrative workflow should enforce an overall deadline instead of allowing each step to retry indefinitely.
 
-Ví dụ:
+Example:
 
-| Lần thử | Backoff minh họa |
+| Attempt | Illustrative backoff |
 |---:|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1,6 giây |
-| 5 | 3,2 giây |
+| 4 | 1.6 seconds |
+| 5 | 3.2 seconds |
 
-Thêm jitter để nhiều automation không đồng loạt retry khi controller vừa phục hồi. Backoff không thay thế timeout; mỗi lần chờ và gọi describe đều tiêu thụ ngân sách deadline.
+Add jitter so multiple automations do not retry in lockstep when the controller recovers. Backoff does not replace timeouts; each wait and describe call consumes the deadline budget.
 
-Một workflow có thể gồm:
+A workflow can proceed as:
 
-1. Đọc actual state.
-2. Nếu đã đúng desired state, kết thúc thành công.
-3. Nếu còn thiếu, gửi một thao tác phù hợp.
-4. Chờ future trong timeout.
-5. Nếu kết quả không rõ, describe lại.
-6. Nếu trạng thái chưa đạt và lỗi có thể retry, backoff rồi thử lại trong giới hạn.
-7. Nếu lỗi permanent hoặc hết deadline, báo trạng thái và resource cụ thể.
+1. Read actual state.
+2. If already matching desired state, finish successfully.
+3. If gaps remain, send one appropriate operation.
+4. Wait on the future within timeout.
+5. If outcome is unknown, re-describe.
+6. If state is not yet reached and error is retriable, back off and retry within limits.
+7. If error is permanent or deadline expires, report the exact state and resource.
 
-Không retry một thao tác chỉ vì exception không được nhận diện. Mặc định an toàn là giữ trạng thái chưa xác định và yêu cầu reconciliation hoặc can thiệp.
+Do not retry an operation simply because an exception is unrecognized. The safe default is to preserve unknown state and require reconciliation or intervention.
 
-## 13. Mô hình kết quả thao tác quản trị
+## 13. Modeling administrative operation outcomes
 
-Thay vì chỉ trả về true/false, automation nên biểu diễn kết quả chi tiết:
+Instead of returning only true/false, automation should represent detailed outcomes:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| APPLIED | Đã xác minh actual state bằng desired state |
-| ALREADY_SATISFIED | Resource đã ở trạng thái mong muốn trước thao tác |
-| PARTIAL | Một số resource thành công, một số chưa đạt |
-| RETRYABLE | Lỗi tạm thời đã được phân loại và còn ngân sách retry |
-| UNKNOWN | Caller timeout và chưa xác minh được kết quả |
-| REJECTED | Lỗi quyền, cấu hình hoặc request không hợp lệ |
-| DRIFT | Resource tồn tại nhưng khác desired state và cần thay đổi riêng |
+| `APPLIED` | Verified actual state matches desired state |
+| `ALREADY_SATISFIED` | Resource was already in desired state before the operation |
+| `PARTIAL` | Some resources succeeded while others have not reached state |
+| `RETRYABLE` | Classified transient error with remaining retry budget |
+| `UNKNOWN` | Caller timed out and outcome has not been verified yet |
+| `REJECTED` | Permission, configuration, or invalid request error |
+| `DRIFT` | Resource exists but differs from desired state and requires a separate change |
 
-Trạng thái UNKNOWN rất quan trọng. Nó ngăn hệ thống báo thất bại giả hoặc gửi lại thao tác phá hủy chỉ vì response bị mất.
+The `UNKNOWN` status is critical. It prevents the system from reporting false failures or re-sending destructive operations simply because a response was lost.
 
-Một record audit nên chứa:
+An audit record should contain:
 
-- Operation ID của workflow.
-- Resource type và resource name.
+- Workflow operation ID.
+- Resource type and resource name.
 - Desired state.
-- Actual state trước và sau thao tác.
-- Thời điểm, client ID và principal.
-- Số lần thử và exception cuối.
-- Trạng thái cuối cùng.
+- Actual state before and after the operation.
+- Timestamp, client ID, and principal.
+- Attempt count and final exception.
+- Final status.
 
-Không đưa password, token hoặc secret vào audit log.
+Do not put passwords, tokens, or secrets into audit logs.
 
-## 14. Kiểm tra kết quả bằng describe API
+## 14. Verifying outcomes with describe APIs
 
-Mỗi nhóm thao tác có API đọc trạng thái tương ứng:
+Each operation group has a corresponding read-state API:
 
-| Thao tác | API xác minh |
+| Operation | Verification API |
 |---|---|
-| CreateTopics | describeTopics, describeConfigs |
-| CreatePartitions | describeTopics |
-| IncrementalAlterConfigs | describeConfigs |
-| DeleteTopics | describeTopics |
-| CreateAcls/DeleteAcls | describeAcls |
-| Broker/config resource | describeConfigs với ConfigResource tương ứng |
-| Cluster metadata | describeCluster, describeTopics hoặc API phù hợp |
+| `CreateTopics` | `describeTopics`, `describeConfigs` |
+| `CreatePartitions` | `describeTopics` |
+| `IncrementalAlterConfigs` | `describeConfigs` |
+| `DeleteTopics` | `describeTopics` |
+| `CreateAcls`/`DeleteAcls` | `describeAcls` |
+| Broker/config resource | `describeConfigs` with matching `ConfigResource` |
+| Cluster metadata | `describeCluster`, `describeTopics`, or matching API |
 
-Việc xác minh cần so sánh đúng thuộc tính mong muốn. Ví dụ topic tồn tại chưa có nghĩa topic đã đúng số partition, replication factor hoặc min ISR.
+Verification must compare the exact target properties. For instance, a topic existing does not mean it has the right partition count, replication factor, or min ISR.
 
-Khi kiểm tra replica assignment, không chỉ xem replication factor. Cần kiểm tra broker ID trong replicas, leader, ISR và rack placement nếu đó là yêu cầu của desired state.
+When verifying replica assignments, do not check only the replication factor. Inspect broker IDs in replicas, leaders, ISRs, and rack placement if required by desired state.
 
-## 15. Bảo mật và quyền quản trị
+## 15. Security and administrative permissions
 
-AdminClient sử dụng principal được cấu hình qua security protocol, SASL hoặc SSL. Các thao tác cần quyền ACL phù hợp.
+`AdminClient` uses the principal configured via security protocol, SASL, or SSL. Operations require matching ACL permissions.
 
-Ví dụ:
+For example:
 
-- Create topic cần quyền quản trị topic tương ứng.
-- Alter topic config cần quyền thay đổi config.
-- Delete topic cần quyền xóa.
-- Describe topic/config cần quyền đọc metadata/config.
-- Quản lý ACL cần quyền quản trị ACL.
+- Creating topics requires corresponding topic administrative rights.
+- Altering topic configs requires config alteration rights.
+- Deleting topics requires deletion rights.
+- Describing topics/configs requires metadata/config read rights.
+- Managing ACLs requires ACL administration rights.
 
-AuthorizationException không phải lỗi transient để retry liên tục. Hãy ghi rõ principal, resource type/name và operation bị từ chối; không ghi credential vào log.
+`AuthorizationException` is not a transient error to retry repeatedly. Log the denied principal, resource type/name, and operation clearly; never log credentials.
 
-Nên cấp quyền tối thiểu cho automation. Một job chỉ cần tạo topic không nhất thiết phải có quyền xóa topic hoặc sửa ACL toàn cluster.
+Grant least privilege to automation. A job that only needs to create topics does not need permission to delete topics or edit cluster-wide ACLs.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| CreateTopics trả TopicExistsException | Topic đã tồn tại hoặc lần trước đã thành công | Describe và so sánh desired state |
-| Future.get timeout nhưng topic vẫn xuất hiện | Broker áp dụng thao tác nhưng response đến muộn/mất | Xem timeout là UNKNOWN, reconcile |
-| CreatePartitions lỗi khi retry | Partition count đã được tăng ở lần trước | Describe số partition trước khi gửi lại |
-| Alter config báo thành công nhưng value không như mong đợi | Kiểm tra nhầm config override/default hoặc resource | DescribeConfigs và kiểm tra config entry/synonym |
-| Một phần topic được tạo, phần còn lại lỗi | API xử lý theo resource, không có rollback batch | Kiểm tra future từng resource |
-| DeleteTopics timeout | Quá trình xóa chưa hoàn tất hoặc response bị mất | Describe và kiểm tra controller/delete config |
-| Retry mãi không thành công | Authorization hoặc invalid configuration | Phân loại non-retriable và dừng |
-| Job quản trị treo lâu | Timeout quá cao hoặc retry không có deadline | Đặt API timeout, deadline tổng thể và backoff |
-| APPEND config tạo phần tử lặp | Gửi lại thao tác dạng append sau timeout | Đọc danh sách hiện tại và tính phần tử còn thiếu |
+| `CreateTopics` returns `TopicExistsException` | Topic already existed or previous attempt succeeded | Describe and compare desired state |
+| `Future.get` times out yet topic appears | Broker applied operation while response was late/lost | Treat timeout as `UNKNOWN`, reconcile |
+| `CreatePartitions` fails on retry | Partition count was already increased in the prior attempt | Describe partition count before resending |
+| Alter config reports success yet value differs | Checked wrong override/default or resource | `describeConfigs` and check config entries/synonyms |
+| Some topics created, rest failed | API processes per resource without batch rollback | Check per-resource futures |
+| `DeleteTopics` times out | Deletion still in progress or response lost | Describe and inspect controller/delete config |
+| Retries endlessly without success | Authorization or invalid configuration | Classify non-retriable and stop |
+| Admin job hangs for a long time | Timeout too high or retries lack deadline | Set API timeout, overall deadline, and backoff |
+| `APPEND` config creates duplicate entries | Re-sent append operation after timeout | Read current list and compute missing elements |
 
-## 17. Checklist xây dựng Admin workflow lũy đẳng
+## 17. Checklist for building idempotent Admin workflows
 
-- [ ] Đã xác định desired state cho từng resource.
-- [ ] Đã phân biệt request idempotency với desired-state idempotency.
-- [ ] AdminClient dùng timeout rõ ràng và được đóng đúng lifecycle.
-- [ ] Future được chờ bằng deadline có giới hạn.
-- [ ] Timeout được xem là kết quả chưa xác định cho đến khi describe xác minh.
-- [ ] TopicExistsException được xử lý bằng describe, không xem là thành công mù.
-- [ ] CreatePartitions chỉ tăng partition khi actual count thấp hơn mục tiêu.
-- [ ] Config SET/DELETE được xác minh; APPEND/SUBTRACT không retry mù.
-- [ ] DeleteTopics được xác minh trước khi gửi lại.
-- [ ] Kết quả được kiểm tra theo từng resource khi thao tác nhiều resource.
-- [ ] Retry chỉ áp dụng cho lỗi transient và có backoff/jitter.
-- [ ] Có trạng thái UNKNOWN/PARTIAL/DRIFT cho workflow.
-- [ ] Audit log ghi operation, desired state, actual state và kết quả.
-- [ ] Authorization failure không bị retry liên tục.
-- [ ] Đã kiểm thử response timeout sau khi broker đã áp dụng thao tác.
-- [ ] Đã kiểm thử một batch có resource thành công và resource thất bại.
+- [ ] Desired state defined per resource.
+- [ ] Request idempotency distinguished from desired-state idempotency.
+- [ ] `AdminClient` uses explicit timeouts and is closed per lifecycle.
+- [ ] Futures awaited with bounded deadlines.
+- [ ] Timeouts treated as unknown outcomes until verified by describe.
+- [ ] `TopicExistsException` handled by describing, not blindly treated as success.
+- [ ] `CreatePartitions` increases partitions only when actual count is below target.
+- [ ] `SET`/`DELETE` config changes verified; `APPEND`/`SUBTRACT` never retried blindly.
+- [ ] `DeleteTopics` verified before resending.
+- [ ] Results checked per resource in multi-resource operations.
+- [ ] Retries restricted to transient errors with backoff and jitter.
+- [ ] `UNKNOWN`/`PARTIAL`/`DRIFT` states modeled in the workflow.
+- [ ] Audit log records operation, desired state, actual state, and outcome.
+- [ ] Authorization failures are not retried repeatedly.
+- [ ] Tested response timeout after broker already applied the operation.
+- [ ] Tested a batch containing both succeeded and failed resources.
 
-Kafka Admin API cung cấp thao tác bất đồng bộ, nhưng ứng dụng quản trị phải chịu trách nhiệm về timeout, retry và xác minh trạng thái. Khi response bị mất, hãy xem kết quả là chưa xác định, đọc actual state bằng describe rồi mới quyết định bước tiếp theo. Thiết kế theo desired state, xử lý riêng từng resource và giới hạn retry giúp automation có thể chạy lại an toàn mà không tạo thay đổi ngoài ý muốn.
+The Kafka Admin API provides asynchronous operations, but the administrative application remains responsible for timeouts, retries, and state verification. When a response is lost, treat the result as unknown, read actual state via describe before deciding the next step. Designing around desired state, handling resources individually, and bounding retries allows automation to be re-run safely without unintended side effects.

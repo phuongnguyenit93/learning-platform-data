@@ -1,22 +1,22 @@
-# Đăng ký Mapper bằng resource, URL, class hoặc package
+# Registering Mappers via resource, URL, class, or package
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một interface có tên `CustomerMapper` chưa tự trở thành Mapper của MyBatis. Một file `CustomerMapper.xml` có trên đĩa cũng chưa tự được nạp nếu cấu hình không chỉ ra cách tìm nó. Đăng ký Mapper là bước đưa interface và các statement SQL cần thiết vào cấu hình mà `SqlSessionFactory` sử dụng.
+An interface named `CustomerMapper` does not automatically become a MyBatis Mapper. A `CustomerMapper.xml` file on disk is not automatically loaded either unless configuration specifies how to find it. Mapper registration is the step that puts the interface and required SQL statements into the configuration used by `SqlSessionFactory`.
 
-Bài thuộc chương **Cấu hình** của module **MYBATIS**. Mục tiêu là kết nối đúng Mapper với SQL do lập trình viên chủ động viết, tạo nền tảng cho việc gắn tham số và ánh xạ kết quả trước khi học sâu `resultMap`, SQL động, `TypeHandler`, giao dịch, cache, batch và tích hợp Spring Boot.
+This lesson belongs to the **Configuration** chapter of the **MYBATIS** module. The goal is to connect Mappers properly with developer-written SQL, laying the groundwork for parameter binding and result mapping before studying `resultMap`, dynamic SQL, `TypeHandler`, transactions, cache, batching, and Spring Boot integration in depth.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đăng ký Mapper interface với nạp Mapper XML.
-- Sử dụng bốn hình thức `resource`, `url`, `class` và `package` trong cấu hình MyBatis core.
-- Giải thích quy ước tìm XML khi đăng ký bằng interface.
-- Kiểm tra quan hệ giữa đường dẫn resource, namespace, statement id và phương thức Java.
-- Chẩn đoán lỗi chưa đăng ký interface, thiếu statement, trùng statement và thiếu tài nguyên khi đóng gói.
+- Distinguish registering a Mapper interface from loading Mapper XML.
+- Use the four forms `resource`, `url`, `class`, and `package` in MyBatis core configuration.
+- Explain the XML lookup convention when registering by interface.
+- Verify relationships among resource path, namespace, statement ID, and Java method.
+- Diagnose unregistered interfaces, missing statements, duplicate statements, and missing resources after packaging.
 
-## 1. Hai thành phần cần được kết nối
+## 1. Two Components That Must Be Connected
 
-Xét interface:
+Consider the interface:
 
 ```java
 package example.mapper;
@@ -29,7 +29,7 @@ public interface CustomerMapper {
 }
 ```
 
-Và Mapper XML:
+And the Mapper XML:
 
 ```xml
 <mapper namespace="example.mapper.CustomerMapper">
@@ -41,36 +41,36 @@ Và Mapper XML:
 </mapper>
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 CustomerMapper mapper = session.getMapper(CustomerMapper.class);
 Customer customer = mapper.findById(42L);
 ```
 
-MyBatis cần biết cả hai việc:
+MyBatis needs both facts in place:
 
-1. Interface `example.mapper.CustomerMapper` đã được đăng ký để có thể tạo Mapper proxy.
-2. Statement `example.mapper.CustomerMapper.findById` đã được nạp để phương thức có SQL tương ứng.
+1. Interface `example.mapper.CustomerMapper` is registered so a Mapper proxy can be created.
+2. Statement `example.mapper.CustomerMapper.findById` is loaded so the method has corresponding SQL.
 
-Đây là hai trạng thái liên quan nhưng không đồng nhất. Một interface có thể được đăng ký trong khi một phương thức vẫn chưa có statement. Ngược lại, một Mapper XML có namespace tùy ý có thể cung cấp statement cho API gọi theo chuỗi mà chưa gắn với interface nào.
+These are two related but non-identical states. An interface can be registered while a method still lacks a statement. Conversely, a Mapper XML with an arbitrary namespace can provide statements for string-based session calls without being attached to any interface.
 
 ```mermaid
 flowchart TD
-    A[Đăng ký interface] --> B[MapperRegistry]
-    C[Nạp Mapper XML hoặc đọc annotation] --> D[Các MappedStatement]
-    B --> E[getMapper tạo proxy]
-    E --> F[Gọi phương thức Java]
+    A[Register interface] --> B[MapperRegistry]
+    C[Load Mapper XML or read annotations] --> D[MappedStatements]
+    B --> E[getMapper creates proxy]
+    E --> F[Invoke Java method]
     D --> F
-    F --> G[Tra statement theo namespace và method]
-    G --> H[Bind tham số, thực thi SQL, ánh xạ kết quả]
+    F --> G[Look up statement by namespace and method]
+    G --> H[Bind parameters, execute SQL, map results]
 ```
 
-Trong các cách đăng ký thông dụng, MyBatis có cơ chế nối hai phía. Tuy nhiên, người phát triển vẫn phải đặt đúng tên, đường dẫn và cấu trúc tài nguyên.
+In common registration approaches, MyBatis links both sides. Still, developers must get names, paths, and resource structures right.
 
-## 2. Bốn hình thức trong phần tử mappers
+## 2. Four Forms Inside the mappers Element
 
-Cấu hình MyBatis core hỗ trợ các hình thức:
+MyBatis core configuration supports these forms:
 
 ```xml
 <mappers>
@@ -81,20 +81,20 @@ Cấu hình MyBatis core hỗ trợ các hình thức:
 </mappers>
 ```
 
-Đây là minh họa cú pháp cho các Mapper khác nhau, không phải khuyến nghị đăng ký cùng một Mapper bằng cả bốn đường.
+This illustrates syntax across different Mappers, not a recommendation to register the same Mapper through all four paths.
 
-| Hình thức | Đầu vào chỉ tới đâu? | Công việc khởi đầu |
+| Form | What Does the Input Point To? | Initial Action |
 |---|---|---|
-| `resource` | Mapper XML trên classpath | Đọc và phân tích file XML |
-| `url` | Mapper XML qua một URL | Mở URL và phân tích XML |
-| `class` | Tên đầy đủ của một Mapper interface | Đăng ký interface, đọc annotation và tìm XML theo quy ước |
-| `package` | Package chứa các Mapper interface | Quét và đăng ký các interface tìm thấy |
+| `resource` | Mapper XML on the classpath | Reads and parses the XML file |
+| `url` | Mapper XML via a URL | Opens the URL and parses the XML |
+| `class` | Fully qualified name of a Mapper interface | Registers interface, reads annotations, and looks up XML by convention |
+| `package` | Package containing Mapper interfaces | Scans and registers discovered interfaces |
 
-Mỗi phần tử `<mapper>` chọn đúng một trong `resource`, `url`, `class`. Không đặt hai thuộc tính với ý định “dùng nguồn này nếu nguồn kia không có”. `<package>` là một phần tử khác, không phải thuộc tính thứ tư của `<mapper>`.
+Each `<mapper>` element picks exactly one of `resource`, `url`, or `class`. Do not put two attributes together intending "use this source if the other is missing." `<package>` is a separate element, not a fourth attribute on `<mapper>`.
 
-## 3. Đăng ký bằng resource
+## 3. Registering via resource
 
-### 3.1. Resource là tài nguyên trên classpath
+### 3.1. Resource Is a Classpath Resource
 
 ```xml
 <mappers>
@@ -102,7 +102,7 @@ Mỗi phần tử `<mapper>` chọn đúng một trong `resource`, `url`, `class
 </mappers>
 ```
 
-Với bố cục Maven thông thường:
+With a standard Maven layout:
 
 ```text
 src/main/java/
@@ -114,45 +114,45 @@ src/main/resources/
     mappers/CustomerMapper.xml
 ```
 
-Tên dùng trong cấu hình là `mappers/CustomerMapper.xml`, không phải `src/main/resources/mappers/CustomerMapper.xml`.
+The name used in configuration is `mappers/CustomerMapper.xml`, not `src/main/resources/mappers/CustomerMapper.xml`.
 
-Khi đóng gói, hệ thống build phải đưa file đó vào classpath runtime. Thư mục mã nguồn là nơi người phát triển tổ chức dự án; MyBatis lúc chạy tìm tài nguyên trong classpath, có thể nằm bên trong JAR.
+When packaging, the build system must place that file onto the runtime classpath. Source directories are where developers organize the project; at runtime MyBatis looks up resources on the classpath, potentially inside a JAR.
 
-Dùng dấu `/` cho đường dẫn resource. Tránh dùng đường dẫn tuyệt đối theo máy phát triển hoặc phụ thuộc thư mục làm việc hiện tại.
+Use `/` for resource paths. Avoid absolute paths tied to a developer's machine or relying on the current working directory.
 
-### 3.2. XML được nạp, interface được liên kết như thế nào?
+### 3.2. XML Is Loaded; How Is the Interface Linked?
 
-Khi phân tích Mapper XML, MyBatis đăng ký các statement dưới namespace của file. Nếu namespace khớp tên đầy đủ của một Mapper interface có thể nạp và interface chưa được đăng ký, cơ chế liên kết của MyBatis có thể đăng ký interface đó.
+When parsing Mapper XML, MyBatis registers statements under the file's namespace. If the namespace matches the fully qualified name of a loadable Mapper interface and that interface is not yet registered, MyBatis's linking mechanism can register that interface.
 
-Với ví dụ:
+With the example:
 
 ```text
 namespace = example.mapper.CustomerMapper
 statement id = findById
 ```
 
-định danh đầy đủ của statement là:
+the fully qualified statement ID is:
 
 ```text
 example.mapper.CustomerMapper.findById
 ```
 
-Vì XML đã trỏ namespace đúng interface, cách đăng ký bằng resource thường đủ cho cả việc nạp SQL lẫn sử dụng `getMapper(CustomerMapper.class)`.
+Because the XML points its namespace at the right interface, registering via `resource` is usually sufficient for both loading SQL and calling `getMapper(CustomerMapper.class)`.
 
-Nếu namespace bị viết thành `customerSql`, statement sẽ thuộc `customerSql.findById`. Có thể gọi nó qua API dùng chuỗi nếu được cấu hình hợp lệ, nhưng đó không phải định danh mà interface `example.mapper.CustomerMapper` cần cho phương thức `findById`.
+If the namespace were written as `customerSql`, the statement would belong to `customerSql.findById`. You could invoke it via string-based APIs if properly configured, but that is not the identifier interface `example.mapper.CustomerMapper` needs for its `findById` method.
 
-### 3.3. Khi nào nên dùng resource?
+### 3.3. When Should You Use resource?
 
-Cách này phù hợp khi:
+This approach fits when:
 
-- Mapper XML tập trung trong một thư mục như `mappers/`.
-- Muốn liệt kê tường minh những file được nạp.
-- Tên hoặc vị trí XML không tuân theo đường dẫn package của interface.
-- Muốn tài nguyên đi cùng artifact và được kiểm soát cùng phiên bản mã nguồn.
+- Mapper XML files are grouped in a folder like `mappers/`.
+- You want to list loaded files explicitly.
+- XML names or locations do not follow the interface's package path.
+- You want resources bundled with the artifact and version-controlled alongside source code.
 
-Trong MyBatis core, `resource` là tên một resource cụ thể. Không giả định cú pháp như `classpath*:mappers/**/*.xml` được `<mapper resource="...">` diễn giải giống bộ tìm tài nguyên của Spring.
+In MyBatis core, `resource` names a single concrete resource. Do not assume patterns like `classpath*:mappers/**/*.xml` are interpreted by `<mapper resource="...">` like Spring's resource resolver.
 
-## 4. Đăng ký bằng URL
+## 4. Registering via URL
 
 ```xml
 <mappers>
@@ -160,46 +160,46 @@ Trong MyBatis core, `resource` là tên một resource cụ thể. Không giả 
 </mappers>
 ```
 
-Khác với `resource`, `url` mở nguồn XML theo một URL. Ví dụ dùng `file:` để đọc file bên ngoài artifact.
+Unlike `resource`, `url` opens the XML source via a URL. The example uses `file:` to read a file external to the artifact.
 
-### 4.1. URL không phải đường dẫn classpath
+### 4.1. A URL Is Not a Classpath Path
 
 ```text
 resource="mappers/CustomerMapper.xml"
-    → tìm trong classpath
+    → searches on the classpath
 
 url="file:/opt/myapp/mappers/CustomerMapper.xml"
-    → mở URL tới file được chỉ định
+    → opens a URL to the specified file
 ```
 
-Đường dẫn như `H:\myapp\mappers\CustomerMapper.xml` là đường dẫn Windows, không tự là một URL hợp lệ để đặt nguyên văn vào thuộc tính `url`.
+A path like `H:\myapp\mappers\CustomerMapper.xml` is a Windows filesystem path, not a valid URL to paste verbatim into the `url` attribute.
 
-Khi cần tạo URL từ đường dẫn trong Java, có thể dùng:
+When building a URL from a path in Java, use:
 
 ```java
 String mapperUrl = mapperPath.toUri().toURL().toExternalForm();
 ```
 
-Ở đây `mapperPath` là một `java.nio.file.Path` đã xác định đúng file. Cách chuyển qua URI giúp xử lý định dạng và ký tự như khoảng trắng rõ ràng hơn việc tự nối tiền tố `file:`.
+Here `mapperPath` is a `java.nio.file.Path` pointing to the file. Converting through URI handles formatting and characters like spaces more reliably than manually prepending `file:`.
 
-### 4.2. Namespace và statement id không đổi quy tắc
+### 4.2. Namespace and Statement ID Rules Do Not Change
 
-Dù XML đến từ classpath hay URL, namespace vẫn phải khớp interface nếu muốn gọi qua Mapper proxy. File nằm ngoài JAR không tự thay đổi quan hệ giữa namespace, tên phương thức và statement.
+Whether XML comes from the classpath or a URL, namespace must still match the interface if calling through a Mapper proxy. Living outside a JAR does not alter the relationship between namespace, method name, and statement.
 
-### 4.3. Điều kiện vận hành cần xác định
+### 4.3. Operational Conditions to Verify
 
-Nếu nạp Mapper XML từ bên ngoài artifact, cần biết:
+If loading Mapper XML from outside the artifact, verify:
 
-- Tiến trình có quyền đọc nguồn đó không.
-- Nội dung có được triển khai đồng bộ với interface Java và schema không.
-- Nguồn XML có được kiểm soát và xác định phiên bản không.
-- Khi không đọc được nguồn, ứng dụng sẽ phát hiện lỗi ở bước khởi tạo như thế nào.
+- Does the process have permission to read that source?
+- Is the content deployed in sync with Java interfaces and schemas?
+- Is the XML source versioned and controlled?
+- When the source cannot be read, how will the application surface the failure at startup?
 
-URL là cơ chế nạp tài nguyên, không phải cơ chế hot reload. Sửa file sau khi factory đã xây dựng không tự cập nhật các statement đang được sử dụng.
+URL is a resource-loading mechanism, not a hot-reload mechanism. Editing the file after the factory has been built does not automatically update active statements.
 
-Không lấy vị trí hoặc nội dung Mapper XML từ đầu vào request không tin cậy. Mapper là cấu hình thực thi SQL, cần được kiểm soát như một phần của ứng dụng.
+Never accept Mapper XML locations or content from untrusted request input. Mappers define executable SQL configuration and must be controlled as part of the application.
 
-## 5. Đăng ký bằng class
+## 5. Registering via class
 
 ```xml
 <mappers>
@@ -207,13 +207,13 @@ Không lấy vị trí hoặc nội dung Mapper XML từ đầu vào request kh�
 </mappers>
 ```
 
-Giá trị `class` là tên đầy đủ của Mapper interface. Không trỏ đến JavaBean kết quả, lớp service hoặc lớp triển khai DAO tùy ý.
+The `class` value is the fully qualified name of the Mapper interface. Do not point it to a result JavaBean, service class, or arbitrary DAO implementation class.
 
-Cách này khởi đầu từ interface. MyBatis đọc các annotation SQL trên interface và tìm Mapper XML tương ứng theo quy ước.
+This approach starts from the interface. MyBatis reads SQL annotations on the interface and looks up a corresponding Mapper XML file by convention.
 
-### 5.1. Mapper dùng annotation
+### 5.1. Annotation-Based Mapper
 
-Ví dụ một Mapper khác:
+Example of another Mapper:
 
 ```java
 package example.mapper;
@@ -226,7 +226,7 @@ public interface HealthMapper {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```xml
 <mappers>
@@ -234,59 +234,59 @@ public interface HealthMapper {
 </mappers>
 ```
 
-Không cần XML cho `ping()` vì SQL đã được khai báo bằng annotation. `SELECT 1` ở đây là câu kiểm tra dùng được trên PostgreSQL của ví dụ; khi dùng hệ quản trị khác cần xác nhận cú pháp phù hợp.
+No XML is needed for `ping()` because SQL is declared via annotation. `SELECT 1` here is a probe query valid on the example's PostgreSQL database; verify syntax when using another DBMS.
 
-### 5.2. Mapper dùng XML theo quy ước cùng đường dẫn
+### 5.2. XML Mapper Using the Same-Path Convention
 
-Với interface:
+For interface:
 
 ```text
 example.mapper.CustomerMapper
 ```
 
-MyBatis tìm XML tương ứng theo đường dẫn resource:
+MyBatis looks for the corresponding XML at resource path:
 
 ```text
 example/mapper/CustomerMapper.xml
 ```
 
-Bố cục mã nguồn phù hợp:
+Matching source layout:
 
 ```text
 src/main/java/example/mapper/CustomerMapper.java
 src/main/resources/example/mapper/CustomerMapper.xml
 ```
 
-“Cùng vị trí” ở đây là cùng đường dẫn package trên classpath sau khi build. Không bắt buộc đặt file XML vào thư mục mã nguồn Java. Nhiều hệ thống build không tự sao chép mọi file XML trong `src/main/java` sang artifact nếu chưa được cấu hình.
+"Same location" here means the same package path on the classpath after building. You are not required to place XML files inside the Java source folder. Many build systems do not automatically copy XML files from `src/main/java` into the artifact unless configured.
 
-XML vẫn cần:
+The XML still requires:
 
 ```xml
 <mapper namespace="example.mapper.CustomerMapper">
 ```
 
-và statement `id="findById"` nếu interface có phương thức `findById`.
+and statement `id="findById"` if the interface has a `findById` method.
 
-### 5.3. Tại sao đăng ký class vẫn có thể thiếu statement?
+### 5.3. Why Can Registering via class Still Lack a Statement?
 
-Nếu XML nằm ở:
+If the XML resides at:
 
 ```text
 mappers/CustomerMapper.xml
 ```
 
-thì tên file đúng nhưng đường dẫn khác quy ước `example/mapper/CustomerMapper.xml`.
+the filename matches, yet the path differs from the convention `example/mapper/CustomerMapper.xml`.
 
-Khi chỉ dùng `<mapper class="example.mapper.CustomerMapper"/>`, MyBatis không tự tìm mọi file có cùng tên trên classpath. Interface có thể được đăng ký nhưng `findById` không có SQL, vì không có annotation và XML chưa được tìm thấy.
+When using only `<mapper class="example.mapper.CustomerMapper"/>`, MyBatis does not scan the entire classpath for any file with that name. The interface may register, yet `findById` lacks SQL because there is no annotation and the XML was not found.
 
-Hai cách giải quyết rõ ràng:
+Two clear solutions:
 
-- Chuyển XML đến đường dẫn theo package và giữ cách đăng ký `class`.
-- Giữ XML ở `mappers/` và chọn đăng ký bằng `resource`, với namespace đúng interface.
+- Move the XML to the package-aligned path and keep `class` registration.
+- Keep the XML in `mappers/` and register via `resource`, with namespace matching the interface.
 
-Không cần thêm nhiều dòng đăng ký chồng nhau chỉ để che việc chưa hiểu quy ước tìm XML.
+Do not stack overlapping registration entries just to paper over a misunderstood XML lookup convention.
 
-## 6. Đăng ký bằng package
+## 6. Registering via package
 
 ```xml
 <mappers>
@@ -294,19 +294,19 @@ Không cần thêm nhiều dòng đăng ký chồng nhau chỉ để che việc 
 </mappers>
 ```
 
-MyBatis quét package để tìm và đăng ký các Mapper interface theo cơ chế của nó, bao gồm phạm vi package con mà cơ chế quét hỗ trợ. Mỗi interface được đăng ký sẽ đi qua quá trình đọc annotation và tìm XML theo quy ước tương ứng.
+MyBatis scans the package to find and register Mapper interfaces per its mechanism, including subpackages supported by the scanner. Each registered interface goes through annotation reading and convention-based XML lookup.
 
-### 6.1. Quét interface, không quét tùy ý mọi XML
+### 6.1. Scans Interfaces, Not Arbitrary XML Files
 
-Cách đăng ký package không có nghĩa:
+Package registration does not mean:
 
 ```text
-Tìm tất cả file *.xml trong thư mục mappers/
+Find all *.xml files in the mappers/ folder
 ```
 
-Nó bắt đầu từ các kiểu Java. Nếu Mapper XML được đặt ở thư mục riêng ngoài đường dẫn package và không được nạp qua một cơ chế khác, quét package chưa đủ để tìm SQL cho interface.
+It starts from Java types. If Mapper XML files live in a separate folder outside the package path and are not loaded via another mechanism, package scanning alone will not locate SQL for those interfaces.
 
-Ví dụ bố cục phù hợp:
+Matching layout example:
 
 ```text
 src/main/java/example/mapper/CustomerMapper.java
@@ -316,55 +316,55 @@ src/main/resources/example/mapper/CustomerMapper.xml
 src/main/resources/example/mapper/OrderMapper.xml
 ```
 
-Mỗi file XML dùng namespace đúng interface của mình.
+Each XML file uses the namespace matching its own interface.
 
-### 6.2. Không bắt buộc @Mapper trong MyBatis core
+### 6.2. @Mapper Is Not Required in MyBatis Core
 
-Với `<package name="example.mapper"/>` của MyBatis core, không nên giả định chỉ interface có annotation `@Mapper` mới được đăng ký.
+With MyBatis core's `<package name="example.mapper"/>`, do not assume only interfaces annotated with `@Mapper` are registered.
 
-Cần dành package đủ hẹp cho các Mapper. Nếu đặt các interface nghiệp vụ không phải Mapper trong phạm vi quét, chúng có thể bị đưa vào registry dù các phương thức không có SQL tương ứng.
+Keep the scanned package narrow enough to hold Mappers. Putting non-Mapper business interfaces inside the scanned scope can place them in the registry even though their methods have no corresponding SQL.
 
-`@MapperScan` và cơ chế auto-scan của Spring là một lớp tích hợp khác, có quy tắc và tùy chọn lọc riêng. Không áp nguyên giả định của một cách quét cho cách còn lại.
+`@MapperScan` and Spring's auto-scan belong to a separate integration layer with their own rules and filtering options. Do not transfer one scanner's assumptions onto the other.
 
-### 6.3. Khi nào package phù hợp?
+### 6.3. When Is package Suitable?
 
-- Dự án có nhiều Mapper cùng tuân theo một cấu trúc package thống nhất.
-- Muốn giảm số dòng khai báo lặp lại.
-- Có kiểm soát nội dung package được quét và cách đóng gói XML.
+- The project has many Mappers following a consistent package structure.
+- You want to reduce repetitive declaration lines.
+- You control the contents of the scanned package and XML packaging.
 
-Nếu chỉ có một vài Mapper hoặc cần giới hạn tường minh tài nguyên được nạp, `resource` hoặc `class` có thể dễ theo dõi hơn.
+With only a few Mappers or when explicitly restricting loaded resources, `resource` or `class` can be easier to audit.
 
-## 7. Bốn tên phải khớp trong Mapper dùng interface và XML
+## 7. Four Names That Must Match for Interface + XML Mappers
 
-| Thành phần | Ví dụ | Quan hệ cần đúng |
+| Component | Example | Required Relationship |
 |---|---|---|
-| Tên đầy đủ interface | `example.mapper.CustomerMapper` | Namespace XML phải khớp khi gọi qua interface |
-| Namespace XML | `example.mapper.CustomerMapper` | Là tiền tố statement id |
-| Tên phương thức | `findById` | Khớp `id` của statement tương ứng |
-| Đường dẫn resource | `mappers/CustomerMapper.xml` hoặc `example/mapper/CustomerMapper.xml` | Khớp cách nạp đã chọn |
+| Interface fully qualified name | `example.mapper.CustomerMapper` | XML namespace must match when invoked via interface |
+| XML namespace | `example.mapper.CustomerMapper` | Serves as the statement ID prefix |
+| Method name | `findById` | Matches the `id` of the corresponding statement |
+| Resource path | `mappers/CustomerMapper.xml` or `example/mapper/CustomerMapper.xml` | Matches the chosen loading strategy |
 
-`resource` không quyết định namespace. Đặt XML trong thư mục `mappers/` không yêu cầu namespace phải là `mappers.CustomerMapper`.
+`resource` does not dictate namespace. Putting XML inside `mappers/` does not require the namespace to be `mappers.CustomerMapper`.
 
-Tên file XML cũng không tự đặt statement id. Một file `CustomerMapper.xml` có thể khai báo sai namespace hoặc sai `id`, và vẫn cần được kiểm tra nội dung.
+Nor does the XML filename automatically assign statement IDs. A `CustomerMapper.xml` file can still declare the wrong namespace or wrong `id` and must be inspected.
 
-### Tránh overload phương thức Mapper
+### Avoid Overloading Mapper Methods
 
-Định danh mapped statement thông thường dựa trên namespace và tên phương thức, không dựa trên toàn bộ chữ ký Java.
+Standard mapped statement identification is based on namespace and method name, not the full Java signature.
 
 ```java
 Customer findById(long id);
 Customer findById(String externalId);
 ```
 
-Hai phương thức này dễ cùng hướng tới một statement id và gây hợp đồng tham số mơ hồ. Nên đặt tên thể hiện hai thao tác khác nhau, chẳng hạn `findById` và `findByExternalId`.
+These two methods tend to target the same statement ID and create an ambiguous parameter contract. Use names reflecting distinct operations, such as `findById` and `findByExternalId`.
 
-Cơ chế chọn statement cho phương thức kế thừa có thêm chi tiết, nhưng không nên dựa vào kế thừa để bù cho namespace hoặc tên phương thức sai trong cấu hình thông thường.
+Statement resolution for inherited methods has additional details, yet you should not rely on inheritance to compensate for a mismatched namespace or method name in standard setups.
 
-## 8. Ví dụ hoàn chỉnh với cách đăng ký resource
+## 8. Complete Example Using resource Registration
 
-Ví dụ sử dụng PostgreSQL và MyBatis thuần. Giả sử MyBatis core cùng driver phù hợp đã có trên runtime classpath, database và tài khoản thử nghiệm đã được chuẩn bị.
+This example uses PostgreSQL and plain MyBatis. Assume MyBatis core and a compatible driver are on the runtime classpath, and the test database and account are prepared.
 
-### 8.1. Schema và dữ liệu mẫu
+### 8.1. Schema and Sample Data
 
 ```sql
 CREATE TABLE customers (
@@ -376,9 +376,9 @@ INSERT INTO customers (id, email)
 VALUES (42, 'demo@example.test');
 ```
 
-Các lệnh trên dùng cho cơ sở dữ liệu học tập đã chọn. Nếu bảng hoặc dữ liệu đã tồn tại, cần tổ chức dữ liệu thử nghiệm phù hợp; không chạy lặp lại mù quáng.
+These commands are for the chosen learning database. If the table or data already exists, organize test data appropriately rather than re-running blindly.
 
-### 8.2. JavaBean kết quả
+### 8.2. Result JavaBean
 
 ```java
 package example.domain;
@@ -395,7 +395,7 @@ public class Customer {
 }
 ```
 
-Interface `example.mapper.CustomerMapper` sử dụng đúng phiên bản ở mục 1, không thêm annotation SQL trùng với XML.
+The `example.mapper.CustomerMapper` interface uses the exact version from Section 1, without adding SQL annotations duplicating the XML.
 
 ### 8.3. File mappers/CustomerMapper.xml
 
@@ -418,7 +418,7 @@ Interface `example.mapper.CustomerMapper` sử dụng đúng phiên bản ở m�
 </mapper>
 ```
 
-`@Param("id")` trên phương thức tạo tên tham số mà XML tham chiếu. Đây là hợp đồng tham số, khác với namespace dùng để tìm statement.
+`@Param("id")` on the method creates the parameter name referenced by XML. This is the parameter contract, distinct from the namespace used for statement lookup.
 
 ### 8.4. File mybatis-config.xml
 
@@ -445,7 +445,7 @@ Interface `example.mapper.CustomerMapper` sử dụng đúng phiên bản ở m�
 </configuration>
 ```
 
-### 8.5. Khởi tạo và gọi Mapper
+### 8.5. Bootstrap and Mapper Invocation
 
 ```java
 package example;
@@ -467,7 +467,7 @@ public class MapperRegistrationDemo {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
@@ -491,18 +491,18 @@ public class MapperRegistrationDemo {
         try {
             Configuration configuration = factory.getConfiguration();
             if (!configuration.hasMapper(CustomerMapper.class)) {
-                throw new IllegalStateException("Mapper chưa được đăng ký");
+                throw new IllegalStateException("Mapper not registered");
             }
             if (!configuration.hasStatement(
                     "example.mapper.CustomerMapper.findById")) {
-                throw new IllegalStateException("Statement chưa được nạp");
+                throw new IllegalStateException("Statement not loaded");
             }
 
             try (SqlSession session = factory.openSession()) {
                 CustomerMapper mapper = session.getMapper(CustomerMapper.class);
                 Customer customer = mapper.findById(42L);
                 if (customer == null) {
-                    throw new IllegalStateException("Không có dữ liệu thử nghiệm");
+                    throw new IllegalStateException("Test data missing");
                 }
                 System.out.println("Customer ID: " + customer.getId());
             }
@@ -513,18 +513,18 @@ public class MapperRegistrationDemo {
 }
 ```
 
-Chương trình truyền các biến môi trường `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` sang property cấu hình một cách tường minh. Nó kiểm tra cả interface và statement trước khi gọi truy vấn, đồng thời đóng session và pool thuộc quyền sở hữu của chương trình.
+The program passes `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables explicitly into configuration properties. It verifies both the interface and statement before querying, and closes the session and program-owned pool.
 
-`hasMapper` và `hasStatement` giúp kiểm tra trạng thái cấu hình, nhưng chưa chứng minh SQL hợp lệ với schema hoặc ánh xạ dữ liệu đúng. Lời gọi truy vấn trên dữ liệu thử nghiệm cung cấp bằng chứng tích hợp tiếp theo.
+`hasMapper` and `hasStatement` verify configuration state, yet do not prove SQL is valid against the schema or data mapping is correct. Running the query against test data provides the next layer of integration evidence.
 
-## 9. Chuyển ví dụ sang class hoặc package
+## 9. Switching the Example to class or package
 
-### Chuyển sang class
+### Switching to class
 
-Thực hiện đồng thời hai thay đổi:
+Make both changes together:
 
-1. Đưa XML từ `mappers/CustomerMapper.xml` sang resource `example/mapper/CustomerMapper.xml`.
-2. Thay phần đăng ký bằng:
+1. Move the XML from `mappers/CustomerMapper.xml` to resource `example/mapper/CustomerMapper.xml`.
+2. Replace the registration section with:
 
 ```xml
 <mappers>
@@ -532,11 +532,11 @@ Thực hiện đồng thời hai thay đổi:
 </mappers>
 ```
 
-Giữ namespace và các statement id như cũ.
+Keep the namespace and statement IDs unchanged.
 
-### Chuyển sang package
+### Switching to package
 
-Giữ bố cục XML theo đường dẫn package, rồi dùng:
+Keep the package-aligned XML layout, then use:
 
 ```xml
 <mappers>
@@ -544,11 +544,11 @@ Giữ bố cục XML theo đường dẫn package, rồi dùng:
 </mappers>
 ```
 
-Không giữ thêm dòng `resource` cho cùng Mapper chỉ vì đã dùng ở ví dụ trước. Các mẫu ở mục này là những cách thay thế cấu hình, không phải những dòng cần cộng dồn.
+Do not keep an extra `resource` line for the same Mapper just because the previous example used it. The snippets in this section are alternative configurations, not additive entries.
 
-### Chuyển sang URL
+### Switching to URL
 
-Giữ nội dung XML nhưng đặt file ở vị trí triển khai bên ngoài đã kiểm soát, sau đó thay dòng đăng ký resource bằng URL chính xác:
+Keep the XML content but place the file at a controlled external deployment path, then replace the resource entry with the exact URL:
 
 ```xml
 <mappers>
@@ -556,31 +556,31 @@ Giữ nội dung XML nhưng đặt file ở vị trí triển khai bên ngoài �
 </mappers>
 ```
 
-Không cần chuyển namespace sang tên đường dẫn file. Chỉ cơ chế tìm nguồn XML thay đổi.
+You do not need to change the namespace to the file path. Only the XML lookup mechanism changes.
 
-## 10. API Java tương ứng với đăng ký interface
+## 10. Java API Corresponding to Interface Registration
 
-Khi cấu hình MyBatis bằng Java, có thể đăng ký interface hoặc package trước khi build factory:
+When configuring MyBatis in Java, you can register interfaces or packages before building the factory:
 
 ```java
 configuration.addMapper(CustomerMapper.class);
 ```
 
-hoặc:
+or:
 
 ```java
 configuration.addMappers("example.mapper");
 ```
 
-Các cách này vẫn sử dụng quy tắc đọc annotation và tìm XML theo đường dẫn interface. `addMapper(CustomerMapper.class)` không tự tìm XML đặt ở thư mục bất kỳ.
+These calls still follow annotation reading and interface-path XML lookup rules. `addMapper(CustomerMapper.class)` does not automatically locate XML placed in an arbitrary directory.
 
-Nếu muốn dùng một XML ở đường dẫn riêng trong cấu hình Java, cần cơ chế nạp XML tương ứng; đừng giả định một lời gọi `addMapper` đã thay thế toàn bộ việc nạp resource.
+To load an XML file at a custom path in Java configuration, use an explicit XML loading mechanism; do not assume `addMapper` replaces all resource loading.
 
-Hoàn tất đăng ký trước khi chia sẻ factory để xử lý công việc. Sửa cấu hình Mapper động trong khi các luồng đang thực thi không phải mô hình sử dụng thông thường của MyBatis.
+Complete registration before sharing the factory for work. Modifying Mapper configuration dynamically while threads are executing is not a normal MyBatis usage pattern.
 
-## 11. Tránh đăng ký trùng và định nghĩa trùng statement
+## 11. Avoiding Duplicate Registration and Duplicate Statement Definitions
 
-### 11.1. Interface bị thêm nhiều lần
+### 11.1. Interface Added Multiple Times
 
 ```xml
 <mappers>
@@ -589,122 +589,122 @@ Hoàn tất đăng ký trước khi chia sẻ factory để xử lý công việ
 </mappers>
 ```
 
-Nếu XML đã liên kết và đăng ký interface, việc thêm interface lần nữa có thể gây lỗi đã biết Mapper. Một số đường nạp có kiểm tra tài nguyên đã xử lý để tránh phân tích lặp, nhưng không nên dựa vào đó để thiết kế nhiều nguồn đăng ký chồng nhau.
+If the XML already linked and registered the interface, adding the interface again can trigger a duplicate Mapper error. Some loading paths track loaded resources to skip re-parsing, yet you should not rely on that to design overlapping registration sources.
 
-Thứ tự khai báo và cách nhận diện resource có thể làm triệu chứng khác nhau. Cách cấu hình dễ hiểu là chọn một đường đăng ký chính cho từng Mapper.
+Declaration order and resource identification can produce varying symptoms. The clear approach is choosing one primary registration path per Mapper.
 
-### 11.2. Một phương thức có SQL ở cả annotation và XML
+### 11.2. One Method Having SQL in Both Annotation and XML
 
 ```java
 @Select("SELECT id, email FROM customers WHERE id = #{id}")
 Customer findById(@Param("id") long id);
 ```
 
-Nếu XML cũng khai báo `select id="findById"` trong cùng namespace, hai nguồn cùng muốn đăng ký statement:
+If XML also declares `select id="findById"` under the same namespace, both sources try to register statement:
 
 ```text
 example.mapper.CustomerMapper.findById
 ```
 
-Không coi đây là một cơ chế ưu tiên mà annotation hoặc XML luôn thắng. Đây là xung đột định nghĩa cần được xử lý.
+Do not treat this as a precedence mechanism where annotations or XML always win. This is a definition conflict that must be resolved.
 
-Một interface có thể dùng annotation cho phương thức này và XML cho phương thức khác, miễn là các statement không bị định nghĩa trùng và cấu hình rõ ràng.
+One interface can use annotations for one method and XML for another, provided statements are not defined twice and configuration stays clear.
 
-### 11.3. Hai file XML cùng namespace
+### 11.3. Two XML Files Sharing a Namespace
 
-Hai file cùng namespace nhưng chứa các statement khác nhau không mặc nhiên sai. Tuy nhiên, phải kiểm soát cách nạp từng file, các định danh bên trong và các tham chiếu liên quan.
+Two files sharing a namespace but containing different statements are not inherently invalid. However, you must carefully manage how each file is loaded, internal IDs, and cross-references.
 
-Nếu cả hai cùng khai báo một statement đầy đủ giống nhau, thường sẽ có lỗi trùng cấu hình. Với người mới học, giữ một XML chính cho một Mapper giúp việc theo dõi đơn giản hơn.
+If both declare the exact same fully qualified statement, a duplicate configuration error normally occurs. For learners, keeping one primary XML file per Mapper simplifies tracking.
 
-## 12. Các lỗi thường gặp và cách phân biệt
+## 12. Common Errors and How to Distinguish Them
 
-| Hiện tượng | Trạng thái có thể đang sai | Điều nên kiểm tra |
+| Symptom | Potentially Wrong State | What to Check |
 |---|---|---|
-| Báo interface không được biết đến trong MapperRegistry | Interface chưa đăng ký | `hasMapper`, phần `mappers`, phạm vi package |
-| `Invalid bound statement (not found)` khi gọi phương thức | Interface có nhưng thiếu statement tương ứng | Namespace, method name, XML đã được nạp chưa |
-| Không đọc được Mapper resource | Tài nguyên không có trên classpath hoặc sai tên | Đường dẫn resource và artifact đóng gói |
-| URL không đọc được | Sai URL, file thiếu hoặc quyền truy cập | URI/URL, vị trí triển khai, quyền của tiến trình |
-| Lỗi mapped statement đã tồn tại | SQL được định nghĩa nhiều lần | XML trùng, annotation trùng, nạp nhiều đường |
-| Lỗi type alias hoặc không tìm thấy lớp kết quả | XML đã được đọc nhưng type sai | Tên lớp đầy đủ, alias và runtime classpath |
-| Mapper gọi được nhưng tham số không tồn tại | Hợp đồng tham số không khớp | `@Param`, tên property và placeholder |
-| Mapper chạy nhưng dữ liệu không ánh xạ đúng | Cấu hình kết quả hoặc tên cột sai | `resultMap`, alias cột, kiểu Java và `TypeHandler` |
-| Chạy trong IDE nhưng lỗi sau đóng gói | Resource chưa được đưa vào artifact | Cấu hình copy resource và đường dẫn runtime |
+| Reports interface is not known to MapperRegistry | Interface not registered | `hasMapper`, `mappers` section, package scope |
+| `Invalid bound statement (not found)` when calling method | Interface exists but matching statement is missing | Namespace, method name, whether XML was loaded |
+| Cannot read Mapper resource | Resource missing from classpath or wrong name | Resource path and packaged artifact |
+| Cannot read URL | Bad URL, missing file, or permissions | URI/URL, deployment location, process permissions |
+| Error that mapped statement already exists | SQL defined multiple times | Duplicate XML, duplicate annotation, multiple loading paths |
+| Type alias error or result class not found | XML was read but type is wrong | Fully qualified class name, alias, runtime classpath |
+| Mapper callable but parameter not found | Parameter contract mismatch | `@Param`, property names, placeholders |
+| Mapper runs but data maps incorrectly | Result config or column names mismatch | `resultMap`, column aliases, Java types, `TypeHandler` |
+| Runs in IDE but fails after packaging | Resource not included in artifact | Resource copying config and runtime path |
 
-`Invalid bound statement` không đồng nghĩa mất kết nối cơ sở dữ liệu. MyBatis có thể chưa tới giai đoạn lấy connection hoặc thực thi SQL khi phát hiện thiếu statement.
+`Invalid bound statement` does not mean database connectivity failed. MyBatis may not even reach acquiring a connection or executing SQL when it discovers a missing statement.
 
-Ngược lại, đăng ký Mapper thành công không kiểm tra thay hệ quản trị mọi cú pháp SQL, tên bảng hoặc quyền truy cập. Những lỗi đó cần một lời gọi tích hợp thật.
+Conversely, successful Mapper registration does not validate SQL syntax, table names, or permissions against the DBMS. Those require a real integration call.
 
-### Cách truy nguyên ngắn gọn
+### Concise Triage Checklist
 
 ```text
-1. Interface có trong Configuration không?
-2. Statement đầy đủ có trong Configuration không?
-3. XML hoặc annotation nào cung cấp statement đó?
-4. Đường nạp có tìm được nguồn trong artifact triển khai không?
-5. Nếu cấu hình đúng, lỗi có thuộc tham số, SQL, ánh xạ hoặc kết nối không?
+1. Is the interface in Configuration?
+2. Is the full statement ID in Configuration?
+3. Which XML or annotation provides that statement?
+4. Does the loading path locate the source in the deployed artifact?
+5. If configuration is right, does the fault lie in parameters, SQL, mapping, or connectivity?
 ```
 
-## 13. Khi tích hợp Spring Boot
+## 13. When Integrating with Spring Boot
 
-Trong MyBatis thuần, `Configuration.addMapper`, `<mapper>` và `<package>` đăng ký Mapper cho cấu hình MyBatis. Chúng không tự tạo bean trong Spring ApplicationContext.
+In plain MyBatis, `Configuration.addMapper`, `<mapper>`, and `<package>` register Mappers in MyBatis configuration. They do not automatically create beans in the Spring ApplicationContext.
 
-MyBatis–Spring có cơ chế tạo Mapper bean, quét interface và gắn chúng với session/factory được Spring quản lý. MyBatis Spring Boot Starter bổ sung tự cấu hình theo phạm vi hỗ trợ của phiên bản starter.
+MyBatis–Spring provides mechanisms to create Mapper beans, scan interfaces, and bind them to Spring-managed sessions/factories. MyBatis Spring Boot Starter adds auto-configuration within the scope supported by the starter version.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Phạm vi chính |
+| Mechanism | Primary Scope |
 |---|---|
-| `<package name="..."/>` trong MyBatis XML | Đăng ký interface trong MyBatis core |
-| `@MapperScan` | Cơ chế quét và tạo Mapper bean của tích hợp Spring |
-| Cấu hình mapper locations của tích hợp | Tìm và nạp các Mapper XML theo cơ chế tích hợp |
+| `<package name="..."/>` in MyBatis XML | Registers interfaces inside MyBatis core |
+| `@MapperScan` | Spring integration's Mapper scanning and bean creation mechanism |
+| Integration mapper-locations setting | Finds and loads Mapper XML files via integration mechanism |
 
-Cấu hình tìm XML theo pattern trong Spring không chứng minh pattern đó dùng được trong `resource` của MyBatis core. Tương tự, việc Spring inject được một Mapper bean không thay thế yêu cầu có statement đúng cho từng phương thức.
+Pattern-based XML discovery in Spring does not prove that same pattern works inside MyBatis core's `resource`. Similarly, Spring injecting a Mapper bean does not remove the requirement for each method to have a valid statement.
 
-Khi có nhiều `SqlSessionFactory`, Mapper phải được gắn với factory thích hợp. Một interface có statement trong factory A chưa đủ nếu Mapper đang thực thi qua factory B.
+When there are multiple `SqlSessionFactory` instances, each Mapper must bind to the appropriate factory. An interface having its statement inside Factory A is not enough if the Mapper executes via Factory B.
 
-## 14. Chọn cách đăng ký theo cấu trúc dự án
+## 14. Choosing a Registration Method by Project Structure
 
-| Cấu trúc hoặc nhu cầu | Cách nên cân nhắc |
+| Structure or Need | Approach to Consider |
 |---|---|
-| XML tập trung trong thư mục `mappers/` | `resource` cho các file cụ thể |
-| Mapper chủ yếu dùng annotation | `class` hoặc `package` |
-| Nhiều interface và XML cùng đường dẫn package | `package` với phạm vi quét rõ |
-| Muốn thấy danh sách interface tường minh | `class` cho từng Mapper |
-| XML được triển khai ngoài artifact theo hợp đồng riêng | `url`, kèm quản lý quyền và phiên bản |
-| Ứng dụng Spring Boot | Cơ chế đăng ký và nạp XML của tích hợp, tránh trộn cấu hình chồng nhau |
+| XML grouped in a `mappers/` folder | `resource` for specific files |
+| Mappers mainly use annotations | `class` or `package` |
+| Many interfaces and XML files share package paths | `package` with clear scan scope |
+| Want an explicit list of interfaces | `class` per Mapper |
+| XML deployed outside artifact under a separate contract | `url`, paired with permissions and version control |
+| Spring Boot application | Integration registration and XML loading mechanisms, avoiding overlapping configs |
 
-Quyết định nên được thể hiện thành quy ước dự án: XML đặt ở đâu, namespace viết thế nào, interface được quét hay liệt kê và mỗi Mapper có một nguồn định nghĩa statement nào. Quy ước rõ giúp phát hiện lỗi ngay từ cấu trúc tài nguyên.
+Decisions should be codified into project conventions: where XML lives, how namespaces are written, whether interfaces are scanned or listed, and each Mapper's single source of statement definitions. Clear conventions catch errors early from resource layout alone.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Tình huống 1: đúng tên file, sai đường dẫn
+### Scenario 1: Right Filename, Wrong Path
 
-Interface là `example.mapper.CustomerMapper`, XML nằm ở `mappers/CustomerMapper.xml`, cấu hình chỉ dùng `class`. Vì sao `getMapper` có thể thành công nhưng `findById` thất bại?
+The interface is `example.mapper.CustomerMapper`, XML sits at `mappers/CustomerMapper.xml`, and config uses only `class`. Why can `getMapper` succeed while `findById` fails?
 
-**Gợi ý:** Interface được đăng ký, nhưng XML không nằm ở đường dẫn mặc định `example/mapper/CustomerMapper.xml`. Cần chuyển file theo quy ước hoặc chọn nạp bằng resource.
+**Hint:** The interface is registered, yet the XML is not at the default path `example/mapper/CustomerMapper.xml`. Move the file to follow the convention or switch to `resource` loading.
 
-### Tình huống 2: resource được nạp nhưng namespace khác interface
+### Scenario 2: Resource Loaded but Namespace Differs from Interface
 
-XML có namespace `customerSql`, cấu hình resource đúng, interface là `example.mapper.CustomerMapper`. Có nên chỉ đổi tên file XML để sửa lỗi không?
+XML has namespace `customerSql`, `resource` config is right, and the interface is `example.mapper.CustomerMapper`. Should you just rename the XML file to fix it?
 
-**Gợi ý:** Không. Quan hệ namespace–interface đang sai; tên file không quyết định định danh statement mà proxy cần.
+**Hint:** No. The namespace–interface relationship is broken; filename does not determine the statement ID needed by the proxy.
 
-### Tình huống 3: quét package nhưng không có @Mapper
+### Scenario 3: Package Scan Without @Mapper
 
-Trong MyBatis core, `<package name="example.mapper"/>` có bắt buộc mọi interface phải gắn `@Mapper` không?
+In MyBatis core, does `<package name="example.mapper"/>` require every interface to be annotated with `@Mapper`?
 
-**Gợi ý:** Không. Không áp điều kiện quét của một lớp tích hợp khác vào cơ chế core. Cần quét package đủ hẹp chứa đúng các Mapper.
+**Hint:** No. Do not apply another integration layer's scan filter to the core mechanism. Keep the scanned package narrowly scoped to actual Mappers.
 
-### Tình huống 4: SQL trùng ở annotation và XML
+### Scenario 4: SQL Duplicated in Annotation and XML
 
-Cùng phương thức `findById` có `@Select` và một `<select id="findById">`. Có thể dùng cách này làm fallback không?
+The same method `findById` has `@Select` and a `<select id="findById">`. Can this act as a fallback?
 
-**Gợi ý:** Không. Đây có thể là trùng định nghĩa statement, không phải cơ chế fallback giữa hai nguồn.
+**Hint:** No. That can cause a duplicate statement definition conflict, not a fallback between two sources.
 
-### Tình huống 5: Mapper đã đăng ký đầy đủ
+### Scenario 5: Mapper Fully Registered
 
-`hasMapper` và `hasStatement` đều đúng. Điều đó đã chứng minh kết quả `Customer` luôn đúng chưa?
+`hasMapper` and `hasStatement` both return true. Does that prove `Customer` results will always be correct?
 
-**Gợi ý:** Chưa. Cần kiểm thử SQL với cơ sở dữ liệu mục tiêu và xác minh tham số, ánh xạ cùng dữ liệu trả về.
+**Hint:** Not yet. Test the SQL against the target database and verify parameters, mappings, and returned data.
 
-Khi cấu hình Mapper, hãy kiểm tra cả đường tìm nguồn lẫn định danh bên trong nguồn đó. `resource` và `url` bắt đầu từ XML; `class` và `package` bắt đầu từ interface. Kết nối đúng hai phía giúp mỗi lời gọi Java tìm được statement SQL và tiếp tục tới bước gắn tham số, thực thi và ánh xạ kết quả.
+When configuring Mappers, check both the source lookup path and the identifiers inside that source. `resource` and `url` start from XML; `class` and `package` start from interfaces. Connecting both sides properly ensures every Java call finds its SQL statement and proceeds smoothly through parameter binding, execution, and result mapping.

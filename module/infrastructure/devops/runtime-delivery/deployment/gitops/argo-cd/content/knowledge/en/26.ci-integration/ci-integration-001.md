@@ -1,56 +1,56 @@
-# Thiết kế luồng build, kiểm thử, xuất bản image và cập nhật kho GitOps
+# Designing the Build, Test, Image Publishing, and GitOps Repository Update Flow
 
-Một luồng CI tích hợp Argo CD cần nối được mã nguồn đã kiểm thử với image cụ thể, thay đổi GitOps và kết quả triển khai. CI tạo artifact và đề xuất desired state; Argo CD đọc desired state đó rồi đối soát với Kubernetes. Hai phần phối hợp qua Git và registry, không cần dùng chung toàn bộ credential.
+A CI flow integrated with Argo CD needs to connect tested source code to a specific image, a GitOps change, and a deployment outcome. CI produces artifacts and proposes the desired state; Argo CD reads that desired state and reconciles it with Kubernetes. The two parts coordinate through Git and the registry without needing to share all credentials.
 
-Trong module **DEVOPS_ARGO_CD**, Git là nguồn trạng thái mong muốn. Vì vậy thiết kế cần chỉ rõ commit nào tạo image, digest nào được kiểm chứng, file môi trường nào được cập nhật và Application nào tiếp nhận thay đổi. Build xanh hoặc push image thành công chưa chứng minh ứng dụng đã triển khai và khỏe trên cluster.
+In the **DEVOPS_ARGO_CD** module, Git is the source of desired state. Therefore, the design must clearly identify which commit built the image, which digest was verified, which environment file was updated, and which Application receives the change. A green build or successful image push does not yet prove that the application is deployed and healthy on the cluster.
 
-Bài học dùng một ứng dụng HTTP nhỏ đóng gói bằng BusyBox và một repo GitOps riêng với Kustomize. Các URL, registry, danh tính và dữ liệu placeholder là minh họa, cần thay bằng môi trường lab thực tế. Các lệnh CI dùng Bash trên runner Linux có Docker/Buildx; không trộn với cú pháp PowerShell của máy vận hành.
+This lesson uses a small HTTP application packaged with BusyBox and a separate GitOps repository with Kustomize. All URLs, registries, identities, and placeholder data are illustrative and must be replaced with your actual lab environment. The CI commands use Bash on a Linux runner with Docker/Buildx; do not mix them with PowerShell syntax from an operator workstation.
 
-## 1. Phân chia trách nhiệm CI và Argo CD
+## 1. Separating CI and Argo CD Responsibilities
 
-| Thành phần | Trách nhiệm | Quyền không nhất thiết cần |
+| Component | Responsibility | Permissions Not Necessarily Required |
 |---|---|---|
-| CI kiểm tra mã | Kiểm tra source, unit/integration test phù hợp | Ghi Kubernetes production |
-| CI build/publish | Tạo image và đẩy candidate vào registry | Quản trị Argo CD hoặc cluster |
-| CI cập nhật GitOps | Đổi tham chiếu artifact, render, tạo PR | Token sync mọi Application |
-| Người/rule review | Chấp nhận thay đổi vào nguồn môi trường | Credential push image nếu không cần |
-| Argo CD | Đọc Git, render, diff, sync và quan sát resource | Quyền push image hoặc ghi ngược source repo |
-| Hệ thống quan sát triển khai | Xác nhận revision/artifact và tín hiệu phục vụ | Quyền sửa desired state chỉ để đọc kết quả |
+| Source-checking CI | Check source code, run appropriate unit/integration tests | Write access to production Kubernetes |
+| Build/publish CI | Build image and push candidate to registry | Argo CD or cluster administration |
+| GitOps-updating CI | Update artifact reference, render, open PR | Token to sync all Applications |
+| Reviewer / review rule | Approve changes into the environment source | Image push credentials if unnecessary |
+| Argo CD | Read Git, render, diff, sync, and observe resources | Permission to push images or write back to source repo |
+| Deployment observation system | Confirm revision/artifact and serving signals | Permission to modify desired state just to read results |
 
-Tài liệu [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/) mô tả các bước build/publish image và cập nhật manifest. Nếu Application bật auto-sync, CI không cần gọi Argo CD API chỉ để yêu cầu sync sau mỗi commit.
+The [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/) documentation describes the steps for building/publishing images and updating manifests. If an Application has auto-sync enabled, CI does not need to call the Argo CD API just to request a sync after every commit.
 
-Mô hình này giúp giữ thông tin triển khai trong Git và giảm credential cluster trong runner build. Tuy nhiên, quyền ghi repo GitOps vẫn có ảnh hưởng triển khai, nên phải giới hạn người/bot, nhánh, review và phạm vi thay đổi theo chính sách môi trường.
+This model keeps deployment information in Git and reduces cluster credentials on build runners. However, write access to the GitOps repository still affects deployments, so you must restrict users/bots, branches, reviews, and change scope according to environment policy.
 
-## 2. Thiết kế chuỗi bằng chứng từ source tới workload
+## 2. Designing the Chain of Evidence from Source to Workload
 
 ```mermaid
 flowchart LR
-    S[Source commit] --> T[Kiểm thử source]
-    T --> B[Build image một lần]
+    S[Source commit] --> T[Test source]
+    T --> B[Build image once]
     B --> R[Registry: image digest]
-    R --> I[Kiểm chứng image theo digest]
-    I --> P[PR cập nhật repo GitOps]
+    R --> I[Verify image by digest]
+    I --> P[PR to update GitOps repo]
     P --> M[Merge desired config]
-    M --> A[Argo CD render và sync]
-    A --> H[Workload và kiểm tra phục vụ]
+    M --> A[Argo CD render and sync]
+    A --> H[Workload and serving check]
 ```
 
-Ghi lại tối thiểu bốn định danh:
+Record at least four identifiers:
 
-| Định danh | Ví dụ | Vì sao cần |
+| Identifier | Example | Why It Is Needed |
 |---|---|---|
-| Source SHA | Commit của repo ứng dụng | Biết source nào được build |
-| Image digest | `sha256:...` | Biết nội dung artifact được chọn |
-| GitOps/config SHA | Commit thay tham chiếu môi trường | Biết desired state nào được triển khai |
-| Argo CD operation/revision | Revision và thời điểm sync | Biết lần thực thi nào áp dụng desired state |
+| Source SHA | Application repository commit | Know which source was built |
+| Image digest | `sha256:...` | Know the exact content of the selected artifact |
+| GitOps/config SHA | Commit updating the environment reference | Know which desired state was deployed |
+| Argo CD operation/revision | Revision and sync timestamp | Know which execution applied the desired state |
 
-Source SHA và GitOps SHA thường khác nhau. Chúng thuộc hai repo và hai thời điểm khác nhau. Source commit cũng không thay thế image digest: build lại cùng source có thể tạo digest khác nếu dependency, base image hoặc môi trường build đã đổi.
+The Source SHA and GitOps SHA usually differ. They belong to two different repositories and two different points in time. Nor does a source commit replace an image digest: rebuilding the same source can produce a different digest if dependencies, the base image, or the build environment have changed.
 
-Một hồ sơ CI có thể ghi source SHA, build/run ID, registry reference theo digest, test report và PR GitOps. Bước sau bổ sung GitOps SHA thực sau merge và kết quả triển khai. Không gắn nhãn “deployed” cho một job mới chỉ mở PR.
+A CI record can capture the source SHA, build/run ID, digest-based registry reference, test report, and GitOps PR. Subsequent steps add the actual post-merge GitOps SHA and deployment result. Do not label a job that has only opened a PR as "deployed".
 
-## 3. Chọn ranh giới repo và nguồn kích hoạt
+## 3. Choosing Repository Boundaries and Trigger Sources
 
-Repo ứng dụng chứa source, Dockerfile và test. Repo GitOps chứa cấu hình môi trường và tham chiếu image đã chọn. Ví dụ:
+The application repository holds source code, the Dockerfile, and tests. The GitOps repository holds environment configuration and the selected image reference. Example:
 
 ```text
 release-probe-source/
@@ -70,49 +70,49 @@ gitops-config/
         └── kustomization.yaml
 ```
 
-Tách repo giúp phân biệt thay mã và thay cấu hình, đồng thời thiết kế quyền/review riêng. Argo CD có hướng dẫn về sự phân chia này tại [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#separating-config-vs-source-code-repositories).
+Separating repositories distinguishes code changes from configuration changes and allows separate permission and review designs. Argo CD provides guidance on this separation in [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#separating-config-vs-source-code-repositories).
 
-Monorepo vẫn có thể dùng nếu trigger, ownership và quyền được thiết kế rõ. Tránh vòng lặp: bot cập nhật manifest → kích hoạt build source → bot tạo commit manifest mới → tiếp tục build vô hạn. Chỉ kích hoạt build khi phần source liên quan thay đổi hoặc có yêu cầu build hợp lệ; job kiểm tra GitOps chỉ render/validate, không mặc định build lại image.
+A monorepo can still be used if triggers, ownership, and permissions are clearly designed. Avoid feedback loops: bot updates manifest → triggers source build → bot creates a new manifest commit → continuous infinite builds. Only trigger builds when relevant source files change or on a valid build request; GitOps check jobs should only render/validate and not rebuild images by default.
 
-PR từ nguồn không đáng tin cậy có thể chạy kiểm tra không đặc quyền, nhưng không nên nhận credential push registry/GitOps chỉ vì cùng repo có workflow release. Tách event và miền tin cậy trước khi cấp secret cho job.
+PRs from untrusted sources can run unprivileged checks, but should not receive registry or GitOps push credentials just because the same repository contains a release workflow. Separate events and trust domains before granting secrets to a job.
 
-## 4. Image cần được định danh bất biến
+## 4. Images Must Be Immutably Identified
 
-Một tag như `latest` hoặc `dev` có thể đổi nội dung mà Git không đổi. Để trace và quay lui rõ hơn, ghi digest trong desired state. Tag vẫn hữu ích để tra cứu, nhưng digest mới xác định nội dung manifest/index đã xuất bản.
+A tag like `latest` or `dev` can change its contents without Git changing. For clearer traceability and rollback, record the digest in the desired state. Tags remain useful for lookup, but the digest is what identifies the published manifest/index content.
 
-Ví dụ tên tag cho mỗi lần build:
+Example tag name for each build:
 
 ```text
 registry.example.com/commerce/release-probe:git-<SOURCE_SHA>-<CI_RUN_ID>
 ```
 
-Run ID cần phân biệt các lần thực thi theo chính sách của nền tảng CI. Nếu re-run dùng lại cùng run ID, chọn thêm attempt hoặc quy tắc chống ghi đè phù hợp. Không cho rằng source SHA luôn tương ứng duy nhất một digest nếu pipeline cho phép rebuild.
+The Run ID must distinguish executions according to your CI platform's policy. If re-runs reuse the same run ID, include an attempt number or appropriate overwrite-prevention rules. Do not assume a source SHA always corresponds to a single unique digest if the pipeline allows rebuilds.
 
-Image đa nền tảng có thể có digest của index và digest riêng cho manifest theo kiến trúc. Chọn loại reference được dùng để deploy/test và ghi rõ phạm vi kiểm thử. Ví dụ lab giới hạn `linux/amd64` với runner hỗ trợ kiến trúc đó, không tự chứng minh các nền tảng khác đã chạy tốt.
+A multi-platform image can have an index digest and separate digests for architecture-specific manifests. Choose which reference type is used for deployment/testing and explicitly document the test scope. For example, this lab is limited to `linux/amd64` on a runner supporting that architecture, which does not automatically prove other platforms work properly.
 
-Khóa dependency/base image phù hợp nhu cầu tái lập. Việc gắn source SHA vào tag không tự làm một base tag bên ngoài bất biến. Giữ artifact đã chọn qua các môi trường thay vì build lại riêng cho dev/staging/prod rồi xem đó là cùng bản.
+Pin dependencies and base images according to your reproducibility requirements. Attaching a source SHA to a tag does not automatically make an external base tag immutable. Carry the same selected artifact across environments instead of rebuilding separately for dev/staging/prod and treating them as the same build.
 
-## 5. Đặt kiểm thử trước đúng quyết định publish và promotion
+## 5. Placing Tests Before the Right Publish and Promotion Decisions
 
-Có nhiều loại kiểm thử với vị trí khác nhau:
+Different types of tests belong at different stages:
 
-| Bước | Kiểm tra | Nếu fail |
+| Step | Check | If It Fails |
 |---|---|---|
-| Trước build release | Source lint/unit test và kiểm tra phụ thuộc theo dự án | Không tạo release candidate đủ điều kiện |
-| Trong build | Compile/package và build checks | Không có artifact thành công để publish |
-| Trên image | Self-test, scan hoặc kiểm tra runtime phù hợp | Không cập nhật desired state tới image đó |
-| Trên GitOps diff | Render/schema/policy, đích triển khai và thay đổi resource | Không merge cấu hình môi trường |
-| Sau triển khai | Rollout/health và smoke test dịch vụ | Giữ promotion sau, xử lý lỗi theo runbook |
+| Before release build | Source lint/unit tests and project dependency checks | Do not produce an eligible release candidate |
+| During build | Compile/package and build checks | No successful artifact to publish |
+| On image | Self-test, scan, or appropriate runtime checks | Do not update desired state to that image |
+| On GitOps diff | Render/schema/policy, deployment target, and resource changes | Do not merge environment configuration |
+| Post-deployment | Rollout/health and service smoke tests | Hold downstream promotion, handle failure per runbook |
 
-Một image có thể được push vào vùng candidate trước kiểm thử container theo digest, để test đúng artifact từ registry. Điều đó không có nghĩa candidate đã được phép triển khai. Nếu registry là nơi lưu artifact test, cổng phải chặn cập nhật GitOps khi test fail và có chính sách dọn candidate phù hợp.
+An image can be pushed to a candidate area before container-level digest testing so that the exact artifact from the registry is tested. That does not mean the candidate is approved for deployment. If the registry stores test artifacts, a gate must block GitOps updates when tests fail, and an appropriate candidate cleanup policy must be in place.
 
-Không kiểm thử image A rồi build lại image B để push mà không chứng minh chúng trùng nội dung. Nếu dùng phương án build/push một lần rồi test theo digest, giữ nguyên digest đó cho PR GitOps.
+Do not test image A and then rebuild image B to push without proving their contents are identical. If you use the build/push-once and test-by-digest approach, keep that exact digest for the GitOps PR.
 
-SBOM, provenance, chữ ký hoặc kết quả scan là các bằng chứng theo chính sách chuỗi cung ứng. Việc tạo chúng không tự làm Kubernetes từ chối artifact sai; cần cơ chế kiểm tra/enforcement tương ứng nếu hệ thống yêu cầu.
+SBOMs, provenance, signatures, or scan results are evidence under supply chain policies. Generating them does not by itself cause Kubernetes to reject invalid artifacts; corresponding verification/enforcement mechanisms are required if the system mandates them.
 
-## 6. Lab source: HTTP image nhỏ có self-test
+## 6. Lab Source: Small HTTP Image with Self-Test
 
-`index.html` chỉ chứa một dòng:
+`index.html` contains only a single line:
 
 ```text
 release-probe
@@ -153,13 +153,13 @@ ENTRYPOINT ["/bin/sh", "/app.sh"]
 CMD ["serve"]
 ```
 
-Bản lab dùng base version cụ thể để dễ thực hành; với pipeline thật, chọn/pin base digest đã được kiểm chứng theo chính sách. Label revision là dữ liệu truy vết, không phải một attestation tự xác minh được.
+The lab uses a specific base version for ease of practice; in a real pipeline, select/pin a verified base digest according to policy. The revision label is traceability metadata, not a self-verifying attestation.
 
-HTTP server đọc file đã đóng gói và dùng cổng 8080 nên không cần chạy root để mở cổng thấp. Self-test kiểm tra dữ liệu tĩnh trong image; nó chỉ là test nhỏ của demo, không thay test nghiệp vụ cho dịch vụ thật.
+The HTTP server reads the packaged file and uses port 8080, so it does not need to run as root to bind a low port. The self-test checks static data inside the image; it is only a small demo test and does not replace business logic tests for a real service.
 
-## 7. Build, publish và kiểm chứng cùng một digest
+## 7. Building, Publishing, and Verifying the Same Digest
 
-Giả định runner Linux có Docker Buildx, Git và `jq`; builder/registry login được chuẩn bị bằng cơ chế CI an toàn. Không đưa password vào Dockerfile, build ARG hoặc log. Biến `IMAGE_REPO` không chứa tag; các giá trị phải do cấu hình trusted của pipeline cung cấp.
+Assume a Linux runner with Docker Buildx, Git, and `jq`; builder/registry login is prepared via a secure CI mechanism. Do not put passwords into the Dockerfile, build ARGs, or logs. The `IMAGE_REPO` variable must not contain a tag; values must be supplied by trusted pipeline configuration.
 
 ```bash
 set -euo pipefail
@@ -188,13 +188,13 @@ docker pull "$IMMUTABLE_REF"
 docker run --rm "$IMMUTABLE_REF" --self-test
 ```
 
-Script chỉ đi tiếp khi các lệnh thành công. Image đã được xuất bản dưới dạng candidate trước self-test cuối; nếu test fail, không chạy bước cập nhật GitOps. Bước test dùng reference từ registry theo digest, không chỉ tên tag hoặc một image cũ còn trong cache local.
+The script proceeds only when commands succeed. The image is published as a candidate before the final self-test; if the test fails, the GitOps update step does not run. The test step uses the digest reference from the registry, not just a tag name or an old image remaining in the local cache.
 
-Buildx metadata phân biệt digest image với digest config. Ví dụ dùng `containerimage.digest`, không lấy nhầm `containerimage.config.digest` làm reference deploy. Tham khảo [Buildx metadata file](https://docs.docker.com/reference/cli/docker/buildx/build/#metadata-file).
+Buildx metadata distinguishes the image digest from the config digest. The example uses `containerimage.digest`; do not mistakenly pick `containerimage.config.digest` as the deployment reference. See [Buildx metadata file](https://docs.docker.com/reference/cli/docker/buildx/build/#metadata-file).
 
-Lưu `SOURCE_SHA`, `CI_RUN_ID`, `IMAGE_DIGEST` và `IMMUTABLE_REF` thành output/artifact không nhạy cảm để job cập nhật GitOps nhận đúng giá trị. Nếu tách job/runner, không giả định biến shell hoặc Docker cache tự tồn tại ở job sau. Truyền output theo cơ chế artifact/job output của nền tảng CI và kiểm tra lại định dạng.
+Save `SOURCE_SHA`, `CI_RUN_ID`, `IMAGE_DIGEST`, and `IMMUTABLE_REF` as non-sensitive outputs/artifacts so the GitOps update job receives the exact values. If splitting across jobs/runners, do not assume shell variables or Docker cache automatically persist to later jobs. Pass outputs using your CI platform's artifact/job output mechanism and revalidate their format.
 
-## 8. Repo GitOps: Deployment, Service và overlay image
+## 8. GitOps Repository: Deployment, Service, and Image Overlay
 
 `apps/release-probe/base/deployment.yaml`:
 
@@ -246,7 +246,7 @@ spec:
               drop: [ALL]
 ```
 
-`release-probe:bootstrap` là tên image logic để transformer thay thế; không sync overlay khi còn trỏ placeholder này. Image lab chỉ đọc file và mở cổng 8080, phù hợp cấu hình không cần ghi root filesystem. Điều chỉnh theo policy cluster và ứng dụng thật khi dùng ngoài demo.
+`release-probe:bootstrap` is a logical image name for the transformer to replace; do not sync the overlay while it still points to this placeholder. The lab image only reads a file and listens on port 8080, fitting a configuration that does not write to the root filesystem. Adjust according to cluster policies and the real application when used outside the demo.
 
 `apps/release-probe/base/service.yaml`:
 
@@ -274,7 +274,7 @@ resources:
   - service.yaml
 ```
 
-Overlay khởi đầu `apps/release-probe/overlays/dev/kustomization.yaml`:
+Initial overlay `apps/release-probe/overlays/dev/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -283,24 +283,24 @@ resources:
   - ../../base
 ```
 
-CI sẽ thêm/cập nhật trường `images` của overlay bằng reference đã kiểm chứng. Một kết quả minh họa sau chỉnh sửa có thể là:
+CI will add/update the overlay's `images` field with the verified reference. An illustrative post-edit result might look like:
 
 ```yaml
 images:
   - name: release-probe
     newName: registry.example.com/commerce/release-probe
-    digest: sha256:<DIGEST_64_KY_TU_HEX_THUC>
+    digest: sha256:<ACTUAL_64_CHAR_HEX_DIGEST>
 ```
 
-Thay bằng digest thật, không apply placeholder. Kustomize hỗ trợ thay image name/tag/digest qua transformer; cần kiểm tra output render để bảo đảm đúng container nhận thay đổi. Xem [Kustomize images](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
+Replace with the real digest; do not apply placeholders. Kustomize supports replacing image name/tag/digest via transformers; check the rendered output to ensure the intended container receives the change. See [Kustomize images](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/).
 
-Không dùng tìm-thay text không giới hạn trên toàn repo để cập nhật image: có thể đổi nhầm container khác, môi trường khác hoặc annotation. Chọn rõ path môi trường và tên image logic mà pipeline sở hữu.
+Do not use unconstrained text search-and-replace across the entire repository to update images: it can accidentally change other containers, other environments, or annotations. Explicitly target the environment path and the logical image name owned by the pipeline.
 
-## 9. Cập nhật repo GitOps bằng thay đổi nhỏ có thể review
+## 9. Updating the GitOps Repo with a Small, Reviewable Change
 
-Giả định job cập nhật nhận được `SOURCE_SHA`, `CI_RUN_ID`, `IMMUTABLE_REF` từ job artifact đã thành công; có Git, Kustomize đúng phiên bản và credential GitOps qua cơ chế không nhúng token vào URL.
+Assume the update job receives `SOURCE_SHA`, `CI_RUN_ID`, and `IMMUTABLE_REF` from a successful artifact job, and has Git, the appropriate Kustomize version, and GitOps credentials via a mechanism that does not embed tokens in URLs.
 
-Ví dụ trên runner/job có thư mục làm việc mới:
+Example on a runner/job with a clean working directory:
 
 ```bash
 set -euo pipefail
@@ -340,17 +340,17 @@ git commit -m "release-probe: promote source $SOURCE_SHA"
 git push -u origin "$PROMOTION_BRANCH"
 ```
 
-Danh tính commit/email và branch policy là ví dụ cần thay theo tổ chức. Script chưa tự merge hoặc gọi Argo CD sync. Sau khi branch được push, adapter của nền tảng CI/Git tạo hoặc cập nhật PR với base đúng, source SHA, image digest, test report và diff môi trường.
+The commit author/email identity and branch policy are examples to be adapted to your organization. The script does not auto-merge or trigger an Argo CD sync. After the branch is pushed, the CI/Git platform adapter creates or updates a PR with the right base, source SHA, image digest, test report, and environment diff.
 
-Kiểm tra digest đầy đủ có thuộc image repository được phép, không chỉ có cú pháp `@sha256`. Giá trị immutable ref phải lấy từ job tin cậy; regex là kiểm tra định dạng, không phải chứng minh nguồn gốc artifact hoặc quyền phê duyệt.
+Verify that the full digest belongs to an allowed image repository, not just that it matches the `@sha256` syntax. The immutable ref value must come from a trusted job; regex is a format check, not proof of artifact provenance or approval.
 
-`rendered-dev.yaml` là output kiểm tra trên runner, không được add trong ví dụ. Kiểm tra schema/policy trên output bằng công cụ đã chọn và pin phù hợp. Nếu render có dữ liệu nhạy cảm, bảo vệ artifact/log tương ứng; không mặc định đưa toàn bộ output vào PR công khai.
+`rendered-dev.yaml` is a verification output on the runner and is not added to Git in the example. Run schema/policy checks on the output with your chosen and properly pinned tools. If the rendered output contains sensitive data, protect the corresponding artifacts/logs; do not dump the full output into public PRs by default.
 
-PR chỉ nên thay file pipeline được giao. Nếu có diff ở project, destination, RBAC hoặc cấu hình môi trường khác, coi đó là thay đổi ngoài phạm vi và yêu cầu xử lý đúng luồng review.
+The PR should modify only the file assigned to the pipeline. If there are diffs in projects, destinations, RBAC, or other environment configurations, treat them as out-of-scope changes requiring the proper review workflow.
 
-## 10. Argo CD tiếp nhận desired state từ Git
+## 10. Argo CD Consuming Desired State from Git
 
-Trong lab, nền tảng tạo namespace `release-probe-dev` trước. Cluster có quyền pull image đã publish; nếu registry riêng, chuẩn bị image pull credential qua cơ chế cluster, không chép credential push của CI vào Pod.
+In the lab, the platform creates the `release-probe-dev` namespace beforehand. The cluster has permission to pull the published image; if using a private registry, configure image pull credentials through cluster mechanisms rather than copying CI push credentials into Pods.
 
 Project `projects/release-probe-lab.yaml`:
 
@@ -402,51 +402,51 @@ spec:
       selfHeal: true
 ```
 
-Thay repo/destination phù hợp. Bản lab dùng cluster local; cluster từ xa phải được đăng ký với credential đúng quyền. Trước khi tạo Application, bảo đảm overlay trên `main` đã có immutable image reference thật, không còn placeholder `release-probe:bootstrap`.
+Substitute the appropriate repository and destination. The lab uses the local cluster; remote clusters must be registered with properly scoped credentials. Before creating the Application, ensure the overlay on `main` already has a real immutable image reference and no longer uses the `release-probe:bootstrap` placeholder.
 
-Baseline auto-sync dùng cho dev lab, chưa auto-prune để không biến việc bỏ resource thành xóa tự động ngoài bài thực hành. Production có thể dùng mô hình khác với PR approval, sync window hoặc bước sync được kiểm soát.
+This baseline uses auto-sync for the dev lab without auto-prune so that removing a resource does not trigger automatic deletion outside the exercise. Production may use a different model with PR approvals, sync windows, or controlled sync steps.
 
-Khi PR GitOps được merge, Application theo `main` sẽ nhận thay đổi qua cơ chế refresh/poll/webhook của bản cài. Webhook có thể giúp phản hồi nhanh hơn, nhưng không thay source of truth hoặc tạo quyền triển khai khác. Không gắn một thời gian cố định làm cam kết mọi hệ thống sẽ sync xong trong khoảng đó.
+Once the GitOps PR is merged, the Application tracking `main` will pick up the change via your installation's refresh/poll/webhook mechanism. Webhooks can speed up response, but they do not replace the source of truth or grant different deployment permissions. Do not treat a fixed duration as a guarantee that all systems will finish syncing within that window.
 
-## 11. Quyền CI, registry, GitOps và cluster phải được tách rõ
+## 11. Separating CI, Registry, GitOps, and Cluster Permissions
 
-| Danh tính | Quyền cần trong thiết kế | Tránh cấp theo thói quen |
+| Identity | Permissions Needed in Design | Habits to Avoid |
 |---|---|---|
-| Job kiểm tra PR source | Đọc source và tài nguyên test cần thiết | Credential production hoặc push GitOps |
-| Job build/publish tin cậy | Push image repository được giao | Quyền quản trị registry toàn tổ chức |
-| Bot GitOps | Tạo branch/PR hoặc cập nhật repo theo policy | Bypass review/force push production |
-| Argo CD | Đọc Git/registry metadata khi cần, quyền đích phù hợp | Token push registry của CI |
-| Observer triển khai | Đọc trạng thái Application và tín hiệu phục vụ | Update project/cluster hoặc sync mọi ứng dụng |
+| Source PR check job | Read source and needed test resources | Production credentials or GitOps push |
+| Trusted build/publish job | Push to assigned image repository | Organization-wide registry admin permissions |
+| GitOps bot | Create branches/PRs or update repo per policy | Bypassing review / force-pushing production |
+| Argo CD | Read Git/registry metadata when needed, appropriate destination rights | CI registry push tokens |
+| Deployment observer | Read Application status and serving signals | Updating projects/clusters or syncing all apps |
 
-Credential ghi repo thường được cấp ở cấp repository theo khả năng provider; đừng nói một token repo-write tự là ACL chỉ cho một path YAML. Phạm vi file còn cần được kiểm tra bằng workflow, review và rule bảo vệ phù hợp.
+Repository write credentials are usually granted at the repository level depending on provider capabilities; do not claim a repo-write token acts as an ACL restricted to a single YAML path. File scope must also be enforced through workflows, reviews, and appropriate protection rules.
 
-Dùng cơ chế credential ngắn hạn hoặc danh tính workload khi hạ tầng hỗ trợ; nếu dùng secret tĩnh, cần owner, rotation và quyền hẹp. Không nhúng token vào Git URL, Dockerfile, build argument hoặc dòng log. Không bật trace shell chứa secret để debug đăng nhập.
+Use short-lived credentials or workload identities when infrastructure supports them; if using static secrets, assign owners, rotation, and narrow scopes. Do not embed tokens in Git URLs, Dockerfiles, build arguments, or log lines. Do not enable shell tracing containing secrets to debug logins.
 
-Với nền tảng như GitHub Actions, kiểm soát code không đáng tin cậy, quyền token và dependency/action được dùng trong workflow. Nếu pin action/tool theo revision, có quy trình cập nhật và review. Tham khảo [Secure use](https://docs.github.com/en/actions/reference/security/secure-use).
+With platforms like GitHub Actions, control untrusted code, token permissions, and dependencies/actions used in workflows. If pinning actions/tools by revision, maintain an update and review process. See [Secure use](https://docs.github.com/en/actions/reference/security/secure-use).
 
-Các job build/test có thể thực thi code từ source; coi đó là miền thực thi cần được phân loại trước khi cấp credential. Một PR sửa script test không nên tự có khả năng lấy token promotion chỉ vì test chạy trong cùng repo.
+Build/test jobs may execute code from source; treat that as an execution domain that must be classified before granting credentials. A PR modifying a test script should not automatically gain the ability to obtain promotion tokens just because tests run in the same repo.
 
-## 12. Xử lý job đồng thời, retry và candidate cũ
+## 12. Handling Concurrent Jobs, Retries, and Stale Candidates
 
-Giả sử commit A chạy chậm, commit B mới hơn build nhanh và đã được đưa vào GitOps. Nếu job A hoàn tất sau rồi cập nhật overlay về image A, pipeline có thể làm môi trường lùi về candidate cũ ngoài ý định.
+Suppose commit A runs slowly, while newer commit B builds fast and has already been merged into GitOps. If job A finishes later and updates the overlay back to image A, the pipeline could unintentionally revert the environment to a stale candidate.
 
-Cần chọn một chính sách rõ:
+You must choose an explicit policy:
 
-- Tuần tự hóa promotion theo ứng dụng/môi trường.
-- Hoặc kiểm tra candidate còn phù hợp với source ref/chính sách promotion trước merge.
-- Hoặc quản lý hàng đợi release có thứ tự và cho phép rollback như một quyết định riêng.
+- Serialize promotions per application/environment.
+- Or check whether the candidate still matches the source ref / promotion policy before merging.
+- Or manage an ordered release queue and treat rollbacks as explicit decisions.
 
-Không so sánh thứ tự thời gian bằng cách so chuỗi SHA. Nếu dùng quan hệ commit, cần Git graph và source history phù hợp; nếu dùng release sequence, đó phải là dữ liệu được hệ thống tin cậy quản lý. Việc A có run ID nhỏ hơn hay job kết thúc muộn hơn cũng chưa tự nói A là release nên triển khai.
+Do not determine chronological order by comparing SHA strings. If using commit relationships, you need the Git graph and proper source history; if using a release sequence, it must be data managed by a trusted system. Just because A has a smaller run ID or its job finished later does not determine whether A should be deployed.
 
-Khi branch GitOps đã thay đổi, cập nhật PR/base và chạy lại render/check cần thiết. Không force push nhánh môi trường để giải quyết conflict. Nếu có thay đổi sau approval, áp dụng lại yêu cầu review theo policy đã chọn.
+When the GitOps branch has moved ahead, update the PR/base and re-run required renders/checks. Do not force-push environment branches to resolve conflicts. If changes occur after approval, re-apply review requirements according to your chosen policy.
 
-Retry cần có tính lặp lại: cùng artifact/môi trường đã được chọn thì không tạo các commit giống nhau vô hạn. Ví dụ script có no-change check ở mức file. Nhưng trước khi tạo PR mới, còn cần tra PR/candidate đã có theo source/digest/release ID; một script chạy lại từ đầu có thể gặp branch đã tồn tại hoặc tạo PR trùng.
+Retries must be idempotent: if the same artifact/environment is already selected, do not generate infinite identical commits. The example script includes a file-level no-change check. However, before opening a new PR, you must also query existing PRs/candidates by source/digest/release ID; re-running a script from scratch may hit an already-existing branch or create duplicate PRs.
 
-Image publish thành công nhưng PR thất bại là trạng thái artifact chưa được chọn để triển khai, không phải deployment thất bại cần rollback cluster. Giữ candidate để retry promotion hoặc dọn theo retention policy. Đừng xóa artifact đang được môi trường khác tham chiếu chỉ vì job của một môi trường thất bại.
+A successful image push followed by a PR failure means the artifact has not yet been selected for deployment—not a deployment failure requiring a cluster rollback. Retain the candidate for promotion retries or clean it up per retention policy. Do not delete an artifact referenced by another environment just because one environment's job failed.
 
-## 13. Xác minh triển khai bằng revision, image và tín hiệu phục vụ
+## 13. Verifying Deployment via Revision, Image, and Serving Signals
 
-Sau merge GitOps, một người/observer được giao quyền có thể kiểm tra:
+After the GitOps merge, an authorized user or observer can verify:
 
 ```bash
 argocd app get release-probe-dev --refresh
@@ -458,61 +458,61 @@ kubectl --context management -n release-probe-dev get deployment release-probe \
   -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```
 
-Đây là thao tác của miền quan sát/vận hành đã có quyền, không phải yêu cầu mọi runner build phải nhận kubeconfig. Nếu CI cần chờ kết quả triển khai, có thể dùng danh tính đọc Application phù hợp ở bước observer riêng; auto-sync không yêu cầu cấp thêm quyền sync chỉ để đọc trạng thái.
+These are operations for an authorized observation/operations domain, not a requirement that every build runner receive a kubeconfig. If CI must wait for deployment results, use an appropriately scoped Application-read identity in a separate observer step; auto-sync does not require granting sync permissions just to read status.
 
-Đối chiếu GitOps revision đã merge và immutable ref mong đợi với spec workload. Kiểm tra Pod đang chạy/ready và image thực theo cách biểu diễn của runtime khi cần; spec template đổi chưa chứng minh tất cả Pod đã rollout.
+Reconcile the merged GitOps revision and expected immutable ref against the workload spec. Check running/ready Pods and the actual runtime image representation as needed; a changed spec template alone does not prove all Pods have finished rolling out.
 
-Với HTTP lab, người vận hành có thể port-forward Service để thử endpoint từ máy được phép:
+For the HTTP lab, an operator can port-forward the Service to test the endpoint from an authorized machine:
 
 ```bash
 kubectl --context management -n release-probe-dev port-forward service/release-probe 8080:80
 ```
 
-Trong terminal khác, gọi `http://127.0.0.1:8080/`; kỳ vọng nội dung `release-probe`. Port-forward chỉ là đường kiểm tra lab, không thay phép thử DNS/Ingress/load balancer thật của production.
+In another terminal, call `http://127.0.0.1:8080/`; the expected content is `release-probe`. Port-forwarding is only a lab verification path and does not replace real production DNS/Ingress/load balancer checks.
 
-Các mốc nên được báo riêng:
+Milestones should be reported separately:
 
 ```text
 BUILT → PUSHED → IMAGE_VERIFIED → CONFIG_PR_OPENED
       → CONFIG_MERGED → SYNCED → HEALTHY → SERVICE_CHECK_PASSED
 ```
 
-Một lần wait hết timeout cần được phân loại theo trạng thái thực, không tự coi là đã deploy hoặc tự rollback. Với ứng dụng thật, tiêu chí health/smoke/quan sát nghiệp vụ cần được owner định nghĩa rõ.
+A wait timeout should be classified by actual observed state, not automatically treated as deployed or auto-rolled back. For real applications, health/smoke/business observability criteria must be clearly defined by owners.
 
-## 14. Chẩn đoán lỗi và thiết kế khôi phục
+## 14. Diagnosing Failures and Designing Recovery
 
-| Giai đoạn lỗi | Trạng thái thực có thể có | Việc xử lý phù hợp |
+| Failure Stage | Possible Actual State | Appropriate Action |
 |---|---|---|
-| Source test fail | Chưa có candidate đủ điều kiện | Sửa source/test, không cập nhật GitOps |
-| Build fail | Không có image build thành công | Đọc dependency/cache/build log phù hợp |
-| Push fail | Image local/build output có thể có, registry chưa có reference dùng được | Retry publish theo chính sách, không đoán digest |
-| Self-test/scan image fail | Candidate đã có trong registry nhưng chưa đủ điều kiện | Chặn promotion, ghi bằng chứng và xử lý candidate |
-| GitOps render/policy fail | Chưa có config merge hợp lệ | Sửa đúng overlay/đầu vào và review lại |
-| PR/push conflict | Artifact còn, desired config chưa cập nhật | Cập nhật base, xử lý thứ tự candidate, không force branch môi trường |
-| Argo CD không nhận config | GitOps đã merge nhưng source/ref/refresh/credential có vấn đề | Kiểm tra đúng Application và source revision |
-| ImagePullBackOff | Desired image đã tới cluster nhưng pull thất bại | Digest/repository, registry network và pull credential đích |
-| Pod không Ready | Image đã chạy nhưng workload chưa đạt probe/điều kiện | Đọc event/log và cấu hình runtime |
-| Healthy nhưng kiểm tra phục vụ fail | Health check chưa bao phủ lỗi | Dừng promotion sau và xử lý theo runbook |
+| Source test fails | No eligible candidate exists | Fix source/tests, do not update GitOps |
+| Build fails | No successful image build | Inspect dependencies/cache/build logs appropriately |
+| Push fails | Local image/build output may exist, registry lacks usable reference | Retry publish per policy, do not guess digest |
+| Image self-test/scan fails | Candidate exists in registry but is ineligible | Block promotion, record evidence, handle candidate |
+| GitOps render/policy fails | No valid merged config | Fix the right overlay/inputs and re-review |
+| PR/push conflict | Artifact remains, desired config not updated | Update base, handle candidate ordering, do not force environment branch |
+| Argo CD does not pick up config | GitOps merged but issue with source/ref/refresh/credentials | Inspect the right Application and source revision |
+| ImagePullBackOff | Desired image reached cluster but pull fails | Check digest/repository, registry network, and target pull credentials |
+| Pod not Ready | Image running but workload fails probes/conditions | Read events/logs and runtime configuration |
+| Healthy but serving check fails | Health check does not cover the failure | Halt downstream promotion and follow runbook |
 
-Khi cần rollback lâu dài, cập nhật desired image reference ở repo GitOps sang digest đã kiểm chứng hoặc tạo thay đổi sửa tiến. Giữ artifact cũ theo retention đủ cho nhu cầu khôi phục; revert Git không lấy lại image đã bị registry xóa.
+For durable rollback, update the desired image reference in the GitOps repository to a verified digest or create a forward-fix change. Retain older artifacts with sufficient retention for recovery needs; reverting Git will not recover an image already deleted by the registry.
 
-Không rebuild source cũ rồi khẳng định đó là cùng image cũ nếu không có bằng chứng digest. Build lại có thể khác do base/dependency/môi trường. Nếu cần artifact cũ, dùng đúng digest còn được lưu và vẫn phù hợp với dữ liệu runtime hiện tại.
+Do not rebuild old source and claim it is the exact same old image without digest evidence. Rebuilds can differ due to base images, dependencies, or build environments. If an older artifact is needed, use the exact retained digest that remains compatible with current runtime data.
 
-Với database migration hoặc tác dụng ngoài Kubernetes, quay lại image không tự khôi phục dữ liệu. Luồng release cần kế hoạch tương thích/khôi phục hoặc sửa tiến theo loại thay đổi.
+With database migrations or side effects outside Kubernetes, reverting an image does not automatically restore data. The release flow needs compatibility/recovery plans or forward fixes depending on the nature of the change.
 
-## 15. Hoàn thành lab và đánh giá luồng CI
+## 15. Completing the Lab and Evaluating the CI Flow
 
-Lab nên chứng minh đủ các tình huống:
+The lab should demonstrate all of the following scenarios:
 
-1. Source test thành công, build/publish một candidate và lấy được digest thật.
-2. Self-test trên đúng reference từ registry thành công trước khi cập nhật GitOps.
-3. Một PR nhỏ chỉ thay image của overlay dev và qua render/review tương ứng.
-4. Merge làm Argo CD nhận GitOps SHA mới và triển khai đúng immutable ref.
-5. Deployment Ready và HTTP lab trả đúng nội dung.
-6. Khi test fail, pipeline không tạo promotion đủ điều kiện dù candidate có thể đã được publish.
-7. Khi hai candidate chạy đồng thời, job cũ không tự ghi đè bản mới ngoài chính sách.
-8. Retry không tạo vô hạn commit/PR giống nhau và có thể truy lại artifact đã dùng.
+1. Source tests pass, a candidate is built/published, and a real digest is obtained.
+2. Self-test against the exact registry reference succeeds before updating GitOps.
+3. A small PR modifies only the dev overlay image and passes corresponding render/review checks.
+4. Merging causes Argo CD to pick up the new GitOps SHA and deploy the exact immutable ref.
+5. Deployment becomes Ready and the lab HTTP endpoint returns the expected content.
+6. When tests fail, the pipeline does not create an eligible promotion even if a candidate was published.
+7. When two candidates run concurrently, the older job does not silently overwrite the newer one outside policy.
+8. Retries do not create infinite identical commits/PRs and allow tracing back to the used artifact.
 
-Lưu source SHA, digest, CI run/test report, GitOps PR/SHA, Application operation và kết quả quan sát. Không trộn credential vào hồ sơ bằng chứng.
+Store the source SHA, digest, CI run/test report, GitOps PR/SHA, Application operation, and observation results. Do not mix credentials into evidence records.
 
-Một thiết kế tốt cho phép thay công cụ CI mà vẫn giữ hợp đồng giữa các bước: kiểm thử đúng input, publish artifact có định danh rõ, cập nhật desired state bằng thay đổi có thể review, rồi xác nhận kết quả thực ở cluster. Khi hợp đồng đó rõ ràng, CI và Argo CD phối hợp được mà không cần chia sẻ một tài khoản quản trị cho toàn bộ chuỗi phân phối.
+A good design lets you swap CI tools while keeping the contract between steps intact: test the right inputs, publish clearly identified artifacts, update desired state via reviewable changes, and verify actual outcomes on the cluster. When that contract is clear, CI and Argo CD cooperate without sharing a single administrative account across the entire delivery chain.

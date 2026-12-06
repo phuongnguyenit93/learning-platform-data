@@ -1,25 +1,25 @@
-# Spring Web Flow là gì và bài toán điều hướng nhiều bước
+# What Is Spring Web Flow and the Multi-Step Navigation Problem
 
-> **Chương:** Bản đồ Web Flow  
-> **Trọng tâm:** Hiểu vì sao Spring Web Flow tồn tại, cách một hành trình web được mô hình hóa bằng state, event, transition, và khi nào nên áp dụng nó trong ứng dụng Spring MVC.
+> **Chapter:** Web Flow Map  
+> **Focus:** Understand why Spring Web Flow exists, how a web journey is modeled using states, events, and transitions, and when to apply it in a Spring MVC application.
 
-## 1. Khi một màn hình web không còn là một yêu cầu độc lập
+## 1. When a Web Screen Is No Longer an Independent Request
 
-Một trang tra cứu sản phẩm thường có vòng đời đơn giản: trình duyệt gửi yêu cầu, controller lấy dữ liệu, trả về giao diện hoặc JSON. Tuy nhiên, có những tác vụ mà người dùng phải đi qua **một chuỗi bước có thứ tự**, dữ liệu nhập ở bước trước ảnh hưởng đến bước sau, và hệ thống phải xử lý cả quay lại, hủy, nhập sai hoặc hết phiên làm việc.
+A product lookup page usually has a simple lifecycle: the browser sends a request, the controller fetches data, and it returns a view or JSON. However, there are tasks where the user must go through **an ordered sequence of steps**, data entered in an earlier step affects later steps, and the system must also handle going back, canceling, invalid input, or session expiration.
 
-Ví dụ, chức năng đăng ký dịch vụ có thể gồm:
+For example, a service registration feature might include:
 
-1. Nhập thông tin cá nhân.
-2. Nhập thông tin liên hệ.
-3. Kiểm tra lại các dữ liệu đã nhập.
-4. Xác nhận đăng ký và nhận kết quả.
+1. Entering personal information.
+2. Entering contact information.
+3. Reviewing the entered data.
+4. Confirming the registration and receiving the result.
 
-Yêu cầu thực tế không dừng ở nút **Tiếp tục**. Người dùng có thể nhấn **Quay lại** để sửa email, bấm **Hủy**, tải lại trang xác nhận, mở cùng một luồng ở hai tab, hoặc để phiên làm việc hết hạn giữa chừng. Hệ thống còn cần tránh lưu trùng đơn đăng ký nếu người dùng gửi lại yêu cầu.
+Real-world requirements do not stop at the **Next** button. A user may click **Back** to edit an email address, click **Cancel**, reload the confirmation page, open the same flow in two tabs, or let the session expire mid-way. The system also needs to avoid saving duplicate registration records if the user resubmits a request.
 
-Nếu chỉ ghép các controller theo từng URL, logic điều hướng thường phân tán:
+If you only stitch controllers together by URL, navigation logic tends to scatter:
 
 ~~~java
-// Ví dụ giản lược về điều hướng được đặt trực tiếp trong controller.
+// Simplified example of navigation placed directly in a controller.
 @PostMapping("/register/contact")
 public String submitContact(
         @ModelAttribute RegistrationDraft draft,
@@ -34,42 +34,42 @@ public String submitContact(
 }
 ~~~
 
-Đoạn mã trên chưa cho biết người dùng **được phép** đến trang contact từ trạng thái nào, dữ liệu draft đang lưu ở đâu, nút quay lại hoạt động ra sao, và URL review có thể được mở trực tiếp hay không. Những kiểm tra đó thường xuất hiện ở nhiều controller hoặc trong session, khiến quy trình khó nhìn toàn cảnh và khó kiểm thử.
+The snippet above does not show which state a user is **allowed** to reach the contact page from, where the draft data is stored, how the back button works, or whether the review URL can be opened directly. Those checks often end up spread across multiple controllers or in the session, making the process hard to see as a whole and hard to test.
 
-**Spring Web Flow (SWF)** giải quyết nhóm bài toán này bằng cách đưa hành trình nhiều bước thành một **flow được khai báo tường minh**. Flow có các trạng thái, sự kiện và quy tắc chuyển trạng thái; framework quản lý một lần thực thi flow xuyên qua nhiều HTTP request.
+**Spring Web Flow (SWF)** solves this class of problems by turning a multi-step journey into an **explicitly declared flow**. A flow has states, events, and state transition rules; the framework manages a single flow execution across multiple HTTP requests.
 
-## 2. Spring Web Flow là gì?
+## 2. What Is Spring Web Flow?
 
-Spring Web Flow là một thành phần trong hệ sinh thái Spring dành cho **tương tác web có trạng thái và nhiều bước**. Nó thường được dùng cùng Spring MVC: MVC vẫn tiếp nhận HTTP và render view; Web Flow chịu trách nhiệm xác định người dùng đang ở bước nào, sự kiện nào được chấp nhận và bước tiếp theo là gì.
+Spring Web Flow is a component in the Spring ecosystem designed for **stateful, multi-step web interactions**. It is typically used alongside Spring MVC: MVC still receives HTTP requests and renders views; Web Flow is responsible for determining which step the user is on, which events are accepted, and what the next step is.
 
-Một flow là bản mô tả quy trình. **Flow definition** có thể được viết bằng XML; **flow execution** là một phiên chạy cụ thể của định nghĩa đó cho một hành trình người dùng. Hai người cùng mở quy trình đăng ký có thể dùng chung một flow definition nhưng có hai flow execution độc lập.
+A flow is a process description. A **flow definition** can be written in XML; a **flow execution** is a specific running instance of that definition for a user journey. Two users opening the registration process at the same time share the same flow definition but have two independent flow executions.
 
-Các khái niệm quan trọng:
+Key concepts:
 
-| Khái niệm | Ý nghĩa trong hành trình web | Ví dụ |
+| Concept | Meaning in a web journey | Example |
 | --- | --- | --- |
-| **Flow** | Toàn bộ quy trình có điểm bắt đầu, các bước và điểm kết thúc | Đăng ký dịch vụ |
-| **State** | Trạng thái hiện tại; chỉ định cần hiển thị gì hoặc thực hiện hành động gì | Nhập liên hệ, xem lại thông tin |
-| **Event** | Sự kiện khiến flow xem xét chuyển bước | next, back, confirm, cancel |
-| **Transition** | Quy tắc đi từ state hiện tại sang state khác khi có event phù hợp | Từ contact sang review khi next |
-| **Flow execution** | Lần thực thi cụ thể, mang theo state và dữ liệu người dùng | Lần đăng ký đang mở ở một tab |
-| **Scope** | Nơi lưu dữ liệu với vòng đời phù hợp | flowScope giữ bản nháp |
-| **Subflow** | Flow con được flow cha gọi để thực hiện một tác vụ có thể tái sử dụng | Xác minh danh tính |
+| **Flow** | The entire process with a start point, steps, and end points | Service registration |
+| **State** | Current state; specifies what to display or what action to perform | Enter contact info, review information |
+| **Event** | An event that causes the flow to evaluate a step transition | next, back, confirm, cancel |
+| **Transition** | Rule for moving from the current state to another state on a matching event | From contact to review on next |
+| **Flow execution** | A specific running instance carrying the user's state and data | An ongoing registration open in one tab |
+| **Scope** | Where data is stored with an appropriate lifecycle | flowScope holds the draft |
+| **Subflow** | A child flow called by a parent flow to perform a reusable task | Identity verification |
 
-Web Flow có quan hệ gần với **máy trạng thái hữu hạn** (finite-state machine): ứng dụng có một tập trạng thái đã định nghĩa và chỉ chuyển qua những cạnh hợp lệ. Điểm khác với một máy trạng thái thuần túy là nó còn phối hợp việc render view, binding dữ liệu, validation, lưu trạng thái giữa HTTP request và gọi service nghiệp vụ.
+Web Flow is closely related to a **finite-state machine**: the application has a defined set of states and only transitions along valid edges. What distinguishes it from a pure state machine is that it also coordinates view rendering, data binding, validation, state persistence across HTTP requests, and invoking business services.
 
-## 3. Bản đồ của một flow nhiều bước
+## 3. Map of a Multi-Step Flow
 
-Xét quy trình đăng ký, trong đó người dùng có thể sửa thông tin trước khi xác nhận:
+Consider a registration process in which the user can edit information before confirming:
 
 ~~~mermaid
 flowchart TD
-    S((Bắt đầu)) --> P["profile: Thông tin cá nhân"]
-    P -->|next| C["contact: Thông tin liên hệ"]
+    S((Start)) --> P["profile: Personal information"]
+    P -->|next| C["contact: Contact information"]
     C -->|back| P
-    C -->|next| R["review: Kiểm tra lại"]
+    C -->|next| R["review: Review details"]
     R -->|edit| P
-    R -->|confirm| A["save: Lưu đăng ký"]
+    R -->|confirm| A["save: Save registration"]
     A -->|success| F((completed))
     A -->|error| R
     P -->|cancel| X((cancelled))
@@ -77,30 +77,30 @@ flowchart TD
     R -->|cancel| X
 ~~~
 
-Trong sơ đồ, **profile**, **contact** và **review** là các bước người dùng tương tác. **save** là bước máy chủ thực hiện nghiệp vụ. **completed** và **cancelled** là hai kết thúc khác nhau.
+In the diagram, **profile**, **contact**, and **review** are user-interactive steps. **save** is a server-side business execution step. **completed** and **cancelled** are two distinct endpoints.
 
-Sơ đồ giúp trả lời những câu hỏi mà logic rải rác trong controller rất khó cho thấy cùng lúc: từ review có được quay lại contact không; cancel có phải thao tác ghi dữ liệu không; khi lưu thất bại phải quay về đâu; sau completed còn nhận sự kiện next hay không.
+The diagram helps answer questions that logic scattered across controllers makes very difficult to see at once: whether the user can return from review to contact; whether cancel is a data-writing operation; where to return when saving fails; and whether completed still accepts the next event.
 
-### 3.1. Bốn loại state thường gặp
+### 3.1. Four Common State Types
 
-| Loại state | Vai trò | Ví dụ |
+| State type | Role | Example |
 | --- | --- | --- |
-| **view-state** | Hiển thị giao diện, tạm dừng để chờ sự kiện từ người dùng | Form profile, trang review |
-| **action-state** | Thực hiện logic phía máy chủ, chọn bước kế tiếp dựa trên kết quả | Gọi service để tạo đăng ký |
-| **decision-state** | Rẽ nhánh theo một điều kiện rõ ràng | Đã xác minh tài khoản hay chưa |
-| **end-state** | Kết thúc lần chạy flow | completed, cancelled |
+| **view-state** | Displays a view and pauses to wait for an event from the user | Profile form, review page |
+| **action-state** | Executes server-side logic and chooses the next step based on the result | Calls a service to create the registration |
+| **decision-state** | Branches based on an explicit condition | Whether the account is already verified |
+| **end-state** | Terminates the flow execution | completed, cancelled |
 
-Ngoài ra có **subflow-state** để gọi một flow con. Trong thực tế, nhiều hành trình chỉ cần view-state, action-state và end-state.
+There is also **subflow-state** for invoking a child flow. In practice, many journeys only need view-state, action-state, and end-state.
 
-### 3.2. Event và transition không đồng nghĩa với URL
+### 3.2. Events and Transitions Are Not Synonymous with URLs
 
-URL thường nhận diện **một flow** hoặc endpoint tiếp nhận yêu cầu. Còn **event** diễn đạt ý định trong flow, chẳng hạn next, back, confirm. Hai event gửi từ cùng một trang có thể dẫn đến hai state khác nhau; cùng một event next có thể hợp lệ ở state này nhưng không có transition tương ứng ở state khác.
+A URL typically identifies **a flow** or a request-handling endpoint. An **event** expresses intent within the flow, such as next, back, or confirm. Two events submitted from the same page can lead to two different states; the same next event may be valid in one state but have no matching transition in another state.
 
-Vì vậy, **không nên coi việc đổi URL là cơ chế bảo vệ thứ tự bước**. Flow cần kiểm tra transition hợp lệ trên phía máy chủ, quyền truy cập và điều kiện nghiệp vụ. Giao diện có ẩn nút confirm cũng không đủ để bảo vệ thao tác xác nhận.
+Therefore, **changing URLs should not be treated as a mechanism to enforce step ordering**. The flow must validate allowed transitions, access permissions, and business preconditions on the server side. Hiding a confirm button in the UI is not enough to protect the confirmation operation.
 
-## 4. Ví dụ flow definition bằng XML
+## 4. XML Flow Definition Example
 
-Đây là một ví dụ rút gọn, đủ để thấy cách các phần nối với nhau. Giả sử ứng dụng có lớp RegistrationDraft giữ thông tin nhập dở và RegistrationService chịu trách nhiệm khởi tạo, lưu đăng ký. Mã view và service được lược bỏ để tập trung vào điều hướng.
+Here is an abridged example, sufficient to show how the parts connect. Assume the application has a `RegistrationDraft` class holding partially entered data and a `RegistrationService` responsible for initializing and saving registrations. View and service code are omitted to focus on navigation.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,7 +110,7 @@ Vì vậy, **không nên coi việc đổi URL là cơ chế bảo vệ thứ t�
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Mỗi flow execution có một bản nháp riêng. -->
+    <!-- Each flow execution has its own draft. -->
     <var name="registration"
          class="com.example.registration.RegistrationDraft"/>
 
@@ -157,26 +157,26 @@ Vì vậy, **không nên coi việc đổi URL là cơ chế bảo vệ thứ t�
 </flow>
 ~~~
 
-**Cách đọc flow từ trên xuống:**
+**How to read the flow from top to bottom:**
 
-1. Thẻ **var** tạo bản nháp registration cho một lần chạy flow; nó thuộc phạm vi flow.
-2. Khối **on-start** khởi tạo dữ liệu khi flow bắt đầu.
-3. Mỗi **view-state** khai báo view, model dùng cho binding và những event được phép.
-4. **transition** mô tả event và state đích. Thuộc tính **bind="false"** có thể dùng cho back/cancel để tránh xử lý dữ liệu form không cần thiết.
-5. **action-state** gọi service. Trong ví dụ, service/adaptor phải tạo ra kết quả sự kiện **success** hoặc **error** theo đúng hợp đồng; exception chưa xử lý sẽ không tự biến thành event error.
-6. **end-state** hoàn tất flow và giải phóng dữ liệu sống theo flow execution theo cấu hình quản lý phiên.
+1. The **var** element creates a `registration` draft for one flow execution; it belongs to flow scope.
+2. The **on-start** block initializes data when the flow starts.
+3. Each **view-state** declares a view, a model used for binding, and the permitted events.
+4. **transition** describes an event and a target state. The **bind="false"** attribute can be used for back/cancel to avoid unnecessary form data processing.
+5. **action-state** invokes a service. In the example, the service/adapter must produce a **success** or **error** event outcome matching the contract; an unhandled exception will not automatically turn into an error event.
+6. **end-state** completes the flow and releases data scoped to the flow execution according to the session management configuration.
 
-Đoạn XML minh họa **cấu trúc điều hướng**. Muốn chạy thành ứng dụng thật cần có các lớp Java, view template, cấu hình Web Flow phù hợp phiên bản Spring đang sử dụng, chiến lược validation và xử lý lỗi. Không nên sao chép ví dụ rồi xem nó như một cấu hình ứng dụng hoàn chỉnh.
+This XML snippet illustrates the **navigation structure**. To run as a real application, you need Java classes, view templates, a Web Flow configuration compatible with your Spring version, and validation and error-handling strategies. Do not copy the example and treat it as a complete application configuration.
 
-### 4.1. Vì sao cần một bước action-state riêng cho việc lưu?
+### 4.1. Why Is a Separate action-state Needed for Saving?
 
-Ở trang review, nút confirm thể hiện **ý định lưu**. Bước save là nơi service thực sự thực hiện lệnh. Cách tách này giúp test được điều hướng khi thành công hoặc thất bại và quan sát được thao tác ghi xảy ra ở state nào.
+On the review page, the confirm button expresses the **intent to save**. The save step is where the service actually executes the command. Separating them makes it possible to test navigation on success or failure and clearly observe which state performs the write operation.
 
-Dù vậy, **action-state không tự bảo đảm thao tác chỉ chạy một lần**. Người dùng có thể gửi lại HTTP request, flow execution có thể được phục hồi hoặc retry. Service vẫn cần bảo đảm an toàn khi gọi lặp, ví dụ dùng mã yêu cầu duy nhất (idempotency key), ràng buộc unique ở cơ sở dữ liệu và transaction đủ ngắn.
+Even so, **action-state does not by itself guarantee that the operation runs only once**. Users can resubmit HTTP requests, and a flow execution may be restored or retried. The service still needs to ensure safety under repeated calls, for example using a unique request identifier (idempotency key), database unique constraints, and sufficiently short transactions.
 
-### 4.2. Decision-state cho rẽ nhánh tự động
+### 4.2. Decision-state for Automatic Branching
 
-Không phải bước nào cũng yêu cầu render trang. Khi cần kiểm tra trạng thái xác minh trước khi đi tiếp, có thể dùng decision-state:
+Not every step requires rendering a page. When you need to check a verification status before proceeding, you can use a decision-state:
 
 ~~~xml
 <decision-state id="checkVerification">
@@ -186,13 +186,13 @@ Không phải bước nào cũng yêu cầu render trang. Khi cần kiểm tra t
 </decision-state>
 ~~~
 
-Khác với event phát ra từ nút bấm, decision-state tự tính điều kiện ở phía máy chủ để quyết định hướng đi. Điều kiện nghiệp vụ nên nằm trong service hoặc policy dễ kiểm thử, tránh nhét nhiều biểu thức phức tạp vào XML.
+Unlike events emitted by buttons, a decision-state evaluates a condition on the server side to decide the next path. Business conditions should live in easily testable services or policies, avoiding cramming complex expressions into XML.
 
-## 5. Một HTTP request tương tác với flow như thế nào?
+## 5. How Does an HTTP Request Interact with a Flow?
 
-Trình duyệt có thể khởi động flow bằng một yêu cầu như **GET /register**. Sau khi Web Flow tìm thấy định nghĩa register và bắt đầu flow execution, nó chuyển đến view-state profile để render form.
+A browser can start a flow with a request such as **GET /register**. After Web Flow finds the `register` definition and starts a flow execution, it transitions to the `profile` view-state to render the form.
 
-Một lần submit tiếp theo có thể mang thông tin tương tự:
+A subsequent form submission might carry information like this:
 
 ~~~http
 POST /register?execution=e1s1
@@ -201,120 +201,120 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&fullName=Nguyen+An
 ~~~
 
-Ở đây **execution=e1s1** chỉ là khóa minh họa của lần chạy flow; khóa thực tế do framework cấp và có thể thay đổi sau mỗi bước. **_eventId=next** báo sự kiện mà người dùng đã chọn. Một số mẫu form dùng tên nút **_eventId_next** thay cho tham số _eventId.
+Here **execution=e1s1** is merely an illustrative key for the flow execution; the actual key is issued by the framework and may change after each step. **_eventId=next** reports the event the user chose. Some form patterns use a button name like **_eventId_next** instead of the `_eventId` parameter.
 
-Chu trình điển hình:
+Typical cycle:
 
-1. Spring MVC chuyển request phù hợp đến Web Flow thông qua handler mapping và handler adapter.
-2. Flow executor bắt đầu hoặc khôi phục flow execution dựa vào request.
-3. Nếu state hiện tại là view-state, Web Flow thực hiện binding các trường hợp lệ và validation theo cấu hình khi xử lý sự kiện.
-4. Flow xác định transition tương ứng. Nếu dữ liệu không hợp lệ, người dùng tiếp tục ở view hiện tại và nhìn thấy thông báo lỗi.
-5. Nếu transition thành công, flow chuyển sang state đích; action/decision có thể tiếp tục chạy cho đến khi gặp view-state khác hoặc end-state.
-6. Khi cần chờ tương tác, framework lưu trạng thái execution theo cấu hình rồi render hoặc redirect đến view.
+1. Spring MVC routes a matching request to Web Flow via a handler mapping and handler adapter.
+2. The flow executor starts or restores a flow execution based on the request.
+3. If the current state is a view-state, Web Flow performs binding of allowed fields and validation according to configuration when handling the event.
+4. The flow determines the matching transition. If data is invalid, the user stays on the current view and sees validation messages.
+5. If the transition succeeds, the flow moves to the target state; action/decision states may continue executing until another view-state or an end-state is reached.
+6. When waiting for interaction is needed, the framework saves the execution state as configured and then renders or redirects to the view.
 
-Điểm quan trọng là mỗi lần bấm nút vẫn là **một HTTP request độc lập**. Web Flow cung cấp cơ chế nối các request đó thành một hành trình logic liên tục. Nó không giữ một Java thread, servlet request hay database transaction mở suốt thời gian người dùng điền form.
+The key point is that each button click is still **an independent HTTP request**. Web Flow provides the mechanism to connect those requests into a continuous logical journey. It does not keep a Java thread, servlet request, or database transaction open for the entire time the user is filling out the form.
 
-## 6. Kiến trúc: Web Flow nằm ở đâu trong Spring MVC?
+## 6. Architecture: Where Does Web Flow Sit in Spring MVC?
 
-Ứng dụng Spring MVC có thể đồng thời có controller bình thường và các flow dành riêng cho tác vụ nhiều bước.
+A Spring MVC application can simultaneously have regular controllers and flows dedicated to multi-step tasks.
 
 ~~~mermaid
 flowchart LR
-    B["Trình duyệt"] --> D["DispatcherServlet"]
+    B["Browser"] --> D["DispatcherServlet"]
     D --> M["FlowHandlerMapping"]
     M --> A["FlowHandlerAdapter"]
     A --> E["FlowExecutor"]
     E --> R["FlowDefinitionRegistry"]
     E --> V["View / ViewResolver"]
-    E --> S["Service nghiệp vụ"]
-    S --> DB[("Cơ sở dữ liệu")]
+    E --> S["Business service"]
+    S --> DB[("Database")]
 ~~~
 
-Những thành phần thường gặp:
+Common components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **FlowDefinitionRegistry** | Đăng ký và tra cứu định nghĩa flow, ví dụ từ các file XML |
-| **FlowExecutor** | Bắt đầu, tiếp tục và kết thúc các flow execution |
-| **FlowHandlerMapping** | Định tuyến các yêu cầu flow trong Spring MVC |
-| **FlowHandlerAdapter** | Kết nối Spring MVC với executor để xử lý yêu cầu |
-| **ViewResolver / template engine** | Render giao diện cho view-state |
-| **Service / repository** | Thực thi nghiệp vụ, quản lý transaction và truy cập dữ liệu |
+| **FlowDefinitionRegistry** | Registers and looks up flow definitions, e.g., from XML files |
+| **FlowExecutor** | Starts, resumes, and terminates flow executions |
+| **FlowHandlerMapping** | Routes flow requests within Spring MVC |
+| **FlowHandlerAdapter** | Connects Spring MVC to the executor to handle requests |
+| **ViewResolver / template engine** | Renders views for view-states |
+| **Service / repository** | Executes business logic, manages transactions, and accesses data |
 
-**Spring MVC không biến mất khi dùng Web Flow.** Các endpoint REST, trang CRUD đơn giản, tải file hoặc callback từ hệ thống bên ngoài vẫn có thể dùng controller bình thường. Web Flow thích hợp cho những phần giao diện mà **trạng thái hành trình** là vấn đề chính.
+**Spring MVC does not disappear when using Web Flow.** REST endpoints, simple CRUD pages, file uploads, or callbacks from external systems can still use regular controllers. Web Flow is well-suited for UI parts where **journey state** is the primary concern.
 
-Cấu hình registry, executor, MVC handler và view resolver phụ thuộc phiên bản thư viện cùng Spring Framework/Spring Boot. Trước khi tích hợp, phải kiểm tra khả năng tương thích giữa các phiên bản, đặc biệt với ứng dụng sử dụng namespace Jakarta Servlet.
+Configuring the registry, executor, MVC handlers, and view resolver depends on the library version alongside Spring Framework/Spring Boot. Before integrating, check compatibility between versions, especially for applications using the Jakarta Servlet namespace.
 
-## 7. Binding và validation trong form nhiều bước
+## 7. Binding and Validation in Multi-Step Forms
 
-**Form binding** chuyển giá trị người dùng gửi thành thuộc tính của model. **Validation** xác định dữ liệu đó đã đáp ứng các điều kiện để đi tiếp hay chưa. Hai bước có quan hệ nhưng không đồng nghĩa.
+**Form binding** converts user-submitted values into model properties. **Validation** determines whether that data satisfies the conditions to proceed. The two steps are related but not synonymous.
 
-Trong ví dụ XML ở trên, view-state profile bind thuộc tính fullName; contact bind email và phone. Danh sách **binder/binding** có tác dụng giới hạn những field được phép nhập vào model ở mỗi bước, giảm nguy cơ người dùng cố tình gửi thêm thuộc tính không dự kiến.
+In the XML example above, the `profile` view-state binds the `fullName` property; `contact` binds `email` and `phone`. The **binder/binding** list serves to restrict which fields are allowed to be populated onto the model at each step, reducing the risk of a user intentionally submitting unexpected properties.
 
-Một form có thể gửi event như sau (cấu trúc HTML minh họa; cú pháp chèn khóa execution và CSRF token tùy template engine):
+A form can submit an event as follows (illustrative HTML structure; execution key and CSRF token syntax depend on the template engine):
 
 ~~~html
 <form method="post" action="/register">
-  <!-- Giá trị phải do view hiện tại nhận từ Web Flow. -->
+  <!-- Value must be provided by Web Flow for the current view. -->
   <input type="hidden" name="execution" value="e1s1">
   <label>
-    Họ tên
+    Full name
     <input name="fullName" required>
   </label>
-  <button type="submit" name="_eventId_next">Tiếp tục</button>
-  <button type="submit" name="_eventId_cancel">Hủy</button>
+  <button type="submit" name="_eventId_next">Next</button>
+  <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ~~~
 
-Ví dụ này cố ý dùng khóa cố định để người đọc dễ hình dung; ứng dụng thật phải **render khóa execution hiện thời**, dùng URL action phù hợp với flow và gửi CSRF token khi cơ chế bảo vệ CSRF được bật.
+This example intentionally uses a fixed key for readability; a real application must **render the current execution key**, use an action URL matching the flow, and include a CSRF token when CSRF protection is enabled.
 
-### 7.1. Validation theo bước
+### 7.1. Step-by-Step Validation
 
-Không phải tất cả các field đều cần hợp lệ ngay từ bước đầu. Khi đang nhập profile, hệ thống không nên bắt buộc email đã có; khi đang review, mọi trường quan trọng cần được kiểm tra nhất quán.
+Not all fields need to be valid from the very first step. While filling out `profile`, the system should not require an email yet; during `review`, all important fields need to be checked consistently.
 
-Một cách thiết kế là:
+One design approach is:
 
-- **Ràng buộc binding:** giới hạn những thuộc tính được ghi từ request vào model của view-state.
-- **Ràng buộc tại bước:** kiểm tra các trường được yêu cầu ở state hiện tại, ví dụ fullName ở profile, email ở contact.
-- **Ràng buộc nghiệp vụ tổng thể:** trước khi lưu, service kiểm tra tính hợp lệ của toàn bộ bản nháp, quyền thực hiện và dữ liệu hiện tại trong database.
+- **Binding constraints:** restrict which properties are written from the request into the view-state's model.
+- **Step-level constraints:** check fields required in the current state, such as `fullName` in `profile`, `email` in `contact`.
+- **Overall business constraints:** before saving, the service validates the entire draft, execution permissions, and current database state.
 
-Web Flow hỗ trợ tích hợp cơ chế validation của Spring; cách khai báo validator và quy tắc tự động gọi validator phụ thuộc cấu hình/model và phiên bản. Validation trong view không thay thế việc kiểm tra phía service khi ghi dữ liệu.
+Web Flow supports integrating Spring's validation mechanism; how validators are declared and rules for automatically invoking them depend on configuration/model and version. View-level validation does not replace server-side service checks when persisting data.
 
-### 7.2. Khi có lỗi nhập liệu
+### 7.2. When Input Errors Occur
 
-Giả sử người dùng nhập một email sai định dạng rồi nhấn next. Hành vi mong muốn là **giữ state contact**, giữ dữ liệu đã nhập hợp lệ, hiển thị lỗi ngay tại field email và chưa chuyển sang review.
+Suppose the user enters a malformed email and clicks next. The desired behavior is to **stay in the contact state**, preserve already entered valid data, display the error right on the email field, and not transition to review.
 
-Nếu lỗi phát sinh ở service, ví dụ email vừa bị đăng ký ở một phiên khác, bước save có thể trả một kết quả nghiệp vụ phù hợp rồi điều hướng lại trang review hoặc contact với thông điệp cụ thể. Phải phân biệt **lỗi người dùng có thể sửa** với **lỗi hạ tầng** như database unavailable; không nên gom mọi exception vào nhánh error rồi coi là lỗi dữ liệu.
+If an error arises in the service, for example the email was just registered in another session, the save step can return an appropriate business outcome and navigate back to the review or contact page with a specific message. You must distinguish **user-correctable errors** from **infrastructure errors** such as database unavailable; do not lump every exception into an error branch and treat it as a data error.
 
-## 8. Scope: dữ liệu sống bao lâu trong hành trình?
+## 8. Scope: How Long Does Data Live During a Journey?
 
-Một trong những lợi ích của Web Flow là mô tả tương đối rõ dữ liệu nào cần tồn tại trong bao lâu. Các scope thường dùng:
+One of the benefits of Web Flow is describing relatively clearly which data needs to exist for how long. Commonly used scopes:
 
-| Scope | Vòng đời khái quát | Cách dùng phù hợp |
+| Scope | Approximate lifecycle | Suitable usage |
 | --- | --- | --- |
-| **requestScope** | Trong một lần xử lý request của flow | Kết quả tính toán ngắn hạn |
-| **flashScope** | Tạm thời qua lần chuyển/render view gần nhất theo cơ chế flow | Thông báo sau một thao tác |
-| **viewScope** | Trong khi một view-state đang hoạt động | Dữ liệu phục vụ riêng màn hình hiện tại |
-| **flowScope** | Trong một flow execution | Bản nháp đăng ký, lựa chọn qua nhiều bước |
-| **conversationScope** | Xuyên suốt một conversation, kể cả các flow/subflow liên quan | Ngữ cảnh chung của hành trình cha-con |
+| **requestScope** | Within a single flow request processing cycle | Short-lived computation results |
+| **flashScope** | Temporarily across the next view transition/render per flow mechanics | Feedback messages after an operation |
+| **viewScope** | While a view-state is active | Data serving only the current screen |
+| **flowScope** | Within a single flow execution | Registration draft, selections across steps |
+| **conversationScope** | Across an entire conversation, including related flows/subflows | Shared context of a parent-child journey |
 
-Với ví dụ đăng ký, registration nên thuộc **flowScope** vì người dùng cần giữ nó khi đi từ profile sang contact rồi review. Một danh sách gợi ý chỉ dùng tại màn hình profile có thể thuộc viewScope. Không nên sử dụng session HTTP toàn cục làm chỗ chứa mặc định cho tất cả bản nháp, vì nhiều tab hoặc nhiều hành trình có thể ghi đè dữ liệu của nhau.
+For the registration example, `registration` should belong to **flowScope** because the user needs to keep it while moving from profile to contact and then review. A suggestion list used only on the profile screen can belong to `viewScope`. You should not use the global HTTP session as the default dumping ground for all drafts, because multiple tabs or multiple journeys can overwrite each other's data.
 
-### 8.1. Flow execution không phải dữ liệu vĩnh viễn
+### 8.1. A Flow Execution Is Not Permanent Data
 
-Dữ liệu scope của flow là **dữ liệu làm việc**, thường nằm trong bộ nhớ hoặc cơ chế lưu flow execution do ứng dụng cấu hình. Nó có thể mất khi phiên hết hạn, bị dọn dẹp hoặc ứng dụng thay đổi cách lưu trữ. Bản ghi quan trọng đã xác nhận cần được lưu có chủ đích vào nơi bền vững như cơ sở dữ liệu.
+Flow-scoped data is **working data**, usually held in memory or in the flow execution storage mechanism configured by the application. It can be lost when a session expires, is cleaned up, or when the application changes storage strategies. Important confirmed records must be intentionally saved to durable storage such as a database.
 
-Không nên nhét đối tượng quá lớn, entity còn gắn với persistence context, tài nguyên không serializable hoặc dữ liệu nhạy cảm không cần thiết vào flowScope. Chỉ lưu những giá trị tối thiểu để tiếp tục hành trình.
+Do not put overly large objects, entities still attached to a persistence context, non-serializable resources, or unnecessary sensitive data into `flowScope`. Store only the minimal values needed to continue the journey.
 
-### 8.2. Hai tab, nút Back của trình duyệt và khóa execution cũ
+### 8.2. Two Tabs, the Browser Back Button, and Stale Execution Keys
 
-Người dùng có thể mở hai tab đăng ký, hoặc quay về một trang được trình duyệt cache. Nếu gửi request với **execution key đã cũ**, chương trình có thể cần phục hồi snapshot phù hợp hoặc báo không thể tiếp tục, tùy cấu hình repository/continuation và giới hạn snapshot của Web Flow.
+A user can open two registration tabs, or go back to a browser-cached page. If a request is sent with a **stale execution key**, the program may need to restore an appropriate snapshot or report that it cannot continue, depending on Web Flow's repository/continuation configuration and snapshot limits.
 
-Không được giả định mọi khóa cũ đều hợp lệ hoặc mọi trình duyệt Back tương đương với event back do flow định nghĩa. Nên thiết kế đường phục hồi rõ ràng, ví dụ cho người dùng bắt đầu lại, mở bản nháp đã được lưu bền vững, hoặc chuyển đến trang thông báo hết hạn.
+Never assume every old key is valid or that every browser Back action equals a flow-defined `back` event. Design clear recovery paths, such as letting the user start over, reopen a durably saved draft, or go to an expiration notice page.
 
-## 9. Subflow: tái sử dụng một chặng của hành trình
+## 9. Subflow: Reusing a Segment of a Journey
 
-Giả sử cả đăng ký tài khoản và xác nhận đơn hàng đều cần xác minh số điện thoại. Thay vì sao chép ba trang xác minh vào hai flow, có thể tạo **subflow** verifyPhone rồi gọi từ flow cha.
+Suppose both account registration and order confirmation require phone number verification. Instead of copying three verification pages into two flows, you can create a **subflow** `verifyPhone` and call it from the parent flow.
 
 ~~~xml
 <subflow-state id="verifyPhone" subflow="verifyPhone">
@@ -324,54 +324,54 @@ Giả sử cả đăng ký tài khoản và xác nhận đơn hàng đều cần
 </subflow-state>
 ~~~
 
-Flow con có thể nhận input phone và kết thúc bằng end-state tương ứng, qua đó flow cha nhận event verified hoặc cancelled. Khi cần trao dữ liệu trở lại, định nghĩa output của subflow để mô tả hợp đồng rõ ràng.
+The child flow can accept the `phone` input and finish with a corresponding `end-state`, through which the parent flow receives the `verified` or `cancelled` event. When data needs to be passed back, define subflow outputs to describe a clear contract.
 
-**Subflow phù hợp cho một tác vụ có đầu vào, kết quả và vòng đời rõ ràng.** Nó không nên được dùng chỉ để chia một file XML lớn thành các mảnh tùy ý. Nếu xác minh số điện thoại là nghiệp vụ độc lập, service xác minh vẫn phải chịu trách nhiệm bảo vệ mã OTP, giới hạn lượt thử và các chính sách bảo mật.
+**A subflow is suited for a task with clear inputs, outcomes, and lifecycle.** It should not be used merely to split a large XML file into arbitrary pieces. If phone number verification is an independent business capability, the verification service remains responsible for protecting OTP codes, enforcing attempt limits, and applying security policies.
 
-## 10. Quản lý phiên, lỗi và phục hồi flow
+## 10. Session Management, Errors, and Flow Recovery
 
-Một flow chạy nhiều bước đồng nghĩa hệ thống phải xử lý các tình huống bất thường. Bảng dưới đây thể hiện hành vi nên thiết kế từ đầu:
+Running a multi-step flow means the system must handle abnormal situations. The table below shows behaviors that should be designed upfront:
 
-| Tình huống | Điều nên xác định trước |
+| Situation | What to define in advance |
 | --- | --- |
-| Form sai dữ liệu | Giữ state, đưa lỗi về field, không đánh mất các giá trị hợp lệ |
-| Người dùng bấm cancel | Xác định có cần dọn bản nháp, hoàn tác tài nguyên tạm, hoặc chỉ kết thúc flow |
-| Session/flow execution hết hạn | Hiển thị thông báo dễ hiểu và đường bắt đầu lại hoặc phục hồi bản nháp |
-| Người dùng tải lại trang kết quả | Tránh ghi lặp; cung cấp trạng thái kết quả có thể tra cứu |
-| Service trả kết quả nghiệp vụ thất bại | Trả event/đường đi được thiết kế rõ ràng |
-| Service ném exception kỹ thuật | Ghi log, đưa ra trang lỗi an toàn; cân nhắc retry có kiểm soát |
-| Hai tab cùng thao tác một dữ liệu | Xác định ràng buộc cạnh tranh và idempotency ở tầng nghiệp vụ |
+| Invalid form data | Keep state, attach errors to fields, do not lose valid values |
+| User clicks cancel | Decide whether to clean up drafts, roll back temporary resources, or just end the flow |
+| Session/flow execution expires | Show a clear message and a path to restart or recover the draft |
+| User reloads the result page | Prevent duplicate writes; provide a lookup-capable result state |
+| Service returns a business failure | Return a clearly designed event/path |
+| Service throws a technical exception | Log it, show a safe error page; consider controlled retries |
+| Two tabs operate on the same data | Define concurrency constraints and idempotency at the business layer |
 
-### 10.1. Không kéo dài transaction qua nhiều trang
+### 10.1. Do Not Span Transactions Across Multiple Pages
 
-Một luồng đăng ký có thể tồn tại vài phút. **Transaction database** không nên mở từ bước profile rồi chờ người dùng đến bước review. Thay vào đó, mỗi thao tác nghiệp vụ quan trọng trong service có transaction ngắn, độc lập. Khi confirm, service đọc và kiểm tra lại điều kiện hiện thời rồi commit.
+A registration flow can stay active for several minutes. A **database transaction** must not be opened at the profile step and held waiting until the user reaches the review step. Instead, each significant business operation in the service has a short, independent transaction. On confirm, the service re-reads and re-checks current conditions and then commits.
 
-Nếu hành trình gồm nhiều thao tác đã commit và cần bù trừ khi hủy, đó là vấn đề **nghiệp vụ/saga/compensation**, không được Web Flow tự động giải quyết chỉ bằng event cancel.
+If a journey consists of multiple already-committed operations that need compensation upon cancellation, that is a **business/saga/compensation** concern, not something Web Flow automatically resolves just through a `cancel` event.
 
-### 10.2. Bảo mật trong flow
+### 10.2. Security Inside a Flow
 
-State và transition là sơ đồ điều hướng, không phải cơ chế phân quyền toàn diện. Những thao tác như save phải xác thực người gọi, kiểm tra chủ sở hữu dữ liệu, CSRF, quyền thao tác và giới hạn số lần thử khi thích hợp. Không tin rằng tham số event từ trình duyệt luôn đến từ nút đã render. Mọi input đều cần được kiểm tra ở phía máy chủ.
+States and transitions form a navigation map, not a comprehensive authorization mechanism. Operations like `save` must authenticate the caller, verify data ownership, check CSRF, verify permissions, and enforce rate/attempt limits where appropriate. Never trust that an event parameter from the browser always came from a rendered button. Every input must be validated on the server side.
 
-## 11. Kiểm thử điều hướng dưới dạng chuyển trạng thái
+## 11. Testing Navigation as State Transitions
 
-Lợi thế quan trọng của cách mô hình hóa này là có thể kiểm thử từng đường đi mà không phải suy luận từ một chuỗi controller nằm rải rác.
+An important advantage of this modeling approach is that you can test each path without having to infer behavior from a chain of scattered controllers.
 
-Với flow đăng ký, một tập kịch bản tối thiểu gồm:
+For the registration flow, a minimal test scenario suite includes:
 
-| Trạng thái ban đầu | Event/điều kiện | Trạng thái hoặc kết quả mong đợi |
+| Initial state | Event/condition | Expected state or outcome |
 | --- | --- | --- |
-| profile | next, dữ liệu hợp lệ | contact |
-| profile | next, thiếu fullName | profile cùng lỗi validation |
-| contact | back | profile, dữ liệu đã nhập còn phù hợp |
-| contact | next, email sai | contact cùng lỗi validation |
-| contact | next, email đúng | review |
+| profile | next, valid data | contact |
+| profile | next, missing fullName | profile with validation error |
+| contact | back | profile, previously entered data still intact |
+| contact | next, invalid email | contact with validation error |
+| contact | next, valid email | review |
 | review | edit | profile |
-| review | confirm, lưu thành công | completed |
-| review | confirm, lỗi nghiệp vụ | review hoặc state xử lý lỗi đã khai báo |
+| review | confirm, save succeeds | completed |
+| review | confirm, business error | review or declared error-handling state |
 | profile/contact/review | cancel | cancelled |
-| completed | gửi lại event cũ | Không tạo thêm bản ghi |
+| completed | resend old event | No additional record created |
 
-Web Flow có cơ sở hạ tầng test flow execution trong các thế hệ thư viện khác nhau. Về mặt ý tưởng, test bắt đầu flow, gửi một event và kiểm tra state đích:
+Web Flow provides flow execution testing infrastructure across its library generations. Conceptually, a test starts the flow, sends an event, and asserts the target state:
 
 ~~~text
 startFlow()
@@ -384,73 +384,73 @@ submitEvent("back")
 assertCurrentState("profile")
 ~~~
 
-Đây là **pseudocode cho kịch bản**, không phải API test có thể chạy nguyên văn. Ngoài test transition, vẫn cần test binding/validation thực, Spring MVC integration, session expiration, phân quyền, xử lý concurrent request và tính idempotent của service lưu dữ liệu.
+This is **scenario pseudocode**, not a runnable test API verbatim. Beyond transition tests, you still need to test actual binding/validation, Spring MVC integration, session expiration, authorization, concurrent request handling, and idempotency of the persistence service.
 
-## 12. Khi nào nên chọn Spring Web Flow?
+## 12. When Should You Choose Spring Web Flow?
 
-Web Flow phù hợp nhất khi **điều hướng có nhiều nhánh và dữ liệu cần duy trì qua các bước** là một phần quan trọng của yêu cầu:
+Web Flow fits best when **multi-branch navigation and data persistence across steps** are a major part of the requirements:
 
-- **Đăng ký và onboarding** nhiều trang với bước kiểm tra, quay lại, hủy.
-- **Checkout/đặt chỗ** với chọn dịch vụ, nhập thông tin, xác nhận và kết thúc.
-- **Quy trình duyệt hoặc wizard quản trị** có bước review, điều kiện rẽ nhánh, subflow xác minh.
-- **Form nhiều trang** có quy tắc chuyển bước phức tạp hơn việc hiển thị từng phần của một trang.
+- **Multi-page registration and onboarding** with review, back, and cancel steps.
+- **Checkout/booking** with service selection, detail entry, confirmation, and completion.
+- **Approval workflows or admin wizards** with review steps, conditional branching, and verification subflows.
+- **Multi-page forms** with transition rules more complex than showing sections of a single page.
 
-Một controller Spring MVC thông thường thường đơn giản hơn cho CRUD ít bước, form chỉ một lần submit, hoặc API thuần stateless. Với ứng dụng web hiện đại có frontend SPA tự quản lý toàn bộ wizard, cần cân nhắc rõ **state điều hướng đặt ở frontend hay backend**; Web Flow không bắt buộc phải là lựa chọn mặc định.
+A standard Spring MVC controller is usually simpler for low-step CRUD, single-submit forms, or purely stateless APIs. For modern web apps with an SPA frontend managing the entire wizard itself, weigh clearly whether **navigation state belongs on the frontend or backend**; Web Flow does not have to be the default choice.
 
-Khi đánh giá áp dụng Web Flow, nên trả lời:
+When evaluating Web Flow adoption, answer:
 
-1. Quy trình có những state nào, event nào, bao nhiêu nhánh quay lại/hủy/lỗi?
-2. Dữ liệu nào phải còn giữa các request, và dữ liệu nào cần lưu bền vững?
-3. Quy tắc nào là điều hướng, quy tắc nào là nghiệp vụ phải ở service?
-4. Cần những trường hợp phục hồi nào khi phiên hết hạn hoặc submit lặp?
-5. Phiên bản SWF có tương thích với nền Spring MVC/Spring Boot/Jakarta đang vận hành không?
+1. What states, events, and how many back/cancel/error branches does the process have?
+2. Which data must survive across requests, and which data must be stored durably?
+3. Which rules are navigation rules, and which rules are business logic that belong in services?
+4. What recovery cases are needed when a session expires or a submission is repeated?
+5. Is the SWF version compatible with the running Spring MVC/Spring Boot/Jakarta stack?
 
-Nếu nhóm phát triển không thể vẽ ra một bản đồ state/event rõ ràng, nên làm rõ quy trình nghiệp vụ trước khi chọn framework.
+If the development team cannot draw a clear state/event map, clarify the business process before choosing a framework.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-**Đặt toàn bộ nghiệp vụ trong XML.** Một flow definition nên mô tả state, transition và lời gọi service. Quy tắc giá, đăng ký, thanh toán, transaction và retry cần nằm trong các lớp nghiệp vụ có thể test độc lập.
+**Putting all business logic in XML.** A flow definition should describe states, transitions, and service calls. Pricing rules, registration, payment, transactions, and retries belong in independently testable business classes.
 
-**Dùng session HTTP làm kho dữ liệu chung.** Điều này có thể gây lẫn dữ liệu giữa các flow execution. Chọn scope nhỏ nhất đáp ứng vòng đời dữ liệu và lưu bản nháp bền vững khi yêu cầu phục hồi vượt qua session.
+**Using the HTTP session as a shared data store.** This can cause data collisions across flow executions. Choose the smallest scope matching the data's lifecycle and persist drafts durably when recovery requirements outlive the session.
 
-**Xem event confirm là xác nhận an toàn tuyệt đối.** Event có thể bị gửi lại hoặc bị giả mạo. Service phải thực hiện kiểm tra quyền, validate lần cuối và chống ghi trùng.
+**Treating the confirm event as foolproof safety.** Events can be replayed or forged. Services must perform authorization checks, final validation, and duplicate-write prevention.
 
-**Bỏ qua đường lỗi.** Bản đồ chỉ có next và success rất dễ trình bày nhưng không đủ cho sản phẩm thật. Cần thiết kế sớm đường back, cancel, validation failure, service failure và session expiration.
+**Ignoring error paths.** A diagram with only `next` and `success` is easy to present but insufficient for production. Design paths early for back, cancel, validation failure, service failure, and session expiration.
 
-**Nhầm flow execution với transaction.** Flow có thể kéo dài qua nhiều HTTP request, trong khi transaction database chỉ nên tồn tại trong ranh giới ngắn của một thao tác nghiệp vụ.
+**Confusing a flow execution with a transaction.** A flow can span multiple HTTP requests, whereas a database transaction should only exist within the short boundary of a single business operation.
 
-**Viết test chỉ theo happy path.** Lỗi quan trọng thường xuất hiện khi người dùng quay lại, gửi event sai state, mở hai tab hoặc xác nhận lần thứ hai.
+**Writing tests only for the happy path.** Critical bugs often surface when users go back, send events in the wrong state, open two tabs, or confirm a second time.
 
-## 14. Bài thực hành: biến yêu cầu thành bản đồ Web Flow
+## 14. Practice Exercise: Turning Requirements into a Web Flow Map
 
-Giả sử cần xây dựng một hành trình **đặt lịch tư vấn**:
+Suppose you need to build a **consultation booking** journey:
 
-- Người dùng chọn dịch vụ.
-- Chọn ngày giờ còn trống.
-- Nhập thông tin liên hệ.
-- Xem lại lịch hẹn rồi xác nhận.
-- Có thể quay lại, hủy hoặc đổi giờ khi thời điểm đã chọn không còn khả dụng.
+- The user selects a service.
+- Selects an available date and time slot.
+- Enters contact information.
+- Reviews the appointment and then confirms.
+- Can go back, cancel, or choose another time if the selected slot is no longer available.
 
-Hãy tự thiết kế:
+Design on your own:
 
-1. Ít nhất bốn view-state và một action-state để lưu lịch hẹn.
-2. Các event next, back, confirm và cancel; thêm đường phản hồi khi khung giờ bị người khác giữ trước.
-3. Bảng chọn scope cho thông tin dịch vụ, ngày giờ, người liên hệ và thông báo lỗi.
-4. Quy tắc validation nào chạy từng bước, quy tắc nào phải kiểm tra lại ngay trước commit.
-5. Ba test case ngoài happy path: giờ đã hết chỗ, form sai, gửi confirm lặp.
+1. At least four view-states and one action-state to save the appointment.
+2. Events `next`, `back`, `confirm`, and `cancel`; add a feedback path when the time slot has already been taken by someone else.
+3. A scope selection table for service info, date/time, contact person, and error messages.
+4. Which validation rules run at each step, and which rules must be re-checked right before commit.
+5. Three non-happy-path test cases: slot full, invalid form, repeated confirm submission.
 
-Một thiết kế tốt sẽ diễn đạt được hành trình bằng sơ đồ trước khi viết controller, và service lưu lịch hẹn vẫn an toàn ngay cả khi cùng một yêu cầu được gửi hai lần.
+A good design expresses the journey in a diagram before writing controllers, and the appointment-saving service remains safe even if the same request is sent twice.
 
-## 15. Tổng kết kiến thức
+## 15. Summary
 
-Spring Web Flow mô hình hóa một hành trình web dài thành **flow definition** gồm **state**, **event** và **transition**. Nó phối hợp với Spring MVC để duy trì **flow execution** qua nhiều request, render form, bind/validate dữ liệu, tổ chức scope và gọi các service nghiệp vụ. **Subflow** giúp tái sử dụng một chặng của hành trình có giao diện đầu vào/đầu ra rõ ràng.
+Spring Web Flow models a long web journey as a **flow definition** consisting of **states**, **events**, and **transitions**. It works alongside Spring MVC to maintain a **flow execution** across multiple requests, render forms, bind/validate data, organize scopes, and invoke business services. **Subflows** help reuse a segment of a journey with a clear input/output contract.
 
-Giá trị chính của Web Flow là khiến quy tắc điều hướng được nhìn thấy, kiểm tra và kiểm thử như một mô hình thống nhất. Để dùng an toàn trong sản phẩm thật, vẫn phải thiết kế kỹ validation, session expiration, concurrency, bảo mật, transaction và idempotency ở tầng nghiệp vụ.
+Web Flow's main value is making navigation rules visible, inspectable, and testable as a unified model. To use it safely in production, you still must carefully design validation, session expiration, concurrency, security, transactions, and idempotency at the business layer.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Khác biệt giữa flow definition và flow execution là gì?
-2. Khi người dùng nhấn back trên form, vì sao có thể cần bind="false"?
-3. Tại sao nên giữ bản nháp đăng ký trong flowScope thay vì một biến static hoặc session dùng chung?
-4. Vì sao event confirm chưa đủ để bảo đảm không lưu trùng?
-5. Nếu một quy trình chỉ gồm một trang nhập liệu và một trang kết quả, bạn sẽ chọn MVC thông thường hay Web Flow? Vì sao?
+1. What is the difference between a flow definition and a flow execution?
+2. When a user clicks back on a form, why might `bind="false"` be needed?
+3. Why should a registration draft be kept in `flowScope` instead of a static variable or shared session?
+4. Why is the `confirm` event not enough on its own to guarantee no duplicate saves?
+5. If a process consists of only one input page and one result page, would you choose standard MVC or Web Flow? Why?

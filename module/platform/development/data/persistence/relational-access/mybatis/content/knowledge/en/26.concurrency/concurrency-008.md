@@ -1,12 +1,12 @@
-# Cập nhật tăng giảm nguyên tử thay vì đọc rồi ghi lại
+# Atomic Increment/Decrement Updates Instead of Read-Then-Write
 
-Với bộ đếm, tồn kho hoặc hạn mức còn lại, cách đọc một giá trị về Java, cộng/trừ rồi ghi số mới lên có thể làm mất cập nhật khi nhiều giao dịch chạy cùng lúc. Một cách thường phù hợp hơn là để cơ sở dữ liệu thực hiện phép toán trực tiếp trong statement: `SET value = value + delta` hoặc `SET value = value - quantity`.
+For counters, inventory, or remaining quotas, reading a value into Java, adding or subtracting, and writing the new number back can lose updates when multiple transactions run concurrently. A generally better approach is to let the database execute the arithmetic directly in the statement: `SET value = value + delta` or `SET value = value - quantity`.
 
-Nếu phép toán có điều kiện nghiệp vụ như không được âm hoặc không vượt sức chứa, hãy đưa điều kiện đó vào cùng câu `UPDATE`. Trong MyBatis, SQL và số hàng bị tác động là hai phần của hợp đồng: code không được bỏ qua kết quả 0 hàng rồi tiếp tục báo thành công.
+If the operation carries business conditions such as remaining non-negative or not exceeding capacity, place those conditions inside the same `UPDATE` statement. In MyBatis, the SQL and the affected row count are two halves of the contract: code must not ignore a 0-row result and proceed to report success.
 
-## 1. Race của cách đọc rồi ghi lại
+## 1. The read-then-write race
 
-Giả sử bộ đếm đang là 100. Hai giao dịch cùng tăng một:
+Suppose a counter is currently 100. Two transactions both increment by one:
 
 ```java
 long current = mapper.findCount(id);
@@ -14,25 +14,25 @@ long next = current + 1;
 mapper.setCount(id, next);
 ```
 
-Dòng thời gian:
+Timeline:
 
-| Bước | Giao dịch A | Giao dịch B |
+| Step | Transaction A | Transaction B |
 |---|---|---|
-| 1 | Đọc 100 | |
-| 2 | | Đọc 100 |
-| 3 | Tính 101 | Tính 101 |
-| 4 | Ghi 101, commit | |
-| 5 | | Ghi 101, commit |
+| 1 | Reads 100 | |
+| 2 | | Reads 100 |
+| 3 | Computes 101 | Computes 101 |
+| 4 | Writes 101, commits | |
+| 5 | | Writes 101, commits |
 
-Kết quả là 101, trong khi hai lần tăng thành công đáng lẽ phải tạo 102.
+The result is 101, whereas two successful increments should have produced 102.
 
-Hai giao dịch có session riêng vẫn có thể gặp lỗi này. `@Transactional` giữ nhóm thao tác của từng giao dịch, nhưng không mặc định chạy lại phép cộng trong Java khi một giao dịch khác đã thay đổi dữ liệu.
+Two transactions with separate sessions can still hit this bug. `@Transactional` keeps each transaction's group of operations atomic, but it does not automatically re-run Java addition when another transaction modifies the data.
 
-Khóa ghi có thể làm B chờ A, nhưng B vẫn đang chuẩn bị ghi số 101 đã tính từ trước.
+Write locks may make B wait on A, yet B is still poised to write the pre-computed number 101.
 
-## 2. Đưa phép toán vào UPDATE
+## 2. Moving the arithmetic into UPDATE
 
-Thay vì truyền giá trị mới, truyền lượng thay đổi:
+Instead of passing the new value, pass the delta:
 
 ```sql
 UPDATE article_counter
@@ -40,19 +40,19 @@ SET view_count = view_count + #{delta}
 WHERE article_id = #{articleId};
 ```
 
-Với cơ sở dữ liệu có cơ chế cập nhật giao dịch phù hợp, hai statement tăng một trên cùng hàng được điều phối ở tầng cơ sở dữ liệu. Statement sau áp dụng phép cộng vào trạng thái hàng mà cơ chế ghi cho phép, thay vì ghi đè một số cũ đã được tính ở ứng dụng.
+In a database with proper transactional update mechanics, two statements incrementing the same row are coordinated at the database layer. The second statement applies its addition to the row state permitted by the write mechanism, rather than overwriting with a stale number computed in the application.
 
 ```text
-Giá trị ban đầu: 100
-A áp dụng +1:    101
-B áp dụng +1:    102
+Initial value: 100
+A applies +1:  101
+B applies +1:  102
 ```
 
-Đây là cập nhật nguyên tử ở phạm vi statement/hàng dữ liệu liên quan. Nó không tự tạo tính nguyên tử cho mọi thao tác khác nằm trước hoặc sau statement đó.
+This is an atomic update within the scope of that statement and the affected row. It does not automatically make any operations before or after that statement atomic.
 
-## 3. Nguyên tử và điều kiện nghiệp vụ phải cùng được thiết kế
+## 3. Atomicity and business conditions must be designed together
 
-Phép trừ trực tiếp:
+A direct subtraction:
 
 ```sql
 UPDATE inventory
@@ -60,9 +60,9 @@ SET available_quantity = available_quantity - #{quantity}
 WHERE sku_id = #{skuId};
 ```
 
-có thể tránh ghi đè số cũ, nhưng vẫn làm tồn âm nếu nhiều yêu cầu lấy quá tổng khả dụng.
+avoids overwriting with stale reads, yet still drives stock negative if multiple requests take more than the total available.
 
-Cần thêm điều kiện vào cùng statement:
+You must include the condition in the same statement:
 
 ```sql
 UPDATE inventory
@@ -71,16 +71,16 @@ WHERE sku_id = #{skuId}
   AND available_quantity >= #{quantity};
 ```
 
-Hai phần có vai trò khác nhau:
+The two parts play distinct roles:
 
-- Biểu thức ở `SET` dùng trạng thái hàng để thực hiện phép trừ.
-- Điều kiện ở `WHERE` chỉ cho phép phép trừ khi đủ lượng.
+- The `SET` expression uses the row's current state to perform the subtraction.
+- The `WHERE` condition permits the subtraction only when enough quantity exists.
 
-Nếu lượng ban đầu là 10 và hai giao dịch cùng lấy 6, một kết quả mong muốn là một lần thành công, lần còn lại không thỏa điều kiện; lượng cuối là 4. Tùy hệ quản trị và mức cô lập, cạnh tranh còn có thể được biểu đạt bằng lỗi giao dịch cần xử lý, không chỉ 0 hàng.
+If initial stock is 10 and two transactions both request 6, an expected outcome is one succeeding and the other failing the condition, leaving a final quantity of 4. Depending on the DBMS and isolation level, contention can also surface as a transaction error requiring handling, not solely as 0 rows.
 
-## 4. Schema với miền dữ liệu rõ ràng
+## 4. Schema with explicit data domains
 
-Ví dụ tồn kho có sức chứa:
+Example of inventory with capacity:
 
 ```sql
 CREATE TABLE inventory (
@@ -93,13 +93,13 @@ CREATE TABLE inventory (
 );
 ```
 
-Các cột không null giúp phép toán không bất ngờ trả null. Các ràng buộc bảo vệ miền dữ liệu trước nhiều nguồn ghi.
+Non-null columns keep arithmetic from unexpectedly returning null. Constraints guard the data domain across multiple writers.
 
-Tuy nhiên, ràng buộc không thay thế toàn bộ thuật toán. Nếu dùng cách đọc 10 rồi cả hai ghi lại 4, số 4 vẫn nằm trong miền hợp lệ, trong khi các bản ghi giữ hàng có thể đã phản ánh tổng lượng sai.
+However, constraints do not replace the entire algorithm. If you read 10 and both write back 4, the number 4 still lies within the valid domain, while reservation records may already reflect an inconsistent total.
 
-Cần đồng thời bảo vệ phép thay đổi và mối quan hệ nghiệp vụ giữa những dữ liệu liên quan.
+You must protect both the mutation operation and the business relationship across related records.
 
-## 5. Mapper MyBatis cho giữ và trả hàng
+## 5. MyBatis Mapper for reserving and releasing stock
 
 Interface:
 
@@ -141,19 +141,19 @@ Mapper XML:
 </mapper>
 ```
 
-Điều kiện `available_quantity <= capacity - quantity` giữ kết quả tăng không vượt capacity trong miền dữ liệu không âm của ví dụ. Nó cũng tránh kiểm tra bằng một phép cộng có thể vượt miền trước khi điều kiện được xét.
+The predicate `available_quantity <= capacity - quantity` keeps the incremented result from exceeding capacity within the example's non-negative domain. It also avoids checking via an addition that could overflow before the predicate is evaluated.
 
-Giá trị `quantity` phải dương trước khi tới mapper. Nếu cho phép số âm, một statement “giữ hàng” có thể trở thành tăng tồn, còn ý nghĩa điều kiện cũng bị thay đổi.
+`quantity` must be positive before reaching the mapper. If negative values are allowed, a "reserve" statement can turn into a stock increase while inverting the meaning of the condition.
 
-`#{...}` tạo tham số JDBC. Không ghép lượng thay đổi vào SQL bằng `${...}`.
+`#{...}` creates JDBC parameters. Never concatenate change amounts into SQL using `${...}`.
 
-### 5.1. Tách tăng và giảm giúp ý định rõ
+### 5.1. Separating increment and decrement clarifies intent
 
-Có thể xây một statement nhận `delta` dương/âm, nhưng phải kiểm tra đầy đủ cả cận dưới, cận trên và trường hợp biên số học. Hai phương thức `reserve` và `release` thường làm validation và quyền thao tác dễ hiểu hơn.
+You can build a single statement accepting positive/negative `delta`, but you must thoroughly validate lower bounds, upper bounds, and arithmetic edge cases. Two separate methods, `reserve` and `release`, usually make validation and authorization easier to follow.
 
-Không để một endpoint tùy ý nhận `delta` rồi coi mọi thay đổi số học là một nghiệp vụ hợp lệ. Ai được giữ/trả hàng, trả cho yêu cầu nào và được thực hiện mấy lần vẫn cần được thiết kế.
+Do not expose an endpoint accepting an arbitrary `delta` and treat every numeric change as a valid business operation. Who may reserve or release, for which request, and how many times must still be designed.
 
-## 6. Kiểm tra số hàng trong service
+## 6. Checking row counts in the service
 
 ```java
 package example.inventory;
@@ -172,29 +172,29 @@ public class InventoryService {
     @Transactional
     public void reserve(long skuId, long quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         int affectedRows = inventoryMapper.reserve(skuId, quantity);
         if (affectedRows == 0) {
-            throw new IllegalStateException("SKU không tồn tại hoặc không đủ hàng");
+            throw new IllegalStateException("SKU does not exist or insufficient stock");
         }
         if (affectedRows != 1) {
-            throw new IllegalStateException("Không cập nhật đúng một SKU");
+            throw new IllegalStateException("Did not update exactly one SKU");
         }
     }
 }
 ```
 
-Ví dụ dùng executor thông thường như `SIMPLE` để số hàng được kiểm tra ngay. Nó minh họa thao tác một hàng, chưa phải toàn bộ quy trình giữ hàng có mã yêu cầu và lịch sử.
+The example uses a standard executor such as `SIMPLE` so row counts are checked immediately. It illustrates a single-row operation, not a complete reservation workflow with request IDs and history.
 
-Kết quả 1 nghĩa là statement đã áp dụng trong giao dịch hiện hành, chưa có nghĩa mọi giao dịch bên ngoài đã commit. Kết quả 0 có thể do không tìm thấy SKU hoặc không đủ lượng; không được coi là một lần giữ hàng thành công.
+A result of 1 means the statement applied in the current transaction, not that an outer transaction has committed. A result of 0 can mean the SKU was not found or stock was insufficient; it must never be treated as a successful reservation.
 
-Validation lượng dương cũng tránh thao tác delta bằng 0, vốn dễ làm ý nghĩa số hàng “khớp” và số hàng “thực sự thay đổi” phụ thuộc driver/hệ quản trị trong những truy vấn khác.
+Validating positive quantities also avoids zero-delta operations, which in other queries can easily make the distinction between "matched" rows and "actually changed" rows depend on driver/DBMS behavior.
 
-## 7. Không dùng phép chặn về 0 để che thiếu hàng
+## 7. Do not clamp to 0 to hide insufficient stock
 
-Ví dụ dễ gây sai:
+Misleading example:
 
 ```sql
 UPDATE inventory
@@ -202,49 +202,49 @@ SET available_quantity = GREATEST(0, available_quantity - #{quantity})
 WHERE sku_id = #{skuId};
 ```
 
-Nếu chỉ còn 4 mà yêu cầu lấy 6, statement vẫn có thể tác động một hàng và đặt tồn về 0. Nếu ứng dụng diễn giải số hàng 1 là “đã giữ đủ 6”, nghiệp vụ đã cấp vượt lượng thực sự trừ.
+If only 4 remain and 6 are requested, the statement can still affect one row and set stock to 0. If the application interprets row count 1 as "successfully reserved all 6," the business has allocated more than was actually deducted.
 
-Nếu nghiệp vụ cho phép cấp một phần, phải trả rõ lượng thực cấp và phối hợp các bản ghi tương ứng. Nếu yêu cầu là cấp đủ hoặc thất bại, dùng điều kiện đủ lượng trong `WHERE` thay vì tự làm mất thông tin bằng cách ép cận.
+If business rules permit partial fulfillment, explicitly return the actually allocated amount and reconcile corresponding records. If the requirement is all-or-nothing, put the sufficiency check in `WHERE` rather than discarding information by clamping.
 
-## 8. Khi cần ghi thêm bản ghi nghiệp vụ
+## 8. When additional business records must be written
 
-Giữ hàng thường cần cả:
+Reserving stock typically requires both:
 
-1. Trừ lượng khả dụng.
-2. Chèn một bản ghi giữ hàng có mã yêu cầu duy nhất.
+1. Deducting available quantity.
+2. Inserting a reservation record with a unique request ID.
 
-Hai bước nên cùng một giao dịch nếu chúng phải cùng thành công:
+Both steps should share a transaction if they must succeed together:
 
 ```text
-UPDATE có điều kiện thành công
+Conditional UPDATE succeeds
         |
         v
-INSERT bản ghi giữ hàng
+INSERT reservation record
         |
-        +-- Thành công -> commit cả hai
+        +-- Succeeds -> commit both
         |
-        +-- Thất bại  -> rollback phép trừ
+        +-- Fails    -> roll back deduction
 ```
 
-Một statement trừ nguyên tử không tự bảo vệ sự tồn tại của bản ghi giữ hàng ở bảng khác. `@Transactional` hoặc quản lý giao dịch tương ứng vẫn cần để ghép đơn vị công việc.
+An atomic deduction statement does not automatically protect the existence of the reservation record in another table. `@Transactional` or equivalent transaction management is still required to bind the unit of work.
 
-Khi trả hàng, chỉ giới hạn `available <= capacity` vẫn chưa chứng minh một yêu cầu cụ thể chưa bị trả hai lần. Nếu các yêu cầu khác đang giữ hàng, một lần trả lặp có thể vẫn chưa vượt capacity nhưng trạng thái đã sai.
+When releasing stock, capping `available <= capacity` alone does not prove a specific request has not been released twice. If other requests are holding stock, a duplicate release might stay under capacity while corrupting state.
 
-Cần kiểm tra/chuyển trạng thái bản ghi giữ hàng theo cơ chế có điều kiện và lấy lượng từ dữ liệu được quản lý, rồi cập nhật tồn trong cùng giao dịch. Không chỉ tin lượng và mã yêu cầu do caller gửi lên.
+Check and transition the reservation record's state conditionally and take the quantity from managed data, updating stock within the same transaction. Do not trust quantities and request IDs sent by callers blindly.
 
-## 9. Lấy giá trị mới sau phép tăng/giảm
+## 9. Retrieving the new value after increment/decrement
 
-Nếu chỉ cần biết thao tác có thành công, số hàng thường đủ. Nếu cần trả chính giá trị mới của lần cập nhật, phải chọn cách lấy phù hợp.
+If you only need to know whether the operation succeeded, the row count is usually sufficient. If you need to return the exact updated value from the operation, pick an appropriate retrieval strategy.
 
-### 9.1. UPDATE rồi SELECT trong cùng giao dịch
+### 9.1. UPDATE then SELECT in the same transaction
 
-Có thể cập nhật rồi đọc lại theo cùng hàng trong một giao dịch đúng phạm vi. Tuy nhiên, nếu để hai thao tác ở hai giao dịch khác nhau, một giao dịch khác có thể cập nhật xen giữa và giá trị SELECT không còn là giá trị ngay sau chính phép thay đổi của request.
+You can update and then re-read the same row within a properly scoped transaction. However, if the two operations sit in different transactions, another transaction can update in between and the SELECT value is no longer the value immediately following that request's mutation.
 
-Không suy ra `newValue = oldValue + delta` từ một bản đọc cũ ở Java rồi dùng nó như kết quả của cập nhật đồng thời. Statement có thể đã cộng vào một giá trị mới hơn bản đọc đó.
+Do not derive `newValue = oldValue + delta` from an earlier read in Java and treat it as the result of a concurrent update. The statement may have added onto a newer value than that snapshot.
 
-### 9.2. DML trả dữ liệu trong PostgreSQL
+### 9.2. DML returning data in PostgreSQL
 
-PostgreSQL hỗ trợ `RETURNING`. Với phiên bản MyBatis có hỗ trợ thuộc tính `affectData`, có thể ánh xạ statement thay đổi dữ liệu nhưng trả kết quả bằng dạng phù hợp:
+PostgreSQL supports `RETURNING`. With MyBatis versions supporting the `affectData` attribute, a data-modifying statement that returns results can be mapped in an appropriate form:
 
 ```xml
 <select id="incrementAndGet"
@@ -259,22 +259,22 @@ PostgreSQL hỗ trợ `RETURNING`. Với phiên bản MyBatis có hỗ trợ thu
 </select>
 ```
 
-Interface nên cho phép kết quả không có hàng nếu hợp đồng truy vấn có tình huống đó:
+The interface should allow an empty result if the query contract permits that situation:
 
 ```java
 Long incrementAndGet(@Param("articleId") long articleId,
                      @Param("delta") long delta);
 ```
 
-Đây là DML có trả dữ liệu, không phải một truy vấn chỉ đọc. `affectData` giúp mô tả đúng tác động dữ liệu cho hạ tầng hỗ trợ; `flushCache` và `useCache` cũng cần phù hợp. Không đặt thao tác này trong giao dịch read-only rồi mặc định mọi cơ sở dữ liệu sẽ cho chạy.
+This is data-returning DML, not a read-only query. `affectData` accurately describes the data impact for supporting infrastructure; `flushCache` and `useCache` must also be configured properly. Do not place this operation in a read-only transaction and assume every database will execute it.
 
-Cú pháp và mapping này cần được kiểm thử với PostgreSQL/MyBatis đang dùng. Không sao chép `RETURNING` sang hệ quản trị khác nếu cú pháp hoặc cách trả kết quả của nó khác.
+Verify this syntax and mapping against the PostgreSQL/MyBatis versions in use. Do not copy `RETURNING` to another DBMS if its syntax or result-returning behavior differs.
 
-## 10. Tạo nếu chưa có và tăng nếu đã có
+## 10. Create if absent and increment if present
 
-Một bộ đếm có thể chưa tồn tại. Cách kiểm tra tồn tại rồi chèn/tăng cũng có race nếu hai giao dịch cùng thấy chưa có hàng.
+A counter might not exist yet. Checking existence and then inserting/incrementing also races if two transactions both see no row.
 
-Trong PostgreSQL, có thể dùng upsert với khóa duy nhất:
+In PostgreSQL, you can use an upsert with a unique key:
 
 ```sql
 CREATE TABLE daily_counter (
@@ -291,128 +291,128 @@ DO UPDATE
 SET counter_value = daily_counter.counter_value + EXCLUDED.counter_value;
 ```
 
-Khóa duy nhất làm cơ sở để xử lý cạnh tranh lúc tạo hàng. Phép cộng ở nhánh update vẫn nằm trong SQL.
+The unique key forms the foundation for handling creation contention. The addition in the update branch still executes inside SQL.
 
-Đây là cú pháp PostgreSQL và chưa có mọi điều kiện cận của một bộ đếm nghiệp vụ cụ thể. Validation delta, giới hạn số và cách xử lý lỗi vẫn cần được bổ sung theo yêu cầu.
+This is PostgreSQL syntax and does not yet include all boundary checks for a specific business counter. Delta validation, numeric limits, and error handling still need to be added per requirements.
 
-Một upsert nguyên tử cũng không làm yêu cầu lặp trở thành idempotent: gửi cùng delta hai lần vẫn có thể cộng hai lần.
+An atomic upsert also does not make repeated requests idempotent: sending the same delta twice will still add it twice.
 
-## 11. Phép cộng nguyên tử không tự chống xử lý lặp
+## 11. Atomic addition does not prevent duplicate processing
 
-Giả sử request tăng 5 đã commit, nhưng response bị mất. Client retry cùng request. Nếu server chỉ thực hiện:
+Suppose a request to add 5 commits, but the response is lost. The client retries the same request. If the server only executes:
 
 ```sql
 SET counter_value = counter_value + 5
 ```
 
-lần thứ hai sẽ tăng thêm 5. Không có lost update, nhưng vẫn sai nếu nghiệp vụ muốn mỗi yêu cầu chỉ tác động một lần.
+the second call adds another 5. There is no lost update, yet it is still wrong if business rules require each request to apply only once.
 
-Để chống lặp cần một hợp đồng riêng, chẳng hạn mã thao tác duy nhất và dữ liệu nhận diện kết quả. Việc ghi mã thao tác và cập nhật số lượng phải được phối hợp trong cùng ranh giới phù hợp.
+Preventing replay requires a separate contract, such as a unique operation key and stored outcome data. Recording the operation key and updating the counter must be coordinated within the same appropriate boundary.
 
-Không chỉ kiểm tra “mã chưa tồn tại” ở Java rồi thực hiện, vì hai request cùng mã có thể vượt qua kiểm tra trước. Cần ràng buộc duy nhất/cơ chế ghi có điều kiện và xử lý cạnh tranh đúng.
+Do not merely check in Java that "the key does not exist yet" and then proceed, because two requests with the same key can both pass that check. You need a unique constraint or conditional write mechanism plus proper contention handling.
 
-Nếu dùng lỗi unique để nhận diện trùng, chú ý trạng thái giao dịch của hệ quản trị sau lỗi. Bắt lỗi rồi tiếp tục mọi SQL trong một giao dịch đã bị hủy không phải cách xử lý chung đáng tin cậy.
+If using unique errors to detect duplicates, watch the DBMS transaction state after an error. Catching an error and continuing SQL statements in an aborted transaction is not a reliable portable pattern.
 
-## 12. Chọn kiểu số và xử lý biên
+## 12. Choosing numeric types and handling boundaries
 
-Với số đếm chính xác, chọn kiểu nguyên hoặc kiểu số chính xác phù hợp miền nghiệp vụ. Không dùng số dấu phẩy động nếu yêu cầu cộng/trừ chính xác từng đơn vị.
+For exact counts, choose integer or exact numeric types matching the business domain. Do not use floating-point numbers when unit-accurate addition/subtraction is required.
 
-Những điểm cần xác định:
+Questions to settle:
 
-- Giá trị đầu vào có được âm, bằng 0 hoặc vượt giới hạn không?
-- Cột có null không và null có ý nghĩa gì?
-- Kết quả có thể tràn kiểu không?
-- Có cận trên nghiệp vụ ngoài cận kỹ thuật của kiểu số không?
-- Mọi đường ghi có giữ các cận đó không?
+- Can inputs be negative, zero, or exceed limits?
+- Can the column be null, and what would null mean?
+- Can the result overflow the type?
+- Is there a business upper bound beyond the numeric type's technical limit?
+- Do all write paths preserve those bounds?
 
-Trong ví dụ sức chứa, capacity và quantity không âm/dương theo hợp đồng, còn điều kiện ghi bảo vệ cận kết quả. Với một biểu thức khác, không tự giả định phép kiểm tra `value + delta <= max` không thể tràn trong lúc tính điều kiện.
+In the capacity example, capacity and quantity are non-negative/positive per contract, while the write predicate guards the result bound. With other expressions, do not blindly assume a check like `value + delta <= max` cannot overflow while evaluating the condition.
 
-Nếu cơ sở dữ liệu báo tràn số hoặc vi phạm constraint, xử lý như một thao tác thất bại cần rollback phù hợp, không thay bằng một số đã bị cắt/cast mà không có quy tắc nghiệp vụ.
+If the database reports numeric overflow or a constraint violation, treat it as a failed operation requiring appropriate rollback rather than substituting a truncated/cast number without a business rule.
 
-## 13. Phạm vi nguyên tử không vượt ra mọi hàng và mọi hệ thống
+## 13. Atomicity scope does not span arbitrary rows or external systems
 
-Hai statement tăng/giảm trên hai hàng không tự thành một phép chuyển nguyên tử nếu không có giao dịch chung. Nếu thao tác nhiều SKU, cần ranh giới commit/rollback và thứ tự khóa phù hợp.
+Two increment/decrement statements on two rows do not form an atomic transfer without a shared transaction. When operating on multiple SKUs, you need proper commit/rollback boundaries and lock ordering.
 
-Một điều kiện đủ hàng ở từng SKU cũng không tự bảo vệ một giới hạn tổng trên nhiều hàng, chẳng hạn tổng tài nguyên được cấp cho cả nhóm không được vượt một mức. Bất biến nhiều hàng cần cơ chế tương ứng như một hàng điều phối, khóa hoặc thiết kế kiểm tra khác.
+A per-SKU sufficiency check also does not automatically protect a total limit across multiple rows, such as ensuring total resources allocated to a group never exceed a cap. Multi-row invariants require an appropriate mechanism like a coordinating row, locking, or an alternate check design.
 
-Tương tự, một cập nhật database không tự rollback một API bên ngoài đã được gọi. Cần phối hợp quy trình nghiệp vụ và tác động ngoài cơ sở dữ liệu riêng.
+Similarly, a database update does not roll back an external API that was already called. Coordinate business workflows and out-of-database side effects separately.
 
-## 14. Hiệu năng và hàng nóng
+## 14. Performance and hot rows
 
-Phép cập nhật nguyên tử thường giảm một lượt SELECT và tránh việc truyền giá trị trung gian về Java. Tuy nhiên, mọi giao dịch cùng cập nhật một hàng vẫn cạnh tranh trên hàng đó.
+Atomic updates usually eliminate a SELECT round trip and avoid transferring intermediate values to Java. However, all transactions updating the same row still contend on that row.
 
-Một bộ đếm cực nóng có thể bị giới hạn bởi:
+An extremely hot counter can be bottlenecked by:
 
-- Thời gian giữ khóa.
-- Số giao dịch đồng thời chờ cùng hàng.
-- Ghi log giao dịch và tốc độ commit.
-- Các thao tác bổ sung trong cùng transaction.
+- Lock hold duration.
+- Concurrent transactions queuing on the same row.
+- Transaction log writes and commit throughput.
+- Extra operations inside the same transaction.
 
-Giữ giao dịch ngắn, cập nhật theo khóa có chỉ mục và tránh chờ hệ thống ngoài trong khi đang giữ khóa. Nếu cần gom nhiều delta hoặc chia nhỏ bộ đếm, phải đánh giá lại yêu cầu độ mới, tổng hợp và idempotency.
+Keep transactions short, update by indexed keys, and avoid waiting on external systems while holding locks. If you need to batch deltas or shard counters, re-evaluate freshness, aggregation, and idempotency requirements.
 
-Không chia tồn kho thành các bộ đếm độc lập chỉ để tăng thông lượng nếu điều đó làm mất giới hạn tổng mà nghiệp vụ cần bảo vệ.
+Do not split inventory into independent counters solely to boost throughput if doing so breaks a total limit the business must enforce.
 
-## 15. Cache, version và batch
+## 15. Cache, versions, and batching
 
-### 15.1. Cache không thay điều kiện trong UPDATE
+### 15.1. Caches do not replace predicates in UPDATE
 
-Một lần đọc tồn từ cache có thể hữu ích để hiển thị, nhưng quyết định cấp lượng vẫn cần dựa trên statement có điều kiện. Giá trị hiển thị cũ có thể khiến request bị từ chối; nó không được dùng để bỏ qua điều kiện bảo vệ.
+Reading stock from a cache can help for display, yet allocation decisions must still rely on conditional statements. A stale displayed value may cause a request to be rejected; it must never be used to bypass protective predicates.
 
-Các mapper/instance khác vẫn cần chiến lược vô hiệu hóa nếu chúng cache kết quả liên quan. Cập nhật đúng không có nghĩa mọi màn hình lập tức đọc được số mới.
+Other mappers/instances still need an invalidation strategy if they cache related results. Updating accurately does not mean every screen immediately sees the new number.
 
-### 15.2. Khi nào thêm version?
+### 15.2. When to add a version?
 
-Phép cộng/trừ trực tiếp phù hợp khi ý định là áp một delta vào giá trị hiện hành. Khóa lạc quan theo version phù hợp khi thao tác phải được từ chối nếu bất kỳ thay đổi liên quan nào đã xảy ra từ một bản đọc trước.
+Direct addition/subtraction fits when the intent is applying a delta to the current value. Optimistic locking with a version fits when an operation must be rejected if any relevant change occurred since an earlier read.
 
-Có thể kết hợp khi nghiệp vụ cần cả hai điều kiện, nhưng không tự thêm version làm yêu cầu bắt buộc cho mọi bộ đếm. Trước hết xác định ý nghĩa command.
+They can be combined when business logic requires both conditions, but do not automatically make version mandatory on every counter. First define the command's semantics.
 
-### 15.3. BATCH thay đổi cách kiểm tra kết quả
+### 15.3. BATCH changes how results are verified
 
-Với executor `BATCH`, lời gọi update có thể chỉ thêm vào batch. Số trả về ngay không phải số hàng cuối cùng như ở executor thông thường.
+With the `BATCH` executor, update calls may only queue statements into the batch. The immediate return value is not the final row count as in a standard executor.
 
-Nếu điều kiện nghiệp vụ cần biết từng lần giảm có thành công không, phải xử lý kết quả flush theo khả năng driver hoặc chọn cách thực thi cho phép kiểm tra đáng tin cậy. Một phần tử batch không ném lỗi không mặc định chứng minh nó tác động đúng một hàng.
+If business conditions require knowing whether each individual decrement succeeded, you must inspect flush results according to driver capabilities or choose an execution mode supporting reliable verification. A batch item not throwing an error does not implicitly prove it affected exactly one row.
 
-## 16. Kiểm thử bằng nhiều giao dịch
+## 16. Testing with multiple transactions
 
-Với bộ đếm:
+For a counter:
 
-1. Chuẩn bị giá trị ban đầu 0.
-2. Chạy nhiều task, mỗi task tăng một lượng đã biết trong giao dịch riêng.
-3. Đợi các task và commit/rollback kết thúc.
-4. Đọc lại bằng ngữ cảnh độc lập.
-5. So sánh giá trị cuối với tổng delta của các thao tác thực sự commit.
+1. Initialize value to 0.
+2. Run multiple tasks, each incrementing by a known amount in its own transaction.
+3. Wait for tasks and commits/rollbacks to finish.
+4. Re-read in an independent context.
+5. Compare the final value against the sum of deltas from transactions that actually committed.
 
-Với tồn kho ban đầu 20 và nhiều yêu cầu lấy 3, kiểm tra:
+With initial stock of 20 and multiple requests taking 3, verify:
 
-- Không có lượng âm.
-- Số lần thành công và lượng cuối khớp nhau.
-- Tổng lượng giữ được ghi nhận không vượt khả dụng.
-- Yêu cầu thất bại không để lại bản ghi giữ hàng hoặc thay đổi tồn nửa chừng.
+- No negative stock.
+- Number of successes and final stock match.
+- Total recorded reservations do not exceed available stock.
+- Failed requests leave no dangling reservation records or partial stock changes.
 
-Dùng cơ chế phối hợp trong test để các task cùng có cơ hội cạnh tranh; không chỉ dựa vào chạy tuần tự hoặc một `sleep` ngẫu nhiên. Mỗi task dùng session/giao dịch riêng, không chia sẻ session thuần để tạo một lỗi hạ tầng khác.
+Use test coordination so tasks genuinely contend; do not rely solely on sequential runs or a random `sleep`. Each task uses its own session/transaction, never sharing a plain session that introduces an unrelated infrastructure bug.
 
-Nếu dùng Spring Test, fixture ở giao dịch luồng chính có thể chưa được worker nhìn thấy. Chuẩn bị/commit dữ liệu thử và gọi service qua proxy phù hợp trong từng worker.
+When using Spring Test, fixtures in the main thread's transaction may not be visible to workers. Prepare/commit test data and call services through the appropriate proxy inside each worker.
 
-## 17. Các trường hợp biên cần xác nhận
+## 17. Edge cases to verify
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Hai giao dịch cùng tăng | Không mất delta của thao tác đã commit |
-| Hai giao dịch cùng lấy quá tổng khả dụng | Không cấp vượt lượng theo hợp đồng |
-| quantity bằng 0 hoặc âm | Bị từ chối ở tầng đầu vào phù hợp |
-| SKU không tồn tại | Không báo cập nhật thành công |
-| Trả hàng vượt capacity | Điều kiện không cho áp dụng toàn bộ phép tăng |
-| Bước SQL sau cập nhật lỗi | Phép tăng/giảm được rollback trong cùng nghiệp vụ |
-| Request lặp | Kết quả theo chính sách idempotency, không mặc định từ atomic update |
-| Cận kiểu số | Không tràn hoặc cắt dữ liệu ngoài quy tắc |
-| Upsert cạnh tranh | Một hàng khóa duy nhất và tổng delta đúng |
-| Batch | Số hàng từng thao tác được xác minh đúng thời điểm |
-| Giá trị trả sau update | Phản ánh hợp đồng lấy kết quả, không tính từ snapshot cũ |
+| Two transactions increment concurrently | No delta from committed operations is lost |
+| Two transactions jointly exceed available stock | Does not allocate beyond limit per contract |
+| quantity is 0 or negative | Rejected at the appropriate input layer |
+| SKU does not exist | Does not report a successful update |
+| Release exceeds capacity | Condition blocks applying full increment |
+| SQL step after update fails | Increment/decrement rolls back within the same operation |
+| Repeated request | Outcome follows idempotency policy, not atomic update alone |
+| Numeric type bounds | No unpermitted overflow or truncation |
+| Competing upserts | Single unique key row with accurate total delta |
+| Batch | Per-operation row counts verified at the proper time |
+| Value returned after update | Reflects result-retrieval contract, not computed from stale snapshot |
 
-Khi gặp lỗi đồng thời như deadlock hoặc serialization, retry cần có giới hạn và ngữ cảnh giao dịch mới hợp lệ. Không retry một phép tăng không idempotent sau kết quả commit chưa rõ mà không có cách nhận diện thao tác cũ.
+When encountering concurrency errors like deadlocks or serialization failures, retries must be bounded and run in a fresh valid transaction context. Do not retry a non-idempotent increment after an ambiguous commit result without a way to recognize the prior operation.
 
-## 18. Nguyên tắc áp dụng
+## 18. Rules to apply
 
-Truyền ý định tăng/giảm vào SQL thay vì một giá trị mới được tính từ bản đọc có thể đã cũ. Đặt giới hạn nghiệp vụ trong cùng statement, kiểm tra số hàng và dùng giao dịch cho những bản ghi cần cùng thành công.
+Pass increment/decrement intent into SQL instead of a new value computed from a potentially stale read. Put business bounds in the same statement, check row counts, and use transactions for records that must succeed together.
 
-Sau đó xử lý riêng idempotency, kết quả trả về, kiểu số và tải cạnh tranh. Khi các phần này rõ ràng, MyBatis có thể thực hiện các thay đổi số lượng bằng SQL ngắn gọn nhưng vẫn giữ được ý nghĩa nghiệp vụ dưới nhiều giao dịch đồng thời.
+Then handle idempotency, returned values, numeric types, and contention load separately. When these pieces are clear, MyBatis can execute numeric changes with concise SQL while preserving business correctness across concurrent transactions.

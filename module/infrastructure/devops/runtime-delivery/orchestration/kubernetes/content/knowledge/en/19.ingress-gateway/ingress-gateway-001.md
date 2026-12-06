@@ -1,87 +1,87 @@
-# Phân biệt Service, Ingress và Gateway trong công bố ứng dụng
+# Distinguishing Service, Ingress, and Gateway in Application Exposure
 
-Một Deployment có hai Pod web hoạt động tốt và một Service `web-api` loại `ClusterIP`. Từ Pod khác trong cluster, lệnh gọi `http://web-api` trả về dữ liệu; nhưng người dùng mở trình duyệt từ Internet lại không truy cập được. Đội vận hành đề xuất ba cách: đổi Service thành `LoadBalancer`, tạo `Ingress` hoặc chuyển sang **Gateway API**. Chúng giống nhau ở mục tiêu đưa lưu lượng tới ứng dụng, nhưng **không phải ba tài nguyên thay thế nhau hoàn toàn**.
+A Deployment has two healthy web Pods and a `ClusterIP` Service `web-api`. From another Pod inside the cluster, calling `http://web-api` returns data; however, users opening a browser from the Internet cannot access it. The operations team proposes three approaches: changing the Service to `LoadBalancer`, creating an `Ingress`, or migrating to **Gateway API**. They share the goal of bringing traffic to the application, yet **they are not three completely interchangeable resources**.
 
-**Service** là điểm truy cập mạng ổn định tới các backend, thường là Pod thay đổi liên tục. **Ingress** là API khai báo quy tắc tiếp nhận và định tuyến **HTTP/HTTPS** từ bên ngoài tới Service, nhưng phải có **Ingress controller** thực thi. **Gateway API** là tập API định tuyến thế hệ mới, tách rõ tài nguyên hạ tầng `GatewayClass`/`Gateway` và tài nguyên tuyến `HTTPRoute` cùng các cơ chế phân quyền gắn tuyến. Nó cũng **phải có controller/implementation và dataplane thực tế**, không chỉ có YAML.
+**Service** is a stable network access point to backends, typically Pods that change continuously. **Ingress** is a declarative API for **HTTP/HTTPS** ingress acceptance and routing rules to Services, but it requires an **Ingress controller** to enforce them. **Gateway API** is the next-generation routing API family, separating infrastructure resources (`GatewayClass`/`Gateway`) from route resources (`HTTPRoute`) along with route attachment authorization mechanisms. It also **requires an actual controller/implementation and dataplane**, not just YAML.
 
-Bài thuộc chương **Ingress và Gateway** của mô-đun Kubernetes, tiếp nối Pod, Deployment, Service, DNS, networking, lưu trữ, scheduling, RBAC và autoscaling. Trọng tâm là biết **công bố ứng dụng qua những lớp nào**, triển khai và cập nhật an toàn theo trạng thái mong muốn, đồng thời quan sát và khắc phục sự cố thay vì nhầm lỗi ứng dụng, backend, DNS hay hạ tầng tiếp nhận lưu lượng.
+This lesson belongs to the **Ingress and Gateway** chapter of the Kubernetes module, continuing from Pod, Deployment, Service, DNS, networking, storage, scheduling, RBAC, and autoscaling. The focus is understanding **which layers are involved in exposing an application**, deploying and updating safely according to desired state, as well as observing and troubleshooting instead of confusing application, backend, DNS, or traffic ingress infrastructure errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác trách nhiệm của `Service`, `Ingress`, `IngressClass`, `GatewayClass`, `Gateway` và `HTTPRoute`.
-- Mô tả đường request từ trình duyệt, DNS/TLS, external load balancer tới controller/dataplane, Service, EndpointSlice và Pod.
-- Chọn `ClusterIP`, `NodePort`, `LoadBalancer`, Ingress hoặc Gateway API theo nhu cầu mạng và giao thức.
-- Hiểu cơ chế host/path matching, TLS termination, route attachment, namespace boundary và ReferenceGrant.
-- Viết các manifest minh họa chạy được khi **cluster đã có controller phù hợp**, không giả định cài API object là có hệ thống proxy.
-- Thực hành kiểm chứng một backend Service rồi công bố qua Ingress hoặc Gateway tùy những thành phần **thực sự có** trong cluster thử nghiệm.
-- Phân tích lỗi từ DNS, địa chỉ ngoài, controller, `Accepted`/`Programmed`, `ResolvedRefs`, EndpointSlice, readiness, port đến NetworkPolicy và ứng dụng.
+- Accurately distinguish the responsibilities of `Service`, `Ingress`, `IngressClass`, `GatewayClass`, `Gateway`, and `HTTPRoute`.
+- Describe the request path from browser, DNS/TLS, and external load balancer to controller/dataplane, Service, EndpointSlice, and Pod.
+- Choose `ClusterIP`, `NodePort`, `LoadBalancer`, Ingress, or Gateway API based on network and protocol requirements.
+- Understand host/path matching, TLS termination, route attachment, namespace boundaries, and ReferenceGrant.
+- Write illustrative manifests that work when **the cluster already has a suitable controller**, without assuming that installing an API object provisions a proxy system.
+- Practice verifying a backend Service and then exposing it via Ingress or Gateway depending on the components **actually present** in the lab cluster.
+- Analyze failures across DNS, external address, controller, `Accepted`/`Programmed`, `ResolvedRefs`, EndpointSlice, readiness, port, NetworkPolicy, and application layers.
 
-## 1. Bắt đầu từ một câu hỏi: client ở đâu?
+## 1. Start with one question: where is the client?
 
-Khi nói “công bố ứng dụng”, phải xác định **ai là client và mạng nào có thể đi tới backend**:
+When talking about "exposing an application," you must determine **who the client is and which network can reach the backend**:
 
-| Client và nhu cầu | Điểm truy cập thường phù hợp | Có nhất thiết cần Ingress/Gateway? |
+| Client and requirement | Typically suitable access point | Is Ingress/Gateway strictly required? |
 | --- | --- | --- |
-| Pod A gọi Pod B trong cùng cluster | Service `ClusterIP` và DNS nội bộ | **Không** |
-| Pod ở namespace khác gọi API nội bộ | Service FQDN + NetworkPolicy/authorization | **Không** |
-| Người dùng trong mạng doanh nghiệp cần một TCP service | Service `LoadBalancer` nội bộ hoặc cơ chế mạng được quản trị | Không bắt buộc; tùy giao thức |
-| Trình duyệt Internet cần `https://shop.example.com` | Ingress controller hoặc Gateway implementation kết hợp IP/LB/DNS/TLS | **Thường có** lớp HTTP gateway |
-| Nhiều web app chia sẻ một IP, định tuyến theo hostname/path | Ingress hoặc Gateway API `HTTPRoute` | **Phù hợp** |
-| TCP giao thức đặc thù không phải HTTP | Service LB/NodePort hoặc Gateway API route phù hợp khi implementation hỗ trợ | **Ingress HTTP thông thường không phù hợp** |
-| Các thành viên database cần khám phá từng Pod | Headless Service/StatefulSet DNS | Không thay thế bằng HTTP Ingress |
+| Pod A calls Pod B in the same cluster | `ClusterIP` Service and internal DNS | **No** |
+| Pod in another namespace calls an internal API | Service FQDN + NetworkPolicy/authorization | **No** |
+| Users on an enterprise network need a TCP service | Internal `LoadBalancer` Service or managed network mechanism | Not mandatory; depends on protocol |
+| Internet browser needs `https://shop.example.com` | Ingress controller or Gateway implementation combined with IP/LB/DNS/TLS | **Usually yes**, an HTTP gateway layer |
+| Multiple web apps share one IP, routing by hostname/path | Ingress or Gateway API `HTTPRoute` | **Suitable** |
+| Non-HTTP custom TCP protocol | LB/NodePort Service or suitable Gateway API route when supported by implementation | **Standard HTTP Ingress is not suitable** |
+| Database members need to discover individual Pods | Headless Service/StatefulSet DNS | Not replaced by HTTP Ingress |
 
-**External access không đồng nghĩa Internet public.** Một Ingress controller hoặc Gateway có thể được gắn load balancer **nội bộ**, chỉ mở cho VPN/VPC. Ngược lại, một Service `LoadBalancer` có thể công bố một ứng dụng ra Internet ngay cả khi **không có Ingress hoặc Gateway API**.
+**External access does not automatically mean the public Internet.** An Ingress controller or Gateway can be attached to an **internal** load balancer, open only to a VPN/VPC. Conversely, a `LoadBalancer` Service can expose an application to the Internet even when **there is no Ingress or Gateway API**.
 
-### 1.1. Sơ đồ tổng quát
+### 1.1. High-level diagram
 
 ~~~mermaid
 flowchart TD
-    OUT["Client bên ngoài cluster"] --> DNS["DNS công khai/nội bộ<br/>tùy phạm vi công bố"]
-    DNS --> LB["Địa chỉ/VIP/load balancer<br/>hoặc node entrypoint"]
-    LB --> EDGE["Ingress controller dataplane<br/>hoặc Gateway dataplane"]
+    OUT["Client outside cluster"] --> DNS["Public/internal DNS<br/>depending on exposure scope"]
+    DNS --> LB["Address/VIP/load balancer<br/>or node entrypoint"]
+    LB --> EDGE["Ingress controller dataplane<br/>or Gateway dataplane"]
     EDGE --> SVC["Service: web-api:80"]
-    IN["Client Pod trong cluster"] --> SVC
-    SVC --> EP["EndpointSlice: backend Ready"]
-    EP --> P1["Pod A: IP thay đổi"]
-    EP --> P2["Pod B: IP thay đổi"]
+    IN["Client Pod inside cluster"] --> SVC
+    SVC --> EP["EndpointSlice: Ready backends"]
+    EP --> P1["Pod A: dynamic IP"]
+    EP --> P2["Pod B: dynamic IP"]
 ~~~
 
-Đây là **sơ đồ lớp khái niệm**. Ở triển khai thật, LB có thể chuyển tới controller qua NodePort/ClusterIP, Gateway dataplane có thể nằm trong Pod, node hoặc cloud, và proxy có thể sử dụng thông tin endpoint trực tiếp thay vì tất cả gói tin luôn tuần tự đi qua một VIP Service. Đừng áp một sơ đồ mạng cứng nhắc cho mọi controller.
+This is a **conceptual layer diagram**. In real deployments, the LB may forward to the controller via NodePort/ClusterIP, the Gateway dataplane may run in Pods, on nodes, or in the cloud, and proxies may use endpoint information directly rather than every packet sequentially traversing a Service VIP. Do not enforce a rigid network diagram onto every controller.
 
-### 1.2. Hai loại “ổn định” khác nhau
+### 1.2. Two different kinds of "stability"
 
-- **Backend Service:** tên Service và ClusterIP thường ổn định **trong vòng đời Service**, dù Pod/IP backend thay đổi.
-- **Điểm vào từ ngoài:** tên DNS như `shop.example.com` và listener/địa chỉ được quản lý bởi Ingress/Gateway/LB. Nếu load balancer bị tái tạo hoặc thay IP, DNS và hạ tầng liên quan phải được cập nhật.
+- **Backend Service:** The Service name and ClusterIP are generally stable **over the lifetime of the Service**, even when backend Pods/IPs change.
+- **External entry point:** A DNS name such as `shop.example.com` and the listener/address managed by Ingress/Gateway/LB. If the load balancer is recreated or changes IP, DNS and related infrastructure must be updated.
 
-Service giải quyết **chọn backend**. Ingress/Gateway giải quyết thêm **ai và bằng cách nào được đưa lưu lượng từ phía ngoài vào những backend ấy**. Không có lớp nào tự bảo đảm ứng dụng không lỗi hoặc dữ liệu được sao chép.
+Service solves **backend selection**. Ingress/Gateway additionally solves **who and how external traffic is brought into those backends**. Neither layer guarantees by itself that the application is bug-free or that data is replicated.
 
-## 2. Bảng so sánh Service, Ingress và Gateway API
+## 2. Comparison table: Service, Ingress, and Gateway API
 
-| Khía cạnh | Service | Ingress | Gateway API |
+| Aspect | Service | Ingress | Gateway API |
 | --- | --- | --- | --- |
-| Bản chất | Kubernetes API object mô tả Service và cổng/backend | Kubernetes API object mô tả HTTP(S) routing | **Họ API** gồm GatewayClass, Gateway, HTTPRoute và các route type khác |
-| Đơn vị quản lý trọng tâm | Điểm truy cập và cân bằng/backend | Quy tắc host/path HTTP tới Service | Tách hạ tầng listener và routing của ứng dụng |
-| Protocol cơ bản | TCP/UDP/SCTP theo hỗ trợ của nền tảng | **HTTP/HTTPS**; TLS termination theo controller | HTTPRoute phổ biến; các route khác tùy channel/implementation và protocol |
-| Backend điển hình | Pod endpoints từ selector/EndpointSlice | Service name + **Service port** | HTTPRoute backendRef tới **Service port** |
-| Địa chỉ nội bộ | ClusterIP/headless hoặc các loại khác | Thường dùng Service phía sau | Thường dùng Service phía sau |
-| Địa chỉ bên ngoài | Có thể qua NodePort/LoadBalancer | Do **Ingress controller và hạ tầng** cung cấp | Do **Gateway implementation và hạ tầng** cung cấp |
-| Khai báo host/path | Không định tuyến HTTP theo Host/path | `rules.host`/`http.paths` | HTTPRoute `hostnames`/`matches` |
-| TLS | Service thường chỉ chuyển traffic transport, app/LB xử lý TLS | `spec.tls` tham chiếu Secret và controller triển khai | Listener Gateway có TLS configuration/certificateRefs khi hỗ trợ |
-| Cần controller ngoài các controller Kubernetes thông thường? | Dataplane Service: kube-proxy/CNI/cloud LB tương ứng | **Có Ingress controller** | **Có Gateway API CRDs và Gateway controller** |
-| Tách nhóm hạ tầng và nhóm app | Chủ yếu qua RBAC, namespace, quy trình | Có `IngressClass` nhưng phân quyền routing hạn chế hơn | Thiết kế GatewayClass/Gateway/HTTPRoute/ReferenceGrant cho mô hình đa nhóm |
-| Status quan sát | Service/EndpointSlice, địa chỉ LB | Ingress status và controller logs/events | Conditions theo Gateway/Route; listener/status/addresses tùy implementation |
+| Nature | Kubernetes API object describing a Service and port/backends | Kubernetes API object describing HTTP(S) routing | **API family** comprising GatewayClass, Gateway, HTTPRoute, and other route types |
+| Primary management unit | Access point and load balancing/backends | HTTP host/path rules to Services | Separates listener infrastructure from application routing |
+| Base protocol | TCP/UDP/SCTP as supported by platform | **HTTP/HTTPS**; TLS termination per controller | HTTPRoute is common; other routes depend on channel/implementation and protocol |
+| Typical backend | Pod endpoints from selector/EndpointSlice | Service name + **Service port** | HTTPRoute backendRef to **Service port** |
+| Internal address | ClusterIP/headless or other types | Typically uses Services behind it | Typically uses Services behind it |
+| External address | Possible via NodePort/LoadBalancer | Provided by **Ingress controller and infrastructure** | Provided by **Gateway implementation and infrastructure** |
+| Host/path declaration | No HTTP routing by Host/path | `rules.host`/`http.paths` | HTTPRoute `hostnames`/`matches` |
+| TLS | Service usually only forwards transport traffic; app/LB handles TLS | `spec.tls` references a Secret and controller implements it | Gateway listener has TLS configuration/certificateRefs when supported |
+| Needs controllers beyond standard Kubernetes controllers? | Service dataplane: kube-proxy/CNI/cloud LB accordingly | **Yes, an Ingress controller** | **Yes, Gateway API CRDs and a Gateway controller** |
+| Separation between infra and app teams | Mainly via RBAC, namespaces, processes | Has `IngressClass`, but routing authorization is more limited | Designed with GatewayClass/Gateway/HTTPRoute/ReferenceGrant for multi-team models |
+| Observable status | Service/EndpointSlice, LB address | Ingress status and controller logs/events | Conditions on Gateway/Route; listener/status/addresses per implementation |
 
-**Không dùng quy tắc “Gateway thay Service”.** Trong kiến trúc Gateway API HTTP phổ biến, `HTTPRoute` vẫn gửi lưu lượng tới một **Service**. Ingress cũng vậy. Chúng bổ sung lớp nhận và phân phối traffic **phía trước**, không thay backend discovery của Service.
+**Do not follow the rule "Gateway replaces Service."** In standard Gateway API HTTP architectures, `HTTPRoute` still sends traffic to a **Service**. The same is true for Ingress. They add a traffic-receiving and distribution layer **in front**, without replacing Service backend discovery.
 
-### 2.1. Ingress API có còn dùng được?
+### 2.1. Is the Ingress API still usable?
 
-Ingress vẫn là API quen thuộc và được hỗ trợ trong nhiều cluster. Tuy nhiên mô hình Ingress lâu nay được xem là **tương đối ổn định/frozen về mở rộng tính năng**, trong khi Gateway API được phát triển để diễn đạt nhiều tình huống định tuyến và phân quyền rõ ràng hơn. Điều này **không có nghĩa mọi Ingress lập tức ngừng hoạt động** hoặc việc chuyển sang Gateway API luôn là lựa chọn đúng ngay hôm nay.
+Ingress remains a familiar API supported across many clusters. However, the Ingress model has long been considered **relatively stable/feature-frozen**, while Gateway API is being developed to express richer routing scenarios and clearer authorization boundaries. This **does not mean all Ingress objects immediately stop working** or that migrating to Gateway API is always the right choice today.
 
-Khi quyết định chuyển đổi, hãy dựa vào controller, version Kubernetes/Gateway API, loại route thực sự hỗ trợ, khả năng vận hành và quy trình migration của tổ chức; không chỉ dựa vào tên API mới hơn.
+When deciding to migrate, base your decision on the controller, Kubernetes/Gateway API versions, actually supported route types, operational capability, and the organization's migration process—not merely on the newer API name.
 
-## 3. Service: điểm truy cập và danh sách backend, không phải HTTP gateway
+## 3. Service: access point and backend list, not an HTTP gateway
 
-Một Service `ClusterIP` thông thường:
+A typical `ClusterIP` Service:
 
 ~~~yaml
 apiVersion: v1
@@ -99,7 +99,7 @@ spec:
       targetPort: http
 ~~~
 
-Ứng dụng có các Pod mang nhãn `app=web-api`, container định nghĩa cổng tên `http`, ví dụ `containerPort: 8080`. EndpointSlice controller theo dõi Pod và điều kiện sẵn sàng, sau đó dataplane Service dùng các endpoint phù hợp khi chuyển traffic.
+The application has Pods carrying the label `app=web-api`, and the container defines a port named `http`, for example `containerPort: 8080`. The EndpointSlice controller watches Pods and readiness conditions, and the Service dataplane then uses the eligible endpoints when forwarding traffic.
 
 ~~~text
 Client: http://web-api:80
@@ -108,57 +108,57 @@ Client: http://web-api:80
           port: 80/TCP
        targetPort: http
                  |
-       EndpointSlice hiện hành
+       Current EndpointSlice
           /              \
       Pod A:8080       Pod B:8080
 ~~~
 
-### 3.1. Tên Service không tự chọn Deployment cùng tên
+### 3.1. Service name does not automatically select a Deployment of the same name
 
-Service selector `app=web-api` chọn **Pod labels**, không tìm Deployment tên `web-api` theo quy tắc tự động. Nếu Deployment có Pod label `app=web-server`, Service không chọn được Pod và thường không có endpoint Ready dù bản thân Service vẫn có ClusterIP.
+Service selector `app=web-api` selects **Pod labels**, not a Deployment named `web-api` by an automatic rule. If the Deployment has Pod label `app=web-server`, the Service selects no Pods and usually has no Ready endpoints even though the Service itself has a ClusterIP.
 
-Các trường khác nhau:
+Different fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `Deployment.spec.selector` | Xác định nhóm Pod do workload controller quản lý |
-| `Deployment.spec.template.metadata.labels` | Gắn nhãn thực tế lên Pod mới |
-| `Service.spec.selector` | Chọn backend Pod cho Service |
-| `Service.spec.ports[].port` | Cổng **client/Ingress/HTTPRoute** dùng để gọi Service |
-| `Service.spec.ports[].targetPort` | Cổng đích trên Pod/backend |
+| `Deployment.spec.selector` | Identifies the group of Pods managed by the workload controller |
+| `Deployment.spec.template.metadata.labels` | Attaches actual labels onto new Pods |
+| `Service.spec.selector` | Selects backend Pods for the Service |
+| `Service.spec.ports[].port` | Port used by **clients/Ingress/HTTPRoute** to call the Service |
+| `Service.spec.ports[].targetPort` | Destination port on the Pod/backend |
 
-**Ingress/Gateway backendRefs trỏ tới Service port, không phải Pod containerPort.** Với Service port 80 chuyển tới Pod port 8080, Ingress hoặc HTTPRoute dùng **80**, không dùng 8080 trừ khi Service thực sự có port 8080.
+**Ingress/Gateway backendRefs point to the Service port, not the Pod containerPort.** With a Service port 80 forwarding to Pod port 8080, Ingress or HTTPRoute uses **80**, not 8080 unless the Service actually exposes port 8080.
 
-### 3.2. Service types và công bố ra ngoài
+### 3.2. Service types and external exposure
 
-| Type hoặc hình thức | Ý nghĩa | Điều phải kiểm tra |
+| Type or form | Meaning | What must be checked |
 | --- | --- | --- |
-| `ClusterIP` | VIP nội bộ cho Service; là lựa chọn mặc định | Reachability từ Pod/client trong cluster |
-| `NodePort` | Mở một port được cấu hình trên node theo phạm vi mạng | Node routes, firewall, port range, traffic policy |
-| `LoadBalancer` | Yêu cầu hạ tầng LB cấp địa chỉ/đường traffic nếu có controller | IP/hostname, LB quota, hạ tầng mạng, chi phí |
-| `ExternalName` | Alias DNS tới tên bên ngoài | Không proxy HTTP; Host/SNI/certificate có thể cần xử lý |
-| Headless `clusterIP: None` | DNS cho endpoint addresses, không có VIP ClusterIP thông thường | Client tự xử lý danh sách endpoint, hữu ích cho StatefulSet |
+| `ClusterIP` | Internal VIP for the Service; the default choice | Reachability from Pods/clients inside the cluster |
+| `NodePort` | Opens a configured port on nodes within network scope | Node routes, firewalls, port range, traffic policy |
+| `LoadBalancer` | Requests LB infrastructure to provision an address/traffic path if a controller exists | IP/hostname, LB quota, network infrastructure, cost |
+| `ExternalName` | DNS alias to an external name | Does not proxy HTTP; Host/SNI/certificate may require handling |
+| Headless `clusterIP: None` | DNS for endpoint addresses, without a standard ClusterIP VIP | Client handles endpoint list directly; useful for StatefulSets |
 
-**Một Service `LoadBalancer` hoàn toàn có thể được công bố trực tiếp mà không có Ingress.** Đây thường là lựa chọn phù hợp cho một dịch vụ TCP/UDP hay một ứng dụng cần listener chuyên biệt. Tuy nhiên nếu có 20 website cần chung một IP và routing theo hostname/path, một lớp Ingress/Gateway HTTP thường thuận tiện hơn.
+**A `LoadBalancer` Service can certainly be exposed directly without an Ingress.** This is often appropriate for a TCP/UDP service or an application needing a dedicated listener. However, if 20 websites need to share a single IP and route by hostname/path, an HTTP Ingress/Gateway layer is usually more convenient.
 
-### 3.3. Service có thể có VIP nhưng không có Pod Ready
+### 3.3. A Service can have a VIP without Ready Pods
 
 ~~~text
 Service web-api: 10.96.42.17:80
-DNS web-api.demo.svc: phân giải được
-EndpointSlice: không có endpoint Ready
-Client HTTP: có thể timeout hoặc connection failure
+DNS web-api.demo.svc: resolves
+EndpointSlice: no Ready endpoints
+HTTP client: may time out or experience connection failure
 ~~~
 
-**DNS thành công không chứng minh app thành công.** Đọc Pod readiness, EndpointSlice, Service selector và port mapping trước khi đi sâu vào Ingress/Gateway.
+**DNS success does not prove app success.** Check Pod readiness, EndpointSlice, Service selector, and port mapping before diving into Ingress/Gateway.
 
-## 4. Ingress: tài nguyên khai báo HTTP route, không phải proxy tự chạy
+## 4. Ingress: a declarative HTTP route resource, not a self-running proxy
 
-`Ingress` thuộc API `networking.k8s.io/v1`. Nó mô tả những quy tắc HTTP(S) theo hostname/path và một số cấu hình TLS, sau đó một **Ingress controller** tương thích nhận và thực thi chúng.
+`Ingress` belongs to the `networking.k8s.io/v1` API. It describes HTTP(S) rules by hostname/path and certain TLS configurations, which a compatible **Ingress controller** then picks up and enforces.
 
-Tài nguyên Ingress **không tự tạo một proxy chỉ nhờ lệnh `kubectl apply`**. Cluster cần một controller/implementation như Ingress NGINX, Traefik, HAProxy, một cloud-managed ingress controller hoặc giải pháp tương đương đã được tổ chức vận hành. Từng implementation có khả năng và chính sách riêng.
+An Ingress resource **does not spin up a proxy merely from running `kubectl apply`**. The cluster needs a controller/implementation such as Ingress NGINX, Traefik, HAProxy, a cloud-managed ingress controller, or an equivalent solution operated by the organization. Each implementation has its own capabilities and policies.
 
-### 4.1. Manifest Ingress tối thiểu theo host/path
+### 4.1. Minimal Ingress manifest by host/path
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -180,22 +180,22 @@ spec:
                   number: 80
 ~~~
 
-Đây là manifest **có placeholder cần thay trước khi apply**. Tên `web.demo.test` dùng cho ví dụ/lab, không phải domain đã được cấp cho bạn.
+This is a manifest **containing placeholders that must be replaced before applying**. The name `web.demo.test` is used for example/lab purposes, not a domain assigned to you.
 
-Lưu ý:
+Notes:
 
-- `spec.ingressClassName` trỏ tới IngressClass mà controller tương ứng xử lý; không phải tên node hoặc tên Deployment.
-- `rules[].host` là hostname HTTP (Host header; với TLS còn liên quan SNI/chứng chỉ), **không tự tạo DNS record**.
-- `pathType: Prefix` là loại match theo đường dẫn URL trong đặc tả Ingress.
-- `backend.service.name` chọn Service trong **cùng namespace của Ingress** theo mô hình backend Service thông thường.
-- `backend.service.port.number: 80` là **Service port 80**; Service tiếp tục chuyển tới targetPort Pod.
+- `spec.ingressClassName` points to the IngressClass handled by the corresponding controller; it is not a node name or Deployment name.
+- `rules[].host` is the HTTP hostname (Host header; with TLS it also relates to SNI/certificates), and **does not automatically create DNS records**.
+- `pathType: Prefix` is a URL path matching type in the Ingress specification.
+- `backend.service.name` selects a Service in the **same namespace as the Ingress** under the standard Service backend model.
+- `backend.service.port.number: 80` is **Service port 80**; the Service continues forwarding to the Pod's targetPort.
 
-### 4.2. IngressClass và controller là hai khái niệm riêng
+### 4.2. IngressClass and controller are two separate concepts
 
-`IngressClass` là resource định danh lớp Ingress và thông tin controller:
+`IngressClass` is a resource identifying an Ingress class and controller information:
 
 ~~~yaml
-# Chỉ để giải thích cấu trúc; KHÔNG apply nếu chưa sở hữu controller
+# Structure explanation only; DO NOT apply unless you own the controller
 apiVersion: networking.k8s.io/v1
 kind: IngressClass
 metadata:
@@ -204,32 +204,32 @@ spec:
   controller: example.net/ingress-controller
 ~~~
 
-Tạo `IngressClass` với `spec.controller` tùy ý **không cài controller tương ứng**. Controller phải tồn tại, được cấu hình xem class đó và có dataplane/điểm vào thực sự. Class cũng có thể được đặt mặc định bởi quản trị viên; khi tổ chức yêu cầu khai báo class tường minh, đừng dựa vào default ngầm.
+Creating an `IngressClass` with an arbitrary `spec.controller` **does not install the corresponding controller**. The controller must exist, be configured to watch that class, and have an actual dataplane/entry point. A class can also be marked as default by an administrator; when an organization requires explicit class declarations, do not rely on an implicit default.
 
-Lệnh kiểm tra trước:
+Pre-check commands:
 
 ~~~bash
 kubectl get ingressclasses
-kubectl get ingressclass TEN_CLASS -o yaml
+kubectl get ingressclass CLASS_NAME -o yaml
 ~~~
 
-Nếu bị `Forbidden`, ghi rõ giới hạn RBAC. Nếu `No resources found`, **không tự suy rằng chỉ cần apply Ingress YAML là có traffic**. Kiểm tra tài liệu cluster hoặc nhờ đội nền tảng xác nhận controller ingress nào đang được hỗ trợ.
+If `Forbidden` is returned, note the RBAC limitation. If `No resources found`, **do not assume that merely applying Ingress YAML will serve traffic**. Check cluster documentation or ask the platform team to confirm which ingress controller is supported.
 
-### 4.3. Host và PathType
+### 4.3. Host and PathType
 
-| Trường | Ví dụ | Cần hiểu |
+| Field | Example | Key point |
 | --- | --- | --- |
-| `rules.host` | `shop.example.com` | Định tuyến theo hostname client gửi |
-| `path: /api`, `pathType: Prefix` | `/api/orders` | Match prefix theo semantics Ingress (theo phần tử đường dẫn, không chỉ chuỗi đơn thuần) |
-| `path: /checkout`, `pathType: Exact` | `/checkout` | Match chính xác đường dẫn |
-| `pathType: ImplementationSpecific` | `/special` | Hành vi phụ thuộc IngressClass/controller |
-| `defaultBackend` | Service fallback | Xử lý request không khớp rule nếu được cấu hình |
+| `rules.host` | `shop.example.com` | Routes based on hostname sent by the client |
+| `path: /api`, `pathType: Prefix` | `/api/orders` | Prefix match according to Ingress semantics (by path segments, not plain string prefix) |
+| `path: /checkout`, `pathType: Exact` | `/checkout` | Exact path match |
+| `pathType: ImplementationSpecific` | `/special` | Behavior depends on the IngressClass/controller |
+| `defaultBackend` | Fallback Service | Handles requests not matching any rule if configured |
 
-Với `Prefix` và `Exact`, nếu nhiều path cùng khớp, Kubernetes Ingress định nghĩa ưu tiên **path dài hơn**, rồi ưu tiên `Exact` khi độ dài khớp. Những tính năng nâng cao hơn như rewrite URL, regex path, rate limit, IP allowlist hoặc sticky session thường được controller mở rộng bằng annotations/CRD riêng; **không có annotation Ingress chung hợp lệ cho mọi controller**.
+For `Prefix` and `Exact`, if multiple paths match, Kubernetes Ingress defines precedence for the **longest path**, and then `Exact` over `Prefix` when lengths tie. Advanced features such as URL rewrite, regex paths, rate limiting, IP allowlists, or sticky sessions are typically extended by controllers via custom annotations/CRDs; **there is no universal Ingress annotation valid across all controllers**.
 
-**Khác biệt cốt lõi với Service:** Ingress biết hostname và HTTP path; ClusterIP Service cơ bản không tự đọc `Host` header hay URL path để quyết định backend.
+**Core difference from Service:** Ingress understands hostname and HTTP path; a basic ClusterIP Service does not inspect the `Host` header or URL path to choose backends.
 
-### 4.4. Hai website chia một điểm vào
+### 4.4. Two websites sharing one entry point
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -261,11 +261,11 @@ spec:
                   number: 80
 ~~~
 
-Manifest minh họa giả định hai Service `shop-web`/`docs-web` **cùng namespace** với Ingress, đã tồn tại và có endpoint phù hợp. DNS của hai hostname cần trỏ tới entrypoint thực tế của Ingress controller nếu client muốn dùng ngoài cluster.
+This illustrative manifest assumes both Services `shop-web`/`docs-web` are in the **same namespace** as the Ingress, already exist, and have ready endpoints. DNS for both hostnames must point to the Ingress controller's actual entry point if clients want to reach them from outside the cluster.
 
-### 4.5. TLS trong Ingress
+### 4.5. TLS in Ingress
 
-Ingress có thể khai báo TLS termination bằng Secret:
+Ingress can declare TLS termination using a Secret:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -291,92 +291,92 @@ spec:
                   number: 80
 ~~~
 
-`web-example-tls` là **tên Secret dự kiến**, không phải một chứng chỉ đã được tạo. Trong mô hình thường gặp, Secret type `kubernetes.io/tls` cần có `tls.crt`/`tls.key` hợp lệ và thuộc namespace của Ingress. Controller phải được cấu hình hỗ trợ TLS và listener 443; DNS/LB/firewall phải cho phép.
+`web-example-tls` is an **expected Secret name**, not a certificate that has already been issued. In the standard model, a Secret of type `kubernetes.io/tls` needs valid `tls.crt`/`tls.key` entries and must belong to the Ingress's namespace. The controller must be configured to support TLS and a 443 listener; DNS/LB/firewall must allow it.
 
-**TLS từ client tới Ingress không tự chứng minh đoạn Ingress → backend được mã hóa.** Nếu backend Service dùng HTTP port 80, kết nối nội bộ có thể không dùng TLS. Muốn end-to-end TLS/mTLS hoặc TLS tới backend, cần khả năng và cấu hình cụ thể của controller, chứng chỉ, trust store và policy bảo mật.
+**TLS from client to Ingress does not automatically prove the Ingress → backend hop is encrypted.** If the backend Service uses HTTP port 80, internal connections may not use TLS. To achieve end-to-end TLS/mTLS or TLS to the backend, specific controller capabilities, certificates, trust stores, and security policies are required.
 
-Đừng commit private key vào Git, dán chứng chỉ thật vào ví dụ lab hoặc bật `-k`/`--insecure` trong công cụ test như cách xác nhận production HTTPS đúng. Muốn kiểm tra TLS, cần xác minh chuỗi tin cậy, SAN/hostname, expiry và certificate management.
+Do not commit private keys to Git, paste real certificates into lab examples, or pass `-k`/`--insecure` in test tools as a way to verify production HTTPS. To test TLS properly, verify the trust chain, SAN/hostname, expiration, and certificate management.
 
-## 5. Ingress controller thực thi ở đâu và nhận traffic bằng gì?
+## 5. Where does an Ingress controller execute, and how does it receive traffic?
 
-Một Ingress controller thường có:
+An Ingress controller typically has:
 
-1. Thành phần **control plane** quan sát Ingress/IngressClass, Service và endpoint trạng thái.
-2. Thành phần **data plane** nhận HTTP(S) và chuyển tới backend theo quy tắc.
-3. Một hoặc nhiều **Service/LoadBalancer/NodePort/host network** để client bên ngoài chạm được data plane.
-4. Status/events/logs/metrics cho biết Ingress được xử lý hay đang lỗi.
+1. A **control plane** component watching Ingress/IngressClass, Service, and endpoint state.
+2. A **data plane** component accepting HTTP(S) and forwarding to backends per rules.
+3. One or more **Services/LoadBalancers/NodePorts/host networks** so external clients can reach the data plane.
+4. Status/events/logs/metrics indicating whether the Ingress is processed or failing.
 
 ~~~mermaid
 flowchart LR
-    C["Trình duyệt"] --> D["DNS web.example.com"]
-    D --> L["LB / entrypoint của ingress controller"]
+    C["Browser"] --> D["DNS web.example.com"]
+    D --> L["LB / ingress controller entrypoint"]
     L --> CTRL["Ingress dataplane: host/path/TLS"]
     CTRL --> S["Service web-api:80"]
-    S --> P["Pod backend Ready:8080"]
-    I["Ingress resource"] -.->|"Controller quan sát"| CTRL
-    IC["IngressClass"] -.->|"Chọn controller"| I
+    S --> P["Ready backend Pod:8080"]
+    I["Ingress resource"] -.->|"Controller watches"| CTRL
+    IC["IngressClass"] -.->|"Selects controller"| I
 ~~~
 
-**Vì sao một Service `LoadBalancer` vẫn xuất hiện trong kiến trúc Ingress?** Nó có thể là Service **phía trước chính Ingress controller**, để công bố một bộ listener chung. Các backend ứng dụng phía sau thường vẫn là ClusterIP Service.
+**Why does a `LoadBalancer` Service still appear in an Ingress architecture?** It may be the Service **in front of the Ingress controller itself**, exposing a shared set of listeners. Backend application Services behind it typically remain ClusterIP Services.
 
-### 5.1. Ingress resource khác Service của controller
+### 5.1. An Ingress resource is different from the controller's Service
 
-| Đối tượng | Ví dụ | Ý nghĩa |
+| Object | Example | Meaning |
 | --- | --- | --- |
-| Ingress của ứng dụng | `web-ingress` | Quy tắc host/path tới `web-api` |
-| IngressClass | `public-web` | Nhóm cấu hình/controller phải xử lý Ingress |
-| Service của controller | `ingress-controller` loại LB/NodePort | Điểm mạng để client vào data plane |
-| Service backend | `web-api` loại ClusterIP | Ổn định đường kết nối tới các Pod web |
+| Application Ingress | `web-ingress` | Host/path rules to `web-api` |
+| IngressClass | `public-web` | Configuration group/controller expected to handle the Ingress |
+| Controller Service | `ingress-controller` of type LB/NodePort | Network entry point for clients to reach the data plane |
+| Backend Service | `web-api` of type ClusterIP | Stabilizes connectivity to web Pods |
 
-**Đừng đổi Service backend `web-api` từ ClusterIP sang LoadBalancer chỉ để “kích hoạt” Ingress.** Nếu controller đã có entrypoint công khai, việc công bố thêm LB cho backend có thể tạo bề mặt tấn công ngoài ý muốn.
+**Do not change backend Service `web-api` from ClusterIP to LoadBalancer just to "activate" Ingress.** If the controller already has a public entry point, exposing an additional LB for the backend can create an unintended attack surface.
 
-### 5.2. Vì sao Ingress có thể có địa chỉ trống?
+### 5.2. Why can an Ingress have an empty address?
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get ingress TEN_INGRESS -o wide
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
+kubectl -n NAMESPACE get ingress INGRESS_NAME -o wide
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
 ~~~
 
-`ADDRESS` trống có thể do controller chưa cập nhật status, class không được xử lý, controller không chạy hoặc implementation chỉ có cách công bố khác. **Không suy rằng một trường status trống luôn chứng minh không có đường traffic**, nhưng cần kiểm tra controller và LB entrypoint thực tế.
+An empty `ADDRESS` may occur because the controller has not updated status yet, the class is not handled, the controller is not running, or the implementation exposes traffic differently. **Do not assume an empty status field always proves there is no traffic path**, but inspect the controller and actual LB entry point.
 
-Nếu Service hạ tầng LB hiển thị `EXTERNAL-IP: <pending>`, đây thường là vấn đề cấp phát/integration LB, **không nhất thiết là lỗi selector của backend Pod**.
+If the infrastructure LB Service shows `EXTERNAL-IP: <pending>`, this is usually an LB provisioning/integration issue, **not necessarily a backend Pod selector error**.
 
-## 6. Gateway API: tách hạ tầng tiếp nhận và khai báo route
+## 6. Gateway API: separating ingress infrastructure and route declarations
 
-Gateway API là họ tài nguyên được thiết kế theo vai trò. Trong ví dụ HTTP cơ bản:
+Gateway API is a role-oriented resource family. In a basic HTTP example:
 
-- `GatewayClass`: mô tả một **lớp Gateway** do controllerName nào quản lý; tài nguyên phạm vi cluster.
-- `Gateway`: khai báo **listener** như HTTP:80 hoặc HTTPS:443 và địa chỉ/hạ tầng cần thiết; tài nguyên namespaced.
-- `HTTPRoute`: khai báo hostname, path, filters và backend routing cho HTTP; tài nguyên namespaced.
-- `ReferenceGrant`: cấp phép một số **tham chiếu xuyên namespace** từ tài nguyên Gateway API tới đối tượng backend/target ở namespace khác, theo mô hình bảo vệ ReferenceGrant.
-- `Service`: vẫn thường là backend được HTTPRoute tham chiếu.
+- `GatewayClass`: describes a **Gateway class** managed by a `controllerName`; cluster-scoped resource.
+- `Gateway`: declares **listeners** such as HTTP:80 or HTTPS:443 and required address/infrastructure; namespaced resource.
+- `HTTPRoute`: declares hostname, path, filters, and backend routing for HTTP; namespaced resource.
+- `ReferenceGrant`: authorizes certain **cross-namespace references** from Gateway API resources to backend/target objects in another namespace, following the ReferenceGrant protection model.
+- `Service`: still typically the backend referenced by HTTPRoute.
 
-Các CRD Gateway API và một **Gateway controller thực tế** phải được cluster cài đặt/quản lý. Một cluster có Kubernetes API cơ bản **không nhất thiết đã cài CRD Gateway API**.
+Gateway API CRDs and an **actual Gateway controller** must be installed/managed on the cluster. A cluster with basic Kubernetes APIs **does not necessarily have Gateway API CRDs installed**.
 
 ~~~mermaid
 flowchart TB
     GC["GatewayClass<br/>controllerName: implementation"]
-    G["Gateway<br/>listeners HTTP/HTTPS"]
-    R1["HTTPRoute của nhóm shop"]
-    R2["HTTPRoute của nhóm billing"]
+    G["Gateway<br/>HTTP/HTTPS listeners"]
+    R1["Shop team's HTTPRoute"]
+    R2["Billing team's HTTPRoute"]
     S1["Service shop-web"]
     S2["Service billing-api"]
     CL["Client"] --> G
-    GC -->|"Chọn implementation"| G
+    GC -->|"Selects implementation"| G
     R1 -->|"parentRefs / attach"| G
     R2 -->|"parentRefs / attach"| G
     R1 -->|"backendRefs"| S1
     R2 -->|"backendRefs"| S2
 ~~~
 
-Sơ đồ dùng mũi tên route → Gateway để diễn đạt việc **route được gắn** với listener, chứ không có nghĩa request quay ngược từ ứng dụng tới Gateway. Trong data plane, client đi qua listener rồi được định tuyến theo HTTPRoute đã được chấp nhận tới backend.
+The diagram uses arrows from route → Gateway to depict **route attachment** to a listener, not that requests flow backwards from the application to the Gateway. In the data plane, the client enters through the listener and is routed according to accepted HTTPRoutes to the backend.
 
-### 6.1. GatewayClass không tự sinh Gateway
+### 6.1. GatewayClass does not spawn a Gateway on its own
 
-Một tài nguyên minh họa:
+An illustrative resource:
 
 ~~~yaml
-# Ví dụ hình dạng; controllerName là GIẢ, không apply
+# Shape example; controllerName is FAKE, do not apply
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:
@@ -385,20 +385,20 @@ spec:
   controllerName: example.net/gateway-controller
 ~~~
 
-Khai báo class **không cài controller**. Controller phù hợp phải theo dõi và reconcile GatewayClass/Gateway/Route. Quản trị viên chọn một class có sẵn trong cluster hoặc cài implementation theo quy trình hạ tầng, **không tạo GatewayClass giả trên cluster dùng chung để giải quyết lab**.
+Declaring a class **does not install a controller**. A compatible controller must watch and reconcile GatewayClass/Gateway/Route. Administrators pick an existing class in the cluster or install an implementation via infrastructure procedures—**do not create a fake GatewayClass on a shared cluster to complete a lab**.
 
-Kiểm tra:
+Verification:
 
 ~~~bash
 kubectl get gatewayclasses.gateway.networking.k8s.io
-kubectl get gatewayclass TEN_GATEWAY_CLASS -o yaml
+kubectl get gatewayclass GATEWAY_CLASS_NAME -o yaml
 ~~~
 
-Nếu API báo `the server doesn't have a resource type "gatewayclasses"` hoặc `no matches for kind`, CRDs có thể chưa được cài. Nếu báo `Forbidden`, có thể CRDs đã tồn tại nhưng bạn thiếu quyền; **không đánh đồng hai trạng thái**.
+If the API reports `the server doesn't have a resource type "gatewayclasses"` or `no matches for kind`, CRDs may not be installed. If it reports `Forbidden`, CRDs may exist but you lack permissions; **do not equate these two states**.
 
-### 6.2. Gateway khai báo listener và quyền route được attach
+### 6.2. Gateway declares listeners and route attachment permissions
 
-Ví dụ một Gateway HTTP, chỉ nhận HTTPRoute từ cùng namespace:
+Example of an HTTP Gateway accepting HTTPRoutes only from the same namespace:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -419,11 +419,11 @@ spec:
           - kind: HTTPRoute
 ~~~
 
-`gatewayClassName` cần khớp GatewayClass **được controller hỗ trợ**. `listeners[]` mô tả nơi nhận traffic; `hostname` giúp giới hạn các hostname tương ứng. `allowedRoutes` xác định những Route có thể gắn vào listener, trong ví dụ giới hạn **cùng namespace** và loại `HTTPRoute`.
+`gatewayClassName` must match a GatewayClass **supported by a controller**. `listeners[]` describes where traffic is received; `hostname` restricts matching hostnames. `allowedRoutes` specifies which Routes may attach to the listener—in this example restricted to the **same namespace** and kind `HTTPRoute`.
 
-**Một Gateway YAML chưa tự chứng minh có public IP/HTTP listener hoạt động.** Controller còn cần reconcile, tạo/configure data plane, địa chỉ hoặc LoadBalancer theo implementation, cập nhật status và bảo đảm network reachability.
+**A Gateway YAML alone does not prove a working public IP/HTTP listener exists.** The controller must also reconcile, create/configure the data plane, address or LoadBalancer per implementation, update status, and ensure network reachability.
 
-### 6.3. HTTPRoute khai báo host/path và backend
+### 6.3. HTTPRoute declares host/path and backend
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -446,42 +446,42 @@ spec:
           port: 80
 ~~~
 
-Ở đây:
+Here:
 
-- `parentRefs.name` là **Gateway** mà Route muốn gắn vào (mặc định cùng namespace nếu không ghi namespace).
-- `sectionName: http` chọn listener tên `http` trên Gateway.
-- `hostnames` yêu cầu hostname route có giao với hostname listener.
-- `matches.path` xác định cách match HTTP path.
-- `backendRefs.name: web-api` là Service backend trong cùng namespace với Route nếu không chỉ rõ namespace.
-- `backendRefs.port: 80` là **port của Service**, không phải port 8080 trên Pod.
+- `parentRefs.name` is the **Gateway** to which the Route wants to attach (defaults to the same namespace if namespace is omitted).
+- `sectionName: http` selects the listener named `http` on the Gateway.
+- `hostnames` requires an intersection between the route hostname and the listener hostname.
+- `matches.path` defines how HTTP paths are matched.
+- `backendRefs.name: web-api` is the backend Service in the same namespace as the Route unless a namespace is explicitly specified.
+- `backendRefs.port: 80` is the **Service port**, not port 8080 on the Pod.
 
-**Gateway và HTTPRoute tách biệt nhưng phải tương thích.** Chỉ tạo HTTPRoute không tạo Gateway; chỉ tạo Gateway không tạo HTTPRoute cho backend. Một Route có thể bị từ chối attach hoặc tham chiếu không hợp lệ dù manifest được API server nhận.
+**Gateway and HTTPRoute are separate yet must be compatible.** Creating only an HTTPRoute does not create a Gateway; creating only a Gateway does not create an HTTPRoute for a backend. A Route can be rejected from attaching or have invalid references even though the manifest was accepted by the API server.
 
-### 6.4. Ingress với HTTPRoute: khác nhau ở mô hình phân quyền
+### 6.4. Ingress vs. HTTPRoute: differences in authorization model
 
-Ingress thường gộp host/path và một số TLS config trong **một đối tượng**. Gateway API tách:
+Ingress usually bundles host/path and certain TLS configs into **a single object**. Gateway API separates them:
 
-| Nhóm chịu trách nhiệm | Tài nguyên Gateway API | Việc quản trị |
+| Responsible team | Gateway API resource | Governance scope |
 | --- | --- | --- |
-| Platform/network operator | `GatewayClass` | Chọn implementation, chính sách và khả năng controller |
-| Infrastructure/team quản trị ingress | `Gateway` | Listener, port, hostname, TLS certificate refs, route attachment |
-| Application owner | `HTTPRoute` | Host/path, backend, filter, trọng số và rule ứng dụng được phép |
-| Chủ sở hữu namespace đích | `ReferenceGrant` khi cần | Chấp thuận một số tham chiếu cross-namespace |
+| Platform/network operator | `GatewayClass` | Implementation selection, policy, and controller capabilities |
+| Infrastructure/ingress admin team | `Gateway` | Listeners, ports, hostnames, TLS certificate refs, route attachment |
+| Application owner | `HTTPRoute` | Host/path, backends, filters, weights, and permitted app rules |
+| Target namespace owner | `ReferenceGrant` when needed | Approving certain cross-namespace references |
 
-Đây là mô hình **phân chia trách nhiệm được API hỗ trợ**, không tự cấp đầy đủ bảo mật. RBAC, admission policy và khả năng thực thi của controller vẫn phải được cấu hình đúng.
+This is a **separation-of-concerns model supported by the API**, which does not automatically provide complete security. RBAC, admission policies, and controller enforcement must still be configured properly.
 
-## 7. allowedRoutes và ReferenceGrant: hai quyền khác nhau
+## 7. allowedRoutes and ReferenceGrant: two different permissions
 
-Đây là chi tiết dễ nhầm khi dùng Gateway API nhiều namespace.
+This detail is easy to confuse when using Gateway API across multiple namespaces.
 
-**`Gateway.spec.listeners[].allowedRoutes`** kiểm soát **Route nào được phép attach vào listener**. **`ReferenceGrant`** dùng để cấp phép **một số tham chiếu xuyên namespace** (ví dụ HTTPRoute ở namespace `web` tham chiếu Service trong namespace `backend`).
+**`Gateway.spec.listeners[].allowedRoutes`** controls **which Routes are allowed to attach to the listener**. **`ReferenceGrant`** is used to authorize **certain cross-namespace references** (for example, an HTTPRoute in namespace `web` referencing a Service in namespace `backend`).
 
-### 7.1. Route ở namespace khác gắn vào Gateway
+### 7.1. Route in another namespace attaching to a Gateway
 
-Ví dụ Gateway namespace `edge` nhận HTTPRoute từ namespace được chọn bằng nhãn:
+Example of a Gateway in namespace `edge` accepting HTTPRoutes from namespaces selected by label:
 
 ~~~yaml
-# Đoạn listener spec, không phải manifest Gateway hoàn chỉnh
+# Listener spec snippet, not a complete Gateway manifest
 listeners:
   - name: http
     protocol: HTTP
@@ -494,26 +494,26 @@ listeners:
             expose-through-gateway: "true"
 ~~~
 
-Các namespace đã được gắn nhãn phù hợp có thể gửi HTTPRoute tới Gateway, **nếu các điều kiện khác cũng đạt**. Việc cho phép attach **không tự cho route quyền tham chiếu Service ở một namespace thứ ba**.
+Namespaces bearing the matching label can attach HTTPRoutes to the Gateway, **provided other conditions are also met**. Allowing attachment **does not automatically grant the route permission to reference a Service in a third namespace**.
 
-Không nên đặt `allowedRoutes.namespaces.from: All` trên Gateway public chỉ để “dễ chạy” mà chưa có quy trình review route, hostname, chính sách bảo mật và RBAC. Quyền gắn route có thể ảnh hưởng bề mặt công bố và cạnh tranh hostname.
+Do not set `allowedRoutes.namespaces.from: All` on a public Gateway just to "make it work easily" without route review workflows, hostname governance, security policies, and RBAC. Route attachment permissions affect exposure surface and hostname contention.
 
-### 7.2. HTTPRoute tham chiếu Service cross-namespace
+### 7.2. HTTPRoute referencing a Service cross-namespace
 
-Giả sử HTTPRoute ở namespace `frontend` muốn gửi traffic tới Service `orders-api` ở namespace `backend`:
+Suppose an HTTPRoute in namespace `frontend` wants to send traffic to Service `orders-api` in namespace `backend`:
 
 ~~~yaml
-# Đoạn trong HTTPRoute.spec.rules[].backendRefs[]
+# Snippet in HTTPRoute.spec.rules[].backendRefs[]
 backendRefs:
   - name: orders-api
     namespace: backend
     port: 80
 ~~~
 
-Thông thường, **chủ sở hữu namespace backend** cần cấp `ReferenceGrant` phù hợp. Ví dụ cấu trúc:
+Typically, the **owner of the backend namespace** needs to grant a suitable `ReferenceGrant`. Structural example:
 
 ~~~yaml
-# Chỉ minh họa; API version ReferenceGrant cần kiểm tra CRD cluster
+# Illustrative only; check cluster CRD for ReferenceGrant API version
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata:
@@ -530,102 +530,102 @@ spec:
       name: orders-api
 ~~~
 
-**Đừng apply mẫu này nếu cluster chưa hỗ trợ `v1beta1`**; các served versions của Gateway API CRD có thể khác theo bản triển khai. Hãy kiểm tra resource/served versions và tài liệu controller trước. Bài lab chính **không cần cross-namespace ReferenceGrant**.
+**Do not apply this sample if the cluster does not support `v1beta1`**; served versions of Gateway API CRDs can vary by installation. Check available resources/served versions and controller documentation first. The main lab **does not require a cross-namespace ReferenceGrant**.
 
-Trong ví dụ, ReferenceGrant phải được tạo trong **namespace đích `backend`**. Nó cho phép HTTPRoute thuộc nhóm/namespace nguồn được chỉ định tham chiếu Service tương ứng; không phải một RoleBinding chung cho HTTP client và cũng **không thay thế `allowedRoutes`**.
+In the example, the ReferenceGrant must be created in the **target namespace `backend`**. It allows HTTPRoutes from the specified source group/namespace to reference the corresponding Service; it is not a general RoleBinding for HTTP clients and **does not replace `allowedRoutes`**.
 
-### 7.3. Hai chặng quyền độc lập
+### 7.3. Two independent authorization stages
 
 ~~~text
-HTTPRoute namespace frontend
+HTTPRoute in namespace frontend
         |
-        | parentRefs tới Gateway namespace edge
+        | parentRefs to Gateway in namespace edge
         v
-Gateway listener allowedRoutes có cho attach không?
+Does Gateway listener allowedRoutes allow attach?
         |
-        | Nếu được phép
+        | If allowed
         v
-HTTPRoute backendRefs tới Service namespace backend
+HTTPRoute backendRefs to Service in namespace backend
         |
-        | Chủ namespace backend có ReferenceGrant phù hợp không?
+        | Does backend namespace owner provide a matching ReferenceGrant?
         v
-Route references có thể được chấp nhận và lập trình
+Route references can be accepted and programmed
 ~~~
 
-Ngoài những quyền này, controller vẫn phải kiểm tra `kind`, port, hostname, chính sách, backend tồn tại và các ràng buộc thực thi; status conditions là nguồn quan sát quan trọng.
+Beyond these permissions, the controller must still check `kind`, port, hostname, policy, backend existence, and implementation constraints; status conditions are an essential observation source.
 
-## 8. Status và điều kiện: API được nhận không có nghĩa đã có route chạy
+## 8. Status and conditions: API acceptance does not mean a running route
 
-### 8.1. Với Ingress
+### 8.1. For Ingress
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get ingress
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
-kubectl -n TEN_NAMESPACE get ingress TEN_INGRESS -o yaml
+kubectl -n NAMESPACE get ingress
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
+kubectl -n NAMESPACE get ingress INGRESS_NAME -o yaml
 ~~~
 
-Đọc `spec.ingressClassName`, `rules`, `tls` và `status.loadBalancer.ingress` nếu controller cập nhật. Ingress API không có cùng mô hình điều kiện route/listener chuẩn hóa sâu như Gateway API; với nhiều controller, logs/events riêng của implementation là bằng chứng thiết yếu.
+Inspect `spec.ingressClassName`, `rules`, `tls`, and `status.loadBalancer.ingress` if updated by the controller. The Ingress API lacks the same deeply standardized route/listener condition model as Gateway API; for many controllers, implementation-specific logs/events are essential evidence.
 
-### 8.2. Với Gateway API
+### 8.2. For Gateway API
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get gateways.gateway.networking.k8s.io
-kubectl -n TEN_NAMESPACE describe gateway TEN_GATEWAY
-kubectl -n TEN_NAMESPACE get gateway TEN_GATEWAY -o yaml
-kubectl -n TEN_NAMESPACE get httproutes.gateway.networking.k8s.io
-kubectl -n TEN_NAMESPACE describe httproute TEN_ROUTE
-kubectl -n TEN_NAMESPACE get httproute TEN_ROUTE -o yaml
+kubectl -n NAMESPACE get gateways.gateway.networking.k8s.io
+kubectl -n NAMESPACE describe gateway GATEWAY_NAME
+kubectl -n NAMESPACE get gateway GATEWAY_NAME -o yaml
+kubectl -n NAMESPACE get httproutes.gateway.networking.k8s.io
+kubectl -n NAMESPACE describe httproute ROUTE_NAME
+kubectl -n NAMESPACE get httproute ROUTE_NAME -o yaml
 ~~~
 
-Các trạng thái có thể bao gồm:
+Possible statuses include:
 
-| Tài nguyên | Condition/field đáng chú ý | Cách diễn giải |
+| Resource | Notable condition/field | Interpretation |
 | --- | --- | --- |
-| GatewayClass | `Accepted` khi implementation báo | Class được controller tiếp nhận hay không |
-| Gateway | `Accepted`, `Programmed` | Gateway được chấp nhận và data plane đã được lập trình theo controller |
-| Gateway | `status.addresses`, `status.listeners` | Địa chỉ và tình trạng listener nếu implementation cung cấp |
-| HTTPRoute | `status.parents[].conditions`, `Accepted` | Route được chấp nhận gắn vào Gateway/listener tương ứng hay không |
-| HTTPRoute | `ResolvedRefs` | Các tham chiếu backend/filter/target có phân giải hợp lệ hay không |
+| GatewayClass | `Accepted` when reported by implementation | Whether the class is accepted by the controller |
+| Gateway | `Accepted`, `Programmed` | Whether the Gateway is accepted and the data plane has been programmed per controller |
+| Gateway | `status.addresses`, `status.listeners` | Addresses and listener status if provided by implementation |
+| HTTPRoute | `status.parents[].conditions`, `Accepted` | Whether the Route is accepted to attach to the corresponding Gateway/listener |
+| HTTPRoute | `ResolvedRefs` | Whether backend/filter/target references resolve validly |
 
-Một Route có thể được API server tạo thành công nhưng `Accepted=False` vì listener không cho attach, hoặc `ResolvedRefs=False` vì backend không tồn tại/không có ReferenceGrant. Một Gateway có thể `Accepted=True` mà `Programmed=False` do controller chưa thiết lập dataplane.
+A Route can be created successfully by the API server yet show `Accepted=False` because the listener disallows attach, or `ResolvedRefs=False` because the backend does not exist or lacks a ReferenceGrant. A Gateway can be `Accepted=True` while `Programmed=False` because the controller has not provisioned the dataplane yet.
 
-**Điều kiện chuẩn hóa cũng không thay thế kiểm tra dataplane thật:** DNS có thể chưa trỏ đúng, firewall chặn, LB chưa reachable hoặc backend ứng dụng không Ready.
+**Standardized conditions do not replace real dataplane verification:** DNS may not point correctly yet, a firewall may block traffic, the LB may be unreachable, or the backend application may not be Ready.
 
-### 8.3. Trạng thái không có sẵn hoặc trống
+### 8.3. Unavailable or empty status
 
-Một số status có thể xuất hiện muộn do reconciliation, hoặc có khác biệt theo version/controller/khả năng được hỗ trợ. Không nên cố định script production theo vị trí mảng `conditions[0]` hay chỉ nhìn cột `ADDRESS`. Hãy đọc điều kiện theo `type`, quan hệ `parentRef`/listener tương ứng và thời điểm cập nhật.
+Some statuses may appear late due to reconciliation, or vary by version/controller/supported capabilities. Do not hardcode production scripts to array index `conditions[0]` or look solely at the `ADDRESS` column. Read conditions by `type`, the corresponding `parentRef`/listener relationship, and update timing.
 
-## 9. TLS, DNS và địa chỉ công bố: ba công việc riêng
+## 9. TLS, DNS, and published addresses: three separate tasks
 
-Muốn người dùng truy cập `https://shop.example.com`, ít nhất cần phối hợp:
+To let users access `https://shop.example.com`, at minimum you must coordinate:
 
-1. **DNS:** `shop.example.com` phải phân giải tới IP/hostname entrypoint mà client có thể đến.
-2. **Networking:** listener 443, LB/route/firewall/security groups/NetworkPolicy phù hợp.
-3. **TLS:** certificate có SAN/hostname hợp lệ, private key được bảo vệ, chuỗi tin cậy và rotation.
-4. **Routing:** host/path map tới Service backend đúng.
-5. **Backend health:** Service có EndpointSlice/Pod Ready và ứng dụng thật sự trả lời.
+1. **DNS:** `shop.example.com` must resolve to an entry point IP/hostname reachable by clients.
+2. **Networking:** appropriate 443 listener, LB/routes/firewalls/security groups/NetworkPolicy.
+3. **TLS:** certificate with valid SAN/hostname, protected private key, trust chain, and rotation.
+4. **Routing:** host/path mapped to the right backend Service.
+5. **Backend health:** Service has Ready EndpointSlices/Pods and the application actually responds.
 
-### 9.1. DNS không được tạo bởi Ingress/Gateway theo mặc định
+### 9.1. DNS is not created by Ingress/Gateway by default
 
 ~~~text
-Ingress/Gateway khai báo host: shop.example.com
+Ingress/Gateway declares host: shop.example.com
                 |
                 v
-Controller cấu hình listener/route
+Controller configures listener/route
                 |
                 X
-       DNS công khai chưa chắc được tạo
+     Public DNS is not necessarily created
 ~~~
 
-Một số cluster dùng external-dns hoặc tích hợp cloud để tự quản lý DNS, nhưng đó là **thành phần bổ sung**, đòi quyền, cấu hình domain/zone và chính sách riêng. Đừng giả định việc apply Ingress/HTTPRoute đồng nghĩa DNS record đã sẵn sàng.
+Some clusters use external-dns or cloud integrations to manage DNS automatically, but that is an **additional component** requiring its own permissions, domain/zone configuration, and policies. Do not assume applying an Ingress/HTTPRoute means DNS records are ready.
 
-### 9.2. TLS ở Ingress và Gateway khác vị trí cấu hình
+### 9.2. TLS in Ingress and Gateway sits in different configuration places
 
-Ingress thường tham chiếu `spec.tls[].secretName`. Gateway API có thể đặt TLS termination ở **listener Gateway**:
+Ingress typically references `spec.tls[].secretName`. Gateway API can place TLS termination on the **Gateway listener**:
 
 ~~~yaml
-# Đoạn spec.listeners[] của Gateway; chỉ minh họa HTTPS,
-# cần Secret và Gateway controller phù hợp
+# Gateway spec.listeners[] snippet; HTTPS illustration only,
+# requires a suitable Secret and Gateway controller
 listeners:
   - name: https
     protocol: HTTPS
@@ -641,21 +641,21 @@ listeners:
         - kind: HTTPRoute
 ~~~
 
-Ở đây `shop-tls` là ví dụ tên Secret TLS cần được cung cấp theo quy tắc namespace/reference của Gateway API và controller. **Không tạo Secret TLS giả chứa private key thật trong repository**. Nếu certificateRef nằm ở namespace khác, các quy tắc tham chiếu cross-namespace và ReferenceGrant phù hợp cần được xem xét.
+Here `shop-tls` is an example TLS Secret name that must be provided according to Gateway API and controller namespace/reference rules. **Do not create a fake TLS Secret containing a real private key in a repository.** If `certificateRef` resides in another namespace, cross-namespace reference rules and appropriate ReferenceGrants must be reviewed.
 
-TLS termination ở listener cho phép controller đọc HTTP và áp HTTPRoute. Nếu ứng dụng yêu cầu TLS tiếp tới backend, phải thiết kế **backend TLS** và chứng chỉ/trust phù hợp theo khả năng version/implementation; TLS client → Gateway không tự đồng nghĩa TLS Gateway → Pod.
+TLS termination at the listener lets the controller read HTTP and apply HTTPRoutes. If the application requires TLS further to the backend, **backend TLS** and appropriate certificates/trust must be designed according to version/implementation capabilities; client → Gateway TLS does not automatically mean Gateway → Pod TLS.
 
-### 9.3. Port 80 redirect sang HTTPS có phải mặc định?
+### 9.3. Is port 80 redirect to HTTPS enabled by default?
 
-Không. Có thể cần route/filter/annotation hoặc cấu hình controller cho HTTP→HTTPS redirect, tùy Ingress/Gateway API và implementation. Không mặc định rằng chỉ thêm `tls` sẽ tự chuyển toàn bộ request HTTP sang HTTPS một cách nhất quán.
+No. A route/filter/annotation or controller configuration may be required for HTTP→HTTPS redirects, depending on Ingress/Gateway API and the implementation. Do not assume merely adding `tls` will consistently redirect all HTTP requests to HTTPS.
 
-Với Gateway API, redirect thường có thể được biểu diễn bằng filter HTTPRoute `RequestRedirect` khi controller hỗ trợ. Với Ingress, nhiều giải pháp dùng annotation/policy riêng; **không sao chép annotation của controller A sang controller B** mà không kiểm chứng.
+With Gateway API, redirects can often be expressed via the HTTPRoute `RequestRedirect` filter when supported by the controller. With Ingress, many solutions use controller-specific annotations/policies; **do not copy annotations from controller A to controller B** without verification.
 
-## 10. Các quyết định định tuyến nâng cao
+## 10. Advanced routing decisions
 
-### 10.1. Host và path
+### 10.1. Host and path
 
-Trong ứng dụng web, có thể muốn:
+In a web application, you might want:
 
 ~~~text
 shop.example.com/            → storefront Service
@@ -663,15 +663,15 @@ shop.example.com/api/        → orders-api Service
 docs.example.com/            → docs-web Service
 ~~~
 
-Ingress có `rules[].host` và `paths[]`. Gateway API `HTTPRoute` dùng `hostnames` và `matches`; nhiều route có thể attach chung một listener khi được cho phép. Cả hai cần Service backend có port/endpoints đúng và controller hỗ trợ route.
+Ingress has `rules[].host` and `paths[]`. Gateway API `HTTPRoute` uses `hostnames` and `matches`; multiple routes can attach to a shared listener when permitted. Both require backend Services with proper ports/endpoints and a controller supporting the route.
 
-### 10.2. Chia traffic theo trọng số
+### 10.2. Weighted traffic splitting
 
-Gateway API HTTPRoute có thể biểu diễn việc phân phối giữa hai backend:
+A Gateway API HTTPRoute can express distribution across two backends:
 
 ~~~yaml
-# Đoạn HTTPRoute.spec.rules[] minh họa;
-# cả hai Service phải tồn tại và route được chấp nhận
+# Illustrative HTTPRoute.spec.rules[] snippet;
+# both Services must exist and the route must be accepted
 rules:
   - matches:
       - path:
@@ -686,107 +686,107 @@ rules:
         weight: 10
 ~~~
 
-Weight biểu diễn **tỷ lệ tương đối** để controller phân phối theo semantics implementation. Nó **không bảo đảm đúng 90/10 request trong mọi cửa sổ thời gian**, đặc biệt với ít traffic, keep-alive, session affinity và khả năng retry. Các controller Ingress thường có cách cấu hình canary riêng, không có một annotation canary chung cho mọi Ingress.
+Weights express **relative proportions** for the controller to distribute according to implementation semantics. They **do not guarantee an exact 90/10 split of requests in every time window**, especially with low traffic, keep-alive, session affinity, and retry behavior. Ingress controllers typically have their own canary configuration mechanisms, with no single universal canary annotation across all Ingresses.
 
-### 10.3. Filters và policy
+### 10.3. Filters and policies
 
-HTTPRoute có thể hỗ trợ filters như redirect, rewrite hoặc thêm/xóa header theo tập tính năng Gateway API/controller. Ingress API có phạm vi routing cơ bản nhỏ hơn và thường dựa vào annotations/CRD của controller để cấu hình những tính năng này.
+HTTPRoute can support filters such as redirect, rewrite, or header addition/removal depending on the Gateway API/controller feature set. The Ingress API has a smaller core routing scope and typically relies on controller annotations/CRDs to configure these features.
 
-**Không gắn trực tiếp giả định mọi controller đều hỗ trợ mọi filter**. Kiểm tra conformance/capabilities, status conditions, version và tài liệu implementation. Đặc biệt, filter rewrite path nếu sai có thể làm backend nhận URL khác với logic ứng dụng và gây lỗi 404 khó điều tra.
+**Do not blindly assume every controller supports every filter.** Check conformance/capabilities, status conditions, versions, and implementation documentation. In particular, an incorrect path rewrite filter can cause the backend to receive a URL different from application logic, resulting in hard-to-trace 404 errors.
 
-### 10.4. Ai được giữ độc quyền hostname?
+### 10.4. Who holds exclusive rights to a hostname?
 
-Trong cluster đa nhóm, hai route cùng xin `shop.example.com` có thể cạnh tranh nếu cấu hình listener/namespace cho phép. Gateway API quy định những quy tắc precedence/attachment, nhưng triển khai thực tế còn phụ thuộc route kind, listener, hostname match, thời điểm tạo và status.
+In a multi-team cluster, two routes claiming `shop.example.com` may contend if listener/namespace configurations allow it. Gateway API specifies precedence/attachment rules, while actual behavior also depends on route kind, listener, hostname match, creation timing, and status.
 
-**Không dùng thứ tự apply manifest làm cơ chế sở hữu hostname.** Thiết lập quy trình cấp phát host/domain, namespace, RBAC, allowedRoutes và review các route đang attach. Đọc `status.parents`, `listeners` và controller events khi route không nhận traffic như dự tính.
+**Do not use manifest apply order as a hostname ownership mechanism.** Establish host/domain allocation workflows, namespaces, RBAC, allowedRoutes, and reviews of attached routes. Inspect `status.parents`, `listeners`, and controller events when a route does not receive expected traffic.
 
-## 11. Bảo mật công bố ứng dụng: route được tạo không đồng nghĩa được bảo vệ
+## 11. Application exposure security: a created route is not automatically protected
 
-Ingress/Gateway mở thêm một **bề mặt truy cập**. Tách các lớp bảo mật:
+Ingress/Gateway opens an additional **access surface**. Separate security layers:
 
-| Lớp | Công cụ/cơ chế | Điều cần bảo vệ |
+| Layer | Tool/mechanism | What needs protection |
 | --- | --- | --- |
-| API Kubernetes | RBAC, admission policies | Ai được tạo/sửa Ingress, Gateway, HTTPRoute, Secret |
-| Route attachment | IngressClass, Gateway allowedRoutes, ReferenceGrant | App team được gắn vào listener/backend nào |
-| Mạng | LB/firewall, security groups, NetworkPolicy | Nguồn client và Pod nào có thể gửi traffic |
-| TLS | Certificate manager, Secret/KMS, trust store | Confidentiality và danh tính endpoint |
-| HTTP application | Authentication, authorization, WAF/rate limiting nếu có | Người dùng nào được đọc/ghi dữ liệu |
-| Vận hành | Audit, access logs, metrics, incident response | Ai thay đổi route và phát hiện traffic bất thường |
+| Kubernetes API | RBAC, admission policies | Who can create/modify Ingress, Gateway, HTTPRoute, Secret |
+| Route attachment | IngressClass, Gateway allowedRoutes, ReferenceGrant | Which listener/backend an app team can attach to |
+| Network | LB/firewall, security groups, NetworkPolicy | Which client sources and Pods can send traffic |
+| TLS | Certificate manager, Secret/KMS, trust store | Confidentiality and endpoint identity |
+| HTTP application | Authentication, authorization, WAF/rate limiting if present | Which users can read/write data |
+| Operations | Audit, access logs, metrics, incident response | Who changed routes and detecting anomalous traffic |
 
-**RBAC `get services` không phải quyền gọi HTTP Service.** RBAC kiểm soát API server; truy cập mạng và quyền nghiệp vụ phải được thiết kế riêng. Một Service ClusterIP phía sau Ingress vẫn có thể bị các Pod nội bộ gọi trực tiếp nếu NetworkPolicy/application auth không hạn chế.
+**RBAC `get services` is not permission to call an HTTP Service.** RBAC controls the API server; network access and business authorization must be designed separately. A ClusterIP Service behind an Ingress can still be called directly by internal Pods if NetworkPolicy/application auth does not restrict it.
 
-### 11.1. Cẩn thận với Host/SNI và wildcard
+### 11.1. Be careful with Host/SNI and wildcards
 
-Một listener `hostname: "*.example.com"` có thể phục vụ phạm vi rộng hơn một hostname đơn. Không cho mọi namespace attach route tùy ý vào listener wildcard/public nếu không có phân quyền và chính sách sở hữu host.
+A listener `hostname: "*.example.com"` can cover a broader scope than a single hostname. Do not let arbitrary namespaces attach routes to a wildcard/public listener without proper authorization and host ownership policies.
 
-TLS certificate cho wildcard cũng không đồng nghĩa Route được phép sử dụng mọi subdomain. Cần tách **quyền dùng certificate**, **quyền khai báo hostname** và **quyền attach backend**.
+A wildcard TLS certificate also does not mean a Route is permitted to use every subdomain. Separate **permission to use a certificate**, **permission to declare a hostname**, and **permission to attach a backend**.
 
-### 11.2. Secret TLS cần được bảo vệ
+### 11.2. TLS Secrets must be protected
 
-Private key thường được cung cấp qua Kubernetes Secret hoặc secret manager tích hợp. Không xem dữ liệu Secret base64 là đã mã hóa bảo mật, và không in key vào logs/ticket. Chỉ cấp quyền đọc/ghi Secret cho controller và principal cần thiết, kiểm tra encryption at rest, rotation và backup theo chính sách.
+Private keys are typically provided via Kubernetes Secrets or an integrated secret manager. Do not treat Base64-encoded Secret data as secure encryption, and do not print keys into logs/tickets. Grant Secret read/write permissions only to the controller and necessary principals, and verify encryption at rest, rotation, and backups per policy.
 
-### 11.3. Reverse proxy headers cần được tin cậy có điều kiện
+### 11.3. Reverse proxy headers must be trusted conditionally
 
-Khi app nằm sau proxy, client IP/scheme có thể truyền bằng `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `Forwarded`. Nếu backend tin tưởng mọi header do client bên ngoài gửi, attacker có thể giả IP hoặc scheme.
+When an app sits behind a proxy, client IP/scheme may be passed via `X-Forwarded-For`, `X-Forwarded-Proto`, or `Forwarded`. If the backend blindly trusts every header sent by an external client, an attacker can spoof an IP or scheme.
 
-Phải cấu hình **trusted proxy chain**, chuẩn hóa/ghi đè headers tại điểm tin cậy, và kiểm tra điều kiện source IP thực tế. Chính sách `externalTrafficPolicy`, NAT và hạ tầng LB còn quyết định khả năng bảo toàn client IP ở transport layer.
+Configure a **trusted proxy chain**, normalize/overwrite headers at the trusted boundary, and verify actual source IP conditions. `externalTrafficPolicy`, NAT, and LB infrastructure also determine whether client IP preservation works at the transport layer.
 
-## 12. Rolling update, readiness và graceful shutdown vẫn quyết định tính sẵn sàng
+## 12. Rolling updates, readiness, and graceful shutdown still determine availability
 
-Từ phía ngoài, người dùng có thể gọi một hostname ổn định qua Ingress/Gateway. Tuy nhiên phía sau:
+Externally, users may call a stable hostname through Ingress/Gateway. Behind the scenes, however:
 
-1. Deployment tạo Pod mới và chờ readiness.
-2. EndpointSlice công bố backend Ready hiện hành.
-3. Ingress/Gateway dataplane cập nhật cấu hình backend theo controller.
-4. Pod cũ được đưa vào quá trình terminating và ngừng nhận traffic mới theo chính sách.
-5. Client phải xử lý kết nối bị ngắt/timeout và retry phù hợp.
+1. Deployment creates a new Pod and waits for readiness.
+2. EndpointSlice publishes currently Ready backends.
+3. Ingress/Gateway dataplane updates backend configuration per controller.
+4. Old Pods enter termination and stop receiving new traffic per policy.
+5. Clients must handle closed/timed-out connections and retry appropriately.
 
 ~~~mermaid
 flowchart LR
     C["Client https://shop.example.com"] --> EDGE["Ingress/Gateway listener"]
     EDGE --> S["Service shop-web"]
-    S --> OLD["Pod v1 còn Ready"]
-    S --> NEW["Pod v2 đã Ready"]
+    S --> OLD["v1 Pod still Ready"]
+    S --> NEW["v2 Pod now Ready"]
     D["Deployment rollout"] -.-> OLD
     D -.-> NEW
 ~~~
 
-Service/Ingress/Gateway không tự:
+Service/Ingress/Gateway does not automatically:
 
-- Chuyển trạng thái một TCP connection cũ từ Pod chết sang Pod mới không mất dữ liệu.
-- Làm readiness probe chính xác nếu ứng dụng khai báo sai.
-- Giữ session đăng nhập chỉ trong RAM Pod khi Pod bị thay thế.
-- Đảm bảo idempotency cho POST thanh toán bị retry.
-- Bảo đảm database đã replication hoặc leader election đúng.
+- Transfer an existing TCP connection from a dying Pod to a new Pod without data loss.
+- Make a readiness probe accurate if the application misdeclares it.
+- Preserve login sessions stored only in Pod RAM when a Pod is replaced.
+- Guarantee idempotency for a retried payment POST.
+- Guarantee that a database has proper replication or leader election.
 
-### 12.1. Vì sao có thể xuất hiện 502, 503 hoặc 504?
+### 12.1. Why can 502, 503, or 504 appear?
 
-Ý nghĩa cụ thể phụ thuộc proxy/controller, nhưng thường:
+Exact meanings depend on the proxy/controller, but commonly:
 
-| Mã hoặc biểu hiện | Hướng khoanh vùng |
+| Code or symptom | Isolation direction |
 | --- | --- |
-| **404** | Host/path không khớp route hoặc backend thực sự trả 404 |
-| **502** | Proxy không thể nhận phản hồi hợp lệ từ upstream, kết nối bị reset, sai protocol/TLS |
-| **503** | Không có backend khả dụng, upstream không sẵn sàng hoặc bị từ chối theo controller |
-| **504** | Gateway/upstream timeout theo chính sách proxy |
-| **TLS certificate mismatch** | DNS/SNI/hostname/certificate SAN hoặc listener TLS sai |
-| **Connection refused/timeout** | LB/listener/firewall/NetworkPolicy/dataplane hoặc app listener |
+| **404** | Host/path did not match any route, or the backend actually returned 404 |
+| **502** | Proxy could not get a valid response from upstream; connection reset, protocol/TLS mismatch |
+| **503** | No available backend, upstream unready, or rejected by controller |
+| **504** | Gateway/upstream timeout per proxy policy |
+| **TLS certificate mismatch** | DNS/SNI/hostname/certificate SAN or TLS listener misconfigured |
+| **Connection refused/timeout** | LB/listener/firewall/NetworkPolicy/dataplane or app listener |
 
-**Không dùng mỗi status code để quy kết lỗi một thành phần.** Xác định response được tạo bởi proxy hay backend, đối chiếu request ID, access logs và backend logs để tìm lớp gây lỗi.
+**Do not attribute a failure to a single component using only a status code.** Determine whether the response was generated by the proxy or the backend, and correlate request IDs, access logs, and backend logs to locate the failing layer.
 
-### 12.2. Timeout và retry theo ngữ nghĩa nghiệp vụ
+### 12.2. Timeouts and retries per business semantics
 
-Ingress/Gateway có thể có timeout/retry policies, nhưng **mặc định và khả năng cấu hình khác nhau**. Retry HTTP GET thường dễ an toàn hơn retry thao tác có side effects; với thanh toán hoặc ghi dữ liệu, client/proxy cần idempotency key và semantics phù hợp.
+Ingress/Gateway may offer timeout/retry policies, but **defaults and configuration capabilities vary**. Retrying HTTP GET is usually much safer than retrying operations with side effects; for payments or writes, clients/proxies need idempotency keys and proper semantics.
 
-Không đặt timeout lớn chỉ để “chữa” một ứng dụng treo. Cần so thời gian ở client, LB, Gateway/Ingress, Service backend và dependency, đồng thời đo latency thực tế.
+Do not set large timeouts just to "fix" a hanging application. Compare timeouts across client, LB, Gateway/Ingress, backend Service, and dependencies, while measuring actual latency.
 
-## 13. Bài lab cơ sở: xây backend Deployment + Service trước khi công bố ra ngoài
+## 13. Foundational lab: build a backend Deployment + Service before exposing externally
 
-Mọi lựa chọn Ingress/Gateway đều phụ thuộc backend đúng. Vì thế bài lab bắt đầu bằng **hai Pod HTTP đơn giản và một ClusterIP Service**, sau đó tạo Pod client để kiểm tra DNS nội bộ, Service và EndpointSlice. Phần Ingress và Gateway là **hai nhánh tùy chọn** dựa trên controller/CRD đã có.
+Every Ingress/Gateway option depends on a working backend. Thus, the lab begins with **two simple HTTP Pods and one ClusterIP Service**, then creates a client Pod to verify internal DNS, Service, and EndpointSlice. The Ingress and Gateway parts are **two optional branches** based on available controllers/CRDs.
 
-**Phạm vi an toàn:** cluster thử nghiệm, namespace riêng `edge-lab`, không thay đổi Node labels/taints, firewall, hệ thống DNS thật, ConfigMap/Secret hệ thống hoặc controller toàn cluster. Không tạo chứng chỉ thật hoặc dùng dữ liệu nhạy cảm. Nếu thiếu hạ tầng Ingress/Gateway, ghi **BLOCKED cho nhánh đó** thay vì tự cài controller trái quy trình.
+**Safety scope:** lab cluster, dedicated namespace `edge-lab`, no changes to Node labels/taints, firewalls, real DNS systems, system ConfigMaps/Secrets, or cluster-wide controllers. Do not create real certificates or use sensitive data. If Ingress/Gateway infrastructure is missing, record **BLOCKED for that branch** instead of installing controllers outside established procedures.
 
-### 13.1. Kiểm tra context và khả năng thực hiện
+### 13.1. Check context and permissions
 
 ~~~bash
 kubectl config current-context
@@ -794,7 +794,7 @@ kubectl get nodes -o wide
 kubectl get namespace edge-lab
 ~~~
 
-Nếu namespace chưa có, lệnh cuối có thể trả `NotFound`. Nếu namespace đã tồn tại nhưng không thuộc quyền sử dụng của bạn, **không xóa hoặc tái sử dụng**. Chỉ tạo namespace khi đã xác nhận cluster thử nghiệm và phạm vi được phép:
+If the namespace does not exist yet, the last command may return `NotFound`. If the namespace already exists and does not belong to you, **do not delete or reuse it**. Create the namespace only after confirming the lab cluster and permitted scope:
 
 ~~~bash
 kubectl create namespace edge-lab
@@ -806,11 +806,11 @@ kubectl auth can-i get endpointslices.discovery.k8s.io -n edge-lab
 kubectl auth can-i create ingresses.networking.k8s.io -n edge-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace thử nghiệm do quản trị viên cấp và **thay tên namespace trong tất cả lệnh/manifest phù hợp**. Đừng tự tăng RBAC để qua kiểm tra.
+If you lack permission to create a namespace, use a lab namespace assigned by your administrator and **update the namespace name consistently across all commands/manifests**. Do not escalate RBAC to bypass checks.
 
-### 13.2. Manifest backend HTTP có hai replica
+### 13.2. Two-replica HTTP backend manifest
 
-Lưu tệp `demo-web.yaml`:
+Save file `demo-web.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -894,7 +894,7 @@ spec:
       targetPort: http
 ~~~
 
-Lệnh triển khai:
+Deployment commands:
 
 ~~~bash
 kubectl -n edge-lab apply -f demo-web.yaml
@@ -902,18 +902,18 @@ kubectl -n edge-lab rollout status deployment/demo-web --timeout=180s
 kubectl -n edge-lab get deployment,pods,services -o wide
 ~~~
 
-**Mục đích cấu hình:**
+**Configuration purpose:**
 
-- Hai Pod chạy BusyBox `httpd` trên **8080**, trả HTML đơn giản chứa hostname Pod.
-- Service `demo-web` chọn nhãn `app=demo-web`, mở **port 80**, chuyển tới named targetPort `http`.
-- `readinessProbe` gọi HTTP trên cổng ứng dụng; backend chưa sẵn sàng không được coi là endpoint thông thường.
-- `emptyDir` chứa nội dung thử nghiệm và `fsGroup: 10001` hỗ trợ quyền ghi cho UID non-root theo cơ chế volume ownership của kubelet.
-- Container không cần Kubernetes API token; không chạy root, không thêm Linux capabilities không cần thiết.
-- Trong rollout, `maxSurge: 1` có thể đòi chỗ cho Pod thứ ba; cluster phải có đủ tài nguyên.
+- Two Pods run BusyBox `httpd` on **8080**, serving simple HTML containing the Pod hostname.
+- Service `demo-web` selects label `app=demo-web`, opens **port 80**, and forwards to named targetPort `http`.
+- `readinessProbe` polls HTTP on the application port; unready backends are normally excluded as endpoints.
+- `emptyDir` holds test content and `fsGroup: 10001` supports write permissions for the non-root UID via kubelet volume ownership.
+- The container does not need a Kubernetes API token; it does not run as root and adds no unnecessary Linux capabilities.
+- During rollout, `maxSurge: 1` may require capacity for a third Pod; the cluster must have sufficient resources.
 
-Nếu cluster có Pod Security Admission, registry policy hoặc yêu cầu image mirror khác, manifest có thể bị chặn. Hãy ghi rõ nguyên nhân; không bypass chính sách production chỉ để lab đạt trạng thái Ready.
+If the cluster enforces Pod Security Admission, registry policies, or different image mirror requirements, the manifest may be blocked. Document the reason clearly; do not bypass production policies just to make the lab Ready.
 
-### 13.3. Đọc Service, Pod và EndpointSlice
+### 13.3. Inspect Service, Pods, and EndpointSlice
 
 ~~~bash
 kubectl -n edge-lab get service demo-web -o wide
@@ -926,13 +926,13 @@ kubectl -n edge-lab get endpointslices \
   -l kubernetes.io/service-name=demo-web -o yaml
 ~~~
 
-Lệnh `get endpointslices` cần RBAC đọc `endpointslices.discovery.k8s.io`. Nếu thiếu quyền, không coi đó là lỗi Service; xem `kubectl -n edge-lab describe service demo-web` hoặc nhờ đội nền tảng cung cấp thông tin cần thiết.
+`get endpointslices` requires RBAC permission to read `endpointslices.discovery.k8s.io`. If permission is missing, do not treat that as a Service error; check `kubectl -n edge-lab describe service demo-web` or ask the platform team for the necessary details.
 
-Ghi lại `spec.clusterIP`, danh sách Pod UID/IP và endpoint addresses. Pod IP/UID có thể đổi khi rolling update, nhưng Service name/ClusterIP thường không đổi nếu không xóa/tái tạo Service.
+Record `spec.clusterIP`, Pod UID/IP list, and endpoint addresses. Pod IPs/UIDs may change during a rolling update, whereas the Service name/ClusterIP normally stays unchanged unless the Service is deleted/recreated.
 
-### 13.4. Tạo Pod client và thử ClusterIP qua mạng cluster
+### 13.4. Create a client Pod and test ClusterIP over the cluster network
 
-Lưu `demo-client.yaml`:
+Save `demo-client.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -972,24 +972,24 @@ kubectl -n edge-lab exec demo-client -- nslookup demo-web
 kubectl -n edge-lab exec demo-client -- wget -qO- http://demo-web/
 ~~~
 
-Kỳ vọng `nslookup` phân giải tên Service và `wget` nhận nội dung tương tự:
+Expect `nslookup` to resolve the Service name and `wget` to receive output similar to:
 
 ~~~text
 hello-from=demo-web-<pod-suffix>
 ~~~
 
-Đây chỉ là **placeholder**; chuỗi hostname thực tế tùy Pod. Kiểm tra một vài lần bằng **nhiều kết nối**:
+This is only a **placeholder**; the actual hostname string depends on the Pod. Test a few times using **multiple connections**:
 
 ~~~bash
 kubectl -n edge-lab exec demo-client -- sh -c \
   'for n in 1 2 3 4 5; do wget -qO- http://demo-web/; done'
 ~~~
 
-Không kỳ vọng mỗi lần trả một Pod khác hoặc tỷ lệ đều 50/50. Service thường chuyển traffic theo flow/kết nối, phụ thuộc dataplane và connection handling.
+Do not expect every call to hit a different Pod or an exact 50/50 split. Services typically balance traffic per flow/connection depending on the dataplane and connection handling.
 
-**PASS phần cơ sở:** Pod backend Ready, Service có ClusterIP, EndpointSlice phù hợp nếu có quyền xem, client trong cluster phân giải và nhận HTTP response. Nếu bước này thất bại, **không triển khai Ingress/Gateway để che lỗi backend**; sửa phần nền tảng trước.
+**Foundational PASS:** backend Pods are Ready, Service has a ClusterIP, EndpointSlice matches if viewable, and the in-cluster client resolves and receives an HTTP response. If this step fails, **do not deploy Ingress/Gateway to mask a backend error**; fix the underlying layer first.
 
-### 13.5. Service vẫn ổn định khi Pod thay đổi
+### 13.5. Service remains stable while Pods change
 
 ~~~bash
 kubectl -n edge-lab get pods -l app=demo-web \
@@ -1003,26 +1003,26 @@ kubectl -n edge-lab get service demo-web \
 kubectl -n edge-lab exec demo-client -- wget -qO- http://demo-web/
 ~~~
 
-**Kỳ vọng:** Pod UID mới xuất hiện sau restart; IP có thể đổi hoặc tình cờ được tái sử dụng; Service ClusterIP **không đổi**. Client tiếp tục gọi `http://demo-web/` mà không phải cập nhật Pod addresses. Đây là điều kiện nền tảng để Ingress/HTTPRoute có thể trỏ tới một Service ổn định.
+**Expected:** New Pod UIDs appear after restart; IPs may change or happen to be reused; Service ClusterIP **does not change**. Clients continue calling `http://demo-web/` without updating Pod addresses. This is the prerequisite allowing Ingress/HTTPRoute to point to a stable Service.
 
-## 14. Bài lab Ingress: chỉ chạy khi có Ingress controller
+## 14. Ingress lab: run only when an Ingress controller exists
 
-Phần này **không cài Ingress controller**. Nếu cluster không hỗ trợ một IngressClass được quản trị, ghi `BLOCKED: no supported Ingress controller` và bỏ qua, chuyển sang phần Gateway nếu có.
+This section **does not install an Ingress controller**. If the cluster does not support a managed IngressClass, record `BLOCKED: no supported Ingress controller` and skip to the Gateway section if available.
 
-### 14.1. Kiểm tra IngressClass/điểm vào hiện có
+### 14.1. Check available IngressClass/entry point
 
 ~~~bash
 kubectl get ingressclasses
 kubectl auth can-i create ingresses.networking.k8s.io -n edge-lab
 ~~~
 
-Chỉ chọn một class được đội nền tảng công bố cho **workload thử nghiệm**; ghi lại tên class và cách tiếp cận entrypoint của controller. Một class tồn tại **không phải bằng chứng tuyệt đối controller còn hoạt động**.
+Select only a class designated by the platform team for **lab workloads**; record the class name and how to reach the controller entry point. An existing class **is not absolute proof that a controller is still running**.
 
-Nếu cluster có nhiều class, không thử từng class ngẫu nhiên để giành public hostname. Nếu không đủ quyền xem class, nhờ người quản trị xác nhận class và phạm vi được phép.
+If the cluster has multiple classes, do not test classes randomly to claim a public hostname. If you lack permission to list classes, ask an administrator to confirm the permitted class and scope.
 
-### 14.2. Manifest Ingress route tới Service lab
+### 14.2. Ingress manifest routing to the lab Service
 
-Lưu `demo-ingress.yaml`:
+Save `demo-ingress.yaml`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1044,7 +1044,7 @@ spec:
                   number: 80
 ~~~
 
-Thay `REPLACE_WITH_INGRESS_CLASS` bằng tên IngressClass đã được cho phép. `ingress.demo.test` là hostname **lab** dưới domain `.test` dự trữ; không tự có DNS công khai. Bài này chỉ thử HTTP trên môi trường lab; HTTPS cần Secret/chứng chỉ và listener riêng do hạ tầng phê duyệt.
+Replace `REPLACE_WITH_INGRESS_CLASS` with a permitted IngressClass name. `ingress.demo.test` is a **lab** hostname under the reserved `.test` domain; it has no public DNS. This section tests HTTP only in a lab environment; HTTPS requires a Secret/certificate and dedicated listener approved by infrastructure.
 
 ~~~bash
 kubectl -n edge-lab apply -f demo-ingress.yaml
@@ -1053,59 +1053,59 @@ kubectl -n edge-lab describe ingress demo-ingress
 kubectl -n edge-lab get ingress demo-ingress -o yaml
 ~~~
 
-**Kỳ vọng theo điều kiện:** controller quan sát Ingress có class đúng, lập trình route host/path tới Service `demo-web:80` và cung cấp entrypoint theo mô hình của cluster.
+**Conditional expectation:** the controller watches the Ingress with the right class, programs the host/path route to Service `demo-web:80`, and provides an entry point per the cluster's model.
 
-Nếu Ingress status `ADDRESS` trống, kiểm tra controller/class, LB/Service entrypoint và Events. Đừng tự thêm NodePort hoặc sửa public DNS để ép ra một địa chỉ.
+If Ingress status `ADDRESS` is empty, inspect controller/class, LB/Service entry point, and Events. Do not add a NodePort or modify public DNS to force an address.
 
-### 14.3. Kiểm tra HTTP Host mà không cần tạo DNS thật
+### 14.3. Test HTTP Host without creating real DNS
 
-**Lựa chọn A — từ client có thể tới entrypoint của controller.** Khi đội hạ tầng đã cung cấp một địa chỉ IP hoặc hostname thực sự reachable ở mạng thử nghiệm:
+**Option A — from a client able to reach the controller entry point.** When infrastructure provides an IP or hostname actually reachable from the test network:
 
 ~~~bash
-# Chạy trên máy có curl; thay REACHABLE_INGRESS_ADDRESS bằng địa chỉ được cấp
+# Run on a machine with curl; replace REACHABLE_INGRESS_ADDRESS with the provided address
 curl -H 'Host: ingress.demo.test' http://REACHABLE_INGRESS_ADDRESS/
 ~~~
 
-Kỳ vọng response `hello-from=...`. Nếu entrypoint là HTTPS-only hoặc controller có redirect policy, hãy dùng cách test HTTPS phù hợp và **chứng chỉ được tin cậy**, không kết luận thất bại chỉ vì HTTP:80 bị cấm.
+Expect response `hello-from=...`. If the entry point is HTTPS-only or the controller enforces a redirect policy, use an appropriate HTTPS test method with a **trusted certificate**—do not declare failure just because HTTP:80 is disallowed.
 
-**Lựa chọn B — port-forward tới Service thực của Ingress controller.** Chỉ dùng khi đội nền tảng cho biết đúng namespace/tên Service và bạn có quyền:
+**Option B — port-forward to the actual Ingress controller Service.** Use only when the platform team specifies the exact namespace/Service name and you have permission:
 
 ~~~bash
-# Terminal 1: tên Controller Service là placeholder, KHÔNG phải backend demo-web
-kubectl -n TEN_CONTROLLER_NS port-forward svc/TEN_CONTROLLER_SERVICE 18080:80
+# Terminal 1: Controller Service name is a placeholder, NOT the demo-web backend
+kubectl -n CONTROLLER_NS port-forward svc/CONTROLLER_SERVICE 18080:80
 ~~~
 
-Trong terminal thứ hai:
+In a second terminal:
 
 ~~~bash
 curl -H 'Host: ingress.demo.test' http://127.0.0.1:18080/
 ~~~
 
-Lưu ý:
+Notes:
 
-- Port-forward vào **Service controller** cho phép kiểm tra một phần đường routing qua **controller dataplane**.
-- Nó **không kiểm tra public DNS, firewall hay external load balancer**, vì traffic đang đi qua Kubernetes API port-forward.
-- Controller Service có thể không có port 80; phải kiểm tra port thật trước, không copy lệnh mù quáng.
-- `kubectl port-forward svc/demo-web` chỉ thử backend Service/Pod qua tunnel, **không chứng minh Ingress route hoạt động**.
+- Port-forwarding to the **controller Service** lets you test part of the routing path through the **controller dataplane**.
+- It **does not test public DNS, firewalls, or external load balancers**, since traffic travels over a Kubernetes API port-forward tunnel.
+- The controller Service may not use port 80; check the actual port first rather than copying commands blindly.
+- `kubectl port-forward svc/demo-web` only tests the backend Service/Pods over a tunnel, **not that the Ingress route works**.
 
-### 14.4. Kết quả cần ghi
+### 14.4. Results to record
 
-| Quan sát | Ý nghĩa |
+| Observation | Meaning |
 | --- | --- |
-| Ingress object được tạo | API chấp nhận YAML |
-| IngressClass đúng và controller xử lý | Hệ thống có khả năng cấu hình routing |
-| Request Host đúng tới entrypoint trả `hello-from` | Lưu lượng đi qua Ingress tới backend |
-| Host/path không khớp trả fallback/404 tùy controller | Controller xử lý rule; mã phản hồi cụ thể tùy implementation |
-| Service `demo-web` vẫn là ClusterIP | Ingress không yêu cầu backend thành LoadBalancer |
-| Gateway API chưa được dùng ở nhánh này | Không cần tạo GatewayClass/Gateway/HTTPRoute để Ingress hoạt động |
+| Ingress object created | API accepted the YAML |
+| Correct IngressClass and controller processed it | System is capable of configuring routing |
+| Request with right Host to entry point returns `hello-from` | Traffic flows through Ingress to backend |
+| Non-matching host/path returns fallback/404 per controller | Controller enforces rules; exact status code depends on implementation |
+| Service `demo-web` remains ClusterIP | Ingress does not require backends to become LoadBalancer |
+| Gateway API was not used in this branch | No need to create GatewayClass/Gateway/HTTPRoute for Ingress to work |
 
-**Không tuyên bố PASS external exposure** nếu bạn chỉ thử bằng port-forward. Hãy ghi **PASS controller routing, EXTERNAL PATH NOT TESTED** nếu chưa đi qua LB/DNS thật.
+**Do not claim PASS external exposure** if you only tested via port-forward. Record **PASS controller routing, EXTERNAL PATH NOT TESTED** if real LB/DNS was not traversed.
 
-## 15. Bài lab Gateway API: chỉ chạy khi CRDs và controller phù hợp đã có
+## 15. Gateway API lab: run only when CRDs and a compatible controller exist
 
-Nhánh này **độc lập với Ingress** và dùng hostname khác là `gateway.demo.test` để tránh xung đột route. Không cần xóa Ingress trước nếu cả hai đều được đội hạ tầng cho phép và có entrypoint riêng.
+This branch is **independent of Ingress** and uses a different hostname `gateway.demo.test` to avoid route conflicts. You do not need to delete the Ingress first if infrastructure permits both and they have separate entry points.
 
-### 15.1. Kiểm tra Gateway API đã được cài chưa
+### 15.1. Check whether Gateway API is installed
 
 ~~~bash
 kubectl get gatewayclasses.gateway.networking.k8s.io
@@ -1113,18 +1113,18 @@ kubectl auth can-i create gateways.gateway.networking.k8s.io -n edge-lab
 kubectl auth can-i create httproutes.gateway.networking.k8s.io -n edge-lab
 ~~~
 
-Các khả năng:
+Possibilities:
 
-- API báo **không có resource type**: Gateway API CRDs có thể chưa cài; dừng nhánh này.
-- API báo **Forbidden**: thiếu RBAC; không có căn cứ nói CRDs thiếu.
-- Có GatewayClass nhưng không `Accepted` hoặc không có controller/entrypoint: cần đội hạ tầng xử lý.
-- Có GatewayClass được phê duyệt cho namespace lab: có thể tiếp tục.
+- API reports **no resource type**: Gateway API CRDs may not be installed; stop this branch.
+- API reports **Forbidden**: missing RBAC; no basis to conclude CRDs are missing.
+- GatewayClass exists but is not `Accepted`, or has no controller/entry point: requires infrastructure team action.
+- Approved GatewayClass exists for the lab namespace: you can proceed.
 
-**Không cài CRDs, Gateway controller, mở LB public hoặc sửa GatewayClass toàn cluster** chỉ để bài lab hoàn thành.
+**Do not install CRDs, a Gateway controller, open a public LB, or modify cluster-wide GatewayClasses** just to finish the lab.
 
-### 15.2. Manifest Gateway + HTTPRoute cùng namespace
+### 15.2. Gateway + HTTPRoute manifest in the same namespace
 
-Lưu `demo-gateway.yaml`:
+Save `demo-gateway.yaml`:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -1164,7 +1164,7 @@ spec:
           port: 80
 ~~~
 
-Thay `REPLACE_WITH_GATEWAY_CLASS` bằng class **đúng và được cấp quyền**. Hai object thuộc `edge-lab` khi dùng `kubectl -n edge-lab apply`, trỏ tới Service `demo-web` cũng ở `edge-lab`, vì thế **không cần ReferenceGrant** cho ví dụ này.
+Replace `REPLACE_WITH_GATEWAY_CLASS` with a **valid, authorized** class name. Both objects belong to `edge-lab` when applied with `kubectl -n edge-lab apply`, pointing to Service `demo-web` also in `edge-lab`, so **no ReferenceGrant is needed** for this example.
 
 ~~~bash
 kubectl -n edge-lab apply -f demo-gateway.yaml
@@ -1174,143 +1174,143 @@ kubectl -n edge-lab describe gateway demo-gateway
 kubectl -n edge-lab describe httproute demo-web-route
 ~~~
 
-Nếu `apiVersion: gateway.networking.k8s.io/v1` không được serve cho Gateway/HTTPRoute trong cluster, cần đối chiếu served versions và phiên bản controller được hỗ trợ. Đừng tự đổi API version theo cảm tính trên cluster dùng chung.
+If `apiVersion: gateway.networking.k8s.io/v1` is not served for Gateway/HTTPRoute in the cluster, check served versions and supported controller versions. Do not guess an API version on a shared cluster.
 
-### 15.3. Đọc status đúng theo hai object khác nhau
+### 15.3. Inspect status accurately across two distinct objects
 
-Tìm trong Gateway:
+Look inside Gateway for:
 
-- `status.conditions`, đặc biệt `Accepted` và `Programmed` khi controller báo.
-- `status.listeners[]`, listener `http` và điều kiện tương ứng.
-- `status.addresses[]`, nếu implementation công bố địa chỉ tại đó.
+- `status.conditions`, especially `Accepted` and `Programmed` when reported by the controller.
+- `status.listeners[]`, the `http` listener and its conditions.
+- `status.addresses[]`, if the implementation publishes addresses there.
 
-Tìm trong HTTPRoute:
+Look inside HTTPRoute for:
 
-- `status.parents[]` trỏ đúng `demo-gateway` và listener.
-- Condition `Accepted` cho biết Route có được attach không.
-- Condition `ResolvedRefs` cho biết backend Service/port và các references có hợp lệ không.
+- `status.parents[]` pointing to the right `demo-gateway` and listener.
+- Condition `Accepted` indicating whether the Route is attached.
+- Condition `ResolvedRefs` indicating whether the backend Service/port and references are valid.
 
-**Nếu Route `Accepted=False`**, đừng thử DNS như thể route đã hoạt động; kiểm tra `parentRefs`, namespace, listener hostname, `allowedRoutes` và loại route. **Nếu `ResolvedRefs=False`**, kiểm tra backend `demo-web`, Service port 80 hoặc ReferenceGrant khi cross-namespace.
+**If Route is `Accepted=False`**, do not test DNS as if the route were active; check `parentRefs`, namespace, listener hostname, `allowedRoutes`, and route kind. **If `ResolvedRefs=False`**, check backend `demo-web`, Service port 80, or ReferenceGrant if cross-namespace.
 
-Nếu Gateway `Programmed=False`, đây có thể là lỗi controller/dataplane/LB, dù HTTPRoute YAML đúng.
+If Gateway `Programmed=False`, this may be a controller/dataplane/LB issue even when the HTTPRoute YAML is valid.
 
-### 15.4. Kiểm thử qua Gateway entrypoint đã được cấp
+### 15.4. Test via the provisioned Gateway entry point
 
-Khi Gateway implementation đã báo địa chỉ/entrypoint có thể tiếp cận và mạng thử nghiệm cho phép:
+When the Gateway implementation reports a reachable address/entry point and the lab network allows it:
 
 ~~~bash
-# Thay REACHABLE_GATEWAY_ADDRESS bằng IP/hostname được hạ tầng xác nhận
+# Replace REACHABLE_GATEWAY_ADDRESS with an IP/hostname confirmed by infrastructure
 curl -H 'Host: gateway.demo.test' http://REACHABLE_GATEWAY_ADDRESS/
 ~~~
 
-Nếu LB chỉ hỗ trợ HTTPS hoặc có policy redirect, dùng đường test phù hợp. Với HTTPS, hostname trong URL/SNI và chứng chỉ cần khớp; có thể dùng `curl --resolve` hoặc `--connect-to` cùng **DNS và chứng chỉ hợp lệ** để kiểm thử mà không phải tạo record DNS công khai.
+If the LB supports HTTPS only or enforces a redirect policy, use an appropriate test path. With HTTPS, the URL hostname/SNI and certificate must match; you can use `curl --resolve` or `--connect-to` with **valid DNS and certificates** to test without creating public DNS records.
 
-Nếu controller cho phép port-forward tới Service dataplane, có thể thử tương tự phần Ingress nhưng phải xác định **đúng Service và listener Gateway**, không tự giả định Service tên `demo-gateway` hay port 80.
+If the controller allows port-forwarding to the dataplane Service, you can test similarly to the Ingress section, but you must identify the **exact Gateway Service and listener** rather than assuming a Service named `demo-gateway` or port 80.
 
-**PASS Gateway branch:** Gateway và HTTPRoute được controller chấp nhận/lập trình theo điều kiện phù hợp, HTTP request qua **Gateway dataplane** trả đúng response backend. **NOT TESTED EXTERNAL ACCESS** nếu chưa đi qua public DNS/LB/firewall.
+**PASS Gateway branch:** Gateway and HTTPRoute are accepted/programmed by the controller under appropriate conditions, and an HTTP request through the **Gateway dataplane** returns the correct backend response. **NOT TESTED EXTERNAL ACCESS** if real public DNS/LB/firewall was not traversed.
 
-### 15.5. So sánh sau khi chạy hai nhánh
+### 15.5. Comparison after running both branches
 
-| Kết quả quan sát | Ingress | Gateway API |
+| Observed result | Ingress | Gateway API |
 | --- | --- | --- |
-| Tài nguyên routing của app | `Ingress` | `HTTPRoute` |
-| Tài nguyên chọn implementation | `IngressClass` | `GatewayClass` |
-| Listener/điểm vào cấu hình riêng | Chủ yếu do controller/hạ tầng ngoài resource Ingress tổ chức | `Gateway.spec.listeners` |
-| Route attach và owner boundaries | Theo class/controller/RBAC | `parentRefs` + `allowedRoutes` + RBAC |
+| Application routing resource | `Ingress` | `HTTPRoute` |
+| Implementation selection resource | `IngressClass` | `GatewayClass` |
+| Dedicated listener/entry point config | Mostly organized by controller/infra outside Ingress resource | `Gateway.spec.listeners` |
+| Route attachment and owner boundaries | Via class/controller/RBAC | `parentRefs` + `allowedRoutes` + RBAC |
 | Backend | `Service demo-web:80` | `Service demo-web:80` |
 | Status | `Ingress.status` + controller logs/events | `Gateway.status` + `HTTPRoute.status.parents` |
-| Cần backend Pod Ready | Có | Có |
-| Cần DNS/TLS/network thật để public hoàn chỉnh | Có | Có |
+| Requires Ready backend Pods | Yes | Yes |
+| Requires real DNS/TLS/network for full public exposure | Yes | Yes |
 
-Bài lab **không quyết định API nào “nhanh hơn” hay “an toàn hơn”** chỉ dựa trên một request. Hiệu năng và tính năng phụ thuộc data plane, cấu hình network và triển khai thực tế.
+This lab **does not decide which API is "faster" or "more secure"** from a single request. Performance and capabilities depend on the data plane, network configuration, and actual deployment.
 
-## 16. Lỗi công bố ứng dụng: tìm đúng lớp trước khi sửa YAML
+## 16. Application exposure failures: locate the right layer before editing YAML
 
-Một lỗi ở `https://shop.example.com` có thể xảy ra **trước khi request tới cluster**, **tại Gateway/Ingress**, **tại Service/endpoints** hoặc **bên trong Pod**.
+An error on `https://shop.example.com` can occur **before the request reaches the cluster**, **at the Gateway/Ingress**, **at Service/endpoints**, or **inside the Pod**.
 
 ~~~mermaid
 flowchart TD
-    A["Không truy cập được URL công bố"] --> DNS{"DNS đúng địa chỉ entrypoint?"}
-    DNS -->|Không| D["DNS record/cache/domain"]
-    DNS -->|Có| L{"Reachable LB/listener/port?"}
-    L -->|Không| N["Firewall, routing, LB, node, TLS port"]
-    L -->|Có| R{"Host/path route được nhận?"}
-    R -->|Không| H["IngressClass/controller hoặc<br/>Gateway Accepted/Programmed/ResolvedRefs"]
-    R -->|Có| S{"Service và port đúng?"}
-    S -->|Không| SP["service.name, service.port,<br/>backendRefs, namespace"]
-    S -->|Có| E{"EndpointSlice có backend Ready?"}
-    E -->|Không| EP["Pod labels, readiness, termination"]
-    E -->|Có| P["Dataplane, NetworkPolicy,<br/>app listener, TLS/upstream, timeout"]
+    A["Cannot reach published URL"] --> DNS{"Does DNS match entrypoint address?"}
+    DNS -->|No| D["DNS record/cache/domain"]
+    DNS -->|Yes| L{"Is LB/listener/port reachable?"}
+    L -->|No| N["Firewall, routing, LB, node, TLS port"]
+    L -->|Yes| R{"Is host/path route accepted?"}
+    R -->|No| H["IngressClass/controller or<br/>Gateway Accepted/Programmed/ResolvedRefs"]
+    R -->|Yes| S{"Are Service and port correct?"}
+    S -->|No| SP["service.name, service.port,<br/>backendRefs, namespace"]
+    S -->|Yes| E{"Does EndpointSlice have Ready backends?"}
+    E -->|No| EP["Pod labels, readiness, termination"]
+    E -->|Yes| P["Dataplane, NetworkPolicy,<br/>app listener, TLS/upstream, timeout"]
 ~~~
 
-### 16.1. Bước 1 — backend Service có khỏe?
+### 16.1. Step 1 — is the backend Service healthy?
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get deployment,pods,services -o wide
-kubectl -n TEN_NAMESPACE describe service TEN_BACKEND_SERVICE
-kubectl -n TEN_NAMESPACE get endpointslices \
-  -l kubernetes.io/service-name=TEN_BACKEND_SERVICE -o yaml
+kubectl -n NAMESPACE get deployment,pods,services -o wide
+kubectl -n NAMESPACE describe service BACKEND_SERVICE
+kubectl -n NAMESPACE get endpointslices \
+  -l kubernetes.io/service-name=BACKEND_SERVICE -o yaml
 ~~~
 
-Nếu không có endpoint Ready, kiểm tra:
+If there are no Ready endpoints, check:
 
-1. Service selector khớp Pod labels chưa?
-2. Pod có `Ready=True` không, readiness probe có thực sự phản ánh khả năng phục vụ không?
-3. `targetPort` được resolve đúng số cổng không?
-4. Pod có đang terminating hoặc rollout kẹt không?
-5. App có listen đúng cổng/giao thức/địa chỉ không?
+1. Does the Service selector match Pod labels?
+2. Are Pods `Ready=True`, and does the readiness probe truly reflect serving ability?
+3. Does `targetPort` resolve to the right port number?
+4. Are Pods terminating or is a rollout stuck?
+5. Is the app listening on the right port/protocol/address?
 
-Chỉ khi Service backend trong cluster hoạt động mới chuyển trọng tâm lên Ingress/Gateway, trừ khi bằng chứng chỉ rõ vấn đề upstream khác.
+Only after the backend Service works inside the cluster should focus shift up to Ingress/Gateway, unless evidence clearly points to another upstream issue.
 
-### 16.2. Bước 2 — DNS và địa chỉ ngoài
+### 16.2. Step 2 — DNS and external address
 
-Đối chiếu:
+Cross-check:
 
-- DNS A/AAAA/CNAME của hostname client.
-- Địa chỉ thực của LB/Gateway/Ingress controller.
-- Cổng 80/443, firewall và phạm vi public/internal.
-- TTL DNS/cache và thời điểm đổi record.
-- IP family IPv4/IPv6 của client và listener.
+- Client hostname DNS A/AAAA/CNAME records.
+- Actual address of LB/Gateway/Ingress controller.
+- Ports 80/443, firewalls, and public/internal scope.
+- DNS TTL/caching and record change timing.
+- Client and listener IPv4/IPv6 IP families.
 
-Một hostname trỏ tới IP của **Service ClusterIP** không tự làm dịch vụ khả dụng từ Internet: ClusterIP thường không được route ngoài cluster.
+A hostname pointing to a **Service ClusterIP** does not make the service reachable from the Internet: ClusterIP is generally not routable outside the cluster.
 
-### 16.3. Bước 3 — TLS/SNI và certificate
+### 16.3. Step 3 — TLS/SNI and certificate
 
-Nếu kết nối TLS thất bại, đọc lỗi certificate validation và listener:
+If TLS connections fail, inspect certificate validation errors and listeners:
 
-- Hostname/SNI có khớp `rules.host`/Gateway listener `hostname` và cert SAN không?
-- Certificate đã hết hạn hoặc chain thiếu intermediate CA không?
-- Có đang trộn HTTP port 80 với HTTPS port 443 không?
-- Controller đã mount/đọc được Secret TLS đúng namespace/reference chưa?
-- Gateway listener `tls.mode`/`certificateRefs` phù hợp không?
-- Nếu TLS tiếp tới backend, proxy có dùng đúng trust store/backend hostname/protocol không?
+- Do hostname/SNI match `rules.host`/Gateway listener `hostname` and certificate SANs?
+- Has the certificate expired or is the chain missing an intermediate CA?
+- Are HTTP port 80 and HTTPS port 443 being mixed up?
+- Has the controller mounted/read the TLS Secret in the right namespace/reference?
+- Are Gateway listener `tls.mode`/`certificateRefs` valid?
+- If TLS continues to the backend, does the proxy use the proper trust store/backend hostname/protocol?
 
-**Không dùng `curl -k` làm tiêu chí PASS bảo mật.** Có thể dùng công cụ TLS để kiểm tra chain mà không phơi private key hoặc bỏ qua lỗi.
+**Do not use `curl -k` as a security PASS criterion.** Use TLS inspection tools to verify the chain without exposing private keys or ignoring errors.
 
-### 16.4. Bước 4 — IngressClass/controller hoặc Gateway controller
+### 16.4. Step 4 — IngressClass/controller or Gateway controller
 
-Với Ingress:
+For Ingress:
 
 ~~~bash
 kubectl get ingressclasses
-kubectl -n TEN_NAMESPACE get ingress TEN_INGRESS -o yaml
-kubectl -n TEN_NAMESPACE describe ingress TEN_INGRESS
+kubectl -n NAMESPACE get ingress INGRESS_NAME -o yaml
+kubectl -n NAMESPACE describe ingress INGRESS_NAME
 ~~~
 
-Với Gateway:
+For Gateway:
 
 ~~~bash
 kubectl get gatewayclasses.gateway.networking.k8s.io
-kubectl -n TEN_NAMESPACE get gateway TEN_GATEWAY -o yaml
-kubectl -n TEN_NAMESPACE get httproute TEN_HTTPROUTE -o yaml
+kubectl -n NAMESPACE get gateway GATEWAY_NAME -o yaml
+kubectl -n NAMESPACE get httproute HTTPROUTE_NAME -o yaml
 ~~~
 
-**Không xem API object tồn tại là bằng chứng data plane đã cập nhật.** Kiểm tra controller nào sở hữu class, controller health, Route/Gateway conditions, logs/events và entrypoint của implementation.
+**Do not treat API object existence as proof that the data plane has updated.** Check which controller owns the class, controller health, Route/Gateway conditions, logs/events, and the implementation's entry point.
 
-### 16.5. Bước 5 — controller đã route tới đúng Service port?
+### 16.5. Step 5 — did the controller route to the right Service port?
 
-Ví dụ lỗi:
+Example mistake:
 
 ~~~text
 Service:
@@ -1320,239 +1320,239 @@ Service:
 HTTPRoute:
   backendRefs:
     - name: web-api
-      port: 8080     <- SAI nếu Service không có port 8080
+      port: 8080     <- WRONG if Service has no port 8080
 ~~~
 
-BackendRef phải tham chiếu **Service port 80**, không phải Pod containerPort 8080. Tương tự trong Ingress `backend.service.port.number`.
+`backendRef` must reference **Service port 80**, not Pod containerPort 8080. Similarly in Ingress `backend.service.port.number`.
 
-### 16.6. Bước 6 — NetworkPolicy và request flow
+### 16.6. Step 6 — NetworkPolicy and request flow
 
-Một Pod client có thể gọi Service trực tiếp nhưng Ingress/Gateway controller không gọi được backend vì policy egress/ingress chỉ cho một số nguồn. Cần kiểm tra **nguồn mạng thực tế của proxy dataplane** và policy của backend Pod; đừng mở toàn namespace chỉ vì không rõ source labels.
+A client Pod might reach a Service directly while the Ingress/Gateway controller cannot reach the backend because egress/ingress policies only allow certain sources. Inspect the **actual network source of the proxy dataplane** and backend Pod policies; do not open an entire namespace simply because source labels are unclear.
 
-Nếu lỗi chỉ xảy ra từ một vùng/client:
+If the failure only happens from one region/client:
 
-- Có thể là LB firewall, client IP policy, DNS cache hoặc traffic topology.
-- Cũng có thể là node/backend cụ thể đang lỗi.
-- Thu thập request ID, source context, status code, timestamps, proxy/backend logs và phân bố endpoint.
+- It could be LB firewalls, client IP policies, DNS caching, or traffic topology.
+- It could also be a specific failing node/backend.
+- Collect request IDs, source context, status codes, timestamps, proxy/backend logs, and endpoint distribution.
 
-## 17. Ma trận triệu chứng và nguyên nhân
+## 17. Symptom and root-cause matrix
 
-| Triệu chứng | Gợi ý vị trí lỗi | Kiểm tra đầu tiên |
+| Symptom | Suggested fault location | First check |
 | --- | --- | --- |
-| Pod nội bộ gọi Service được, client Internet không gọi được | Lớp DNS/LB/Ingress/Gateway/network boundary | DNS/entrypoint/firewall/route |
-| Ingress YAML tồn tại nhưng không có traffic | Thiếu/sai IngressClass/controller hoặc không có listener reachable | `get ingressclasses`, controller health, Events |
-| Gateway/HTTPRoute tạo được nhưng Route `Accepted=False` | Listener attachment/hostname/allowedRoutes | `status.parents.conditions` và `Gateway.listeners` |
-| HTTPRoute `ResolvedRefs=False` | Service/port/ReferenceGrant/filter reference lỗi | `backendRefs`, Service port và cross-namespace grant |
-| Gateway `Programmed=False` | Controller chưa thiết lập data plane | Gateway conditions, controller logs, LB provisioning |
-| LB `EXTERNAL-IP: <pending>` | Chưa có/không hoạt động cloud LB controller hoặc quota | Controller/events/cloud resources |
-| DNS phân giải sai IP | DNS record hoặc cache | Đối chiếu authoritative DNS, ingress/gateway address |
-| HTTPS sai hostname/cert | TLS listener, SNI, certificate | Cert SAN/chain, TLS Secret reference |
-| 404 khi gọi host/path | Route không khớp hoặc backend thực sự trả 404 | Host header, route matches, access/backend logs |
-| 502 sau rollout | Upstream protocol, Pod terminating, connection reset | Proxy upstream logs, readiness/drain |
-| 503 khi backend scale về 0 | Không có endpoint khả dụng | EndpointSlice ready, Deployment replicas |
-| 504 ở request chậm | Timeout hoặc upstream không phản hồi | Latency, app logs, proxy timeout config |
-| ClusterIP có backend Ready nhưng proxy vẫn không kết nối | NetworkPolicy/CNI/dataplane/port | Source Pod network, policy, app listener |
-| Ingress regex/rewrite không hoạt động | Annotation/feature phụ thuộc controller | Controller documentation, rendered config/status |
-| HTTPRoute bị từ chối cross-namespace backend | Thiếu/sai ReferenceGrant | Namespace đích và grant hợp lệ |
-| Route attach thành công nhưng TLS không có | Listener HTTPS/cert chưa cấu hình | Gateway listener/Ingress TLS và Secret |
-| NodePort không truy cập được từ ngoài | Node reachability/firewall, trafficPolicy | Địa chỉ node, Service NodePort, policy |
-| Client nhận cùng Pod nhiều lần | Keep-alive/sessionAffinity/flow routing | Nhiều kết nối mới, dataplane mode |
-| Chỉ một backend Pod trả 5xx | Pod-specific issue hoặc version mismatch | EndpointSlice targetRefs, Pod logs/metrics |
+| In-cluster Pod calls Service fine; Internet client cannot | DNS/LB/Ingress/Gateway/network boundary layer | DNS/entry point/firewall/route |
+| Ingress YAML exists but no traffic flows | Missing/wrong IngressClass/controller or unreachable listener | `get ingressclasses`, controller health, Events |
+| Gateway/HTTPRoute created, Route `Accepted=False` | Listener attachment/hostname/allowedRoutes | `status.parents.conditions` and `Gateway.listeners` |
+| HTTPRoute `ResolvedRefs=False` | Invalid Service/port/ReferenceGrant/filter reference | `backendRefs`, Service port, and cross-namespace grant |
+| Gateway `Programmed=False` | Controller has not provisioned data plane | Gateway conditions, controller logs, LB provisioning |
+| LB `EXTERNAL-IP: <pending>` | Missing/unhealthy cloud LB controller or quota | Controller/events/cloud resources |
+| DNS resolves to wrong IP | DNS record or cache | Compare authoritative DNS vs. ingress/gateway address |
+| HTTPS wrong hostname/cert | TLS listener, SNI, certificate | Cert SAN/chain, TLS Secret reference |
+| 404 when calling host/path | Route mismatch or backend actually returns 404 | Host header, route matches, access/backend logs |
+| 502 after rollout | Upstream protocol, terminating Pod, connection reset | Proxy upstream logs, readiness/drain |
+| 503 when backend scaled to 0 | No available endpoints | EndpointSlice ready, Deployment replicas |
+| 504 on slow requests | Timeout or unresponsive upstream | Latency, app logs, proxy timeout config |
+| ClusterIP has Ready backends, proxy still cannot connect | NetworkPolicy/CNI/dataplane/port | Source Pod network, policy, app listener |
+| Ingress regex/rewrite not working | Controller-dependent annotation/feature | Controller documentation, rendered config/status |
+| HTTPRoute cross-namespace backend rejected | Missing/wrong ReferenceGrant | Target namespace and valid grant |
+| Route attaches, no TLS available | HTTPS listener/cert unconfigured | Gateway listener/Ingress TLS and Secret |
+| NodePort unreachable externally | Node reachability/firewall, trafficPolicy | Node address, Service NodePort, policy |
+| Client hits same Pod repeatedly | Keep-alive/sessionAffinity/flow routing | Multiple fresh connections, dataplane mode |
+| Only one backend Pod returns 5xx | Pod-specific issue or version mismatch | EndpointSlice targetRefs, Pod logs/metrics |
 
-### 17.1. Tránh sửa cùng lúc năm lớp
+### 17.1. Avoid changing five layers at once
 
-Khi gặp 503:
+When encountering 503:
 
-1. Xác định response do proxy hay backend tạo.
-2. Đọc Service và EndpointSlice.
-3. Kiểm tra readiness, labels, targetPort và backend listener.
-4. Xem controller route/status.
-5. Đọc logs/metrics ở nơi chỉ ra lỗi.
+1. Identify whether the response came from the proxy or the backend.
+2. Inspect the Service and EndpointSlice.
+3. Check readiness, labels, targetPort, and backend listener.
+4. Inspect controller route/status.
+5. Read logs/metrics wherever the failure points.
 
-Nếu vừa sửa DNS, vừa thay Service port, vừa bỏ readiness, vừa mở NetworkPolicy, rất khó biết nguyên nhân thật và có thể tạo lỗ hổng bảo mật. Ưu tiên **một giả thuyết, một thay đổi được kiểm soát, một phép xác minh**.
+If you simultaneously edit DNS, change Service ports, remove readiness probes, and open NetworkPolicies, it becomes very difficult to identify the true cause and you may introduce security holes. Prefer **one hypothesis, one controlled change, one verification**.
 
-## 18. Chọn công cụ cho các kiến trúc phổ biến
+## 18. Choosing tools for common architectures
 
-### 18.1. Microservices nội bộ trong một cluster
+### 18.1. Internal microservices in one cluster
 
-Ứng dụng `billing` gọi `orders-api` nội bộ qua Service DNS:
-
-~~~text
-billing Pod → orders-api.commerce.svc → Service → Pod orders Ready
-~~~
-
-Không cần Ingress hoặc Gateway chỉ để hai Pod trong cluster giao tiếp. Cần NetworkPolicy, authentication và retry phù hợp với nghiệp vụ.
-
-### 18.2. Một API HTTP được truy cập công khai
-
-Có thể dùng Ingress controller đã được quản trị:
+Application `billing` calls `orders-api` internally via Service DNS:
 
 ~~~text
-Client HTTPS → DNS → LB → Ingress controller
-                      → Service API → Pod
+billing Pod → orders-api.commerce.svc → Service → Ready orders Pod
 ~~~
 
-Hoặc Gateway API nếu implementation và phân chia quyền đã sẵn sàng:
+You do not need Ingress or Gateway just for two in-cluster Pods to communicate. Use NetworkPolicy, authentication, and retries appropriate to the business logic.
+
+### 18.2. A publicly accessible HTTP API
+
+You can use a managed Ingress controller:
 
 ~~~text
-Client HTTPS → DNS → Gateway listener + HTTPRoute
-                      → Service API → Pod
+HTTPS Client → DNS → LB → Ingress controller
+                        → API Service → Pod
 ~~~
 
-Không bắt buộc cả Ingress **và** Gateway cùng xử lý một hostname. Khi di chuyển giữa hai mô hình, cần thiết kế migration DNS/LB/traffic rõ ràng để tránh route cạnh tranh.
+Or Gateway API if the implementation and permission split are ready:
 
-### 18.3. Nhiều nhóm dùng chung hạ tầng ingress
+~~~text
+HTTPS Client → DNS → Gateway listener + HTTPRoute
+                        → API Service → Pod
+~~~
 
-Platform team sở hữu listener/certificate public; app teams chỉ được tạo route thuộc namespace và hostname đã phê duyệt. Gateway API thường diễn đạt tình huống này rõ ràng qua GatewayClass/Gateway, HTTPRoute `parentRefs`, `allowedRoutes` và ReferenceGrant.
+You should not have both Ingress **and** Gateway handle the same hostname simultaneously without coordination. When migrating between the two models, design a clear DNS/LB/traffic migration to avoid competing routes.
 
-Tuy nhiên nếu tổ chức đã có Ingress controller với bộ chính sách đáng tin cậy, việc chuyển sang Gateway API phải tính tới **feature parity**, controller support, cost, monitoring, admission và quy trình đào tạo.
+### 18.3. Multiple teams sharing ingress infrastructure
 
-### 18.4. TCP/UDP không phải HTTP
+The platform team owns public listeners/certificates; app teams can only create routes within approved namespaces and hostnames. Gateway API often expresses this cleanly via GatewayClass/Gateway, HTTPRoute `parentRefs`, `allowedRoutes`, and ReferenceGrant.
 
-Ingress chuẩn chủ yếu mô tả HTTP(S). Một TCP database, DNS UDP hoặc giao thức game có thể cần Service loại LoadBalancer/NodePort; một số Gateway API route types khác như TCPRoute/TLSRoute/UDPRoute có khả năng và mức hỗ trợ phụ thuộc version/channel và implementation.
+However, if the organization already runs an Ingress controller with reliable policies, migrating to Gateway API must account for **feature parity**, controller support, cost, monitoring, admission, and training.
 
-**Không tạo `HTTPRoute` cho một protocol không phải HTTP và kỳ vọng controller tự hiểu.** Kiểm tra supported route kinds trên Gateway listeners/controller và chọn dataplane tương thích.
+### 18.4. Non-HTTP TCP/UDP
+
+Standard Ingress mainly describes HTTP(S). A TCP database, UDP DNS, or game protocol may need a LoadBalancer/NodePort Service; some other Gateway API route types such as TCPRoute/TLSRoute/UDPRoute have capabilities and support levels depending on version/channel and implementation.
+
+**Do not create an `HTTPRoute` for a non-HTTP protocol expecting the controller to understand it automatically.** Check supported route kinds on Gateway listeners/controllers and choose a compatible dataplane.
 
 ### 18.5. StatefulSet peer discovery
 
-StatefulSet thường cần headless Service để mỗi Pod có danh tính mạng tương đối ổn định, ví dụ:
+StatefulSets typically require a headless Service so each Pod has a relatively stable network identity, for example:
 
 ~~~text
 db-0.db-headless.data.svc.cluster.local
 db-1.db-headless.data.svc.cluster.local
 ~~~
 
-Ingress/Gateway HTTP không thay thế replication, quorum, leader election hoặc network peer protocol của database. Chỉ công bố endpoint quản trị/query ra ngoài khi đã có authentication, TLS, quyền mạng và yêu cầu vận hành phù hợp.
+HTTP Ingress/Gateway does not replace database replication, quorum, leader election, or network peer protocols. Expose management/query endpoints externally only when proper authentication, TLS, network permissions, and operational requirements are in place.
 
-### 18.6. Môi trường Kubernetes managed
+### 18.6. Managed Kubernetes environments
 
-Một cloud provider có thể cấp:
+A cloud provider may offer:
 
 - Service LoadBalancer controller.
-- Ingress controller managed hoặc add-on.
-- Gateway API controller/implementation và LB integration.
-- DNS/certificate integrations riêng.
+- Managed or add-on Ingress controller.
+- Gateway API controller/implementation and LB integration.
+- Separate DNS/certificate integrations.
 
-Chúng **không tự có chỉ vì cluster là managed Kubernetes**; cần kiểm tra tính năng đã được bật, phiên bản và quyền của tổ chức.
+These **do not exist automatically just because the cluster is managed Kubernetes**; check enabled features, versions, and organizational permissions.
 
-## 19. Những hiểu lầm phổ biến
+## 19. Common misconceptions
 
-**“Service, Ingress, Gateway đều là ba cách route y hệt nhau.”** Không. Service định danh backend; Ingress và Gateway API diễn đạt công bố/routing phía vào.
+**"Service, Ingress, and Gateway are three identical ways to route."** No. Service identifies backends; Ingress and Gateway API express external exposure/routing.
 
-**“Cứ apply Ingress là có reverse proxy.”** Không. Cần Ingress controller hoạt động và entrypoint reachable.
+**"Simply applying Ingress gives you a reverse proxy."** No. You need a running Ingress controller and a reachable entry point.
 
-**“IngressClass chính là Pod proxy.”** Không. Class định danh controller; proxy là data plane do implementation cung cấp.
+**"IngressClass is the proxy Pod itself."** No. Class identifies the controller; the proxy is the data plane provided by the implementation.
 
-**“GatewayClass là địa chỉ IP load balancer.”** Không. Class mô tả controller; Gateway listener và implementation lo hạ tầng tiếp nhận.
+**"GatewayClass is a load balancer IP address."** No. Class describes the controller; Gateway listeners and implementation handle ingress infrastructure.
 
-**“Gateway API không cần Service nữa.”** Không. HTTPRoute thường tham chiếu Service backend.
+**"Gateway API no longer needs Services."** No. HTTPRoute still typically references backend Services.
 
-**“Gateway HTTPRoute có thể tự gắn vào mọi Gateway khác namespace.”** Không. Phải xét allowedRoutes, hostname, listener, RBAC và các điều kiện khác.
+**"A Gateway HTTPRoute can attach to any Gateway in another namespace automatically."** No. You must consider `allowedRoutes`, hostname, listener, RBAC, and other conditions.
 
-**“ReferenceGrant và allowedRoutes giống nhau.”** Không. allowedRoutes kiểm soát route attach; ReferenceGrant cấp phép tham chiếu chéo namespace tới đích phù hợp.
+**"ReferenceGrant and allowedRoutes are the same."** No. `allowedRoutes` controls route attachment; `ReferenceGrant` authorizes cross-namespace references to eligible targets.
 
-**“ReferenceGrant thay thế NetworkPolicy.”** Không. Nó cấp quyền tham chiếu cấu hình, không quyết định mọi luồng mạng runtime.
+**"ReferenceGrant replaces NetworkPolicy."** No. It authorizes configuration references, not runtime network packet flows.
 
-**“Service backend cần là LoadBalancer để Ingress gọi được.”** Không. ClusterIP thường là đủ và giảm exposure.
+**"A backend Service must be LoadBalancer for Ingress to call it."** No. ClusterIP is usually sufficient and reduces exposure.
 
-**“Trong Ingress backend.port dùng containerPort.”** Không; dùng **port của Service**.
+**"In Ingress, `backend.port` uses the Pod containerPort."** No; it uses the **Service port**.
 
-**“Có host trong Ingress thì DNS sẽ tự tạo.”** Không mặc định. ExternalDNS hoặc hệ thống DNS phải được cấu hình riêng.
+**"Putting a host in Ingress creates DNS automatically."** Not by default. ExternalDNS or a DNS system must be configured separately.
 
-**“Thêm TLS Secret nghĩa là mọi hop đã mã hóa.”** Không. Cần kiểm tra client→edge và edge→backend riêng.
+**"Adding a TLS Secret means every hop is encrypted."** No. Client→edge and edge→backend must be checked separately.
 
-**“HTTPRoute Accepted=True bảo đảm trả HTTP 200.”** Không. Còn ResolvedRefs, Programmed, network, endpoints, app và policy.
+**"HTTPRoute Accepted=True guarantees HTTP 200."** No. There are still ResolvedRefs, Programmed, networking, endpoints, app, and policies.
 
-**“GatewayProgrammed=True đồng nghĩa public Internet đã kết nối được.”** Không. Cần DNS, firewall, LB reachability và TLS đúng.
+**"Gateway Programmed=True means the public Internet can connect."** No. DNS, firewalls, LB reachability, and valid TLS are also required.
 
-**“Ingress sẽ biến TCP bất kỳ thành HTTP.”** Không. Ingress chuẩn chủ yếu dùng HTTP(S); giao thức khác cần công cụ phù hợp.
+**"Ingress turns any TCP service into HTTP."** No. Standard Ingress is primarily for HTTP(S); other protocols require appropriate tools.
 
-**“LoadBalancer luôn là Internet public.”** Không. LB có thể internal theo hạ tầng.
+**"LoadBalancer is always public Internet."** No. An LB can be internal depending on infrastructure.
 
-**“Port-forward tới Service backend chứng minh Ingress/Gateway hoạt động.”** Không. Nó không đi qua layer routing phía ngoài.
+**"Port-forwarding to a backend Service proves Ingress/Gateway works."** No. It bypasses the external routing layer.
 
-**“Bỏ readiness để hết 503 là sửa đúng.”** Không. Có thể đưa traffic tới backend chưa sẵn sàng.
+**"Removing readiness probes to stop 503s is the right fix."** No. That can send traffic to unready backends.
 
-**“Gateway API mới hơn chắc chắn nhanh hơn Ingress.”** Không có kết luận chung; phụ thuộc implementation, dataplane và workload.
+**"Newer Gateway API is definitely faster than Ingress."** No general conclusion exists; it depends on the implementation, dataplane, and workload.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-assessment exercises
 
-1. Một Deployment đã có ClusterIP Service và các Pod Ready. Vì sao người dùng ngoài cluster vẫn không thể mở `http://web-api` theo tên ngắn trong Pod?
-2. Phân biệt Service backend `web-api:80` với Service LoadBalancer dùng để công bố Ingress controller. Hai Service phục vụ mục đích gì?
-3. Vì sao `kubectl apply -f ingress.yaml` thành công chưa đủ kết luận hostname đã public?
-4. Ingress có `backend.service.port.number: 8080`, Service thực tế mở `port: 80` tới `targetPort: 8080`. Cần sửa giá trị nào trong Ingress?
-5. IngressClass có tồn tại nhưng `Ingress.status.address` trống. Nêu ít nhất ba nhóm nguyên nhân cần kiểm tra.
-6. `rules.host: shop.example.com` có tự tạo DNS record hay chứng chỉ TLS không?
-7. Ingress `pathType: Prefix` khác `Exact` thế nào? Vì sao `ImplementationSpecific` cần kiểm tra controller?
-8. GatewayClass, Gateway và HTTPRoute do những nhóm nào sở hữu trong mô hình phân tách trách nhiệm?
-9. Một HTTPRoute `parentRefs` tới Gateway khác namespace. Cần kiểm tra những gì để route attach được?
-10. HTTPRoute ở namespace `frontend` tham chiếu Service ở namespace `backend`. `allowedRoutes` của Gateway đã là `All`. Điều đó có loại bỏ nhu cầu ReferenceGrant cho backend không?
-11. Gateway `Accepted=True` nhưng `Programmed=False`. Bạn nên ưu tiên điều tra backend Service hay Gateway controller/dataplane?
-12. HTTPRoute `Accepted=True` nhưng `ResolvedRefs=False`. Những nguyên nhân có thể là gì?
-13. HTTPRoute trỏ đúng Service `orders:80`, EndpointSlice không có Pod Ready. Vì sao client vẫn có thể nhận 503?
-14. Vì sao client gọi 10 request HTTP trên một kết nối keep-alive không thể dùng để đánh giá phân phối 50/50 giữa hai Pod?
-15. TLS kết thúc tại Ingress và backend dùng HTTP nội bộ. Có thể nói toàn bộ đường đi đã được TLS mã hóa không?
-16. Một Service `LoadBalancer` có thể dùng mà không cần Ingress/Gateway không? Cho ví dụ.
-17. Một hệ thống TCP không phải HTTP có nên dùng `HTTPRoute` không? Khi nào dùng Service LB hoặc route type khác?
-18. Vì sao wildcard Gateway listener kết hợp `allowedRoutes: All` cần review bảo mật kỹ?
-19. Bạn thử `kubectl port-forward svc/web-api` và nhận HTTP 200. Tại sao chưa chứng minh external DNS/LB/Ingress hoạt động?
-20. Người dùng báo HTTPS lỗi certificate nhưng backend Pod Ready. Những thành phần nào cần kiểm tra?
-21. Trong rolling update, vì sao Service và hostname vẫn ổn định nhưng vẫn có thể gặp 502/503 trong một số khoảng thời gian?
-22. Nêu ít nhất sáu điểm cần kiểm tra khi `https://shop.example.com/api` trả 404/503 sau khi đổi route.
-23. Nếu Gateway API CRD không có hoặc bạn thiếu RBAC, làm sao phân biệt và xử lý đúng mà không sửa cluster dùng chung?
-24. Khi tổ chức chuyển từ Ingress sang Gateway API, vì sao nên tránh đồng thời công bố cùng một hostname qua hai entrypoint mà không có kế hoạch?
+1. A Deployment has a ClusterIP Service and Ready Pods. Why can external users outside the cluster still not open `http://web-api` using the short name from inside Pods?
+2. Distinguish backend Service `web-api:80` from the LoadBalancer Service used to expose the Ingress controller. What purpose does each Service serve?
+3. Why is `kubectl apply -f ingress.yaml` succeeding not enough to conclude the hostname is public?
+4. An Ingress has `backend.service.port.number: 8080`, while the Service actually exposes `port: 80` to `targetPort: 8080`. Which value needs fixing in the Ingress?
+5. An IngressClass exists, yet `Ingress.status.address` is empty. List at least three groups of causes to check.
+6. Does `rules.host: shop.example.com` automatically create a DNS record or TLS certificate?
+7. How does Ingress `pathType: Prefix` differ from `Exact`? Why does `ImplementationSpecific` require checking the controller?
+8. Which teams own GatewayClass, Gateway, and HTTPRoute in the separation-of-concerns model?
+9. An HTTPRoute has `parentRefs` pointing to a Gateway in another namespace. What must be checked for the route to attach?
+10. An HTTPRoute in namespace `frontend` references a Service in namespace `backend`. The Gateway's `allowedRoutes` is already `All`. Does that eliminate the need for a ReferenceGrant for the backend?
+11. Gateway shows `Accepted=True` but `Programmed=False`. Should you prioritize investigating the backend Service or the Gateway controller/dataplane?
+12. HTTPRoute shows `Accepted=True` but `ResolvedRefs=False`. What are the possible causes?
+13. HTTPRoute points correctly to Service `orders:80`, and EndpointSlice has no Ready Pods. Why might clients still receive 503?
+14. Why can calling 10 HTTP requests over a single keep-alive connection not be used to evaluate 50/50 distribution across two Pods?
+15. TLS terminates at the Ingress and the backend uses internal HTTP. Can you say the entire path is TLS-encrypted?
+16. Can a `LoadBalancer` Service be used without Ingress/Gateway? Give an example.
+17. Should a non-HTTP TCP system use `HTTPRoute`? When should you use a Service LB or another route type?
+18. Why does combining a wildcard Gateway listener with `allowedRoutes: All` require careful security review?
+19. You test `kubectl port-forward svc/web-api` and get HTTP 200. Why does this not prove external DNS/LB/Ingress works?
+20. Users report HTTPS certificate errors while backend Pods are Ready. Which components need checking?
+21. During a rolling update, why can 502/503 appear briefly even though the Service and hostname remain stable?
+22. Name at least six items to check when `https://shop.example.com/api` returns 404/503 after a route change.
+23. If Gateway API CRDs are absent or you lack RBAC, how do you distinguish the two and handle it properly without modifying a shared cluster?
+24. When an organization migrates from Ingress to Gateway API, why should you avoid simultaneously exposing the same hostname across two entry points without a plan?
 
-### Gợi ý đáp án
+### Answer hints
 
-- **Câu 1:** ClusterIP và DNS tên ngắn thường chỉ có ý nghĩa trong mạng/search domain của cluster; client ngoài cần entrypoint/DNS phù hợp.
-- **Câu 2:** Service backend chọn Pod; Service controller/LB cung cấp địa chỉ mạng cho reverse proxy nhận traffic.
-- **Câu 3:** chỉ API object được nhận; cần controller, entrypoint, DNS, listener, TLS/network và backend khỏe.
-- **Câu 4:** đổi Ingress backend port thành **80**, đúng Service port.
-- **Câu 5:** class không có controller sống, controller không xử lý class, LB không cấp địa chỉ, status implementation chưa cập nhật hoặc thiếu quyền/hạ tầng.
-- **Câu 6:** không; DNS và TLS Secret/certificate lifecycle là các công việc riêng.
-- **Câu 7:** Prefix match theo cấu trúc tiền tố đường dẫn; Exact match chính xác; ImplementationSpecific phụ thuộc controller.
-- **Câu 8:** GatewayClass thuộc mô hình platform/controller; Gateway do nhóm quản trị listener/hạ tầng; HTTPRoute do app team theo phạm vi được phép.
-- **Câu 9:** parentRefs namespace/name, Gateway listener, allowedRoutes, route kind/hostname, RBAC/admission và status.
-- **Câu 10:** không; allowedRoutes chỉ quyền attach, backend xuyên namespace thường cần ReferenceGrant từ chủ namespace đích.
-- **Câu 11:** Gateway controller/khả năng lập trình dataplane và entrypoint trước; backend vẫn cần kiểm tra sau.
-- **Câu 12:** Service/port sai, backend không tồn tại, tham chiếu cross-namespace thiếu ReferenceGrant hoặc reference/filter không hợp lệ.
-- **Câu 13:** không có backend khả dụng, dù route/Service tên và port đúng.
-- **Câu 14:** proxy có thể giữ flow/TCP connection trên một backend; không bảo đảm cân bằng theo từng HTTP request.
-- **Câu 15:** không; client→edge có TLS, edge→backend cần xác minh riêng.
-- **Câu 16:** có, ví dụ dịch vụ TCP chuyên dụng được đưa qua LB nội bộ hoặc public theo quy trình.
-- **Câu 17:** không; dùng LB/NodePort hoặc route type/controller đúng với protocol khi được hỗ trợ.
-- **Câu 18:** nhiều namespace có thể attach route ảnh hưởng domain công bố, dễ cạnh tranh hostname/quyền sở hữu.
-- **Câu 19:** port-forward backend bỏ qua Ingress/Gateway/controller LB/DNS; chỉ xác minh kết nối tới backend qua API tunnel.
-- **Câu 20:** DNS, SNI/hostname, TLS listener, certificate SAN/expiry/chain, Secret refs và policy HTTPS.
-- **Câu 21:** readiness/endpoint update bất đồng bộ, Pod termination, connection reset, upstream timeout hoặc sai protocol.
-- **Câu 22:** DNS, LB/listener, TLS, class/controller hoặc Gateway/Route conditions, host/path, Service port, EndpointSlice, NetworkPolicy và app logs.
-- **Câu 23:** phân biệt `no resource type` với `Forbidden`; nhờ quản trị xác nhận CRD/controller và cấp quyền lab tối thiểu, không tự cài.
-- **Câu 24:** có thể chia traffic không dự kiến, route cạnh tranh hoặc DNS cache không đồng bộ; cần staging, cutover, metrics, rollback rõ ràng.
+- **Q1:** ClusterIP and short DNS names normally only have meaning inside cluster network/search domains; external clients need an appropriate entry point/DNS.
+- **Q2:** The backend Service selects Pods; the controller/LB Service provides a network address for the reverse proxy receiving traffic.
+- **Q3:** Only the API object was accepted; you still need a controller, entry point, DNS, listener, TLS/network, and healthy backend.
+- **Q4:** Change the Ingress backend port to **80**, matching the Service port.
+- **Q5:** Class has no live controller, controller does not watch the class, LB has not provisioned an address, status implementation hasn't updated, or missing permissions/infrastructure.
+- **Q6:** No; DNS and TLS Secret/certificate lifecycle are separate tasks.
+- **Q7:** Prefix matches structurally by path prefix; Exact matches identically; ImplementationSpecific depends on the controller.
+- **Q8:** GatewayClass belongs to the platform/controller model; Gateway belongs to the listener/infrastructure team; HTTPRoute belongs to app teams within permitted scope.
+- **Q9:** `parentRefs` namespace/name, Gateway listener, `allowedRoutes`, route kind/hostname, RBAC/admission, and status.
+- **Q10:** No; `allowedRoutes` only authorizes attachment, while cross-namespace backends typically require a ReferenceGrant from the target namespace owner.
+- **Q11:** Gateway controller/dataplane programming and entry point first; backend can still be checked afterward.
+- **Q12:** Wrong Service/port, nonexistent backend, cross-namespace reference missing ReferenceGrant, or invalid reference/filter.
+- **Q13:** No available backend exists, even though the route/Service name and port are right.
+- **Q14:** The proxy may keep the flow/TCP connection pinned to one backend; it does not guarantee per-HTTP-request balancing.
+- **Q15:** No; client→edge has TLS, while edge→backend must be verified separately.
+- **Q16:** Yes, for example a dedicated TCP service exposed via an internal or public LB per procedure.
+- **Q17:** No; use an LB/NodePort or a route type/controller matching the protocol when supported.
+- **Q18:** Many namespaces can attach routes affecting the published domain, easily causing hostname/ownership contention.
+- **Q19:** Port-forwarding the backend bypasses Ingress/Gateway/controller LB/DNS; it only verifies connectivity to the backend through an API tunnel.
+- **Q20:** DNS, SNI/hostname, TLS listener, certificate SAN/expiry/chain, Secret refs, and HTTPS policy.
+- **Q21:** Asynchronous readiness/endpoint updates, Pod termination, connection resets, upstream timeouts, or protocol mismatch.
+- **Q22:** DNS, LB/listener, TLS, class/controller or Gateway/Route conditions, host/path, Service port, EndpointSlice, NetworkPolicy, and app logs.
+- **Q23:** Distinguish `no resource type` from `Forbidden`; ask admins to confirm CRDs/controller and grant minimal lab permissions instead of self-installing.
+- **Q24:** It can split traffic unexpectedly, cause competing routes, or trigger unsynchronized DNS caching; clear staging, cutover, metrics, and rollback are needed.
 
-## 21. Checklist thiết kế và phát hành ứng dụng
+## 21. Application design and release checklist
 
-| Hạng mục | Cách kiểm tra | Tiêu chí |
+| Item | How to check | Criteria |
 | --- | --- | --- |
-| Đúng cluster/namespace | `kubectl config current-context`, dùng `-n` | Không công bố nhầm môi trường |
-| Backend Deployment Ready | `rollout status`, Pod Conditions, app metrics | Ứng dụng thật sự nhận request |
-| Service selector/ports đúng | `get service`, Pod labels, EndpointSlice | Có backend Ready; route dùng Service port |
-| Chọn loại công bố thích hợp | ClusterIP/LB/NodePort/Ingress/Gateway | Không mở public ngoài nhu cầu |
-| Controller/CRD tồn tại | IngressClass hoặc GatewayClass/controller | Không chỉ apply YAML rỗng |
-| Phân quyền route rõ | RBAC, allowedRoutes, ReferenceGrant | Không cho app team chiếm host/backend ngoài phạm vi |
-| Host/path đúng | Ingress rules hoặc HTTPRoute hostnames/matches | Request được route đúng ứng dụng |
-| DNS đúng entrypoint | A/AAAA/CNAME, domain owner, TTL | Client tới đúng điểm vào |
-| TLS đáng tin cậy | SAN/chain/expiry/certificateRefs/Secret rotation | Không bypass validation, private key an toàn |
-| NetworkPolicy/firewall phù hợp | Test client được phép/bị chặn | Traffic theo nguyên tắc quyền tối thiểu |
-| Proxy/controller trạng thái tốt | Ingress events/status hoặc Gateway/Route conditions | Route đã được thực thi, không chỉ API Accepted |
-| Readiness và termination | HTTP probes, SIGTERM, drain, grace period | Backend không nhận traffic quá sớm/quá muộn |
-| Timeout/retry có kiểm soát | Client/edge/upstream settings, idempotency | Không tăng giao dịch trùng hoặc timeout mù |
-| Observability | Edge access logs, request IDs, backend metrics | Khoanh vùng DNS/LB/proxy/Service/app |
-| Không phụ thuộc Pod IP | Client gọi DNS/Service | Pod có thể thay mà client không đổi cấu hình |
-| Có migration/rollback | Version route, DNS cutover, canary, alert | Có thể quay lại an toàn khi lỗi |
+| Right cluster/namespace | `kubectl config current-context`, use `-n` | Not exposing to the wrong environment |
+| Backend Deployment Ready | `rollout status`, Pod Conditions, app metrics | App actually accepts requests |
+| Service selector/ports correct | `get service`, Pod labels, EndpointSlice | Ready backends exist; route uses Service port |
+| Appropriate exposure type | ClusterIP/LB/NodePort/Ingress/Gateway | Not exposed publicly beyond need |
+| Controller/CRD exists | IngressClass or GatewayClass/controller | Not just applying empty YAML |
+| Clear route authorization | RBAC, `allowedRoutes`, `ReferenceGrant` | App teams cannot claim out-of-scope hosts/backends |
+| Host/path accurate | Ingress rules or HTTPRoute hostnames/matches | Requests route to the right app |
+| DNS points to entry point | A/AAAA/CNAME, domain owner, TTL | Clients reach the right entry point |
+| Trusted TLS | SAN/chain/expiry/certificateRefs/Secret rotation | No validation bypass; private keys secured |
+| Proper NetworkPolicy/firewall | Test allowed/blocked clients | Traffic follows least privilege |
+| Healthy proxy/controller state | Ingress events/status or Gateway/Route conditions | Route is enforced, not just API Accepted |
+| Readiness and termination | HTTP probes, SIGTERM, drain, grace period | Backends do not get traffic too early/late |
+| Controlled timeouts/retries | Client/edge/upstream settings, idempotency | No duplicate transactions or blind timeouts |
+| Observability | Edge access logs, request IDs, backend metrics | Isolate DNS/LB/proxy/Service/app |
+| No Pod IP dependency | Clients call DNS/Service | Pods can be replaced without client config changes |
+| Migration/rollback plan | Route versioning, DNS cutover, canary, alerts | Safe fallback on failure |
 
-## 22. Dọn dẹp các tài nguyên lab
+## 22. Cleaning up lab resources
 
-Trước khi xóa, kiểm tra namespace `edge-lab` chỉ chứa tài nguyên của bạn và không bị nhóm khác sử dụng:
+Before deleting, verify that namespace `edge-lab` contains only your resources and is not used by another team:
 
 ~~~bash
 kubectl -n edge-lab get deployment,pods,services
@@ -1561,16 +1561,16 @@ kubectl -n edge-lab get pvc
 kubectl -n edge-lab get secrets,configmaps
 ~~~
 
-Nếu Gateway API CRDs có trên cluster và bạn có quyền đọc:
+If Gateway API CRDs exist on the cluster and you have read permission:
 
 ~~~bash
 kubectl -n edge-lab get gateway,httproute
 ~~~
 
-Chỉ xóa những tài nguyên **lab cụ thể đã tạo**; lệnh có thể báo resource type không tồn tại nếu Gateway API chưa được cài — khi đó bỏ qua các dòng Gateway:
+Delete only the **specific lab resources created**; commands may report missing resource types if Gateway API is not installed—in that case skip the Gateway lines:
 
 ~~~bash
-# Chỉ khi CRDs Gateway API tồn tại
+# Only when Gateway API CRDs exist
 kubectl -n edge-lab delete httproute demo-web-route --ignore-not-found
 kubectl -n edge-lab delete gateway demo-gateway --ignore-not-found
 kubectl -n edge-lab delete ingress demo-ingress --ignore-not-found
@@ -1579,14 +1579,14 @@ kubectl -n edge-lab delete deployment demo-web --ignore-not-found
 kubectl -n edge-lab delete service demo-web --ignore-not-found
 ~~~
 
-Nếu `edge-lab` do bạn tạo riêng, đã kiểm tra không có tài nguyên khác cần giữ, có thể xóa namespace:
+If `edge-lab` was created specifically by you and you verified no other resources need to be kept, you can delete the namespace:
 
 ~~~bash
 kubectl delete namespace edge-lab
 ~~~
 
-**Không xóa namespace dùng chung.** Xóa namespace có thể dọn nhiều đối tượng namespaced mà `kubectl get all` không hiển thị đầy đủ, kể cả PVC và Secret. Không xóa IngressClass, GatewayClass, CRDs hoặc controller/LB mà tổ chức đã triển khai: chúng là hạ tầng dùng chung, **không thuộc phạm vi lab này**.
+**Do not delete shared namespaces.** Deleting a namespace removes many namespaced objects that `kubectl get all` does not fully display, including PVCs and Secrets. Do not delete IngressClasses, GatewayClasses, CRDs, or controllers/LBs deployed by the organization: they are shared infrastructure, **outside this lab's scope**.
 
-## Ghi nhớ
+## Key takeaways
 
-**Service cung cấp tên/cổng và tập backend Pod ổn định ở mức logic; Ingress khai báo HTTP(S) host/path đi vào Service và phải có Ingress controller; Gateway API tách GatewayClass/Gateway (hạ tầng listener) khỏi HTTPRoute (quy tắc ứng dụng), có allowedRoutes/ReferenceGrant để quản lý quan hệ giữa nhóm/namespace.** Cả Ingress lẫn Gateway API không tự sinh DNS, TLS certificate, load balancer hay backend khỏe chỉ bằng việc tạo YAML. Chúng thường tiếp tục dùng Service và EndpointSlice để kết nối tới Pod Ready. Khi công bố ứng dụng, cần kiểm tra tuần tự DNS → LB/listener → controller và route status → Service port/EndpointSlice → Pod/app, đồng thời bảo vệ bằng RBAC, NetworkPolicy, TLS, authorization và vận hành readiness/graceful shutdown. **Chọn đúng ranh giới trách nhiệm giữa Service, Ingress và Gateway giúp thay đổi Pod an toàn, mở rộng hệ thống có kiểm soát và khắc phục sự cố dựa trên bằng chứng thực tế.**
+**Service provides a stable logical name/port and set of backend Pods; Ingress declares HTTP(S) host/path rules into a Service and requires an Ingress controller; Gateway API separates GatewayClass/Gateway (listener infrastructure) from HTTPRoute (application rules), with `allowedRoutes`/`ReferenceGrant` to manage cross-team/namespace relationships.** Neither Ingress nor Gateway API automatically creates DNS, TLS certificates, load balancers, or healthy backends simply from creating YAML. They typically continue using Services and EndpointSlices to reach Ready Pods. When exposing an application, inspect sequentially: DNS → LB/listener → controller and route status → Service port/EndpointSlice → Pod/app, while protecting with RBAC, NetworkPolicy, TLS, authorization, and proper readiness/graceful shutdown practices. **Choosing the right responsibility boundaries across Service, Ingress, and Gateway enables safe Pod changes, controlled scaling, and evidence-based troubleshooting.**

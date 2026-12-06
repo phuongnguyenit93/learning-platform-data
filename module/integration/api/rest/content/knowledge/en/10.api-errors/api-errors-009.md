@@ -1,24 +1,24 @@
-# Lỗi nhiều nguyên nhân và kiểm soát lượng thông tin trả về
+# Multi-Cause Errors and Controlling Response Detail Volume
 
-Một yêu cầu REST API có thể thất bại vì **nhiều vấn đề cùng lúc**. Ví dụ, khi tạo đơn hàng, địa chỉ giao không hợp lệ, một sản phẩm vượt số lượng cho phép và mã giảm giá không áp dụng được. Ở trường hợp khác, yêu cầu hợp lệ nhưng dịch vụ tồn kho chậm, hệ thống thanh toán không phản hồi và một lần retry đã tạo ra xung đột. Nếu chỉ trả lỗi đầu tiên, client phải sửa rồi gửi đi gửi lại; nếu trả nguyên toàn bộ exception, API có thể làm lộ SQL, token, dữ liệu khách hàng hoặc cấu trúc hạ tầng.
+A REST API request can fail for **several reasons at once**. For example, when placing an order, the shipping address is invalid, a product exceeds its allowed quantity, and the promo code cannot be applied. In another case, the request is valid, yet the inventory service is slow, the payment system is unresponsive, and a retry created a conflict. Returning only the first error forces the client to fix and resubmit repeatedly; dumping the entire exception chain risks leaking SQL, tokens, customer data, or infrastructure topology.
 
-Thử thách của người thiết kế là xác định **thông tin đủ để người gọi sửa yêu cầu hoặc quyết định bước tiếp theo**, trong khi vẫn giữ chi tiết chẩn đoán cần thiết cho vận hành. Bài học thuộc chương **Lỗi API** của module **INTEGRATION_API_REST**: áp dụng thiết kế hợp đồng tài nguyên, phương thức/mã HTTP, Problem Details, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring.
+The designer's challenge is determining **enough information for the caller to fix the request or decide the next step**, while keeping necessary diagnostic details for operations. This lesson belongs to the **API Errors** chapter of the **INTEGRATION_API_REST** module: applying resource contracts, HTTP methods/codes, Problem Details, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring.
 
-**Mục tiêu sau bài học:** phân biệt lỗi kiểm tra dữ liệu có nhiều mục, lỗi từ nhiều dịch vụ và lỗi xử lý từng phần; chọn một HTTP status thể hiện kết quả yêu cầu; xây phản hồi lỗi có mã máy đọc được; giới hạn dữ liệu trả ra theo quyền; lưu thông tin chẩn đoán ở nơi an toàn; và kiểm chứng hợp đồng trong cả tình huống thành công lẫn thất bại.
+**Goal after this lesson:** distinguish multi-item input validation errors, multi-service failures, and partial-processing outcomes; choose one HTTP status representing the overall request outcome; construct error responses with machine-readable codes; scope returned data by permissions; store diagnostics securely; and verify the contract across both success and failure scenarios.
 
-## 1. “Nhiều nguyên nhân” có thể mang ba ý nghĩa
+## 1. “Multiple Causes” Can Mean Three Different Things
 
-| Loại tình huống | Ví dụ | Điều client cần biết | Điều server nên giữ để chẩn đoán |
+| Scenario type | Example | What the client needs to know | What the server should keep for diagnostics |
 |---|---|---|---|
-| **Nhiều lỗi trong một request** | Giỏ hàng có 3 dòng sai số lượng, địa chỉ và mã giảm giá không hợp lệ | Danh sách trường/vấn đề **được phép công bố**, cách sửa, HTTP status chung | Validator nào từ chối, quy tắc nghiệp vụ, input đã xử lý an toàn |
-| **Một lỗi với nhiều nguyên nhân nội bộ** | Checkout thất bại vì Inventory timeout và circuit breaker của Pricing đang mở | Mã lỗi ổn định, khả năng thử lại, thời điểm/đường tra cứu nếu có | Dependency, latency, exception chain, trace, trạng thái circuit breaker |
-| **Nhiều kết quả trong một thao tác tập hợp** | Import 100 bản ghi: 92 thành công, 8 thất bại | Kết quả/operation theo từng mục, có thể phân trang hoặc tải báo cáo | Trạng thái xử lý từng mục, rollback, retry, idempotency và audit |
+| **Multiple errors in one request** | Cart has 3 lines with bad quantities, invalid address, and invalid coupon | List of **disclosable** fields/issues, how to fix, overall HTTP status | Which validators rejected, business rules, safely handled input |
+| **One failure with multiple internal causes** | Checkout failed because Inventory timed out and Pricing's circuit breaker is open | Stable error code, retryability, timing/lookup path if any | Dependencies, latency, exception chain, trace, circuit breaker state |
+| **Multiple outcomes in a bulk operation** | Import 100 records: 92 succeeded, 8 failed | Per-item outcome/operation, possibly paginated or downloadable report | Per-item processing state, rollback, retries, idempotency, and audit |
 
-Ba tình huống không nên dùng chung một mẫu phản hồi một cách máy móc. **Nhiều lỗi kiểm tra dữ liệu** có thể thuộc một phản hồi `400` hoặc `422` với mảng `errors`. **Một lỗi hệ thống** nên có phản hồi `5xx` an toàn cho client dù có rất nhiều exception bên trong. **Thành công một phần** cần hợp đồng nêu rõ mục nào đã thay đổi và mục nào chưa, tránh gọi toàn bộ request là “failed” hoặc “succeeded” khi điều đó không đúng.
+These three situations must not share one mechanical response pattern. **Multiple data validation errors** can fit a `400` or `422` response with an `errors` array. **One system outage** should return a safe `5xx` response to the client regardless of how many internal exceptions occurred. **Partial success** requires a contract explicitly stating which items changed and which did not, avoiding calling the entire request “failed” or “succeeded” inaccurately.
 
-### 1.1. Ví dụ nghiệp vụ xuyên suốt
+### 1.1. Running business example
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -37,81 +37,81 @@ Content-Type: application/json
 }
 ```
 
-Trong **ví dụ giả định**, quy định số lượng phải nằm trong khoảng 1–100; dịch vụ kiểm tra địa chỉ cho biết `addr-42` không được sử dụng cho đơn hàng này; mã giảm giá `WINTER` không hợp lệ với giỏ hàng. Một API phù hợp có thể công bố nhiều vấn đề cùng lúc nếu chúng độc lập và người gọi được phép biết thông tin đó.
+In this **hypothetical example**, quantities must fall within 1–100; the address check indicates `addr-42` cannot be used for this order; and coupon `WINTER` is invalid for the cart. An appropriate API can disclose multiple issues at once if they are independent and the caller is permitted to know that information.
 
-Ngược lại, nếu `addr-42` thuộc người khác, không được tiết lộ “địa chỉ thuộc tenant B, số nhà...” chỉ vì danh sách lỗi có chức năng giải thích. Khi đó thông điệp nên là “Không thể sử dụng địa chỉ đã chọn” hoặc một kết quả `404`/`403` theo chính sách và thứ tự phân quyền.
+Conversely, if `addr-42` belongs to someone else, never reveal “address belongs to tenant B, street...” merely because an error list supports explanations. In that case, the message should say “The selected shipping address cannot be used” or return `404`/`403` per policy and authorization order.
 
-## 2. Hai mặt của cùng một lỗi: hợp đồng công khai và chẩn đoán nội bộ
+## 2. Two Sides of the Same Error: Public Contract and Internal Diagnostics
 
-Mỗi sự cố cần được nhìn ở **hai tầng**:
+Every incident should be viewed at **two layers**:
 
 ```mermaid
 flowchart LR
-    C[Client gửi request] --> A[Authentication và authorization]
-    A --> V[Validation và nghiệp vụ]
-    V --> D[Dependency và lưu dữ liệu]
-    A --> M[Phân loại lỗi]
+    C[Client sends request] --> A[Authentication and authorization]
+    A --> V[Validation and business logic]
+    V --> D[Dependencies and persistence]
+    A --> M[Error classification]
     V --> M
     D --> M
-    M -->|Thông tin được công bố| P[HTTP status + Problem Details]
-    M -->|Sự kiện nội bộ có kiểm soát| L[Structured logs + metrics + traces]
+    M -->|Disclosable info| P[HTTP status + Problem Details]
+    M -->|Controlled internal events| L[Structured logs + metrics + traces]
     P --> C
-    L --> O[Đội vận hành / bảo mật có quyền]
+    L --> O[Authorized Ops / Security teams]
 ```
 
-**Hợp đồng công khai** phục vụ client: kết quả có sửa được hay không, cần đăng nhập lại, xin quyền, tải lại trạng thái hay retry sau một khoảng thời gian. **Dữ liệu nội bộ** phục vụ điều tra: exception type, stack trace, dependency, lỗi database, route, deployment version và thông tin tương quan giữa dịch vụ.
+The **public contract** serves the client: whether the outcome is fixable, requires re-authentication, requesting permission, reloading state, or retrying after a delay. **Internal data** serves investigation: exception types, stack traces, dependencies, database errors, routes, deployment versions, and cross-service correlation info.
 
-Không nên gửi nguyên output của logger, stack trace hoặc nội dung `Throwable.getMessage()` thẳng vào `detail`. Thông điệp exception thường được viết cho lập trình viên và có thể chứa query, dữ liệu đầu vào, tên server, endpoint nội bộ hoặc secret.
+Never pass raw logger output, stack traces, or `Throwable.getMessage()` directly into `detail`. Exception messages are written for developers and can contain queries, input data, server names, internal endpoints, or secrets.
 
-## 3. Chọn HTTP status cho kết quả tổng thể
+## 3. Choosing an HTTP Status for the Overall Outcome
 
-HTTP response thông thường có **một mã trạng thái cho cả request**. Nếu trong cùng request có ba lỗi trường dữ liệu, server không thể đưa ba HTTP status độc lập vào status line. Hợp đồng cần chọn mã thể hiện **kết quả tổng thể** và đặt chi tiết vấn đề được công bố ở body.
+A standard HTTP response carries **one status code for the entire request**. If a single request has three field errors, the server cannot put three independent HTTP statuses on the status line. The contract must choose a code reflecting the **overall outcome** and place disclosable issue details in the body.
 
-| Tình huống | HTTP status gợi ý | Giải thích |
+| Scenario | Suggested HTTP status | Explanation |
 |---|---|---|
-| JSON không parse được, kiểu dữ liệu sai hoặc vi phạm cú pháp request | **400 Bad Request** | Request không thể được hiểu đúng theo hợp đồng đầu vào. |
-| JSON đúng cấu trúc nhưng có nhiều lỗi ràng buộc dữ liệu | **400** hoặc **422 Unprocessable Content** theo quy ước API | Dùng nhất quán; 422 phù hợp khi nội dung hiểu được nhưng không xử lý được theo hướng dẫn bên trong. |
-| Request có token thiếu/hết hạn/không hợp lệ | **401 Unauthorized** + `WWW-Authenticate` | Không thể lấy việc liệt kê lỗi dữ liệu làm cớ bỏ qua xác thực. |
-| Actor hợp lệ nhưng bị từ chối quyền hành động | **403 Forbidden** | Không tiết lộ tài nguyên hoặc lỗi dữ liệu thuộc người khác. |
-| Không tìm thấy hoặc cần che giấu tài nguyên | **404 Not Found** | Hợp đồng quyết định khi nào trả 404 để hạn chế lộ tồn tại tài nguyên. |
-| Trạng thái hiện tại xung đột, như phiên bản tài nguyên hoặc yêu cầu trùng với payload khác | **409 Conflict** hoặc **412 Precondition Failed** nếu `If-Match` không khớp | Client cần cập nhật trạng thái/giải quyết xung đột; không nên báo validation tùy tiện. |
-| Vượt quota/rate limit | **429 Too Many Requests** | Có thể sử dụng `Retry-After`. |
-| Proxy/gateway nhận phản hồi upstream không hợp lệ | **502 Bad Gateway** | Phản ánh vai trò trung gian của thành phần đang trả phản hồi. |
-| Dịch vụ tạm thời không sẵn sàng hoặc quá tải | **503 Service Unavailable** | Có thể kèm `Retry-After` nếu có chính sách thời gian thử lại. |
-| Gateway/proxy không kịp nhận phản hồi upstream | **504 Gateway Timeout** | Không tự gắn 504 cho mọi timeout bên trong service; xét đúng vai trò thành phần. |
-| Lỗi nội bộ không được dự kiến | **500 Internal Server Error** | Trả thông điệp an toàn, ghi nguyên nhân chi tiết ở kênh nội bộ. |
+| Unparseable JSON, wrong data types, or request syntax violation | **400 Bad Request** | Request cannot be understood properly per the input contract. |
+| Structurally valid JSON with multiple data constraint errors | **400** or **422 Unprocessable Content** per API convention | Apply consistently; 422 fits when content is understood yet cannot be processed per its instructions. |
+| Missing/expired/invalid token | **401 Unauthorized** + `WWW-Authenticate` | Never bypass authentication checks just to list data validation errors. |
+| Valid actor denied permission for action | **403 Forbidden** | Never leak another user's resources or data errors. |
+| Not found or resource must be hidden | **404 Not Found** | Contract defines when to return 404 to curb resource existence leaks. |
+| Current state conflicts, such as resource version or duplicate request with different payload | **409 Conflict**, or **412 Precondition Failed** if `If-Match` fails | Client must refresh state / resolve conflict; do not arbitrarily report validation failure. |
+| Quota / rate limit exceeded | **429 Too Many Requests** | May include `Retry-After`. |
+| Proxy/gateway received invalid upstream response | **502 Bad Gateway** | Reflects intermediary role of the responding component. |
+| Service temporarily unavailable or overloaded | **503 Service Unavailable** | May include `Retry-After` if a retry-delay policy exists. |
+| Gateway/proxy timed out waiting on upstream | **504 Gateway Timeout** | Do not slap 504 on every internal service timeout; honor component role. |
+| Unexpected internal failure | **500 Internal Server Error** | Return safe message, record detailed cause via internal channels. |
 
-### 3.1. Thứ tự ưu tiên không phải “chọn lỗi đầu tiên tình cờ xuất hiện”
+### 3.1. Precedence is not “pick whichever error happens to fail first”
 
-Nếu cùng request có token không hợp lệ và body cũng sai, tài nguyên bảo vệ nên kiểm tra xác thực trước khi tiết lộ kết quả kiểm tra dữ liệu nhạy cảm. Nếu token hợp lệ nhưng không có quyền với đơn hàng, không trả danh sách sản phẩm hiện có trong đơn của tenant khác.
+If the same request has both an invalid token and a bad body, a protected resource must verify authentication before disclosing sensitive data-validation results. If the token is valid yet lacks access to an order, never return a list of items existing inside another tenant's order.
 
-Một nguyên tắc khả thi:
+A workable guideline:
 
-1. Xác định request có được phép truy cập endpoint và tài nguyên hay không.
-2. Nếu cần, kiểm tra cú pháp và giới hạn kích thước trước khi xử lý sâu để tránh tiêu tốn tài nguyên; phản hồi không được tiết lộ dữ liệu vượt quyền.
-3. Chỉ tổng hợp những lỗi validation **độc lập và an toàn để công bố**.
-4. Nếu gặp lỗi hạ tầng khiến kết quả validation không đầy đủ, không tuyên bố rằng đã kiểm tra mọi quy tắc.
-5. Chọn một mã HTTP hợp lý cho **trạng thái request**; lỗi chi tiết phải tuân theo cùng hợp đồng và quyền.
+1. Determine whether the request is permitted to access the endpoint and resource.
+2. When needed, check syntax and size limits before deep processing to avoid wasting resources; responses must not leak unauthorized data.
+3. Aggregate only validation errors that are **independent and safe to disclose**.
+4. If an infrastructure failure makes validation incomplete, never claim all rules were checked.
+5. Pick one reasonable HTTP code for the **request status**; detailed errors must obey the same contract and permissions.
 
-Trong thực tế, parser hoặc proxy có thể từ chối request sai định dạng **trước** khi ứng dụng xác thực. Vì thế thứ tự trên là nguyên tắc thiết kế ngữ nghĩa và hạn chế lộ thông tin, không phải yêu cầu mọi HTTP server phải chạy filter theo chính xác cùng thứ tự. Điều cần đảm bảo là không công bố thông tin bảo vệ nhờ một đường xử lý lỗi.
+In practice, parsers or proxies may reject malformed requests **before** the application authenticates them. Thus the sequence above is a semantic design and leak-prevention principle, not a demand that every HTTP server execute filters in the exact same order. What must be ensured is that protected information never leaks through an error path.
 
-## 4. Chuẩn phản hồi: Problem Details theo RFC 9457
+## 4. Standard Response Format: Problem Details per RFC 9457
 
-RFC 9457 định nghĩa **Problem Details for HTTP APIs**, thường biểu diễn bằng media type `application/problem+json`. Các thành viên chuẩn bao gồm:
+RFC 9457 defines **Problem Details for HTTP APIs**, typically represented with media type `application/problem+json`. Standard members include:
 
-| Thành viên | Vai trò | Lưu ý |
+| Member | Role | Notes |
 |---|---|---|
-| `type` | Định danh **loại vấn đề**; mặc định là `about:blank` nếu không cung cấp | Nên ổn định, có thể trỏ tới tài liệu giải thích công khai. |
-| `title` | Tóm tắt ngắn cho loại vấn đề | Không nên thay đổi theo từng exception nội bộ. |
-| `status` | Mã HTTP dạng số nếu có trong body | Phải phù hợp với status line thực tế; bản thân body không thay thế status line. |
-| `detail` | Giải thích ngắn cho lần xảy ra lỗi cụ thể | Tránh nội dung nhạy cảm; đây không phải chỗ dán stack trace. |
-| `instance` | Định danh lần xảy ra vấn đề | Có thể dùng URI/định danh hỗ trợ; cân nhắc không đưa token hay ID nhạy cảm vào URL. |
+| `type` | Identifies the **problem type**; defaults to `about:blank` if omitted | Should be stable; may point to public explanatory docs. |
+| `title` | Short summary for the problem type | Should not change per internal exception. |
+| `status` | Numeric HTTP code if included in body | Must match actual status line; body itself does not replace status line. |
+| `detail` | Short explanation for this specific occurrence | Avoid sensitive content; not a place to paste stack traces. |
+| `instance` | Identifies this occurrence of the problem | May use a support URI/ID; avoid placing tokens or sensitive IDs in URLs. |
 
-API được phép thêm **extension members** để hỗ trợ code, field-level errors, correlation ID hay trạng thái có thể thử lại. RFC 9457 không quy định một tên mảng validation duy nhất; `errors` trong ví dụ dưới đây là **quy ước do API thiết kế**, cần tài liệu hóa rõ ràng.
+APIs may add **extension members** to carry codes, field-level errors, correlation IDs, or retryable hints. RFC 9457 does not mandate a single validation array name; `errors` in the example below is an **API-designed convention** that must be documented clearly.
 
-### 4.1. Một phản hồi cho nhiều lỗi kiểm tra dữ liệu
+### 4.1. One response for multiple validation errors
 
-Giả sử server đã xác thực actor và xác nhận quyền tạo đơn. Những điều kiện đầu vào đều được phép công bố:
+Suppose the server authenticated the actor and confirmed permission to create an order. All input conditions are safe to disclose:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -152,116 +152,116 @@ X-Request-ID: req-8c72
 }
 ```
 
-Trong body này, `code`, `requestId`, `errors` và `truncated` là **extension tự định nghĩa**, không phải các field mặc định bắt buộc của RFC 9457. `pointer` theo cú pháp JSON Pointer (RFC 6901): `/items/0/quantity` chỉ đúng vị trí cần sửa. Nếu tên thuộc tính chứa ký tự `~` hoặc `/`, JSON Pointer phải escape lần lượt thành `~0` và `~1`; không tự nối tên thuộc tính từ input không tin cậy.
+In this body, `code`, `requestId`, `errors`, and `truncated` are **custom-defined extensions**, not mandatory default RFC 9457 fields. `pointer` follows JSON Pointer syntax (RFC 6901): `/items/0/quantity` points directly to the location to fix. If property names contain `~` or `/`, JSON Pointer must escape them as `~0` and `~1` respectively; never concatenate property names from untrusted input directly.
 
-Những thông tin nên giữ ổn định trong hợp đồng:
+Information that should stay stable in the contract:
 
-- **HTTP status và `type`:** phân loại vấn đề tổng thể, giúp client nhận biết lớp lỗi.
-- **Mã máy đọc được:** ví dụ `QUANTITY_OUT_OF_RANGE` có thể dùng trong nhiều ngôn ngữ; client không nên parse chữ trong `message`.
-- **Đường dẫn trường:** trỏ tới đúng trường client được phép biết, đủ chính xác để hiển thị lỗi ở form.
-- **Nội dung con người đọc:** đơn giản, tránh phản chiếu dữ liệu nhạy cảm hoặc nêu cấu hình nội bộ.
-- **Thứ tự/giới hạn:** phản hồi có trật tự ổn định và số mục tối đa được công bố để client xử lý dễ dàng.
+- **HTTP status and `type`:** classify the overall problem, helping clients recognize the error class.
+- **Machine-readable codes:** e.g., `QUANTITY_OUT_OF_RANGE` works across languages; clients should never parse `message` prose.
+- **Field paths:** point to exact fields the client is allowed to know, precise enough to render form errors.
+- **Human-readable content:** simple, avoiding echoing sensitive data or exposing internal config.
+- **Order/limits:** deterministic response ordering and a published item cap for easy client handling.
 
-Đây là một hợp đồng mẫu; nếu API chọn `400` cho validation thay vì `422`, phải áp dụng nhất quán từ controller tới OpenAPI, SDK và test.
+This is a sample contract; if an API chooses `400` instead of `422` for validation, apply it consistently from controllers to OpenAPI, SDKs, and tests.
 
-### 4.2. Dùng `detail` và `errors` đúng vai trò
+### 4.2. Using `detail` and `errors` in their proper roles
 
-`detail` nên mô tả tổng quan một request: “Có một số trường cần sửa”. `errors[]` giải thích từng trường hoặc điều kiện đã được phép công bố. Không làm `detail` trở thành một chuỗi nối tất cả lỗi rồi buộc client phân tích bằng dấu phẩy; việc bản địa hóa thông điệp và mở rộng schema sẽ rất khó.
+`detail` should summarize the request overall: “Some fields need correction.” `errors[]` explains each disclosable field or rule. Never turn `detail` into a comma-joined concatenation of all errors forcing clients to split it; localization and schema evolution become very difficult.
 
-Đối với lỗi không gắn với một trường cụ thể, có thể bỏ `pointer` hoặc sử dụng một trường phân loại khác như `target: "order"` do hợp đồng quy định. Không tạo “trường giả” vô nghĩa chỉ để mọi lỗi đều có pointer.
+For errors not tied to a specific field, omit `pointer` or use another classification field such as `target: "order"` defined by contract. Never invent meaningless “fake fields” just so every error has a pointer.
 
-## 5. Kiểm soát số lượng, độ sâu và chi tiết lỗi
+## 5. Controlling Error Count, Depth, and Detail
 
-Trả mọi lỗi phát hiện được nghe có vẻ thân thiện nhưng có thể gây hại:
+Returning every detected error sounds helpful, yet can cause harm:
 
-- Request với hàng nghìn phần tử tạo response khổng lồ và tốn CPU/JSON serialization.
-- Một tập lỗi cho phép dò cấu hình giá, danh sách sản phẩm, địa chỉ, tenant hoặc sự tồn tại của tài khoản.
-- Dữ liệu đầu vào có thể chứa mật khẩu, token hoặc ghi chú cá nhân; lặp lại nguyên giá trị trong response có thể lộ qua log/trình duyệt.
-- Danh sách lỗi không ổn định theo thứ tự xử lý bất đồng bộ khiến frontend khó gắn lỗi vào đúng trường.
-- “Gửi lại mọi exception” làm lộ tên class, đường dẫn, host, SQL, khóa và cấu trúc dependency.
+- Requests with thousands of elements produce massive responses and spike CPU/JSON serialization.
+- Certain error sets allow probing pricing configs, product catalogs, addresses, tenants, or account existence.
+- Input data may hold passwords, tokens, or personal notes; echoing raw values leaks them through logs/browsers.
+- Unstable error ordering from async execution makes it hard for frontends to bind errors to fields.
+- “Returning every exception” leaks class names, paths, hosts, SQL, keys, and dependency topology.
 
-### 5.1. Quy tắc giới hạn cụ thể
+### 5.1. Concrete bounding rules
 
-Một chính sách khả thi là:
+A workable policy:
 
-| Thuộc tính | Ví dụ chính sách | Lý do |
+| Property | Example policy | Reason |
 |---|---|---|
-| Giới hạn lỗi | Trả nhiều nhất **20** lỗi trường trong một response | Tránh response quá lớn và chi phí xử lý không kiểm soát. |
-| Sắp xếp | Theo vị trí trường hoặc thứ tự cố định của hợp đồng | Kết quả có thể dự đoán, không phụ thuộc timing validator. |
-| Loại trùng | Gộp các lỗi trùng mã và đích khi không mất thông tin quan trọng | Giảm nhiễu cho client. |
-| Giới hạn payload | Giới hạn kích thước request, số phần tử và độ sâu JSON ngay ở biên | Không cho input cực lớn ép server chạy hàng triệu lần validation. |
-| Chi tiết dữ liệu | Trả tên trường công khai và thông điệp tổng quát; **không trả raw rejected value** | Hạn chế phản chiếu secret/PII. |
-| Trạng thái bị cắt | Thêm `truncated: true` nếu danh sách vượt mức cho phép | Client biết còn vấn đề khác, có thể sửa và gửi lại. |
-| Localized message | Mã ổn định; message theo ngôn ngữ cho phép | Client dùng code để xử lý, không phụ thuộc câu chữ. |
+| Error cap | Return at most **20** field errors per response | Prevents oversized responses and unbounded processing costs. |
+| Sorting | By field position or fixed contract order | Predictable output independent of validator timing. |
+| Deduplication | Merge errors sharing code and target when no key info is lost | Reduces noise for clients. |
+| Payload limits | Cap request size, element count, and JSON depth at the boundary | Prevents giant inputs from forcing millions of validations. |
+| Data detail | Return public field names and generic messages; **never raw rejected values** | Limits secret/PII reflection. |
+| Truncation state | Set `truncated: true` if list exceeds allowed cap | Client knows more issues remain and can fix and resubmit. |
+| Localized message | Stable codes; messages in permitted language | Clients act on codes, independent of prose. |
 
-Các con số chỉ là **ví dụ**; API có thể chọn 10, 50 hoặc giới hạn theo byte nhưng phải nhất quán và được kiểm thử tải. Không công bố “còn 47 lỗi nữa” nếu số lượng đó tiết lộ thông tin nhạy cảm. Flag `truncated` đã đủ cho nhiều giao diện.
+These numbers are **examples**; an API may pick 10, 50, or a byte limit, provided it is consistent and load-tested. Do not announce “47 more errors remain” if that count discloses sensitive information. The `truncated` flag suffices for most UIs.
 
-### 5.2. Khi nào nên báo một lỗi thay vì tổng hợp?
+### 5.2. When should you report one error instead of aggregating?
 
-Ưu tiên **fail fast** nếu:
+Prefer **fail fast** when:
 
-- Chưa xác thực hoặc chưa biết quyền trên tài nguyên.
-- Request sai định dạng khiến cấu trúc không thể được kiểm tra an toàn.
-- Có lỗi bảo mật như chữ ký token không hợp lệ, sai tenant hoặc dữ liệu vượt phạm vi cho phép.
-- Một validator phụ thuộc dịch vụ bị lỗi và kết quả tổng hợp sẽ gây hiểu nhầm rằng dữ liệu đã được kiểm tra đầy đủ.
-- Việc tổng hợp cần truy vấn nhiều dữ liệu riêng tư hoặc có thể trở thành cơ chế dò thông tin.
+- Unauthenticated or resource permissions are not yet established.
+- Request syntax is malformed so structure cannot be validated safely.
+- A security error occurred such as invalid token signature, wrong tenant, or out-of-scope data.
+- A dependent validator failed and aggregating partial results would falsely suggest full validation ran.
+- Aggregation requires querying extensive private data or could act as an enumeration oracle.
 
-Tổng hợp khi các điều kiện **độc lập, không gây side effect, rẻ về chi phí và được phép công bố**. Ví dụ kiểm tra độ dài, định dạng và số lượng của cùng một DTO có thể tổng hợp; kiểm tra mã khuyến mãi có tồn tại cho một tài khoản khác thường phải thận trọng.
+Aggregate when conditions are **independent, side-effect-free, cheap to compute, and safe to disclose**. For example, length, format, and quantity checks on the same DTO can be aggregated; checking whether a promo code exists on someone else's account requires caution.
 
-## 6. Không làm lộ thông tin qua lỗi: threat model
+## 6. Preventing Information Disclosure Through Errors: Threat Model
 
-| Nguồn rủi ro | Phản hồi nguy hiểm | Phản hồi/kiểm soát nên chọn |
+| Risk source | Dangerous response | Recommended response / control |
 |---|---|---|
-| SQL/database | `duplicate key violates orders_tenant_id_key ...` | `409` với mã `ORDER_CONFLICT` hoặc lỗi trường công khai nếu nguyên nhân đã xác minh; SQL nằm trong log được bảo vệ. |
-| Xác thực | “JWT signature verified with secret X”, full token | `401` + challenge phù hợp; mô tả ngắn `invalid_token`; không trả token hoặc khóa. |
-| Phân quyền | “Order 82 belongs to tenant B” | `403` hoặc `404` theo chính sách; không công bố tenant hay chủ sở hữu khác. |
-| Thông tin tài khoản | “Email này tồn tại nhưng chưa kích hoạt” trong luồng nhạy cảm | Thông điệp ít tiết lộ khi cần chống account enumeration; tách luồng xác minh bằng kênh an toàn. |
-| Hạ tầng | `Connection refused 10.1.2.15:5432`, địa chỉ DB nội bộ | `503` hoặc `500` phù hợp, mã ổn định và request ID; địa chỉ lưu ở log/trace có quyền. |
-| Dữ liệu cá nhân | In toàn bộ địa chỉ, số điện thoại, thẻ thanh toán trong validation error | Chỉ nêu trường và điều kiện; che hoặc bỏ raw input. |
-| Debug information | Stack trace, package name, filename, classpath | Response công khai không chứa stack trace; điều tra bằng hệ thống log/trace. |
-| Ứng dụng đa tenant | Tìm ID tài nguyên cho biết “đã bị xóa bởi admin tenant B” | Không tiết lộ sự tồn tại hoặc lịch sử ngoài quyền; nhất quán trên GET/search/export. |
-| Thời gian phản hồi | Lỗi “không tồn tại” và “không được phép” có khác biệt rõ, cho phép dò trạng thái | Giảm tín hiệu không cần thiết, kiểm thử enumeration theo ngữ cảnh rủi ro; không hứa tuyệt đối constant-time cho mọi route. |
+| SQL/database | `duplicate key violates orders_tenant_id_key ...` | `409` with `ORDER_CONFLICT` code or public field error once cause is verified; SQL stays in protected logs. |
+| Authentication | “JWT signature verified with secret X”, full token | `401` + appropriate challenge; concise `invalid_token`; never echo tokens or keys. |
+| Authorization | “Order 82 belongs to tenant B” | `403` or `404` per policy; never reveal another tenant or owner. |
+| Account info | “This email exists but is not activated” in sensitive flows | Low-disclosure message when preventing account enumeration; handle verification via secure channels. |
+| Infrastructure | `Connection refused 10.1.2.15:5432`, internal DB host | Appropriate `503` or `500`, stable code and request ID; hosts stay in authorized logs/traces. |
+| Personal data | Printing full address, phone, payment card in validation error | Name only the field and rule; mask or drop raw input. |
+| Debug information | Stack traces, package names, filenames, classpaths | Public responses contain zero stack traces; investigate via logs/traces. |
+| Multi-tenant apps | Looking up resource ID reveals “deleted by tenant B admin” | Do not reveal existence or history outside permissions; stay consistent across GET/search/export. |
+| Response timing | Distinct timing between “not found” and “forbidden” enables state probing | Reduce unnecessary signals, test enumeration per risk context; do not promise absolute constant-time across all routes. |
 
-### 6.1. Hai quy tắc bảo mật xuyên suốt
+### 6.1. Two overarching security rules
 
-**Thứ nhất, kiểm tra quyền trước khi công bố lỗi theo tài nguyên.** Nếu user A gửi `DELETE /orders/{id-cua-B}`, API không được trả rằng “đơn của B đã thanh toán nên không thể xóa” dù thao tác cuối bị từ chối. Thông tin trạng thái thanh toán đó thuộc quyền truy cập của B.
+**First, verify authorization before disclosing resource-specific errors.** If user A sends `DELETE /orders/{B-id}`, the API must not reply “B's order is already paid and cannot be deleted” even though the operation is denied. That payment status belongs to B's access scope.
 
-**Thứ hai, response và log có chính sách dữ liệu khác nhau nhưng cùng cần bảo vệ.** Log nội bộ có thể lưu loại exception, trace ID, service, thời gian và call stack khi thực sự cần; vẫn phải tránh ghi access token, refresh token, mật khẩu, dữ liệu thẻ, request body bí mật và thông tin cá nhân không cần thiết. Logging nội bộ không đồng nghĩa có thể lưu vô hạn hoặc truy cập không giới hạn.
+**Second, responses and logs have different data policies, yet both need protection.** Internal logs can record exception types, trace IDs, services, timestamps, and call stacks when genuinely needed; they must still avoid logging access tokens, refresh tokens, passwords, card data, secret request bodies, and unnecessary PII. Internal logging does not mean unlimited retention or unrestricted access.
 
-### 6.2. Không dùng “debug=true” do client điều khiển
+### 6.2. Never support client-controlled “debug=true”
 
-Một anti-pattern nguy hiểm là cho phép `?debug=true` hoặc `X-Debug: true` làm API công khai trả stack trace, SQL hoặc nội dung request. Nếu cần chức năng chẩn đoán nâng cao, đặt sau xác thực đặc quyền, môi trường được kiểm soát và audit; ưu tiên tra cứu nội bộ bằng `requestId` thay vì tăng độ chi tiết của response cho client.
+A dangerous anti-pattern is allowing `?debug=true` or `X-Debug: true` to make public APIs return stack traces, SQL, or request contents. If advanced diagnostics are needed, gate them behind privileged authentication, controlled environments, and auditing; prefer internal lookup by `requestId` over expanding client response verbosity.
 
-## 7. Phân biệt lỗi validation, lỗi nghiệp vụ và lỗi từ dependency
+## 7. Distinguishing Validation, Business, and Dependency Errors
 
-Quy tắc hữu ích khi chọn `4xx` hay `5xx`:
+Helpful rule of thumb when choosing `4xx` vs. `5xx`:
 
-- **Validation của client:** request thiếu trường bắt buộc, có kiểu sai hoặc giá trị ngoài giới hạn hợp đồng; mã `400`/`422` phù hợp với chính sách API.
-- **Xung đột nghiệp vụ có thể hiểu được:** đơn đã thanh toán không thể hủy, version đã thay đổi; có thể dùng `409` hoặc `412` tùy điều kiện.
-- **Lỗi xác thực và phân quyền:** `401`/`403` và có thể `404` để che giấu tài nguyên.
-- **Dependency không sẵn sàng:** client có thể hoàn toàn đúng; không trả `422` chỉ vì Inventory hoặc Pricing timeout. Chọn mã `5xx` hợp lý với vai trò API/gateway và trạng thái xử lý.
-- **Lỗi triển khai không lường trước:** `500`, với response công khai tối giản và bằng chứng nội bộ đầy đủ.
+- **Client validation:** request lacks required fields, has wrong types, or values outside contract bounds; `400`/`422` fits API policy.
+- **Understandable business conflict:** paid order cannot be cancelled, version changed; use `409` or `412` depending on condition.
+- **Authentication and authorization errors:** `401`/`403`, or `404` to conceal resources.
+- **Dependency unavailable:** the client may be completely right; never return `422` just because Inventory or Pricing timed out. Pick a `5xx` code matching the API/gateway role and processing state.
+- **Unforeseen implementation bug:** `500`, with a minimal public response and thorough internal evidence.
 
-Ví dụ checkout cần gọi Pricing và Inventory. Nếu Pricing từ chối coupon vì điều kiện công khai của tài khoản, có thể là lỗi nghiệp vụ. Nếu Pricing timeout, **không suy diễn coupon không hợp lệ**. Hệ thống cần phản hồi lỗi tạm thời, retry có kiểm soát hoặc chuyển sang xử lý bất đồng bộ.
+For example, checkout calls Pricing and Inventory. If Pricing rejects a coupon due to published account eligibility rules, that can be a business error. If Pricing times out, **never infer that the coupon is invalid**. Return a temporary failure, apply controlled retries, or transition to async processing.
 
-### 7.1. Không để nguyên nhân nội bộ làm thay đổi mã lỗi ngẫu nhiên
+### 7.1. Do not let internal causes randomize error codes
 
-Cùng một tình huống client (số lượng vượt giới hạn) không nên lúc trả 400, lúc 409 chỉ vì validator nằm ở service khác nhau. Ghi rõ trong hợp đồng:
+The same client condition (quantity out of range) must not return 400 sometimes and 409 other times simply because different services ran the validator. Specify in the contract:
 
-| Mã lỗi ứng dụng | HTTP status đề xuất | Client cần làm | Thông điệp có thể công bố |
+| Application error code | Suggested HTTP status | What client should do | Disclosable message |
 |---|---|---|---|
-| `REQUEST_VALIDATION_FAILED` | 400 | Sửa cấu trúc/kiểu/trường đầu vào | “Một số trường không hợp lệ.” |
-| `ORDER_VALIDATION_FAILED` | 422 | Sửa giá trị theo quy tắc đã công bố | “Có trường cần điều chỉnh.” |
-| `ORDER_STATE_CONFLICT` | 409 | Tải lại trạng thái hoặc chọn hành động khác | “Không thể thực hiện với trạng thái hiện tại.” |
-| `STALE_VERSION` | 412 | Lấy ETag mới và quyết định lại thao tác | “Tài nguyên đã thay đổi.” |
-| `DEPENDENCY_TEMPORARILY_UNAVAILABLE` | 503 | Retry có backoff nếu an toàn | “Dịch vụ tạm thời không sẵn sàng.” |
-| `INTERNAL_ERROR` | 500 | Báo lỗi hoặc thử lại theo chính sách | “Không thể hoàn tất yêu cầu.” |
+| `REQUEST_VALIDATION_FAILED` | 400 | Fix input structure/types/fields | “One or more fields are invalid.” |
+| `ORDER_VALIDATION_FAILED` | 422 | Fix values per published rules | “Some fields need adjustment.” |
+| `ORDER_STATE_CONFLICT` | 409 | Reload state or pick another action | “Cannot perform this in the current state.” |
+| `STALE_VERSION` | 412 | Fetch latest ETag and re-evaluate | “The resource has changed.” |
+| `DEPENDENCY_TEMPORARILY_UNAVAILABLE` | 503 | Retry with backoff if safe | “Service temporarily unavailable.” |
+| `INTERNAL_ERROR` | 500 | Report error or retry per policy | “Unable to complete the request.” |
 
-Tên mã là ví dụ; quan trọng là client chỉ dựa vào **HTTP status, mã ổn định và dữ liệu hợp đồng**, không dùng câu chữ của exception.
+Code names are illustrative; what matters is that clients rely solely on **HTTP status, stable codes, and contract fields**, never exception wording.
 
-## 8. Nhiều dịch vụ thất bại cùng lúc: không công bố exception chain
+## 8. Multiple Services Failing Together: Never Expose Exception Chains
 
-Một request tổng hợp có thể tạo fan-out:
+A composite request may fan out:
 
 ```mermaid
 sequenceDiagram
@@ -271,18 +271,18 @@ sequenceDiagram
   participant I as Inventory Service
   participant L as Logs / Traces
   C->>API: POST /checkout
-  par Gọi song song
-    API->>P: Lấy giá
+  par Parallel calls
+    API->>P: Fetch price
     P--xAPI: Timeout
   and
-    API->>I: Giữ hàng
-    I--xAPI: 503 tạm thời
+    API->>I: Reserve stock
+    I--xAPI: Transient 503
   end
-  API->>L: Lưu trace + nguyên nhân nội bộ
-  API-->>C: 503 + Problem Details an toàn
+  API->>L: Record trace + internal causes
+  API-->>C: 503 + safe Problem Details
 ```
 
-Client thường **không cần biết** IP của Pricing, tên hàng đợi Inventory hay stack trace của từng dependency. Một phản hồi có thể là:
+Clients normally **do not need to know** Pricing's IP, Inventory's queue name, or each dependency's stack trace. An appropriate response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -301,13 +301,13 @@ X-Request-ID: req-23ad
 }
 ```
 
-`Retry-After: 5` chỉ là ví dụ **khi server có chính sách retry sau 5 giây**; không tự đưa ra mốc thời gian vô căn cứ khi chưa biết thời gian phục hồi. Với thao tác `POST`, client chỉ retry nếu hợp đồng hỗ trợ idempotency và đã xác định tình trạng ghi; một timeout sau khi nghiệp vụ đã commit có thể không an toàn để tự gửi lại.
+`Retry-After: 5` is only an example **when the server has a 5-second retry policy**; never fabricate arbitrary recovery times without basis. For `POST` operations, clients retry only if the contract supports idempotency and write status is reconciled; a timeout after business state committed may not be safe to replay blindly.
 
-### 8.1. Xử lý hiệu ứng một phần ở backend
+### 8.1. Handling partial side effects on the backend
 
-Nếu đã giữ hàng thành công rồi Pricing lỗi, hệ thống phải biết cách **thả hàng, hoàn tác nghiệp vụ, lưu operation để tiếp tục** hoặc xử lý theo một workflow có thể đối soát. HTTP status đơn lẻ không tự tạo transaction xuyên dịch vụ.
+If stock reservation succeeded and Pricing then failed, the system must know how to **release stock, compensate, persist an operation to resume**, or follow a reconcilable workflow. An HTTP status alone never creates cross-service transactions.
 
-Tránh mô hình: trả 500, client không biết gì, trong khi server đã ghi đơn hoặc trừ tiền. Khi thao tác có nhiều bước, có thể dùng operation resource:
+Avoid the pattern: returning 500 while the server already persisted the order or charged money, leaving the client blind. For multi-step operations, consider an operation resource:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -321,17 +321,17 @@ Content-Type: application/json
 }
 ```
 
-Client theo dõi `GET /api/v1/operations/op-717`; kết quả cuối có thể `SUCCEEDED`, `FAILED` hoặc trạng thái nghiệp vụ khác do hợp đồng định nghĩa. `202` **chỉ nghĩa đã tiếp nhận xử lý**, không nghĩa tất cả bước chắc chắn thành công. Operation ID và quyền truy cập phải được giới hạn theo actor/tenant, có retention và chống truy cập trái phép.
+The client polls `GET /api/v1/operations/op-717`; final statuses can be `SUCCEEDED`, `FAILED`, or other contract-defined business states. `202` **only means accepted for processing**, not that all steps are guaranteed to succeed. Operation IDs and access must be scoped to actor/tenant, with retention and unauthorized-access protection.
 
-## 9. Thao tác batch: nhiều kết quả không có nghĩa một danh sách lỗi validation
+## 9. Batch Operations: Multiple Outcomes Do Not Mean One Validation Error List
 
-Giả sử API cho import 100 khách hàng. Có hai phương án **khác nhau về tính nguyên tử**:
+Suppose an API imports 100 customers. Two designs have **different atomicity guarantees**:
 
-**All-or-nothing:** kiểm tra toàn bộ danh sách trước; chỉ commit khi mọi mục hợp lệ. Nếu 8 mục lỗi, trả `422` hoặc `400` theo contract và mảng lỗi theo index; **không có mục nào được tạo**. Phù hợp khi nghiệp vụ yêu cầu tính toàn vẹn của cả tập.
+**All-or-nothing:** validate the entire list upfront; commit only if all items are valid. If 8 items fail, return `422` or `400` per contract with an indexed error array; **zero items are created**. Fits when business integrity requires the entire set.
 
-**Partial success:** xử lý từng mục độc lập; 92 mục thành công, 8 mục thất bại. Có thể trả `200 OK` với cấu trúc summary và per-item results đã công bố, hoặc dùng operation bất đồng bộ với `202` khi xử lý lâu. Không ép mã HTTP chung thành “tất cả thất bại”.
+**Partial success:** process each item independently; 92 succeed, 8 fail. You can return `200 OK` with a published summary and per-item results structure, or use an asynchronous operation returning `202` for long-running imports. Never force the overall HTTP code to say “everything failed”.
 
-Ví dụ phản hồi của **bulk import đồng bộ có partial success**:
+Example response for **synchronous bulk import with partial success**:
 
 ```http
 HTTP/1.1 200 OK
@@ -355,49 +355,49 @@ Cache-Control: no-store
 }
 ```
 
-Ở đây HTTP `200` mô tả rằng **yêu cầu batch đã được xử lý theo hợp đồng partial-success**, và kết quả từng mục nằm trong body. Không sử dụng `207 Multi-Status` chỉ vì “nhiều lỗi”: `207` xuất phát từ WebDAV (RFC 4918), có ngữ nghĩa và cách biểu diễn riêng; một REST API tổng quát nên chỉ chọn nó khi có hợp đồng/khả năng tương thích cụ thể.
+Here HTTP `200` means **the batch request was processed under a partial-success contract**, with per-item results inside the body. Do not use `207 Multi-Status` merely because of “multiple errors”: `207` originates from WebDAV (RFC 4918) with its own semantics and representation; general REST APIs should choose it only for specific contract/interoperability reasons.
 
-Để batch an toàn, cần:
+To keep batches safe, ensure:
 
-- Định danh từng mục ổn định, chống lặp và tránh trả sai kết quả khi client retry.
-- Giới hạn số phần tử trong một request; phân trang hoặc cung cấp file báo cáo nếu kết quả rất lớn.
-- Không cho một mục lỗi làm lộ dữ liệu của tenant khác.
-- Ghi rõ transaction boundary: từng mục độc lập hay toàn bộ tập atomic.
-- Cơ chế xử lý client không gửi lại các mục đã thành công nếu nghiệp vụ không hỗ trợ idempotency.
+- Stable per-item identifiers, deduplication, and accurate results on client retries.
+- Limits on item count per request; paginate or offer a downloadable report for very large results.
+- One failing item never leaks another tenant's data.
+- Clear transaction boundaries: per-item independence vs. whole-batch atomicity.
+- Guidance so clients do not resubmit already-succeeded items if operations lack idempotency.
 
-## 10. Thiết kế contract errors thống nhất
+## 10. Designing a Unified Error Contract
 
-Hợp đồng nên nêu:
+The contract should specify:
 
-| Trường | Bắt buộc theo hợp đồng ví dụ? | Ghi chú |
+| Field | Required by example contract? | Notes |
 |---|---|---|
-| `type`, `title`, `status` | Có | Thành viên Problem Details; `status` trong body phải khớp HTTP thực tế. |
-| `detail` | Tùy chọn | Ngắn gọn, công bố an toàn, không dùng để client parse. |
-| `code` | Có | Mã ứng dụng ổn định, không phản ánh tên exception nội bộ. |
-| `requestId` | Có khi hệ thống sinh/đọc được | Định danh tương quan để hỗ trợ điều tra; không dùng token hoặc request body làm ID. |
-| `errors[]` | Khi có nhiều vấn đề được phép liệt kê | Dùng schema riêng, mỗi item có `code` và `field`/`pointer` khi phù hợp. |
-| `truncated` | Khi dùng giới hạn số lỗi | Cho biết còn vấn đề chưa trả, không nhất thiết tiết lộ tổng số thật. |
-| `Retry-After` | Khi có hướng dẫn retry có căn cứ | Là HTTP response header, không phải yêu cầu cho mọi lỗi 503. |
+| `type`, `title`, `status` | Yes | Problem Details members; body `status` must match actual HTTP status. |
+| `detail` | Optional | Concise, safe to disclose, never parsed by clients. |
+| `code` | Yes | Stable application code, never reflecting internal exception names. |
+| `requestId` | Yes when generated/read by system | Correlation ID aiding investigation; never use tokens or request bodies as IDs. |
+| `errors[]` | When multiple disclosable issues exist | Uses dedicated schema; items include `code` and `field`/`pointer` where applicable. |
+| `truncated` | When capping error counts | Signals unreturned issues remain without necessarily disclosing exact totals. |
+| `Retry-After` | When grounded retry guidance exists | An HTTP response header, not mandatory for every 503 error. |
 
-**Không ép tất cả tình huống phải có mảng `errors[]`.** Với lỗi xác thực hoặc 500, thường chỉ cần `type`, `title`, `status`, `code` và `requestId`. Client có thể coi việc thiếu mảng là hợp lệ theo schema.
+**Do not force an `errors[]` array onto every scenario.** For auth failures or 500s, `type`, `title`, `status`, `code`, and `requestId` usually suffice. Clients should treat an absent array as valid per schema.
 
-### 10.1. Quy tắc đặt mã lỗi
+### 10.1. Rules for naming error codes
 
-Mã ứng dụng nên:
+Application codes should:
 
-1. Bền vững qua thay đổi ngôn ngữ và framework; ví dụ `ORDER_VALIDATION_FAILED` thay cho tên class `MethodArgumentNotValidException`.
-2. Có đủ độ phân biệt để client chọn hành động; không tạo mã chi tiết mô tả bảng SQL hoặc cấu trúc hệ thống.
-3. Có chủ sở hữu và quy trình thêm/sửa/deprecate; không tái sử dụng một mã cho ý nghĩa khác.
-4. Được tài liệu hóa cùng HTTP status và trường hợp sử dụng trong OpenAPI.
-5. Không dùng mã quá chi tiết cho tài nguyên mà người gọi không có quyền, ví dụ `TENANT_B_ORDER_EXPIRED`.
+1. Endure across language and framework changes; e.g. `ORDER_VALIDATION_FAILED` instead of class name `MethodArgumentNotValidException`.
+2. Distinguish outcomes cleanly enough for clients to act; avoid overly granular codes revealing SQL tables or internal structure.
+3. Have an owner and an add/edit/deprecate process; never repurpose a code for another meaning.
+4. Be documented alongside HTTP statuses and usage scenarios in OpenAPI.
+5. Never use codes exposing details of unauthorized resources, such as `TENANT_B_ORDER_EXPIRED`.
 
-Với mã lỗi trường, ưu tiên mã ổn định như `REQUIRED`, `OUT_OF_RANGE`, `INVALID_FORMAT` khi việc công bố an toàn. `message` là chuỗi hiển thị cho người dùng, có thể được dịch mà không thay đổi logic client.
+For field error codes, prefer stable tokens like `REQUIRED`, `OUT_OF_RANGE`, `INVALID_FORMAT` when safe to disclose. `message` is user-facing display text, translatable without altering client logic.
 
-## 11. Java/Spring Boot: xử lý validation nhiều lỗi an toàn
+## 11. Java/Spring Boot: Safe Multi-Error Validation Handling
 
-Ví dụ dựa trên **Spring Boot 3 / Spring MVC / Jakarta Bean Validation**. Đoạn mã minh họa cơ chế: ứng dụng cần dependency Web, Validation và Security tương ứng; cần điều chỉnh schema DTO và business rules cho hệ thống thực.
+Examples use **Spring Boot 3 / Spring MVC / Jakarta Bean Validation**. Code snippets illustrate mechanisms: applications need matching Web, Validation, and Security dependencies, plus real DTO schemas and business rules.
 
-### 11.1. DTO có ràng buộc đầu vào
+### 11.1. DTO with input constraints
 
 ```java
 import jakarta.validation.Valid;
@@ -421,7 +421,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Controller có thể dùng:
+A controller can use:
 
 ```java
 import jakarta.validation.Valid;
@@ -447,11 +447,11 @@ public class OrderController {
 }
 ```
 
-`OrderApplicationService` và `OrderResponse` là lớp ứng dụng minh họa. Trong hệ thống thực, service phải kiểm tra quyền tạo đơn, tenant, quy tắc nghiệp vụ, tính nguyên tử và idempotency. Bean Validation chỉ chứng minh các ràng buộc đã khai báo ở DTO, không chứng minh các kiểm soát đó.
+`OrderApplicationService` and `OrderResponse` are illustrative application types. In production, the service must enforce order creation permissions, tenant checks, business rules, atomicity, and idempotency. Bean Validation only proves constraints declared on the DTO, not those controls.
 
-### 11.2. Dùng ProblemDetail và giới hạn lỗi
+### 11.2. Using ProblemDetail and capping errors
 
-Spring MVC thường phát sinh `MethodArgumentNotValidException` khi ràng buộc `@Valid` của request body không thỏa. Một handler có thể trả mảng lỗi giới hạn và **không phản chiếu rejected value**:
+Spring MVC typically throws `MethodArgumentNotValidException` when `@Valid` constraints on a request body fail. A handler can return a bounded error array and **never echo rejected values**:
 
 ```java
 import java.net.URI;
@@ -502,25 +502,25 @@ public class ApiValidationExceptionHandler extends ResponseEntityExceptionHandle
             "truncated",
             ex.getBindingResult().getFieldErrorCount() > MAX_PUBLIC_ERRORS);
 
-        // ResponseEntityExceptionHandler trả problem body theo status,
-        // không gửi exception hoặc rejected value ra client.
+        // ResponseEntityExceptionHandler returns the problem body per status,
+        // without sending exceptions or rejected values to the client.
         return handleExceptionInternal(
             ex, problem, headers, HttpStatus.BAD_REQUEST, request);
     }
 }
 ```
 
-Giải thích giới hạn:
+Explaining the limitations:
 
-- Ví dụ dùng `field` theo cú pháp field path của Spring (như `items[0].quantity`), **không** giả định đó là JSON Pointer. Nếu muốn dùng `pointer`, phải có bộ chuyển đổi và kiểm tra escape đúng cú pháp JSON Pointer.
-- Mã `INVALID_FIELD` và message rất tổng quát để tránh vô tình phản chiếu input. Với DTO công khai đã được duyệt, có thể ánh xạ các constraint như `@Min`, `@NotBlank` sang mã cụ thể hơn. Không trả `error.getRejectedValue()` hoặc exception message trực tiếp.
-- Mẫu dùng `400` cho Bean Validation và có giới hạn 20 mục; muốn dùng `422` thì phải quy định rõ phân loại và đổi cả handler/test/OpenAPI.
-- Phần `truncated` trên dựa vào số lỗi trường gốc; nếu sau khi gộp lỗi trùng mà vẫn muốn biết **chính xác** danh sách bị cắt, cần chuẩn hóa/deduplicate trước khi tính. Đó là một quyết định hợp đồng, không phải đặc tính có sẵn.
-- Code chưa bao gồm lỗi kiểm tra liên trường, lỗi nghiệp vụ hoặc exception xảy ra bên ngoài MVC. Chúng cần mapping riêng để tránh ghi đè semantics HTTP.
+- The example uses `field` with Spring's field path syntax (like `items[0].quantity`), **not** assuming it is a JSON Pointer. If using `pointer`, implement a converter and verify proper JSON Pointer escaping.
+- `INVALID_FIELD` and the message are kept very general to avoid accidentally echoing inputs. On approved public DTOs, constraints like `@Min` and `@NotBlank` can be mapped to more specific codes. Never return `error.getRejectedValue()` or raw exception messages directly.
+- The sample uses `400` for Bean Validation with a 20-item limit; if choosing `422`, specify the split clearly and update handler, tests, and OpenAPI together.
+- `truncated` above relies on the original field error count; if you want to report **exact** truncation after deduplication, normalize/deduplicate before counting. That is a contract choice, not an automatic behavior.
+- The code does not yet cover cross-field validation, business errors, or exceptions outside MVC. Those need dedicated mappings so HTTP semantics are never overwritten.
 
-### 11.3. Ánh xạ lỗi nghiệp vụ và lỗi hệ thống
+### 11.3. Mapping business and system errors
 
-Không nên dùng `catch (Exception e) { return 400; }` trong controller. Định nghĩa lỗi nghiệp vụ có tên ổn định, tách khỏi lỗi dependency:
+Never write `catch (Exception e) { return 400; }` in controllers. Define stably named business exceptions separate from dependency failures:
 
 ```java
 import java.net.URI;
@@ -546,27 +546,27 @@ public class OrderBusinessErrorHandler {
 }
 ```
 
-`OrderStateConflictException` là **kiểu exception do ứng dụng tự định nghĩa**. Handler chỉ dùng mã và thông điệp **đã được duyệt**, không copy `ex.getMessage()`. Với các lỗi server bất ngờ, cấu hình error handling chung cần phản hồi `500` tối giản và log exception ở kênh nội bộ được bảo vệ. Không để debug error pages, SQL hay stack trace lọt ra production.
+`OrderStateConflictException` is an **application-defined exception type**. The handler uses only **approved** codes and messages, never copying `ex.getMessage()`. For unexpected server errors, global error handling must emit a minimal `500` response and log the exception on a protected internal channel. Never let debug error pages, SQL, or stack traces escape to production.
 
-**Chú ý về bảo mật Spring Security:** lỗi xác thực và phân quyền có thể được xử lý trong **security filter chain trước khi tới controller**, vì thế `@RestControllerAdvice` không thay thế `AuthenticationEntryPoint` và `AccessDeniedHandler`. Với Bearer token, đảm bảo `401` kèm `WWW-Authenticate`; `403` có thể kèm thông tin `insufficient_scope` khi phù hợp, nhưng không công bố quyền hay tài nguyên ngoài phạm vi cho phép.
+**Spring Security note:** authentication and authorization errors can occur in the **security filter chain before reaching controllers**, so `@RestControllerAdvice` does not replace `AuthenticationEntryPoint` and `AccessDeniedHandler`. With Bearer tokens, ensure `401` carries `WWW-Authenticate`; `403` may carry `insufficient_scope` when appropriate, without revealing unauthorized permissions or resources.
 
-### 11.4. Lỗi parse JSON và lỗi nhiều trường không giống nhau
+### 11.4. JSON parse failures vs. multi-field validation errors
 
-Ví dụ `"items": "abc"` trong khi DTO đòi danh sách thường gây lỗi đọc message (như `HttpMessageNotReadableException`), không phải `MethodArgumentNotValidException`. Nên trả mã lỗi parse như `MALFORMED_REQUEST` với `400`, không cố suy đoán toàn bộ danh sách field errors khi parser chưa tạo được đối tượng hợp lệ. Handler và cấu hình mặc định cũng cần được kiểm tra để không trả đoạn JSON đầu vào chứa bí mật.
+For instance, `"items": "abc"` when a DTO expects a list usually triggers a message-reading failure (`HttpMessageNotReadableException`), not `MethodArgumentNotValidException`. Return a parse error code like `MALFORMED_REQUEST` with `400`, rather than attempting to guess a full list of field errors when the parser could not construct a valid object. Check handlers and framework defaults so raw JSON fragments holding secrets are never echoed.
 
-## 12. Trace, logs và correlation ID: đủ điều tra mà không lộ dữ liệu
+## 12. Traces, Logs, and Correlation IDs: Investigate Without Leaking
 
-Khi nhiều dependency cùng thất bại, cần **ghi đầy đủ các nguyên nhân đã chuẩn hóa ở nội bộ**, không nối chúng vào phản hồi công khai.
+When multiple dependencies fail together, **record all normalized causes internally** rather than concatenating them into the public response.
 
-| Kênh | Nên ghi | Cần tránh |
+| Channel | Should record | Must avoid |
 |---|---|---|
-| HTTP response | HTTP status, problem `type`, mã lỗi, request ID, lỗi trường an toàn | SQL, host nội bộ, stack trace, secret, email/địa chỉ của người khác |
-| Structured log | Request/correlation ID, route template, service, error category, dependency, elapsed time, kết quả | Raw Authorization, cookie, refresh token, toàn bộ request body chứa PII |
-| Trace | Span theo dependency, latency, mã lỗi, retry/circuit breaker, liên kết các bước | Nhúng dữ liệu thanh toán, token hoặc payload nhạy cảm vào attributes |
-| Metrics | Tỷ lệ 4xx/5xx theo route, loại lỗi, latency, saturation, retry | Label theo request ID/user ID/secret gây cardinality cao và rò thông tin |
-| Audit | Actor/tenant được phép ghi nhận, hành động, đối tượng, quyết định quyền, thay đổi nhạy cảm | Log tất cả dữ liệu tài nguyên hoặc cấp quyền xem audit quá rộng |
+| HTTP response | HTTP status, problem `type`, error code, request ID, safe field errors | SQL, internal hosts, stack traces, secrets, other users' emails/addresses |
+| Structured logs | Request/correlation ID, route template, service, error category, dependency, elapsed time, outcome | Raw Authorization, cookies, refresh tokens, full request bodies containing PII |
+| Traces | Per-dependency spans, latency, error codes, retry/circuit breaker, step links | Embedding payment data, tokens, or sensitive payloads in attributes |
+| Metrics | 4xx/5xx rates by route, error category, latency, saturation, retries | High-cardinality/leaky labels like request ID, user ID, secrets |
+| Audit | Authorized actor/tenant, action, target object, permission decision, sensitive mutations | Logging all resource payloads or granting overly broad audit read access |
 
-Ví dụ **log giả định đã loại dữ liệu nhạy cảm**:
+Example **hypothetical sanitized log**:
 
 ```json
 {
@@ -586,17 +586,17 @@ Ví dụ **log giả định đã loại dữ liệu nhạy cảm**:
 }
 ```
 
-Log nội bộ này cũng phải được bảo vệ bằng phân quyền, retention, mã hóa và redaction. Không phải dữ liệu nào “nội bộ” cũng được phép ghi: có dữ liệu cá nhân phải được tối thiểu hóa hoặc bỏ hoàn toàn.
+Internal logs must also be protected by access controls, retention limits, encryption, and redaction. Not every “internal” piece of data may be logged: some personal data must be minimized or excluded altogether.
 
-### 12.1. Sinh và sử dụng request ID
+### 12.1. Generating and using request IDs
 
-Hệ thống nên tạo ID tại biên tin cậy hoặc xác minh/chuẩn hóa ID từ upstream được phép. Client có thể gửi `X-Request-ID`, nhưng **không được tin vô điều kiện** vào giá trị tùy ý dài vô hạn hoặc chứa ký tự điều khiển. Sau khi có ID hợp lệ, trả nó cho client, truyền xuống các service, gắn với trace/log và cho đội hỗ trợ tra cứu.
+The system should generate IDs at a trusted boundary or validate/normalize IDs from permitted upstreams. Clients may send `X-Request-ID`, yet **unbounded lengths or control characters must never be trusted blindly**. Once a valid ID is established, return it to the client, propagate it downstream, attach it to traces/logs, and use it for support lookup.
 
-Correlation ID **không phải bí mật xác thực** và không cấp quyền đọc log. Không cung cấp endpoint công khai kiểu `GET /debug/{requestId}` trả raw stack trace chỉ vì người gọi biết request ID.
+A correlation ID **is not an authentication secret** and grants no right to read logs. Never expose a public endpoint like `GET /debug/{requestId}` returning raw stack traces merely because the caller knows the request ID.
 
-## 13. OpenAPI: mô tả chi tiết contract nhiều lỗi
+## 13. OpenAPI: Describing Multi-Error Contracts in Detail
 
-Một mô tả OpenAPI 3.1 rút gọn cho endpoint tạo đơn:
+A condensed OpenAPI 3.1 spec for the order creation endpoint:
 
 ```yaml
 openapi: 3.1.0
@@ -708,39 +708,39 @@ components:
           type: string
 ```
 
-**Điểm cần thống nhất khi áp dụng:** schema ví dụ chấp nhận cả `field` (như handler Bean Validation ở mục 11) và `pointer` (như lỗi nghiệp vụ 422 ở mục 4). Một lỗi cụ thể chỉ cần một kiểu đường dẫn đã được hợp đồng định nghĩa, và nên chuẩn hóa về một kiểu nếu có thể. Cần tài liệu hóa sự khác nhau giữa `400` cho lỗi Bean Validation và `422` cho lỗi nghiệp vụ; không để API triển khai một kiểu còn OpenAPI mô tả kiểu khác.
+**Point to unify in practice:** the example schema accepts both `field` (used by the Bean Validation handler in section 11) and `pointer` (used in the 422 business error in section 4). Any specific error only needs one contracted path style, and unifying on a single style is preferred when possible. Document the difference between `400` for Bean Validation and `422` for business validation; never implement one behavior while OpenAPI documents another.
 
-Có thể cải tiến đặc tả bằng `oneOf` cho từng loại lỗi và response example cụ thể. Nhưng ngay cả một schema chung cũng cần phân biệt được lỗi có `errors[]` với lỗi server chỉ có mã tổng quát. Client generator phải giữ HTTP status và headers, không rút gọn mọi lỗi thành một chuỗi duy nhất.
+The spec can be refined using `oneOf` per error type and concrete response examples. Even a shared schema should distinguish errors carrying `errors[]` from server failures carrying only a generic code. Client generators must preserve HTTP statuses and headers rather than collapsing all errors into a single string.
 
-## 14. Kiểm thử: đúng mã, đúng thông tin, đúng hiệu quả nghiệp vụ
+## 14. Testing: Right Code, Right Details, Right Business Outcome
 
-### 14.1. Ma trận kiểm thử cốt lõi
+### 14.1. Core test matrix
 
-| Mã test | Dữ liệu/tình huống | Kết quả phải xác minh |
+| Test ID | Input / scenario | What must be verified |
 |---|---|---|
-| VAL-01 | Hai trường DTO cùng sai | Trả 400, có hai lỗi trường công khai, không có raw rejected values. |
-| VAL-02 | JSON không parse được | Trả 400 với mã parse; không lộ body, parser stack trace hoặc tên class. |
-| VAL-03 | 25 lỗi trường độc lập | Trả tối đa 20 mục, `truncated` phù hợp, thứ tự ổn định. |
-| VAL-04 | Một trường vi phạm hai ràng buộc | Gộp/giữ theo policy đã công bố; không trả trùng vô ích. |
-| VAL-05 | Nhiều lỗi nghiệp vụ được phép công bố | Trả 422 với codes và pointers đúng schema, không ghi đơn. |
-| AUTH-01 | Token thiếu/sai/hết hạn | 401 + `WWW-Authenticate`; không trả lỗi dữ liệu bảo vệ. |
-| AUTH-02 | Token hợp lệ nhưng thiếu quyền tạo đơn | 403; không trả gợi ý kiểm tra dữ liệu của tenant khác. |
-| TEN-01 | Truy cập tài nguyên tenant khác | 403/404 theo policy; không rò tên tenant, nội dung, trạng thái. |
-| CON-01 | Trạng thái tài nguyên xung đột | 409/412 đúng điều kiện; client có mã ổn định để giải quyết. |
-| DEP-01 | Pricing timeout trong request hợp lệ | 503/5xx phù hợp, response không chứa URL nội bộ, log có trace. |
-| DEP-02 | Hai dependency hỏng cùng lúc | Không gửi exception chain; nội bộ có bằng chứng từng lỗi. |
-| SYS-01 | Runtime exception không dự kiến | 500, body tổng quát, không có stack trace/SQL/token. |
-| BATCH-01 | All-or-nothing có một item lỗi | Không có item nào commit; errors theo item hợp lệ. |
-| BATCH-02 | Partial success | Số thành công/thất bại khớp trạng thái lưu thật; client biết mục nào đã xử lý. |
-| RET-01 | Client retry POST sau timeout | Không tạo trùng đơn nếu dùng idempotency key và store kết quả đúng. |
-| DOC-01 | Responses ở 400/401/403/409/422/503 | Đúng schema OpenAPI, HTTP status/header, Content-Type. |
-| LEAK-01 | Input chứa token, SQL fragment, email, ký tự điều khiển | Response và log được redaction; không phản chiếu dữ liệu nhạy cảm. |
+| VAL-01 | Two DTO fields invalid simultaneously | Returns 400 with two public field errors, zero raw rejected values. |
+| VAL-02 | Unparseable JSON | Returns 400 with parse code; never leaks body, parser stack trace, or class names. |
+| VAL-03 | 25 independent field errors | Returns at most 20 items, accurate `truncated` flag, stable order. |
+| VAL-04 | One field violates two constraints | Merged/preserved per published policy; no noisy duplication. |
+| VAL-05 | Multiple disclosable business errors | Returns 422 with schema-compliant codes and pointers; no order written. |
+| AUTH-01 | Missing/invalid/expired token | 401 + `WWW-Authenticate`; does not expose protected validation errors. |
+| AUTH-02 | Valid token lacking permission to create order | 403; never hints at checking another tenant's data. |
+| TEN-01 | Accessing another tenant's resource | 403/404 per policy; leaks no tenant name, content, or state. |
+| CON-01 | Conflicting resource state | 409/412 under right conditions; client gets stable code to resolve. |
+| DEP-01 | Pricing times out on valid request | Appropriate 503/5xx, response lacks internal URLs, logs carry trace. |
+| DEP-02 | Two dependencies fail together | Does not return exception chain; internal logs capture evidence of each. |
+| SYS-01 | Unforeseen runtime exception | 500, generic body, zero stack trace/SQL/tokens. |
+| BATCH-01 | All-or-nothing batch with one bad item | Zero items committed; valid per-item errors. |
+| BATCH-02 | Partial success | Success/failure counts match persisted state; client knows which items succeeded. |
+| RET-01 | Client retries POST after timeout | No duplicate order when using idempotency key and proper result store. |
+| DOC-01 | Responses across 400/401/403/409/422/503 | Match OpenAPI schema, HTTP status/headers, Content-Type. |
+| LEAK-01 | Input contains tokens, SQL fragments, email, control chars | Responses and logs redact safely; sensitive data not echoed. |
 
-Nên kiểm tra **database, outbox, audit và side effect** sau các test lỗi. Một API có thể trả 422 nhưng đã đặt hàng thành công trước khi chạy validator cuối; khi đó hợp đồng “không tạo đơn” bị vi phạm.
+Verify **database, outbox, audit, and side effects** after failure tests. An API might return 422 yet already have persisted an order before the final validator ran, violating the “no order created” contract.
 
-### 14.2. Ví dụ MockMvc cho lỗi nhiều trường
+### 14.2. MockMvc example for multi-field errors
 
-Ví dụ dưới đây giả định có controller và `ApiValidationExceptionHandler` ở mục 11:
+This example assumes the controller and `ApiValidationExceptionHandler` from section 11 exist:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -786,84 +786,84 @@ class OrderErrorContractTest {
 }
 ```
 
-**Lưu ý về tiền điều kiện của test:** ví dụ dùng `spring-security-test` để tạo JWT giả lập mang authority `SCOPE_orders:create`. Dự án phải cấu hình security matcher/authority tương ứng, nếu không filter có thể trả 401/403 trước khi Bean Validation chạy. Kiểm thử thêm việc response không chứa rejected value; không nới lỏng bảo mật chỉ để test validation chạy. MockMvc có thể kiểm tra serializer/controller nhưng JWT được mock **không chứng minh** chữ ký, issuer/audience thực được xác minh; cần test tích hợp riêng và kiểm tra trạng thái database.
+**Note on test preconditions:** the example uses `spring-security-test` to construct a mock JWT with authority `SCOPE_orders:create`. The project must configure matching security matchers/authorities, otherwise filters may return 401/403 before Bean Validation executes. Also assert the response lacks rejected values; never relax security just to let validation tests run. MockMvc exercises serializers/controllers, yet a mocked JWT **does not prove** real signature or issuer/audience verification works; write separate integration tests and check database state.
 
-## 15. Bài tập thực hành: API nhập hàng nhiều điều kiện
+## 15. Practice Exercise: Multi-Condition Warehouse Receipt API
 
-### Đề bài
+### Prompt
 
-REST API `POST /api/v1/receipts` nhận một phiếu nhập với 50 dòng hàng. Nghiệp vụ yêu cầu:
+REST API `POST /api/v1/receipts` receives a warehouse receipt with 50 line items. Business rules require:
 
-- Mỗi dòng có `sku`, `quantity` (1–500) và `warehouseId`; một số SKU không được phép nhập vào kho lạnh.
-- Người gọi thuộc một tenant và có quyền `receipts:create`; không được nhận bất kỳ thông tin nào của kho tenant khác.
-- Nếu **bất kỳ dòng nào sai**, toàn bộ phiếu **không được tạo**.
-- Trong giờ cao điểm, Warehouse Service có thể timeout; client có thể retry với `Idempotency-Key`.
-- Hợp đồng công bố nhiều nhất 10 lỗi trường/request; lỗi server không lộ exception, SQL hoặc hostname.
-- Mỗi response lỗi có mã ổn định và request ID; hệ thống có logging/tracing theo quyền.
+- Each line has `sku`, `quantity` (1–500), and `warehouseId`; certain SKUs are disallowed in cold-storage warehouses.
+- The caller belongs to a tenant and holds `receipts:create`; must never receive any information about another tenant's warehouses.
+- If **any line is invalid**, the entire receipt **must not be created**.
+- During peak hours, Warehouse Service may time out; clients can retry with `Idempotency-Key`.
+- The contract publishes at most 10 field errors per request; server errors leak no exceptions, SQL, or hostnames.
+- Every error response carries a stable code and request ID; the system enforces role-scoped logging/tracing.
 
-Hãy thiết kế:
+Design:
 
-1. Ma trận HTTP status cho: thiếu token, thiếu quyền, JSON sai cấu trúc, 12 lỗi số lượng, SKU không tương thích kho, kho tenant khác, Warehouse timeout, idempotency-key trùng với payload khác.
-2. Một Problem Details response khi có bốn lỗi công khai, gồm `errors[]` và `truncated` theo hợp đồng.
-3. Thứ tự kiểm tra authentication, tenant membership, DTO validation, kiểm tra kho và transaction ghi phiếu.
-4. Quy trình tổng hợp lỗi tối đa 10 mục, xử lý lỗi trùng, thứ tự ổn định và không phản chiếu input nhạy cảm.
-5. Luồng retry an toàn khi request đã commit nhưng client mất kết nối; cách trả lại kết quả theo khóa idempotency.
-6. Mô tả OpenAPI và ít nhất 8 test gồm security, validation, transaction, timeout và log sanitization.
+1. An HTTP status matrix for: missing token, missing permission, malformed JSON, 12 quantity errors, SKU incompatible with warehouse, cross-tenant warehouse, Warehouse timeout, duplicate idempotency key with a different payload.
+2. A Problem Details response when four public errors occur, including `errors[]` and `truncated` per contract.
+3. Evaluation order across authentication, tenant membership, DTO validation, warehouse checks, and the persistence transaction.
+4. Procedure for aggregating up to 10 items, handling duplicate errors, preserving stable order, and avoiding sensitive input reflection.
+5. Safe retry flow when the request committed before the client lost connection; how to return the prior result by idempotency key.
+6. OpenAPI spec and at least 8 tests covering security, validation, transactions, timeouts, and log sanitization.
 
-### Gợi ý lập luận
+### Reasoning hints
 
-| Tình huống | Quyết định hợp lý |
+| Scenario | Reasonable decision |
 |---|---|
-| Không có token | 401 và challenge xác thực; không tiết lộ chi tiết kho. |
-| Có token nhưng thiếu `receipts:create` | 403; không cố kiểm tra kho trước khi từ chối quyền. |
-| Cú pháp JSON sai | 400 với lỗi tổng quát; không đoán tất cả trường khi chưa parse được. |
-| 12 giá trị quantity sai | 400/422 theo quy ước (đề bài chọn thống nhất), tối đa 10 lỗi, `truncated: true`. |
-| SKU không được nhập kho lạnh | 422 nếu thuộc quy tắc nghiệp vụ đã công bố và kho thuộc quyền. |
-| Warehouse thuộc tenant khác | 403/404 theo chính sách, không nêu tên chủ sở hữu; bảo vệ dữ liệu trước validation. |
-| Warehouse Service timeout | 503/5xx phù hợp, không gắn lỗi “warehouseId invalid” khi chưa kiểm chứng được. |
-| Cùng idempotency key nhưng payload khác | 409 hoặc mã xung đột theo hợp đồng; không tạo phiếu mới. |
+| Missing token | 401 and authentication challenge; reveal no warehouse details. |
+| Token present without `receipts:create` | 403; never check warehouses before denying permission. |
+| Malformed JSON syntax | 400 with generic error; never guess all fields before parsing succeeds. |
+| 12 invalid quantity values | 400/422 per chosen convention, max 10 errors, `truncated: true`. |
+| SKU disallowed in cold warehouse | 422 if part of published business rules and warehouse is authorized. |
+| Warehouse belongs to another tenant | 403/404 per policy, never name the owner; enforce authorization before validation. |
+| Warehouse Service timeout | Appropriate 503/5xx; never blame “warehouseId invalid” when unverified. |
+| Same idempotency key, different payload | 409 or contract conflict code; never create a new receipt. |
 
-Một thiết kế có giá trị phải đảm bảo **toàn bộ phiếu không được commit** khi bất kỳ validation được yêu cầu nào thất bại. Kết quả trả về phải phản ánh trạng thái nghiệp vụ thật, kể cả khi có timeout hoặc retry, chứ không chỉ là JSON có đủ field.
+A sound design ensures **zero database commits occur for the entire receipt** whenever any required validation fails. Responses must reflect true business state—including across timeouts and retries—rather than merely producing JSON with the right field names.
 
-## 16. Các phản mẫu dễ mắc
+## 16. Common Anti-Patterns
 
-1. **Nối mọi exception message vào response:** làm lộ SQL, token, stack trace và cấu trúc nội bộ.
-2. **Bắt mọi exception và trả 400:** che lỗi hạ tầng, khiến client sửa dữ liệu vô ích và đánh lừa giám sát.
-3. **Trả tất cả lỗi không giới hạn:** bị lợi dụng để tiêu tốn tài nguyên hoặc dò dữ liệu.
-4. **Chỉ trả lỗi đầu tiên trong mọi trường hợp:** trải nghiệm nhập liệu kém, client phải thử nhiều lần khi lỗi độc lập có thể tổng hợp an toàn.
-5. **Đưa toàn bộ rejected values vào `errors[]`:** vô tình phản chiếu mật khẩu/PII và ký tự nguy hiểm.
-6. **Đánh giá data validation trước quyền truy cập tài nguyên:** có thể tiết lộ trạng thái của tenant khác qua thông báo lỗi.
-7. **Đưa tên exception Java thành public code:** thay đổi framework làm hỏng client và tiết lộ chi tiết triển khai.
-8. **Dùng 422 khi dependency timeout:** gán trách nhiệm cho client dù request hợp lệ.
-9. **Trả 200 với mảng errors nhưng bỏ trạng thái từng item:** client không biết có bao nhiêu dữ liệu đã được ghi trong batch.
-10. **Trả 202 rồi coi như thành công hoàn tất:** xóa mờ trách nhiệm theo dõi job, retry và đối soát.
-11. **Lặp POST sau timeout mà không có idempotency:** có thể tạo đơn/thanh toán hai lần.
-12. **Log raw Authorization hoặc request body cho mục đích debug:** rò dữ liệu qua hệ thống quan sát.
-13. **Tin request ID do client tùy ý gửi:** có nguy cơ log injection, payload quá dài và sai tương quan.
-14. **OpenAPI khác phản hồi thực:** SDK có thể thiếu field, hiểu sai lỗi 400/422 hoặc không xử lý Retry-After.
+1. **Concatenating every exception message into responses:** leaks SQL, tokens, stack traces, and internal structure.
+2. **Catching every exception and returning 400:** hides infrastructure errors, causes futile client edits, and skews monitoring.
+3. **Returning unlimited error arrays:** open to resource exhaustion or data-probing abuse.
+4. **Returning only the first error in every case:** poor form UX, forcing multiple round-trips when independent errors can be aggregated safely.
+5. **Putting all rejected values into `errors[]`:** accidentally echoes passwords/PII and dangerous characters.
+6. **Running data validation before resource access checks:** leaks another tenant's state via error messages.
+7. **Exposing Java exception names as public codes:** framework refactors break clients and leak implementation details.
+8. **Using 422 when a dependency times out:** blames the client despite a valid request.
+9. **Returning 200 with an errors array while omitting per-item status:** clients cannot tell how much data persisted in a batch.
+10. **Returning 202 and treating it as final success:** obscures job tracking, retries, and reconciliation duties.
+11. **Replaying POST after timeout without idempotency:** creates duplicate orders or double charges.
+12. **Logging raw Authorization headers or request bodies for debugging:** leaks sensitive data through observability pipelines.
+13. **Trusting arbitrary client-sent request IDs:** risks log injection, oversized payloads, and correlation tampering.
+14. **OpenAPI drifting from actual responses:** SDKs miss fields, misread 400/422, or ignore Retry-After.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-- [ ] Mã HTTP thể hiện đúng kết quả của request: 400/422 cho validation, 401/403 cho xác thực/quyền, 409/412 cho xung đột, 5xx cho lỗi hạ tầng phù hợp.
-- [ ] Phản hồi dùng `application/problem+json` với `type`, `title`, `status` và extension có tài liệu hóa; HTTP status và body thống nhất.
-- [ ] Mảng lỗi trường có `code` ổn định và `field`/`pointer` đúng contract, không lộ rejected values.
-- [ ] Có giới hạn số lỗi và kích thước/độ sâu request, thứ tự ổn định, dấu hiệu cắt danh sách khi cần.
-- [ ] Authentication và authorization bảo vệ dữ liệu của tenant/tài nguyên trước khi công bố validation có liên quan.
-- [ ] Response công khai không có token, SQL, stack trace, class, IP/host nội bộ hay dữ liệu khách hàng ngoài quyền.
-- [ ] Lỗi dependency có phản hồi an toàn và trace/log nội bộ đủ điều tra; không báo sai thành validation.
-- [ ] Thao tác có nhiều bước ghi có transaction/workflow, idempotency/retry và đối soát trạng thái thật.
-- [ ] Batch API mô tả rõ all-or-nothing hay partial success, kết quả theo mục và quy tắc thử lại.
-- [ ] Request ID/trace ID được tạo hoặc chuẩn hóa an toàn, truyền xuyên dịch vụ và không cấp quyền đọc log.
-- [ ] OpenAPI và SDK mô tả các lỗi, headers, schema, quy tắc phân trang/operation khi kết quả quá lớn.
-- [ ] Có test positive/negative, kiểm tra HTTP status, body, dữ liệu đã commit, không lộ thông tin và sự kiện vận hành.
+- [ ] HTTP codes accurately express the request outcome: 400/422 for validation, 401/403 for auth/permissions, 409/412 for conflicts, appropriate 5xx for infrastructure failures.
+- [ ] Responses use `application/problem+json` with documented `type`, `title`, `status`, and extensions; HTTP status and body align.
+- [ ] Field-error arrays have stable `code` and contract-compliant `field`/`pointer`, never exposing rejected values.
+- [ ] Error counts and request size/depth are bounded, stably ordered, and signal truncation when needed.
+- [ ] Authentication and authorization protect tenant/resource data before disclosing related validation results.
+- [ ] Public responses contain no tokens, SQL, stack traces, class names, internal IPs/hosts, or unauthorized customer data.
+- [ ] Dependency failures return safe responses with thorough internal traces/logs; never misreported as validation.
+- [ ] Multi-step writes enforce transactions/workflows, idempotency/retries, and real state reconciliation.
+- [ ] Batch APIs state all-or-nothing vs. partial success, per-item outcomes, and retry rules clearly.
+- [ ] Request/trace IDs are safely generated or normalized, propagated across services, and never grant log access.
+- [ ] OpenAPI and SDKs document errors, headers, schemas, and pagination/operation rules for large results.
+- [ ] Positive/negative tests verify HTTP statuses, bodies, committed data, zero data leakage, and operational events.
 
-## 18. Tài liệu tiêu chuẩn để đối chiếu
+## 18. Reference Standards
 
-- **RFC 9110 — HTTP Semantics:** ý nghĩa mã trạng thái 4xx/5xx, điều kiện request và các header liên quan. https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 9457 — Problem Details for HTTP APIs:** cấu trúc `application/problem+json` và extension members. https://www.rfc-editor.org/rfc/rfc9457.html
-- **RFC 6901 — JavaScript Object Notation (JSON) Pointer:** đường dẫn JSON Pointer đến trường lỗi. https://www.rfc-editor.org/rfc/rfc6901.html
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** Bearer challenge, `invalid_token` và `insufficient_scope`. https://www.rfc-editor.org/rfc/rfc6750.html
-- **RFC 4918 — HTTP Extensions for Web Distributed Authoring and Versioning (WebDAV):** nguồn gốc của 207 Multi-Status. https://www.rfc-editor.org/rfc/rfc4918.html
-- **OpenAPI Specification 3.1:** mô tả response, error schema và security. https://spec.openapis.org/oas/v3.1.0
+- **RFC 9110 — HTTP Semantics:** meanings of 4xx/5xx status codes, request preconditions, and related headers. https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 9457 — Problem Details for HTTP APIs:** `application/problem+json` structure and extension members. https://www.rfc-editor.org/rfc/rfc9457.html
+- **RFC 6901 — JavaScript Object Notation (JSON) Pointer:** JSON Pointer paths to failing fields. https://www.rfc-editor.org/rfc/rfc6901.html
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** Bearer challenges, `invalid_token`, and `insufficient_scope`. https://www.rfc-editor.org/rfc/rfc6750.html
+- **RFC 4918 — HTTP Extensions for Web Distributed Authoring and Versioning (WebDAV):** origin of 207 Multi-Status. https://www.rfc-editor.org/rfc/rfc4918.html
+- **OpenAPI Specification 3.1:** describing responses, error schemas, and security. https://spec.openapis.org/oas/v3.1.0
 
-**Điểm cần nhớ:** một request có thể có **nhiều lỗi để người dùng sửa**, một lỗi có **nhiều nguyên nhân nội bộ**, hoặc một batch có **nhiều kết quả thành công/thất bại**. HTTP status phản ánh kết quả tổng thể; Problem Details và phần mở rộng truyền **đúng lượng thông tin client được phép cần biết**; logs/traces bảo vệ thông tin chẩn đoán riêng. Đánh giá một API lỗi tốt phải kiểm tra cả sự an toàn của dữ liệu công bố và tính đúng đắn của hiệu ứng nghiệp vụ.
+**Key takeaway:** one request can carry **multiple user-fixable errors**, one failure can have **multiple internal causes**, or one batch can produce **multiple per-item successes/failures**. The HTTP status reflects the overall outcome; Problem Details and extensions deliver **only the information the client is authorized and needs to know**; logs and traces guard private diagnostics. Reviewing error design requires checking both public data safety and business side-effect correctness.

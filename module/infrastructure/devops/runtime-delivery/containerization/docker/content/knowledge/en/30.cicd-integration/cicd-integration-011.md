@@ -1,36 +1,36 @@
-# Dọn tài nguyên của tác vụ CI mà không ảnh hưởng công việc khác
+# Cleaning Up CI Job Resources Without Affecting Other Work
 
-## 1. CI hoàn thành nhưng Docker host ngày càng đầy: vấn đề thực sự là gì?
+## 1. CI finishes, yet the Docker host keeps filling up: what is the real problem?
 
-Một máy chạy CI được chia sẻ bởi nhiều tác vụ: pipeline A build API, pipeline B kiểm thử integration với database, pipeline C publish image. Mỗi job có thể tạo container, network, image tags, volume tạm và cache. Nếu job kết thúc nhưng không cleanup, Docker host có thể thiếu disk, hết subnet/IP hoặc tồn tại tài nguyên không còn người quản lý. Nhưng một lệnh dọn “mọi thứ không dùng” có thể phá cache của job khác hoặc xóa dữ liệu vẫn cần giữ.
+A CI runner is shared across multiple workloads: pipeline A builds an API, pipeline B runs integration tests against a database, and pipeline C publishes images. Each job can create containers, networks, image tags, temporary volumes, and cache. If a job ends without cleanup, the Docker host can run out of disk space, exhaust subnets/IPs, or leave unmanaged resources behind. Yet a command that cleans up “everything unused” can destroy another job’s cache or delete data that still needs to be retained.
 
-Ví dụ nguy hiểm trên runner dùng chung:
+Dangerous example on a shared runner:
 
 ```bash
-# ANTI-PATTERN: không thực hiện trên shared runner.
+# ANTI-PATTERN: do not run on a shared runner.
 docker system prune -a --volumes --force
 ```
 
-Lệnh trên không biết container hay volume nào thuộc về **job vừa kết thúc**. Tài nguyên được đánh giá “không dùng” ở thời điểm dọn chưa chắc là thứ được phép xóa. Một job khác có thể đang chuẩn bị dùng image cache, một volume tạm có thể chứa artifact chưa được thu thập, hoặc một service đang giữa giai đoạn thay container.
+The command above does not know which containers or volumes belong to **the job that just finished**. A resource judged “unused” at cleanup time is not necessarily safe to delete. Another job might be about to use cached image layers, a temporary volume might hold uncollected artifacts, or a service might be mid-replacement of its containers.
 
-**Nguyên tắc:** cleanup là hành động dựa trên **quyền sở hữu và vòng đời**, không dựa đơn thuần trên việc Docker coi tài nguyên đang “unused”.
+**Principle:** cleanup is an action driven by **ownership and lifecycle**, not merely by whether Docker considers a resource “unused”.
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, bài này kết nối Docker Engine, container/network/volume, BuildKit cache, Compose và quy trình CI/CD nhằm giúp runner được dọn sạch **có kiểm soát, có bằng chứng và không đụng chạm công việc khác**.
+Within module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, this lesson connects the Docker Engine, containers/networks/volumes, BuildKit cache, Compose, and CI/CD workflows so runners stay clean in a way that is **controlled, evidenced, and non-disruptive to other work**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại tài nguyên Docker được tạo bởi một job và tài nguyên chia sẻ.
-2. Thiết kế namespace/identity riêng cho mỗi lần chạy CI, tránh va chạm giữa các job song song.
-3. Dùng `docker compose -p` để quản lý container/network theo project và cleanup đúng phạm vi.
-4. Viết shell `trap` dọn ngay cả khi test thất bại và vẫn bảo toàn exit code.
-5. Dọn container tạo bằng `docker run` theo ID/label đã xác minh, không xóa theo tên chung.
-6. Hiểu vì sao image, named volume, build cache và Buildx builder cần policy khác nhau.
-7. Xử lý job bị kill/timeout và tài nguyên mồ côi mà không đụng tài nguyên job đang chạy.
-8. Thiết kế shared runner an toàn hơn qua phân tách Engine, quyền truy cập và audit.
+1. Distinguish Docker resources created by a single job from shared resources.
+2. Design a unique namespace/identity per CI run to prevent collisions between parallel jobs.
+3. Use `docker compose -p` to manage containers/networks per project and clean up within the exact scope.
+4. Write a shell `trap` that cleans up even when tests fail while preserving the exit code.
+5. Remove containers created with `docker run` using verified IDs/labels rather than generic names.
+6. Understand why images, named volumes, build cache, and Buildx builders require different policies.
+7. Handle killed/timed-out jobs and orphaned resources without touching running jobs' resources.
+8. Design safer shared runners through Engine separation, access control, and auditing.
 
-### 1.2. Một thay đổi nhỏ có thể ảnh hưởng nhiều pipeline
+### 1.2. One small change can impact many pipelines
 
 ```mermaid
 flowchart TD
@@ -41,105 +41,105 @@ flowchart TD
     A --> AC["Containers + network A"]
     B --> BC["Containers + network B"]
     C --> CC["Build artifacts / cache C"]
-    D["Cleanup của Job A"] --> AC
-    D -.->|"Không được xóa"| BC
-    D -.->|"Không được prune"| CC
-    D -.->|"Không được prune"| S
+    D["Job A Cleanup"] --> AC
+    D -.->|"Must not delete"| BC
+    D -.->|"Must not prune"| CC
+    D -.->|"Must not prune"| S
 ```
 
-Nếu mỗi job có một Engine/VM/runner ngắn hạn riêng, toàn bộ VM có thể được hủy sau khi artifact đã thu thập; đó là cách cô lập mạnh. Khi nhiều jobs chia sẻ Docker daemon, cần **định danh và quy tắc ownership** chặt chẽ hơn.
+If each job has its own short-lived Engine/VM/runner, the entire VM can be destroyed once artifacts are collected; that provides strong isolation. When multiple jobs share a Docker daemon, stricter **identification and ownership rules** are required.
 
-## 2. Phân biệt ba loại tài nguyên trước khi quyết định xóa
+## 2. Distinguish three resource categories before deciding to delete
 
-| Loại | Ví dụ | Ai có quyền quyết định cleanup? | Xử lý khuyến nghị |
+| Category | Examples | Who decides cleanup? | Recommended handling |
 |---|---|---|---|
-| **Chỉ thuộc job** | Container test, network Compose riêng, file tạm riêng, named volume được tạo dành riêng cho job | Job owner/CI orchestrator | Dọn khi job kết thúc sau khi thu thập evidence |
-| **Được dùng chung** | Base image layers, Docker daemon, registry mirror, BuildKit cache của builder chung, network shared | Quản trị runner/nền tảng | Có retention/quota/GC policy riêng, không để một job prune |
-| **External/persistent** | Volume database dùng chung, registry artifact đã push, network external, secret store, Docker socket | Service owner/platform/security | Không xóa theo lifecycle job trừ khi có hợp đồng explicit và approval |
+| **Job-owned only** | Test containers, dedicated Compose network, dedicated temporary files, named volume created solely for the job | Job owner / CI orchestrator | Clean up when the job finishes after collecting evidence |
+| **Shared** | Base image layers, Docker daemon, registry mirror, shared builder BuildKit cache, shared network | Runner / platform administrator | Manage via dedicated retention/quota/GC policies; do not let a single job prune them |
+| **External/persistent** | Shared database volume, pushed registry artifacts, external network, secret store, Docker socket | Service owner / platform / security | Do not delete on job lifecycle unless there is an explicit contract and approval |
 
-### 2.1. Tài nguyên “không còn container dùng” chưa chắc thuộc job
+### 2.1. A resource “not used by any container” is not necessarily job-owned
 
-Một image layer không được container nào dùng ngay lúc kiểm tra có thể là cache giúp các job khác build nhanh. Một named volume không được mount hiện tại có thể chứa dữ liệu test đã được lưu để debug. Do đó:
+An image layer not referenced by any container at inspection time may be cache that speeds up builds for other jobs. A named volume not currently mounted may contain test data saved for debugging. Therefore:
 
-- **`docker image prune`** tìm image không còn được tham chiếu theo semantics prune, không lọc theo owner của CI job.
-- **`docker volume prune`** có thể xóa volume không được container sử dụng, không hiểu hợp đồng retention của dự án.
-- **`docker system prune`** có phạm vi đa loại tài nguyên và không nên là bước cleanup mặc định của một job trên shared Engine.
-- **`docker builder prune`/`docker buildx prune`** có thể ảnh hưởng cache phục vụ nhiều builds.
+- **`docker image prune`** looks for unreferenced images according to prune semantics without filtering by CI job owner.
+- **`docker volume prune`** can delete volumes not currently used by a container without understanding a project's retention contract.
+- **`docker system prune`** spans multiple resource types and should not be a job's default cleanup step on a shared Engine.
+- **`docker builder prune` / `docker buildx prune`** can affect cache serving multiple builds.
 
-Các lệnh trên có chỗ dùng trong **GC tập trung được quản trị**, nhưng không thay thế cleanup job-scoped.
+These commands belong in **managed, centralized GC**, not as a replacement for job-scoped cleanup.
 
-### 2.2. Lưu ý tài nguyên bên ngoài Docker
+### 2.2. Mind resources outside Docker
 
-CI có thể tạo:
+CI can create:
 
-- Thư mục làm việc Git/checkouts và artifacts.
-- Container registry tags đã push.
-- Credential file, Unix sockets hoặc SSH agents.
-- Cloud test databases, buckets, tunnels hoặc ephemeral environments.
-- Local port reservations, firewall rules hoặc temporary DNS entries.
+- Git working directories/checkouts and artifacts.
+- Pushed container registry tags.
+- Credential files, Unix sockets, or SSH agents.
+- Cloud test databases, buckets, tunnels, or ephemeral environments.
+- Local port reservations, firewall rules, or temporary DNS entries.
 
-`docker compose down` không xóa các tài nguyên bên ngoài project Docker. Mỗi loại phải có owner, chính sách thu thập/retention và quy trình dọn riêng. **Không xóa remote registry images chỉ vì job local đã kết thúc**: chúng có thể đang được deploy hoặc dùng làm release artifact.
+`docker compose down` does not remove resources outside the Docker project. Each category must have an owner, a collection/retention policy, and its own cleanup workflow. **Do not delete remote registry images just because a local job finished**: they may be actively deployed or used as release artifacts.
 
-## 3. Điều kiện an toàn tối thiểu của một thao tác cleanup
+## 3. Minimum safety conditions for a cleanup operation
 
-Một thao tác xóa nên vượt qua năm câu hỏi:
+A deletion operation should pass five questions:
 
-1. **Đúng Engine chưa?** `docker context show` chỉ tới daemon/runner dự kiến, không phải production hoặc một remote host khác?
-2. **Đúng owner chưa?** Resource có ID/label/project name trùng định danh job, và định danh đó có đủ duy nhất không?
-3. **Đúng lifecycle chưa?** Job đã kết thúc, artifacts/logs đã được thu thập; không có thao tác song song đang dùng resource?
-4. **Đúng loại chưa?** Container/network tạm khác image cache, named volume và external network.
-5. **Có thể khôi phục/điều tra không?** Có backup/evidence cần giữ, log deletion và xử lý lỗi cleanup?
+1. **Right Engine?** Does `docker context show` point to the intended daemon/runner rather than production or another remote host?
+2. **Right owner?** Does the resource carry an ID/label/project name matching the job identity, and is that identity sufficiently unique?
+3. **Right lifecycle state?** Has the job ended and have artifacts/logs been collected, with no concurrent operation still using the resource?
+4. **Right resource type?** Ephemeral containers/networks differ from image cache, named volumes, and external networks.
+5. **Recoverable / auditable?** Are backups or evidence preserved, are deletions logged, and are cleanup errors handled?
 
-### 3.1. Kiểm tra Docker context ở đầu và cuối job
+### 3.1. Check the Docker context at the start and end of the job
 
 ```bash
-# Lệnh chỉ đọc.
+# Read-only commands.
 docker context show
 docker version
 docker info --format \
   'Engine={{.Name}} Root={{.DockerRootDir}} OS={{.OSType}}'
 ```
 
-Nếu người vận hành dùng một remote context, `docker compose down` sẽ tác động **Engine từ xa**. Với Docker Desktop hoặc rootless mode, cũng phải xác định daemon thực chứ không suy theo thư mục hiện tại.
+If an operator uses a remote context, `docker compose down` affects the **remote Engine**. With Docker Desktop or rootless mode, you must also verify the actual daemon rather than inferring it from the current directory.
 
-Trong CI, runner nên cố định Docker endpoint bằng cấu hình đáng tin và **không cho untrusted code đổi `DOCKER_HOST`, context hoặc Docker socket của cleanup phase**. Trên runner có quyền cao, cleanup của một job cần được cô lập khỏi code chưa đáng tin.
+In CI, runners should pin the Docker endpoint via trusted configuration and **must not allow untrusted code to alter `DOCKER_HOST`, the context, or the Docker socket used by the cleanup phase**. On privileged runners, a job's cleanup must be isolated from untrusted code.
 
-### 3.2. Dùng resource ID, không suy đoán theo tên dễ trùng
+### 3.2. Use resource IDs; do not guess from collision-prone names
 
-Tên như `test-db`, `integration-api`, `tmp`, `latest` có thể trùng giữa jobs. Nếu script làm:
+Names like `test-db`, `integration-api`, `tmp`, and `latest` can collide across jobs. If a script runs:
 
 ```bash
-# ANTI-PATTERN: không biết container này thuộc job nào.
+# ANTI-PATTERN: unknown which job owns this container.
 docker rm -f test-db
 ```
 
-thì một job có thể xóa database đang được job khác sử dụng.
+then one job can delete a database currently used by another job.
 
-Thay vào đó, dùng định danh job duy nhất, project Compose riêng hoặc **container ID đã ghi nhận sau khi tạo**. Việc dùng label để lọc hữu ích, nhưng label là metadata có thể được một actor có quyền Docker tạo/giả mạo; **label không phải boundary bảo mật giữa các users có quyền điều khiển cùng daemon**.
+Instead, use a unique job identifier, an isolated Compose project, or **the container ID recorded upon creation**. Filtering by labels is useful, but labels are metadata that any actor with Docker access can create or spoof; **labels are not a security boundary between users controlling the same daemon**.
 
-### 3.3. Không cho một job làm “janitor” toàn Docker host
+### 3.3. Do not let a single job act as the whole Docker host’s “janitor”
 
-Nên tách:
+Separate these responsibilities:
 
-- **Job cleanup:** dọn những resource được tạo trong đúng job.
-- **Runner garbage collection:** quy trình riêng theo TTL/quota, có lock, kiểm tra job còn hoạt động, owner và retention.
-- **Platform maintenance:** xử lý data-root, disk, engine upgrades, shared cache, backup và registry retention.
+- **Job cleanup:** cleans up only the resources created within that specific job.
+- **Runner garbage collection:** a separate process governed by TTL/quotas, with locking, checking whether jobs are still active, ownership, and retention.
+- **Platform maintenance:** handles data-root, disk capacity, engine upgrades, shared cache, backups, and registry retention.
 
-Đây là ba trách nhiệm khác nhau. Không chuyển việc thứ hai/thứ ba vào shell `after_script`/`post` của mọi pipeline.
+These are three distinct responsibilities. Do not push the second or third into the `after_script`/`post` shell block of every pipeline.
 
-## 4. Định danh duy nhất cho mỗi lần chạy CI
+## 4. Unique identity for every CI run
 
-Một pipeline có thể chạy lại, retry job, chạy nhiều nhánh đồng thời hoặc có nhiều projects trên cùng runner. Nếu tất cả dùng tên project Compose `integration-tests` thì cleanup của job A có thể dọn container của job B.
+A pipeline can be re-run, a job retried, multiple branches executed concurrently, or multiple projects hosted on the same runner. If all of them use the Compose project name `integration-tests`, job A’s cleanup can remove job B’s containers.
 
-### 4.1. Xây project name từ metadata của CI
+### 4.1. Build the project name from CI metadata
 
-Ý tưởng:
+Concept:
 
 ```text
 ci_<project-id>_<pipeline-id>_<job-id>_<attempt>
 ```
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```text
 ci_42_1087_90021_1
@@ -147,19 +147,19 @@ ci_42_1087_90022_1
 ci_42_1087_90021_2
 ```
 
-Những tên này khác nhau giữa job và retry. Các con số chỉ minh họa, **không được dùng làm định danh cố định cho runner production**.
+These names differ across jobs and retries. The numbers above are purely illustrative and **must not be used as hardcoded identifiers on production runners**.
 
-**CI provider nào cũng có metadata khác nhau.** Một số cung cấp job ID riêng cho từng attempt, số khác dùng attempt tách biệt; nhiều CI installations có số ID trùng nhau. Trên runner dùng chung nhiều tổ chức, cần thêm runner/CI namespace đã được platform cấp phát hoặc một opaque unique ID từ orchestrator.
+**Every CI provider exposes different metadata.** Some issue a distinct job ID per attempt, while others use a separate attempt counter; multiple CI installations can have overlapping numeric IDs. On runners shared across organizations, include a platform-allocated runner/CI namespace or an opaque unique ID provided by the orchestrator.
 
-### 4.2. Chuẩn hóa và validate thay vì cắt chuỗi tùy ý
+### 4.2. Normalize and validate instead of arbitrary string truncation
 
-Một ví dụ Bash dành cho CI provider dùng các ID dạng số:
+A Bash example for a CI provider using numeric IDs:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI platform phải cung cấp các giá trị đã được xác thực.
+# The CI platform must supply validated values.
 : "${CI_PROJECT_ID:?CI_PROJECT_ID required}"
 : "${CI_PIPELINE_ID:?CI_PIPELINE_ID required}"
 : "${CI_JOB_ID:?CI_JOB_ID required}"
@@ -176,9 +176,9 @@ PROJECT="ci_${CI_PROJECT_ID}_${CI_PIPELINE_ID}_${CI_JOB_ID}_${CI_RUN_ATTEMPT}"
 printf 'Compose project = %s\n' "$PROJECT"
 ```
 
-Script cố ý **không bỏ qua ký tự lạ**, không biến hai định danh khác nhau thành một slug chung khi normalize. Khi CI IDs là UUID/string, hãy thiết kế canonicalization và uniqueness riêng, bảo đảm ký tự hợp lệ, chiều dài giới hạn và không đụng project khác. Một hash rút gọn có thể dùng cho tên ngắn nhưng phải cân nhắc collision và lưu nguyên ID trong metadata audit.
+The script intentionally **does not strip unexpected characters** and avoids collapsing two distinct identifiers into the same slug during normalization. When CI IDs are UUIDs or arbitrary strings, design dedicated canonicalization and uniqueness rules that enforce valid characters, length limits, and non-collision with other projects. A shortened hash may be used for compact names, provided collision risks are weighed and the original ID is retained in audit metadata.
 
-### 4.3. Giữ nguyên project name trong toàn bộ vòng đời
+### 4.3. Keep the same project name across the entire lifecycle
 
 ```bash
 docker compose -p "$PROJECT" -f compose.ci.yaml up -d
@@ -187,11 +187,11 @@ docker compose -p "$PROJECT" -f compose.ci.yaml logs --tail=100
 docker compose -p "$PROJECT" -f compose.ci.yaml down
 ```
 
-Lệnh `up` và `down` phải dùng **cùng `-p` và các file Compose có liên quan**. Nếu `up` chạy ở project A mà `down` mặc định tính project name từ thư mục khác, tài nguyên A vẫn tồn tại hoặc script có thể tác động project ngoài ý định.
+Both `up` and `down` must use **the same `-p` flag and relevant Compose files**. If `up` runs under project A while `down` falls back to deriving the project name from a different directory, project A's resources stay behind or the script may affect an unintended project.
 
-### 4.4. Thêm labels để audit, không biến label thành quyền bảo mật
+### 4.4. Add labels for auditing without turning labels into security controls
 
-Docker Compose tự gắn các label như `com.docker.compose.project` và `com.docker.compose.service` cho resource do Compose tạo. Có thể gắn thêm nhãn business để trace:
+Docker Compose automatically attaches labels such as `com.docker.compose.project` and `com.docker.compose.service` to resources it creates. You can attach additional business labels for traceability:
 
 ```yaml
 services:
@@ -202,69 +202,69 @@ services:
       com.example.ci.run-id: "${CI_RUN_ID:?CI_RUN_ID required}"
 ```
 
-`CI_RUN_ID` phải do CI cấp và kiểm soát, không lấy giá trị trùng lặp do người dùng tùy ý cung cấp. Namespace `com.example.ci.*` chỉ là ví dụ; trong tổ chức nên dùng tên miền/định danh thực do mình sở hữu. Labels giúp lọc/quan sát, nhưng job khác có quyền Docker Engine vẫn có thể đọc hoặc dùng nhãn tương tự.
+`CI_RUN_ID` must be issued and controlled by CI, not taken from arbitrary duplicate user-supplied values. The `com.example.ci.*` namespace is only an example; inside an organization, use a domain or identifier you actually own. Labels aid filtering and observability, but another job with Docker Engine access can still read or apply similar labels.
 
-## 5. Docker Compose: vòng đời tài nguyên của project CI
+## 5. Docker Compose: lifecycle of CI project resources
 
-Compose quản lý những resource nó tạo theo **project scope**. Trong một project tách biệt, lệnh:
+Compose manages the resources it creates within a **project scope**. Inside an isolated project, the command:
 
 ```bash
 docker compose -p "$PROJECT" -f compose.ci.yaml down
 ```
 
-thường dừng/xóa containers và networks mặc định do project tạo. Nó **không đồng nghĩa xóa toàn bộ image, builder caches hoặc named volumes**.
+typically stops and removes containers and default networks created by the project. It **does not remove all images, builder caches, or named volumes**.
 
-| Hành động | Phạm vi chính | Rủi ro / điều kiện |
+| Action | Primary scope | Risks / conditions |
 |---|---|---|
-| `docker compose -p P up -d` | Tạo/start services/networks của P | Có thể trùng host port hoặc external resource |
-| `docker compose -p P stop` | Dừng containers của P | Giữ container/network/volume cho debug |
-| `docker compose -p P down` | Dừng/xóa containers và networks do P quản lý | Named volumes thường được giữ |
-| `docker compose -p P down -v` | Ngoài down, xóa named volumes khai báo và anonymous volumes gắn với containers theo semantics Compose | Có thể **mất dữ liệu**; chỉ dùng khi ownership/data policy rõ |
-| `docker compose -p P down --rmi all` | Ngoài down, xóa images được services dùng | **Không hợp lý mặc định trên shared Engine**; cache/image có thể dùng chung |
-| `docker compose -p P down --remove-orphans` | Xóa thêm containers trong cùng project không còn trong config hiện tại | Chỉ an toàn khi P duy nhất và bạn sở hữu toàn bộ project |
+| `docker compose -p P up -d` | Creates/starts services and networks of P | May conflict on host ports or external resources |
+| `docker compose -p P stop` | Stops containers of P | Keeps containers/networks/volumes for debugging |
+| `docker compose -p P down` | Stops/removes containers and networks managed by P | Named volumes are normally preserved |
+| `docker compose -p P down -v` | Besides down, removes declared named volumes and anonymous volumes attached to containers per Compose semantics | Can cause **data loss**; use only when ownership/data policy is explicit |
+| `docker compose -p P down --rmi all` | Besides down, removes images used by services | **Unreasonable as a default on a shared Engine**; caches/images may be shared |
+| `docker compose -p P down --remove-orphans` | Also removes containers in the same project no longer defined in current config | Safe only when P is unique and you own the entire project |
 
-Không thể dùng câu “Compose đã tự tạo resource” để suy rằng bạn sở hữu **external network/volume** đã được khai báo. `external: true` nghĩa resource có lifecycle bên ngoài project và không nên bị job xóa.
+Do not infer from “Compose created a resource” that you own a declared **external network/volume**. `external: true` means the resource has a lifecycle outside the project and should not be removed by the job.
 
-### 5.1. Vì sao ưu tiên `down`, không dùng `docker system prune`?
+### 5.1. Why prefer `down` over `docker system prune`?
 
-`down` có ý thức về một Compose project; một lệnh prune cấp Engine không biết job owner. Khi mỗi job có project name riêng và không dùng shared resources một cách ngầm định, `down` giúp giảm **blast radius**.
+`down` is aware of a single Compose project; an Engine-wide prune command does not know the job owner. When each job has a unique project name and does not implicitly rely on shared resources, `down` reduces the **blast radius**.
 
-Nhưng nếu bạn cố tình gán hai jobs cùng `-p` hoặc dùng `container_name` tĩnh, Compose project isolation bị phá. Cleanup an toàn bắt đầu từ **lúc tạo resource**, không phải lúc gọi lệnh dọn.
+However, if you deliberately assign two jobs the same `-p` or use a static `container_name`, Compose project isolation breaks down. Safe cleanup starts at **resource creation time**, not when the cleanup command is invoked.
 
-### 5.2. Tránh `container_name` cố định trên runner dùng chung
+### 5.2. Avoid fixed `container_name` on shared runners
 
 ```yaml
-# ANTI-PATTERN khi có nhiều jobs song song:
+# ANTI-PATTERN when multiple jobs run in parallel:
 services:
   db:
     image: postgres:17-alpine
     container_name: test-db
 ```
 
-Tên Docker container là tài nguyên cấp Engine. Dù Compose projects khác nhau, `test-db` vẫn có thể trùng tên. Để Compose tự đặt tên theo project/service và replica, hoặc nếu có nhu cầu rất đặc biệt, dùng tên được platform cấp riêng cho từng job.
+Docker container names are Engine-level resources. Even across different Compose projects, `test-db` will collide. Let Compose generate names from the project, service, and replica, or—if there is a very specific need—use a platform-allocated per-job name.
 
-**Không đổi sang tên dựa trên branch** rồi coi là duy nhất: hai pipeline trên cùng branch vẫn có thể chạy đồng thời.
+**Do not switch to branch-based names** and treat them as unique: two pipelines on the same branch can still run concurrently.
 
-## 6. Lab A — Hai Compose jobs độc lập, dọn A không làm ảnh hưởng B
+## 6. Lab A — Two independent Compose jobs, cleaning A without affecting B
 
-Lab này là minh họa trọng tâm của bài. Bạn sẽ tạo **hai Compose projects riêng** trên cùng Docker Engine, chạy container BusyBox đơn giản rồi dọn một project. Kết quả đạt khi project còn lại **vẫn hoạt động**.
+This lab is the core demonstration of the lesson. You will create **two separate Compose projects** on the same Docker Engine, run simple BusyBox containers, and then clean up one project. The outcome passes when the other project **remains running**.
 
-### 6.1. Điều kiện và ranh giới
+### 6.1. Prerequisites and boundaries
 
-- Dùng Docker Engine/Compose plugin trong môi trường học tập, **không chạy trên production**.
-- Có thể cần quyền pull `busybox:1.36` từ Docker Hub lần đầu.
-- Không dùng `container_name`, không khai báo `ports`, không tạo volume, không gắn Docker socket.
-- Hai tên `ci_cleanup_demo_a` và `ci_cleanup_demo_b` **chỉ dùng nếu chắc chắn chưa có project cùng tên**. Trong hệ thống CI thực, thay bằng IDs duy nhất được orchestrator cấp, như phần 4.
-- Không sửa file cấu hình Docker daemon, không khởi động lại Engine.
+- Use Docker Engine / Compose plugin in a learning environment; **do not run on production**.
+- May require permission to pull `busybox:1.36` from Docker Hub on first run.
+- Do not use `container_name`, do not declare `ports`, do not create volumes, and do not mount the Docker socket.
+- Use the two names `ci_cleanup_demo_a` and `ci_cleanup_demo_b` **only if you are certain no existing project uses them**. In real CI systems, replace them with unique orchestrator-issued IDs as in Section 4.
+- Do not modify Docker daemon configuration files and do not restart the Engine.
 
-Tạo thư mục lab riêng:
+Create a dedicated lab directory:
 
 ```text
 ci-cleanup-lab/
 └── compose.ci.yaml
 ```
 
-### 6.2. File `compose.ci.yaml`
+### 6.2. `compose.ci.yaml` file
 
 ```yaml
 services:
@@ -280,11 +280,11 @@ networks:
   private: {}
 ```
 
-`sleep 600` giúp container còn chạy để quan sát trước/sau cleanup. Đây không phải app cần liveness/healthcheck; mục tiêu chỉ là giữ một tiến trình minh họa. Không phụ thuộc một cổng host, nên không có xung đột port giữa project A và B.
+`sleep 600` keeps the container running long enough to observe before and after cleanup. This is not an application needing liveness/healthchecks; the goal is simply to keep a demonstration process alive. No host port is bound, so there is no port conflict between projects A and B.
 
-### 6.3. Preflight tránh xóa nhầm project đã tồn tại
+### 6.3. Preflight to avoid accidentally deleting an existing project
 
-Trong thư mục chứa `compose.ci.yaml`:
+In the directory containing `compose.ci.yaml`:
 
 ```bash
 docker context show
@@ -301,11 +301,11 @@ docker network ls \
   --filter label=com.docker.compose.project=ci_cleanup_demo_b
 ```
 
-Nếu một trong các project đã tồn tại, **không tiếp tục với tên đó và không chạy `down` để “làm sạch trước”**. Hãy dùng tên khác do chính bạn kiểm soát; nếu trong CI, yêu cầu platform cấp project name duy nhất.
+If either project already exists, **do not proceed with that name and do not run `down` to “clean up beforehand”**. Choose a different name under your control; in CI, require the platform to issue a unique project name.
 
-Các lệnh trên chỉ là một bước quan sát. **Kiểm tra không tồn tại không phải locking nguyên tử**: nếu hai jobs đồng thời dùng cùng tên, cả hai vẫn có thể vượt qua preflight. Do đó bắt buộc có CI-run identity duy nhất và tránh phép ghép tên có collision.
+These commands are solely an observation step. **Checking for non-existence is not an atomic lock**: if two concurrent jobs use the same name, both can pass preflight. Therefore a unique CI-run identity is mandatory and collision-prone name construction must be avoided.
 
-### 6.4. Tạo hai project
+### 6.4. Create both projects
 
 ```bash
 docker compose -p ci_cleanup_demo_a -f compose.ci.yaml up -d
@@ -315,7 +315,7 @@ docker compose -p ci_cleanup_demo_a -f compose.ci.yaml ps -a
 docker compose -p ci_cleanup_demo_b -f compose.ci.yaml ps -a
 ```
 
-Compose tự đặt tên containers/networks dựa theo project, ví dụ hình thức minh họa:
+Compose automatically names containers and networks based on the project, for example in an illustrative pattern:
 
 ```text
 ci_cleanup_demo_a-probe-1
@@ -324,9 +324,9 @@ ci_cleanup_demo_a_private
 ci_cleanup_demo_b_private
 ```
 
-Tên thực có thể khác tùy Compose version. Không viết script dựa trên một mẫu tên suy đoán nếu có thể dùng project labels và Compose CLI.
+Actual names may vary by Compose version. Avoid writing scripts that rely on guessed naming patterns when project labels and the Compose CLI can be used directly.
 
-### 6.5. Xác minh cả hai đang chạy
+### 6.5. Verify both are running
 
 ```bash
 docker compose -p ci_cleanup_demo_a -f compose.ci.yaml logs probe
@@ -338,18 +338,18 @@ docker ps \
   --filter label=com.docker.compose.project=ci_cleanup_demo_b
 ```
 
-Kỳ vọng: có container cho project A và B, cả hai logs có `job-started`, hai project tách riêng. Nếu image pull thất bại do mạng hoặc Docker Engine không chạy, cần xử lý điều đó trước khi đánh giá cleanup.
+Expected: containers exist for both project A and project B, both logs show `job-started`, and the two projects remain separate. If pulling the image fails due to networking or the Docker Engine is not running, resolve that before evaluating cleanup.
 
-### 6.6. Chỉ dọn project A
+### 6.6. Clean up only project A
 
 ```bash
 docker compose -p ci_cleanup_demo_a \
   -f compose.ci.yaml down
 ```
 
-Lệnh được ràng buộc bằng **`-p ci_cleanup_demo_a`**, không dùng wildcard hay prune.
+The command is bounded by **`-p ci_cleanup_demo_a`**, with no wildcards or pruning.
 
-Kiểm tra lại:
+Verify again:
 
 ```bash
 docker ps -a \
@@ -361,48 +361,48 @@ docker compose -p ci_cleanup_demo_b -f compose.ci.yaml ps -a
 docker compose -p ci_cleanup_demo_b -f compose.ci.yaml logs --tail=10 probe
 ```
 
-**Điều kiện PASS:** containers/networks của A không còn (trong phạm vi do Compose quản lý), còn container của B vẫn chạy hoặc còn ở trạng thái dự kiến nếu đã hết `sleep`. Nếu B không còn, cần điều tra collision, thời gian container tự kết thúc hoặc một tác vụ cleanup bên ngoài; không kết luận ngay nguyên nhân do `down` nếu thiếu bằng chứng.
+**PASS criteria:** A’s containers/networks are gone (within Compose-managed scope), while B’s container is still running or in its expected state if `sleep` elapsed. If B is gone, investigate name collisions, container self-termination timing, or an external cleanup task; do not immediately blame `down` without evidence.
 
-### 6.7. Dọn project B sau khi kiểm chứng
+### 6.7. Clean up project B after verification
 
 ```bash
 docker compose -p ci_cleanup_demo_b \
   -f compose.ci.yaml down
 ```
 
-Không dùng `down -v` vì lab không có volume cần xóa. Lệnh `down` ở đây chỉ dành cho các project bạn đã tạo trong bài tập, không được tái sử dụng tùy tiện trên shared CI host đang chạy jobs khác.
+Do not use `down -v` because this lab creates no volumes to delete. The `down` command here applies only to the projects you created in this exercise and must not be reused indiscriminately on a shared CI host running other jobs.
 
-### 6.8. Ma trận bằng chứng của lab
+### 6.8. Lab evidence matrix
 
-| Thời điểm | Project A | Project B | Kết luận |
+| Point in time | Project A | Project B | Conclusion |
 |---|---|---|---|
-| Trước lab | Không tồn tại | Không tồn tại | Không đụng tài nguyên cũ |
-| Sau hai lệnh `up -d` | Container/network A | Container/network B | Hai nhóm độc lập |
-| Sau `down` project A | A đã được dọn | B còn chạy/dữ liệu không đổi | Cleanup đúng phạm vi |
-| Sau `down` project B | Không còn A | B đã được dọn | Không còn resource lab do Compose quản lý |
+| Before lab | Does not exist | Does not exist | No prior resources touched |
+| After both `up -d` runs | Container/network A | Container/network B | Two independent resource groups |
+| After project A `down` | A cleaned up | B still running / state unchanged | Cleanup stayed within scope |
+| After project B `down` | No A remaining | B cleaned up | No Compose-managed lab resources left |
 
-Lab chỉ xác minh containers/networks. **Image BusyBox có thể tiếp tục được giữ trong cache**, và đó không phải dấu hiệu cleanup thất bại trên shared runner.
+This lab only verifies containers and networks. **The BusyBox image may remain cached**, which is expected and not a sign of failed cleanup on a shared runner.
 
-## 7. Lab B — Dọn khi test thất bại nhưng giữ đúng exit code
+## 7. Lab B — Clean up on test failure while preserving the exit code
 
-Trong CI, một test thất bại phải làm job thất bại **ngay cả khi cleanup thành công**. Ngược lại, một test thành công nhưng cleanup lỗi không nên bị ghi thành hoàn toàn sạch sẽ.
+In CI, a failing test must fail the job **even if cleanup succeeds**. Conversely, a passing test where cleanup fails should not be reported as completely clean.
 
-### 7.1. Vì sao lệnh cuối có thể làm mất lỗi gốc?
+### 7.1. Why can the final command mask the original failure?
 
-Mẫu sai:
+Incorrect pattern:
 
 ```bash
-# ANTI-PATTERN trong script không bật chế độ kiểm soát lỗi:
-run_integration_tests  # trả exit 17
-docker compose down    # trả exit 0
-# Script có thể kết thúc 0 -> CI báo PASS giả.
+# ANTI-PATTERN in a script without proper error-handling controls:
+run_integration_tests  # returns exit 17
+docker compose down    # returns exit 0
+# The script may exit 0 -> CI falsely reports PASS.
 ```
 
-Mẫu khác cũng nguy hiểm: bật `set -e` rồi gọi `up -d`, nếu lệnh fail trước khi tới `down` thì resources đã tạo một phần vẫn còn. Phải đăng ký cleanup **trước thao tác có thể tạo resources**.
+Another dangerous pattern: enabling `set -e` and then calling `up -d`; if a command fails before reaching `down`, partially created resources remain behind. Cleanup must be registered **before any operation that can create resources**.
 
-### 7.2. Script CI với trap và project identity riêng
+### 7.2. CI script with trap and dedicated project identity
 
-Đoạn dưới giả định các biến ID dạng số được CI cung cấp, file `compose.ci.yaml` là file lab ở phần 6. Dùng Bash và chạy trên một **CI runner thử nghiệm đã được phép**. Không chạy nguyên văn trên shared runner thật khi chưa xác nhận project name unique và Docker context.
+The snippet below assumes numeric ID variables are provided by CI and uses `compose.ci.yaml` from Section 6. Use Bash and run on an **authorized sandbox CI runner**. Do not run verbatim on a real shared runner before confirming project name uniqueness and the Docker context.
 
 ```bash
 #!/usr/bin/env bash
@@ -423,8 +423,8 @@ done
 PROJECT="ci_${CI_PROJECT_ID}_${CI_PIPELINE_ID}_${CI_JOB_ID}_${CI_RUN_ATTEMPT}"
 FILE=compose.ci.yaml
 
-# Trên shared Engine, platform phải bảo đảm uniqueness:
-# nếu thấy dấu vết trùng tên thì FAIL, không down "làm sạch".
+# On a shared Engine, the platform must guarantee uniqueness:
+# if traces of a duplicate name appear, FAIL instead of running down to "clean up".
 if [ -n "$(docker ps -aq \
     --filter "label=com.docker.compose.project=$PROJECT")" ] ||
    [ -n "$(docker network ls -q \
@@ -448,7 +448,7 @@ cleanup() {
   exit "$original_rc"
 }
 
-# Gắn trap trước lệnh tạo container.
+# Register trap before any container-creating command.
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -456,11 +456,11 @@ trap 'exit 143' TERM
 docker compose -p "$PROJECT" -f "$FILE" up -d
 docker compose -p "$PROJECT" -f "$FILE" ps -a
 
-# Smoke test phải thực sự trả non-zero nếu thất bại.
+# Smoke test must actually return non-zero on failure.
 docker compose -p "$PROJECT" -f "$FILE" \
   exec -T probe sh -c 'test -x /bin/sh'
 
-# Mô phỏng lỗi chỉ trong CI lab:
+# Simulate failure only in the CI lab:
 if [ "${SIMULATE_TEST_FAILURE:-0}" = "1" ]; then
   echo "Intentional test failure in isolated lab" >&2
   exit 17
@@ -469,49 +469,49 @@ fi
 echo "CI checks passed"
 ```
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-1. `set -Eeuo pipefail` giúp phát hiện nhiều lỗi shell; `trap cleanup EXIT` chạy khi shell đi qua đường kết thúc thông thường.
-2. `cleanup()` bắt `$?` **ngay lập tức**, tránh status gốc bị lệnh dọn ghi đè.
-3. `down` chỉ áp dụng `PROJECT` và `FILE` đã chốt; không gọi prune hay `down -v`.
-4. Khi test trả 17 nhưng cleanup thành công, script vẫn trả **17**.
-5. Khi test pass nhưng cleanup thất bại, script trả **70** để CI không tuyên bố đã dọn sạch.
-6. `trap INT/TERM` cho đường thoát có thể được xử lý, nhưng **SIGKILL, mất điện, node crash hoặc hard timeout có thể bỏ qua trap hoàn toàn**.
-7. Preflight collision làm giảm rủi ro nhưng **không phải khóa nguyên tử**. Platform phải cấp project ID duy nhất, không để jobs tự đoán tên.
+1. `set -Eeuo pipefail` catches many shell errors; `trap cleanup EXIT` runs whenever the shell takes normal exit paths.
+2. `cleanup()` captures `$?` **immediately**, preventing the cleanup command from overwriting the original status.
+3. `down` targets only the fixed `PROJECT` and `FILE`; it never invokes prune or `down -v`.
+4. When the test exits 17 and cleanup succeeds, the script still exits **17**.
+5. When tests pass but cleanup fails, the script exits **70** so CI does not claim cleanup succeeded.
+6. `trap INT/TERM` handles catchable termination paths, whereas **`SIGKILL`, power loss, node crashes, or hard timeouts can bypass traps completely**.
+7. Preflight collision checks reduce risk but are **not atomic locks**. The platform must allocate unique project IDs rather than letting jobs guess names.
 
-Đối với CI provider có hook after-job riêng, nó vẫn nên áp dụng scope này và giữ trạng thái test/cleanup rõ ràng. Hook ấy không được bảo đảm chạy sau khi runner bị cưỡng bức dừng.
+For CI providers with a separate after-job hook, that hook should still enforce this scope and report test vs. cleanup status clearly. Such hooks are not guaranteed to execute after a runner is forcibly terminated.
 
-### 7.3. Kiểm tra hai đường kết thúc
+### 7.3. Verify both exit paths
 
-Trong môi trường lab, cung cấp CI IDs **thực sự duy nhất** do bạn kiểm soát cho một lượt thử (không dùng project đang tồn tại). Khi `SIMULATE_TEST_FAILURE=0`, mong đợi job pass và project đã dọn. Khi `SIMULATE_TEST_FAILURE=1`, mong đợi exit 17 nhưng project **vẫn được dọn**.
+In the lab environment, supply **truly unique** CI IDs under your control for a single test run (do not reuse an existing project). With `SIMULATE_TEST_FAILURE=0`, expect the job to pass and the project to be cleaned up. With `SIMULATE_TEST_FAILURE=1`, expect exit 17 while the project is **still cleaned up**.
 
-Không cần cố tình gửi `SIGKILL` vào CI runner để test cleanup. Test trường hợp signal/crash phải thuộc môi trường sandbox và có owner giám sát; khi runner chết đột ngột, nhiệm vụ dọn sẽ chuyển sang cơ chế thu hồi mồ côi.
+Do not intentionally send `SIGKILL` to a live CI runner to test cleanup. Signal/crash testing belongs in a supervised sandbox; when a runner dies unexpectedly, cleanup responsibility falls to the orphan reclamation mechanism.
 
-### 7.4. Khi nào cần giữ resource để debug thay vì dọn ngay?
+### 7.4. When should resources be kept for debugging instead of immediate cleanup?
 
-Một số pipeline có chế độ giữ container hoặc volume cho điều tra, nhưng cần:
+Some pipelines support retaining containers or volumes for investigation, which requires:
 
-- Được opt-in rõ và phê duyệt khi liên quan dữ liệu nhạy cảm.
-- Ghi job owner, thời hạn retention, project name và lý do.
-- Hạn chế quyền truy cập vào image, env, logs, volume chứa secret.
-- Có expiration và cleanup do runner administrator quản lý.
+- Explicit opt-in and approval when sensitive data is involved.
+- Recording the job owner, retention deadline, project name, and reason.
+- Restricting access to images, environment variables, logs, and volumes containing secrets.
+- Enforced expiration and cleanup managed by the runner administrator.
 
-Không để một biến `KEEP_EVERYTHING=true` bị untrusted PR tùy ý bật trên shared runner trong thời gian vô hạn.
+Never allow a `KEEP_EVERYTHING=true` variable to be arbitrarily enabled by an untrusted PR on a shared runner indefinitely.
 
-## 8. Cleanup container tạo bằng `docker run` thay vì Compose
+## 8. Cleaning up containers created by `docker run` instead of Compose
 
-Không phải mọi CI job dùng Compose. Có job chỉ gọi:
+Not every CI job uses Compose. Some jobs simply invoke:
 
 ```bash
 docker run -d --name job-test busybox:1.36 sleep 120
 ```
 
-Trên Engine dùng chung, `job-test` có thể trùng hoặc bị một job khác dùng. Nên tạo container với **run identity** và ghi lại ID thực.
+On a shared Engine, `job-test` can collide or already be in use by another job. Containers should be created with a **run identity** and their actual ID recorded.
 
-### 8.1. Gắn nhãn và lưu container ID khi tạo
+### 8.1. Attach labels and save the container ID at creation time
 
 ```bash
-# RUN_ID phải là ID duy nhất do CI tạo/cấp phát.
+# RUN_ID must be a unique ID generated/allocated by CI.
 : "${RUN_ID:?RUN_ID required}"
 case "$RUN_ID" in
   *[!a-zA-Z0-9_-]*|"")
@@ -529,11 +529,11 @@ CONTAINER_ID=$(docker run -d \
 printf 'Created container: %s\n' "$CONTAINER_ID"
 ```
 
-`docker run` trả container ID khi chạy detached thành công. Nếu command fail, `CONTAINER_ID` không được coi là hợp lệ. Shell script phải có trap/cleanup theo vòng đời tương tự phần 7; nếu có nhiều containers, quản lý danh sách IDs thay vì một biến cuối.
+`docker run` returns the container ID when detached startup succeeds. If the command fails, `CONTAINER_ID` must not be treated as valid. The shell script must include lifecycle trap/cleanup logic similar to Section 7; if multiple containers are created, maintain a list of IDs rather than a single overwriting variable.
 
-### 8.2. Verify owner trước khi xóa
+### 8.2. Verify ownership before deletion
 
-Chỉ dùng `CONTAINER_ID` mà job đã ghi nhận sau khi tạo. Thao tác thực cần kiểm tra container vẫn tồn tại và đọc đúng label sở hữu:
+Use only the `CONTAINER_ID` recorded by the job upon creation. Actual cleanup should verify that the container still exists and check the expected ownership label:
 
 ```bash
 if docker container inspect "$CONTAINER_ID" >/dev/null 2>&1; then
@@ -548,60 +548,60 @@ if docker container inspect "$CONTAINER_ID" >/dev/null 2>&1; then
 fi
 ```
 
-`docker rm -f` có thể gửi signal/kill đối với container chạy; chỉ dùng khi container thuộc job và đã hết thời gian cần giữ. Một lựa chọn ưu tiên hơn là stop graceful rồi remove theo runbook, đặc biệt nếu service cần flush logs/artifacts:
+`docker rm -f` sends a kill signal to a running container; use it only when the container belongs to the job and its retention window has ended. A preferred alternative is graceful stop followed by remove per runbook, especially when a service needs to flush logs or artifacts:
 
 ```bash
-# Chỉ dùng trên container ID đã verify owner.
+# Use only on a container ID whose owner has been verified.
 docker stop --time 10 "$CONTAINER_ID"
 docker rm "$CONTAINER_ID"
 ```
 
-Nếu `stop` trả lỗi vì container đã exited, cần kiểm tra trạng thái rồi xử lý theo nhánh thích hợp, không chuyển ngay sang xóa wildcard. Với ID có thể rỗng, luôn validate trước mọi lệnh xóa.
+If `stop` fails because the container has already exited, inspect its state and branch accordingly instead of falling back to wildcard removal. Always validate non-empty IDs before any deletion command.
 
-### 8.3. Vì sao không xóa mọi container theo một phần tên?
+### 8.3. Why never delete all containers matching a partial name?
 
 ```bash
-# ANTI-PATTERN: có thể khớp job khác.
+# ANTI-PATTERN: can match another job's containers.
 docker ps -aq --filter name=test | xargs docker rm -f
 ```
 
-Filter `name=test` không chứng minh quyền sở hữu. Thậm chí một label `com.example.ci.owner=tests` cũng có thể được nhiều jobs dùng. Cần định danh **duy nhất**, đối chiếu với manifest tài nguyên do job tạo, và quyết định dọn theo owner/lifecycle.
+Filtering by `name=test` does not prove ownership. Even a generic label like `com.example.ci.owner=tests` can be shared by many jobs. You need a **unique** identifier cross-checked against the resource manifest created by the job, with deletion gated on ownership and lifecycle state.
 
-### 8.4. Container ID và label có cần cả hai?
+### 8.4. Are both container ID and label necessary?
 
-ID giúp chọn đúng object đã tạo, label giúp **kiểm tra intent/audit**. Dùng cùng nhau mạnh hơn chỉ dùng name. Nhưng cả ID/label cũng không chống được job độc hại nếu nó có toàn quyền truy cập Docker daemon: job ấy có thể xóa resource của người khác bằng Docker API. Bảo mật thực sự cần **Engine isolation hoặc runner access controls**, không chỉ code cleanup đẹp.
+The ID selects the exact created object, while the label enables **intent verification and auditing**. Combining both is stronger than relying on names alone. Still, neither IDs nor labels can stop a malicious job that has full access to the Docker daemon: such a job can delete others' resources via the Docker API. Real security requires **Engine isolation or runner access controls**, not just tidy cleanup scripts.
 
-## 9. Named volumes, anonymous volumes, bind mounts và dữ liệu cần giữ
+## 9. Named volumes, anonymous volumes, bind mounts, and data to retain
 
-Container/network có thể dọn theo project; dữ liệu thì cần suy xét thêm. Một volume chứa database phục vụ test, artifact chưa thu thập hoặc fixture đáng giữ không giống một container đã kết thúc.
+Containers and networks can be cleaned up per project; data requires extra care. A volume containing a test database, uncollected artifacts, or retained fixtures is not the same as an exited container.
 
-### 9.1. Mỗi loại lưu trữ có vòng đời khác nhau
+### 9.1. Each storage type has a different lifecycle
 
-| Lưu trữ | Thường được tạo ở đâu | Hành vi khi `compose down` | Cách xử lý an toàn |
+| Storage | Where typically created | Behavior on `compose down` | Safe handling |
 |---|---|---|---|
-| **Named volume của job** | Compose `volumes` hoặc `docker volume create` | Thường được giữ, trừ khi dùng `-v`/xóa cụ thể | Xác minh owner và retention trước khi xóa |
-| **Anonymous volume** | `VOLUME` trong image hoặc mount không tên | Không tự xóa theo `down` thông thường, khó gắn lại theo tên ổn định | Tránh tạo không cần thiết; thiết kế cleanup cụ thể hoặc ephemeral runner |
-| **Bind mount** | Đường dẫn host runner | `down` không xóa nội dung host | Workspace/temp-dir owner và CI workspace cleanup riêng |
-| **tmpfs** | File/directory lưu trong bộ nhớ tạm của container | Mất khi container bị xóa/dừng theo semantics runtime | Phù hợp dữ liệu không cần persistence, lưu ý memory limits |
-| **External volume** | Platform hoặc service khác provisioning | Compose không sở hữu để dọn | Giữ nguyên; owner riêng thực hiện quản lý |
+| **Job-scoped named volume** | Compose `volumes` or `docker volume create` | Usually kept unless `-v` or explicit deletion is used | Verify owner and retention before deleting |
+| **Anonymous volume** | `VOLUME` in an image or unnamed mount | Not removed automatically by plain `down`; hard to reattach by stable name | Avoid unnecessary creation; use explicit cleanup or ephemeral runners |
+| **Bind mount** | Host path on the runner | `down` does not delete host directory contents | Managed by workspace/temp-dir owner and dedicated CI workspace cleanup |
+| **tmpfs** | Files/directories stored in container temporary memory | Lost when container stops/is removed per runtime semantics | Suitable for non-persistent data; watch memory limits |
+| **External volume** | Provisioned by platform or another service | Not owned by Compose for cleanup | Leave untouched; managed by its dedicated owner |
 
-### 9.2. Nếu CI cần database test có dữ liệu tạm
+### 9.2. When CI needs a test database with temporary data
 
-Có hai lựa chọn:
+There are two options:
 
-- **Volume riêng theo job:** tạo tên/label duy nhất, sau khi tests và lưu artifacts xong mới xóa đúng volume đó. Không dùng chung tên `pgdata` giữa nhiều projects.
-- **Ephemeral storage:** với data không cần persist qua container recreate, cân nhắc tmpfs hoặc dữ liệu được seed lại, tùy khả năng database và mức memory.
+- **Dedicated per-job volume:** use a unique name/label and delete that exact volume only after tests complete and artifacts are saved. Never share a name like `pgdata` across projects.
+- **Ephemeral storage:** for data that need not survive container recreation, consider `tmpfs` or re-seeded data, depending on database support and memory limits.
 
-Đừng dùng `docker volume prune -f` để “dọn tất cả dữ liệu test” trên runner dùng chung. Nó nhìn trạng thái mount, không nhìn business ownership.
+Do not run `docker volume prune -f` to “wipe all test data” on a shared runner. It checks mount attachment state, not business ownership.
 
-### 9.3. Minh họa tạo named volume có ownership
+### 9.3. Example of creating a named volume with ownership
 
-Trên **Engine lab**, với `RUN_ID` đã được CI cấp duy nhất và validate như phần 8:
+On a **lab Engine**, using a unique, validated `RUN_ID` issued by CI as in Section 8:
 
 ```bash
 VOLUME="ci_${RUN_ID}_scratch"
 
-# Nếu đã tồn tại, dừng và điều tra. Không nhận vơ làm của mình.
+# If it already exists, stop and investigate. Do not claim ownership blindly.
 if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
   echo "Volume name collision: $VOLUME" >&2
   exit 4
@@ -612,18 +612,18 @@ docker volume create \
   "$VOLUME"
 ```
 
-Đoạn trên chỉ tạo volume tạm có label; không mount vào production service. Nó không giải quyết hoàn toàn race tạo đồng thời: project/run ID độc nhất cần được **orchestrator bảo đảm**. Không xem label là bằng chứng mật mã.
+This snippet only creates a labeled temporary volume; do not mount it into production services. It does not fully eliminate concurrent creation races: uniqueness of the project/run ID must be **guaranteed by the orchestrator**. Do not treat labels as cryptographic proof.
 
-### 9.4. Khi xóa volume, kiểm tra owner và người dùng cuối
+### 9.4. When deleting a volume, check ownership and active consumers
 
-Chỉ sau khi jobs/tests đã kết thúc, containers gắn volume đã dừng/xóa và dữ liệu cần lưu đã được thu thập:
+Only after jobs/tests have finished, containers mounting the volume have stopped/been removed, and required data has been collected:
 
 ```bash
 if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
   OWNER=$(docker volume inspect "$VOLUME" \
     --format '{{index .Labels "com.example.ci.run-id"}}')
   if [ "$OWNER" = "$RUN_ID" ]; then
-    # docker volume rm sẽ từ chối khi volume còn đang được dùng.
+    # docker volume rm refuses if the volume is still in use.
     docker volume rm "$VOLUME"
   else
     echo "Volume owner mismatch: refuse deletion" >&2
@@ -632,11 +632,11 @@ if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
 fi
 ```
 
-Không thêm `-f` để cố xóa khi volume đang có container dùng. Nếu bị báo `volume is in use`, kiểm tra container nào đang mount nó, tránh stop/remove tài nguyên của job khác. Tên và label đúng vẫn chưa đủ nếu volume **đã được trao cho một consumer có vòng đời riêng**.
+Do not pass `-f` to force deletion while a container uses the volume. If Docker reports `volume is in use`, inspect which container mounts it and avoid stopping/removing another job's resources. Matching name and label alone is not enough if the volume **was handed over to a consumer with a separate lifecycle**.
 
-### 9.5. Bind mount không do Docker tự xóa
+### 9.5. Bind mounts are not deleted automatically by Docker
 
-Ví dụ service test có mount:
+Example test service with a mount:
 
 ```yaml
 services:
@@ -648,13 +648,13 @@ services:
         target: /results
 ```
 
-`docker compose down` xóa container/network theo project nhưng không xóa `./test-output` trên host. Với CI, tốt hơn tạo thư mục scratch trong workspace riêng và để **runner workspace lifecycle** chịu trách nhiệm dọn sau khi upload artifacts.
+`docker compose down` deletes project containers and networks, not `./test-output` on the host. In CI, it is better to create scratch directories inside an isolated workspace and let the **runner workspace lifecycle** clean them up after artifact upload.
 
-Nếu script tự xóa, chỉ xóa **đường dẫn scratch chính xác mà chính job tạo**; không dùng `rm -rf "$WORKSPACE"` khi `WORKSPACE` có thể rỗng, symlink, trỏ ra ngoài root được phép hoặc là thư mục chia sẻ. Dùng `mktemp -d` với thư mục được cho phép, lưu absolute path, kiểm tra tồn tại/quyền sở hữu và bảo vệ khỏi thay thế symlink trước khi dọn.
+If a script deletes host files itself, delete only **the exact scratch path created by that job**; never run `rm -rf "$WORKSPACE"` when `WORKSPACE` might be empty, a symlink, outside the allowed root, or a shared directory. Use `mktemp -d` under an authorized directory, record the absolute path, and verify existence, ownership, and protection against symlink replacement before removing.
 
-### 9.6. `down -v` không phải default cleanup
+### 9.6. `down -v` is not the default cleanup
 
-Ví dụ một service CI có:
+Example CI service with:
 
 ```yaml
 volumes:
@@ -667,87 +667,87 @@ services:
       - testdb:/var/lib/postgresql/data
 ```
 
-Nếu project name duy nhất, volume thường được đặt tên có prefix project; nhưng đó vẫn là dữ liệu. Chỉ khi môi trường test **có hợp đồng dữ liệu disposable** và không có artifacts cần giữ mới xem xét:
+With a unique project name, the volume name typically receives the project prefix, yet it still holds data. Only when the test environment **has an explicit disposable-data contract** and no artifacts need retention should you consider:
 
 ```bash
-# CHỈ TRONG CI LAB với project unique, dữ liệu dùng một lần.
+# ONLY IN A CI LAB with a unique project and disposable data.
 docker compose -p "$PROJECT" -f compose.ci.yaml down -v
 ```
 
-Trong sản phẩm này, lệnh là **ví dụ theo điều kiện**, không phải bước mặc định của lab phần 6. Với external volume, không xóa bất kỳ thứ gì chỉ vì cùng project dùng nó; owner của external resource phải quản trị riêng.
+In this guide, that command is a **conditional example**, not the default step for the Section 6 lab. For external volumes, never delete anything merely because the same project uses it; the external resource owner must manage it separately.
 
-## 10. Image tags, layers, BuildKit cache và Buildx builders
+## 10. Image tags, layers, BuildKit cache, and Buildx builders
 
-Đây là nhóm dễ gây mất hiệu năng cho jobs khác khi bị xóa theo cách “dọn sạch Docker”.
+This category is the easiest way to degrade performance for other jobs if wiped by a blanket “clean Docker” step.
 
-### 10.1. Image tag riêng khác shared image layers
+### 10.1. A job-specific image tag differs from shared image layers
 
-Một job có thể build:
+A job may build:
 
 ```bash
-# Template: RUN_ID đã được cấp từ CI, tên image repo đã kiểm soát.
+# Template: RUN_ID provided by CI, image repo name controlled.
 docker build -t "ci-local-api:$RUN_ID" .
 ```
 
-Tag `ci-local-api:$RUN_ID` có thể là alias dành riêng cho job, nhưng các **layers** bên dưới có thể được cache/chia sẻ với image khác. Khi cleanup, không dùng `docker image prune -a` chỉ để xóa tag đó.
+The tag `ci-local-api:$RUN_ID` may be a job-specific alias, while the underlying **layers** can be cached and shared across other images. During cleanup, never run `docker image prune -a` merely to remove that tag.
 
-Nếu tổ chức có chính sách loại bỏ image tag local của job, trước hết xác minh exact tag/ID, không còn container dùng và không có consumer khác dựa vào tag; sau đó có thể **untag đúng reference**:
+If an organization's policy calls for removing local job image tags, first verify the exact tag/ID, confirm no containers remain referencing it, and ensure no other consumer relies on it; then you can **untag the exact reference**:
 
 ```bash
-# CHỈ khi tag chính xác thuộc job, không dùng wildcard.
+# ONLY when the exact tag belongs to the job; never use wildcards.
 # docker image rm "ci-local-api:$RUN_ID"
 ```
 
-Lệnh bị comment vì image có thể còn phục vụ bước test hoặc incident analysis; **nếu không chắc quyền sở hữu, giữ cache và để runner GC xử lý**. Không dùng `docker image rm -f` để ép dọn shared layers.
+The command is commented out because the image may still be needed by a later test step or incident analysis; **when ownership is uncertain, keep the cache and let runner GC handle it**. Never pass `docker image rm -f` to force removal of shared layers.
 
-### 10.2. `docker image ls` không cho biết quyền sở hữu
+### 10.2. `docker image ls` does not show ownership
 
 ```bash
 docker image ls
 docker system df
 ```
 
-Hai lệnh quan sát dung lượng/tên image, nhưng không khẳng định image nào là artifact của riêng một job. Docker image có thể có nhiều tags; một tag bị xóa chưa chắc layers biến mất. Đó là hành vi bình thường của content-addressed image store.
+These commands inspect disk usage and image names, not which image is an artifact of a single job. A Docker image can hold multiple tags; removing one tag does not necessarily remove layers. That is normal behavior of a content-addressed image store.
 
-Đối với image đã push registry, lifecycle có thể thuộc **release retention**. Không xóa remote image/tag/digest sau khi job xong nếu chưa được release owner cho phép.
+For images pushed to a registry, their lifecycle may belong to **release retention**. Do not delete remote images/tags/digests after a job finishes without approval from the release owner.
 
-### 10.3. Shared BuildKit cache là tài nguyên nền tảng
+### 10.3. Shared BuildKit cache is a platform resource
 
-BuildKit cache giảm thời gian build, đặc biệt trong CI. Lệnh `docker builder prune` hoặc `docker buildx prune` có thể thu hồi cache đang có giá trị cho job khác khi dùng cùng builder/Engine.
+BuildKit cache reduces build times, especially in CI. Running `docker builder prune` or `docker buildx prune` can reclaim cache that remains valuable to other jobs sharing the same builder or Engine.
 
-Một pipeline nên:
+A pipeline should:
 
-- Dùng cache có namespace và policy rõ, ví dụ các cache refs riêng theo repository/branch khi phù hợp.
-- Phân biệt cache được export tới registry/remote storage với local builder cache.
-- Không gọi prune cache của **builder dùng chung** trong `after_script`.
-- Để platform administrator cấu hình disk quotas, GC và retention trên shared runners.
+- Use namespaced caches and explicit policies, such as separate cache refs per repository/branch where appropriate.
+- Distinguish cache exported to a registry/remote storage from local builder cache.
+- Never invoke cache pruning against a **shared builder** in `after_script`.
+- Let platform administrators configure disk quotas, GC, and retention on shared runners.
 
-**Cache không phải dữ liệu phát hành**, nhưng cũng không phải thứ một job bất kỳ có thể dọn theo ý riêng.
+**Cache is not release data**, nor is it something an arbitrary job may wipe at will.
 
-### 10.4. Nếu mỗi job có Buildx builder riêng
+### 10.4. When each job has a dedicated Buildx builder
 
-Ví dụ định hướng, chỉ dùng trong một runner có khả năng tạo Docker-container builder và tên được cấp riêng:
+Illustrative template, for use only on runners permitted to create `docker-container` builders with an allocated unique name:
 
 ```bash
-# BUILD_RUN_ID: identifier unique, validated; không đụng builder có sẵn.
+# BUILD_RUN_ID: unique, validated identifier; must not collide with existing builders.
 BUILDER="ci_${BUILD_RUN_ID}_builder"
 
 docker buildx create --name "$BUILDER" --driver docker-container
 
-# Khi build, chọn đúng builder mà job sở hữu, không dựa vào default.
+# Build explicitly with the job-owned builder rather than relying on the default.
 docker buildx build --builder "$BUILDER" \
   --platform linux/amd64 \
   --tag "ci-build-$BUILD_RUN_ID:local" \
   --load \
   .
 
-# SAU khi output cần thiết đã lưu, chỉ remove builder do job tạo.
+# AFTER required outputs are saved, remove only the builder created by this job.
 docker buildx rm "$BUILDER"
 ```
 
-Đây là **template**, không chạy khi chưa có Dockerfile, CI-provided ID, Buildx và quyền tạo builder. `--load` trong ví dụ chỉ dành cho **một platform**, không đồng nghĩa xuất multi-platform index lên registry. Builder `docker-container` có thể tạo một container BuildKit và state riêng. Cleanup có thể loại bỏ state/cache của builder đó tùy cơ chế/flags, nên chỉ xóa khi đã xác nhận **builder không còn được job/runner khác dùng**.
+This is a **template** and should not be run without a Dockerfile, CI-provided ID, Buildx, and permission to create builders. `--load` in this example supports only **a single platform** and does not represent pushing a multi-platform index to a registry. A `docker-container` builder spins up a dedicated BuildKit container and state. Cleanup may discard that builder's state/cache depending on driver behavior and flags, so remove it only once you confirm **no other job or runner uses that builder**.
 
-Không dùng `docker buildx rm` lên builder mặc định hoặc builder được chia sẻ chỉ vì tên nó xuất hiện trong `docker buildx ls`.
+Never run `docker buildx rm` on the default builder or a shared builder merely because its name appears in `docker buildx ls`.
 
 ### 10.5. Preflight builder ownership
 
@@ -756,66 +756,66 @@ docker buildx ls
 docker buildx inspect "$BUILDER"
 ```
 
-Những lệnh này dùng để **quan sát** builder đã xác định, không chứng minh nó thuộc job. Việc tạo/dọn builder nên được CI quản lý bằng một registry resource manifest và dựa vào ID chỉ job mình cấp phát; nếu tên đã tồn tại, **fail trước khi tạo, không “remove để lấy lại tên”**.
+These commands **inspect** the identified builder; they do not prove job ownership. Builder creation and removal should be tracked by CI via a resource manifest using an ID allocated solely to that job; if the name already exists, **fail before creating rather than “removing to reclaim the name”**.
 
-### 10.6. Khi runner là ephemeral
+### 10.6. When runners are ephemeral
 
-Một runner/VM/Engine được tạo mới cho mỗi job và bị hủy hoàn toàn sau khi artifacts được lưu có thể đơn giản hóa cleanup. Rủi ro chia sẻ giảm đáng kể vì không có job khác cùng daemon; tuy vậy cần:
+A runner/VM/Engine provisioned fresh for each job and completely destroyed after artifacts are saved simplifies cleanup. Cross-job interference drops sharply because no other job shares the daemon; still, you must:
 
-- Bảo đảm VM/runner thật sự **chỉ thuộc một job**.
-- Không để credentials/volume/host mounts nằm trên hệ thống ngoài VM mà không được dọn.
-- Upload logs/test results trước khi hủy.
-- Áp dụng TTL/kill/reaper cho VM mồ côi.
-- Quản lý remote cache và registry artifacts riêng.
+- Ensure the VM/runner genuinely **belongs to a single job**.
+- Avoid leaving credentials, volumes, or host mounts outside the VM uncleaned.
+- Upload logs and test results before destroying the VM.
+- Enforce TTL/kill/reaper controls for orphaned VMs.
+- Manage remote caches and registry artifacts separately.
 
-**Ephemeral runner là kiến trúc cô lập**, không phải giấy phép cho job dùng `docker system prune -a --volumes` trên mọi context.
+**An ephemeral runner is an isolation architecture**, not a license for jobs to run `docker system prune -a --volumes` in arbitrary contexts.
 
-## 11. Race condition, concurrency và retry: nguồn gốc của xóa nhầm
+## 11. Race conditions, concurrency, and retries: root causes of accidental deletion
 
-CI không phải một script chạy đơn lẻ. Có nhiều pipeline đang làm việc trên một Docker host, và scheduler có thể restart/retry jobs sau timeout. Cleanup an toàn phải chịu được tính đồng thời đó.
+CI is not a single isolated script. Multiple pipelines execute on a Docker host simultaneously, and schedulers may restart or retry jobs after timeouts. Safe cleanup must withstand that concurrency.
 
-### 11.1. Tại sao đặt project name theo branch không đủ?
+### 11.1. Why naming the project after the branch is not enough
 
-Ví dụ hai jobs của `feature/payment` cùng chạy:
+Consider two concurrent jobs for `feature/payment`:
 
 ```text
 Job 101 → project feature_payment
 Job 102 → project feature_payment
 ```
 
-Job 101 finish và chạy `docker compose -p feature_payment down`, trong khi Job 102 vẫn đang test. **Tên project giống nhau biến hai jobs thành cùng nhóm tài nguyên Compose**, phá giả định ownership.
+Job 101 finishes and runs `docker compose -p feature_payment down` while Job 102 is still running tests. **An identical project name merges two jobs into the same Compose resource group**, breaking the ownership assumption.
 
-Nguyên tắc: project name cần ràng buộc với **mỗi job attempt**, không chỉ repository, branch, commit SHA hoặc PR number. Một commit có thể được build nhiều lần song song.
+Rule: bind the project name to **each individual job attempt**, not solely the repository, branch, commit SHA, or PR number. A single commit can be built multiple times in parallel.
 
-### 11.2. Preflight “không tồn tại” không thay thế cấp phát ID duy nhất
+### 11.2. A “non-existent” preflight does not replace unique ID allocation
 
-Hai jobs có thể cùng quan sát “tên project X chưa tồn tại” rồi cùng tạo X. Đây là **time-of-check/time-of-use race** (TOCTOU).
+Two jobs can both observe “project name X does not exist” and then both create X. This is a **time-of-check/time-of-use race** (TOCTOU).
 
 ```mermaid
 sequenceDiagram
     participant A as Job A
     participant B as Job B
     participant E as Docker Engine
-    A->>E: Kiểm tra project P có tồn tại?
-    B->>E: Kiểm tra project P có tồn tại?
-    E-->>A: Không thấy
-    E-->>B: Không thấy
+    A->>E: Check if project P exists?
+    B->>E: Check if project P exists?
+    E-->>A: Not found
+    E-->>B: Not found
     A->>E: docker compose -p P up
     B->>E: docker compose -p P up
     A->>E: docker compose -p P down
-    Note over B,E: Job B có thể bị ảnh hưởng
+    Note over B,E: Job B may be impacted
 ```
 
-Giải pháp mạnh hơn:
+Stronger solutions:
 
-- CI orchestration cấp **run identity duy nhất** theo phạm vi runner/daemon.
-- Nếu có khả năng tái sử dụng cùng identity, dùng **lock do platform quản lý**, có TTL và xác minh trạng thái trước khi giải phóng.
-- Không dùng cùng `-p` cho nhiều jobs đang chạy.
-- Nếu yêu cầu isolation bảo mật giữa tenants, **tách Docker Engines/runners**, không dựa vào Compose project label.
+- CI orchestration issues a **unique run identity** scoped to the runner/daemon.
+- Where an identity could ever be reused, enforce a **platform-managed lock** with TTL and state verification before release.
+- Never share the same `-p` across concurrent jobs.
+- Where tenant security isolation is required, **separate Docker Engines/runners** instead of relying on Compose project labels.
 
-### 11.3. External networks và volumes có thể phá project isolation
+### 11.3. External networks and volumes can break project isolation
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -830,89 +830,89 @@ networks:
     name: integration-network
 ```
 
-Dù mỗi job có `-p` riêng, cả hai vẫn gắn vào `integration-network`. Compose `down` không xóa external network, và đó là **đúng**: mạng này thuộc lifecycle bên ngoài project.
+Even when each job sets its own `-p`, both still attach to `integration-network`. Compose `down` does not delete the external network, which is **correct**: that network lives outside the project lifecycle.
 
-Tương tự, external volume hoặc bind mount tới cùng host directory có thể khiến các jobs tương tác lẫn nhau. Nếu tests yêu cầu cô lập, dùng resource riêng cho từng job hoặc mô hình dữ liệu partition/locking được thiết kế; đừng mặc định `-p` là đủ.
+Similarly, an external volume or a bind mount pointing to the same host directory lets jobs interfere with one another. If tests require isolation, use per-job resources or an explicitly designed partitioned/locked data model; never assume `-p` alone suffices.
 
-### 11.4. Host port cũng là tài nguyên chung
+### 11.4. Host ports are also shared resources
 
-Hai projects cùng khai báo:
+Two projects both declaring:
 
 ```yaml
 ports:
   - "127.0.0.1:8080:8080"
 ```
 
-có thể xung đột vì cả hai muốn bind host port 8080 trên cùng Engine. Cách xử lý không phải chạy một job với quyền host network cao hơn.
+will conflict because both attempt to bind host port 8080 on the same Engine. The fix is not to grant a job broader host-networking privileges.
 
-Ưu tiên:
+Preferred options:
 
-1. Test service-to-service trên Compose network qua service name, **không publish host port** nếu không cần.
-2. Khi cần test từ host, dùng host port được CI/platform cấp duy nhất hoặc automatic port allocation và đọc port thực từ `docker compose port`.
-3. Nếu yêu cầu chính xác một host port tĩnh, dùng runner/Engine cô lập hoặc lock job resource.
+1. Run service-to-service tests over the Compose network using service names and **omit host port publishing** when unnecessary.
+2. When host access is needed, use a unique host port allocated by CI/the platform or automatic port allocation and read the assigned port via `docker compose port`.
+3. If an exact static host port is required, use an isolated runner/Engine or lock the resource at the job scheduler level.
 
-Trong lab phần 6 không dùng `ports` để tránh vấn đề này.
+In Section 6’s lab, `ports` is omitted precisely to avoid this issue.
 
-### 11.5. Image tag cũng có thể bị ghi đè đồng thời
+### 11.5. Image tags can also be overwritten concurrently
 
-`docker build -t app:ci .` của job A và B trên cùng daemon dùng **cùng tag mutable**. Job B có thể thay mapping tag trước khi A kịp chạy test, dù các image layers vẫn tồn tại.
+Running `docker build -t app:ci .` from jobs A and B on the same daemon shares **the same mutable tag**. Job B can reassign the tag before A runs its tests, even though the underlying layers persist.
 
-Giải pháp: gắn tag riêng theo run ID, test đúng image ID/digest mà job vừa build; khi publish, ghi nhận registry manifest/index digest và không dựa vào shared floating tag trong pipeline.
+Solution: tag images per run ID, test the exact image ID/digest produced by that job, and on publish record the registry manifest/index digest rather than relying on shared floating tags inside the pipeline.
 
-## 12. Job bị timeout, bị hủy hoặc runner crash: vì sao vẫn có orphan?
+## 12. Timed-out jobs, canceled jobs, or runner crashes: why orphans still happen
 
-`trap cleanup EXIT` giúp trong nhiều đường thoát thông thường, nhưng **không phải cơ chế thu hồi tuyệt đối**:
+`trap cleanup EXIT` covers normal exit paths, yet it is **not an infallible reclamation mechanism**:
 
-- `SIGKILL` không thể bị shell bắt.
-- CI provider có thể dừng cả process group hoặc runner VM đột ngột.
-- Máy mất điện, Docker daemon mất kết nối hoặc disk đầy giữa cleanup.
-- Script bị kill trước khi ghi resource ID/label hoặc trước khi upload manifest.
-- Plugin after-job/post-job có thể không chạy trong một số trạng thái.
+- `SIGKILL` cannot be caught by the shell.
+- The CI provider may abruptly terminate an entire process group or runner VM.
+- Power loss, Docker daemon disconnect, or disk exhaustion can occur mid-cleanup.
+- A script may be killed before recording resource IDs/labels or uploading its manifest.
+- After-job/post-job plugins may not execute under certain failure states.
 
-Do vậy cần tầng thứ hai: **orphan detector/reaper** được quản trị bởi CI platform.
+A second layer is therefore required: an **orphan detector/reaper** managed by the CI platform.
 
-### 12.1. Tách job cleanup và reaper
+### 12.1. Separate job cleanup from the reaper
 
 ```mermaid
 flowchart LR
-    J["Job-scoped cleanup: trap/finally"] --> S{"Cleanup thành công?"}
-    S -->|"Có"| O["Ghi evidence, kết thúc job"]
-    S -->|"Không / runner chết"| M["Resource manifest + labels + runner inventory"]
+    J["Job-scoped cleanup: trap/finally"] --> S{"Cleanup succeeded?"}
+    S -->|"Yes"| O["Record evidence, finish job"]
+    S -->|"No / runner died"| M["Resource manifest + labels + runner inventory"]
     M --> R["Platform orphan sweeper"]
-    R --> C{"Owner job đã terminal và TTL qua?"}
-    C -->|"Không"| W["Giữ nguyên, kiểm tra lại"]
-    C -->|"Có"| D["Recheck owner, lease, consumers"]
-    D --> E["Remove chỉ resource đã xác minh"]
-    E --> A["Audit + alert nếu lỗi"]
+    R --> C{"Owner job terminal and TTL expired?"}
+    C -->|"No"| W["Keep intact, recheck later"]
+    C -->|"Yes"| D["Recheck owner, lease, consumers"]
+    D --> E["Remove only verified resources"]
+    E --> A["Audit + alert on error"]
 ```
 
-Reaper không nên chạy bằng quyền CI job bình thường. Nó cần có **quyền/quy trình riêng**, hiểu trạng thái từ CI scheduler và không nhận một label đơn lẻ làm bằng chứng đủ để xóa.
+The reaper must not run under normal CI job credentials. It needs **separate privileges/workflows**, authoritative job status from the CI scheduler, and must never treat a single label as sufficient proof for deletion.
 
-### 12.2. Bản ghi mà reaper cần
+### 12.2. Records needed by the reaper
 
-| Trường | Ý nghĩa |
+| Field | Purpose |
 |---|---|
-| CI provider/instance | Tránh ID trùng giữa nhiều CI installations |
-| Project/pipeline/job/attempt ID | Xác định người sở hữu chính xác |
-| Docker context/Engine identity | Biết tài nguyên nằm ở host nào |
-| Compose project và resource IDs | Thu hồi theo danh sách do job tạo |
-| CreatedAt/last heartbeat/lease | Biết tài nguyên có thể đã mồ côi từ bao giờ |
-| CI job terminal status | Không xóa job còn running/queued |
-| Cleanup status | Đã thử dọn? lỗi gì? |
-| Retention flag/expiry | Giữ dữ liệu khi incident cần điều tra |
-| Exception/owner/approval | Cho phép xử lý tình huống không bình thường |
+| CI provider/instance | Prevents ID collisions across multiple CI installations |
+| Project/pipeline/job/attempt ID | Identifies the exact owner |
+| Docker context/Engine identity | Identifies which host holds the resources |
+| Compose project and resource IDs | Reclaims strictly from the job's created resource list |
+| CreatedAt/last heartbeat/lease | Tracks how long the resource may have been orphaned |
+| CI job terminal status | Prevents deleting resources of running/queued jobs |
+| Cleanup status | Whether cleanup ran and what errors occurred |
+| Retention flag/expiry | Preserves data needed for incident investigation |
+| Exception/owner/approval | Allows controlled handling of unusual cases |
 
-Không dựa vào `CreatedAt > 30 phút` rồi kết luận resource mồ côi: integration test hợp lệ có thể chạy nhiều giờ.
+Never conclude a resource is orphaned solely from `CreatedAt > 30 minutes`: legitimate integration tests can run for hours.
 
-### 12.3. Lệnh inventory chỉ đọc cho người quản trị
+### 12.3. Read-only inventory commands for administrators
 
 ```bash
-# Quan sát containers có nhãn CI riêng của tổ chức.
+# Inspect containers carrying the organization's dedicated CI labels.
 docker ps -a \
   --filter label=com.example.ci.kind=ephemeral-test \
   --format 'ID={{.ID}} NAME={{.Names}} CREATED={{.CreatedAt}}'
 
-# Quan sát Compose project labels.
+# Inspect Compose project labels.
 docker ps -a \
   --filter label=com.docker.compose.project \
   --format 'ID={{.ID}} NAME={{.Names}}'
@@ -922,158 +922,158 @@ docker volume ls --filter label=com.example.ci.run-id
 docker buildx ls
 ```
 
-Những lệnh trên **không xóa gì**. Một số tài nguyên có thể bị xóa/tạo ngay sau inventory; để xóa, reaper phải xác minh lại ngay trước thao tác và phối hợp lock/lease khi cần.
+These commands **delete nothing**. Resources may be created or removed immediately after an inventory snapshot; before deleting, the reaper must re-verify state and coordinate locks/leases as required.
 
-### 12.4. Thu hồi mồ côi nên có hai pha
+### 12.4. Orphan reclamation should have two phases
 
-**Pha 1 — Đánh dấu nghi mồ côi:**
+**Phase 1 — Flag suspected orphans:**
 
-1. Đọc inventory từ Engine và resource manifest.
-2. Tra cứu trạng thái job qua CI scheduler **có thẩm quyền**.
-3. Kiểm tra TTL/retention và có upload artifact đang dang dở không.
-4. Phân loại containers, networks, volumes, builders và caches.
-5. Tạo bản xem trước/dry run của các resource dự kiến xóa.
+1. Read inventory from the Engine and resource manifests.
+2. Query job state via the **authoritative** CI scheduler.
+3. Check TTL/retention flags and whether artifact uploads are still in progress.
+4. Classify containers, networks, volumes, builders, and caches.
+5. Produce a preview / dry-run list of candidate deletions.
 
-**Pha 2 — Xóa sau xác minh:**
+**Phase 2 — Delete after verification:**
 
-1. Giữ lock/lease cần thiết, kiểm tra lại job vẫn terminal.
-2. Đối chiếu exact IDs, owner metadata, Docker context và consumers.
-3. Dừng/xóa containers theo graceful policy.
-4. Xóa **network và volume chỉ thuộc job**, khi không còn consumers và không có retention requirement.
-5. Xóa builder riêng nếu được cấp phát cho job; không prune shared caches/images.
-6. Ghi ID đã xóa, thời điểm, kết quả và lỗi; cảnh báo nếu thiếu quyền hoặc ownership không khớp.
+1. Acquire necessary locks/leases and re-verify the job remains terminal.
+2. Cross-check exact IDs, owner metadata, Docker context, and active consumers.
+3. Stop/remove containers under a graceful policy.
+4. Remove **job-owned networks and volumes only**, once zero consumers and no retention requirements remain.
+5. Remove a dedicated builder if allocated to the job; never prune shared caches/images.
+6. Log deleted IDs, timestamps, outcomes, and errors; alert on missing permissions or ownership mismatches.
 
-Đây là **quy trình vận hành**, không phải một lệnh shell xóa mọi thứ theo label. Khi phát hiện bất nhất, reaper nên **fail closed**: bỏ qua resource có tranh chấp và báo người quản trị.
+This is an **operational workflow**, not a one-liner deleting everything matching a label. Upon detecting inconsistencies, the reaper should **fail closed**: skip disputed resources and alert an administrator.
 
-### 12.5. TTL không phải sự cho phép xóa mọi thứ
+### 12.5. TTL is not permission to delete everything
 
-TTL là một điều kiện để đánh giá orphan, không phải quyền sở hữu. Một volume có dữ liệu phục vụ incident review đã được đánh dấu `keep-until=...` có thể cần giữ sau khi job kết thúc. Ngược lại, một container đang chạy nhưng CI scheduler đã báo job terminal có thể vẫn đang thực thi do cleanup lỗi; cần quyết định phù hợp SLA và chính sách.
+TTL is one input when assessing orphans, not proof of ownership. A volume holding incident-review data tagged `keep-until=...` may need to outlive the job. Conversely, a running container whose CI scheduler job is already terminal may indicate a hung cleanup process and should be handled per SLA and policy.
 
-## 13. Artifact và logs phải được thu thập **trước** khi xóa container
+## 13. Artifacts and logs must be collected **before** deleting containers
 
-Một cleanup quá sớm có thể làm mất evidence của chính test thất bại. Để tránh:
+Premature cleanup can destroy the very evidence explaining a failed test. To prevent that:
 
 ```text
 Test run
    ↓
-Ghi exit status
+Capture exit status
    ↓
-Thu logs/metrics/results/coverage (sanitize)
+Collect logs/metrics/results/coverage (sanitized)
    ↓
-Upload artifact lên CI storage theo retention policy
+Upload artifacts to CI storage per retention policy
    ↓
-Cleanup container/network/volume riêng
+Clean up job-owned containers/networks/volumes
    ↓
-Verify đã dọn, giữ exit status gốc
+Verify cleanup, preserve original exit status
 ```
 
-### 13.1. Docker logs có thể mất khi container bị xóa
+### 13.1. Docker logs can be lost when containers are removed
 
 ```bash
-# Trước docker compose down, trong đúng project:
+# Before docker compose down, within the exact project:
 docker compose -p "$PROJECT" -f compose.ci.yaml ps -a
 docker compose -p "$PROJECT" -f compose.ci.yaml logs \
   --timestamps --no-color --tail=200
 ```
 
-Nếu muốn lưu logs thành CI artifact, đường dẫn phải nằm trong **workspace output của job** và được pipeline upload. Không gửi logs có token, password, request header Authorization hoặc dữ liệu khách hàng lên repository công khai.
+To store logs as a CI artifact, write them inside the **job's output workspace** and upload via the pipeline. Never push logs containing tokens, passwords, `Authorization` headers, or customer data to public repositories.
 
-Một số logging drivers/collectors không cung cấp logs giống nhau qua `docker logs`; việc không có output CLI chưa chắc chứng minh ứng dụng không phát log. Theo dõi collector tương ứng.
+Some logging drivers/collectors do not expose identical logs through `docker logs`; empty CLI output does not necessarily mean the application emitted no logs. Check the corresponding collector.
 
-### 13.2. Thứ tự quan trọng khi có named volume
+### 13.2. Order matters when named volumes exist
 
-Với database/container integration test:
+For database/container integration tests:
 
-1. Dừng workload sinh dữ liệu mới hoặc tạo snapshot nhất quán theo loại DB.
-2. Xuất test results và artifacts cần giữ.
-3. Xác nhận upload/snapshot thành công.
-4. Dừng/xóa containers của **job đó**.
-5. Chỉ sau đó mới xét xóa named volume riêng, nếu disposable và không có retention exception.
+1. Stop workloads writing new data or take a database-consistent snapshot.
+2. Export test results and artifacts to be preserved.
+3. Confirm the upload or snapshot succeeded.
+4. Stop/remove containers belonging to **that job**.
+5. Only then consider deleting the dedicated named volume, if disposable and not under a retention exception.
 
-Không xóa volume trước khi copy artifacts hoặc chạy `down -v` theo thói quen khi test fail. Một test fail chính là lúc có thể cần giữ log/fixture để điều tra.
+Never delete volumes before copying artifacts or run `down -v` out of habit when tests fail. A test failure is precisely when logs or fixtures may be needed for investigation.
 
-### 13.3. Nếu artifact upload thất bại thì sao?
+### 13.3. What if artifact upload fails?
 
-Phải có policy:
+Define an explicit policy:
 
-- Với dữ liệu test không nhạy cảm và có thể tái tạo: có thể retry upload hữu hạn rồi cleanup, ghi cảnh báo.
-- Với dữ liệu cần cho incident nghiêm trọng: có thể chuyển sang **retention có TTL/approval**.
-- Với dữ liệu nhạy cảm: không giữ vô thời hạn trên shared runner; dùng nơi lưu an toàn được phân quyền.
+- For non-sensitive, reproducible test data: perform bounded upload retries, then clean up and log a warning.
+- For data critical to a severe incident: transition to **TTL- and approval-gated retention**.
+- For sensitive data: never leave it indefinitely on a shared runner; move it to secure, access-controlled storage.
 
-Đừng mặc định “upload fail thì không cleanup bao giờ” trên máy có hạn mức dung lượng. Cũng đừng mặc định “cleanup trước, lưu logs sau” khi logs chỉ tồn tại trong container.
+Do not default to “never clean up if upload fails” on disk-constrained hosts. Likewise, do not default to “clean up first, save logs later” when logs exist only inside the container.
 
-### 13.4. Đừng để output artifact thành input build của job khác
+### 13.4. Do not let output artifacts become another job’s build inputs
 
-Nếu CI dùng chung workspace hoặc BuildKit context:
+When CI shares workspaces or BuildKit contexts:
 
-- Không để logs/test coverage chứa token bị `COPY . .` đưa vào image.
-- Dùng `.dockerignore` và workspace riêng cho outputs.
-- Không tái sử dụng thư mục scratch giữa jobs mà không cách ly.
-- Cleanup file tạm phải theo đúng root đã được job tạo, không xóa parent directory chia sẻ.
+- Prevent logs/coverage files containing tokens from being pulled into an image by `COPY . .`.
+- Use `.dockerignore` and isolated output directories.
+- Do not reuse scratch directories across jobs without isolation.
+- Clean up temporary files only within the exact root created by the job; never delete a shared parent directory.
 
-Việc dọn resources cuối job là quan trọng, nhưng **cô lập input ngay khi build** cũng cần thiết để tránh rò rỉ và nhầm artifacts giữa jobs.
+Post-job resource cleanup matters, yet **isolating inputs at build time** is equally vital to avoid leaks and artifact cross-contamination across jobs.
 
-## 14. Tích hợp cleanup vào các kiểu job CI khác nhau
+## 14. Integrating cleanup into different CI job patterns
 
 ### 14.1. One-shot test container
 
-Nếu chỉ cần chạy lệnh test một lần và không cần container sống lâu để debug, Docker hỗ trợ:
+If you only need to run a test command once and do not need a long-lived container for debugging, Docker supports:
 
 ```bash
-# Chỉ dùng trong môi trường được phép pull image này.
+# Use only in environments authorized to pull this image.
 docker run --rm --network none busybox:1.36 \
   sh -c 'echo ci-smoke; test -x /bin/sh'
 ```
 
-`--rm` yêu cầu Docker tự xóa container khi nó kết thúc theo cơ chế runtime. Nó giúp giảm cleanup thủ công, nhưng **không bảo đảm thu hồi mọi resources job tạo**, ví dụ custom networks, named volumes, images, builders hoặc file host.
+`--rm` instructs Docker to remove the container automatically upon exit under runtime semantics. It reduces manual cleanup, yet **does not guarantee reclamation of everything a job creates**, such as custom networks, named volumes, images, builders, or host files.
 
-Nếu container bị dừng đột ngột do daemon/host lỗi, cần quan sát trạng thái thực. Nếu cần logs/coverage từ container sau khi exit, phải **xuất chúng trước khi container bị tự xóa**; `--rm` không phù hợp khi job cần giữ container để thu evidence sau đó.
+If the container stops abruptly due to daemon/host failure, inspect its actual state. If post-exit logs or coverage are needed from inside the container, **export them before automatic removal**; `--rm` is unsuitable when containers must be kept for subsequent evidence collection.
 
-### 14.2. One-shot service trong Compose
+### 14.2. One-shot service in Compose
 
-Với integration test có services phụ thuộc (ví dụ database + test runner), Compose hỗ trợ tùy chọn chạy foreground và kết thúc khi test container xong:
+For integration tests with dependent services (e.g., database + test runner), Compose supports running in the foreground and stopping once the test container exits:
 
 ```bash
-# TEMPLATE: yêu cầu service "test" trong compose.ci.yaml thực sự tồn tại.
+# TEMPLATE: requires service "test" to exist in compose.ci.yaml.
 docker compose -p "$PROJECT" -f compose.ci.yaml up \
   --abort-on-container-exit \
   --exit-code-from test
 ```
 
-`--exit-code-from test` cho phép code kết thúc của service test được phản ánh ở lệnh Compose theo semantics của phiên bản hiện tại; `--abort-on-container-exit` dừng các service còn lại khi một container kết thúc. **Nó không tự xóa project containers/networks**; vẫn cần chạy `down` trong `trap/finally` sau khi thu logs/results.
+`--exit-code-from test` propagates the `test` service's exit code to the Compose command according to the installed version's semantics; `--abort-on-container-exit` stops remaining services once any container exits. **It does not remove project containers or networks automatically**; you still must run `down` in `trap/finally` after collecting logs/results.
 
-Đừng dùng `-d` cùng mô hình muốn nhận exit code foreground này; detached execution sẽ cần cơ chế wait/inspect khác.
+Do not combine `-d` with this foreground exit-code pattern; detached execution requires separate wait/inspect handling.
 
-### 14.3. Pipeline jobs chạy trên Kubernetes hoặc cloud runners
+### 14.3. Pipeline jobs running on Kubernetes or cloud runners
 
-Nếu CI thực thi các pods/VMs tự hủy theo TTL, Docker cleanup chỉ là một phần:
+When CI runs inside TTL-bound pods or VMs, Docker cleanup is only part of the picture:
 
-- K8s Job/pod TTL và namespace isolation không tự xóa registry tags hoặc object storage artifacts.
-- Docker-in-Docker sidecar có image/cache/state riêng, chịu vòng đời của pod theo cấu hình.
-- Remote Docker daemon **ngoài** pod có thể giữ containers/networks sau khi pod bị xóa.
-- Cache được export tới registry/cloud storage phải theo retention của nơi đó.
+- K8s Job/pod TTLs and namespace isolation do not delete registry tags or object-storage artifacts.
+- A Docker-in-Docker sidecar holds its own images/cache/state tied to the pod lifecycle per configuration.
+- A remote Docker daemon **outside** the pod can retain containers/networks after the pod disappears.
+- Cache exported to a registry/cloud storage follows that store's retention policy.
 
-Phải biết Docker Engine thực nằm ở đâu. “Runner pod đã mất” không chứng minh tất cả resources nó tạo trên một remote Engine cũng đã được dọn.
+Know where the actual Docker Engine lives. “The runner pod is gone” does not prove all resources it created on a remote Engine were cleaned up.
 
-### 14.4. CI provider `after_script`, `post` và `finally`
+### 14.4. CI provider `after_script`, `post`, and `finally`
 
-Mỗi CI platform có cú pháp cleanup khác nhau. Một số hook chạy trong **shell hoặc container khác** nên các biến được đặt động trong main script không tự tồn tại.
+Each CI platform uses different cleanup syntax. Some hooks execute in **a separate shell or container**, meaning dynamically set variables from the main script do not automatically persist.
 
-Vì vậy cần ghi lại thông tin không nhạy cảm như `project ID`, created resource IDs và Docker context vào **job metadata/manifest được quản lý an toàn** để cleanup phase có thể tìm đúng tài nguyên. Tránh phụ thuộc một biến shell không được persist.
+Persist non-sensitive identifiers such as `project ID`, created resource IDs, and Docker context into **securely managed job metadata/manifests** so the cleanup phase locates the right resources. Avoid relying on unpersisted shell variables.
 
-Không giả định hook sau job được chạy trong mọi dạng cancellation hoặc node loss. Đồng bộ với scheduler và có orphan reaper là phương án cho lỗi bất thường.
+Never assume after-job hooks run under every form of cancellation or node loss. Scheduler synchronization and an orphan reaper remain essential for abnormal failures.
 
-### 14.5. Dùng runner riêng cho job không đáng tin
+### 14.5. Use dedicated runners for untrusted jobs
 
-Pull request từ fork/untrusted contributors có thể sửa Dockerfile hoặc shell test. Nếu chúng được phép gọi Docker socket rootful của shared host, actor có thể đọc/xóa containers và mounts của jobs khác bất kể bạn đặt labels/project names thế nào.
+Pull requests from forks or untrusted contributors can alter Dockerfiles or test scripts. If they can call a shared host's rootful Docker socket, an actor can read or delete other jobs' containers and mounts regardless of labels or project names.
 
-Vì thế, thay vì chỉ dựa vào lệnh cleanup, hãy dùng sandbox/isolated runners, credentials ngắn hạn, network egress policy và quyền registry tối thiểu. Với rootful Docker, quyền truy cập socket/`docker` group là **quyền có thể tương đương quản trị host**; tuyệt đối không coi đó là một quyền test ít đặc quyền.
+Therefore, rather than relying solely on cleanup scripts, use sandboxed/isolated runners, short-lived credentials, network egress policies, and least-privilege registry permissions. With rootful Docker, access to the socket or `docker` group is **potentially equivalent to host root privilege**; never treat it as an unprivileged test capability.
 
-## 15. Security boundary của shared Docker daemon
+## 15. Security boundaries of a shared Docker daemon
 
-### 15.1. Project isolation là quản lý tên, không phải cách ly bảo mật
+### 15.1. Project isolation is naming organization, not security isolation
 
-Compose project prefixes, Docker labels và container names có mục tiêu **tổ chức tài nguyên**. Chúng không ngăn một user có quyền Docker API gọi:
+Compose project prefixes, Docker labels, and container names serve to **organize resources**. They do not stop a user with Docker API access from running:
 
 ```text
 docker rm -f <container-of-other-project>
@@ -1081,50 +1081,50 @@ docker volume rm <other-volume>
 docker network rm <other-network>
 ```
 
-Những dòng trên chỉ là **minh họa quyền nguy hiểm**, không phải lệnh cần chạy. Khi cùng daemon cho nhiều tenants, người nắm Docker API thường có thể vượt khỏi namespace do Compose tạo. Không giao Docker rootful socket cho untrusted jobs và mong labels sẽ bảo vệ jobs khác.
+These lines merely **illustrate dangerous permissions**, not commands to execute. When tenants share a daemon, anyone holding Docker API access can typically cross Compose-created namespaces. Do not hand a rootful Docker socket to untrusted jobs and expect labels to protect other jobs.
 
-### 15.2. Thứ tự ưu tiên phòng vệ
+### 15.2. Defense-in-depth priority order
 
-| Biện pháp | Giúp hạn chế gì? | Giới hạn |
+| Control | What does it mitigate? | Limitations |
 |---|---|---|
-| Engine/VM ephemeral cho từng job | Tránh tác động chéo giữa jobs | Cần quản lý cost, cache, artifacts bên ngoài |
-| Separate runners theo trust level | Giảm nguy cơ untrusted code truy cập production CI resources | Vẫn phải cô lập credentials và networks |
-| Compose project ID duy nhất | Giảm xóa nhầm do đặt tên trùng | Không phải ACL/security boundary |
-| Resource labels và manifest IDs | Trace/verify ownership | Có thể bị giả mạo bởi actor có Docker API |
-| Minimal container privileges | Giảm khả năng container tác động host | Docker socket/privileged có thể phá mô hình |
-| Scoped registry/CI credentials | Giảm tác động khi token lộ | Không sửa được Docker Engine bị chiếm |
-| Cleanup trap + orphan reaper | Giảm resource leak | Cần lease, retention, failure handling |
-| Host-level GC có quota và review | Giữ disk ổn định trên shared runner | Không thay job-specific cleanup |
+| Ephemeral Engine/VM per job | Eliminates cross-job interference | Requires managing cost, external cache, and external artifacts |
+| Separate runners by trust level | Reduces risk of untrusted code reaching production CI resources | Still requires isolating credentials and networks |
+| Unique Compose project ID | Prevents accidental deletion via name collisions | Not an ACL or security boundary |
+| Resource labels and ID manifests | Enables tracing and ownership checks | Can be spoofed by any actor with Docker API access |
+| Minimal container privileges | Reduces container impact on the host | Docker socket or `--privileged` breaks the model |
+| Scoped registry/CI credentials | Limits blast radius if a token leaks | Does not protect a compromised Docker Engine |
+| Cleanup trap + orphan reaper | Reduces resource leaks | Needs leases, retention, and failure handling |
+| Host-level GC with quotas and review | Keeps shared-runner disk stable | Does not replace job-specific cleanup |
 
-### 15.3. Các anti-pattern bảo mật cần tránh
+### 15.3. Security anti-patterns to avoid
 
-- Gắn `/var/run/docker.sock` vào untrusted container để chạy cleanup mà không có cơ chế bảo vệ.
-- Dùng `--privileged` cho test containers chỉ để Docker CLI “hoạt động”.
-- Cấp token registry admin cho job chỉ cần pull/test image.
-- Đặt `DOCKER_HOST` trỏ tới production daemon trong CI config mặc định.
-- Mount `/var/lib/docker` hoặc host root filesystem vào container test.
-- Chạy `docker system prune --force` theo lịch ngay khi các jobs còn hoạt động mà không có GC coordination.
-- Lưu toàn bộ `docker inspect`/`docker compose config` vào artifact công khai khi chúng có secrets.
+- Mounting `/var/run/docker.sock` into untrusted containers to perform cleanup without safeguards.
+- Adding `--privileged` to test containers just to make the Docker CLI “work”.
+- Granting registry-admin tokens to jobs that only need to pull/test images.
+- Setting `DOCKER_HOST` to a production daemon in default CI configuration.
+- Mounting `/var/lib/docker` or the host root filesystem into test containers.
+- Scheduling `docker system prune --force` while active jobs are running without GC coordination.
+- Storing unfiltered `docker inspect` / `docker compose config` output in public artifacts when it contains secrets.
 
-**Cleanup phải làm giảm rủi ro, không được biến thành lý do mở thêm quyền.**
+**Cleanup must reduce risk, never justify expanding privileges.**
 
-## 16. Quan sát, đo lường và cảnh báo cleanup
+## 16. Observability, metrics, and alerting for cleanup
 
-Cleanup có thể “thành công” ở cấp lệnh nhưng vẫn để lại tài nguyên không được theo dõi. Một runner dùng chung nên có số đo:
+Cleanup can “succeed” at the command level while still leaving untracked resources behind. A shared runner should track:
 
-| Metric/evidence | Mục đích | Ai chịu trách nhiệm |
+| Metric / evidence | Purpose | Owner |
 |---|---|---|
-| Containers còn sót theo project/run ID | Phát hiện job chưa dọn | Runner platform |
-| Networks theo CI label còn sau TTL | Phát hiện network orphan | Runner platform |
-| Named volumes do CI tạo mà không có owner active | Kiểm soát disk và data retention | Runner/platform + data owner |
-| Disk/inode usage của Docker Root Dir | Ngăn disk full | Platform |
-| BuildKit cache usage và GC events | Cân bằng hiệu năng/dung lượng | Platform |
-| Cleanup duration và exit code | Phát hiện timeout/lệnh lỗi | CI job |
-| CI jobs terminal nhưng resources vẫn sống | Trigger orphan analysis | Scheduler/reaper |
-| Registry artifact retention và storage | Giữ khả năng deploy/rollback | Release/registry owner |
-| Incident hold/retention exceptions | Tránh xóa evidence cần giữ | Incident owner |
+| Lingering containers by project/run ID | Detect jobs that failed to clean up | Runner platform |
+| CI-labeled networks persisting past TTL | Detect orphaned networks | Runner platform |
+| CI-created named volumes without an active owner | Control disk usage and data retention | Runner/platform + data owner |
+| Docker Root Dir disk/inode usage | Prevent disk exhaustion | Platform |
+| BuildKit cache usage and GC events | Balance build speed and capacity | Platform |
+| Cleanup duration and exit code | Detect timeouts and failing commands | CI job |
+| Terminal CI jobs with live resources | Trigger orphan analysis | Scheduler/reaper |
+| Registry artifact retention and storage | Preserve deploy/rollback capability | Release/registry owner |
+| Incident holds / retention exceptions | Prevent deleting needed evidence | Incident owner |
 
-### 16.1. Lệnh quan sát không phá hoại
+### 16.1. Non-destructive observation commands
 
 ```bash
 docker system df
@@ -1135,149 +1135,149 @@ docker image ls
 docker buildx ls
 ```
 
-Khi lưu output, thêm timestamp/context/Engine identity để phân biệt những lần chạy và tránh đánh giá nhầm dữ liệu của remote daemon.
+When archiving command outputs, record timestamps, context, and Engine identity to distinguish runs and avoid misinterpreting data from a remote daemon.
 
-### 16.2. Không dùng dung lượng host làm tiêu chí job ownership
+### 16.2. Do not use host disk usage as proof of job ownership
 
-`docker system df` cho biết tài nguyên nào chiếm chỗ, **không cho biết job nào được phép xóa chúng**. Nếu disk pressure cao do shared cache, phải áp dụng GC/quota theo policy. Nếu do job orphan, phải xác minh ownership từ scheduler/resource manifest trước khi xóa.
+`docker system df` shows which objects consume space, **not which job is allowed to delete them**. If disk pressure comes from shared cache, apply policy-driven GC/quotas. If it comes from job orphans, verify ownership via the scheduler and resource manifest before deleting.
 
-### 16.3. Nên có cảnh báo thay vì đợi disk đầy
+### 16.3. Alert before disk fills up
 
-Một số chỉ báo có thể gồm:
+Useful warning indicators include:
 
-- Dung lượng/available inodes xuống dưới ngưỡng cảnh báo.
-- Số orphan resources tăng liên tục.
-- Cleanup fail rate hoặc median cleanup time tăng bất thường.
-- Builder containers của job đã terminal tồn tại quá TTL.
-- Một CI project thường xuyên để lại named volume sau thời điểm job kết thúc.
+- Free disk space or available inodes falling below warning thresholds.
+- Steadily growing orphan resource counts.
+- Unusual spikes in cleanup failure rate or median cleanup duration.
+- Builder containers from terminal jobs surviving past TTL.
+- A CI project repeatedly leaving named volumes behind after jobs complete.
 
-Ngưỡng cụ thể phụ thuộc dung lượng, tần suất jobs, retention policy và workload; không dùng một con số chung cho mọi tổ chức.
+Exact thresholds depend on disk size, job frequency, retention policies, and workload profile; do not apply one universal number across all organizations.
 
-## 17. Troubleshooting khi cleanup không đúng kỳ vọng
+## 17. Troubleshooting when cleanup behaves unexpectedly
 
-| Triệu chứng | Giả thuyết ưu tiên | Hướng xác minh / sửa |
+| Symptom | Primary hypothesis | Verification / fix direction |
 |---|---|---|
-| Job A cleanup làm container job B biến mất | Trùng Compose project name hoặc script xóa theo tên/label quá rộng | Kiểm tra `-p`, labels, job IDs, thay cơ chế cấp phát unique |
-| `docker compose down` báo không có gì nhưng vẫn còn container | Sai project, sai Docker context, file Compose khác hoặc orphan service | Đối chiếu `com.docker.compose.project`, context, cấu hình thực |
-| Named volume còn sau `down` | Compose mặc định giữ named volumes | Đánh giá dữ liệu/owner rồi quyết định cleanup riêng |
-| Network external không được xóa | Resource không thuộc project | Đúng kỳ vọng; để network owner quản lý |
-| Job bị fail nhưng container còn | Không đăng ký trap trước `up`, runner SIGKILL/node crash hoặc cleanup lỗi | Kiểm tra job logs; bổ sung trap và reaper |
-| Job test fail mà CI vẫn xanh | Cleanup command trả 0 ghi đè exit code test | Lưu original `$?`, preserve status trong `finally` |
-| Tests pass nhưng CI xanh dù `down` fail | Cleanup error bị bỏ qua | Trả non-zero hoặc cảnh báo/handoff theo policy |
-| Container lặp tên `test-db` | `container_name` tĩnh, nhiều jobs dùng chung Engine | Bỏ container_name hoặc dùng ID riêng |
-| Docker host port 8080 đã được dùng | Hai projects publish cùng host port | Dùng service-to-service network, auto port hoặc isolated runner |
-| Image tag `latest` trỏ build job khác | Hai jobs cùng dùng mutable tag | Run-scoped tag/digest, policy publish |
-| `docker image rm` không giảm disk | Layers vẫn dùng chung hoặc cache còn được giữ | Kiểm tra `docker system df`, để GC admin xử lý |
-| `docker image rm` từ chối | Image/container khác đang tham chiếu | Không ép `-f`, kiểm tra consumers |
-| `docker volume rm` báo in use | Còn container dùng volume, có thể từ job khác | Inspect mounts, dừng đúng owner khi được phép |
-| Build cache đầy disk | Shared builder cache thiếu GC policy | Admin thiết lập GC/quota thay vì job tự prune |
-| `docker buildx rm` xóa nhầm builder | Dùng builder name mặc định/chung | Create dedicated builder và giữ manifest owner |
-| CI job canceled không chạy after script | Runner hard timeout/signal bị kill | Orphan reaper có scheduler state và TTL |
-| Reaper xóa resource của job còn chạy | Chỉ dựa vào tuổi resource, không kiểm tra lease/job | Recheck status, lock, active heartbeat và ownership |
-| Logs mất ngay khi test fail | Container xóa trước khi collect artifacts | Thu log/test report trước `down` và upload an toàn |
-| Secret nằm trong CI cleanup artifact | Lưu nguyên inspect/config/log | Chọn fields, redact, rotate token bị lộ |
-| Docker context đổi giữa job | Untrusted job thay `DOCKER_HOST` hoặc context | Pin endpoint, isolate cleanup identity, verify Engine |
-| Tên project khác nhau nhưng data chồng nhau | Shared bind mount/external volume/network | Kiểm tra external resource lifecycle và isolation |
-| Runner mới vẫn thấy orphan từ lần trước | Engine/shared data-root không ephemeral | Kiểm tra runner architecture, reaper/TTL và leak history |
-| Cleanup lặp lại báo resource not found | Resource đã bị dọn bởi lần trước hoặc race | Thiết kế cleanup idempotent có verify, không xóa wildcard để bù |
-| Error `no space left on device` sau nhiều builds | Image/cache/volumes chưa có retention/GC | Phân loại đối tượng, áp dụng platform GC, tránh prune trong job |
+| Job A cleanup makes Job B’s container vanish | Duplicate Compose project name or overly broad name/label deletion | Check `-p`, labels, and job IDs; switch to unique allocation |
+| `docker compose down` reports nothing yet containers remain | Wrong project, wrong Docker context, wrong Compose file, or orphan service | Cross-check `com.docker.compose.project`, context, and actual config |
+| Named volume remains after `down` | Compose keeps named volumes by default | Assess data/ownership and clean up explicitly if authorized |
+| External network is not deleted | Resource does not belong to the project | Expected behavior; leave management to the network owner |
+| Job failed and containers remain | Trap registered after `up`, runner `SIGKILL`/node crash, or cleanup error | Inspect job logs; register trap earlier and configure reaper |
+| Test failed yet CI shows green | Cleanup command exited 0 and overwrote test exit code | Capture original `$?` and preserve status in `finally` |
+| Tests pass and CI stays green even though `down` failed | Cleanup error ignored | Exit non-zero or alert/handoff per policy |
+| Duplicate container name `test-db` | Static `container_name` with concurrent jobs on shared Engine | Remove `container_name` or use unique per-job IDs |
+| Docker host port 8080 already allocated | Two projects publishing the same host port | Use service-to-service networks, auto ports, or isolated runners |
+| Image tag `latest` points to another job's build | Two jobs sharing a mutable tag | Use run-scoped tags/digests and explicit publish policy |
+| `docker image rm` does not free disk | Shared layers or retained cache | Inspect `docker system df`; leave GC to platform admins |
+| `docker image rm` refuses | Other images/containers reference it | Avoid forcing `-f`; inspect consumers |
+| `docker volume rm` reports in use | A container still mounts it, possibly from another job | Inspect mounts; stop only the authorized owner |
+| Build cache fills disk | Shared builder cache lacks GC policy | Admins set GC/quotas instead of per-job pruning |
+| `docker buildx rm` removes wrong builder | Using default/shared builder name | Create dedicated builders and track ownership manifest |
+| Canceled CI job skips after-script | Runner hard timeout/kill signal | Platform orphan reaper driven by scheduler state and TTL |
+| Reaper deletes a running job's resources | Relied on resource age without checking lease/job state | Recheck status, locks, active heartbeats, and ownership |
+| Logs vanish right when a test fails | Containers removed before collecting artifacts | Collect logs/reports before `down` and upload safely |
+| Secrets appear in CI cleanup artifacts | Raw `inspect`/config/logs archived | Select fields, redact, and rotate exposed tokens |
+| Docker context shifts mid-job | Untrusted job altered `DOCKER_HOST` or context | Pin endpoints, isolate cleanup identity, verify Engine |
+| Distinct project names still collide on data | Shared bind mount, external volume, or external network | Audit external resource lifecycle and isolation |
+| Fresh runner still sees prior orphans | Engine/shared data-root is not ephemeral | Inspect runner architecture, reaper/TTL, and leak history |
+| Repeated cleanup reports resource not found | Already cleaned earlier or race condition | Make cleanup idempotent with checks; never compensate with wildcards |
+| `no space left on device` after many builds | Unbounded images/cache/volumes lacking GC/retention | Classify resources, apply platform GC, avoid per-job pruning |
 
-### 17.1. `down` thất bại giữa chừng
+### 17.1. `down` fails partway through
 
-Nếu một lệnh `docker compose down` trả lỗi vì network vẫn còn endpoints hoặc daemon API tạm thời không đáp ứng:
+If `docker compose down` fails because a network still has active endpoints or the daemon API transiently fails:
 
-1. Ghi lại exit status, error logs và context.
-2. Xem project containers/networks/volumes còn gì bằng lệnh **chỉ đọc**.
-3. Xác định endpoint nào còn dùng network; không force-disconnect container của project khác.
-4. Nếu tài nguyên vẫn thuộc job, thử cleanup có giới hạn theo runbook.
-5. Nếu ownership/cross-job dependency không rõ, dừng và bàn giao runner administrator.
+1. Record the exit status, error logs, and context.
+2. Inspect remaining project containers/networks/volumes with **read-only** commands.
+3. Identify which endpoint still holds the network; never force-disconnect containers belonging to another project.
+4. If the resource genuinely belongs to this job, retry bounded cleanup per runbook.
+5. If ownership or cross-job dependencies are unclear, stop and escalate to the runner administrator.
 
-Không sửa bằng `docker network prune` hoặc restart Docker daemon hàng loạt khi một project cleanup fail.
+Never work around a single project cleanup failure by running `docker network prune` or restarting the Docker daemon wholesale.
 
-### 17.2. Nếu cleanup hook chạy hai lần
+### 17.2. When a cleanup hook runs twice
 
-Một CI framework hoặc reaper có thể gọi cleanup lại sau lần đầu. Cleanup nên **idempotent** trong phạm vi cho phép: project đã không còn là kết quả chấp nhận được, không lấy một ID cũ rồi áp nó cho resource mới. Việc “not found” có thể là bình thường, nhưng **ownership mismatch** không phải lỗi có thể tự động bỏ qua.
+A CI framework or reaper may invoke cleanup after an initial attempt. Cleanup should be **idempotent** within safe bounds: an already-removed project is an acceptable outcome, provided an old ID is never applied to newly created resources. “Not found” can be benign, whereas an **ownership mismatch** must never be silently ignored.
 
-### 17.3. Nếu volume bị giữ lại vì investigation
+### 17.3. When a volume is retained for investigation
 
-Ghi rõ owner, lý do, TTL, nơi lưu secrets, người duyệt và điều kiện xóa. Không gắn thêm volume đó vào một job khác để “tái sử dụng cache” khi chưa có chủ trương; dữ liệu có thể chứa secret hoặc trạng thái test chưa sạch.
+Document the owner, reason, TTL, secret storage location, approver, and deletion criteria. Never attach that volume to another job to “reuse cache” without explicit policy approval; its contents may hold secrets or unclean test state.
 
-## 18. Runbook chuẩn: tạo, sử dụng, dọn và xác minh tài nguyên CI
+## 18. Standard runbook: creating, using, cleaning up, and verifying CI resources
 
-Khi triển khai ở một CI platform thực, hãy dùng một runbook nhất quán thay vì để mỗi team tự viết lệnh xóa với phạm vi không rõ.
+In a real CI platform, follow one consistent runbook instead of letting every team invent ad-hoc deletion commands with unclear scope.
 
-### 18.1. Giai đoạn trước khi tạo tài nguyên
+### 18.1. Pre-creation phase
 
-| Kiểm tra | Tại sao cần? | Kết quả mong muốn |
+| Check | Why is it needed? | Expected outcome |
 |---|---|---|
-| Docker Engine/runner được gán cho job | Tránh chạy trên production context | Engine identity đúng theo scheduler |
-| Trust level của source/job | Không để untrusted PR dùng socket đặc quyền | Runner được cô lập phù hợp |
-| Unique project/run ID | Tránh xung đột concurrent jobs/retries | Run ID có namespace và uniqueness |
-| Resource types dự kiến | Biết container, network, volume, builder nào sẽ được tạo | Resource manifest/dự toán |
-| Có external dependencies? | Tránh xóa shared volume/network/registry tag | Danh sách external resources giữ nguyên |
-| Artifacts cần lưu? | Không xóa test logs/data quá sớm | Artifact collection plan |
-| Cleanup failure policy | Phân biệt test fail với dọn fail | Exit semantics, alert và reaper owner |
+| Docker Engine/runner assigned to job | Prevents running against production context | Engine identity matches scheduler allocation |
+| Source/job trust level | Prevents untrusted PRs from touching privileged sockets | Appropriately isolated runner |
+| Unique project/run ID | Prevents concurrent job/retry collisions | Namespaced, unique Run ID |
+| Planned resource types | Tracks expected containers, networks, volumes, builders | Resource manifest/estimate |
+| Any external dependencies? | Avoids deleting shared volumes/networks/registry tags | Explicit list of preserved external resources |
+| Required artifacts? | Prevents deleting logs/data prematurely | Artifact collection plan |
+| Cleanup failure policy | Separates test failure from cleanup failure | Exit semantics, alerts, and reaper owner |
 
-Trên host chia sẻ, cần có chính sách duy nhất về Docker API endpoint, tên project và quyền tác động để tránh các jobs tự nhận chung một resource.
+On shared hosts, enforce a single policy for the Docker API endpoint, project naming, and permissions so jobs cannot claim shared resources arbitrarily.
 
-### 18.2. Giai đoạn tạo resource
+### 18.2. Resource creation phase
 
-1. Dùng `PROJECT`/`RUN_ID` duy nhất, không chỉ branch hoặc tên repository.
-2. Dùng Compose `-p` cố định hoặc ghi lại container IDs từ `docker run`.
-3. Gắn labels nhất quán cho các resource cần truy vết.
-4. Tránh `container_name` cố định và host ports cố định.
-5. Không mount external volume/data nếu test không cần.
-6. Không dùng `privileged` hoặc gắn Docker socket cho mã không tin cậy.
-7. Đăng ký cleanup trap/finally trước thao tác có thể tạo một phần tài nguyên.
+1. Use a unique `PROJECT`/`RUN_ID`, never just branch or repository name.
+2. Pass a fixed Compose `-p` or capture container IDs from `docker run`.
+3. Apply consistent labels to traceable resources.
+4. Avoid static `container_name` and static host ports.
+5. Do not mount external volumes/data unless required by tests.
+6. Never use `--privileged` or mount the Docker socket for untrusted code.
+7. Register cleanup `trap/finally` before any operation that may create partial resources.
 
-### 18.3. Giai đoạn kiểm thử
+### 18.3. Testing phase
 
-- Chạy smoke/integration/security tests trong project của job.
-- Ghi nhận test exit code, không để cleanup che mất kết quả.
-- Thu logs, coverage, result files, container IDs và metrics được phép.
-- Nếu một test thất bại, **không vội xóa log trước khi lưu**, nhưng cũng không tự giữ container mãi mãi.
-- Đánh dấu artifacts cần lưu theo retention policy.
+- Run smoke, integration, or security tests within the job's project.
+- Record the test exit code so cleanup cannot mask the outcome.
+- Collect authorized logs, coverage, result files, container IDs, and metrics.
+- When a test fails, **do not discard logs before saving them**, yet do not keep containers indefinitely.
+- Tag preserved artifacts according to retention policy.
 
-### 18.4. Giai đoạn cleanup
+### 18.4. Cleanup phase
 
-Thứ tự thường dùng:
+Typical sequence:
 
 ```text
-1. Dừng tạo thêm resources và thu artifacts
-2. Dừng/xóa đúng containers của job (graceful nếu phù hợp)
-3. Xóa đúng networks do project/job tạo
-4. Đánh giá/xóa volumes riêng đã hết nhu cầu retention
-5. Xóa Buildx builder riêng nếu được cấp phát cho job
-6. Không prune images/cache/volumes dùng chung
-7. Verify số resource còn lại và ghi kết quả
+1. Stop generating new resources and collect artifacts
+2. Stop/remove the job's exact containers (gracefully when appropriate)
+3. Remove the exact networks created by the project/job
+4. Evaluate/remove job-scoped volumes no longer under retention
+5. Remove dedicated Buildx builder if provisioned for this job
+6. Do not prune shared images, caches, or volumes
+7. Verify remaining resources and record the outcome
 ```
 
-Nếu dùng Compose, bước 2–3 thường gộp vào `docker compose -p "$PROJECT" -f ... down`. Bước volume/builder cần decision riêng. Nếu cleanup bị lỗi, **không thay bằng lệnh rộng hơn**; cần dựa vào error và owner.
+With Compose, steps 2–3 usually combine into `docker compose -p "$PROJECT" -f ... down`. Volume and builder steps require separate checks. If cleanup errors occur, **do not substitute broader commands**; troubleshoot based on the exact error and ownership.
 
-### 18.5. Giai đoạn hậu kiểm
+### 18.5. Post-cleanup verification phase
 
-Ví dụ các lệnh chỉ đọc trong đúng Engine:
+Example read-only commands against the target Engine:
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=$PROJECT"
 docker network ls --filter "label=com.docker.compose.project=$PROJECT"
 
-# Các volumes/builders riêng cần kiểm tra theo manifest của job:
+# Job-owned volumes and builders checked against the job manifest:
 docker volume ls --filter "label=com.example.ci.run-id=$RUN_ID"
 docker buildx ls
 ```
 
-**Điều kiện PASS không phải “không còn bất kỳ image nào trên host”**. Nó là:
+**PASS does not mean “zero images left on the host”**. It means:
 
-- Containers/networks **thuộc job đã được dọn**.
-- Volumes/builders riêng đã dọn hoặc đã được gắn retention exception rõ ràng.
-- Những resources của jobs khác vẫn tồn tại/đạt trạng thái mong muốn.
-- CI test result được giữ đúng, cleanup result được ghi.
-- Shared image layers, cache, external resources không bị xóa do job cleanup.
+- Job-owned containers and networks **have been cleaned up**.
+- Dedicated volumes/builders are cleaned up or carry an explicit retention exception.
+- Other jobs' resources remain intact in their expected state.
+- CI test status is preserved accurately and cleanup status is recorded.
+- Shared image layers, caches, and external resources were not deleted by job cleanup.
 
-### 18.6. Giao diện bàn giao từ job tới runner platform
+### 18.6. Handoff metadata from job to runner platform
 
-Một mẫu metadata để audit, không chứa token:
+An audit metadata sample containing no tokens:
 
 ```json
 {
@@ -1295,138 +1295,138 @@ Một mẫu metadata để audit, không chứa token:
 }
 ```
 
-Đây là **ví dụ định dạng**. Trong hệ thống thật, tên trường phải theo schema nội bộ; không coi các chuỗi do job tự viết là dữ liệu có thẩm quyền nếu runner/scheduler có nguồn trạng thái đáng tin hơn. Nếu `cleanup=failed`, cần record exact IDs và lỗi để reaper xử lý.
+This is a **format example**. In production systems, field names must match internal schemas; never treat job-written strings as authoritative when the runner/scheduler holds more trustworthy state. When `cleanup=failed`, record exact IDs and errors for the reaper.
 
-## 19. Khi cleanup vô tình ảnh hưởng một job khác
+## 19. When cleanup accidentally affects another job
 
-Không chỉ cần phòng ngừa; runbook cũng phải nêu hành vi khi xảy ra sự cố.
+Prevention alone is not enough; a runbook must also define incident response.
 
-### 19.1. Các tín hiệu cảnh báo
+### 19.1. Warning signs
 
-- Job B mất container đúng lúc Job A chạy `down`.
-- Một host network có nhiều project endpoints đột ngột biến mất.
-- Named volume bị xóa khiến database test/ứng dụng mất dữ liệu.
-- BuildKit builder được chia sẻ bị remove, nhiều jobs build thất bại.
-- Cache bị prune diện rộng, thời gian build tăng đột biến và disk/network load tăng.
-- Cleanup logs có lệnh `prune -a` hoặc wildcard không có owner filter.
+- Job B loses its container right as Job A runs `down`.
+- A network shared by multiple project endpoints suddenly disappears.
+- A deleted named volume causes a test database or application to lose data.
+- A shared BuildKit builder is removed, failing builds across jobs.
+- Widespread cache pruning causes build times to spike alongside disk and network load.
+- Cleanup logs show `prune -a` or wildcards without an owner filter.
 
-### 19.2. Phản ứng ban đầu
+### 19.2. Initial response
 
-1. **Dừng thao tác cleanup rộng hơn** và giữ nguyên logs/evidence.
-2. Xác định đúng Docker Engine/context và job đã phát lệnh.
-3. Ghi thời gian, resource IDs, project labels, tên jobs và chuỗi command đã thực thi.
-4. Thông báo owners của jobs/services bị ảnh hưởng; đánh giá có data loss hay security impact không.
-5. Không tự recreate volume/database trống để “làm xanh CI” nếu có dữ liệu cần phục hồi.
-6. Khôi phục service/cache/data theo owner-approved recovery plan.
-7. Cập nhật isolation, unique naming, lock/lease và cleanup gates để ngăn tái diễn.
+1. **Halt any broader cleanup** and preserve logs/evidence.
+2. Identify the exact Docker Engine/context and the job that issued the command.
+3. Record timestamps, resource IDs, project labels, job names, and the executed command sequence.
+4. Notify affected job/service owners and assess data loss or security impact.
+5. Do not silently recreate empty volumes/databases just to “make CI green” if data recovery is needed.
+6. Restore services, caches, or data according to an owner-approved recovery plan.
+7. Update isolation, unique naming, locking/leases, and cleanup gates to prevent recurrence.
 
-Khi ảnh hưởng production hoặc làm lộ secret, cần chuyển thành incident có quy trình phối hợp bảo mật, dữ liệu và hạ tầng; không chỉ sửa script rồi đóng ticket.
+If production is impacted or secrets are exposed, escalate as a coordinated security, data, and infrastructure incident rather than patching a script and closing the ticket.
 
-### 19.3. Bài học về kiểm soát blast radius
+### 19.3. Lessons on controlling blast radius
 
-Một workflow cleanup được thiết kế tốt có hai tính chất:
+A well-designed cleanup workflow satisfies two properties:
 
-- **Dù lệnh cleanup bị gọi nhầm thời điểm**, nó vẫn chỉ nhắm vào resource riêng của job và từ chối khi ownership không rõ.
-- **Dù cleanup không chạy**, orphan reaper/TTL có thể thu hồi sau khi xác minh job đã kết thúc, không cần lệnh prune mọi tài nguyên.
+- **Even if cleanup runs at the wrong time**, it targets only the job's own resources and aborts on unclear ownership.
+- **Even if cleanup fails to run**, a platform orphan reaper with TTL reclaims resources after verifying the job finished—without pruning everything.
 
-Không có một cờ Docker CLI đơn lẻ bảo đảm cả hai tính chất. Chúng là kết quả của identity, isolation, lifecycle và audit.
+No single Docker CLI flag guarantees both properties. They emerge from identity, isolation, lifecycle management, and auditing.
 
-## 20. Checklist kiểm tra trước khi đưa CI cleanup vào production runner
+## 20. Checklist before deploying CI cleanup to production runners
 
-### 20.1. Quyền và phân vùng
+### 20.1. Permissions and partitioning
 
-1. Docker Engine/context dùng cho job có đúng host/runner được phép?
-2. Untrusted PR code có bị tách khỏi rootful Docker socket và production secrets?
-3. Mỗi job attempt có ID duy nhất trên đúng phạm vi shared daemon?
-4. CI platform có quản lý collisions/locks thay vì tin preflight đơn lẻ?
-5. Compose project name có được truyền nhất quán qua `-p` ở mọi lệnh?
-6. Có tránh `container_name` và host port cố định giữa jobs song song?
-7. External network/volume/registry artifacts có owner và retention riêng?
-8. Quyền build/pull/push registry có được giới hạn tối thiểu?
+1. Does the job's Docker Engine/context point to an authorized host/runner?
+2. Is untrusted PR code isolated from rootful Docker sockets and production secrets?
+3. Does every job attempt receive a unique ID across the shared daemon scope?
+4. Does the CI platform manage collisions/locks rather than trusting a preflight check alone?
+5. Is the Compose project name passed consistently via `-p` in every command?
+6. Are static `container_name` and static host ports avoided across parallel jobs?
+7. Do external networks, volumes, and registry artifacts have separate owners and retention rules?
+8. Are registry build/pull/push permissions scoped to least privilege?
 
-### 20.2. Cleanup và dữ liệu
+### 20.2. Cleanup and data
 
-9. Cleanup `trap/finally` được đăng ký **trước** lệnh tạo resource?
-10. Original test exit code được giữ sau cleanup?
-11. Nếu cleanup fail mà test pass, job có báo lỗi đúng policy?
-12. Không có `docker system prune`/`volume prune`/`builder prune` trong job-scoped cleanup?
-13. `docker compose down` có dùng đúng project/file và tránh `-v` khi chưa có hợp đồng dữ liệu?
-14. Với `docker run`, có lưu ID và verify label/owner trước xóa?
-15. Với named volumes, có kiểm tra data retention và consumer trước xóa?
-16. Có phân biệt bind mount host directory với volume do Docker quản lý?
-17. Shared image cache và builder có được để platform GC xử lý?
-18. Nếu job có dedicated Buildx builder, có record ownership và chỉ remove builder riêng đó?
-19. Logs/test results/coverage có được thu thập trước khi xóa containers/volumes?
-20. Artifact upload có redaction, retention và access control phù hợp?
+9. Is the cleanup `trap/finally` registered **before** any resource-creating command?
+10. Is the original test exit code preserved after cleanup?
+11. If cleanup fails while tests pass, does the job report status according to policy?
+12. Are `docker system prune`, `volume prune`, and `builder prune` absent from job-scoped cleanup?
+13. Does `docker compose down` target the exact project/file and avoid `-v` without a disposable-data contract?
+14. For `docker run`, are container IDs saved and owner labels verified prior to deletion?
+15. For named volumes, are data retention and active consumers checked before deletion?
+16. Are host bind-mount directories distinguished from Docker-managed volumes?
+17. Are shared image caches and shared builders left to platform GC?
+18. When a job uses a dedicated Buildx builder, is ownership recorded and only that dedicated builder removed?
+19. Are logs, test results, and coverage collected before removing containers/volumes?
+20. Do artifact uploads enforce appropriate redaction, retention, and access controls?
 
-### 20.3. Recovery và hậu kiểm
+### 20.3. Recovery and post-checks
 
-21. Job bị SIGKILL/timeout/node crash có orphan reaper do platform quản lý?
-22. Orphan reaper có xác minh authoritative job status, TTL, locks và resource ownership?
-23. Retention exceptions cho incident có owner/expiry rõ, không giữ vô thời hạn?
-24. Cleanup có idempotent trong phạm vi an toàn và fail-closed khi ownership mismatch?
-25. Có xác minh project A được dọn nhưng project B vẫn chạy trong lab?
-26. Có ghi Docker Engine identity, project ID, created/deleted resource IDs và timestamps?
-27. Có cảnh báo disk/inodes, orphan count, cleanup failures và shared cache pressure?
-28. Có quy trình dừng cleanup rộng nếu phát hiện tác động chéo?
-29. Có kiểm tra release artifacts/registry tags **không bị xóa** theo lifecycle job?
-30. Runbook và script có được code review/test trên isolated runner trước khi sử dụng rộng?
+21. Does a platform-managed orphan reaper cover jobs killed by `SIGKILL`, timeout, or node crash?
+22. Does the orphan reaper verify authoritative job status, TTL, locks, and resource ownership?
+23. Do incident retention exceptions specify an owner and expiry rather than lasting indefinitely?
+24. Is cleanup idempotent within safe bounds and fail-closed on ownership mismatch?
+25. Has the lab scenario confirmed project A can be cleaned while project B keeps running?
+26. Are Docker Engine identity, project ID, created/deleted resource IDs, and timestamps logged?
+27. Are alerts configured for disk/inodes, orphan counts, cleanup failures, and shared cache pressure?
+28. Is there a procedure to halt broad cleanup if cross-job impact is detected?
+29. Has it been verified that release artifacts and registry tags **are not deleted** on job lifecycle?
+30. Have runbooks and scripts been code-reviewed and tested on an isolated runner before broad rollout?
 
-Nếu một tiêu chí rủi ro cao chưa đạt, ưu tiên **runner isolation và phân tách quyền** thay vì bù bằng một script nhiều wildcard và hy vọng nó không chọn nhầm.
+If a high-risk criterion is unmet, prioritize **runner isolation and privilege separation** over compensating with wildcard scripts and hoping they do not pick the wrong target.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. Tại sao `docker system prune -a --volumes` không phù hợp làm cleanup mặc định của shared CI job?
-2. “Unused” và “job-owned” khác nhau như thế nào?
-3. Phân biệt ephemeral per-job resource, shared cache và external/persistent resource.
-4. Tại sao `docker context show` là bước preflight quan trọng?
-5. CI job identity nên bao gồm những thành phần nào để tránh collision khi retry?
-6. Vì sao tên project dựa trên branch hoặc commit SHA là chưa đủ?
-7. Một preflight “project không tồn tại” có bảo vệ khỏi TOCTOU race không?
-8. `docker compose -p P down` khác `docker system prune` ở phạm vi nào?
-9. `docker compose down` mặc định có xóa named volumes và images không?
-10. Khi nào `docker compose down -v` có thể hợp lý và khi nào nguy hiểm?
-11. Tại sao `container_name: test-db` là anti-pattern trên runner chạy jobs song song?
-12. Việc dùng external network có còn được Compose project isolation bảo vệ hoàn toàn không?
-13. Hai projects có tên khác nhau nhưng cùng publish host port 8080 thì điều gì xảy ra?
-14. Vì sao label giúp truy vết nhưng không phải một security boundary?
-15. Tại sao Docker rootful socket nên được xem là quyền có thể tương đương quản trị host?
-16. Khi dùng `docker run`, vì sao lưu container ID mạnh hơn xóa theo chuỗi `test` trong tên?
-17. Vì sao cần verify label owner ngay trước khi xóa container/volume?
-18. `docker run --rm` tự dọn những gì, và không dọn những gì?
-19. Lệnh `docker compose up --exit-code-from test` có tự xóa toàn bộ project không?
-20. Vì sao `trap cleanup EXIT` được đăng ký trước lệnh `up -d`?
-21. Trong Bash, tại sao phải lưu `$?` trước khi thực hiện bất cứ lệnh cleanup nào?
-22. Test trả 17 và cleanup trả 0 thì exit code cuối nên là gì?
-23. Test trả 0 nhưng cleanup thất bại thì CI nên thể hiện ra sao?
-24. Vì sao `SIGKILL` và node crash tạo khả năng còn container orphan?
-25. Orphan reaper cần thông tin gì ngoài tuổi resource?
-26. Tại sao không thể xóa tất cả resource có label `ci` sau khi quá TTL?
-27. Vì sao `docker volume prune` không tự biết volume nào cần giữ để điều tra?
-28. Tại sao `docker image rm` một tag chưa chắc giảm disk usage?
-29. BuildKit shared cache nên do job cleanup hay runner platform GC quản lý?
-30. Khi nào có thể xóa dedicated Buildx builder?
-31. Vì sao logs/test artifacts phải được thu trước khi xóa container?
-32. Nếu artifact upload thất bại, quyết định cleanup hay retention dựa vào những yếu tố nào?
-33. CI jobs chạy trên ephemeral pods có bảo đảm remote Docker Engine cũng được dọn không?
-34. Khi hai jobs cùng dùng một host directory bind mount, project names riêng có đủ cô lập dữ liệu không?
-35. Những điều kiện nào cần đạt để tuyên bố cleanup thành công mà không ảnh hưởng jobs khác?
+1. Why is `docker system prune -a --volumes` unsuitable as default cleanup for a shared CI job?
+2. How does “unused” differ from “job-owned”?
+3. Distinguish ephemeral per-job resources, shared caches, and external/persistent resources.
+4. Why is `docker context show` an important preflight step?
+5. Which components should a CI job identity include to avoid retry collisions?
+6. Why is naming a project after a branch or commit SHA insufficient?
+7. Does a “project does not exist” preflight check prevent TOCTOU races?
+8. How does `docker compose -p P down` differ in scope from `docker system prune`?
+9. Does `docker compose down` remove named volumes and images by default?
+10. When can `docker compose down -v` be justified, and when is it dangerous?
+11. Why is `container_name: test-db` an anti-pattern on runners executing parallel jobs?
+12. Does Compose project isolation fully protect an external network?
+13. What happens when two differently named projects both publish host port 8080?
+14. Why do labels help traceability without acting as a security boundary?
+15. Why should a rootful Docker socket be treated as potentially equivalent to host root privilege?
+16. With `docker run`, why is saving the container ID stronger than deleting by substring `test` in the name?
+17. Why verify the owner label right before removing a container or volume?
+18. What does `docker run --rm` clean up automatically, and what does it leave behind?
+19. Does `docker compose up --exit-code-from test` remove the entire project automatically?
+20. Why register `trap cleanup EXIT` before `up -d`?
+21. In Bash, why must `$?` be saved before executing any cleanup command?
+22. If tests return 17 and cleanup returns 0, what should the final exit code be?
+23. If tests return 0 but cleanup fails, how should CI reflect the outcome?
+24. Why do `SIGKILL` and node crashes create potential orphan containers?
+25. What information does an orphan reaper need besides resource age?
+26. Why shouldn't everything labeled `ci` be deleted once past a TTL?
+27. Why does `docker volume prune` not automatically know which volumes must be kept for investigation?
+28. Why might `docker image rm` on one tag not reduce disk usage?
+29. Should shared BuildKit cache be managed by job cleanup or runner platform GC?
+30. When is it safe to remove a dedicated Buildx builder?
+31. Why must logs and test artifacts be collected before removing containers?
+32. If artifact upload fails, what factors determine whether to clean up or retain?
+33. Does running CI jobs inside ephemeral pods guarantee a remote Docker Engine is also cleaned up?
+34. When two jobs share a host bind-mount directory, are distinct project names enough to isolate their data?
+35. What conditions must hold to declare cleanup successful without impacting other jobs?
 
-### Gợi ý đối chiếu
+### Reference hints
 
-- **Câu 1–4:** Cleanup phải theo ownership/lifecycle, không theo “unused”. Docker context phải là đúng Engine của job.
-- **Câu 5–7:** Run ID duy nhất theo job attempt và CI namespace; branch/commit không đủ; preflight thiếu locking dễ gặp race.
-- **Câu 8–13:** Compose `-p` giới hạn project; `down` mặc định giữ image/named volume. `down -v` chỉ khi data disposable. External resources và host ports có thể vẫn chia sẻ.
-- **Câu 14–18:** Labels/IDs hỗ trợ audit nhưng không thay Engine isolation. `--rm` chủ yếu dọn container khi exit, không dọn mọi Docker/host resource.
-- **Câu 19–23:** Foreground test/Compose exit semantics cần `down` sau đó; trap sớm và bảo toàn original exit status.
-- **Câu 24–27:** Runner crash cần reaper có scheduler status, TTL, lease/lock và resource manifest. Không dùng `volume prune` theo owner suy đoán.
-- **Câu 28–30:** Images/layers/cache có thể chia sẻ; dedicated builder chỉ xóa khi đã xác nhận owner và không còn consumer.
-- **Câu 31–35:** Thu artifacts trước khi down, chính sách retention khi upload fail, không quên remote/external state và chứng minh job khác không bị ảnh hưởng.
+- **Questions 1–4:** Cleanup must follow ownership and lifecycle, not “unused”. Verify the Docker context points to the job's Engine.
+- **Questions 5–7:** Unique Run ID per job attempt and CI namespace; branch/commit are insufficient; preflight without locking suffers from race conditions.
+- **Questions 8–13:** Compose `-p` bounds project scope; `down` preserves images/named volumes by default. Use `down -v` only for disposable data. External resources and host ports can still be shared.
+- **Questions 14–18:** Labels/IDs aid auditing but do not replace Engine isolation. `--rm` mainly removes the container on exit, not all Docker/host resources.
+- **Questions 19–23:** Foreground test/Compose exit semantics still need `down` afterward; trap early and preserve the original exit status.
+- **Questions 24–27:** Runner crashes need a reaper with scheduler status, TTL, leases/locks, and resource manifests. Never run `volume prune` based on guessed ownership.
+- **Questions 28–30:** Images/layers/caches may be shared; remove dedicated builders only after confirming owner and zero consumers.
+- **Questions 31–35:** Collect artifacts before `down`, apply explicit retention policy on upload failures, account for remote/external state, and verify other jobs remain unaffected.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Dọn tài nguyên CI an toàn không có nghĩa xóa càng nhiều càng tốt.** Nó có nghĩa là mỗi tác vụ tạo tài nguyên trong một **phạm vi được định danh duy nhất**, ghi được ownership, dọn đúng project/container/network/volume tạm khi hết vòng đời, bảo toàn kết quả test và giữ nguyên image cache, builder, external resources hoặc dữ liệu của job khác.
+**Safe CI resource cleanup does not mean deleting as much as possible.** It means each job creates resources within a **uniquely identified scope**, records ownership, cleans up its temporary project/containers/networks/volumes at end-of-lifecycle, preserves test outcomes, and leaves shared image caches, builders, external resources, and other jobs' data untouched.
 
-Đối với Compose, `docker compose -p <PROJECT> -f <FILE> down` là công cụ hữu ích khi project name thật sự duy nhất; `down -v` cần đánh giá dữ liệu riêng, còn `docker system prune` và các prune cấp Engine **không phải cleanup mặc định của một job**. Với `docker run`, cần ghi ID và verify owner trước khi xóa. Với job bị hủy đột ngột, cần orphan reaper do platform quản lý thay vì dựa hoàn toàn vào `trap`.
+For Compose, `docker compose -p <PROJECT> -f <FILE> down` is effective when the project name is genuinely unique; `down -v` requires explicit data evaluation, while `docker system prune` and Engine-wide prunes are **not per-job defaults**. For `docker run`, record IDs and verify ownership before deleting. For abruptly terminated jobs, rely on a platform-managed orphan reaper rather than `trap` alone.
 
-Khi kết hợp **CI identity, runner isolation, cleanup có exit semantics rõ, artifact retention, reaper có TTL/lock và hậu kiểm resources còn lại**, hệ thống CI/CD có thể chạy đồng thời, sử dụng tài nguyên hiệu quả và dọn sau mỗi job mà không gây gián đoạn hoặc mất dữ liệu của những công việc khác.
+By combining **CI identity, runner isolation, cleanup with clear exit semantics, artifact retention, a TTL/lock-backed reaper, and post-cleanup verification**, CI/CD systems can run concurrently, use resources efficiently, and clean up after every job without disrupting or losing data belonging to other work.

@@ -1,8 +1,8 @@
-# Sequence, kích thước cấp phát và nguy cơ lệch cấu hình với cơ sở dữ liệu trong Hibernate
+# Sequences, Allocation Size, and the Risk of Database Configuration Mismatch in Hibernate
 
-Khi một entity được lưu, Hibernate cần xác định **khóa chính** để phân biệt entity ấy với các entity khác. Với cơ sở dữ liệu quan hệ hỗ trợ **sequence**, Hibernate có thể xin giá trị từ sequence trước khi thực hiện câu lệnh `INSERT`, hoặc xin một giá trị để cấp phát cả **dải ID** cho nhiều entity. Cách thứ hai giảm số lần phải gọi cơ sở dữ liệu, nhưng đòi hỏi cấu hình phía Hibernate và cấu hình sequence phía database tương thích.
+When an entity is saved, Hibernate needs to determine its **primary key** to distinguish it from other entities. With relational databases that support **sequences**, Hibernate can request a value from the sequence before executing the `INSERT` statement, or request one value to allocate an entire **ID range** for multiple entities. The latter reduces the number of database round trips, but requires Hibernate's configuration and the database sequence configuration to be compatible.
 
-Một lỗi dễ gặp khi triển khai ứng dụng là đặt:
+A common mistake when deploying applications is setting:
 
 ```java
 @SequenceGenerator(
@@ -12,7 +12,7 @@ Một lỗi dễ gặp khi triển khai ứng dụng là đặt:
 )
 ```
 
-trong khi database lại có:
+while the database has:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -20,15 +20,15 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 1;
 ```
 
-Hai con số `50` và `1` **không mô tả cùng một cách cấp phát**. Với optimizer dạng pooled, sự khác biệt có thể làm Hibernate từ chối khởi động khi kiểm tra schema, hoặc trong cấu hình không kiểm tra đầy đủ có thể khiến các dải ID bị chồng lấn, gây lỗi trùng khóa chính khi ghi dữ liệu.
+The two numbers `50` and `1` **do not describe the same allocation scheme**. With a pooled optimizer, this discrepancy can cause Hibernate to refuse to start during schema validation, or in configurations without full validation, cause ID ranges to overlap and trigger duplicate primary key errors when writing data.
 
-Bài học giải thích sequence vận hành như thế nào; ý nghĩa của `allocationSize`, `INCREMENT BY` và `CACHE`; các chiến lược tối ưu cấp phát; cũng như cách thiết kế và thay đổi cấu hình một cách nhất quán.
+This lesson explains how sequences work; the meaning of `allocationSize`, `INCREMENT BY`, and `CACHE`; allocation optimization strategies; and how to design and change configurations consistently.
 
-## 1. Sequence là gì và Hibernate sử dụng nó để làm gì?
+## 1. What Is a Sequence and How Does Hibernate Use It?
 
-**Database sequence** là đối tượng do hệ quản trị cơ sở dữ liệu quản lý nhằm cấp các giá trị số, thường dùng làm khóa chính. Nó độc lập với bảng: nhiều câu lệnh hoặc nhiều kết nối có thể cùng xin giá trị từ một sequence mà không phải đọc `MAX(id)` từ bảng.
+A **database sequence** is an object managed by the DBMS to issue numeric values, commonly used as primary keys. It is independent of any table: multiple statements or connections can request values from a sequence simultaneously without reading `MAX(id)` from a table.
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -40,9 +40,9 @@ SELECT nextval('purchase_order_id_seq'); -- 2
 SELECT nextval('purchase_order_id_seq'); -- 3
 ```
 
-`nextval(...)` là thao tác **tiêu thụ giá trị sequence**: mỗi lời gọi tiến sequence theo quy tắc đã định. Đây không phải một cách kiểm tra trạng thái vô hại; ngay cả trong buổi thực hành, gọi thêm `nextval` cũng làm thay đổi các giá trị cấp phát tiếp theo.
+`nextval(...)` is an operation that **consumes a sequence value**: each call advances the sequence according to its defined rules. It is not a harmless status check; even during hands-on practice, calling `nextval` advances subsequent allocated values.
 
-Khi dùng `GenerationType.SEQUENCE`, Hibernate có thể lấy số từ sequence rồi gán cho khóa chính của entity. Do Hibernate đã có ID, nó có thể đưa ID vào câu lệnh `INSERT`:
+When using `GenerationType.SEQUENCE`, Hibernate can obtain a number from the sequence and assign it to the entity's primary key. Because Hibernate already has the ID, it can include that ID in the `INSERT` statement:
 
 ```text
 Java:
@@ -53,36 +53,36 @@ Java:
           |
           v
 Hibernate:
-  lấy/cấp phát ID từ sequence
+  fetches/allocates ID from sequence
           |
           v
-  order.id = <giá trị đã cấp>
+  order.id = <allocated value>
           |
           v
   INSERT INTO purchase_orders(id, ...)
           |
           v
 Database:
-  lưu hàng với khóa chính đó
+  stores row with that primary key
 ```
 
-Thời điểm thực hiện `INSERT` còn phụ thuộc flush, transaction và hành vi của provider. Việc entity đã có ID **không đồng nghĩa** transaction đã commit hoặc hàng dữ liệu đã tồn tại với trạng thái được commit.
+When `INSERT` actually executes still depends on flushing, transactions, and provider behavior. An entity already having an ID **does not mean** the transaction has committed or that the row exists in a committed state.
 
-### Sequence khác `IDENTITY` thế nào?
+### How Does Sequence Differ from `IDENTITY`?
 
-| Đặc điểm | `SEQUENCE` | `IDENTITY` |
+| Characteristic | `SEQUENCE` | `IDENTITY` |
 |---|---|---|
-| Nguồn sinh khóa | Sequence riêng của database | Cơ chế auto-increment/identity gắn với cột |
-| Hibernate có thể biết ID trước `INSERT`? | Có, nhờ lấy hoặc cấp phát từ sequence | Thường cần thực hiện insert để lấy ID do DB sinh |
-| Có thể cấp phát cả dải ID phía Hibernate? | Có, nếu dùng optimizer phù hợp | Không theo cơ chế sequence pooling này |
-| Khả năng gom JDBC insert batch | Thường thuận lợi hơn | Phụ thuộc cách Hibernate lấy khóa; `IDENTITY` thường hạn chế batching insert |
-| Phụ thuộc database | Cần DB/dialect hỗ trợ sequence | Cần DB/dialect hỗ trợ identity |
+| Key source | Dedicated database sequence | Column-bound auto-increment/identity mechanism |
+| Can Hibernate know ID before `INSERT`? | Yes, by fetching or allocating from the sequence | Usually needs to execute insert to get the DB-generated ID |
+| Can an ID range be allocated on the Hibernate side? | Yes, with an appropriate optimizer | Not via this sequence pooling mechanism |
+| JDBC insert batching capability | Generally more favorable | Depends on how Hibernate retrieves keys; `IDENTITY` usually restricts insert batching |
+| Database dependency | Requires DB/dialect sequence support | Requires DB/dialect identity support |
 
-Không phải database nào cũng hỗ trợ sequence giống nhau. Hibernate dialect quyết định những thao tác sequence có thể thực hiện. Phần SQL minh họa trong bài chủ yếu dùng PostgreSQL; với Oracle, SQL Server hay các hệ quản trị khác cần đối chiếu cú pháp tương ứng.
+Not all databases support sequences identically. The Hibernate dialect determines which sequence operations can be performed. Illustrative SQL in this lesson mainly uses PostgreSQL; for Oracle, SQL Server, or other DBMSs, check the corresponding syntax.
 
-## 2. Ánh xạ sequence bằng Jakarta Persistence
+## 2. Mapping Sequences with Jakarta Persistence
 
-Một entity sử dụng `@Id`, `@GeneratedValue` và `@SequenceGenerator`:
+An entity using `@Id`, `@GeneratedValue`, and `@SequenceGenerator`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -123,18 +123,18 @@ public class PurchaseOrder {
 }
 ```
 
-Ý nghĩa các thuộc tính quan trọng:
+Meaning of the key attributes:
 
-- `@Id`: thuộc tính định danh entity.
-- `strategy = GenerationType.SEQUENCE`: yêu cầu dùng chiến lược sequence.
-- `generator` trong `@GeneratedValue`: tham chiếu đến tên **generator logic** đã khai báo.
-- `name` trong `@SequenceGenerator`: tên **generator logic** ở tầng persistence; nó không nhất thiết là tên đối tượng trong database.
-- `sequenceName`: tên sequence vật lý mà generator sử dụng.
-- `allocationSize`: số ID Hibernate dự kiến cấp phát trong một lần lấy một giá trị nguồn theo chiến lược cấp phát tương ứng.
+- `@Id`: the entity identifier property.
+- `strategy = GenerationType.SEQUENCE`: requests the sequence strategy.
+- `generator` in `@GeneratedValue`: references the declared **logical generator** name.
+- `name` in `@SequenceGenerator`: the **logical generator** name at the persistence layer; it does not have to match the database object name.
+- `sequenceName`: the physical sequence name used by the generator.
+- `allocationSize`: the number of IDs Hibernate expects to allocate from a single source value fetch under the corresponding allocation strategy.
 
-Trong khai báo `@SequenceGenerator` theo Jakarta Persistence, giá trị mặc định của `allocationSize` là **50**. Vì vậy, bỏ thuộc tính này **không đồng nghĩa** cấp phát từng ID một. Nếu dự án cần dùng giá trị khác, hãy chỉ rõ thay vì dựa vào mặc định.
+In `@SequenceGenerator` under Jakarta Persistence, the default value of `allocationSize` is **50**. Thus, omitting this attribute **does not mean** allocating one ID at a time. If your project needs a different value, specify it explicitly rather than relying on the default.
 
-Ví dụ mức ánh xạ đơn giản nhất, cấp phát từng giá trị:
+Simplest mapping example, allocating one value at a time:
 
 ```java
 @SequenceGenerator(
@@ -144,11 +144,11 @@ Ví dụ mức ánh xạ đơn giản nhất, cấp phát từng giá trị:
 )
 ```
 
-Cách này thường dễ hiểu khi học và khi tích hợp với một sequence hiện hữu có `INCREMENT BY 1`. Đổi lại, số lượt yêu cầu sequence qua JDBC có thể tăng khi chèn nhiều entity.
+This is easier to follow when learning and when integrating with an existing sequence configured with `INCREMENT BY 1`. The trade-off is more sequence requests over JDBC when inserting many entities.
 
-### `initialValue` dùng để làm gì?
+### What Is `initialValue` Used For?
 
-`@SequenceGenerator` còn có thuộc tính `initialValue`, biểu thị giá trị khởi đầu khi tạo sequence theo metadata ánh xạ. Ví dụ:
+`@SequenceGenerator` also has `initialValue`, indicating the starting value when generating a sequence from mapping metadata. Example:
 
 ```java
 @SequenceGenerator(
@@ -159,19 +159,19 @@ Cách này thường dễ hiểu khi học và khi tích hợp với một seque
 )
 ```
 
-**Không nên hiểu** `initialValue = 1` là câu lệnh đặt lại sequence đang có dữ liệu mỗi lần ứng dụng chạy. Khi schema được quản lý bằng migration, đối tượng sequence đã tồn tại trong database và trạng thái hiện tại của nó mới quyết định giá trị được cấp tiếp theo. Việc chỉnh annotation không tự động sửa an toàn một sequence production đã có dữ liệu.
+**Do not interpret** `initialValue = 1` as a command that resets a sequence with existing data every time the application starts. When schemas are managed by migrations, the sequence object already exists in the database and its current state dictates the next issued value. Editing the annotation does not automatically or safely alter an existing production sequence.
 
-## 3. Ba tham số dễ nhầm: `allocationSize`, `INCREMENT BY` và `CACHE`
+## 3. Three Easily Confused Parameters: `allocationSize`, `INCREMENT BY`, and `CACHE`
 
-Ba thông số đều liên quan đến hiệu năng hoặc cách sequence phát số, nhưng hoạt động ở **những lớp khác nhau**.
+All three relate to performance or how sequences issue numbers, yet they operate at **different layers**.
 
-| Thông số | Định nghĩa | Thuộc lớp | Điều gì thay đổi? |
+| Parameter | Definition | Layer | What Changes? |
 |---|---|---|---|
-| `allocationSize` | Số ID Hibernate dự kiến sử dụng từ một lần lấy giá trị nguồn theo generator/optimizer | Mapping Hibernate/JPA | Cách Hibernate cấp ID cho entity |
-| `INCREMENT BY` | Bước nhảy của giá trị sequence mỗi lần gọi hàm sinh giá trị | Database sequence | Các giá trị trực tiếp nhận từ sequence |
-| `CACHE` | Số giá trị sequence mà database có thể dự trữ nội bộ để giảm chi phí quản lý sequence | Database sequence | Cách DB tối ưu việc phát giá trị sequence |
+| `allocationSize` | Number of IDs Hibernate expects to allocate from one source fetch per generator/optimizer | Hibernate/JPA mapping | How Hibernate assigns IDs to entities |
+| `INCREMENT BY` | Step size of the sequence value on each call to the value generator function | Database sequence | Values directly returned from the sequence |
+| `CACHE` | Number of sequence values the database may pre-reserve internally to reduce sequence management overhead | Database sequence | How the DB optimizes issuing sequence values |
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -180,30 +180,30 @@ CREATE SEQUENCE purchase_order_id_seq
     CACHE 20;
 ```
 
-Ở đây:
+Here:
 
-- Lời gọi trực tiếp đến sequence nhận lần lượt `1`, `51`, `101`, `151`, … nếu không có lời gọi khác xen vào.
-- `INCREMENT BY 50` xác định **bước nhảy** giữa các giá trị mà database phát ra.
-- `CACHE 20` là cơ chế database có thể giữ trước các giá trị sequence để phát nhanh hơn. Nó **không có nghĩa** Hibernate nhận 20 ID mỗi lần gọi.
-- Nếu Hibernate dùng optimizer tương thích với việc phân bổ dải 50 ID, một lần xin giá trị nguồn có thể phục vụ nhiều lần `persist` tiếp theo.
+- Direct calls to the sequence return `1`, `51`, `101`, `151`, … assuming no intervening calls.
+- `INCREMENT BY 50` defines the **step size** between values emitted by the database.
+- `CACHE 20` is a database mechanism to pre-hold sequence values for faster issuance. It **does not mean** Hibernate receives 20 IDs per call.
+- If Hibernate uses an optimizer compatible with allocating 50-ID ranges, one source fetch can serve many subsequent `persist` calls.
 
-**Điểm then chốt:** `CACHE 50` không thay thế cho `INCREMENT BY 50`. Một sequence có `INCREMENT BY 1 CACHE 50` vẫn phát các giá trị trực tiếp tăng `1, 2, 3, ...` theo bước 1; nó không tự bảo đảm an toàn cho Hibernate pooled generator cấp phát 50 ID mỗi dải.
+**Key point:** `CACHE 50` does not substitute for `INCREMENT BY 50`. A sequence with `INCREMENT BY 1 CACHE 50` still emits direct values incrementing `1, 2, 3, ...` by step 1; it does not make a Hibernate pooled generator safe when allocating 50 IDs per range.
 
-### Bảng ba cấu hình minh họa
+### Table of Three Illustrative Configurations
 
-| Hibernate | Database sequence | Nhận xét |
+| Hibernate | Database Sequence | Notes |
 |---|---|---|
-| `allocationSize = 1` | `INCREMENT BY 1` | Cấu hình cơ bản dễ hiểu; mỗi giá trị nguồn thường dùng cho một ID |
-| `allocationSize = 50` với pooled optimizer | `INCREMENT BY 50` | Cấu hình pool tương thích khi mọi thành phần liên quan dùng cùng quy ước |
-| `allocationSize = 50` với pooled optimizer | `INCREMENT BY 1` | Sai lệch cần xử lý; có thể bị validation báo lỗi hoặc cấp dải trùng |
+| `allocationSize = 1` | `INCREMENT BY 1` | Basic, easy-to-understand setup; each source value is typically used for one ID |
+| `allocationSize = 50` with pooled optimizer | `INCREMENT BY 50` | Compatible pool setup when all participating components share the same convention |
+| `allocationSize = 50` with pooled optimizer | `INCREMENT BY 1` | Misconfiguration to fix; may fail validation or issue overlapping ranges |
 
-Các hàng trên áp dụng cho **nhóm optimizer dạng pooled** cần database sequence có bước nhảy tương ứng. Hibernate có các optimizer khác với cách diễn giải giá trị nguồn khác nhau; không thể suy ra yêu cầu chính xác của mọi optimizer chỉ từ tên `allocationSize`.
+The rows above apply to the **pooled optimizer family** that expects a matching database sequence increment. Hibernate has other optimizers that interpret source values differently; you cannot deduce every optimizer's exact requirements solely from the name `allocationSize`.
 
-## 4. Cơ chế cấp phát từng ID so với cấp phát theo dải
+## 4. Per-ID Allocation vs. Range-Based Allocation
 
-### 4.1. Không pooling: một giá trị sequence cho một ID
+### 4.1. Without Pooling: One Sequence Value per ID
 
-Cấu hình điển hình:
+Typical configuration:
 
 ```java
 @SequenceGenerator(
@@ -221,7 +221,7 @@ CREATE SEQUENCE purchase_order_id_seq
     INCREMENT BY 1;
 ```
 
-Luồng đơn giản:
+Simple flow:
 
 ```text
 persist(order A) -> nextval(...) = 1 -> ID 1
@@ -229,17 +229,17 @@ persist(order B) -> nextval(...) = 2 -> ID 2
 persist(order C) -> nextval(...) = 3 -> ID 3
 ```
 
-Ở mô hình này, để cấp ID cho 1.000 entity mới, Hibernate có thể phải yêu cầu sequence khoảng 1.000 lần. Chi phí đi lại qua JDBC/database có thể đáng kể khi tạo số lượng lớn entity, dù `CACHE` của database đã tối ưu công việc bên trong database.
+In this model, to issue IDs for 1,000 new entities, Hibernate may have to query the sequence roughly 1,000 times. JDBC/database round-trip overhead can become significant when creating large numbers of entities, even when database `CACHE` optimizes internal DB work.
 
-### 4.2. Pooling: cấp phát nhiều ID từ một giá trị nguồn
+### 4.2. Pooling: Allocating Multiple IDs from One Source Value
 
-Mục tiêu của pooling là:
+The goal of pooling is:
 
-> Một lần yêu cầu sequence từ database cho phép Hibernate cấp ID cho **nhiều entity**, giảm số lượt gọi sequence.
+> One sequence request to the database lets Hibernate issue IDs for **multiple entities**, reducing sequence round trips.
 
-Với kích thước dải 50, mỗi lần lấy giá trị nguồn Hibernate có thể dùng dải 50 ID cho các entity mới trong phạm vi generator của nó. Khi dải hết, Hibernate xin giá trị nguồn tiếp theo.
+With a range size of 50, each time Hibernate fetches a source value, it can use a range of 50 IDs for new entities within that generator's scope. When the range runs out, Hibernate requests the next source value.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ```text
 Database sequence
@@ -248,56 +248,56 @@ Database sequence
         v
 +--------------------------+
 | Hibernate ID optimizer   |
-|  dải ID đã được cấp      |
+|  allocated ID range      |
 |                          |
-|  lấy ID cho entity A     |
-|  lấy ID cho entity B     |
+|  issue ID for entity A   |
+|  issue ID for entity B   |
 |  ...                     |
-|  lấy ID cho entity cuối  |
+|  issue ID for last entity|
 +------------+-------------+
              |
-     dải ID cạn
+     ID range exhausted
              |
              v
-    yêu cầu nextval mới
+    request new nextval
 ```
 
-Khi không có dải dự trữ, các lời gọi sinh ID phát sinh yêu cầu DB. Khi dải còn giá trị, Hibernate cấp ID từ bộ nhớ của generator mà không phải thực hiện một yêu cầu sequence mới cho từng entity.
+When no reserved range exists, ID generation calls trigger a DB request. While the range still has values, Hibernate issues IDs from the generator's memory without making a new sequence request for each entity.
 
-Điểm khác biệt này giúp giảm overhead của thao tác sinh khóa, đặc biệt khi insert nhiều bản ghi.
+This difference reduces key-generation overhead, especially when inserting many records.
 
-### 4.3. Pooled và pooled-lo
+### 4.3. Pooled and Pooled-Lo
 
-Hibernate có nhiều **optimizer** dành cho identifier generator. Hai optimizer phổ biến:
+Hibernate includes several **optimizers** for identifier generators. Two common optimizers:
 
-- **`pooled`**: giá trị lấy từ sequence được hiểu theo một quy ước về **giới hạn phía trên** của dải ID. Cách xử lý giá trị đầu và các dải kế tiếp tuân theo quy tắc của optimizer.
-- **`pooled-lo`**: giá trị lấy từ sequence được hiểu như **giới hạn phía dưới** của dải ID. Với kích thước 50, giá trị nguồn `1` có thể đại diện dải `1..50`, giá trị nguồn `51` đại diện dải `51..100`.
+- **`pooled`**: the value fetched from the sequence is interpreted according to an **upper-bound** convention for the ID range. Handling of the initial value and subsequent ranges follows the optimizer's rules.
+- **`pooled-lo`**: the value fetched from the sequence is interpreted as the **lower bound** of the ID range. With size 50, source value `1` can represent range `1..50`, and source value `51` represents `51..100`.
 
-Minh họa riêng cho **pooled-lo**, giả định sequence bắt đầu ở 1, bước nhảy 50, không có tiến trình khác tiêu thụ sequence:
+Illustration specifically for **pooled-lo**, assuming the sequence starts at 1, increments by 50, and no other process consumes the sequence:
 
-| Lần lấy từ database | Giá trị `nextval` | Dải ID do optimizer pooled-lo sử dụng |
+| Fetch from Database | `nextval` Value | ID Range Used by pooled-lo Optimizer |
 |---|---:|---|
 | 1 | 1 | 1–50 |
 | 2 | 51 | 51–100 |
 | 3 | 101 | 101–150 |
 
-Với `pooled`, cách tính dải từ giá trị nguồn **khác** `pooled-lo`; không nên áp bảng trên vào `pooled`. Hibernate có thể lựa chọn optimizer dựa trên cấu hình và phiên bản; `@SequenceGenerator(allocationSize = 50)` tự nó không mô tả đầy đủ mọi chi tiết về dải đầu tiên.
+With `pooled`, computing the range from the source value **differs** from `pooled-lo`; do not apply the table above to `pooled`. Hibernate can choose the optimizer based on configuration and version; `@SequenceGenerator(allocationSize = 50)` by itself does not describe every detail about the first range.
 
-Tuy khác cách diễn giải đầu mút, khi dùng cơ chế pooled chuẩn, **bước tăng của sequence phía database phải tương thích với kích thước phân bổ** mà optimizer kỳ vọng.
+Despite differing endpoint conventions, when using standard pooled mechanisms, the **database sequence increment must be compatible with the allocation size** expected by the optimizer.
 
-### 4.4. Hi/lo trong lịch sử Hibernate
+### 4.4. Hi/lo in Hibernate History
 
-Một cách tiếp cận khác là thuật toán *hi/lo*: dùng giá trị từ database làm phần `hi`, còn giá trị `lo` được tăng trong bộ nhớ để tạo nhiều ID. Tùy optimizer, database sequence có thể tăng từng đơn vị trong khi Hibernate cấp nhiều ID.
+Another approach is the *hi/lo* algorithm: using the database value as the `hi` part while incrementing a `lo` value in memory to produce multiple IDs. Depending on the optimizer, the database sequence may increment by 1 while Hibernate issues multiple IDs.
 
-Vì vậy, quy tắc “`INCREMENT BY` luôn bằng `allocationSize`” **không phải định luật áp dụng cho tất cả generator trong mọi version**. Nó là kỳ vọng của các cơ chế pooled hiện đại thường gặp. Khi đọc hệ thống cũ hoặc cấu hình `hilo`, cần xác định **generator và optimizer thực tế**, thay vì đổi sequence chỉ dựa vào một annotation.
+Therefore, the rule "`INCREMENT BY` always equals `allocationSize`" **is not a law applying to all generators in all versions**. It is the expectation of common modern pooled mechanisms. When reading legacy systems or `hilo` configurations, identify the **actual generator and optimizer** instead of altering a sequence based solely on an annotation.
 
-## 5. Ví dụ cấu hình nhất quán với PostgreSQL
+## 5. Consistent Configuration Example with PostgreSQL
 
-Giả sử ứng dụng mới dùng Hibernate với sequence cấp phát theo dải 50.
+Suppose a new application uses Hibernate with a sequence allocating in blocks of 50.
 
-### 5.1. Tạo schema bằng migration
+### 5.1. Creating the Schema via Migration
 
-Ví dụ SQL dành cho PostgreSQL, áp dụng với **database mới**:
+PostgreSQL SQL example for a **new database**:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq
@@ -313,11 +313,11 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Trong ví dụ này, khóa chính được Hibernate tạo trước rồi đưa vào `INSERT`, nên cột `id` không bắt buộc phải có `DEFAULT nextval(...)`. Nếu còn một ứng dụng khác chèn dữ liệu trực tiếp, cần quy định rõ cách ứng dụng đó dùng sequence để không phá vỡ chiến lược cấp phát toàn hệ thống.
+In this example, the primary key is created by Hibernate upfront and passed into `INSERT`, so the `id` column does not require `DEFAULT nextval(...)`. If another application inserts data directly, establish clear rules for how it uses the sequence so it does not break the system-wide allocation strategy.
 
-`NO CYCLE` thể hiện mục tiêu không quay lại giá trị cũ khi sequence đạt giới hạn. Nếu sequence được cấu hình `CYCLE` mà dữ liệu cũ còn tồn tại, việc dùng lại ID có thể xung đột với primary key.
+`NO CYCLE` indicates the intent not to wrap around to old values once the sequence reaches its limit. If a sequence were configured with `CYCLE` while old data remains, reusing IDs would collide with primary keys.
 
-### 5.2. Ánh xạ entity
+### 5.2. Entity Mapping
 
 ```java
 import jakarta.persistence.*;
@@ -353,9 +353,9 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu Hibernate dùng optimizer pooled thông dụng, sequence có `INCREMENT BY 50` tương ứng với `allocationSize = 50`. Cần kiểm tra cấu hình thực tế của Hibernate version đang dùng, đặc biệt nếu dự án có custom identifier generator hoặc cấu hình optimizer riêng.
+If Hibernate uses a standard pooled optimizer, a sequence with `INCREMENT BY 50` matches `allocationSize = 50`. Verify your actual Hibernate version's configuration, especially if the project uses a custom identifier generator or custom optimizer settings.
 
-### 5.3. Sử dụng trong một transaction
+### 5.3. Usage Inside a Transaction
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -382,161 +382,161 @@ public void createOrders(EntityManager em) {
 }
 ```
 
-Đoạn mã giả định `EntityManager` có cấu hình **resource-local transaction**. Nếu sử dụng JTA hoặc Spring `@Transactional`, transaction thường do môi trường quản lý và code không gọi `getTransaction()` theo cách này.
+This code assumes `EntityManager` is configured with **resource-local transactions**. When using JTA or Spring `@Transactional`, transactions are typically managed by the container/framework and code does not call `getTransaction()` like this.
 
-Với dải cấp phát 50, việc tạo 100 entity có thể cần số lượt xin sequence ít hơn nhiều so với khi cấp một ID mỗi lần. Số lần truy cập chính xác và thời điểm xin giá trị phụ thuộc optimizer, giá trị dải đang được giữ từ trước và cách Hibernate thực thi.
+With an allocation size of 50, creating 100 entities can require far fewer sequence calls than issuing one ID at a time. The exact number of trips and fetch timing depend on the optimizer, any remaining range already held, and Hibernate's execution behavior.
 
-## 6. Vì sao `allocationSize = 50` nhưng database `INCREMENT BY 1` nguy hiểm?
+## 6. Why Is `allocationSize = 50` with Database `INCREMENT BY 1` Dangerous?
 
-Đây là lỗi nền tảng cần hiểu rõ.
+This is a foundational mistake that must be clearly understood.
 
-Giả sử optimizer **pooled-lo** được cấu hình để cấp 50 ID, nhưng database sequence vẫn tăng một đơn vị.
+Suppose the **pooled-lo** optimizer is configured to allocate 50 IDs, while the database sequence still increments by 1.
 
 ```text
 Hibernate: allocationSize = 50
 Database:  INCREMENT BY 1
 
-Lần 1: nextval = 1
-  => Hibernate cho rằng có thể sử dụng dải [1..50]
+Fetch 1: nextval = 1
+  => Hibernate believes it can use range [1..50]
 
-Lần 2: nextval = 2
-  => Hibernate cho rằng có thể sử dụng dải [2..51]
+Fetch 2: nextval = 2
+  => Hibernate believes it can use range [2..51]
                                          ^^^^^
-                            Hai dải chồng lấn rất lớn
+                            Huge overlap between two ranges
 ```
 
-Đây là minh họa cách sai lệch có thể gây ra **trùng ID**, dù database không bao giờ trả hai giá trị `nextval` giống nhau. Lỗi không nằm ở tính duy nhất của giá trị sequence nguồn; lỗi nằm ở việc ứng dụng **mở rộng giá trị nguồn thành dải ID theo quy tắc không phù hợp với bước tăng thực tế**.
+This illustrates how a mismatch can cause **duplicate IDs**, even though the database never returns two identical `nextval` values. The bug is not in the uniqueness of source sequence values; the bug is that the application **expands each source value into an ID range using a rule incompatible with the actual increment**.
 
-Với hai tiến trình ứng dụng hoặc hai Hibernate `SessionFactory` cùng sinh ID từ một sequence:
+With two application processes or two Hibernate `SessionFactory` instances drawing IDs from the same sequence:
 
 ```text
-App A lấy giá trị nguồn 1 -> tin rằng giữ dải 1..50
-App B lấy giá trị nguồn 2 -> tin rằng giữ dải 2..51
+App A receives source value 1 -> believes it holds range 1..50
+App B receives source value 2 -> believes it holds range 2..51
 
-App A có thể cấp ID 2
-App B cũng có thể cấp ID 2
--> Một trong hai INSERT có thể thất bại vì vi phạm PRIMARY KEY
+App A can issue ID 2
+App B can also issue ID 2
+-> One of the two INSERTs can fail with a PRIMARY KEY violation
 ```
 
-Ví dụ giả định `pooled-lo`; cách tính của `pooled` khác nhưng **bản chất rủi ro chồng dải vẫn tồn tại** nếu cấu hình không tương thích.
+The example assumes `pooled-lo`; `pooled` computes bounds differently, yet the **core risk of overlapping ranges still exists** under incompatible configurations.
 
-### Hibernate có thể báo lỗi trước khi INSERT
+### Hibernate May Report an Error Before INSERT
 
-Ở các cấu hình và phiên bản Hibernate có cơ chế kiểm tra increment của sequence, framework có thể phát hiện sequence trong DB có increment là 1 nhưng mapping kỳ vọng 50. Khi bật schema validation, hệ thống có thể lỗi khi khởi động hoặc khi khởi tạo generator, thay vì đợi đến lỗi trùng ID khi ghi dữ liệu.
+In Hibernate configurations and versions with sequence increment checking, the framework can detect that the DB sequence has increment 1 while the mapping expects 50. With schema validation enabled, the system may fail at startup or generator initialization rather than waiting for duplicate ID errors during writes.
 
-Thông điệp có thể nêu sequence thực tế `increment-size = 1` và giá trị kỳ vọng `50`. Loại exception và thời điểm báo lỗi phụ thuộc phiên bản, cách bootstrap và cấu hình mismatch strategy.
+The message may state that the actual sequence has `increment-size = 1` while the expected value is `50`. The exact exception type and timing depend on version, bootstrap method, and mismatch handling settings.
 
-**Không nên coi việc ứng dụng khởi động được là bằng chứng rằng cấu hình an toàn**. Có môi trường không bật validation, có generator không dùng pooled hoặc có cấu hình đặc biệt làm hành vi khác đi. Vẫn phải đối chiếu mapping, optimizer và database sequence thực tế.
+**Do not treat the fact that an application starts up as proof the configuration is safe.** Some environments disable validation, some generators are non-pooled, or special settings change behavior. Always cross-check the mapping, optimizer, and actual database sequence.
 
-## 7. Nếu dùng `allocationSize = 1` nhưng database `INCREMENT BY 50` thì sao?
+## 7. What If Using `allocationSize = 1` While the Database Has `INCREMENT BY 50`?
 
-Đây là tình huống ngược lại:
+This is the reverse situation:
 
 ```text
-Hibernate cấp một ID từ mỗi lần nextval.
-Database sequence trả 1, 51, 101, 151, ...
--> Các ID mới có khoảng cách lớn.
+Hibernate issues one ID per nextval call.
+Database sequence returns 1, 51, 101, 151, ...
+-> New IDs have large gaps.
 ```
 
-Nếu mỗi giá trị sequence nguồn chỉ được dùng đúng một lần, sự khác biệt này thường không tạo chồng dải theo cơ chế đơn giản đó, nhưng **gây các khoảng trống lớn và có thể bị bước validation phát hiện**. Không nên coi đây là cấu hình mục tiêu chỉ vì chưa thấy duplicate key.
+If each source sequence value is used only once, this mismatch usually does not cause overlapping ranges via that simple mechanism, yet it **creates large gaps and can be flagged by validation**. Do not treat it as an intended configuration merely because duplicate keys have not appeared.
 
-Nếu hệ thống còn nhiều ứng dụng sử dụng cùng sequence với các optimizer khác nhau, phân tích sẽ phức tạp hơn. Phải bảo đảm tất cả thành phần cấp ID hiểu đúng ranh giới dải và không dùng lại giá trị thuộc dải đã cấp cho thành phần khác.
+If the system also has multiple applications sharing the same sequence with differing optimizers, the analysis becomes more complex. You must guarantee all ID-issuing components agree on range boundaries and never reuse values belonging to ranges allocated to another component.
 
-### Một sequence dùng chung bởi nhiều ứng dụng
+### One Sequence Shared by Multiple Applications
 
-Một sequence là đối tượng chung của database, trong khi mỗi ứng dụng có thể có mã và cấu hình Hibernate riêng.
+A sequence is a shared database object, while each application may have its own codebase and Hibernate configuration.
 
-Rủi ro tăng nếu:
+Risk increases if:
 
-- Một service dùng `allocationSize = 50`, service khác dùng `allocationSize = 1` nhưng cùng một sequence.
-- Bản triển khai mới đổi optimizer trong khi bản cũ vẫn chạy.
-- Script nhập dữ liệu tự tạo ID theo công thức riêng.
-- Tác vụ migration reset hoặc `RESTART` sequence trong lúc ứng dụng đang ghi.
-- Nhiều entity/generator dùng chung sequence nhưng giả định các cách chia dải khác nhau.
+- One service uses `allocationSize = 50` while another uses `allocationSize = 1` on the same sequence.
+- A new deployment changes the optimizer while an old version is still running.
+- Data import scripts generate IDs using their own formula.
+- A migration job resets or `RESTART`s the sequence while applications are actively writing.
+- Multiple entities/generators share a sequence while assuming different range sizes.
 
-Cách an toàn là thống nhất **một hợp đồng sinh ID trên toàn bộ các producer** sử dụng sequence đó, bao gồm hệ thống chạy song song, job nền và script vận hành.
+The safe approach is establishing **one consistent ID-issuance contract across all producers** using that sequence, including side-by-side deployments, background jobs, and operational scripts.
 
-## 8. Khoảng trống ID không có nghĩa dữ liệu bị mất
+## 8. ID Gaps Do Not Mean Lost Data
 
-Một sequence thường được thiết kế để cấp giá trị **không trùng trong phạm vi quy tắc vận hành**, chứ không bảo đảm các ID của bản ghi đã commit là một dãy số liên tục.
+A sequence is generally designed to issue **non-duplicate values within operational rules**, not to guarantee that committed record IDs form a gapless series.
 
-### 8.1. Rollback không trả ID về sequence
+### 8.1. Rollback Does Not Return IDs to the Sequence
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A:
-  lấy ID 101
-  INSERT vào bảng
+  receives ID 101
+  INSERTs into table
   ROLLBACK
 
 Transaction B:
-  lấy ID 102 hoặc một ID từ dải khác
-  INSERT
+  receives ID 102 or an ID from another range
+  INSERTs
   COMMIT
 ```
 
-ID 101 có thể không xuất hiện trong bảng. Đây là hành vi bình thường vì các hệ quản trị thường không rollback trạng thái phát số của sequence theo cùng cách rollback dữ liệu hàng. Nếu sequence tự động lùi khi transaction rollback, việc cấp khóa đồng thời giữa nhiều transaction sẽ khó bảo đảm không trùng và làm giảm hiệu năng.
+ID 101 will not appear in the table. This is normal behavior because DBMSs typically do not roll back sequence issuance state the way they roll back table row mutations. If sequences rolled back alongside transactions, concurrent key issuance across transactions would struggle to stay non-duplicate and performant.
 
-### 8.2. Pool cấp phát nhưng chưa dùng hết
+### 8.2. Allocated Pool Not Fully Consumed
 
-Giả sử Hibernate đã dự trữ một dải 50 ID, mới dùng 12 ID rồi tiến trình ứng dụng kết thúc. Các giá trị còn lại trong dải đó có thể **không bao giờ được ghi thành hàng**.
+Suppose Hibernate reserved a block of 50 IDs, used only 12 IDs, and then the application process terminated. The remaining values in that block may **never be written as rows**.
 
 ```text
-Dải được cấp: 1..50
-Đã dùng:       1..12
-Ứng dụng tắt:  13..50 có thể bỏ trống
-Dải sau:       có thể bắt đầu ở mốc khác theo optimizer
+Allocated range: 1..50
+Used:            1..12
+App shuts down:  13..50 may remain unused
+Next range:      may start at another point per optimizer
 ```
 
-Điều này không đồng nghĩa generator sai hay mất bản ghi. Nó là đánh đổi của việc dự trữ dải để giảm round-trip tới DB.
+This does not indicate a broken generator or lost records. It is the trade-off of reserving ranges to reduce database round trips.
 
-### 8.3. Database `CACHE` cũng có thể tạo lỗ hổng
+### 8.3. Database `CACHE` Can Also Create Gaps
 
-Database có thể dự trữ trước giá trị sequence. Nếu database restart hoặc failover trước khi dùng hết cache, một số giá trị chưa sử dụng có thể bị bỏ qua, tùy hệ quản trị và cấu hình.
+The database can pre-allocate sequence values internally. If the database restarts or fails over before exhausting its cache, unused cached values may be skipped, depending on the DBMS and configuration.
 
-**Kết luận:** ID kỹ thuật nên dùng để định danh và tham chiếu; **không nên dùng để suy ra số lượng đơn hàng, thứ tự commit tuyệt đối hoặc số chứng từ không được phép thiếu số**.
+**Conclusion:** Technical IDs should be used for identification and references; **do not use them to infer order counts, strict commit order, or gapless document numbers**.
 
-Nếu nghiệp vụ cần số hóa đơn liên tục theo quy định, hãy thiết kế một cơ chế cấp số nghiệp vụ riêng có transaction và quy tắc tương ứng. Không nên ép primary key từ sequence phải “không có khoảng trống”.
+If business regulations require contiguous invoice numbers, design a dedicated business numbering mechanism with appropriate transactions and rules. Do not force a sequence-backed primary key to be "gapless".
 
-## 9. `allocationSize` và hiệu năng khi chèn số lượng lớn
+## 9. `allocationSize` and Bulk Insert Performance
 
-Một trong các lý do quan trọng để dùng optimizer pooled là giảm lượt truy cập database để xin ID.
+One major reason to use a pooled optimizer is to reduce database round trips to fetch IDs.
 
-Giả sử cần tạo `N = 10.000` entity mới và dải cấp phát `A = 50`.
+Suppose you need to create `N = 10,000` new entities with an allocation range `A = 50`.
 
-Với một generator mới chưa có ID dự trữ, số lượt yêu cầu giá trị nguồn có thể vào cỡ:
+With a fresh generator holding no reserved IDs, source value requests are roughly on the order of:
 
 ```text
 allocationSize = 1:
-  xấp xỉ 10.000 lần lấy sequence
+  approximately 10,000 sequence fetches
 
 allocationSize = 50, pooled:
-  xấp xỉ 10.000 / 50 = 200 lần lấy sequence
+  approximately 10,000 / 50 = 200 sequence fetches
 ```
 
-Đây là phép tính về **số lần lấy sequence**, không phải số câu `INSERT`. Thời điểm request, dải còn lại và chi tiết thuật toán có thể làm số thực tế khác.
+This calculation measures **sequence fetches**, not `INSERT` statements. Request timing, remaining reserved ranges, and algorithm details can vary the exact count.
 
-Hibernate vẫn phải insert 10.000 hàng nếu có 10.000 entity được lưu. Nhưng biết trước ID thường giúp Hibernate thuận lợi hơn khi **batch JDBC insert** so với một số chiến lược cần chờ DB trả ID sau insert.
+Hibernate still must insert 10,000 rows if 10,000 entities are saved. However, knowing IDs beforehand generally gives Hibernate a better opportunity to **batch JDBC inserts** compared to strategies that wait for the DB to return an ID after each insert.
 
-### Cấp ID nhanh không tự động làm `INSERT` nhanh
+### Fast ID Generation Does Not Automatically Make `INSERT` Fast
 
-Hiệu năng insert còn phụ thuộc:
+Insert performance also depends on:
 
-- Batching JDBC có được bật không và batch size bao nhiêu.
-- Flush và quản lý persistence context.
-- Network latency tới DB.
-- Index, constraint, trigger và quy tắc khóa trên bảng.
-- Cấu hình connection pool và khả năng xử lý đồng thời.
-- Số hàng được quản lý trong một Session.
+- Whether JDBC batching is enabled and its batch size.
+- Flushing and persistence context management.
+- Network latency to the DB.
+- Indexes, constraints, triggers, and table locking rules.
+- Connection pool configuration and concurrency capacity.
+- Number of rows managed within a single Session.
 
-Ví dụ hai thông số dễ bị nhầm:
+Two parameters that are easily confused:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-và:
+and:
 
 ```java
 @SequenceGenerator(
@@ -546,28 +546,28 @@ và:
 )
 ```
 
-**`hibernate.jdbc.batch_size`** điều chỉnh batch các thao tác JDBC đủ điều kiện; **`allocationSize`** điều chỉnh cách sinh identifier. Cả hai có thể có giá trị 50 nhưng **không phải cùng một cơ chế** và không cần luôn đặt bằng nhau.
+**`hibernate.jdbc.batch_size`** controls batching of eligible JDBC operations; **`allocationSize`** controls identifier generation. Both can be set to 50, yet they **are not the same mechanism** and do not always need to be equal.
 
-### Chọn kích thước cấp phát thế nào?
+### How to Choose an Allocation Size?
 
-- Ứng dụng nhỏ, ít insert hoặc ưu tiên dễ hiểu: `allocationSize = 1` thường đơn giản.
-- Ứng dụng insert nhiều hoặc có latency giữa app và DB: cân nhắc allocation lớn hơn, dùng pooled optimizer.
-- Ứng dụng thường xuyên restart hoặc có nhiều instance: allocation lớn tăng khả năng bỏ trống ID đã dự trữ khi tiến trình kết thúc.
-- Hệ thống nhiều producer dùng chung sequence: ưu tiên cấu hình thống nhất và tính an toàn; không tối ưu chỉ ở một service riêng lẻ.
+- Small apps, few inserts, or prioritizing simplicity: `allocationSize = 1` is straightforward.
+- Insert-heavy apps or noticeable app–DB latency: consider a larger allocation size with a pooled optimizer.
+- Apps that restart frequently or run many instances: larger allocation sizes increase the potential number of skipped reserved IDs when processes exit.
+- Multi-producer systems sharing one sequence: prioritize consistent configuration and safety; never optimize one service in isolation.
 
-Không có con số “tốt nhất cho mọi dự án”. Bắt đầu từ nhu cầu throughput và giới hạn quản lý, đo chi phí thực tế rồi chọn dải phù hợp.
+There is no single "best number for every project". Start from throughput needs and operational constraints, measure actual costs, and pick a fitting range.
 
-## 10. Làm thế nào biết cấu hình sequence hiện tại?
+## 10. How to Inspect the Current Sequence Configuration?
 
-Có ba nguồn thông tin cần đối chiếu:
+Cross-check three sources of information:
 
-1. **Metadata entity/generator trong mã Java hoặc cấu hình Hibernate:** `sequenceName`, `allocationSize`, strategy và optimizer thực tế.
-2. **Đối tượng sequence hiện hữu trong database:** tên/schema, `INCREMENT BY`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE` và trạng thái hiện tại.
-3. **Cách ứng dụng bootstrap Hibernate:** phiên bản, dialect, cấu hình generator và schema validation/mismatch behavior.
+1. **Entity/generator metadata in Java code or Hibernate config:** `sequenceName`, `allocationSize`, strategy, and actual optimizer.
+2. **Existing sequence object in the database:** name/schema, `INCREMENT BY`, `MINVALUE`, `MAXVALUE`, `CYCLE`, `CACHE`, and current state.
+3. **How the application bootstraps Hibernate:** version, dialect, generator configuration, and schema validation/mismatch behavior.
 
-### Xem sequence trong PostgreSQL mà không tiêu thụ giá trị
+### Inspecting a Sequence in PostgreSQL Without Consuming Values
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT
@@ -583,59 +583,59 @@ FROM pg_sequences
 WHERE sequencename = 'purchase_order_id_seq';
 ```
 
-Truy vấn này đọc metadata và không gọi `nextval`. Trong thực tế, nếu nhiều schema có sequence trùng tên, phải lọc cả `schemaname`.
+This query reads catalog metadata without calling `nextval`. In practice, if multiple schemas have similarly named sequences, filter by `schemaname` as well.
 
-Có thể xem khóa chính hiện có:
+You can check existing primary keys:
 
 ```sql
 SELECT MAX(id) AS largest_existing_id
 FROM purchase_orders;
 ```
 
-Tuy nhiên, **`MAX(id)` không chứng minh được giá trị tiếp theo của sequence là bao nhiêu**. Sequence có thể đã dự trữ các dải chưa dùng, có concurrent transaction, hoặc có cache chưa tiêu thụ. Tương tự, trạng thái `last_value` có thể phản ánh cache/reservation, không nhất thiết là ID cuối cùng đã insert.
+However, **`MAX(id)` does not prove what the sequence's next value will be**. The sequence may have unconsumed reserved ranges, concurrent transactions, or unused cache entries. Likewise, `last_value` may reflect caching/reservations rather than the last inserted ID.
 
-Khi điều tra lỗi, phải đặt các số này trong bối cảnh các generator còn sống và transaction đồng thời.
+When investigating incidents, interpret these numbers in the context of live generators and concurrent transactions.
 
-### Không dùng `nextval` chỉ để “kiểm tra”
+### Do Not Call `nextval` Just to "Check"
 
 ```sql
--- Không phải thao tác kiểm tra trạng thái thuần đọc:
+-- Not a read-only status check:
 SELECT nextval('purchase_order_id_seq');
 ```
 
-Lời gọi trên làm sequence tiến tới giá trị mới. Nếu chạy nhiều lần trong môi trường vận hành, bạn đang **tiêu thụ** các giá trị có thể dùng sau đó. Để xem cấu hình, dùng catalog/database metadata thích hợp.
+That call advances the sequence to a new value. Running it repeatedly in an operational environment **consumes** values that could have been used later. To inspect configuration, query the appropriate catalog/database metadata.
 
-### Xem log SQL
+### Inspecting SQL Logs
 
-Để nhận biết có pooling hay không, có thể quan sát tần suất SQL xin giá trị sequence so với số lần persist entity. Ví dụ trên PostgreSQL, Hibernate thường dùng lệnh tương đương `select nextval('...')`; dạng SQL và cách logging tùy version/dialect.
+To see whether pooling is active, compare the frequency of sequence-fetching SQL against the number of persisted entities. On PostgreSQL, Hibernate typically issues statements equivalent to `select nextval('...')`; exact SQL and logging vary by version and dialect.
 
-Nếu Hibernate lấy sequence gần như một lần cho mỗi entity trong một use case lớn, có thể đang chạy generator không pooling hoặc pool được cấu hình khác dự kiến. Nếu chỉ có một số ít lời gọi sequence cho hàng trăm entity, pooling có thể đang hoạt động.
+If Hibernate fetches from the sequence nearly once per entity in a large use case, pooling may not be active or the pool may be configured differently than expected. If only a few sequence calls appear for hundreds of entities, pooling is likely working.
 
-Không nên dựa riêng vào số lượng log để xác định an toàn: cần đọc metadata và cấu hình database.
+Do not rely solely on log counts to assert safety: inspect metadata and database configuration.
 
-## 11. Sai lệch được biểu hiện bằng những lỗi nào?
+## 11. What Errors Reveal Mismatches?
 
-| Triệu chứng | Nguyên nhân cần xem xét | Hướng điều tra |
+| Symptom | Causes to Investigate | Investigation Steps |
 |---|---|---|
-| Ứng dụng không khởi động, báo increment mismatch | Mapping `allocationSize` khác bước tăng sequence với optimizer yêu cầu tương ứng | Đối chiếu annotation, generator và `INCREMENT BY` |
-| `Duplicate key` khi chèn entity | Dải ID chồng lấn; sequence bị reset; nhiều producer dùng quy tắc khác | Kiểm tra cấu hình tất cả producer và lịch sử migration |
-| ID nhảy xa hoặc thiếu nhiều số | Pool chưa dùng hết, rollback, restart, DB cache, producer khác | Phân biệt khoảng trống bình thường với lỗi chồng dải |
-| Hibernate liên tục xin giá trị sequence | Không pooling, `allocationSize = 1`, hoặc generator/optimizer không như mong đợi | Kiểm tra mapping, SQL log và version |
-| Lỗi “sequence does not exist” | Sai tên sequence, schema, quyền DB hoặc naming strategy | Kiểm tra tên vật lý, schema và quyền truy cập |
-| Bản cũ chạy được, bản mới báo lỗi | Thay đổi version Hibernate, naming strategy, optimizer/mismatch validation | Đọc migration guide và schema metadata |
-| Sau khi import dữ liệu, insert mới bị trùng ID | ID thủ công lớn hơn trạng thái cấp phát an toàn của sequence | Lập kế hoạch đồng bộ sequence có kiểm soát |
+| Application fails to start, reporting increment mismatch | Mapping `allocationSize` differs from sequence increment for an optimizer expecting alignment | Cross-check annotation, generator, and `INCREMENT BY` |
+| `Duplicate key` on entity insert | Overlapping ID ranges; sequence reset; multiple producers using different rules | Check all producer configs and migration history |
+| IDs jump far ahead or skip many numbers | Unused pool, rollbacks, restarts, DB cache, other producers | Distinguish normal gaps from overlapping-range bugs |
+| Hibernate repeatedly requests sequence values | No pooling, `allocationSize = 1`, or unexpected generator/optimizer | Check mapping, SQL logs, and version |
+| "sequence does not exist" error | Wrong sequence name, schema, DB permissions, or naming strategy | Check physical name, schema, and access privileges |
+| Old version ran fine, new version throws error | Changed Hibernate version, naming strategy, or optimizer/mismatch validation | Read migration guide and schema metadata |
+| After data import, new inserts fail with duplicate ID | Manual IDs exceed the sequence's safe allocation state | Plan controlled sequence synchronization |
 
-### Lỗi trùng khóa không phải lúc nào do sequence
+### Duplicate Key Errors Are Not Always Sequence-Related
 
-Cũng cần xem liệu ứng dụng có tự gán ID cho entity lẽ ra được sinh tự động, dữ liệu migration bị trùng, bảng có trigger ghi ID, hoặc logic insert/upsert sai. Sequence mismatch là **một nguyên nhân có khả năng gây lỗi**, không phải lời giải thích duy nhất cho mọi `Duplicate key`.
+Also check whether the application manually assigns IDs on an auto-generated entity, migrated data had duplicates, a table trigger writes IDs, or insert/upsert logic is buggy. A sequence mismatch is **one likely cause**, not the sole explanation for every `Duplicate key`.
 
-## 12. Xử lý sequence khi database đã tồn tại
+## 12. Handling Sequences When the Database Already Exists
 
-Có hai hướng cấu hình cơ bản. Chọn theo nhu cầu nghiệp vụ và cách dữ liệu đang được ghi.
+There are two basic configuration directions. Choose based on business needs and how data is currently written.
 
-### Hướng A: giữ sequence `INCREMENT BY 1`, giảm `allocationSize` về 1
+### Direction A: Keep Sequence `INCREMENT BY 1`, Lower `allocationSize` to 1
 
-Nếu hệ thống đã có sequence tăng một đơn vị và lượng insert không lớn, có thể dùng:
+If the system already has a step-1 sequence and insert volume is modest, you can use:
 
 ```java
 @SequenceGenerator(
@@ -648,17 +648,17 @@ Nếu hệ thống đã có sequence tăng một đơn vị và lượng insert 
 Database:
 
 ```sql
--- Thể hiện cấu hình đích:
+-- Represents target configuration:
 -- purchase_order_id_seq INCREMENT BY 1
 ```
 
-Ưu điểm là quy tắc đơn giản và không yêu cầu đổi bước tăng sequence chỉ để sử dụng pooling. Hạn chế là phải lấy sequence thường xuyên hơn.
+The advantage is simple rules without changing the sequence step just to accommodate pooling. The limitation is more frequent sequence fetches.
 
-Nếu ứng dụng vẫn đang chạy phiên bản trước sử dụng pooled generator thì không thể chỉ đổi một instance rồi coi như hoàn tất: phải xem xét các dải còn được giữ bởi instance khác và cách triển khai đồng thời.
+If an older application version running a pooled generator is still active, you cannot just update one instance and call it done: account for ranges still held in memory by other instances during concurrent deployments.
 
-### Hướng B: giữ `allocationSize = 50`, dùng database sequence `INCREMENT BY 50`
+### Direction B: Keep `allocationSize = 50`, Set Database Sequence `INCREMENT BY 50`
 
-Nếu muốn tối ưu cấp phát theo dải, cấu hình phải tương thích:
+If you want range-based allocation optimization, configurations must be compatible:
 
 ```java
 @SequenceGenerator(
@@ -668,50 +668,50 @@ Nếu muốn tối ưu cấp phát theo dải, cấu hình phải tương thích
 )
 ```
 
-Một migration PostgreSQL có thể cần thao tác dạng:
+A PostgreSQL migration might need an operation like:
 
 ```sql
 ALTER SEQUENCE purchase_order_id_seq
     INCREMENT BY 50;
 ```
 
-**Đây chỉ là cú pháp minh họa cho việc đổi bước tăng**, không phải quy trình migration đầy đủ để chạy ngay trên hệ thống đang ghi dữ liệu. Thay đổi `INCREMENT BY` không tự xác nhận giá trị cấp tiếp theo đã đủ xa tất cả ID hiện có và tất cả dải Hibernate đã dự trữ.
+**This only illustrates the syntax for changing the increment**, not a complete migration procedure safe to run directly on an actively written system. Changing `INCREMENT BY` does not verify that the next issued value is safely beyond all existing IDs and all ranges already reserved by Hibernate.
 
-Trong production, cần tính cả trạng thái sequence, ID hiện hữu, ID các instance đã giữ trong bộ nhớ, traffic đồng thời, trạng thái triển khai song song và khả năng rollback.
+In production, account for sequence state, existing IDs, in-memory IDs held by instances, concurrent traffic, side-by-side deployments, and rollback plans.
 
-### Lưu ý về `RESTART` và `setval`
+### Note on `RESTART` and `setval`
 
-PostgreSQL cho phép các thao tác quản trị như `ALTER SEQUENCE ... RESTART WITH ...` hoặc `setval(...)`, nhưng dùng sai có thể làm sequence phát lại giá trị đang tồn tại hoặc giá trị mà một Hibernate process đã dự trữ.
+PostgreSQL allows administrative operations such as `ALTER SEQUENCE ... RESTART WITH ...` or `setval(...)`, yet misusing them can cause the sequence to reissue existing values or values already reserved by a Hibernate process.
 
-Đừng áp dụng công thức máy móc như “`MAX(id) + 1`” cho pooled generator trong khi nhiều instance còn hoạt động. Một giá trị lớn hơn ID đã commit **vẫn có thể nằm trong dải ID mà ứng dụng khác đã dự trữ nhưng chưa insert**.
+Do not mechanically apply a formula like "`MAX(id) + 1`" for a pooled generator while multiple instances remain active. A value higher than the highest committed ID **can still fall inside an ID range already reserved—but not yet inserted—by another application instance**.
 
-## 13. Chiến lược migration an toàn khi đổi kích thước cấp phát
+## 13. Safe Migration Strategy When Changing Allocation Size
 
-Ví dụ tình huống: hệ thống đang chạy `allocationSize = 1`, database `INCREMENT BY 1`. Nhóm muốn chuyển sang dải 50 để giảm round-trip.
+Example scenario: the system currently runs `allocationSize = 1` with database `INCREMENT BY 1`. The team wants to switch to blocks of 50 to reduce round trips.
 
-Một kế hoạch triển khai có kiểm soát thường gồm:
+A controlled rollout plan typically includes:
 
-**Bước 1 — Kiểm kê các producer cấp ID.** Tìm tất cả ứng dụng, worker, batch job, lệnh SQL/ETL và framework đang dùng sequence. Xác định chúng sinh ID qua Hibernate, qua `DEFAULT nextval` hay bằng cách khác.
+**Step 1 — Inventory ID producers.** Locate all applications, workers, batch jobs, SQL/ETL scripts, and frameworks using the sequence. Identify whether they generate IDs via Hibernate, `DEFAULT nextval`, or other means.
 
-**Bước 2 — Xác định cấu hình đích.** Chọn allocation size, optimizer và bước tăng database. Với pooled/pooled-lo hiện đại, đảm bảo có hợp đồng tương thích rõ ràng. Không chỉ đổi annotation của một service.
+**Step 2 — Define target configuration.** Choose allocation size, optimizer, and database increment. For modern `pooled`/`pooled-lo`, establish a clear compatibility contract. Never change only one service's annotation.
 
-**Bước 3 — Kiểm tra dữ liệu và trạng thái đang chạy.** Ghi nhận ID lớn nhất đã commit, cấu hình sequence, số lượng instance và khả năng tồn tại dải ID còn giữ trong bộ nhớ. Cần phân biệt dữ liệu trong bảng và reservation chưa được dùng.
+**Step 3 — Inspect live data and state.** Record maximum committed ID, sequence settings, running instance counts, and potential in-memory reserved ID ranges. Distinguish committed rows from unconsumed reservations.
 
-**Bước 4 — Lên thời điểm cutover.** Với hệ thống không chấp nhận rủi ro trùng ID, thường cần dừng hoặc chặn có kiểm soát các producer đang cấp ID, để không có hai kiểu generator khác nhau cấp chồng dải trong giai đoạn chuyển đổi.
+**Step 4 — Schedule cutover.** For systems that cannot tolerate duplicate ID risks, typically pause or cleanly drain active ID-issuing producers so two incompatible generators never issue overlapping ranges during the transition.
 
-**Bước 5 — Thực hiện migration sequence và triển khai ứng dụng đồng bộ.** Điều chỉnh `INCREMENT BY` và nếu cần điều chỉnh mốc phát số theo đúng trạng thái an toàn, với công thức được kiểm chứng cho optimizer đã chọn. Không reset sequence xuống mốc thấp hơn vùng ID còn có thể được sử dụng.
+**Step 5 — Execute sequence migration and deploy applications together.** Update `INCREMENT BY` and, if needed, advance the issuance watermark to a safe state using a formula verified for the selected optimizer. Never reset a sequence below values that could still be used.
 
-**Bước 6 — Bật kiểm tra schema và quan sát.** Xác minh startup không có mismatch, insert qua các producer hoạt động bình thường, số lần lấy sequence và hành vi rollback/restart phù hợp kỳ vọng.
+**Step 6 — Enable schema validation and monitor.** Confirm startup passes without mismatch errors, inserts across producers work normally, sequence fetch frequency drops, and rollback/restart behavior matches expectations.
 
-**Bước 7 — Có phương án rollback kiến trúc.** Nếu quay về `allocationSize = 1`, vẫn phải cân nhắc dải đã được dự trữ, bước sequence hiện tại và migration ngược. Chỉ rollback code mà không phối hợp trạng thái DB có thể tạo sai lệch lần nữa.
+**Step 7 — Prepare an architectural rollback plan.** Returning to `allocationSize = 1` still requires accounting for already-reserved ranges, current sequence increment, and reverse migration. Rolling back code alone without coordinating DB state can reintroduce a mismatch.
 
-Quy trình chính xác tùy database, optimizer, yêu cầu không downtime và số lượng producer. Không thể cung cấp một câu `ALTER SEQUENCE` áp dụng an toàn cho mọi hệ thống production.
+Exact steps depend on the database, optimizer, zero-downtime requirements, and number of producers. No single `ALTER SEQUENCE` statement applies safely to every production system.
 
-## 14. Nhiều instance Hibernate cùng dùng một sequence
+## 14. Multiple Hibernate Instances Sharing One Sequence
 
-Một lợi ích của sequence là có thể phục vụ nhiều kết nối và tiến trình cạnh tranh. Khi cấu hình pooling đúng, mỗi instance Hibernate xin một giá trị nguồn và giữ **dải ID riêng**, nhờ đó tránh tranh chấp từng ID trong bộ nhớ.
+One benefit of sequences is serving multiple concurrent connections and processes. When pooling is configured correctly, each Hibernate instance requests one source value and holds **its own ID range**, avoiding per-ID contention in memory.
 
-Ví dụ ý tưởng theo `pooled-lo`, sequence tăng 50:
+Conceptual example using `pooled-lo` with a step-50 sequence:
 
 ```text
                         Database
@@ -725,27 +725,27 @@ Ví dụ ý tưởng theo `pooled-lo`, sequence tăng 50:
                   1..50          51..100
 ```
 
-Trong thực tế, thứ tự các instance xin sequence không cố định, và một instance có thể xin nhiều dải nếu workload cao. Database đảm bảo các giá trị nguồn tăng theo cơ chế sequence; optimizer đúng sẽ biến các giá trị nguồn đó thành dải không chồng lấn.
+In practice, the order in which instances request sequence values is not fixed, and an instance under heavy load may request multiple ranges. The database ensures source values advance per sequence rules; a proper optimizer turns those source values into non-overlapping ranges.
 
-Đây là lý do cấu hình nhất quán của mọi instance rất quan trọng.
+That is why consistent configuration across all instances is essential.
 
-### Điều gì xảy ra nếu hai instance chạy hai version khác nhau?
+### What Happens If Two Instances Run Different Versions?
 
-Giả sử A dùng `allocationSize = 50` và B dùng `allocationSize = 1`. Nếu có một thay đổi bước sequence hoặc optimizer chưa được phối hợp, A và B có thể hiểu các giá trị nguồn khác nhau. Tùy combination, hệ thống có thể phát sinh khoảng trống lớn, validation failure hoặc chồng dải.
+Suppose A uses `allocationSize = 50` and B uses `allocationSize = 1`. During an uncoordinated sequence-step or optimizer change, A and B may interpret source values differently. Depending on the combination, the system can experience huge gaps, validation failures, or overlapping ranges.
 
-**Rolling deployment** không phải lúc nào an toàn khi đồng thời đổi chiến lược sinh khóa. Cần xem migration như thay đổi giao thức cấp ID giữa các producer, không chỉ là sửa một property của ứng dụng.
+**Rolling deployments** are not always safe when simultaneously changing key-generation strategies. Treat such migrations as changing an ID-issuance protocol across producers, not merely tweaking an application property.
 
-## 15. Không nên dùng khóa chính làm mã nghiệp vụ có thứ tự
+## 15. Do Not Use Primary Keys as Sequential Business Codes
 
-Một yêu cầu phổ biến là “mã đơn hàng phải là 1, 2, 3, 4… không được thiếu”. Dùng sequence ID kỹ thuật để thỏa yêu cầu này dễ thất bại vì:
+A common requirement is "order numbers must be 1, 2, 3, 4… with no missing numbers". Using technical sequence IDs to satisfy this easily fails because:
 
-- Transaction rollback có thể bỏ số.
-- Pooled allocation có thể bỏ dải khi ứng dụng restart.
-- DB cache có thể tạo lỗ hổng sau crash.
-- Thứ tự xin ID không nhất thiết là thứ tự commit transaction.
-- Trong hệ thống phân tán, các instance có thể được cấp dải khác nhau.
+- Transaction rollbacks can skip numbers.
+- Pooled allocation can abandon unused ranges on app restart.
+- DB caches can introduce gaps after crashes.
+- ID fetch order does not necessarily match transaction commit order.
+- In distributed systems, different instances receive different ranges.
 
-Một mô hình tách bạch:
+A decoupled model:
 
 ```java
 @Id
@@ -756,79 +756,79 @@ private Long id;
 private String businessOrderNumber;
 ```
 
-`id` phục vụ định danh, quan hệ khóa ngoại và truy cập nội bộ. `businessOrderNumber` phục vụ hiển thị hoặc ràng buộc riêng của nghiệp vụ. Nếu số nghiệp vụ phải liên tục, tính năng cấp số cần thiết kế cơ chế đồng bộ, thời điểm chốt số và xử lý hủy chứng từ theo quy định cụ thể.
+`id` serves identification, foreign key relationships, and internal lookups. `businessOrderNumber` serves display or business-specific constraints. If business numbers must be contiguous, numbering needs a dedicated synchronization design, number-assignment timing, and cancellation handling per regulations.
 
-Việc tách này cũng giúp ứng dụng linh hoạt khi đổi generator hoặc chuyển dữ liệu mà không làm thay đổi mã người dùng nhìn thấy.
+Separating them also keeps the application flexible to switch generators or migrate data without altering user-visible codes.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-### “`allocationSize = 50` nghĩa là Hibernate insert 50 hàng trong một lệnh”
+### "`allocationSize = 50` means Hibernate inserts 50 rows in one statement"
 
-Không. Nó liên quan đến **cấp phát ID**, không quy định số hàng trong một JDBC batch. Batch insert và sequence allocation là hai tối ưu độc lập.
+No. It controls **ID allocation**, not the number of rows in a JDBC batch. Batch inserts and sequence allocation are two independent optimizations.
 
-### “DB `CACHE 50` nghĩa là Hibernate được dùng 50 ID”
+### "DB `CACHE 50` means Hibernate gets to use 50 IDs"
 
-Không. `CACHE` là tối ưu nội bộ của database sequence. Hibernate cần generator/optimizer và giá trị nguồn tương ứng để giữ dải ID phía ứng dụng.
+No. `CACHE` is an internal optimization of the database sequence. Hibernate needs a matching generator/optimizer and source values to hold ID ranges on the application side.
 
-### “Hibernate sẽ tự sửa sequence hiện có theo annotation”
+### "Hibernate will automatically alter existing sequences to match annotations"
 
-Không nên giả định. Cấu hình tạo schema có thể thực hiện DDL trong một số môi trường, nhưng hệ thống dùng migration và schema production hiện hữu cần một thay đổi database riêng. Hibernate không thể tự suy ra cutover an toàn khi nhiều tiến trình đang giữ các dải ID.
+Do not assume so. Schema generation settings may emit DDL in certain environments, yet production systems using migrations and pre-existing schemas require explicit database migrations. Hibernate cannot safely deduce a zero-conflict cutover while multiple processes hold ID ranges.
 
-### “Nếu các giá trị nextval không trùng thì primary key chắc chắn không trùng”
+### "If `nextval` values never collide, primary keys can never collide"
 
-Không. Khi ứng dụng **suy ra nhiều ID từ một giá trị sequence**, hai dải suy ra vẫn có thể chồng lấn dù giá trị nguồn khác nhau. Đó là cốt lõi của lỗi mismatch với pooled allocation.
+No. When the application **derives multiple IDs from one sequence value**, two derived ranges can still overlap even if source values are distinct. That is the core of pooled-allocation mismatch bugs.
 
-### “ID không liên tục nghĩa là database mất dữ liệu”
+### "Non-contiguous IDs mean the database lost data"
 
-Không. Rollback, sequence cache, pooling và restart đều có thể tạo khoảng trống bình thường. Đối chiếu dữ liệu nghiệp vụ và audit thay vì đánh giá tính đúng dựa vào sự liền mạch của ID.
+No. Rollbacks, sequence caches, pooling, and restarts all normally create gaps. Audit business records directly instead of judging data integrity by ID contiguity.
 
-### “Đổi `allocationSize` chỉ ảnh hưởng hiệu năng”
+### "Changing `allocationSize` only affects performance"
 
-Không. Với pooled optimizer, nó liên quan trực tiếp tới quy tắc biến giá trị sequence nguồn thành dải ID. Đổi giá trị ấy có thể đòi hỏi migration DB và phối hợp deployment.
+No. With pooled optimizers, it directly governs the rule converting source sequence values into ID ranges. Changing it may require DB migrations and coordinated deployments.
 
-### “Mọi phiên bản Hibernate dùng cùng optimizer mặc định”
+### "Every Hibernate version uses the same default optimizer"
 
-Không. Các đời Hibernate và cấu hình generator có khác biệt. Cần xem version, mapping hiện hành và các thuộc tính optimizer nếu có. Đặc biệt với code legacy, không tự thay optimizer rồi chỉ kiểm tra một vài insert thành công.
+No. Hibernate generations and generator configurations differ. Inspect your version, current mapping, and optimizer attributes if set. Especially with legacy code, never change an optimizer and conclude it works just because a few inserts succeed.
 
-## 17. Thực hành quan sát sự khác biệt
+## 17. Hands-On Practice to Observe the Difference
 
-Để hiểu cơ chế khi học với một database thử nghiệm riêng, có thể tiến hành theo hai cấu hình **tách biệt**:
+To understand the mechanics using a separate test database, run two **isolated** configurations:
 
-**Thử nghiệm A — một sequence value cho một ID**
+**Experiment A — one sequence value per ID**
 
-- Tạo database/test schema với sequence `INCREMENT BY 1`.
-- Đặt `allocationSize = 1`.
-- Persist một loạt entity trong transaction rồi xem SQL log xem số lần Hibernate lấy sequence.
-- Rollback một transaction và quan sát ID có thể bị bỏ trống.
+- Create a test database/schema with sequence `INCREMENT BY 1`.
+- Set `allocationSize = 1`.
+- Persist a batch of entities in a transaction and check SQL logs to count sequence fetches.
+- Roll back a transaction and observe that IDs can be skipped.
 
-**Thử nghiệm B — pooled allocation**
+**Experiment B — pooled allocation**
 
-- Tạo schema thử nghiệm mới với `INCREMENT BY 50`.
-- Đặt `allocationSize = 50` và bảo đảm generator sử dụng pooled optimizer tương thích.
-- Persist 100 entity rồi so sánh tần suất lấy sequence với thử nghiệm A.
-- Restart ứng dụng khi còn ID chưa cấp hết để quan sát khả năng xuất hiện khoảng trống.
+- Create a new test schema with `INCREMENT BY 50`.
+- Set `allocationSize = 50` and ensure the generator uses a compatible pooled optimizer.
+- Persist 100 entities and compare sequence fetch frequency with Experiment A.
+- Restart the application while IDs remain in the allocated range to observe gaps appearing.
 
-Không đổi `INCREMENT BY` trên cùng sequence đang được dùng đồng thời bởi thí nghiệm khác, vì mục tiêu là hiểu từng chiến lược trong trạng thái nhất quán.
+Do not change `INCREMENT BY` on a sequence simultaneously used by another test, since the goal is understanding each strategy in a consistent state.
 
-### Phân tích kết quả đúng cách
+### Interpreting Results Correctly
 
-- Số lượt gọi sequence phản ánh cách **sinh khóa**.
-- Số câu `INSERT` phản ánh số entity thực sự được đưa vào database.
-- Giá trị ID cuối cùng không nhất thiết bằng số hàng.
-- Dữ liệu đã commit trong bảng mới quyết định hàng nào tồn tại.
-- Trạng thái sequence có thể lớn hơn rất nhiều so với `MAX(id)` mà vẫn bình thường.
+- Sequence call count reflects **key generation**.
+- `INSERT` statement count reflects entities actually sent to the database.
+- The last ID value does not necessarily equal the row count.
+- Committed data in the table determines which rows actually exist.
+- Sequence state can sit far ahead of `MAX(id)` and still be completely normal.
 
-## 18. Ghi nhớ khi thiết kế generator trong dự án
+## 18. Key Takeaways When Designing Generators in a Project
 
-1. **Sequence là nguồn phát giá trị**, còn Hibernate generator có thể biến một giá trị nguồn thành **một dải ID**.
-2. **`allocationSize` thuộc phía Hibernate; `INCREMENT BY` thuộc phía database; `CACHE` tối ưu nội bộ sequence của DB.** Ba giá trị không thể hoán đổi cho nhau.
-3. Với **pooled/pooled-lo** thông thường, cần bảo đảm bước tăng database sequence **tương thích với kích thước cấp phát** mà optimizer kỳ vọng.
-4. `@SequenceGenerator` mặc định `allocationSize = 50` nếu không chỉ rõ; không nên mặc định đó là 1.
-5. Một sequence tăng từng đơn vị trong khi pooled optimizer giả định dải 50 có thể tạo **dải ID chồng lấn**, gây lỗi trùng khóa hoặc validation mismatch.
-6. Pooling giúp giảm số lần xin sequence, nhưng không làm giảm số hàng phải insert và không phải cùng cơ chế với JDBC batching.
-7. **Khoảng trống ID là bình thường** khi có rollback, restart, cache hoặc dải chưa dùng; primary key không phải bộ đếm chứng từ liên tục.
-8. Mọi service, job và script cùng tiêu thụ sequence phải dùng một quy ước cấp ID có thể cùng tồn tại an toàn.
-9. Thay đổi generator trong production là thay đổi **phối hợp giữa ứng dụng và trạng thái database**, cần kế hoạch cutover và migration rõ ràng.
-10. Kiểm tra cả mapping, optimizer, database metadata và SQL thực tế; không suy ra an toàn chỉ từ một annotation hay vài lần insert thành công.
+1. **A sequence is a source of values**, while a Hibernate generator can turn one source value into **an ID range**.
+2. **`allocationSize` belongs to Hibernate; `INCREMENT BY` belongs to the database; `CACHE` optimizes internal DB sequence issuance.** These three settings are not interchangeable.
+3. With standard **pooled/pooled-lo** optimizers, ensure the database sequence increment **is compatible with the allocation size** expected by the optimizer.
+4. `@SequenceGenerator` defaults to `allocationSize = 50` if unspecified; do not assume it defaults to 1.
+5. A step-1 sequence paired with a pooled optimizer assuming range 50 can cause **overlapping ID ranges**, triggering duplicate-key failures or validation mismatches.
+6. Pooling reduces sequence fetches, yet does not reduce rows to insert and is not the same mechanism as JDBC batching.
+7. **ID gaps are normal** across rollbacks, restarts, caching, or unused ranges; primary keys are not gapless document counters.
+8. All services, jobs, and scripts consuming a sequence must follow a mutually compatible ID-allocation convention.
+9. Changing a generator in production is a **coordinated change between application and database state**, requiring clear cutover and migration plans.
+10. Inspect mappings, optimizers, database metadata, and actual SQL; never infer safety from a single annotation or a few successful inserts.
 
-**Thông điệp cốt lõi:** `allocationSize` là một quyết định kiến trúc liên quan đến cả tính đúng đắn lẫn hiệu năng. Hibernate chỉ cấp ID an toàn theo dải khi cách diễn giải giá trị sequence của nó phù hợp với cách database phát số và với tất cả thành phần khác cùng dùng sequence.
+**Core message:** `allocationSize` is an architectural decision affecting both correctness and performance. Hibernate only allocates IDs safely in ranges when its interpretation of sequence values aligns with how the database issues numbers and with every other component sharing that sequence.

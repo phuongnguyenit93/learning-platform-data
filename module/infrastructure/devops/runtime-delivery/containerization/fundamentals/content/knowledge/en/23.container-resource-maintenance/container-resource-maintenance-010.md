@@ -1,79 +1,79 @@
-# Thiết lập quy trình kết thúc bài thực hành và xác nhận tài nguyên đã thu hồi
+# Establishing an End-of-Lab Teardown Procedure and Verifying Resource Reclamation
 
-Trong chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định**, bài học này hướng dẫn thiết lập quy trình kết thúc một bài thực hành container và xác nhận các tài nguyên tạm đã được thu hồi. Một buổi lab có thể tạo container, network, volume, image, build cache, port mapping và process nền. Chỉ đóng terminal hoặc dừng container chính chưa chắc đã dọn sạch các tài nguyên đó; ngược lại, xóa nhầm volume hoặc image dùng chung có thể làm mất dữ liệu và ảnh hưởng project khác.
+In the chapter **Resource Maintenance and Keeping the Practice Environment Stable**, this lesson guides how to establish a procedure for wrapping up a container lab and verifying that temporary resources have been reclaimed. A lab session can create containers, networks, volumes, images, build cache, port mappings, and background processes. Merely closing a terminal or stopping the main container does not guarantee those resources are cleaned up; conversely, accidentally deleting shared volumes or images can destroy data and disrupt other projects.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Kết thúc lab có kiểm soát giúp trả lại CPU, RAM, port, network và storage cho môi trường; đồng thời giữ lại dữ liệu hoặc artifact mà bài học yêu cầu tiếp tục sử dụng.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. Controlled end-of-lab teardown returns CPU, RAM, ports, networks, and storage to the environment while preserving data or artifacts required for subsequent lessons.
 
-## 1. Kết thúc lab là một quy trình có kiểm chứng
+## 1. End-of-Lab Teardown Is a Verifiable Process
 
-Một quy trình cleanup tốt cần trả lời bốn câu hỏi:
+A good cleanup procedure answers four questions:
 
-1. **Lab đã tạo những gì?** Container, Compose project, network, volume, image, cache, port binding, process hoặc file tạm.
-2. **Tài nguyên nào thuộc lab?** Dựa vào project name, label, tên đã quy ước, đường dẫn và ghi nhận lúc tạo.
-3. **Tài nguyên nào cần giữ?** Source code, output, database snapshot, named volume, image hoặc báo cáo mà bài thực hành yêu cầu.
-4. **Làm sao xác nhận đã thu hồi?** Kiểm tra container/process, network, port, volume, image/cache và mức sử dụng tài nguyên sau cleanup.
+1. **What did the lab create?** Containers, Compose projects, networks, volumes, images, cache, port bindings, processes, or temporary files.
+2. **Which resources belong to the lab?** Based on project names, labels, naming conventions, paths, and creation-time records.
+3. **Which resources must be kept?** Source code, outputs, database snapshots, named volumes, images, or reports required by the exercise.
+4. **How do we confirm reclamation?** Inspect containers/processes, networks, ports, volumes, images/cache, and resource usage after cleanup.
 
-Cleanup không chỉ là chạy một lệnh xóa. Cần kiểm kê trước, dừng workload có trật tự, xóa đúng phạm vi, xác minh kết quả và ghi nhận những gì được giữ lại.
+Cleanup is not merely running a single deletion command. You must inventory first, stop workloads in order, delete within the right scope, verify outcomes, and document what was retained.
 
 ```mermaid
 flowchart TD
-    A[Lab kết thúc] --> B[Kiểm kê tài nguyên và ownership]
-    B --> C[Phân loại: giữ lại hay thu hồi]
-    C --> D[Dừng ứng dụng và worker có kiểm soát]
-    D --> E[Thu hồi container và network của lab]
-    E --> F[Quyết định với volume, image và cache]
-    F --> G[Xác minh process, port, storage và Docker state]
-    G --> H{Còn tài nguyên ngoài dự kiến?}
-    H -->|Có| I[Điều tra owner và xử lý đúng phạm vi]
+    A[Lab ends] --> B[Inventory resources and ownership]
+    B --> C[Classify: retain vs. reclaim]
+    C --> D[Stop applications and workers in a controlled manner]
+    D --> E[Reclaim lab containers and networks]
+    E --> F[Decide on volumes, images, and cache]
+    F --> G[Verify processes, ports, storage, and Docker state]
+    G --> H{Unexpected resources remain?}
+    H -->|Yes| I[Investigate owner and handle within proper scope]
     I --> G
-    H -->|Không| J[Ghi nhận cleanup hoàn tất]
+    H -->|No| J[Record cleanup complete]
 ```
 
-## 2. Nhận diện các loại tài nguyên do lab tạo ra
+## 2. Identifying Resource Types Created by a Lab
 
-Container runtime tạo nhiều loại tài nguyên có vòng đời khác nhau. Không phải mọi thứ đều bị xóa khi container dừng.
+Container runtimes create multiple resource types with different lifecycles. Not everything is removed when a container stops.
 
-| Tài nguyên | Khi container dừng | Khi xóa container | Có thể cần cleanup riêng? |
+| Resource | When Container Stops | When Container Is Deleted | May Require Separate Cleanup? |
 |---|---|---|---|
-| Process trong container | Process chính kết thúc hoặc container chuyển stopped | Không còn process thuộc container | Kiểm tra child process/daemon chạy ngoài container nếu có |
-| Container metadata và writable layer | Container vẫn tồn tại ở trạng thái stopped | Container và writable layer được xóa | Có, nếu container được tạo ngoài Compose |
-| Compose network do project tạo | Thường vẫn tồn tại khi chỉ stop service | `compose down` xóa network project được quản lý | Có, nếu là external/shared network |
-| Named volume | Vẫn tồn tại | Mặc định vẫn tồn tại sau `compose down` | Chỉ xóa khi dữ liệu không cần giữ và xác định đúng owner |
-| Anonymous volume | Có thể còn sau khi container dừng/xóa | Có thể còn tùy lệnh và tùy chọn | Cần kiểm tra rõ, đặc biệt khi dùng `down -v` hoặc `--renew-anon-volumes` |
-| Bind mount | Thư mục/file vẫn nằm trên host | Dữ liệu host không bị xóa theo container | Có thể cần xóa file lab trong đúng thư mục đã tạo |
-| Image | Vẫn nằm trong image store | Không tự mất chỉ vì container bị xóa | Có thể xóa nếu không dùng bởi container khác và không cần giữ |
-| Build cache | Vẫn được builder quản lý | Không tự mất khi xóa container | Có thể prune theo builder và retention policy |
-| Port mapping | Không còn được publish khi container dừng | Binding được giải phóng sau khi container dừng/xóa | Kiểm tra listener khác trên host |
-| Docker network endpoint | Endpoint ngừng hoạt động khi container disconnect | Endpoint được gỡ cùng container | Network có thể còn nếu vẫn được project/endpoint khác dùng |
+| Processes inside container | Main process terminates or container transitions to stopped | No container processes remain | Check for child processes/daemons running outside the container if any |
+| Container metadata and writable layer | Container remains in stopped state | Container and writable layer are deleted | Yes, if container was created outside Compose |
+| Compose-created project network | Usually persists when only stopping services | `compose down` deletes project-managed networks | Yes, if it is an external/shared network |
+| Named volume | Persists | Persists by default after `compose down` | Delete only when data is unneeded and owner is confirmed |
+| Anonymous volume | May remain after container stop/delete | May remain depending on command and options | Inspect carefully, especially when using `down -v` or `--renew-anon-volumes` |
+| Bind mount | Directory/files remain on host | Host data is not deleted with container | May need to delete lab files inside the created folder |
+| Image | Remains in image store | Does not disappear just because container was deleted | Can delete if unused by other containers and unneeded |
+| Build cache | Remains managed by builder | Does not disappear on container deletion | Can prune per builder and retention policy |
+| Port mapping | No longer published once container stops | Binding is released after container stops/is deleted | Check for other host listeners |
+| Docker network endpoint | Endpoint stops when container disconnects | Endpoint is removed with container | Network may remain if used by other projects/endpoints |
 
-Điểm quan trọng là phân biệt **container stopped**, **container removed** và **persistent data removed**. Ba trạng thái này không đồng nghĩa.
+The key distinction is between **container stopped**, **container removed**, and **persistent data removed**. These three states are not synonymous.
 
-## 3. Xác định ownership trước khi xóa
+## 3. Determining Ownership Before Deletion
 
-Trước khi cleanup, xác định project hoặc lab sở hữu tài nguyên. Tránh xóa dựa trên tên chung như `db`, `redis`, `backend` hoặc chỉ vì một network/volume hiện không có container đang sử dụng.
+Before cleaning up, confirm which project or lab owns each resource. Avoid deleting based on generic names like `db`, `redis`, `backend`, or simply because a network/volume currently has no running container using it.
 
-### 3.1. Dùng Compose project name
+### 3.1. Using Compose Project Names
 
-Compose gắn label cho tài nguyên do project quản lý. Có thể xem container và project:
+Compose attaches labels to project-managed resources. You can inspect containers and projects:
 
 ```bash
 docker compose ps -a
 docker ps -a --filter label=com.docker.compose.project=orders-lab
 ```
 
-Thay `orders-lab` bằng project name đã dùng lúc khởi chạy. Nếu dùng `-p`, `COMPOSE_PROJECT_NAME` hoặc thư mục khác, project name có thể khác tên folder.
+Replace `orders-lab` with the project name used at launch. If `-p`, `COMPOSE_PROJECT_NAME`, or a different directory was used, the project name may differ from the folder name.
 
-Xem label của container:
+View container labels:
 
 ```bash
 docker inspect orders-api --format '{{json .Config.Labels}}'
 ```
 
-Các label Compose thường giúp xác định project, service và working directory. Không giả định mọi tài nguyên Docker đều có label Compose; tài nguyên tạo bằng `docker run` hoặc script riêng có thể không có.
+Compose labels generally identify the project, service, and working directory. Do not assume all Docker resources carry Compose labels; resources created with `docker run` or custom scripts may lack them.
 
-### 3.2. Gắn nhãn tài nguyên cho lab
+### 3.2. Labeling Lab Resources
 
-Với container tạo trực tiếp, dùng label rõ ràng:
+For directly created containers, apply clear labels:
 
 ```bash
 docker run -d \
@@ -83,131 +83,131 @@ docker run -d \
   nginx:alpine
 ```
 
-Label hỗ trợ kiểm kê và lọc tài nguyên:
+Labels simplify inventorying and filtering resources:
 
 ```bash
 docker ps -a --filter label=lab=container-basics-01
 ```
 
-Với network/volume, có thể dùng label khi tạo nếu driver/API hỗ trợ. Ghi lại tên tài nguyên trong hướng dẫn lab để cleanup không cần đoán.
+For networks/volumes, attach labels at creation if supported by the driver/API. Document resource names in lab instructions so cleanup requires no guesswork.
 
-### 3.3. Ghi lại tài nguyên lúc bắt đầu
+### 3.3. Recording Resources at the Start
 
-Một checklist hoặc log bắt đầu lab nên lưu:
+A lab startup checklist or log should record:
 
 - Compose project name.
 - Container names/IDs.
 - Network names.
-- Named/anonymous volume names và mục đích.
-- Image references/digests được build hoặc pull.
-- Host ports được publish.
-- Thư mục bind mount và output cần giữ.
-- Process/service nền được khởi chạy ngoài Docker.
+- Named/anonymous volume names and purposes.
+- Image references/digests built or pulled.
+- Published host ports.
+- Bind mount directories and outputs to keep.
+- Background host processes/services started outside Docker.
 
-Ghi nhận ban đầu giúp phân biệt tài nguyên do lab tạo với tài nguyên có trước trên máy.
+Recording initial state distinguishes lab-created resources from pre-existing resources on the machine.
 
-## 4. Dừng workload theo thứ tự an toàn
+## 4. Stopping Workloads in Safe Order
 
-Trước khi xóa container, dừng ứng dụng và worker có trật tự để tránh mất dữ liệu đang ghi.
+Before deleting containers, stop applications and workers in an orderly fashion to prevent corrupting in-flight writes.
 
-Một trình tự phổ biến:
+A common sequence:
 
-1. Ngừng gửi request hoặc message mới đến lab service.
-2. Dừng scheduler, producer hoặc job tạo thêm công việc.
-3. Chờ worker hoàn tất hoặc trả message về queue theo yêu cầu bài lab.
-4. Flush dữ liệu và đóng kết nối ứng dụng.
-5. Dừng database/cache/broker sau khi client đã ngừng ghi.
-6. Dừng các container còn lại.
+1. Stop sending new requests or messages to lab services.
+2. Stop schedulers, producers, or jobs generating more work.
+3. Wait for workers to finish or return messages to queues per lab design.
+4. Flush data and close application connections.
+5. Stop databases/caches/brokers after clients have stopped writing.
+6. Stop remaining containers.
 
-Docker gửi tín hiệu dừng đến process chính và chờ grace period. Ví dụ:
+Docker sends a stop signal to the main process and waits for a grace period. Example:
 
 ```bash
 docker stop --time 20 cleanup-lab-web
 ```
 
-Nếu ứng dụng xử lý SIGTERM đúng cách, nó có thể drain request và đóng tài nguyên trước khi runtime buộc kết thúc. Nếu container không dừng trong thời gian chờ, Docker có thể gửi SIGKILL. Tăng timeout không thay thế logic graceful shutdown trong ứng dụng.
+If the application handles `SIGTERM` properly, it can drain requests and close resources before the runtime forces termination. If the container does not stop within the timeout, Docker may send `SIGKILL`. Increasing the timeout does not replace proper graceful shutdown logic in the application.
 
-Với Compose:
+With Compose:
 
 ```bash
 docker compose stop
 ```
 
-Lệnh này dừng service container nhưng giữ container, network và volume để có thể khởi động lại. Khi đã xác nhận lab kết thúc và muốn xóa container/network do project quản lý, dùng `docker compose down` ở bước tiếp theo.
+This stops service containers while keeping containers, networks, and volumes so they can restart. Once you confirm the lab is finished and want to remove project-managed containers/networks, run `docker compose down` in the next step.
 
-## 5. Thu hồi container và network bằng Docker Compose
+## 5. Reclaiming Containers and Networks with Docker Compose
 
-Nếu lab được chạy bằng Compose, ưu tiên cleanup theo đúng project file và project name:
+If the lab runs via Compose, prefer cleaning up using the exact project file and project name:
 
 ```bash
 docker compose ps -a
 docker compose down --remove-orphans
 ```
 
-`docker compose down` dừng và xóa container thuộc project, cùng network do Compose tạo cho project. `--remove-orphans` xóa container thuộc cùng project nhưng không còn được định nghĩa trong Compose model hiện tại.
+`docker compose down` stops and removes containers belonging to the project along with Compose-created project networks. `--remove-orphans` removes containers belonging to the same project that are no longer defined in the current Compose model.
 
-Lệnh cần chạy từ đúng thư mục Compose hoặc cung cấp `-f` và `-p` rõ ràng:
+Run the command from the proper Compose directory or explicitly pass `-f` and `-p`:
 
 ```bash
 docker compose -f ./compose.yaml -p orders-lab down --remove-orphans
 ```
 
-Trước khi chạy, xác minh file và project name đúng lab cần kết thúc. Không chạy `down` trong một thư mục không rõ project vì Compose có thể chọn project khác.
+Before running, verify that the file and project name match the lab being torn down. Do not run `down` in an unfamiliar directory because Compose might target a different project.
 
-### 5.1. `down` không xóa mọi loại tài nguyên
+### 5.1. `down` Does Not Delete Every Resource Type
 
-Mặc định, `docker compose down`:
+By default, `docker compose down`:
 
-- Dừng và xóa container của service trong project.
-- Xóa network do Compose quản lý cho project, gồm default network.
-- Giữ named volume.
-- Giữ image.
-- Không xóa external network hoặc external volume.
-- Không xóa dữ liệu trong bind mount trên host.
+- Stops and deletes service containers in the project.
+- Deletes Compose-managed networks for the project, including the default network.
+- Keeps named volumes.
+- Keeps images.
+- Does not delete external networks or external volumes.
+- Does not delete data in host bind mounts.
 
-Đây là hành vi hữu ích khi dữ liệu cần được giữ lại để tiếp tục lab hoặc kiểm tra sau buổi học.
+This behavior is helpful when data must be retained to continue the lab or inspect results after class.
 
-### 5.2. Xóa volume chỉ khi đã xác nhận dữ liệu không cần giữ
+### 5.2. Delete Volumes Only After Confirming Data Is Unneeded
 
 ```bash
 docker compose down -v
 ```
 
-Tùy chọn `-v` yêu cầu Compose xóa named volume được khai báo trong project và anonymous volume gắn với container. External volume không bị xóa. Lệnh này có thể xóa database data và upload; chỉ dùng khi volume thuộc lab tạm, dữ liệu có thể bỏ và đúng project đã được xác nhận.
+The `-v` flag tells Compose to delete named volumes declared in the project and anonymous volumes attached to containers. External volumes are not deleted. This can erase database data and uploads; use it only when volumes belong to a disposable lab, data can be discarded, and the exact project is confirmed.
 
-Nếu muốn giữ database để buổi học tiếp theo tiếp tục, chạy `docker compose down` không có `-v`. Ghi lại tên volume được giữ để người học biết dữ liệu vẫn còn.
+To keep the database for the next session, run `docker compose down` without `-v`. Record retained volume names so learners know the data remains.
 
-### 5.3. External network và volume
+### 5.3. External Networks and Volumes
 
-Compose không xóa tài nguyên được khai báo `external: true` vì chúng nằm ngoài vòng đời project. Nếu lab tạo external resource riêng, cần cleanup bằng lệnh tương ứng sau khi xác nhận không còn project khác sử dụng.
+Compose does not delete resources declared `external: true` because they lie outside the project lifecycle. If a lab creates separate external resources, clean them up with appropriate commands after confirming no other project uses them.
 
-Không xóa shared network hoặc volume chỉ vì lab hiện tại đã kết thúc. Một tài nguyên external có thể được nhiều project dùng chung.
+Never delete shared networks or volumes simply because the current lab has finished. An external resource may be shared across multiple projects.
 
-## 6. Thu hồi container tạo bằng Docker CLI
+## 6. Reclaiming Containers Created with the Docker CLI
 
-Nếu container được tạo bằng `docker run`, liệt kê trước:
+If containers were created via `docker run`, list them first:
 
 ```bash
 docker ps -a --filter label=lab=container-basics-01
 ```
 
-Sau khi xác nhận đúng container:
+Once the right container is confirmed:
 
 ```bash
 docker stop cleanup-lab-web
 docker rm cleanup-lab-web
 ```
 
-Nếu container đã dừng, `docker rm` có thể xóa trực tiếp. Với nhiều container, dùng danh sách ID đã kiểm tra thay vì một lệnh xóa rộng.
+If the container is already stopped, `docker rm` deletes it directly. For multiple containers, pass verified IDs rather than running a blanket deletion command.
 
-Có thể lọc theo label để dừng/xóa đúng nhóm:
+You can filter by label to stop/remove the exact group:
 
 ```bash
 docker stop $(docker ps -q --filter label=lab=container-basics-01)
 docker rm $(docker ps -aq --filter label=lab=container-basics-01)
 ```
 
-Các lệnh command substitution trên phù hợp shell Unix-like khi danh sách có thể rỗng cần được xử lý cẩn thận. Trong PowerShell, nên lấy danh sách rõ ràng rồi kiểm tra trước khi gọi `docker stop`/`docker rm`, ví dụ:
+These command substitutions suit Unix-like shells when empty lists are handled carefully. In PowerShell, retrieve the list explicitly and check it before calling `docker stop`/`docker rm`, for example:
 
 ```powershell
 $ids = docker ps -aq --filter "label=lab=container-basics-01"
@@ -216,178 +216,178 @@ if ($ids) {
 }
 ```
 
-`docker rm -f` gửi tín hiệu kill và xóa container ngay sau đó; chỉ dùng khi đã chấp nhận bỏ qua graceful shutdown hoặc container không còn chạy. Với ứng dụng có dữ liệu, ưu tiên stop bình thường trước.
+`docker rm -f` sends a kill signal and immediately removes the container; use it only when skipping graceful shutdown is acceptable or the container is already stopped. For stateful applications, prefer a normal `stop` first.
 
-## 7. Xử lý volume và bind mount
+## 7. Handling Volumes and Bind Mounts
 
-Volume là phần dễ gây mất dữ liệu nhất trong cleanup.
+Volumes carry the highest risk of data loss during cleanup.
 
-### 7.1. Liệt kê và inspect volume
+### 7.1. Listing and Inspecting Volumes
 
 ```bash
 docker volume ls
 docker volume inspect orders-lab_db-data
 ```
 
-Kiểm tra:
+Check:
 
-- Tên volume và driver.
-- Label/project nếu có.
-- Mountpoint do Docker quản lý.
-- Container nào đang gắn volume.
-- Dữ liệu có cần giữ cho bài học hoặc lần chạy sau không.
+- Volume name and driver.
+- Labels/project if present.
+- Docker-managed mountpoint.
+- Which containers have the volume attached.
+- Whether data must be kept for the lesson or next run.
 
-Không truy cập trực tiếp hoặc chỉnh sửa file trong Docker Desktop VM storage nếu không có hướng dẫn phù hợp. Dùng ứng dụng hoặc container helper để backup/export dữ liệu.
+Do not directly access or edit files inside Docker Desktop VM storage without proper guidance. Use the application or a helper container to back up/export data.
 
-### 7.2. Xóa một named volume cụ thể
+### 7.2. Deleting a Specific Named Volume
 
-Chỉ sau khi xác nhận volume thuộc lab và dữ liệu không cần giữ:
+Only after confirming the volume belongs to the lab and data does not need to be kept:
 
 ```bash
 docker volume rm orders-lab_cache
 ```
 
-Nếu volume đang được container sử dụng, Docker sẽ từ chối xóa. Không tìm cách cưỡng ép xóa khi còn workload phụ thuộc; xác định container đang dùng và dừng đúng project trước.
+If the volume is in use by a container, Docker will refuse deletion. Do not try to force deletion while workloads still depend on it; identify the owning container and stop the right project first.
 
-### 7.3. Bind mount không được Docker tự xóa
+### 7.3. Bind Mounts Are Not Automatically Deleted by Docker
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
   - ./lab-output:/output
 ```
 
-Thư mục `lab-output` là thư mục trên host. `docker compose down` không xóa nội dung của nó. Nếu cần thu hồi, chỉ xóa đúng thư mục output do lab tạo sau khi kiểm tra không chứa kết quả cần nộp hoặc dữ liệu người dùng.
+The `lab-output` folder is a directory on the host. `docker compose down` does not delete its contents. To reclaim it, delete only the output folder created by the lab after confirming it contains no deliverables or user data.
 
-Không xóa thư mục source repository chỉ vì nó từng được bind mount vào container.
+Never delete a source repository directory simply because it was bind-mounted into a container.
 
-### 7.4. Anonymous volume
+### 7.4. Anonymous Volumes
 
-Anonymous volume thường có tên khó nhớ và có thể tồn tại sau khi container bị xóa. Dùng `docker inspect` để xem mounts của container trước khi xóa. Nếu cần giữ dữ liệu, copy/export trước. Nếu chỉ là dữ liệu tạm và đã xác định đúng ownership, có thể xóa volume cụ thể hoặc dùng `compose down -v` trong đúng project.
+Anonymous volumes have non-memorable names and can linger after container deletion. Use `docker inspect` to view container mounts before deleting. If data must be kept, copy/export it first. If it is temporary data with confirmed ownership, delete the specific volume or use `compose down -v` in the right project.
 
-## 8. Thu hồi image và build cache
+## 8. Reclaiming Images and Build Cache
 
-Image và build cache có thể chiếm nhiều dung lượng, nhưng có thể được dùng chung giữa nhiều container hoặc project.
+Images and build cache can occupy significant space, yet they may be shared across multiple containers or projects.
 
-### 8.1. Xem image trước khi xóa
+### 8.1. Viewing Images Before Deleting
 
 ```bash
 docker image ls
 docker image inspect registry.example.com/lab/orders-api:1.0
 ```
 
-Image được tham chiếu bởi container đang tồn tại có thể chưa xóa được. Một image local có thể được dùng bởi lab khác hoặc cần giữ để rollback.
+Images referenced by existing containers cannot usually be deleted yet. Local images may be used by other labs or kept for rollback.
 
-### 8.2. Xóa image cụ thể
+### 8.2. Deleting Specific Images
 
 ```bash
 docker image rm registry.example.com/lab/orders-api:1.0
 ```
 
-Chỉ xóa image thuộc lab khi đã xác nhận không cần giữ và không được container khác tham chiếu. Nếu layer được chia sẻ bởi image khác, xóa một image không nhất thiết giải phóng toàn bộ dung lượng layer.
+Delete lab images only after confirming they are not needed and not referenced by other containers. If layers are shared with other images, deleting one image does not necessarily free all layer space.
 
-### 8.3. Xem và thu hồi build cache
+### 8.3. Viewing and Reclaiming Build Cache
 
 ```bash
 docker builder du
 docker builder prune
 ```
 
-`docker builder prune` xóa cache không còn được sử dụng theo chính sách builder. Cache giúp tăng tốc lần build sau, vì vậy không nhất thiết phải xóa sau mọi lab. Nếu máy dùng chung hoặc builder phục vụ nhiều project, xem dung lượng và retention trước.
+`docker builder prune` removes cache no longer used under builder policy. Cache accelerates future builds, so it does not necessarily need to be cleared after every lab. On shared machines or builders serving multiple projects, check usage and retention first.
 
-Buildx có thể quản lý builder/cache riêng. Kiểm tra builder hiện tại và dung lượng trước khi prune; cache của builder khác có thể không bị ảnh hưởng bởi lệnh chạy trên builder hiện tại.
+Buildx can manage separate builders/caches. Check the active builder and usage before pruning; cache on another builder may be unaffected by commands run on the current builder.
 
-## 9. Dùng prune có phạm vi và hiểu rõ tác động
+## 9. Using Scoped Prune Commands and Understanding Impact
 
-Docker cung cấp các lệnh prune tiện lợi, nhưng phạm vi thường rộng hơn một Compose project.
+Docker offers convenient prune commands, though their scope is usually broader than one Compose project.
 
-| Lệnh | Phạm vi chính | Điều cần chú ý |
+| Command | Primary Scope | Points to Note |
 |---|---|---|
-| `docker container prune` | Tất cả container đã dừng trên Docker Engine | Có thể xóa container stopped của project khác |
-| `docker network prune` | Network không được container sử dụng | Có thể xóa network không có endpoint nhưng được dự định dùng sau |
-| `docker image prune` | Image dangling | Có thể giữ image chưa dùng nhưng còn tag |
-| `docker image prune -a` | Image không được container nào tham chiếu | Có thể xóa image cần cho lần chạy sau/rollback |
-| `docker volume prune` | Volume không được container sử dụng theo quy tắc Engine | Rủi ro mất dữ liệu trong volume không gắn container |
-| `docker system prune` | Container stopped, network không dùng, dangling image và build cache | Phạm vi nhiều loại tài nguyên, không giới hạn một project |
-| `docker system prune -a` | Mở rộng image prune sang image không được container dùng | Có thể phải pull/build lại nhiều image |
-| `docker system prune --volumes` | Thêm anonymous volume không được container dùng theo hành vi Engine | Có nguy cơ xóa dữ liệu tạm hoặc volume không còn gắn container |
+| `docker container prune` | All stopped containers on the Docker Engine | May delete stopped containers from other projects |
+| `docker network prune` | Networks not used by containers | May delete endpointless networks intended for future use |
+| `docker image prune` | Dangling images | Keeps unused tagged images |
+| `docker image prune -a` | Images not referenced by any container | May delete images needed for next runs/rollback |
+| `docker volume prune` | Volumes not used by containers per Engine rules | Risk of data loss in unattached volumes |
+| `docker system prune` | Stopped containers, unused networks, dangling images, and build cache | Multi-resource scope, not limited to one project |
+| `docker system prune -a` | Extends image prune to all images not used by containers | May require re-pulling/rebuilding many images |
+| `docker system prune --volumes` | Adds unused anonymous volumes per Engine behavior | Risk of deleting temporary data or unattached volumes |
 
-Không chạy các lệnh prune rộng như bước mặc định sau mỗi lab trên máy dùng chung. Trước tiên, kiểm kê tài nguyên cụ thể và dùng `rm`/`volume rm` theo tên đã xác nhận. Nếu cần prune, đọc prompt xác nhận và kiểm tra Docker context đang trỏ đến Engine nào.
+Do not run broad prune commands as the default step after every lab on shared machines. First inventory specific resources and use `rm`/`volume rm` on confirmed names. If pruning is needed, read the confirmation prompt and verify which Engine the Docker context points to.
 
-### 9.1. `docker system df` để xem dung lượng
+### 9.1. Using `docker system df` to View Disk Usage
 
 ```bash
 docker system df
 docker system df -v
 ```
 
-Output cho biết dung lượng image, container, local volumes và build cache, cùng phần có thể reclaim theo cách Docker tính toán. `RECLAIMABLE` không đồng nghĩa mọi byte có thể được thu hồi ngay bởi filesystem host; layer dùng chung hoặc storage backend có thể ảnh hưởng kết quả.
+Output shows image, container, local volume, and build cache usage, along with Docker-calculated reclaimable space. `RECLAIMABLE` does not mean every byte is immediately reclaimed on the host filesystem; shared layers or storage backends can affect results.
 
-### 9.2. Không có dry-run chung cho mọi prune
+### 9.2. No Universal Dry-Run Across All Prunes
 
-Không giả định lệnh prune có chế độ dry-run. Hãy dùng `docker ps -a`, `docker network ls`, `docker volume ls`, `docker image ls` và inspect để xem đối tượng trước. Nếu prompt xác nhận liệt kê số lượng/dung lượng sẽ xóa, đọc kỹ trước khi đồng ý.
+Do not assume prune commands have a dry-run mode. Use `docker ps -a`, `docker network ls`, `docker volume ls`, `docker image ls`, and `inspect` to preview objects beforehand. When confirmation prompts list counts or sizes to be deleted, read carefully before agreeing.
 
-## 10. Xác nhận port và process đã được giải phóng
+## 10. Verifying Ports and Processes Have Been Freed
 
-Container dừng sẽ ngừng publish port mapping của nó, nhưng một process khác trên host có thể vẫn giữ cùng port. Cần kiểm tra từ host.
+Stopped containers stop publishing their port mappings, yet another host process may still hold the same port. Verify from the host.
 
-### 10.1. Kiểm tra Docker port mapping
+### 10.1. Checking Docker Port Mappings
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 docker port cleanup-lab-web
 ```
 
-Nếu container đã bị xóa, `docker port` sẽ không còn tìm thấy container đó. Kiểm tra danh sách container còn publish host port đã dùng trong lab.
+Once a container is deleted, `docker port` no longer finds it. Check the remaining container list for any host ports used in the lab.
 
-### 10.2. Kiểm tra Linux host
+### 10.2. Checking on a Linux Host
 
 ```bash
 sudo ss -ltnp
 sudo ss -lunp
 ```
 
-Kiểm tra riêng port lab, ví dụ TCP 18080:
+Check a specific lab port, e.g. TCP 18080:
 
 ```bash
 sudo ss -ltnp 'sport = :18080'
 ```
 
-Nếu vẫn có listener, xác định process/PID trước khi xử lý. Có thể đó là service host khác và không liên quan đến lab.
+If a listener remains, identify the process/PID before acting. It may be another host service unrelated to the lab.
 
-### 10.3. Kiểm tra Windows host
+### 10.3. Checking on a Windows Host
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-NetTCPConnection -State Listen -LocalPort 18080 -ErrorAction SilentlyContinue
 Get-NetUDPEndpoint -LocalPort 18080 -ErrorAction SilentlyContinue
 ```
 
-Nếu Docker Desktop dùng WSL2/VM, port forwarding có thể đi qua thành phần Desktop. Kết hợp kiểm tra Docker mapping, listener Windows và trạng thái Docker Desktop/WSL.
+If Docker Desktop uses WSL2/VM, port forwarding may pass through Desktop components. Combine checks across Docker mappings, Windows listeners, and Docker Desktop/WSL state.
 
-### 10.4. Kiểm tra process còn chạy
+### 10.4. Checking Remaining Processes
 
 ```bash
 docker ps
 docker top cleanup-lab-web
 ```
 
-`docker top` chỉ dùng được khi container còn tồn tại. Sau khi container bị xóa, kiểm tra process host đã khởi chạy riêng bởi script/lab, như dev server, tunnel, proxy hoặc helper. Không kill process chỉ dựa trên tên hoặc port mà chưa xác định owner.
+`docker top` works only while the container exists. After container deletion, check for host processes started separately by scripts/labs, such as dev servers, tunnels, proxies, or helpers. Never kill processes solely by name or port without confirming ownership.
 
-## 11. Xác nhận CPU, RAM và storage đã được trả lại
+## 11. Verifying CPU, RAM, and Storage Have Been Returned
 
-### 11.1. Container state
+### 11.1. Container State
 
 ```bash
 docker ps -a
 docker stats --no-stream
 ```
 
-Container đã xóa không còn xuất hiện trong danh sách. `docker stats` cho thấy mức sử dụng của container còn chạy; không có container lab trong output là một dấu hiệu, nhưng vẫn cần kiểm tra process ngoài Docker.
+Deleted containers no longer appear in the listing. `docker stats` displays resource usage for remaining running containers; the absence of lab containers is a positive indicator, though non-Docker processes must still be checked.
 
-### 11.2. Storage của Docker
+### 11.2. Docker Storage
 
 ```bash
 docker system df -v
@@ -396,80 +396,80 @@ docker image ls
 docker builder du
 ```
 
-So sánh trước và sau lab nếu có baseline. Kiểm tra volume nào được giữ, image nào được xóa và cache có được prune theo mục tiêu hay không.
+Compare before and after the lab if a baseline exists. Confirm which volumes were kept, which images were removed, and whether cache was pruned as intended.
 
-### 11.3. Disk của host và Docker Desktop
+### 11.3. Host and Docker Desktop Disk
 
-Trên Linux, kiểm tra:
+On Linux, check:
 
 ```bash
 df -h
 du -sh ./lab-output
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Get-PSDrive -PSProvider FileSystem
 ```
 
-Trên macOS:
+On macOS:
 
 ```bash
 df -h
 ```
 
-Với Docker Desktop, Docker Engine lưu dữ liệu trong disk image của VM. Xóa image/container/volume có thể làm dung lượng khả dụng bên trong Docker tăng lên, nhưng file disk image trên host không nhất thiết giảm kích thước ngay. Cơ chế sparse disk, compaction và vị trí lưu trữ phụ thuộc nền tảng/phiên bản. Không xóa thủ công disk image hoặc thư mục nội bộ của Docker Desktop để cố thu hồi dung lượng.
+With Docker Desktop, Docker Engine stores data inside a VM disk image. Deleting images/containers/volumes increases available space inside Docker, though the host disk image file does not necessarily shrink immediately. Sparse disk behavior, compaction, and storage paths vary by platform/version. Never manually delete Docker Desktop disk images or internal directories to force space reclamation.
 
-### 11.4. CPU và RAM của VM
+### 11.4. VM CPU and RAM
 
-Khi container dừng/xóa, process và phần lớn memory của nó được trả lại cho kernel/VM. Docker Desktop VM vẫn có thể giữ một phần memory/disk allocation cho cache hoặc runtime. Vì vậy, số liệu RAM host không nhất thiết giảm đúng bằng memory usage cuối cùng của container. Xác nhận container/process đã dừng và quan sát tài nguyên theo cơ chế quản lý của Desktop.
+When containers stop/are deleted, their processes and most memory return to the kernel/VM. The Docker Desktop VM may retain some memory/disk allocation for cache or runtime. Thus, host RAM metrics do not necessarily drop by the exact last memory usage of the container. Confirm containers/processes stopped and monitor resources per Desktop management mechanisms.
 
-## 12. Thu hồi tài nguyên trong môi trường Docker Desktop
+## 12. Reclaiming Resources in Docker Desktop Environments
 
-Docker Desktop có thêm lớp Linux VM/WSL2 nên cần xác minh cả Docker Engine state và host integration.
+Docker Desktop adds a Linux VM/WSL2 layer, so verify both Docker Engine state and host integration.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Chạy `docker compose down` cho đúng project.
-2. Kiểm tra `docker ps -a`, `docker network ls`, `docker volume ls`.
-3. Kiểm tra port listener trên Windows/macOS.
-4. Kiểm tra process dev server hoặc terminal task còn chạy trên host/WSL.
-5. Dùng `docker system df` để xác định image/cache/volume còn lại.
-6. Nếu cần dừng WSL distribution hoặc VM, chỉ làm khi xác nhận không có workload khác đang dùng.
+1. Run `docker compose down` for the exact project.
+2. Check `docker ps -a`, `docker network ls`, `docker volume ls`.
+3. Check port listeners on Windows/macOS.
+4. Check for remaining dev server processes or terminal tasks on host/WSL.
+5. Run `docker system df` to inspect remaining images/cache/volumes.
+6. Shut down WSL distributions or the VM only after confirming no other workloads use them.
 
-Trên Windows, `wsl --list --running` có thể giúp kiểm tra distribution còn hoạt động. Không chạy `wsl --shutdown` như một bước cleanup mặc định nếu các project khác hoặc dịch vụ Docker Desktop còn cần WSL.
+On Windows, `wsl --list --running` helps identify active distributions. Do not run `wsl --shutdown` as a default cleanup step if other projects or Docker Desktop services still rely on WSL.
 
-Trên macOS, thoát Docker Desktop hoặc dừng VM chỉ khi tất cả container/project cần thiết đã kết thúc. Đóng giao diện terminal không bảo đảm process nền đã dừng.
+On macOS, quit Docker Desktop or stop the VM only after all required containers/projects have finished. Closing a terminal window does not guarantee background processes stopped.
 
-## 13. Giữ lại kết quả học tập trước khi cleanup
+## 13. Preserving Learning Artifacts Before Cleanup
 
-Trước khi xóa resource, phân loại dữ liệu:
+Before deleting resources, classify data:
 
-| Dữ liệu | Quyết định thường gặp | Cách bảo toàn |
+| Data | Typical Decision | How to Preserve |
 |---|---|---|
-| Source code đã sửa | Giữ | Commit hoặc lưu patch theo workflow |
-| Test report/log cần nộp | Giữ | Copy/export vào thư mục output của bài |
-| Database state dùng cho buổi tiếp theo | Giữ | Named volume hoặc backup nhất quán |
-| Database tạm tạo trong lab một lần | Xóa sau khi xác nhận | `compose down -v` đúng project hoặc xóa volume cụ thể |
-| Container writable layer | Thường thu hồi | Copy file cần thiết ra ngoài trước khi xóa |
-| Image được dùng lại ở bài sau | Giữ | Ghi tag/digest và không prune |
-| Build cache | Tùy dung lượng và nhu cầu | Giữ cache có giá trị hoặc prune có chọn lọc |
-| Bind mount source directory | Giữ | Không xóa repository; chỉ dọn file output tạm đã xác định |
+| Modified source code | Keep | Commit or save patch per workflow |
+| Deliverable test reports/logs | Keep | Copy/export into the exercise output folder |
+| Database state for next session | Keep | Named volume or consistent backup |
+| Temporary database in one-off lab | Delete after confirming | `compose down -v` on exact project or delete specific volume |
+| Container writable layer | Usually reclaim | Copy needed files out before deleting |
+| Image reused in later lessons | Keep | Record tag/digest and do not prune |
+| Build cache | Depends on space and need | Keep valuable cache or selectively prune |
+| Bind mount source directory | Keep | Do not delete repo; clean only identified temp output files |
 
-Nếu cần lưu log, lấy log trước khi xóa container:
+If logs must be saved, capture them before deleting the container:
 
 ```bash
 docker logs --timestamps cleanup-lab-web > ./lab-output/container.log
 ```
 
-Đường dẫn output cần nằm trong thư mục đã chuẩn bị và được phép ghi. Không lưu secret, token hoặc dữ liệu cá nhân trong log được nộp.
+Output paths must reside in a prepared, writable directory. Never store secrets, tokens, or personal data inside submitted logs.
 
-## 14. Quy trình cleanup mẫu cho một Compose lab
+## 14. Sample Cleanup Workflow for a Compose Lab
 
-Giả sử lab có `api`, `db`, network mặc định và named volume `db-data`. Mục tiêu là xóa container/network nhưng giữ database để buổi học tiếp theo tiếp tục.
+Suppose a lab has `api`, `db`, a default network, and named volume `db-data`. The goal is to remove containers/networks while keeping the database for the next class session.
 
-### Bước 1: Kiểm kê
+### Step 1: Inventory
 
 ```bash
 docker compose -p orders-lab ps -a
@@ -478,26 +478,26 @@ docker volume ls
 docker system df
 ```
 
-Ghi nhận container, network và volume thuộc `orders-lab`. Xác định volume nào cần giữ.
+Record containers, networks, and volumes belonging to `orders-lab`. Identify which volumes must be retained.
 
-### Bước 2: Lưu kết quả cần nộp
+### Step 2: Save Required Deliverables
 
 ```bash
 mkdir -p ./lab-output
 docker compose -p orders-lab logs --timestamps > ./lab-output/compose.log
 ```
 
-Nếu có test report hoặc file output trong container, copy ra thư mục được chỉ định trước khi xóa.
+If test reports or output files sit inside a container, copy them to the designated directory before deletion.
 
-### Bước 3: Dừng và xóa project container/network
+### Step 3: Stop and Remove Project Containers/Networks
 
 ```bash
 docker compose -p orders-lab down --remove-orphans
 ```
 
-Không thêm `-v` vì `db-data` cần được giữ lại.
+Do not pass `-v` because `db-data` must be retained.
 
-### Bước 4: Xác minh volume và container
+### Step 4: Verify Volumes and Containers
 
 ```bash
 docker compose -p orders-lab ps -a
@@ -505,22 +505,22 @@ docker volume inspect orders-lab_db-data
 docker network ls
 ```
 
-Xác nhận container project đã biến mất, network project không còn nếu nó do Compose quản lý và volume `orders-lab_db-data` vẫn tồn tại.
+Confirm project containers are gone, the project network is gone if Compose-managed, and volume `orders-lab_db-data` still exists.
 
-### Bước 5: Ghi nhận trạng thái
+### Step 5: Record State
 
-Ghi rõ: container/network đã thu hồi; database volume được giữ có chủ đích; image và build cache được giữ để tái sử dụng. Không tuyên bố mọi tài nguyên đã bị xóa nếu còn volume/image cần giữ.
+Clearly note: containers/networks reclaimed; database volume intentionally retained; images and build cache retained for reuse. Do not claim all resources were deleted if volumes/images remain intentionally kept.
 
-## 15. Quy trình cleanup mẫu cho lab dùng một lần
+## 15. Sample Cleanup Workflow for a Disposable Lab
 
-Nếu toàn bộ dữ liệu là tạm và không cần giữ:
+If all data is temporary and nothing needs to be kept:
 
 ```bash
 docker compose -p disposable-lab ps -a
 docker compose -p disposable-lab down --remove-orphans -v
 ```
 
-Sau đó kiểm tra:
+Then verify:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=disposable-lab
@@ -528,25 +528,25 @@ docker network ls
 docker volume ls
 ```
 
-Lệnh `down -v` chỉ xóa volume do Compose project quản lý theo quy tắc của Compose; nó không xóa external volume, bind mount folder hoặc mọi image/cache. Nếu cần xóa image do lab tạo, inspect và xóa image cụ thể sau khi xác định không có container/project khác dùng.
+`down -v` deletes only Compose-managed project volumes per Compose rules; it does not delete external volumes, bind mount folders, or all images/cache. If lab-built images should be deleted, inspect and remove specific images after confirming no other containers/projects use them.
 
-## 16. Bằng chứng xác nhận cleanup
+## 16. Cleanup Verification Evidence
 
-Một bài thực hành nên kết thúc bằng một cleanup record ngắn, gồm:
+A lab exercise should conclude with a brief cleanup record containing:
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
-| Container | `docker ps -a` không còn container thuộc project/label lab |
-| Network | Network tạm đã được xóa hoặc ghi rõ network shared được giữ |
-| Volume | Volume đã xóa hoặc được ghi nhận giữ lại có chủ đích |
-| Image | Image tạm đã xóa hoặc giữ lại để tái sử dụng/rollback |
-| Build cache | Dung lượng trước/sau hoặc quyết định giữ cache |
-| Host port | Không còn Docker mapping của lab; listener khác được xác định rõ |
-| Process | Không còn process lab ngoài Docker |
-| Storage | `docker system df` và dung lượng output/host được ghi nhận |
-| Kết quả học tập | Log/report/source đã lưu đúng nơi |
+| Containers | `docker ps -a` shows no containers for the lab project/label |
+| Networks | Temporary network deleted or shared network explicitly noted as kept |
+| Volumes | Volume deleted or intentionally recorded as retained |
+| Images | Temporary images deleted or kept for reuse/rollback |
+| Build cache | Before/after usage or decision to retain cache |
+| Host ports | No remaining lab Docker mappings; other listeners identified |
+| Processes | No remaining non-Docker lab processes |
+| Storage | `docker system df` and output/host usage recorded |
+| Learning outputs | Logs/reports/source saved in the right place |
 
-Ví dụ cleanup record:
+Example cleanup record:
 
 ```text
 Lab: container-basics-01
@@ -562,68 +562,68 @@ Host processes: no remaining lab process found
 Verification: docker ps/network/volume/system df checked
 ```
 
-Record phải phản ánh đúng kết quả kiểm tra thực tế. Không đánh dấu “all resources removed” khi vẫn còn volume/image/cache được giữ lại.
+The record must reflect actual verification results. Never mark "all resources removed" when volumes, images, or cache are intentionally retained.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `docker compose down` xong vẫn thấy volume | Compose mặc định giữ named volume | Inspect volume và quyết định giữ/xóa có chủ đích |
-| Container stopped vẫn xuất hiện trong `docker ps -a` | Stop không xóa container | Xóa đúng container bằng `compose down` hoặc `docker rm` |
-| Port vẫn đang được sử dụng | Process host hoặc container khác giữ listener | Kiểm tra `docker ps` và `ss`/PowerShell listener trước khi xử lý |
-| Network vẫn tồn tại | Network external/shared hoặc còn endpoint | Inspect network, label và container attachment |
-| Volume không thể xóa | Còn container đang gắn volume | Xác định container owner, dừng đúng workload rồi thử lại |
-| Disk host không giảm sau khi xóa image | Layer dùng chung, cache hoặc Docker Desktop disk image chưa compact | Xem `docker system df`; kiểm tra cơ chế disk reclaim của Desktop |
-| CPU/RAM host vẫn cao | Process ngoài Docker, WSL/VM hoặc service khác còn chạy | Kiểm tra host process và các workload còn lại |
-| `docker system prune` xóa nhiều hơn dự kiến | Lệnh áp dụng cho toàn Docker Engine, không giới hạn Compose project | Kiểm kê trước, tránh prune rộng trên host dùng chung |
-| Log cần nộp biến mất sau `rm` | Chưa export log/output trước khi xóa | Thu thập log và artifact trước cleanup |
-| Dữ liệu database mất sau `down -v` | Named volume đã bị xóa theo yêu cầu `-v` | Restore từ backup nếu có; lần sau phân loại volume trước cleanup |
-| WSL vẫn chạy sau lab | Distribution hoặc Docker Desktop còn workload khác | Xác minh workload trước khi shutdown WSL/VM |
+| Volume still present after `docker compose down` | Compose preserves named volumes by default | Inspect volume and decide deliberately to keep or delete |
+| Stopped containers still appear in `docker ps -a` | `stop` does not remove containers | Remove exact containers via `compose down` or `docker rm` |
+| Port still in use | Host process or another container holds listener | Check `docker ps` and `ss`/PowerShell listeners before acting |
+| Network still exists | External/shared network or endpoints remain | Inspect network, labels, and container attachments |
+| Volume cannot be deleted | A container still has the volume attached | Find owning container, stop the right workload, retry |
+| Host disk usage does not drop after image deletion | Shared layers, cache, or uncompacted Docker Desktop disk image | Check `docker system df`; check Desktop disk reclaim mechanisms |
+| Host CPU/RAM stays high | Non-Docker processes, WSL/VM, or other services still running | Inspect host processes and remaining workloads |
+| `docker system prune` deleted more than expected | Command applies engine-wide, not scoped to one Compose project | Inventory beforehand; avoid broad prunes on shared hosts |
+| Deliverable logs lost after `rm` | Logs/outputs were not exported before deletion | Collect logs and artifacts prior to cleanup |
+| Database data lost after `down -v` | Named volumes deleted due to `-v` flag | Restore from backup if available; classify volumes before cleanup next time |
+| WSL still running after lab | Distribution or Docker Desktop has other workloads | Verify workloads before shutting down WSL/VM |
 
-## 18. Checklist kết thúc bài thực hành
+## 18. End-of-Lab Teardown Checklist
 
-**Trước khi cleanup**
+**Before Cleanup**
 
-- Xác định đúng Compose project hoặc lab label.
-- Liệt kê container, network, volume, image, port và process liên quan.
-- Xác định dữ liệu cần giữ và dữ liệu có thể xóa.
-- Export log, test report và file output cần nộp.
-- Kiểm tra có project khác dùng chung network/volume/image không.
+- Confirm exact Compose project or lab labels.
+- List related containers, networks, volumes, images, ports, and processes.
+- Distinguish data to keep from data eligible for deletion.
+- Export deliverable logs, test reports, and output files.
+- Check whether other projects share networks/volumes/images.
 
-**Trong cleanup**
+**During Cleanup**
 
-- Dừng producer/worker và drain workload.
-- Dừng container với grace period phù hợp.
-- Xóa container và network đúng project.
-- Chỉ xóa volume sau khi xác nhận dữ liệu không cần giữ.
-- Xóa image/cache có chọn lọc theo ownership và retention.
-- Không dùng prune toàn Engine như mặc định trên máy dùng chung.
+- Stop producers/workers and drain workloads.
+- Stop containers with an appropriate grace period.
+- Delete containers and networks for the exact project.
+- Delete volumes only after confirming data does not need to be kept.
+- Selectively delete images/cache based on ownership and retention.
+- Avoid engine-wide pruning by default on shared machines.
 
-**Sau cleanup**
+**After Cleanup**
 
-- Kiểm tra `docker ps -a` và Compose project.
-- Kiểm tra network/volume/image còn lại và lý do giữ.
-- Xác minh host port không còn bị lab chiếm.
-- Xác minh process lab ngoài Docker đã dừng.
-- Kiểm tra Docker disk usage và tài nguyên host.
-- Ghi cleanup record và lưu artifact học tập.
+- Check `docker ps -a` and the Compose project.
+- Inspect remaining networks/volumes/images and reasons for keeping them.
+- Confirm host ports are no longer held by the lab.
+- Confirm non-Docker lab processes have stopped.
+- Check Docker disk usage and host resources.
+- Write the cleanup record and store learning artifacts.
 
-## 19. Nguyên tắc vận hành
+## 19. Operational Principles
 
-- Mỗi lab nên có project name, label và quy ước tên tài nguyên rõ ràng.
-- Kiểm kê và xác định ownership trước khi xóa.
-- Dừng ứng dụng theo thứ tự, ưu tiên graceful shutdown.
-- Dùng `docker compose down` để thu hồi container/network của đúng project.
-- Hiểu rõ `down -v` có thể xóa dữ liệu volume.
-- Phân biệt named volume, anonymous volume và bind mount.
-- Xóa image và build cache theo nhu cầu; cân nhắc layer dùng chung và khả năng tái sử dụng.
-- Dùng prune rộng chỉ khi đã kiểm kê toàn Docker Engine và có chủ đích.
-- Xác minh port, process, network, volume, disk, CPU và RAM sau cleanup.
-- Giữ log/output cần nộp trước khi xóa container.
-- Ghi rõ tài nguyên đã thu hồi và tài nguyên được giữ lại.
+- Every lab should have clear project names, labels, and resource naming conventions.
+- Inventory and confirm ownership before deleting.
+- Stop applications in dependency order, prioritizing graceful shutdown.
+- Use `docker compose down` to reclaim containers/networks of the exact project.
+- Understand that `down -v` can erase volume data.
+- Distinguish named volumes, anonymous volumes, and bind mounts.
+- Delete images and build cache as needed; consider shared layers and reusability.
+- Use broad pruning only after inventorying the entire Docker Engine intentionally.
+- Verify ports, processes, networks, volumes, disk, CPU, and RAM after cleanup.
+- Preserve deliverable logs/outputs before deleting containers.
+- Explicitly document both reclaimed resources and retained resources.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Kết thúc một bài thực hành container cần một quy trình có thể lặp lại: kiểm kê và xác định ownership, phân loại dữ liệu, dừng workload có kiểm soát, thu hồi container/network, quyết định rõ với volume/image/cache, rồi xác minh process, port và storage. `docker compose down` là điểm bắt đầu phù hợp cho tài nguyên do một Compose project quản lý; `down -v` chỉ dùng khi đã xác nhận dữ liệu volume có thể xóa. Các lệnh prune áp dụng phạm vi rộng và cần được cân nhắc trên host dùng chung.
+Wrapping up a container lab requires a repeatable workflow: inventory and confirm ownership, classify data, stop workloads in a controlled manner, reclaim containers/networks, make explicit decisions for volumes/images/cache, and verify processes, ports, and storage. `docker compose down` is the right starting point for Compose-managed project resources; `down -v` should only be used once volume data is confirmed disposable. Prune commands operate broadly and require caution on shared hosts.
 
-Việc cleanup chỉ được coi là hoàn tất khi có bằng chứng cho thấy tài nguyên tạm đã được thu hồi theo mục tiêu, dữ liệu cần giữ vẫn an toàn và không còn process/port lab ngoài dự kiến. Ghi cleanup record giúp người học chứng minh trạng thái môi trường, dễ tiếp tục buổi lab sau và tránh ảnh hưởng đến project khác.
+Cleanup is considered complete only when evidence shows temporary resources have been reclaimed as intended, retained data remains safe, and no unexpected lab processes or ports remain. Recording a cleanup summary lets learners prove environment state, resume future lab sessions smoothly, and avoid disrupting other projects.

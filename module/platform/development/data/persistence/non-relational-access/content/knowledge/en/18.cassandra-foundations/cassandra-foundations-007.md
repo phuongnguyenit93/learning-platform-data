@@ -1,8 +1,8 @@
-# TTL, tombstone và tác động tới hành vi đọc hoặc xóa
+# TTL, Tombstones, and Their Impact on Read and Delete Behavior
 
-## 1. Vì sao xóa một bản ghi trong Cassandra không đơn giản là xóa byte?
+## 1. Why Is Deleting a Record in Cassandra Not Just Erasing Bytes?
 
-Trong ứng dụng Java sử dụng Apache Cassandra, một thao tác như:
+In a Java application using Apache Cassandra, an operation like:
 
 ```sql
 DELETE FROM nosql_lab.events_by_account
@@ -11,33 +11,33 @@ WHERE account_id = 'A-101'
   AND event_id = 1001;
 ```
 
-có thể trả kết quả thành công, và lần truy vấn tiếp theo không nhìn thấy sự kiện đó. Tuy nhiên, dữ liệu cũ **chưa nhất thiết bị loại khỏi tất cả SSTable trên disk**. Thay vì xóa vật lý ngay, Cassandra có thể ghi **tombstone**: một dấu xóa mang timestamp để các bản sao khác biết dữ liệu cũ không được xuất hiện lại.
+may return success, and subsequent queries will no longer see that event. However, old data **has not necessarily been removed from all SSTables on disk**. Instead of erasing bytes in place immediately, Cassandra writes a **tombstone**: a deletion marker carrying a timestamp so other replicas know the old value must not reappear.
 
-Tương tự, TTL (time to live) làm một giá trị **hết hiệu lực logic** sau một khoảng thời gian, nhưng không có nghĩa dữ liệu cũ được thu hồi dung lượng tức thì. Khi TTL kết thúc, Cassandra xử lý giá trị hết hạn như dữ liệu bị đánh dấu xóa; compaction và quy tắc an toàn mới quyết định lúc nào có thể thu hồi.
+Similarly, TTL (time to live) makes a value **logically expire** after a duration, without immediately reclaiming disk space from old data. Once TTL expires, Cassandra treats the expired value like deleted data; compaction and safety rules determine when space can actually be reclaimed.
 
-Điều đó dẫn đến ba câu hỏi khác nhau:
+This leads to three distinct questions:
 
-1. **Khi nào một giá trị không còn xuất hiện trong kết quả đọc?**
-2. **Khi nào dấu xóa có thể được thu gom mà không làm dữ liệu cũ sống lại?**
-3. **Khi nào bộ nhớ/disk thật sự được giải phóng?**
+1. **When does a value stop appearing in read results?**
+2. **When can a deletion marker be collected without resurrecting old data?**
+3. **When is memory/disk space actually freed?**
 
-Ba thời điểm trên có thể cách nhau đáng kể.
+These three points in time can be separated by wide intervals.
 
-Bài thuộc chương **Cassandra căn bản** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`: học cách Java truy cập các mô hình NoSQL document, key–value, wide-column và graph với MongoDB, Redis, Cassandra, Neo4j, đồng thời xem xét consistency, transaction, chỉ mục, mở rộng và xử lý lỗi. Trọng tâm ở đây là **TTL, tombstone và hành vi đọc/xóa trong mô hình phân tán, lưu trữ LSM/SSTable của Cassandra**.
+This lesson belongs to the **Cassandra Foundations** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module: learning how Java accesses document, key–value, wide-column, and graph NoSQL models via MongoDB, Redis, Cassandra, and Neo4j while addressing consistency, transactions, indexing, scaling, and error handling. The focus here is **TTLs, tombstones, and read/delete behavior in Cassandra's distributed LSM/SSTable storage model**.
 
-Sau khi học, bạn có thể giải thích và thực hành:
+After studying this lesson, you will be able to explain and apply:
 
-- `USING TTL`, `default_time_to_live`, `TTL(column)` và thời điểm một giá trị hết hạn.
-- Sự khác nhau giữa **cell tombstone**, **row deletion**, **partition deletion** và **range tombstone**.
-- Vì sao ghi `null` hoặc xóa một cột cũng có thể sinh tombstone.
-- Cách read path hòa giải dữ liệu cũ và dấu xóa qua nhiều SSTable/replica.
-- Vai trò của `gc_grace_seconds`, repair và compaction đối với **zombie resurrection**.
-- Cách thiết kế dữ liệu time-series/TTL, chọn TWCS có điều kiện và giảm tombstone scanning.
-- Cách dùng Cassandra Java Driver 4.x để ghi/đọc TTL, phân loại kết quả và kiểm thử lỗi.
+- `USING TTL`, `default_time_to_live`, `TTL(column)`, and when a value expires.
+- Differences between **cell tombstones**, **row deletions**, **partition deletions**, and **range tombstones**.
+- Why writing `null` or deleting a single column also creates tombstones.
+- How the read path reconciles stale values and deletion markers across SSTables and replicas.
+- The role of `gc_grace_seconds`, repair, and compaction against **zombie resurrection**.
+- Designing time-series/TTL models, conditionally choosing TWCS, and minimizing tombstone scanning.
+- Using Cassandra Java Driver 4.x to write/read TTLs, classify results, and test failures.
 
-## 2. Tư duy nền: Cassandra dùng LSM, memtable và SSTable bất biến
+## 2. Core Mental Model: Cassandra Uses an LSM, Memtable, and Immutable SSTables
 
-Một đường ghi Cassandra điển hình:
+A typical Cassandra write path:
 
 ```mermaid
 flowchart TD
@@ -48,12 +48,12 @@ flowchart TD
     M -->|Flush| S1["SSTable A - immutable"]
     S1 --> COMP["Compaction"]
     S2["SSTable B - immutable"] --> COMP
-    COMP --> S3["SSTable mới"]
+    COMP --> S3["New SSTable"]
 ```
 
-SSTable là tệp bất biến theo mô hình lưu trữ. Khi dữ liệu được cập nhật hoặc xóa, Cassandra không đơn giản sửa tại chỗ một byte trong tất cả SSTable cũ. Các phiên bản giá trị/dấu xóa có timestamp có thể nằm trong các SSTable khác nhau.
+SSTables are immutable files in the storage engine. When data is updated or deleted, Cassandra does not edit bytes in place across every old SSTable. Versions of values and deletion markers with timestamps may reside across separate SSTables.
 
-Ví dụ:
+Example:
 
 ```text
 SSTable A: name = "Lan"   @ timestamp 100
@@ -61,27 +61,27 @@ SSTable B: name = "Minh"  @ timestamp 150
 SSTable C: tombstone(name) @ timestamp 200
 ```
 
-Một lần đọc hợp lệ cần giải quyết phiên bản và dấu xóa để không trả lại `Lan` hay `Minh` khi tombstone mới hơn.
+A valid read must reconcile versions and deletion markers so it never returns `Lan` or `Minh` when a newer tombstone exists.
 
-Đây là nền tảng của **last-write-wins theo timestamp và deletion reconciliation**. Nó khác phép `DELETE` trên một database chỉ có một bản trên disk; nó cũng khác Redis `DEL` vốn có vòng đời và cách giải phóng bộ nhớ riêng.
+This is the foundation of **timestamp-based last-write-wins and deletion reconciliation**. It differs from a `DELETE` in a database holding a single mutable copy on disk, and differs from Redis `DEL` with its own in-memory lifecycle and freeing behavior.
 
-### 2.1. Tombstone là một bản ghi thông tin
+### 2.1. A Tombstone Is an Informational Record
 
-Tombstone không phải “lỗi” hoặc “rác” có thể xóa ngay lập tức. Nó ghi nhận rằng một phạm vi dữ liệu đã bị xóa tại một timestamp nhất định.
+A tombstone is not a "bug" or "junk" that can simply be discarded immediately. It records that a specific scope of data was deleted at a given timestamp.
 
-Trong hệ có nhiều replica, tombstone còn phải được truyền/đối chiếu để một replica tạm offline không mang giá trị cũ trở lại.
+In a multi-replica cluster, tombstones must also be propagated and reconciled so a temporarily offline replica cannot bring old data back.
 
-### 2.2. Một kết quả SELECT trống không có nghĩa disk trống
+### 2.2. An Empty SELECT Result Does Not Mean Empty Disk
 
-Một partition có thể không trả row nào nhưng vẫn tồn tại nhiều SSTable chứa dữ liệu cũ và tombstone. Kích thước disk, số tombstone phải duyệt và áp lực compaction có thể tăng ngay cả khi số row “đang sống” trong bảng giảm.
+A partition might return zero rows while multiple SSTables still hold stale data and tombstones. Disk usage, tombstones scanned, and compaction pressure can grow even as the count of "live" rows drops.
 
-Vì vậy **logical visibility**, **garbage collection eligibility** và **physical space reclamation** phải được giám sát riêng.
+Therefore, **logical visibility**, **garbage-collection eligibility**, and **physical space reclamation** must be monitored separately.
 
-## 3. TTL là gì và nó có tác dụng ở cấp nào?
+## 3. What Is TTL and at What Level Does It Apply?
 
-TTL là thời gian sống tính bằng **giây** gắn với dữ liệu được ghi. Trong Cassandra CQL, TTL áp dụng cho **giá trị non-primary-key được ghi**, không phải một “timer vật lý” được gắn độc lập cho mọi row rồi bắt buộc xóa toàn bộ record ở đúng một mili-giây.
+TTL is a lifetime in **seconds** attached to written data. In Cassandra CQL, TTL applies to **written non-primary-key values**—it is not an independent "physical timer" attached per row that guarantees purging the whole record at an exact millisecond.
 
-Ví dụ:
+Example:
 
 ```sql
 INSERT INTO nosql_lab.user_profiles (
@@ -91,36 +91,36 @@ INSERT INTO nosql_lab.user_profiles (
 ) USING TTL 3600;
 ```
 
-Ở đây các giá trị được ghi chịu TTL 3.600 giây theo quy tắc Cassandra. Sau thời gian sống, các giá trị có thể bị coi là hết hạn và không được trả như giá trị live.
+Here, the written values carry a 3,600-second TTL under Cassandra rules. After that lifetime, the values are considered expired and are not returned as live values.
 
-### 3.1. TTL không phải thời gian chờ trước khi ghi
+### 3.1. TTL Is Not a Delay Before Writing
 
-Lệnh `INSERT ... USING TTL 3600` vẫn được áp dụng ngay theo write path. TTL chỉ đặt **thời điểm hết hiệu lực** của giá trị. Đó không phải delay job hoặc lịch gửi message sau một giờ.
+`INSERT ... USING TTL 3600` still writes immediately along the normal write path. TTL only sets the **expiration time** of the values—it is not a delayed job or scheduled message emitted an hour later.
 
-### 3.2. Partition key và clustering key không mang TTL như regular cell
+### 3.2. Partition Keys and Clustering Keys Do Not Carry TTL Like Regular Cells
 
-Các cột primary key dùng để định danh partition/clustering; không đặt TTL trực tiếp lên một cột key như một regular column. Khi mọi dữ liệu live của một logical row hết hạn, row có thể không còn xuất hiện trong SELECT, nhưng metadata/dấu xóa và lịch sử vật lý vẫn có thể tồn tại.
+Primary key columns identify partitions and clustering rows; you do not attach TTL directly to a key column like a regular column. Once all live data in a logical row expires, the row stops appearing in SELECTs, though metadata, deletion markers, and physical history may linger.
 
-### 3.3. TTL không dành cho counter theo cùng cách
+### 3.3. Counters Do Not Support TTL the Same Way
 
-Counter table/column trong Cassandra có quy tắc riêng và không hỗ trợ `USING TTL` trên counter mutation theo cách regular data. Nếu cần bộ đếm có cửa sổ thời gian, thường nên thiết kế **bucket theo thời gian** và retention của bảng/partition phù hợp thay vì trông đợi TTL trên counter.
+Counter tables/columns in Cassandra follow special rules and do not support `USING TTL` on counter mutations like regular data. If you need time-windowed counters, design **time-bucketed partitions** and table/partition retention instead of expecting TTL on counters.
 
-### 3.4. TTL dùng giây, không dùng mili-giây
+### 3.4. TTL Uses Seconds, Not Milliseconds
 
 ```sql
-USING TTL 60      -- 60 giây
-USING TTL 3600    -- 1 giờ
-USING TTL 86400   -- 1 ngày
+USING TTL 60      -- 60 seconds
+USING TTL 3600    -- 1 hour
+USING TTL 86400   -- 1 day
 ```
 
-Một API Java nhận `Duration.ofMillis(500)` không nên âm thầm chuyển thành TTL 500 vì sẽ thành 500 giây. Cần validate độ phân giải và quy tắc làm tròn.
+A Java API accepting `Duration.ofMillis(500)` must never silently pass 500 as TTL, as that becomes 500 seconds. Validate resolution and rounding rules.
 
-## 4. Tạo bảng minh họa và truy vấn kiểm tra TTL
+## 4. Creating an Illustrative Table and Inspecting TTL
 
-Ví dụ bảng sự kiện theo tài khoản và bucket:
+Example event table by account and bucket:
 
 ```sql
--- Giả định keyspace nosql_lab đã được tạo phù hợp môi trường.
+-- Assumes keyspace nosql_lab has been created for the environment.
 CREATE TABLE IF NOT EXISTS nosql_lab.events_by_account (
     account_id text,
     bucket text,
@@ -133,15 +133,15 @@ CREATE TABLE IF NOT EXISTS nosql_lab.events_by_account (
   AND gc_grace_seconds = 864000;
 ```
 
-Mô hình truy cập:
+Access model:
 
-- Partition key gồm `account_id` và `bucket` để phân bổ dữ liệu.
-- Clustering key là `event_id` để xác định row trong partition.
-- `event_type`, `payload` và `created_at` là các giá trị có thể chịu TTL.
-- `default_time_to_live = 0` thể hiện bảng không có TTL mặc định.
-- `gc_grace_seconds = 864000` tương đương **10 ngày**; đây là giá trị mặc định thường gặp, dùng minh họa, **không phải khuyến nghị tự động cho mọi bảng**.
+- Partition key combines `account_id` and `bucket` to distribute data.
+- Clustering key is `event_id` to identify rows within a partition.
+- `event_type`, `payload`, and `created_at` are values subject to TTL.
+- `default_time_to_live = 0` indicates the table has no default TTL.
+- `gc_grace_seconds = 864000` equals **10 days**; a common default used for illustration, **not an automatic recommendation for every table**.
 
-Ghi một sự kiện với TTL:
+Write an event with TTL:
 
 ```sql
 INSERT INTO nosql_lab.events_by_account (
@@ -154,7 +154,7 @@ INSERT INTO nosql_lab.events_by_account (
 ) USING TTL 7200;
 ```
 
-Tra giá trị và TTL còn lại:
+Query the value and remaining TTL:
 
 ```sql
 SELECT event_type,
@@ -166,15 +166,15 @@ WHERE account_id = 'A-101'
   AND event_id = 1001;
 ```
 
-`TTL(event_type)` trả **số giây còn lại** khi giá trị có TTL, không phải thời điểm hết hạn ISO-8601. Nếu giá trị live không có TTL, kết quả TTL thường là `null`. `WRITETIME(event_type)` phản ánh write timestamp dùng trong hòa giải dữ liệu, đơn vị microsecond; nó **không phải một business createdAt bảo đảm**.
+`TTL(event_type)` returns **remaining seconds** when the value has a TTL, not an ISO-8601 expiration timestamp. For live values with no TTL, `TTL` usually returns `null`. `WRITETIME(event_type)` reflects the write timestamp used in reconciliation in microseconds; it is **not a guaranteed business createdAt**.
 
-Với query ngay gần lúc TTL hết, giá trị có thể vừa tồn tại lúc request A và hết hạn trước request B. Không lấy một lần đọc `TTL()` làm lịch cam kết thay thế cho dữ liệu deadline nghiệp vụ có chủ đích.
+For queries right near TTL expiration, a value may still be live during request A and expired before request B. Never treat a `TTL()` reading as a hard schedule substitute for explicit business deadlines.
 
-## 5. TTL theo lần ghi và `default_time_to_live` của bảng
+## 5. Per-Write TTL vs. Table `default_time_to_live`
 
-Cassandra hỗ trợ TTL được chỉ định trên từng lệnh ghi hoặc mặc định ở mức bảng.
+Cassandra allows specifying TTL per write statement or as a table-level default.
 
-### 5.1. Lệnh INSERT với TTL cụ thể
+### 5.1. INSERT with Explicit TTL
 
 ```sql
 INSERT INTO nosql_lab.user_profiles (
@@ -184,9 +184,9 @@ INSERT INTO nosql_lab.user_profiles (
 ) USING TTL 600;
 ```
 
-Các regular values thuộc mutation này sẽ có expiration theo TTL đã chọn; không nên hiểu nó là chính sách backup/restore hoặc job xóa disk vào đúng thời điểm.
+The regular values in this mutation receive expiration per the chosen TTL; do not treat this as a backup/restore policy or an exact-second disk wipe job.
 
-### 5.2. Lệnh UPDATE chỉ ghi một cột với TTL mới
+### 5.2. UPDATE Writing Only One Column with a New TTL
 
 ```sql
 UPDATE nosql_lab.user_profiles
@@ -195,38 +195,38 @@ SET phone = '0922222222'
 WHERE user_id = 'U-202';
 ```
 
-Ví dụ này ghi lại `phone` với TTL khoảng 120 giây. Nó **không tự gia hạn** TTL của `display_name` nếu cột đó không nằm trong mutation.
+This rewrites `phone` with roughly a 120-second TTL. It **does not automatically extend** the TTL of `display_name` since that column is absent from the mutation.
 
-Nếu `display_name` vẫn live sau khi `phone` hết hạn, logical row còn tồn tại với display_name. Nếu mọi giá trị live hết hạn, kết quả đọc row có thể không còn.
+If `display_name` stays live after `phone` expires, the logical row still exists with `display_name`. Once all live values expire, reads of that row return nothing.
 
-### 5.3. TTL table default
+### 5.3. Table Default TTL
 
 ```sql
 ALTER TABLE nosql_lab.events_by_account
 WITH default_time_to_live = 604800;
 ```
 
-Sau khi bật, các lần ghi không chỉ định TTL riêng sẽ dùng mặc định theo quy tắc Cassandra. **Không hiểu ALTER là một tác vụ backfill áp TTL lên tất cả giá trị cũ**: dữ liệu đã tồn tại cần được đánh giá riêng.
+Once enabled, writes omitting an explicit TTL use the table default per Cassandra rules. **Do not think ALTER backfills TTL onto all existing data**: pre-existing rows must be evaluated separately.
 
-Đặc biệt, một lệnh ghi có `USING TTL 0` được dùng để **loại TTL cho những giá trị mới ghi**, kể cả trường hợp bảng có default TTL theo ngữ nghĩa CQL hiện đại. Đây là chi tiết cần đưa vào policy của tất cả writer; nếu writer quên TTL hoặc cố ý TTL 0 có thể tạo dữ liệu tồn tại lâu hơn dự kiến.
+Notably, a write specifying `USING TTL 0` **omits TTL for those newly written values**, even when the table defines a default TTL under modern CQL semantics. Include this in writer policies; a writer forgetting TTL or explicitly passing TTL 0 can leave records alive longer than intended.
 
-### 5.4. Phân biệt TTL default của bảng và business retention
+### 5.4. Distinguishing Table Default TTL from Business Retention
 
-Một bảng có `default_time_to_live = 604800` không chứng minh toàn bộ hệ đã xóa mọi dữ liệu cá nhân sau đúng 7 ngày: snapshot/backup và SSTable có thể giữ bản cũ lâu hơn, còn những write có TTL riêng/TTL 0 và các loại dữ liệu không áp dụng như key cần được kiểm kê.
+Having `default_time_to_live = 604800` does not prove the entire system purged all personal data after exactly 7 days: snapshots/backups and SSTables may retain older copies longer, and writes with custom TTLs, TTL 0, or non-expiring keys must all be inventoried.
 
-Nếu cần retention pháp lý, có thể phải bổ sung chính sách backup, tombstone, audit và kiểm chứng xóa vật lý.
+For legal retention compliance, supplement with backup, tombstone, audit, and physical-erasure verification policies.
 
-## 6. Ghi đè cột có thể thay đổi TTL của riêng cột đó
+## 6. Overwriting a Column Can Change Only That Column's TTL
 
-Giả sử một row có:
+Suppose a row contains:
 
 ```text
-event_type    = LOGIN, TTL còn 50 giây
-payload       = {...}, TTL còn 50 giây
-created_at    = timestamp, TTL còn 50 giây
+event_type    = LOGIN, 50 seconds TTL remaining
+payload       = {...}, 50 seconds TTL remaining
+created_at    = timestamp, 50 seconds TTL remaining
 ```
 
-Ứng dụng chạy:
+The application executes:
 
 ```sql
 UPDATE nosql_lab.events_by_account
@@ -237,41 +237,41 @@ WHERE account_id = 'A-101'
   AND event_id = 1001;
 ```
 
-Chỉ giá trị `payload` vừa được ghi lại chịu TTL mới theo lệnh này. Sau khoảng 50 giây, `event_type` và `created_at` có thể hết hạn, trong khi `payload` còn live. Một event domain có thể trở thành **row thiếu thuộc tính bắt buộc**.
+Only the newly written `payload` receives the new TTL from this statement. After ~50 seconds, `event_type` and `created_at` expire while `payload` remains live. A domain event can degrade into a **row missing required attributes**.
 
-Bài học:
+Lessons:
 
-1. Nếu yêu cầu **toàn aggregate hết hạn cùng nhau**, thiết kế các write sao cho không có một cột vô tình sống lâu hơn cột khác.
-2. Không dựa vào “TTL của row” như một đối tượng duy nhất nếu ứng dụng cập nhật từng cột với lịch khác nhau.
-3. Nếu chỉ dùng Cassandra như projection, cân nhắc lưu **absolute expires_at** và validate ở reader, bên cạnh TTL vật lý.
-4. Nếu cần dữ liệu có hạn giống nhau theo event time, model theo bucket và compaction strategy phù hợp.
+1. If the **entire aggregate must expire together**, structure writes so no single column accidentally outlives others.
+2. Never assume a "row-level TTL" behaves like a single atomic object if the app updates individual columns on separate schedules.
+3. When Cassandra acts as a projection, consider storing an **absolute expires_at** and checking it on reads alongside physical TTL.
+4. When records share a uniform lifetime by event time, model with matching buckets and compaction strategies.
 
-### 6.1. Ghi lại cùng một giá trị vẫn là mutation
+### 6.1. Rewriting the Same Value Is Still a Mutation
 
-`UPDATE SET payload = payloadCu` không phải lời hứa giữ nguyên TTL cũ. Một lần ghi mới có thể thay write timestamp và TTL của value đó; logic “touch để refresh” phải được thiết kế chủ động, không nhầm với đọc.
+`UPDATE SET payload = oldPayload` does not preserve the old TTL. A new write alters both the write timestamp and TTL of that value; "touch to refresh" logic must be designed deliberately rather than confused with reading.
 
-### 6.2. Tại sao cache refresh logic không nên áp vào bảng authoritative?
+### 6.2. Why Cache Refresh Logic Should Not Be Applied Blindly to Authoritative Tables
 
-Một service có thể làm:
+A service might execute:
 
 ```text
 READ session state
 UPDATE last_seen USING TTL 1800
 ```
 
-Nếu các cột khác có TTL riêng không được refresh, row có thể giữ last_seen nhưng mất ownerId/permissions, gây lỗi nghiệp vụ. Có thể cần cập nhật cả aggregate, hoặc tách session expiration metadata khỏi profile bền.
+If other columns carry their own unrefreshed TTLs, the row can retain `last_seen` while losing `ownerId` or `permissions`, breaking business logic. Either rewrite the whole aggregate or separate ephemeral session expiration metadata from durable profiles.
 
-## 7. TTL = 0, giá trị thiếu và trường null
+## 7. TTL = 0, Missing Values, and Null Fields
 
-Ba tình huống thường bị đồng nhất:
+Three frequently confused cases:
 
-| Mutation | Ngữ nghĩa gần đúng | Rủi ro |
+| Mutation | Approximate semantics | Risk |
 | --- | --- | --- |
-| `USING TTL 0` | Ghi những giá trị mới **không có TTL** | Dữ liệu có thể sống quá thời hạn |
-| Không ghi một cột trong UPDATE | Không cập nhật cột đó | TTL cũ của nó vẫn tiếp tục |
-| `SET column = null` hoặc `DELETE column` | Đánh dấu xóa giá trị theo CQL | Sinh tombstone thay vì “giữ nguyên” |
+| `USING TTL 0` | Writes new values **with no TTL** | Data may outlive retention limits |
+| Omitting a column in UPDATE | Leaves that column untouched | Its existing TTL keeps counting down |
+| `SET column = null` or `DELETE column` | Marks the column value deleted in CQL | Generates a tombstone instead of "leaving unchanged" |
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE nosql_lab.user_profiles
@@ -279,18 +279,18 @@ SET phone = null
 WHERE user_id = 'U-202';
 ```
 
-Trong Cassandra, assignment null cho một cột regular thường tương đương **xóa giá trị của cột**, tạo dấu xóa; nó không giống `null` như một giá trị có mặt trong BSON MongoDB.
+In Cassandra, assigning `null` to a regular column typically **deletes that column's value**, producing a deletion marker; it is not like storing a `null` field in MongoDB BSON.
 
-### 7.1. Java Driver phân biệt NULL và UNSET
+### 7.1. Java Driver Distinguishes NULL from UNSET
 
-Với Cassandra Java Driver 4.x, một giá trị bind **NULL** và một giá trị **UNSET** có ngữ nghĩa khác trong mutation:
+In Cassandra Java Driver 4.x, binding **NULL** vs. **UNSET** has different mutation semantics:
 
-- `setToNull(index)`: gửi null theo CQL, có thể tạo tombstone cho cột.
-- `unset(index)`: không gửi cập nhật giá trị tương ứng trong những statement cho phép, giúp giữ cột không đổi.
+- `setToNull(index)`: sends CQL null, creating a tombstone for that column.
+- `unset(index)`: omits updating that parameter in supported statements, leaving the column unchanged.
 
-Không áp dụng `UNSET` tùy ý lên primary key/điều kiện bắt buộc: server/driver có quy tắc về chỗ được sử dụng.
+Do not apply `UNSET` arbitrarily to primary keys or required predicates: server/driver rules constrain where it is valid.
 
-Ví dụ update cho profile:
+Example profile update:
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -300,65 +300,65 @@ PreparedStatement ps = session.prepare(
 );
 
 BoundStatementBuilder b = ps.boundStatementBuilder();
-b.setString(0, "Lan mới");
-b.unset(1);              // KHÔNG sửa phone.
+b.setString(0, "New Lan");
+b.unset(1);              // Do NOT touch phone.
 b.setString(2, "U-202");
 
 session.execute(b.build());
 ```
 
-Nếu thay `unset(1)` bằng `setToNull(1)`, thao tác có thể xóa `phone` và tạo tombstone. Một DTO PATCH thiếu phone không được map thành null một cách mù.
+Replacing `unset(1)` with `setToNull(1)` deletes `phone` and emits a tombstone. A PATCH DTO omitting `phone` must never be blindly mapped to `null`.
 
-### 7.2. MISSING/NULL trong REST không tự map như Cassandra
+### 7.2. MISSING/NULL in REST Does Not Map Directly to Cassandra
 
-API JSON có thể chọn “không gửi field” là giữ nguyên, “null” là clear. Cassandra adapter phải chuyển chính xác thành **UNSET** hoặc explicit deletion; không cho serializer biến các giá trị null mặc định thành hàng loạt tombstone gây chậm đọc.
+A JSON API might treat "omitted field" as keep unchanged and "`null`" as clear. The Cassandra adapter must translate cleanly to **UNSET** vs. explicit deletion—never letting a serializer convert default null fields into storms of tombstones that degrade reads.
 
-## 8. TTL expiration có phải một lệnh DELETE mới lúc hết giờ không?
+## 8. Does TTL Expiration Issue a New DELETE When Time Runs Out?
 
-Không phải một job định kỳ gửi `DELETE` mới cho từng giá trị. Thông tin TTL/expiration được lưu cùng dữ liệu; khi thời điểm hết hạn đến, giá trị được coi là **không còn live** và được xử lý tương đương dấu xóa trong các thao tác hòa giải/compaction.
+No periodic job fires a fresh `DELETE` statement per value. TTL/expiration metadata is stored alongside the data; once expiration passes, the cell is treated as **no longer live** and handled equivalently to a deletion marker during reconciliation and compaction.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-1. SELECT không trả giá trị đã hết hạn theo ngữ nghĩa TTL, dù SSTable cũ chưa được compaction.
-2. Dữ liệu hết hạn có thể tiếp tục chiếm disk và làm tăng chi phí scan/compaction.
-3. Tombstone/expired cell vẫn cần được lưu đủ lâu theo quy tắc an toàn để không có replica cũ làm dữ liệu xuất hiện lại.
+1. SELECT does not return expired values per TTL semantics, even before old SSTables are compacted.
+2. Expired data continues occupying disk and adding scan/compaction cost.
+3. Tombstones/expired cells must still be retained long enough under safety rules so stale replicas do not resurrect old data.
 
-### 8.1. Sơ đồ các mốc theo thời gian
+### 8.1. Conceptual Timeline
 
 ```text
 t0          t0 + TTL                 + gc_grace + compaction
 |----------------|-----------------------------|
-  giá trị live      đã hết TTL, không live       có thể được dọn
-                    vẫn có marker/old bytes     nếu các điều kiện an toàn đạt
+   live value       TTL expired, not live        eligible for cleanup
+                    marker/old bytes remain      when safety rules pass
 ```
 
-Đây là sơ đồ khái niệm, **không phải lịch xóa vật lý chính xác**. Việc đủ tuổi grace chỉ là **một trong các điều kiện**, không phải trigger bắt buộc disk space giảm ngay.
+This is a conceptual timeline, **not a precise physical deletion schedule**. Passing the grace period is only **one prerequisite**, not a trigger forcing immediate disk shrinkage.
 
-### 8.2. TTL và delete đều dẫn tới tombstone nhưng khác nguyên nhân
+### 8.2. TTL and DELETE Both Lead to Tombstones from Different Causes
 
-- TTL: một giá trị được **lên lịch hết hiệu lực lúc ghi**.
-- DELETE: ứng dụng/operator **chủ động phát mutation xóa**.
-- Update null: thường là **mutation xóa một cell**.
-- Range/partition deletion: xóa theo **phạm vi được chọn**, không phải mọi phần tử tách lẻ.
+- TTL: a value is **scheduled to expire at write time**.
+- DELETE: the application/operator **explicitly issues a delete mutation**.
+- Null update: normally a **cell-deletion mutation**.
+- Range/partition deletion: deletes across a **selected key scope** rather than individual cells one by one.
 
-Cần log audit/operation ID nếu muốn biết **vì sao** một row biến mất. SELECT trống không chứng minh chính xác nguyên nhân.
+Maintain audit logs/operation IDs if you need to know **why** a row disappeared. An empty SELECT alone does not distinguish the cause.
 
-## 9. Các loại tombstone và phạm vi ảnh hưởng
+## 9. Tombstone Types and Scopes of Impact
 
-Trong Cassandra, tombstone có thể đánh dấu dữ liệu ở những phạm vi khác nhau:
+In Cassandra, tombstones can mark data at several granularities:
 
-| Loại/phạm vi | Ví dụ | Ý nghĩa |
+| Kind / Scope | Example | Meaning |
 | --- | --- | --- |
-| **Cell tombstone** | `DELETE phone` hoặc `SET phone = null` | Xóa một giá trị cột |
-| **Row tombstone** | `DELETE` một row theo đủ primary key | Xóa các giá trị thuộc row |
-| **Partition tombstone** | `DELETE` cả partition theo partition key | Xóa dữ liệu thuộc partition |
-| **Range tombstone** | Xóa dải clustering rows theo điều kiện được hỗ trợ | Đánh dấu một khoảng clustering |
-| **Expired cell/tombstone** | Giá trị TTL kết thúc | Giá trị không live, cần xử lý GC an toàn |
-| **Collection element tombstone** | Xóa phần tử list/map/set theo mutation phù hợp | Dấu xóa cho phần tử hoặc collection theo representation |
+| **Cell tombstone** | `DELETE phone` or `SET phone = null` | Deletes one column value |
+| **Row tombstone** | `DELETE` a row by full primary key | Deletes cells belonging to the row |
+| **Partition tombstone** | `DELETE` entire partition by partition key | Deletes all data in the partition |
+| **Range tombstone** | Delete a slice of clustering rows under supported conditions | Marks a clustering range deleted |
+| **Expired cell / tombstone** | TTL-expired value | Value no longer live; requires safe GC |
+| **Collection element tombstone** | Deleting a list/map/set item via supported mutation | Deletion marker for element or collection representation |
 
-Không phải mọi trường hợp đều tạo cùng số tombstone hoặc có cùng chi phí đọc. Partition size, độ trải SSTable, loại collection và compaction quyết định mức ảnh hưởng.
+Different cases produce different tombstone counts and read penalties. Partition size, SSTable spread, collection type, and compaction govern actual impact.
 
-### 9.1. Ví dụ xóa một cột
+### 9.1. Example: Deleting One Column
 
 ```sql
 DELETE payload
@@ -368,9 +368,9 @@ WHERE account_id = 'A-101'
   AND event_id = 1001;
 ```
 
-`event_type` vẫn có thể live. Một SELECT chỉ lấy event_type có thể thấy row, còn payload là null/không còn giá trị. Đây **không phải xóa cả event**.
+`event_type` can still be live. A SELECT reading only `event_type` sees the row, while `payload` is null/absent. This **does not delete the entire event**.
 
-### 9.2. Xóa cả row
+### 9.2. Deleting an Entire Row
 
 ```sql
 DELETE FROM nosql_lab.events_by_account
@@ -379,9 +379,9 @@ WHERE account_id = 'A-101'
   AND event_id = 1001;
 ```
 
-Một row deletion được ghi vào write path; không có điều kiện Cassandra phải ngay lập tức rewrite mọi SSTable chứa cell cũ.
+A row deletion enters the write path without forcing Cassandra to immediately rewrite every SSTable containing old cells.
 
-### 9.3. Xóa toàn partition
+### 9.3. Deleting an Entire Partition
 
 ```sql
 DELETE FROM nosql_lab.events_by_account
@@ -389,128 +389,128 @@ WHERE account_id = 'A-101'
   AND bucket = '2026-11';
 ```
 
-Nếu CQL table/primary key cho phép partition deletion như trên, phạm vi ảnh hưởng là các clustering rows thuộc partition đó. Không dùng lệnh này như một “xóa event duy nhất” vì có thể xóa cả một tháng lịch sử của tài khoản.
+When the CQL table/primary key permits partition deletion as above, all clustering rows in that partition are affected. Never use this command intending to "delete a single event," as it wipes an entire month of account history.
 
-### 9.4. Range tombstone
+### 9.4. Range Tombstones
 
-Các kiểu DELETE với clustering range được hỗ trợ theo ràng buộc CQL/primary key có thể tạo range tombstones. Khi partition rất rộng và có nhiều dải đã xóa, đọc một khoảng có thể phải hòa giải nhiều marker. Không trông đợi chi phí giống một điểm DELETE nhỏ.
+DELETE statements specifying clustering ranges allowed by CQL/primary key constraints generate range tombstones. In a wide partition with many deleted ranges, reading a slice may have to reconcile numerous markers. Do not expect the cost of a small single-point DELETE.
 
-## 10. Vì sao Cassandra phải giữ tombstone trên nhiều replica?
+## 10. Why Must Cassandra Retain Tombstones Across Replicas?
 
-Giả sử replication factor **RF=3**:
+Assume replication factor **RF=3**:
 
 ```text
-Ban đầu:
+Initially:
 Replica A: value X @ timestamp 100
 Replica B: value X @ timestamp 100
 Replica C: value X @ timestamp 100
 
-Xóa lúc C bị gián đoạn:
+Deleted while C is unreachable:
 Replica A: tombstone X @ timestamp 200
 Replica B: tombstone X @ timestamp 200
-Replica C: value X @ timestamp 100 (cũ)
+Replica C: value X @ timestamp 100 (stale)
 ```
 
-Nếu A/B xóa vật lý tombstone quá sớm rồi C quay lại mang X, hệ có thể không còn bằng chứng rằng X đã bị xóa. Khi đối chiếu, X cũ có nguy cơ **sống lại** (*zombie resurrection*).
+If A and B physically purge the tombstone too early and C comes back holding X, the system has lost proof that X was deleted. During reconciliation, stale X risks **coming back to life** (*zombie resurrection*).
 
-Tombstone timestamp mới hơn có tác dụng ngăn giá trị cũ được lựa chọn trong reconciliation, miễn là marker vẫn còn và được truyền tới các replica cần biết.
+The newer tombstone timestamp prevents the old value from winning reconciliation—as long as the marker remains alive and reaches all relevant replicas.
 
-### 10.1. Trường hợp zombie quan trọng với nghiệp vụ nào?
+### 10.1. Business Cases Where Zombies Matter
 
-- Quyền truy cập đã bị thu hồi nhưng được phục hồi ngoài ý muốn.
-- Token đã xóa trở lại.
-- Đơn hàng đã hủy xuất hiện lại.
-- Sự kiện đã được yêu cầu xóa quay về sau repair/failover.
-- Dữ liệu cá nhân đã xóa tái xuất hiện.
+- Revoked access permissions accidentally restored.
+- Deleted tokens reappearing.
+- Cancelled orders showing up again.
+- Events deleted by user request returning after repair/failover.
+- Purged personal data resurfacing.
 
-Vì thế việc “xóa tombstone để đỡ chậm” có thể chuyển từ vấn đề performance thành **vi phạm correctness và privacy**.
+Thus, "purging tombstones to speed things up" can escalate a performance tuning hack into a **correctness and privacy breach**.
 
-## 11. `gc_grace_seconds`: thời gian bảo vệ việc lan truyền dấu xóa
+## 11. `gc_grace_seconds`: Protection Window for Deletion Propagation
 
-`gc_grace_seconds` là thuộc tính ở mức bảng, thường mặc định **864000 giây = 10 ngày** trong Cassandra.
+`gc_grace_seconds` is a table-level setting, typically defaulting to **864000 seconds = 10 days** in Cassandra.
 
 ```sql
 ALTER TABLE nosql_lab.events_by_account
 WITH gc_grace_seconds = 864000;
 ```
 
-Nó quy định khoảng grace dùng khi xét tombstone có thể được garbage-collect. Không có nghĩa:
+It sets the grace period before a tombstone becomes eligible for garbage collection. It does **not** mean:
 
-- Dấu xóa được giữ đúng 10 ngày rồi **chắc chắn** biến mất ngay.
-- TTL của bản ghi tăng thêm 10 ngày trước khi hết hiệu lực logic.
-- Repair không còn cần thiết vì có grace.
-- Đặt thành 0 sẽ luôn an toàn.
-- Dữ liệu cũ đã bị xóa khỏi mọi replica ngay sau một write ACK.
+- Deletion markers remain for exactly 10 days and **definitely** vanish on day 10.
+- Record TTL gets an extra 10 days before logical expiration.
+- Repair is unnecessary because grace exists.
+- Setting it to 0 is always safe.
+- Old data is wiped from every replica right after a write ACK.
 
-### 11.1. Grace là điều kiện cần, không đủ, để purge
+### 11.1. Grace Is Necessary, Not Sufficient, for Purging
 
-Một tombstone có thể được dọn khi:
+A tombstone can be dropped only when:
 
-1. Đã đủ tuổi theo `gc_grace_seconds`.
-2. Compaction có cơ hội xử lý SSTable liên quan.
-3. Việc loại marker không làm dữ liệu cũ trong SSTable khác sống lại.
-4. Các quy tắc repaired/unrepaired và tùy chọn compaction liên quan được đáp ứng.
+1. It has aged past `gc_grace_seconds`.
+2. Compaction processes the relevant SSTable.
+3. Dropping the marker will not resurrect older data hiding in another SSTable.
+4. Repaired/unrepaired SSTable rules and related compaction options are satisfied.
 
-Vì vậy một tombstone đã quá 10 ngày vẫn có thể tồn tại lâu hơn. **Không dùng ngày hết grace làm dự báo chính xác thời điểm disk giảm**.
+Consequently, a tombstone older than 10 days can linger much longer. **Never use grace expiration as a deterministic disk-reclamation forecast.**
 
-### 11.2. Grace phải liên hệ với lịch repair và downtime tối đa
+### 11.2. Grace Must Align with Repair Schedules and Max Downtime
 
-Nếu một replica có thể offline lâu hơn grace, sau khi marker đã được purge ở nơi khác và node quay lại với dữ liệu cũ, hệ có nguy cơ zombie.
+If a replica stays offline longer than grace, markers may already be purged elsewhere; when that node rejoins with stale data, zombie risk arises.
 
-Một nguyên tắc vận hành:
+Operational rule:
 
-> Repair và việc xử lý node gián đoạn phải diễn ra đủ thường xuyên, có dư địa, để mọi replica liên quan nhận dấu xóa trước khi marker có thể bị loại.
+> Repairs and offline-node handling must complete frequently enough, with safety margin, so every relevant replica receives deletions before markers become eligible for eviction.
 
-Không đặt lịch repair bằng đúng số grace rồi mong mọi job kết thúc đúng hạn; cần **buffer cho failure, repair duration, multi-DC latency, thay node và backlog**.
+Never schedule repair intervals equal to `gc_grace_seconds` expecting every job to finish on the dot; leave **buffer for failures, repair duration, multi-DC latency, node replacements, and backlogs**.
 
-### 11.3. Không hạ `gc_grace_seconds` chỉ vì một truy vấn có nhiều tombstone
+### 11.3. Do Not Slash `gc_grace_seconds` Just Because One Query Scans Many Tombstones
 
-Giảm grace có thể làm một số marker đủ điều kiện purge sớm hơn, nhưng:
+Lowering grace makes markers eligible for earlier purge, yet:
 
-- Không giải quyết nguyên nhân sinh nhiều tombstone.
-- Không đảm bảo compaction sẽ dọn ngay.
-- Có thể làm mất bảo vệ cho replica offline.
-- Có thể tạo zombie nếu repair/consistency vận hành không phù hợp.
+- It does not fix whatever is creating excessive tombstones.
+- It does not guarantee compaction runs right away.
+- It strips protection from offline replicas.
+- It can cause zombies if repair and consistency operations fail to keep up.
 
-Đặc biệt tránh `gc_grace_seconds = 0` theo mẹo trên mạng cho bảng nhiều replica có explicit delete và node có thể mất kết nối. Một số use case TTL-only, immutable time-series có điều kiện để cân nhắc grace ngắn, nhưng phải có đánh giá **toàn bộ failure model, repair và compaction**.
+Especially avoid internet "tips" recommending `gc_grace_seconds = 0` on multi-replica tables with explicit deletes and node-failure risk. Certain TTL-only, immutable time-series cases can consider shorter grace, only after auditing the **entire failure model, repair cadence, and compaction behavior**.
 
-## 12. Repair và hinted handoff không thay nhau vô điều kiện
+## 12. Repair and Hinted Handoff Are Not Unconditionally Interchangeable
 
-Cassandra có các cơ chế khôi phục đồng bộ như hinted handoff và anti-entropy repair theo phiên bản/topology.
+Cassandra has synchronization recovery mechanisms such as hinted handoff and anti-entropy repair depending on version/topology.
 
-- **Hints:** có thể giúp replica bị gián đoạn ngắn nhận các mutations đã bỏ lỡ trong cửa sổ/cấu hình hỗ trợ.
-- **Repair:** đối chiếu sự khác biệt replica qua cơ chế repair, quan trọng với lịch vận hành và bảo toàn deletion.
-- **Read reconciliation/read repair:** có thể giúp sửa bất nhất khi đọc theo ngữ nghĩa/version và consistency level, nhưng **không thay** một kế hoạch repair toàn bộ dữ liệu không được đọc.
-- **Replica replacement/bootstrap:** phải theo quy trình vận hành an toàn để không đưa dữ liệu cũ trở lại.
+- **Hints:** help briefly disconnected replicas catch missed mutations within configured windows/limits.
+- **Repair:** reconciles replica divergence via repair protocols, vital to operational schedules and preserving deletions.
+- **Read reconciliation / read repair:** can help fix inconsistencies observed on reads per version semantics and consistency level, **never replacing** scheduled repair for unread data.
+- **Replica replacement / bootstrap:** must follow safe ops procedures so stale data is not reintroduced.
 
-Không khẳng định “hệ đã bật hints nên tombstone không bao giờ cần grace” hoặc “chỉ cần ứng dụng đọc nhiều thì toàn bộ cluster tự repair”.
+Never claim "hints are on, so tombstones never need grace" or "high read traffic repairs the whole cluster automatically."
 
-### 12.1. Hậu quả khi một replica vắng mặt quá lâu
+### 12.1. Consequences When a Replica Is Absent Too Long
 
 ```text
-Ngày 0:   X được ghi trên A, B, C
-Ngày 1:   C offline
-Ngày 2:   DELETE X -> tombstone trên A, B
-Ngày 13:  Marker đủ điều kiện purge và có thể bị compaction dọn
-Ngày 15:  C quay lại với X cũ, chưa được repair an toàn
+Day 0:   X written to A, B, C
+Day 1:   C goes offline
+Day 2:   DELETE X -> tombstone on A, B
+Day 13:  Marker passes grace and may be dropped by compaction
+Day 15:  C returns with stale X, without safe repair/rebuild
 ```
 
-Đây là kịch bản minh họa nguy cơ **zombie**; việc dữ liệu có sống lại thực tế còn phụ thuộc marker nào còn, thời điểm purge, repair và kết quả reconciliation. Mục đích là không để node lỗi kéo dài vượt grace rồi đơn giản đưa vào cluster như chưa có chuyện gì xảy ra.
+This illustrates **zombie** risk; whether data actually resurrects depends on remaining markers, purge timing, repair, and reconciliation. The lesson is never to let a node remain down past grace and simply rejoin the cluster as if nothing happened.
 
-## 13. Read path: vì sao đọc có thể tốn công dù ít row được trả?
+## 13. Read Path: Why Can Reads Be Expensive Even When Few Rows Return?
 
-Một truy vấn Cassandra không chỉ tìm một tệp chứa giá trị mới nhất. Nó có thể cần:
+A Cassandra query does not just open a file containing the latest value. It may have to:
 
-1. Xác định partition/clustering bằng primary key hoặc query plan hợp lệ.
-2. Đọc dữ liệu từ memtable và các SSTable liên quan.
-3. Hòa giải nhiều phiên bản giá trị và tombstone theo timestamp.
-4. Loại các giá trị hết TTL.
-5. Kết hợp phản hồi giữa replicas theo consistency level nếu cần.
-6. Trả **chỉ dữ liệu live** theo projection/filter của query.
+1. Locate partitions/clustering ranges via primary key or valid plan.
+2. Read from memtables and all relevant SSTables.
+3. Reconcile multiple value versions and tombstones by timestamp.
+4. Filter out TTL-expired values.
+5. Merge replica responses per consistency level if needed.
+6. Return **only live data** matching query projection and predicates.
 
-Nếu một partition có hàng nghìn event đã hết TTL, SELECT chỉ trả 10 event live vẫn có thể phải duyệt nhiều tombstone để tìm đủ 10 kết quả.
+If a partition holds thousands of TTL-expired events, a SELECT returning only 10 live events may still scan through large numbers of tombstones to find those 10 rows.
 
-### 13.1. Truy vấn theo partition key không miễn nhiễm tombstone scan
+### 13.1. Partition-Key Queries Are Not Immune to Tombstone Scans
 
 ```sql
 SELECT event_id, event_type
@@ -520,30 +520,30 @@ WHERE account_id = 'A-101'
 LIMIT 10;
 ```
 
-`LIMIT 10` chỉ giới hạn **số row trong kết quả**, không hứa Cassandra chỉ xử lý đúng 10 cell vật lý. Nếu nhiều row đã xóa/hết hạn nằm trước các row live, nó có thể phải quét nhiều dữ liệu không trả ra.
+`LIMIT 10` caps **output rows**, not Cassandra's physical cell processing. If many deleted or expired rows sit ahead of live rows in clustering order, the read scans past lots of discarded entries.
 
-### 13.2. Mô hình partition rộng + TTL là điểm nghẽn thường gặp
+### 13.2. Wide Partitions + TTL Are a Classic Bottleneck
 
 ```text
 Partition A-101 / 2026-11:
-  1.000.000 events cũ, phần lớn TTL expired
-  50 events live
+  1,000,000 old events, mostly TTL expired
+  50 live events
 Query: SELECT ... LIMIT 20
 ```
 
-Cassandra có thể phải xử lý nhiều dấu xóa/phiên bản trước khi tìm đủ 20 event live. Read latency và I/O có thể tăng mạnh dù kích thước response rất nhỏ.
+Cassandra may process vast numbers of deletion markers/versions before gathering 20 live events. Read latency and disk I/O spike even for tiny payloads.
 
-Cần hạn chế partition size, chọn bucket, retention và compaction phù hợp; không tăng read timeout lên vô hạn để che vấn đề.
+Cap partition size, select appropriate buckets, retention, and compaction—do not simply crank up read timeouts to hide the issue.
 
-### 13.3. Tombstone không tự khiến consistency level thấp thành an toàn
+### 13.3. Tombstones Do Not Make Weak Consistency Levels Safe
 
-Một read ở `LOCAL_ONE` có thể gặp một replica chưa có deletion mới nhất trong tình huống replication/repair lag theo semantics. Read ở `LOCAL_QUORUM` có thể tăng cơ hội reconciliation trong replication factor phù hợp, nhưng **không bảo đảm cứu được marker đã bị purge không an toàn và zombie**.
+A `LOCAL_ONE` read can hit a replica that has not received the latest deletion under replication/repair lag. `LOCAL_QUORUM` improves reconciliation odds given suitable RF, yet **cannot rescue unsafely purged markers or zombies**.
 
-Consistency level, write CL, timestamps và repair là các yếu tố phối hợp; không thể nói “đặt QUORUM thì xóa vật lý và an toàn 100%”.
+Consistency level, write CL, timestamps, and repair all work together; never assume "setting QUORUM guarantees 100% physical deletion and safety."
 
-## 14. CQL thực hành: đọc, ghi, xóa và quan sát tombstone gián tiếp
+## 14. Practical CQL: Reading, Writing, Deleting, and Indirectly Observing Tombstones
 
-Để tự thực hành ví dụ `user_profiles` đã sử dụng, tạo bảng test:
+To try the `user_profiles` examples, create a test table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS nosql_lab.user_profiles (
@@ -555,7 +555,7 @@ CREATE TABLE IF NOT EXISTS nosql_lab.user_profiles (
   AND gc_grace_seconds = 864000;
 ```
 
-Bắt đầu bằng dữ liệu **có TTL và không có TTL**:
+Seed rows **with and without TTL**:
 
 ```sql
 INSERT INTO nosql_lab.user_profiles (
@@ -568,7 +568,7 @@ INSERT INTO nosql_lab.user_profiles (
 ) VALUES ('U-302', 'Minh', '0911111111');
 ```
 
-Kiểm tra:
+Inspect:
 
 ```sql
 SELECT user_id, display_name, phone,
@@ -578,14 +578,14 @@ FROM nosql_lab.user_profiles
 WHERE user_id IN ('U-301', 'U-302');
 ```
 
-Mục đích:
+Observations:
 
-- U-301 có TTL còn lại đối với các value đã ghi.
-- U-302 không có TTL; hàm `TTL(...)` thường trả null cho giá trị live không expiry.
-- Sau thời điểm hết TTL, U-301 có thể không còn xuất hiện nếu không còn regular/static value live.
-- U-301 không được hiểu là “đã giải phóng toàn bộ disk” ngay lúc SELECT trống.
+- U-301 shows remaining TTL for written values.
+- U-302 has no TTL; `TTL(...)` generally returns null for non-expiring live values.
+- Once TTL passes, U-301 disappears if no live regular/static values remain.
+- U-301 disappearing from SELECT must not be mistaken for "all disk space freed."
 
-### 14.1. So sánh cập nhật và xóa cột
+### 14.1. Comparing Column Update vs. Deletion
 
 ```sql
 UPDATE nosql_lab.user_profiles
@@ -598,75 +598,75 @@ FROM nosql_lab.user_profiles
 WHERE user_id = 'U-302';
 ```
 
-Một thao tác **ghi lại phone với TTL mới**, thao tác kia **ghi dấu xóa phone**. Query sau có thể đều thấy phone không còn giá trị ở thời điểm khác nhau, nhưng ý định và dòng thời gian metadata không giống nhau.
+One operation **rewrites phone with a new TTL**, while the other **writes a deletion marker for phone**. Later queries might see missing phone values at different times, yet intent and metadata timelines differ completely.
 
-### 14.2. Truy vấn không trả tombstone như một row thường
+### 14.2. Queries Do Not Return Tombstones as Ordinary Rows
 
-CQL SELECT được thiết kế trả dữ liệu logic sau hòa giải; nó không có một bảng hệ thống phổ quát để dùng `SELECT *` rồi thấy từng cell tombstone như giá trị ứng dụng.
+CQL SELECT returns reconciled logical data; there is no universal system table where `SELECT *` displays individual cell tombstones like app rows.
 
-Muốn điều tra tombstone phải dùng kết hợp **logs, metrics, tracing và các công cụ sstable/nodetool theo phiên bản**, không suy chỉ từ dữ liệu hiển thị trong `cqlsh`.
+Investigating tombstones requires combining **logs, metrics, tracing, and version-appropriate sstable/nodetool utilities**, never guessing solely from `cqlsh` output.
 
-## 15. Compaction thu hồi disk như thế nào?
+## 15. How Does Compaction Reclaim Disk Space?
 
-**Compaction** hợp nhất các SSTable để giảm phiên bản chồng chéo, áp dụng giải quyết timestamp và có thể loại dữ liệu/dấu xóa không còn cần thiết.
+**Compaction** merges SSTables to collapse overlapping versions, apply timestamp reconciliation, and discard obsolete data and markers when safe.
 
 ```mermaid
 flowchart LR
-    A["SSTable A - value cũ"] --> C["Compaction"]
-    B["SSTable B - tombstone mới"] --> C
-    C --> E{"Đủ grace + an toàn loại?"}
-    E -->|Chưa| K["Giữ marker cần thiết"]
-    E -->|Có| D["Loại data/marker không cần thiết"]
+    A["SSTable A - old value"] --> C["Compaction"]
+    B["SSTable B - newer tombstone"] --> C
+    C --> E{"Past grace + safe to drop?"}
+    E -->|No| K["Retain needed marker"]
+    E -->|Yes| D["Drop obsolete data/marker"]
 ```
 
-Compaction không đơn giản nhận biết tombstone “đủ 10 ngày” rồi bỏ mọi dữ liệu trùng timestamp. Một marker có thể đang **che khuất giá trị cũ nằm trong SSTable khác không được đưa vào lần compaction đó**.
+Compaction does not simply see a tombstone "older than 10 days" and wipe everything with matching timestamps. A marker may be **shadowing an older value sitting in another SSTable not included in that compaction task**.
 
-### 15.1. Những điều kiện quan trọng để dọn tombstone
+### 15.1. Key Conditions for Purging Tombstones
 
-- Tombstone đã qua `gc_grace_seconds` theo quy định của bảng.
-- Có một lần compaction thích hợp để xét marker và dữ liệu cũ liên quan.
-- Không còn nguy cơ dữ liệu cũ trong những SSTable khác trở lại nếu bỏ marker.
-- Quy tắc repaired/unrepaired SSTable và các tùy chọn compaction, chẳng hạn chỉ purge tombstone đã repaired nếu được bật, đều được tôn trọng.
+- The tombstone has passed the table's `gc_grace_seconds`.
+- An eligible compaction inspects the marker alongside the obsolete data.
+- Dropping the marker poses no risk of resurrecting stale data from other SSTables.
+- Repaired/unrepaired SSTable rules and compaction options (e.g., only purging repaired tombstones if enabled) are satisfied.
 
-Vì vậy **quá grace không đồng nghĩa đã xóa vật lý**.
+Thus **passing grace does not equal physical deletion**.
 
-### 15.2. Đừng tự chạy major compaction mỗi khi thấy tombstone
+### 15.2. Do Not Blindly Trigger Major Compaction Whenever Tombstones Appear
 
-Major compaction có thể gây I/O lớn, kéo dài, tăng write amplification, khiến SSTable to và tạo tác dụng phụ với compaction strategy. Không tự động chạy `nodetool compact` trên mọi node chỉ để “dọn tombstone ngay”.
+Major compaction causes heavy, prolonged I/O, increases write amplification, creates huge SSTables, and disrupts compaction strategies. Never run `nodetool compact` across all nodes automatically just to "clear tombstones now."
 
-Cần chẩn đoán partition/query tạo marker, xem compaction backlog, lựa chọn strategy, repair state và dung lượng disk trước khi can thiệp.
+Diagnose the partitions/queries creating markers, check compaction backlogs, strategy choices, repair status, and disk headroom before intervening.
 
-### 15.3. Phân biệt disk used và dữ liệu live
+### 15.3. Distinguishing Disk Used from Live Data
 
-Một bảng có thể giảm mạnh số row trả về sau TTL nhưng disk chưa giảm do SSTable cũ chưa được dọn. Bản sao snapshot/backup có thể còn giữ file cũ. SLO dung lượng cần đo **đường cong disk, compaction output và backup retention**, không chỉ `count(*)`.
+A table's live row count can plummet after TTL expiration while disk usage stays flat because old SSTables await compaction. Snapshots and backups can also retain old files. Capacity SLOs must track **disk usage curves, compaction output, and backup retention**, not just `count(*)`.
 
-## 16. Chọn compaction strategy theo loại workload
+## 16. Choosing a Compaction Strategy by Workload
 
-Cassandra hỗ trợ nhiều chiến lược compaction và tính phù hợp tùy phiên bản triển khai.
+Cassandra supports several compaction strategies whose suitability depends on deployment version.
 
-| Strategy | Workload thường cân nhắc | Lưu ý về TTL/tombstone |
+| Strategy | Workloads typically considered | TTL / tombstone notes |
 | --- | --- | --- |
-| **STCS** (Size-Tiered) | Một số workload ghi nhiều/không phân theo thời gian | SSTable lớn/nhỏ và marker có thể tồn tại lâu nếu không gặp điều kiện gộp thích hợp |
-| **LCS** (Leveled) | Một số workload thiên đọc, cập nhật/xóa | Có đánh đổi write amplification; cần benchmark với tombstone load |
-| **TWCS** (TimeWindow) | Time-series gần như immutable, data có TTL theo thời gian | Có thể drop nguyên SSTable đã hết hạn nếu cửa sổ và dữ liệu phù hợp |
-| **UCS** (Unified, trên phiên bản có hỗ trợ) | Nhiều workload đa dạng, được khuyến nghị cho nhiều trường hợp trong Cassandra hiện đại | Cần xem phiên bản/option và benchmark, không suy TWCS luôn tốt hơn |
+| **STCS** (Size-Tiered) | Write-heavy / non-time-partitioned workloads | Large/small SSTables and markers can linger until similarly sized tiers merge |
+| **LCS** (Leveled) | Read-heavy, update/delete workloads | Write amplification trade-off; benchmark under tombstone load |
+| **TWCS** (TimeWindow) | Nearly immutable time-series with uniform TTL | Can drop entire expired SSTables cleanly when windows and data align |
+| **UCS** (Unified, where supported) | Diverse workloads, recommended for many cases in modern Cassandra | Review version/options and benchmark; never assume TWCS always wins |
 
-Không có chiến lược nào biến dữ liệu đã xóa thành giải phóng disk tức thì. Cần chọn dựa trên **partition model, tỷ lệ update/delete, TTL, read pattern, disk và I/O**.
+No strategy turns deleted data into instant disk reclamation. Choose based on **partition model, update/delete ratio, TTL, read patterns, disk, and I/O**.
 
-### 16.1. Vì sao TWCS phù hợp với time-series có TTL?
+### 16.1. Why Does TWCS Suit Time-Series with TTL?
 
-Giả sử sự kiện được ghi theo thời gian và mỗi event có TTL 30 ngày. Nếu SSTable gom các giá trị sinh trong cùng cửa sổ, nhiều giá trị có thể hết hạn gần nhau, giúp compaction **loại toàn bộ SSTable** khi an toàn.
+Suppose events arrive chronologically with a uniform 30-day TTL. Grouping writes generated in the same time window into the same SSTables lets values expire together, enabling compaction to **drop entire SSTables** safely.
 
 ```text
-Window ngày 01: toàn bộ dữ liệu TTL ~30 ngày
-Window ngày 02: toàn bộ dữ liệu TTL ~30 ngày
+Day 01 window: all data TTL ~30 days
+Day 02 window: all data TTL ~30 days
 ...
-Window ngày 31: window 01 có thể đã hết hạn và đủ điều kiện drop
+Day 31: window 01 is fully expired and eligible to drop
 ```
 
-Mô hình lý tưởng là **append-only/immutable**: không sửa đi sửa lại event cũ, không giữ một số cell trong partition với TTL rất khác các cell còn lại.
+The ideal pattern is **append-only/immutable**: avoid updating old events repeatedly or mixing wildly different TTLs inside the same partition.
 
-### 16.2. Cấu hình TWCS minh họa
+### 16.2. Illustrative TWCS Configuration
 
 ```sql
 ALTER TABLE nosql_lab.events_by_account
@@ -677,58 +677,58 @@ WITH compaction = {
 };
 ```
 
-**Không copy một cửa sổ một ngày vào mọi workload.** Cửa sổ cần lựa chọn dựa trên TTL, lưu lượng, số SSTable, kích thước file và hướng dẫn của phiên bản Cassandra. Khi đổi strategy trên bảng cũ, SSTable hiện có có thể không tự được sắp lại như kỳ vọng.
+**Never copy a 1-day window blindly to every workload.** Choose window sizes based on TTL, ingestion rate, SSTable counts, file sizes, and Cassandra version guidelines. Changing strategy on an existing table may leave existing SSTables organized differently than expected.
 
-### 16.3. Khi nào TWCS kém hiệu quả?
+### 16.3. When Does TWCS Perform Poorly?
 
-- Ghi muộn/backfill dữ liệu cũ vào memtable hiện tại.
-- Đưa write timestamp cũ qua `USING TIMESTAMP` không kiểm soát.
-- Update lại event cũ nhiều lần.
-- Một số giá trị sống vĩnh viễn trộn với TTL 30 ngày.
-- Nhiều TTL khác nhau khiến một SSTable không thể hết hạn toàn phần.
-- Read repair/replica sync khiến dữ liệu cũ nhập vào SSTable thuộc cửa sổ mới.
-- Một partition quá rộng kéo dài qua nhiều cửa sổ và có tombstones che giá trị trong SSTable khác.
+- Late writes / backfilling historical data into current memtables.
+- Injecting old write timestamps via uncontrolled `USING TIMESTAMP`.
+- Repeatedly updating older events.
+- Mixing non-expiring values with 30-day TTL data.
+- Varying TTLs preventing an entire SSTable from expiring together.
+- Read repair / replica sync pulling old data into SSTables of a newer window.
+- Wide partitions spanning multiple windows with tombstones shadowing values in older SSTables.
 
-TWCS có thể là lựa chọn tốt cho dữ liệu expiring time-series, **không phải lời khuyên chung cho mọi bảng có TTL**.
+TWCS is strong for expiring time-series data, **not universal advice for every table with TTL**.
 
-### 16.4. Tránh `unsafe_aggressive_sstable_expiration` theo mẹo tuning
+### 16.4. Avoid `unsafe_aggressive_sstable_expiration` Tuning Tricks
 
-Một số tùy chọn TWCS cho phép giảm kiểm tra an toàn khi loại SSTable đã hết hạn. Cờ kiểu `unsafe_aggressive_sstable_expiration` được đặt tên “unsafe” vì có thể cho phép drop dữ liệu/tombstone khi chúng vẫn còn liên quan đến SSTable khác.
+Some TWCS options relax safety checks when dropping expired SSTables. Flags like `unsafe_aggressive_sstable_expiration` are named "unsafe" because they can drop data/tombstones even when still needed relative to other SSTables.
 
-Không bật chỉ để chữa disk pressure nếu chưa có phân tích chính xác, backup/rollback và approval vận hành. Đây có thể là **rủi ro correctness/data loss**, không đơn thuần tối ưu tốc độ.
+Never enable it solely to relieve disk pressure without rigorous analysis, backup/rollback plans, and operational sign-off. It introduces a **correctness/data-loss risk**, not merely a speed tweak.
 
-## 17. TTL, write timestamp và đồng hồ: ba khái niệm cần phân biệt
+## 17. TTL, Write Timestamps, and Clocks: Three Concepts to Separate
 
-Cassandra hòa giải phiên bản dữ liệu bằng **write timestamp**, thường tính theo microsecond. TTL xác định **khoảng thời gian sống** gắn với giá trị được ghi và việc hết hạn cần xử lý theo metadata/time trên các replica.
+Cassandra reconciles data versions using **write timestamps**, usually in microseconds. TTL defines the **lifetime** attached to a written value, and expiration relies on metadata/time across replicas.
 
-Ba trường thông dụng:
+Three common fields:
 
-| Giá trị | Chức năng | Không chứng minh |
+| Value | Function | Does not prove |
 | --- | --- | --- |
-| `WRITETIME(column)` | Timestamp của mutation để hòa giải giá trị | Không phải thời điểm nghiệp vụ tuyệt đối hoặc thời gian commit đa node |
-| `TTL(column)` | Số giây sống còn lại của value | Không phải deadline pháp lý chính xác tới mili-giây |
-| `created_at` do domain lưu | Thời điểm tạo sự kiện theo hợp đồng ứng dụng | Không bảo đảm Cassandra commit theo đúng thứ tự này |
+| `WRITETIME(column)` | Mutation timestamp for reconciling values | Not an absolute business timestamp or multi-node commit time |
+| `TTL(column)` | Remaining lifetime seconds of the value | Not a millisecond-accurate legal deadline |
+| Domain-stored `created_at` | Event creation time per app contract | Does not guarantee Cassandra commits in that order |
 
-### 17.1. Đồng hồ lệch có thể gây hậu quả gì?
+### 17.1. What Can Clock Skew Cause?
 
-Nếu các node/client có đồng hồ sai hoặc writer tự cung cấp timestamp không hợp lý:
+If nodes or clients have skewed clocks or writers supply bad timestamps:
 
-- Một ghi có timestamp cũ có thể không thắng giá trị/tombstone mới.
-- Một mutation xóa có timestamp khác kỳ vọng có thể che dữ liệu hoặc bị giá trị mới hơn lấn.
-- Expiration/TTL metadata có thể tạo hành vi khó chẩn đoán gần thời điểm biên.
-- Event time không còn tương ứng với thứ tự mutation.
+- A write with an older timestamp loses to newer values/tombstones.
+- A delete mutation with an unexpected timestamp can hide newer data or be overwritten by newer writes.
+- Expiration/TTL metadata can produce baffling boundary behavior.
+- Event time diverges from mutation order.
 
-Đồng bộ clock, hạn chế custom timestamp và test failover là yếu tố quan trọng. **Không dùng `USING TIMESTAMP` để giả vờ có thể backdate delete an toàn** nếu không hiểu reconciliation.
+Clock synchronization, restricting custom timestamps, and failover tests are vital. **Never use `USING TIMESTAMP` pretending you can safely backdate deletes** without understanding reconciliation.
 
-### 17.2. TTL rất dài và ranh giới năm 2038
+### 17.2. Very Long TTLs and the Year-2038 Boundary
 
-Các bản Cassandra/định dạng lưu trữ có giới hạn biểu diễn expiration timestamp, được tài liệu hóa liên quan mốc **2038** và tùy chọn xử lý TTL overflow.
+Cassandra versions and storage formats have expiration timestamp representation limits documented around the **2038** boundary and TTL overflow options.
 
-Không cấu hình TTL kéo dài hàng chục năm rồi mặc định luôn được chấp nhận; kiểm tra **phiên bản server, expiration time tối đa và overflow policy**. Dữ liệu lưu giữ lâu nên có retention contract và mô hình lưu trữ phù hợp hơn một TTL vô hạn trên bảng hot.
+Never configure multi-decade TTLs assuming they are universally accepted; verify **server version, maximum expiration time, and overflow policy**. Long-retention data belongs under explicit retention contracts and storage models rather than huge TTLs on hot tables.
 
-## 18. Java Driver 4.x: kết nối và chuẩn bị statement có TTL
+## 18. Java Driver 4.x: Connecting and Preparing Statements with TTL
 
-Ví dụ Cassandra Java Driver 4.x, package `com.datastax.oss.driver.api`. Cần sẵn một `CqlSession` được cấu hình contact points, local datacenter, credentials/TLS và keyspace phù hợp.
+Example using Cassandra Java Driver 4.x, `com.datastax.oss.driver.api` package. Assumes an existing `CqlSession` configured with contact points, local datacenter, credentials/TLS, and keyspace.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -740,7 +740,7 @@ import com.datastax.oss.driver.api.core.cql.Row;
 import java.time.Duration;
 ```
 
-Lệnh insert có TTL là **query parameter**:
+INSERT using TTL as a **query parameter**:
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -765,15 +765,15 @@ BoundStatement bound = ps.bind(
 session.execute(bound);
 ```
 
-Lưu ý:
+Notes:
 
-- `session` được mở và chia sẻ qua lifecycle ứng dụng, không tạo mới mỗi HTTP request.
-- `Duration` phải chuyển sang **giây** và kiểm tra phạm vi int/TTL hợp lệ.
-- `LOCAL_QUORUM` có ý nghĩa phù hợp khi replication/datacenter được cấu hình; không thay repair hoặc durability contract.
-- `execute` trả kết quả không có exception **không tự chứng minh tất cả replica đã lưu vĩnh viễn**.
-- Với write có TTL tính từ thời điểm thực thi, đừng tự đánh dấu statement là idempotent khi retry có thể **gia hạn TTL/đổi timestamp** trái ý định nghiệp vụ.
+- Share one open `session` across the application lifecycle rather than creating it per HTTP request.
+- Convert `Duration` to **seconds** and validate int/TTL bounds.
+- `LOCAL_QUORUM` makes sense when replication/datacenter are configured; it does not replace repair or durability contracts.
+- `execute` returning without exception **does not prove all replicas persisted permanently**.
+- For writes whose TTL is relative to execution time, avoid marking statements idempotent when retries would **extend TTL / shift timestamps** against business intent.
 
-### 18.1. Xử lý TTL từ API Java có validation
+### 18.1. Validating TTL in Java APIs
 
 ```java
 static int validateTtlSeconds(Duration ttl) {
@@ -800,9 +800,9 @@ static int validateTtlSeconds(Duration ttl) {
 }
 ```
 
-Kiểm tra này chỉ bảo đảm **biểu diễn Duration theo giây nguyên và miền Java int**, không chứng minh expiration timestamp được Cassandra server chấp nhận trong mọi phiên bản. Adapter còn cần domain max TTL và xử lý lỗi server.
+This check only ensures **whole-second Duration within Java int range**; it does not prove every Cassandra version accepts the resulting expiration timestamp. The adapter also needs domain max-TTL limits and server error handling.
 
-## 19. Java Driver: đọc `TTL(column)` đúng kiểu, không nhầm no TTL với 0
+## 19. Java Driver: Reading `TTL(column)` Safely Without Confusing No-TTL and 0
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -820,7 +820,7 @@ Row row = session.execute(
 ).one();
 
 if (row == null) {
-    // Không có row live theo kết quả của lần đọc.
+    // No live row returned by this read.
 } else {
     String name = row.getString("display_name");
 
@@ -832,30 +832,30 @@ if (row == null) {
         ? null
         : row.getLong("write_time");
 
-    // remaining==null: không có TTL được trả cho value này.
-    // Không dùng writeTimeMicros như business createdAt.
+    // remaining==null: no TTL returned for this value.
+    // Do not treat writeTimeMicros as a business createdAt.
 }
 ```
 
-Phân biệt:
+Distinguish:
 
-- **Row null:** không có row live theo read ở thời điểm đó (có thể chưa từng ghi, bị xóa hoặc hết TTL).
-- **Column null:** không có giá trị live ở cột được chọn hoặc không được lưu.
-- **TTL value null:** giá trị live nhưng không có TTL, hoặc hàm không trả TTL cho đầu vào null; phải xét **column value** cùng lúc.
-- **TTL > 0:** còn số giây; không phải một SLA bảo đảm bằng nanosecond.
-- **WRITETIME:** metadata reconciliation, không phải thời gian server trả ACK.
+- **Null row:** no live row at read time (never written, deleted, or TTL expired).
+- **Null column:** no live value in that column or never stored.
+- **Null TTL value:** live value without TTL, or function returns null for null column; inspect the **column value** too.
+- **TTL > 0:** remaining seconds; not a nanosecond SLA guarantee.
+- **WRITETIME:** reconciliation metadata, not server ACK time.
 
-### 19.1. Tránh trả `NOT_FOUND` khi thực chất server timeout
+### 19.1. Avoid Returning `NOT_FOUND` on Server Timeouts
 
-Nếu `session.execute` ném timeout/unavailable, không biến thành `Optional.empty()`. Đó là **không biết kết quả đọc**, không phải bằng chứng row không tồn tại.
+If `session.execute` throws timeout or unavailable, never map it to `Optional.empty()`. That is an **unknown read outcome**, not proof the row does not exist.
 
-Tương tự, kết quả không có row từ một read CL thấp trong lúc replica chưa đồng bộ không thể thay thế hợp đồng đọc nhất quán/có version.
+Likewise, an empty read at low CL during replica lag cannot substitute for consistent/versioned read contracts.
 
-### 19.2. Paging và tombstone
+### 19.2. Paging and Tombstones
 
-Cassandra driver có cơ chế paging cho result set. Paging giúp giới hạn lượng row live một lần lấy, **không làm tombstone scan biến mất** trên server. Đừng tăng page size vô hạn hoặc cho phép scan không giới hạn một partition rộng chỉ vì API muốn “lấy tất cả”.
+The Cassandra driver supports paging over result sets. Paging bounds how many live rows are fetched per hop; it **does not eliminate server-side tombstone scans**. Never crank page size unboundedly or permit full scans of huge partitions just because an API wants "everything."
 
-## 20. Java Driver: cập nhật một field với TTL, giữ field khác
+## 20. Java Driver: Updating One Field with TTL While Keeping Others
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -871,31 +871,31 @@ BoundStatement statement = ps.bind(
 session.execute(statement);
 ```
 
-Lệnh trên chỉ viết lại `phone` và TTL của phone. Không suy ra `display_name` được gia hạn.
+This rewrites only `phone` and its TTL. Never assume `display_name` was refreshed.
 
-### 20.1. Khi cần PATCH ba trạng thái
+### 20.1. Three-State PATCH Semantics
 
-Giả sử HTTP API cho phép:
+Suppose an HTTP API supports:
 
 ```json
 {}
 ```
 
-→ không sửa phone.
+→ leave phone unchanged.
 
 ```json
 {"phone": null}
 ```
 
-→ xóa phone theo business contract.
+→ delete phone per business contract.
 
 ```json
 {"phone": "0944444444"}
 ```
 
-→ gán phone.
+→ set phone.
 
-Có thể xây CQL riêng theo intent hoặc dùng BoundStatement có **UNSET** đúng chỗ:
+Build targeted CQL per intent or bind **UNSET** appropriately:
 
 ```java
 PreparedStatement ps = session.prepare(
@@ -903,33 +903,33 @@ PreparedStatement ps = session.prepare(
     "SET phone = ? WHERE user_id = ?"
 );
 
-// Giữ nguyên: tốt nhất không phát UPDATE vô ích khi không có field.
+// Keep unchanged: ideally skip sending an unnecessary UPDATE when no fields changed.
 BoundStatementBuilder keep = ps.boundStatementBuilder();
 keep.unset(0);
 keep.setString(1, "U-401");
 
-// Xóa: mutation null sẽ tạo tombstone.
+// Clear: null mutation creates a tombstone.
 BoundStatementBuilder clear = ps.boundStatementBuilder();
 clear.setToNull(0);
 clear.setString(1, "U-401");
 
-// Gán: ghi giá trị mới.
+// Set: write new value.
 BoundStatementBuilder set = ps.boundStatementBuilder();
 set.setString(0, "0944444444");
 set.setString(1, "U-401");
 ```
 
-Nếu không có field cần sửa, **không gửi UPDATE** là cách tránh write overhead và điều kiện bất ngờ. `UNSET` được đưa ra để làm rõ semantics; không dùng nó cho primary key hoặc vị trí mà CQL không hỗ trợ.
+If no fields need updating, **skip sending an UPDATE** to avoid write overhead and unintended side effects. `UNSET` clarifies semantics; never use it on primary keys or CQL positions that disallow it.
 
-### 20.2. Mức độ quan trọng của phân loại lỗi
+### 20.2. Importance of Error Classification
 
-Một lỗi serialization trước khi gửi khác timeout sau khi coordinator có thể đã chấp nhận mutation. Với DELETE/UPDATE/TTL, client cần xử lý `UNKNOWN` khi không xác minh được effect, nhất là khi có retry và operation không idempotent theo intent.
+A serialization error before sending differs from a timeout after the coordinator may have accepted a mutation. For DELETE/UPDATE/TTL, classify unverified outcomes as `UNKNOWN`, especially when retries occur or operations are non-idempotent in intent.
 
-## 21. Thiết kế expiration theo absolute deadline
+## 21. Designing Expiration Around an Absolute Deadline
 
-TTL trong CQL là **số giây tính từ thời điểm ghi của mutation**. Nếu nghiệp vụ yêu cầu “sự kiện này phải hết hiệu lực đúng 12:00 UTC ngày X”, việc retry một lệnh `USING TTL 3600` lúc 11:30 có thể đẩy expiration từ 12:00 sang 12:30.
+CQL TTL is **seconds from the mutation's write time**. If business logic states "this event must expire at 12:00 UTC on day X," retrying `USING TTL 3600` at 11:30 pushes expiration from 12:00 to 12:30.
 
-Giải pháp thường cần **absolute expiresAt** của business intent:
+The fix typically computes from a domain **absolute expiresAt**:
 
 ```java
 import java.time.Clock;
@@ -947,7 +947,7 @@ static int ttlForDeadline(
         throw new IllegalArgumentException("Already expired");
     }
 
-    // Ví dụ policy làm tròn lên giây, rồi kiểm tra miền.
+    // Example rounding-up policy to whole seconds, then range check.
     long secs = remaining.getSeconds();
     if (remaining.getNano() > 0) {
         secs = Math.addExact(secs, 1);
@@ -960,13 +960,13 @@ static int ttlForDeadline(
 }
 ```
 
-Đoạn code minh họa tính TTL còn lại từ một deadline ổn định; cần chính sách chống clock skew, ranh giới rounding và giới hạn TTL của server.
+This calculates remaining TTL from a stable deadline; pair it with clock-skew guards, rounding rules, and server TTL bounds.
 
-### 21.1. TTL vẫn không thay thế deadline nghiệp vụ
+### 21.1. TTL Still Does Not Replace Business Deadline Checks
 
-Nếu hệ yêu cầu tuyệt đối không phục vụ event sau `expires_at`, reader có thể kiểm tra **giá trị deadline do domain lưu** sau khi đọc, không chỉ tin vào một TTL tương đối.
+If the system must strictly stop serving events past `expires_at`, the reader should also validate the **domain-stored deadline** after reading rather than trusting relative TTL alone.
 
-Ví dụ:
+Example:
 
 ```java
 if (event.expiresAt().isBefore(clock.instant())
@@ -975,15 +975,15 @@ if (event.expiresAt().isBefore(clock.instant())
 }
 ```
 
-Đây là **business validity check**, không đồng nghĩa Cassandra đã xóa vật lý. Đừng cố dùng `ALLOW FILTERING` để quét toàn bảng theo expiresAt nếu data model không hỗ trợ truy vấn đó hiệu quả.
+This is a **business validity check**, not proof Cassandra physically deleted the row. Never slap on `ALLOW FILTERING` to scan the whole table by `expiresAt` if the data model does not index it efficiently.
 
-### 21.2. TTL không phải job scheduler
+### 21.2. TTL Is Not a Job Scheduler
 
-Một yêu cầu “đúng 12:00 gửi thông báo” không nên dùng Cassandra TTL và chờ một event xóa phát ra đúng thời điểm. TTL không hứa sinh notification/trigger đúng lịch. Dùng scheduler/queue phù hợp với durability và delivery semantics riêng.
+A requirement to "send a notification at exactly 12:00" cannot rely on Cassandra TTL expecting a deletion trigger at that moment. TTL never guarantees emitting notifications or callbacks on schedule. Use a dedicated scheduler or queue with proper durability and delivery guarantees.
 
-## 22. Xóa một row và đối chiếu trạng thái sau DELETE
+## 22. Deleting a Row and Reconciling State After DELETE
 
-Ví dụ xóa profile:
+Example profile deletion:
 
 ```java
 PreparedStatement deleteProfile = session.prepare(
@@ -995,103 +995,103 @@ session.execute(
 );
 ```
 
-Từ ứng dụng, một SELECT tiếp theo không thấy row không đủ để kết luận:
+From the application's view, a subsequent SELECT returning nothing does not prove:
 
-- Row chắc chắn đã tồn tại trước đó.
-- Tombstone đã lan đến mọi replica.
-- Toàn bộ SSTable/backup đã được xóa vật lý.
-- Không còn replica offline giữ dữ liệu cũ.
-- Chính DELETE của request này đã thắng, chứ không phải TTL hoặc một request khác.
+- The row definitely existed beforehand.
+- The tombstone reached all replicas.
+- All SSTables/backups scrubbed physical bytes.
+- No offline replica still holds stale data.
+- This specific DELETE won rather than TTL or another request.
 
-### 22.1. DELETE không nhất thiết kiểm tra tồn tại trước
+### 22.1. DELETE Does Not Automatically Check Existence First
 
-Cassandra thường ghi deletion marker theo khóa/điều kiện CQL hợp lệ ngay cả nếu giá trị trước đó không có theo quan sát của request. Việc **đọc để xem tồn tại rồi DELETE** tạo race, không tự đảm bảo return “đã xóa đúng một row”.
+Cassandra writes deletion markers for valid key/CQL scopes even if no prior row existed from the caller's perspective. Reading **to check existence before DELETE** introduces races and does not guarantee "deleted exactly one row."
 
-Nếu nghiệp vụ bắt buộc điều kiện tồn tại, xem LWT `IF EXISTS` với cost/consistency phù hợp, nhưng phải hiểu đây không phải thay thế một lookup/audit và cũng có thể tạo thêm tải contention.
+If business rules mandate existence checks, consider LWT `IF EXISTS` with appropriate cost/consistency, understanding it does not replace auditing and adds contention.
 
-### 22.2. Timeout sau DELETE
+### 22.2. Timeout After DELETE
 
 ```text
-Java gửi DELETE X
-Coordinator áp dụng tombstone
-ACK bị mất
-Java retry DELETE X với timestamp mới
+Java sends DELETE X
+Coordinator applies tombstone
+ACK is lost
+Java retries DELETE X with a newer timestamp
 ```
 
-Một DELETE lặp có thể giữ kết quả logic “không có X” trong trường hợp đơn giản, nhưng **không tự idempotent theo ý định kinh doanh** nếu cùng ID đã được tạo lại giữa hai attempts hoặc custom timestamp làm thay đổi thứ tự thắng.
+A repeated DELETE preserves the simple logical outcome "X is absent," yet is **not automatically business-idempotent** if the same ID could be recreated between attempts or custom timestamps shift winner precedence.
 
-Với dữ liệu quan trọng, dùng operation ID/generation, CAS/LWT khi cần và bảo vệ lifecycle của key. Đừng tự tạo timestamp tùy ý để “cho chắc thắng” vì có thể che các write hợp lệ về sau.
+For critical records, use operation IDs/generations, CAS/LWT where needed, and key lifecycle protections. Never invent giant timestamps "just to make sure it wins," as that can shadow valid later writes.
 
-## 23. Giảm tombstone từ tầng thiết kế dữ liệu
+## 23. Minimizing Tombstones at the Data-Model Layer
 
-Tối ưu thường bắt đầu **trước khi sửa cấu hình Cassandra**.
+Optimization starts **before tweaking Cassandra server settings**.
 
-### 23.1. Thiết kế partition có giới hạn
+### 23.1. Design Bounded Partitions
 
-Nếu một tài khoản có hàng triệu event trong cùng partition, DELETE/TTL tạo rất nhiều marker và một lần đọc có thể quét khối lượng lớn.
+If one account accumulates millions of events in a single partition, DELETE/TTL generates huge marker counts and reads scan massive volumes.
 
-Thay vì:
+Instead of:
 
 ```sql
 PRIMARY KEY ((account_id), event_id)
 ```
 
-cân nhắc bucket phù hợp:
+consider appropriate bucketing:
 
 ```sql
 PRIMARY KEY ((account_id, bucket), event_id)
 ```
 
-Ví dụ bucket theo ngày/tuần/tháng dựa vào volume và query SLA. **Không chọn bucket theo lịch một cách máy móc**: tài khoản có 10 event/tháng khác tài khoản có 10 triệu event/ngày.
+Pick daily/weekly/monthly buckets based on volume and query SLAs. **Never pick calendar buckets mechanically**: an account with 10 events/month differs vastly from one with 10 million events/day.
 
-### 23.2. Tránh update null ồ ạt
+### 23.2. Avoid Mass Null Updates
 
-Một ETL nhận payload thiếu field có thể map mọi field không thấy thành CQL `NULL` rồi ghi:
+An ETL pipeline mapping missing payload fields to CQL `NULL` writes:
 
 ```text
-100.000 profiles × 8 trường không có
--> có thể tạo rất nhiều deletion markers
+100,000 profiles × 8 missing fields
+-> can create huge numbers of deletion markers
 ```
 
-Nếu ý nghĩa của field thiếu là **không sửa**, dùng UNSET/bỏ field khỏi mutation. Nếu thực sự muốn xóa, phải chấp nhận chi phí và có retention/compaction plan.
+If missing means **leave unchanged**, use `UNSET` or omit the field from the mutation. If deletion is truly intended, budget for the cost and plan retention/compaction.
 
-### 23.3. Chọn TTL nhất quán
+### 23.3. Keep TTLs Consistent
 
-Trong workload time-series immutable, các value gần nhau có TTL gần nhau giúp SSTable hết hạn cùng lúc. Trộn giá trị vĩnh viễn và TTL ngắn trong cùng partition/SSTable có thể cản trở drop hoàn toàn.
+In immutable time-series workloads, nearby values with matching TTLs allow entire SSTables to expire together. Mixing permanent values and short TTLs inside one partition/SSTable prevents clean drops.
 
-Nếu một thuộc tính cần lưu lâu dài, cân nhắc **tách bảng** hoặc tách lifecycle, không dùng một row gồm một cột sống 10 năm và hàng nghìn cột TTL 1 ngày rồi mong dọn disk rẻ.
+If one attribute needs long retention, consider **splitting tables** or separating lifecycles instead of keeping one 10-year column alongside thousands of 1-day-TTL columns expecting cheap disk cleanup.
 
-### 23.4. Đừng coi DELETE nhiều hàng là công cụ tiết kiệm disk tức thì
+### 23.4. Do Not Treat Multi-Row DELETE as Instant Disk Savings
 
-Một lệnh DELETE trên partition rộng có thể tạo range/partition tombstone, khiến query phải xét marker mới và old data trong những SSTable khác. Nếu phần lớn dữ liệu có retention theo thời gian, thiết kế bucket/TTL/TWCS thích hợp thường giúp giảm chi phí xóa hàng loạt.
+A DELETE on a wide partition generates range/partition tombstones, forcing queries to reconcile new markers against stale data in other SSTables. When most data is time-bounded, bucketing, TTL, and TWCS usually reduce bulk-delete overhead.
 
-### 23.5. Không dùng CQL collections cho danh sách tăng vô hạn
+### 23.5. Avoid CQL Collections for Unbounded Growing Lists
 
-Một `list<...>` lớn bị thêm/xóa phần tử liên tục có thể phát sinh mutation/marker và read amplification không mong muốn. Với hàng triệu sự kiện, nên dùng row/clustering data model thay vì một collection CQL vô hạn trong một cell.
+A large `list<...>` undergoing constant additions/removals creates unwanted markers and read amplification. For millions of events, use clustered rows rather than an unbounded CQL collection inside one cell.
 
-## 24. Vận hành: quan sát tombstone và chẩn đoán đúng chỗ
+## 24. Operations: Observing Tombstones and Diagnosing Properly
 
-Một truy vấn chậm do tombstone thường có **đặc điểm khác** truy vấn chậm vì network hoặc CPU Java.
+Queries slowed by tombstones exhibit **different symptoms** from network or Java CPU bottlenecks.
 
-Cần theo dõi:
+Track:
 
-| Tín hiệu | Câu hỏi cần trả lời |
+| Signal | Question to answer |
 | --- | --- |
-| Tombstone scan histogram/metrics | Mỗi read đang quét bao nhiêu tombstone? |
-| Tombstone warning/failure logs | Query/partition nào vượt ngưỡng cảnh báo? |
-| P95/P99 read latency | Có tương quan với retention/TTL hết hạn? |
-| SSTable count/size | Có nhiều file/phiên bản cần hòa giải? |
-| Pending compaction tasks | Có backlog khiến marker tồn tại lâu? |
-| Disk used và disk free | Data hết TTL nhưng bytes chưa được thu hồi? |
-| Repair progress/success | Replica nào chưa nhận deletion/replica lag? |
-| Unrepaired data/last repair | Có nguy cơ zombie nếu grace hết? |
-| Table TTL distribution | Có nhiều TTL khác nhau/giá trị không TTL không? |
-| Partition sizes | Có hot/wide partition quá lớn không? |
-| Application DELETE/NULL rate | Adapter có tạo tombstones ngoài ý định? |
+| Tombstone scan histograms/metrics | How many tombstones is each read scanning? |
+| Tombstone warning/failure logs | Which queries/partitions cross warning thresholds? |
+| P95/P99 read latency | Does it correlate with retention/TTL expiration? |
+| SSTable count/size | Are many files/versions awaiting reconciliation? |
+| Pending compaction tasks | Is a backlog keeping markers alive too long? |
+| Disk used vs. free | Has data expired logically without reclaiming bytes? |
+| Repair progress/success | Which replicas lag behind on deletions? |
+| Unrepaired data / last repair | Is zombie resurrection a risk if grace lapses? |
+| Table TTL distribution | Are mixed TTLs or non-TTL values present? |
+| Partition sizes | Are oversized hot/wide partitions forming? |
+| Application DELETE/NULL rate | Is an adapter emitting unintended tombstones? |
 
-Các metric/log/threshold cụ thể thay đổi theo Cassandra version, cấu hình và hệ observability. Không dựa vào **một** chỉ số tombstone count để kết luận phải hạ grace.
+Exact metrics, logs, and thresholds vary by Cassandra version, configuration, and observability tooling. Never lower grace based solely on **one** tombstone count.
 
-### 24.1. Lệnh vận hành tham khảo, không tự chạy trên production
+### 24.1. Operational Reference Commands (Never Run Ad-Hoc on Production)
 
 ```bash
 nodetool tablestats nosql_lab.events_by_account
@@ -1099,115 +1099,115 @@ nodetool compactionstats
 nodetool tpstats
 ```
 
-Tùy phiên bản, có thể dùng các công cụ SSTable như `sstableexpiredblockers` để điều tra SSTable hết hạn bị cản drop. Chỉ vận hành theo runbook có quyền, hiểu ảnh hưởng workload, không tự khởi chạy repair/compaction chỉ vì một bài hướng dẫn.
+Depending on version, SSTable tools like `sstableexpiredblockers` help investigate why expired SSTables cannot drop. Always follow authorized runbooks, understand workload impact, and never kick off repairs/compactions on production purely from a tutorial snippet.
 
-### 24.2. Cảnh báo tombstone không đồng nghĩa data corruption
+### 24.2. Tombstone Warnings Do Not Mean Data Corruption
 
-Một cảnh báo nhiều tombstone thường cho biết **chi phí scan tăng** hoặc nguy cơ vượt read threshold. Nó không trực tiếp chứng minh dữ liệu sai. Ngược lại, thiếu warning không chứng minh grace/repair được cấu hình an toàn.
+High tombstone warnings indicate **rising scan cost** or risk of hitting read thresholds—not data corruption. Conversely, zero warnings do not prove grace and repair are safely configured.
 
-Cần kiểm tra kết quả đọc, tác động latency và khả năng phục hồi deletion riêng biệt.
+Evaluate read correctness, latency impact, and deletion recovery independently.
 
-## 25. Repair, grace và quy trình xử lý node offline dài ngày
+## 25. Repair, Grace, and Handling Long-Offline Nodes
 
-Một runbook an toàn cho node bị offline:
+A safe runbook for an offline node:
 
-1. Xác định lần cuối node tham gia replication/repair và thời gian offline.
-2. Xác định các bảng đang có explicit DELETE/TTL, `gc_grace_seconds` của mỗi bảng.
-3. Đánh giá liệu tombstone có thể đã được purge ở các replica còn lại không.
-4. **Không đưa node cũ trở lại ngay** nếu có nguy cơ zombie; theo quy trình recovery/rebuild/replace/repair đã thẩm định cho phiên bản/topology.
-5. Kiểm tra consistency/read behavior và business invariants sau khi phục hồi.
-6. Lập lại lịch repair có **buffer nhỏ hơn grace** và cảnh báo khi missed window.
+1. Check when the node last participated in replication/repair and total downtime.
+2. Identify tables with explicit DELETEs/TTLs and their `gc_grace_seconds`.
+3. Assess whether tombstones could already have been purged on surviving replicas.
+4. **Do not blindly bring the old node back** if zombie risk exists; follow the validated recovery/rebuild/replace/repair runbook for your version and topology.
+5. Verify consistency/read behavior and business invariants post-recovery.
+6. Schedule repairs with **margin inside grace** and alert on missed windows.
 
-### 25.1. Không nhầm repair với backup
+### 25.1. Do Not Confuse Repair with Backup
 
-Repair giúp đồng bộ replica theo ngữ nghĩa Cassandra, **không** cho phép quay về trạng thái lịch sử đã biết nếu cả cluster đã xóa nhầm dữ liệu. Snapshot/backup/restore có failure model khác.
+Repair synchronizes replicas per Cassandra semantics; it **cannot** roll back to a historical state if the cluster deleted data by mistake. Snapshots, backups, and restores address a different failure model.
 
-### 25.2. Xóa nhầm được đồng bộ nhanh vẫn là xóa nhầm
+### 25.2. Fast-Synced Accidental Deletes Are Still Accidental Deletes
 
-Nếu operator chạy DELETE toàn partition thay vì một row, repair có thể đưa tombstone tới mọi replica rất hiệu quả. Điều này giúp consistency nhưng không phục hồi dữ liệu bị xóa nhầm. Cần backup, quyền truy cập chặt và audit operations.
+If an operator deletes an entire partition instead of one row, repair propagates that tombstone efficiently across all replicas. That preserves consistency, not the mistakenly deleted data. Enforce backups, strict permissions, and operation audits.
 
-### 25.3. Giảm grace có thể tăng nguy cơ privacy
+### 25.3. Lowering Grace Can Increase Privacy Risk
 
-Dữ liệu cá nhân đã bị xóa cần **không sống lại** từ replica cũ. Một cách tuning grace thiếu đánh giá có thể làm thất bại mục tiêu đó. Đặt retention/deletion policy cùng replication/repair plan, không tách riêng team bảo mật và team vận hành.
+Deleted personal data must **stay deleted** rather than resurrecting from stale replicas. Reckless grace tuning defeats that goal. Align retention/deletion policies with replication/repair plans across security and operations teams.
 
-## 26. Retention và quyền xóa: TTL không chứng minh đã xóa sạch
+## 26. Retention and Right to Erasure: TTL Does Not Prove Complete Erasure
 
-Khi ứng dụng có yêu cầu bảo vệ dữ liệu cá nhân:
+When applications handle personal-data privacy rules:
 
-- TTL làm dữ liệu hết hiệu lực logic theo TTL metadata.
-- Tombstone có thể tồn tại trong SSTable sau khi SELECT không trả data.
-- Snapshot/backup vẫn có thể chứa bản cũ cho đến khi retention xóa chúng.
-- Replica offline có thể giữ dữ liệu chưa nhận deletion.
-- Các projection/cache ở Redis, MongoDB hoặc Neo4j có vòng đời riêng.
-- Event logs cũng có thể tiếp tục chứa payload cũ.
+- TTL expires data logically per TTL metadata.
+- Tombstones can remain in SSTables after SELECT returns empty.
+- Snapshots/backups can hold old records until backup retention expires them.
+- Offline replicas may still contain un-deleted records.
+- Projections/caches in Redis, MongoDB, or Neo4j maintain separate lifecycles.
+- Event logs may also retain historical payloads.
 
-### 26.1. Một deletion workflow có bằng chứng
+### 26.1. An Auditable Deletion Workflow
 
 ```mermaid
 flowchart TD
     API["Delete request with operationId"] --> C["Cassandra DELETE / TTL contract"]
-    C --> L["Lưu kết quả/audit theo policy"]
-    L --> P["Propagate delete/tombstone tới projections"]
+    C --> L["Record outcome/audit per policy"]
+    L --> P["Propagate delete/tombstone to projections"]
     P --> R["Repair + compaction + backup retention"]
-    R --> V["Verify data not visible + deletion not resurrected"]
+    R --> V["Verify data hidden + deletion not resurrected"]
 ```
 
-Việc có thể chứng minh **xóa logic** khác chứng minh **bytes đã bị loại khỏi mọi bản sao vật lý**. Khi hợp đồng yêu cầu xóa vật lý hoặc privacy controls mạnh, phải kiểm soát backups/snapshots, key destruction/encryption hoặc quy trình retention đáp ứng tiêu chuẩn pháp lý cụ thể.
+Proving **logical deletion** differs from proving **bytes were purged across every physical copy**. When regulations mandate physical erasure or strict privacy controls, govern backups/snapshots, encryption key destruction, or retention workflows matching specific compliance standards.
 
-### 26.2. Không để backup restore hồi sinh dữ liệu đã xóa
+### 26.2. Do Not Let Backup Restores Resurrect Deleted Data
 
-Một snapshot trước lúc DELETE có thể chứa data cũ. Khi restore snapshot, phải bảo đảm replay deletion/tombstone/ledger phù hợp và đối soát downstream; không đơn giản khôi phục rồi mở reads trước khi xử lý các xóa bắt buộc sau mốc snapshot.
+A snapshot taken before a DELETE holds old records. When restoring a snapshot, ensure post-snapshot deletions/tombstones/ledgers replay and reconcile downstream rather than opening reads prematurely.
 
-## 27. Những lỗi thiết kế thường gặp và cách sửa
+## 27. Common Design Mistakes and Fixes
 
-| Anti-pattern | Tác động | Hướng khắc phục |
+| Anti-pattern | Impact | Fix |
 | --- | --- | --- |
-| Coi TTL là xóa disk ngay | Dự đoán sai capacity | Theo dõi compaction và SSTable |
-| Coi `gc_grace_seconds` là TTL | Dữ liệu sống lâu/ngắn sai | Tách expiration và deletion grace |
-| Đặt `gc_grace_seconds=0` để dọn nhanh | Nguy cơ zombie | Thiết kế repair/downtime window đúng |
-| DELETE hàng loạt trên wide partition | Tombstone scan lớn | Bucket/retention/compaction phù hợp |
-| Java PATCH thiếu field → bind NULL | Tạo tombstones vô ý | Dùng UNSET hoặc chỉ tạo mutation cần thiết |
-| Ghi lại một field với TTL mới | Aggregate còn cột thiếu | Đồng bộ TTL theo entity policy |
-| `USING TTL 0` trên bảng có default TTL | Giá trị có thể sống vĩnh viễn | Validate writer/retention contract |
-| Mark write TTL là idempotent vô điều kiện | Retry thay deadline/timestamp | Absolute expiry/operation ID |
-| Retry DELETE liên tục sau timeout | Thay timestamp, có thể che dữ liệu mới | Reconcile/generation/expected version |
-| Trộn TTL và no-TTL trong time-series | SSTable khó hết hạn toàn phần | Tách lifecycle/table |
-| TWCS trên dữ liệu update liên tục | Lợi ích drop SSTable giảm | Chọn compaction theo workload thực |
-| Bật aggressive SSTable expiration | Rủi ro data loss/resurrection | Tránh tùy chọn unsafe |
-| `SELECT ... LIMIT 10` rồi giả định scan 10 cell | Đánh giá sai read cost | Measure tombstone scanned |
-| Chỉ dựa vào read repair | Replica không được đọc vẫn cũ | Repair schedule và node recovery |
-| Xem SELECT trống là mọi replica đã xóa | Data có thể còn tại replica/snapshot | Xác minh repair, backup, consistency |
-| Coi `WRITETIME` là createdAt nghiệp vụ | Thứ tự/timestamp sai | Lưu domain timestamp riêng |
+| Treating TTL as instant disk wipe | Wrong capacity forecasts | Monitor compaction and SSTables |
+| Treating `gc_grace_seconds` as TTL | Wrong lifetimes | Separate expiration from deletion grace |
+| Setting `gc_grace_seconds=0` for quick cleanup | Zombie risk | Align repair/downtime windows properly |
+| Bulk DELETEs on wide partitions | Heavy tombstone scans | Proper bucketing/retention/compaction |
+| Java PATCH missing field → bind NULL | Unintended tombstones | Use UNSET or mutate only present fields |
+| Updating one field with new TTL | Aggregate missing columns | Align TTL across entity policy |
+| `USING TTL 0` on table with default TTL | Data lives forever | Validate writer/retention contracts |
+| Marking TTL writes unconditionally idempotent | Retries shift deadlines/timestamps | Absolute expiry / operation IDs |
+| Blindly retrying DELETE after timeout | Shifts timestamps, may shadow newer writes | Reconcile / generation / expected version |
+| Mixing TTL and no-TTL in time-series | SSTables cannot drop cleanly | Separate lifecycles/tables |
+| TWCS on heavily updated rows | Loses SSTable-drop benefit | Match compaction to real workload |
+| Enabling aggressive SSTable expiration | Data-loss/resurrection risk | Avoid unsafe flags |
+| `SELECT ... LIMIT 10` assuming 10 cells scanned | Underestimates read cost | Measure tombstones scanned |
+| Relying solely on read repair | Unread replicas stay stale | Scheduled repair and node recovery |
+| Treating empty SELECT as all replicas clean | Stale data in replicas/snapshots | Verify repair, backups, consistency |
+| Treating `WRITETIME` as business createdAt | Wrong ordering/timestamps | Store domain timestamps explicitly |
 
-## 28. Ma trận kiểm thử tích hợp Cassandra
+## 28. Cassandra Integration Testing Matrix
 
-Một bài học TTL/tombstone cần kiểm thử trên **Cassandra thật** hoặc test cluster gần phiên bản/topology mục tiêu. Unit test mock driver không thể chứng minh compaction, expiration hay zombie risk.
+TTL/tombstone behavior must be verified against **real Cassandra** or a test cluster matching target version and topology. Mocked driver unit tests cannot prove compaction, expiration, or zombie risks.
 
-| Kịch bản | Kỳ vọng cần kiểm chứng |
+| Scenario | Expected verification |
 | --- | --- |
-| INSERT TTL 5 giây | `TTL(col)` giảm rồi value không live |
-| INSERT không TTL | `TTL(col)` là null theo semantics |
-| Bảng có default TTL | Writer không chỉ định TTL áp default |
-| `USING TTL 0` | Value mới không hết hạn theo default |
-| UPDATE chỉ một field với TTL | Field khác không tự refresh |
-| UPDATE giá trị null | Field bị xóa/tombstone, không phải BSON Null |
-| Bind UNSET | Field không bị ghi đè |
-| Bind NULL | Field bị xóa theo CQL |
-| DELETE một cell | Các regular values khác còn |
-| DELETE một row | Row không xuất hiện ở lần read hợp lệ |
-| DELETE partition | Các clustering rows bị xóa logic |
-| LWT `IF EXISTS` | Phân biệt điều kiện không thỏa với exception |
-| Replica offline lúc DELETE | Repair/failover có giữ deletion? |
-| Offline vượt grace | Test/recovery runbook tránh zombie |
-| Nhiều expired cells | Read tombstone scan/latency tăng thế nào |
-| Compaction sau grace | Disk giảm khi đủ điều kiện, không đúng thời điểm cố định |
-| TWCS time-series append-only | SSTable hết hạn có được drop an toàn |
-| TWCS có late write | Có làm giảm hiệu quả drop |
-| TTL gần giới hạn 2038 | Server xử lý overflow theo cấu hình |
-| Timeout sau DELETE | App không báo chắc chắn rollback |
-| Retention/restore | Snapshot cũ có tạo lại data đã xóa không |
+| INSERT 5-second TTL | `TTL(col)` counts down, then value stops being live |
+| INSERT without TTL | `TTL(col)` returns null per semantics |
+| Table with default TTL | Writer omitting TTL inherits default |
+| `USING TTL 0` | New value does not expire by default |
+| UPDATE single field with TTL | Sibling fields do not refresh |
+| UPDATE null value | Field deleted/tombstoned, unlike BSON Null |
+| Bind UNSET | Field not overwritten |
+| Bind NULL | Field deleted per CQL |
+| DELETE single cell | Other regular values remain |
+| DELETE single row | Row absent from valid reads |
+| DELETE partition | Clustering rows logically deleted |
+| LWT `IF EXISTS` | Distinguishes condition-not-met from exception |
+| Replica offline during DELETE | Repair/failover preserves deletion |
+| Offline past grace | Recovery runbook prevents zombies |
+| Many expired cells | Measures tombstone scan/latency growth |
+| Compaction post-grace | Disk drops when safe, not at fixed instant |
+| Append-only TWCS time-series | Expired SSTables drop safely |
+| TWCS with late writes | Measures impact on SSTable drops |
+| TTL near 2038 limit | Server handles overflow per config |
+| Timeout after DELETE | App never falsely asserts guaranteed rollback |
+| Retention/restore | Old snapshot does not resurrect deleted data |
 
-### 28.1. Ví dụ JUnit lõi cho TTL
+### 28.1. Core JUnit Example for TTL
 
 ```java
 @Test
@@ -1231,122 +1231,122 @@ void ttlCanBeObservedThenDataExpires() {
     assertEquals("Lan", before.getString("display_name"));
     assertFalse(before.isNull("remaining"));
 
-    // Test thực tế dùng Awaitility/polling có deadline đủ lớn.
-    // Không dùng sleep cố định để suy đoán compaction/disk cleanup.
+    // Real tests use Awaitility/polling with sufficient timeout.
+    // Never use fixed sleeps to guess compaction/disk cleanup.
 }
 ```
 
-Ví dụ là **phần lõi** test, cần Spring/JUnit setup hoặc Testcontainers/local Cassandra, cách tạo session và cleanup data. Để kiểm tra expiration, polling có timeout và assertion row không còn live; không coi TTL hết là bằng chứng tombstone đã bị purge.
+This is a **core test fragment**; wire it with Spring/JUnit or Testcontainers/local Cassandra, session lifecycle, and cleanup. To verify expiration, poll with timeouts and assert the row is no longer live—never treat expiration as proof tombstones were purged.
 
-### 28.2. Test concurrency/repair không làm trên production
+### 28.2. Never Run Concurrency/Repair Chaos Tests on Production
 
-Fault injection node offline, repair, compaction hoặc disk full cần môi trường cô lập và runbook. Không tự chạy test `gc_grace_seconds=0` trên bảng production để thấy “nó dọn nhanh hơn” rồi kết luận an toàn.
+Node-offline fault injection, heavy repair, compaction, or disk-full tests require isolated environments and runbooks. Never set `gc_grace_seconds=0` on a production table just to see "faster cleanup" and assume it is safe.
 
-## 29. Bài tập tình huống
+## 29. Scenario Exercises
 
-### Bài tập A: Vì sao row có thể tồn tại sau khi một cột hết TTL?
+### Exercise A: Why Can a Row Persist After One Column's TTL Expires?
 
-U-301 có `display_name` và `phone` cùng TTL 60 giây. Sau 30 giây, app cập nhật `phone` với TTL 300 giây.
+U-301 has `display_name` and `phone` both written with a 60-second TTL. After 30 seconds, the app updates `phone` with a 300-second TTL.
 
-**Câu hỏi:** sau tổng cộng 70 giây kể từ insert, row có thể trông thế nào?
+**Question:** 70 seconds after the initial insert, what does the row look like?
 
-**Gợi ý:** `display_name` đã hết TTL, `phone` vẫn live do được viết lại. Không có quy luật “cả row biến mất vì TTL của insert ban đầu”.
+**Hint:** `display_name` has expired, while `phone` remains live because it was rewritten. There is no rule saying "the whole row vanishes based on the first insert's TTL."
 
-### Bài tập B: Xóa xong sao disk không giảm?
+### Exercise B: Why Doesn't Disk Usage Drop After Deleting?
 
-Ứng dụng DELETE 100.000 events, truy vấn trả ít row hơn nhưng disk gần như không đổi.
+An application runs DELETE on 100,000 events; queries return fewer rows, yet disk usage barely moves.
 
-**Gợi ý:** DELETE ghi tombstone, old SSTables còn, compaction cần thời gian/grace/an toàn với SSTables khác. Không hạ grace mù hoặc chạy major compaction hàng loạt.
+**Hint:** DELETE writes tombstones while old SSTables remain; compaction needs time, grace, and safety across other SSTables. Never blindly drop grace or run blanket major compactions.
 
-### Bài tập C: Node trở lại sau 14 ngày
+### Exercise C: Node Returns After 14 Days
 
-RF=3, C offline từ ngày 1, DELETE xảy ra ngày 2; `gc_grace_seconds`=10 ngày. Ngày 15 C quay lại.
+RF=3; C goes offline day 1; DELETE happens day 2; `gc_grace_seconds` = 10 days. On day 15, C rejoins.
 
-**Câu hỏi:** nguy cơ gì và giải pháp vận hành?
+**Question:** What is the risk and operational fix?
 
-**Gợi ý:** tombstone có thể đã được purge ở A/B trước khi C nhận deletion; dữ liệu cũ có thể resurrect. Phải theo quy trình node replacement/rebuild/repair an toàn, không đưa C vào như replica bình thường không kiểm tra.
+**Hint:** Tombstones may already have been purged on A/B before C saw the deletion, risking stale data resurrection. Follow safe node replacement/rebuild/repair procedures rather than re-admitting C as a normal replica unchecked.
 
-### Bài tập D: PATCH Java sinh quá nhiều tombstone
+### Exercise D: Java PATCH Generating Excessive Tombstones
 
-Một DTO chỉ gửi `display_name`, nhưng mapper bind `phone=null` vào `UPDATE SET phone=?`.
+A DTO carries only `display_name`, yet the mapper binds `phone=null` into `UPDATE SET phone=?`.
 
-**Gợi ý:** null là mutation xóa cell; phân biệt trường không có trong payload với explicit null, dùng UNSET hoặc không gửi update cho phone.
+**Hint:** Null acts as a cell deletion; separate absent payload fields from explicit nulls, using UNSET or skipping `phone` in the update.
 
-### Bài tập E: TTL và retries
+### Exercise E: TTL and Retries
 
-Đơn hàng hết hạn chính xác 10:00. Lúc 09:00, client gửi mutation `USING TTL 3600`; timeout. Lúc 09:30, client retry cùng TTL.
+An order expires at exactly 10:00. At 09:00, the client sends `USING TTL 3600` and times out. At 09:30, the client retries the same TTL.
 
-**Gợi ý:** lần retry có thể thay expiration thành 10:30. Tính TTL từ `expiresAt=10:00` cố định, kiểm soát operation ID và việc retry sau khi commit chưa rõ.
+**Hint:** The retry pushes expiration to 10:30. Compute TTL from fixed `expiresAt=10:00`, enforce operation IDs, and handle retries after ambiguous commits carefully.
 
-### Bài tập F: TWCS nhưng bảng vẫn phình
+### Exercise F: TWCS Table Still Bloating
 
-Bảng event dùng TWCS, hầu hết TTL 30 ngày nhưng mỗi event được UPDATE tags/metadata hàng ngày, một số field không TTL.
+An event table uses TWCS with mostly 30-day TTL, but each event gets daily `tags`/metadata updates and some fields have no TTL.
 
-**Gợi ý:** late updates, mixed TTL/no-TTL và data từ nhiều cửa sổ làm SSTable khó hết hạn toàn phần. Xem xét immutable time series, tách metadata sống lâu và đánh giá compaction strategy khác.
+**Hint:** Late updates, mixed TTL/no-TTL, and cross-window writes keep SSTables from expiring cleanly. Consider immutable time-series, splitting long-lived metadata, and evaluating another compaction strategy.
 
-### Bài tập G: `LIMIT 10` vẫn timeout
+### Exercise G: `LIMIT 10` Still Times Out
 
-Partition có một triệu row, 99% đã TTL expired. Java query có `LIMIT 10`.
+A partition contains one million rows, 99% TTL-expired. Java queries with `LIMIT 10`.
 
-**Gợi ý:** Cassandra có thể phải scan/hòa giải nhiều tombstone để tìm 10 row live. Bucket nhỏ, retention/data model phù hợp và đo tombstone scans; không chỉ tăng timeout.
+**Hint:** Cassandra may scan and reconcile huge numbers of tombstones to locate 10 live rows. Use smaller buckets, proper retention/modeling, and measure tombstone scans instead of just raising timeouts.
 
-### Bài tập H: Xóa dữ liệu cá nhân bằng TTL
+### Exercise H: Erasing Personal Data via TTL
 
-Security team yêu cầu xóa tài khoản và dữ liệu liên quan ngay, ứng dụng đặt TTL=1 ngày rồi báo “đã xóa”.
+Security demands immediate deletion of an account and its data; the app sets TTL=1 day and reports "deleted."
 
-**Gợi ý:** TTL chưa hết và không có cơ chế xóa logical ngay; khi hết, dữ liệu cũ vẫn có thể trong SSTable, snapshots và backups. Cần explicit deletion, replica repair, backup retention và quy trình chứng minh theo policy.
+**Hint:** TTL has not even expired yet and does not delete immediately; even after expiry, old bytes linger in SSTables, snapshots, and backups. Implement explicit deletion, replica repair, backup retention, and policy-compliant verification.
 
-## 30. Checklist review code và thiết kế Cassandra TTL
+## 30. Code & Design Review Checklist for Cassandra TTL
 
-1. Field nào chịu TTL, TTL theo giây hay mili-giây?
-2. TTL là **per write/cell value** hay policy mặc định bảng? Có writer nào dùng TTL 0?
-3. Có cột sống lâu hơn các cột khác trong cùng aggregate không?
-4. Đã phân biệt **field không gửi** với **explicit null/delete** ở Java chưa?
-5. Mutation có tạo tombstone không cần thiết không?
-6. Bảng có counter hoặc kiểu dữ liệu không hỗ trợ TTL như mong đợi không?
-7. `TTL(column)` và `WRITETIME(column)` được dùng đúng ý nghĩa chưa?
-8. CQL DELETE tác động cell, row, range hay partition?
-9. Partition có giới hạn kích thước và clustering access pattern rõ không?
-10. Có trộn TTL/no-TTL hoặc nhiều TTL chênh lệch trong cùng workload không?
-11. Compaction strategy có phù hợp Cassandra version và workload thực không?
-12. Có dùng TWCS trên immutable time-series thay vì update nhiều lần không?
-13. Có bật tùy chọn compaction “unsafe” mà chưa đánh giá rủi ro không?
-14. `gc_grace_seconds` có được chọn theo repair/downtime/failure model?
-15. Repair có lịch, monitoring và buffer để hoàn tất trước grace không?
-16. Node offline quá grace có runbook rebuild/recovery, tránh zombie không?
-17. Tombstone warnings/scan histograms/read P99 có được quan sát không?
-18. `LIMIT`/paging có bị hiểu nhầm là giới hạn tombstone scan không?
-19. Đã phân biệt logical deletion với physical cleanup và backup retention chưa?
-20. Timeout sau DELETE/UPDATE có được phân loại UNKNOWN và đối soát không?
-21. Retry ghi TTL có làm thay đổi deadline nghiệp vụ không?
-22. Đồng hồ và custom write timestamps có được kiểm soát không?
-23. Dữ liệu hết hạn có bị lưu ở Redis/MongoDB/Neo4j projection lâu hơn không?
-24. Integration tests có xác minh TTL, field-level delete, compaction và replica failure không?
-25. Có tài liệu rõ điều gì được phép mất và khi nào xóa phải được chứng minh trên mọi bản sao không?
+1. Which fields carry TTL, and is TTL measured in seconds vs. milliseconds?
+2. Is TTL set **per write/cell** or by table default? Does any writer pass TTL 0?
+3. Do any columns outlive sibling columns inside the same aggregate?
+4. Does Java distinguish **omitted fields** from **explicit null/deletes**?
+5. Are mutations generating unnecessary tombstones?
+6. Does the table contain counters or types that handle TTL differently?
+7. Are `TTL(column)` and `WRITETIME(column)` interpreted accurately?
+8. Does CQL DELETE target a cell, row, range, or whole partition?
+9. Do partitions have bounded sizes and clear clustering access patterns?
+10. Are TTL and non-TTL values—or widely varying TTLs—mixed in the same workload?
+11. Does the compaction strategy fit the Cassandra version and real workload?
+12. Is TWCS reserved for nearly immutable time-series rather than heavily updated tables?
+13. Are any "unsafe" compaction options enabled without full risk review?
+14. Is `gc_grace_seconds` aligned with repair cadence, downtime, and failure models?
+15. Are repairs scheduled, monitored, and buffered to finish inside grace?
+16. Is there a rebuild/recovery runbook for nodes offline past grace to prevent zombies?
+17. Are tombstone warnings, scan histograms, and read P99 monitored?
+18. Is `LIMIT`/paging mistakenly assumed to cap tombstone scans?
+19. Are logical deletion, physical cleanup, and backup retention clearly separated?
+20. Are timeouts after DELETE/UPDATE classified as UNKNOWN and reconciled?
+21. Can TTL write retries shift business deadlines?
+22. Are clocks and custom write timestamps controlled?
+23. Could expired data live longer in Redis, MongoDB, or Neo4j projections?
+24. Do integration tests cover TTLs, field deletes, compaction, and replica failures?
+25. Is it documented what may be lost and when deletion must be proven across all copies?
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- **TTL là hết hiệu lực logic của giá trị**, không đồng nghĩa xóa disk ngay; giá trị đã hết hạn được xử lý như dữ liệu bị đánh dấu xóa.
-- **Tombstone ghi lại việc xóa theo timestamp**, giúp dữ liệu cũ trên SSTable hoặc replica không dễ xuất hiện lại.
-- **DELETE/cập nhật null có thể tạo tombstone**; Java Driver `NULL` khác `UNSET`.
-- **TTL áp dụng cho các value được ghi**, không phải một thời gian sống duy nhất bất biến của cả row; cập nhật từng cột có thể làm TTL khác nhau.
-- **`TTL(column)` trả số giây còn lại**, `WRITETIME(column)` là metadata của write timestamp, không phải business createdAt.
-- **`gc_grace_seconds` là cửa sổ bảo vệ deletion trước khi tombstone đủ điều kiện dọn**, không phải TTL bổ sung hay lịch giải phóng disk chính xác.
-- **Compaction chỉ purge khi an toàn**, phụ thuộc SSTable cũ, repaired/unrepaired state và policy; grace hết không ép disk giảm.
-- **Replica vắng mặt quá lâu có thể gây zombie resurrection** nếu tombstone đã bị purge. Repair/downtime plan và recovery runbook rất quan trọng.
-- **Nhiều tombstone làm read path tốn kém** ngay cả khi `LIMIT` nhỏ hoặc ít row live; cần đo partition size, tombstone scan và P99.
-- **TWCS phù hợp với time-series gần như immutable và TTL đều**, không phải đáp án mặc định cho mọi bảng; update muộn/mixed TTL có thể cản dọn SSTable.
-- **Retry sau timeout không luôn an toàn**: DELETE có timestamp, TTL tương đối và version của data có thể thay đổi; dùng operation ID/absolute deadline khi cần.
-- **Privacy và retention cần quy trình xuyên replica, snapshot, backup và projections**, không chỉ một lệnh DELETE hoặc một TTL.
+- **TTL is logical value expiration**, not immediate disk erasure; expired values behave like deletion-marked data.
+- **Tombstones record deletions with timestamps**, preventing stale data in SSTables or replicas from reappearing.
+- **DELETE and null updates generate tombstones**; Java Driver `NULL` differs from `UNSET`.
+- **TTL applies per written value**, not as one immutable row-wide lifetime; column-level updates can desynchronize TTLs.
+- **`TTL(column)` returns remaining seconds**; `WRITETIME(column)` is write-timestamp reconciliation metadata, not business createdAt.
+- **`gc_grace_seconds` is the deletion-propagation safety window** before tombstones become eligible for GC—not extra TTL or a fixed disk-freeing timer.
+- **Compaction purges only when safe**, depending on older SSTables, repaired state, and policies; passing grace does not force immediate disk shrinkage.
+- **Long-absent replicas risk zombie resurrection** if tombstones are purged beforehand. Repair/downtime plans and recovery runbooks are critical.
+- **Heavy tombstones make reads expensive** even with small `LIMIT` or few live rows; track partition sizes, tombstone scans, and P99.
+- **TWCS fits nearly immutable time-series with uniform TTL**, not every table by default; late updates and mixed TTLs block SSTable drops.
+- **Retries after timeouts are not always safe**: DELETE timestamps, relative TTLs, and data versions shift; use operation IDs and absolute deadlines when needed.
+- **Privacy and retention require workflows spanning replicas, snapshots, backups, and projections**, not just a single DELETE or TTL.
 
-## 32. Tài liệu đối chiếu
+## 32. Reference Documentation
 
-Các hành vi/version-sensitive nên được kiểm tra trực tiếp với tài liệu Apache Cassandra tương ứng phiên bản cụm đang chạy:
+Version-sensitive behaviors should be verified directly against Apache Cassandra documentation for your running cluster version:
 
-- [Apache Cassandra — Tombstones và zombie resurrection](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/tombstones.html)
-- [Apache Cassandra — Compaction overview](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/overview.html)
+- [Apache Cassandra — Tombstones and Zombie Resurrection](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/tombstones.html)
+- [Apache Cassandra — Compaction Overview](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/overview.html)
 - [Apache Cassandra — Time Window Compaction Strategy](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/twcs.html)
-- [Apache Cassandra — CQL Data Manipulation, TTL và TIMESTAMP](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)
-- [Apache Cassandra — CREATE TABLE options](https://cassandra.apache.org/doc/stable/cassandra/reference/cql-commands/create-table.html)
+- [Apache Cassandra — CQL Data Manipulation, TTL, and TIMESTAMP](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)
+- [Apache Cassandra — CREATE TABLE Options](https://cassandra.apache.org/doc/stable/cassandra/reference/cql-commands/create-table.html)
 
-Hướng dẫn trên đặt trọng tâm vào ngữ nghĩa và cách kiểm chứng; giá trị mặc định, API, tên metric và tùy chọn compaction có thể khác theo phiên bản Cassandra, driver và dịch vụ managed.
+This guide emphasizes semantics and verification; defaults, APIs, metric names, and compaction options may vary across Cassandra versions, drivers, and managed services.

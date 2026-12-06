@@ -1,216 +1,216 @@
-# Giới hạn quyền, thiết bị và khả năng truy cập máy chủ
+# Limiting Privileges, Devices, and Host Access
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao tiến trình trong Docker container vẫn có thể ảnh hưởng đến **Linux host**, dù được đặt trong namespace riêng.
-- Phân biệt danh tính người dùng, Linux capabilities, seccomp, cơ chế bảo vệ của Linux Security Modules (LSM) và cấu hình `no-new-privileges`.
-- Chọn cách cấp quyền truy cập **thiết bị, thư mục, socket, network và namespace của host** theo nguyên tắc quyền tối thiểu.
-- Hiểu tác dụng và giới hạn của `--privileged`, `--device`, `--read-only`, `--user`, `--cap-drop`, `--security-opt` và các tùy chọn liên quan.
-- Viết cấu hình chạy bằng Docker CLI/Compose, xác minh bằng `docker inspect` và xử lý lỗi permission mà không tùy tiện mở toàn bộ quyền.
+- Explain why a process inside a Docker container can still affect the **Linux host**, even when placed in separate namespaces.
+- Distinguish user identity, Linux capabilities, seccomp, Linux Security Modules (LSM) protections, and the `no-new-privileges` setting.
+- Grant access to **host devices, directories, sockets, networks, and namespaces** following least-privilege principles.
+- Understand the effects and limits of `--privileged`, `--device`, `--read-only`, `--user`, `--cap-drop`, `--security-opt`, and related options.
+- Write runtime configurations in Docker CLI/Compose, verify them with `docker inspect`, and troubleshoot permission errors without opening up full privileges arbitrarily.
 
-## 1. Vì sao container cần giới hạn quyền truy cập host?
+## 1. Why Do Containers Need Host Access Restrictions?
 
-Docker sử dụng Linux namespaces để tạo các góc nhìn riêng về tiến trình, mạng, mount và tài nguyên khác. Cgroups giới hạn mức tiêu thụ CPU, bộ nhớ, số tác vụ. Tuy nhiên, container Linux **chia sẻ Linux kernel** với môi trường đang chạy Docker Engine. Các tiến trình trong container vẫn đưa system call tới kernel đó.
+Docker uses Linux namespaces to create isolated views of processes, networking, mounts, and other resources. Cgroups cap CPU, memory, and task counts. However, Linux containers **share the Linux kernel** with the host environment running Docker Engine. Processes inside a container still issue system calls to that kernel.
 
-Giả sử một dịch vụ nhận file do người dùng tải lên. Nếu xảy ra lỗ hổng thực thi mã từ xa trong ứng dụng, mã tấn công sẽ chạy với **quyền của tiến trình container**. Hậu quả phụ thuộc vào việc container được phép gọi system call nào, sở hữu capability gì, nhìn thấy host mount nào, truy cập network/thiết bị nào và có điều khiển được Docker Engine hay không.
+Suppose a service accepts user-uploaded files. If a remote code execution vulnerability occurs in the app, the attacker's code executes with **the privileges of the container process**. The impact depends on which system calls the container may invoke, which capabilities it holds, which host mounts it can see, which networks/devices it can reach, and whether it can control Docker Engine.
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng trong container<br/>có thể bị lỗi hoặc khai thác"] --> U["Danh tính UID/GID<br/>user namespace"]
-    U --> C["Linux capabilities<br/>và no-new-privileges"]
-    C --> S["Seccomp + AppArmor/SELinux<br/>nếu được áp dụng"]
-    S --> N["Namespace, mount,<br/>device cgroup"]
-    N --> K["Linux kernel và tài nguyên host"]
-    O["Docker daemon / API<br/>đường quản trị đặc quyền"] -. "Nếu được cấp quyền truy cập" .-> K
+    A["Application inside container<br/>may have bugs or be exploited"] --> U["UID/GID identity<br/>user namespace"]
+    U --> C["Linux capabilities<br/>and no-new-privileges"]
+    C --> S["Seccomp + AppArmor/SELinux<br/>if enforced"]
+    S --> N["Namespaces, mounts,<br/>device cgroup"]
+    N --> K["Linux kernel and host resources"]
+    O["Docker daemon / API<br/>privileged control plane"] -. "If access is granted" .-> K
     A -. "Mount Docker socket / API" .-> O
 ~~~
 
-Các lớp kiểm soát phối hợp để giảm tác động của một tiến trình bị xâm nhập. **Không một tùy chọn đơn lẻ nào biến container thành máy ảo có kernel riêng hay bảo đảm cách ly tuyệt đối.** Trong thực tế, cần đặt câu hỏi: ứng dụng cần quyền gì để chạy đúng và điều gì xảy ra nếu quyền đó bị lạm dụng?
+Control layers work together to contain the blast radius of a compromised process. **No single option turns a container into a VM with its own kernel or guarantees absolute isolation.** In practice, ask: what privileges does the application genuinely need to function, and what happens if those privileges are abused?
 
-## 2. Bản đồ các cơ chế kiểm soát ở runtime
+## 2. Map of Runtime Control Mechanisms
 
-| Cơ chế | Điều khiển chủ yếu | Ví dụ Docker | Điều không thể thay thế |
+| Mechanism | Primarily controls | Docker example | What it cannot replace |
 | --- | --- | --- | --- |
-| **UID/GID** | Danh tính dùng để kiểm tra quyền trên file/process | `--user 10001:10001` | Không thay thế capability, seccomp hoặc kiểm soát thiết bị. |
-| **User namespace** | Ánh xạ UID/GID giữa container và host | Cấu hình userns-remap/rootless; `--userns` trong trường hợp phù hợp | Không tự chặn mọi system call và mount nguy hiểm. |
-| **Capabilities** | Phân rã các quyền đặc biệt truyền thống của root | `--cap-drop ALL`, `--cap-add NET_BIND_SERVICE` | Không tạo giới hạn CPU/RAM hoặc ngăn mọi cách leo thang qua lỗi kernel. |
-| **Seccomp** | Lọc một tập system call và đối số theo chính sách | `--security-opt seccomp=...` | Không thay thế kiểm soát quyền file hoặc network. |
-| **AppArmor/SELinux** | Chính sách kiểm soát truy cập bắt buộc, tùy hỗ trợ host | `--security-opt apparmor=...`, thiết lập label | Không tự cấp hoặc thu hồi namespace. |
-| **no-new-privileges** | Ngăn cơ chế `execve` mang lại đặc quyền mới cho tiến trình và con của nó | `--security-opt no-new-privileges` | Không thu hồi tất cả quyền hiện có. |
-| **Mount read-only / tmpfs** | Nơi nào được phép ghi; dữ liệu tồn tại bao lâu | `--read-only`, `--mount ...readonly`, `--tmpfs` | Không ngăn truy cập mạng hay Docker API. |
-| **Device access** | Thiết bị host được ánh xạ vào container và quyền thao tác | `--device`, `--device-cgroup-rule` | Không đảm bảo driver an toàn; device vẫn thuộc host. |
-| **Namespace sharing** | Chia sẻ tài nguyên host thay vì sử dụng namespace riêng | `--pid=host`, `--network=host`, `--ipc=host` | Không tự cấp mọi quyền của host, nhưng mở rộng phạm vi thấy/ảnh hưởng. |
-| **Cgroups / ulimits** | Tài nguyên và số lượng đối tượng mà tiến trình được dùng | `--memory`, `--pids-limit`, `--ulimit` | Không thay thế xác thực và phân quyền truy cập. |
+| **UID/GID** | Identity used for file/process permission checks | `--user 10001:10001` | Does not replace capabilities, seccomp, or device controls. |
+| **User namespace** | Maps UID/GID between container and host | `userns-remap`/rootless config; `--userns` where applicable | Does not automatically block all dangerous syscalls or mounts. |
+| **Capabilities** | Splits traditional root superpowers into discrete privileges | `--cap-drop ALL`, `--cap-add NET_BIND_SERVICE` | Does not cap CPU/RAM or prevent every kernel-bug escalation. |
+| **Seccomp** | Filters a set of system calls and arguments by policy | `--security-opt seccomp=...` | Does not replace file permission or network controls. |
+| **AppArmor/SELinux** | Mandatory access control policies, subject to host support | `--security-opt apparmor=...`, label settings | Does not automatically assign or revoke namespaces. |
+| **no-new-privileges** | Prevents `execve` from granting new privileges to the process or children | `--security-opt no-new-privileges` | Does not revoke already-held privileges. |
+| **Read-only mounts / tmpfs** | Where writes are permitted; how long data lasts | `--read-only`, `--mount ...readonly`, `--tmpfs` | Does not block network access or Docker API calls. |
+| **Device access** | Host devices mapped into the container and allowed operations | `--device`, `--device-cgroup-rule` | Does not make drivers safe; devices still belong to the host. |
+| **Namespace sharing** | Shares host resources instead of creating separate namespaces | `--pid=host`, `--network=host`, `--ipc=host` | Does not grant all host privileges itself, yet widens visibility/reach. |
+| **Cgroups / ulimits** | Resources and object counts a process may consume | `--memory`, `--pids-limit`, `--ulimit` | Does not replace authentication or access control. |
 
-Mỗi lựa chọn đều liên quan một **ranh giới tin cậy**. Ví dụ, `--network=host` ảnh hưởng đến không gian mạng; `--device` liên quan tài nguyên phần cứng; `--mount` liên quan dữ liệu và file hệ thống; quyền Docker API có thể cho phép tạo container với cấu hình mạnh hơn.
+Every choice touches a **trust boundary**. For example, `--network=host` affects network isolation; `--device` touches hardware resources; `--mount` exposes data and filesystems; Docker API access can allow creating containers with broader privileges.
 
-## 3. UID/GID trong container: root bên trong có nghĩa gì?
+## 3. UID/GID Inside a Container: What Does Root Inside Mean?
 
-Ứng dụng chạy dưới **UID 0** trong container thường có nhiều quyền hơn một tiến trình không phải root trong cùng không gian tên và trong các capability được cho phép. Tuy nhiên, quyền đó còn phụ thuộc user namespace, capability, mount, LSM và cách Docker daemon vận hành.
+An application running as **UID 0** inside a container normally holds more power than a non-root process within its namespaces and allowed capabilities. Still, effective authority depends on user namespaces, capabilities, mounts, LSMs, and how the Docker daemon operates.
 
-Nếu image cấu hình `USER` trong Dockerfile, Docker sử dụng người dùng đó khi tạo container, trừ khi bị ghi đè. Khi không được chỉ định, nhiều image chạy bằng root theo mặc định. Bạn có thể chọn danh tính runtime mà không cần sửa image:
+If an image configures `USER` in its Dockerfile, Docker uses that user when creating containers unless overridden. When omitted, many images run as root by default. You can pick a runtime identity without editing the image:
 
 ~~~bash
 docker run --rm --user 10001:10001 alpine:3.21 id
 ~~~
 
-Lệnh `id` cho thấy UID và GID của tiến trình trong container. Đây là cách **giảm quyền theo mô hình người dùng Unix**, nhưng có thể khiến ứng dụng không đọc hoặc ghi được một số đường dẫn; cần chuẩn bị quyền sở hữu file, volume và thư mục ghi trước khi triển khai.
+`id` shows the process's UID and GID inside the container. This provides **Unix user-model privilege reduction**, though it may prevent the app from reading or writing certain paths; prepare file, volume, and writable directory ownership before deploying.
 
-### User namespace và quyền trên host
+### User namespaces and host permissions
 
-Trong một user namespace, **UID 0 bên trong** có thể được ánh xạ sang **UID không đặc quyền bên ngoài**. Docker hỗ trợ các mô hình như `userns-remap` và **rootless mode**, nhưng chúng không giống hệt nhau:
+Inside a user namespace, **UID 0 inside** can map to an **unprivileged UID outside**. Docker supports `userns-remap` and **rootless mode**, though they are not identical:
 
-- **userns-remap:** Docker daemon có thể vẫn chạy với quyền root; danh tính container được ánh xạ sang ID không đặc quyền trên host.
-- **Rootless Docker:** Docker daemon và container được chạy dưới người dùng không phải root, với các điều kiện và giới hạn tính năng tùy kernel/cấu hình host.
-- **Chạy bằng `--user`:** chỉ chọn UID/GID tiến trình, không đồng nghĩa đã bật user namespace hoặc chuyển Docker daemon sang rootless.
+- **userns-remap:** the Docker daemon may still run as root, while container identities map to unprivileged IDs on the host.
+- **Rootless Docker:** both the Docker daemon and containers run under a non-root user, subject to kernel/host prerequisites and feature limits.
+- **Running with `--user`:** sets only the process UID/GID; it does not enable user namespaces or make the Docker daemon rootless.
 
-Trong một số cách triển khai, `--userns=host` có thể làm container **không dùng ánh xạ user namespace** theo chính sách remap của daemon. Do đó không dùng tùy chọn này như cách “sửa nhanh” lỗi quyền file mà chưa hiểu tác động bảo mật.
+In some setups, `--userns=host` lets a container **bypass the daemon's user namespace remapping policy**. Never use that flag as a "quick fix" for file permission errors without evaluating the security impact.
 
-**Lưu ý về bind mount:** UID/GID trên file host và UID/GID nhìn thấy trong container có thể khác nếu ánh xạ user namespace được bật. Khi một container không ghi được volume, cần xem kết hợp `id`, `ls -ln` và cấu hình user namespace; không mặc định sửa bằng `chmod 777`.
+**Note on bind mounts:** host file UID/GIDs and container-visible UID/GIDs can differ when user namespace remapping is enabled. When a container cannot write to a volume, inspect `id`, `ls -ln`, and user namespace settings together; never default to `chmod 777`.
 
-## 4. Linux capabilities: tách quyền của root thành từng khả năng
+## 4. Linux Capabilities: Splitting Root into Discrete Abilities
 
-Trên Linux, một phần quyền đặc biệt của root được chia thành nhiều **capabilities** như quyền cấu hình mạng, thay đổi chủ sở hữu file, phát tín hiệu cho tiến trình, mount filesystem hoặc can thiệp cấu hình hệ thống.
+On Linux, portions of root's special powers are broken down into **capabilities**, such as configuring network interfaces, changing file ownership, signaling processes, mounting filesystems, or altering system configuration.
 
-Docker thông thường cấp cho container một **tập capability mặc định bị giới hạn**. Có thể giảm hoặc bổ sung có chủ đích:
+Docker normally gives containers a **restricted default capability set**. You can drop or add deliberately:
 
 ~~~bash
-# Chạy không giữ capability do Docker cấp mặc định
+# Run retaining zero default Docker capabilities
 docker run --rm --cap-drop ALL alpine:3.21 id
 
-# Chỉ thêm capability cần thiết sau khi đã giảm toàn bộ
+# Add back only a needed capability after dropping all
 docker run --rm --cap-drop ALL --cap-add NET_BIND_SERVICE \
   alpine:3.21 sh -c 'echo "Capability configured"'
 ~~~
 
-Ví dụ thứ hai chỉ minh họa cách khai báo: chương trình `echo` không thực sự cần `NET_BIND_SERVICE`. Capability này thường liên quan khả năng bind cổng TCP/UDP đặc quyền theo chính sách kernel, nhưng ngưỡng cổng thấp cũng phụ thuộc cấu hình như `net.ipv4.ip_unprivileged_port_start` trong môi trường Linux cụ thể.
+The second example merely shows the syntax: `echo` does not actually need `NET_BIND_SERVICE`. That capability governs binding privileged TCP/UDP ports per kernel policy, though the low-port threshold also depends on kernel settings such as `net.ipv4.ip_unprivileged_port_start` in the specific Linux environment.
 
-| Capability | Khả năng có thể liên quan | Lưu ý cấp quyền |
+| Capability | Related powers | Granting notes |
 | --- | --- | --- |
-| `NET_BIND_SERVICE` | Bind các cổng mạng được hệ thống coi là đặc quyền. | Chỉ thêm nếu ứng dụng thật sự cần. |
-| `NET_ADMIN` | Nhiều thao tác quản trị giao diện/tuyến/cấu hình mạng. | Quyền rộng; cân nhắc giải pháp quản trị ngoài container. |
-| `SYS_PTRACE` | Một số thao tác tracing/debug process. | Dành cho ca chẩn đoán có kiểm soát, có thêm ràng buộc khác. |
-| `SYS_ADMIN` | Nhiều thao tác quản trị hệ thống khác nhau. | **Rất rộng**, không phải “chìa khóa nhỏ” để chạy một lệnh lỗi. |
-| `MKNOD` | Tạo node thiết bị với điều kiện bổ sung. | Vẫn chịu thiết bị cgroup và quyền kernel. |
+| `NET_BIND_SERVICE` | Bind network ports considered privileged by the system. | Add only if the application truly needs it. |
+| `NET_ADMIN` | Broad interface/routing/network configuration operations. | Wide privilege; consider host/external management instead. |
+| `SYS_PTRACE` | Certain process tracing/debugging operations. | For controlled diagnostics with extra constraints. |
+| `SYS_ADMIN` | Numerous system administration operations. | **Very broad**, not a "small key" to fix a failing command. |
+| `MKNOD` | Create device nodes under additional conditions. | Still constrained by device cgroups and kernel checks. |
 
-**Capability không đồng nghĩa đảm bảo hành động được phép:** một thao tác vẫn có thể bị chặn bởi UID/GID, seccomp, LSM, namespace, device cgroup hoặc chính sách host. Khi gặp “Operation not permitted”, cần xác định tầng chặn thật trước khi thêm capability.
+**Having a capability does not guarantee an action succeeds:** operations can still be blocked by UID/GID, seccomp, LSMs, namespaces, device cgroups, or host policy. On "Operation not permitted", identify which layer actually denied it before adding capabilities.
 
-### Không đồng nhất `--cap-add ALL` với `--privileged`
+### Do not equate `--cap-add ALL` with `--privileged`
 
-`--cap-add ALL` yêu cầu thêm nhiều capability mà runtime hỗ trợ, nhưng `--privileged` mở rộng **nhiều cơ chế hơn**: quyền đối với thiết bị và một số chính sách cách ly/bảo vệ cũng có thể bị nới lỏng. Cả hai đều không phù hợp làm lựa chọn mặc định cho ứng dụng nhận dữ liệu không tin cậy.
+`--cap-add ALL` adds all capabilities supported by the runtime, whereas `--privileged` relaxes **even more mechanisms**: access to host devices and several isolation/protection policies are loosened as well. Neither is suitable as a default for apps handling untrusted input.
 
-## 5. Seccomp và các chính sách bảo vệ bắt buộc
+## 5. Seccomp and Mandatory Access Policies
 
-### 5.1. Seccomp giới hạn system call
+### 5.1. Seccomp filters system calls
 
-Seccomp (secure computing mode, thường qua bộ lọc BPF) cho phép Linux kernel quyết định có chấp nhận một system call hay không dựa trên chính sách đã cấu hình. Docker Engine trên Linux thông thường có **seccomp profile mặc định** để giảm quyền truy cập vào một số thao tác kernel không cần thiết.
+Seccomp (secure computing mode, typically via BPF filters) lets the Linux kernel decide whether to permit a system call based on a configured policy. Docker Engine on Linux normally applies a **default seccomp profile** to block unnecessary kernel operations.
 
-Bạn có thể chỉ định profile tùy biến:
+You can specify a custom profile:
 
 ~~~bash
 docker run --rm --security-opt seccomp=/path/to/profile.json \
   alpine:3.21 true
 ~~~
 
-`/path/to/profile.json` là đường dẫn giả định tới profile seccomp hợp lệ trên máy có Docker CLI/daemon tương ứng với cách Docker xử lý profile. **Không chạy nguyên xi** khi chưa có file profile đã được kiểm tra. Chỉ cho phép một số system call có thể làm ứng dụng không khởi động hoặc gặp lỗi khó đoán vì nhiều thư viện cần lời gọi kernel ở bên dưới.
+`/path/to/profile.json` is an illustrative path to a valid seccomp profile matching how Docker CLI/daemon loads profiles. **Do not run verbatim** without a vetted profile file. Allowing only a tiny syscall subset can prevent apps from starting or cause obscure errors because underlying libraries invoke many syscalls.
 
-Tùy chọn `--security-opt seccomp=unconfined` gỡ lọc seccomp theo cấu hình đó và mở thêm bề mặt tấn công. Chỉ xem đây là phép thử chẩn đoán có kiểm soát, không dùng làm “cách sửa” mặc định cho production.
+`--security-opt seccomp=unconfined` disables seccomp filtering for that container and widens the attack surface. Treat it strictly as a controlled diagnostic test, never as a default production "fix."
 
-### 5.2. AppArmor, SELinux và LSM
+### 5.2. AppArmor, SELinux, and LSM
 
-**Linux Security Modules (LSM)** cung cấp các chính sách truy cập bổ sung. Trên host được cấu hình:
+**Linux Security Modules (LSM)** enforce additional access policies. On configured hosts:
 
-- **AppArmor** có thể gắn một profile giới hạn hành động của tiến trình; Docker có thể áp profile mặc định hoặc một profile được cài đặt riêng.
-- **SELinux** có thể áp label và chính sách type enforcement cho process/file, gồm dữ liệu được mount nếu cấu hình phù hợp.
+- **AppArmor** attaches a profile confining process actions; Docker can apply a default profile or a custom installed one.
+- **SELinux** applies labels and type enforcement to processes/files, including mounted data when configured appropriately.
 
-Chúng hoạt động **cùng** UID/GID, capabilities, namespace và seccomp. Một quyền ghi file có thể bị từ chối dù UID có vẻ đủ vì chính sách LSM trên host.
+They operate **alongside** UID/GID, capabilities, namespaces, and seccomp. A file write may be denied even when UID looks sufficient because of host LSM policies.
 
-Ví dụ cách tham chiếu profile AppArmor đã được host cài:
+Example referencing an AppArmor profile installed on the host:
 
 ~~~bash
 docker run --rm --security-opt apparmor=my-docker-profile \
   alpine:3.21 true
 ~~~
 
-`my-docker-profile` là tên minh họa, phải có profile tồn tại và được hỗ trợ. SELinux không có mặt trên mọi Docker host; hành vi mount label và tùy chọn liên quan cần được thiết kế theo chính sách của distro/hạ tầng.
+`my-docker-profile` is an illustrative name requiring an existing, supported profile. SELinux is not active on every Docker host; mount labeling and related options must match your distribution and infrastructure policies.
 
-### 5.3. `no-new-privileges`: hạn chế leo thang qua exec
+### 5.3. `no-new-privileges`: blocking escalation via exec
 
 ~~~bash
 docker run --rm --security-opt no-new-privileges:true \
   alpine:3.21 id
 ~~~
 
-Thiết lập này yêu cầu kernel không cho tiến trình và tiến trình con có thêm đặc quyền nhờ các cơ chế của `execve`, chẳng hạn chương trình setuid hoặc file capabilities có thể nâng quyền trong điều kiện khác. Nó **không thu hồi tất cả quyền đã tồn tại**, không làm root tự động thành non-root và không thay thế seccomp/LSM.
+This setting tells the kernel not to grant the process or its children additional privileges via `execve`, such as setuid binaries or file capabilities that could otherwise elevate privileges. It **does not strip existing privileges**, turn root into non-root, or replace seccomp/LSM.
 
-Một cấu hình giảm quyền thường dùng **kết hợp**: chạy non-root, drop capabilities không cần, dùng profile seccomp/LSM phù hợp, đặt `no-new-privileges` và giới hạn các mount/thiết bị.
+A hardened configuration typically **combines** controls: non-root execution, dropped unnecessary capabilities, appropriate seccomp/LSM profiles, `no-new-privileges`, and restricted mounts/devices.
 
-## 6. `--privileged`: tại sao tiện nhưng nguy hiểm?
+## 6. `--privileged`: Why Convenient Yet Dangerous?
 
-Khi container không chạy vì lỗi quyền, nhiều hướng dẫn thiếu kiểm soát đề xuất thêm `--privileged`. Tuy nhiên, tùy chọn này làm container có **phạm vi quyền rất rộng**, bao gồm nhiều Linux capabilities, quyền truy cập nhiều thiết bị trên host và thay đổi một số cơ chế bảo vệ so với cấu hình mặc định.
+When a container fails due to permission errors, unvetted guides often suggest adding `--privileged`. However, that flag gives the container **very broad privileges**, including numerous Linux capabilities, access to many host devices, and relaxed protections compared to defaults.
 
-**Tình huống:** Một ứng dụng cần giao tiếp cổng USB để đọc cảm biến. Thay vì chạy container với `--privileged`, nên xác định:
+**Scenario:** An app needs to read sensors over a USB serial port. Instead of running with `--privileged`, determine:
 
-1. Thiết bị cụ thể trên host (ví dụ `/dev/ttyUSB0`) và driver cần thiết.
-2. Quyền truy cập node thiết bị và user/group nào sử dụng được.
-3. Có cần ánh xạ **một thiết bị** bằng `--device` hay không.
-4. Sau khi cấp đúng thiết bị, container có thực sự cần thêm capability nào không.
+1. The specific host device (e.g., `/dev/ttyUSB0`) and required driver.
+2. Device node permissions and which user/group can access it.
+3. Whether mapping **that single device** with `--device` suffices.
+4. Whether the container truly needs any extra capability once the right device is mapped.
 
-Chỉ những tác vụ hạ tầng đặc biệt (ví dụ một số container làm nhiệm vụ quản trị host với cơ chế kiểm soát chặt) mới có thể cần đặc quyền rộng. Khi đó phải coi container là thành phần có quyền cao và thiết kế quy trình bảo vệ tương ứng.
+Only specialized infrastructure workloads (such as tightly controlled host-management containers) ever justify broad privileges. Even then, treat such containers as high-privilege components with matching safeguards.
 
-**Không kết luận** rằng mọi container với `--privileged` đều sẽ thoát ra host ngay lập tức; rủi ro nằm ở việc các lớp hạn chế bị giảm mạnh, khiến hậu quả khi ứng dụng bị khai thác có thể nghiêm trọng hơn.
+**Do not assume** every `--privileged` container immediately escapes to the host; the risk is that protective layers are severely weakened, making the impact of an application compromise far more severe.
 
-## 7. Chỉ cấp thiết bị host mà ứng dụng thực sự cần
+## 7. Exposing Only the Host Devices the App Actually Needs
 
-Container bình thường có quyền truy cập **một tập thiết bị được chọn**, không mặc nhiên được sử dụng toàn bộ `/dev` của host. Để ứng dụng giao tiếp camera, USB serial, thiết bị đo hoặc một GPU, cần xác định đúng thiết bị và cơ chế runtime hỗ trợ.
+Ordinary containers see **a curated set of devices**, not the host's entire `/dev`. When an app needs a camera, USB serial adapter, measurement hardware, or GPU, identify the exact device and supported runtime mechanism.
 
-### 7.1. Linux: ánh xạ bằng `--device`
+### 7.1. Linux: mapping via `--device`
 
-Ví dụ giả định host có thiết bị serial `/dev/ttyUSB0`:
+Assuming the host has serial device `/dev/ttyUSB0`:
 
 ~~~bash
-# Chỉ là ví dụ: chỉ chạy khi thiết bị này thật sự tồn tại trên host
+# Example only: run only when this device actually exists on the host
 docker run --rm \
   --device=/dev/ttyUSB0:/dev/ttyUSB0:rwm \
   --user 10001:10001 \
   my-serial-reader:1.0
 ~~~
 
-Cú pháp chung là `--device=HOST_PATH:CONTAINER_PATH:PERMISSIONS`. Các ký tự `r`, `w`, `m` lần lượt liên quan quyền đọc, ghi và tạo node thiết bị; quyền thực tế còn chịu kiểm tra Unix permissions, Linux capabilities và chính sách kernel/LSM.
+General syntax is `--device=HOST_PATH:CONTAINER_PATH:PERMISSIONS`. `r`, `w`, and `m` correspond to read, write, and device-node creation permissions; actual access remains subject to Unix permissions, Linux capabilities, and kernel/LSM policies.
 
-Trong ví dụ, `my-serial-reader:1.0` là tên image giả định. **Chạy non-root là một phần của giải pháp**, nhưng bạn còn phải cấp quyền group/ACL phù hợp để UID 10001 dùng được thiết bị. Không nên mở `chmod 666` cho mọi thiết bị host chỉ để khắc phục lỗi permission.
+Here `my-serial-reader:1.0` is a fictional image name. **Running non-root is part of the solution**, yet you must also grant appropriate group/ACL rights so UID 10001 can open the device. Never `chmod 666` host devices broadly just to bypass permission errors.
 
-### 7.2. Device cgroup rule cho thiết bị xuất hiện động
+### 7.2. Device cgroup rules for dynamic devices
 
-Trong một số tình huống thiết bị có major/minor thay đổi, Docker hỗ trợ `--device-cgroup-rule` để đặt quy tắc truy cập theo loại, major và minor của device:
+When devices appear dynamically with varying major/minor numbers, Docker supports `--device-cgroup-rule` to specify access rules by device type, major, and minor:
 
 ~~~bash
-# Cú pháp minh họa: 'c' = character device, 188 là ví dụ major của ttyUSB
+# Illustrative syntax: 'c' = character device, 188 is an example ttyUSB major
 docker run --rm --device-cgroup-rule='c 188:* rwm' alpine:3.21 true
 ~~~
 
-**Quy tắc device cgroup không tự tạo node thiết bị bên trong container.** Vẫn phải có cách cho container nhìn thấy node tương ứng (ví dụ tạo node theo quy trình phù hợp hoặc mount được cấu hình), đồng thời phải kiểm tra quyền UID/GID và security policy. Không nên dùng wildcard lớn hơn nhu cầu thực.
+**A device cgroup rule does not automatically create the device node inside the container.** You still need a mechanism for the container to see the node (e.g., creating the node appropriately or a configured mount), plus proper UID/GID permissions and security policies. Avoid wildcards broader than actually needed.
 
-### 7.3. GPU và runtime chuyên dụng
+### 7.3. GPUs and specialized runtimes
 
-Với GPU NVIDIA trên môi trường tương thích, Docker có tham số:
+For NVIDIA GPUs on compatible hosts, Docker provides:
 
 ~~~bash
-# Chỉ sử dụng sau khi host đã cài driver và NVIDIA Container Toolkit/runtime phù hợp
-docker run --rm --gpus all IMAGE_CUDA_PHU_HOP nvidia-smi
+# Use only after host drivers and NVIDIA Container Toolkit/runtime are installed
+docker run --rm --gpus all COMPATIBLE_CUDA_IMAGE nvidia-smi
 ~~~
 
-`IMAGE_CUDA_PHU_HOP` là placeholder cho image có công cụ và thư viện tương thích. `--gpus all` yêu cầu cấp GPU theo tích hợp runtime, không phải bảo đảm mọi GPU/host đều hỗ trợ. Khi ứng dụng chỉ cần một thiết bị, nên chọn phạm vi thiết bị hẹp nhất theo khả năng của driver và nền tảng.
+`COMPATIBLE_CUDA_IMAGE` is a placeholder for an image with compatible tools and libraries. `--gpus all` requests GPU allocation via runtime integration, not a guarantee every GPU/host supports it. When an app needs only one device, request the narrowest scope supported by drivers and platform.
 
-Nếu Docker Engine chạy trong VM (như Docker Desktop), khả năng truy cập thiết bị còn phụ thuộc **device passthrough của VM**, không chỉ tham số Docker.
+If Docker Engine runs inside a VM (like Docker Desktop), device access also depends on **VM device passthrough**, not just Docker flags.
 
-## 8. Bind mount, volume và Docker socket: đường truy cập dữ liệu host
+## 8. Bind Mounts, Volumes, and the Docker Socket: Paths to Host Data
 
-### 8.1. Bind mount có thể làm lộ hoặc thay đổi file host
+### 8.1. Bind mounts can expose or alter host files
 
-Với bind mount, một đường dẫn ở **máy chạy Docker daemon** được hiển thị trong container. Ví dụ trên Linux host:
+With a bind mount, a path on **the machine running the Docker daemon** becomes visible inside the container. Example on a Linux host:
 
 ~~~bash
 docker run --rm \
@@ -218,29 +218,29 @@ docker run --rm \
   alpine:3.21 ls -la /etc/app
 ~~~
 
-Điều kiện: `/srv/app-config` phải tồn tại trên host của daemon và Docker có quyền truy cập. Tham số `readonly` làm mount này **chỉ đọc từ góc nhìn container**, phù hợp khi ứng dụng cần file cấu hình nhưng không cần ghi lên host.
+Prerequisite: `/srv/app-config` must exist on the daemon host and Docker must have permission to access it. `readonly` makes the mount **read-only from the container's perspective**, fitting apps that read configuration without writing back to the host.
 
-Nếu dùng `src=/` và cho ghi toàn bộ root filesystem của host, tiến trình container có thể tác động đến file hệ thống tùy quyền. Hạn chế bind mount vào **đúng thư mục cần thiết**, đặt `readonly` khi có thể và đừng đặt secret hoặc khóa host vào thư mục container không cần đọc.
+Mounting `src=/` read-write exposes the entire host root filesystem to container modifications subject to permissions. Restrict bind mounts to **exact required directories**, apply `readonly` whenever possible, and never store host secrets or keys in directories a container does not need to read.
 
-Volume do Docker quản lý có vòng đời riêng với container. Volume thuận tiện cho dữ liệu ứng dụng cần lưu lâu dài, nhưng **không tự tạo một ranh giới phân quyền an toàn**: container có quyền mount volume và UID/GID phù hợp vẫn có thể đọc/ghi dữ liệu bên trong.
+Docker-managed volumes have their own lifecycle independent of containers. Volumes are convenient for persistent app data, yet **do not form a security isolation boundary by themselves**: any container permitted to mount the volume with matching UID/GID can read/write its contents.
 
-### 8.2. Docker socket là một quyền quản trị đặc biệt
+### 8.2. The Docker socket is a high-privilege administrative interface
 
-Trên nhiều Linux host, Docker Engine lắng nghe ở `/var/run/docker.sock`. Nếu bạn bind mount socket này vào container, phần mềm bên trong có thể gửi yêu cầu tới **Docker API của host** khi có quyền truy cập socket.
+On many Linux hosts, Docker Engine listens on `/var/run/docker.sock`. Bind-mounting this socket into a container lets software inside issue requests to **the host's Docker API** whenever permissions allow accessing the socket.
 
-Ví dụ cấu hình cần nhận diện khi audit (chỉ minh họa, **không chạy trên môi trường thật**):
+Configuration pattern to flag during audits (illustrative only; **do not run in real environments**):
 
 ~~~text
 --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock
 ~~~
 
-Một chương trình có quyền điều khiển Docker daemon thông thường có thể yêu cầu tạo container mới, gắn host filesystem hoặc dùng thiết bị/đặc quyền rộng hơn; do đó quyền Docker API thường tương đương **quyền quản trị rất cao trên host**. Đây là rủi ro dù container hiện tại chạy bằng non-root hoặc bật `--read-only`.
+A program allowed to control the Docker daemon can typically create new containers, mount host filesystems, or request broader devices/privileges; thus Docker API access often equates to **high administrative power over the host**. That risk remains even if the current container runs non-root or with `--read-only`.
 
-Nếu pipeline hay ứng dụng cần build image, ưu tiên **builder/runner được tách quyền** và endpoint phù hợp theo chính sách của tổ chức. Không đặt Docker socket vào một ứng dụng web nhận nội dung không tin cậy chỉ vì cần “chạy một lệnh Docker”.
+If a pipeline or application needs to build images, prefer **isolated builders/runners** and scoped endpoints matching organizational policy. Never mount the Docker socket into a web app processing untrusted input merely to "run one Docker command."
 
-### 8.3. Root filesystem chỉ đọc và khu vực ghi tạm thời
+### 8.3. Read-only root filesystem and temporary write areas
 
-Docker có tùy chọn `--read-only` để ngăn ghi lên lớp root filesystem của container:
+Docker provides `--read-only` to block writes to the container's root filesystem layer:
 
 ~~~bash
 docker run --rm \
@@ -249,32 +249,32 @@ docker run --rm \
   alpine:3.21 sh -c 'echo ok >/tmp/result; cat /tmp/result'
 ~~~
 
-Ở ví dụ này, chương trình có thể ghi `/tmp` vì nó là một tmpfs được cấp **có chủ đích**, còn root filesystem được cấu hình read-only. `--read-only` không làm toàn bộ volume, bind mount, tmpfs hay tài nguyên `/dev` trở nên không thể ghi; bạn cần xét từng mount riêng.
+Here the program writes to `/tmp` because it is a **deliberately provisioned** tmpfs, while the root filesystem is read-only. `--read-only` does not make every volume, bind mount, tmpfs, or `/dev` resource unwritable; evaluate each mount individually.
 
-Các ứng dụng thường cần ghi cache, PID file, socket Unix hoặc log vào đường dẫn cụ thể. Trước khi bật root filesystem chỉ đọc, liệt kê chính xác các đường dẫn cần ghi và cấp volume/tmpfs có giới hạn, tránh mở lại toàn bộ filesystem.
+Apps often need to write caches, PID files, Unix sockets, or logs to specific paths. Before enabling a read-only root filesystem, inventory exact writable paths and provision bounded volumes/tmpfs rather than reopening the entire filesystem.
 
-## 9. Không gian tên của host: chia sẻ có chủ đích hay mất ranh giới?
+## 9. Host Namespaces: Intentional Sharing or Broken Boundaries?
 
-Docker thông thường sử dụng các namespace riêng ở mức phù hợp. Một số tùy chọn runtime cho phép **dùng chung namespace với host** để đáp ứng nhu cầu quan sát hoặc hệ thống.
+Docker normally isolates namespaces appropriately. Several runtime options allow **sharing host namespaces** for observability or system-level needs.
 
-| Tùy chọn | Thay đổi chính | Rủi ro và lưu ý |
+| Option | Main change | Risks and notes |
 | --- | --- | --- |
-| `--network=host` | Container dùng network namespace của host trên môi trường hỗ trợ. | Ứng dụng có thể bind cổng trực tiếp trên host; mapping `-p` không áp dụng theo cách bridge thông thường. |
-| `--pid=host` | Container nhìn thấy không gian PID của host. | Có thể thấy thêm tiến trình host; khả năng thao tác còn phụ thuộc UID/capabilities/LSM. |
-| `--ipc=host` | Chia sẻ IPC namespace của host. | Có thể truy cập tài nguyên IPC của host theo quyền liên quan. |
-| `--uts=host` | Chia sẻ UTS namespace như hostname. | Giảm mức cách ly tên host và các tài nguyên UTS liên quan. |
-| `--userns=host` | Sử dụng user namespace của host theo chính sách runtime. | Có thể làm mất lợi ích user namespace remapping cho container cụ thể. |
-| `--cgroupns=host` | Dùng cgroup namespace của host. | Thay đổi tầm nhìn cây cgroup; không tự thay thế quyền hệ thống. |
+| `--network=host` | Container uses the host's network namespace on supported platforms. | App can bind ports directly on the host; `-p` mappings do not apply as with bridge networking. |
+| `--pid=host` | Container sees the host's PID space. | Can inspect host processes; signaling/access still depends on UID/capabilities/LSM. |
+| `--ipc=host` | Shares the host's IPC namespace. | Can access host IPC resources subject to permissions. |
+| `--uts=host` | Shares the UTS namespace such as hostname. | Reduces isolation of hostname and related UTS resources. |
+| `--userns=host` | Uses the host user namespace per runtime policy. | Can negate user namespace remapping protections for that container. |
+| `--cgroupns=host` | Uses the host cgroup namespace. | Alters visibility of the cgroup tree; does not replace system permissions. |
 
-Một số tùy chọn có hành vi hoặc mức hỗ trợ khác nhau trên Docker Desktop, Windows containers và môi trường rootless. Đặc biệt, `--network=host` trên Linux không tạo IP riêng cho container. Điều đó có thể làm xung đột cổng với dịch vụ khác của host và bỏ đi lợi ích của network namespace riêng.
+Several options behave or are supported differently on Docker Desktop, Windows containers, and rootless setups. Notably, `--network=host` on Linux gives the container no separate IP, risking port conflicts with host services and losing network-namespace isolation.
 
-### Vì sao nhìn thấy không đồng nghĩa toàn quyền?
+### Why visibility does not equal full control
 
-Ví dụ `--pid=host` có thể làm `ps` trong container nhìn thấy tiến trình ngoài container. Nhưng gửi tín hiệu hoặc truy cập dữ liệu của tiến trình vẫn chịu kiểm tra quyền và các cơ chế bảo vệ khác. Dù vậy, chia sẻ namespace **mở rộng bề mặt tương tác**, vì vậy chỉ dùng khi workload thực sự cần và đã được kiểm tra.
+For example, `--pid=host` lets `ps` inside a container list host processes. Sending signals or reading process memory still undergoes permission checks and security protections. Even so, sharing namespaces **widens the interaction surface**, so use them only when a workload genuinely requires it and has been reviewed.
 
-## 10. Kiểm soát tài nguyên và số file descriptor cũng là một phần cấu hình chạy
+## 10. Resource Limits and File Descriptors Are Also Part of Runtime Hardening
 
-Một ứng dụng bị lỗi có thể sinh quá nhiều tiến trình, dùng toàn bộ RAM hoặc làm host chịu tải CPU nặng. Giới hạn tài nguyên cần kết hợp với quyền truy cập:
+A buggy app can fork endlessly, exhaust RAM, or saturate host CPU. Combine resource caps with access restrictions:
 
 ~~~bash
 docker run --rm \
@@ -285,22 +285,22 @@ docker run --rm \
   alpine:3.21 sh -c 'ulimit -n; echo "configured"'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `--cpus=0.5` yêu cầu quota CPU tương đương khoảng nửa CPU logic.
-- `--memory=256m` yêu cầu hard limit bộ nhớ của cgroup; có thể xảy ra OOM nếu dùng quá giới hạn và reclaim không đủ.
-- `--pids-limit=64` giới hạn số tác vụ (bao gồm thread theo cách kernel đếm) thuộc cgroup.
-- `--ulimit nofile=1024:2048` cấu hình soft/hard limit file descriptor ở mức tiến trình.
+- `--cpus=0.5` requests CPU quota equivalent to roughly half a logical CPU.
+- `--memory=256m` sets a cgroup hard memory limit; OOM may occur if exceeded and memory cannot be reclaimed.
+- `--pids-limit=64` limits tasks (including threads as counted by the kernel) in the cgroup.
+- `--ulimit nofile=1024:2048` configures process-level soft/hard file descriptor limits.
 
-Cgroups và ulimit kiểm soát **tiêu thụ tài nguyên**, không phải quyền đọc secret, quyền truy cập thiết bị hay khả năng gọi Docker API. Một ứng dụng vẫn có thể gây sự cố logic, giữ khóa dữ liệu hoặc gửi request ra ngoài dù CPU/RAM đã bị giới hạn.
+Cgroups and ulimits control **resource consumption**, not secret access, device access, or Docker API calls. An app can still cause logic bugs, hold locks, or make outbound requests even with CPU and RAM capped.
 
-## 11. Phòng thực hành: chạy container quyền tối thiểu
+## 11. Practice Lab: Running a Least-Privilege Container
 
-Mục tiêu: xây dựng một container thử nghiệm có **UID không phải root**, không capability bổ sung, bị hạn chế tăng đặc quyền, root filesystem chỉ đọc và chỉ được ghi vào `/tmp`. Không cần phần cứng đặc biệt hoặc Docker socket host.
+Goal: run a test container with a **non-root UID**, zero extra capabilities, privilege-escalation blocked, a read-only root filesystem, and writes permitted only in `/tmp`. No special hardware or host Docker socket required.
 
-**Điều kiện:** Docker Engine đang chạy Linux containers; image `alpine:3.21` có thể tải nếu chưa có. Các lệnh dùng cú pháp Bash với dấu `\` để xuống dòng; trên PowerShell hãy viết một dòng hoặc chuyển sang dấu nối dòng PowerShell. Chỉ chạy trong Docker Engine bạn được phép quản lý.
+**Prerequisites:** Docker Engine running Linux containers; `alpine:3.21` pullable if absent. Commands use Bash `\` line continuation; in PowerShell, run on one line or use PowerShell line continuation. Run only on a Docker Engine you are authorized to manage.
 
-### Bước 1 — Chạy container thử nghiệm
+### Step 1 — Run the test container
 
 ~~~bash
 docker run -d --name runtime-guard-lab \
@@ -315,9 +315,9 @@ docker run -d --name runtime-guard-lab \
   alpine:3.21 sleep 300
 ~~~
 
-Chương trình `sleep 300` giữ container hoạt động đủ để quan sát. Không thêm `--privileged` hoặc mount đặc quyền trong bài thực hành này.
+`sleep 300` keeps the container running long enough to inspect. Do not add `--privileged` or privileged mounts in this lab.
 
-### Bước 2 — Quan sát cấu hình Docker nhận được
+### Step 2 — Inspect configuration recorded by Docker
 
 ~~~bash
 docker ps --filter name=runtime-guard-lab
@@ -331,36 +331,36 @@ docker inspect --format \
   runtime-guard-lab
 ~~~
 
-Kết quả thường cho thấy `User=10001:10001`, `Privileged=false`, `ReadonlyRootfs=true`, `NetworkMode=none` và `PidsLimit=64`. Docker lưu cấu hình trong `HostConfig`, nhưng **việc cơ chế nào được kernel thực thi còn phụ thuộc hỗ trợ host/runtime**. Kiểm tra cả bên trong container khi cần.
+Output typically shows `User=10001:10001`, `Privileged=false`, `ReadonlyRootfs=true`, `NetworkMode=none`, and `PidsLimit=64`. Docker stores these values in `HostConfig`, though **which controls are enforced by the kernel still depends on host/runtime support**. Verify inside the container when needed.
 
-### Bước 3 — Kiểm tra giới hạn từ bên trong
+### Step 3 — Verify restrictions from inside
 
 ~~~bash
 docker exec runtime-guard-lab sh -c 'id; grep "^Cap" /proc/self/status; echo ok >/tmp/check; cat /tmp/check'
 ~~~
 
-`id` hiển thị UID/GID; các trường `Cap*` trong `/proc/self/status` mô tả tập capability của tiến trình ở dạng hex. `/tmp` ghi được vì được gắn tmpfs.
+`id` displays UID/GID; `Cap*` lines in `/proc/self/status` show the process's capability masks in hex. `/tmp` is writable because tmpfs is mounted there.
 
-Thử ghi vào `/etc`:
+Try writing to `/etc`:
 
 ~~~bash
-# Lỗi "Read-only file system" là kết quả dự kiến
+# "Read-only file system" error is the expected result
 docker exec runtime-guard-lab sh -c 'echo invalid >/etc/runtime-guard-test'
 ~~~
 
-Lệnh ghi phải thất bại vì root filesystem được đặt read-only. Không cần đổi quyền của `/etc` hoặc dùng root để "sửa" lỗi này: đây là chính sách chủ ý.
+The write must fail because the root filesystem is read-only. Do not change permissions on `/etc` or switch to root to "fix" this error: this failure is intentional policy enforcement.
 
-### Bước 4 — Dọn dẹp
+### Step 4 — Clean up
 
 ~~~bash
 docker rm -f runtime-guard-lab
 ~~~
 
-Chỉ xóa container lab. Không gọi lệnh dọn dẹp hàng loạt như `docker system prune` trên môi trường đang dùng chung nếu không xác định rõ phạm vi. Bài thực hành không dùng volume; dữ liệu trong tmpfs và writable layer của container biến mất khi container bị xóa.
+Remove only the lab container. Never run broad cleanup commands like `docker system prune` in shared environments without verifying scope. This lab uses no volumes; data in tmpfs and the container's writable layer disappears when the container is deleted.
 
-## 12. Ví dụ tương đương bằng Docker Compose
+## 12. Equivalent Example with Docker Compose
 
-Compose giúp khai báo các giới hạn runtime ngay cùng cấu hình service. Dưới đây là ví dụ có thể dùng cho môi trường thực hành:
+Compose lets you declare runtime restrictions directly in service definitions. Here is an example suitable for lab testing:
 
 ~~~yaml
 services:
@@ -382,7 +382,7 @@ services:
     restart: "no"
 ~~~
 
-Giả sử file được lưu dưới tên `compose.yaml`, có thể chạy:
+Assuming the file is saved as `compose.yaml`, run:
 
 ~~~bash
 docker compose -f compose.yaml config
@@ -392,11 +392,11 @@ docker compose -f compose.yaml exec worker id
 docker compose -f compose.yaml down
 ~~~
 
-`docker compose config` hiển thị cấu hình sau khi Compose xử lý; `docker inspect` trên container đã tạo giúp xác nhận những giá trị Docker Engine nhận. Khóa cấu hình và mức hỗ trợ tùy phiên bản Compose/backend; không mặc định mọi backend áp đúng một chính sách giống nhau.
+`docker compose config` prints the resolved Compose configuration; `docker inspect` on the created container confirms what Docker Engine received. Supported configuration keys depend on Compose/backend versions; never assume every backend enforces identical policies.
 
-### Khi bắt buộc dùng thiết bị trong Compose
+### When a service genuinely needs a device in Compose
 
-Một service đọc USB serial trên **Linux host có thiết bị tương ứng** có thể khai báo:
+A service reading USB serial on a **Linux host that actually has the device** can declare:
 
 ~~~yaml
 services:
@@ -408,114 +408,114 @@ services:
     privileged: false
 ~~~
 
-Đây là minh họa. Trước khi chạy, phải có image ứng dụng thật, device node tồn tại ở **host của Docker daemon**, quyền Unix phù hợp và chính sách truy cập đã được phê duyệt. Nếu cần quyền group trên device, cân nhắc `group_add` với GID thực tế từ host hoặc udev/ACL tương ứng; không tự suy đoán một GID cố định giữa các máy.
+This is illustrative. Before running, you need a real application image, the device node present on **the Docker daemon host**, matching Unix permissions, and an approved access policy. If group access is needed for the device, consider `group_add` with the actual host GID or appropriate udev/ACL rules; never assume a fixed GID across machines.
 
-## 13. Chẩn đoán lỗi truy cập mà không mở toàn quyền
+## 13. Troubleshooting Access Errors Without Opening Full Privileges
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to check | How to resolve |
 | --- | --- | --- |
-| Ghi file trong container bị `Read-only file system` | `--read-only`, cấu hình mount `readonly`, thư mục ghi tạm. | Cấp **đúng** tmpfs/volume cho đường dẫn cần ghi. |
-| Ghi bind mount bị `Permission denied` | UID/GID tiến trình, ownership/ACL của host, user namespace, LSM. | Kiểm tra `id`, quyền host, mount label; điều chỉnh quyền hẹp. |
-| Lệnh mạng cần quyền quản trị báo `Operation not permitted` | Linux capabilities, network namespace, seccomp/LSM. | Xác minh syscall/tác vụ; cân nhắc capability tối thiểu nếu cần thực sự. |
-| Không tìm thấy `/dev/ttyUSB0` trong container | Device không được ánh xạ, host không có thiết bị hoặc thiết bị đổi tên. | Xác minh node trên host, `--device`, cơ chế hotplug, driver. |
-| Có device nhưng ứng dụng không mở được | Quyền node, GID, device cgroup, seccomp, LSM hoặc driver. | Kiểm tra từng lớp thay vì mặc định `--privileged`. |
-| Socket Docker báo `permission denied` | Container không có socket, UID không có quyền truy cập hoặc daemon ở endpoint khác. | Thiết kế lại cách build/điều khiển Docker; hạn chế cấp socket trực tiếp. |
-| Container cần `--pid=host` để tìm tiến trình | Đang cách ly PID namespace; công cụ quan sát không được thiết kế phù hợp. | Xác định nhu cầu observability, cân nhắc công cụ host/agent riêng. |
-| Ứng dụng cần bind cổng 80 nhưng thất bại | UID/capability, cổng bị chiếm hoặc ngưỡng privileged port. | Kiểm tra log, `ss` trên host khi phù hợp, ánh xạ cổng cao hoặc cấp quyền tối thiểu. |
-| Container dừng do OOM hoặc không spawn được process | Memory/PIDs cgroup, `ulimit`, giới hạn cgroup cha. | `docker inspect`, `docker stats`, events và counters của kernel. |
-| Chính sách chạy được local nhưng lỗi khi chuyển host | AppArmor/SELinux, kernel, rootless, Docker Desktop VM, driver khác. | Ghi rõ yêu cầu môi trường, đối chiếu cấu hình và thử staging. |
+| Writing a file in container gets `Read-only file system` | `--read-only`, `readonly` mount option, temporary write paths. | Provision **targeted** tmpfs/volume for the path needing writes. |
+| Writing a bind mount gets `Permission denied` | Process UID/GID, host ownership/ACLs, user namespace, LSM. | Check `id`, host permissions, mount labels; grant narrow permissions. |
+| Privileged network command gets `Operation not permitted` | Linux capabilities, network namespace, seccomp/LSM. | Identify required syscall/operation; add minimal capability only if truly required. |
+| `/dev/ttyUSB0` missing inside container | Device not mapped, missing on host, or device renamed. | Verify node on host, `--device`, hotplug handling, drivers. |
+| Device exists yet app cannot open it | Node permissions, GID, device cgroup, seccomp, LSM, or driver. | Check each layer rather than jumping to `--privileged`. |
+| Docker socket returns `permission denied` | Socket not mounted, UID lacks access, or daemon at another endpoint. | Redesign build/Docker orchestration; avoid exposing socket directly. |
+| Container needs `--pid=host` to find processes | Isolated PID namespace; monitoring tool not designed for containers. | Reassess observability needs; consider host-level agent/tooling. |
+| App needs to bind port 80 and fails | UID/capability, port already bound, or privileged port threshold. | Inspect logs, `ss` on host if appropriate, map a high port, or grant minimal capability. |
+| Container stops from OOM or cannot spawn processes | Memory/PIDs cgroup, `ulimit`, parent cgroup limits. | `docker inspect`, `docker stats`, events, and kernel counters. |
+| Policy works locally yet fails on another host | AppArmor/SELinux, kernel, rootless, Docker Desktop VM, different drivers. | Document host prerequisites, compare configs, and test on staging. |
 
-Quy trình phân tích:
+Analysis workflow:
 
-1. **Xác nhận đúng Docker Engine**: `docker context show` và `docker info` khi dùng nhiều môi trường.
-2. **Đọc cấu hình thực tế**: `docker inspect CONTAINER`, tập trung vào `Config.User` và `HostConfig`.
-3. **Xác định đối tượng bị từ chối**: file, device, network, system call, process hoặc giới hạn tài nguyên.
-4. **Kiểm tra chính sách ở host**: UID/GID, user namespace, cgroup, LSM, quyền device, host mount, Docker socket và log kernel phù hợp.
-5. **Thay đổi nhỏ nhất có thể** và kiểm chứng lại cả chức năng lẫn phạm vi quyền thực tế.
+1. **Confirm target Docker Engine**: `docker context show` and `docker info` in multi-environment setups.
+2. **Read effective configuration**: `docker inspect CONTAINER`, focusing on `Config.User` and `HostConfig`.
+3. **Pinpoint the denied object**: file, device, network, system call, process, or resource limit.
+4. **Inspect host policies**: UID/GID, user namespace, cgroups, LSM, device permissions, host mounts, Docker socket, and kernel logs.
+5. **Make the smallest change possible** and re-verify both functionality and actual privilege scope.
 
-Khi cần debug, các công cụ hữu ích gồm:
+Useful inspection commands:
 
 ~~~bash
-docker inspect --format 'User={{.Config.User}} Privileged={{.HostConfig.Privileged}} ReadOnly={{.HostConfig.ReadonlyRootfs}}' ten-container
-docker inspect --format 'Devices={{json .HostConfig.Devices}}' ten-container
-docker inspect --format 'Mounts={{json .Mounts}}' ten-container
-docker inspect --format 'SecurityOpt={{json .HostConfig.SecurityOpt}}' ten-container
-docker logs --tail 100 ten-container
+docker inspect --format 'User={{.Config.User}} Privileged={{.HostConfig.Privileged}} ReadOnly={{.HostConfig.ReadonlyRootfs}}' container-name
+docker inspect --format 'Devices={{json .HostConfig.Devices}}' container-name
+docker inspect --format 'Mounts={{json .Mounts}}' container-name
+docker inspect --format 'SecurityOpt={{json .HostConfig.SecurityOpt}}' container-name
+docker logs --tail 100 container-name
 ~~~
 
-Trong container đang chạy:
+Inside a running container:
 
 ~~~bash
-docker exec ten-container id
-docker exec ten-container sh -c 'grep "^Cap" /proc/self/status'
+docker exec container-name id
+docker exec container-name sh -c 'grep "^Cap" /proc/self/status'
 ~~~
 
-`ten-container` chỉ là placeholder. Không phải image nào cũng có shell, `grep` hoặc tiện ích chẩn đoán; với image distroless, cần công cụ quan sát ngoài container hoặc một quy trình debug được kiểm soát phù hợp.
+`container-name` is a placeholder. Not every image includes a shell, `grep`, or diagnostic utilities; with distroless images, use external observability tools or a controlled debug workflow.
 
-## 14. Thiết kế cấu hình quyền theo threat model
+## 14. Designing Privilege Configuration Around a Threat Model
 
-Không phải mọi dịch vụ cần cùng một mức truy cập. Bảng sau là điểm bắt đầu để phân tích, **không phải cấu hình có thể áp dụng mù quáng**:
+Not every service requires the same level of access. The table below is a starting point for analysis, **not a template to apply blindly**:
 
-| Workload | Thường cần | Nên tránh hoặc cân nhắc kỹ |
+| Workload | Typically needs | Avoid or scrutinize carefully |
 | --- | --- | --- |
-| API/web service đọc cấu hình và gọi database | User không phải root; network chỉ tới dependency; read-only config; thư mục ghi tạm có giới hạn. | `--privileged`, bind mount root filesystem host, Docker socket. |
-| Worker xử lý hàng đợi | User riêng, network cần thiết, volume chỉ nếu có state, RAM/PIDs quota. | Chia sẻ namespace host không có lý do, quyền ghi vào thư mục hệ thống. |
-| Dịch vụ đọc thiết bị serial | Thiết bị và quyền GID/ACL cụ thể; mount đúng device. | Mở toàn bộ `/dev` hoặc `--privileged` chỉ để đọc một thiết bị. |
-| Công cụ giám sát host | Chỉ các mount, namespace, API và capabilities thực sự cần để đo. | Có quyền sửa host nếu chỉ cần đọc; mount Docker socket không hạn chế. |
-| Công cụ build/pipeline | Builder/runner cách ly, credentials cấp theo job, quyền truy cập registry theo phạm vi. | Đưa Docker socket của host chung vào job không tin cậy. |
+| API/web service reading config and calling a database | Non-root user; network access only to dependencies; read-only config; bounded temporary write space. | `--privileged`, bind-mounting host root filesystem, Docker socket. |
+| Queue worker | Dedicated user, required networks, volume only if stateful, RAM/PIDs quotas. | Sharing host namespaces without justification, write access to system directories. |
+| Serial device reader service | Specific device and GID/ACL permissions; mount exact device. | Exposing entire `/dev` or `--privileged` just to read one device. |
+| Host monitoring agent | Only the mounts, namespaces, APIs, and capabilities required for metrics. | Host write access when read-only suffices; unrestricted Docker socket mount. |
+| Build/pipeline runner | Isolated builder/runner, per-job credentials, scoped registry access. | Mounting shared host Docker socket into untrusted jobs. |
 
-Một cấu hình tối thiểu thường gồm các quyết định: **user nào**, **capability nào**, **system call và LSM policy nào**, **mount nào**, **network nào**, **thiết bị nào** và **ngân sách tài nguyên bao nhiêu**. Cần kiểm tra cả quyền của Docker Engine và ranh giới tin cậy của host/VM.
+A minimal configuration typically decides: **which user**, **which capabilities**, **which seccomp and LSM policies**, **which mounts**, **which networks**, **which devices**, and **what resource budgets**. Always verify Docker Engine permissions and host/VM trust boundaries too.
 
-### Quy tắc vận hành thực tế
+### Practical operational rules
 
-- Chọn image có user không đặc quyền hoặc áp `--user` tương ứng; chuẩn bị file/volume ownership phù hợp.
-- Bỏ capability không cần rồi chỉ thêm capability có thể giải thích bằng nhu cầu thực tế.
-- Giữ seccomp/LSM bảo vệ phù hợp; khi cần tùy chỉnh, kiểm thử trên staging và kiểm tra bản ghi từ chối.
-- Dùng root filesystem read-only và tmpfs/volume được cấp phép với dịch vụ phù hợp.
-- Bind mount tối thiểu, ưu tiên read-only và không đặt credentials ở đường dẫn rộng.
-- Chỉ cấp device cụ thể; với hotplug cần cơ chế phù hợp trên host, không mở toàn bộ thiết bị.
-- Tránh host namespace và Docker socket trừ khi có nhu cầu đã đánh giá.
-- Đặt giới hạn CPU, RAM, PIDs và ulimit phù hợp với tải thực tế.
-- Kiểm chứng cấu hình trên **Docker Engine đích** vì Docker Desktop, rootless và distro Linux có thể khác nhau.
+- Pick images with an unprivileged user or apply `--user`; prepare matching file/volume ownership.
+- Drop unneeded capabilities and add back only capabilities justified by concrete needs.
+- Keep seccomp/LSM protections active; when customizing, test in staging and audit denials.
+- Use read-only root filesystems with scoped tmpfs/volumes where supported.
+- Minimize bind mounts, prefer read-only, and avoid placing credentials in overly broad paths.
+- Expose only specific devices; handle hotplug safely on the host rather than exposing all devices.
+- Avoid host namespaces and the Docker socket unless thoroughly reviewed and justified.
+- Set CPU, RAM, PIDs, and ulimit bounds fitting actual load.
+- Validate configurations on **the target Docker Engine**, as Docker Desktop, rootless setups, and Linux distros differ.
 
-## 15. Bài tập suy luận
+## 15. Reasoning Exercises
 
-**Tình huống A.** Một container chạy bằng `--user 10001:10001` nhưng được mount `/var/run/docker.sock` và tiến trình có quyền kết nối socket. Có thể xem container đã bị giới hạn an toàn vì không chạy root không?
+**Scenario A.** A container runs with `--user 10001:10001` yet has `/var/run/docker.sock` mounted with permission to connect. Can this container be considered safely confined because it is non-root?
 
-*Gợi ý:* Không. Quyền truy cập Docker API có thể cho phép điều khiển Docker daemon và tài nguyên host. Danh tính non-root trong container không xóa bỏ quyền quản trị thông qua socket nếu tiến trình sử dụng được nó.
+*Hint:* No. Access to the Docker API can permit controlling the Docker daemon and host resources. A non-root identity inside the container does not eliminate administrative control through the socket if the process can use it.
 
-**Tình huống B.** Ứng dụng cần ghi file tạm vào `/tmp` nhưng root filesystem bị khóa bằng `--read-only`. Phương án nào phù hợp hơn giữa gỡ `--read-only` và gắn tmpfs cho `/tmp`?
+**Scenario B.** An app needs to write temporary files to `/tmp` while the root filesystem is locked with `--read-only`. Which is better: removing `--read-only` or mounting tmpfs on `/tmp`?
 
-*Gợi ý:* Gắn tmpfs có giới hạn vào đúng thư mục cần ghi thường giữ được lợi ích root filesystem chỉ đọc. Phải xác định nhu cầu thực tế và giới hạn dung lượng.
+*Hint:* Mounting size-bounded tmpfs at only the directory requiring writes preserves the benefits of a read-only root filesystem. Validate actual needs and cap storage size.
 
-**Tình huống C.** Thiết bị `/dev/ttyUSB0` đã được gắn vào container bằng `--device`, nhưng user 10001 vẫn gặp `Permission denied`. Có thể nguyên nhân là gì?
+**Scenario C.** `/dev/ttyUSB0` was mapped into the container via `--device`, yet user 10001 still gets `Permission denied`. What are possible causes?
 
-*Gợi ý:* UID/GID không có quyền trên device node, thiếu GID/ACL, LSM hoặc chính sách thiết bị. Kiểm tra từng lớp; `--privileged` không phải phương án đầu tiên.
+*Hint:* UID/GID lacks permission on the device node, missing GID/ACL, LSM, or device policy. Check each layer; `--privileged` is not the first answer.
 
-**Tình huống D.** Một container có `--cap-drop ALL`. Điều đó có đảm bảo không thể đọc file bí mật được bind mount vào container không?
+**Scenario D.** A container has `--cap-drop ALL`. Does that guarantee it cannot read a secret file bind-mounted into the container?
 
-*Gợi ý:* Không. Truy cập file vẫn phụ thuộc UID/GID, mount và LSM. Nếu file được mount và tiến trình có quyền đọc, việc drop capability không tự ẩn dữ liệu.
+*Hint:* No. File access still depends on UID/GID, mounts, and LSMs. If the file is mounted and the process has read permission, dropping capabilities does not hide the data.
 
-**Tình huống E.** Một service cần sử dụng CPU 0.5 và giao tiếp mạng ra cơ sở dữ liệu. Có nên dùng `--network=host` để đáp ứng quota CPU không?
+**Scenario E.** A service needs 0.5 CPU and network connectivity to a database. Should `--network=host` be enabled to satisfy the CPU quota?
 
-*Gợi ý:* Không. Quota CPU do cgroup kiểm soát (ví dụ `--cpus=0.5`), còn network namespace là cơ chế khác. Chỉ chia sẻ mạng host khi có nhu cầu mạng đã được xác định.
+*Hint:* No. CPU quota is controlled by cgroups (`--cpus=0.5`), whereas network namespaces are an unrelated mechanism. Share host networking only for verified networking requirements.
 
-**Tình huống F.** Bật `no-new-privileges` nhưng ứng dụng đã chạy bằng UID 0 và được cấp capability rộng. Tùy chọn này có ngay lập tức thu hồi mọi quyền không?
+**Scenario F.** `no-new-privileges` is enabled, yet the app already runs as UID 0 with broad capabilities. Does this option immediately strip all privileges?
 
-*Gợi ý:* Không. Nó giới hạn việc có thêm đặc quyền qua `execve`, không xóa toàn bộ quyền hiện có. Cần thiết kế UID/GID và capability độc lập.
+*Hint:* No. It prevents gaining *additional* privileges via `execve`; it does not remove existing privileges. Configure UID/GID and capabilities independently.
 
-## 16. Kết luận và liên hệ các chủ đề Docker tiếp theo
+## 16. Conclusion and Next Docker Topics
 
-Khi triển khai Docker, giới hạn quyền là một **thiết kế nhiều lớp**: UID/GID và user namespace điều khiển danh tính; capabilities và `no-new-privileges` giới hạn đặc quyền; seccomp/LSM hạn chế hành động; mount, device và network/namespace xác định host resource có thể tiếp cận; cgroups/ulimits kiểm soát mức tiêu thụ.
+In Docker deployments, restricting privileges is a **layered design**: UID/GID and user namespaces govern identity; capabilities and `no-new-privileges` restrict special powers; seccomp/LSM constrain actions; mounts, devices, and networks/namespaces determine reachable host resources; cgroups/ulimits bound consumption.
 
-Hãy bắt đầu từ nhu cầu của ứng dụng, chọn quyền tối thiểu, quan sát kết quả bằng `docker inspect` và log rồi điều chỉnh theo bằng chứng. Cách tiếp cận này giúp cấu hình container an toàn hơn, giảm rủi ro từ Dockerfile/image và giữ khả năng giải thích, chẩn đoán khi chạy dịch vụ bằng Docker Engine hoặc Docker Compose.
+Start from application needs, grant least privilege, verify results with `docker inspect` and logs, and adjust based on evidence. This approach yields safer container configurations, mitigates Dockerfile/image risks, and keeps services debuggable when running on Docker Engine or Docker Compose.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): tổng quan về ranh giới cách ly, quyền và thực hành vận hành an toàn.
-- [Docker Docs — Runtime privilege and Linux capabilities](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities): `--privileged`, `--device`, `--cap-add` và `--cap-drop`.
-- [Docker Docs — Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): lọc system call và profile mặc định.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): Docker daemon và container chạy dưới người dùng không phải root.
-- [Docker Docs — Isolate containers with a user namespace](https://docs.docker.com/engine/security/userns-remap/): ánh xạ UID/GID của container với host.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): ý nghĩa đường dẫn host và tùy chọn read-only.
-- [Docker Compose file reference — Services](https://docs.docker.com/reference/compose-file/services/): `cap_drop`, `security_opt`, `devices`, `read_only` và các thuộc tính service.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): overview of isolation boundaries, privileges, and secure operations.
+- [Docker Docs — Runtime privilege and Linux capabilities](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities): `--privileged`, `--device`, `--cap-add`, and `--cap-drop`.
+- [Docker Docs — Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): system call filtering and default profile.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): running Docker daemon and containers as a non-root user.
+- [Docker Docs — Isolate containers with a user namespace](https://docs.docker.com/engine/security/userns-remap/): mapping container UID/GIDs to the host.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host path semantics and read-only options.
+- [Docker Compose file reference — Services](https://docs.docker.com/reference/compose-file/services/): `cap_drop`, `security_opt`, `devices`, `read_only`, and other service attributes.

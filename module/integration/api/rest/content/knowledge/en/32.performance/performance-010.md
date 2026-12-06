@@ -1,137 +1,137 @@
-# HTTP/2, multiplexing và các nút thắt không được giao thức tự giải quyết
+# HTTP/2, Multiplexing, and Bottlenecks the Protocol Does Not Solve
 
-Trong một ứng dụng REST, trình duyệt có thể đồng thời tải danh sách sản phẩm, thông tin người dùng, ảnh và nhiều tài nguyên khác. HTTP/2 giúp trao đổi các yêu cầu đó hiệu quả hơn trên đường truyền, nhưng không làm truy vấn SQL nhanh hơn, không mở rộng connection pool và cũng không loại bỏ mọi hiện tượng *head-of-line blocking*. Phân biệt lợi ích của giao thức với giới hạn của toàn hệ thống là điều cần thiết khi tối ưu API Java/Spring.
+In a REST application, a browser may concurrently fetch product listings, user profiles, images, and other resources. HTTP/2 exchanges those requests more efficiently over the wire, yet it does not speed up SQL queries, enlarge connection pools, or eliminate every form of *head-of-line blocking*. Separating protocol gains from system-wide limits is essential when optimizing Java/Spring APIs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **connection, stream, frame, multiplexing, HPACK và flow control** trong HTTP/2.
-- Chỉ ra điều HTTP/2 cải thiện so với HTTP/1.1 và những giới hạn vẫn tồn tại ở TCP, máy chủ, proxy và dịch vụ phụ thuộc.
-- Bật, xác minh HTTP/2 tại điểm kết thúc TLS; sử dụng Java `HttpClient` để quan sát phiên bản giao thức đã thương lượng.
-- Thiết kế phép đo nhằm phân biệt nút thắt đường truyền với nút thắt ứng dụng, cơ sở dữ liệu hoặc hệ thống phía sau.
+- Explain **connections, streams, frames, multiplexing, HPACK, and flow control** in HTTP/2.
+- Identify what HTTP/2 improves over HTTP/1.1 alongside bottlenecks that remain in TCP, servers, proxies, and dependencies.
+- Enable and verify HTTP/2 at the TLS termination point, and use Java's `HttpClient` to inspect the negotiated protocol version.
+- Design measurements that separate transport bottlenecks from application, database, or downstream bottlenecks.
 
-## 1. HTTP/2 thay đổi cách truyền HTTP như thế nào?
+## 1. How Does HTTP/2 Change HTTP Transport?
 
-HTTP/2 giữ nguyên phần lớn **ngữ nghĩa HTTP**: `GET`, `POST`, URI, mã trạng thái, cache, xác thực, phân quyền và tính idempotent vẫn có ý nghĩa như trước. Điểm khác biệt chính là cách **đóng khung và vận chuyển** request/response. Thay vì biểu diễn thông điệp HTTP/1.1 dưới dạng các dòng văn bản trên kết nối, HTTP/2 dùng các **frame nhị phân** thuộc các **stream** có định danh riêng.
+HTTP/2 preserves most **HTTP semantics**: `GET`, `POST`, URIs, status codes, caching, authentication, authorization, and idempotency keep their exact meanings. The primary change lies in how requests and responses are **framed and transported**. Rather than encoding HTTP/1.1 messages as text lines on a connection, HTTP/2 sends **binary frames** belonging to distinctly identified **streams**.
 
-| Khái niệm | Vai trò trong HTTP/2 | Cần nhớ |
+| Concept | Role in HTTP/2 | Remember |
 | --- | --- | --- |
-| Connection | Một kết nối HTTP/2, thông thường chạy trên một kết nối TCP; trên Internet thường có TLS | Nhiều stream có thể chia sẻ cùng kết nối |
-| Stream | Luồng hai chiều, độc lập về mặt logic, chứa một trao đổi request/response | Một stream được nhận diện bởi stream ID; các frame của các stream khác nhau có thể xen kẽ |
-| Frame | Đơn vị truyền trên connection, chẳng hạn `HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`, `RST_STREAM` | Frame được gắn với stream hoặc với cả connection tùy loại |
-| Multiplexing | Xen kẽ frame của nhiều stream trên cùng connection | Không phải đợi **toàn bộ response trước** xong mới truyền response sau |
-| HPACK | Nén tập header HTTP, có thể tận dụng bảng động theo connection | Giảm chi phí header lặp; không nén nội dung body |
-| Flow control | Giới hạn lượng `DATA` được gửi khi phía nhận chưa cấp thêm cửa sổ | Có cửa sổ theo stream và theo connection; có thể tạo điểm chờ |
+| Connection | One HTTP/2 connection, typically over one TCP connection (usually with TLS on the Internet) | Multiple streams share the same connection |
+| Stream | A bidirectional, logically independent channel carrying one request/response exchange | Identified by stream ID; frames from different streams can interleave |
+| Frame | Unit of transmission on a connection, e.g., `HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`, `RST_STREAM` | Bound to a stream or the connection depending on frame type |
+| Multiplexing | Interleaving frames from multiple streams on one connection | No need to wait for **the entire previous response** before sending the next |
+| HPACK | Compresses HTTP header sets, optionally using a per-connection dynamic table | Cuts repeated header overhead; does not compress message bodies |
+| Flow control | Bounds `DATA` transmission until the receiver grants more window space | Operates per stream and per connection; can introduce waiting |
 
-Ví dụ, hai yêu cầu đến `/v1/products/42` và `/v1/cart` có thể diễn ra như sau:
+For example, two requests to `/v1/products/42` and `/v1/cart` may interleave like this:
 
 ```text
-Một kết nối TLS/TCP (HTTP/2)
+One TLS/TCP connection (HTTP/2)
 Client                                                 Server
   |---- HEADERS [stream 1: GET /v1/products/42] ------->|
   |---- HEADERS [stream 3: GET /v1/cart] -------------->|
   |<--- HEADERS [stream 3: 200] -------------------------|
-  |<--- DATA    [stream 3: phần dữ liệu] ----------------|
+  |<--- DATA    [stream 3: payload chunk] ---------------|
   |<--- HEADERS [stream 1: 200] -------------------------|
-  |<--- DATA    [stream 1: phần 1] ----------------------|
-  |<--- DATA    [stream 1: phần 2, END_STREAM] ----------|
-  |<--- DATA    [stream 3: kết thúc, END_STREAM] --------|
+  |<--- DATA    [stream 1: chunk 1] ---------------------|
+  |<--- DATA    [stream 1: chunk 2, END_STREAM] ---------|
+  |<--- DATA    [stream 3: end, END_STREAM] -------------|
 ```
 
-Đây là **minh họa thứ tự các frame**, không phải cú pháp frame trên dây. Mỗi stream vẫn tuân thủ thứ tự logic của chính nó. Trên HTTP/2, các trường đặc biệt như `:method`, `:scheme`, `:authority` và `:path` biểu diễn thông tin request; `:status` biểu diễn mã trạng thái trong response. Chúng không làm thay đổi ý nghĩa của endpoint REST.
+This **illustrates frame ordering**, not exact wire syntax. Each stream maintains its own logical sequence. In HTTP/2, pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` carry request details, while `:status` carries the response status code. None of these alter REST endpoint semantics.
 
-### HTTP/1.1 và HTTP/2 khác nhau ở đâu?
+### How Do HTTP/1.1 and HTTP/2 Differ?
 
-| Góc nhìn | HTTP/1.1 | HTTP/2 |
+| Perspective | HTTP/1.1 | HTTP/2 |
 | --- | --- | --- |
-| Nhiều request đồng thời | Client thường dùng nhiều kết nối TCP; pipelining ít được sử dụng trong thực tế | Multiplex nhiều stream trên một kết nối HTTP/2 |
-| Biểu diễn thông điệp | Dạng văn bản với dòng bắt đầu và header | Frame nhị phân; giữ ngữ nghĩa HTTP |
-| Header | Lặp lại header trên nhiều request nếu không có cơ chế khác | HPACK giúp giảm kích thước header trùng lặp |
-| Chặn vì thứ tự truyền | Có thể gặp chờ response trong một kết nối HTTP/1.1 | Loại bỏ việc phải tuần tự hóa *các response HTTP* trong cùng một kết nối, nhưng vẫn có thể bị chặn ở tầng TCP |
-| Tắc nghẽn phía server | Vẫn xảy ra | Vẫn xảy ra |
+| Multiple concurrent requests | Clients usually open multiple TCP connections; pipelining is rarely used in practice | Multiplexes multiple streams over a single HTTP/2 connection |
+| Message representation | Text with start-line and headers | Binary frames; preserves HTTP semantics |
+| Headers | Repeated headers across requests unless omitted | HPACK shrinks repeated header overhead |
+| Ordering stalls | Responses queue sequentially per HTTP/1.1 connection | Eliminates *HTTP-response* serialization per connection, yet still blocks at the TCP layer |
+| Server-side contention | Still occurs | Still occurs |
 
-HTTP/2 có thể tiết kiệm số kết nối và chi phí thiết lập kết nối trong nhiều tình huống. Tuy nhiên, số connection thực tế phụ thuộc trình duyệt/client, origin, cấu hình proxy và khả năng tái sử dụng connection; **không có quy tắc rằng toàn bộ ứng dụng luôn chỉ dùng đúng một TCP connection**.
+HTTP/2 can cut connection counts and setup overhead in many scenarios. Actual connection counts still depend on browser/client behavior, origins, proxy configurations, and connection reuse; **there is no rule that an entire application always uses strictly one TCP connection**.
 
-## 2. Multiplexing giúp gì và không giúp gì?
+## 2. What Multiplexing Helps—and What It Does Not
 
-Giả sử trang web cần 24 tài nguyên nhỏ từ cùng một origin. Với HTTP/1.1, trình duyệt thường phải phân phối các yêu cầu qua một số kết nối hoặc xếp hàng đợi. Với HTTP/2, client có thể mở nhiều stream và gửi chúng gần như đồng thời trên một kết nối đã thiết lập. Lợi ích dễ thấy hơn khi **RTT cao, nhiều request nhỏ và header lặp lại**.
+Suppose a page loads 24 small resources from one origin. Over HTTP/1.1, browsers distribute requests across a handful of connections or queue them. Over HTTP/2, clients open multiple streams nearly simultaneously over an existing connection. Gains are clearest with **high RTT, many small requests, and repetitive headers**.
 
-Nhưng các stream cùng chia sẻ băng thông, trạng thái tắc nghẽn và năng lực xử lý. Thời gian phản hồi của API vẫn có thể được mô tả sơ bộ như sau:
+Still, streams share bandwidth, congestion state, and backend processing capacity. API response time can still be roughly broken down as:
 
 ```text
-Độ trễ người dùng quan sát
-  = thời gian chờ ở client/proxy
-  + truyền mạng, TLS và giao thức
-  + thời gian chờ hàng đợi ở server
-  + xử lý nghiệp vụ và dịch vụ phụ thuộc
-  + truyền response về client
+User-observed latency
+  = client/proxy queue wait
+  + network, TLS, and protocol transport
+  + server queue wait
+  + business logic and downstream services
+  + sending response back to client
 ```
 
-HTTP/2 chủ yếu tác động đến một phần chi phí **giao tiếp**. Nếu truy vấn cơ sở dữ liệu mất 800 ms, việc truyền request bằng HTTP/2 không tự biến truy vấn đó thành 20 ms. Ngược lại, nếu hàng chục request nhỏ bị giới hạn bởi số kết nối và RTT, multiplexing có thể mang lại cải thiện đáng kể.
+HTTP/2 mainly affects part of the **transport** cost. If a database query takes 800 ms, switching to HTTP/2 will not turn that query into 20 ms. Conversely, if dozens of tiny requests stall on connection caps and RTT, multiplexing can deliver significant gains.
 
-Một vài điểm dễ hiểu sai:
+Common misconceptions:
 
-- **Multiplexing không đồng nghĩa với thực thi song song vô hạn.** Server có giới hạn stream, thread, CPU, RAM, hàng đợi và tài nguyên downstream.
-- **Ưu tiên stream không bảo đảm thứ tự hoàn thành.** Các tín hiệu ưu tiên và cách lập lịch phụ thuộc mức hỗ trợ của client, proxy và server; không nên dùng chúng làm điều kiện đúng/sai của nghiệp vụ.
-- **HTTP/2 không tự tối ưu kích thước payload.** Cần phân trang, chọn trường cần thiết, nén body thích hợp, cache bằng `ETag`/`Cache-Control` và hạn chế gọi dư thừa.
-- **HTTP/2 server push không nên được xem là chiến lược tối ưu mặc định.** Hỗ trợ ở client, đặc biệt trình duyệt hiện đại, bị hạn chế; đo đạc và dùng cache/preload thích hợp sẽ thực tế hơn.
+- **Multiplexing does not mean infinite parallel execution.** Servers still enforce stream, thread, CPU, RAM, queue, and downstream resource bounds.
+- **Stream priority does not guarantee completion order.** Priority signals and scheduling vary across clients, proxies, and servers; never rely on them for business correctness.
+- **HTTP/2 does not optimize payload size.** You still need pagination, field selection, appropriate body compression, `ETag`/`Cache-Control` caching, and fewer redundant calls.
+- **HTTP/2 server push should not be treated as a default optimization.** Client support, especially in modern browsers, is restricted; measuring and using caching or preloading is more practical.
 
-## 3. Các nút thắt HTTP/2 không tự giải quyết
+## 3. Bottlenecks HTTP/2 Does Not Automatically Solve
 
-### 3.1. Head-of-line blocking ở tầng TCP
+### 3.1. TCP-Level Head-of-Line Blocking
 
-HTTP/2 chạy trên luồng byte TCP đáng tin cậy, có thứ tự. Khi một segment TCP bị mất, các byte đến sau thường phải đợi segment thiếu được truyền lại trước khi ứng dụng nhận được luồng dữ liệu đúng thứ tự. Vì nhiều HTTP/2 stream cùng nằm trong luồng byte này, **mất gói trên một TCP connection có thể ảnh hưởng mọi stream đang dùng connection đó**, dù các frame của chúng được xen kẽ.
+HTTP/2 runs atop a reliable, ordered TCP byte stream. When one TCP segment is lost, subsequent bytes normally wait for retransmission before the OS delivers ordered data to the application. Because multiple HTTP/2 streams share that single byte stream, **packet loss on one TCP connection stalls every stream sharing it**, even though their frames interleave.
 
 ```text
 HTTP/2 streams:   A1  B1  A2  B2  A3  B3
 TCP byte stream:  [A1][B1][A2][B2][A3][B3]
-                         X  mất một segment
-Ứng dụng nhận:    các byte đến sau vị trí mất phải chờ truyền lại
+                         X  one segment lost
+App receives:     bytes after the gap must wait for retransmission
 ```
 
-Đây là *TCP-level head-of-line blocking*, khác với việc response HTTP/1.1 phải chờ nhau vì cùng một kết nối. HTTP/3 trên QUIC hỗ trợ các stream vận chuyển độc lập để giảm kiểu chặn chéo do mất gói này, nhưng **không loại bỏ tắc nghẽn mạng, giới hạn băng thông hay tải backend**.
+This is *TCP-level head-of-line blocking*, distinct from HTTP/1.1 responses waiting sequentially on one connection. HTTP/3 over QUIC provides independent transport streams to reduce cross-stream packet-loss stalls, yet **does not remove network congestion, bandwidth caps, or backend load**.
 
-### 3.2. Giới hạn số stream và flow control
+### 3.2. Stream Limits and Flow Control
 
-Server hoặc peer có thể công bố `SETTINGS_MAX_CONCURRENT_STREAMS` để giới hạn stream đồng thời. Nếu nhu cầu vượt giới hạn, client phải chờ hoặc điều phối lại; không thể tăng thông lượng bằng cách mở stream vô hạn. Mở thêm connection cũng không phải cách mặc định để vượt qua giới hạn, vì có thể làm tăng áp lực và đi ngược chính sách tải của server.
+A server or peer can advertise `SETTINGS_MAX_CONCURRENT_STREAMS` to cap active streams. Beyond that limit, clients must wait or coordinate; throughput cannot scale by opening infinite streams. Opening extra connections is also not a default bypass, as it adds overhead and works against server load policies.
 
-HTTP/2 còn có **flow control** đối với `DATA` ở hai mức: cửa sổ theo stream và cửa sổ theo connection. Bên nhận phát `WINDOW_UPDATE` khi có thể nhận thêm dữ liệu. Nếu phía nhận đọc chậm hoặc cửa sổ bị sử dụng hết, sender phải tạm dừng dữ liệu tương ứng. Điều này giúp tránh tràn bộ đệm nhưng có thể làm throughput giảm; các response lớn hoặc stream dài có thể cạnh tranh tài nguyên với response nhỏ. Frame điều khiển và header không bị điều tiết theo cách giống `DATA`.
+HTTP/2 also applies **flow control** to `DATA` frames at two levels: per-stream windows and connection-wide windows. Receivers emit `WINDOW_UPDATE` as they drain data. If a receiver reads slowly or exhausts its window, the sender must pause `DATA` transmission. This prevents buffer overruns yet can throttle throughput; huge responses or long streams can compete for window space with small responses. Control frames and headers are not flow-controlled the same way `DATA` frames are.
 
-Tình huống: một endpoint trả file JSON rất lớn trong khi nhiều request nhỏ cùng dùng connection. Nếu client xử lý body chậm và ứng dụng/server tạo nhiều dữ liệu hơn khả năng tiêu thụ, bạn cần quan sát **backpressure, bộ đệm, cửa sổ nhận, mức sử dụng memory và tốc độ đọc body**, thay vì chỉ tăng số stream.
+Example scenario: one endpoint streams a huge JSON file while small API calls share the same connection. If the client consumes the body slowly and the server produces faster than the client drains, inspect **backpressure, buffers, receive windows, memory usage, and body read speed** rather than merely raising stream limits.
 
-### 3.3. CPU, thread pool và connection pool
+### 3.3. CPU, Thread Pools, and Connection Pools
 
-HTTP/2 cho phép nhiều yêu cầu **đến** đồng thời, nhưng Spring MVC vẫn cần tài nguyên để xử lý chúng. Ví dụ service nhận 100 request đang hoạt động, trong khi HikariCP chỉ có 10 kết nối database. Nếu mỗi request cần giữ kết nối DB, nhiều request phải chờ pool; lúc này độ trễ p95/p99 có thể tăng dù kết nối client đã là HTTP/2.
+HTTP/2 lets many requests **arrive** simultaneously, yet Spring MVC still needs backend resources to process them. For example, a service accepts 100 active requests while HikariCP holds only 10 database connections. If every request holds a DB connection, 90 wait on the pool—driving p95/p99 up even though the client link is HTTP/2.
 
-Những giới hạn thường gặp gồm:
+Common limits include:
 
-- Truy vấn chậm, N+1 query, thiếu index, lock và số kết nối DB không đủ.
-- Hàng đợi executor, thread bị block vì I/O đồng bộ, CPU bão hòa, garbage collection.
-- Gọi fan-out nhiều service, retry thiếu kiểm soát, timeout quá dài làm request tích tụ.
-- Rate limit, queue hoặc connection pool ở API gateway, reverse proxy và hệ thống phía sau.
+- Slow queries, N+1 queries, missing indexes, locks, and insufficient DB connections.
+- Executor queues, threads blocked on synchronous I/O, CPU saturation, and garbage collection.
+- Multi-service fan-out, unrestrained retries, and overly long timeouts causing request pileups.
+- Rate limits, queues, or connection pools at API gateways, reverse proxies, and downstream systems.
 
-Theo định luật Little ở trạng thái ổn định, mức request đang xử lý trung bình xấp xỉ `throughput × response time`. Ví dụ ở 200 request/giây và thời gian ở hệ thống trung bình 0,25 giây, có khoảng **50 request đồng thời** trong hệ thống đó. Nếu thời gian chờ DB tăng, số request tích tụ sẽ tăng theo dù HTTP/2 vẫn truyền frame tốt. Đây là quan hệ để **ước lượng năng lực hệ thống**, không phải công thức dự báo chính xác p99.
+By Little's Law in steady state, average in-flight requests equal roughly `throughput × response time`. At 200 req/s and 0.25s mean residence time, roughly **50 concurrent requests** sit inside the system. If DB wait grows, queued requests grow regardless of how smoothly HTTP/2 delivers frames. This relationship **estimates capacity**, rather than precisely forecasting p99.
 
-### 3.4. Mạng, proxy và giới hạn vận hành
+### 3.4. Networks, Proxies, and Operational Bounds
 
-Multiplexing không tăng tốc đường truyền vật lý: bandwidth thấp, RTT cao, packet loss, congestion control, TLS handshake khi phải mở connection mới và payload quá lớn vẫn chi phối hiệu năng. Một kết nối chia sẻ cũng có thể khiến các luồng cạnh tranh cùng congestion window.
+Multiplexing does not accelerate physical links: low bandwidth, high RTT, packet loss, congestion control, TLS handshakes on new connections, and oversized payloads still govern performance. Sharing one connection also makes streams compete over the same congestion window.
 
-Trong kiến trúc thực tế, **đường đi có thể dùng nhiều phiên bản HTTP**:
+In real architectures, **hops along a path may speak different HTTP versions**:
 
 ```text
 Browser --(HTTP/2, TLS)--> CDN / API Gateway
                                |
-                               +--(HTTP/1.1 hoặc HTTP/2)--> Spring API
+                               +--(HTTP/1.1 or HTTP/2)--> Spring API
                                                                |
-                                                               +--> DB / cache / dịch vụ khác
+                                                               +--> DB / cache / other services
 ```
 
-Thấy `h2` trong DevTools chỉ chứng minh chặng browser đến điểm kết thúc kết nối đó đã dùng HTTP/2. Nó **không chứng minh** gateway đang nói HTTP/2 với backend. Cần kiểm tra riêng các chặng upstream, cấu hình connection reuse, timeout và giới hạn đồng thời. Khi bảo trì, `GOAWAY` giúp thông báo ngừng nhận stream mới trên connection cũ để phục vụ thoát kết nối có kiểm soát; client vẫn cần chính sách retry phù hợp với tính an toàn và idempotency của request.
+Seeing `h2` in DevTools proves only that the browser-to-edge hop used HTTP/2. It **does not prove** the gateway speaks HTTP/2 to the backend. Inspect upstream hops, connection reuse, timeouts, and concurrency caps separately. During maintenance, `GOAWAY` signals peers to stop opening new streams on a closing connection for graceful draining; clients still need retry rules aligned with request safety and idempotency.
 
-## 4. Bật HTTP/2 với Java/Spring và kiểm tra điều thực sự chạy
+## 4. Enabling HTTP/2 in Java/Spring and Verifying What Actually Runs
 
-### 4.1. Spring Boot phía server
+### 4.1. Server-Side Spring Boot
 
-Với Spring Boot và web server nhúng hỗ trợ HTTP/2, cấu hình cơ bản:
+With Spring Boot and an embedded server supporting HTTP/2, basic configuration is:
 
 ```yaml
 # application.yml
@@ -140,13 +140,13 @@ server:
     enabled: true
 ```
 
-Ở môi trường trình duyệt và production, HTTP/2 thường được thương lượng qua **HTTPS/TLS với ALPN** (`h2`). Vì vậy điểm chấm dứt TLS cần chứng chỉ hợp lệ và hỗ trợ HTTP/2. Nếu TLS kết thúc tại load balancer hoặc API gateway, phải bật HTTP/2 **tại đó** và kiểm tra giao thức ở chặng từ gateway đến ứng dụng riêng biệt. `server.http2.enabled=true` không thể buộc một proxy đứng trước dùng HTTP/2.
+In browsers and production, HTTP/2 is typically negotiated over **HTTPS/TLS via ALPN** (`h2`). Therefore, the TLS termination point needs valid certificates and HTTP/2 enabled. When TLS terminates at a load balancer or API gateway, enable HTTP/2 **there** and verify the gateway-to-app hop independently. `server.http2.enabled=true` cannot force an upstream proxy to speak HTTP/2.
 
-Với HTTP/2 cleartext (`h2c`), mức hỗ trợ và cách cấu hình phụ thuộc server/client; không nên giả định browser sẽ tự bật h2c cho API HTTP thường. Đồng thời, bật HTTP/2 **không thay thế** cấu hình giới hạn request, timeout, worker thread, connection pool và bảo vệ quá tải.
+For HTTP/2 cleartext (`h2c`), support and setup depend on server and client; never assume browsers use `h2c` for ordinary HTTP APIs. Likewise, enabling HTTP/2 **never replaces** request limits, timeouts, worker pools, connection pools, or overload protection.
 
-### 4.2. Kiểm tra bằng curl
+### 4.2. Verifying with `curl`
 
-Trên máy có bản `curl` hỗ trợ HTTP/2, chạy thử với một URL HTTPS hợp lệ (thay domain ví dụ bằng API của bạn):
+On a machine with an HTTP/2-capable `curl`, test against a valid HTTPS URL (replace the example domain with your API):
 
 ```bash
 curl --version
@@ -155,11 +155,11 @@ curl -sS --http2 -o /dev/null \
   'https://api.example.com/v1/products/42'
 ```
 
-Trên Windows có thể thay `/dev/null` bằng `NUL` và dùng `curl.exe`. `--http2` yêu cầu client thử HTTP/2; **hãy xem giá trị `version` thực tế** vì thương lượng có thể trở về HTTP/1.1. `time_starttransfer` là thời gian đến byte đầu tiên tính từ lúc bắt đầu phép đo; không thể coi riêng nó là thời gian SQL. Một yêu cầu đơn lẻ cũng không chứng minh lợi ích multiplexing; phải kiểm tra nhiều request đồng thời trên connection được tái sử dụng.
+On Windows, replace `/dev/null` with `NUL` and invoke `curl.exe`. `--http2` asks the client to attempt HTTP/2; **check the actual `version` output** because negotiation can fall back to HTTP/1.1. `time_starttransfer` measures time to first byte from request start; do not mistake it for SQL time alone. A single request also proves nothing about multiplexing gains—test multiple concurrent requests over a reused connection.
 
-### 4.3. Client Java 11+ dùng chung `HttpClient`
+### 4.3. Java 11+ Client Sharing One `HttpClient`
 
-Ví dụ sau phát 10 yêu cầu không đồng bộ bằng **cùng một** `HttpClient`, yêu cầu ưu tiên HTTP/2 và in giao thức thực tế của từng response:
+The snippet below sends 10 async requests through **the same** `HttpClient`, preferring HTTP/2 and printing each response's negotiated protocol:
 
 ```java
 import java.net.URI;
@@ -200,52 +200,52 @@ public class Http2Probe {
 }
 ```
 
-`Version.HTTP_2` là **ưu tiên phiên bản**, không phải bảo đảm: khi endpoint không hỗ trợ HTTP/2, Java client có thể dùng HTTP/1.1; kiểm tra `response.version()` để xác nhận. Các response được xử lý bất đồng bộ, nên thứ tự dòng log không cố định. Chạy nhiều lần với cùng điều kiện và đo p95/p99 nếu mục tiêu là hiệu năng, vì log này chỉ chứng minh hành vi giao thức và kết quả request.
+`Version.HTTP_2` is a **version preference**, not a guarantee: if the endpoint lacks HTTP/2 support, the Java client falls back to HTTP/1.1; inspect `response.version()` to confirm. Responses complete asynchronously, so output order varies. Repeat runs under consistent conditions and track p95/p99 for performance comparisons, since this output verifies only protocol negotiation and status.
 
-## 5. Đo đúng nút thắt: ví dụ REST API tải cao
+## 5. Measuring the Real Bottleneck: High-Load REST API Example
 
-Giả sử `/v1/orders?status=PAID` có p95 = 1,2 giây khi 300 request/giây. Phía client báo giao thức `h2`, nhưng dashboard cho thấy CPU ứng dụng khoảng 40%, thời gian chờ lấy connection DB cao và query chưa có index thích hợp. Tăng giới hạn stream hoặc đổi lại HTTP/1.1 không giải quyết gốc rễ; cần điều tra SQL, index, truy cập dữ liệu và capacity DB trước.
+Suppose `/v1/orders?status=PAID` hits p95 = 1.2 seconds at 300 req/s. Clients report `h2`, yet dashboards show ~40% app CPU, high DB connection acquire waits, and an unindexed query. Raising stream caps or switching back to HTTP/1.1 misses the root cause; fix SQL, indexes, data access, and DB capacity first.
 
-Để xác định nguyên nhân, đo song song theo các tầng:
+Measure across layers simultaneously to isolate causes:
 
-| Tầng | Chỉ số/công cụ tham khảo | Dấu hiệu cần kiểm tra |
+| Layer | Reference metrics / tools | Signals to inspect |
 | --- | --- | --- |
-| Client và mạng | Phiên bản HTTP thực tế, RTT, retransmission, TTFB, tổng thời gian | Mất gói, truyền payload lớn, kết nối bị tạo lại, chờ stream |
-| Gateway/proxy | Active connections/streams, queue, upstream time, 429/502/503/504, timeout | Một chặng đang dùng HTTP/1.1, chạm giới hạn stream hoặc queue |
-| Spring API | Request rate, p50/p95/p99, lỗi, executor queue, CPU, heap/GC | Thread bị block, CPU cao, tắc ở bước xử lý |
-| Database và downstream | Thời gian query, pool active/idle/pending, lock, dependency latency | Chờ pool, query chậm, fan-out hoặc retry làm tăng tải |
+| Client & network | Negotiated HTTP version, RTT, retransmissions, TTFB, total duration | Packet loss, huge payloads, connection churn, stream stalls |
+| Gateway / proxy | Active connections/streams, queues, upstream time, 429/502/503/504, timeouts | One hop using HTTP/1.1, hitting stream or queue limits |
+| Spring API | Request rate, p50/p95/p99, errors, executor queues, CPU, heap/GC | Blocked threads, high CPU, processing stalls |
+| Database & downstreams | Query duration, pool active/idle/pending, locks, dependency latency | Pool waits, slow queries, fan-out, retry amplification |
 
-Quy trình kiểm chứng nên thực hiện theo thứ tự:
+Follow an ordered verification workflow:
 
-1. **Chốt phép đo nền:** cùng endpoint, payload, dữ liệu, cache, kết nối và mức concurrency; ghi p50/p95/p99, throughput và tỷ lệ lỗi. Không so sánh một request HTTP/1.1 lạnh với hàng trăm request HTTP/2 đã warm up.
-2. **Xác minh đường đi:** kiểm tra ALPN/phiên bản ở client, chặng proxy và backend. Đo xem connection có được tái sử dụng, giới hạn concurrent stream có bị chạm và có lỗi `GOAWAY`/`RST_STREAM` bất thường không.
-3. **Đổi đúng một biến:** giữ nguyên API và workload khi so sánh HTTP/1.1 với HTTP/2. Dùng công cụ load test có khả năng tạo traffic HTTP/2 thật; ví dụ `h2load` từ bộ nghttp2, với môi trường thử nghiệm được cấp phép và mức tải giới hạn.
-4. **Liên hệ số đo:** nếu p95 vẫn cao cùng với DB pool pending hoặc upstream latency tăng, giải quyết nút thắt đó. Nếu API xử lý rất nhanh nhưng yêu cầu nhỏ bị chờ ở lớp kết nối, kiểm tra multiplexing, network và cấu hình gateway.
-5. **Kiểm tra khi quá tải:** tăng concurrency từng bước; theo dõi p99 và 429/503. Áp dụng admission control/rate limit, timeout có giới hạn, retry với backoff + jitter cho các thao tác an toàn và phù hợp idempotency. Tránh retry đồng loạt gây khuếch đại tải.
+1. **Lock down the baseline:** identical endpoint, payload, dataset, cache state, connections, and concurrency; record p50/p95/p99, throughput, and error rate. Never compare a cold HTTP/1.1 request against hundreds of warmed HTTP/2 calls.
+2. **Verify the path:** check ALPN/protocol versions at client, proxy hops, and backend. Confirm connections are reused, check if max concurrent streams are hit, and watch for abnormal `GOAWAY`/`RST_STREAM` frames.
+3. **Change one variable:** hold the API and workload constant when comparing HTTP/1.1 vs. HTTP/2. Use load tools capable of real HTTP/2 traffic—such as `h2load` from nghttp2—against authorized test targets at bounded load.
+4. **Correlate metrics:** if p95 tracks DB pool pending or upstream latency, fix that bottleneck. If the app finishes rapidly while tiny requests queue at the transport layer, examine multiplexing, networking, and gateway settings.
+5. **Test overload:** ramp concurrency step by step, watching p99 and `429`/`503`. Enforce admission control/rate limits, bounded timeouts, and backoff + jitter retries only for safe/idempotent operations to avoid synchronized retry storms.
 
-Có thể dùng `h2load` để tạo tải thử nghiệm cho endpoint trong môi trường kiểm soát:
+`h2load` can generate controlled test traffic against staging endpoints:
 
 ```bash
-# Ví dụ: tổng 1.000 request, 5 connections, tối đa 20 stream mỗi connection.
+# Example: 1,000 total requests, 5 connections, up to 20 streams per connection.
 h2load -n 1000 -c 5 -m 20 'https://staging.example.com/v1/products/42'
 ```
 
-`-m 20` thể hiện mức đồng thời mục tiêu ở phía công cụ, không có nghĩa server nhất thiết nhận 20 stream cùng lúc; peer có thể công bố giới hạn thấp hơn. Không suy diễn nguyên nhân từ RPS đơn độc: một cấu hình có RPS cao hơn nhưng p99 hoặc tỷ lệ lỗi xấu hơn có thể không phù hợp yêu cầu thực tế.
+`-m 20` sets target client concurrency per connection, which does not force the server to accept 20 concurrent streams if it advertises a lower limit. Never infer root causes from RPS alone: a configuration with higher RPS but worse p99 or higher error rates may violate real requirements.
 
-## 6. An toàn và khả năng phục hồi vẫn phải thiết kế riêng
+## 6. Security and Resilience Still Require Dedicated Design
 
-Multiplexing tăng khả năng gửi nhiều request đồng thời, nên server/gateway cần giới hạn tài nguyên hợp lý. Từng có kiểu tấn công **HTTP/2 Rapid Reset** khai thác việc tạo và hủy nhiều stream nhanh để làm cạn tài nguyên server. Các biện pháp vận hành gồm cập nhật bản vá cho web server/proxy, giới hạn request và stream, theo dõi mẫu `RST_STREAM` bất thường, timeout và kiểm soát tải. Không nên dựa vào HTTP/2 như một cơ chế bảo vệ DDoS.
+Because multiplexing lets clients fire many concurrent requests easily, servers and gateways need explicit resource bounds. For example, **HTTP/2 Rapid Reset** attacks abused rapid stream creation and cancellation to exhaust server resources. Operational defenses include patching web servers/proxies, bounding request and stream rates, monitoring abnormal `RST_STREAM` patterns, setting timeouts, and enforcing load shedding. Never treat HTTP/2 as DDoS protection.
 
-Tương tự, đổi giao thức không thay thế **HTTPS, xác thực, phân quyền trên từng resource, giới hạn kích thước body, chống lộ dữ liệu qua cache và kiểm thử bảo mật**. Lỗi mạng có thể khiến client không biết một `POST` đã được server xử lý hay chưa; nếu nghiệp vụ cần retry an toàn, vẫn phải thiết kế **idempotency key** hoặc cơ chế chống xử lý lặp. `GET` nên là thao tác an toàn theo hợp đồng HTTP, nhưng client cũng không được retry vô hạn.
+Likewise, changing transport protocols never replaces **HTTPS, authentication, per-resource authorization, body-size caps, cache-leak prevention, or security testing**. Network drops can leave clients unsure whether a `POST` succeeded; safe retries still require **idempotency keys** or deduplication. `GET` should remain safe per HTTP contracts, yet clients must still bound GET retries.
 
-## 7. Bài tập thực hành và câu hỏi kiểm tra
+## 7. Practice Exercises and Review Questions
 
-**Bài tập 1 — Nhận diện tầng gây chờ.** Một trang gửi 30 `GET` nhỏ đồng thời. DevTools hiển thị `h2`, TTFB p95 900 ms, còn metric database cho thấy thời gian chờ pool p95 700 ms. Hãy nêu hai chỉ số cần kiểm tra thêm và thứ tự xử lý. **Gợi ý:** kiểm tra `pool.pending`, thời gian query và concurrency request trước khi thay `SETTINGS_MAX_CONCURRENT_STREAMS`.
+**Exercise 1 — Identifying the Waiting Layer.** A page fires 30 small concurrent `GET`s. DevTools shows `h2` and 900 ms TTFB p95, while database metrics show 700 ms DB pool wait p95. Name two additional metrics to check and the fix order. **Hint:** inspect `pool.pending`, query duration, and request concurrency before touching `SETTINGS_MAX_CONCURRENT_STREAMS`.
 
-**Bài tập 2 — Đo bằng Java.** Chạy `Http2Probe` với 10 endpoint nhỏ trên môi trường kiểm thử có HTTPS. Ghi `response.version()`, tổng thời gian hoàn thành và lỗi. So sánh với cấu hình `.version(HttpClient.Version.HTTP_1_1)` trong cùng điều kiện; warm up trước, lặp lại nhiều lần và dùng kích thước response tương tự. Giải thích vì sao tổng thời gian có thể tương đương hoặc HTTP/2 chậm hơn khi workload nhỏ, mạng ổn định và backend mới là nút thắt.
+**Exercise 2 — Measuring with Java.** Run `Http2Probe` against 10 small HTTPS test endpoints. Record `response.version()`, total time, and errors. Compare against `.version(HttpClient.Version.HTTP_1_1)` under identical conditions after warmup, across repeated runs and similar response sizes. Explain why total time may be similar—or HTTP/2 slightly slower—on small workloads over stable networks when the backend is the bottleneck.
 
-**Bài tập 3 — Phân tích mất gói.** Một HTTP/2 connection chứa stream A trả dữ liệu lớn và stream B trả JSON nhỏ. Khi có mất một segment TCP, B cũng bị chậm dù server đã xử lý xong. Phân biệt nguyên nhân với việc B phải chờ DB và giải thích HTTP/3 thay đổi điều gì, điều gì vẫn cần tối ưu ở backend.
+**Exercise 3 — Analyzing Packet Loss.** One HTTP/2 connection carries stream A (large payload) and stream B (tiny JSON). When a TCP segment drops, B stalls too even though the server finished processing B. Distinguish this from B waiting on the DB, and explain what HTTP/3 changes versus what still requires backend optimization.
 
-**Bài tập 4 — Đọc kiến trúc.** Browser → gateway dùng `h2`, gateway → Spring dùng HTTP/1.1, Spring → DB dùng pool 10 kết nối. Hãy chỉ rõ nơi cần xác minh/đổi cấu hình nếu mục tiêu là tận dụng multiplexing trên chặng gateway → Spring; đồng thời giải thích vì sao chỉ đổi chặng đó chưa bảo đảm p95 tốt khi 100 request cùng chờ DB.
+**Exercise 4 — Reading an Architecture.** Browser → gateway uses `h2`, gateway → Spring uses HTTP/1.1, and Spring → DB uses a 10-connection pool. Identify where to verify or change settings to enable multiplexing on the gateway → Spring hop, and explain why upgrading that hop alone will not keep p95 low when 100 requests contend for the DB.
 
-**Tiêu chí hoàn thành:** phân biệt được stream với TCP connection; nói rõ **HTTP/2 loại bỏ việc tuần tự hóa response HTTP trên cùng kết nối nhưng không loại bỏ TCP head-of-line blocking**; xác nhận giao thức thực tế qua công cụ; và tìm được số đo chứng minh nút thắt nằm tại mạng, gateway, Spring hay downstream trước khi tối ưu.
+**Completion criteria:** distinguish streams from TCP connections; explain clearly that **HTTP/2 removes HTTP-response serialization per connection yet does not eliminate TCP head-of-line blocking**; verify negotiated protocols with tools; and gather measurements proving whether the bottleneck sits in the network, gateway, Spring, or downstreams before optimizing.

@@ -1,28 +1,28 @@
-# Chuỗi, số, boolean, dữ liệu nhị phân và đối tượng lớn trong Hibernate ORM
+# Strings, Numbers, Booleans, Binary Data, and Large Objects in Hibernate ORM
 
-Hibernate ORM giúp lưu các thuộc tính Java vào cột của cơ sở dữ liệu quan hệ và đọc các giá trị đó trở lại thành đối tượng. Với các kiểu cơ bản như `String`, `Integer`, `BigDecimal`, `Boolean` hoặc `byte[]`, việc ánh xạ thường được Hibernate thực hiện tự động. Tuy nhiên, **kiểu Java không quyết định duy nhất kiểu cột SQL thực tế**: JDBC driver, Hibernate dialect, cấu hình ánh xạ, phiên bản framework và thiết kế schema cùng ảnh hưởng đến kết quả.
+Hibernate ORM persists Java attributes into relational database columns and reads those values back into objects. For basic types such as `String`, `Integer`, `BigDecimal`, `Boolean`, or `byte[]`, mapping is usually handled automatically by Hibernate. However, **the Java type alone does not uniquely determine the actual SQL column type**: the JDBC driver, Hibernate dialect, mapping configuration, framework version, and schema design all influence the outcome.
 
-Bài này trình bày cách Hibernate xử lý năm nhóm dữ liệu thường gặp:
+This article explains how Hibernate handles five common data groups:
 
-1. Chuỗi ký tự: văn bản ngắn, dài, Unicode và cách giới hạn độ dài.
-2. Số: số nguyên, số thực, số thập phân chính xác và giới hạn miền giá trị.
-3. Boolean: giá trị đúng/sai, khả năng null và dữ liệu legacy.
-4. Dữ liệu nhị phân: `byte[]`, cột binary và chi phí bộ nhớ.
-5. Đối tượng lớn: `BLOB`, `CLOB`, cách lưu và truy cập dữ liệu có kích thước lớn.
+1. Character strings: short text, long text, Unicode, and length limits.
+2. Numbers: integers, floating-point numbers, exact decimals, and value range limits.
+3. Booleans: true/false values, nullability, and legacy data.
+4. Binary data: `byte[]`, binary columns, and memory overhead.
+5. Large objects: `BLOB`, `CLOB`, and how large data is stored and accessed.
 
-Đích đến là lựa chọn ánh xạ đúng về **ý nghĩa nghiệp vụ, độ chính xác, hiệu năng và khả năng tương thích database**, thay vì chỉ đặt annotation để Hibernate tự tạo schema.
+The goal is choosing mappings that are sound in **business semantics, precision, performance, and database compatibility**, rather than merely placing annotations for Hibernate to auto-generate schemas.
 
-## 1. Chuỗi chuyển đổi từ Java đến cơ sở dữ liệu
+## 1. The Conversion Pipeline from Java to Database
 
-Với một thuộc tính entity, Hibernate cần giải quyết hai việc khác nhau:
+For an entity attribute, Hibernate must resolve two distinct concerns:
 
-- **Ánh xạ phía Java**: thuộc tính có kiểu và cách biểu diễn nào trong chương trình?
-- **Ánh xạ phía JDBC/SQL**: giá trị sẽ được gắn vào tham số JDBC và đọc từ kết quả SQL bằng cách nào? Cột của database sử dụng loại dữ liệu gì?
+- **Java-side mapping**: what type and representation does the attribute have in the program?
+- **JDBC/SQL-side mapping**: how will the value be bound to a JDBC parameter and extracted from a SQL result? What data type does the database column use?
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-Entity Java
+Java Entity
   String | Integer | BigDecimal | Boolean | byte[]
                         |
                         v
@@ -38,11 +38,11 @@ Entity Java
                VARBINARY | BLOB | CLOB
 ```
 
-Chẳng hạn, thuộc tính `String description` thường được ánh xạ thành chuỗi thông qua JDBC và cột kiểu `VARCHAR`, nhưng ánh xạ cụ thể có thể được điều chỉnh bằng `@Column`, `@Lob`, `@Nationalized` hoặc một annotation riêng của Hibernate.
+For example, a `String description` attribute is typically mapped as a string through JDBC to a `VARCHAR` column, though the specific mapping can be adjusted using `@Column`, `@Lob`, `@Nationalized`, or a Hibernate-specific annotation.
 
-### Ánh xạ mặc định và ánh xạ tường minh
+### Default Mapping vs. Explicit Mapping
 
-Với entity:
+Given an entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -65,17 +65,17 @@ public class Product {
 }
 ```
 
-Hibernate có thể suy ra cách lưu các trường cơ bản mà không yêu cầu `@Column` cho từng thuộc tính. Nếu ứng dụng cần giới hạn cụ thể, tên cột khác, kiểu lớn hoặc precision/scale, phải khai báo và đảm bảo schema thật sự tương thích.
+Hibernate can infer how to store basic fields without requiring `@Column` on every attribute. If the application needs specific limits, custom column names, large types, or precision/scale, you must declare them and ensure the actual schema is compatible.
 
-**Lưu ý quan trọng:** thuộc tính `@Column(length = 100)` là metadata ánh xạ và hỗ trợ tạo DDL; nó **không thay thế validation ở API** và không tự bảo đảm cột hiện hữu đã có kích thước phù hợp. Đối với database được quản lý bằng migration, việc thay đổi annotation phải đi kèm migration tương ứng.
+**Important note:** `@Column(length = 100)` is mapping metadata and aids DDL generation; it **does not replace API-level validation** and does not guarantee an existing column already has the appropriate size. For databases managed with migrations, changing an annotation must be paired with a corresponding migration.
 
-## 2. Chuỗi ký tự: `String`, `CHAR`, `VARCHAR` và Unicode
+## 2. Character Strings: `String`, `CHAR`, `VARCHAR`, and Unicode
 
-### 2.1. `String` và cột `VARCHAR`
+### 2.1. `String` and `VARCHAR` Columns
 
-Đối với các chuỗi thông thường, kiểu Java phổ biến nhất là `String`. Hibernate thường sử dụng loại JDBC dành cho chuỗi, tương ứng với `VARCHAR` hoặc biến thể do dialect xác định.
+For ordinary strings, the most common Java type is `String`. Hibernate typically uses a string JDBC type corresponding to `VARCHAR` or a dialect-determined variant.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -100,19 +100,19 @@ public class Customer {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `displayName` có độ dài khai báo là 120; database thường sử dụng một cột chuỗi có kích thước tương ứng khi Hibernate tạo schema.
-- `nullable = false` cung cấp metadata về tính bắt buộc của cột; nên có ràng buộc `NOT NULL` thực sự trong database.
-- `phoneNumber` dùng `String` thay vì số nguyên vì số điện thoại có thể chứa dấu `+`, số `0` ở đầu hoặc ký tự phân cách; số điện thoại không phải đại lượng để cộng/trừ.
+- `displayName` has a declared length of 120; the database typically uses a string column of corresponding size when Hibernate generates the schema.
+- `nullable = false` provides metadata about column non-nullability; there should also be an actual `NOT NULL` constraint in the database.
+- `phoneNumber` uses `String` instead of an integer because phone numbers can contain `+`, leading `0`s, or separators; a phone number is not a quantity for arithmetic.
 
-Dùng `VARCHAR` cho chuỗi có độ dài thay đổi thường hợp lý hơn `CHAR` nếu không có yêu cầu cố định độ rộng. `CHAR(n)` có semantics đệm khoảng trắng tùy database và cách so sánh có thể khác kỳ vọng với dữ liệu người dùng.
+Using `VARCHAR` for variable-length strings is generally more sensible than `CHAR` unless fixed-width storage is required. `CHAR(n)` has database-dependent blank-padding semantics, and comparisons may behave differently than expected with user data.
 
-### 2.2. `length` là giới hạn loại cột, không phải kiểm tra nghiệp vụ đầy đủ
+### 2.2. `length` Is a Column Type Limit, Not Full Business Validation
 
-`@Column(length = 120)` không tự làm xuất hiện một thông báo thân thiện khi client gửi chuỗi dài 121 ký tự. Kết quả có thể phụ thuộc schema, dialect và database: câu lệnh ghi thất bại, dữ liệu bị từ chối hoặc có hành vi khác theo hệ quản trị/cấu hình.
+`@Column(length = 120)` does not automatically produce a friendly error message when a client sends a 121-character string. The result depends on the schema, dialect, and database: the write statement may fail, the data may be rejected, or another DBMS/configuration-specific behavior may occur.
 
-Nếu muốn kiểm tra ở tầng Java, ứng dụng có thể dùng Jakarta Bean Validation:
+To validate at the Java layer, the application can use Jakarta Bean Validation:
 
 ```java
 import jakarta.persistence.Column;
@@ -125,13 +125,13 @@ import jakarta.validation.constraints.Size;
 private String displayName;
 ```
 
-`@Size` đo độ dài chuỗi theo cách của Bean Validation; còn `VARCHAR(n)` có thể áp dụng quy tắc đếm ký tự/byte khác nhau theo database và encoding. Với Unicode, emoji hoặc ký tự được biểu diễn bằng nhiều code unit, **giới hạn ở Java và giới hạn SQL không nhất thiết đồng nhất tuyệt đối**. Nên kiểm thử dữ liệu thực tế, nhất là khi dùng nhiều ngôn ngữ.
+`@Size` measures string length using Bean Validation semantics, whereas `VARCHAR(n)` may apply character or byte counting rules depending on the database and encoding. With Unicode, emojis, or multi-code-unit characters, **the Java limit and SQL limit are not necessarily identical**. Always test with realistic data, especially in multilingual applications.
 
-### 2.3. Unicode và dữ liệu quốc tế hóa
+### 2.3. Unicode and Internationalized Data
 
-`String` là chuỗi Unicode ở phía Java. Để lưu đúng tiếng Việt, tiếng Trung hoặc emoji, database, cột, JDBC driver và cấu hình encoding phải hỗ trợ phù hợp.
+`String` is a Unicode string on the Java side. To store Vietnamese, Chinese, or emojis accurately, the database, column, JDBC driver, and encoding configuration must provide proper support.
 
-Một số hệ quản trị dùng `NVARCHAR`/`NCHAR` để biểu diễn nationalized character data, trong khi hệ khác có `VARCHAR` hỗ trợ UTF-8 đầy đủ. Hibernate hỗ trợ annotation `@Nationalized` khi cần yêu cầu ánh xạ nationalized theo khả năng của dialect:
+Some database systems use `NVARCHAR`/`NCHAR` to represent nationalized character data, while others have `VARCHAR` with full UTF-8 support. Hibernate supports the `@Nationalized` annotation when requesting nationalized mapping according to dialect capabilities:
 
 ```java
 import jakarta.persistence.Column;
@@ -142,23 +142,23 @@ import org.hibernate.annotations.Nationalized;
 private String localizedTitle;
 ```
 
-Không nên cho rằng `@Nationalized` bắt buộc ở mọi database để lưu tiếng Việt. Ví dụ, cột `VARCHAR` trên PostgreSQL dùng encoding UTF-8 của database thường đã đáp ứng Unicode. Ngược lại, một số cấu hình SQL Server dùng `NVARCHAR` cho dữ liệu Unicode có thể thích hợp hơn.
+Do not assume `@Nationalized` is mandatory on every database to store Vietnamese. For instance, a `VARCHAR` column on PostgreSQL using UTF-8 database encoding already supports Unicode. Conversely, some SQL Server configurations may benefit from using `NVARCHAR` for Unicode data.
 
-**Khuyến nghị:** quyết định encoding/collation của database và loại cột từ nhu cầu tìm kiếm, sắp xếp, so sánh và ngôn ngữ thực tế. Hãy coi annotation là phần mô tả của thiết kế ấy.
+**Recommendation:** choose database encoding/collation and column types based on actual search, sorting, comparison, and language needs. Treat annotations as part of describing that design.
 
-### 2.4. Chuỗi dài: `VARCHAR` lớn, `TEXT` và `CLOB`
+### 2.4. Long Strings: Large `VARCHAR`, `TEXT`, and `CLOB`
 
-Không phải mọi nội dung văn bản đều nên ánh xạ giống tên sản phẩm. Mô tả dài, nội dung tài liệu và log có yêu cầu lưu trữ, truy vấn và index khác nhau.
+Not all text content should be mapped like a product name. Long descriptions, document bodies, and logs have different storage, querying, and indexing requirements.
 
-Ba nhóm thường gặp:
+Three common groups:
 
-| Kiểu cột | Mục đích | Lưu ý |
+| Column Type | Purpose | Notes |
 |---|---|---|
-| `VARCHAR(n)` | Chuỗi có giới hạn rõ ràng | Thích hợp tên, mã, nhãn; chọn độ dài theo nghiệp vụ |
-| `TEXT` hoặc dạng chuỗi dài của DB | Văn bản dài; tên/semantics phụ thuộc hệ quản trị | Không có một tên kiểu SQL thống nhất cho mọi database |
-| `CLOB` / `NCLOB` | Character Large Object, có thể có cách truy cập LOB riêng | Kiểu và API truy cập phụ thuộc dialect, driver và thiết kế schema |
+| `VARCHAR(n)` | Explicitly bounded strings | Suitable for names, codes, labels; choose length per business rules |
+| `TEXT` or DB long-string type | Long text; name/semantics depend on the DBMS | No single SQL type name across all databases |
+| `CLOB` / `NCLOB` | Character Large Object; may use specialized LOB access | Type and access API depend on dialect, driver, and schema design |
 
-Ví dụ dùng `@Lob` cho văn bản lớn:
+Example using `@Lob` for large text:
 
 ```java
 import jakarta.persistence.Column;
@@ -169,9 +169,9 @@ import jakarta.persistence.Lob;
 private String fullContent;
 ```
 
-Với `String`, `@Lob` thường biểu thị mong muốn lưu theo **character LOB**, như `CLOB`. Tuy nhiên, **không được đồng nhất `@Lob String` với một cột `TEXT` thông thường**. Một số database/driver có cách lưu và truy cập LOB khác biệt rõ ràng.
+With `String`, `@Lob` generally expresses the intent to store as a **character LOB**, such as `CLOB`. However, **do not equate `@Lob String` with a regular `TEXT` column**. Some databases/drivers handle LOB storage and access noticeably differently.
 
-Khi chỉ cần một cột chuỗi dài theo kiểu JDBC `LONGVARCHAR` thay vì LOB, Hibernate 6 có API ánh xạ riêng:
+When you simply need a long string column via JDBC `LONGVARCHAR` instead of a LOB, Hibernate 6 provides a dedicated mapping API:
 
 ```java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -181,30 +181,30 @@ import org.hibernate.type.SqlTypes;
 private String fullContent;
 ```
 
-`@JdbcTypeCode` là API riêng của Hibernate và ví dụ trên áp dụng cho dòng Hibernate hỗ trợ annotation này. Loại SQL vật lý vẫn do dialect/schema quyết định. Nếu viết:
+`@JdbcTypeCode` is a Hibernate-specific API, and the example above applies to Hibernate releases supporting this annotation. The physical SQL type is still determined by the dialect/schema. Writing:
 
 ```java
 @Column(columnDefinition = "TEXT")
 private String fullContent;
 ```
 
-thì đó là một lựa chọn phụ thuộc vào database có kiểu `TEXT` tương ứng; `columnDefinition` chủ yếu ảnh hưởng khai báo DDL và không tự giải quyết mọi khác biệt trong binding JDBC. Vì thế, không nên sử dụng định nghĩa này như một “bản vá” phổ quát cho mapping LOB.
+is a choice tied to databases having a corresponding `TEXT` type; `columnDefinition` mainly affects DDL declarations and does not automatically resolve every difference in JDBC binding. Therefore, do not use this definition as a universal "patch" for LOB mapping.
 
-## 3. Số nguyên: `Byte`, `Short`, `Integer`, `Long` và `BigInteger`
+## 3. Integers: `Byte`, `Short`, `Integer`, `Long`, and `BigInteger`
 
-Các kiểu số nguyên Java khác nhau về khoảng giá trị và khả năng chứa `null`.
+Java integer types differ in value range and ability to hold `null`.
 
-| Java | Mục đích thường gặp | Nhóm SQL/JDBC thường tương ứng | Điểm chú ý |
+| Java | Common Purpose | Typical SQL/JDBC Group | Points to Note |
 |---|---|---|---|
-| `byte` / `Byte` | Giá trị nguyên nhỏ | `TINYINT` hoặc tương đương | Không phải database nào cũng có TINYINT |
-| `short` / `Short` | Giá trị nguyên ngắn | `SMALLINT` | Khoảng giá trị nhỏ hơn `Integer` |
-| `int` / `Integer` | Đếm, số lượng thông thường | `INTEGER` | Dễ tràn nếu miền giá trị rất lớn |
-| `long` / `Long` | ID, counter lớn | `BIGINT` | Phổ biến cho khóa chính |
-| `BigInteger` | Số nguyên rất lớn | `NUMERIC`/`DECIMAL` hoặc ánh xạ phù hợp | Cần precision đủ lớn ở database |
+| `byte` / `Byte` | Small integer values | `TINYINT` or equivalent | Not all databases have `TINYINT` |
+| `short` / `Short` | Short integer values | `SMALLINT` | Smaller range than `Integer` |
+| `int` / `Integer` | Counts, ordinary quantities | `INTEGER` | Can overflow if range is very large |
+| `long` / `Long` | IDs, large counters | `BIGINT` | Common for primary keys |
+| `BigInteger` | Very large integers | `NUMERIC`/`DECIMAL` or suitable mapping | Requires sufficient precision in the database |
 
-Tương quan trên mô tả ý tưởng chung; dialect có thể chọn type SQL khác. Tránh suy ra một loại cột cố định chỉ từ tên kiểu Java.
+The correlations above describe general concepts; dialects may pick different SQL types. Avoid inferring a fixed column type solely from the Java type name.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -227,47 +227,47 @@ public class WarehouseStock {
 }
 ```
 
-### Chọn primitive hay wrapper?
+### Primitive vs. Wrapper?
 
-`int`, `long`, `boolean` không chứa được `null`, trong khi `Integer`, `Long`, `Boolean` có thể. Điều này quan trọng khi thiết kế ràng buộc:
+`int`, `long`, and `boolean` cannot hold `null`, whereas `Integer`, `Long`, and `Boolean` can. This matters when designing constraints:
 
-- `Integer quantity` có thể biểu diễn dữ liệu chưa biết nếu schema cho phép `NULL`.
-- `int quantity` mặc định `0` khi khởi tạo object Java; `0` có thể mang nghĩa “không còn hàng”, khác với “chưa biết”.
-- Với các trường bắt buộc, wrapper vẫn hữu ích trong giai đoạn entity mới chưa có giá trị hợp lệ, nhưng cần validation hoặc quy tắc khởi tạo rõ ràng.
+- `Integer quantity` can represent unknown data if the schema allows `NULL`.
+- `int quantity` defaults to `0` when a Java object is instantiated; `0` may mean "out of stock," which differs from "unknown."
+- Even for required fields, wrappers remain useful while a newly constructed entity does not yet have a valid value, provided clear validation or initialization rules exist.
 
-Đặc biệt, khóa chính sinh tự động thường sử dụng `Long id`; trạng thái `id == null` trước khi được cấp khóa có ý nghĩa tự nhiên. `long` có giá trị mặc định `0` nên dễ gây nhầm trong mã nghiệp vụ.
+In particular, auto-generated primary keys typically use `Long id`; the `id == null` state before a key is assigned has natural meaning. `long` defaults to `0`, which easily causes confusion in business code.
 
-### Tràn số và giới hạn của database
+### Overflow and Database Limits
 
-Cột `INTEGER` và `BIGINT` có khoảng giá trị hữu hạn. Việc Java dùng `Long` không đảm bảo mọi database tự hỗ trợ đúng miền giá trị trong cấu hình cột đang có. Với `BigInteger`, cần chủ động chọn độ chính xác đủ lớn; không nên giả định database có thể lưu số nguyên tùy ý lớn.
+`INTEGER` and `BIGINT` columns have finite ranges. Using `Long` in Java does not guarantee every database supports the exact same range in the existing column configuration. With `BigInteger`, you must proactively select sufficient precision; do not assume the database can store arbitrarily large integers.
 
-Ngoài ra, entity có annotation `@Column(nullable = false)` không thay thế việc kiểm tra số âm, giới hạn số lượng hoặc điều kiện nghiệp vụ như “đơn hàng phải có số lượng lớn hơn 0”.
+Additionally, annotating an entity field with `@Column(nullable = false)` does not replace checks for negative numbers, quantity caps, or business rules like "order quantity must be greater than 0."
 
-## 4. Số thực và số thập phân chính xác
+## 4. Floating-Point and Exact Decimal Numbers
 
-Có hai nhóm rất khác nhau:
+There are two very different groups:
 
-- **Dấu phẩy động nhị phân**: `float`/`Float` và `double`/`Double`.
-- **Số thập phân tùy ý độ chính xác trong Java**: `BigDecimal`.
+- **Binary floating-point**: `float`/`Float` and `double`/`Double`.
+- **Arbitrary-precision decimal in Java**: `BigDecimal`.
 
-### 4.1. `float` và `double`: phù hợp đo lường gần đúng
+### 4.1. `float` and `double`: Suitable for Approximate Measurements
 
-Các kiểu `float`/`double` sử dụng biểu diễn nhị phân theo IEEE 754 và không thể biểu diễn chính xác mọi số thập phân. Ví dụ:
+`float`/`double` use IEEE 754 binary floating-point representation and cannot represent all decimal fractions exactly. For example:
 
 ```java
 double result = 0.1 + 0.2;
-System.out.println(result); // Thường in 0.30000000000000004.
+System.out.println(result); // Typically prints 0.30000000000000004.
 ```
 
-Điều này không phải lỗi của Hibernate. Nó xuất phát từ biểu diễn số dấu phẩy động. Các kiểu này phù hợp trong nhiều bài toán đo lường, thống kê, khoa học và tính toán chấp nhận sai số xác định.
+This is not a Hibernate bug; it stems from floating-point representation. These types are appropriate for many measurement, statistical, scientific, and computational tasks where bounded error is acceptable.
 
-Với số tiền, thuế suất cần chính xác theo chữ số thập phân hoặc số dư tài khoản, `double` thường không phù hợp.
+For monetary amounts, tax rates requiring decimal digit accuracy, or account balances, `double` is generally unsuitable.
 
-### 4.2. `BigDecimal` cho giá trị thập phân cần chính xác
+### 4.2. `BigDecimal` for Exact Decimal Values
 
-`BigDecimal` lưu giá trị thập phân theo cách cho phép xử lý chính xác các chữ số đã khai báo (trong phạm vi thao tác và rounding mode được lựa chọn).
+`BigDecimal` stores decimal values in a way that preserves the declared digits accurately (within the chosen operations and rounding mode).
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.math.BigDecimal;
@@ -293,13 +293,13 @@ public class InvoiceLine {
 }
 ```
 
-Thông số:
+Parameters:
 
-- **`precision = 18`**: tổng số chữ số thập phân của giá trị theo khai báo kiểu `DECIMAL/NUMERIC`.
-- **`scale = 2`**: số chữ số phần thập phân.
-- Với một cột `DECIMAL(18,2)`, thường tối đa 16 chữ số ở phần nguyên và 2 chữ số thập phân, tùy khả năng và quy tắc cụ thể của database.
+- **`precision = 18`**: total number of decimal digits declared for the `DECIMAL/NUMERIC` type.
+- **`scale = 2`**: number of fractional digits.
+- For a `DECIMAL(18,2)` column, typically up to 16 integer digits and 2 fractional digits, depending on the database's specific capabilities and rules.
 
-Ví dụ khởi tạo:
+Instantiation example:
 
 ```java
 BigDecimal price = new BigDecimal("1250.75");
@@ -309,24 +309,24 @@ BigDecimal total = price.add(tax)
     .setScale(2, java.math.RoundingMode.HALF_UP);
 ```
 
-Sử dụng constructor từ chuỗi hoặc `BigDecimal.valueOf(double)` khi phù hợp. Tránh:
+Use the `String` constructor or `BigDecimal.valueOf(double)` when appropriate. Avoid:
 
 ```java
-BigDecimal price = new BigDecimal(0.1); // Mang theo sai số nhị phân của double.
+BigDecimal price = new BigDecimal(0.1); // Carries the binary error of double.
 ```
 
-### `precision` và `scale` không tự thực hiện quy tắc làm tròn nghiệp vụ
+### `precision` and `scale` Do Not Enforce Business Rounding Rules
 
-Nếu Java đưa vào `BigDecimal("123.456")` nhưng cột chỉ cho phép scale 2, database có thể làm tròn hoặc từ chối tùy hệ quản trị/cấu hình. Hibernate annotation không tự xác lập chính sách “luôn làm tròn HALF_UP” cho toàn hệ thống.
+If Java supplies `BigDecimal("123.456")` to a column allowing only scale 2, the database may round or reject it depending on the DBMS and configuration. Hibernate annotations do not establish a system-wide "always round HALF_UP" policy.
 
-Trong nghiệp vụ tài chính, hãy xác định rõ:
+In financial logic, explicitly define:
 
-1. Đơn vị tiền tệ và số chữ số thập phân hợp lệ.
-2. Cách làm tròn, thời điểm làm tròn và chính sách cộng dồn.
-3. Ràng buộc database và validation trước khi lưu.
-4. Cách xử lý các giá trị vượt precision/scale.
+1. Currency units and valid decimal places.
+2. Rounding method, rounding point, and accumulation policy.
+3. Database constraints and pre-persistence validation.
+4. How out-of-range precision/scale values are handled.
 
-Ngoài ra, `BigDecimal.equals` xét cả scale, trong khi `compareTo` xét giá trị số:
+Moreover, `BigDecimal.equals` considers scale, whereas `compareTo` compares numeric value:
 
 ```java
 BigDecimal a = new BigDecimal("2.0");
@@ -336,23 +336,23 @@ System.out.println(a.equals(b));    // false
 System.out.println(a.compareTo(b)); // 0
 ```
 
-Khi so sánh ý nghĩa tiền tệ, cân nhắc `compareTo` hoặc chuẩn hóa scale theo quy tắc domain, thay vì dựa vào `equals` một cách máy móc.
+When comparing monetary meaning, consider `compareTo` or normalizing scale per domain rules rather than relying mechanically on `equals`.
 
-### Bảng chọn kiểu số
+### Numeric Type Selection Table
 
-| Nhu cầu | Kiểu Java thường phù hợp | Vì sao |
+| Requirement | Typical Java Type | Why |
 |---|---|---|
-| Số lượng nguyên nhỏ/vừa | `Integer` hoặc `int` | Rõ ràng, tính toán nguyên |
-| ID hoặc số đếm lớn | `Long` / `long` | Miền giá trị rộng |
-| Số nguyên cực lớn | `BigInteger` | Tránh giới hạn `long`, cần schema tương ứng |
-| Kích thước, đo lường gần đúng | `Double` / `double` | Chấp nhận được sai số floating point |
-| Giá tiền, tỷ lệ cần biểu diễn thập phân chính xác | `BigDecimal` | Kiểm soát precision, scale và rounding |
+| Small/medium integer counts | `Integer` or `int` | Clear, integer arithmetic |
+| IDs or large counters | `Long` / `long` | Wide value range |
+| Extremely large integers | `BigInteger` | Avoids `long` limit; requires matching schema |
+| Dimensions, approximate measurements | `Double` / `double` | Floating-point error is acceptable |
+| Prices, rates needing exact decimal representation | `BigDecimal` | Controls precision, scale, and rounding |
 
-## 5. Boolean: `boolean`, `Boolean` và dữ liệu legacy
+## 5. Boolean: `boolean`, `Boolean`, and Legacy Data
 
-Ở Java, giá trị đúng/sai được biểu diễn bằng `boolean` hoặc `Boolean`. Hibernate có thể ánh xạ sang JDBC `BOOLEAN` hoặc cách lưu tương ứng mà dialect hỗ trợ. Không phải hệ quản trị nào cũng có một kiểu SQL `BOOLEAN` vật lý giống nhau.
+In Java, true/false values are represented by `boolean` or `Boolean`. Hibernate can map them to JDBC `BOOLEAN` or an equivalent storage format supported by the dialect. Not all database systems share the exact same physical SQL `BOOLEAN` type.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -361,20 +361,20 @@ import jakarta.persistence.Column;
 private boolean active;
 ```
 
-Tùy database, một giá trị boolean có thể được lưu bằng kiểu `BOOLEAN`, `BIT` hoặc một biểu diễn tương đương. **Ứng dụng nên truy vấn trên thuộc tính entity**, ví dụ `where p.active = true` trong JPQL, thay vì giả định dữ liệu vật lý luôn là số `1` hay chuỗi `'Y'`.
+Depending on the database, a boolean value may be stored using `BOOLEAN`, `BIT`, or an equivalent representation. **Applications should query on entity attributes**, such as `where p.active = true` in JPQL, rather than assuming physical data is always `1` or `'Y'`.
 
-### 5.1. `boolean` khác `Boolean` khi có giá trị không xác định
+### 5.1. `boolean` Differs from `Boolean` When Values Can Be Unknown
 
-- `boolean`: chỉ có `true` và `false`; giá trị mặc định là `false`.
-- `Boolean`: có thể là `true`, `false` hoặc `null`.
+- `boolean`: only `true` and `false`; default value is `false`.
+- `Boolean`: can be `true`, `false`, or `null`.
 
-Ví dụ “đã được phê duyệt chưa?” có thể cần ba trạng thái: chưa đánh giá, đã phê duyệt, bị từ chối. Chỉ một `Boolean` nullable có thể mô tả kỹ thuật nhưng chưa chắc là mô hình domain rõ nhất; `enum` trạng thái có thể phù hợp hơn nếu nghiệp vụ phức tạp.
+For example, "has it been approved?" might require three states: not yet evaluated, approved, rejected. A nullable `Boolean` can express this technically but may not be the clearest domain model; a status `enum` may fit better if business rules are complex.
 
-Nếu database có `NULL` mà entity khai báo primitive `boolean`, việc đọc dữ liệu có thể gặp sự cố do không có giá trị Java tương ứng. Cần thống nhất nullable giữa schema, mapping và quy tắc nghiệp vụ.
+If the database contains `NULL` while the entity declares a primitive `boolean`, reading the data can fail because there is no corresponding Java value. Nullability must align across schema, mapping, and business rules.
 
-### 5.2. Boolean lưu dạng `Y`/`N` hoặc `1`/`0`
+### 5.2. Booleans Stored as `Y`/`N` or `1`/`0`
 
-Cơ sở dữ liệu cũ đôi khi dùng cột `CHAR(1)` chứa `Y` hoặc `N`. Có thể chuyển bằng **`AttributeConverter`** chuẩn Jakarta Persistence:
+Legacy databases sometimes use a `CHAR(1)` column containing `Y` or `N`. You can convert this using a standard Jakarta Persistence **`AttributeConverter`**:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -408,7 +408,7 @@ public class YesNoBooleanConverter
 }
 ```
 
-Áp dụng cho trường cụ thể:
+Applying it to a specific field:
 
 ```java
 import jakarta.persistence.Column;
@@ -419,13 +419,13 @@ import jakarta.persistence.Convert;
 private Boolean enabled;
 ```
 
-Từ phía Java, `enabled` vẫn là `Boolean`; trong database, dữ liệu là `Y` hoặc `N`. Việc xử lý `null` cần thống nhất với schema và logic sử dụng.
+On the Java side, `enabled` remains a `Boolean`; in the database, the value is `Y` or `N`. Handling of `null` must remain consistent with the schema and calling logic.
 
-Các phiên bản Hibernate hiện đại còn có những converter/kiểu boolean dựng sẵn cho biểu diễn phổ biến. Nên kiểm tra tài liệu phiên bản trước khi tự viết converter; ví dụ ở trên minh họa cách làm có tính chuẩn và có thể mở rộng theo miền dữ liệu.
+Modern Hibernate versions also provide built-in boolean converters/types for common representations. Check your version's documentation before writing a custom converter; the example above illustrates a standard approach that can be adapted to specific domain values.
 
-### 5.3. Chú ý đến cơ chế lọc theo SQL
+### 5.3. Watch Out for SQL Filtering
 
-Khi dùng converter, điều kiện JPQL trên thuộc tính boolean thường có thể được Hibernate xử lý theo mapping. Nhưng nếu bạn tự viết native SQL:
+When using a converter, JPQL conditions on the boolean attribute can generally be handled by Hibernate according to the mapping. However, if you write native SQL manually:
 
 ```sql
 SELECT *
@@ -433,13 +433,13 @@ FROM legacy_settings
 WHERE is_enabled = 'Y';
 ```
 
-thì cần dùng biểu diễn thực tế của cột. Native SQL làm việc với schema vật lý, không tự diễn giải mọi khái niệm thuộc tính Java như JPQL.
+you must use the column's actual physical representation. Native SQL operates against the physical schema and does not automatically interpret every Java attribute abstraction the way JPQL does.
 
-## 6. Dữ liệu nhị phân: `byte[]` và cột binary
+## 6. Binary Data: `byte[]` and Binary Columns
 
-Không phải dữ liệu nào cũng là văn bản. Ảnh, mã hóa, file nén, nội dung giao thức hay dữ liệu serialize có thể được biểu diễn bằng dãy byte.
+Not all data is text. Images, encrypted payloads, compressed files, protocol contents, or serialized bytes can be represented as byte sequences.
 
-Kiểu Java thông dụng là `byte[]`:
+The standard Java type is `byte[]`:
 
 ```java
 import jakarta.persistence.Column;
@@ -448,18 +448,18 @@ import jakarta.persistence.Column;
 private byte[] checksum;
 ```
 
-Một chuỗi băm SHA-256 dạng raw bytes có độ dài 32 byte là ví dụ hợp lý cho một cột binary có giới hạn. Nếu lưu SHA-256 dạng chuỗi hexadecimal, chiều dài biểu diễn và loại cột sẽ khác.
+A raw-bytes SHA-256 hash of 32 bytes is a fitting example for a bounded binary column. If storing SHA-256 as a hexadecimal string, the representation length and column type will differ.
 
-### 6.1. `VARBINARY` không đồng nghĩa `BLOB`
+### 6.1. `VARBINARY` Is Not Synonymous with `BLOB`
 
-| Kiểu lưu trữ | Đặc điểm | Tình huống thường gặp |
+| Storage Type | Characteristics | Common Use Cases |
 |---|---|---|
-| `BINARY(n)` | Dữ liệu nhị phân với kích thước cố định theo semantics database | Hash/dữ liệu cố định nếu DB hỗ trợ phù hợp |
-| `VARBINARY(n)` | Dữ liệu nhị phân có giới hạn chiều dài | Token bytes, checksum, payload nhỏ |
-| Dạng binary dài của DB | Cột dành cho payload nhị phân lớn hơn giới hạn thông thường | File/payload trung bình, phụ thuộc dialect |
-| `BLOB` | Binary Large Object, có thể được DB xử lý như LOB riêng | Tài liệu nhị phân lớn, ảnh, âm thanh, video khi chủ động lưu trong DB |
+| `BINARY(n)` | Binary data with fixed size per database semantics | Fixed-size hashes/data if suitably supported by DB |
+| `VARBINARY(n)` | Variable-length binary data with a size limit | Token bytes, checksums, small payloads |
+| Long binary DB type | Column for binary payloads larger than standard limits | Medium files/payloads, dialect-dependent |
+| `BLOB` | Binary Large Object; may be handled by DB as a distinct LOB | Large binary documents, images, audio, video when intentionally stored in DB |
 
-Hibernate có thể dùng mapping binary mặc định cho `byte[]`, còn `@Lob` chỉ định ý định lưu như binary LOB:
+Hibernate can use default binary mapping for `byte[]`, while `@Lob` indicates intent to store as a binary LOB:
 
 ```java
 import jakarta.persistence.Basic;
@@ -471,19 +471,19 @@ import jakarta.persistence.Lob;
 private byte[] fileData;
 ```
 
-Với `byte[]`, `@Lob` thường diễn đạt **BLOB semantics**. Nhưng `FetchType.LAZY` trên **basic attribute** chỉ là một yêu cầu/hint theo khả năng của provider; Hibernate thường cần bytecode enhancement thích hợp để lazy-load một thuộc tính basic. Nếu không có cơ chế tương ứng, dữ liệu vẫn có thể được tải ngay khi tải entity. Vì vậy không nên coi `@Basic(fetch = LAZY)` là bảo đảm tránh đọc toàn bộ file.
+With `byte[]`, `@Lob` typically expresses **BLOB semantics**. However, `FetchType.LAZY` on a **basic attribute** is only a hint/request subject to provider capabilities; Hibernate usually requires appropriate bytecode enhancement to lazy-load a basic attribute. Without that mechanism, the data may still be loaded eagerly when the entity is fetched. Therefore, do not treat `@Basic(fetch = LAZY)` as a guarantee against reading the entire file.
 
-### 6.2. `byte[]` và `Byte[]`
+### 6.2. `byte[]` vs. `Byte[]`
 
-`byte[]` là mảng primitive, thường phù hợp để biểu diễn một chuỗi bytes thực tế. `Byte[]` là mảng wrapper có thể chứa phần tử `null`; ý nghĩa và cơ chế mapping có thể khác theo version Hibernate, đặc biệt khi xử lý null element.
+`byte[]` is a primitive array, usually ideal for representing a raw sequence of bytes. `Byte[]` is a wrapper array that can contain `null` elements; its meaning and mapping mechanism can differ across Hibernate versions, especially regarding null-element handling.
 
-Đối với payload nhị phân thông thường, **ưu tiên `byte[]`** trừ khi thực sự có yêu cầu đặc biệt về kiểu wrapper. Đừng chọn `Byte[]` chỉ vì muốn cột nullable: bản thân trường `byte[]` cũng có thể bằng `null`.
+For ordinary binary payloads, **prefer `byte[]`** unless you genuinely have a special requirement for wrapper arrays. Do not choose `Byte[]` just to make the column nullable: a `byte[]` field itself can be `null`.
 
-### 6.3. Dữ liệu nhị phân và chi phí bộ nhớ
+### 6.3. Binary Data and Memory Cost
 
-Nếu trường `byte[] fileData` chứa 40 MB, đọc entity kèm thuộc tính đó có thể tạo mảng byte kích thước lớn trong heap JVM. Khi nhiều request cùng truy cập, chi phí bộ nhớ và truyền dữ liệu tăng nhanh.
+If a `byte[] fileData` field holds 40 MB, loading the entity with that attribute allocates a large byte array in the JVM heap. When multiple requests access it concurrently, memory consumption and network transfer overhead rise rapidly.
 
-Ví dụ ứng dụng chỉ cần danh sách tên file:
+Suppose the application only needs a list of filenames:
 
 ```java
 List<FileSummary> summaries = entityManager.createQuery("""
@@ -494,25 +494,25 @@ List<FileSummary> summaries = entityManager.createQuery("""
     .getResultList();
 ```
 
-Câu JPQL sử dụng **constructor projection** để chỉ chọn metadata cần thiết. `FileSummary` là DTO có constructor tương ứng; ví dụ này giả định `StoredFile` có các thuộc tính được truy vấn. Cách chọn dữ liệu theo nhu cầu thường đáng tin cậy hơn việc tải cả entity chứa payload lớn rồi hy vọng thuộc tính `@Lob` luôn lazy.
+This JPQL query uses a **constructor projection** to select only the required metadata. `FileSummary` is a DTO with a matching constructor; the example assumes `StoredFile` has the queried attributes. Selecting only the needed fields is generally far more reliable than loading an entire entity containing a large payload and hoping a `@Lob` field stays lazy.
 
-### 6.4. Tránh lưu object Java tùy ý bằng serialize nhị phân
+### 6.4. Avoid Storing Arbitrary Java Objects via Binary Serialization
 
-Một mảng byte có thể chứa dữ liệu serialize của object Java, nhưng việc này dễ tạo phụ thuộc chặt vào cấu trúc class, phiên bản runtime và rủi ro bảo mật khi deserialize dữ liệu không đáng tin cậy.
+A byte array can hold Java-serialized object data, but doing so introduces tight coupling to class structure and runtime versions, as well as security risks when deserializing untrusted data.
 
-Nếu cần lưu cấu trúc nghiệp vụ, ưu tiên các cột quan hệ phù hợp hoặc định dạng có hợp đồng rõ ràng như JSON/Avro/Protobuf tùy yêu cầu. Không nên mặc định lưu cả object graph dưới dạng BLOB thay cho thiết kế persistence.
+To persist business structures, prefer proper relational columns or contract-based formats such as JSON/Avro/Protobuf as needed. Avoid storing entire object graphs as BLOBs instead of designing persistence properly.
 
-## 7. LOB là gì? Phân biệt `BLOB`, `CLOB`, `NCLOB`
+## 7. What Is a LOB? Distinguishing `BLOB`, `CLOB`, and `NCLOB`
 
-**LOB (Large Object)** là nhóm kiểu dữ liệu dành cho nội dung lớn. Có ba khái niệm phổ biến:
+**LOB (Large Object)** is a category of data types for large content. Three common concepts are:
 
-- **BLOB — Binary Large Object**: chuỗi byte.
-- **CLOB — Character Large Object**: văn bản ký tự.
-- **NCLOB — National Character Large Object**: văn bản theo semantics nationalized của DB.
+- **BLOB — Binary Large Object**: sequence of bytes.
+- **CLOB — Character Large Object**: character text.
+- **NCLOB — National Character Large Object**: text using the DB's nationalized character semantics.
 
-Trong Jakarta Persistence, `@Lob` là annotation đánh dấu thuộc tính cần được lưu như large object.
+In Jakarta Persistence, `@Lob` marks an attribute to be persisted as a large object.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -539,20 +539,20 @@ public class Document {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `body` dùng `String` và `@Lob`, ứng với character LOB như `CLOB` hoặc dạng thích hợp do Hibernate/dialect quyết định.
-- `attachment` dùng `byte[]` và `@Lob`, ứng với binary LOB như `BLOB`.
-- `title` vẫn là chuỗi ngắn thông thường, không bị nâng thành LOB chỉ vì entity có hai trường LOB khác.
+- `body` uses `String` with `@Lob`, corresponding to a character LOB such as `CLOB` or an appropriate form chosen by Hibernate/the dialect.
+- `attachment` uses `byte[]` with `@Lob`, corresponding to a binary LOB such as `BLOB`.
+- `title` remains a regular short string and is not promoted to a LOB just because the entity has two other LOB fields.
 
-### 7.1. Cột lớn thông thường khác LOB locator
+### 7.1. Regular Large Columns vs. LOB Locators
 
-Cần phân biệt hai kiểu làm việc:
+Distinguish two working styles:
 
-1. **Materialized LOB**: ứng dụng lấy toàn bộ nội dung dưới dạng `String` hoặc `byte[]`.
-2. **LOB locator/handle**: ứng dụng làm việc với `java.sql.Blob`, `Clob` hoặc `NClob`, có thể cung cấp API stream tùy driver/database.
+1. **Materialized LOB**: the application retrieves the entire content as a `String` or `byte[]`.
+2. **LOB locator/handle**: the application works with `java.sql.Blob`, `Clob`, or `NClob`, which may offer streaming APIs depending on the driver/database.
 
-Ví dụ sử dụng contract JDBC:
+Example using JDBC contracts:
 
 ```java
 import java.sql.Blob;
@@ -577,11 +577,11 @@ public class ArchivedDocument {
 }
 ```
 
-Sử dụng `Blob`/`Clob` không có nghĩa mọi driver đều stream hiệu quả hoặc cho phép truy cập không giới hạn sau khi transaction kết thúc. Locator có thể gắn với **JDBC connection hoặc transaction**; cần kiểm tra khả năng hỗ trợ của database/driver và quản lý tài nguyên rõ ràng.
+Using `Blob`/`Clob` does not guarantee that every driver streams efficiently or permits unrestricted access after the transaction ends. Locators may be tied to the **JDBC connection or transaction**; verify database/driver support and manage resources explicitly.
 
-### 7.2. Ví dụ đọc BLOB qua stream
+### 7.2. Example Reading a BLOB via Stream
 
-Giả sử entity có trường `Blob binaryContent` và một service đang chạy trong transaction:
+Suppose an entity has a `Blob binaryContent` field and a service is executing inside a transaction:
 
 ```java
 import java.io.IOException;
@@ -604,32 +604,32 @@ public void copyContent(ArchivedDocument document, OutputStream output)
 }
 ```
 
-Đây là mã minh họa thao tác đọc `Blob`. Môi trường chạy cần duy trì Session, JDBC connection/transaction hợp lệ cho locator khi đọc. Việc `transferTo` giúp đọc theo stream ở cấp Java API, **không bảo đảm driver tránh tải toàn bộ nội dung vào bộ nhớ nội bộ**.
+This code illustrates reading a `Blob`. The runtime must maintain a valid Session and JDBC connection/transaction for the locator while reading. Using `transferTo` streams at the Java API level, **without guaranteeing that the driver avoids buffering the entire content internally**.
 
-Ngoài ra:
+Additionally:
 
-- Kiểm soát kích thước, quyền truy cập và giới hạn tải xuống ở tầng API.
-- Không để logic serialization response cố lấy LOB sau khi Session đã đóng.
-- Nếu quản lý locator thủ công, xem contract `Blob.free()` và vòng đời tài nguyên do provider/driver yêu cầu; tránh giải phóng handle trước khi còn cần đọc.
+- Enforce size limits, access permissions, and download caps at the API layer.
+- Do not allow response serialization logic to attempt reading a LOB after the Session has closed.
+- If managing locators manually, review the `Blob.free()` contract and resource lifecycle required by the provider/driver; avoid freeing the handle while it still needs to be read.
 
-## 8. `@Lob` không có nghĩa “tất cả cột văn bản dài đều giống nhau”
+## 8. `@Lob` Does Not Mean "All Long Text Columns Are the Same"
 
-Đây là một điểm dễ gây lỗi khi đổi database. Ví dụ:
+This is a common pitfall when switching databases. For example:
 
 ```java
 @Lob
 private String description;
 ```
 
-Có thể dẫn tới mapping dùng semantics `CLOB`. Nhưng database đang có cột kiểu `TEXT` có thể được driver/Hibernate xử lý khác so với `CLOB`, nhất là khi một hệ quản trị triển khai LOB qua locator hoặc object identifier.
+may produce a mapping using `CLOB` semantics. Yet an existing `TEXT` column in a database may be handled differently by the driver/Hibernate than a `CLOB`, particularly when a DBMS implements LOBs via locators or object identifiers.
 
-Ví dụ PostgreSQL thường dùng:
+For instance, PostgreSQL typically uses:
 
-- `TEXT` hoặc `VARCHAR` để chứa văn bản.
-- `BYTEA` để chứa binary value.
-- Cơ chế large object riêng dựa trên object identifier (`OID`) cho những nhu cầu khác.
+- `TEXT` or `VARCHAR` for text.
+- `BYTEA` for binary values.
+- A separate large object mechanism based on object identifiers (`OID`) for other needs.
 
-Do đó, khi mapping một cột `TEXT` hoặc `BYTEA` đã tồn tại trong PostgreSQL, đừng tự động gắn `@Lob` và giả định Hibernate sẽ dùng đúng cách bind JDBC của cột hiện có. Cần chọn JDBC type và dialect phù hợp, có thể dùng mapping Hibernate 6 như:
+Therefore, when mapping an existing `TEXT` or `BYTEA` column in PostgreSQL, do not blindly attach `@Lob` and assume Hibernate will use the JDBC binding expected by the existing column. Choose an appropriate JDBC type and dialect, such as using Hibernate 6 mapping:
 
 ```java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -642,23 +642,23 @@ private String articleBody;
 private byte[] rawPayload;
 ```
 
-Những annotation này gợi ý loại JDBC Hibernate nên sử dụng; **schema thực tế vẫn cần được kiểm tra** và khả năng hỗ trợ tùy dialect. Dùng `@Column(columnDefinition = "...")` để ép tên SQL có thể hữu ích khi được quản lý theo database cụ thể, nhưng không phải giải pháp độc lập cho mọi vấn đề JDBC/LOB.
+These annotations instruct Hibernate on which JDBC type to use; **the actual schema still needs to be verified**, and support varies by dialect. Using `@Column(columnDefinition = "...")` to force a SQL name can be helpful when managed for a specific database, but it is not a standalone fix for all JDBC/LOB issues.
 
-### So sánh ngắn
+### Brief Comparison
 
-| Nhu cầu | Java field | Hướng ánh xạ thường cân nhắc |
+| Requirement | Java Field | Mapping Approach to Consider |
 |---|---|---|
-| Tên hoặc tiêu đề ngắn | `String` | `@Column(length = n)` |
-| Văn bản dài trong cột text của DB | `String` | Loại JDBC chuỗi dài phù hợp dialect/schema |
-| Văn bản theo semantics character LOB | `String` hoặc `Clob` | `@Lob`; kiểm tra driver/DB |
-| Binary nhỏ, giới hạn rõ | `byte[]` | Binary/varbinary mapping |
-| Binary dài trong cột binary dạng inline | `byte[]` | Mapping binary dài tương ứng |
-| Binary LOB qua cơ chế BLOB | `byte[]` hoặc `Blob` | `@Lob` và kiểm tra lifecycle |
-| Ảnh/video rất lớn, traffic cao | Metadata trong entity, bytes ở object storage | Cân nhắc tách payload khỏi DB |
+| Short name or title | `String` | `@Column(length = n)` |
+| Long text in DB text column | `String` | Long-string JDBC type matching dialect/schema |
+| Text with character LOB semantics | `String` or `Clob` | `@Lob`; verify driver/DB |
+| Small, clearly bounded binary | `byte[]` | Binary/varbinary mapping |
+| Long inline binary column | `byte[]` | Corresponding long binary mapping |
+| Binary LOB via BLOB mechanism | `byte[]` or `Blob` | `@Lob` and verify lifecycle |
+| Very large images/videos, high traffic | Metadata in entity, bytes in object storage | Consider keeping payload outside the DB |
 
-## 9. Ví dụ entity tổng hợp nhiều kiểu dữ liệu
+## 9. Composite Entity Example Combining Multiple Data Types
 
-Giả sử một hệ thống bán hàng có catalog chứa giá, số lượng, trạng thái hoạt động, mô tả và ảnh.
+Suppose a retail system has a catalog storing prices, quantities, active flags, descriptions, and images.
 
 ```java
 import java.math.BigDecimal;
@@ -742,16 +742,16 @@ public class CatalogProduct {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `name` → chuỗi ngắn được giới hạn độ dài.
-- `price` → thập phân có precision/scale rõ ràng.
-- `availableQuantity` → số nguyên; logic nghiệp vụ cần kiểm tra không âm nếu đó là yêu cầu.
-- `active` → boolean không nullable theo thiết kế bảng.
-- `longDescription` → character LOB; chọn mapping phù hợp khi triển khai với DB cụ thể.
-- `thumbnail` → binary LOB; nếu muốn nạp lazy một thuộc tính basic, cần xác nhận bytecode enhancement và truy vấn thật sự.
+- `name` → bounded short string.
+- `price` → decimal with explicit precision/scale.
+- `availableQuantity` → integer; business logic must check non-negativity if required.
+- `active` → non-nullable boolean per table design.
+- `longDescription` → character LOB; choose an appropriate mapping when deploying to a specific DB.
+- `thumbnail` → binary LOB; if lazy loading of a basic attribute is desired, verify bytecode enhancement and actual queries.
 
-### Ghi xuống database
+### Writing to the Database
 
 ```java
 import java.math.BigDecimal;
@@ -759,7 +759,7 @@ import jakarta.persistence.EntityManager;
 
 public void addProduct(EntityManager em) {
     CatalogProduct product = new CatalogProduct(
-        "Bàn phím cơ",
+        "Mechanical Keyboard",
         new BigDecimal("1250000.00"),
         15
     );
@@ -767,11 +767,11 @@ public void addProduct(EntityManager em) {
 }
 ```
 
-Đoạn mã giả định `EntityManager` đang tham gia một transaction hợp lệ do caller hoặc framework quản lý. Hibernate dùng metadata mapping của `CatalogProduct` để ràng buộc tham số JDBC phù hợp.
+This code assumes `EntityManager` is participating in a valid transaction managed by the caller or framework. Hibernate uses `CatalogProduct`'s mapping metadata to bind the appropriate JDBC parameters.
 
-### Đọc danh sách nhẹ bằng DTO
+### Reading Lightweight Lists via DTO
 
-Nếu danh sách chỉ cần tên, giá, số lượng và trạng thái, hãy chọn đúng trường:
+If a list view only needs name, price, quantity, and status, select just those fields:
 
 ```java
 List<ProductCard> products = em.createQuery("""
@@ -785,15 +785,15 @@ List<ProductCard> products = em.createQuery("""
     .getResultList();
 ```
 
-Ví dụ giả định `ProductCard` là DTO có constructor đúng thứ tự và kiểu dữ liệu. Cách query này tránh cố ý lấy hai thuộc tính LOB cho màn hình danh sách.
+This example assumes `ProductCard` is a DTO with a constructor matching the exact order and data types. This query avoids unintentionally fetching the two LOB attributes for a listing screen.
 
-**Lưu ý:** chú thích `@Basic(fetch = LAZY)` trên `thumbnail` vẫn có thể hữu ích khi cấu hình hỗ trợ, nhưng projection là cách trực tiếp để kiểm soát các cột được yêu cầu trong use case trên.
+**Note:** `@Basic(fetch = LAZY)` on `thumbnail` can still be useful when supported by the configuration, but projection is a more direct way to control which columns are requested in the use case above.
 
-## 10. Schema thực tế và ảnh hưởng của Hibernate Dialect
+## 10. Physical Schema and the Impact of Hibernate Dialect
 
-Khi Hibernate giao tiếp với database, **dialect** giúp chọn cú pháp SQL và kiểu cột được hệ quản trị hỗ trợ. Chẳng hạn, cùng một `Boolean` có thể ánh xạ sang kiểu boolean bản địa của DB A nhưng dạng bit/số trên DB B.
+When Hibernate communicates with the database, the **dialect** helps select SQL syntax and column types supported by the DBMS. For example, the same `Boolean` may map to a native boolean type on DB A but a bit/numeric form on DB B.
 
-Minh họa khái niệm, không phải DDL dùng chung cho tất cả hệ quản trị:
+Conceptual illustration (not universal DDL across all databases):
 
 ```sql
 CREATE TABLE catalog_products (
@@ -807,157 +807,157 @@ CREATE TABLE catalog_products (
 );
 ```
 
-DDL này chỉ mô tả **ý nghĩa cột**. Không nên chạy nguyên văn trên mọi database: tên kiểu `BOOLEAN`, `CLOB`, `BLOB`, cú pháp identity và đặc điểm storage khác nhau. Trong dự án thật, schema phải được xác định theo hệ quản trị/phiên bản đang triển khai.
+This DDL only illustrates **column intent**. Do not run it verbatim on every database: names such as `BOOLEAN`, `CLOB`, `BLOB`, identity syntax, and storage characteristics vary. In real projects, the schema must be defined for the deployed database/version.
 
-### Không nên xem auto-DDL là nguồn sự thật duy nhất
+### Do Not Treat Auto-DDL as the Single Source of Truth
 
-Cấu hình tự tạo/cập nhật schema của Hibernate hữu ích trong môi trường thử nghiệm và học tập. Với hệ thống có dữ liệu thật:
+Hibernate's automatic schema creation/update is useful in experimentation and learning environments. For systems holding real data:
 
-1. Thiết kế schema và ràng buộc theo database đã chọn.
-2. Quản lý thay đổi bằng migration (ví dụ Flyway/Liquibase).
-3. Giữ ánh xạ entity đồng bộ với migration.
-4. Kiểm tra trên đúng DB/driver vì H2 hoặc database nhúng có thể không biểu hiện giống PostgreSQL/Oracle/SQL Server.
-5. Khi đổi `String` sang `@Lob String` hay `byte[]` sang `@Lob byte[]`, đánh giá **chuyển đổi dữ liệu và JDBC binding**, không chỉ đổi annotation.
+1. Design schemas and constraints for the chosen database.
+2. Manage changes via migrations (e.g., Flyway/Liquibase).
+3. Keep entity mappings synchronized with migrations.
+4. Test against the real DB/driver, because H2 or embedded databases may not behave like PostgreSQL/Oracle/SQL Server.
+5. When changing `String` to `@Lob String` or `byte[]` to `@Lob byte[]`, evaluate **data migration and JDBC binding**, not just the annotation change.
 
-Giá trị như `length`, `precision` và `scale` nên xuất phát từ miền dữ liệu và thực tế database, thay vì lấy một giá trị lớn tùy ý để tránh lỗi trong ngắn hạn.
+Values like `length`, `precision`, and `scale` should derive from domain rules and database realities rather than picking an arbitrarily huge number to avoid short-term errors.
 
-## 11. Cách Hibernate xử lý `null`, default và dữ liệu rỗng
+## 11. How Hibernate Handles `null`, Defaults, and Empty Data
 
-Các kiểu dữ liệu có ý nghĩa đặc biệt khi chưa có giá trị:
+Data types carry special meanings when values are absent:
 
-| Giá trị Java | Biểu diễn/ý nghĩa cần cân nhắc |
+| Java Value | Representation/Meaning to Consider |
 |---|---|
-| `null` ở `String` | Thông thường là SQL `NULL`; khác chuỗi rỗng |
-| `""` | Chuỗi rỗng, nhưng một số DB có semantics riêng đối với chuỗi rỗng |
-| `null` ở `Integer` | Chưa có số liệu, nếu schema cho phép |
-| `0` | Số 0 thực sự, không đồng nghĩa chưa biết |
-| `null` ở `Boolean` | Trạng thái chưa biết/chưa xác định nếu domain cho phép |
-| `false` ở `boolean` | Giá trị boolean xác định là false |
-| `null` ở `byte[]` | Không có payload; thường khác mảng rỗng |
-| `new byte[0]` | Payload có độ dài bằng 0 |
+| `null` for `String` | Typically SQL `NULL`; distinct from an empty string |
+| `""` | Empty string, though some DBs have special semantics for empty strings |
+| `null` for `Integer` | Value not yet provided, if schema allows |
+| `0` | Actual numeric zero, not synonymous with unknown |
+| `null` for `Boolean` | Unknown/undetermined state if domain permits |
+| `false` for `boolean` | Explicit boolean value false |
+| `null` for `byte[]` | No payload; usually distinct from an empty array |
+| `new byte[0]` | Zero-length payload |
 
-Đặc biệt, **SQL `NULL` khác Java `null` ở cách được sử dụng trong biểu thức truy vấn**. Ví dụ `where p.description = null` là biểu thức không đúng ý trong SQL chuẩn; dùng `IS NULL` hoặc JPQL `is null`.
+In particular, **SQL `NULL` differs from Java `null` in how it is used in query expressions**. For instance, `where p.description = null` does not work as intended in standard SQL; use `IS NULL` or JPQL `is null`.
 
-`@Column(nullable = false)` thể hiện yêu cầu mapping và hỗ trợ constraint trong schema. Nếu entity mới có trường bắt buộc chưa điền, việc ghi có thể thất bại ở Hibernate hoặc database; nên có validation hợp lý trước đó.
+`@Column(nullable = false)` expresses a mapping requirement and assists schema constraints. If a new entity leaves a required field unfilled, persistence may fail in Hibernate or the database; perform proper validation beforehand.
 
-Ngoài ra, **SQL default** như `DEFAULT 0` không đương nhiên được áp dụng khi Hibernate gửi một giá trị tường minh, kể cả `NULL`. Muốn sử dụng default do database sinh, cần một chiến lược mapping/insert phù hợp, không chỉ thêm default ở DDL rồi mong Hibernate luôn bỏ qua cột ấy.
+Furthermore, a **SQL default** such as `DEFAULT 0` is not automatically applied when Hibernate sends an explicit value, even `NULL`. To use database-generated defaults, you need an appropriate mapping/insert strategy, not merely adding a default in DDL and expecting Hibernate to always omit the column.
 
-## 12. Vấn đề hiệu năng khi lưu văn bản và binary lớn
+## 12. Performance Issues When Storing Large Text and Binary Data
 
-Không phải tất cả dữ liệu cần nằm trong cùng một entity được truy vấn thường xuyên.
+Not all data belongs in the same entity that is queried frequently.
 
-### 12.1. Tải thừa payload
+### 12.1. Over-Fetching Payloads
 
-Một entity chứa `byte[] attachment` lớn có thể gây:
+An entity containing a large `byte[] attachment` can cause:
 
-- Tăng heap và áp lực garbage collector nếu tải toàn bộ byte array.
-- Tăng băng thông JDBC/network.
-- Query danh sách chậm dù giao diện chỉ hiển thị tên và kích thước.
-- Khó kiểm soát việc serializer vô tình xuất nội dung nhị phân.
+- Increased heap usage and garbage collection pressure if full byte arrays are loaded.
+- Higher JDBC/network bandwidth consumption.
+- Slow list queries even when the UI only shows file names and sizes.
+- Risk of serializers accidentally outputting binary contents.
 
-Các cách giảm chi phí:
+Ways to reduce cost:
 
-- Tách metadata và payload thành hai bảng/entity có ranh giới truy cập rõ ràng.
-- Dùng DTO projection cho truy vấn list.
-- Sử dụng fetch/lazy thích hợp và kiểm tra SQL thật.
-- Stream dữ liệu khi driver/database hỗ trợ đúng.
-- Giới hạn kích thước upload và tránh giữ nhiều payload cùng lúc trong heap.
+- Separate metadata and payload into two tables/entities with clear access boundaries.
+- Use DTO projections for list queries.
+- Apply appropriate fetch/lazy strategies and inspect the actual SQL.
+- Stream data when properly supported by the driver/database.
+- Cap upload sizes and avoid holding multiple payloads simultaneously in heap.
 
-### 12.2. Có nên lưu file trong database?
+### 12.2. Should Files Be Stored in the Database?
 
-Không có lựa chọn đúng cho mọi hệ thống.
+There is no single right choice for every system.
 
-| Lưu trong database (BLOB/LOB) | Lưu ngoài database (object storage hoặc file service) |
+| Store in Database (BLOB/LOB) | Store Outside Database (Object Storage or File Service) |
 |---|---|
-| Có thể gắn cập nhật metadata và dữ liệu vào cùng transaction DB theo thiết kế | Dễ phục vụ nội dung lớn qua hệ thống chuyên biệt |
-| Hưởng cơ chế backup, quyền và replication của DB | Giảm tải và dung lượng database cho file lớn |
-| Quản lý bằng công cụ DB quen thuộc | Cần xử lý tính nhất quán giữa metadata DB và file/object riêng |
-| Backup/restore và replication DB có thể nặng khi chứa nhiều file | Cần chính sách quản lý vòng đời, phân quyền, xóa file mồ côi |
+| Metadata and data updates can share the same DB transaction by design | Easier to serve large content through dedicated systems |
+| Benefits from DB backup, permissions, and replication | Reduces DB load and storage footprint for large files |
+| Managed with familiar DB tooling | Requires handling consistency between DB metadata and separate files/objects |
+| DB backups/restores and replication can become heavy with many files | Requires lifecycle policies, access control, and orphan-file cleanup |
 
-Nếu lưu bên ngoài, entity có thể giữ `storageKey`, `contentType`, `sizeBytes`, `checksum` và trạng thái xử lý. Ứng dụng phải tính tới trường hợp database đã commit nhưng upload file thất bại, hoặc ngược lại, vì transaction database thông thường không bao phủ object storage.
+When storing externally, the entity can keep `storageKey`, `contentType`, `sizeBytes`, `checksum`, and processing status. The application must account for cases where the database commits but file upload fails, or vice versa, because normal database transactions do not span object storage.
 
-### 12.3. Index và tìm kiếm
+### 12.3. Indexing and Search
 
-Index trên cột ngắn như mã sản phẩm hoặc giá có ý nghĩa khác với tìm kiếm toàn văn trên một `CLOB` lớn. Database thường không cho tạo index B-tree thông thường trên mọi loại LOB, hoặc có giới hạn riêng.
+Indexing short columns like product codes or prices serves a very different purpose than full-text search on a large `CLOB`. Databases typically disallow standard B-tree indexes on all LOB types or impose specific limits.
 
-Với yêu cầu tìm kiếm nội dung dài, có thể cân nhắc:
+For searching long text content, consider:
 
-- Full-text index của database;
-- Cột tìm kiếm/projection được tối ưu;
-- Hệ thống search chuyên dụng khi quy mô và tính năng yêu cầu.
+- Database full-text indexes;
+- Optimized search columns/projections;
+- Dedicated search engines when scale and features require them.
 
-Không nên chọn `CLOB` chỉ để né giới hạn `VARCHAR` rồi kỳ vọng nó hỗ trợ truy vấn, sort và index giống hệt mọi loại chuỗi thông thường.
+Do not pick `CLOB` merely to bypass `VARCHAR` limits and expect it to support querying, sorting, and indexing identically to ordinary strings.
 
-## 13. Các lỗi thường gặp khi ánh xạ kiểu cơ bản
+## 13. Common Errors When Mapping Basic Types
 
-### 13.1. Chuỗi dài hơn giới hạn cột
+### 13.1. String Longer Than Column Limit
 
-**Triệu chứng:** lỗi khi insert/update giá trị chuỗi dài.
+**Symptom:** error when inserting/updating long string values.
 
-**Nguyên nhân:** `String` Java có thể chứa giá trị dài hơn `VARCHAR(n)` đã khai báo; annotation/schema/validation không đồng bộ.
+**Cause:** a Java `String` can hold values longer than the declared `VARCHAR(n)`; annotations, schema, and validation are out of sync.
 
-**Hướng xử lý:** xác định độ dài hợp lệ theo nghiệp vụ, đồng bộ `@Column` và migration; validation phía ứng dụng không thay thế constraint DB.
+**Resolution:** determine valid business lengths, align `@Column` and migrations; application-side validation does not replace DB constraints.
 
-### 13.2. Mất chữ số thập phân hoặc giá tiền sai
+### 13.2. Lost Decimal Digits or Incorrect Prices
 
-**Triệu chứng:** giá trị sau khi đọc khác số được tính trong ứng dụng.
+**Symptom:** values read back differ from amounts computed in the application.
 
-**Nguyên nhân có thể:** lưu giá bằng `double`, scale của cột nhỏ, database làm tròn hoặc ứng dụng sử dụng rounding mode không thống nhất.
+**Possible causes:** storing prices with `double`, insufficient column scale, database rounding, or inconsistent rounding modes in the application.
 
-**Hướng xử lý:** `BigDecimal` với precision/scale rõ ràng; xác định chính sách rounding và kiểm tra ràng buộc thực tế.
+**Resolution:** use `BigDecimal` with clear precision/scale; define a rounding policy and verify actual constraints.
 
-### 13.3. Boolean dữ liệu legacy đọc sai
+### 13.3. Legacy Boolean Data Read Incorrectly
 
-**Triệu chứng:** cột `Y/N` nhưng entity được khai báo `Boolean` thuần và không có mapping phù hợp.
+**Symptom:** a `Y/N` column is mapped to a plain `Boolean` in the entity without a suitable mapping.
 
-**Hướng xử lý:** dùng converter chuẩn/tính năng được Hibernate hỗ trợ, định nghĩa rõ cả ba trường hợp `Y`, `N`, `NULL` và xử lý giá trị ngoài miền.
+**Resolution:** use a standard converter or Hibernate-supported feature, explicitly defining `Y`, `N`, and `NULL`, and handling out-of-domain values.
 
-### 13.4. `BLOB`/`CLOB` không khớp cột `BYTEA`/`TEXT`
+### 13.4. `BLOB`/`CLOB` Mismatch with `BYTEA`/`TEXT` Columns
 
-**Triệu chứng:** lỗi bind JDBC, lỗi đọc stream hoặc thông báo không thể chuyển đổi giữa LOB locator và kiểu cột hiện có.
+**Symptom:** JDBC bind error, stream read failure, or error converting between a LOB locator and the existing column type.
 
-**Nguyên nhân:** nhầm `@Lob` với “cột dài” bất kể semantics của database, hoặc chọn mapping theo ví dụ của DB khác.
+**Cause:** confusing `@Lob` with "long column" regardless of database semantics, or copying mappings from another database example.
 
-**Hướng xử lý:** đối chiếu schema vật lý, Hibernate dialect và kiểu JDBC; chọn loại JDBC hoặc API tương thích với DB đang dùng. Đối với PostgreSQL, đặc biệt phân biệt cột `BYTEA` và large-object `OID` khi xét binary LOB.
+**Resolution:** cross-check physical schema, Hibernate dialect, and JDBC type; choose a JDBC type or API compatible with the target DB. For PostgreSQL, specifically distinguish `BYTEA` columns from `OID` large objects when dealing with binary LOBs.
 
-### 13.5. Lỗi truy cập LOB sau khi Session/transaction đã đóng
+### 13.5. Accessing LOBs After Session/Transaction Closure
 
-**Triệu chứng:** lỗi khi gọi `blob.getBinaryStream()` hoặc truy cập trường lazy ngoài transaction.
+**Symptom:** errors calling `blob.getBinaryStream()` or accessing lazy fields outside a transaction.
 
-**Nguyên nhân:** JDBC locator, persistence context hoặc connection cần thiết đã hết vòng đời.
+**Cause:** the required JDBC locator, persistence context, or connection lifecycle has ended.
 
-**Hướng xử lý:** xác định thời điểm cần đọc và stream nội dung khi tài nguyên hợp lệ; không để entity chứa handle bị giữ lâu rồi truy cập ở tầng presentation.
+**Resolution:** determine when content needs to be read and stream it while resources are valid; do not let entities holding handles linger until the presentation layer.
 
-### 13.6. Áp lực bộ nhớ khi đọc nhiều file
+### 13.6. Memory Pressure When Reading Many Files
 
-**Triệu chứng:** heap tăng nhanh hoặc chậm khi tải danh sách entity có payload lớn.
+**Symptom:** heap spikes or slowdowns when loading entity lists with large payloads.
 
-**Nguyên nhân:** materialize dữ liệu binary thành `byte[]`/chuỗi dài, hoặc nạp LOB eager.
+**Cause:** materializing binary data into `byte[]`/long strings, or eager LOB fetching.
 
-**Hướng xử lý:** tách list/detail, projection DTO, phân trang, streaming có kiểm soát, giới hạn dữ liệu và cân nhắc storage phù hợp.
+**Resolution:** separate list and detail views, use DTO projections, paginate, use controlled streaming, enforce size limits, and consider appropriate storage.
 
-## 14. Cách chọn kiểu dữ liệu theo nhu cầu thực tế
+## 14. Choosing Data Types Based on Practical Needs
 
-Một quy trình có thể áp dụng cho từng thuộc tính:
+A workflow you can apply to each attribute:
 
-1. **Xác định ý nghĩa miền dữ liệu.** Đây là tên, số lượng, tiền, trạng thái, file hay nội dung văn bản?
-2. **Chọn kiểu Java thể hiện đúng semantics.** Ví dụ số tiền dùng `BigDecimal`; số điện thoại dùng `String`; dữ liệu nhị phân thường dùng `byte[]`.
-3. **Xác định nullable, độ dài và miền giá trị.** Với số thập phân, nêu rõ precision/scale và rounding.
-4. **Chọn loại cột SQL từ DB mục tiêu.** Chú ý Unicode/collation, giới hạn độ dài, binary/LOB và khả năng tạo index.
-5. **Chọn mapping Hibernate/Jakarta Persistence.** Bắt đầu từ ánh xạ cơ bản; thêm `@Column`, converter hoặc ánh xạ kiểu chuyên biệt khi có lý do.
-6. **Thiết kế đường truy vấn.** Tránh tải LOB nếu use case chỉ cần metadata; với payload lớn, xác định cách streaming và ownership tài nguyên.
-7. **Quản lý schema bằng migration và kiểm chứng trên DB thật.** Việc Hibernate sinh SQL thành công trên một DB không đủ để kết luận mapping sẽ giống ở mọi nơi.
+1. **Identify domain semantics.** Is it a name, quantity, money, status, file, or text content?
+2. **Pick the Java type expressing the right semantics.** E.g., `BigDecimal` for money; `String` for phone numbers; usually `byte[]` for binary data.
+3. **Define nullability, length, and value range.** For decimals, specify precision/scale and rounding.
+4. **Select the SQL column type for the target DB.** Pay attention to Unicode/collation, length limits, binary/LOB, and indexing capability.
+5. **Choose the Hibernate/Jakarta Persistence mapping.** Start with basic mappings; add `@Column`, converters, or specialized type mappings when justified.
+6. **Design the query path.** Avoid loading LOBs when a use case only needs metadata; for large payloads, plan streaming and resource ownership.
+7. **Manage the schema via migrations and verify on the real DB.** Hibernate generating SQL on one database is not enough to conclude the mapping behaves identically everywhere.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Hibernate ánh xạ giữa **kiểu Java, kiểu JDBC và kiểu cột SQL**; ba lớp này liên quan nhưng không đồng nhất.
-- `String` thường dùng cho chuỗi ngắn; `length` mô tả giới hạn cột, còn encoding và collation do database quyết định.
-- `Integer`/`Long` phù hợp số nguyên; `BigDecimal` phù hợp thập phân cần chính xác. `float`/`double` là số gần đúng.
-- `boolean` luôn có true/false; `Boolean` còn có thể null. Với `Y/N` hoặc `1/0` legacy, cần mapping phù hợp.
-- `byte[]` phù hợp bytes vật lý; kích thước dữ liệu quyết định có nên dùng cột binary thông thường, LOB hay storage riêng.
-- `@Lob` mô tả **semantics của large object**, không phải cách viết trung lập cho mọi cột `TEXT` hoặc `BYTEA`.
-- `Blob`/`Clob` có thể liên quan locator và transaction; `String`/`byte[]` là dữ liệu materialized và có chi phí heap tương ứng.
-- `@Basic(fetch = LAZY)` trên basic/LOB cần điều kiện hỗ trợ và kiểm tra truy vấn; projection giúp chọn cột theo nhu cầu rõ ràng hơn.
-- Mapping đúng cần đồng bộ với schema thực tế, JDBC driver, dialect, migration và các ràng buộc nghiệp vụ.
+- Hibernate maps between **Java types, JDBC types, and SQL column types**; these three layers are related but not identical.
+- `String` is typically used for short strings; `length` describes the column limit, while encoding and collation are controlled by the database.
+- `Integer`/`Long` suit whole numbers; `BigDecimal` suits decimals needing exactness. `float`/`double` are approximate.
+- `boolean` is always true/false; `Boolean` can also be null. For legacy `Y/N` or `1/0`, use an appropriate mapping.
+- `byte[]` represents physical bytes; data size determines whether to use standard binary columns, LOBs, or separate storage.
+- `@Lob` expresses **large object semantics**, not a neutral shorthand for every `TEXT` or `BYTEA` column.
+- `Blob`/`Clob` may involve locators and transactions; `String`/`byte[]` are materialized data with corresponding heap cost.
+- `@Basic(fetch = LAZY)` on basic/LOB attributes requires enabling support and verifying queries; projections offer clearer control over selected columns.
+- Correct mapping requires alignment with the physical schema, JDBC driver, dialect, migrations, and business constraints.
 
-Nắm vững các nhóm kiểu dữ liệu này giúp tránh những lỗi tưởng nhỏ nhưng có tác động lớn: mất độ chính xác tiền tệ, lỗi Unicode, xử lý sai trạng thái `NULL`, ánh xạ LOB không tương thích hoặc tải payload quá lớn. Hibernate giảm công việc chuyển đổi dữ liệu, nhưng **lựa chọn kiểu và thiết kế lưu trữ vẫn là trách nhiệm của ứng dụng**.
+Mastering these data type groups prevents seemingly minor mistakes with major consequences: lost monetary precision, Unicode corruption, mishandled `NULL` states, incompatible LOB mappings, or loading oversized payloads. Hibernate reduces conversion boilerplate, but **choosing types and designing storage remain the application's responsibility**.

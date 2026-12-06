@@ -1,776 +1,776 @@
-# Phân tích vì sao quyết định lúc đó có vẻ hợp lý với thông tin sẵn có
+# Analyzing Why Decisions Made Sense Given Information Available Then
 
-## Mục tiêu học tập
+## Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích nguyên tắc phân tích quyết định theo bối cảnh tại thời điểm ra quyết định (local rationality), thay vì đánh giá người tham gia chỉ bằng kết quả biết được sau sự cố.
-- Dựng lại decision timeline và xác định thông tin thực sự có sẵn, thông tin có thể truy cập, thông tin đã được nhìn thấy và thông tin chỉ được phát hiện về sau.
-- Phân biệt facts, assumptions, estimates, hypotheses, unknowns và hindsight knowledge.
-- Nhận diện hindsight bias, outcome bias, confirmation bias và các sai lệch nhận thức có thể làm méo postmortem.
-- Phân tích mục tiêu, áp lực thời gian, giới hạn quyền hạn, công cụ, quy trình, tải công việc, dependency và trade-off mà người ra quyết định phải đối mặt.
-- Đánh giá các lựa chọn thực sự khả thi tại thời điểm đó, thay vì đưa ra một phương án lý tưởng chỉ có thể biết sau khi đã có đầy đủ dữ liệu.
-- Phân biệt chất lượng quy trình quyết định với kết quả may rủi hoặc không may.
-- Thực hiện phỏng vấn không đổ lỗi, đặt câu hỏi mở và bảo toàn bằng chứng trước khi đưa ra kết luận.
-- Xác định điều kiện hệ thống khiến một quyết định có vẻ hợp lý, khó tránh hoặc dễ xảy ra.
-- Nhận diện trường hợp quyết định không có đủ căn cứ, vượt thẩm quyền hoặc cố ý bỏ qua kiểm soát mà không suy diễn động cơ.
-- Chuyển phát hiện thành cải tiến về tín hiệu, runbook, quyền hạn, giao diện, staffing, automation và guardrail.
-- Viết decision review/postmortem có lập luận, mức độ chắc chắn, action owner và retest evidence.
+- Explain the principle of analyzing decisions in the context of decision time (local rationality), rather than judging participants solely by post-incident outcomes.
+- Reconstruct a decision timeline and separate information that was actually available, accessible, observed, and discovered only later.
+- Distinguish facts, assumptions, estimates, hypotheses, unknowns, and hindsight knowledge.
+- Identify hindsight bias, outcome bias, confirmation bias, and cognitive biases that can distort postmortems.
+- Analyze goals, time pressure, authority limits, tools, processes, workload, dependencies, and trade-offs faced by decision-makers.
+- Evaluate options actually feasible at the time, rather than proposing ideal options known only after full data exists.
+- Separate decision process quality from lucky or unlucky outcomes.
+- Conduct blameless interviews, ask open questions, and preserve evidence before drawing conclusions.
+- Identify system conditions making a decision seem reasonable, hard to avoid, or likely.
+- Recognize when decisions lacked sufficient basis, exceeded authority, or deliberately bypassed controls without speculating about motives.
+- Translate findings into improvements to signals, runbooks, authority, interfaces, staffing, automation, and guardrails.
+- Write reasoned decision reviews/postmortems with confidence levels, action owners, and retest evidence.
 
-Bài thuộc chương **Phân tích sau sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này tập trung vào cách hiểu quyết định trong bối cảnh thật của nó: người tham gia đã thấy gì, biết gì, chịu ràng buộc nào và đang cố bảo vệ điều gì tại thời điểm phải hành động.
+This lesson belongs to the **Post-Incident Analysis** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact classification, Incident Command organization, investigation, mitigation, and recovery verification** to **emergency communication, blameless postmortems, runbook improvements, and response drills**. This lesson focuses on understanding decisions in their real context: what participants saw, knew, were constrained by, and tried to protect when they had to act.
 
-> **Nguyên tắc:** Đánh giá một quyết định bằng thông tin, công cụ, quyền hạn, thời gian và các lựa chọn thực sự có sẵn khi quyết định được đưa ra. Không dùng kiến thức xuất hiện sau sự cố để giả định rằng người trực đã biết điều đó từ trước. Phân tích công bằng không có nghĩa là mặc nhiên cho mọi quyết định là đúng; nó có nghĩa là kết luận phải dựa trên bằng chứng và bối cảnh, đồng thời chỉ ra điều kiện hệ thống cần thay đổi.
+> **Principle:** Evaluate a decision using the information, tools, authority, time, and options genuinely available when the decision was made. Never use post-incident knowledge to assume on-call knew it beforehand. Fair analysis does not automatically declare every decision right; it means basing conclusions on evidence and context while pinpointing system conditions needing change.
 
-## 1. Vì sao phải phân tích quyết định theo bối cảnh?
+## 1. Why Analyze Decisions in Context?
 
-Sau khi sự cố kết thúc, nhóm thường có nhiều thông tin hơn người trực tại thời điểm xảy ra sự kiện:
+After an incident ends, teams typically possess far more information than responders did during the event:
 
-- Log đã được tổng hợp từ nhiều hệ thống.
-- Provider đã công bố nguyên nhân hoặc timeline.
-- Một phép thử mới đã phân biệt được các giả thuyết.
-- Data team đã đối chiếu transaction và recovery point.
-- Những alert bị bỏ lỡ đã được phát hiện.
-- Một chuỗi sự kiện trước đó mới được nhận ra là có liên quan.
-- Các chuyên gia đã có thời gian đọc source code, trace và cấu hình.
+- Logs have been aggregated across systems.
+- Providers have published root causes or timelines.
+- New tests have distinguished competing hypotheses.
+- Data teams have reconciled transactions and recovery points.
+- Missed alerts have been uncovered.
+- Earlier events have been recognized as relevant.
+- Specialists have had time to read source code, traces, and configs.
 
-Những thông tin đó rất hữu ích cho việc học hỏi, nhưng dễ tạo ra kết luận sai nếu nhóm dùng chúng để đánh giá lựa chọn trước đây như thể mọi người đã biết chúng ngay lúc đó.
+This information is invaluable for learning, yet easily produces wrong conclusions if used to judge earlier choices as though everyone knew it immediately.
 
-Ví dụ, sau một regional failover, nhóm có thể biết replica đã thiếu một số commit. Nhưng tại thời điểm quyết định, metric replication lag có thể stale, source region không phản hồi và RTO đang bị đe dọa. Câu hỏi hữu ích không chỉ là “vì sao họ failover khi replica chưa đầy đủ?” mà còn là:
+For example, after a regional failover, a team might learn the replica was missing some commits. Yet at decision time, replication lag metrics may have been stale, the source region unresponsive, and RTO under threat. Useful questions are not just "why did they fail over with an incomplete replica?", but also:
 
-- Họ có thể quan sát metric nào?
-- Metric được cập nhật lần cuối lúc nào?
-- Họ có biết source vẫn có thể nhận write không?
-- Quy trình có mô tả ai chấp nhận RPO exposure?
-- Có lựa chọn an toàn nào khả thi trong thời gian còn lại?
-- Những lựa chọn đó có được trình bày rõ với authority không?
+- Which metrics could they observe?
+- When were those metrics last updated?
+- Did they know whether source could still accept writes?
+- Did procedures define who accepts RPO exposure?
+- Were safer options viable in the remaining time?
+- Were those options clearly presented to the decision authority?
 
-Mục tiêu là hiểu cơ chế dẫn tới quyết định, nhận diện điều kiện đã định hình hành vi và cải thiện hệ thống để quyết định sau tốt hơn.
+The goal is to understand mechanisms shaping decisions, identify conditions influencing behavior, and improve systems for better future decisions.
 
-## 2. Local rationality: quyết định có vẻ hợp lý trong bối cảnh lúc đó
+## 2. Local Rationality: Decisions Making Sense in the Moment
 
-**Local rationality** là cách tiếp cận xem xét vì sao một hành động hoặc quyết định có ý nghĩa đối với người thực hiện, dựa trên mục tiêu, thông tin và ràng buộc mà họ đang có tại thời điểm đó.
+**Local rationality** is the approach of examining why an action or decision made sense to the actor, given their goals, information, and constraints at that moment.
 
-Phân tích cần dựng lại:
+Analysis should reconstruct:
 
-- Người đó đang cố đạt mục tiêu gì?
-- Họ nghĩ tình hình đang diễn ra như thế nào?
-- Họ nhận được tín hiệu nào và tín hiệu đó có đáng tin không?
-- Họ tin điều gì, còn điều gì chưa biết?
-- Những lựa chọn nào họ nhận ra và có thể thực hiện?
-- Họ chịu áp lực thời gian, quyền hạn, công cụ hoặc phối hợp nào?
-- Họ dự kiến hậu quả nào nếu chọn từng phương án?
-- Họ có nhận được phản hồi đủ nhanh để điều chỉnh không?
+- What goal was the person trying to achieve?
+- How did they think the situation was unfolding?
+- Which signals did they receive, and were those signals trustworthy?
+- What did they believe, and what remained unknown?
+- Which options did they recognize and have capacity to execute?
+- What time, authority, tool, or coordination pressures applied?
+- What consequences did they anticipate for each option?
+- Did they receive feedback fast enough to adjust?
 
-Local rationality không khẳng định mọi quyết định đều hợp lý hoặc không thể tránh. Nó giúp người phân tích không nhảy từ kết quả xấu sang kết luận về năng lực, thái độ hay động cơ của một cá nhân mà chưa hiểu điều kiện làm việc.
+Local rationality does not claim every decision was optimal or unavoidable. It keeps analysts from jumping straight from a bad outcome to judgments about an individual's competence, attitude, or motives without understanding working conditions.
 
-### 2.1. Ví dụ ngắn
+### 2.1. Short Example
 
-Một responder restart service sau khi thấy health check thất bại.
+A responder restarts a service after seeing health checks fail.
 
-Nếu chỉ nhìn kết quả, restart có thể làm mất request đang xử lý. Nhưng bối cảnh có thể cho thấy:
+Judging by outcome alone, restarting may drop in-flight requests. Yet context might show:
 
-- Runbook hiện hành hướng dẫn restart khi một chỉ số cụ thể vượt ngưỡng.
-- Dashboard không hiển thị active request hoặc drain status.
-- On-call đang nhận alert từ nhiều service.
-- Người trực không được cấp quyền truy cập vào telemetry sâu hơn.
-- Không có lệnh drain đã được kiểm chứng.
+- Current runbook instructs restarting when a specific metric crosses a threshold.
+- Dashboards do not display active requests or drain status.
+- On-call is receiving alerts from multiple services.
+- Responder lacks permissions to inspect deeper telemetry.
+- No verified drain command exists.
 
-Phân tích cần kiểm tra cả việc responder có tuân theo runbook, runbook có an toàn và công cụ có hiển thị trạng thái cần thiết hay không. Nếu responder đã thấy cảnh báo rõ ràng nhưng cố ý bỏ qua một safety gate, đó cũng là bằng chứng cần ghi nhận và phân tích riêng.
+Analysis must check whether the responder followed the runbook, whether the runbook was safe, and whether tools displayed needed state. If the responder saw clear warnings yet deliberately bypassed a safety gate, that too is evidence to document and analyze separately.
 
-## 3. Phân biệt kết quả với chất lượng quyết định
+## 3. Separating Outcomes from Decision Quality
 
-Một kết quả tốt không tự động chứng minh quyết định tốt; một kết quả xấu cũng không tự động chứng minh quyết định sai.
+A good outcome does not automatically prove a good decision; a bad outcome does not automatically prove a wrong decision.
 
-| Quy trình quyết định | Kết quả | Cách đọc |
-| --- | --- | --- |
-| Có căn cứ, đúng thẩm quyền, cân nhắc rủi ro phù hợp | Tốt | Quyết định và kết quả đều thuận lợi |
-| Có căn cứ, đúng thẩm quyền, cân nhắc rủi ro phù hợp | Xấu | Có thể là kết quả không may trong điều kiện bất định; cần học từ hệ thống |
-| Thiếu evidence, bỏ qua gate hoặc vượt quyền | Tốt | Kết quả tốt có thể do may mắn; không dùng để hợp thức hóa quy trình |
-| Thiếu evidence, bỏ qua gate hoặc vượt quyền | Xấu | Cần phân tích hành vi, kiểm soát và điều kiện hệ thống |
+| Decision Process | Outcome | How to Read |
+|---|---|---|
+| Grounded in evidence, proper authority, proportional risk | Good | Both decision and outcome were favorable |
+| Grounded in evidence, proper authority, proportional risk | Bad | May be an unlucky outcome under uncertainty; learn from the system |
+| Lacked evidence, bypassed gate, or exceeded authority | Good | Good outcome may be luck; do not use it to validate the process |
+| Lacked evidence, bypassed gate, or exceeded authority | Bad | Analyze behavior, controls, and system conditions |
 
-Phân tích quy trình không chỉ kiểm tra người ra quyết định có làm theo tài liệu hay không. Cần xem tài liệu có đúng, có sẵn, có thể dùng trong tình huống đó và có mâu thuẫn với yêu cầu khác không.
+Process analysis checks more than whether decision-makers followed documentation. It checks whether docs were accurate, accessible, usable in that situation, and consistent with other requirements.
 
-### 3.1. Outcome bias
+### 3.1. Outcome Bias
 
-Outcome bias xảy ra khi người đánh giá dùng kết quả sau cùng để chấm chất lượng quyết định trước đó. Nếu failover gây mất dữ liệu, nhóm có thể kết luận lựa chọn failover là sai mà không xem xét rằng chờ đợi cũng có thể làm mất toàn bộ dịch vụ hoặc khiến RTO bị vượt.
+Outcome bias occurs when evaluators judge earlier decision quality by the final result. If failover caused data loss, a team might conclude failover was wrong without considering that waiting could have brought down the whole service or breached RTO.
 
-### 3.2. Hindsight bias
+### 3.2. Hindsight Bias
 
-Hindsight bias là xu hướng sau khi biết kết quả, ta cảm thấy kết quả đó đáng lẽ phải rõ ràng từ trước. Một tín hiệu mơ hồ có thể trở nên “rõ ràng” khi người phân tích đã biết chuỗi sự kiện cuối cùng.
+Hindsight bias is the tendency, once outcomes are known, to feel those outcomes should have been obvious beforehand. An ambiguous signal looks "clear" once the analyst already knows the final chain of events.
 
-### 3.3. Confirmation bias
+### 3.3. Confirmation Bias
 
-Confirmation bias khiến người điều tra tìm bằng chứng củng cố giả thuyết đầu tiên và bỏ qua bằng chứng phản bác. Để giảm bias, ghi cả evidence ủng hộ, evidence phản bác và phép thử có thể phân biệt.
+Confirmation bias leads investigators to seek evidence confirming their first hypothesis while overlooking refuting evidence. To reduce bias, document supporting evidence, refuting evidence, and distinguishing tests.
 
-## 4. Bốn lớp thông tin cần tách
+## 4. Four Information Layers to Separate
 
-Không gộp tất cả điều biết được sau incident vào một timeline duy nhất.
+Never collapse everything discovered post-incident into a single timeline.
 
-| Lớp | Định nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Available** | Thông tin tồn tại trong hệ thống hoặc tổ chức tại thời điểm đó | Metric đã được phát ra nhưng chỉ nằm trong dashboard khác |
-| **Accessible** | Người/nhóm có thể truy cập thông tin bằng quyền và công cụ thực tế | On-call có quyền xem dashboard nhưng không có quyền truy cập raw logs |
-| **Observed/known** | Thông tin đã thực sự được người ra quyết định nhìn thấy hoặc được truyền tới họ | Alert được ACK, technical lead đọc trên bridge |
-| **Discovered later** | Thông tin chỉ được tìm thấy hoặc xác nhận sau đó | Trace được khôi phục từ archive sau incident |
+| Layer | Definition | Example |
+|---|---|---|
+| **Available** | Information existed somewhere in the system or org then | Metric was emitted, yet lived only on a different dashboard |
+| **Accessible** | Person/team could access it with actual permissions and tools | On-call could view dashboards, yet lacked raw log access |
+| **Observed/known** | Information was actually seen by or communicated to decision-makers | Alert acknowledged, technical lead read it on bridge |
+| **Discovered later** | Information found or confirmed only afterward | Trace recovered from archive post-incident |
 
-Thông tin có tồn tại không có nghĩa người trực có thể biết nó. Thông tin có thể truy cập không có nghĩa người trực đã nhìn thấy nó. Và thông tin được phát hiện về sau không được đưa ngược vào nhận thức của người ra quyết định.
+Information existing does not mean on-call could see it. Accessible information does not mean on-call saw it. And information discovered later must never be projected backward into decision-makers' awareness.
 
-### 4.1. Bảng tái dựng thông tin
+### 4.1. Information Reconstruction Table
 
-| Thời điểm | Thông tin | Lớp | Nguồn | Ai có thể thấy? | Người quyết định đã biết? |
-| --- | --- | --- | --- | --- | --- |
-| 09:02 | External synthetic trả 5xx | Observed | Probe | IC, SRE | Có |
-| 09:04 | DB lag 40 giây | Available, chưa accessible | Dashboard Data | DBA | Chưa rõ |
-| 09:07 | Provider đang điều tra regional network | Observed | Status page | IC/bridge | Có |
-| 09:12 | Source còn writer connection | Discovered later | Audit log | Data team sau incident | Không |
-| 09:18 | RTO còn 12 phút | Observed | Service policy | IC/owner | Có |
+| Time | Information | Layer | Source | Who Could See It? | Did Decision-Maker Know? |
+|---|---|---|---|---|---|
+| 09:02 | External synthetic returned 5xx | Observed | Probe | IC, SRE | Yes |
+| 09:04 | DB lag 40 seconds | Available, not yet accessible | Data Dashboard | DBA | Unclear |
+| 09:07 | Provider investigating regional network | Observed | Status page | IC/bridge | Yes |
+| 09:12 | Source still had writer connections | Discovered later | Audit log | Data team post-incident | No |
+| 09:18 | 12 minutes left on RTO | Observed | Service policy | IC/owner | Yes |
 
-Bảng này ngăn nhóm dùng bằng chứng có sau để đánh giá nhận thức trước đó.
+This table stops the team from using later evidence to evaluate prior awareness.
 
-## 5. Dựng decision timeline, không chỉ event timeline
+## 5. Building a Decision Timeline, Not Just an Event Timeline
 
-Event timeline ghi điều gì đã xảy ra. Decision timeline ghi tại mỗi thời điểm có quyết định:
+An event timeline records what happened. A decision timeline records at each decision point:
 
-- Câu hỏi nào cần trả lời?
-- Ai đang chịu trách nhiệm?
-- Thông tin nào đã có?
-- Mục tiêu và giới hạn nào đang chi phối?
-- Những phương án nào được cân nhắc?
-- Quyết định được đưa ra hoặc bị trì hoãn khi nào?
-- Phản hồi nào xuất hiện sau hành động?
-- Điều kiện nào khiến nhóm thay đổi hướng?
+- Which question needed answering?
+- Who held responsibility?
+- What information was available?
+- Which goals and constraints governed?
+- Which options were considered?
+- When was the decision made or deferred?
+- What feedback followed the action?
+- What conditions prompted changing course?
 
-Một incident có thể có nhiều quyết định nhỏ. Chọn các decision point có ảnh hưởng đáng kể tới blast radius, data integrity, security, thời gian phục hồi hoặc truyền thông.
+An incident may contain many minor decisions. Focus on decision points materially affecting blast radius, data integrity, security, recovery time, or communications.
 
-### 5.1. Mẫu decision timeline
+### 5.1. Sample Decision Timeline
 
-| Time UTC | Decision point | Known information then | Unknowns | Choice/action | Authority | Feedback |
-| --- | --- | --- | --- | --- | --- | --- |
-| 09:10 | Có dừng rollout? | Error tăng sau deploy | Phạm vi lỗi chưa rõ | Dừng rollout | Release owner | Error ngừng lan |
-| 09:22 | Có failover? | Source region không ổn định | Recovery point chưa chắc chắn | Chờ Data evidence 5 phút | IC/Data authority | Có thêm replication data |
-| 09:30 | Có mở degraded mode? | Read path còn hoạt động | Queue backlog tăng | Tạm read-only | Business owner | Write error giảm |
+| Time UTC | Decision Point | Known Information Then | Unknowns | Choice / Action | Authority | Feedback |
+|---|---|---|---|---|---|---|
+| 09:10 | Halt rollout? | Errors rose post-deploy | Error scope unclear | Halt rollout | Release owner | Errors stopped spreading |
+| 09:22 | Fail over? | Source region unstable | Recovery point uncertain | Wait 5 min for Data evidence | IC/Data authority | Got additional replication data |
+| 09:30 | Enable degraded mode? | Read path still working | Queue backlog growing | Temporarily read-only | Business owner | Write errors dropped |
 
-Timestamp phải có timezone và nguồn. Nếu đồng hồ giữa các hệ thống lệch, ghi uncertainty thay vì giả định timeline chính xác tuyệt đối.
+Timestamps require time zones and sources. If system clocks diverge, note uncertainty instead of assuming exact alignment.
 
-## 6. Những yếu tố định hình quyết định
+## 6. Factors Shaping Decisions
 
-Quyết định trong incident thường chịu ảnh hưởng đồng thời của nhiều điều kiện.
+Incident decisions are typically shaped by multiple concurrent conditions.
 
-### 6.1. Mục tiêu và ưu tiên
+### 6.1. Goals and Priorities
 
-- Bảo vệ người dùng hay giữ availability?
-- Bảo vệ data integrity hay giữ khả năng ghi?
-- Đáp ứng RTO, RPO, SLO hoặc contractual obligation nào?
-- Có chức năng nào được ưu tiên hơn?
-- Có nghĩa vụ an toàn, bảo mật hoặc pháp lý nào đang áp dụng?
+- Protect users or preserve availability?
+- Protect data integrity or preserve write capability?
+- Meet which RTO, RPO, SLO, or contractual obligation?
+- Which functions take precedence?
+- Which safety, security, or legal duties apply?
 
-Nếu ưu tiên mâu thuẫn hoặc chưa được định nghĩa, responder phải tự cân nhắc trong áp lực. Đây có thể là khoảng trống governance.
+If priorities conflict or remain undefined, responders must improvise under pressure. This may indicate a governance gap.
 
-### 6.2. Chất lượng thông tin
+### 6.2. Information Quality
 
-- Tín hiệu có trễ, thiếu hoặc mâu thuẫn không?
-- Metric có stale hoặc sampling không?
-- Alert có mô tả đúng user impact?
-- Dashboard có phụ thuộc chính hệ thống đang lỗi?
-- Người cung cấp thông tin có nêu confidence và giới hạn không?
+- Were signals delayed, missing, or conflicting?
+- Were metrics stale or sampled?
+- Did alerts describe actual user impact?
+- Did dashboards depend on the failing system itself?
+- Did information providers state confidence and limitations?
 
-### 6.3. Thời gian và tải công việc
+### 6.3. Time and Workload
 
-- RTO còn bao lâu?
-- Có bao nhiêu incident đồng thời?
-- Một người đang giữ quá nhiều vai trò?
-- Có đủ thời gian xác minh trước khi thao tác?
-- Có ca trực, nghỉ ngơi hoặc fatigue issue ảnh hưởng không?
+- How much RTO remained?
+- How many concurrent incidents existed?
+- Was one person wearing too many hats?
+- Was there time to verify before acting?
+- Were shift length, rest, or fatigue factors involved?
 
-### 6.4. Quyền hạn và trách nhiệm
+### 6.4. Authority and Responsibility
 
-- Người trực có quyền thực hiện không?
-- Ai có quyền chấp nhận data/security/business risk?
-- Deputy/authority có sẵn ngoài giờ?
-- Approval path có rõ và phản hồi đủ nhanh?
-- Người vận hành có sợ bị đánh giá vì escalte hoặc dừng thao tác không?
+- Did on-call have permission to execute?
+- Who held authority to accept data/security/business risk?
+- Were deputies/authorities reachable off-hours?
+- Was the approval path clear and responsive?
+- Did operators fear judgment for escalating or halting actions?
 
-### 6.5. Công cụ và quy trình
+### 6.5. Tools and Processes
 
-- Runbook có sẵn, cập nhật và phù hợp không?
-- Có thể truy cập trong outage không?
-- Công cụ có hiển thị precondition và stop condition?
-- Automation có idempotent và cho biết trạng thái thực?
-- Có rollback/forward-recovery path không?
+- Were runbooks available, current, and relevant?
+- Were they accessible during the outage?
+- Did tools show preconditions and stop conditions?
+- Was automation idempotent and reporting true state?
+- Were rollback or forward-recovery paths available?
 
-### 6.6. Phối hợp và dependency
+### 6.6. Coordination and Dependencies
 
-- Workstream có cùng một tình hình chung không?
-- Có thông tin bị giữ ở một team hoặc một kênh?
-- Owner có ACK?
-- Shared dependency có owner rõ?
-- Vendor/provider có cung cấp ETA hoặc evidence đáng tin?
+- Did workstreams share a common operational picture?
+- Was critical info trapped in one team or private channel?
+- Did owners acknowledge?
+- Did shared dependencies have clear owners?
+- Did vendors/providers give reliable ETAs or evidence?
 
-Không nên quy mọi quyết định cho “áp lực”. Hãy xác định cụ thể áp lực nào, xuất hiện lúc nào và làm thay đổi lựa chọn ra sao.
+Do not blame every decision on "pressure." Pinpoint which pressure existed, when it appeared, and how it altered options.
 
-## 7. Phân tích lựa chọn thực sự có sẵn
+## 7. Analyzing Options Actually Available
 
-Một câu hỏi quan trọng là: **với thông tin và nguồn lực tại thời điểm đó, người ra quyết định có thể chọn phương án nào?**
+A crucial question is: **with the information and resources available then, what options could the decision-maker actually pick?**
 
-Không đánh giá bằng phương án lý tưởng được đề xuất sau khi:
+Never evaluate against an ideal option proposed only after:
 
-- Có thêm log hoặc trace.
-- Đã biết root cause.
-- Có architect hoặc specialist tham gia.
-- Đã khôi phục quyền truy cập.
-- Có thời gian thử nhiều phương án.
-- Có thể dựng lại dữ liệu từ backup.
+- More logs or traces arrived.
+- Root cause was identified.
+- Architects or specialists joined.
+- Access permissions were restored.
+- Time existed to test multiple approaches.
+- Data could be rebuilt from backups.
 
-Với từng lựa chọn, ghi:
+For each option, document:
 
-- Có được biết đến lúc đó không?
-- Có thể thực hiện bằng quyền/công cụ hiện có không?
-- Mất bao lâu để chuẩn bị và xác minh?
-- Có precondition nào chưa đạt?
-- Có rủi ro hoặc side effect nào đã biết?
-- Có thể đảo ngược không?
-- Ai có thẩm quyền cho phép?
-- Việc chờ thêm evidence có làm tăng impact không?
+- Was it known at the time?
+- Could it be executed with existing permissions/tools?
+- How long would preparation and verification take?
+- Were any preconditions unmet?
+- What risks or side effects were known?
+- Was it reversible?
+- Who had authority to approve?
+- Would waiting for more evidence increase impact?
 
-### 7.1. Không dùng phương án tưởng tượng
+### 7.1. Avoid Imaginary Options
 
-Nếu người đánh giá đề xuất “đáng lẽ nên chuyển sang region C”, cần xác minh region C đã có replication, capacity, access, certificate và runbook tại thời điểm đó chưa. Nếu không, đây có thể là một design improvement sau incident, không phải lựa chọn khả thi trong decision window.
+If reviewers suggest "they should have shifted to region C," verify whether region C had replication, capacity, access, certificates, and runbooks ready at that moment. If not, that is a post-incident design improvement, not a viable option within the decision window.
 
-## 8. Phân biệt decision quality với compliance
+## 8. Distinguishing Decision Quality from Compliance
 
-Một quyết định có thể tuân thủ runbook nhưng vẫn có kết quả xấu nếu runbook không phù hợp. Ngược lại, một thao tác ngoài runbook có thể được thực hiện vì quy trình không bao phủ tình huống; cần phân tích vì sao ngoại lệ được chọn và ai có quyền.
+A decision can comply with a runbook yet produce a bad outcome if the runbook is flawed. Conversely, an off-runbook action may occur because procedures did not cover the scenario; examine why the exception was chosen and who authorized it.
 
-Đánh giá ít nhất bốn câu hỏi:
+Evaluate at least four questions:
 
-1. **Policy fit:** Quy trình/standard nào có hiệu lực tại thời điểm đó?
-2. **Practical fit:** Quy trình có thể áp dụng trong tình huống thực tế không?
-3. **Authority:** Người thực hiện có quyền và đã có approval cần thiết không?
-4. **Decision reasoning:** Dữ kiện, trade-off và risk có được cân nhắc tương xứng không?
+1. **Policy fit:** Which process/standard was in effect then?
+2. **Practical fit:** Could the process actually be applied in the real situation?
+3. **Authority:** Did the actor hold permissions and necessary approvals?
+4. **Decision reasoning:** Were facts, trade-offs, and risks weighed proportionally?
 
-Không coi việc không làm đúng tài liệu là bằng chứng đủ để kết luận cẩu thả. Cần xem tài liệu có mâu thuẫn, lỗi thời, không thể truy cập hoặc không có owner không.
+Do not treat non-compliance with docs as sufficient proof of negligence. Check whether docs conflicted, were outdated, unreachable, or unowned.
 
-## 9. Các bias thường làm sai lệch phân tích
+## 9. Common Biases Distorting Analysis
 
-| Bias | Dấu hiệu trong postmortem | Cách giảm |
-| --- | --- | --- |
-| Hindsight bias | “Rõ ràng phải biết điều này” | Dựng lại thông tin theo timestamp |
-| Outcome bias | Quyết định bị chấm chỉ theo kết quả | Đánh giá process và outcome riêng |
-| Confirmation bias | Chỉ trích dẫn evidence ủng hộ root cause | Ghi cả evidence phản bác |
-| Fundamental attribution error | Quy lỗi cho tính cách/năng lực cá nhân | Xem công cụ, workload, authority và incentives |
-| Availability bias | Chọn sự kiện nổi bật làm nguyên nhân chính | Kiểm tra timeline và dữ liệu nền |
-| Anchoring | Bám giả thuyết đầu tiên | Yêu cầu ít nhất một giả thuyết thay thế |
-| Recency bias | Quá chú trọng sự kiện cuối cùng | Xem chuỗi điều kiện và tiền đề |
-| Survivorship bias | Chỉ xem service/region còn hoạt động | Xem cohort bị mất telemetry hoặc không báo cáo |
-| Authority bias | Ý kiến cấp cao được xem là fact | Yêu cầu evidence và confidence |
-| Normalization of deviance | Việc bypass lặp lại được xem là bình thường | Xem lịch sử ngoại lệ và áp lực vận hành |
+| Bias | Signs in Postmortem | How to Mitigate |
+|---|---|---|
+| Hindsight bias | "Clearly they should have known" | Reconstruct info by timestamp |
+| Outcome bias | Decisions graded solely by results | Evaluate process and outcome separately |
+| Confirmation bias | Citing only evidence supporting root cause | Record counter-evidence |
+| Fundamental attribution error | Blaming individual traits/competence | Examine tools, workload, authority, incentives |
+| Availability bias | Picking salient events as main cause | Check timelines and baseline data |
+| Anchoring | Sticking to the first hypothesis | Require at least one alternative hypothesis |
+| Recency bias | Overweighting the final event | Examine chains of conditions and antecedents |
+| Survivorship bias | Inspecting only healthy services/regions | Inspect cohorts lacking telemetry or reporting |
+| Authority bias | Senior opinions treated as facts | Require evidence and confidence |
+| Normalization of deviance | Repeated bypasses viewed as normal | Review exception history and operational pressures |
 
-## 10. Phân tích hành động và bối cảnh, không suy đoán động cơ
+## 10. Analyzing Actions and Context, Not Speculating Motives
 
-Tránh các câu:
+Avoid statements like:
 
-- “Responder cẩu thả.”
-- “Team không quan tâm tới dữ liệu.”
-- “IC thiếu quyết đoán.”
-- “DBA quá bảo thủ.”
-- “Operator tự ý làm.”
-- “Họ phải biết điều đó nguy hiểm.”
+- "Responder was careless."
+- "Team didn't care about data."
+- "IC was indecisive."
+- "DBA was too conservative."
+- "Operator acted unilaterally."
+- "They must have known that was dangerous."
 
-Thay bằng câu hỏi có thể kiểm chứng:
+Replace with verifiable questions:
 
-- Runbook nào được dùng?
-- Bước kiểm tra nào bị bỏ qua và vì sao?
-- Người thực hiện đã thấy cảnh báo nào?
-- Có deadline hoặc instruction nào xung đột?
-- Quyền hạn/approval path có rõ không?
-- Có tiền lệ thao tác tương tự đã được chấp nhận?
-- Hành động có được review hoặc giám sát không?
-- Điều gì khiến người thực hiện tin phương án đó là an toàn?
+- Which runbook was used?
+- Which check was skipped and why?
+- Which alerts did the operator see?
+- Were there conflicting deadlines or instructions?
+- Were permissions/approval paths clear?
+- Was there precedent for similar accepted actions?
+- Was the action reviewed or monitored?
+- What led the actor to believe the option was safe?
 
-Nếu có bằng chứng về hành vi cố ý bỏ qua một safety control hoặc làm sai lệch thông tin, ghi nhận chính xác hành động, quy tắc, nhận thức và authority. Không suy ra động cơ từ kết quả.
+If evidence shows deliberate bypassing of a safety control or falsifying information, record exact actions, rules, awareness, and authority. Never infer motives from outcomes.
 
-## 11. Phỏng vấn người tham gia sau sự cố
+## 11. Interviewing Incident Participants
 
-Phỏng vấn nhằm tái dựng bối cảnh và học hỏi, không phải tìm lời thú nhận. Thực hiện khi người tham gia có đủ thời gian nghỉ và có thể tiếp cận timeline sơ bộ.
+Interviews aim to reconstruct context and learn, not extract confessions. Hold them once participants have rested and can view a draft timeline.
 
-### 11.1. Cách mở đầu
+### 11.1. Opening the Interview
 
-Giải thích:
+Explain:
 
-- Mục tiêu là hiểu hệ thống và quyết định trong bối cảnh.
-- Không yêu cầu người tham gia tự kết luận root cause.
-- Sẽ phân biệt facts, memory và interpretation.
-- Có thể nói “không nhớ” hoặc “không biết”.
-- Thông tin nhạy cảm được xử lý theo policy.
-- Nếu có quy trình điều tra nhân sự/pháp lý riêng, ranh giới và quyền liên quan phải được giải thích rõ.
+- Goal is understanding the system and decisions in context.
+- Participants are not expected to declare a root cause.
+- Facts, memory, and interpretation will be separated.
+- Saying "I don't remember" or "I don't know" is acceptable.
+- Sensitive information is handled per policy.
+- If separate HR/legal investigations apply, boundaries and rights must be explained clearly.
 
-### 11.2. Câu hỏi mở
+### 11.2. Open-Ended Questions
 
-- Lúc đó anh/chị đang cố đạt mục tiêu gì?
-- Điều gì khiến anh/chị chú ý tới vấn đề này?
-- Anh/chị nhìn thấy thông tin nào trên màn hình hoặc được gửi qua bridge?
-- Anh/chị tin điều gì đang xảy ra tại thời điểm đó?
-- Điều gì còn chưa rõ?
-- Những lựa chọn nào đã được cân nhắc?
-- Điều gì khiến phương án được chọn có vẻ phù hợp?
-- Có giới hạn về thời gian, quyền truy cập hoặc người hỗ trợ không?
-- Anh/chị mong đợi điều gì xảy ra sau hành động?
-- Phản hồi nào khiến anh/chị thay đổi cách đánh giá?
-- Có thông tin nào anh/chị cần nhưng không thể lấy được?
-- Runbook hoặc công cụ có hướng dẫn khác với tình hình thực tế không?
+- What were you trying to achieve at that moment?
+- What drew your attention to this issue?
+- What information did you see on screen or hear on the bridge?
+- What did you believe was happening at that time?
+- What remained unclear?
+- Which options were considered?
+- What made the chosen option seem suitable?
+- Were there limits on time, access, or support?
+- What did you expect to happen after the action?
+- What feedback changed your assessment?
+- What information did you need yet couldn't retrieve?
+- Did runbooks or tools guide differently from reality?
 
-### 11.3. Câu hỏi nên tránh
+### 11.3. Questions to Avoid
 
-- “Tại sao anh/chị không làm điều hiển nhiên?”
-- “Ai đã mắc lỗi này?”
-- “Anh/chị có biết hành động đó sẽ gây outage không?”
-- “Sao không gọi architect ngay?”
-- “Ai cho phép anh/chị làm vậy?”
+- "Why didn't you do the obvious thing?"
+- "Who made this mistake?"
+- "Did you know that action would cause an outage?"
+- "Why didn't you call the architect immediately?"
+- "Who gave you permission to do that?"
 
-Có thể hỏi về quy trình, authority và awareness nhưng nên dùng câu trung tính: “Lúc đó approval path nào được biết đến và anh/chị đã thử liên hệ ai?”
+You may ask about procedures, authority, and awareness using neutral phrasing: "Which approval path was known then, and who did you try to reach?"
 
-## 12. Phân biệt ký ức, bằng chứng và diễn giải
+## 12. Separating Memory, Evidence, and Interpretation
 
-Phỏng vấn sau incident có thể bị ảnh hưởng bởi thời gian, căng thẳng và thông tin mới. Ghi riêng:
+Post-incident interviews can be affected by elapsed time, stress, and new information. Record separately:
 
-- **Memory:** điều người tham gia nhớ đã thấy hoặc làm.
-- **Artifact:** log, message, ticket, command output, alert và configuration.
-- **Interpretation:** cách người tham gia hiểu thông tin khi đó.
-- **Retrospective knowledge:** điều họ chỉ biết sau khi sự cố kết thúc.
+- **Memory:** what participants remember seeing or doing.
+- **Artifact:** logs, messages, tickets, command outputs, alerts, and configs.
+- **Interpretation:** how participants understood the info then.
+- **Retrospective knowledge:** what they learned only after the incident ended.
 
-Nếu memory khác log, không tự động kết luận người tham gia nói sai. Có thể timestamp lệch, log thiếu, alert được gửi qua nhiều kênh hoặc người đó nhớ đúng phần mình trực tiếp quan sát. Đối chiếu và ghi mức chắc chắn.
+If memory differs from logs, do not automatically assume the participant is wrong. Clocks may skew, logs may be missing, alerts may traverse multiple channels, or they accurately recall their direct slice. Cross-check and record confidence.
 
-## 13. Thu thập bằng chứng và bảo toàn timeline
+## 13. Gathering Evidence and Preserving Timelines
 
-Nguồn bằng chứng có thể gồm:
+Evidence sources may include:
 
-- Incident bridge transcript/recording theo policy.
-- Alert, notification và ACK timestamp.
-- Logs, metrics, traces và synthetic results.
-- Change/deployment records và artifact digest.
-- Runbook version có hiệu lực tại thời điểm đó.
-- Ticket, approval và decision log.
+- Incident bridge transcripts/recordings per policy.
+- Alert, notification, and ACK timestamps.
+- Logs, metrics, traces, and synthetic results.
+- Change/deployment records and artifact digests.
+- Runbook versions active at that time.
+- Tickets, approvals, and decision logs.
 - Provider status/support updates.
-- Handover notes và on-call schedule.
+- Handover notes and on-call schedules.
 - Access/audit events.
-- Feature flag, configuration và runtime state.
+- Feature flags, configs, and runtime state.
 
-Bảo toàn evidence theo retention, privacy và security policy. Không sao chép secret, token, PII hoặc customer payload không cần thiết vào postmortem. Nếu cần evidence hạn chế, dùng reference tới kho có access control.
+Preserve evidence under retention, privacy, and security policies. Never copy unnecessary secrets, tokens, PII, or customer payloads into postmortems. Reference access-controlled repositories for restricted evidence.
 
-### 13.1. Kiểm tra độ tin cậy của evidence
+### 13.1. Checking Evidence Reliability
 
-- Timestamp có đồng bộ không?
-- Log có ingest delay hoặc sampling không?
-- Alert có được gửi tới đúng người không?
-- Dashboard hiển thị dữ liệu live hay cached?
-- Source có độc lập với failure domain không?
-- Có khoảng trống dữ liệu trong thời gian quan trọng không?
-- Một record có thể được sửa sau sự kiện không?
+- Are timestamps synchronized?
+- Do logs have ingest lag or sampling?
+- Were alerts routed to the right people?
+- Do dashboards display live or cached data?
+- Is the source independent of the failure domain?
+- Are there data gaps during key windows?
+- Could a record have been edited post-event?
 
-Không biến việc thiếu log thành bằng chứng rằng hành động không xảy ra.
+Never turn missing logs into proof that an action did not occur.
 
-## 14. Tái dựng mục tiêu và trade-off của người ra quyết định
+## 14. Reconstructing Goals and Decision-Maker Trade-Offs
 
-Mỗi decision point nên có một “decision snapshot”:
+Each decision point should have a "decision snapshot":
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| Goal | Người ra quyết định đang cố bảo vệ điều gì? |
-| Situation model | Họ tin tình hình đang như thế nào? |
-| Evidence | Họ đã thấy thông tin nào? |
-| Uncertainty | Điều gì chưa biết hoặc có nhiều cách hiểu? |
-| Constraints | Thời gian, quyền, công cụ, người và policy nào giới hạn? |
-| Options | Phương án nào thực sự khả thi? |
-| Trade-off | Mỗi phương án có thể gây tác động gì? |
-| Authority | Ai có quyền quyết định/chấp nhận risk? |
-| Expected result | Họ kỳ vọng điều gì xảy ra? |
-| Feedback | Họ nhận phản hồi nào và khi nào? |
+| Component | Question |
+|---|---|
+| Goal | What was the decision-maker trying to protect? |
+| Situation model | What did they believe the situation was? |
+| Evidence | What information had they seen? |
+| Uncertainty | What was unknown or open to multiple readings? |
+| Constraints | Which time, authority, tool, staffing, and policy limits applied? |
+| Options | Which options were genuinely viable? |
+| Trade-off | What impacts could each option trigger? |
+| Authority | Who held authority to decide/accept risk? |
+| Expected result | What did they expect to happen? |
+| Feedback | What feedback arrived and when? |
 
-Không buộc người tham gia phải có một mô hình tình hình hoàn hảo. Cần hiểu mô hình họ đang sử dụng và xem hệ thống có giúp họ cập nhật nó hay không.
+Do not demand participants held a perfect mental model. Understand the model they used and check whether the system helped them update it.
 
-## 15. Đánh giá quyết định trong điều kiện thiếu thông tin
+## 15. Evaluating Decisions Under Missing Information
 
-Thiếu thông tin là trạng thái thường gặp trong incident. Cần phân biệt:
+Incomplete information is normal during incidents. Distinguish:
 
-- **Known unknown:** nhóm biết còn thiếu một thông tin cụ thể.
-- **Unknown unknown:** nhóm chưa biết có một yếu tố tồn tại.
-- **Conflicting evidence:** hai nguồn đưa kết quả khác nhau.
-- **Stale evidence:** dữ liệu không còn đại diện trạng thái hiện tại.
-- **Inaccessible evidence:** dữ liệu tồn tại nhưng người xử lý không có quyền/công cụ.
-- **Delayed feedback:** kết quả hành động chỉ xuất hiện sau một khoảng thời gian.
+- **Known unknown:** team knows a specific fact is missing.
+- **Unknown unknown:** team does not yet know a factor exists.
+- **Conflicting evidence:** two sources disagree.
+- **Stale evidence:** data no longer represents current state.
+- **Inaccessible evidence:** data exists, yet responders lack access/tools.
+- **Delayed feedback:** action results appear only after a lag.
 
-Đánh giá người ra quyết định theo cách họ quản lý uncertainty: có nêu unknown, đặt time-box, chọn phép thử an toàn, escalte khi cần và tránh khẳng định quá mức hay không.
+Evaluate decision-makers on how they managed uncertainty: did they state unknowns, set time-boxes, pick safe probes, escalate when needed, and avoid overclaiming?
 
-## 16. Khi quyết định có vẻ hợp lý nhưng kết quả xấu
+## 16. When a Decision Looked Reasonable Yet Had a Bad Outcome
 
-Đây là trường hợp quan trọng nhất để tránh outcome bias.
+This is the most critical case for avoiding outcome bias.
 
-Quy trình phân tích:
+Analysis steps:
 
-1. Xác định decision point và kết quả.
-2. Đóng băng góc nhìn tại thời điểm quyết định.
-3. Liệt kê evidence thực sự được nhìn thấy.
-4. Tái dựng mục tiêu, giả định và ràng buộc.
-5. Liệt kê phương án khả thi khi đó.
-6. So sánh risk mà người ra quyết định có thể nhận biết.
-7. Kiểm tra authority và policy.
-8. Xem feedback có đến đủ nhanh không.
-9. Đánh giá quyết định có hợp lý theo chuẩn áp dụng lúc đó không.
-10. Xác định điều kiện hệ thống nào cần thay đổi.
+1. Identify the decision point and outcome.
+2. Freeze perspective at decision time.
+3. List evidence actually observed.
+4. Reconstruct goals, assumptions, and constraints.
+5. List options viable then.
+6. Compare risks perceptible to the decision-maker.
+7. Check authority and policy.
+8. Check whether feedback arrived fast enough.
+9. Assess whether the decision was reasonable against standards active then.
+10. Identify which system conditions must change.
 
-Một kết quả xấu vẫn có thể cho thấy một gap cần khắc phục: ví dụ decision process hợp lý nhưng telemetry quá chậm, policy tolerance không rõ hoặc fallback chưa được kiểm chứng.
+A bad outcome can still uncover gaps to fix: e.g., a sound decision process paired with slow telemetry, unclear policy tolerances, or unverified fallbacks.
 
-## 17. Khi kết quả tốt nhưng quyết định có lỗ hổng
+## 17. When a Good Outcome Masks Flawed Decisions
 
-Kết quả tốt có thể che một quy trình mong manh:
+Good outcomes can conceal fragile processes:
 
-- Operator bỏ qua approval nhưng thay đổi tình cờ thành công.
-- Replica chưa được fence nhưng source tình cờ đã ngừng ghi.
-- Một credential dùng chung không bị lộ trong lần này.
-- Rollback thành công dù artifact không có provenance.
-- Người trực gọi nhầm authority nhưng người đó vẫn đưa ra hướng đúng.
+- Operator skipped approval, yet the change succeeded by luck.
+- Replica was unfenced, yet source happened to stop writing.
+- Shared credentials went uncompromised this time.
+- Rollback worked despite unverified artifact provenance.
+- On-call called the wrong authority, who still gave good guidance.
 
-Không dùng kết quả tốt để hợp thức hóa hành vi vượt quyền hoặc bỏ qua safety gate. Phân tích điều kiện có thể tạo hậu quả nghiêm trọng trong lần sau, và sửa quy trình/guardrail.
+Never use a lucky outcome to normalize bypassing authority or safety gates. Analyze conditions that could cause severe harm next time and fix processes/guardrails.
 
-## 18. Vai trò của runbook và policy trong decision review
+## 18. Role of Runbooks and Policies in Decision Reviews
 
-Runbook là một phần của bối cảnh, không phải câu trả lời tự động cho mọi tình huống.
+Runbooks are part of context, not automatic answers for every situation.
 
-Kiểm tra:
+Check:
 
-- Phiên bản nào có hiệu lực?
-- Người trực có thể truy cập không?
-- Nội dung có rõ và đủ điều kiện tiên quyết?
-- Runbook có phản ánh topology hiện tại?
-- Có bước nào mâu thuẫn với policy hoặc service objective?
-- Có điều kiện dừng và rollback?
-- Ai sở hữu tài liệu và lần kiểm tra gần nhất?
-- Có training/drill chứng minh người trực có thể dùng?
+- Which version was active?
+- Could on-call access it?
+- Were steps clear with sufficient preconditions?
+- Did the runbook reflect current topology?
+- Did any step conflict with policy or service objectives?
+- Were stop conditions and rollbacks included?
+- Who owned the doc and when was it last tested?
+- Did training/drills prove on-call could execute it?
 
-Nếu responder làm theo runbook gây lỗi, action có thể là sửa runbook, kiểm tra kỹ thuật và đào tạo; không chỉ nhắc cá nhân “cẩn thận hơn”.
+If a responder followed a runbook and caused errors, actions may include fixing the runbook, technical validation, and training—not just telling individuals to "be more careful."
 
-## 19. Phân tích quyền hạn, escalation và decision latency
+## 19. Analyzing Authority, Escalation, and Decision Latency
 
-Một quyết định có thể chậm hoặc sai vì quyền hạn không rõ:
+Decisions can stall or err due to unclear authority:
 
-- IC không biết ai có quyền chấp nhận RPO exposure.
-- Security authority không có deputy ngoài giờ.
-- Business owner không được gọi tới bridge.
-- Change approval yêu cầu công cụ đang bị outage.
-- Người trực có quyền kỹ thuật nhưng không có quyền chấp nhận business impact.
-- Nhiều authority cho ý kiến nhưng không ai chịu trách nhiệm quyết định cuối.
+- IC doesn't know who can accept RPO exposure.
+- Security authority lacks an after-hours deputy.
+- Business owner isn't paged onto the bridge.
+- Change approval requires a tool currently experiencing an outage.
+- On-call has technical permissions, yet lacks authority to accept business impact.
+- Multiple authorities weigh in while no one takes final ownership.
 
-Đo thời gian từ lúc câu hỏi xuất hiện tới lúc có decision owner, approval và action. Tách thời gian chờ authority khỏi thời gian phân tích kỹ thuật. Không quy toàn bộ delay cho IC nếu escalation path thiếu người hoặc không có delegation.
+Measure elapsed time from question emergence to decision owner, approval, and action. Separate waiting-for-authority time from technical analysis time. Do not blame all delay on the IC if escalation paths lack coverage or delegation.
 
-## 20. Áp lực, fatigue và cognitive load
+## 20. Pressure, Fatigue, and Cognitive Load
 
-Con người ra quyết định trong điều kiện có giới hạn. Xem xét:
+Humans decide under finite limits. Examine:
 
-- Thời gian trực liên tục và số lần bị đánh thức.
-- Nhiều alert/incident cùng lúc.
-- Số kênh chat, dashboard và ticket phải theo dõi.
-- Interruptions và handover không đầy đủ.
-- Vai trò IC kiêm operator/technical lead.
-- Áp lực business deadline hoặc executive attention.
-- Sợ bị đánh giá khi escalte hoặc tuyên bố severity cao.
-- Mức quen thuộc với service và runbook.
+- Continuous on-call hours and wake-up counts.
+- Multiple concurrent alerts/incidents.
+- Number of chat channels, dashboards, and tickets monitored.
+- Interruptions and incomplete handovers.
+- IC doubling as operator/technical lead.
+- Pressure from business deadlines or executive attention.
+- Fear of judgment for escalating or halting actions.
+- Familiarity with the service and runbook.
 
-Không dùng fatigue như lời giải thích chung. Ghi dữ kiện cụ thể và xem tổ chức có thể thiết kế staffing, relief, role separation hoặc escalation tốt hơn không.
+Do not use fatigue as a catch-all excuse. Document specific facts and examine whether staffing, relief, role separation, or escalation design can be improved.
 
-## 21. Phân tích giao diện và công cụ hỗ trợ quyết định
+## 21. Analyzing Decision-Support Interfaces and Tools
 
-Công cụ có thể định hình điều người vận hành nhìn thấy:
+Tools shape what operators perceive:
 
-- Dashboard chỉ hiển thị aggregate, che mất một tenant.
-- Alert dùng từ “critical” nhưng không nêu business impact.
-- UI hiển thị operation timeout dù backend đã hoàn tất.
-- Runbook có nhiều bước nhưng không chỉ rõ precondition.
-- Console cho phép chọn nhầm region/account.
-- Automation không báo trạng thái idempotency.
-- Approval system không cho biết deputy hoặc escalation path.
-- Metrics có delay nhưng không hiển thị freshness.
+- Dashboards show only aggregates, masking a single tenant.
+- Alerts say "critical" without naming business impact.
+- UI shows operation timeout even when backend succeeded.
+- Multi-step runbooks omit preconditions.
+- Consoles make selecting the wrong region/account easy.
+- Automation hides idempotency status.
+- Approval systems omit deputies or escalation paths.
+- Metrics lag without displaying freshness.
 
-Hãy hỏi: “Giao diện đã khiến điều gì dễ thấy hoặc khó thấy?” thay vì chỉ hỏi “người dùng đã nhấn nút nào?”
+Ask: "What did the interface make easy or hard to see?" rather than only "which button did the user click?"
 
-## 22. Phân tích phối hợp và shared situation awareness
+## 22. Analyzing Coordination and Shared Situation Awareness
 
-Một cá nhân có thể đưa ra quyết định dựa trên thông tin đúng với workstream của họ nhưng thiếu thông tin từ nhóm khác.
+An individual may decide soundly within their workstream yet lack vital facts from another team.
 
-Kiểm tra:
+Check:
 
-- Các workstream có cùng incident timeline không?
-- Có owner tổng hợp trạng thái không?
-- Decision log có được đọc lại?
-- Technical lead có nói rõ uncertainty?
-- Business owner có biết side effect?
-- Data/Security authority có được gọi trước decision gate?
-- Handover có truyền đủ context?
-- Thông tin quan trọng có nằm trong một DM mà IC không thấy?
+- Did workstreams share one incident timeline?
+- Was an owner consolidating status?
+- Were decision logs read back?
+- Did technical leads state uncertainties clearly?
+- Did business owners know side effects?
+- Were Data/Security authorities engaged before decision gates?
+- Did handovers transfer sufficient context?
+- Was vital info buried in a DM unseen by the IC?
 
-Đừng kết luận “team không phối hợp” nếu chưa xác định thông tin nào không được chia sẻ, qua kênh nào và do điều kiện gì.
+Do not conclude "team failed to coordinate" without identifying which info went unshared, through which channel, and under what conditions.
 
-## 23. Phân tích vendor/provider và thông tin bên ngoài
+## 23. Analyzing Vendor/Provider and External Information
 
-Trong sự cố cloud/SaaS, provider có thể cập nhật trạng thái chậm hoặc mô tả phạm vi khác với tenant thực tế.
+In cloud/SaaS incidents, providers may update status slowly or describe scope differently from a tenant's reality.
 
-Ghi:
+Record:
 
-- Provider status update được phát lúc nào và qua kênh nào.
-- Người trong tổ chức có thể truy cập không.
-- ETA là confirmed, estimate hay chưa có.
-- Provider support có trả lời theo tenant/service cụ thể?
-- Có nguồn telemetry độc lập nào đối chiếu?
-- Quyết định nội bộ dựa trên lời hứa hay bằng chứng quan sát?
-- Điều gì đã biết khi decision được đưa ra, và điều gì provider chỉ xác nhận sau?
+- When and where provider status updates appeared.
+- Whether internal staff could access them.
+- Whether ETAs were confirmed, estimated, or absent.
+- Whether provider support answered for the specific tenant/service.
+- Whether independent internal telemetry corroborated.
+- Whether internal decisions relied on promises or observed evidence.
+- What was known at decision time versus confirmed by the provider afterward.
 
-Không đánh giá quyết định dựa trên postmortem của provider mà đội nội bộ chưa thể truy cập tại thời điểm incident.
+Never judge decisions using a provider postmortem that internal teams could not access during the incident.
 
-## 24. Counterfactual: điều gì có thể làm quyết định khác đi?
+## 24. Counterfactuals: What Could Have Changed the Decision?
 
-Counterfactual hữu ích khi nó giúp xác định một thay đổi hệ thống có thể ngăn lặp lại.
+Counterfactuals help pinpoint system changes that prevent recurrence.
 
-Câu hỏi tốt:
+Good questions:
 
-- Nếu alert có freshness indicator, responder có thể nhận ra dashboard stale sớm hơn không?
-- Nếu authority tree có deputy, decision latency có giảm không?
-- Nếu runbook có fencing gate, liệu promotion có bị chặn cho tới khi source writer được xác minh?
-- Nếu synthetic kiểm tra business transaction, nhóm có phát hiện impact sớm hơn không?
-- Nếu có relief IC, handover có ít mất context hơn không?
+- If alerts showed freshness indicators, could responders have spotted stale dashboards sooner?
+- If the authority tree had a deputy, would decision latency have dropped?
+- If runbooks had a fencing gate, would promotion have paused until source writer state was verified?
+- If synthetics tested business transactions, would impact have surfaced earlier?
+- If a relief IC existed, would handovers lose less context?
 
-Câu hỏi yếu:
+Weak questions:
 
-- “Nếu responder thông minh hơn thì sao?”
-- “Nếu họ biết root cause thì sao?”
-- “Nếu mọi thứ hoạt động hoàn hảo thì sao?”
+- "What if responders were smarter?"
+- "What if they knew the root cause?"
+- "What if everything worked perfectly?"
 
-Counterfactual phải gắn với điều kiện có thể thay đổi và bằng chứng kiểm tra được.
+Counterfactuals must tie to modifiable conditions and testable evidence.
 
-## 25. Không nhầm phân tích quyết định với phân xử trách nhiệm
+## 25. Do Not Confuse Decision Analysis with Disciplinary Adjudication
 
-Decision review học hỏi cần có ranh giới với quy trình HR, legal, compliance hoặc security investigation khi những quy trình đó áp dụng.
+Learning decision reviews must keep boundaries separate from HR, legal, compliance, or security investigations where applicable.
 
-- Không hứa bảo mật tuyệt đối nếu policy không cho phép.
-- Không che giấu evidence hoặc bỏ qua nghĩa vụ báo cáo.
-- Không dùng postmortem để suy đoán ý định.
-- Nếu phát hiện dấu hiệu cố ý vi phạm, chuyển đúng quy trình chuyên môn.
-- Giữ nguyên evidence và access control.
-- Phân biệt kết luận kỹ thuật với kết luận về hành vi theo policy.
-- Cho người liên quan cơ hội giải thích bối cảnh và sửa sai fact.
+- Do not promise absolute confidentiality if policy prohibits it.
+- Do not conceal evidence or bypass reporting duties.
+- Do not use postmortems to speculate on intent.
+- If signs of deliberate violation appear, escalate to the proper specialized process.
+- Preserve evidence and access controls.
+- Distinguish technical conclusions from policy conduct determinations.
+- Give involved individuals a chance to explain context and correct factual errors.
 
-Just culture không đồng nghĩa không có accountability. Nó yêu cầu phản ứng tương xứng, dựa trên hành vi và điều kiện, phân biệt lỗi con người, hành vi rủi ro và vi phạm cố ý theo framework tổ chức đã chọn.
+Just culture does not mean zero accountability. It demands proportional responses grounded in behavior and conditions, distinguishing human error, at-risk behavior, and reckless/intentional violations per the organization's chosen framework.
 
-## 26. Một quy trình decision review có cấu trúc
+## 26. A Structured Decision Review Workflow
 
-### Bước 1 — Chọn decision point
+### Step 1 — Select Decision Point
 
-Chọn quyết định ảnh hưởng đáng kể tới impact, recovery, data, security hoặc stakeholder. Tránh phân tích mọi thao tác nhỏ.
+Pick decisions materially affecting impact, recovery, data, security, or stakeholders. Avoid dissecting every trivial step.
 
-### Bước 2 — Xác định câu hỏi
+### Step 2 — Frame a Neutral Question
 
-Viết câu hỏi trung tính: “Với thông tin có lúc 09:22, lựa chọn failover được đánh giá như thế nào?” Không đặt câu hỏi dẫn dắt: “Vì sao nhóm failover sai?”
+Write neutral questions: "Given information available at 09:22, how was the failover option evaluated?" Avoid leading questions: "Why did the team fail over wrongly?"
 
-### Bước 3 — Đóng băng thời điểm
+### Step 3 — Freeze the Timestamp
 
-Ghi timestamp, timezone, vai trò và phạm vi. Xác định thông tin đã có trước và sau thời điểm đó.
+Record timestamp, time zone, roles, and scope. Separate information available before versus after that moment.
 
-### Bước 4 — Tái dựng situation model
+### Step 4 — Reconstruct Situation Model
 
-Ghi mục tiêu, facts, assumptions, unknowns, confidence và những gì người tham gia tin là đúng.
+Document goals, facts, assumptions, unknowns, confidence, and what participants believed was true.
 
-### Bước 5 — Tái dựng lựa chọn
+### Step 5 — Reconstruct Options
 
-Liệt kê lựa chọn thực sự khả thi, quyền hạn, thời gian, precondition và hậu quả có thể nhận biết.
+List genuinely feasible options, permissions, timing, preconditions, and recognizable consequences.
 
-### Bước 6 — Đối chiếu policy và authority
+### Step 6 — Cross-Check Policy and Authority
 
-Xác định quy trình/standard có hiệu lực, khả năng áp dụng và approval path.
+Identify active procedures/standards, practical applicability, and approval paths.
 
-### Bước 7 — Đánh giá decision process
+### Step 7 — Evaluate Decision Process
 
-Xem xét chất lượng evidence, trade-off, escalation, stop conditions và cách cập nhật khi có feedback.
+Examine evidence quality, trade-offs, escalation, stop conditions, and how feedback updated models.
 
-### Bước 8 — Xác định system conditions
+### Step 8 — Identify System Conditions
 
-Tìm nguyên nhân khiến một quyết định có vẻ hợp lý hoặc khiến lựa chọn an toàn khó thực hiện.
+Locate why the decision seemed sensible or why safer options were hard to execute.
 
-### Bước 9 — Viết finding và mức độ chắc chắn
+### Step 9 — Write Findings and Confidence
 
-Tách fact, inference và unknown. Nêu evidence phản bác nếu có.
+Separate facts, inferences, and unknowns. Note counter-evidence if present.
 
-### Bước 10 — Tạo action và retest
+### Step 10 — Create Actions and Retests
 
-Action phải thay đổi điều kiện quyết định, có owner, deadline, outcome và bằng chứng retest.
+Actions must alter decision conditions, with owners, deadlines, outcomes, and retest evidence.
 
-## 27. Ví dụ: quyết định failover với replication lag
+## 27. Example: Failover Decision with Replication Lag
 
-**Bối cảnh giả định:** Region A gặp lỗi network/storage; Region B có asynchronous replica. RTO đang gần tới hạn. Dashboard cho thấy replication lag khoảng 45 giây, nhưng dữ liệu metric đã trễ hơn một phút. Source A không phản hồi từ operator network; chưa có bằng chứng chắc chắn rằng writer đã dừng.
+**Hypothetical context:** Region A suffered network/storage faults; Region B held an asynchronous replica. RTO approached its limit. Dashboards showed ~45s replication lag, yet metric data was over a minute stale. Source A was unreachable from operator networks; there was no definitive proof the writer had stopped.
 
-### 27.1. Điều người ra quyết định có thể biết lúc đó
+### 27.1. What Decision-Makers Could Know Then
 
-- External synthetic ở A báo lỗi.
-- Region B health check thành công.
-- Metric lag mới nhất không phản ánh trạng thái real-time.
-- Provider chưa có ETA đáng tin.
-- Runbook yêu cầu xác minh writer fencing trước promotion.
-- RTO còn ít thời gian.
-- Data authority có mặt nhưng cần thêm evidence.
+- External synthetics in A reported errors.
+- Region B health checks passed.
+- Latest lag metric did not reflect real-time state.
+- Provider gave no reliable ETA.
+- Runbook required verifying writer fencing before promotion.
+- Little RTO remained.
+- Data authority was present, yet needed more evidence.
 
-### 27.2. Quyết định được đưa ra
+### 27.2. Decision Made
 
-IC yêu cầu Data team time-box xác minh writer/replication, trong lúc Infrastructure chuẩn bị target nhưng chưa chuyển write. Business owner được thông báo rằng RTO có nguy cơ vượt và failover có thể có data exposure. Sau checkpoint, authority quyết định tiếp tục chờ thêm một khoảng ngắn vì fencing chưa được chứng minh.
+IC asked the Data team to time-box verifying writer/replication while Infrastructure prepped the target without switching writes. Business owner was warned RTO could breach and failover carried data exposure risk. At the checkpoint, authority chose to wait briefly longer because fencing remained unproven.
 
-### 27.3. Kết quả sau đó
+### 27.3. Subsequent Outcome
 
-Source region mất hoàn toàn; RTO bị vượt. Điều tra sau đó cho thấy nếu failover sớm hơn, có thể giảm downtime nhưng cũng có nguy cơ split-brain và mất commit. Không thể kết luận chỉ từ kết quả rằng chờ là sai.
+Source region failed completely; RTO breached. Later investigation showed earlier failover might have cut downtime yet carried split-brain and lost-commit risks. Outcome alone cannot prove waiting was wrong.
 
-### 27.4. Phân tích công bằng
+### 27.4. Fair Analysis
 
-- Metric freshness không được hiển thị rõ.
-- Runbook có yêu cầu fencing nhưng không chỉ ra cách kiểm chứng khi source unreachable.
-- Authority và decision deadline được xác định.
-- Có time-box và phương án chuẩn bị song song.
-- Business owner đã được thông báo về RTO risk.
-- System gap là thiếu một fencing verification path và telemetry đáng tin.
+- Metric freshness was not clearly displayed.
+- Runbook required fencing without explaining how to verify when source is unreachable.
+- Authority and decision deadlines were clear.
+- Time-boxing and parallel preparation were used.
+- Business owner was informed of RTO risk.
+- System gap was missing a fencing verification path and reliable telemetry.
 
-Action có thể là thêm fencing mechanism, cải thiện replication observability và diễn tập tình huống source unreachable. Không nên chỉ yêu cầu IC “quyết đoán hơn”.
+Actions could include adding fencing mechanisms, improving replication observability, and drilling source-unreachable scenarios—not merely telling the IC to "be more decisive."
 
-## 28. Ví dụ: rollback bị trì hoãn do operation state không rõ
+## 28. Example: Rollback Delayed by Unclear Operation State
 
-**Bối cảnh giả định:** Một deployment gây tăng 5xx. Pipeline UI báo timeout nhưng deployment controller vẫn có thể đang apply. Rollback ngay có nguy cơ tạo hai operation đồng thời.
+**Hypothetical context:** A deployment triggered rising 5xx errors. Pipeline UI showed timeout, yet the deployment controller might still be applying. Immediate rollback risked launching two concurrent operations.
 
-### 28.1. Thông tin tại thời điểm quyết định
+### 28.1. Information at Decision Time
 
-- User impact tăng.
-- Pipeline run status không cập nhật.
-- Cluster API phản hồi chậm.
-- Một số pod đang chạy revision mới, số khác chưa rõ.
-- Runbook yêu cầu xác minh operation ID trước retry.
-- Release operator đang đợi platform owner xác nhận.
+- User impact rising.
+- Pipeline run status not updating.
+- Cluster API responding slowly.
+- Some pods ran the new revision; others unclear.
+- Runbook required verifying operation ID before retrying.
+- Release operator waited for platform owner confirmation.
 
-### 28.2. Phân tích
+### 28.2. Analysis
 
-Việc chưa rollback ngay có thể hợp lý nếu nhóm đang tránh thao tác chồng lấn có thể làm trạng thái khó kiểm soát hơn. Tuy nhiên cần xem xét:
+Delaying immediate rollback could be reasonable to avoid overlapping mutations making state harder to control. Still examine:
 
-- Có thể dùng external synthetic hoặc runtime query nào để đánh giá?
-- Có thể dừng rollout bằng một control độc lập không?
-- Runbook có nêu cách xử lý timeout/unknown state?
-- Có người đủ quyền xác minh operation?
-- Trong lúc chờ, có mitigation khác như giảm traffic hoặc disable feature không?
+- Could external synthetics or runtime queries assess state?
+- Could an independent control halt rollout?
+- Did the runbook cover timeout/unknown states?
+- Was someone authorized to verify operations available?
+- While waiting, were other mitigations like shedding traffic or disabling features viable?
 
-Nếu không có phương án quan sát operation state, đó là khoảng trống tooling/runbook. Action không nên chỉ là “operator phản hồi nhanh hơn”.
+Without a way to observe operation state, that is a tooling/runbook gap. Actions should not simply say "operators respond faster."
 
-## 29. Ví dụ: decision đúng theo thông tin lúc đó nhưng phát hiện security impact về sau
+## 29. Example: Sound Decision Then, Security/Operational Impact Later
 
-**Bối cảnh giả định:** Đội rotate credential của một worker để giảm nguy cơ compromise. Việc rotate làm một nhóm consumer không thể xác thực, khiến queue backlog tăng.
+**Hypothetical context:** Team rotated a worker credential to contain compromise risk. Rotation broke authentication for a group of consumers, spiking queue backlogs.
 
-### 29.1. Điều đã biết
+### 29.1. What Was Known
 
-- Credential có dấu hiệu bất thường.
-- Security authority yêu cầu revoke.
-- Inventory chưa chỉ ra đầy đủ consumer đang dùng credential.
-- Runbook rotation chưa có dependency map hoàn chỉnh.
-- Backlog alert có nhưng ngưỡng phát hiện chậm.
+- Credential showed signs of anomaly.
+- Security authority ordered revocation.
+- Inventory did not list all consumers using the credential.
+- Rotation runbook lacked a complete dependency map.
+- Backlog alerts existed, yet thresholds detected slowly.
 
-### 29.2. Phân tích
+### 29.2. Analysis
 
-Quyết định revoke có thể hợp lý để containment security risk, nhưng hậu quả vận hành cho thấy inventory và rotation sequencing chưa đủ. Không dùng backlog sau đó để kết luận Security đã chọn sai nếu exposure cần được containment ngay.
+Revocation was reasonable to contain security risk, yet operational fallout showed inventory and rotation sequencing were inadequate. Do not use subsequent backlogs to say Security decided wrongly if exposure required immediate containment.
 
-### 29.3. Cải tiến
+### 29.3. Improvements
 
 - Credential-to-workload inventory.
-- Staged rotation và validation.
+- Staged rotation and validation.
 - Consumer failover/identity readiness.
-- Queue backlog alert và replay controls.
-- Decision record tách security risk khỏi availability impact.
+- Queue backlog alerts and replay controls.
+- Decision records separating security risk from availability impact.
 
-## 30. Ví dụ: quyết định tuân theo runbook nhưng runbook lỗi thời
+## 30. Example: Decision Followed Runbook, Yet Runbook Was Outdated
 
-**Bối cảnh giả định:** Runbook khuyên restart một node pool khi node pressure vượt ngưỡng. Sau khi platform được nâng cấp, restart đồng thời làm mất capacity vì autoscaler không còn đủ quota.
+**Hypothetical context:** Runbook advised restarting a node pool when node pressure crossed a threshold. After a platform upgrade, simultaneous restarts lost capacity because the autoscaler lacked quota.
 
-Phân tích cần xem:
+Analysis must check:
 
-- Phiên bản runbook nào được người trực truy cập?
-- Runbook đã được review sau platform change chưa?
-- Change owner có thông báo thay đổi quota/autoscaler?
-- Có cảnh báo precondition hoặc capacity check không?
-- Operator có cách biết quota đã cạn không?
-- Quy trình có owner và review trigger không?
+- Which runbook version did on-call access?
+- Was the runbook reviewed after the platform change?
+- Did change owners announce quota/autoscaler changes?
+- Were there precondition warnings or capacity checks?
+- Could operators tell quota was exhausted?
+- Did procedures have owners and review triggers?
 
-Nếu responder làm theo tài liệu đang được công bố, finding cần tập trung vào lifecycle quản lý runbook, change communication và guardrail. Việc tuân thủ không làm runbook trở nên đúng; nhưng runbook lỗi thời cũng không tự động chứng minh người trực bất cẩn.
+If responders followed published docs, findings must focus on runbook lifecycle management, change communication, and guardrails. Compliance does not make a runbook safe; nor does an outdated runbook prove operator carelessness.
 
-## 31. Decision review report: cấu trúc đề xuất
+## 31. Decision Review Report: Suggested Structure
 
-Một báo cáo ngắn có thể gồm:
+A concise report may include:
 
-1. **Decision under review:** câu hỏi, timestamp, vai trò và phạm vi.
-2. **Incident context:** impact, severity, service state và timeline liên quan.
+1. **Decision under review:** question, timestamp, role, and scope.
+2. **Incident context:** impact, severity, service state, and relevant timeline.
 3. **Information available then:** facts, accessible/observed evidence, unknowns.
-4. **Situation model:** mục tiêu, giả định và nhận thức của người tham gia.
-5. **Constraints:** time, workload, authority, policy, tools và dependencies.
-6. **Options then:** phương án thực sự khả thi và trade-off.
-7. **Decision process:** recommendation, approval, action và feedback.
-8. **Outcome:** kết quả thực tế, tách khỏi đánh giá quy trình.
-9. **Analysis:** yếu tố khiến quyết định có vẻ hợp lý hoặc làm lựa chọn an toàn khó thực hiện.
-10. **Confidence/limitations:** evidence gap và kết luận chưa chắc chắn.
-11. **Actions:** system improvement, owner, due date và retest.
-12. **Review/approval:** người kiểm tra tính chính xác và người nhận action.
+4. **Situation model:** goals, assumptions, and participant awareness.
+5. **Constraints:** time, workload, authority, policy, tools, and dependencies.
+6. **Options then:** genuinely feasible options and trade-offs.
+7. **Decision process:** recommendations, approvals, actions, and feedback.
+8. **Outcome:** actual result, separated from process evaluation.
+9. **Analysis:** factors making the decision locally rational or making safer options difficult.
+10. **Confidence/limitations:** evidence gaps and uncertain conclusions.
+11. **Actions:** system improvements, owners, due dates, and retests.
+12. **Review/approval:** accuracy checkers and action owners.
 
-### 31.1. Ví dụ đoạn kết luận tốt
+### 31.1. Good Conclusion Paragraph Example
 
-“Ở thời điểm 09:22, nhóm có external synthetic xác nhận impact tại Region A, health check Region B tốt và metric replication lag ước tính 45 giây nhưng đã trễ hơn một phút. Source writer chưa được chứng minh đã fence. Việc trì hoãn promotion để xác minh fencing phù hợp với gate trong runbook đang có và giảm nguy cơ split-brain; tuy nhiên RTO tiếp tục bị đe dọa. Runbook không cung cấp phương án fencing khi source unreachable, và dashboard không thể hiện freshness. Kết luận này có confidence trung bình vì thiếu audit event của source. Action tập trung vào fencing evidence và metric freshness; không kết luận rằng quyết định chờ là nguyên nhân duy nhất khiến RTO bị vượt.”
+"At 09:22, the team had external synthetics confirming impact in Region A, healthy checks in Region B, and replication lag metrics estimating 45s while lagging over a minute behind real time. Source writer fencing was unproven. Delaying promotion to verify fencing aligned with active runbook gates and reduced split-brain risk; meanwhile RTO remained threatened. The runbook offered no fencing procedure when source is unreachable, and dashboards omitted freshness. This conclusion carries medium confidence due to missing source audit events. Actions target fencing evidence and metric freshness; we do not conclude waiting was the sole cause of RTO breach."
 
-## 32. Từ finding sang cải tiến hệ thống
+## 32. From Findings to System Improvements
 
-Finding nên mô tả điều kiện, không chỉ nhắc cá nhân làm khác đi.
+Findings should describe conditions, not tell individuals to behave differently.
 
-| Finding | Action hệ thống | Bằng chứng retest |
-| --- | --- | --- |
-| Dashboard stale nhưng không báo freshness | Hiển thị last-updated và stale threshold | Drill khi telemetry bị trễ |
-| IC không biết authority cho RPO | Decision-rights matrix và deputy tree | Tabletop authority escalation |
-| Runbook fencing thiếu source-unreachable path | Bổ sung procedure và test | DR sandbox drill |
-| Deployment timeout không rõ operation state | Operation ID/runtime query trong runbook | Deployment timeout simulation |
-| Credential inventory thiếu consumer | Service identity inventory | Rotation drill |
-| Alert không thể hiện business impact | Alert enrichment và synthetic | Detection drill |
-| Một responder kiêm quá nhiều vai trò | Backup IC/role relief plan | Long-duration handover exercise |
-| Approval tool không dùng được khi outage | Emergency approval record | Management-plane outage tabletop |
+| Finding | System Action | Retest Evidence |
+|---|---|---|
+| Stale dashboard hid freshness | Display last-updated and stale threshold | Drill with delayed telemetry |
+| IC unaware of RPO authority | Decision-rights matrix and deputy tree | Authority escalation tabletop |
+| Fencing runbook lacked source-unreachable path | Add procedure and test | DR sandbox drill |
+| Deployment timeout hid operation state | Operation ID/runtime query in runbook | Deployment timeout simulation |
+| Credential inventory missed consumers | Service identity inventory | Rotation drill |
+| Alerts lacked business impact | Alert enrichment and synthetics | Detection drill |
+| One responder held too many roles | Backup IC/role relief plan | Long-duration handover exercise |
+| Approval tool unusable during outage | Emergency approval record | Management-plane outage tabletop |
 
-Action cần outcome đo được. “Nhắc mọi người cẩn thận” không chỉ ra thay đổi hệ thống nào sẽ giúp quyết định tốt hơn.
+Actions need measurable outcomes. "Remind everyone to be careful" specifies no system change making future decisions better.
 
-## 33. Theo dõi action và retest
+## 33. Action Tracking and Retesting
 
-Mỗi action cần:
+Each action needs:
 
-- Finding và evidence gốc.
-- System condition muốn thay đổi.
-- Outcome và tiêu chí hoàn tất.
-- Một accountable owner.
-- Người phối hợp/approver.
-- Due date hoặc trigger.
-- Risk nếu trì hoãn.
+- Original finding and evidence.
+- System condition to change.
+- Outcome and completion criteria.
+- One accountable owner.
+- Collaborators/approvers.
+- Due date or trigger.
+- Risk of delay.
 - Retest scenario.
-- Evidence cần thu.
-- Kết quả retest và quyết định đóng.
+- Evidence to capture.
+- Retest result and closure decision.
 
-Không đóng action chỉ vì tài liệu đã được sửa hoặc buổi training đã diễn ra. Cần chứng minh người vận hành có thể tìm thấy thông tin, sử dụng công cụ và đạt hành vi trong scenario tương ứng.
+Never close an action merely because docs were edited or training occurred. Verify operators can locate info, use tools, and achieve target behavior in matching scenarios.
 
-## 34. Chỉ số đánh giá chất lượng decision review
+## 34. Metrics for Decision Review Quality
 
-| Chỉ số | Mục đích | Giới hạn |
-| --- | --- | --- |
-| **Decision timeline coverage** | Tỷ lệ decision point trọng yếu được tái dựng | Không cần phân tích mọi thao tác nhỏ |
-| **Evidence provenance completeness** | Nguồn và timestamp được ghi đầy đủ | Evidence có nguồn vẫn có thể stale |
-| **Available/observed distinction** | Phân biệt thông tin tồn tại với thông tin đã thấy | Phỏng vấn có thể bị ảnh hưởng bởi memory |
-| **Alternative feasibility coverage** | Lựa chọn được đánh giá theo khả năng thực tế | Không khuyến khích tạo quá nhiều giả thuyết |
-| **Authority clarity** | Decision owner/delegation được xác định | Cần đối chiếu policy đúng thời điểm |
-| **Decision review confidence** | Mức chắc chắn và limitation được nêu | Không dùng confidence để che evidence gap |
-| **Action ownership completeness** | Finding có owner và deadline | Owner không đồng nghĩa action hiệu quả |
-| **Retest pass rate** | Action cải thiện có hiệu quả | Scenario cần tương ứng finding |
-| **Repeat decision failure mode** | Điều kiện tương tự có tái xuất hiện không | Cần điều chỉnh theo bối cảnh mới |
-| **Time to decision evidence** | Thời gian thu thập decision context | Không đánh đổi độ chính xác để nhanh |
-| **Runbook currency** | Tài liệu phản ánh topology/policy hiện tại | Cần test thao tác thực tế |
+| Metric | Purpose | Limitation |
+|---|---|---|
+| **Decision timeline coverage** | Share of key decision points reconstructed | No need to dissect minor actions |
+| **Evidence provenance completeness** | Sources and timestamps fully recorded | Sourced evidence can still be stale |
+| **Available/observed distinction** | Separates existing info from seen info | Interviews may suffer memory drift |
+| **Alternative feasibility coverage** | Options assessed by real feasibility | Avoid inventing excessive hypotheticals |
+| **Authority clarity** | Decision owners/delegations identified | Must match policy active at the time |
+| **Decision review confidence** | Confidence and limitations stated | Do not use confidence to mask gaps |
+| **Action ownership completeness** | Findings have owners and deadlines | Ownership alone does not prove effectiveness |
+| **Retest pass rate** | Improvements prove effective | Scenarios must match findings |
+| **Repeat decision failure mode** | Whether similar conditions recur | Must adjust for new contexts |
+| **Time to decision evidence** | Speed of gathering decision context | Do not trade accuracy for speed |
+| **Runbook currency** | Docs match current topology/policy | Must test real execution |
 
-Không dùng số lượng quyết định bị phê bình làm KPI. Chương trình tốt tạo ra decision records rõ hơn, ít bất ngờ lặp lại và cải tiến có thể kiểm chứng.
+Never use count of criticized decisions as a KPI. A healthy program produces clearer decision records, fewer repeat surprises, and verifiable improvements.
 
-## 35. Mẫu decision snapshot
+## 35. Decision Snapshot Template
 
 ~~~markdown
 # Decision snapshot — <decision-id>
@@ -829,7 +829,7 @@ Không dùng số lượng quyết định bị phê bình làm KPI. Chương tr
 - Evidence required:
 ~~~
 
-## 36. Mẫu phỏng vấn decision review
+## 36. Decision Review Interview Template
 
 ~~~markdown
 # Decision review interview notes
@@ -867,7 +867,7 @@ Không dùng số lượng quyết định bị phê bình làm KPI. Chương tr
 - Additional evidence or participant:
 ~~~
 
-## 37. Mẫu postmortem decision analysis
+## 37. Postmortem Decision Analysis Template
 
 ~~~markdown
 # Decision analysis — <incident-id>
@@ -914,179 +914,178 @@ Không dùng số lượng quyết định bị phê bình làm KPI. Chương tr
 - Publication/access classification:
 ~~~
 
-## 38. Bài thực hành tổng hợp
+## 38. Comprehensive Practice Exercise
 
-### 38.1. Tình huống
+### 38.1. Scenario
 
-Một dịch vụ API có lỗi tăng sau khi deploy. IC và technical lead quyết định rollback một phần traffic, nhưng rollout controller hiển thị trạng thái timeout. Nhóm chờ Platform xác minh operation ID trước khi rollback toàn bộ. Trong lúc chờ, error rate tiếp tục tăng và RTO bị vượt. Sau incident, trace cho thấy một migration đã làm một nhóm query chậm; metric migration chỉ xuất hiện trên dashboard Data mà IC không có quyền truy cập. Dữ liệu giả định:
+An API service saw rising errors after a deployment. IC and technical lead decided to partially roll back traffic, yet the rollout controller showed a timeout status. The team waited for Platform to verify the operation ID before full rollback. Meanwhile, error rates climbed and RTO breached. Post-incident, traces revealed a migration slowed a set of queries; migration metrics appeared only on the Data dashboard, which the IC lacked permission to view. Hypothetical facts:
 
-- Alert đầu tiên ghi nhận 5xx ở một cohort.
-- Dashboard tổng hợp toàn service chưa vượt threshold trong 4 phút đầu.
-- Platform controller API trả timeout nhưng operation có thể vẫn chạy.
-- Runbook yêu cầu xác minh operation state trước khi tạo rollback mới.
-- Service owner đề nghị rollback ngay.
-- Data owner không được gọi vào bridge trong 12 phút đầu.
-- Khi điều tra sau sự cố, query trace và migration audit mới được liên kết.
+- First alert flagged 5xx in one cohort.
+- Service-wide aggregate dashboard stayed below threshold for the first 4 minutes.
+- Platform controller API timed out while the operation might still be running.
+- Runbook required verifying operation state before issuing a new rollback.
+- Service owner urged immediate rollback.
+- Data owner was not paged to the bridge during the first 12 minutes.
+- Post-incident investigation linked query traces with migration audits.
 
-### 38.2. Câu hỏi
+### 38.2. Questions
 
-1. Decision point nào cần được review?
-2. Những thông tin nào đã observed, accessible nhưng chưa observed và discovered later?
-3. Vì sao dashboard tổng hợp có thể khiến nhóm đánh giá impact thấp?
-4. Việc chờ operation ID có thể hợp lý trong bối cảnh nào?
-5. Những lựa chọn mitigation nào thực sự khả thi lúc đó?
-6. Ai có thể đánh giá migration/data risk?
-7. Có nên kết luận IC chậm trễ chỉ vì RTO bị vượt?
-8. Runbook có thiếu cách xử lý khi controller timeout không?
-9. Điều gì khiến query trace không đến IC kịp thời?
-10. Viết một finding hệ thống và một action có thể retest.
-11. Phân biệt decision quality với outcome.
-12. Chọn ít nhất năm scenario DR để retest.
+1. Which decision points need review?
+2. Which info was observed, accessible-but-unobserved, and discovered later?
+3. Why might the aggregate dashboard have led the team to underestimate impact?
+4. In what context could waiting for the operation ID make sense?
+5. Which mitigation options were genuinely viable then?
+6. Who could evaluate migration/data risk?
+7. Should we conclude the IC was slow solely because RTO breached?
+8. Did the runbook lack handling for controller timeouts?
+9. Why didn't query traces reach the IC in time?
+10. Write one system finding and one retestable action.
+11. Separate decision quality from outcome.
+12. Select at least five DR scenarios to retest.
 
-### 38.3. Gợi ý trả lời
+### 38.3. Guided Answers
 
-**1.** Review quyết định đánh giá impact từ dashboard, quyết định chờ operation ID, quyết định rollback và quyết định không gọi Data owner sớm.
+**1.** Review the decision assessing impact from the aggregate dashboard, the decision to wait for the operation ID, the rollback decision, and not engaging the Data owner earlier.
 
-**2.** Observed: alert cohort và controller timeout; accessible nhưng chưa observed: dashboard Data nếu IC không có quyền; discovered later: query trace và migration audit đã liên kết sau incident.
+**2.** Observed: cohort alert and controller timeout; accessible yet unobserved: Data dashboard if IC had no permissions; discovered later: query traces and migration audits linked post-incident.
 
-**3.** Aggregate có thể che cohort lỗi nhỏ nhưng quan trọng; threshold toàn service không đại diện critical journey hoặc tenant.
+**3.** Aggregates can mask small yet critical cohorts; service-wide thresholds fail to represent critical journeys or tenants.
 
-**4.** Nếu controller operation có thể vẫn chạy, tạo rollback mới có thể gây hai operation chồng lấn và làm trạng thái khó kiểm soát. Cần xem có biện pháp giảm impact khác trong thời gian chờ không.
+**4.** If a controller operation might still be running, triggering a new rollback could create overlapping operations and worsen state control. Also check whether other mitigations were viable while waiting.
 
-**5.** Dừng rollout, giảm traffic cohort, tắt feature nếu có flag, rollback theo cơ chế an toàn sau khi xác minh operation, hoặc chuyển degraded mode theo policy.
+**5.** Halt rollout, reduce cohort traffic, disable features if flagged, safe rollback after verifying operation state, or switch to degraded mode per policy.
 
-**6.** Data owner/DBA phân tích query/migration; service owner xác nhận business impact; IC điều phối. Cần gọi Data owner sớm khi có dấu hiệu data path/query degradation.
+**6.** Data owner/DBA analyzes queries/migrations; service owner confirms business impact; IC coordinates. Engage Data owner early when data-path/query degradation signals appear.
 
-**7.** Không. RTO vượt là outcome; cần đánh giá evidence, options, authority, time pressure và feedback tại từng decision point.
+**7.** No. RTO breach is an outcome; evaluate evidence, options, authority, time pressure, and feedback at each decision point.
 
-**8.** Nếu runbook không chỉ ra cách xác minh operation khi API timeout, đó là gap cần bổ sung và diễn tập.
+**8.** If the runbook omitted how to verify operations upon API timeouts, that is a gap to fill and drill.
 
-**9.** Dashboard Data có access boundary, alert không enrich service impact hoặc workstream chưa được gọi; cần kiểm chứng bằng permission và communication timeline.
+**9.** Data dashboard had access boundaries, alerts lacked service-impact enrichment, or the workstream wasn't paged; verify against permission and communication timelines.
 
-**10.** Finding: “IC không có quyền truy cập metric migration/query latency và alert không nêu cohort impact, khiến Data signal không đến decision point.” Action: “Bổ sung service-level alert enrichment và read-only incident access cho Data dashboard; retest bằng scenario có dashboard aggregate dưới threshold nhưng một cohort lỗi.”
+**10.** Finding: "IC lacked access to migration/query latency metrics and alerts lacked cohort impact, preventing Data signals from reaching the decision point." Action: "Add service-level alert enrichment and read-only incident access to Data dashboards; retest with a scenario where aggregate stays green while one cohort fails."
 
-**11.** Decision quality xem nhóm đã dùng thông tin có thể truy cập, tuân thủ gate và cân nhắc phương án ra sao; outcome là RTO bị vượt và query chậm được xác nhận về sau.
+**11.** Decision quality checks how teams used accessible info, followed gates, and weighed options; outcome is the RTO breach and slow queries confirmed afterward.
 
-**12.** Ví dụ DR-02, DR-05, DR-08, DR-14, DR-20, DR-27 và DR-33.
+**12.** For example, DR-02, DR-05, DR-08, DR-14, DR-20, DR-27, and DR-33.
 
-### 38.4. Tiêu chí đạt
+### 38.4. Passing Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Dựng được decision timeline và tách observed với discovered later.
-- Không dùng root cause biết sau để giả định responder đã biết trước.
-- Đánh giá lựa chọn theo feasibility, authority, time và risk.
-- Nhận diện gap ở dashboard, access, alert và runbook.
-- Không đánh giá decision chỉ theo RTO outcome.
-- Viết finding có evidence, action owner và retest.
-- Phân biệt hành vi cá nhân với điều kiện hệ thống.
+- Build a decision timeline separating observed from discovered-later info.
+- Never use post-incident root causes to assume responders knew beforehand.
+- Evaluate options by feasibility, authority, time, and risk.
+- Identify gaps across dashboards, access, alerts, and runbooks.
+- Never judge decisions solely by RTO outcomes.
+- Write sourced findings, action owners, and retests.
+- Separate individual behavior from system conditions.
 
-## 39. Ma trận diễn tập decision review
+## 39. Decision Review Drill Matrix
 
-Các scenario dưới đây dùng để luyện cách tái dựng bối cảnh. Có thể thực hiện bằng tabletop, transcript review hoặc simulation; bảo vệ dữ liệu và danh tính theo policy. Không dùng scenario để gán lỗi cá nhân.
+The scenarios below train context reconstruction via tabletops, transcript reviews, or simulations; protect data and identities per policy. Never use scenarios to assign personal blame.
 
-| ID | Kịch bản | Năng lực cần kiểm chứng |
-| --- | --- | --- |
-| **DR01** | Alert cohort báo lỗi nhưng aggregate dashboard vẫn xanh | Phân biệt available, observed và scope |
-| **DR02** | Metric replication lag stale trước failover | Tái dựng freshness và uncertainty |
-| **DR03** | Người trực làm theo runbook cũ gây side effect | Đánh giá policy version và runbook lifecycle |
-| **DR04** | IC chờ approval trong khi RTO gần vượt | Phân tích authority path và decision latency |
-| **DR05** | Dashboard chỉ có quyền cho một workstream | Phân tích accessible vs observed |
-| **DR06** | Operator restart service khi chưa có drain signal | Xem runbook, tooling và decision context |
-| **DR07** | Một decision có kết quả tốt dù bỏ qua approval | Phân biệt process quality với outcome |
-| **DR08** | Rollback bị trì hoãn do deployment state timeout | Đánh giá lựa chọn thực sự và operation visibility |
-| **DR09** | Provider ETA thay đổi sau quyết định | Tách information available then với later update |
-| **DR10** | IC nhận nhiều alert đồng thời | Phân tích cognitive load và role overload |
-| **DR11** | Data authority không có deputy ngoài giờ | Đánh giá delegation và escalation design |
-| **DR12** | Security yêu cầu revoke credential ngay | Phân tích security urgency và operational side effects |
-| **DR13** | Responder không gọi architect trong incident | Xem SME criteria và authority, tránh hindsight |
-| **DR14** | External synthetic và internal dashboard mâu thuẫn | Quản lý conflicting evidence |
-| **DR15** | Root cause chỉ được tìm thấy sau khi khôi phục trace | Không đưa hindsight knowledge vào decision snapshot |
-| **DR16** | Technical lead có giả thuyết đúng nhưng evidence yếu | Phân biệt hypothesis và fact |
-| **DR17** | Incident commander chọn read-only thay vì failover | Phân tích mục tiêu và trade-off |
-| **DR18** | Hai nhóm có hai timeline khác nhau | Reconcile timestamps và shared situation awareness |
-| **DR19** | Người tham gia không nhớ một thao tác | Phân biệt memory gap với evidence gap |
-| **DR20** | Runbook yêu cầu bước không thể thực hiện khi control plane lỗi | Đánh giá practical fit |
-| **DR21** | Một thao tác ngoài runbook giúp phục hồi | Xem authority, reasoning và system conditions |
-| **DR22** | Handover bỏ sót một unknown quan trọng | Đánh giá context transfer |
-| **DR23** | Metric được phát nhưng không có alert | Phân biệt available và actionable |
-| **DR24** | Người ra quyết định bị pressure từ executive | Xem incentives, role clarity và escalation |
-| **DR25** | Một giả thuyết đầu tiên chi phối điều tra | Nhận diện anchoring/confirmation bias |
-| **DR26** | Một quyết định an toàn có kết quả xấu | Tách decision quality và outcome |
-| **DR27** | Một quyết định rủi ro có kết quả tốt | Không dùng may mắn để hợp thức hóa process |
-| **DR28** | IC kiêm operator và communications lead | Đánh giá workload/role separation |
-| **DR29** | Alert không có business context | Xem cách thông tin định hình priority |
-| **DR30** | Source writer không thể quan sát khi regional partition | Đánh giá uncertainty và feasible options |
-| **DR31** | Change record có timestamp lệch timezone | Tái dựng timeline có uncertainty |
-| **DR32** | Provider xác nhận nguyên nhân sau incident | Không dùng provider postmortem làm kiến thức sẵn có |
-| **DR33** | Runbook và policy mâu thuẫn | Xem governance và escalation |
-| **DR34** | Một nhóm giữ evidence trong DM riêng | Đánh giá information sharing và coordination |
-| **DR35** | Người trực có quyền thao tác nhưng không có quyền risk acceptance | Phân biệt execution authority và decision authority |
-| **DR36** | Một hành động không có stop condition | Đánh giá guardrail và expected feedback |
-| **DR37** | Người phỏng vấn hỏi câu dẫn dắt | Thực hành phỏng vấn không đổ lỗi |
-| **DR38** | Memory khác với audit log | Đối chiếu evidence mà không kết luận vội |
-| **DR39** | Runbook tuân thủ nhưng không phù hợp topology mới | Phân tích change communication và document ownership |
-| **DR40** | Một incident có nhiều quyết định nối tiếp | Xây dựng decision timeline |
-| **DR41** | Một risk acceptance bị hiểu là approval kỹ thuật | Phân biệt loại quyết định và authority |
-| **DR42** | Responder không biết thông tin tồn tại ở dashboard khác | Đánh giá discoverability và access design |
-| **DR43** | Một action sau postmortem chỉ yêu cầu “đào tạo thêm” | Chuyển finding thành system action có retest |
-| **DR44** | Một decision review kết luận với confidence thấp | Ghi limitations và alternative interpretations |
-| **DR45** | Retest sau khi cải thiện alert/runbook/authority | Xác minh điều kiện quyết định đã thay đổi |
+| ID | Scenario | Competency to Verify |
+|---|---|---|
+| **DR01** | Cohort alert fires while aggregate dashboard stays green | Separating available, observed, and scope |
+| **DR02** | Replication lag metric stale prior to failover | Reconstructing freshness and uncertainty |
+| **DR03** | Responder follows outdated runbook causing side effects | Evaluating policy versions and runbook lifecycle |
+| **DR04** | IC waits for approval as RTO nears breach | Analyzing authority paths and decision latency |
+| **DR05** | Dashboard permissioned for only one workstream | Analyzing accessible vs. observed |
+| **DR06** | Operator restarts service without drain signal | Examining runbooks, tooling, and decision context |
+| **DR07** | A decision yields a good outcome despite skipping approval | Separating process quality from outcome |
+| **DR08** | Rollback delayed due to deployment state timeout | Evaluating viable options and operation visibility |
+| **DR09** | Provider ETA shifts after decision | Separating information available then from later updates |
+| **DR10** | IC receives multiple concurrent alerts | Analyzing cognitive load and role overload |
+| **DR11** | Data authority lacks after-hours deputy | Evaluating delegation and escalation design |
+| **DR12** | Security orders immediate credential revocation | Analyzing security urgency and operational side effects |
+| **DR13** | Responder does not page architect during incident | Checking SME criteria and authority, avoiding hindsight |
+| **DR14** | External synthetic and internal dashboard conflict | Managing conflicting evidence |
+| **DR15** | Root cause found only after restoring traces | Excluding hindsight knowledge from decision snapshots |
+| **DR16** | Technical lead has right hypothesis with weak evidence | Distinguishing hypotheses and facts |
+| **DR17** | Incident Commander picks read-only over failover | Analyzing goals and trade-offs |
+| **DR18** | Two groups hold different timelines | Reconciling timestamps and shared awareness |
+| **DR19** | Participant forgets an action | Separating memory gaps from evidence gaps |
+| **DR20** | Runbook demands step impossible during control-plane outage | Assessing practical fit |
+| **DR21** | An off-runbook action restores service | Checking authority, reasoning, and system conditions |
+| **DR22** | Handover drops a key unknown | Evaluating context transfer |
+| **DR23** | Metric is emitted yet lacks an alert | Distinguishing available from actionable |
+| **DR24** | Decision-maker faces executive pressure | Examining incentives, role clarity, and escalation |
+| **DR25** | First hypothesis dominates investigation | Spotting anchoring/confirmation bias |
+| **DR26** | Safe decision leads to bad outcome | Separating decision quality and outcome |
+| **DR27** | Risky decision leads to good outcome | Not using luck to validate process |
+| **DR28** | IC doubles as operator and comms lead | Assessing workload/role separation |
+| **DR29** | Alert lacks business context | Seeing how info shapes priority |
+| **DR30** | Source writer unobservable during regional partition | Assessing uncertainty and viable options |
+| **DR31** | Change record has shifted time zone timestamp | Reconstructing timelines with uncertainty |
+| **DR32** | Provider confirms cause post-incident | Excluding provider postmortem from prior knowledge |
+| **DR33** | Runbook and policy conflict | Examining governance and escalation |
+| **DR34** | One team keeps evidence in private DMs | Evaluating info sharing and coordination |
+| **DR35** | On-call has execution permissions, lacks risk-acceptance authority | Separating execution authority from decision authority |
+| **DR36** | An action lacks stop conditions | Evaluating guardrails and expected feedback |
+| **DR37** | Interviewer asks leading questions | Practicing blameless interviewing |
+| **DR38** | Memory conflicts with audit logs | Cross-checking evidence without rushing conclusions |
+| **DR39** | Runbook followed yet mismatched with new topology | Analyzing change comms and doc ownership |
+| **DR40** | Incident involves chained sequential decisions | Building a decision timeline |
+| **DR41** | Risk acceptance mistaken for technical approval | Distinguishing decision types and authority |
+| **DR42** | Responder unaware info existed on another dashboard | Assessing discoverability and access design |
+| **DR43** | Postmortem action only says "more training" | Converting findings to retested system actions |
+| **DR44** | Decision review concludes with low confidence | Recording limitations and alternative interpretations |
+| **DR45** | Retest after improving alerts/runbooks/authority | Verifying decision conditions changed |
 
-### 39.1. Bằng chứng cần lưu
+### 39.1. Evidence to Retain
 
-- Decision ID, incident ID, scenario và timestamp.
-- Event timeline và decision timeline.
-- Evidence source, freshness, access và observed status.
-- Facts, assumptions, unknowns và confidence.
-- Mục tiêu, constraints, authority và lựa chọn thực tế.
-- Trade-off, action, feedback và outcome.
-- Interview notes đã được kiểm tra fact.
-- Finding, system condition, owner và due date.
-- Retest scenario, result và evidence.
+- Decision ID, incident ID, scenario, and timestamp.
+- Event timeline and decision timeline.
+- Evidence sources, freshness, access, and observed status.
+- Facts, assumptions, unknowns, and confidence.
+- Goals, constraints, authority, and actual options.
+- Trade-offs, actions, feedback, and outcomes.
+- Fact-checked interview notes.
+- Findings, system conditions, owners, and due dates.
+- Retest scenarios, results, and evidence.
 
-## 40. Checklist decision review
+## 40. Decision Review Checklist
 
-### Trước khi phân tích
+### Before Analysis
 
-- [ ] Xác định decision point và câu hỏi trung tính.
-- [ ] Bảo toàn timeline, logs, alert, message và runbook version.
-- [ ] Xác định người tham gia và vai trò tại thời điểm đó.
-- [ ] Phân biệt event timeline và decision timeline.
-- [ ] Xác định timezone, clock skew và khoảng trống evidence.
+- [ ] Identified decision point and neutral question.
+- [ ] Preserved timeline, logs, alerts, messages, and active runbook version.
+- [ ] Identified participants and roles at that time.
+- [ ] Separated event timeline from decision timeline.
+- [ ] Identified time zones, clock skew, and evidence gaps.
 
-### Tái dựng bối cảnh
+### Reconstructing Context
 
-- [ ] Tách available, accessible, observed/known và discovered later.
-- [ ] Ghi facts, assumptions, unknowns và confidence.
-- [ ] Ghi mục tiêu, trade-off, deadline và workload.
-- [ ] Xác định quyền hạn, policy và escalation path.
-- [ ] Liệt kê lựa chọn thực sự khả thi lúc đó.
-- [ ] Không dùng hindsight knowledge để đánh giá nhận thức trước đó.
-- [ ] Xem xét tool, interface, runbook và shared dependencies.
+- [ ] Separated available, accessible, observed/known, and discovered later.
+- [ ] Recorded facts, assumptions, unknowns, and confidence.
+- [ ] Recorded goals, trade-offs, deadlines, and workload.
+- [ ] Identified authority, policies, and escalation paths.
+- [ ] Listed options genuinely feasible then.
+- [ ] Excluded hindsight knowledge from prior awareness assessments.
+- [ ] Examined tools, interfaces, runbooks, and shared dependencies.
 
-### Phỏng vấn và kết luận
+### Interviews and Conclusions
 
-- [ ] Dùng câu hỏi mở, không dẫn dắt hoặc quy kết.
-- [ ] Phân biệt memory, artifact và retrospective interpretation.
-- [ ] Ghi evidence phản bác và alternative explanations.
-- [ ] Đánh giá process quality tách khỏi outcome.
-- [ ] Ghi confidence và limitations.
-- [ ] Không suy đoán động cơ hoặc tính cách.
-- [ ] Chuyển dấu hiệu vi phạm cần điều tra sang quy trình phù hợp.
+- [ ] Used open, non-leading, non-accusatory questions.
+- [ ] Separated memory, artifacts, and retrospective interpretations.
+- [ ] Recorded counter-evidence and alternative explanations.
+- [ ] Evaluated process quality separately from outcomes.
+- [ ] Stated confidence and limitations.
+- [ ] Avoided speculating on motives or character.
+- [ ] Routed signs of misconduct needing investigation to proper processes.
 
-### Cải tiến và retest
+### Improvement and Retest
 
-- [ ] Finding mô tả system condition có evidence.
-- [ ] Action có outcome, owner, deadline và risk.
-- [ ] Retest chứng minh điều kiện quyết định đã thay đổi.
-- [ ] Runbook, alert, access, authority hoặc tooling được cập nhật có owner.
-- [ ] Handover và review action có read-back/ACK.
-- [ ] Evidence và interview notes được bảo vệ theo policy.
+- [ ] Findings describe evidenced system conditions.
+- [ ] Actions have outcomes, owners, deadlines, and risks.
+- [ ] Retests prove decision conditions changed.
+- [ ] Runbooks, alerts, access, authority, or tooling updated with owners.
+- [ ] Handovers and action reviews include read-back/ACK.
+- [ ] Evidence and interview notes protected per policy.
 
-## Tổng kết
+## Summary
 
-Phân tích vì sao quyết định lúc đó có vẻ hợp lý đòi hỏi tái dựng bối cảnh trước khi đánh giá kết quả. Người phân tích cần biết người ra quyết định đã thấy gì, có thể truy cập gì, tin điều gì, đang cố bảo vệ mục tiêu nào và chịu ràng buộc nào. Thông tin chỉ được tìm thấy sau incident phải được giữ riêng để tránh hindsight bias; kết quả tốt/xấu cũng phải được tách khỏi chất lượng quy trình quyết định.
+Analyzing why decisions made sense then requires reconstructing context before judging outcomes. Analysts must know what decision-makers saw, could access, believed, aimed to protect, and were constrained by. Information found only post-incident must stay separate to prevent hindsight bias; good and bad outcomes must stay separate from decision process quality.
 
-Một decision review có giá trị nối **decision point → information available/observed → situation model → constraints and feasible options → authority and trade-offs → action and feedback → system conditions → improvement and retest**. Phân tích không nhằm miễn trừ trách nhiệm hoặc tìm người để quy lỗi. Nó nhằm hiểu cách hệ thống định hình quyết định, nhận diện cả những lựa chọn hợp lý lẫn khoảng trống kiểm soát, và thay đổi công cụ, quy trình, quyền hạn cùng môi trường làm việc để lần ứng phó tiếp theo an toàn và hiệu quả hơn.
-
+A valuable decision review connects **decision point → information available/observed → situation model → constraints and feasible options → authority and trade-offs → action and feedback → system conditions → improvement and retest**. Analysis aims neither to absolve accountability nor to find someone to blame. It aims to understand how systems shape decisions, spot both sound choices and control gaps, and upgrade tools, procedures, authority, and working environments so the next response is safer and more effective.

@@ -1,38 +1,38 @@
-# Message tracing của Spring-WS ở phía máy chủ và máy khách
+# Spring-WS Message Tracing on the Server and Client
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **SPRING_WEB_SERVICES**, SOAP request đi qua transport, message factory, interceptor, endpoint mapping, JAXB và application service. Khi đối tác báo request timeout hoặc server trả Fault, đội vận hành cần biết message đã tới đâu, endpoint nào xử lý, response nào được tạo và mất bao lâu. Spring Web Services (Spring-WS) cung cấp message tracing qua logging categories và interceptor extension points ở hai phía. Bài học này hướng dẫn kết hợp chúng với correlation ID, structured logging, metrics và distributed tracing mà vẫn bảo vệ dữ liệu SOAP.
+In the **SPRING_WEB_SERVICES** module, SOAP requests flow through transport, message factory, interceptors, endpoint mapping, JAXB, and application services. When a partner reports a request timeout or the server returns a Fault, operations teams need to know how far the message got, which endpoint processed it, which response was produced, and how long it took. Spring Web Services (Spring-WS) provides message tracing through logging categories and interceptor extension points on both sides. This lesson guides you on combining them with correlation IDs, structured logging, metrics, and distributed tracing while still protecting SOAP data.
 
-Sau bài học, bạn có thể:
-1. Bật message tracing ở server và client.
-2. Phân biệt payload logging với full SOAP message tracing.
-3. Hiểu lifecycle của EndpointInterceptor và ClientInterceptor.
-4. Truyền correlation ID qua HTTP, SOAP Header và JMS metadata.
-5. Dùng MDC và structured logging liên kết events.
-6. Đo latency và Fault rate mà không đưa dữ liệu nhạy cảm vào metric labels.
-7. Kết hợp logs, traces và metrics.
-8. Xử lý context propagation qua async/JMS boundaries.
-9. Redact payload, tokens, certificates và attachments.
-10. Kiểm thử tracing/interceptor trên success, Fault và exception paths.
+After this lesson, you will be able to:
+1. Enable message tracing on the server and client.
+2. Distinguish between payload logging and full SOAP message tracing.
+3. Understand the lifecycle of `EndpointInterceptor` and `ClientInterceptor`.
+4. Propagate correlation IDs via HTTP, SOAP Headers, and JMS metadata.
+5. Use MDC and structured logging to correlate events.
+6. Measure latency and Fault rates without putting sensitive data into metric labels.
+7. Combine logs, traces, and metrics.
+8. Handle context propagation across async/JMS boundaries.
+9. Redact payloads, tokens, certificates, and attachments.
+10. Test tracing/interceptors across success, Fault, and exception paths.
 
-## 1. Vì sao cần message tracing?
+## 1. Why Is Message Tracing Needed?
 
-Một SOAP call có thể thất bại vì QName/namespace sai, WS-Security validation, endpoint mapping, database/downstream latency, proxy 502, SOAP version mismatch hoặc client timeout trong khi server đã commit. Log chung kiểu “SOAP failed” không cho biết lỗi nằm ở transport, dispatcher, security, endpoint hay response parsing.
+A SOAP call can fail due to an incorrect QName/namespace, WS-Security validation, endpoint mapping, database/downstream latency, a 502 proxy error, a SOAP version mismatch, or a client timeout while the server has already committed. A generic log such as "SOAP failed" does not tell you whether the failure occurred in transport, dispatcher, security, endpoint, or response parsing.
 
-Message tracing cho biết message được gửi/nhận tại boundary của Spring-WS. Correlation ID liên kết sự kiện của cùng invocation. Interceptor bổ sung operation, partner, lifecycle và timing. Distributed trace cho thấy đường đi qua nhiều service; metrics cho biết tần suất/lượng lỗi.
+Message tracing shows what messages were sent/received at the Spring-WS boundary. A correlation ID links events belonging to the same invocation. Interceptors enrich telemetry with operation, partner, lifecycle, and timing details. Distributed traces reveal the path across multiple services; metrics show error frequencies and volumes.
 
-## 2. Logs, traces và metrics
+## 2. Logs, Traces, and Metrics
 
-| Tín hiệu | Câu hỏi | Dữ liệu phù hợp |
+| Signal | Question | Appropriate Data |
 | --- | --- | --- |
-| Logs | Điều gì đã xảy ra cụ thể? | Event, operation, endpoint, partner alias, correlation, Fault category. |
-| Traces | Request đi qua service/span nào và chậm ở đâu? | Trace/span ID, parent-child spans, duration, status. |
-| Metrics | Hiện tượng xảy ra thường xuyên đến mức nào? | Request count, latency histogram, Fault/error count, in-flight. |
+| Logs | What specifically happened? | Event, operation, endpoint, partner alias, correlation, Fault category. |
+| Traces | Which services/spans did the request traverse and where was it slow? | Trace/span ID, parent-child spans, duration, status. |
+| Metrics | How frequently is this happening? | Request count, latency histogram, Fault/error count, in-flight requests. |
 
-Message tracing của Spring-WS chủ yếu là logging message; nó không tự tạo distributed trace hay metric. Cần instrumentation hoặc OpenTelemetry/Micrometer integration cho hai tín hiệu còn lại. Không dùng SOAP Body, orderId, user ID, correlation ID hoặc trace ID làm metric labels vì cardinality và privacy.
+Spring-WS message tracing is primarily message logging; it does not automatically produce distributed traces or metrics. You need instrumentation or OpenTelemetry/Micrometer integration for the other two signals. Do not use the SOAP Body, `orderId`, user ID, correlation ID, or trace ID as metric labels due to cardinality and privacy.
 
-## 3. Vị trí tracing trong luồng Spring-WS
+## 3. Where Tracing Fits in the Spring-WS Flow
 
 ```mermaid
 flowchart TD
@@ -53,21 +53,21 @@ flowchart TD
  L -.-> SI
 ```
 
-Client và server log ở process riêng. Cùng dùng logger categories không tự liên kết được cặp request/response; phải truyền correlation context qua transport/header contract.
+The client and server log in separate processes. Sharing the same logger category names does not automatically correlate a request/response pair; correlation context must be propagated via the transport/header contract.
 
-## 4. MessageTracing ở phía máy chủ
+## 4. MessageTracing on the Server Side
 
-Các logger category Spring-WS server-side thường dùng:
+Commonly used Spring-WS server-side logger categories:
 
-| Logger | Ý nghĩa |
+| Logger | Meaning |
 | --- | --- |
-| org.springframework.ws.server.MessageTracing | Category tổng quát. |
-| org.springframework.ws.server.MessageTracing.received | Message server nhận. |
-| org.springframework.ws.server.MessageTracing.sent | Message server gửi. |
+| org.springframework.ws.server.MessageTracing | General category. |
+| org.springframework.ws.server.MessageTracing.received | Messages received by the server. |
+| org.springframework.ws.server.MessageTracing.sent | Messages sent by the server. |
 
-Spring-WS documentation phân biệt payload-level logging ở DEBUG và full-message tracing ở TRACE. Kiểm tra đúng behavior theo version và logging backend của ứng dụng.
+Spring-WS documentation distinguishes payload-level logging at `DEBUG` and full-message tracing at `TRACE`. Verify the exact behavior for your application's version and logging backend.
 
-Cấu hình Spring Boot:
+Spring Boot configuration:
 
 ```yaml
 logging:
@@ -76,17 +76,17 @@ logging:
     org.springframework.ws.server.MessageTracing.sent: DEBUG
 ```
 
-TRACE có thể chứa toàn Envelope/Header/security metadata/payload. Chỉ bật trong môi trường hoặc cửa sổ điều tra được kiểm soát; không bật mặc định cho toàn production traffic.
+`TRACE` may contain the entire Envelope/Headers/security metadata/payload. Only enable it in controlled environments or investigation windows; do not enable it by default for all production traffic.
 
-## 5. MessageTracing ở phía máy khách
+## 5. MessageTracing on the Client Side
 
-Các category client-side tương ứng:
+Corresponding client-side categories:
 
-| Logger | Ý nghĩa |
+| Logger | Meaning |
 | --- | --- |
-| org.springframework.ws.client.MessageTracing | Category tổng quát. |
-| org.springframework.ws.client.MessageTracing.sent | Request client gửi. |
-| org.springframework.ws.client.MessageTracing.received | Response client nhận. |
+| org.springframework.ws.client.MessageTracing | General category. |
+| org.springframework.ws.client.MessageTracing.sent | Requests sent by the client. |
+| org.springframework.ws.client.MessageTracing.received | Responses received by the client. |
 
 ```yaml
 logging:
@@ -95,30 +95,30 @@ logging:
     org.springframework.ws.client.MessageTracing.received: DEBUG
 ```
 
-Client sent và server received có thể được so sánh để xác định request đã tới server chưa; server sent và client received giúp xác định response có bị mất/thay đổi trên đường về không. Không correlation ID thì concurrency làm việc ghép cặp dễ sai.
+Client sent and server received can be compared to determine whether a request reached the server; server sent and client received help determine whether a response was lost/altered on the return path. Without a correlation ID, concurrency makes pairing error-prone.
 
-## 6. Payload-only và full SOAP message
+## 6. Payload-Only vs. Full SOAP Message
 
-| Chế độ | Công dụng | Rủi ro |
+| Mode | Purpose | Risk |
 | --- | --- | --- |
-| Metadata-only | Operation, QName, status, size, duration. | Không thấy XML chi tiết. |
-| Payload DEBUG | Kiểm tra Body, namespace, field. | Có business data/PII. |
-| Full TRACE | Kiểm tra Envelope, Header, Fault, protocol details. | Có token, UsernameToken, BinarySecurityToken, signature, attachment metadata. |
+| Metadata-only | Operation, QName, status, size, duration. | Does not show detailed XML. |
+| Payload DEBUG | Inspect Body, namespace, fields. | May contain business data/PII. |
+| Full TRACE | Inspect Envelope, Header, Fault, protocol details. | May contain tokens, UsernameToken, BinarySecurityToken, signatures, attachment metadata. |
 
-Production nên mặc định metadata-only. Nếu cần payload trace, chỉ bật theo endpoint/partner/time window cụ thể, dùng synthetic/masked data, giới hạn bytes, sampling và retention. Không log SOAP attachment content.
+Production should default to metadata-only. When payload tracing is required, enable it only for a specific endpoint/partner/time window, use synthetic/masked data, limit bytes, and apply sampling and retention limits. Never log SOAP attachment contents.
 
-## 7. EndpointInterceptor ở server
+## 7. EndpointInterceptor on the Server
 
-EndpointInterceptor bao quanh endpoint invocation:
+`EndpointInterceptor` wraps the endpoint invocation:
 
-| Callback | Thời điểm | Công dụng |
+| Callback | Timing | Purpose |
 | --- | --- | --- |
-| handleRequest | Trước endpoint | Validate/resolve correlation, ghi start event. |
-| handleResponse | Sau endpoint, khi response bình thường | Ghi response outcome/metadata. |
-| handleFault | Khi response là SOAP Fault | Ghi category/code đã chuẩn hóa. |
-| afterCompletion | Kết thúc toàn bộ invocation | Đóng timer/span, cleanup context. |
+| handleRequest | Before endpoint | Validate/resolve correlation, record start event. |
+| handleResponse | After endpoint, on normal response | Record response outcome/metadata. |
+| handleFault | When response is a SOAP Fault | Record normalized category/code. |
+| afterCompletion | End of entire invocation | Close timer/span, clean up context. |
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 public final class SoapServerObservabilityInterceptor
@@ -156,11 +156,11 @@ public final class SoapServerObservabilityInterceptor
 }
 ```
 
-RequestObservation là helper ứng dụng. Production code phải giữ context theo invocation, cleanup cả normal/Fault/exception paths và không dựa riêng MDC làm request storage. Đối chiếu callback signatures với Spring-WS BOM.
+`RequestObservation` is an application helper. Production code must keep context per invocation, clean up across normal/Fault/exception paths, and not rely solely on MDC as request storage. Verify callback signatures against your Spring-WS BOM.
 
-### 7.1. Đăng ký interceptor
+### 7.1. Registering the Interceptor
 
-Có thể đăng ký EndpointInterceptor qua WsConfigurer phù hợp version:
+You can register `EndpointInterceptor` via a version-appropriate `WsConfigurer`:
 
 ```java
 @Override
@@ -169,18 +169,18 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ```
 
-Chỉ đăng ký trong phạm vi cần thiết. Interceptor quan sát không được mutate payload, swallow exception hoặc thay đổi business semantics.
+Register only within the required scope. An observability interceptor must not mutate payloads, swallow exceptions, or alter business semantics.
 
-## 8. ClientInterceptor ở client
+## 8. ClientInterceptor on the Client
 
-ClientInterceptor bao quanh request-response của WebServiceTemplate:
+`ClientInterceptor` wraps `WebServiceTemplate` request-response execution:
 
-| Callback | Vai trò |
+| Callback | Role |
 | --- | --- |
-| handleRequest | Gắn correlation/trace metadata và ghi start. |
-| handleResponse | Ghi normal response. |
-| handleFault | Ghi SOAP Fault. |
-| afterCompletion | Kết thúc observation và cleanup. |
+| handleRequest | Attach correlation/trace metadata and record start. |
+| handleResponse | Record normal response. |
+| handleFault | Record SOAP Fault. |
+| afterCompletion | Finish observation and clean up. |
 
 ```java
 public final class SoapClientObservabilityInterceptor
@@ -215,42 +215,42 @@ public final class SoapClientObservabilityInterceptor
 }
 ```
 
-Các helper là application-specific. Nếu caller đã có correlation ID hợp lệ, giữ nguyên thay vì tạo ID mới mỗi lần đi qua interceptor. Truyền ID qua SOAP Header/transport metadata theo quy ước rõ ràng.
+The helpers are application-specific. If the caller already has a valid correlation ID, preserve it rather than generating a new ID every time it passes through an interceptor. Transmit the ID via SOAP Header/transport metadata according to a clear convention.
 
-## 9. Correlation ID, Trace ID và Span ID
+## 9. Correlation ID, Trace ID, and Span ID
 
-| ID | Phạm vi | Vai trò |
+| ID | Scope | Role |
 | --- | --- | --- |
-| Correlation/request ID | Một invocation hoặc business interaction | Ghép log và support case. |
-| Trace ID | Distributed trace | Liên kết nhiều spans/services. |
-| Span ID | Một đoạn xử lý | Xác định client/server/internal operation. |
-| Business ID | Order/payment/case | Nghiệp vụ; thường nhạy cảm. |
+| Correlation/request ID | A single invocation or business interaction | Correlate logs and support cases. |
+| Trace ID | Distributed trace | Link multiple spans/services. |
+| Span ID | A processing segment | Identify a client/server/internal operation. |
+| Business ID | Order/payment/case | Business domain; often sensitive. |
 
-Correlation ID có thể đi kèm trace nhưng không thay W3C Trace Context. Không tự tạo chuỗi trace ID tùy ý rồi coi là chuẩn W3C.
+A correlation ID can accompany a trace but does not replace W3C Trace Context. Do not invent arbitrary trace ID strings and treat them as W3C compliant.
 
-## 10. Propagation qua HTTP, SOAP Header và JMS
+## 10. Propagation Over HTTP, SOAP Headers, and JMS
 
-HTTP headers, SOAP Header và JMS properties là các lớp riêng:
+HTTP headers, SOAP Headers, and JMS properties are distinct layers:
 
-| Kênh | Metadata mẫu | Lưu ý |
+| Channel | Sample Metadata | Notes |
 | --- | --- | --- |
-| HTTP | traceparent, request ID | Gateway có thể strip/rewrite; trust boundary cần rõ. |
-| SOAP Header | CorrelationId, WS-Addressing MessageID | Phải được contract/policy cho phép. |
-| JMS | JMSCorrelationID, application properties | Không tự biến thành SOAP Header/traceparent. |
+| HTTP | traceparent, request ID | Gateways may strip/rewrite; trust boundaries must be clear. |
+| SOAP Header | CorrelationId, WS-Addressing MessageID | Must be permitted by contract/policy. |
+| JMS | JMSCorrelationID, application properties | Does not automatically become a SOAP Header/traceparent. |
 
-Thiết kế mapping rõ giữa inbound HTTP context, SOAP Header và JMS properties. Không copy mọi header sang SOAP; tránh chuyển Authorization/cookie hoặc caller-controlled values không được xác thực.
+Design explicit mappings among inbound HTTP context, SOAP Headers, and JMS properties. Do not copy all headers into SOAP; avoid forwarding Authorization/cookies or unvalidated caller-controlled values.
 
-Correlation ID từ caller là dữ liệu untrusted. Giới hạn độ dài/charset, loại control characters và ngăn newline/log injection. Nếu policy không tin caller ID, tạo ID server-side mới và lưu inbound value riêng đã sanitize.
+A correlation ID from a caller is untrusted data. Enforce length/charset limits, strip control characters, and prevent newline/log injection. If policy does not trust caller IDs, generate a new server-side ID and store the sanitized inbound value separately.
 
-## 11. Context propagation qua async/JMS
+## 11. Context Propagation Across Async/JMS
 
-MDC gắn với thread hiện tại. JMS listener, task executor, @Async và Reactor có thể chạy thread khác; MDC không tự theo request. Distributed tracing instrumentation có cơ chế context propagation riêng, còn MDC chỉ là projection phục vụ logging.
+MDC is bound to the current thread. JMS listeners, task executors, `@Async`, and Reactor may execute on different threads; MDC does not follow the request automatically. Distributed tracing instrumentation has its own context propagation mechanism, whereas MDC is only a projection for logging.
 
-Khi enqueue JMS message, propagate correlation/trace context qua properties theo convention. Consumer extract context, tạo consumer/server span mới với quan hệ phù hợp và cleanup sau xử lý. Dùng TaskDecorator hoặc tracing instrumentation khi qua executor. Luôn xóa context để ID request trước không rò sang message tiếp theo trên cùng thread.
+When enqueuing a JMS message, propagate correlation/trace context via properties by convention. The consumer extracts context, creates a new consumer/server span with the proper relationship, and cleans up after processing. Use `TaskDecorator` or tracing instrumentation when crossing executors. Always clear context so the previous request's ID does not leak to the next message on the same thread.
 
-## 12. Structured logging và MDC
+## 12. Structured Logging and MDC
 
-Log theo event với field ổn định:
+Log by event with stable fields:
 
 ```json
 {
@@ -266,216 +266,215 @@ Log theo event với field ổn định:
 }
 ```
 
-Đây là JSON log example, không phải SOAP payload. Partner phải là alias đã xác thực; operation/version nên đến từ allowlist. Không log raw customer identifiers, token hoặc complete SOAP Body.
+This is a JSON log example, not a SOAP payload. Partner must be an authenticated alias; operation/version should come from an allowlist. Never log raw customer identifiers, tokens, or the complete SOAP Body.
 
-MDC tiện cho correlation field trên cùng thread; cần cleanup trong finally/afterCompletion. Không dùng MDC thay request-scoped business context.
+MDC is convenient for correlation fields on the same thread; clean it up in `finally`/`afterCompletion`. Do not use MDC as a substitute for request-scoped business context.
 
-## 13. Đo thời gian và latency
+## 13. Measuring Duration and Latency
 
-Đo riêng:
-- Client total duration từ trước send tới response/Fault/error.
-- Server processing duration từ dispatcher receive tới completion.
+Measure separately:
+- Client total duration from before send until response/Fault/error.
+- Server processing duration from dispatcher receive to completion.
 - Endpoint/application duration.
 - Downstream dependency duration.
-- JMS queue wait và consumer processing duration.
-- Serialization/marshalling nếu instrumentation hỗ trợ.
+- JMS queue wait and consumer processing duration.
+- Serialization/marshalling if supported by instrumentation.
 
-Client duration thường lớn hơn server duration do network, broker, queue wait, proxy và serialization. Dùng monotonic clock như System.nanoTime() cho duration trong process; wall-clock time dùng cho timestamp/event ordering, không dùng để đo elapsed time qua clock adjustments.
+Client duration is typically greater than server duration due to network, broker, queue wait, proxies, and serialization. Use a monotonic clock such as `System.nanoTime()` for in-process durations; use wall-clock time for timestamps/event ordering, not for measuring elapsed time across clock adjustments.
 
-## 14. Metrics cho SOAP
+## 14. Metrics for SOAP
 
-Metric hữu ích gồm:
-- soap_server_requests_total theo operation/version/outcome.
-- soap_client_requests_total theo target alias/operation/outcome.
-- soap_request_duration_seconds histogram.
-- soap_faults_total theo category/code đã chuẩn hóa.
-- soap_in_flight_requests.
-- soap_message_size_bytes histogram.
-- soap_security_failures_total theo category.
-- JMS queue wait, redelivery và expired-message counters.
+Useful metrics include:
+- `soap_server_requests_total` by operation/version/outcome.
+- `soap_client_requests_total` by target alias/operation/outcome.
+- `soap_request_duration_seconds` histogram.
+- `soap_faults_total` by normalized category/code.
+- `soap_in_flight_requests`.
+- `soap_message_size_bytes` histogram.
+- `soap_security_failures_total` by category.
+- JMS queue wait, redelivery, and expired-message counters.
 
-Giữ label cardinality hữu hạn. Không dùng correlation ID, trace ID, orderId, raw URL hoặc raw fault detail làm labels. Chuẩn hóa Fault code qua allowlist trước khi dùng làm dimension.
+Keep label cardinality bounded. Do not use correlation ID, trace ID, `orderId`, raw URL, or raw fault detail as labels. Normalize Fault codes through an allowlist before using them as dimensions.
 
-## 15. Trace spans quanh SOAP
+## 15. Trace Spans Around SOAP
 
-Tạo client span quanh WebServiceTemplate invocation và server span ở transport/dispatcher boundary. Span attributes có thể gồm service/operation, destination alias, SOAP version, contract version, outcome và HTTP status nếu có.
+Create a client span around the `WebServiceTemplate` invocation and a server span at the transport/dispatcher boundary. Span attributes may include service/operation, destination alias, SOAP version, contract version, outcome, and HTTP status if available.
 
-Dùng OpenTelemetry/Micrometer instrumentation phù hợp version stack. Không thêm full SOAP Body, credential, PII hoặc attachment vào span attributes/events. Propagate W3C trace context theo standard thay vì tự chế ID.
+Use OpenTelemetry/Micrometer instrumentation compatible with your stack version. Do not add full SOAP Bodies, credentials, PII, or attachments to span attributes/events. Propagate W3C trace context according to the standard instead of inventing custom IDs.
 
-## 16. Fault và exception diagnostics
+## 16. Fault and Exception Diagnostics
 
-Ghi metadata đã chuẩn hóa:
+Record normalized metadata:
 - Fault category: Client/Sender, Server/Receiver, Security, Validation, Business.
-- Fault code/subcode và public error code.
-- Detail QName nếu an toàn.
+- Fault code/subcode and public error code.
+- Detail QName if safe.
 - SOAP/contract version.
 - Correlation/trace ID.
-- Endpoint và authenticated partner alias.
-- Processing stage và duration.
+- Endpoint and authenticated partner alias.
+- Processing stage and duration.
 
-Phân biệt SOAP Fault parse thành công với HTTP non-SOAP error, malformed XML, timeout, connection reset và TLS failure. Không gửi stacktrace hoặc nội bộ server path trong Fault detail cho đối tác. Stack trace nội bộ chỉ log theo policy đã redact/access-controlled.
+Distinguish a successfully parsed SOAP Fault from an HTTP non-SOAP error, malformed XML, timeout, connection reset, and TLS failure. Never send stack traces or internal server paths in Fault details to partners. Internal stack traces are logged only according to a redacted/access-controlled policy.
 
-## 17. Bảo vệ payload và security headers
+## 17. Protecting Payloads and Security Headers
 
-SOAP message có thể chứa PII, payment data, UsernameToken, bearer token, BinarySecurityToken, signature, certificate metadata và MTOM parts. Production mặc định metadata-only.
+SOAP messages may contain PII, payment data, UsernameToken, bearer tokens, BinarySecurityToken, signatures, certificate metadata, and MTOM parts. Production defaults to metadata-only.
 
-Nếu cần sample payload:
-1. Phạm vi theo endpoint/partner/incident window.
-2. Dùng dữ liệu synthetic hoặc đã mask.
-3. Redact theo schema/parser-aware allowlist.
-4. Giới hạn bytes/size và sampling.
-5. Hạn chế quyền truy cập và retention.
-6. Tắt verbose tracing sau điều tra.
+If payload sampling is needed:
+1. Scope by endpoint/partner/incident window.
+2. Use synthetic or masked data.
+3. Redact using a schema/parser-aware allowlist.
+4. Limit bytes/size and sampling rate.
+5. Restrict access permissions and retention.
+6. Disable verbose tracing after investigation.
 
-Regex trên XML serialized không phải redaction đáng tin cậy vì prefix, namespace, encoding và cấu trúc có thể đổi. Không log attachment bytes.
+Regex on serialized XML is not reliable redaction because prefixes, namespaces, encoding, and structure can vary. Never log attachment bytes.
 
-## 18. Interceptor ordering và cleanup
+## 18. Interceptor Ordering and Cleanup
 
-Khi có security, validation, correlation, metrics và audit interceptors, thứ tự có ý nghĩa:
-- Correlation resolve sớm để các event dùng chung ID.
-- Identity/partner chỉ được tin sau authentication.
-- Payload logging chỉ sau redaction/sanitization.
-- Completion cleanup chạy ở success, Fault và exception.
-- Interceptor không mutate SOAP body chỉ để ghi log.
-- Exception không bị swallow trừ khi behavior được thiết kế và test rõ.
+When security, validation, correlation, metrics, and audit interceptors coexist, ordering matters:
+- Resolve correlation early so all events share the same ID.
+- Identity/partner is only trusted after authentication.
+- Payload logging occurs only after redaction/sanitization.
+- Completion cleanup runs on success, Fault, and exception.
+- Interceptors must not mutate the SOAP body just to log it.
+- Exceptions are not swallowed unless explicitly designed and tested.
 
-Ghi rõ order trong cấu hình và test. Một callback có thể dừng chain hoặc endpoint invocation tùy contract; kiểm tra return values và failure behavior.
+Document ordering explicitly in configuration and tests. A callback may halt the chain or endpoint invocation depending on its contract; test return values and failure behavior.
 
-## 19. Kiểm thử tracing và correlation
+## 19. Testing Tracing and Correlation
 
-Test nên xác minh:
-- Inbound không correlation thì ID được tạo theo policy.
-- Inbound ID hợp lệ được giữ nếu policy cho phép.
-- ID được map sang SOAP Header/HTTP/JMS properties đúng.
-- Client/server events liên kết cùng invocation.
-- Fault và exception paths vẫn ghi outcome và cleanup.
-- Concurrent calls không rò ID giữa threads.
-- Async/JMS consumer extract context và cleanup.
-- Sentinel secret không xuất hiện trong logs.
-- Metrics labels không chứa IDs hoặc payload values.
+Tests should verify:
+- Inbound without correlation creates an ID per policy.
+- Valid inbound IDs are preserved if policy allows.
+- IDs are mapped properly to SOAP Header/HTTP/JMS properties.
+- Client/server events link to the same invocation.
+- Fault and exception paths still record outcomes and clean up.
+- Concurrent calls do not leak IDs across threads.
+- Async/JMS consumers extract context and clean up.
+- Sentinel secrets do not appear in logs.
+- Metric labels do not contain IDs or payload values.
 
-Có thể dùng Logback ListAppender, fake tracer/observation registry và mock JMS properties. Assert event fields/schema thay vì toàn bộ formatted log string nếu structured schema mới là contract.
+You can use Logback `ListAppender`, fake tracers/observation registries, and mock JMS properties. Assert on event fields/schema rather than the full formatted log string when structured schema is the contract.
 
-## 20. Quy trình điều tra một request chậm hoặc lỗi
+## 20. Workflow for Investigating a Slow or Failing Request
 
-1. Lấy correlation ID/trace ID từ client.
-2. Tìm client sent event cùng endpoint alias/contract version.
-3. Tìm server received event với cùng ID.
-4. Kiểm tra interceptor start/completion, security/validation và endpoint.
-5. So server duration với client duration; chênh lệch có thể ở transport/queue/proxy/serialization.
-6. Tìm server sent hoặc Fault event.
-7. Tìm client received hoặc exception category.
-8. Nếu không có server receive, kiểm tra DNS/TLS/gateway/auth/routing.
-9. Nếu server sent có nhưng client received không, kiểm tra proxy/connection/timeout/content-type.
-10. Nếu server xử lý thành công nhưng client timeout, tra trạng thái nghiệp vụ/idempotency trước retry.
+1. Obtain the correlation ID/trace ID from the client.
+2. Find the client sent event with the matching endpoint alias/contract version.
+3. Find the server received event with the same ID.
+4. Inspect interceptor start/completion, security/validation, and endpoint events.
+5. Compare server duration with client duration; differences may lie in transport/queue/proxy/serialization.
+6. Find the server sent or Fault event.
+7. Find the client received event or exception category.
+8. If there is no server receive, check DNS/TLS/gateway/auth/routing.
+9. If server sent exists but client received does not, check proxy/connection/timeout/content-type.
+10. If server processing succeeded but the client timed out, check business state/idempotency before retrying.
 
-Không gửi raw SOAP payload vào ticket/chat hỗ trợ nếu chưa mask và được phép chia sẻ.
+Do not paste raw SOAP payloads into support tickets/chats unless masked and authorized for sharing.
 
-## 21. Anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-- Bật TRACE full SOAP cho mọi production traffic.
-- Dùng correlation ID/trace ID làm metric label.
-- Copy Authorization/cookie vào SOAP Header hoặc JMS properties.
-- Tin correlation ID từ caller mà không validate.
-- Dùng MDC làm request storage qua thread.
-- Không cleanup MDC sau Fault/exception.
-- Ghi toàn bộ Fault detail/stack trace vào response.
-- Log attachment/MTOM bytes.
-- Chỉ có client tracing mà không có server correlation.
-- Tạo trace ID không theo standard.
-- Dùng wall clock để đo duration.
-- Gắn partner alias trước authentication.
-- Interceptor logging mutate payload hoặc che exception.
+- Enabling full SOAP `TRACE` for all production traffic.
+- Using correlation ID/trace ID as a metric label.
+- Copying Authorization/cookies into SOAP Headers or JMS properties.
+- Trusting caller correlation IDs without validation.
+- Using MDC as request storage across threads.
+- Failing to clean up MDC after a Fault/exception.
+- Writing full Fault details/stack traces into responses.
+- Logging attachment/MTOM bytes.
+- Having only client tracing without server correlation.
+- Generating non-standard trace IDs.
+- Using wall clock time to measure duration.
+- Attaching partner alias before authentication.
+- Logging interceptors mutating payloads or hiding exceptions.
 
-## 22. Ma trận observability tests
+## 22. Observability Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| O01 | Client gửi request | Client sent event đúng operation. |
-| O02 | Server nhận request | Server received cùng correlation. |
-| O03 | Server trả response | Server sent outcome success. |
-| O04 | Client nhận response | Client event cùng invocation. |
-| O05 | Inbound không ID | ID tạo theo policy. |
-| O06 | Inbound ID hợp lệ | Giữ nếu policy cho phép. |
-| O07 | ID newline/quá dài | Reject/sanitize/tạo ID mới. |
-| O08 | SOAP Fault | Fault category/code, không lộ detail. |
-| O09 | HTTP non-SOAP error | Stage/status/type riêng. |
-| O10 | Endpoint exception | Completion/cleanup xảy ra. |
-| O11 | Concurrent requests | Không lẫn correlation. |
-| O12 | Async executor | Context propagate/cleanup. |
-| O13 | JMS request/reply | Mapping correlation rõ. |
-| O14 | WS-Security failure | Security category, không log token. |
-| O15 | Sensitive sentinel | Không có trong log công khai. |
-| O16 | Large attachment | Không log binary; size metric. |
-| O17 | Metric labels | Không IDs/payload/raw URL. |
-| O18 | Trace spans | Context/parent-child hợp lệ. |
-| O19 | Timer | Dùng monotonic clock. |
-| O20 | Interceptor order | Correlation/security/cleanup đúng. |
+| O01 | Client sends request | Client sent event has correct operation. |
+| O02 | Server receives request | Server received has matching correlation. |
+| O03 | Server returns response | Server sent has outcome success. |
+| O04 | Client receives response | Client event belongs to same invocation. |
+| O05 | Inbound missing ID | ID generated per policy. |
+| O06 | Inbound valid ID | Preserved if policy allows. |
+| O07 | ID with newline/too long | Rejected/sanitized/new ID generated. |
+| O08 | SOAP Fault | Fault category/code recorded, no leaked details. |
+| O09 | HTTP non-SOAP error | Distinct stage/status/type. |
+| O10 | Endpoint exception | Completion/cleanup occurs. |
+| O11 | Concurrent requests | No correlation mixing. |
+| O12 | Async executor | Context propagated/cleaned up. |
+| O13 | JMS request/reply | Clear correlation mapping. |
+| O14 | WS-Security failure | Security category, token not logged. |
+| O15 | Sensitive sentinel | Absent from public logs. |
+| O16 | Large attachment | No binary logged; size metric recorded. |
+| O17 | Metric labels | No IDs/payloads/raw URLs. |
+| O18 | Trace spans | Valid context/parent-child hierarchy. |
+| O19 | Timer | Uses monotonic clock. |
+| O20 | Interceptor order | Proper correlation/security/cleanup order. |
 
-## 23. Bài tập và đáp án
+## 23. Exercises and Answers
 
-1. **Logger server received/sent?** org.springframework.ws.server.MessageTracing.received và .sent.
-2. **Logger client sent/received?** org.springframework.ws.client.MessageTracing.sent và .received.
-3. **DEBUG/TRACE?** Thường DEBUG cho payload, TRACE cho full message; kiểm tra đúng Spring-WS version.
-4. **MessageTracing tạo distributed trace?** Không; nó là logging.
-5. **EndpointInterceptor chạy đâu?** Quanh endpoint invocation phía server.
-6. **ClientInterceptor chạy đâu?** Quanh WebServiceTemplate invocation ở client.
-7. **Fault callback?** handleFault và completion cleanup.
-8. **Order ID làm correlation?** Không; business ID khác invocation ID.
-9. **Trace ID làm metric label?** Không; cardinality cao.
-10. **MDC tự qua JMS listener?** Không; cần context propagation.
-11. **JMSCorrelationID giống WS-Addressing ID?** Không, cần mapping rõ.
-12. **Log toàn WS-Security header?** Tránh; có thể chứa token/signature/cert data.
-13. **Đo duration bằng currentTimeMillis?** Dùng monotonic clock.
-14. **Correlation chứa newline?** Reject/sanitize để chống log injection.
-15. **Không có server receive event?** Kiểm tra trước server boundary: DNS/TLS/proxy/auth/route.
-16. **Server sent có, client received không?** Kiểm tra network/proxy/timeout/parse.
-17. **Interceptor swallow exception?** Không, trừ behavior được thiết kế rõ.
-18. **Payload production cần debug?** Mask, scope, sampling, size/retention limit và approval.
+1. **Server received/sent loggers?** `org.springframework.ws.server.MessageTracing.received` and `.sent`.
+2. **Client sent/received loggers?** `org.springframework.ws.client.MessageTracing.sent` and `.received`.
+3. **DEBUG/TRACE?** Typically `DEBUG` for payload, `TRACE` for full message; verify exact Spring-WS version.
+4. **Does MessageTracing create distributed traces?** No; it is logging.
+5. **Where does EndpointInterceptor run?** Around server-side endpoint invocation.
+6. **Where does ClientInterceptor run?** Around client-side `WebServiceTemplate` invocation.
+7. **Fault callbacks?** `handleFault` and completion cleanup.
+8. **Order ID as correlation?** No; business IDs differ from invocation IDs.
+9. **Trace ID as metric label?** No; high cardinality.
+10. **Does MDC automatically cross a JMS listener?** No; context propagation is required.
+11. **Is JMSCorrelationID the same as WS-Addressing ID?** No, explicit mapping is required.
+12. **Log the entire WS-Security header?** Avoid; may contain tokens/signatures/cert data.
+13. **Measure duration with currentTimeMillis?** Use a monotonic clock.
+14. **Correlation contains newline?** Reject/sanitize to prevent log injection.
+15. **No server receive event?** Check before the server boundary: DNS/TLS/proxy/auth/route.
+16. **Server sent exists, client received missing?** Check network/proxy/timeout/parse.
+17. **Interceptor swallows exceptions?** No, unless explicitly designed behavior.
+18. **Production payload needs debugging?** Mask, scope, sample, apply size/retention limits, and obtain approval.
 
-## 24. Checklist triển khai
+## 24. Implementation Checklist
 
-- [ ] Xác định logger categories client/server theo Spring-WS version.
-- [ ] Production mặc định metadata-only.
-- [ ] Payload DEBUG chỉ bật theo scope/time window.
-- [ ] Full TRACE chỉ dùng trong điều tra được kiểm soát.
-- [ ] Correlation ID tạo/validate tại boundary.
-- [ ] Mapping HTTP/SOAP/JMS được tài liệu hóa.
-- [ ] W3C Trace Context propagate theo standard/instrumentation.
-- [ ] ClientInterceptor và EndpointInterceptor xử lý success/Fault/exception.
-- [ ] MDC cleanup trên mọi path.
-- [ ] Async/JMS context được extract/propagate.
-- [ ] Partner alias chỉ lấy sau authentication.
-- [ ] Không log token/cookie/private key/PII/attachment.
-- [ ] Metric labels bounded, không request/trace/business IDs.
-- [ ] Timer dùng monotonic clock.
-- [ ] Fault/error categories được chuẩn hóa.
-- [ ] Correlation validate charset/length, chống log injection.
-- [ ] Interceptor order được test.
-- [ ] Có concurrent, async và Fault tests.
-- [ ] Có sampling, retention và access control cho verbose log.
-- [ ] Incident runbook nối client/server events theo correlation.
+- [ ] Identify client/server logger categories per Spring-WS version.
+- [ ] Default production to metadata-only.
+- [ ] Enable payload `DEBUG` only per scope/time window.
+- [ ] Use full `TRACE` only during controlled investigations.
+- [ ] Generate/validate correlation ID at the boundary.
+- [ ] Document HTTP/SOAP/JMS mappings.
+- [ ] Propagate W3C Trace Context via standard/instrumentation.
+- [ ] `ClientInterceptor` and `EndpointInterceptor` handle success/Fault/exception.
+- [ ] Clean up MDC on every path.
+- [ ] Extract/propagate async/JMS context.
+- [ ] Assign partner alias only after authentication.
+- [ ] Never log tokens/cookies/private keys/PII/attachments.
+- [ ] Keep metric labels bounded; no request/trace/business IDs.
+- [ ] Timers use a monotonic clock.
+- [ ] Fault/error categories are normalized.
+- [ ] Validate correlation charset/length to prevent log injection.
+- [ ] Test interceptor ordering.
+- [ ] Include concurrent, async, and Fault tests.
+- [ ] Enforce sampling, retention, and access control for verbose logs.
+- [ ] Incident runbook connects client/server events by correlation.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
 1. [Spring Web Services 4.1.4 Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — Message tracing, client/server interceptors, transport.
 2. [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointInterceptor.html) — server interceptor lifecycle.
 3. [ClientInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/client/support/interceptor/ClientInterceptor.html) — client lifecycle.
 4. [MessageContext API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/context/MessageContext.html) — request/response context.
 5. [WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/client/core/WebServiceTemplate.html) — client execution boundary.
-6. [W3C Trace Context](https://www.w3.org/TR/trace-context/) — traceparent/tracestate propagation.
+6. [W3C Trace Context](https://www.w3.org/TR/trace-context/) — `traceparent`/`tracestate` propagation.
 7. [OpenTelemetry Specification](https://opentelemetry.io/docs/specs/otel/) — traces, metrics, context propagation.
 8. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html) — metrics/tracing observations.
 9. [SLF4J MDC](https://www.slf4j.org/manual.html#mdc) — mapped diagnostic context.
 10. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — safe logging/sensitive data.
 11. [OWASP Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html) — service interaction security.
-12. [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/) và [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope/Header semantics.
+12. [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/) and [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope/Header semantics.
 
-**Phạm vi ví dụ:** Bài hướng tới Spring-WS 4.1.4, Java 17+ và logging/tracing stack có MDC/OpenTelemetry/Micrometer. Code interceptor là skeleton, helper/context store cần cài trong project. Logger levels, callback signatures và API overload cần đối chiếu BOM thực tế. STEP 4 không chạy Maven/Gradle/JUnit và không xác nhận runtime instrumentation.
+**Example scope:** This lesson targets Spring-WS 4.1.4, Java 17+, and a logging/tracing stack with MDC/OpenTelemetry/Micrometer. The interceptor code is a skeleton; helpers/context stores must be implemented in your project. Logger levels, callback signatures, and API overloads should be verified against your actual BOM. STEP 4 did not execute Maven/Gradle/JUnit and did not verify runtime instrumentation.
 
-## Tổng kết
+## Summary
 
-**Message tracing của Spring-WS cho biết SOAP message được nhận/gửi ở client và server; interceptor bổ sung correlation, lifecycle events và timing; distributed tracing/metrics cung cấp góc nhìn xuyên service và theo xu hướng.** Các công cụ bổ trợ nhau. Correlation phải được propagate có chủ đích qua HTTP, SOAP Header và JMS metadata; async boundaries cần context propagation riêng.
+**Spring-WS message tracing shows SOAP messages received/sent on the client and server; interceptors add correlation, lifecycle events, and timing; distributed tracing/metrics provide cross-service and trend visibility.** These tools complement each other. Correlation must be intentionally propagated across HTTP, SOAP Headers, and JMS metadata; async boundaries require dedicated context propagation.
 
-Production nên mặc định log metadata, giới hạn payload tracing và redact dữ liệu nhạy cảm. Dùng EndpointInterceptor/ClientInterceptor để ghi outcome và cleanup cho success, Fault lẫn exception; dùng trace spans và bounded metrics để tìm latency/error theo operation/version. Correlation ID giúp nối client sent, server received, endpoint completion, server sent và client received thành một chuỗi chẩn đoán rõ ràng mà không phải phơi bày toàn bộ SOAP payload.
-
+Production should default to metadata logging, restrict payload tracing, and redact sensitive data. Use `EndpointInterceptor`/`ClientInterceptor` to record outcomes and clean up across success, Faults, and exceptions; use trace spans and bounded metrics to pinpoint latency/errors by operation/version. Correlation IDs tie client sent, server received, endpoint completion, server sent, and client received into a clear diagnostic chain without exposing the entire SOAP payload.

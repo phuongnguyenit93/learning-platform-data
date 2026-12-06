@@ -1,26 +1,26 @@
-# Thiết kế event ID, nguồn phát và thời điểm phát sinh
+# Designing event ID, source, and occurrence time
 
-Một event cần trả lời được ba câu hỏi: **đây là sự kiện nào**, **sự kiện bắt nguồn từ đâu** và **sự kiện xảy ra khi nào**. Ba thông tin này giúp consumer nhận diện sự kiện, kiểm tra nguồn gốc, loại bỏ lần giao trùng và xử lý dữ liệu theo thời gian.
+An event must be able to answer three questions: **which event is this**, **where did the event originate**, and **when did the event occur**. These three pieces of information help consumers identify events, verify origin, eliminate duplicate deliveries, and process data chronologically.
 
-Trong hệ thống event streaming với Apache Kafka, broker lưu và phân phối record, nhưng ý nghĩa nghiệp vụ của event do ứng dụng xác định. Kafka cấp partition và offset cho record; producer và hợp đồng sự kiện phải xác định event ID, source và thời điểm phát sinh. Không nên dùng metadata vận chuyển của Kafka để thay thế định danh và thời gian nghiệp vụ.
+In an Apache Kafka event streaming system, brokers store and distribute records, while the business meaning of an event is defined by the application. Kafka assigns partition and offset to a record; the producer and event contract must define event ID, source, and occurrence time. Do not use Kafka transport metadata to replace business identity and business time.
 
-Bài này sử dụng tình huống Order Service phát `OrderCreated`, sau đó Payment, Inventory và Reporting Service nhận sự kiện. Các ví dụ tập trung vào cách tạo một event ổn định, giữ nguyên danh tính khi retry hoặc relay qua Kafka, và phân biệt thời điểm nghiệp vụ với thời điểm Kafka nhận hay consumer xử lý.
+This lesson uses a scenario where Order Service emits `OrderCreated`, and then Payment, Inventory, and Reporting Services consume the event. Examples focus on how to construct a stable event, preserve its identity across retries or relays through Kafka, and distinguish business time from when Kafka received or the consumer processed the event.
 
-## 1. Ba thông tin định danh và thời gian trong một event
+## 1. Three identity and time attributes in an event
 
-Một envelope sự kiện thường chứa các trường sau:
+An event envelope typically contains the following fields:
 
-| Trường | Câu hỏi được trả lời | Ví dụ |
+| Field | Question answered | Example |
 |---|---|---|
-| `eventId` | Đây là lần phát sinh event nào? | `f47ac10b-...` |
-| `source` | Hệ thống hoặc bounded context nào tạo ra sự kiện? | `urn:acme:orders` |
-| `eventType` | Sự kiện mô tả điều gì đã xảy ra? | `com.acme.orders.order-created.v1` |
-| `occurredAt` | Sự kiện nghiệp vụ xảy ra khi nào? | `2026-11-20T10:15:30Z` |
-| `subject` / `aggregateId` | Sự kiện liên quan đến thực thể nào? | `order-1042` |
-| `correlationId` | Sự kiện thuộc quy trình hoặc yêu cầu nào? | `req-7a91` |
-| `causationId` | Event hoặc command nào trực tiếp gây ra sự kiện này? | `evt-previous` |
+| `eventId` | Which event emission is this? | `f47ac10b-...` |
+| `source` | Which system or bounded context produced the event? | `urn:acme:orders` |
+| `eventType` | What happened according to the event? | `com.acme.orders.order-created.v1` |
+| `occurredAt` | When did the business event occur? | `2026-11-20T10:15:30Z` |
+| `subject` / `aggregateId` | Which entity does the event relate to? | `order-1042` |
+| `correlationId` | Which workflow or request does the event belong to? | `req-7a91` |
+| `causationId` | Which event or command directly caused this event? | `evt-previous` |
 
-Các trường này có mục đích khác nhau. `eventId` định danh một lần phát sinh; `eventType` phân loại ý nghĩa; `source` chỉ ra nguồn gốc; `subject` chỉ ra đối tượng nghiệp vụ. `correlationId` và `causationId` giúp nối các sự kiện thành một luồng xử lý. Không nên dùng một trường duy nhất để thay thế tất cả.
+These fields serve different purposes. `eventId` identifies one emission; `eventType` classifies meaning; `source` indicates origin; `subject` points to the business entity. `correlationId` and `causationId` link events into a processing flow. Do not use a single field to replace all of them.
 
 ```mermaid
 flowchart TD
@@ -29,44 +29,44 @@ flowchart TD
     E --> I[StockReserved]
     P --> S[OrderReadyForShipping]
     I --> S
-    E -. correlationId chung .-> T[Theo dõi một quy trình]
+    E -. shared correlationId .-> T[Track a workflow]
 ```
 
-Ví dụ, `OrderCreated` và `StockReserved` là hai event khác nhau nên phải có `eventId` khác nhau, dù chúng cùng liên quan đến `order-1042` và cùng nằm trong một quy trình có `correlationId` giống nhau.
+For example, `OrderCreated` and `StockReserved` are two distinct events and therefore must have distinct `eventId` values, even though both relate to `order-1042` and belong to a workflow sharing the same `correlationId`.
 
-## 2. Event ID: định danh một lần phát sinh
+## 2. Event ID: identifying a single occurrence
 
-### Event ID phải đại diện cho điều gì?
+### What must an Event ID represent?
 
-Event ID nhận diện một lần phát sinh cụ thể của một sự kiện. Nếu Order Service phát `OrderCreated` cho đơn `order-1042`, ID được tạo cho event đó. Khi producer gửi lại cùng event vì timeout hoặc relay khởi động lại, lần gửi lại phải giữ nguyên ID.
+An Event ID identifies one specific occurrence of an event. If Order Service emits `OrderCreated` for order `order-1042`, an ID is generated for that event. When a producer resends the same event due to a timeout or a relay restart, the retry must preserve the exact same ID.
 
-Đây là điểm quan trọng để consumer xử lý idempotent. Kafka có thể giao lại record trong một số tình huống, ví dụ consumer đã cập nhật database nhưng chết trước khi commit offset. Một relay outbox cũng có thể phát lại record nếu không nhận được xác nhận gửi. Consumer cần nhận ra các lần giao lại của cùng event thông qua ID ổn định.
+This is essential for idempotent consumer processing. Kafka can redeliver records in several situations, such as when a consumer updates its database but crashes before committing the offset. An outbox relay may also re-emit a record if it does not receive a send acknowledgment. Consumers must recognize redeliveries of the same event via a stable ID.
 
-Không dùng `orderId` làm `eventId`: một đơn hàng có thể phát sinh `OrderCreated`, `PaymentAuthorized`, `StockReserved`, `OrderShipped` và nhiều event khác. Không dùng timestamp làm ID vì nhiều event có thể có cùng thời điểm, đồng hồ có thể lệch và độ chính xác thời gian không đảm bảo tính duy nhất. Cũng không dùng Kafka offset làm event ID vì offset chỉ có ý nghĩa trong một partition của một topic và chỉ được biết sau khi record được ghi.
+Do not use `orderId` as `eventId`: a single order can emit `OrderCreated`, `PaymentAuthorized`, `StockReserved`, `OrderShipped`, and many other events. Do not use a timestamp as an ID because multiple events can share the same instant, clocks can drift, and time precision does not guarantee uniqueness. Also do not use Kafka offset as event ID because an offset is meaningful only within one partition of one topic and is only known after the record is written.
 
-### Chọn cách sinh ID
+### Choosing an ID generation strategy
 
-Một số lựa chọn thường gặp:
+Several common options:
 
-| Cách tạo | Ưu điểm | Lưu ý |
+| Generation method | Advantages | Considerations |
 |---|---|---|
-| UUID v4 | Dễ tạo độc lập trên nhiều instance, xác suất trùng cực thấp | Không có thứ tự thời gian tự nhiên |
-| UUID v7 | Có thành phần thời gian, thuận tiện hơn cho sắp xếp và lưu trữ | Cần thư viện/runtime hỗ trợ; không thay thế sequence nghiệp vụ |
-| ULID | Biểu diễn gọn, có khả năng sắp xếp gần theo thời gian | Cần thống nhất cách sinh và xử lý khi nhiều ID cùng thời điểm |
-| ID do database cấp | Dễ quản lý trong một database | Có thể xung đột hoặc khó hợp nhất khi nhiều nguồn phát độc lập nếu không namespace |
-| `aggregateId + version` | Hữu ích khi mỗi phiên bản aggregate chỉ phát đúng một event | Chỉ an toàn khi mô hình nghiệp vụ bảo đảm tính duy nhất của cặp này |
+| UUID v4 | Easy to generate independently across instances; extremely low collision probability | No natural chronological order |
+| UUID v7 | Contains a time component; more convenient for sorting and storage | Requires library/runtime support; does not replace business sequence |
+| ULID | Compact representation; roughly sortable by time | Requires consistent generation and handling of ties at the same millisecond |
+| Database-assigned ID | Easy to manage within one database | Can collide or be hard to merge across independent emitters without namespacing |
+| `aggregateId + version` | Useful when each aggregate version emits strictly one event | Safe only when the business model guarantees uniqueness of this pair |
 
-UUID v4 là lựa chọn đơn giản, phổ biến cho nhiều ứng dụng. UUID v7 hoặc ULID có thể hữu ích khi muốn ID có tính sắp xếp gần theo thời gian. Dù chọn cách nào, hệ thống vẫn phải xem ID là bất biến sau khi event được tạo. Thứ tự từ ID có thời gian không phải bằng chứng tuyệt đối về thứ tự nghiệp vụ vì đồng hồ giữa các máy có thể lệch.
+UUID v4 is a simple, popular choice for many applications. UUID v7 or ULID can be helpful when roughly time-ordered IDs are desired. Regardless of choice, the system must treat the ID as immutable once the event is created. Time-based ID ordering is not absolute proof of business order because clocks across machines can drift.
 
-Với định dạng theo CloudEvents, cặp `source` và `id` xác định duy nhất một event trong phạm vi nguồn đó. Có thể dùng UUID đủ duy nhất toàn hệ thống, hoặc đảm bảo ID duy nhất trong từng source và dùng cặp `(source, id)` làm khóa deduplication. Hãy chọn một quy tắc rõ ràng và áp dụng nhất quán ở mọi consumer.
+Under the CloudEvents specification, the `(source, id)` pair uniquely identifies an event within that source's scope. You can use a globally unique UUID, or ensure IDs are unique per source and use `(source, id)` as the deduplication key. Pick one clear rule and apply it consistently across all consumers.
 
-### Tạo ID một lần và giữ nguyên khi retry
+### Generate ID once and keep it unchanged on retry
 
-Sai lầm thường gặp là tạo ID mới mỗi lần gọi hàm publish. Nếu ứng dụng retry toàn bộ thao tác sau timeout, cùng một nghiệp vụ có thể tạo ra hai event ID khác nhau. Consumer sẽ xem chúng là hai event độc lập và có thể thực hiện tác động nghiệp vụ hai lần.
+A common mistake is generating a new ID every time the publish method is called. If the application retries the entire operation after a timeout, the same business action can produce two different event IDs. Consumers will view them as two independent events and may apply the business side effect twice.
 
-Cần phân biệt retry gửi lại **cùng event** với việc client gửi lại **cùng command**. Khi relay retry publish, phải dùng lại event đã lưu với ID cũ. Khi client gửi lại lệnh tạo đơn vì không nhận được phản hồi, Order Service cần một `commandId` hoặc idempotency key để xác định lệnh đã được thực hiện hay chưa; nếu lệnh đã thành công thì trả lại kết quả cũ thay vì tạo đơn và event mới. Idempotency ở command boundary và deduplication ở consumer là hai lớp khác nhau.
+Distinguish retrying **the same event** from a client resending **the same command**. When a relay retries publishing, it must reuse the stored event with its original ID. When a client resends a create-order command after receiving no response, Order Service needs a `commandId` or idempotency key to determine whether the command was already executed; if it succeeded, return the prior result instead of creating a new order and a new event. Idempotency at the command boundary and deduplication at the consumer are two distinct layers.
 
-Quy trình đúng là tạo event cùng với chuyển đổi trạng thái nghiệp vụ, lưu event hoặc envelope vào outbox, rồi relay bản ghi đó đến Kafka. Khi relay retry, nó gửi lại cùng payload, `eventId`, `source` và `occurredAt`.
+The proper workflow is to construct the event alongside the business state transition, persist the event or envelope in an outbox, and then relay that record to Kafka. When the relay retries, it resends the exact same payload, `eventId`, `source`, and `occurredAt`.
 
 ```mermaid
 sequenceDiagram
@@ -74,49 +74,49 @@ sequenceDiagram
     participant DB as Database + Outbox
     participant Relay as Outbox Relay
     participant K as Kafka
-    API->>DB: Lưu đơn + eventId + occurredAt trong một transaction
+    API->>DB: Save order + eventId + occurredAt in one transaction
     DB-->>API: Commit
-    Relay->>DB: Đọc outbox chưa gửi
+    Relay->>DB: Read unsent outbox
     Relay->>K: Publish event
     K-->>Relay: Acknowledge
-    Note over Relay,K: Nếu retry, dùng lại cùng event ID và payload
+    Note over Relay,K: On retry, reuse the same event ID and payload
 ```
 
-Outbox không tự loại bỏ mọi lần gửi trùng. Nó bảo đảm dữ liệu nghiệp vụ và ý định phát event được lưu cùng transaction database; relay vẫn có thể gửi lặp, vì vậy consumer vẫn cần idempotency.
+The outbox does not eliminate all duplicate sends by itself. It guarantees that business data and the intent to emit an event are saved in the same database transaction; the relay can still send duplicates, so consumers still require idempotency.
 
-## 3. Source: nguồn gốc của event
+## 3. Source: origin of the event
 
-`source` xác định ngữ cảnh hoặc hệ thống tạo ra sự kiện. Ví dụ:
+`source` identifies the context or system that produced the event. For example:
 
-- `urn:acme:orders`: bounded context quản lý đơn hàng;
-- `urn:acme:payments`: bounded context thanh toán;
-- `urn:acme:inventory`: bounded context kho hàng.
+- `urn:acme:orders`: bounded context managing orders;
+- `urn:acme:payments`: bounded context managing payments;
+- `urn:acme:inventory`: bounded context managing inventory.
 
-Source giúp consumer biết ai chịu trách nhiệm về sự kiện, hỗ trợ điều tra dữ liệu và phân biệt hai nguồn có thể phát cùng một loại event. Hai hệ thống có thể cùng phát loại `CustomerUpdated`, nhưng ý nghĩa và quyền sở hữu dữ liệu có thể khác nhau.
+Source lets consumers know who owns the event, aids data investigation, and distinguishes two origins that might emit the same event type. Two systems could both emit `CustomerUpdated`, yet their semantics and data ownership differ.
 
-### Source không phải topic hoặc broker
+### Source is not a topic or broker
 
-Topic là đích vận chuyển và lưu trữ record, còn source là nơi event bắt nguồn về mặt nghiệp vụ. Ví dụ, `OrderCreated` có thể được lưu trong topic `orders.events`, được mirror sang topic khác hoặc được chuyển tiếp qua một relay. Việc đổi topic không làm thay đổi nguồn gốc của sự kiện.
+A topic is a transport and storage destination for records, whereas source is where the event originates in business terms. For example, `OrderCreated` might be stored in topic `orders.events`, mirrored to another topic, or forwarded through a relay. Changing topics does not change the event's origin.
 
-Tương tự, `source` thường không nên là hostname, IP, tên pod hoặc ID của một container. Các giá trị đó thay đổi khi triển khai và autoscaling, trong khi nguồn gốc nghiệp vụ vẫn là Order Service. Nếu cần biết chính xác instance nào gửi record lên Kafka, hãy ghi thông tin publisher/producer instance vào metadata vận hành riêng, chẳng hạn header `producer-instance`, và không nhầm nó với `source` của event.
+Similarly, `source` should generally not be a hostname, IP address, pod name, or container ID. Those values change across deployments and autoscaling, while the business origin remains Order Service. If you need to know exactly which instance sent a record to Kafka, record publisher/producer instance details in separate operational metadata, such as a `producer-instance` header, rather than confusing it with the event's `source`.
 
-Nếu một relay hoặc Kafka Connect chuyển tiếp event, hãy giữ nguyên source gốc. Có thể bổ sung metadata cho biết event đã được relay qua đâu hoặc thời điểm relay, nhưng không ghi đè source thành tên relay vì như vậy sẽ làm mất provenance của event.
+If a relay or Kafka Connect forwards an event, preserve the original `source`. You can add metadata showing where or when the event was relayed, but do not overwrite `source` with the relay's name as that destroys event provenance.
 
-### Source trong CloudEvents
+### Source in CloudEvents
 
-CloudEvents là một đặc tả chung để mô tả event giữa các hệ thống. Một số thuộc tính cốt lõi:
+CloudEvents is a common specification for describing events across systems. Several core attributes:
 
-| Thuộc tính CloudEvents | Ý nghĩa |
+| CloudEvents attribute | Meaning |
 |---|---|
-| `specversion` | Phiên bản đặc tả CloudEvents |
-| `id` | ID của event, duy nhất trong phạm vi `source` |
-| `source` | URI-reference xác định ngữ cảnh nguồn phát |
-| `type` | Loại event, thường dùng tên có namespace và phiên bản |
-| `subject` | Đối tượng mà event liên quan đến, nếu có |
-| `time` | Thời điểm event xảy ra, nếu có |
-| `data` | Nội dung nghiệp vụ của event |
+| `specversion` | CloudEvents specification version |
+| `id` | Event ID, unique within `source` scope |
+| `source` | URI-reference identifying the producing context |
+| `type` | Event type, usually a namespaced and versioned name |
+| `subject` | Subject entity the event relates to, if applicable |
+| `time` | Time the event occurred, if applicable |
+| `data` | Business content of the event |
 
-Ví dụ CloudEvent ở dạng JSON:
+Example CloudEvent in JSON:
 
 ```json
 {
@@ -135,62 +135,62 @@ Ví dụ CloudEvent ở dạng JSON:
 }
 ```
 
-Trong ví dụ này, `id` nhận diện lần phát sinh, `source` xác định Order Service, `type` cho biết event là `OrderCreated`, `subject` chỉ ra đơn hàng liên quan và `time` biểu diễn thời điểm nghiệp vụ. `data` chứa payload nghiệp vụ. Topic Kafka vẫn được cấu hình riêng ở producer/consumer.
+In this example, `id` identifies the occurrence, `source` identifies Order Service, `type` indicates the event is `OrderCreated`, `subject` points to the related order, and `time` represents business time. `data` holds the business payload. The Kafka topic is still configured separately in producers/consumers.
 
-Một trường `source` trong JSON chỉ là dữ liệu do producer khai báo. Nó không tự chứng minh producer thực sự là hệ thống đó. Cần kết hợp xác thực client, TLS và ACL của Kafka để giới hạn dịch vụ nào được ghi vào topic; ở ranh giới tin cậy cao, có thể cần chữ ký hoặc cơ chế xác minh nguồn gốc bổ sung.
+A `source` field in JSON is merely data declared by the producer. It does not by itself prove the producer is genuinely that system. Combine client authentication, TLS, and Kafka ACLs to restrict which services may write to a topic; at high-trust boundaries, signatures or additional provenance verification mechanisms may be necessary.
 
-## 4. Occurred time: thời điểm nghiệp vụ xảy ra
+## 4. Occurred time: when the business event happened
 
-`occurredAt` hoặc thuộc tính `time` trong CloudEvents biểu diễn thời điểm sự kiện nghiệp vụ thực sự xảy ra theo định nghĩa của domain. Với `OrderCreated`, đó có thể là thời điểm đơn hàng chuyển sang trạng thái đã được chấp nhận và event được ghi nhận trong cùng transaction nghiệp vụ.
+`occurredAt` or the `time` attribute in CloudEvents represents when the business event actually occurred per domain definition. For `OrderCreated`, that may be when the order transitioned to accepted state and the event was recorded in the same business transaction.
 
-Nên dùng một thời điểm tuyệt đối, không phụ thuộc múi giờ của máy. Trong Java, `Instant` phù hợp để biểu diễn thời điểm UTC. Khi serialize ra JSON, dùng định dạng ISO 8601/RFC 3339 có hậu tố `Z` hoặc offset rõ ràng, ví dụ `2026-11-20T10:15:30Z`.
+Use an absolute instant independent of machine time zones. In Java, `Instant` is suitable for representing UTC instants. When serializing to JSON, use ISO 8601/RFC 3339 format with a `Z` suffix or explicit offset, such as `2026-11-20T10:15:30Z`.
 
-Không nên gửi chuỗi thời gian như `20/11/2026 17:15` mà không có múi giờ. Cùng một chuỗi có thể được hiểu khác nhau ở hai khu vực. Nếu nghiệp vụ cần lưu ngày giờ địa phương như giờ mở cửa cửa hàng, cần lưu thêm múi giờ hoặc quy tắc địa phương thích hợp; đó là một khái niệm khác với instant của event.
+Avoid sending time strings like `20/11/2026 17:15` without a time zone. The same string can be interpreted differently across regions. If business logic needs local date/time such as store opening hours, store the time zone or local rule explicitly; that is a different concept from an event's instant.
 
-### Phân biệt các mốc thời gian
+### Distinguishing time milestones
 
-Một event đi qua hệ thống có thể có nhiều mốc thời gian:
+An event passing through a system can have multiple timestamps:
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 |---|---|---|
-| `occurredAt` / CloudEvents `time` | Sự kiện nghiệp vụ xảy ra | Đơn hàng được chấp nhận lúc 10:15:30Z |
-| `publishedAt` | Ứng dụng hoặc relay thực hiện publish | Outbox relay gửi lúc 10:15:31Z |
-| Kafka record timestamp | Timestamp metadata của record theo cấu hình Kafka | CreateTime hoặc LogAppendTime |
-| `processedAt` | Consumer bắt đầu hoặc hoàn tất xử lý | Payment Service xử lý lúc 10:15:34Z |
+| `occurredAt` / CloudEvents `time` | Business event occurred | Order accepted at 10:15:30Z |
+| `publishedAt` | Application or relay executed publish | Outbox relay sent at 10:15:31Z |
+| Kafka record timestamp | Record timestamp metadata per Kafka config | `CreateTime` or `LogAppendTime` |
+| `processedAt` | Consumer started or finished processing | Payment Service processed at 10:15:34Z |
 
-Không ghi đè `occurredAt` bằng thời điểm retry hoặc thời điểm relay publish. Nếu cần đo thời gian chờ, hãy lưu thêm `publishedAt`, đọc Kafka record timestamp và ghi `processedAt` ở consumer. Từ đó có thể phân tích độ trễ từ lúc nghiệp vụ xảy ra đến lúc Kafka nhận và đến lúc consumer xử lý.
+Do not overwrite `occurredAt` with retry time or relay publish time. If you need to measure wait times, store `publishedAt` separately, read the Kafka record timestamp, and record `processedAt` on the consumer. From there you can analyze latency from business occurrence to Kafka receipt and to consumer processing.
 
-Kafka record timestamp có thể là `CreateTime` do producer gửi hoặc `LogAppendTime` do broker gắn khi append, tùy `message.timestamp.type`. Trường `occurredAt` trong payload không tự động đồng nhất với Kafka record timestamp. Nếu cần event time cho Kafka Streams hoặc pipeline xử lý thời gian, hãy cấu hình timestamp extractor phù hợp với trường thời gian nghiệp vụ.
+Kafka record timestamp can be `CreateTime` sent by the producer or `LogAppendTime` attached by the broker on append, depending on `message.timestamp.type`. The `occurredAt` field in the payload does not automatically synchronize with the Kafka record timestamp. If you need event time for Kafka Streams or time-processing pipelines, configure a timestamp extractor aligned with the business time field.
 
-### Đồng hồ và độ chính xác
+### Clocks and precision
 
-Các máy trong hệ thống phân tán có thể lệch đồng hồ. Đồng bộ thời gian bằng NTP hoặc dịch vụ tương đương giúp giảm sai lệch, nhưng không tạo ra một đồng hồ toàn cục hoàn hảo. Đồng hồ hệ thống cũng có thể bị điều chỉnh; vì vậy, timestamp không phải cơ chế sequence đáng tin cậy.
+Machines in a distributed system can experience clock drift. Time synchronization via NTP or an equivalent service reduces skew, though it does not create a perfect global clock. System clocks can also jump or be adjusted; therefore, timestamps are not a reliable sequencing mechanism.
 
-Java `Instant` có thể biểu diễn độ chính xác nano giây, trong khi Kafka record timestamp sử dụng mili giây. Độ chính xác biểu diễn cao hơn không có nghĩa đồng hồ thực sự chính xác đến mức đó. Hãy chọn độ chính xác phù hợp với domain và tránh so sánh các timestamp sát nhau như một cách chứng minh thứ tự tuyệt đối.
+Java `Instant` can represent nanosecond precision, whereas Kafka record timestamps use milliseconds. Higher representation precision does not mean the underlying clock is actually accurate to that granularity. Choose precision suited to the domain and avoid comparing close timestamps as proof of absolute ordering.
 
-Với event đến muộn hoặc được phát lại, `occurredAt` có thể cũ hơn thời điểm consumer nhận. Đây không nhất thiết là lỗi. Hệ thống phân tích cần chính sách late event, watermark hoặc cửa sổ xử lý phù hợp thay vì loại bỏ mọi event có timestamp cũ.
+For late-arriving or replayed events, `occurredAt` can be older than when the consumer receives the record. This is not necessarily an error. Analytics systems need late-event policies, watermarks, or appropriate processing windows instead of dropping every event with an older timestamp.
 
-## 5. Phân biệt event ID với các ID liên quan
+## 5. Distinguishing event ID from related IDs
 
-Các ID sau thường xuất hiện cùng nhau nhưng có vai trò khác nhau:
+The following IDs often appear together yet play distinct roles:
 
-| ID | Mục đích | Ví dụ |
+| ID | Purpose | Example |
 |---|---|---|
-| `eventId` | Định danh một event cụ thể | `evt-1001` |
-| `aggregateId` / `subject` | Định danh thực thể nghiệp vụ | `order-1042` |
-| `correlationId` | Gom các hoạt động thuộc một yêu cầu hoặc quy trình | `checkout-88` |
-| `causationId` | Chỉ ra event/command trực tiếp gây ra event hiện tại | `evt-1001` |
-| `traceId` | Theo dõi đường đi kỹ thuật qua service và span | `trace-abc` |
-| `commandId` | Định danh yêu cầu hành động được gửi đến service | `cmd-55` |
-| `aggregateVersion` | Số phiên bản hoặc sequence của aggregate | `order-1042` version `7` |
+| `eventId` | Identify a specific event | `evt-1001` |
+| `aggregateId` / `subject` | Identify a business entity | `order-1042` |
+| `correlationId` | Group activities belonging to a request or workflow | `checkout-88` |
+| `causationId` | Point to the event/command that directly caused the current event | `evt-1001` |
+| `traceId` | Track technical path across services and spans | `trace-abc` |
+| `commandId` | Identify an action request sent to a service | `cmd-55` |
+| `aggregateVersion` | Version or sequence number of an aggregate | `order-1042` version `7` |
 
-Ví dụ: `OrderCreated` có `eventId=evt-1001`, `aggregateId=order-1042`, `correlationId=checkout-88`. Khi Payment Service nhận event và phát `PaymentAuthorized`, event mới có `eventId=evt-2001`, `causationId=evt-1001` và có thể giữ `correlationId=checkout-88`. Như vậy có thể nhận ra hai event khác nhau nhưng thuộc cùng một quy trình và có quan hệ nhân quả.
+Example: `OrderCreated` has `eventId=evt-1001`, `aggregateId=order-1042`, `correlationId=checkout-88`. When Payment Service receives the event and emits `PaymentAuthorized`, the new event has `eventId=evt-2001`, `causationId=evt-1001`, and may keep `correlationId=checkout-88`. This makes it possible to recognize two distinct events belonging to the same workflow with a causal relationship.
 
-`traceId` chủ yếu phục vụ tracing kỹ thuật, còn `correlationId` là định danh quy trình nghiệp vụ. Một hệ thống có thể ánh xạ hai giá trị này với nhau, nhưng không nên mặc định chúng luôn có cùng vòng đời hoặc cùng phạm vi.
+`traceId` mainly serves technical tracing, whereas `correlationId` is a business workflow identifier. A system may map these two values to each other, but should not assume they always share the same lifecycle or scope.
 
-## 6. Tạo event envelope trong Java/Spring Kafka
+## 6. Building an event envelope in Java/Spring Kafka
 
-Ví dụ sau dùng một Java record để mô tả event. `source` là URI ổn định của bounded context; `eventId` được tạo một lần; `occurredAt` được lấy từ `Clock` để dễ kiểm thử:
+The following example uses a Java record to describe an event. `source` is a stable URI of the bounded context; `eventId` is generated once; `occurredAt` is obtained from `Clock` for testability:
 
 ```java
 import java.net.URI;
@@ -238,9 +238,9 @@ public class OrderEventFactory {
 }
 ```
 
-Trong ví dụ, `total` dùng `long` để giữ đoạn code ngắn; hệ thống tiền tệ thực tế nên chọn kiểu biểu diễn phù hợp như số nguyên theo đơn vị nhỏ nhất hoặc `BigDecimal`, đồng thời quy định currency và scale.
+In this example, `total` uses `long` to keep the code concise; real monetary systems should choose an appropriate representation such as integers in minor units or `BigDecimal`, while explicitly specifying currency and scale.
 
-Producer gửi event với `orderId` làm Kafka key để các event của cùng đơn hàng có cơ hội được đặt cùng partition:
+The producer sends the event with `orderId` as the Kafka key so events of the same order are placed in the same partition:
 
 ```java
 @Service
@@ -262,15 +262,15 @@ public class OrderEventPublisher {
 }
 ```
 
-Đoạn publisher giả định ứng dụng đã cấu hình serializer phù hợp cho `OrderCreatedEvent`. Nếu cần bảo đảm không mất ý định phát event khi database commit nhưng Kafka publish thất bại, hãy tạo event và ghi outbox trong cùng transaction database; relay đọc outbox và gửi event đã lưu. Không tạo lại ID hoặc timestamp khi relay thử gửi lần nữa.
+This publisher assumes the application has configured an appropriate serializer for `OrderCreatedEvent`. If you need to guarantee that the intent to emit an event is not lost when a database commit succeeds but Kafka publish fails, create the event and write to an outbox in the same database transaction; the relay reads the outbox and sends the stored event. Do not regenerate the ID or timestamp when the relay retries.
 
-Trong ứng dụng dùng CloudEvents, có thể dùng SDK CloudEvents hoặc một envelope tương thích đặc tả để ánh xạ các trường `id`, `source`, `type`, `subject`, `time` và `data`. Không nên tự gọi một JSON envelope là CloudEvents nếu thiếu các thuộc tính bắt buộc hoặc sai định dạng đặc tả.
+In applications using CloudEvents, you can use the CloudEvents SDK or a spec-compliant envelope to map `id`, `source`, `type`, `subject`, `time`, and `data`. Do not label a JSON envelope as CloudEvents if mandatory attributes are missing or formatted against the specification.
 
-## 7. Consumer deduplication bằng event ID
+## 7. Consumer deduplication using event ID
 
-Consumer có thể nhận cùng một event nhiều lần do retry, rebalance hoặc relay publish lại. Một cách phổ biến là lưu `(source, eventId)` vào inbox table có unique constraint. Việc ghi inbox và cập nhật trạng thái nghiệp vụ phải nằm trong cùng transaction database.
+A consumer can receive the same event multiple times due to retries, rebalances, or relay re-publishes. A common pattern is storing `(source, eventId)` in an inbox table with a unique constraint. Writing to the inbox and updating business state must occur within the same database transaction.
 
-Ví dụ về cấu trúc bảng:
+Example table schema:
 
 ```sql
 CREATE TABLE processed_events (
@@ -281,63 +281,63 @@ CREATE TABLE processed_events (
 );
 ```
 
-Luồng xử lý ở mức khái niệm:
+Conceptual processing flow:
 
-1. Consumer nhận event và đọc `source`, `eventId`.
-2. Bắt đầu transaction database.
-3. Thử insert cặp `(source, eventId)` vào inbox.
-4. Nếu cặp này đã tồn tại, xem đây là lần giao lại và không lặp tác động nghiệp vụ.
-5. Nếu insert thành công, áp dụng thay đổi nghiệp vụ trong cùng transaction rồi commit.
-6. Chỉ sau khi xử lý thành công mới commit Kafka offset theo chính sách consumer.
+1. Consumer receives the event and reads `source` and `eventId`.
+2. Start a database transaction.
+3. Attempt to insert `(source, eventId)` into the inbox.
+4. If the pair already exists, treat this as a redelivery and do not repeat business side effects.
+5. If the insert succeeds, apply business changes in the same transaction and commit.
+6. Only after successful processing, commit the Kafka offset according to consumer policy.
 
-Nếu insert inbox thành công nhưng cập nhật nghiệp vụ thất bại, transaction database phải rollback cả hai. Nếu nghiệp vụ thành công nhưng Kafka offset chưa commit, record có thể được giao lại; inbox sẽ giúp nhận diện lần giao trùng. Với lời gọi tới hệ thống ngoài như cổng thanh toán, transaction database không bao trùm HTTP call; cần dùng idempotency key của nhà cung cấp, outbox hoặc một workflow phục hồi phù hợp.
+If the inbox insert succeeds but the business update fails, the database transaction must roll back both. If the business update succeeds but the Kafka offset has not been committed, the record may be redelivered; the inbox detects the duplicate delivery. For calls to external systems such as payment gateways, a database transaction does not span HTTP calls; use provider idempotency keys, an outbox, or an appropriate recovery workflow.
 
-Thời gian lưu inbox phải phù hợp với khả năng replay của hệ thống. Nếu Kafka giữ event 30 ngày nhưng inbox chỉ giữ 7 ngày, một lần replay sau 10 ngày có thể thực hiện lại nghiệp vụ. Với tác động tài chính hoặc nghiệp vụ không thể lặp, cần lưu dấu deduplication đủ lâu hoặc có quy tắc kiểm tra trạng thái domain bổ sung.
+Inbox retention must match the system's replay window. If Kafka retains events for 30 days while the inbox only keeps 7 days, a replay after 10 days could reapply business actions. For financial or non-repeatable effects, keep deduplication records long enough or enforce additional domain state checks.
 
-## 8. Ordering: timestamp không thay thế sequence
+## 8. Ordering: timestamps do not replace sequences
 
-Không thể suy ra thứ tự tuyệt đối chỉ từ `occurredAt`. Hai service có thể lệch đồng hồ; hai event có thể có timestamp bằng nhau; event phát sinh trước có thể đến Kafka sau do retry hoặc mạng.
+Absolute ordering cannot be inferred solely from `occurredAt`. Two services can have clock skew; two events can share the same timestamp; an earlier event can reach Kafka later due to retries or network conditions.
 
-Kafka bảo đảm thứ tự trong một partition. Nếu cần thứ tự theo đơn hàng, hãy dùng `orderId` làm key và giữ xử lý tuần tự ở consumer. Nếu cần phát hiện event thiếu hoặc đến sai thứ tự, thêm `aggregateVersion` hoặc sequence do aggregate cấp:
+Kafka guarantees ordering within a single partition. If per-order ordering is needed, use `orderId` as the key and keep consumer processing sequential. To detect missing or out-of-order events, add `aggregateVersion` or an aggregate-issued sequence:
 
-| Event | Aggregate | Version | Ý nghĩa |
+| Event | Aggregate | Version | Meaning |
 |---|---|---:|---|
-| `OrderCreated` | `order-1042` | 1 | Đơn hàng được tạo |
-| `AddressChanged` | `order-1042` | 2 | Địa chỉ giao hàng được đổi |
-| `PaymentAuthorized` | `order-1042` | 3 | Thanh toán được xác nhận |
+| `OrderCreated` | `order-1042` | 1 | Order created |
+| `AddressChanged` | `order-1042` | 2 | Shipping address changed |
+| `PaymentAuthorized` | `order-1042` | 3 | Payment authorized |
 
-Consumer có thể kiểm tra version tiếp theo mong đợi. Nếu nhận version 3 khi đang có version 1, nó biết version 2 còn thiếu hoặc đang đến muộn và có thể chờ, retry hoặc yêu cầu đồng bộ lại tùy nghiệp vụ. Version phải được cấp nhất quán trong quá trình cập nhật aggregate, thường bằng optimistic locking hoặc cơ chế transaction tương đương.
+The consumer can check the next expected version. If it receives version 3 while currently at version 1, it knows version 2 is missing or delayed and can wait, retry, or request resynchronization per business rules. Version assignment must be consistent during aggregate updates, typically via optimistic locking or an equivalent transactional mechanism.
 
-Timestamp vẫn có ích cho phân tích, SLA và cửa sổ event-time, nhưng sequence nghiệp vụ hoặc offset trong partition phù hợp hơn khi cần kiểm soát thứ tự. Offset chỉ thể hiện thứ tự append trong partition, không thể thay thế version của aggregate trên toàn hệ thống.
+Timestamps remain useful for analytics, SLAs, and event-time windows, but business sequences or partition offsets are better suited for controlling order. An offset only represents append order within a partition and cannot replace aggregate version across the whole system.
 
-## 9. Kiểm tra và bảo vệ event metadata
+## 9. Validating and protecting event metadata
 
-Trước khi publish hoặc xử lý event, nên kiểm tra hợp đồng:
+Before publishing or processing an event, validate the contract:
 
-- `eventId` không rỗng, có định dạng và độ dài được chấp nhận;
-- `source` là URI-reference hợp lệ theo quy ước hệ thống và thuộc nguồn được phép;
-- `eventType` thuộc danh mục event đã công bố, có version rõ ràng;
-- `occurredAt` parse được thành instant và tuân theo chính sách sai lệch đồng hồ;
-- `subject` hoặc `aggregateId` phù hợp với payload;
-- `correlationId` và `causationId` được truyền tiếp đúng quan hệ khi có;
-- payload tương thích schema và không chứa secret hoặc dữ liệu cá nhân không cần thiết.
+- `eventId` is non-empty with acceptable format and length;
+- `source` is a valid URI-reference per system convention and belongs to an allowed producer;
+- `eventType` belongs to the published event catalog with a clear version;
+- `occurredAt` parses as an instant and adheres to clock-skew policy;
+- `subject` or `aggregateId` matches the payload;
+- `correlationId` and `causationId` preserve proper relationships when present;
+- payload is schema-compatible and contains no secrets or unnecessary personal data.
 
-Không nên loại bỏ event chỉ vì `occurredAt` cũ hơn thời điểm consumer hiện tại. Đó có thể là event đến muộn hoặc event replay hợp lệ. Nếu timestamp nằm quá xa trong tương lai, có thể cảnh báo hoặc đưa vào luồng kiểm tra tùy chính sách clock skew, nhưng phải cân nhắc sự khác biệt giữa đồng hồ và thời gian nghiệp vụ.
+Do not reject an event merely because `occurredAt` is older than the consumer's current clock. It may be a valid late event or replay. If a timestamp lies too far in the future, alert or route to an inspection stream per clock-skew policy, while accounting for differences between clocks and business time.
 
-`source` trong payload không phải bằng chứng xác thực. Hãy cấp quyền ghi topic cho đúng service principal, bật TLS và xác thực client, giới hạn ACL theo topic và môi trường. Nếu một producer có thể giả mạo source của hệ thống khác, consumer không thể chỉ dựa vào trường JSON để tin cậy nguồn phát.
+`source` in the payload is not proof of authentication. Grant topic write permissions to the proper service principal, enable TLS and client authentication, and scope ACLs by topic and environment. If a producer can spoof another system's `source`, consumers cannot trust origin solely from the JSON field.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-- **Tạo event ID mới mỗi lần retry:** consumer không nhận ra hai lần gửi là cùng một event. Tạo ID một lần và lưu cùng event/outbox.
-- **Dùng aggregate ID làm event ID:** một aggregate có nhiều event trong suốt vòng đời. Dùng ID riêng cho từng lần phát sinh.
-- **Dùng timestamp làm ID:** thời gian không bảo đảm duy nhất và có thể lệch giữa các máy.
-- **Dùng Kafka offset làm event ID:** offset chỉ được cấp sau khi ghi và chỉ có ý nghĩa trong một topic-partition.
-- **Dùng tên topic làm source:** topic là đích vận chuyển; source là nguồn gốc nghiệp vụ.
-- **Đặt pod ID làm source:** source thay đổi theo lần triển khai và autoscaling, làm provenance thiếu ổn định.
-- **Ghi đè source khi relay:** mất thông tin hệ thống gốc đã tạo event.
-- **Ghi đè occurredAt khi retry:** làm sai thời gian nghiệp vụ và khiến phép đo độ trễ không còn ý nghĩa.
-- **Dùng correlation ID để deduplicate:** nhiều event hợp lệ trong cùng quy trình chia sẻ correlation ID.
-- **Dùng timestamp để kết luận ordering:** cần partition key và/hoặc aggregate sequence cho yêu cầu thứ tự.
-- **Tin source do producer tự khai báo:** cần xác thực client và ACL để kiểm soát ai được ghi dữ liệu vào topic.
+- **Generating a new event ID on each retry:** consumers cannot recognize two sends as the same event. Generate the ID once and persist it with the event/outbox.
+- **Using aggregate ID as event ID:** an aggregate emits many events over its lifecycle. Use a distinct ID for each emission.
+- **Using timestamp as ID:** timestamps do not guarantee uniqueness and clocks can drift across machines.
+- **Using Kafka offset as event ID:** offsets are assigned only after writing and only have meaning within one topic-partition.
+- **Using topic name as source:** a topic is a transport destination; source is the business origin.
+- **Setting pod ID as source:** source changes across deployments and autoscaling, making provenance unstable.
+- **Overwriting source during relay:** loses information about the original system that created the event.
+- **Overwriting occurredAt on retry:** corrupts business time and renders latency measurements meaningless.
+- **Using correlation ID for deduplication:** multiple valid events in the same workflow share a correlation ID.
+- **Using timestamps to establish ordering:** partition keys and/or aggregate sequences are required for ordering guarantees.
+- **Trusting self-declared source from producers:** client authentication and ACLs are needed to control who can write to a topic.
 
-Thiết kế tốt giữ `eventId` bất biến qua mọi lần gửi, duy trì `source` ổn định theo nguồn gốc nghiệp vụ và ghi `occurredAt` tại thời điểm sự kiện thực sự xảy ra. Khi kết hợp ba trường này với correlation/causation ID, sequence của aggregate, outbox và inbox, các dịch vụ có thể truy vết, chống xử lý lặp và xử lý event đến muộn một cách có kiểm soát.
+Good design keeps `eventId` immutable across all send attempts, maintains a stable `source` tied to business origin, and records `occurredAt` when the event actually happened. Combining these three fields with correlation/causation IDs, aggregate sequences, outbox, and inbox enables services to trace flows, prevent duplicate processing, and handle late-arriving events in a controlled manner.

@@ -1,136 +1,136 @@
-# Đồng bộ nội dung giữa hỗ trợ khách hàng, quản lý tài khoản và status page
+# Synchronizing Content Across Customer Support, Account Management, and the Status Page
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vì sao Customer Support, Account Management và status page phải dựa trên cùng một tập facts về incident, dù cách trình bày và mức chi tiết khác nhau.
-2. Thiết lập **canonical incident brief** làm nguồn dữ kiện chuẩn, có incident ID, scope, thời điểm dữ kiện, claims đã xác minh, điều chưa biết, hướng dẫn hiện hành, owner và lịch sử thay đổi.
-3. Chuyển hóa cùng một nội dung thành status update công khai, support macro/agent brief và account/customer update phù hợp với audience.
-4. Phân công trách nhiệm giữa IC, Comms, Support Lead, Account Manager, technical/business verifier, approver và publisher.
-5. Đồng bộ thay đổi theo sự kiện: impact mở rộng, mitigation, partial recovery, ETA thay đổi, workaround đổi, correction, incident resolved và follow-up.
-6. Quản lý version, timestamp, approval, acknowledgement, delivery, hiển thị và độ mới của từng kênh; nhận biết bản nội dung stale hoặc chưa được xác nhận.
-7. Xử lý mâu thuẫn giữa status page, ticket, account update, email, chat và lời nói của nhân viên mà không tạo thêm thông tin sai.
-8. Phân biệt thông tin công khai, thông tin theo tenant/hợp đồng, thông tin nội bộ và dữ liệu cá nhân; chỉ chia sẻ đúng audience và đúng quyền.
-9. Thiết kế quy trình handoff theo ca, xử lý kênh lỗi, thu hồi nội dung cũ và duy trì một lịch sử audit có thể truy vết.
-10. Đo mức nhất quán và hiệu quả phối hợp, thực hiện diễn tập end-to-end và chuyển bài học thành cải tiến runbook.
+1. Explain why Customer Support, Account Management, and the status page must rest on the same incident facts, even when phrasing and detail levels differ.
+2. Establish a **canonical incident brief** as the authoritative fact source containing incident ID, scope, fact validity timestamp, verified claims, unknowns, active guidance, owners, and change history.
+3. Translate identical underlying facts into audience-fit public status updates, support macros/agent briefs, and account/customer updates.
+4. Assign responsibilities across IC, Comms, Support Lead, Account Manager, technical/business verifiers, approvers, and publishers.
+5. Synchronize changes on events: expanding scope, mitigation, partial recovery, ETA shifts, workaround changes, corrections, incident resolved, and follow-up.
+6. Manage versions, timestamps, approvals, acknowledgements, delivery, live display, and freshness per channel; spot stale or unconfirmed copy.
+7. Resolve conflicts among the status page, tickets, account updates, emails, chat, and verbal staff statements without introducing further misinformation.
+8. Separate public info, tenant/contract info, internal info, and personal data; share strictly with authorized audiences.
+9. Design shift handoff workflows, handle broken channels, retire stale copy, and maintain a traceable audit history.
+10. Measure consistency and coordination effectiveness, run end-to-end drills, and convert lessons into runbook improvements.
 
-Bài thuộc chương **Truyền thông bên ngoài** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **đồng bộ nội dung giữa ba nhóm thường xuyên giao tiếp với khách hàng: Customer Support, Account Management và status page**.
+This lesson belongs to the **External Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capabilities from detection, severity classification, and Incident Command organization through investigation, mitigation, and recovery verification; alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **synchronizing content across the three customer-facing pillars: Customer Support, Account Management, and the status page**.
 
-> **Nguyên tắc:** Một incident có một tập sự thật được quản lý có chủ sở hữu. Mỗi kênh có thể diễn đạt khác nhau để phục vụ người đọc, nhưng không được tạo ra một sự thật khác. Nội dung phải có nguồn, thời điểm, phạm vi, version và người chịu trách nhiệm.
+> **Principle:** Every incident has one owned, managed set of facts. Each channel may tailor phrasing for its readers, yet must never invent a conflicting reality. Content requires sources, timestamps, scope, versions, and accountable owners.
 
-Các tên dịch vụ, ID, số liệu, mốc giờ, khách hàng và nội dung trong ví dụ là **giả định phục vụ đào tạo**. Không xem ví dụ là policy, SLA hay thông tin của một tổ chức cụ thể. Quyền công bố, nghĩa vụ hợp đồng, phân loại dữ liệu và quy trình phê duyệt thực tế phải theo quy định của tổ chức.
+Service names, IDs, metrics, timestamps, customers, and sample copy are **hypothetical for training**. Do not treat examples as policy, SLAs, or real company records. Actual disclosure authority, contractual obligations, data classification, and approval workflows must follow organizational rules.
 
 ---
 
-## 1. Vì sao ba nhóm cần đồng bộ?
+## 1. Why Must These Three Groups Stay Synchronized?
 
-Khi một incident xảy ra, khách hàng có thể đọc status page, mở ticket và đồng thời gọi Account Manager. Nếu ba nơi đưa ra ba trạng thái hoặc ba hướng dẫn khác nhau, khách hàng không biết nguồn nào đáng tin và có thể hành động sai.
+During an incident, a customer may read the status page, file a ticket, and call their Account Manager simultaneously. If those three channels state three different statuses or instructions, the customer loses trust and may act dangerously.
 
-Ví dụ cùng một sự cố Checkout:
-- Status page ghi “đang theo dõi sau mitigation”.
-- Support trả lời “đang điều tra, vui lòng thử lại”.
-- Account Manager gửi email “dịch vụ đã khôi phục hoàn toàn”.
+Example from a single Checkout incident:
+- Status page says "monitoring post-mitigation."
+- Support replies "investigating, please retry."
+- Account Manager emails "service fully restored."
 
-Ba câu này tạo ba kỳ vọng khác nhau. Người dùng có thể retry giao dịch đang có trạng thái chưa rõ, còn khách hàng doanh nghiệp có thể thông báo nội bộ rằng dịch vụ đã hoạt động trong khi một phân đoạn vẫn lỗi.
+Those three lines create three incompatible expectations. Users may retry transactions with unclear outcomes, while enterprise buyers brief their organizations that everything works while one segment still fails.
 
-Đồng bộ giúp:
-- Duy trì một bức tranh thống nhất về impact, state và hướng dẫn.
-- Giảm câu trả lời mâu thuẫn và ticket lặp.
-- Giúp Account Manager điều phối kỳ vọng và nghĩa vụ với khách hàng.
-- Giúp Support trả lời nhanh mà không tự suy luận kỹ thuật.
-- Giúp status page phản ánh đúng trạng thái đã được xác minh.
-- Tạo lịch sử có thể truy vết khi nội dung thay đổi hoặc cần correction.
+Synchronization:
+- Sustains one coherent picture of impact, state, and guidance.
+- Cuts contradictory replies and duplicate tickets.
+- Helps Account Managers manage customer expectations and obligations.
+- Enables Support to reply fast without guessing technical details.
+- Keeps the status page aligned with verified reality.
+- Builds an auditable record when copy shifts or needs correction.
 
-### 1.1. Đồng bộ không có nghĩa ba kênh phải dùng cùng một đoạn văn
+### 1.1. Synchronization Does Not Mean Identical Paragraphs
 
-Ba nhóm có nhiệm vụ khác nhau:
+Each group serves a distinct job:
 
-| Nhóm/kênh | Câu hỏi chính của người đọc | Nội dung ưu tiên |
+| Group/channel | Reader's core question | Priority content |
 | --- | --- | --- |
-| **Status page** | Dịch vụ nào đang bị ảnh hưởng? Tình trạng chung hiện tại ra sao? | Component, region, impact summary, status, as-of, next update. |
-| **Customer Support** | Trường hợp của tôi thế nào? Tôi nên làm gì? | Xác thực, triệu chứng, hướng dẫn được duyệt, case-specific lookup, escalation. |
-| **Account Management** | Khách hàng/tổ chức của tôi bị ảnh hưởng ra sao? Tôi cần điều phối gì? | Tenant/contract scope, business impact, contact, agreed communication, follow-up. |
+| **Status page** | Which service is broken? What is overall status right now? | Component, region, impact summary, status, as-of, next update. |
+| **Customer Support** | What happened in my specific case? What should I do? | Authentication, symptoms, approved steps, case lookups, escalations. |
+| **Account Management** | How is my organization affected? What must we coordinate? | Tenant/contract scope, business impact, contacts, agreed updates, follow-up. |
 
-Status page thường nói về tình trạng chung. Support xử lý tình huống cá biệt. Account Management điều phối quan hệ và thông tin theo khách hàng. Cùng facts nhưng khác audience, mục tiêu và quyền truy cập.
+The status page covers general state. Support handles individual cases. Account Management coordinates customer relationships and bespoke commitments. Same facts, different audiences, goals, and access levels.
 
-### 1.2. Đồng bộ là đồng nhất về facts và trạng thái, không phải về độ chi tiết
+### 1.2. Synced Means Identical Facts and Status, Not Identical Detail
 
-Có thể:
-- Status page nói “một số yêu cầu Checkout tại APAC bị timeout”.
-- Support nói thêm “giao dịch có kết quả chưa rõ cần được kiểm tra qua kênh xác thực”.
-- Account Manager nói “tenant của quý khách nằm trong nhóm có thể bị ảnh hưởng; nhóm đang xác minh transaction references của tenant”.
+You can accurately have:
+- Status page: "Some Checkout requests in APAC are timing out."
+- Support: "Transactions with unclear outcomes must be checked via authenticated channels."
+- Account Manager: "Your tenant falls within the scope under check; teams are verifying your tenant's transaction references."
 
-Ba câu khác nhau nhưng không mâu thuẫn nếu cùng được hỗ trợ bởi facts, scope và approval.
+Different wording, zero contradiction—all backed by shared facts, scope, and approvals.
 
-## 2. Mô hình một nguồn sự thật và nhiều bản thể hiện
+## 2. One Source of Truth, Multiple Representations
 
-Một cách tổ chức hiệu quả là duy trì một **canonical incident brief** làm bản ghi nội dung chuẩn. Các kênh sử dụng brief đó để tạo thông điệp theo audience.
+An effective pattern maintains a **canonical incident brief** as the authoritative content record. Channels derive audience-fit copy from it.
 
-### 2.1. Canonical incident brief là gì?
+### 2.1. What Is a Canonical Incident Brief?
 
-Đó là một bản ghi có cấu trúc, được cập nhật theo incident và có owner. Nó tập hợp:
-- Incident ID, title và service/component.
-- Incident state và severity theo policy.
-- Impact đã xác minh, region, tenant segment và user journey.
-- Thời điểm dữ kiện có hiệu lực.
-- Claims đã xác minh và nguồn hỗ trợ.
-- Điều chưa biết, mâu thuẫn hoặc chưa đủ dữ liệu.
-- Mitigation/recovery state đã được xác nhận.
-- Hướng dẫn người dùng hiện hành và điều không được nói.
-- Estimate/ETA nếu đủ cơ sở, kèm scope và confidence.
-- Next update commitment theo audience/kênh.
-- Workaround ID/version/expiry nếu có.
-- Audience classification và approval requirements.
-- Owner, reviewer, approver, Comms, Support và Account contacts.
-- Version, change log và link tới các bản đã phát.
+It is a structured, owned record updated throughout the incident, holding:
+- Incident ID, title, and service/component.
+- Incident state and policy severity.
+- Verified impact, regions, tenant segments, and user journeys.
+- Fact validity timestamp (`as_of`).
+- Verified claims and supporting sources.
+- Unknowns, conflicts, or insufficient data.
+- Confirmed mitigation/recovery state.
+- Current user guidance and prohibited statements.
+- Estimate/ETA if grounded, with scope and confidence.
+- Next update commitments per audience/channel.
+- Active workaround ID/version/expiry if any.
+- Audience classification and approval requirements.
+- Owners, reviewers, approvers, Comms, Support, and Account contacts.
+- Version, change log, and links to dispatched notices.
 
-Canonical brief không nhất thiết là một sản phẩm phần mềm riêng. Nó có thể là một incident record, một phần của incident tooling hoặc một tài liệu có kiểm soát. Điều quan trọng là mọi người biết đâu là bản chuẩn và ai được quyền cập nhật.
+The canonical brief need not be standalone software; it can live inside an incident record, tooling, or controlled doc. What matters is everyone knowing where the authoritative version sits and who may edit it.
 
-### 2.2. Không dùng chat thread làm nguồn sự thật duy nhất
+### 2.2. Never Use Chat Threads as the Sole Source of Truth
 
-Chat/bridge hữu ích để phối hợp nhanh, nhưng nội dung có thể bị trôi, sửa, mất quyền truy cập hoặc chứa giả thuyết chưa được xác minh. Một câu nói trong bridge không tự trở thành claim đã duyệt.
+Bridge/chat threads help real-time coordination, yet messages scroll away, get edited, lack uniform access, or hold unverified hypotheses. A remark in bridge chat never automatically becomes an approved external claim.
 
-Scribe hoặc owner phải ghi quyết định và facts có liên quan vào incident record/brief, gắn nguồn và thời điểm. Các kênh bên ngoài tham chiếu bản đã được duyệt.
+The Scribe or owner must record relevant decisions and facts into the incident record/brief with sources and timestamps. External channels draw only from approved records.
 
-### 2.3. Tách facts, interpretation và message
+### 2.3. Separate Facts, Interpretation, and Messages
 
-| Loại | Ví dụ | Ai xác nhận |
+| Type | Example | Who confirms |
 | --- | --- | --- |
-| **Fact** | Synthetic Checkout APAC thất bại ở bước xác nhận | Technical owner / source system. |
-| **Interpretation** | Một số yêu cầu có thể đã commit nhưng client không nhận response | Technical + Business/Payments owner. |
-| **Decision** | Không hướng dẫn retry khi transaction state unknown | IC/Payments owner theo policy. |
-| **Public message** | “Một số yêu cầu hoàn tất thanh toán có thể bị ảnh hưởng…” | Comms + approver. |
-| **Customer-specific message** | “Tenant của quý khách thuộc phạm vi đang được xác minh…” | Account owner + verifier + approver. |
+| **Fact** | APAC Checkout synthetics fail at confirmation step | Technical owner / source system. |
+| **Interpretation** | Some requests may have committed without client response | Technical + Business/Payments owner. |
+| **Decision** | Do not advise retry while transaction state is unknown | IC/Payments owner per policy. |
+| **Public message** | "Some payment completion requests may be affected…" | Comms + approver. |
+| **Customer-specific message** | "Your tenant is within scope under verification…" | Account owner + verifier + approver. |
 
-Không đưa interpretation thành fact khi evidence chưa đủ. Không đưa quyết định nội bộ lên public nếu không có lý do và quyền công bố.
+Never present interpretation as fact without sufficient evidence. Never push internal decisions publicly without reason and disclosure authority.
 
-## 3. Thiết kế canonical incident brief
+## 3. Designing the Canonical Incident Brief
 
-Brief phải dễ cập nhật trong incident và đủ rõ để từng nhóm tạo nội dung chính xác. Không cần biến nó thành một bản báo cáo dài; hãy làm nổi bật các trường có thể thay đổi và người sở hữu.
+The brief must stay lightweight to update mid-incident while clearly surfacing changing fields and owners.
 
-### 3.1. Cấu trúc đề xuất
+### 3.1. Suggested Structure
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| Incident ID | Liên kết mọi kênh và case | INC-20260416-0042 |
-| Title | Tên ngắn, dễ nhận biết | Checkout APAC partial disruption |
-| State | Giai đoạn ứng phó | Monitoring |
-| Severity | Mức điều phối nội bộ | Theo severity policy. |
+| Incident ID | Links all channels and cases | INC-20260416-0042 |
+| Title | Short, recognizable name | Checkout APAC partial disruption |
+| State | Response phase | Monitoring |
+| Severity | Internal coordination tier | Per severity policy. |
 | Scope | Service, component, region, tenant segment | Checkout Web/Mobile, APAC. |
-| Impact | Triệu chứng đã xác minh | Một số yêu cầu timeout. |
-| As-of | Dữ kiện có hiệu lực tới lúc nào | 03:20Z. |
-| Verified claims | Các câu được phép dùng | Synthetic mobile vẫn fail. |
-| Unknowns | Điều chưa thể kết luận | Trạng thái một số giao dịch. |
-| User guidance | Hành động được duyệt | Không retry transaction unknown. |
-| Workaround | ID/version/eligibility/expiry | WA-0042 v2, nếu active. |
-| ETA | Range/scope/confidence hoặc none | Chưa có ETA đủ tin cậy. |
-| Next update | Mốc thông tin tiếp theo | 03:40Z. |
+| Impact | Verified symptoms | Some requests timing out. |
+| As-of | Fact validity cutoff | 03:20Z. |
+| Verified claims | Permitted assertions | Mobile synthetics still failing. |
+| Unknowns | Inconclusive items | State of some transactions. |
+| User guidance | Approved actions | Do not retry unknown transactions. |
+| Workaround | ID/version/eligibility/expiry | WA-0042 v2, if active. |
+| ETA | Range/scope/confidence or none | No reliable ETA yet. |
+| Next update | Next info milestone | 03:40Z. |
 | Audience rules | Public/private/internal/partner | Public summary; tenant details private. |
-| Owners | IC, verifier, Comms, Support, AM | Role/contact theo roster. |
-| Version/approval | Trạng thái và người duyệt | brief-v7 / approved claims. |
+| Owners | IC, verifier, Comms, Support, AM | Roles/contacts per roster. |
+| Version/approval | Status and approver | brief-v7 / approved claims. |
 
-### 3.2. Ví dụ canonical brief
+### 3.2. Sample Canonical Brief
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -179,123 +179,123 @@ owners:
 version: 7
 ```
 
-Đây là mẫu học tập. Brief thật cần tuân thủ công cụ, quyền và schema của tổ chức. Không để dữ liệu tenant hoặc thông tin cá nhân trong phần public của record nếu người không có quyền có thể truy cập.
+Training example only. Production briefs follow real organizational tools, permissions, and schemas. Keep tenant data and personal info out of public-readable record sections.
 
-### 3.3. Gắn nguồn cho từng claim
+### 3.3. Source Every Claim
 
-Một claim cần trả lời:
-- Ai xác nhận?
-- Dựa trên dashboard, log, synthetic, audit, customer report hay business record nào?
-- Dữ kiện có hiệu lực lúc nào?
-- Phạm vi quan sát là gì?
-- Có blind spot hoặc limitation nào?
-- Claim được duyệt cho audience nào?
+Each claim should answer:
+- Who verified it?
+- Which dashboard, log, synthetic, audit, customer report, or business record backs it?
+- As of what timestamp?
+- What observation scope?
+- Any blind spots or limitations?
+- Approved for which audiences?
 
-Không chỉ gắn một link chung tới incident channel. Reviewer phải truy được bằng chứng hỗ trợ chính câu cần công bố.
+Do not merely drop a generic link to an incident chat channel. Reviewers must be able to trace evidence backing the exact statement.
 
-## 4. Tạo ba bản nội dung từ cùng một brief
+## 4. Generating Three Channel Variants from One Brief
 
-Một brief có thể tạo ra nhiều bản thể hiện. Mỗi bản có mục tiêu, độ dài và mức chi tiết riêng.
+One brief spawns multiple channel expressions, each tuned in purpose, length, and detail.
 
-### 4.1. Ma trận chuyển hóa
+### 4.1. Transformation Matrix
 
-| Thành phần brief | Status page | Support | Account Management |
+| Brief component | Status page | Support | Account Management |
 | --- | --- | --- | --- |
-| Incident ID/title | Public incident title | Internal reference + status link | Reference trong customer update |
-| Scope | Component/region công khai | Dùng để xác định case có thuộc scope | Tenant/contract scope đã xác minh |
-| Impact | Triệu chứng chung | Triệu chứng + bước xác minh | Business impact theo khách hàng |
-| Unknowns | Nêu giới hạn có ích | Nêu điều chưa thể trả lời và escalation | Nêu câu hỏi còn mở, owner và checkpoint |
-| Guidance | Link hướng dẫn chung | Steps, do/don't, secure lookup | Customer action và coordination |
-| ETA | Chỉ khi đủ cơ sở và đúng scope | Macro theo estimate state | Range/assumption nếu được duyệt cho account |
-| Next update | Mốc public tiếp theo | Khi agent cần kiểm tra lại/case follow-up | Mốc customer update đã cam kết |
+| Incident ID/title | Public incident title | Internal reference + status link | Reference in customer update |
+| Scope | Public component/region | Triage whether case is in scope | Verified tenant/contract scope |
+| Impact | General symptoms | Symptoms + verification steps | Customer-level business impact |
+| Unknowns | Helpful scope bounds | Unanswerable points + escalation | Open questions, owners, checkpoints |
+| Guidance | Link to general help | Steps, do/don't, secure lookup | Customer actions and coordination |
+| ETA | Only if grounded and scoped | Macro matching estimate state | Approved range/assumptions for account |
+| Next update | Next public milestone | When agents re-check/follow up | Committed customer update clock |
 | Contact | Help/support link | Queue/secure channel | Account owner/escalation contact |
 
-### 4.2. Status page: thông tin chung, không lộ dữ liệu riêng
+### 4.2. Status Page: Public Info Without Private Data
 
-Status page nên nêu dịch vụ/component, vùng, triệu chứng đã xác minh, trạng thái, thời điểm dữ kiện, hành động tổng quát và mốc cập nhật tiếp theo. Không đưa tenant name, account-specific transaction, email, ticket detail hoặc giả thuyết nội bộ.
+Status pages state affected services/components, regions, verified symptoms, state, fact timestamp, general guidance, and next update time. Never expose tenant names, account transactions, emails, ticket details, or internal hypotheses.
 
-### 4.3. Support: thông tin để xử lý case
+### 4.3. Support: Case-Handling Details
 
-Support cần hiểu:
-- Người dùng có nằm trong scope không?
-- Họ gặp triệu chứng nào và vào thời điểm nào?
-- Hướng dẫn nào đang active?
-- Trường hợp nào không được retry hoặc tự xử lý?
-- Cần lookup bằng reference nào qua hệ thống có quyền?
-- Khi nào phải escalate tới Payments, Identity, Security hoặc service owner?
-- Khi nào cần gửi lại status link hoặc hẹn follow-up?
+Support needs to know:
+- Is the user inside scope?
+- Which symptoms and timeframe apply?
+- Which guidance is active?
+- Which cases forbid retries or self-service?
+- Which references to look up in authorized tools?
+- When to escalate to Payments, Identity, Security, or service owners?
+- When to share status links or schedule follow-ups?
 
-Support macro không nên là bản sao status page. Macro cần bổ sung quy trình xác minh và hành động case-specific đã được duyệt.
+Support macros should not merely copy the status page; they add approved lookup and case-specific workflows.
 
-### 4.4. Account Management: thông tin theo khách hàng và cam kết quan hệ
+### 4.4. Account Management: Customer Context and Relationship Commitments
 
-Account Manager cần:
-- Xác nhận tenant/contract có thuộc scope hay không.
-- Mô tả business impact theo dữ kiện đã kiểm chứng.
-- Biết người chịu trách nhiệm kỹ thuật và kênh escalation.
-- Phân biệt update công khai với thông tin riêng.
-- Biết nghĩa vụ hợp đồng và người có thẩm quyền xác nhận.
-- Tránh tự hứa ETA, service credit, compensation hoặc workaround.
-- Giữ lịch cập nhật đã hứa với khách hàng cụ thể.
+Account Managers need to:
+- Confirm whether a tenant/contract lies inside scope.
+- Describe business impact from verified facts.
+- Know technical owners and escalation paths.
+- Separate public updates from private disclosures.
+- Honor contractual obligations and confirming authorities.
+- Avoid self-promising ETAs, service credits, compensation, or workarounds.
+- Uphold promised customer update clocks.
 
-Account Manager không nên suy luận tenant bị ảnh hưởng chỉ vì khách hàng nằm trong cùng region hoặc dùng cùng product.
+Account Managers must never infer a tenant is affected merely because they sit in the same region or use the same product.
 
-## 5. Mô hình ownership và RACI
+## 5. Ownership Model and RACI
 
-Đồng bộ thất bại thường do mỗi nhóm nghĩ nhóm khác sẽ cập nhật. Cần xác định ai tạo nguồn, ai xác minh, ai duyệt, ai phát và ai xác nhận đã đồng bộ.
+Synchronization breaks when each team assumes someone else updated the rest. Define who creates facts, who verifies, who approves, who publishes, and who confirms sync.
 
-### 5.1. Vai trò
+### 5.1. Roles
 
-- **Incident Commander (IC):** điều phối incident, chốt state/impact theo policy và chỉ định owner.
-- **Technical/Business Verifier:** xác minh claims về service, transaction, data và recovery.
-- **Comms Lead:** sở hữu nội dung bên ngoài và điều phối thông điệp đa kênh.
-- **Status Page Publisher:** đăng nội dung đã duyệt và xác minh hiển thị.
-- **Support Lead:** cập nhật macro, agent brief, queue và escalation.
-- **Account Lead/Manager:** quản lý communication theo customer/tenant/contract.
-- **Approver:** duyệt đúng authority, audience, scope và version.
-- **Scribe/Incident Record Owner:** duy trì canonical brief, timestamp, version và audit.
-- **Channel Owner:** quản trị help center, email, portal hoặc kênh cụ thể.
+- **Incident Commander (IC):** coordinates response, locks state/impact per policy, assigns owners.
+- **Technical/Business Verifier:** verifies service, transaction, data, and recovery claims.
+- **Comms Lead:** owns external messaging and cross-channel alignment.
+- **Status Page Publisher:** publishes approved copy and verifies live rendering.
+- **Support Lead:** updates macros, agent briefs, queues, and escalations.
+- **Account Lead/Manager:** manages customer/tenant/contract communications.
+- **Approver:** approves matching authority, audience, scope, and version.
+- **Scribe/Incident Record Owner:** maintains canonical brief, timestamps, versions, and audit.
+- **Channel Owner:** operates help center, email, portals, or specific channels.
 
-### 5.2. Bảng RACI tham khảo
+### 5.2. Reference RACI Matrix
 
-R = thực hiện; A = chịu trách nhiệm cuối; C = tham vấn; I = được thông báo.
+R = Responsible; A = Accountable; C = Consulted; I = Informed.
 
-| Hoạt động | IC | Verifier | Comms | Support Lead | Account Lead | Approver | Scribe |
+| Activity | IC | Verifier | Comms | Support Lead | Account Lead | Approver | Scribe |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Xác định impact/state | A | R | C | I | C | I | C |
-| Cập nhật canonical facts | A | R | C | C | C | I | R |
-| Soạn public status | C | C | R | I | I | A | I |
-| Soạn support macro | C | C | C | R | I | A/C theo policy | I |
-| Soạn account update | C | C | C | I | R | A/C theo policy | I |
+| Determine impact/state | A | R | C | I | C | I | C |
+| Update canonical facts | A | R | C | C | C | I | R |
+| Draft public status | C | C | R | I | I | A | I |
+| Draft support macro | C | C | C | R | I | A/C per policy | I |
+| Draft account update | C | C | C | I | R | A/C per policy | I |
 | Publish status page | I | I | A | I | I | C/approve | I |
-| Phát Support brief | I | C | C | A/R | I | C | I |
-| Gửi account communication | I | C | C | I | R | A theo authority | I |
-| Đồng bộ delta đa kênh | C | C | A | R | R | I | C |
-| Lưu audit/version | I | I | C | C | C | I | A/R |
+| Release Support brief | I | C | C | A/R | I | C | I |
+| Send account comms | I | C | C | I | R | A per authority | I |
+| Sync cross-channel deltas | C | C | A | R | R | I | C |
+| Maintain audit/versions | I | I | C | C | C | I | A/R |
 
-RACI là ví dụ; tổ chức cần map theo authority matrix thực tế. Mỗi activity phải có đúng một A rõ ràng.
+RACI is illustrative; map to your actual authority matrix. Every row must have exactly one clear A.
 
-### 5.3. Người sở hữu nội dung và người gửi nội dung có thể khác nhau
+### 5.3. Content Owner and Sender Can Differ
 
-Comms có thể sở hữu consistency, trong khi Account Manager gửi customer-specific note. Support Lead có thể phát macro tới agent. Publisher quản lý status page. Người gửi không tự sửa facts hoặc mở rộng scope.
+Comms can own consistency while Account Managers send customer-specific notes, Support Leads push macros to agents, and Publishers manage the status page. Senders never alter facts or widen scope on their own.
 
-## 6. Quy trình đồng bộ từ brief đến ba kênh
+## 6. Sync Workflow from Brief to Three Channels
 
-Một quy trình tốt phải tạo được bản nội dung, đưa tới đúng người, xác nhận đã nhận và kiểm tra kênh thực sự phản ánh đúng version.
+A reliable flow generates variants, reaches owners, collects ACKs, and verifies channels display matching versions.
 
-### 6.1. Quy trình chín bước
+### 6.1. Nine-Step Workflow
 
-1. **Capture:** Scribe/record owner cập nhật canonical brief từ SITREP và nguồn xác minh.
-2. **Verify:** Technical/Business owner xác nhận facts, scope, unknowns và guidance.
-3. **Classify:** Comms/IC xác định audience, mức công khai và kênh cần cập nhật.
-4. **Compose:** tạo status update, support delta và account-specific update từ cùng brief version.
-5. **Review:** từng channel owner kiểm tra độ phù hợp, privacy, contract scope và hành động.
-6. **Approve:** người có quyền duyệt đúng nội dung/audience/version.
-7. **Publish/Distribute:** publisher hoặc owner gửi bản đã duyệt.
-8. **Acknowledge/Verify:** nhận ACK từ Support/Account, kiểm tra status page và delivery.
-9. **Reconcile:** cập nhật channel matrix, đánh dấu stale/missing, xử lý phần chưa đồng bộ và lưu audit.
+1. **Capture:** Scribe/record owner updates canonical brief from SITREPs and verified sources.
+2. **Verify:** Technical/Business owners confirm facts, scope, unknowns, and guidance.
+3. **Classify:** Comms/IC identifies audiences, public/private visibility, and channels needing updates.
+4. **Compose:** produce status update, support delta, and account-specific copy from the same brief version.
+5. **Review:** channel owners check fit, privacy, contract scope, and actions.
+6. **Approve:** authorized role approves copy/audience/version.
+7. **Publish/Distribute:** publishers or owners release approved copy.
+8. **Acknowledge/Verify:** collect ACKs from Support/Account; verify live status page and deliveries.
+9. **Reconcile:** update channel matrix, flag stale/missing channels, resolve gaps, and store audit.
 
-### 6.2. Sơ đồ luồng
+### 6.2. Flow Diagram
 
 ```mermaid
 flowchart TD
@@ -317,108 +317,108 @@ flowchart TD
     N --> B
 ```
 
-### 6.3. Đừng phát đồng loạt nếu một kênh chưa sẵn sàng
+### 6.3. Do Not Hold Back Urgent Channels Waiting on Others
 
-Có thể cần thứ tự phát theo mức khẩn và audience. Ví dụ, hướng dẫn ngăn retry không an toàn có thể cần tới Support và khách hàng đang thực hiện giao dịch ngay, song song với status page. Một thông báo riêng theo tenant có thể cần xác thực account trước khi gửi.
+Stagger release order by urgency and audience. Guidance stopping unsafe retries may need to reach Support and active users right away alongside the status page, while tenant-specific emails verify account lists before sending.
 
-Điều quan trọng là thứ tự phải được quyết định, có owner và ghi rõ kênh nào đã phát, kênh nào đang chờ. Không mặc định mọi channel publish cùng thời điểm.
+Decide the sequence intentionally, assign owners, and log which channels went out vs. remain pending. Never assume all channels must publish simultaneously.
 
-## 7. Delta update: đồng bộ theo thay đổi, không chỉ theo bản tin định kỳ
+## 7. Delta Updates: Sync on Change, Not Just Fixed Clocks
 
-Mỗi thay đổi quan trọng trong incident cần được đánh giá xem có ảnh hưởng tới status page, Support và Account Management hay không.
+Every significant incident shift should trigger checking whether the status page, Support, and Account Management need updates.
 
-### 7.1. Các loại delta thường gặp
+### 7.1. Common Delta Types
 
 | Delta | Status page | Support | Account Management |
 | --- | --- | --- | --- |
-| Impact mở rộng | Cập nhật component/region và scope | Cập nhật eligibility, case triage | Xác định tenant/customer bị ảnh hưởng |
-| Mitigation bắt đầu | Nêu hành động ở mức phù hợp nếu có ích | Cập nhật guidance nếu thay đổi | Giải thích tác động và kỳ vọng |
-| Mitigation đã thực thi | Nêu trạng thái, chưa gọi recovery nếu chưa xác minh | Thay macro theo facts mới | Cập nhật progress, unknowns |
-| Workaround mới | Link hướng dẫn đã duyệt | Steps/eligibility/stop rules | Customer-specific applicability |
-| ETA thay đổi | Cập nhật nếu đã công bố ETA | Thay macro và tránh lặp ETA cũ | Thông báo khách hàng đã nhận estimate cũ |
-| Partial recovery | Nêu component/region phục hồi và phần còn mở | Cập nhật theo symptom | Nêu impact tenant cụ thể |
-| Correction | Đăng correction và giữ history | Sửa macro, hướng dẫn agent xử lý thông tin cũ | Chủ động báo khách hàng đã nhận thông tin sai |
-| Resolved | Cập nhật trạng thái cuối trong scope | Đóng incident macro, xử lý case còn mở | Xác nhận trạng thái và follow-up |
-| Reopened/regression | Mở lại/cập nhật incident | Kích hoạt lại hướng dẫn phù hợp | Thông báo account bị ảnh hưởng |
+| Impact expands | Update component/region and scope | Update eligibility and case triage | Identify affected tenants/customers |
+| Mitigation starts | Note action appropriately if helpful | Update guidance if changed | Explain impact and expectations |
+| Mitigation executed | State progress; no recovery claim unverified | Update macros with fresh facts | Update progress and unknowns |
+| New workaround | Link approved guide | Steps/eligibility/stop rules | Customer-specific applicability |
+| ETA changes | Update if an ETA was published | Update macros; stop quoting old ETA | Notify customers who received old ETA |
+| Partial recovery | Name recovered components/regions and open parts | Update per visible symptoms | State tenant-specific impact |
+| Correction | Post correction, keep history | Fix macros, guide agents on old replies | Proactively alert customers who got wrong info |
+| Resolved | Final scoped status | Close incident macros, handle open cases | Confirm state and follow-ups |
+| Reopened/regression | Reopen/update incident | Reactivate incident guidance | Notify affected accounts |
 
-### 7.2. Phân loại delta theo mức cần lan truyền
+### 7.2. Classifying Deltas by Propagation Urgency
 
-- **Critical:** thay đổi hành động an toàn, impact rộng hơn, data/security issue, correction quan trọng. Phải đánh giá phát sớm.
-- **Material:** mitigation, partial recovery, ETA thay đổi, workaround version mới. Cập nhật các kênh/audience bị ảnh hưởng.
-- **Informational:** tiến độ nội bộ không làm thay đổi facts hoặc hành động người dùng. Có thể chỉ cập nhật brief nội bộ.
-- **Administrative:** đổi owner, handoff, timestamp metadata. Cập nhật record và channel owner cần biết; không nhất thiết phát public.
+- **Critical:** changes safe user actions, widens impact, data/security events, major corrections. Evaluate immediate release.
+- **Material:** mitigation, partial recovery, ETA shifts, new workaround versions. Update affected channels/audiences.
+- **Informational:** internal progress leaving facts and user actions unchanged. Update internal brief only.
+- **Administrative:** owner changes, handoffs, timestamp metadata. Update records and notify channel owners; no public post needed.
 
-Không gửi mọi chi tiết bridge ra ngoài. Nhưng không giữ lại delta quan trọng chỉ vì chưa đến mốc định kỳ.
+Keep bridge noise internal, yet never delay critical deltas waiting for the next scheduled hour.
 
-### 7.3. Một delta có thể chỉ ảnh hưởng một kênh
+### 7.3. A Delta May Affect Only One Channel
 
-Ví dụ Support phát hiện nhiều case transaction unknown trong khi status page không đổi. Đây là tín hiệu cần chuyển tới Payments/IC và có thể làm thay đổi guidance. Account Manager có thể cần thông báo cho tenant cụ thể; public page có thể chỉ cần update nếu scope chung thay đổi.
+Suppose Support flags spikes in unknown transactions while the status page stays unchanged. Route that signal to Payments/IC—it may alter guidance. Account Managers may need to brief specific tenants while the public page only updates if overall scope shifts.
 
-Ghi rõ channel impact và lý do không cập nhật các kênh còn lại. Không để người khác hiểu “không đổi” là đã quên đồng bộ.
+Record channel impact explicitly, including why untouched channels stayed as-is so no one thinks they were forgotten.
 
-## 8. Version, timestamp và trạng thái từng kênh
+## 8. Versions, Timestamps, and Channel States
 
-Mỗi bản nội dung cần biết nó được tạo từ brief version nào và đã thực sự phát hay chưa.
+Every piece of copy must trace back to its source brief version and real publish status.
 
-### 8.1. Các version khác nhau
+### 8.1. Distinct Version Identifiers
 
-- **Brief version:** bản facts chuẩn.
-- **Message version:** bản nội dung cho một audience/kênh.
-- **Macro version:** bản hướng dẫn agent.
-- **Help article version:** tài liệu hướng dẫn người dùng.
-- **Account update version:** bản gửi khách hàng cụ thể.
-- **Status page update ID:** ID do nền tảng status page tạo.
+- **Brief version:** canonical facts record.
+- **Message version:** copy for a specific audience/channel.
+- **Macro version:** agent instruction version.
+- **Help article version:** user guide version.
+- **Account update version:** customer-specific dispatch.
+- **Status page update ID:** platform-generated post ID.
 
-Một brief version có thể tạo ra nhiều message version. Không dùng một số version chung nếu không thể biết kênh nào đang ở trạng thái nào.
+One brief version can generate multiple message versions. Never share one generic version counter if you lose visibility into where each channel stands.
 
-### 8.2. Trạng thái publish
+### 8.2. Publication States
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Draft | Đang soạn. |
-| In review | Đang kiểm tra claims/audience. |
-| Pending approval | Chưa được người có quyền duyệt. |
-| Approved | Đúng version/scope đã được duyệt. |
-| Scheduled | Đã lên lịch, chưa chứng minh đã gửi. |
-| Published/Sent | Kênh xác nhận đã phát. |
-| Verified visible/delivered | Đã kiểm tra hiển thị hoặc delivery evidence. |
-| Acknowledged | Channel owner xác nhận đã nhận và triển khai. |
-| Stale | Bản không còn phản ánh brief hiện hành. |
-| Superseded/Retired | Được thay thế hoặc kết thúc theo quy trình. |
-| Failed/Unknown | Publish/delivery thất bại hoặc chưa rõ kết quả. |
+| Draft | Being written. |
+| In review | Claims/audience under check. |
+| Pending approval | Awaiting authorized approver. |
+| Approved | Exact version/scope approved. |
+| Scheduled | Queued, not yet proof of send. |
+| Published/Sent | Channel confirms dispatch. |
+| Verified visible/delivered | Live display or delivery evidence verified. |
+| Acknowledged | Channel owner confirmed receipt and rollout. |
+| Stale | Copy no longer reflects active brief. |
+| Superseded/Retired | Replaced or closed per workflow. |
+| Failed/Unknown | Publish/delivery failed or outcome unclear. |
 
-Không đồng nhất Sent, Delivered, Read, Understood và Actioned. Mỗi trạng thái cung cấp mức bằng chứng khác nhau.
+Never conflate Sent, Delivered, Read, Understood, and Actioned—each proves a different stage.
 
-### 8.3. Timestamp cần phân biệt
+### 8.3. Timestamps to Separate
 
-- **As-of:** dữ kiện phản ánh tới thời điểm nào.
-- **Brief updated at:** lúc canonical brief được cập nhật.
-- **Approved at:** lúc đúng version được duyệt.
-- **Published/sent at:** lúc kênh thực sự phát.
-- **Delivered at:** lúc provider xác nhận delivery nếu có.
-- **Acknowledged at:** lúc owner xác nhận đã nhận.
-- **Next update due:** mốc cập nhật tiếp theo.
+- **As-of:** when facts were accurate.
+- **Brief updated at:** when canonical brief updated.
+- **Approved at:** when exact version cleared approval.
+- **Published/sent at:** when channel actually dispatched.
+- **Delivered at:** when provider confirmed delivery if available.
+- **Acknowledged at:** when owner confirmed receipt.
+- **Next update due:** next update milestone.
 
-Một message vừa publish có thể vẫn stale nếu lấy dữ kiện từ brief cũ.
+A freshly published update is still stale if drafted from an outdated brief.
 
-## 9. Phát hiện nội dung stale và thiếu đồng bộ
+## 9. Detecting Stale Content and Sync Gaps
 
-Không thể chỉ dựa vào việc “đã gửi email cho mọi người”. Cần đối chiếu kênh thực tế với brief hiện hành.
+Never rely on "we emailed everyone." Reconcile live channels against the active brief.
 
-### 9.1. Khi nào một kênh stale?
+### 9.1. When Does a Channel Go Stale?
 
-Một kênh có thể stale khi:
-- Status hoặc scope không khớp brief.
-- Macro còn hướng dẫn cũ sau khi workaround đã hết hạn.
-- Account update vẫn nêu ETA đã bị reforecast.
-- Help article chưa cập nhật sau correction.
-- Email đã lên lịch vẫn chứa nội dung cũ.
-- Agent không nhận được Support delta.
-- Account Manager chưa ACK tenant impact.
-- Một bản dịch hoặc region page chưa được cập nhật.
-- Link dẫn tới incident hoặc hướng dẫn cũ.
+A channel goes stale when:
+- Status or scope mismatches the brief.
+- Macros retain old steps after a workaround expired.
+- Account notes quote an ETA already reforecast.
+- Help articles miss a correction.
+- Scheduled emails carry outdated copy.
+- Agents missed the Support delta.
+- Account Manager has not ACKed tenant impact.
+- Translations or regional pages lag behind.
+- Links still point to closed incidents or old guides.
 
-### 9.2. Channel reconciliation matrix
+### 9.2. Channel Reconciliation Matrix
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -448,46 +448,46 @@ channels:
     acknowledgement: "REQUIRES_REVIEW"
 ```
 
-Đây là mẫu đào tạo. State phải phản ánh bằng chứng thật; không tự đánh dấu verified hoặc acknowledged chỉ vì đã giao task.
+Training example only. States must reflect real evidence; never mark verified or acknowledged just because tasks were assigned.
 
-### 9.3. Quy trình reconcile
+### 9.3. Reconciliation Workflow
 
-1. Xác định brief version hiện hành.
-2. Liệt kê các channel/audience có nghĩa vụ cập nhật.
-3. Thu thập message version và source brief version từng kênh.
-4. So sánh scope, status, guidance, ETA, next update và privacy.
-5. Đánh dấu stale, failed, unknown hoặc verified.
-6. Giao owner và deadline sửa.
-7. Phát correction/update theo đúng approval.
-8. Thu ACK và lưu audit.
+1. Identify current canonical brief version.
+2. List all channels/audiences required to stay current.
+3. Gather message versions and source brief versions per channel.
+4. Compare scope, status, guidance, ETA, next update, and privacy.
+5. Flag stale, failed, unknown, or verified.
+6. Assign owners and fix deadlines.
+7. Publish approved corrections/updates.
+8. Collect ACKs and archive audits.
 
-### 9.4. Ưu tiên sửa stale theo hậu quả
+### 9.4. Prioritize Fixing Stale Copy by Consequence
 
-Ưu tiên nội dung có thể khiến người dùng thực hiện hành động nguy hiểm, sai transaction, bỏ lỡ nghĩa vụ hoặc tin rằng service đã phục hồi. Một bản account note thiếu chi tiết không nhạy cảm có thể xử lý sau; một macro còn khuyên retry khi transaction unknown phải được thu hồi ngay.
+Fix anything driving dangerous user actions, corrupted transactions, missed obligations, or false recovery claims first. A non-sensitive missing detail in an account note can wait behind pulling a macro still advising retries on unknown transactions.
 
-## 10. Xử lý khi các kênh mâu thuẫn
+## 10. Resolving Channel Conflicts
 
-Mâu thuẫn có thể do brief chậm cập nhật, một kênh dùng version cũ, nguồn dữ liệu khác nhau, phạm vi khác nhau hoặc một người tự diễn giải.
+Conflicts happen when briefs lag, a channel runs an older version, sources differ, scopes differ, or someone improvises interpretations.
 
-### 10.1. Không chọn kênh có câu chữ tích cực nhất
+### 10.1. Never Pick Whichever Channel Sounds Most Positive
 
-Khi phát hiện mâu thuẫn:
-1. Tạm dừng phát tiếp nội dung mâu thuẫn nếu có thể và có quyền.
-2. Xác định incident ID, audience, message version và timestamp của từng bản.
-3. So sánh scope/component/tenant/region.
-4. Kiểm tra nguồn facts và as-of.
-5. Hỏi verifier/IC chốt facts hiện hành.
-6. Xác định thông tin nào sai, stale hoặc chỉ khác phạm vi.
-7. Soạn correction hoặc clarification.
-8. Approve và phát tới đúng audience.
-9. Cập nhật Support/Account để họ xử lý các cuộc trao đổi đã diễn ra.
-10. Giữ lịch sử, không xóa dấu vết.
+Upon spotting a conflict:
+1. Pause further sends of conflicting copy if authorized.
+2. Record incident ID, audience, message version, and timestamp of each version.
+3. Compare scope/component/tenant/region.
+4. Check fact sources and `as_of`.
+5. Have verifier/IC lock current facts.
+6. Determine what is wrong, stale, or merely differently scoped.
+7. Draft correction or clarification.
+8. Approve and publish to affected audiences.
+9. Update Support/Account to address prior conversations.
+10. Keep full history without erasing traces.
 
-### 10.2. Mâu thuẫn có thể là khác scope chứ không phải sai
+### 10.2. Divergence May Mean Different Scope, Not Error
 
-Ví dụ status page nói “Checkout đang Monitoring”; Account Manager nói “Web Checkout của tenant A đã phục hồi”. Hai câu có thể cùng đúng nếu status page tổng thể còn Mobile hoặc tenant khác bị ảnh hưởng. Cần nêu rõ scope thay vì ép thành một status duy nhất.
+Status page says "Checkout Monitoring"; Account Manager says "Tenant A's Web Checkout recovered." Both can be true if the aggregate status page still covers broken Mobile or other tenants. Clarify exact scopes rather than forcing one artificial label.
 
-### 10.3. Mẫu clarification nội bộ
+### 10.3. Internal Clarification Template
 
 ```text
 [CHANNEL CONFLICT — INTERNAL]
@@ -507,374 +507,374 @@ Do not: send another customer update until scope is confirmed.
 Next action: prepare correction/clarification and identify recipients.
 ```
 
-### 10.4. Mẫu correction cho khách hàng
+### 10.4. Customer Correction Template
 
 ```text
 [ACCOUNT UPDATE CORRECTION — DRAFT]
-Trong thông tin trước đó, chúng tôi mô tả Checkout đã phục hồi
-trên toàn bộ phạm vi APAC. Cách diễn đạt này chưa phản ánh đầy đủ
-trạng thái hiện tại. Các kiểm tra hiện xác nhận Checkout Web trong
-phạm vi <scope> đã hoạt động trở lại; Checkout Mobile vẫn đang
-được xác minh. Chúng tôi xin lỗi vì sự nhầm lẫn và sẽ tiếp tục
-cập nhật qua đầu mối đã thống nhất.
+In our prior message, we described Checkout as recovered across
+all of APAC. That wording did not fully reflect current status.
+Current checks confirm Checkout Web within <scope> has resumed
+operation; Checkout Mobile remains under verification.
+We apologize for the confusion and will continue providing updates
+through your designated contact.
 ```
 
-Chỉ dùng nội dung correction phù hợp với facts và nghĩa vụ cụ thể. Nếu khách hàng đã hành động dựa trên thông tin sai, đánh giá tác động và follow-up riêng.
+Tailor corrections to verified facts and specific obligations. If customers acted on wrong information, assess impact and follow up individually.
 
-## 11. Quy tắc audience, privacy và thông tin theo hợp đồng
+## 11. Audience, Privacy, and Contractual Boundaries
 
-Đồng bộ không có nghĩa chia sẻ mọi thông tin cho mọi kênh. Một brief có thể chứa dữ liệu restricted; các bản bên ngoài chỉ lấy phần được phép.
+Synchronization never means sharing every detail everywhere. Briefs may hold restricted data; external outputs extract only what is permitted.
 
-### 11.1. Bốn lớp thông tin
+### 11.1. Four Information Tiers
 
-| Lớp | Ví dụ | Audience |
+| Tier | Example | Audience |
 | --- | --- | --- |
-| Public | Dịch vụ/component bị ảnh hưởng, triệu chứng tổng quát, trạng thái đã duyệt | Public status page. |
-| Customer-specific | Tenant, contract scope, business impact, account contact | Customer/Account team được xác thực. |
-| Support-restricted | Ticket detail, identity verification, transaction reference | Support/authorized operations theo role. |
-| Internal restricted | Hypothesis, secrets, topology, security investigation, operator detail | Nhóm nội bộ theo need-to-know. |
+| Public | Affected service/component, general symptoms, approved state | Public status page. |
+| Customer-specific | Tenant, contract scope, business impact, account contact | Authenticated customer/Account team. |
+| Support-restricted | Ticket details, identity verification, transaction references | Role-authorized Support/operations. |
+| Internal restricted | Hypotheses, secrets, topology, security investigations, operator details | Internal need-to-know teams. |
 
-### 11.2. Không đưa dữ liệu riêng lên status page
+### 11.2. Keep Private Data Off Status Pages
 
-Không đưa:
-- Tenant/customer name nếu không được phép.
-- Email, phone, user ID hoặc transaction detail.
-- Credential, token, internal host, private endpoint.
-- Security hypothesis chưa được duyệt.
-- Nội dung hợp đồng hoặc service credit chưa được authority xác nhận.
-- Link tới tài liệu restricted.
+Never publish:
+- Unauthorized tenant/customer names.
+- Emails, phone numbers, user IDs, or transaction details.
+- Credentials, tokens, internal hosts, private endpoints.
+- Unapproved security hypotheses.
+- Unconfirmed contractual remedies or service credits.
+- Links to restricted docs.
 
-### 11.3. Account update phải đúng tenant và contact
+### 11.3. Account Updates Must Fit Exact Tenants and Contacts
 
-Trước khi gửi, Account Manager xác minh customer identity, tenant mapping, contract, contact list, ngôn ngữ, timezone, audience và nghĩa vụ thông báo. Không gửi một account update cho nhiều khách hàng bằng cách copy/paste nếu nội dung chứa thông tin riêng.
+Before sending, Account Managers verify customer identity, tenant mapping, contracts, active contact lists, language, timezones, audience, and notification rules. Never copy-paste one private account update across customers if it holds tenant-specific info.
 
-### 11.4. Support phải dùng kênh xác thực cho case-specific details
+### 11.4. Support Uses Authenticated Channels for Case Details
 
-Status page có thể nói transaction processing đang bị ảnh hưởng; Support chỉ xem giao dịch sau khi xác thực theo policy. Không yêu cầu khách hàng gửi dữ liệu thanh toán hoặc thông tin đăng nhập qua reply công khai.
+Status pages can state transaction processing is disrupted; Support looks up transactions strictly after policy authentication. Never ask customers to post payment details or credentials in public replies.
 
-## 12. Đồng bộ hướng dẫn hành động và workaround
+## 12. Syncing Action Guidance and Workarounds
 
-Trạng thái có thể giống nhau nhưng hướng dẫn người dùng phải khác nhau theo eligibility. Đây là nơi mâu thuẫn gây rủi ro cao.
+Status may match across audiences while action instructions diverge by eligibility. Conflicts here carry highest risk.
 
-### 12.1. Hướng dẫn phải có cùng version
+### 12.1. Guidance Must Share Exact Version
 
-Nếu workaround WA-0042 v2 được phê duyệt:
-- Status page dẫn tới help article v2.
-- Support macro tham chiếu v2.
-- Account update nói rõ tenant nào đủ điều kiện và link đúng.
-- Partner portal chỉ nhận phần áp dụng cho integration của họ.
+If workaround WA-0042 v2 is approved:
+- Status page links help article v2.
+- Support macros reference v2.
+- Account updates name eligible tenants and link v2.
+- Partner portals publish only integration-applicable parts.
 
-Không để Support dùng v1 hoặc Account Manager gửi PDF cũ.
+Never leave Support running v1 or Account Managers emailing outdated PDFs.
 
-### 12.2. Delta thay đổi workaround
+### 12.2. Workaround Change Deltas
 
-Khi eligibility, steps, limits hoặc expiry thay đổi:
-1. Workaround owner cập nhật record.
-2. Technical/Business/Security review theo risk.
-3. Approver duyệt version mới.
-4. Comms tạo channel delta.
-5. Support retire macro cũ và ACK version mới.
-6. Account Manager xác định khách hàng đã nhận bản cũ.
-7. Status/help page đổi link hoặc thông báo.
-8. Audit ghi version cũ superseded.
+When eligibility, steps, limits, or expiry shift:
+1. Workaround owner updates the record.
+2. Technical/Business/Security review scaled to risk.
+3. Approver signs off new version.
+4. Comms issues channel delta.
+5. Support retires old macro and ACKs new version.
+6. Account Managers identify customers who received the old copy.
+7. Status/help pages swap links or post notices.
+8. Audit marks old version superseded.
 
-### 12.3. Nếu hướng dẫn cũ có thể gây hại
+### 12.3. When Old Guidance Risks Harm
 
-Pause hoặc withdraw ngay theo stop authority. Gửi correction tới audience có thể đã nhận. Không chờ tất cả kênh hoàn thành đồng bộ mới ngăn một hành động nguy hiểm.
+Pause or withdraw immediately under stop authority. Send corrections to audiences who likely received it. Never wait for every channel to sync before halting dangerous instructions.
 
-## 13. ETA và next update phải đồng nhất về scope
+## 13. Keeping ETAs and Next Updates Scope-Consistent
 
-Các nhóm thường vô tình thay đổi ý nghĩa ETA khi rút gọn thông điệp.
+Teams inadvertently warp ETA meaning when shortening copy.
 
-### 13.1. Kiểm tra scope của estimate
+### 13.1. Check Estimate Scope
 
-Nếu brief ghi “Web Checkout APAC forecast 14:00–15:00, Mobile unknown”, không được:
-- Status page ghi “Checkout phục hồi lúc 15:00”.
-- Support nói “mọi người có thể giao dịch lại sau 15:00”.
-- Account Manager nói “toàn bộ tenant sẽ hoạt động bình thường trước 15:00”.
+If the brief states "Web Checkout APAC forecast 14:00–15:00, Mobile unknown," never let:
+- Status page say "Checkout recovers at 15:00."
+- Support say "everyone can transact after 15:00."
+- Account Manager say "all tenants normal before 15:00."
 
-Mỗi bản cần giữ component, region, confidence, assumptions và trạng thái unknown.
+Every version preserves component, region, confidence, assumptions, and unknowns.
 
-### 13.2. Không tự tạo ETA ở Support hoặc Account
+### 13.2. Never Invent ETAs in Support or Account Channels
 
-Nếu brief không có ETA được duyệt, Support/Account dùng câu “chưa có ETA đủ tin cậy” và mốc cập nhật tiếp theo. Không lấy target nội bộ, vendor estimate hoặc lời nói trong bridge để tạo một mốc mới.
+If the brief holds no approved ETA, Support/Account state "no reliable ETA yet" and the next update milestone. Never convert internal targets, vendor guesses, or bridge chatter into customer clocks.
 
-### 13.3. Next update commitment có thể khác theo audience
+### 13.3. Next Update Commitments Can Vary by Audience
 
-Status page có thể cập nhật lúc 10:30; một enterprise account có cuộc gọi riêng lúc 10:45; Support cần macro trước 10:20. Các mốc khác nhau phải được ghi trong brief/schedule, có owner và không mâu thuẫn với nhau.
+The status page might update at 10:30, an enterprise account call sit at 10:45, and Support need macros by 10:20. Track diverging clocks inside one owned brief/schedule without contradictions.
 
-## 14. Quản lý cadence, handoff và ACK
+## 14. Managing Cadence, Handoffs, and ACKs
 
-Đồng bộ chỉ hoàn tất khi channel owner nhận được nội dung, hiểu trách nhiệm và xác nhận kênh đã cập nhật.
+Sync finishes only when channel owners receive copy, accept duties, and confirm their channels updated.
 
-### 14.1. ACK cần xác nhận điều gì?
+### 14.1. What ACKs Must Confirm
 
 Support Lead:
-- Macro version mới.
+- New macro version.
 - Eligibility/exclusions.
-- Do/don't và escalation.
-- Agent briefing đã tới queue/shift.
-- Macro cũ đã được retire hoặc đánh dấu superseded.
+- Do/don't and escalations.
+- Agent briefing reached queues/shifts.
+- Old macros retired or marked superseded.
 
 Account Lead:
 - Customer list/tenant scope.
-- Message version và approval.
-- Người gửi và contact.
-- Mốc update đã cam kết.
-- Khách hàng nào cần proactive follow-up.
+- Message version and approval.
+- Sender and contacts.
+- Committed update milestones.
+- Customers needing proactive follow-up.
 
 Status Publisher:
-- Đúng status page/component.
-- Đúng message version.
+- Right status page/components.
+- Right message version.
 - Published timestamp/provider ID.
-- Nội dung hiển thị đúng trên public/private view.
+- Clean live display on public/private views.
 
-### 14.2. Handoff giữa ca
+### 14.2. Shift Handoffs
 
-Bàn giao cần:
-- Canonical brief version/as-of.
-- Last published message version từng kênh.
-- Channel nào stale/failed/unknown.
-- Next due và owner/backup.
-- Draft/approval đang mở.
+Include:
+- Canonical brief version/`as_of`.
+- Latest published message version per channel.
+- Channels currently stale/failed/unknown.
+- Next due times and owners/backups.
+- Open drafts/approvals.
 - Customer-specific commitments.
-- Workaround/ETA version hiện hành.
-- Correction cần follow-up.
-- Event trigger và escalation path.
+- Active workaround/ETA versions.
+- Corrections needing follow-up.
+- Event triggers and escalation paths.
 
-Người nhận ca phải ACK. Không coi một tin nhắn gửi đi là handoff hoàn tất.
+Incoming staff must ACK. Sending a chat message alone never finishes handoff.
 
-### 14.3. Không nhầm ACK với delivery hoặc customer understanding
+### 14.3. Never Confuse ACK with Delivery or Customer Comprehension
 
-Support Lead ACK macro không có nghĩa mọi agent đã đọc. Account Manager ACK assignment không có nghĩa khách hàng đã nhận. Provider báo delivered không có nghĩa người nhận hiểu. Khi cần, kiểm tra agent briefing, contact delivery hoặc customer acknowledgement theo policy.
+Support Lead ACKing a macro does not mean every agent read it. Account Manager ACKing an assignment does not mean the customer got it. Provider `delivered` status does not mean recipients understood. Verify agent briefings, contact delivery, or customer acknowledgements per policy when needed.
 
-## 15. Kênh lỗi và phương án đồng bộ dự phòng
+## 15. Broken Channels and Backup Sync Plans
 
-Nếu một kênh không hoạt động, cần biết cách duy trì nội dung chuẩn qua kênh khác và reconcile sau khi khôi phục.
+When one channel goes down, maintain shared facts via alternate channels and reconcile afterward.
 
-### 15.1. Ví dụ kênh bị lỗi
+### 15.1. Examples of Channel Outages
 
-- Status page provider không phản hồi.
-- Support knowledge base không truy cập được.
+- Status page provider unresponsive.
+- Support knowledge base unreachable.
 - CRM/account portal outage.
-- Email delivery bị trì hoãn.
-- Internal chat mất kết nối.
-- Identity/SSO làm private page không thể truy cập.
+- Email delivery delayed.
+- Internal chat disconnected.
+- Identity/SSO blocking private status pages.
 
-### 15.2. Quy trình fallback
+### 15.2. Fallback Workflow
 
-1. Xác minh kênh thực sự lỗi và publish state trước đó.
-2. IC/Comms chọn fallback đã được phê duyệt.
-3. Xác định audience có thể tiếp cận qua kênh còn hoạt động.
-4. Phát đúng version và ghi source brief/as-of.
-5. Support/Account ACK đã nhận fallback content.
-6. Khi kênh chính phục hồi, kiểm tra bản đã phát và tránh duplicate.
-7. Reconcile lịch sử, link canonical và các bản stale.
-8. Thông báo nguồn chuẩn đã hoạt động lại nếu người nhận cần biết.
+1. Confirm channel actually failed and check prior publish state.
+2. IC/Comms selects approved fallback.
+3. Identify audiences reachable via working channels.
+4. Send exact version noting source brief/`as_of`.
+5. Support/Account ACK receipt of fallback copy.
+6. Once primary recovers, verify existing posts to avoid duplicates.
+7. Reconcile history, canonical links, and stale copies.
+8. Announce canonical channel recovery if users need to know.
 
-Không dùng tài khoản cá nhân hoặc kênh chưa được duyệt chỉ vì kênh chuẩn lỗi, trừ khi emergency authority của tổ chức quy định rõ.
+Never use personal accounts or unapproved channels solely because primary tools broke, unless emergency policy explicitly authorizes it.
 
-## 16. Xử lý correction và nội dung đã gửi
+## 16. Handling Corrections and Already-Sent Copy
 
-Một khi thông tin đã phát, không thể giả định sửa bản mới sẽ thay đổi email, ticket, chat hoặc lời nói đã xảy ra.
+Once published, editing the canonical page never fixes emails, tickets, chats, or phone calls already delivered.
 
-### 16.1. Phân biệt các loại lỗi
+### 16.1. Distinguishing Error Types
 
-- **Wrong fact:** dữ kiện đã công bố không đúng.
-- **Wrong scope:** tenant/region/component bị mô tả sai.
-- **Stale message:** facts từng đúng nhưng đã thay đổi.
-- **Wrong audience:** gửi sai người hoặc sai kênh.
-- **Wrong guidance:** hướng dẫn có thể khiến người dùng hành động sai.
-- **Wrong ETA:** mốc không còn cơ sở hoặc bị hiểu thành cam kết.
-- **Translation mismatch:** bản dịch làm thay đổi ý nghĩa.
+- **Wrong fact:** published claim inaccurate.
+- **Wrong scope:** wrong tenant/region/component described.
+- **Stale message:** accurate earlier, invalidated by changes.
+- **Wrong audience:** sent to wrong recipients or channels.
+- **Wrong guidance:** instructions risking bad user actions.
+- **Wrong ETA:** ungrounded clock or presented as commitment.
+- **Translation mismatch:** translation altered meaning.
 
-### 16.2. Quy trình correction
+### 16.2. Correction Workflow
 
-- Xác định các bản, kênh và người nhận bị ảnh hưởng.
-- Đánh giá hậu quả nếu người nhận đã hành động.
-- Dừng scheduled message hoặc macro sai nếu có quyền.
-- Thông báo IC/Comms/Support/Account và specialist liên quan.
-- Xác minh facts mới và soạn correction.
-- Duyệt đúng authority/audience.
-- Phát tới người đã nhận bản cũ và cập nhật kênh canonical.
-- Hướng dẫn Support xử lý các case liên quan.
-- Giữ history, version và audit.
+- Identify affected versions, channels, and recipients.
+- Assess harm if recipients already acted.
+- Stop scheduled messages or bad macros if authorized.
+- Notify IC/Comms/Support/Account and relevant specialists.
+- Verify corrected facts and draft correction.
+- Approve per authority/audience.
+- Send to original recipients and update canonical channels.
+- Brief Support to resolve open cases.
+- Retain history, versions, and audits.
 
-### 16.3. Không chỉ sửa status page
+### 16.3. Do Not Fix Only the Status Page
 
-Nếu Account Manager đã gửi một email sai, status page correction không tự sửa email đó. Nếu Support đã hướng dẫn sai qua ticket, cần follow-up với các case bị ảnh hưởng theo policy. Lập recipient list và owner cho từng correction.
+If an Account Manager sent a flawed email, fixing the status page does not fix that email. If Support gave wrong ticket guidance, follow up on affected cases per policy. Build recipient lists and assign owners per correction.
 
-## 17. Bản dịch và nhất quán đa ngôn ngữ
+## 17. Translations and Multilingual Consistency
 
-Khi các kênh dùng nhiều ngôn ngữ, lỗi dịch có thể tạo mâu thuẫn dù nguồn gốc giống nhau.
+Multilingual updates can diverge even when built from one source.
 
-### 17.1. Quy tắc dịch
+### 17.1. Translation Rules
 
-- Mỗi bản dịch gắn với brief/message version.
-- Giữ nguyên scope, certainty, negation và điều kiện.
-- Không biến “may be affected” thành “đã bị ảnh hưởng”.
-- Không biến “estimated” thành “guaranteed”.
-- Không biến “next update” thành “recovery time”.
-- Dùng timezone và ngày rõ ràng.
-- Reviewer hiểu cả ngôn ngữ và domain.
-- Khi source thay đổi, đánh giá bản dịch cần update.
-- Không để bản dịch cũ tiếp tục hiển thị sau khi bản nguồn đã được correction.
+- Bind every translation to brief/message version.
+- Preserve scope, certainty, negations, and conditions.
+- Never turn "may be affected" into "are affected."
+- Never turn "estimated" into "guaranteed."
+- Never turn "next update" into "recovery time."
+- Use explicit timezones and dates.
+- Reviewers understand both languages and the domain.
+- When source copy changes, check translations needing updates.
+- Never leave outdated translations live after source corrections.
 
-### 17.2. Ví dụ khác biệt câu chữ nguy hiểm
+### 17.2. Dangerous Phrasing Divergences
 
-| Ý nguồn | Dịch sai dễ gặp | Ý cần giữ |
+| Source meaning | Common mistranslation | Meaning to preserve |
 | --- | --- | --- |
-| Some requests may be affected | Tất cả yêu cầu bị lỗi | Một số yêu cầu có thể bị ảnh hưởng. |
-| Estimated recovery window | Cam kết khôi phục | Khoảng thời gian ước tính, có thể thay đổi. |
-| No reliable ETA yet | Sẽ sớm phục hồi | Chưa có ETA đủ tin cậy. |
-| Do not resubmit if status is unknown | Hãy gửi lại nếu chưa có kết quả | Không gửi lại khi trạng thái chưa rõ. |
-| Web flow recovered; mobile remains degraded | Dịch vụ đã phục hồi | Web phục hồi trong scope; mobile còn suy giảm. |
+| Some requests may be affected | All requests failed | Some requests may be affected. |
+| Estimated recovery window | Guaranteed recovery | Estimated window, subject to change. |
+| No reliable ETA yet | Will recover shortly | No sufficiently reliable ETA yet. |
+| Do not resubmit if status is unknown | Resubmit if outcome unclear | Do not resubmit when status is unclear. |
+| Web flow recovered; mobile remains degraded | Service recovered | Web recovered in scope; mobile remains degraded. |
 
-### 17.3. Kiểm tra hiển thị sau dịch
+### 17.3. Post-Translation Display Checks
 
-Đối chiếu cả status page, Support macro, account email và help article. Kiểm tra ngày/múi giờ, link, tên tính năng, phủ định, điều kiện và version. Không chỉ kiểm tra chính tả.
+Check status pages, Support macros, account emails, and help articles alike. Verify dates/timezones, links, feature names, negations, conditions, and versions—never spellcheck alone.
 
-## 18. Message pack mẫu cho một incident
+## 18. Sample Message Pack for One Incident
 
-Phần này minh họa cách ba nhóm dùng chung một brief version nhưng tạo thông điệp khác nhau.
+Illustrating how three groups derive tailored messages from one brief version.
 
-### 18.1. Canonical facts
+### 18.1. Canonical Facts
 
-Incident giả định: INC-20260416-0042.
-- Một số yêu cầu Checkout Mobile tại APAC timeout.
-- Web Checkout đạt các phép kiểm tra hiện tại trong scope.
-- Trạng thái một số giao dịch mobile vẫn đang được đối soát.
-- Không có ETA đủ tin cậy cho full recovery.
-- Không retry transaction Pending/Unknown.
-- Hướng dẫn dùng web chỉ áp dụng cho người dùng đủ điều kiện và sau khi kiểm tra transaction.
+Hypothetical incident: INC-20260416-0042.
+- Some Checkout Mobile requests in APAC time out.
+- Web Checkout passes current scoped checks.
+- Some mobile transaction states remain under reconciliation.
+- No reliable ETA for full recovery.
+- Do not retry Pending/Unknown transactions.
+- Web workaround applies only to eligible users after checking transactions.
 - Next public update: 10:30 ICT.
-- Account-specific tenant mapping được giữ trong CRM/incident record có quyền.
+- Account-specific tenant mapping stays in permissioned CRM/incident records.
 
-### 18.2. Status page message
+### 18.2. Status Page Message
 
 ```text
 [STATUS PAGE — UPDATE v4]
-Một số yêu cầu hoàn tất thanh toán qua ứng dụng di động tại APAC
-có thể bị ảnh hưởng. Các kiểm tra hiện tại cho thấy Checkout Web
-đang hoạt động trong phạm vi đã xác minh; một số giao dịch mobile
-vẫn được đối soát. Chưa có thời điểm khôi phục toàn bộ đủ tin cậy
-để công bố. Nếu giao dịch đang Pending hoặc chưa rõ kết quả,
-không gửi lại yêu cầu. Vui lòng theo dõi hướng dẫn tại <help-link>.
-Cập nhật tiếp theo: 10:30 ICT.
+Some payment completion requests via the mobile app in APAC may be
+affected. Current checks show Checkout Web operating within verified
+scope; some mobile transactions remain under reconciliation.
+There is no reliable full-recovery time to share yet.
+If a transaction is Pending or unclear, do not resubmit.
+Please follow guidance at <help-link>.
+Next update: 10:30 ICT.
 ```
 
-### 18.3. Support agent brief
+### 18.3. Support Agent Brief
 
 ```text
 [SUPPORT BRIEF — v6]
 Incident: INC-20260416-0042
 Canonical source: brief-v7 / as_of 03:20Z
-Symptoms: Một số Checkout Mobile APAC request timeout.
-Verified: Web flow pass trong scope kiểm tra; mobile transaction reconciliation còn mở.
+Symptoms: Some Checkout Mobile APAC requests timing out.
+Verified: Web flow passes in tested scope; mobile transaction reconciliation open.
 Do:
-  - Xác thực account theo quy trình.
-  - Tra cứu transaction reference qua công cụ có quyền.
-  - Hướng người dùng tới status page/help article hiện hành.
-  - Escalate case Pending/Unknown tới Payments queue.
+  - Authenticate account per workflow.
+  - Look up transaction reference via authorized tools.
+  - Direct users to active status page/help article.
+  - Escalate Pending/Unknown cases to Payments queue.
 Do not:
-  - Không khuyên retry khi transaction state chưa rõ.
-  - Không nói toàn bộ Checkout đã phục hồi.
-  - Không tự đưa ETA.
+  - Do not advise retry while transaction state is unclear.
+  - Do not state all Checkout recovered.
+  - Do not give self-made ETAs.
 Macro: checkout-apac-v6
 Next update: 10:30 ICT
 Owner: Support Lead <name>; ACK required.
 ```
 
-### 18.4. Account Manager customer update
+### 18.4. Account Manager Customer Update
 
 ```text
 [ACCOUNT UPDATE — CUSTOMER-SPECIFIC]
-Chúng tôi đang điều tra một sự cố có thể ảnh hưởng một số yêu cầu
-Checkout Mobile tại APAC. Phạm vi tenant của quý khách đang được
-đối chiếu theo các giao dịch liên quan. Các kiểm tra hiện tại cho
-thấy Checkout Web hoạt động trong phạm vi đã xác minh; trạng thái
-một số giao dịch mobile vẫn cần được xác nhận.
-Vui lòng không gửi lại yêu cầu nếu giao dịch đang Pending hoặc
-chưa rõ kết quả. Đầu mối Account của quý khách sẽ phối hợp với
-Support qua kênh xác thực để kiểm tra các trường hợp cụ thể.
-Chúng tôi sẽ cập nhật tiếp trước 10:45 ICT.
+We are investigating an incident potentially affecting some Checkout
+Mobile requests in APAC. Your tenant scope is being reconciled
+against related transactions. Current checks show Checkout Web
+operating within verified scope; some mobile transaction states
+remain to be confirmed.
+Please do not resubmit requests whose transaction is Pending or unclear.
+Your Account contact will coordinate with Support via authenticated
+channels to check specific cases.
+We will update next before 10:45 ICT.
 ```
 
-Chỉ gửi nếu tenant mapping, contact, nội dung và mốc account-specific đã được xác minh/duyệt. Không thay thế account scope bằng câu chung cho mọi khách hàng.
+Send only after verifying/approving tenant mapping, contacts, copy, and account-specific clocks. Never replace account scope with generic copy sent to all customers.
 
-### 18.5. Bảng đối chiếu
+### 18.5. Cross-Check Table
 
-| Yếu tố | Status page | Support | Account |
+| Element | Status page | Support | Account |
 | --- | --- | --- | --- |
 | Incident reference | Public incident | INC + brief version | INC + customer reference |
-| Scope | Mobile APAC, web state | Scope + symptom triage | Tenant scope đã xác minh |
-| Guidance | Không retry unknown; link help | Lookup/escalate | Customer-specific coordination |
-| ETA | Chưa có full recovery ETA | Không tự đưa ETA | Không cam kết ETA |
+| Scope | Mobile APAC, web state | Scope + symptom triage | Verified tenant scope |
+| Guidance | No retry unknown; help link | Lookup/escalate | Customer-specific coordination |
+| ETA | No full recovery ETA | No self-made ETAs | No committed ETA |
 | Next update | 10:30 ICT | 10:30 ICT / case follow-up | 10:45 ICT |
 | Data visibility | Public summary | Restricted case data | Tenant-specific, authorized |
 
-Các mốc khác nhau vì audience và quy trình khác nhau; chúng phải được quản lý trong một lịch có owner, không được tự phát sinh trong từng kênh.
+Clocks differ because audiences and workflows differ; manage them inside one owned schedule rather than inventing them per channel.
 
-## 19. Tình huống thực hành: Account Manager đã gửi thông tin sớm hơn status page
+## 19. Practice Scenario: Account Manager Sends Ahead of Status Page
 
-Một Account Manager nhận tin nhắn từ bridge rằng “web đã ổn”, rồi gửi email cho khách hàng nói “Checkout đã phục hồi hoàn toàn”. Sau đó status page vẫn là Monitoring vì Mobile và reconciliation còn mở.
+An Account Manager hears "web looks good" on the bridge and emails a customer saying "Checkout fully recovered." Meanwhile the status page stays at Monitoring because Mobile and reconciliation remain open.
 
-### 19.1. Phân tích vấn đề
+### 19.1. Issue Analysis
 
-- Câu “web đã ổn” có thể chỉ là một quan sát, chưa phải recovery confirmation.
-- Account Manager không kiểm tra scope/tenant và authority.
-- Email đã biến thông tin một component thành tuyên bố toàn dịch vụ.
-- Status page và customer email mâu thuẫn.
-- Khách hàng có thể hành động dựa trên lời xác nhận sai.
+- "Web looks good" may be an early observation, not recovery confirmation.
+- Account Manager skipped checking scope/tenant and authority.
+- Email turned one component signal into a service-wide recovery claim.
+- Status page and customer email now contradict.
+- Customer could act on false confirmation.
 
-### 19.2. Hành động xử lý
+### 19.2. Remediation Actions
 
-1. Báo Account Lead, IC và Comms.
-2. Xác minh Web, Mobile, tenant và transaction scope.
-3. Dừng các email tương tự đang lên lịch.
-4. Soạn correction nêu rõ Web trong scope đã xác minh, phần còn mở.
-5. Xác định khách hàng/recipient đã nhận email.
-6. Approver duyệt correction.
-7. Account Manager gửi follow-up trực tiếp tới đúng khách hàng.
-8. Support nhận brief để xử lý các case có thể phát sinh.
-9. Canonical brief ghi incident, claim và approval history.
-10. Postmortem xem lại access to bridge, training, approval và message workflow.
+1. Alert Account Lead, IC, and Comms.
+2. Verify Web, Mobile, tenant, and transaction scope.
+3. Pause similar scheduled emails.
+4. Draft correction clarifying Web in verified scope vs. remaining open items.
+5. Identify customers/recipients who got the email.
+6. Obtain approver sign-off on correction.
+7. Account Manager sends direct follow-up to exact recipients.
+8. Support gets brief for potential inquiries.
+9. Log incident, claim, and approval trail in canonical brief.
+10. Postmortem inspects bridge access, training, approvals, and workflow.
 
-### 19.3. Bài học
+### 19.3. Takeaway
 
-Account Manager cần nhận thông tin từ brief hoặc Comms-approved delta. Một câu nghe được trong bridge chưa đủ để gửi thành customer commitment.
+Account Managers must work from canonical briefs or Comms-approved deltas. Overheard bridge chatter never authorizes customer commitments.
 
-## 20. Tình huống thực hành: Support macro cũ vẫn đang được dùng
+## 20. Practice Scenario: Stale Support Macro Still in Use
 
-Status page đã đổi workaround từ v1 sang v2. v2 bổ sung điều kiện không retry khi transaction Pending/Unknown. Một nhóm agent vẫn dùng macro v1.
+Status page swapped workaround v1 to v2, adding "do not retry Pending/Unknown." One agent group still fires macro v1.
 
-### 20.1. Rủi ro
+### 20.1. Risks
 
-- Người dùng có thể gửi lại giao dịch chưa rõ.
-- Support tạo ra hướng dẫn trái với status page.
-- Agent không biết version nào có hiệu lực.
-- Macro cũ có thể vẫn xuất hiện trong ticket template hoặc saved reply.
+- Users may resubmit unclear transactions.
+- Support contradicts the status page.
+- Agents cannot tell which version is active.
+- Old macros linger inside ticket templates or saved replies.
 
-### 20.2. Cách xử lý
+### 20.2. Resolution
 
-- Workaround owner xác nhận v2 là bản active.
-- Support Lead pause/retire v1 trong công cụ.
-- Phát agent brief với nội dung thay đổi và lý do.
-- Yêu cầu ACK theo shift/queue.
-- Kiểm tra ticket sample và saved replies.
-- Xác định case đã nhận v1 để follow-up nếu cần.
-- Status/help page giữ link tới v2.
-- Audit ghi thời điểm retire v1 và active v2.
+- Workaround owner confirms v2 active.
+- Support Lead pauses/retires v1 in tooling.
+- Send agent brief detailing changes and rationale.
+- Require shift/queue ACK.
+- Audit ticket samples and saved replies.
+- Identify cases given v1 for follow-up if needed.
+- Status/help pages link strictly to v2.
+- Audit records v1 retirement and v2 activation times.
 
-### 20.3. Không chỉ gửi một email “macro đã đổi”
+### 20.3. Do Not Merely Email "Macro Changed"
 
-Cần xác nhận agent thực sự không còn dùng được macro cũ, hoặc có cảnh báo rõ. Nếu công cụ không hỗ trợ disable, đánh dấu superseded, thông báo trong queue và theo dõi adoption.
+Verify agents can no longer fire the old macro, or attach clear warnings. If tools cannot disable macros, mark superseded, announce in queues, and audit adoption.
 
-## 21. Điều phối khi có nhiều khách hàng và nhiều account team
+## 21. Coordinating Multiple Customers and Account Teams
 
-Một incident lớn có thể ảnh hưởng nhiều enterprise customer. Account team có thể có thông tin riêng về contract, timezone, contact và business workflow.
+Major incidents hit multiple enterprise buyers. Account teams hold vital contract, timezone, contact, and workflow context.
 
-### 21.1. Account impact matrix
+### 21.1. Account Impact Matrix
 
 | Account segment | Scope status | Contact owner | Required update | Data access |
 | --- | --- | --- | --- | --- |
@@ -883,214 +883,206 @@ Một incident lớn có thể ảnh hưởng nhiều enterprise customer. Accou
 | Tenant C | Not observed in current scope | AM-C | No proactive claim until verified | Standard account view |
 | Partner P1 | Callback delay | Partner AM | Technical partner update | Partner portal |
 
-Không dùng bảng ví dụ để tự phân loại khách hàng thật. Mapping phải từ source có thẩm quyền.
+Never classify real customers from an example table. Mapping requires authoritative sources.
 
-### 21.2. Tránh gửi sai customer scope
+### 21.2. Avoiding Mis-Scoped Customer Sends
 
-Trước khi gửi:
-- Xác minh tenant ID và legal entity.
-- Kiểm tra contact đang active.
-- Xác định ngôn ngữ/timezone.
-- Xác nhận contract/notification obligations.
-- Loại bỏ thông tin của tenant khác.
-- Kiểm tra nội dung có cần NDA/private channel.
-- Ghi người gửi, approver và delivery evidence.
+Before sending:
+- Verify tenant ID and legal entity.
+- Confirm active contacts.
+- Confirm language/timezone.
+- Check contract/notification obligations.
+- Strip other tenants' info.
+- Check NDA/private channel requirements.
+- Log sender, approver, and delivery evidence.
 
-### 21.3. Account update có thể cần cadence riêng
+### 21.3. Account Updates May Need Dedicated Cadence
 
-Một khách hàng có thể cần call hoặc written update theo thỏa thuận; khách hàng khác chỉ cần status page. Ghi riêng next update, owner và channel trong schedule. Không để Account Manager hứa một cadence mà đội kỹ thuật/Comms không biết.
+One customer may require calls or written updates per agreement; another just needs the status page. Record distinct next updates, owners, and channels in the schedule. Never let Account Managers promise cadences unknown to engineering/Comms.
 
-## 22. Đo mức nhất quán và chất lượng phối hợp
+## 22. Measuring Consistency and Coordination Quality
 
-Đo số message đã gửi không đủ. Cần biết các kênh có cùng facts, người sở hữu có ACK và người nhận có hiểu đúng không.
+Counting sent messages is insufficient. Verify channels share facts, owners ACK, and readers comprehend accurately.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| **Cross-channel fact consistency** | Claims/scope/status/guidance có khớp không | Audit sample các message cùng incident/version. |
-| **Brief-to-channel latency** | Thời gian từ brief update tới từng channel update | Tìm bottleneck publish/approval/handoff. |
-| **Channel freshness** | Bản hiện hành có dùng brief version mới không | Phát hiện macro/email/page stale. |
-| **Acknowledgement coverage** | Support/Account/channel owners đã ACK chưa | Phân biệt task assigned và owner nhận việc. |
-| **Correction rate** | Nội dung cần correction do sai fact/scope/version | Phân loại nguyên nhân hệ thống. |
-| **Out-of-scope communication** | Gửi nhầm tenant/audience hoặc lộ dữ liệu | Theo dõi nghiêm ngặt và review access controls. |
-| **Support answer variance** | Agent trả lời khác nhau cho cùng loại case | Review macro, training và source visibility. |
-| **Account commitment adherence** | Account update giữ mốc đã hứa | Đánh giá owner, capacity và escalation. |
-| **Customer comprehension** | Người nhận hiểu impact và next action | Feedback, ticket sampling và account follow-up. |
-| **Stale content exposure** | Người dùng/agent còn tiếp xúc nội dung cũ | Theo dõi retire, cache, scheduled messages và saved replies. |
+| **Cross-channel fact consistency** | Do claims/scope/status/guidance match? | Audit sample messages per incident/version. |
+| **Brief-to-channel latency** | Time from brief update to each channel update | Spot publish/approval/handoff bottlenecks. |
+| **Channel freshness** | Do live channels reflect latest brief version? | Catch stale macros/emails/pages. |
+| **Acknowledgement coverage** | Did Support/Account/channel owners ACK? | Separate task assignment from owner commitment. |
+| **Correction rate** | Notices corrected due to wrong fact/scope/version | Categorize systemic causes. |
+| **Out-of-scope communication** | Wrong tenant/audience or leaked info | Monitor strictly and review access controls. |
+| **Support answer variance** | Agents giving different answers to matching cases | Review macros, training, source visibility. |
+| **Account commitment adherence** | Account updates hitting promised clocks | Evaluate owners, capacity, escalation. |
+| **Customer comprehension** | Recipients grasp impact and next actions | Feedback, ticket sampling, account follow-ups. |
+| **Stale content exposure** | Users/agents still seeing old copy | Monitor retirements, caches, scheduled sends, saved replies. |
 
-### 22.1. Cân bằng tốc độ và tính chính xác
+### 22.1. Balancing Speed and Accuracy
 
-Không tối ưu latency bằng cách bỏ review. Không tối ưu consistency bằng cách buộc mọi nhóm chờ một bản dài nếu có hướng dẫn an toàn cần phát sớm. Thiết kế fast path đã được phê duyệt cho các loại delta khẩn, có owner và audit.
+Never boost speed by skipping reviews. Never enforce consistency by forcing urgent safety warnings to wait on long docs. Design approved fast paths for critical deltas with owners and audits.
 
-### 22.2. Câu hỏi postmortem không đổ lỗi
+### 22.2. Blameless Postmortem Questions
 
-- Canonical brief có dễ tìm và cập nhật không?
-- Ai sở hữu facts và ai có quyền sửa?
-- Support/Account có nhận đúng version không?
-- Tại sao một kênh stale và không ai phát hiện?
-- Có thông tin nào bị chuyển từ giả thuyết thành fact?
-- Tenant mapping có đáng tin và được bảo vệ?
-- Agent có thể tìm được macro active nhanh không?
-- Account Manager có dùng thông tin ngoài brief?
-- Correction có tới đúng recipient đã nhận bản cũ?
-- Handoff có owner/ACK và deadline?
-- Công cụ có phân biệt sent/delivered/acknowledged không?
+- Was the canonical brief easy to locate and update?
+- Who owned facts and edit authority?
+- Did Support/Account receive the exact right version?
+- Why did a channel go stale unnoticed?
+- Were hypotheses promoted into facts anywhere?
+- Was tenant mapping reliable and access-controlled?
+- Could agents quickly spot active macros?
+- Did Account Managers pull info outside the brief?
+- Did corrections reach all recipients of old copy?
+- Did handoffs carry owners/ACKs and deadlines?
+- Did tooling distinguish sent/delivered/acknowledged?
 
-Action item nên có owner, tiêu chí nghiệm thu và mốc kiểm tra: ví dụ channel matrix tự động cảnh báo source version cũ, retire macro cũ, hoặc tạo account impact list có kiểm soát quyền.
+Action items need owners, acceptance criteria, and check-ins—like channel matrices alerting on old source versions, automated macro retirement, or permissioned account impact lists.
 
-## 23. Checklist đồng bộ ba nhóm
+## 23. Three-Group Sync Checklist
 
-**Trước khi soạn nội dung:**
+**Before drafting:**
 
-- [ ] Incident ID và canonical brief hiện hành rõ.
-- [ ] Scope, impact, as-of, verified facts và unknowns có nguồn.
-- [ ] Workaround/ETA/guidance có version và approval nếu áp dụng.
-- [ ] Audience, privacy class và contract boundary được xác định.
-- [ ] Owner, reviewer, approver và channel owner rõ.
+- [ ] Incident ID and active canonical brief clear.
+- [ ] Scope, impact, `as_of`, verified facts, and unknowns sourced.
+- [ ] Workaround/ETA/guidance versioned and approved if applicable.
+- [ ] Audience, privacy tier, and contract bounds set.
+- [ ] Owners, reviewers, approvers, and channel owners clear.
 
-**Trước khi phát:**
+**Before sending:**
 
-- [ ] Status page dùng đúng public scope.
-- [ ] Support macro có eligibility, do/don't, escalation và version.
-- [ ] Account update dùng đúng tenant/contact/contract.
-- [ ] Các bản được tạo từ cùng brief version hoặc có lý do khác biệt rõ.
-- [ ] Không lộ PII, secrets, tenant khác hoặc nội dung restricted.
-- [ ] ETA và next update không bị nhầm.
-- [ ] Approval gắn với đúng version/audience/channel.
-- [ ] Có recipient/channel list và owner gửi.
+- [ ] Status page uses proper public scope.
+- [ ] Support macro includes eligibility, do/don't, escalation, version.
+- [ ] Account update targets right tenant/contact/contract.
+- [ ] All variants derive from one brief version or document clear scope deltas.
+- [ ] Zero PII, secrets, cross-tenant leaks, or restricted data.
+- [ ] ETA and next update kept distinct.
+- [ ] Approval matches exact version/audience/channel.
+- [ ] Recipient/channel list and sender owner ready.
 
-**Sau khi phát:**
+**After sending:**
 
-- [ ] Status page hiển thị đúng.
-- [ ] Support Lead ACK macro và agent brief.
-- [ ] Account Lead ACK customer updates và mốc tiếp.
-- [ ] Delivery/publish evidence được lưu.
-- [ ] Channel matrix đánh dấu verified/stale/failed/unknown.
-- [ ] Nội dung cũ được retire hoặc supersede.
-- [ ] Correction tới đúng người đã nhận bản sai.
-- [ ] Next update và handoff có owner.
+- [ ] Status page renders accurately.
+- [ ] Support Lead ACKed macro and agent brief.
+- [ ] Account Lead ACKed customer updates and next clocks.
+- [ ] Delivery/publish evidence logged.
+- [ ] Channel matrix marks verified/stale/failed/unknown.
+- [ ] Old copy retired or superseded.
+- [ ] Corrections reached recipients of bad copy.
+- [ ] Next update and handoffs carry owners.
 
-**Khi incident kết thúc:**
+**At incident close:**
 
-- [ ] Status page chuyển trạng thái theo recovery criteria.
-- [ ] Support đóng/đổi macro và xử lý case còn mở.
-- [ ] Account Manager xác nhận trạng thái/follow-up với khách hàng.
-- [ ] Scheduled messages cũ được hủy.
-- [ ] Help article/workaround được retire hoặc cập nhật.
-- [ ] Audit, version history và recipient list được lưu.
-- [ ] Action item postmortem có owner.
+- [ ] Status page transitioned per recovery criteria.
+- [ ] Support closed/swapped macros and handles remaining cases.
+- [ ] Account Managers confirm status/follow-ups with buyers.
+- [ ] Old scheduled messages cancelled.
+- [ ] Help articles/workarounds retired or updated.
+- [ ] Audits, version history, and recipient logs saved.
+- [ ] Postmortem action items owned.
 
-## 24. Bài tập thực hành và gợi ý đáp án
+## 24. Practice Exercises and Suggested Answers
 
-### Bài tập A — Một brief, ba thông điệp
+### Exercise A — One Brief, Three Messages
 
-Canonical brief nói: Checkout Web APAC đạt end-to-end; Mobile còn lỗi; transaction reconciliation chưa xong; không có ETA full recovery; không retry transaction Unknown.
+Canonical brief states: Web Checkout APAC passed end-to-end; Mobile still failing; transaction reconciliation incomplete; no full recovery ETA; do not retry Unknown transactions.
 
-**Yêu cầu:** Viết một status update, một Support macro delta và một Account update.
+**Task:** Write a status update, a Support macro delta, and an Account update.
 
-*Gợi ý đáp án:* Status page nêu Web/Mobile và unknown ở mức tổng quan; Support thêm transaction lookup và do/don't; Account update chỉ nêu tenant đã xác minh và đầu mối riêng. Cả ba giữ cùng facts/as-of và không tuyên bố toàn bộ service recovered.
+*Suggested answer:* Status page covers Web/Mobile and unknowns at general scope; Support adds transaction lookups and do/don't; Account update specifies verified tenant and private contact. All three share identical facts/`as_of` without claiming full service recovery.
 
-### Bài tập B — Phát hiện version stale
+### Exercise B — Spotting Stale Versions
 
-Brief v8 đã được duyệt; status page dùng source v8; Support macro v6 dùng source v7; Account email v3 dùng source v8 nhưng chứa ETA cũ.
+Brief v8 is approved; status page runs source v8; Support macro v6 runs source v7; Account email v3 tags source v8 yet still quotes an old ETA.
 
-**Yêu cầu:** Xác định kênh nào stale và cách xử lý.
+**Task:** Identify stale channels and remediation.
 
-*Gợi ý đáp án:* Support macro stale theo source version; Account email có thể stale về claim dù source tag mới, cần so sánh nội dung; status page cần kiểm tra freshness và display. Giao owner sửa, review/approve lại, retire macro/email scheduled cũ và ACK.
+*Suggested answer:* Support macro is stale by source version; Account email is stale by claim content despite fresh tag, requiring text comparison; status page needs freshness and live display checks. Assign owners to fix, re-review/approve, retire old macro/scheduled email, and collect ACKs.
 
-### Bài tập C — Mâu thuẫn về recovery
+### Exercise C — Recovery Conflict
 
-Account Manager nói “tenant đã phục hồi”, status page vẫn Monitoring.
+Account Manager says "tenant recovered," status page still shows Monitoring.
 
-**Yêu cầu:** Nêu dữ kiện cần kiểm tra trước khi correction.
+**Task:** List facts to check before issuing a correction.
 
-*Gợi ý đáp án:* Tenant mapping, component/region, user journey, thời điểm và test evidence; status page scope; claim và approval của account note. Nếu tenant Web đã phục hồi còn Mobile/tenant khác mở, correction cần giới hạn scope, không buộc status tổng thể thành Resolved.
+*Suggested answer:* Tenant mapping, component/region, user journey, timestamp, and test evidence; status page scope; account note claims and approvals. If the tenant's Web recovered while Mobile/other tenants stay open, the correction bounds scope rather than forcing global Resolved.
 
-### Bài tập D — Support hướng dẫn retry
+### Exercise D — Support Advises Retries
 
-Một agent khuyên khách hàng gửi lại giao dịch timeout; brief ghi transaction outcome Unknown và không retry.
+An agent told a customer to resend a timed-out transaction; brief states transaction outcome Unknown and forbids retries.
 
-**Yêu cầu:** Hành động ngay và follow-up.
+**Task:** Immediate actions and follow-up.
 
-*Gợi ý đáp án:* Dừng macro/hướng dẫn sai, báo Support Lead/Payments/Comms, xác định ticket và recipient có thể đã nhận, liên hệ qua kênh xác thực để kiểm tra, phát macro đúng version, ghi audit và xem nguyên nhân macro stale/training.
+*Suggested answer:* Halt bad macro/advice, alert Support Lead/Payments/Comms, find affected tickets and recipients, reach out via authenticated channels to check states, push right macro version, log audit, and inspect macro staleness/training gaps.
 
-### Bài tập E — Account update nhầm tenant
+### Exercise E — Account Update Sent to Wrong Tenant
 
-Email riêng của Tenant A được gửi nhầm cho Tenant B.
+Tenant A's private email went out to Tenant B.
 
-**Yêu cầu:** Nêu quy trình xử lý và nhóm cần tham gia.
+**Task:** Outline response workflow and teams involved.
 
-*Gợi ý đáp án:* Kích hoạt privacy/security incident process theo policy; báo IC/Privacy/Security/Account leadership; xác định nội dung và recipients; không tự gửi thêm dữ liệu; làm theo quy trình notification/correction; lưu audit và đánh giá tenant mapping/access controls. Không xử lý như một lỗi câu chữ thông thường.
+*Suggested answer:* Trigger privacy/security incident process per policy; notify IC/Privacy/Security/Account leadership; confirm exposed content and recipients; halt further sends; execute notification/correction procedures; preserve audit and audit tenant mapping/access controls. Never treat as a minor typo.
 
-### Bài tập F — Kênh status page không hoạt động
+### Exercise F — Status Page Channel Down
 
-Status page provider timeout; Support và Account vẫn cần cập nhật.
+Status page provider times out; Support and Account still need updates.
 
-**Yêu cầu:** Xác định cách duy trì canonical facts và tránh duplicate khi provider phục hồi.
+**Task:** Explain how to preserve canonical facts and avoid duplicates once the provider returns.
 
-*Gợi ý đáp án:* Brief tiếp tục là nguồn chuẩn; Comms kích hoạt fallback đã duyệt; Support/Account nhận cùng brief version và ACK; kiểm tra provider update ID/history trước retry; khi phục hồi reconcile message history và link canonical.
+*Suggested answer:* Brief stays canonical; Comms triggers approved fallback; Support/Account receive matching brief version and ACK; inspect provider update ID/history before retrying; on recovery reconcile history and link back to canonical page.
 
-### Bài tập G — Event quan trọng chỉ ảnh hưởng một customer
+### Exercise G — Major Event Affecting One Customer Only
 
-Một tenant enterprise phát hiện lỗi riêng; public metrics chưa đổi. Account Manager cần thông báo khách hàng, Support cần kiểm tra case, status page chưa cần thay đổi.
+One enterprise tenant hits a unique bug; public metrics stay flat. Account Manager must inform customer, Support needs case steps, status page needs no change yet.
 
-**Yêu cầu:** Quyết định channel impact và ghi lý do.
+**Task:** Decide channel impacts and document rationale.
 
-*Gợi ý đáp án:* Cập nhật brief với tenant-specific scope ở nơi restricted; Account gửi customer update đã duyệt; Support nhận case guidance; public page giữ nguyên nếu không có public impact theo policy. Ghi rõ status page đã được đánh giá và chưa có delta công khai.
+*Suggested answer:* Update brief with restricted tenant-specific scope; Account sends approved customer update; Support gets case guidance; public page stays unchanged per non-public impact policy. Document that status page was evaluated with no public delta.
 
-### Bài tập H — Diễn tập end-to-end
+### Exercise H — End-to-End Drill
 
-Chia nhóm thành IC, Scribe, Technical Verifier, Comms Lead, Status Publisher, Support Lead, Account Lead, Privacy Reviewer và Approver. Người hướng dẫn cung cấp:
+Assign IC, Scribe, Technical Verifier, Comms Lead, Status Publisher, Support Lead, Account Lead, Privacy Reviewer, and Approver. Facilitator injects:
 
-1. Checkout APAC tăng timeout.
-2. Canonical brief v1 chỉ có impact sơ bộ.
-3. Status page đăng update v1.
-4. Support nhận macro v1 nhưng chưa ACK.
-5. Account Manager nhận tin trong bridge và gửi email riêng không qua approval.
-6. Payments phát hiện transaction Unknown; guidance phải đổi.
-7. Web phục hồi, Mobile vẫn lỗi.
-8. Status page chuyển Monitoring nhưng Account email nói Resolved.
-9. Macro cũ vẫn được dùng ở một queue.
-10. Một email scheduled chứa ETA cũ.
-11. Status page provider timeout.
-12. Incident Resolved trong scope; follow-up reconciliation còn mở.
+1. Checkout APAC timeouts spike.
+2. Canonical brief v1 holds preliminary impact.
+3. Status page posts update v1.
+4. Support gets macro v1 without ACK.
+5. Account Manager hears bridge chatter and sends unapproved private email.
+6. Payments finds Unknown transactions; guidance must shift.
+7. Web recovers, Mobile still fails.
+8. Status page shows Monitoring while Account email says Resolved.
+9. Old macro still fires in one queue.
+10. A scheduled email carries an old ETA.
+11. Status page provider times out.
+12. Incident Resolved in scope; reconciliation follow-ups stay open.
 
-Nhóm phải:
-- Cập nhật canonical brief và gắn nguồn.
-- Tạo ba message version phù hợp.
-- Phân công RACI, approval và channel owner.
-- Theo dõi ACK, publish/delivery/visibility.
-- Phát hiện stale và mâu thuẫn.
-- Correction tới đúng recipients.
-- Xử lý fallback và reconcile sau provider recovery.
-- Đóng/handoff các commitment và action item.
+Team must update canonical brief with sources; generate three tailored message versions; assign RACI, approvals, and channel owners; track ACKs, publish/delivery/display; detect staleness and conflicts; correct exact recipients; execute fallbacks and post-outage reconciliation; and close/hand off commitments and action items.
 
-**Tiêu chí đánh giá:** Mọi kênh truy về cùng facts/version; audience và privacy đúng; không có hướng dẫn retry trái brief; stale channel được phát hiện; correction tới đúng người; mỗi kênh có owner/ACK và audit.
+**Evaluation criteria:** Every channel traces to matching facts/versions; audience and privacy respected; zero retry advice conflicting with the brief; stale channels caught; corrections reach exact recipients; every channel carries owner/ACK and audit.
 
-## 25. Câu hỏi ôn tập
+## 25. Review Questions
 
-1. Vì sao status page, Support và Account Management cần cùng một nguồn facts?
-2. Canonical incident brief cần có những trường nào?
-3. Fact, interpretation, decision và public message khác nhau thế nào?
-4. Vì sao không nên dùng chat thread làm nguồn sự thật duy nhất?
-5. Cùng một brief được chuyển hóa khác nhau cho ba audience ra sao?
-6. Account Manager cần xác minh gì trước khi gửi customer update?
-7. Support macro cần bổ sung thông tin gì ngoài status page?
-8. Vai trò nào sở hữu impact, verification, content, approval và publishing?
-9. Delta nào cần phát sớm tới các kênh?
-10. Khi nào một delta chỉ ảnh hưởng một channel?
-11. Brief version và message version khác nhau thế nào?
-12. Sent, delivered, acknowledged và verified visible khác nhau ra sao?
-13. Làm thế nào phát hiện một macro hoặc account note stale?
-14. Khi các kênh mâu thuẫn, cần xác minh scope và source như thế nào?
-15. Khi nào hai câu khác nhau có thể cùng đúng do khác scope?
-16. Vì sao không đưa tenant detail hoặc PII lên public status page?
-17. Workaround version thay đổi cần đồng bộ những kênh nào?
-18. Vì sao Support/Account không được tự tạo ETA?
-19. Những nội dung nào cần handoff giữa các ca?
-20. Khi status page provider lỗi, làm sao giữ nguồn chuẩn và tránh duplicate?
-21. Correction phải tới những người nhận nào?
-22. Bản dịch có thể làm thay đổi certainty, scope hoặc guidance ra sao?
-23. Chỉ số nào đánh giá consistency và channel freshness?
-24. Postmortem không đổ lỗi cần tìm lỗi hệ thống nào trong quy trình đồng bộ?
+1. Why do status pages, Support, and Account Management need one shared fact source?
+2. Which fields belong in a canonical incident brief?
+3. How do facts, interpretations, decisions, and public messages differ?
+4. Why should chat threads never serve as the sole source of truth?
+5. How does one brief transform differently across the three audiences?
+6. What must an Account Manager verify before sending customer updates?
+7. What details must Support macros add beyond the status page?
+8. Which roles own impact, verification, content, approval, and publishing?
+9. Which deltas require fast cross-channel propagation?
+10. When does a delta affect only one channel?
+11. How do brief versions and message versions differ?
+12. How do sent, delivered, acknowledged, and verified visible differ?
+13. How do you detect a stale macro or account note?
+14. When channels conflict, how do you verify scope and sources?
+15. When can two differing statements both be accurate due to scope?
+16. Why keep tenant details and PII off public status pages?
+17. Which channels must sync when workaround versions shift?
+18. Why must Support/Account never invent ETAs?
+19. What details must transfer across shift handoffs?
+20. When the status page provider breaks, how do you preserve canonical facts and avoid duplicates?
+21. Which recipients must receive a correction?
+22. How can translations alter certainty, scope, or guidance?
+23. Which metrics evaluate consistency and channel freshness?
+24. What systemic flaws should blameless postmortems inspect in synchronization workflows?
 
-**Kết quả mong đợi:** Người học có thể **đồng bộ nội dung giữa hỗ trợ khách hàng, quản lý tài khoản và status page** bằng một canonical incident brief có nguồn, thời điểm, scope, version và owner. Ba nhóm tạo nội dung đúng audience, duy trì cùng facts và hướng dẫn, ACK thay đổi, phát hiện nội dung stale, sửa mâu thuẫn và bảo vệ dữ liệu khách hàng. Quy trình này giúp người dùng nhận được thông tin đáng tin cậy, Support xử lý nhất quán và Account Management điều phối đúng kỳ vọng trong suốt vòng đời incident.
+**Expected outcome:** Learners can **synchronize content across Customer Support, Account Management, and the status page** via a sourced, timestamped, scoped, versioned, owned canonical incident brief. All three teams craft audience-fit copy, maintain identical facts and guidance, ACK changes, catch stale copy, resolve conflicts, and protect customer data—delivering reliable user info, consistent Support handling, and well-calibrated customer expectations across the incident lifecycle.

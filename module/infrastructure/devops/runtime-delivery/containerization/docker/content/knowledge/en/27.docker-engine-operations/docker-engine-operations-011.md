@@ -1,16 +1,16 @@
-# Khả năng live restore và giới hạn khi daemon gián đoạn
+# Live Restore Capabilities and Limits During Daemon Interruptions
 
-Một API đang chạy trong container có thể không cần dừng chỉ vì Docker Engine daemon (`dockerd`) được nâng bản vá, gặp lỗi hoặc phải khởi động lại. Docker cung cấp tùy chọn **live restore** (`live-restore`) nhằm **giữ các container độc lập đang chạy khi Docker daemon tạm thời không khả dụng**, rồi cố gắng kết nối để quản lý lại chúng khi daemon phục hồi. Tuy nhiên, **tiến trình còn sống không đồng nghĩa dịch vụ luôn sẵn sàng**, cũng không đồng nghĩa mọi câu lệnh `docker` sẽ hoạt động trong khoảng daemon gián đoạn.
+A containerized API does not necessarily have to stop just because the Docker Engine daemon (`dockerd`) receives a patch, crashes, or restarts. Docker provides the **live restore** option (`live-restore`) to **keep standalone running containers alive while the Docker daemon is temporarily unavailable**, then attempt to reconnect and resume managing them when the daemon returns. However, **a living process does not automatically mean the service remains available**, nor does it mean `docker` CLI commands will work during the daemon outage.
 
-Bài thuộc chương **Vận hành Docker Engine**, trong mô-đun `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` về kiến trúc Docker Engine, image, container, mạng, volume, BuildKit, Compose, kiểm soát tài nguyên và bảo mật khi triển khai. Chủ đề trực tiếp là **khả năng live restore và giới hạn khi daemon gián đoạn**: phân biệt daemon/host/container, cách bật và xác minh cấu hình, điều kiện daemon kết nối lại được, rủi ro network và logging, kiểm thử gián đoạn có kiểm soát, runbook ứng cứu và chiến lược vận hành cho ứng dụng.
+This lesson belongs to the **Docker Engine Operations** chapter within module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` covering Docker Engine architecture, images, containers, networks, volumes, BuildKit, Compose, resource controls, and deployment security. Its direct focus is **live restore capabilities and limits during daemon interruptions**: distinguishing daemon/host/container layers, enabling and verifying the setting, conditions for daemon reconnection, networking and logging risks, controlled interruption testing, recovery runbooks, and application operational strategies.
 
-**Mục tiêu học tập:** sau bài bạn có thể giải thích vì sao container vẫn có thể chạy trong lúc `docker ps` lỗi; phân biệt `live-restore` với `restart: always/unless-stopped`, container healthcheck và host reboot; xác định điều kiện hỗ trợ theo nền tảng, nâng cấp và daemon settings; nhận diện rủi ro **FIFO log bị đầy**, mất Docker API và network/input gián đoạn; thiết kế bài test quan sát tiến trình độc lập với daemon; và quyết định khi nào cần maintenance window/HA/backup thay vì dựa vào một flag.
+**Learning objectives:** After this lesson, you can explain why containers can continue running while `docker ps` fails; distinguish `live-restore` from `restart: always/unless-stopped`, container healthchecks, and host reboots; identify support constraints across platforms, upgrades, and daemon settings; recognize **FIFO log buffer exhaustion**, Docker API loss, and network/input disruption risks; design a test observing process continuity independently of the daemon; and decide when to require maintenance windows/HA/backups instead of relying on one flag.
 
-> **Phạm vi an toàn:** Các bước quan sát và lab container thông thường có thể thực hiện trên Docker Engine được phép. **Không dừng/restart Docker daemon trên máy người khác, CI runner chung hoặc môi trường production để “thử” live restore**. Bài thử gián đoạn daemon là **lab tùy chọn**, chỉ dành cho VM/host Docker Engine riêng có quyền quản trị, console ngoài băng và kế hoạch khôi phục. Không có yêu cầu thực thi thay đổi daemon để hoàn thành bài.
+> **Safety scope:** Standard observation steps and container labs can run on an authorized Docker Engine. **Never stop or restart the Docker daemon on someone else's machine, a shared CI runner, or production just to "test" live restore.** The daemon-interruption exercise is an **optional lab** meant solely for a private Docker Engine VM/host with admin privileges, out-of-band console access, and a recovery plan. Modifying a daemon is not required to complete the lesson.
 
-## 1. Docker daemon khác tiến trình trong container
+## 1. The Docker Daemon Differs from Container Processes
 
-Trên Docker Engine Linux, CLI `docker` giao tiếp với Docker daemon qua Docker API; daemon quản lý images, networks, volumes và container lifecycle. Container được khởi chạy bởi runtime stack, với các tiến trình Linux và cơ chế runtime/shim phù hợp. Sau khi container chạy, **mã ứng dụng không phải một hàm được `dockerd` thực thi liên tục**; container có tiến trình của riêng nó và thường có thể tiếp tục tồn tại dù process Docker daemon chết, **nếu runtime, kernel, host, các mount và các thành phần liên quan vẫn tồn tại**.
+On Linux Docker Engine, the `docker` CLI talks to the Docker daemon via the Docker API; the daemon manages images, networks, volumes, and container lifecycles. Containers are launched by the runtime stack using Linux processes and appropriate runtime/shim mechanisms. Once a container is running, **application code is not continuously executed as a function inside `dockerd`**; the container runs its own process and can often keep running even if the Docker daemon process dies, **provided the runtime, kernel, host, mounts, and supporting components remain intact**.
 
 ```mermaid
 flowchart TB
@@ -26,64 +26,64 @@ flowchart TB
     HOST -.-> C
 ```
 
-**Điểm phân biệt:** Docker daemon là một phần quan trọng của **mặt phẳng quản lý**; container PID 1 là **workload process**; external client, network và hệ thống storage ảnh hưởng **mặt phẳng phục vụ**. Live restore không làm những tầng này trở thành một khối bất khả lỗi.
+**Key distinction:** The Docker daemon is a core part of the **management plane**; container PID 1 is the **workload process**; external clients, networks, and storage systems form the **serving plane**. Live restore does not turn all of these layers into a single fault-proof unit.
 
-### 1.1. Bốn câu hỏi khi daemon gián đoạn
+### 1.1. Four Questions During a Daemon Interruption
 
-1. **Container PID 1 còn sống không?** Có thể còn khi live restore hoạt động; cần bằng chứng ngoài CLI nếu API không phản hồi.
-2. **Ứng dụng có tiếp tục xử lý nghiệp vụ không?** Chỉ khi process, dependencies, network, volumes và nguồn tài nguyên vẫn khả dụng.
-3. **Docker API có phản hồi không?** Khi daemon không chạy/không kết nối được thì `docker ps/inspect/exec/logs/start/stop` thường không hoạt động.
-4. **Daemon mới có gắn lại và quản lý được container cũ không?** Phụ thuộc version, state, network/storage driver và các daemon options; không được bảo đảm trong mọi trường hợp.
+1. **Is container PID 1 still alive?** Possibly yes when live restore is active; requires non-CLI evidence while the API is unresponsive.
+2. **Does the app keep serving business requests?** Only while its process, dependencies, network, volumes, and resources stay healthy.
+3. **Does the Docker API respond?** While the daemon is stopped/unreachable, `docker ps/inspect/exec/logs/start/stop` normally fail.
+4. **Can the new daemon reattach and manage old containers?** Depends on versions, state, network/storage drivers, and daemon options; never guaranteed in every case.
 
-### 1.2. Ví dụ dễ nhầm
+### 1.2. An Easy-to-Confuse Example
 
 ```text
-Trạng thái trước gián đoạn:
+Before interruption:
   dockerd: UP
   Container PID 1: UP
-  Docker CLI: dùng được
-  HTTP endpoint: dùng được
+  Docker CLI: works
+  HTTP endpoint: works
 
-Trong gián đoạn dockerd (live restore có hiệu lực):
+During dockerd interruption (live restore active):
   dockerd: DOWN
-  Container PID 1: CÓ THỂ VẪN UP
-  Docker CLI/API: KHÔNG DÙNG ĐƯỢC
-  HTTP endpoint: CÓ THỂ tiếp tục, nhưng KHÔNG ĐƯỢC BẢO ĐẢM
+  Container PID 1: MAY STAY UP
+  Docker CLI/API: UNAVAILABLE
+  HTTP endpoint: MAY CONTINUE, NOT GUARANTEED
 
-Sau daemon phục hồi và tái kết nối thành công:
+After daemon recovers and reconnects cleanly:
   dockerd: UP
-  Container PID 1: nếu còn, vẫn là instance cũ
-  Docker CLI/API: dùng lại được
-  HTTP endpoint: xác minh thực tế
+  Container PID 1: if alive, still the old instance
+  Docker CLI/API: works again
+  HTTP endpoint: verify directly
 ```
 
-Một lệnh `curl` thành công trong khoảng daemon không phản hồi là **bằng chứng ứng dụng và đường mạng đo được còn phục vụ**, không chứng minh mọi container hoặc mọi phụ thuộc trên host đều tốt.
+A successful `curl` while the daemon is unresponsive proves **the application and measured network path still serve traffic**, not that every container or host dependency is healthy.
 
-## 2. Live restore làm gì và không làm gì?
+## 2. What Does Live Restore Do—and What Does It NOT Do?
 
-Docker Docs định nghĩa **live restore** là tùy chọn cho phép giữ **running standalone containers** khi Docker daemon không còn khả dụng, giảm gián đoạn trong các tình huống daemon crash, maintenance hoặc daemon patch upgrade tương thích.
+Docker Docs define **live restore** as an option keeping **running standalone containers** alive when the Docker daemon becomes unavailable, reducing disruption during daemon crashes, maintenance, or compatible daemon patch upgrades.
 
-| Khả năng | Live restore có đáp ứng? | Diễn giải |
+| Capability | Provided by live restore? | Explanation |
 | --- | --- | --- |
-| Giữ container đang chạy khi `dockerd` tạm dừng | **Có thể**, khi được bật và điều kiện runtime/host phù hợp | Đây là mục tiêu chính |
-| Docker CLI quản lý container khi daemon không khả dụng | **Không** | API socket không đáp ứng request |
-| Tự tạo/restart container khi application process chết | **Không** | Cần restart policy/monitor/orchestrator tương ứng |
-| Tự khởi động container sau host reboot | **Không theo cơ chế live restore** | Host/VM reboot dừng tiến trình; dùng policy và recovery riêng |
-| Đảm bảo HTTP/TCP traffic không gián đoạn | **Không** | Networking, forwarding và user input có thể gián đoạn |
-| Đảm bảo log không mất hoặc không block | **Không** | FIFO buffer/log path có giới hạn |
-| Đảm bảo tương thích mọi nâng cấp daemon | **Không** | Docker Docs chỉ hỗ trợ **patch releases** theo điều kiện |
-| Giữ mọi daemon object được quản lý bình thường | **Không** | Control plane không hoạt động khi daemon down |
-| Giữ named volume dữ liệu khi daemon gián đoạn | **Không phải nhiệm vụ chính** | Volume có lifecycle và backing store riêng; không phải backup |
-| Quản lý Swarm service tasks theo live restore | **Không** | Swarm có cơ chế riêng |
-| Tự tạo HA giữa nhiều host | **Không** | Một host vẫn là một failure domain |
+| Keep running containers alive during brief `dockerd` downtime | **Possible**, when enabled and runtime/host conditions fit | Primary purpose |
+| Use Docker CLI to manage containers while daemon is down | **No** | API socket cannot serve requests |
+| Recreate/restart a container if the app process dies | **No** | Requires restart policy/monitor/orchestrator |
+| Auto-start containers after a host reboot | **Not via live restore** | Host/VM reboot stops processes; uses restart policies/recovery |
+| Guarantee zero HTTP/TCP traffic drops | **No** | Networking, forwarding, and input can still be disrupted |
+| Guarantee zero log loss or zero log blocking | **No** | FIFO buffer/log path is bounded |
+| Guarantee compatibility across all daemon upgrades | **No** | Docker Docs support **patch releases** under conditions |
+| Keep all daemon objects manageable normally | **No** | Control plane is down while daemon is down |
+| Protect named volume data during daemon outage | **Not its job** | Volumes have independent lifecycles/backing stores; not backups |
+| Manage Swarm service tasks under live restore | **No** | Swarm uses its own mechanism |
+| Create multi-host HA automatically | **No** | One host remains one failure domain |
 
-**Quy tắc tư duy:** live restore giúp **một số workload không cần khởi động lại** khi daemon chập chờn; nó **không đưa Docker Engine thành nền tảng high availability** hay thay thế việc quan sát ứng dụng từ ngoài host.
+**Guiding rule:** live restore lets **certain workloads avoid restarting** when the daemon blips; it **never turns Docker Engine into a high-availability platform** or replaces external application monitoring.
 
-## 3. Phân biệt live restore, restart policy và healthcheck
+## 3. Distinguishing Live Restore, Restart Policy, and Healthcheck
 
-Ba cơ chế thường xuất hiện cạnh nhau nhưng giải quyết **ba loại sự kiện khác nhau**.
+These three mechanisms often appear side by side yet address **three different types of events**.
 
-### 3.1. Live restore là cấu hình ở cấp daemon
+### 3.1. Live Restore Is a Daemon-Level Configuration
 
 ```json
 {
@@ -91,9 +91,9 @@ Ba cơ chế thường xuất hiện cạnh nhau nhưng giải quyết **ba lo�
 }
 ```
 
-Khi daemon tạm không khả dụng, container đã chạy có thể tiếp tục sống. Tùy chọn này không ra lệnh Docker khởi động một container mới nếu PID 1 tự thoát.
+When the daemon becomes temporarily unavailable, already-running containers can stay alive. This setting does not instruct Docker to start a new container if PID 1 exits on its own.
 
-### 3.2. Restart policy là cấu hình ở cấp container
+### 3.2. Restart Policy Is a Container-Level Configuration
 
 ```bash
 docker run -d --name demo-worker \
@@ -101,9 +101,9 @@ docker run -d --name demo-worker \
   alpine:3.23 sh -c 'while :; do sleep 60; done'
 ```
 
-Ví dụ dùng container `demo-worker`; **không chạy trên daemon có container cùng tên**. `--restart unless-stopped` yêu cầu Docker khởi động lại workload nếu container exit khi policy được daemon thực thi và đáp ứng điều kiện; nó không bảo đảm process không chết lần nào. Docker docs có quy tắc đặc biệt khi container bị dừng thủ công hoặc mới start chưa đủ thời gian.
+The example uses `demo-worker`; **do not run on a daemon with an existing container of the same name**. `--restart unless-stopped` tells Docker to restart the workload if the container exits while the daemon enforces policies and conditions match; it never prevents the process from dying in the first place. Docker docs also specify rules for manual stops and short-lived startup failures.
 
-### 3.3. Healthcheck là phép đo điều kiện ứng dụng
+### 3.3. Healthcheck Measures Application Condition
 
 ```yaml
 services:
@@ -117,55 +117,55 @@ services:
       retries: 3
 ```
 
-Đây là **ví dụ cấu hình**, không phải manifest chạy được nếu chưa có image/`curl`. Healthcheck cần command tồn tại trong image. Health status là thông tin về điều kiện đã kiểm tra; trong Docker Engine thông thường, **unhealthy không tự gây restart chỉ vì có restart policy**. Nếu daemon ngừng, chính cơ chế Engine quản lý/schedule healthchecks cũng không được coi là một observer đáng tin trong thời gian đó; cần monitoring bên ngoài.
+This is a **configuration example**, not a runnable manifest without a real image/`curl`. Healthchecks require the test command to exist inside the image. Health status reports observed condition; on standard Docker Engine, **becoming `unhealthy` does not trigger automatic restarts via restart policy**. When the daemon stops, Engine healthcheck scheduling itself stops acting as a reliable observer; external monitoring is essential.
 
-### 3.4. Bảng chọn công cụ theo sự cố
+### 3.4. Incident Tool Selection Matrix
 
-| Sự cố | Live restore | Restart policy | Healthcheck | Cần bổ sung |
+| Incident | Live restore | Restart policy | Healthcheck | What else is needed |
 | --- | --- | --- | --- | --- |
-| `dockerd` restart, host còn chạy | Giúp giữ PID hiện có | Có thể áp khi container cần restart theo policy sau daemon hồi phục | Theo dõi lại khi daemon quản lý được | Endpoint/probe từ ngoài daemon |
-| App PID 1 crash | Không ngăn crash | Có thể restart theo policy | Có thể không còn process để kiểm tra | Logs, backoff, root cause |
-| App treo nhưng PID 1 còn | Không | Không tự restart chỉ vì unhealthy | Có thể báo unhealthy nếu check đúng | Watchdog/orchestrator hoặc process recovery |
-| Host reboot/power failure | Không giữ tiến trình qua reboot | Có thể khởi động lại container khi Engine lên theo policy | Kiểm tra sau start | Multi-host HA, restore, monitoring |
-| Network path hỏng | Không sửa network | Restart có thể không giải quyết | Có thể phát hiện kết nối lỗi | Network troubleshooting, routing, ingress |
-| Daemon không reconnect container cũ | Không thể bảo đảm | Không tự sửa mọi state mismatch | API khó có trạng thái đúng | Runbook reattach/recovery có kiểm soát |
-| Disk/volume đầy hoặc hỏng | Không | Không bảo vệ dữ liệu | Có thể phát hiện một phần | Storage monitoring, backup, sửa hệ thống |
+| `dockerd` restarts, host stays up | Helps keep existing PID alive | Applies if container needs restart post-recovery | Resumes once daemon manages container | Probes outside the daemon |
+| App PID 1 crashes | Does not prevent crash | May restart per policy | May lack process to check | Logs, backoff, root cause |
+| App hangs yet PID 1 remains | No | Does not restart just for `unhealthy` | Can report `unhealthy` if check catches hang | Watchdog/orchestrator or process recovery |
+| Host reboot / power failure | Does not survive reboot | May start container once Engine boots per policy | Re-check after start | Multi-host HA, restore, monitoring |
+| Broken network path | Does not fix networking | Restart may not solve it | Can detect failed connectivity | Network troubleshooting, routing, ingress |
+| Daemon fails to reconnect old container | Not guaranteed | Cannot fix state mismatches | API lacks accurate state | Controlled reattach/recovery runbook |
+| Disk/volume full or corrupt | No | Does not protect data | May detect partial failure | Storage monitoring, backups, remediation |
 
-**Không chọn “bật cả live restore và restart always” rồi coi như đã thiết kế HA.** Hai tùy chọn có thể hỗ trợ nhau trong vài tình huống nhưng không thay thế network/storage/app resilience.
+**Never check "enable both live restore and `restart: always`" and consider HA solved.** They assist in narrow scenarios yet never replace network, storage, and application resilience.
 
-## 4. Ma trận tình huống: daemon, containerd, host và orchestrator
+## 4. Scenario Matrix: Daemon, containerd, Host, and Orchestrator
 
-| Tình huống | Điều gì còn sống? | Live restore giúp đến đâu? |
+| Scenario | What stays alive? | How much does live restore help? |
 | --- | --- | --- |
-| `dockerd` process crash ngắn | Host/kernel/runtime shim còn | Có thể giữ running standalone containers |
-| `dockerd` stop/start có kế hoạch | Tùy service manager và runtime components | Giảm downtime nếu cấu hình/điều kiện đúng |
-| Reload cấu hình `dockerd` (SIGHUP) | Daemon vẫn chạy, tùy option | Không cần gián đoạn daemon khi chỉ reload option hỗ trợ |
-| Docker Engine patch upgrade tương thích | Host/runtime và metadata nhất quán | Có thể giữ containers và reconnect sau upgrade |
-| Nâng cấp **major** hoặc bỏ qua nhiều releases | Daemon/runtime/metadata có thể không tương thích | **Không bảo đảm reconnect** |
-| Thay bridge IP/graph-storage driver trong lần restart | Network/storage state thay đổi | Live restore **có thể không phục hồi quản lý** |
-| Host Linux reboot/power-off | Kernel và toàn bộ processes dừng | **Không thể giữ PID chạy xuyên reboot** |
-| Docker Desktop backend VM bị restart | Linux VM/containers có thể bị dừng | Không coi live restore là bảo đảm khi VM reboot |
-| OOM killer giết application process | Container process không còn | Không giữ được process đã chết |
-| OOM killer giết daemon nhưng process/runtime còn | Có thể còn containers, nhưng host thiếu RAM | Cơ hội giữ workload, **không chữa OOM** |
-| Containerd/runtime shim hay mount/network bị dừng | Thành phần cần để workload chạy/được quản lý không còn | Không bảo đảm tiếp tục hoặc reconnect |
-| Swarm manager mất quorum | Swarm tasks theo cơ chế orchestration riêng | Live restore **không áp cho Swarm services** |
+| Brief `dockerd` process crash | Host/kernel/runtime shims stay | Can keep running standalone containers alive |
+| Planned `dockerd` stop/start | Depends on service manager and runtime components | Reduces downtime if config/conditions match |
+| Reload `dockerd` config (`SIGHUP`) | Daemon stays running per option | No daemon interruption for supported reload options |
+| Compatible Docker Engine patch upgrade | Host/runtime and metadata remain consistent | Can keep containers alive and reconnect post-upgrade |
+| **Major** upgrade or skipping many releases | Daemon/runtime/metadata may be incompatible | **Reconnect not guaranteed** |
+| Changing bridge IP or graph-storage driver on restart | Network/storage state changed | Live restore **may fail to restore management** |
+| Linux host reboot / power-off | Kernel and all processes stop | **Cannot keep PIDs alive across reboot** |
+| Docker Desktop backend VM restart | Linux VM/containers may stop | Never rely on live restore across VM reboots |
+| OOM killer kills app process | Container process is gone | Cannot revive a dead process |
+| OOM killer kills daemon while runtime/app remain | Containers may survive, yet host is out of RAM | Chance to keep workload, **does not fix OOM** |
+| `containerd`/runtime shim, mount, or network stopped | Components needed to run/manage workload are gone | Continuation or reconnect not guaranteed |
+| Swarm manager loses quorum | Swarm tasks follow orchestration rules | Live restore **does not apply to Swarm services** |
 
-### 4.1. Swarm không phải standalone container
+### 4.1. Swarm Services Are Not Standalone Containers
 
-Docker Docs ghi rõ **live restore chỉ áp dụng standalone containers, không phải Swarm services**. Swarm manager và workers điều phối tasks; nếu manager quorum mất, running tasks có thể tiếp tục trên workers nhưng **không thể quản lý đầy đủ cho tới khi có quorum**. Đây là hành vi của Swarm, không phải bằng chứng `live-restore` bảo đảm Swarm HA.
+Docker Docs state clearly that **live restore applies only to standalone containers, not Swarm services**. Swarm managers and workers orchestrate tasks; if manager quorum is lost, running tasks may continue on workers yet **cannot be fully managed until quorum returns**. That is Swarm behavior, not proof that `live-restore` provides Swarm HA.
 
-### 4.2. Compose là CLI, không phải daemon HA
+### 4.2. Compose Is a CLI, Not Daemon HA
 
-`docker compose up` tạo containers qua Docker Engine. Sau khi Compose CLI thoát, runtime containers thường tiếp tục chạy và được quản lý bởi Engine. Khi `dockerd` không khả dụng, các lệnh `docker compose ps/logs/exec/up/down` **không có Docker API để thao tác**. Nếu containers do Compose tạo là **standalone containers**, chúng thuộc phạm vi live restore khi thỏa điều kiện; việc chúng “được tạo bằng Compose” không biến thành Swarm service.
+`docker compose up` creates containers via Docker Engine. Once Compose CLI exits, runtime containers continue running under Engine management. When `dockerd` is unavailable, `docker compose ps/logs/exec/up/down` **have no Docker API to call**. If Compose-created containers are **standalone containers**, they fall under live restore when conditions match; being "created by Compose" does not turn them into Swarm services.
 
-## 5. Cấu hình live restore ở đúng Docker daemon
+## 5. Configuring Live Restore on the Right Docker Daemon
 
-Tùy chọn `live-restore` thuộc **Docker daemon**, không phải Dockerfile, Compose service hay cấu hình container. Bật `restart: always` ở Compose **không tự bật** live restore. Ngược lại, sửa `daemon.json` của **máy khác** sẽ không có tác dụng lên Docker context bạn đang sử dụng.
+`live-restore` belongs to the **Docker daemon**, not Dockerfiles, Compose services, or container flags. Enabling `restart: always` in Compose **does not enable** live restore. Conversely, editing `daemon.json` on **another machine** has no effect on your active Docker context.
 
-### 5.1. Trước tiên xác định Docker Engine nào sẽ bị tác động
+### 5.1. First Identify Which Docker Engine Will Be Affected
 
 ```bash
-# Các lệnh chỉ đọc:
+# Read-only commands:
 docker context ls
 docker context show
 docker version
@@ -174,13 +174,13 @@ docker info --format 'live_restore={{.LiveRestoreEnabled}}'
 docker info --format 'server={{.ServerVersion}} name={{.Name}}'
 ```
 
-Nếu server không kết nối được, `docker info` sẽ lỗi; đó chưa đủ bằng chứng container đã chết. `.LiveRestoreEnabled` là trường daemon info phản ánh live restore đang có hiệu lực **khi daemon phản hồi**. Đừng nhầm giá trị trong file cấu hình với trạng thái thực đang áp dụng.
+If the server is unreachable, `docker info` fails; that alone does not prove containers died. `.LiveRestoreEnabled` is the daemon info field reflecting active live restore state **when the daemon responds**. Never confuse a value in a config file with active runtime state.
 
-Ghi lại **context, daemon identity/version, live restore status, thời gian và phạm vi workload** trước khi thay đổi. Một context tên `default` không bảo đảm đó là Docker Engine production hay local; `docker context inspect` giúp xác định endpoint.
+Record **context, daemon identity/version, live restore status, timestamp, and workload scope** before changing anything. A context named `default` does not guarantee it is local or production; `docker context inspect` confirms the endpoint.
 
-### 5.2. Daemon rootful Linux: `/etc/docker/daemon.json`
+### 5.2. Rootful Linux Daemon: `/etc/docker/daemon.json`
 
-Docker Docs khuyến nghị cấu hình qua file JSON:
+Docker Docs recommend configuring via JSON:
 
 ```json
 {
@@ -188,65 +188,65 @@ Docker Docs khuyến nghị cấu hình qua file JSON:
 }
 ```
 
-Đây là **đoạn minh họa cấu hình**, không phải chỉ thị ghi đè nguyên file `/etc/docker/daemon.json`. Trên host thật, file có thể chứa `data-root`, `log-driver`, registry mirrors, DNS, network và các options khác: **phải giữ nguyên những khóa đang dùng**, thêm/chỉnh duy nhất `live-restore` theo quy trình change management.
+This is an **illustrative config snippet**, not an instruction to overwrite all of `/etc/docker/daemon.json`. On a real host, the file may already hold `data-root`, `log-driver`, registry mirrors, DNS, networking, and other options: **preserve all existing keys**, adding/updating only `live-restore` under change management.
 
-Tình huống rootful Linux thường dùng đường dẫn:
+Rootful Linux typically uses:
 
 ```text
 /etc/docker/daemon.json
 ```
 
-Khi chạy rootless Docker Engine, file cấu hình daemon mặc định thường là:
+In rootless Docker Engine, the default daemon config file is usually:
 
 ```text
 ~/.config/docker/daemon.json
 ```
 
-nếu có `XDG_CONFIG_HOME` thì vị trí có thể là `$XDG_CONFIG_HOME/docker/daemon.json`. **Không dùng `sudo` để chỉnh nhầm rootful config nếu Docker context đang trỏ rootless daemon của user**.
+or `$XDG_CONFIG_HOME/docker/daemon.json` if `XDG_CONFIG_HOME` is set. **Never use `sudo` to edit rootful config by mistake when the Docker context targets a user's rootless daemon.**
 
-### 5.3. Kiểm tra JSON và option conflict trước khi áp dụng
+### 5.3. Check JSON and Option Conflicts Before Applying
 
-Trên Linux host riêng được phép quản trị, nếu daemon binary hỗ trợ `--validate`:
+On an authorized private Linux host, if the daemon binary supports `--validate`:
 
 ```bash
-# CHỈ ĐỌC file cấu hình, không khởi động/restart daemon:
+# READ-ONLY config check; does not start/restart the daemon:
 sudo dockerd --validate --config-file=/etc/docker/daemon.json
 ```
 
-Lệnh `dockerd --validate` kiểm tra cấu hình theo phiên bản daemon hiện có, **không chứng minh container sẽ sống qua một outage**. Kiểm tra thêm rằng option không được set **trùng** giữa `daemon.json` và flags daemon: Docker có thể từ chối khởi động hoặc reload khi có option conflict. Xác định systemd unit/override và flags đang thực thi theo quyền admin.
+`dockerd --validate` checks the config against the current daemon version; it **does not prove containers will survive an outage**. Also confirm the option is not **duplicated** between `daemon.json` and daemon flags: Docker can refuse to start or reload on option conflicts. Inspect systemd units/overrides and active flags with admin rights.
 
-**Không tự chạy** `sudo systemctl restart docker` để thử xem JSON có hợp lệ không. Nếu cấu hình sai, daemon có thể không lên; host vẫn đang có containers quan trọng cần quản lý.
+**Never run `sudo systemctl restart docker` just to see if JSON is valid.** If the config is broken, the daemon may fail to start while critical containers still need management.
 
-### 5.4. Reload Linux daemon thay vì restart chỉ để bật tùy chọn
+### 5.4. Reload Linux Daemon Instead of Restarting Just to Enable the Option
 
-Docker Docs nêu `live-restore` thuộc nhóm tùy chọn có thể **reload qua SIGHUP**. Trên host rootful dùng systemd, người có quyền và maintenance plan có thể thực hiện:
+Docker Docs note `live-restore` can be **reloaded via `SIGHUP`**. On a rootful host with systemd, authorized admins following a maintenance plan can run:
 
 ```bash
-# TÁC ĐỘNG DAEMON: chỉ admin trên VM/host riêng đã được phê duyệt.
+# AFFECTS DAEMON: only admins on an approved private VM/host.
 sudo systemctl reload docker
 
-# Khi daemon phản hồi, kiểm tra lại:
+# Once the daemon responds, verify again:
 docker info --format 'live_restore={{.LiveRestoreEnabled}}'
 ```
 
-`systemctl reload` yêu cầu daemon tải lại các option hỗ trợ; khác với `systemctl restart` vốn có thể làm `dockerd` dừng thật. Với host không dùng systemd, Docker Docs cho phép gửi **SIGHUP đến đúng `dockerd` process**, nhưng **không suy từ một PID không xác minh** hoặc phát signal tới process khác.
+`systemctl reload` tells the daemon to reload supported options, unlike `systemctl restart` which actually stops `dockerd`. On non-systemd hosts, Docker Docs permit sending **`SIGHUP` to the exact `dockerd` process**, though **never guess an unverified PID** or signal another process.
 
-**Nếu status không chuyển thành true**, xem daemon logs và option conflicts, không tiếp tục thử restart/kill trên máy có workload cần giữ. Nếu systemd unit không hỗ trợ `reload` theo bản phân phối, phải dùng tài liệu và runbook của môi trường đó.
+**If status fails to flip to `true`**, check daemon logs and option conflicts rather than trying repeated restarts/kills on a host with live workloads. If your distro's systemd unit lacks `reload` support, follow your environment's documentation and runbook.
 
-### 5.5. Cách bật bằng flag, và vì sao ít được khuyến nghị
+### 5.5. Enabling via Flag, and Why It Is Discouraged
 
-Docker daemon có flag `--live-restore`:
+The Docker daemon offers `--live-restore`:
 
 ```bash
-# MINH HỌA cú pháp, KHÔNG chạy daemon thứ hai trên host đang có workload:
+# SYNTAX ILLUSTRATION ONLY; DO NOT launch a second daemon on a host with workloads:
 dockerd --live-restore
 ```
 
-Docker Docs không khuyến nghị khởi chạy `dockerd` thủ công như phương pháp triển khai thường xuyên, vì có thể **không thừa hưởng thiết lập systemd/process manager, socket, environment, data-root và cgroup** như service thực tế. Không chạy đồng thời hai daemons dùng chung `data-root`, network/firewall hoặc socket.
+Docker Docs discourage launching `dockerd` manually as a routine deployment method because it may **miss systemd/process manager settings, sockets, environment variables, `data-root`, and cgroups** of the real service. Never run two daemons sharing `data-root`, network/firewall rules, or sockets.
 
-### 5.6. Compose không có `live_restore: true` cho mỗi service
+### 5.6. Compose Has No Per-Service `live_restore: true`
 
-Một service như:
+A service like:
 
 ```yaml
 services:
@@ -255,70 +255,70 @@ services:
     restart: unless-stopped
 ```
 
-chỉ khai báo restart policy của container. **Không tự thêm `live_restore: true` vào `services.api`** rồi kỳ vọng Compose bật tính năng daemon; đó không phải thuộc tính service hợp lệ theo cách cấu hình này.
+only declares the container's restart policy. **Never add `live_restore: true` under `services.api`** expecting Compose to enable the daemon feature; that is not a valid service property for this configuration.
 
-## 6. Giới hạn nền tảng và phiên bản
+## 6. Platform and Version Limitations
 
-### 6.1. Linux containers và Windows containers không như nhau
+### 6.1. Linux Containers vs. Windows Containers
 
-Tài liệu Docker live restore ghi rõ: **không hỗ trợ Windows containers**, nhưng **có thể hoạt động với Linux containers trên Docker Desktop for Windows**. Điều đó không có nghĩa mọi thao tác Docker Desktop app/WSL 2 backend/VM restart đều giữ được containers: **nếu Linux VM/kernel bị khởi động lại, tiến trình Linux dừng**.
+Docker live restore docs state clearly: **Windows containers are not supported**, whereas it **can work for Linux containers on Docker Desktop for Windows**. That still does not mean every Docker Desktop app/WSL 2 backend/VM restart keeps containers alive: **if the Linux VM/kernel restarts, Linux processes stop**.
 
-Trên Docker Desktop for Mac/Windows, daemon settings thường được quản lý qua **Settings → Docker Engine** trong giao diện Desktop, **không sửa `/etc/docker/daemon.json` của máy Windows/macOS** rồi mong nó áp cho backend. UI và đường dẫn settings có thể thay theo Desktop version.
+On Docker Desktop for Mac/Windows, daemon settings are managed via **Settings → Docker Engine** in the Desktop UI—**never edit `/etc/docker/daemon.json` on the Windows/macOS host** expecting it to configure the backend. UI and settings paths may vary across Desktop versions.
 
-### 6.2. Nâng cấp Docker Engine daemon
+### 6.2. Docker Engine Daemon Upgrades
 
-Theo hướng dẫn chính thức, live restore **chỉ được hỗ trợ qua nâng cấp patch releases** (tài liệu minh họa cách đặt phiên bản kiểu `YY.MM.x`), **không bảo đảm cho nâng cấp major/minor lớn**. Nếu bỏ qua nhiều phiên bản, daemon có thể **không nối lại được** với container còn chạy.
+Per official guidance, live restore is **supported only across patch releases** (documented with `YY.MM.x`-style examples), **not guaranteed across major/minor upgrades**. Skipping multiple versions can leave the daemon **unable to reconnect** to running containers.
 
-Nếu daemon không reconnect:
+If the daemon fails to reconnect:
 
-- Container PID có thể còn nhưng Docker API không quản lý được container đó.
-- Các thao tác như inspect, exec, logs, stop, attach hay update có thể không hoạt động như mong đợi.
-- Không nên tự chạy một daemon phiên bản khác liên tục với dữ liệu hiện hữu để “thử vận may”.
-- Cần runbook khôi phục có owner, maintenance window và kế hoạch dừng container thủ công **khi thực sự cần** theo chính sách host.
+- Container PIDs may persist, yet the Docker API cannot manage them.
+- Operations like `inspect`, `exec`, `logs`, `stop`, `attach`, or `update` may fail.
+- Never keep launching different daemon versions against existing data "to try your luck."
+- Follow a recovery runbook with an owner, maintenance window, and plan to stop containers manually **when genuinely necessary** per host policy.
 
-### 6.3. Cấu hình daemon phải tương thích khi nối lại
+### 6.3. Daemon Settings Must Remain Compatible on Reconnect
 
-Docker Docs cảnh báo live restore có thể không hoạt động nếu thay những daemon-level options như:
+Docker Docs warn live restore may fail if you alter daemon-level options such as:
 
-- **Bridge network IP addresses** hoặc những tham số network/bridge thay đổi quan trọng.
-- **Graph/storage driver** dùng để quản lý filesystem/container state.
-- Những cấu hình runtime/daemon khác làm state của instance mới không còn phù hợp instance cũ.
+- **Bridge network IP addresses** or major network/bridge parameters.
+- **Graph/storage drivers** managing filesystem/container state.
+- Other runtime/daemon configs rendering the new instance's state incompatible with the old instance.
 
-Điều này không có nghĩa mọi thay đổi metadata nhỏ đều hỏng. Quy tắc thực hành là **tách change cho live restore khỏi change network/storage**, xác minh bằng docs/version cụ thể, backup và thử trên staging/VM tương đương trước.
+Not every minor metadata edit breaks things. The practical rule is **separate live restore changes from network/storage changes**, verify against exact version docs, take backups, and test in a matching staging/VM environment first.
 
-### 6.4. Live restore không chuyển workload sang host khác
+### 6.4. Live Restore Does Not Migrate Workloads to Another Host
 
-Nếu host/VM mất điện, kernel panic, bị reboot hoặc bị phá hủy, tiến trình container **không thể giữ nguyên PID và chạy liên tục** qua sự kiện đó. Các giải pháp cho yêu cầu availability cao hơn là **multi-host replication/orchestration, load balancing, application retry, data durability/backup và failure testing** phù hợp.
+If a host/VM loses power, kernel-panics, reboots, or is destroyed, container processes **cannot keep their PIDs running across the event**. Higher availability requires **multi-host replication/orchestration, load balancing, application retries, data durability/backups, and failure testing**.
 
-**Live restore thuộc phạm vi lỗi daemon**, không bảo vệ khỏi **toàn bộ lỗi hạ tầng host**.
+**Live restore addresses daemon-process faults**, not **entire host infrastructure failures**.
 
-## 7. Giới hạn quan trọng nhất: Docker API và mặt phẳng quản lý mất
+## 7. The Biggest Limitation: Loss of the Docker API and Management Plane
 
-Trong lúc `dockerd` không phản hồi:
+While `dockerd` is unresponsive:
 
 ```text
-docker ps                 -> thường lỗi kết nối Engine
-docker inspect <id>       -> không gọi được API
-docker exec <id> ...      -> không tạo được exec session
-docker logs <id>          -> không đọc logs qua API
-docker stop/start         -> không điều khiển lifecycle qua API
-docker compose ps/up/down -> không điều phối project
-docker events             -> không subscribe qua daemon
+docker ps                 -> typically errors connecting to Engine
+docker inspect <id>       -> cannot call API
+docker exec <id> ...      -> cannot create exec session
+docker logs <id>          -> cannot read logs via API
+docker stop/start         -> cannot control lifecycle via API
+docker compose ps/up/down -> cannot orchestrate project
+docker events             -> cannot subscribe via daemon
 ```
 
-Một daemon downtime có thể ảnh hưởng cả **CI jobs build/push, container image pulls, service discovery qua Engine API, daemon-managed health events, monitoring agents dựa `docker.sock` và automation rollback**. Tùy ứng dụng, API data plane có thể tiếp tục hoặc bị gián đoạn, nhưng **không thể dùng `docker ps` làm nguồn duy nhất để đánh giá nó trong chính khoảng downtime**.
+Daemon downtime also impacts **CI build/push jobs, container image pulls, Engine-API service discovery, daemon-managed health events, monitoring agents reading `docker.sock`, and automated rollbacks**. Depending on the app, the data plane may keep serving or fail, yet **you cannot use `docker ps` as your sole health signal during the outage**.
 
-### 7.1. Ngoài Docker API thì quan sát bằng gì?
+### 7.1. What Can You Observe Outside the Docker API?
 
-- **Client bên ngoài host/daemon:** HTTP health endpoint, gRPC readiness, metrics qua network đã được thiết kế.
-- **Host process observations** (nếu có quyền): `ps`, process tree, /proc, systemd journal; chú ý PID namespace mapping.
-- **Network-level probe:** đo kết nối/latency từ client độc lập, không giả định port mapping hoạt động hoàn hảo.
-- **Application logging/telemetry:** gửi tới collector độc lập, nếu network/collector vẫn hoạt động; không mặc định logs qua Docker daemon sẵn có.
-- **Storage/DB metrics:** theo dõi volume, disk errors, transactional health từ hệ thống ngoài daemon.
+- **Clients outside the host/daemon:** HTTP health endpoints, gRPC readiness, designed network metrics.
+- **Host process observations** (with permission): `ps`, process trees, `/proc`, systemd journal; note PID namespace mappings.
+- **Network-level probes:** measure connectivity/latency from independent clients without assuming port mapping works flawlessly.
+- **Application logging/telemetry:** ship to independent collectors if networking/collectors remain up; never assume Docker-API logs are available.
+- **Storage/DB metrics:** track volumes, disk errors, and transactional health outside the daemon.
 
-Không nên tạo một monitoring script **chỉ gọi Docker socket** rồi coi nó có thể đo uptime ứng dụng khi chính daemon/socket chết.
+Never build a monitoring script that **calls only the Docker socket** and claim it measures application uptime when the daemon/socket itself goes down.
 
-### 7.2. Sau daemon phục hồi cần xác minh lại
+### 7.2. Re-Verify After the Daemon Recovers
 
 ```bash
 docker info --format 'live_restore={{.LiveRestoreEnabled}}'
@@ -328,61 +328,61 @@ docker inspect --format \
   CONTAINER_ID
 ```
 
-Các thông tin trên chỉ khả dụng **sau khi daemon phục hồi và quản lý được container**. Container ID/PID/`StartedAt` và application instance marker giúp kiểm tra liệu workload còn là instance cũ hay đã restart; **chỉ thấy `Up` chưa đủ chứng minh tiến trình không hề gián đoạn**.
+These fields become readable **only after the daemon recovers and reclaims management**. Container ID/PID/`StartedAt` and app instance markers confirm whether workloads are the original instances or restarted; **seeing `Up` alone does not prove uninterrupted execution**.
 
-## 8. Rủi ro FIFO logging buffer: container sống nhưng ứng dụng bị chặn
+## 8. FIFO Logging Buffer Risk: Container Alive, Yet Application Blocked
 
-Đây là giới hạn ít người để ý nhất của live restore. Docker Docs mô tả rằng khi `dockerd` tạm ngừng, các container còn chạy **có thể tiếp tục ghi log vào FIFO/pipe mà daemon thường đọc**. Nếu daemon không tiêu thụ dữ liệu đủ lâu, **buffer có thể đầy**, làm process đang ghi stdout/stderr **bị block**.
+This is the most overlooked limitation of live restore. Docker Docs explain that while `dockerd` is paused, running containers **keep writing logs into the FIFO/pipe normally drained by the daemon**. If the daemon fails to drain data long enough, **the buffer can fill**, causing processes writing stdout/stderr **to block**.
 
-### 8.1. Sơ đồ backpressure
+### 8.1. Backpressure Diagram
 
 ```mermaid
 flowchart TD
-    APP["App ghi stdout/stderr"] --> FIFO["Container log FIFO / pipe"]
-    FIFO --> D{"Daemon/log reader còn đọc?"}
-    D -->|Có| DRIVER["Logging driver / collector"]
-    D -->|Không| FILL["Buffer tích lũy"]
-    FILL --> FULL{"Đã đầy?"}
-    FULL -->|Chưa| APP
-    FULL -->|Rồi| BLOCK["write() có thể block<br/>app không tiến tiếp ở điểm ghi"]
-    REC["Daemon reconnect, tiêu thụ logs"] -.-> FIFO
+    APP["App writes stdout/stderr"] --> FIFO["Container log FIFO / pipe"]
+    FIFO --> D{"Daemon/log reader draining?"}
+    D -->|Yes| DRIVER["Logging driver / collector"]
+    D -->|No| FILL["Buffer fills up"]
+    FILL --> FULL{"Full?"}
+    FULL -->|No| APP
+    FULL -->|Yes| BLOCK["write() may block<br/>app stalls at log statement"]
+    REC["Daemon reconnects, drains logs"] -.-> FIFO
 ```
 
-Theo tài liệu Docker live restore, **buffer mặc định khoảng 64 KiB** cho tình huống này. Không hiểu 64 KiB là “số lượng log tối đa được lưu trong mọi driver”, cũng không nhầm với `max-buffer-size` của logging-driver non-blocking mode; đó là **hai tầng buffering khác nhau**.
+Per Docker live restore docs, the **default buffer is roughly 64 KiB** in this scenario. Do not confuse 64 KiB with "total logs stored by every driver," nor with `max-buffer-size` in non-blocking logging driver mode; those are **two distinct buffering layers**.
 
-### 8.2. Triệu chứng khi FIFO đầy
+### 8.2. Symptoms When the FIFO Fills
 
-- Container process **vẫn có PID**, nhưng HTTP request bị treo hoặc chậm vì thread xử lý request cần ghi log trước khi trả response.
-- Ứng dụng logging đồng bộ ghi cực nhiều stdout/stderr trở nên **không đáp ứng** dù CPU/memory có thể còn.
-- Daemon vừa kết nối lại thì application latency có thể cải thiện sau khi buffer được tiêu thụ.
-- `docker ps` không thể cung cấp bằng chứng trong khi daemon down; khi lên lại, logs/event history có thể không đủ để tái hiện mọi request.
+- Container process **still has a PID**, yet HTTP requests hang or stall because request threads try to log before returning responses.
+- Synchronous logging apps writing heavy stdout/stderr become **unresponsive** even with spare CPU/memory.
+- As soon as the daemon reconnects, app latency improves once the buffer drains.
+- `docker ps` provides no clues while the daemon is down; afterward, logs/events may lack enough detail to reconstruct every request.
 
-**Đây không phải bằng chứng live restore thất bại trong việc giữ PID:** PID có thể còn, nhưng application availability đã giảm do **backpressure**.
+**This does not mean live restore failed to preserve the PID:** the PID stayed alive, yet application availability dropped due to **backpressure**.
 
-### 8.3. Ví dụ ước lượng thời gian đầy FIFO
+### 8.3. Estimated Time to Fill the FIFO
 
-Để minh họa, giả sử container có thể ghi liên tục vào pipe, không có reader và buffer khả dụng đúng 64 KiB:
+For illustration, assume a container writes continuously into the pipe with no reader and exactly 64 KiB available buffer:
 
-| Tốc độ ghi liên tục | Thời gian lý thuyết để ghi 64 KiB | Điều kiện |
+| Continuous write rate | Theoretical time to fill 64 KiB | Condition |
 | --- | --- | --- |
-| 1 KiB/s | Khoảng 64 giây | Chưa tính các chi phí/buffer khác |
-| 8 KiB/s | Khoảng 8 giây | Ghi liên tục, không có consumer |
-| 64 KiB/s | Khoảng 1 giây | Độ trễ phụ thuộc kernel/runtime |
-| 256 KiB/s | Khoảng 0,25 giây | Có thể block gần như ngay |
+| 1 KiB/s | ~64 seconds | Excluding other overhead/buffers |
+| 8 KiB/s | ~8 seconds | Continuous writes, no consumer |
+| 64 KiB/s | ~1 second | Latency depends on kernel/runtime |
+| 256 KiB/s | ~0.25 seconds | Can block almost immediately |
 
-Đây là **phép tính minh họa**, không phải SLA đo được trên mọi Linux distro. Pipe capacity, cách ứng dụng flush, logging driver, runtime shim và buffering khác có thể làm kết quả thay đổi; Docker Docs chỉ mô tả vấn đề buffer và default trong tình huống live restore.
+This is an **illustrative calculation**, not an SLA across Linux distros. Pipe capacity, app flushing, logging drivers, runtime shims, and extra buffering change real timing; Docker Docs describe the buffer issue and default in live restore contexts.
 
-### 8.4. Có nên tăng `/proc/sys/fs/pipe-max-size`?
+### 8.4. Should You Increase `/proc/sys/fs/pipe-max-size`?
 
-Docker Docs nêu một tùy chọn Linux liên quan **`/proc/sys/fs/pipe-max-size`** để cấu hình giới hạn pipe buffer theo kernel. **Không suy rằng đặt giá trị này sẽ tự nới mọi FIFO hiện tại**, hoặc luôn khắc phục mọi loại log backpressure. Việc tăng giới hạn là thay đổi host/kernel, ảnh hưởng memory và các tiến trình khác; Docker Desktop Mac/Windows không cho chỉnh tùy ý theo cách đó.
+Docker Docs mention Linux's **`/proc/sys/fs/pipe-max-size`** for configuring kernel pipe buffer limits. **Never assume raising this setting enlarges every existing FIFO** or eliminates all log backpressure. Changing kernel limits affects host memory and other processes; Docker Desktop Mac/Windows does not expose arbitrary tuning this way.
 
-**Không viết lệnh `sysctl -w` hay `echo > /proc/sys/...` vào bài lab mặc định.** Nếu workload log-heavy cần live restore outage dài, admin phải đánh giá buffer behavior của đúng kernel/runtime, resource budgets, test trên môi trường cô lập và cách hạn chế log khi daemon down.
+**Never put `sysctl -w` or `echo > /proc/sys/...` into a default lab.** If log-heavy workloads require long live-restore outages, admins must test buffer behavior on the target kernel/runtime, check memory budgets, test in isolation, and curb log emission during daemon downtime.
 
-### 8.5. `mode=non-blocking` có giải quyết không?
+### 8.5. Does `mode=non-blocking` Solve It?
 
-Docker logging driver có chế độ **non-blocking** với buffer trung gian; khi buffer đầy, **log messages có thể bị drop** thay vì chặn process. Cơ chế đó là một lớp khác với FIFO được nêu trong tài liệu live restore. Nó có thể giúp giảm backpressure trong một số tình huống khi đường log driver hoạt động, **nhưng không nên khẳng định bật `mode=non-blocking` sẽ loại bỏ hoàn toàn FIFO block trong mọi outage daemon**.
+Docker logging drivers offer a **non-blocking** mode with an intermediate buffer; when full, **log messages may be dropped** rather than blocking the process. That mechanism operates at a different layer from the live-restore FIFO described in docs. It can reduce backpressure when the log driver path is active, **yet you must never claim enabling `mode=non-blocking` eliminates FIFO blocking across every daemon outage**.
 
-Ví dụ cấu hình logging:
+Example logging config:
 
 ```yaml
 services:
@@ -395,92 +395,92 @@ services:
         max-file: "3"
 ```
 
-Đoạn này chỉ minh họa **log rotation/disk usage**, không phải cấu hình chữa FIFO 64 KiB; image là placeholder. Với nhu cầu audit bắt buộc không mất log, phải xét trade-off: **blocking có thể ảnh hưởng service availability**, non-blocking có thể làm **mất log** nếu quá tải. Thiết kế alerting, log shedding, asynchronous application logging và collector độc lập cần dựa threat model.
+This snippet illustrates **log rotation/disk usage**, not a fix for the 64 KiB FIFO; the image is a placeholder. For mandatory unlosable audit logs, evaluate the tradeoff: **blocking can hurt availability**, while non-blocking can **drop logs** under overload. Design alerting, log shedding, async app logging, and independent collectors based on your threat model.
 
-### 8.6. Vì sao lab sẽ hạn chế log?
+### 8.6. Why Does the Lab Limit Logging?
 
-Lab thực hành có HTTP server không in log cho từng request và không chạy lệnh tạo log vô hạn. **Không cố lấp đầy FIFO để chứng minh** trên máy có workload quan trọng; thử nghiệm stress/log buffer chỉ dành cho VM riêng với giới hạn tài nguyên và giám sát host phù hợp.
+The lab's HTTP server avoids printing per-request logs and runs no infinite log-spam loops. **Never try filling the FIFO just to prove it** on a host with critical workloads; log-buffer stress tests belong solely in dedicated VMs with resource caps and host monitoring.
 
-## 9. Networking và I/O: còn PID nhưng đường phục vụ có thể bị ngắt
+## 9. Networking and I/O: PID Alive Yet Serving Paths Can Break
 
-Docker Docs về restart policies/live restore ghi rõ **networking và user input có thể bị gián đoạn** trong thời gian daemon upgrade/downtime. Điều này cần đọc cùng kiến trúc ứng dụng:
+Docker Docs on restart policies and live restore state clearly that **networking and user input may be interrupted** during daemon upgrades/downtime. Evaluate this alongside application architecture:
 
-| Đường dữ liệu | Điều có thể xảy ra | Phép kiểm chứng |
+| Data path | What can happen | Verification |
 | --- | --- | --- |
-| Process nghe socket `0.0.0.0:8080` trong container | Process vẫn nghe nếu còn chạy | HTTP probe tới application endpoint |
-| Published host port | Có thể còn hoạt động hoặc gián đoạn theo NAT/proxy/runtime/platform | Probe từ client đã định vị |
-| Existing TCP connections | Có thể tiếp tục hoặc bị reset/timeout | Kiểm thử long-lived connection/retry |
-| DNS/container network | Một số giao tiếp có thể tiếp tục; daemon-dependent config/systems có thể bất thường | App-level DNS/connectivity checks |
-| Docker bridge/NAT/iptables | Nếu network daemon settings hoặc host firewall thay đổi, traffic có thể hỏng | Network routes/firewall kiểm tra bởi admin |
-| `docker exec`/`docker attach` | API không sẵn sàng | Không dùng chúng như service continuity probe |
-| TTY/stdin interactive session | Có thể bị ngắt, CLI gắn vào daemon không còn hoạt động | Ưu tiên detached workloads |
-| Volume-backed I/O | Có thể tiếp tục khi mount/backend hoạt động | File/DB I/O checks riêng |
-| Host-mounted external services | Nếu phụ thuộc/network/storage hỏng, app vẫn lỗi | End-to-end health từ ngoài |
+| Process listening on `0.0.0.0:8080` in container | Process keeps listening if alive | HTTP probe to application endpoint |
+| Published host port | May keep working or drop depending on NAT/proxy/runtime/platform | Probe from designated client |
+| Existing TCP connections | May continue or reset/timeout | Test long-lived connections/retries |
+| DNS / container network | Some traffic continues; daemon-dependent config/systems may glitch | App-level DNS/connectivity checks |
+| Docker bridge / NAT / iptables | If daemon network settings or host firewall change, traffic can break | Admin inspection of network routes/firewall |
+| `docker exec` / `docker attach` | API unavailable | Never use these as service continuity probes |
+| Interactive TTY/stdin sessions | Can disconnect; CLI attached to daemon stops working | Prefer detached workloads |
+| Volume-backed I/O | Can continue while mounts/backends stay healthy | Separate file/DB I/O checks |
+| Host-mounted external services | If dependencies/network/storage break, app still fails | End-to-end external health checks |
 
-### 9.1. Không khẳng định “HTTP luôn sống” chỉ vì container sống
+### 9.1. Never Claim "HTTP Is Always Up" Just Because the Container Is Alive
 
-Docker có thể giữ container process khi daemon down, nhưng routing trên host, Docker Desktop forwarding, userland proxy, firewall rules hay rootless networking là các tầng khác. Một service có thể giữ cùng process instance nhưng **một vài request lỗi**. Tách hai chỉ số:
+Docker may preserve the container process while the daemon is down, yet host routing, Docker Desktop forwarding, userland proxies, firewall rules, and rootless networking are separate layers. A service can keep the same process instance while **individual requests fail**. Track two distinct metrics:
 
-1. **Process continuity:** cùng container ID/PID, application `instance_id` và start timestamp.
-2. **Service availability:** tỷ lệ HTTP/gRPC probes thành công, connection errors, latency/SLO từ client bên ngoài.
+1. **Process continuity:** identical container ID/PID, application `instance_id`, and start timestamp.
+2. **Service availability:** HTTP/gRPC probe success rates, connection errors, latency/SLOs from external clients.
 
-### 9.2. Phân biệt HTTP healthcheck của Docker và probe bên ngoài
+### 9.2. Distinguish Docker HTTP Healthchecks from External Probes
 
-Docker `HEALTHCHECK` được cấu hình qua Dockerfile/Compose, nhưng việc ghi nhận và quản lý trạng thái là trách nhiệm của Docker daemon. Khi daemon không hoạt động, **đừng xem lần `docker inspect .State.Health` gần nhất là chứng cứ hiện tại**.
+Docker `HEALTHCHECK` is declared in Dockerfiles/Compose, yet tracking and scheduling its state is the Docker daemon's job. When the daemon is down, **never treat the last `docker inspect .State.Health` as current proof**.
 
-Một monitor độc lập có thể gửi request trực tiếp đến ứng dụng qua network/ingress. Nếu networking bị gián đoạn, monitor báo thất bại; đó là thông tin về **availability**, không tự trả lời container PID 1 còn sống hay không.
+An independent monitor sends requests directly to the app over network/ingress. If networking drops, the monitor reports failure; that measures **availability**, without by itself answering whether container PID 1 died.
 
-### 9.3. App-level resilience vẫn cần
+### 9.3. App-Level Resilience Is Still Necessary
 
-Giảm tác động của network outage bằng:
+Mitigate network outage impacts using:
 
-- Retry/backoff có jitter cho client và phụ thuộc, bảo đảm idempotency phù hợp.
-- Connection timeout, circuit breaker, bounded queues và deadline.
-- Session/connection recovery cho WebSocket/streaming/gRPC khi cần.
-- State/dữ liệu lưu bền vững ở nơi được thiết kế, có backup, replication theo RPO/RTO.
-- External load balancer/ingress phân phối request sang node còn khỏe khi cần HA.
-- Không ghi log đồng bộ quá mức trên đường xử lý request nếu buffer có thể block.
+- Client/dependency retries with jittered backoff and proper idempotency.
+- Connection timeouts, circuit breakers, bounded queues, and deadlines.
+- Session/connection recovery for WebSockets/streaming/gRPC where needed.
+- Durable state stored in purpose-built systems with backups and replication per RPO/RTO.
+- External load balancers/ingress routing traffic to healthy nodes when HA is required.
+- Avoiding heavy synchronous logging on request paths if buffers could block.
 
-Live restore là **một tầng giảm downtime**, không thay thế thiết kế distributed-systems resilience.
+Live restore is **one downtime-reduction layer**, never a replacement for distributed-systems resilience.
 
-## 10. Storage và data integrity khi daemon down
+## 10. Storage and Data Integrity While the Daemon Is Down
 
-Container đang chạy có thể tiếp tục dùng named volume, bind mount hoặc external storage nếu **mount và backing storage còn khả dụng**, nhưng điều này không chứng minh dữ liệu được an toàn:
+Running containers can continue accessing named volumes, bind mounts, or external storage while **mounts and backing storage remain healthy**, yet this does not guarantee data safety:
 
-- **Named volume** không tự trở thành backup hoặc RAID vì bật live restore.
-- **Bind mount** có thể phụ thuộc đường dẫn host/file sharing; nếu host mất đĩa hoặc mount biến mất, container I/O có thể fail.
-- **Remote volume plugin/NFS/CIFS** có thể phụ thuộc daemon/plugin/network; phải thử và xem hợp đồng hỗ trợ của driver.
-- **Application database** cần crash recovery/consistency/replication riêng, kể cả PID không restart.
-- **Tmpfs** vẫn mang tính tạm; live restore không biến RAM thành dữ liệu bền vững qua reboot.
-- **Disk full** do logs/data có thể làm service fail dù daemon sống hoặc đã bật live restore.
+- **Named volumes** do not turn into backups or RAID just because live restore is enabled.
+- **Bind mounts** depend on host paths/file sharing; if the host loses a disk or mount, container I/O fails.
+- **Remote volume plugins/NFS/CIFS** may depend on daemon/plugin/network stability; test and verify driver support contracts.
+- **Application databases** still require crash recovery/consistency/replication even without PID restarts.
+- **Tmpfs** stays ephemeral; live restore never turns RAM durable across reboots.
+- **Full disks** from logs/data can fail services even when the daemon is alive or live restore is on.
 
-### 10.1. `docker compose down` khác daemon downtime
+### 10.1. `docker compose down` Differs from Daemon Downtime
 
-Lệnh `docker compose down` có chủ đích yêu cầu Docker Engine **dừng và remove containers**. Live restore **không làm lệnh `down` trở nên “không xóa container”**; nó chỉ xử lý daemon không khả dụng. Tương tự, `docker stop`/`docker kill` là các yêu cầu quản lý container, không phải sự kiện daemon bị gián đoạn.
+`docker compose down` intentionally instructs Docker Engine **to stop and remove containers**. Live restore **does not stop `down` from removing containers**; it applies only to daemon unavailability. Similarly, `docker stop`/`docker kill` are explicit container lifecycle commands, not daemon outages.
 
-### 10.2. Backup vẫn bắt buộc
+### 10.2. Backups Remain Mandatory
 
-Với dữ liệu thật, cần snapshots/backup có tính nhất quán, kiểm thử restore, RPO/RTO và lịch khắc phục khi database/mount bị lỗi. **Không sử dụng live restore thay cho backup**.
+For real data, maintain consistent snapshots/backups, restore drills, RPO/RTO targets, and recovery procedures when databases/mounts fail. **Never substitute live restore for backups.**
 
-## 11. Điều kiện tiền kiểm trước maintenance daemon
+## 11. Pre-Checks Before Daemon Maintenance
 
-Đối với host có workload quan trọng, cần thực hiện các bước **trước** khi restart/nâng cấp `dockerd`:
+On hosts with critical workloads, perform these steps **before** restarting/upgrading `dockerd`:
 
-| Nhóm | Câu hỏi kiểm tra |
+| Category | Verification questions |
 | --- | --- |
-| **Phạm vi** | Docker context/daemon/version nào? Host hay Docker Desktop backend? Có Swarm services không? |
-| **Quyền** | Ai được phép thay daemon config? Có change approval/maintenance window không? |
-| **Workloads** | Những containers nào đang chạy? Có PID 1 cần stdin/TTY hoặc container không detached không? |
-| **Tính năng** | `docker info` có `LiveRestoreEnabled=true` không? Được bật bằng config nào? |
-| **Tương thích** | Nâng patch release hay major? Có thay bridge IP, storage driver, runtime settings không? |
-| **Đường phục vụ** | Network/ports/ingress được kiểm thử ra sao? Có probe bên ngoài không? |
-| **Logging** | Log rate, FIFO risk, collector, rotation, retention; có đường log blocking không? |
-| **Storage** | Backups/snapshots hợp lệ? Driver/mount/plugin có phụ thuộc daemon không? |
-| **Khôi phục** | Nếu daemon không reconnect, có console, rollback binary/config và runbook để dừng workload an toàn không? |
-| **Bằng chứng** | Trước/sau: container ID, PID, start time, application instance marker, response uptime và event logs? |
-| **Thông báo** | Người vận hành và khách hàng được thông tin về rủi ro outage ở mức nào? |
+| **Scope** | Which Docker context/daemon/version? Native host or Docker Desktop backend? Any Swarm services? |
+| **Authority** | Who is allowed to edit daemon config? Do change approval and a maintenance window exist? |
+| **Workloads** | Which containers are running? Do any PID 1 processes rely on stdin/TTY or non-detached mode? |
+| **Feature state** | Does `docker info` show `LiveRestoreEnabled=true`? Which config enabled it? |
+| **Compatibility** | Patch release or major upgrade? Changing bridge IPs, storage driver, or runtime settings? |
+| **Serving path** | How are networks/ports/ingress tested? Do external probes exist? |
+| **Logging** | Log rates, FIFO risk, collectors, rotation, retention; any blocking log paths? |
+| **Storage** | Valid backups/snapshots? Do drivers/mounts/plugins depend on the daemon? |
+| **Recovery** | If the daemon fails to reconnect, do console access, binary/config rollback, and safe manual stop runbooks exist? |
+| **Evidence** | Before/after: container IDs, PIDs, start times, app instance markers, uptime responses, and event logs? |
+| **Communication** | How informed are operators and customers of residual outage risk? |
 
-### 11.1. Các phép kiểm tra chỉ đọc
+### 11.1. Read-Only Pre-Checks
 
 ```bash
 docker context show
@@ -489,44 +489,44 @@ docker info --format 'live_restore={{.LiveRestoreEnabled}}'
 docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
 docker info --format 'driver={{.Driver}} name={{.Name}}'
 
-# Trên Linux host dùng systemd, nếu có quyền xem:
+# On Linux hosts using systemd, if authorized to read:
 systemctl status docker --no-pager
 systemctl cat docker
 ```
 
-`systemctl cat docker` có thể hiển thị unit/overrides giúp biết cách daemon được start, nhưng **không tự sửa**. Người quản trị cần kiểm tra có service nào cùng transaction với docker.service gây tác động tới `containerd`/runtime/network.
+`systemctl cat docker` shows units/overrides to reveal how the daemon launches; **do not edit it blindly**. Admins must check whether other services share systemd transactions with `docker.service` that impact `containerd`/runtime/network.
 
-### 11.2. Khi nào không nên tiếp tục một maintenance
+### 11.2. When Should You Abort Maintenance?
 
-- Không xác định được Docker context hoặc host mục tiêu.
-- `LiveRestoreEnabled=false` nhưng kế hoạch kỳ vọng không gián đoạn container.
-- Upgrade vượt phạm vi compatibility đã xác nhận.
-- Thay `data-root`, network bridge IP hoặc storage driver cùng lúc.
-- Không có external probe, không có console/out-of-band recovery.
-- Log-heavy workload không có kế hoạch xử lý backpressure.
-- Không có backup/restore test của dữ liệu cần bảo vệ.
-- Host chung hoặc production không có thẩm quyền thực hiện.
+- Target Docker context or host is unconfirmed.
+- `LiveRestoreEnabled=false` while the plan assumes zero container disruption.
+- Upgrade exceeds confirmed compatibility scope.
+- Changing `data-root`, bridge network IPs, or storage drivers simultaneously.
+- No external probes and no out-of-band console recovery.
+- Log-heavy workloads lack a backpressure plan.
+- Critical data lacks backups/restore tests.
+- Shared or production host without explicit authorization.
 
-**Bảo toàn tính quản lý được và dữ liệu quan trọng hơn một thử nghiệm lý thuyết**. Có thể chọn maintenance window với graceful stop/restart có kiểm soát nếu live restore không đáp ứng yêu cầu của workload.
+**Preserving manageability and data matters more than a theoretical experiment.** Choose a maintenance window with controlled graceful stop/restart if live restore cannot meet workload requirements.
 
-## 12. Chuẩn bị lab: HTTP server có dấu vân tay tiến trình
+## 12. Lab Prep: An HTTP Server with a Process Fingerprint
 
-Để đánh giá **process continuity**, không nên chỉ đọc một endpoint trả chữ `OK`. Sau khi container/app restart, endpoint vẫn có thể trả `OK` như cũ. Ta tạo một server có:
+To measure **process continuity**, never rely solely on an endpoint returning `OK`. Even after a container/app restart, it still returns `OK`. We build a server exposing:
 
-- `instance_id`: UUID **sinh một lần khi Python process khởi động**.
-- `started_at`: Unix timestamp lúc Python process bắt đầu.
-- `pid`: process ID **bên trong container**.
-- `uptime_seconds`: thời gian process đã chạy.
-- `request_count`: tổng số request process đã xử lý.
+- `instance_id`: UUID **generated once when the Python process starts**.
+- `started_at`: Unix timestamp when the Python process started.
+- `pid`: process ID **inside the container**.
+- `uptime_seconds`: elapsed process runtime.
+- `request_count`: total requests handled by the process.
 
-Nếu daemon gián đoạn nhưng app process **thật sự tiếp tục**, `instance_id` và `started_at` không đổi. Nếu process bị restart, chúng sẽ đổi ngay cả khi container name/service name giữ nguyên.
+If the daemon drops yet the app process **truly continues**, `instance_id` and `started_at` remain unchanged. If the process restarts, both change even when container/service names stay identical.
 
-**Yêu cầu:** Docker Engine chạy Linux containers, Docker Compose CLI hỗ trợ lệnh `docker compose`, `curl` trong shell host, có thể pull `python:3.13-alpine`, host port loopback `18091` chưa bị sử dụng. Lab chỉ tạo **một container Python riêng**, không cần Dockerfile, build, secrets hoặc cấu hình daemon mới. Trước khi chạy, xác minh không có project tài nguyên quan trọng trùng tên `de011-live-restore-lab`.
+**Prerequisites:** Docker Engine running Linux containers, Docker Compose CLI supporting `docker compose`, `curl` in the host shell, ability to pull `python:3.13-alpine`, and host loopback port `18091` free. The lab launches **one dedicated Python container** requiring no Dockerfile, build, secrets, or daemon config edits. First verify no important project shares the name `de011-live-restore-lab`.
 
-### 12.1. Tạo thư mục học tập độc lập
+### 12.1. Create an Isolated Learning Directory
 
 ```bash
-# Bash/POSIX shell trên máy thử nghiệm:
+# Bash/POSIX shell on a test machine:
 mkdir -p de011-live-restore-lab
 cd de011-live-restore-lab
 
@@ -536,9 +536,9 @@ docker info --format 'live_restore={{.LiveRestoreEnabled}}'
 docker ps -a --filter 'label=com.docker.compose.project=de011-live-restore-lab'
 ```
 
-Nếu Docker info báo `false`, **vẫn làm được lab 1 và 2** về quan sát/kiểm soát process. Chỉ lab gián đoạn daemon tùy chọn ở phần sau yêu cầu live restore thực sự bật. Không yêu cầu sửa `daemon.json` chỉ để học cơ chế.
+If `docker info` reports `false`, **you can still complete Labs 1 and 2** covering observation and process verification. Only the optional daemon-interruption Lab 3 requires live restore actually enabled. Do not edit `daemon.json` just to study the mechanics.
 
-### 12.2. File `compose.yaml` hoàn chỉnh
+### 12.2. Complete `compose.yaml`
 
 ```yaml
 name: de011-live-restore-lab
@@ -585,7 +585,7 @@ services:
                 self.wfile.write(body)
 
             def log_message(self, fmt, *args):
-                # Tránh spam stdout khi thực hành live restore.
+                # Avoid stdout spam while testing live restore.
                 pass
 
         print("started instance_id=" + INSTANCE_ID, flush=True)
@@ -594,8 +594,8 @@ services:
     ports:
       - "127.0.0.1:18091:8080"
 
-    # Cố ý không tự restart nếu app chết, để tách live restore
-    # khỏi restart policy trong thí nghiệm.
+    # Intentionally disable auto-restart if app dies, to separate
+    # live restore from restart policy in this experiment.
     restart: "no"
 
     healthcheck:
@@ -616,22 +616,22 @@ services:
         max-file: "2"
 ```
 
-**Tại sao cấu hình như vậy?**
+**Why this configuration?**
 
-- Image `python:3.13-alpine` dùng Python stdlib, không cần tải package để chạy ứng dụng.
-- `ThreadingHTTPServer` có thể xử lý nhiều request; counter chỉ là tín hiệu thí nghiệm, không được thiết kế cho thống kê đồng bộ/production.
-- `instance_id` là marker trong RAM của **process**, không được ghi ra volume.
-- `restart: "no"` loại bỏ sự can thiệp của automatic restart policy vào cách diễn giải.
-- Port host được bind ở `127.0.0.1` để không mở lab ra toàn mạng theo mặc định.
-- Healthcheck dùng `python` có sẵn trong image; **không cần cài curl bên trong**.
-- `log_message` không in theo từng request, hạn chế nguy cơ FIFO đầy trong thời gian thử nghiệm.
-- Logging rotation giảm nguy cơ chiếm dung lượng disk nhưng **không bảo đảm chữa được FIFO buffer khi daemon down**.
+- `python:3.13-alpine` uses Python stdlib with no extra packages needed.
+- `ThreadingHTTPServer` handles concurrent requests; the counter is an experimental signal, not production-synchronized telemetry.
+- `instance_id` lives in **process RAM**, not written to a volume.
+- `restart: "no"` eliminates automatic restart-policy interference in interpreting results.
+- Host port binds to `127.0.0.1` so the lab is not exposed network-wide.
+- Healthcheck uses `python` already inside the image; **no `curl` install needed**.
+- `log_message` suppresses per-request logs to avoid filling the FIFO during testing.
+- Log rotation limits disk usage, yet **does not cure the FIFO buffer during daemon downtime**.
 
-**Đây là cấu hình dạy học, không phải service production:** không có TLS/auth, chưa pin image digest, `instance_id` endpoint tiết lộ metadata nhỏ, dùng một process Python không có backend DB, thiếu graceful lifecycle/metrics hoàn chỉnh. Chỉ publish trên loopback của host thử nghiệm.
+**This is a teaching config, not a production service:** no TLS/auth, unpinned image digest, `/identity` exposes minor metadata, single Python process without a DB backend, and incomplete graceful shutdown/metrics. Publish only on the test host's loopback.
 
-## 13. Lab 1 — Lấy mốc trước bất kỳ daemon downtime nào
+## 13. Lab 1 — Establish Baseline Before Any Daemon Downtime
 
-### Bước 1. Kiểm tra Compose model
+### Step 1. Inspect the Compose Model
 
 ```bash
 docker compose config -q
@@ -639,9 +639,9 @@ docker compose config --services
 docker compose config
 ```
 
-Kỳ vọng một service `web` và host port `127.0.0.1:18091:8080`. `config` chỉ phân tích YAML/merge/interpolation, **chưa tạo container**.
+Expect one service `web` and host port `127.0.0.1:18091:8080`. `config` only parses/merges/interpolates YAML; **no containers are created yet**.
 
-### Bước 2. Khởi động ứng dụng
+### Step 2. Start the Application
 
 ```bash
 docker compose up -d
@@ -649,14 +649,14 @@ docker compose ps
 docker compose logs --tail 15 web
 ```
 
-Kỳ vọng server in `started instance_id=...`. Khi service healthy, kiểm tra:
+Expect the server to print `started instance_id=...`. Once healthy, query:
 
 ```bash
 curl -fsS --max-time 3 http://127.0.0.1:18091/healthz
 curl -fsS --max-time 3 http://127.0.0.1:18091/identity
 ```
 
-Mẫu **minh họa**, giá trị mỗi máy sẽ khác:
+**Illustrative** sample (values vary per run):
 
 ```json
 {
@@ -668,9 +668,9 @@ Mẫu **minh họa**, giá trị mỗi máy sẽ khác:
 }
 ```
 
-`instance_id` và `started_at` phải ổn định giữa các request khi process chưa restart; `uptime_seconds` và `request_count` tăng dần.
+`instance_id` and `started_at` stay constant across requests while the process has not restarted; `uptime_seconds` and `request_count` climb.
 
-### Bước 3. Ghi dấu mốc từ Docker Engine
+### Step 3. Record Baseline from Docker Engine
 
 ```bash
 LAB_ID="$(docker compose ps -q web)"
@@ -685,12 +685,12 @@ docker inspect --format \
   "$LAB_ID"
 ```
 
-`.State.Pid` là PID trong **namespace host Linux** (khi daemon có thể báo); `pid` trong JSON từ Python là PID ở **container PID namespace**, thường 1. Hai con số **không bắt buộc bằng nhau**. Ghi kết quả ra ghi chú, không cần tạo file mới trong workspace.
+`.State.Pid` is the PID in the **Linux host namespace** (when reportable by the daemon); `pid` in the Python JSON is the PID inside the **container PID namespace**, usually 1. The two numbers **do not have to match**. Save output to your notes; no need to create extra workspace files.
 
-### Bước 4. Đo từ ngoài Docker API
+### Step 4. Probe Outside the Docker API
 
 ```bash
-# Probe dùng HTTP, không gọi docker inspect/exec/logs.
+# Probe uses HTTP only; never calls docker inspect/exec/logs.
 for n in 1 2 3 4 5; do
   printf 'probe=%s ' "$n"
   curl -fsS --max-time 2 http://127.0.0.1:18091/identity
@@ -699,37 +699,37 @@ for n in 1 2 3 4 5; do
 done
 ```
 
-Đây là một phép đo **khả năng phục vụ HTTP**. Khi daemon mất kết nối, cách probe này vẫn có thể được thực hiện từ **shell host bên ngoài Docker**, nhưng vẫn phụ thuộc network/port path. Nếu muốn giám sát từ máy khác, phải thiết kế route/ingress có firewall/auth phù hợp; port loopback lab không truy cập trực tiếp từ máy khác.
+This measures **HTTP serving availability**. When the daemon drops, this probe still runs from the **host shell outside Docker**, though it still relies on the network/port path. To monitor from another machine, design proper ingress/routing with firewalls/auth; the lab's loopback port is inaccessible remotely.
 
-### Bước 5. Tạm dừng để diễn giải bằng chứng
+### Step 5. Pause to Interpret Evidence
 
-Trả lời:
+Answer:
 
-1. `instance_id` có đổi giữa các lần GET không?
-2. `LAB_ID` có xác định một container cụ thể không?
-3. `restart_policy` có phải `no` không?
-4. Nếu `docker ps` không chạy được trong một sự cố, HTTP probe có thể giúp trả lời câu hỏi gì, và **không thể** trả lời câu hỏi gì?
+1. Does `instance_id` change across GET requests?
+2. Does `LAB_ID` identify one specific container?
+3. Is `restart_policy` equal to `no`?
+4. If `docker ps` fails during an outage, what question can HTTP probes answer, and what question **cannot** they answer?
 
-## 14. Lab 2 — So sánh một container restart có chủ đích
+## 14. Lab 2 — Comparing an Intentional Container Restart
 
-Lab này **không đụng daemon** nên có thể làm trên môi trường thử nghiệm bình thường. Mục đích là nhận biết dấu hiệu khi **process thật sự restart**, để sau đó không nhầm với live restore.
+This lab **never touches the daemon**, so it runs safely in standard test environments. Its goal is recognizing what a **real process restart** looks like so you do not confuse it with live restore later.
 
-### Bước 1. Lưu marker hiện tại
+### Step 1. Save Current Marker
 
 ```bash
 curl -fsS --max-time 3 http://127.0.0.1:18091/identity
 docker compose ps -q web
 ```
 
-Ghi `instance_id`, `started_at` và container ID.
+Record `instance_id`, `started_at`, and container ID.
 
-### Bước 2. Restart đúng service lab
+### Step 2. Restart Only the Lab Service
 
 ```bash
-# Chỉ tác động container web của project lab:
+# Affects only the lab project's web container:
 docker compose restart web
 
-# Đợi server sẵn sàng rồi đọc lại. Các lần đầu có thể chưa phản hồi:
+# Wait for server readiness then re-query. Early polls may fail:
 docker compose ps
 for n in 1 2 3 4 5; do
   if curl -fsS --max-time 3 http://127.0.0.1:18091/healthz; then
@@ -740,51 +740,51 @@ done
 curl -fsS --max-time 3 http://127.0.0.1:18091/identity
 ```
 
-Kỳ vọng:
+Expected:
 
-- `instance_id` **thay đổi** vì Python process được start lại.
-- `started_at` thay đổi và `uptime_seconds` quay về nhỏ.
-- Container ID có thể **giữ nguyên** với lệnh restart cùng container.
-- `docker inspect .State.StartedAt` phản ánh lần start mới; cần so với mốc trước.
+- `instance_id` **changes** because the Python process restarted.
+- `started_at` changes and `uptime_seconds` resets near zero.
+- Container ID **stays the same** when restarting the same container.
+- `docker inspect .State.StartedAt` reflects the new start time; compare against baseline.
 
-Đây là **restart container**, không phải restart `dockerd`. **Live restore không có nhiệm vụ giữ PID khi người vận hành chủ đích restart service**.
+This is a **container restart**, not a `dockerd` restart. **Live restore is not meant to preserve PIDs when an operator intentionally restarts a service.**
 
-### Bước 3. Tại sao không dùng `up -d --force-recreate` thay thế?
+### Step 3. Why Not Use `up -d --force-recreate` Instead?
 
-Lệnh đó **recreate container** và thường đổi cả container ID, làm tăng biến số thí nghiệm. Lab muốn thấy app instance mới trên cùng container object khi `restart`, nên chỉ dùng `docker compose restart web`.
+That command **recreates the container** and replaces the container ID, adding another variable. The lab aims to show a new app instance inside the same container object on `restart`, so we use `docker compose restart web`.
 
-### Bước 4. Chuẩn bị baseline mới
+### Step 4. Set the New Baseline
 
-Sau Lab 2, coi marker vừa đọc là **baseline mới**. Nếu tiến hành lab daemon downtime tùy chọn, phải ghi lại marker này **sau khi** mọi lần restart container đã kết thúc, không so với marker từ trước Lab 2.
+After Lab 2, treat the newly read marker as your **new baseline**. If proceeding to the optional daemon downtime lab, record this marker **after** all container restarts finish rather than comparing against pre-Lab-2 values.
 
-## 15. Lab 3 — Gián đoạn `dockerd` có kiểm soát trên VM riêng (tùy chọn)
+## 15. Lab 3 — Controlled `dockerd` Interruption on a Private VM (Optional)
 
-Đây là **lab quản trị hệ thống có khả năng gây outage**, hoàn toàn không bắt buộc. Mục đích là kiểm tra một tình huống cụ thể: Docker daemon có live restore, host Linux/kernel/runtime còn sống, container Python của lab đang chạy, admin cho `dockerd` restart, rồi thu bằng chứng **container process có restart hay không**, API có phục hồi và HTTP có gián đoạn không.
+This is a **potentially outage-causing sysadmin lab**, completely optional. It tests one specific scenario: Docker daemon has live restore enabled, Linux host/kernel/runtime remain alive, the lab Python container runs, an admin restarts `dockerd`, and we collect evidence on **whether the container process restarted**, whether the API recovered, and whether HTTP dropped.
 
-### 15.1. Điều kiện bắt buộc
+### 15.1. Mandatory Conditions
 
-Chỉ tiếp tục nếu **tất cả** điều kiện sau đúng:
+Proceed only if **all** of the following hold:
 
-- Bạn **sở hữu và được phép quản trị** một Linux VM/host Docker Engine dùng riêng cho thí nghiệm, không có workload hay data quan trọng của người khác.
-- Có console/SSH ngoài băng để phục hồi khi Docker daemon không lên, và biết cách khôi phục file cấu hình/phiên bản.
-- Đã backup state cần thiết; nếu có bất kỳ container quan trọng nào khác, **không chạy thử**.
-- `docker info --format '{{.LiveRestoreEnabled}}'` trả `true` **trước khi** thử; không chỉ nhìn file `daemon.json`.
-- Không nâng major version, không đổi Docker daemon network/storage options trong cùng thử nghiệm.
-- `systemctl cat docker` đã được admin kiểm tra để hiểu ảnh hưởng tới `containerd`/runtime, cgroups/socket; không giả định mọi Linux distro giống nhau.
-- Container lab `de011-live-restore-lab` đang chạy, `restart: "no"`, HTTP endpoint truy cập được, marker đã được ghi.
-- Có hai terminal/quan sát độc lập: một dùng HTTP probe ngoài Docker CLI, một để admin thao tác daemon.
+- You **own and administer** a dedicated Linux VM/host Docker Engine for experimentation, holding nobody else's workloads or important data.
+- Out-of-band console/SSH exists to recover if the Docker daemon fails to start, and you know how to restore config files/versions.
+- Required state is backed up; if any other critical container runs there, **do not run this test**.
+- `docker info --format '{{.LiveRestoreEnabled}}'` returns `true` **before** testing—never rely solely on reading `daemon.json`.
+- No major upgrades, and no changes to Docker daemon network/storage options in the same test.
+- `systemctl cat docker` was reviewed by the admin to understand impacts on `containerd`/runtime, cgroups/sockets; never assume all Linux distros behave identically.
+- Lab container `de011-live-restore-lab` is running with `restart: "no"`, its HTTP endpoint responds, and the marker is recorded.
+- Two independent terminals/observers are ready: one running external HTTP probes outside Docker CLI, one for the admin daemon command.
 
-**Không thử bằng `kill -9 dockerd`, `pkill dockerd`, tắt `containerd`, reset Docker Desktop app hoặc reboot host**. Những cách này thay đổi phạm vi sự cố và có thể làm mất quản lý/khả năng phục hồi. Trong lab, dùng restart service do admin thực hiện là thao tác vẫn có rủi ro nhưng có phạm vi và cơ chế quan sát rõ hơn.
+**Never test using `kill -9 dockerd`, `pkill dockerd`, stopping `containerd`, resetting Docker Desktop, or rebooting the host.** Those widen the failure scope and risk losing manageability/recovery. An admin-executed service restart still carries risk, yet keeps scope and observability clear.
 
-### 15.2. Terminal A — bắt đầu external HTTP probe
+### 15.2. Terminal A — Start External HTTP Probe
 
-Từ shell **host Linux của VM lab** (không phải `docker exec`), khi Docker daemon còn hoạt động:
+From the **lab VM's Linux host shell** (not `docker exec`) while the Docker daemon is still running:
 
 ```bash
-# In marker đầu vào trước:
+# Print initial marker first:
 curl -fsS --max-time 3 http://127.0.0.1:18091/identity
 
-# Chạy một vòng đo hữu hạn. Không dùng Docker API trong vòng đo.
+# Run a bounded polling loop. Never call Docker API inside this loop.
 for n in $(seq 1 60); do
   printf '%s probe=%s ' "$(date -Is)" "$n"
   if curl -fsS --max-time 2 \
@@ -797,13 +797,13 @@ for n in $(seq 1 60); do
 done
 ```
 
-**Vì sao chỉ HTTP?** Khi daemon không sẵn sàng, `docker inspect`/`docker exec`/`docker logs` sẽ thất bại, khiến một “giám sát” dựa vào chúng không phân biệt được ứng dụng còn phục vụ hay không. HTTP từ host có thể vẫn phụ thuộc Docker port forwarding; nếu HTTP fail, đó là **mất availability theo đường đo** chứ chưa chắc process đã chết.
+**Why HTTP only?** While the daemon is down, `docker inspect`/`docker exec`/`docker logs` fail, leaving API-based monitoring blind to whether the app still serves. Host HTTP still traverses Docker port forwarding; if HTTP fails, that confirms **lost availability on the measured path**, not necessarily that the process died.
 
-Nếu muốn probe từ **máy giám sát khác**, phải thiết kế ingress/route và quyền truy cập rõ. Port loopback `127.0.0.1` của lab không dùng để truy cập trực tiếp từ bên ngoài VM.
+To probe from **another monitoring machine**, configure explicit ingress/routes and access controls. The lab's `127.0.0.1` loopback port cannot be reached from outside the VM.
 
-### 15.3. Terminal B — lấy baseline và restart daemon
+### 15.3. Terminal B — Capture Baseline and Restart Daemon
 
-**Chỉ admin trên VM lab riêng đã được phép**, trước khi restart:
+**Authorized admin on the private lab VM only**, before restarting:
 
 ```bash
 docker context show
@@ -815,39 +815,39 @@ docker inspect --format \
   'pid={{.State.Pid}} started={{.State.StartedAt}} restarts={{.RestartCount}}' \
   "$LAB_ID"
 
-# Đọc mô tả service manager/impact trước khi cho phép thao tác:
+# Read service manager/impact details before authorizing:
 systemctl cat docker
 ```
 
-Sau khi xác nhận Terminal A đang chạy và không có workload khác bị ảnh hưởng, admin mới thực hiện:
+Once Terminal A is running and no other workloads are affected, the admin executes:
 
 ```bash
-# THAO TÁC GIÁN ĐOẠN DOCKER DAEMON:
-# CHỈ chạy trên VM/host lab riêng, có phê duyệt và console phục hồi.
+# DISRUPTIVE DOCKER DAEMON OPERATION:
+# RUN ONLY on an approved private lab VM/host with console recovery.
 sudo systemctl restart docker
 ```
 
-**Cảnh báo:** tùy service unit/distribution, restart có thể ảnh hưởng thêm `containerd`/runtime, Docker socket, network hoặc cgroups. Vì thế kết quả có thể khác tài liệu minh họa. Nếu service manager còn được cấu hình kill container processes hoặc backend VM bị restart, live restore **không thể bảo đảm** giữ process.
+**Warning:** depending on the service unit/distribution, restarting can also affect `containerd`/runtime, the Docker socket, networking, or cgroups, so outcomes may differ from illustrations. If the service manager is configured to kill container cgroups or the VM restarts, live restore **cannot guarantee** preserving processes.
 
-Không gửi lệnh restart vào một script tự động có thể chạy nhầm target Docker context: `systemctl` luôn tác động **host nơi command chạy**, không phải Docker context remote được CLI chỉ định. Đừng thử trên remote server bằng suy luận rằng `docker context show` sẽ thay đổi đích của `sudo systemctl`.
+Never put a restart command into an automated script targeting a Docker context: `systemctl` always acts on **the host where the command runs**, never a remote Docker context selected by the CLI. Never run `sudo systemctl` expecting `docker context show` to redirect it.
 
-### 15.4. Trong khi daemon gián đoạn
+### 15.4. During Daemon Interruption
 
-Khi Docker API socket không phản hồi:
+While the Docker API socket is unresponsive:
 
 ```text
-docker ps          -> có thể lỗi "Cannot connect to Docker daemon"
-docker inspect     -> không xác minh PID qua API được
-docker compose ps  -> không thể đọc state mới
-curl /identity     -> có thể tiếp tục trả cùng instance_id,
-                      hoặc fail nếu đường network/port bị gián đoạn
+docker ps          -> may error "Cannot connect to Docker daemon"
+docker inspect     -> cannot verify PID via API
+docker compose ps  -> cannot read fresh state
+curl /identity     -> may keep returning the same instance_id,
+                      or fail if networking/port forwarding drops
 ```
 
-Đừng cố `docker compose up -d` nhiều lần trong lúc API hỏng để “cứu service”: khi daemon quay lại, lệnh tạo/recreate container có thể làm mất bằng chứng process continuity hoặc thay đổi workload chưa cần thiết.
+Never hammer `docker compose up -d` while the API is broken to "save the service": once the daemon returns, create/recreate commands can wipe process-continuity evidence or mutate workloads unnecessarily.
 
-### 15.5. Sau restart: xác minh quản lý lại được container cũ
+### 15.5. After Restart: Verify Management Reattachment to the Old Container
 
-Chỉ tiếp tục khi Docker API phản hồi trở lại:
+Proceed only once the Docker API responds again:
 
 ```bash
 docker info --format 'live_restore={{.LiveRestoreEnabled}}'
@@ -862,57 +862,57 @@ docker inspect --format \
 curl -fsS --max-time 3 http://127.0.0.1:18091/identity
 ```
 
-So sánh với mốc **trước chính lượt restart daemon**:
+Compare against the baseline **from right before this daemon restart**:
 
-| Bằng chứng | Nếu giữ được process | Nếu app/container bị restart |
+| Evidence | If process survived | If app/container restarted |
 | --- | --- | --- |
-| Application `instance_id` | **Giữ nguyên** | Thường đổi |
-| Application `started_at` | **Giữ nguyên** | Đổi |
-| Process uptime | Tiếp tục tăng | Reset |
-| Container ID | Thường giữ nguyên khi reattach | Có thể giữ nguyên với restart; đổi nếu recreate |
-| Container `State.StartedAt` | Không đổi nếu process cũ được giữ | Có thể đổi |
-| `RestartCount` | Không tăng do không restart app | Có thể tăng theo runtime/policy; **không phải chỉ số duy nhất** |
-| HTTP probe trong thời gian daemon down | Có thể thành công hoặc thất bại | Có thể mất trong khoảng restart |
+| Application `instance_id` | **Unchanged** | Usually changes |
+| Application `started_at` | **Unchanged** | Changes |
+| Process uptime | Keeps increasing | Resets |
+| Container ID | Usually unchanged on reattach | May stay on restart; changes on recreate |
+| Container `State.StartedAt` | Unchanged if old process kept | May change |
+| `RestartCount` | Unchanged (no app restart) | May increment per runtime/policy; **not the sole metric** |
+| HTTP probes during daemon downtime | May succeed or fail | Likely fails during restart |
 
-**Kết luận đúng cần xét tổng hợp**, không chỉ `docker ps` báo `Up` sau cùng. Ví dụ: cùng container ID nhưng `instance_id` khác có nghĩa Python process đã start lại; HTTP request thất bại vài giây nhưng `instance_id` còn giữ chứng minh **process continuity**, không chứng minh availability tuyệt đối.
+**Accurate conclusions require combining all evidence**, not merely seeing `docker ps` report `Up` afterward. For instance, same container ID with a new `instance_id` means the Python process restarted; HTTP failing for a few seconds while `instance_id` stayed unchanged proves **process continuity**, not absolute availability.
 
-### 15.6. Bảng diễn giải kết quả
+### 15.6. Result Interpretation Table
 
-| API sau thử nghiệm | HTTP trong outage | Marker sau thử nghiệm | Diễn giải |
+| API post-test | HTTP during outage | Marker post-test | Interpretation |
 | --- | --- | --- | --- |
-| Phục hồi | Liên tục thành công | Không đổi | Process và đường HTTP quan sát được có thể đã duy trì qua khoảng đo |
-| Phục hồi | Có lỗi/timeout | Không đổi | Process được giữ, **network/forwarding/service availability bị gián đoạn** |
-| Phục hồi | Có lỗi | Đổi | App đã restart; cần xem unit/runtime/logs, không tuyên bố live restore giữ process |
-| Phục hồi | Không đo được | Không đổi | Có bằng chứng process continuity, **chưa đo được availability** |
-| Không phục hồi | HTTP còn phục vụ | Không có dữ liệu sau qua Docker API | Process có thể còn nhưng **daemon không quản lý lại được**; cần runbook |
-| Không phục hồi | HTTP lỗi | Không có dữ liệu | Chưa xác định container còn sống hay không; không suy kết luận từ Docker CLI |
+| Recovered | Continuous success | Unchanged | Process and observed HTTP path survived the measured window |
+| Recovered | Errors/timeouts | Unchanged | Process survived, yet **network/forwarding/service availability dropped** |
+| Recovered | Errors | Changed | App restarted; inspect units/runtime/logs—do not claim live restore preserved the process |
+| Recovered | Unmeasured | Unchanged | Evidence of process continuity, **availability unmeasured** |
+| Did not recover | HTTP still serving | No post-test API data | Process may live yet **daemon failed to regain management**; follow runbook |
+| Did not recover | HTTP fails | No data | Unknown if container lives; never infer from Docker CLI alone |
 
-### 15.7. Khi daemon không khởi động hoặc không reconnect
+### 15.7. When the Daemon Fails to Start or Reconnect
 
-**Không tiếp tục thử `kill` các container hoặc xóa state files.** Admin cần:
+**Do not start killing containers or deleting state files.** Admins should:
 
-1. Đánh giá logs của Docker/containerd và service manager (ví dụ `journalctl -u docker -b --no-pager` khi có quyền).
-2. Kiểm tra configuration conflicts, version incompatibility, bridge/storage driver options, disk, runtime backend.
-3. Xác định container process còn sống bằng host-level observation/independent probe khi được phép.
-4. Tránh khởi chạy daemon thứ hai trên cùng data-root.
-5. Khôi phục binary/config theo maintenance rollback có kiểm soát; nếu không nối lại được, lập kế hoạch **dừng containers thủ công an toàn** với hiểu biết về process/data integrity, theo Docker Docs/runbook.
-6. Đảm bảo ứng dụng có đủ backup, traffic draining, data consistency và phương án đưa service lên môi trường thay thế.
+1. Inspect Docker/`containerd` and service manager logs (e.g., `journalctl -u docker -b --no-pager` when authorized).
+2. Check config conflicts, version incompatibilities, bridge/storage driver options, disk, and runtime backend.
+3. Check whether container processes still live via authorized host-level observation/independent probes.
+4. Never start a second daemon against the same `data-root`.
+5. Roll back binaries/configs under controlled maintenance; if reconnection fails, plan a **safe manual container stop** accounting for process/data integrity per Docker Docs/runbook.
+6. Ensure backups, traffic draining, data consistency, and failover environments are ready.
 
-**Không hướng dẫn một lệnh `kill -9` hoặc xóa `/var/lib/docker` chung cho mọi sự cố**: chúng có thể làm mất dữ liệu/trạng thái và khiến khôi phục khó hơn.
+**Never recommend a universal `kill -9` or wiping `/var/lib/docker` for all outages**: that destroys data/state and makes recovery harder.
 
-### 15.8. Dọn lab sau khi daemon đã ổn định
+### 15.8. Clean Up Lab Once Daemon Stabilizes
 
 ```bash
-# Chỉ sau khi xác nhận đúng context và project lab:
+# Run ONLY after confirming the right context and lab project:
 docker compose ps -a
 docker compose down
 ```
 
-`down` dừng và remove container/network của project lab; live restore không áp dụng để ngăn lệnh teardown có chủ đích. Không dùng `docker system prune` hoặc `docker rm -f` trên daemon dùng chung để “dọn dấu vết” của bài thử.
+`down` stops and removes the lab project's container/network; live restore does not block intentional teardown commands. Never run `docker system prune` or `docker rm -f` on a shared daemon to "erase traces" of an experiment.
 
-## 16. Lab 4 — Kiểm tra cấu hình mà không làm daemon gián đoạn
+## 16. Lab 4 — Inspecting Configuration Without Interrupting the Daemon
 
-Nếu không có VM riêng hoặc không được phép restart daemon, vẫn có thể học cách **kiểm tra cấu hình live restore** qua read-only commands:
+Without a private VM or permission to restart the daemon, you can still practice **checking live restore configuration** via read-only commands:
 
 ```bash
 docker context show
@@ -921,72 +921,72 @@ docker version
 docker info --format 'driver={{.Driver}} server={{.ServerVersion}}'
 ```
 
-Trên Linux host có quyền xem cấu hình:
+On a Linux host where you can read configs:
 
 ```bash
-# Chỉ đọc, không sửa file:
+# Read-only; do not edit files:
 sudo cat /etc/docker/daemon.json
 systemctl cat docker
 ```
 
-**Không in nguyên `daemon.json` ra log/ticket công khai** nếu nó chứa registry URLs, proxies, paths hoặc thông tin nội bộ. Mục tiêu:
+**Never dump raw `daemon.json` into public logs/tickets** if it contains registry URLs, proxies, paths, or internal details. Goals:
 
-- So giá trị `"live-restore": true` trong file (cấu hình mong muốn) với `.LiveRestoreEnabled` của daemon (trạng thái đang áp).
-- Xem liệu daemon đã bật `--live-restore` qua flags hay có option conflict.
-- Xác nhận context trỏ đúng daemon trước khi kết luận.
-- Nếu bản thân Docker daemon đang down, **đừng dùng `docker info` để kết luận flag đang bật hay tắt**; nó không đọc được status runtime.
+- Compare `"live-restore": true` in the file (desired config) against `.LiveRestoreEnabled` from the daemon (active state).
+- Check whether `--live-restore` is passed via flags or conflicts with options.
+- Confirm the context targets the right daemon before concluding.
+- If the Docker daemon itself is down, **never use `docker info` to conclude whether the flag is on or off**; it cannot read runtime state.
 
-### 16.1. Thực hành dự đoán kết quả
+### 16.1. Practice Predicting Outcomes
 
-Giả sử `daemon.json` có `"live-restore": true` nhưng `docker info` trả `false`. Các khả năng cần xem:
+Suppose `daemon.json` contains `"live-restore": true`, yet `docker info` returns `false`. Check these possibilities:
 
-1. File đã sửa nhưng chưa reload/restart daemon theo phương thức được hỗ trợ.
-2. CLI đang trỏ **daemon khác** với file vừa xem.
-3. Reload thất bại do JSON sai hoặc option conflict.
-4. Rootless/Docker Desktop config nằm ở **đường dẫn/settings khác**.
+1. File was edited without reloading/restarting the daemon via a supported method.
+2. CLI targets a **different daemon** than the file you read.
+3. Reload failed due to invalid JSON or an option conflict.
+4. Rootless/Docker Desktop config lives at a **different path/settings UI**.
 
-**Không tự chạy restart** cho đến khi xác định nguyên nhân và có quyền/thời điểm bảo trì.
+**Never run a restart** until the root cause is identified with proper authorization and maintenance window.
 
-## 17. Runbook khi `dockerd` mất phản hồi ngoài kế hoạch
+## 17. Runbook When `dockerd` Stops Responding Unplanned
 
-Sự cố thật thường không bắt đầu bằng một maintenance có chuẩn bị. Khi Docker API báo lỗi, hãy **phân loại trước** thay vì chạy ngay một loạt lệnh restart:
+Real incidents rarely begin as prepared maintenance. When the Docker API errors out, **triage first** instead of reflexively running restarts:
 
 ```mermaid
 flowchart TD
-    OBS["Docker CLI/API timeout hoặc connection refused"]
-    OBS --> TARGET{"Đúng context/endpoint?"}
-    TARGET -->|Không| FIX["Chọn đúng context/credentials/route"]
-    TARGET -->|Có| HOST{"Host và daemon service còn?"}
-    HOST -->|Host down| HREC["Host recovery / HA failover<br/>live restore không giữ PID qua reboot"]
-    HOST -->|Daemon down| APP{"App endpoint độc lập còn phục vụ?"}
-    APP -->|Có| HOLD["Tránh phá workload còn sống<br/>thu evidence, chuẩn bị daemon recovery"]
-    APP -->|Không| DIST["Phân biệt process chết<br/>với networking/log blocking"]
-    HOLD --> REC["Khôi phục daemon theo runbook"]
+    OBS["Docker CLI/API timeout or connection refused"]
+    OBS --> TARGET{"Right context/endpoint?"}
+    TARGET -->|No| FIX["Select right context/credentials/route"]
+    TARGET -->|Yes| HOST{"Host and daemon service intact?"}
+    HOST -->|Host down| HREC["Host recovery / HA failover<br/>live restore never survives reboot"]
+    HOST -->|Daemon down| APP{"Independent app endpoint still serving?"}
+    APP -->|Yes| HOLD["Avoid killing live workloads<br/>gather evidence, prep daemon recovery"]
+    APP -->|No| DIST["Separate dead process<br/>from networking/log blocking"]
+    HOLD --> REC["Recover daemon per runbook"]
     DIST --> REC
-    REC --> REATTACH{"Daemon reattach quản lý được?"}
-    REATTACH -->|Có| CHECK["Kiểm tra instance/PID/HTTP/log/data"]
-    REATTACH -->|Không| ESC["Escalate admin, rollback<br/>manual stop khi thật sự cần"]
+    REC --> REATTACH{"Daemon reattaches management?"}
+    REATTACH -->|Yes| CHECK["Verify instance/PID/HTTP/logs/data"]
+    REATTACH -->|No| ESC["Escalate admin, rollback<br/>manual stop only if truly needed"]
 ```
 
-### 17.1. Giai đoạn A — Xác nhận lỗi ở đúng nơi
+### 17.1. Phase A — Confirm Where the Fault Lives
 
-Không phải mọi lỗi `Cannot connect to the Docker daemon` đều do `dockerd` crash:
+Not every `Cannot connect to the Docker daemon` error means `dockerd` crashed:
 
-| Triệu chứng | Có thể là | Hướng xác minh |
+| Symptom | Possible cause | Verification direction |
 | --- | --- | --- |
-| Client CLI không nối được một remote daemon | Mạng, VPN, TLS certificate, SSH context, endpoint sai | Kiểm tra network/identity và `docker context inspect` trên client |
-| Host còn nhưng `systemctl status docker` failed | Daemon process/config lỗi | Journal, flags/`daemon.json`, disk, OOM |
-| `docker ps` lỗi ở một user nhưng được với admin | Unix socket permissions/authorization | Quyền socket, group/rootless user service |
-| `docker ps` vẫn được nhưng `docker exec` lỗi | Container/runtime state riêng, không phải daemon down | Inspect container state, runtime logs |
-| `curl` lỗi nhưng `docker ps` bình thường | App/network/port/health vấn đề | App logs, inspect ports/network, dependencies |
-| Host reboot/VM mất | Toàn bộ failure domain host | Hạ tầng, console, load balancer và backup |
-| Daemon up nhưng không liệt kê container đã chạy | Khác context/data-root hoặc reattach failure | Daemon endpoint, state, version, host processes |
+| Client CLI cannot reach remote daemon | Network, VPN, TLS cert, SSH context, wrong endpoint | Check network/identity and `docker context inspect` on client |
+| Host alive yet `systemctl status docker` failed | Daemon process/config error | Journal, flags/`daemon.json`, disk, OOM |
+| `docker ps` fails for one user yet works for admin | Unix socket permissions/authorization | Socket permissions, group/rootless user service |
+| `docker ps` works yet `docker exec` fails | Per-container/runtime issue, not daemon down | Inspect container state, runtime logs |
+| `curl` fails yet `docker ps` looks normal | App/network/port/health problem | App logs, inspect ports/networks, dependencies |
+| Host reboot / VM lost | Whole host failure domain | Infrastructure, console, load balancer, and backups |
+| Daemon up yet running containers missing | Different context/`data-root` or reattach failure | Daemon endpoint, state, version, host processes |
 
-**Không tự “sửa quyền” bằng `chmod 666 /var/run/docker.sock` hoặc expose API qua TCP không bảo vệ**. Docker socket là ranh giới đặc quyền mạnh; lỗi permissions không phải lý do bỏ authentication/authorization.
+**Never "fix permissions" with `chmod 666 /var/run/docker.sock` or expose an unprotected TCP API.** The Docker socket is a high-privilege boundary; permission errors are never a reason to drop authentication/authorization.
 
-### 17.2. Giai đoạn B — Thu bằng chứng ít phá hủy
+### 17.2. Phase B — Collect Non-Destructive Evidence
 
-Từ client:
+From the client:
 
 ```bash
 docker context show
@@ -994,7 +994,7 @@ docker context inspect "$(docker context show)"
 docker version
 ```
 
-Từ Linux host đích, **nếu được phép**:
+From the target Linux host, **when authorized**:
 
 ```bash
 systemctl status docker --no-pager
@@ -1002,32 +1002,32 @@ systemctl status containerd --no-pager
 journalctl -u docker -b --no-pager -n 100
 ```
 
-**Không xem những lệnh này là bắt buộc trên rootless daemon/Docker Desktop**. Rootless thường có user service và đường log riêng; Desktop dùng VM/backend; remote host có thể không dùng systemd. Các log có thể chứa hostname, image paths, network, tokens do ứng dụng ghi, nên cần xử lý theo phân loại dữ liệu nội bộ.
+**Do not treat these commands as mandatory on rootless daemons or Docker Desktop.** Rootless uses user services and separate log paths; Desktop uses a VM/backend; remote hosts may lack systemd. Logs may contain hostnames, image paths, networks, and app-logged tokens—handle them as internal data.
 
-Đồng thời chạy **application probe** ngoài Docker:
+Simultaneously run **application probes** outside Docker:
 
 ```bash
 curl -fsS --max-time 3 http://127.0.0.1:18091/healthz
 ```
 
-URL chỉ đúng với **project lab** trên host đã publish loopback; với hệ thống thật dùng endpoint do monitoring sở hữu. Kết quả lỗi không chứng minh container PID đã chết.
+That URL applies only to the **lab project** on a loopback-published host; real systems use monitoring-owned endpoints. A failed probe does not prove the container PID died.
 
-### 17.3. Giai đoạn C — Ưu tiên giữ workload đang phục vụ
+### 17.3. Phase C — Prioritize Preserving Serving Workloads
 
-Nếu daemon down nhưng app còn phục vụ, việc khẩn cấp không nhất thiết là “tắt mọi thứ cho sạch”. Cần:
+If the daemon is down while apps still serve traffic, the emergency response is not "shut everything down for a clean slate." Instead:
 
-1. Giữ traffic ở mức an toàn nếu lỗi chưa lan rộng.
-2. Hạn chế thay đổi daemon network/storage config.
-3. Không phát `docker compose down`/`rm -f` sau khi daemon mới lên nếu chưa xác định danh tính container.
-4. Đo latency/HTTP errors, log rate, storage usage và disk I/O để tìm dấu hiệu FIFO backpressure/host pressure.
-5. Chuẩn bị khôi phục daemon theo version và config hiện có; ghi mốc thời gian, artifact/image digest, container IDs.
-6. Có phương án **drain traffic/failover** nếu cần thay đổi daemon không tương thích và phải restart containers.
+1. Keep traffic at safe levels if the fault is contained.
+2. Avoid mutating daemon network/storage configs.
+3. Never issue `docker compose down`/`rm -f` once the daemon returns without verifying container identities first.
+4. Monitor HTTP latency/errors, log rates, storage usage, and disk I/O for signs of FIFO backpressure or host stress.
+5. Prepare to recover the daemon at its current version and config; record timestamps, artifact/image digests, and container IDs.
+6. Have a **traffic drain/failover** plan ready if an incompatible daemon change forces container restarts.
 
-Trong trường hợp **security incident** (nghi attacker chiếm daemon/host), cần phối hợp incident response thay vì cố duy trì workload bằng mọi giá: mức độ tin cậy của process đang chạy có thể không còn. Live restore không đảm bảo một container bị compromise trở thành an toàn.
+In a **security incident** (suspected daemon/host compromise), coordinate with incident response rather than keeping workloads alive at all costs: running processes may no longer be trustworthy. Live restore never makes a compromised container safe.
 
-### 17.4. Giai đoạn D — Khôi phục rồi kiểm tra reattach
+### 17.4. Phase D — Recover and Verify Reattachment
 
-Sau khi daemon được quản trị viên khôi phục:
+Once an administrator restores the daemon:
 
 ```bash
 docker version
@@ -1036,338 +1036,338 @@ docker ps -a
 docker events --since 10m
 ```
 
-`docker events --since` là nguồn sự kiện daemon còn lưu/biết, **không bảo đảm là lịch sử đầy đủ của toàn bộ thời gian daemon down**. Nếu daemon không theo dõi một số sự kiện trong khoảng gián đoạn, không thể dùng `docker events` làm bằng chứng “không hề có gián đoạn”.
+`docker events --since` returns events recorded/known by the daemon; it **does not guarantee a complete history across the daemon outage**. If the daemon missed events while down, never use `docker events` as proof "nothing was disrupted."
 
-Kiểm tra từng container quan trọng: `State.StartedAt`, PID, restart count, labels, mounts, published ports và health. Đối chiếu **external app instance marker** và traffic monitoring với timeline daemon outage.
+Verify every critical container: `State.StartedAt`, PID, restart count, labels, mounts, published ports, and health. Cross-check **external app instance markers** and traffic monitoring against the outage timeline.
 
-### 17.5. Giai đoạn E — Nếu container bị “orphan” khỏi daemon
+### 17.5. Phase E — If Containers Are "Orphaned" from the Daemon
 
-Docker Docs cảnh báo khi upgrade không tương thích hoặc daemon options thay đổi, daemon có thể **không tái kết nối/không quản lý được container đang chạy**. Đây là tình huống khó: workload có thể còn xử lý request, nhưng CLI không kiểm soát được lifecycle.
+Docker Docs warn that after incompatible upgrades or daemon option changes, the daemon may **fail to reconnect or manage running containers**. This is a tricky state: workloads may keep serving requests while the CLI cannot control their lifecycles.
 
-Phản ứng phù hợp là:
+Appropriate response:
 
-- **Ngừng thay đổi host/runtime bừa bãi** và xác định backend process/container shim đang sống.
-- Thu thập daemon/containerd/runtime logs, version compatibility và network/storage options.
-- Cân nhắc rollback daemon **nếu được vendor hỗ trợ và có runbook**; tránh hạ cấp ngẫu nhiên có thể thay metadata.
-- Lập kế hoạch thay thế service instance, drain traffic, thực hiện graceful shutdown bằng cơ chế ứng dụng/host được phê duyệt.
-- Nếu buộc phải **manual stop**, người quản trị phải hiểu chính xác process tree, cgroups, state và data consistency. Không cung cấp một lệnh `pkill`/`kill -9` chung cho mọi host.
-- Kiểm thử khả năng restore dữ liệu và automation/scheduling sau sự cố.
+- **Stop making random host/runtime changes** and identify the living backend processes/container shims.
+- Collect daemon/`containerd`/runtime logs, version compatibility, and network/storage options.
+- Consider daemon rollback **if vendor-supported with a tested runbook**; avoid reckless downgrades that alter metadata.
+- Plan replacing service instances: drain traffic and perform graceful shutdown via approved app/host mechanisms.
+- If a **manual stop** is unavoidable, admins must verify exact process trees, cgroups, state, and data consistency. Never rely on a generic `pkill`/`kill -9` across all hosts.
+- Verify data restore readiness and post-incident automation/scheduling.
 
-**Không cố gắn container cũ vào một Docker daemon hoàn toàn khác bằng cách tự sao chép/xóa `/var/lib/docker`**. Trạng thái runtime, mounts và network không đơn thuần là vài file cấu hình có thể copy nóng.
+**Never try reattaching old containers to a completely different Docker daemon by copying/deleting `/var/lib/docker`.** Runtime state, mounts, and networking cannot simply be hot-copied as plain config files.
 
-## 18. Maintenance plan cho daemon patch upgrade
+## 18. Maintenance Plan for Daemon Patch Upgrades
 
-Live restore thường hữu ích nhất khi cập nhật **patch release tương thích** của Docker Engine mà không muốn làm các standalone containers restart. Tuy nhiên, cần chọn chiến lược theo yêu cầu dịch vụ.
+Live restore is most useful when applying **compatible patch releases** of Docker Engine without restarting standalone containers. Still, choose your strategy per service requirements.
 
-### 18.1. Kịch bản maintenance đề xuất
+### 18.1. Recommended Maintenance Stages
 
-| Giai đoạn | Công việc | Điều kiện dừng |
+| Stage | Tasks | Abort condition |
 | --- | --- | --- |
-| Chuẩn bị | Xác định host/context/Engine version, standalone vs Swarm, state backups | Không biết scope |
-| Tương thích | Kiểm tra release notes, chỉ patch upgrade được hỗ trợ, config không đổi bridge/storage driver | Version/config change vượt phạm vi |
-| Quan sát | Đặt external probes, metrics, log-rate, process markers | Không có bằng chứng continuity |
-| Xác minh | `LiveRestoreEnabled=true` và systemd/runner behavior phù hợp | Flag false hoặc service unit không hỗ trợ kế hoạch |
-| Thực hiện | Admin upgrade theo runbook của distro/vendor | Daemon/runtime/backend có lỗi vượt tolerance |
-| Tái kết nối | Docker API lên, enumerate/inspect containers cũ | Không reattach hoặc metadata không nhất quán |
-| Đánh giá | HTTP/SLO, PID/instance continuity, mounts, logs, dependencies | Dữ liệu hoặc application health hỏng |
-| Hoàn tất | Thu events, audit, post-maintenance notes | Chưa xác minh các dịch vụ |
+| Preparation | Confirm host/context/Engine version, standalone vs. Swarm, state backups | Scope unknown |
+| Compatibility | Check release notes; patch-only supported upgrade; no bridge/storage driver changes | Version/config change out of scope |
+| Observability | Enable external probes, metrics, log rates, process markers | No continuity evidence |
+| Verification | Confirm `LiveRestoreEnabled=true` and matching systemd/runner behavior | Flag false or unit incompatible with plan |
+| Execution | Admin upgrades per distro/vendor runbook | Daemon/runtime/backend errors exceed tolerance |
+| Reconnection | Docker API returns; enumerate/inspect existing containers | Reattach fails or metadata inconsistent |
+| Evaluation | HTTP/SLO, PID/instance continuity, mounts, logs, dependencies | Data or application health broken |
+| Completion | Archive events, audit trail, post-maintenance notes | Services unverified |
 
-### 18.2. Không chỉ xem uptime process
+### 18.2. Look Beyond Process Uptime
 
-Một daemon upgrade có thể không làm Python process restart nhưng vẫn có:
+A daemon upgrade might leave the Python process running yet still cause:
 
-- Một số network requests lỗi do port forwarding hoặc host firewall reset.
-- Khoảng trống/không liên tục của Docker API-driven monitoring.
-- Log buffer/backpressure nếu daemon down quá lâu.
-- Phụ thuộc external database/queue bị timeout.
-- Việc apply config/deploy mới bị chặn tới khi daemon phục hồi.
+- Dropped network requests from port forwarding or host firewall resets.
+- Gaps/blind spots in Docker-API-driven monitoring.
+- Log buffering/backpressure if daemon downtime lasts too long.
+- External database/queue timeouts.
+- Blocked config/deploy updates until the daemon recovers.
 
-Do đó, chỉ số chất lượng maintenance nên gồm **duration daemon API unavailable**, **request error rate/latency**, **application process restarts**, **storage consistency** và **time to regain management**, không chỉ câu hỏi “container còn Up không?”.
+Thus maintenance quality metrics should track **daemon API outage duration**, **request error rate/latency**, **app process restarts**, **storage consistency**, and **time to regain management**—not merely "is the container still Up?"
 
-### 18.3. Phân tích rủi ro đổi nhiều thứ cùng lúc
+### 18.3. Risk of Bundling Multiple Changes Together
 
-Đừng kết hợp trong một lần “nâng Docker cho tiện” các thay đổi:
+Never bundle into one "convenient Docker upgrade":
 
 ```text
 Docker daemon patch upgrade
-+ đổi bridge CIDR
-+ đổi storage driver/data-root
-+ đổi container runtime
-+ đổi host firewall/proxy
-+ xoá hoặc migrate volumes
++ change bridge CIDR
++ change storage driver/data-root
++ change container runtime
++ change host firewall/proxy
++ delete or migrate volumes
 ```
 
-Mỗi biến đổi có thể ảnh hưởng khả năng daemon **nối lại các container cũ**. Với thay đổi major/kiến trúc, nên chuẩn bị maintenance **có dừng/recreate/rollback có chủ đích**, hoặc rolling migration sang node khác thay vì trông chờ live restore.
+Every variable threatens the daemon's ability to **reconnect to existing containers**. For major/architectural changes, schedule maintenance **with intentional stops/recreates/rollbacks**, or perform rolling migrations to another node instead of hoping live restore bridges everything.
 
-## 19. Sự khác nhau giữa `reload`, `restart`, `stop` và host reboot
+## 19. Differences Between `reload`, `restart`, `stop`, and Host Reboot
 
-| Thao tác | Ví dụ | Daemon process bị dừng? | Container process có thể giữ liên tục? |
+| Action | Example | Daemon process stopped? | Can container process stay continuous? |
 | --- | --- | --- | --- |
-| Reload cấu hình hỗ trợ | `sudo systemctl reload docker` | Thường không | Có, do daemon không bị restart |
-| Restart Docker daemon service | `sudo systemctl restart docker` | **Có** | Có thể, nếu live restore và runtime/service manager phù hợp |
-| Stop Docker daemon service | `sudo systemctl stop docker` | **Có** | Có thể, nếu live restore và runtime/service manager phù hợp |
-| Restart container | `docker restart CONTAINER` | Không | **Không**, process được restart |
-| Compose restart service | `docker compose restart web` | Không | **Không**, process service được restart |
-| Compose down | `docker compose down` | Không | **Không**, container bị stop/remove |
-| Host reboot | `sudo reboot` | Có, cả OS/kernel restart | **Không**, PID không sống qua reboot |
-| Docker Desktop backend VM restart | Qua Docker Desktop backend | Linux VM/kernel có thể restart | Không được bảo đảm |
+| Reload supported config | `sudo systemctl reload docker` | Usually no | Yes, because daemon is not restarted |
+| Restart Docker daemon service | `sudo systemctl restart docker` | **Yes** | Possible if live restore and runtime/service manager fit |
+| Stop Docker daemon service | `sudo systemctl stop docker` | **Yes** | Possible if live restore and runtime/service manager fit |
+| Restart container | `docker restart CONTAINER` | No | **No**, process is restarted |
+| Compose restart service | `docker compose restart web` | No | **No**, service process is restarted |
+| Compose down | `docker compose down` | No | **No**, container is stopped/removed |
+| Host reboot | `sudo reboot` | Yes, whole OS/kernel restarts | **No**, PIDs do not survive reboot |
+| Docker Desktop VM restart | Via Docker Desktop backend | Linux VM/kernel may restart | Not guaranteed |
 
-**Không chạy các thao tác daemon/host ở bảng chỉ vì chúng được liệt kê.** Chúng có tác dụng thật đối với những container khác trên host. Live restore không được dùng để chống lại **lệnh quản lý cố tình stop/remove container**.
+**Do not run daemon/host commands from this table casually.** They affect all other containers on the host. Live restore never blocks **explicit container stop/remove commands**.
 
-### 19.1. Không nhầm Docker daemon restart với restart policy
+### 19.1. Do Not Confuse Docker Daemon Restart with Restart Policy
 
-Nếu có `--restart unless-stopped`, Docker có thể khởi động lại container khi nó **đã exit** và daemon quản lý được. Điều đó là một **lần start mới**. Live restore có mục tiêu khác: **giữ tiến trình cũ** qua downtime daemon. Muốn phân biệt, hãy so instance marker, `StartedAt`, PID và runtime events.
+With `--restart unless-stopped`, Docker restarts a container after it **has exited** and the daemon regains control. That is a **fresh start**. Live restore has a different goal: **keeping the old process alive** across daemon downtime. To tell them apart, compare instance markers, `StartedAt`, PIDs, and runtime events.
 
-### 19.2. Không xem systemd service manager là chi tiết phụ
+### 19.2. Do Not Treat the systemd Service Manager as Trivial
 
-Một distro hoặc custom unit có thể stop thêm processes/cgroups phụ khi restart service. Với rootless Docker, user service và session lifecycle khác rootful system service; với Docker Desktop, UI có thể restart backend VM. Thực tế cần đọc **unit dependencies/stop semantics** và test trên môi trường tương đương. **Không cam kết “bật live-restore là systemctl restart docker chắc chắn không downtime”**.
+Distros or custom units may terminate auxiliary processes/cgroups on service restart. In rootless Docker, user service and session lifecycles differ from rootful system services; in Docker Desktop, UI actions may reboot the backend VM. Always read **unit dependencies/stop semantics** and test in a matching environment. **Never promise "enabling `live-restore` guarantees `systemctl restart docker` has zero downtime."**
 
-## 20. Bảo mật khi Docker daemon gián đoạn
+## 20. Security During Docker Daemon Interruptions
 
-Live restore giảm downtime của process nhưng **không cung cấp cơ chế điều khiển/khôi phục an toàn tự động khi Engine API không sẵn sàng**:
+Live restore reduces process downtime, yet **provides no automatic security control/recovery when the Engine API is unavailable**:
 
-- **Không thể nhanh chóng `docker stop` hoặc `docker update`** container qua daemon đang down; incident response cần out-of-band control.
-- Docker API socket được khôi phục **không có nghĩa người gọi bất kỳ đều được phép truy cập**. Không mở TCP 2375 plaintext hoặc `chmod 666 docker.sock` để “troubleshoot nhanh”.
-- Nếu ứng dụng bị compromise trong thời gian daemon down, khả năng quan sát qua Docker API bị hạn chế; cần host/network/security telemetry khác.
-- Image/daemon patch maintenance nên đi kèm thông tin image digests, CVE, workload credentials và kiểm tra sau upgrade.
-- Secret đã mount vào container vẫn có thể được process truy cập khi daemon down; live restore **không thu hồi secret** chỉ vì API không phản hồi.
-- Một container đang chạy độc hại có thể tiếp tục hoạt động nếu được giữ sống; đừng dùng live restore thay cho policy/isolated host.
-- External monitoring/alerting và runbook failover phải được thiết kế để **không phụ thuộc duy nhất vào Docker socket**.
+- **You cannot quickly `docker stop` or `docker update`** a container via a dead daemon; incident response needs out-of-band controls.
+- Recovering the Docker API socket **does not mean arbitrary callers should have access**. Never open plaintext TCP 2375 or `chmod 666 docker.sock` for "fast troubleshooting."
+- If an app is compromised during daemon downtime, Docker API visibility is cut off; rely on independent host/network/security telemetry.
+- Image/daemon patch maintenance should still track image digests, CVEs, workload credentials, and post-upgrade verification.
+- Secrets mounted in a container stay accessible to running processes while the daemon is down; live restore **does not revoke secrets** just because the API is offline.
+- A malicious running container can keep executing if kept alive; never choose live restore over host isolation and security policies.
+- External monitoring/alerting and failover runbooks must **never depend solely on the Docker socket**.
 
-### Quy tắc ứng cứu
+### Incident Response Rule
 
-Nếu nghi mất quyền kiểm soát Docker daemon hoặc host, đặt mục tiêu **cô lập và bảo toàn bằng chứng**, phối hợp người quản trị/security team. Đừng cố “đảm bảo uptime” bằng cách giữ mọi container chạy khi tin cậy của host đã mất.
+If compromise of the Docker daemon or host is suspected, prioritize **containment and preserving forensic evidence** alongside admins/security teams. Never try "keeping uptime" by leaving untrusted containers alive on a compromised host.
 
-## 21. Bảng xử lý sự cố live restore thường gặp
+## 21. Common Live Restore Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bằng chứng và hướng xử lý |
+| Symptom | Potential cause | Evidence and remediation direction |
 | --- | --- | --- |
-| `docker info` báo `Live Restore Enabled: false` | Flag chưa bật hoặc đang xem daemon khác | Context, đúng `daemon.json`, reload outcome |
-| Có `"live-restore": true` nhưng trạng thái daemon false | Chưa reload, conflict flag/file, sai config path | Reload logs, unit flags, daemon identity |
-| `docker info` lỗi sau restart Docker daemon | Daemon chưa lên, JSON invalid, socket/context hoặc permissions | `systemctl status`, journal, `dockerd --validate` theo quyền admin |
-| `docker ps` lỗi nhưng HTTP vẫn trả dữ liệu | Daemon/API down, container/network còn sống | External probe, host process; không restart app bừa |
-| HTTP timeout trong khi daemon down | Port forwarding/network/iptables/proxy hoặc app blocked | Probe độc lập, host network state, logs sau hồi phục |
-| HTTP trả dữ liệu lại nhưng marker mới | App/container restart trong khoảng outage | So started timestamp, restart count, service manager logs |
-| HTTP có lúc fail nhưng marker không đổi | Process còn, service availability bị gián đoạn | Network recovery, latency, app retry policy |
-| Container có PID nhưng ghi log bị treo | FIFO pipe đầy, không có reader | Log-rate và blocked writes, daemon recovery; logging design |
-| Log ít nhưng app vẫn treo | App lock/I/O/network dependency hoặc lỗi khác | Thread/process state, downstream health, filesystem |
-| Daemon lên nhưng không quản lý được container cũ | Incompatible upgrade, bridge/storage driver change, runtime mismatch | Compatibility, journal/runtime, rollback |
-| Container bị remove dù live restore bật | Có lệnh stop/down/rm hoặc service manager kill workload | Audit actions, unit semantics, lifecycle events |
-| Docker Desktop app restart làm mất PID | Backend Linux VM có thể restart | Desktop backend state, không coi là daemon-only outage |
-| Windows container không được giữ | Windows containers không hỗ trợ live restore | Kiểm tra OS/container type, dùng maintenance/failover khác |
-| Swarm task không theo live restore | Swarm lifecycle riêng | Manager quorum, services/tasks |
-| `restart: always` mà app vẫn không chạy khi daemon down | Restart policy cần daemon tham gia quản lý | Chờ daemon phục hồi, kiểm tra policy/process exit |
-| Container unhealthy mà không tự restart | Healthcheck không phải automatic restart trigger | App/orchestrator watchdog, đúng health semantics |
-| `docker events` không thấy event trong khoảng outage | Daemon không theo dõi lúc down | External monitoring/logs, không coi absence là bằng chứng |
-| App tiếp tục nhưng database unavailable | Dependency network/storage hỏng | DB/queue monitoring, retry/backoff, recovery |
-| Sau reboot container ID vẫn có nhưng PID đổi | Host kernel/process đã restart | Không phải live-restore process continuity |
-| Rootless context khác có container list trống | Đang kết nối daemon/data-root khác | `docker context inspect`, rootless socket, đúng host |
-| Cố reload báo unit không hỗ trợ | Systemd/distro khác cấu hình | Dùng runbook cho host, không tự restart |
-| Không gửi Docker command từ CI khi daemon down | Build/push/CLI cần Engine API | Bounded retry/queue, HA builder |
-| Container log chiếm nhiều disk | Log retention/rotation chưa phù hợp | Log rotation, disk monitoring, giải phóng theo policy |
-| Không có PID marker trước maintenance | Thiếu baseline | Dùng app telemetry/StartedAt/events còn khả dụng, ghi mức không chắc chắn |
+| `docker info` shows `Live Restore Enabled: false` | Flag disabled or querying wrong daemon | Context, right `daemon.json`, reload outcome |
+| `"live-restore": true` in file yet daemon reports `false` | Not reloaded, flag/file conflict, wrong config path | Reload logs, unit flags, daemon identity |
+| `docker info` errors after restarting daemon | Daemon failed to boot, invalid JSON, socket/context/permissions | `systemctl status`, journal, `dockerd --validate` with admin rights |
+| `docker ps` errors yet HTTP still returns data | Daemon/API down, container/network alive | External probes, host processes; do not restart app blindly |
+| HTTP times out while daemon is down | Port forwarding/network/iptables/proxy issue or app blocked | Independent probe, host network state, post-recovery logs |
+| HTTP recovers yet marker changed | App/container restarted during outage | Compare `StartedAt`, `RestartCount`, service manager logs |
+| Intermittent HTTP failures yet marker unchanged | Process alive, service availability disrupted | Network recovery, latency, app retry policies |
+| Container has PID yet freezes on log writes | FIFO pipe full, no reader draining | Log rate and blocked writes, daemon recovery; logging design |
+| Low logs yet app still hangs | App lock/I/O/network dependency or other bug | Thread/process state, downstream health, filesystem |
+| Daemon returns yet cannot manage old container | Incompatible upgrade, bridge/storage driver change, runtime mismatch | Compatibility, journal/runtime, rollback |
+| Container removed despite live restore enabled | Explicit stop/down/rm command or service manager killed workload | Audit actions, unit semantics, lifecycle events |
+| Docker Desktop restart loses PIDs | Linux backend VM restarted | Desktop backend state; not a daemon-only outage |
+| Windows containers not preserved | Windows containers do not support live restore | Check OS/container type; use other maintenance/failover plans |
+| Swarm tasks ignore live restore | Swarm has its own lifecycle | Manager quorum, services/tasks |
+| `restart: always` did not restart app while daemon down | Restart policy requires daemon management | Wait for daemon recovery; check policy/process exit |
+| Unhealthy container does not auto-restart | Healthcheck is not an automatic restart trigger | App/orchestrator watchdog, proper health semantics |
+| `docker events` missed events during outage | Daemon cannot record events while down | External monitoring/logs; never treat absence as proof |
+| App stays alive yet database unavailable | Dependency network/storage broke | DB/queue monitoring, retries/backoff, recovery |
+| After reboot container ID remains yet PID changed | Host kernel/processes restarted | Not live-restore process continuity |
+| Different rootless context shows empty container list | Connected to different daemon/`data-root` | `docker context inspect`, rootless socket, right host |
+| `reload` reports unsupported by unit | Distro/systemd config differs | Follow host runbook; do not restart blindly |
+| CI fails sending Docker commands during daemon downtime | Build/push/CLI require Engine API | Bounded retries/queues, HA builders |
+| Container logs consume heavy disk | Unsuitable log retention/rotation | Log rotation, disk monitoring, policy-compliant cleanup |
+| No PID marker captured before maintenance | Missing baseline | Use available app telemetry/`StartedAt`/events; note uncertainty |
 
-### 21.1. Trình tự chẩn đoán tránh gây mất dữ liệu
+### 21.1. Non-Destructive Diagnostic Sequence
 
-Đừng thay ba tầng cùng lúc. Một trình tự ít phá hủy:
+Never mutate three layers at once. A low-risk order:
 
-1. **Xác nhận Docker context/host thực**, không suy theo tên terminal.
-2. **Xác nhận daemon API status** và Linux service/containerd status nếu được phép.
-3. **Đo application endpoint từ bên ngoài** và ghi timeline/timeout.
-4. **Xác nhận live restore config** từ daemon info (nếu API lên) và config file/unit (nếu có quyền).
-5. **Kiểm tra network/log/storage** theo symptom, không đổi firewall/driver ngay.
-6. **Khôi phục daemon** theo runbook được phê duyệt; không khởi động daemon thứ hai.
-7. **Xác minh reattach** bằng container metadata, process marker và business metrics.
-8. **Quyết định có cần container restart/failover** nếu process/app không lành mạnh; backup trước nếu có dữ liệu.
+1. **Confirm the real Docker context/host**, not terminal names.
+2. **Check daemon API status** and Linux service/`containerd` status if permitted.
+3. **Probe the app endpoint externally** and record timelines/timeouts.
+4. **Confirm live restore config** from daemon info (if API is up) and config file/unit (if authorized).
+5. **Inspect networking/logging/storage** per symptoms without touching firewalls/drivers yet.
+6. **Recover the daemon** via approved runbooks; never launch a second daemon.
+7. **Verify reattachment** via container metadata, process markers, and business metrics.
+8. **Decide whether container restart/failover is needed** if app/process is unhealthy; back up data first.
 
-## 22. Tình huống thực tế: quyết định vận hành
+## 22. Real-World Scenarios: Operational Decisions
 
-### Tình huống A — Patch daemon trên host chạy API một instance
+### Scenario A — Patching Daemon on a Single-Instance API Host
 
-Một API duy nhất chạy trên Docker Engine Linux, host chưa dùng load balancer. Team muốn cập nhật Docker Engine patch release và kỳ vọng không mất bất kỳ request nào.
+A single API instance runs on Linux Docker Engine without a load balancer. The team wants to apply a Docker Engine patch release expecting zero dropped requests.
 
-**Đánh giá:** bật live restore có thể giúp giữ process, nhưng **không cam kết zero failed requests**. Cần test trên host tương đương, đo network path, FIFO log, giữ daemon settings tương thích và có maintenance window. Nếu yêu cầu không mất request nghiêm ngặt, một host duy nhất là failure domain; cần rolling traffic qua instance ở host khác và failover thay vì chỉ một flag.
+**Assessment:** enabling live restore helps keep the process alive, yet **cannot guarantee zero failed requests**. Test on an equivalent host, measure the network path and FIFO logs, keep daemon settings compatible, and schedule a maintenance window. If zero dropped requests is a hard requirement, a single host is one failure domain—drain traffic onto another host's replica instead of relying on one flag.
 
-### Tình huống B — Daemon crash nhưng container phục vụ bình thường
+### Scenario B — Daemon Crashes While Container Serves Normally
 
-Monitoring Docker API báo đỏ, HTTP /healthz của ứng dụng vẫn trả 200 và marker không đổi.
+Docker API monitoring turns red, yet `/healthz` returns 200 and the instance marker stays unchanged.
 
-**Đánh giá:** ứng dụng có thể còn sống nhờ live restore hoặc nhờ runtime/process tồn tại trong điều kiện cụ thể. Không thể kết luận “mọi thứ ổn”: không còn Docker API để scale/stop/update, log FIFO có thể sắp đầy và automation deploy có thể hỏng. Thu evidence rồi khôi phục daemon sớm có kiểm soát.
+**Assessment:** the app likely stayed alive via live restore or runtime/process persistence under specific conditions. You cannot declare "everything is fine": there is no Docker API to scale/stop/update, the log FIFO may be filling, and deployment automation will fail. Capture evidence and restore the daemon promptly under control.
 
-### Tình huống C — Log-heavy service treo sau daemon downtime
+### Scenario C — Log-Heavy Service Hangs After Daemon Downtime
 
-Một service ghi vài trăm KiB log mỗi giây, daemon down đủ lâu; container PID vẫn tồn tại nhưng HTTP responses treo.
+A service emits hundreds of KiB/sec of logs; the daemon goes down long enough that HTTP responses hang despite the container PID remaining alive.
 
-**Đánh giá:** FIFO logging buffer/backpressure là giả thuyết có cơ sở, bên cạnh thread lock/dependency failure. Cần host/runtime investigation theo quyền và **khôi phục daemon/log reader**. Về lâu dài: giảm log đồng bộ, test bounded outage, cân nhắc non-blocking log path và chấp nhận rủi ro log drop nếu phù hợp, giám sát log throughput.
+**Assessment:** FIFO logging buffer backpressure is a plausible hypothesis alongside thread locks or dependency failures. Perform authorized host/runtime checks and **restore the daemon/log reader**. Long-term: cut synchronous logging, test bounded outages, consider non-blocking log paths (accepting log-drop tradeoffs if appropriate), and monitor log throughput.
 
-### Tình huống D — Đổi bridge CIDR trong lúc nâng daemon
+### Scenario D — Changing Bridge CIDR During a Daemon Patch
 
-Một nhóm đổi từ mạng Docker bridge cũ sang CIDR mới cùng với patch daemon. Sau đó daemon không reconnect được containers mặc dù service app process còn.
+A team switches from an old Docker bridge subnet to a new CIDR while patching the daemon. Afterward, the daemon fails to reconnect to containers even though app processes remain alive.
 
-**Đánh giá:** Docker Docs cảnh báo thay bridge IP address/graph driver ảnh hưởng khả năng live restore. Cần rollback/kế hoạch dừng và recreate đúng network; không hứa có thể reconnect bằng một flag sau khi môi trường đã thay đổi cơ bản. Lần sau tách maintenance patch khỏi network migration.
+**Assessment:** Docker Docs warn that changing bridge IP addresses/graph drivers breaks live restore compatibility. Execute a rollback or controlled stop/recreate plan for the network; never promise reconnection via a flag once fundamental environment settings changed. Next time, separate patch maintenance from network migrations.
 
-### Tình huống E — Laptop dùng Docker Desktop for Windows
+### Scenario E — Laptop Running Docker Desktop for Windows
 
-Developer bật `live-restore` cho Linux containers rồi chọn Restart Docker Desktop; containers bị restart.
+A developer enables `live-restore` for Linux containers, clicks Restart Docker Desktop, and sees containers restart.
 
-**Đánh giá:** Linux containers trên Desktop for Windows có thể hỗ trợ live restore **khi Linux daemon gián đoạn**, nhưng thao tác restart Desktop có thể khởi động lại cả Linux VM/backend. Không lấy kết quả này để phủ định hoặc chứng minh tính năng daemon-only; cần xác định loại outage, backend events và Docker Desktop version.
+**Assessment:** Linux containers on Desktop for Windows can support live restore **across Linux daemon interruptions**, yet restarting Docker Desktop reboots the entire Linux VM/backend. Do not treat this outcome as proving or disproving daemon-only live restore; distinguish outage types, backend events, and Desktop versions.
 
-### Tình huống F — Host reboot, `restart: unless-stopped` đưa service lên lại
+### Scenario F — Host Reboot, `restart: unless-stopped` Brings Service Back
 
-Sau reboot host, container có process mới và trả HTTP 200. Người vận hành báo “live restore thành công”.
+After a host reboot, the container has a new process and returns HTTP 200. An operator reports "live restore succeeded."
 
-**Đánh giá:** không chính xác. Host reboot đã dừng các Linux processes; restart policy có thể giúp container **start lại sau khi daemon lên**, nhưng **không giữ process**. Dữ liệu bền vững/phục hồi ứng dụng phụ thuộc volumes, backup, database và startup procedures.
+**Assessment:** inaccurate. The host reboot stopped all Linux processes; the restart policy **started the container fresh after the daemon booted**, rather than **preserving the running process**. Data durability/recovery depends on volumes, backups, databases, and startup checks.
 
-### Tình huống G — Swarm service chạy khi manager mất quorum
+### Scenario G — Swarm Service Continues While Managers Lose Quorum
 
-Một Swarm cluster mất quorum nhưng tasks đang chạy trên workers chưa dừng.
+A Swarm cluster loses quorum, yet running tasks on workers do not immediately stop.
 
-**Đánh giá:** đây là hành vi của Swarm control plane trong tình huống cụ thể; không được ghi là live restore bảo vệ Swarm services. Cần khôi phục quorum, kiểm tra tasks/overlay networking, yêu cầu HA của cluster và runbook Swarm.
+**Assessment:** this is Swarm control-plane behavior in a specific state; never describe it as live restore protecting Swarm services. Restore quorum, check tasks/overlay networking, review cluster HA, and follow Swarm runbooks.
 
-## 23. Checklist trước/sau khi bật và sử dụng live restore
+## 23. Pre/Post Checklist for Enabling and Using Live Restore
 
-### 23.1. Trước khi thay daemon config
+### 23.1. Before Changing Daemon Config
 
-- [ ] Đã xác định Docker Engine/host/context sẽ bị tác động?
-- [ ] Đã phân loại Linux containers, Windows containers, Docker Desktop VM và Swarm services?
-- [ ] Có quyền, maintenance window, owner, backup và console recovery?
-- [ ] Đã kiểm tra hiện trạng `docker info --format '{{.LiveRestoreEnabled}}'`?
-- [ ] Đã kiểm tra config file đang dùng, rootful/rootless/Desktop và các option flags?
-- [ ] Đã bảo toàn nội dung `daemon.json` hiện có, tránh overwrite các khóa khác?
-- [ ] Đã xác minh JSON và option conflict?
-- [ ] Có thể reload `live-restore` thay vì restart daemon để áp dụng không?
-- [ ] Network bridge/storage driver/runtime settings có giữ nguyên không?
-- [ ] Có policy theo dõi Docker API, application endpoint và logs độc lập?
+- [ ] Confirmed which Docker Engine/host/context will be modified.
+- [ ] Classified Linux containers, Windows containers, Docker Desktop VMs, and Swarm services.
+- [ ] Secured authorization, maintenance window, owner, backups, and console recovery.
+- [ ] Checked current `docker info --format '{{.LiveRestoreEnabled}}'`.
+- [ ] Verified active config file, rootful/rootless/Desktop mode, and startup flags.
+- [ ] Preserved existing `daemon.json` keys without overwriting unrelated settings.
+- [ ] Validated JSON syntax and checked for option conflicts.
+- [ ] Determined whether `live-restore` can be applied via `reload` instead of daemon `restart`.
+- [ ] Confirmed network bridge, storage driver, and runtime settings remain unchanged.
+- [ ] Verified independent monitoring for Docker API, app endpoints, and logs.
 
-### 23.2. Trước khi thử daemon downtime hoặc nâng cấp
+### 23.2. Before Testing Daemon Downtime or Upgrading
 
-- [ ] **Chỉ trên VM/host riêng được phép** nếu là thí nghiệm; không chạy trên production/chung?
-- [ ] Docker daemon đang báo `LiveRestoreEnabled=true` thực sự?
-- [ ] Có danh sách running standalone containers và data owners?
-- [ ] Có marker ứng dụng/`StartedAt`/container ID/restart count baseline?
-- [ ] Đã kiểm tra systemd unit dependencies để biết có stop runtime/cgroups không?
-- [ ] Nâng patch release tương thích, không đổi network/storage cùng lúc?
-- [ ] HTTP/gRPC probe độc lập được chạy từ nơi không cần Docker API?
-- [ ] App log rate và FIFO risk đã đánh giá? Có external telemetry?
-- [ ] Có backup, data-consistency checks, manual stop/failover runbook nếu reattach lỗi?
-- [ ] Biết cách rollback, có cảnh báo và người chịu trách nhiệm quan sát?
+- [ ] **Only on an authorized private VM/host** for experiments; never on production or shared hosts.
+- [ ] Docker daemon genuinely reports `LiveRestoreEnabled=true`.
+- [ ] Listed running standalone containers and data owners.
+- [ ] Recorded app markers/`StartedAt`/container IDs/restart counts as baseline.
+- [ ] Inspected systemd unit dependencies to see if runtime/cgroups will be stopped.
+- [ ] Performing compatible patch release upgrade without simultaneous network/storage edits.
+- [ ] Independent HTTP/gRPC probes running without touching the Docker API.
+- [ ] App log rates and FIFO risks evaluated; external telemetry active.
+- [ ] Backups, data-consistency checks, and manual stop/failover runbooks ready if reattach fails.
+- [ ] Rollback plan, alerts, and designated observer in place.
 
-### 23.3. Sau khi daemon trở lại
+### 23.3. After the Daemon Returns
 
-- [ ] `docker version/info` kết nối đúng daemon và live restore setting còn đúng?
-- [ ] Container cũ được liệt kê/quản lý lại? `docker inspect` hoạt động?
-- [ ] Process marker/uptime/`StartedAt`/PID/restart count được so với baseline?
-- [ ] HTTP request failures, latency và connection recovery được đo?
-- [ ] Healthchecks, networking/port mapping, DNS và downstream dependencies hoạt động?
-- [ ] Named/bind volumes và database consistency được kiểm tra?
-- [ ] Log gaps/backpressure/disk usage đã được xem xét?
-- [ ] Docker API monitoring, events, CI/build/deploy automation phục hồi?
-- [ ] Không còn container không quản lý được hoặc state mismatch?
-- [ ] Nhật ký bảo trì ghi rõ kết quả, incident/rollback và action items?
+- [ ] `docker version`/`info` reach the right daemon and confirm live restore setting.
+- [ ] Existing containers listed and manageable; `docker inspect` succeeds.
+- [ ] Process markers/uptime/`StartedAt`/PID/`RestartCount` compared to baseline.
+- [ ] HTTP request failures, latency, and connection recovery measured.
+- [ ] Healthchecks, networking/port mappings, DNS, and downstream dependencies verified.
+- [ ] Named/bind volumes and database consistency checked.
+- [ ] Log gaps, backpressure, and disk usage reviewed.
+- [ ] Docker API monitoring, events, and CI/build/deploy automation recovered.
+- [ ] Zero unmanaged orphan containers or state mismatches remain.
+- [ ] Maintenance log documents outcomes, incidents/rollbacks, and action items.
 
-## 24. Câu hỏi và bài tập tự kiểm tra
+## 24. Self-Check Questions and Exercises
 
-**Câu 1.** Live restore của Docker là gì, bảo vệ sự kiện nào?
+**Q1.** What is Docker live restore, and what events does it protect against?
 
-**Câu 2.** Vì sao `dockerd` dừng không nhất thiết làm container PID 1 dừng ngay trên Linux?
+**Q2.** Why does stopping `dockerd` not automatically kill container PID 1 on Linux?
 
-**Câu 3.** Live restore có giúp `docker ps`/`docker exec` dùng được khi Docker daemon down không?
+**Q3.** Does live restore keep `docker ps`/`docker exec` working while the Docker daemon is down?
 
-**Câu 4.** Phân biệt live restore và restart policy `unless-stopped`.
+**Q4.** Distinguish live restore from the `unless-stopped` restart policy.
 
-**Câu 5.** Host reboot có thể giữ nguyên container PID nhờ live restore không?
+**Q5.** Can live restore keep container PIDs alive across a host reboot?
 
-**Câu 6.** Container có `healthcheck` và đang ở trạng thái `healthy` trước outage. Có thể suy ra nó vẫn healthy trong lúc daemon down không?
+**Q6.** A container has a `healthcheck` and reported `healthy` before an outage. Can you assume it stays healthy during daemon downtime?
 
-**Câu 7.** Cho hai ví dụ tình huống ứng dụng vẫn còn process nhưng client HTTP không truy cập được.
+**Q7.** Give two examples where the app process stays alive yet HTTP clients cannot reach it.
 
-**Câu 8.** Docker live restore hỗ trợ Windows containers không? Với Linux containers trên Docker Desktop for Windows thì sao?
+**Q8.** Does Docker live restore support Windows containers? What about Linux containers on Docker Desktop for Windows?
 
-**Câu 9.** Cấu hình JSON nào bật live restore cho Docker Engine, và file thường nằm ở đâu trên rootful Linux?
+**Q9.** Which JSON configuration enables live restore for Docker Engine, and where does the file typically sit on rootful Linux?
 
-**Câu 10.** Khi thay đúng tùy chọn `live-restore` trên Linux dùng systemd, vì sao thường ưu tiên `reload` hơn `restart`?
+**Q10.** When toggling `live-restore` on Linux systemd, why is `reload` usually preferred over `restart`?
 
-**Câu 11.** Trường nào của `docker info` cho biết daemon đã bật live restore? Vì sao phải xác minh cả context?
+**Q11.** Which `docker info` field shows whether live restore is enabled? Why must you also check context?
 
-**Câu 12.** `restart: always` trong Compose có làm `live-restore` của daemon tự bật không?
+**Q12.** Does `restart: always` in Compose automatically turn on daemon `live-restore`?
 
-**Câu 13.** Theo Docker Docs, vì sao không nên tin live restore cho mọi major/skip-version upgrade?
+**Q13.** Per Docker Docs, why should you not trust live restore across major or multi-version upgrades?
 
-**Câu 14.** Nêu hai ví dụ daemon-level changes có thể làm Docker không reconnect được với container đang chạy.
+**Q14.** Name two daemon-level changes that can prevent Docker from reconnecting to running containers.
 
-**Câu 15.** FIFO log buffer mặc định trong tài liệu live restore khoảng bao nhiêu? Điều gì xảy ra khi nó đầy?
+**Q15.** Roughly how large is the default FIFO log buffer in live restore docs? What happens when it fills?
 
-**Câu 16.** Sự khác nhau giữa FIFO log buffer của live restore và `logging.options.max-buffer-size` trong non-blocking mode là gì?
+**Q16.** How does live restore's FIFO log buffer differ from `logging.options.max-buffer-size` in non-blocking mode?
 
-**Câu 17.** Có nên tăng toàn host `pipe-max-size` để sửa mọi lỗi log block mà không thử nghiệm không?
+**Q17.** Should you raise host-wide `pipe-max-size` to fix all log-blocking errors without testing?
 
-**Câu 18.** Vì sao container PID tồn tại không đồng nghĩa service đạt SLO?
+**Q18.** Why does an existing container PID not guarantee the service meets its SLO?
 
-**Câu 19.** Khi daemon down, chọn một phương pháp kiểm tra HTTP mà không phụ thuộc Docker API.
+**Q19.** When the daemon is down, pick an HTTP check method that does not depend on the Docker API.
 
-**Câu 20.** Vì sao cần application `instance_id`/start time nếu muốn chứng minh process continuity?
+**Q20.** Why is an application `instance_id`/start time needed to prove process continuity?
 
-**Câu 21.** Sau một lệnh `docker compose restart web`, marker nào thường đổi? Daemon có cần restart không?
+**Q21.** After `docker compose restart web`, which markers usually change? Does the daemon need to restart?
 
-**Câu 22.** Một `docker compose down` có bị live restore ngăn xóa containers không?
+**Q22.** Does live restore prevent `docker compose down` from removing containers?
 
-**Câu 23.** Live restore áp dụng cho Swarm services không? Nếu Swarm manager mất quorum, cơ chế nào liên quan?
+**Q23.** Does live restore apply to Swarm services? If a Swarm manager loses quorum, what governs behavior?
 
-**Câu 24.** Khi Docker daemon lên lại nhưng không nhận/không quản lý được container cũ, bước ưu tiên là gì?
+**Q24.** When the Docker daemon returns yet fails to recognize/manage old containers, what is the priority step?
 
-**Câu 25.** Vì sao `docker events` sau outage không đủ chứng minh không hề có gián đoạn?
+**Q25.** Why is post-outage `docker events` insufficient to prove zero disruption occurred?
 
-**Câu 26.** Live restore có thể thay backup database và multi-host HA không?
+**Q26.** Can live restore replace database backups and multi-host HA?
 
-**Câu 27.** Tại sao không chạy `sudo systemctl restart docker` chỉ dựa vào `docker context show` khi bạn đang quản lý remote Docker Engine?
+**Q27.** Why never run `sudo systemctl restart docker` relying solely on `docker context show` when managing a remote Docker Engine?
 
-**Câu 28.** Nếu `docker info` đã báo `LiveRestoreEnabled=true` nhưng HTTP vẫn fail trong outage, đó có nhất thiết là cấu hình live restore sai không?
+**Q28.** If `docker info` shows `LiveRestoreEnabled=true` yet HTTP still fails during an outage, does that prove live restore was misconfigured?
 
-**Câu 29.** Vì sao live restore không giúp bạn xử lý app bị compromise nếu Docker API không phản hồi?
+**Q29.** Why does live restore not help you contain a compromised app while the Docker API is unresponsive?
 
-**Câu 30.** Thiết kế một kế hoạch chứng minh live restore thành công về **process continuity** nhưng vẫn định lượng được **service downtime**.
+**Q30.** Design a plan proving live restore succeeded on **process continuity** while still quantifying **service downtime**.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Tùy chọn daemon giúp giữ running standalone containers khi `dockerd` tạm không khả dụng, giảm restart process trong daemon downtime tương thích.
-2. Container có process Linux/runtime của riêng nó; nếu host/kernel/shims còn và service manager không dừng chúng, có thể chạy tiếp.
-3. Không. Docker CLI/Compose cần API của daemon để quản lý container.
-4. Live restore cố **giữ process hiện tại** khi daemon down; restart policy **khởi động lại process/container đã exit** khi policy được Engine thực thi.
-5. Không. Reboot host dừng kernel/process; lần lên lại là process mới, có thể do restart policy.
-6. Không. Docker health status là snapshot; trong downtime cần external probes.
-7. Port forwarding/NAT bị gián đoạn; FIFO log block app thread; hoặc database/network dependency hỏng.
-8. Không hỗ trợ Windows containers; Docker Docs nêu có thể hoạt động với Linux containers trên Desktop for Windows, nhưng VM restart là tình huống khác.
-9. `{"live-restore": true}`; rootful Linux thường là `/etc/docker/daemon.json`.
-10. `live-restore` có thể reload qua SIGHUP mà không cần dừng daemon; restart tạo outage không cần thiết.
-11. `.LiveRestoreEnabled`; client có thể trỏ local/rootless/remote daemon khác với file vừa xem.
-12. Không. Restart policy là service/container config, live restore là daemon config.
-13. Thay đổi phiên bản API/runtime/metadata có thể làm daemon không nối lại được; Docker chỉ hỗ trợ live restore qua patch upgrades theo điều kiện docs.
-14. Đổi Docker bridge IP/CIDR và đổi graph/storage driver là hai ví dụ.
-15. Khoảng **64 KiB** mặc định theo Docker Docs; FIFO đầy có thể làm ghi stdout/stderr block, khiến ứng dụng treo ở điểm log.
-16. FIFO buffer liên quan daemon log reader bị gián đoạn; non-blocking driver buffer là tầng trung gian có thể drop logs khi đầy; không đồng nhất hai cơ chế.
-17. Không. Cần admin đánh giá runtime/kernel/buffer, log rate và memory budgets; thay giới hạn kernel không tự bảo đảm hết vấn đề.
-18. Process có thể không phục vụ request do network, log backpressure, downstream và application bugs; SLO dựa kết quả client.
-19. Dùng `curl --max-time` từ host/external monitor đến endpoint ứng dụng/ingress được phép.
-20. App restart có thể trả HTTP 200 và cùng container name/ID; marker trong RAM phân biệt instance cũ/mới.
-21. `instance_id` và `started_at` của app thường đổi; daemon **không cần restart**.
-22. Không. `down` chủ động yêu cầu stop/remove container; live restore chỉ dành cho daemon downtime.
-23. Không. Swarm tasks được Swarm quản lý; mất manager quorum ảnh hưởng việc quản lý cluster theo cơ chế Swarm.
-24. Giữ evidence, không xóa state/ngẫu nhiên kill process; kiểm tra version/network/storage/daemon logs, áp runbook rollback/manual stop an toàn có admin.
-25. Daemon không thể ghi nhận đầy đủ mọi sự kiện trong lúc không hoạt động; cần external monitoring và timeline.
-26. Không. Data durability/restore và host HA là các mục tiêu khác, cần backup/replication/orchestration.
-27. `docker context` đổi endpoint của CLI, **không đổi host đích của lệnh `systemctl` đang chạy**; có thể restart nhầm local daemon.
-28. Không. Live restore không bảo đảm networking, logging hoặc dependency không gián đoạn.
-29. Mất Docker API hạn chế lệnh stop/inspect; cần host/network security telemetry và out-of-band controls.
-30. Đo `instance_id`, `started_at`, container ID/PID/`State.StartedAt` trước và sau; đồng thời chạy HTTP probe với timestamp/latency/error rate từ bên ngoài daemon, ghi log timeline và kết luận riêng hai tiêu chí.
+1. A daemon option keeping running standalone containers alive during brief `dockerd` unavailability, avoiding process restarts across compatible daemon downtime.
+2. Containers have their own Linux/runtime processes; if host/kernel/shims remain and the service manager does not kill them, they can keep running.
+3. No. Docker CLI/Compose require the daemon API to manage containers.
+4. Live restore tries to **preserve existing processes** across daemon downtime; restart policies **start a fresh process/container after exit** once the Engine enforces policies.
+5. No. Host reboots stop the kernel and all processes; coming back up creates a fresh process, potentially via restart policy.
+6. No. Docker health status is a snapshot; during downtime you need external probes.
+7. Port forwarding/NAT interrupted; FIFO log blocking app threads; or broken database/network dependencies.
+8. Unsupported for Windows containers; Docker Docs note it can work for Linux containers on Desktop for Windows, though VM restarts are a different case.
+9. `{"live-restore": true}`; on rootful Linux usually `/etc/docker/daemon.json`.
+10. `live-restore` reloads via `SIGHUP` without stopping the daemon; restarting creates unnecessary interruption.
+11. `.LiveRestoreEnabled`; the client may point to a different local/rootless/remote daemon than the file you inspected.
+12. No. Restart policy is service/container config; live restore is daemon config.
+13. API/runtime/metadata changes can prevent daemon reconnection; Docker supports live restore only across patch upgrades under documented conditions.
+14. Changing Docker bridge IP/CIDR and changing the graph/storage driver are two examples.
+15. Roughly **64 KiB** default per Docker Docs; a full FIFO blocks stdout/stderr writes, hanging the app at logging calls.
+16. The FIFO buffer sits between container stdout/stderr and an interrupted daemon log reader; non-blocking driver buffers sit at the logging driver layer and drop logs when full; never conflate them.
+17. No. Admins must evaluate runtime/kernel/buffers, log rates, and memory budgets; raising a kernel limit does not guarantee fixing the root problem.
+18. Processes can fail serving requests due to network issues, log backpressure, downstream outages, or app bugs; SLOs measure client outcomes.
+19. Use `curl --max-time` from a host/external monitor targeting an authorized app/ingress endpoint.
+20. A restarted app can return HTTP 200 with the exact same container name/ID; an in-RAM marker distinguishes old vs. new instances.
+21. App `instance_id` and `started_at` change; the daemon **does not need to restart**.
+22. No. `down` intentionally requests stopping/removing containers; live restore applies only to daemon unavailability.
+23. No. Swarm tasks are governed by Swarm; losing manager quorum affects cluster management per Swarm rules.
+24. Preserve evidence, never wipe state or randomly kill processes; check versions/network/storage/daemon logs and follow an admin-approved rollback or safe manual stop runbook.
+25. The daemon cannot reliably record all events while down; rely on external monitoring and timelines.
+26. No. Data durability/recovery and host HA are distinct requirements needing backups/replication/orchestration.
+27. `docker context` switches the CLI's endpoint, **not the host targeted by a local `systemctl` command**; you could accidentally restart the local daemon.
+28. No. Live restore does not guarantee uninterrupted networking, logging, or dependencies.
+29. Losing the Docker API cuts off `stop`/`inspect`; you need independent host/network security telemetry and out-of-band controls.
+30. Measure `instance_id`, `started_at`, container ID/PID/`State.StartedAt` before and after; simultaneously run timestamped external HTTP probes tracking latency/errors outside the daemon, log the timeline, and evaluate both criteria separately.
 
-## 25. Bài tập tổng hợp: giải thích timeline daemon outage
+## 25. Synthesis Exercise: Interpreting a Daemon Outage Timeline
 
-Giả sử một VM thử nghiệm báo:
+Suppose a test VM reports:
 
 ```text
 10:20:00  docker info: live_restore=true
 10:20:00  /identity: instance_id=ab12, uptime=361s, HTTP=200
-10:20:01  systemctl restart docker (admin, VM lab)
+10:20:01  systemctl restart docker (admin, lab VM)
 10:20:02  docker ps: Cannot connect to Docker daemon
 10:20:02  /identity: instance_id=ab12, HTTP=200
 10:20:03  /identity: request timeout
@@ -1378,43 +1378,37 @@ Giả sử một VM thử nghiệm báo:
 10:20:08  /identity: instance_id=ab12, uptime=369s, HTTP=200
 ```
 
-### Bài tập A — Kết luận nào được hỗ trợ?
+### Task A — Which Conclusions Are Supported?
 
-Có bằng chứng mạnh rằng **Python process được giữ** vì `instance_id` và start time không đổi, uptime tăng qua thời điểm daemon restart. Nhưng đường HTTP có **hai lần timeout được đo**, nên câu “hoàn toàn zero-downtime” **không được hỗ trợ**. API không dùng được ở `10:20:02`, sau đó quay lại `10:20:06`.
+There is strong evidence the **Python process was preserved** because `instance_id` and start time stayed identical and uptime kept climbing across the daemon restart. However, the HTTP path recorded **two measured timeouts**, so claiming "total zero-downtime" is **not supported**. The API was down at `10:20:02` and recovered by `10:20:06`.
 
-### Bài tập B — Vì sao không thể suy nguyên nhân timeout chỉ từ timeline?
+### Task B — Why Can You Not Deduce the Cause of the Timeouts from This Timeline Alone?
 
-Timeout có thể do Docker port forwarding, network, application scheduling, log backpressure hoặc probe timeout quá ngắn. Cần thêm host/network/HTTP server logs, process telemetry và thông tin về service manager; không khẳng định FIFO đã đầy khi không có chứng cứ log throughput/blocked write.
+Timeouts could stem from Docker port forwarding, networking, app scheduling, log backpressure, or an overly tight probe timeout. You need host/network/HTTP server logs, process telemetry, and service manager details; never assert the FIFO filled without log throughput/blocked-write evidence.
 
-### Bài tập C — Nếu marker đổi thành `cd34` sau restart?
+### Task C — What If the Marker Changed to `cd34` After Restart?
 
-Điều đó báo **application process đã bắt đầu lại**; phải kiểm tra unit/runtime/host events và container `StartedAt`. Việc HTTP 200 sau reboot/restart không đủ chứng minh live restore giữ process. Nếu daemon còn quản lý container, có thể so `RestartCount` nhưng đừng dựa vào một chỉ số duy nhất.
+That proves the **application process restarted**; inspect unit/runtime/host events and container `StartedAt`. Getting HTTP 200 after a reboot/restart never proves live restore preserved the process. If the daemon still manages the container, compare `RestartCount`, though never rely on one metric alone.
 
-### Bài tập D — Nếu daemon không quản lý lại được nhưng HTTP vẫn 200?
+### Task D — What If the Daemon Failed to Regain Management While HTTP Still Returned 200?
 
-Đó là **management recovery failure** dù workload có thể vẫn phục vụ. Giữ evidence và traffic an toàn, không gọi dồn dập `up`/`rm`; admin cần điều tra compatibility/bridge/storage/runtime và cân nhắc rollback hoặc thay instance theo kế hoạch. **Khả năng còn sống** và **khả năng quản trị được** là hai mục tiêu độc lập.
+That is a **management recovery failure** even though the workload still serves. Preserve evidence and safe traffic, avoid spamming `up`/`rm`, and have admins investigate compatibility/bridge/storage/runtime issues and consider planned rollback or instance replacement. **Staying alive** and **remaining manageable** are two independent goals.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Live restore](https://docs.docker.com/engine/daemon/live-restore/): định nghĩa, bật cấu hình, giới hạn nâng patch upgrades, network/storage, FIFO buffer 64 KiB, Windows containers và Swarm.
-- [Docker Docs — Docker daemon overview](https://docs.docker.com/engine/daemon/): `daemon.json`, vị trí rootful/rootless/Desktop và option conflicts.
-- [Docker Docs — `dockerd` CLI reference](https://docs.docker.com/reference/cli/dockerd/): `--live-restore`, `--validate`, các option có thể reload qua SIGHUP, network/storage và daemon API.
-- [Docker Docs — Docker system info](https://docs.docker.com/reference/cli/docker/system/info/): `docker info`, `LiveRestoreEnabled` và thông tin daemon.
-- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies, khác live restore và giới hạn networking/input.
-- [Docker Docs — Docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--restart`, `--rm` và container lifecycle.
-- [Docker Docs — Compose services reference](https://docs.docker.com/reference/compose-file/services/): `restart`, healthcheck, logging và ports của service.
-- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): blocking/non-blocking delivery, log buffer và rotation.
-- [Docker Docs — Docker daemon troubleshooting](https://docs.docker.com/engine/daemon/troubleshoot/): daemon connectivity, configuration/permissions và host issues.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): chọn đúng daemon local/rootless/remote.
-- [Docker Docs — Docker Engine architecture](https://docs.docker.com/engine/docker-overview/): Docker client, daemon và container/runtime model.
-- [Docker Docs — Docker Compose CLI reference](https://docs.docker.com/reference/cli/docker/compose/): quản lý project qua Engine API.
-- [Docker Docs — Swarm administration](https://docs.docker.com/engine/swarm/admin_guide/): manager quorum và hành vi quản lý tasks trong cluster.
-- [Docker Docs — Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): Docker Engine settings và khác biệt Desktop backend.
+- [Docker Docs — Live restore](https://docs.docker.com/engine/daemon/live-restore/): definition, enabling config, patch-upgrade limits, networking/storage, 64 KiB FIFO buffer, Windows containers, and Swarm.
+- [Docker Docs — Docker daemon overview](https://docs.docker.com/engine/daemon/): `daemon.json`, rootful/rootless/Desktop locations, and option conflicts.
+- [Docker Docs — `dockerd` CLI reference](https://docs.docker.com/reference/cli/dockerd/): `--live-restore`, `--validate`, options reloadable via `SIGHUP`, network/storage, and daemon API.
+- [Docker Docs — Docker system info](https://docs.docker.com/reference/cli/docker/system/info/): `docker info`, `LiveRestoreEnabled`, and daemon info.
+- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies, differences from live restore, and networking/input limits.
+- [Docker Docs — Docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--restart`, `--rm`, and container lifecycle.
+- [Docker Docs — Compose services reference](https://docs.docker.com/reference/compose-file/services/): service `restart`, healthchecks, logging, and ports.
+- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): blocking/non-blocking delivery, log buffers, and rotation.
+- [Docker Docs — Docker daemon troubleshooting](https://docs.docker.com/engine/daemon/troubleshoot/): daemon connectivity, config/permission issues, and host errors.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): selecting the right local/rootless/remote daemon.
+- [Docker Docs — Docker Engine architecture](https://docs.docker.com/engine/docker-overview/): Docker client, daemon, and container/runtime model.
+- [Docker Docs — Docker Compose CLI reference](https://docs.docker.com/reference/cli/docker/compose/): managing projects via the Engine API.
+- [Docker Docs — Swarm administration](https://docs.docker.com/engine/swarm/admin_guide/): manager quorum and cluster task management behavior.
+- [Docker Docs — Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): Docker Engine settings and Desktop backend differences.
 
-**Kết luận:** **Docker live restore là cơ chế giảm gián đoạn do Docker daemon không khả dụng**, bằng cách giữ các standalone container processes còn chạy khi host/kernel/runtime phù hợp; nó **không giữ Docker API hoạt động**, không tự restart app đã chết, không bảo vệ qua host reboot, không áp dụng như vậy cho Swarm services và không bảo đảm network/logging/reconnect trong mọi môi trường. Khi vận hành, phải phân biệt **process continuity**, **service availability** và **regain management** thành ba mục tiêu đo riêng. Bật `"live-restore": true` ở đúng daemon, kiểm tra `LiveRestoreEnabled`, chỉ thử daemon outage trên VM riêng, chuẩn bị external probes và rollback. Với nâng cấp không tương thích, host failure hoặc yêu cầu HA nghiêm ngặt, cần maintenance/failover/backup thay vì dựa vào một flag.
-
-
-
-
-
-
+**Conclusion:** **Docker live restore reduces disruption caused by Docker daemon unavailability** by keeping standalone container processes running when host/kernel/runtime conditions permit; it **does not keep the Docker API up**, does not restart crashed apps, does not survive host reboots, does not work the same way for Swarm services, and does not guarantee uninterrupted networking/logging/reconnection across all environments. In operations, track **process continuity**, **service availability**, and **management recovery** as three separate measurable goals. Enable `"live-restore": true` on the right daemon, verify `LiveRestoreEnabled`, test daemon outages only on isolated VMs, and maintain external probes and rollbacks. For incompatible upgrades, host failures, or strict HA requirements, rely on maintenance windows, failover, and backups rather than a single flag.

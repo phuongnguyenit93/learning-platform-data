@@ -1,89 +1,89 @@
-# Compose giải quyết việc mô tả và chạy ứng dụng nhiều container
+# Compose solves describing and running multi-container applications
 
-## 1. Bài toán: một ứng dụng không chỉ có một container
+## 1. The problem: an application is not just one container
 
-Một dịch vụ web trong thực tế thường có nhiều thành phần: reverse proxy nhận HTTP, API xử lý nghiệp vụ, cơ sở dữ liệu hoặc cache lưu trạng thái, đôi khi thêm queue, worker và công cụ quan sát. Có thể tạo từng container bằng nhiều lệnh `docker run`, nhưng khi số lượng thành phần tăng, cách này nhanh chóng trở nên khó duy trì:
+A real-world web service typically has multiple components: a reverse proxy receiving HTTP traffic, an API handling business logic, a database or cache storing state, and sometimes queues, workers, and observability tools. You can create each container using multiple `docker run` commands, but as the number of components grows, this approach quickly becomes hard to maintain:
 
-- Người mới tham gia không biết phải chạy container nào trước, gắn vào network nào và dùng cổng nào.
-- Các container cần tìm nhau qua tên, nhưng nếu dùng địa chỉ IP được gán động hoặc sai network thì kết nối thất bại.
-- Mỗi môi trường có cách truyền environment variables, bind mounts, named volumes và giới hạn tài nguyên khác nhau.
-- Khi dừng, khởi động lại hoặc cập nhật image, người vận hành phải nhớ chuỗi lệnh và thứ tự thao tác.
-- Cần phiên bản hóa cấu hình hạ tầng chạy ứng dụng bên cạnh mã nguồn, thay vì chỉ ghi hướng dẫn thủ công.
-- Dữ liệu như database phải nằm trong volume bền vững, không bị mất khi container được tạo lại.
+- New team members do not know which container to run first, which network to attach it to, and which port to use.
+- Containers need to find each other by name, but if dynamically assigned IP addresses or the wrong network are used, connections fail.
+- Each environment has different ways of passing environment variables, bind mounts, named volumes, and resource limits.
+- When stopping, restarting, or updating an image, operators must remember the command sequence and order of operations.
+- Infrastructure configuration for running the application needs to be version-controlled alongside source code, rather than relying only on manual instructions.
+- Data such as databases must reside in persistent volumes so it is not lost when containers are recreated.
 
-**Docker Compose** giải quyết việc này bằng một **mô hình khai báo** cho ứng dụng gồm nhiều service. Bạn mô tả các service, image/build, network, volume, port, cấu hình môi trường và quan hệ phụ thuộc trong một hoặc nhiều tệp YAML. Sau đó, `docker compose` dùng Docker Engine để tạo và quản lý những đối tượng tương ứng trong phạm vi một **project**.
+**Docker Compose** solves this with a **declarative model** for multi-service applications. You describe services, images/builds, networks, volumes, ports, environment configurations, and dependency relationships in one or more YAML files. Then `docker compose` uses Docker Engine to create and manage the corresponding objects within the scope of a **project**.
 
-Bài thuộc chương **Docker Compose** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**. Nó nối kiến thức Docker Engine, image, container, Dockerfile, BuildKit, network và persistent storage với kỹ năng triển khai nhiều container, kiểm soát tài nguyên, bảo mật chuỗi cung ứng và xử lý lỗi vận hành.
+This lesson belongs to the **Docker Compose** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module. It connects knowledge of Docker Engine, images, containers, Dockerfiles, BuildKit, networking, and persistent storage with skills for multi-container deployment, resource control, supply-chain security, and operational troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Compose **giải quyết vấn đề nào** và các giới hạn của nó.
-2. Phân biệt **Compose Specification**, plugin CLI `docker compose`, Docker Engine và Dockerfile.
-3. Hiểu các khối `services`, `networks`, `volumes`, `configs`, `secrets`, project name.
-4. Phân biệt `build:` với `image:`, service/container với image và bản khai báo với trạng thái thực.
-5. Biết cách giao tiếp service-to-service bằng DNS nội bộ và phân biệt `ports` với `expose`.
-6. Hiểu `depends_on`, healthcheck, restart policy và vì sao thứ tự khởi động không thay sự sẵn sàng của ứng dụng.
-7. Dựng một ứng dụng có ba service **Nginx → Python API → Redis** từ tệp Compose và Dockerfile mẫu.
-8. Sử dụng `docker compose config`, `up`, `ps`, `logs`, `exec`, `run`, `build`, `pull`, `stop` và `down` an toàn.
-9. Bảo vệ volume dữ liệu, secrets, credentials, registry/image nguồn và các published ports.
-10. Chẩn đoán các lỗi thường gặp khi vận hành ứng dụng nhiều container.
+1. Explain **what problem Compose solves** and its limitations.
+2. Distinguish between the **Compose Specification**, the `docker compose` CLI plugin, Docker Engine, and Dockerfile.
+3. Understand the `services`, `networks`, `volumes`, `configs`, `secrets` blocks, and project name.
+4. Distinguish `build:` from `image:`, service/container from image, and declarative configuration from actual state.
+5. Know how service-to-service communication works via internal DNS and distinguish `ports` from `expose`.
+6. Understand `depends_on`, healthcheck, restart policy, and why startup order does not replace application readiness.
+7. Build an application with three services—**Nginx → Python API → Redis**—from a sample Compose file and Dockerfile.
+8. Safely use `docker compose config`, `up`, `ps`, `logs`, `exec`, `run`, `build`, `pull`, `stop`, and `down`.
+9. Protect data volumes, secrets, credentials, image/registry sources, and published ports.
+10. Diagnose common errors when operating multi-container applications.
 
-## 2. Compose là gì và nằm ở đâu trong kiến trúc Docker?
+## 2. What is Compose and where does it sit in the Docker architecture?
 
-### 2.1 Compose không phải một Docker Engine thứ hai
+### 2.1 Compose is not a second Docker Engine
 
-Docker Engine (daemon) cung cấp API để tạo, chạy, dừng, kết nối network và quản lý volume/image của container. **Compose là công cụ và mô hình khai báo đứng phía trên Engine**: nó đọc YAML, xử lý cấu hình và yêu cầu Engine tạo các đối tượng cần thiết.
+Docker Engine (daemon) provides the API to create, run, stop, network, and manage container volumes/images. **Compose is a tool and declarative model sitting on top of the Engine**: it reads YAML, processes the configuration, and instructs the Engine to create the required objects.
 
 ```mermaid
 flowchart TB
-    DEV["Nhà phát triển / CI"] --> CLI["docker compose CLI"]
-    FILE["compose.yaml và các tệp bổ sung"] --> CLI
+    DEV["Developer / CI"] --> CLI["docker compose CLI"]
+    FILE["compose.yaml and additional files"] --> CLI
     CLI --> ENGINE["Docker Engine API"]
     ENGINE --> NET["Project networks"]
     ENGINE --> VOL["Named volumes / bind mounts"]
-    ENGINE --> WEB["Container(s) service web"]
-    ENGINE --> API["Container(s) service api"]
-    ENGINE --> DB["Container(s) service database/cache"]
-    DOCKERFILE["Dockerfile + BuildKit"] --> IMAGE["Image được build"]
+    ENGINE --> WEB["web service container(s)"]
+    ENGINE --> API["api service container(s)"]
+    ENGINE --> DB["database/cache service container(s)"]
+    DOCKERFILE["Dockerfile + BuildKit"] --> IMAGE["Built image"]
     IMAGE --> ENGINE
     REGISTRY["Image registry"] --> ENGINE
 ```
 
-Khi thực thi `docker compose up`, Compose có thể thực hiện nhiều việc: build hoặc lấy image nếu cần, tạo network/volume, tạo container, nối mạng, truyền cấu hình và khởi động các service. Nhưng **container thực sự vẫn do Docker Engine chạy**, dùng kernel/resource isolation của môi trường bên dưới.
+When executing `docker compose up`, Compose may perform several tasks: build or pull images if needed, create networks/volumes, create containers, attach networks, pass configurations, and start services. However, **actual containers are still run by Docker Engine**, using the kernel/resource isolation of the underlying environment.
 
-Trong hệ sinh thái Docker hiện đại, lệnh phổ biến là **`docker compose`** (cách viết có dấu cách), thường triển khai qua Compose CLI plugin. Lệnh **`docker-compose`** có dấu gạch nối xuất hiện trong nhiều tài liệu cũ, liên quan bản Compose standalone/legacy; không mặc định hai phiên bản có hành vi và hỗ trợ hoàn toàn giống nhau.
+In the modern Docker ecosystem, the standard command is **`docker compose`** (with a space), typically implemented via the Compose CLI plugin. The hyphenated **`docker-compose`** command appears in many older documents and relates to the standalone/legacy Compose version; do not assume the two versions have identical behavior and support.
 
-### 2.2 Compose Specification khác công cụ thực thi
+### 2.2 Compose Specification differs from the execution tool
 
-**Compose Specification** mô tả mô hình cấu hình cho các service, network, volume và các thành phần khác. **Docker Compose** là một triển khai dùng mô hình đó cùng Docker CLI/Engine.
+The **Compose Specification** defines the configuration model for services, networks, volumes, and other components. **Docker Compose** is an implementation that uses that model with the Docker CLI/Engine.
 
-Điều này quan trọng vì:
+This matters because:
 
-- Khả năng hỗ trợ từng thuộc tính phụ thuộc **phiên bản Compose** và môi trường chạy.
-- Một số thuộc tính có ý nghĩa khác nhau hoặc chỉ được hỗ trợ khi dùng môi trường điều phối nhất định.
-- Không nên nhìn một tệp YAML là bằng chứng mọi lựa chọn sẽ được Engine/kernel thực thi trên mọi platform.
-- Cần xác minh kết quả thực với `docker compose config` và `docker inspect`, thay vì chỉ tin vào nội dung file.
+- Support for individual attributes depends on the **Compose version** and runtime environment.
+- Some attributes have different meanings or are only supported when using specific orchestration environments.
+- You should not treat a YAML file as proof that every option will be enforced by the Engine/kernel across every platform.
+- You must verify actual results with `docker compose config` and `docker inspect`, rather than trusting file contents alone.
 
-Các bản Compose hiện đại không yêu cầu trường top-level `version: "3"` hoặc `version: "3.8"` như nhiều ví dụ cũ. Trường `version` ở Compose mới được xem là lỗi thời mang tính thông tin; thường nên **bỏ trường đó** và viết theo Compose Specification mà phiên bản CLI đang hỗ trợ.
+Modern Compose versions do not require a top-level `version: "3"` or `version: "3.8"` field as seen in many older examples. The `version` field in newer Compose is considered obsolete and informational only; you should usually **omit that field** and write according to the Compose Specification supported by your CLI version.
 
-### 2.3 Phạm vi thích hợp của Compose
+### 2.3 Appropriate scope of Compose
 
-Compose đặc biệt hữu ích cho:
+Compose is especially useful for:
 
-- **Môi trường phát triển:** khởi động API, database, cache, queue, mock service với một lệnh.
-- **Integration testing:** dựng cùng topology nhiều service trên runner được chuẩn bị.
-- **Ứng dụng nhỏ trên một Docker Engine:** quản lý tập service bằng YAML version-controlled.
-- **Tái hiện lỗi:** chuẩn hóa các container, network và environment cần để tái hiện sự cố.
-- **Local demo:** bàn giao cấu hình thử nghiệm cho thành viên mới.
-- **Triển khai có quy trình:** sử dụng Compose cùng CI/CD, secrets, registry và hệ thống giám sát khi yêu cầu phù hợp.
+- **Development environments:** starting an API, database, cache, queue, and mock services with a single command.
+- **Integration testing:** spinning up the same multi-service topology on a prepared runner.
+- **Small applications on a single Docker Engine:** managing a set of services with version-controlled YAML.
+- **Bug reproduction:** standardizing the containers, networks, and environment needed to reproduce an incident.
+- **Local demos:** handing off a trial configuration to a new team member.
+- **Controlled deployments:** using Compose together with CI/CD, secrets, registries, and monitoring systems when requirements fit.
 
-Compose standalone **không tự trở thành orchestrator nhiều host** chỉ vì YAML có nhiều service. Nó không thay thế Docker Swarm, Kubernetes hoặc hệ thống scheduler có khả năng placement, tự phục hồi node và điều phối nhiều máy theo mô hình riêng. Lệnh `docker compose up` thông thường làm việc với **một Docker Engine được chọn bởi Docker context**; Engine đó có thể nằm trên host từ xa.
+Standalone Compose **does not automatically become a multi-host orchestrator** just because the YAML defines multiple services. It does not replace Docker Swarm, Kubernetes, or schedulers that provide placement, node self-healing, and multi-machine orchestration under their own models. A typical `docker compose up` command works against **a single Docker Engine selected by the Docker context**; that Engine may reside on a remote host.
 
-## 3. Từ nhiều lệnh Docker rời rạc sang một bản khai báo
+## 3. From scattered Docker commands to a single declarative definition
 
-### 3.1 Nếu không dùng Compose
+### 3.1 Without Compose
 
-Giả sử ứng dụng cần API và cache. Quy trình thủ công có thể gồm:
+Suppose an application needs an API and a cache. A manual workflow might look like:
 
 ```bash
 docker network create demo-net
@@ -99,9 +99,9 @@ docker run -d --name api \
   example-api:dev
 ```
 
-Các tên/image trong ví dụ là minh họa; `example-api:dev` phải tồn tại trước thì lệnh API mới chạy. Hai lệnh `docker run` tạo hai container nhưng không lưu một **mô tả tập trung** về topology và cấu hình. Nếu đổi máy hoặc xóa container, người vận hành phải biết các tham số để tạo lại.
+The names/images in this example are illustrative; `example-api:dev` must exist beforehand for the API command to run. Two `docker run` commands create two containers without storing a **centralized description** of topology and configuration. If switching machines or removing containers, the operator must know all parameters to recreate them.
 
-### 3.2 Compose mô tả cùng ý định ở dạng khai báo
+### 3.2 Compose describes the same intent declaratively
 
 ```yaml
 services:
@@ -118,24 +118,24 @@ services:
       - cache
 ```
 
-Compose thông thường sẽ tạo một **project network mặc định** và nối hai service vào đó. API có thể gọi tên `cache` trên network chung. Tuy nhiên, `depends_on` dạng ngắn trong ví dụ chủ yếu xác định **thứ tự khởi động và dừng**, không bảo đảm Redis đã sẵn sàng nhận lệnh; muốn đợi điều kiện khỏe mạnh cần healthcheck và dạng `condition: service_healthy` khi được hỗ trợ.
+Compose will normally create a **default project network** and attach both services to it. The API can call the name `cache` on the shared network. However, the short-form `depends_on` in this example primarily defines **startup and shutdown order**, not a guarantee that Redis is ready to accept commands; waiting for a healthy state requires a healthcheck and `condition: service_healthy` where supported.
 
-**Giá trị lớn nhất** của Compose không phải giảm vài dòng lệnh. Nó làm rõ **ý định triển khai** có thể đọc, review, version-control và lặp lại giữa các thành viên/môi trường. Trong thực tế, file Compose, Dockerfile, cấu hình runtime và secrets vẫn phải được quản lý có kỷ luật.
+**The biggest value** of Compose is not saving a few lines of commands. It makes **deployment intent** readable, reviewable, version-controlled, and repeatable across team members and environments. In practice, Compose files, Dockerfiles, runtime configuration, and secrets must still be managed with discipline.
 
-### 3.3 Khai báo trạng thái không có nghĩa ứng dụng luôn đạt trạng thái mong muốn
+### 3.3 Declaring state does not mean the application always reaches the desired state
 
-Compose cố gắng tạo/cập nhật các đối tượng khi bạn chạy lệnh như `up`. Nhưng một API có thể báo `running` mà chưa kết nối được database; một container có thể khởi chạy rồi crash; một máy chủ có thể mất điện.
+Compose attempts to create/update objects when you run a command like `up`. However, an API can report `running` while unable to connect to the database; a container can start and then crash; a host can lose power.
 
-Compose không phải hệ thống giám sát liên tục mọi trạng thái nghiệp vụ. Cần phân biệt:
+Compose is not a continuous monitoring system for all business states. You must distinguish:
 
-- **Cấu hình khai báo:** mong muốn service nào, image nào, port và volume nào.
-- **Trạng thái Docker Engine:** container hiện có, đang chạy/đã thoát, network và mounts.
-- **Sức khỏe ứng dụng:** HTTP readiness, kết nối DB, xử lý request, metric và các bất biến nghiệp vụ.
-- **Khả năng phục hồi:** restart policy, backup/restore, monitoring, alerting và quy trình triển khai.
+- **Declarative configuration:** desired services, images, ports, and volumes.
+- **Docker Engine state:** existing containers, running/exited status, networks, and mounts.
+- **Application health:** HTTP readiness, DB connectivity, request handling, metrics, and business invariants.
+- **Resilience:** restart policies, backup/restore, monitoring, alerting, and deployment procedures.
 
-## 4. Cấu trúc của một tệp Compose cơ bản
+## 4. Structure of a basic Compose file
 
-Một file thường có tên `compose.yaml`, `compose.yml` hoặc tên được chỉ định rõ qua `-f`. Một ví dụ gọn:
+A file is typically named `compose.yaml`, `compose.yml`, or explicitly specified via `-f`. A concise example:
 
 ```yaml
 name: my-app
@@ -166,43 +166,43 @@ volumes:
   app_data: {}
 ```
 
-Đây là ví dụ cấu trúc, không phải stack production hoàn chỉnh. Muốn `worker` build được, thư mục `./worker` và Dockerfile phải tồn tại, hợp lệ.
+This is a structural example, not a complete production stack. For `worker` to build, the `./worker` directory and Dockerfile must exist and be valid.
 
-### 4.1 Các thành phần chính
+### 4.1 Key components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `name` | Tên project mặc định cho mô hình Compose | `my-app` |
-| `services` | Các đơn vị ứng dụng được quản lý như container(s) | `web`, `api`, `cache` |
-| `image` | Image tham chiếu từ local store/registry | `nginx:stable-alpine` |
-| `build` | Cách build image từ context và Dockerfile | `build.context: .` |
-| `command` | Ghi đè command mặc định của image | `["python", "app.py"]` |
-| `entrypoint` | Ghi đè entrypoint khi cần | Một executable phù hợp image |
-| `environment` | Biến môi trường được truyền vào container | `LOG_LEVEL: info` |
-| `ports` | Publish cổng host → container | `"127.0.0.1:8080:80"` |
-| `expose` | Mô tả cổng phục vụ kết nối nội bộ, không publish ra host | `"8080"` |
-| `networks` | Những network service tham gia | `frontend`, `backend` |
-| `volumes` ở service | Bind mount/named volume gắn vào container | `app_data:/var/lib/app` |
-| `volumes` top-level | Khai báo named volumes do Compose quản lý | `app_data: {}` |
-| `healthcheck` | Cách kiểm tra sức khỏe tiến trình/dịch vụ | CMD hoặc CMD-SHELL với timeout |
-| `depends_on` | Quan hệ phụ thuộc khi startup/shutdown | `condition: service_healthy` |
-| `restart` | Chính sách restart container do Engine hỗ trợ | `unless-stopped` |
-| `profiles` | Bật các service tùy chọn theo nhóm | `["debug"]` |
-| `secrets` / `configs` | Cung cấp dữ liệu cấu hình/nhạy cảm theo khả năng triển khai | File được mount vào service |
+| `name` | Default project name for the Compose model | `my-app` |
+| `services` | Application units managed as container(s) | `web`, `api`, `cache` |
+| `image` | Image referenced from local store/registry | `nginx:stable-alpine` |
+| `build` | How to build an image from context and Dockerfile | `build.context: .` |
+| `command` | Overrides the image's default command | `["python", "app.py"]` |
+| `entrypoint` | Overrides the entrypoint when needed | An executable compatible with the image |
+| `environment` | Environment variables passed into the container | `LOG_LEVEL: info` |
+| `ports` | Publishes host → container port | `"127.0.0.1:8080:80"` |
+| `expose` | Documents ports for internal connections, not published to host | `"8080"` |
+| `networks` | Networks the service joins | `frontend`, `backend` |
+| `volumes` on service | Bind mount/named volume attached to container | `app_data:/var/lib/app` |
+| Top-level `volumes` | Declares named volumes managed by Compose | `app_data: {}` |
+| `healthcheck` | How to check process/service health | CMD or CMD-SHELL with timeout |
+| `depends_on` | Dependency relationship during startup/shutdown | `condition: service_healthy` |
+| `restart` | Container restart policy supported by Engine | `unless-stopped` |
+| `profiles` | Enables optional services by group | `["debug"]` |
+| `secrets` / `configs` | Supplies config/sensitive data per deployment capability | File mounted into the service |
 
-**YAML yêu cầu thụt lề nhất quán.** Dùng khoảng trắng thay vì tab, tránh đặt nhầm thuộc tính của một service ra ngoài `services` hoặc dùng sai kiểu dữ liệu của trường.
+**YAML requires consistent indentation.** Use spaces instead of tabs, avoid accidentally placing a service attribute outside `services`, or using the wrong data type for a field.
 
-### 4.2 Service không đồng nghĩa một image
+### 4.2 A service is not synonymous with an image
 
-Hai service có thể cùng dùng một image nhưng có command, environment hoặc network khác nhau. Ví dụ `api` và `worker` có thể cùng image ứng dụng nhưng chạy hai lệnh riêng. Ngược lại, một service có thể được scale thành nhiều container trong phạm vi Compose/Engine hỗ trợ.
+Two services can use the same image while having different commands, environments, or networks. For example, `api` and `worker` can share the same application image while running two separate commands. Conversely, a service can be scaled to multiple containers within what Compose/Engine supports.
 
-**Image** là artifact phần mềm, **service** là ý định chạy một vai trò trong Compose, còn **container** là thực thể runtime do Engine tạo. Khi debug, xác định rõ đang nói tới khái niệm nào.
+An **image** is a software artifact, a **service** is the intent to run a role in Compose, and a **container** is the runtime entity created by the Engine. When debugging, identify clearly which concept you are referring to.
 
-### 4.3 Project name và cô lập nhóm tài nguyên
+### 4.3 Project name and resource group isolation
 
-Compose nhóm đối tượng theo **project**. Tên project có thể lấy từ top-level `name`, flag `-p`, biến môi trường hoặc cách CLI xác định mặc định, theo quy tắc ưu tiên của phiên bản Compose đang dùng.
+Compose groups objects by **project**. The project name can come from top-level `name`, the `-p` flag, environment variables, or the CLI's default resolution, following the precedence rules of the Compose version in use.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -p checkout-dev config
@@ -210,19 +210,19 @@ docker compose -p checkout-dev up -d
 docker compose -p checkout-dev ps
 ```
 
-Các lệnh trên phải chạy trong một project Compose hợp lệ. Dùng `-p checkout-dev` giúp định danh group tài nguyên rõ ràng, hữu ích khi một máy chứa nhiều môi trường.
+The commands above must be run inside a valid Compose project. Using `-p checkout-dev` identifies the resource group clearly, which is useful when one machine hosts multiple environments.
 
-Đừng mặc định tên container/network/volume chính xác chỉ dựa vào tên thư mục. Kiểm tra bằng `docker compose ps`, `docker network ls` và `docker volume ls`. Tránh dùng `container_name` nếu không cần: tên cố định có thể gây xung đột giữa project và cản trở scale service.
+Do not assume exact container/network/volume names solely from the directory name. Verify with `docker compose ps`, `docker network ls`, and `docker volume ls`. Avoid using `container_name` unnecessarily: fixed names can cause conflicts across projects and prevent scaling services.
 
-## 5. Networking: service name và cổng nội bộ
+## 5. Networking: service names and internal ports
 
-### 5.1 Compose tạo kết nối bằng network chung
+### 5.1 Compose establishes connectivity via a shared network
 
-Trong Compose standalone với Docker Engine phổ biến, các service không khai báo `networks` thường nằm trên một user-defined default network của project, nơi chúng có thể phân giải nhau bằng **tên service** qua DNS của Docker.
+In standalone Compose with a standard Docker Engine, services that do not declare `networks` are usually placed on a user-defined default project network, where they can resolve each other by **service name** via Docker DNS.
 
 ```mermaid
 flowchart LR
-    USER["Browser trên Docker host"] -->|"127.0.0.1:18080"| WEB["web / Nginx :80"]
+    USER["Browser on Docker host"] -->|"127.0.0.1:18080"| WEB["web / Nginx :80"]
     WEB -->|"http://api:8080"| API["api / Python :8080"]
     API -->|"cache:6379"| CACHE["cache / Redis :6379"]
     NET["User-defined Docker network"] -.-> WEB
@@ -230,29 +230,29 @@ flowchart LR
     NET -.-> CACHE
 ```
 
-Ở hình minh họa, tên `api` và `cache` được phân giải **bên trong network chung**. Không cần biết IP Docker cấp cho mỗi container; IP có thể đổi khi recreate.
+In the diagram, the names `api` and `cache` are resolved **inside the shared network**. There is no need to know the IP Docker assigns to each container; IPs can change upon recreate.
 
-### 5.2 `localhost` trong container không phải container khác
+### 5.2 `localhost` inside a container is not another container
 
-Nếu API chạy trong một container và Redis trong container khác, cấu hình:
+If the API runs in one container and Redis in another, a configuration like:
 
 ```text
 REDIS_HOST=localhost
 REDIS_PORT=6379
 ```
 
-thường **sai**: `localhost` ở phía API chỉ tới loopback của chính API container. Cấu hình thích hợp khi hai service cùng network:
+is usually **wrong**: `localhost` on the API side points to the loopback of the API container itself. The appropriate configuration when both services share a network is:
 
 ```yaml
 environment:
   CACHE_HOST: cache
 ```
 
-Ứng dụng dùng `cache:6379`, không dùng `127.0.0.1:6379`. DNS trả tên không đảm bảo service đã khỏe; cần retry/backoff và/hoặc healthcheck/readiness.
+The application uses `cache:6379`, not `127.0.0.1:6379`. DNS name resolution does not guarantee the service is healthy; you need retry/backoff and/or healthcheck/readiness.
 
-### 5.3 `ports` không phải `expose`
+### 5.3 `ports` is not `expose`
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -266,17 +266,17 @@ services:
       - "127.0.0.1:18080:80"
 ```
 
-- `ports:` tạo published port trên Docker host, ví dụ host loopback cổng 18080 tới cổng 80 của container web.
-- `expose:` biểu thị cổng phục vụ giữa các service, **không tự publish ra host**.
-- Trên user-defined bridge, khả năng kết nối container-to-container phụ thuộc network chung và listener; khai báo `expose` **không phải điều kiện bắt buộc** để hai container cùng network nói chuyện.
-- `EXPOSE` trong Dockerfile cũng chỉ là metadata/cấu hình dự kiến, không tự publish.
-- Nên **không publish** Redis/database nếu chỉ API cần sử dụng nội bộ.
+- `ports:` creates a published port on the Docker host, e.g., host loopback port 18080 mapped to container `web` port 80.
+- `expose:` indicates a port served between services, **without publishing it to the host**.
+- On a user-defined bridge, container-to-container connectivity depends on a shared network and an active listener; declaring `expose` **is not a prerequisite** for two containers on the same network to communicate.
+- `EXPOSE` in a Dockerfile is also only metadata/intended configuration, and does not publish ports automatically.
+- You should **not publish** Redis/databases if only the API needs internal access.
 
-Nếu Docker CLI đang dùng **Docker context từ xa**, host IP/cổng publish thuộc host chạy **Docker daemon**, không phải loopback trên laptop của người dùng. Với host khác, không nên mặc định `curl 127.0.0.1:18080` trên laptop có thể đi đến daemon từ xa.
+If the Docker CLI is using a **remote Docker context**, the host IP/published port belongs to the host running the **Docker daemon**, not the user's laptop loopback. With a remote host, do not assume `curl 127.0.0.1:18080` on the laptop can reach the remote daemon.
 
-### 5.4 Tách frontend và backend
+### 5.4 Separating frontend and backend
 
-Compose cho phép cấu hình nhiều network:
+Compose allows configuring multiple networks:
 
 ```yaml
 services:
@@ -300,13 +300,13 @@ networks:
     internal: true
 ```
 
-Web có thể nói chuyện với API qua backend, còn API và cache không trực tiếp publish cổng host. `internal: true` hướng tới hạn chế đường kết nối ra ngoài từ network theo cơ chế Docker Engine; **không thay** authentication, TLS, firewall, quyền runtime và chính sách Docker host. Nếu một container tham gia cả backend và network khác có egress, đừng suy ra toàn bộ egress của container đều bị chặn.
+`web` can talk to `api` over `backend`, while `api` and `cache` do not directly publish host ports. `internal: true` aims to restrict outbound connectivity from the network per Docker Engine mechanisms; **it does not replace** authentication, TLS, firewalls, runtime permissions, and Docker host policies. If a container is attached to both `backend` and another network with egress, do not infer that all egress from that container is blocked.
 
-## 6. Dữ liệu: named volumes, bind mounts và vòng đời container
+## 6. Data: named volumes, bind mounts, and container lifecycle
 
-### 6.1 Vì sao cần volume?
+### 6.1 Why are volumes needed?
 
-Filesystem writable layer của container thường không phải nơi an toàn để giữ dữ liệu phải tồn tại sau khi container bị xóa. Với dữ liệu quan trọng, cần **named volume**, bind mount hoặc storage backend do ứng dụng/quy trình lựa chọn.
+A container's writable filesystem layer is generally not a safe place to keep data that must survive after the container is removed. For important data, you need a **named volume**, bind mount, or storage backend chosen by the application/workflow.
 
 ```yaml
 services:
@@ -329,16 +329,16 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Ví dụ chỉ minh họa PostgreSQL 17 với path dữ liệu phù hợp dòng phiên bản này. Tệp `./secrets/db_password.txt` cần được tạo và bảo vệ bên ngoài source control. Nó **không phải Compose lab chính** của bài, và chưa bao gồm chính sách vận hành/backup production.
+This example only illustrates PostgreSQL 17 with a data path suitable for this major version. The `./secrets/db_password.txt` file must be created and protected outside source control. It **is not the main Compose lab** of this lesson, and does not include production operations/backup policies.
 
-Đặc điểm:
+Characteristics:
 
-- `pg_data` là named volume Compose quản lý, thường tồn tại khi container bị recreate.
-- `/var/lib/postgresql/data` là đường dẫn trong container PostgreSQL 17; không dùng một path cố định cho mọi major version mà không kiểm tra image.
-- `secrets` cho phép file secret được đưa vào container theo cách triển khai hỗ trợ; Compose local **không tự là hệ thống quản lý secret được mã hóa toàn diện**.
-- Cần backup/restore thử, ownership, permissions và giám sát dung lượng riêng cho dữ liệu bền vững.
+- `pg_data` is a Compose-managed named volume, which typically persists when the container is recreated.
+- `/var/lib/postgresql/data` is the path inside the PostgreSQL 17 container; do not use a single fixed path for every major version without checking the image.
+- `secrets` allows a secret file to be provided to the container in supported deployment modes; local Compose **is not a fully encrypted secret management system on its own**.
+- Persistent data requires separate backup/restore testing, ownership, permissions, and disk capacity monitoring.
 
-### 6.2 Bind mount phù hợp cho cấu hình và mã nguồn local
+### 6.2 Bind mounts suit local configuration and source code
 
 ```yaml
 services:
@@ -351,26 +351,26 @@ services:
         read_only: true
 ```
 
-Bind mount ánh xạ file/thư mục từ filesystem của **Docker host** vào container. Trong Docker Desktop có lớp chia sẻ filesystem riêng cho máy người dùng; với Engine remote, đường dẫn bind được hiểu trên host daemon theo cơ chế triển khai.
+A bind mount maps a file/directory from the **Docker host** filesystem into the container. Docker Desktop has its own filesystem sharing layer for the user's machine; with a remote Engine, bind paths are interpreted on the daemon host according to the deployment mechanism.
 
-Dùng `read_only: true` cho file cấu hình khi container chỉ cần đọc. Không bind cả thư mục nhạy cảm hoặc Docker socket vào container để “tiện debug” nếu không thật sự cần.
+Use `read_only: true` for configuration files when the container only needs to read them. Do not bind-mount entire sensitive directories or the Docker socket into a container just for "debugging convenience" unless genuinely necessary.
 
-### 6.3 Các lệnh nào có thể làm mất dữ liệu?
+### 6.3 Which commands can cause data loss?
 
-| Lệnh / hành động | Ảnh hưởng thông thường | Lưu ý |
+| Command / action | Typical effect | Notes |
 | --- | --- | --- |
-| `docker compose stop` | Dừng các container của project | Không tự xóa named volume |
-| `docker compose start` | Khởi động container đã có | Không tạo lại toàn bộ cấu hình từ đầu |
-| `docker compose up -d` | Tạo/cập nhật và chạy service | Có thể recreate container khi image/config thay đổi |
-| `docker compose down` | Gỡ containers và các networks được quản lý bởi project | Mặc định giữ named volumes, nhưng cần kiểm tra phạm vi project |
-| `docker compose down --volumes` | Có thể xóa named volumes được khai báo và anonymous volumes liên quan | **Nguy hiểm với database và dữ liệu thật** |
-| `docker volume rm` / `docker volume prune` | Xóa volume theo phạm vi và điều kiện | Không dùng như lệnh dọn thường nhật trên Engine chia sẻ |
+| `docker compose stop` | Stops project containers | Does not automatically remove named volumes |
+| `docker compose start` | Starts existing containers | Does not recreate all configuration from scratch |
+| `docker compose up -d` | Creates/updates and runs services | May recreate containers when image/config changes |
+| `docker compose down` | Removes containers and project-managed networks | Keeps named volumes by default, but verify project scope |
+| `docker compose down --volumes` | May delete declared named volumes and associated anonymous volumes | **Dangerous for databases and real data** |
+| `docker volume rm` / `docker volume prune` | Deletes volumes based on scope and conditions | Do not use as a routine cleanup command on a shared Engine |
 
-**Volume không phải backup.** Việc dữ liệu sống qua một lần `up`/`down` không bảo vệ khỏi mất host, xóa nhầm, lỗi ứng dụng hoặc corrupted database.
+**A volume is not a backup.** Data surviving an `up`/`down` cycle does not protect against host loss, accidental deletion, application bugs, or database corruption.
 
-## 7. Thứ tự khởi động, sức khỏe và khả năng sẵn sàng
+## 7. Startup order, health, and readiness
 
-### 7.1 `depends_on` dạng ngắn chỉ giải quyết một phần
+### 7.1 Short-form `depends_on` solves only part of the problem
 
 ```yaml
 services:
@@ -382,9 +382,9 @@ services:
     image: redis:7.4-alpine
 ```
 
-Dạng này yêu cầu Compose xem xét thứ tự của các service và có thể khởi động cache trước API, nhưng **cache container running** không đồng nghĩa Redis đã hoàn tất khởi tạo và chấp nhận kết nối. Tình trạng race vẫn có thể xảy ra.
+This form asks Compose to consider service order and may start `cache` before `api`, but **the cache container running** does not mean Redis has finished initializing and is accepting connections. Race conditions can still occur.
 
-### 7.2 Đợi service khỏe với healthcheck
+### 7.2 Waiting for a service to become healthy with healthcheck
 
 ```yaml
 services:
@@ -403,25 +403,25 @@ services:
         condition: service_healthy
 ```
 
-Với Compose hỗ trợ điều kiện này, API sẽ được khởi động sau khi cache **healthy**, thay vì chỉ sau khi container cache được tạo. Nhưng có ba điều cần nhớ:
+Where Compose supports this condition, `api` will be started after `cache` is **healthy**, rather than merely after the `cache` container is created. However, keep three things in mind:
 
-1. **Healthcheck phải đo đúng điều kiện cần.** Kiểm tra một TCP port mở không đồng nghĩa database đã sẵn sàng phục vụ các truy vấn nghiệp vụ.
-2. **Sẵn sàng lúc startup không bảo đảm luôn khỏe về sau.** API vẫn cần timeout, retry/backoff và xử lý cache mất kết nối trong runtime.
-3. **Không mặc định Compose tự restart/downstream services theo mọi lần upstream unhealthy.** `depends_on` không thay thế cơ chế phục hồi ứng dụng và quy trình điều phối.
+1. **The healthcheck must measure the right required condition.** Checking an open TCP port does not mean the database is ready to serve business queries.
+2. **Readiness at startup does not guarantee health forever.** The API still needs timeouts, retry/backoff, and handling for cache disconnects at runtime.
+3. **Do not assume Compose automatically restarts downstream services on every upstream unhealthy event.** `depends_on` does not replace application recovery mechanisms and orchestration workflows.
 
 ### 7.3 `service_started`, `service_healthy`, `service_completed_successfully`
 
-Trong các phiên bản Compose hỗ trợ dạng dài, có thể gặp:
+In Compose versions that support long syntax, you may encounter:
 
-| Điều kiện | Ý nghĩa phù hợp |
+| Condition | Appropriate meaning |
 | --- | --- |
-| `service_started` | Service phụ thuộc đã được khởi động theo logic Compose |
-| `service_healthy` | Service có healthcheck và đã được báo healthy |
-| `service_completed_successfully` | Service kiểu job khởi chạy một lần đã hoàn tất với kết quả thành công |
+| `service_started` | The dependency service has been started per Compose logic |
+| `service_healthy` | The service has a healthcheck and has been reported healthy |
+| `service_completed_successfully` | A one-shot job service has completed with a successful exit result |
 
-Dùng `service_completed_successfully` cho tác vụ setup/migration **chỉ khi** công việc có thể chạy lại một cách an toàn (idempotent), không chứa race và đã được thiết kế làm gate. Không tự gộp migration vào healthcheck vì probe có thể chạy định kỳ.
+Use `service_completed_successfully` for setup/migration tasks **only when** the job can be re-run safely (idempotent), is race-free, and was designed as a gate. Never embed migrations inside a healthcheck because probes run periodically.
 
-### 7.4 Restart policy xử lý process lifecycle, không xử lý mọi lỗi ứng dụng
+### 7.4 Restart policy handles process lifecycle, not every application error
 
 ```yaml
 services:
@@ -430,28 +430,28 @@ services:
     restart: unless-stopped
 ```
 
-`restart: unless-stopped` liên quan Docker Engine restart container theo điều kiện chính sách, **không tự sửa schema database, network partition, cấu hình sai hay ứng dụng trả HTTP 500 trong khi process vẫn chạy**.
+`restart: unless-stopped` instructs Docker Engine to restart the container according to policy conditions; it **does not fix database schemas, network partitions, misconfigurations, or an application returning HTTP 500 while the process remains running**.
 
-Một container `unhealthy` không mặc nhiên bị restart bởi Docker Compose standalone chỉ vì healthcheck trả lỗi. Cần giám sát, alert, retry và cơ chế phục hồi phù hợp ngoài Compose khi muốn hành vi phức tạp hơn.
+An `unhealthy` container is not automatically restarted by standalone Docker Compose just because its healthcheck fails. Proper monitoring, alerting, retries, and recovery mechanisms outside Compose are needed for more complex behavior.
 
-## 8. Build image bằng Dockerfile và chạy bằng Compose
+## 8. Building images with Dockerfile and running with Compose
 
-### 8.1 Phân tách rõ Dockerfile và Compose
+### 8.1 Clearly separating Dockerfile and Compose
 
-**Dockerfile** định nghĩa cách xây image: base image, `COPY`, `RUN`, `USER`, `ENTRYPOINT`/`CMD`. **Compose** định nghĩa cách **sử dụng image**: số service, môi trường, network, port, volumes, dependencies, resource options.
+**Dockerfile** defines how to build an image: base image, `COPY`, `RUN`, `USER`, `ENTRYPOINT`/`CMD`. **Compose** defines how to **use images**: service count, environment, networks, ports, volumes, dependencies, and resource options.
 
 ```mermaid
 flowchart LR
-    SRC["Source app + Dockerfile"] --> BUILDKIT["Docker build / BuildKit"]
+    SRC["App source + Dockerfile"] --> BUILDKIT["Docker build / BuildKit"]
     BUILDKIT --> IMG["Image artifact"]
     IMG --> SERVICE["Compose service api"]
     FILE["compose.yaml"] --> SERVICE
-    SERVICE --> ENGINE["Docker Engine chạy container"]
+    SERVICE --> ENGINE["Docker Engine runs containers"]
     ENGINE --> NETWORK["Networks / ports"]
     ENGINE --> STORAGE["Volumes / mounts"]
 ```
 
-Một Compose service có thể dùng:
+A Compose service can use:
 
 ```yaml
 services:
@@ -462,25 +462,25 @@ services:
     image: example-api:dev
 ```
 
-Ở đây, `build` cho biết cách tạo image, còn `image` đặt tên/tham chiếu image dùng cho service. Quy tắc pull/build khi có cả hai có thể phụ thuộc `pull_policy`, trạng thái local image, lệnh CLI và phiên bản Compose. Muốn rõ ràng trong lab, dùng `docker compose up -d --build` để yêu cầu build trước khi chạy.
+Here, `build` specifies how to create the image, while `image` names/references the image used for the service. Pull/build rules when both are present may depend on `pull_policy`, local image state, CLI commands, and Compose version. To be explicit in the lab, use `docker compose up -d --build` to require building before running.
 
-### 8.2 Dockerfile cho production khác cấu hình runtime
+### 8.2 Production Dockerfiles differ from runtime configuration
 
-Đừng lưu password bằng `ARG`/`ENV` trong Dockerfile hoặc copy `.env` vào image. Các giá trị runtime được đưa qua Compose/secret manager theo chính sách. Dù Compose giúp quản lý nhiều service, việc xây image vẫn cần BuildKit, dependency lockfiles, base image còn hỗ trợ và quy trình scan.
+Do not store passwords via `ARG`/`ENV` in a Dockerfile or copy `.env` into the image. Runtime values are injected via Compose/secret manager according to policy. Even though Compose helps manage multiple services, image building still requires BuildKit, dependency lockfiles, supported base images, and scanning workflows.
 
-Trong production, ưu tiên image được build/test tại CI, đẩy lên registry, **pin digest hoặc tag bất biến** theo chính sách và promote chính artifact đó qua các môi trường. Tránh mỗi server tự build image khác nhau từ source/registry tag trôi rồi nghĩ mọi nơi đang chạy cùng version.
+In production, prefer images built and tested in CI, pushed to a registry, **pinned by digest or immutable tag** per policy, and promoted as the exact same artifact across environments. Avoid having each server rebuild different images from source or floating registry tags and assuming every environment runs the same version.
 
-### 8.3 Compose không tự đảm bảo version dependency
+### 8.3 Compose does not automatically guarantee dependency versions
 
-Một image tên `nginx:stable-alpine` hoặc `redis:7.4-alpine` là tag có thể cập nhật. File Compose ghi tag không chứng minh những byte image tại hai thời điểm giống nhau. Trong pipeline nhạy cảm, quản lý digest, release record, SBOM/provenance, quét lỗ hổng và kế hoạch cập nhật base/dependency.
+An image name like `nginx:stable-alpine` or `redis:7.4-alpine` is a mutable tag. Listing a tag in a Compose file does not prove that the image bytes at two points in time are identical. In sensitive pipelines, manage digests, release records, SBOM/provenance, vulnerability scanning, and base/dependency update plans.
 
-## 9. Thực hành hoàn chỉnh: Nginx → Python API → Redis
+## 9. Complete hands-on lab: Nginx → Python API → Redis
 
-**Mục tiêu:** tạo một ứng dụng thực sự có ba service, một cổng public trên loopback, một backend network, service discovery qua DNS, healthchecks và quan hệ khởi động. Chỉ dùng Python standard library để API không cần tải dependency package từ PyPI trong lúc build.
+**Goal:** build a working three-service application with one public port on loopback, one backend network, service discovery via DNS, healthchecks, and startup dependencies. Use only the Python standard library so the API does not need to download package dependencies from PyPI during build.
 
-**Điều kiện:** Docker Engine với Linux containers và Compose CLI plugin hoạt động, có thể pull `nginx:stable-alpine`, `python:3.13-slim-bookworm` và `redis:7.4-alpine`; máy lab đủ tài nguyên. Bài viết không chạy các container này trên hệ thống của bạn. Chỉ thực hiện trong một thư mục **lab riêng**, không chạy `docker compose down` trên repository chứa workload thật.
+**Prerequisites:** working Docker Engine with Linux containers and the Compose CLI plugin, ability to pull `nginx:stable-alpine`, `python:3.13-slim-bookworm`, and `redis:7.4-alpine`, and sufficient lab resources. This guide does not execute these containers on your system. Only run this in an **isolated lab directory**; never run `docker compose down` in a repository containing real workloads.
 
-### 9.1 Cấu trúc thư mục
+### 9.1 Directory structure
 
 ```text
 compose-multi-001/
@@ -491,11 +491,11 @@ compose-multi-001/
 └── .dockerignore
 ```
 
-Tên project được khai báo trong YAML để tránh phụ thuộc tên thư mục. Cần bảo đảm project name và host port 18080 chưa được hệ thống khác dùng.
+The project name is declared in YAML to avoid depending on the directory name. Ensure the project name and host port 18080 are not already in use by another system.
 
-### 9.2 Tạo ứng dụng Python HTTP
+### 9.2 Create the Python HTTP application
 
-Tạo `app.py`:
+Create `app.py`:
 
 ```python
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -508,7 +508,7 @@ CACHE_PORT = int(os.environ.get("CACHE_PORT", "6379"))
 
 
 def redis_ping():
-    # Redis RESP: PING. Phù hợp duy nhất với Redis lab không bật xác thực.
+    # Redis RESP: PING. Suitable only for a lab Redis without authentication enabled.
     with socket.create_connection((CACHE_HOST, CACHE_PORT), timeout=2.0) as conn:
         conn.sendall(b"*1\r\n$4\r\nPING\r\n")
         reply = conn.recv(64)
@@ -540,17 +540,17 @@ if __name__ == "__main__":
     HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Ý nghĩa:
+Meaning:
 
-- API lắng nghe `0.0.0.0:8080` **bên trong container**, để web service trên cùng network có thể kết nối.
-- `GET /health` là phép kiểm tra process HTTP cơ bản, không đòi Redis.
-- `GET /ready` và `GET /` thử `PING` tới Redis theo tên `cache` và trả HTTP 503 khi không thể kết nối.
-- Dùng Redis RESP trực tiếp là **mẹo học giao thức mạng** cho demo; dự án thực cần Redis client, authentication/TLS, timeout và pooling phù hợp.
-- `HTTPServer` ở đây là server một tiến trình đơn giản, **không phải production web server**. Không dùng làm mẫu triển khai production có tải thật.
+- The API listens on `0.0.0.0:8080` **inside the container** so the `web` service on the same network can connect.
+- `GET /health` is a basic HTTP process check that does not require Redis.
+- `GET /ready` and `GET /` attempt a `PING` to Redis by the name `cache` and return HTTP 503 when unable to connect.
+- Using raw Redis RESP directly is a **network-protocol learning shortcut** for this demo; real projects require a proper Redis client, authentication/TLS, timeouts, and pooling.
+- `HTTPServer` here is a simple single-process server, **not a production web server**. Do not use it as a template for production deployments under real load.
 
-### 9.3 Dockerfile cho Python API
+### 9.3 Dockerfile for the Python API
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -567,11 +567,11 @@ EXPOSE 8080
 CMD ["python", "/app/app.py"]
 ```
 
-Image không chứa Redis server hay Nginx. Nó chỉ chạy API. Việc dùng UID/GID không phải root giảm đặc quyền, còn cấu hình network, dependencies, healthcheck và cổng host sẽ nằm trong Compose. Đối với production cần kiểm soát digest, cập nhật base image và quét lỗ hổng.
+The image does not contain Redis server or Nginx. It only runs the API. Using a non-root UID/GID reduces privileges, while network, dependencies, healthcheck, and host port configurations live in Compose. For production, control digests, base image updates, and vulnerability scanning.
 
-### 9.4 Nginx reverse proxy tới API theo DNS service name
+### 9.4 Nginx reverse proxy to API via service DNS name
 
-Tạo `nginx.conf`:
+Create `nginx.conf`:
 
 ```nginx
 server {
@@ -587,11 +587,11 @@ server {
 }
 ```
 
-Nginx gọi `api:8080` qua mạng chung của Compose. `api` là **service name**, không phải IP cố định. Nếu API container được recreate, IP có thể thay đổi; cấu hình reverse proxy trong production cần xem xét DNS refresh/reload và hành vi khi upstream thay đổi. Với demo Compose đơn giản này, khởi động lại web khi cần là đủ để nghiên cứu điểm đó.
+Nginx calls `api:8080` over the shared Compose network. `api` is a **service name**, not a fixed IP. If the API container is recreated, its IP may change; production reverse proxy configurations need to consider DNS refresh/reload and upstream-change behavior. For this simple Compose demo, restarting `web` when needed is enough to explore that behavior.
 
-### 9.5 Compose file kết nối ba service
+### 9.5 Compose file connecting the three services
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: compose-multi-001
@@ -599,7 +599,7 @@ name: compose-multi-001
 services:
   cache:
     image: redis:7.4-alpine
-    # Redis chỉ giữ dữ liệu tạm trong lab, không dùng cấu hình này cho DB thật.
+    # Redis holds only ephemeral data in this lab; do not use this configuration for a real DB.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -654,19 +654,19 @@ networks:
     internal: true
 ```
 
-Cách cấu hình thực hiện chính xác ý định:
+How the configuration implements the exact intent:
 
-| Service | Image hoặc build | Vai trò | Network | Cổng host |
+| Service | Image or build | Role | Network | Host port |
 | --- | --- | --- | --- | --- |
-| `cache` | `redis:7.4-alpine` | Nhận `PING` từ API | `backend` | **Không publish** |
-| `api` | Build từ `Dockerfile` | HTTP API, gọi Redis theo tên | `backend` | **Không publish** |
-| `web` | `nginx:stable-alpine` | Reverse proxy HTTP | `frontend` và `backend` | Chỉ `127.0.0.1:18080` |
+| `cache` | `redis:7.4-alpine` | Receives `PING` from API | `backend` | **Not published** |
+| `api` | Built from `Dockerfile` | HTTP API, calls Redis by name | `backend` | **Not published** |
+| `web` | `nginx:stable-alpine` | HTTP reverse proxy | `frontend` and `backend` | `127.0.0.1:18080` only |
 
-**Cảnh báo kỹ thuật:** Redis ở bài lab **không bật password/TLS và tắt persistence** bằng `--save "" --appendonly no`; chỉ dùng trong mạng lab, tuyệt đối không lấy nguyên cấu hình làm cơ sở dữ liệu hoặc cache công khai cho production. Không có volume lưu Redis vì bài học tập trung vào topology và vòng đời Compose. Nếu muốn dữ liệu bền vững, phải thiết kế volume, AOF/snapshot, backup và authentication riêng.
+**Technical warning:** Redis in this lab **has no password/TLS enabled and disables persistence** via `--save "" --appendonly no`; use it only inside a lab network, and never adopt this configuration as-is for a production database or public cache. There is no volume persisting Redis because this lesson focuses on Compose topology and lifecycle. If persistent data is needed, you must separately design volumes, AOF/snapshots, backups, and authentication.
 
 ### 9.6 .dockerignore
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ```dockerignore
 .git
@@ -679,11 +679,11 @@ secrets/
 backups/
 ```
 
-Mục đích: không đưa các file không liên quan hoặc file nhạy cảm vào build context. Dù Dockerfile chỉ `COPY app.py`, việc loại bỏ file thừa giúp giảm nguy cơ vô tình đưa dữ liệu vào tương lai khi Dockerfile thay đổi. **Không xem .dockerignore là cơ chế quản lý secret tuyệt đối:** không lưu secret trong build context/source control ngay từ đầu.
+Purpose: prevent unrelated or sensitive files from entering the build context. Even though the Dockerfile only runs `COPY app.py`, excluding extra files reduces the risk of accidentally including data in the future when the Dockerfile changes. **Do not treat `.dockerignore` as an absolute secret management mechanism:** do not store secrets in the build context or source control in the first place.
 
-### 9.7 Kiểm tra cấu hình trước khi chạy
+### 9.7 Validate configuration before running
 
-Trong thư mục `compose-multi-001`:
+In the `compose-multi-001` directory:
 
 ```bash
 docker version
@@ -693,14 +693,14 @@ docker compose config
 docker compose config --services
 ```
 
-- `docker compose config` chuẩn hóa/hợp nhất cấu hình và phát hiện nhiều lỗi cú pháp/tham chiếu.
-- `docker compose config --services` liệt kê tên service: `api`, `cache`, `web`.
-- `docker context show` cho biết Engine đích. Nếu là Engine từ xa, bind mount `./nginx.conf` và published loopback có thể không hoạt động như bạn nghĩ; bài lab này giả định **Docker Engine local** hoặc môi trường đã được cấu hình chia sẻ tệp phù hợp.
-- Một số cấu hình chứa giá trị secret qua environment interpolation; **không đưa output `docker compose config` có thông tin nhạy cảm lên log công khai**.
+- `docker compose config` normalizes/merges the configuration and catches many syntax/reference errors.
+- `docker compose config --services` lists the service names: `api`, `cache`, `web`.
+- `docker context show` shows the target Engine. If it is a remote Engine, the `./nginx.conf` bind mount and loopback published port may not behave as you expect; this lab assumes a **local Docker Engine** or an environment with appropriate file sharing configured.
+- Some configurations contain secret values via environment interpolation; **do not send `docker compose config` output containing sensitive information to public logs**.
 
-Trước khi chạy, xác nhận cổng 18080 chưa dùng và không có project khác mang tên `compose-multi-001` trên cùng Engine.
+Before running, confirm port 18080 is unused and no other project named `compose-multi-001` exists on the same Engine.
 
-### 9.8 Build và khởi động toàn bộ ứng dụng
+### 9.8 Build and start the entire application
 
 ```bash
 docker compose up -d --build
@@ -708,19 +708,19 @@ docker compose ps
 docker compose logs --tail=50
 ```
 
-Kết quả mong đợi khi các image được kéo/build thành công:
+Expected outcome when images are pulled/built successfully:
 
-1. Compose tạo network `frontend` và `backend` theo project.
-2. Cache container chạy và healthcheck Redis trả thành công.
-3. API container được tạo/chạy; healthcheck `/ready` nhận phản hồi từ Redis.
-4. Web/Nginx khởi động sau khi API được xác định healthy.
-5. Lệnh `docker compose ps` cho thấy các service ở trạng thái chạy phù hợp.
+1. Compose creates the project's `frontend` and `backend` networks.
+2. The `cache` container runs and the Redis healthcheck returns success.
+3. The `api` container is created/started; the `/ready` healthcheck receives a response from Redis.
+4. `web`/Nginx starts after `api` is determined to be healthy.
+5. `docker compose ps` shows the services in the appropriate running state.
 
-`up -d` chạy ở chế độ detached. Nó **không tự chứng minh HTTP hoạt động**; cần kiểm tra tiếp. Nếu registry/network không khả dụng hoặc build thất bại, nhìn vào log và lỗi cụ thể, không coi các trạng thái trên là đã xảy ra.
+`up -d` runs in detached mode. It **does not prove HTTP is working by itself**; further checks are required. If the registry/network is unavailable or the build fails, inspect the logs and specific errors rather than assuming the states above occurred.
 
-### 9.9 Kiểm tra giao tiếp từng chặng
+### 9.9 Verify communication hop-by-hop
 
-Trên host chạy Docker Engine local:
+On the host running the local Docker Engine:
 
 ```bash
 curl http://127.0.0.1:18080/
@@ -728,7 +728,7 @@ curl http://127.0.0.1:18080/health
 curl http://127.0.0.1:18080/ready
 ```
 
-Phản hồi mong đợi khi mọi service khỏe:
+Expected responses when all services are healthy:
 
 ```text
 api and cache ready
@@ -736,25 +736,25 @@ alive
 api and cache ready
 ```
 
-Ba dòng trên tương ứng **ba request riêng** và chỉ là kết quả dự kiến theo source mẫu.
+The three lines above correspond to **three separate requests** and represent only the expected output from the sample source code.
 
-Kiểm tra Redis từ container cache:
+Check Redis from the `cache` container:
 
 ```bash
 docker compose exec cache redis-cli ping
 ```
 
-Kỳ vọng `PONG`.
+Expected output: `PONG`.
 
-Kiểm tra DNS của container API bằng Python đã có trong image:
+Check DNS from the `api` container using Python already present in the image:
 
 ```bash
 docker compose exec api python -c "import socket; print(socket.gethostbyname('cache'))"
 ```
 
-Địa chỉ IP hiện ra thuộc network backend, có thể thay đổi sau khi recreate. Không copy IP này vào file cấu hình production.
+The displayed IP belongs to the `backend` network and may change after recreate. Do not copy this IP into production configuration files.
 
-### 9.10 Quan sát network và service health
+### 9.10 Observe networks and service health
 
 ```bash
 docker compose ps
@@ -764,92 +764,92 @@ docker compose logs --tail=100 web
 docker network ls
 ```
 
-Có thể dùng `docker compose ps -a` để thấy service đã dừng, và `docker compose logs -f --tail=50` để theo dõi log khi cần.
+You can use `docker compose ps -a` to see stopped services, and `docker compose logs -f --tail=50` to follow logs when needed.
 
-Nếu API báo cache unavailable, hãy kiểm tra từ API: tên `cache` có phân giải không, TCP 6379 có kết nối được không, Redis healthy chưa, hoặc có cấu hình network khác khiến API và cache không còn chung network.
+If the API reports `cache unavailable`, check from the API: whether the name `cache` resolves, whether TCP 6379 is reachable, whether Redis is healthy, or whether another network setting caused `api` and `cache` to no longer share a network.
 
-### 9.11 Thử lỗi có kiểm soát: cache dừng
+### 9.11 Controlled fault test: cache stops
 
-Trong **lab riêng**:
+In your **isolated lab**:
 
 ```bash
 docker compose stop cache
 docker compose logs --tail=30 api
 ```
 
-API đang chạy có thể tiếp tục tồn tại; request `/ready` hoặc `/` sẽ trả HTTP 503 khi không nối Redis. Healthcheck API có thể chuyển unhealthy. Điều này cho thấy **`depends_on` chỉ quản lý điều kiện lúc Compose tạo/khởi động theo hỗ trợ, không tự giữ mọi service phụ thuộc khỏe mãi**.
+The running API may continue running; `/ready` or `/` requests will return HTTP 503 when unable to reach Redis. The API healthcheck may transition to `unhealthy`. This demonstrates that **`depends_on` only manages conditions when Compose creates/starts services where supported, and does not automatically keep every dependent service healthy forever**.
 
-Khởi động lại cache:
+Restart `cache`:
 
 ```bash
 docker compose start cache
 docker compose ps
 ```
 
-Khi Redis sẵn sàng, request API có thể hồi phục. Tùy thời điểm, healthcheck và chính sách ứng dụng, việc khởi động service lại không đồng nghĩa mọi request đang chờ tự hoàn tất. Chỉ làm thí nghiệm này trong môi trường học tập.
+Once Redis is ready, API requests can recover. Depending on timing, healthcheck, and application policy, restarting a service does not mean all in-flight requests automatically complete. Perform this experiment only in a learning environment.
 
-### 9.12 Dọn tài nguyên lab an toàn
+### 9.12 Safely clean up lab resources
 
 ```bash
 docker compose down
 ```
 
-Lệnh gỡ container và những network Compose quản lý trong project; không dùng `--volumes` ở dự án stateful mà chưa hiểu tác động. Bài lab chính không có named volume nên không yêu cầu thao tác xóa dữ liệu riêng. Nếu dùng project name trùng với workload khác, `down` có thể ảnh hưởng workload ấy; kiểm tra `docker compose ps` trước.
+This command removes containers and Compose-managed networks in the project; do not use `--volumes` on stateful projects without understanding the impact. The main lab has no named volume, so no separate data deletion is needed. If the project name collides with another workload, `down` may affect that workload; check `docker compose ps` first.
 
-Không chạy `docker system prune`, `docker image prune -a` hoặc xóa những image/volume dùng chung chỉ để kết thúc bài thực hành.
+Do not run `docker system prune`, `docker image prune -a`, or delete shared images/volumes just to finish this lab.
 
-## 10. Vòng đời thường dùng của một project Compose
+## 10. Typical lifecycle of a Compose project
 
-### 10.1 Nhóm lệnh quan trọng
+### 10.1 Key commands
 
-| Lệnh | Vai trò | Điểm cần hiểu |
+| Command | Role | Key points |
 | --- | --- | --- |
-| `docker compose config` | Hiển thị/kiểm tra cấu hình cuối | Không thực thi container; có thể hiện giá trị nhạy cảm từ interpolation |
-| `docker compose up -d` | Tạo/cập nhật và chạy service | Có thể recreate khi cấu hình hoặc image thay đổi |
-| `docker compose up -d --build` | Yêu cầu build rồi chạy theo cấu hình | Không bảo đảm package ngoài Internet là bản mới nhất |
-| `docker compose build` | Build các service có cấu hình `build` | Không tự chạy containers sau build |
-| `docker compose pull` | Lấy image tham chiếu từ registry theo lựa chọn | Không thay thế kiểm tra digest/supply-chain |
-| `docker compose ps` | Xem container của project | `running` không đồng nghĩa ready |
-| `docker compose logs -f` | Xem log dịch vụ | Phụ thuộc ứng dụng ghi stdout/stderr |
-| `docker compose exec SERVICE CMD` | Chạy lệnh trong container đã chạy | Có thể thất bại nếu service chưa chạy hoặc hết tài nguyên |
-| `docker compose run SERVICE CMD` | Tạo container one-off cho service | **Không publish service ports mặc định** nếu không yêu cầu riêng |
-| `docker compose stop` | Dừng containers, giữ lại đối tượng để start | Không giống gỡ toàn project |
-| `docker compose start` | Start các containers đã tạo trước | Không tự áp mọi thay đổi YAML |
-| `docker compose restart` | Restart container hiện có | Không tự áp mọi thay đổi image/environment/config |
-| `docker compose down` | Gỡ resources do project quản lý theo phạm vi | Thông thường giữ named volumes |
-| `docker compose down --volumes` | Gỡ thêm volume thuộc phạm vi hỗ trợ | Có nguy cơ xóa dữ liệu bền vững |
+| `docker compose config` | Displays/validates the final configuration | Does not run containers; may expose sensitive values from interpolation |
+| `docker compose up -d` | Creates/updates and runs services | May recreate when config or image changes |
+| `docker compose up -d --build` | Requests build before running per config | Does not guarantee external Internet packages are the latest |
+| `docker compose build` | Builds services with a `build` config | Does not automatically run containers after build |
+| `docker compose pull` | Pulls referenced images from registry per options | Does not replace digest/supply-chain checks |
+| `docker compose ps` | Lists project containers | `running` does not mean ready |
+| `docker compose logs -f` | Views service logs | Depends on the app writing to stdout/stderr |
+| `docker compose exec SERVICE CMD` | Runs a command inside an already-running container | May fail if service is not running or out of resources |
+| `docker compose run SERVICE CMD` | Creates a one-off container for the service | **Does not publish service ports by default** unless requested |
+| `docker compose stop` | Stops containers, keeping objects for `start` | Not the same as tearing down the whole project |
+| `docker compose start` | Starts previously created containers | Does not automatically apply all YAML changes |
+| `docker compose restart` | Restarts existing containers | Does not automatically apply image/environment/config changes |
+| `docker compose down` | Removes project-managed resources within scope | Normally preserves named volumes |
+| `docker compose down --volumes` | Also removes volumes within supported scope | Risks deleting persistent data |
 
-### 10.2 `up` khác `start` và `restart`
+### 10.2 `up` vs `start` and `restart`
 
-- `up` là lệnh thường dùng để **áp dụng mô hình khai báo**, có thể tạo/recreate containers.
-- `start` chỉ khởi động các containers hiện có đã được tạo.
-- `restart` restart service containers đang có, **không thay thế `up`** khi bạn vừa đổi image, environment, mount hoặc nhiều thuộc tính cấu hình.
-- Khi thay Dockerfile/source, trong môi trường phát triển có thể dùng `up -d --build` để build image mới và áp dụng.
-- Khi áp dụng production, ưu tiên pipeline image có version/digest, có bước kiểm thử và phê duyệt trước khi rollout.
+- `up` is the standard command to **apply the declarative model**, which may create/recreate containers.
+- `start` only starts existing containers that were already created.
+- `restart` restarts existing service containers; it **does not replace `up`** when you have changed an image, environment, mount, or many configuration attributes.
+- When changing a Dockerfile/source in development, you can use `up -d --build` to build a new image and apply it.
+- When deploying to production, prefer a pipeline with versioned/digested images, testing, and approvals before rollout.
 
-### 10.3 `exec` khác `run`
+### 10.3 `exec` vs `run`
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose exec api python -c "print('hello from running api')"
 docker compose run --rm api python -c "print('one-off container')"
 ```
 
-`exec` dùng **container API đang chạy**. `run` tạo **container mới cho tác vụ one-off** theo cấu hình service thích hợp, không đơn giản là vào container API đang chạy. Nó có thể tham gia network, mount và environment, nhưng vòng đời và port publishing khác.
+`exec` uses the **running API container**. `run` creates a **new container for a one-off task** using the appropriate service configuration, rather than entering the running API container. It can join networks, mounts, and environment, but its lifecycle and port publishing differ.
 
-Lệnh `docker compose run` theo mặc định **không publish các service ports**, trừ khi dùng tùy chọn được hỗ trợ như `--service-ports` hoặc `-p`. Với migration/tooling, phải cân nhắc concurrency, phụ thuộc và nguy cơ chạy cùng lệnh nhiều lần.
+By default, `docker compose run` **does not publish service ports**, unless supported options like `--service-ports` or `-p` are used. For migrations/tooling, consider concurrency, dependencies, and the risk of running the same command multiple times.
 
-## 11. Environment variables, interpolation và nhiều môi trường
+## 11. Environment variables, interpolation, and multiple environments
 
-### 11.1 Có hai loại biến dễ nhầm
+### 11.1 Two types of variables easily confused
 
-1. **Biến dùng để thay thế trong Compose YAML (interpolation):** Compose CLI đọc từ shell environment, tệp `.env` và các nguồn được hỗ trợ theo quy tắc ưu tiên.
-2. **Environment của container:** những biến thực sự đi vào process bên trong container, thường khai báo qua `environment` hoặc `env_file`.
+1. **Variables for substitution in Compose YAML (interpolation):** the Compose CLI reads from the shell environment, `.env` file, and supported sources per precedence rules.
+2. **Container environment:** variables that actually enter the process inside the container, usually declared via `environment` or `env_file`.
 
-Một giá trị có trong `.env` **không tự động được đưa vào mọi container** nếu bạn không khai báo cho service theo cách phù hợp.
+A value present in `.env` **does not automatically enter every container** unless you declare it for the service appropriately.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -862,7 +862,7 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-Nếu muốn dùng interpolation của Compose:
+If you want to use Compose interpolation:
 
 ```yaml
 services:
@@ -872,28 +872,28 @@ services:
       - "127.0.0.1:${HOST_HTTP_PORT:-18080}:8080"
 ```
 
-Trong ví dụ thứ hai, `${HOST_HTTP_PORT:-18080}` là biểu thức Compose dùng biến `HOST_HTTP_PORT`, mặc định `18080` khi không đặt. Khi lưu bản Markdown thực tế, ký hiệu đó được thể hiện với dấu `$` như cú pháp Compose chính thức.
+In the second example, `${HOST_HTTP_PORT:-18080}` is a Compose expression using the `HOST_HTTP_PORT` variable, defaulting to `18080` when unset. In the actual Markdown file, that expression uses the `$` symbol as official Compose syntax.
 
-### 11.2 Đừng xem .env là kho bí mật được mã hóa
+### 11.2 Do not treat `.env` as an encrypted secret store
 
-`.env` có thể tiện để cấu hình các thông số không nhạy cảm của môi trường phát triển, nhưng file text này **không được mã hóa chỉ vì tên bắt đầu bằng dấu chấm**. Mật khẩu và token không nên commit vào Git hoặc in ra pipeline logs.
+`.env` can be convenient for configuring non-sensitive development parameters, but this text file **is not encrypted just because its name starts with a dot**. Passwords and tokens should not be committed to Git or printed to pipeline logs.
 
-Có thể sử dụng secrets file, secret manager, cơ chế xác thực của cloud hoặc Docker/Compose secrets phù hợp. Trong Compose local, việc mount secrets từ file vẫn yêu cầu bạn **bảo vệ file gốc và quyền truy cập host**.
+You can use secrets files, a secret manager, cloud authentication mechanisms, or appropriate Docker/Compose secrets. In local Compose, mounting secrets from files still requires **protecting the source files and host permissions**.
 
-### 11.3 Override file và thứ tự hợp nhất
+### 11.3 Override files and merge order
 
-Để tách cấu hình dev/prod hoặc thêm dịch vụ công cụ:
+To separate dev/prod configs or add tooling services:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 docker compose -f compose.yaml -f compose.dev.yaml up -d
 ```
 
-Compose hợp nhất các cấu hình theo quy tắc của Compose Specification; một số mapping bị ghi đè, một số list có chiến lược riêng. Không giả định mọi danh sách đều nối đơn giản hoặc mọi giá trị ở file sau sẽ thay toàn bộ block.
+Compose merges configurations according to Compose Specification rules; some mappings are overridden, while some lists follow specific merge strategies. Do not assume every list simply appends or that every value in a later file replaces the entire block.
 
-**Cần kiểm tra `docker compose config` trước khi áp dụng**: một override nhầm `ports:` có thể mở Redis/database ra host hoặc khiến một volume production bị thay path.
+**Always inspect `docker compose config` before applying**: an accidental `ports:` override could expose Redis/databases to the host or change a production volume path.
 
-### 11.4 Profiles để chỉ chạy service tùy chọn
+### 11.4 Profiles to run optional services only
 
 ```yaml
 services:
@@ -907,79 +907,79 @@ services:
       - debug
 ```
 
-Trong phạm vi Compose hỗ trợ, service gắn `profiles` thường không khởi động theo tập service mặc định khi profile không bật. Có thể chạy:
+Where Compose supports it, a service tagged with `profiles` typically does not start with the default service set when the profile is inactive. You can run:
 
 ```bash
 docker compose --profile debug up -d
 ```
 
-Dùng profiles cho môi trường kiểm thử, debugger, admin tools hoặc job phụ trợ. Không mặc định chúng là ranh giới bảo mật: khi bật profile, container và mounts/credentials được khai báo vẫn có tác động thật.
+Use profiles for testing environments, debuggers, admin tools, or auxiliary jobs. Do not treat them as a security boundary: when a profile is enabled, its containers and declared mounts/credentials still have real effects.
 
-## 12. Compose trong CI/CD: build, test và phát hành có kiểm soát
+## 12. Compose in CI/CD: building, testing, and controlled releases
 
-### 12.1 Local development khác production release
+### 12.1 Local development differs from production release
 
-Ở môi trường dev, `docker compose up -d --build` có thể rất thuận tiện. Nhưng ở production, tự build lại từ source trên server có những rủi ro:
+In dev, `docker compose up -d --build` can be very convenient. In production, however, rebuilding from source directly on the server carries risks:
 
-- Base image tags hoặc dependency versions đổi bất ngờ.
-- Cùng commit nhưng output khác nhau vì build args, platform hoặc toolchain.
-- Không có bằng chứng image đã được kiểm thử/scan.
-- Mất khả năng xác định chính xác digest nào đang chạy.
-- Secret dùng build bị đưa vào metadata/log/cache sai cách.
+- Base image tags or dependency versions change unexpectedly.
+- The same commit yields different outputs due to build args, platform, or toolchain differences.
+- There is no proof the image was tested/scanned.
+- You lose certainty about the exact running digest.
+- Build-time secrets are improperly leaked into metadata/logs/cache.
 
-Một pipeline ổn định thường:
+A solid pipeline typically:
 
-1. Build ứng dụng bằng Dockerfile/BuildKit theo source revision đã được duyệt.
-2. Chạy unit/integration tests và security checks.
-3. Tạo image, ghi digest, SBOM/provenance/attestation theo chính sách.
-4. Push image lên registry có kiểm soát.
-5. Deploy qua Compose với **image version/digest đã được phê duyệt**.
-6. Quan sát, kiểm tra health/readiness và rollback theo digest khi cần.
+1. Builds the application with Dockerfile/BuildKit from an approved source revision.
+2. Runs unit/integration tests and security checks.
+3. Produces the image, records the digest, and generates SBOM/provenance/attestation per policy.
+4. Pushes the image to a controlled registry.
+5. Deploys via Compose using the **approved image version/digest**.
+6. Observes, verifies health/readiness, and rolls back by digest when needed.
 
-### 12.2 Compose có thể hỗ trợ integration tests
+### 12.2 Compose can support integration tests
 
-Một test job có thể dùng Compose để chạy database/cache và service kiểm thử trong môi trường tạm. Ví dụ nguyên tắc:
+A test job can use Compose to run databases/caches and test services in an ephemeral environment. Example flow:
 
 ```mermaid
 flowchart LR
-    SRC["Commit"] --> BUILD["Build image cho API"]
-    BUILD --> TESTENV["Compose tạo API + Redis + DB/test dependencies"]
+    SRC["Commit"] --> BUILD["Build image for API"]
+    BUILD --> TESTENV["Compose starts API + Redis + DB/test dependencies"]
     TESTENV --> TESTS["Integration tests"]
-    TESTS --> GATE{"Đạt?"}
-    GATE -->|"Không"| FAIL["Giữ log / chặn release"]
-    GATE -->|"Có"| PUBLISH["Push/promote image đã kiểm thử"]
-    PUBLISH --> DEPLOY["Compose deploy tại môi trường cho phép"]
+    TESTS --> GATE{"Passed?"}
+    GATE -->|"No"| FAIL["Keep logs / block release"]
+    GATE -->|"Yes"| PUBLISH["Push/promote tested image"]
+    PUBLISH --> DEPLOY["Compose deploy in authorized environment"]
 ```
 
-CI phải có bước cleanup đúng project/name, tránh xung đột cổng hoặc volume giữa job chạy song song. Không dùng một database production hoặc shared mutable state trong integration test chỉ vì Compose dễ kết nối.
+CI must include cleanup scoped to the right project/name to avoid port or volume collisions between parallel jobs. Do not use a production database or shared mutable state in integration tests just because Compose makes connecting easy.
 
-### 12.3 Compose không thay orchestrator
+### 12.3 Compose does not replace an orchestrator
 
-Nếu yêu cầu:
+If your requirements include:
 
-- Placement containers trên nhiều hosts theo scheduler.
-- High availability khi một node mất hoàn toàn.
-- Rolling rollout/rollback nhiều node.
-- Autoscaling theo metric ở cấp cluster.
-- Service discovery và networking xuyên nhiều node theo control plane.
-- Quản lý secrets/config/quota đa tenant ở quy mô lớn.
+- Container placement across multiple hosts via a scheduler.
+- High availability when a node fails completely.
+- Multi-node rolling rollouts/rollbacks.
+- Cluster-level metric-based autoscaling.
+- Cross-node service discovery and networking via a control plane.
+- Multi-tenant secrets/config/quota management at scale.
 
-thì cần đánh giá Docker Swarm, Kubernetes hoặc nền tảng điều phối thích hợp. Compose vẫn có thể hữu ích cho local dev/test hoặc deployment nhỏ, nhưng **một file có ba service không tự mang lại cluster HA**.
+then you should evaluate Docker Swarm, Kubernetes, or an appropriate orchestration platform. Compose remains useful for local dev/test or small deployments, but **a file with three services does not provide an HA cluster**.
 
-## 13. Bảo mật và giới hạn tài nguyên trong ứng dụng Compose
+## 13. Security and resource limits in Compose applications
 
-### 13.1 Những rủi ro phổ biến
+### 13.1 Common risks
 
-- **Publish cổng quá rộng:** `"8080:8080"` có thể bind trên nhiều interface tùy mặc định; nếu không muốn truy cập công khai, dùng host IP phù hợp, firewall và reverse proxy.
-- **Container chạy root:** không dùng root nếu workload không cần; kiểm soát UID/GID, filesystem permissions.
-- **Gắn Docker socket:** `/var/run/docker.sock` cho phép thao tác đặc quyền lên Docker Engine theo quyền socket, không phải mount vô hại.
-- **Secret ở environment/log:** tránh password/token hardcode vào Compose YAML, source code, build args và log CI.
-- **Image trôi phiên bản:** các tag có thể bị cập nhật; kiểm soát digest, registry trust, scan và attestations.
-- **Mount quá rộng:** bind whole-home hoặc host root filesystem vào container làm tăng rủi ro lộ dữ liệu.
-- **Service database publish port trực tiếp:** chỉ nội bộ không có nhu cầu thì không publish; vẫn cần authentication.
-- **Không có backup:** named volume sống qua container recreate nhưng vẫn có thể bị mất/corrupted.
+- **Overly broad port publishing:** `"8080:8080"` may bind on multiple interfaces depending on defaults; if public access is not desired, use an appropriate host IP, firewall, and reverse proxy.
+- **Containers running as root:** do not run as root if the workload does not need it; control UID/GID and filesystem permissions.
+- **Mounting the Docker socket:** `/var/run/docker.sock` grants privileged operations on Docker Engine according to socket permissions—it is not a harmless mount.
+- **Secrets in environment/logs:** avoid hardcoding passwords/tokens in Compose YAML, source code, build args, and CI logs.
+- **Image version drift:** tags can be updated; control digests, registry trust, scanning, and attestations.
+- **Overly broad mounts:** binding whole-home or the host root filesystem into a container increases data exposure risks.
+- **Database services publishing ports directly:** if internal-only, do not publish; still enforce authentication.
+- **No backups:** named volumes survive container recreate but can still be lost or corrupted.
 
-### 13.2 Ví dụ giới hạn tài nguyên bổ sung
+### 13.2 Example additional resource limits
 
 ```yaml
 services:
@@ -992,19 +992,19 @@ services:
     restart: unless-stopped
 ```
 
-Các thuộc tính có thể được Compose/Engine Linux hỗ trợ theo phiên bản và backend. Cần hiểu:
+These attributes may be supported by Linux Compose/Engine depending on version and backend. Understand that:
 
-- `cpus` hạn chế phần CPU trung bình theo cơ chế cgroup phù hợp.
-- `mem_limit` đặt ngưỡng bộ nhớ, có thể gây OOM nếu cấu hình quá thấp.
-- `pids_limit` giới hạn số Linux tasks, bao gồm threads thuộc cgroup container khi áp dụng.
-- `init: true` giúp forward signals/reap một số child processes; không tự sửa process leak.
-- `restart` không tự sửa lỗi ứng dụng hoặc điều kiện unhealthy.
+- `cpus` limits average CPU share via the appropriate cgroup mechanism.
+- `mem_limit` sets a memory cap, which can trigger OOM if configured too low.
+- `pids_limit` caps the number of Linux tasks, including threads in the container cgroup where applicable.
+- `init: true` helps forward signals and reap some child processes; it does not fix process leaks on its own.
+- `restart` does not fix application bugs or `unhealthy` conditions.
 
-Không sao chép con số này vào sản xuất mà chưa đo peak CPU, RAM, threads và workload. Không phải mọi môi trường Docker Desktop/rootless/Windows có cùng khả năng cgroup isolation.
+Do not copy these numbers into production without measuring peak CPU, RAM, threads, and workload. Not all Docker Desktop/rootless/Windows environments offer identical cgroup isolation capabilities.
 
-### 13.3 Cấu hình quyền runtime
+### 13.3 Runtime privilege configuration
 
-Có thể xem xét các thuộc tính như:
+Consider attributes such as:
 
 ```yaml
 services:
@@ -1020,26 +1020,26 @@ services:
       - no-new-privileges:true
 ```
 
-Đây là **mẫu hardening cần điều chỉnh theo ứng dụng và runtime**, không phải cấu hình đúng cho mọi image. Chỉ nên đặt `read_only` khi ứng dụng không cần ghi vào root filesystem ngoài các mount được cấp; thư mục cache/upload/log phải có nơi ghi phù hợp. `cap_drop: [ALL]` có thể làm chương trình đặc biệt thất bại nếu cần capabilities.
+This is a **hardening template that must be tuned to the application and runtime**, not a universal config for every image. Only set `read_only` when the application does not need to write to the root filesystem outside granted mounts; cache/upload/log directories must have suitable writable targets. `cap_drop: [ALL]` may break specialized programs that require capabilities.
 
-### 13.4 Configs, secrets và chính sách phát hành
+### 13.4 Configs, secrets, and release policies
 
-Compose có mô hình `configs` và `secrets`, nhưng cách cung cấp/đảm bảo quyền, mã hóa, giới hạn và vòng đời khác nhau theo local Compose/Swarm/backend.
+Compose models `configs` and `secrets`, but delivery, permission guarantees, encryption, limits, and lifecycles vary across local Compose, Swarm, and other backends.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Không commit secret file và backup nhạy cảm.
-- Đặt quyền tối thiểu cho host file chứa secrets.
-- Tránh ghi credential vào container environment khi có lựa chọn tốt hơn.
-- Tách tài khoản production, staging và development.
-- Lưu audit của người chạy lệnh thay đổi stack.
-- Bảo vệ registry/tag, dùng digest và xác minh image trước deploy.
+- Do not commit secret files or sensitive backups.
+- Set least-privilege permissions on host files containing secrets.
+- Avoid putting credentials in container environment variables when better options exist.
+- Separate production, staging, and development accounts.
+- Retain audit logs of who ran stack-modifying commands.
+- Protect registries/tags, use digests, and verify images before deploy.
 
-## 14. Quan sát và xử lý sự cố Compose
+## 14. Observing and troubleshooting Compose
 
-### 14.1 Chuỗi lệnh chẩn đoán cơ bản
+### 14.1 Basic diagnostic command sequence
 
-Khi một service không truy cập được:
+When a service is unreachable:
 
 ```bash
 docker context show
@@ -1051,55 +1051,55 @@ docker network ls
 docker volume ls
 ```
 
-Sau đó đi từ nguyên nhân gần nhất đến sâu hơn:
+Then work from immediate causes to deeper ones:
 
-1. **YAML có hợp lệ?** `docker compose config`.
-2. **Có đúng project và Engine?** `docker context show`, `docker compose ls`.
-3. **Service container có được tạo/chạy?** `docker compose ps -a`.
-4. **Ứng dụng có khởi động không?** `docker compose logs SERVICE` và exit code.
-5. **DNS/network đúng?** Service-to-service cùng network, dùng đúng tên và cổng.
-6. **Published port đúng?** Cổng host/cổng container và địa chỉ bind.
-7. **Dependency đã sẵn sàng?** Healthcheck, timeout, readiness và retry logic.
-8. **Dữ liệu/permission đúng?** Named volume, bind mount, UID/GID và secret files.
-9. **Tài nguyên đủ?** CPU/RAM/PIDs, OOM, disk space và mạng registry.
-10. **Image/config đúng phiên bản?** Build output, image digest, file override và project name.
+1. **Is the YAML valid?** `docker compose config`.
+2. **Are the project and Engine right?** `docker context show`, `docker compose ls`.
+3. **Are the service containers created/running?** `docker compose ps -a`.
+4. **Did the application start?** `docker compose logs SERVICE` and exit code.
+5. **Are DNS/networks right?** Service-to-service on a shared network, using the right name and port.
+6. **Are published ports right?** Host port/container port and bind address.
+7. **Are dependencies ready?** Healthcheck, timeouts, readiness, and retry logic.
+8. **Are data/permissions right?** Named volumes, bind mounts, UID/GID, and secret files.
+9. **Are resources sufficient?** CPU/RAM/PIDs, OOM, disk space, and registry network.
+10. **Are image/config versions right?** Build output, image digest, override files, and project name.
 
-### 14.2 Một số tình huống hay gặp
+### 14.2 Common scenarios
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra hoặc cách xử lý |
+| Symptom | Common cause | Verification or remediation |
 | --- | --- | --- |
-| `docker compose` không được nhận diện | Chưa cài/không nhận Compose CLI plugin | `docker compose version`, cài công cụ tương thích |
-| `services must be a mapping` hoặc lỗi YAML | Thụt lề, tab, key sai kiểu | `docker compose config` và xem vị trí lỗi |
-| Container chạy nhưng browser không truy cập được | Thiếu `ports`, app bind localhost trong container, Engine từ xa | `docker compose ps`, listener và host IP binding |
-| API không gọi được database bằng `localhost` | Loopback thuộc API container | Dùng tên service trên network chung |
-| `api` không phân giải được tên `cache` | Hai service không chung network, sai alias hoặc tên | `docker compose config`, network inspect, DNS test từ API |
-| API chạy trước khi DB sẵn sàng | `depends_on` dạng ngắn không đảm bảo readiness | Thêm healthcheck và retry/backoff |
-| Service `running` nhưng HTTP 503 | Ứng dụng không ready, downstream lỗi | Kiểm tra `/ready`, logs và dependency |
-| `port is already allocated` | Port host bị service khác chiếm | Chọn host port khác, không ép dừng workload khác |
-| Nginx báo không resolve được `api` | Chưa cùng network, service chưa tồn tại hoặc DNS/recreate | Kiểm tra topology và khả năng refresh DNS |
-| Bind mount thấy file trống/khác | Đường dẫn relative, Engine remote, file host sai | Kiểm tra `docker context show`, `compose config`, source path |
-| `docker compose down` rồi DB có dữ liệu | Named volume được giữ | Đúng hành vi thường gặp; nhưng vẫn cần backup |
-| `docker compose down --volumes` làm mất DB | Volume bị xóa theo phạm vi | Khôi phục backup; ngăn thao tác phá hủy |
-| Sửa Dockerfile mà container vẫn chạy bản cũ | Chưa rebuild/recreate | Dùng `up -d --build` ở dev hoặc deploy image digest mới |
-| `docker compose restart` không áp env mới | Restart không tạo lại service config | Dùng `up -d` để áp cấu hình |
-| `docker compose exec` không được | Container không chạy, image thiếu shell/tool hoặc cạn PIDs | `ps -a`, logs, host-side inspect/top |
-| Test service vẫn chạy khi không muốn | Profile/multiple file đang bật | `docker compose config --services`, profile và override |
-| Hai project cùng đặt `container_name` | Xung đột tên toàn Engine | Bỏ `container_name` nếu không cần, dùng project names |
-| Scale service có lỗi port | Các replica cố publish cùng host port cố định | Không publish cố định trên mỗi replica; dùng gateway/load balancer |
-| CI job này xóa container của CI job khác | Cùng project name/Engine không tách | Dùng project name riêng cho từng job |
-| `docker compose pull` lỗi authentication | Registry credential hoặc quyền repo thiếu | Xác minh registry, token scope và network |
-| Container `OOMKilled` | Memory limit quá thấp hoặc leak | `docker inspect`/`docker stats` và metrics |
-| Container unhealthy không tự restart | Healthcheck không đồng nghĩa auto-restart | Thiết kế remediation/app retry/giám sát riêng |
+| `docker compose` not recognized | Compose CLI plugin missing or not detected | `docker compose version`, install compatible tooling |
+| `services must be a mapping` or YAML error | Indentation, tabs, invalid key type | `docker compose config` and inspect error location |
+| Container running but unreachable from browser | Missing `ports`, app binds localhost in container, remote Engine | `docker compose ps`, listener, and host IP binding |
+| API cannot reach database via `localhost` | Loopback belongs to the API container | Use service name on shared network |
+| `api` cannot resolve `cache` | Services not on a shared network, wrong alias or name | `docker compose config`, network inspect, DNS test from API |
+| API starts before DB is ready | Short-form `depends_on` does not ensure readiness | Add healthcheck and retry/backoff |
+| Service `running` but HTTP 503 | App not ready, downstream failing | Check `/ready`, logs, and dependencies |
+| `port is already allocated` | Host port occupied by another service | Choose a different host port; do not forcibly stop other workloads |
+| Nginx reports unable to resolve `api` | Not on same network, service does not exist, or DNS/recreate | Check topology and DNS refresh behavior |
+| Bind mount shows empty/wrong file | Relative path, remote Engine, wrong host file | Check `docker context show`, `compose config`, source path |
+| `docker compose down` yet DB still has data | Named volume was preserved | Expected typical behavior; backups are still required |
+| `docker compose down --volumes` wiped DB | Volumes deleted within scope | Restore from backup; prevent destructive commands |
+| Edited Dockerfile yet container runs old version | Not rebuilt/recreated | Use `up -d --build` in dev or deploy new image digest |
+| `docker compose restart` does not apply new env | Restart does not recreate service config | Use `up -d` to apply configuration |
+| `docker compose exec` fails | Container not running, image lacks shell/tool, or PID exhaustion | `ps -a`, logs, host-side inspect/top |
+| Test service still running unexpectedly | Profile or multiple files active | `docker compose config --services`, profiles, and overrides |
+| Two projects both set `container_name` | Engine-wide name collision | Remove `container_name` if unnecessary; use project names |
+| Scaling service hits port error | Replicas attempt to publish the same fixed host port | Do not bind fixed host ports per replica; use gateway/load balancer |
+| One CI job deletes another CI job's containers | Shared project name/Engine without isolation | Use a unique project name per job |
+| `docker compose pull` fails authentication | Missing registry credentials or repo permissions | Verify registry, token scope, and network |
+| Container `OOMKilled` | Memory limit too low or memory leak | `docker inspect`/`docker stats` and metrics |
+| Unhealthy container does not auto-restart | Healthcheck does not imply auto-restart | Design separate remediation/app retry/monitoring |
 
-### 14.3 Không kết luận quá sớm từ một tín hiệu
+### 14.3 Do not jump to conclusions from a single signal
 
-Một bản `docker compose ps` hiển thị `Up` chỉ cho biết tiến trình/container đang sống theo Engine. Nó không bảo đảm các đường đi HTTP, transaction DB hay queue processing đều đúng.
+`docker compose ps` showing `Up` only indicates the process/container is alive according to the Engine. It does not guarantee HTTP routes, DB transactions, or queue processing are working properly.
 
-Ngược lại, `docker compose logs` chứa một lỗi kết nối thoáng qua lúc startup không đủ kết luận dịch vụ vẫn hỏng; cần xem trạng thái mới nhất, healthcheck, request thử và metrics.
+Conversely, `docker compose logs` showing a transient connection error at startup is not enough to conclude the service is still broken; check the latest status, healthcheck, test requests, and metrics.
 
-### 14.4 Theo dõi sau khi áp thay đổi
+### 14.4 Monitoring after applying changes
 
-Một trình tự hợp lý:
+A sensible sequence:
 
 ```bash
 docker compose config
@@ -1108,126 +1108,125 @@ docker compose ps
 docker compose logs --since=5m --tail=100
 ```
 
-`--since=5m` là bộ lọc log theo khoảng thời gian được Docker Compose CLI hỗ trợ ở nhiều phiên bản; xác minh với `docker compose logs --help` nếu cần. Luôn kiểm tra đúng project và những thay đổi có thể tác động dữ liệu.
+`--since=5m` is a time-based log filter supported by the Docker Compose CLI in many versions; verify with `docker compose logs --help` if needed. Always verify the target project and any changes that could impact data.
 
-## 15. Những hiểu nhầm cần tránh
+## 15. Misconceptions to avoid
 
-### 15.1 “Một Compose file là một container”
+### 15.1 "One Compose file equals one container"
 
-Sai. Một file Compose có thể khai báo nhiều service; mỗi service tương ứng một hoặc nhiều container. Project còn có networks, volumes, secrets/configs và metadata. Docker Compose đọc một **mô hình ứng dụng**, không chỉ một cấu hình `docker run`.
+False. A Compose file can declare multiple services; each service maps to one or more containers. A project also has networks, volumes, secrets/configs, and metadata. Docker Compose reads an **application model**, not just a single `docker run` configuration.
 
-### 15.2 “Có `depends_on` là database chắc chắn sẵn sàng”
+### 15.2 "Having `depends_on` means the database is definitely ready"
 
-Sai. Dạng ngắn không đợi readiness. Dạng dài với `service_healthy` giúp gating ở startup nhưng không thay timeout/retry ứng dụng và không xử lý mọi lần dependency lỗi về sau.
+False. Short form does not wait for readiness. Long form with `service_healthy` gates startup but does not replace application timeouts/retries or handle downstream failures later on.
 
-### 15.3 “Có `expose` thì mở cổng lên host”
+### 15.3 "Having `expose` opens a port on the host"
 
-Sai. `expose` không publish. `ports` mới tạo ánh xạ từ host đến cổng container theo driver/nền tảng hỗ trợ.
+False. `expose` does not publish. Only `ports` creates a host-to-container port mapping per supported driver/platform.
 
-### 15.4 “Sửa YAML rồi `restart` sẽ nhận mọi thay đổi”
+### 15.4 "Editing YAML and running `restart` picks up every change"
 
-Sai. `restart` không có nghĩa build lại image hoặc recreate container với config mới. Dùng `up`/deploy workflow thích hợp và xác minh trạng thái sau áp dụng.
+False. `restart` does not rebuild images or recreate containers with new configs. Use `up`/appropriate deploy workflows and verify state afterward.
 
-### 15.5 “`down` luôn xóa database”
+### 15.5 "`down` always deletes the database"
 
-Sai trong trường hợp named volume thông thường, vì `down` mặc định không xóa named volumes; nhưng `down --volumes` có thể xóa dữ liệu. Không nên dựa vào sự tồn tại volume như cơ chế backup.
+False for typical named volumes, because `down` preserves named volumes by default; however, `down --volumes` can delete data. Do not rely on volume persistence as a backup mechanism.
 
-### 15.6 “Compose tự biến ba service thành high availability”
+### 15.6 "Compose automatically turns three services into high availability"
 
-Sai. Trên một Engine, khi host mất điện hoặc ổ đĩa hỏng, nhiều service cùng bị ảnh hưởng. Scale nhiều replica trên cùng host không thay thế thiết kế HA nhiều node.
+False. On a single Engine, if the host loses power or a disk fails, multiple services are impacted together. Scaling multiple replicas on the same host does not replace multi-node HA design.
 
-### 15.7 “File .env đã nằm ở root nên mọi service đều có các biến đó”
+### 15.7 "Because `.env` is at the root, every service gets those variables"
 
-Không đúng một cách tổng quát. `.env` có thể phục vụ interpolation, còn container environment được thiết lập qua những thuộc tính và cơ chế của service. Kiểm tra `docker compose config` và `docker inspect` khi cần.
+Generally untrue. `.env` can provide interpolation, while container environments are set via service attributes and mechanisms. Check `docker compose config` and `docker inspect` when needed.
 
-### 15.8 “Có healthcheck là tự động thay container unhealthy”
+### 15.8 "Having a healthcheck automatically replaces unhealthy containers"
 
-Không phải mặc định của Compose standalone. Healthcheck báo trạng thái để quan sát và làm điều kiện startup theo cơ chế hỗ trợ; phục hồi phải được thiết kế riêng.
+Not by default in standalone Compose. Healthchecks report status for observation and serve as startup conditions where supported; recovery must be designed separately.
 
-## 16. Bài tập mở rộng từ ứng dụng lab
+## 16. Extension exercises from the lab application
 
-Sau khi hoàn thành Nginx → API → Redis, hãy thực hiện các thay đổi có kiểm soát sau **trong thư mục lab riêng**:
+After completing **Nginx → API → Redis**, perform the following controlled modifications **in an isolated lab directory**:
 
-1. **Bỏ cổng host:** xóa `ports` của web rồi chạy `docker compose up -d`. Giải thích vì sao host không còn truy cập được `127.0.0.1:18080` nhưng API và cache vẫn có thể liên lạc trong backend.
-2. **Sai service DNS:** đổi `CACHE_HOST` từ `cache` thành một tên không tồn tại; xem `/ready` và logs, sau đó khôi phục. Không hardcode IP thay thế.
-3. **Thêm healthcheck:** cố ý đổi đường dẫn healthcheck API thành `/does-not-exist`; quan sát `unhealthy` và ảnh hưởng tới `depends_on` khi tạo/recreate. Sau đó sửa lại.
-4. **Bỏ health dependency:** thay `condition: service_healthy` bằng dạng ngắn rồi thử startup mới. Quan sát vì sao đôi khi có race, nhưng đừng xem một lần chạy thành công là bằng chứng không có race.
-5. **Thêm network:** tạo một service công cụ chỉ tham gia `frontend`; giải thích vì sao nó không thể dùng tên `cache` trên backend nếu không có endpoint chung.
-6. **Thử log:** dùng `docker compose logs --tail=30 api` và `docker compose exec api ...` để đối chiếu log/process và trạng thái.
-7. **So sánh build/restart:** đổi nội dung thông điệp trả về của Python API, chạy `docker compose restart api` rồi so với `docker compose up -d --build`. Phân tích vì sao restart không cập nhật source nằm trong image.
-8. **Tạo override:** viết `compose.dev.yaml` tăng log hoặc đổi host port; xem `docker compose -f compose.yaml -f compose.dev.yaml config` trước khi chạy.
-9. **Bổ sung persistence cho Redis:** chỉ khi hiểu Redis AOF/RDB, thêm named volume, thiết kế retention/backup, phân tích khác biệt data persistence với cache lab hiện tại.
-10. **Nghiệm thu bảo mật:** liệt kê service nào có cổng host, user runtime của API, image tags và những gì phải bổ sung trước khi triển khai production.
+1. **Remove host port:** delete `ports` from `web` and run `docker compose up -d`. Explain why the host can no longer access `127.0.0.1:18080`, yet `api` and `cache` can still communicate on `backend`.
+2. **Wrong service DNS:** change `CACHE_HOST` from `cache` to a nonexistent name; inspect `/ready` and logs, then restore. Do not hardcode an IP instead.
+3. **Break healthcheck:** intentionally change the API healthcheck path to `/does-not-exist`; observe `unhealthy` and its effect on `depends_on` during create/recreate. Then fix it.
+4. **Remove health dependency:** replace `condition: service_healthy` with short form and test a fresh startup. Observe why races sometimes occur, without treating one successful run as proof there is no race.
+5. **Add network:** create a utility service attached only to `frontend`; explain why it cannot use the name `cache` on `backend` without a shared endpoint.
+6. **Inspect logs:** use `docker compose logs --tail=30 api` and `docker compose exec api ...` to correlate logs/processes and state.
+7. **Compare build/restart:** change the Python API's response message, run `docker compose restart api`, and compare with `docker compose up -d --build`. Analyze why `restart` does not update source baked into the image.
+8. **Create an override:** write `compose.dev.yaml` to increase logging or change the host port; inspect `docker compose -f compose.yaml -f compose.dev.yaml config` before running.
+9. **Add Redis persistence:** only once you understand Redis AOF/RDB, add a named volume, design retention/backup, and analyze the data-persistence differences from the current lab cache.
+10. **Security sign-off:** list which services have host ports, the API runtime user, image tags, and what must be added before production deployment.
 
-Mỗi bài tập cần ghi rõ **mục tiêu, thay đổi, lệnh quan sát, kết quả, nguyên nhân và cách khôi phục**. Không dùng bài tập để thử trực tiếp trên project đang phục vụ người dùng thật.
+For each exercise, document **goal, change, observation commands, result, root cause, and recovery steps**. Never use these exercises directly against a project serving real users.
 
-## 17. Checklist vận hành một ứng dụng Compose
+## 17. Checklist for operating a Compose application
 
-### Trước khi chạy
+### Before running
 
-- [ ] Đã xác minh Docker Engine context và Compose plugin version.
-- [ ] File `compose.yaml` được version-control, không chứa credential.
-- [ ] Đã chạy `docker compose config`; không có giá trị interpolation thiếu hoặc override sai.
-- [ ] Tên project riêng, tránh xung đột network/container/volume với môi trường khác.
-- [ ] Mỗi service dùng image nguồn đáng tin, được scan và khóa version/digest theo chính sách.
-- [ ] Chỉ publish các cổng cần thiết và kiểm tra host IP binding/firewall.
-- [ ] Các service nội bộ dùng chung network đúng; DNS dùng tên service thay vì IP container.
-- [ ] Dependency có healthcheck/readiness và ứng dụng có retry/backoff.
-- [ ] Dữ liệu bền vững có named volume/backend phù hợp, backup và restore drill.
-- [ ] Bind mounts/secret files tồn tại, có quyền hạn phù hợp và không chứa dữ liệu lộ.
-- [ ] Đã đặt giới hạn CPU, memory, PIDs khi có yêu cầu và đo tải dự kiến.
-- [ ] Có kế hoạch rollback, service logs, metrics và alerting.
+- [ ] Verified the Docker Engine context and Compose plugin version.
+- [ ] `compose.yaml` is version-controlled and contains no credentials.
+- [ ] Ran `docker compose config`; no missing interpolated values or unintended overrides.
+- [ ] Distinct project name, avoiding network/container/volume conflicts with other environments.
+- [ ] Each service uses an image from a trusted source, scanned and locked by version/digest per policy.
+- [ ] Only necessary ports are published, with host IP binding/firewalls checked.
+- [ ] Internal services share the right networks; DNS uses service names instead of container IPs.
+- [ ] Dependencies have healthchecks/readiness and the application implements retry/backoff.
+- [ ] Persistent data uses suitable named volumes/backends, with backup and restore drills.
+- [ ] Bind mounts/secret files exist, have proper permissions, and do not expose leaked data.
+- [ ] CPU, memory, and PID limits are set where required and sized against expected load.
+- [ ] Rollback plan, service logs, metrics, and alerting are in place.
 
-### Khi triển khai và giám sát
+### During deployment and monitoring
 
-- [ ] `docker compose ps` thể hiện container được tạo/chạy như mong muốn.
-- [ ] Healthchecks đạt, không chỉ có trạng thái running.
-- [ ] HTTP/DNS/TCP kiểm thử từng chặng và đường truy cập từ host phù hợp.
-- [ ] Image ID/digest tương ứng bản đã được phê duyệt.
-- [ ] Service account/user và mounts không có đặc quyền thừa.
-- [ ] Dữ liệu trong volume không mất khi recreate container có kiểm soát.
-- [ ] Không có lỗi kết nối, OOM, process exhaustion hoặc disk pressure.
-- [ ] Đã ghi nhận người/thời điểm/thay đổi triển khai và kết quả smoke tests.
+- [ ] `docker compose ps` shows containers created/running as expected.
+- [ ] Healthchecks pass, not just running status.
+- [ ] HTTP/DNS/TCP tested hop-by-hop and via appropriate host access paths.
+- [ ] Image IDs/digests match approved builds.
+- [ ] Service accounts/users and mounts have no excess privileges.
+- [ ] Data in volumes survives controlled container recreates.
+- [ ] No connection errors, OOMs, process exhaustion, or disk pressure.
+- [ ] Recorded operator/timestamp/deployment changes and smoke test results.
 
-### Khi dừng hoặc gỡ môi trường
+### When stopping or tearing down an environment
 
-- [ ] Đã xác minh đúng project và Engine, đặc biệt trên máy shared.
-- [ ] Biết sự khác nhau giữa `stop`, `down` và `down --volumes`.
-- [ ] Không xóa named volumes production hoặc image registry ngoài kế hoạch.
-- [ ] Có phương án lấy log/bằng chứng trước khi gỡ nếu điều tra sự cố.
-- [ ] Không chạy `docker system prune` để dọn một project mà không kiểm tra ảnh hưởng.
-- [ ] Những backup/secret/artefact tồn tại ngoài Compose được quản lý riêng.
+- [ ] Verified the right project and Engine, especially on shared machines.
+- [ ] Understood the difference between `stop`, `down`, and `down --volumes`.
+- [ ] Not deleting production named volumes or registry images outside the plan.
+- [ ] Captured logs/evidence before teardown if investigating an incident.
+- [ ] Do not run `docker system prune` to clean up one project without checking impact.
+- [ ] Backups/secrets/artifacts existing outside Compose are managed separately.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **Docker Compose giải quyết khó khăn nào khi ứng dụng có nhiều container?** Mô tả tập trung service, mạng, volume, cổng, cấu hình và vòng đời; dùng một lệnh để tạo/cập nhật toàn project.
-2. **Compose có thay thế Docker Engine không?** Không. Nó đọc mô hình và gọi Docker Engine API; Engine vẫn chạy container.
-3. **Dockerfile và Compose khác nhau ở đâu?** Dockerfile xây image, Compose khai báo cách nhiều service sử dụng image và tài nguyên runtime.
-4. **Một service Compose có nhất thiết chỉ có một container?** Không; service có thể được scale theo khả năng Compose/Engine.
-5. **`services` là gì?** Tập định nghĩa các vai trò chạy trong ứng dụng như web, API, cache, worker hoặc database.
-6. **Compose có cần trường `version: "3.8"` trong mọi file hiện đại không?** Không; trường này đã lỗi thời trong Compose hiện đại.
-7. **Compose có thể cho các service giao tiếp bằng cách nào?** Qua Docker network chung và DNS tên service/alias phù hợp.
-8. **Tại sao API không dùng `localhost` để kết nối cache ở container khác?** Vì localhost của API trỏ về API container.
-9. **`ports` có giống `expose` không?** Không; `ports` publish ra host, `expose` không.
-10. **Hai service trên cùng network có cần publish port để nói chuyện không?** Thường không; chúng dùng cổng container nội bộ.
-11. **Nếu dùng Docker context từ xa, published port `127.0.0.1` thuộc máy nào?** Host chạy Docker daemon, không tự thuộc laptop có CLI.
-12. **`depends_on` dạng ngắn có đợi database ready không?** Không; cần healthcheck/điều kiện phù hợp và ứng dụng vẫn phải retry.
-13. **`service_healthy` giải quyết được toàn bộ lỗi downstream runtime không?** Không; nó là điều kiện startup trong phạm vi hỗ trợ.
-14. **`restart: unless-stopped` có tự sửa lỗi nghiệp vụ không?** Không; nó là chính sách process/container restart.
-15. **Sửa Dockerfile rồi chạy `docker compose restart` có build lại image không?** Không; cần build và áp image qua `up`/workflow thích hợp.
-16. **`docker compose run` khác `exec` thế nào?** Run tạo one-off container mới; exec chạy command bên trong container đang chạy.
-17. **`docker compose down` có luôn xóa named volume không?** Không theo mặc định thông thường; thêm `--volumes` mới có nguy cơ xóa chúng.
-18. **Named volume có tự là backup không?** Không; dữ liệu vẫn có thể mất cùng host/volume hoặc do xóa nhầm.
-19. **`.env` dùng để làm gì và có tự mã hóa secrets không?** Nó thường hỗ trợ interpolation/config, không phải kho secret được mã hóa.
-20. **Vì sao cần `docker compose config` trước khi `up`?** Để phát hiện lỗi cú pháp và xem cấu hình hợp nhất/override.
-21. **Profile phù hợp với service nào?** Debugger, admin tools, test dependencies tùy chọn; không phải cơ chế authorization.
-22. **Đổi `pids_limit` hay `mem_limit` có cần kiểm tra áp dụng không?** Có; phải xác minh qua config, recreate khi cần và inspect runtime.
-23. **Compose có tự điều phối nhiều Docker hosts như Kubernetes không?** Không trong mô hình standalone `docker compose up`.
-24. **Muốn production chạy đúng image đã test, nên làm gì?** Build/test/scan trong CI, ghi digest rồi deploy/promote đúng artifact.
-25. **Vì sao container `running` chưa có nghĩa ứng dụng sẵn sàng?** Process có thể chưa mở listener, chưa kết nối DB hoặc vẫn trả lỗi.
-26. **Vì sao bài lab Redis không nên dùng nguyên cho production?** Redis không bật authentication/TLS và tắt persistence; chỉ minh họa topology mạng.
-27. **Nếu web không thể phân giải `api`, cần kiểm tra gì?** Tên service, project, network chung, trạng thái container và Docker DNS.
-28. **Nếu app cần data lâu dài, cần thêm gì ngoài Compose YAML?** Volume/backend phù hợp, backup/restore drill, secrets, quyền và quy trình vận hành.
+1. **What difficulty does Docker Compose solve for multi-container apps?** Centralized description of services, networks, volumes, ports, config, and lifecycle; one command creates/updates the entire project.
+2. **Does Compose replace Docker Engine?** No. It reads the model and calls the Docker Engine API; the Engine still runs the containers.
+3. **How do Dockerfile and Compose differ?** Dockerfile builds an image; Compose declares how multiple services use images and runtime resources.
+4. **Does a Compose service always map to a single container?** No; a service can be scaled within Compose/Engine capabilities.
+5. **What is `services`?** The set of definitions for runtime roles in the application such as web, API, cache, worker, or database.
+6. **Does Compose require `version: "3.8"` in every modern file?** No; this field is obsolete in modern Compose.
+7. **How can Compose enable services to communicate?** Via a shared Docker network and appropriate service-name/alias DNS.
+8. **Why shouldn't the API use `localhost` to connect to a cache in another container?** Because the API's `localhost` points to the API container itself.
+9. **Is `ports` the same as `expose`?** No; `ports` publishes to the host, `expose` does not.
+10. **Do two services on the same network need to publish ports to talk to each other?** Usually no; they use internal container ports.
+11. **If using a remote Docker context, which machine does a `127.0.0.1` published port belong to?** The host running the Docker daemon, not automatically the laptop running the CLI.
+12. **Does short-form `depends_on` wait for a database to be ready?** No; proper healthchecks/conditions are needed and the app must still retry.
+13. **Does `service_healthy` solve all downstream runtime errors?** No; it is a startup condition within supported scope.
+14. **Does `restart: unless-stopped` fix business logic bugs?** No; it is a process/container restart policy.
+15. **If you edit a Dockerfile and run `docker compose restart`, does it rebuild the image?** No; you must build and apply the image via `up`/an appropriate workflow.
+16. **How does `docker compose run` differ from `exec`?** `run` creates a new one-off container; `exec` runs a command inside an existing running container.
+17. **Does `docker compose down` always delete named volumes?** Not by default; adding `--volumes` introduces the risk of deleting them.
+18. **Is a named volume automatically a backup?** No; data can still be lost with the host/volume or by accidental deletion.
+19. **What is `.env` for, and does it automatically encrypt secrets?** It typically supports interpolation/config, not an encrypted secret vault.
+20. **Why run `docker compose config` before `up`?** To catch syntax errors and inspect merged/overridden configuration.
+21. **Which services are profiles suitable for?** Debuggers, admin tools, optional test dependencies; not an authorization mechanism.
+22. **Do changes to `pids_limit` or `mem_limit` need verification after applying?** Yes; verify via `config`, recreate when needed, and inspect runtime state.
+23. **Does Compose orchestrate multiple Docker hosts like Kubernetes?** Not in the standalone `docker compose up` model.
+24. **To ensure production runs the exact tested image, what should you do?** Build/test/scan in CI, record the digest, and deploy/promote that exact artifact.
+25. **Why does a `running` container not mean the application is ready?** The process may not have opened its listener, connected to the DB, or may still be returning errors.
+26. **Why should the lab Redis not be used as-is in production?** Redis has no authentication/TLS enabled and disables persistence; it only illustrates network topology.
+27. **If `web` cannot resolve `api`, what should you check?** Service name, project, shared network, container status, and Docker DNS.
+28. **If an app needs long-term data storage, what is needed beyond Compose YAML?** Suitable volumes/backends, backup/restore drills, secrets, permissions, and operational procedures.
 
-**Ghi nhớ:** Docker Compose giúp biến một tập lệnh `docker run` rời rạc thành **mô hình khai báo nhiều service có thể tái lập**, gắn kết Dockerfile/image với network, volume, port, environment, healthcheck và vòng đời project. Giá trị của Compose nằm ở **tính nhất quán, khả năng review và vận hành có tổ chức**. Hãy phân biệt running với ready, nội bộ với published ports, volume với backup, YAML với trạng thái thực và Compose standalone với hệ thống điều phối nhiều node. Đo, kiểm tra và bảo vệ các service thực tế trước khi triển khai.
-
+**Remember:** Docker Compose turns a scattered set of `docker run` commands into a **reproducible declarative multi-service model**, connecting Dockerfiles/images with networks, volumes, ports, environment, healthchecks, and project lifecycle. Compose's value lies in **consistency, reviewability, and organized operations**. Always distinguish running from ready, internal from published ports, volumes from backups, YAML from actual state, and standalone Compose from multi-node orchestration systems. Measure, test, and protect real services before deploying.

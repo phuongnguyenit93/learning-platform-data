@@ -1,18 +1,18 @@
-# Giới hạn câu truy vấn động, phép duyệt đồ thị và truy vấn tốn tài nguyên
+# Limiting Dynamic Queries, Graph Traversals, and Expensive Queries
 
-## 1. Vì sao truy vấn hợp lệ vẫn có thể là một lỗ hổng?
+## 1. Why Can a Valid Query Still Be a Vulnerability?
 
-Một ứng dụng Java cung cấp chức năng tìm sản phẩm, khám phá quan hệ bạn bè trong Neo4j, lọc document MongoDB, đọc bảng Cassandra và tra cứu key Redis. Tất cả request đều được xác thực; tuy nhiên nếu client quyết định trực tiếp cấu trúc truy vấn và phạm vi dữ liệu, một người dùng bình thường vẫn có thể gây ra:
+A Java application provides product search, friend-relationship discovery in Neo4j, MongoDB document filtering, Cassandra table reads, and Redis key lookups. Every request is authenticated; however, if the client directly dictates query structure and data scope, an ordinary user can still cause:
 
-- **Injection**: thay giá trị tìm kiếm thành toán tử, câu truy vấn hoặc biểu thức làm thay đổi logic dự kiến.
-- **Truy cập vượt quyền**: bỏ bộ lọc tenant, chọn collection/table/label khác hoặc duyệt qua quan hệ thuộc tenant khác.
-- **Resource exhaustion**: quét hàng triệu bản ghi, tạo Cartesian product, đi theo quá nhiều đường trên graph, regex nặng hoặc script Redis tốn CPU.
-- **Saturation**: gửi nhiều truy vấn hợp lệ nhưng rất đắt cùng lúc khiến connection pool, CPU, memory, I/O và thread pools hết chỗ.
-- **Data exfiltration**: trả kết quả quá lớn, chọn projection chứa trường nhạy cảm hoặc lấy graph neighborhood vốn không được phép xem.
-- **Cost amplification**: một request HTTP nhỏ khởi tạo công việc lớn trên nhiều shards/partitions/nodes.
-- **Availability degradation**: request dài chiếm tài nguyên, làm request người dùng khác chậm hoặc timeout.
+- **Injection**: turning search values into operators, query clauses, or expressions that alter intended logic.
+- **Unauthorized access**: dropping tenant filters, choosing another collection/table/label, or traversing across relationships belonging to another tenant.
+- **Resource exhaustion**: scanning millions of records, triggering Cartesian products, exploring too many graph paths, running heavy regexes, or executing CPU-intensive Redis scripts.
+- **Saturation**: sending many valid yet very expensive queries concurrently, exhausting connection pools, CPU, memory, I/O, and thread pools.
+- **Data exfiltration**: returning oversized results, selecting projections containing sensitive fields, or extracting graph neighborhoods the caller is not permitted to view.
+- **Cost amplification**: a small HTTP request initiating massive work across multiple shards, partitions, or nodes.
+- **Availability degradation**: long-running requests monopolizing resources, slowing down or timing out other users' requests.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 POST /api/graph/traverse
@@ -26,9 +26,9 @@ Content-Type: application/json
 }
 ```
 
-Request không cần ký tự SQL injection để nguy hiểm. Độ sâu đồ thị lớn và loại cạnh mở rộng có thể tạo ra số đường đi theo cấp số nhân. Nếu backend tự ghép tham số trên thành Cypher, nó còn mở thêm injection và quyền truy cập ngoài phạm vi.
+The request needs no SQL injection characters to be dangerous. High graph depth and wildcard edge types can generate an exponential number of paths. If the backend interpolates these parameters into Cypher, it also opens injection and out-of-scope access.
 
-Một ví dụ khác:
+Another example:
 
 ```http
 POST /api/search
@@ -42,53 +42,53 @@ Content-Type: application/json
 }
 ```
 
-Nếu Java tin toàn bộ request và chuyển thẳng sang MongoDB filter, client có thể chọn một trường/truy vấn mà API không dự định cung cấp.
+If Java trusts the entire request and passes it straight into a MongoDB filter, the client can pick a field or query the API never intended to expose.
 
-Bài **“Giới hạn câu truy vấn động, phép duyệt đồ thị và truy vấn tốn tài nguyên”** thuộc chương **Bảo mật truy cập** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi module là Java truy cập NoSQL document, key–value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j, đồng thời cân nhắc index, consistency, transaction, hiệu năng, mở rộng và lỗi.
+The topic **"Limiting Dynamic Queries, Graph Traversals, and Expensive Queries"** belongs to the **Access Security** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module scope covers Java access to NoSQL document, key–value, wide-column, and graph databases via MongoDB, Redis, Cassandra, and Neo4j, while considering indexes, consistency, transactions, performance, scaling, and failures.
 
-**Mục tiêu:** thiết kế một hợp đồng API mà người dùng chỉ kiểm soát **giá trị và lựa chọn được phép**, còn ứng dụng kiểm soát loại truy vấn, phạm vi quyền, độ sâu, ngân sách thực thi và tài nguyên.
+**Goal:** design an API contract where users control only **permitted values and choices**, while the application controls query types, permission scopes, depths, execution budgets, and resources.
 
-## 2. Threat model: ai có thể gửi truy vấn đắt?
+## 2. Threat Model: Who Can Send Expensive Queries?
 
-Không chỉ attacker vô danh. Một số tình huống:
+Not just anonymous attackers. Several scenarios:
 
-| Tác nhân | Quyền đang có | Rủi ro |
+| Actor | Current Privileges | Risk |
 | --- | --- | --- |
-| Người dùng đã login | Chỉ đọc một tenant | Duyệt sai tenant, request cực đắt |
-| Tài khoản bị chiếm | Dùng API hợp lệ | Liên tục quét/đánh cắp dữ liệu |
-| API integration của đối tác | Rate limit riêng | Lỗi batch tạo thousands requests |
-| Nhân viên nội bộ | Có công cụ truy vấn | Tùy ý sửa filters/labels làm lộ PII |
-| Service account | Có quyền rộng trên DB | Một lệnh unsafe tác động cả cluster |
-| Developer | Đổi code/API query builder | Bỏ sót điều kiện tenant |
-| LLM-generated query | Sinh query từ text tự nhiên | Sinh Cypher/MQL/CQL tốn tài nguyên hoặc không phù hợp quyền |
-| Scheduled export job | Được phép đọc nhiều | Cạnh tranh tài nguyên với request UI |
+| Logged-in user | Read-only within one tenant | Traverses wrong tenant, submits extremely expensive requests |
+| Compromised account | Uses legitimate APIs | Repeatedly scrapes/exfiltrates data |
+| Partner API integration | Dedicated rate limit | Batch bugs trigger thousands of requests |
+| Internal employee | Has query tools | Modifies filters/labels freely, exposing PII |
+| Service account | Broad DB permissions | One unsafe command affects the entire cluster |
+| Developer | Modifies code/API query builder | Drops a tenant predicate |
+| LLM-generated query | Generates queries from natural language | Emits expensive or out-of-scope Cypher/MQL/CQL |
+| Scheduled export job | Permitted to read broadly | Competes for resources with UI requests |
 
-### 2.1. Cần bảo vệ hai tài sản khác nhau
+### 2.1. Two Distinct Properties Must Be Protected
 
-**Tính bí mật/toàn vẹn:** tenant A không nhìn hoặc sửa dữ liệu tenant B; trường nhạy cảm không bị trả ra; command chỉ thực hiện thao tác được cấp quyền.
+**Confidentiality/integrity:** tenant A cannot view or modify tenant B's data; sensitive fields are withheld; commands execute only authorized operations.
 
-**Tính sẵn sàng:** một request, một tenant hoặc một job không được dùng quá nhiều CPU, memory, threads, connection leases, network bytes hoặc database work.
+**Availability:** a single request, tenant, or job must not consume excessive CPU, memory, threads, connection leases, network bytes, or database work.
 
-Một filter tenant đúng **không tự giới hạn chi phí**. Ngược lại, timeout/limit đúng **không thay authorization**.
+A proper tenant filter **does not bound cost on its own**. Conversely, proper timeouts and limits **do not replace authorization**.
 
-### 2.2. Điểm vào cần kiểm soát
+### 2.2. Entry Points to Control
 
-- HTTP JSON body/query string.
-- GraphQL query/field nesting.
-- Search/filter DSL trên UI.
-- Cypher/MongoDB pipeline do LLM hoặc agent sinh.
-- Admin reporting query.
-- Batch import, export và webhook.
+- HTTP JSON bodies and query strings.
+- GraphQL queries and field nesting.
+- UI search/filter DSLs.
+- Cypher/MongoDB pipelines generated by LLMs or agents.
+- Admin reporting queries.
+- Batch imports, exports, and webhooks.
 - Background fan-out jobs.
-- Query parameters truyền từ một service khác mà backend tưởng “tin cậy”.
+- Query parameters forwarded from another service that the backend assumed "trusted."
 
-Dữ liệu có thể trở thành mã truy vấn khi đi qua boundary; **không tin dữ liệu chỉ vì nó đến từ service nội bộ**.
+Data can turn into query code when crossing a boundary; **never trust data merely because it came from an internal service**.
 
-## 3. Bộ ba bảo vệ: cú pháp, quyền, ngân sách
+## 3. The Protection Triad: Syntax, Permissions, and Budget
 
 ```mermaid
 flowchart TD
-    IN["Request user / integration"] --> AUTH["Authenticate + resolve principal, tenant"]
+    IN["User / integration request"] --> AUTH["Authenticate + resolve principal, tenant"]
     AUTH --> PARSE["Parse typed request, reject unknown fields"]
     PARSE --> ALLOW["Allowlist operations/fields/sorts/relations"]
     ALLOW --> POLICY["Authorize data scope + action"]
@@ -99,27 +99,27 @@ flowchart TD
     VERIFY --> OUT["Bounded response / next cursor"]
 ```
 
-Một request chỉ được thực thi khi cả ba điều kiện đều đạt:
+A request may execute only when all three conditions hold:
 
-1. **Cú pháp/cấu trúc hợp lệ:** từ các mẫu truy vấn do server kiểm soát.
-2. **Phạm vi được phép:** tenant, owner, ACL, data classification và loại thao tác đã được xác minh.
-3. **Chi phí có thể chấp nhận:** độ sâu, số IDs, fields, time, scan, memory, concurrency, bytes, rows/paths đều nằm trong budget.
+1. **Valid syntax/structure:** derived from server-controlled query templates.
+2. **Authorized scope:** tenant, owner, ACL, data classification, and operation type verified.
+3. **Acceptable cost:** depth, ID counts, fields, duration, scans, memory, concurrency, bytes, and rows/paths stay within budget.
 
-### 3.1. Parameterization không thay authorization
+### 3.1. Parameterization Does Not Replace Authorization
 
-Dù Cypher dùng `$tenantId` an toàn, nếu tenantId lấy trực tiếp từ body mà không đối chiếu principal, attacker vẫn có thể yêu cầu dữ liệu tenant khác.
+Even if Cypher safely binds `$tenantId`, if `tenantId` is taken straight from the request body without verifying against the principal, an attacker can still request another tenant's data.
 
-### 3.2. LIMIT không thay ngân sách thực thi
+### 3.2. `LIMIT` Does Not Replace an Execution Budget
 
-`LIMIT 20` thường chỉ giới hạn **số hàng đầu ra**, không chứng minh engine chỉ đọc 20 records. Filter không có index, sort toàn bộ, aggregation, graph expansion hoặc join có thể thực hiện rất nhiều công việc trước khi giới hạn output.
+`LIMIT 20` usually caps **output rows**, not proof that the engine scanned only 20 records. Unindexed filters, full sorts, aggregations, graph expansions, or joins can perform massive work before truncating output.
 
-### 3.3. Timeout không thay batch/page cap
+### 3.3. Timeouts Do Not Replace Batch/Page Caps
 
-Nếu mỗi truy vấn mất gần timeout 2 giây và 1.000 requests đến cùng lúc, database vẫn có thể bị quá tải. Cần đồng thời per-request cost budget và **admission control** (rate/concurrency/queue) ở nhiều tầng.
+If each query takes nearly a 2-second timeout and 1,000 requests arrive concurrently, the database can still overload. Combine per-request cost budgets with multi-layer **admission control** (rates/concurrency/queues).
 
-## 4. Câu truy vấn động an toàn là gì?
+## 4. What Is a Safe Dynamic Query?
 
-Một API lọc động có thể hợp lệ:
+A valid dynamic filtering API might accept:
 
 ```json
 {
@@ -133,7 +133,7 @@ Một API lọc động có thể hợp lệ:
 }
 ```
 
-Nhưng client chỉ được chọn từ danh sách **đã định nghĩa**:
+Yet the client chooses only from a **predefined list**:
 
 ```text
 Allowed filter fields:
@@ -156,35 +156,35 @@ Disallowed:
   raw aggregation pipeline
 ```
 
-Backend biên dịch một **typed request** thành query tree/driver builder, không chuyển toàn bộ JSON từ client thành ngôn ngữ của database.
+The backend compiles a **typed request** into a query tree/driver builder, never forwarding raw client JSON into the database language.
 
-### 4.1. Phân biệt giá trị với cấu trúc
+### 4.1. Separating Values from Structure
 
-| Thứ client gửi | Cách xử lý |
+| What Client Sends | How to Handle |
 | --- | --- |
 | `userId="U-701"` | Bind parameter, validate type/length |
 | `priceMin=100000` | Bound numeric, validate range |
-| `sort="PRICE_ASC"` | Map enum sang field/sort server-defined |
-| `relationship="FOLLOWS"` | Allowlist relation names, query template tĩnh |
-| `depth=3` | Clamp/reject theo policy và dùng template depth bounded |
-| `collection="users"` | Không tin lựa chọn tùy ý; route server-side |
-| `query="{ $where: ... }"` | Không nhận raw operator |
-| `cypher="MATCH ... DELETE ..."` | Không cho người dùng phổ thông submit |
-| `scanCount=1000000` | Cap, và hiểu SCAN COUNT chỉ là hint |
+| `sort="PRICE_ASC"` | Map enum to server-defined field/sort |
+| `relationship="FOLLOWS"` | Allowlist relation names, static query templates |
+| `depth=3` | Clamp/reject per policy and use depth-bounded templates |
+| `collection="users"` | Do not trust arbitrary choices; route server-side |
+| `query="{ $where: ... }"` | Reject raw operators |
+| `cypher="MATCH ... DELETE ..."` | Disallow submission from general users |
+| `scanCount=1000000` | Cap, and recognize `SCAN COUNT` is only a hint |
 
-### 4.2. Parameterization có giới hạn
+### 4.2. Parameterization Has Limits
 
-Prepared/bound parameters bảo vệ **giá trị**. Chúng không mặc nhiên hợp lệ với mọi identifier như tên bảng, tên field, label, relationship type hay keyword của query language.
+Prepared/bound parameters protect **values**. They do not natively apply to all identifiers such as table names, field names, labels, relationship types, or query-language keywords.
 
-Nếu API cần chọn tên field/label, map từ enum whitelist sang **các template tĩnh**; không nối chuỗi raw từ user. Neo4j các phiên bản mới có dynamic label/type syntax theo capability riêng, nhưng authorization/allowlist vẫn cần thiết và hiệu năng phải đánh giá.
+When an API needs to pick field/label names, map allowlisted enums to **static templates**; never concatenate raw user strings. Newer Neo4j versions support dynamic label/type syntax with specific capabilities, yet authorization/allowlists remain mandatory and performance must be evaluated.
 
-### 4.3. Không tự cho phép JSON operator chỉ vì driver parse được
+### 4.3. Never Allow JSON Operators Just Because the Driver Parses Them
 
-MongoDB query theo dạng BSON/JSON có các operator như `$ne`, `$or`, `$regex`, `$expr`, `$lookup`. Chúng là ngôn ngữ truy vấn, không phải dữ liệu trung tính. Chuyển thẳng một JSON object do người dùng gửi sang `new Document(userJson)` mà không có allowlist có thể biến input thành **logic**.
+MongoDB queries in BSON/JSON use operators like `$ne`, `$or`, `$regex`, `$expr`, and `$lookup`. They are query language constructs, not neutral data. Passing user-supplied JSON straight into `new Document(userJson)` without allowlisting turns input into **logic**.
 
-## 5. Typed filter DSL giới hạn thay vì raw database query
+## 5. Bounded Typed Filter DSLs Instead of Raw Database Queries
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 public enum ProductSort {
@@ -202,9 +202,9 @@ public record ProductSearchRequest(
 ) {}
 ```
 
-Ở controller, từ chối unknown JSON fields theo cấu hình serialization/request validation của project; không mặc định rằng client được bổ sung `$where` hay `pipeline` rồi backend sẽ bỏ qua an toàn nếu có một parser khác đọc chúng.
+At the controller, reject unknown JSON fields per project serialization/validation config; never assume clients can append `$where` or `pipeline` and the backend will ignore them safely if another parser later reads them.
 
-### 5.1. Xác thực kiểu và quan hệ trường
+### 5.1. Validating Types and Cross-Field Relationships
 
 ```java
 public final class SearchPolicy {
@@ -254,9 +254,9 @@ public final class SearchPolicy {
 }
 ```
 
-Số 100 chỉ là **policy minh họa**. Ngoài độ dài String, phải kiểm tra Unicode normalization, enum/allowlisted category, dữ liệu bất thường và required fields theo domain.
+The number 100 is an **illustrative policy**. Beyond String length, verify Unicode normalization, enum/allowlisted categories, malformed inputs, and domain-required fields.
 
-### 5.2. Không dùng kiểu nhận raw query String
+### 5.2. Never Accept Raw Query Strings
 
 ```java
 // Anti-pattern:
@@ -265,15 +265,15 @@ public Flux<Document> search(String mongoJsonFilter) {
 }
 ```
 
-Một signature nhận query language từ client tạo ra nhiệm vụ bảo mật phức tạp hơn nhiều một typed DSL. Nếu cần tính năng report ad hoc, tách thành **sandboxed privileged reporting service**, với quyền, quota, query analyzer, audit, approval và tài nguyên riêng.
+A signature accepting query-language text from clients creates a far harder security problem than a typed DSL. If ad-hoc reporting is needed, isolate it in a **sandboxed privileged reporting service** with dedicated permissions, quotas, query analyzers, auditing, approvals, and resources.
 
-### 5.3. Chọn default deny
+### 5.3. Default Deny
 
-Khi client gửi enum sort/filter chưa được định nghĩa, trả 400/422 hợp lý; không “cố chạy” bằng cách dùng tên field từ client. Hệ thống cần predictable query shape để có thể tạo index, đánh giá cost và audit.
+When clients send undefined sort/filter enums, return an appropriate 400/422; never "try to run it anyway" using a client-supplied field name. Systems require predictable query shapes for indexing, cost estimation, and auditing.
 
-## 6. Phân quyền tenant và ACL trước khi tối ưu truy vấn
+## 6. Tenant and ACL Authorization Before Query Optimization
 
-Một request:
+A request:
 
 ```json
 {
@@ -283,60 +283,60 @@ Một request:
 }
 ```
 
-Nếu caller được xác thực ở tenant-A, không dùng tenant-B trong body làm namespace truy vấn. Backend phải lấy tenant từ principal và kiểm tra quyền truy cập đến `U-777` theo business policy.
+If the caller authenticated under `tenant-A`, never use `tenant-B` from the body as the query namespace. The backend must take the tenant from the principal and verify access to `U-777` per business policy.
 
-### 6.1. Bốn tầng authorization có vai trò khác
+### 6.1. Four Authorization Layers Have Distinct Roles
 
-1. **Identity**: ai gọi?
-2. **Action**: được phép READ/WRITE/GRAPH_EXPLORE/EXPORT hay không?
-3. **Data scope**: tenant, project, owner, ACL, classification nào?
-4. **Result sensitivity**: những field/path có được trả về hoặc đưa vào logs không?
+1. **Identity**: who is calling?
+2. **Action**: are `READ`/`WRITE`/`GRAPH_EXPLORE`/`EXPORT` permitted?
+3. **Data scope**: which tenant, project, owner, ACL, or classification?
+4. **Result sensitivity**: may these fields/paths be returned or logged?
 
-Graph traversal cần kiểm tra **các node và quan hệ trung gian**, không chỉ node kết quả. Nếu các đường qua tenant B mà kết quả cuối nằm tenant A, vẫn có thể tạo rủi ro leak hoặc side-channel.
+Graph traversals must check **intermediate nodes and relationships**, not only result nodes. Paths stepping through `tenant-B` to reach a final node in `tenant-A` can still leak information or create side channels.
 
-### 6.2. Filter ở database nhưng re-authorize khi cần
+### 6.2. Filter at the Database, Yet Re-Authorize When Needed
 
-Push-down tenant/ACL filters giúp giảm scope sớm. Tuy nhiên với dữ liệu nhạy cảm và asynchronous materialized views, ACL trong index có thể stale. Có thể cần kiểm tra quyền authoritative trước serialize response, đặc biệt khi có thu hồi quyền giữa lúc truy vấn chạy.
+Pushing tenant/ACL filters down reduces scope early. However, for sensitive data and asynchronous materialized views, ACLs in indexes can be stale. Authoritative permission re-checks may be needed before serializing responses, especially when rights can be revoked mid-query.
 
-### 6.3. Không để output khác nhau tiết lộ dữ liệu trái quyền
+### 6.3. Do Not Let Differing Outputs Leak Unauthorized Data
 
-Nếu API trả "không tồn tại" cho một resource và "bị cấm" cho resource khác, điều này có thể làm lộ sự tồn tại của dữ liệu tùy threat model. Chính sách lỗi và auditing nên nhất quán; không chỉ dựa vào thông báo từ DB.
+If an API returns "not found" for one resource and "forbidden" for another, that distinction can leak resource existence depending on the threat model. Keep error policies and auditing consistent; do not rely solely on raw database messages.
 
-## 7. Query budget gồm những tài nguyên nào?
+## 7. Which Resources Make Up a Query Budget?
 
-Một **query budget** nên định nghĩa giới hạn trên nhiều trục:
+A **query budget** should bound multiple axes:
 
-| Trục | Ví dụ giới hạn minh họa | Vì sao |
+| Axis | Illustrative Limit | Why |
 | --- | --- | --- |
-| Page size | 1–100 UI results | Response bounded |
-| Graph depth | 1–3 hops | Giảm path explosion |
-| Relation types | Danh sách ≤3 loại đã duyệt | Chặn quét mọi loại cạnh |
-| Seed IDs | ≤20 IDs/request | Tránh fan-out lớn |
-| Filter alternatives | ≤5 OR clauses | Giảm combinatorial plans |
-| Text input | ≤512 characters | Tránh payload dài, regex nặng |
-| Source time | 2s per DB request | Bảo vệ CPU/I/O |
-| End-to-end deadline | 3s UI request | Ngăn chờ vô hạn |
-| Result bytes | ≤1 MiB per page | Bảo vệ network/heap |
+| Page size | 1–100 UI results | Bounded responses |
+| Graph depth | 1–3 hops | Mitigates path explosion |
+| Relation types | Allowlist ≤3 approved types | Prevents scanning all edge types |
+| Seed IDs | ≤20 IDs/request | Prevents large fan-outs |
+| Filter alternatives | ≤5 `OR` clauses | Limits combinatorial plans |
+| Text input | ≤512 characters | Prevents huge payloads and heavy regexes |
+| Source time | 2s per DB request | Protects CPU/I/O |
+| End-to-end deadline | 3s UI request | Prevents unbounded waits |
+| Result bytes | ≤1 MiB per page | Protects network/heap |
 | Per-tenant concurrency | ≤4 heavy queries | Fairness |
-| Expensive operations | 1–2 inflight per tenant | Admission control |
-| Exports | Async job, chunked | Không cho UI query không giới hạn |
-| Queue wait | Bounded | Không tích backlog |
+| Expensive operations | 1–2 in-flight per tenant | Admission control |
+| Exports | Async job, chunked | Keeps unbounded reads off UI paths |
+| Queue wait | Bounded | Avoids backlog accumulation |
 
-Các giá trị trên **không phải mặc định của MongoDB/Neo4j/Redis/Cassandra**. Chọn theo SLO, benchmark và ngân sách cluster thực tế.
+These numbers are **not MongoDB/Neo4j/Redis/Cassandra defaults**. Choose based on SLOs, benchmarks, and real cluster budgets.
 
-### 7.1. Hard limit khác best-effort hint
+### 7.1. Hard Limits vs. Best-Effort Hints
 
-- `LIMIT 100`: thường chặn số rows output, không bound scan.
-- Driver `batchSize(50)`: giới hạn/hướng dẫn page fetch, không chặn tổng số rows.
-- MongoDB `maxTimeMS`/`maxTime`: ngắt công việc theo khả năng server tại các điểm kiểm tra; không phải stopwatch tuyệt đối cho cả HTTP lifecycle.
-- Redis `SCAN COUNT 100`: **hint**, không hứa đúng 100 keys hay snapshot.
-- Cypher path length bounded: bound độ dài path, không bound số paths khi branching cao.
-- Cassandra `LIMIT 100`: giới hạn rows của query, nhưng design có thể vẫn truy vấn partition lớn.
-- Client timeout: client ngừng đợi, **không bảo đảm server đã dừng/rollback**.
+- `LIMIT 100`: typically caps output rows, not scan work.
+- Driver `batchSize(50)`: limits/guides page fetches, not total rows.
+- MongoDB `maxTimeMS`/`maxTime`: interrupts work at server checkpoints on a best-effort basis; not an absolute stopwatch for the entire HTTP lifecycle.
+- Redis `SCAN COUNT 100`: a **hint**, not a guarantee of exactly 100 keys or a snapshot.
+- Bounded Cypher path lengths: cap path length, not path count under high branching.
+- Cassandra `LIMIT 100`: limits query rows, though design may still query a huge partition.
+- Client timeout: client stops waiting, **with no guarantee the server stopped or rolled back**.
 
-Dùng các lớp bảo vệ kết hợp, không một magic limit.
+Layer defenses together—no single magic limit suffices.
 
-### 7.2. Server, driver và HTTP có deadline riêng
+### 7.2. Server, Driver, and HTTP Have Separate Deadlines
 
 ```text
 HTTP gateway timeout
@@ -345,34 +345,34 @@ HTTP gateway timeout
             -> database server execution timeout
 ```
 
-Chúng phải tương thích, có observability. Nếu gateway timeout sớm nhưng DB command tiếp tục nhiều giây, connection pool vẫn có thể bị chiếm; cần cancellation/kill-policy phù hợp, không coi một 504 là tài nguyên đã giải phóng.
+They must be aligned and observable. If the gateway times out early while the DB command runs for many more seconds, connection pools stay occupied; implement proper cancellation/kill policies rather than assuming a 504 freed all resources.
 
-### 7.3. Budget theo vai trò
+### 7.3. Budgets by Role
 
-- Viewer: chỉ đọc, filter bắt buộc, depth thấp, row cap nhỏ.
-- Analyst: query templates rộng hơn, dashboard budget tách.
-- Export worker: authenticated service account, async paging, checkpoint và quota riêng.
-- Admin: hoạt động nặng phải qua approval/audit hoặc maintenance window, không đơn giản bypass mọi limit.
+- Viewer: read-only, mandatory filters, low depth, small row caps.
+- Analyst: broader query templates, separate dashboard budgets.
+- Export worker: authenticated service account, async paging, checkpoints, and dedicated quotas.
+- Admin: heavy operations require approval/audits or maintenance windows, never casually bypassing all limits.
 
-## 8. Preflight cost policy: estimate trước, đo khi chạy
+## 8. Preflight Cost Policy: Estimate Before, Measure During Execution
 
-Độ tốn của query phụ thuộc cardinality dữ liệu, index, phân phối graph, selectivity, partitions, sort và tải cluster. Một request nhỏ có thể kích hoạt công việc lớn.
+Query cost depends on data cardinality, indexes, graph distribution, selectivity, partitions, sorts, and cluster load. A tiny request can trigger massive work.
 
-### 8.1. Phân loại theo query shape
+### 8.1. Classifying by Query Shape
 
-| Nhóm | Ví dụ | Policy |
+| Category | Example | Policy |
 | --- | --- | --- |
-| Point lookup | MongoDB by indexed tenant+ID | Cho phép với page cap |
-| Partition-bounded range | Cassandra by full partition key | Cho phép nếu bucket/limit rõ |
-| Bounded graph hop | Neo4j from one indexed seed, depth≤2 | Cho phép có timeout |
-| Deep graph expansion | Unlimited variable-length path | Từ chối UI |
-| Full collection scan | Unindexed regex + sort | Chặn hoặc chạy job đã duyệt |
-| Redis key enumeration | `KEYS *` production | Chặn |
-| Server-side script | Redis EVAL user-provided | Chặn |
-| Aggregation/report | MongoDB join/group large corpus | Async job/quota, not UI |
-| Bulk export | Millions of records | Job dedicated with backpressure |
+| Point lookup | MongoDB by indexed tenant+ID | Allow with page cap |
+| Partition-bounded range | Cassandra by full partition key | Allow with explicit bucket/limit |
+| Bounded graph hop | Neo4j from one indexed seed, depth ≤2 | Allow with timeout |
+| Deep graph expansion | Unlimited variable-length path | Reject on UI |
+| Full collection scan | Unindexed regex + sort | Block or run as approved job |
+| Redis key enumeration | `KEYS *` in production | Block |
+| Server-side script | User-provided Redis `EVAL` | Block |
+| Aggregation/report | MongoDB join/group on large corpus | Async job/quota, not UI |
+| Bulk export | Millions of records | Dedicated job with backpressure |
 
-### 8.2. Query complexity score minh họa
+### 8.2. Illustrative Query Complexity Score
 
 ```text
 costScore =
@@ -384,47 +384,47 @@ costScore =
   + 20 * usesFullScan
 ```
 
-**Đây là heuristic nội bộ**, không đại diện CPU units của bất kỳ engine. Có thể dùng để admission control nhưng phải hiệu chỉnh với metrics/EXPLAIN thực tế, và thêm hard deny rules cho operations bị cấm.
+**This is an internal heuristic**, not CPU units for any engine. It can drive admission control, provided it is calibrated with real metrics/`EXPLAIN` and paired with hard deny rules for prohibited operations.
 
-### 8.3. Một predicate rất chọn lọc có thể đổi execution plan
+### 8.3. A Selective Predicate Can Change Execution Plans
 
-Có index và filter tenant không tự chứng minh query rẻ nếu sort khác thứ tự index hoặc một predicate không sử dụng index. Theo dõi examined docs, page faults, rows db hits và P99 theo query template, không chỉ đánh giá DSL shape.
+Having an index and tenant filter does not guarantee a cheap query if sorting differs from index order or a predicate bypasses indexes. Track examined docs, page faults, DB hits, and p99 per query template rather than judging only by DSL shape.
 
-## 9. Kế hoạch thực thi và kiểm soát trước khi deploy
+## 9. Execution Plans and Pre-Deploy Controls
 
-Để hiểu truy vấn tốn tài nguyên, dùng đúng công cụ:
+To understand expensive queries, use the right tools:
 
-| Kho | Công cụ/quan sát | Chú ý |
+| Store | Tool/Observation | Note |
 | --- | --- | --- |
-| MongoDB | `explain("executionStats")`, profiler, `docsExamined`, `keysExamined` | Lệnh explain khác runtime workload |
-| Neo4j | `EXPLAIN`, `PROFILE`, query logs, DB hits, estimated/actual rows | PROFILE chạy thật và có thể đắt |
-| Cassandra | Tracing, query logs/metrics, partition size, driver telemetry | Không có optimizer query plan như SQL chung |
-| Redis | `SLOWLOG`, command stats, latency metrics, `SCAN`, search `FT.PROFILE` nếu dùng module | Profiling/expensive commands có overhead |
-| Elastic/OpenSearch phụ trợ | Query profile/slowlogs, shard errors | Endpoint tìm kiếm khác query stores |
+| MongoDB | `explain("executionStats")`, profiler, `docsExamined`, `keysExamined` | `explain` behavior differs from runtime load |
+| Neo4j | `EXPLAIN`, `PROFILE`, query logs, DB hits, estimated/actual rows | `PROFILE` executes the query and can be expensive |
+| Cassandra | Tracing, query logs/metrics, partition sizes, driver telemetry | No general SQL-style cost-based query optimizer |
+| Redis | `SLOWLOG`, command stats, latency metrics, `SCAN`, `FT.PROFILE` if using Search | Profiling/expensive commands add overhead |
+| Auxiliary Elastic/OpenSearch | Query profiles/slowlogs, shard errors | Search endpoints differ from core query stores |
 
-### 9.1. Neo4j `EXPLAIN` và `PROFILE` khác nhau
+### 9.1. Neo4j `EXPLAIN` vs. `PROFILE`
 
-`EXPLAIN` xem kế hoạch mà không thực thi câu Cypher; `PROFILE` thực thi và trả thống kê thực tế. Không chạy PROFILE trực tiếp trên một Cypher chưa được duyệt từ người dùng ở production để “xem có tốn tài nguyên không”—bởi chính PROFILE có thể gây tải.
+`EXPLAIN` inspects the plan without running Cypher; `PROFILE` executes it and returns actual stats. Never run `PROFILE` directly on an unvetted user query in production to "see if it is expensive"—`PROFILE` itself creates the load.
 
-### 9.2. MongoDB `explain` không phải một firewall
+### 9.2. MongoDB `explain` Is Not a Firewall
 
-Plan analysis hữu ích cho review/index tuning, nhưng optimizer có thể chọn plan khác khi dữ liệu hoặc stats đổi. Với request runtime, vẫn cần timeout, cap, rate limit và query-shape allowlist.
+Plan analysis aids reviews and index tuning, yet optimizers can pick different plans as data or statistics drift. At runtime, you still need timeouts, caps, rate limits, and query-shape allowlists.
 
-### 9.3. Cassandra xem partition cardinality trước
+### 9.3. Inspect Cassandra Partition Cardinality First
 
-Một query có đủ partition key vẫn có thể đọc partition quá lớn; đánh giá bucket sizes, clustering ranges, tombstones và các patterns trên data model. Không chỉ kiểm tra statement chứa `WHERE partition_key=?`.
+A query supplying the full partition key can still read an oversized partition; evaluate bucket sizes, clustering ranges, tombstones, and data-model patterns. Do not merely check that the statement includes `WHERE partition_key=?`.
 
-## 10. Bùng nổ số đường đi trong đồ thị
+## 10. Combinatorial Path Explosion in Graphs
 
-Giả sử graph trung bình mỗi node nối tới `b` node khác. Số lựa chọn path qua `d` bước có thể tăng xấp xỉ:
+Suppose each node in a graph connects on average to `b` other nodes. The number of path choices across `d` hops can grow roughly as:
 
 \[
 1 + b + b^2 + \dots + b^d
 \]
 
-Đó không phải ước lượng chính xác cho mọi graph (có cycles, cạnh trùng, điều kiện lọc và optimizer), nhưng đủ cho thấy **depth nhỏ vẫn có thể tạo path explosion** khi branching lớn.
+This is not an exact estimate for all graphs (due to cycles, parallel edges, filter predicates, and optimizers), yet it shows how **even small depths trigger path explosion** when branching is high.
 
-Ví dụ branching factor 20, depth 4:
+Example with branching factor 20, depth 4:
 
 ```text
 hop 1:            20 candidates
@@ -433,35 +433,35 @@ hop 3:         8,000 candidates
 hop 4:       160,000 candidates
 ```
 
-Tổng số paths có thể lớn ngay cả khi cuối cùng chỉ trả `LIMIT 10`.
+Total paths can be massive even if the query finally returns `LIMIT 10`.
 
-### 10.1. Path vs reachable nodes
+### 10.1. Paths vs. Reachable Nodes
 
-- **Node count**: số node khác nhau được thăm.
-- **Edge count**: số quan hệ được xét.
-- **Path count**: số cách đi từ seed tới kết quả.
-- **Result row count**: số hàng sau filter/distinct/limit.
+- **Node count**: distinct nodes visited.
+- **Edge count**: relationships evaluated.
+- **Path count**: distinct routes from seed to targets.
+- **Result row count**: rows after filtering/`DISTINCT`/`LIMIT`.
 
-Một graph chỉ có vài nghìn nodes có thể có rất nhiều paths do cycles/alternate routes. Đổi `RETURN p` thành `RETURN DISTINCT node` có thể giảm response, nhưng engine vẫn có thể phải duyệt nhiều paths trước đó.
+A graph with only a few thousand nodes can have vast path counts due to cycles and alternate routes. Switching `RETURN p` to `RETURN DISTINCT node` shrinks the response, yet the engine may still traverse huge numbers of paths beforehand.
 
-### 10.2. Các giới hạn hữu ích
+### 10.2. Useful Bounds
 
-- Neo4j traversal anchored by indexed seed.
-- Chọn tập loại relationship đã duyệt.
-- Bounded path length, không nhận arbitrary max hops.
-- Chặn Cartesian product và multi-seed fan-out.
-- Ưu tiên traversal theo business semantics (1–2 hops) thay vì all paths.
-- Có hard deadline và bounded output.
-- Với high-degree nodes, có chính sách riêng hoặc precomputed neighborhood.
-- Cân nhắc graph data modeling để tách tenants/tránh cross-tenant edges.
+- Anchor Neo4j traversals at indexed seeds.
+- Restrict to approved relationship types.
+- Bound path lengths; never accept arbitrary max hops.
+- Block Cartesian products and multi-seed fan-outs.
+- Favor business-semantic traversals (1–2 hops) over all-paths queries.
+- Enforce hard deadlines and bounded outputs.
+- Handle high-degree nodes via dedicated policies or precomputed neighborhoods.
+- Model graphs to separate tenants and avoid cross-tenant edges.
 
-### 10.3. Giới hạn số kết quả không giải quyết đường đi đắt
+### 10.3. Limiting Result Count Does Not Fix Expensive Paths
 
-`LIMIT 10` có thể áp sau `ORDER BY`, `DISTINCT`, aggregation hoặc path enumeration. Đo physical DB Hits và rows ở các operators; không lấy returned 10 rows làm chứng cứ 10 units work.
+`LIMIT 10` may run after `ORDER BY`, `DISTINCT`, aggregation, or path enumeration. Measure physical DB hits and operator rows; never treat 10 returned rows as proof of 10 units of work.
 
-## 11. Cypher injection và tên label/relationship động
+## 11. Cypher Injection and Dynamic Labels/Relationships
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
 String cypher =
@@ -469,9 +469,9 @@ String cypher =
     "RETURN u";
 ```
 
-Nếu userInput chứa dấu nháy, dấu đóng hoặc Cypher fragments, kết quả query có thể thay đổi ngoài ý định. Đừng nối string từ untrusted input vào Cypher.
+If `userInput` contains quotes, closing braces, or Cypher fragments, query behavior can change unexpectedly. Never concatenate untrusted input into Cypher strings.
 
-### 11.1. Bind parameters cho giá trị
+### 11.1. Binding Parameters for Values
 
 ```java
 String cypher =
@@ -484,9 +484,9 @@ Map<String, Object> params = Map.of(
 );
 ```
 
-`trustedTenantId` lấy từ principal/authorization context; `validatedUserId` đã qua type/length validation. Parameterization ngăn một giá trị `userId` làm thay đổi cấu trúc Cypher.
+`trustedTenantId` comes from the principal/authorization context; `validatedUserId` passed type/length validation. Parameterization prevents `userId` values from altering Cypher structure.
 
-### 11.2. Không cho client chọn relationship type bằng string tùy ý
+### 11.2. Never Let Clients Pick Relationship Types via Arbitrary Strings
 
 ```java
 // Anti-pattern:
@@ -495,21 +495,21 @@ String cypher =
         inputDepth + "]->(v) RETURN v";
 ```
 
-`inputRelation` và `inputDepth` đang thay cấu trúc query. Dùng enum allowlist và **query templates tĩnh**; kể cả version Neo4j có hỗ trợ dynamic labels/types, vẫn phải kiểm quyền và cost.
+`inputRelation` and `inputDepth` modify query structure. Use enum allowlists and **static query templates**; even where Neo4j versions support dynamic labels/types, permissions and costs must still be checked.
 
-### 11.3. Không lộ dynamic Cypher của LLM ra production
+### 11.3. Never Expose Dynamic LLM Cypher Directly to Production
 
-Một agent sinh:
+An agent generates:
 
 ```cypher
 MATCH (n) RETURN n
 ```
 
-Câu này hợp lệ nhưng quét toàn graph. Prompt “đừng tạo truy vấn đắt” không phải enforcement. Muốn dùng LLM-to-Cypher, nên chuyển output thành approved AST/query templates, kiểm allowlist/authorization/cost trước chạy, dùng DB role chỉ đọc và quotas; không cho LLM chọn tùy ý `CALL`, `LOAD CSV`, APOC procedure hoặc mutation.
+This is syntactically valid yet scans the entire graph. Prompting "don't write expensive queries" is not enforcement. For LLM-to-Cypher workflows, compile outputs into approved ASTs/query templates, enforce allowlists/authorization/cost before execution, and use read-only DB roles and quotas—never let LLMs freely invoke `CALL`, `LOAD CSV`, APOC procedures, or mutations.
 
-## 12. Neo4j traversal được giới hạn: ví dụ Java Driver
+## 12. Bounded Neo4j Traversals: Java Driver Example
 
-Thiết kế API "tìm người theo dõi trong tối đa 3 bước" thay vì "gửi Cypher bất kỳ".
+Design an API "find followers within at most 3 hops" rather than "submit arbitrary Cypher."
 
 ```java
 import java.util.List;
@@ -543,7 +543,7 @@ public final class FollowGraphReader {
             );
         }
 
-        // Những query shapes được duyệt trước.
+        // Pre-approved query shapes.
         String cypher = switch (requestedDepth) {
             case 1 -> QUERY_DEPTH_1;
             case 2 -> QUERY_DEPTH_2;
@@ -590,45 +590,45 @@ public final class FollowGraphReader {
 }
 ```
 
-Đây là **ví dụ hướng dẫn**, chưa phải triển khai hoàn chỉnh. Với project thật, giữ ba template tĩnh riêng hoặc xác minh query templates bằng integration tests, không dùng string replacement trên input. Cần kiểm tra API overload `executeRead`/`TransactionConfig` theo phiên bản Neo4j Driver thực tế.
+This is an **illustrative guide**, not a complete production implementation. In real projects, keep three distinct static templates or verify templates with integration tests, never performing string replacement on inputs. Verify `executeRead`/`TransactionConfig` overloads against your exact Neo4j Driver version.
 
-### 12.1. Điểm an toàn và những điều còn thiếu
+### 12.1. Safety Strengths and Remaining Gaps
 
-- Query **anchored** vào account tenant/user đã xác minh.
-- Relationship type `FOLLOWS` không do client quyết định.
-- Path depth chỉ trong 1..3; query shape chọn từ allowlist.
-- Intermediate nodes được filter theo `tenantId`, không chỉ start/end.
-- `LIMIT` kiểm soát output, query timeout thêm giới hạn thời gian.
-- Cần thêm **permission check** thực tế: một node tenant hợp lệ vẫn có thể không được phép xem.
-- Cần kiểm soát high-degree nodes, index bắt đầu, input length, auth principal và runtime cost.
-- Có thể cần tối ưu **điều kiện tenant ngay trong mô hình dữ liệu/cạnh** thay vì lọc sau khi tạo paths.
+- Query is **anchored** to a verified tenant/user account.
+- Relationship type `FOLLOWS` is not client-controlled.
+- Path depth is capped at `1..3`; query shapes come from an allowlist.
+- Intermediate nodes are filtered by `tenantId`, not only start and end nodes.
+- `LIMIT` caps outputs, and transaction timeout adds a time bound.
+- Still needs **actual permission checks**: a valid tenant node may still be restricted from viewing.
+- Still needs supernode controls, starting indexes, input length checks, principal verification, and runtime cost monitoring.
+- May benefit from enforcing **tenant separation directly in the data/edge model** instead of filtering paths post-expansion.
 
-### 12.2. Vì sao kiểm tra mọi node trên path?
+### 12.2. Why Check Every Node on the Path?
 
-Nếu chỉ kiểm tra `a.tenantId` và `b.tenantId`, path có thể đi xuyên một node `tenant-B` rồi quay lại tenant-A. Điều này vi phạm isolation ở mức quan hệ và có thể tạo side-channel. Điều kiện `all(n IN nodes(p) ... )` làm kết quả không chứa path như vậy, nhưng **không chắc loại trừ công việc đã tiêu tốn trong expansion**; tách graph theo tenant hoặc kiểm soát relationship topology sớm hơn thường tốt hơn.
+Checking only `a.tenantId` and `b.tenantId` allows paths stepping through a `tenant-B` node and returning to `tenant-A`. That violates relationship-level isolation and creates side channels. `all(n IN nodes(p) ... )` excludes such paths from results, yet **may not avoid work already spent expanding them**; separating graphs by tenant or validating edge topology earlier is usually better.
 
-### 12.3. Session timeout và cancellation không tự rollback side effects khác
+### 12.3. Session Timeouts and Cancellations Do Not Roll Back External Side Effects
 
-Query read nếu timeout thường bị abort theo khả năng server/driver, nhưng nếu một procedure/script ngoài DB đã được gọi, client timeout không chứng minh mọi external side effect bị undo. Dùng read-only roles và chỉ allowlist patterns không có procedure ngoài kiểm soát.
+Timed-out read queries generally abort per server/driver behavior, yet if an external procedure/script was invoked, client timeouts do not guarantee external side effects are undone. Use read-only roles and allowlist only patterns free of uncontrolled procedures.
 
-## 13. Neo4j: đừng biến path length bounded thành bảo đảm chi phí
+## 13. Neo4j: Never Treat Bounded Path Length as a Cost Guarantee
 
-Một truy vấn có `*1..3` tốt hơn `*` không giới hạn, nhưng vẫn có thể rất đắt nếu seed có hàng trăm nghìn outgoing relationships hoặc có nhiều đường vòng.
+A query with `*1..3` is safer than unbounded `*`, yet remains very expensive if a seed has hundreds of thousands of outgoing relationships or dense cycles.
 
-### 13.1. Tránh enumeration mọi paths không cần thiết
+### 13.1. Avoid Enumerating All Paths Unnecessarily
 
-So sánh:
+Compare:
 
 ```cypher
-// Đắt nếu một tài khoản có hàng triệu đường 1..3 hops:
+// Expensive if an account has millions of 1..3 hop paths:
 MATCH p=(a:Account {accountId:$id})-[:FOLLOWS*1..3]->(b)
 RETURN p
 ```
 
-với:
+with:
 
 ```cypher
-// Chỉ hỏi liệu có tồn tại quan hệ trực tiếp:
+// Simply asks whether a direct relationship exists:
 MATCH (a:Account {tenantId:$tenantId, accountId:$id})
 MATCH (b:Account {tenantId:$tenantId, accountId:$otherId})
 RETURN EXISTS {
@@ -636,87 +636,87 @@ RETURN EXISTS {
 } AS follows
 ```
 
-Query thứ hai kiểm tra một quan hệ trực tiếp thay vì enumerate paths. Nếu nghiệp vụ cần multi-hop reachability, phải thiết kế riêng query cho depth, tenant scope, direction, constraints và cardinality.
+The second query checks a direct edge instead of enumerating paths. When business logic needs multi-hop reachability, design dedicated queries specifying depth, tenant scope, direction, constraints, and cardinality.
 
-### 13.2. `shortestPath` không phải lời giải vô điều kiện
+### 13.2. `shortestPath` Is Not an Unconditional Cure-All
 
-Shortest path dùng cho yêu cầu tìm đường ngắn nhất, không thay query “mọi đường đi”. Tùy pattern, predicates và graph, shortest-path planning có thể có chiến lược tốn tài nguyên hoặc fallback. Cần kiểm tra plan, giới hạn candidates/depth và tránh dùng thuật toán shortest path cho all-pairs trên toàn graph trong một HTTP request.
+Shortest path finds minimal-hop routes, not "all paths." Depending on patterns, predicates, and graph topology, shortest-path planning can still use costly strategies or fallbacks. Inspect plans, cap candidates/depth, and avoid all-pairs shortest-path queries across whole graphs inside HTTP requests.
 
-### 13.3. `LIMIT` sau `collect` có thể quá muộn
+### 13.3. `LIMIT` After `collect` May Run Too Late
 
 ```cypher
-// Anti-pattern: gom rất nhiều giá trị rồi mới LIMIT kết quả.
+// Anti-pattern: collects huge sets before applying LIMIT.
 MATCH (a:Account)-[:FOLLOWS*1..4]->(b:Account)
 WITH a, collect(b.accountId) AS ids
 RETURN a.accountId, ids
 LIMIT 20
 ```
 
-Việc `collect`, path expansion hoặc sort có thể đã tiêu thụ tài nguyên lớn trước `LIMIT`. Thay bằng request anchored one account, bounded depth, candidate cap và projection trả một số IDs hữu hạn.
+`collect`, path expansion, or sorting can consume massive resources before `LIMIT`. Anchor to one account, bound depth, cap candidates, and project only a bounded list of IDs.
 
-### 13.4. Chặn Cartesian product
+### 13.4. Block Cartesian Products
 
 ```cypher
-// Hai MATCH độc lập có thể nhân mọi tổ hợp.
+// Two independent MATCH clauses multiply all combinations.
 MATCH (a:Account), (b:Product)
 WHERE a.status = 'ACTIVE' AND b.status = 'ACTIVE'
 RETURN a, b
 LIMIT 10
 ```
 
-Dù chỉ trả 10 rows, work có thể rất lớn. Dùng các ràng buộc join/relationship xác định và indexes. Với truy vấn arbitrary do người dùng/LLM tạo, reject plans có `CartesianProduct` khi policy không cho phép; cần xem plan thực tế.
+Even though only 10 rows return, intermediate work can be huge. Enforce deterministic join/relationship constraints and indexes. For user- or LLM-generated queries, reject plans containing `CartesianProduct` unless policy permits; inspect actual plans.
 
-### 13.5. High-degree node cần budget đặc biệt
+### 13.5. High-Degree Nodes Need Special Budgets
 
-Một user có 10 connections khác user có 10 triệu connections. Chỉ kiểm `depth=2` không đủ; đo degree distribution, đặt ngưỡng/hard cap theo business policy, cân nhắc precompute/read model hoặc async job cho supernode. Nếu API cần trả toàn bộ, chuyển sang paging theo relationship/document ID với quota thay vì tạo toàn bộ path objects trong memory.
+A user with 10 connections differs vastly from one with 10 million. Checking `depth=2` alone is insufficient; measure degree distributions, enforce hard caps per business policy, and consider precomputed read models or async jobs for supernodes. If an API must return full lists, paginate by relationship/document ID with quotas rather than materializing whole path objects in memory.
 
-## 14. Neo4j: kiểm soát procedures, dynamic labels và write privileges
+## 14. Neo4j: Controlling Procedures, Dynamic Labels, and Write Privileges
 
-Một ứng dụng tìm kiếm graph thông thường không nên có quyền tạo schema, xóa nodes, thực hiện import hoặc gọi bất kỳ procedure không cần thiết.
+A typical graph search application should hold no permissions to create schemas, delete nodes, run imports, or invoke arbitrary procedures.
 
-### 14.1. Read role có phạm vi nhỏ
+### 14.1. Narrowly Scoped Read Roles
 
-- Chỉ cấp quyền MATCH/READ cần thiết theo mô hình graph/edition.
-- Không cấp WRITE cho service chỉ tìm kiếm.
-- Không cấp DBMS administration, procedure execution rộng hoặc external file/network access không cần.
-- Tách service account cho reports nặng.
-- Không dựa vào regex lọc từ khóa `DELETE` trên chuỗi query; đó không phải parser/authorization.
+- Grant only required `MATCH`/`READ` privileges per graph model/edition.
+- Never grant `WRITE` to search-only services.
+- Never grant DBMS administration, broad procedure execution, or unneeded external file/network access.
+- Separate service accounts for heavy reports.
+- Never rely on regex filtering for `DELETE` keywords in query strings; that is neither parsing nor authorization.
 
-Neo4j RBAC/graph privileges thay đổi theo edition/version. Phải xác minh quyền cụ thể với server đang dùng.
+Neo4j RBAC/graph privileges vary by edition/version. Verify exact privileges against your target server.
 
-### 14.2. Procedures và APOC phải có allowlist
+### 14.2. Procedures and APOC Must Be Allowlisted
 
-`CALL` có thể gọi procedures tải dữ liệu, cập nhật graph hoặc thực thi chức năng phức tạp. Nếu client có thể tự ghép `CALL apoc.*`, hậu quả không chỉ là hiệu năng mà còn đọc/ghi, network và filesystem tùy quyền/cấu hình.
+`CALL` invokes procedures capable of loading data, mutating the graph, or running complex routines. Letting clients concatenate `CALL apoc.*` affects not just performance, but arbitrary reads/writes, network, and filesystem access depending on configuration.
 
-Dùng **query templates** và quyền DB tối thiểu; không nhận raw procedure name từ client.
+Use **query templates** and least-privilege DB roles; never accept raw procedure names from clients.
 
-### 14.3. Dynamic label/type là một phần của policy
+### 14.3. Dynamic Labels/Types Are Part of Policy
 
-Những labels như `Person`, `Invoice`, `Secret` không được đổi tùy ý bằng input. Chọn từ enum đã kiểm quyền rồi map sang query templates tương ứng. Một số Cypher versions hỗ trợ dynamic label/type matching; vẫn phải kiểm xem query shape có sử dụng index và tránh full graph scan.
+Labels like `Person`, `Invoice`, or `Secret` must never be swapped freely via input. Choose from authorized enums mapped to corresponding query templates. Some Cypher versions support dynamic label/type matching; still verify query shapes use indexes and avoid full graph scans.
 
-### 14.4. Multi-tenant graph cần xác minh đường đi, không chỉ điểm cuối
+### 14.4. Multi-Tenant Graphs Must Verify Paths, Not Just Endpoints
 
-Trong mô hình dùng chung database, việc gắn `tenantId` trên nodes có thể vẫn cho phép đường đi qua nodes thuộc tenant khác nếu relationship không được kiểm soát. Bảo đảm invariants ở **write path** (không tạo cạnh cross-tenant trái phép) giúp query an toàn/nhanh hơn chỉ lọc sau traversal.
+In shared-database models, tagging nodes with `tenantId` still permits paths stepping across another tenant's nodes if relationships are unguarded. Enforcing invariants on the **write path** (forbidding unauthorized cross-tenant edges) makes queries both safer and faster than filtering paths after traversal.
 
-## 15. Neo4j: index, EXPLAIN, PROFILE và query timeout
+## 15. Neo4j: Indexes, `EXPLAIN`, `PROFILE`, and Query Timeouts
 
-Một truy vấn anchored:
+An anchored query:
 
 ```cypher
 MATCH (a:Account {tenantId:$tenantId, accountId:$accountId})
 RETURN a.accountId
 ```
 
-Nên có index composite phù hợp:
+should have an appropriate composite index:
 
 ```cypher
 CREATE INDEX account_tenant_id IF NOT EXISTS
 FOR (a:Account) ON (a.tenantId, a.accountId)
 ```
 
-Đây là ví dụ schema Neo4j, không phải lệnh bắt buộc mỗi request. Khi identity là duy nhất, có thể dùng **uniqueness constraint** phù hợp để đảm bảo invariants và hỗ trợ lookup.
+This is a Neo4j schema example, not a per-request command. When identities are unique, enforce appropriate **uniqueness constraints** to guarantee invariants and speed lookups.
 
-### 15.1. Review plan trước khi cấp quyền chạy truy vấn mới
+### 15.1. Review Plans Before Authorizing New Queries
 
 ```cypher
 EXPLAIN
@@ -724,31 +724,31 @@ MATCH (a:Account {tenantId:$tenantId, accountId:$accountId})
 RETURN a.accountId
 ```
 
-Kiểm các operators như node index seek/scan, expand, sort, aggregation, Cartesian product; so với data distribution thật. Một plan estimate tốt vẫn cần production metrics vì graph degree và cache thay đổi.
+Inspect operators such as node index seek/scan, expand, sort, aggregation, and Cartesian product against real data distributions. A promising estimated plan still needs production metrics as graph degrees and caches shift.
 
-### 15.2. PROFILE có side effects khi query có write
+### 15.2. `PROFILE` Has Side Effects on Write Queries
 
-`PROFILE` thực thi truy vấn để đo thực tế. Không PROFILE một query bất kỳ từ người dùng vì nó có thể chứa mutation/procedure và tác động dữ liệu. Chạy trong staging/read-only context, có deadline và query đã được kiểm chứng.
+`PROFILE` executes the query to collect actual runtime metrics. Never `PROFILE` arbitrary user queries, as they may run mutations or procedures and alter data. Run in staging/read-only contexts with deadlines on vetted queries.
 
-### 15.3. Transaction timeout và managed retry
+### 15.3. Transaction Timeouts and Managed Retries
 
-Driver transaction config có timeout theo capability server/driver, nhưng client-side timeout không tạo rollback cho side effects ở các hệ ngoài DB. Managed transaction callback có thể được thực thi lại với transient errors; không gửi email/Redis INCR bên trong callback nếu không idempotent.
+Driver transaction configs set timeouts per server/driver capability, yet client-side timeouts do not roll back side effects in external systems. Managed transaction callbacks may re-run on transient errors; never send emails or run Redis `INCR` inside callbacks unless idempotent.
 
-### 15.4. Page/cursor cũng cần policy
+### 15.4. Pages and Cursors Also Need Policies
 
-Một API graph trả nhiều records phải có page cap, sort ổn định và cursor được ký/gắn tenant/query fingerprint khi cần. Với kết quả graph biến động, pagination không tự snapshot. Không dùng `SKIP 1000000` rồi tin `LIMIT 20` khiến truy vấn rẻ.
+A graph API returning many records requires page caps, stable sorting, and signed cursors bound to tenant/query fingerprints when needed. On changing graphs, pagination is not an automatic snapshot. Never run `SKIP 1000000` believing `LIMIT 20` keeps the query cheap.
 
-## 16. MongoDB: NoSQL injection qua document/filter động
+## 16. MongoDB: NoSQL Injection via Dynamic Documents/Filters
 
-MongoDB cho phép ứng dụng tạo query bằng BSON filter. Không an toàn khi chuyển nguyên JSON bất kỳ từ request thành filter:
+MongoDB lets applications construct queries via BSON filters. Passing arbitrary request JSON straight into a filter is unsafe:
 
 ```java
-// Anti-pattern: cả operator có thể bị client kiểm soát.
+// Anti-pattern: even operators can be controlled by the client.
 Document filter = Document.parse(rawRequestBody);
 collection.find(filter);
 ```
 
-Một client có thể dùng cấu trúc như:
+A client can submit:
 
 ```json
 {
@@ -756,35 +756,35 @@ Một client có thể dùng cấu trúc như:
 }
 ```
 
-thay cho giá trị email bằng chuỗi. Nếu ứng dụng dự tính lọc bằng `email == "a@example.com"`, việc nhận object operator có thể làm điều kiện khác hẳn và trả nhiều tài liệu.
+instead of an email String. Where the app expected `email == "a@example.com"`, accepting an operator object changes the predicate completely and returns many documents.
 
-### 16.1. Không coi mọi JSON là dữ liệu khi ở vị trí query
+### 16.1. Never Treat All JSON as Benign Data in Query Positions
 
-`{"email": {"$ne": null}}` có nghĩa đặc biệt trong MongoDB filter, không giống một object domain bình thường. Cần parse request vào DTO có **String email**, reject object cho field String và build filter bằng API typed.
+`{"email": {"$ne": null}}` carries special meaning in MongoDB filters, unlike ordinary domain objects. Parse requests into DTOs typed with `String email`, reject objects in String fields, and build filters with typed APIs.
 
-### 16.2. Chặn query operators không được cấp
+### 16.2. Block Unapproved Query Operators
 
-Tùy chức năng, không cho client quyết định:
+Depending on features, disallow clients from specifying:
 
 - `$where`/server-side scripting.
-- `$expr`, nested dynamic expressions.
-- `$regex` tùy ý và unanchored.
+- `$expr` and nested dynamic expressions.
+- Arbitrary unanchored `$regex`.
 - `$lookup`, `$graphLookup`.
-- `$function`, `$accumulator` trong aggregation.
-- `$unionWith` hoặc dynamic collection name.
-- `$out`, `$merge` trong read-only report.
-- Deeply nested `$and/$or` với hàng nghìn nhánh.
-- Geospatial queries với radius cực lớn nếu không có budget.
+- `$function`, `$accumulator` in aggregations.
+- `$unionWith` or dynamic collection names.
+- `$out`, `$merge` in read-only reports.
+- Deeply nested `$and`/`$or` with thousands of branches.
+- Geospatial queries with huge radii lacking budgets.
 
-Đó không có nghĩa những operator này đều xấu; chúng chỉ **không an toàn khi người dùng tự điều khiển mà thiếu policy và cost guard**.
+These operators are not inherently bad; they are **unsafe under uncontrolled user input lacking policies and cost guards**.
 
-### 16.3. Không chỉ “lọc dấu $”
+### 16.3. Do Not Only "Filter Out `$` Signs"
 
-Nếu code cho phép raw MongoDB query JSON, viết regex loại key bắt đầu bằng `$` không đủ: dot notation, nested objects, arrays, dynamic field paths và logic khác vẫn có thể gây rủi ro. Tốt nhất là **không nhận raw database AST**, mà build từ một allowlisted semantic request.
+If code allows raw MongoDB query JSON, a regex rejecting keys starting with `$` is insufficient: dot notation, nested objects, arrays, dynamic field paths, and other logic remain risky. Better to **refuse raw database ASTs altogether** and build from an allowlisted semantic request.
 
-## 17. MongoDB Java Sync Driver: build filter bằng API có cấu trúc
+## 17. MongoDB Java Sync Driver: Building Filters with Structured APIs
 
-Dùng `Filters`, `Sorts`, `Projections` để giữ cấu trúc do server quyết định.
+Use `Filters`, `Sorts`, and `Projections` so structure remains server-controlled.
 
 ```java
 import java.util.ArrayList;
@@ -871,41 +871,41 @@ public final class ProductSearchDao {
 }
 ```
 
-Điểm bảo vệ:
+Protections:
 
-- Tenant ID phải đến từ principal đáng tin, không lấy từ request.
-- Status bị cố định theo nghiệp vụ.
-- Fields, filters và sorts nằm trong allowlist.
-- Page size bị chặn.
-- Query server max time được đặt theo policy.
-- Chỉ trả các fields cần thiết.
+- `tenantId` comes from a trusted principal, never the request.
+- `status` is fixed by business rules.
+- Fields, filters, and sorts come from allowlists.
+- Page size is capped.
+- Server-side `maxTime` is set per policy.
+- Only required fields are returned.
 
-### 17.1. Mẫu này chưa giải quyết toàn bộ cost
+### 17.1. This Pattern Does Not Solve All Costs Alone
 
-Nếu `category` quá phổ biến, range rộng hoặc sort không có index, query vẫn có thể scan/sort nhiều bản ghi trước `limit`. Phải có indexes, explain/stats, per-tenant quota và monitoring.
+If `category` is very common, ranges are wide, or sorting lacks an index, the query can still scan/sort many records before `limit`. Pair with indexes, explain/stats, per-tenant quotas, and monitoring.
 
-### 17.2. Projection không phải row-level authorization
+### 17.2. Projection Is Not Row-Level Authorization
 
-`Projections.include` chỉ chọn fields. Nếu có document cùng tenant nhưng ACL khác, filter tenant chưa đủ; cần kiểm business permission khi truy vấn và/hoặc trước response, đặc biệt với revoked access.
+`Projections.include` selects fields only. If documents within the same tenant have differing ACLs, a tenant filter alone is insufficient; enforce business permission checks in the query and/or pre-response, especially for revoked access.
 
-### 17.3. Có thể dùng `hint` nhưng không thay benchmark
+### 17.3. `hint` Can Be Used, but Does Not Replace Benchmarking
 
-MongoDB hỗ trợ index hints trong driver, song hardcode hint cho mọi workload có thể gây plan sai khi distribution đổi hoặc index không còn. Dùng sau review và migration policy; theo dõi performance theo query shape và fail rõ khi schema không tương thích.
+MongoDB drivers support index hints, yet hardcoding hints across workloads can pick suboptimal plans when distributions shift or indexes change. Use only after review and migration planning; track performance by query shape and fail clearly on incompatible schemas.
 
-## 18. MongoDB: regex và text search cần giới hạn riêng
+## 18. MongoDB: Regex and Text Search Need Separate Bounds
 
-Một API search cho phép nhập tên gần đúng thường nguy hiểm nếu biến input thành regex tùy ý.
+A search API supporting approximate name matching is dangerous if input turns into an arbitrary regex.
 
-### 18.1. Không chuyển chuỗi người dùng thành regex ngôn ngữ
+### 18.1. Never Turn User Strings into Regex Language
 
 ```java
-// Anti-pattern: client kiểm soát pattern, có thể đắt.
+// Anti-pattern: client controls pattern, potentially expensive.
 Filters.regex("displayName", userPattern);
 ```
 
-Các regex phức tạp có thể gây CPU nặng khi xử lý nhiều documents. Ngay cả pattern hợp lệ cũng có thể không dùng index, nhất là substring/unanchored hoặc case-insensitive tùy collation và index.
+Complex regexes burn heavy CPU across many documents. Even valid patterns often skip indexes, especially unanchored substrings or case-insensitive searches depending on collation and index definitions.
 
-### 18.2. Escape input khi yêu cầu literal search
+### 18.2. Escape Input When Literal Search Is Required
 
 ```java
 String normalizedPrefix = validateAndNormalizePrefix(
@@ -923,30 +923,30 @@ Bson filter = Filters.and(
 );
 ```
 
-`validateAndNormalizePrefix` là hàm do ứng dụng định nghĩa (giới hạn độ dài, ký tự, Unicode và non-empty). Escape chống input trở thành regex operator, **không bảo đảm indexed/cheap**. Với search phức tạp, cân nhắc dedicated text/search index, prefix field/index, tokenization và query limits phù hợp.
+`validateAndNormalizePrefix` is application-defined (bounding length, characters, Unicode, non-empty). Escaping prevents input from becoming regex operators, **without guaranteeing indexed/cheap execution**. For complex searches, consider dedicated text/search indexes, prefix fields/indexes, tokenization, and strict query limits.
 
-### 18.3. Tránh user-defined regex trên dữ liệu nhạy cảm
+### 18.3. Avoid User-Defined Regexes on Sensitive Data
 
-Ngay cả nếu có timeout, unindexed regex trên collection lớn tạo side-channel latency/đếm kết quả và ảnh hưởng users khác. Chọn allowlisted filter/mode, rate limit và query plans thay vì cho phép arbitrary regex theo quyền viewer.
+Even with timeouts, unindexed regexes on large collections create latency/count side channels and impact other users. Choose allowlisted filter modes, rate limits, and query plans instead of granting arbitrary regexes to viewers.
 
-### 18.4. Text search/vector search cũng không vô hạn
+### 18.4. Text Search and Vector Search Are Not Unbounded Either
 
-Full-text, Atlas Search hoặc vector search có options cho topK, filters, index, scoring. Kiểm hard cap k, result window, tenant filter, ranking pipeline và cost; không để user yêu cầu top 1 triệu documents rồi lọc quyền ở Java.
+Full-text, Atlas Search, or vector search expose options for `topK`, filters, indexes, and scoring. Hard-cap `k`, result windows, tenant filters, ranking pipelines, and cost; never let users request top 1 million documents and filter permissions in Java.
 
-## 19. MongoDB aggregation pipeline: hạn chế fan-out và memory
+## 19. MongoDB Aggregation Pipelines: Limiting Fan-Out and Memory
 
-Aggregation mạnh nhưng có thể tốn tài nguyên hơn `find`:
+Aggregations are powerful yet far costlier than simple `find`s:
 
-- `$unwind` nhân mỗi document thành nhiều rows.
-- `$group` tích lũy state theo số keys.
-- `$sort` có thể phải xử lý tập dữ liệu lớn.
-- `$lookup` kết hợp collection, dễ nở cardinality.
-- `$graphLookup` đệ quy theo đồ thị.
-- `$facet` chạy nhiều sub-pipelines.
-- `$unionWith` mở rộng thêm nguồn.
-- `$out`/`$merge` ghi dữ liệu, không phải phép đọc thuần túy.
+- `$unwind` multiplies each document into many rows.
+- `$group` accumulates state proportional to key cardinality.
+- `$sort` can buffer massive datasets.
+- `$lookup` joins collections, easily exploding cardinality.
+- `$graphLookup` recurses over graph links.
+- `$facet` executes multiple sub-pipelines.
+- `$unionWith` pulls in additional sources.
+- `$out`/`$merge` write data rather than strictly reading.
 
-### 19.1. Pipeline do server xây dựng
+### 19.1. Server-Built Pipelines
 
 ```java
 List<Bson> pipeline = List.of(
@@ -965,23 +965,23 @@ List<Bson> pipeline = List.of(
 );
 ```
 
-Đây là pipeline **tĩnh**, không nhận `$group`, `$lookup` hay `$facet` thô từ client. Với tập dữ liệu lớn, việc group toàn corpus vẫn có thể đắt dù cuối cùng trả 20 rows; cần asynchronous reporting, materialized aggregates hoặc quota riêng.
+This pipeline is **static**, never accepting raw `$group`, `$lookup`, or `$facet` from clients. On huge datasets, grouping the entire corpus remains costly even if only 20 rows return; use async reporting, materialized aggregates, or separate quotas.
 
-### 19.2. `$graphLookup` cần ranh giới
+### 19.2. `$graphLookup` Needs Boundaries
 
-MongoDB `$graphLookup` hỗ trợ `maxDepth` và `restrictSearchWithMatch`. Nếu dùng recursive search qua user-controlled seed, giới hạn maxDepth cứng, tenant scope và tập con dữ liệu được phép. Đừng coi `maxDepth` nhỏ là đủ vì branching factor có thể lớn.
+MongoDB `$graphLookup` supports `maxDepth` and `restrictSearchWithMatch`. If performing recursive searches from user-controlled seeds, hard-cap `maxDepth`, enforce tenant scope, and restrict the searchable subset. Never rely on a small `maxDepth` alone when branching factors are high.
 
-### 19.3. `allowDiskUse` không phải biện pháp giới hạn
+### 19.3. `allowDiskUse` Is Not a Bounding Control
 
-Cho phép disk spill có thể giúp query hoàn tất thay vì vượt memory, nhưng cũng làm I/O/disk bị chiếm. Không bật vô điều kiện cho arbitrary reports rồi coi là an toàn. Quản lý permissions, staging disk, concurrency, time budget và workload isolation.
+Allowing disk spills lets queries finish instead of hitting memory limits, while consuming disk I/O and capacity. Never turn it on unconditionally for arbitrary reports assuming safety. Manage permissions, staging disk, concurrency, time budgets, and workload isolation.
 
-### 19.4. Đặt `$match` sớm khi đúng semantics
+### 19.4. Place `$match` Early When Semantics Allow
 
-Một `$match` theo tenant và thời gian ở đầu pipeline thường giúp thu hẹp dữ liệu trước group/unwind, nhưng cần kiểm optimizer và semantic correctness; không tự tái sắp xếp các stage nếu thay đổi ý nghĩa kết quả.
+A `$match` on tenant and time range at the start of a pipeline typically shrinks data before `$group`/`$unwind`, though optimizer rules and semantic correctness must be checked—never reorder stages blindly if doing so alters results.
 
-## 20. MongoDB: pagination, indexes và chi phí quét
+## 20. MongoDB: Pagination, Indexes, and Scan Costs
 
-### 20.1. `skip` sâu có thể rất đắt
+### 20.1. Deep `skip` Can Be Very Expensive
 
 ```java
 products.find(filter)
@@ -990,13 +990,13 @@ products.find(filter)
     .limit(20);
 ```
 
-Ngay cả với index, offset sâu có thể cần bỏ qua nhiều items. Client không nên được yêu cầu pageNumber vô hạn khi app mong phục vụ p99 thấp.
+Even with indexes, deep offsets must walk past millions of entries. Clients must not request unbounded `pageNumber` values when low p99 latency is required.
 
-Dùng **seek/keyset pagination** theo tuple sort fields ổn định; với cursor phức tạp, ký/token hóa vị trí và gắn tenant/query/sort/expiry để client không đổi scope giữa các trang.
+Use **seek/keyset pagination** over stable sort-field tuples; for complex cursors, sign/tokenize the position and bind tenant/query/sort/expiry so clients cannot switch scopes mid-pagination.
 
-### 20.2. Index theo query thực tế
+### 20.2. Index for Real Queries
 
-Ví dụ:
+Example:
 
 ```javascript
 db.products.createIndex({
@@ -1008,28 +1008,28 @@ db.products.createIndex({
 })
 ```
 
-Đây là gợi ý index cho một query shape, không phải index tối ưu chung cho tất cả sorts/filters. Index về `priceMinor` hoặc cardinality khác có thể cần index riêng; phải dùng `explain("executionStats")` và workload.
+This is an index suggestion for one query shape, not a universal index for all sorts/filters. Queries on `priceMinor` or differing cardinalities may need separate indexes; verify with `explain("executionStats")` and real workloads.
 
-### 20.3. `maxTimeMS` không phải hard cap CPU toàn cluster
+### 20.3. `maxTimeMS` Is Not a Cluster-Wide Hard CPU Cap
 
-Một `maxTime` trên query là giới hạn phía MongoDB theo semantics server. Server chỉ có thể ngắt operation tại các điểm interrupt phù hợp; command đã gửi, connection cleanup và cascading side effects cần xử lý riêng. Đừng biến driver `MongoExecutionTimeoutException` thành “không có kết quả” hoặc retry vô hạn.
+Query `maxTime` is a MongoDB-side limit governed by server semantics. The server interrupts operations only at safe interrupt points; already-dispatched commands, connection cleanup, and cascading side effects require separate handling. Never turn `MongoExecutionTimeoutException` into "empty result" or infinite retries.
 
-### 20.4. Cursor vẫn cần cleanup
+### 20.4. Cursors Still Require Cleanup
 
-Một `FindIterable` có thể mở server cursor. Khi xử lý streaming nhiều batches, phải đóng cursor khi complete/error/cancel theo driver API; dùng try-with-resources khi phù hợp. Connection pool không cần đóng theo mỗi HTTP request, nhưng lease/cursor không nên rò.
+`FindIterable` can hold open server cursors. When streaming multiple batches, close cursors on completion/error/cancellation per driver API, using try-with-resources where applicable. Connection pools stay open across HTTP requests, yet cursor leases must never leak.
 
-## 21. MongoDB: query không chỉ là đọc
+## 21. MongoDB: Queries Are Not Only Reads
 
-Bảo mật truy vấn còn bao gồm mutation tốn tài nguyên hoặc thay đổi quá nhiều documents:
+Query security also encompasses costly mutations or excessive document updates:
 
-- `updateMany` với filter rộng có thể sửa hàng triệu documents.
-- `deleteMany` với query do client quyết định có thể xóa cả tenant/corpus.
-- Bulk writes có thể giữ connections/locks và tạo retry pressure.
-- Index creation/rebuild hoặc aggregation output không nên thuộc viewer API.
+- `updateMany` with a broad filter can alter millions of documents.
+- `deleteMany` with client-controlled queries can wipe an entire tenant or corpus.
+- Bulk writes hold connections/locks and amplify retry pressure.
+- Index builds/rebuilds or aggregation outputs must not sit inside viewer APIs.
 
-### 21.1. Tách quyền READ và MUTATE
+### 21.1. Separating READ and MUTATE Permissions
 
-Dùng API commands có intent cụ thể:
+Expose intent-specific API commands:
 
 ```text
 PATCH /products/{id}
@@ -1039,26 +1039,26 @@ PATCH /products/{id}
   -> expected modified count
 ```
 
-Không cung cấp:
+Never expose:
 
 ```text
 POST /mongodb/execute
   body: {op: "updateMany", filter: ..., update: ...}
 ```
 
-### 21.2. Kiểm tra matchedCount và conflicts
+### 21.2. Checking `matchedCount` and Conflicts
 
-Một mutation conditional theo id/version có thể trả matchedCount=0 vì stale revision hoặc không có quyền/record. Không tự retry bằng cách bỏ version filter. Phải phân biệt conflict, not found và permission theo domain policy.
+Conditional mutations by ID/version can return `matchedCount=0` due to stale revisions or missing records/permissions. Never retry by stripping the version predicate. Distinguish conflicts, not-found, and permission denials per domain policy.
 
-### 21.3. Hủy HTTP không chứng minh write chưa commit
+### 21.3. HTTP Cancellation Does Not Prove a Write Rolled Back
 
-Nếu server nhận lệnh rồi gateway timeout, client có thể không biết outcome. Không retry `$inc` hoặc `deleteMany` tùy ý; dùng operation ID, idempotent commands, ledger hoặc đối soát. Giới hạn query time và transaction time vẫn cần correctness protocol.
+If the server receives a command and the gateway times out, the client may not know the outcome. Never blindly retry `$inc` or `deleteMany`; use operation IDs, idempotent commands, ledgers, or reconciliation. Query and transaction timeouts still require correctness protocols.
 
-## 22. Cassandra: giới hạn bắt đầu từ partition key
+## 22. Cassandra: Bounds Begin with the Partition Key
 
-Cassandra là wide-column distributed store với mô hình query-oriented. Tránh coi nó như một RDBMS có thể chạy mọi filter tùy ý.
+Cassandra is a query-oriented wide-column distributed store. Avoid treating it like an RDBMS able to run arbitrary ad-hoc filters.
 
-Một bảng dành cho truy vấn bounded:
+A table designed for bounded queries:
 
 ```cql
 CREATE TABLE events_by_tenant_bucket (
@@ -1071,9 +1071,9 @@ CREATE TABLE events_by_tenant_bucket (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC);
 ```
 
-Đây là schema minh họa. `(tenant_id,bucket)` là **partition key**, các clustering columns giúp range/order trong một partition. Thiết kế bucket theo số lượng data và retention; một tenant lớn nhồi toàn lịch sử vào một partition vẫn có thể tạo hot/huge partition.
+This is an illustrative schema. `(tenant_id,bucket)` is the **partition key**, and clustering columns support ordering and ranges within a partition. Size buckets for data volume and retention; cramming a huge tenant's entire history into one partition still produces a hot/oversized partition.
 
-### 22.1. Query định vị partition
+### 22.1. Queries Targeting a Partition
 
 ```cql
 SELECT event_id, occurred_at, payload
@@ -1083,28 +1083,28 @@ WHERE tenant_id = ?
 LIMIT ?
 ```
 
-Giới hạn dữ liệu theo tenant/bucket và số rows. Với phân trang thực tế, cần paging state+server/driver page sizes; `LIMIT` vẫn khác `page size` và không tạo snapshot nhiều requests.
+Bounds data by tenant/bucket and row count. Real pagination requires paging state + server/driver page sizes; `LIMIT` differs from `page size` and does not create a multi-request snapshot.
 
-### 22.2. `ALLOW FILTERING` không phải tính năng cho UI search động
+### 22.2. `ALLOW FILTERING` Is Not a Dynamic UI Search Feature
 
-Một câu `SELECT ... ALLOW FILTERING` có thể khiến cluster scan lượng dữ liệu rất lớn hoặc thất bại khi load tăng, tùy schema/where/index. Không bật nó làm giải pháp cho API chấp nhận field tùy ý. Thiết kế bảng/materialized projection phù hợp **truy vấn được phép**, hoặc dùng search store nếu thật sự cần ad hoc filters.
+`SELECT ... ALLOW FILTERING` can force the cluster to scan huge data volumes or fail under load depending on schema/`WHERE`/indexes. Never enable it to satisfy APIs accepting arbitrary fields. Model dedicated tables/materialized projections for **permitted queries**, or use a search store when ad-hoc filters are genuinely required.
 
-### 22.3. Những thao tác không rẻ chỉ vì dùng CQL
+### 22.3. Operations That Are Not Cheap Simply Because They Use CQL
 
-- Truy vấn thiếu partition key.
-- `IN` với danh sách hàng nghìn partition keys.
-- Large partitions, nhiều tombstones.
-- `COUNT(*)` trên corpus lớn.
-- Broad range scans/multi-partition queries.
-- Unbounded parallel queries từ batch endpoint.
-- LWT/CAS heavy contention.
-- Logged batches để gom hàng loạt partitions tùy tiện.
+- Queries missing the partition key.
+- `IN` with thousands of partition keys.
+- Large partitions or heavy tombstones.
+- `COUNT(*)` across large corpora.
+- Broad range scans / multi-partition queries.
+- Unbounded parallel queries from batch endpoints.
+- Heavy LWT/CAS contention.
+- Logged batches spanning arbitrary numbers of partitions.
 
-Tài nguyên và consistency của Cassandra yêu cầu benchmark theo partition distribution.
+Cassandra resources and consistency require benchmarking against actual partition distributions.
 
-## 23. Java Cassandra Driver: prepared statement + page cap
+## 23. Java Cassandra Driver: Prepared Statements + Page Caps
 
-Ví dụ driver 4.x với prepared statement, bind values và timeout:
+Driver 4.x example with prepared statements, bound values, and timeouts:
 
 ```java
 import java.time.Duration;
@@ -1155,103 +1155,103 @@ public final class CassandraEventsDao {
 }
 ```
 
-**Giới hạn cần hiểu:** trả về `ResultSet` và `setPageSize(50)` không tự chứng minh bên gọi chỉ đọc 50 rows. `LIMIT ?` kiểm soát tổng rows của query này theo CQL; nếu application cần một API DTO, nên convert tối đa requestedLimit rows và không để người dùng tự tăng limit hoặc page endless.
+**Limitation to understand:** returning `ResultSet` with `setPageSize(50)` does not prove callers read at most 50 rows. `LIMIT ?` caps total query rows in CQL; if the application needs an API DTO, convert at most `requestedLimit` rows and prevent users from inflating limits or paging endlessly.
 
-### 23.1. Prepared statements không giúp query thiếu partition key
+### 23.1. Prepared Statements Do Not Rescue Partitionless Queries
 
-Bind markers giải quyết cấu trúc và escaping values, không biến `ALLOW FILTERING` hoặc scan không giới hạn thành truy vấn rẻ. Bảng/index phải phục vụ các query shapes đã duyệt.
+Bind markers address query structure and value escaping; they do not make `ALLOW FILTERING` or unbounded scans cheap. Tables and indexes must serve approved query shapes.
 
-### 23.2. Bound list sizes và partitions fan-out
+### 23.2. Bound List Sizes and Partition Fan-Out
 
-Một API `getEventsForUsers(List<String> userIds)` phải cap số IDs, cân nhắc batching có concurrency giới hạn và hot partitions. Đừng nối một danh sách 50.000 identifiers thành CQL `IN (...)` rồi gửi một request lớn.
+An API `getEventsForUsers(List<String> userIds)` must cap ID counts, apply bounded-concurrency batching, and watch for hot partitions. Never pass 50,000 identifiers into a giant CQL `IN (...)` request.
 
-### 23.3. Cassandra permissions không thay row isolation
+### 23.3. Cassandra Permissions Do Not Replace Row Isolation
 
-Cassandra roles có thể hạn chế keyspace/table, nhưng ứng dụng đa tenant chung table thường phải tự áp **trusted tenant partition key**. Nếu user điều khiển `tenant_id` ở CQL bind, DB role đọc table có thể vẫn đọc tenant khác.
+Cassandra roles can constrain keyspaces/tables, yet multi-tenant apps sharing a table must enforce **trusted tenant partition keys**. If users control the bound `tenant_id`, a table-reading DB role can still read other tenants.
 
-## 24. Cassandra: query tốn tài nguyên và consistency costs
+## 24. Cassandra: Expensive Queries and Consistency Costs
 
-### 24.1. Consistency level là một chi phí
+### 24.1. Consistency Levels Have Real Costs
 
-`LOCAL_QUORUM`, `ONE` và các mức khác thay đổi replication/latency và guarantee. Không tự giảm consistency cho một request “nặng” để nó nhanh hơn mà không xem xét correctness; policy cần kết hợp business requirement và topology.
+`LOCAL_QUORUM`, `ONE`, and other levels trade off replication, latency, and guarantees. Never drop consistency on a "heavy" request just to make it faster without checking correctness; policies must align business needs with cluster topology.
 
-### 24.2. LWT/CAS không phải path mặc định cho mọi read/write
+### 24.2. LWT/CAS Is Not the Default Path for Every Read/Write
 
-LWT dùng Paxos/consensus rounds, có chi phí và contention. Chỉ dùng khi cần conditional correctness, không thay mọi upsert bằng `IF NOT EXISTS` rồi cho hàng nghìn requests đồng thời tới một hot key.
+LWT runs Paxos/consensus rounds, adding latency and contention. Use it only when conditional correctness requires it; never replace all upserts with `IF NOT EXISTS` and send thousands of concurrent requests at a hot key.
 
-### 24.3. Batch CQL không phải bulk throughput thần kỳ
+### 24.3. CQL Batches Are Not Magic Bulk Throughput
 
-Logged batches trải nhiều partitions có overhead và không nhằm dùng làm “bulk loader” không giới hạn. Nếu cần ingest lớn, dùng driver concurrency/backpressure và partition-aware writes theo hướng dẫn Cassandra. Chặn batch size/partition counts trong API.
+Multi-partition logged batches add coordinator overhead and are not meant as unbounded bulk loaders. For high-volume ingestion, use driver concurrency/backpressure and partition-aware writes per Cassandra guidelines. Cap batch sizes and partition counts in APIs.
 
-### 24.4. Paging state là opaque và phải kiểm soát scope
+### 24.4. Paging State Is Opaque and Must Be Scoped
 
-Nếu client được trả paging token, ký/xác thực và ràng query fingerprint, tenant, query parameters, page size và expiration theo protocol. Không trộn paging state của một câu CQL vào câu khác, không chỉnh bytes hoặc dùng nó như CDC cursor/snapshot.
+When returning paging tokens to clients, sign/authenticate them and bind query fingerprints, tenants, parameters, page sizes, and expirations per protocol. Never apply one CQL statement's paging state to another, tamper with its bytes, or treat it as a CDC cursor/snapshot.
 
-## 25. Redis: `KEYS`, `SCAN` và liệt kê keyspace
+## 25. Redis: `KEYS`, `SCAN`, and Keyspace Enumeration
 
-Redis thường rất nhanh cho point lookups, nhưng điều đó không có nghĩa mọi command đều rẻ. Một API cho phép user tìm mọi key có prefix có thể trở thành full keyspace scan.
+Redis is blazing fast for point lookups, yet not all commands are cheap. An API letting users search all keys matching a prefix can trigger a full keyspace scan.
 
-### 25.1. Vì sao không dùng `KEYS *` trong API production?
+### 25.1. Why Never Use `KEYS *` in Production APIs?
 
 ```redis
 KEYS *
 ```
 
-`KEYS` có thể duyệt toàn keyspace và trả rất nhiều keys trong một command, tác động tới latency những requests khác. Không dùng cho UI endpoint, worker theo request người dùng hoặc periodic task không có isolation.
+`KEYS` traverses the entire keyspace and returns massive lists in a single blocking command, spiking latency for all other requests. Never use it in UI endpoints, user-triggered workers, or unisolated periodic tasks.
 
-Ngay cả:
+Even:
 
 ```redis
 KEYS tenant:trusted:*
 ```
 
-vẫn có thể quét keyspace lớn; pattern không biến command thành index lookup theo prefix.
+can scan huge keyspaces; prefix patterns do not turn `KEYS` into an indexed prefix lookup.
 
-### 25.2. `SCAN` là incremental nhưng không miễn phí
+### 25.2. `SCAN` Is Incremental, Not Free
 
 ```redis
 SCAN 0 MATCH tenant:trusted:products:* COUNT 100
 ```
 
-`SCAN` trả cursor cho lần tiếp và một số keys; `COUNT` là **gợi ý cho công việc của một lượt**, không đảm bảo đúng 100 keys hoặc chỉ duyệt 100 keys trên toàn keyspace. Hoàn thành một lượt full scan có độ phức tạp liên quan toàn keyspace.
+`SCAN` returns the next cursor and a batch of keys; `COUNT` is a **hint for work per iteration**, never guaranteeing exactly 100 keys or limiting total scanned keyspace. Completing a full scan still scales with the total keyspace size.
 
-Không đặt `SCAN` trong mỗi request API và cho 10.000 users chạy đồng thời nếu có thể thiết kế **index/Set/Sorted Set** theo tenant hoặc query lookup trực tiếp.
+Never run `SCAN` inside API requests concurrently across 10,000 users when you can design **per-tenant indexes/Sets/Sorted Sets** or direct lookups.
 
-### 25.3. SCAN không phải snapshot
+### 25.3. `SCAN` Is Not a Snapshot
 
-Khi keys được thêm/xóa trong lúc scan:
+When keys are added/deleted during a scan:
 
-- Có thể nhận key lặp.
-- Có thể không thấy tất cả keys vừa được thêm.
-- Những keys tồn tại xuyên suốt lượt scan có guarantees riêng theo Redis SCAN contract, nhưng không có snapshot nhất quán tại một thời điểm.
-- Cursor `0` nghĩa là lượt iterate kết thúc, không chứng minh tập keys tại T0 đã được snapshot.
+- Duplicate keys may be returned.
+- Newly added keys may be missed.
+- Keys surviving throughout the scan follow Redis `SCAN` guarantees, without providing a point-in-time consistent snapshot.
+- Cursor `0` merely signals iteration end, not a snapshot of keys as of T0.
 
-Nếu job phải xử lý mỗi entity exactly-once logic, thêm dedup/idempotency và dùng nguồn authoritative/snapshot/cursor policy phù hợp.
+If a job needs exactly-once entity processing, add deduplication/idempotency and read from appropriate authoritative/snapshot/cursor sources.
 
-### 25.4. Không đưa ký tự glob từ client vào `MATCH`
+### 25.4. Never Put Client Glob Characters into `MATCH`
 
-Redis glob patterns có `*`, `?`, `[...]`. Nếu client đưa raw prefix chứa ký tự glob rồi backend nối `MATCH prefix*`, nó có thể mở rộng phạm vi ngoài dự định.
+Redis glob patterns interpret `*`, `?`, and `[...]`. If a client supplies a raw prefix containing globs and the backend builds `MATCH prefix*`, the scan widens unexpectedly.
 
-Nên tạo key prefix từ **trusted tenant identifier đã được encode** và namespace tĩnh, không xây glob query từ user string chưa validate.
+Build key prefixes from **encoded trusted tenant identifiers** and static namespaces, never constructing glob patterns from unvalidated user strings.
 
-### 25.5. Bảo vệ SCAN worker nếu thực sự cần
+### 25.5. Guarding `SCAN` Workers When Genuinely Needed
 
-- Chỉ admin/background jobs được quyền iterate.
-- Giới hạn max scan iterations, duration và total result count.
-- Có incremental cursor/checkpoint ở job, không lưu token như snapshot.
-- Không xếp hàng vô hạn các SCAN đồng thời.
-- Filter/prefix theo server policy; không cho chọn database/keyspace bất kỳ.
-- Đo elapsed time, total keys examined/returned và impact lên Redis latency.
+- Restrict iteration to admin/background jobs only.
+- Cap max scan iterations, duration, and total result count.
+- Persist incremental job cursors/checkpoints without treating them as snapshots.
+- Prevent unbounded concurrent `SCAN` queues.
+- Enforce server-side prefixes/filters; disallow arbitrary database/keyspace selection.
+- Measure elapsed time, keys examined/returned, and impact on Redis latency.
 
-## 26. Redis: thiết kế key schema để query bounded
+## 26. Redis: Designing Key Schemas for Bounded Queries
 
-Thay vì hỏi “toàn bộ keys có chứa product-A”:
+Instead of asking "all keys containing product-A":
 
 ```text
 all tenants / every product key -> SCAN whole keyspace
 ```
 
-tạo cấu trúc phục vụ truy vấn cụ thể:
+maintain dedicated query structures:
 
 ```text
 product:{tenantId}:{productId}             -> HASH/STRING
@@ -1260,9 +1260,9 @@ top_products:{tenantId}                    -> SORTED SET
 recent_products:{tenantId}                 -> SORTED SET
 ```
 
-Đây là **read models/indexes do ứng dụng quản lý**. Cần đồng bộ create/update/delete và TTL giữa base data với secondary structures, nếu không danh sách có thể chứa stale IDs. Redis Cluster hash tags cũng có rules riêng; đặt key phù hợp topology/atomic operations, không tự tin mọi multi-key script chạy qua các hash slots.
+These are **application-managed read models/indexes**. Keep creates, updates, deletes, and TTLs synchronized between base records and secondary structures so lists do not accumulate stale IDs. Redis Cluster hash tags follow strict slot rules; design keys for topology and atomic ops without assuming multi-key scripts span slots.
 
-### 26.1. Java `StringRedisTemplate` đọc top-N từ sorted set
+### 26.1. Java `StringRedisTemplate` Reading Top-N from a Sorted Set
 
 ```java
 import java.util.Set;
@@ -1296,66 +1296,66 @@ public final class RankingsDao {
 }
 ```
 
-`encodeInternalTenantKey` là helper server-side do ứng dụng định nghĩa. Các methods/phương thức Redis đã dùng cho một **key xác định**, thay cho quét mọi keys. Tuy nhiên một sorted set cực lớn hoặc có biến động mạnh vẫn cần đo resource/consistency; keys phải do principal đáng tin cậy quyết định.
+`encodeInternalTenantKey` is an application-defined server-side helper. The Redis operations target a **known specific key** instead of scanning all keys. Even then, huge or rapidly mutating sorted sets require resource/consistency sizing, and keys must come from trusted principals.
 
-### 26.2. TTL/eviction là correctness concern
+### 26.2. TTL/Eviction Is a Correctness Concern
 
-Nếu secondary set tồn tại lâu hơn record gốc, index có stale IDs. Nếu record gốc tồn tại nhưng secondary set bị evict, kết quả thiếu. Thiết kế event-driven update, TTL policy, reconciliation và cách xử lý cache miss phù hợp.
+If a secondary set outlives the base record, the index serves stale IDs. If the base record exists while the secondary set is evicted, results are incomplete. Design event-driven updates, coordinated TTL policies, reconciliation, and cache-miss handling.
 
-### 26.3. Redis multi-key operations và Cluster
+### 26.3. Redis Multi-Key Operations and Clusters
 
-Một số lệnh/script chỉ hợp lệ trên keys cùng hash slot trong Redis Cluster. Đừng gộp nhiều tenant keys vào một script xuyên slots rồi kỳ vọng atomicity/latency như single node. Key naming/partitioning có ảnh hưởng security isolation và throughput.
+Certain commands/scripts work only when all keys map to the same Redis Cluster hash slot. Never pack multiple tenants' keys into a cross-slot script expecting single-node atomicity/latency. Key naming/partitioning affects both security isolation and throughput.
 
-## 27. Redis: Lua, Functions, SORT và RediSearch
+## 27. Redis: Lua, Functions, `SORT`, and RediSearch
 
-### 27.1. Không cho user submit raw Lua/EVAL
+### 27.1. Never Allow Users to Submit Raw Lua/`EVAL`
 
 ```redis
 EVAL "<user-controlled-script>" 0
 ```
 
-Đây là một capability nguy hiểm khi client có thể chạy mã trên Redis server theo quyền thực tế của account. Dùng **server-owned, reviewed scripts** với script digest/registered functions, validate `KEYS`/`ARGV`, cap loops/sizes và RBAC/ACL. Không cấp quyền scripting nếu ứng dụng chỉ cần GET/SET/ZRANGE.
+This is a dangerous capability letting clients execute code on the Redis server under the account's full ACL privileges. Use **server-owned, reviewed scripts** via script digests or registered functions, validate `KEYS`/`ARGV`, cap loops/sizes, and enforce RBAC/ACLs. Never grant scripting permissions if an app only needs `GET`/`SET`/`ZRANGE`.
 
-### 27.2. Script có thể chặn xử lý request khác
+### 27.2. Scripts Can Block Other Requests
 
-Redis xử lý command execution theo kiến trúc chủ yếu tuần tự ở lõi logic; một script loop lớn có thể làm tăng latency toàn server. `lua-time-limit` chủ yếu là ngưỡng để phát hiện/cảnh báo scripting chạy quá lâu, không phải hard CPU timeout an toàn. Sau khi script đã ghi, việc kill an toàn có giới hạn theo Redis contract.
+Redis executes commands primarily sequentially in its core engine; a tight script loop spikes latency server-wide. `lua-time-limit` mainly triggers detection/warnings for slow scripts rather than acting as a hard safe CPU timeout. Once a script performs writes, safe termination is restricted under Redis semantics.
 
-**Không dựa vào HTTP timeout để tin một Redis write script đã dừng**.
+**Never rely on HTTP timeouts assuming a Redis write script stopped.**
 
-### 27.3. Những command có chi phí ẩn
+### 27.3. Commands with Hidden Costs
 
-- `SORT` trên collection lớn.
-- `SMEMBERS` trả toàn bộ huge set (thay bằng `SSCAN` hoặc key schema/paging phù hợp).
-- `LRANGE 0 -1` trên list lớn.
-- `ZRANGE 0 -1` trên sorted set lớn.
-- `HGETALL` trên hash có hàng triệu fields.
-- `SUNION`/`SINTER` với tập lớn, hoặc materialize result rất lớn.
-- `EVAL` lặp/scan nhiều keys.
-- Search index query với limit/topK tùy ý.
+- `SORT` on large collections.
+- `SMEMBERS` dumping huge sets (use `SSCAN` or proper key schemas/paging).
+- `LRANGE 0 -1` on large lists.
+- `ZRANGE 0 -1` on large sorted sets.
+- `HGETALL` on hashes with millions of fields.
+- `SUNION`/`SINTER` across large sets or materializing huge results.
+- `EVAL` looping over/scanning many keys.
+- Search index queries with arbitrary limits/`topK`.
 
-Đối với UI, ưu tiên các command có **bounded range/result sizes** và kiểm tra cardinality của dữ liệu.
+For UIs, prefer commands with **bounded ranges/result sizes** and monitor data cardinalities.
 
-### 27.4. Redis Search/RediSearch query DSL cần policy
+### 27.4. Redis Search / RediSearch Query DSLs Require Policies
 
-Khi dùng Redis Search/Redis Stack `FT.SEARCH` hoặc vector KNN:
+When using Redis Search / Redis Stack `FT.SEARCH` or vector KNN:
 
-- Query syntax có operators và escaping riêng; không nối chuỗi raw untrusted input.
-- Bind/escape hoặc build query theo allowlisted AST của module đang dùng.
-- Cap `LIMIT`, KNN `K`, query terms, filter clauses.
-- Giới hạn sorting, document fields, highlighting, aggregation.
-- Giới hạn per-tenant/ad-hoc search quotas.
-- Dùng `FT.PROFILE` trong môi trường kiểm soát để hiểu chi phí.
-- Kiểm tra product/version/module cụ thể; Redis core và Redis Search không cùng command set.
+- Query syntax includes operators and escaping rules; never concatenate raw untrusted input.
+- Bind/escape or construct queries using the module's allowlisted AST.
+- Cap `LIMIT`, KNN `K`, query terms, and filter clauses.
+- Restrict sorting, returned document fields, highlighting, and aggregations.
+- Enforce per-tenant/ad-hoc search quotas.
+- Use `FT.PROFILE` in controlled environments to understand costs.
+- Verify exact product/version/module capabilities; Redis core and Redis Search have distinct command sets.
 
-### 27.5. Redis ACL và key patterns
+### 27.5. Redis ACLs and Key Patterns
 
-Redis ACL có thể hạn chế command categories, key patterns hoặc channels tùy version. Không cấp `@all` cho một ứng dụng cache chỉ GET/SET. Nếu multi-tenant shared Redis với một app credential, **ACL của Redis không tự có identity người dùng cuối**: app phải enforce tenant mapping và key namespace.
+Redis ACLs can restrict command categories, key patterns, or channels per version. Never grant `@all` to a caching app that only needs `GET`/`SET`. In multi-tenant shared Redis using one app credential, **Redis ACLs have no end-user identity awareness**: the app must enforce tenant mapping and key namespaces.
 
-## 28. Giới hạn connection pool, pipeline và batch
+## 28. Bounding Connection Pools, Pipelines, and Batches
 
-Một query/request có thể sinh ra 1.000 database commands (N+1 problem). Dù từng command rẻ, tổng request đắt.
+A single query/request can fan out into 1,000 database commands (the N+1 problem). Even if each command is cheap, the aggregate request is expensive.
 
-### 28.1. N+1 và multi-store fan-out
+### 28.1. N+1 and Multi-Store Fan-Out
 
 ```text
 GET /users/U701/friends/recommendations
@@ -1366,27 +1366,27 @@ Redis   -> 500 GETs
 Cassandra -> 500 partition queries
 ```
 
-Thay bằng batch APIs có giới hạn size, concurrency và fields; cân nhắc read model/precomputation. Không bọc toàn bộ trong `flatMap(id -> dbCall(id))` không giới hạn rồi nghĩ reactive tự bảo vệ pool.
+Replace with batch APIs carrying bounded sizes, concurrency, and fields; consider read models or precomputation. Never wrap everything in an unbounded `flatMap(id -> dbCall(id))` assuming reactive streams protect the pool automatically.
 
-### 28.2. Pipeline lớn không phải free
+### 28.2. Large Pipelines Are Not Free
 
-Redis pipelining giảm round trips nhưng nếu client gửi 100.000 commands và chờ toàn bộ replies, có thể giữ nhiều output buffers/memory. Cap batch size/bytes/in-flight, backpressure và đo P99 của tenant khác.
+Redis pipelining cuts round trips, yet submitting 100,000 commands and awaiting all replies bloats output buffers and memory. Cap batch sizes/bytes/in-flight counts, apply backpressure, and watch p99 latency impact on other tenants.
 
-### 28.3. Pool starvation ảnh hưởng request lành tính
+### 28.3. Pool Starvation Hurts Benign Requests
 
-Nếu các heavy queries chiếm hết Neo4j sessions/Mongo connections/Redis sockets/Cassandra channels, point lookups cũng timeout. Có thể:
+If heavy queries consume all Neo4j sessions, Mongo connections, Redis sockets, or Cassandra channels, simple point lookups time out too. Mitigate by:
 
-- Dùng pool/quota riêng cho heavy jobs.
-- Tách traffic UI và export.
-- Bounded queue + fail fast khi không còn capacity.
-- Per-tenant fairness và global cluster admission limit.
-- Circuit breaker để tránh retry storm.
+- Isolating pools/quotas for heavy jobs.
+- Separating UI traffic from exports.
+- Bounded queues + fail-fast when capacity is exhausted.
+- Per-tenant fairness and global cluster admission caps.
+- Circuit breakers to stop retry storms.
 
-### 28.4. Multiple pools không thay tenant authorization
+### 28.4. Separate Pools Do Not Replace Tenant Authorization
 
-Tách pool/service account cho report workload giảm ảnh hưởng availability, nhưng query vẫn phải được lọc đúng tenant/ACL, giới hạn projection và audit.
+Isolating pools/service accounts for reporting workloads protects availability, yet queries must still enforce tenant/ACL filters, field projections, and auditing.
 
-## 29. Tài nguyên bị dùng ở đâu trong một request?
+## 29. Where Are Resources Consumed During a Request?
 
 ```mermaid
 flowchart TD
@@ -1402,20 +1402,20 @@ flowchart TD
     OUT -. "Client disconnect" .-> C
 ```
 
-Những rủi ro ngoài database:
+Non-database risks:
 
-- Codec decode một document payload nhiều MB.
-- Deserialize nested objects sâu vào JVM.
-- `collectList()` trên Flux hàng triệu rows.
-- Join/fan-out ở Java khiến memory tăng.
-- Reranking 10.000 candidates bằng external model.
-- Gửi response JSON quá lớn.
-- Logging raw documents/query body.
-- Giữ cursor giữa các HTTP requests mà không TTL/ownership.
+- Codecs decoding multi-MB document payloads.
+- Deserializing deeply nested objects onto the JVM heap.
+- `collectList()` on a `Flux` of millions of rows.
+- In-memory joins/fan-outs in Java spiking heap usage.
+- Reranking 10,000 candidates via an external model.
+- Serializing huge JSON responses.
+- Logging raw documents/query bodies.
+- Keeping server cursors alive across HTTP requests without TTLs/ownership.
 
-Do đó result cap phải gồm **rows, bytes, time, depth, number of external calls và memory/concurrency**.
+Result caps must therefore govern **rows, bytes, time, depth, external call count, and memory/concurrency**.
 
-## 30. Java: mô hình QueryBudget gắn với quyền
+## 30. Java: A `QueryBudget` Model Tied to Permissions
 
 ```java
 import java.time.Duration;
@@ -1447,7 +1447,7 @@ public record QueryBudget(
 }
 ```
 
-### 30.1. Gắn budget với operation
+### 30.1. Binding Budgets to Operations
 
 ```java
 public enum QueryPurpose {
@@ -1459,17 +1459,17 @@ public enum QueryPurpose {
 }
 ```
 
-Một `BULK_EXPORT` không nên tự lấy cấu hình `MAX_PAGE=1_000_000` rồi chạy trong HTTP UI. Dùng async job với queue, checkpoint, tenant quota và scheduling.
+A `BULK_EXPORT` must not pick `MAX_PAGE=1_000_000` and execute synchronously in the HTTP UI. Route it to async jobs with queues, checkpoints, tenant quotas, and scheduling.
 
-### 30.2. Budget phải xuất phát từ server policy
+### 30.2. Budgets Must Originate from Server Policy
 
 ```java
 public QueryBudget budgetFor(
     VerifiedPrincipal principal,
     QueryPurpose purpose
 ) {
-    // Pseudocode: đọc policy server-side theo role,
-    // tenant tier và operation đã được cấp quyền.
+    // Pseudocode: resolve server-side policy by role,
+    // tenant tier, and authorized operation.
     return policyRegistry.resolve(
         principal.role(),
         principal.tenantTier(),
@@ -1478,19 +1478,19 @@ public QueryBudget budgetFor(
 }
 ```
 
-`VerifiedPrincipal` và `policyRegistry` là kiểu dự án, không phải một API có sẵn của Java. Không lấy `budget.maxDatabaseTime` trực tiếp từ request rồi tin client tự tiết chế.
+`VerifiedPrincipal` and `policyRegistry` are project types, not built-in Java APIs. Never read `budget.maxDatabaseTime` from the request expecting clients to self-police.
 
-### 30.3. Hard cap vs soft cap
+### 30.3. Hard Caps vs. Soft Caps
 
-- **Hard cap**: không bao giờ cho một UI query depth > 3, source scan disabled, maxResponseBytes tuyệt đối.
-- **Soft cap**: hiện tại cho tối đa 2 heavy queries/tenant, có thể điều chỉnh theo load/paid tier.
-- **Emergency cap**: giảm concurrency tạm thời khi cluster đỏ; phải có feature flag/observability/audit.
+- **Hard cap**: never permit UI query depth > 3, disable source scans, absolute `maxResponseBytes`.
+- **Soft cap**: currently allow max 2 heavy queries/tenant, tunable by load or paid tier.
+- **Emergency cap**: temporarily reduce concurrency when clusters degrade; require feature flags/observability/auditing.
 
-Giảm availability budget không được nới quyền dữ liệu.
+Lowering availability budgets must never relax data permissions.
 
-## 31. Java admission control: giới hạn đồng thời từ trước DB
+## 31. Java Admission Control: Bounding Concurrency Before the DB
 
-Một cấu trúc đơn giản trong một JVM:
+A simple single-JVM structure:
 
 ```java
 import java.util.concurrent.Callable;
@@ -1521,7 +1521,7 @@ public final class LocalTenantLimiter {
             )
         );
 
-        // Fail-fast: không tạo hàng đợi unbounded.
+        // Fail-fast: never build unbounded queues.
         if (!gate.tryAcquire()) {
             throw new RejectedExecutionException(
                 "Tenant query capacity exceeded"
@@ -1537,19 +1537,19 @@ public final class LocalTenantLimiter {
 }
 ```
 
-### 31.1. Giới hạn của local semaphore
+### 31.1. Limitations of Local Semaphores
 
-- Chỉ có hiệu lực **trong một JVM/pod**, không phải quota toàn cluster.
-- Map tenant có thể tăng vô hạn theo số tenants; dùng registry có eviction/lifecycle được kiểm soát hoặc shard ownership.
-- Không bảo vệ DB khỏi workloads của service khác.
-- Không tự hủy database operation nếu client disconnect.
-- Không thay rate limit theo số requests/thời gian.
+- Enforced **within a single JVM/pod**, not a cluster-wide quota.
+- Tenant map can grow unboundedly with tenant count; use eviction-managed registries or shard ownership.
+- Does not shield the DB from other services' workloads.
+- Does not cancel in-flight database commands when clients disconnect.
+- Does not replace time-windowed request rate limits.
 
-Khi hệ chạy nhiều pods, cần gateway/global admission control hoặc distributed capacity coordination phù hợp.
+Across multiple pods, add gateway/global admission control or distributed capacity coordination.
 
-### 31.2. Ví dụ reactive không block event loop
+### 31.2. Reactive Example Without Blocking the Event Loop
 
-Trong WebFlux có thể lấy permit khi subscription bắt đầu:
+In WebFlux, acquire permits upon subscription:
 
 ```java
 public Mono<ProductPage> guardedSearch(
@@ -1576,19 +1576,19 @@ public Mono<ProductPage> guardedSearch(
 }
 ```
 
-`limiter` ở đây là một nonblocking permit manager có `tryAcquire`/`release`; `productService` trả `Mono<ProductPage>`. Nếu adapter dùng blocking Mongo/Redis/Cassandra operations, phải chuyển công việc sang scheduler thích hợp và giới hạn threads; không gọi trực tiếp blocking API trên event loop.
+`limiter` here is a non-blocking permit manager exposing `tryAcquire`/`release`; `productService` returns `Mono<ProductPage>`. If adapters use blocking Mongo/Redis/Cassandra calls, offload to bounded schedulers—never call blocking APIs on the event loop.
 
-### 31.3. Cẩn thận permit release sớm so với DB
+### 31.3. Beware Releasing Permits Before the DB Stops
 
-`doFinally(CANCEL)` diễn ra khi subscription dừng, nhưng lệnh DB đã gửi có thể tiếp tục ở server. Nếu thả permit ngay rồi mở truy vấn mới, số database operations **thực sự** vẫn có thể lớn hơn số subscriptions hiện tại. Theo dõi server in-flight/driver cancellation semantics và có hard cap phía database/tầng gateway.
+`doFinally(CANCEL)` fires when the subscription stops, yet an already-sent DB command may keep running on the server. Releasing the permit immediately and accepting a new heavy request lets **actual server-side DB concurrency** exceed active subscriptions. Align with driver cancellation semantics and keep hard caps at the DB/gateway tiers.
 
-### 31.4. Không để quota bị bypass qua pagination
+### 31.4. Prevent Quota Bypass via Pagination
 
-Một client có thể mở 100 cursor sessions hoặc liên tục chuyển query fingerprint để né per-query cost quota. Rate limit tổng tenant/user và quota số cursors/search contexts, không chỉ riêng max pageSize.
+A client can open 100 cursor sessions or rotate query fingerprints to evade per-query cost quotas. Rate-limit total tenant/user activity and cap concurrent cursors/search contexts, not just `maxPageSize`.
 
-## 32. Cross-store query: một HTTP request có thể thành nhiều đợt quét
+## 32. Cross-Store Queries: One HTTP Request Can Trigger Multiple Scans
 
-Một endpoint "tìm sản phẩm liên quan tới người dùng":
+An endpoint "find products related to user":
 
 ```mermaid
 flowchart LR
@@ -1599,11 +1599,11 @@ flowchart LR
     C --> O["Top-N response"]
 ```
 
-Mỗi tầng có guard riêng, nhưng **tổng chi phí** vẫn có thể vượt budget nếu bước sau fan-out theo số kết quả bước trước.
+Each layer may have its own guards, yet **total cost** still blows past budgets if downstream stages fan out over upstream results.
 
-### 32.1. Đặt fan-out budget end-to-end
+### 32.1. End-to-End Fan-Out Budgets
 
-Ví dụ:
+Example:
 
 ```text
 max graph seed accounts = 1
@@ -1616,204 +1616,204 @@ max final results = 25
 max total deadline = 3s
 ```
 
-Các số là policy minh họa. Request phải có một **budget envelope** được truyền qua các service; không để mỗi service dùng max=100 rồi fan-out thành 100×100×100.
+Numbers are illustrative policies. Propagate a **budget envelope** across services rather than letting every service use `max=100` and multiply into `100×100×100`.
 
-### 32.2. Cancellation có thể lan truyền không đầy đủ
+### 32.2. Cancellation May Propagate Incompletely
 
-Client disconnect có thể cancel Reactor subscription, nhưng database command, RPC hoặc remote service vẫn chạy theo semantics thực tế. Sử dụng deadline propagation và resource lifecycle ở mọi tầng, test disconnect/timeout trong điều kiện thực, không tin `Mono.timeout` là giao thức kill tất cả công việc.
+Client disconnects cancel Reactor subscriptions, while database commands, RPCs, or remote services continue according to their own semantics. Propagate deadlines and manage resource lifecycles at every tier, testing disconnects/timeouts under real conditions rather than assuming `Mono.timeout` kills all backend work.
 
-### 32.3. Data protection ở bước enrichment
+### 32.3. Data Protection During Enrichment
 
-Nếu Neo4j trả ID nhạy cảm rồi MongoDB lọc theo tenant, các IDs trái quyền đã đi qua JVM/network/logs. Cần enforce tenant/ACL càng sớm càng tốt, tránh “fetch all then filter” ở tầng cuối.
+If Neo4j returns sensitive IDs and MongoDB filters by tenant afterward, unauthorized IDs already crossed the JVM, network, and potentially logs. Enforce tenant/ACL constraints as early as possible instead of "fetch all, filter at the end."
 
-### 32.4. Chọn precomputed read model khi cần
+### 32.4. Choose Precomputed Read Models When Needed
 
-Graph recommendations, product counts theo category hoặc ranking có thể được materialize bằng CDC/outbox. Điều này đổi cost từ **request-time unbounded scan** sang **bounded read + asynchronous update**, nhưng cần giải quyết lag, invalidation, ACL revocation và backfill/reconciliation.
+Graph recommendations, per-category product counts, or rankings can be materialized via CDC/outbox. This shifts cost from **request-time unbounded scans** to **bounded reads + async updates**, while requiring solutions for lag, invalidation, ACL revocation, and backfills/reconciliation.
 
-## 33. Observability: theo dõi sự tiêu thụ thay vì chỉ HTTP latency
+## 33. Observability: Measure Consumption, Not Just HTTP Latency
 
-| Metric | Mục tiêu |
+| Metric | Purpose |
 | --- | --- |
-| `query_rejected_total` theo lý do | Nhận biết policy hoạt động |
-| `query_budget_exceeded_total` | Phát hiện request đắt |
-| `query_template_id` | Theo dõi shape, không log raw queries |
-| `db_query_latency_p95/p99` | SLO và expensive patterns |
-| `db_timeout_total` | Có giới hạn server/driver bị kích hoạt |
-| `db_rows_examined` / docs examined | Cost khác số rows trả về |
+| `query_rejected_total` by reason | Verifies policy enforcement |
+| `query_budget_exceeded_total` | Flags expensive requests |
+| `query_template_id` | Tracks shapes without logging raw queries |
+| `db_query_latency_p95/p99` | SLOs and expensive patterns |
+| `db_timeout_total` | Shows server/driver limits firing |
+| `db_rows_examined` / docs examined | Cost vs. returned rows |
 | `graph_expanded_relationships` / DB Hits | Path explosion |
 | `graph_seed_degree` distribution | Supernodes |
 | `redis_slowlog_events` | Blocking/slow commands |
-| `redis_scan_iterations` | Tránh scan loop vô hạn |
-| `cassandra_partition_size` / tombstones | Partitions nóng/chậm |
+| `redis_scan_iterations` | Prevents infinite scan loops |
+| `cassandra_partition_size` / tombstones | Hot/slow partitions |
 | `driver_pool_in_use` / queued | Pool saturation |
 | `heavy_queries_in_flight` | Per-tenant/global fairness |
-| `response_bytes` | Output/data exfiltration budget |
-| `query_fallback_total` | Có đang âm thầm che lỗi? |
+| `response_bytes` | Output/exfiltration budgets |
+| `query_fallback_total` | Detects silent error masking |
 | `cross_tenant_denied_total` | Authorization enforcement |
 | `cursor_sessions_active` | Resource leakage |
 | `retry_attempts_total` | Retry amplification |
 
-### 33.1. Không log query/text/ID nhạy cảm vào metric labels
+### 33.1. Never Put Queries, Text, or Sensitive IDs in Metric Labels
 
-User query, tenant ID cardinality lớn, document IDs và raw Cypher/MQL có thể chứa PII. Dùng **template ID, operation type, role/tier, error class, shard family** cho metrics. Structured audit logs có access controls/retention riêng nếu cần gỡ lỗi chi tiết.
+User queries, high-cardinality tenant IDs, document IDs, and raw Cypher/MQL can carry PII. Use **template IDs, operation types, roles/tiers, error classes, and shard families** in metrics. Route detailed debugging to access-controlled, retention-bounded structured audit logs.
 
-### 33.2. Quan sát returnedRows / examinedRows
+### 33.2. Watch `returnedRows` / `examinedRows`
 
-Một query trả 20 rows nhưng examined 2 triệu documents là cost amplification. Đặt alert theo ratio và absolute work; ratios có thể vô hạn khi returned=0 nên xử lý zero case. Không chỉ theo P95 latency vì cache có thể che chi phí khi load thấp.
+A query returning 20 rows after examining 2 million documents exhibits severe cost amplification. Alert on both ratios and absolute work (handling division by zero when `returned=0`). Never judge solely by p95 latency, as warm caches mask underlying scan costs under low load.
 
-### 33.3. Đánh dấu query policy version
+### 33.3. Tag Query Policy Versions
 
-Khi một policy chuyển maxDepth 4 xuống 2, metrics/query logs nên ghi version/epoch; điều này hỗ trợ debug SLO và giải thích vì sao request từng hợp lệ nay bị reject.
+When tightening `maxDepth` from 4 to 2, record the version/epoch in metrics and query logs to debug SLO shifts and explain why previously accepted requests now reject.
 
-## 34. Response contract khi query bị giới hạn
+## 34. Response Contracts When Queries Are Bounded
 
-Một API nên trả lỗi rõ:
+An API should return clear errors:
 
-| Trường hợp | Gợi ý HTTP | Ứng dụng cần làm |
+| Case | Suggested HTTP | Application Behavior |
 | --- | --- | --- |
-| Filter/field không hợp lệ | 400/422 | Không gọi DB |
-| Query vượt depth/seed/limit | 400/422 | Giải thích giới hạn an toàn |
-| Thiếu quyền dữ liệu | 403 hoặc 404 theo policy | Không lộ tài liệu |
-| Tenant quota đang đầy | 429 | Retry-After nếu hợp lý |
-| Tài nguyên chung tạm quá tải | 503 | Backoff, không storm |
-| Query timeout | 504 hoặc mapped service error | Không giả NotFound |
-| Query result không đầy đủ | 206 hoặc domain-specific incomplete status | Không báo success hoàn chỉnh |
-| Cursor hết hạn/sai scope | 400/410 | Reset/restart phù hợp |
-| Mutating query outcome chưa rõ | 202/409/5xx theo domain contract | Operation status/reconciliation |
+| Invalid filter/field | 400/422 | Do not call DB |
+| Query exceeds depth/seed/limit | 400/422 | Explain safe bounds |
+| Missing data permission | 403 or 404 per policy | Do not disclose documents |
+| Tenant quota exhausted | 429 | Include `Retry-After` if sensible |
+| Shared resources temporarily overloaded | 503 | Backoff, avoid retry storms |
+| Query timeout | 504 or mapped service error | Never fake NotFound |
+| Incomplete query result | 206 or domain incomplete status | Never report complete success |
+| Cursor expired/wrong scope | 400/410 | Prompt clean reset/restart |
+| Mutating query outcome unknown | 202/409/5xx per domain contract | Operation status/reconciliation |
 
-Các mã là **gợi ý hợp đồng API**, không có mapping bắt buộc chung cho mọi dự án. Với endpoint trả dữ liệu nhạy cảm, đừng trả query plan/stack trace, connection string hoặc tên index nội bộ cho client.
+Status codes are **API contract suggestions**, not mandatory universal mappings. On sensitive-data endpoints, never return query plans, stack traces, connection strings, or internal index names to clients.
 
-### 34.1. Không silently truncate rồi báo “đủ dữ liệu”
+### 34.1. Never Silently Truncate and Report "Complete Data"
 
-Nếu business yêu cầu mọi documents mà server chỉ trả 100 vì maxPageSize, API phải có `nextCursor`, `hasMore` hoặc incomplete indicator phù hợp. Không trả danh sách 100 như toàn bộ dataset rồi để bên gọi hiểu sai.
+If business logic expects all matching documents yet the server caps at 100 via `maxPageSize`, include `nextCursor`, `hasMore`, or an explicit incomplete indicator. Never return 100 items disguised as the full dataset.
 
-### 34.2. “Query timed out” khác “empty”
+### 34.2. "Query Timed Out" Is Not "Empty"
 
-Một Mongo/Neo4j read timeout không tương đương 0 kết quả. Nếu catch timeout rồi trả `[]`, có thể làm UI mất dữ liệu và che hệ đang bị tấn công/tắc nghẽn.
+A Mongo/Neo4j read timeout does not mean 0 matches. Catching timeouts and returning `[]` loses UI data and hides active outages or attacks.
 
-### 34.3. Retry-After không cấp phép retry lệnh ghi
+### 34.3. `Retry-After` Does Not Authorize Retrying Writes
 
-Nếu HTTP 429 báo đợi, client chỉ nên retry command khi request idempotent/operationId và policy cho phép. Query read có thể retry; mutation không có idempotency phải xử lý UNKNOWN outcome theo store-specific protocol.
+When HTTP 429 asks the client to wait, clients should retry only when requests are idempotent/carry an `operationId` and policy allows. Read queries can retry; non-idempotent mutations must handle `UNKNOWN` outcomes via store-specific protocols.
 
-## 35. Cách xử lý query bị nghi tấn công
+## 35. Handling Suspected Attack Queries
 
-Không phải mọi heavy query là tấn công. Một báo cáo kinh doanh hợp lệ cũng có thể nặng. Workflow điều tra:
+Not every heavy query is malicious; legitimate business reports can also be heavy. Investigation workflow:
 
-1. Xác định template ID, principal role, tenant tier và nguồn gọi.
-2. Xem số requests, concurrency, payload sizes và cost estimates.
-3. Kiểm tra DB server metrics (docs examined, DB Hits, Redis latency, Cassandra partitions).
-4. Xác định có truy cập vượt quyền/tenant hoặc dữ liệu nhạy cảm không.
-5. Tạm hạ quota/rate limit hoặc disable query template rủi ro.
-6. Dừng/cancel server operations theo khả năng engine, không tin client đã disconnect là đủ.
-7. Tối ưu index/data model hoặc chuyển report sang async job.
-8. Thêm regression/adversarial tests.
-9. Audit thay đổi policy và chủ thể.
-10. Đánh giá lại SLO công bằng giữa tenants.
+1. Identify template ID, principal role, tenant tier, and caller source.
+2. Check request rates, concurrency, payload sizes, and cost estimates.
+3. Inspect DB server metrics (`docsExamined`, DB hits, Redis latency, Cassandra partitions).
+4. Determine whether cross-tenant/unauthorized access or sensitive data exposure occurred.
+5. Temporarily lower quotas/rate limits or disable risky query templates.
+6. Kill/cancel server operations per engine capabilities without trusting client disconnects alone.
+7. Tune indexes/data models or offload reports to async jobs.
+8. Add regression/adversarial tests.
+9. Audit policy changes and actors.
+10. Re-evaluate cross-tenant fairness SLOs.
 
-### 35.1. Rate limit và DB hard cap cần phối hợp
+### 35.1. Rate Limits and DB Hard Caps Must Work Together
 
-Một gateway có thể chặn nhiều requests từ một API key nhưng những requests đã được chấp nhận vẫn cần timeout/max work ở storage. DB roles và firewall/network segmentation giúp giảm thiểu khi backend bị lỗi policy.
+Gateways can throttle high-rate API keys, yet admitted requests still need timeouts and work caps at the storage tier. DB roles and firewall/network segmentation contain blast radius when backend policies have bugs.
 
-### 35.2. Không vô hiệu hóa bảo vệ để xử lý sự cố nhanh
+### 35.2. Never Disable Protections for Quick Incident Mitigation
 
-Tăng page size lên 1 triệu, bật ALLOW FILTERING hoặc bỏ tenant filter để “query cho ra dữ liệu” có thể làm sự cố availability/security trầm trọng hơn. Dùng feature flag được duyệt và tenant-scoped maintenance scripts với audit.
+Bumping page sizes to 1 million, enabling `ALLOW FILTERING`, or dropping tenant filters "just to get results out" worsens both availability and security incidents. Use approved feature flags and audited tenant-scoped maintenance scripts.
 
-## 36. Chiến lược kiểm thử: kiểm soát cú pháp, quyền và chi phí
+## 36. Testing Strategy: Syntax, Permissions, and Cost Controls
 
-Một test chỉ xác nhận "query trả 20 hàng" không chứng minh truy vấn an toàn. Cần bốn tầng kiểm định:
+A test checking only "query returned 20 rows" proves nothing about safety. Four verification layers are needed:
 
-| Tầng | Phương tiện | Điều xác minh |
+| Layer | Mechanism | Verifies |
 | --- | --- | --- |
-| Validation/authorization | JUnit, fake principal, Bean Validation | Input bị chặn trước DB |
-| Query builder/adapter | Mock driver, inspect BSON/parameters | Template và tenant scope không đổi |
-| Integration | Neo4j/MongoDB/Cassandra/Redis trong staging | Query plan, ACL, timeout, thực thi thật |
-| Load/chaos | High-degree graph, skewed data, concurrency | P99, fairness, resource leaks, overload |
+| Validation/authorization | JUnit, fake principals, Bean Validation | Bad input blocked before DB |
+| Query builder/adapter | Mocked driver, inspect BSON/parameters | Templates and tenant scopes stay intact |
+| Integration | Neo4j/MongoDB/Cassandra/Redis in staging | Query plans, ACLs, timeouts, real execution |
+| Load/chaos | High-degree graphs, skewed data, concurrency | p99, fairness, resource leaks, overload |
 
-Cần test riêng **độ đúng dữ liệu** và **chi phí**: `LIMIT 20` có thể trả đúng 20 hàng dù đã đọc 2 triệu documents.
+Test **data correctness** and **cost** separately: `LIMIT 20` can return the right 20 rows even after scanning 2 million documents.
 
-### 36.1. Dữ liệu test phải có phân phối khó
+### 36.1. Use Challenging Test Data Distributions
 
-- Neo4j: supernode nhiều cạnh, cycles, nhiều đường thay thế, path xuyên tenant.
-- MongoDB: trường phổ biến, sort thiếu index, document rất lớn, nested arrays, regex bất lợi.
-- Cassandra: hot partition, nhiều tombstones, partition lớn, dữ liệu lệch giữa tenants.
-- Redis: keyspace lớn, huge sets/hashes, nhiều concurrent SCAN/script jobs.
-- Cross-store: một graph query nhỏ có thể fan-out thành nhiều queries ở kho khác.
+- Neo4j: high-degree supernodes, cycles, multiple alternate paths, cross-tenant paths.
+- MongoDB: skewed common fields, unindexed sorts, huge documents, nested arrays, adversarial regexes.
+- Cassandra: hot partitions, dense tombstones, huge partitions, uneven tenant skew.
+- Redis: large keyspaces, huge sets/hashes, concurrent `SCAN`/script jobs.
+- Cross-store: a small graph query fanning out into many downstream store queries.
 
-### 36.2. Negative test phải chứng minh không gọi DB
+### 36.2. Negative Tests Must Prove the DB Was Never Called
 
-Với filter/câu truy vấn vượt chính sách, validation phải trả 400/422 **trước khi driver được gọi**. Nếu test chỉ kiểm error response sau khi MongoDB đã scan, phòng vệ đặt quá muộn.
+For out-of-policy filters or queries, validation must return 400/422 **before the driver is invoked**. Checking only the error response after MongoDB already ran a scan means defenses fired too late.
 
-### 36.3. Chạy test theo topology thực tế
+### 36.3. Test Against Production-Like Topologies
 
-Neo4j một node không chứng minh cluster routing, MongoDB standalone không giống replica set, Cassandra một node không đo được tác động replication và Redis standalone khác Redis Cluster. Chỉ kết luận những gì test setup thật sự hỗ trợ.
+Single-node Neo4j does not test cluster routing, standalone MongoDB differs from replica sets, single-node Cassandra misses replication effects, and standalone Redis differs from Redis Cluster. Draw conclusions only within what your test topology actually exercises.
 
-## 37. Ma trận kiểm thử đối kháng và hiệu năng
+## 37. Adversarial and Performance Test Matrix
 
-| ID | Kịch bản | Điều phải chứng minh |
+| ID | Scenario | Must Prove |
 | --- | --- | --- |
-| T01 | Mongo request object `{"$ne":null}` thay String | Reject trước DAO |
-| T02 | Mongo raw `$where` trong body | Không có raw query endpoint |
-| T03 | Mongo filter nhắm collection khác | Server chọn collection |
-| T04 | Mongo sort field không allowlist | Không passthrough field |
-| T05 | Mongo regex do client định nghĩa | Escape/reject và budget |
-| T06 | Mongo aggregate `$lookup` rất lớn | Không thuộc viewer API |
-| T07 | Mongo `skip` hàng triệu | Reject/chuyển seek pagination |
-| T08 | Mongo maxTime timeout | Error rõ, không trả empty |
-| T09 | Neo4j depth 0/100 | Reject trước driver |
-| T10 | Neo4j relationship type raw từ request | Static query templates |
-| T11 | Neo4j path qua tenant khác | Không trả node trái quyền |
-| T12 | Neo4j supernode degree lớn | Timeout/quota, không OOM |
-| T13 | Neo4j `collect` trước LIMIT | Plan/cost gate phát hiện |
-| T14 | Neo4j Cartesian product | Không có trong query allowlist |
-| T15 | LLM sinh `CALL` / mutation Cypher | Deny by template/role |
-| T16 | Cassandra thiếu partition key | Query builder không phát sinh |
-| T17 | Cassandra `ALLOW FILTERING` | Không có template |
-| T18 | Cassandra `IN` 50.000 IDs | Cap và bounded fan-out |
-| T19 | Cassandra large partition/tombstones | SLO và data model review |
-| T20 | Cassandra paging state đổi tenant | Reject scope mismatch |
-| T21 | Redis `KEYS *` ở API | Không gọi KEYS |
-| T22 | Redis `SCAN COUNT 1000000` | Cap/có quota |
-| T23 | Redis SCAN chạy từ 1.000 users | Admission control |
-| T24 | Redis huge `SMEMBERS` | Bounded alternative |
-| T25 | Redis raw `EVAL` | No arbitrary scripts |
-| T26 | Redis Search KNN K=1 triệu | Server caps K |
-| T27 | Page size 0/âm/quá lớn | Validation reject |
-| T28 | 20.000 seed IDs | Max IDs reject/async job |
-| T29 | Cross-store graph fan-out x1000 | End-to-end request budget |
-| T30 | Tenant-A dùng cursor tenant-B | Scope/signature reject |
-| T31 | Quyền bị thu hồi giữa pages | Reauthorize |
-| T32 | HTTP timeout nhưng server vẫn query | Server guard + cleanup |
-| T33 | 5 pods, mỗi pod 4 permits | Global quota được đánh giá |
-| T34 | Heavy tenant A + read tenant B | Fairness/SLO đúng |
-| T35 | DB pool bị chiếm hết | Fast rejection, bounded queue |
-| T36 | Query bị reject nhưng driver đã chạy | Test thất bại, sửa thứ tự |
-| T37 | Raw query/PII xuất hiện metric labels | Redact |
-| T38 | Query vượt response bytes budget | Bounded output/incomplete |
-| T39 | Client retry heavy query không giới hạn | Bounded backoff |
-| T40 | Production index mới đổi plan | Regression/diff tests |
-| T41 | Export millions rows qua collectList | Chặn OOM, stream/job |
-| T42 | LLM query vượt limit | AST/template enforcement |
-| T43 | Read-only DB role gửi query đắt | Availability budget vẫn hiệu lực |
-| T44 | User gửi 100 concurrent valid queries | Tenant concurrency throttling |
-| T45 | Admin report không có audit | Audit/action-specific quota |
+| T01 | Mongo request sends `{"$ne":null}` instead of String | Rejected before DAO |
+| T02 | Mongo raw `$where` in body | No raw query endpoint exists |
+| T03 | Mongo filter targets another collection | Server chooses collection |
+| T04 | Mongo sort field outside allowlist | No passthrough of arbitrary fields |
+| T05 | Client-defined Mongo regex | Escaped/rejected and budgeted |
+| T06 | Huge Mongo `$lookup` aggregation | Not exposed in viewer API |
+| T07 | Mongo `skip` in millions | Rejected or replaced by seek pagination |
+| T08 | Mongo `maxTime` timeout | Explicit error, never returns empty list |
+| T09 | Neo4j depth 0 or 100 | Rejected before driver |
+| T10 | Raw relationship type from Neo4j request | Static query templates enforced |
+| T11 | Neo4j path stepping through another tenant | Withholds unauthorized nodes |
+| T12 | Neo4j high-degree supernode | Timeout/quota holds, no OOM |
+| T13 | Neo4j `collect` before `LIMIT` | Caught by plan/cost gate |
+| T14 | Neo4j Cartesian product | Absent from query allowlist |
+| T15 | LLM generates `CALL` / mutating Cypher | Denied by templates/roles |
+| T16 | Cassandra missing partition key | Query builder never generates it |
+| T17 | Cassandra `ALLOW FILTERING` | No template permits it |
+| T18 | Cassandra `IN` with 50,000 IDs | Capped and bounded fan-out |
+| T19 | Cassandra large partitions/tombstones | SLO and data-model review |
+| T20 | Cassandra paging state switched across tenants | Scope mismatch rejected |
+| T21 | Redis `KEYS *` in API | `KEYS` never invoked |
+| T22 | Redis `SCAN COUNT 1000000` | Capped/quota-enforced |
+| T23 | Redis `SCAN` invoked by 1,000 concurrent users | Admission control blocks overload |
+| T24 | Redis huge `SMEMBERS` | Replaced by bounded alternative |
+| T25 | Raw Redis `EVAL` | No arbitrary scripts accepted |
+| T26 | Redis Search KNN K=1 million | Server caps `K` |
+| T27 | Page size 0/negative/oversized | Validation rejects |
+| T28 | 20,000 seed IDs | Max IDs rejected or routed to async job |
+| T29 | Cross-store graph fan-out x1000 | End-to-end request budget holds |
+| T30 | Tenant-A uses Tenant-B's cursor | Scope/signature rejects |
+| T31 | Permissions revoked mid-pagination | Reauthorized |
+| T32 | HTTP times out while server query keeps running | Server guard + cleanup handle it |
+| T33 | 5 pods, 4 permits each | Global quota evaluated |
+| T34 | Heavy tenant A + read tenant B | Fairness/SLOs hold for B |
+| T35 | DB pool exhausted | Fast rejection, bounded queues |
+| T36 | Query rejected after driver already ran | Test fails, fix execution order |
+| T37 | Raw query/PII appears in metric labels | Redacted |
+| T38 | Query exceeds response bytes budget | Bounded output/incomplete status |
+| T39 | Client retries heavy query endlessly | Bounded backoff |
+| T40 | New production index shifts plan | Caught by regression/diff tests |
+| T41 | Export of millions of rows via `collectList` | Prevented OOM via streaming/jobs |
+| T42 | LLM query exceeds limits | Enforced by AST/templates |
+| T43 | Read-only DB role sends expensive query | Availability budget still enforces caps |
+| T44 | User sends 100 concurrent valid queries | Tenant concurrency throttling fires |
+| T45 | Admin report lacks auditing | Audited with action-specific quotas |
 
-### 37.1. Kiểm thử chi phí bằng bằng chứng của engine
+### 37.1. Verify Cost Using Engine Evidence
 
 - MongoDB: examined docs/keys, sort stage, planner.
-- Neo4j: DB Hits, expand rows, operators/cardinality.
-- Cassandra: partition/tombstones, tracing/driver latency.
-- Redis: slowlog, latency events, command statistics.
-- Java: connection-pool occupancy, memory, in-flight concurrency, bytes sent.
+- Neo4j: DB hits, expand rows, operators/cardinality.
+- Cassandra: partitions/tombstones, tracing/driver latency.
+- Redis: slowlog, latency events, command stats.
+- Java: connection-pool occupancy, heap, in-flight concurrency, bytes sent.
 
-Không suy “query rẻ” chỉ từ latency trong bộ data nhỏ, cache nóng hoặc kết quả đúng.
+Never declare a query "cheap" based solely on latency over tiny datasets, hot caches, or correct results.
 
-### 37.2. Test concurrency phải có workload đối chứng
+### 37.2. Concurrency Tests Need a Control Workload
 
-Trong lúc nhiều heavy queries từ tenant A, gửi point lookups từ tenant B với cùng hạ tầng. Đo P95/P99 và error budget của B. Đây mới là bằng chứng rằng quotas đã bảo vệ fairness, không chỉ rằng heavy queries cuối cùng tự timeout.
+While tenant A runs heavy queries, issue point lookups for tenant B against the same infrastructure. Measure B's p95/p99 and error budget. That proves quotas protect fairness—not merely that heavy queries eventually timed out on their own.
 
-## 38. JUnit 5: unit test giới hạn input
+## 38. JUnit 5: Unit Testing Input Bounds
 
-Các types ở phần trước có thể dùng trực tiếp để kiểm tra policy:
+The types defined earlier can directly verify policy rules:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1874,9 +1874,9 @@ class SearchPolicyTest {
 }
 ```
 
-### 38.1. Test parser bảo vệ Mongo filter
+### 38.1. Testing Parsers Protecting Mongo Filters
 
-Giả sử request type:
+Given request type:
 
 ```java
 public record EmailLookupRequest(String email) {}
@@ -1888,17 +1888,17 @@ Test JSON body:
 {"email": {"$ne": null}}
 ```
 
-Kỳ vọng WebFlux/Spring MVC controller trả lỗi trước DAO. Cần cấu hình Jackson/validation để reject type mismatch và unknown fields phù hợp; một Java `String` field không tự bảo đảm mọi JSON coercion đều bị cấm.
+Expect the WebFlux/Spring MVC controller to fail before the DAO. Configure Jackson/validation to reject type mismatches and unknown fields; a Java `String` field alone does not guarantee all JSON coercions are disabled.
 
-### 38.2. Test template Cypher không nhận raw fragment
+### 38.2. Testing That Cypher Templates Accept No Raw Fragments
 
-Chạy service với input chứa dấu nháy, dấu backtick hoặc Cypher syntax markers. Capture query text và parameter map; chứng minh query text vẫn là template đã allowlist, `userId` chỉ nằm trong parameters.
+Run the service with inputs containing quotes, backticks, or Cypher syntax markers. Capture the query text and parameter map; verify the query text remains the allowlisted template and `userId` appears solely inside parameters.
 
-### 38.3. Test scope tenant và permission
+### 38.3. Testing Tenant Scope and Permissions
 
-Trong database integration test, seed documents/nodes của hai tenants, cả public và private trong cùng tenant. Đảm bảo truy vấn từ tenant-A không thấy tenant-B; người dùng không có quyền không thấy private object kể cả khi cùng tenant.
+In database integration tests, seed documents/nodes across two tenants, including both public and private records within each tenant. Ensure tenant-A queries never see tenant-B, and unauthorized users cannot view private objects even in the same tenant.
 
-### 38.4. Test budget trước adapter invocation
+### 38.4. Testing Budgets Before Adapter Invocation
 
 ```text
 Given: pageSize=101, policy max=100
@@ -1909,11 +1909,11 @@ Then:
   audit records rejected_reason=PAGE_TOO_LARGE
 ```
 
-Đừng dùng unit test chỉ kiểm String query rồi xem đó là bằng chứng DB authorization.
+Never write unit tests inspecting query Strings alone and treat them as proof of DB authorization.
 
-## 39. Integration tests theo từng kho
+## 39. Per-Store Integration Tests
 
-### 39.1. Neo4j cross-tenant intermediate path
+### 39.1. Neo4j Cross-Tenant Intermediate Paths
 
 Seed graph:
 
@@ -1921,255 +1921,255 @@ Seed graph:
 tenant-A: A1 -> A2
 tenant-B: B1
 
-A2 -> B1 -> A3 (A3 thuộc tenant-A)
+A2 -> B1 -> A3 (A3 belongs to tenant-A)
 ```
 
-Query bắt đầu từ A1 chỉ được xem đường đi cho phép. A3 không được xuất hiện nếu con đường duy nhất đi qua B1 và policy cấm traversal qua tenant khác. Test graph seed/filter và relationship ownership, không chỉ node cuối.
+Queries starting at A1 may see only permitted paths. A3 must not appear if the sole route passes through B1 and policy forbids traversing another tenant. Test graph seeds/filters and relationship ownership, not merely end nodes.
 
-### 39.2. Neo4j supernode/cycles
+### 39.2. Neo4j Supernodes and Cycles
 
-Seed một node nhiều outgoing edges và nhiều cycles trong staging. Chạy depth=1,2,3, quan sát DB Hits, P99, memory và timeout. Chứng minh query không giữ quá lâu hoặc làm nghẽn point reads.
+Seed a node with many outgoing edges and cycles in staging. Run depth 1, 2, and 3 while observing DB hits, p99, memory, and timeouts. Confirm queries do not stall or starve point reads.
 
-### 39.3. MongoDB injection và unindexed sort
+### 39.3. MongoDB Injection and Unindexed Sorts
 
-Gửi request JSON object operator không hợp lệ, sort field không allowlist, prefix regex rất dài. Kỳ vọng reject. Với allowed query, so sánh explain stats và index hỗ trợ; bảo đảm results không chứa PII fields ngoài projection.
+Submit invalid JSON operator objects, non-allowlisted sort fields, and overly long prefix regexes; expect rejection. For allowed queries, verify `explain` stats and index usage, ensuring results exclude PII beyond projections.
 
-### 39.4. Cassandra hot partitions
+### 39.4. Cassandra Hot Partitions
 
-Tạo một partition lớn với tombstones, tenant B riêng. Chạy prepared query có partition key và LIMIT. Kiểm timeout/page cap và không bao giờ tự thêm ALLOW FILTERING để “lấy cho đủ”.
+Create a large partition with tombstones alongside a separate tenant B. Run prepared queries with partition key and `LIMIT`. Verify timeouts/page caps and never add `ALLOW FILTERING` "to make results show up."
 
-### 39.5. Redis keyspace lớn
+### 39.5. Redis Large Keyspaces
 
-Kiểm không có command KEYS/huge SMEMBERS trên UI path, SCAN job có max iterations/time, scripts được allowlist và rate limit. Đo Redis latency/slowlog khi nhiều clients concurrent.
+Verify UI paths invoke zero `KEYS`/huge `SMEMBERS` commands, `SCAN` jobs enforce max iterations/durations, scripts are allowlisted, and rate limits hold. Measure Redis latency/`SLOWLOG` under concurrent clients.
 
-### 39.6. Cross-store request
+### 39.6. Cross-Store Requests
 
-Đo số Neo4j/MongoDB/Redis/Cassandra calls trên một HTTP request. Chặn fan-out vượt budget tổng, không chỉ riêng mỗi service. Thử cancel HTTP, DB overload và partial failure, kiểm connection leases/resource cleanup.
+Count Neo4j/MongoDB/Redis/Cassandra calls per HTTP request. Block fan-outs exceeding the aggregate budget, not just per-service limits. Test HTTP disconnects, DB overloads, and partial failures, verifying connection-lease/resource cleanup.
 
-## 40. Timeout, cancellation và outcome chưa rõ
+## 40. Timeouts, Cancellation, and Unknown Outcomes
 
-### 40.1. Hủy client không tự dừng database
+### 40.1. Client Cancellation Does Not Automatically Stop the Database
 
 ```text
-T0: Java gửi query MongoDB/Neo4j
+T0: Java sends MongoDB/Neo4j query
 T1: HTTP gateway timeout
 T2: Subscriber cancel
-T3: Server operation vẫn chạy hoặc cleanup pending
-T4: App đã thả permit, nhận heavy request mới
+T3: Server operation still running or cleanup pending
+T4: App released permit and accepts new heavy request
 ```
 
-Nếu permit được thả trước khi DB dừng, concurrency server-side có thể vượt số permits. Cần test driver cancellation, server query timeout và theo dõi server-side in-flight.
+If permits release before DB work halts, server-side concurrency can exceed permit limits. Test driver cancellation, enforce server query timeouts, and monitor server-side in-flight counts.
 
-### 40.2. Một deadline cho toàn request
+### 40.2. A Single Deadline Across the Entire Request
 
-Một Mongo cursor 100 batches hoặc Redis SCAN 1.000 iterations có thể mất lâu dù mỗi lần fetch có timeout 2 giây. Dùng end-to-end deadline và giới hạn số pages/iterations; không chỉ timeout từng command.
+A Mongo cursor over 100 batches or a Redis `SCAN` over 1,000 iterations can run far too long even if each individual fetch has a 2-second timeout. Enforce an end-to-end deadline and cap total pages/iterations, not just per-command timeouts.
 
-### 40.3. Query result không hoàn tất phải được nhận biết
+### 40.3. Incomplete Query Results Must Be Explicit
 
-Nếu đã stream 10 records rồi xảy ra lỗi, client không được hiểu đó là 10 kết quả đầy đủ. SSE/streaming response nên có error/close protocol rõ; bulk export có durable checkpoint và trạng thái partial/failed.
+If 10 records streamed before a failure occurred, the client must never mistake that for 10 complete results. SSE/streaming APIs need explicit error/close protocols; bulk exports need durable checkpoints and explicit partial/failed states.
 
-### 40.4. Write timeout khác read timeout
+### 40.4. Write Timeouts Differ from Read Timeouts
 
-Một mutation đã được server áp dụng nhưng ACK mất có trạng thái UNKNOWN ở client. Đừng retry `$inc`, Redis INCR hoặc CQL counter mù chỉ vì client thấy timeout; cần operation ID, idempotency hoặc read reconciliation.
+A mutation applied by the server whose ACK is lost leaves an `UNKNOWN` state on the client. Never blindly retry `$inc`, Redis `INCR`, or CQL counters just because the client saw a timeout; use operation IDs, idempotency, or read reconciliation.
 
-## 41. Bài tập tình huống
+## 41. Case Exercises
 
-### A. MongoDB JSON operator injection
+### A. MongoDB JSON Operator Injection
 
-Client gửi `{"email":{"$ne":null}}`; backend dùng Document.parse. Thiết kế DTO String và `Filters.eq` có trusted tenant.
+Client sends `{"email":{"$ne":null}}`; backend calls `Document.parse`. Design a String DTO and `Filters.eq` with a trusted tenant.
 
-**Gợi ý:** operator là query structure, không phải email value.
+**Hint:** operators are query structure, not email values.
 
-### B. Graph traversal có LIMIT nhưng vẫn chậm
+### B. Graph Traversal with `LIMIT` That Remains Slow
 
-Neo4j query dùng `*1..4` rồi `RETURN p LIMIT 10` trên supernode.
+Neo4j query uses `*1..4` followed by `RETURN p LIMIT 10` on a supernode.
 
-**Gợi ý:** số paths nở theo branching, output limit không bound DB work; chọn depth/relations/seed cố định và đo DB Hits.
+**Hint:** paths multiply with branching, so output limits do not bound DB work; enforce fixed depths/relations/seeds and measure DB hits.
 
-### C. Đường đi xuyên tenant
+### C. Cross-Tenant Intermediate Path
 
-Đường A1→B1→A2, start/end ở tenant-A, B1 ở tenant-B.
+Path `A1→B1→A2`, start/end in `tenant-A`, `B1` in `tenant-B`.
 
-**Gợi ý:** kiểm intermediate nodes, edge ownership và write-time graph invariants.
+**Hint:** check intermediate nodes, edge ownership, and write-time graph invariants.
 
-### D. LLM-generated Cypher
+### D. LLM-Generated Cypher
 
-LLM trả `MATCH (n) RETURN n` hoặc `CALL apoc.*`; application chỉ dựa vào prompt "đừng chạy query nguy hiểm".
+An LLM returns `MATCH (n) RETURN n` or `CALL apoc.*`; the app relies solely on the prompt "do not run dangerous queries."
 
-**Gợi ý:** validate qua allowed AST/templates + DB least privilege, timeout và quotas.
+**Hint:** compile/validate against allowed ASTs/templates + DB least privilege, timeouts, and quotas.
 
-### E. Cassandra ALLOW FILTERING
+### E. Cassandra `ALLOW FILTERING`
 
-Một API lọc status không thuộc partition key; team thêm `ALLOW FILTERING` để chạy.
+An API filters by a status not in the partition key; the team adds `ALLOW FILTERING` to make it run.
 
-**Gợi ý:** xây table/read model theo access pattern hoặc search store, không mở broad filtering cho UI.
+**Hint:** build query-oriented tables/read models or use a search store; never expose broad filtering to UIs.
 
-### F. Cassandra IN hàng chục nghìn IDs
+### F. Cassandra `IN` with Tens of Thousands of IDs
 
-Client gửi 50.000 user IDs cùng lúc.
+A client sends 50,000 user IDs at once.
 
-**Gợi ý:** max seeds, bounded batch/concurrency, async export và tenant fairness.
+**Hint:** cap max seeds, bound batches/concurrency, use async exports, and enforce tenant fairness.
 
-### G. Redis KEYS trong dashboard
+### G. Redis `KEYS` in Dashboards
 
-Dashboard gọi `KEYS tenant:abc:*` mỗi lần mở trang.
+A dashboard calls `KEYS tenant:abc:*` on every page load.
 
-**Gợi ý:** dù có prefix vẫn quét keyspace; thay bằng materialized sorted set/index hoặc bounded background scan.
+**Hint:** prefixes still scan the whole keyspace; replace with materialized sorted sets/indexes or bounded background scans.
 
-### H. Redis SCAN không phải snapshot
+### H. Redis `SCAN` Is Not a Snapshot
 
-Code đặt COUNT 100 rồi kết luận đã đọc đúng 100 keys duy nhất và nhất quán.
+Code sets `COUNT 100` and concludes it read exactly 100 unique, consistent keys.
 
-**Gợi ý:** COUNT là hint; duplicates và thay đổi keyspace xảy ra; cần dedup/reconciliation.
+**Hint:** `COUNT` is a hint; duplicates and keyspace mutations occur; add deduplication/reconciliation.
 
-### I. Redis Lua script chậm
+### I. Slow Redis Lua Script
 
-Client timeout giữa script đang sửa nhiều keys, retry ngay.
+A client times out mid-way through a multi-key Lua script and retries immediately.
 
-**Gợi ý:** timeout không chứng minh rollback; script cần bounded loops, policy và idempotency.
+**Hint:** timeouts do not prove rollback; scripts need bounded loops, policies, and idempotency.
 
-### J. Mongo $group toàn corpus rồi LIMIT
+### J. Mongo `$group` Over Entire Corpus Before `LIMIT`
 
-Aggregation trả 20 groups nhưng đọc hàng triệu documents.
+An aggregation returns 20 groups after scanning millions of documents.
 
-**Gợi ý:** LIMIT ở cuối quá muộn; precompute/materialize, index/filter, async job.
+**Hint:** trailing `LIMIT` fires too late; precompute/materialize, index/filter, or offload to async jobs.
 
-### K. Tenant quota trên nhiều pods
+### K. Tenant Quotas Across Multiple Pods
 
-Năm pods, mỗi pod có semaphore 4 permits; team tuyên bố global limit=4.
+Five pods each hold a 4-permit semaphore; the team claims a global limit of 4.
 
-**Gợi ý:** local quota không bằng distributed quota; cần global coordination/admission.
+**Hint:** local quotas do not equal distributed quotas; add global coordination/admission control.
 
-### L. Auth chỉ kiểm tenant
+### L. Authorization Checking Only Tenant
 
-User cùng tenant nhưng không được xem tài liệu private, API vẫn trả.
+A user in the same tenant accesses private documents they lack rights to view, and the API returns them.
 
-**Gợi ý:** object-level ACL và field projection, không chỉ tenant predicate.
+**Hint:** enforce object-level ACLs and field projections, not just tenant predicates.
 
-### M. Cursor bị đổi filter
+### M. Cursor Switching Filters
 
-Client dùng cursor page 1 của tenant-A với request page 2 tenant-B/sort khác.
+A client submits page-1's cursor from `tenant-A` with a page-2 request for `tenant-B` or a different sort.
 
-**Gợi ý:** signed cursor, query fingerprint, tenant/user scope, expiry.
+**Hint:** use signed cursors bound to query fingerprints, tenant/user scope, and expiry.
 
-### N. WebFlux export collectList
+### N. WebFlux Export Calling `collectList`
 
-Một HTTP export dùng `collectList()` trên 10 triệu records.
+An HTTP export calls `collectList()` on 10 million records.
 
-**Gợi ý:** streaming bounded batches, async job, backpressure và checkpoint.
+**Hint:** stream bounded batches, use async jobs, backpressure, and checkpoints.
 
-### O. Rate limit không bảo vệ người khác
+### O. Rate Limits Failing to Protect Neighbors
 
-Một query 2 giây hợp lệ; 200 requests cùng lúc khiến tenant khác timeout.
+A valid query takes 2 seconds; 200 concurrent requests cause other tenants to time out.
 
-**Gợi ý:** concurrency/resource admission, queue cap, pool isolation, load shedding.
+**Hint:** enforce concurrency/resource admission control, queue caps, pool isolation, and load shedding.
 
-### P. Validation xảy ra sau query
+### P. Validation Running After the Query
 
-API trả lỗi 422 nhưng Mongo query đã chạy trước đó.
+An API returns 422, yet the MongoDB query already executed beforehand.
 
-**Gợi ý:** validate/authorize/budget phải ở trước DAO; test verifyNoInteractions adapter.
+**Hint:** run validation/authorization/budgets before the DAO; test with `verifyNoInteractions` on adapters.
 
-## 42. Anti-pattern và thay thế
+## 42. Anti-Patterns and Replacements
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Nhận raw Cypher/Mongo JSON/CQL/Lua | Injection/cost escalation | Typed DSL/templates |
-| Bind values nhưng concat field/label | Untrusted identifiers | Enum allowlist |
-| Chỉ kiểm LIMIT | Có thể scan/duyệt rất nhiều | Index, plan, timeout, budget |
-| Chỉ dùng timeout | Concurrency vẫn quá tải | Per-tenant/global admission |
-| Tin tenant ID trong body | Cross-tenant data access | Verified principal |
-| Chỉ kiểm graph endpoint | Path xuyên tenant khác | Intermediate/edge policy |
-| Neo4j unlimited path `*` | Path explosion | Bounded query shapes |
-| LLM raw Cypher vào DB | Prompt-based “security” | Query compiler/allowlist |
+| Accepting raw Cypher/Mongo JSON/CQL/Lua | Injection / cost escalation | Typed DSLs/templates |
+| Binding values while concatenating fields/labels | Untrusted identifiers | Enum allowlists |
+| Checking only `LIMIT` | Huge scans/traversals still run | Indexes, plans, timeouts, budgets |
+| Using only timeouts | Concurrency still saturates DB | Per-tenant/global admission |
+| Trusting `tenantId` in request body | Cross-tenant data access | Verified principal |
+| Checking only graph endpoints | Paths step through other tenants | Intermediate/edge policies |
+| Unlimited Neo4j path `*` | Path explosion | Bounded query shapes |
+| Sending LLM raw Cypher to DB | Prompt-based "security" | Query compiler/allowlist |
 | Mongo `Document.parse(rawBody)` | Operator injection | Typed `Filters` |
-| Mongo arbitrary regex | CPU/unindexed scan | Literal prefix/indexed search |
-| Mongo `$lookup`/`$graphLookup` tùy ý | Fan-out/traversal | Approved pipelines |
+| Arbitrary Mongo regexes | CPU / unindexed scans | Literal prefixes / indexed search |
+| Arbitrary Mongo `$lookup`/`$graphLookup` | Fan-out/traversal overload | Approved pipelines |
 | Deep `skip` | O(offset) cost | Keyset pagination |
-| Cassandra `ALLOW FILTERING` chung | Wide scans | Query-oriented tables |
-| Cassandra `IN` huge list | Hot partitions/concurrency | Bounded batch |
-| Redis `KEYS *` | Blocking keyspace scan | Sorted Set/index/SCAN job |
-| Redis SCAN COUNT coi là snapshot | Sai consistency | Dedup/reconciliation |
-| Redis huge `SMEMBERS` | Memory/network exhaustion | Bounded alternatives |
-| Raw Redis `EVAL` | Resource/security risk | Owned scripts + ACL |
-| `flatMap` không concurrency cap | Pool saturation | Bounded concurrency |
-| `collectList` trên stream vô hạn | JVM OOM | Streaming/page cap |
+| Generic Cassandra `ALLOW FILTERING` | Wide cluster scans | Query-oriented tables |
+| Huge Cassandra `IN` lists | Hot partitions/concurrency spikes | Bounded batches |
+| Redis `KEYS *` | Blocking keyspace scans | Sorted sets/indexes/`SCAN` jobs |
+| Treating Redis `SCAN COUNT` as a snapshot | Broken consistency | Deduplication/reconciliation |
+| Huge Redis `SMEMBERS` | Memory/network exhaustion | Bounded alternatives |
+| Raw Redis `EVAL` | Resource/security risk | Owned scripts + ACLs |
+| Uncapped `flatMap` concurrency | Pool saturation | Bounded concurrency |
+| `collectList` on unbounded streams | JVM OOM | Streaming/page caps |
 | Local semaphore = global quota | Multi-pod overload | Distributed limits |
-| HTTP cancel = server stopped | Orphan heavy queries | DB-side timeout/cleanup |
-| Timeout = empty result | Che incident | Explicit error |
-| Logging raw query/PII | Data leakage | Query template IDs/redaction |
-| Unsigned cursor | Cross-scope reuse | Authenticated scoped token |
-| Heavy jobs chung pool với UI | Starvation | Workload isolation |
+| HTTP cancel = server stopped | Orphaned heavy queries | DB-side timeouts/cleanup |
+| Timeout = empty result | Masks incidents | Explicit errors |
+| Logging raw queries/PII | Data leakage | Query template IDs/redaction |
+| Unsigned cursors | Cross-scope reuse | Authenticated scoped tokens |
+| Sharing pools between heavy jobs and UI | Starvation | Workload isolation |
 
-## 43. Checklist trước khi mở một query endpoint
+## 43. Checklist Before Exposing a Query Endpoint
 
-### 43.1. Input và cấu trúc truy vấn
+### 43.1. Input and Query Structure
 
-- [ ] Có typed DTO/DSL thay vì raw database query?
-- [ ] Input type/length/unknown fields được validate?
-- [ ] Filters/sorts/fields/labels/relations đều allowlisted?
-- [ ] Bound parameters được dùng cho mọi values?
-- [ ] Không cho client chọn arbitrary table/collection/procedure?
-- [ ] Query templates tĩnh có owner/review/version?
-- [ ] Không nhận arbitrary regex/Cypher/Redis scripts từ viewer?
-- [ ] Query shape có predictable index và performance?
+- [ ] Uses typed DTOs/DSLs instead of raw database queries?
+- [ ] Input types, lengths, and unknown fields validated?
+- [ ] Filters, sorts, fields, labels, and relations all allowlisted?
+- [ ] Bound parameters used for all values?
+- [ ] Callers prevented from picking arbitrary tables/collections/procedures?
+- [ ] Static query templates have owners, reviews, and versions?
+- [ ] Viewers cannot submit arbitrary regexes, Cypher, or Redis scripts?
+- [ ] Query shapes have predictable indexes and performance?
 
-### 43.2. Quyền và phạm vi dữ liệu
+### 43.2. Permissions and Data Scope
 
-- [ ] Tenant lấy từ principal đáng tin?
-- [ ] Kiểm role/action trước thực thi?
-- [ ] Có object ACL, không chỉ tenant filter?
-- [ ] Graph check intermediate nodes và edges?
-- [ ] DB service account có least privilege?
-- [ ] Kết quả chỉ có fields được phép?
-- [ ] Cursor có signature/expiry/query fingerprint/tenant scope?
-- [ ] Có reauthorization khi quyền thay đổi trong phiên?
+- [ ] Tenant resolved from trusted principal?
+- [ ] Roles/actions checked prior to execution?
+- [ ] Object-level ACLs enforced beyond tenant filters?
+- [ ] Graph queries check intermediate nodes and edges?
+- [ ] DB service accounts hold least privilege?
+- [ ] Results return only permitted fields?
+- [ ] Cursors carry signatures, expiry, query fingerprints, and tenant scopes?
+- [ ] Reauthorization enforced if permissions change mid-session?
 
-### 43.3. Cost và availability
+### 43.3. Cost and Availability
 
-- [ ] Max page size, output bytes, seed IDs và graph depth?
-- [ ] Giới hạn OR clauses/regex text/aggregation complexity?
-- [ ] DB/server time limit và end-to-end deadline?
-- [ ] Per-user/tenant/global rate và concurrency quota?
-- [ ] Bounded queues và load shedding khi quá tải?
-- [ ] Không coi LIMIT/batchSize/SCAN COUNT là hard cost cap?
-- [ ] Có khảo sát high-degree nodes, hot partitions và big sets?
-- [ ] Reports lớn chạy async với quota và checkpoint?
-- [ ] Resource cleanup khi cancel/error?
-- [ ] Metrics về docs examined/DB Hits/slowlog/pools?
-- [ ] Benchmark fairness giữa tenants?
-- [ ] Alert và incident runbook cho expensive query?
+- [ ] Max page size, output bytes, seed IDs, and graph depth capped?
+- [ ] `OR` clauses, regex text, and aggregation complexity bounded?
+- [ ] DB/server time limits and end-to-end deadlines enforced?
+- [ ] Per-user/tenant/global rate and concurrency quotas active?
+- [ ] Bounded queues and load shedding configured for overload?
+- [ ] Never treating `LIMIT`/`batchSize`/`SCAN COUNT` as hard cost caps?
+- [ ] High-degree nodes, hot partitions, and large sets audited?
+- [ ] Large reports run async with quotas and checkpoints?
+- [ ] Resources cleaned up on cancel/error?
+- [ ] Metrics track docs examined, DB hits, slowlogs, and pools?
+- [ ] Cross-tenant fairness benchmarked?
+- [ ] Alerts and incident runbooks exist for expensive queries?
 
-### 43.4. Test theo từng kho
+### 43.4. Per-Store Testing
 
-- [ ] Neo4j: bounded paths, EXPLAIN, không arbitrary CALL/APOC?
-- [ ] Neo4j: cross-tenant intermediate path test?
-- [ ] MongoDB: reject MQL operator injection, bounded regex?
-- [ ] MongoDB: index/query plan, projection và maxTime?
-- [ ] Cassandra: partition-key queries, no generic ALLOW FILTERING?
-- [ ] Cassandra: paging/token scope, large partition tests?
-- [ ] Redis: tránh KEYS, bounded range, secure Lua?
-- [ ] Redis: SCAN không snapshot, giới hạn admin jobs?
-- [ ] Cross-store: tổng fan-out và concurrency budget?
-- [ ] Có integration/load tests với topology gần production?
+- [ ] Neo4j: bounded paths, `EXPLAIN`, no arbitrary `CALL`/APOC?
+- [ ] Neo4j: cross-tenant intermediate path tests?
+- [ ] MongoDB: reject MQL operator injection, bounded regexes?
+- [ ] MongoDB: index/query plans, projections, and `maxTime`?
+- [ ] Cassandra: partition-key queries, no generic `ALLOW FILTERING`?
+- [ ] Cassandra: paging/token scopes and large-partition tests?
+- [ ] Redis: avoid `KEYS`, bounded ranges, secure Lua?
+- [ ] Redis: recognize `SCAN` is not a snapshot, restrict admin jobs?
+- [ ] Cross-store: total fan-out and concurrency budgets tested?
+- [ ] Integration/load tests run against production-like topologies?
 
-## 44. Ghi nhớ
+## 44. Key Takeaways
 
-- **Truy vấn hợp lệ vẫn có thể làm nghẽn dịch vụ.** Phải giới hạn cú pháp, phạm vi quyền và tài nguyên.
-- **Prepared/bound parameters bảo vệ giá trị**, không thay việc allowlist field names, labels, relations, procedures và query templates.
-- **LIMIT chỉ giới hạn kết quả**, không bảo đảm số documents examined, DB Hits hay số paths nhỏ.
-- **Graph depth nhỏ vẫn có thể nổ tổ hợp** trên supernodes; cần anchored, bounded traversals, plan review và quota.
-- **MongoDB NoSQL injection** thường xuất hiện khi JSON operator từ client được biến thành BSON filter; hãy build bằng typed Filters.
-- **Cassandra queries cần bám partition key**, không dùng ALLOW FILTERING như fallback cho mọi yêu cầu.
-- **Redis KEYS, huge sets, repeated SCAN và Lua scripts** có thể làm nghẽn server; thiết kế read model và server-side limits.
-- **Tenant filtering chưa đủ authorization** nếu còn ACL object-level hoặc đường đi qua node trung gian khác tenant.
-- **Server timeout, driver timeout và HTTP timeout có semantics khác nhau**; cancel không luôn undo DB operation.
-- **Một semaphore theo pod không phải global rate limit**; cần fairness và budget xuyên nhiều instances.
-- **Đo chi phí thực tế**, không chỉ số rows trả về: query plans, DB Hits, examined docs, hot partitions, slowlogs, bytes, pools và P99.
+- **Valid queries can still saturate a service.** Constrain syntax, permission scopes, and resources.
+- **Prepared/bound parameters protect values**, never replacing allowlists for field names, labels, relations, procedures, and query templates.
+- **`LIMIT` caps output only**, not examined documents, DB hits, or path counts.
+- **Small graph depths can still explode combinatorially** on supernodes; use anchored, bounded traversals, plan reviews, and quotas.
+- **MongoDB NoSQL injection** arises when client JSON operators become BSON filters; build with typed `Filters`.
+- **Cassandra queries must follow partition keys**, never using `ALLOW FILTERING` as a fallback for arbitrary requests.
+- **Redis `KEYS`, huge sets, repeated `SCAN`s, and Lua scripts** can stall the server; design read models and server-side limits.
+- **Tenant filtering alone is incomplete authorization** when object-level ACLs or cross-tenant intermediate paths exist.
+- **Server, driver, and HTTP timeouts have distinct semantics**; client cancellations do not always abort DB operations.
+- **A per-pod semaphore is not a global rate limit**; enforce fairness and budgets across all instances.
+- **Measure real cost**, not only returned rows: query plans, DB hits, examined docs, hot partitions, slowlogs, bytes, pools, and p99.
 
-## 45. Tài liệu tham khảo
+## 45. References
 
-Cần xác minh theo phiên bản server/driver và topology của project trước khi áp dụng API, limit hay privilege rules:
+Verify against your project's server/driver versions and topology before applying APIs, limits, or privilege rules:
 
 - [Neo4j Cypher — Planning and tuning, EXPLAIN/PROFILE](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/)
 - [Neo4j Cypher — Variable-length patterns](https://neo4j.com/docs/cypher-manual/current/patterns/variable-length-patterns/)
@@ -2191,4 +2191,4 @@ Cần xác minh theo phiên bản server/driver và topology của project trư�
 - [OWASP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html)
 - [OWASP API4: Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/)
 
-**Phạm vi kiểm chứng:** Bài gồm threat model, thiết kế guardrails, ví dụ Java và kế hoạch kiểm thử. Các giới hạn nêu trong bài là ví dụ policy, không phải default của engine. Tính đúng đắn API và hiệu năng thực tế cần xác nhận trong bước Content QA và integration/load tests trên đúng server, SDK, topology và dữ liệu sử dụng.
+**Verification scope:** This lesson covers threat models, guardrail designs, Java examples, and test plans. Limits stated herein are illustrative policies, not engine defaults. Exact API correctness and real performance must be verified during Content QA and integration/load tests on your target servers, SDKs, topology, and data.

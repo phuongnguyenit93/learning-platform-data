@@ -1,14 +1,14 @@
-﻿# Triển khai có kiểm soát khi thay chính sách chuyển kiểu hoặc giới hạn
+﻿# Controlled Rollout When Changing Coercion Policies or Limits
 
-Thay đổi chính sách chuyển kiểu (coercion) hoặc giới hạn đọc của Jackson có thể làm thay đổi request nào được chấp nhận, request nào bị từ chối và lượng tài nguyên mà một payload có thể tiêu thụ. Một cấu hình tưởng như nhỏ, chẳng hạn từ chối chuỗi số gửi vào field Integer hoặc giảm giới hạn độ dài string, có thể ảnh hưởng nhiều client cùng lúc. Nếu thay đổi trực tiếp trên mapper dùng chung mà không kiểm kê contract và theo dõi traffic, lỗi chỉ xuất hiện sau khi triển khai production.
+Changing Jackson's type coercion policy or read limits can alter which requests are accepted, which are rejected, and how many resources a single payload can consume. A seemingly small configuration tweak—such as rejecting numeric strings sent to an `Integer` field or lowering the maximum string length—can impact many clients simultaneously. Applying changes directly to a shared mapper without inventorying contracts and monitoring traffic means failures surface only after production deployment.
 
-Triển khai an toàn cần coi cấu hình Jackson là một phần của API contract. Trước khi thay đổi, xác định mapper nào đang được dùng, endpoint nào chịu ảnh hưởng, dữ liệu thực tế có hình dạng ra sao và client nào còn dựa vào coercion cũ. Sau đó chuẩn bị test tương thích, đo tỷ lệ input cũ, triển khai theo từng nhóm traffic và có cách quay lại cấu hình trước nếu error rate hoặc latency vượt ngưỡng.
+A safe rollout treats Jackson configuration as part of the API contract. Before changing anything, identify which mappers are in use, which endpoints are affected, what real traffic looks like, and which clients still rely on legacy coercion. Then prepare compatibility tests, measure legacy input rates, roll out by traffic cohort, and keep a path to revert to the previous configuration if error rates or latencies cross thresholds.
 
-Với giới hạn parser, cần kiểm soát nhiều tầng: kích thước body ở HTTP/gateway, giới hạn token và nesting trong Jackson, giới hạn số phần tử và invariant ở DTO/domain. Không có một giới hạn đơn lẻ nào bảo vệ toàn bộ pipeline. Cấu hình phải được quản lý tập trung, bất biến sau khi mapper bắt đầu được dùng và có version để có thể so sánh giữa các lần triển khai.
+For parser limits, enforce defense across multiple layers: body size at HTTP/gateway, token and nesting limits in Jackson, and element counts and invariants in DTOs/domains. No single limit protects the entire pipeline. Configuration must be managed centrally, remain immutable once the mapper begins serving, and be versioned so it can be compared across deployments.
 
-## 1. Vì sao thay đổi coercion hoặc parser limit có rủi ro?
+## 1. Why Is Changing Coercion or Parser Limits Risky?
 
-Jackson chuyển token JSON sang kiểu Java theo quy tắc coercion. Một ứng dụng có thể đang chấp nhận input linh hoạt như:
+Jackson converts JSON tokens to Java types according to coercion rules. An application may currently accept flexible inputs such as:
 
 ```json
 {
@@ -18,83 +18,83 @@ Jackson chuyển token JSON sang kiểu Java theo quy tắc coercion. Một ứn
 }
 ```
 
-Nếu chính sách mới yêu cầu quantity phải là JSON number, enabled phải là JSON boolean và price phải là integer/decimal đúng kiểu, một số request trước đây thành công có thể bắt đầu thất bại. Đó có thể là thay đổi đúng về contract, nhưng cần biết client nào đang gửi dữ liệu cũ.
+If the new policy requires `quantity` to be a JSON number, `enabled` to be a JSON boolean, and `price` to be a strictly typed integer/decimal, previously succeeding requests may begin failing. That may be the right contract change, yet you must know which clients still send legacy formats.
 
-Tương tự, giảm giới hạn đọc từ một giá trị rất lớn xuống thấp hơn có thể chặn payload bất thường, nhưng cũng có thể từ chối một request hợp lệ chứa mô tả dài, danh sách lớn hoặc JSON lồng sâu. Tăng giới hạn cũng có rủi ro: payload lớn hơn có thể làm tăng allocation, thời gian parse và áp lực GC.
+Similarly, lowering a read limit from a very large value blocks abnormal payloads, yet can also reject legitimate requests containing long descriptions, large lists, or deeply nested JSON. Raising limits also carries risk: larger payloads increase allocations, parse times, and GC pressure.
 
-Các tác động thường gặp:
+Common impacts:
 
-- Request trước đây được coercion thành công nay trả lỗi 400.
-- Request có string/number/array vượt giới hạn nay bị từ chối.
-- Client cũ và mới gửi cùng một field theo hai kiểu khác nhau.
-- Một mapper dùng chung thay đổi hành vi của nhiều endpoint không liên quan.
-- Parser từ chối request trước khi Bean Validation có thể kiểm tra DTO.
-- Error rate, retry rate hoặc queue backlog tăng sau rollout.
-- Giới hạn mới ảnh hưởng log ingestion, event consumer hoặc batch job dù thay đổi ban đầu chỉ nhắm HTTP API.
+- Requests previously coerced successfully now return `400` errors.
+- Requests with strings/numbers/arrays exceeding limits are rejected.
+- Old and new clients send the same field using two different types.
+- A shared mapper changes behavior across unrelated endpoints.
+- The parser rejects requests before Bean Validation can inspect the DTO.
+- Error rates, retry rates, or queue backlogs rise after rollout.
+- New limits affect log ingestion, event consumers, or batch jobs even though the change targeted only HTTP APIs.
 
-Vì vậy, không triển khai thay đổi parser policy như một refactor nội bộ không ảnh hưởng tương thích. Đây là một thay đổi hành vi có thể quan sát được từ phía producer/consumer.
+Therefore, never roll out parser policy changes as an internal compatibility-free refactor. They are observable behavioral changes for producers and consumers.
 
-## 2. Xác định chính sách hiện tại trước khi sửa
+## 2. Identifying Current Policy Before Editing
 
-Trước khi chỉnh mapper, cần biết chính xác cấu hình đang chạy. Jackson có nhiều nguồn cấu hình:
+Before editing mappers, determine the exact running configuration. Jackson draws settings from multiple sources:
 
-- ObjectMapper được tạo trực tiếp trong code.
-- Spring Boot auto-configuration và application properties.
-- Jackson2ObjectMapperBuilder customizer.
-- Module hoặc mix-in được đăng ký.
-- ObjectReader/ObjectWriter có feature riêng.
-- JsonFactory có StreamReadConstraints và parser feature.
-- Annotation trên DTO như JsonFormat, JsonSetter, JsonDeserialize.
-- Custom deserializer/coercion config theo logical type hoặc class.
+- `ObjectMapper` instantiated directly in code.
+- Spring Boot auto-configuration and application properties.
+- `Jackson2ObjectMapperBuilder` customizers.
+- Registered modules or mix-ins.
+- `ObjectReader`/`ObjectWriter` with per-instance features.
+- `JsonFactory` with `StreamReadConstraints` and parser features.
+- Annotations on DTOs such as `JsonFormat`, `JsonSetter`, `JsonDeserialize`.
+- Custom deserializers/coercion config by logical type or class.
 
-Không chỉ tìm new ObjectMapper. Trong Spring, controller có thể nhận mapper được cấu hình qua message converter; service khác có thể tự tạo mapper riêng; consumer Kafka có thể dùng mapper độc lập.
+Do not search only for `new ObjectMapper`. In Spring, controllers may receive mappers configured via message converters; another service may build its own mapper; Kafka consumers may use independent mappers.
 
-### 2.1. Lập danh sách mapper và boundary
+### 2.1. Inventorying Mappers and Boundaries
 
-Tạo inventory cho từng đường đọc dữ liệu:
+Build an inventory per data-reading path:
 
-| Boundary | Mapper/factory | DTO hoặc schema | Consumer | Cấu hình đáng chú ý |
+| Boundary | Mapper/Factory | DTO or Schema | Consumer | Key Settings |
 |---|---|---|---|---|
-| REST public API | Spring MVC converter | Request DTO | Mobile/web/partner | Coercion, unknown fields, body limit |
-| Internal REST | Mapper nội bộ | Command DTO | Service khác | Strict types, version |
+| Public REST API | Spring MVC converter | Request DTO | Mobile/web/partner | Coercion, unknown fields, body limit |
+| Internal REST | Internal mapper | Command DTO | Other services | Strict types, version |
 | Kafka consumer | JSON/CBOR mapper | Event DTO | Producer service | Schema/version, payload limit |
-| Batch import | Mapper riêng | Import record | File producer | Document size, collection count |
-| Admin endpoint | Mapper/API converter | Admin DTO | Operator | Strict parsing, audit |
+| Batch import | Dedicated mapper | Import record | File producer | Document size, collection count |
+| Admin endpoint | API mapper/converter | Admin DTO | Operator | Strict parsing, audit |
 
-Đừng giả định mọi boundary cần cùng một mức strictness. Public API có thể cần compatibility trong giai đoạn chuyển đổi; file import không tin cậy có thể cần giới hạn nhỏ hơn; event consumer cần hỗ trợ nhiều schema version.
+Do not assume every boundary needs the exact same strictness. Public APIs may need compatibility during transitions; untrusted file imports may need tighter limits; event consumers need multi-schema-version support.
 
-### 2.2. Xác nhận mapper thực sự được Spring sử dụng
+### 2.2. Confirming Which Mapper Spring Actually Uses
 
-Trong Spring MVC, request body được đọc bởi HttpMessageConverter phù hợp với Content-Type. Có thể có nhiều converter và nhiều ObjectMapper. Nếu endpoint nhận JSON, kiểm tra converter JSON được đăng ký và mapper gắn với converter đó.
+In Spring MVC, request bodies are read by the `HttpMessageConverter` matching `Content-Type`. Multiple converters and multiple `ObjectMapper`s may exist. For JSON endpoints, inspect the registered JSON converter and the mapper bound to it.
 
-Một cấu hình mapper riêng được tạo trong service không nhất thiết ảnh hưởng @RequestBody. Ngược lại, thay mapper toàn cục có thể ảnh hưởng cả endpoint không nằm trong phạm vi dự định.
+A custom mapper constructed inside a service does not necessarily affect `@RequestBody`. Conversely, modifying a global mapper can affect endpoints outside the intended scope.
 
-Trong integration test, kiểm tra qua MockMvc hoặc WebTestClient phù hợp với stack. Unit test tạo mapper mới chỉ chứng minh mapper đó, không chứng minh mapper production.
+In integration tests, verify through `MockMvc` or `WebTestClient` matching your stack. Unit tests instantiating a fresh mapper prove only that mapper, not the production mapper.
 
-## 3. Coercion trong Jackson
+## 3. Coercion in Jackson
 
-Coercion là việc chuyển một JSON token sang kiểu Java khác với token type tự nhiên. Ví dụ, token string "42" được chuyển thành Integer 42, hoặc token number 1 được chuyển thành Boolean theo một số cấu hình.
+Coercion is converting a JSON token into a Java type different from the token's natural type—for instance, converting the string `"42"` to `Integer` `42`, or number `1` to `Boolean` under certain settings.
 
-Coercion có thể hữu ích với dữ liệu legacy, nhưng nó làm contract kém rõ ràng nếu producer gửi kiểu không nhất quán. Khi hệ thống có nhiều client, cần quyết định coercion nào được chấp nhận và coercion nào phải bị từ chối.
+Coercion helps with legacy data, yet blurs contracts when producers send inconsistent types. When serving multiple clients, decide explicitly which coercions are allowed and which must be rejected.
 
-### 3.1. Các token shape cần quan tâm
+### 3.1. Token Shapes to Watch
 
-| JSON token | Ví dụ | Kiểu đích có thể bị ảnh hưởng |
+| JSON Token | Example | Target Types Potentially Affected |
 |---|---|---|
-| String | "12" | Integer, decimal, boolean, enum, date |
-| Integer | 12 | String, enum ordinal, boolean theo cấu hình |
-| Float | 12.5 | Integer nếu float-to-int được cho phép |
-| Boolean | true | Một số scalar type nếu coercion được cho phép |
-| Null | null | Reference, primitive hoặc policy setter |
-| Array | [12] | Single value as array / unwrap single value |
-| Object | {} | POJO, map hoặc empty-object coercion |
-| Empty string | "" | Null/empty/default tùy target và config |
+| String | `"12"` | Integer, decimal, boolean, enum, date |
+| Integer | `12` | String, enum ordinal, boolean depending on config |
+| Float | `12.5` | Integer if float-to-int is permitted |
+| Boolean | `true` | Certain scalar types if coercion is enabled |
+| Null | `null` | Reference, primitive, or setter policy |
+| Array | `[12]` | Single value as array / unwrap single value |
+| Object | `{}` | POJO, map, or empty-object coercion |
+| Empty string | `""` | Null/empty/default depending on target and config |
 
-Không nên bật hoặc tắt coercion chung chỉ vì một ví dụ. Xác định logical type và input shape cụ thể cần kiểm soát.
+Do not enable or disable coercion globally based on a single example. Identify the specific logical types and input shapes you want to control.
 
-### 3.2. Tắt một số coercion phổ biến
+### 3.2. Disabling Common Coercions
 
-Jackson cung cấp các feature có phạm vi cụ thể. Ví dụ, nếu integer field không được nhận floating-point token:
+Jackson offers scoped features. For example, if integer fields must reject floating-point tokens:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -102,7 +102,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Nếu enum không được nhận numeric ordinal:
+If enums must reject numeric ordinals:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -110,13 +110,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Nếu API không muốn một scalar tự động được bọc thành array, giữ ACCEPT_SINGLE_VALUE_AS_ARRAY ở trạng thái tắt. Nếu không muốn array một phần tử được unwrap thành scalar, giữ UNWRAP_SINGLE_VALUE_ARRAYS ở trạng thái tắt.
+If an API must not automatically wrap a scalar into an array, keep `ACCEPT_SINGLE_VALUE_AS_ARRAY` disabled. If a single-element array must not unwrap into a scalar, keep `UNWRAP_SINGLE_VALUE_ARRAYS` disabled.
 
-Các feature này có default và tương tác phụ thuộc version/cấu hình. Hãy kiểm tra version Jackson đang chạy và test behavior bằng input thật. Không dựa vào trí nhớ về default của một version khác.
+Defaults and interactions for these features depend on version and configuration. Check your running Jackson version and test behavior with real inputs. Never rely on memory of another version's defaults.
 
-### 3.3. CoercionConfig theo logical type
+### 3.3. `CoercionConfig` by Logical Type
 
-Jackson 2.x có API CoercionConfig để định nghĩa hành vi theo logical type và input shape. Ví dụ minh họa từ chối string cho integer:
+Jackson 2.x provides `CoercionConfig` to define behavior per logical type and input shape. Illustrative example rejecting strings for integers:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder().build();
@@ -125,44 +125,44 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Có thể đặt policy khác cho empty string:
+You can set a separate policy for empty strings:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ```
 
-Các action phổ biến gồm:
+Common actions include:
 
-| CoercionAction | Ý nghĩa |
+| `CoercionAction` | Meaning |
 |---|---|
-| Fail | Từ chối input shape đó |
-| TryConvert | Thử chuyển đổi theo deserializer |
-| AsNull | Diễn giải thành null |
-| AsEmpty | Dùng empty value của kiểu đích |
+| `Fail` | Reject that input shape |
+| `TryConvert` | Attempt conversion via deserializer |
+| `AsNull` | Interpret as `null` |
+| `AsEmpty` | Use target type's empty value |
 
-CoercionInputShape có các dạng như String, Integer, Float, Boolean, Array, Object, Binary, EmptyString, EmptyArray và EmptyObject. Danh sách cụ thể phụ thuộc Jackson version.
+`CoercionInputShape` includes shapes like `String`, `Integer`, `Float`, `Boolean`, `Array`, `Object`, `Binary`, `EmptyString`, `EmptyArray`, and `EmptyObject`. Exact options depend on Jackson version.
 
-CoercionConfig giúp kiểm soát policy chi tiết hơn một feature toàn cục. Tuy nhiên, cấu hình theo logical type có thể ảnh hưởng nhiều class. Nếu chỉ một property cần rule riêng, cân nhắc custom deserializer hoặc DTO type riêng để tránh thay đổi các boundary không liên quan.
+`CoercionConfig` offers finer control than global features. Still, configuring by logical type affects many classes. If only one property needs a special rule, consider a custom deserializer or dedicated DTO type to avoid altering unrelated boundaries.
 
-### 3.4. CoercionConfig theo class
+### 3.4. `CoercionConfig` by Class
 
-Có thể cấu hình theo kiểu Java cụ thể:
+You can configure specific Java types:
 
 ```java
 mapper.coercionConfigFor(Quantity.class)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Đây là hướng phù hợp khi một value object có contract chặt hơn các scalar khác. API cụ thể cần đối chiếu Jackson version và kiểu deserializer đang sử dụng.
+This fits when a value object has a stricter contract than general scalars. Verify exact APIs against your Jackson version and deserializer types.
 
-Không dùng class-level coercion để thay thế validation domain. Coercion quyết định input representation nào có thể chuyển thành object; constructor/factory vẫn cần kiểm tra invariant của giá trị sau khi parse.
+Do not use class-level coercion to replace domain validation. Coercion governs which input representations convert into objects; constructors/factories must still enforce value invariants after parsing.
 
-### 3.5. Empty string và null cần policy riêng
+### 3.5. Empty String and `null` Need Separate Policies
 
-Chuỗi rỗng, whitespace-only và null là ba input khác nhau. Nếu API coi empty string là invalid nhưng cho phép null ở một số field, không nên dùng một cấu hình global làm chúng tương đương.
+Empty strings, whitespace-only strings, and `null` are three distinct inputs. If an API treats empty strings as invalid while allowing `null` on certain fields, do not use a global setting that equates them.
 
-Ví dụ:
+Example:
 
 ```java
 public record UpdateProfileRequest(
@@ -171,88 +171,88 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-displayName có thể bị từ chối bởi @NotBlank sau khi binding; optionalNote có thể cho phép null hoặc chuỗi rỗng theo contract. Nếu bật coercion toàn cục biến empty string thành null, hai field có thể có behavior khác dự kiến.
+`displayName` can be rejected by `@NotBlank` after binding; `optionalNote` may allow `null` or empty strings per contract. Enabling global coercion turning empty strings into `null` can alter behavior differently across those two fields.
 
-Tách parsing policy và validation policy:
+Separate parsing policy from validation policy:
 
-- Parsing: token nào chuyển được sang kiểu Java?
-- Validation: giá trị Java sau binding có hợp lệ không?
-- Domain: giá trị đó có hợp lệ trong trạng thái nghiệp vụ hiện tại không?
+- Parsing: which tokens can convert into Java types?
+- Validation: is the bound Java value valid?
+- Domain: is that value valid in the current business state?
 
-## 4. Kiểm soát coercion theo từng kiểu dữ liệu
+## 4. Controlling Coercion by Data Type
 
-### 4.1. Integer và decimal
+### 4.1. Integers and Decimals
 
-Kiểm tra:
+Check:
 
-- "12" có được nhận thành 12 không?
-- 12.0 có được nhận vào Integer không?
-- 12.7 có bị từ chối hay bị cắt phần thập phân?
-- Giá trị vượt range có gây lỗi rõ ràng không?
-- Empty string và null có khác nhau không?
+- Is `"12"` accepted as `12`?
+- Is `12.0` accepted into `Integer`?
+- Is `12.7` rejected or truncated?
+- Do out-of-range values produce clear errors?
+- Are empty string and `null` handled distinctly?
 
-Với tiền, dùng BigDecimal và quy định scale/precision. Tránh nhận float rồi chuyển sang integer hoặc decimal theo coercion ngầm. Một thay đổi parser policy không thay thế @Digits, @DecimalMin, @DecimalMax hoặc domain validation.
+For money, use `BigDecimal` and specify scale/precision. Avoid accepting floats and implicitly coercing them to integers or decimals. A parser policy change does not replace `@Digits`, `@DecimalMin`, `@DecimalMax`, or domain validation.
 
-### 4.2. Boolean
+### 4.2. Booleans
 
-Một số hệ thống legacy gửi "true", "false", "1" hoặc "0" dưới dạng string. Nếu contract mới yêu cầu JSON boolean token, cần xác định rõ những dạng cũ còn được hỗ trợ trong giai đoạn chuyển đổi.
+Some legacy systems send `"true"`, `"false"`, `"1"`, or `"0"` as strings. If the new contract requires JSON boolean tokens, identify which legacy forms must remain supported during transition.
 
-Không giả định mọi dạng string/number boolean đều được Jackson chấp nhận giống nhau. Viết test với từng token shape trên đúng mapper.
+Never assume all string/number boolean forms are accepted identically by Jackson. Write tests for each token shape on the exact mapper.
 
-### 4.3. Enum
+### 4.3. Enums
 
-Nếu enum được đọc từ string, quyết định cách xử lý:
+When enums are read from strings, decide how to handle:
 
-- Tên enum đúng.
-- Tên không biết.
-- Chuỗi rỗng.
-- Null.
-- Numeric ordinal.
-- Case khác nhau.
+- Valid enum names.
+- Unknown names.
+- Empty strings.
+- `null`.
+- Numeric ordinals.
+- Case variations.
 
-Không dùng ordinal làm contract lâu dài vì thứ tự constant có thể thay đổi. Nếu cần tolerant handling cho enum mới, cân nhắc unknown sentinel hoặc custom deserializer có quy tắc rõ ràng. Test unknown value để không vô tình biến lỗi thành một trạng thái mặc định nguy hiểm.
+Do not use ordinals as a long-term contract because constant order can change. If tolerant handling is needed for new enum values, consider an unknown sentinel or custom deserializer with clear rules. Test unknown values so errors do not silently collapse into dangerous default states.
 
-### 4.4. Date/time
+### 4.4. Dates and Times
 
-Thay đổi date coercion hoặc format có thể làm client cũ gửi timestamp number trong khi client mới gửi ISO-8601 string. Dùng Java Time module và JsonFormat/formatter rõ ràng. Xác định timezone, offset, precision và đơn vị epoch nếu nhận number.
+Changing date coercion or formats can cause old clients to send numeric timestamps while new clients send ISO-8601 strings. Use the Java Time module and explicit `JsonFormat`/formatters. Define timezone, offset, precision, and epoch units if numbers are accepted.
 
-Không triển khai thay đổi format ngày giờ cùng lúc với thay đổi coercion scalar nếu chưa có test riêng; nếu request fail, sẽ khó xác định nguyên nhân.
+Do not roll out date/time format changes at the same time as scalar coercion changes without separate tests; if requests fail, pinpointing the cause becomes difficult.
 
-### 4.5. Array và collection
+### 4.5. Arrays and Collections
 
-Các policy như ACCEPT_SINGLE_VALUE_AS_ARRAY có thể khiến:
+Policies like `ACCEPT_SINGLE_VALUE_AS_ARRAY` can allow:
 
 ```json
 {"tags": "java"}
 ```
 
-được chuyển thành list một phần tử, trong khi contract mong muốn:
+to convert into a one-element list, while the contract expects:
 
 ```json
 {"tags": ["java"]}
 ```
 
-Nếu tắt coercion này, client gửi scalar sẽ bị từ chối. Kiểm tra cả array rỗng, array có null element, array quá nhiều phần tử và nested arrays.
+Disabling this coercion rejects clients sending scalars. Test empty arrays, arrays with `null` elements, oversized arrays, and nested arrays.
 
-### 4.6. Object và map
+### 4.6. Objects and Maps
 
-Empty object {} có thể tạo POJO với default values hoặc map rỗng. Một object token gửi vào scalar field thường là lỗi binding, nhưng custom deserializer có thể thay đổi hành vi. Test object rỗng, object lồng sâu, map có nhiều entry và key quá dài.
+An empty object `{}` may instantiate a POJO with default values or an empty map. An object token sent to a scalar field is normally a binding error, though custom deserializers can alter behavior. Test empty objects, deeply nested objects, maps with many entries, and oversized keys.
 
-## 5. Giới hạn đọc của Jackson
+## 5. Jackson Read Limits
 
-Jackson Core cung cấp StreamReadConstraints để giới hạn một số đặc tính của input trước khi databinding tạo object. API này được giới thiệu trong Jackson Core 2.15; kiểm tra module version nếu ứng dụng dùng API cũ.
+Jackson Core provides `StreamReadConstraints` to restrict certain input properties before databinding allocates objects. This API was introduced in Jackson Core 2.15; check module versions if using an older line.
 
-Các giới hạn thường cần xem xét:
+Limits commonly needing attention:
 
 - Maximum nesting depth.
 - Maximum string length.
 - Maximum number token length.
 
-Một số version mới có thể bổ sung thêm loại constraint. Chỉ cấu hình các API có trong version dependency của ứng dụng.
+Newer versions may add additional constraint types. Configure only APIs available in your application's dependency version.
 
-### 5.1. Cấu hình StreamReadConstraints
+### 5.1. Configuring `StreamReadConstraints`
 
-Ví dụ:
+Example:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -268,38 +268,38 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các con số trên chỉ minh họa cách cấu hình, không phải giá trị khuyến nghị cho mọi ứng dụng. Chọn limit từ payload hợp lệ lớn nhất đã đo, cộng biên an toàn hợp lý, và đặt ngưỡng theo từng boundary nếu nhu cầu khác nhau.
+These numbers illustrate configuration syntax, not universal recommended values. Derive limits from the largest measured valid payload plus a reasonable safety margin, and set thresholds per boundary where requirements differ.
 
-Giới hạn string length tính theo cách Jackson Core định nghĩa cho token, không phải luôn đồng nhất với số byte HTTP hoặc số ký tự người dùng nhìn thấy. Unicode, encoding và compression khiến các con số này khác nhau.
+String length limits follow Jackson Core's token length definition, which does not always equal HTTP byte counts or user-perceived characters. Unicode, encoding, and compression make those numbers diverge.
 
-### 5.2. Giới hạn document size ở transport
+### 5.2. Document Size Limits at Transport
 
-StreamReadConstraints không thay thế giới hạn kích thước HTTP request body. Cần đặt giới hạn ở:
+`StreamReadConstraints` does not replace HTTP request body size limits. Enforce limits at:
 
-- API gateway hoặc reverse proxy.
-- Servlet container/server.
-- Multipart/upload handler nếu có.
-- Message broker hoặc consumer client.
-- Application layer trước khi buffer toàn bộ body nếu tự đọc stream.
+- API gateways or reverse proxies.
+- Servlet containers/servers.
+- Multipart/upload handlers if applicable.
+- Message brokers or consumer clients.
+- The application layer before buffering the entire body if reading streams manually.
 
-Giới hạn ở gateway giúp chặn sớm payload quá lớn trước khi nó tiêu thụ tài nguyên trong JVM. Nhưng vẫn cần limit trong application vì không phải mọi đường vào đều đi qua cùng gateway.
+Gateway limits block oversized payloads early before they consume JVM resources. Still, enforce limits inside the application because not all traffic paths pass through the same gateway.
 
-### 5.3. Giới hạn số phần tử collection
+### 5.3. Collection Element Count Limits
 
-Một JSON array có thể chứa rất nhiều phần tử nhỏ mà từng string/number đều nằm trong limit:
+A JSON array can contain huge numbers of small elements whose individual strings/numbers all stay within token limits:
 
 ```json
 {"ids": [1, 2, 3, 4, 5]}
 ```
 
-StreamReadConstraints không thay thế một giới hạn domain cụ thể về số phần tử. Dùng:
+`StreamReadConstraints` does not replace domain-specific element count limits. Use:
 
-- Bean Validation như @Size(max = ...).
-- Constructor/factory kiểm tra kích thước nếu invariant thuộc domain.
-- Custom deserializer khi cần dừng đọc sớm trước khi tạo collection quá lớn.
-- Giới hạn request body để đặt trần tổng thể.
+- Bean Validation such as `@Size(max = ...)`.
+- Constructors/factories checking size when invariants belong to the domain.
+- Custom deserializers when you must abort reading early before allocating a huge collection.
+- Request body limits to impose an overall ceiling.
 
-Ví dụ:
+Example:
 
 ```java
 public record BulkLookupRequest(
@@ -309,61 +309,61 @@ public record BulkLookupRequest(
 ) {}
 ```
 
-Bean Validation chạy sau binding, nên nó không ngăn Jackson tạo một list rất lớn trước khi validator từ chối. Với payload có nguy cơ lớn, kết hợp body limit và custom streaming/count limit để giới hạn allocation trong lúc parse.
+Bean Validation runs after binding, so it does not prevent Jackson from building a huge list before the validator rejects it. For payloads with high-volume risk, combine body limits with custom streaming/count caps to bound allocation during parsing.
 
-### 5.4. Giới hạn nesting và cấu trúc đệ quy
+### 5.4. Nesting Limits and Recursive Structures
 
-Nested object sâu có thể gây áp lực stack, CPU và memory:
+Deeply nested objects can stress stack, CPU, and memory:
 
 ```json
 {"node":{"child":{"child":{"child":{}}}}}
 ```
 
-Giới hạn maxNestingDepth ở parser giúp chặn độ sâu trước khi binding toàn bộ object graph. Ngoài ra, domain model có thể cần giới hạn depth riêng nếu một field cho phép tree structure.
+`maxNestingDepth` at the parser caps depth before binding the entire object graph. Additionally, domain models may need their own depth cap if a field permits tree structures.
 
-Không đặt depth quá thấp nếu format hợp lệ có nested data thực tế; đo payload production và test boundary ở mức ngay dưới, bằng và vượt limit.
+Do not set depth too low if valid formats have legitimate nesting; measure production payloads and test boundaries right below, at, and above the limit.
 
-### 5.5. Number length và numeric range là hai kiểm tra khác nhau
+### 5.5. Number Length and Numeric Range Are Two Separate Checks
 
-maxNumberLength giới hạn độ dài token số trong JSON. Nó không thay thế kiểm tra range của kiểu đích hoặc nghiệp vụ:
+`maxNumberLength` bounds the length of a numeric token in JSON. It does not replace type-range or business checks:
 
-- Một số token ngắn vẫn có thể vượt Integer range.
-- Một decimal token dài có thể nằm trong giới hạn parser nhưng vượt precision cho phép.
-- Một số rất lớn có thể được đọc vào BigInteger nhưng không hợp lệ với domain.
+- A short numeric token can still exceed the `Integer` range.
+- A long decimal token may pass parser limits yet exceed permitted precision.
+- A huge number may parse into `BigInteger` yet remain invalid for the domain.
 
-Dùng parser limit để giới hạn chi phí đọc; dùng type binding và validation/domain để kiểm tra giá trị.
+Use parser limits to cap read cost; use type binding and validation/domain logic to verify values.
 
-## 6. Giới hạn ở nhiều tầng
+## 6. Multi-Layer Limits
 
-Một chính sách an toàn thường có nhiều lớp:
+A sound safety policy spans multiple layers:
 
-| Tầng | Giới hạn ví dụ | Mục tiêu |
+| Layer | Example Limit | Goal |
 |---|---|---|
-| Gateway/proxy | Body bytes, timeout, rate limit | Chặn request quá lớn trước JVM |
-| HTTP server | Request size, connection/read timeout | Bảo vệ server resources |
-| Jackson Core | Nesting, string length, number length | Chặn token/pathological structure |
-| Databinding | Coercion, unknown property, duplicate detection | Bảo vệ contract type |
-| DTO validation | List size, text length, range | Kiểm tra request sau binding |
-| Domain/service | Quota, batch count, business bounds | Bảo vệ nghiệp vụ và trạng thái |
-| Storage/queue | Record size, retention, batch limit | Tránh đẩy dữ liệu quá lớn xuống hạ tầng |
+| Gateway/proxy | Body bytes, timeout, rate limit | Block oversized requests before the JVM |
+| HTTP server | Request size, connection/read timeout | Protect server resources |
+| Jackson Core | Nesting, string length, number length | Block oversized tokens/pathological structures |
+| Databinding | Coercion, unknown properties, duplicate detection | Protect type contracts |
+| DTO validation | List size, text length, range | Validate requests after binding |
+| Domain/service | Quotas, batch counts, business bounds | Protect business logic and state |
+| Storage/queue | Record size, retention, batch limit | Avoid pushing oversized data into infrastructure |
 
-Các lớp không thay thế nhau. Ví dụ @Size(max=500) không ngăn parser cấp phát list một triệu phần tử trước khi validator chạy. Ngược lại, body limit không đảm bảo email hợp lệ hoặc amount nằm trong business range.
+Layers do not substitute for each other. For example, `@Size(max=500)` does not stop the parser from allocating a one-million-element list before validation runs. Conversely, body limits do not guarantee valid emails or in-range amounts.
 
-### 6.1. Chú ý decompression
+### 6.1. Watch Decompression
 
-Nếu gateway hoặc ứng dụng nhận compressed request, giới hạn compressed bytes có thể nhỏ trong khi decompressed bytes rất lớn. Cần kiểm soát kích thước sau giải nén và tỷ lệ nén ở tầng hỗ trợ decompression. Không để client gửi payload nhỏ nhưng mở rộng thành dữ liệu khổng lồ trước khi Jackson đọc.
+If the gateway or application accepts compressed requests, compressed byte limits may appear small while decompressed bytes are huge. Control post-decompression size and compression ratios at the decompression layer. Never allow clients to send tiny payloads that expand into massive data before Jackson reads them.
 
-### 6.2. Chú ý streaming và buffering
+### 6.2. Watch Streaming and Buffering
 
-Nếu controller nhận @RequestBody SomeDto, converter sẽ đọc body và tạo object. Nếu ứng dụng buffer toàn bộ body để log rồi lại parse, memory cost có thể tăng gấp đôi hoặc hơn. Tránh đọc body nhiều lần không cần thiết.
+If a controller receives `@RequestBody SomeDto`, the converter reads the body and builds the object. If the application buffers the full body to log it and then parses again, memory cost doubles or worse. Avoid reading bodies multiple times unnecessarily.
 
-Với file import lớn, cân nhắc streaming parser và xử lý từng record thay vì deserialize toàn bộ file thành một collection. Streaming cũng cần giới hạn số record, tổng byte, thời gian và kích thước từng record.
+For large file imports, consider a streaming parser processing records one by one instead of deserializing the whole file into one collection. Streaming also needs limits on record count, total bytes, duration, and per-record size.
 
-## 7. Quản lý cấu hình mapper tập trung
+## 7. Centralized Mapper Configuration Management
 
-Mapper cần được cấu hình hoàn chỉnh trước khi chia sẻ cho nhiều thread. ObjectMapper được thiết kế để tái sử dụng sau khi cấu hình; không thay đổi coercion/feature động trên instance đang xử lý request.
+Mappers must be fully configured before being shared across threads. `ObjectMapper` is designed for reuse once configured; do not mutate coercion/features dynamically on an instance serving requests.
 
-Tạo factory/configuration class:
+Create a factory/configuration class:
 
 ```java
 public final class JsonMapperFactory {
@@ -389,11 +389,11 @@ public final class JsonMapperFactory {
 }
 ```
 
-Đây là profile minh họa. Giá trị phải được điều chỉnh theo contract và version. Nếu cần một mapper cho partner legacy có coercion khác, tạo profile riêng và gắn nó với converter/boundary tương ứng.
+This is an illustrative profile. Adjust values to match your contracts and version. If a legacy partner requires a mapper with different coercion, build a separate profile and bind it to the corresponding converter/boundary.
 
-### 7.1. Dùng ObjectReader cho policy đọc cụ thể
+### 7.1. Using `ObjectReader` for Specific Read Policies
 
-ObjectReader là immutable configuration view phù hợp cho một lần đọc hoặc một nhóm use case:
+`ObjectReader` is an immutable configuration view suited to a single read or specific use case:
 
 ```java
 ObjectReader strictReader = mapper.readerFor(CreateOrderRequest.class)
@@ -401,100 +401,100 @@ ObjectReader strictReader = mapper.readerFor(CreateOrderRequest.class)
     .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
 ```
 
-ObjectReader có thể hữu ích khi cần cấu hình read behavior theo target type mà không mutate mapper gốc. Tuy nhiên, không phải mọi coercion/constraint đều có thể được thay đổi qua reader nếu chúng thuộc JsonFactory/mapper configuration. Với parser constraints, tạo factory/mapper riêng cho profile cần thiết.
+`ObjectReader` helps customize read behavior per target type without mutating the base mapper. However, not every coercion or constraint can be overridden through a reader if it belongs to `JsonFactory`/mapper configuration. For parser constraints, create dedicated factories/mappers per required profile.
 
-### 7.2. Không mutate mapper sau khi ứng dụng đã bắt đầu
+### 7.2. Never Mutate Mappers After the Application Starts
 
-Tránh thay đổi feature trên mapper dùng chung trong request handler hoặc khi mapper đang được chia sẻ. Thay đổi cấu hình lúc runtime có thể tạo behavior khó dự đoán giữa các request đồng thời. Tạo mapper/reader profile trước khi phục vụ traffic; khi cần đổi policy, triển khai cấu hình mới theo version/canary.
+Avoid toggling features on a shared mapper inside request handlers or while the mapper is shared. Mutating runtime configuration causes unpredictable behavior across concurrent requests. Build mapper/reader profiles before serving traffic; when policies change, roll out new configurations via versions/canaries.
 
-### 7.3. Đặt tên profile theo contract
+### 7.3. Name Profiles by Contract
 
-Tên như strictMapper hoặc looseMapper quá chung. Tên gắn với boundary dễ hiểu hơn:
+Names like `strictMapper` or `looseMapper` are too vague. Names tied to boundaries are clearer:
 
-- publicApiV1Reader
-- partnerLegacyReader
-- internalEventV2Reader
-- bulkImportReader
+- `publicApiV1Reader`
+- `partnerLegacyReader`
+- `internalEventV2Reader`
+- `bulkImportReader`
 
-Profile nên được mô tả bằng contract, không chỉ là danh sách feature. Ví dụ partnerLegacyReader có thể tạm nhận numeric string đến khi partner chuyển đổi; publicApiV2Reader yêu cầu JSON number.
+Describe profiles by contract rather than just a list of features. For example, `partnerLegacyReader` temporarily accepts numeric strings until the partner migrates; `publicApiV2Reader` requires JSON numbers.
 
-## 8. Thiết kế thay đổi tương thích
+## 8. Designing Compatible Changes
 
-Trước khi thay policy, phân loại thay đổi:
+Before changing policies, classify each change:
 
-| Thay đổi | Tác động tương thích |
+| Change | Compatibility Impact |
 |---|---|
-| Từ chối string-to-integer coercion | Có thể breaking với client gửi số dạng string |
-| Từ chối float-to-integer | Có thể breaking với client gửi 1.0 cho field integer |
-| Từ chối unknown properties | Có thể breaking khi client thêm field mới |
-| Giảm max string length | Có thể breaking với payload dài hợp lệ |
-| Giảm max nesting depth | Có thể breaking với document tree sâu |
-| Giảm body size | Có thể breaking với batch request lớn |
-| Từ chối null cho primitive/creator | Có thể breaking với client gửi explicit null |
-| Giảm max collection size | Có thể breaking với batch client |
+| Rejecting string-to-integer coercion | Potentially breaking for clients sending numeric strings |
+| Rejecting float-to-integer | Potentially breaking for clients sending `1.0` for integer fields |
+| Rejecting unknown properties | Potentially breaking when clients add new fields |
+| Lowering max string length | Potentially breaking for valid long payloads |
+| Lowering max nesting depth | Potentially breaking for deep document trees |
+| Lowering body size | Potentially breaking for large batch requests |
+| Rejecting `null` for primitives/creators | Potentially breaking for clients sending explicit `null` |
+| Lowering max collection size | Potentially breaking for batch clients |
 
-Thay đổi strict hơn thường là breaking đối với input trước đây được chấp nhận. Thay đổi nới rộng limit thường ít gây lỗi client hơn nhưng có thể tăng rủi ro resource consumption.
+Stricter changes are generally breaking for previously accepted inputs. Relaxing limits causes fewer client errors yet increases resource-consumption risk.
 
-### 8.1. Expand-and-contract
+### 8.1. Expand-and-Contract
 
-Một quy trình phù hợp:
+A practical rollout sequence:
 
-1. Công bố contract mới và ngưỡng sẽ áp dụng.
-2. Thêm telemetry để đo bao nhiêu request sẽ bị policy mới từ chối.
-3. Cập nhật client/producer gửi đúng kiểu và kích thước.
-4. Giữ khả năng đọc cũ trong giai đoạn chuyển tiếp nếu cần.
-5. Triển khai strict reader cho một nhóm traffic nhỏ.
-6. Theo dõi lỗi và resource metrics.
-7. Mở rộng dần sang toàn bộ traffic.
-8. Loại bỏ compatibility path sau thời gian đã thông báo.
+1. Announce the new contract and upcoming thresholds.
+2. Add telemetry measuring how many requests the new policy would reject.
+3. Update clients/producers to send proper types and sizes.
+4. Retain legacy reading support during transition if needed.
+5. Roll out the strict reader to a small traffic cohort.
+6. Monitor error and resource metrics.
+7. Expand gradually to all traffic.
+8. Remove the compatibility path after the announced deprecation window.
 
-Không phải thay đổi nào cũng cần giữ hai reader lâu dài. Mục tiêu là tạo thời gian quan sát và cập nhật producer trước khi từ chối input cũ.
+Not every change requires keeping two readers long-term. The goal is creating time to observe and update producers before rejecting legacy inputs.
 
-### 8.2. Version endpoint hoặc media contract khi semantics đổi lớn
+### 8.2. Version Endpoints or Media Contracts When Semantics Change Significantly
 
-Nếu coercion cũ là một phần contract đã được client sử dụng rộng, cân nhắc version endpoint, media type/profile hoặc event schema thay vì âm thầm đổi behavior trên cùng version.
+If legacy coercion is part of a contract widely relied upon by clients, consider versioning the endpoint, media type/profile, or event schema rather than silently changing behavior on the same version.
 
-Ví dụ:
+For example:
 
-- /api/v1/orders tiếp tục nhận legacy numeric string trong thời gian hỗ trợ.
-- /api/v2/orders yêu cầu numeric token.
-- Hoặc dùng request schema/event version riêng nếu hệ thống đã có cơ chế versioning.
+- `/api/v1/orders` continues accepting legacy numeric strings during the support window.
+- `/api/v2/orders` requires numeric tokens.
+- Or use a dedicated request schema/event version if the system already supports versioning.
 
-Không tạo version mới chỉ cho một thay đổi nội bộ không quan sát được. Versioning nên phản ánh thay đổi contract mà consumer cần xử lý.
+Do not create a new version solely for an unobservable internal change. Versioning should reflect contract changes consumers must handle.
 
-## 9. Quan sát trước khi bật strict policy
+## 9. Observing Before Enabling Strict Policies
 
-Muốn biết coercion nào đang được dùng, cần telemetry có chủ đích. Jackson không mặc định cung cấp một dashboard đầy đủ về mọi coercion đã xảy ra. Có thể dùng:
+To know which coercions are actually occurring, add intentional telemetry. Jackson does not provide an out-of-the-box dashboard of every coercion triggered. You can use:
 
-- Gateway/request logs đã chuẩn hóa.
-- Custom deserializer hoặc parser instrumentation cho field trọng yếu.
-- Metric từ lỗi mapping sau khi strict mode chạy ở canary.
-- Sampling có giới hạn cho request đã được loại bỏ dữ liệu nhạy cảm.
-- Client version/header để nhóm traffic theo producer.
+- Standardized gateway/request logs.
+- Custom deserializers or parser instrumentation on critical fields.
+- Metrics from mapping errors when strict mode runs in canary.
+- Bounded sampling on requests with sensitive data stripped.
+- Client version/headers to group traffic by producer.
 
-Không log raw value hoặc body chỉ để đo coercion. Có thể ghi token shape, field path đã allowlist, endpoint và client version mà không ghi giá trị.
+Never log raw values or bodies just to measure coercion. You can log token shape, allowlisted field path, endpoint, and client version without logging values.
 
-### 9.1. Metric nên có
+### 9.1. Recommended Metrics
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| request_body_unreadable_total | Đếm lỗi parse/binding |
-| coercion_rejection_total | Đếm input bị policy mới từ chối |
-| parser_constraint_violation_total | Đếm payload vượt parser limit |
-| request_body_bytes | Theo dõi phân phối kích thước request |
-| json_nesting_depth | Theo dõi độ sâu quan sát được nếu instrument được |
-| collection_size | Theo dõi batch/list sizes theo endpoint |
-| validation_failure_total | Đếm Bean Validation failures |
-| request_latency | Phát hiện parse/validation chậm |
-| allocation/GC metrics | Theo dõi memory pressure |
+| `request_body_unreadable_total` | Count parse/binding errors |
+| `coercion_rejection_total` | Count inputs rejected by the new policy |
+| `parser_constraint_violation_total` | Count payloads exceeding parser limits |
+| `request_body_bytes` | Track request size distribution |
+| `json_nesting_depth` | Track observed depth if instrumented |
+| `collection_size` | Track batch/list sizes per endpoint |
+| `validation_failure_total` | Count Bean Validation failures |
+| `request_latency` | Detect slow parsing/validation |
+| `allocation/GC metrics` | Monitor memory pressure |
 
-Metric label cần cardinality thấp. Dùng endpoint template, policy profile, client category hoặc failure category. Không dùng raw URL chứa ID, field value, user ID hoặc exception message làm label.
+Metric labels must have low cardinality. Use endpoint template, policy profile, client category, or failure category. Never use raw URLs containing IDs, field values, user IDs, or exception messages as labels.
 
-### 9.2. Phân biệt parser failure và validation failure
+### 9.2. Distinguishing Parser Failures from Validation Failures
 
-Nếu chỉ theo dõi tổng HTTP 400, sẽ không biết thay đổi coercion hay giới hạn parser gây lỗi. Tách:
+Monitoring only aggregate HTTP `400`s hides whether coercion changes or parser limits caused failures. Separate:
 
 - Jackson parse/binding errors.
 - Parser constraint violations.
@@ -502,28 +502,28 @@ Nếu chỉ theo dõi tổng HTTP 400, sẽ không biết thay đổi coercion h
 - Spring parameter conversion errors.
 - Domain/business rule failures.
 
-Điều này giúp rollback đúng thay đổi và tránh nhầm một đợt client gửi dữ liệu nghiệp vụ sai với regression do parser config.
+This ensures you roll back the right change and avoids mistaking a spike in invalid business data from clients for a parser config regression.
 
-### 9.3. Sampling và privacy
+### 9.3. Sampling and Privacy
 
-Nếu cần xem ví dụ payload:
+If you need example payloads:
 
-- Chỉ sample một tỷ lệ nhỏ.
-- Redact field nhạy cảm trước khi lưu.
-- Đặt retention ngắn.
-- Kiểm soát quyền truy cập log.
-- Không ghi token/password/secret.
-- Không giữ body quá lớn trong log pipeline.
+- Sample only a small percentage.
+- Redact sensitive fields before saving.
+- Enforce short retention.
+- Restrict log access.
+- Never log tokens/passwords/secrets.
+- Do not push oversized bodies into the logging pipeline.
 
-Trong nhiều trường hợp, token shape và field path đủ để biết client đang gửi sai kiểu; không cần lưu giá trị thật.
+In many cases, token shape and field path suffice to see what type a client is sending; storing actual values is unnecessary.
 
-## 10. Test trước khi rollout
+## 10. Testing Before Rollout
 
-Một thay đổi policy nên có nhiều lớp test.
+A policy change should have multiple test layers.
 
-### 10.1. Unit test cho coercion
+### 10.1. Unit Tests for Coercion
 
-Với từng kiểu trọng yếu, kiểm tra input:
+For each critical type, test inputs:
 
 ```json
 {"quantity": 12}
@@ -534,19 +534,19 @@ Với từng kiểu trọng yếu, kiểm tra input:
 {"quantity": ""}
 ```
 
-Xác nhận input nào được nhận, input nào bị từ chối và exception category mong đợi. Test cả boundary numeric range.
+Assert which inputs are accepted, which are rejected, and the expected exception category. Test numeric range boundaries as well.
 
-### 10.2. Test parser constraints ở ranh giới
+### 10.2. Boundary Tests for Parser Constraints
 
-Với maxNestingDepth = N, kiểm tra:
+For `maxNestingDepth = N`, test:
 
-- Payload sâu N-1.
-- Payload sâu N.
-- Payload sâu N+1.
+- Payload with depth `N - 1`.
+- Payload with depth `N`.
+- Payload with depth `N + 1`.
 
-Tương tự với maxStringLength và maxNumberLength: kiểm tra ngay dưới, tại và vượt limit. Cần tính đúng cách Jackson định nghĩa length và encoding; không chỉ dùng một string ASCII ngắn rồi suy ra behavior cho Unicode.
+Do the same for `maxStringLength` and `maxNumberLength`: test right below, at, and above the limit. Account accurately for how Jackson defines length and encoding; do not test only a short ASCII string and extrapolate behavior to Unicode.
 
-Ví dụ tạo nested JSON trong test:
+Helper for generating nested JSON in tests:
 
 ```java
 String nestedJson(int depth) {
@@ -554,76 +554,76 @@ String nestedJson(int depth) {
 }
 ```
 
-Dùng helper này với mapper có limit cụ thể để xác nhận parser dừng ở ngưỡng mong đợi. Giữ depth vừa đủ để test nhanh, không tạo payload khổng lồ trong unit test.
+Use this helper with a bounded mapper to verify the parser stops at the expected threshold. Keep depth modest so unit tests stay fast instead of building massive payloads.
 
-### 10.3. Test HTTP integration
+### 10.3. HTTP Integration Tests
 
-Dùng MockMvc để xác nhận:
+Use `MockMvc` to confirm:
 
-- Content-Type đúng.
-- Body được converter/mapper production đọc.
-- Lỗi parser trả response contract đúng.
-- Lỗi Bean Validation vẫn được phân biệt.
-- Service không được gọi khi body bị từ chối.
-- Request hợp lệ lớn nhất vẫn thành công.
+- Proper `Content-Type` handling.
+- Bodies are read by the production converter/mapper.
+- Parser errors return the expected error response contract.
+- Bean Validation errors remain distinct.
+- Services are not invoked when bodies are rejected.
+- Largest valid requests still succeed.
 
-Test trực tiếp ObjectMapper không chứng minh gateway/server body limit hoặc Spring converter đang dùng mapper đó.
+Testing `ObjectMapper` directly does not verify gateway/server body limits or confirm Spring converters use that mapper.
 
-### 10.4. Test compatibility fixtures
+### 10.4. Compatibility Fixture Tests
 
-Lưu fixture JSON đại diện cho các client/version đang hoạt động:
+Save representative JSON fixtures for active clients/versions:
 
-- Payload từ client cũ.
-- Payload từ client mới.
-- Field optional bị thiếu.
-- Explicit null.
-- Numeric string/float/enum legacy.
-- Payload lớn nhất hợp lệ.
-- Nested structure hợp lệ sâu nhất.
-- Unknown field nếu contract cho phép.
+- Payloads from old clients.
+- Payloads from new clients.
+- Missing optional fields.
+- Explicit `null`s.
+- Legacy numeric strings/floats/enums.
+- Largest valid payloads.
+- Deepest valid nested structures.
+- Unknown fields if allowed by contract.
 
-Fixture phải không chứa secret hoặc dữ liệu cá nhân thật. Có thể dùng dữ liệu tổng hợp có cùng hình dạng và kích thước.
+Fixtures must contain no secrets or real personal data. Use synthetic data matching shapes and sizes.
 
-### 10.5. Consumer-driven contract tests
+### 10.5. Consumer-Driven Contract Tests
 
-Nếu có nhiều producer/consumer, kiểm tra hợp đồng ở cả hai phía:
+When multiple producers/consumers exist, test contracts on both sides:
 
-- Producer test payload mà nó phát ra.
-- Consumer test payload từ producer version cũ.
-- Compatibility test xác nhận consumer mới đọc dữ liệu cũ.
-- Nếu strict policy mới từ chối một input, test thông báo lỗi và version contract.
+- Producers test the payloads they emit.
+- Consumers test payloads from older producer versions.
+- Compatibility tests confirm new consumers read legacy data.
+- If a new strict policy rejects an input, test the error response and version contract.
 
-Một test chỉ dùng producer mới và consumer mới không phát hiện được vấn đề với client cũ đang chạy ngoài production.
+Tests involving only new producers and new consumers miss issues affecting older clients still running in production.
 
-## 11. Triển khai canary và mở rộng dần
+## 11. Canary Rollout and Gradual Expansion
 
-Sau khi test pass, triển khai thay đổi qua các giai đoạn:
+Once tests pass, roll out changes in phases:
 
-1. **Stage 0 — Baseline.** Ghi nhận request volume, parse/binding errors, p95/p99, body size, memory và GC trước khi đổi.
-2. **Stage 1 — Observe.** Bật metric hoặc shadow analysis để biết bao nhiêu request sẽ bị policy mới từ chối. Không ghi raw payload nhạy cảm.
-3. **Stage 2 — Canary.** Bật strict policy cho một nhóm instance, tenant hoặc client đã chọn.
-4. **Stage 3 — Expand.** Mở rộng traffic theo từng bước khi error rate và resource metrics ổn định.
-5. **Stage 4 — Enforce.** Áp dụng policy mới cho toàn bộ boundary và loại bỏ compatibility path theo kế hoạch.
-6. **Stage 5 — Verify.** Xác nhận không còn producer phụ thuộc coercion cũ; cập nhật tài liệu và config version.
+1. **Stage 0 — Baseline.** Record request volume, parse/binding errors, p95/p99, body size, memory, and GC before changing anything.
+2. **Stage 1 — Observe.** Enable metrics or shadow analysis to measure how many requests the new policy would reject. Do not log sensitive raw payloads.
+3. **Stage 2 — Canary.** Enable the strict policy for a selected group of instances, tenants, or clients.
+4. **Stage 3 — Expand.** Gradually widen traffic coverage while error rates and resource metrics stay stable.
+5. **Stage 4 — Enforce.** Apply the new policy across the entire boundary and retire compatibility paths as planned.
+6. **Stage 5 — Verify.** Confirm no producers still rely on legacy coercion; update documentation and config versions.
 
-Canary cần được phân nhóm đúng. Nếu client cũ chỉ gửi traffic vào một cụm hoặc một tenant, chia ngẫu nhiên theo instance có thể không đại diện. Dùng client ID/version hoặc tenant cohort khi có thể.
+Choose canary cohorts thoughtfully. If legacy clients hit only a specific cluster or tenant, random instance-based splitting may not be representative. Use client ID/version or tenant cohorts when possible.
 
-### 11.1. Shadow parsing
+### 11.1. Shadow Parsing
 
-Trong một số trường hợp, có thể đọc cùng payload bằng policy cũ và policy mới để đo khác biệt trước khi enforcement. Đây là kỹ thuật shadow parsing:
+In some situations, you can read the same payload under both old and new policies to measure differences before enforcement. This is shadow parsing:
 
-1. Đọc body một lần hoặc lưu một bản bounded byte buffer an toàn.
-2. Parse bằng mapper hiện tại để giữ behavior production.
-3. Parse bản sao bằng mapper candidate.
-4. Ghi metric về kết quả khác nhau, không gọi business logic hai lần.
+1. Read the body once or keep a safe bounded byte buffer.
+2. Parse with the current mapper to preserve production behavior.
+3. Parse the copy with the candidate mapper.
+4. Emit metrics when outcomes differ without invoking business logic twice.
 
-Không parse body hai lần bằng cách đọc InputStream đã tiêu thụ. Nếu shadow parse cần buffer body, phải giới hạn kích thước và đánh giá memory cost. Không chạy custom deserializer có side effect hai lần; chỉ dùng mapper thuần cho shadow path.
+Do not parse the body twice by reading an already-consumed `InputStream`. If shadow parsing buffers bodies, cap buffer sizes and evaluate memory cost. Never run custom deserializers with side effects twice; use pure mappers on the shadow path.
 
-Shadow parse cũng không thay thế canary enforcement. Nó đo sự khác biệt trên traffic quan sát được, nhưng không bảo đảm mọi edge case đã xuất hiện.
+Shadow parsing does not replace canary enforcement. It measures differences across observed traffic, but does not guarantee every edge case was encountered.
 
-### 11.2. Không bật strictness theo một flag mutable trong mapper
+### 11.2. Do Not Toggle Strictness with a Mutable Flag Inside a Mapper
 
-Feature toggle có thể chọn giữa hai reader/mapper đã cấu hình trước:
+A feature toggle can select between two pre-configured readers/mappers:
 
 ```java
 ObjectReader legacyReader = legacyMapper.readerFor(CreateOrderRequest.class);
@@ -636,105 +636,105 @@ ObjectReader selected = rolloutPolicy.useStrictReader(clientId)
 CreateOrderRequest request = selected.readValue(bodyBytes);
 ```
 
-Đây là ví dụ kiến trúc. rolloutPolicy cần quyết định ổn định theo cohort và được quan sát; không mutate mapper trong request. Với Spring MVC, lựa chọn reader theo request có thể cần converter riêng hoặc một abstraction đọc body có kiểm soát. Không tự thay converter toàn cục theo request nếu không hiểu lifecycle của Spring.
+This is an architectural example. `rolloutPolicy` should make deterministic cohort decisions and be observable; never mutate the mapper during a request. With Spring MVC, per-request reader selection may require a dedicated converter or controlled body-reading abstraction. Do not swap global converters per request without understanding Spring's lifecycle.
 
-## 12. Theo dõi sau triển khai
+## 12. Post-Deployment Monitoring
 
-Sau mỗi giai đoạn rollout, so sánh với baseline:
+After each rollout stage, compare against baseline:
 
-- Tỷ lệ HttpMessageNotReadableException theo endpoint/client cohort.
-- Tỷ lệ parser constraint violation.
-- Tỷ lệ Bean Validation error để xem có thay đổi mix input.
+- `HttpMessageNotReadableException` rate by endpoint/client cohort.
+- Parser constraint violation rate.
+- Bean Validation error rate to check whether input mix shifted.
 - p50/p95/p99 latency.
 - Request body size distribution.
-- CPU, allocation, heap, GC pause.
-- Retry rate và backlog ở broker/queue.
-- Tỷ lệ request hợp lệ từ client cũ.
+- CPU, allocation, heap, GC pauses.
+- Retry rates and broker/queue backlogs.
+- Success rate of valid requests from older clients.
 
-Không chỉ nhìn số lỗi tuyệt đối. Nếu traffic tăng hoặc giảm, dùng rate trên tổng request theo cohort. So sánh cùng khung giờ và loại endpoint khi có seasonality.
+Do not look solely at absolute error counts. When traffic rises or falls, use rates over total requests per cohort. Compare matching time windows and endpoint types when seasonality exists.
 
-### 12.1. Ngưỡng dừng rollout
+### 12.1. Rollout Halt Thresholds
 
-Đặt ngưỡng trước khi canary:
+Set thresholds before canarying:
 
-- Error rate tăng vượt baseline một mức đã thống nhất.
-- Một client/tenant quan trọng có tỷ lệ reject tăng mạnh.
-- Request hợp lệ lớn nhất bắt đầu thất bại.
-- p95/p99 hoặc CPU/GC vượt SLO.
-- Consumer backlog hoặc retry tăng kéo dài.
+- Error rate rises above baseline by an agreed margin.
+- A key client/tenant sees a sharp spike in rejections.
+- Largest valid requests begin failing.
+- p95/p99 or CPU/GC exceeds SLOs.
+- Consumer backlogs or retries climb continuously.
 
-Ngưỡng cụ thể tùy service. Không đợi toàn bộ hệ thống outage mới rollback; một cohort quan trọng bị ảnh hưởng có thể đủ để dừng mở rộng.
+Exact thresholds depend on the service. Do not wait for a full outage to roll back; impacting one critical cohort can justify halting expansion.
 
-## 13. Rollback và forward fix
+## 13. Rollback and Forward Fix
 
-Trước rollout, chuẩn bị đường quay lại:
+Before rolling out, prepare a path back:
 
-- Giữ config version trước đó.
-- Có thể chọn lại legacy reader/mapper đã được test.
-- Biết cần restart instance hay chỉ đổi deployment configuration.
-- Có metric xác nhận traffic đã trở lại behavior cũ.
-- Ghi rõ rollback có làm mất các giới hạn bảo mật quan trọng hay không.
+- Keep the previous configuration version ready.
+- Be able to switch back to the tested legacy reader/mapper.
+- Know whether reverting requires restarting instances or only changing deployment configuration.
+- Have metrics confirming traffic returned to old behavior.
+- Document whether rolling back disables critical security limits.
 
-Nếu thay đổi nhằm chặn một input nguy hiểm, rollback về policy quá permissive có thể tái mở rủi ro. Trong trường hợp đó, có thể rollback phần coercion nhưng giữ body/parser limit, hoặc áp dụng allowlist tạm thời cho client bị ảnh hưởng.
+If a change was meant to block dangerous inputs, rolling back to an overly permissive policy can reopen the vulnerability. In that case, roll back coercion while keeping body/parser limits, or apply temporary allowlists for affected clients.
 
-### 13.1. Phân biệt rollback code và rollback data
+### 13.1. Distinguishing Code Rollback from Data Rollback
 
-Thay parser policy thường không thay đổi database schema, nhưng có thể làm queue chứa message bị reject hoặc dead-letter. Khi rollback:
+Changing parser policies rarely alters database schemas, yet may leave rejected or dead-lettered messages in queues. On rollback:
 
-- Xác định message đã bị từ chối có được retry không.
-- Giữ payload gốc trong DLQ theo retention/security policy.
-- Không replay vô hạn một message luôn lỗi.
-- Nếu client đã thay đổi payload theo contract mới, legacy reader có thể vẫn đọc được nhưng phải xác nhận.
+- Determine whether rejected messages should be replayed.
+- Retain original payloads in the DLQ per retention/security policies.
+- Never replay a permanently failing message infinitely.
+- If clients already updated payloads to the new contract, confirm the legacy reader can still read them.
 
-### 13.2. Khi nào nên forward fix?
+### 13.2. When Should You Forward-Fix?
 
-Nếu policy mới đúng nhưng limit chọn quá thấp, tăng limit có kiểm soát có thể tốt hơn rollback toàn bộ. Nếu coercion mới phát hiện client vi phạm contract, cập nhật client có thể đúng hơn nới policy cho mọi người. Quyết định dựa trên dữ liệu, mức độ an toàn và contract đã công bố.
+If the new policy is sound yet a chosen limit was simply too low, raising the limit deliberately may be better than a full rollback. If new coercion rules exposed clients violating contracts, updating those clients may be more appropriate than loosening the policy for everyone. Base decisions on data, safety, and published contracts.
 
-## 14. Thay đổi giới hạn: tăng và giảm đều cần kế hoạch
+## 14. Changing Limits: Both Raising and Lowering Need Planning
 
-### 14.1. Giảm giới hạn
+### 14.1. Lowering Limits
 
-Giảm limit thường là thay đổi breaking với payload hợp lệ lớn hơn ngưỡng mới. Quy trình:
+Lowering limits is typically breaking for valid payloads larger than the new threshold. Workflow:
 
-1. Đo phân phối thực tế và tìm p99/max hợp lệ.
-2. Xác định payload nào vượt ngưỡng mới và client nào tạo ra.
-3. Thông báo hoặc giới hạn batch ở producer.
-4. Bật metric cảnh báo trước enforcement.
-5. Giảm theo từng bước nếu có thể.
-6. Canary và theo dõi reject rate.
+1. Measure real distributions and find valid p99/max values.
+2. Identify which payloads exceed the new threshold and which clients emit them.
+3. Notify producers or cap producer batch sizes.
+4. Enable warning metrics before enforcement.
+5. Lower in steps if possible.
+6. Canary and monitor rejection rates.
 
-### 14.2. Tăng giới hạn
+### 14.2. Raising Limits
 
-Tăng limit có thể làm hệ thống chấp nhận payload tốn nhiều tài nguyên hơn. Trước khi tăng:
+Raising limits lets the system accept more resource-intensive payloads. Before raising:
 
-- Load test với payload lớn nhất mới.
-- Ước tính memory per concurrent request.
-- Kiểm tra timeout và backpressure.
-- Kiểm tra giới hạn proxy/server có đồng bộ không.
-- Kiểm tra số phần tử có thể tạo ra từ một body.
-- Cân nhắc streaming thay vì tăng buffer/limit.
+- Load test with the new maximum payload.
+- Estimate memory per concurrent request.
+- Check timeouts and backpressure.
+- Confirm proxy/server limits are aligned.
+- Check how many elements one body can generate.
+- Consider streaming instead of raising buffers/limits.
 
-Không tăng mọi limit cùng lúc. Thay đổi một chiều mỗi lần giúp xác định nguyên nhân khi latency hoặc memory thay đổi.
+Do not raise all limits at once. Changing one dimension at a time helps pinpoint causes if latency or memory shifts.
 
-### 14.3. Đặt giới hạn theo endpoint/use case
+### 14.3. Setting Limits per Endpoint/Use Case
 
-Một endpoint upload metadata có thể cần string dài; endpoint tạo user không cần. Một bulk API có thể cần list tối đa 500 phần tử; API đơn lẻ chỉ cần một object.
+A metadata-upload endpoint may need long strings; a user-creation endpoint does not. A bulk API may allow lists of up to 500 elements; a single-item API needs one object.
 
-Nếu tất cả endpoint dùng một mapper toàn cục, limit chung có thể quá rộng hoặc quá chặt. Có thể dùng converter/mapper riêng cho nhóm endpoint, DTO-specific validation và transport-level route limits. Đảm bảo các mapper riêng vẫn chia sẻ security baseline và không tạo lỗ hổng do cấu hình thiếu.
+If every endpoint shares a single global mapper, a shared limit may be too loose or too tight. Use dedicated converters/mappers per endpoint group, DTO-specific validation, and route-level transport limits. Ensure separate mappers still share a security baseline and do not introduce gaps through missing settings.
 
-## 15. Quản lý cấu hình theo môi trường
+## 15. Environment-Consistent Configuration Management
 
-Không để dev, staging và production vô tình chạy các coercion/limits khác nhau mà không biết:
+Never let dev, staging, and production drift silently into different coercion/limit settings:
 
-- Lưu config trong code hoặc configuration source có version.
-- Ghi log startup summary về policy profile và limit, không log secret.
-- Expose config version qua build metadata/diagnostic endpoint có kiểm soát.
-- Test profile production-like trong CI/staging.
-- Không cho operator sửa mapper runtime tùy ý qua endpoint quản trị.
+- Store configs in code or versioned configuration sources.
+- Log a startup summary of policy profiles and limits without logging secrets.
+- Expose config versions via build metadata or controlled diagnostic endpoints.
+- Test production-like profiles in CI/staging.
+- Do not allow operators to mutate mapper settings at runtime via admin endpoints.
 
-Nếu giá trị limit có thể cấu hình qua environment variables, validate range lúc startup. Giá trị âm, null hoặc quá lớn phải làm startup fail rõ ràng thay vì âm thầm dùng default.
+If limits are configurable via environment variables, validate ranges at startup. Negative, null, or excessive values must fail startup clearly rather than falling back silently to defaults.
 
-Ví dụ properties:
+Properties example:
 
 ```yaml
 app:
@@ -747,13 +747,13 @@ app:
     max-bulk-items: 500
 ```
 
-Đây là ví dụ cấu trúc config. Mỗi giá trị cần được bind vào configuration properties có validation và dùng để tạo factory/mapper lúc startup. max-request-bytes cần được thực thi ở server/gateway hoặc body reader; không tự động được StreamReadConstraints áp dụng.
+This illustrates config structure. Bind each value into validated configuration properties and use them to build factories/mappers at startup. `max-request-bytes` must be enforced by the server/gateway or body reader; it is not automatically enforced by `StreamReadConstraints`.
 
-## 16. Cấu hình Spring Boot và message converter
+## 16. Spring Boot Configuration and Message Converters
 
-Trong Spring Boot, có thể cấu hình mapper qua Jackson2ObjectMapperBuilderCustomizer hoặc bean ObjectMapper tùy ứng dụng. Tránh tạo nhiều bean cùng type không có qualifier rồi để injection chọn không rõ ràng.
+In Spring Boot, mappers can be customized via `Jackson2ObjectMapperBuilderCustomizer` or `ObjectMapper` beans depending on the application. Avoid defining multiple beans of the same type without qualifiers and leaving injection ambiguous.
 
-Ví dụ customizer:
+Customizer example:
 
 ```java
 @Configuration
@@ -768,13 +768,13 @@ public class JacksonConfiguration {
 }
 ```
 
-Customizer này áp dụng cho mapper do builder tạo; nó không nhất thiết cấu hình mọi ObjectMapper được tạo trực tiếp bằng constructor. Với StreamReadConstraints, cần kiểm soát JsonFactory được dùng bởi mapper. Tùy Spring Boot/Jackson version, có thể cần factory custom hoặc bean mapper cụ thể.
+This customizer applies to mappers built by the builder; it does not automatically configure any `ObjectMapper` instantiated directly via constructor. For `StreamReadConstraints`, control the `JsonFactory` used by the mapper. Depending on Spring Boot/Jackson versions, a custom factory or explicit mapper bean may be required.
 
-Nếu ứng dụng đăng ký MappingJackson2HttpMessageConverter riêng, kiểm tra converter đó có dùng mapper mong muốn và thứ tự converter có phù hợp không. Integration test nên gửi HTTP request thực tế qua MVC để xác nhận.
+If the application registers a custom `MappingJackson2HttpMessageConverter`, check that it uses the intended mapper and that converter ordering is right. Integration tests should send real HTTP requests through MVC to verify.
 
-## 17. Test rollout profile
+## 17. Testing Rollout Profiles
 
-Tạo test cho từng policy profile:
+Create tests for each policy profile:
 
 ```java
 class JsonPolicyTest {
@@ -803,81 +803,81 @@ class JsonPolicyTest {
 }
 ```
 
-Hai profile không nhất thiết dùng hai DTO khác nhau; ví dụ chỉ minh họa cách tách contract. Nếu cùng DTO được dùng, test đúng class và mapper đang gắn với từng endpoint.
+Two profiles do not necessarily require two separate DTOs; the example only illustrates separating contracts. If the same DTO is shared, test the exact class and mapper bound to each endpoint.
 
-### 17.1. Kiểm tra policy version
+### 17.1. Testing Policy Versions
 
-Nếu config có policy-version, test startup/config binding xác nhận:
+If config includes `policy-version`, write startup/config-binding tests confirming:
 
-- Config thiếu thì default có chủ đích.
-- Config sai tên thì startup fail.
-- Limit ngoài range thì startup fail.
-- Mapper được tạo với constraints tương ứng.
-- MVC converter dùng mapper đó.
+- Missing config selects an intentional default.
+- Invalid policy names fail startup.
+- Out-of-range limits fail startup.
+- The mapper is built with the matching constraints.
+- MVC converters use that mapper.
 
-Không chỉ assert properties object có giá trị; cần integration test để chứng minh giá trị đã đi tới parser.
+Do not just assert values on the properties object; write integration tests proving values reached the parser.
 
-### 17.2. Regression fixtures
+### 17.2. Regression Fixtures
 
-Mỗi lần thay policy, chạy lại fixture corpus. Có thể lưu metadata cho từng fixture:
+Re-run the fixture corpus on every policy change. Maintain metadata per fixture:
 
-| Fixture | Producer version | Expected profile | Expected result |
+| Fixture | Producer Version | Expected Profile | Expected Result |
 |---|---|---|---|
-| order-v1-numeric-string.json | client v1 | legacy | Accept |
-| order-v2-number.json | client v2 | strict | Accept |
-| order-float-quantity.json | client v2 | strict | Reject |
-| order-deep-nesting.json | import v1 | bounded | Reject nếu vượt limit |
-| order-large-list.json | bulk v2 | bounded | Accept dưới quota |
+| `order-v1-numeric-string.json` | client v1 | `legacy` | Accept |
+| `order-v2-number.json` | client v2 | `strict` | Accept |
+| `order-float-quantity.json` | client v2 | `strict` | Reject |
+| `order-deep-nesting.json` | import v1 | `bounded` | Reject if over limit |
+| `order-large-list.json` | bulk v2 | `bounded` | Accept under quota |
 
-Fixture phải có kích thước được kiểm soát và không chứa dữ liệu thật. Khi behavior thay đổi có chủ đích, cập nhật expected result và ghi lại contract/version liên quan.
+Fixtures must have controlled sizes and contain no real data. When behavior changes intentionally, update expected results and document the contract/version change.
 
-## 18. Lỗi thường gặp khi rollout
+## 18. Common Rollout Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Nhiều client nhận 400 sau deploy | Tắt coercion mà chưa kiểm tra input cũ | Dùng telemetry/cohort, cập nhật producer rồi canary strict policy. |
-| Một endpoint không đổi behavior | MVC converter dùng mapper khác | Kiểm tra converter và integration test qua HTTP. |
-| Payload hợp lệ bị từ chối | Limit chọn thấp hơn phân phối thực tế | Đo p99/max hợp lệ, nâng limit có kiểm soát hoặc chia endpoint profile. |
-| Memory tăng sau khi tăng limit | Chỉ tăng parser limit, bỏ qua concurrency/body size | Load test và kiểm soát body bytes, collection count, concurrency. |
-| List khổng lồ vẫn được parse rồi mới fail | Chỉ dùng @Size sau binding | Thêm streaming/count limit và body cap. |
-| Mapper behavior thay đổi giữa request | Mutate ObjectMapper dùng chung lúc runtime | Tạo immutable mapper/reader profile trước startup. |
-| Shadow parser làm side effect lặp | Custom deserializer không thuần được chạy hai lần | Chỉ shadow parse bằng mapper thuần; không gọi business logic. |
-| Error dashboard không chỉ ra nguyên nhân | Chỉ đếm HTTP 400 tổng | Tách parse, bind, limit, Bean Validation và conversion metrics. |
-| Rollback mở lại input nguy hiểm | Quay lại toàn bộ cấu hình permissive | Rollback theo profile/feature và giữ các limit an toàn cần thiết. |
-| Consumer queue bị kẹt | Message cũ không tương thích policy mới | Dùng DLQ/replay có kiểm soát và giữ schema/format version. |
+| Many clients get `400` after deploy | Coercion disabled without checking legacy inputs | Use telemetry/cohorts, update producers, then canary strict policy. |
+| One endpoint's behavior stays unchanged | MVC converter uses a different mapper | Check converters and test via HTTP integration tests. |
+| Valid payloads get rejected | Chosen limit sits below real traffic distribution | Measure valid p99/max, raise limit deliberately, or split endpoint profiles. |
+| Memory climbs after raising limits | Raised parser limits while ignoring concurrency/body size | Load test and bound body bytes, collection counts, and concurrency. |
+| Huge lists get parsed before failing | Relied solely on `@Size` after binding | Add streaming/count limits and body caps. |
+| Mapper behavior shifts mid-traffic | Mutated shared `ObjectMapper` at runtime | Build immutable mapper/reader profiles before startup. |
+| Shadow parser repeats side effects | Impure custom deserializer ran twice | Shadow-parse only with pure mappers; never invoke business logic. |
+| Error dashboard hides root causes | Counted only aggregate HTTP `400`s | Separate parse, bind, limit, Bean Validation, and conversion metrics. |
+| Rollback reopens dangerous inputs | Reverted entire permissive configuration | Roll back by profile/feature while retaining required safety limits. |
+| Consumer queues stall | Legacy messages fail under new policy | Use controlled DLQ/replay and keep schema/format versioning. |
 
-## 19. Quy trình triển khai thực tế
+## 19. Practical Implementation Workflow
 
-1. Inventory mọi ObjectMapper, JsonFactory, ObjectReader và Spring message converter.
-2. Xác định boundary, producer, consumer và DTO chịu ảnh hưởng.
-3. Ghi lại policy hiện tại: coercion, unknown fields, null, parser constraints và body limits.
-4. Phân loại thay đổi là breaking hay non-breaking đối với input đã được chấp nhận.
-5. Tạo fixture đại diện cho client cũ/mới và payload biên.
-6. Viết unit tests cho coercion và parser limits ở dưới/tại/vượt ngưỡng.
-7. Viết integration tests qua converter production, kiểm tra cả error response và service interaction.
-8. Thêm metric có cardinality thấp để phân biệt parse, bind, limit và validation.
-9. Nếu cần, shadow-parse bằng mapper thuần và buffer có giới hạn để đo khác biệt.
-10. Cập nhật producer/client trước khi enforcement nếu policy mới từ chối input cũ.
-11. Tạo mapper/reader profile mới bất biến; không mutate mapper đang phục vụ traffic.
-12. Canary theo client/tenant/instance cohort có ý nghĩa.
-13. So sánh error rate, latency, body size, CPU, memory, GC và queue backlog với baseline.
-14. Mở rộng theo từng giai đoạn; dừng hoặc rollback khi vượt ngưỡng đã đặt.
-15. Giữ DLQ/replay và config rollback cho message/file đã bị từ chối.
-16. Khi rollout hoàn tất, loại bỏ compatibility path và cập nhật contract/tài liệu.
+1. Inventory every `ObjectMapper`, `JsonFactory`, `ObjectReader`, and Spring message converter.
+2. Identify affected boundaries, producers, consumers, and DTOs.
+3. Document current policies: coercion, unknown fields, nulls, parser constraints, and body limits.
+4. Classify changes as breaking or non-breaking for previously accepted inputs.
+5. Create representative fixtures for old/new clients and boundary payloads.
+6. Write unit tests for coercion and parser limits below/at/above thresholds.
+7. Write integration tests through production converters covering both error responses and service interactions.
+8. Add low-cardinality metrics distinguishing parse, bind, limit, and validation.
+9. If helpful, shadow-parse with pure mappers and bounded buffers to measure differences.
+10. Update producers/clients before enforcement if the new policy rejects legacy inputs.
+11. Create immutable mapper/reader profiles; never mutate mappers serving live traffic.
+12. Canary by meaningful client/tenant/instance cohorts.
+13. Compare error rates, latency, body sizes, CPU, memory, GC, and queue backlogs against baseline.
+14. Expand in stages; halt or roll back if predefined thresholds are breached.
+15. Keep DLQ/replay and config rollback ready for rejected messages/files.
+16. Once rollout finishes, retire compatibility paths and update contracts/docs.
 
-## 20. Checklist trước khi bật policy mới
+## 20. Pre-Enablement Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 |---|---|
-| Mapper nào thực sự đọc request? | Inventory và integration test qua HTTP |
-| Client nào dùng coercion cũ? | Metrics/cohort hoặc fixture từ producer |
-| Input nào sẽ bị từ chối? | Test cụ thể theo token shape |
-| Limit mới có chặn payload hợp lệ không? | Phân phối traffic và boundary tests |
-| Có giới hạn body ở transport không? | Gateway/server config |
-| Có giới hạn số phần tử không? | DTO/domain/count enforcement |
-| Error được phân loại rõ không? | Metric và error code riêng |
-| Có thể rollback không? | Config version/legacy profile đã test |
-| Shadow path có side effect không? | Mapper thuần và test service không bị gọi |
-| Consumer cũ có tương thích không? | Contract fixtures/consumer tests |
+| Which mapper actually reads requests? | Inventory and HTTP integration tests |
+| Which clients rely on legacy coercion? | Metrics/cohorts or producer fixtures |
+| Which inputs will be rejected? | Explicit tests per token shape |
+| Will new limits block valid payloads? | Traffic distributions and boundary tests |
+| Are transport body limits enforced? | Gateway/server configuration |
+| Are element counts bounded? | DTO/domain/count enforcement |
+| Are errors cleanly categorized? | Dedicated metrics and error codes |
+| Can we roll back safely? | Tested config version / legacy profile |
+| Is the shadow path side-effect-free? | Pure mapper and verified zero service calls |
+| Are legacy consumers compatible? | Contract fixtures / consumer tests |
 
-Triển khai thay đổi coercion hoặc parser limit an toàn là quá trình quản lý contract, không chỉ là bật một feature trên ObjectMapper. Hãy xác định chính xác mapper và consumer chịu ảnh hưởng, đo input thực tế, chọn giới hạn từ workload hợp lệ, kiểm thử từng token shape và boundary, rồi rollout theo cohort với metric và rollback đã chuẩn bị. Khi mapper được cấu hình bất biến theo profile, giới hạn được áp dụng ở nhiều tầng và producer được cập nhật theo expand-and-contract, ứng dụng có thể tăng tính nghiêm ngặt và khả năng chống payload bất thường mà không tạo ra một đợt lỗi hàng loạt ngoài dự kiến.
+Rolling out coercion or parser-limit changes safely is a contract-management exercise, not just toggling a feature on `ObjectMapper`. Identify the exact affected mappers and consumers, measure real traffic, size limits around valid workloads, test every token shape and boundary, and roll out by cohort with prepared metrics and rollbacks. When mappers are configured immutably by profile, limits span multiple layers, and producers migrate via expand-and-contract, an application can tighten strictness and resilience against abnormal payloads without triggering unexpected outages.

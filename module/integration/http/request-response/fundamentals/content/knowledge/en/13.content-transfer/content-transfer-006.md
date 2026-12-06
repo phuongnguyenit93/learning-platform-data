@@ -1,16 +1,16 @@
-# Quy tắc không có nội dung phản hồi và cách đọc metadata của HEAD
+# No-Content Response Rules and How to Read HEAD Metadata
 
-## 1. Có status và headers nhưng không có body: đó có phải lỗi?
+## 1. Status and headers with no body: is that an error?
 
-Khi học HTTP, chúng ta thường bắt đầu bằng hình ảnh quen thuộc: client gửi request, server trả status code, headers và một JSON body. Tuy nhiên, **không phải response HTTP nào cũng có phần nội dung (response content/body)**. Một số response hoàn toàn hợp lệ dù không truyền byte content nào:
+When learning HTTP, we often start with a familiar picture: the client sends a request, and the server returns a status code, headers, and a JSON body. However, **not every HTTP response carries content (a response content/body)**. Several responses are completely valid even when transmitting zero content bytes:
 
-- `HEAD /v1/products/P-42`: client muốn biết metadata tương ứng với việc lấy sản phẩm nhưng **không nhận representation body**.
-- `204 No Content`: thao tác đã thành công và server không gửi content.
-- `304 Not Modified`: server xác nhận điều kiện cache, không gửi lại representation đã được lưu.
-- `100 Continue` hoặc `103 Early Hints`: response thông tin tạm, không có content.
-- `205 Reset Content`: server yêu cầu client reset góc nhìn/biểu mẫu, đồng thời **không tạo content**, nhưng phải phân định body-length bằng cách hợp lệ.
+- `HEAD /v1/products/P-42`: the client wants the metadata corresponding to fetching the product **without receiving the representation body**.
+- `204 No Content`: the operation succeeded and the server sends no content.
+- `304 Not Modified`: the server confirms cache conditions and does not resend the stored representation.
+- `100 Continue` or `103 Early Hints`: provisional informational responses with no content.
+- `205 Reset Content`: the server asks the client to reset the document view/form while **generating no content**, yet body length must be delimited validly.
 
-Ví dụ response cho yêu cầu `HEAD`:
+Example response for a `HEAD` request:
 
 ```http
 HTTP/1.1 200 OK
@@ -21,34 +21,34 @@ Cache-Control: private, max-age=30
 
 ```
 
-**Đừng cố đọc thêm 28 byte sau dòng trống.** Trong trường hợp trên, `Content-Length: 28` có thể mô tả độ dài representation mà `GET` tương ứng **sẽ gửi**, không có nghĩa `HEAD` gửi 28 byte body.
+**Do not try to read 28 more bytes after the empty line.** In the case above, `Content-Length: 28` may describe the length of the representation that a corresponding `GET` **would send**, not that `HEAD` sends a 28-byte body.
 
-> **Quy tắc cần nhớ:** *Có metadata mô tả representation* không đồng nghĩa *response hiện tại mang representation đó*. Ngữ nghĩa của **request method** và **status code** được xét trước khi diễn giải `Content-Length` hay việc đóng kết nối.
+> **Rule to remember:** *Having metadata describing a representation* does not mean *the current response carries that representation*. The semantics of the **request method** and **status code** are evaluated before interpreting `Content-Length` or connection close.
 
-Bài thuộc chương **Truyền nội dung** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, với mục tiêu hiểu hành trình HTTP request–response qua URL, method, status, headers, body, phiên bản và kết nối; đồng thời diễn giải cache, redirect, content negotiation và lỗi truyền tải đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, aiming to understand the HTTP request–response journey across URLs, methods, statuses, headers, bodies, versions, and connections; and to semantically interpret caching, redirects, content negotiation, and transport errors.
 
-### Sau bài này bạn làm được gì?
+### What can you do after this lesson?
 
-1. Xác định một HTTP response có được phép gửi body hay **bắt buộc không có body**.
-2. Đọc status, `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`, `Vary` và `Content-Encoding` trong response `HEAD`.
-3. Giải thích vì sao `HEAD 200` khác `GET 200`, `204` khác `205`, `304` khác redirect.
-4. Không đọc nhầm byte của response kế tiếp thành body của response hiện tại trong HTTP/1.1.
-5. Phân biệt response không có content theo HTTP với request lỗi mạng, response có body 0 byte hoặc body JSON trống.
-6. Thực hành `curl`, Java 11+ `HttpClient` và browser `fetch` để kiểm tra metadata mà không tải body.
+1. Determine whether an HTTP response is allowed to send a body or **must have no body**.
+2. Read status, `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`, `Vary`, and `Content-Encoding` in a `HEAD` response.
+3. Explain why `HEAD 200` differs from `GET 200`, `204` differs from `205`, and `304` differs from redirects.
+4. Avoid mistakenly reading bytes of the next response as the current response's body in HTTP/1.1.
+5. Distinguish an HTTP no-content response from a network error, a 0-byte body response, or an empty JSON body.
+6. Practice with `curl`, Java 11+ `HttpClient`, and browser `fetch` to inspect metadata without downloading a body.
 
-## 2. Ba câu hỏi phải tách khi đọc một response
+## 2. Three questions to separate when reading a response
 
-Hãy phân biệt ba tầng:
+Distinguish three layers:
 
-| Câu hỏi | Câu trả lời lấy từ đâu? | Ví dụ |
+| Question | Where does the answer come from? | Example |
 |---|---|---|
-| **Server đã phản hồi kết quả HTTP gì?** | Status code | `200`, `204`, `304`, `404` |
-| **Metadata nói gì về resource hoặc selected representation?** | Headers theo ngữ nghĩa từng field | `ETag`, `Content-Type`, `Content-Length` |
-| **Response hiện tại thực sự truyền content bytes nào?** | Method/status và quy tắc framing | `GET 200` có JSON; `HEAD 200` không có byte content |
+| **What HTTP outcome did the server report?** | Status code | `200`, `204`, `304`, `404` |
+| **What does metadata say about the resource or selected representation?** | Headers per each field's semantics | `ETag`, `Content-Type`, `Content-Length` |
+| **Which content bytes does the current response actually transmit?** | Method/status and framing rules | `GET 200` has JSON; `HEAD 200` has zero content bytes |
 
-**Resource** là đối tượng được định danh, chẳng hạn sản phẩm `P-42`. **Representation** là dạng biểu diễn thông tin về resource, chẳng hạn JSON hoặc HTML. **Response content** là nội dung thực sự được gửi trong response hiện tại, nếu có.
+A **resource** is an identified target, such as product `P-42`. A **representation** is a form expressing information about the resource, such as JSON or HTML. **Response content** is the content actually sent in the current response, if any.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -66,51 +66,51 @@ ETag: "p42-v7"
 {"id":"P-42","price":120000}
 ```
 
-Body JSON của ví dụ này dài **28 byte UTF-8** (tất cả ký tự ASCII). Với `GET 200` thông thường, 28 byte đó là body thực sự của response. Còn với `HEAD 200` tương ứng, metadata có thể mô tả cùng representation nhưng **body không được gửi**.
+The JSON body in this example is **28 UTF-8 bytes** (all ASCII characters). For an ordinary `GET 200`, those 28 bytes are the response's actual body. For the corresponding `HEAD 200`, the metadata may describe the same representation yet **no body is sent**.
 
-**Không đồng nhất HTTP content với dữ liệu nghiệp vụ:** response có thể thành công và không có body, nhưng ứng dụng vẫn có trạng thái đã đổi trong database. Ngược lại, `200 OK` với JSON có `"status":"pending"` chưa chắc quy trình nghiệp vụ đã hoàn tất.
+**Do not equate HTTP content with business data:** a response may succeed with no body while the application still updated state in the database. Conversely, `200 OK` with JSON containing `"status":"pending"` does not mean the business workflow has finished.
 
-## 3. Ma trận nhanh: response nào không có content?
+## 3. Quick matrix: which responses have no content?
 
-| Request/status | Có response content? | Cách nhận biết điểm kết thúc ở HTTP/1.1 | Ghi chú |
+| Request/status | Has response content? | How to recognize end in HTTP/1.1 | Notes |
 |---|---|---|---|
-| **Bất kỳ response nào cho `HEAD`** | **Không** | Ngay sau header section | Kể cả `200`, `404`, `500`; một số metadata có thể mô tả GET tương ứng |
-| **`1xx Informational`** | **Không** | Ngay sau header section | Có thể còn response cuối |
-| **`204 No Content`** | **Không** | Ngay sau header section | Không được gửi `Content-Length` |
-| **`304 Not Modified`** | **Không** | Ngay sau header section | Có thể có CL với nghĩa đặc biệt, dùng lại cache |
-| **`2xx` cho `CONNECT` truyền thống** | Không có HTTP response body | Sau headers chuyển sang tunnel | Byte tiếp theo thuộc tunnel |
-| **`205 Reset Content`** | **Không được tạo content** | Phải báo body length bằng 0 theo cách hợp lệ | Khác chi tiết framing của `204` |
-| `GET 200` với `Content-Length: 0` | Có thể có **body dài 0 byte** | CL = 0 | Không đồng nghĩa response thuộc nhóm bắt buộc không content |
-| `GET 200` không CL/TE | Có thể có content | Đọc tới khi connection đóng | Close-delimited response |
-| `GET 200` có `Transfer-Encoding: chunked` | Có thể có content | Last chunk và trailer end | Không dựa vào kết nối đóng |
-| `307 Temporary Redirect` | **Có thể** có content giải thích | Framing thông thường | Không phải mọi 3xx đều không có body |
+| **Any response to `HEAD`** | **No** | Right after header section | Includes `200`, `404`, `500`; metadata may describe corresponding GET |
+| **`1xx Informational`** | **No** | Right after header section | Final response may follow |
+| **`204 No Content`** | **No** | Right after header section | Must not send `Content-Length` |
+| **`304 Not Modified`** | **No** | Right after header section | May include CL with special meaning; reuses cache |
+| **`2xx` for traditional `CONNECT`** | No HTTP response body | Switches to tunnel after headers | Subsequent bytes belong to tunnel |
+| **`205 Reset Content`** | **Must not generate content** | Must signal 0-length body validly | Framing details differ from `204` |
+| `GET 200` with `Content-Length: 0` | Can have a **0-byte body** | CL = 0 | Not the same as statuses/methods that forbid content |
+| `GET 200` without CL/TE | May have content | Read until connection closes | Close-delimited response |
+| `GET 200` with `Transfer-Encoding: chunked` | May have content | Last chunk and trailer end | Does not rely on connection close |
+| `307 Temporary Redirect` | **May** have explanatory content | Standard framing | Not every 3xx lacks a body |
 
-Ở nhóm HEAD, `1xx`, `204`, `304` và CONNECT thành công, **đừng** chạy quy tắc mặc định “không có CL/TE thì đọc đến EOF” trước khi kiểm tra ngoại lệ.
+For HEAD, `1xx`, `204`, `304`, and successful CONNECT, **do not** run the default rule "missing CL/TE means read to EOF" before checking exceptions.
 
-### Sơ đồ quyết định
+### Decision diagram
 
 ```mermaid
 flowchart TD
-    A["Nhận headers và biết method/status"] --> B{"Response cho HEAD, hoặc 1xx/204/304?"}
-    B -- "Có" --> C["Không có body, kết thúc ở dòng trống cuối headers"]
-    B -- "Không" --> D{"Response 2xx của CONNECT H1?"}
-    D -- "Có" --> E["Chuyển sang tunnel, không đọc body HTTP thông thường"]
-    D -- "Không" --> F{"Status 205?"}
-    F -- "Có" --> G["Không có content; framing zero-length theo quy tắc H1"]
-    F -- "Không" --> H{"Có Transfer-Encoding hợp lệ?"}
-    H -- "Có" --> I["Theo TE: chunked hoặc quy tắc tương ứng"]
-    H -- "Không" --> J{"Content-Length hợp lệ?"}
-    J -- "Có" --> K["Đọc đúng N byte"]
-    J -- "Không" --> L["Response thông thường kết thúc bằng đóng connection"]
+    A["Receive headers and know method/status"] --> B{"Response for HEAD, or 1xx/204/304?"}
+    B -- "Yes" --> C["No body; ends at empty line after headers"]
+    B -- "No" --> D{"2xx response to H1 CONNECT?"}
+    D -- "Yes" --> E["Switch to tunnel; do not read ordinary HTTP body"]
+    D -- "No" --> F{"Status 205?"}
+    F -- "Yes" --> G["No content; zero-length framing per H1 rules"]
+    F -- "No" --> H{"Valid Transfer-Encoding present?"}
+    H -- "Yes" --> I["Follow TE: chunked or corresponding rule"]
+    H -- "No" --> J{"Valid Content-Length?"}
+    J -- "Yes" --> K["Read exact N bytes"]
+    J -- "No" --> L["Ordinary response ends via connection close"]
 ```
 
-Sơ đồ dùng để học ngữ nghĩa, **không thay thế HTTP parser chuẩn**. Những tình huống framing không hợp lệ hoặc mâu thuẫn phải được từ chối/xử lý theo quy tắc giao thức, không tự “chữa” bằng cách đoán body length.
+The diagram is for learning semantics and **does not replace a standard HTTP parser**. Invalid or conflicting framing cases must be rejected/handled per protocol rules, never "patched" by guessing body length.
 
-## 4. HEAD là gì? Hỏi metadata của GET nhưng không yêu cầu body
+## 4. What is HEAD? Asking for GET metadata without requesting the body
 
-Theo HTTP semantics, **HEAD** giống **GET** về ý định lấy thông tin của target resource, ngoại trừ server **không được gửi response content** trong response HEAD. Nó thường được dùng khi client quan tâm tới metadata hơn là representation bytes.
+Per HTTP semantics, **HEAD** is identical to **GET** in its intent to retrieve information about the target resource, except the server **must not send response content** in the HEAD response. It is typically used when the client cares about metadata rather than representation bytes.
 
-Ví dụ:
+Example:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -132,28 +132,28 @@ Vary: Accept
 
 ```
 
-Đọc từng ý:
+Reading each detail:
 
-- **`HEAD`**: method nằm ở request; server không gửi content dù status là `200`.
-- **`200 OK`**: target được xử lý thành công theo HEAD. Điều này **không nói** response có JSON body.
-- **`Content-Type`**: metadata của representation JSON mà response GET tương ứng có thể trả.
-- **`Content-Length: 28`**: con số hợp lệ khi trùng byte length mà một GET tương ứng đã có thể gửi; **không phải số byte đi theo response HEAD**.
-- **`ETag` và `Last-Modified`**: validators/metadata phiên bản giúp quản lý cache và thao tác có điều kiện.
-- **`Cache-Control` và `Vary`**: quy tắc cache và lựa chọn biến thể.
+- **`HEAD`**: method in the request; the server sends no content even though status is `200`.
+- **`200 OK`**: target processed successfully under HEAD. This **does not say** the response has a JSON body.
+- **`Content-Type`**: metadata of the JSON representation that a corresponding GET response could return.
+- **`Content-Length: 28`**: valid when matching the byte length a corresponding GET could have sent; **not the number of bytes following the HEAD response**.
+- **`ETag` and `Last-Modified`**: version validators/metadata aiding caching and conditional requests.
+- **`Cache-Control` and `Vary`**: caching policy and variant selection.
 
-### HEAD là safe và idempotent
+### HEAD is safe and idempotent
 
-HEAD thuộc nhóm method **safe** và **idempotent** trong ngữ nghĩa HTTP. Nghĩa là client không yêu cầu thay đổi trạng thái tài nguyên và việc lặp cùng yêu cầu có cùng tác động mong muốn.
+HEAD belongs to the **safe** and **idempotent** methods in HTTP semantics. That means the client requests no resource state change and repeating the same request has the same intended effect.
 
-Điều đó **không** cấm server ghi access log, đo metric hoặc cập nhật số liệu vận hành. Safe không phải là tuyên bố “server tuyệt đối không ghi bất kỳ dữ liệu nào”.
+That **does not** forbid the server from writing access logs, recording metrics, or updating operational counters. Safe is not a claim that "the server writes absolutely zero data anywhere."
 
-### HEAD áp dụng cho resource, không phải “chỉ kiểm tra server còn sống”
+### HEAD applies to a resource, not "just checking whether the server is alive"
 
-`HEAD /v1/products/P-42` hỏi metadata của **resource cụ thể**. Để kiểm tra sức khỏe hệ thống, API có thể có endpoint health riêng với hợp đồng status/độ sẵn sàng; HEAD trên resource nghiệp vụ có thể yêu cầu xác thực, trả `404` hoặc tốn chi phí tính toán metadata.
+`HEAD /v1/products/P-42` queries metadata of a **specific resource**. For system health checks, an API may expose a dedicated health endpoint with its own status/readiness contract; HEAD on a business resource may require authentication, return `404`, or incur cost to compute metadata.
 
-## 5. GET và HEAD cùng URI: so sánh chính xác
+## 5. GET and HEAD on the same URI: exact comparison
 
-Chọn cùng URI, cùng headers `Accept` và tại cùng phiên bản resource:
+Pick the same URI, same `Accept` headers, and at the same resource version:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -172,7 +172,7 @@ Vary: Accept
 {"id":"P-42","price":120000}
 ```
 
-Còn khi gửi HEAD:
+Whereas when sending HEAD:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -190,52 +190,52 @@ Vary: Accept
 
 ```
 
-| Điểm so sánh | GET | HEAD |
+| Comparison point | GET | HEAD |
 |---|---|---|
-| Target resource | `/v1/products/P-42` | Cùng resource |
+| Target resource | `/v1/products/P-42` | Same resource |
 | Method | `GET` | `HEAD` |
-| Status ví dụ | `200 OK` | `200 OK` |
-| `Content-Type` | Mô tả body gửi lần này | Mô tả selected representation của GET tương ứng |
-| `Content-Length: 28` | Đúng 28 byte content theo framing H1 | Metadata độ dài hypothetical GET, **không đọc 28 byte** |
-| `ETag` | Validator của selected representation | Có thể cung cấp cùng validator |
-| Response body | JSON 28 byte | **Không có byte content** |
-| Tác dụng | Lấy representation | Khám phá metadata, không tải representation |
+| Example status | `200 OK` | `200 OK` |
+| `Content-Type` | Describes body sent this turn | Describes selected representation of corresponding GET |
+| `Content-Length: 28` | Exact 28 content bytes per H1 framing | Hypothetical GET length metadata, **do not read 28 bytes** |
+| `ETag` | Validator of selected representation | Can provide the same validator |
+| Response body | 28-byte JSON | **Zero content bytes** |
+| Purpose | Retrieve representation | Inspect metadata without downloading representation |
 
-**Lưu ý quan trọng:** “cùng URI” chưa đủ để hai response chắc chắn có metadata giống nhau. Client phải tính tới **content negotiation**, xác thực, cookies, cache, tình trạng resource và thời điểm gọi. Ngay cả khi không có biến thể, resource có thể thay đổi giữa hai request.
+**Important note:** "same URI" is not enough to guarantee two responses have identical metadata. Clients must account for **content negotiation**, authentication, cookies, caching, resource state, and timing. Even without variants, the resource can change between two requests.
 
-## 6. HEAD có bắt buộc trả y hệt mọi header của GET?
+## 6. Must HEAD return the exact same headers as GET?
 
-Về nguyên tắc, server nên gửi **cùng các header fields** mà một GET tương ứng sẽ gửi, nhưng server có thể **bỏ qua một số field chỉ xác định được khi tạo content**. Ví dụ, khi phát báo cáo động, server có thể không biết trước kích thước JSON/CSV để tạo `Content-Length` trong HEAD.
+In principle, the server should send **the same header fields** that a corresponding GET would send, yet the server may **omit certain fields that are only determined when generating content**. For instance, when streaming a dynamic report, the server might not know the JSON/CSV size upfront to populate `Content-Length` in HEAD.
 
-Do đó:
+Therefore:
 
-| HEAD trả gì? | Điều nên hiểu |
+| What does HEAD return? | How to interpret it |
 |---|---|
-| `Content-Type: application/json` | Server cung cấp thông tin media type dự kiến của selected representation |
-| `ETag: "p42-v7"` | Có validator cho representation trong ngữ cảnh chọn biến thể |
-| `Content-Length: 28` | Nếu gửi hợp lệ, đó là byte length mà GET tương ứng **đã có thể** gửi |
-| **Không có `Content-Length`** | **Không biết kích thước từ HEAD**; không được suy ra 0 |
-| **Không có `ETag`** | Không có validator ETag trong response này; không tự bịa mã phiên bản |
-| `Cache-Control` khác theo điều kiện thực tế | Phải dùng metadata nhận được theo hợp đồng, không copy mặc định từ lần gọi cũ |
+| `Content-Type: application/json` | Server provides expected media type of selected representation |
+| `ETag: "p42-v7"` | Validator available for representation in that selection context |
+| `Content-Length: 28` | When validly sent, the byte length a corresponding GET **would have** sent |
+| **No `Content-Length`** | **Size unknown from HEAD**; must not infer 0 |
+| **No `ETag`** | No ETag validator in this response; do not invent a version tag |
+| Different `Cache-Control` per runtime conditions | Must use received metadata per contract, not copy blindly from an old call |
 
-**HEAD không cam kết truyền tải “miễn phí”.** Server vẫn có thể phải truy vấn database, tính phân quyền, chọn biến thể hoặc kiểm tra metadata. Nếu server phải kết xuất toàn bộ nội dung để tính một field, nó có thể bỏ field chỉ xác định được khi tạo content theo quy tắc cho phép.
+**HEAD does not promise "free" delivery.** The server may still need to query a database, evaluate authorization, select variants, or compute metadata. If the server would have to render the full content just to compute a field, it may omit fields only known upon content generation per allowed rules.
 
-### Mức độ chắc chắn
+### Level of certainty
 
-HEAD là **nguồn metadata để ra quyết định**, không phải bản snapshot khóa vĩnh viễn tài nguyên. Sau khi HEAD báo kích thước 28 byte, GET sau đó có thể nhận 34 byte vì giá hoặc cách mã hóa đã đổi. Khi cần nhất quán, dùng validators và conditional requests thích hợp.
+HEAD is a **source of metadata for decision-making**, not a snapshot permanently locking the resource. After HEAD reports 28 bytes, a subsequent GET might receive 34 bytes because the price or encoding changed. When consistency is needed, use appropriate validators and conditional requests.
 
-## 7. `Content-Length` trong HEAD: trường hợp quan trọng nhất
+## 7. `Content-Length` in HEAD: the most critical case
 
-Đây là nguyên nhân gây rất nhiều lỗi parser tự viết: thấy `Content-Length: N` và cố đọc N byte sau headers của HEAD.
+This causes many bugs in custom parsers: seeing `Content-Length: N` and attempting to read N bytes after HEAD headers.
 
-Quy tắc đúng:
+Correct rules:
 
-1. **Response của HEAD không có content**.
-2. Server **chỉ được gửi `Content-Length` trong response HEAD** nếu giá trị bằng số octet của content mà **GET tương ứng** đã có thể gửi.
-3. Sự xuất hiện của field **không biến HEAD thành một response có body**.
-4. Server có thể bỏ CL khi không biết chính xác độ dài, thay vì đoán hoặc đặt `0`.
+1. **A HEAD response has no content.**
+2. The server **may only send `Content-Length` in a HEAD response** if the value equals the number of content octets that a **corresponding GET** would have sent.
+3. The presence of the field **does not turn HEAD into a response with a body**.
+4. The server may omit CL when it does not know the exact length, rather than guessing or setting `0`.
 
-Ví dụ HEAD với content metadata tiếng Việt:
+HEAD example with Vietnamese content metadata:
 
 ```http
 HTTP/1.1 200 OK
@@ -244,59 +244,59 @@ Content-Length: 34
 
 ```
 
-Con số 34 có thể tương ứng với body GET UTF-8:
+The number 34 could match the UTF-8 GET body:
 
 ```json
 {"id":"P-42","name":"Sổ tay A5"}
 ```
 
-JSON compact này **34 byte UTF-8** vì ký tự `ổ` chiếm 3 byte. Nó có 32 UTF-16 code units, không phải 34 ký tự thông thường. **Dù vậy response HEAD ở trên không gửi JSON ấy.**
+This compact JSON is **34 UTF-8 bytes** because the character `ổ` occupies 3 bytes. It has 32 UTF-16 code units, not 34 plain characters. **Even so, the HEAD response above sends none of that JSON.**
 
-### `Content-Length: 0` cũng phải đọc đúng
+### `Content-Length: 0` must also be read accurately
 
-| Response | Diễn giải `Content-Length: 0` |
+| Response | Interpretation of `Content-Length: 0` |
 |---|---|
-| `GET 200` | Body theo CL có **0 byte** |
-| `HEAD 200` | Khi hợp lệ, GET tương ứng có thể gửi **0 byte**; HEAD vẫn không có body |
-| `205 Reset Content` | Một cách hợp lệ để biểu thị **zero-length body** |
-| `204 No Content` | **Không được gửi** Content-Length |
-| `304 Not Modified` | Nếu được gửi, CL phải phù hợp độ dài content của `200 OK` tương ứng, không phải chiều dài body `304` |
+| `GET 200` | Body per CL has **0 bytes** |
+| `HEAD 200` | When valid, corresponding GET could send **0 bytes**; HEAD still has no body |
+| `205 Reset Content` | A valid way to indicate a **zero-length body** |
+| `204 No Content` | **Must not send** Content-Length |
+| `304 Not Modified` | If sent, CL must match content length of corresponding `200 OK`, not length of a `304` body |
 
-**Không sửa HEAD để luôn gửi `Content-Length: 0` chỉ vì HEAD không có body.** Điều đó có thể nói sai metadata của GET.
+**Do not "fix" HEAD to always send `Content-Length: 0` just because HEAD has no body.** Doing so can misrepresent the metadata of GET.
 
-## 8. Các header metadata nên biết khi đọc HEAD
+## 8. Metadata headers worth knowing when reading HEAD
 
-| Header | HEAD giúp biết gì? | Lưu ý giới hạn |
+| Header | What does HEAD reveal? | Limitation notes |
 |---|---|---|
-| `Content-Type` | Selected representation có media type gì | Không chắc body sẽ thực sự được gửi ở lần GET sau |
-| `Content-Length` | Kích thước content của GET tương ứng, **nếu field hợp lệ và có mặt** | Đếm **byte**, không đếm Unicode code points |
-| `Content-Encoding` | Representation có content coding gì, ví dụ `gzip` | CL nếu có liên quan byte **đã mã hóa**, không phải độ dài text giải nén |
-| `Content-Language` | Ngôn ngữ của representation | Khác `Accept-Language` của request |
-| `ETag` | Validator cho selected representation | Không phải mọi server đều cung cấp; weak/strong semantics khác nhau |
-| `Last-Modified` | Thời điểm sửa đổi theo server | Độ chính xác và ý nghĩa phụ thuộc nguồn dữ liệu |
-| `Cache-Control` | Chính sách cache | `no-cache` không giống `no-store` |
-| `Expires` | Thời điểm freshness theo cách thức HTTP cache | Có thể kết hợp với Cache-Control |
-| `Vary` | Những header request ảnh hưởng việc chọn representation | Cần so sánh đúng biến thể |
-| `Accept-Ranges` | Gợi ý server hỗ trợ range requests | Không tự chứng minh range cuối cùng sẽ được chấp nhận |
-| `Content-Disposition` | Gợi ý filename hoặc cách hiển thị khi tải | Không thay quyền truy cập hoặc kiểm tra file |
-| `Content-Location` | URI liên quan đến representation được chọn | Khác `Location` trong redirect/creation |
-| `Date` | Thời điểm tạo HTTP response theo quy tắc | Không mặc định là thời gian cập nhật resource |
-| `Location` | URI trong response redirect hoặc tạo resource | Phải đọc **status đi kèm** |
-| `WWW-Authenticate` | Challenge xác thực trên `401` | HEAD cũng có thể cần xác thực |
+| `Content-Type` | Media type of selected representation | Does not guarantee a body will actually follow on a later GET |
+| `Content-Length` | Content size of corresponding GET, **if valid and present** | Counts **bytes**, not Unicode code points |
+| `Content-Encoding` | Content coding of representation, e.g., `gzip` | CL if present refers to **encoded** bytes, not decompressed text length |
+| `Content-Language` | Language of the representation | Distinct from request's `Accept-Language` |
+| `ETag` | Validator for selected representation | Not all servers provide it; weak/strong semantics differ |
+| `Last-Modified` | Modification timestamp per server | Precision and meaning depend on data source |
+| `Cache-Control` | Caching policy | `no-cache` differs from `no-store` |
+| `Expires` | Freshness expiration per HTTP caching rules | May combine with Cache-Control |
+| `Vary` | Request headers influencing representation selection | Must compare matching variants |
+| `Accept-Ranges` | Hint that server supports range requests | Does not prove every Range will succeed |
+| `Content-Disposition` | Suggested filename or display handling on download | Does not replace access control or file validation |
+| `Content-Location` | URI associated with the selected representation | Distinct from `Location` in redirect/creation |
+| `Date` | Time the HTTP response was generated per rules | Not automatically resource update time |
+| `Location` | URI in redirect or resource-creation responses | Must read **accompanying status** |
+| `WWW-Authenticate` | Authentication challenge on `401` | HEAD may also require authentication |
 
-### Đừng nhầm `Content-Language` với `Accept-Language`
+### Do not confuse `Content-Language` with `Accept-Language`
 
-- `Accept-Language: vi` ở request: client **ưu tiên** representation tiếng Việt.
-- `Content-Language: vi` ở response: server cho biết ngôn ngữ của representation đã chọn.
-- `Vary: Accept-Language`: cache cần phân biệt các representation được chọn theo request header ấy.
+- `Accept-Language: vi` in request: client **prefers** Vietnamese representation.
+- `Content-Language: vi` in response: server states the language of the selected representation.
+- `Vary: Accept-Language`: cache must distinguish selected representations based on that request header.
 
-### Đừng nhầm `Content-Encoding` với `Transfer-Encoding`
+### Do not confuse `Content-Encoding` with `Transfer-Encoding`
 
-`Content-Encoding: gzip` nói selected representation đã được mã hóa/nén theo content coding. Nó **không phải** dấu hiệu response HEAD đang truyền gzip bytes. HTTP/1.1 `Transfer-Encoding: chunked` là transfer coding/framing; nó thuộc tầng truyền thông điệp, không phải định dạng JSON.
+`Content-Encoding: gzip` says the selected representation was encoded/compressed using a content coding. It is **not** a sign that a HEAD response is transmitting gzip bytes. HTTP/1.1 `Transfer-Encoding: chunked` is transfer coding/framing; it belongs to the message-transmission layer, not JSON formatting.
 
-## 9. HEAD và content negotiation: cùng resource, nhiều representations
+## 9. HEAD and content negotiation: same resource, multiple representations
 
-Giả sử resource `/v1/products/P-42` có thể trả JSON tiếng Việt hoặc HTML tiếng Anh.
+Suppose resource `/v1/products/P-42` can return Vietnamese JSON or English HTML.
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -307,7 +307,7 @@ Accept-Encoding: gzip
 
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -320,9 +320,9 @@ Cache-Control: private, max-age=30
 
 ```
 
-**Không có CL trong ví dụ** vì server chưa cung cấp một con số độ dài đã xác minh; cũng không có body. Nếu server biết độ dài chính xác của **gzip content bytes** mà GET tương ứng đã có thể trả, nó có thể gửi CL đúng giá trị ấy.
+**There is no CL in the example** because the server did not supply a verified length; nor is there a body. If the server knew the exact length of the **gzip content bytes** a corresponding GET would return, it could send CL with that exact value.
 
-So sánh một request khác:
+Compare another request:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -332,72 +332,72 @@ Accept-Language: en
 
 ```
 
-Nó có thể nhận metadata hoàn toàn khác: `Content-Type: text/html`, ETag khác, CL khác hoặc không có CL. Vì thế không được dùng kích thước của biến thể JSON gzip để cấp phát bộ nhớ hay kiểm tra độ dài cho HTML.
+It could receive completely different metadata: `Content-Type: text/html`, a different ETag, a different CL or no CL. Therefore, never use the size of the gzip JSON variant to allocate memory or validate length for HTML.
 
-**Hai status dễ nhầm:**
+**Two easily confused statuses:**
 
-- `406 Not Acceptable`: server không thể tạo response phù hợp với những định dạng client chấp nhận theo chính sách.
-- `415 Unsupported Media Type`: server không hỗ trợ media type của **request content** đang gửi; HEAD thường không có request content.
+- `406 Not Acceptable`: server cannot produce a response matching the formats the client accepts under policy.
+- `415 Unsupported Media Type`: server does not support the media type of the **request content** being sent; HEAD typically has no request content.
 
-Trong cả hai trường hợp, nếu response là cho HEAD thì **không có response body**, dù status thuộc nhóm 4xx.
+In both cases, if the response is for HEAD, there is **no response body**, even for 4xx statuses.
 
-## 10. HEAD có thể trả lỗi hoặc redirect, vẫn không có body
+## 10. HEAD can return errors or redirects, still with no body
 
-HEAD không chỉ nhận `200 OK`. Một API có thể trả:
+HEAD does not only receive `200 OK`. An API may return:
 
-| Response cho HEAD | Điều có thể hiểu | Có body không? |
+| Response to HEAD | Possible interpretation | Has a body? |
 |---|---|---|
-| `200 OK` | Resource và điều kiện cho phép lấy metadata | **Không** |
-| `301 Moved Permanently` | Resource đã được chuyển theo thông tin `Location` | **Không** |
-| `307 Temporary Redirect` | Có địa chỉ tạm thời khác | **Không** |
-| `304 Not Modified` | Conditional HEAD phù hợp validator | **Không** |
-| `401 Unauthorized` | Cần credential/challenge hợp lệ | **Không** |
-| `403 Forbidden` | Bị từ chối quyền truy cập | **Không** |
-| `404 Not Found` | Không tìm thấy target theo chính sách trả lời | **Không** |
-| `405 Method Not Allowed` | Method HEAD bị từ chối theo policy/resource | **Không** |
-| `429 Too Many Requests` | Bị giới hạn tốc độ | **Không** |
-| `500 Internal Server Error` | Server gặp lỗi xử lý | **Không** |
+| `200 OK` | Resource and conditions allow fetching metadata | **No** |
+| `301 Moved Permanently` | Resource moved per `Location` info | **No** |
+| `307 Temporary Redirect` | Another temporary address exists | **No** |
+| `304 Not Modified` | Conditional HEAD matched validator | **No** |
+| `401 Unauthorized` | Valid credentials/challenge needed | **No** |
+| `403 Forbidden` | Access permission denied | **No** |
+| `404 Not Found` | Target not found per response policy | **No** |
+| `405 Method Not Allowed` | HEAD method rejected per policy/resource | **No** |
+| `429 Too Many Requests` | Rate limited | **No** |
+| `500 Internal Server Error` | Server encountered processing error | **No** |
 
-**Vì sao `404` cho HEAD không mang JSON error body?** Do HEAD không được có response content **ở mọi status**, không chỉ 2xx. Server có thể cung cấp error metadata như `WWW-Authenticate`, `Allow` hoặc `Retry-After` khi phù hợp, nhưng body phải vắng mặt.
+**Why doesn't a `404` to HEAD carry a JSON error body?** Because HEAD must never have response content **for any status**, not just 2xx. The server can supply error metadata such as `WWW-Authenticate`, `Allow`, or `Retry-After` when appropriate, yet the body must be absent.
 
-### HEAD có phải luôn rẻ hơn GET?
+### Is HEAD always cheaper than GET?
 
-Không. Server thường tiết kiệm chi phí **truyền** body và có thể tránh việc tạo body, nhưng tính metadata vẫn có thể đòi query dữ liệu. Không giả định HEAD là health check “rẻ” hoặc dùng nó để quét hàng triệu resource nếu API có rate limits.
+No. The server typically saves the cost of **transmitting** a body and may skip building the body, yet computing metadata can still require querying data. Do not assume HEAD is a "cheap" health check or use it to scan millions of resources if the API has rate limits.
 
-## 11. `1xx Informational`: không có body, có thể còn response sau
+## 11. `1xx Informational`: no body, another response may follow
 
-Status `1xx` báo thông tin tạm trong cùng HTTP exchange. Ví dụ:
+`1xx` statuses convey provisional information within the same HTTP exchange. Example:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Khi client gửi request có `Expect: 100-continue`, server có thể trả `100 Continue` trước khi client gửi request content theo cơ chế phù hợp. Sau đó còn **response cuối cùng**.
+When a client sends a request with `Expect: 100-continue`, the server may return `100 Continue` before the client sends request content under the appropriate mechanism. Afterward comes the **final response**.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: POST headers + Expect: 100-continue
-    S-->>C: 100 Continue (không có body)
+    S-->>C: 100 Continue (no body)
     C->>S: Request content
-    S-->>C: 201 Created + representation nếu có
+    S-->>C: 201 Created + representation if any
 ```
 
-Một ví dụ khác là `103 Early Hints`: server có thể cung cấp gợi ý header như `Link` để client bắt đầu chuẩn bị tài nguyên trước khi response cuối đến.
+Another example is `103 Early Hints`: the server can provide early header hints such as `Link` so the client can begin preparing resources before the final response arrives.
 
-| Status | Ý nghĩa | Body hiện tại |
+| Status | Meaning | Current body |
 |---|---|---|
-| `100 Continue` | Có thể tiếp tục gửi request content theo cơ chế tương ứng | Không |
-| `101 Switching Protocols` | Chuyển giao thức theo yêu cầu/thỏa thuận H1 | Không có HTTP response content; dữ liệu tiếp theo thuộc giao thức mới |
-| `103 Early Hints` | Gợi ý sơ bộ trước response cuối | Không |
+| `100 Continue` | May proceed with sending request content per matching mechanism | No |
+| `101 Switching Protocols` | Switch protocol per H1 request/agreement | No HTTP response content; subsequent data belongs to the new protocol |
+| `103 Early Hints` | Preliminary hints before final response | No |
 
-**Lỗi parser điển hình:** gặp `100 Continue` rồi đợi content length đến EOF; thực tế message `1xx` đã kết thúc sau headers, và trình đọc tiếp tục xử lý response tiếp theo.
+**Typical parser bug:** encountering `100 Continue` and waiting until EOF for a body; in reality the `1xx` message ended after headers, and the reader moves on to process the next response.
 
-## 12. `204 No Content`: thành công, nhưng không gửi body
+## 12. `204 No Content`: success, yet sends no body
 
-Một API có thể xử lý cập nhật thành công mà không cần trả JSON:
+An API can process an update successfully without returning JSON:
 
 ```http
 PATCH /v1/orders/O-501 HTTP/1.1
@@ -409,7 +409,7 @@ Content-Length: 18
 {"note":"Da nhan"}
 ```
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -418,13 +418,13 @@ Cache-Control: no-store
 
 ```
 
-**`204` không có response content**; người dùng không cần một JSON body như `{"success":true}` để xác nhận status thành công theo HTTP.
+**`204` has no response content**; consumers do not need a JSON body like `{"success":true}` to confirm a successful HTTP status.
 
-### Trường nào không được gửi?
+### Which fields must not be sent?
 
-Trong response `204`, server **không được gửi `Content-Length`** và **không được gửi `Transfer-Encoding`**. Response hoàn tất tại dòng trống sau headers. `ETag` và các metadata thích hợp khác vẫn có thể có ý nghĩa, chẳng hạn validator của trạng thái sau cập nhật.
+In a `204` response, the server **must not send `Content-Length`** and **must not send `Transfer-Encoding`**. The response completes at the empty line after headers. `ETag` and other relevant metadata can still be meaningful, such as the validator of the post-update state.
 
-### So sánh 200 rỗng với 204
+### Comparing empty 200 with 204
 
 ```http
 HTTP/1.1 200 OK
@@ -432,21 +432,21 @@ Content-Length: 0
 
 ```
 
-Đây là một **`200` có body dài 0 byte** theo framing. Nó không phải `204`. Cả hai đều không có byte nội dung ở ví dụ, nhưng **status semantics khác nhau**.
+This is a **`200` with a 0-byte body** per framing. It is not `204`. Neither carries content bytes in the example, yet **status semantics differ**.
 
-| Response | Có `Content-Length: 0` được không? | Content |
+| Response | Is `Content-Length: 0` allowed? | Content |
 |---|---|---|
-| `200 OK` | Có, khi phù hợp | Có body dài 0 byte |
-| `204 No Content` | **Không** | Không được có response content |
-| `205 Reset Content` | **Có**, đây là một cách biểu thị zero-length | Không được tạo content |
+| `200 OK` | Yes, when appropriate | Has a 0-byte body |
+| `204 No Content` | **No** | Must not have response content |
+| `205 Reset Content` | **Yes**, this is one way to express zero-length | Must not generate content |
 
-**Đừng trả `204` rồi nối thêm `null` hoặc `{}`:** `null` là 4 byte JSON và `{}` là 2 byte JSON, **không phải không có body**.
+**Do not return `204` and append `null` or `{}`:** `null` is 4 bytes of JSON and `{}` is 2 bytes of JSON, **not no body**.
 
-## 13. `205 Reset Content`: cũng không có content nhưng framing có khác
+## 13. `205 Reset Content`: also no content, yet framing differs
 
-`205 Reset Content` cho biết server đã hoàn thành yêu cầu và mong client **reset document view** (ví dụ đưa form về trạng thái ban đầu). Theo HTTP semantics, server **không được tạo response content** cho `205`.
+`205 Reset Content` indicates the server fulfilled the request and expects the client to **reset the document view** (e.g., clear a form back to its initial state). Per HTTP semantics, the server **must not generate response content** for `205`.
 
-Tuy nhiên, **đừng đánh đồng cách đóng khung của `205` với `204`**:
+However, **do not equate `205`'s framing with `204`**:
 
 ```http
 HTTP/1.1 205 Reset Content
@@ -455,26 +455,26 @@ Cache-Control: no-store
 
 ```
 
-Đây là cách rõ ràng để thể hiện zero-length content trong HTTP/1.1.
+This is an explicit way to express zero-length content in HTTP/1.1.
 
-Các cách phân định body rỗng ở `205` có thể là:
+Valid ways to delimit an empty body in `205` include:
 
-1. Gửi `Content-Length: 0`.
-2. Dùng `Transfer-Encoding: chunked` với **một last chunk độ dài 0** và phần kết thúc hợp lệ.
-3. Đóng kết nối ngay sau dòng trống kết thúc header section.
+1. Sending `Content-Length: 0`.
+2. Using `Transfer-Encoding: chunked` with **a single zero-length last chunk** and valid termination.
+3. Closing the connection immediately after the empty line ending the header section.
 
-Phương án 1 thường dễ đọc nhất trong ví dụ. Với `204`, `Content-Length` lại **bị cấm**.
+Option 1 is usually easiest to read in examples. With `204`, `Content-Length` is **forbidden**.
 
-| Status | Ý nghĩa nghiệp vụ gợi ý | Điều về body |
+| Status | Suggested business meaning | Body rule |
 |---|---|---|
-| `204 No Content` | Thành công, không có content để gửi | Kết thúc ngay sau headers; không CL/TE |
-| `205 Reset Content` | Thành công và yêu cầu reset góc nhìn | Không tạo content, **phải phân định độ dài 0** |
+| `204 No Content` | Succeeded, no content to send | Ends immediately after headers; no CL/TE |
+| `205 Reset Content` | Succeeded and requests view reset | Generates no content; **must delimit 0 length** |
 
-**Lưu ý:** nhiều browser/UI framework không tự reset một biểu mẫu chỉ vì fetch trả `205`; ứng dụng phải hiện thực hành vi dựa trên giao ước giao diện của mình.
+**Note:** many browsers/UI frameworks do not automatically reset a form just because fetch returns `205`; the application must implement that behavior based on its UI convention.
 
-## 14. `304 Not Modified`: cache validation, không phải một JSON rỗng
+## 14. `304 Not Modified`: cache validation, not empty JSON
 
-Client đã lưu representation của sản phẩm với ETag:
+The client already cached a representation of the product with an ETag:
 
 ```http
 HTTP/1.1 200 OK
@@ -486,7 +486,7 @@ Cache-Control: private, max-age=30
 {"id":"P-42","price":120000}
 ```
 
-Khi muốn xác thực lại:
+When wanting to revalidate:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -496,7 +496,7 @@ If-None-Match: "p42-v7"
 
 ```
 
-Nếu selected representation chưa thay đổi:
+If the selected representation has not changed:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -505,17 +505,17 @@ Cache-Control: private, max-age=30
 
 ```
 
-**`304` không có response content.** Bên nhận có representation thích hợp đã lưu có thể dùng lại body của lần `200` trước đó, đồng thời cập nhật metadata cache theo quy tắc. **`304` không phải `302/307` redirect**, không yêu cầu chuyển URI.
+**`304` has no response content.** A receiver holding a matching stored representation can reuse the body from the prior `200`, while updating cache metadata per rules. **`304` is not a `302/307` redirect** and does not ask to switch URIs.
 
-### Nếu chưa có bản cache?
+### What if there is no cached copy yet?
 
-Một response `304` **không cung cấp đủ body để vẽ sản phẩm** nếu client/cache không còn representation tương ứng. Hợp đồng phía client phải xử lý tình huống này, thường bằng cách lấy lại representation không điều kiện hoặc dựa vào cache HTTP của trình duyệt đã quản lý.
+A `304` response **does not provide a body to render the product** if the client/cache no longer holds the corresponding representation. Client-side contracts must handle this case, usually by fetching the representation unconditionally or relying on the browser's managed HTTP cache.
 
-### `304` có được gửi `Content-Length`?
+### Can `304` send `Content-Length`?
 
-**Có, nhưng chỉ trong điều kiện chặt chẽ:** nếu server gửi `Content-Length` ở `304`, giá trị phải bằng độ dài content mà `200 OK` tương ứng đã có thể gửi. Nó **không** có nghĩa body của `304` dài từng ấy byte.
+**Yes, yet only under strict conditions:** if the server sends `Content-Length` in `304`, the value must equal the content length that a corresponding `200 OK` would have sent. It does **not** mean `304`'s body is that many bytes long.
 
-Ví dụ hợp lệ về ý nghĩa:
+Semantically valid example:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -524,11 +524,11 @@ Content-Length: 28
 
 ```
 
-Khi đọc response trên, client **kết thúc ngay sau headers**. Nếu nó chờ 28 byte, byte của response kế tiếp có thể bị nhận nhầm là body, dẫn tới desynchronization trên kết nối HTTP/1.1.
+When reading the response above, the client **ends immediately after headers**. If it waits for 28 bytes, bytes from the next response could be mistaken for a body, leading to desynchronization on the HTTP/1.1 connection.
 
-## 15. HEAD cũng có thể được gọi có điều kiện
+## 15. HEAD can also be called conditionally
 
-Vì HEAD sử dụng nhiều ngữ nghĩa truy vấn của GET, client có thể gửi conditional headers:
+Because HEAD shares much of GET's retrieval semantics, clients can send conditional headers:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -538,25 +538,25 @@ If-None-Match: "p42-v7"
 
 ```
 
-Nếu precondition phù hợp với việc representation chưa đổi, server có thể trả `304 Not Modified`; response vẫn **không có body**. Nếu thay đổi, server có thể trả `200 OK` với metadata mới và **vẫn không có body vì method là HEAD**.
+If the precondition matches an unchanged representation, the server can return `304 Not Modified`; the response still **has no body**. If changed, the server can return `200 OK` with updated metadata and **still no body because the method is HEAD**.
 
-### Phân biệt `If-None-Match` và `If-Match`
+### Distinguishing `If-None-Match` and `If-Match`
 
-| Điều kiện | Mục đích thường gặp | Kết quả cần biết |
+| Condition | Common purpose | Outcome to know |
 |---|---|---|
-| `If-None-Match: "p42-v7"` trên GET/HEAD | Tránh lấy representation nếu chưa đổi | Có thể nhận `304` |
-| `If-Match: "p42-v7"` trên PUT/PATCH | Tránh ghi đè khi validator đã đổi | Điều kiện không đạt thường `412 Precondition Failed` |
-| `If-Modified-Since` trên GET/HEAD | Xác thực theo thời gian thay đổi | Có thể nhận `304` theo quy tắc |
+| `If-None-Match: "p42-v7"` on GET/HEAD | Avoid fetching representation if unchanged | May receive `304` |
+| `If-Match: "p42-v7"` on PUT/PATCH | Prevent overwriting when validator changed | Failed precondition usually `412 Precondition Failed` |
+| `If-Modified-Since` on GET/HEAD | Validate by modification time | May receive `304` per rules |
 
-**ETag không phải timestamp.** Nó là validator của selected representation, có thể là strong hoặc weak. Weak ETag có quy tắc so sánh khác, và một response HEAD không biến ETag thành bảo đảm giữ nguyên tài nguyên giữa các lời gọi sau.
+**ETag is not a timestamp.** It is a validator of the selected representation, which may be strong or weak. Weak ETags have different comparison rules, and a HEAD response does not turn an ETag into a guarantee that the resource stays unchanged across later calls.
 
-### HEAD có làm thay một GET khi cần nội dung?
+### Does HEAD replace a GET when content is needed?
 
-Không. HEAD chỉ giúp biết metadata; nếu cần JSON sản phẩm, ứng dụng vẫn phải dùng GET, hoặc dùng representation đã có từ cache. HEAD + GET đôi khi còn **tốn thêm một round trip** so với chỉ GET; chọn HEAD khi câu hỏi thực sự là về metadata.
+No. HEAD only provides metadata; if product JSON is needed, the application must still use GET, or use a representation already held in cache. HEAD + GET can even **cost an extra round trip** compared to GET alone; pick HEAD when the question truly concerns metadata.
 
-## 16. Redirect: HEAD không có body ngay cả khi status 3xx
+## 16. Redirects: HEAD has no body even with 3xx status
 
-Giả sử:
+Suppose:
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -564,7 +564,7 @@ Host: api.shop.example
 
 ```
 
-Server phản hồi:
+The server responds:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -573,24 +573,24 @@ Cache-Control: max-age=3600
 
 ```
 
-Response này **không có body** vì request là HEAD. `Location` cho biết URI chuyển hướng; nếu client theo redirect, nó phải áp dụng semantics của status và chính sách client.
+This response **has no body** because the request is HEAD. `Location` indicates the redirect URI; if the client follows the redirect, it must apply the status semantics and client policy.
 
-| Status | Ngữ nghĩa redirect tổng quát | Ghi chú khi request gốc là HEAD |
+| Status | General redirect semantics | Note when original request is HEAD |
 |---|---|---|
-| `301 Moved Permanently` | Chuyển lâu dài | Cách tự theo redirect tùy client; không đòi body |
-| `302 Found` | Chuyển tạm thời | Theo quy tắc client/hợp đồng, response HEAD vẫn không body |
-| `303 See Other` | Xem tài nguyên khác | HEAD có thể giữ HEAD theo trường hợp được phép; không suy đoán GET body xuất hiện trong chính response redirect |
-| `307 Temporary Redirect` | Chuyển tạm, không đổi method khi theo | HEAD được giữ là HEAD |
-| `308 Permanent Redirect` | Chuyển lâu dài, không đổi method khi theo | HEAD được giữ là HEAD |
-| `304 Not Modified` | **Không phải redirect** | Xác thực cache, không có body |
+| `301 Moved Permanently` | Permanent move | Auto-follow behavior depends on client; expects no body |
+| `302 Found` | Temporary move | Per client rules/contract, HEAD response still has no body |
+| `303 See Other` | View another resource | HEAD may stay HEAD where permitted; do not assume a GET body appears inside the redirect response itself |
+| `307 Temporary Redirect` | Temporary move, preserve method when following | HEAD stays HEAD |
+| `308 Permanent Redirect` | Permanent move, preserve method when following | HEAD stays HEAD |
+| `304 Not Modified` | **Not a redirect** | Cache validation, no body |
 
-**Không đồng nhất header `Location` với redirect trong mọi response.** `201 Created` cũng có thể dùng `Location` để chỉ resource mới tạo; status quyết định ngữ nghĩa.
+**Do not equate the `Location` header with a redirect in every response.** `201 Created` can also use `Location` to point to a newly created resource; status decides semantics.
 
-Khi redirect sang origin mới, không gửi credential nhạy cảm tùy tiện. HEAD không gửi content nhưng **vẫn có thể chứa Authorization/Cookie**; bảo vệ thông tin xác thực và kiểm soát CORS nếu gọi từ browser.
+When redirecting to a new origin, do not send sensitive credentials arbitrarily. HEAD sends no content yet **can still contain Authorization/Cookie**; protect credentials and check CORS if called from a browser.
 
-## 17. CONNECT thành công: không có body HTTP, nhưng vẫn có byte tiếp theo
+## 17. Successful CONNECT: no HTTP body, yet subsequent bytes still exist
 
-Trong HTTP/1.1 truyền thống, một client có thể yêu cầu proxy mở tunnel:
+In traditional HTTP/1.1, a client may ask a proxy to open a tunnel:
 
 ```http
 CONNECT example.org:443 HTTP/1.1
@@ -598,100 +598,100 @@ Host: example.org:443
 
 ```
 
-Proxy chấp nhận:
+The proxy accepts:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-Sau dòng trống, kết nối chuyển sang **tunnel**. Byte tiếp theo **không phải body của response HTTP `200`**, mà thuộc luồng giao tiếp được tunnel chuyển tiếp.
+After the empty line, the connection switches to a **tunnel**. Subsequent bytes **are not the body of the `200` HTTP response**, but belong to the tunneled communication stream.
 
-Trong response `2xx` thành công cho CONNECT, server **không được gửi `Content-Length` hoặc `Transfer-Encoding`** theo quy tắc HTTP/1.1. Nếu có xuất hiện, client không được để chúng điều khiển cách đọc tunnel.
+In a successful `2xx` response to CONNECT, the server **must not send `Content-Length` or `Transfer-Encoding`** per HTTP/1.1 rules. If present, the client must not let them control how tunnel data is read.
 
-**Đây là trường hợp đặc biệt:** “không có HTTP response content” **không đồng nghĩa socket không còn byte nào**. Phải biết trạng thái giao thức đã chuyển sang tunnel.
+**This is a special case:** "no HTTP response content" **does not mean no more bytes remain on the socket**. You must recognize the protocol state switched to a tunnel.
 
-HTTP/2 và HTTP/3 có cơ chế CONNECT trên stream riêng, không được áp dụng máy móc cách đọc TCP tunnel từ HTTP/1.1 sang các phiên bản đó.
+HTTP/2 and HTTP/3 have per-stream CONNECT mechanisms; TCP tunnel reading from HTTP/1.1 must not be mechanically applied to those versions.
 
-## 18. Thứ tự framing trong HTTP/1.1: ngoại lệ phải được xét trước
+## 18. Framing precedence in HTTP/1.1: exceptions must be evaluated first
 
-Một HTTP/1.1 response thông thường có thể dùng `Content-Length`, `Transfer-Encoding: chunked` hoặc trong một số trường hợp **đóng kết nối** để báo kết thúc body. Nhưng parser cần biết request method và status **trước khi** đếm byte.
+An ordinary HTTP/1.1 response can use `Content-Length`, `Transfer-Encoding: chunked`, or in some cases **connection close** to mark body end. However, the parser needs to know the request method and status **before** counting bytes.
 
 ```mermaid
 flowchart TD
-    A["HTTP/1.1 parser đọc request method, response status và headers"] --> B{"HEAD hoặc 1xx, 204, 304?"}
-    B -- "Có" --> C["Response kết thúc ngay tại dòng trống sau headers"]
-    B -- "Không" --> D{"2xx cho CONNECT?"}
-    D -- "Có" --> E["Từ đây byte là tunnel, không phải HTTP response content"]
-    D -- "Không" --> F{"Có Transfer-Encoding?"}
-    F -- "Có" --> G{"Coding cuối là chunked?"}
-    G -- "Có" --> H["Đọc đến last chunk + trailer end"]
-    G -- "Không: response" --> I["Close-delimited response"]
-    F -- "Không" --> J{"Có Content-Length hợp lệ?"}
-    J -- "Có" --> K["Đọc đúng N byte"]
-    J -- "Không có field" --> L["Response thông thường: close-delimited"]
-    J -- "Field sai/mâu thuẫn" --> M["Lỗi framing; không đoán byte"]
+    A["HTTP/1.1 parser reads request method, response status, and headers"] --> B{"HEAD or 1xx, 204, 304?"}
+    B -- "Yes" --> C["Response ends right at empty line after headers"]
+    B -- "No" --> D{"2xx for CONNECT?"}
+    D -- "Yes" --> E["Bytes from here are tunnel, not HTTP response content"]
+    D -- "No" --> F{"Transfer-Encoding present?"}
+    F -- "Yes" --> G{"Final coding is chunked?"}
+    G -- "Yes" --> H["Read until last chunk + trailer end"]
+    G -- "No: response" --> I["Close-delimited response"]
+    F -- "No" --> J{"Valid Content-Length?"}
+    J -- "Yes" --> K["Read exact N bytes"]
+    J -- "No field" --> L["Ordinary response: close-delimited"]
+    J -- "Invalid/conflicting field" --> M["Framing error; do not guess bytes"]
 ```
 
-Lưu ý `205`: status này không được sinh content nhưng **phải báo zero-length đúng cách**, chẳng hạn CL=0. Không được phát nội dung rồi mong client bỏ qua mà vẫn coi response hợp lệ.
+Note on `205`: this status must not generate content, yet **must signal zero-length properly**, such as CL=0. You cannot emit content and expect the client to ignore it while still treating the response as valid.
 
-### Ví dụ: HEAD có CL nhưng response kế tiếp bắt đầu ngay
+### Example: HEAD with CL where the next response starts immediately
 
-Hãy giả sử một HTTP/1.1 connection được dùng cho hai exchanges theo thứ tự và ở phía client đã biết method tương ứng:
+Suppose an HTTP/1.1 connection is used for two sequential exchanges and the client side knows the corresponding methods:
 
 ```text
-Response cho HEAD:
+Response for HEAD:
 HTTP/1.1 200 OK\r\n
 Content-Length: 28\r\n
 \r\n
 
-Response cho GET tiếp theo:
+Response for next GET:
 HTTP/1.1 200 OK\r\n
 Content-Length: 5\r\n
 \r\n
 hello
 ```
 
-Đây là **ký hiệu escape** giúp nhìn ranh giới, không phải một đoạn raw packet capture đúng nguyên văn. Parser HEAD phải **dừng ngay sau dòng trống**, không được đọc 28 byte của response GET tiếp theo. Sau đó parser GET mới đọc 5 byte `hello`.
+This is **escaped notation** to make boundaries visible, not a literal raw packet capture. The HEAD parser must **stop immediately after the empty line**, never reading 28 bytes of the subsequent GET response. Then the GET parser reads the 5 bytes `hello`.
 
-Nếu parser cố đọc 28 byte theo CL của HEAD, nó có thể nuốt mất status line/headers của response kế và làm **lệch hàng đợi request–response** trên connection. Trong hệ thống thật, dùng HTTP client/server parser chuẩn thay vì tự viết một vòng đọc dựa vào CL duy nhất.
+If a parser tries to read 28 bytes per HEAD's CL, it can swallow the status line/headers of the next response and **desynchronize the request–response queue** on the connection. In real systems, use standard HTTP client/server parsers rather than writing a read loop based on CL alone.
 
-## 19. HTTP/2 và HTTP/3: không có content thì stream vẫn có kết thúc rõ
+## 19. HTTP/2 and HTTP/3: without content, streams still have an explicit end
 
-HTTP/2 và HTTP/3 giữ nguyên ngữ nghĩa `HEAD`, `204`, `205`, `304`, cache và validators, nhưng sử dụng **frame/stream framing** thay vì văn bản request/status line và chunked.
+HTTP/2 and HTTP/3 preserve `HEAD`, `204`, `205`, `304`, caching, and validator semantics, yet use **frame/stream framing** instead of textual request/status lines and chunked.
 
-| Câu hỏi | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Question | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Thể hiện method/status | Request/status line văn bản | Pseudo-headers như `:method`, `:status` | Pseudo-headers tương tự |
-| Truyền content | Byte stream với CL/TE/close theo quy tắc | DATA frames trên HTTP/2 stream | DATA frames trong QUIC request stream |
-| Response HEAD không body | Kết thúc ở headers | HEADERS có tín hiệu `END_STREAM` phù hợp | Header section rồi QUIC stream kết thúc hợp lệ |
-| `Content-Length` của HEAD có thể mô tả GET? | Có | Có | Có |
-| Có dùng `Transfer-Encoding: chunked`? | Có cho message thích hợp, **không** để sinh body HEAD | **Không** | **Không** |
-| Đóng toàn bộ connection để biết HEAD xong? | **Không**, headers xác định xong | **Không** | **Không** |
+| Expressing method/status | Textual request/status line | Pseudo-headers like `:method`, `:status` | Similar pseudo-headers |
+| Carrying content | Byte stream per CL/TE/close rules | DATA frames on HTTP/2 stream | DATA frames in QUIC request stream |
+| No-body HEAD response | Ends at headers | HEADERS with appropriate `END_STREAM` signal | Header section then valid QUIC stream end |
+| Can HEAD `Content-Length` describe GET? | Yes | Yes | Yes |
+| Uses `Transfer-Encoding: chunked`? | Yes for applicable messages, **not** to create HEAD body | **No** | **No** |
+| Close whole connection to signal HEAD done? | **No**, headers determine completion | **No** | **No** |
 
-Sơ đồ HEAD HTTP/2:
+HTTP/2 HEAD diagram:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client HTTP/2
-    participant S as Server HTTP/2
+    participant C as HTTP/2 client
+    participant S as HTTP/2 server
     C->>S: HEADERS :method=HEAD, :path=/v1/products/P-42, END_STREAM
     S-->>C: HEADERS :status=200, content-length=28, etag="p42-v7", END_STREAM
-    Note over C: Không có DATA; response đã hoàn tất
-    Note over C,S: TCP connection có thể tiếp tục phục vụ stream khác
+    Note over C: No DATA; response is complete
+    Note over C,S: TCP connection can continue serving other streams
 ```
 
-**`END_STREAM` của HTTP/2 không phải đóng TCP connection.** Một connection có thể chứa nhiều stream đồng thời; HEAD kết thúc một stream còn các stream khác tiếp tục chạy.
+**HTTP/2 `END_STREAM` is not closing the TCP connection.** One connection can carry many concurrent streams; HEAD finishes one stream while other streams keep running.
 
-HTTP/3 sử dụng QUIC stream với các HTTP/3 frames và kết thúc stream hợp lệ, **không phát chunk size `0` của HTTP/1.1**. Khi stream bị reset hoặc connection lỗi, client phải phân biệt kết thúc hợp lệ với thất bại; không lấy việc thiếu DATA làm lỗi nếu method/status vốn không có content.
+HTTP/3 uses QUIC streams with HTTP/3 frames and valid stream termination, **without emitting HTTP/1.1 chunk size `0`**. When a stream resets or the connection fails, the client must distinguish valid termination from failure; never treat missing DATA as an error if the method/status has no content in the first place.
 
-### Metadata CL trên H2/H3
+### CL metadata on H2/H3
 
-`Content-Length` có thể xuất hiện trên H2/H3 và phải tuân thủ ngữ nghĩa riêng của method/status. Với HEAD, giá trị có thể mô tả GET hypothetical, **không phải một yêu cầu DATA frame chứa N byte**.
+`Content-Length` can appear on H2/H3 and must follow method/status-specific semantics. For HEAD, the value can describe a hypothetical GET, **not a requirement for a DATA frame carrying N bytes**.
 
-## 20. HEAD và HTTP cache: cập nhật metadata không đồng nghĩa tải body mới
+## 20. HEAD and HTTP caching: updating metadata does not mean downloading a new body
 
-Một HTTP cache có thể có bản GET đã lưu:
+An HTTP cache may hold a stored GET response:
 
 ```http
 HTTP/1.1 200 OK
@@ -703,7 +703,7 @@ Content-Length: 28
 {"id":"P-42","price":120000}
 ```
 
-HEAD tới cùng selected representation có thể nhận metadata mới, ví dụ:
+HEAD to the same selected representation may receive updated metadata, for example:
 
 ```http
 HTTP/1.1 200 OK
@@ -713,28 +713,28 @@ Content-Length: 28
 
 ```
 
-Theo các điều kiện của HTTP caching, một cache có thể **sử dụng response HEAD để cập nhật metadata của stored GET response**, hoặc đánh dấu bản lưu cần xác thực lại khi validator/độ dài không còn phù hợp. Nhưng **HEAD không cung cấp body mới** để thay thế bytes của GET.
+Under HTTP caching rules, a cache may **use a HEAD response to update the metadata of a stored GET response**, or mark the stored entry as needing revalidation when validators/lengths no longer match. However, **HEAD supplies no new body** to replace GET's bytes.
 
-### Tại sao HEAD đôi khi hữu ích?
+### Why is HEAD sometimes useful?
 
-- Kiểm tra validator của file/resource mà không tải toàn bộ nội dung.
-- Kiểm tra media type hoặc gợi ý kích thước trước khi quyết định tải.
-- Lấy metadata gần nhất trong một số quy trình cache đồng bộ.
-- Kiểm tra `Last-Modified`/`ETag` để quyết định có cần GET lại hay không.
+- Checking a file/resource validator without downloading the whole content.
+- Checking media type or size hints before deciding to download.
+- Obtaining fresh metadata in certain cache-synchronization workflows.
+- Checking `Last-Modified`/`ETag` to decide whether a fresh GET is needed.
 
-### Vì sao không nên gọi HEAD trước mọi GET?
+### Why shouldn't HEAD be called before every GET?
 
-1. Có thể tăng số round trips: HEAD rồi GET.
-2. HEAD có thể không gửi `Content-Length`/ETag vì server chưa biết.
-3. Resource có thể thay đổi giữa HEAD và GET.
-4. Cache/browser có thể đã tối ưu GET bằng cache freshness hoặc conditional GET.
-5. Server có thể có middleware khác nhau hoặc chính sách `405`; client phải tôn trọng hợp đồng.
+1. It can add round trips: HEAD then GET.
+2. HEAD might omit `Content-Length`/ETag if unknown to the server.
+3. The resource could change between HEAD and GET.
+4. Caches/browsers may already optimize GET via freshness or conditional GET.
+5. Servers may apply different middleware or a `405` policy; clients must respect the contract.
 
-**HEAD không thay thế `If-None-Match` với GET khi mục tiêu là “lấy body nếu đã đổi”.** Conditional GET thường diễn tả mục tiêu đó trực tiếp: nhận `304` nếu chưa đổi, hoặc `200` với representation mới nếu đã đổi.
+**HEAD does not replace `If-None-Match` with GET when the goal is "fetch body if changed."** Conditional GET expresses that goal directly: receive `304` if unchanged, or `200` with the new representation if changed.
 
-## 21. HEAD để kiểm tra kích thước file: biết khi nào con số đáng tin
+## 21. Using HEAD to check file size: knowing when the number is trustworthy
 
-Một ví dụ tải file:
+A file download example:
 
 ```http
 HEAD /v1/files/F-42/download HTTP/1.1
@@ -743,7 +743,7 @@ Accept: application/pdf
 
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -756,43 +756,43 @@ Cache-Control: private, no-cache
 
 ```
 
-`1048576` là **số byte** content mà GET tương ứng đã có thể gửi, theo biến thể được chọn. Không có dữ liệu PDF nào được tải trong response HEAD này.
+`1048576` is the **byte count** of content a corresponding GET would have sent for the selected variant. No PDF data is downloaded in this HEAD response.
 
-### Dùng metadata vào việc gì?
+### What can the metadata be used for?
 
-- Hiển thị **ước lượng kích thước tải xuống**, nếu header có mặt và đáng tin trong ngữ cảnh.
-- Quyết định có tải ở mạng di động hay chờ Wi-Fi.
-- Lưu ETag để phối hợp với conditional GET hoặc tải range.
-- Kiểm tra `Accept-Ranges` như thông tin về hỗ trợ range, **không phải lời hứa rằng mọi Range sẽ thành công**.
+- Showing an **estimated download size**, when the header is present and trustworthy in context.
+- Deciding whether to download on cellular or wait for Wi-Fi.
+- Saving ETag to coordinate conditional GET or range downloads.
+- Checking `Accept-Ranges` as information about range support, **not a guarantee that every Range will succeed**.
 
-### Những giả định không hợp lệ
+### Invalid assumptions
 
-| Giả định | Vì sao không chắc đúng |
+| Assumption | Why it is unreliable |
 |---|---|
-| “HEAD không có Content-Length nghĩa là file có 0 byte.” | Server có thể không biết trước hoặc bỏ field |
-| “Content-Length của HEAD bằng file size gốc trên đĩa.” | Representation có thể được transform/nén hoặc server chọn biến thể |
-| “HEAD trả 1 MiB thì GET sau đó chắc đúng 1 MiB.” | Resource có thể đổi hoặc content negotiation khác |
-| “HEAD có Accept-Ranges thì GET Range chắc luôn trả 206.” | Có thể bị từ chối/không áp dụng theo điều kiện cụ thể |
-| “Gửi Range cùng HEAD sẽ cho 100 byte đầu.” | Range được đánh giá cho **GET**; server phải bỏ qua Range trên method khác theo quy tắc |
+| "HEAD without Content-Length means the file is 0 bytes." | Server might not know upfront or omitted the field |
+| "HEAD's Content-Length equals the raw file size on disk." | Representation may be transformed/compressed or server selected a variant |
+| "HEAD returned 1 MiB so the subsequent GET will definitely be 1 MiB." | Resource can change or content negotiation may differ |
+| "HEAD has Accept-Ranges so GET Range will definitely return 206." | May be ignored/inapplicable under specific conditions |
+| "Sending Range with HEAD returns the first 100 bytes." | Range is evaluated for **GET**; servers must ignore Range on other methods per rules |
 
-Khi thực sự cần resume download, kiểm tra status `206 Partial Content`, `Content-Range`, validator và bytes thực nhận; đừng dùng HEAD đơn lẻ làm bằng chứng tải đã hoàn chỉnh.
+When actually resuming downloads, check `206 Partial Content`, `Content-Range`, validators, and actual received bytes; never use HEAD alone as proof a download completed.
 
-## 22. CORS và quyền đọc headers trong browser
+## 22. CORS and header reading permissions in the browser
 
-Một trang web gọi API khác origin bằng `fetch({method:"HEAD"})` vẫn chịu các quy tắc **CORS**, authentication và quyền truy cập. HEAD nằm trong nhóm method CORS-safelisted, nhưng **custom request headers** hoặc điều kiện khác vẫn có thể dẫn tới preflight.
+A web page calling a cross-origin API with `fetch({method:"HEAD"})` is still governed by **CORS**, authentication, and access rules. HEAD is a CORS-safelisted method, yet **custom request headers** or other conditions can still trigger a preflight.
 
-Về khả năng đọc response metadata, hãy phân biệt:
+Regarding ability to read response metadata, distinguish:
 
-- **Headers trên Network panel:** trình duyệt có thể hiển thị headers đã nhận.
-- **Headers mà JavaScript được phép đọc:** chịu giới hạn CORS đối với response cross-origin.
-- **Headers CORS-safelisted:** một số headers như `Content-Type`, `Content-Length`, `Cache-Control` thường được phép truy cập theo quy tắc.
-- **ETag:** thường cần server xuất `Access-Control-Expose-Headers: ETag` để JavaScript cross-origin có thể đọc nó; với credential còn có những điều kiện CORS riêng.
+- **Headers in the Network panel:** the browser can show received headers.
+- **Headers JavaScript is allowed to read:** restricted by CORS for cross-origin responses.
+- **CORS-safelisted response headers:** certain headers like `Content-Type`, `Content-Length`, and `Cache-Control` are generally accessible per rules.
+- **ETag:** normally requires the server to send `Access-Control-Expose-Headers: ETag` so cross-origin JavaScript can read it; with credentials there are additional CORS rules.
 
-**Không thay CORS bằng việc dùng HEAD.** HEAD không có response content nhưng URL, credential, headers và status vẫn được bảo vệ theo origin policy và hợp đồng API.
+**Never substitute HEAD for CORS.** HEAD has no response content, yet URLs, credentials, headers, and statuses remain protected by origin policy and API contracts.
 
-## 23. JavaScript: kiểm tra metadata bằng HEAD mà không gọi `response.json()`
+## 23. JavaScript: inspecting metadata with HEAD without calling `response.json()`
 
-Trong browser:
+In the browser:
 
 ```javascript
 async function inspectProductMetadata() {
@@ -802,8 +802,8 @@ async function inspectProductMetadata() {
   });
 
   if (!response.ok) {
-    // Ví dụ HEAD 404 cũng không có JSON error body để đọc.
-    throw new Error("HEAD thất bại: HTTP " + response.status);
+    // For instance, HEAD 404 also has no JSON error body to read.
+    throw new Error("HEAD failed: HTTP " + response.status);
   }
 
   const result = {
@@ -820,26 +820,26 @@ async function inspectProductMetadata() {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-1. `response.headers.get(...)` có thể trả `null` khi field không có hoặc không được CORS expose. `null` không có nghĩa kích thước 0.
-2. `Content-Length` được đọc ra dưới dạng **chuỗi**, không phải số; khi chuyển đổi cần kiểm tra định dạng/giới hạn. Với kích thước lớn, tránh mất chính xác khi ép thẳng thành `Number`.
-3. HEAD không có body; **không gọi `await response.json()`**. Phép parse thường lỗi vì body rỗng.
-4. `fetch()` không tự reject chỉ vì response `404`/`500`; cần kiểm tra status. Lỗi DNS/TLS/kết nối lại có thể khiến Promise reject trước khi có `Response`.
-5. Browser có thể tự xử lý redirect và cache; một lời gọi `fetch` không nhất thiết tương ứng một HTTP message duy nhất trên mạng.
+1. `response.headers.get(...)` can return `null` when a field is absent or not CORS-exposed. `null` does not mean size 0.
+2. `Content-Length` is read as a **string**, not a number; validate format/bounds when converting. For very large sizes, avoid precision loss when coercing directly to `Number`.
+3. HEAD has no body; **never call `await response.json()`**. Parsing typically fails on an empty body.
+4. `fetch()` does not automatically reject on `404`/`500` responses; check status explicitly. DNS/TLS/connection errors can cause the Promise to reject before any `Response` exists.
+5. Browsers may handle redirects and caching automatically; one `fetch` call does not necessarily map to a single HTTP message on the wire.
 
-### Bẫy với các response không có content khi dùng JSON client chung
+### Trap with no-content responses in a shared JSON client
 
-Một helper API đôi khi được viết như sau:
+An API helper is sometimes written like this:
 
 ```javascript
 async function badRequest(url) {
   const response = await fetch(url);
-  return await response.json(); // Có thể lỗi với 204/205 hoặc body rỗng
+  return await response.json(); // Can fail on 204/205 or empty bodies
 }
 ```
 
-Thay bằng việc đọc **status và method trước**, rồi mới quyết định parse:
+Replace it by checking **status and method first**, and only then deciding to parse:
 
 ```javascript
 async function readJsonWhenPresent(url, options = {}) {
@@ -851,26 +851,26 @@ async function readJsonWhenPresent(url, options = {}) {
     return { status: response.status, headers: response.headers };
   }
   if (response.status === 204 || response.status === 205) {
-    return null; // Thành công theo API nhưng không có content
+    return null; // API succeeded with no content
   }
   if (response.status === 304) {
-    return { notModified: true }; // Cần có cached representation riêng
+    return { notModified: true }; // Requires separate cached representation
   }
   if (!response.ok) throw new Error("HTTP " + response.status);
 
   const type = response.headers.get("Content-Type") || "";
   if (!type.includes("application/json")) {
-    throw new Error("Response không phải JSON theo hợp đồng");
+    throw new Error("Response is not JSON per contract");
   }
   return await response.json();
 }
 ```
 
-Code trên chỉ là **mẫu phân nhánh**, không phải client production toàn diện: `304` thường đã được browser HTTP cache xử lý ở tầng dưới; ứng dụng cần đúng hợp đồng lưu representation, authentication, error schema và timeout. Đừng tự biến `304` thành một object thay thế dữ liệu mà không có cache đi kèm.
+The code above is only a **branching pattern**, not a comprehensive production client: `304` is often already handled by the browser HTTP cache at a lower layer; applications need proper representation storage contracts, authentication, error schemas, and timeouts. Never turn `304` into a placeholder data object without an accompanying cache.
 
-## 24. Java HttpClient: gửi HEAD và đọc headers mà không tải body
+## 24. Java HttpClient: sending HEAD and reading headers without downloading the body
 
-Java 11+ dùng `java.net.http.HttpClient`, có thể tạo HEAD request bằng `method("HEAD", BodyPublishers.noBody())`:
+Java 11+ uses `java.net.http.HttpClient`, which can create a HEAD request with `method("HEAD", BodyPublishers.noBody())`:
 
 ```java
 import java.net.URI;
@@ -904,16 +904,16 @@ public class HeadMetadataClient {
             response.headers().firstValue("Content-Length").orElse("(none)"));
         System.out.println("ETag: " +
             response.headers().firstValue("ETag").orElse("(none)"));
-        // Không có JSON body trong response HEAD để deserialize.
+        // No JSON body in HEAD response to deserialize.
     }
 }
 ```
 
-Ở đây, `BodyHandlers.discarding()` thể hiện rõ chương trình chỉ cần metadata. Trên HTTP stack chuẩn, status/headers được đọc đúng ngữ nghĩa HEAD mà không cố tiêu thụ content theo CL giả định.
+Here, `BodyHandlers.discarding()` explicitly shows the program only needs metadata. On a standard HTTP stack, status/headers are read per HEAD semantics without trying to consume content from a hypothetical CL.
 
-**Không được ép `Content-Length: 0` cho HEAD bằng code client.** Đó là field **response metadata** do server xác định; trong request HEAD thông thường không có request content.
+**Never force `Content-Length: 0` on HEAD in client code.** That field is **response metadata** determined by the server; an ordinary HEAD request has no request content.
 
-### So sánh bằng GET trong Java
+### Comparing with GET in Java
 
 ```java
 HttpRequest get = HttpRequest.newBuilder()
@@ -928,11 +928,11 @@ System.out.println(getResponse.statusCode());
 System.out.println(getResponse.body());
 ```
 
-Đây là mảnh code đặt **trong cùng phạm vi đã có biến `client`**. GET có thể mang JSON body, còn HEAD không. Khi thấy `404`/`500`, Java HttpClient thường vẫn trả `HttpResponse` chứa status; sự cố mạng/DNS/TLS/timeout có thể ném exception.
+This snippet assumes **the same scope where `client` already exists**. GET can carry a JSON body, while HEAD does not. Upon seeing `404`/`500`, Java HttpClient usually still returns an `HttpResponse` containing that status; network/DNS/TLS/timeout failures may throw exceptions.
 
-## 25. Java loopback server: so sánh HEAD và GET trên cùng URI
+## 25. Java loopback server: comparing HEAD and GET on the same URI
 
-Để kiểm nghiệm bằng HTTP/1.1 mà không dùng endpoint bên ngoài, ví dụ Java sau chỉ lắng nghe `127.0.0.1:8092`, trả cùng metadata cho GET/HEAD và **chỉ ghi JSON bytes khi method là GET**.
+To verify over HTTP/1.1 without using external endpoints, the following Java example listens only on `127.0.0.1:8092`, returns identical metadata for GET/HEAD, and **writes JSON bytes only when the method is GET**.
 
 ```java
 import java.io.BufferedReader;
@@ -951,7 +951,7 @@ public class HeadGetDemoServer {
         try (ServerSocket server = new ServerSocket(
                 8092, 20, InetAddress.getByName("127.0.0.1"))) {
             System.out.println("http://127.0.0.1:8092/product");
-            while (true) { // Dừng bằng Ctrl+C tại môi trường thử nghiệm
+            while (true) { // Stop with Ctrl+C in test environment
                 try (Socket socket = server.accept()) {
                     socket.setSoTimeout(5000);
                     BufferedReader reader = new BufferedReader(
@@ -966,7 +966,7 @@ public class HeadGetDemoServer {
                     while ((headerLine = reader.readLine()) != null &&
                             !headerLine.isEmpty()) {
                         if (++headerLines > 100) {
-                            throw new IllegalStateException("Headers quá nhiều");
+                            throw new IllegalStateException("Too many headers");
                         }
                     }
                     if (headerLine == null) continue;
@@ -994,7 +994,7 @@ public class HeadGetDemoServer {
                         "Connection: close\r\n" +
                         "\r\n";
                     out.write(headers.getBytes(StandardCharsets.US_ASCII));
-                    if (get) out.write(json); // HEAD tuyệt đối không ghi body
+                    if (get) out.write(json); // HEAD must never write body
                     out.flush();
                 }
             }
@@ -1003,245 +1003,245 @@ public class HeadGetDemoServer {
 }
 ```
 
-**Ví dụ chỉ phục vụ mục tiêu học**, không phải HTTP server production: parser request line/header được giản lược, không có authentication, request body handling, concurrency, TLS, limits đầy đủ hoặc shutdown mềm. Server đóng mỗi connection ngay sau response để đơn giản việc quan sát; **điều đó không thay đổi quy tắc HEAD không có content**.
+**The example is solely for learning**, not a production HTTP server: request-line/header parsing is simplified, lacking authentication, request body handling, concurrency, TLS, full limits, or graceful shutdown. The server closes each connection right after the response to keep observation simple; **that does not change the rule that HEAD has no content**.
 
-### Điều cần quan sát
+### What to observe
 
-- GET `/product` trả body JSON **28 byte**, vì array `json` dài đúng 28 byte UTF-8.
-- HEAD `/product` trả `Content-Length: 28` nhưng **không phát 28 byte body**.
-- Header `Connection: close` có ở cả GET và HEAD; không vì thế mà HEAD phải chờ EOF để hiểu ranh giới body.
-- Method khác trả `405` và `Content-Length: 0`; đây không phải response của HEAD và không thuộc nhóm bắt buộc không có content theo status.
+- GET `/product` returns a **28-byte** JSON body, because the `json` array is exact 28 UTF-8 bytes long.
+- HEAD `/product` returns `Content-Length: 28` yet **emits zero body bytes**.
+- The `Connection: close` header appears in both GET and HEAD; HEAD does not wait for EOF to know body boundaries because of it.
+- Other methods return `405` and `Content-Length: 0`; this is not a HEAD response and does not fall under status-mandated no-content exceptions.
 
-## 26. Thực hành với curl: nhìn status, headers và body
+## 26. Practice with curl: viewing status, headers, and body
 
-Lưu server thành `HeadGetDemoServer.java`, biên dịch/chạy bằng JDK trong **môi trường test riêng**:
+Save the server as `HeadGetDemoServer.java`, compile and run with the JDK in a **dedicated test environment**:
 
 ```bash
 javac HeadGetDemoServer.java
 java HeadGetDemoServer
 ```
 
-Sau đó mở một terminal khác:
+Then open another terminal:
 
 ```bash
-# HEAD: chỉ lấy headers
+# HEAD: fetch headers only
 curl --http1.1 -I http://127.0.0.1:8092/product
 
-# GET: headers kèm JSON body
+# GET: headers plus JSON body
 curl --http1.1 -i http://127.0.0.1:8092/product
 
-# Xem trao đổi và kết nối ở mức verbose
+# Inspect exchange and connection verbosely
 curl --http1.1 -v -I http://127.0.0.1:8092/product
 ```
 
-Trong Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`. Khi muốn đúng curl binary, dùng:
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. To invoke the real curl binary, use:
 
 ```powershell
 curl.exe --http1.1 -I http://127.0.0.1:8092/product
 curl.exe --http1.1 -i http://127.0.0.1:8092/product
 ```
 
-### Vì sao dùng `-I` thay vì `-X HEAD`?
+### Why use `-I` instead of `-X HEAD`?
 
-`curl -I`/`--head` **chọn hành vi HEAD của curl**, bao gồm việc biết response không có content. Còn `-X HEAD` chỉ ép tên method; nó không nhất thiết kích hoạt toàn bộ hành vi tương ứng của công cụ và có thể khiến việc xử lý response bất tiện. Khi học HEAD, **dùng `-I`**.
+`curl -I`/`--head` **selects curl's HEAD behavior**, including knowing the response has no content. `-X HEAD` merely forces the method name; it does not necessarily trigger all corresponding tool behaviors and can make response handling awkward. When studying HEAD, **use `-I`**.
 
-### Đừng tin số byte hiển thị trong terminal là body length
+### Do not trust terminal byte counts as body length
 
-Với GET, output `curl -i` gồm **response headers + body**; số byte in ra màn hình không chỉ là content. Với HEAD, terminal hiển thị header và **không có JSON**. Với `Content-Encoding: gzip` hoặc HTTP/2–3, cách công cụ hiển thị nội dung có thể đã qua decoding.
+With GET, `curl -i` output includes **response headers + body**; total characters printed on screen are not just content. With HEAD, the terminal displays headers and **no JSON**. With `Content-Encoding: gzip` or HTTP/2–3, how the tool displays content may already reflect decoding.
 
-Domain `api.shop.example` trong các ví dụ lý thuyết chỉ là tên tài liệu, không phải server thật; localhost ở mục này được chọn để thực hành an toàn. Không đưa secret/token vào log `curl -v`.
+The domain `api.shop.example` in theoretical examples is only a documentation placeholder, not a real server; localhost is chosen here for safe practice. Never expose secrets/tokens in `curl -v` logs.
 
-## 27. Những lỗi lập trình phổ biến và cách sửa
+## 27. Common programming mistakes and fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Với HEAD, đọc body theo `Content-Length: N` | Chờ vô hạn hoặc ăn nhầm response tiếp theo | HEAD kết thúc tại headers |
-| HEAD không có CL thì coi file 0 byte | Ước lượng sai, cấp phát sai | Xem CL là metadata tùy chọn |
-| HEAD có CL=0 vì “HEAD body rỗng” | Có thể báo sai kích thước GET tương ứng | Chỉ gửi CL khớp hypothetical GET |
-| `204` đi kèm `Content-Length: 0` | Vi phạm quy tắc HTTP | Không gửi CL/TE trong `204` |
-| `204` đi kèm JSON `{}` | Gửi content nơi bị cấm | Chỉ gửi status và metadata thích hợp |
-| `205` không chỉ rõ zero-length nhưng giữ H1 connection mở | Parser có thể chờ kết thúc sai | Dùng CL=0, chunked zero hoặc close hợp lệ |
-| `304` được parse như JSON rỗng | Lỗi parse, mất dữ liệu đã cache | Tái sử dụng representation tương ứng |
-| `304 Content-Length: N` bị hiểu là N byte body | Desynchronization trên HTTP/1.1 | Kết thúc tại headers |
-| HEAD trả `404` nhưng client vẫn cố đọc error JSON | Parse lỗi hoặc giao diện treo | Dựa trên status/metadata, không parse body |
-| Cache HEAD metadata nhưng thay body GET bằng empty | Làm mất stored representation | Theo HTTP cache rules, không tạo body giả |
-| So sánh CL giữa biến thể gzip và không gzip | Báo sai mismatch | So sánh đúng `Accept-Encoding` và `Vary` |
-| Dùng HEAD để tải dải byte đầu | Không có byte content để tải | Dùng GET + Range đúng hợp đồng |
-| Dùng HEAD như lệnh không cần authentication | Rò metadata của resource | Phân quyền/scope như resource yêu cầu |
-| Nhận `200 OK` rồi coi giao dịch nghiệp vụ hoàn tất | Sai tầng ngữ nghĩa | Kiểm tra business status/contract khi cần |
-| Xử lý HTTP/2 HEAD như H1 chunked | Đọc sai frame/stream | Để HTTP/2 stack dùng `END_STREAM` |
+| On HEAD, reading body per `Content-Length: N` | Waits forever or swallows next response | HEAD ends at headers |
+| HEAD missing CL treated as 0-byte file | Wrong size estimate, wrong allocation | Treat CL as optional metadata |
+| HEAD sets CL=0 because "HEAD body is empty" | Can misreport corresponding GET size | Only send CL matching hypothetical GET |
+| `204` includes `Content-Length: 0` | Violates HTTP rules | Do not send CL/TE in `204` |
+| `204` includes JSON `{}` | Sends content where forbidden | Send only status and appropriate metadata |
+| `205` omits zero-length framing while keeping H1 connection open | Parser may wait improperly for end | Use CL=0, zero chunked, or valid close |
+| `304` parsed as empty JSON | Parse errors, loses cached data | Reuse corresponding representation |
+| `304 Content-Length: N` read as N body bytes | Desynchronization on HTTP/1.1 | End at headers |
+| HEAD returns `404` yet client tries to read error JSON | Parse error or hung UI | Rely on status/metadata; do not parse body |
+| Caching HEAD metadata yet replacing GET body with empty | Destroys stored representation | Follow HTTP caching rules; never synthesize empty body |
+| Comparing CL between gzip and uncompressed variants | False mismatch reports | Compare matching `Accept-Encoding` and `Vary` |
+| Using HEAD to download initial byte range | No content bytes to download | Use GET + Range per contract |
+| Treating HEAD as an unauthenticated command | Leaks resource metadata | Enforce auth/scopes as resource requires |
+| Receiving `200 OK` and treating business transaction as done | Wrong semantic layer | Check business status/contract when needed |
+| Handling HTTP/2 HEAD like H1 chunked | Misreads frames/streams | Let HTTP/2 stack use `END_STREAM` |
 
-## 28. Tình huống chẩn đoán thực tế
+## 28. Real-world troubleshooting scenarios
 
-### Tình huống A — HEAD báo 2 MiB, GET tải 2,2 MiB
+### Scenario A — HEAD reports 2 MiB, GET downloads 2.2 MiB
 
-**Câu hỏi:** server chắc chắn vi phạm HTTP?
+**Question:** Did the server definitely violate HTTP?
 
-**Không thể kết luận ngay.** Resource có thể thay đổi giữa hai lần, hoặc GET dùng `Accept-Encoding`/`Accept-Language` khác, có `Vary`, hoặc middleware biến đổi representation. Hãy kiểm tra thời điểm, ETag, Content-Encoding, selected representation và kích thước bytes thực.
+**Cannot conclude immediately.** The resource may have changed between calls, or GET used different `Accept-Encoding`/`Accept-Language`, had `Vary`, or middleware transformed the representation. Check timestamps, ETag, Content-Encoding, selected representation, and actual byte sizes.
 
-### Tình huống B — HEAD 200 có Content-Type nhưng client `json()` lỗi
+### Scenario B — HEAD 200 has Content-Type, yet client `json()` fails
 
-**Nguyên nhân:** HEAD không có body. `Content-Type: application/json` là metadata cho GET hypothetical; nó không khiến response HEAD có JSON để parse. Hãy đọc headers.
+**Cause:** HEAD has no body. `Content-Type: application/json` is metadata for a hypothetical GET; it does not mean the HEAD response has JSON to parse. Read headers instead.
 
-### Tình huống C — POST trả 204 nhưng browser báo unexpected end of JSON
+### Scenario C — POST returns 204, yet browser reports unexpected end of JSON
 
-**Nguyên nhân:** client helper luôn gọi `response.json()`. Với `204` không có content, hãy xử lý status thành công theo hợp đồng mà không parse body.
+**Cause:** a client helper always calls `response.json()`. With `204` having no content, handle the success status per contract without parsing a body.
 
-### Tình huống D — GET có If-None-Match trả 304
+### Scenario D — GET with If-None-Match returns 304
 
-**Câu hỏi:** có nên gọi API tiếp vì nhận “không có dữ liệu”?
+**Question:** Should we call the API again because we received "no data"?
 
-**Chỉ khi không có bản cache phù hợp.** `304` thường có nghĩa representation đã lưu còn dùng được. Nếu ứng dụng tự quản lý cache và không có body cũ, cần chiến lược khôi phục, không xem `304` là JSON empty.
+**Only if no matching cached copy exists.** `304` normally means the stored representation is still usable. If the app manages its own cache and lacks the old body, a recovery strategy is needed — never treat `304` as empty JSON.
 
-### Tình huống E — HEAD trả Content-Length 28 rồi server giữ kết nối
+### Scenario E — HEAD returns Content-Length 28 and server keeps connection open
 
-**Câu hỏi:** có cần đợi đủ 28 byte hay EOF?
+**Question:** Must we wait for 28 bytes or EOF?
 
-**Không.** Response HEAD hoàn tất ngay sau headers. Kết nối có thể tái sử dụng để thực hiện HTTP exchange tiếp theo.
+**No.** A HEAD response completes right after headers. The connection can be reused for the next HTTP exchange.
 
-### Tình huống F — 205 Reset Content trả status nhưng UI không reset form
+### Scenario F — 205 Reset Content returns status, yet UI does not reset form
 
-**Nguyên nhân có thể:** ứng dụng không thực hiện hành vi reset theo contract. Status `205` có ý nghĩa yêu cầu reset view; browser JavaScript không nhất thiết tự reset bất kỳ state component nào.
+**Possible cause:** the application did not implement reset behavior per contract. Status `205` carries a view-reset request; browser JavaScript does not automatically reset arbitrary component state.
 
-### Tình huống G — HEAD 404 không có error body, nhưng GET 404 có JSON lỗi
+### Scenario G — HEAD 404 has no error body, yet GET 404 has JSON error
 
-**Đây có thể là hành vi đúng**: response HEAD luôn không body, còn GET error response có thể mang representation mô tả lỗi. Client vẫn cần hiểu status `404` ở cả hai trường hợp.
+**This can be completely valid:** a HEAD response never has a body, while a GET error response can carry an error-describing representation. The client still needs to understand status `404` in both cases.
 
-### Tình huống H — 304 gửi `Content-Length: 28`, parser đợi 28 byte
+### Scenario H — 304 sends `Content-Length: 28`, parser waits for 28 bytes
 
-**Lỗi ở parser** nếu nó áp dụng CL trước ngoại lệ status. 304 kết thúc tại headers dù CL có thể mô tả hypothetical `200`; byte kế tiếp không thuộc body 304.
+**Parser bug** if it applies CL before status exceptions. 304 ends at headers even when CL may describe a hypothetical `200`; subsequent bytes do not belong to a 304 body.
 
-### Tình huống I — HEAD cross-origin đọc được Content-Type nhưng ETag là null
+### Scenario I — Cross-origin HEAD can read Content-Type, yet ETag is null
 
-**Có thể do CORS expose headers**, không phải ETag chắc chắn không tồn tại trên mạng. Kiểm tra `Access-Control-Expose-Headers`, credentials và response policy.
+**May be due to CORS expose headers**, not necessarily that ETag is missing on the wire. Check `Access-Control-Expose-Headers`, credentials, and response policies.
 
-### Tình huống J — một request HEAD gửi Range
+### Scenario J — A HEAD request sends Range
 
-**Không dùng HEAD để lấy byte range.** Range được đánh giá cho GET; server phải bỏ qua Range trên các method khác theo ngữ nghĩa HTTP. Để nhận body một dải, dùng GET có `Range` và kiểm tra status/Content-Range.
+**Do not use HEAD to fetch byte ranges.** Range is evaluated for GET; servers must ignore Range on other methods per HTTP semantics. To receive a range body, use GET with `Range` and check status/Content-Range.
 
-## 29. Bài tập tự kiểm tra và đáp án gợi ý
+## 29. Self-check exercises and suggested answers
 
-### Bài 1 — status và body
+### Exercise 1 — status and body
 
-Server trả `HTTP/1.1 200 OK` cho HEAD kèm `Content-Length: 120`. Client phải đọc bao nhiêu byte body?
+The server returns `HTTP/1.1 200 OK` to HEAD with `Content-Length: 120`. How many body bytes must the client read?
 
-**Đáp án:** **0 byte**. CL (nếu hợp lệ) mô tả kích thước content của GET tương ứng.
+**Answer:** **0 bytes**. CL (when valid) describes the content size of the corresponding GET.
 
-### Bài 2 — HEAD không có CL
+### Exercise 2 — HEAD without CL
 
-Server trả HEAD 200, `Content-Type: application/pdf`, không có Content-Length. File có 0 byte?
+The server returns HEAD 200, `Content-Type: application/pdf`, without Content-Length. Is the file 0 bytes?
 
-**Đáp án:** **Không biết kích thước** từ response này; không có CL không đồng nghĩa kích thước 0.
+**Answer:** **Size unknown** from this response; lacking CL does not mean size 0.
 
-### Bài 3 — 204
+### Exercise 3 — 204
 
-Server trả `204 No Content` với `Content-Length: 0`. Có phải cách tốt nhất để diễn đạt body rỗng?
+The server returns `204 No Content` with `Content-Length: 0`. Is that the best way to express an empty body?
 
-**Đáp án:** **Không.** `204` không được gửi CL; response kết thúc ở headers.
+**Answer:** **No.** `204` must not send CL; the response ends at headers.
 
-### Bài 4 — 205
+### Exercise 4 — 205
 
-Server trả `205 Reset Content` và `Content-Length: 0`. Nó có được phát `{}` tiếp theo không?
+The server returns `205 Reset Content` and `Content-Length: 0`. Can it emit `{}` next?
 
-**Đáp án:** **Không.** `205` không được tạo content; CL=0 là một cách biểu thị body length bằng 0.
+**Answer:** **No.** `205` must not generate content; CL=0 is one way to signal body length 0.
 
-### Bài 5 — 304
+### Exercise 5 — 304
 
-GET có `If-None-Match` nhận `304 Not Modified`. JSON mới sẽ tới sau headers?
+A GET with `If-None-Match` receives `304 Not Modified`. Will new JSON arrive after headers?
 
-**Đáp án:** **Không.** Dùng representation đã cache phù hợp; 304 không có body.
+**Answer:** **No.** Reuse the appropriate cached representation; 304 has no body.
 
-### Bài 6 — 304 có CL
+### Exercise 6 — 304 with CL
 
-`304` chứa `Content-Length: 28`. Client cần đợi 28 byte?
+`304` contains `Content-Length: 28`. Must the client wait for 28 bytes?
 
-**Đáp án:** **Không.** CL chỉ có thể mô tả hypothetical 200 content length theo điều kiện chuẩn, không phải body 304.
+**Answer:** **No.** CL may only describe the hypothetical 200 content length under standard conditions, not a 304 body.
 
-### Bài 7 — 100 Continue
+### Exercise 7 — 100 Continue
 
-Một request POST nhận `100 Continue`, rồi cuối cùng `201 Created`. Có bao nhiêu response?
+A POST request receives `100 Continue`, then eventually `201 Created`. How many responses are there?
 
-**Đáp án:** Có response thông tin tạm `100` và response cuối `201` trong cùng exchange; `100` không có body.
+**Answer:** There is a provisional informational response `100` and a final response `201` within the same exchange; `100` has no body.
 
-### Bài 8 — GET rỗng
+### Exercise 8 — empty GET
 
-`GET 200` với `Content-Length: 0` có giống `204 No Content` về status semantics không?
+Is `GET 200` with `Content-Length: 0` identical to `204 No Content` in status semantics?
 
-**Đáp án:** Không. GET 200 body 0 byte và 204 là hai status khác nhau, dù không có byte content trong hai ví dụ.
+**Answer:** No. GET 200 with 0-byte body and 204 are two different statuses, even though neither carries content bytes in the two examples.
 
-### Bài 9 — lỗi HEAD
+### Exercise 9 — HEAD error
 
-HEAD nhận `404 Not Found`. JavaScript có nên gọi `response.json()` để lấy lỗi không?
+HEAD receives `404 Not Found`. Should JavaScript call `response.json()` to read the error?
 
-**Đáp án:** Không. Response HEAD không có content ngay cả khi status 4xx; đọc status/headers.
+**Answer:** No. HEAD responses have no content even for 4xx statuses; read status/headers.
 
-### Bài 10 — content encoding
+### Exercise 10 — content encoding
 
-HEAD có `Content-Encoding: gzip` và `Content-Length: 100`. Một GET tương ứng sẽ trả JSON text giải nén dài 500 byte. CL HEAD có sai không?
+HEAD has `Content-Encoding: gzip` and `Content-Length: 100`. A corresponding GET will return 500 bytes of decompressed JSON text. Is HEAD's CL wrong?
 
-**Đáp án:** Không nhất thiết. Nếu 100 là số byte **content đã gzip** mà GET tương ứng sẽ gửi, đó có thể là metadata hợp lệ.
+**Answer:** Not necessarily. If 100 is the number of **gzip-encoded content bytes** the corresponding GET would send, that can be valid metadata.
 
-### Bài 11 — cache
+### Exercise 11 — cache
 
-HEAD nhận ETag mới, client hiện có body GET cũ. HEAD đã cung cấp đủ bytes để thay body bằng bản mới?
+HEAD receives a new ETag while the client currently holds an old GET body. Did HEAD provide enough bytes to replace the body with the new version?
 
-**Đáp án:** Không. HEAD chỉ cung cấp metadata; cache phải cập nhật/đánh dấu lại trạng thái theo quy tắc, và GET mới cung cấp representation khi cần.
+**Answer:** No. HEAD only supplies metadata; the cache must update/mark state per rules, and a new GET supplies the representation when needed.
 
-### Bài 12 — H2
+### Exercise 12 — H2
 
-HEAD HTTP/2 có `content-length: 120`, HEADERS kết thúc stream, không có DATA. Đây có phải response thiếu 120 byte?
+HTTP/2 HEAD has `content-length: 120`, HEADERS ends the stream, no DATA. Is this a response missing 120 bytes?
 
-**Đáp án:** Không. HEAD không truyền body; CL có thể mô tả GET tương ứng.
+**Answer:** No. HEAD transmits no body; CL can describe the corresponding GET.
 
-### Bài 13 — CONNECT
+### Exercise 13 — CONNECT
 
-Sau response `200 Connection Established` của CONNECT H1, byte tiếp theo có phải JSON body response không?
+After an H1 CONNECT `200 Connection Established` response, are the next bytes a JSON response body?
 
-**Đáp án:** Không. Đó là dữ liệu tunnel.
+**Answer:** No. They are tunnel data.
 
-### Bài 14 — redirect
+### Exercise 14 — redirect
 
-HEAD nhận `308 Permanent Redirect` với `Location`. Response có thể có JSON body để client parse không?
+HEAD receives `308 Permanent Redirect` with `Location`. Can the response have a JSON body for the client to parse?
 
-**Đáp án:** Không. Vì method là HEAD, response redirect cũng không có content. Client có thể theo URI mới theo chính sách redirect.
+**Answer:** No. Because the method is HEAD, the redirect response also has no content. The client may follow the new URI per redirect policy.
 
-### Bài 15 — byte UTF-8
+### Exercise 15 — UTF-8 bytes
 
-HEAD có CL=34; GET tương ứng trả `{"id":"P-42","name":"Sổ tay A5"}` ở UTF-8. Điều đó có khớp không?
+HEAD has CL=34; the corresponding GET returns `{"id":"P-42","name":"Sổ tay A5"}` in UTF-8. Does that match?
 
-**Đáp án:** Có nếu body GET đúng chuỗi compact này, không thêm newline/biến đổi/nén. Chuỗi có 34 byte UTF-8.
+**Answer:** Yes if the GET body is this exact compact string with no added newline, transformation, or compression. The string has 34 UTF-8 bytes.
 
-### Bài 16 — Range với HEAD
+### Exercise 16 — Range with HEAD
 
-Client gửi HEAD với `Range: bytes=0-99` để “lấy 100 byte đầu”. Cách dùng đúng là gì?
+A client sends HEAD with `Range: bytes=0-99` to "get the first 100 bytes." What is the right usage?
 
-**Đáp án:** Dùng GET + Range theo hợp đồng và kiểm tra `206 Partial Content`/`Content-Range`; HEAD không cung cấp body range.
+**Answer:** Use GET + Range per contract and check `206 Partial Content`/`Content-Range`; HEAD does not supply range bodies.
 
-### Bài 17 — không có response
+### Exercise 17 — no response
 
-Java HttpClient gọi HEAD nhưng DNS/TLS thất bại trước khi nhận headers. Status có phải `500` không?
+Java HttpClient calls HEAD yet DNS/TLS fails before receiving headers. Is the status `500`?
 
-**Đáp án:** Không. Đây có thể là lỗi truyền tải **chưa có HTTP response**, không tự gán status 500.
+**Answer:** No. This can be a transport failure **with no HTTP response yet**; do not assign status 500 automatically.
 
-## 30. Checklist đọc metadata HEAD và response không có content
+## 30. Checklist for reading HEAD metadata and no-content responses
 
-1. **Request method:** đây là HEAD, GET, POST hay CONNECT? Response của HEAD luôn không có body.
-2. **Status code:** có thuộc `1xx`, `204`, `304` hoặc `205` không? Có phải CONNECT 2xx không?
-3. **Framing:** đã xét ngoại lệ method/status **trước** `Content-Length`, `Transfer-Encoding` và connection close chưa?
-4. **Content-Length HEAD:** nếu có, đó là kích thước GET hypothetical **theo byte**, không phải bytes response HEAD.
-5. **Content-Length vắng mặt:** có tránh suy ra file/body kích thước 0 không?
-6. **204 vs 205:** 204 không CL/TE, 205 cần biểu thị zero-length bằng cách hợp lệ.
-7. **304:** có selected representation lưu sẵn để sử dụng không? Có tránh parse JSON body 304 không?
-8. **Status 4xx/5xx với HEAD:** có dùng status/headers thay vì chờ JSON error body không?
-9. **Metadata:** Content-Type, Content-Encoding, ETag, Last-Modified, Cache-Control, Vary, Date, Accept-Ranges đã được đọc đúng ngữ nghĩa chưa?
-10. **Negotiation:** HEAD và GET có dùng cùng Accept/Accept-Language/Accept-Encoding, cookies và authorization không?
-11. **Biến động resource:** có cần validator để giữ nhất quán giữa HEAD và GET không?
-12. **Cache:** HEAD metadata có được dùng theo caching rules, không thay body GET bằng empty không?
-13. **Redirect:** HEAD tự theo Location có làm thay đổi URI/origin không? Có bảo vệ credential không?
-14. **CORS:** browser JavaScript có được phép đọc ETag hoặc header custom qua expose headers không?
-15. **HTTP version:** H1 kết thúc ở headers; H2/H3 có kết thúc stream mà không gửi DATA không?
-16. **Client code:** có tránh `json()` khi HEAD/204/205/304 và xử lý `response.ok`/status đúng không?
-17. **Quan sát:** đã so sánh `curl -I` với GET, đọc đúng headers và không suy body từ màn hình hiển thị chưa?
-18. **Truyền tải:** lỗi DNS/TLS/timeout khác response HTTP `404/500/504` ở đâu?
+1. **Request method:** Is it HEAD, GET, POST, or CONNECT? A response to HEAD never has a body.
+2. **Status code:** Does it fall under `1xx`, `204`, `304`, or `205`? Is it CONNECT 2xx?
+3. **Framing:** Are method/status exceptions checked **before** `Content-Length`, `Transfer-Encoding`, and connection close?
+4. **HEAD Content-Length:** If present, it is the hypothetical GET size **in bytes**, not HEAD response bytes.
+5. **Absent Content-Length:** Did you avoid assuming a 0-byte file/body?
+6. **204 vs. 205:** 204 forbids CL/TE; 205 must express zero-length validly.
+7. **304:** Is a stored selected representation available to reuse? Did you avoid JSON-parsing a 304 body?
+8. **4xx/5xx with HEAD:** Do you use status/headers rather than expecting a JSON error body?
+9. **Metadata:** Are Content-Type, Content-Encoding, ETag, Last-Modified, Cache-Control, Vary, Date, and Accept-Ranges read semantically?
+10. **Negotiation:** Do HEAD and GET use the same Accept/Accept-Language/Accept-Encoding, cookies, and authorization?
+11. **Resource churn:** Are validators needed to keep consistency between HEAD and GET?
+12. **Cache:** Is HEAD metadata applied per caching rules without replacing a GET body with empty?
+13. **Redirect:** Does following Location on HEAD change URI/origin? Are credentials protected?
+14. **CORS:** Is browser JavaScript allowed to read ETag or custom headers via exposed headers?
+15. **HTTP version:** Does H1 end at headers; do H2/H3 end the stream without sending DATA?
+16. **Client code:** Do you skip `json()` for HEAD/204/205/304 and check `response.ok`/status properly?
+17. **Observation:** Did you compare `curl -I` with GET, read headers accurately, and avoid inferring body from terminal output?
+18. **Transport:** Where do DNS/TLS/timeout errors differ from HTTP `404/500/504` responses?
 
-**Điểm cần ghi nhớ:** **HEAD cung cấp metadata của một GET tương ứng mà không truyền response content**. Trường `Content-Length` trong HEAD (khi có và hợp lệ) mô tả số byte **GET có thể đã gửi**, không phải byte sẽ xuất hiện sau headers của HEAD. Ngoài HEAD, response `1xx`, `204`, `304` và CONNECT thành công có quy tắc không-body/tunnel đặc biệt; `205` không tạo content nhưng phải báo **zero-length** đúng cách. Hãy đọc **method và status trước khi đọc framing**, phân biệt representation metadata với body thực, và sử dụng HTTP client chuẩn để tránh parse sai JSON, làm hỏng cache hoặc nuốt nhầm bytes của message kế tiếp.
+**Key takeaway:** **HEAD provides metadata of a corresponding GET without transmitting response content**. The `Content-Length` field in HEAD (when present and valid) describes the number of bytes **GET would have sent**, not bytes appearing after HEAD headers. Besides HEAD, `1xx`, `204`, `304`, and successful CONNECT responses have special no-body/tunnel rules; `205` generates no content yet must signal **zero-length** properly. Read **method and status before reading framing**, distinguish representation metadata from actual bodies, and use standard HTTP clients to avoid mis-parsing JSON, corrupting caches, or swallowing bytes of the next message.

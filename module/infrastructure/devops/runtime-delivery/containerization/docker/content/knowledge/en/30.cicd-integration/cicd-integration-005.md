@@ -1,47 +1,47 @@
-# Bảo vệ Docker daemon khi chạy công việc CI không tin cậy
+# Protecting the Docker Daemon When Running Untrusted CI Workloads
 
-Một pull request từ fork có thể thay đổi `Dockerfile`, scripts cài dependencies, tests hoặc workflow. Khi CI build/test PR đó, **mã của người gửi PR có thể được thực thi**, chứ không chỉ được đọc như dữ liệu. Nếu runner có quyền gọi Docker daemon rootful qua `/var/run/docker.sock`, kẻ kiểm soát mã build có thể biến một công việc “chỉ kiểm thử ứng dụng” thành việc **điều khiển tài nguyên mà daemon được phép quản lý**. Rủi ro không dừng ở container của job: các containers khác, host filesystem, images, volumes, caches, credentials và mạng nội bộ đều cần được đưa vào threat model.
+A pull request from a fork can modify a `Dockerfile`, dependency installation scripts, tests, or workflows. When CI builds/tests that PR, **the PR author's code can be executed**, not merely read as data. If the runner can access a rootful Docker daemon via `/var/run/docker.sock`, whoever controls the build code can turn an "application test" job into **control over every resource managed by that daemon**. Risk does not stop at the job's container: other containers, the host filesystem, images, volumes, caches, credentials, and internal networks all belong in the threat model.
 
-Trong chương **Tích hợp CI/CD** của mô-đun `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, người học đã biết kiến trúc Docker Engine, image/container, Dockerfile, BuildKit, Compose và các vấn đề bảo mật/triển khai. Bài tập trung vào **bảo vệ Docker daemon khi chạy công việc CI không tin cậy**, tức **đặt ranh giới quyền đúng giữa source PR, CI runner, build daemon/builder, registry và máy chủ production**. Docker socket là điểm kiểm soát quan trọng nhưng không phải điểm duy nhất: untrusted build scripts, container privileges, mounted credentials, build cache và đường xuất bản artifacts đều có thể tạo đường tấn công khác.
+In the **CI/CD Integration** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, learners already understand Docker Engine architecture, images/containers, Dockerfiles, BuildKit, Compose, and security/deployment concerns. This lesson focuses on **protecting the Docker daemon when running untrusted CI workloads**—meaning **drawing the right privilege boundaries across PR source, CI runners, build daemons/builders, registries, and production servers**. The Docker socket is a critical control point, though not the only one: untrusted build scripts, container privileges, mounted credentials, build caches, and artifact publishing paths can create additional attack vectors.
 
-**Mục tiêu học tập:** sau bài, bạn có thể:
+**Learning objectives:** After this lesson, you can:
 
-- Nhận diện vì sao Docker Engine API/socket là quyền rất mạnh, ngay cả khi shell CI chạy non-root hoặc mount socket `:ro`.
-- Phân biệt các mô hình Docker-outside-of-Docker (gắn host socket), Docker-in-Docker (DinD), remote daemon, BuildKit builder riêng và rootless Docker theo **ranh giới đặc quyền thật**, không theo tên.
-- Thiết kế cách thực thi PR/fork không tin cậy bằng runner/builder **cô lập, dùng một lần**, không có publish/deploy secrets hoặc quyền truy cập production.
-- Tách validation jobs khỏi trusted release jobs, quản lý `GITHUB_TOKEN`/OIDC/registry credentials và tránh sự cố `pull_request_target`, artifact/cache poisoning.
-- Kiểm tra Docker contexts, endpoints, socket permissions, security options, volumes và CI configuration bằng các phép thử **đọc-only hoặc trên VM lab do mình sở hữu**.
-- Xây dựng checklist, quy tắc review, evidence và runbook khi nghi Docker daemon/runner bị chiếm.
+- Explain why the Docker Engine API/socket grants sweeping power, even when the CI shell runs non-root or mounts the socket `:ro`.
+- Distinguish Docker-outside-of-Docker (host socket mount), Docker-in-Docker (DinD), remote daemons, dedicated BuildKit builders, and rootless Docker by their **actual privilege boundaries**, not by name.
+- Design execution for untrusted PRs/forks using **isolated, single-use** runners/builders without publishing/deploy secrets or production access.
+- Separate validation jobs from trusted release jobs, manage `GITHUB_TOKEN`/OIDC/registry credentials, and prevent `pull_request_target` and artifact/cache poisoning incidents.
+- Inspect Docker contexts, endpoints, socket permissions, security options, volumes, and CI configurations using **read-only checks or a lab VM you own**.
+- Build checklists, review rules, evidence records, and an incident runbook when a Docker daemon/runner is suspected compromised.
 
-> **Nguyên tắc trọng tâm:** Đối với mã CI không tin cậy, **không trao quyền điều khiển Docker daemon đang giữ tài nguyên quan trọng**. Ưu tiên cô lập ở **ranh giới máy ảo/runner/builder riêng cho từng job hoặc trust zone**, hạn chế credentials, network và trạng thái dùng chung; kiểm chứng artifact trước khi publish. Một flag giảm đặc quyền có ích nhưng không thay thế isolation.
+> **Core Principle:** For untrusted CI code, **never grant control over a Docker daemon holding critical assets**. Prioritize isolation at **a per-job or per-trust-zone VM/runner/builder boundary**, restrict credentials, networking, and shared state, and verify artifacts before publishing. A single privilege-reduction flag helps, but does not replace isolation.
 
-## 1. Xác định “công việc CI không tin cậy” là gì
+## 1. Defining "Untrusted CI Workloads"
 
-Untrusted không chỉ là “code công khai”. Một đầu vào cần được xem là **không tin cậy tương ứng với quyền của pipeline** nếu người tạo nó chưa được cho phép thực thi mã trong môi trường đó.
+Untrusted does not mean only "public code". Any input must be treated as **untrusted relative to the pipeline's privileges** if its author has not been authorized to execute code inside that environment.
 
-| Nguồn đầu vào | Vì sao phải phân loại? | Quyền thường nên có |
+| Input Source | Why Must It Be Classified? | Typical Appropriate Privileges |
 | --- | --- | --- |
-| Pull request từ fork/repo ngoài | Người gửi có thể thay source, Dockerfile, scripts và packages | Validate trên runner cô lập, không release secrets |
-| Pull request từ contributor nội bộ chưa merge | Quyền ghi source có thể thấp hơn quyền deploy/registry | Test hạn chế, tách khỏi release |
-| Dependency installer/`postinstall`/build plugin | Code bên thứ ba chạy tự động khi build/test | Chạy trong trust zone của PR, giảm network/secret |
-| Build Dockerfile từ một branch chưa review | Các bước `RUN` được thực thi bởi builder | Không cấp privileged daemon hoặc tokens quan trọng |
-| Generated artifact/cache từ untrusted CI | Nội dung có thể được thay hoặc ngụy trang | Không promote thẳng vào trusted release |
-| Issue/PR title, branch name, workflow inputs | Có thể chèn dữ liệu nguy hiểm vào shell/đường dẫn | Treat as data, validation và quoting |
-| Protected branch/release sau approval | Có quy trình review, nhưng vẫn có thể có dependency bị chiếm | Trusted builder và publish credentials theo scope |
+| Pull request from fork/external repo | Submitter can modify source, Dockerfile, scripts, and packages | Validate on isolated runner, no release secrets |
+| Pull request from unmerged internal contributor | Write access to source may be lower than deploy/registry access | Limited tests, separated from release |
+| Dependency installer/`postinstall`/build plugin | Third-party code executes automatically at build/test time | Run inside PR trust zone with reduced network/secrets |
+| Building Dockerfile from unreviewed branch | `RUN` steps execute inside the builder | No privileged daemon or sensitive tokens |
+| Generated artifacts/caches from untrusted CI | Contents may be altered or disguised | Never promote straight into trusted releases |
+| Issue/PR title, branch name, workflow inputs | Can inject dangerous characters into shells/paths | Treat as data with validation and quoting |
+| Protected branch/release post-approval | Has review controls, though compromised dependencies remain possible | Trusted builder and scoped publish credentials |
 
-**Mấu chốt:** Không phải mọi commit trong private repo đều được tin để chạy với cloud-admin key. Người có quyền tạo PR có thể **khác** người có quyền merge, quản trị runner hoặc publish image. Review/branch rules phải làm rõ thời điểm một revision được nâng từ nguồn untrusted sang trusted.
+**Key point:** Not every commit inside a private repo is trusted to run with cloud-admin keys. Those permitted to open PRs may **differ** from those permitted to merge, administer runners, or publish images. Review/branch rules must define when a revision transitions from untrusted to trusted.
 
-### 1.1. Sơ đồ luồng dữ liệu và ranh giới
+### 1.1. Data Flow and Boundary Diagram
 
 ```mermaid
 flowchart TB
     PR["Fork / untrusted PR<br/>Dockerfile, scripts, deps"] --> VALID["PR validation job"]
     VALID --> RUNNER["Isolated ephemeral runner"]
-    RUNNER --> BUILDER["Ephemeral builder / daemon<br/>không chứa host secrets"]
-    BUILDER --> REPORT["Tests / scan report<br/>không phải release image"]
+    RUNNER --> BUILDER["Ephemeral builder / daemon<br/>contains no host secrets"]
+    BUILDER --> REPORT["Tests / scan report<br/>not a release image"]
     REPORT --> REVIEW{"Review + protected merge?"}
-    REVIEW -->|Không| FIX["Sửa hoặc từ chối"]
-    REVIEW -->|Có| MAIN["Approved commit SHA"]
+    REVIEW -->|No| FIX["Fix or reject"]
+    REVIEW -->|Yes| MAIN["Approved commit SHA"]
     MAIN --> RELEASE["Trusted release runner / builder"]
     CREDS["Short-lived scoped credentials"] --> RELEASE
     RELEASE --> IMAGE["Verified image digest + evidence"]
@@ -49,47 +49,47 @@ flowchart TB
     REG --> DEPLOY["Deployment gate"]
 ```
 
-**Không có mũi tên** từ PR runner đến Docker socket của production, trusted release cache có quyền ghi, deploy credentials hoặc privileged API của host đang chạy dịch vụ thật.
+**There is no arrow** from the PR runner to production's Docker socket, writable trusted release caches, deploy credentials, or privileged APIs of hosts running live services.
 
-### 1.2. Phân biệt ba loại rủi ro
+### 1.2. Three Distinct Risk Categories
 
-1. **Host/daemon compromise:** mã CI chiếm quyền quản lý Docker hoặc khai thác kernel/runtime để thao tác host.
-2. **Credential/data compromise:** mã CI đọc PAT, cloud token, SSH key, source private, volumes, caches hay dữ liệu job khác.
-3. **Artifact compromise:** mã CI thay image, tag, SBOM/provenance, cache hoặc artifact được job trusted dùng lại.
+1. **Host/daemon compromise:** CI code seizes Docker control or exploits the kernel/runtime to manipulate the host.
+2. **Credential/data compromise:** CI code reads PATs, cloud tokens, SSH keys, private source, volumes, caches, or other jobs' data.
+3. **Artifact compromise:** CI code alters images, tags, SBOMs/provenance, caches, or artifacts consumed by trusted jobs.
 
-Ngay cả khi môi trường cô lập đủ tốt để host production không bị ảnh hưởng, **untrusted job vẫn có thể sửa output của chính nó**. Chỉ cho artifact đó vào release sau khi có trust transition và verification phù hợp.
+Even when isolation prevents affecting production hosts, **an untrusted job can still tamper with its own outputs**. Promote outputs into releases only after an explicit trust transition and verification.
 
-## 2. Docker daemon và Docker socket là quyền điều khiển mạnh
+## 2. The Docker Daemon and Docker Socket Are Powerful Control Planes
 
-Docker CLI không tự tạo container; nó gửi yêu cầu tới **Docker Engine API**, thường qua Unix socket `/var/run/docker.sock` trên Linux rootful Engine. Daemon có khả năng tạo containers, networks, mount paths, quản lý images/volumes và chọn runtime permissions. Nếu Docker daemon chạy với quyền root trên host, người được phép điều khiển toàn bộ API thường có **khả năng tương đương quyền root đối với host**.
+The Docker CLI does not create containers itself; it sends requests to the **Docker Engine API**, commonly over the Unix socket `/var/run/docker.sock` on rootful Linux Engines. The daemon can create containers, networks, bind mounts, manage images/volumes, and choose runtime privileges. If the Docker daemon runs as root on the host, anyone permitted to call the full API typically holds **capabilities equivalent to host root**.
 
 ```mermaid
 flowchart LR
-    JOB["CI job process<br/>UID 10001 hoặc host user"] --> SOCK["Docker API socket"]
-    SOCK --> DAEMON["dockerd rootful trên host"]
-    DAEMON --> C1["Tạo container mới"]
-    DAEMON --> M["Yêu cầu bind mount host paths"]
-    DAEMON --> V["Đọc/sửa volumes, images"]
+    JOB["CI job process<br/>UID 10001 or host user"] --> SOCK["Docker API socket"]
+    SOCK --> DAEMON["Rootful dockerd on host"]
+    DAEMON --> C1["Create new container"]
+    DAEMON --> M["Request host bind mounts"]
+    DAEMON --> V["Read/modify volumes, images"]
     DAEMON --> N["Networking, privileges, lifecycle"]
 ```
 
-**Không cần** tiến trình gửi request có UID 0 trong chính container CI; vấn đề là **quyền mà daemon sẽ thực hiện thay tiến trình gọi API**. Vì lý do này, quyền gọi Docker API là một security boundary **riêng** so với user/capabilities của CI container.
+The request-sending process inside the CI container **need not run as UID 0**; the issue is **the privileges with which the daemon acts on the API caller's behalf**. Consequently, Docker API access is a **separate security boundary** from the CI container's user and Linux capabilities.
 
-### 2.1. Bốn ngộ nhận nguy hiểm
+### 2.1. Four Dangerous Misconceptions
 
-| Khẳng định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Runner non-root nên không thể chiếm host” | Nếu runner truy cập được rootful Docker socket/API, daemon vẫn có quyền host root |
-| “Mount socket với `:ro` là chỉ xem được containers” | `:ro` chặn sửa file mount theo filesystem semantics, **không giới hạn HTTP requests gửi qua Unix socket đã kết nối** |
-| “Chỉ có `docker build`, không có `docker run` nên an toàn” | Dockerfile `RUN`, install scripts và BuildKit worker vẫn thực thi code; nếu job có Docker API, nó có thể gọi thêm API khác |
-| “Docker daemon ở máy khác nên localhost được bảo vệ” | Remote Docker API vẫn có quyền cao trên **máy chạy daemon**; SSH/TLS bảo vệ transport/auth, không tự áp least-privilege cho mọi endpoint |
+| "The runner is non-root so it cannot take over the host" | If the runner accesses a rootful Docker socket/API, the daemon still runs as host root |
+| "Mounting the socket `:ro` means read-only container viewing" | `:ro` restricts filesystem modifications on the mount per FS semantics; **it does not filter HTTP requests sent over an opened Unix socket** |
+| "Only `docker build`, no `docker run`, so it's safe" | Dockerfile `RUN`, install scripts, and BuildKit workers still execute code; if the job holds Docker API access, it can call other APIs too |
+| "The Docker daemon is on another machine so localhost is safe" | A remote Docker API still holds full privileges on **the daemon host**; SSH/TLS secures transport/auth without applying per-endpoint least privilege |
 
-### 2.2. Read-only bind mount của socket không phải API read-only
+### 2.2. A Read-Only Bind Mount of the Socket Is Not a Read-Only API
 
-Ví dụ cấu hình **không được khuyến nghị cho untrusted CI**:
+Configuration **not recommended for untrusted CI**:
 
 ```yaml
-# VÍ DỤ RỦI RO — không deploy lên shared hoặc production host.
+# RISKY EXAMPLE — do not deploy on shared or production hosts.
 services:
   ci-job:
     image: example/ci-image:1.0
@@ -98,66 +98,66 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 ```
 
-Process UID 10001 có thể không kết nối socket do file mode/group/ACL; nhưng **nếu có khả năng kết nối**, hậu tố `:ro` **không biến Docker API thành “chỉ đọc”**. Một Unix socket là kênh giao tiếp; request như create/start/remove là thông điệp gửi đến daemon, không phải thao tác sửa file socket trên mount.
+Process UID 10001 might lack permission to connect to the socket due to file mode/group/ACLs; however, **if it can connect**, the `:ro` suffix **does not make the Docker API "read-only"**. A Unix socket is a communication channel; requests such as create/start/remove are messages sent to the daemon, not filesystem edits to the socket mount.
 
-**Không thử nghiệm khai thác Docker socket** trên máy người khác để chứng minh nhận định. Có thể chứng minh mức độ rủi ro bằng **audit cấu hình, ownership của socket, Docker context và quyền API**.
+**Never attempt to exploit a Docker socket** on someone else's machine to prove this point. You can demonstrate the risk level via **auditing configuration, socket ownership, Docker context, and API permissions**.
 
-### 2.3. Group `docker` khác Rootless mode
+### 2.3. The `docker` Group Differs from Rootless Mode
 
-Trên Linux, một user host có thể chạy `docker ps` **không cần `sudo`** vì thuộc group `docker` được phép mở rootful Docker socket. Docker Docs nhấn mạnh group này cấp quyền mạnh tương đương root. Đây **không phải Rootless Docker**.
+On Linux, a host user can run `docker ps` **without `sudo`** because membership in the `docker` group grants access to the rootful Docker socket. Docker Docs emphasize that this group grants root-equivalent privileges. This is **not Rootless Docker**.
 
 ```bash
-# ĐỌC-ONLY trên Linux host được phép kiểm tra:
+# READ-ONLY on an authorized Linux host to inspect:
 id
 ls -l /var/run/docker.sock
 docker context show
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Nếu `docker info` báo rootless trong Security Options (trên daemon hỗ trợ), đó là dấu hiệu **daemon đang chạy Rootless**, không chỉ user CLI non-root. Ngược lại, context có tên `rootless` chỉ là nhãn, cần xác minh endpoint và daemon thực.
+If `docker info` lists rootless in Security Options (on a supporting daemon), that indicates the **daemon runs Rootless**, not merely a non-root CLI user. Conversely, a context named `rootless` is only a label; verify the actual endpoint and daemon.
 
-### 2.4. Tài nguyên bị ảnh hưởng không chỉ có container CI
+### 2.4. Impacted Assets Extend Beyond the CI Container
 
-Khi dùng **chung daemon** với ứng dụng khác, API có thể quản lý:
+When **sharing a daemon** with other applications, the API can manage:
 
-- Containers/services khác của host, kể cả application production.
-- Named volumes/bind mounts và dữ liệu được daemon/container khác sử dụng.
-- Local image store và caches có thể chứa code riêng tư hoặc build outputs.
-- Network/container connectivity, port publication và runtime options.
-- Credential/mount source liên quan tới các workloads được cấp quyền trên daemon.
+- Other containers/services on the host, including production apps.
+- Named volumes/bind mounts and data used by other daemons/containers.
+- Local image stores and caches potentially containing private code or build outputs.
+- Networks, container connectivity, port publishing, and runtime options.
+- Credential/mount sources associated with privileged workloads on that daemon.
 
-Vì vậy không thể nói “CI chạy trong container nên nó chỉ ảnh hưởng container đó” khi CI có Docker API control. **Tách Docker daemon khỏi production và tách jobs theo trust zone** là điểm xuất phát, không phải tùy chọn tối ưu hiệu năng.
+Thus one cannot claim "CI runs inside a container so it only affects that container" while CI controls the Docker API. **Separating Docker daemons from production and separating jobs by trust zone** is the starting point, not an optional performance tweak.
 
-## 3. Phân biệt quyền host root, container root và Docker API
+## 3. Distinguishing Host Root, Container Root, and Docker API
 
-| Cấu hình | Giảm được rủi ro gì? | Điều vẫn không giải quyết |
+| Setting | What Risk Does It Reduce? | What Does It Still Fail to Solve? |
 | --- | --- | --- |
-| Dockerfile `USER 10001` / `docker run --user` | Process trong container không dùng UID 0 theo mặc định | **Không** làm rootful daemon trở thành rootless; không giới hạn API khi có quyền socket |
-| Drop Linux capabilities | Giảm capabilities của process/container | Không biến Docker API mà process truy cập được thành API read-only |
-| `no-new-privileges` | Hạn chế privilege escalation qua `execve` ở kernel | Không hủy quyền truy cập daemon API hoặc credentials hiện có |
-| `read_only: true` cho rootfs | Giảm writable image filesystem | Không chặn writable bind/volume hoặc Docker API requests |
-| `userns-remap` | Ánh xạ container UID 0 khỏi host UID 0 cho một số operations | Docker daemon **vẫn chạy rootful** |
-| Docker **Rootless mode** | Daemon và containers chạy không cần host root qua user namespace | Người điều khiển socket vẫn quản lý tài nguyên của user daemon; jobs cùng daemon không cô lập nhau |
-| SSH/mTLS cho remote Docker API | Bảo mật kênh và xác thực client theo cấu hình | Client được xác thực vẫn có thể có **quyền API rất rộng** |
-| Authorization policy/broker | Có thể giới hạn một tập requests/operations | Chỉ mạnh khi chính sách thực thi thực, không có đường bypass |
-| VM/runner/daemon riêng cho mỗi untrusted job | Cô lập host resources/daemon state giữa jobs | Job vẫn có thể phá môi trường riêng và exfiltrate mọi secret/network được cấp trong job |
+| Dockerfile `USER 10001` / `docker run --user` | Container process does not default to UID 0 | **Does not** make a rootful daemon rootless; does not restrict API once socket access exists |
+| Drop Linux capabilities | Reduces process/container capabilities | Does not turn an accessible Docker API into read-only |
+| `no-new-privileges` | Restricts kernel privilege escalation via `execve` | Does not revoke daemon API access or present credentials |
+| `read_only: true` on rootfs | Reduces writable image filesystem | Does not block writable binds/volumes or Docker API requests |
+| `userns-remap` | Maps container UID 0 away from host UID 0 for certain operations | Docker daemon **still runs rootful** |
+| Docker **Rootless mode** | Daemon and containers run without host root via user namespaces | Anyone controlling the socket still controls all resources of that user daemon; jobs sharing it are not isolated |
+| SSH/mTLS for remote Docker API | Secures transport and authenticates client per config | Authenticated clients may still hold **very broad API rights** |
+| Authorization plugin/broker | Can restrict a subset of requests/operations | Only as strong as enforced policy without bypass paths |
+| Dedicated VM/runner/daemon per untrusted job | Isolates host resources/daemon state across jobs | Job can still trash its own environment and exfiltrate any secrets/network granted to it |
 
-**Một cấu hình hardening không thay thế trust boundary.** Lý tưởng là untrusted job chạy trong sandbox có thể hủy được, không chia dữ liệu/credentials/builder state với jobs quan trọng và không có kết nối tới privileged daemon của môi trường khác.
+**A single hardening flag does not replace a trust boundary.** Ideally, untrusted jobs run inside disposable sandboxes, share no data/credentials/builder state with critical jobs, and cannot reach privileged daemons in other environments.
 
-## 4. Các đường Docker API mà một CI job có thể chạm tới
+## 4. Docker API Paths a CI Job Might Reach
 
-Đừng chỉ tìm `/var/run/docker.sock`. Một CI container/job có thể kết nối Docker Engine qua:
+Do not look only for `/var/run/docker.sock`. A CI container/job can connect to Docker Engine through:
 
 - Unix socket bind mount (Docker-outside-of-Docker).
-- **Host user trong group `docker`** được phép gọi socket local.
-- `DOCKER_HOST` trỏ `tcp://...` hoặc `ssh://...`; CLI/SDK gửi lệnh tới **daemon remote**.
-- Docker CLI context được đặt làm default hoặc truyền qua `--context`.
-- Client certificate/key trong `DOCKER_CERT_PATH`, token/SSH agent và credential helpers.
-- Docker API proxy hoặc build broker có thể forward một tập requests.
-- Rootless daemon socket thường ở `/run/user/<UID>/docker.sock`.
-- Buildx builders với driver `docker-container`, `remote` hoặc cloud backend; **BuildKit executor** có security boundary riêng cần kiểm tra.
+- **Host user in the `docker` group** allowed to open the local socket.
+- `DOCKER_HOST` pointing to `tcp://...` or `ssh://...`; CLI/SDK sends commands to a **remote daemon**.
+- A Docker CLI context set as default or passed via `--context`.
+- Client certificates/keys in `DOCKER_CERT_PATH`, tokens/SSH agents, and credential helpers.
+- A Docker API proxy or build broker forwarding a subset of requests.
+- Rootless daemon sockets typically at `/run/user/<UID>/docker.sock`.
+- Buildx builders with `docker-container`, `remote`, or cloud drivers; the **BuildKit executor** has its own security boundary to inspect.
 
-### 4.1. Kiểm tra context/endpoint mà không chỉnh trạng thái
+### 4.1. Inspect Contexts/Endpoints Without Mutating State
 
 ```bash
 docker context ls
@@ -168,12 +168,12 @@ docker info --format 'server={{.ServerVersion}} name={{.Name}}'
 docker buildx ls
 ```
 
-**Lưu ý:** `docker context inspect` có thể chứa endpoint host, TLS/config paths hoặc metadata nội bộ. Không đưa nguyên output lên issue công khai. `docker buildx ls` chỉ cho thấy builders được cấu hình, chưa tự chứng minh build thực chạy trên backend nào nếu workflow override builder/context.
+**Note:** `docker context inspect` may reveal host endpoints, TLS/config paths, or internal metadata. Do not paste raw output into public issues. `docker buildx ls` lists configured builders, but does not by itself prove which backend a workflow uses if the workflow overrides builder or context.
 
-### 4.2. Environment variables có thể thay đổi daemon đích
+### 4.2. Environment Variables That Can Redirect the Target Daemon
 
 ```bash
-# Chỉ in tên biến hoặc xem có cấu hình hay chưa; tránh in giá trị secret:
+# Print only variable names or whether they are set; avoid printing secret values:
 for name in DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH; do
   if printenv "$name" >/dev/null; then
     printf '%s=set\n' "$name"
@@ -183,24 +183,24 @@ for name in DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH; do
 done
 ```
 
-Ví dụ dùng Bash/POSIX host với `printenv`. Khi `DOCKER_HOST`/`DOCKER_CONTEXT` được set, xác minh quy tắc ưu tiên theo CLI version và chính job environment; **không suy rằng `docker context show` luôn phản ánh toàn bộ override của từng command**. Build scripts cũng có thể dùng SDK hoặc tự set endpoint.
+This example uses Bash on a POSIX host with `printenv`. When `DOCKER_HOST`/`DOCKER_CONTEXT` is set, verify precedence rules for your CLI version and exact job environment; **do not assume `docker context show` reflects every per-command override**. Build scripts may also use SDKs or set endpoints directly.
 
-### 4.3. Nguy cơ mở TCP Docker API
+### 4.3. Risks of Exposing TCP Docker API
 
-Docker docs cảnh báo không expose Docker API TCP không bảo vệ. **Không cấu hình `dockerd -H tcp://0.0.0.0:2375`, `chmod 666 docker.sock` hoặc disable TLS để “CI đỡ lỗi permission”**. Remote daemon nên được quản trị qua SSH hoặc TLS mutual authentication theo policy và network allowlist, nhưng đó **vẫn là quyền quản lý daemon mạnh**.
+Docker Docs warn against exposing an unprotected TCP Docker API. **Never configure `dockerd -H tcp://0.0.0.0:2375`, `chmod 666 docker.sock`, or disable TLS to "fix CI permission errors".** Remote daemons should be administered over SSH or mutual TLS per policy and network allowlists, yet that **still grants strong daemon control**.
 
-Port `2376` thường dành cho TLS; bất kỳ ai có client certificate hợp lệ và được daemon chấp nhận **có thể có quyền API rộng**. Phải bảo vệ private key/cert như privileged credentials, rotate khi nghi lộ, quản lý CA và không để untrusted job nhận chúng.
+Port `2376` is conventionally used for TLS; anyone holding a valid client certificate accepted by the daemon **can wield broad API power**. Protect private keys/certs as privileged credentials, rotate on suspected exposure, manage the CA, and never expose them to untrusted jobs.
 
-## 5. Docker-outside-of-Docker (DooD): dễ dùng nhưng không phải sandbox
+## 5. Docker-outside-of-Docker (DooD): Convenient, Not a Sandbox
 
-**DooD** là cách chạy Docker CLI/build scripts trong một job/container nhưng **dùng daemon ở bên ngoài**, phổ biến bằng việc mount `/var/run/docker.sock` của host.
+**DooD** runs the Docker CLI/build scripts inside a job container while **using an external daemon**, commonly by mounting the host's `/var/run/docker.sock`.
 
 ```text
 Linux CI host (rootful dockerd)
   |
   +-- Docker Engine socket /var/run/docker.sock
   |         |
-  |         +---- Docker API: tạo containers/mount/network ở HOST
+  |         +---- Docker API: creates containers/mounts/networks on HOST
   |
   +-- CI job container
             |
@@ -209,10 +209,10 @@ Linux CI host (rootful dockerd)
                    (socket mounted) ---+
 ```
 
-### 5.1. Mẫu cấu hình không được dùng với mã PR không tin cậy
+### 5.1. Configuration Pattern Prohibited with Untrusted PR Code
 
 ```yaml
-# VÍ DỤ ANTI-PATTERN, chỉ đọc để đánh giá; KHÔNG triển khai.
+# ANTI-PATTERN EXAMPLE, read for review only; DO NOT deploy.
 services:
   runner:
     image: example/ci:latest
@@ -221,70 +221,70 @@ services:
       - /home/runner/.docker:/root/.docker:ro
 ```
 
-Rủi ro gồm **cả** Docker socket có quyền cao, **cả** Docker CLI credentials (`config.json`, registry auth, context cert paths), và có thể cả Docker daemon state từ job khác. Không đủ để sửa thành `:ro` hoặc `user: 10001` nếu vẫn cấp được API.
+Risks include **both** the high-privilege Docker socket **and** Docker CLI credentials (`config.json`, registry auth, context cert paths), plus Docker daemon state from other jobs. Changing to `:ro` or `user: 10001` does not suffice if the API remains reachable.
 
-### 5.2. Khi nào DooD có thể được chấp nhận?
+### 5.2. When Is DooD Acceptable?
 
-Một số automation vận hành đã trusted cần quyền quản lý Docker host có thể sử dụng socket theo security policy, với **mục đích quản trị rõ, principal đã được phê duyệt, logs/audit, mạng hạn chế và tách host**. Nhưng khi task nhận **Dockerfile/shell code từ PR không đáng tin**, đó là **khác trust level** và không nên có đường tới daemon privileged.
+Some trusted operational automation requiring Docker host management may use the socket under security policy, with **explicit administrative intent, approved principals, logs/audits, restricted networks, and host separation**. However, when a task accepts **Dockerfiles/shell code from untrusted PRs**, that is a **different trust tier** and must have no path to a privileged daemon.
 
-**Quy tắc:** Nếu job chạy untrusted source, không cho nó thấy privileged host socket; nếu một job phải có quyền daemon, job đó không được thực thi code untrusted và chỉ dùng dữ liệu đầu vào đã thẩm định qua giao diện hẹp.
+**Rule:** If a job runs untrusted source, hide privileged host sockets from it; if a job must access the daemon, that job must never execute untrusted code and must accept only validated inputs through a narrow interface.
 
-## 6. Docker-in-Docker (DinD): tách daemon nhưng phải xét host đặc quyền
+## 6. Docker-in-Docker (DinD): Separates the Daemon, Yet Host Privileges Matter
 
-**DinD** chạy một Docker daemon bên trong môi trường khác, thường một service container, để job Docker CLI gửi lệnh đến daemon đó. Sự khác biệt là API quản lý một **Docker daemon của job**, không phải host daemon qua socket bind trực tiếp. Tuy nhiên **mô hình DinD cổ điển thường yêu cầu container privileged hoặc quyền kernel/mount/network cao**, và vì vậy **không tự là ranh giới an toàn với mã độc**.
+**DinD** runs a separate Docker daemon inside another environment, typically a service container, so the job's Docker CLI talks to that daemon over a dedicated socket or secured TCP. The difference is that the API manages a **per-job Docker daemon**, not the host daemon via direct socket bind. However, **classic DinD usually requires a privileged container or elevated kernel/mount/network rights**, and therefore **is not by itself a malware sandbox**.
 
 ```mermaid
 flowchart TB
-    HOST["CI host / Docker Engine ngoài"] --> DIND["DinD service container<br/>dockerd bên trong"]
+    HOST["CI host / outer Docker Engine"] --> DIND["DinD service container<br/>inner dockerd"]
     HOST --> JOB["Job container<br/>Docker CLI"]
-    JOB -->|Docker API trong trust zone| DIND
+    JOB -->|Docker API inside trust zone| DIND
     DIND --> BUILDS["Build containers / layers"]
-    DIND -.-> KERNEL["Host kernel và shared host resources"]
+    DIND -.-> KERNEL["Host kernel and shared host resources"]
 ```
 
-### 6.1. Vì sao `privileged: true` có thể nguy hiểm?
+### 6.1. Why Can `privileged: true` Be Dangerous?
 
-Với rootful host Docker, privileged DinD có thể có quyền capabilities/devices và hệ thống tệp cao hơn containers thông thường. Nếu attacker chiếm môi trường DinD và có khả năng khai thác kernel/runtime hoặc lợi dụng quyền đặc biệt, ranh giới host có thể bị đe dọa. **Không chạy untrusted PR trong DinD privileged trên một máy chứa production hoặc job quan trọng của nhiều tenants**.
+On rootful host Docker, privileged DinD gains broader capabilities, device access, and filesystem reach than normal containers. If an attacker compromises the DinD environment and exploits the kernel/runtime or special privileges, the host boundary is threatened. **Never run untrusted PRs in privileged DinD on a machine hosting production or multi-tenant critical jobs.**
 
-Các ví dụ GitLab CI cổ điển cho `docker:dind` trong runner privileged có thể phù hợp một số môi trường CI tin cậy, **nhưng không nên copy và cho mọi pull request chạy trên shared runner**.
+Classic GitLab CI examples using `docker:dind` on privileged runners may fit certain trusted CI environments, **but should never be copied verbatim to run arbitrary pull requests on shared runners**.
 
-### 6.2. Rootless DinD có tự đủ an toàn?
+### 6.2. Is Rootless DinD Automatically Safe Enough?
 
-Rootless DinD nhằm giảm daemon privilege nhưng các giới hạn/rootless service requirements phụ thuộc runner, kernel, cgroup, security profiles và CI implementation. Một số runner cần `services_privileged` cho các image rootless được allowlist; đây là **nới một ranh giới** phải được đánh giá, không phải bằng chứng “không còn rủi ro”.
+Rootless DinD aims to reduce daemon privileges, yet rootless service constraints depend on the runner, kernel, cgroups, security profiles, and CI implementation. Some runners require `services_privileged` for allowlisted rootless images; that is **relaxing a boundary** that must be evaluated, not proof of "zero remaining risk".
 
-**Kiến trúc đáng tin hơn cho untrusted builds:** chạy cả runner và daemon/build service trong một **ephemeral VM riêng**, không mount host production directories/socket, không chứa release credentials, có egress/resource controls; phá hủy toàn bộ VM sau job.
+**More trustworthy architecture for untrusted builds:** run both the runner and the daemon/build service inside a **dedicated ephemeral VM**, with no host production directory/socket mounts, no release credentials, and strict egress/resource controls; destroy the entire VM after the job.
 
-### 6.3. DinD và DooD: đừng chỉ so tốc độ
+### 6.3. DinD vs. DooD: Do Not Compare Speed Alone
 
-| Khía cạnh | DooD (host socket) | DinD (daemon trong job/service) | Daemon/builder trong VM riêng |
+| Aspect | DooD (host socket) | DinD (daemon in job/service) | Daemon/Builder in Dedicated VM |
 | --- | --- | --- | --- |
-| Docker API điều khiển | Thường là host daemon | Daemon của job | Daemon/builder của VM riêng |
-| Chia sẻ daemon state | Có nếu cùng host daemon | Có thể không, tùy DinD persistence/volumes | Có thể hủy toàn bộ sau job |
-| Rủi ro privilege | Rất cao với rootful host socket | Cao nếu privileged DinD trên shared host | Giảm lateral movement khi VM cô lập đúng |
-| Secrets/caches | Dễ lộ giữa jobs nếu chung daemon | Tùy volumes/cache/runner | Có thể tách hoàn toàn hoặc chỉ nhận cache kiểm soát |
-| Kernel boundary | Host chung | Thường host kernel chung | VM kernel riêng |
-| Phù hợp untrusted PR | **Không** trên privileged/shared daemon | **Không mặc định**, cần isolation nghiêm ngặt | **Ưu tiên** khi hạ tầng hỗ trợ |
+| Controlled Docker API | Usually host daemon | Job's daemon | Dedicated VM's daemon/builder |
+| Shared daemon state | Yes if sharing host daemon | Possibly no, depending on DinD persistence/volumes | Can be completely destroyed after job |
+| Privilege risk | Very high with rootful host socket | High with privileged DinD on shared host | Reduces lateral movement when VM properly isolated |
+| Secrets/caches | Easily leaked across jobs sharing daemon | Depends on volumes/cache/runner | Can be fully isolated or receive controlled cache only |
+| Kernel boundary | Shared host | Usually shared host kernel | Separate VM kernel |
+| Fit for untrusted PRs | **No** on privileged/shared daemons | **Not by default**; requires strict isolation | **Preferred** when infrastructure supports |
 
-**Từ “inside” trong Docker-in-Docker không phải mức chứng nhận bảo mật.** Hãy hỏi: DinD có privileged không, parent host có workload nào, socket nào được mount, network có route tới production không và trạng thái/cache nào được tái dùng?
+**The word "inside" in Docker-in-Docker is not a security certification.** Ask: is DinD privileged, what workloads live on the parent host, which sockets are mounted, can the network reach production, and what state/cache is reused?
 
-## 7. Rootless Docker và `userns-remap`: giảm quyền nhưng không trộn trust zones
+## 7. Rootless Docker and `userns-remap`: Reduce Privileges Without Mixing Trust Zones
 
-**Rootless Docker Engine** chạy daemon và containers dưới host user không có quyền root, thông qua user namespaces. **`userns-remap`** remap container UIDs nhưng daemon **vẫn rootful**. Còn **`USER` trong Dockerfile** chỉ đặt user cho process ứng dụng.
+**Rootless Docker Engine** runs both daemon and containers under an unprivileged host user via user namespaces. **`userns-remap`** remaps container UIDs while the daemon **remains rootful**. **`USER` in a Dockerfile** sets only the application process user.
 
-### 7.1. Nếu PR điều khiển rootless daemon thì sao?
+### 7.1. What If a PR Controls a Rootless Daemon?
 
-Untrusted job được phép điều khiển rootless daemon vẫn có thể:
+An untrusted job allowed to control a rootless daemon can still:
 
-- Tạo/xóa containers, images và volumes thuộc daemon đó.
-- Đọc/sửa host paths mà **user chạy rootless daemon** truy cập được, theo namespace/mount permission.
-- Gây tiêu thụ resources, phá cache, thay outputs của các jobs dùng chung daemon.
-- Đọc registry credentials, CI artifacts hoặc source private nếu cùng user/workspace cho phép.
+- Create/delete containers, images, and volumes owned by that daemon.
+- Read/modify host paths accessible to **the user running the rootless daemon**, per namespace/mount permissions.
+- Exhaust resources, corrupt cache, and tamper with outputs of other jobs sharing that daemon.
+- Read registry credentials, CI artifacts, or private source if permitted in the same user/workspace.
 
-Nó thường **không tự được quyền host root**, nhưng có thể **chiếm toàn bộ dữ liệu của user rootless đó**. Vì thế một rootless daemon dùng chung giữa PR và production/publish job **không phải isolation đầy đủ**.
+It typically **does not gain host root**, yet can **compromise everything owned by that rootless user**. Therefore, sharing one rootless daemon between PRs and production/publish jobs **is not sufficient isolation**.
 
-### 7.2. Rootless nên triển khai như một lớp ở đâu?
+### 7.2. Where Should Rootless Be Deployed as a Layer?
 
-Tốt hơn:
+Better model:
 
 ```text
 Untrusted PR #101
@@ -303,9 +303,9 @@ Protected main release
   -> short-lived publish identity
 ```
 
-Rootless là **defense in depth** bên trong môi trường tách biệt, không phải cách để PR #101 và production cùng điều khiển một daemon.
+Rootless is **defense in depth** inside a separated environment, not a way for PR #101 and production to share control over one daemon.
 
-### 7.3. Kiểm chứng Rootless, không nhìn tên context
+### 7.3. Verify Rootless Rather Than Trusting Context Names
 
 ```bash
 docker context show
@@ -314,13 +314,13 @@ docker info --format '{{json .SecurityOptions}}'
 docker info --format 'cgroup={{.CgroupVersion}} driver={{.CgroupDriver}}'
 ```
 
-Docker Docs Rootless nhấn mạnh các hạn chế tùy distro/kernel: storage/network backends, privileged host ports, user namespace policy, cgroup v2/systemd delegation. **Không tự nới sysctl, AppArmor hoặc `/etc/subuid` chỉ để một PR pipeline chạy được**; chuẩn bị host theo security policy.
+Docker Rootless Docs highlight limitations depending on distro/kernel: storage/network backends, privileged host ports, user namespace policies, and cgroup v2/systemd delegation. **Never weaken sysctls, AppArmor, or `/etc/subuid` just to make a PR pipeline run**; harden hosts according to security policy.
 
-## 8. Docker API transport, authorization và ranh giới giữa hai tầng
+## 8. Docker API Transport, Authorization, and the Boundary Between Both Layers
 
-### 8.1. SSH hoặc TLS bảo vệ kênh, không làm request vô hại
+### 8.1. SSH or TLS Protects Transport, Not Request Safety
 
-Docker hỗ trợ kết nối remote daemon qua SSH hoặc **mTLS**. Các cơ chế này giúp xác thực và mã hóa kênh theo cấu hình; nếu client được tin để truy cập toàn bộ Docker API, nó vẫn có thể điều khiển daemon với quyền lớn.
+Docker supports remote daemon connections over SSH or **mTLS**. These authenticate and encrypt the channel per config; if the authenticated client is allowed full Docker API access, it still wields broad daemon control.
 
 ```text
 Untrusted CI job --(SSH/TLS, authenticated)--> Rootful production dockerd
@@ -328,17 +328,17 @@ Untrusted CI job --(SSH/TLS, authenticated)--> Rootful production dockerd
                                               +--> privileged daemon actions
 ```
 
-**Mã hóa đường truyền không phải API authorization theo từng thao tác.** Không đưa SSH private key hoặc mTLS client key được quyền quản lý production daemon vào job chạy untrusted source.
+**Transport encryption is not per-operation API authorization.** Never place SSH private keys or mTLS client keys authorized to manage a production daemon inside jobs running untrusted source.
 
-### 8.2. Docker authorization plugins giúp gì, giới hạn ở đâu?
+### 8.2. What Do Docker Authorization Plugins Help With, and Where Are Their Limits?
 
-Docker Engine hỗ trợ **authorization plugins** để allow/deny requests theo principal và policy. Đây có thể là một lớp kiểm soát cho automation trusted cần truy cập API, **nhưng cấu hình phức tạp và không nên dùng như lớp cô lập duy nhất cho arbitrary untrusted build code**.
+Docker Engine supports **authorization plugins** to allow/deny requests by principal and policy. This can serve as a control layer for trusted automation needing API access, **but is complex to configure and should not be the sole isolation layer for arbitrary untrusted build code**.
 
-Theo tài liệu Docker, authorization plugins áp dụng cho **HTTP API requests**; các đường API/protocol đặc biệt như gRPC và HTTP upgrade có giới hạn phạm vi kiểm tra. Cần đánh giá **chính xác phiên bản/endpoint được bảo vệ** và các đường bypass; không tự nhận “mọi Docker operation đã read-only” chỉ vì proxy lọc vài request paths.
+Per Docker documentation, authorization plugins govern **HTTP API requests**; special paths/protocols such as gRPC and HTTP upgrades have coverage caveats. Verify **which exact endpoints and versions are covered** and check for bypass paths; never claim "all Docker operations are read-only" just because a proxy filters a few URL paths.
 
-### 8.3. Broker với API hẹp, policy kiểm tra server-side
+### 8.3. Narrow Broker APIs with Server-Side Policy Enforcement
 
-Một thiết kế thay thế: untrusted job **không có Docker credentials/socket**, chỉ gửi một yêu cầu dạng **dữ liệu đã kiểm tra** tới build service riêng:
+An alternative design: untrusted jobs hold **no Docker credentials/sockets**, sending only **validated data requests** to a dedicated build service:
 
 ```text
 PR validation --> request {repository, exact_commit, build_profile}
@@ -347,30 +347,30 @@ PR validation --> request {repository, exact_commit, build_profile}
             --> scan/test report + untrusted artifact digest
 ```
 
-Broker không được nhận raw shell command hoặc arbitrary Docker flags được đẩy thẳng tới privileged daemon. Cần allowlist repo/commit, build profile, network egress, quota và output scopes; job privileged thực thi code user cung cấp cũng phải được cô lập.
+The broker must never accept raw shell commands or arbitrary Docker flags passed straight to a privileged daemon. Enforce allowlists for repos/commits, build profiles, network egress, quotas, and output scopes; any privileged service executing user-supplied code must itself be isolated.
 
-**Quan trọng:** Broker giúp thu hẹp **API exposure**, nhưng arbitrary `Dockerfile RUN` vẫn có thể thực thi mã không đáng tin. Broker phải cấp builder sandbox riêng, không chỉ đứng trước cùng một privileged Docker daemon có secrets.
+**Important:** A broker narrows **API exposure**, yet arbitrary `Dockerfile RUN` steps still execute untrusted code. The broker must provision an isolated builder sandbox rather than sitting in front of a single privileged Docker daemon holding secrets.
 
-## 9. Gắn quyền với trust level của workflow CI
+## 9. Binding Privileges to CI Workflow Trust Levels
 
-| Trust zone | Source được phép chạy | Docker daemon/builder | Credentials | Đầu ra được phép |
+| Trust Zone | Allowed Source | Docker Daemon/Builder | Credentials | Allowed Outputs |
 | --- | --- | --- | --- | --- |
-| PR/fork validation | PR code, Dockerfile, dependencies không tin cậy | Ephemeral sandbox, không host production socket | Repository read-only hoặc không credential | Test/scan report và artifact mang nhãn untrusted |
-| Internal integration chưa merge | Source nội bộ đang review | Tách khỏi release builder; policy theo project | Quyền tối thiểu, không deploy prod | CI feedback |
-| Protected branch release | Đúng merge commit đã được approve | Trusted isolated builder, không chia cache write với PR | Publish/sign OIDC hoặc token ngắn hạn | Signed/digest-pinned release artifact |
-| Deployment | Artifact digest từ release đã xác minh | Không cần chạy arbitrary build source | Deploy-only scoped identity | Deployment được giám sát |
-| CI runner maintenance | Chỉ code automation quản trị đã review | Admin-only management plane | Privileged credentials riêng, audit | Patching/rotation/policy changes |
+| PR/fork validation | Untrusted PR code, Dockerfile, dependencies | Ephemeral sandbox, no host production socket | Read-only repo or none | Test/scan report and untrusted-labeled artifact |
+| Unmerged internal integration | Internal source under review | Separate from release builder; project policy | Minimal permissions, no prod deploy | CI feedback |
+| Protected branch release | Exact approved merge commit | Trusted isolated builder, no shared writable cache with PRs | Short-lived publish/sign OIDC or token | Signed/digest-pinned release artifact |
+| Deployment | Verified release artifact digest | No need to build arbitrary source | Deploy-only scoped identity | Monitored deployment |
+| CI runner maintenance | Reviewed administrative automation only | Admin-only management plane | Separate privileged credentials, audited | Patching/rotation/policy updates |
 
-**Quy tắc thăng cấp độ tin cậy:** Kết quả build PR **không tự trở thành release image** khi người dùng nhấn “merge”. Hãy xây artifact release **từ commit merged được bảo vệ** trên trusted builder, rồi gắn digest với commit, workflow identity và evidence trước deploy.
+**Trust promotion rule:** A PR build result **does not automatically become a release image** when someone clicks "merge". Build the release artifact **from the protected merged commit** on a trusted builder, binding the digest to commit, workflow identity, and evidence before deployment.
 
-## 10. GitHub Actions: PR khác `push` vào protected branch
+## 10. GitHub Actions: PRs vs. `push` to Protected Branches
 
-GitHub Actions là ví dụ phổ biến cho CI tích hợp Docker. Các rủi ro tương tự xuất hiện trong GitLab CI, Jenkins, Buildkite và các hệ thống khác: **mã untrusted được chạy trong runner context nào, credentials nào được cấp, và builder/daemon thuộc ai?**
+GitHub Actions is a common Docker CI integration example. The same risks occur in GitLab CI, Jenkins, Buildkite, and other systems: **which runner context executes untrusted code, which credentials are exposed, and who owns the builder/daemon?**
 
-### 10.1. Pull request workflow tối thiểu theo mô hình ít quyền
+### 10.1. Minimal Least-Privilege Pull Request Workflow
 
 ```yaml
-# .github/workflows/pr-validation.yml — khung minh họa, CHƯA checkout/build.
+# .github/workflows/pr-validation.yml — illustrative skeleton, NOT yet checking out/building.
 name: PR validation
 
 on:
@@ -391,55 +391,55 @@ jobs:
           echo "PR job: no registry push or deploy secrets."
 ```
 
-Đây là **workflow chạy một bước minh họa**, chưa kiểm thử source. Khi thêm checkout và build/test cần:
+This is a **one-step illustrative workflow** not yet testing source. When adding checkout and build/tests:
 
-- Dùng một **hosted/ephemeral runner tách biệt**, hoặc VM sandbox riêng cho PR; nếu runner có Docker Engine, đó phải là **daemon của VM dùng một lần**, không phải socket của production.
-- Review version/identity của third-party actions; trong pipeline nghiêm ngặt, **pin full commit SHA đã xác minh** thay vì mutable tag.
-- Giữ `permissions` đọc-only; không cấp cloud, registry push, deploy hoặc signing secrets cho PR.
-- Xác định cách nền tảng xử lý PR từ fork (read-only tokens, secrets withholding và approval policy) và không tự nới các bảo vệ mặc định.
-- Không dùng privileged self-hosted runner lâu dài cho mã người ngoài có thể gửi lên.
+- Use a **separate hosted/ephemeral runner** or dedicated PR VM sandbox; if the runner has a Docker Engine, it must be **that disposable VM's local daemon**, never a production socket.
+- Review third-party action versions/identities; in strict pipelines, **pin verified full commit SHAs** instead of mutable tags.
+- Keep `permissions` read-only; withhold cloud, registry push, deploy, or signing secrets from PRs.
+- Understand how the platform handles fork PRs (read-only tokens, secret withholding, approval policy) and never relax default protections.
+- Never run untrusted external code on persistent privileged self-hosted runners.
 
-Đừng copy một `uses: actions/checkout@<SHA>` placeholder rồi coi YAML đã chạy được; phải chọn **real full commit SHA** của phiên bản action được kiểm duyệt. Ví dụ trên tránh dependency action để tập trung ranh giới quyền.
+Do not copy a placeholder `uses: actions/checkout@<SHA>` expecting YAML to run; choose the **real full commit SHA** of an audited action release. The example omits action dependencies to keep focus on privilege boundaries.
 
-### 10.2. PR build có được dùng Docker Engine trên hosted runner không?
+### 10.2. Can PR Builds Use the Docker Engine on Hosted Runners?
 
-**Có thể**, nếu runner **VM được cấp mới và cô lập cho job**, không có production Docker socket/privileged shared assets hoặc secret quan trọng. Khi PR kiểm soát Dockerfile, hãy xem job có thể điều khiển **Docker Engine của runner VM đó** như một phần sandbox; đó không phải lý do phải cấm mọi lệnh Docker trong CI.
+**Yes**, provided the runner is a **freshly provisioned isolated VM per job** with no production Docker socket, privileged shared assets, or sensitive secrets. When a PR controls the Dockerfile, assume the job can control **that runner VM's Docker Engine** as part of the sandbox; that is no reason to ban all Docker commands in CI.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Mô hình chấp nhận được sau khi đánh giá:
+Acceptable after assessment:
   Untrusted PR -> disposable hosted VM -> VM-local Docker Engine
                -> no sensitive secrets -> destroy VM after job
 
-Mô hình rủi ro:
+Risky model:
   Untrusted PR -> persistent shared runner -> rootful Docker socket
                -> production/internal containers, volumes, credentials
 ```
 
-**Cùng dòng lệnh `docker buildx build`**, độ rủi ro khác nhau hoàn toàn tùy **daemon và host** mà nó tác động.
+**With the exact same `docker buildx build` command**, risk differs completely depending on **which daemon and host** it targets.
 
-### 10.3. Cảnh báo đặc biệt với `pull_request_target`
+### 10.3. Special Warning About `pull_request_target`
 
-Event `pull_request_target` chạy workflow trong **ngữ cảnh của base repository** và có thể được cấp privileges/secrets khác `pull_request`. Nếu workflow đó checkout rồi **thực thi code từ head của PR/fork**, kẻ gửi PR có thể lợi dụng ngữ cảnh privileged.
+The `pull_request_target` event runs the workflow in the **context of the base repository** and may receive different privileges/secrets than `pull_request`. If that workflow checks out and **executes code from the PR/fork head**, a PR submitter can exploit the privileged context.
 
 ```yaml
-# ANTI-PATTERN KHÁI NIỆM — không triển khai.
+# CONCEPTUAL ANTI-PATTERN — do not deploy.
 # on: pull_request_target
 # steps:
-#   - checkout mã tại ref head do fork kiểm soát
-#   - build/test mã vừa checkout bằng token có quyền ghi
+#   - check out code at fork-controlled head ref
+#   - build/test checked-out code with write-scoped token
 ```
 
-Nếu chỉ cần comment/label vào PR, chạy bước **xử lý metadata đã validate** trong workflow privileged, **không checkout và thực thi untrusted source**. Khi cần kết nối workflows, `workflow_run` cũng phải kiểm tra artifacts từ run trước: **untrusted artifact không tự trở thành trusted input**.
+If you only need to comment/label on a PR, run steps **processing validated metadata** in the privileged workflow **without checking out and executing untrusted source**. When chaining workflows, `workflow_run` must likewise validate artifacts from prior runs: **an untrusted artifact does not automatically become trusted input**.
 
-**Tính năng/chính sách GitHub thay đổi theo thời gian và org settings**; phải kiểm tra cấu hình event, fork policies, permissions và repository rulesets thực, không giả định mọi repo nhận token giống nhau.
+**GitHub features/policies evolve over time and vary with org settings**; verify live event configurations, fork policies, permissions, and repository rulesets rather than assuming uniform token behavior across repos.
 
-### 10.4. Tách job phát hành khỏi job kiểm thử PR
+### 10.4. Separating Release Jobs from PR Test Jobs
 
 ```yaml
 # .github/workflows/release-policy-example.yml
-# KHUNG QUYỀN: chưa login/push vì cần registry được phê duyệt.
+# PERMISSION SKELETON: login/push omitted pending approved registry setup.
 name: Trusted release policy example
 
 on:
@@ -461,74 +461,74 @@ jobs:
           echo "Add reviewed checkout/build/sign/push in this trusted job."
 ```
 
-Thực tế phải **bảo vệ branch `main` bằng rulesets/reviews/status checks**; event `push` không tự chứng minh commit được review. Một trusted release workflow chỉ được thêm `packages: write` hoặc `id-token: write` khi bước tương ứng thật sự cần, và phải xác minh permissions của token theo provider/registry.
+In practice, **protect `main` with rulesets/reviews/status checks**; the `push` event alone does not prove a commit was reviewed. A trusted release workflow should add `packages: write` or `id-token: write` only in steps that truly require them, and verify token permissions per provider/registry.
 
-**Không dùng artifacts/images do PR job upload trực tiếp để publish production** trừ khi có kiến trúc xác minh attestation/identity mạnh và chính sách chấp nhận rõ. Cách dễ đánh giá hơn là **rebuild từ commit sau merge** trong trusted builder.
+**Never publish artifacts/images uploaded directly by a PR job to production** without strong attestation/identity verification architecture and explicit policy acceptance. A clearer, easier-to-audit approach is **rebuilding from the post-merge commit** inside a trusted builder.
 
-### 10.5. Job permissions và artifact promotion
+### 10.5. Job Permissions and Artifact Promotion
 
-| Thiết lập | PR validation | Trusted release |
+| Setting | PR Validation | Trusted Release |
 | --- | --- | --- |
-| `contents` | `read` | `read` nếu chỉ checkout |
-| `packages` | Không có quyền ghi | `write` chỉ nếu push package/registry tương ứng |
-| `id-token` | Không cấp mặc định | `write` khi cần OIDC attestation/credential exchange |
-| Deployment environment | Không | Có thể yêu cầu approval và protected branches |
+| `contents` | `read` | `read` if checkout-only |
+| `packages` | No write rights | `write` only when pushing target packages/images |
+| `id-token` | Withheld by default | `write` only when OIDC attestation/exchange needed |
+| Deployment environment | None | May require approvals and protected branches |
 | Docker host | Ephemeral untrusted runner | Trusted isolated runner/builder |
-| Registry credentials | Không có push token | Scoped short-lived identity |
-| Cache write | Tách hoặc giới hạn | Chỉ trusted cache namespaces |
-| Artifact trust | Kết quả validation, không promote thẳng | Digest/provenance theo approved commit |
+| Registry credentials | No push token | Scoped short-lived identity |
+| Cache write | Separate or restricted | Trusted cache namespaces only |
+| Artifact trust | Validation output only, never promoted directly | Digest/provenance tied to approved commit |
 
-**Nhớ:** một job chạy sau khi merge **vẫn có thể bị compromise qua dependencies/build script**. Trusted nghĩa là được tổ chức cho phép chạy với một số quyền, không phải “chắc chắn không độc hại”; vì vậy tiếp tục bảo vệ builder, secrets và registry.
+**Remember:** a post-merge job **can still be compromised via dependencies or build scripts**. Trusted means authorized by the organization to run with specific privileges, not "guaranteed benign"; continue protecting builders, secrets, and registries.
 
-## 11. BuildKit và Buildx: builder là thực thể cần cô lập
+## 11. BuildKit and Buildx: The Builder Is an Entity to Isolate
 
-Docker Buildx là CLI dùng BuildKit để thực hiện build. BuildKit có nhiều driver/đường chạy builder (ví dụ `docker`, `docker-container` và remote backends); vị trí builder không nhất thiết là nơi CLI chạy. Một job có thể dùng **Docker context A** nhưng chọn **builder B** thông qua `--builder` hoặc cấu hình môi trường.
+Docker Buildx is a CLI driving BuildKit to run builds. BuildKit supports multiple drivers/builder backends (e.g., `docker`, `docker-container`, and remote backends); where the builder runs need not match where the CLI runs. A job can use **Docker context A** while selecting **builder B** via `--builder` or environment configuration.
 
-### 11.1. Ba câu hỏi khi audit `docker buildx build`
+### 11.1. Three Questions When Auditing `docker buildx build`
 
-1. **BuildKit daemon/worker thực chạy ở đâu?** Host VM, Docker container builder, remote service hay cloud?
-2. **Source và secrets được truyền tới đâu?** Local context có thể gửi file tới remote builder; `--secret` đưa secret vào một bước `RUN`.
-3. **Builder/cache thuộc trust zone nào?** Có chung với release jobs hoặc private repositories không?
+1. **Where does the BuildKit daemon/worker actually run?** Host VM, Docker container builder, remote service, or cloud?
+2. **Where are source and secrets sent?** Local contexts can stream files to a remote builder; `--secret` injects secrets into a `RUN` step.
+3. **Which trust zone owns the builder/cache?** Is it shared with release jobs or private repositories?
 
 ```bash
-# Chỉ đọc, không chạy build:
+# Read-only, does not run a build:
 docker context show
 docker buildx ls
 docker buildx inspect
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-`docker buildx inspect` có thể cần builder instance được cấu hình; đọc output để biết driver/endpoint. Nếu lệnh `inspect --bootstrap` được dùng, nó có thể **khởi động builder**, nên không coi nó là read-only. Không khởi động remote builder production chỉ để học.
+`docker buildx inspect` checks the configured builder instance; read its output for driver/endpoint details. Adding `--bootstrap` can **start the builder**, so do not treat `inspect --bootstrap` as read-only. Never boot a remote production builder merely for study.
 
-### 11.2. `docker-container` driver không phải sandbox mạnh tự động
+### 11.2. The `docker-container` Driver Is Not an Automatic Strong Sandbox
 
-BuildKit chạy trong một container trên host Engine, nhưng **host daemon vẫn quản lý builder container**, build steps có khả năng thực thi code, và BuildKit được cấp quyền/configuration do người quản trị chọn. Nếu PR job đã có quyền tới **host Docker socket**, dùng driver `docker-container` không hủy được khả năng job gọi Docker API bên ngoài builder.
+BuildKit runs inside a container on the host Engine, yet the **host daemon still manages that builder container**, build steps execute code, and BuildKit runs with administrator-chosen privileges/config. If a PR job already has access to the **host Docker socket**, using `docker-container` does not remove the job's ability to call the Docker API outside the builder.
 
-Tách builder names/containers trên cùng daemon giúp quản lý cache và hiệu năng, **không đủ để cách ly đối thủ có toàn quyền Docker API trên daemon đó**.
+Separating builder names/containers on one daemon helps manage caches and performance, **not isolate an adversary with full Docker API access on that daemon**.
 
-### 11.3. Build contexts và Dockerfile nằm trong vùng untrusted
+### 11.3. Build Contexts and Dockerfiles Are Untrusted Input Regions
 
 ```dockerfile
-# Ví dụ Dockerfile cần được coi là mã thực thi trong builder.
+# Example Dockerfile that must be treated as executable code in the builder.
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates
 COPY app.sh /app.sh
 RUN sh /app.sh
 ```
 
-Nếu PR có quyền sửa `app.sh`, dòng `RUN sh /app.sh` thực thi **mã của PR** tại build time. Kể cả không có lệnh `RUN`, build plugins, package installation scripts, remote sources và Dockerfile frontend cũng cần xét. Không cấp host secrets/mounts/private network cho builder untrusted.
+If a PR can modify `app.sh`, `RUN sh /app.sh` executes **PR code** at build time. Even without explicit `RUN` instructions, consider build plugins, package install hooks, remote sources, and Dockerfile frontends. Never give host secrets, sensitive mounts, or private network access to an untrusted builder.
 
-### 11.4. Entitlements và quyền đặc biệt
+### 11.4. Entitlements and Elevated Privileges
 
-BuildKit có cơ chế entitlements như `security.insecure` và `network.host` với cấu hình cho phép ở builder/Buildx frontend. Chúng có thể mở rộng quyền network/security của build process. **Không kích hoạt `--allow security.insecure`, host networking hoặc privileged builder cho PR untrusted để “chữa build fail”** khi chưa có threat assessment và sandbox cách ly mạnh.
+BuildKit supports entitlements such as `security.insecure` and `network.host` when enabled in builder/Buildx frontend config. These widen build process network/security privileges. **Never enable `--allow security.insecure`, host networking, or privileged builders for untrusted PRs just to "fix a failing build"** without a threat assessment and strong sandbox isolation.
 
-Khi nguồn mã yêu cầu quyền cao bất thường, hãy kiểm tra lý do, dependency/toolchain và lựa chọn **workflow trusted riêng** hoặc phương án build khác; đừng mặc định cấp quyền production host.
+When source demands unusually high privileges, inspect why, review dependencies/toolchains, and select a **dedicated trusted workflow** or alternative build approach rather than defaulting to production host rights.
 
-## 12. Build secrets: chỉ cấp cho bước thật sự cần và đúng trust zone
+## 12. Build Secrets: Supply Only to Required Steps in the Right Trust Zone
 
-BuildKit hỗ trợ **`RUN --mount=type=secret`** và **`RUN --mount=type=ssh`**. Chúng tốt hơn `ARG`/`ENV` cho credential, vì tránh lưu secret **tự động** trong image layers/history/provenance theo cách dùng được thiết kế.
+BuildKit supports **`RUN --mount=type=secret`** and **`RUN --mount=type=ssh`**. They are preferable to `ARG`/`ENV` for credentials because they prevent secrets from being saved **automatically** into image layers/history/provenance under intended usage.
 
-### 12.1. Ví dụ cấp secret đúng cú pháp
+### 12.1. Proper Secret Mount Syntax
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -539,81 +539,81 @@ RUN --mount=type=secret,id=read_only_repo_token,required=true \
 ```
 
 ```bash
-# CHỈ TRÊN VM LAB riêng và với token GIẢ hoặc credential trusted đọc-only:
+# ONLY ON A DEDICATED LAB VM with a DUMMY token or trusted read-only credential:
 # docker buildx build \
 #   --secret id=read_only_repo_token,src=./dummy-token.txt \
 #   -t ci005-secret-lab:local --load .
 ```
 
-**Điểm quan trọng nhất:** `--secret` **không khiến lệnh `RUN` không đáng tin trở nên vô hại**. Process trong `RUN` có quyền đọc file secret và vẫn có thể in/ghi ra output hoặc gửi nó qua network. Vì thế **không cấp secret cho arbitrary PR Dockerfile**, ngay cả khi mount secret chỉ tồn tại trong một build step.
+**Most critical point:** `--secret` **does not render an untrusted `RUN` command harmless**. Processes inside `RUN` can read the secret file and still print it, write it to outputs, or send it over the network. Therefore **never grant secrets to arbitrary PR Dockerfiles**, even though a secret mount exists for only a single build step.
 
-### 12.2. Sai lầm với `ARG`, `ENV` và file credentials
+### 12.2. Mistakes with `ARG`, `ENV`, and Credential Files
 
 ```dockerfile
-# ANTI-PATTERNS — KHÔNG ÁP DỤNG:
+# ANTI-PATTERNS — DO NOT APPLY:
 ARG PRIVATE_TOKEN
 ENV MY_TOKEN=placeholder
 COPY .docker/config.json /root/.docker/config.json
 ```
 
-Build arguments có thể xuất hiện trong image history hoặc provenance (đặc biệt `mode=max`); `ENV` tồn tại trong image config; `COPY` credentials tạo layer có thể bị phân phối qua image/cache ngay cả khi xóa ở layer sau. **Dùng secret mounts chỉ ở trusted build step**, rotate credential nếu đã lộ và không giả định `.dockerignore` là cơ chế quản lý bí mật đầy đủ.
+Build arguments can surface in image history or provenance (especially `mode=max`); `ENV` persists in image config; `COPY`ing credentials bakes a layer distributable via images/caches even if deleted in a later layer. **Use secret mounts only in trusted build steps**, rotate leaked credentials, and never assume `.dockerignore` is a complete secret-management mechanism.
 
-### 12.3. Secret scopes
+### 12.3. Secret Scopes
 
-| Nhu cầu | Cách cấp thích hợp | Tuyệt đối tránh |
+| Need | Appropriate Mechanism | Strictly Avoid |
 | --- | --- | --- |
-| PR test public dependencies | Không cần token hoặc chỉ token đọc đã đánh giá riêng | Registry push/admin token |
-| Trusted build cần private packages | BuildKit secret mount với read-only token ngắn hạn | `ARG PRIVATE_TOKEN=...` |
-| SSH truy cập private Git repo | BuildKit SSH mount, known_hosts và commit pin | Copy private key vào image |
-| Push release image | CI trusted OIDC/scoped registry identity | Push token trong job PR |
-| Runtime app secret | Runtime secret manager/mount theo service | Bake credential vào image |
-| Signing/attestation | Identity được cấp ở trusted release step | Signing key trên runner PR hoặc shared workspace |
+| PR tests with public deps | No tokens, or separately assessed read-only token | Registry push/admin tokens |
+| Trusted build needing private packages | BuildKit secret mount with short-lived read-only token | `ARG PRIVATE_TOKEN=...` |
+| SSH access to private Git repo | BuildKit SSH mount, `known_hosts`, and commit pinning | `COPY`ing private keys into image |
+| Pushing release image | Trusted CI OIDC/scoped registry identity | Push token inside PR job |
+| Runtime app secret | Runtime secret manager/per-service mount | Baking credentials into image |
+| Signing/attestation | Identity granted only at trusted release step | Signing keys on PR runners or shared workspaces |
 
-### 12.4. Cache và secret không tách rời
+### 12.4. Caches and Secrets Are Intertwined
 
-BuildKit **không dùng secret value như input cache key theo cách thông thường**; nếu rotate secret, một cached step có thể vẫn được tái sử dụng. Cache mounts/build outputs có thể chứa dữ liệu nếu build scripts cố tình hoặc vô tình ghi secrets. Tách cache theo trust zone, review build commands, không export cache từ builder có dữ liệu nhạy cảm sang namespace mà PR được đọc.
+BuildKit **does not normally include secret values in cache keys**; rotating a secret can still cache-hit a step. Cache mounts/build outputs can retain sensitive data if build scripts deliberately or accidentally write secrets. Separate caches by trust zone, review build commands, and never export caches from builders handling sensitive data into namespaces readable by PRs.
 
-## 13. Build cache và artifacts: đừng để untrusted job ghi vào trusted input
+## 13. Build Cache and Artifacts: Never Let Untrusted Jobs Write Trusted Inputs
 
-Docker daemon bảo vệ CI không chỉ bằng cách chặn API socket. Một job không có socket production vẫn có thể **đầu độc artifact/cache** nếu trusted release job tin một output mà PR job có quyền sửa.
+Protecting CI's Docker daemon goes beyond blocking the API socket. A job lacking a production socket can still **poison artifacts/caches** if a trusted release job trusts an output writable by a PR job.
 
-### 13.1. Các vùng lưu trữ dễ bị bỏ sót
+### 13.1. Easily Overlooked Storage Areas
 
-| Thành phần | Nơi lưu | Khi nào thành đường tấn công? |
+| Component | Where Stored | When Does It Become an Attack Vector? |
 | --- | --- | --- |
-| Docker image cache | Local daemon/builder state | PR và release dùng chung daemon/cache mà không có trust separation |
-| BuildKit cache mount | Filesystem của builder | Untrusted installer ghi package/binary dùng lại cho trusted builds |
-| Registry-backed cache | Registry tag/ref dành cho cache | PR có quyền push/overwrite ref mà release `cache-from` |
-| CI platform cache | Cache keys/scopes theo provider | Untrusted workflow ghi cache được trusted workflow restore |
-| Artifacts giữa workflows | CI artifact store | Release workflow tải executable/tarball từ untrusted job mà không verify |
-| Docker volumes/workspace | Persistent self-hosted runner | Job sau thấy files/credentials/processes job trước |
-| Image tags | Registry namespace | PR có quyền push mutable release tag hoặc thay digest được deploy |
+| Docker image cache | Local daemon/builder state | PRs and releases share a daemon/cache without trust separation |
+| BuildKit cache mount | Builder filesystem | Untrusted installer writes package/binary reused by trusted builds |
+| Registry-backed cache | Registry tag/ref for cache | PR has permission to push/overwrite the ref used by release `cache-from` |
+| CI platform cache | Provider cache keys/scopes | Untrusted workflow writes cache restored by trusted workflow |
+| Cross-workflow artifacts | CI artifact store | Release workflow loads executable/tarball from untrusted job without verification |
+| Docker volumes/workspaces | Persistent self-hosted runner | Subsequent job sees prior job's files/credentials/processes |
+| Image tags | Registry namespace | PR can push mutable release tag or swap deployed digest |
 
-Một cách gọi “build nhanh nhờ cache” không chứng minh **builder đang dùng đúng dependencies**. Cache là **đầu vào có trust level**, cần quyền read/write, source identity, digests và retention riêng.
+"Fast builds via cache" does not prove **the builder used the right dependencies**. Cache is an **input with a trust tier**, requiring its own read/write permissions, source identity, digests, and retention.
 
-### 13.2. Policy cache đề xuất
+### 13.2. Recommended Cache Policy
 
-- **PR:** cache riêng theo PR/fork/run hoặc chỉ đọc cache an toàn đã được quản lý. Không được ghi vào cache mà trusted release dùng làm nguồn tin cậy.
-- **Release:** cache chỉ đến từ trusted job/namespace, được quản lý quyền ghi; xác minh output bằng tests, digest và provenance.
-- **Dùng chung builder:** mặc định không cho PR và release cùng một daemon/volume mount chứa cache/write credentials.
-- **Cross-project:** tách namespaces và tránh lộ packages/source private qua cached layers hoặc metadata.
-- **Cache exporter:** không đưa secrets vào layer hay cache mounts; `--cache-to mode=max` có thể xuất nhiều intermediate layers.
+- **PR:** per-PR/fork/run cache or read-only access to safely curated cache. Never allow writes to cache consumed as a trusted input by releases.
+- **Release:** cache comes strictly from trusted jobs/namespaces with controlled write rights; verify outputs with tests, digests, and provenance.
+- **Shared builders:** by default, never share a daemon or volume mount holding caches/write credentials between PRs and releases.
+- **Cross-project:** isolate namespaces and prevent leaking private packages/source via cached layers or metadata.
+- **Cache exporters:** keep secrets out of layers and cache mounts; `--cache-to mode=max` can export many intermediate layers.
 
-Ví dụ cú pháp **không thực thi khi chưa có registry riêng**:
+Syntax example (**do not execute without a dedicated registry**):
 
 ```bash
-# MINH HỌA trusted release job; REGISTRY/... là placeholder.
+# ILLUSTRATES a trusted release job; REGISTRY/... is a placeholder.
 docker buildx build \
   --cache-from type=registry,ref=REGISTRY/TEAM/APP:trusted-cache \
   --cache-to type=registry,ref=REGISTRY/TEAM/APP:trusted-cache,mode=max \
   -t REGISTRY/TEAM/APP:RELEASE --push .
 ```
 
-**Không cho PR job có quyền `--cache-to` cùng `trusted-cache`**. Cache backend được hỗ trợ tùy builder driver/registry/Buildx version; với GitHub Actions `type=gha` còn có scope/access restrictions theo event. Cần tham khảo tài liệu đúng version, **không tự cấp thêm cache write token để “fix permission denied” cho untrusted PR**.
+**Never grant a PR job `--cache-to` permission on `trusted-cache`**. Supported cache backends depend on builder driver, registry, and Buildx version; GitHub Actions `type=gha` also imposes event-based scope/access restrictions. Consult your version's docs and **never grant cache write tokens just to "fix permission denied" on untrusted PRs**.
 
-### 13.3. `workflow_run` và artifact promotion
+### 13.3. `workflow_run` and Artifact Promotion
 
-Một workflow privileged được kích hoạt sau khi PR validation hoàn thành không nên tải rồi **thực thi arbitrary artifact** của PR như một chương trình trusted. Cần tách:
+A privileged workflow triggered after PR validation finishes should never download and **execute an arbitrary PR artifact** as a trusted program. Separate:
 
 ```text
 UNTRUSTED: PR run -> test logs / linter report / result data
@@ -622,16 +622,16 @@ UNTRUSTED: PR run -> test logs / linter report / result data
              Validate schema, source run, size, digest
                        |
                        v
-TRUSTED: review/merge -> build lại trusted commit -> verify -> publish
+TRUSTED: review/merge -> rebuild trusted commit -> verify -> publish
 ```
 
-Ngay cả với artifact được ký, phải xác minh **ai ký, job identity, source commit, subject digest và policy**. Một tool ký thuộc quyền PR không biến kết quả thành trusted release.
+Even with signed artifacts, verify **who signed, job identity, source commit, subject digest, and policy**. A signing tool callable by a PR does not turn outputs into trusted releases.
 
-## 14. Cô lập runner theo trust zone, không dùng chung Linux user
+## 14. Isolate Runners by Trust Zone, Not by Shared Linux Users
 
-Nếu CI runs trên máy chủ tự quản, câu hỏi không phải chỉ “job chạy trong container hay shell?” mà là **máy đó có tài nguyên gì và job có thể chạm tới đâu?**
+When CI runs on self-managed hosts, the question is not just "container or shell?"—it is **what assets live on that host and what can the job reach?**
 
-### 14.1. Mô hình đề xuất
+### 14.1. Recommended Architecture
 
 ```mermaid
 flowchart TB
@@ -644,93 +644,93 @@ flowchart TB
     RELVM --> RELEASE["Digest + attestations<br/>scoped registry push"]
 ```
 
-Một **disposable VM** là một security boundary mạnh hơn việc chạy hai Docker containers với cùng host kernel/rootful daemon. Nhưng ngay cả VM cũng có rủi ro hypervisor/host/network/metadata/credentials; người quản trị phải patch và cấu hình security policy tương ứng.
+A **disposable VM** forms a stronger security boundary than two Docker containers sharing a host kernel and rootful daemon. Even VMs still carry hypervisor, host, network, metadata, and credential risks; administrators must patch and enforce appropriate security policies.
 
-### 14.2. Những điều phải kiểm tra với self-hosted runners
+### 14.2. Checklist for Self-Hosted Runners
 
-1. Runner có được tạo mới cho **từng job** và hủy toàn bộ VM/disk sau job không?
-2. PR jobs có route tới production VPC, metadata/cloud credentials hoặc internal secrets service không?
-3. Có Docker socket của **host chung** trong runner environment, nested container hay bind mount không?
-4. Job có truy cập được SSH agent, PAT, keyring, registry credentials hoặc cloud service accounts ở host không?
-5. Cache/workspace/logs còn tồn tại sau job? Ai có quyền ghi/đọc?
-6. Runner có nhận jobs của **nhiều repositories/trust levels** theo cùng một Linux user không?
-7. CI controller có khả năng chạy command thay job, thay image/container privileges hoặc thay daemon options không?
-8. Egress, CPU, memory, PIDs, storage và job runtime có giới hạn hợp lý không?
-9. Sau job kết thúc, có validation chứng minh VM đã bị **hủy/re-provision từ trusted image** không?
-10. Có monitoring/alerting cho việc runner lạm dụng API, kết nối mạng bất thường và chi phí không?
+1. Is a fresh runner provisioned for **each job**, with the entire VM/disk destroyed afterward?
+2. Can PR jobs route to the production VPC, metadata/cloud credentials, or internal secrets services?
+3. Is a **shared host** Docker socket present in the runner environment, nested container, or bind mount?
+4. Can the job access SSH agents, PATs, keyrings, registry credentials, or cloud service accounts on the host?
+5. Do caches/workspaces/logs persist after the job? Who can read/write them?
+6. Does the runner accept jobs from **multiple repositories/trust levels** under one Linux user?
+7. Can the CI controller execute commands on the job's behalf, alter image/container privileges, or change daemon options?
+8. Are egress, CPU, memory, PIDs, storage, and job duration bounded?
+9. After job completion, is there validation proving the VM was **destroyed/re-provisioned from a trusted image**?
+10. Are there monitoring/alerts for runner API abuse, anomalous network connections, and cost spikes?
 
-**Dọn `rm -rf workspace` không chứng minh host đã sạch**: process nền, mounts, cron/systemd user services, Docker images, volumes, privileged socket state hoặc credential caches vẫn có thể tồn tại. Với arbitrary code, **recreate VM** đáng tin hơn chỉ “cleanup folders”.
+**Running `rm -rf workspace` does not prove a host is clean:** background processes, mounts, cron/systemd user units, Docker images, volumes, privileged socket state, or credential caches can persist. For arbitrary code, **recreating the VM** is far more trustworthy than "cleaning folders".
 
-### 14.3. Người dùng Linux riêng có đủ không?
+### 14.3. Are Separate Linux Users Enough?
 
-Tạo `ci-user-1` và `ci-user-2` trên cùng host có thể hỗ trợ tách quyền POSIX, nhưng:
+Creating `ci-user-1` and `ci-user-2` on one host helps POSIX file separation, yet:
 
-- Nếu cả hai thuộc group `docker` điều khiển **cùng rootful daemon**, cách ly gần như bị phá.
-- Nếu dùng cùng rootless daemon/socket/user, jobs có thể thao tác state của nhau.
-- Nếu runner đã privileged/container mount host paths rộng, UID separation không bảo vệ được.
-- Nếu cả hai truy cập network/secrets chung, dữ liệu vẫn có thể bị đọc/exfiltrate.
+- If both belong to the `docker` group controlling **the same rootful daemon**, isolation is effectively broken.
+- If they share one rootless daemon/socket/user, jobs can manipulate each other's state.
+- If the runner is privileged or containers mount broad host paths, UID separation fails to protect.
+- If both reach shared networks/secrets, data can still be read/exfiltrated.
 
-**User separation chỉ là một lớp**, cần kết hợp daemon isolation, FS ACL, namespace, sandbox/VM, network restriction, credential scoping và cleanup.
+**User separation is only one layer**; combine it with daemon isolation, FS ACLs, namespaces, sandboxes/VMs, network restrictions, credential scoping, and cleanup.
 
-## 15. Hạn chế privileged operations và network egress
+## 15. Restricting Privileged Operations and Network Egress
 
-### 15.1. Những cờ cần review chặt
+### 15.1. Flags Requiring Strict Review
 
-| Docker/runtime option | Tại sao nhạy cảm? | Chính sách cho untrusted CI |
+| Docker/Runtime Option | Why Sensitive? | Policy for Untrusted CI |
 | --- | --- | --- |
-| `--privileged` / `privileged: true` | Nới nhiều layers container isolation | Không dùng trên shared privileged host; bắt buộc review/sandbox |
-| `--pid=host` / `--network host` | Dùng chung namespace host | Không cấp mặc định, nhất là cùng host production |
-| `--userns=host` | Bỏ qua một số user namespace protections | Không dùng để chữa permission lỗi theo phản xạ |
-| `--cap-add SYS_ADMIN` | Capability rất mạnh trong nhiều ngữ cảnh | Tránh, đánh giá chi tiết nếu workload cần |
-| Bind mount `/`, `/etc`, `/var/lib/docker` | Có thể đọc/sửa host resources | Không cấp cho untrusted job |
-| Bind `docker.sock` / privileged TCP API | Điều khiển Docker daemon | Không cấp khi daemon chứa tài nguyên quan trọng |
-| `--device` / host devices | Chia sẻ phần cứng/kernel interfaces | Không cấp tùy tiện |
-| BuildKit `security.insecure` | Nới build sandbox | Không cấp cho untrusted source |
-| Direct internet/internal VPC egress | Exfiltration/SSRF và truy cập hạ tầng nội bộ | Chặn metadata/internal endpoints, allowlist khi khả thi |
+| `--privileged` / `privileged: true` | Relaxes multiple container isolation layers | Never on shared privileged hosts; requires review/sandbox |
+| `--pid=host` / `--network host` | Shares host namespaces | Never grant by default, especially alongside production |
+| `--userns=host` | Bypasses certain user namespace protections | Never use as a reflexive permission fix |
+| `--cap-add SYS_ADMIN` | Very broad capability in many contexts | Avoid; evaluate in detail if workload needs it |
+| Bind mount `/`, `/etc`, `/var/lib/docker` | Can read/modify host resources | Never grant to untrusted jobs |
+| Bind `docker.sock` / privileged TCP API | Controls Docker daemon | Never grant when daemon holds critical resources |
+| `--device` / host devices | Exposes hardware/kernel interfaces | Never grant arbitrarily |
+| BuildKit `security.insecure` | Relaxes build sandbox | Never grant to untrusted source |
+| Direct internet/internal VPC egress | Exfiltration/SSRF and internal infra access | Block metadata/internal endpoints, allowlist where feasible |
 
-**Không dùng “thêm một capability cho xong” để chữa lỗi môi trường builder** khi chưa xác định dependency nào đòi quyền đó. Nếu build cần nested container hoặc network đặc biệt, chọn loại runner VM thích hợp thay vì nới một host đang phục vụ workloads khác.
+**Never fix builder environment errors by "adding another capability"** without identifying which dependency demands it. If a build legitimately needs nested containers or special networking, pick an appropriate runner VM type rather than relaxing a host serving other workloads.
 
-### 15.2. Không phải mọi outbound network đều xấu
+### 15.2. Not All Outbound Networking Is Bad
 
-CI cần tải base images, OS packages và dependencies từ registries được quản lý. Thiết kế thực tế:
+CI must download base images, OS packages, and dependencies from managed registries. Realistic design:
 
-- Cho phép **chỉ định** package registries, mirrors và build services được phép.
-- Không cho untrusted runner truy cập Docker API của production, database, secret service hoặc cloud metadata endpoint.
-- Kiểm soát DNS/proxies và tránh bypass qua network namespace `host`.
-- Dùng timeout, quotas và logging cho bất thường; không tắt TLS verification để “fix CI”.
-- Với build offline, chuẩn bị verified dependencies/mirrors và quy trình update CVEs.
+- Allow **explicitly designated** package registries, mirrors, and build services.
+- Block untrusted runners from production Docker APIs, databases, secret services, or cloud metadata endpoints.
+- Control DNS/proxies and prevent bypasses via `host` network namespaces.
+- Enforce timeouts, quotas, and anomaly logging; never disable TLS verification to "fix CI".
+- For offline builds, maintain verified dependency mirrors and a CVE update process.
 
-Không dùng môi trường build **có sẵn production service account** rồi tin rằng firewall sẽ chặn mọi kênh exfiltration: credentials có thể gửi đến destination được phép nếu mã bị kiểm soát. **Đừng cấp credentials nếu job không cần chúng**.
+Never rely on a firewall alone to stop exfiltration from a build environment **already holding production service accounts**: compromised code can send credentials to allowed destinations. **Never grant credentials the job does not need.**
 
-### 15.3. Resource quotas và denial of service
+### 15.3. Resource Quotas and Denial of Service
 
-Một untrusted PR có thể tạo rất nhiều containers/processes, ghi log vô hạn, chiếm disk bằng image layers và làm cạn CPU/RAM. Ngay cả daemon Rootless hoặc sandbox VM cũng cần:
+An untrusted PR can spawn numerous containers/processes, flood logs, fill disk with image layers, and exhaust CPU/RAM. Even Rootless daemons or sandbox VMs need:
 
-- Giới hạn **job duration**, concurrency và compute budget.
-- CPU/memory/PIDs/storage quotas theo VM/job; kiểm chứng cgroup enforcement.
-- Network egress rate/connection limits nếu cần.
-- Artifact/cache limits, retention và cảnh báo chi phí.
-- Cơ chế hủy VM/runner khi vượt policy thay vì để job giữ trạng thái không giới hạn.
+- Bounded **job duration**, concurrency, and compute budgets.
+- Per-VM/job CPU/memory/PIDs/storage quotas; verify cgroup enforcement.
+- Network egress rate/connection limits where needed.
+- Artifact/cache size limits, retention, and cost alerts.
+- Automatic VM/runner termination on policy breach instead of leaving runaway state.
 
-**Đừng chạy stress/prune/đo privileged escape trên runner dùng chung để chứng minh lý thuyết.** Có thể kiểm tra resource config và security policy bằng các lệnh đọc-only.
+**Never run stress tests, prunes, or privilege-escape tests on shared runners to prove theory.** Inspect resource configs and security policies with read-only commands.
 
-## 16. Image signing và provenance không sửa được host bị chia sẻ
+## 16. Image Signing and Provenance Cannot Fix a Shared Host
 
-Sau build, Docker/BuildKit có thể tạo SBOM/provenance và pipeline có thể ký image digest. Đây là bằng chứng hỗ trợ **truy vết artifact**, nhưng không chữa được việc PR đã được chạy trên privileged daemon:
+After building, Docker/BuildKit can generate SBOMs/provenance and the pipeline can sign the image digest. This supports **artifact traceability**, yet cannot undo running a PR on a privileged daemon:
 
-- Nếu builder bị chiếm, attacker có thể tạo một image độc hại.
-- Nếu signing identity được cấp cho cùng job đó, artifact độc hại có thể nhận **chữ ký hợp lệ**.
-- Nếu provenance là metadata không được verify theo identity/trust policy, nó không phải assurance đầy đủ.
-- Nếu registry tag mutable, người deploy phải xác minh **manifest/index digest** và signer/subject.
-- Nếu image scan sạch, điều đó không chứng minh không có backdoor hoặc không có token bị lộ trong lúc build.
+- If the builder is compromised, an attacker can build a malicious image.
+- If the signing identity is available to that same job, the malicious artifact can receive a **valid signature**.
+- If provenance is metadata never verified against identity/trust policies, it is not real assurance.
+- If registry tags are mutable, deployers must verify **manifest/index digests** and signer/subject.
+- Even a clean image scan does not prove absence of backdoors or leaked build-time tokens.
 
-**Quy trình đúng:** build release từ approved commit trên trusted isolated builder, không cấp signing identity cho PR, generate attestations gắn với image digest, kiểm tra source/builder/workflow identity và policy **trước khi deploy**.
+**Correct workflow:** build releases from approved commits on a trusted isolated builder, withhold signing identities from PRs, generate attestations bound to the image digest, and verify source/builder/workflow identity and policy **before deployment**.
 
-### 16.1. Tại sao có `--provenance` vẫn cần builder isolation?
+### 16.1. Why Does `--provenance` Still Need Builder Isolation?
 
-BuildKit provenance có thể cho biết source, materials và builder metadata theo phạm vi attestation. Nhưng một assertion tự sinh trong một builder mà attacker kiểm soát chưa làm builder đó trở thành tin cậy. **Provenance + trusted builder identity + isolation + verification** là một chuỗi; provenance đơn lẻ chỉ là thông tin.
+BuildKit provenance records source, materials, and builder metadata per attestation scope. However, an assertion self-generated inside an attacker-controlled builder does not make that builder trustworthy. **Provenance + trusted builder identity + isolation + verification** form a chain; provenance alone is just data.
 
-## 17. Các biện pháp phòng vệ theo lớp
+## 17. Defense in Depth
 
 ```text
 Layer 1: Source/CI policy
@@ -755,15 +755,15 @@ Layer 7: Response and audit
   record principal/job/daemon/builder identity, isolate and rotate on incident
 ```
 
-Không lớp nào tự đủ. Một workflow có `permissions: contents: read` nhưng chạy trên rootful Docker host production vẫn có vấn đề; một VM cô lập nhưng được cấp cloud-admin key vẫn có thể gây thiệt hại bên ngoài VM; một release có signature hợp lệ nhưng không verify source/builder identity vẫn có thể không đạt chính sách.
+No single layer suffices alone. A workflow with `permissions: contents: read` running on a production rootful Docker host is still vulnerable; an isolated VM handed a cloud-admin key can still cause damage outside the VM; a signed release lacking source/builder identity checks can still violate policy.
 
-## 18. Lab 1 — Kiểm kê daemon và builder không thay đổi trạng thái
+## 18. Lab 1 — Non-Mutating Inventory of Daemon and Builder
 
-**Mục tiêu:** nhận diện CLI đang điều khiển Docker daemon nào, có quyền gì, builder nào được chọn, và liệu có dấu hiệu rootless hay không. **Không chạy build, không tạo container, không dừng daemon và không đọc dữ liệu của container khác**.
+**Goal:** Identify which Docker daemon the CLI controls, what permissions exist, which builder is selected, and whether signs of rootless mode appear. **Do not run builds, create containers, stop daemons, or read other containers' data.**
 
-**Điều kiện:** được phép quan sát Docker Engine/CI runner tương ứng. Các lệnh dành cho Bash/POSIX shell trên Linux, macOS hoặc trong Linux VM; với PowerShell dùng lệnh tương đương khi có khác biệt.
+**Prerequisites:** Authorization to inspect the corresponding Docker Engine/CI runner. Commands target Bash/POSIX shells on Linux, macOS, or a Linux VM; on PowerShell use equivalent commands where syntax differs.
 
-### Bước 1. Xác định user, Docker context và endpoint
+### Step 1. Identify User, Docker Context, and Endpoint
 
 ```bash
 id
@@ -773,16 +773,16 @@ docker context inspect "$(docker context show)"
 docker version
 ```
 
-Ghi lại:
+Record:
 
-- User/group của shell và Docker CLI context.
-- Engine endpoint là Unix socket, SSH, TLS/TCP hay backend Desktop.
-- Địa chỉ máy chủ (chỉ ghi trong báo cáo nội bộ), identity/version của server.
-- Có credential/client certificate path nào được cấu hình ở client không?
+- Shell user/groups and Docker CLI context.
+- Whether Engine endpoint is a Unix socket, SSH, TLS/TCP, or Desktop backend.
+- Server address (keep internal only), server identity/version.
+- Any configured client credentials/certificate paths.
 
-**Không tự tin rằng tên context `default` có nghĩa là máy cá nhân an toàn**. Context chỉ là một lựa chọn endpoint; CI environment có thể dùng `DOCKER_HOST` hoặc override `--context`/`--host`. Không đăng output chứa hostnames/paths/certs lên issue công khai.
+**Never assume a context named `default` means a safe personal machine.** Context is merely an endpoint selection; CI environments can override via `DOCKER_HOST` or `--context`/`--host`. Never post outputs containing hostnames/paths/certs to public issues.
 
-### Bước 2. Xem daemon security options
+### Step 2. Inspect Daemon Security Options
 
 ```bash
 docker info --format 'name={{.Name}} server={{.ServerVersion}}'
@@ -790,17 +790,17 @@ docker info --format '{{json .SecurityOptions}}'
 docker info --format 'cgroup_driver={{.CgroupDriver}}'
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- Có mục `rootless` trong security options (nếu daemon reporting hỗ trợ): daemon Rootless, giảm host-root privileges.
-- Chỉ thấy `name=rootless-test` trong context: **không đủ chứng minh Rootless**.
-- Không thấy rootless: daemon có thể rootful với các security features khác; đừng tự khẳng định mọi container process có quyền root trên host.
-- Có `userns`/`userns-remap`: cần hiểu daemon **có thể vẫn rootful**.
+- Presence of `rootless` in security options (if supported by daemon reporting): Rootless daemon, reducing host-root privileges.
+- Seeing only `name=rootless-test` in a context name: **insufficient proof of Rootless**.
+- No `rootless`: daemon may be rootful with other security features; avoid claiming every container process holds host root.
+- Presence of `userns`/`userns-remap`: recognize the daemon **may still be rootful**.
 
-### Bước 3. Xem Docker socket trên Linux native host
+### Step 3. Inspect Docker Socket on a Native Linux Host
 
 ```bash
-# Chỉ khi host Linux thực có socket này:
+# Only when a real Linux host has this socket:
 if test -S /var/run/docker.sock; then
   ls -l /var/run/docker.sock
 else
@@ -808,9 +808,9 @@ else
 fi
 ```
 
-Socket mode/group có thể cho thấy ai được kết nối, nhưng **đừng chmod/chgrp** để sửa lỗi trong lab. Docker Desktop, remote contexts và rootless daemons dùng endpoint khác; absence không chứng minh hệ thống không có Docker Engine.
+Socket mode/group reveals who can connect, yet **never chmod/chgrp** to fix lab errors. Docker Desktop, remote contexts, and rootless daemons use different endpoints; absence does not prove no Docker Engine exists.
 
-### Bước 4. Xem builder hiện tại
+### Step 4. Inspect Active Builder
 
 ```bash
 docker buildx version
@@ -818,28 +818,28 @@ docker buildx ls
 docker buildx inspect
 ```
 
-`buildx inspect` không thêm `--bootstrap` để tránh khởi động builder. Ghi lại driver/endpoint và xét liệu PR và release có thể dùng **cùng builder state** hay không.
+Omit `--bootstrap` on `buildx inspect` to avoid starting a builder. Record driver/endpoint and evaluate whether PRs and releases could share **the same builder state**.
 
-### Bước 5. Kết luận theo một bảng
+### Step 5. Summarize in a Table
 
-| Câu hỏi | Bằng chứng đã có | Còn thiếu |
+| Question | Observed Evidence | Still Missing |
 | --- | --- | --- |
-| CLI trỏ daemon nào? | Context/endpoint, `docker version` | Overrides của riêng từng CI step |
-| Daemon rootful hay rootless? | Security Options, endpoint | UID/host service identity nếu cần |
-| User có quyền mở Docker socket? | `id`, socket owner/group/ACL | Có thể có authz proxy/policy khác |
-| Builder thực ở đâu? | `buildx ls/inspect` | Builder runtime config và trust zone |
-| Có thể an toàn chạy PR không tin cậy không? | **Chưa thể kết luận chỉ từ CLI** | Runner isolation, secrets/network/cache, VM lifecycle |
+| Which daemon does CLI target? | Context/endpoint, `docker version` | Per-step CI overrides |
+| Is daemon rootful or rootless? | Security Options, endpoint | Host UID/service identity if needed |
+| Can user open Docker socket? | `id`, socket owner/group/ACLs | Possible authz proxy/other policies |
+| Where does builder actually run? | `buildx ls/inspect` | Builder runtime config and trust zone |
+| Is it safe for untrusted PRs? | **Cannot conclude from CLI alone** | Runner isolation, secrets/network/cache, VM lifecycle |
 
-**Đáp án trọng tâm:** Một `docker info` thành công không thể thay cho security review của runner. Cần xác minh **daemon, host, credentials và nguồn mã CI** trước khi cho arbitrary code chạy.
+**Core answer:** A successful `docker info` cannot replace a runner security review. Verify **daemon, host, credentials, and CI code source** before letting arbitrary code run.
 
-## 19. Lab 2 — Review cấu hình CI có gắn Docker socket
+## 19. Lab 2 — Review a CI Config Mounting the Docker Socket
 
-**Mục tiêu:** phân loại một cấu hình rủi ro từ chính văn bản, không chạy nó.
+**Goal:** Classify a risky configuration directly from text without running it.
 
-### 19.1. Cấu hình cần đánh giá
+### 19.1. Configuration Under Review
 
 ```yaml
-# CI configuration MINH HỌA: không triển khai.
+# ILLUSTRATIVE CI configuration: do not deploy.
 services:
   pipeline:
     image: example/ci-runner:latest
@@ -854,26 +854,26 @@ services:
       DOCKER_HOST: "unix:///var/run/docker.sock"
 ```
 
-Giả sử job này đọc source từ một public PR fork, rồi thực thi `docker buildx build .` và `npm ci`. Host chạy pipeline cũng chứa application containers và production volumes.
+Assume this job reads source from a public fork PR and runs `docker buildx build .` and `npm ci`. The host running the pipeline also runs application containers and production volumes.
 
-### 19.2. Tìm ít nhất tám rủi ro
+### 19.2. Identify at Least Eight Risks
 
-| Dấu hiệu | Vì sao nguy hiểm? | Biện pháp gốc |
+| Indicator | Why Dangerous? | Root Remediation |
 | --- | --- | --- |
-| PR source không tin cậy | Dockerfile/installer/test có thể chạy mã tùy ý | PR isolated runner |
-| `privileged: true` | Nới container isolation, không phù hợp shared host | Bỏ privileged hoặc dùng isolated VM |
-| Host rootful socket | Có quyền quản lý host daemon | Không gắn host socket |
-| Socket mount `:ro` | Không giới hạn Docker API requests nếu kết nối được | Loại đường API hoặc policy broker + sandbox |
-| Registry client config mount | Có thể lộ Docker credentials/contexts | Không cấp secrets cho PR |
-| Cache host dùng chung | Có khả năng poisoning/read dữ liệu jobs khác | Tách cache và quyền write theo trust |
-| Host còn chạy production | PR lạm dụng daemon có thể ảnh hưởng services thật | Tách host/VM hoàn toàn |
-| `image: ...:latest` | Base runner mutable, khó audit | Pin/mirror/review runner image |
-| `DOCKER_HOST` trỏ socket privileged | Xác định rõ daemon nhạy cảm được dùng | Trỏ daemon của VM disposable |
-| Chạy `npm ci` | Lifecycle scripts/dependencies có thể thực thi | Chạy trong môi trường untrusted với no secrets |
+| Untrusted PR source | Dockerfile/installers/tests can run arbitrary code | Isolated PR runner |
+| `privileged: true` | Weakens container isolation; unsafe on shared host | Remove privileged or use isolated VM |
+| Rootful host socket | Grants host daemon management | Never mount host socket |
+| Socket mounted `:ro` | Does not restrict Docker API calls once connected | Remove API path or use authz broker + sandbox |
+| Registry client config mount | Can expose Docker credentials/contexts | Withhold secrets from PRs |
+| Shared host cache | Risk of poisoning/reading other jobs' data | Split caches and write permissions by trust |
+| Host runs production | PR abusing daemon can impact live services | Separate hosts/VMs completely |
+| `image: ...:latest` | Mutable runner base, hard to audit | Pin/mirror/review runner image |
+| `DOCKER_HOST` points to privileged socket | Targets sensitive daemon directly | Point to disposable VM daemon |
+| Runs `npm ci` | Lifecycle scripts/dependencies execute code | Run in untrusted secret-free environment |
 
-**Một câu sửa sai:** “Chỉ cần đổi `:ro` sang `:ro,Z` hoặc thêm `user: 10001` là an toàn.” Không đúng: quyền Linux filesystem hoặc SELinux labels có thể ảnh hưởng khả năng mở socket, nhưng **không tạo API role read-only** sau khi đã kết nối.
+**One correction:** "Just change `:ro` to `:ro,Z` or add `user: 10001` and it's safe." False: Linux filesystem permissions or SELinux labels can affect opening the socket, yet **create no read-only API role** once connected.
 
-### 19.3. Thiết kế thay thế
+### 19.3. Alternative Architecture
 
 ```text
 PR source (untrusted)
@@ -891,13 +891,13 @@ Approved merge commit
   -> deploy only after policy verification
 ```
 
-Giải pháp thay thế **không bắt buộc** một công nghệ runner cụ thể; có thể dùng hosted VMs, managed isolated builders hoặc tự quản lý ephemeral VMs. Điều cốt lõi là **không chia shared privileged Docker Engine** giữa untrusted jobs và tài nguyên quan trọng.
+The alternative **does not mandate** a single runner technology; hosted VMs, managed isolated builders, or self-managed ephemeral VMs all work. The essential rule is **never share a privileged Docker Engine** between untrusted jobs and critical assets.
 
-## 20. Lab 3 — BuildKit secret mount với chuỗi giả trên VM riêng (tùy chọn)
+## 20. Lab 3 — BuildKit Secret Mount with a Dummy String on an Isolated VM (Optional)
 
-**Lab này được phép thực hiện chỉ trên Docker Engine của VM/runner dùng riêng mà bạn sở hữu hoặc được cấp để thử**, không phải production/shared daemon. Mục tiêu là thấy secret mount có vòng đời ở build step, nhưng **không kết luận rằng untrusted build code có thể an toàn nhận secret thật**.
+**Run this lab only on a dedicated VM/runner Docker Engine you own or are authorized to test**, never a production/shared daemon. The goal is observing a secret mount's build-step lifecycle without concluding untrusted build code can safely receive real secrets.
 
-### 20.1. Cấu trúc thư mục học tập
+### 20.1. Lab Directory Layout
 
 ```text
 ci005-secret-lab/
@@ -906,7 +906,7 @@ ci005-secret-lab/
 └── dummy-token.txt
 ```
 
-Tạo thư mục và dummy token bằng Bash:
+Create the directory and dummy token in Bash:
 
 ```bash
 mkdir -p ci005-secret-lab
@@ -914,9 +914,9 @@ cd ci005-secret-lab
 printf 'NOT-A-REAL-SECRET-005\n' > dummy-token.txt
 ```
 
-Không đặt PAT/cloud key/SSH key thật vào thư mục này. `dummy-token.txt` chỉ là **dữ liệu giả** giúp minh họa mount.
+Never place real PATs, cloud keys, or SSH keys here. `dummy-token.txt` is strictly **dummy data** illustrating the mount.
 
-### 20.2. File `Dockerfile`
+### 20.2. `Dockerfile`
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -928,7 +928,7 @@ RUN --mount=type=secret,id=demo,required=true \
 CMD ["sh", "-ec", "test ! -e /run/secrets/demo && echo no-secret-in-runtime"]
 ```
 
-### 20.3. File `.dockerignore`
+### 20.3. `.dockerignore`
 
 ```dockerignore
 dummy-token.txt
@@ -938,19 +938,19 @@ dummy-token.txt
 *.key
 ```
 
-`.dockerignore` loại token giả khỏi **build context thông thường**. Lệnh `--secret src=...` cấp token **tường minh cho BuildKit**, độc lập với việc file không nằm trong context. Không coi `.dockerignore` là bảo vệ khi user đã có quyền truyền file bằng kênh khác.
+`.dockerignore` excludes the dummy token from the **normal build context**. `--secret src=...` passes the token **explicitly to BuildKit**, independent of its exclusion from the context. Never treat `.dockerignore` as protection if a user can pass files through another channel.
 
-### 20.4. Thử thiếu secret
+### 20.4. Test Missing Secret
 
 ```bash
-# Expected failure vì required=true và không cấp secret.
+# Expected failure because required=true and no secret is supplied.
 docker buildx build --progress=plain --load \
   -t ci005-secret-lab:local .
 ```
 
-Nếu BuildKit hỗ trợ Dockerfile frontend, build sẽ báo thiếu secret. Đây là lỗi dự kiến trong lab; không đổi thành `required=false` để che lỗi khi production thật sự phụ thuộc private package.
+When BuildKit supports the Dockerfile frontend, the build fails reporting a missing secret. That error is expected in this lab; never change to `required=false` to mask missing dependencies in production.
 
-### 20.5. Cấp fake token qua secret mount
+### 20.5. Supply the Fake Token via Secret Mount
 
 ```bash
 docker buildx build --progress=plain --load \
@@ -961,114 +961,114 @@ docker run --rm ci005-secret-lab:local
 docker history --no-trunc ci005-secret-lab:local
 ```
 
-Kỳ vọng output khi build là `secret-was-mounted` và khi chạy container là `no-secret-in-runtime`. Secret value **không được in ra** bởi Dockerfile lab. `docker history` giúp kiểm tra metadata có chứa command/giá trị đáng ngờ không; **không đủ chứng minh mọi layer/cache/output khác hoàn toàn không có secret**.
+Expect `secret-was-mounted` during build and `no-secret-in-runtime` when running the container. The secret value **is not printed** by the lab Dockerfile. `docker history` checks metadata for suspicious commands/values; **it does not guarantee every other layer/cache/output is completely secret-free**.
 
-### 20.6. Rút ra bài học đúng
+### 20.6. Key Takeaways
 
-1. BuildKit `--secret` tốt hơn `ARG`/`ENV` để truyền credential cho bước build **được tin cậy**.
-2. **Untrusted Dockerfile `RUN` vẫn có thể đọc secret** nếu được mount và gửi nó qua network.
-3. Vì vậy **PR job không được cấp production token ngay cả khi dùng `--secret` chuẩn**.
-4. Build output và cache có thể bị ảnh hưởng bởi code trong Dockerfile; không tự promote artifact lab thành release.
-5. Run trên **VM disposable** giúp giảm thiệt hại tới các jobs khác nếu build code bị kiểm soát.
+1. BuildKit `--secret` is better than `ARG`/`ENV` for passing credentials to **trusted** build steps.
+2. **Untrusted Dockerfile `RUN` can still read the secret** if mounted and exfiltrate it over the network.
+3. Hence **PR jobs must never receive production tokens even via proper `--secret` mounts**.
+4. Build outputs and caches can be tainted by Dockerfile code; never automatically promote lab artifacts to releases.
+5. Running in a **disposable VM** limits collateral impact on other jobs if build code is compromised.
 
-### 20.7. Dọn đúng phạm vi
+### 20.7. Scoped Cleanup
 
 ```bash
-# Chỉ sau khi xác minh đây là VM riêng và tag đúng image lab:
+# Only after confirming this is a dedicated VM and the exact lab tag:
 docker image inspect ci005-secret-lab:local --format '{{.Id}}'
 docker image rm ci005-secret-lab:local
 ```
 
-Không chạy `docker system prune` hoặc xóa volumes/caches của daemon khác. Xóa directory `ci005-secret-lab` bằng file manager hoặc lệnh có kiểm tra đúng đường dẫn nếu không còn cần; lab không tạo secret Docker runtime.
+Never run `docker system prune` or delete another daemon's volumes/caches. Remove `ci005-secret-lab` via file manager or a path-verified command when finished; this lab creates no Docker runtime secrets.
 
-## 21. Lab 4 — Audit một pipeline CI trước khi bật cho PR fork
+## 21. Lab 4 — Audit a CI Pipeline Before Enabling It for Fork PRs
 
-Lab này chỉ đọc cấu hình và đưa ra quyết định, **không tạo workflow thật, không chạy mã từ fork**.
+This lab only reads configuration and makes design decisions; **do not create live workflows or run fork code**.
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
 ```text
 Repo: team/backend
-Public: yes, bất kỳ người dùng nào có thể gửi PR từ fork
-Runner: self-hosted persistent Linux, nhận nhiều repositories
-Host: cũng chứa database staging và private artifact cache
-Docker: rootful dockerd, runner trong group docker
-Workflow: chạy npm ci và docker buildx build từ PR head
+Public: yes, any user can open a fork PR
+Runner: self-hosted persistent Linux, serving multiple repositories
+Host: also hosts staging database and private artifact cache
+Docker: rootful dockerd, runner in docker group
+Workflow: runs npm ci and docker buildx build from PR head
 Credentials: GITHUB_TOKEN, registry push PAT, OIDC cloud identity
 Cache: type=registry ref=registry/team/backend:buildcache
-Release: tải image tar của PR rồi push tag stable
+Release: downloads PR image tar then pushes tag stable
 ```
 
-### 21.2. Tìm ranh giới bị vi phạm
+### 21.2. Identify Violated Boundaries
 
-| Câu hỏi audit | Tình trạng trong kịch bản | Đề xuất |
+| Audit Question | Current Scenario | Recommendation |
 | --- | --- | --- |
-| Source PR có được thực thi không? | Có, qua installer và Dockerfile | Chỉ trên sandbox isolated |
-| Daemon rootful chung host? | Có, runner thuộc group docker | Không cho PR dùng daemon đó |
-| Có dữ liệu job/host khác? | DB staging và private cache | Tách host/VM, network, storage |
-| Có registry push PAT? | Có | Thu hồi khỏi PR; push chỉ trusted release |
-| Có cloud OIDC capability? | Có | Không cho PR xin credentials quyền cao |
-| Cache có người ghi không tin cậy? | Có | Tách cache; không promote cache PR |
-| Artifact có trust transition? | Không, image tar PR được push stable | Rebuild approved commit, verify digest/evidence |
-| Runner có tái tạo hoàn toàn sau job? | Không | Ephemeral VM/re-provision |
-| Workflows/permissions được review? | Chưa rõ | Protected branch, CODEOWNERS, permissions |
+| Is PR source executed? | Yes, via installer and Dockerfile | Only inside isolated sandbox |
+| Shared rootful host daemon? | Yes, runner in `docker` group | Block PRs from using that daemon |
+| Other job/host data present? | Staging DB and private cache | Separate hosts/VMs, networks, storage |
+| Registry push PAT present? | Yes | Remove from PR; push only from trusted release |
+| Cloud OIDC capability present? | Yes | Prevent PR from minting privileged credentials |
+| Untrusted writers to cache? | Yes | Split caches; never promote PR cache |
+| Artifact trust transition? | None; PR image tar pushed as `stable` | Rebuild approved commit, verify digest/evidence |
+| Runner fully recreated after job? | No | Ephemeral VM/re-provisioning |
+| Workflows/permissions reviewed? | Unclear | Protected branch, CODEOWNERS, permissions |
 
-### 21.3. Thay đổi kiến trúc để đạt điều kiện tối thiểu
+### 21.3. Architectural Changes to Meet Minimum Conditions
 
-- PRs chạy trên **runner/VM disposable**, Docker daemon của VM đó, không internal network/privileged host socket.
-- Job nhận only `contents: read` theo chính sách nền tảng, không có push/deploy/OIDC identity quan trọng.
-- PR artifacts chỉ dùng làm báo cáo validation; không tải/thực thi chúng trên privileged runner.
-- Protected branch có approval và workflow owners; release runner tách riêng đọc **exact merged commit SHA**.
-- Release có scoped credential ngắn hạn, image digest, attestation/source/builder policy trước push/deploy.
-- Cache độc lập theo trust zone; không shared writable cache giữa PR và release.
-- Có audit principal, runner VM ID, Docker context/endpoint, buildx builder, registry events.
+- Run PRs on **disposable runners/VMs** with each VM's own Docker daemon and no internal network/privileged host socket.
+- Job receives only `contents: read` per platform policy, with no push/deploy/privileged OIDC identities.
+- PR artifacts serve solely as validation reports; never download/execute them on privileged runners.
+- Protected branch enforces approvals and workflow owners; a separate release runner reads the **exact merged commit SHA**.
+- Release uses short-lived scoped credentials, image digests, and attestation/source/builder policy before push/deploy.
+- Isolate caches per trust zone; no shared writable cache between PRs and releases.
+- Audit principal, runner VM ID, Docker context/endpoint, Buildx builder, and registry events.
 
-### 21.4. Mục tiêu hoàn thành
+### 21.4. Completion Goal
 
-Vẽ lại đường đi sao cho **không tồn tại kết nối có quyền cao từ untrusted code tới trusted daemon**. Sau đó kiểm tra từng cạnh: ngay cả khi không thấy `docker.sock`, liệu `DOCKER_HOST`, SSH key, GitHub token, artifact API, registry cache hoặc private network có tạo **một đường vòng** không?
+Redraw paths so **no privileged connection exists from untrusted code to any trusted daemon**. Then inspect every edge: even without `docker.sock`, could `DOCKER_HOST`, SSH keys, GitHub tokens, artifact APIs, registry caches, or private networks form **a bypass path**?
 
-## 22. Lab 5 — So sánh output của “quyền khác nhau” mà không khai thác host
+## 22. Lab 5 — Compare "Different Privilege" Configs Without Exploiting a Host
 
-Hãy đọc bốn bản cấu hình và chọn mức tin cậy phù hợp:
+Read the four configurations and select the appropriate trust posture:
 
-### Mô hình A
+### Model A
 
 ```text
 User: non-root
 Container: unprivileged
-Docker socket: bind-mounted :ro, group permissions cho kết nối
+Docker socket: bind-mounted :ro, group permissions allow connection
 Daemon: rootful production
-Source: PR từ fork
+Source: fork PR
 ```
 
-**Đánh giá:** Không an toàn để chạy untrusted PR. Non-root/unprivileged container không chặn Docker API privilege nếu socket kết nối được; `:ro` không tạo API read-only.
+**Assessment:** Unsafe for untrusted PRs. A non-root/unprivileged container does not restrict Docker API privileges if the socket is connectable; `:ro` does not make the API read-only.
 
-### Mô hình B
+### Model B
 
 ```text
 User: root in container
 Runner: fresh disposable VM
 Docker: VM-local rootful daemon
-Source: PR từ fork
+Source: fork PR
 Secrets: none
 Network: deny production/internal, allow package mirrors only
 VM lifecycle: destroyed after job
 ```
 
-**Đánh giá:** Có thể phù hợp cho untrusted PR sau khi kiểm tra VM/hypervisor/network isolation, quotas và policy. Root trong **VM disposable** khác rất xa rootful daemon trên **shared production host**; vẫn phải bảo vệ VM platform.
+**Assessment:** Potentially acceptable for untrusted PRs after verifying VM/hypervisor/network isolation, quotas, and policies. Root inside a **disposable VM** is vastly different from a rootful daemon on a **shared production host**; still secure the VM platform.
 
-### Mô hình C
+### Model C
 
 ```text
 User: non-root
-Docker: rootless daemon của shared CI user
-Jobs: PR và release cùng dùng socket/cache
-Release secret: tồn tại ở workspace của shared user
+Docker: rootless daemon of shared CI user
+Jobs: PR and release share socket/cache
+Release secret: exists in shared user's workspace
 ```
 
-**Đánh giá:** Không đủ. Rootless giảm host-root quyền nhưng PR có thể thao tác mọi state/host files mà shared user truy cập được, có thể đọc/đổi cache, release artifacts và secret.
+**Assessment:** Insufficient. Rootless limits host-root exposure, yet the PR can access all state/host files accessible to the shared user, including reading/altering caches, release artifacts, and secrets.
 
-### Mô hình D
+### Model D
 
 ```text
 PR runner: ephemeral, no trusted secrets, isolated builder
@@ -1078,361 +1078,353 @@ Image: digest + signed provenance, verify before deploy
 Docker API: no access from PR to release/production daemon
 ```
 
-**Đánh giá:** Đây là kiến trúc phù hợp hơn. Phải kiểm tra implementation thực tế (network rules, host metadata, artifact store, audit logs) thay vì tin mô tả policy trên giấy.
+**Assessment:** Better architecture. Verify actual implementation (network rules, host metadata, artifact store, audit logs) rather than trusting paper policy alone.
 
-### Bài tập
+### Exercises
 
-1. Mô hình nào sai dù đã dùng UID non-root? **A và C**.
-2. Mô hình nào vẫn có thể cấp khả năng tạo privileged containers nhưng **trong VM được hủy sau job**? **B**, với boundary đúng.
-3. Mô hình nào mô tả trust transition và release evidence? **D**.
-4. Có thể nói B/D “an toàn tuyệt đối” không? **Không**; còn dependency, image, hypervisor, credentials và network risks.
+1. Which models are flawed despite using a non-root UID? **A and C**.
+2. Which model may still permit creating privileged containers, yet **inside a VM destroyed after the job**? **B**, with proper boundaries.
+3. Which model demonstrates trust transitions and release evidence? **D**.
+4. Can B or D be called "100% secure"? **No**; dependency, image, hypervisor, credential, and network risks remain.
 
-## 23. Runbook ứng cứu khi nghi CI job chiếm Docker daemon
+## 23. Incident Response Runbook When a CI Job Is Suspected of Compromising a Docker Daemon
 
-Khi có dấu hiệu Docker API/runner bị kiểm soát, **không chỉ xóa container của job rồi khởi động lại runner**. Nếu attacker đã điều khiển rootful daemon hoặc có quyền trong shared host, phải xem **host, images, volumes, containers, tokens và mọi job cùng daemon** là có thể bị ảnh hưởng.
+When signs indicate a Docker API/runner was compromised, **never simply delete the job container and restart the runner**. If an attacker controlled a rootful daemon or held privileges on a shared host, treat **the host, images, volumes, containers, tokens, and every job on that daemon** as potentially compromised.
 
-### 23.1. Dấu hiệu đáng điều tra
+### 23.1. Indicators Worth Investigating
 
-- Container/image/volume/network mới xuất hiện mà không tương ứng CI run được phép.
-- Docker daemon/runner logs có request hoặc endpoint lạ, tạo container privileged/mount path bất thường.
-- PR build truy cập `docker.sock`, Docker TCP API, host networking hoặc private VPC không được cấp.
-- Registry tag/digest/caches thay đổi không có trusted release run.
-- Runner còn process/container sau job, hoặc disk/network usage bất thường.
-- CI output/logs có token/certificate/private key; cloud account có hoạt động bất thường.
-- Builder bị đổi config/driver/endpoint, cache bị export tới một registry khác.
-- Một workflow privileged chạy PR source qua `pull_request_target` hoặc chuỗi `workflow_run` không có trust gate.
+- Unexpected containers/images/volumes/networks unmatched to authorized CI runs.
+- Unusual requests/endpoints in Docker daemon/runner logs, privileged containers, or abnormal mount paths.
+- PR builds accessing `docker.sock`, Docker TCP APIs, host networking, or unauthorized private VPCs.
+- Registry tags/digests/caches changing without a trusted release run.
+- Processes/containers lingering after jobs, or abnormal disk/network usage.
+- Tokens/certificates/private keys in CI outputs/logs; anomalous cloud account activity.
+- Altered builder config/driver/endpoint, or caches exported to an unexpected registry.
+- A privileged workflow executing PR source via `pull_request_target` or an unvalidated `workflow_run` chain.
 
-**Không có alert chưa đủ chứng minh không bị xâm nhập.** Daemon logs, CI telemetry và network monitoring có thể chưa thu đủ; cần điều tra nguyên nhân và khoảng thời gian ảnh hưởng.
+**No alerts does not prove no compromise.** Daemon logs, CI telemetry, and network monitoring may be incomplete; investigate root causes and exposure windows.
 
-### 23.2. Quy trình từng bước
+### 23.2. Step-by-Step Procedure
 
-1. **Dừng nhận jobs mới** vào runner/daemon nghi ngờ và ngăn pipeline publish/deploy từ đường đó; phối hợp chủ sở hữu hệ thống.
-2. **Cô lập network/credentials** theo incident plan, chú ý tránh làm mất bằng chứng hoặc gây gián đoạn tài nguyên không liên quan.
-3. **Thu thập evidence:** runner/job IDs, PR commit/actor, source/workflow revisions, daemon identity/version, Docker events/containers/images/mounts, registry logs, cache refs và network traces.
-4. **Giả định credentials đã có thể bị lộ** nếu chúng có mặt ở host/runner/CI job: revoke/rotate registry PAT, GitHub/CI tokens, SSH/mTLS keys, cloud credentials, signing identity theo phạm vi.
-5. **Xác định phạm vi daemon:** rootful/shared daemon có những workloads, volumes hoặc data paths nào? Có các services khác cùng host bị tác động không?
-6. **Quarantine artifacts và caches** được tạo/ghi trong khoảng nghi vấn, chặn promotion; lưu hashes/metadata phục vụ điều tra.
-7. **Re-provision VM/runner/daemon từ trusted image** và config được review, thay vì tin vào việc xóa một container/volume là đủ.
-8. **Build lại release artifacts** từ approved commit với verified dependencies trên trusted clean builder; tạo digest mới, SBOM/provenance/signature phù hợp.
-9. **Verify/redeploy/rollback** theo release policy và kiểm tra production data/volumes/certificates; đánh giá data exfiltration.
-10. **Postmortem:** root cause, affected run IDs, detection gaps, privilege reduction, cache isolation, code review policy và diễn tập incident.
+1. **Stop scheduling new jobs** on the suspect runner/daemon and block pipeline publish/deploy paths from it; coordinate with system owners.
+2. **Isolate networking/credentials** per incident plan, taking care not to destroy evidence or disrupt unrelated resources.
+3. **Collect evidence:** runner/job IDs, PR commit/actor, source/workflow revisions, daemon identity/version, Docker events/containers/images/mounts, registry logs, cache refs, and network traces.
+4. **Assume any accessible credentials were exposed** if present on the host/runner/CI job: revoke/rotate registry PATs, GitHub/CI tokens, SSH/mTLS keys, cloud credentials, and signing identities per scope.
+5. **Determine daemon blast radius:** which workloads, volumes, or data paths exist on the rootful/shared daemon? Are co-hosted services affected?
+6. **Quarantine artifacts and caches** built/written during the suspect window, blocking promotion; preserve hashes/metadata for investigation.
+7. **Re-provision the VM/runner/daemon from trusted images** and reviewed config rather than assuming removing one container/volume suffices.
+8. **Rebuild release artifacts** from approved commits with verified dependencies on a clean trusted builder; generate new digests and appropriate SBOM/provenance/signatures.
+9. **Verify/redeploy/roll back** per release policy and inspect production data/volumes/certificates; assess data exfiltration.
+10. **Postmortem:** root cause, affected run IDs, detection gaps, privilege reduction, cache isolation, code review policy, and incident drills.
 
-### 23.3. Không tự xóa hết state để “làm sạch”
+### 23.3. Never Wipe All State to "Clean Up"
 
 ```text
-Sai: chạy docker system prune -a --volumes trên shared host.
-Sai: chmod 666 docker.sock để truy cập cứu hộ.
-Sai: chỉ restart dockerd rồi tiếp tục trusted release.
-Sai: chỉ xóa PR container rồi coi host không bị chiếm.
-Đúng: isolate, evidence, rotate, re-provision từ trusted base, verify.
+Wrong: run docker system prune -a --volumes on a shared host.
+Wrong: chmod 666 docker.sock for rescue access.
+Wrong: only restart dockerd and resume trusted releases.
+Wrong: only delete the PR container and assume the host is clean.
+Right: isolate, collect evidence, rotate, re-provision from trusted base, verify.
 ```
 
-Prune có thể xóa forensic evidence, cache hoặc volumes có dữ liệu cần giữ. Nếu host/daemon thật sự bị compromise với mức rootful, việc phát lại backup/scan sơ bộ có thể không đủ; đội vận hành/security cần quyết định **rebuild host** và khôi phục dữ liệu theo runbook.
+Pruning can destroy forensic evidence, caches, or volumes holding needed data. If a host/daemon suffered a rootful compromise, quick scans/replays are rarely enough; operations and security must decide on **rebuilding the host** and restoring data per runbook.
 
-### 23.4. Khi socket credentials lộ
+### 23.4. When Socket Credentials Leak
 
-Nếu Docker mTLS client key hoặc SSH key có quyền Docker host bị đưa vào PR/log/image:
+If a Docker mTLS client key or SSH key granting Docker host access enters a PR, log, or image:
 
-- Hủy/rotate credential, điều tra mọi client đã dùng identity đó.
-- Kiểm tra daemon/API access logs và hiệu lực CA/policy, không chỉ rotate một tên file.
-- Tách secret khỏi CI PR job, thu hẹp endpoint access và mạng.
-- Nếu đã có quyền rootful Docker API trên production host, kiểm tra giả thiết **host integrity đã mất** cho tới khi có evidence đủ bác bỏ.
+- Revoke/rotate the credential and audit all clients using that identity.
+- Inspect daemon/API access logs and CA/policy validity, not just one rotated filename.
+- Remove secrets from CI PR jobs, narrow endpoint access, and tighten networking.
+- If rootful Docker API access to a production host was exposed, assume **host integrity is lost** until evidence disproves it.
 
-### 23.5. Nếu chỉ có rootless daemon bị dùng sai
+### 23.5. When Only a Rootless Daemon Was Abused
 
-Không tự gọi đó là “root compromise”, nhưng vẫn phải điều tra **tất cả dữ liệu/containers/volumes của user rootless**, các token ở home/workspace, registry/cache và khác jobs có chung user. Rootless giảm privilege escalation lên host root nhưng không vô hiệu hóa data theft hoặc output manipulation trong scope user.
+Do not mislabel it a "host root compromise", yet still investigate **every dataset/container/volume of that rootless user**, tokens in home/workspaces, registries/caches, and co-located jobs under the same user. Rootless mitigates escalation to host root, not data theft or output tampering within that user's scope.
 
-## 24. Bảng chẩn đoán CI/Docker theo lớp quyền
+## 24. CI/Docker Diagnostic Table by Privilege Layer
 
-Các lỗi quyền không nên được sửa bằng cách mở Docker daemon cho mọi người. Hãy xác định **lệnh chạy ở đâu, với identity nào, và nguyên tắc nào bị vi phạm**.
+Permission errors must never be fixed by opening the Docker daemon to everyone. Determine **where the command ran, under which identity, and which rule was violated**.
 
-| Triệu chứng | Khả năng | Xác minh ít phá hủy | Hướng xử lý |
+| Symptom | Likely Cause | Non-Destructive Check | Remediation |
 | --- | --- | --- | --- |
-| `permission denied` với `/var/run/docker.sock` | UID/GID/ACL không được phép truy cập socket rootful | `id`, `ls -l`, context, job identity | Không `chmod 666`; đổi kiến trúc builder/runner có quyền hợp lệ |
-| CI shell không dùng `sudo` nhưng Docker chạy được | Runner thuộc group docker | `id`, socket owner/group, daemon info | Coi như quyền daemon mạnh, không dùng cho untrusted PR trên host quan trọng |
-| Socket được bind `:ro` nhưng vẫn gọi Docker API | Read-only bind không giới hạn socket protocol | Review Compose/CI mounts | Bỏ socket hoặc dùng broker có authz + isolated builder |
-| Docker CLI trỏ sai daemon | `DOCKER_HOST`, `DOCKER_CONTEXT`, explicit `--host` | `docker context inspect`, env names, logs | Chọn đúng VM sandbox endpoint; không đổi production context bằng tên |
-| `docker buildx ls` có nhiều builders | Job có thể chọn remote/trusted builder ngoài ý muốn | Build flags/`--builder`/environment | Chỉ cho PR builder isolated, explicit selected backend |
-| `docker buildx inspect --bootstrap` tạo resource | Lệnh bootstrap builder state | Review CLI flags | Dùng `inspect` read-only khi audit |
-| PR job cần private package nhưng không có token | Security policy intentionally withholds secrets | Job event/trust, package source | Tách validation hoặc trusted test path; không cấp release token cho PR |
-| `pull_request_target` job checkout PR head | Privileged workflow thực thi untrusted code | Workflow event/ref/checkout | Không chạy PR code trong privileged context |
-| `workflow_run` tải artifact PR rồi thực thi | Trust transition không có verify | Artifact provenance/run/source, release steps | Treat artifact as data; build lại approved commit |
-| Runner self-hosted vẫn chứa container cũ sau job | Persistent shared state | Runner lifecycle, local Docker state, node audit | Recreate VM/runner; không dựa vào thư mục cleanup |
-| CI dùng DinD nhưng service `privileged` trên shared host | DinD không là ranh giới VM | Runner config, Docker service privileges | Tách VM; đánh giá rootless/least-privileged builder |
-| Rootless Docker job đọc được cache của job khác | Shared user/socket/cache | `docker info`, ownership/cache scope | Per-job daemon/user/VM, cache trust separation |
-| `userns-remap` đã bật nhưng socket vẫn rootful | Daemon vẫn root | Docker Security Options, host daemon identity | Không cho untrusted code Docker API |
-| Docker socket được expose qua TCP | Endpoint có thể bị truy cập ngoài dự kiến | Daemon listener/config, firewall, TLS policy | Không plaintext; SSH/mTLS + allowlist + privilege review |
-| TLS client có cert hợp lệ vẫn quyền quá cao | Authenticated không có fine-grained authz | API authz policy, certificate scope | Broker/authorization + isolated builder |
-| Remote builder có thể thấy private source | Context gửi tới backend remote | Builder endpoint và context scope | Minimize build context, approved backend, no extra secrets |
-| Dockerfile `RUN` gửi request bất thường | Installer/PR code thực thi trong build | Build logs, egress metrics, Dockerfile/scripts | Isolate builder, restrict network, investigate |
-| `--secret` vẫn rò token | Untrusted `RUN` cố ý đọc/in/gửi secret | Source code review, logs, egress, token audit | Revoke token, không cấp cho PR, scoped secrets |
-| `ARG` không có trong container nhưng token vẫn lộ | History/provenance metadata hoặc build logs | Image history, attestations trong phạm vi được phép | Rotate, thay bằng secret mount, rebuild clean |
-| PR không ghi được GitHub cache | Event policy/permissions giới hạn cache write | Workflow event, provider cache policy | Không cấp cache write vượt trust; dùng read-only/separate cache |
-| Trusted release đọc cache của PR | Namespace/read/write policy sai | `cache-from`/`cache-to` refs, access controls | Cách ly cache, rebuild trusted |
-| Image tag đã thay dù CI report không có release | Registry token/tag mutation | Registry audit, digest, CI run IDs | Rotate credentials, lock release namespace và verify digest |
-| Container runtime non-root nhưng host bị lạm dụng | Daemon API hoặc privileged mount | Socket access, Docker API audit | Sửa kiến trúc isolation; `USER` không giải quyết |
-| CI builder báo thiếu cgroup/network feature | Kernel/rootless limitations | Docker info, runner VM backend | Chọn runner được cấu hình đúng; không bật `--privileged` mù quáng |
-| Job timeout, disk/CPU đầy | PR resource exhaustion/DoS | Runner metrics, job quotas, cache growth | Limits, ephemeral teardown, autoscaling policy |
-| Signing artifact thành công nhưng source không trusted | Signing key được cấp quá sớm | Attestation identity, workflow run, commit | Ký chỉ trong trusted release, verify policy |
+| `permission denied` on `/var/run/docker.sock` | UID/GID/ACLs lack access to rootful socket | `id`, `ls -l`, context, job identity | Never `chmod 666`; adopt properly isolated builder/runner architecture |
+| CI shell runs Docker without `sudo` | Runner belongs to `docker` group | `id`, socket owner/group, daemon info | Treat as strong daemon power; never run untrusted PRs on critical hosts |
+| Socket mounted `:ro` yet API mutations still work | Read-only bind does not filter socket protocol | Review Compose/CI mounts | Remove socket or use authz broker + isolated builder |
+| Docker CLI targets wrong daemon | `DOCKER_HOST`, `DOCKER_CONTEXT`, explicit `--host` | `docker context inspect`, env names, logs | Target right VM sandbox endpoint; do not rename production contexts |
+| `docker buildx ls` shows multiple builders | Job may pick unintended remote/trusted builder | Build flags/`--builder`/environment | Expose only isolated builder to PRs; select backend explicitly |
+| `docker buildx inspect --bootstrap` creates state | `--bootstrap` initializes builder | Review CLI flags | Use plain `inspect` for read-only audits |
+| PR job needs private package yet lacks token | Security policy intentionally withholds secrets | Job event/trust, package source | Separate validation or trusted test path; never give release tokens to PRs |
+| `pull_request_target` checks out PR head | Privileged workflow runs untrusted code | Workflow event/ref/checkout | Never run PR code in privileged contexts |
+| `workflow_run` downloads and runs PR artifact | Unverified trust transition | Artifact provenance/run/source, release steps | Treat artifacts as data; rebuild approved commits |
+| Self-hosted runner retains old containers | Persistent shared state | Runner lifecycle, local Docker state, node audit | Recreate VM/runner; do not rely on folder cleanup |
+| CI uses `privileged` DinD on shared host | DinD is not a VM boundary | Runner config, Docker service privileges | Isolate VMs; evaluate rootless/least-privileged builders |
+| Rootless job reads another job's cache | Shared user/socket/cache | `docker info`, ownership/cache scope | Per-job daemon/user/VM, cache trust separation |
+| `userns-remap` enabled yet socket stays rootful | Daemon itself remains root | Docker Security Options, host daemon identity | Deny Docker API to untrusted code |
+| Docker socket exposed over TCP | Endpoint reachable unexpectedly | Daemon listener/config, firewall, TLS policy | Never plaintext; SSH/mTLS + allowlist + privilege review |
+| Valid mTLS client cert holds excessive rights | Authenticated without fine-grained authz | API authz policy, certificate scope | Broker/authorization + isolated builder |
+| Remote builder sees private source | Context sent to remote backend | Builder endpoint and context scope | Minimize build context, approved backends, no extra secrets |
+| Dockerfile `RUN` makes unexpected requests | Installer/PR code executing at build time | Build logs, egress metrics, Dockerfile/scripts | Isolate builder, restrict egress, investigate |
+| `--secret` still leaks token | Untrusted `RUN` reads/prints/sends secret | Source review, logs, egress, token audit | Revoke token, withhold from PRs, scope secrets |
+| `ARG` absent from container yet token leaked | History/provenance metadata or build logs | Image history, authorized attestations | Rotate, switch to secret mounts, rebuild cleanly |
+| PR cannot write GitHub cache | Event policy/permissions restrict cache write | Workflow event, provider cache policy | Do not grant cache writes beyond trust tier; use read-only/separate cache |
+| Trusted release reads PR cache | Misconfigured namespace/read/write policy | `cache-from`/`cache-to` refs, access controls | Isolate caches, rebuild trusted |
+| Image tag changed without CI release report | Registry token/tag mutation | Registry audit, digest, CI run IDs | Rotate credentials, lock release namespace, verify digests |
+| Container runtime non-root yet host abused | Daemon API or privileged mount | Socket access, Docker API audit | Fix isolation architecture; `USER` alone does not solve it |
+| CI builder lacks cgroup/network feature | Kernel/rootless limits | Docker info, runner VM backend | Pick properly configured runner; never enable `--privileged` blindly |
+| Job timeouts, disk/CPU full | PR resource exhaustion/DoS | Runner metrics, job quotas, cache growth | Enforce limits, ephemeral teardown, autoscaling policy |
+| Artifact signed yet source untrusted | Signing key exposed too early | Attestation identity, workflow run, commit | Sign only inside trusted releases; verify policy |
 
-### 24.1. Bốn câu hỏi khi gặp `permission denied`
+### 24.1. Four Questions When Hitting `permission denied`
 
-1. **Client hiện kết nối daemon nào?** Host socket, remote TLS/SSH hay rootless user socket?
-2. **Tài khoản/job có nên được phép điều khiển daemon đó không?** Nếu là PR untrusted và production daemon, câu trả lời nên là **không**.
-3. **Nhu cầu thực là build/test hay quản trị host?** Nếu chỉ cần build, chọn runner/builder isolated thay vì cấp docker group.
-4. **Có môi trường VM dùng một lần hoặc broker API hẹp thay thế không?** Nếu có, đây thường là cách sửa thiết kế tốt hơn việc thay socket ACL.
+1. **Which daemon is the client connecting to?** Host socket, remote TLS/SSH, or rootless user socket?
+2. **Should this account/job control that daemon?** For untrusted PRs and production daemons, the answer must be **no**.
+3. **Is the real need building/testing or host administration?** If only building, choose an isolated runner/builder rather than adding to the `docker` group.
+4. **Is a disposable VM or narrow API broker available?** If so, that is usually a better architectural fix than changing socket ACLs.
 
-**Tín hiệu lỗi có thể là biện pháp bảo vệ đang hoạt động.** Không làm cho lệnh Docker “chạy được bằng mọi giá” nếu phải mở đường tới tài nguyên quan trọng.
+**Error messages may mean a protection control is working.** Never force a Docker command to "just work" by opening a path to critical assets.
 
-## 25. Checklist chấp nhận một runner cho untrusted Docker build
+## 25. Acceptance Checklist for Runners Executing Untrusted Docker Builds
 
-### 25.1. Nguồn và workflow
+### 25.1. Source and Workflows
 
-- [ ] Repo/PR/fork trust level đã được phân loại; không tự cho private repo là trusted.
-- [ ] Có review cho `Dockerfile`, CI workflow, dependency files/lockfiles và scripts.
-- [ ] `pull_request_target` và `workflow_run` không checkout/thực thi untrusted code với quyền cao.
-- [ ] PR workflow có `permissions` tối thiểu và không phát hành/triển khai.
-- [ ] Không inject PR title/body/branch name trực tiếp như shell code.
-- [ ] Release workflow chạy từ protected approved commit, có gate xác minh.
+- [ ] Repo/PR/fork trust tiers classified; private repos are not blindly treated as trusted.
+- [ ] Reviews required for `Dockerfile`, CI workflows, dependency files/lockfiles, and scripts.
+- [ ] `pull_request_target` and `workflow_run` never check out/execute untrusted code with elevated privileges.
+- [ ] PR workflows use minimal `permissions` and never publish or deploy.
+- [ ] PR titles/bodies/branch names are never interpolated directly as shell code.
+- [ ] Release workflows run from protected approved commits with verification gates.
 
-### 25.2. Runner và daemon
+### 25.2. Runners and Daemons
 
-- [ ] Runner PR là **ephemeral VM/isolated environment**, không chia host production.
-- [ ] Không có host rootful Docker socket mount, Docker group quyền cao hoặc Docker API credentials production.
-- [ ] Rootless/userns-remap được hiểu đúng là defense in depth, không được dùng thay isolation.
-- [ ] DinD privileged nếu có được giới hạn trong VM cô lập/đã review, không shared multi-tenant host.
-- [ ] Docker CLI contexts/`DOCKER_HOST`/Buildx builder không trỏ sang trusted daemon ngoài ý muốn.
-- [ ] Builder/daemon state, images, volumes, workspace và cache được tách theo job/trust zone.
-- [ ] Không reuse persistent runner bị PR tác động cho trusted release.
-- [ ] VM/container runtime, kernel, Docker Engine, BuildKit và actions được patch theo policy.
-- [ ] Có cơ chế teardown/re-provision và bằng chứng runner đã bị hủy sau job.
+- [ ] PR runners are **ephemeral VMs/isolated environments**, sharing no production host.
+- [ ] No rootful host Docker socket mounts, privileged `docker` group access, or production Docker API credentials.
+- [ ] Rootless/`userns-remap` are understood as defense in depth, not replacements for isolation.
+- [ ] Privileged DinD, if present, is confined inside isolated/reviewed VMs rather than shared multi-tenant hosts.
+- [ ] Docker CLI contexts/`DOCKER_HOST`/Buildx builders never point unexpectedly to trusted daemons.
+- [ ] Builder/daemon state, images, volumes, workspaces, and caches are isolated per job/trust zone.
+- [ ] Persistent runners touched by PRs are never reused for trusted releases.
+- [ ] VM/container runtimes, kernels, Docker Engine, BuildKit, and actions are patched per policy.
+- [ ] Teardown/re-provisioning mechanisms exist with evidence the runner was destroyed post-job.
 
-### 25.3. Credentials và network
+### 25.3. Credentials and Networking
 
-- [ ] PR không có deploy/signing/registry push/cloud-admin secrets.
-- [ ] Token cần thiết là **short-lived**, scoped, chỉ cấp đúng job và đúng resource.
-- [ ] BuildKit secret/SSH mounts chỉ dùng trong trusted build steps cần credential.
-- [ ] Docker socket/TCP endpoint bảo vệ authentication/authorization; không `chmod 666`, không plaintext API.
-- [ ] Không có Docker mTLS/SSH client key được đưa vào build context, image hoặc PR workspace.
-- [ ] Egress từ PR không vào production network, metadata service hoặc secret endpoint.
-- [ ] Không dùng `--privileged`, host namespaces, extra capabilities hoặc host mounts nếu không có đánh giá riêng.
-- [ ] VM/job CPU/RAM/PIDs/disk/timeouts/egress quotas được enforce.
+- [ ] PRs receive no deploy/signing/registry-push/cloud-admin secrets.
+- [ ] Necessary tokens are **short-lived**, scoped, and issued strictly per job and resource.
+- [ ] BuildKit secret/SSH mounts appear only in trusted build steps requiring credentials.
+- [ ] Docker sockets/TCP endpoints enforce authentication/authorization; no `chmod 666`, no plaintext TCP API.
+- [ ] No Docker mTLS/SSH client keys enter build contexts, images, or PR workspaces.
+- [ ] PR egress cannot reach production networks, metadata services, or secret endpoints.
+- [ ] No `--privileged`, host namespaces, extra capabilities, or host mounts without dedicated review.
+- [ ] VM/job CPU/RAM/PIDs/disk/timeouts/egress quotas are enforced.
 
-### 25.4. Artifacts, cache và deployment
+### 25.4. Artifacts, Cache, and Deployment
 
-- [ ] PR không ghi cache registry namespace mà trusted release đọc như trusted input.
-- [ ] Images/artifacts/scan reports của PR được gắn nhãn untrusted và có retention riêng.
-- [ ] Trusted release **build lại approved commit** hoặc kiểm chứng attestation theo policy nghiêm ngặt.
-- [ ] Base images/dependencies được pin và cập nhật qua review; không dựa duy nhất vào tag mutable.
-- [ ] Release image gắn digest, SBOM/provenance/signature và kiểm chứng ở deployment.
-- [ ] Không cấp signing identity cho PR builder.
-- [ ] Có audit Docker API, builder, runner ID, CI job ID, registry changes và source commit.
-- [ ] Có runbook revoke/rotate, cách ly VM, quarantine cache và rebuild sạch.
+- [ ] PRs cannot write to registry cache namespaces read by trusted releases as trusted inputs.
+- [ ] PR images/artifacts/scan reports are labeled untrusted with separate retention.
+- [ ] Trusted releases **rebuild approved commits** or verify strict attestations per policy.
+- [ ] Base images/dependencies are pinned and updated via review; never rely solely on mutable tags.
+- [ ] Release images carry digests, SBOM/provenance/signatures verified at deployment.
+- [ ] Signing identities are withheld from PR builders.
+- [ ] Docker API, builders, runner IDs, CI job IDs, registry changes, and source commits are audited.
+- [ ] Runbooks exist for revocation/rotation, VM isolation, cache quarantine, and clean rebuilds.
 
-### 25.5. Mẫu quyết định go/no-go
+### 25.5. Go/No-Go Decision Template
 
-| Điều kiện | PASS khi | NO-GO khi |
+| Condition | PASS When | NO-GO When |
 | --- | --- | --- |
-| Daemon scope | Chỉ VM/tenant sandbox riêng | Shared production/rootful Docker daemon |
-| Runner lifecycle | Ephemeral/clean và teardown có evidence | Persistent shared runner không tin cậy |
-| Credentials | No privileged PR secrets | Cloud/registry/signing token quyền ghi trong PR |
-| Builder permissions | Quyền tối thiểu, không host secrets | Privileged shared DinD hoặc host socket rộng |
-| Cache | Namespace/provenance trust tách biệt | PR có write access tới trusted release cache |
-| Network | Egress scoped, không reach internal prod | Truy cập production/metadata services |
-| Release | Approved commit và digest verification | Promote artifact PR trực tiếp không kiểm chứng |
+| Daemon scope | Dedicated VM/tenant sandbox only | Shared production/rootful Docker daemon |
+| Runner lifecycle | Ephemeral/clean with teardown evidence | Untrusted persistent shared runner |
+| Credentials | No privileged PR secrets | Cloud/registry/signing write tokens in PR |
+| Builder privileges | Minimal rights, no host secrets | Privileged shared DinD or broad host socket |
+| Cache | Separate trust namespaces/provenance | PR has write access to trusted release cache |
+| Network | Scoped egress, no internal prod reach | Reaches production/metadata services |
+| Release | Approved commit and digest verification | Unverified direct promotion of PR artifacts |
 
-**Nếu một tiêu chí NO-GO quan trọng vẫn còn, không cần chạy thử “Docker escape” để chứng minh cần sửa.** Đã đủ bằng chứng kiến trúc rằng untrusted code nhận quyền không phù hợp.
+**If any critical NO-GO criterion remains, do not run a "Docker escape" exploit to prove a fix is needed.** Architectural proof that untrusted code holds improper privileges is already sufficient.
 
-## 26. Câu hỏi và bài tập tự kiểm tra
+## 26. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao chạy một container CI với `user: "10001:10001"` không đủ bảo vệ host nếu container có quyền mở rootful Docker socket?
+**Q1.** Why is running a CI container with `user: "10001:10001"` insufficient to protect the host if the container can open a rootful Docker socket?
 
-**Câu 2.** `/var/run/docker.sock` là một file hoặc đường giao tiếp gì? Lệnh `docker ps` gửi yêu cầu tới đâu?
+**Q2.** What is `/var/run/docker.sock`? Where does `docker ps` send its request?
 
-**Câu 3.** Tại sao Linux user thuộc group `docker` thường không cần `sudo` nhưng có thể có quyền mạnh tương đương root?
+**Q3.** Why does a Linux user in the `docker` group not need `sudo` yet potentially wield root-equivalent power?
 
-**Câu 4.** Gắn `/var/run/docker.sock:/var/run/docker.sock:ro` có biến Docker API thành API chỉ đọc không?
+**Q4.** Does mounting `/var/run/docker.sock:/var/run/docker.sock:ro` make the Docker API read-only?
 
-**Câu 5.** Nêu ba loại dữ liệu/tài nguyên có thể bị ảnh hưởng nếu CI untrusted có quyền gọi daemon dùng chung.
+**Q5.** Name three types of data/resources affected if untrusted CI can call a shared daemon.
 
-**Câu 6.** Phân biệt `Dockerfile USER`, `userns-remap` và Docker Rootless mode theo đặc quyền của **daemon**.
+**Q6.** Distinguish `Dockerfile USER`, `userns-remap`, and Docker Rootless mode by **daemon** privileges.
 
-**Câu 7.** Nếu CI dùng một rootless Docker daemon của cùng user với release job, có phải PR và release đã tách biệt an toàn không?
+**Q7.** If CI uses one rootless Docker daemon under the same user as release jobs, are PRs and releases safely isolated?
 
-**Câu 8.** Docker-outside-of-Docker (DooD) là gì và rủi ro điển hình của nó?
+**Q8.** What is Docker-outside-of-Docker (DooD) and what is its typical risk?
 
-**Câu 9.** Docker-in-Docker (DinD) có luôn an toàn vì daemon ở bên trong một container khác không?
+**Q9.** Is Docker-in-Docker (DinD) always safe merely because the daemon sits inside another container?
 
-**Câu 10.** Vì sao DinD `privileged` trên host dùng chung khác với DinD nằm trong một VM disposable riêng?
+**Q10.** Why does `privileged` DinD on a shared host differ from DinD inside a dedicated disposable VM?
 
-**Câu 11.** Nếu một Docker daemon ở remote host qua mTLS, người dùng có client cert hợp lệ có tự bị giới hạn quyền chỉ đọc không?
+**Q11.** If a remote Docker daemon uses mTLS, is a user with a valid client cert automatically restricted to read-only access?
 
-**Câu 12.** Docker authorization plugin có thể thay thế toàn bộ VM isolation cho arbitrary untrusted Dockerfile không? Vì sao?
+**Q12.** Can a Docker authorization plugin replace full VM isolation for arbitrary untrusted Dockerfiles? Why or why not?
 
-**Câu 13.** Tên Docker context là `rootless` có đủ chứng minh daemon đang Rootless không?
+**Q13.** Is a Docker context named `rootless` sufficient proof that the daemon is Rootless?
 
-**Câu 14.** Khi điều tra lệnh Docker trong CI, cần kiểm tra những nơi nào để biết endpoint thực?
+**Q14.** When investigating Docker commands in CI, what must you inspect to find the actual endpoint?
 
-**Câu 15.** Vì sao `docker buildx inspect --bootstrap` không nên được coi là thao tác quan sát không làm thay đổi trạng thái?
+**Q15.** Why should `docker buildx inspect --bootstrap` not be considered a state-free read-only audit command?
 
-**Câu 16.** Trong một PR job, Dockerfile có `RUN npm ci`. Vì sao đây là thực thi mã không tin cậy dù final image không có các build scripts?
+**Q16.** In a PR job, a Dockerfile has `RUN npm ci`. Why is this untrusted code execution even though the final image drops build scripts?
 
-**Câu 17.** `RUN --mount=type=secret` bảo đảm điều gì và không bảo đảm điều gì?
+**Q17.** What does `RUN --mount=type=secret` guarantee, and what does it not guarantee?
 
-**Câu 18.** Tại sao không truyền private registry PAT bằng `ARG` hoặc `ENV`?
+**Q18.** Why should private registry PATs never be passed via `ARG` or `ENV`?
 
-**Câu 19.** Có nên cấp registry push token cho pull request từ fork nếu job cần kéo một base image public không?
+**Q19.** Should a fork PR receive a registry push token just because it pulls a public base image?
 
-**Câu 20.** Tại sao `pull_request_target` có rủi ro khi checkout và chạy code của PR head?
+**Q20.** Why is `pull_request_target` risky when checking out and running PR head code?
 
-**Câu 21.** `workflow_run` hoàn thành sau PR validation. Trusted workflow có thể chạy thẳng binary artifact của PR không?
+**Q21.** `workflow_run` runs after PR validation. Can a trusted workflow directly execute a binary artifact produced by the PR?
 
-**Câu 22.** GitHub-hosted ephemeral VM và self-hosted persistent runner khác gì về rủi ro compromise tồn tại giữa jobs?
+**Q22.** How do GitHub-hosted ephemeral VMs and self-hosted persistent runners differ regarding cross-job compromise persistence?
 
-**Câu 23.** Nếu self-hosted runner dùng group `docker` nhưng không có socket mount trong container PR, đã đủ an toàn chưa?
+**Q23.** If a self-hosted runner belongs to the `docker` group without mounting the socket into PR containers, is that automatically safe?
 
-**Câu 24.** Vì sao `docker-container` Buildx driver không tự xóa được quyền API khi CI vẫn điều khiển rootful host daemon?
+**Q24.** Why does the `docker-container` Buildx driver not eliminate API exposure when CI still controls a rootful host daemon?
 
-**Câu 25.** `--allow security.insecure` hoặc `--network host` của BuildKit cần được xem là gì đối với PR?
+**Q25.** How should BuildKit's `--allow security.insecure` or `--network host` be treated for PRs?
 
-**Câu 26.** Tại sao cache registry do PR được phép ghi không nên làm `--cache-from` cho release một cách vô điều kiện?
+**Q26.** Why must a registry cache writable by PRs never be unconditionally used as `--cache-from` for releases?
 
-**Câu 27.** Khi nào một artifact/digest được coi là đủ tin để deploy?
+**Q27.** When is an artifact/digest trusted enough to deploy?
 
-**Câu 28.** Một image có SBOM/signature hợp lệ nhưng ký ngay trên PR runner có production signing identity: đâu là lỗi kiến trúc?
+**Q28.** An image has a valid SBOM/signature, yet was signed directly on a PR runner holding the production signing identity: what is the architectural flaw?
 
-**Câu 29.** Một runner non-root có route vào production VPC và cloud service account. VM isolation có tự ngăn data exfiltration ra khỏi VM không?
+**Q29.** A non-root runner can route to the production VPC and access a cloud service account. Does VM isolation prevent data exfiltration from the VM?
 
-**Câu 30.** Vì sao tách Linux UID trên cùng host chưa đủ nếu mọi user có quyền cùng một Docker daemon?
+**Q30.** Why is separating Linux UIDs on one host insufficient if every user can call the same Docker daemon?
 
-**Câu 31.** Nếu có lỗi `permission denied` khi PR gọi `docker.sock`, cách xử lý an toàn ở cấp thiết kế là gì?
+**Q31.** On encountering `permission denied` when a PR calls `docker.sock`, what is the safe architectural fix?
 
-**Câu 32.** Tại sao chạy `docker system prune -a --volumes` ngay khi nghi bị tấn công là sai?
+**Q32.** Why is running `docker system prune -a --volumes` immediately upon suspected compromise wrong?
 
-**Câu 33.** Nếu registry token bị lộ qua image history/provenance, chỉ xóa tag rồi tiếp tục CI có đủ không?
+**Q33.** If a registry token leaked via image history/provenance, is deleting the tag and resuming CI enough?
 
-**Câu 34.** Khi một CI runner bị nghi compromise, vì sao nên re-provision VM thay vì chỉ xóa workspace?
+**Q34.** When a CI runner is suspected compromised, why re-provision the VM instead of only wiping the workspace?
 
-**Câu 35.** Nêu ba quyền mà PR job thường **không được nhận**.
+**Q35.** Name three privileges a PR job must normally **never receive**.
 
-**Câu 36.** Nêu ít nhất năm bằng chứng trước khi cho phép một runner xử lý arbitrary PR Docker build.
+**Q36.** List at least five pieces of evidence to verify before letting a runner handle arbitrary PR Docker builds.
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. UID của CI process không hạn chế requests mà rootful Docker daemon sẽ thực thi khi process có quyền API; daemon vẫn có quyền host cao.
-2. Unix socket giao tiếp Docker Engine API; CLI gửi HTTP API requests tới `dockerd`, không trực tiếp tự tạo container.
-3. Quyền gọi rootful Docker API cho khả năng tạo containers và mount host tài nguyên nhạy cảm, tương đương nhiều tác vụ host root.
-4. Không. `:ro` là read-only filesystem mount, không phải quyền read-only trên Docker API protocol.
-5. Containers, host bind mounts, volumes, images, networks, Docker cache, registry credentials hoặc các jobs khác.
-6. `USER` đổi process UID; `userns-remap` map container UID nhưng daemon vẫn rootful; Rootless chạy daemon/containers không cần host root.
-7. Không. Người có socket rootless vẫn quản lý resources của daemon/user; PR có thể đọc/đổi cache/volumes/secrets cùng user.
-8. Docker CLI của job dùng **daemon host** qua mounted socket; rủi ro cấp quyền điều khiển host rootful daemon cho untrusted code.
-9. Không. DinD classic có thể cần `privileged` và chia host kernel; phải đánh giá parent host/VM.
-10. VM disposable có boundary kernel/host resources riêng và được hủy sau job; privileged DinD trên shared host có thể đe dọa các workloads khác.
-11. Không. TLS xác thực/mã hóa transport; authenticated client có thể có quyền API rất rộng nếu không có authorization phù hợp.
-12. Không nên xem nó là thay thế. Authorization phải bao phủ đúng API paths/protocols và không loại bỏ arbitrary build code trong builder.
-13. Không. Context là nhãn. Dùng daemon `SecurityOptions`, endpoint và host identity để xác minh.
-14. Docker context, `DOCKER_HOST`/`DOCKER_CONTEXT`, explicit flags, Buildx builder selection, credential/SSH/TLS paths và CI job environment.
-15. `--bootstrap` có thể khởi động builder/create state; audit read-only nên dùng `inspect` không bootstrap.
-16. Package lifecycle scripts hoặc build tooling của PR/dependencies có thể chạy trong builder ngay tại build time và truy cập tài nguyên được cấp.
-17. Secret xuất hiện tạm ở bước `RUN`, không tự tồn tại trong final image; `RUN` được cấp secret vẫn có thể đọc/in/gửi nó ra ngoài.
-18. `ARG` có thể lộ qua history/provenance, `ENV` tồn tại trong image config; dùng BuildKit secret mounts trong trusted build.
-19. Không. Base image public không cần credential push; PR chỉ cần quyền đọc tối thiểu nếu thực sự cần.
-20. Workflow privileged có thể được cấp secrets/token ghi của base repo, còn PR head chứa mã do fork kiểm soát.
-21. Không. Artifact PR là untrusted input; cần schema/identity verification và thường build lại approved commit trong trusted job.
-22. Ephemeral VM giảm persistence/cross-job contamination; self-hosted shared runner có thể giữ process, disks, sockets, tokens sau job.
-23. Không. Group Docker trên host là quyền mạnh nếu job có đường tới socket/API; phải audit runner host và mọi access path.
-24. Driver builder container không tự ngăn CLI thực hiện Docker API calls khác tới cùng rootful daemon.
-25. Dangerous entitlements cần review và sandbox isolation; không bật tự động để build PR thành công.
-26. PR có thể ghi cached binaries/intermediate outputs, tạo cache poisoning/cross-trust contamination; tách write scopes và verify.
-27. Từ approved commit trên trusted builder; digest được verify cùng signer/builder/source/workflow policy, tests/scan và deployment approval.
-28. Signing identity được cấp cho untrusted job, kẻ gửi PR có thể khiến artifact của họ được ký đúng credential; phải chỉ sign từ trusted release.
-29. Không. Job vẫn có thể truy cập production resources qua network/credential đã cấp; phải hạn chế network và identity.
-30. Tất cả vẫn điều khiển cùng daemon rootful và các tài nguyên mà nó quản lý; UID separation không tạo Docker API isolation.
-31. Không cấp quyền rộng; dùng isolated VM/daemon của PR hoặc build service có trust boundary đúng, giữ protected host socket inaccessible.
-32. Có thể xóa data/cache/forensic evidence của jobs khác, không chứng minh host đã sạch; cần isolate, evidence và re-provision theo runbook.
-33. Không. Revoke/rotate token, điều tra image layers/cache/provenance/logs/registry usage, rebuild artifact sạch và sửa secret injection.
-34. Arbitrary code có thể để lại process, images, mounts, system/user persistence hoặc credential cache ngoài workspace; VM mới có baseline rõ hơn.
-35. Production Docker socket/API, deploy/registry push/signing credentials và quyền tới production/internal networks.
-36. Runner VM identity/lifecycle, Docker context/server/backend, socket/access permissions, builder driver/endpoint, secrets/network scopes, cache rights, workflow trigger/permissions, teardown evidence.
+1. The CI process UID does not restrict requests the rootful Docker daemon executes once the process can call the API; the daemon retains full host power.
+2. A Unix socket speaking the Docker Engine API; the CLI sends HTTP API requests to `dockerd` rather than creating containers directly.
+3. Calling a rootful Docker API permits creating containers and mounting sensitive host paths, equivalent to host root operations.
+4. No. `:ro` is a filesystem mount flag, not read-only authorization on the Docker API protocol.
+5. Other containers, host bind mounts, volumes, images, networks, Docker caches, registry credentials, or concurrent jobs.
+6. `USER` sets process UID; `userns-remap` remaps container UIDs while the daemon remains rootful; Rootless runs daemon and containers without host root.
+7. No. Controlling the rootless socket controls all resources of that user/daemon; PRs can read/alter caches, volumes, and secrets under that user.
+8. Job's Docker CLI uses the **host daemon** via mounted socket; risk of giving untrusted code control over the rootful host daemon.
+9. No. Classic DinD often needs `privileged` and shares the host kernel; inspect the parent host/VM.
+10. A disposable VM has its own kernel/host boundary and is destroyed post-job; privileged DinD on a shared host threatens co-hosted workloads.
+11. No. TLS authenticates and encrypts transport; an authenticated client can hold full API rights without fine-grained authorization.
+12. Do not treat it as a full replacement. Authorization must cover all API paths/protocols and still does not contain arbitrary build execution inside the builder.
+13. No. Context is a name. Inspect daemon `SecurityOptions`, endpoint, and host identity.
+14. Docker context, `DOCKER_HOST`/`DOCKER_CONTEXT`, explicit flags, Buildx builder selection, credential/SSH/TLS paths, and CI job env.
+15. `--bootstrap` can start a builder and create state; read-only audits should use plain `inspect`.
+16. Package lifecycle scripts or build tooling from the PR/dependencies execute inside the builder at build time and can access granted resources.
+17. The secret is mounted temporarily in `RUN` and excluded from final layers automatically; `RUN` code with the mount can still read/print/exfiltrate it.
+18. `ARG` can leak via history/provenance, `ENV` persists in image config; use BuildKit secret mounts in trusted builds.
+19. No. Public base images require no push credentials; PRs need at most minimal read permissions if required.
+20. The privileged workflow can receive base-repo secrets/write tokens while the PR head contains fork-controlled code.
+21. No. PR artifacts are untrusted input; validate schema/identity and typically rebuild the approved commit in a trusted job.
+22. Ephemeral VMs limit persistence/cross-job contamination; persistent self-hosted runners can retain processes, disks, sockets, and tokens across jobs.
+23. No. Host `docker` group membership is powerful if jobs can reach the socket/API; audit the runner host and all access paths.
+24. A builder container driver does not stop the CLI from sending other Docker API requests to the same rootful daemon.
+25. Dangerous entitlements requiring review and sandbox isolation; never enable blindly to make PRs pass.
+26. PRs can poison cached binaries/intermediate outputs, causing cross-trust contamination; isolate write scopes and verify.
+27. Built from an approved commit on a trusted builder; digest verified against signer/builder/source/workflow policy, tests/scans, and deploy approval.
+28. Granting signing identity to an untrusted job lets PR authors get their own artifacts signed legitimately; sign strictly inside trusted releases.
+29. No. The job can still access production resources via granted networks/credentials; restrict network egress and identities.
+30. All users still control the same rootful daemon and everything it manages; UID separation does not isolate the Docker API.
+31. Never widen permissions; use an isolated PR VM/daemon or a build service with proper trust boundaries while keeping protected host sockets unreachable.
+32. It can destroy other jobs' data/caches/forensic evidence without proving the host is clean; isolate, gather evidence, and re-provision per runbook.
+33. No. Revoke/rotate token, audit image layers/cache/provenance/logs/registry usage, rebuild cleanly, and fix secret injection.
+34. Arbitrary code can leave background processes, images, mounts, system/user persistence, or credential caches outside the workspace; a fresh VM provides a clean baseline.
+35. Production Docker socket/API, deploy/registry-push/signing credentials, and access to production/internal networks.
+36. Runner VM identity/lifecycle, Docker context/server/backend, socket/access permissions, builder driver/endpoint, secret/network scopes, cache rights, workflow triggers/permissions, and teardown evidence.
 
-## 27. Bài tập tình huống tổng hợp
+## 27. Comprehensive Case Studies
 
-### Tình huống A — “Read-only Docker socket”
+### Case A — "Read-Only Docker Socket"
 
-Một maintainer thêm `:ro` cho Docker socket volume rồi tuyên bố public PR giờ chỉ được xem containers trên production host.
+A maintainer adds `:ro` to a Docker socket volume mount and claims public PRs can now only view containers on the production host.
 
-**Phân tích:** Sai. Nếu PR process có thể kết nối socket, nó vẫn gửi Docker API requests; mount mode không định nghĩa API authorization. Cần **loại access path** tới production daemon, không “chứng minh” bằng cách thử gửi destructive requests.
+**Analysis:** False. If the PR process can connect to the socket, it can still send mutating Docker API requests; mount mode does not define API authorization. **Remove the access path** to the production daemon—do not "prove" it by sending destructive requests.
 
-### Tình huống B — “Rootless thì chia cho tất cả”
+### Case B — "Rootless Shared by Everyone"
 
-Team cấu hình rootless daemon dùng chung một user host cho PR và release. PR không có host root nhưng có thể đọc image cache và CI credential files trong workspace user.
+A team sets up one rootless daemon under one host user shared by PRs and releases. PRs lack host root, yet can read image caches and CI credential files inside the user's workspace.
 
-**Phân tích:** Rootless giảm quyền daemon với host root, nhưng **không phân tách tenants dùng chung user/daemon**. Phải tách user/socket/workspace hoặc mạnh hơn, VM/builder riêng cho PR; release secrets không có trên PR host.
+**Analysis:** Rootless limits daemon privileges relative to host root, yet **does not isolate tenants sharing one user/daemon**. Separate users/sockets/workspaces—or better, separate VMs/builders for PRs—and keep release secrets off PR hosts.
 
-### Tình huống C — “DinD đã bên trong container”
+### Case C — "DinD Is Already Inside a Container"
 
-GitLab self-hosted runner bật privileged Docker-in-Docker trên máy cũng chạy database nội bộ, nhận PR từ contributors bên ngoài.
+A self-hosted GitLab runner enables privileged Docker-in-Docker on a machine also running an internal database, accepting external contributor PRs.
 
-**Phân tích:** Mô hình này vẫn nguy hiểm vì privileged nested environment có thể ảnh hưởng shared host/kernel. Chuyển PR jobs sang isolated ephemeral VM, bỏ production connectivity/secrets; chỉ dùng DinD theo policy đã đánh giá.
+**Analysis:** Still dangerous because privileged nested execution can impact the shared host/kernel. Move PR jobs to isolated ephemeral VMs with no production connectivity/secrets; allow DinD only under assessed policy.
 
-### Tình huống D — “Không cần socket, nhưng có remote Docker cert”
+### Case D — "No Socket, Just a Remote Docker Cert"
 
-CI workflow không mount `docker.sock` nhưng được cấp mTLS client certificate để kết nối rootful Docker daemon quản lý production services.
+A CI workflow mounts no `docker.sock`, yet receives an mTLS client certificate connecting to the rootful Docker daemon managing production services.
 
-**Phân tích:** Vẫn có privileged API access qua **remote endpoint**. TLS bảo vệ đường truyền và identity, không làm API read-only. Hãy thu hồi quyền đó khỏi PR job, dùng builder isolation và xoay vòng credential nếu có nguy cơ lộ.
+**Analysis:** Still privileged API access via a **remote endpoint**. TLS protects transport and identity without making the API read-only. Remove that credential from PR jobs, isolate builders, and rotate the credential if exposure is possible.
 
-### Tình huống E — “PR cache giúp release nhanh”
+### Case E — "PR Cache Speeds Up Releases"
 
-Untrusted PR được push cache vào `registry/team/app:release-cache`, còn job release từ `main` dùng chính ref này làm `--cache-from` và push image sau khi tests tối thiểu pass.
+Untrusted PRs push cache to `registry/team/app:release-cache`, and the `main` release job pulls that exact ref via `--cache-from` and pushes images after minimal tests pass.
 
-**Phân tích:** Cache đang vượt trust boundary. Hạn chế cache write của PR, tách namespace, xem lại materials/build outputs và rebuild trusted artifact khi có dấu hiệu poisoning.
+**Analysis:** Cache crosses a trust boundary. Revoke PR cache write rights, split namespaces, inspect materials/build outputs, and rebuild trusted artifacts if poisoning is suspected.
 
-### Tình huống F — “GitHub Actions của base repo có secrets”
+### Case F — "Base-Repo GitHub Actions Holds Secrets"
 
-Workflow `pull_request_target` checkout commit của fork rồi thực thi `npm ci`/`docker buildx build` bằng token có quyền publish. Không có Docker socket production.
+A `pull_request_target` workflow checks out a fork commit and runs `npm ci`/`docker buildx build` with a publishing token. No production Docker socket is present.
 
-**Phân tích:** Dù không có privileged host socket, **secrets và release quyền vẫn bị cấp cho mã untrusted**. Chuyển build/test sang `pull_request` isolated no secrets; privileged workflow chỉ xử lý metadata đã validate hoặc release sau merge.
+**Analysis:** Even without a privileged host socket, **secrets and release rights were exposed to untrusted code**. Move build/test to an isolated secret-free `pull_request` workflow; privileged workflows should process only validated metadata or post-merge releases.
 
-### Tình huống G — “Tag được ký nên hợp lệ”
+### Case G — "Tag Is Signed So It Must Be Valid"
 
-PR runner có registry push token và signing key, tạo image với payload độc hại rồi ký và đẩy tag release.
+A PR runner holds a registry push token and signing key, builds an image with a malicious payload, signs it, and pushes a release tag.
 
-**Phân tích:** Signature không bù cho sai ranh giới cấp quyền ký. Chỉ cấp signing identity trên trusted release builder từ approved commit, verify provenance/source/builder and digest ở deploy.
+**Analysis:** A signature cannot compensate for misplaced signing authority. Grant signing identities only to trusted release builders operating on approved commits, and verify provenance/source/builder and digest at deployment.
 
-## Tài liệu tham khảo chính thức và chuyên sâu
+## Official and In-Depth References
 
-Những nguồn sau dùng để đối chiếu định nghĩa, giới hạn và khuyến nghị bảo mật. **Tài liệu Docker, GitHub, GitLab và các runner providers thay đổi theo phiên bản**, nên cần xác nhận môi trường thực khi biến ví dụ thành chính sách production.
+These sources define terms, limitations, and security recommendations. **Docker, GitHub, GitLab, and runner provider documentation changes across versions**, so verify against your live environment when turning examples into production policy.
 
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): đặc quyền daemon/API, namespace và các lớp container isolation.
-- [Docker Docs — Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): SSH, mTLS, client certificate và bảo vệ daemon endpoint.
-- [Docker Docs — Configure remote access for Docker daemon](https://docs.docker.com/engine/daemon/remote-access/): quyền API cao, nguy cơ khi expose TCP, TLS/SSH.
-- [Docker Docs — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): quyền group `docker` tương đương root trên host.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): chạy daemon và containers dưới host user không có quyền root.
-- [Docker Docs — Rootless troubleshooting/limitations](https://docs.docker.com/engine/security/rootless/troubleshoot/): feature support, cgroup, network và kernel restrictions.
-- [Docker Docs — Isolate containers with userns-remap](https://docs.docker.com/engine/security/userns-remap/): remap UID, daemon vẫn rootful và giới hạn.
-- [Docker Docs — Access authorization plugin](https://docs.docker.com/engine/extend/plugins_authorization/): API authorization và những đường kiểm tra không bao phủ đầy đủ.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): chọn đúng daemon và phân biệt endpoints.
-- [Docker Docs — Docker Buildx builders](https://docs.docker.com/build/builders/): kiến trúc builder và các drivers.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret và SSH mounts.
-- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `ARG`, `ENV` và nguyên nhân không dùng làm secrets.
-- [Docker Docs — Build cache backends](https://docs.docker.com/build/cache/backends/): cache exporters, intermediate layers và dữ liệu nhạy cảm.
-- [Docker Docs — Cache management with GitHub Actions](https://docs.docker.com/build/ci/github-actions/cache/): `type=gha`, cache scopes và quyền write theo event.
-- [Docker Docs — Docker Build GitHub Actions](https://docs.docker.com/build/ci/github-actions/): Buildx, workflows và publish pipeline.
-- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance theo image digest và exporter.
-- [GitHub Docs — Secure use reference for Actions](https://docs.github.com/en/actions/reference/security/secure-use): untrusted PR, self-hosted runner, `workflow_run` và action pinning.
-- [GitHub Docs — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): base-repo privileged context và rủi ro chạy mã fork.
-- [GitHub Docs — Disabling or limiting GitHub Actions for your organization](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization): kiểm soát việc sử dụng self-hosted runners.
-- [GitLab Docs — Using Docker-in-Docker with GitLab CI](https://docs.gitlab.com/ci/docker/using_docker_in_docker/): DinD runners, TLS và privileged service trade-offs.
-- [GitLab Runner Docs — Security](https://docs.gitlab.com/runner/security/): nguy cơ Docker socket/privileged runners và CI isolation.
-- [OpenSSF — SLSA Specification](https://slsa.dev/spec/): evidence về build platform, provenance và trust model.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): daemon/API privileges, namespaces, and container isolation layers.
+- [Docker Docs — Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): SSH, mTLS, client certificates, and securing daemon endpoints.
+- [Docker Docs — Configure remote access for Docker daemon](https://docs.docker.com/engine/daemon/remote-access/): broad API privileges and risks of exposing TCP, TLS/SSH.
+- [Docker Docs — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): root-equivalent privileges of the `docker` group.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): running daemon and containers under an unprivileged host user.
+- [Docker Docs — Rootless troubleshooting/limitations](https://docs.docker.com/engine/security/rootless/troubleshoot/): feature support, cgroup, network, and kernel restrictions.
+- [Docker Docs — Isolate containers with userns-remap](https://docs.docker.com/engine/security/userns-remap/): UID remapping while the daemon remains rootful, and its limits.
+- [Docker Docs — Access authorization plugin](https://docs.docker.com/engine/extend/plugins_authorization/): API authorization and endpoints/protocols not fully covered.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): selecting the right daemon and distinguishing endpoints.
+- [Docker Docs — Docker Buildx builders](https://docs.docker.com/build/builders/): builder architecture and drivers.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): BuildKit secret and SSH mounts.
+- [Docker Docs — Build variables](https://docs.docker.com/build/building/variables/): `ARG`, `ENV`, and why never to use them for secrets.
+- [Docker Docs — Build cache backends](https://docs.docker.com/build/cache/backends/): cache exporters, intermediate layers, and sensitive data.
+- [Docker Docs — Cache management with GitHub Actions](https://docs.docker.com/build/ci/github-actions/cache/): `type=gha`, cache scopes, and event-based write rights.
+- [Docker Docs — Docker Build GitHub Actions](https://docs.docker.com/build/ci/github-actions/): Buildx, workflows, and publish pipelines.
+- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance per image digest and exporter.
+- [GitHub Docs — Secure use reference for Actions](https://docs.github.com/en/actions/reference/security/secure-use): untrusted PRs, self-hosted runners, `workflow_run`, and action pinning.
+- [GitHub Docs — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): privileged base-repo context and risks of running fork code.
+- [GitHub Docs — Disabling or limiting GitHub Actions for your organization](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization): controlling self-hosted runner usage.
+- [GitLab Docs — Using Docker-in-Docker with GitLab CI](https://docs.gitlab.com/ci/docker/using_docker_in_docker/): DinD runners, TLS, and privileged service trade-offs.
+- [GitLab Runner Docs — Security](https://docs.gitlab.com/runner/security/): Docker socket/privileged runner risks and CI isolation.
+- [OpenSSF — SLSA Specification](https://slsa.dev/spec/): build platform evidence, provenance, and trust models.
 
-**Kết luận:** **Bảo vệ Docker daemon trước CI không tin cậy là bài toán phân tách đặc quyền, không phải chỉ sửa quyền một file socket.** Với daemon rootful, người điều khiển Docker API thường có khả năng tương đương root trên host; socket `:ro`, process non-root, TLS hay một builder container riêng **không tự giảm quyền API đã được cấp**. Docker Rootless và `userns-remap` giúp giảm một số rủi ro nhưng không thay thế sự cô lập giữa PR và release/production. Hãy chạy mã PR trong **ephemeral VM/runner với daemon hoặc builder riêng**, không có secrets/quyền production, giới hạn network và tách cache. Chỉ phát hành image từ **approved commit trên trusted builder**, với credential ngắn hạn và digest/provenance được verify. Khi có sự cố, cần điều tra **daemon, host, runner, secrets, volumes, cache và artifacts**, không chỉ xóa container của CI job.
-
-
-
-
-
-
-
-
+**Conclusion:** **Protecting the Docker daemon against untrusted CI is a privilege-separation problem, not just tweaking file permissions on a socket.** On rootful daemons, anyone controlling the Docker API effectively holds host-root-equivalent capabilities; `:ro` mounts, non-root processes, TLS, or separate builder containers **do not reduce already-granted API authority**. Docker Rootless and `userns-remap` reduce specific risks without replacing isolation between PRs and releases/production. Run PR code inside **ephemeral VMs/runners with dedicated daemons or builders**, free of production secrets/rights, with restricted egress and separated caches. Release images strictly from **approved commits on trusted builders**, using short-lived credentials and verified digests/provenance. When an incident occurs, investigate **the daemon, host, runner, secrets, volumes, caches, and artifacts** rather than merely deleting a CI job container.

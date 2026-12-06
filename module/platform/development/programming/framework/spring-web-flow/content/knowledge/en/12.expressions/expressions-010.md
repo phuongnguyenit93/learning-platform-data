@@ -1,32 +1,32 @@
-# flowRequestContext, flowExecutionContext và externalContext
+# flowRequestContext, flowExecutionContext, and externalContext
 
-Trong chương **Biểu thức**, ba đối tượng `flowRequestContext`, `flowExecutionContext` và `externalContext` giúp biểu thức trong Spring Web Flow truy cập đúng phần thông tin cần thiết của một lần xử lý. Chúng liên quan chặt chẽ nhưng đại diện cho ba góc nhìn khác nhau: ngữ cảnh của request đang xử lý, trạng thái thực thi flow và môi trường bên ngoài flow như request, session hoặc servlet context.
+In the **Expressions** chapter, three objects—`flowRequestContext`, `flowExecutionContext`, and `externalContext`—help Spring Web Flow expressions access the exact slice of information needed for a processing cycle. They are closely related yet represent three distinct perspectives: the context of the request currently being processed, the state of the running flow execution, and the environment outside the flow such as HTTP requests, sessions, or the servlet context.
 
-Module `SPRING_WEB_FLOW` hướng tới việc mô hình hóa hành trình web nhiều bước qua state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên; tích hợp Spring MVC; kiểm thử và phục hồi luồng khi gặp lỗi. Hiểu ranh giới giữa ba đối tượng này giúp viết expression dễ đọc, giảm phụ thuộc trực tiếp vào Servlet API và tránh lưu nhầm dữ liệu vào scope có vòng đời không phù hợp.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys via states, events, transitions, and subflows; practicing form binding, validation, scope and session management; integrating Spring MVC; and testing and recovering flows when errors occur. Understanding the boundaries among these three objects helps you write readable expressions, reduce direct coupling to the Servlet API, and avoid saving data into scopes with mismatched lifecycles.
 
-## 1. Nhìn nhanh ba đối tượng
+## 1. Quick Overview of the Three Objects
 
-| Đối tượng | Đại diện cho | Dùng khi cần |
+| Object | Represents | Use When You Need To |
 |---|---|---|
-| `flowRequestContext` | Request context của lần xử lý flow hiện tại | Đọc event, state hiện tại, message context, flow scope, request parameters hoặc truy cập execution/external context |
-| `flowExecutionContext` | Thông tin về execution đang chạy | Xem flow definition, execution key, session đang hoạt động và state của flow session |
-| `externalContext` | Môi trường bên ngoài engine flow | Đọc tham số HTTP, request/session/application attributes, thông tin locale, đường dẫn hoặc native request/response khi thực sự cần |
+| `flowRequestContext` | Request context of the current flow processing cycle | Read the current event, current state, message context, flow scope, request parameters, or access the execution/external context |
+| `flowExecutionContext` | Information about the running execution | Inspect the flow definition, execution key, active session, and state of the flow session |
+| `externalContext` | The environment outside the flow engine | Read HTTP parameters, request/session/application attributes, locale info, paths, or native request/response when genuinely needed |
 
-Có thể ghi nhớ theo câu hỏi:
+You can remember them by asking:
 
-- **Request này đang xử lý điều gì?** Dùng `flowRequestContext`.
-- **Lần thực thi flow đang ở đâu và thuộc định nghĩa nào?** Dùng `flowExecutionContext`.
-- **Request web hoặc môi trường container cung cấp dữ liệu gì?** Dùng `externalContext`.
+- **What is this request processing right now?** Use `flowRequestContext`.
+- **Where is the flow execution right now, and which definition does it belong to?** Use `flowExecutionContext`.
+- **What data is provided by the web request or container environment?** Use `externalContext`.
 
-Các tên này thường được cung cấp như biến ngầm định trong biểu thức flow. Chúng không phải các biến nghiệp vụ do ứng dụng tự khai báo trong `flowScope`. Cú pháp truy cập thuộc tính và biểu thức cụ thể phụ thuộc expression language, cấu hình và phiên bản Spring Web Flow.
+These names are typically supplied as implicit variables inside flow expressions. They are not application-declared business variables in `flowScope`. Exact property access and expression syntax depend on the expression language, configuration, and Spring Web Flow version.
 
-## 2. `flowRequestContext`: ngữ cảnh của request hiện tại
+## 2. `flowRequestContext`: Context of the Current Request
 
-`flowRequestContext` đại diện cho `RequestContext` mà Spring Web Flow tạo và sử dụng trong quá trình xử lý một request. Đây là điểm truy cập thuận tiện khi action cần biết sự kiện nào vừa được gửi, flow đang ở state nào, dữ liệu trong các scope ra sao hoặc cần gọi một service dựa trên ngữ cảnh hiện tại.
+`flowRequestContext` represents the `RequestContext` that Spring Web Flow creates and uses while processing a single request. It is a convenient access point when an action needs to know which event just arrived, which state the flow is in, what is in the scopes, or needs to call a service using the current context.
 
-Một request có thể mang event như `continue`, `back`, `confirm` hoặc `cancel`. Flow nhận event, đánh giá transition và thực hiện action tương ứng. Request context giúp action đọc event và truy cập các thành phần liên quan trong cùng lần xử lý.
+A request can carry an event such as `continue`, `back`, `confirm`, or `cancel`. The flow receives the event, evaluates transitions, and runs matching actions. The request context lets the action read the event and access related components within the same processing cycle.
 
-Ví dụ, một action cần ghi nhận event hiện tại cùng state đang hoạt động:
+For example, an action needs to record the current event along with the active state:
 
 ```xml
 <action-state id="recordUserAction">
@@ -35,7 +35,7 @@ Ví dụ, một action cần ghi nhận event hiện tại cùng state đang ho�
 </action-state>
 ```
 
-Trong Java, action có thể nhận `RequestContext`:
+In Java, an action can accept `RequestContext`:
 
 ```java
 public class AuditActions {
@@ -50,30 +50,30 @@ public class AuditActions {
 }
 ```
 
-Đây là ví dụ minh họa cách đọc event và state qua API request context. Việc đăng ký action bean, kiểu trả về và cách tạo `Event` cần phù hợp với phiên bản dự án. Nếu action chỉ cần một vài giá trị, hãy truyền các giá trị đó vào service thay vì để service phụ thuộc toàn bộ `RequestContext`.
+This illustrates reading the event and state via the request context API. Action bean registration, return types, and `Event` construction must match your project's version. If an action only needs a few values, pass those specific values into the service instead of making the service depend on the entire `RequestContext`.
 
-### Những dữ liệu thường lấy từ request context
+### Data Commonly Retrieved from the Request Context
 
-`RequestContext` cung cấp các điểm truy cập hữu ích như:
+`RequestContext` provides useful access points such as:
 
-- Event hiện tại và state hiện tại.
-- Flow execution context đang được xử lý.
-- External context của request.
-- Các scope như `requestScope`, `flashScope`, `viewScope`, `flowScope` và `conversationScope`.
-- Message context để thêm hoặc đọc thông báo validation và lỗi hiển thị.
-- Các tham số request và thông tin điều phối flow theo API của phiên bản.
+- Current event and current state.
+- Flow execution context currently being processed.
+- External context of the request.
+- Scopes such as `requestScope`, `flashScope`, `viewScope`, `flowScope`, and `conversationScope`.
+- Message context for adding or reading validation messages and display errors.
+- Request parameters and flow-coordination info per your version's API.
 
-Ví dụ, action có thể thêm lỗi nghiệp vụ vào message context để view hiện tại hiển thị cho người dùng. Khi validation thất bại và flow vẫn ở view state, thông báo được gắn vào đúng request context để view render lại. Không nên dùng `on-exit` hoặc một state kết thúc để xử lý lỗi validation cần hiển thị ngay trên form.
+For instance, an action can add a business error to the message context so the current view displays it to the user. When validation fails and the flow stays in the view state, messages attach to the current request context for re-rendering. Do not use `on-exit` or an end state to handle validation errors meant to appear directly on the form.
 
-Request context có vòng đời gắn với lần xử lý request. Không giữ tham chiếu `RequestContext` trong singleton service, static field, executor chạy nền hoặc object được lưu lâu trong flow scope. Sau khi request hoàn tất, đối tượng context không còn là một nguồn dữ liệu hợp lệ để sử dụng về sau.
+A request context's lifecycle is bound to a single request processing cycle. Never retain a `RequestContext` reference in a singleton service, static field, background executor, or long-lived object in flow scope. Once the request finishes, the context object is no longer a valid data source for future use.
 
-## 3. `flowExecutionContext`: thông tin về lần thực thi flow
+## 3. `flowExecutionContext`: Information About the Flow Execution
 
-`flowExecutionContext` cung cấp góc nhìn về execution đang chạy. Nó cho phép tìm hiểu flow definition nào đang được thực thi, execution key là gì, flow session nào đang hoạt động và state hiện tại thuộc flow session đó.
+`flowExecutionContext` provides a view of the running execution. It lets you inspect which flow definition is executing, what the execution key is, which flow session is active, and which state belongs to that flow session.
 
-Trong một ứng dụng có subflow, việc phân biệt execution với session rất quan trọng. Một flow execution có thể chứa nhiều flow session theo quan hệ cha-con. Flow cha có thể gọi subflow, subflow thực hiện một phần hành trình rồi trả kết quả cho flow cha. Khi đó, thông tin flow session đang hoạt động giúp xác định state và định nghĩa của phần flow hiện tại.
+In an application with subflows, distinguishing an execution from a session is vital. One flow execution can contain multiple flow sessions in a parent-child hierarchy. A parent flow can invoke a subflow, the subflow runs part of the journey and returns a result to the parent flow. In that situation, the active flow session reveals the state and definition of the currently executing flow segment.
 
-Ví dụ, một action chẩn đoán có thể ghi nhận định danh execution và flow đang hoạt động:
+For example, a diagnostic action can log the active execution and flow identifiers:
 
 ```java
 public void recordExecutionContext(RequestContext context) {
@@ -89,28 +89,28 @@ public void recordExecutionContext(RequestContext context) {
 }
 ```
 
-Đoạn mã minh họa các thông tin thường cần quan sát; kiểu và phương thức truy cập cụ thể phải đối chiếu API của phiên bản Spring Web Flow đang dùng. Tránh ghi execution key hoặc dữ liệu có thể được dùng để tiếp tục flow vào log có phạm vi truy cập rộng. Nếu cần correlation ID cho tracing, hãy dùng mã tương quan riêng được quản lý theo chính sách bảo mật.
+The snippet shows details commonly inspected; exact types and accessor methods must be verified against your Spring Web Flow version's API. Avoid writing execution keys or data that could resume a flow into broadly accessible logs. If a correlation ID is needed for tracing, use a separate correlation ID managed under security policy.
 
-### Execution context khác với request context
+### Execution Context Differs from Request Context
 
-Một execution có thể tồn tại qua nhiều HTTP request. Người dùng có thể nhập form, gửi event `continue`, nhận view kế tiếp rồi gửi event `confirm` ở request sau. Request context được tạo cho từng lần xử lý, còn execution context mô tả lần thực thi flow đang tiếp tục qua những request đó.
+A single execution can span multiple HTTP requests. A user may fill a form, send event `continue`, receive the next view, and send event `confirm` in a later request. A request context is created per processing cycle, whereas an execution context describes the ongoing flow execution across those requests.
 
-Điều này dẫn đến một nguyên tắc: không lưu dữ liệu tạm của một request vào execution context chỉ để giữ nó qua nhiều bước. Dữ liệu nghiệp vụ cần qua nhiều request nên nằm trong scope thích hợp hoặc kho dữ liệu bền vững. Execution context chủ yếu dùng để quan sát và điều phối trạng thái thực thi, không phải một túi chứa dữ liệu tùy ý.
+This yields a clear rule: never store per-request temporary data in the execution context merely to carry it across steps. Business data needed across multiple requests belongs in an appropriate scope or durable data store. The execution context is primarily for observing and coordinating execution state, not an arbitrary data bag.
 
-## 4. `externalContext`: môi trường bên ngoài flow
+## 4. `externalContext`: The Environment Outside the Flow
 
-`externalContext` là lớp trừu tượng để flow truy cập môi trường mà request đến từ đó. Với ứng dụng web Spring MVC thông thường, môi trường này thường được triển khai trên Servlet API. Tuy nhiên, việc dùng abstraction của Spring Web Flow giúp flow definition và action ít phụ thuộc trực tiếp vào `HttpServletRequest`, `HttpSession` hoặc `ServletContext`.
+`externalContext` is the abstraction through which a flow accesses the environment a request arrived from. In typical Spring MVC web applications, that environment is backed by the Servlet API. Using Spring Web Flow's abstraction keeps flow definitions and actions less tightly coupled to `HttpServletRequest`, `HttpSession`, or `ServletContext`.
 
-External context có thể cung cấp các nhóm thông tin như:
+The external context can supply categories of information such as:
 
-- Request parameters do client gửi lên.
-- Request attributes do thành phần web đặt trong request.
-- Session attributes gắn với phiên HTTP.
-- Application attributes thuộc phạm vi ứng dụng/container.
-- Locale, context path, request path và một số thông tin môi trường khác.
-- Native request, response, session hoặc context khi cần tích hợp với API đặc thù của container.
+- Request parameters sent by the client.
+- Request attributes placed on the request by web components.
+- Session attributes tied to the HTTP session.
+- Application attributes scoped to the application/container.
+- Locale, context path, request path, and other environmental details.
+- Native request, response, session, or context when container-specific API integration is required.
 
-Ví dụ, flow có thể đọc một tham số `campaign` để phục vụ việc ghi nhận nguồn truy cập:
+For example, a flow can read a `campaign` parameter for referral tracking:
 
 ```xml
 <action-state id="captureCampaign">
@@ -120,24 +120,24 @@ Ví dụ, flow có thể đọc một tham số `campaign` để phục vụ vi�
 </action-state>
 ```
 
-Đoạn biểu thức minh họa việc đọc tham số request qua external context và lưu vào request scope. Cú pháp truy cập map có thể thay đổi theo expression language; hãy xác nhận cấu hình thực tế. Giá trị do client gửi vẫn là dữ liệu không đáng tin cậy: cần kiểm tra độ dài, định dạng và whitelist trước khi dùng, đặc biệt nếu nó ảnh hưởng tới giá, quyền hoặc hành vi nghiệp vụ.
+The expression illustrates reading a request parameter via the external context and storing it in request scope. Map access syntax can vary by expression language; verify against your actual configuration. Client-supplied values remain untrusted data: validate length, format, and allowlists before use, especially if they affect pricing, permissions, or business behavior.
 
-### Request parameters và request attributes không giống nhau
+### Request Parameters and Request Attributes Are Not the Same
 
-Request parameter thường đến từ query string hoặc form submission. Request attribute được một thành phần phía máy chủ đặt vào request để các thành phần khác cùng request truy cập. Hai loại dữ liệu có nguồn gốc và mức độ tin cậy khác nhau.
+Request parameters typically come from query strings or form submissions. Request attributes are placed on the request by a server-side component so other components in the same request can access them. The two kinds of data have different origins and trust levels.
 
-Ví dụ:
+For example:
 
-- `campaign` từ URL là tham số client gửi; không thể tin cậy để cấp quyền hoặc giảm giá.
-- Một đối tượng người dùng đã xác thực được filter đặt vào request attribute là dữ liệu phía máy chủ cung cấp, nhưng vẫn phải tuân thủ ranh giới bảo mật và hợp đồng của filter đó.
+- `campaign` from the URL is a client-sent parameter; it cannot be trusted to grant privileges or discounts.
+- An authenticated user object placed into a request attribute by a filter is server-provided data, yet still must respect the security boundaries and contract of that filter.
 
-Đừng dùng request parameter để thay thế dữ liệu đã được xác minh từ cơ sở dữ liệu hoặc security context.
+Never use a request parameter to substitute for verified data from a database or security context.
 
-## 5. Truy cập session và application qua external context
+## 5. Accessing Session and Application Maps via External Context
 
-External context có thể cung cấp session map và application map để tương tác với thuộc tính trong môi trường web. Đây là các vùng lưu trữ có phạm vi rộng hơn request hiện tại, vì vậy cần dùng có chủ đích.
+The external context can expose session and application maps for interacting with attributes in the web environment. Because these storage areas outlive the current request, use them intentionally.
 
-Ví dụ khái niệm, một action có thể đọc ngôn ngữ giao diện được lưu trong session:
+Conceptual example where an action reads a UI language stored in the session:
 
 ```java
 public Locale resolveLocale(ExternalContext externalContext) {
@@ -149,36 +149,36 @@ public Locale resolveLocale(ExternalContext externalContext) {
 }
 ```
 
-Tên phương thức và kiểu trả về trong ví dụ cần khớp phiên bản API. Nếu ứng dụng có cơ chế quản lý locale riêng, nên dùng cơ chế đó thay vì tự tạo thêm một nguồn trạng thái cạnh tranh.
+Method names and return types in examples must match your API version. If the application has its own locale management mechanism, use that mechanism rather than creating a competing state source.
 
-Phân biệt session map của external context với `flowScope`:
+Distinguishing the external context's session map from `flowScope`:
 
-| Nơi lưu | Phạm vi chia sẻ | Vòng đời khái quát | Ví dụ |
+| Storage Location | Sharing Scope | General Lifecycle | Example |
 |---|---|---|---|
-| `requestScope` | Một lần xử lý request | Kết thúc cùng request | Giá trị tạm để render view hiện tại |
-| `flowScope` | Một flow execution | Trong suốt lần thực thi flow | Bản nháp form nhiều bước |
-| `conversationScope` | Conversation gồm flow cha và subflow liên quan | Theo vòng đời conversation | Dữ liệu cần chia sẻ giữa flow cha và flow con |
-| HTTP session map | Các request thuộc cùng HTTP session | Đến khi session hết hạn hoặc bị xóa | Locale, tùy chọn giao diện hoặc thông tin phiên phù hợp |
-| Application map | Nhiều request và session trong ứng dụng | Theo vòng đời ứng dụng/container | Cấu hình dùng chung hoặc dữ liệu cache có quản lý |
+| `requestScope` | Single request cycle | Ends with the request | Temporary values for rendering the current view |
+| `flowScope` | One flow execution | Throughout the flow execution | Multi-step form draft |
+| `conversationScope` | Conversation including parent flow and related subflows | Lifecycle of the conversation | Data shared between parent flow and subflows |
+| HTTP session map | Requests sharing the same HTTP session | Until session expires or is invalidated | Locale, UI preferences, or appropriate session info |
+| Application map | Multiple requests and sessions in the app | Application/container lifecycle | Shared configuration or managed cache data |
 
-Không lưu bản nháp riêng của một lần thực thi vào session map nếu `flowScope` đã đáp ứng nhu cầu. Session có thể chứa nhiều flow execution, nhiều tab và nhiều request đồng thời; dùng session map cho dữ liệu thay đổi liên tục có thể tạo xung đột giữa các lần thực thi. Application map không phải nơi lưu dữ liệu người dùng hoặc trạng thái flow.
+Do not store a single execution's draft in the session map when `flowScope` already meets the need. A session can hold multiple flow executions, multiple tabs, and concurrent requests; putting constantly changing execution data in the session map risks collisions across executions. The application map is not a place for per-user data or flow state.
 
-## 6. Khi nào cần native request hoặc response?
+## 6. When Is the Native Request or Response Needed?
 
-`externalContext` có thể cung cấp native request, response hoặc session để tích hợp với thư viện Servlet cụ thể. Đây là lối thoát hữu ích khi cần gọi một API chỉ tồn tại ở container, nhưng làm tăng sự phụ thuộc vào nền tảng web.
+`externalContext` can provide the native request, response, or session to integrate with specific Servlet libraries. This is a useful escape hatch when calling container-only APIs, though it increases coupling to the web platform.
 
-Ví dụ, một thư viện cũ chỉ nhận `HttpServletRequest` có thể cần native request. Trước khi dùng, hãy cân nhắc:
+For example, a legacy library accepting only `HttpServletRequest` may require the native request. Before using it, consider:
 
-- Có thể thay thư viện bằng service nhận dữ liệu độc lập với Servlet API không?
-- Có thể lấy thông tin cần thiết qua abstraction của Spring Web Flow không?
-- Đối tượng native có chỉ được dùng trong request hiện tại không?
-- Việc sử dụng có làm flow khó kiểm thử hoặc khó chạy trong môi trường khác không?
+- Can the library be wrapped behind a service taking Servlet-independent data?
+- Can the needed information be obtained through Spring Web Flow's abstraction?
+- Is the native object used strictly within the current request?
+- Does using it make the flow harder to test or run in other environments?
 
-Không lưu native request/response/session vào `flowScope`, `conversationScope`, singleton bean hoặc dữ liệu bền vững. Chúng gắn với vòng đời của container và request, không phải dữ liệu có thể khôi phục qua lần thực thi khác.
+Never store native request/response/session objects in `flowScope`, `conversationScope`, singleton beans, or persistent storage. They belong to the container and request lifecycle, not state that can be restored in a later execution.
 
-## 7. Kết hợp ba đối tượng trong một action
+## 7. Combining the Three Objects in One Action
 
-Trong một action thực tế, ba đối tượng có thể bổ sung cho nhau. Ví dụ, người dùng mở một flow đăng ký từ URL có tham số `source`. Action cần đọc tham số từ external context, xác định state và execution để ghi nhận telemetry, rồi dùng request context để truy cập flow scope và lưu dữ liệu cần thiết cho bước tiếp theo.
+In a real action, the three objects often complement one another. For instance, a user opens a registration flow from a URL carrying a `source` parameter. The action reads the parameter from the external context, inspects the state and execution for telemetry, and uses the request context to access flow scope and save data needed by the next step.
 
 ```java
 public class RegistrationActions {
@@ -204,9 +204,9 @@ public class RegistrationActions {
 }
 ```
 
-Đây là ví dụ minh họa cách phối hợp API; cần validate/normalize `source` theo quy tắc nghiệp vụ thay vì chỉ cắt độ dài như ví dụ. Nếu telemetry là tác vụ phụ, cần quyết định rõ việc lỗi telemetry có được phép làm flow thất bại hay không. Nếu `source` ảnh hưởng tới ưu đãi hoặc quyền, phải tải và xác minh campaign từ nguồn đáng tin cậy ở service layer.
+This illustrates API coordination; validate/normalize `source` per business rules instead of merely truncating length as in the example. If telemetry is a secondary concern, decide explicitly whether telemetry failures should fail the flow. If `source` influences discounts or permissions, load and verify the campaign from a trusted source in the service layer.
 
-Trong flow definition:
+In the flow definition:
 
 ```xml
 <action-state id="captureRegistrationSource">
@@ -215,95 +215,95 @@ Trong flow definition:
 </action-state>
 ```
 
-Flow expression gọi action với `flowRequestContext`. Action lấy `externalContext` và `flowExecutionContext` từ request context, sau đó ghi dữ liệu cần dùng vào `flowScope`. Cách tổ chức này giữ flow definition ngắn và đặt logic xử lý trong Java, nơi có thể kiểm thử độc lập.
+The flow expression invokes the action with `flowRequestContext`. The action retrieves `externalContext` and `flowExecutionContext` from the request context, then writes needed data into `flowScope`. This organization keeps the flow definition concise and places processing logic in Java, where it can be unit tested independently.
 
-## 8. Ranh giới bảo mật khi đọc external context
+## 8. Security Boundaries When Reading External Context
 
-External context phản ánh dữ liệu từ môi trường web, nhưng không làm cho dữ liệu đó tự động đáng tin cậy. Đặc biệt, request parameters, header, cookie và session attributes cần được đánh giá theo nguồn gốc và cách tạo ra.
+The external context reflects data from the web environment, which does not make that data automatically trustworthy. In particular, request parameters, headers, cookies, and session attributes must be evaluated according to their origin and creation mechanism.
 
-- **Request parameters:** luôn xem là đầu vào không đáng tin cậy. Kiểm tra định dạng, độ dài, tập giá trị hợp lệ và quyền trên tài nguyên được tham chiếu.
-- **Session attributes:** có thể do ứng dụng đặt, nhưng phải kiểm tra kiểu, vòng đời và quyền truy cập. Tránh dùng một thuộc tính session có thể bị client tác động như bằng chứng phân quyền.
-- **Application attributes:** là dữ liệu dùng chung; tránh lưu dữ liệu nhạy cảm theo người dùng hoặc object mutable không có đồng bộ.
-- **Native request/response:** không đưa nội dung nhạy cảm vào log và không giữ tham chiếu sau request.
-- **Flow execution key:** không phải token xác thực hay quyền truy cập. Mọi action vẫn cần kiểm tra danh tính và quyền trên dữ liệu nghiệp vụ.
+- **Request parameters:** always treat as untrusted input. Validate format, length, allowed value sets, and permissions on referenced resources.
+- **Session attributes:** may be set by the application, yet still check type, lifecycle, and access rights. Avoid treating a client-influenced session attribute as proof of authorization.
+- **Application attributes:** shared data; avoid storing user-sensitive data or unsynchronized mutable objects.
+- **Native request/response:** never log sensitive content and never retain references past the request.
+- **Flow execution key:** neither an authentication token nor an authorization grant. Every action must still verify identity and permissions on business data.
 
-Nếu flow dùng Spring Security, hãy để cơ chế security quản lý principal và authorization. Không tự suy ra danh tính từ một request parameter hoặc session attribute tùy ý. Mọi thao tác đọc hoặc ghi hồ sơ cần kiểm tra quyền ở service/domain boundary.
+If the flow uses Spring Security, let the security framework manage principals and authorization. Never infer identity from an arbitrary request parameter or session attribute. Every profile read or write operation must enforce permissions at the service/domain boundary.
 
-## 9. Lỗi thường gặp khi dùng ba context
+## 9. Common Mistakes When Using the Three Contexts
 
-### Dùng request context như một kho lưu trữ lâu dài
+### Treating Request Context as Long-Term Storage
 
-Một action lưu `RequestContext` vào field của singleton bean để dùng ở request sau. Cách làm này vừa sai vòng đời vừa có thể gây race condition giữa người dùng. Chỉ đọc context trong lúc action đang chạy và chuyển các giá trị cần thiết sang DTO hoặc scope phù hợp.
+An action saves `RequestContext` into a singleton bean's field for reuse in a later request. That violates lifecycles and causes race conditions across users. Only read the context while the action runs and transfer needed values into DTOs or appropriate scopes.
 
-### Nhầm execution context với dữ liệu nghiệp vụ
+### Confusing Execution Context with Business Data
 
-`flowExecutionContext` cho biết execution đang ở đâu, nhưng không phải nơi lưu bản nháp đơn hàng, hồ sơ hoặc dữ liệu người dùng. Lưu dữ liệu nghiệp vụ trong scope hoặc repository phù hợp; dùng execution context để quan sát và điều phối.
+`flowExecutionContext` tells you where an execution stands, not where to store order drafts, profiles, or user data. Store business data in appropriate scopes or repositories; use the execution context for observation and coordination.
 
-### Dùng session map thay cho flow scope
+### Using Session Map Instead of Flow Scope
 
-Session map chia sẻ giữa nhiều flow execution trong cùng session. Nếu hai tab cùng sửa một thuộc tính chung như `currentBooking`, dữ liệu có thể ghi đè lẫn nhau. Dữ liệu thuộc một lần thực thi nên ở `flowScope`.
+The session map is shared across multiple flow executions in the same session. If two browser tabs edit a shared attribute like `currentBooking`, data can overwrite each other. Data belonging to a single execution belongs in `flowScope`.
 
-### Tin tưởng request parameter
+### Trusting Request Parameters
 
-Một tham số `customerId` hoặc `price` trong URL không chứng minh người dùng sở hữu khách hàng hoặc được phép dùng mức giá đó. Tải dữ liệu từ nguồn đáng tin cậy và kiểm tra quyền trong service layer.
+A `customerId` or `price` parameter in the URL does not prove the user owns that customer or is eligible for that price. Load data from a trusted source and check permissions in the service layer.
 
-### Truy cập native API ở quá nhiều nơi
+### Accessing Native APIs in Too Many Places
 
-Nếu mọi action đều ép kiểu native request để lấy dữ liệu, flow trở nên gắn chặt với Servlet container và khó kiểm thử. Đóng gói tích hợp ở một adapter hoặc service, chỉ lấy những giá trị cần thiết.
+If every action casts the native request to pull data, the flow becomes tightly bound to the Servlet container and hard to test. Encapsulate integration inside an adapter or service, extracting only required values.
 
-### Log toàn bộ context để debug
+### Logging the Entire Context for Debugging
 
-Context có thể chứa tham số, session attributes, execution key và dữ liệu nghiệp vụ. Không serialize toàn bộ context hoặc ghi dump vào log. Chọn các trường không nhạy cảm như flow ID, state ID, event ID và correlation ID.
+A context can hold parameters, session attributes, execution keys, and business data. Never serialize the entire context or dump it into logs. Log only non-sensitive fields such as flow ID, state ID, event ID, and correlation ID.
 
-## 10. Kiểm thử các context
+## 10. Testing the Contexts
 
-Kiểm thử cần xác nhận action đọc đúng nguồn dữ liệu, dùng đúng vòng đời và không rò rỉ giữa các execution. Không chỉ kiểm thử expression chạy thành công; cần thử dữ liệu thiếu, sai kiểu và trạng thái session thay đổi.
+Tests should verify that actions read from the right data source, honor lifecycles, and avoid leaking across executions. Do not only test that expressions succeed; test missing data, wrong types, and changing session state.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Request có event hợp lệ | `flowRequestContext` cung cấp event và state dự kiến |
-| Request validation lỗi | Message context giữ lỗi cần hiển thị; flow ở đúng view state |
-| Flow có subflow đang hoạt động | Execution context xác định đúng active session và flow/state hiện tại |
-| Hai execution trong cùng HTTP session | Dữ liệu `flowScope` không bị trộn giữa hai execution |
-| Request parameter bị thiếu hoặc sai định dạng | Action dùng giá trị mặc định hoặc trả lỗi theo hợp đồng |
-| Session attribute không tồn tại hoặc sai kiểu | Action xử lý an toàn, không ném lỗi ngoài dự kiến |
-| Session hết hạn | Không dựa vào dữ liệu session cũ; flow được xử lý theo chính sách hết hạn |
-| Native request không khả dụng trong test | Adapter có thể được mock hoặc test qua abstraction phù hợp |
+| Request with valid event | `flowRequestContext` provides expected event and state |
+| Request with validation error | Message context retains errors to display; flow stays in the right view state |
+| Flow with active subflow | Execution context identifies the right active session and current flow/state |
+| Two executions in the same HTTP session | `flowScope` data does not mix between executions |
+| Missing or malformed request parameter | Action uses default or returns error per contract |
+| Missing or wrong-type session attribute | Action handles safely without unexpected exceptions |
+| Expired session | Does not rely on stale session data; flow handles expiration per policy |
+| Native request unavailable in test | Adapter can be mocked or tested via an appropriate abstraction |
 
-Có thể dùng test support của Spring Web Flow để khởi chạy flow và gửi event, sau đó kiểm tra state và scope. Với action Java, unit test có thể mock `RequestContext`, `ExternalContext` hoặc service phụ thuộc. Khi test session và request maps, tạo các map độc lập cho từng execution để phát hiện lỗi dùng chung dữ liệu ngoài ý muốn.
+You can use Spring Web Flow's test support to launch flows and send events, then assert states and scopes. For Java actions, unit tests can mock `RequestContext`, `ExternalContext`, or dependent services. When testing session and request maps, create independent maps per execution to catch unintended data sharing bugs.
 
-Ví dụ các điều cần xác minh (mã giả):
+Example assertions to verify (pseudocode):
 
 ```java
-// Request có source=partner: giá trị được lưu trong flow scope.
+// Request with source=partner: value is saved in flow scope.
 assertThat(flow.currentState()).isEqualTo("enterRegistrationDetails");
 assertThat(flow.flowScope().get("registrationSource"))
         .isEqualTo("partner");
 
-// Execution thứ hai không được nhận dữ liệu flow scope của execution thứ nhất.
+// Second execution must not receive flow scope data from the first execution.
 assertThat(secondFlow.flowScope().contains("registrationSource"))
         .isFalse();
 ```
 
-Các lời gọi `flow.currentState()` và `flow.flowScope()` là ký hiệu giả lập cho API kiểm thử; hãy dùng API test support của phiên bản dự án. Ngoài kiểm thử flow, nên có kiểm thử service để bảo đảm authorization và validation được thực hiện dù action được gọi từ một đường khác.
+`flow.currentState()` and `flow.flowScope()` are illustrative pseudocode for the testing API; use the test support API matching your project's version. Alongside flow tests, include service tests to guarantee authorization and validation run even if an action is invoked via another path.
 
-## 11. Checklist chọn đúng context
+## 11. Checklist for Choosing the Right Context
 
-Trước khi viết expression hoặc action, hãy tự hỏi:
+Before writing an expression or action, ask yourself:
 
-1. Tôi cần dữ liệu của request hiện tại, metadata của execution hay dữ liệu từ môi trường web?
-2. Dữ liệu có thể tồn tại qua nhiều request không? Nếu có, scope nào phản ánh đúng vòng đời?
-3. Dữ liệu đến từ client, ứng dụng hay container? Mức độ tin cậy và kiểm tra cần thiết là gì?
-4. Action có cần toàn bộ `RequestContext` hay chỉ một vài giá trị đơn giản?
-5. Có thể dùng abstraction của Spring Web Flow thay vì native Servlet API không?
-6. Dữ liệu có bị chia sẻ giữa nhiều tab hoặc flow execution trong cùng session không?
-7. Có log hoặc lưu giữ tham chiếu context vượt quá vòng đời request không?
-8. Kiểm thử đã bao phủ dữ liệu thiếu, session hết hạn, subflow và nhiều execution đồng thời chưa?
+1. Do I need data from the current request, execution metadata, or web environment data?
+2. Can this data survive across multiple requests? If so, which scope matches that lifecycle?
+3. Does the data originate from the client, the application, or the container? What trust level and validation are required?
+4. Does the action need the entire `RequestContext` or just a few simple values?
+5. Can I use Spring Web Flow's abstraction instead of native Servlet APIs?
+6. Might this data be shared across multiple tabs or flow executions in the same session?
+7. Am I logging or retaining context references past the request lifecycle?
+8. Do tests cover missing data, expired sessions, subflows, and concurrent executions?
 
-Chọn context theo trách nhiệm giúp expression dễ hiểu và tránh vô tình biến session hoặc execution metadata thành kho dữ liệu nghiệp vụ.
+Choosing contexts by responsibility keeps expressions clear and prevents accidentally turning sessions or execution metadata into business data stores.
 
-## Kết luận
+## Conclusion
 
-`flowRequestContext` đại diện cho request đang xử lý và cung cấp quyền truy cập tới event, state, scope, message context cùng các context liên quan. `flowExecutionContext` mô tả lần thực thi flow, giúp quan sát định nghĩa, execution key và flow session đang hoạt động. `externalContext` là abstraction cho môi trường bên ngoài như request parameters, request/session/application maps và native web objects.
+`flowRequestContext` represents the request currently being processed and grants access to events, states, scopes, message context, and related contexts. `flowExecutionContext` describes the flow execution, allowing inspection of the definition, execution key, and active flow session. `externalContext` abstracts the outer environment such as request parameters, request/session/application maps, and native web objects.
 
-Hãy dùng request context để xử lý công việc của request hiện tại, execution context để quan sát và điều phối trạng thái flow, external context để đọc môi trường web có kiểm soát. Lưu dữ liệu theo scope có vòng đời phù hợp, xác minh mọi đầu vào từ client và giới hạn việc truy cập native API. Những ranh giới này giúp flow tích hợp tốt với Spring MVC mà vẫn dễ kiểm thử, bảo trì và phục hồi khi request hoặc session gặp lỗi.
+Use the request context to handle work for the current request, the execution context to observe and coordinate execution state, and the external context to read the web environment in a controlled manner. Store data in scopes with matching lifecycles, validate all client input, and limit native API access. These boundaries help flows integrate cleanly with Spring MVC while staying easy to test, maintain, and recover when requests or sessions fail.

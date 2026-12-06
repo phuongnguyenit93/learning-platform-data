@@ -1,22 +1,22 @@
-# Khai báo chủ sở hữu, loại và giai đoạn vòng đời phần mềm
+# Declaring Software Owner, Type, and Lifecycle Stage
 
-> **Chương: Mô hình hệ thống.** Trong **DEVOPS_BACKSTAGE**, Software Catalog cung cấp một bản đồ có cấu trúc về service, API, tài nguyên và các nhóm chịu trách nhiệm. Ba thuộc tính `spec.owner`, `spec.type` và `spec.lifecycle` giúp trả lời ba câu hỏi nền tảng: ai chịu trách nhiệm, thành phần này thuộc loại nào và nó đang ở giai đoạn nào trong vòng đời. Khai báo nhất quán ba thuộc tính này làm cho Catalog hữu ích hơn trong khám phá, quản trị và tự phục vụ DevOps.
+> **Chapter: System Model.** In **DEVOPS_BACKSTAGE**, the Software Catalog provides a structured map of services, APIs, resources, and responsible teams. The three properties `spec.owner`, `spec.type`, and `spec.lifecycle` answer three foundational questions: who is responsible, what kind of component is this, and what stage of its lifecycle is it in. Consistently declaring these three properties makes the Catalog more useful for discovery, governance, and DevOps self-service.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa và cách khai báo `owner`, `type`, `lifecycle` trong entity descriptor.
-2. Tham chiếu đúng Group hoặc User làm chủ sở hữu bằng entity reference.
-3. Phân biệt owner của entity với người tạo file, người commit code và quyền truy cập hệ thống.
-4. Thiết kế quy ước type/lifecycle nhất quán cho Catalog.
-5. Phân biệt lifecycle metadata với health, trạng thái deployment và tiến độ release.
-6. Kiểm tra quan hệ ownership, phát hiện owner không tồn tại và sửa dữ liệu có kiểm soát.
-7. Áp dụng metadata cho Component và hiểu khi nào API, Resource, System cũng cần owner.
+1. Explain the meaning and declaration of `owner`, `type`, and `lifecycle` in an entity descriptor.
+2. Correctly reference a Group or User as the owner using an entity reference.
+3. Distinguish the entity owner from the file creator, code committer, and system access permissions.
+4. Design consistent type/lifecycle conventions for the Catalog.
+5. Distinguish lifecycle metadata from health, deployment status, and release progress.
+6. Verify ownership relations, detect non-existent owners, and remediate data in a controlled manner.
+7. Apply metadata to Components and understand when APIs, Resources, and Systems also require owners.
 
-## 2. Ba thuộc tính trả lời ba câu hỏi khác nhau
+## 2. Three Properties Answering Three Different Questions
 
-Trong một Component descriptor:
+In a Component descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -29,91 +29,91 @@ spec:
   owner: group:default/payments-team
 ```
 
-| Thuộc tính | Câu hỏi | Ví dụ | Ý nghĩa |
+| Property | Question | Example | Meaning |
 |---|---|---|---|
-| `spec.owner` | Ai chịu trách nhiệm? | `group:default/payments-team` | Tham chiếu tới User/Group sở hữu entity |
-| `spec.type` | Đây là loại thành phần nào? | `service` | Phân loại theo bản chất/kỹ thuật |
-| `spec.lifecycle` | Thành phần đang ở giai đoạn nào? | `production` | Giai đoạn trong vòng đời phát triển/vận hành |
+| `spec.owner` | Who is responsible? | `group:default/payments-team` | Reference to the User/Group owning the entity |
+| `spec.type` | What type of component is this? | `service` | Classification by nature/technical role |
+| `spec.lifecycle` | What stage is the component in? | `production` | Stage in the development/operational lifecycle |
 
-Không nên dùng một trường để thay thế ý nghĩa của trường khác. Ví dụ, `production` không phải owner, `backend` không phải lifecycle, và tên nhóm `payments-team` không cho biết entity là service hay library.
+Do not use one field to substitute for the meaning of another. For instance, `production` is not an owner, `backend` is not a lifecycle, and a team name `payments-team` does not indicate whether an entity is a service or a library.
 
 ```mermaid
 flowchart TD
     E["Component: payments-service"] --> O["owner<br/>group:default/payments-team"]
     E --> T["type<br/>service"]
     E --> L["lifecycle<br/>production"]
-    O --> G["Group trong Catalog"]
-    T --> C["Quy ước phân loại"]
-    L --> V["Quy ước vòng đời"]
+    O --> G["Group in Catalog"]
+    T --> C["Classification convention"]
+    L --> V["Lifecycle convention"]
 ```
 
-Ba giá trị này là metadata quản trị và mô tả. Chúng không tự xác minh service có đang chạy, không tự phát hiện team có trực on-call, và không tự cấp quyền deploy. Những hành vi đó cần nguồn dữ liệu và cơ chế authorization riêng.
+These three values are governance and descriptive metadata. They do not verify whether the service is running, detect whether the team is on call, or grant deployment permissions. Those behaviors require dedicated data sources and authorization mechanisms.
 
-## 3. owner: xác định chủ sở hữu và trách nhiệm
+## 3. owner: Identifying the Owner and Accountability
 
-### 3.1 Ý nghĩa của owner
+### 3.1 Meaning of owner
 
-`spec.owner` xác định User hoặc Group chịu trách nhiệm cho entity. Với service thuộc một đội, nên tham chiếu tới Group:
+`spec.owner` identifies the User or Group responsible for the entity. For a service belonging to a team, reference a Group:
 
 ```yaml
 spec:
   owner: group:default/payments-team
 ```
 
-Khi mở trang Component, Catalog có thể hiển thị owner và liên kết tới trang Group. Người dùng từ đó biết nơi tìm tài liệu, trao đổi về service hoặc gửi yêu cầu hỗ trợ.
+When opening the Component page, the Catalog can display the owner and link to the Group page. Users know from there where to find documentation, discuss the service, or submit support requests.
 
-Owner giúp tổ chức trả lời:
+Owner helps the organization answer:
 
-- Nhóm nào chịu trách nhiệm bảo trì service?
-- Ai cần review thay đổi liên quan tới service?
-- Nhóm nào cần nhận thông báo khi có sự cố hoặc thay đổi ownership?
-- Service nào đang thiếu thông tin người phụ trách?
+- Which team is responsible for maintaining the service?
+- Who should review changes related to the service?
+- Which team should be notified during incidents or ownership changes?
+- Which services are missing owner information?
 
-Catalog chỉ lưu và cung cấp quan hệ ownership. Việc định tuyến cảnh báo, phân công ticket hoặc yêu cầu phê duyệt cần tích hợp thêm với hệ thống tương ứng.
+The Catalog only stores and exposes ownership relations. Alert routing, ticket assignment, or approval requirements must integrate further with the corresponding systems.
 
-### 3.2 Dùng Group hay User?
+### 3.2 Group or User?
 
-Backstage hỗ trợ tham chiếu owner tới Group hoặc User. Ví dụ:
+Backstage supports referencing either a Group or a User as owner. For example:
 
 ```yaml
-# Nhóm chịu trách nhiệm (thường phù hợp với service của một team)
+# Responsible team (usually suitable for a team-owned service)
 spec:
   owner: group:default/payments-team
 ```
 
 ```yaml
-# Một cá nhân chịu trách nhiệm cho một entity cụ thể
+# An individual responsible for a specific entity
 spec:
   owner: user:default/alex
 ```
 
-Nên dùng Group khi trách nhiệm được chia sẻ trong một đội và có thể thay đổi thành viên theo thời gian. Dùng User khi một cá nhân thực sự là owner theo quy ước của tổ chức, ví dụ một thư viện nhỏ do maintainer cụ thể quản lý. Tránh gán mọi service cho một cá nhân chỉ vì người đó tạo repository.
+Use Group when responsibility is shared across a team and membership may change over time. Use User when an individual is genuinely the owner per organizational convention, such as a small library maintained by a specific maintainer. Avoid assigning every service to an individual merely because that person created the repository.
 
-Một nguyên tắc vận hành hữu ích: owner phản ánh **đơn vị chịu trách nhiệm lâu dài**, còn tác giả commit, người tạo entity hoặc người submit template là thông tin về hoạt động tại một thời điểm. Chúng có thể khác nhau.
+A useful operational principle: owner reflects the **long-term accountable unit**, whereas the commit author, entity creator, or template submitter reflects point-in-time activity. They can be different.
 
-### 3.3 Entity reference của owner
+### 3.3 Owner Entity Reference
 
-Một entity reference đầy đủ thường có dạng:
+A full entity reference typically has the form:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
-| Reference | Đối tượng |
+| Reference | Object |
 |---|---|
-| `group:default/payments-team` | Group `payments-team` trong namespace `default` |
-| `user:default/alex` | User `alex` trong namespace `default` |
-| `group:platform/platform-team` | Group `platform-team` trong namespace `platform` |
+| `group:default/payments-team` | Group `payments-team` in namespace `default` |
+| `user:default/alex` | User `alex` in namespace `default` |
+| `group:platform/platform-team` | Group `platform-team` in namespace `platform` |
 
-Khi namespace không được ghi trong descriptor, Backstage thường sử dụng namespace mặc định `default`. Dùng dạng đầy đủ trong `spec.owner` giúp người đọc nhận biết rõ kind và namespace, đặc biệt khi tổ chức có nhiều namespace.
+When namespace is omitted in a descriptor, Backstage typically uses the default namespace `default`. Using the full form in `spec.owner` helps readers clearly identify kind and namespace, especially when the organization has multiple namespaces.
 
-Tên reference phải khớp với `metadata.name` và namespace của entity đích. `metadata.title` không phải giá trị dùng trong reference.
+The reference name must match `metadata.name` and the namespace of the target entity. `metadata.title` is not the value used in references.
 
-### 3.4 Group cần tồn tại trong Catalog
+### 3.4 Group Must Exist in the Catalog
 
-Ví dụ Group descriptor:
+Example Group descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -121,7 +121,7 @@ kind: Group
 metadata:
   name: payments-team
   title: Payments Team
-  description: Nhóm phát triển và vận hành hệ thống thanh toán
+  description: Team developing and operating the payment system
 spec:
   type: team
   profile:
@@ -132,36 +132,36 @@ spec:
     - user:default/alex
 ```
 
-Với descriptor trên, owner reference là:
+With the descriptor above, the owner reference is:
 
 ```text
 group:default/payments-team
 ```
 
-Group và User có thể được tạo từ YAML hoặc đồng bộ từ hệ thống danh tính thông qua provider phù hợp. Trong môi trường doanh nghiệp, nguồn đồng bộ danh tính thường là nguồn có thẩm quyền. Không nên tạo entity Group thủ công trùng với nhóm đã được IdP provider quản lý.
+Groups and Users can be created from YAML or synchronized from an identity system via an appropriate provider. In enterprise environments, the identity sync source is typically the authoritative source. Avoid manually creating Group entities that duplicate groups already managed by an IdP provider.
 
-`spec.members` mô tả quan hệ thành viên trong mô hình Group. Danh sách thực tế có thể do provider đồng bộ và được cập nhật tự động. Nếu Group tồn tại nhưng User chưa được nạp hoặc ref không khớp, quan hệ thành viên có thể chưa được phân giải như mong muốn.
+`spec.members` describes membership relations in the Group model. The actual list may be synced and automatically updated by a provider. If the Group exists but a User has not been ingested or the ref does not match, membership relations may not resolve as intended.
 
-### 3.5 Ownership không phải authorization
+### 3.5 Ownership Is Not Authorization
 
-Đây là khác biệt quan trọng trong thiết kế portal:
+This is a critical distinction in portal design:
 
-| Ownership trong Catalog | Authorization trong ứng dụng |
+| Ownership in Catalog | Authorization in Application |
 |---|---|
-| Mô tả ai chịu trách nhiệm về entity | Quyết định ai được phép thực hiện hành động |
-| Khai báo qua `spec.owner` | Thực thi qua permission policy/kiểm tra quyền ở backend |
-| Hỗ trợ khám phá, điều phối và quản trị | Bảo vệ API, tài nguyên và thao tác nhạy cảm |
-| Có thể là Group hoặc User | Phụ thuộc principal, policy, tài nguyên và hành động |
+| Describes who is accountable for an entity | Decides who is permitted to perform an action |
+| Declared via `spec.owner` | Enforced via permission policies / backend permission checks |
+| Supports discovery, coordination, and governance | Protects APIs, resources, and sensitive operations |
+| Can be a Group or User | Depends on principal, policy, resource, and action |
 
-Nếu Component ghi `owner: group:default/payments-team`, điều đó không tự động cho mọi thành viên nhóm quyền deploy production hoặc đọc secret. Backend của plugin triển khai vẫn phải kiểm tra quyền cụ thể. Ẩn nút Deploy trên frontend không thay thế kiểm tra phía server.
+If a Component specifies `owner: group:default/payments-team`, that does not automatically grant every team member permission to deploy to production or read secrets. The deployment plugin's backend must still perform explicit permission checks. Hiding a Deploy button on the frontend does not replace server-side enforcement.
 
-## 4. type: phân loại bản chất thành phần
+## 4. type: Classifying the Nature of a Component
 
-### 4.1 Ý nghĩa của type
+### 4.1 Meaning of type
 
-`spec.type` cho biết loại của entity. Với Component, type thường mô tả bản chất phần mềm như service, website, library, worker hoặc job.
+`spec.type` indicates the entity type. For Components, type typically describes the software nature such as service, website, library, worker, or job.
 
-Ví dụ:
+Example:
 
 ```yaml
 kind: Component
@@ -171,32 +171,32 @@ spec:
   type: service
 ```
 
-Các giá trị type thường là chuỗi theo quy ước của tổ chức. Backstage không áp đặt một danh sách type duy nhất phù hợp với mọi doanh nghiệp. Một nhóm có thể dùng `service`, `website`, `library`; nhóm khác có thể bổ sung `worker`, `batch-job` hoặc `mobile-app`.
+Type values are typically strings following the organization's conventions. Backstage does not enforce a single type list suitable for every enterprise. One organization might use `service`, `website`, `library`; another might add `worker`, `batch-job`, or `mobile-app`.
 
-### 4.2 Thiết kế taxonomy type
+### 4.2 Designing a Type Taxonomy
 
-Ví dụ taxonomy đơn giản cho DEVOPS_BACKSTAGE:
+Example simple taxonomy for DEVOPS_BACKSTAGE:
 
-| Type | Dùng cho | Ví dụ |
+| Type | Used For | Example |
 |---|---|---|
-| `service` | Backend hoặc service xử lý nghiệp vụ | `payments-service` |
-| `website` | Ứng dụng web có giao diện | `developer-portal` |
-| `library` | Thư viện dùng lại trong nhiều ứng dụng | `auth-client` |
-| `worker` | Tiến trình nền xử lý tác vụ | `invoice-worker` |
-| `batch-job` | Tác vụ chạy theo lô hoặc lịch | `daily-reconciliation` |
-| `mobile-app` | Ứng dụng di động | `customer-mobile` |
+| `service` | Backend or business logic service | `payments-service` |
+| `website` | Web application with a UI | `developer-portal` |
+| `library` | Library reused across multiple applications | `auth-client` |
+| `worker` | Background process handling tasks | `invoice-worker` |
+| `batch-job` | Batch or scheduled task | `daily-reconciliation` |
+| `mobile-app` | Mobile application | `customer-mobile` |
 
-Đây chỉ là một bộ quy ước mẫu. Tổ chức nên chọn số lượng type vừa đủ để phân loại có ích, có mô tả và ví dụ, đồng thời thống nhất cách dùng giữa các team.
+This is only a sample convention. Organizations should choose just enough types for useful classification, provide descriptions and examples, and standardize usage across teams.
 
-### 4.3 Không nhầm type với tags hoặc kind
+### 4.3 Do Not Confuse type with tags or kind
 
-Ba khái niệm có vai trò khác nhau:
+Three concepts serve different roles:
 
-- `kind` phân loại entity theo mô hình Catalog: Component, API, Resource, Group...
-- `spec.type` phân loại chi tiết hơn trong phạm vi kind: service, library, database...
-- `metadata.tags` là nhãn tìm kiếm linh hoạt: java, payments, critical, kubernetes...
+- `kind` classifies entities according to the Catalog model: Component, API, Resource, Group...
+- `spec.type` classifies more specifically within a kind: service, library, database...
+- `metadata.tags` are flexible search labels: java, payments, critical, kubernetes...
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -211,11 +211,11 @@ spec:
   type: service
 ```
 
-Ở đây `Component` là kind; `service` là type; `java`, `payments` và `kubernetes` là tags. Không dùng tag để thay type nếu muốn giao diện, báo cáo và quy tắc phân loại có dữ liệu nhất quán.
+Here `Component` is the kind; `service` is the type; `java`, `payments`, and `kubernetes` are tags. Do not use tags in place of type if you want UI filters, reports, and classification rules to have consistent data.
 
-### 4.4 Type theo kind
+### 4.4 Type by Kind
 
-`spec.type` cũng xuất hiện ở các kind khác nhưng ý nghĩa cụ thể phụ thuộc kind:
+`spec.type` also appears on other kinds, though its specific meaning depends on the kind:
 
 ```yaml
 # Component
@@ -238,59 +238,59 @@ spec:
   type: database
 ```
 
-Do đó không nên áp taxonomy Component sang API hoặc Resource một cách máy móc. Một Component có thể là `service`, API mà nó cung cấp có type `openapi` và database mà nó phụ thuộc là Resource type `database`.
+Therefore, do not mechanically apply the Component taxonomy to APIs or Resources. A Component can be `service`, the API it provides has type `openapi`, and the database it depends on is a Resource of type `database`.
 
-## 5. lifecycle: giai đoạn vòng đời phần mềm
+## 5. lifecycle: Software Lifecycle Stage
 
-### 5.1 Ý nghĩa của lifecycle
+### 5.1 Meaning of lifecycle
 
-`spec.lifecycle` mô tả giai đoạn của entity trong vòng đời phát triển hoặc vận hành. Các giá trị phổ biến với Component gồm:
+`spec.lifecycle` describes an entity's stage in the development or operational lifecycle. Common values for Components include:
 
-| Lifecycle | Ý nghĩa thường dùng | Ví dụ |
+| Lifecycle | Common Meaning | Example |
 |---|---|---|
-| `experimental` | Đang thử nghiệm, chưa cam kết hỗ trợ ổn định | Prototype hoặc proof of concept |
-| `production` | Được sử dụng chính thức và có trách nhiệm vận hành | Payments Service đang phục vụ khách hàng |
-| `deprecated` | Được khuyến nghị ngừng sử dụng, có lộ trình thay thế | API/service chuẩn bị retire |
+| `experimental` | Under experimentation, no stability commitment yet | Prototype or proof of concept |
+| `production` | Officially in use with operational accountability | Payments Service serving customers |
+| `deprecated` | Recommended for retirement, with a replacement roadmap | API/service scheduled for retirement |
 
-Các giá trị trên là quy ước phổ biến, không phải một workflow tự động. Tổ chức có thể định nghĩa thêm giai đoạn như `development`, `staging` hoặc `sunset` nếu có quy trình và cách hiểu thống nhất. Tuy nhiên, không nên biến lifecycle thành một danh sách trạng thái tùy tiện.
+The values above are common conventions, not an automated workflow. Organizations can define additional stages such as `development`, `staging`, or `sunset` if there is an agreed process and shared understanding. However, do not turn lifecycle into an arbitrary list of statuses.
 
-### 5.2 Lifecycle không phải trạng thái runtime
+### 5.2 Lifecycle Is Not Runtime Status
 
-Phân biệt:
+Distinguish:
 
 | Lifecycle metadata | Runtime/deployment status |
 |---|---|
-| Giai đoạn quản trị của phần mềm | Tình trạng đang chạy tại một thời điểm |
-| Ví dụ `production` | Ví dụ healthy, degraded, unavailable |
-| Thay đổi qua quyết định phát triển/vận hành | Thay đổi theo health check, metric, deployment |
-| Lưu trong descriptor/entity | Thường lấy từ monitoring, Kubernetes, CI/CD hoặc plugin |
+| Governance stage of the software | Running condition at a given point in time |
+| E.g., `production` | E.g., healthy, degraded, unavailable |
+| Changes through development/operational decisions | Changes based on health checks, metrics, deployments |
+| Stored in descriptor/entity | Typically fetched from monitoring, Kubernetes, CI/CD, or plugins |
 
-Một service có `lifecycle: production` vẫn có thể đang down. Một service `lifecycle: experimental` vẫn có thể chạy tốt trong môi trường thử nghiệm. Không dùng lifecycle làm dashboard health.
+A service with `lifecycle: production` can still be down. A service with `lifecycle: experimental` can still run fine in a sandbox environment. Do not use lifecycle as a health dashboard.
 
-### 5.3 Quy trình chuyển lifecycle
+### 5.3 Lifecycle Transition Workflow
 
-Ví dụ vòng đời đơn giản:
+Example simple lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> experimental
-    experimental --> production: Review và chấp nhận vận hành
-    production --> deprecated: Quyết định thay thế/ngừng dùng
-    deprecated --> [*]: Hoàn tất retire
-    deprecated --> production: Hủy kế hoạch retire (có phê duyệt)
+    experimental --> production: Review and operational acceptance
+    production --> deprecated: Decision to replace/discontinue
+    deprecated --> [*]: Retirement completed
+    deprecated --> production: Cancel retirement plan (with approval)
 ```
 
-Một thay đổi lifecycle nên có tiêu chí rõ:
+A lifecycle change should have clear criteria:
 
-- **experimental → production:** có owner, runbook, dashboard, kiểm thử, quy trình deploy/rollback, hỗ trợ và yêu cầu vận hành đã được chấp nhận.
-- **production → deprecated:** có phương án thay thế, thông báo consumer, thời hạn migration và kế hoạch retire.
-- **deprecated → retired/removed:** xử lý dependency, traffic, dữ liệu và tham chiếu Catalog theo quy trình tổ chức.
+- **experimental → production:** has owner, runbook, dashboard, testing, deploy/rollback process, support, and accepted operational requirements.
+- **production → deprecated:** has replacement plan, consumer notification, migration timeline, and retirement plan.
+- **deprecated → retired/removed:** handles dependencies, traffic, data, and Catalog references per organizational process.
 
-Các tiêu chí này là ví dụ quản trị, không phải hành vi được Backstage tự động thực thi khi YAML đổi giá trị.
+These criteria are governance examples, not behavior automatically enforced by Backstage when YAML values change.
 
-## 6. Kết hợp owner, type và lifecycle trong Component descriptor
+## 6. Combining owner, type, and lifecycle in a Component Descriptor
 
-Ví dụ đầy đủ:
+Full example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -299,7 +299,7 @@ metadata:
   name: payments-service
   namespace: default
   title: Payments Service
-  description: Backend xử lý vòng đời thanh toán cho cửa hàng trực tuyến
+  description: Backend handling payment lifecycle for the online store
   tags:
     - payments
     - backend
@@ -313,13 +313,13 @@ spec:
   owner: group:default/payments-team
 ```
 
-Đọc descriptor:
+Reading the descriptor:
 
-1. Entity là Component tên `payments-service` trong namespace `default`.
-2. Type `service` nói đây là một service.
-3. Lifecycle `production` nói service đang ở giai đoạn vận hành chính thức theo quy ước của tổ chức.
-4. Owner `group:default/payments-team` cho biết nhóm chịu trách nhiệm.
-5. Tags và annotations bổ sung khả năng tìm kiếm và liên kết với công cụ.
+1. Entity is a Component named `payments-service` in namespace `default`.
+2. Type `service` states this is a service.
+3. Lifecycle `production` states the service is in official production operation per organizational convention.
+4. Owner `group:default/payments-team` identifies the responsible team.
+5. Tags and annotations add searchability and tool integrations.
 
 Entity reference:
 
@@ -327,7 +327,7 @@ Entity reference:
 component:default/payments-service
 ```
 
-Group owner cần có entity tương ứng:
+The owner Group requires a corresponding entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -339,11 +339,11 @@ spec:
   children: []
 ```
 
-Trong hệ thống có đồng bộ danh tính, Group này có thể được provider tạo và cập nhật thay vì viết YAML thủ công.
+In systems with identity synchronization, this Group may be created and updated by a provider instead of written manually in YAML.
 
-## 7. Áp dụng owner/type/lifecycle cho các entity khác
+## 7. Applying owner/type/lifecycle to Other Entities
 
-Ba thuộc tính có thể xuất hiện ở nhiều entity, nhưng yêu cầu và ý nghĩa phụ thuộc schema:
+The three properties can appear on multiple entities, though requirements and meanings depend on the schema:
 
 ### 7.1 API
 
@@ -365,7 +365,7 @@ spec:
     paths: {}
 ```
 
-API có owner để xác định nhóm chịu trách nhiệm về contract. Type `openapi` mô tả định dạng API; lifecycle `production` thể hiện giai đoạn được hỗ trợ chính thức. Định nghĩa contract ở `spec.definition` cần được thay bằng nội dung OpenAPI thực tế.
+An API has an owner to identify the team responsible for the contract. Type `openapi` describes the API format; lifecycle `production` indicates the officially supported stage. The contract definition in `spec.definition` must be replaced with actual OpenAPI content.
 
 ### 7.2 Resource
 
@@ -374,32 +374,32 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-db
-  description: Cơ sở dữ liệu của Payments Service
+  description: Database of the Payments Service
 spec:
   type: database
   owner: group:default/payments-team
 ```
 
-Resource có thể đại diện database, queue, bucket hoặc hạ tầng khác. Owner cho biết đội chịu trách nhiệm về tài nguyên theo quy ước tổ chức. Nếu database do một đội platform sở hữu còn ứng dụng do Payments Team sở hữu, hãy chọn owner theo trách nhiệm thực tế, không nhất thiết giống nhau.
+A Resource can represent a database, queue, bucket, or other infrastructure. Owner indicates the team responsible for the resource per organizational convention. If the database is owned by a platform team while the application is owned by the Payments Team, choose owners according to actual responsibility rather than forcing them to match.
 
-### 7.3 System và Group
+### 7.3 System and Group
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: payments
-  description: Hệ thống xử lý thanh toán
+  description: Payment processing system
 spec:
   owner: group:default/payments-team
   domain: domain:default/commerce
 ```
 
-Group là entity đại diện tổ chức/đội; System là nhóm các thành phần phần mềm cùng tạo nên một hệ thống. Không nhầm `spec.type: team` của Group với `spec.type: service` của Component.
+A Group is an entity representing an organization/team; a System is a group of software components forming a system. Do not confuse `spec.type: team` of a Group with `spec.type: service` of a Component.
 
-## 8. Quan hệ ownership trong Catalog
+## 8. Ownership Relations in the Catalog
 
-Khi Component khai báo `spec.owner` và Group tương ứng đã được nạp, Catalog có thể tạo quan hệ ownership để hiển thị hai chiều:
+When a Component declares `spec.owner` and the corresponding Group is ingested, the Catalog can generate bidirectional ownership relations for display:
 
 ```mermaid
 flowchart TD
@@ -410,60 +410,60 @@ flowchart TD
     C -->|"depends on"| R
 ```
 
-Quan hệ hiển thị phụ thuộc entity descriptor, processor và các entity đích đã được Catalog xử lý. Một Group có thể sở hữu nhiều entity. Một entity có một owner chính trong mô hình ownership tiêu chuẩn; nếu cần nhiều bên cùng chịu trách nhiệm, nên biểu diễn vai trò bổ sung bằng metadata/quy trình phù hợp thay vì nhồi nhiều owner vào một field đơn.
+Displayed relations depend on entity descriptors, processors, and target entities processed by the Catalog. One Group can own multiple entities. An entity has one primary owner in the standard ownership model; if multiple parties share responsibilities, represent secondary roles with appropriate metadata/processes instead of stuffing multiple owners into a single field.
 
-Các quan hệ owner thường được suy ra từ field owner và có thể xuất hiện trong `relations` của entity đã xử lý. Không cần tự ghi `relations` vào catalog-info.yaml để mô tả quan hệ thông thường.
+Owner relations are typically derived from the owner field and appear in `relations` of the processed entity. Do not manually write `relations` in `catalog-info.yaml` to describe standard relations.
 
-## 9. Quy ước quản trị dữ liệu cho DEVOPS_BACKSTAGE
+## 9. Data Governance Conventions for DEVOPS_BACKSTAGE
 
-Để Catalog có ích ở quy mô nhiều team, cần quy ước thống nhất thay vì để mỗi repository tự nghĩ ra owner/type/lifecycle.
+For the Catalog to remain useful at multi-team scale, enforce consistent conventions instead of letting every repository invent its own owner/type/lifecycle values.
 
-### 9.1 Quy tắc ownership
+### 9.1 Ownership Rules
 
-- Ưu tiên Group đại diện đội chịu trách nhiệm lâu dài cho service.
-- Dùng User cho trường hợp trách nhiệm cá nhân được tổ chức chấp nhận.
-- Dùng entity reference đầy đủ và xác nhận namespace.
-- Đồng bộ Group/User từ hệ thống danh tính chính thức khi có thể.
-- Không để owner trống với entity cần có trách nhiệm vận hành.
-- Có quy trình chuyển owner khi team giải thể, đổi tên hoặc chuyển giao service.
-- Review thay đổi owner như thay đổi ownership thực sự, không chỉ là chỉnh sửa văn bản.
+- Prefer a Group representing the team holding long-term accountability for the service.
+- Use a User when individual accountability is accepted by the organization.
+- Use full entity references and verify namespaces.
+- Synchronize Groups/Users from the authoritative identity system whenever possible.
+- Do not leave owner empty on entities requiring operational accountability.
+- Establish an ownership transfer workflow when teams dissolve, rename, or hand off services.
+- Review owner changes as real ownership changes, not merely text edits.
 
-### 9.2 Quy tắc type
+### 9.2 Type Rules
 
-- Duy trì danh sách type được khuyến nghị và định nghĩa ngắn cho từng type.
-- Phân biệt kind với type; không dùng type để biểu diễn tags.
-- Chọn type phản ánh bản chất entity, không phản ánh ngôn ngữ lập trình hoặc môi trường chạy.
-- Tránh tạo quá nhiều type gần nghĩa; thống nhất tên số ít/số nhiều.
-- Nếu cần type tùy chỉnh, cập nhật tài liệu và cách lọc/báo cáo để mọi team hiểu giống nhau.
+- Maintain a recommended type list with brief definitions for each type.
+- Distinguish kind from type; do not use type to represent tags.
+- Choose types reflecting entity nature, not programming languages or runtime environments.
+- Avoid creating too many near-synonymous types; standardize singular/plural naming.
+- If custom types are needed, update documentation and filters/reports so every team interprets them identically.
 
-### 9.3 Quy tắc lifecycle
+### 9.3 Lifecycle Rules
 
-- Chốt tiêu chí cho mỗi lifecycle, nhất là điều kiện chuyển sang production và deprecated.
-- Không dùng lifecycle làm health check, deployment status hoặc tiến độ sprint.
-- Có owner chịu trách nhiệm cập nhật lifecycle khi quyết định vận hành thay đổi.
-- Xác định quy trình review và migration trước khi đánh dấu deprecated.
-- Nếu tổ chức bổ sung giá trị lifecycle, phải cập nhật tài liệu và các dashboard/policy phụ thuộc.
+- Define clear criteria for each lifecycle, especially conditions for transitioning to production and deprecated.
+- Do not use lifecycle as a health check, deployment status, or sprint progress indicator.
+- Designate an owner responsible for updating lifecycle when operational decisions change.
+- Define a review and migration workflow before marking deprecated.
+- If the organization adds lifecycle values, update documentation and dependent dashboards/policies.
 
-### 9.4 Kiểm tra chất lượng metadata
+### 9.4 Metadata Quality Checks
 
-Một báo cáo chất lượng Catalog có thể theo dõi:
+A Catalog quality report can track:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Owner coverage | Tỷ lệ entity cần ownership có owner hợp lệ |
-| Unresolved owner refs | Số owner reference không phân giải |
-| Type coverage | Tỷ lệ Component có type theo taxonomy |
-| Lifecycle coverage | Tỷ lệ entity cần quản lý vòng đời có lifecycle |
-| Deprecated without successor | Entity deprecated chưa có thông tin thay thế theo quy ước |
-| Stale ownership | Owner không còn tồn tại hoặc không còn chịu trách nhiệm |
+| Owner coverage | Percentage of entities requiring ownership that have a valid owner |
+| Unresolved owner refs | Number of unresolved owner references |
+| Type coverage | Percentage of Components with a type matching the taxonomy |
+| Lifecycle coverage | Percentage of lifecycle-managed entities that declare lifecycle |
+| Deprecated without successor | Deprecated entities lacking replacement information per convention |
+| Stale ownership | Owners that no longer exist or are no longer accountable |
 
-Các chỉ số cần tính trên tập entity phù hợp và có chính sách loại trừ rõ ràng. Không đánh giá mọi kind bằng cùng một tiêu chí nếu schema và nhu cầu quản trị khác nhau.
+Metrics must be calculated over appropriate entity sets with clear exclusion policies. Do not evaluate all kinds using the exact same criteria when schemas and governance needs differ.
 
-## 10. Cập nhật ownership, type và lifecycle an toàn
+## 10. Safely Updating Ownership, Type, and Lifecycle
 
-Ví dụ service chuyển từ nhóm Platform sang Payments Team và được đưa vào production:
+Example of a service transferring from the Platform team to the Payments Team and moving into production:
 
-Trước:
+Before:
 
 ```yaml
 spec:
@@ -472,7 +472,7 @@ spec:
   owner: group:default/platform-team
 ```
 
-Sau:
+After:
 
 ```yaml
 spec:
@@ -481,51 +481,51 @@ spec:
   owner: group:default/payments-team
 ```
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. Xác nhận Group mới tồn tại và có trách nhiệm tiếp nhận service.
-2. Thống nhất phạm vi bàn giao: repository, dashboard, runbook, on-call, CI/CD, secret và dependency.
-3. Cập nhật owner trong descriptor qua pull request có review.
-4. Đánh giá điều kiện production theo tiêu chuẩn của tổ chức rồi mới đổi lifecycle.
-5. Merge thay đổi và chờ Catalog processing.
-6. Mở entity để xác nhận owner mới được phân giải và lifecycle hiển thị đúng.
-7. Kiểm tra các automation/tích hợp dùng owner cũ; Catalog metadata đổi không tự chuyển quyền ở hệ thống khác.
+1. Confirm the new Group exists and accepts accountability for the service.
+2. Agree on handoff scope: repository, dashboards, runbooks, on-call, CI/CD, secrets, and dependencies.
+3. Update owner in the descriptor via a reviewed pull request.
+4. Evaluate production readiness criteria per organizational standards before changing lifecycle.
+5. Merge the change and wait for Catalog processing.
+6. Open the entity to confirm the new owner resolves and lifecycle displays properly.
+7. Check automations/integrations relying on the old owner; changing Catalog metadata does not automatically transfer permissions in external systems.
 
-Nếu đổi owner và lifecycle trong cùng một PR, phần review nên ghi rõ lý do cho từng thay đổi. Không đổi lifecycle chỉ vì service được chuyển team.
+If owner and lifecycle change in the same PR, the review should clearly document the reason for each change. Do not change lifecycle solely because a service changed teams.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Issues and Remediation
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Owner không có liên kết | Group/User chưa được nạp hoặc ref sai | Kiểm tra entity đích, kind, namespace và name |
-| Owner hiển thị sai nhóm | Dùng nhầm entity ref hoặc dữ liệu Group cũ | Đối chiếu nguồn danh tính và descriptor |
-| Thành viên không xuất hiện trong Group | User chưa được đồng bộ hoặc membership chưa cập nhật | Kiểm tra provider/Group membership |
-| Component thiếu type | Descriptor không khai báo hoặc schema/policy không yêu cầu | Bổ sung type theo taxonomy tổ chức |
-| Type không nhất quán | Các team dùng tên tự do gần nghĩa | Chuẩn hóa taxonomy và cập nhật descriptor |
-| Lifecycle phản ánh sai thực tế | Nhầm lifecycle với health/deployment | Xác định lại tiêu chí vòng đời và nguồn runtime riêng |
-| Giá trị lifecycle không được chấp nhận | Policy/schema nội bộ giới hạn tập giá trị | Kiểm tra schema và quy ước đang áp dụng |
-| Thay đổi owner chưa hiện | Catalog chưa refresh hoặc processing lỗi | Kiểm tra source location và processing status |
-| Entity chuyển owner nhưng quyền không đổi | Ownership không đồng bộ authorization tự động | Cập nhật permission/ACL ở hệ thống tương ứng |
-| Entity deprecated nhưng vẫn được dùng | Consumer/dependency chưa migration | Lập kế hoạch retire và theo dõi consumer |
+| Owner has no link | Group/User not yet ingested or incorrect ref | Check target entity, kind, namespace, and name |
+| Wrong team displayed as owner | Wrong entity ref used or stale Group data | Cross-check identity source and descriptor |
+| Members do not appear in Group | Users not yet synced or membership not updated | Check provider / Group membership |
+| Component missing type | Descriptor does not declare it or schema/policy does not enforce it | Add type per organization taxonomy |
+| Inconsistent types | Teams use free-form near-synonymous names | Standardize taxonomy and update descriptors |
+| Lifecycle misrepresents reality | Confused lifecycle with health/deployment | Redefine lifecycle criteria and separate runtime sources |
+| Lifecycle value rejected | Internal policy/schema restricts allowed values | Check applied schema and conventions |
+| Owner change not visible yet | Catalog not refreshed yet or processing error | Check source location and processing status |
+| Entity changed owner but permissions stayed unchanged | Ownership does not sync authorization automatically | Update permissions/ACLs in the target system |
+| Entity deprecated but still used | Consumers/dependencies not migrated yet | Create retirement plan and track consumers |
 
-### 11.1 Quy trình kiểm tra
+### 11.1 Verification Workflow
 
-1. Mở entity page và đọc metadata/spec đã được Catalog xử lý.
-2. Xác nhận `spec.owner` là entity reference hợp lệ.
-3. Mở Group/User đích để kiểm tra entity và membership.
-4. Xác minh `spec.type` và `spec.lifecycle` theo taxonomy/quy trình.
-5. Nếu YAML đã đổi nhưng giao diện chưa đổi, kiểm tra location refresh và Catalog processing logs.
-6. Nếu kỳ vọng quyền truy cập thay đổi, kiểm tra hệ thống permission/ACL riêng, không dừng ở Catalog.
+1. Open the entity page and inspect metadata/spec processed by the Catalog.
+2. Confirm `spec.owner` is a valid entity reference.
+3. Open the target Group/User to check the entity and membership.
+4. Verify `spec.type` and `spec.lifecycle` against taxonomy/workflows.
+5. If YAML changed but UI did not update, check location refresh and Catalog processing logs.
+6. If access permissions were expected to change, inspect separate permission/ACL systems rather than stopping at the Catalog.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-### Nhiệm vụ
+### Task
 
-Khai báo một Component có owner, type và lifecycle phù hợp, sau đó chuyển giao ownership trong môi trường sandbox.
+Declare a Component with an appropriate owner, type, and lifecycle, then transfer ownership in a sandbox environment.
 
-### Phần A — Tạo dữ liệu ban đầu
+### Part A — Create Initial Data
 
-Tạo Group:
+Create Group:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -537,7 +537,7 @@ spec:
   children: []
 ```
 
-Tạo Component:
+Create Component:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -545,7 +545,7 @@ kind: Component
 metadata:
   name: notification-service
   title: Notification Service
-  description: Service gửi thông báo cho người dùng
+  description: Service sending notifications to users
   tags:
     - backend
     - messaging
@@ -555,18 +555,18 @@ spec:
   owner: group:default/platform-team
 ```
 
-Đăng ký hai descriptor theo quy trình Catalog của môi trường.
+Register both descriptors following your environment's Catalog workflow.
 
-### Phần B — Xác minh
+### Part B — Verify
 
-- Tìm `component:default/notification-service`.
-- Kiểm tra type `service` và lifecycle `experimental`.
-- Mở owner `group:default/platform-team`.
-- Kiểm tra quan hệ ownership trên trang entity nếu portal có hiển thị.
+- Search for `component:default/notification-service`.
+- Verify type `service` and lifecycle `experimental`.
+- Open owner `group:default/platform-team`.
+- Check ownership relations on the entity page if displayed by the portal.
 
-### Phần C — Chuyển giao
+### Part C — Transfer Ownership
 
-Tạo hoặc chọn Group `payments-team` đã được đăng ký, sau đó cập nhật Component:
+Create or select a registered Group `payments-team`, then update the Component:
 
 ```yaml
 spec:
@@ -575,32 +575,31 @@ spec:
   owner: group:default/payments-team
 ```
 
-Chỉ thực hiện chuyển lifecycle sang production khi các tiêu chí production trong sandbox đã được đáp ứng. Đăng ký cập nhật và kiểm tra lại entity.
+Only transition lifecycle to production once production criteria in the sandbox have been met. Register the update and re-verify the entity.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Owner reference trỏ tới Group có thật.
-- Type được chọn theo taxonomy đã thống nhất.
-- Lifecycle phản ánh đúng giai đoạn, không dùng để biểu diễn trạng thái runtime.
-- Thay đổi ownership có review và có bằng chứng bàn giao.
-- Có thể giải thích vì sao Catalog ownership không tự cấp quyền deploy.
+- Owner reference points to an existing Group.
+- Type is selected per the agreed taxonomy.
+- Lifecycle accurately reflects the stage and is not used to represent runtime status.
+- Ownership changes are reviewed with handoff evidence.
+- Able to explain why Catalog ownership does not automatically grant deployment permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi nào nên chọn Group làm owner thay vì User?
-2. Vì sao người tạo repository không nhất thiết là owner của Component?
-3. Khác nhau giữa `kind`, `spec.type` và `metadata.tags`?
-4. `production` có bảo đảm service đang healthy không?
-5. Khi Group owner bị xóa hoặc đổi namespace, cần xử lý các Component tham chiếu thế nào?
-6. Vì sao đổi owner trong Catalog chưa chắc làm thay đổi quyền trên Git hoặc Kubernetes?
-7. Những tiêu chí nào nên được kiểm tra trước khi đổi lifecycle từ experimental sang production?
+1. When should you choose a Group as owner instead of a User?
+2. Why is the repository creator not necessarily the Component owner?
+3. What is the difference between `kind`, `spec.type`, and `metadata.tags`?
+4. Does `production` guarantee a service is healthy?
+5. When an owner Group is deleted or changes namespace, how should referencing Components be handled?
+6. Why does changing owner in the Catalog not automatically change permissions on Git or Kubernetes?
+7. Which criteria should be checked before changing lifecycle from experimental to production?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Software Catalog — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Software Catalog — System Model](https://backstage.io/docs/features/software-catalog/system-model/)
 - [Software Catalog — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/)
 - [Software Catalog — Concepts and Entity References](https://backstage.io/docs/features/software-catalog/)
 
-> **Lưu ý phiên bản:** schema, processor, identity provider và permission policy có thể được mở rộng bởi plugin hoặc cấu hình nội bộ. Kiểm tra tài liệu và quy ước của Backstage instance đang sử dụng. Bài này tập trung vào ý nghĩa và quản trị owner/type/lifecycle; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** schemas, processors, identity providers, and permission policies may be extended by plugins or internal configuration. Check the documentation and conventions of the Backstage instance in use. This lesson focuses on the meaning and governance of owner/type/lifecycle; a specialized Content QA review pass has not yet been performed.

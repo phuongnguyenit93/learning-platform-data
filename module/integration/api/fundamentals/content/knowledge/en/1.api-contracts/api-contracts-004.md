@@ -1,87 +1,87 @@
-# Phân biệt API với thư viện, SDK, giao diện người dùng và kết nối cơ sở dữ liệu
+# Distinguishing APIs from Libraries, SDKs, User Interfaces, and Database Connections
 
-> **Chương:** API như hợp đồng giao tiếp giữa các hệ thống  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** APIs as Communication Contracts Between Systems  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi một doanh nghiệp nói “cần tích hợp với hệ thống khác”, các nhóm kỹ thuật có thể đề xuất gọi API, cài thư viện, dùng SDK của đối tác, thao tác qua giao diện web hoặc kết nối trực tiếp vào cơ sở dữ liệu. Những lựa chọn này có thể cùng xuất hiện trong một giải pháp, nhưng **không có cùng ranh giới trách nhiệm, cách triển khai, chi phí thay đổi và rủi ro**.
+When an organization says "we need to integrate with another system," technical teams may propose calling an API, installing a library, using a partner SDK, automating via a web UI, or connecting directly to a database. These options can coexist within one solution, yet **they do not share the same responsibility boundaries, deployment models, change costs, or risks**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích API theo nghĩa **hợp đồng giao tiếp** và nhận ra API không đồng nghĩa với một URL HTTP.
-2. Phân biệt API với thư viện (library), bộ công cụ phát triển (SDK), giao diện người dùng (UI) và kết nối cơ sở dữ liệu (DB connection).
-3. Mô tả cách thư viện và SDK có thể **cung cấp hoặc tiêu thụ API** nhưng không thay thế bản thân hợp đồng của hệ thống từ xa.
-4. Phân tích mức độ phụ thuộc, dữ liệu, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích khi chọn cách tích hợp.
-5. Chọn cách giao tiếp phù hợp với ca sử dụng và giải thích được quyết định bằng những tiêu chí có thể kiểm chứng.
+1. Explain an API as a **communication contract** and recognize that an API is not synonymous with an HTTP URL.
+2. Distinguish an API from a library, a software development kit (SDK), a user interface (UI), and a database connection (DB connection).
+3. Describe how libraries and SDKs can **expose or consume an API** without replacing the remote system's own contract.
+4. Analyze dependencies, data, security, reliability, performance, and compatibility when selecting an integration mechanism.
+5. Choose an interaction approach suited to a use case and justify the decision using verifiable criteria.
 
-## 1. API là gì khi nhìn từ góc độ hợp đồng?
+## 1. What Is an API from a Contract Perspective?
 
-**API (Application Programming Interface)** là tập hợp các quy tắc và điểm tương tác mà một thành phần phần mềm công bố để thành phần khác sử dụng khả năng hoặc dữ liệu của nó. Một API có thể là các hàm, lớp, phương thức, lời gọi hệ điều hành, thông điệp, sự kiện hoặc những tài nguyên truy cập qua mạng.
+An **API (Application Programming Interface)** is a set of rules and interaction points that a software component publishes so another component can use its capabilities or data. An API can consist of functions, classes, methods, operating system calls, messages, events, or network-accessible resources.
 
-Trong bài học về **tích hợp giữa các hệ thống**, API thường được xem là **hợp đồng giao tiếp qua một ranh giới**. Hợp đồng đó trả lời:
+In lessons on **cross-system integration**, an API is typically viewed as a **communication contract across a boundary**. That contract answers:
 
-- **Ai** được gọi hoặc được nhận sự kiện; danh tính và quyền truy cập được kiểm tra thế nào?
-- **Có thể làm gì**: tra cứu, yêu cầu thay đổi, đăng ký nhận thông báo hoặc gửi sự kiện nào?
-- **Gửi và nhận dữ liệu gì**: cấu trúc, kiểu, ý nghĩa, giá trị hợp lệ, đơn vị, mã định danh?
-- **Điều gì được cam kết**: khi nào tác vụ hoàn tất, trạng thái nào là hợp lệ, quy tắc xử lý lặp, điều kiện thất bại?
-- **Lỗi được biểu đạt ra sao**: mã lỗi, khả năng thử lại, thông tin phục hồi và hỗ trợ điều tra?
-- **Hợp đồng thay đổi thế nào**: phiên bản, tương thích, chính sách ngừng hỗ trợ và thời gian chuyển đổi?
+- **Who** may call or receive events; how are identity and access rights verified?
+- **What can be done**: which lookups, change requests, notification subscriptions, or events are supported?
+- **What data is sent and received**: structure, types, meaning, valid values, units, and identifiers?
+- **What is guaranteed**: when does work complete, which states are valid, what are the deduplication rules, and what are the failure conditions?
+- **How are errors expressed**: error codes, retryability, recovery information, and investigation support?
+- **How does the contract evolve**: versioning, compatibility, deprecation policies, and transition timelines?
 
-Ví dụ, một API vận chuyển có thể cam kết rằng yêu cầu tạo vận đơn hợp lệ được tiếp nhận theo một mã tham chiếu, cho phép tra cứu trạng thái và không tạo thêm vận đơn khi bên gọi gửi lại cùng một yêu cầu theo cơ chế idempotency đã thống nhất. Các cam kết ấy quan trọng hơn việc đường dẫn cụ thể có tên `/shipments` hay `/labels`.
+For example, a shipping API might commit that a valid shipment creation request is accepted under a reference ID, supports status lookup, and will not create duplicate shipments when the caller resends the same request under an agreed idempotency mechanism. Those commitments matter more than whether the path happens to be `/shipments` or `/labels`.
 
-### 1.1. API không nhất thiết là REST hoặc HTTP
+### 1.1. An API Is Not Necessarily REST or HTTP
 
-| Hình thức API | Giao tiếp điển hình | Ví dụ |
+| API Form | Typical Interaction | Example |
 | --- | --- | --- |
-| API của thư viện | Gọi hàm trong chương trình hoặc cùng môi trường thực thi | `calculateShippingFee(weight, zone)`. |
-| API hệ điều hành | Gọi khả năng của nền tảng | Đọc/ghi tệp, mở socket. |
-| HTTP API | Request–response qua HTTP | `GET /v1/shipments/{id}`. |
-| RPC API | Gọi phương thức trên dịch vụ khác theo giao thức đã định | `ShippingService.GetShipment(...)` qua gRPC. |
-| API theo sự kiện | Phát/nhận thông điệp theo schema | Sự kiện `ShipmentDelivered`. |
+| Library API | Function calls within a program or same runtime | `calculateShippingFee(weight, zone)`. |
+| Operating system API | Invoking platform capabilities | Reading/writing files, opening sockets. |
+| HTTP API | Request–response over HTTP | `GET /v1/shipments/{id}`. |
+| RPC API | Calling methods on another service via a defined protocol | `ShippingService.GetShipment(...)` over gRPC. |
+| Event-driven API | Publishing/consuming messages per schema | `ShipmentDelivered` event. |
 
-Điểm chung là **có giao diện và quy ước cho bên sử dụng**. Điểm khác là ranh giới triển khai, giao thức, cách kiểm soát lỗi và mức độ phụ thuộc. Vì học phần này tập trung vào thiết kế API để tích hợp hệ thống, các ví dụ về sau chủ yếu dùng HTTP, song nguyên lý hợp đồng cũng áp dụng với RPC và sự kiện.
+What they share is **an interface and conventions for consumers**. What differs is the deployment boundary, protocol, error-control model, and coupling. Because this module focuses on designing APIs for system integration, later examples mostly use HTTP, though contract principles apply equally to RPC and events.
 
-### 1.2. API khác với phần hiện thực bên trong
+### 1.2. An API Differs from Its Internal Implementation
 
-API mô tả hành vi có thể quan sát ở ranh giới, còn phần hiện thực có thể dùng cơ sở dữ liệu quan hệ, hàng đợi, bộ nhớ đệm hoặc thuật toán khác nhau. Khi hai bên thống nhất rằng `GET /v1/shipments/{id}` trả trạng thái vận đơn theo schema xác định, consumer không nhất thiết biết provider lưu dữ liệu trong bảng nào.
+An API describes observable behavior at the boundary, while the implementation may use relational databases, queues, caches, or various algorithms. Once both sides agree that `GET /v1/shipments/{id}` returns shipment status under a defined schema, the consumer does not need to know which table the provider stores data in.
 
-Tách **giao diện công khai** khỏi **cách hiện thực** giúp provider có thể tối ưu hoặc thay đổi kiến trúc bên trong mà không buộc consumer chỉnh sửa theo, với điều kiện các cam kết tương thích vẫn được giữ.
+Separating the **public interface** from the **implementation** allows the provider to optimize or restructure internals without forcing consumers to adapt, provided compatibility commitments are upheld.
 
-## 2. Năm khái niệm thường bị đặt ngang hàng
+## 2. Five Concepts Often Lumped Together
 
-| Khái niệm | Bản chất | Đối tượng sử dụng trực tiếp | Ranh giới và mức phụ thuộc |
+| Concept | Essence | Direct Consumer | Boundary and Dependency |
 | --- | --- | --- | --- |
-| **API** | Hợp đồng về những thao tác, dữ liệu và hành vi được công bố | Phần mềm khác, developer tích hợp | Có thể trong cùng tiến trình hoặc qua mạng; phụ thuộc vào hợp đồng. |
-| **Thư viện (library)** | Mã nguồn/nhị phân được đưa vào chương trình để tái sử dụng chức năng | Mã ứng dụng | Thường chạy cùng tiến trình, phụ thuộc phiên bản, ngôn ngữ/runtime của thư viện. |
-| **SDK** | Bộ công cụ hỗ trợ phát triển với một nền tảng/dịch vụ | Developer và ứng dụng của họ | Có thể gồm thư viện client, kiểu dữ liệu, tiện ích, tài liệu, mẫu, công cụ; thường bao gói một hoặc nhiều API. |
-| **Giao diện người dùng (UI)** | Cách con người quan sát và thao tác với hệ thống | Người dùng cuối hoặc nhân viên vận hành | Tối ưu cho tương tác của người, thường thay đổi theo trải nghiệm sản phẩm. |
-| **Kết nối cơ sở dữ liệu** | Đường kết nối để thực thi truy vấn/lệnh dữ liệu theo quyền được cấp | Ứng dụng, công cụ phân tích, dịch vụ | Phụ thuộc mô hình dữ liệu, quyền DB, giao thức/trình điều khiển và quy tắc giao dịch. |
+| **API** | Contract for published operations, data, and behavior | Other software, integrating developers | May be in-process or over a network; depends on the contract. |
+| **Library** | Source/binary code included in a program to reuse functionality | Application code | Typically runs in-process; depends on library version and language/runtime. |
+| **SDK** | Toolkit supporting development against a platform/service | Developers and their applications | May include client libraries, data types, utilities, docs, samples, tools; often wraps one or more APIs. |
+| **User Interface (UI)** | How humans observe and interact with a system | End users or operations staff | Optimized for human interaction; frequently changes with product UX. |
+| **Database connection** | Connection channel to execute data queries/commands per granted privileges | Applications, analytics tools, services | Depends on data model, DB permissions, protocol/driver, and transaction rules. |
 
-**Không phải năm lựa chọn loại trừ nhau.** Một ứng dụng web có UI; UI gọi HTTP API; mã gọi API sử dụng SDK; SDK chứa thư viện HTTP; phía provider dùng thư viện nghiệp vụ và kết nối DB để lưu dữ liệu.
+**These are not five mutually exclusive choices.** A web app has a UI; the UI calls an HTTP API; the API-calling code uses an SDK; the SDK contains an HTTP library; on the provider side, internal business libraries and a DB connection persist the data.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> UI[Web hoặc Mobile UI]
-    UI --> A[Ứng dụng / dịch vụ gọi]
-    A --> SDK[SDK hoặc HTTP client library]
-    SDK -->|HTTP / RPC: hợp đồng API| P[API của hệ thống vận chuyển]
-    P --> BL[Logic nghiệp vụ / thư viện nội bộ]
-    BL --> DB[(Cơ sở dữ liệu vận chuyển)]
+    U[User] --> UI[Web or Mobile UI]
+    UI --> A[Calling app / service]
+    A --> SDK[SDK or HTTP client library]
+    SDK -->|HTTP / RPC: API contract| P[Shipping system API]
+    P --> BL[Business logic / internal libraries]
+    BL --> DB[(Shipping database)]
 ```
 
-Trong sơ đồ, SDK và thư viện HTTP là **cách hiện thực phía consumer**; hợp đồng API là **đường ranh giới** giữa consumer và provider; DB là cách provider quản lý dữ liệu. UI không nhất thiết gọi API trực tiếp: nhiều hệ thống có lớp backend trung gian để xác thực, tổng hợp dữ liệu và thực hiện nghiệp vụ.
+In this diagram, the SDK and HTTP library are **consumer-side implementation choices**; the API contract is the **boundary** between consumer and provider; the DB is how the provider manages data. The UI does not necessarily call the API directly: many systems place an intermediary backend layer to handle authentication, aggregation, and business logic.
 
-## 3. API và thư viện: đều có giao diện, khác cách chia sẻ năng lực
+## 3. APIs and Libraries: Both Have Interfaces, Different Ways of Sharing Capabilities
 
-Một **thư viện** là tập hợp mã cung cấp các chức năng có thể được ứng dụng gọi lại. Thư viện cũng có *API của thư viện*: các hàm, lớp, tham số, kiểu trả về và lỗi mà nó công bố. Vì vậy, nói “API hay thư viện” theo nghĩa chúng hoàn toàn đối lập là không chính xác.
+A **library** is a collection of code providing capabilities an application can invoke. A library also has a *library API*: the functions, classes, parameters, return types, and errors it exposes. Thus, framing "API vs. library" as total opposites is inaccurate.
 
-### 3.1. Ví dụ: tính trọng lượng quy đổi của kiện hàng
+### 3.1. Example: Calculating Volumetric Weight of a Package
 
-Một quy tắc thuần tính toán có thể được triển khai bằng thư viện TypeScript:
+A pure calculation rule can be implemented in a TypeScript library:
 
 ```ts
-// Ví dụ thư viện nội bộ: gọi trong cùng ứng dụng
+// Internal library example: invoked within the same application
 export function volumetricWeightKg(
   lengthCm: number,
   widthCm: number,
@@ -89,53 +89,53 @@ export function volumetricWeightKg(
   divisor: number
 ): number {
   if (![lengthCm, widthCm, heightCm, divisor].every(Number.isFinite)) {
-    throw new Error("Giá trị phải là số hữu hạn");
+    throw new Error("Values must be finite numbers");
   }
   if (lengthCm <= 0 || widthCm <= 0 || heightCm <= 0 || divisor <= 0) {
-    throw new Error("Kích thước và hệ số phải lớn hơn 0");
+    throw new Error("Dimensions and divisor must be greater than 0");
   }
   return (lengthCm * widthCm * heightCm) / divisor;
 }
 
 const weightKg = volumetricWeightKg(30, 20, 15, 5000);
-// weightKg = 1.8 (hệ số và đơn vị chỉ để minh họa)
+// weightKg = 1.8 (divisor and units are illustrative only)
 ```
 
-Ứng dụng cần **đưa thư viện vào môi trường chạy**; mỗi nơi dùng thư viện có thể cần cập nhật bản mới khi quy tắc thay đổi. Hàm không đòi gọi mạng vì dữ liệu đầu vào và logic đều có sẵn tại nơi chạy.
+The application must **bundle the library into its runtime environment**; each place using the library may need to update to a new release when the rule changes. The function requires no network call because both input data and logic live locally at runtime.
 
-Ngược lại, **tạo vận đơn thật** thường cần một hệ thống có thẩm quyền cấp mã vận đơn, quản lý trạng thái và kiểm soát trùng lặp. Sao chép thư viện tính toán vào từng ứng dụng không thể tự tạo ra cùng một nguồn sự thật vận chuyển. Khi đó, một API dịch vụ từ xa phù hợp hơn.
+By contrast, **creating a real shipment** usually requires an authoritative system to issue tracking numbers, manage state, and enforce deduplication. Copying a calculation library into every application cannot produce a shared shipping source of truth. In that case, a remote service API is a better boundary.
 
-### 3.2. So sánh theo các đặc tính kỹ thuật
+### 3.2. Comparison by Technical Characteristics
 
-| Tiêu chí | Gọi thư viện tại chỗ | Gọi API dịch vụ qua mạng |
+| Criterion | Calling a Local Library | Calling a Service API Over the Network |
 | --- | --- | --- |
-| Cách sử dụng | Thêm dependency và gọi hàm/phương thức. | Gửi yêu cầu theo giao thức/hợp đồng. |
-| Độ trễ | Thường không có chi phí mạng cho chính lời gọi. | Có chi phí mạng, tuần tự hóa, xử lý dịch vụ và có thể chờ hàng đợi. |
-| Lỗi phổ biến | Lỗi tham số, ngoại lệ, không tương thích runtime/dependency. | Thêm timeout, kết nối gián đoạn, xác thực, quá tải, kết quả không rõ do mất response. |
-| Cập nhật | Ứng dụng cần cập nhật hoặc triển khai lại dependency, tùy cách phân phối. | Provider có thể cập nhật nội bộ, nhưng phải giữ hợp đồng và xử lý tương thích. |
-| Dữ liệu và trạng thái | Dùng dữ liệu cục bộ hoặc tài nguyên mà thư viện truy cập. | Provider có thể quản lý dữ liệu tập trung và các quy tắc nhất quán. |
-| Bảo mật | Rủi ro dependency, quyền của tiến trình, dữ liệu trong ứng dụng. | Thêm xác thực và phân quyền ở ranh giới hệ thống, bảo vệ truyền tải. |
+| How it is used | Add dependency and call function/method. | Send requests per protocol/contract. |
+| Latency | Typically no network overhead for the call itself. | Incurs network, serialization, service processing, and possible queuing overhead. |
+| Common failures | Parameter errors, exceptions, runtime/dependency incompatibility. | Adds timeouts, dropped connections, auth failures, overload, ambiguous outcome on lost responses. |
+| Updates | Application must update or redeploy dependency, depending on distribution. | Provider can update internals, yet must maintain contract and manage compatibility. |
+| Data and state | Uses local data or resources accessible to the library. | Provider can centrally manage data and consistency rules. |
+| Security | Dependency supply-chain risk, process privileges, in-app data exposure. | Adds authentication and authorization at system boundary plus transport protection. |
 
-“Gọi thư viện” không mặc nhiên nhanh, an toàn hoặc độc lập mạng: một thư viện có thể tự gọi dịch vụ ngoài. “Gọi API từ xa” cũng không mặc nhiên chậm đến mức không dùng được: hiệu năng tùy yêu cầu, hạ tầng và thiết kế. Cần kiểm tra **thực tế thư viện làm gì**.
+"Calling a library" is not inherently fast, secure, or network-independent: a library may internally call external services. Nor is "calling a remote API" inherently too slow to use: performance depends on requirements, infrastructure, and design. Always inspect **what the library actually does**.
 
-### 3.3. Khi nên nghĩ đến thư viện?
+### 3.3. When Should You Consider a Library?
 
-Thư viện thường thích hợp cho xử lý có đầu vào đầy đủ và logic ổn định tại ứng dụng, chẳng hạn xác thực định dạng dữ liệu, tính toán thuần, mã hóa theo quy định, hoặc thành phần dùng chung được quản lý chặt. Nếu yêu cầu phụ thuộc trạng thái trung tâm thay đổi liên tục, cần quyền truy cập riêng của provider hoặc một giao dịch giữa nhiều bên, API dịch vụ có thể là ranh giới tự nhiên hơn.
+A library is often suitable for processing with complete local inputs and stable application-side logic, such as format validation, pure calculations, standardized encoding, or tightly managed shared components. If the task depends on constantly changing central state, requires provider-specific access privileges, or spans a multi-party transaction, a service API is often a more natural boundary.
 
-## 4. API và SDK: hợp đồng so với bộ công cụ để dùng hợp đồng
+## 4. APIs and SDKs: The Contract vs. the Toolkit to Use the Contract
 
-**SDK (Software Development Kit)** thường là bộ công cụ giúp developer xây dựng tích hợp với một nền tảng hoặc dịch vụ. Tùy nhà cung cấp, SDK có thể gồm:
+An **SDK (Software Development Kit)** is typically a toolkit helping developers build integrations with a platform or service. Depending on the vendor, an SDK may include:
 
-- Thư viện client và các phương thức ở mức nghiệp vụ.
-- Kiểu dữ liệu/model, xử lý tuần tự hóa request/response và hỗ trợ xác thực.
-- Tiện ích cấu hình, xử lý lỗi, retry phù hợp với hợp đồng và ghi vết.
-- Tài liệu, ví dụ, bộ kiểm thử, trình tạo mã hoặc công cụ dòng lệnh.
+- Client libraries and business-level methods.
+- Data types/models, request/response serialization, and authentication helpers.
+- Configuration utilities, error handling, contract-aligned retries, and tracing.
+- Documentation, samples, test suites, code generators, or command-line tools.
 
-Không phải SDK nào cũng có tất cả thành phần đó. SDK đôi khi chỉ là một thư viện client với hướng dẫn sử dụng. **API mô tả cách hệ thống giao tiếp; SDK giúp lập trình viên thực hiện giao tiếp ấy**.
+Not every SDK includes all of these components. Sometimes an SDK is simply a client library with usage guides. **The API describes how systems communicate; the SDK helps developers execute that communication.**
 
-### 4.1. Hai cách gọi cùng một API giả định
+### 4.1. Two Ways to Call the Same Hypothetical API
 
-**Cách A — Gọi HTTP trực tiếp:**
+**Approach A — Calling HTTP directly:**
 
 ```ts
 const response = await fetch("https://api.example.test/v1/shipments", {
@@ -153,19 +153,19 @@ const response = await fetch("https://api.example.test/v1/shipments", {
 });
 
 if (!response.ok) {
-  // Ứng dụng cần phân loại lỗi theo schema và quy tắc retry của hợp đồng.
-  throw new Error(`API trả HTTP ${response.status}`);
+  // Application needs to classify errors per the contract's schema and retry rules.
+  throw new Error(`API returned HTTP ${response.status}`);
 }
 
 const result = await response.json();
 ```
 
-`response.ok` chỉ cho biết HTTP status thuộc dải 2xx; ứng dụng vẫn cần hiểu phản hồi `201 Created` hay `202 Accepted` và trạng thái xử lý nghiệp vụ trong body. Mẫu trên rút gọn để làm nổi bật sự khác biệt và **chưa bao gồm** timeout, xác thực đầu vào, retry hay xác minh schema.
+`response.ok` only indicates an HTTP status in the 2xx range; the application still needs to distinguish `201 Created` from `202 Accepted` and inspect the business status in the body. The snippet above is simplified to highlight the difference and **omits** timeouts, input validation, retries, and schema verification.
 
-**Cách B — Dùng SDK minh họa của cùng provider:**
+**Approach B — Using an illustrative SDK from the same provider:**
 
 ```ts
-// Pseudocode: tên package, class và method đều là ví dụ giả định.
+// Pseudocode: package, class, and method names are hypothetical examples.
 const shipping = new ShippingClient({ accessToken });
 
 const result = await shipping.createShipment({
@@ -176,63 +176,63 @@ const result = await shipping.createShipment({
 });
 ```
 
-Ở cách B, SDK có thể tự chuyển đối tượng thành JSON, thêm header và phân loại lỗi. Tuy nhiên, **SDK không tự làm biến mất timeout, giới hạn tần suất hay yêu cầu idempotency của API**. Nếu SDK xử lý retry, phải kiểm tra nó chỉ retry những thao tác an toàn theo hợp đồng và có thể cấu hình giới hạn phù hợp.
+In Approach B, the SDK can automatically serialize objects to JSON, attach headers, and classify errors. However, **an SDK does not make timeouts, rate limits, or API idempotency requirements disappear**. If an SDK performs retries, you must verify that it only retries operations that are safe per the contract and lets you configure appropriate limits.
 
-### 4.2. Lợi ích và đánh đổi khi chọn SDK
+### 4.2. Benefits and Trade-offs of Choosing an SDK
 
-| Lợi ích tiềm năng | Điều cần xác minh trước khi dùng |
+| Potential Benefit | What to Verify Before Adopting |
 | --- | --- |
-| Giảm mã HTTP thủ công | SDK có hỗ trợ đầy đủ các endpoint, trạng thái và trường mà dự án cần? |
-| Model có kiểu dữ liệu và helper | Kiểu dữ liệu có phản ánh phiên bản API đang triển khai? |
-| Tích hợp xác thực, retry, pagination | Cơ chế mặc định có đúng với bảo mật và tính idempotent của nghiệp vụ? |
-| Ít lặp lại code giữa các consumer | Phiên bản SDK, runtime và chu kỳ cập nhật có được duy trì? |
-| Dễ bắt đầu với mẫu có sẵn | SDK có che giấu mã lỗi, header quan trọng hoặc cản trở truy vết không? |
+| Less boilerplate HTTP code | Does the SDK cover all endpoints, statuses, and fields the project needs? |
+| Typed models and helpers | Do the data types match the deployed API version? |
+| Built-in auth, retry, pagination | Do defaults match your business security and idempotency requirements? |
+| Less duplicated code across consumers | Are the SDK version, runtime support, and release cadence actively maintained? |
+| Faster start with ready samples | Does the SDK obscure error codes, important headers, or impede tracing? |
 
-**API và SDK có thể có vòng đời phiên bản khác nhau.** Một API `/v1` vẫn có nhiều phiên bản SDK do thay đổi hỗ trợ ngôn ngữ, vá lỗi hoặc nâng cấp dependency. Ngược lại, một SDK có thể đồng thời gọi nhiều phiên bản API. Không được đồng nhất `SDK 3.2` với `API v3.2` nếu nhà cung cấp không quy định như vậy.
+**APIs and SDKs can have different versioning lifecycles.** A `/v1` API can have multiple SDK versions due to language support updates, bug fixes, or dependency upgrades. Conversely, one SDK might target multiple API versions. Never equate `SDK 3.2` with `API v3.2` unless the provider explicitly defines that mapping.
 
-## 5. API và giao diện người dùng (UI): phần mềm gọi máy, con người thao tác
+## 5. APIs and User Interfaces (UIs): Software Calls Machines, Humans Operate Screens
 
-**UI (User Interface)** là lớp tương tác dành cho người dùng: màn hình, biểu mẫu, nút bấm, thông báo, thao tác kéo thả hay giao diện dòng lệnh tương tác. Một UI có thể dùng API ở phía sau, nhưng **hành vi của UI không phải mặc nhiên là hợp đồng ổn định cho phần mềm khác**.
+A **UI (User Interface)** is the interaction layer built for people: screens, forms, buttons, messages, drag-and-drop workflows, or interactive CLIs. A UI may use APIs behind the scenes, yet **UI behavior is not automatically a stable contract for other software**.
 
-Hãy xét trang web của hãng vận chuyển:
+Consider a shipping carrier's website:
 
-- Nhân viên nhập thông tin kiện hàng, nhấn “Tạo vận đơn”, xem kết quả trên màn hình. Đây là luồng **dành cho người**.
-- Hệ thống quản lý đơn hàng cần tự tạo hàng nghìn vận đơn theo sự kiện đóng gói, gắn kết quả với `orderId` và khôi phục lỗi mạng. Đây là nhu cầu **tích hợp hệ thống**.
+- A staff member types parcel details, clicks "Create Shipment," and reads the result on screen. This is a **human-facing** flow.
+- An order management system needs to automatically generate thousands of shipments upon packing events, bind results to `orderId`, and recover from network errors. This is a **system integration** need.
 
-Giao diện có thể thay đổi bố cục, tên nút, DOM, luồng đăng nhập, xác thực bổ sung hoặc logic JavaScript mà không giữ một hợp đồng tương thích với đoạn script tự động hóa. Tự động điền form hay thu thập dữ liệu từ giao diện (**UI automation/screen scraping**) có thể hữu ích với hệ thống cũ nhưng thường cần vận hành và kiểm thử đặc thù.
+The UI may change layout, button labels, DOM structure, login flows, extra verification steps, or JavaScript logic without maintaining compatibility with automation scripts. Auto-filling forms or extracting data from screens (**UI automation/screen scraping**) can help with legacy systems, yet typically demands specialized operations and testing.
 
-### 5.1. Khác biệt qua một hành trình
+### 5.1. Differences Across a Workflow
 
-| Vấn đề | UI cho con người | API cho phần mềm |
+| Aspect | UI for Humans | API for Software |
 | --- | --- | --- |
-| Điểm vào | Màn hình, nút, điều hướng, tài khoản người dùng. | Endpoint/phương thức/chủ đề sự kiện được công bố. |
-| Dữ liệu | Trình bày và hỗ trợ nhập liệu, có thể đổi theo trải nghiệm. | Schema máy đọc được, ràng buộc kiểu và ý nghĩa trường. |
-| Lỗi | Thông báo dễ hiểu và hướng dẫn người dùng. | Mã lỗi ổn định, loại lỗi, trạng thái, điều kiện retry. |
-| Tự động hóa | Phụ thuộc yếu tố hiển thị, thay đổi UI, trạng thái trình duyệt. | Thiết kế để phần mềm tích hợp theo hợp đồng. |
-| Kiểm soát quyền | Phù hợp danh tính người đang thao tác. | Có thể dùng danh tính dịch vụ hoặc quyền ủy quyền theo người dùng. |
-| Thay đổi | Có thể tối ưu trải nghiệm thường xuyên. | Cần quản lý khả năng tương thích cho consumer. |
+| Entry point | Screens, buttons, navigation, user accounts. | Published endpoints/methods/event topics. |
+| Data | Presentation and input assistance; may evolve with UX. | Machine-readable schema, type constraints, and field semantics. |
+| Errors | Readable messages guiding human users. | Stable error codes, error types, statuses, retry conditions. |
+| Automation | Fragile to visual elements, UI changes, browser state. | Designed for software to integrate by contract. |
+| Access control | Suited to the acting human user's identity. | Can use service identities or delegated user permissions. |
+| Change cadence | Frequently tuned for user experience. | Compatibility must be managed for consumers. |
 
-Không nên hiểu rằng UI không có giao diện lập trình. Một ứng dụng UI vẫn có thể cung cấp API công khai hoặc extension API riêng, và nhiều phần mềm UI gọi API nội bộ. Điều cần xem là **giao diện nào được chủ sở hữu cam kết hỗ trợ cho tích hợp bên ngoài**, không phải một màn hình có phát request mạng hay không.
+This does not mean a UI has no programming interface. A UI application may expose a public API or extension API, and many UI apps invoke internal APIs. What matters is **which interface the owner commits to supporting for external integration**, not whether a screen happens to fire network requests.
 
-### 5.2. Khi tự động hóa UI vẫn có chỗ đứng
+### 5.2. When UI Automation Still Has a Place
 
-Nếu hệ thống cũ không cung cấp API hoặc giao diện dữ liệu được hỗ trợ, tổ chức có thể dùng RPA/UI automation cho một phạm vi hẹp, sau khi đánh giá tính hợp lệ của quyền truy cập, tần suất thay đổi và khả năng phục hồi. Khi đó cần người sở hữu quy trình, cảnh báo khi giao diện thay đổi và đối soát kết quả. Trường hợp này là một **giải pháp tích hợp đặc thù**, không nên mô tả là “dùng API” nếu thực tế chỉ thao tác màn hình.
+If a legacy system provides no supported API or data interface, an organization may use RPA/UI automation within a narrow scope, after assessing access legitimacy, change frequency, and recoverability. This requires a process owner, alerts when the UI changes, and result reconciliation. It is a **specialized integration workaround**, not "using an API" if it actually just drives screens.
 
-## 6. API và kết nối cơ sở dữ liệu: truy cập dữ liệu khác với thực hiện nghiệp vụ
+## 6. APIs and Database Connections: Data Access Differs from Business Operations
 
-**Kết nối cơ sở dữ liệu** cho phép ứng dụng gửi truy vấn hoặc lệnh đến hệ quản trị dữ liệu bằng giao thức, trình điều khiển, tài khoản và quyền được cấp. Ví dụ:
+A **database connection** allows an application to send queries or commands to a database management system using a protocol, driver, account, and granted privileges. For example:
 
 ```sql
--- Ví dụ truy vấn trực tiếp vào mô hình dữ liệu của một hệ thống.
--- Tên bảng/cột là giả định, không phải schema của dịch vụ thực.
+-- Example of querying a system's data model directly.
+-- Table/column names are hypothetical, not a real service schema.
 SELECT shipment_id, status, updated_at
 FROM shipments
 WHERE order_id = 'order-9841';
 ```
 
-Lời gọi `SELECT` này có thể lấy trạng thái, nhưng nó cũng tạo ra **sự phụ thuộc trực tiếp vào bảng `shipments`, cột `status`, ý nghĩa trạng thái, quyền DB và cấu trúc triển khai bên trong**. Nếu provider đổi từ một bảng thành nhiều bảng, chuyển dữ liệu sang dịch vụ khác hoặc bổ sung quy tắc phân quyền, consumer có thể hỏng dù mục tiêu “tra cứu trạng thái vận đơn” không đổi.
+That `SELECT` retrieves the status, yet it also creates **direct coupling to the `shipments` table, the `status` column, status value meanings, DB permissions, and internal storage layout**. If the provider splits one table into several, moves data to another service, or adds authorization rules, the consumer may break even though the goal "look up shipment status" has not changed.
 
-Một API nghiệp vụ có thể che giấu chi tiết đó:
+A business API can hide those details:
 
 ```http
 GET /v1/shipments/by-order/order-9841 HTTP/1.1
@@ -252,204 +252,204 @@ Content-Type: application/json
 }
 ```
 
-Đây là **minh họa hợp đồng**. Bên cung cấp được quyền thay đổi cách tính trạng thái và mô hình lưu trữ bên trong, miễn đáp ứng ngữ nghĩa/schema đã cam kết với consumer.
+This is a **contract illustration**. The provider retains the freedom to change how status is computed and how data is stored internally, as long as it satisfies the semantics and schema committed to the consumer.
 
-### 6.1. Truy vấn dữ liệu trực tiếp không đồng nghĩa thao tác nghiệp vụ
+### 6.1. Direct Data Queries Are Not Business Operations
 
-Ví dụ một yêu cầu tạo vận đơn có thể cần đồng thời kiểm tra quyền của đối tác, kiểm tra địa chỉ, phân bổ đơn vị giao, cấp mã vận đơn, gửi lệnh tới hệ thống trung gian và ghi sự kiện. Câu SQL kiểu `INSERT INTO shipments (...)` **không mặc nhiên thực hiện toàn bộ những quy tắc đó**. Cập nhật DB trực tiếp có thể bỏ qua validation, invariant, audit và sự kiện mà ứng dụng nghiệp vụ bảo đảm.
+For example, a shipment creation request may simultaneously need to verify partner permissions, validate the address, assign a carrier, issue a tracking code, dispatch a command to an intermediary system, and emit an event. A SQL statement like `INSERT INTO shipments (...)` **does not automatically execute all those rules**. Writing directly to the DB can bypass validation, invariants, audits, and events enforced by the business application.
 
-Nói cách khác:
+In other words:
 
-- **DB interface** chủ yếu bộc lộ cấu trúc dữ liệu và các thao tác lưu/truy vấn mà quyền kết nối cho phép.
-- **Business API** bộc lộ các khả năng với ngữ nghĩa nghiệp vụ, quyền truy cập và hệ quả có thể quan sát.
+- A **DB interface** primarily exposes data structures and storage/query operations allowed by connection privileges.
+- A **business API** exposes capabilities with business semantics, access controls, and observable side effects.
 
-DB vẫn cung cấp **giao diện lập trình**, ví dụ SQL hoặc stored procedure; vì thế kết nối DB không nằm ngoài khái niệm API theo nghĩa rộng. Khác biệt trong kiến trúc tích hợp là **mức trừu tượng và hợp đồng công bố**: schema DB thông thường không có cùng cam kết ổn định với API nghiệp vụ được quản trị riêng.
+Databases still expose a **programming interface**, such as SQL or stored procedures; hence DB connections are not outside the broad concept of an API. The difference in integration architecture lies in **abstraction level and published contract**: raw DB schemas rarely carry the same stability guarantees as a separately governed business API.
 
-### 6.2. Khi kết nối DB có thể phù hợp
+### 6.2. When a DB Connection Can Be Appropriate
 
-Không có quy tắc tuyệt đối cấm ứng dụng dùng DB. Chẳng hạn, trong **cùng ranh giới sở hữu và vận hành**, một ứng dụng backend truy cập DB riêng là thiết kế phổ biến. Trong một số tình huống báo cáo hoặc chuyển dữ liệu theo lô, tổ chức có thể công bố read replica, view, stored procedure hay luồng CDC (**Change Data Capture**) như một giao diện dữ liệu được quản trị.
+There is no absolute ban on applications using databases. Within the **same ownership and operational boundary**, a backend application accessing its own DB is standard design. In certain reporting or batch transfer scenarios, an organization may expose a read replica, view, stored procedure, or CDC (**Change Data Capture**) stream as a governed data interface.
 
-Tuy nhiên, tích hợp qua DB với hệ thống khác cần có thỏa thuận cụ thể về:
+However, integrating across systems via a DB requires explicit agreements on:
 
-1. Quyền truy cập tối thiểu và phạm vi dữ liệu, đặc biệt với thông tin nhạy cảm.
-2. Schema/view được hỗ trợ, ý nghĩa trường, mức độ ổn định và thay đổi tương thích.
-3. Ảnh hưởng đến tải DB, giao dịch đang chạy, khóa và hiệu năng hệ thống nguồn.
-4. Độ mới dữ liệu, độ trễ sao chép, khả năng phát hiện sự kiện bị bỏ sót.
-5. Chủ sở hữu vận hành, audit, backup, khôi phục và cách chấm dứt kết nối.
+1. Least-privilege access and data scope, especially for sensitive data.
+2. Supported schemas/views, field meanings, stability guarantees, and compatible changes.
+3. Impact on DB load, running transactions, locks, and source system performance.
+4. Data freshness, replication lag, and detection of missed events.
+5. Operational ownership, auditing, backups, recovery, and connection termination procedures.
 
-Với **dữ liệu phục vụ phân tích**, kết nối vào một mô hình dữ liệu dành riêng hoặc pipeline dữ liệu thường hợp lý hơn việc để mỗi ứng dụng tự truy vấn các bảng nghiệp vụ đang hoạt động. Với **thao tác thay đổi có quy tắc nghiệp vụ**, ưu tiên đánh giá API ở ranh giới của hệ thống có thẩm quyền.
+For **analytical data**, connecting to a dedicated data model or data pipeline usually makes more sense than letting every app query live transactional tables. For **state-changing operations with business rules**, evaluate an API at the boundary of the authoritative system first.
 
-## 7. Một ca sử dụng, nhiều cách triển khai: theo dõi vận đơn
+## 7. One Use Case, Multiple Implementation Options: Shipment Tracking
 
-**Bài toán:** Nền tảng bán hàng muốn khi nhân viên CSKH mở một đơn hàng sẽ thấy trạng thái vận đơn hiện tại. Khi kho đóng gói xong, hệ thống cần tạo vận đơn và không tạo trùng khi request được gửi lại do mạng gián đoạn.
+**Problem:** An e-commerce platform wants customer support agents opening an order to see current shipment status. Once the warehouse finishes packing, the system must create a shipment without creating duplicates if the request is resent due to network interruption.
 
-### 7.1. Nếu chọn từng cơ chế thì điều gì xảy ra?
+### 7.1. What Happens with Each Choice?
 
-| Cách tiếp cận | Có thể giúp thực hiện phần nào? | Giới hạn hoặc câu hỏi cần giải quyết |
+| Approach | What Part Can It Help Solve? | Limitations or Questions to Resolve |
 | --- | --- | --- |
-| Dùng **thư viện** xử lý dữ liệu | Kiểm tra định dạng, chuẩn hóa trường, xây payload, tính toán cục bộ. | Không tự có quyền tạo vận đơn ở hệ thống đối tác hay lấy trạng thái authoritative nếu không giao tiếp với đối tác. |
-| Dùng **SDK vận chuyển** | Gọi các khả năng tạo/tra cứu vận đơn qua thư viện client có sẵn. | SDK vẫn phụ thuộc API từ xa, version, token, timeout và giới hạn của provider. |
-| Gọi **HTTP API trực tiếp** | Tạo/tra cứu vận đơn qua hợp đồng JSON/HTTP. | Consumer tự viết nhiều phần xử lý mạng, mã lỗi, schema và retry. |
-| Dùng **UI vận chuyển** | Nhân viên thủ công tạo/tra cứu vận đơn. | Không đáp ứng tốt tích hợp tự động quy mô lớn; automation UI phụ thuộc thay đổi giao diện. |
-| Kết nối **DB của đối tác** | Có thể đọc dữ liệu nếu có quyền và schema công bố. | Phụ thuộc cấu trúc nội bộ; không được giả định có quyền hay quy tắc tạo vận đơn đúng chỉ bằng SQL. |
+| Using a data-processing **library** | Format validation, field normalization, payload construction, local calculations. | Cannot grant authority to create shipments in the partner system or fetch authoritative status without communicating with the partner. |
+| Using a **shipping SDK** | Invoke shipment creation/lookup capabilities via a ready client library. | SDK still depends on the remote API, version, tokens, timeouts, and provider limits. |
+| Calling the **HTTP API directly** | Create/look up shipments over a JSON/HTTP contract. | Consumer writes more networking, error-code, schema, and retry handling itself. |
+| Using the **carrier UI** | Staff manually create/look up shipments. | Does not scale well for high-volume automated integration; UI automation breaks on interface changes. |
+| Connecting to the **partner's DB** | May read data if granted privileges and a published schema. | Couples to internal structure; cannot assume SQL alone holds authority or proper creation rules. |
 
-Đối với hệ thống bán hàng cần tự động tạo vận đơn, một API được đối tác hỗ trợ thường là **ranh giới hợp lý**, và nhóm triển khai có thể chọn **gọi HTTP trực tiếp hoặc thông qua SDK**. Trong nội bộ mỗi bên, thư viện vẫn dùng để kiểm tra dữ liệu; phía provider vẫn truy cập DB của chính mình. UI tiếp tục phục vụ người mua và nhân viên CSKH.
+For a sales system that must automatically create shipments, a partner-supported API is usually a **sensible boundary**, and the implementation team can choose between **calling HTTP directly or through an SDK**. Internally, each side still uses libraries for validation; the provider still accesses its own DB. The UI continues serving shoppers and support agents.
 
-### 7.2. Sơ đồ trách nhiệm và dữ liệu
+### 7.2. Responsibility and Data Diagram
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Staff as Nhân viên CSKH
-    participant UI as Giao diện bán hàng
-    participant Order as Dịch vụ đơn hàng
+    actor Staff as Support Agent
+    participant UI as Sales UI
+    participant Order as Order Service
     participant Client as SDK / HTTP client
-    participant Shipping as API vận chuyển
-    participant DB as CSDL vận chuyển
-    Staff->>UI: Mở đơn cần tra cứu
-    UI->>Order: Yêu cầu chi tiết đơn hàng
-    Order->>Client: Tra cứu vận đơn theo mã đơn
-    Client->>Shipping: GET theo hợp đồng API
-    Shipping->>DB: Đọc dữ liệu thuộc quyền quản lý
-    DB-->>Shipping: Trạng thái hiện tại
-    Shipping-->>Client: Mã vận đơn và trạng thái
-    Client-->>Order: Kết quả theo model / JSON
-    Order-->>UI: Dữ liệu đơn và trạng thái giao
-    UI-->>Staff: Hiển thị trạng thái
+    participant Shipping as Shipping API
+    participant DB as Shipping DB
+    Staff->>UI: Open order to inspect
+    UI->>Order: Request order details
+    Order->>Client: Look up shipment by order ID
+    Client->>Shipping: GET per API contract
+    Shipping->>DB: Read authorized data
+    DB-->>Shipping: Current status
+    Shipping-->>Client: Tracking number and status
+    Client-->>Order: Result as model / JSON
+    Order-->>UI: Order data and shipping status
+    UI-->>Staff: Display status
 ```
 
-Sơ đồ minh họa luồng tra cứu **đồng bộ**. Một thiết kế khác có thể nhận webhook cập nhật trạng thái từ trước rồi tra cứu bản sao trong hệ thống bán hàng. Cách nào phù hợp phụ thuộc độ mới dữ liệu cần thiết, lưu lượng, khả năng sẵn sàng và giới hạn API đối tác.
+The diagram depicts a **synchronous** lookup flow. Another design might receive webhook status updates beforehand and read a local copy inside the sales system. Which approach fits better depends on required data freshness, traffic volume, availability, and partner API limits.
 
-### 7.3. Phân biệt điều người dùng nhìn thấy với điều API cam kết
+### 7.3. Distinguishing What Users See from What the API Commits
 
-Nhân viên có thể thấy nhãn “Đang giao hàng” trên UI. Nhưng trong API, provider có thể trả `IN_TRANSIT`, `OUT_FOR_DELIVERY`, `DELIVERED`, `RETURNING` và thời điểm cập nhật. **Quy tắc ánh xạ trạng thái** cần được định nghĩa rõ để tránh UI rút gọn sai ý nghĩa. Nếu hệ thống bán hàng lưu bản sao trạng thái, cần chỉ rõ thời điểm cập nhật và cách khôi phục khi webhook bị mất hoặc đến sai thứ tự.
+An agent might see the label "In Delivery" in the UI. Yet in the API, the provider might return `IN_TRANSIT`, `OUT_FOR_DELIVERY`, `DELIVERED`, `RETURNING`, and an update timestamp. **Status mapping rules** must be defined clearly so the UI does not oversimplify with the wrong meaning. If the sales system caches a local status copy, it must clarify update timestamps and recovery procedures when webhooks are lost or arrive out of order.
 
-## 8. Đánh giá ranh giới bảo mật, độ tin cậy và hiệu năng
+## 8. Evaluating Security, Reliability, and Performance Boundaries
 
-Năm khái niệm khác nhau không chỉ ở hình thức lập trình. Chúng tạo ra các **ranh giới tin cậy** và **hình thức thất bại** khác nhau.
+The five concepts differ in more than programming style. They establish distinct **trust boundaries** and **failure modes**.
 
-### 8.1. Bảo mật và quyền truy cập
+### 8.1. Security and Access Control
 
-| Cơ chế | Điểm cần kiểm soát |
+| Mechanism | Control Points Needed |
 | --- | --- |
-| Thư viện | Nguồn và tính toàn vẹn của dependency, quyền hệ điều hành của tiến trình, dữ liệu thư viện có thể đọc, rủi ro mã không tin cậy. |
-| SDK | Tất cả rủi ro của dependency; thêm cách SDK cất và sử dụng credential, gọi endpoint nào, có gửi telemetry hoặc log nhạy cảm không. |
-| API từ xa | Xác thực consumer, phân quyền theo tài nguyên/phạm vi, TLS, bảo vệ dữ liệu, giới hạn tải và audit tại ranh giới. |
-| UI | Xác thực người dùng, phiên đăng nhập, phân quyền chức năng, bảo vệ trước các hình thức tấn công phù hợp với ứng dụng web/mobile. |
-| DB connection | Tài khoản DB, quyền trên bảng/view/procedure, mã hóa kết nối, kiểm soát truy vấn, bảo vệ bí mật kết nối và audit. |
+| Library | Dependency provenance and integrity, OS privileges of the process, data the library can read, untrusted code risks. |
+| SDK | All library dependency risks; plus how the SDK stores and uses credentials, which endpoints it calls, whether it sends telemetry or logs sensitive data. |
+| Remote API | Consumer authentication, resource/scope authorization, TLS, data protection, load limits, and boundary auditing. |
+| UI | User authentication, login sessions, feature authorization, protection against web/mobile application attack vectors. |
+| DB connection | DB accounts, table/view/procedure grants, connection encryption, query controls, connection secret protection, and auditing. |
 
-Ví dụ: **không đưa API secret, token dịch vụ dài hạn hoặc thông tin kết nối DB có quyền cao vào JavaScript chạy trên trình duyệt/mobile**. Nếu cần thao tác yêu cầu đặc quyền, thường phải đặt logic và credential phù hợp ở backend có kiểm soát. Khi API xử lý thay mặt một người dùng, cần xác định danh tính người dùng, quyền ủy quyền và phạm vi truy cập, không mặc định danh tính dịch vụ cho phép đọc mọi dữ liệu.
+For example: **do not embed API secrets, long-lived service tokens, or privileged DB credentials in browser/mobile JavaScript**. If a privileged action is required, place the logic and appropriate credentials in a controlled backend. When an API acts on behalf of a human user, verify user identity, delegation, and access scope rather than assuming a service identity grants access to all data.
 
-### 8.2. Độ tin cậy và ngữ nghĩa lỗi
+### 8.2. Reliability and Error Semantics
 
-Lỗi của thư viện có thể bộc lộ dưới dạng exception trong tiến trình; ứng dụng phải quản lý phạm vi ảnh hưởng và rollback thích hợp. Với API mạng, **timeout không cho biết chắc server đã thực hiện thao tác hay chưa**. Retry cần cân nhắc tính idempotent của thao tác, khóa yêu cầu, mã tương quan và khả năng tra cứu kết quả.
+Library errors may surface as in-process exceptions; the application must manage blast radius and appropriate rollback. With networked APIs, **a timeout does not tell you whether the server executed the operation**. Retries must account for operation idempotency, request keys, correlation IDs, and outcome lookup capabilities.
 
-SDK có thể xử lý nhiều chi tiết giao tiếp, nhưng không thể tự cam kết chính xác **một vận đơn cho một ý định** nếu API provider không có quy tắc chống trùng tương ứng. Với kết nối DB, transaction có thể bảo đảm tính nhất quán trong phạm vi DB của nó, nhưng không mặc nhiên bao trùm các dịch vụ và bước giao tiếp bên ngoài.
+An SDK can handle many transport details, yet cannot guarantee **exactly one shipment per intent** if the provider API lacks corresponding deduplication rules. With DB connections, transactions ensure consistency within that DB's scope, but do not automatically span external services and communication steps.
 
-### 8.3. Hiệu năng và mở rộng
+### 8.3. Performance and Scaling
 
-Một phép tính đơn giản nên tránh phát sinh lời gọi mạng nếu không cần nguồn dữ liệu tập trung. Ngược lại, dùng thư viện cục bộ để quyết định trạng thái kho hoặc vận chuyển có thể nhanh nhưng **sai dữ liệu** vì không kiểm soát được trạng thái mới nhất.
+Simple computations should avoid incurring network calls when centralized data is unnecessary. Conversely, using a local library to decide inventory or shipping state can be fast yet **data-incorrect** because it lacks authoritative state.
 
-Khi so sánh giải pháp, đo hoặc ước lượng từ yêu cầu thực tế: số lượng thao tác, tải đỉnh, thời gian đáp ứng người dùng chấp nhận, thời gian xử lý nghiệp vụ, độ mới dữ liệu, độ trễ mạng và ngân sách vận hành. Các tối ưu như cache, bulk API, webhook, batching hoặc queue có đánh đổi về tính mới và độ phức tạp; phải xuất phát từ nhu cầu cụ thể.
+When comparing solutions, measure or estimate from actual requirements: operation volume, peak load, acceptable user response time, business processing duration, data freshness, network latency, and operational budget. Optimizations like caching, bulk APIs, webhooks, batching, or queues trade off freshness and complexity; they must stem from concrete needs.
 
-## 9. Tương thích và vòng đời thay đổi: mỗi lớp có một hợp đồng khác nhau
+## 9. Compatibility and Change Lifecycle: Each Layer Has Its Own Contract
 
-Đôi khi tích hợp hỏng dù “API không thay đổi”. Nguyên nhân có thể là bản SDK mới đổi tên phương thức, library nâng phiên bản làm thay đổi runtime, UI sửa cấu trúc DOM hoặc bảng DB bị đổi schema. Cần phân biệt **hợp đồng của từng lớp**.
+Sometimes integrations break even though "the API did not change." The cause may be a new SDK version renaming a method, a library upgrade shifting runtime behavior, a UI modifying DOM layout, or a DB table altering its schema. You must distinguish **each layer's contract**.
 
-| Lớp | Ví dụ thay đổi có thể ảnh hưởng consumer | Cách quản lý |
+| Layer | Examples of Consumer-Impacting Changes | How to Manage |
 | --- | --- | --- |
-| API dịch vụ | Đổi tên trường bắt buộc, đổi ý nghĩa trạng thái, bỏ endpoint, thay quy tắc lỗi | Versioning, tương thích ngược, thông báo, kiểm thử hợp đồng giữa provider/consumer. |
-| Library | Đổi chữ ký hàm, kiểu trả về, exception, dependency hoặc runtime | Quản lý phiên bản thư viện, migration guide, kiểm thử ứng dụng. |
-| SDK | Đổi cách cấu hình client, retry mặc định, tên model, phiên bản API được hỗ trợ | Khóa/cập nhật phiên bản có kiểm soát, thử nghiệm tích hợp và kiểm tra release notes. |
-| UI | Đổi DOM, cấu trúc form, luồng xác thực hoặc nội dung hiển thị | Kiểm thử E2E phù hợp với UI; quy trình bảo trì automation khi UI đổi. |
-| DB interface | Đổi bảng/cột, kiểu dữ liệu, view, quyền hoặc ý nghĩa truy vấn | Quản trị schema, migration, lớp view/procedure ổn định, kiểm thử tác động. |
+| Service API | Renaming required fields, changing status meanings, removing endpoints, altering error rules | Versioning, backward compatibility, notices, provider/consumer contract testing. |
+| Library | Changing function signatures, return types, exceptions, dependencies, or runtime | Library versioning, migration guides, application testing. |
+| SDK | Changing client configuration, default retries, model names, supported API versions | Controlled version pinning/upgrades, integration testing, reviewing release notes. |
+| UI | Changing DOM, form structure, auth flows, or displayed text | UI-appropriate E2E tests; automation maintenance process on UI changes. |
+| DB interface | Altering tables/columns, data types, views, permissions, or query meaning | Schema governance, migrations, stable view/procedure layers, impact testing. |
 
-Không phải mọi thay đổi mới đều an toàn: chẳng hạn thêm giá trị mới vào enum trạng thái API có thể khiến consumer cũ gặp nhánh chưa xử lý. Một SDK có thể che giấu lỗi schema ở tầng client, nhưng **không thay thế** kế hoạch tương thích của provider. Mục tiêu là cho phép mỗi lớp thay đổi nội bộ mà vẫn giữ lời hứa đối với bên phụ thuộc, hoặc tổ chức quá trình chuyển đổi rõ ràng khi lời hứa phải thay đổi.
+Not every additive change is safe: adding a new value to an API status enum can hit unhandled branches in older consumers. An SDK may mask schema quirks on the client side, yet **cannot replace** the provider's compatibility plan. The goal is to let each layer evolve internally while honoring promises to dependents, or orchestrating a clear transition when promises must change.
 
-## 10. Ma trận quyết định: nên dùng gì trong từng tình huống?
+## 10. Decision Matrix: What Should You Use in Each Scenario?
 
-Đừng hỏi “API hay SDK?” như thể chỉ được chọn một. Hãy xác định **có cần năng lực của hệ thống khác không**, sau đó mới chọn hình thức consumer gọi năng lực ấy.
+Do not ask "API or SDK?" as if only one may be chosen. Determine **whether you need another system's capability**, then choose how the consumer invokes it.
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do và điều kiện |
+| Scenario | Typically Appropriate Choice | Rationale and Conditions |
 | --- | --- | --- |
-| Chuẩn hóa số điện thoại trước khi gửi đi | Library tại ứng dụng | Tính toán/validation cục bộ; vẫn cần thống nhất quy tắc và dữ liệu đầu vào. |
-| Tạo vận đơn với hãng vận chuyển | API dịch vụ; có thể dùng SDK của hãng | Đối tác sở hữu quyền cấp mã và trạng thái; hợp đồng cần lỗi, idempotency và version. |
-| Nhân viên CSKH cần sửa thông tin đơn hiếm khi | UI được phân quyền hoặc UI gọi API phù hợp | Mục tiêu hướng tới thao tác người dùng; vẫn phải tuân thủ quy tắc nghiệp vụ. |
-| Hệ thống tự đối soát vận đơn mỗi giờ | API tra cứu/bulk hoặc kênh dữ liệu được hỗ trợ | Cần tự động hóa, tải và độ mới phải được thỏa thuận. |
-| Dashboard nội bộ cần phân tích lượng vận chuyển lịch sử | Data warehouse, view/reporting DB hoặc API báo cáo | Tránh dồn tải phân tích nặng lên DB giao dịch; dùng nguồn dữ liệu có quyền truy cập và vòng đời rõ. |
-| Ứng dụng backend cập nhật DB mà chính nó sở hữu | Driver/ORM hoặc thư viện truy cập DB | Nằm trong cùng ranh giới sở hữu và quy tắc nghiệp vụ của ứng dụng. |
-| Hệ thống bên ngoài muốn ghi trực tiếp bảng vận đơn | Đánh giá API nghiệp vụ của provider trước | Ghi bảng trực tiếp có thể bỏ qua validation, audit, sự kiện và bất biến. |
-| Nhà cung cấp chỉ có giao diện web cũ | UI automation có kiểm soát nếu không có kênh được hỗ trợ khác | Cần đánh giá quyền, độ bền thao tác, giám sát thay đổi và đối soát. |
+| Normalize phone numbers before sending | Application-side library | Local calculation/validation; rules and input data still need alignment. |
+| Create shipments with a carrier | Service API; optionally using the carrier's SDK | Partner holds authority to issue codes and statuses; contract needs errors, idempotency, and versioning. |
+| Support staff occasionally edit order details | Authorized UI or UI calling an appropriate API | Goal centers on human workflow; business rules still apply. |
+| System reconciles shipments hourly | Lookup/bulk API or supported data feed | Needs automation; load and freshness must be agreed. |
+| Internal dashboard analyzes historical shipping volume | Data warehouse, reporting DB/view, or reporting API | Avoid heavy analytical load on transactional DB; use a data source with clear permissions and lifecycle. |
+| Backend application updates a DB it owns | DB driver/ORM or data-access library | Lies within the application's own ownership boundary and business rules. |
+| External system wants to write directly to the shipments table | Evaluate the provider's business API first | Direct table writes risk bypassing validation, audits, events, and invariants. |
+| Vendor only offers a legacy web UI | Controlled UI automation if no supported channel exists | Assess authorization, stability, change monitoring, and reconciliation. |
 
-### 10.1. Bộ câu hỏi ra quyết định
+### 10.1. Decision Checklist Questions
 
-1. **Ai sở hữu kết quả?** Hệ thống của mình có đủ dữ liệu và thẩm quyền thực hiện hay phải yêu cầu hệ thống khác?
-2. **Có cần trạng thái chính thức theo thời gian thực?** Nếu cần, có nên gọi service sở hữu dữ liệu thay vì sao chép logic hoặc đọc bảng nội bộ?
-3. **Consumer là người hay máy?** Nếu máy, giao diện được hỗ trợ cho lập trình là gì và có cam kết tương thích không?
-4. **Có SDK chính thức phù hợp không?** Nếu có, nó hỗ trợ đúng runtime, phiên bản API, xác thực, lỗi và retry mà dự án cần không?
-5. **Bên tích hợp được quyền gì?** Có được phép dùng endpoint, dữ liệu, credential và phạm vi tài nguyên đã chọn?
-6. **Chi phí phụ thuộc ra sao?** Nếu schema, SDK, UI hoặc DB thay đổi, bên nào phải sửa; thay đổi ấy có được thông báo trước không?
-7. **Khi có sự cố thì điều tra thế nào?** Có mã tương quan, log, trạng thái có thể tra cứu, người chịu trách nhiệm và đường phục hồi không?
-8. **Khả năng có đáp ứng tải, độ trễ và bảo mật?** Đánh giá bằng số liệu và ràng buộc thực tế thay vì giả định.
+1. **Who owns the outcome?** Does our system hold sufficient data and authority to act, or must it ask another system?
+2. **Is authoritative real-time state needed?** If so, should we call the owning service rather than duplicating logic or reading internal tables?
+3. **Is the consumer human or machine?** If machine, what programmatic interface is supported and carries compatibility commitments?
+4. **Is there a suitable official SDK?** If yes, does it support the exact runtime, API version, auth, error handling, and retries the project needs?
+5. **What is the integrator authorized to do?** Are the selected endpoints, data, credentials, and resource scopes permitted?
+6. **What is the coupling cost?** If the schema, SDK, UI, or DB changes, who must make edits; are changes announced in advance?
+7. **How are incidents investigated?** Are there correlation IDs, logs, queryable states, accountable owners, and recovery paths?
+8. **Does capacity meet load, latency, and security needs?** Evaluate with real figures and constraints rather than assumptions.
 
-Không có cơ chế tối ưu cho mọi tình huống. Một thiết kế tốt thường **kết hợp** nhiều cơ chế nhưng giữ ranh giới trách nhiệm rõ ràng: UI cho con người, thư viện cho logic phù hợp, SDK để dùng API thuận tiện, API cho hợp đồng giữa hệ thống và DB để quản lý dữ liệu trong phạm vi sở hữu.
+No single mechanism fits every case. A sound design typically **combines** multiple mechanisms while keeping responsibility boundaries clear: UI for humans, libraries for local logic, SDKs for convenient API consumption, APIs for cross-system contracts, and DBs for managing data within an ownership boundary.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu lầm | Giải thích chính xác hơn |
+| Misconception | More Accurate Explanation |
 | --- | --- |
-| “API là URL HTTP.” | HTTP endpoint là một hình thức; API còn có thể là hàm của thư viện, RPC hay giao tiếp sự kiện. |
-| “Thư viện và API là hai thứ đối lập.” | Thư viện thường **công bố API của chính nó**, nhưng gọi thư viện trong cùng tiến trình khác về vận hành với gọi API dịch vụ từ xa. |
-| “Dùng SDK là không cần hiểu API.” | SDK giúp gọi API; consumer vẫn phải hiểu trạng thái, lỗi, bảo mật, giới hạn và ngữ nghĩa nghiệp vụ. |
-| “SDK tự xử lý mọi retry an toàn.” | Retry chỉ an toàn khi phù hợp với tính chất thao tác và hợp đồng idempotency; SDK mặc định có thể không phù hợp. |
-| “Có trang web là có API ổn định để tích hợp.” | Một trang web có thể gọi API nội bộ, nhưng những endpoint đó chưa chắc được công bố hoặc hỗ trợ cho bên ngoài. |
-| “Dùng UI automation tương đương dùng API.” | Tự động thao tác màn hình phụ thuộc UI và phiên người dùng, có vòng đời thay đổi khác với hợp đồng máy–máy. |
-| “Kết nối DB nhanh hơn nên luôn tốt hơn API.” | Truy vấn trực tiếp có thể tiết kiệm lớp xử lý nhưng tăng phụ thuộc schema, quyền truy cập, tải DB và nguy cơ bỏ qua quy tắc. |
-| “Cứ ghi SQL vào bảng là thực hiện được nghiệp vụ.” | Nghiệp vụ có thể có validation, transaction, chính sách và sự kiện ngoài bảng cần được hệ thống có thẩm quyền thực hiện. |
-| “Không nhận response nghĩa là thao tác chưa chạy.” | Với lời gọi mạng, thao tác có thể đã hoàn thành trước khi response bị mất; cần cách tra cứu hoặc retry an toàn. |
-| “Chỉ cần API trả đúng dữ liệu là đủ.” | Hợp đồng còn gồm quyền, ý nghĩa dữ liệu, trạng thái, lỗi, hiệu năng, độ tin cậy và tương thích. |
+| "An API is an HTTP URL." | An HTTP endpoint is one form; APIs can also be library functions, RPCs, or event interfaces. |
+| "Libraries and APIs are opposites." | Libraries **expose their own APIs**, yet in-process library calls differ operationally from remote service API calls. |
+| "Using an SDK means no need to understand the API." | An SDK helps call the API; consumers still must understand states, errors, security, limits, and business semantics. |
+| "SDKs handle all retries safely on their own." | Retries are safe only when matched to operation characteristics and idempotency contracts; SDK defaults may be unsuitable. |
+| "Having a website means there is a stable API for integration." | A web page may call internal APIs, yet those endpoints are not necessarily published or supported externally. |
+| "UI automation is equivalent to using an API." | Screen automation depends on UI and user sessions, carrying a different change lifecycle from machine-to-machine contracts. |
+| "DB connections are faster so they are always better than APIs." | Direct queries may skip a layer yet increase schema coupling, privilege scope, DB load, and risk of bypassing rules. |
+| "Writing SQL into a table executes the business operation." | Business processes may involve validations, transactions, policies, and external events that the authoritative system must enforce. |
+| "No response means the operation did not run." | Over a network call, the operation may have completed before the response was lost; safe lookup or retry mechanisms are needed. |
+| "An API just returning the right data is enough." | Contracts also cover permissions, data meaning, states, errors, performance, reliability, and compatibility. |
 
-## 12. Bài thực hành: chọn ranh giới tích hợp cho hệ thống đào tạo
+## 12. Practical Exercise: Choosing Integration Boundaries for a Training System
 
-Một doanh nghiệp có nền tảng học trực tuyến riêng và dịch vụ nhân sự của đối tác. Nghiệp vụ đặt ra bốn yêu cầu:
+An enterprise has its own online learning platform and a partner HR service. The business sets four requirements:
 
-- Học viên nhập mã nhân viên để được xác nhận có trong tổ chức.
-- Nền tảng học tự động báo kết quả hoàn thành khóa cho hệ thống nhân sự.
-- Nhân viên nhân sự cần xem lịch sử hoàn thành khi xử lý khiếu nại.
-- Đội phân tích cần báo cáo số lượt hoàn thành mỗi tháng, với dữ liệu được làm mới theo lịch thống nhất.
+- Learners enter an employee ID to verify they belong to the organization.
+- The learning platform automatically reports course completion results to the HR system.
+- HR staff need to view completion history when handling appeals.
+- The analytics team needs a monthly completion report, refreshed on an agreed schedule.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Với mỗi yêu cầu, xác định người sử dụng, hệ thống có thẩm quyền và dữ liệu cần thiết.
-2. Đề xuất cơ chế tích hợp: API từ xa, SDK nếu có, thư viện kiểm tra cục bộ, UI cho nhân viên, hoặc kênh dữ liệu báo cáo. Giải thích vì sao.
-3. Nêu ít nhất hai rủi ro nếu nền tảng học ghi trực tiếp vào bảng kết quả đào tạo trong DB của đối tác.
-4. Nêu hai tình huống lỗi cần được hợp đồng API xử lý, gồm một lần gửi trùng và một lần mất response.
-5. Xác định thay đổi nào cần kiểm thử tương thích: schema API, phiên bản SDK, giao diện nhân sự hay cấu trúc dữ liệu báo cáo.
+1. For each requirement, identify the consumer, authoritative system, and required data.
+2. Propose an integration mechanism: remote API, SDK if available, local validation library, staff UI, or reporting data channel. Explain why.
+3. List at least two risks if the learning platform writes directly to the training results table in the partner's DB.
+4. Name two failure scenarios the API contract must address, including one duplicate send and one lost response.
+5. Identify which changes require compatibility testing: API schema, SDK version, HR UI, or reporting data structure.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-| Nhu cầu | Thiết kế có thể xem xét | Giải thích |
+| Need | Design to Consider | Explanation |
 | --- | --- | --- |
-| Kiểm tra mã nhân viên | API tra cứu có phân quyền; library chỉ kiểm tra định dạng đầu vào | Dữ liệu nhân sự có thẩm quyền ở hệ thống đối tác; kiểm tra định dạng cục bộ không chứng minh nhân viên tồn tại. |
-| Gửi kết quả hoàn thành | API hoặc thông điệp được đối tác hỗ trợ; tùy chọn dùng SDK | Cần ngữ nghĩa ghi nhận hoàn thành, định danh lần học, xử lý gửi lặp và cơ chế xác định kết quả. |
-| Nhân sự xem lịch sử | UI của hệ thống nhân sự, phía sau có API theo quyền | Nhu cầu thao tác người; màn hình cần phân quyền và thông tin giải thích. |
-| Báo cáo tháng | API báo cáo/bulk, data warehouse hoặc giao diện dữ liệu được quản trị | Đánh giá tải, độ mới dữ liệu, quyền riêng tư và chu kỳ đồng bộ. |
+| Verify employee ID | Authorized lookup API; library only checks input format | Authoritative HR data lives in the partner system; local format checks cannot prove an employee exists. |
+| Submit completion result | Partner-supported API or message; optional SDK | Requires completion-recording semantics, enrollment/attempt ID, deduplication, and outcome verification. |
+| HR views history | HR system's UI backed by authorized APIs | Human-operated workflow; screens require access control and explanatory details. |
+| Monthly report | Reporting/bulk API, data warehouse, or governed data interface | Evaluates load, data freshness, privacy, and sync cadence. |
 
-Ví dụ, khi gửi lặp cùng sự kiện hoàn thành, hệ thống nhân sự cần biết đó là sự kiện của **cùng một lần học** hay một lần học lại hợp lệ. Khi mất response, nền tảng học không thể tự kết luận đối tác chưa ghi nhận; cần mã tham chiếu và cách kiểm tra kết quả. Việc ghi SQL trực tiếp có thể bỏ qua quy tắc đánh giá chứng nhận và làm sai audit nếu bảng nội bộ không được công bố làm hợp đồng tích hợp.
+For example, when the same completion event is resent, the HR system must know whether it belongs to the **same attempt** or a valid retake. When a response is lost, the learning platform cannot assume the partner failed to record it; a reference ID and result lookup mechanism are required. Writing SQL directly could bypass certification evaluation rules and corrupt audits if internal tables are not published as an integration contract.
 
-Một lựa chọn không tự động đúng cho tất cả trường hợp. Đáp án cần nêu rõ **lời hứa, quyền truy cập, trách nhiệm và cơ chế phục hồi**, cùng những giả định phải được người sở hữu hệ thống xác nhận.
+No single option is automatically right for every case. An answer should state **promises, access rights, responsibilities, and recovery mechanisms**, along with assumptions to be confirmed by system owners.
 
-## 13. Checklist trước khi chọn cách tích hợp
+## 13. Pre-Selection Checklist for Integration Approaches
 
-- [ ] Đã xác định mục tiêu nghiệp vụ và hệ thống sở hữu kết quả chính thức.
-- [ ] Phân biệt được giao diện lập trình (API) với mã dùng lại (library), công cụ hỗ trợ tích hợp (SDK) và UI dành cho người.
-- [ ] Biết API cần dùng là hàm tại chỗ, HTTP, RPC hay sự kiện; không mặc định API chỉ là REST.
-- [ ] Với SDK, biết SDK sử dụng API nào, hỗ trợ phiên bản nào, xử lý lỗi/retry và credential ra sao.
-- [ ] Với UI automation, biết đây có phải giao diện được chủ sở hữu hỗ trợ và có kế hoạch bảo trì khi UI thay đổi.
-- [ ] Với DB connection, biết quyền, schema/view được hỗ trợ, ảnh hưởng tải và rủi ro bỏ qua quy tắc nghiệp vụ.
-- [ ] Mỗi ranh giới có xác thực, phân quyền, bảo vệ dữ liệu và trách nhiệm giám sát phù hợp.
-- [ ] Đã tính timeout, request lặp, mất response, trạng thái chậm và cách đối soát khi giao tiếp qua mạng.
-- [ ] Đã đánh giá độ trễ, lưu lượng, độ mới dữ liệu và tính nhất quán cần thiết cho hành trình.
-- [ ] Có kế hoạch cập nhật, kiểm thử tương thích và chuyển đổi khi API, SDK, thư viện, UI hoặc schema dữ liệu thay đổi.
+- [ ] Business goal and system owning the authoritative outcome are identified.
+- [ ] Programming interfaces (APIs) are distinguished from reusable code (libraries), integration toolkits (SDKs), and human UIs.
+- [ ] Whether the needed API is in-process, HTTP, RPC, or event-based is clear; APIs are not assumed to be REST-only.
+- [ ] For SDKs, which API it calls, supported versions, error/retry behavior, and credential handling are known.
+- [ ] For UI automation, whether the interface is owner-supported and how maintenance is handled on UI changes are established.
+- [ ] For DB connections, privileges, supported schemas/views, load impact, and risks of bypassing business rules are understood.
+- [ ] Each boundary has appropriate authentication, authorization, data protection, and monitoring accountability.
+- [ ] Timeouts, duplicate requests, lost responses, delayed states, and reconciliation are accounted for over network calls.
+- [ ] Required latency, throughput, data freshness, and consistency for the journey have been evaluated.
+- [ ] An update, compatibility testing, and migration plan exists when APIs, SDKs, libraries, UIs, or data schemas change.
 
-**Ghi nhớ:** **API là hợp đồng về khả năng mà phần mềm khác có thể sử dụng**; **thư viện** là mã được đưa vào ứng dụng và thường có API riêng; **SDK** là công cụ giúp sử dụng nền tảng hoặc API; **UI** tối ưu cho con người; **kết nối DB** cho phép truy cập dữ liệu theo quyền và mô hình lưu trữ. Trong tích hợp hệ thống, chọn đúng ranh giới và quản lý lời hứa về request–response, dữ liệu, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và tương thích quan trọng hơn việc ưu tiên một công nghệ theo thói quen.
+**Key takeaway:** **An API is a contract for capabilities usable by other software**; a **library** is code included in an application and usually has its own API; an **SDK** is a toolkit for working with a platform or API; a **UI** is optimized for humans; a **DB connection** grants data access per privileges and storage models. In system integration, choosing the right boundary and governing promises around request–response, data, HTTP, errors, versioning, security, reliability, performance, and compatibility matters more than picking a technology out of habit.

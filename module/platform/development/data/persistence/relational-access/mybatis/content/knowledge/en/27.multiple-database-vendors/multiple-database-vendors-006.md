@@ -1,45 +1,45 @@
-# Khác biệt kiểu boolean, ngày giờ và số chính xác
+# Differences in Boolean, Date/Time, and Exact Numeric Types
 
-Cùng một thuộc tính Java không bảo đảm có cùng biểu diễn và ngữ nghĩa trên mọi hệ quản trị. Boolean có thể được lưu bằng kiểu logic, bit, số hoặc ký tự; một cột mang tên `DATE` có thể có khả năng chứa thời gian khác nhau; kiểu số chính xác có thể khác giới hạn precision, scale và cách xử lý giá trị vượt phạm vi.
+The same Java property does not guarantee the same representation and semantics across all database engines. Booleans can be stored as logical types, bits, numbers, or characters; a column named `DATE` can differ in whether it carries time; exact numeric types can differ in precision/scale limits and out-of-range handling.
 
-Với MyBatis, cần thiết kế từ ý nghĩa nghiệp vụ đến kiểu Java, kiểu SQL và hành vi JDBC/TypeHandler. Chỉ làm cho câu INSERT chạy được chưa đủ: phải kiểm tra giá trị đọc lại có giữ đúng null, thời điểm, độ chính xác và quy tắc so sánh hay không.
+With MyBatis, design from business meaning down to Java types, SQL types, and JDBC/TypeHandler behavior. Simply making an INSERT run is not enough: verify whether reading the value back preserves nullability, instant in time, precision, and comparison rules.
 
-## 1. Bốn lớp phải có cùng hợp đồng
+## 1. Four Layers Must Share One Contract
 
 ```mermaid
 flowchart LR
-    D[Ý nghĩa dữ liệu nghiệp vụ] --> J[Kiểu Java]
-    J --> H[MyBatis TypeHandler và JDBC]
-    H --> S[Kiểu SQL và constraint]
-    S --> R[Đọc lại và đối chiếu ngữ nghĩa]
+    D[Business Data Meaning] --> J[Java Type]
+    J --> H[MyBatis TypeHandler and JDBC]
+    H --> S[SQL Type and Constraints]
+    S --> R[Read-back and Semantic Verification]
 ```
 
-Ví dụ một trường `enabled` cần trả lời:
+For example, an `enabled` field needs answers to:
 
-- Chỉ có true/false hay còn trạng thái chưa biết?
-- Cột DB dùng boolean, số 0/1 hay ký tự Y/N?
-- Giá trị null được giữ hay bị chuyển thành false?
-- Nếu dữ liệu lưu 2 hoặc một ký tự khác thì xử lý thế nào?
+- Does it only have true/false, or also an unknown state?
+- Does the DB column use boolean, numeric 0/1, or characters Y/N?
+- Are null values preserved or converted to false?
+- If stored data contains 2 or another character, how is it handled?
 
-Một trường thời gian cần trả lời nó là ngày trên lịch, giờ địa phương hay một thời điểm tuyệt đối. Một trường số cần xác định số chữ số, số lẻ và quy tắc làm tròn. Những quyết định đó không nên bị giao ngầm cho driver.
+A temporal field must clarify whether it is a calendar date, local time, or an absolute point in time. A numeric field must specify digit counts, decimal places, and rounding rules. Those decisions should not be implicitly delegated to the driver.
 
-## 2. Boolean không có một biểu diễn SQL chung cho mọi schema
+## 2. Booleans Have No Single Universal SQL Representation
 
-| Hệ quản trị hoặc kiểu schema | Biểu diễn thường gặp cần kiểm tra |
+| Database Engine or Schema Style | Common Representations to Check |
 |---|---|
-| PostgreSQL | Kiểu `boolean` |
-| MySQL | Khai báo boolean có quan hệ với kiểu số nhỏ; metadata và cách Java nhìn giá trị còn phụ thuộc driver/cấu hình |
-| SQL Server | Kiểu `bit` |
-| Oracle và schema tương thích nhiều phiên bản | Có thể dùng số 0/1 hoặc ký tự; khả năng kiểu boolean SQL còn phụ thuộc phiên bản được hỗ trợ |
-| Schema cũ hoặc đa vendor | `NUMBER(1)`, `SMALLINT`, `CHAR(1)` với quy ước riêng |
+| PostgreSQL | `boolean` type |
+| MySQL | Boolean declarations relate to small integer types; metadata and how Java sees values also depend on driver/settings |
+| SQL Server | `bit` type |
+| Oracle and multi-version compatible schemas | May use 0/1 numbers or characters; native SQL boolean support depends on supported versions |
+| Legacy or multi-vendor schemas | `NUMBER(1)`, `SMALLINT`, `CHAR(1)` with custom conventions |
 
-Không quyết định chỉ dựa trên tên `BOOLEAN` trong một file migration của vendor khác. Cần xem kiểu thực tế, constraint và metadata mà JDBC trả về.
+Do not decide based solely on seeing the name `BOOLEAN` in a migration file from another vendor. Inspect the actual type, constraints, and metadata returned by JDBC.
 
-Một schema lưu bằng số nên có quy tắc dữ liệu rõ ràng, chẳng hạn chỉ 0 và 1, có hoặc không cho null. Nếu không có constraint, các giá trị khác có thể xuất hiện và được driver chuyển đổi theo cách ứng dụng không mong muốn.
+A numeric-backed schema should have explicit data rules, such as 0 and 1 only, nullable or not. Without constraints, other values can appear and get converted by the driver in ways the application did not intend.
 
-## 3. Boolean nguyên thủy và Boolean nullable
+## 3. Primitive boolean vs. Nullable Boolean
 
-Java có hai lựa chọn khác nhau:
+Java offers two distinct choices:
 
 ```java
 private boolean enabled;
@@ -49,15 +49,15 @@ private boolean enabled;
 private Boolean enabled;
 ```
 
-Nếu cột cho phép null có ý nghĩa “chưa biết” hoặc “chưa được cung cấp”, dùng `boolean` làm mất khả năng biểu đạt trạng thái đó. Cũng không nên để một phép đọc JDBC biến null thành false mà không kiểm tra.
+If a nullable column means "unknown" or "not provided," using `boolean` loses the ability to express that state. Nor should a JDBC read turn null into false without checking.
 
-Các phương thức JDBC như `getBoolean()` hoặc `getInt()` cần kết hợp `wasNull()` khi phải phân biệt null với giá trị mặc định. Một TypeHandler tùy chỉnh bỏ qua bước này có thể làm dữ liệu ba trạng thái thành hai trạng thái.
+JDBC methods like `getBoolean()` or `getInt()` must be paired with `wasNull()` when distinguishing null from default values. A custom TypeHandler that skips this step turns three-state data into two-state data.
 
-Nếu nghiệp vụ chỉ có hai trạng thái, có thể thiết kế `NOT NULL` và giá trị mặc định phù hợp ở schema, thay vì để null tồn tại rồi âm thầm đổi sang false trong mọi tầng.
+If the business domain truly has only two states, design the schema with `NOT NULL` and an appropriate default instead of letting nulls exist and silently turning them into false in every layer.
 
-## 4. TypeHandler cho boolean lưu bằng số 0/1
+## 4. TypeHandler for 0/1 Numeric Booleans
 
-Ví dụ dưới đây chỉ dành cho các cột số được quy ước 0/1. Nó không phải handler chung để thay thế mọi Boolean trên mọi vendor.
+The example below is strictly for numeric columns following a 0/1 convention. It is not a universal handler to replace every Boolean across all vendors.
 
 ```java
 package com.example.types;
@@ -108,12 +108,12 @@ public class NumericBooleanTypeHandler extends BaseTypeHandler<Boolean> {
         if (value == 1) {
             return true;
         }
-        throw new SQLException("Giá trị boolean dạng số không hợp lệ: " + value);
+        throw new SQLException("Invalid numeric boolean value: " + value);
     }
 }
 ```
 
-Dùng tường minh trong mapper dành cho schema số:
+Use it explicitly in the mapper targeting the numeric schema:
 
 ```xml
 <resultMap id="numericFlagMap" type="com.example.model.FlagRow">
@@ -124,7 +124,7 @@ Dùng tường minh trong mapper dành cho schema số:
 </resultMap>
 ```
 
-Khi ghi:
+When writing:
 
 ```xml
 UPDATE feature_flag
@@ -135,131 +135,131 @@ SET enabled = #{enabled,
 WHERE id = #{id}
 ```
 
-`jdbcType` phải khớp schema/driver mục tiêu, nhất là khi bind null. Với một cột INTEGER hoặc một kiểu khác, cần dùng khai báo tương ứng đã kiểm chứng.
+`jdbcType` must match the target schema/driver, especially when binding null. For an INTEGER column or another type, use the corresponding verified declaration.
 
-Không đăng ký handler số cho mọi `Boolean` toàn cục nếu một factory còn có cột boolean native hoặc cột Y/N. Việc thu hẹp theo mapping/schema giúp tránh đổi hành vi ngoài ý muốn.
+Do not register a numeric handler globally for all `Boolean`s if a factory also has native boolean columns or Y/N columns. Scoping it at the mapping/schema level avoids unintended behavior changes.
 
-## 5. Boolean trong SQL cũng khác giữa các vendor
+## 5. Boolean in SQL Also Differs Across Vendors
 
-SQL dạng:
+SQL such as:
 
 ```sql
 WHERE enabled = TRUE
 ```
 
-không tự tương đương với mọi schema lưu `enabled` bằng 1 hoặc `'Y'`.
+is not automatically equivalent on every schema storing `enabled` as 1 or `'Y'`.
 
-Có thể dùng tham số Boolean và một mapping phù hợp để driver bind giá trị, nhưng cú pháp SQL và kiểu cột vẫn phải tương thích. Với khác biệt lớn, tách statement hoặc nhánh dialect rõ ràng, không thay mọi literal bằng chuỗi nội suy từ request.
+You can use a Boolean parameter and an appropriate mapping so the driver binds the value, yet SQL syntax and column types must still be compatible. For larger differences, separate statements or dialect branches clearly; do not replace every literal with request-interpolated strings.
 
-Giữ cùng ý nghĩa cho giá trị mặc định, null và điều kiện lọc. Ví dụ “không bật” có bao gồm null không là một quyết định nghiệp vụ; `enabled = false` và `enabled IS NULL OR enabled = false` không có cùng tập kết quả.
+Keep the same semantics for defaults, nulls, and filter conditions. For instance, whether "not enabled" includes null is a business decision; `enabled = false` and `enabled IS NULL OR enabled = false` do not yield the same result set.
 
-## 6. Ngày trên lịch, giờ địa phương và thời điểm tuyệt đối
+## 6. Calendar Date, Local Time, and Absolute Instant
 
-| Ý nghĩa nghiệp vụ | Kiểu Java thường phù hợp | Điều không nên tự giả định |
+| Business Meaning | Typically Suitable Java Type | What Not to Assume |
 |---|---|---|
-| Ngày sinh, ngày hiệu lực | `LocalDate` | Không tự thêm giờ/múi giờ chỉ để lưu như timestamp |
-| Giờ trong ngày | `LocalTime` | Kiểu SQL cùng tên luôn có đúng semantics giờ trong ngày |
-| Ngày giờ địa phương chưa gắn múi giờ | `LocalDateTime` | Không thể tự suy ra một thời điểm tuyệt đối duy nhất |
-| Thời điểm một sự kiện đã xảy ra | `Instant`, hoặc mapping offset phù hợp | Không dựa vào timezone mặc định của máy để khôi phục ý nghĩa |
-| Ngày giờ kèm offset | `OffsetDateTime` | Offset không phải tên vùng múi giờ với quy tắc lịch sử/DST |
-| Lịch hẹn tương lai theo vùng | Dữ liệu địa phương cùng `ZoneId` theo hợp đồng | Chỉ một offset hiện tại không lưu đầy đủ quy tắc vùng |
+| Birth date, effective date | `LocalDate` | Do not add time/timezone just to store it as a timestamp |
+| Time of day | `LocalTime` | SQL types with the same name always share exact time-of-day semantics |
+| Local date-time without timezone | `LocalDateTime` | Cannot infer a single unique absolute instant on its own |
+| Instant an event occurred | `Instant`, or appropriate offset mapping | Do not rely on the machine's default timezone to recover meaning |
+| Date-time with offset | `OffsetDateTime` | An offset is not a timezone region name with historical/DST rules |
+| Future appointment in a region | Local data plus `ZoneId` per contract | A single current offset does not store full region rules |
 
-Chọn kiểu trước khi chọn TypeHandler. Một handler không thể phục hồi thông tin timezone đã bị loại bỏ khỏi schema.
+Choose the type before choosing a TypeHandler. A handler cannot recover timezone information already stripped by the schema.
 
-## 7. Tên DATE và TIMESTAMP cần đọc theo từng DB
+## 7. DATE and TIMESTAMP Names Must Be Read Per DB
 
-Một số khác biệt quan trọng:
+Some important differences:
 
-- `DATE` trong nhiều hệ quản trị biểu đạt ngày không có giờ; `DATE` của Oracle còn có thể chứa thành phần thời gian đến giây.
-- `TIMESTAMP` không timezone và các kiểu datetime địa phương không tự biểu đạt một instant.
-- Các kiểu timestamp có timezone/offset không nhất thiết lưu nguyên tên vùng hoặc offset ban đầu.
-- MySQL có khác biệt semantics giữa các kiểu datetime/timestamp và tương tác với timezone của phiên kết nối.
-- SQL Server có các kiểu ngày giờ khác nhau về precision và khả năng giữ offset.
-- Oracle có các biến thể timestamp với timezone hoặc local timezone cần hiểu đúng cơ chế chuyển đổi.
+- `DATE` in many engines represents a date without time; Oracle's `DATE` can also contain a time component down to seconds.
+- `TIMESTAMP` without timezone and local datetime types do not inherently express an instant.
+- Timestamp types with timezone/offset do not necessarily retain the original region name or offset verbatim.
+- MySQL has semantic differences between datetime and timestamp types and interactions with connection session timezone.
+- SQL Server has different date-time types varying in precision and offset retention.
+- Oracle has timestamp variants with time zone or local time zone whose conversion mechanics must be understood properly.
 
-Ví dụ, PostgreSQL `timestamp with time zone` biểu đạt một thời điểm; không nên dùng nó như nơi lưu nguyên nhãn vùng hoặc offset mà người dùng đã nhập. Nếu thông tin đó có ý nghĩa nghiệp vụ riêng, hãy lưu riêng.
+For example, PostgreSQL `timestamp with time zone` represents an instant; do not use it as a store for the exact region label or offset the user entered. If that information has separate business meaning, store it separately.
 
-Không chọn kiểu Java chỉ bằng cách nhìn tên kiểu SQL giống một từ tiếng Anh quen thuộc. Cần xem semantics của chính DB và cách driver chuyển giá trị.
+Do not pick a Java type just because an SQL type name resembles a familiar English word. Check the engine's own semantics and how the driver converts values.
 
-## 8. Đặt quy tắc timezone tại ranh giới rõ ràng
+## 8. Establish Timezone Rules at a Clear Boundary
 
-Một hợp đồng có thể là:
-
-```text
-Thời điểm sự kiện được lưu và so sánh như instant
-Dữ liệu hiển thị được chuyển theo timezone của người dùng
-Nếu cần tên vùng gốc, lưu riêng ZoneId
-```
-
-Khi đó, các tầng phải thống nhất:
-
-- Kiểu cột và mapping JDBC có giữ được instant không?
-- Session timezone của DB ảnh hưởng đọc/ghi/hiển thị thế nào?
-- JDK hoặc container có timezone mặc định khác môi trường phát triển không?
-- Giá trị đầu vào có offset hay chỉ có ngày giờ địa phương?
-
-Không dùng `ZoneId.systemDefault()` trong một chuyển đổi quan trọng mà không muốn kết quả phụ thuộc máy chạy. Một `LocalDateTime` cần một vùng hoặc offset theo hợp đồng để trở thành instant, và ở vùng có DST có thể gặp giờ không tồn tại hoặc giờ xuất hiện hai lần.
-
-MyBatis có TypeHandler cho nhiều kiểu `java.time`, nhưng khả năng hỗ trợ còn phụ thuộc JDBC driver và kiểu cột. Không suy ra rằng mọi tổ hợp `Instant`, `OffsetDateTime` và mọi kiểu timestamp đều có cùng hành vi trên mọi vendor.
-
-## 9. Precision thời gian ảnh hưởng kiểm thử và so sánh
-
-Java có thể giữ độ phân giải nhỏ hơn mức mà cột SQL hoặc driver hỗ trợ. Khi ghi một giá trị có nanosecond, DB có thể làm tròn hoặc cắt theo precision của cột.
-
-Vì vậy, kiểm thử round-trip cần xác định:
+A contract might be:
 
 ```text
-Precision được schema cho phép
-Quy tắc làm tròn/cắt được chấp nhận
-Kiểu Java sau đọc
-Tiêu chí so sánh theo instant hay theo cả local time/offset
+Event timestamps are stored and compared as instants
+Display values are converted using the user's timezone
+If the original region name is needed, store ZoneId separately
 ```
 
-Không assert giữ nguyên nanosecond nếu hợp đồng schema chỉ giữ mức thấp hơn. Ngược lại, đừng bỏ qua phần lẻ trong mọi test chỉ để che mất precision mà nghiệp vụ thực sự cần.
+Then every layer must agree on:
 
-Hai `OffsetDateTime` có offset khác nhau có thể biểu đạt cùng instant. So sánh đối tượng theo đầy đủ giá trị và so sánh `toInstant()` là hai yêu cầu khác nhau; chọn tiêu chí theo ý nghĩa dữ liệu.
+- Do the column type and JDBC mapping preserve the instant?
+- How does the DB session timezone affect reads, writes, and display?
+- Can the JDK or container have a different default timezone from development?
+- Do input values carry an offset or only local date-time?
 
-## 10. Dùng BigDecimal cho số thập phân chính xác
+Do not use `ZoneId.systemDefault()` in critical conversions unless you want results to depend on the host machine. A `LocalDateTime` needs a region or offset per contract to become an instant, and in DST regions it can encounter nonexistent or ambiguous (twice-occurring) hours.
 
-Với các đại lượng cần biểu diễn thập phân chính xác, dùng `BigDecimal` và kiểu SQL như `DECIMAL`/`NUMERIC` theo schema mục tiêu.
+MyBatis includes TypeHandlers for many `java.time` types, yet support still depends on the JDBC driver and column type. Do not infer that every combination of `Instant`, `OffsetDateTime`, and timestamp types behaves identically across all vendors.
+
+## 9. Temporal Precision Affects Testing and Comparison
+
+Java can hold finer resolution than the SQL column or driver supports. When writing a value with nanoseconds, the DB may round or truncate to the column's precision.
+
+Therefore, round-trip tests must specify:
+
+```text
+Precision allowed by schema
+Acceptable rounding/truncation rule
+Java type after reading
+Comparison criteria: by instant or also local time/offset
+```
+
+Do not assert nanosecond preservation if the schema contract only keeps lower precision. Conversely, do not ignore fractional parts across all tests just to mask precision the business actually needs.
+
+Two `OffsetDateTime` instances with different offsets can represent the same instant. Comparing full object equality vs. comparing `toInstant()` are two different requirements; choose the criterion matching data meaning.
+
+## 10. Use BigDecimal for Exact Decimal Numbers
+
+For quantities needing exact decimal representation, use `BigDecimal` and SQL types like `DECIMAL`/`NUMERIC` per the target schema.
 
 ```java
 java.math.BigDecimal amount = new java.math.BigDecimal("1234.50");
 ```
 
-Không khởi tạo từ một literal `double` nếu muốn giữ đúng biểu diễn thập phân ban đầu:
+Do not construct from a `double` literal if you want to preserve the original decimal representation:
 
 ```java
-// Có thể mang theo sai số từ biểu diễn nhị phân của double.
+// May carry binary floating-point representation error from double.
 new java.math.BigDecimal(0.1);
 ```
 
-Việc dùng BigDecimal không tự làm mọi phép tính đúng. Cần quy định precision trung gian, scale lưu trữ, bước làm tròn và cách xử lý chia không hữu hạn theo hợp đồng nghiệp vụ.
+Using BigDecimal does not automatically make all calculations right. You must define intermediate precision, storage scale, rounding steps, and handling of non-terminating division per the business contract.
 
-`float`/`double` có mục đích riêng, nhưng không nên dùng chúng chỉ vì một cột SQL được gọi chung là “số” trong một DTO chưa được thiết kế.
+`float`/`double` have their own purposes, but should not be used simply because an SQL column is loosely described as a "number" in an under-designed DTO.
 
-## 11. Precision và scale của DECIMAL không giống nhau
+## 11. DECIMAL Precision and Scale Are Not Identical Everywhere
 
-Ví dụ:
+Example:
 
 ```sql
 amount DECIMAL(19, 2)
 ```
 
-Ý nghĩa mô hình là tối đa 19 chữ số tổng, trong đó 2 chữ số phần thập phân. Phần nguyên cần nằm trong phạm vi còn lại theo quy tắc kiểu dữ liệu đó.
+The model means at most 19 total digits, of which 2 are fractional digits. The integer part must fit within the remaining capacity under that type's rules.
 
-Các DB có giới hạn và hành vi khác nhau khi:
+Databases differ in limits and behavior when:
 
-- Khai báo NUMERIC/NUMBER không ghi precision/scale.
-- Ghi giá trị có quá nhiều chữ số phần lẻ.
-- Ghi giá trị vượt phạm vi phần nguyên.
-- Tính toán biểu thức DECIMAL với precision/scale trung gian khác nhau.
+- Declaring NUMERIC/NUMBER without explicit precision/scale.
+- Writing values with too many fractional digits.
+- Writing values exceeding the integer part's range.
+- Computing DECIMAL expressions with differing intermediate precision/scale.
 
-Không giả định một khai báo số không giới hạn rõ ở vendor A tương đương một `DECIMAL` mặc định ở vendor B. Hãy mô tả schema tường minh theo yêu cầu và kiểm thử các giá trị biên.
+Do not assume an unbounded numeric declaration on vendor A is equivalent to a default `DECIMAL` on vendor B. Specify schemas explicitly per requirements and test boundary values.
 
-## 12. Kiểm tra hoặc làm tròn trước khi lưu theo chính sách
+## 12. Validate or Round Before Saving per Policy
 
-Nếu hợp đồng chỉ cho hai chữ số lẻ và không cho làm tròn ngầm:
+If the contract permits only two decimal places and forbids implicit rounding:
 
 ```java
 java.math.BigDecimal normalized = amount.setScale(
@@ -267,9 +267,9 @@ java.math.BigDecimal normalized = amount.setScale(
 );
 ```
 
-Giá trị cần thay đổi về mặt số để đạt scale 2 sẽ làm phép kiểm tra thất bại. Nếu nghiệp vụ cho phép làm tròn, chọn một `RoundingMode` được thống nhất thay vì để mỗi tầng hoặc DB tự áp dụng khác nhau.
+A value requiring numerical change to reach scale 2 will fail the check. If business rules allow rounding, pick an agreed `RoundingMode` instead of letting each layer or DB apply its own.
 
-Scale cũng ảnh hưởng `equals`:
+Scale also affects `equals`:
 
 ```java
 var a = new java.math.BigDecimal("1.0");
@@ -279,11 +279,11 @@ boolean sameRepresentation = a.equals(b);    // false
 boolean sameNumericValue = a.compareTo(b) == 0; // true
 ```
 
-Trong test đọc lại, dùng tiêu chí phù hợp: so sánh giá trị số nếu scale không thuộc hợp đồng, hoặc kiểm tra cả scale nếu nó có ý nghĩa và phải được giữ.
+In read-back tests, use the right criterion: compare numeric value if scale is not part of the contract, or check scale too if it carries meaning and must be preserved.
 
-Không bỏ qua mọi khác biệt scale một cách mặc định. Khác biệt đó có thể là dấu hiệu schema hoặc phép tính không đúng với yêu cầu.
+Do not ignore all scale differences by default. That difference may indicate a schema or calculation mismatch against requirements.
 
-## 13. Khai báo JDBC type không tự tạo quy tắc nghiệp vụ
+## 13. Declaring JDBC Type Does Not Create Business Rules
 
 Mapper:
 
@@ -294,53 +294,53 @@ Mapper:
 </insert>
 ```
 
-`jdbcType=DECIMAL` giúp biểu đạt kiểu JDBC, đặc biệt hữu ích khi bind null theo yêu cầu driver. Nó không:
+`jdbcType=DECIMAL` conveys the JDBC type, especially useful when binding null as required by the driver. It does not:
 
-- Tạo cột DECIMAL trong database.
-- Bảo đảm scale bằng 2.
-- Tự kiểm tra tổng số chữ số theo schema.
-- Thay thế quy tắc làm tròn của ứng dụng.
+- Create a DECIMAL column in the database.
+- Guarantee a scale of 2.
+- Enforce total digit count per schema.
+- Replace application rounding rules.
 
-Nếu không chỉ rõ JDBC type khi bind null, cấu hình mặc định có thể không phù hợp với một số driver. Hãy kiểm tra các cột nullable theo từng vendor thay vì đổi `jdbcTypeForNull` toàn cục mà chưa đánh giá các mapping khác.
+If JDBC type is omitted when binding null, default configuration may not suit some drivers. Check nullable columns per vendor rather than changing `jdbcTypeForNull` globally without evaluating other mappings.
 
-Một TypeHandler có thể chuyển đổi định dạng, nhưng không nên giấu một phép làm tròn mất dữ liệu hoặc đổi null thành số 0 khi hợp đồng không yêu cầu.
+A TypeHandler can transform formats, but should not hide lossy rounding or turn null into 0 when the contract does not ask for it.
 
-## 14. Tách mapping theo schema khi cần
+## 14. Split Mappings by Schema When Necessary
 
-Có thể giữ DTO nghiệp vụ chung nhưng dùng mapping khác nhau cho các vendor, ví dụ Boolean native ở một DB và số 0/1 ở DB khác.
+You can keep a shared business DTO while using different mappings across vendors, such as native Boolean in one DB and 0/1 numeric in another.
 
-Các lựa chọn gồm:
+Options include:
 
-- Statement hoặc result map theo cấu hình vendor.
-- TypeHandler tường minh ở cột/tham số cần chuyển đổi.
-- Factory riêng với registry handler phù hợp nếu ứng dụng đồng thời truy cập nhiều schema khác nhau.
+- Vendor-configured statements or result maps.
+- Explicit `typeHandler` on columns/parameters needing conversion.
+- Separate factories with appropriate handler registries if the application accesses multiple differing schemas simultaneously.
 
-`_databaseId` có thể giúp chọn cú pháp SQL, nhưng không tự biến mọi kiểu cột và metadata thành một mô hình tương đương. Nếu factory dùng registry handler toàn cục không phù hợp, nhánh SQL đúng vendor vẫn có thể đọc sai dữ liệu.
+`_databaseId` can help choose SQL syntax, but it does not automatically turn every column type and metadata into an equivalent model. If a factory has an inappropriate global handler registry, even a vendor-matched SQL branch can read wrong data.
 
-Không thay TypeHandler registry hoặc database ID trên một factory dùng chung theo từng request. Cấu hình chia sẻ cần được thiết kế ổn định cho đường truy cập đó.
+Do not mutate the TypeHandler registry or database ID on a shared factory per request. Shared configuration must remain stable for that access path.
 
-## 15. Ma trận kiểm thử round-trip đa hệ quản trị
+## 15. Multi-Engine Round-Trip Test Matrix
 
-Một phép round-trip nên ghi dữ liệu, hoàn tất transaction rồi đọc bằng session mới có kiểm soát cache. Nếu chỉ đọc lại từ local cache, test có thể chưa đi qua chuyển đổi JDBC/DB thật.
+A round-trip test should write data, finish the transaction, and read via a fresh session with cache control. Reading back only from local cache may bypass actual JDBC/DB conversion.
 
-| Nhóm | Giá trị/kịch bản cần kiểm tra |
+| Group | Values / Scenarios to Test |
 |---|---|
-| Boolean | true, false, null nếu cho phép, dữ liệu mã hóa ngoài tập hợp lệ |
-| Ngày | Ngày cuối tháng, năm nhuận, không đổi ngày do timezone ngoài ý muốn |
-| Thời điểm | Cùng instant dưới session timezone khác nhau |
-| Ngày giờ địa phương | Không tự gắn/đổi timezone khi hợp đồng không yêu cầu |
-| Vùng có DST | Giờ bị khuyết hoặc lặp nếu nghiệp vụ nhận thời gian theo vùng |
-| Precision thời gian | Phần lẻ ở ranh giới precision được schema hỗ trợ |
-| Số chính xác | 0, âm nếu cho phép, giá trị lớn gần biên, số lẻ vượt scale, null |
-| So sánh số | Phân biệt numeric equality và scale equality |
-| Migration | Schema từng vendor có cùng bất biến và tập giá trị được chấp nhận |
+| Boolean | true, false, null if allowed, encoded data outside valid set |
+| Date | Month-end dates, leap years, no unintended date shifts due to timezone |
+| Instant | Same instant under differing session timezones |
+| Local date-time | No automatic timezone attachment/shift unless contract requires |
+| DST regions | Skipped or repeated hours if business accepts regional wall times |
+| Temporal precision | Fractional parts at the schema's precision boundary |
+| Exact numbers | 0, negatives if allowed, near-boundary large values, excess fractional digits, null |
+| Numeric comparison | Distinguish numeric equality from scale equality |
+| Migration | Each vendor's schema enforces the same invariants and accepted value set |
 
-Chạy trên các phiên bản DB/driver được dự án hỗ trợ. Một database nhúng hoặc chế độ mô phỏng dialect không đủ chứng minh mọi chuyển đổi kiểu giống hệ quản trị mục tiêu.
+Run against the DB/driver versions supported by the project. An embedded database or dialect emulation mode does not prove all type conversions match the target engine.
 
-Cũng cần kiểm tra SQL lọc/sắp xếp/tổng hợp trên chính cột đó, không chỉ INSERT rồi SELECT. Hai mapping cùng đọc được giá trị không có nghĩa phép so sánh, timezone conversion hoặc biểu thức số trên DB luôn có cùng semantics.
+Also test SQL filtering, sorting, and aggregation on the column itself, not just INSERT then SELECT. Two mappings reading values identically do not guarantee comparisons, timezone conversions, or numeric expressions in the DB share the same semantics.
 
-## 16. Nguyên tắc thiết kế
+## 16. Design Principles
 
-Đối với boolean, giữ rõ tập giá trị và null. Đối với ngày giờ, xác định dữ liệu là ngày, giờ địa phương hay instant trước khi chọn cột. Đối với số chính xác, quy định precision, scale và làm tròn rồi dùng BigDecimal cùng schema phù hợp.
+For booleans, keep the value set and nullability clear. For date/time, determine whether data is a date, local time, or instant before picking a column. For exact numbers, specify precision, scale, and rounding, then use BigDecimal with an appropriate schema.
 
-MyBatis cung cấp đường bind và ánh xạ, còn tính tương đương giữa các vendor phải được thiết kế và kiểm chứng. Hợp đồng dữ liệu rõ ràng cùng các test round-trip thực sự đi qua DB giúp tránh những lỗi chỉ xuất hiện khi đổi driver, timezone hoặc hệ quản trị.
+MyBatis provides binding and mapping paths, while cross-vendor equivalence must be designed and verified. Clear data contracts combined with round-trip tests that actually traverse the DB prevent bugs that surface only when changing drivers, timezones, or database engines.

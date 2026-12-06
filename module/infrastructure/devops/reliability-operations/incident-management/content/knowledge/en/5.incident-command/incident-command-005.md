@@ -1,300 +1,300 @@
-# Trách nhiệm của chủ dịch vụ, hỗ trợ khách hàng và đại diện nghiệp vụ
+# Responsibilities of the Service Owner, Customer Support, and Business Representative
 
-Một sự cố dịch vụ không kết thúc khi biểu đồ HTTP 5xx trở về màu xanh. Có thể người dùng vẫn không hoàn tất thanh toán, đơn hàng còn treo, khách hàng doanh nghiệp chưa nhận được dữ liệu hoặc một quyết định tạm ngừng tính năng đang ảnh hưởng doanh thu. Vì thế, **Incident Command** cần sự tham gia đúng lúc của ba nhóm có góc nhìn bổ sung cho đội ứng cứu kỹ thuật: **chủ dịch vụ (Service Owner)**, **hỗ trợ khách hàng (Customer Support, CS)** và **đại diện nghiệp vụ (Business Representative)**.
+A service incident does not end when the HTTP 5xx graph turns green. Users may still fail to complete payments, orders may remain stuck, enterprise customers may still be missing data, or a decision to temporarily disable a feature may be impacting revenue. Therefore, **Incident Command** needs timely participation from three groups that complement the technical response team: the **Service Owner**, **Customer Support (CS)**, and the **Business Representative**.
 
-Chủ dịch vụ hiểu hệ thống được thiết kế để cung cấp điều gì, phụ thuộc vào đâu, mục tiêu độ tin cậy và rủi ro kỹ thuật dài hạn. Hỗ trợ khách hàng nhìn thấy sự cố qua trải nghiệm thật, trường hợp cụ thể và câu hỏi mà khách hàng đang cần giải đáp. Đại diện nghiệp vụ giúp xác định chức năng nào có tác động lớn nhất đến hoạt động kinh doanh, quyết định nào cần người có quyền chấp nhận rủi ro và những cam kết nào với khách hàng hoặc đối tác đang bị ảnh hưởng. Ba góc nhìn này giúp **Incident Commander (IC)** ưu tiên chính xác, **Technical Lead (TL)** lựa chọn biện pháp phù hợp và **Communications Lead** đưa ra thông tin đáng tin cậy.
+The Service Owner understands what the system was designed to deliver, its dependencies, reliability objectives, and long-term technical risks. Customer Support sees the incident through real user experiences, concrete cases, and the questions customers are actively asking. The Business Representative helps identify which functions carry the highest business impact, which decisions require risk-acceptance authority, and which commitments with customers or partners are affected. Together, these three perspectives help the **Incident Commander (IC)** prioritize accurately, the **Technical Lead (TL)** select appropriate mitigations, and the **Communications Lead** deliver trustworthy updates.
 
-Bài học nằm trong phần **Tổ chức chỉ huy** của module **DEVOPS_INCIDENT_MANAGEMENT**: xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp tác động và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời học truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Các mẫu phân quyền, ngưỡng và thời gian trong bài mang tính tham khảo. **Thẩm quyền thực tế luôn phải theo chính sách và ủy quyền của tổ chức.**
+This lesson sits in the **Incident Command** section of the **DEVOPS_INCIDENT_MANAGEMENT** module: building service incident management capabilities from detection, impact classification, and Incident Command to investigation, mitigation, and recovery verification—alongside emergency communications, blameless postmortems, runbook improvement, and response drills. The delegation models, thresholds, and timeframes in this lesson are illustrative. **Actual authority must always follow organizational policy and formal delegation.**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm, nguồn dữ kiện và giới hạn thẩm quyền của Service Owner, Customer Support và Business Representative trong một incident.
-2. Phối hợp ba vai với IC, TL, người thực thi thay đổi và Communications Lead để xác nhận phạm vi tác động, đánh giá phương án giảm thiểu và kiểm chứng khôi phục.
-3. Thu thập phản ánh của khách hàng an toàn, chuyển chúng thành tín hiệu điều tra có thể kiểm chứng và cung cấp hướng dẫn nhất quán cho tuyến hỗ trợ.
-4. Định lượng tác động kỹ thuật và nghiệp vụ mà không đánh đồng tỷ lệ request lỗi với tỷ lệ khách hàng bị ảnh hưởng.
-5. Xử lý các quyết định về hạn chế chức năng, rủi ro dữ liệu, cam kết khách hàng và việc còn tồn đọng sau khi dịch vụ được phục hồi.
-6. Lập checklist, gói bàn giao và đầu vào postmortem không đổ lỗi để cải tiến runbook và diễn tập.
+1. Distinguish the responsibilities, fact sources, and authority boundaries of the Service Owner, Customer Support, and Business Representative during an incident.
+2. Coordinate these three roles with the IC, TL, change executor, and Communications Lead to confirm impact scope, evaluate mitigations, and verify recovery.
+3. Collect customer reports safely, convert them into verifiable investigative signals, and supply consistent guidance to support queues.
+4. Quantify technical and business impact without equating request error rate with the percentage of affected customers.
+5. Handle decisions involving feature throttling/disabling, data risks, customer commitments, and post-recovery backlog.
+6. Build checklists, handoff packages, and blameless postmortem inputs to improve runbooks and drills.
 
-## 1. Ba góc nhìn cùng phục vụ mục tiêu khôi phục
+## 1. Three Perspectives Serving Recovery
 
-Hãy hình dung người dùng báo “đã thanh toán nhưng không thấy đơn hàng”. Đội kỹ thuật có thể thấy API trả về lỗi, nhưng chỉ số đó chưa đủ trả lời khách hàng có mất tiền hay không. Khi ấy:
+Imagine users reporting "charged but no order created." Engineering may see API errors, yet that metric alone cannot answer whether customers lost money. At that moment:
 
-| Vai trò | Góc nhìn chính | Câu hỏi trọng tâm |
+| Role | Primary perspective | Core questions |
 | --- | --- | --- |
-| **Service Owner** | Dịch vụ, cấu trúc phụ thuộc, mức độ tin cậy, tính đúng đắn của dữ liệu và vận hành sau sự cố. | “Dịch vụ đang không đáp ứng cam kết nào? Có thể khôi phục phần nào an toàn? Còn rủi ro nào chưa được giải quyết?” |
-| **Customer Support (CS)** | Trải nghiệm thật, số và loại phản ánh, khách hàng cụ thể, khả năng tiếp cận hỗ trợ và nhu cầu hướng dẫn. | “Khách hàng gặp điều gì? Câu trả lời nào có thể đưa ra ngay mà không khiến họ gặp rủi ro thêm?” |
-| **Business Representative** | Luồng nghiệp vụ quan trọng, ảnh hưởng vận hành/tài chính, cam kết đối tác, ưu tiên sản phẩm và quyền chấp nhận rủi ro đã được giao. | “Tác động nào cần ưu tiên trước? Những quyết định nào có đánh đổi về khách hàng, tiền, pháp lý hoặc hoạt động kinh doanh?” |
+| **Service Owner** | Service, dependency structure, reliability level, data correctness, post-incident operations. | "Which commitments is the service failing to meet? Which part can be restored safely? What risks remain unresolved?" |
+| **Customer Support (CS)** | Real user experience, ticket volume and types, specific customers, support accessibility, guidance needs. | "What are customers experiencing? What answer can we give right now without putting them at further risk?" |
+| **Business Representative** | Critical business flows, operational/financial impact, partner commitments, product priorities, delegated risk-acceptance authority. | "Which impact must be prioritized first? Which decisions involve customer, financial, legal, or operational trade-offs?" |
 
-Ba vai trò **không phải ba người đồng chỉ huy**. IC giữ trách nhiệm điều phối toàn sự cố; TL dẫn dắt giải pháp kỹ thuật; người thực thi có quyền thao tác mới triển khai thay đổi; Communications Lead điều phối nội dung và kênh công bố. Service Owner, CS và đại diện nghiệp vụ cung cấp dữ liệu, khuyến nghị, xác nhận và phê duyệt **trong phần quyền hạn được trao**.
+These three roles **are not three co-commanders**. The IC holds overall incident coordination accountability; the TL leads technical solutions; only authorized executors deploy changes; the Communications Lead coordinates content and publishing channels. The Service Owner, CS, and Business Representative provide data, recommendations, confirmations, and approvals **within their delegated authority**.
 
-Một người có thể kiêm hai vai ở tổ chức nhỏ. Tuy nhiên, **việc kiêm nhiệm không tự tạo thẩm quyền** để phê duyệt thay đổi production, chấp nhận mất dữ liệu, cam kết bồi thường hoặc phát ngôn pháp lý.
+One person may wear two hats in a small organization. However, **wearing multiple hats does not automatically grant authority** to approve production changes, accept data loss, promise compensation, or issue legal statements.
 
-## 2. Chủ dịch vụ (Service Owner): trách nhiệm với khả năng phục vụ và rủi ro tồn dư
+## 2. Service Owner: Accountability for Serviceability and Residual Risk
 
-**Service Owner** là vai trò chịu trách nhiệm về vòng đời và mức phục vụ của một dịch vụ, có thể là một cá nhân hoặc một nhóm có đầu mối cụ thể. Tùy tổ chức, đây có thể là người quản lý kỹ thuật, nhóm phát triển sở hữu dịch vụ, Platform Owner hoặc người được chỉ định trong service catalog. **Không mặc định Service Owner là IC, TL hay người được quyền đăng nhập production.**
+The **Service Owner** is accountable for the lifecycle and service level of a service—either an individual or a team with a named point of contact. Depending on the organization, this may be an engineering manager, owning development team, Platform Owner, or designee in the service catalog. **The Service Owner is not automatically the IC, TL, or authorized to log into production.**
 
-### 2.1. Trước sự cố: chuẩn bị để đội khác có thể ứng cứu
+### 2.1. Pre-Incident: Preparing So Other Teams Can Respond
 
-Chủ dịch vụ có trách nhiệm thúc đẩy việc chuẩn bị và bảo trì thông tin tối thiểu:
+The Service Owner is responsible for driving preparation and maintenance of baseline artifacts:
 
-- **Service catalog và ownership:** tên dịch vụ, luồng người dùng chính, owner chính/dự phòng, lịch trực, đường chuyển cấp, cấp độ quan trọng.
-- **Bản đồ phụ thuộc:** API, database, hàng đợi, cache, nền tảng mạng, định danh, đối tác thanh toán, vùng triển khai và các điểm có thể gây lỗi dây chuyền.
-- **Chỉ số và mục tiêu độ tin cậy:** SLI/SLO và dashboard; cách đọc error rate, latency, throughput, saturation, tỷ lệ giao dịch hoàn tất và độ trễ dữ liệu. SLO là mục tiêu vận hành, không tự động là cam kết SLA trong hợp đồng.
-- **Runbook:** cách nhận biết lỗi, kiểm tra sức khỏe, rollback an toàn, failover, giới hạn thay đổi, quyền phê duyệt, phương án dự phòng và tiêu chí dừng.
-- **Rủi ro dữ liệu:** khả năng tương thích schema, đặc tính idempotency, retry, RPO/RTO nếu có, tính nhất quán và cách đối soát khi sự cố đi qua luồng tài chính.
-- **Khả năng xác minh khôi phục:** synthetic checks, kiểm thử hành trình người dùng, dashboard backlog, khả năng xác nhận giao dịch và các tín hiệu sau thay đổi.
-- **Kịch bản diễn tập:** mất một vùng, lỗi phụ thuộc, queue backlog, rollback không tương thích hoặc tín hiệu dữ liệu bị ghi trùng.
+- **Service catalog and ownership:** service name, primary user flows, primary/backup owners, on-call schedule, escalation path, criticality tier.
+- **Dependency map:** APIs, databases, queues, caches, networking, identity, payment partners, deployment regions, and points of cascading failure.
+- **Metrics and reliability targets:** SLIs/SLOs and dashboards; how to read error rate, latency, throughput, saturation, transaction completion rate, and data lag. SLOs are operational targets, not automatically contractual SLA commitments.
+- **Runbooks:** failure recognition, health checks, safe rollback, failover, change limits, approval authorities, fallback options, and abort criteria.
+- **Data risks:** schema compatibility, idempotency properties, retries, RPO/RTO where applicable, consistency, and reconciliation methods when incidents touch financial flows.
+- **Recovery verification capability:** synthetic checks, user-journey tests, backlog dashboards, transaction validation, and post-change signals.
+- **Drill scenarios:** single-region loss, dependency failure, queue backlog, incompatible rollback, or duplicate data write signals.
 
-Chủ dịch vụ không nhất thiết tự xây dựng mọi thành phần. Trách nhiệm là bảo đảm có **owner thực hiện, hạn hoàn thành và cơ chế kiểm chứng**; lỗ hổng về runbook hay khả năng quan sát phải được đưa vào công việc cải tiến.
+The Service Owner does not have to build every piece personally. Their accountability is ensuring **execution owners, due dates, and verification mechanisms** exist; gaps in runbooks or observability must enter improvement backlogs.
 
-### 2.2. Trong sự cố: xác nhận giới hạn của dịch vụ và hỗ trợ lựa chọn
+### 2.2. During an Incident: Confirming Service Bounds and Supporting Options
 
-Khi được triệu tập, Service Owner nên nhanh chóng cung cấp cho IC/TL:
+When summoned, the Service Owner should quickly provide the IC/TL with:
 
-1. **Phạm vi phục vụ:** chức năng nào quan trọng nhất, vùng/tenant/API nào liên quan, hợp đồng hoặc luồng dữ liệu nào cần lưu ý.
-2. **Kiến trúc và phụ thuộc:** các điểm nghẽn, thứ tự khôi phục hợp lý, những thao tác có thể làm lỗi lan rộng.
-3. **Trạng thái thay đổi gần đây:** release, cấu hình, migration, feature flag, thay đổi hạ tầng và các liên kết chứng cứ; không biến việc trùng thời điểm thành kết luận nguyên nhân.
-4. **Ranh giới an toàn:** tính tương thích khi rollback, nguyên tắc chống trùng giao dịch, nguy cơ mất dữ liệu, giới hạn năng lực vùng dự phòng và điều kiện failover.
-5. **Tiêu chí kiểm chứng:** metric và hành trình người dùng nào phải bình thường để coi dịch vụ phục hồi; cần quan sát thêm những backlog nào.
-6. **Rủi ro còn lại:** vùng có thể lỗi, giao dịch treo, dữ liệu cần đối soát, tính năng đang bị tắt; ai sẽ chịu trách nhiệm sau khi IC đóng incident.
+1. **Service scope:** which functions are most critical, affected regions/tenants/APIs, notable contracts or data flows.
+2. **Architecture and dependencies:** bottlenecks, logical recovery order, operations that could widen blast radius.
+3. **Recent change status:** releases, configs, migrations, feature flags, infrastructure changes, and evidence links—without turning temporal overlap into causal proof.
+4. **Safety boundaries:** rollback compatibility, anti-duplication invariants, data-loss risks, backup-region capacity limits, and failover conditions.
+5. **Verification criteria:** which metrics and user journeys must be normal to consider the service recovered; which backlogs require continued watching.
+6. **Residual risks:** potentially degraded regions, stuck transactions, data needing reconciliation, disabled features; who owns them after IC closes the incident.
 
-Ví dụ, TL đề xuất rollback ứng dụng thanh toán từ phiên bản r42 về r41. Service Owner giúp kiểm tra liệu r42 đã ghi cấu trúc dữ liệu mới hoặc có migration không tương thích ngược hay chưa; nếu có, cần phối hợp DBA/data owner trước khi thao tác. Service Owner **không tự động phê duyệt rollback** chỉ vì hiểu hệ thống. Cấp phê duyệt phải theo emergency change policy và quyền được ủy quyền.
+For example, the TL proposes rolling back the payment app from r42 to r41. The Service Owner helps check whether r42 wrote new data structures or ran backward-incompatible migrations; if so, DBA/data owner coordination is needed before acting. The Service Owner **does not automatically approve rollback** simply by knowing the system. Approval levels must follow the emergency change policy and delegated authority.
 
-### 2.3. Quyền đưa ra khuyến nghị và giới hạn phê duyệt
+### 2.3. Recommendation Authority and Approval Limits
 
-| Quyết định | Service Owner có thể đóng góp gì? | Ranh giới thẩm quyền |
+| Decision | How Service Owner contributes | Authority boundary |
 | --- | --- | --- |
-| Cần mở rộng điều tra sang hệ thống phụ thuộc? | Xác định dependency và mời chuyên gia. | IC điều phối người và mức độ ưu tiên toàn sự cố. |
-| Tạm tắt một feature flag? | Đánh giá tác động kỹ thuật, khả năng hoàn tác và chức năng bị mất. | Chỉ người được quyền mới thực thi; approval vẫn áp dụng nếu chính sách yêu cầu. |
-| Cho phép ứng dụng chạy ở chế độ chỉ đọc? | Xác nhận tác động dữ liệu, tải và giới hạn của dịch vụ. | Cần đánh giá và quyền chấp thuận ảnh hưởng nghiệp vụ khi thay đổi chức năng khách hàng. |
-| Chuyển vùng cơ sở dữ liệu? | Cung cấp khả năng replication, tính nhất quán, RPO/RTO, runbook. | Data owner/DBA, Security hoặc approver khác có thể phải quyết định. |
-| Tuyên bố “đã khôi phục”? | Xác nhận tiêu chí phục hồi của dịch vụ đã đạt hay chưa. | IC đóng incident theo quy trình, dựa trên dữ kiện kỹ thuật và nghiệp vụ. |
-| Chấp nhận tồn đọng sau sự cố? | Liệt kê rủi ro, owner, hạn xử lý, biện pháp giám sát. | Rủi ro lớn/vượt hạn mức cần người có thẩm quyền chấp nhận; không được tự bỏ qua. |
+| Expand investigation to a dependent system? | Identifies dependency and brings in specialists. | IC coordinates responders and overall incident priority. |
+| Temporarily disable a feature flag? | Evaluates technical impact, reversibility, and lost functionality. | Only authorized persons execute; approval still applies if required by policy. |
+| Run the application in read-only mode? | Confirms data, load, and service bounds. | Requires business-impact evaluation and approval when altering customer capabilities. |
+| Fail over database regions? | Supplies replication state, consistency, RPO/RTO, runbook. | Data owner/DBA, Security, or other approvers may hold the decision. |
+| Declare "recovered"? | Confirms whether the service's recovery criteria are met. | IC closes incident per process based on technical and business facts. |
+| Accept post-incident backlog? | Lists risks, owners, due dates, monitoring measures. | Large/out-of-limit risks require authorized risk acceptance; cannot be silently ignored. |
 
-Nếu Service Owner chính không thể tham gia, phải có **người dự phòng** hoặc đường escalation tới nhóm sở hữu. Không để sự cố bị tắc chỉ vì sơ đồ ownership không cập nhật.
+If the primary Service Owner cannot join, a **backup** or escalation path to the owning team must exist. Never let an incident stall because an ownership map is outdated.
 
-## 3. Customer Support: tiếng nói của người dùng và đầu mối hỗ trợ an toàn
+## 3. Customer Support: Voice of the User and Safe Assistance Hub
 
-CS thường là nơi đầu tiên nhìn thấy những triệu chứng mà dashboard tổng hợp bỏ sót: một nhóm khách hàng không đăng nhập được, thanh toán hiển thị trạng thái mơ hồ hoặc một đối tác không nhận webhook. Tuy nhiên, **số ticket không trực tiếp bằng số người bị ảnh hưởng**: một khách hàng có thể mở nhiều ticket, một ticket có thể đại diện cho hàng nghìn người dùng, và có nhiều khách hàng không gửi phản ánh.
+CS often spots symptoms missed by aggregate dashboards: a customer cohort unable to log in, payments showing ambiguous states, or a partner not receiving webhooks. However, **ticket count does not equal affected user count**: one customer may open multiple tickets, one ticket may represent thousands of users, and many affected users never file a report.
 
-### 3.1. Phát hiện, phân loại và báo sự cố
+### 3.1. Detecting, Triaging, and Escalating Incidents
 
-CS cần có tiêu chí để nhận biết **tín hiệu cần báo on-call/IC**, chẳng hạn:
+CS needs criteria to recognize **signals requiring escalation to on-call/IC**, such as:
 
-- Nhiều yêu cầu giống nhau trong một cửa sổ thời gian ngắn, đặc biệt với luồng nghiệp vụ quan trọng.
-- Một khách hàng doanh nghiệp báo toàn bộ tích hợp API không hoạt động hoặc giao dịch dữ liệu bị thiếu.
-- Khách hàng phản ánh **mất tiền, ghi trùng đơn, sai lệch số dư, mất dữ liệu** hoặc khả năng truy cập trái phép.
-- Một workaround được áp dụng theo hướng dẫn cũ bắt đầu tạo kết quả bất thường.
-- Ticket mới có phạm vi, vùng hoặc đối tượng chưa xuất hiện trong bản công bố của incident.
+- Many similar requests within a short window, especially on critical business flows.
+- An enterprise customer reporting total API integration failure or missing data transactions.
+- Customers reporting **lost funds, duplicate orders, balance discrepancies, data loss**, or unauthorized access.
+- A workaround applied from old guidance beginning to produce abnormal results.
+- New tickets showing a scope, region, or cohort absent from current incident announcements.
 
-Đường chuyển cấp cần rõ: hệ thống ticket → Support Lead → on-call hoặc IC theo SEV/runbook. Với nghi vấn bảo mật và dữ liệu cá nhân, dùng luồng **Security/Privacy escalation** phù hợp; không chờ chứng minh đầy đủ mới báo tín hiệu ban đầu.
+Escalation paths must be clear: ticket system → Support Lead → on-call or IC per SEV/runbook. For suspected security or personal data issues, use the appropriate **Security/Privacy escalation** flow; do not wait for complete proof before raising initial signals.
 
-### 3.2. Thông tin nên thu thập từ phản ánh
+### 3.2. Information to Collect from Reports
 
-| Trường | Ví dụ | Nguyên tắc |
+| Field | Example | Principle |
 | --- | --- | --- |
-| Thời điểm và múi giờ | 10:07 ICT, hoặc ISO 8601 có offset | Ghi thời điểm khách quan sát và thời điểm tiếp nhận riêng nếu khác. |
-| Luồng khách hàng | Đăng nhập, thanh toán, tạo đơn, webhook, tải báo cáo | Mô tả hành vi và kết quả mong đợi/thực tế. |
-| Triệu chứng | “Trạng thái đang xử lý không đổi”; mã lỗi đã được phép chia sẻ | Không tự diễn giải thành root cause. |
-| Phạm vi có thể phân đoạn | Ứng dụng di động, trình duyệt, vùng, phiên bản client, loại tài khoản | Tránh gắn nhãn “tất cả” khi chưa có bằng chứng. |
-| Mã tương quan | Request ID, transaction ID hoặc ticket ID được hệ thống cấp | Sử dụng công cụ/quyền phù hợp; tham chiếu ID thay vì sao chép dữ liệu nhạy cảm. |
-| Ảnh hưởng nghiệp vụ | Không thể hoàn tất giao dịch; một đối tác bị dừng đồng bộ | Chỉ ghi điều đã được xác nhận. |
-| Hướng dẫn đã đưa | Đã đề nghị chờ đối soát; chưa yêu cầu thao tác lại | Giúp TL đánh giá tác động thứ cấp từ hỗ trợ. |
-| Trạng thái phản hồi | Đã trả lời / chờ xác minh / đã chuyển cấp | Có owner và giờ cập nhật cho khách hàng. |
+| Timestamp and timezone | 10:07 ICT, or ISO 8601 with offset | Record customer observation time and intake time separately if different. |
+| Customer flow | Login, checkout, order creation, webhook, report download | Describe behavior and expected vs. actual result. |
+| Symptom | "Stuck on processing status"; shareable error code | Do not interpret into root cause. |
+| Segmentable scope | Mobile app, browser, region, client version, account tier | Avoid labeling "everyone" without evidence. |
+| Correlation IDs | System-issued request ID, transaction ID, or ticket ID | Use proper tools/access; reference IDs instead of copying sensitive data. |
+| Business impact | Cannot complete transaction; one partner sync halted | Record only confirmed facts. |
+| Guidance already given | Asked to wait for reconciliation; did not advise retrying | Helps TL assess secondary impact from support advice. |
+| Response status | Replied / pending verification / escalated | Include owner and customer update time. |
 
-**Không yêu cầu khách gửi mật khẩu, mã OTP, token, thông tin thẻ đầy đủ, khóa API hoặc dữ liệu nhạy cảm vào chat/ticket.** Nếu cần dữ liệu để xác minh danh tính/giao dịch, dùng luồng thu thập đã được tổ chức phê duyệt và phân quyền. Khi chia sẻ lên kênh incident, ưu tiên ID tham chiếu có kiểm soát, dữ liệu tổng hợp hoặc dữ liệu đã giảm thiểu định danh.
+**Never ask customers to send passwords, OTPs, tokens, full card details, API keys, or sensitive data into chat/tickets.** When identity or transaction verification requires sensitive data, use organizationally approved, access-controlled intake flows. When sharing into incident channels, prefer access-controlled reference IDs, aggregated counts, or minimized identifiers.
 
-### 3.3. Từ ticket thành tín hiệu điều tra
+### 3.3. Turning Tickets into Investigative Signals
 
-CS nên tổng hợp theo **mẫu lỗi và thời gian** thay vì chuyển nguyên hàng loạt nội dung hội thoại cá nhân. Một cập nhật tốt cho TL/IC có dạng:
+CS should summarize by **error pattern and time** rather than pasting raw customer conversations. A helpful update to TL/IC looks like:
 
 ~~~text
 10:15 ICT | Support signal | INC-042
-Trong 10 phút qua: 24 ticket về checkout không hoàn tất.
-Phần lớn phản ánh ở ứng dụng di động; phạm vi người dùng thực chưa xác định.
-7 trường hợp báo giao dịch đã bị trừ tiền nhưng đơn hàng chưa hiện trạng thái.
-Không kết luận giao dịch bị mất/nhân đôi; đã chuyển luồng đối soát được cấp quyền.
-Request/transaction IDs mẫu: [liên kết ticket hạn chế quyền].
-Tác động mới khác bản incident trước: có thể có nhóm giao dịch trạng thái mơ hồ.
-Đề nghị TL xác minh payment state và IC xem xét mức độ ảnh hưởng.
+In the past 10 minutes: 24 tickets on incomplete checkout.
+Most reports from mobile app; true user scope not yet determined.
+7 cases report funds deducted without order status appearing.
+Not concluding lost/duplicate transactions; routed to authorized reconciliation flow.
+Sample request/transaction IDs: [access-restricted ticket link].
+New impact differing from prior notice: potential cohort of ambiguous-state transactions.
+Ask: TL to verify payment state and IC to review impact severity.
 ~~~
 
-CS nên **loại bỏ bản ghi trùng** khi đếm ticket, phân loại theo symptom và cập nhật lúc có tình huống mới. Nếu TL phát hiện một lớp lỗi khác từ telemetry mà CS chưa nhận được ticket, đó vẫn là tín hiệu cần theo dõi: **im lặng của khách hàng không chứng minh dịch vụ khỏe**.
+CS should **deduplicate** when counting tickets, group by symptom, and update when new patterns emerge. Conversely, if TL detects a failure class in telemetry before CS receives tickets, that signal still warrants attention: **customer silence does not prove a healthy service**.
 
-### 3.4. Trả lời khách hàng và kiểm soát workaround
+### 3.4. Responding to Customers and Controlling Workarounds
 
-CS dùng **FAQ, macro trả lời và status page đã được kiểm chứng** từ Communications Lead/IC/TL. CS có thể giải thích tác động và các bước hỗ trợ trong phạm vi chính sách, nhưng:
+CS uses **verified FAQs, macros, and status pages** from Communications Lead/IC/TL. CS may explain impact and support steps within policy, but:
 
-- Không cam kết ETA, root cause, bồi thường hoặc “không có mất dữ liệu” khi chưa được xác minh và duyệt.
-- Không tự nghĩ ra workaround như “thử thanh toán 3 lần”, “xóa lịch sử giao dịch” hoặc “đổi tài khoản” nếu có nguy cơ làm sai lệch/trùng dữ liệu.
-- Không bảo khách hàng khởi tạo lại giao dịch khi trạng thái giao dịch trước chưa rõ, trừ khi đã có hướng dẫn an toàn được xác nhận.
-- Không công bố thông tin người dùng khác hoặc chi tiết hạ tầng nhạy cảm.
-- Khi thông báo thay đổi, rà soát các macro đang dùng để tránh câu trả lời cũ vẫn lưu hành.
+- Never promise ETAs, root cause, compensation, or "no data lost" before verification and approval.
+- Never invent workarounds like "try paying 3 times," "clear transaction history," or "switch accounts" if they risk data drift or duplicates.
+- Never tell customers to re-initiate a transaction while the prior transaction's state is unclear, unless safe verified instructions exist.
+- Never disclose other users' data or sensitive infrastructure details.
+- Whenever notices change, audit active macros so outdated answers stop circulating.
 
-Ví dụ câu trả lời phù hợp khi checkout gián đoạn:
+Example appropriate reply during checkout disruption:
 
-> “Chúng tôi đã ghi nhận tình trạng một số giao dịch không hoàn tất hoặc chưa hiển thị trạng thái cuối. Đội kỹ thuật đang xác minh. Nếu giao dịch của bạn chưa có trạng thái rõ ràng, vui lòng không thực hiện lại cho đến khi được hướng dẫn theo quy trình hỗ trợ đã xác nhận. Chúng tôi sẽ cập nhật thông tin tại [kênh chính thức] vào [thời điểm].”
+> "We have recorded an issue where some transactions are not completing or not showing a final status. Our engineering team is verifying. If your transaction status is unclear, please do not retry until guided by our confirmed support process. We will update via [official channel] at [time]."
 
-Hướng dẫn dừng thao tác lặp lại trong ví dụ phải được đội nghiệp vụ và kỹ thuật xác minh là phù hợp với hệ thống thực tế. Mục tiêu của CS là **giảm bất định và tránh tăng thiệt hại**, không tự quyết định chính sách sản phẩm.
+The "do not retry" instruction in this example must be verified by business and technical teams as appropriate for the actual system. CS's goal is **reducing uncertainty and preventing additional harm**, not unilaterally deciding product policy.
 
-## 4. Đại diện nghiệp vụ: định lượng giá trị, mức ảnh hưởng và quyền quyết định
+## 4. Business Representative: Quantifying Value, Impact, and Decision Authority
 
-**Business Representative** là người đại diện cho sản phẩm, hoạt động kinh doanh hoặc quan hệ khách hàng chịu ảnh hưởng. Tùy cấu trúc, đó có thể là Product Owner, Operations Manager, Payments Lead, người phụ trách đơn hàng, chủ hợp đồng đối tác hoặc đầu mối vận hành được ủy quyền.
+The **Business Representative** represents the affected product, business operations, or customer relationships. Depending on structure, this may be a Product Owner, Operations Manager, Payments Lead, order fulfillment lead, partner contract owner, or delegated operations lead.
 
-Vai trò này rất cần thiết khi một biện pháp kỹ thuật làm thay đổi **trải nghiệm khách hàng hoặc khả năng thực hiện hoạt động kinh doanh**: chuyển dịch vụ sang chỉ đọc, tạm dừng checkout, xếp hàng xử lý, trì hoãn đơn, vô hiệu hóa một tích hợp, hoặc xử lý lại giao dịch tồn đọng.
+This role is essential when a technical measure alters **customer experience or business capability**: switching to read-only, pausing checkout, queuing processing, delaying orders, disabling an integration, or reprocessing backlogged transactions.
 
-### 4.1. Xác định tác động nghiệp vụ thực tế
+### 4.1. Identifying Real Business Impact
 
-Một bản tóm tắt tốt có thể bao gồm:
+A solid impact brief may cover:
 
-- **Luồng bị ảnh hưởng:** checkout, xác thực, đặt hàng, đối soát, tạo báo cáo, giao hàng, API đối tác.
-- **Ai bị ảnh hưởng:** người dùng mới/cũ, khách hàng trả phí, đối tác cụ thể, vùng hoặc gói sản phẩm; mức độ tin cậy của ước lượng.
-- **Hệ quả tức thời:** không tạo được giao dịch, xử lý chậm, cần thao tác thủ công, tăng chi phí hỗ trợ, dừng vận hành.
-- **Hệ quả còn kéo dài:** đơn tồn, giao dịch chưa đối soát, dữ liệu lệch, công việc thủ công sau khi hệ thống đã hoạt động lại.
-- **Mốc thời gian nhạy cảm:** kỳ chốt sổ, cửa sổ thanh toán, chiến dịch, SLA/hợp đồng hoặc deadline nghiệp vụ thực sự có nguồn.
-- **Rủi ro và quyết định cần người có quyền:** tiếp tục nhận đơn dù xử lý chậm, tắt chức năng để bảo vệ dữ liệu, sử dụng nhà cung cấp thay thế, bồi hoàn hoặc thay đổi mức phục vụ.
+- **Affected flows:** checkout, authentication, ordering, reconciliation, reporting, fulfillment, partner APIs.
+- **Who is affected:** new/existing users, paying customers, specific partners, regions, or tiers; estimate confidence level.
+- **Immediate consequences:** unable to transact, degraded processing, manual workarounds required, rising support load, halted operations.
+- **Ongoing consequences:** order backlog, unreconciled transactions, data drift, manual cleanup needed after systems recover.
+- **Time-sensitive milestones:** accounting cutoffs, settlement windows, campaigns, contractual SLAs, or real sourced business deadlines.
+- **Risks and decisions needing authority:** continue accepting orders despite slowness, disable feature to protect data, switch to backup vendor, issue refunds, or alter service level.
 
-Không nên chỉ dùng một con số “doanh thu thất thoát” nếu chưa có cơ sở. Số yêu cầu lỗi, số checkout thất bại, số đơn chưa tạo và số tiền doanh thu thực sự mất **khác nhau**. Đại diện nghiệp vụ cần nêu phương pháp ước lượng, phần giả định và người kiểm chứng.
+Never cite a single "lost revenue" figure without basis. Failed requests, failed checkouts, uncreated orders, and actual lost revenue **are distinct**. The Business Representative must state estimation methodology, assumptions, and verifiers.
 
-### 4.2. Đưa ra ưu tiên dựa trên hậu quả
+### 4.2. Driving Priorities Based on Consequences
 
-Ví dụ: trong cùng lúc, trang tìm kiếm sản phẩm chậm và việc xác nhận thanh toán thất bại. Đại diện nghiệp vụ có thể nói:
+Example: simultaneously, product search is slow and payment confirmation is failing. The Business Representative might state:
 
-> “Theo quan sát hiện tại, lỗi thanh toán làm giao dịch bị treo và có nguy cơ khiến khách thử lại; đề nghị ưu tiên xác minh tính đúng đắn của thanh toán trước việc tối ưu tìm kiếm. Đội Product/Payments sẽ cung cấp tỷ lệ giao dịch thành công và danh sách trường hợp cần đối soát.”
+> "Based on current observations, payment errors leave transactions stuck and risk customers retrying; recommend prioritizing payment correctness ahead of search optimization. Product/Payments will supply transaction success rates and the list of cases needing reconciliation."
 
-Đó là **khuyến nghị ưu tiên dựa trên tác động nghiệp vụ**. IC cân đối với rủi ro an toàn, phạm vi kỹ thuật, tình hình người dùng và năng lực thực thi; TL lựa chọn giải pháp kỹ thuật. Business Representative không ra lệnh trực tiếp cho operator thực thi một thay đổi vượt quy trình.
+This is a **business-impact-based priority recommendation**. The IC balances it against safety risks, technical scope, user conditions, and execution capacity; the TL selects the technical solution. The Business Representative does not directly order an operator to execute a change outside process.
 
-### 4.3. Chấp nhận rủi ro phải có người được ủy quyền
+### 4.3. Risk Acceptance Requires an Authorized Signer
 
-Một quyết định như “tạm tắt checkout để ngăn giao dịch trùng” có thể đúng về mặt an toàn dữ liệu nhưng gây mất doanh thu. Người ra quyết định cần xem cả **thiệt hại nếu tiếp tục** và **thiệt hại nếu dừng**. Đại diện nghiệp vụ có thể được ủy quyền phê duyệt một số đánh đổi; nếu không, phải gọi đúng người có quyền chấp nhận rủi ro.
+A decision such as "temporarily disable checkout to prevent duplicate transactions" may be right for data safety while causing revenue loss. Decision makers must weigh both **harm of continuing** and **harm of stopping**. The Business Representative may hold delegated approval for certain trade-offs; otherwise, summon the exact risk-acceptance authority.
 
-| Đánh đổi | Dữ kiện cần đánh giá | Người cần tham gia |
+| Trade-off | Facts to evaluate | Who must participate |
 | --- | --- | --- |
-| Cho phép hệ thống nhận đơn nhưng xử lý chậm | Rủi ro trùng đơn, khả năng giữ trạng thái nhất quán, hàng đợi chịu được bao lâu. | TL, Service Owner, Business Representative, IC; approver nếu cần. |
-| Chuyển sang chế độ chỉ đọc | Chức năng mất tạm thời, thông tin cần hiện cho người dùng, phương án quay lại. | Service Owner/TL đánh giá; người có quyền nghiệp vụ quyết định ảnh hưởng chức năng; IC điều phối. |
-| Chuyển sang nhà cung cấp thanh toán dự phòng | Chi phí, hạn mức, tính tương thích giao dịch, tuân thủ, hợp đồng. | Payment Owner, Security/Compliance/Legal nếu cần, TL, approver được chỉ định. |
-| Đưa dữ liệu dự phòng chưa đồng bộ đầy đủ vào hoạt động | RPO/replication lag, nguy cơ mất hoặc lệch dữ liệu, khả năng đối soát. | Data Owner/DBA, Service Owner, người chấp nhận rủi ro có thẩm quyền. |
-| Hứa bồi thường hoặc gia hạn SLA | Điều khoản hợp đồng, phạm vi khách hàng, nghĩa vụ và chi phí. | Business/Account Owner, Legal/Finance theo chính sách, Communications Lead. |
+| Allow order intake with degraded processing | Duplicate-order risk, state consistency capability, queue endurance. | TL, Service Owner, Business Representative, IC; approver if needed. |
+| Switch to read-only mode | Temporarily lost functionality, user-facing messaging, re-enable path. | Service Owner/TL evaluate; business authority decides feature impact; IC coordinates. |
+| Switch to backup payment provider | Cost, rate limits, transaction compatibility, compliance, contracts. | Payment Owner, Security/Compliance/Legal if needed, TL, designated approver. |
+| Promote partially synced backup data | RPO/replication lag, data-loss or drift risk, reconciliation ability. | Data Owner/DBA, Service Owner, authorized risk acceptor. |
+| Promise compensation or SLA credits | Contract terms, customer scope, obligations, cost. | Business/Account Owner, Legal/Finance per policy, Communications Lead. |
 
-**Tình trạng khẩn cấp không tự trao thêm quyền phê duyệt.** Nếu chưa tìm được người có quyền, ghi rõ blocker, chuyển cấp theo emergency policy và cân nhắc các phương án an toàn nằm trong phạm vi đã được phép.
+**Emergency status does not grant extra approval authority.** If the authorized person cannot be reached, record the blocker, escalate via emergency policy, and consider safe options within existing authority.
 
-## 5. Phối hợp với Incident Commander, TL và Communications Lead
+## 5. Coordinating with Incident Commander, TL, and Communications Lead
 
-Để tránh “nhiều đầu chỉ huy”, mỗi vai cần gửi đầu vào đúng nơi và nhận phản hồi theo vòng khép kín.
+To prevent "too many commanders," each role feeds inputs to the right place and receives closed-loop feedback.
 
 ~~~mermaid
 flowchart TD
-    CS["Customer Support: tiếng nói khách hàng"] --> IMP["Dữ kiện ảnh hưởng đã xác minh"]
-    SO["Service Owner: kiến trúc, độ tin cậy, giới hạn an toàn"] --> OPT["Phương án và rủi ro kỹ thuật"]
-    BR["Business Representative: luồng quan trọng, cam kết, đánh đổi"] --> PRI["Ưu tiên nghiệp vụ và thẩm quyền"]
-    IMP --> IC["Incident Commander: điều phối và ưu tiên"]
-    OPT --> TL["Technical Lead: lựa chọn giải pháp kỹ thuật"]
+    CS["Customer Support: voice of the customer"] --> IMP["Verified impact facts"]
+    SO["Service Owner: architecture, reliability, safety bounds"] --> OPT["Technical options and risks"]
+    BR["Business Representative: critical flows, commitments, trade-offs"] --> PRI["Business priorities and authority"]
+    IMP --> IC["Incident Commander: coordination and priorities"]
+    OPT --> TL["Technical Lead: technical solution choice"]
     TL --> IC
     PRI --> IC
-    IC --> DEC["Kế hoạch ứng cứu, owner, checkpoint và escalations"]
-    DEC --> OP["Người có quyền/được duyệt thực hiện thay đổi"]
-    OP --> VER["Kiểm chứng metric + hành trình khách hàng"]
+    IC --> DEC["Response plan, owners, checkpoints, escalations"]
+    DEC --> OP["Authorized/approved operator executes change"]
+    OP --> VER["Verify metrics + customer journeys"]
     VER --> SO
     VER --> CS
     VER --> BR
     SO --> IC
     CS --> IC
     BR --> IC
-    IC --> COMMS["Communications Lead: thông tin đã duyệt"]
+    IC --> COMMS["Communications Lead: approved messaging"]
     COMMS --> CS
-    COMMS --> OUT["Stakeholder, đối tác và status page"]
+    COMMS --> OUT["Stakeholders, partners, and status page"]
 ~~~
 
-Mô hình này nhấn mạnh **dòng thông tin và xác nhận**, không quy định mọi thao tác phải qua cùng một người duyệt. Quy trình emergency change và Security/Privacy vẫn được áp dụng nếu liên quan.
+This model emphasizes **information and verification flow**, not mandating every action pass through the same approver. Emergency change and Security/Privacy procedures still apply where relevant.
 
-### Ma trận trách nhiệm tham khảo
+### Reference Responsibility Matrix
 
-Ký hiệu: **ĐP** = điều phối; **CM** = chịu trách nhiệm chuyên môn; **TH** = thực thi trong quyền; **XN** = xác nhận dữ kiện; **TV** = tham vấn; **PD** = phê duyệt nếu được tổ chức ủy quyền. Không phải ma trận pháp lý hoặc RACI chính thức.
+Legend: **CO** = coordinates; **DM** = domain owner; **EX** = executes within authority; **VF** = verifies facts; **CS** = consulted; **AP** = approves if delegated by the organization. Not a legal matrix or formal RACI.
 
-| Công việc | IC | TL / Operator | Service Owner | CS | Business Representative | Comms Lead |
+| Activity | IC | TL / Operator | Service Owner | CS | Business Representative | Comms Lead |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tuyên bố incident và phân cấp SEV | ĐP | XN kỹ thuật | TV | Cung cấp phản ánh | TV tác động | Nhận trạng thái để thông báo |
-| Phân tích nguyên nhân và giải pháp | ĐP | CM / TH | CM về kiến trúc dịch vụ | Cung cấp tình huống thực | TV ưu tiên | Theo dõi nội dung đã xác minh |
-| Ước lượng tác động người dùng | Tổng hợp | XN telemetry | XN phạm vi dịch vụ | XN phản ánh | XN nghiệp vụ | Diễn đạt theo đối tượng |
-| Chọn biện pháp giảm thiểu | ĐP ưu tiên | CM, đề xuất và TH khi đủ quyền | Tư vấn rủi ro kỹ thuật | TV tác động khách | TV/PD theo ủy quyền | Chuẩn bị thông điệp |
-| Phê duyệt change production | Điều phối quy trình | Không tự vượt quyền | PD chỉ khi được ủy quyền | — | PD chỉ khi đúng quyền | — |
-| Hướng dẫn khách hàng | Thống nhất ưu tiên | XN workaround an toàn | XN giới hạn dịch vụ | TH theo playbook | XN ảnh hưởng nghiệp vụ | Soạn/phát nội dung được duyệt |
-| Xác nhận phục hồi nghiệp vụ | ĐP tổng hợp | XN metric và kỹ thuật | XN sức khỏe dịch vụ | XN phản ánh/ticket | XN giao dịch và quy trình | Cập nhật trạng thái theo quyết định |
-| Chuyển rủi ro tồn dư sang follow-up | ĐP owner | XN kỹ thuật | Nhận ownership dịch vụ | Nhận ticket hậu xử lý | Nhận nghiệp vụ/đối soát | Handoff cam kết thông tin |
+| Declare incident and classify SEV | CO | VF technical | CS | Supplies reports | CS impact | Receives status to communicate |
+| Analyze cause and solutions | CO | DM / EX | DM on service architecture | Supplies real cases | CS priorities | Tracks verified facts |
+| Estimate user impact | Synthesizes | VF telemetry | VF service scope | VF reports | VF business | Frames by audience |
+| Select mitigation measure | CO priority | DM, proposes & EX if authorized | Advises technical risk | CS customer impact | CS/AP per delegation | Prepares messaging |
+| Approve production change | Coordinates process | Does not bypass | AP only if delegated | — | AP only if authorized | — |
+| Customer guidance | Aligns priority | VF safe workaround | VF service bounds | EX per playbook | VF business impact | Drafts/publishes approved copy |
+| Verify business recovery | CO synthesis | VF metrics & technical | VF service health | VF reports/tickets | VF transactions & workflows | Updates status per decision |
+| Move residual risks to follow-up | CO owner | VF technical | Takes service ownership | Takes follow-up tickets | Takes business/reconciliation | Hands off comms commitments |
 
-Dấu **PD** chỉ có ý nghĩa **khi quyền đó thực sự được ghi nhận**. Trong nhiều tổ chức, người duyệt change, người phê duyệt thông báo pháp lý và người chấp nhận rủi ro tài chính là các vai khác nhau ngoài bảng này.
+The **AP** marker applies **only when that authority is explicitly documented**. In many organizations, the change approver, legal notice approver, and financial risk acceptor are distinct roles outside this table.
 
-### Giao tiếp vòng khép kín (*closed-loop communication*)
+### Closed-Loop Communication
 
-1. CS báo: “Có thêm 12 ticket checkout không rõ trạng thái; 4 khách lo giao dịch bị trừ tiền”.
-2. IC xác nhận đã nhận, giao TL/Service Owner kiểm tra trạng thái dữ liệu; Business Representative kiểm tra mức ưu tiên và tác động đơn hàng.
-3. TL báo dữ kiện kỹ thuật với thời điểm và link; Service Owner xác minh điều kiện phục hồi an toàn.
-4. Business Representative báo rủi ro khách hàng, khuyến nghị hạn chế thao tác hoặc escalations.
-5. IC chốt ưu tiên, owner, checkpoint và người cần phê duyệt; Communications Lead chuẩn hóa thông điệp.
-6. CS đọc lại hướng dẫn chính thức, áp dụng cho ticket; phản hồi các tình huống lệch giả thuyết vào incident record.
+1. CS reports: "12 more checkout tickets with unclear status; 4 customers worried about duplicate charges."
+2. IC acknowledges, tasks TL/Service Owner to verify data state; Business Representative checks priority and order impact.
+3. TL reports technical facts with timestamps and links; Service Owner confirms safe recovery conditions.
+4. Business Representative reports customer risk, recommends throttling/disabling actions or escalations.
+5. IC locks priorities, owners, checkpoints, and required approvers; Communications Lead standardizes messaging.
+6. CS reads back official guidance, applies to tickets; feeds any cases diverging from hypotheses back into the incident record.
 
-Mỗi vòng phải có **người chịu trách nhiệm và kết quả kỳ vọng**; tránh câu “đã chuyển nhóm kỹ thuật” rồi để vấn đề biến mất.
+Every loop must have **an accountable person and expected deliverable**; avoid "handed off to engineering" followed by silence.
 
-## 6. Đánh giá tác động: phân biệt tín hiệu kỹ thuật và trải nghiệm thật
+## 6. Impact Assessment: Separating Technical Signals from Real Experience
 
-Mức độ ảnh hưởng (severity) không nên chỉ dựa trên một đồ thị lỗi. Đội cần kết hợp **số liệu kỹ thuật, luồng nghiệp vụ, thời gian và mức chắc chắn** theo tiêu chí SEV của tổ chức.
+Severity should not rely on a single error chart. Teams must combine **technical figures, business flows, duration, and certainty level** per organizational SEV criteria.
 
-### 6.1. Những thước đo không thể thay thế nhau
+### 6.1. Non-Interchangeable Measures
 
-| Thước đo | Trả lời câu hỏi | Giới hạn diễn giải |
+| Measure | Question answered | Interpretation limits |
 | --- | --- | --- |
-| **Request error rate** | Bao nhiêu request thất bại trong tập đo? | Một khách hàng có thể gửi hàng trăm request; retry làm tăng số lần lỗi. |
-| **Unique affected users** | Có bao nhiêu người dùng/tài khoản khác nhau chịu ảnh hưởng đã quan sát được? | Cần định nghĩa “bị ảnh hưởng”, loại bỏ trùng và tuân thủ quyền dữ liệu. |
-| **Transaction success rate** | Bao nhiêu giao dịch nghiệp vụ hoàn tất đúng trạng thái? | Một response 200 không bảo đảm đơn hàng, thanh toán hay callback đã hoàn tất. |
-| **Backlog/queue lag** | Bao nhiêu việc tồn và trễ xử lý? | Dịch vụ có thể nhận request mới bình thường nhưng còn công việc cũ. |
-| **Support volume** | Khách đang phản ánh loại vấn đề gì, có tín hiệu mới không? | Ticket có thiên lệch mẫu, bị trùng, phụ thuộc việc khách có báo hay không. |
-| **Business throughput** | Tốc độ tạo đơn, giao hàng, thanh toán, đối soát đang thay đổi thế nào? | Bị ảnh hưởng bởi mùa vụ, chiến dịch, chu kỳ hoạt động và yếu tố khác. |
-| **Contractual/operational deadlines** | Cam kết hoặc mốc nghiệp vụ nào có nguy cơ bị vi phạm? | Cần xác minh điều khoản và mốc cụ thể, không tự suy ra nghĩa vụ pháp lý. |
+| **Request error rate** | How many requests failed in the window? | One customer may send hundreds of requests; retries inflate error counts. |
+| **Unique affected users** | How many distinct users/accounts are observed affected? | Requires defining "affected," deduplicating, and respecting data access controls. |
+| **Transaction success rate** | How many business transactions completed with valid final state? | An HTTP 200 does not guarantee order, payment, or callback finished. |
+| **Backlog/queue lag** | How much work is queued and delayed? | A service may accept new requests fine while old work sits unprocessed. |
+| **Support volume** | What issues are customers reporting; any new signals? | Tickets suffer sampling bias, duplicates, and depend on whether users report. |
+| **Business throughput** | How are order creation, fulfillment, payment, reconciliation rates shifting? | Influenced by seasonality, campaigns, operating cycles, and external factors. |
+| **Contractual/operational deadlines** | Which commitments or business cutoffs risk breach? | Must verify exact terms and cutoffs; do not infer legal duties. |
 
-Ví dụ: trong 10 phút có 10.000 lượt gọi API checkout, 2.000 lượt trả lỗi. **Request error rate = 20%** trong cửa sổ đó. Không thể từ con số này kết luận **20% khách hàng** đã bị ảnh hưởng hay **20% doanh thu** bị mất. Một khách có thể tự thử lại nhiều lần; có lỗi được xử lý lại thành công; một số đơn chưa rõ trạng thái.
+Example: over 10 minutes there are 10,000 checkout API calls and 2,000 errors. **Request error rate = 20%** in that window. You cannot conclude **20% of customers** were affected or **20% of revenue** was lost. One customer may retry repeatedly; some failures succeed on retry; some orders remain in an unclear state.
 
-### 6.2. Cách đưa ra ước lượng có trách nhiệm
+### 6.2. Making Responsible Estimates
 
-Đại diện nghiệp vụ và CS cần kết hợp với Service Owner/TL để ghi:
+The Business Representative and CS collaborate with Service Owner/TL to record:
 
-- **Cửa sổ thời gian** và múi giờ: ví dụ 10:00–10:10 ICT, không dùng “lúc nãy”.
-- **Đối tượng đo:** request, session, người dùng duy nhất, đơn hàng, giao dịch thanh toán hay webhook.
-- **Nguồn và phương pháp:** dashboard, log có quyền phù hợp, hệ thống đơn hàng, đối soát, ticket tổng hợp.
-- **Độ tin cậy:** đã xác minh, ước lượng sơ bộ hay đang kiểm chứng; dữ liệu thiếu/độ trễ nào có thể làm lệch kết luận.
-- **Phạm vi:** vùng, phiên bản, tenant, khách hàng, nền tảng hoặc chức năng bị ảnh hưởng.
-- **Hậu quả:** khả năng người dùng không hoàn tất luồng, dữ liệu cần đối soát và những điều cần làm tiếp.
+- **Time window** and timezone: e.g., 10:00–10:10 ICT, never "just now."
+- **Unit measured:** requests, sessions, unique users, orders, payment transactions, or webhooks.
+- **Source and method:** dashboards, access-controlled logs, order system, reconciliation, aggregated tickets.
+- **Confidence level:** verified, preliminary estimate, or under check; what missing data or lag could skew results.
+- **Scope:** region, version, tenant, customer cohort, platform, or affected function.
+- **Consequence:** inability to complete flow, data needing reconciliation, and required follow-up actions.
 
-Mẫu cập nhật:
+Sample impact update:
 
 ~~~text
-INC-042 | Đánh giá tác động lúc 10:18 ICT
-Kỹ thuật: checkout-api region-a có 20% request 5xx (10:00–10:10).
-Khách hàng: Support ghi 38 ticket về checkout trong 20 phút;
-            số người dùng ảnh hưởng chưa được xác định đáng tin cậy.
-Nghiệp vụ: tỷ lệ đơn hoàn tất giảm so với đường cơ sở cùng khoảng thời gian;
-           số đơn chờ đối soát đang được Product/Payments kiểm tra.
-Điều chưa rõ: đã có giao dịch nào bị ghi trùng/chưa ghi? Chưa thể khẳng định.
-Owner xác minh: TL checkout (metric), CS Lead (ticket),
-                Payments Owner (đối soát), Service Owner (sức khỏe dịch vụ).
-Checkpoint kế tiếp: 10:30 ICT.
+INC-042 | Impact assessment at 10:18 ICT
+Technical: checkout-api region-a has 20% 5xx requests (10:00–10:10).
+Customer: Support logged 38 checkout tickets in 20 minutes;
+          unique affected user count not yet reliably determined.
+Business: order completion rate is down vs. same-window baseline;
+          pending-reconciliation orders being checked by Product/Payments.
+Unknowns: have any transactions been duplicated or dropped? Cannot confirm yet.
+Verification owners: Checkout TL (metrics), CS Lead (tickets),
+                     Payments Owner (reconciliation), Service Owner (service health).
+Next checkpoint: 10:30 ICT.
 ~~~
 
-**Khi dữ kiện mâu thuẫn**, không chọn nguồn “đẹp” nhất. Ví dụ metric 5xx đã giảm nhưng Support còn báo checkout lỗi: cần xem phiên bản ứng dụng, vùng, độ trễ ticket, phân đoạn người dùng, retry và lỗi nghiệp vụ không hiện trong HTTP status.
+**When facts conflict**, never pick the "prettiest" source. For instance, 5xx dropped while Support still reports failing checkouts: check app versions, regions, ticket lag, customer segments, retries, and business errors hidden behind non-5xx HTTP statuses.
 
-## 7. Quy trình phối hợp theo vòng đời một incident
+## 7. Coordination Lifecycle Across an Incident
 
-| Giai đoạn | Service Owner | Customer Support | Business Representative | Kết nối với Incident Command |
+| Phase | Service Owner | Customer Support | Business Representative | Connection to Incident Command |
 | --- | --- | --- | --- | --- |
-| **Phát hiện/đánh giá** | Xác định dịch vụ, dependency, dấu hiệu bất thường, người trực. | Nhận và phân loại phản ánh, báo tín hiệu theo runbook. | Xác định luồng nghiệp vụ và thời điểm quan trọng. | IC tổng hợp, xác nhận SEV/đối tượng cần triệu tập. |
-| **Thiết lập chỉ huy** | Giao đầu mối hiểu dịch vụ, cung cấp runbook và dashboard. | Giao Support Lead và kênh ticket, gắn incident ID. | Giao đầu mối nghiệp vụ/approver phù hợp. | IC phân vai, owner, checkpoint, nhịp truyền thông. |
-| **Điều tra** | Giải thích kiến trúc, đánh giá giả thuyết và rủi ro dữ liệu. | Tổng hợp symptom, request ID an toàn, phản ánh mới. | Kiểm chứng tác động theo luồng nghiệp vụ và cam kết. | TL dẫn kỹ thuật; IC đổi ưu tiên khi tác động thay đổi. |
-| **Giảm thiểu** | Đánh giá blast radius, tính tương thích và fallback. | Cập nhật FAQ, không phát workaround chưa kiểm chứng. | Đề xuất đánh đổi có căn cứ, huy động quyền phê duyệt. | IC điều phối; operator được quyền thực thi; Comms gửi thông tin đã duyệt. |
-| **Theo dõi khôi phục** | Xác nhận SLI, dependency, backlog và trạng thái dịch vụ. | Kiểm tra ticket mới, ca khách còn lỗi và kết quả hướng dẫn. | Xác nhận giao dịch/luồng nghiệp vụ, việc đối soát tồn đọng. | IC đánh giá tiêu chí resolved; phân công rủi ro còn lại. |
-| **Đóng/hậu kiểm** | Nhận việc cải tiến dịch vụ và runbook. | Chốt luồng xử lý ticket tồn, cung cấp insight khách hàng. | Phê duyệt xử lý hậu quả theo quyền, ưu tiên follow-up. | Timeline, postmortem không đổ lỗi, owner/hạn và diễn tập tiếp. |
+| **Detection / assessment** | Identifies service, dependencies, anomaly signals, on-call. | Intakes and triages reports, escalates signals per runbook. | Identifies critical business flows and cutoffs. | IC synthesizes, confirms SEV and who to summon. |
+| **Establish command** | Assigns service-fluent contact, supplies runbook and dashboards. | Assigns Support Lead and ticket channel, tags incident ID. | Assigns business lead / appropriate approver. | IC assigns roles, owners, checkpoints, comms cadence. |
+| **Investigation** | Explains architecture, evaluates hypotheses and data risks. | Aggregates symptoms, safe request IDs, new reports. | Verifies impact across business flows and commitments. | TL leads technicals; IC shifts priorities as impact changes. |
+| **Mitigation** | Evaluates blast radius, compatibility, fallback. | Updates FAQ, avoids unverified workarounds. | Proposes evidence-based trade-offs, mobilizes approval authority. | IC coordinates; authorized operator executes; Comms sends approved updates. |
+| **Recovery monitoring** | Confirms SLIs, dependencies, backlog, service health. | Checks new tickets, still-failing users, guidance outcomes. | Confirms live transactions/flows, backlog reconciliation work. | IC evaluates resolved criteria; assigns residual risks. |
+| **Closure / post-incident** | Takes service and runbook improvement items. | Closes out backlog ticket handling, supplies customer insights. | Approves aftermath remediation per authority, prioritizes follow-ups. | Timeline, blameless postmortem, owners/due dates, next drill. |
 
-### Trình tự xác nhận trước khi công bố phục hồi
+### Verification Sequence Before Declaring Recovery
 
 ~~~mermaid
 sequenceDiagram
@@ -304,314 +304,314 @@ sequenceDiagram
     participant BR as Business Representative
     participant IC as Incident Commander
     participant CL as Communications Lead
-    TL->>SO: Metric, thay đổi đã làm, rủi ro kỹ thuật còn lại
-    SO-->>IC: Xác nhận sức khỏe dịch vụ, phụ thuộc và giới hạn
-    CS-->>IC: Ticket mới, mẫu lỗi còn tồn, trường hợp cần hỗ trợ
-    BR-->>IC: Tình trạng luồng nghiệp vụ, giao dịch/đối soát, mức ảnh hưởng
-    IC->>IC: Đối chiếu tiêu chí khôi phục và rủi ro tồn dư
-    alt Đủ tiêu chí
-        IC->>CL: Xác nhận trạng thái resolved và nội dung cần công bố
-        CL->>CS: FAQ/status page đã cập nhật, hướng dẫn hỗ trợ
-    else Chưa đủ tiêu chí
-        IC->>TL: Giao tiếp việc xác minh hoặc giảm thiểu
-        IC->>CL: Duy trì trạng thái phù hợp, hẹn cập nhật tiếp theo
+    TL->>SO: Metrics, applied changes, remaining technical risks
+    SO-->>IC: Confirm service health, dependencies, and limits
+    CS-->>IC: New tickets, remaining error patterns, cases needing help
+    BR-->>IC: Business flow status, transactions/reconciliation, impact level
+    IC->>IC: Check against recovery criteria and residual risk
+    alt Criteria met
+        IC->>CL: Confirm resolved status and publishable content
+        CL->>CS: Updated FAQ/status page, support instructions
+    else Criteria not met
+        IC->>TL: Assign continued verification or mitigation
+        IC->>CL: Maintain appropriate status, set next update time
     end
 ~~~
 
-Trình tự là ví dụ điều phối. Một số bước có thể làm song song; **không cần chờ mọi ticket khách hàng đóng** mới có thể đóng incident nếu ảnh hưởng dịch vụ đã được xác nhận khôi phục và tồn đọng có owner/rủi ro được chấp nhận đúng thẩm quyền. Ngược lại, việc HTTP 5xx giảm chưa đủ khi giao dịch vẫn đang thất bại.
+This sequence is an illustrative coordination flow. Some steps may run in parallel; **it is not necessary to wait for every customer ticket to close** before closing an incident if service impact is confirmed recovered and backlog has owners and risk acceptance under proper authority. Conversely, falling HTTP 5xx alone is insufficient if transactions are still failing.
 
-## 8. Những quyết định khó phải xử lý công khai và có thẩm quyền
+## 8. Tough Decisions Requiring Transparency and Proper Authority
 
-### 8.1. Tạm tắt chức năng để bảo vệ dữ liệu
+### 8.1. Temporarily Disabling a Feature to Protect Data
 
-Hệ thống đang tiếp tục nhận thanh toán nhưng có dấu hiệu webhook bị phát lại và ghi trùng. TL có thể đề xuất **tạm ngừng nhận giao dịch mới** để ngăn hậu quả; Service Owner đánh giá cách tắt an toàn và khả năng duy trì truy cập dữ liệu; Business Representative lượng hóa tác động doanh thu, vận hành và khách hàng; CS xác định hướng dẫn phù hợp; IC điều phối quyết định và quyền phê duyệt.
+The system is still accepting payments, yet signs indicate webhooks are replaying and writing duplicates. The TL may propose **temporarily pausing new transactions** to stop further harm; the Service Owner evaluates safe shutoff and maintaining read access; the Business Representative quantifies revenue, operational, and customer impact; CS identifies safe customer guidance; the IC coordinates the decision and approval authority.
 
-Một đề xuất tốt cần có:
+A sound proposal covers:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 | --- | --- |
-| **Tình huống hiện tại** | Đang có tác động và bằng chứng nào? Điều gì còn chưa biết? |
-| **Nếu tiếp tục** | Có thể có giao dịch trùng, sai lệch dữ liệu, tác động lan rộng không? |
-| **Nếu tạm dừng** | Chức năng, nhóm người dùng, thời hạn/cam kết nào bị ảnh hưởng? |
-| **Phương án hạn chế** | Có thể chỉ chặn một luồng/tenant/vùng/loại giao dịch không? |
-| **Quyền quyết định** | Ai được phê duyệt change kỹ thuật, ai được chấp nhận ảnh hưởng nghiệp vụ? |
-| **Tiêu chí mở lại** | Dữ kiện nào bảo đảm có thể bật chức năng an toàn? |
-| **Thông báo/hỗ trợ** | Khách hàng cần biết gì và làm gì trong lúc tạm dừng? |
+| **Current situation** | What impact and evidence exist now? What remains unknown? |
+| **If we continue** | Could duplicate transactions, data drift, or wider blast radius occur? |
+| **If we pause** | Which functions, user cohorts, deadlines/commitments are impacted? |
+| **Narrowing options** | Can we block only one flow/tenant/region/transaction type? |
+| **Decision authority** | Who approves the technical change, and who accepts the business impact? |
+| **Re-enable criteria** | What evidence guarantees the feature can be turned back on safely? |
+| **Notice / support** | What do customers need to know and do during the pause? |
 
-Khi thiếu dữ liệu quan trọng, cần nêu độ bất định. Không suy rằng “cứ tiếp tục kinh doanh bình thường” luôn tốt hơn “tạm dừng có kiểm soát”, hoặc ngược lại.
+When critical data is missing, state uncertainty explicitly. Never assume "business as usual" is always better than "controlled pause," or vice versa.
 
-### 8.2. Phục hồi một phần và xử lý tác động tồn đọng
+### 8.2. Partial Recovery and Handling Residual Backlog
 
-Có thể API checkout mới đã hoạt động, nhưng **các đơn tạo trước lúc rollback chưa được đối soát**. Lúc đó:
+The new checkout API may be working again while **orders created before rollback remain unreconciled**. At that point:
 
-- Service Owner và TL xác nhận đường xử lý mới ổn định, theo dõi metric và backlog.
-- Business Representative xác định trách nhiệm đối soát, ưu tiên trường hợp có rủi ro mất tiền hoặc ảnh hưởng vận hành.
-- CS giữ ticket theo nhóm, thông báo hướng dẫn đã duyệt và phân luồng khách hàng có giao dịch chưa rõ.
-- IC quyết định tiếp tục incident hay chuyển việc còn lại sang follow-up theo **tiêu chí resolved và mức rủi ro** đã thống nhất.
-- Comms Lead mô tả chính xác “chức năng mới đã khôi phục; chúng tôi tiếp tục xử lý giao dịch bị ảnh hưởng trước đó”, không nói “mọi giao dịch đều đã hoàn tất” nếu chưa đúng.
+- Service Owner and TL verify the new path is stable, watching metrics and backlogs.
+- Business Representative establishes reconciliation ownership, prioritizing cases with lost-funds risk or operational impact.
+- CS groups open tickets, shares approved guidance, and triages customers with unclear transactions.
+- IC decides whether to keep the incident open or transition remaining work to follow-up per agreed **resolved criteria and risk levels**.
+- Comms Lead states accurately "new checkout functionality has recovered; we continue processing earlier affected transactions"—never claiming "all transactions are complete" unless true.
 
-### 8.3. Sự cố liên quan Security/Privacy hoặc pháp lý
+### 8.3. Incidents Involving Security/Privacy or Legal Issues
 
-Nếu CS ghi nhận người dùng thấy dữ liệu của tài khoản khác, cần báo ngay đầu mối bảo mật và IC theo quy trình. Service Owner hỗ trợ khoanh vùng hệ thống, TL thu thập bằng chứng theo hướng dẫn bảo mật, Business Representative hỗ trợ đánh giá đối tượng/cam kết, CS bảo vệ dữ liệu cá nhân trong ticket. Việc thông báo ra ngoài, khẳng định phạm vi rò rỉ hay cam kết xử lý chịu kiểm soát của Security/Privacy/Legal và người được ủy quyền.
+If CS reports users seeing another account's data, immediately alert security leads and the IC per procedure. The Service Owner helps scope the system, the TL gathers evidence under security guidance, the Business Representative assists evaluating affected parties/commitments, and CS protects personal data in tickets. External disclosures, breach scope claims, and remediation promises are controlled by Security/Privacy/Legal and authorized delegates.
 
-Không để Business Representative hoặc CS tự xác nhận “không bị rò rỉ” chỉ vì không thấy alert. Không chia sẻ bằng chứng nhạy cảm trên kênh rộng hoặc cố xóa log để “làm sạch” trước khi điều tra.
+Never let the Business Representative or CS self-confirm "no data leaked" just because no alert fired. Never share sensitive evidence in open channels or attempt to delete logs to "clean up" before investigation.
 
-## 9. Tình huống xuyên suốt: checkout lỗi, đơn hàng treo và quyết định hạn chế giao dịch
+## 9. End-to-End Scenario: Checkout Errors, Stuck Orders, and Throttling Decision
 
-*Tình huống giả định dùng cho thực hành; số liệu, cấp SEV, giờ và vai trò minh họa, không phải ngưỡng của một hệ thống thật.*
+*Hypothetical scenario for practice; figures, SEV levels, times, and roles are illustrative and not thresholds of a real system.*
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Một nền tảng thương mại điện tử xử lý đơn hàng qua \`checkout-api\`, hàng đợi tạo đơn và nhà cung cấp thanh toán bên ngoài. Sau một thay đổi lúc **09:00 ICT**, tỷ lệ lỗi HTTP 5xx tăng từ **0,3% lên 24%** tại vùng A. Lúc **09:06**, Support bắt đầu nhận ticket “tiền đã trừ nhưng chưa thấy đơn”. IC tuyên bố **SEV-2 tạm thời** theo giả định runbook nội bộ, mở kênh incident và triệu tập TL, Service Owner, CS Lead, đại diện Payments/Product, Communications Lead, Scribe.
+An e-commerce platform processes orders via `checkout-api`, an order-creation queue, and an external payment provider. After a change at **09:00 ICT**, HTTP 5xx rate rises from **0.3% to 24%** in region A. At **09:06**, Support begins receiving "charged but no order shown" tickets. The IC declares **provisional SEV-2** per assumed internal runbook, opens an incident channel, and summons TL, Service Owner, CS Lead, Payments/Product rep, Communications Lead, and Scribe.
 
-**Rủi ro cốt lõi:** chưa rõ thanh toán đã ghi nhận thành công tại nhà cung cấp nhưng bản ghi đơn hàng nội bộ chưa đồng bộ, hay chỉ là lỗi hiển thị; khách hàng có thể thử thanh toán lại.
+**Core risk:** it is unclear whether payments succeeded at the provider while internal order records failed to sync, or if it is merely a display error; customers might retry payment.
 
-### 9.2. Phối hợp theo thời gian
+### 9.2. Time-Ordered Coordination
 
-| Thời điểm (ICT) | Diễn biến và bằng chứng | Đóng góp của ba vai |
+| Time (ICT) | Progression and evidence | Contributions of the three roles |
 | --- | --- | --- |
-| **09:06** | Support nhận nhiều phản ánh giao dịch không rõ trạng thái. | CS Lead phân nhóm ticket, lấy ID tham chiếu qua kênh có quyền và chuyển cấp; không yêu cầu khách gửi thông tin thẻ. |
-| **09:09** | IC mở incident, yêu cầu đánh giá tác động. | Service Owner xác định luồng payment → order và các dependency; Payments Owner kiểm tra đối soát; CS cung cấp nhóm symptom. |
-| **09:13** | 5xx vùng A 24%; chưa đủ chứng cứ root cause. | Service Owner cung cấp dashboard và trạng thái release; CS báo ticket tăng; Business Representative mô tả chức năng hoàn tất đơn bị ảnh hưởng. |
-| **09:17** | TL phát hiện thay đổi timeout có tương quan với lỗi; đề xuất rollback. | Service Owner kiểm tra khả năng tương thích dữ liệu, retry và rollback. Business Representative đánh giá tác động nếu giao dịch mới tiếp tục đi qua vùng A. |
-| **09:20** | Một số giao dịch có trạng thái mơ hồ; chưa chứng minh mất tiền hoặc trùng giao dịch. | CS đưa thông báo “không tự thử lại khi chưa kiểm tra trạng thái” sau khi được TL/Payments xác minh. Business Representative yêu cầu ưu tiên đối soát. |
-| **09:24** | Đánh giá rollback giới hạn vùng A đủ điều kiện, có phê duyệt change theo quy trình. | Service Owner xác nhận rủi ro kỹ thuật; người được quyền thực thi; đại diện nghiệp vụ ghi nhận tác động tạm thời. |
-| **09:32** | Rollback xong; tỷ lệ 5xx giảm còn 0,7%, nhưng backlog tạo đơn vẫn cao. | Service Owner yêu cầu kiểm tra queue lag và idempotency. CS tiếp tục ghi ticket trạng thái mơ hồ; Business Representative giữ việc đối soát là ưu tiên. |
-| **09:50** | Giao dịch mới kiểm thử thành công, backlog đang giảm nhưng còn trường hợp tồn đọng. | Service Owner xác nhận SLI dịch vụ; Payments Owner xác nhận luồng mới đúng; CS chuẩn bị FAQ đối soát. |
-| **10:10** | Tiêu chí khôi phục cho giao dịch mới đạt; các trường hợp cũ đã có luồng xử lý riêng và owner. | IC đánh giá điều kiện resolved; Business Representative chịu trách nhiệm kế hoạch đối soát; CS bảo đảm khách còn ticket có thời điểm phản hồi. |
-| **10:15** | IC chuyển trạng thái theo chính sách và duyệt thông điệp. | Comms công bố khôi phục có giới hạn rõ; Service Owner nhận cải tiến kỹ thuật; CS và nghiệp vụ tiếp tục xử lý tồn đọng. |
+| **09:06** | Support receives multiple unclear-transaction reports. | CS Lead groups tickets, captures reference IDs via authorized channel, escalates; never asks customers for card info. |
+| **09:09** | IC opens incident, requests impact assessment. | Service Owner maps payment → order flow and dependencies; Payments Owner checks reconciliation; CS supplies symptom clusters. |
+| **09:13** | Region A 5xx at 24%; insufficient proof for root cause. | Service Owner supplies dashboards and release state; CS reports ticket spike; Business Representative describes impacted order completion flow. |
+| **09:17** | TL spots timeout change correlating with errors; proposes rollback. | Service Owner checks data, retry, and rollback compatibility. Business Representative evaluates impact if new transactions keep hitting region A. |
+| **09:20** | Several transactions in ambiguous state; lost funds or duplicates unproven. | CS issues "do not retry until status checked" notice after TL/Payments verify. Business Representative requests prioritizing reconciliation. |
+| **09:24** | Region-A-scoped rollback passes review with change approval per policy. | Service Owner confirms technical risk; authorized person executes; Business Representative logs interim impact. |
+| **09:32** | Rollback completes; 5xx drops to 0.7%, yet order-creation backlog remains high. | Service Owner requests checking queue lag and idempotency. CS continues logging ambiguous-state tickets; Business Representative keeps reconciliation prioritized. |
+| **09:50** | New test transactions pass; backlog shrinking though older cases remain. | Service Owner confirms service SLIs; Payments Owner confirms new path works; CS prepares reconciliation FAQ. |
+| **10:10** | Recovery criteria met for new transactions; old cases have dedicated flow and owner. | IC assesses resolved conditions; Business Representative owns reconciliation plan; CS ensures open tickets have response times. |
+| **10:15** | IC transitions state per policy and approves messaging. | Comms announces clearly scoped recovery; Service Owner takes technical improvements; CS and business continue backlog handling. |
 
-Trong toàn bộ tình huống, **24% request lỗi không đồng nghĩa 24% khách hàng bị ảnh hưởng**. Cũng không thể nói “đã mất tiền” hoặc “không có mất tiền” trước khi đối soát đủ dữ liệu.
+Throughout the scenario, **24% request errors does not mean 24% of customers were affected**. Nor can anyone state "money was lost" or "no money was lost" before sufficient reconciliation data exists.
 
-### 9.3. Một checkpoint có đủ ba tiếng nói
+### 9.3. A Checkpoint with All Three Voices
 
 ~~~text
-IC: Tác động hiện tại là gì, và quyết định nào cần đưa ra trước 09:25?
-TL: Checkout 5xx vùng A là 24%. Rollback có khả năng giảm lỗi,
-    nhưng cần xác nhận tương thích dữ liệu và trạng thái giao dịch.
-Service Owner: Release trước tương thích schema trong phạm vi đã kiểm tra.
-               Cần giám sát queue và hành vi retry sau rollback.
-CS Lead: Có 31 ticket về checkout trong 15 phút; 8 trường hợp nói
-         trạng thái thanh toán chưa rõ. Chưa biết số người dùng ảnh hưởng.
-Business Representative: Việc tạo đơn bị ảnh hưởng; ưu tiên ngăn
-                         khách thử lại gây giao dịch trùng. Payments sẽ
-                         đối soát các giao dịch mơ hồ và báo lúc 09:40.
-IC: Tôi ưu tiên phương án rollback đã đánh giá. TL tiếp tục preflight,
-    operator chỉ thực hiện khi đủ phê duyệt. Comms chuẩn bị cập nhật
-    khách hàng dựa trên điều đã xác minh, không cam kết ETA.
-Scribe: Ghi owner, quyền phê duyệt, rủi ro, điều kiện dừng và checkpoint.
+IC: What is current impact, and what decision is needed before 09:25?
+TL: Region A checkout 5xx is 24%. Rollback is likely to reduce errors,
+    but requires confirming data compatibility and transaction states.
+Service Owner: Previous release is schema-compatible within checked scope.
+               Must monitor queue and retry behavior post-rollback.
+CS Lead: 31 checkout tickets in 15 minutes; 8 report unclear payment status.
+         Unique affected user count unknown.
+Business Representative: Order creation is impacted; priority is preventing
+                         customers from retrying and creating duplicates. Payments
+                         will reconcile ambiguous cases and report at 09:40.
+IC: I prioritize the evaluated rollback option. TL continues preflight;
+    operator executes only once fully approved. Comms prepares customer update
+    based on verified facts without promising an ETA.
+Scribe: Recorded owners, approval requirements, risks, abort criteria, and checkpoint.
 ~~~
 
-Nếu không có CS, nhóm dễ bỏ sót giao dịch mơ hồ; nếu không có đại diện nghiệp vụ, đội có thể coi error rate giảm là đã xong; nếu không có Service Owner, nhóm có thể đánh giá thiếu tính tương thích dữ liệu khi rollback.
+Without CS, the team easily misses ambiguous transactions; without the Business Representative, the team might treat falling error rates as "done"; without the Service Owner, the team might under-assess rollback data compatibility.
 
-### 9.4. Bốn câu hỏi trước khi chuyển resolved
+### 9.4. Four Questions Before Moving to Resolved
 
-1. **Service Owner/TL:** checkout mới đã ổn định theo SLI và các phép kiểm thử chính chưa? Các dependency, queue và dữ liệu có tín hiệu bất thường nào?
-2. **CS Lead:** còn phản ánh mới cùng triệu chứng không? Mẫu ticket mới có chỉ ra nhóm khách vẫn bị ảnh hưởng không? Hướng dẫn đang dùng có an toàn không?
-3. **Business Representative/Payments:** giao dịch mới hoàn tất đúng không? Những trường hợp tồn đọng đã có owner, ưu tiên và quy trình đối soát/khắc phục rõ chưa?
-4. **IC:** bằng chứng và rủi ro còn lại có đáp ứng tiêu chí đóng incident không; cần phê duyệt chấp nhận rủi ro nào; thông điệp cuối phải nêu giới hạn gì?
+1. **Service Owner/TL:** is new checkout stable against SLIs and core tests? Any anomalies in dependencies, queues, or data?
+2. **CS Lead:** are new tickets with the same symptom still arriving? Do new ticket patterns indicate cohorts still impacted? Is active guidance safe?
+3. **Business Representative/Payments:** are new transactions completing accurately? Do backlogged cases have clear owners, priorities, and reconciliation/remediation processes?
+4. **IC:** do evidence and remaining risks satisfy incident closure criteria; what risk acceptances are needed; what limits must the final notice state?
 
-Nếu chưa đủ bằng chứng, giữ trạng thái đang theo dõi/giảm thiểu thích hợp. Nếu đã đủ và tác động tồn dư có người xử lý, việc đóng incident không xóa trách nhiệm hậu xử lý.
+If evidence is insufficient, maintain an appropriate monitoring/mitigating status. If sufficient and residual work has owners, closing the incident does not erase post-incident remediation accountability.
 
-## 10. Thông tin truyền thông và bàn giao giữa các tuyến
+## 10. Communications and Cross-Tier Handoffs
 
-**Communications Lead** sở hữu nhịp và quy trình biên tập/phát thông điệp đã được duyệt. Ba vai trong bài phải góp phần cho thông điệp chính xác:
+The **Communications Lead** owns the cadence and workflow for drafting/publishing approved notices. The three roles in this lesson must contribute to message accuracy:
 
-- **Service Owner:** xác nhận dịch vụ nào, vùng nào, trạng thái thay đổi, mức độ phục hồi và các giới hạn kỹ thuật.
-- **CS Lead:** câu hỏi khách đang hỏi, phản ánh mới, hướng dẫn và FAQ có phù hợp không.
-- **Business Representative:** ảnh hưởng đến giao dịch, cam kết với đối tác, hành động người dùng có thể cần thực hiện, phần còn chờ xử lý.
+- **Service Owner:** confirms which service, which region, change status, recovery extent, and technical bounds.
+- **CS Lead:** what customers are asking, new reports, whether guidance and FAQs fit.
+- **Business Representative:** transaction impact, partner commitments, actions users may need to take, remaining pending items.
 
-### Mẫu cập nhật hỗ trợ khách hàng
+### Sample Customer Support Update
 
 ~~~text
-INCIDENT: INC-042 | 09:35 ICT | Trạng thái: đang theo dõi sau rollback
-Đã xác minh: chức năng checkout đã cải thiện, tỷ lệ lỗi đang giảm.
-Chưa xác minh: tình trạng cuối của một số giao dịch trước thời điểm thay đổi.
-Hướng dẫn được TL/Payments xác nhận: không yêu cầu khách thực hiện lại
-giao dịch chưa rõ trạng thái; sử dụng luồng kiểm tra đối soát chính thức.
-Nhóm cần chuyển cấp: có dấu hiệu ghi trùng, sai số dư, dữ liệu người khác
-hoặc khách hàng doanh nghiệp có hoạt động bị dừng.
-Owner theo dõi ticket: Support Lead.
-Owner đối soát: Payments/Product Owner.
-Lần cập nhật tiếp: 09:50 ICT; status page [liên kết chính thức].
+INCIDENT: INC-042 | 09:35 ICT | Status: monitoring after rollback
+Verified: checkout functionality has improved; error rate is declining.
+Unverified: final status of some transactions prior to the change time.
+Guidance confirmed by TL/Payments: do not instruct customers to retry
+transactions with unclear status; use official reconciliation check flow.
+Cases to escalate: signs of duplicate charges, balance errors, cross-account data,
+or enterprise customers with halted operations.
+Ticket monitoring owner: Support Lead.
+Reconciliation owner: Payments/Product Owner.
+Next update: 09:50 ICT; status page [official link].
 ~~~
 
-Thông điệp trên chỉ là minh họa. “Không thực hiện lại” phải dựa trên quyết định nghiệp vụ và kỹ thuật phù hợp, không dùng như khuyến nghị chung cho mọi hệ thống.
+The message above is illustrative. "Do not retry" must rest on appropriate business and technical evaluation rather than serving as blanket advice for every system.
 
-### Mẫu cập nhật cho lãnh đạo và nhóm nghiệp vụ
+### Sample Leadership and Business Update
 
 ~~~text
-INC-042 | 09:35 ICT | SEV-2 tạm thời
-Tác động: lỗi checkout vùng A từ khoảng 09:00; 5xx đã giảm sau rollback.
-Giới hạn: chưa có số người dùng ảnh hưởng chính xác; đang đối soát
-giao dịch có trạng thái mơ hồ, chưa kết luận thiệt hại tài chính.
-Ưu tiên: xác minh giao dịch mới, xử lý các trường hợp tồn đọng theo mức rủi ro.
-Quyết định cần: nếu cần tạm hạn chế một luồng, xác định approver nghiệp vụ.
-Owner: TL/Service Owner (kỹ thuật), Payments (đối soát), CS (ticket).
-Checkpoint: 09:50 ICT; chưa có ETA đã được xác nhận cho toàn bộ hậu xử lý.
+INC-042 | 09:35 ICT | Provisional SEV-2
+Impact: region A checkout errors since approx. 09:00; 5xx dropped post-rollback.
+Limits: no exact unique affected user count yet; reconciling ambiguous-status
+transactions, financial impact not concluded.
+Priority: verify new transactions, process backlog by risk level.
+Decision needed: if temporarily throttling a flow is required, identify business approver.
+Owners: TL/Service Owner (technical), Payments (reconciliation), CS (tickets).
+Checkpoint: 09:50 ICT; no confirmed ETA yet for complete backlog cleanup.
 ~~~
 
-Không đưa số tiền ước tính hoặc tên khách hàng quan trọng vào kênh rộng nếu chưa được phép. Khi khách hàng có thỏa thuận thông báo riêng, phối hợp chủ tài khoản và quy trình contractual notification.
+Never share estimated dollar figures or VIP customer names in broad channels without permission. When customers have custom notification clauses, coordinate with account owners and contractual notification workflows.
 
-## 11. Bàn giao ca và rủi ro sau khi khôi phục
+## 11. Shift Handoff and Post-Recovery Risks
 
-Ba vai trò phải bàn giao rõ **điều đã xác minh, điều còn chưa rõ và ai chịu trách nhiệm tiếp**. Thông điệp “sự cố đã xong” không đủ cho ca sau nếu còn dữ liệu cần khắc phục.
+All three roles must hand off **verified facts, open unknowns, and who owns what next**. Saying "incident is over" is inadequate for the next shift if data still needs remediation.
 
-### Service Owner bàn giao
+### Service Owner Handoff
 
-- Tình trạng phiên bản/config hiện tại, các thay đổi và link change đã được ghi.
-- SLI, dashboard, khoảng ổn định, phụ thuộc còn rủi ro, hàng đợi/dữ liệu cần giám sát.
-- Feature flag/chế độ vận hành tạm thời còn áp dụng và điều kiện bật lại.
-- Việc kỹ thuật cần tiếp tục, owner, hạn, approval và phương án dừng nếu triệu chứng tái diễn.
+- Current version/config state, applied changes, and logged change links.
+- SLIs, dashboards, stability duration, dependencies still at risk, queues/data needing monitoring.
+- Temporary feature flags/operating modes still active and criteria to re-enable.
+- Ongoing engineering work, owners, due dates, approvals, and stop plan if symptoms recur.
 
-### Customer Support bàn giao
+### Customer Support Handoff
 
-- Số ticket đang mở theo **loại triệu chứng**, xu hướng ticket mới, nhóm khách còn cần phản hồi.
-- Bản FAQ/macro hiện tại, thông báo đã gửi, những lời hứa cập nhật còn hiệu lực.
-- Ticket rủi ro cao và luồng chuyển cấp có phân quyền; không chép dữ liệu nhạy cảm sang tài liệu rộng.
-- Tiêu chí nào cho phép đóng ticket hoặc xác nhận khách đã được giải quyết.
+- Open ticket counts by **symptom type**, new ticket trend, customer groups still awaiting replies.
+- Current FAQ/macros, published notices, active update promises.
+- High-risk tickets and access-restricted escalation paths; never copy sensitive data to broad docs.
+- Criteria allowing tickets to close or confirming customer resolution.
 
-### Business Representative bàn giao
+### Business Representative Handoff
 
-- Ảnh hưởng nghiệp vụ đã xác minh, phép đo và giới hạn ước lượng.
-- Quyết định rủi ro đã được duyệt, người duyệt và điều kiện hết hiệu lực.
-- Công việc hậu xử lý: đối soát, hoàn tiền nếu có chính sách, báo cáo đối tác, xử lý đơn bị treo.
-- Owner/hạn, luồng phê duyệt tiếp theo, lịch cập nhật lãnh đạo và hợp đồng có thể liên quan.
+- Verified business impact, measurements, and estimation limits.
+- Approved risk decisions, approvers, and expiration conditions.
+- Remediation work: reconciliation, policy-based refunds, partner notices, stuck-order handling.
+- Owners/due dates, next approval paths, executive update schedule, potentially affected contracts.
 
-### Biểu mẫu handoff chung
+### Shared Handoff Form
 
 ~~~text
-INCIDENT: [mã] | SEV: [mức] | Trạng thái: [...]
-IC/TL/COMMS hiện tại: [...]
-SERVICE OWNER: [người trực + dự phòng]
-SUPPORT LEAD: [người trực + dự phòng]
-BUSINESS REPRESENTATIVE: [vai trò + thẩm quyền]
-TÁC ĐỘNG KHÁCH HÀNG ĐÃ XÁC MINH: [...]
-TÁC ĐỘNG NGHIỆP VỤ / ƯỚC LƯỢNG CÓ GIỚI HẠN: [...]
-THAY ĐỔI KỸ THUẬT ĐÃ THỰC HIỆN: [link, rủi ro tồn dư]
-GIAO DỊCH/DỮ LIỆU/TICKET CHƯA XỬ LÝ: [số lượng, owner, ưu tiên]
-CHỈ DẪN HỖ TRỢ KHÁCH HÀNG ĐƯỢC DUYỆT: [link FAQ]
-PHÊ DUYỆT / CHẤP NHẬN RỦI RO CÒN HIỆU LỰC: [...]
-CHECKPOINT / LỊCH CẬP NHẬT TIẾP: [giờ + múi giờ]
-TIÊU CHÍ ĐÓNG PHẦN TỒN ĐỌNG: [...]
-XÁC NHẬN NGƯỜI NHẬN BÀN GIAO: [...]
+INCIDENT: [ID] | SEV: [level] | Status: [...]
+Current IC/TL/COMMS: [...]
+SERVICE OWNER: [on-call + backup]
+SUPPORT LEAD: [on-call + backup]
+BUSINESS REPRESENTATIVE: [role + authority]
+VERIFIED CUSTOMER IMPACT: [...]
+BUSINESS IMPACT / BOUNDED ESTIMATE: [...]
+EXECUTED TECHNICAL CHANGES: [link, residual risk]
+UNRESOLVED TRANSACTIONS/DATA/TICKETS: [count, owner, priority]
+APPROVED CUSTOMER SUPPORT GUIDANCE: [FAQ link]
+ACTIVE APPROVALS / RISK ACCEPTANCES: [...]
+NEXT CHECKPOINT / UPDATE SCHEDULE: [time + timezone]
+CLOSURE CRITERIA FOR BACKLOG: [...]
+INCOMING HANDOFF CONFIRMATION: [...]
 ~~~
 
-## 12. Postmortem không đổ lỗi: nhìn ra những lỗ hổng giữa các nhóm
+## 12. Blameless Postmortem: Spotting Cross-Team Gaps
 
-Sau khi khôi phục, mỗi vai nên cung cấp bằng chứng giúp nhóm **hiểu điều kiện dẫn đến sự cố và sự chậm trễ ứng cứu**, thay vì tìm một người để quy trách nhiệm.
+After recovery, each role should supply evidence helping the team **understand conditions causing the incident and response delays**, instead of hunting for someone to blame.
 
-| Góc nhìn | Bằng chứng mang vào postmortem | Câu hỏi cải tiến |
+| Perspective | Evidence brought to postmortem | Improvement questions |
 | --- | --- | --- |
-| **Service Owner** | Kiến trúc, dependency, alert, runbook, thay đổi, SLI và rủi ro phục hồi. | Tại sao hệ thống không phát hiện lệch trạng thái giao dịch? Runbook rollback cần kiểm tra tương thích nào? |
-| **Customer Support** | Timeline phản ánh khách, nhóm ticket, FAQ đã dùng, các hướng dẫn gây hiểu nhầm hoặc bị chặn. | Vì sao khách hàng phát hiện một triệu chứng trước dashboard? CS thiếu tín hiệu/chỉ dẫn nào? |
-| **Business Representative** | Diễn biến luồng nghiệp vụ, quyết định rủi ro, tác động kéo dài, deadline/đối soát. | Vì sao chưa có đường quyết định cho việc tạm tắt checkout hoặc xử lý giao dịch mơ hồ? |
-| **IC/TL/Comms/Scribe** | Decision log, mốc escalations, kỹ thuật giảm thiểu, bản cập nhật và bằng chứng phục hồi. | Khâu phối hợp/approval nào gây chậm, thông điệp nào thiếu căn cứ, bước nào cần diễn tập lại? |
+| **Service Owner** | Architecture, dependencies, alerts, runbooks, changes, SLIs, recovery risks. | Why didn't the system catch transaction state drift? What compatibility checks does the rollback runbook need? |
+| **Customer Support** | Customer report timeline, ticket clusters, FAQs used, confusing or blocked guidance. | Why did customers spot a symptom before dashboards? What signals/instructions was CS missing? |
+| **Business Representative** | Business flow trajectory, risk decisions, lingering impact, cutoffs/reconciliation. | Why was there no decision path for pausing checkout or handling ambiguous transactions? |
+| **IC/TL/Comms/Scribe** | Decision log, escalation timestamps, mitigations, updates, recovery evidence. | Which coordination/approval step caused delay, which message lacked basis, what needs redrilling? |
 
-Ví dụ, thay nhận xét “CS báo quá chậm” bằng câu hỏi “Runbook chuyển cấp chưa có ngưỡng cho nhiều ticket cùng triệu chứng; cần tự động phát hiện xu hướng và bổ sung trực tiếp đường paging nào?”. Thay “Service Owner không có mặt” bằng việc bổ sung owner dự phòng và thực hành diễn tập khi người chính không trả lời.
+For example, replace "CS escalated too slowly" with "The escalation runbook lacked a threshold for clustered identical-symptom tickets; what trend auto-detection and direct paging path should we add?" Replace "Service Owner was unavailable" with adding backup owners and drilling scenarios where the primary does not answer.
 
-### Chuyển phát hiện thành hành động có thể kiểm chứng
+### Turning Findings into Verifiable Actions
 
-| Phát hiện | Action cụ thể | Cách kiểm chứng |
+| Finding | Concrete action | Verification method |
 | --- | --- | --- |
-| Metric 5xx giảm nhưng đơn vẫn treo | Bổ sung SLI “đơn hoàn tất”, queue lag và synthetic checkout vào tiêu chí recovered. | Game day giả lập lỗi webhook sau khi API đã khỏe. |
-| CS hỏi từng kỹ sư vì không có FAQ | Tạo mẫu FAQ theo trạng thái, owner duyệt, kênh cập nhật tập trung. | Diễn tập 20 ticket giả lập, kiểm tra câu trả lời nhất quán. |
-| Không rõ ai có quyền tạm dừng checkout | Ghi approver chính/dự phòng và phạm vi ủy quyền vào runbook. | Diễn tập khi approver chính vắng mặt. |
-| Backlog đối soát không có owner sau resolved | Tạo action follow-up có owner, hạn, DoD và báo cáo tiến độ. | Xác minh ticket không biến mất khi đóng incident. |
-| Tác động khách hàng ước lượng nhầm từ request | Chuẩn hóa phương pháp đếm người dùng/giao dịch, ghi nguồn và độ tin cậy. | Thử đối chiếu metric, support và dữ liệu giao dịch trong diễn tập. |
+| 5xx dropped while orders stayed stuck | Add "completed orders" SLI, queue lag, and synthetic checkout to recovered criteria. | Game day simulating webhook failure while API stays healthy. |
+| CS pinged individual engineers due to missing FAQ | Create status-based FAQ templates, approval owner, central update channel. | Drill 20 simulated tickets and check answer consistency. |
+| Unclear who can authorize pausing checkout | Document primary/backup approvers and delegation scope in runbook. | Drill with primary approver unavailable. |
+| Reconciliation backlog lacked owner after resolved | Create follow-up action with owner, due date, DoD, and progress reporting. | Verify tickets do not vanish when incident closes. |
+| Customer impact misestimated from request counts | Standardize user/transaction counting method, recording source and confidence. | Practice reconciling metrics, support, and transaction data in drills. |
 
-Mỗi action phải có **một người chịu trách nhiệm, hạn và tiêu chí hoàn thành**. Postmortem được hoàn thiện khi các bài học có thể chuyển thành thay đổi hệ thống và quy trình, không chỉ là bản tường thuật.
+Every action needs **one accountable person, a due date, and completion criteria**. A postmortem succeeds when lessons turn into system and process changes, not just a narrative report.
 
-## 13. Những sai lệch thường gặp
+## 13. Common Pitfalls
 
-| Sai lệch | Hậu quả | Cách sửa |
+| Pitfall | Consequence | How to fix |
 | --- | --- | --- |
-| Service Owner tự coi mình là IC hoặc người phê duyệt mọi thay đổi. | Hai nguồn chỉ huy, vượt thẩm quyền. | Công bố vai trò; IC điều phối, approval theo policy, TL chịu chuyên môn kỹ thuật. |
-| CS gửi mọi ticket thô lên kênh incident. | Nhiễu thông tin, rủi ro lộ dữ liệu, khó tìm xu hướng. | Tổng hợp symptom, thời gian, mức ảnh hưởng; liên kết ticket có quyền phù hợp. |
-| Đếm ticket hoặc request lỗi thành người dùng bị ảnh hưởng. | Phóng đại/đánh giá thiếu tác động. | Xác định đơn vị đo và độ tin cậy; đối chiếu nhiều nguồn. |
-| Đại diện nghiệp vụ yêu cầu “sửa xong trước 10:00” không có căn cứ. | Tạo ETA giả, đội kỹ thuật bị ép đổi an toàn lấy tốc độ. | Nêu deadline nghiệp vụ thực và yêu cầu phương án/độ bất định; không tự tạo ETA. |
-| Đội kỹ thuật đóng khi health check xanh. | Bỏ sót giao dịch treo, dữ liệu lệch hoặc lỗi một nhóm khách. | Kiểm chứng hành trình người dùng và trạng thái nghiệp vụ. |
-| CS tự bảo khách thử lại thanh toán. | Có thể tạo giao dịch/đơn trùng. | Chỉ dùng workaround đã được TL, Service Owner và nghiệp vụ xác minh. |
-| Business Representative tự cho phép bỏ quy trình change. | Rủi ro mất dữ liệu và kiểm toán. | Tìm đúng change approver, data owner, Security/Legal theo chính sách. |
-| Không công bố phạm vi chưa chắc chắn. | Người dùng hiểu rằng mọi thứ đã được xác minh. | Phân biệt xác minh, ước lượng và điều chưa biết; cập nhật theo thời gian. |
-| Tình huống rò rỉ dữ liệu bị xử lý như lỗi ứng dụng thường. | Bỏ lỡ điều tra và nghĩa vụ thông báo chuyên biệt. | Kích hoạt Security/Privacy response và kiểm soát quyền thông tin. |
-| Sau resolved không ai chịu trách nhiệm ticket tồn. | Khách hàng vẫn bị ảnh hưởng dù incident đã đóng. | Giao follow-up có owner, hạn, cách kiểm chứng, lịch trả lời. |
+| Service Owner acts as IC or self-approves all changes. | Dual command, overstepping authority. | Announce roles; IC coordinates, policy governs approval, TL owns technical domain. |
+| CS dumps every raw ticket into incident channel. | Information noise, data-exposure risk, hard to spot trends. | Aggregate symptoms, timing, impact level; link access-controlled tickets. |
+| Counting tickets or failed requests as affected users. | Overstates or understates impact. | Define unit and confidence; cross-check multiple sources. |
+| Business Rep demands "fix by 10:00" without basis. | Creates false ETA, pressures engineering to trade safety for speed. | State real business deadline and ask for options/uncertainty; never invent ETAs. |
+| Engineering closes when health checks turn green. | Misses stuck orders, data drift, or cohort-specific failures. | Verify user journeys and business states. |
+| CS independently advises customers to retry payment. | Can create duplicate transactions/orders. | Use only workarounds verified by TL, Service Owner, and business. |
+| Business Rep waives change process unilaterally. | Data-loss and audit risks. | Engage actual change approver, data owner, Security/Legal per policy. |
+| Omitting uncertain scope in disclosures. | Users assume everything has been verified. | Distinguish verified, estimated, and unknown; update over time. |
+| Treating data leaks like ordinary application bugs. | Misses specialized investigation and notification duties. | Trigger Security/Privacy response and enforce information access controls. |
+| Nobody owns open tickets after resolved. | Customers remain impacted even after incident closure. | Hand off follow-up with owner, due date, verification, and reply schedule. |
 
-## 14. Checklist ứng cứu theo vai trò
+## 14. Role-Based Response Checklists
 
 ### Service Owner
 
-- [ ] Tôi biết dịch vụ, dependency, người trực và đường escalation đang liên quan.
-- [ ] Tôi đã cung cấp dashboard, SLI/SLO áp dụng, runbook và tiêu chí kiểm chứng phục hồi.
-- [ ] Tôi phân biệt giả thuyết kỹ thuật với dữ kiện đã xác minh.
-- [ ] Tôi đã nêu rủi ro về dữ liệu, phiên bản, queue, retry, failover và blast radius cho TL/IC.
-- [ ] Tôi đã xác nhận quyền phê duyệt/điều kiện tiên quyết của thay đổi thay vì suy từ chức danh.
-- [ ] Tôi đã hỗ trợ kiểm tra tình trạng luồng nghiệp vụ, dependency và tác động phụ sau mitigation.
-- [ ] Những rủi ro tồn dư có owner, hạn, cách giám sát và runbook follow-up.
+- [ ] I know relevant services, dependencies, on-call responders, and escalation paths.
+- [ ] I provided dashboards, applicable SLIs/SLOs, runbooks, and recovery verification criteria.
+- [ ] I separate technical hypotheses from verified facts.
+- [ ] I flagged data, version, queue, retry, failover, and blast-radius risks to TL/IC.
+- [ ] I confirmed change approval authorities and prerequisites instead of assuming from job titles.
+- [ ] I assisted checking business flows, dependencies, and side effects post-mitigation.
+- [ ] Residual risks have owners, due dates, monitoring plans, and follow-up runbooks.
 
 ### Customer Support
 
-- [ ] Tôi đã báo tín hiệu nghi incident theo ngưỡng của runbook, gắn incident ID vào nhóm ticket.
-- [ ] Ticket được phân loại theo symptom, thời gian và phạm vi; loại bỏ trùng khi thống kê.
-- [ ] Tôi chỉ dùng ID tham chiếu/dữ liệu theo quyền; không thu thập secret hay dữ liệu thẻ trong chat.
-- [ ] Tôi đã báo các trường hợp mất tiền, trùng đơn, mất dữ liệu hoặc nghi bảo mật đúng đường.
-- [ ] Mọi hướng dẫn khách hàng được kiểm chứng và thống nhất với Comms/Product/TL.
-- [ ] Tôi không tự hứa ETA, kết luận root cause hay chính sách bồi thường.
-- [ ] Ticket còn mở có owner, hạn trả lời và cách xác nhận kết quả.
+- [ ] I escalated suspected incident signals per runbook thresholds and tagged incident IDs on ticket clusters.
+- [ ] Tickets are grouped by symptom, time, and scope; duplicates removed in counts.
+- [ ] I use only authorized reference IDs/data; never collect secrets or card numbers in chat.
+- [ ] I routed lost funds, duplicate orders, data loss, or suspected security reports via proper paths.
+- [ ] All customer guidance is verified and aligned with Comms/Product/TL.
+- [ ] I do not promise ETAs, state root causes, or commit compensation policy.
+- [ ] Open tickets have owners, reply deadlines, and outcome verification methods.
 
 ### Business Representative
 
-- [ ] Tôi đã chỉ rõ chức năng và nhóm khách hàng/đối tác nào quan trọng, vì sao.
-- [ ] Tôi nêu tác động có đơn vị đo, nguồn, thời gian và mức chắc chắn.
-- [ ] Tôi đã làm rõ các deadline/cam kết thật có thể ảnh hưởng ưu tiên ứng cứu.
-- [ ] Với phương án có đánh đổi nghiệp vụ, tôi đã nêu lợi ích, chi phí, rủi ro và approver.
-- [ ] Tôi không thay người có quyền change kỹ thuật, Data Owner, Security hoặc Legal.
-- [ ] Tôi đã xác minh luồng nghiệp vụ sau mitigation, cả giao dịch cũ lẫn mới nếu liên quan.
-- [ ] Tôi đã nhận owner cho đối soát, xử lý tồn đọng, cam kết với đối tác và hành động sau incident.
+- [ ] I specified which functions and customer/partner cohorts are critical and why.
+- [ ] I stated impact with measurement unit, source, time window, and certainty level.
+- [ ] I clarified real deadlines/commitments affecting response priority.
+- [ ] For business trade-offs, I presented benefits, costs, risks, and approvers.
+- [ ] I do not substitute for technical change approvers, Data Owners, Security, or Legal.
+- [ ] I verified business flows post-mitigation, covering both new and legacy transactions if relevant.
+- [ ] I accepted ownership for reconciliation, backlog handling, partner commitments, and post-incident actions.
 
-### Checklist chung trước khi chuyển trạng thái khôi phục
+### Joint Checklist Before Transitioning to Recovery
 
-- [ ] IC/TL/Service Owner thống nhất tình trạng kỹ thuật hiện tại và bằng chứng kèm theo.
-- [ ] CS xác minh không có nhóm triệu chứng mới quan trọng chưa được điều tra.
-- [ ] Business Representative xác nhận luồng nghiệp vụ chính hoạt động hoặc rủi ro tồn đọng đã được xử lý đúng thẩm quyền.
-- [ ] Communications Lead biết chính xác phần đã khôi phục và phần còn tồn đọng.
-- [ ] Owner và thời hạn của ticket, đối soát, điều tra hậu sự cố được ghi nhận.
-- [ ] Tiêu chí resolved của tổ chức đã đạt; quyết định và thời điểm được ghi vào timeline.
+- [ ] IC/TL/Service Owner agree on current technical state and supporting evidence.
+- [ ] CS confirms no significant new uninvestigated symptom clusters remain.
+- [ ] Business Representative confirms core business flows work or residual risks are handled under proper authority.
+- [ ] Communications Lead knows accurately what recovered and what remains backlogged.
+- [ ] Owners and deadlines for tickets, reconciliation, and post-incident investigation are recorded.
+- [ ] Organizational resolved criteria are met; decision and timestamp logged in timeline.
 
-## 15. Bài tập tình huống và gợi ý đánh giá
+## 15. Scenario Exercises and Evaluation Hints
 
-### Bài tập A — Ba nguồn dữ liệu mâu thuẫn
+### Exercise A — Three Conflicting Data Sources
 
-TL báo HTTP 5xx chỉ còn 0,4%. CS vẫn nhận phản ánh “không có đơn hàng”. Business Representative thấy số đơn tạo mới thấp hơn đường cơ sở. Service Owner cần kiểm tra gì và IC nên quyết định thế nào?
+TL reports HTTP 5xx down to 0.4%. CS still gets "no order created" reports. Business Representative sees new order creation below baseline. What must the Service Owner check and how should the IC decide?
 
-*Gợi ý:* Kiểm tra tỷ lệ giao dịch hoàn tất, queue lag, webhook, trạng thái payment/order, phân vùng/tenant và độ trễ của metric. CS cung cấp mẫu ticket an toàn; nghiệp vụ xác minh số đơn và so sánh theo cửa sổ tương ứng. IC giữ trạng thái theo dõi hoặc tiếp tục ứng cứu cho đến khi đủ tiêu chí; không đóng chỉ dựa vào 5xx.
+*Hint:* Check transaction completion rate, queue lag, webhooks, payment/order state, region/tenant segmentation, and metric lag. CS supplies safe ticket samples; business verifies order counts over matching windows. IC holds monitoring or active response until criteria pass; never close solely on 5xx.
 
-### Bài tập B — Khách hàng hỏi có mất tiền không
+### Exercise B — Customer Asks If Money Was Lost
 
-CS nhận một ticket báo tiền đã bị trừ hai lần nhưng trên giao diện chỉ có một đơn. Chưa có kết quả đối soát. Hãy viết hai câu trả lời: một câu gửi khách hàng, một câu chuyển cấp nội bộ.
+CS receives a ticket reporting a double charge while the UI shows only one order. Reconciliation results are not ready yet. Write two replies: one to the customer, one internal escalation.
 
-*Gợi ý cho khách:* “Chúng tôi đã tiếp nhận trường hợp giao dịch có trạng thái chưa nhất quán và đang chuyển bộ phận chuyên trách kiểm tra. Chúng tôi chưa đủ dữ liệu để xác nhận kết quả cuối; bạn sẽ nhận phản hồi qua [kênh hỗ trợ] theo [mốc cập nhật đã được duyệt].”
+*Hint for customer:* "We have received your report of an inconsistent transaction status and routed it to our specialist team for review. We do not yet have enough data to confirm the final outcome; you will receive a response via [support channel] by [approved update time]."
 
-*Gợi ý nội bộ:* “Ticket [ID được phân quyền] có nghi vấn ghi trùng thanh toán; cần Payments/Data Owner đối soát, đánh giá mức độ rủi ro và báo IC nếu mẫu lỗi lan rộng.” Không chép số thẻ hoặc dữ liệu nhạy cảm vào kênh incident.
+*Hint internal:* "Ticket [access-restricted ID] reports suspected duplicate payment charge; need Payments/Data Owner reconciliation, risk evaluation, and IC alert if error pattern widens." Never paste card numbers or sensitive data into the incident channel.
 
-### Bài tập C — Dừng tính năng hay duy trì nhận đơn?
+### Exercise C — Pause Feature or Keep Taking Orders?
 
-Checkout vẫn nhận được giao dịch nhưng xử lý trùng một số trường hợp. TL đề xuất tắt luồng thanh toán mới để bảo vệ dữ liệu; đại diện kinh doanh muốn tiếp tục vì đang có chiến dịch. Ai quyết định?
+Checkout still accepts transactions but double-processes some cases. TL proposes disabling the new payment flow to protect data; sales wants to continue because of an active campaign. Who decides?
 
-*Gợi ý:* TL/Service Owner trình bày rủi ro kỹ thuật, phạm vi và biện pháp giảm thiểu; Business Representative lượng hóa tác động nghiệp vụ và tìm người có **quyền chấp nhận rủi ro**; IC điều phối ưu tiên, thay đổi và escalations. Operator chỉ thao tác sau phê duyệt cần thiết. Không xem ý muốn của một vai là đủ để bỏ giới hạn an toàn.
+*Hint:* TL/Service Owner present technical risk, scope, and mitigations; Business Representative quantifies business impact and finds the **risk-acceptance authority**; IC coordinates priorities, changes, and escalations. Operator acts only after required approvals. Do not treat one role's preference as sufficient to waive safety limits.
 
-### Bài tập D — Xác nhận khôi phục có phần tồn đọng
+### Exercise D — Confirming Recovery with Backlog Remaining
 
-API hoạt động ổn định suốt khoảng giám sát được quy định, nhưng còn 65 giao dịch cần đối soát. Hãy xác định điều kiện có thể chuyển resolved và những trách nhiệm vẫn phải tiếp tục.
+The API runs stably across the required observation window, yet 65 transactions still need reconciliation. Define conditions to move to resolved and responsibilities that continue.
 
-*Gợi ý:* Kiểm chứng giao dịch mới, tác động hiện tại và tiêu chí resolved của đội; đánh giá rủi ro/tác động của 65 giao dịch. Nếu chính sách cho phép resolved khi hệ thống đã ổn định và phần tồn có owner, hạn, luồng xử lý/phê duyệt, IC có thể đóng incident với thông báo rõ giới hạn. CS/Business/Payments vẫn chịu trách nhiệm xử lý và cập nhật khách hàng.
+*Hint:* Verify new transactions, current impact, and team resolved criteria; assess risk/impact of the 65 transactions. If policy allows resolved once the system is stable and backlog has an owner, deadline, handling workflow/approval, the IC may close the incident with clear scope limits. CS/Business/Payments remain accountable for resolving and updating affected customers.
 
-### Bài tập E — Diễn tập khoảng trống ownership
+### Exercise E — Ownership Gap Drill
 
-Trong game day, Service Owner chính không trả lời, CS có 30 ticket cùng triệu chứng, Product Owner đang nghỉ và một đối tác yêu cầu ETA. Hãy xây bảng ngắn cho: **vai trò dự phòng cần gọi**, **dữ kiện có thể công bố**, **điều chưa thể kết luận**, **giờ cập nhật tiếp** và **người có thẩm quyền cần tìm**.
+During a game day, the primary Service Owner does not answer, CS has 30 matching tickets, the Product Owner is on leave, and a partner demands an ETA. Build a short table listing: **backup roles to page**, **publishable facts**, **what cannot be concluded**, **next update time**, and **required authority to locate**.
 
-*Gợi ý:* Mục tiêu là đánh giá liệu runbook có owner dự phòng, luồng Support escalation, business approver và Communications Lead hay không. Không cho người trực tự hứa ETA chỉ để trả lời đối tác; ghi quyết định thiếu quyền thành blocker cần IC xử lý.
+*Hint:* The goal is assessing whether runbooks cover backup owners, Support escalation paths, business approvers, and Communications Lead. Never let on-call promise an ETA just to appease a partner; log missing-authority decisions as blockers for IC action.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Service Owner bảo đảm dịch vụ có người hiểu và chịu trách nhiệm về độ tin cậy; Customer Support mang trải nghiệm khách hàng vào phòng ứng cứu và hướng dẫn người dùng an toàn; Business Representative làm rõ mức ảnh hưởng cùng các quyết định nghiệp vụ cần thẩm quyền.** IC dùng ba nguồn thông tin này để ưu tiên và điều phối, TL dẫn dắt giải pháp, người được phép thực hiện thay đổi, Communications Lead cập nhật người nhận. Khôi phục được xác nhận bằng **cả tín hiệu kỹ thuật lẫn kết quả nghiệp vụ**, trong khi các trường hợp khách hàng và rủi ro tồn đọng luôn có người tiếp tục theo đuổi sau sự cố.
+**The Service Owner ensures someone understands and owns service reliability; Customer Support brings real customer experience into the response room and guides users safely; the Business Representative clarifies business impact and authorized trade-off decisions.** The IC uses these three inputs to prioritize and coordinate, the TL leads solutions, authorized personnel execute changes, and the Communications Lead updates recipients. Recovery is confirmed by **both technical signals and business outcomes**, while customer cases and residual risks always retain accountable owners after the incident closes.

@@ -1,34 +1,34 @@
-# State store trong bộ nhớ hoặc trên đĩa
+# In-Memory and Disk-Backed State Stores
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka Streams hỗ trợ xử lý có trạng thái (stateful processing), ví dụ đếm số event theo key, tính tổng doanh thu, giữ trạng thái tài khoản, join hai luồng dữ liệu hoặc gom event theo cửa sổ thời gian. Để thực hiện các phép toán này, ứng dụng cần lưu trạng thái trung gian. Kafka Streams cung cấp State Store để lưu và truy vấn trạng thái đó, thường ở bộ nhớ hoặc trên đĩa cục bộ, đồng thời có thể sao lưu thay đổi lên Kafka changelog topic để phục hồi.
+Kafka Streams supports stateful processing, such as counting events by key, summing revenue, maintaining account state, joining two data streams, or grouping events by time windows. To perform these operations, an application needs to store intermediate state. Kafka Streams provides State Stores to save and query that state, typically in memory or on local disk, while also supporting backing up changes to a Kafka changelog topic for recovery.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích State Store và mối liên hệ giữa task, partition và local state.
-- Phân biệt in-memory store, persistent store và changelog-backed fault tolerance.
-- Chọn KeyValueStore, WindowStore hoặc SessionStore theo bài toán.
-- Khai báo store qua Kafka Streams DSL với `Materialized`.
-- Tạo và gắn store thủ công bằng Processor API.
-- Hiểu RocksDB, `state.dir`, changelog topic, restore và standby replica.
-- Cấu hình retention, caching, logging và replication phù hợp.
-- Truy vấn local state và hiểu giới hạn của Interactive Queries.
-- Theo dõi dung lượng, restore time, disk, memory và lỗi state store.
-- Kiểm thử restart, rebalance, restore và thay đổi schema của state.
+- Explain State Stores and the relationship between tasks, partitions, and local state.
+- Distinguish between in-memory stores, persistent stores, and changelog-backed fault tolerance.
+- Choose `KeyValueStore`, `WindowStore`, or `SessionStore` based on the problem.
+- Declare stores in the Kafka Streams DSL using `Materialized`.
+- Manually create and attach stores using the Processor API.
+- Understand RocksDB, `state.dir`, changelog topics, restoration, and standby replicas.
+- Configure appropriate retention, caching, logging, and replication.
+- Query local state and understand the limitations of Interactive Queries.
+- Monitor storage size, restore time, disk, memory, and state store errors.
+- Test restarts, rebalances, restoration, and state schema changes.
 
-## 1. State Store là gì?
+## 1. What Is a State Store?
 
-Một phép biến đổi stateless xử lý từng record độc lập. Ví dụ đổi chữ thường thành chữ hoa không cần nhớ record trước. Ngược lại, phép xử lý stateful cần giữ thông tin từ các record đã đến:
+A stateless transformation processes each record independently. For example, converting lowercase to uppercase does not require remembering the previous record. Conversely, stateful processing must retain information from previously arrived records:
 
-- Đếm số đơn hàng theo `customerId`.
-- Tính tổng tiền theo tài khoản.
-- Giữ trạng thái mới nhất của một entity.
-- Join stream đơn hàng với bảng khách hàng.
-- Tính tổng doanh thu trong 5 phút gần nhất.
-- Gom các event thuộc cùng một session người dùng.
+- Counting orders by `customerId`.
+- Summing amounts by account.
+- Keeping the latest state of an entity.
+- Joining an order stream with a customer table.
+- Calculating total revenue over the last 5 minutes.
+- Grouping events belonging to the same user session.
 
-State Store là abstraction để Kafka Streams lưu và truy cập dữ liệu trạng thái trong quá trình xử lý. Store được gắn với topology và các task thực thi topology. Mỗi task thường sở hữu một phần state tương ứng với các input partition mà task xử lý.
+A State Store is the abstraction Kafka Streams uses to store and access state data during processing. Stores are attached to the topology and the tasks executing the topology. Each task typically owns a slice of state corresponding to the input partitions that the task processes.
 
 ```text
 Input topic: orders (6 partitions)
@@ -51,173 +51,173 @@ Input topic: orders (6 partitions)
        Changelog topic in Kafka
 ```
 
-Sơ đồ đơn giản hóa việc phân phối task. Một task có thể xử lý nhiều partition và sở hữu nhiều state store; số task thực tế phụ thuộc topology, source topic và repartition topic.
+The diagram simplifies task distribution. A single task can process multiple partitions and own multiple state stores; the actual number of tasks depends on the topology, source topics, and repartition topics.
 
-### 1.1. Vì sao không chỉ dùng biến Java hoặc `HashMap`?
+### 1.1. Why Not Just Use a Java Variable or `HashMap`?
 
-Một biến hoặc `HashMap` trong service chỉ tồn tại trong process đó. Nó không tự biết partition nào được chuyển sang instance khác khi rebalance, không có cơ chế restore từ Kafka và không quản lý vòng đời state theo task.
+A variable or `HashMap` in a service exists only inside that process. It does not automatically know which partitions are moved to another instance during a rebalance, has no mechanism to restore from Kafka, and does not manage state lifecycle per task.
 
-State Store tích hợp với Kafka Streams để:
+State Stores integrate with Kafka Streams to:
 
-- Gắn state với task và input partition.
-- Lưu dữ liệu cục bộ bằng store implementation phù hợp.
-- Ghi changelog để phục hồi state sau lỗi khi logging được bật.
-- Chuyển giao task/state khi application instance thay đổi.
-- Hỗ trợ các phép toán stateful trong DSL và Processor API.
-- Cung cấp API truy vấn state theo store name/type.
+- Bind state to tasks and input partitions.
+- Store data locally using an appropriate store implementation.
+- Write a changelog to recover state after failures when logging is enabled.
+- Hand off tasks/state when application instances change.
+- Support stateful operations in the DSL and Processor API.
+- Provide APIs to query state by store name/type.
 
-### 1.2. State Store không phải Kafka topic
+### 1.2. A State Store Is Not a Kafka Topic
 
-State Store thường được đọc/ghi trực tiếp trong local process khi task xử lý. Changelog topic là bản ghi Kafka dùng để phục hồi và đồng bộ state. Topic nghiệp vụ chứa event đầu vào/đầu ra, còn changelog topic lưu các thay đổi state theo định dạng nội bộ của Kafka Streams.
+State Stores are typically read/written directly within the local process while a task processes records. A changelog topic is a Kafka log used for restoring and synchronizing state. Business topics hold input/output events, whereas changelog topics store state changes in Kafka Streams' internal format.
 
-Không dùng changelog topic như API dữ liệu nghiệp vụ và không chỉnh sửa record trong changelog bằng producer ứng dụng.
+Do not use changelog topics as business data APIs, and do not modify records in a changelog using an application producer.
 
-## 2. Phân biệt in-memory store và persistent store
+## 2. In-Memory Store vs. Persistent Store
 
-Kafka Streams có thể dùng store nằm trong bộ nhớ hoặc store persistent trên đĩa cục bộ.
+Kafka Streams can use stores residing in memory or persistent stores on local disk.
 
-### 2.1. In-memory State Store
+### 2.1. In-Memory State Store
 
-In-memory store giữ key/value trong RAM của process. Ví dụ `Stores.inMemoryKeyValueStore("recent-orders")` tạo một key-value store dựa trên bộ nhớ.
+An in-memory store keeps keys/values in the process's RAM. For example, `Stores.inMemoryKeyValueStore("recent-orders")` creates a memory-based key-value store.
 
-Ưu điểm:
+Advantages:
 
-- Truy cập nhanh, tránh chi phí I/O đĩa cho thao tác store cơ bản.
-- Cấu trúc đơn giản, phù hợp state nhỏ.
-- Không cần quản lý dung lượng file database cục bộ.
+- Fast access, avoiding disk I/O overhead for basic store operations.
+- Simple structure, suitable for small state.
+- No need to manage local database file sizes.
 
-Đánh đổi:
+Trade-offs:
 
-- Dung lượng bị giới hạn bởi heap/RAM.
-- State mất khi process hoặc máy bị dừng.
-- State lớn có thể gây garbage collection, memory pressure hoặc `OutOfMemoryError`.
-- Nếu bật changelog, khởi động lại vẫn có thể restore state từ Kafka nhưng cần thời gian và tài nguyên mạng/CPU.
+- Capacity is limited by heap/RAM.
+- State is lost when the process or machine stops.
+- Large state can cause garbage collection, memory pressure, or `OutOfMemoryError`.
+- If changelog is enabled, restarting can still restore state from Kafka, but it requires time and network/CPU resources.
 
-In-memory không có nghĩa state không thể phục hồi. Tính phục hồi phụ thuộc changelog logging và nguồn có thể rebuild state, không chỉ phụ thuộc nơi lưu local.
+In-memory does not mean state is unrecoverable. Recoverability depends on changelog logging and having a source capable of rebuilding state, not solely on local storage location.
 
 ### 2.2. Persistent State Store
 
-Persistent store lưu state trên đĩa cục bộ. Với Kafka Streams, persistent key-value/window/session store mặc định thường dùng RocksDB làm storage engine (native library). Store giữ dữ liệu qua restart process nếu thư mục local còn tồn tại.
+A persistent store saves state on local disk. In Kafka Streams, default persistent key-value/window/session stores typically use RocksDB as the storage engine (a native library). The store retains data across process restarts if the local directory still exists.
 
-Ưu điểm:
+Advantages:
 
-- Có thể lưu state lớn hơn giới hạn heap Java.
-- Giảm áp lực giữ toàn bộ state trong Java heap.
-- Phù hợp aggregation, join và lookup có state đáng kể.
-- Restart cùng máy có thể tái sử dụng local state và giảm lượng dữ liệu cần restore.
+- Can store state larger than the Java heap limit.
+- Reduces pressure from holding all state in the Java heap.
+- Suitable for aggregations, joins, and lookups with substantial state.
+- Restarting on the same machine can reuse local state and reduce the amount of data needing restoration.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần dung lượng đĩa, IOPS và quản lý file.
-- Có chi phí serialization, RocksDB compaction và native memory.
-- Disk đầy hoặc filesystem chậm có thể làm task dừng hoặc tăng latency.
-- Local disk hỏng vẫn cần changelog để phục hồi.
+- Requires disk space, IOPS, and file management.
+- Incurs serialization, RocksDB compaction, and native memory costs.
+- A full disk or slow filesystem can stall tasks or increase latency.
+- Local disk failure still requires a changelog for recovery.
 
-Persistent store không đồng nghĩa state được nhân bản trên nhiều máy. Nó chỉ nói dữ liệu được lưu local trên storage engine persistent.
+A persistent store does not mean state is replicated across multiple machines. It only means data is stored locally on a persistent storage engine.
 
-### 2.3. So sánh
+### 2.3. Comparison
 
-| Tiêu chí | In-memory | Persistent (thường là RocksDB) |
+| Criterion | In-memory | Persistent (typically RocksDB) |
 |---|---|---|
-| Nơi lưu local | RAM | Disk cục bộ, có cache RAM |
-| Dung lượng | Hạn chế bởi bộ nhớ | Hạn chế bởi disk và tài nguyên hệ thống |
-| Latency | Thường thấp cho state nhỏ | Có thêm chi phí storage/compaction, cache có thể giảm đọc đĩa |
-| Java heap | Có thể tăng theo state | Có thể giữ heap thấp hơn, nhưng vẫn dùng native memory/cache |
-| Restart process | Local state mất, thường restore từ changelog nếu bật | Có thể mở lại local state còn tồn tại; restore phần thiếu nếu cần |
-| Mất máy/local disk | Cần restore từ changelog hoặc nguồn rebuild | Cần restore từ changelog hoặc nguồn rebuild |
-| Phù hợp | State nhỏ, tạm thời, lab | State lớn, ứng dụng production phổ biến |
+| Local storage | RAM | Local disk, with RAM cache |
+| Capacity | Limited by memory | Limited by disk and system resources |
+| Latency | Typically low for small state | Adds storage/compaction overhead; cache can reduce disk reads |
+| Java heap | Can grow with state | Can keep heap lower, but still uses native memory/cache |
+| Process restart | Local state lost; typically restores from changelog if enabled | Can reopen existing local state; restores missing portion if needed |
+| Machine/local disk loss | Must restore from changelog or rebuild source | Must restore from changelog or rebuild source |
+| Best suited for | Small, temporary state, labs | Large state, common production applications |
 
-Không nên chọn store chỉ theo benchmark thao tác `get/put`. Cần đo cả restore, compaction, write amplification, disk throughput, heap/native memory và latency dưới tải thật.
+Do not choose a store based solely on `get/put` operation benchmarks. You must also measure restore, compaction, write amplification, disk throughput, heap/native memory, and latency under realistic load.
 
-## 3. Persistence và fault tolerance là hai khái niệm khác nhau
+## 3. Persistence and Fault Tolerance Are Two Different Concepts
 
-Đây là điểm quan trọng nhất khi thiết kế State Store.
+This is the most important point when designing a State Store.
 
-- **Local persistence:** state còn trên đĩa sau khi process restart trên cùng máy.
-- **Changelog fault tolerance:** thay đổi state được ghi vào Kafka để có thể khôi phục khi local state mất hoặc task chuyển sang instance khác.
-- **Rebuild từ source:** ứng dụng có thể tái tạo state bằng cách replay input topic nếu topic còn đủ dữ liệu và topology xác định.
+- **Local persistence:** state remains on disk after a process restarts on the same machine.
+- **Changelog fault tolerance:** state changes are written to Kafka so state can be recovered when local state is lost or a task moves to another instance.
+- **Rebuild from source:** the application can recreate state by replaying input topics if the topics still retain enough data and the topology is deterministic.
 
-Ba cơ chế này có thể cùng tồn tại nhưng không thay thế nhau.
+These three mechanisms can coexist, but they do not replace one another.
 
-### 3.1. In-memory store có thể fault-tolerant
+### 3.1. An In-Memory Store Can Be Fault-Tolerant
 
-Nếu in-memory store bật changelog logging, mỗi thay đổi state được ghi vào changelog topic theo cơ chế Kafka Streams. Khi instance mất, task mới có thể dựng lại store bằng cách đọc changelog. In-memory local copy mất nhưng state logic vẫn có đường phục hồi.
+If an in-memory store has changelog logging enabled, every state change is written to the changelog topic via Kafka Streams mechanisms. When an instance is lost, a new task can rebuild the store by reading the changelog. The local in-memory copy is lost, but the logical state still has a recovery path.
 
-Nếu logging bị tắt và không có nguồn input đủ để rebuild, state có thể mất vĩnh viễn khi process/máy bị mất.
+If logging is disabled and there is no sufficient input source to rebuild, state can be permanently lost when the process/machine is lost.
 
-### 3.2. Persistent store vẫn cần changelog
+### 3.2. A Persistent Store Still Needs a Changelog
 
-RocksDB giữ state trên local disk, nhưng disk có thể hỏng, pod bị thay thế, volume bị xóa hoặc instance không còn được dùng cho task đó. Changelog cung cấp bản sao có thể replay từ Kafka cluster.
+RocksDB keeps state on local disk, but a disk can fail, a pod can be replaced, a volume can be deleted, or the instance may no longer be used for that task. The changelog provides a replayable copy from the Kafka cluster.
 
-Không nên xem persistent local directory là bản backup duy nhất của state production.
+Do not treat a persistent local directory as the sole backup for production state.
 
-### 3.3. Khi nào tắt changelog?
+### 3.3. When to Disable the Changelog?
 
-Có thể tắt logging cho store khi ứng dụng chấp nhận rằng store sẽ được tạo lại từ nguồn khác hoặc store chỉ là cache có thể mất. Ví dụ cache lookup có thể được nạp lại từ database/source topic.
+You can disable logging for a store when the application accepts that the store will be recreated from another source or is merely a disposable cache. For example, a lookup cache can be reloaded from a database/source topic.
 
-Trước khi tắt logging, trả lời:
+Before disabling logging, answer:
 
-1. Nếu mất toàn bộ local state, có nguồn nào dựng lại chính xác không?
-2. Input topic còn retention đủ dài để replay không?
-3. Rebuild có tạo side effect hoặc output duplicate không?
-4. Thời gian rebuild có đáp ứng RTO không?
-5. State có chứa thông tin đã bị xóa khỏi source hiện tại không?
+1. If all local state is lost, is there a source to rebuild it accurately?
+2. Do the input topics have long enough retention to replay?
+3. Will rebuilding produce side effects or duplicate outputs?
+4. Does the rebuild time meet the RTO?
+5. Does the state contain information that has already been deleted from the current source?
 
-Nếu không có câu trả lời rõ ràng, giữ changelog logging.
+If there are no clear answers, keep changelog logging enabled.
 
-## 4. Các loại State Store
+## 4. Types of State Stores
 
-Kafka Streams cung cấp các abstraction chính cho stateful processing.
+Kafka Streams provides the following main abstractions for stateful processing.
 
 ### 4.1. KeyValueStore
 
-Lưu một value hiện tại cho mỗi key. Thích hợp:
+Stores one current value per key. Suitable for:
 
-- Số lượng event theo customer.
-- Số dư hiện tại theo account.
-- Trạng thái mới nhất theo order ID.
-- Aggregation không giới hạn theo thời gian (cho đến khi có tombstone/cleanup riêng).
+- Event counts per customer.
+- Current balance per account.
+- Latest status per order ID.
+- Unbounded aggregations over time (until explicit tombstones/cleanup).
 
-API khái quát gồm `get(key)`, `put(key, value)`, `delete(key)` và range/all iterator tùy implementation.
+The general API includes `get(key)`, `put(key, value)`, `delete(key)`, and range/all iterators depending on the implementation.
 
 ### 4.2. WindowStore
 
-Lưu nhiều giá trị theo key và timestamp/window. Thích hợp:
+Stores multiple values by key and timestamp/window. Suitable for:
 
-- Đếm event trong 5 phút gần nhất.
-- Tính tổng doanh thu theo cửa sổ 1 phút.
-- Lưu dữ liệu phục vụ windowed aggregation hoặc query theo thời gian.
+- Counting events over the last 5 minutes.
+- Summing revenue in 1-minute windows.
+- Storing data for windowed aggregations or time-based queries.
 
-Window store có retention để loại bỏ dữ liệu cũ ngoài phạm vi cần giữ. Cần tính cả window size, grace period và yêu cầu truy vấn/replay.
+A window store has retention to purge old data outside the required scope. You must account for window size, grace period, and query/replay requirements.
 
 ### 4.3. SessionStore
 
-Lưu session theo key, thường được xác định bằng thời gian bắt đầu và kết thúc. Thích hợp gom hoạt động của một user thành session dựa trên khoảng inactivity.
+Stores sessions per key, typically defined by start and end times. Suitable for grouping a user's activity into sessions based on an inactivity gap.
 
-Session window có thể được mở rộng khi event mới đến trong khoảng grace/merge rule. Vì vậy state store cần quản lý nhiều session cho cùng key và khả năng merge session.
+Session windows can be extended when new events arrive within the grace/merge rules. Therefore, the state store must manage multiple sessions for the same key and support merging sessions.
 
-### 4.4. Timestamped và versioned stores
+### 4.4. Timestamped and Versioned Stores
 
-Một số API/phiên bản Kafka Streams có store giữ timestamp cùng value hoặc giữ nhiều version theo thời gian, ví dụ `TimestampedKeyValueStore` và `VersionedKeyValueStore`. Chúng phục vụ semantics như truy vấn theo thời điểm hoặc xử lý out-of-order trong một số phép join/table.
+Some Kafka Streams APIs/versions provide stores that keep timestamps alongside values or maintain multiple versions over time, such as `TimestampedKeyValueStore` and `VersionedKeyValueStore`. They support semantics such as point-in-time queries or out-of-order handling in certain joins/tables.
 
-Khả năng, retention và API cụ thể phụ thuộc Kafka Streams version. Khi dùng versioned store, hãy kiểm tra yêu cầu version tối thiểu và semantics của DSL operator thay vì giả định nó giống KeyValueStore thông thường.
+Specific capabilities, retention, and APIs depend on the Kafka Streams version. When using versioned stores, check minimum version requirements and DSL operator semantics rather than assuming they behave identically to regular `KeyValueStore`s.
 
-### 4.5. Chọn loại store
+### 4.5. Choosing a Store Type
 
-| Bài toán | Store thường phù hợp |
+| Use Case | Typically Suitable Store |
 |---|---|
-| Một giá trị hiện tại theo key | KeyValueStore |
-| Aggregation theo time window | WindowStore |
-| Gom hoạt động theo phiên | SessionStore |
-| Cần timestamp metadata hoặc version theo thời gian | Timestamped/Versioned store nếu version hỗ trợ |
-| Cache nhỏ có thể rebuild | In-memory KeyValueStore, cân nhắc logging disabled |
-| State production lớn | Persistent store với changelog |
+| One current value per key | KeyValueStore |
+| Aggregation by time window | WindowStore |
+| Grouping activity by session | SessionStore |
+| Need timestamp metadata or versions over time | Timestamped/Versioned store if supported by version |
+| Small rebuildable cache | In-memory KeyValueStore, consider logging disabled |
+| Large production state | Persistent store with changelog |
 
-## 5. Khai báo store trong Kafka Streams DSL
+## 5. Declaring Stores in the Kafka Streams DSL
 
-DSL thường tạo state store tự động cho aggregation, join và window operation. Có thể đặt tên và cấu hình store qua `Materialized`.
+The DSL typically creates state stores automatically for aggregations, joins, and window operations. You can name and configure the store via `Materialized`.
 
-### 5.1. Đếm event và materialize vào store
+### 5.1. Counting Events and Materializing into a Store
 
 ```java
 StreamsBuilder builder = new StreamsBuilder();
@@ -241,31 +241,31 @@ orderCounts.toStream().to(
 );
 ```
 
-`Materialized.as("order-counts")` đặt tên cho store. `withKeySerde` và `withValueSerde` chỉ rõ cách serialize key/value của state và changelog. Tên store cần ổn định vì nó có thể tham gia vào tên changelog topic và truy vấn store.
+`Materialized.as("order-counts")` names the store. `withKeySerde` and `withValueSerde` specify how to serialize the state and changelog keys/values. The store name must be stable because it can participate in the changelog topic name and store queries.
 
-### 5.2. Vì sao `count()` tạo state?
+### 5.2. Why Does `count()` Create State?
 
-Khi nhận event có key `ORD-101`, Kafka Streams phải đọc count hiện tại, tăng lên rồi lưu lại. State store giữ count mới nhất theo key. Nếu không có store, ứng dụng không thể tính tổng tích lũy qua nhiều record và restart.
+When receiving an event with key `ORD-101`, Kafka Streams must read the current count, increment it, and save it back. The state store holds the latest count per key. Without a store, the application cannot compute cumulative totals across multiple records and restarts.
 
-`KTable` biểu diễn kết quả cập nhật theo key; output stream từ `toStream()` phát các thay đổi của bảng, không nhất thiết là một bản snapshot đầy đủ ở mỗi event.
+A `KTable` represents the updated result per key; the output stream from `toStream()` emits changes to the table, not necessarily a full snapshot on every event.
 
-### 5.3. Chọn persistent hoặc in-memory store
+### 5.3. Choosing a Persistent or In-Memory Store
 
-Với store tự định nghĩa, có thể chọn store supplier. Một số DSL operator tự chọn implementation mặc định; kiểm tra API `Materialized` của version đang dùng khi muốn chỉ định supplier cụ thể.
+For custom stores, you can choose a store supplier. Some DSL operators select a default implementation automatically; check the `Materialized` API for your version when specifying a particular supplier.
 
-Ví dụ khai báo store thủ công ở phần Processor API bên dưới cho thấy cách chọn `Stores.inMemoryKeyValueStore()` hoặc `Stores.persistentKeyValueStore()` rõ ràng.
+The manual store declaration example in the Processor API section below shows how to explicitly choose `Stores.inMemoryKeyValueStore()` or `Stores.persistentKeyValueStore()`.
 
-### 5.4. Store name là một phần của contract vận hành
+### 5.4. Store Name Is Part of the Operational Contract
 
-Đổi store name có thể làm Kafka Streams xem đây là store khác, tạo changelog topic mới hoặc cần restore/rebuild state. Không đổi tên store trong một lần refactor đơn giản nếu đang có state production lớn mà chưa lập kế hoạch migration.
+Renaming a store can cause Kafka Streams to treat it as a different store, create a new changelog topic, or require restoring/rebuilding state. Do not rename a store during a simple refactor if there is large production state without a migration plan.
 
-Tương tự, đổi `application.id` tạo namespace ứng dụng khác cho consumer group và internal topics. Điều này có thể khiến application mới xử lý lại input và tạo state mới thay vì tiếp tục state cũ.
+Similarly, changing `application.id` creates a different application namespace for consumer groups and internal topics. This can cause the new application to reprocess inputs and create new state instead of continuing with the old state.
 
-## 6. Tạo State Store thủ công với Processor API
+## 6. Manually Creating State Stores with the Processor API
 
-Khi DSL không đủ linh hoạt, Processor API cho phép định nghĩa processor và truy cập state store trực tiếp.
+When the DSL is not flexible enough, the Processor API lets you define processors and access state stores directly.
 
-### 6.1. Tạo persistent store
+### 6.1. Creating a Persistent Store
 
 ```java
 StoreBuilder<KeyValueStore<String, Long>> countsStore =
@@ -278,21 +278,21 @@ StoreBuilder<KeyValueStore<String, Long>> countsStore =
 builder.addStateStore(countsStore);
 ```
 
-`persistentKeyValueStore` yêu cầu store persistent; Kafka Streams thường dùng RocksDB implementation mặc định. `addStateStore` đăng ký store vào topology.
+`persistentKeyValueStore` requests a persistent store; Kafka Streams typically uses the RocksDB implementation by default. `addStateStore` registers the store with the topology.
 
-### 6.2. Chọn in-memory store
+### 6.2. Choosing an In-Memory Store
 
-Thay supplier bằng:
+Replace the supplier with:
 
 ```java
 Stores.inMemoryKeyValueStore("custom-counts")
 ```
 
-Các phần còn lại như key/value Serde và `addStateStore` giữ nguyên. Nếu bật changelog mặc định cho store builder, in-memory store vẫn có thể được restore từ Kafka.
+The rest—such as key/value Serdes and `addStateStore`—remains the same. If default changelogging is enabled for the store builder, the in-memory store can still be restored from Kafka.
 
-### 6.3. Processor dùng store
+### 6.3. Processor Using a Store
 
-Ví dụ minh họa theo Processor API mới:
+Illustrative example using the new Processor API:
 
 ```java
 public class CountProcessor
@@ -323,7 +323,7 @@ public class CountProcessor
 }
 ```
 
-Gắn processor với store:
+Attaching the processor to the store:
 
 ```java
 builder.stream("order-events", Consumed.with(Serdes.String(), Serdes.String()))
@@ -335,26 +335,26 @@ builder.stream("order-events", Consumed.with(Serdes.String(), Serdes.String()))
     .to("order-counts", Produced.with(Serdes.String(), Serdes.Long()));
 ```
 
-Đây là API Processor mới dùng generic key/value đầu vào và đầu ra. Các version cũ có Processor API khác; không trộn `Processor` cũ với `Processor<KIn,VIn,KOut,VOut>` mới trong cùng ví dụ. Cần dùng API khớp Kafka Streams dependency.
+This is the new Processor API using generic input and output keys/values. Older versions have a different Processor API; do not mix the old `Processor` with the new `Processor<KIn,VIn,KOut,VOut>` in the same example. Use the API matching your Kafka Streams dependency.
 
-### 6.4. Store được gắn với processor như thế nào?
+### 6.4. How Is a Store Attached to a Processor?
 
-Tên store truyền vào `process(..., "custom-counts")` phải khớp store đã đăng ký bằng `builder.addStateStore()`. Kafka Streams cấp store cho task/processor theo topology. Không tạo một `HashMap` global để thay thế state store khi cần chia partition và phục hồi.
+The store name passed to `process(..., "custom-counts")` must match a store registered with `builder.addStateStore()`. Kafka Streams provides the store to the task/processor according to the topology. Do not create a global `HashMap` to replace a state store when partition isolation and recovery are needed.
 
-### 6.5. Vòng đời store
+### 6.5. Store Lifecycle
 
-Framework quản lý việc mở, restore, flush và close store theo task lifecycle. Trong Processor API, lấy store trong `init()` sau khi context được cấp. Không giữ tham chiếu store qua task migration hoặc tự close store từ processor nếu framework sở hữu vòng đời đó.
+The framework manages opening, restoring, flushing, and closing the store according to the task lifecycle. In the Processor API, retrieve the store inside `init()` after the context is provided. Do not retain a store reference across task migrations or manually close the store from a processor if the framework owns that lifecycle.
 
-## 7. Changelog topic và khôi phục state
+## 7. Changelog Topics and State Recovery
 
-### 7.1. Changelog là gì?
+### 7.1. What Is a Changelog?
 
-Khi logging được bật, Kafka Streams ghi thay đổi state vào changelog topic. Với KeyValueStore, changelog thường lưu bản cập nhật theo key; compaction giữ giá trị mới nhất của key và tombstone biểu diễn xóa.
+When logging is enabled, Kafka Streams writes state changes to a changelog topic. For a `KeyValueStore`, the changelog typically stores updates by key; compaction retains the latest value per key, and tombstones represent deletions.
 
-Changelog giúp tái tạo state local bằng cách replay các thay đổi đã ghi. Nó là nguồn phục hồi khi local state mất, task chuyển sang instance khác hoặc application khởi động trên máy mới.
+The changelog helps recreate local state by replaying recorded changes. It is the recovery source when local state is lost, a task moves to another instance, or the application starts on a new machine.
 
 ```text
-Task xử lý input
+Task processes input
       |
       +----> Local State Store
       |
@@ -363,7 +363,7 @@ Task xử lý input
                     v
               Replicated log
                     |
-          local state mất / task move
+          local state lost / task move
                     |
                     v
               Restore consumer
@@ -372,17 +372,17 @@ Task xử lý input
              Rebuild local store
 ```
 
-### 7.2. Changelog topic được quản lý tự động
+### 7.2. Changelog Topics Are Managed Automatically
 
-Kafka Streams thường tạo internal changelog topic theo `application.id` và tên store. Tên chính xác là chi tiết framework; không hard-code tên internal topic trong business code.
+Kafka Streams typically creates internal changelog topics based on `application.id` and the store name. The exact naming is a framework detail; do not hard-code internal topic names in business code.
 
-Changelog topic cần replication và cấu hình phù hợp. Kafka Streams có cấu hình `replication.factor` cho internal topics; đặt giá trị production theo số broker và yêu cầu availability, thường không để mặc định thấp của môi trường lab.
+Changelog topics need appropriate replication and configuration. Kafka Streams has a `replication.factor` configuration for internal topics; set production values based on broker count and availability requirements, typically not leaving low lab-environment defaults.
 
-Không xóa changelog topic khi application đang cần state đó. Nếu changelog mất, local store còn có thể tiếp tục tạm thời nhưng khả năng restore sau khi local state mất sẽ bị ảnh hưởng.
+Do not delete a changelog topic while the application still needs that state. If the changelog is lost, local stores may continue temporarily, but the ability to restore after local state loss will be compromised.
 
-### 7.3. Logging enabled/disabled
+### 7.3. Logging Enabled/Disabled
 
-Với store builder, có thể điều khiển changelog:
+With a store builder, you can control changelogging:
 
 ```java
 StoreBuilder<KeyValueStore<String, Long>> recoverableStore =
@@ -393,7 +393,7 @@ StoreBuilder<KeyValueStore<String, Long>> recoverableStore =
     ).withLoggingEnabled(Map.of());
 ```
 
-Hoặc tắt logging:
+Or disable logging:
 
 ```java
 StoreBuilder<KeyValueStore<String, String>> cacheStore =
@@ -404,146 +404,146 @@ StoreBuilder<KeyValueStore<String, String>> cacheStore =
     ).withLoggingDisabled();
 ```
 
-`withLoggingEnabled()` thường là mặc định cho store builder, nhưng khai báo tường minh giúp người đọc thấy yêu cầu recovery. Chỉ dùng `withLoggingDisabled()` khi state có thể được tái tạo an toàn hoặc mất state được chấp nhận.
+`withLoggingEnabled()` is typically the default for store builders, but declaring it explicitly makes the recovery requirement clear to readers. Only use `withLoggingDisabled()` when state can be safely recreated or state loss is acceptable.
 
-### 7.4. Changelog retention và cleanup policy
+### 7.4. Changelog Retention and Cleanup Policy
 
-Changelog của key-value store thường dùng compaction để giữ trạng thái mới nhất theo key. Window/session store có semantics retention theo thời gian nên internal topic có thể cần cấu hình cleanup kết hợp compaction và delete tùy store/version.
+Key-value store changelogs typically use compaction to retain the latest state per key. Window/session stores have time-based retention semantics, so internal topics may need cleanup policies combining compaction and deletion depending on the store/version.
 
-Không tự áp `cleanup.policy=delete` cho mọi changelog topic. Xóa record changelog còn cần thiết có thể khiến restore không đầy đủ. Hãy để Kafka Streams quản lý cấu hình internal topic hoặc chỉ override theo tài liệu và yêu cầu rõ ràng.
+Do not blindly apply `cleanup.policy=delete` to all changelog topics. Deleting still-needed changelog records can cause incomplete restoration. Let Kafka Streams manage internal topic configurations, or only override them per documentation and clear requirements.
 
-### 7.5. Serde phải ổn định
+### 7.5. Serdes Must Be Stable
 
-Changelog chứa bytes đã serialize. Khi ứng dụng nâng version, state store mới phải đọc được bytes cũ. Nếu đổi Serde, đổi schema hoặc đổi ý nghĩa field, cần migration state:
+The changelog contains serialized bytes. When the application upgrades versions, the new state store must be able to read old bytes. If you change a Serde, schema, or field meaning, state migration is required:
 
-- Giữ khả năng đọc format cũ trong giai đoạn chuyển tiếp.
-- Dùng version marker hoặc schema registry phù hợp.
-- Có thể tạo store mới và rebuild từ input topic.
-- Kiểm tra changelog restore trước khi rollout rộng.
+- Maintain the ability to read the old format during a transition period.
+- Use an appropriate version marker or schema registry.
+- Alternatively, create a new store and rebuild from input topics.
+- Test changelog restoration before rolling out widely.
 
-Đổi class Java hoặc package của object không tự bảo đảm tương thích wire format.
+Changing a Java class or object package does not automatically guarantee wire-format compatibility.
 
-## 8. Restore và standby replica
+## 8. Restoration and Standby Replicas
 
-### 8.1. Khi nào cần restore?
+### 8.1. When Is Restoration Needed?
 
-Kafka Streams restore local state khi:
+Kafka Streams restores local state when:
 
-- Task được gán cho instance mới chưa có local store.
-- Local state directory bị xóa hoặc không còn dùng được.
-- Một số changelog partition cần replay để bắt kịp state.
-- Application triển khai trên máy/container mới.
+- A task is assigned to a new instance that does not have a local store yet.
+- The local state directory is deleted or corrupted/unusable.
+- Some changelog partitions need replay to catch up state.
+- The application is deployed on a new machine/container.
 
-Nếu local persistent store còn nguyên và khớp task, framework có thể tái sử dụng state rồi khôi phục phần thiếu. Restore time phụ thuộc kích thước state, changelog volume, network, disk và tốc độ xử lý.
+If the local persistent store is intact and matches the task, the framework can reuse the state and recover only the missing portion. Restore time depends on state size, changelog volume, network, disk, and processing speed.
 
-### 8.2. Standby task
+### 8.2. Standby Tasks
 
-Kafka Streams có thể duy trì standby replica của state store trên instance khác. Standby task không xử lý input như active task; nó theo dõi changelog để giữ local state gần với active task.
+Kafka Streams can maintain standby replicas of state stores on other instances. A standby task does not process input like an active task; it tails the changelog to keep its local state close to the active task.
 
-Khi active task bị mất, standby có thể được promote, giảm lượng restore cần làm trước khi tiếp tục xử lý.
+When an active task is lost, the standby can be promoted, reducing the amount of restoration required before resuming processing.
 
-Thiết lập bằng cấu hình như:
+Configure with a setting such as:
 
 ```properties
 num.standby.replicas=1
 ```
 
-Số standby tăng mức dự phòng nhưng tiêu tốn thêm CPU, disk, network và tài nguyên broker. Cần đủ instance để đặt active và standby ở các process/host khác nhau.
+Standby replicas increase redundancy but consume extra CPU, disk, network, and broker resources. Sufficient instances are needed to place active and standby tasks on different processes/hosts.
 
-### 8.3. Standby không thay thế changelog
+### 8.3. Standby Does Not Replace the Changelog
 
-Standby replica cũng cần changelog để cập nhật state. Nếu toàn bộ local copy mất, changelog vẫn là nguồn restore. Standby là cách giảm RTO, không phải bản backup độc lập.
+Standby replicas also rely on the changelog to update state. If all local copies are lost, the changelog remains the restoration source. Standby is a way to reduce RTO, not an independent backup.
 
-### 8.4. Chọn số standby
+### 8.4. Choosing the Number of Standbys
 
-| Cấu hình | Tác động |
+| Setting | Impact |
 |---|---|
-| `num.standby.replicas=0` | Ít tài nguyên hơn; failover có thể cần restore toàn bộ state |
-| `num.standby.replicas=1` | Có một bản standby cho task khi đủ instance và assignment phù hợp |
-| Nhiều standby | Tăng khả năng sẵn sàng, tăng đáng kể chi phí lưu trữ và traffic changelog |
+| `num.standby.replicas=0` | Fewer resources; failover may require restoring full state |
+| `num.standby.replicas=1` | Keeps one standby copy per task when enough instances and suitable assignment exist |
+| Multiple standbys | Increases availability, significantly increases storage cost and changelog traffic |
 
-Standby assignment phụ thuộc số application instance, task và assignor. Đặt giá trị 1 không bảo đảm mọi task luôn có standby nếu cluster không đủ instance.
+Standby assignment depends on the number of application instances, tasks, and the assignor. Setting the value to 1 does not guarantee every task always has a standby if the cluster lacks sufficient instances.
 
-## 9. Thư mục local state và cấu hình `state.dir`
+## 9. Local State Directory and `state.dir` Configuration
 
 ### 9.1. `state.dir`
 
-Kafka Streams dùng `state.dir` làm thư mục gốc lưu local state, metadata và dữ liệu store. Có thể cấu hình:
+Kafka Streams uses `state.dir` as the root directory for storing local state, metadata, and store data. It can be configured as:
 
 ```properties
 state.dir=/var/lib/order-streams/state
 ```
 
-Mỗi application instance cần thư mục local phù hợp và quyền đọc/ghi. Không để nhiều process độc lập dùng chung một thư mục state theo cách gây xung đột file lock hoặc ghi đè dữ liệu.
+Each application instance needs an appropriate local directory with read/write permissions. Do not let multiple independent processes share the same state directory in a way that causes file lock conflicts or data overwrites.
 
-### 9.2. Local disk và container
+### 9.2. Local Disk and Containers
 
-Với container/Kubernetes:
+For containers/Kubernetes:
 
-- Dùng volume local hoặc storage phù hợp với latency của RocksDB.
-- Dành dung lượng cho store data, RocksDB compaction, changelog restore và file tạm.
-- Đảm bảo user chạy process có quyền đọc/ghi.
-- Theo dõi disk usage và inode.
-- Hiểu rõ pod restart giữ hay xóa volume.
-- Nếu pod chuyển node và local volume không đi theo, chuẩn bị restore từ changelog.
+- Use local volumes or storage appropriate for RocksDB latency.
+- Reserve capacity for store data, RocksDB compaction, changelog restoration, and temporary files.
+- Ensure the user running the process has read/write permissions.
+- Monitor disk usage and inodes.
+- Understand whether pod restarts preserve or delete the volume.
+- If a pod moves nodes and the local volume does not follow, prepare for restoration from the changelog.
 
-Network filesystem có latency/locking behavior khác local disk. Chỉ dùng khi đã kiểm tra yêu cầu và được Kafka Streams/RocksDB deployment hỗ trợ; mặc định ưu tiên storage local hiệu năng ổn định.
+Network filesystems have different latency/locking behavior than local disks. Use them only when requirements have been tested and the deployment is supported by Kafka Streams/RocksDB; by default, prefer local storage with stable performance.
 
-### 9.3. Không gọi `cleanUp()` tùy tiện
+### 9.3. Do Not Call `cleanUp()` Arbitrarily
 
-`KafkaStreams.cleanUp()` xóa local state directory của ứng dụng. Nó hữu ích trong test hoặc khi cố ý muốn rebuild state, nhưng không phải thao tác restart thông thường.
+`KafkaStreams.cleanUp()` deletes the application's local state directory. It is useful in tests or when intentionally rebuilding state, but it is not a normal restart operation.
 
-Nếu gọi trong production, ứng dụng có thể phải restore toàn bộ state từ changelog, làm startup chậm và tăng tải Kafka. Nếu changelog bị tắt hoặc không còn đầy đủ, state có thể mất.
+If called in production, the application may have to restore full state from the changelog, slowing startup and increasing Kafka load. If the changelog is disabled or incomplete, state may be lost.
 
-### 9.4. Backup local directory có cần thiết không?
+### 9.4. Is Backing Up the Local Directory Necessary?
 
-Changelog là cơ chế phục hồi chính của Kafka Streams khi state logging được bật. Backup local directory có thể giúp rút ngắn thời gian khôi phục trong một số quy trình, nhưng phải nhất quán với task/partition và version ứng dụng. Không copy một RocksDB directory đang được ghi mà không có snapshot/backup procedure được hỗ trợ.
+The changelog is Kafka Streams' primary recovery mechanism when state logging is enabled. Backing up local directories may shorten recovery time in certain workflows, but backups must remain consistent with tasks/partitions and application versions. Do not copy a RocksDB directory while it is actively being written without a supported snapshot/backup procedure.
 
-## 10. Caching và write amplification
+## 10. Caching and Write Amplification
 
-### 10.1. State store cache
+### 10.1. State Store Cache
 
-Kafka Streams có caching cho state store. Khi nhiều record cập nhật cùng key trong một khoảng thời gian, cache có thể gộp các thay đổi trước khi flush xuống store/changelog. Điều này giảm số lần ghi và lượng changelog record trong một số workload.
+Kafka Streams provides caching for state stores. When multiple records update the same key within a period, the cache can coalesce changes before flushing them to the store/changelog. This reduces write counts and changelog record volume in some workloads.
 
-Ví dụ một key được cập nhật 100 lần trong batch/cache window; downstream có thể chỉ quan sát một số update đã được coalesced tùy semantics KTable/cache, thay vì mọi intermediate update.
+For example, if a key is updated 100 times within a batch/cache window, downstream may observe only a few coalesced updates depending on KTable/cache semantics, rather than every intermediate update.
 
-### 10.2. Cấu hình cache
+### 10.2. Cache Configuration
 
-Ví dụ cấu hình theo API/config của nhiều phiên bản Kafka Streams:
+Example configuration used across many Kafka Streams versions:
 
 ```properties
 cache.max.bytes.buffering=104857600
 commit.interval.ms=1000
 ```
 
-Tên config và cách áp dụng có thể thay đổi theo Kafka Streams version; một số bản mới có cấu hình cache chuyên biệt cho state store. Đối chiếu `StreamsConfig` và documentation của version đang dùng.
+Configuration names and behavior may vary by Kafka Streams version; newer releases have dedicated state store cache configurations. Check `StreamsConfig` and the documentation for your exact version.
 
-Cache dùng bộ nhớ chung theo ứng dụng và được phân bổ giữa các thread/task/store theo implementation. Đặt quá cao có thể tăng memory pressure; đặt quá thấp có thể tăng write/changelog traffic.
+The cache uses shared memory per application and is distributed across threads/tasks/stores according to the implementation. Setting it too high can increase memory pressure; setting it too low can increase write/changelog traffic.
 
-### 10.3. Cache khác RocksDB block cache
+### 10.3. Record Cache Differs from RocksDB Block Cache
 
-Kafka Streams record cache giúp coalesce update và giảm flush/write vào store/changelog. RocksDB block cache giữ block/index/filter trong memory để tăng tốc đọc disk. Đây là hai lớp cache khác nhau.
+The Kafka Streams record cache coalesces updates and reduces flushes/writes to the store/changelog. The RocksDB block cache keeps blocks/indexes/filters in memory to speed up disk reads. These are two separate cache layers.
 
-Một process có thể tiêu thụ RAM cho:
+A single process can consume RAM for:
 
-- Java heap và Kafka Streams record cache.
-- RocksDB block cache và memtable (native memory).
+- Java heap and the Kafka Streams record cache.
+- RocksDB block cache and memtables (native memory).
 - Network buffers, producer/consumer buffers.
-- JVM metadata, thread stack và direct buffers.
+- JVM metadata, thread stacks, and direct buffers.
 
-Chỉ nhìn heap usage không đủ để biết tổng memory của container.
+Looking only at heap usage is insufficient to understand total container memory consumption.
 
-### 10.4. Cân bằng cache và độ trễ
+### 10.4. Balancing Cache and Latency
 
-Cache lớn có thể giảm write amplification nhưng thay đổi thời điểm flush và visibility của state/output. Với workload cần latency thấp, đo thời gian từ input record đến output/store query và chọn commit/cache interval theo SLA.
+A large cache can reduce write amplification, but it changes flush timing and state/output visibility. For low-latency workloads, measure the time from input record to output/store query and choose commit/cache intervals based on your SLA.
 
-Không dùng cache để thay thế durability. Khi cần đảm bảo atomic output/state/offset, cấu hình processing guarantee phù hợp; cache chỉ là tối ưu hiệu năng.
+Do not use caching as a substitute for durability. When atomic output/state/offset guarantees are required, configure the appropriate processing guarantee; caching is solely a performance optimization.
 
-## 11. Window store và retention
+## 11. Window Stores and Retention
 
-### 11.1. Windowed aggregation
+### 11.1. Windowed Aggregation
 
-Ví dụ đếm số đơn hàng theo cửa sổ 5 phút:
+Example counting orders in 5-minute windows:
 
 ```java
 KTable<Windowed<String>, Long> counts = events
@@ -560,33 +560,33 @@ KTable<Windowed<String>, Long> counts = events
     );
 ```
 
-Ví dụ dùng API window DSL hiện đại. Cần bảo đảm retention đủ lớn cho window size cộng grace period và yêu cầu truy vấn. Nếu retention quá ngắn, state cần thiết có thể bị xóa trước khi event late được xử lý hoặc trước khi ứng dụng cần query.
+This example uses the modern DSL window API. Ensure retention is large enough for window size plus grace period and query requirements. If retention is too short, required state may be purged before late events are processed or before the application needs to query it.
 
-### 11.2. Window size, grace và retention
+### 11.2. Window Size, Grace, and Retention
 
-- **Window size:** độ dài cửa sổ gom event.
-- **Grace period:** khoảng thời gian cho phép event đến trễ vẫn được cập nhật window.
-- **Retention:** thời gian giữ state/window sau khi không còn cần cho xử lý theo semantics của store.
+- **Window size:** the duration of the event aggregation window.
+- **Grace period:** the duration during which late-arriving events are still allowed to update the window.
+- **Retention:** how long state/window data is retained after it is no longer needed for processing according to store semantics.
 
-Retention không nên nhỏ hơn giới hạn tối thiểu do window/grace yêu cầu. API có thể từ chối cấu hình quá nhỏ hoặc áp dụng giới hạn theo version. Chọn retention lớn hơn nếu cần query lịch sử hoặc audit window.
+Retention should not be smaller than the minimum limit required by window/grace. The API may reject configurations that are too small or enforce version-specific limits. Choose a larger retention if historical queries or window auditing are needed.
 
-### 11.3. Session store
+### 11.3. Session Store
 
-Session window gom event theo key cho đến khi có khoảng inactivity đủ dài để kết thúc session. Session store cần giữ session start/end, aggregate và merge state khi event mới nối hai session.
+Session windows group events by key until an inactivity gap long enough to close the session occurs. A session store must maintain session start/end times, aggregates, and merge state when a new event bridges two sessions.
 
-Retention session cần đủ để hỗ trợ session inactivity gap, grace period và yêu cầu truy vấn. Không áp retention giống key-value store nếu dữ liệu có vòng đời theo thời gian.
+Session retention must be sufficient to support the session inactivity gap, grace period, and query requirements. Do not apply key-value store retention thinking when data has a time-based lifecycle.
 
-### 11.4. Tombstone và xóa state
+### 11.4. Tombstones and Deleting State
 
-Với key-value changelog, tombstone biểu diễn xóa key và giúp restore loại bỏ state cũ. Với window/session store, cleanup dựa trên retention và timestamp. Cần phân biệt xóa một key nghiệp vụ với hết hạn state theo thời gian.
+In a key-value changelog, a tombstone represents key deletion and helps restoration remove old state. In window/session stores, cleanup is driven by retention and timestamps. Distinguish between deleting a business key and expiring state over time.
 
-## 12. Truy vấn state bằng Interactive Queries
+## 12. Querying State with Interactive Queries
 
-### 12.1. Local query
+### 12.1. Local Queries
 
-State Store được phân phối theo task/partition trên các instance. Một query đến một instance chỉ có thể đọc local state mà instance đó đang sở hữu hoặc có bản standby/readable tương ứng theo API/version.
+State Stores are distributed across tasks/partitions on instances. A query sent to an instance can only read local state owned by that instance (or corresponding standby/readable replicas depending on API/version).
 
-Ví dụ lấy read-only key-value store:
+Example retrieving a read-only key-value store:
 
 ```java
 ReadOnlyKeyValueStore<String, Long> store = kafkaStreams.store(
@@ -599,36 +599,36 @@ ReadOnlyKeyValueStore<String, Long> store = kafkaStreams.store(
 Long count = store.get("ORD-101");
 ```
 
-Store name phải khớp `Materialized.as("order-counts")`. Kiểu queryable store phải đúng với loại store đã materialize.
+The store name must match `Materialized.as("order-counts")`. The queryable store type must match the materialized store type.
 
-### 12.2. Query key thuộc instance khác
+### 12.2. Querying Keys Owned by Another Instance
 
-Nếu key được partition đến task trên instance khác, local query tại instance hiện tại có thể không tìm thấy state hoặc báo store/partition không khả dụng. Interactive Queries cần cơ chế định tuyến:
+If a key is partitioned to a task on another instance, a local query on the current instance may not find the state or may report the store/partition unavailable. Interactive Queries require a routing mechanism:
 
-1. Xác định partition của key theo partitioner/metadata phù hợp.
-2. Hỏi Kafka Streams instance nào đang active cho partition đó.
-3. Gọi endpoint nội bộ của instance sở hữu partition.
-4. Instance đó đọc local store và trả kết quả.
+1. Determine the key's partition using the appropriate partitioner/metadata.
+2. Ask which Kafka Streams instance is active for that partition.
+3. Call an internal endpoint on the instance owning the partition.
+4. That instance reads its local store and returns the result.
 
-Có thể cấu hình `application.server` để công bố endpoint của instance và dùng metadata API như `queryMetadataForKey()` tùy version.
+You can configure `application.server` to advertise the instance endpoint and use metadata APIs such as `queryMetadataForKey()` depending on the version.
 
-### 12.3. Interactive Queries không phải database cluster tự động
+### 12.3. Interactive Queries Are Not an Automatic Distributed Database Cluster
 
-Kafka Streams không tự tạo một REST API phân tán cho mọi state store. Ứng dụng phải xây endpoint, xác thực, routing, timeout, retry và xử lý trường hợp rebalance khiến metadata thay đổi.
+Kafka Streams does not automatically create a distributed REST API for every state store. The application must build endpoints, authentication, routing, timeouts, retries, and handle rebalances where metadata changes.
 
-Nếu cần query toàn bộ state, có thể phải fan-out đến các instance hoặc materialize dữ liệu sang database/search system phù hợp. Không scan tất cả store partition qua một endpoint như thể chúng nằm trên một node.
+If you need to query all state, you may have to fan out across instances or materialize data to an appropriate database/search system. Do not scan all store partitions through a single endpoint as if they all resided on one node.
 
-### 12.4. Đọc và ghi state
+### 12.4. Reading and Writing State
 
-Business query bên ngoài thường dùng read-only store interface. Không tự sửa state store từ REST controller hoặc thread tùy ý trong khi Kafka Streams đang xử lý task. Việc mutate ngoài task có thể phá ordering, changelog consistency và thread-safety.
+External business queries typically use the read-only store interface. Do not manually modify state stores from a REST controller or arbitrary thread while Kafka Streams is processing tasks. Mutating outside tasks can break ordering, changelog consistency, and thread safety.
 
-Nếu cần thay đổi state, phát command/event vào input topic hoặc dùng cơ chế tương tác được thiết kế rõ ràng để thay đổi state trong context của topology.
+If state must be modified, emit a command/event into an input topic or use a well-designed interaction mechanism to mutate state within the topology context.
 
-## 13. Cấu hình và ví dụ ứng dụng
+## 13. Configuration and Application Example
 
-### 13.1. Cấu hình Kafka Streams
+### 13.1. Kafka Streams Configuration
 
-Ví dụ properties:
+Example properties:
 
 ```properties
 application.id=order-analytics
@@ -640,18 +640,18 @@ num.standby.replicas=1
 processing.guarantee=exactly_once_v2
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `application.id`: định danh ứng dụng, đồng thời dùng cho consumer group và namespace internal topics.
-- `state.dir`: thư mục local state.
-- `replication.factor`: replication factor cho internal topics do Kafka Streams tạo, tùy version/config.
-- `num.stream.threads`: số stream thread trong mỗi application instance.
-- `num.standby.replicas`: số standby task mong muốn.
-- `processing.guarantee`: semantics xử lý; `exactly_once_v2` yêu cầu broker/client version tương thích.
+- `application.id`: identifies the application and serves as the consumer group and internal topics namespace.
+- `state.dir`: local state directory.
+- `replication.factor`: replication factor for internal topics created by Kafka Streams, depending on version/config.
+- `num.stream.threads`: number of stream threads per application instance.
+- `num.standby.replicas`: desired number of standby tasks.
+- `processing.guarantee`: processing semantics; `exactly_once_v2` requires compatible broker/client versions.
 
-Không đặt `application.id` khác nhau giữa các instance của cùng một logical application. Nếu khác, chúng hoạt động như các ứng dụng/consumer group khác nhau.
+Do not set different `application.id` values across instances of the same logical application. If they differ, they operate as separate applications/consumer groups.
 
-### 13.2. Tạo KafkaStreams
+### 13.2. Creating KafkaStreams
 
 ```java
 Properties props = new Properties();
@@ -667,9 +667,9 @@ KafkaStreams streams = new KafkaStreams(builder.build(), props);
 streams.start();
 ```
 
-Trong ứng dụng thật, cần thêm uncaught exception handler, state listener, shutdown hook và đóng `KafkaStreams` có timeout. Không gọi `start()` nhiều lần trên cùng object.
+In a real application, add an uncaught exception handler, state listener, shutdown hook, and close `KafkaStreams` with a timeout. Do not call `start()` multiple times on the same object.
 
-### 13.3. Graceful shutdown
+### 13.3. Graceful Shutdown
 
 ```java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -677,21 +677,21 @@ Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 }));
 ```
 
-Graceful close cho Streams cơ hội dừng thread và flush/commit theo lifecycle. Nếu process bị kill -9 hoặc máy mất điện, Kafka Streams sẽ dựa vào changelog/offset transaction để phục hồi theo processing guarantee.
+Graceful close gives Streams a chance to stop threads and flush/commit according to the lifecycle. If a process is killed with `-9` or loses power, Kafka Streams relies on changelogs/offset transactions to recover according to its processing guarantee.
 
-Không gọi `cleanUp()` trong shutdown hook thông thường; close và cleanup là hai thao tác khác nhau.
+Do not call `cleanUp()` inside a normal shutdown hook; close and cleanup are two different operations.
 
-## 14. RocksDB và tối ưu storage
+## 14. RocksDB and Storage Optimization
 
-### 14.1. RocksDB là gì trong Kafka Streams?
+### 14.1. What Is RocksDB in Kafka Streams?
 
-RocksDB là embedded key-value storage engine chạy trong cùng process, sử dụng native code và lưu dữ liệu trên local disk. Kafka Streams dùng RocksDB cho nhiều persistent state store mặc định.
+RocksDB is an embedded key-value storage engine running in the same process, using native code and storing data on local disk. Kafka Streams uses RocksDB for many default persistent state stores.
 
-RocksDB sử dụng memtable, SST files, block cache và compaction. Vì vậy, hiệu năng phụ thuộc cả memory lẫn disk, không chỉ Java heap.
+RocksDB uses memtables, SST files, a block cache, and compaction. Therefore, performance depends on both memory and disk, not just the Java heap.
 
-### 14.2. Dung lượng disk
+### 14.2. Disk Capacity
 
-Ước lượng ban đầu:
+Initial estimation:
 
 ```text
 local_state_disk
@@ -702,85 +702,85 @@ local_state_disk
      + operational_margin
 ```
 
-State size cần tính theo số partition/task được gán trên một instance. Khi rebalance, instance có thể tạm thời giữ thêm state/restore data. Đặt disk quota chỉ bằng kích thước logical state hiện tại dễ gây đầy disk trong compaction hoặc restore.
+State size must be calculated based on the number of partitions/tasks assigned to an instance. During a rebalance, an instance may temporarily hold extra state/restore data. Setting disk quotas equal only to current logical state size easily causes disk exhaustion during compaction or restoration.
 
 ### 14.3. Tuning RocksDB
 
-Kafka Streams hỗ trợ cấu hình RocksDB thông qua `RocksDBConfigSetter` trong các version có API tương ứng. Có thể điều chỉnh block cache, write buffer, compression và một số option khác.
+Kafka Streams supports configuring RocksDB via `RocksDBConfigSetter` in versions with the corresponding API. You can tune block cache, write buffers, compression, and several other options.
 
-Không tăng cache hoặc write buffer một cách tùy tiện. Tổng native memory có thể vượt giới hạn container dù JVM heap còn thấp. Benchmark bằng workload thật và theo dõi RSS/container memory.
+Do not increase cache or write buffers arbitrarily. Total native memory can exceed container limits even when JVM heap remains low. Benchmark with realistic workloads and monitor RSS/container memory.
 
-### 14.4. Disk I/O và compaction
+### 14.4. Disk I/O and Compaction
 
-Theo dõi:
+Monitor:
 
-- Disk read/write latency và throughput.
-- IOPS, queue depth và filesystem utilization.
-- RocksDB compaction duration/backlog nếu có metric.
+- Disk read/write latency and throughput.
+- IOPS, queue depth, and filesystem utilization.
+- RocksDB compaction duration/backlog if metrics are available.
 - State store put/get latency.
-- Restore throughput và thời gian task chuyển sang RUNNING.
-- Disk free space và inode.
+- Restore throughput and time for tasks to transition to RUNNING.
+- Disk free space and inodes.
 
-Nếu disk chậm, tăng số stream thread có thể làm tình trạng nặng hơn vì nhiều task tranh chấp I/O.
+If disk is slow, increasing the number of stream threads can worsen the situation because multiple tasks contend for I/O.
 
-## 15. Monitoring State Store và restore
+## 15. Monitoring State Stores and Restoration
 
-Theo dõi state store ở nhiều lớp.
+Monitor state stores across multiple layers.
 
-| Lớp | Tín hiệu cần theo dõi | Ý nghĩa |
+| Layer | Signals to Monitor | Meaning |
 |---|---|---|
-| Kafka Streams app | State, rebalance, thread count, task assignment | Ứng dụng có ổn định không |
-| State store | Store size, put/get latency, open/close error | State có hoạt động bình thường không |
-| Restore | Restore rate, total restore records/latency, restore duration | Task mất bao lâu để sẵn sàng |
-| Changelog topic | Partition count, replication, ISR, end offset | Nguồn phục hồi có khỏe không |
-| Local storage | Disk usage, I/O latency, native memory | Store có bị giới hạn tài nguyên không |
-| Standby | Standby lag và assignment | Failover có thể phục hồi nhanh không |
+| Kafka Streams app | State, rebalances, thread count, task assignment | Whether the application is stable |
+| State store | Store size, put/get latency, open/close errors | Whether the store is functioning properly |
+| Restore | Restore rate, total restore records/latency, restore duration | How long tasks take to become ready |
+| Changelog topic | Partition count, replication, ISR, end offset | Whether the recovery source is healthy |
+| Local storage | Disk usage, I/O latency, native memory | Whether the store is resource-constrained |
+| Standby | Standby lag and assignment | Whether failover can recover quickly |
 
-Tên metric JMX thay đổi theo Kafka version. Kiểm tra MBean thực tế thay vì hard-code metric name từ một bản hướng dẫn cũ.
+JMX metric names change across Kafka versions. Check actual MBeans rather than hard-coding metric names from an older guide.
 
-### 15.1. Alert gợi ý
+### 15.1. Recommended Alerts
 
-- Disk free thấp hơn ngưỡng an toàn.
-- Restore duration tăng đột biến sau deploy/rebalance.
-- Changelog topic under-replicated hoặc thiếu ISR.
+- Disk free space below safe threshold.
+- Restore duration spikes after deploy/rebalance.
+- Changelog topic under-replicated or missing ISR.
 - State store open/restore failure.
-- Standby lag lớn hơn failover objective.
-- Rebalance lặp lại làm task liên tục migrate.
-- Native memory/RSS tăng trong khi heap không tăng tương ứng.
-- Input lag tăng đồng thời với RocksDB latency.
+- Standby lag exceeds failover objective.
+- Repeated rebalances causing continuous task migration.
+- Native memory/RSS rising while heap does not grow proportionally.
+- Input lag rising simultaneously with RocksDB latency.
 
-## 16. Các lỗi và anti-pattern thường gặp
+## 16. Common Pitfalls and Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Recommended Practice |
 |---|---|---|
-| Dùng `HashMap` global thay State Store | State không gắn task/partition và mất khi restart | Dùng store do Kafka Streams quản lý |
-| Nghĩ persistent store không cần changelog | Mất local disk là mất state | Bật changelog hoặc có rebuild plan đã kiểm chứng |
-| Tắt logging cho state quan trọng | Không restore được khi local state mất | Giữ changelog fault tolerance |
-| Chọn in-memory cho state rất lớn | Heap pressure và GC pause | Dùng persistent store hoặc thiết kế state nhỏ hơn |
-| Chọn RocksDB nhưng không giám sát disk | Disk đầy, compaction chậm, task fail | Dự phòng disk và theo dõi I/O |
-| Đổi store name tùy tiện | Tạo state/changelog mới hoặc restore lại | Xem store name là identity vận hành |
-| Đổi Serde nhưng không migration | Restore bytes cũ thất bại hoặc sai dữ liệu | Giữ reader tương thích hoặc rebuild store mới |
-| Xóa changelog topic để reset | Mất nguồn phục hồi | Dùng migration/rebuild có kế hoạch |
-| Gọi `cleanUp()` khi restart bình thường | Buộc restore toàn bộ state, startup chậm | Chỉ cleanup khi chủ động rebuild/test |
-| Dùng chung `state.dir` giữa nhiều process | File lock/xung đột local state | Thư mục riêng theo instance |
-| Tăng standby replicas mà không tính tài nguyên | Tăng disk, network và broker load | Chọn theo RTO và khả năng cluster |
-| Query local store từ bất kỳ instance | Không tìm thấy partition thuộc node khác | Dùng Interactive Query metadata và routing |
-| Ghi state từ REST thread tùy ý | Race condition và changelog inconsistency | Đưa command vào topology hoặc API được hỗ trợ |
-| Giả định cache là durability | State/output có thể chưa được commit như kỳ vọng | Cấu hình processing guarantee và changelog đúng |
+| Using a global `HashMap` instead of a State Store | State is not tied to tasks/partitions and is lost on restart | Use stores managed by Kafka Streams |
+| Assuming persistent stores do not need changelogs | Local disk loss means state loss | Enable changelog or have a verified rebuild plan |
+| Disabling logging for critical state | Cannot restore when local state is lost | Keep changelog fault tolerance |
+| Choosing in-memory for very large state | Heap pressure and GC pauses | Use persistent store or design smaller state |
+| Choosing RocksDB without monitoring disk | Disk full, slow compaction, task failures | Provision disk headroom and monitor I/O |
+| Renaming stores arbitrarily | Creates new state/changelog or forces rebuild | Treat store name as operational identity |
+| Changing Serde without migration | Restoring old bytes fails or corrupts data | Keep compatible reader or rebuild new store |
+| Deleting changelog topic to reset | Loss of recovery source | Use a planned migration/rebuild |
+| Calling `cleanUp()` on normal restart | Forces full state restoration, slow startup | Only clean up when intentionally rebuilding/testing |
+| Sharing `state.dir` across multiple processes | File locks/local state conflicts | Dedicated directory per instance |
+| Increasing standby replicas without sizing resources | Increases disk, network, and broker load | Size based on RTO and cluster capacity |
+| Querying local store from any instance | Misses partitions owned by other nodes | Use Interactive Query metadata and routing |
+| Writing state from arbitrary REST threads | Race conditions and changelog inconsistency | Send commands into topology or supported APIs |
+| Assuming cache provides durability | State/output may not be committed as expected | Configure proper processing guarantees and changelog |
 
-## 17. Kiểm thử State Store
+## 17. Testing State Stores
 
-### 17.1. Unit test topology
+### 17.1. Topology Unit Tests
 
-`TopologyTestDriver` hỗ trợ kiểm thử topology và state store mà không cần Kafka broker thật trong nhiều trường hợp. Có thể:
+`TopologyTestDriver` supports testing topologies and state stores without a real Kafka broker in many cases. You can:
 
-- Đưa record vào input topic test.
-- Đọc output topic.
-- Lấy store theo tên và kiểm tra state.
-- Kiểm tra window/session aggregation với timestamp cụ thể.
-- Kiểm tra null key, tombstone và late event.
+- Feed records into a test input topic.
+- Read output topics.
+- Retrieve stores by name and inspect state.
+- Test window/session aggregations with specific timestamps.
+- Test null keys, tombstones, and late events.
 
-Ví dụ khái quát:
+General example:
 
 ```java
 try (TopologyTestDriver driver = new TopologyTestDriver(
@@ -797,79 +797,79 @@ try (TopologyTestDriver driver = new TopologyTestDriver(
 }
 ```
 
-API test driver và cách lấy store cần khớp Kafka Streams version. Đây là test topology/state logic, không chứng minh restore thực tế từ broker changelog.
+Test driver APIs and store retrieval methods must match your Kafka Streams version. This tests topology/state logic; it does not prove actual restoration from a broker changelog.
 
-### 17.2. Integration test
+### 17.2. Integration Tests
 
-Với broker thật hoặc môi trường Kafka test tương đương, kiểm tra:
+With a real broker or equivalent Kafka test environment, verify:
 
-- Changelog topic được tạo và có replication phù hợp.
-- Application restart vẫn phục hồi state.
-- Xóa local state directory trong môi trường test khiến state restore từ changelog.
-- Worker/task rebalance không làm mất state.
-- Standby được cập nhật và có thể được promote.
-- `exactly_once_v2` giữ output/changelog/offset theo transaction semantics.
-- Schema/Serde version mới đọc được changelog cũ.
+- Changelog topic is created with proper replication.
+- Application restarts recover state.
+- Deleting the local state directory in test triggers restoration from the changelog.
+- Worker/task rebalances do not lose state.
+- Standbys stay updated and can be promoted.
+- `exactly_once_v2` preserves output/changelog/offset transaction semantics.
+- New schema/Serde versions can read old changelogs.
 
-Không xóa local state hoặc changelog trong production chỉ để thử restore. Thực hiện fault injection trong môi trường staging có dữ liệu kiểm soát.
+Do not delete local state or changelogs in production just to test restoration. Perform fault injection in a staging environment with controlled data.
 
-## 18. Runbook khi State Store lỗi
+## 18. State Store Failure Runbook
 
-Khi topology không khởi động hoặc state không đúng, xử lý theo thứ tự:
+When a topology fails to start or state is incorrect, proceed in order:
 
-1. Ghi lại `application.id`, store name, task/partition và thời điểm lỗi.
-2. Kiểm tra Kafka Streams state listener, thread exception và log restore.
-3. Kiểm tra `state.dir`, quyền filesystem, disk free và native memory.
-4. Kiểm tra changelog topic tồn tại, partition/replication/ISR khỏe.
-5. Xác nhận `Serde` và schema tương thích với bytes changelog cũ.
-6. Kiểm tra application ID/store name có bị đổi ngoài kế hoạch không.
-7. Kiểm tra rebalance, standby assignment và restore lag.
-8. Nếu local state hỏng, dừng instance theo runbook và để framework restore từ changelog.
-9. Chỉ cleanup local state khi đã xác nhận changelog/source rebuild đầy đủ.
-10. Sau recovery, kiểm tra output, state value, input lag và business invariant.
+1. Record `application.id`, store name, task/partition, and failure timestamp.
+2. Check the Kafka Streams state listener, thread exceptions, and restore logs.
+3. Check `state.dir`, filesystem permissions, free disk space, and native memory.
+4. Verify the changelog topic exists and partitions/replication/ISR are healthy.
+5. Verify `Serde` and schema compatibility with older changelog bytes.
+6. Check whether `application.id` or store name was changed unexpectedly.
+7. Check rebalances, standby assignment, and restore lag.
+8. If local state is corrupted, stop the instance per runbook and let the framework restore from the changelog.
+9. Only clean up local state once you confirm the changelog/source rebuild is complete.
+10. After recovery, verify outputs, state values, input lag, and business invariants.
 
-Nếu changelog cũng mất hoặc không đầy đủ, cần đánh giá khả năng rebuild từ input topics. Nếu input retention không đủ, state có thể không thể tái tạo chính xác; cần backup/audit source hoặc khôi phục từ nguồn khác.
+If the changelog is also lost or incomplete, evaluate rebuilding from input topics. If input retention is insufficient, state may not be accurately recreatable; recover from backup/audit sources or another system of record.
 
-## 19. Checklist thiết kế và vận hành
+## 19. Design and Operations Checklist
 
-- Store type phù hợp với semantics: key-value, window, session hoặc versioned.
-- Đã chọn in-memory/persistent theo kích thước state, latency và tài nguyên.
-- State quan trọng có changelog logging hoặc rebuild plan được kiểm thử.
-- Store name và `application.id` được quản lý như identity vận hành.
-- Key/value Serde ổn định và có kế hoạch schema evolution.
-- Changelog internal topics có replication factor và ACL phù hợp.
-- Window/session retention đủ cho window size, grace và query window.
-- `state.dir` riêng cho mỗi instance, có disk và permission phù hợp.
-- Không xóa local state hoặc changelog tùy tiện.
-- Cache, RocksDB native memory và Java heap được tính chung vào memory budget.
-- Standby replicas được chọn theo RTO và số instance thực tế.
-- Interactive Queries có routing đến instance sở hữu partition.
-- Không mutate store từ thread bên ngoài task lifecycle.
-- Có metric restore, changelog health, disk, state size và standby lag.
-- Có unit test topology và integration test restore/rebalance.
-- Có runbook recovery và quy trình migration store/schema.
+- Store type fits semantics: key-value, window, session, or versioned.
+- In-memory vs. persistent chosen based on state size, latency, and resources.
+- Critical state has changelog logging or a tested rebuild plan.
+- Store name and `application.id` are managed as operational identities.
+- Key/value Serdes are stable with a schema evolution plan.
+- Changelog internal topics have appropriate replication factors and ACLs.
+- Window/session retention covers window size, grace, and query windows.
+- `state.dir` is dedicated per instance with proper disk and permissions.
+- Local state and changelogs are never deleted arbitrarily.
+- Cache, RocksDB native memory, and Java heap are accounted for together in the memory budget.
+- Standby replicas are chosen based on RTO and actual instance counts.
+- Interactive Queries include routing to the partition-owning instance.
+- Stores are never mutated from threads outside the task lifecycle.
+- Metrics exist for restoration, changelog health, disk, state size, and standby lag.
+- Topology unit tests and restore/rebalance integration tests are in place.
+- A recovery runbook and store/schema migration procedure exist.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. State Store giải quyết vấn đề gì trong Kafka Streams?
-2. Vì sao stateful aggregation cần state store còn stateless map thì không?
-3. In-memory store và persistent store khác nhau ở nơi lưu local như thế nào?
-4. Vì sao persistent local state vẫn cần changelog?
-5. In-memory store có thể fault-tolerant không? Điều kiện là gì?
-6. Khi nào có thể tắt changelog logging?
-7. KeyValueStore, WindowStore và SessionStore khác nhau ra sao?
-8. `Materialized.as()` có vai trò gì?
-9. Vì sao Serde cần tương thích với changelog cũ?
-10. Changelog topic giúp restore task như thế nào?
-11. Standby task khác active task ra sao?
-12. `state.dir` được dùng để làm gì và vì sao không nên dùng chung giữa process?
-13. Vì sao `cleanUp()` không phải thao tác restart thông thường?
-14. Kafka Streams record cache khác RocksDB block cache như thế nào?
-15. Window size, grace period và retention liên hệ với nhau ra sao?
-16. Interactive Queries định tuyến request đến instance sở hữu partition bằng cách nào?
-17. Vì sao heap metric không phản ánh toàn bộ memory của RocksDB?
-18. Cần kiểm thử những tình huống nào để xác minh state restore?
+1. What problem do State Stores solve in Kafka Streams?
+2. Why do stateful aggregations require a state store while stateless `map` does not?
+3. How do in-memory stores and persistent stores differ in local storage?
+4. Why does persistent local state still need a changelog?
+5. Can an in-memory store be fault-tolerant? Under what condition?
+6. When can changelog logging be disabled?
+7. How do `KeyValueStore`, `WindowStore`, and `SessionStore` differ?
+8. What role does `Materialized.as()` play?
+9. Why must Serdes remain compatible with older changelogs?
+10. How do changelog topics help restore tasks?
+11. How do standby tasks differ from active tasks?
+12. What is `state.dir` used for and why should it not be shared across processes?
+13. Why is `cleanUp()` not a normal restart operation?
+14. How does the Kafka Streams record cache differ from the RocksDB block cache?
+15. How do window size, grace period, and retention relate to one another?
+16. How do Interactive Queries route requests to the partition-owning instance?
+17. Why do heap metrics fail to reflect RocksDB's full memory footprint?
+18. Which scenarios should be tested to verify state restoration?
 
-## Kết luận
+## Conclusion
 
-State Store giúp Kafka Streams thực hiện aggregation, join và các phép xử lý cần ghi nhớ dữ liệu. In-memory store phù hợp state nhỏ và truy cập nhanh; persistent store thường dùng RocksDB để lưu state lớn trên local disk. Local persistence và fault tolerance là hai lớp khác nhau: changelog topic mới là nguồn phục hồi khi local state mất, còn standby replica giúp giảm thời gian failover. Lựa chọn store cần đi cùng Serde ổn định, retention, caching, `state.dir`, replication, monitoring và quy trình restore. Khi triển khai đúng, stateful topology có thể phục hồi sau restart/rebalance mà vẫn giữ được trạng thái nghiệp vụ nhất quán.
+State Stores enable Kafka Streams to perform aggregations, joins, and operations that require remembering data. In-memory stores fit small state and fast access; persistent stores typically use RocksDB to hold large state on local disk. Local persistence and fault tolerance are two separate layers: the changelog topic is the recovery source when local state is lost, while standby replicas reduce failover time. Choosing a store must be paired with stable Serdes, retention, caching, `state.dir`, replication, monitoring, and restoration procedures. When deployed properly, stateful topologies recover cleanly across restarts and rebalances while keeping business state consistent.

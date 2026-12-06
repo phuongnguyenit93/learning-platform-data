@@ -1,85 +1,85 @@
-# Phát lại thông điệp từ queue cách ly có kiểm soát và lưu dấu vết
+# Controlled Message Replay from Quarantine Queues with Audit Trails
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **message đang ở queue cách ly/parking/DLQ**, **message được phê duyệt phát lại**, **message đã được broker nhận ở đích** và **nghiệp vụ đã xử lý xong**.
-- Xây dựng một quy trình **redrive/replay có kiểm soát**: tìm đúng message, phân loại nguyên nhân, xác minh hợp đồng, cấp quyền, giới hạn tốc độ, thử canary, xuất bản lại an toàn, đối soát và kết thúc yêu cầu.
-- Thiết kế **audit trail bền vững, có thể truy vết** qua `eventId`, `replayRequestId`, `attemptId`, nguồn, đích, người phê duyệt, fingerprint payload, timestamps và outcome.
-- Dùng RabbitMQ Java Client hoặc Spring AMQP với **publisher confirms, `mandatory=true` và returns**, **consumer ACK thủ công sau khi đích được xác nhận**; xử lý tình huống ACK/confirm mất, message trùng và kết quả không rõ.
-- Không phụ thuộc `x-death.count`, delivery tag, số lần redelivery hay chỉ số queue depth để xác định business event đã thành công.
-- Giải thích giới hạn không có transaction nguyên tử mặc định giữa **database audit, RabbitMQ republish và consumer ACK**, đồng thời chọn transactional outbox/idempotency khi cần mức tin cậy cao.
-- Vận hành replay theo batch, deadline, rate cap, pause/rollback, phân quyền, bảo mật dữ liệu và kiểm thử failure scenarios trong môi trường lab.
+- Distinguish **a message sitting in a quarantine/parking/DLQ queue**, **a message approved for replay**, **a message confirmed at the destination broker**, and **business processing completed**.
+- Build a **controlled redrive/replay workflow**: locating the right messages, classifying root causes, validating contracts, enforcing permissions, rate-limiting, canary testing, safe republishing, reconciliation, and request closure.
+- Design a **durable, traceable audit trail** across `eventId`, `replayRequestId`, `attemptId`, source, destination, approver, payload fingerprint, timestamps, and outcomes.
+- Use RabbitMQ Java Client or Spring AMQP with **publisher confirms, `mandatory=true` and returns**, and **manual consumer ACK only after destination confirmation**; handle lost ACKs/confirms, duplicates, and unknown outcomes.
+- Avoid relying on `x-death.count`, delivery tags, redelivery flags, or queue depth to determine whether a business event succeeded.
+- Explain why there is no default atomic transaction spanning **database audit, RabbitMQ republish, and consumer ACK**, and choose transactional outbox/idempotency where high reliability is required.
+- Operate replays with batches, deadlines, rate caps, pause/rollback procedures, RBAC, data security, and lab failure testing.
 
-## 1. Vì sao không nên “chọn tất cả trong DLQ rồi requeue”?
+## 1. Why Shouldn't You Just “Select All in DLQ and Requeue”?
 
-Billing Service đang dùng RabbitMQ để nhận `order.created.v1`. Do một bản triển khai chưa hỗ trợ `schemaVersion=2`, 500 message bị reject không requeue và chuyển vào queue `billing.parking`. Một giờ sau đội phát triển đã sửa code.
+Billing Service consumes `order.created.v1` from RabbitMQ. Because a deployed version lacked support for `schemaVersion=2`, 500 messages were rejected without requeue and landed in `billing.parking`. An hour later, engineering deployed a fix.
 
-Phương án hấp tấp là lấy hết 500 message, publish lại vào main exchange và ACK source DLQ. Nhưng còn nhiều câu hỏi:
+The hasty move is pulling all 500 messages, republishing them to the main exchange, and ACKing the source DLQ. Yet critical questions remain:
 
-1. Consumer mới **thực sự** đã hỗ trợ schema version 2 chưa?
-2. Có message bị lỗi **vĩnh viễn** (sai orderId, thiếu quyền, dữ liệu xung đột) lẫn trong batch không?
-3. Trong lúc sửa lỗi, một số order đã được **xử lý bù bằng tay**; phát lại có gây lập hóa đơn hai lần không?
-4. Main exchange/routing key mới có giống contract cũ không? Message có thể được route sang **một queue không mong muốn**?
-5. Nếu RabbitMQ nhận publish nhưng worker mất kết nối trước khi ACK parking, lần chạy sau có tạo **duplicate**?
-6. Ai đồng ý cho replay, ở phạm vi nào, và có bằng chứng message nào thực sự được xử lý?
+1. Does the new consumer **actually** support schema version 2?
+2. Are **permanently broken** messages (invalid `orderId`, missing permissions, conflicting data) mixed into that batch?
+3. While debugging, were some orders **compensated manually**, meaning replaying them would double-bill?
+4. Do the main exchange and routing key match the old contract, or could messages route into **an unintended queue**?
+5. If RabbitMQ accepts the publish yet the worker disconnects before ACKing parking, will the next pass create a **duplicate**?
+6. Who approved the replay, for what scope, and where is proof of which messages were actually processed?
 
-**Replay là một thao tác điều khiển lại tác dụng phụ nghiệp vụ, không chỉ là di chuyển byte giữa hai queue.**
+**Replay is an operation that re-triggers business side effects, not merely moving bytes between two queues.**
 
 ```mermaid
 flowchart LR
     P["Producer / Outbox"] --> X{"Main exchange"}
     X --> W[("Work queue")]
     W --> C["Consumer"]
-    C -->|"Lỗi → reject không requeue"| W
+    C -->|"Error → reject without requeue"| W
     W --> DLX{"Dead Letter Exchange"}
     DLX --> Q[("Quarantine / Parking queue")]
-    Q --> R["Kiểm tra • phê duyệt • lọc"]
-    R -->|"Replay có kiểm soát"| X
+    Q --> R["Inspect • approve • filter"]
+    R -->|"Controlled replay"| X
     R --> A[("Audit ledger")]
-    X --> WC["Consumer phiên bản đã sửa"]
+    X --> WC["Patched consumer"]
     WC --> DB[("Business DB")]
 ```
 
-### 1.1. Các thuật ngữ
+### 1.1. Terminology
 
-| Khái niệm | Ý nghĩa | Có nên tự động tiêu thụ? |
+| Term | Meaning | Auto-Consume? |
 |---|---|---|
-| **Work queue** | Queue tiếp nhận công việc bình thường | Có, theo consumer contract |
-| **DLX** | Exchange broker dùng khi dead-letter message khỏi source queue | Không phải một queue lưu dữ liệu |
-| **DLQ/parking/quarantine queue** | Queue giữ message chưa giải quyết hoặc đã vượt retry policy | Thường **không** bật auto-consumer chỉ để log rồi ACK |
-| **Replay/redrive** | Đưa lại message vào pipeline xử lý theo yêu cầu được chấp thuận | Có kiểm soát, không mặc định replay mọi message |
-| **Replay request** | Một yêu cầu phê duyệt có phạm vi, thời hạn, quota và người chịu trách nhiệm | Phải lưu bền vững |
-| **Replay attempt** | Một lần thực hiện publish lại có ID và outcome riêng | Có thể lặp khi kết quả chưa rõ |
-| **Business outcome** | Kết quả thực sự ở DB/ứng dụng đích | Cần đo độc lập với broker ACK |
+| **Work queue** | Queue receiving normal operational work | Yes, per consumer contract |
+| **DLX** | Broker exchange used when dead-lettering messages from a source queue | Not a storage queue |
+| **DLQ / parking / quarantine queue** | Queue retaining unresolved failures or items past retry limits | Normally **do not** attach an auto-consumer that merely logs and ACKs |
+| **Replay / redrive** | Reintroducing messages into processing under an approved request | Controlled; never blindly replay all messages |
+| **Replay request** | Authorization record specifying scope, deadline, quota, and accountable owner | Must persist durably |
+| **Replay attempt** | Single republish execution with its own ID and outcome | Repeatable only under reconciliation when uncertain |
+| **Business outcome** | Actual state committed in the target DB/application | Must be measured independently of broker ACKs |
 
-Tên `DLQ` và `parking` thường chỉ cùng loại **queue RabbitMQ thông thường** về mặt kỹ thuật. Khác biệt là **chính sách vận hành**: retry tự động hữu hạn khác với nơi cách ly cần xem xét và phê duyệt trước khi tiếp tục.
+Technically, `DLQ` and `parking` are both standard **RabbitMQ queues**. The difference is **operational policy**: bounded automatic retry vs. quarantine requiring human/rule review and approval before proceeding.
 
-### 1.2. Bốn ranh giới thành công phải ghi riêng
+### 1.2. Four Success Boundaries Must Be Tracked Separately
 
 ```text
-1. APPROVED      Reviewer cho phép replay event/version/đích cụ thể
-2. PUBLISHED     Broker ACK lần publish lại; không bị mandatory return
-3. SOURCE_SETTLED Client gửi ACK cho delivery lấy từ parking queue
-4. APPLIED       Consumer xử lý nghiệp vụ và commit idempotently
+1. APPROVED      Reviewer authorizes replay for specific event/version/target
+2. PUBLISHED     Broker ACKs the republish; zero mandatory returns
+3. SOURCE_SETTLED Client sends ACK for the delivery fetched from parking
+4. APPLIED       Consumer runs business logic and commits idempotently
 ```
 
-Không được dùng một cột `status=SUCCESS` mơ hồ để thay cả bốn. Ví dụ **broker confirm ACK** là bằng chứng về việc publish; nó **không chứng minh** Billing đã phát hành hóa đơn.
+Never collapse all four into one vague `status=SUCCESS` column. A **broker confirm ACK** proves publication handling; it **does not prove** Billing issued an invoice.
 
-## 2. Quá trình hình thành queue cách ly và nguồn dữ liệu đáng tin
+## 2. How Quarantine Queues Form and Reliable Data Sources
 
-Một message có thể đến parking vì:
+A message enters parking via:
 
-- Consumer `basicReject(tag,false)` hoặc `basicNack(tag,false,false)`.
-- Message TTL hết hạn ở source/retry queue.
-- Queue loại message do vượt max-length theo chính sách overflow.
-- Quorum queue chạm `delivery-limit`.
-- Ứng dụng **tự publish** bản message lỗi sang parking (không phải dead-lettering nội bộ của RabbitMQ).
+- Consumer `basicReject(tag,false)` or `basicNack(tag,false,false)`.
+- Message TTL expiring in a source or retry queue.
+- Queue eviction upon exceeding `max-length` per overflow policy.
+- A quorum queue hitting `delivery-limit`.
+- Application code **explicitly publishing** an error copy to parking (distinct from internal RabbitMQ dead-lettering).
 
-### 2.1. Không dùng `x-death` làm toàn bộ audit trail
+### 2.1. Do Not Treat `x-death` as a Complete Audit Trail
 
-RabbitMQ có thể thêm headers:
+RabbitMQ may populate headers:
 
 ```text
 x-death:
@@ -90,133 +90,133 @@ x-first-death-queue = billing.work
 x-first-death-reason = rejected
 ```
 
-Tuy nhiên:
+However:
 
-- `x-death` được **gộp theo queue và reason**, không phải nhật ký mỗi lần callback chạy.
-- Consumer tự republish có thể tạo một message mới mà history không còn phản ánh đầy đủ chặng cũ.
-- Message có thể được publish lại vì publisher confirm timeout nhưng **không có redelivered=true**.
-- Các trường/kiểu AMQP trong headers khác nhau theo RabbitMQ version; không coi chúng là JSON chuẩn.
-- `x-death` không ghi ai phê duyệt, ai thao tác, checksum payload trước/sau, target, deployment đã sửa và kết quả cuối cùng.
+- `x-death` is **compacted by queue and reason**, not a log of every callback invocation.
+- Application-driven republishes create fresh messages whose headers no longer capture earlier hops automatically.
+- Messages can be republished after a publisher confirm timeout **without `redelivered=true`**.
+- AMQP header fields/types vary across RabbitMQ versions; never assume standard JSON shapes.
+- `x-death` records neither who approved, who executed, payload checksums before/after, target destination, patched deployment, nor final business outcome.
 
-**Kết luận:** lưu `x-death` như **dữ kiện chẩn đoán** trong audit, không dùng nó làm nguồn sự thật của quyền replay hoặc retry budget.
+**Conclusion:** persist `x-death` as **diagnostic evidence** in the audit log, never as the source of truth for replay authorization or retry budgets.
 
-### 2.2. Một message trong parking có thể đã hoàn tất nghiệp vụ
+### 2.2. A Message in Parking May Already Have Completed Business Work
 
-Ví dụ worker Billing:
+Example Billing worker sequence:
 
 ```text
-T1: DB COMMIT invoice#123 thành công.
-T2: ACK tới broker thất bại do đứt connection.
-T3: RabbitMQ redeliver message.
-T4: Một worker cũ đánh giá lỗi và park message.
+T1: DB COMMIT invoice#123 succeeds.
+T2: ACK to broker fails due to dropped connection.
+T3: RabbitMQ redelivers the message.
+T4: An older worker evaluates an error and parks the message.
 ```
 
-Khi operator nhìn thấy DLQ, **chỉ có nghĩa đang có một delivery chưa được kết thúc theo kỳ vọng**, không phải chắc chắn invoice chưa tạo. Trước replay phải **đối soát business state theo eventId/orderId**.
+Seeing an item in the DLQ **only means a delivery failed to settle cleanly**, not that the invoice was never created. Before replaying, **reconcile business state by `eventId`/`orderId`**.
 
-### 2.3. Quarantine không tự an toàn vĩnh viễn
+### 2.3. Quarantine Is Not Automatically Safe Forever
 
-Một parking queue vẫn có thể:
+A parking queue can still:
 
-- Hết TTL/retention hoặc bị `purge`/`delete`.
-- Bị consumer khác `ACK` sau khi chỉ log body.
-- Bị đầy và áp dụng overflow.
-- Mất dữ liệu nếu durability/replication không đáp ứng yêu cầu.
-- Chứa body nhạy cảm cần kiểm soát quyền đọc.
+- Expire via TTL/retention or be cleared by `purge`/`delete`.
+- Be `ACK`ed by a rogue/auto-logging consumer after printing the body.
+- Fill up and hit overflow eviction.
+- Lose messages if durability/replication does not match requirements.
+- Hold sensitive payloads needing read access restrictions.
 
-Nếu yêu cầu kiểm toán cao, cần **lưu chứng cứ tối thiểu trong database/object store có kiểm soát**, backup và retention phù hợp; chỉ dựa vào DLQ như “kho lưu hồ sơ vĩnh viễn” là không đủ.
+Where strict auditing applies, **store minimal evidence in a secured database/object store** with backups and retention; relying on a DLQ alone as an “immutable archive” is unsafe.
 
-## 3. Quy tắc bất biến trước khi phát lại
+## 3. Non-Negotiable Invariants Before Replaying
 
-Một quy trình replay an toàn phải giữ các điều kiện sau:
+A safe replay pipeline preserves these invariants:
 
-1. **Không replay chưa phê duyệt.** Phạm vi được duyệt phải gắn với request ID, source, event IDs/điều kiện chọn, đích, hạn dùng, số lượng và người phê duyệt.
-2. **Không ACK parking trước bằng chứng nhận ở đích.** Khi dùng client republish, cần publisher confirm ACK **và** kiểm tra mandatory returns/routing.
-3. **Không suy từ confirm rằng nghiệp vụ xong.** Consumer downstream phải chống trùng và có outcome riêng.
-4. **Không mất dấu vết khi process crash.** Ghi audit/intent bền vững trước thao tác rủi ro; mọi kết quả `UNKNOWN` có quy trình reconciliation.
-5. **Không thay ID nghiệp vụ chỉ để đánh lừa dedupe.** Giữ `eventId` gốc nếu đang replay **cùng business event**; tạo ID riêng cho **replay attempt**.
-6. **Không tự ý thay payload.** Nếu phải transform, tạo version/provenance/checksum mới và có phê duyệt rõ ràng.
-7. **Không tạo retry loop vô hạn.** Giới hạn số attempts, deadline, tốc độ, concurrent work, và có điều kiện dừng/circuit breaker.
-8. **Không dùng tài khoản quyền quá rộng.** Viewer, approver, executor và business owner có vai trò tách biệt khi cần.
+1. **No unapproved replays.** Approved scope ties to request ID, source, selected event IDs/criteria, destination, expiration, quota, and approver.
+2. **Never ACK parking before destination acceptance evidence.** Client republishes need publisher confirm ACK **plus** mandatory return / routing checks.
+3. **Never infer business completion from broker confirms.** Downstream consumers must deduplicate and report outcomes separately.
+4. **Never lose trace on process crash.** Persist audit/intent durably before risky operations; every `UNKNOWN` outcome goes through reconciliation.
+5. **Never alter business IDs just to trick dedupe.** Keep the original `eventId` when replaying **the same business event**; mint separate IDs for **replay attempts**.
+6. **Never silently mutate payloads.** If transformation is necessary, record new version/provenance/checksums with explicit approval.
+7. **Never create infinite retry loops.** Bound attempts, deadlines, rate, concurrency, and define stop conditions/circuit breakers.
+8. **Never run with overprivileged accounts.** Separate viewer, approver, executor, and business-owner roles where warranted.
 
 ```mermaid
 flowchart TD
-    Q[("Quarantine")] --> I["Khảo sát, fingerprint, phân loại"]
-    I --> V{"Valid + business chưa hoàn tất?"}
-    V -->|"Không"| BLOCK["Giữ cách ly + ghi lý do"]
-    V -->|"Có"| A{"Phê duyệt còn hiệu lực?"}
-    A -->|"Không"| BLOCK
-    A -->|"Có"| D["Dry-run / canary / limit"]
-    D --> P["Publish target với confirms + returns"]
-    P --> R{"Target ACK, không returned?"}
-    R -->|"Không/timeout"| U["UNKNOWN / RETRY_LATER + audit"]
-    R -->|"Có"| C["Ghi CONFIRMED bền vững"]
+    Q[("Quarantine")] --> I["Inspect, fingerprint, classify"]
+    I --> V{"Valid + business incomplete?"}
+    V -->|"No"| BLOCK["Keep quarantined + log reason"]
+    V -->|"Yes"| A{"Approval valid?"}
+    A -->|"No"| BLOCK
+    A -->|"Yes"| D["Dry-run / canary / rate limit"]
+    D --> P["Publish target with confirms + returns"]
+    P --> R{"Target ACK, not returned?"}
+    R -->|"No / timeout"| U["UNKNOWN / RETRY_LATER + audit"]
+    R -->|"Yes"| C["Persist CONFIRMED durably"]
     C --> K["ACK source parking delivery"]
-    K --> S["Ghi ACK_SENT / đối soát"]
-    S --> B["Theo dõi business outcome"]
+    K --> S["Record ACK_SENT / reconcile"]
+    S --> B["Observe business outcome"]
     U --> Q
 ```
 
-**Không có transaction AMQP + PostgreSQL nguyên tử mặc định**: từng mũi tên vẫn có failure window. Do đó **at-least-once delivery + idempotency** là mục tiêu thực tế, không phải lời hứa exactly-once end-to-end.
+**There is no default atomic AMQP + PostgreSQL transaction**: every arrow spans a failure window. Therefore **at-least-once delivery + idempotency** is the realistic goal, not end-to-end exactly-once promises.
 
-## 4. Tìm và phân loại đúng message cần replay
+## 4. Finding and Classifying the Right Messages to Replay
 
-### 4.1. Danh sách thông tin tối thiểu cho mỗi candidate
+### 4.1. Minimum Metadata per Candidate
 
-| Nhóm | Trường | Mục đích |
+| Category | Fields | Purpose |
 |---|---|---|
-| Identity | `eventId`, `orderId`/`aggregateId`, schema version | Nhận diện và đánh giá nghiệp vụ |
-| Broker | Vhost, parking queue, source queue, original exchange/routing key | Xác định message đang ở đâu và xuất phát từ đâu |
-| Error | `x-death.reason`/first death, error category, worker version | Phân loại tại sao bị park |
-| Payload | SHA-256 body, byte length, content type/encoding | Kiểm tra payload không bị đổi bất ngờ |
-| Timing | First failed time, parked time, replay deadline | TTL/SLO/độ cũ |
-| Business | Trạng thái DB/order, duplicate/processed flag | Tránh tác dụng phụ lặp |
-| Policy | Allowed destinations, max attempts, rate/concurrency | Bảo đảm replay đúng phạm vi |
-| Security | Data classification, owner, reviewers | Giới hạn quyền và lưu log |
+| Identity | `eventId`, `orderId`/`aggregateId`, schema version | Identify and assess business context |
+| Broker | Vhost, parking queue, source queue, original exchange/routing key | Locate message and trace origin |
+| Error | `x-death.reason`/first death, error category, worker version | Classify why it was parked |
+| Payload | Body SHA-256, byte length, content type/encoding | Ensure payload hasn't changed unexpectedly |
+| Timing | First failed time, parked time, replay deadline | Track TTL/SLO/age |
+| Business | DB/order state, duplicate/processed flag | Avoid repeating side effects |
+| Policy | Allowed destinations, max attempts, rate/concurrency | Keep replay within approved scope |
+| Security | Data classification, owner, reviewers | Enforce access control and safe logging |
 
-Không cần ghi **toàn bộ body** vào audit ledger nếu nó chứa PII/tokens; fingerprint + reference được cấp quyền là đủ cho nhiều workflow. Nếu cần lưu raw payload vì pháp lý/vận hành, phải mã hóa, giới hạn retention và bảo vệ quyền truy cập.
+Never dump **full bodies** into audit ledgers if they carry PII or tokens; a fingerprint plus authorized reference suffices for many workflows. If legal/ops require raw payloads, encrypt them, bound retention, and enforce strict access controls.
 
-### 4.2. Queue không hỗ trợ “SELECT WHERE eventId=...” như SQL
+### 4.2. Queues Do Not Support `SELECT WHERE eventId=...` Like SQL
 
-RabbitMQ work queue không phải một cơ sở dữ liệu có secondary index. `basic.get` lấy **message ready tiếp theo**; không có thao tác chuẩn “đọc message thứ 127 theo eventId nhưng giữ mọi message khác tại chỗ”.
+A RabbitMQ work queue is not a secondary-indexed database. `basic.get` pops the **next ready message**; there is no standard AMQP command to “fetch message #127 matching `eventId` while leaving every other message untouched in place.”
 
-Một inspector có thể làm thay đổi trạng thái delivery và thứ tự, nhất là khi polling rồi requeue. Vì vậy:
+An inspector alters delivery state and queue ordering, especially when polling and requeuing. Therefore:
 
-- Dùng Management API/metrics để khảo sát **độ sâu và tuổi queue**, không coi đó là API query payload an toàn quy mô lớn.
-- Đối với chọn chính xác, ưu tiên có **quarantine index** bền vững ở ứng dụng ngay lúc park, hoặc một worker review có kiểm soát để lập index.
-- Tránh viết vòng `basicGet → NACK(requeue=true)` nhanh chỉ để “tìm đúng ID”; nó có thể tạo requeue loop và không đảm bảo tiến tới message mong muốn.
-- Đối với batch lớn, tách **quét/tạo manifest** và **replay có phê duyệt**; không để executor tùy tiện đảo thứ tự/ACK nhầm.
+- Use Management API/metrics to inspect **queue depth and age**, not as a safe bulk payload-query engine.
+- For selective targeting, prefer building a durable **quarantine index** in your app at parking time, or run a controlled indexer worker.
+- Avoid fast `basicGet → NACK(requeue=true)` spin loops just to “hunt for one ID”; that triggers requeue loops without guaranteeing progress to the desired item.
+- For large batches, separate **scanning/manifest generation** from **approved replay execution**; never let executors reorder or ACK items arbitrarily.
 
-### 4.3. Phân loại trước khi duyệt
+### 4.3. Pre-Approval Classification
 
-| Loại message trong parking | Có nên replay ngay? | Quy trình đúng |
+| Parking Message Type | Replay Immediately? | Proper Handling |
 |---|---|---|
-| Schema v2 nay đã được consumer hỗ trợ | Có thể, sau kiểm thử schema và business state | Duyệt canary rồi tăng batch |
-| JSON corrupt/thiếu định danh không thể khôi phục | Không | Điều tra producer, sửa hoặc quyết định hủy có audit |
-| Lỗi DB transient đã phục hồi | Có thể | Xác minh DB health, retry budget, idempotency |
-| Lỗi quyền truy cập/authorization | Không cho tới khi có phương án an toàn | Sửa quyền/contract, không bypass validation |
-| Message bị park do TTL không còn giá trị | Thường không | Kiểm tra business deadline và hủy có lý do |
-| `eventId` đã xử lý thành công | Không tạo tác dụng phụ lại | Đánh dấu duplicate/resolved, giữ dấu vết |
-| Message thuộc phiên bản API đã ngừng hỗ trợ | Chỉ sau transform được duyệt | Schema migration và fingerprint trước/sau |
-| Sự kiện “cancel” đến trước sự kiện “created” | Không replay bừa theo thứ tự queue | Kiểm tra version/sequence và causal dependency |
+| Schema v2 now supported by patched consumer | Yes, after schema & business-state checks | Run canary, then ramp batch |
+| Corrupt JSON / unrecoverable missing ID | No | Fix producer; correct or cancel with audit |
+| Transient DB outage now recovered | Yes | Verify DB health, retry budget, idempotency |
+| Auth/permission failure | Not until safely remediated | Fix permissions/contract; never bypass validation |
+| Expired TTL item past business usefulness | Usually no | Verify business deadline and cancel with reason |
+| `eventId` already applied cleanly | Do not re-trigger side effects | Mark duplicate/resolved and preserve audit |
+| Deprecated API version | Only after approved transform | Record schema migration and before/after fingerprints |
+| “Cancel” arrived ahead of “created” | Never blindly replay in queue order | Check version/sequence and causal dependencies |
 
-### 4.4. Thực hành dry-run không được sửa trạng thái
+### 4.4. Non-Mutating Dry-Runs
 
-Một **dry-run** chỉ nên:
+A **dry-run** should only:
 
-1. Kiểm tra approver, hạn dùng, target allowlist.
-2. Đọc metadata/manifest có kiểm soát.
-3. Decode/validate schema trong môi trường không side effect.
-4. Đối soát business idempotency state.
-5. Ước lượng số message đủ điều kiện, thời lượng và tác động downstream.
-6. Xuất báo cáo `ELIGIBLE`, `BLOCKED`, `DUPLICATE`, `NEEDS_REPAIR`.
+1. Validate approver, expiry, and target allowlist.
+2. Read manifests/metadata cleanly.
+3. Decode/validate schemas in a side-effect-free context.
+4. Check business idempotency state.
+5. Estimate eligible count, runtime, and downstream load.
+6. Emit a report categorizing `ELIGIBLE`, `BLOCKED`, `DUPLICATE`, and `NEEDS_REPAIR`.
 
-**Dry-run không publish vào main exchange và không ACK/xóa parking message.** Nếu một công cụ gọi `basicGet` trong dry-run, nó phải quản lý manual requeue/lifecycle rất cẩn thận; ưu tiên dựa trên manifest/snapshot thay vì tiêu thụ queue thật.
+**A dry-run never publishes to the main exchange and never ACKs/deletes parking messages.** If tooling invokes `basicGet` during dry-runs, it must carefully manage requeuing and lifecycle—preferring pre-built manifests/snapshots over touching the live queue.
 
-## 5. Định danh, lineage và xử lý headers khi replay
+## 5. Identity, Lineage, and Header Handling During Replay
 
-### 5.1. Một event, nhiều lần delivery hoặc replay
+### 5.1. One Event, Multiple Deliveries or Replays
 
-Giả sử `orderId=ord-9001` được tạo ở Order Service:
+Suppose Order Service emits `orderId=ord-9001`:
 
 ```json
 {
@@ -228,37 +228,37 @@ Giả sử `orderId=ord-9001` được tạo ở Order Service:
 }
 ```
 
-Khi cùng event được thử phát lại, **`eventId` và `orderId` không đổi**. Các định danh điều khiển replay mới được tạo riêng:
+When replaying the same event, **`eventId` and `orderId` must remain unchanged**. Separate replay control identifiers are issued independently:
 
-| ID | Ai cấp? | Đổi khi replay? | Dùng cho |
+| ID | Assigned By | Changes on Replay? | Purpose |
 |---|---|---|---|
-| `eventId` | Producer hợp đồng nghiệp vụ | **Không** nếu là cùng event | Idempotency, tracing, deduplication |
-| `aggregateSequence` | Nguồn trạng thái có thẩm quyền | **Không** | Chặn áp dụng thay đổi sai thứ tự |
-| `replayRequestId` | Hệ thống quản trị replay | Một request có một ID | Quyền phê duyệt, quota, audit |
-| `attemptId` | Executor của mỗi lần publish | **Có**, cho mỗi attempt | Correlate confirms/timeout |
-| `deliveryTag` | Broker theo channel | Có thể thay đổi | ACK/NACK delivery hiện tại |
-| Publisher confirm sequence number | Publisher channel | Có thể thay đổi | Theo dõi broker confirms của lần publish |
+| `eventId` | Producer business contract | **No** if same business event | Idempotency, tracing, deduplication |
+| `aggregateSequence` | Authoritative state source | **No** | Prevent out-of-order state mutations |
+| `replayRequestId` | Replay governance system | One ID per request | Authorization, quota, audit |
+| `attemptId` | Executor per publish attempt | **Yes**, per attempt | Correlate confirms/timeouts |
+| `deliveryTag` | Broker per channel | Can change | ACK/NACK current delivery |
+| Publisher confirm sequence number | Publisher channel | Can change | Match broker confirms per publish |
 
-**Không dùng** `deliveryTag` hay `x-death.count` làm unique key của business event. Khi đóng/mở channel, delivery tag có thể bắt đầu lại từ 1.
+**Never use `deliveryTag` or `x-death.count` as a unique key for business events.** When channels reopen, delivery tags restart from 1.
 
-### 5.2. Đừng phát lại nguyên các AMQP headers một cách mù quáng
+### 5.2. Never Blindly Copy All AMQP Headers on Replay
 
-Message ở DLQ thường mang:
+Messages in a DLQ commonly carry:
 
-- `x-death`, `x-first-death-*`, `x-last-death-*`: dấu vết do broker quản lý.
-- `expiration`/TTL gốc (có thể đã được broker thay đổi hoặc xóa khi dead-letter).
-- Routing metadata cũ, `CC`/`BCC`, custom headers, `replyTo`, `priority`.
+- `x-death`, `x-first-death-*`, `x-last-death-*`: broker-managed history.
+- Original `expiration`/TTL (possibly modified or cleared on dead-lettering).
+- Stale routing metadata, `CC`/`BCC`, custom headers, `replyTo`, `priority`.
 - `contentType`, `contentEncoding`, `messageId`, `correlationId`.
 
-Không sao chép toàn bộ headers/properties từ parking sang main, vì:
+Never copy all headers/properties verbatim from parking to main because:
 
-1. `x-death` không phải retry counter của ứng dụng và không nên được client tự “tạo lại”.
-2. `expiration` cũ có thể khiến replay vừa vào work queue đã hết hạn tiếp.
-3. Routing metadata `CC/BCC` có thể khiến publish mới đến đích ngoài phạm vi đã duyệt.
-4. `replyTo`/trace/authorization headers cũ có thể không còn hợp lệ hoặc gây lộ dữ liệu.
-5. Priority quá cao có thể cho phép replay vượt hàng các sự kiện mới, trái SLA.
+1. `x-death` is not an application retry counter and clients should not “reconstruct” it.
+2. Stale `expiration` can immediately re-expire the message upon re-entering the work queue.
+3. `CC`/`BCC` headers can unexpectedly route messages beyond the approved scope.
+4. Old `replyTo`/trace/authorization headers may be stale or leak credentials.
+5. High priority may let replays jump ahead of fresh SLA-bound traffic.
 
-**Thực hành:** tạo **AMQP.BasicProperties mới từ allowlist**, giữ message ID nghiệp vụ/correlation cần thiết, gán `contentType` chính xác, `deliveryMode=2` cho công việc cần persistent, và chỉ thêm vài headers mới:
+**Best practice:** construct fresh **`AMQP.BasicProperties` from an allowlist**, preserving business message/correlation IDs, accurate `contentType`, `deliveryMode=2` for persistent workloads, and adding only minimal new headers:
 
 ```json
 {
@@ -268,50 +268,50 @@ Không sao chép toàn bộ headers/properties từ parking sang main, vì:
 }
 ```
 
-Lưu **original x-death snapshot** trong audit DB; không dựa vào việc copy nó sang bản publish mới.
+Save the **original `x-death` snapshot** in the audit DB instead of relying on forwarding it in the republished message.
 
-### 5.3. Khi nào transform payload?
+### 5.3. When to Transform Payloads
 
-Trường hợp lỗi do consumer cũ không đọc được `schemaVersion=2`, nếu consumer mới đã hỗ trợ version 2 thì **không cần sửa body**. Nhưng nếu payload hỏng thực sự, replay nguyên body sẽ chỉ tạo poison message lần nữa.
+If failure stemmed from an older consumer rejecting `schemaVersion=2`, once the consumer supports v2 you **do not touch the body**. Conversely, if the payload itself is corrupted, replaying it verbatim merely recreates the poison message.
 
-Một quyết định **transform có phê duyệt** cần lưu:
+An **approved payload transform** must record:
 
-- SHA-256 của body gốc.
-- Phiên bản transform/script và người duyệt.
-- SHA-256 của body đã sửa.
-- `schemaVersion` mới.
-- Event ID và chính sách xác định **same event** hay **new compensating event**.
-- Dữ liệu test/đối soát business state trước khi publish.
+- Original body SHA-256.
+- Transform script/version and approver.
+- Modified body SHA-256.
+- Updated `schemaVersion`.
+- Event ID and policy classifying **same event** vs. **new compensating event**.
+- Test verification / business-state check prior to publish.
 
-Không tự sửa `eventId` chỉ để một consumer bỏ qua bộ lọc idempotency. Nếu nội dung sửa **đổi bản chất nghiệp vụ**, phát một sự kiện hiệu chỉnh mới có contract rõ, tham chiếu sự kiện gốc, thay vì ngụy trang thành lần replay của event cũ.
+Never mutate `eventId` merely to bypass a consumer's idempotency filter. If edits **alter business meaning**, emit a new compensating/corrective event under an explicit contract referencing the original event rather than disguising it as a replay of the old event.
 
-### 5.4. SHA-256 là fingerprint, không phải bằng chứng quyền
+### 5.4. SHA-256 Is a Fingerprint, Not Proof of Authorization
 
-`SHA-256(body)` có thể phát hiện body đã thay đổi so với bản được duyệt. Nhưng hash:
+`SHA-256(body)` detects payload tampering relative to what was approved. However, a hash:
 
-- Không chứng minh ai phê duyệt.
-- Không thay cho chữ ký hoặc kiểm soát quyền DB.
-- Không tự giải thích meaning của JSON.
-- Có thể giống nhau cho hai sự kiện khác nhau nếu body giống nhau; cần ghép `eventId` và nguồn.
+- Does not prove who approved it.
+- Does not replace signatures or DB access controls.
+- Does not explain JSON semantics.
+- Could match two distinct events sharing identical bodies—pair it with `eventId` and source queue.
 
-Nên kết hợp hash với **approval, authentication, append-only audit và event identity**.
+Pair hashes with **approvals, authentication, append-only audits, and event identity**.
 
-## 6. Phê duyệt và phạm vi replay
+## 6. Replay Approval and Scope
 
-### 6.1. Một replay request phải đủ cụ thể
+### 6.1. A Replay Request Must Be Specific
 
-Ví dụ một yêu cầu:
+Sample request:
 
 ```json
 {
   "replayRequestId": "9439c28b-4d5e-4300-9f82-38888b35505e",
-  "reason": "Billing consumer đã hỗ trợ schemaVersion=2",
+  "reason": "Billing consumer now supports schemaVersion=2",
   "sourceVhost": "rabbitmq_lab",
   "sourceQueue": "lab.replay.parking",
   "eventIds": ["evt-order-9001-created"],
   "targetExchange": "lab.replay.main",
   "targetRoutingKey": "order.created",
-  "expectedPayloadSha256": "<64 ký tự hex của body đã kiểm>",
+  "expectedPayloadSha256": "<64-char hex digest of verified body>",
   "maxMessages": 1,
   "maxAttempts": 2,
   "ratePerSecond": 1,
@@ -321,40 +321,40 @@ Ví dụ một yêu cầu:
 }
 ```
 
-Giá trị `expectedPayloadSha256` ở đây là **mô tả dạng dữ liệu**, không phải hash thực tế. Trong SQL/Java lab sau, chúng ta dùng fingerprint SHA-256 cụ thể được tính từ message body và điền vào yêu cầu trước khi phát lại.
+`expectedPayloadSha256` here is a **schema placeholder**, not a real digest. In the SQL/Java lab below, compute the concrete SHA-256 fingerprint from the message body and populate the request before replaying.
 
-### 6.2. Phân vai
+### 6.2. Separation of Roles
 
-| Vai trò | Được làm | Không nên mặc định được làm |
+| Role | Permitted | Must NOT Do by Default |
 |---|---|---|
-| **Viewer/Analyst** | Xem metadata, error category, thống kê | Đọc raw PII nếu chưa có quyền |
-| **Business owner** | Quyết định message còn cần áp dụng không | Tự bỏ qua kiểm soát security |
-| **Approver** | Phê duyệt IDs, target, số lượng, deadline | Sửa log audit để che dấu kết quả |
-| **Executor** | Chạy phiên replay nằm trong phạm vi được duyệt | Đổi target rộng hơn hoặc tăng quota tùy ý |
-| **SRE/Security** | Giám sát broker, ACL, policy và incident | Dùng tài khoản `administrator` cho mọi consumer |
-| **Reconciliation worker** | Đối chiếu kết quả không rõ và business state | Tự replay không cần approval khi thấy timeout |
+| **Viewer / Analyst** | View metadata, error categories, aggregate stats | Read raw PII without authorization |
+| **Business owner** | Decide whether events still require application | Override security controls unilaterally |
+| **Approver** | Approve IDs, destination, quotas, deadlines | Alter audit logs to hide outcomes |
+| **Executor** | Run replay within approved boundaries | Widen destinations or raise quotas arbitrarily |
+| **SRE / Security** | Monitor broker, ACLs, policies, incidents | Grant `administrator` access to routine consumers |
+| **Reconciliation worker** | Reconcile UNKNOWN states against business DB | Re-publish autonomously without approval on timeout |
 
-Với dữ liệu tài chính/nhạy cảm, nên tách **người đề xuất** và **người phê duyệt**. Với dữ liệu ít rủi ro có thể giảm số bước nhưng vẫn cần một nguồn quyền và audit có thể truy xuất.
+For financial/sensitive data, separate **requester** and **approver**. Lower-risk domains may streamline steps while still retaining an authoritative approver and traceable audit trail.
 
-### 6.3. Điều kiện dừng phiên replay
+### 6.3. Replay Stop Conditions
 
-Dừng/pause tự động nếu:
+Automatically halt/pause if:
 
-- Hết thời gian cho phép, vượt số lượng hoặc attempt budget.
-- Consumer downstream lỗi tiếp hoặc tỷ lệ quay lại parking vượt ngưỡng.
-- Database/API downstream báo quá tải, p95 latency tăng mạnh.
-- Publisher confirm NACK/timeout liên tiếp hoặc returns tăng.
-- DLX/main binding thay đổi so với manifest đã duyệt.
-- Phát hiện event ID/payload hash không khớp.
-- Tài khoản executor mất quyền, approval bị thu hồi hoặc policy đổi.
+- Approval window expires, or message/attempt budgets run out.
+- Downstream consumers fail again or re-parking rate exceeds threshold.
+- Downstream DB/APIs overload or p95 latency spikes.
+- Consecutive publisher confirm NACKs/timeouts or `basic.return` spikes occur.
+- DLX/main bindings drift from the approved manifest.
+- An event ID or payload hash mismatch appears.
+- Executor credentials lose privileges, approval is revoked, or policy shifts.
 
-**Không coi “đã nhấn Start” là ủy quyền vô hạn để tự replay tới khi queue trống.**
+**Never treat “clicking Start” as blanket authority to replay until the queue hits zero.**
 
-## 7. Audit ledger bền vững
+## 7. Durable Audit Ledger
 
-Một log `System.out.println("replayed")` không đủ: process có thể crash, file log có thể bị xoay/xóa, và không chứng minh ai phê duyệt. Mẫu tối thiểu gồm **ba bảng**: request, attempt và append-only audit events.
+`System.out.println("replayed")` is inadequate: processes crash, log files rotate/delete, and console output proves no approval chain. A minimal schema uses **three tables**: requests, attempts, and append-only audit events.
 
-### 7.1. PostgreSQL DDL cho request
+### 7.1. PostgreSQL DDL for Requests
 
 ```sql
 CREATE TABLE replay_requests (
@@ -385,9 +385,9 @@ CREATE INDEX replay_requests_active
     ON replay_requests (status, expires_at);
 ```
 
-Một `replayRequestId` có thể chỉ cho phép **một event** trong mẫu tối giản. Với batch lớn, tạo `replay_request_items(request_id,event_id,hash,state)` để duyệt manifest từng message, thay vì ghi một regex quá rộng và chấp nhận mọi body.
+A single `replayRequestId` can scope **one event** in this minimal design. For batches, introduce `replay_request_items(request_id,event_id,hash,state)` to approve an explicit per-message manifest rather than matching broad regexes over arbitrary bodies.
 
-### 7.2. Bảng attempts
+### 7.2. Attempts Table
 
 ```sql
 CREATE TABLE replay_attempts (
@@ -412,9 +412,9 @@ CREATE INDEX replay_attempts_request
     ON replay_attempts(request_id, started_at);
 ```
 
-`outcome=ACK_SENT` là **lời ghi ứng dụng đã yêu cầu ACK source**, không phải một consumer-ACK confirm từ RabbitMQ: giao thức không có xác nhận riêng rằng broker đã xử lý `basic.ack`. Nếu ACK mất, original parking message có thể redeliver.
+`outcome=ACK_SENT` records **that the application issued source ACK**, not a RabbitMQ consumer-ACK receipt: AMQP has no confirmation packet saying the broker processed `basic.ack`. If that ACK is lost, the original parking message may redeliver.
 
-### 7.3. Append-only audit events
+### 7.3. Append-Only Audit Events
 
 ```sql
 CREATE TABLE replay_audit_events (
@@ -433,13 +433,13 @@ CREATE INDEX replay_audit_event_lookup
     ON replay_audit_events (event_id, event_time);
 ```
 
-Các actions nên gồm `REQUESTED`, `VALIDATED`, `APPROVED`, `CLAIMED`, `PUBLISH_SENT`, `TARGET_RETURNED`, `TARGET_CONFIRMED`, `SOURCE_ACK_SENT`, `PUBLISH_UNKNOWN`, `BUSINESS_APPLIED`, `CANCELLED`, `RECONCILED`. Khi event bị hủy/đánh dấu không replay, **cũng phải có lý do và actor**.
+Actions should cover `REQUESTED`, `VALIDATED`, `APPROVED`, `CLAIMED`, `PUBLISH_SENT`, `TARGET_RETURNED`, `TARGET_CONFIRMED`, `SOURCE_ACK_SENT`, `PUBLISH_UNKNOWN`, `BUSINESS_APPLIED`, `CANCELLED`, and `RECONCILED`. When events are cancelled or marked do-not-replay, **record the reason and actor too**.
 
-Để có lịch sử thực sự bất biến, hãy cấp DB role executor quyền **INSERT/SELECT** cần thiết, không cho `UPDATE/DELETE` trên audit table; quản lý retention, backup và quyền admin riêng. Tên `append-only` trong thiết kế **không tự tạo bảo đảm bất biến** nếu mọi tài khoản có quyền xóa bảng.
+For genuine immutability, grant the executor DB role only **`INSERT`/`SELECT`** without `UPDATE`/`DELETE` on the audit table, separating retention, backups, and DBA administration. Calling a table “append-only” guarantees nothing if every application role can delete rows.
 
-### 7.4. Audit không đồng nghĩa sao chép body
+### 7.4. Auditing Does Not Mean Copying Raw Bodies
 
-Ví dụ một row `details`:
+Sample `details` JSON:
 
 ```json
 {
@@ -454,50 +454,50 @@ Ví dụ một row `details`:
 }
 ```
 
-Không lưu mật khẩu, JWT, PII hoặc raw payload tùy tiện trong `details`. Nếu cần raw body để điều tra, giữ **object reference được mã hóa/kiểm soát quyền và retention** thay vì copy vào mọi audit row.
+Never store passwords, JWTs, PII, or raw payloads casually in `details`. If forensic bodies must be kept, retain an **encrypted, access-controlled object reference with retention policies** instead of duplicating raw payloads across audit rows.
 
-## 8. State machine của một replay request
+## 8. Replay Request State Machine
 
-Một yêu cầu không nên có trạng thái `DONE` ngay sau khi gọi `basicPublish`.
+A request must never transition to `DONE` immediately upon calling `basicPublish`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> APPROVED: reviewer ký duyệt
-    DRAFT --> CANCELLED: không đủ điều kiện
-    APPROVED --> IN_PROGRESS: claim atomically
-    IN_PROGRESS --> TARGET_CONFIRMED: confirms ACK + không returned
+    DRAFT --> APPROVED: reviewer approves
+    DRAFT --> CANCELLED: ineligible
+    APPROVED --> IN_PROGRESS: atomic claim
+    IN_PROGRESS --> TARGET_CONFIRMED: confirm ACK + not returned
     IN_PROGRESS --> UNKNOWN: timeout / connection lost
     IN_PROGRESS --> NEEDS_REVIEW: payload/routing/approval mismatch
-    TARGET_CONFIRMED --> ACK_SENT: client gửi ACK parking
-    TARGET_CONFIRMED --> UNKNOWN: chưa biết đã ACK parking chưa
-    ACK_SENT --> RECONCILED: đối chiếu queue + business state
-    UNKNOWN --> NEEDS_REVIEW: đối soát yêu cầu
-    NEEDS_REVIEW --> APPROVED: reviewer duyệt thử lại
-    APPROVED --> CANCELLED: hết hạn/thu hồi
+    TARGET_CONFIRMED --> ACK_SENT: client sends parking ACK
+    TARGET_CONFIRMED --> UNKNOWN: unsure whether parking ACK succeeded
+    ACK_SENT --> RECONCILED: queue + business state verified
+    UNKNOWN --> NEEDS_REVIEW: reconciliation required
+    NEEDS_REVIEW --> APPROVED: reviewer authorizes retry
+    APPROVED --> CANCELLED: expired / revoked
     RECONCILED --> [*]
     CANCELLED --> [*]
 ```
 
-### 8.1. Ý nghĩa các trạng thái
+### 8.1. Meaning of Each State
 
-| Status | Điều đã biết | Bước tiếp theo |
+| Status | What Is Known | Next Step |
 |---|---|---|
-| `DRAFT` | Chưa được cấp quyền | Review, validate, phê duyệt hoặc hủy |
-| `APPROVED` | Được replay trong hạn mức | Chọn executor, dry-run/canary |
-| `IN_PROGRESS` | Có worker đã claim, attempt đang mở | Không cho worker khác chạy đồng thời |
-| `TARGET_CONFIRMED` | Broker confirm ACK, không nhận mandatory return cho attempt đó | Ghi audit bền vững rồi mới ACK parking |
-| `ACK_SENT` | Client đã gửi ACK parking | Đối soát; ACK có thể mất, không gọi là exact success |
-| `UNKNOWN` | Không xác định đích đã nhận/ACK parking chưa | Dừng auto retry, reconciliation |
-| `NEEDS_REVIEW` | Không hợp lệ, conflict hoặc cần quyết định người | Giữ/quản lý message cách ly |
-| `CANCELLED` | Không còn hiệu lực replay | Không publish thêm |
-| `RECONCILED` | Có bằng chứng hậu kiểm về tình trạng source/target/business | Đóng request với reason và actor |
+| `DRAFT` | Not yet authorized | Review, validate, approve, or cancel |
+| `APPROVED` | Authorized within bounds | Assign executor, dry-run/canary |
+| `IN_PROGRESS` | Claimed by a worker; attempt open | Block concurrent claims by other workers |
+| `TARGET_CONFIRMED` | Broker confirm ACK received with zero mandatory return for this attempt | Persist audit durably before ACKing parking |
+| `ACK_SENT` | Client transmitted parking ACK | Reconcile; ACK can still be lost, not final proof |
+| `UNKNOWN` | Uncertain whether destination received or parking ACKed | Stop auto-retry; enter reconciliation |
+| `NEEDS_REVIEW` | Validation failure, conflict, or human decision needed | Keep message quarantined cleanly |
+| `CANCELLED` | Replay authorization void | Do not publish further |
+| `RECONCILED` | Post-verification evidence obtained for source/target/business | Close request with actor and reason |
 
-Với batch, trạng thái `RECONCILED` của request phải tổng hợp **từng item**; không thể coi cả batch xong vì 99/100 publishes confirmed.
+For batches, request-level `RECONCILED` must aggregate **every item**; never mark a batch done merely because 99/100 publishes confirmed.
 
-### 8.2. Claim phải bền vững và không trùng worker
+### 8.2. Claims Must Be Durable and Race-Free
 
-Ví dụ transaction PostgreSQL:
+PostgreSQL transaction example:
 
 ```sql
 BEGIN;
@@ -507,9 +507,9 @@ FROM replay_requests
 WHERE request_id = :request_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra:
+-- Application checks:
 -- status = 'APPROVED', expires_at > now(),
--- attempts_used < max_attempts, approver hợp lệ.
+-- attempts_used < max_attempts, valid approver.
 
 UPDATE replay_requests
 SET status = 'IN_PROGRESS',
@@ -520,19 +520,19 @@ WHERE request_id = :request_id
   AND expires_at > now()
   AND attempts_used < max_attempts;
 
--- Require affected rows = 1; cùng transaction:
+-- Require affected rows = 1; in same transaction:
 -- INSERT replay_attempts(STARTED)
 -- INSERT replay_audit_events(CLAIMED)
 COMMIT;
 ```
 
-Đây là **pseudocode SQL transaction** có placeholder `:request_id`; `BEGIN/COMMIT` do service/JDBC quản lý. Không giữ một PostgreSQL row lock suốt thời gian RabbitMQ publish có thể bị timeout; claim atomically rồi thả DB transaction, sau đó mới publish.
+This is **SQL transaction pseudocode** using placeholder `:request_id`; `BEGIN`/`COMMIT` are managed by service/JDBC code. Never hold a PostgreSQL row lock open across RabbitMQ publish timeouts; claim atomically, release the DB transaction, and then publish.
 
-**Quan trọng:** nếu worker chết khi request vẫn `IN_PROGRESS`, **không tự động đổi lại `APPROVED` và publish tiếp chỉ vì lease timeout**. Lease expiry chỉ đánh dấu **cần reconciliation**: lần publish cũ có thể đã đến target, nhưng worker crash trước khi ghi receipt.
+**Critical:** if a worker crashes while a request sits in `IN_PROGRESS`, **never automatically flip it back to `APPROVED` and re-publish on lease timeout**. Lease expiry signals **reconciliation needed**: the prior attempt may already have reached the target before the crash prevented recording the receipt.
 
-### 8.3. Audit sự kiện theo đúng thứ tự
+### 8.3. Chronological Event Audit
 
-Một attempt điển hình:
+Typical attempt timeline:
 
 ```text
 2026-11-28T10:00:00Z  APPROVED            req=R by=reviewer
@@ -545,22 +545,22 @@ Một attempt điển hình:
 2026-11-28T10:02:10Z  RECONCILED          owner closes request
 ```
 
-Đây là một **timeline minh họa**, không phải log thực đo. Trong thực tế `SOURCE_ACK_SENT` có thể có mà `BUSINESS_APPLIED` chưa có, hoặc `TARGET_CONFIRMED` có nhưng client chưa ACK parking vì crash.
+This is an **illustrative timeline**, not live logs. In practice, `SOURCE_ACK_SENT` can happen while `BUSINESS_APPLIED` hasn't, or `TARGET_CONFIRMED` can persist while the client crashes before ACKing parking.
 
-## 9. Publish lại an toàn: confirms, returns, ACK và các khe hở
+## 9. Safe Republishing: Confirms, Returns, ACKs, and Failure Gaps
 
-### 9.1. Quy tắc tối thiểu
+### 9.1. Minimum Protocol Rules
 
-Khi một worker manual-consume parking:
+When a worker manually consumes from parking:
 
-1. Nhận delivery với `autoAck=false` trên **source channel**.
-2. Validate event ID, hash, schema, approval và target allowlist.
-3. Ghi `CLAIMED/PUBLISH_INTENT` bền vững.
-4. Publish **message mới** tới target exchange bằng **publisher channel riêng**, `confirmSelect()` và `mandatory=true`.
-5. Kiểm tra `basic.return` nếu message **không route tới queue nào**; chờ confirm ACK/NACK/timeout.
-6. Nếu target confirm ACK và không returned, **ghi `TARGET_CONFIRMED` bền vững**.
-7. Gửi `basicAck` đúng tag trên **source channel**.
-8. Ghi `SOURCE_ACK_SENT`, thực hiện hậu kiểm với business outcome.
+1. Receive delivery with `autoAck=false` on the **source channel**.
+2. Validate event ID, hash, schema, approval, and target allowlist.
+3. Persist `CLAIMED`/`PUBLISH_INTENT` durably.
+4. Publish **new message** to target exchange on a **separate publisher channel** with `confirmSelect()` and `mandatory=true`.
+5. Monitor `basic.return` for **unroutable publishes**; wait for confirm ACK/NACK/timeout.
+6. On target confirm ACK with zero returns, **persist `TARGET_CONFIRMED` durably**.
+7. Send `basicAck` for the exact tag on the **source channel**.
+8. Record `SOURCE_ACK_SENT` and later reconcile against business outcomes.
 
 ```mermaid
 sequenceDiagram
@@ -574,160 +574,160 @@ sequenceDiagram
     S-->>R: basic.get / delivery, autoAck=false
     R->>R: Validate eventId/hash/schema/route
     R->>P: basic.publish(mandatory=true)
-    P->>X: Publish mới
+    P->>X: Fresh publish
     X-->>W: Route
     W-->>P: Broker confirms (via channel)
-    P-->>R: ACK + không có return
+    P-->>R: ACK + no return
     R->>DB: Audit TARGET_CONFIRMED (commit)
     R->>S: basic.ack(originalTag,false)
     R->>DB: Audit SOURCE_ACK_SENT
 ```
 
-**Lưu ý:** các mũi tên từ queue tới publisher channel trong sơ đồ là minh họa cho luồng xác nhận broker, không biểu diễn chính xác từng packet AMQP.
+**Note:** arrows from the work queue back to the publisher channel conceptually illustrate broker confirmation flow rather than exact wire-level AMQP frames.
 
-### 9.2. `mandatory=true` và publisher confirm giải quyết hai câu hỏi khác nhau
+### 9.2. `mandatory=true` and Publisher Confirms Answer Different Questions
 
-- **`mandatory=true` + `basic.return`:** phát hiện publish không route tới **bất kỳ queue nào** theo semantics broker.
-- **Publisher confirm:** cho biết broker đã ACK/NACK publish trên channel.
+- **`mandatory=true` + `basic.return`:** detects publishes that route to **zero queues** per broker rules.
+- **Publisher confirm:** tells whether the broker ACKed/NACKed the publish on the channel.
 
-**Confirm ACK không đồng nghĩa routed đến đúng tất cả queue bạn mong muốn.** Ví dụ exchange topic có binding tới Analytics nhưng Billing binding bị thiếu: message vẫn route tới Analytics; có thể không `basic.return`. Vì vậy approved destination còn cần **kiểm thử topology/binding và consumer group nhận đúng**.
+**Confirm ACK does not guarantee routing reached every expected queue.** For instance, if a topic exchange binds Analytics yet lacks Billing's binding, the message still routes to Analytics with zero `basic.return`. Approved destinations therefore still need **topology/binding checks and consumer-group verification**.
 
-### 9.3. Vì sao không ACK parking trước publish?
+### 9.3. Why Never ACK Parking Before Publishing?
 
 ```text
-Sai:
+Wrong:
   basicAck(parkingTag)
   basicPublish(mainExchange, event)
-  ... publisher channel mất kết nối
+  ... publisher channel drops connection
 ```
 
-Message đã rời parking nhưng publish mới chưa chắc đến target. Đây là lỗi **at-most-once replay do ứng dụng tự tạo**.
+The message already vanished from parking while the new publish may never have arrived at the target—an **application-created at-most-once replay bug**.
 
-### 9.4. Vì sao publish rồi ACK chưa tạo exactly-once?
+### 9.4. Why Publish-Then-ACK Still Does Not Create Exactly-Once
 
 ```text
-Publish tới main thành công, broker confirm ACK
+Publish to main succeeds, broker confirms ACK
     ↓
-Worker crash trước khi ACK parking
+Worker crashes before ACKing parking
     ↓
-Original parking delivery được requeue/redeliver
+Original parking delivery requeues / redelivers
     ↓
-Worker retry publish cùng event
+Next worker retries publishing the same event
     ↓
-Main work queue có thể nhận hai bản của cùng eventId
+Main work queue can receive two copies of the same eventId
 ```
 
-Vì RabbitMQ publisher confirms và consumer acknowledgements **không tạo transaction nguyên tử cùng PostgreSQL audit**, replay cần **idempotent downstream**. Đừng xử lý sự cố bằng cách tự tạo `eventId` mới ở attempt thứ hai, vì như vậy consumer có thể coi đó là một business event mới.
+Because RabbitMQ publisher confirms and consumer ACKs **do not share an atomic transaction with PostgreSQL audits**, replay requires **idempotent downstream consumers**. Never work around this by generating a new `eventId` on the second attempt, which tricks consumers into treating it as a brand-new business event.
 
-### 9.5. Thời điểm crash và hành động đúng
+### 9.5. Crash Timing and Safe Actions
 
-| Điểm crash/lỗi | Tình trạng có thể xảy ra | Hành động an toàn |
+| Crash / Failure Point | Possible State | Safe Action |
 |---|---|---|
-| Trước claim DB | Chưa có attempt | Có thể xét request còn hiệu lực |
-| Sau claim, trước lấy parking | Request `IN_PROGRESS`; message còn trong parking | Reconcile/đánh dấu chưa publish trước khi cấp phép lại |
-| Sau nhận parking, trước publish | Chưa có publish; delivery sẽ requeue nếu channel đóng | Ghi UNKNOWN nếu chưa chứng minh được trạng thái |
-| Sau `basicPublish`, trước confirm | Đích **có thể đã nhận** | Không ACK source; ghi `UNKNOWN` và đối soát |
-| Confirm NACK | Broker không xác nhận publish thành công | Không ACK source; retry theo policy sau khi điều tra |
-| Mandatory return | Không route tới queue nào | Không ACK source, sửa binding/target |
-| Confirm ACK, DB ghi `TARGET_CONFIRMED` thất bại | Đích có thể đã nhận, audit thiếu receipt | Không ACK source; ưu tiên reconciliation, có thể duplicate khi thử lại |
-| Sau DB `TARGET_CONFIRMED`, trước ACK parking | Đích đã có publish confirm, parking còn | Không tự coi là DONE; replay lại có thể duplicate |
-| Sau gửi ACK parking, trước audit `ACK_SENT` | ACK có thể đã được broker nhận | Hậu kiểm; không sửa audit giả `ACK_SENT` |
-| Sau ACK parking, downstream lỗi | Message có thể dead-letter lại ở work queue | Theo dõi business result/DLQ, không coi publish là applied |
-| Business DB commit, consumer ACK work mất | Event có thể redeliver | Unique key/idempotency phải chống side effect trùng |
+| Before DB claim | No attempt started | Request remains eligible if valid |
+| After claim, before fetching parking | Request `IN_PROGRESS`; item still in parking | Reconcile / verify unpublished before re-authorizing |
+| After fetching parking, before publish | Unpublished; delivery requeues on channel close | Mark `UNKNOWN` unless state proven |
+| After `basicPublish`, before confirm | Target **may already hold message** | Never ACK source; record `UNKNOWN` and reconcile |
+| Confirm NACK | Broker did not confirm acceptance | Never ACK source; investigate then retry per policy |
+| Mandatory return | Routed to zero queues | Never ACK source; fix binding/target |
+| Confirm ACK, yet DB fails writing `TARGET_CONFIRMED` | Target likely received it; audit lacks receipt | Never ACK source; prioritize reconciliation (duplicates possible on retry) |
+| After DB `TARGET_CONFIRMED`, before parking ACK | Target confirmed; parking copy remains | Do not call `DONE`; retrying can duplicate |
+| After sending parking ACK, before writing `ACK_SENT` | Broker may have applied ACK | Post-verify; never forge `ACK_SENT` retroactively |
+| After parking ACK, downstream fails | Message may DLX again off work queue | Track business outcome/DLQ; publish != applied |
+| Business DB commits, work consumer ACK lost | Redelivery possible | Unique keys / idempotency block duplicate effects |
 
-**Từ khóa `UNKNOWN` phải là trạng thái được phép tồn tại.** Khi không thể xác minh một thao tác AMQP đã được broker nhận hay chưa, **không tự suy diễn thành FAILED hoặc SUCCESS** để chạy lại ngay.
+**`UNKNOWN` must be treated as a first-class state.** Whenever an AMQP outcome cannot be verified, **never guess `FAILED` or `SUCCESS`** just to auto-retry immediately.
 
-### 9.6. Không nhầm các ACK
+### 9.6. Do Not Confuse the Different ACKs
 
-| ACK | Nơi phát sinh | Xác nhận điều gì? |
+| ACK | Where It Originates | What It Confirms |
 |---|---|---|
-| Publisher confirm của replay | Broker → publisher channel của replay worker | Lần publish mới đã được broker xử lý theo confirms |
-| Consumer `basicAck` của parking | Replay worker → source channel | Message gốc ở parking được xác nhận hoàn tất delivery |
-| Consumer `basicAck` của work | Business consumer → work channel | Business consumer xác nhận delivery ở queue đích |
-| ACK internal của quorum DLX | Broker nội bộ khi dead-letter từ quorum source | Chặng broker dead-letter được xác nhận, **khác client replay** |
+| Replay publisher confirm | Broker → replay worker's publisher channel | New publish handled by broker per confirm semantics |
+| Parking consumer `basicAck` | Replay worker → source channel | Original parking delivery marked complete |
+| Work consumer `basicAck` | Business consumer → work channel | Business consumer settled delivery on target queue |
+| Quorum DLX internal ACK | Internal broker transfer from quorum source | Dead-letter hop confirmed, **distinct from client replay** |
 
-**Replay thủ công bằng client không kế thừa native quorum at-least-once dead-letter strategy**. Đó là một publisher mới của ứng dụng, với ranh giới trách nhiệm riêng.
+**Client-driven manual replay does not inherit quorum native at-least-once dead-lettering.** It acts as a fresh application publisher with its own failure boundaries.
 
-## 10. Điều tiết tải, canary, thứ tự và chính sách dừng
+## 10. Throttling, Canaries, Ordering, and Stop Policies
 
-### 10.1. Canary trước batch
+### 10.1. Canary Before Full Batch
 
-Một phiên replay có 10.000 message không nên publish 10.000 message trong một vòng lặp ngay khi được duyệt. Ví dụ rollout:
+A 10,000-message replay must never loop over all 10,000 immediately upon approval. Staged rollout example:
 
 ```text
 Phase 0 — Dry-run:
-  kiểm tra toàn bộ manifest (không side effects)
+  validate entire manifest (zero side effects)
 
 Phase 1 — Canary 5 events:
-  1 msg/s, concurrency=1, quan sát business outcomes
+  1 msg/s, concurrency=1, verify business outcomes
 
 Phase 2 — Small batch 100:
-  5 msg/s, concurrency=2, đo returns/acks/latency/DLQ
+  5 msg/s, concurrency=2, monitor returns/acks/latency/DLQ
 
-Phase 3 — Remaining eligible:
-  tăng dần theo capacity và giới hạn được duyệt
+Phase 3 — Remaining eligible items:
+  ramp gradually within approved capacity and quotas
 
 Phase 4 — Reconcile:
-  đối soát từng event, xử lý UNKNOWN, đóng request
+  verify every event, resolve UNKNOWNs, close request
 ```
 
-Các con số là **ví dụ**, không phải khuyến nghị chung cho mọi RabbitMQ/DB. Hệ thống thanh toán có thể cần từng event một với xác minh theo orderId.
+These numbers are **illustrative**, not universal RabbitMQ/DB recommendations. Payment workflows may demand one-by-one execution with per-`orderId` checks.
 
-### 10.2. Replay làm tăng tải thật
+### 10.2. Replay Adds Real Production Load
 
-Nếu main queue đang nhận 500 event/s từ publisher bình thường và consumer xử lý tối đa 550 event/s, replay thêm 100 event/s có thể khiến backlog tăng:
+If the main queue receives 500 events/s normally and consumers top out at 550 events/s, replaying 100 extra events/s drives queue growth:
 
 \[
-\Delta backlog \approx 500 + 100 - 550 = 50\ \text{event/giây}
+\Delta backlog \approx 500 + 100 - 550 = 50\ \text{events/sec}
 \]
 
-Tốc độ publish replay phải tính trên **headroom còn lại** của consumer/DB/API, không chỉ trên tốc độ RabbitMQ nhận publish. Cần giám sát ready/unacked, p95 DB latency, connection pool, retries, disk/memory alarms và số event lại quay về DLQ.
+Pace replay publish rates against **remaining downstream headroom** (consumers, DB, APIs)—not merely RabbitMQ ingestion speed. Monitor Ready/Unacked counts, DB p95 latency, connection pools, retries, disk/memory alarms, and re-park rates.
 
-### 10.3. Thứ tự replay không mặc nhiên là thứ tự nghiệp vụ
+### 10.3. Parking Queue Order Is Not Automatically Business Order
 
-Message trong parking có thể được dead-letter theo thứ tự khác với thứ tự xuất hiện trong main queue vì concurrency, retry, TTL và requeue.
+Messages in parking can arrive out of original main-queue order due to concurrency, retries, TTLs, and requeues:
 
 ```text
 Order ord-1:
-  seq=3 vào parking trước
-  seq=2 vào parking sau
+  seq=3 entered parking first
+  seq=2 entered parking later
 
-Replay theo thứ tự queue parking:
-  seq=3 → seq=2 (sai quan hệ nhân quả)
+Replaying in parking queue order:
+  seq=3 → seq=2 (breaks causality)
 ```
 
-Nếu event có phụ thuộc, cần:
+For dependent events:
 
-- `aggregateId` và `sequence/version` do nguồn có thẩm quyền cấp.
-- Gom theo khóa nghiệp vụ, sắp đúng causal order hoặc buffer gap.
-- Không replay seq=3 khi seq=2 chưa được xử lý nếu contract yêu cầu.
-- Dùng idempotent versioned updates cho snapshot, nhưng không bỏ các delta không giao hoán.
+- Carry authoritative `aggregateId` and `sequence`/`version`.
+- Group by business key, sort in causal order, or buffer gaps.
+- Never replay `seq=3` ahead of `seq=2` if the contract forbids gaps.
+- Versioned idempotent upserts work for snapshots, never for non-commutative deltas.
 
-**Single Active Consumer hoặc prefetch=1 không sửa thứ tự payload đã sai trước khi replay**.
+**Single Active Consumer or `prefetch=1` cannot fix order already scrambled inside parking prior to replay.**
 
-### 10.4. Khi nào tự động pause?
+### 10.4. When to Auto-Pause
 
-Ví dụ ngưỡng:
+Sample stop thresholds:
 
-- Target return > 0 trong canary.
-- Nhiều confirm timeout liên tiếp.
-- Business consumer error rate > 2% trong 5 phút.
-- Độ trễ DB p95 gấp 3 lần baseline.
-- Parking queue nhận lại nhiều event vừa replay.
-- Số item `UNKNOWN` vượt mức operator kiểm soát.
+- Target `basic.return` > 0 during canary.
+- Consecutive publisher confirm timeouts.
+- Business consumer error rate > 2% over 5 minutes.
+- DB p95 latency triples baseline.
+- Newly replayed events bounce right back into parking.
+- `UNKNOWN` items exceed operator reconciliation capacity.
 
-Các ngưỡng phải được phê duyệt theo SLO/đặc thù nghiệp vụ. Khi pause, không được xóa audit hoặc tự ACK những message còn ở parking.
+Thresholds must reflect domain SLOs. Pausing must never delete audits or prematurely ACK remaining parking items.
 
-## 11. Thiết kế topology cho replay có kiểm soát
+## 11. Topology Design for Controlled Replay
 
-Để thực hành an toàn, chia nguồn lỗi và nơi xử lý bình thường:
+To practice safely, separate failure storage from normal processing:
 
 ```mermaid
 flowchart LR
     P["Lab publisher"] --> X{"lab.replay.main<br/>direct"}
     X --> W[("lab.replay.work")]
     W --> C["Business consumer"]
-    C -->|"Lỗi vĩnh viễn: reject false"| W
+    C -->|"Permanent error: reject(false)"| W
     W --> D{"lab.replay.dlx<br/>direct"}
     D --> Q[("lab.replay.parking")]
     Q --> I["Review / approval"]
@@ -737,33 +737,33 @@ flowchart LR
     X --> C
 ```
 
-### 11.1. DLX/parking tách biệt với retry queue tự động
+### 11.1. Separate DLX/Parking from Automatic Retry Queues
 
-Trong một hệ thống lớn có thể có:
+Larger systems often separate tiers:
 
 ```text
 Main exchange → Work queue
                     │
                     ├─ transient failure → Retry delay queues / scheduler
                     │                           │
-                    │                           └─ quay lại Work (giới hạn)
+                    │                           └─ returns to Work (bounded)
                     │
                     └─ permanent / exhausted → Parking DLQ
                                                   │
                                                   └─ manual approved replay
 ```
 
-Nếu retry TTL được thiết kế Work → Retry → Work, phải xác định max attempts/deadline để tránh vòng lặp vô hạn. **Parking** là nhánh cần quyết định của con người hoặc quy tắc có audit, không phải một queue tự động quay lại work ngay khi hết TTL.
+If TTL retries loop `Work → Retry → Work`, bound `maxAttempts`/deadlines to stop infinite loops. **Parking** requires human or audited policy approval—never auto-expiry back to work.
 
-### 11.2. Vấn đề broker dead-letter transfer guarantee
+### 11.2. Broker Dead-Letter Transfer Guarantees
 
-Message đi từ Work tới Parking qua **DLX nội bộ của RabbitMQ**. Với classic source, chuyển nội bộ thường **at-most-once**, có thể mất nếu DLX/target không sẵn sàng. Với **quorum source**, có thể chọn **at-least-once dead lettering** nếu đủ prerequisites như `dead-letter-strategy=at-least-once`, `overflow=reject-publish` và broker hỗ trợ.
+Messages move from Work to Parking via **internal RabbitMQ DLX**. On classic sources, that transfer is **at-most-once**, risking loss if the DLX/target fails. On **quorum sources**, you can enable **at-least-once dead-lettering** when prerequisites hold (`dead-letter-strategy=at-least-once`, `overflow=reject-publish`, version support).
 
-Nhưng **replay từ Parking về Work bằng code Java/Spring là một lần publish mới của ứng dụng**, không tự được bảo vệ bởi cơ chế internal DLX. Nó cần **publisher confirms, returns, source manual ACK và idempotency** như phần 9.
+However, **replaying from Parking back to Work via Java/Spring code is a fresh application publish**—not covered by internal DLX mechanics. It demands **publisher confirms, returns, manual source ACK, and idempotency** per section 9.
 
-### 11.3. Đích phê duyệt phải rõ ở cấp business consumer
+### 11.3. Target Must Be Clear per Business Consumer Group
 
-Nếu main exchange có binding tới nhiều queue:
+If the main exchange fans out to multiple queues:
 
 ```text
 Main exchange
@@ -772,19 +772,19 @@ Main exchange
   └─ work.notification
 ```
 
-Replay một event cũ vào main exchange có thể khiến **cả ba consumer groups** nhận lại, kể cả khi chỉ Billing từng thất bại. Đây là một rủi ro tác dụng phụ quan trọng.
+Replaying old events to the main exchange delivers them again to **all three consumer groups**, even if only Billing failed—a major side-effect risk.
 
-Tùy hợp đồng, có thể chọn:
+Depending on your contract:
 
-1. Phát lại vào **exchange chuyên dụng** chỉ định tuyến tới Billing work queue.
-2. Dùng routing key/replay binding được cấp phép riêng để chỉ tới nhóm cần xử lý.
-3. Nếu phải broadcast lại toàn bộ, lấy **phê duyệt của các owner liên quan** và đảm bảo mỗi consumer idempotent.
+1. Publish to a **dedicated replay exchange** bound solely to Billing's work queue.
+2. Use a dedicated authorized replay routing key/binding targeting only the affected group.
+3. If broadcasting is unavoidable, obtain **sign-off from all affected owners** and verify every consumer group is idempotent.
 
-Không trực tiếp publish vào **default exchange** chỉ vì biết tên queue, trừ khi đội vận hành đã phê duyệt topology đó. Việc phát vào một đích “đúng queue” nhưng bỏ qua cơ chế kiểm soát của service có thể phá routing contract.
+Never publish directly to the **default exchange** simply because you know a queue name unless operations approved that topology—bypassing service exchanges can violate routing contracts.
 
-## 12. Java Client lab — tạo một message cách ly có nguồn gốc rõ ràng
+## 12. Java Client Lab — Creating a Cleanly Tracked Quarantined Message
 
-Lab sử dụng **Java 17+**, dependency:
+Lab uses **Java 17+**, dependencies:
 
 ```xml
 <dependencies>
@@ -806,21 +806,21 @@ Lab sử dụng **Java 17+**, dependency:
 </dependencies>
 ```
 
-Các version trên **chỉ là ví dụ pin dependency**, không khẳng định là bản mới nhất hay tương thích với mọi RabbitMQ/Spring stack. Trong dự án thực tế, theo BOM và security patch đã được kiểm thử.
+These dependency versions are **sample pins**, not claims of latest releases or universal stack compatibility. Production projects follow tested BOMs and security patches.
 
-Yêu cầu broker:
+Broker prerequisites:
 
-- RabbitMQ AMQP 0-9-1 ở `localhost:5672`.
-- Vhost `rabbitmq_lab`, user `lab_student` được cấp permission tối thiểu cho `lab.replay.*`.
-- Biến môi trường `RABBITMQ_PASSWORD`.
-- Source work queue dùng **classic queue** trong lab để topology dễ quan sát.
-- Một PostgreSQL riêng cho audit nếu chạy phần executor ở bước tiếp.
+- RabbitMQ AMQP 0-9-1 on `localhost:5672`.
+- Vhost `rabbitmq_lab`, user `lab_student` granted least-privilege permissions for `lab.replay.*`.
+- Environment variable `RABBITMQ_PASSWORD`.
+- **Classic queue** for the source work queue so lab topology stays easy to observe.
+- Dedicated PostgreSQL database for audits when running the executor next.
 
-**Không chạy lab trên production hoặc xóa/purge queue chứa dữ liệu thật.** Với một queue đã tồn tại khác arguments, redeclare có thể trả `PRECONDITION_FAILED`; dùng tên/vhost lab mới thay vì xóa dữ liệu để sửa.
+**Never run labs in production or delete/purge queues holding real data.** If an existing queue has differing arguments, redeclaring returns `PRECONDITION_FAILED`; pick a new lab name/vhost rather than deleting existing data.
 
-### 12.1. Class tạo topology, seed, park và preview
+### 12.1. Class for Topology Setup, Seeding, Parking, and Preview
 
-Chương trình sau dùng bốn mode:
+Four modes:
 
 ```text
 ReplayTopologyLab setup
@@ -890,7 +890,7 @@ public class ReplayTopologyLab {
         ch.exchangeDeclare(MAIN, BuiltinExchangeType.DIRECT, true);
         ch.exchangeDeclare(DLX, BuiltinExchangeType.DIRECT, true);
 
-        // Work queue có DLX, parking không có TTL auto-replay.
+        // Work queue has DLX; parking has no TTL auto-replay.
         ch.queueDeclare(WORK, true, false, false,
                 Map.of(
                     "x-queue-type", "classic",
@@ -950,8 +950,8 @@ public class ReplayTopologyLab {
                     "Unexpected event on work queue: " + id);
         }
 
-        // Mô phỏng consumer cũ không xử lý được schema;
-        // message bị broker dead-letter tới parking queue.
+        // Simulate older consumer unable to handle schema;
+        // broker dead-letters message to parking queue.
         ch.basicReject(tag, false);
         System.out.println("Parked event=" + id);
     }
@@ -977,8 +977,8 @@ public class ReplayTopologyLab {
             System.out.println("x-death=" +
                     (headers == null ? null : headers.get("x-death")));
         } finally {
-            // Lab: giữ message trong parking, nhưng NACK/requeue vẫn là
-            // một thao tác delivery, không dùng để scan liên tục.
+            // Lab: keep item in parking; note NACK/requeue is still
+            // a delivery mutation—never use it to scan continuously.
             ch.basicNack(tag, false, true);
         }
     }
@@ -990,20 +990,20 @@ public class ReplayTopologyLab {
 }
 ```
 
-### 12.2. Chạy lab theo thứ tự
+### 12.2. Running the Lab in Sequence
 
-1. `ReplayTopologyLab setup` — tạo DLX, source work queue, parking queue và bindings.
-2. `ReplayTopologyLab seed` — gửi **một** event có định danh ổn định, in SHA-256.
-3. `ReplayTopologyLab park` — consumer mô phỏng lỗi và reject `requeue=false`.
-4. `ReplayTopologyLab preview` — đọc event ID, hash, schema và `x-death`, rồi đưa lại parking.
-5. Kiểm tra business DB/môi trường đã sửa, lập **request approval** với chính event ID và SHA-256 đó.
-6. Chỉ sau khi có approval hợp lệ, chạy **executor** ở phần tiếp.
+1. `ReplayTopologyLab setup` — declare DLX, source work queue, parking queue, and bindings.
+2. `ReplayTopologyLab seed` — publish **one** event with a stable ID and print its SHA-256.
+3. `ReplayTopologyLab park` — consumer simulates failure and rejects with `requeue=false`.
+4. `ReplayTopologyLab preview` — inspect event ID, hash, schema, and `x-death`, then return to parking.
+5. Verify business DB/environment fix, then create an **approved request** using that exact event ID and SHA-256.
+6. Only with valid approval, run the **executor** from section 13.
 
-**Không chạy `seed` nhiều lần mà không giải quyết message cũ.** Nếu work/parking queue đã có dữ liệu, `park`/`preview` chỉ lấy message tiếp theo; chúng không có API SQL SELECT theo message ID.
+**Never run `seed` repeatedly without draining older items.** If queues hold leftover items, `park`/`preview` pop whichever item is next—there is no SQL `SELECT` by message ID.
 
-### 12.3. Quan sát topology bằng RabbitMQ CLI
+### 12.3. Inspecting Topology via RabbitMQ CLI
 
-Với container broker tên `rabbitmq-lab`:
+For a broker container named `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type durable
@@ -1011,26 +1011,26 @@ docker exec rabbitmq-lab rabbitmqctl list_bindings -p rabbitmq_lab source_name d
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type consumers messages_ready messages_unacknowledged
 ```
 
-Đây là kiểm tra broker, **chưa phải audit nghiệp vụ**. Không dùng riêng `messages_ready=0` để khẳng định yêu cầu replay đã được giải quyết.
+This checks broker state, **not business audits**. Never treat `messages_ready=0` alone as proof a replay request is resolved.
 
-## 13. Java Client — phát lại một message đã phê duyệt, có audit PostgreSQL
+## 13. Java Client — Replaying One Approved Message with PostgreSQL Audit
 
-Phần này triển khai một **executor một message/một request** để cố ý giảm bề mặt rủi ro:
+This section implements a **single-message / single-request executor** to keep blast radius small:
 
-- Không tự quét mọi message trong parking.
-- Không nhận approval qua đối số `--force`.
-- Không cho executor tự chọn exchange/routing key ngoài **DB request + allowlist**.
-- Mỗi request có trạng thái, attempt count, actor và SHA-256.
-- Chỉ ACK original delivery **sau confirm ACK + không returned + DB đã ghi `TARGET_CONFIRMED`**.
-- Khi xảy ra timeout/kết quả chưa rõ, **không tự publish lại ngay**.
+- Does not scan arbitrary parking messages automatically.
+- Accepts no `--force` override flag.
+- Allows zero executor-chosen exchanges/routing keys outside **DB request + allowlist**.
+- Tracks state, attempt count, actor, and SHA-256 per request.
+- ACKs the original delivery **only after confirm ACK + zero returns + DB recorded `TARGET_CONFIRMED`**.
+- On timeout/unknown outcome, **never blindly auto-republishes immediately**.
 
-### 13.1. Chuẩn bị một request thực sự được duyệt
+### 13.1. Preparing an Approved Request
 
-Sau khi chạy `ReplayTopologyLab preview`, một nhân sự có quyền review có thể tạo request tương ứng trong database lab. Dưới đây là **SQL mẫu dùng biến thay thế** (không copy chạy nguyên xi khi chưa có SHA đúng):
+After running `ReplayTopologyLab preview`, an authorized reviewer inserts a corresponding request into the lab database. Below is **parameterized template SQL** (never run verbatim without supplying the real hash):
 
 ```sql
--- Chạy qua công cụ SQL hỗ trợ named parameters,
--- hoặc thay :hash_tu_preview bằng digest SHA-256 thật.
+-- Execute via a SQL tool supporting named parameters,
+-- or substitute :hash_tu_preview with the real SHA-256 digest.
 INSERT INTO replay_requests (
     request_id, source_vhost, source_queue, event_id,
     expected_sha256, target_exchange, target_routing_key,
@@ -1051,13 +1051,13 @@ INSERT INTO replay_requests (
 );
 ```
 
-Trong production, `approved_by` phải được ghi bởi **dịch vụ phê duyệt có xác thực**, không do bất kỳ executor nào tự điền; nên có separation of duties và audit event `APPROVED`. SQL trên chỉ thiết lập dữ liệu thử nghiệm đã qua review thủ công.
+In production, `approved_by` must be populated by an **authenticated approval service**, never filled in by an executor itself; maintain separation of duties and emit an `APPROVED` audit event. This SQL simply seeds manually reviewed test data.
 
-**Điều kiện trước khi chạy:** target `lab.replay.work` có consumer đã sửa hoặc có thể chờ message an toàn; các queue từ lab trước chỉ chứa event thử nghiệm; không có worker khác đang phát lại cùng request.
+**Preconditions before running:** `lab.replay.work` has a patched consumer (or can safely queue the item); prior lab queues contain only the test event; no other worker is simultaneously replaying the same request.
 
-### 13.2. Executor có kiểm tra quyền và audit
+### 13.2. Executor with Permission Checks and Auditing
 
-Biến môi trường: `RABBITMQ_PASSWORD`, `REPLAY_DB_URL` (ví dụ `jdbc:postgresql://localhost:5432/replay_lab`), `REPLAY_DB_USER`, `REPLAY_DB_PASSWORD`. Sử dụng driver PostgreSQL JDBC và Jackson đã nêu ở phần 12.
+Environment variables: `RABBITMQ_PASSWORD`, `REPLAY_DB_URL` (e.g., `jdbc:postgresql://localhost:5432/replay_lab`), `REPLAY_DB_USER`, `REPLAY_DB_PASSWORD`. Uses the PostgreSQL JDBC driver and Jackson listed in section 12.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1271,14 +1271,14 @@ public class ReplayApprovedOnce {
             if (returned.get()) {
                 updateOutcome(db, approval, attemptId,
                         "NEEDS_REVIEW", "RETURNED", "TARGET_RETURNED");
-                // Không ACK original; giữ trong parking.
+                // Do NOT ACK original; keep in parking.
                 nackAttempted = true;
                 source.basicNack(tag, false, true);
                 return;
             }
 
-            // Quan trọng: LƯU BỀN VỮNG target confirmed TRƯỚC
-            // khi gửi ACK parking; nếu DB fail thì không ACK.
+            // Important: DURABLY RECORD target confirmed BEFORE
+            // sending parking ACK; if DB fails, never ACK.
             updateOutcome(db, approval, attemptId,
                     "TARGET_CONFIRMED", "CONFIRMED", "TARGET_CONFIRMED");
             targetConfirmedDurably = true;
@@ -1297,9 +1297,9 @@ public class ReplayApprovedOnce {
                     error.addSuppressed(nackFailure);
                 }
             }
-            // Timeout/connection loss có thể xảy ra sau khi target nhận.
-            // Giữ audit history CONFIRMED nếu đã có; chỉ đánh dấu
-            // state hiện tại UNKNOWN để operator đối soát.
+            // Timeout/connection loss can occur after target acceptance.
+            // Preserve CONFIRMED audit history if written; only mark
+            // current status UNKNOWN so an operator reconciles.
             try {
                 updateOutcome(db, approval, attemptId,
                         "UNKNOWN", "UNKNOWN",
@@ -1369,8 +1369,8 @@ public class ReplayApprovedOnce {
             java.sql.Connection db, Approval a, UUID attemptId, String action)
             throws Exception {
         appendAudit(db, a, attemptId, action);
-        // JDBC autocommit=true sau claim; INSERT bền vững
-        // trước basicPublish.
+        // JDBC autocommit=true after claim; INSERT persists durably
+        // prior to basicPublish.
     }
 
     static void updateOutcome(
@@ -1421,39 +1421,39 @@ public class ReplayApprovedOnce {
 }
 ```
 
-### 13.3. Bài toán gì chương trình này giải quyết?
+### 13.3. What Problem Does This Program Solve?
 
-1. Chỉ xử lý **một approved request** nằm trong DB, không chạy “consume tất cả DLQ”.
-2. `SELECT ... FOR UPDATE` và chuyển `APPROVED→IN_PROGRESS` trong transaction để tránh **hai executor claim cùng request**.
-3. Xác minh source vhost/queue, eventId, SHA-256, content type, schema và đích allowlist.
-4. Tạo AMQP properties mới, giữ event ID gốc, chỉ thêm allowlisted replay headers.
-5. Publish trên **publisher channel riêng**, sử dụng confirm mode và mandatory return callback.
-6. Ghi `TARGET_CONFIRMED` bền vững **trước khi ACK parking**, giữ audit history khi ACK outcome chưa rõ.
-7. Không tự retry khi còn `UNKNOWN`; operator cần reconciliation và một approval mới nếu cần.
+1. Processes **only one approved request** stored in the DB, never “consume the entire DLQ.”
+2. Uses `SELECT ... FOR UPDATE` transitioning `APPROVED → IN_PROGRESS` atomically to block **two executors from claiming the same request**.
+3. Validates source vhost/queue, `eventId`, SHA-256, content type, schema, and destination allowlist.
+4. Constructs fresh AMQP properties preserving the original event ID and adding only allowlisted replay headers.
+5. Publishes on a **separate publisher channel** with confirm mode and a mandatory return listener.
+6. Persists `TARGET_CONFIRMED` durably **before ACKing parking**, preserving audit history when ACK outcomes turn ambiguous.
+7. Stops auto-retrying on `UNKNOWN`; an operator reconciles and issues a fresh approval if warranted.
 
-### 13.4. Những giới hạn phải hiểu trước khi dùng production
+### 13.4. Limits to Understand Before Production Use
 
-Đây là **mã hướng dẫn cho một event/attempt**, chưa phải một dịch vụ replay được kiểm chứng production:
+This is **reference code for one event/attempt**, not a production-hardened replay service:
 
-- Không hỗ trợ chọn message bất kỳ trong parking đông người dùng; `basicGet` chỉ lấy message ready tiếp theo. Nếu event ID không khớp, chương trình NACK/requeue và **dừng**, không tự scan vòng lặp.
-- Chưa triển khai authentication/authorization cho reviewer UI, so khớp approval signatures hoặc RBAC database.
-- Chưa có distributed lease, supervisor reconcile `IN_PROGRESS` sau worker crash, hay batch manifests.
-- Callback return được dùng với **một publish trên publisher channel riêng**; khi phát hàng nghìn concurrent messages cần correlation theo publish sequence/request và kiểm thử race.
-- Nếu confirm ACK được broker gửi nhưng bị mất trên đường, timeout vẫn là `UNKNOWN`; không thể biến thành khẳng định publish thất bại.
-- Nếu `basicAck` đã gửi nhưng việc ghi audit sau ACK thất bại, **TARGET_CONFIRMED** trước đó vẫn còn và operator phải đối soát.
-- Error category trong code được rút gọn thành `UNKNOWN` khi exception ngoài nhánh mandatory return; production nên phân biệt `BLOCKED_VALIDATION`, `BROKER_NACK`, `DB_ERROR`, `CONNECTION_LOSS` và `TIMEOUT` mà không làm mất bằng chứng.
-- Nếu queue có TTL/overflow/policy làm message biến mất trong lúc chờ approval, executor sẽ không tự có quyền khôi phục; cần backup/quarantine index.
-- Nên dùng connection pooling và structured logs/metrics sau khi đã chốt semantics; **không tối ưu throughput trước khi sửa safety**.
+- Does not pick arbitrary items out of a busy parking queue; `basicGet` reads the next ready item. If `eventId` differs, it NACK/requeues and **halts** rather than spinning in a scan loop.
+- Omits reviewer UI authentication/authorization, approval signature verification, and RBAC DB enforcement.
+- Omits distributed leases, supervisor sweeps reconciling `IN_PROGRESS` after worker crashes, and batch manifests.
+- Return callbacks assume **one publish at a time on a dedicated publisher channel**; thousands of concurrent publishes need publish-sequence/request correlation and race testing.
+- If the broker sends confirm ACK yet it drops in transit, timeout remains `UNKNOWN`—never coerce that into failure.
+- If `basicAck` was sent yet writing the post-ACK audit fails, **`TARGET_CONFIRMED`** remains recorded and operators reconcile.
+- Error categorization collapses non-return exceptions into `UNKNOWN`; production should distinguish `BLOCKED_VALIDATION`, `BROKER_NACK`, `DB_ERROR`, `CONNECTION_LOSS`, and `TIMEOUT` without losing evidence.
+- If TTL/overflow/policies drop messages from parking while awaiting approval, the executor cannot recover them—maintain backups / quarantine indexes.
+- Add connection pooling and structured logs/metrics after locking down safety semantics; **never optimize throughput before correctness**.
 
-## 14. Spring AMQP — chứng minh nghiệp vụ nhận replay và chống trùng
+## 14. Spring AMQP — Proving Business Consumption of Replays and Deduplication
 
-Mục tiêu của consumer Spring dưới đây **không phải** thay thế executor có phê duyệt ở phần 13. Nó đóng vai **Billing Service đã được sửa**, nhận message replay qua `lab.replay.work`, kiểm tra business state, commit DB và ACK theo đúng delivery.
+The Spring consumer below does **not** replace the approved executor in section 13. It plays the role of the **patched Billing Service**, receiving replayed messages from `lab.replay.work`, validating business state, committing to the DB, and ACKing each delivery.
 
-Nếu đặt `@RabbitListener` trực tiếp trên parking queue chỉ để in log, listener `AUTO` có thể **ACK/xóa message cách ly** sau khi method trả về. Vì vậy **không gắn một consumer tự động như vậy lên parking trong lab này**.
+Attaching `@RabbitListener` directly to the parking queue just to log payloads can cause an `AUTO` listener to **ACK/delete quarantined messages** when the method returns. **Never attach such an auto-consumer to parking in this lab.**
 
-### 14.1. Spring Boot dependencies và cấu hình
+### 14.1. Spring Boot Dependencies and Configuration
 
-Một dự án Spring Boot cần `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, PostgreSQL JDBC driver và Jackson (Spring Boot thường tự cấu hình ObjectMapper khi có starter phù hợp).
+A Spring Boot project needs `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, PostgreSQL JDBC driver, and Jackson (Spring Boot auto-configures `ObjectMapper` with the relevant starters).
 
 ```yaml
 spring:
@@ -1474,9 +1474,9 @@ spring:
     password: ${REPLAY_DB_PASSWORD}
 ```
 
-**Phân biệt:** `prefetch=4` chỉ quyết định số delivery unacked tối đa mỗi consumer theo RabbitMQ semantics thông thường. Nó **không phải replay rate limit**; executor phải giới hạn publish riêng.
+**Distinction:** `prefetch=4` only caps unacked deliveries per consumer under standard RabbitMQ semantics. It is **not a replay rate limit**; the executor must throttle publishing independently.
 
-### 14.2. Listener container MANUAL tường minh
+### 14.2. Explicit MANUAL Listener Container
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -1502,9 +1502,9 @@ class ReplayBusinessConsumerConfig {
 }
 ```
 
-Spring `AcknowledgeMode.MANUAL` yêu cầu listener tự ACK/NACK. Spring `AcknowledgeMode.AUTO` nghĩa container ACK sau khi listener thành công theo chính sách, **khác** AMQP `autoAck=true`.
+Spring `AcknowledgeMode.MANUAL` delegates ACK/NACK calls to listener code. Spring `AcknowledgeMode.AUTO` instructs the container to ACK after listener success per policy—**different** from AMQP `autoAck=true`.
 
-### 14.3. Unique constraints cho nghiệp vụ Billing
+### 14.3. Unique Constraints for Billing Business Logic
 
 ```sql
 CREATE TABLE IF NOT EXISTS billing_processed_events (
@@ -1522,14 +1522,14 @@ CREATE TABLE IF NOT EXISTS billing_order_receipts (
 );
 ```
 
-Hai unique constraints có mục đích khác nhau:
+Both unique constraints serve distinct goals:
 
-- `(consumer_group,event_id)` chống xử lý lại **cùng event** sau lost ACK/publisher replay duplicate.
-- `order_id` ngăn hai events khác nhau tạo **hai receipts** cho cùng đơn nếu nghiệp vụ chỉ cho phép một.
+- `(consumer_group,event_id)` stops reprocessing **the same event** after lost ACKs or replay duplicates.
+- `order_id` stops two distinct events from generating **two receipts** for one order when business rules allow only one.
 
-Nếu một order hợp lệ có nhiều hóa đơn, phải thiết kế lại business key theo `invoiceId`/cụm nghiệp vụ thay vì dùng unique `order_id` như ví dụ.
+If an order validly supports multiple invoices, key uniqueness by `invoiceId`/business entity rather than a singular unique `order_id`.
 
-### 14.4. Transaction service
+### 14.4. Transactional Service
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -1568,16 +1568,16 @@ class BillingReplayService {
                 VALUES (?, ?)
                 """, event.orderId(), event.eventId());
 
-        // Cả dấu processed và receipt thuộc một DB transaction.
-        // Nếu INSERT receipt lỗi, transaction rollback toàn bộ.
+        // Processed marker and receipt share one DB transaction.
+        // If receipt INSERT fails, the whole transaction rolls back.
         return "APPLIED";
     }
 }
 ```
 
-Nếu nghiệp vụ thực tế gọi payment API/email bên ngoài DB, `@Transactional` của PostgreSQL **không bao bọc** tác dụng phụ ngoài hệ thống. Cần idempotency key của API, transactional outbox hoặc saga/compensation tương ứng.
+If real business logic invokes external payment APIs or sends emails outside the DB, PostgreSQL `@Transactional` **does not wrap** external side effects. Use provider idempotency keys, transactional outboxes, or saga/compensation patterns.
 
-### 14.5. Listener nhận và xử lý message replay
+### 14.5. Listener Receiving and Processing Replayed Messages
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -1610,26 +1610,26 @@ class BillingReplayListener {
         try {
             event = parseAndValidate(message);
         } catch (IllegalArgumentException invalid) {
-            // Lỗi contract cố định: work queue có DLX -> parking.
+            // Fixed contract error: work queue has DLX -> parking.
             channel.basicReject(deliveryTag, false);
             return;
         }
 
         try {
             String outcome = service.process(event);
-            // Audit/reconciliation có thể đối chiếu business DB,
-            // không tự coi header replay là bằng chứng hoàn tất.
+            // Audits/reconciliation cross-check business DB,
+            // never trusting replay headers alone as completion proof.
             System.out.printf(
                     "Billing %s event=%s order=%s%n",
                     outcome, event.eventId(), event.orderId());
         } catch (DataAccessException dbFailure) {
-            // Demo: park để điều tra khi DB failure.
-            // Production: delayed retry hữu hạn/backoff nếu transient.
+            // Demo: park for investigation on DB errors.
+            // Production: bounded delayed retry/backoff if transient.
             channel.basicReject(deliveryTag, false);
             return;
         }
 
-        // Transaction đã commit hoặc là duplicate đã xử lý:
+        // Transaction committed or duplicate already handled:
         channel.basicAck(deliveryTag, false);
     }
 
@@ -1677,17 +1677,17 @@ class BillingReplayListener {
 }
 ```
 
-**Ý nghĩa của code:**
+**Code significance:**
 
-1. Lần nhận đầu có thể trả về `APPLIED` và commit receipt.
-2. Bản replay duplicate có cùng `eventId` sẽ trả `DUPLICATE` và ACK mà không thêm receipt.
-3. Nếu event khác ID nhưng cùng `orderId` cố tạo receipt thứ hai, unique `order_id` sẽ báo conflict để operator điều tra.
-4. Message schema lỗi vẫn có thể bị đưa lại parking; nếu tỷ lệ re-park tăng sau canary, replay runner cần **pause** chứ không lặp vô hạn.
-5. Header `app-replay-request-id` là thông tin tracing, **không phải quyền bypass validation** của Billing.
+1. Initial processing returns `APPLIED` and commits the receipt.
+2. Any duplicate replay sharing `eventId` returns `DUPLICATE` and ACKs without creating another receipt.
+3. If a different `eventId` attempts a second receipt for the same `orderId`, the unique `order_id` constraint throws a conflict for operators to investigate.
+4. Invalid schemas still route back to parking; if post-canary re-parking rises, the replay runner must **pause** rather than spinning infinitely.
+5. Header `app-replay-request-id` is tracing metadata, **never a license to bypass Billing validation**.
 
-### 14.6. Đối soát kết quả từ DB
+### 14.6. Reconciling Outcomes Against the DB
 
-Khi có request đã có `TARGET_CONFIRMED`, kiểm tra:
+Once a request reaches `TARGET_CONFIRMED`, verify:
 
 ```sql
 SELECT event_id, order_id, processed_at
@@ -1700,214 +1700,214 @@ FROM billing_order_receipts
 WHERE order_id = 'ord-lab-9001';
 ```
 
-Nếu cả hai rows hiện diện và đúng business contract, operator có thêm bằng chứng **consumer đã commit trong DB**. Nếu không thấy, có thể event chưa được deliver, chưa đến lượt xử lý, đã DLX lại, hoặc lỗi downstream — cần tra logs, work queue/parking và trace ID.
+If both rows exist and satisfy business contracts, operators hold direct evidence **the consumer committed in DB**. If absent, the event may be queued/in-flight, DLXed back, or failed downstream—check logs, work/parking queues, and trace IDs.
 
-**Không lấy `messages_ready=0` ở work queue làm bằng chứng duy nhất của business success.**
+**Never treat `messages_ready=0` on the work queue as sole proof of business success.**
 
-## 15. Reconciliation: xử lý trạng thái `UNKNOWN` mà không tạo retry storm
+## 15. Reconciliation: Handling `UNKNOWN` States Without Triggering a Retry Storm
 
-### 15.1. Các bằng chứng nên đối chiếu
+### 15.1. Evidence Sources to Cross-Check
 
-1. Audit `CLAIMED/PUBLISH_SENT` của request và attempt.
-2. Publisher confirms/returns đã ghi được, tương quan `attemptId`.
-3. Parking source còn giữ event hay đã được ACK?
-4. Main/work queue có message cùng `eventId`/body hash không? Lưu ý không có API SELECT theo ID trên RabbitMQ queue.
-5. Business DB đã có row processed `eventId` hoặc business outcome chưa?
-6. Downstream DLQ có nhận lại event không? `x-death` reason gì?
-7. Có publisher/job khác xử lý cùng ID trong cùng khoảng thời gian không?
+1. Request/attempt `CLAIMED`/`PUBLISH_SENT` audit rows.
+2. Recorded publisher confirms/returns correlated by `attemptId`.
+3. Does parking still hold the event, or was it ACKed?
+4. Does main/work queue contain a message matching `eventId`/body hash? (Remember RabbitMQ queues offer no `SELECT` by ID.)
+5. Does the business DB already contain a processed `eventId` row or business record?
+6. Did a downstream DLQ re-catch the event, and with what `x-death` reason?
+7. Did any other publisher/job emit the same ID in the same window?
 
-### 15.2. Ví dụ điều tra publish timeout
+### 15.2. Example: Investigating a Publish Timeout
 
 ```text
 Audit:
   CLAIMED R/A1
   PUBLISH_SENT R/A1
-  Không có TARGET_CONFIRMED
+  No TARGET_CONFIRMED
 
 RabbitMQ:
-  Parking vẫn có event E
+  Parking still holds event E
 
 Billing DB:
-  Đã tồn tại processed_event E
+  processed_event E already exists
 ```
 
-Đây là dấu hiệu event **có thể đã tới Billing và được xử lý**, dù executor chưa nhận confirm. **Không tự publish E lần nữa** trước khi đối soát và xác định tác dụng phụ idempotent. Có thể đánh dấu request `RECONCILED` với action “không cần replay thêm vì business đã thành công”, nhưng cần bằng chứng và approver phù hợp.
+This signals the event **likely reached Billing and completed**, even though the executor timed out waiting for confirm. **Never republish E again** before reconciling and confirming idempotent safety. Mark the request `RECONCILED` with action “no further replay needed; business already succeeded,” backed by evidence and reviewer approval.
 
-### 15.3. Ví dụ sau confirm nhưng parking vẫn có message
+### 15.3. Example: Post-Confirm Yet Parking Still Holds the Message
 
 ```text
 Audit: TARGET_CONFIRMED + SOURCE_ACK_OUTCOME_UNKNOWN
-Parking: event E vẫn còn
-Business DB: E đã được xử lý
+Parking: event E still present
+Business DB: E already processed
 ```
 
-Có thể source ACK chưa tới broker. Ở lần kiểm tra sau, **không cần publish lại chỉ để dọn parking**. Sau khi đối soát đúng event ID/hash và business outcome, operator có thể dùng một **quy trình dọn/ACK riêng được duyệt**, ghi `RESOLVED_WITHOUT_REPUBLISH` và không làm mất chứng cứ.
+The source ACK likely failed to reach the broker. On follow-up, **do not republish just to clean parking**. After verifying exact event ID/hash and business completion, operators run an **approved targeted cleanup/ACK procedure**, logging `RESOLVED_WITHOUT_REPUBLISH` while preserving audit evidence.
 
-Quy trình dọn cũng cần kiểm tra **đúng message**; không dùng `purge` xóa toàn queue để giải quyết một event.
+Cleanup tooling must verify the **exact target message**; never run `purge` across a whole queue just to clear one event.
 
-### 15.4. Nếu business chưa xử lý, có được replay lại không?
+### 15.4. If Business Has Not Run Yet, Can You Auto-Replay?
 
-Không tự động. Cần:
+Never automatically. Verify:
 
-- Xác minh reason của lần publish trước (return, NACK, timeout hay target confirm).
-- Xác minh còn approval, attempt budget, target route, schema, payload hash.
-- Kiểm tra liệu message có thể đang ở work queue chờ xử lý.
-- Duyệt lại request/attempt khi status `UNKNOWN` và ghi lý do quyết định.
-- Đảm bảo downstream idempotency để chấp nhận trường hợp phát trùng.
+- Reason for prior attempt failure (return, NACK, timeout, or target confirm).
+- Remaining approval validity, attempt budget, route, schema, and payload hash.
+- Whether the message might currently be sitting in the work queue awaiting consumption.
+- Re-approve the request/attempt from `UNKNOWN` and log the decision rationale.
+- Ensure downstream idempotency tolerates possible duplicates.
 
-**Reconciliation là một bước nghiệp vụ/audit**, không phải một vòng `while(!success) basicPublish(...)`.
+**Reconciliation is an audited business/operational step**, not a `while(!success) basicPublish(...)` loop.
 
-### 15.5. Bằng chứng về ACK nguồn có giới hạn
+### 15.5. Limits of Source-ACK Evidence
 
-Khi client gọi `source.basicAck(tag,false)`, RabbitMQ không phát một confirm packet riêng cho consumer ACK. Vì vậy trạng thái `SOURCE_ACK_SENT` chỉ là bằng chứng **client gửi ACK**. Khi connection đứt đúng lúc đó, trạng thái broker có thể khác.
+When the client calls `source.basicAck(tag,false)`, RabbitMQ sends no separate confirm packet for consumer ACKs. Thus `SOURCE_ACK_SENT` only proves **the client issued the ACK frame**. If the connection drops right then, broker state may differ.
 
-Để đóng request:
+To close the request:
 
-1. Kiểm tra nguồn có tiếp tục redeliver cùng event hay không.
-2. Kiểm tra business processed state.
-3. Kiểm tra DLQ/parking dư thừa.
-4. Ghi `RECONCILED` với người xác nhận, thời gian và bằng chứng.
+1. Observe whether the source queue keeps redelivering the same event.
+2. Verify business processed state.
+3. Inspect downstream DLQs/parking for re-parked copies.
+4. Record `RECONCILED` with verifier identity, timestamp, and evidence.
 
-Không có một bước nào tự bảo đảm exactly-once ở mọi hệ thống.
+No single step creates exactly-once guarantees across all systems.
 
-## 16. Runbook vận hành replay từ queue cách ly
+## 16. Operational Runbook for Replaying from Quarantine Queues
 
-Đây là trình tự đề xuất cho một incident có message quan trọng. Nó phải được điều chỉnh theo quyền, môi trường, mức độ tác động và SLO của tổ chức.
+Recommended workflow for incidents involving critical messages—adapt per organizational permissions, environment, blast radius, and SLOs.
 
-### 16.1. Trước khi được phép replay
+### 16.1. Before Authorization
 
-- [ ] Xác định **owner nghiệp vụ** và mức độ quan trọng của event.
-- [ ] Xác nhận producer, target exchange, bindings, queue, vhost, consumer group chính xác.
-- [ ] Thu thập manifest: event ID, body fingerprint, schema version, error reason, parked time, business key, số lượng.
-- [ ] Đối soát những event **đã xử lý thành công** hoặc đã có thao tác bù/compensation.
-- [ ] Xác định nguyên nhân gốc đã được sửa: schema compatibility, database/API health, credentials, timeout hay business data.
-- [ ] Kiểm tra không còn deployment cũ vẫn reject cùng event.
-- [ ] Phân loại event cần **transform**, cần **manual repair** hoặc **không cần replay**.
-- [ ] Đánh giá yêu cầu **thứ tự theo aggregate** và ảnh hưởng tới consumer groups khác khi publish lại.
-- [ ] Reviewer ký duyệt phạm vi, target allowlist, thời hạn, max attempts và batch size.
-- [ ] Chạy dry-run không side effect; lưu output manifest/report có kiểm soát.
+- [ ] Identify **business owner** and event criticality.
+- [ ] Verify exact producer, target exchange, bindings, queue, vhost, and consumer group.
+- [ ] Collect manifest: event IDs, body fingerprints, schema versions, error reasons, parked timestamps, business keys, counts.
+- [ ] Reconcile events **already processed** or manually compensated.
+- [ ] Confirm root cause is fixed: schema compatibility, DB/API health, credentials, timeouts, or business data.
+- [ ] Confirm no old deployment instances remain running that still reject the event.
+- [ ] Classify items needing **transform**, **manual repair**, or **no replay**.
+- [ ] Assess **per-aggregate ordering** constraints and side effects on other consumer groups.
+- [ ] Obtain reviewer approval of scope, target allowlist, expiration, max attempts, and batch size.
+- [ ] Execute side-effect-free dry-run; save controlled manifest/report output.
 
-### 16.2. Khi replay bắt đầu
+### 16.2. During Execution
 
-- [ ] Chạy **canary nhỏ** trước khi mở batch.
-- [ ] Thực thi với principal ít quyền nhất và request ID đã duyệt.
-- [ ] Limit publish rate, concurrency và số messages in flight.
-- [ ] Mỗi item ghi `CLAIMED` và attempt ID trước publish.
-- [ ] Không copy bừa `x-death`/TTL/headers từ message cách ly.
-- [ ] Chỉ publish qua **target exchange/routing key** đã duyệt.
-- [ ] Chờ confirms; kiểm tra `mandatory` returns và target binding assumptions.
-- [ ] Ghi `TARGET_CONFIRMED` trước khi ACK original parking.
-- [ ] ACK đúng delivery tag trên source channel, không dùng `multiple=true` tùy tiện.
-- [ ] Ghi `SOURCE_ACK_SENT` và correlation tới business outcome.
-- [ ] Pause ngay khi return, unknown, schema mismatch, error rate hoặc downstream overload vượt chính sách.
+- [ ] Run a **small canary** before opening full batches.
+- [ ] Execute using least-privilege principal and approved request ID.
+- [ ] Cap publish rate, concurrency, and in-flight messages.
+- [ ] Log `CLAIMED` and `attemptId` per item prior to publish.
+- [ ] Never copy raw `x-death`/TTL/headers blindly from quarantined items.
+- [ ] Publish strictly through **approved target exchange/routing key**.
+- [ ] Await confirms; check `mandatory` returns and target binding assumptions.
+- [ ] Persist `TARGET_CONFIRMED` before ACKing original parking delivery.
+- [ ] ACK exact delivery tag on source channel; never use `multiple=true` carelessly.
+- [ ] Log `SOURCE_ACK_SENT` and correlate to business outcomes.
+- [ ] Pause immediately if returns, unknowns, schema mismatches, error rates, or downstream overload cross thresholds.
 
-### 16.3. Sau khi replay
+### 16.3. After Execution
 
-- [ ] Đối chiếu `eventId` ở audit ledger, business DB và queue trạng thái hiện tại.
-- [ ] Kiểm tra duplicate/compensated events, số event lại quay về parking.
-- [ ] Xử lý `UNKNOWN` theo quy trình review; không tự publish lại hàng loạt.
-- [ ] Ghi kết quả từng item: `APPLIED`, `DUPLICATE_RESOLVED`, `BLOCKED` hoặc `NEEDS_REVIEW`.
-- [ ] Đóng request `RECONCILED` với owner/approval và bằng chứng.
-- [ ] Đưa lỗi schema/validation/retry đầu nguồn thành action items để giảm DLQ phát sinh lần sau.
-- [ ] Giữ audit/manifest theo retention, xóa dữ liệu nhạy cảm theo quy định.
+- [ ] Cross-check `eventId` across audit ledger, business DB, and live queue states.
+- [ ] Audit duplicates/compensations and count any events that bounced back to parking.
+- [ ] Handle `UNKNOWN` items via review workflow; never mass-republish automatically.
+- [ ] Record per-item outcomes: `APPLIED`, `DUPLICATE_RESOLVED`, `BLOCKED`, or `NEEDS_REVIEW`.
+- [ ] Close request as `RECONCILED` with owner/approval and evidence.
+- [ ] Feed upstream schema/validation/retry bugs back as engineering follow-ups to curb future DLQ growth.
+- [ ] Retain audits/manifests per policy; purge sensitive data per compliance schedules.
 
-### 16.4. Kế hoạch pause khác rollback
+### 16.4. Pause Plans Differ from Rollbacks
 
-**Pause** nghĩa ngừng phát thêm event. Nó **không undo** các message đã được broker confirm, và không đảo ngược DB transaction đã commit. Nếu replay gây tác dụng phụ sai:
+**Pause** stops new publishes. It **does not undo** broker-confirmed messages and does not roll back committed DB transactions. If replay causes bad side effects:
 
-1. Dừng thêm publish.
-2. Xác định chính xác các event và operations đã apply.
-3. Dùng **compensation** theo hợp đồng (ví dụ sự kiện hủy yêu cầu mới) nếu nghiệp vụ cho phép.
-4. Không “xóa message khỏi main queue” để giả vờ giao dịch đã bị thu hồi.
-5. Lưu incident/change/audit và người phê duyệt compensation.
+1. Halt further publishing.
+2. Identify the exact events and operations applied.
+3. Run contract-defined **compensation** (e.g., issuing a new cancellation event) if business permits.
+4. Never pretend a transaction was revoked by “deleting messages from the main queue.”
+5. Log incident/change/audit details and compensation approvers.
 
-Với payment/invoice, compensation có thể cần quy trình kế toán/chứng từ riêng; **không tự ý đảo tiền chỉ bằng publish một event không được phê duyệt**.
+For payments/invoices, compensation may require separate accounting workflows; **never reverse charges unilaterally by firing an unapproved event**.
 
-### 16.5. Không dựa vào lệnh `purge` để dọn parking
+### 16.5. Never Rely on `purge` to Clean Parking
 
-`purge` loại **mọi message ready** trong queue, không chọn theo ID và có thể phá chứng cứ đang điều tra. Ngay cả khi replay batch đã hoàn tất phần lớn, có thể còn event:
+`purge` deletes **every ready message** in a queue without filtering by ID and destroys investigative evidence. Even when most of a replay batch succeeds, parking may still hold:
 
-- Chưa được duyệt.
-- Đang `UNKNOWN`.
-- Cần manual repair.
-- Đã được xử lý nhưng chưa đối soát.
+- Unapproved items.
+- `UNKNOWN` items.
+- Items needing manual repair.
+- Processed items awaiting reconciliation.
 
-Việc “parking có ít message còn lại” không phải lý do an toàn để purge. Dọn từng message phải có **định danh và trạng thái audit tương ứng**.
+“Only a few messages remain in parking” is never a safe excuse to purge. Every cleanup must target **verified IDs with matching audit status**.
 
-## 17. Phân quyền, an toàn dữ liệu và chống lạm dụng replay
+## 17. Access Control, Data Safety, and Replay Abuse Prevention
 
-### 17.1. Phân quyền tối thiểu trên RabbitMQ
+### 17.1. Least-Privilege Permissions on RabbitMQ
 
-Trong production:
+In production:
 
-- Viewer/analyst không nhất thiết được quyền AMQP consume body từ mọi DLQ.
-- Replay executor cần **read** trên queue cách ly và **write** trên **exchange được duyệt**, không cần write tới tất cả exchanges/vhosts.
-- Chính sách configure queue, bindings, DLX và quyền admin do nhóm hạ tầng quản lý; executor không tự mở rộng routing.
-- Target consumer group chỉ đọc queue của mình; không cho executor truy cập database nghiệp vụ vượt nhu cầu đối soát.
+- Viewers/analysts should not automatically hold AMQP consume permissions over every DLQ body.
+- Replay executors need **read** on quarantine and **write** on **approved exchanges**—not write across all exchanges/vhosts.
+- Infrastructure teams own queue configuration, bindings, DLX policies, and admin roles; executors never alter routing rules.
+- Target consumer groups read only their own queues; deny executors access to business DBs beyond reconciliation needs.
 
-RabbitMQ permissions dựa trên configure/write/read với regex/vhost; thiết kế cùng authentication, network TLS, secret rotation và logging phù hợp. Không hardcode user/password thật trong source hoặc audit.
+Configure RabbitMQ regex/vhost configure/write/read permissions alongside authentication, TLS, secret rotation, and logging. Never hardcode real credentials in source code or audit logs.
 
-### 17.2. Phân quyền trên PostgreSQL
+### 17.2. Access Control on PostgreSQL
 
-Nên tách DB roles:
+Separate DB roles:
 
-| Role | Quyền gợi ý |
+| Role | Suggested Privileges |
 |---|---|
-| `replay_viewer` | SELECT metadata đã lọc, không đọc raw PII tùy tiện |
-| `replay_approver` | Tạo/sửa trạng thái approval qua service có xác thực |
-| `replay_executor` | Claim approved requests, append attempts/audit, cập nhật outcome |
-| `audit_reader` | Đọc lịch sử immutable để kiểm toán |
-| `audit_admin` | Quản lý retention/backup theo quy trình riêng |
+| `replay_viewer` | `SELECT` filtered metadata without arbitrary raw PII access |
+| `replay_approver` | Create/update approvals via authenticated service |
+| `replay_executor` | Claim approved requests, append attempts/audits, update outcomes |
+| `audit_reader` | Read immutable audit history for compliance |
+| `audit_admin` | Manage retention/backups under separate governance |
 
-Nếu executor được phép `UPDATE replay_requests`, phải hạn chế nó **không thể tự sửa `approved_by`, `target_exchange` hoặc `expected_sha256`**. Trong hệ thống thật, dùng API có authorization checks, stored procedures/column privileges và record chữ ký phê duyệt, thay vì cấp UPDATE mọi cột rồi tin vào logic Java Client.
+If the executor is allowed to `UPDATE replay_requests`, restrict it so it **cannot alter `approved_by`, `target_exchange`, or `expected_sha256`**. Production systems enforce this via authorized APIs, stored procedures/column privileges, and approval signatures rather than granting full table `UPDATE` and trusting client Java logic.
 
-### 17.3. Payload có thể chứa dữ liệu độc hại
+### 17.3. Quarantined Payloads May Contain Malicious Data
 
-Message trong parking **không tự đáng tin hơn** message từ bên ngoài. Replay có thể đưa lại payload chứa:
+Messages in parking are **no more trustworthy** than external inputs. Replaying can reintroduce payloads carrying:
 
-- JSON quá lớn, deeply nested gây exhaustion.
-- Schema lỗi, encoded binary không đúng content type.
-- URL dẫn tới SSRF trong business consumer.
-- Header có tên reserved/đánh lừa tracing.
-- Thông tin nhận dạng khách hàng không còn được phép xử lý.
+- Oversized or deeply nested JSON causing resource exhaustion.
+- Broken schemas or mismatched binary content types.
+- URLs triggering SSRF in business consumers.
+- Reserved/spoofed tracing headers.
+- Expired customer identifiers prohibited from further processing.
 
-Cần giới hạn body size/depth, validate schema, ký/xác thực nguồn phù hợp, allowlist headers và **không biến replay thành đường bypass validator/security controls**.
+Enforce body size/depth caps, schema validation, source authentication, and header allowlists—**never turn replay into a bypass around validators or security controls**.
 
-### 17.4. Dấu vết kiểm toán nên chống sửa xóa
+### 17.4. Tamper-Resistant Audit Trails
 
-Append-only table chỉ là bước đầu. Có thể cần:
+An append-only table is only step one. Strengthen with:
 
-- Tách write/read permissions, không cho executor xóa audit.
-- Audit đến một **log sink độc lập** hoặc WORM/object storage phù hợp.
-- Chèn hash/checksum và correlation, không chỉ một dòng log “OK”.
-- Time synchronization và actor ID từ identity provider.
-- Retention và chính sách xóa PII hợp pháp.
-- Đối soát định kỳ số claims, publishes, confirms, ACKs, business outcomes.
+- Separated write/read roles prohibiting executors from deleting audits.
+- Streaming audits to an **independent log sink** or WORM/object storage.
+- Checksums/hashes and correlation IDs rather than one bare “OK” line.
+- Time synchronization and identity-provider actor IDs.
+- Legal retention and PII-deletion workflows.
+- Periodic reconciliation across claims, publishes, confirms, ACKs, and business outcomes.
 
-Không nên quảng bá audit là “tamper-proof” nếu một database administrator vẫn có thể xóa mọi row và không có cơ chế phát hiện.
+Never claim audits are “tamper-proof” if a DBA can delete rows silently without detection.
 
-## 18. Giám sát phiên replay
+## 18. Monitoring Replay Runs
 
-### 18.1. Tối thiểu cần những metrics sau
+### 18.1. Minimum Recommended Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `parking_messages_ready` và tuổi event già nhất | Biết tồn đọng cần người xử lý |
-| `replay_requests{status}` | Nhìn số approved/in-progress/unknown/reconciled |
-| `replay_attempts_total{outcome}` | Tỉ lệ confirmed/returned/nacked/unknown |
-| `replay_publish_rate` | Giới hạn tải vào main |
-| `replay_confirm_latency` | Phát hiện broker/target chậm |
-| `replay_returns_total` | Nhận biết routing không đến queue nào |
-| `work_messages_ready/unacked` | Backlog và áp lực consumer |
-| `business_applied_total` | Kết quả thực tế sau commit |
-| `business_duplicates_suppressed_total` | Nhận biết redelivery/replay trùng |
-| `reparked_events_total` | Message vừa replay lại quay về parking |
-| `replay_gap_age_seconds` | Event cần chờ predecessor theo aggregate |
-| `downstream_db_p95_ms` | Bảo vệ DB khi replay quá nhanh |
+| `parking_messages_ready` and oldest event age | Track unresolved backlog needing intervention |
+| `replay_requests{status}` | Monitor approved/in-progress/unknown/reconciled counts |
+| `replay_attempts_total{outcome}` | Track confirmed/returned/nacked/unknown ratios |
+| `replay_publish_rate` | Enforce main-pipeline ingress cap |
+| `replay_confirm_latency` | Detect broker/target slowdown |
+| `replay_returns_total` | Catch unroutable destinations |
+| `work_messages_ready/unacked` | Watch backlog and consumer backpressure |
+| `business_applied_total` | Measure genuine post-commit outcomes |
+| `business_duplicates_suppressed_total` | Observe duplicate redeliveries/replays |
+| `reparked_events_total` | Detect replayed items falling right back into parking |
+| `replay_gap_age_seconds` | Track events waiting on out-of-order predecessors |
+| `downstream_db_p95_ms` | Protect downstream DB during fast replays |
 
-**Các tên metric là đề xuất instrumentation**, không phải tên metric có sẵn mặc định trong RabbitMQ exporter. Cần implement trong service/telemetry pipeline và gắn labels có cardinality hợp lý; **không dùng eventId làm label Prometheus**.
+**Metric names are instrumentation suggestions**, not built-in RabbitMQ exporter series. Implement them in application telemetry with bounded-cardinality labels; **never put `eventId` in Prometheus labels**.
 
-### 18.2. Structured audit log mẫu
+### 18.2. Sample Structured Audit Log
 
 ```json
 {
@@ -1926,24 +1926,24 @@ Không nên quảng bá audit là “tamper-proof” nếu một database admini
 }
 ```
 
-Không ghi rằng `businessApplied=true` vào log trên: xác nhận broker publish **không** phải business commit.
+Never log `businessApplied=true` here: broker publish confirmation is **not** business commit.
 
-### 18.3. Alerts hữu ích
+### 18.3. Useful Alerts
 
-- Có bất kỳ request ở `UNKNOWN` quá SLA đối soát.
-- `IN_PROGRESS` quá thời gian lease nhưng chưa có receipt.
-- Mandatory return xuất hiện khi replay vào đích production.
-- Tỷ lệ re-park của canary vượt mức được duyệt.
-- Work queue backlog/DB latency tăng vượt safe cap.
-- DLQ chứa event thanh toán quan trọng quá deadline, kể cả chỉ **một message**.
-- Số `TARGET_CONFIRMED` không có kết quả business sau thời gian theo hợp đồng.
-- Một principal cố replay exchange/routing key ngoài allowlist.
+- Any request lingering in `UNKNOWN` beyond the reconciliation SLA.
+- `IN_PROGRESS` past lease window with no receipt.
+- Any mandatory return during production replay.
+- Canary re-parking rate breaching approved limits.
+- Work queue backlog or DB latency passing safe caps.
+- Critical payment events stuck in DLQ past deadline, even **a single message**.
+- `TARGET_CONFIRMED` items lacking business outcomes past contract window.
+- Any principal attempting to replay to non-allowlisted exchanges/keys.
 
-Đừng đặt alert duy nhất là “DLQ depth > 1.000”; một event tài chính quan trọng bị cách ly cũng có thể cần xử lý ngay.
+Never rely solely on “DLQ depth > 1,000”; one quarantined high-value financial event can demand immediate action.
 
-### 18.4. Reconcile số lượng, không coi đó là bằng chứng tuyệt đối
+### 18.4. Reconcile Counts Without Mistaking Sums for Exact Proof
 
-Ví dụ:
+Example summary:
 
 ```text
 100 approved items
@@ -1951,104 +1951,104 @@ Ví dụ:
    3 blocked validation
    2 unknown
 
-Trong 95 confirmed:
+Among the 95 confirmed:
   90 business applied
    4 duplicate already processed
-   1 vẫn pending downstream
+   1 still pending downstream
 ```
 
-Không báo cáo “100% replay thành công” chỉ vì 95 publishers ACK và 5 message không còn ở parking. Phải thể hiện **mỗi trạng thái khác nhau** và ownership của 1 message còn pending/2 unknown.
+Never report “100% replay success” just because 95 publishes ACKed and 5 left parking. Surface **every distinct state** plus explicit ownership for the 1 pending and 2 unknown items.
 
-## 19. Bảng lỗi thường gặp và hướng xử lý
+## 19. Common Failure Table and Remediation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Action |
 |---|---|---|
-| Replay publish confirm ACK nhưng Billing không có event | Binding route sang queue khác, consumer chưa xử lý | Xác minh topology theo consumer group, business status |
-| RabbitMQ trả `basic.return` | Exchange có nhưng không route tới queue nào | Không ACK parking; sửa binding/key |
-| `basicPublish` trả về không exception | Chưa chứng minh broker nhận/durable | Dùng confirm mode, mandatory returns |
-| Timeout chờ confirms | Có thể broker đã nhận | Ghi `UNKNOWN`, reconciliation trước retry |
-| Parking lại xuất hiện cùng `eventId` sau confirmed replay | ACK parking mất hoặc Billing reject lại | Đối soát DB/source/audit, không tự tạo event ID mới |
-| Spring listener trên parking chỉ log rồi event biến mất | Container AUTO ACK | Không tự consume parking nếu chưa có audit/approval |
-| Attempt 2 có body khác attempt 1 | Payload bị transform không được duyệt hoặc bị sửa | So SHA-256 và approval, block/review |
-| Chỉ có `x-death.count=2` nhưng ứng dụng thử năm lần | `x-death` gộp broker deaths, không đếm mọi retry | Lưu replay attempt ledger riêng |
-| Replay liên tục quay lại DLQ | Root cause chưa sửa, schema/consumer cũ còn chạy | Pause, phân loại, không tạo cycle |
-| Nhiều message cùng `orderId` apply sai sequence | Replay theo thứ tự queue không phải causal order | Partition/buffer gap/sequence checks |
-| Publish lại vào main làm Notification gửi email trùng | Replay broadcast tới nhiều consumer groups | Dùng targeted route hoặc idempotency toàn bộ |
-| Queue không có event được duyệt ở đầu | Parking không hỗ trợ SELECT theo ID | Dừng, xây manifest/index; không scan requeue nóng |
-| Audit `IN_PROGRESS` tồn tại quá lâu | Worker crash sau claim | Đánh dấu cần reconciliation, không auto reset APPROVED |
-| Audit `TARGET_CONFIRMED` nhưng `ACK_SENT` thiếu | Crash giữa DB commit và ACK source | Đối soát source; đừng publish lại tự động |
-| Target work queue đầy | Không đủ capacity/rate cap; overflow reject | Backoff, pause replay, theo dõi producer confirms |
-| DLQ bị TTL xóa trước review | Retention quá ngắn | Thiết kế retention/cold archive, cảnh báo sớm |
-| Event cũ hết giá trị nghiệp vụ | Deadline đã qua | Cancel với lý do, không replay |
-| Source parking mất quorum | Quorum target/source không khả dụng | Khôi phục quorum, không purge xóa |
-| Replay runner ACK nhầm tag | ACK trên channel khác hoặc `multiple=true` | ACK đúng channel/tag một delivery |
-| Một bản replay được process hai lần | Lost ACK/confirm, duplicate publish | Unique business key/idempotent transaction |
+| Replay confirms ACK yet Billing never receives event | Binding routes elsewhere or consumer not running | Check per-consumer-group topology and business status |
+| RabbitMQ emits `basic.return` | Exchange exists with no matching queue binding | Never ACK parking; fix binding/key |
+| `basicPublish` returns cleanly | Proves neither broker acceptance nor durability | Enable confirm mode and mandatory returns |
+| Confirm wait times out | Broker may still have accepted publish | Record `UNKNOWN`; reconcile before retry |
+| Same `eventId` reappears in parking after confirmed replay | Lost parking ACK or Billing rejected again | Reconcile DB/source/audit; never mint new event ID |
+| Spring listener on parking logs once then item vanishes | Container AUTO ACK | Never auto-consume parking without audit/approval |
+| Attempt 2 body differs from Attempt 1 | Unapproved transform or payload mutation | Verify SHA-256 and approval; block/review |
+| `x-death.count=2` despite 5 app attempts | `x-death` tracks broker deaths, not all app retries | Maintain separate durable `replay_attempts` ledger |
+| Replayed items loop back into DLQ | Root cause unfixed or old schema/consumer still live | Pause, classify, prevent cycle |
+| Same `orderId` events apply out of order | Parking queue order diverges from causal order | Partition, buffer gaps, check sequences |
+| Republishing to main makes Notification send duplicate emails | Main exchange broadcasts to multiple groups | Use targeted replay route or enforce global idempotency |
+| Head of parking doesn't match approved event | Queues lack `SELECT` by ID | Halt, build manifest/index; never spin-requeue |
+| `IN_PROGRESS` stays open too long | Worker crashed after claim | Flag for reconciliation; never auto-reset `APPROVED` |
+| `TARGET_CONFIRMED` present, `ACK_SENT` missing | Crashed between DB commit and source ACK | Reconcile source; do not auto-republish |
+| Target work queue full | Insufficient capacity/throttling; overflow rejected | Back off, pause replay, monitor producer confirms |
+| DLQ TTL deleted items before review | Retention too short | Adjust retention/cold archive and early alerts |
+| Old event passed business validity | Deadline expired | Cancel with reason; do not replay |
+| Source parking lost quorum | Target/source quorum unavailable | Restore quorum; never purge |
+| Replay runner ACKs wrong tag | Wrong channel or `multiple=true` | ACK exact channel/tag per delivery (`multiple=false`) |
+| Single replayed event processed twice | Lost ACK/confirm or duplicate publish | Unique business keys / idempotent transactions |
 
-**Chẩn đoán đúng phải bắt đầu từ ranh giới bị lỗi**: approval, routing, publisher confirmation, source ACK hay business outcome — không chỉ nhìn tên queue.
+**Accurate diagnosis begins at the failing boundary:** approval, routing, publisher confirmation, source ACK, or business outcome—not just the queue name.
 
-## 20. Ma trận kiểm thử replay từ queue cách ly
+## 20. Quarantine Replay Test Matrix
 
-Ma trận dưới đây dùng event giả lập trên vhost/DB lab riêng. **Không cố ý xóa binding, làm mất quorum, ACK nhầm hoặc purge dữ liệu production để kiểm thử.**
+This matrix uses synthetic events on an isolated lab vhost/DB. **Never intentionally delete bindings, break quorum, mis-ACK, or purge production data to test.**
 
-| ID | Tình huống | Kết quả/điều phải kiểm tra |
+| ID | Scenario | Expected Behavior / Verification |
 |---|---|---|
-| T1 | Message bị reject không requeue từ work, có DLX hợp lệ | Message tới parking, `x-death.reason=rejected` |
-| T2 | Parking có message lỗi nhưng chưa có approval | Executor từ chối publish, giữ message và dấu audit |
-| T3 | Approval đã hết hạn | Không claim/publish, ghi lý do từ chối |
-| T4 | Approval target exchange không nằm allowlist | Không publish dù user nhập tên exchange khác |
-| T5 | Approval eventId khác message ở đầu parking | Không ACK; giữ message, chuyển request NEEDS_REVIEW |
-| T6 | Body SHA-256 khác fingerprint được duyệt | Không phát lại, ghi validation failed |
-| T7 | ContentType hoặc schemaVersion sai | Không phát lại, không bypass validator |
-| T8 | Dry-run trên manifest | Không tạo side effects, không ACK nguồn |
-| T9 | Reviewer/actor thiếu quyền | Không tạo approval hợp lệ, lưu sự kiện truy cập bị từ chối |
-| T10 | Claim cùng request từ hai workers | Chỉ một worker chuyển APPROVED→IN_PROGRESS |
-| T11 | Worker crash sau claim trước publish | Reconcile IN_PROGRESS; không auto retry vì lease timeout |
-| T12 | Publish tới exchange không tồn tại | Lỗi protocol/channel; original không được ACK |
-| T13 | Exchange tồn tại, không binding | `mandatory/basic.return`; original giữ trong parking |
-| T14 | Main exchange có binding Analytics nhưng thiếu Billing | Publish có thể được confirm và không returned; cần kiểm tra topology được duyệt |
-| T15 | Publisher confirm ACK và không returned | Ghi TARGET_CONFIRMED bền vững trước ACK parking |
-| T16 | Broker publisher confirm NACK | Không ACK parking; ghi kết quả thất bại/UNKNOWN phù hợp |
-| T17 | Confirm timeout hoặc connection mất ngay sau publish | UNKNOWN; original có thể còn, đích có thể đã nhận |
-| T18 | Publisher confirm ACK nhưng audit DB mất kết nối | Không ACK original; cần reconciliation trước thử lại |
-| T19 | Crash sau TARGET_CONFIRMED, trước ACK parking | Original có thể redeliver; downstream chống trùng |
-| T20 | ACK parking gửi đi nhưng audit ACK_SENT không lưu được | Lịch sử TARGET_CONFIRMED còn, phải đối soát |
-| T21 | Original parking đã ACK, consumer đích chưa chạy | Replay chưa có business outcome; không gọi hoàn tất |
-| T22 | Billing transaction commit rồi ACK work mất | Message có thể redeliver; unique event ID chống side effect trùng |
-| T23 | Replay cùng eventId hai lần | DB processed event chỉ apply một lần |
-| T24 | Replay đổi eventId để né duplicate | Block theo contract; event ID nghiệp vụ phải ổn định |
-| T25 | Message gốc có header `x-death` | Log original history trong audit, không sao chép bừa vào publish mới |
-| T26 | Message gốc có expiration đã cũ | Không copy TTL mù, chọn replay TTL phù hợp được duyệt |
-| T27 | Message có `CC/BCC` route thêm nhiều queue | Không copy routing headers ngoài allowlist |
-| T28 | Hai event cùng aggregate được replay sai sequence | Version/gap guard ngăn business state sai |
-| T29 | Canaries lại rơi vào parking | Auto pause và điều tra consumer/schema |
-| T30 | Replay rate > downstream capacity | Backlog tăng; throttle/circuit-breaker |
-| T31 | Approval bị thu hồi khi batch đang chạy | Không claim thêm item; dừng theo cơ chế kiểm soát |
-| T32 | Quorum DLQ mất quorum | Khôi phục availability; không tự purge/xóa |
-| T33 | Parking TTL quá ngắn, message hết hạn trước khi duyệt | Phát hiện retention issue, không khẳng định message đã replay |
-| T34 | Một request có 100 items, 2 UNKNOWN | Không đóng cả batch SUCCESS; reconcile từng item |
-| T35 | Business DB đã có event trước khi replay | Đánh dấu duplicate/resolved, không tạo tác dụng phụ lần hai |
-| T36 | Replay exchange broadcast tới nhiều consumer groups | Cần duyệt toàn bộ ảnh hưởng hoặc targeted replay routing |
-| T37 | Operator chạy `purge` để dọn parking sau một replay | Không chấp nhận: mất message chưa được duyệt/đối soát |
-| T38 | Runner thử lại ngay sau confirm timeout | Không chấp nhận nếu chưa reconcile; có thể duplicate |
-| T39 | Replay body đã sửa nhưng hash approval vẫn là body cũ | Validation fail; cần transform approval mới |
-| T40 | Replay vào work nhưng processor lại lỗi DB | Retry/delayed parking theo policy; không tự vòng mãi |
-| T41 | Business event là snapshot mới nhất | Có thể versioned upsert theo contract; audit vẫn cần |
-| T42 | Business event là delta tiền/tồn kho | Không bỏ predecessor; xử lý tuần tự/đối soát |
-| T43 | Worker cũ và worker mới cùng consume work | Replay canary có thể lại lỗi; phải kiểm tra deployment mix |
-| T44 | Một actor sửa approval target sau khi ký | Signature/immutable manifest hoặc column permissions phải phát hiện |
-| T45 | Logs có message body nhạy cảm | Fail privacy/security review; chỉ log metadata an toàn |
+| T1 | Rejected without requeue on work queue with valid DLX | Message lands in parking with `x-death.reason=rejected` |
+| T2 | Parking has failed message with no approval | Executor refuses publish; item and audit preserved |
+| T3 | Approval expired | Refuses claim/publish; denial logged |
+| T4 | Target exchange outside allowlist | Refuses publish even if requested in DB |
+| T5 | Head parking message differs from approved `eventId` | Does not ACK; retains item; marks `NEEDS_REVIEW` |
+| T6 | Body SHA-256 mismatches approved digest | Refuses replay; logs validation failure |
+| T7 | Wrong `ContentType` or `schemaVersion` | Refuses replay; validators never bypassed |
+| T8 | Dry-run over manifest | Zero side effects; source untouched |
+| T9 | Unauthorized reviewer/actor | Cannot issue valid approval; denied attempt audited |
+| T10 | Concurrent claim by two workers | Only one moves `APPROVED → IN_PROGRESS` |
+| T11 | Worker crashes after claim, before publish | Reconcile `IN_PROGRESS`; never auto-retry on lease timeout |
+| T12 | Publish to nonexistent exchange | Protocol/channel error; original unacked |
+| T13 | Exchange exists, no matching binding | `mandatory`/`basic.return`; original stays in parking |
+| T14 | Main exchange binds Analytics but lacks Billing | Confirm may ACK with no return; check approved group topology |
+| T15 | Confirm ACK and zero returns | Persist `TARGET_CONFIRMED` before parking ACK |
+| T16 | Broker confirm NACK | Do not ACK parking; log failure/`UNKNOWN` properly |
+| T17 | Confirm timeout or disconnect right after publish | `UNKNOWN`; item may stay in parking and target may have copy |
+| T18 | Confirm ACK arrives, yet audit DB unreachable | Do not ACK original; reconcile before retry |
+| T19 | Crash after `TARGET_CONFIRMED`, before parking ACK | Original redelivers; downstream dedupes |
+| T20 | Parking ACK sent, `ACK_SENT` audit fails | `TARGET_CONFIRMED` remains; reconcile required |
+| T21 | Original parking ACKed, target consumer not run yet | Replay lacks business outcome; never mark complete |
+| T22 | Billing commits transaction, work ACK lost | Redelivery suppressed by unique event ID |
+| T23 | Replay same `eventId` twice | Processed table applies effect once |
+| T24 | Mutating `eventId` to dodge dedupe | Blocked by contract; business event ID stays constant |
+| T25 | Original message carries `x-death` | Archive in audit DB; never copy blindly into republish |
+| T26 | Original message has stale expiration | Never copy stale TTL; pick approved replay TTL |
+| T27 | Message carries `CC`/`BCC` targeting extra queues | Strip non-allowlisted routing headers |
+| T28 | Two same-aggregate events replayed out of sequence | Version/gap guard prevents corrupt state |
+| T29 | Canary re-parks immediately | Auto-pause and inspect consumer/schema |
+| T30 | Replay rate > downstream capacity | Backlog grows; throttle/circuit-breaker engages |
+| T31 | Approval revoked mid-batch | Stop claiming new items cleanly |
+| T32 | Quorum DLQ loses majority | Restore availability; never purge/delete |
+| T33 | Parking TTL expires prior to review | Flag retention gap; never claim replayed |
+| T34 | Batch of 100 has 2 `UNKNOWN` items | Never mark batch `SUCCESS`; reconcile per item |
+| T35 | Business DB already processed event pre-replay | Mark duplicate/resolved with zero repeat side effect |
+| T36 | Main exchange broadcasts to multiple consumer groups | Require multi-owner sign-off or targeted replay exchange |
+| T37 | Operator runs `purge` after one replay | Rejected: loses unreviewed/unreconciled items |
+| T38 | Runner immediately retries on confirm timeout | Rejected until reconciled; duplicate risk |
+| T39 | Body transformed while approval still holds old hash | Fails validation; require transform approval |
+| T40 | Replayed message hits DB outage on work consumer | Retry/park per policy; no infinite tight loop |
+| T41 | Event is an absolute snapshot | Versioned upsert allowed per contract; still audited |
+| T42 | Event is a money/inventory delta | Never skip predecessors; enforce order/reconciliation |
+| T43 | Old and new workers consume work concurrently | Canary may still fail; verify deployment rollout |
+| T44 | Actor modifies target after approval sign-off | Signatures/immutable manifests/column ACLs catch tampering |
+| T45 | Logs expose sensitive payload bodies | Fails security review; log safe metadata only |
 
-### 20.1. Test bằng lỗi có thể khôi phục mà không xóa dữ liệu
+### 20.1. Testing Recoverable Faults Without Destroying Data
 
-Hai bài thử an toàn hơn việc phá broker:
+Two tests safer than breaking broker nodes:
 
-**Test A — thiếu binding trong vhost lab:** tạo một exchange mới dành riêng cho test, chưa bind queue, thử publish `mandatory=true` bằng replay executor. Quan sát `basic.return`, confirm và việc **parking original chưa bị ACK**. Sau đó sửa binding rồi tạo một **attempt được phê duyệt lại**, không tự retry vô hạn.
+**Test A — Missing binding in lab vhost:** create a dedicated test exchange with no queue bound and attempt a `mandatory=true` replay publish. Observe `basic.return`, confirm, and confirm **the parking item stays unacked**. Fix the binding and run a **newly approved attempt** rather than infinite auto-retries.
 
-**Test B — giả lập timeout/UNKNOWN:** trong một integration test cô lập, dùng publisher stub/proxy có kiểm soát để làm executor không nhận confirm sau khi đã gửi. Kiểm tra `UNKNOWN` được ghi, parking chưa ACK và reconciliation phải can thiệp. Không giả định “không nhận ACK” nghĩa broker không nhận message.
+**Test B — Simulating timeout/`UNKNOWN`:** in an isolated integration test, use a controlled stub/proxy to block confirm delivery back to the executor after send. Verify `UNKNOWN` is persisted, parking stays unacked, and reconciliation intervenes—never assuming “missing ACK” means the broker rejected the message.
 
-### 20.2. Test có business database
+### 20.2. Verifying Against the Business Database
 
-Chạy `ReplayTopologyLab seed/park`, tạo approval, chạy `ReplayApprovedOnce` và Spring consumer. Nếu replay cùng `eventId` bị thực thi lại sau một incident có kiểm soát:
+Run `ReplayTopologyLab seed/park`, insert an approval, run `ReplayApprovedOnce`, and run the Spring consumer. If the same `eventId` replays again under a controlled drill:
 
 ```sql
 SELECT event_id, COUNT(*)
@@ -2061,11 +2061,11 @@ FROM billing_order_receipts
 GROUP BY order_id;
 ```
 
-Vì primary/unique constraints, cùng business event không nên có hai processed rows và cùng order không nên có hai receipts theo mẫu này. **Điều đó không chứng minh toàn bộ hệ thống exactly-once** nếu còn external APIs/email; cần kiểm thử riêng các side effects đó.
+Thanks to primary/unique constraints, the same event yields one processed row and the order yields one receipt in this model. **That still does not prove end-to-end exactly-once** if external APIs/emails exist; test external side effects separately.
 
-### 20.3. Dự đoán kết quả thay vì trình bày như đã chạy
+### 20.3. Reporting Expectations vs. Live Runs
 
-Mỗi testcase nên lưu:
+Record for each testcase:
 
 ```text
 test_id
@@ -2081,248 +2081,248 @@ audit_assertions
 result PASS/FAIL
 ```
 
-Các dòng **expected** trong bài là kỳ vọng học thuật, **không phải kết quả chạy live trên cluster của người học**. Khi thực hành, phải ghi thực tế, thời điểm và môi trường để tránh kết luận sai do message từ lần chạy trước.
+“Expected” outcomes here reflect design expectations, **not live runs executed on a student cluster**. Record actual observations, timestamps, and environment metadata during practice to avoid misreading leftover items from prior runs.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài 1 — Giữ message ID hay tạo mới?
+### Exercise 1 — Preserve or Mint New Message ID?
 
-Một event có `eventId=E100` nằm parking vì consumer không hỗ trợ schema. Sau khi sửa consumer, operator muốn phát lại, đặt message ID mới `E200` để consumer “không coi là duplicate”.
+An event with `eventId=E100` landed in parking due to schema incompatibility. After patching the consumer, an operator replays it with `messageId=E200` so the consumer “won't treat it as a duplicate.”
 
-**Đáp án:** Không nên. Nếu cùng một business event thì phải giữ `E100` và có `replayRequestId/attemptId` riêng. Tạo ID mới có thể kích hoạt hai tác dụng phụ cho cùng nghiệp vụ.
+**Answer:** Wrong. For the same business event, preserve `E100` and assign distinct `replayRequestId`/`attemptId`. Minting a new business ID can trigger duplicate business side effects.
 
-### Bài 2 — Publisher confirm và routing
+### Exercise 2 — Publisher Confirms vs. Routing
 
-Replay worker gọi `basicPublish` không có exception. Sau đó operator thấy main work queue không có event.
+A replay worker calls `basicPublish` without throwing an exception, yet the main work queue remains empty.
 
-**Câu hỏi:** có thể tuyên bố publish thành công?
+**Question:** Can you declare the publish successful?
 
-**Đáp án:** Chưa. Phải dùng confirms và `mandatory=true`/returns, kiểm tra routing key, exchange và **target binding đúng consumer group**; không exception chỉ chứng tỏ client đã gửi lời gọi cục bộ.
+**Answer:** No. Enable confirms plus `mandatory=true`/returns, verify routing keys, exchanges, and **bindings for the exact consumer group**; no local exception proves only that the client enqueued the frame locally.
 
-### Bài 3 — Confirm ACK nhưng return
+### Exercise 3 — Confirm ACK Accompanied by Return
 
-Đích exchange tồn tại nhưng không có binding; broker trả `basic.return` rồi confirm ACK publish.
+The target exchange exists with zero bindings; the broker sends `basic.return` and then confirm ACK.
 
-**Đáp án:** Không ACK parking. Confirm ACK và return không mâu thuẫn: broker đã xử lý publish, nhưng message **không route tới queue nào**. Sửa topology/approval và thử lại có kiểm soát.
+**Answer:** Do not ACK parking. Confirm ACK and return do not contradict each other: the broker processed the publish, yet it **routed to zero queues**. Fix topology/approval and retry cleanly.
 
-### Bài 4 — Crash giữa confirm và source ACK
+### Exercise 4 — Crash Between Confirm and Source ACK
 
-Broker đã confirm message replay; worker crash trước khi ACK parking.
+The broker confirmed the replay publish, and the worker crashed before ACKing parking.
 
-**Câu hỏi:** một worker mới có thể thấy gì?
+**Question:** What can the next worker encounter?
 
-**Đáp án:** Parking có thể redeliver original, target work đã có bản replay. Nếu worker mới publish nữa sẽ có duplicate; cần đối soát `eventId` và idempotency.
+**Answer:** Parking can redeliver the original while the target work queue already holds the replay. Republishing creates duplicates—reconcile `eventId` and enforce idempotency.
 
-### Bài 5 — Publish timeout
+### Exercise 5 — Publish Timeout
 
-`waitForConfirmsOrDie(10_000)` hết thời gian chờ. Operator lập tức kết luận FAILED và thử lại 10 lần.
+`waitForConfirmsOrDie(10_000)` times out. An operator immediately declares `FAILED` and retries 10 times.
 
-**Đáp án:** Sai. Message có thể đã được broker nhận nhưng confirm không tới client. Ghi `UNKNOWN`, giữ original, đối soát rồi duyệt attempt mới nếu cần.
+**Answer:** Wrong. The broker may have persisted the publish while the confirm got lost. Record `UNKNOWN`, keep original unacked, reconcile, and authorize a fresh attempt only if justified.
 
-### Bài 6 — Dùng `x-death.count` làm attempt budget
+### Exercise 6 — Using `x-death.count` as Attempt Budget
 
-Một message có `x-death.count=1` nhưng từng được executor republish ba lần.
+A message shows `x-death.count=1` even though the executor republished it three times.
 
-**Đáp án:** Điều đó có thể xảy ra. `x-death` ghi history dead-letter broker theo queue/reason, **không đếm mọi application publish**. Dùng `replay_attempts` bền vững.
+**Answer:** Expected. `x-death` tracks broker dead-letter events per queue/reason and **never counts application-level publishes**. Track attempts in durable `replay_attempts`.
 
-### Bài 7 — Bản replay có body mới
+### Exercise 7 — Replay with Modified Body
 
-Trong parking, body SHA-256 là `H1`; executor transform JSON thành body `H2` để tương thích consumer mới.
+In parking, body SHA-256 is `H1`; the executor transforms the JSON to body `H2` for a newer consumer.
 
-**Câu hỏi:** có được dùng approval cũ duyệt `H1`?
+**Question:** Can you reuse the old approval signed for `H1`?
 
-**Đáp án:** Không. Transform cần version/provenance và approval cho `H2`, lưu hai hashes và lý do sửa; nếu semantics thay đổi, cân nhắc event bù riêng.
+**Answer:** No. Transforms require version/provenance and explicit approval for `H2`, retaining both hashes and justification; if semantics change, consider a distinct compensating event.
 
-### Bài 8 — Broadcast ngoài ý muốn
+### Exercise 8 — Unintended Broadcast
 
-Main exchange đang route `order.created` tới Billing, Notification, Analytics. Chỉ Billing bị lỗi và cần replay.
+The main exchange routes `order.created` to Billing, Notification, and Analytics. Only Billing failed and needs replay.
 
-**Đáp án:** Publish lại main có thể làm cả Notification/Analytics nhận event lần nữa. Dùng targeted replay exchange/key được duyệt hoặc chứng minh các consumer khác idempotent và được owner chấp thuận.
+**Answer:** Republishing to main replays to Notification and Analytics as well. Route through an approved targeted replay exchange/key or confirm all other consumers are idempotent with their owners' approval.
 
-### Bài 9 — Queue không có SELECT theo ID
+### Exercise 9 — Queues Lack `SELECT` by ID
 
-Parking có 1.000 message. Bạn cần replay chính xác `E500`, nhưng `basicGet` lấy `E001`.
+Parking holds 1,000 messages. You must replay `E500`, yet `basicGet` returns `E001`.
 
-**Đáp án:** Không NACK/requeue trong vòng while nóng để “tìm E500”. Dùng quarantine index/manifest và một quy trình drain/phân loại có kiểm soát; hoặc thiết kế parking phân nhóm/công cụ chọn nguồn khác.
+**Answer:** Do not spin in a hot `basicGet` → `NACK(requeue=true)` loop hunting for `E500`. Use a quarantine index/manifest with controlled draining/classification, or partitioned parking queues/storage.
 
-### Bài 10 — ACK trước audit
+### Exercise 10 — ACKing Before Auditing
 
-Executor publish confirmed, ACK parking rồi mới ghi audit. DB audit không khả dụng.
+Executor confirms publish, ACKs parking, and then tries writing the audit DB—which turns out unreachable.
 
-**Đáp án:** Dữ liệu về thao tác có thể thiếu vĩnh viễn sau khi original đã rời parking. Nên ghi `TARGET_CONFIRMED` vào ledger bền vững trước ACK, sau đó ghi `SOURCE_ACK_SENT`. Không có 2PC, vẫn cần reconciliation.
+**Answer:** Operational history is lost once the original leaves parking. Persist `TARGET_CONFIRMED` in the durable ledger before ACKing, then write `SOURCE_ACK_SENT`. Without 2PC, reconciliation remains necessary.
 
-### Bài 11 — ACK_SENT có chắc message khỏi parking?
+### Exercise 11 — Does `ACK_SENT` Guarantee Removal from Parking?
 
-Executor ghi `SOURCE_ACK_SENT` nhưng connection bị mất đúng thời điểm gửi `basicAck`.
+Executor writes `SOURCE_ACK_SENT`, yet the connection drops while transmitting `basicAck`.
 
-**Đáp án:** Không chắc. RabbitMQ không có consumer-ack confirm; original có thể redeliver. Trạng thái là “client đã yêu cầu ACK”, phải đối soát.
+**Answer:** Not guaranteed. RabbitMQ provides no consumer-ACK confirmation; the original can redeliver. `ACK_SENT` means “client requested ACK,” requiring reconciliation.
 
-### Bài 12 — Replay một delta đến sai thứ tự
+### Exercise 12 — Replaying an Out-of-Order Delta
 
-Queue cách ly chứa `stock.decrement(seq=5)`, trong khi projection chỉ áp dụng tới `seq=3` và `seq=4` còn chưa nhận.
+Quarantine holds `stock.decrement(seq=5)` while projections sit at `seq=3` and `seq=4` is still missing.
 
-**Đáp án:** Không apply seq=5 bừa. Cần tìm/khôi phục seq=4, giữ gap trong durable buffer hoặc xử lý theo state machine/causal contract.
+**Answer:** Never apply `seq=5` blindly. Recover `seq=4`, hold `seq=5` in a durable gap buffer, or follow the state-machine causal contract.
 
-### Bài 13 — Canary làm DB quá tải
+### Exercise 13 — Canary Overloads DB
 
-Replay runner thêm 200 msg/s, consumer bình thường đang gần capacity. Ready backlog và DB p95 tăng gấp ba.
+A replay runner adds 200 msg/s while normal consumers run near capacity. Ready depth and DB p95 triple.
 
-**Đáp án:** Pause/throttle ngay, giảm concurrency/rate, bảo vệ publisher bình thường và downstream SLO. Không tăng prefetch vô tội vạ để ép throughput.
+**Answer:** Pause/throttle immediately, lower concurrency/rate, and protect normal traffic and downstream SLOs. Never crank prefetch up blindly to force throughput.
 
-### Bài 14 — Một message thanh toán quá hạn
+### Exercise 14 — Outdated/Resolved Payment Message
 
-DLQ có một message tạo hóa đơn đã được operator giải quyết thủ công.
+The DLQ contains an invoice-creation event already resolved manually by an operator.
 
-**Câu hỏi:** có nên replay để “dọn DLQ”?
+**Question:** Should you replay it just to “clean up the DLQ”?
 
-**Đáp án:** Không trước khi đối soát. Nếu nghiệp vụ đã hoàn tất, đánh dấu resolved/duplicate với bằng chứng và dùng quy trình dọn đúng event ID, không republish hoặc purge cả queue.
+**Answer:** Never without reconciliation. Once business completion is verified, mark it resolved/duplicate with evidence and clean up specifically by event ID—never republish or purge the whole queue.
 
-### Bài 15 — Hủy một phiên đã phát một phần
+### Exercise 15 — Cancelling a Partially Sent Batch
 
-Batch có 500 message, 80 đã confirmed, sau đó phát hiện consumer mới sai.
+Out of 500 messages, 80 confirmed before discovering the new consumer has a bug.
 
-**Đáp án:** Pause không thể undo 80 publishes. Cần đối soát 80 events, đánh giá compensation nếu nghiệp vụ cho phép, giữ audit từng attempt; 420 item chưa phát không được chạy thêm khi approval bị thu hồi.
+**Answer:** Pausing cannot undo the 80 confirmed publishes. Reconcile those 80 events, compensate per business policy if permitted, preserve attempt audits, and halt the remaining 420 items by revoking approval.
 
-### Bài 16 — Thiết kế quyền
+### Exercise 16 — Permission Design
 
-Replay executor cần đọc parking và publish tới một exchange. Team muốn cấp administrator cho tiện.
+A replay executor only needs to read parking and publish to one exchange, yet the team considers granting `administrator` for convenience.
 
-**Đáp án:** Không cần. Chỉ cấp quyền read trên parking, write trên approved target exchange và DB quyền claim/append audit cần thiết. Approval/security role tách biệt để executor không tự sửa đích hoặc hash.
+**Answer:** Never do that. Grant read strictly on parking, write on the approved target exchange, and DB privileges limited to claiming/appending audits. Keep approval and security roles separate so the executor cannot tamper with targets or hashes.
 
-## 22. Câu hỏi ôn tập nhanh
+## 22. Quick Review Questions
 
-**Câu 1.** “Replay từ DLQ” là đổi trạng thái message hay publish lại?
+**Q1.** Is “replay from DLQ” a status flip on a message or a fresh publish?
 
-**Đáp án:** Trong mẫu ứng dụng, worker **consume message cách ly rồi publish một message mới** vào exchange/queue đích đã duyệt, sau đó ACK original khi đủ bằng chứng. Nó không phải thao tác atomically “move” của AMQP.
+**A:** In application workflows, a worker **consumes the quarantined message and publishes a new message** to the approved target exchange/queue, then ACKs the original once sufficient evidence exists. There is no atomic AMQP “move.”
 
-**Câu 2.** Có nên gắn `@RabbitListener` AUTO chỉ để log mọi message trong parking?
+**Q2.** Should you attach an `AUTO` `@RabbitListener` to parking simply to log every message?
 
-**Đáp án:** Không. Container có thể ACK và loại message khỏi parking sau khi listener return, làm mất chứng cứ chưa được duyệt.
+**A:** No. The container can ACK and erase items from parking when the listener returns, destroying unreviewed evidence.
 
-**Câu 3.** Vì sao phải có approval trước replay?
+**Q3.** Why is approval mandatory before replaying?
 
-**Đáp án:** Replay có thể kích hoạt lại side effects nghiệp vụ, ảnh hưởng consumer groups khác và dữ liệu nhạy cảm; cần owner, scope, target, deadline, quota và audit.
+**A:** Replays re-trigger business side effects, impact peer consumer groups, and touch sensitive payloads—requiring accountable owners, scope, targets, deadlines, quotas, and audits.
 
-**Câu 4.** `eventId` và `attemptId` có giống nhau không?
+**Q4.** Are `eventId` and `attemptId` the same?
 
-**Đáp án:** Không. `eventId` ổn định cho cùng business event; `attemptId` mới cho mỗi lần thử publish để trace confirms.
+**A:** No. `eventId` remains stable for the business event; `attemptId` is minted fresh per publish attempt to correlate confirms.
 
-**Câu 5.** Vì sao phải giữ SHA-256 của body?
+**Q5.** Why store the body's SHA-256?
 
-**Đáp án:** Để kiểm chứng payload thực tế trùng bản được phê duyệt; không thay thế business validation hoặc quyền reviewer.
+**A:** To prove the replayed payload matches what was approved; it replaces neither schema validation nor reviewer authorization.
 
-**Câu 6.** Có nên sao chép `x-death` và `expiration` cũ vào publish mới?
+**Q6.** Should stale `x-death` and `expiration` headers be copied onto the new publish?
 
-**Đáp án:** Không mù quáng. `x-death` là broker metadata của chặng chết trước; TTL cũ có thể làm message replay hết hạn ngay. Tạo headers/properties mới theo allowlist.
+**A:** Never blindly. `x-death` belongs to earlier broker history, and stale TTL can instantly expire the replayed item. Build properties from an allowlist.
 
-**Câu 7.** Publisher confirm ACK có nghĩa Billing đã tạo hóa đơn không?
+**Q7.** Does a publisher confirm ACK prove Billing created the invoice?
 
-**Đáp án:** Không. Nó nói broker xử lý publish; cần business consumer DB commit/outcome riêng.
+**A:** No. It verifies broker publish handling; business consumer DB commit/outcome must be verified separately.
 
-**Câu 8.** `mandatory=true` và returns giải quyết gì?
+**Q8.** What do `mandatory=true` and returns solve?
 
-**Đáp án:** Phát hiện message không route tới queue nào. Vẫn cần kiểm tra topology có đúng **nhóm consumer mong muốn** khi exchange có nhiều bindings.
+**A:** Catching messages routed to zero queues. You still must verify routing targets the **intended consumer group** on multi-binding exchanges.
 
-**Câu 9.** Nếu confirm timeout, có thể coi publish failed không?
+**Q9.** If a confirm times out, can we treat the publish as failed?
 
-**Đáp án:** Không. Kết quả có thể chưa rõ; ghi `UNKNOWN` và reconcile trước khi được phép retry.
+**A:** No. The outcome is indeterminate; record `UNKNOWN` and reconcile before authorizing retries.
 
-**Câu 10.** Tại sao ACK original phải sau `TARGET_CONFIRMED`?
+**Q10.** Why must original ACK follow `TARGET_CONFIRMED`?
 
-**Đáp án:** Nếu ACK original trước publish/confirm thành công, message có thể mất khi target chưa nhận. Audit confirmed bền vững trước ACK còn giữ bằng chứng khi worker crash.
+**A:** ACKing before publish confirmation risks dropping the message if the target never received it. Persisting confirmed state first also preserves audit proof across crashes.
 
-**Câu 11.** ACK parking có packet confirm riêng không?
+**Q11.** Does ACKing parking receive its own confirm packet?
 
-**Đáp án:** Không có consumer ACK confirm tương đương publisher confirms. Gửi `basicAck` không chứng minh broker đã nhận nó trong mọi failure window.
+**A:** No consumer-ACK confirmation equivalent to publisher confirms exists. Sending `basicAck` does not prove broker receipt across connection failures.
 
-**Câu 12.** Vì sao một event có thể xuất hiện hai lần trong work queue sau replay?
+**Q12.** How can one event appear twice in the work queue after replay?
 
-**Đáp án:** Target nhận replay nhưng parking source ACK mất, hoặc publisher retry sau confirm timeout; cần idempotency.
+**A:** Target accepted the replay yet parking ACK got lost, or a publisher retried after confirm timeout—requiring consumer idempotency.
 
-**Câu 13.** `x-death.count` có cho biết tổng replay attempts không?
+**Q13.** Does `x-death.count` report total replay attempts?
 
-**Đáp án:** Không. Nó phản ánh history broker dead-letter theo queue/reason; manual republish và nhiều failure windows không được đếm đầy đủ.
+**A:** No. It records broker dead-letter events per queue/reason, missing manual republishes and failure windows.
 
-**Câu 14.** Có thể tìm eventId bất kỳ trong DLQ bằng `basicGet` không?
+**Q14.** Can you fetch an arbitrary `eventId` from a DLQ using `basicGet`?
 
-**Đáp án:** Không có truy vấn ngẫu nhiên theo message ID. `basicGet` lấy một ready message tiếp theo; cần manifest/index hoặc quy trình scan có kiểm soát.
+**A:** No random query by message ID exists. `basicGet` pops the next ready message; rely on manifests/indexes or controlled drain workflows.
 
-**Câu 15.** Cùng event nhưng đã được Billing xử lý thành công, có nên tạo ID mới để replay?
+**Q15.** If Billing already processed an event cleanly, should you mint a new ID to replay it?
 
-**Đáp án:** Không. Đánh dấu resolved/duplicate sau khi xác minh business state; ID mới có thể làm tác dụng phụ lặp.
+**A:** No. Mark resolved/duplicate after verifying business state; a new ID risks duplicate side effects.
 
-**Câu 16.** Dry-run có được publish/ACK không?
+**Q16.** Can a dry-run publish or ACK messages?
 
-**Đáp án:** Không. Nó chỉ kiểm tra metadata, schema, routing, approval và dự đoán kết quả mà không làm side effects.
+**A:** No. It validates metadata, schemas, routing, approvals, and projections with zero side effects.
 
-**Câu 17.** Nếu replay thêm 100 msg/s trong khi consumer chỉ còn headroom 50 msg/s?
+**Q17.** What happens if replay adds 100 msg/s when consumers only have 50 msg/s headroom?
 
-**Đáp án:** Backlog có thể tăng; phải throttle/canary và theo dõi DB/work queue chứ không chỉ nhìn broker có nhận publish.
+**A:** Backlog grows; throttle/canary carefully and watch DB/work queues rather than just broker ingress speed.
 
-**Câu 18.** Vì sao không nên replay theo thứ tự message đang nằm trong parking?
+**Q18.** Why shouldn't you blindly replay messages in parking-queue order?
 
-**Đáp án:** Dead-lettering/retry có thể làm parking order không trùng causal order; sự kiện theo aggregate cần sequence/version và gap handling.
+**A:** Retries and dead-lettering scramble causal order; aggregate streams require sequence/version validation and gap buffering.
 
-**Câu 19.** Sau khi bấm Pause có thể rollback 100 publishes đã confirmed không?
+**Q19.** After hitting Pause, can you roll back 100 already-confirmed publishes?
 
-**Đáp án:** Không. Pause chỉ chặn publishes tiếp; việc đã apply cần reconciliation/compensation theo hợp đồng nghiệp vụ.
+**A:** No. Pausing stops future publishes; applied events require contract-level reconciliation or compensation.
 
-**Câu 20.** Audit nên có những khóa nào?
+**Q20.** Which keys belong in the audit ledger?
 
-**Đáp án:** Ít nhất `eventId`, `requestId`, `attemptId`, actor, approval, source/target, payload hash, status, timestamps, confirm/return/ACK outcome và business outcome reference.
+**A:** At minimum `eventId`, `requestId`, `attemptId`, actor, approval, source/target, payload hash, status, timestamps, confirm/return/ACK outcomes, and business outcome reference.
 
-**Câu 21.** Nếu audit DB down ngay sau target confirmed nên ACK parking cho sạch không?
+**Q21.** If the audit DB goes down right after target confirm, should you ACK parking anyway to keep it clean?
 
-**Đáp án:** Không trong mô hình yêu cầu audit trước ACK. Giữ original, trạng thái cần reconcile và chấp nhận duplicate nếu sau này thử lại.
+**A:** No, when auditing before ACK is mandatory. Retain the original, flag for reconciliation, and tolerate duplicates if retried later.
 
-**Câu 22.** Có nên dùng `multiple=true` khi ACK nhiều message parking đã được publish confirm không?
+**Q22.** Should you use `multiple=true` to batch-ACK multiple confirmed parking messages?
 
-**Đáp án:** Không tự tiện. `basicAck(tag,true)` ACK tích lũy trên channel và có thể xác nhận message chưa đủ điều kiện. ACK từng delivery `multiple=false` hoặc thiết kế coordinator rất chặt.
+**A:** Not casually. Cumulative `basicAck(tag,true)` can settle items that weren't eligible. Settle per delivery (`multiple=false`) or engineer very strict coordinators.
 
-**Câu 23.** Publisher xác nhận đến exchange với hai queues, chỉ một queue có quyền chấp nhận message. `basic.return` có giúp phát hiện thiếu queue còn lại không?
+**Q23.** An exchange binds two queues, and only one accepts the message. Does `basic.return` detect the missing queue?
 
-**Đáp án:** Không chắc. Return áp dụng khi không route tới **queue nào**; nếu vẫn route một queue, cần kiểm tra đích mong muốn riêng.
+**A:** Not reliably. Returns fire when routing matches **zero queues**; if one queue matches, verify intended targets independently.
 
-**Câu 24.** Một request `IN_PROGRESS` lâu quá, có nên tự chuyển lại `APPROVED` cho worker khác không?
+**Q24.** If a request stays `IN_PROGRESS` too long, should another worker reset it to `APPROVED` automatically?
 
-**Đáp án:** Không. Worker cũ có thể đã publish thành công rồi crash; cần reconciliation và quyết định mới trước khi retry.
+**A:** No. The prior worker may have published cleanly before crashing; reconcile first before approving any retry.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-Các bảo đảm của RabbitMQ, Java Client và Spring AMQP phụ thuộc phiên bản/client/queue type; nên đối chiếu tài liệu chính thức:
+Guarantees across RabbitMQ, Java Client, and Spring AMQP depend on broker/client versions and queue types; cross-check official documentation:
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, delivery tags, publisher confirms, các trường hợp xác nhận không rõ, hiệu lực của `multiple`.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, delivery tags, publisher confirms, unknown outcomes, cumulative `multiple` semantics.
 - [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): `mandatory`, `basic.return`, unroutable messages, publisher reliability.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX/DLQ, `x-death`, routing, dead-letter causes, policy và dead-letter transfer safety.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): at-least-once DLX từ quorum source, delivery limit, retry, quorum constraints.
-- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue TTL, giới hạn khi dùng retry delay.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): giới hạn outstanding deliveries khi xử lý manual ACK.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): các failure windows, retransmission, network partitions và duplicate.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicGet`, `basicConsume`, confirms/returns, connection/channel lifecycle.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): retention/offset/replay của Stream Protocol; không nhầm work queue redrive với stream offset replay.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): manual/AUTO/NONE ACK mode, concurrency, prefetch và error handling.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): xử lý lỗi listener, reject không requeue, lỗi schema.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms, returns, `CorrelationData` và publish reliability.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transaction/locking và hành vi truy cập đồng thời cho audit/claim.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT ... FOR UPDATE` và row locks.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX/DLQ, `x-death`, routing, dead-letter causes, policies, and forwarding safety.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): quorum at-least-once DLX, delivery limits, retries, quorum constraints.
+- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue TTL, caveats when used for retry delays.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): bounding outstanding deliveries under manual ACK.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): failure windows, retransmission, network partitions, and duplicates.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicGet`, `basicConsume`, confirms/returns, connection/channel lifecycles.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): Stream Protocol retention/offsets/replay; never confuse work-queue redrive with stream offset replay.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): manual/AUTO/NONE ACK modes, concurrency, prefetch, error handling.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): listener error handling, reject without requeue, schema failures.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms, returns, `CorrelationData`, and publish reliability.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): transactions/locking and concurrent access for audits/claims.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT ... FOR UPDATE` and row locks.
 
-### 23.1. Câu hỏi để kiểm chứng khi nâng phiên bản
+### 23.1. What to Verify When Upgrading Versions
 
-| Thành phần | Điều cần xác minh |
+| Component | What to Verify |
 |---|---|
 | RabbitMQ broker | DLX source queue type/strategy, routing/permissions, confirms/returns, resource alarms |
-| Java Client | API và callback ordering, reconnect/recovery, channel sharing/thread safety |
-| Spring AMQP | Listener container factory nào hoạt động, MANUAL/AUTO ACK, error handler, publisher confirms |
-| PostgreSQL | Transaction manager, row locks, unique constraints, audit role permissions |
-| Event contract | `eventId` ổn định, schema versions, causal sequence, transform policy |
-| Operations | Approval workflow, canary thresholds, replay batch/lease/reconciliation, retention |
+| Java Client | API and callback ordering, reconnect/recovery, channel sharing/thread safety |
+| Spring AMQP | Active listener container factory, MANUAL/AUTO ACK, error handlers, publisher confirms |
+| PostgreSQL | Transaction manager, row locks, unique constraints, audit role privileges |
+| Event contract | Stable `eventId`, schema versions, causal sequence, transform policy |
+| Operations | Approval workflow, canary thresholds, replay batching/leases/reconciliation, retention |
 
-**Đây là bài soạn STEP 4, chưa phải kết quả biên dịch/chạy live**. Mã ví dụ cần được thử trên Java/RabbitMQ/Spring/PostgreSQL phiên bản thực tế, đặc biệt tại các failure windows, trước khi dùng để phát lại message nghiệp vụ quan trọng.
+**This lesson was authored as a study guide, not as output from a live compiled/executed run.** Test sample code against your actual Java/RabbitMQ/Spring/PostgreSQL versions—especially across failure windows—before replaying critical business messages.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Phát lại message từ queue cách ly là một workflow có quyền, trạng thái và bằng chứng, không phải thao tác “đọc DLQ rồi publish tất cả về main”.** Phải kiểm tra **nguyên nhân lỗi đã được sửa, business state, schema, eventId, payload fingerprint, causal order và đích được duyệt**. Một replay request có owner, approver, deadline, quota, canary và pause policy; từng attempt có ID và **audit trail bền vững**.
+**Replaying messages from quarantine is a governed workflow backed by permissions, state transitions, and evidence—never “drain the DLQ and throw everything back to main.”** Always confirm **root causes are fixed, business state checked, schema valid, `eventId` preserved, payload fingerprints matched, causal order respected, and target allowlisted**. A replay request carries an owner, approver, deadline, quota, canary, and stop rules; every attempt carries an ID and **durable audit trail**.
 
-Với RabbitMQ Java Client hoặc Spring AMQP, đường replay an toàn cần **manual consume/ACK**, **publisher confirms + mandatory returns**, **ghi `TARGET_CONFIRMED` trước khi ACK parking**, và **đối soát `SOURCE_ACK_SENT` với trạng thái broker/nghiệp vụ**. Do không có transaction nguyên tử mặc định giữa PostgreSQL, publish mới và consumer ACK, phải chấp nhận **UNKNOWN, duplicate, retries có giới hạn và idempotent downstream**; không được quảng bá đây là exactly-once processing.
+With RabbitMQ Java Client or Spring AMQP, safe replay requires **manual consume/ACK**, **publisher confirms + mandatory returns**, **persisting `TARGET_CONFIRMED` before ACKing parking**, and **reconciling `SOURCE_ACK_SENT` against broker and business state**. Because no default atomic transaction binds PostgreSQL, republishing, and consumer ACKs, systems must accept **UNKNOWNs, duplicates, bounded retries, and idempotent downstream consumers**—never claiming end-to-end exactly-once processing.
 
-Giữ nguyên **business `eventId`**, dùng `replayRequestId`/`attemptId` riêng, không sao chép tùy tiện `x-death`/TTL/headers và không dùng `purge` để che message chưa giải quyết. Một quy trình vận hành đầy đủ kết thúc khi **đã biết điều gì được broker xác nhận, điều gì đã được xử lý thật, điều gì còn cần người chịu trách nhiệm đối soát**, chứ không phải lúc queue cách ly vừa trở thành rỗng.
+Keep the **business `eventId`** intact, track separate `replayRequestId`/`attemptId` values, avoid blindly copying `x-death`/TTL/headers, and never use `purge` to hide unresolved items. A complete operational cycle ends only when **you know what the broker confirmed, what actually executed in business state, and what still awaits accountable human reconciliation**—never simply when quarantine hits zero.

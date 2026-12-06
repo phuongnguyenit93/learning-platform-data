@@ -1,33 +1,33 @@
-# Direct Reply-To và những đánh đổi của phản hồi không qua queue thông thường
+# Direct Reply-To and the trade-offs of bypassing standard reply queues
 
-Giả sử ứng dụng đặt hàng cần kiểm tra hạn mức tín dụng trước khi xác nhận đơn. Service `orders-api` gửi một yêu cầu RPC qua RabbitMQ đến `credit-service`, chờ vài giây để nhận đáp án `APPROVED` hay `DECLINED`. Cách truyền thống là tạo một **reply queue**, đưa tên queue vào thuộc tính `reply-to` của request, rồi để responder publish kết quả tới queue đó. Tuy nhiên, khi hàng chục nghìn clients chỉ gửi vài requests, việc tạo/xóa reply queues gây thêm metadata, quản lý queue processes và tải trên broker.
+Suppose an order application needs to check a credit limit before confirming an order. Service `orders-api` sends an RPC request over RabbitMQ to `credit-service` and waits a few seconds for an `APPROVED` or `DECLINED` answer. The traditional approach is to create a **reply queue**, put that queue name in the request's `reply-to` property, and have the responder publish the result to that queue. However, when tens of thousands of clients only send a few requests each, creating and deleting reply queues adds metadata churn, queue process management, and broker load.
 
-**RabbitMQ Direct Reply-To** cho phép requester nhận phản hồi **mà không cần khai báo một reply queue thực**. Responder vẫn publish qua RabbitMQ, nhưng broker chuyển kết quả trực tiếp giữa các AMQP channels/sessions với một địa chỉ đặc biệt `amq.rabbitmq.reply-to`. Đổi lại, phản hồi **không được buffer hoặc lưu bền vững**, có thể bị bỏ nếu requester đã rời đi và không có consumer acknowledgement để redeliver.
+**RabbitMQ Direct Reply-To** lets a requester receive replies **without declaring a real reply queue**. The responder still publishes through RabbitMQ, but the broker forwards the result directly between AMQP channels/sessions via a special address `amq.rabbitmq.reply-to`. In exchange, replies are **neither buffered nor durably stored**, can be dropped if the requester leaves, and have no consumer acknowledgement for redelivery.
 
-Điểm quyết định kiến trúc: **Direct Reply-To giảm chi phí quản lý phản hồi, không tăng độ tin cậy RPC**. Nếu mất phản hồi dẫn đến mất tiền, giao dịch trùng hoặc kết quả không thể truy lại, cần thay đổi hợp đồng ứng dụng hoặc dùng một **reply queue thật, có lifecycle và durability phù hợp**.
+Architectural decision point: **Direct Reply-To reduces reply management overhead; it does not increase RPC reliability.** If losing a reply leads to lost money, duplicate transactions, or unrecoverable results, you must change the application contract or use a **real reply queue with appropriate lifecycle and durability**.
 
-Bài thuộc chương **RPC và mẫu tích hợp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module tập trung xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, điều tiết tải, bảo mật và vận hành cụm. Ở đây trọng tâm là sự khác biệt giữa request đi qua **queue thông thường** với reply đi qua **địa chỉ Direct Reply-To không có queue thực**, cùng các đánh đổi về data safety và quản trị.
+This lesson belongs to the **RPC and integration patterns** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. The module focuses on building asynchronous messaging systems with exchanges, queues, bindings, routing, Java/Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load throttling, security, and cluster operations. Here the focus is the difference between requests going through a **standard queue** versus replies traveling via a **queue-less Direct Reply-To address**, along with data safety and operational trade-offs.
 
-> **Phạm vi phiên bản:** các nguyên tắc và caveats AMQP 0-9-1 được đối chiếu với [RabbitMQ 4.4 — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to) và [Spring AMQP 4.2 — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html) tại thời điểm biên soạn (28/11/2026). RabbitMQ cũng hỗ trợ Direct Reply-To cho **AMQP 1.0**, nhưng liên kết/session và settlement là mô hình riêng; các ví dụ Java/Spring trong bài dùng **RabbitMQ AMQP 0-9-1**. Kiểm tra chính xác phiên bản server và thư viện trước khi copy.
+> **Version scope:** AMQP 0-9-1 principles and caveats are verified against [RabbitMQ 4.4 — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to) and [Spring AMQP 4.2 — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html) at the time of writing (2026-11-28). RabbitMQ also supports Direct Reply-To for **AMQP 1.0**, but link/session and settlement follow a separate model; the Java/Spring examples in this lesson use **RabbitMQ AMQP 0-9-1**. Verify exact server and library versions before copying.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Trình bày request/reply thông thường: request queue, reply queue, `replyTo` và `correlationId`.
-2. Giải thích vì sao Direct Reply-To dùng `amq.rabbitmq.reply-to` như **pseudo-queue**, không có metadata/queue process/buffer truyền thống.
-3. Mô tả chính xác RabbitMQ AMQP 0-9-1: requester `basic.consume` **noAck=true**, gắn `replyTo`, broker rewrite thành `amq.rabbitmq.reply-to.<opaque-suffix>`, responder publish tới **default exchange** và routing key đã rewrite.
-4. Nêu ràng buộc requester phải **consume và publish request trên cùng connection/channel** khi dùng Java AMQP 0-9-1 trực tiếp.
-5. Phân biệt **at-most-once reply** với độ bền của **request queue**, publisher confirm và consumer acknowledgement.
-6. Giải thích vì sao responder publish `mandatory=true` **không bảo đảm reply đến requester** theo RabbitMQ 4.4.
-7. Chọn Direct Reply-To, temporary exclusive queue, per-requester classic reply queue hoặc durable reply queue theo tải và RPO/SLO.
-8. Dùng `RabbitTemplate.convertSendAndReceive`, `replyTimeout` và cơ chế `DirectReplyToMessageListenerContainer` mà không tạo reply listener thừa.
-9. Xử lý timeout, late replies, correlation, retry bằng **business operation ID ổn định** và idempotent responder.
-10. Viết requester/responder mẫu với Java client, Spring AMQP, kiểm chứng lỗi mạng, backlog, observability và bảo mật `replyTo`.
+1. Describe standard request/reply: request queue, reply queue, `replyTo`, and `correlationId`.
+2. Explain why Direct Reply-To uses `amq.rabbitmq.reply-to` as a **pseudo-queue** without traditional metadata, queue processes, or buffers.
+3. Describe RabbitMQ AMQP 0-9-1 behavior accurately: requester runs `basic.consume` with **noAck=true**, sets `replyTo`, broker rewrites it to `amq.rabbitmq.reply-to.<opaque-suffix>`, and responder publishes to the **default exchange** with the rewritten routing key.
+4. State the constraint that the requester must **consume and publish requests on the same connection/channel** when using Java AMQP 0-9-1 directly.
+5. Distinguish **at-most-once reply** from **request queue** durability, publisher confirms, and consumer acknowledgements.
+6. Explain why a responder publishing with `mandatory=true` **does not guarantee the reply reaches the requester** as of RabbitMQ 4.4.
+7. Choose among Direct Reply-To, temporary exclusive queues, per-requester classic reply queues, or durable reply queues based on load and RPO/SLO.
+8. Use `RabbitTemplate.convertSendAndReceive`, `replyTimeout`, and `DirectReplyToMessageListenerContainer` mechanics without creating redundant reply listeners.
+9. Handle timeouts, late replies, correlation, and retries using a **stable business operation ID** and an idempotent responder.
+10. Write sample requester/responder code with the Java client and Spring AMQP, and verify network failures, backlogs, observability, and `replyTo` security.
 
-## 2. Nhìn lại RPC trên message broker
+## 2. Reviewing RPC over a message broker
 
-Một RPC “qua broker” có ít nhất hai đường logic:
+An RPC "over a broker" has at least two logical paths:
 
 ```mermaid
 sequenceDiagram
@@ -43,26 +43,26 @@ sequenceDiagram
     A->>A: Correlate and finish RPC
 ```
 
-**Một lần gọi RPC không biến RabbitMQ thành HTTP synchronous transport.** Request và reply đi qua broker, mỗi bên có thể mất kết nối, timeout hoặc crash ở thời điểm khác nhau. Nếu requester timeout, responder **có thể vẫn đang xử lý hoặc đã commit**. Nếu retry thiếu idempotency, nghiệp vụ có thể xảy ra hai lần.
+**Making an RPC call does not turn RabbitMQ into a synchronous HTTP transport.** Requests and replies travel through the broker, and each side can disconnect, time out, or crash at different times. If the requester times out, the responder **may still be processing or may have already committed**. Retrying without idempotency can execute the business operation twice.
 
-### Bốn ID/địa chỉ không được trộn
+### Four IDs/addresses that must not be conflated
 
-| Field | Ai tạo | Dùng để làm gì | Phạm vi |
+| Field | Who creates it | Purpose | Scope |
 | --- | --- | --- | --- |
-| `replyTo` / `reply-to` | Requester/client library | Địa chỉ responder phải gửi reply tới | Transport routing, không là business ID |
-| `correlationId` | Requester hoặc `RabbitTemplate` | Ghép reply với **một request attempt đang chờ** | Request/reply transport correlation |
-| `messageId` | Producer hoặc application | Định danh message instance; có thể dùng trace | Không mặc nhiên là business idempotency key |
-| `operationId` / `idempotencyKey` | Application trước retries | Định danh **một nghiệp vụ xuyên nhiều attempts** | Business dedup/reconciliation |
+| `replyTo` / `reply-to` | Requester/client library | Address where the responder must send the reply | Transport routing, not a business ID |
+| `correlationId` | Requester or `RabbitTemplate` | Matches a reply to **one pending request attempt** | Request/reply transport correlation |
+| `messageId` | Producer or application | Identifies a message instance; can aid tracing | Not automatically a business idempotency key |
+| `operationId` / `idempotencyKey` | Application before retries | Identifies **one business operation across attempts** | Business dedup/reconciliation |
 
-Trong nhiều ví dụ đơn giản, `correlationId` và `operationId` có thể trùng, nhưng **không được coi đó là quy luật**. Khi retry request sau timeout, thường cần **correlation ID mới cho attempt mới**, trong khi **operation ID giữ nguyên** để responder biết đó là cùng một lệnh nghiệp vụ.
+In many simple examples, `correlationId` and `operationId` happen to match, but **never treat that as a rule**. When retrying a request after a timeout, you typically need a **new correlation ID for the new attempt**, while keeping the **operation ID unchanged** so the responder recognizes it as the same business command.
 
-## 3. Phản hồi qua queue thông thường
+## 3. Replies via a standard queue
 
-Một requester truyền thống có thể:
+A traditional requester can:
 
-1. Tạo **exclusive auto-delete queue** để nhận replies trong thời gian process còn sống; hoặc
-2. Sử dụng **một reply queue cố định trên mỗi requester instance** để tái sử dụng giữa nhiều RPCs; hoặc
-3. Dùng **reply queue durable/long-lived** cùng tracking/correlation nếu yêu cầu reply sống qua disconnect.
+1. Create an **exclusive auto-delete queue** to receive replies while the process stays alive; or
+2. Use **one fixed reply queue per requester instance** reused across multiple RPCs; or
+3. Use a **durable/long-lived reply queue** with tracking/correlation if replies must survive disconnects.
 
 ```mermaid
 flowchart LR
@@ -73,29 +73,29 @@ flowchart LR
     META["Queue metadata + queue process + buffering"] -.-> R
 ```
 
-**Lợi ích của reply queue thật:** broker có thể buffer khi consumer chậm/tạm disconnect (phụ thuộc durability, TTL/overflow, quyền và replication). Consumer có thể manual ACK và có backlog/queue metrics. **Chi phí:** tạo/quản lý queue, queue metadata, processes và tài nguyên cluster; một queue mới cho từng request làm chi phí này đặc biệt lớn.
+**Benefits of a real reply queue:** the broker can buffer when the consumer is slow or temporarily disconnected (depending on durability, TTL/overflow, permissions, and replication). Consumers can manually ACK and observe backlog/queue metrics. **Cost:** creating/managing queues, queue metadata, processes, and cluster resources; creating a new queue per request makes this cost especially high.
 
-### Vì sao không nên tạo một queue cho từng request?
+### Why not create a queue for every request?
 
-Giả sử 20.000 clients đồng thời, mỗi client gửi RPC nhỏ và tạo một queue riêng cho **mỗi request**. RabbitMQ phải xử lý nhiều khai báo/xóa queue, metadata store updates, tracking và queue processes trong khi phần lớn reply queues chỉ sống vài mili giây/giây. Với cluster, thao tác metadata có thể tốn hơn nhiều so với dispatch một phản hồi nhỏ.
+Suppose 20,000 concurrent clients each send a small RPC and create a dedicated queue **per request**. RabbitMQ must handle frequent queue declarations/deletions, metadata store updates, tracking, and queue processes even though most reply queues live for only milliseconds or seconds. In a cluster, metadata operations can cost far more than dispatching a small reply.
 
-Giải pháp trung gian **một queue trên mỗi requester instance** thường đã giảm đáng kể overhead. Direct Reply-To tiếp tục loại bỏ queue metadata/process của reply path, nhưng **chấp nhận mất khả năng buffer**.
+The middle ground—**one queue per requester instance**—already reduces overhead significantly. Direct Reply-To goes further by removing reply-path queue metadata and processes altogether, **at the cost of losing buffering**.
 
-## 4. Direct Reply-To: không có reply queue thực
+## 4. Direct Reply-To: no real reply queue
 
-RabbitMQ cung cấp địa chỉ đặc biệt:
+RabbitMQ provides a special address:
 
 ```text
 amq.rabbitmq.reply-to
 ```
 
-Requester **consume từ tên này** và gắn `replyTo=amq.rabbitmq.reply-to` khi publish request. Broker sau đó tạo một routing token dạng:
+The requester **consumes from this name** and sets `replyTo=amq.rabbitmq.reply-to` when publishing requests. The broker then generates a routing token of the form:
 
 ```text
 amq.rabbitmq.reply-to.<opaque-suffix>
 ```
 
-Responder nhìn thấy token đã rewrite trong request và publish reply tới **default exchange `""`**, routing key đúng bằng token. Broker chuyển message trực tiếp tới channel của requester; **không có một queue thật để declare, lưu durable reply hay consume bằng process khác**.
+The responder sees the rewritten token in the request and publishes the reply to the **default exchange `""`**, with the routing key equal to that token. The broker delivers the message directly to the requester's channel; **there is no real queue to declare, store durable replies in, or consume from another process**.
 
 ```mermaid
 sequenceDiagram
@@ -113,37 +113,37 @@ sequenceDiagram
     Note over B,C: No real reply queue, no buffering or reply ACK
 ```
 
-“Direct” **vẫn đi qua RabbitMQ broker**, không phải responder mở TCP connection trực tiếp tới requester. Đây là một **RabbitMQ-specific extension**, khác với một queue thực mang tên `amq.rabbitmq.reply-to` và khác với `Reply-To` header HTTP.
+"Direct" **still goes through the RabbitMQ broker**—it is not the responder opening a direct TCP connection to the requester. It is a **RabbitMQ-specific extension**, distinct from a real queue named `amq.rabbitmq.reply-to` and distinct from HTTP's `Reply-To` header.
 
 ### Broker implementation: `rabbit_volatile_queue`
 
-Tài liệu RabbitMQ 4.4 cho biết Direct Reply-To sử dụng một kiểu nội bộ `rabbit_volatile_queue` với semantics:
+RabbitMQ 4.4 documentation notes that Direct Reply-To uses an internal `rabbit_volatile_queue` implementation with these semantics:
 
-- **Non-durable**: reply không survive broker/requester disconnect như một message durable đã lưu.
-- **Zero-buffer**: không có queue backlog cho reply; không thể “đợi consumer quay lại”.
-- **At-most-once**: broker có thể chuyển một lần hoặc bỏ, không đảm bảo redelivery.
-- **Không ghi queue metadata** vào Khepri và không cần queue process riêng.
-- **Không xuất hiện** trong RabbitMQ Management queues view hoặc `rabbitmqctl list_queues`.
-- Một số sự kiện được quan sát qua **global Prometheus metrics** gắn `queue_type="rabbit_volatile_queue"`, không phải normal per-reply-queue metrics.
+- **Non-durable**: replies do not survive broker or requester disconnects like persisted durable messages.
+- **Zero-buffer**: there is no reply queue backlog; replies cannot "wait for the consumer to return."
+- **At-most-once**: the broker may deliver once or drop; no redelivery guarantee.
+- **No queue metadata written** to Khepri and no dedicated queue process.
+- **Does not appear** in the RabbitMQ Management queues view or `rabbitmqctl list_queues`.
+- Some events are observable via **global Prometheus metrics** labeled `queue_type="rabbit_volatile_queue"`, rather than normal per-reply-queue metrics.
 
-Điểm này là đánh đổi **cốt lõi**, không phải chi tiết triển khai không quan trọng. Bạn giảm chi phí điều phối phản hồi bằng cách **bỏ cơ chế hàng đợi đang giúp buffer/recover**.
+This is the **core trade-off**, not an implementation detail. You reduce reply coordination overhead by **giving up the queuing mechanism that provides buffering and recovery**.
 
-## 5. AMQP 0-9-1: quy trình wire-level phải đúng
+## 5. AMQP 0-9-1: the wire-level flow must be exact
 
-Theo [RabbitMQ Direct Reply-To — Usage in AMQP 0.9.1](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-091), requester phải:
+Per [RabbitMQ Direct Reply-To — Usage in AMQP 0.9.1](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-091), the requester must:
 
-1. Tạo một AMQP **connection và channel**.
-2. Đăng ký `basic.consume("amq.rabbitmq.reply-to", autoAck=true)` trên channel đó.
-3. Gửi request từ **chính connection/channel đó**, gắn `replyTo="amq.rabbitmq.reply-to"`.
-4. Responder nhận request từ **request queue thật**, lấy `replyTo` đã rewrite và `correlationId`.
-5. Responder publish reply qua `default exchange ("")` đến routing key `replyTo` nhận được.
-6. Requester nhận delivery bằng consumer callback rồi so `correlationId` với request đang chờ.
+1. Open an AMQP **connection and channel**.
+2. Call `basic.consume("amq.rabbitmq.reply-to", autoAck=true)` on that channel.
+3. Publish the request from **that exact same connection/channel**, setting `replyTo="amq.rabbitmq.reply-to"`.
+4. The responder receives the request from a **real request queue**, reading the rewritten `replyTo` and `correlationId`.
+5. The responder publishes the reply via the `default exchange ("")` to the routing key matching the received `replyTo`.
+6. The requester receives the delivery via its consumer callback and matches `correlationId` to the waiting request.
 
-**Hai ràng buộc dễ sai:** requester phải dùng **cùng connection và channel** cho `basic.consume` và `basic.publish(request)`; đồng thời mỗi channel chỉ có **tối đa một Direct Reply-To consumer**. RabbitMQ Java client channels không an toàn khi publish đồng thời tùy tiện từ nhiều threads, vì vậy dùng một channel/lane cho ví dụ đơn request hoặc để `RabbitTemplate` quản lý vòng đời.
+**Two easy-to-miss constraints:** the requester must use the **same connection and channel** for `basic.consume` and `basic.publish(request)`; and each channel may have **at most one Direct Reply-To consumer**. RabbitMQ Java client channels are not safe for arbitrary concurrent publishing across threads, so use one channel/lane for single-request demos or let `RabbitTemplate` manage the lifecycle.
 
-### `autoAck=true` ở reply consumer là bắt buộc
+### `autoAck=true` on the reply consumer is mandatory
 
-Request vẫn có thể tiêu thụ bằng **manual ACK**, nhưng reply Direct Reply-To thì **requester phải consume no-ack**. Không có queue để broker giữ một reply “unacked” rồi redeliver khi client chết hoặc reject. Kết quả:
+Requests can still be consumed with **manual ACK**, whereas for Direct Reply-To replies **the requester must consume with no-ack**. There is no queue for the broker to keep an "unacked" reply and redeliver if the client dies or rejects. Consequently:
 
 ```text
 Request queue consumer: basicConsume("rpc.requests", false, ...)
@@ -153,25 +153,25 @@ Direct Reply-To consumer: basicConsume("amq.rabbitmq.reply-to", true, ...)
   -> no ACK/NACK/requeue; at-most-once reply.
 ```
 
-Đừng copy `basicAck(replyDeliveryTag)` vào callback Direct Reply-To. Nó không bổ sung durability và có thể dẫn đến lỗi channel vì broker không chờ ACK theo cách này.
+Do not copy `basicAck(replyDeliveryTag)` into a Direct Reply-To callback. It adds no durability and can trigger a channel error because the broker does not expect ACKs there.
 
-### Không khai báo, purge, delete “queue” Direct Reply-To
+### Do not declare, purge, or delete the Direct Reply-To "queue"
 
-`amq.rabbitmq.reply-to` là pseudo-queue. Không tạo nó bằng `QueueBuilder.durable("amq.rabbitmq.reply-to")`, không purge, không bind DLX hoặc kỳ vọng nó hiện trong queue list. Đặc biệt **không đọc `queue.depth` để quyết định reply có đang chờ hay không**: không có backlog kiểu queue thật.
+`amq.rabbitmq.reply-to` is a pseudo-queue. Do not declare it via `QueueBuilder.durable("amq.rabbitmq.reply-to")`, do not purge it, do not bind a DLX to it, and do not expect it in queue listings. In particular, **do not inspect `queue.depth` to check whether replies are waiting**: there is no real queue backlog.
 
-## 6. Hợp đồng at-most-once của reply
+## 6. The at-most-once contract for replies
 
-Ở Direct Reply-To, phản hồi có thể bị loại nếu requester:
+With Direct Reply-To, a reply can be dropped if the requester:
 
-- Đã đóng connection/channel trước khi responder publish.
-- Bị network partition, mất đường TCP hoặc broker/requester process restart.
-- Không thể nhận/đọc đủ nhanh so với số replies đang đến.
-- Đã timeout/cancel ở application, khiến correlation state không còn.
-- Bị ảnh hưởng bởi resource limits, connection churn hoặc tải nhiều requests đồng thời.
+- Closed its connection/channel before the responder published.
+- Experienced a network partition, TCP drop, or broker/requester process restart.
+- Could not read/consume fast enough relative to incoming replies.
+- Timed out or cancelled at the application layer, discarding correlation state.
+- Was affected by resource limits, connection churn, or high concurrent request load.
 
-`at-most-once` **không có nghĩa “mỗi lời gọi chắc chắn có một reply”**. Nó có nghĩa reply có thể được giao **0 hoặc 1 lần qua cơ chế này**, broker không cam kết redeliver reply đã bỏ. Request có thể được xử lý nhiều lần do retry/redelivery của **request queue**, nên tổng số replies được responder cố gắng gửi có thể lớn hơn một. Đừng suy hai semantics này là mâu thuẫn.
+`at-most-once` **does not mean "every call is guaranteed one reply."** It means a reply can be delivered **0 or 1 times via this mechanism**, with no broker redelivery commitment for dropped replies. A request may still be processed multiple times due to retries/redeliveries from the **request queue**, so total reply attempts sent by responders can exceed one. Do not treat these two semantics as contradictory.
 
-### Năm thời điểm sự cố
+### Five failure moments
 
 ```mermaid
 sequenceDiagram
@@ -192,146 +192,146 @@ sequenceDiagram
     B-->>C: Reply for new active request
 ```
 
-**Điểm sống còn:** response timeout **không có nghĩa operation thất bại**. Nếu E17 là giao dịch trừ tiền hoặc tạo đơn, retry mù có thể thực hiện business effect lần hai. Cần application-level idempotency key và khả năng query trạng thái theo operation ID.
+**Critical takeaway:** a response timeout **does not mean the operation failed**. If E17 debits funds or creates an order, blind retries can execute the business effect a second time. You need an application-level idempotency key and the ability to query status by operation ID.
 
-### So sánh request safety và reply safety
+### Comparing request safety and reply safety
 
-| Thành phần | Có thể thiết kế để durable? | Khi connection requester mất |
+| Component | Can it be designed to be durable? | When the requester loses its connection |
 | --- | --- | --- |
-| Request queue classic/quorum durable | Có, theo queue type/persistence/confirms/policy | Request có thể còn/được xử lý |
-| Responder DB commit | Có, nếu transaction bền vững | Business effect **có thể đã thành công** |
-| Direct Reply-To response | **Không**, no buffer/at-most-once | Reply có thể bị drop |
-| Client pending correlation map | Thường chỉ RAM | Mất khi process restart |
-| Application operation ledger | Có nếu thiết kế DB/idempotency | Có thể tra trạng thái/retry an toàn |
+| Classic/quorum durable request queue | Yes, depending on queue type/persistence/confirms/policy | Request may remain or still be processed |
+| Responder DB commit | Yes, with durable transactions | Business effect **may have already succeeded** |
+| Direct Reply-To response | **No**, no buffer / at-most-once | Reply can be dropped |
+| Client pending correlation map | Usually RAM-only | Lost on process restart |
+| Application operation ledger | Yes, if DB/idempotency is designed properly | Can safely query status or retry |
 
-Tính durable của request queue và DB **không truyền tự động** sang reply path. Một pipeline “request durable, responder đã commit” vẫn có thể để caller nhận **UNKNOWN** vì response mất.
+Durability of the request queue and DB **does not automatically propagate** to the reply path. A pipeline with "durable request, committed responder" can still leave the caller with **UNKNOWN** when the response is lost.
 
-## 7. Reply `mandatory` không chứng minh người nhận còn sống
+## 7. Reply `mandatory` does not prove the recipient is alive
 
-Trên RabbitMQ 4.4, khi responder publish một reply tới routing key `amq.rabbitmq.reply-to.<suffix>` qua default exchange, broker xem địa chỉ đó là **routable cho mục đích `mandatory`**; nó **không kiểm tra requester còn kết nối hay không tại thời điểm route**. Do đó:
+In RabbitMQ 4.4, when a responder publishes a reply to routing key `amq.rabbitmq.reply-to.<suffix>` via the default exchange, the broker treats that address as **routable for `mandatory` purposes**; it **does not check whether the requester is still connected at routing time**. Therefore:
 
 ```text
 Responder:
     basic.publish(exchange="", routingKey=replyTo, mandatory=true)
 
 Broker:
-    Không phát basic.return chỉ vì requester đã biến mất.
-    Reply vẫn có thể bị drop ở direct path.
+    Does not emit basic.return just because the requester vanished.
+    The reply can still be dropped on the direct path.
 ```
 
-**Đừng dùng “không có `basic.return`” hoặc “publisher confirm ACK” làm chứng cứ requester đã nhận reply.** [Tài liệu RabbitMQ Direct Reply-To 4.4](https://www.rabbitmq.com/docs/direct-reply-to#amqp-091-caveats-and-limitations) nói rõ điểm này. Các release cũ từng có mô tả khác về cách `mandatory` được xử lý cho địa chỉ đặc biệt; nếu đang chạy release cũ, **kiểm chứng behavior theo đúng version** chứ không suy từ bài hiện tại.
+**Do not use "no `basic.return`" or "publisher confirm ACK" as proof that the requester received the reply.** [The RabbitMQ Direct Reply-To 4.4 docs](https://www.rabbitmq.com/docs/direct-reply-to#amqp-091-caveats-and-limitations) state this explicitly. Older releases documented `mandatory` handling differently for this special address; if running an older release, **verify behavior on that exact version** instead of assuming from this article.
 
-### Publisher confirms của responder có tác dụng gì?
+### What do the responder's publisher confirms tell you?
 
-Publisher confirm phản ánh broker xử lý publish theo semantics của message route; nó **không thay thế client ACK** (Direct Reply-To không có ACK) và không nói client đã đọc/decode/cập nhật business state. Với zero-buffer reply:
+A publisher confirm reflects how the broker handled the publish according to the route's message semantics; it **does not replace a client ACK** (Direct Reply-To has no ACK) and does not show that the client read, decoded, or updated business state. With zero-buffer replies:
 
 \[
 \text{publish confirm ACK}\ \not\Rightarrow\
-\text{reply đã đến requester}
+\text{reply reached the requester}
 \]
 
-Ngay cả khi responder gửi reply, rồi ACK original request queue message, requester vẫn có thể timeout. Vì vậy **business operation status phải lưu ở nơi độc lập với Direct Reply-To reply** nếu cần recovery.
+Even if the responder publishes the reply and then ACKs the original request queue message, the requester can still time out. Therefore, **business operation status must be stored independently of Direct Reply-To replies** if recovery is needed.
 
-### `mandatory=true` vẫn hữu ích ở đâu?
+### Where is `mandatory=true` still useful?
 
-Nó rất hữu ích khi **publish request vào exchange/queue thật** để phát hiện unroutable request. Nhưng không dùng một `mandatory=true` ở reply path như kiểm tra delivery tới requester. Phân biệt hai chặng:
+It is very useful when **publishing requests to real exchanges/queues** to catch unroutable requests. Do not use `mandatory=true` on the reply path as a delivery check to the requester. Distinguish the two hops:
 
-| Chặng | `mandatory` có thể phát hiện | Không phát hiện |
+| Hop | What `mandatory` can detect | What it does NOT detect |
 | --- | --- | --- |
-| Request → queue thật | Exchange không route tới queue nào | Server đã xử lý nghiệp vụ hay chưa |
-| Reply → Direct Reply-To pseudo target | Không bảo đảm requester còn ở đó trên RabbitMQ 4.4 | Reply đã được consumer nhận/áp dụng |
+| Request → real queue | Exchange routed to no queues | Whether the server executed business logic |
+| Reply → Direct Reply-To pseudo target | Does not guarantee the requester is still there in RabbitMQ 4.4 | Whether the reply was received/applied by the consumer |
 
-## 8. Khi nào nên dùng Direct Reply-To?
+## 8. When should you use Direct Reply-To?
 
-Theo RabbitMQ, Direct Reply-To đặc biệt phù hợp khi:
+According to RabbitMQ, Direct Reply-To is especially well suited when:
 
-- Nhiều clients (có thể hàng chục nghìn) thực hiện **các RPC nhỏ, không quá dày đặc trên từng client**.
-- Clients thường kết nối/ngắt nhanh, tạo reply queues mỗi request gây overhead metadata.
-- Reply nhỏ, cần độ trễ thấp, **có thể mất và requester biết timeout/retry an toàn**.
-- Business operation **idempotent** hoặc có thể tra trạng thái sau timeout.
-- Chỉ cần một reply ngắn để cải thiện UX, không phải một bản ghi kết quả bắt buộc phải lưu.
+- Many clients (potentially tens of thousands) make **small, relatively infrequent RPCs per client**.
+- Clients connect and disconnect quickly, so creating per-request reply queues causes metadata overhead.
+- Replies are small, need low latency, **can be lost, and the requester knows how to time out/retry safely**.
+- The business operation is **idempotent** or status can be queried after a timeout.
+- Only a short reply is needed to improve UX, rather than a mandatory persisted result record.
 
-Ví dụ:
+Examples:
 
-**Tra cứu trạng thái tồn kho:** requester hỏi “SKU A còn hàng không?”. Một reply mất có thể retry hoặc trả “tạm thời không xác định”. Server không thay đổi stock nên retry thường dễ an toàn.
+**Inventory status lookup:** a requester asks "Is SKU A in stock?". A lost reply can be retried or return "temporarily unknown." The server does not mutate stock, so retries are straightforward to keep safe.
 
-**Gợi ý danh mục:** một reply tính toán nhanh, có TTL ngắn, có thể bỏ khi client đã rời đi.
+**Catalog recommendations:** a fast computed reply with short utility that can be dropped if the client left.
 
-**Kiểm tra quyền đọc trong tác vụ tạm thời:** miễn là policy có deadline và không coi timeout như “ALLOW”.
+**Transient read permission checks:** provided the policy enforces deadlines and never treats timeouts as "ALLOW."
 
-**Không phù hợp** cho “đã chuyển tiền”, “đã tính phí” hoặc “cấp license vĩnh viễn” nếu chỉ reply đó chứa bằng chứng duy nhất để đối soát.
+**Unsuitable** for "funds transferred," "payment charged," or "permanent license issued" if the reply itself is the sole reconciliation record.
 
-## 9. Khi nào nên tránh?
+## 9. When should you avoid it?
 
-Tài liệu RabbitMQ nêu các tình huống tránh Direct Reply-To:
+RabbitMQ documentation lists scenarios where Direct Reply-To should be avoided:
 
-1. **Cần at-least-once delivery của reply**, dù requester tạm ngắt.
-2. Reply **phải buffer hoặc persist** trên broker.
-3. Một requester đơn lẻ cần **reply throughput rất cao** (ví dụ hàng trăm+ messages/s) và có lúc xử lý chậm.
-4. RPC lâu, requester có thể restart trước khi computation kết thúc.
-5. Reply chứa một kết quả không có đường query/replay độc lập.
-6. Cần theo dõi reply backlog, TTL, DLQ hay điều tiết theo consumer ACK.
+1. **At-least-once delivery of replies is required**, even across brief requester disconnects.
+2. Replies **must be buffered or persisted** on the broker.
+3. A single requester needs **very high reply throughput** (e.g., hundreds+ messages/s) and can occasionally process slowly.
+4. Long RPCs where the requester might restart before computation finishes.
+5. Replies contain results that have no independent query or replay path.
+6. You need reply backlog metrics, TTLs, DLQs, or throttling based on consumer ACKs.
 
-Với clients long-lived và nhiều RPCs, **một classic reply queue tái sử dụng** có thể mang lại hiệu quả tương đương mà vẫn có buffer/observability tốt hơn. Direct Reply-To **không luôn nhanh hơn trong mọi benchmark**; cần đo theo workload, size, connection churn và server version.
+With long-lived clients running many RPCs, **one reusable classic reply queue** can achieve comparable efficiency while offering better buffering and observability. Direct Reply-To **is not automatically faster in every benchmark**; measure under your actual workload, message size, connection churn, and server version.
 
-## 10. Bảng chọn giải pháp reply path
+## 10. Reply-path decision table
 
-| Tiêu chí | Queue tạm mỗi request | Queue riêng mỗi requester instance | Reply queue durable/long-lived | Direct Reply-To |
+| Criterion | Temporary queue per request | Dedicated queue per requester instance | Durable/long-lived reply queue | Direct Reply-To |
 | --- | --- | --- | --- | --- |
-| Cần queue thật | Có | Có | Có | **Không** |
-| Metadata create/delete | Rất nhiều nếu RPC dày | Khi instance start/stop | Ít | **Không có** |
-| Broker reply buffer | Có khi consumer chậm và queue còn sống | Có trong lifetime queue | Có, theo cấu hình | **Không** |
-| Sống qua requester disconnect | Thường không, exclusive queue bị xóa | Tùy exclusive/non-exclusive | Có thể, nếu durability/consumer identity đúng | **Không** |
-| Consumer manual ACK replies | Có | Có | Có | **Không** |
-| Reply DLQ/TTL/metrics per queue | Có thể | Có thể | Có thể | **Không** |
-| Reply throughput một requester | Phụ thuộc queue/consumer | Có buffer & tuning | Có buffer & tuning | Tránh high throughput làm consumer không theo kịp |
-| Multi-instance routing risk | Mỗi requester own reply queue | Phải tách queue mỗi instance | Phải thiết kế routing/ownership | Broker token gắn requester channel |
-| Best fit | Demo đơn giản/legacy | Long-lived requesters | Kết quả quan trọng và có recovery | Nhiều short RPC, chấp nhận timeout/retry |
+| Needs a real queue | Yes | Yes | Yes | **No** |
+| Metadata create/delete churn | Very high under heavy RPCs | On instance start/stop | Low | **None** |
+| Broker reply buffer | Yes while consumer slow and queue alive | Yes within queue lifetime | Yes, per configuration | **No** |
+| Survives requester disconnect | Usually no, exclusive queue is deleted | Depends on exclusive/non-exclusive | Possible, with proper durability/consumer identity | **No** |
+| Consumer manual ACK replies | Yes | Yes | Yes | **No** |
+| Per-queue reply DLQ/TTL/metrics | Possible | Possible | Possible | **No** |
+| Single-requester reply throughput | Depends on queue/consumer | Buffered & tunable | Buffered & tunable | Avoid high throughput overwhelming consumer |
+| Multi-instance routing risk | Each requester owns its reply queue | Must isolate queues per instance | Must design routing/ownership | Broker token tied to requester channel |
+| Best fit | Simple demos/legacy | Long-lived requesters | Critical results with recovery | Many short RPCs accepting timeout/retry |
 
-**Reply queue durable** không tự bảo đảm end-to-end at-least-once nếu publisher không confirm, consumer autoAck, TTL/overflow làm drop hoặc caller không giữ correlation state sau restart. Khi yêu cầu data safety, cần thiết kế đầy đủ **request persistence, reply persistence, correlation registry, retry, TTL/DLX, idempotency và reconciliation**.
+A **durable reply queue** does not automatically guarantee end-to-end at-least-once delivery if the publisher does not confirm, the consumer uses autoAck, TTL/overflow drops messages, or the caller loses correlation state after a restart. When data safety is required, design **request persistence, reply persistence, correlation registry, retries, TTL/DLX, idempotency, and reconciliation** together.
 
-### Quy tắc ra quyết định nhanh
+### Quick decision rule
 
 ```mermaid
 flowchart TD
-    A["Reply bị mất có chấp nhận được không?"] -->|Không| Q["Dùng reply queue thật + persistence/ACK/recovery"]
-    A -->|Có| B{"Reply throughput lớn tới cùng requester?"}
-    B -->|Có| Q2["Ưu tiên queue có buffer, benchmark"]
-    B -->|Không| C{"Rất nhiều requester/churn cao?"}
-    C -->|Có| D["Cân nhắc Direct Reply-To + timeout + idempotency"]
-    C -->|Không| E["So sánh Direct Reply-To và reusable reply queue"]
+    A["Is a lost reply acceptable?"] -->|No| Q["Use a real reply queue + persistence/ACK/recovery"]
+    A -->|Yes| B{"High reply throughput to a single requester?"}
+    B -->|Yes| Q2["Prefer a buffered queue, benchmark"]
+    B -->|No| C{"Very many requesters / high churn?"}
+    C -->|Yes| D["Consider Direct Reply-To + timeout + idempotency"]
+    C -->|No| E["Compare Direct Reply-To vs reusable reply queue"]
 ```
 
-Không dùng một tiêu chí “nhanh hơn” để thay thế yêu cầu nghiệp vụ như audit, durability, deadline và khả năng phục hồi khi client đã rời đi.
+Never let a "faster" label override business requirements such as auditing, durability, deadlines, and recovery when a client leaves.
 
-## 11. Spring AMQP mặc định có thể dùng Direct Reply-To
+## 11. Spring AMQP may use Direct Reply-To by default
 
-Spring AMQP hỗ trợ RabbitMQ Direct Reply-To từ lâu. Theo [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html):
+Spring AMQP has supported RabbitMQ Direct Reply-To for a long time. Per [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html):
 
-- Nếu `RabbitTemplate` gọi `sendAndReceive`/`convertSendAndReceive` mà **không cấu hình một reply queue riêng**, nó kiểm tra khả năng Direct Reply-To trên broker; nếu hỗ trợ, thư viện thường **dùng Direct Reply-To theo mặc định**.
-- Khi không được hỗ trợ, template có thể fallback sang một **temporary reply queue**.
-- Không cần khai báo `Queue("amq.rabbitmq.reply-to")` hoặc gắn một `@RabbitListener` trên pseudo-queue.
-- Từ Spring AMQP 2.0, `DirectReplyToMessageListenerContainer` quản lý/reuse các direct-reply consumers thay vì tạo/cancel một consumer riêng cho từng RPC.
-- `RabbitTemplate` **tự quản lý correlation** giữa các lời gọi đồng thời.
-- Dùng một **fixed reply queue** là một thiết kế khác: phải cấu hình reply listener container hoặc callback thích hợp; `RabbitTemplate` đơn thuần không tự nhận reply từ queue có tên tùy ý.
+- If `RabbitTemplate` calls `sendAndReceive`/`convertSendAndReceive` **without configuring a dedicated reply queue**, it checks whether the broker supports Direct Reply-To; if supported, the library normally **uses Direct Reply-To by default**.
+- When unsupported, the template can fall back to a **temporary reply queue**.
+- Do not declare `Queue("amq.rabbitmq.reply-to")` or attach a `@RabbitListener` to the pseudo-queue.
+- Since Spring AMQP 2.0, `DirectReplyToMessageListenerContainer` manages and reuses direct-reply consumers instead of creating/cancelling a separate consumer per RPC.
+- `RabbitTemplate` **automatically manages correlation** across concurrent calls.
+- Using a **fixed reply queue** is a separate design: you must wire a reply listener container or callback appropriately; a plain `RabbitTemplate` will not automatically consume replies from an arbitrarily named queue.
 
-> **Quan trọng về lifecycle:** `DirectReplyToMessageListenerContainer` là cơ chế nội bộ dành cho RPC replies của `RabbitTemplate`. Đừng nhầm nó với một `@RabbitListener` nghiệp vụ thường xuyên consume request queue; cũng không nên tạo một consumer trên `amq.rabbitmq.reply-to` bằng Spring Boot `simple.auto-startup` rồi trông đợi RabbitTemplate tự đồng bộ.
+> **Important lifecycle note:** `DirectReplyToMessageListenerContainer` is an internal mechanism for `RabbitTemplate` RPC replies. Do not confuse it with a business `@RabbitListener` continuously consuming a request queue; nor should you create a consumer on `amq.rabbitmq.reply-to` with Spring Boot `simple.auto-startup` expecting `RabbitTemplate` to synchronize with it.
 
-### Quy tắc lựa chọn thực tế
+### Practical selection rules
 
-| RabbitTemplate config | Reply path thường dùng |
+| RabbitTemplate config | Reply path typically used |
 | --- | --- |
-| Không đặt `replyQueue` / `replyAddress`, server hỗ trợ | Direct Reply-To |
-| Không đặt `replyQueue`, server không hỗ trợ | Temporary reply queue fallback |
-| `setUseTemporaryReplyQueues(true)` | Temporary exclusive/auto-delete queue cho mỗi request |
+| No `replyQueue` / `replyAddress` set, server supports it | Direct Reply-To |
+| No `replyQueue` set, server does not support it | Temporary reply queue fallback |
+| `setUseTemporaryReplyQueues(true)` | Temporary exclusive/auto-delete queue per request |
 | `setReplyAddress("named.reply.queue")` + reply listener wiring | Named/fixed reply queue |
-| `setUseDirectReplyToContainer(false)` | Vẫn Direct Reply-To nhưng consumer per request kiểu cũ, **không đổi sang reply queue durable** |
+| `setUseDirectReplyToContainer(false)` | Still Direct Reply-To, using legacy per-request consumers; **does not switch to a durable reply queue** |
 
-`setUseTemporaryReplyQueues(true)` bị bỏ qua nếu `replyAddress` đã được đặt. Quyết định dùng Direct Reply-To của `RabbitTemplate` được đánh giá **lần đầu khi gửi request**; tránh thay config reply mode sau khi service đã xử lý RPCs và kỳ vọng chuyển đổi runtime không gián đoạn.
+`setUseTemporaryReplyQueues(true)` is ignored if `replyAddress` is set. `RabbitTemplate`'s decision to use Direct Reply-To is evaluated **on the first request sent**; avoid changing reply mode configuration after the service has processed RPCs and expecting seamless runtime switching.
 
-## 12. Spring Boot: request queue thật, reply path giả
+## 12. Spring Boot: real request queue, virtual reply path
 
-Một cấu hình lab cơ bản:
+A basic lab configuration:
 
 ```yaml
 # application-local.yml
@@ -360,11 +360,11 @@ app:
     request-queue: rpc.credit.requests
 ```
 
-Trong Spring Boot AMQP 0-9-1, `spring.rabbitmq.template.reply-timeout` điều khiển **thời gian caller chờ reply từ `sendAndReceive`**. Nó không phải publisher-confirm timeout, HTTP client socket timeout hay thời gian tối đa của transaction ở responder. Các giá trị trong YAML là **ví dụ lab**, không phải default nên copy vào production.
+In Spring Boot AMQP 0-9-1, `spring.rabbitmq.template.reply-timeout` controls **how long the caller waits for a reply from `sendAndReceive`**. It is not the publisher-confirm timeout, HTTP client socket timeout, or maximum responder transaction duration. The YAML values are **lab examples**, not defaults to copy into production.
 
-Với môi trường staging/prod, sử dụng `spring.rabbitmq.addresses`/TLS/Secret/vhost riêng; không commit credentials production. `rpc.credit.requests` phải được khai báo và tồn tại đúng vhost, có đúng queue type/durable/replication policy. **Không cần provisioning một reply queue mới cho Direct Reply-To.**
+In staging/prod, use `spring.rabbitmq.addresses`/TLS/secrets/dedicated vhosts; never commit production credentials. `rpc.credit.requests` must be declared and exist in the right vhost with the proper queue type, durability, and replication policy. **You do not provision a new reply queue for Direct Reply-To.**
 
-### Khai báo request queue chỉ trong lab
+### Declaring the request queue only in the lab
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -379,17 +379,17 @@ public class LabRpcTopology {
 
     @Bean
     Queue labRpcRequestQueue() {
-        // Queue request thật. Không tạo reply pseudo-queue.
+        // Real request queue. Do not create a reply pseudo-queue.
         return QueueBuilder.durable("rpc.credit.requests").build();
     }
 }
 ```
 
-Mẫu chỉ thích hợp khi ứng dụng có `RabbitAdmin` đủ quyền tại lab/test. Trên production, thường provision topology bằng IaC/RabbitMQ Operator với service account configure riêng, rồi cấp runtime user quyền publish/consume. Queue durable không thay thế publisher confirms/idempotency.
+This pattern is suitable only when the application has `RabbitAdmin` with sufficient permissions in lab/test. In production, topology is usually provisioned via IaC or the RabbitMQ Operator with a dedicated configuration service account, granting runtime users only publish/consume rights. A durable queue does not replace publisher confirms or idempotency.
 
-## 13. Cấu hình RabbitTemplate minh bạch
+## 13. Explicit `RabbitTemplate` configuration
 
-Spring Boot có thể tự tạo `RabbitTemplate`. Nếu muốn điều khiển đúng reply mode và timeout một cách tường minh, có thể tự tạo template từ Spring AMQP `ConnectionFactory`:
+Spring Boot can auto-create `RabbitTemplate`. If you want explicit control over reply mode and timeout, you can define a template bean using Spring AMQP's `ConnectionFactory`:
 
 ```java
 package example.rpc;
@@ -408,25 +408,25 @@ public class RpcClientConfiguration {
         template.setReplyTimeout(3_000L);
         template.setUseTemporaryReplyQueues(false);
         template.setUseDirectReplyToContainer(true);
-        // Không setReplyQueue hoặc setReplyAddress:
-        // broker hỗ trợ -> Direct Reply-To.
-        // Không tự basicConsume pseudo queue bằng @RabbitListener.
+        // Do not setReplyQueue or setReplyAddress:
+        // when broker supports it -> Direct Reply-To.
+        // Do not manually basicConsume the pseudo-queue with @RabbitListener.
         return template;
     }
 }
 ```
 
-**Cảnh báo cấu hình:** khi tự cung cấp `@Bean RabbitTemplate`, cần xác minh những `spring.rabbitmq.template.*` mà Boot auto-config thường áp dụng có còn được áp dụng hay không; mã trên **đặt timeout/mode trực tiếp** nhưng chưa cấu hình message converter, observation, `mandatory`/reply error handler. Với service thật hãy dựa vào đúng `RabbitTemplateConfigurer`/customizer của Spring Boot release hoặc cấu hình các thuộc tính bắt buộc trực tiếp, rồi xác nhận bằng integration test. Không giả định mọi Boot template setting tự áp vào bean custom.
+**Configuration warning:** when providing a custom `@Bean RabbitTemplate`, verify whether `spring.rabbitmq.template.*` properties normally applied by Boot auto-configuration still take effect; the code above **sets timeout/mode directly**, but does not configure a message converter, observation, `mandatory`, or a reply error handler. In real services, rely on the appropriate `RabbitTemplateConfigurer`/customizer for your Spring Boot release or configure required properties directly, and verify with an integration test. Do not assume all Boot template settings apply automatically to custom beans.
 
-### Không bắt buộc tự cấu hình `DirectReplyToMessageListenerContainer`
+### No need to manually configure `DirectReplyToMessageListenerContainer`
 
-Trong cấu hình mặc định, RabbitTemplate tạo/quản lý reply container khi cần. Khi RPC đang chờ, container giữ channel gắn với lời gọi; điều này ảnh hưởng **channel pool capacity**. Nếu ứng dụng dùng `PooledChannelConnectionFactory` hoặc channel cache checkout có giới hạn, **RPC concurrency × timeout** có thể gây channel starvation dù broker request queue không đông.
+In the default setup, `RabbitTemplate` creates and manages the reply container as needed. While an RPC is waiting, the container holds the channel tied to the call; this impacts **channel pool capacity**. If the application uses `PooledChannelConnectionFactory` or a bounded channel cache checkout limit, **RPC concurrency × timeout** can cause channel starvation even when the broker request queue is not backed up.
 
-Không gọi `setUseDirectReplyToContainer(false)` để “tăng độ bền”. Nó chỉ đổi cách quản lý direct reply consumers (kiểu mỗi request một consumer), thường làm tăng churn và chi phí; vẫn là zero-buffer at-most-once reply.
+Do not call `setUseDirectReplyToContainer(false)` to "increase durability." It only changes how direct reply consumers are managed (old per-request consumer style), typically increasing churn and overhead; replies remain zero-buffer and at-most-once.
 
-## 14. Spring requester: request–reply đồng bộ với timeout rõ ràng
+## 14. Spring requester: synchronous request–reply with explicit timeout
 
-`RabbitTemplate.convertSendAndReceive` publish request, chuẩn bị reply-to/correlation và chờ kết quả. Ví dụ dùng SimpleMessageConverter với String payload:
+`RabbitTemplate.convertSendAndReceive` publishes the request, sets up reply-to/correlation, and waits for the result. Example using `SimpleMessageConverter` with a String payload:
 
 ```java
 package example.rpc;
@@ -487,29 +487,29 @@ public final class CreditRpcClient {
 }
 ```
 
-Ví dụ đặt `messageId` mới mỗi attempt, nhưng **`operationId` giữ nguyên qua retries**. Spring template có thể tự tạo transport `correlationId` để khớp reply; mã ứng dụng **không nên tự đặt/copy một correlation ID đã hoàn tất cho lần gọi mới** nếu không dùng đúng API `userCorrelationId`.
+The example generates a new `messageId` per attempt, while **`operationId` stays the same across retries**. The Spring template can generate the transport `correlationId` automatically to match replies; application code **should not manually set or copy a completed correlation ID onto a new call** unless using the `userCorrelationId` API properly.
 
-### Vì sao kết quả `UNKNOWN` là cố ý?
+### Why is the `UNKNOWN` outcome intentional?
 
-`RabbitTemplate` trả `null` khi quá `replyTimeout` (mặc định tài liệu Spring AMQP thường là 5 giây nếu không đổi). Tại thời điểm đó:
+`RabbitTemplate` returns `null` when `replyTimeout` expires (Spring AMQP docs typically default this to 5 seconds if unchanged). At that point:
 
-- Request có thể chưa được route.
-- Request có thể đang chờ trong queue.
-- Responder có thể đang tính toán.
-- Responder có thể **đã commit business effect** và reply mất.
-- Reply có thể đến muộn sau khi `RabbitTemplate` đã xóa correlation state.
+- The request may not have been routed.
+- The request may still be waiting in the queue.
+- The responder may still be computing.
+- The responder may **have already committed the business effect** and the reply was lost.
+- The reply may arrive late after `RabbitTemplate` cleared the correlation state.
 
-**Timeout không phải một response nghiệp vụ `DECLINED`.** Bên gọi phải trả trạng thái riêng như `UNKNOWN/PENDING`, hoặc tra query status theo `operationId` trước khi retry tác vụ có tác dụng phụ.
+**A timeout is not a `DECLINED` business response.** The caller must return a distinct state like `UNKNOWN/PENDING`, or query status by `operationId` before retrying any operation with side effects.
 
-### Nếu requester nhận request không route được
+### When the requester gets an unroutable request
 
-Theo Spring AMQP Request/Reply docs, khi dùng `mandatory=true`, connection factory bật publisher returns và không tự cài callback gây xung đột, `RabbitTemplate` có thể ném `AmqpMessageReturnedException` cho request không vào queue nào. Đó là tín hiệu **routing/configuration failure**, khác với timeout phản hồi. Nên phân loại thành `UNROUTABLE_REQUEST` thay vì gộp mọi `AmqpException` với UNKNOWN trong production.
+Per Spring AMQP Request/Reply docs, when `mandatory=true` is used, the connection factory enables publisher returns, and no conflicting custom callback is registered, `RabbitTemplate` can throw `AmqpMessageReturnedException` for requests routed to no queue. That signals a **routing/configuration failure**, different from a reply timeout. In production, classify it as `UNROUTABLE_REQUEST` rather than lumping all `AmqpException`s into `UNKNOWN`.
 
-Ví dụ hiện tại bắt generic `AmqpException` để minh họa contract bảo thủ, **không phải implementation phân loại lỗi đầy đủ**; cần log reason codes và alert topology thay vì retry nóng.
+The example above catches generic `AmqpException` to illustrate a conservative contract, **not a complete error-classification implementation**; log reason codes and alert on topology issues rather than hot-retrying.
 
-## 15. Spring responder: trả value là Spring gửi reply
+## 15. Spring responder: returning a value makes Spring send the reply
 
-Spring AMQP `@RabbitListener` có hỗ trợ request/reply: method trả về một giá trị khác `void`, adapter sẽ gửi nó tới **replyTo của request** (nếu có), đồng thời xử lý correlation theo Spring. Không cần một `@SendTo` cố định trong use case Direct Reply-To vì requester đã mang replyTo.
+Spring AMQP's `@RabbitListener` supports request/reply: when a method returns a non-`void` value, the adapter sends it to the **request's `replyTo`** (if present) and handles correlation according to Spring conventions. A fixed `@SendTo` is unnecessary for Direct Reply-To because the requester already supplies `replyTo`.
 
 ```java
 package example.rpc;
@@ -555,26 +555,26 @@ public final class CreditRpcResponder {
 }
 ```
 
-**Điểm quan trọng về code:** `CreditDecisionStore` không phải Spring AMQP built-in; application phải triển khai business validation, DB transaction, idempotent ledger và trả lại quyết định cũ cho cùng operation ID. `String` response là ví dụ, production nên dùng schema có version và status/error model ổn định.
+**Important note on the code:** `CreditDecisionStore` is not built into Spring AMQP; the application must implement business validation, DB transactions, an idempotent ledger, and return the stored decision for the same operation ID. A `String` response is illustrative; production should use a versioned schema and a stable status/error model.
 
-Khi listener trả về String, Spring adapter gửi reply theo địa chỉ `replyTo`. Không cài thêm một `@RabbitListener` nhận reply ở `amq.rabbitmq.reply-to`. Nếu request không có replyTo, cần một default `@SendTo` hoặc một thiết kế one-way; **không tự gửi response tới queue không xác định**.
+When the listener returns a String, the Spring adapter sends the reply to the `replyTo` address. Do not add another `@RabbitListener` reading replies on `amq.rabbitmq.reply-to`. If a request lacks `replyTo`, you need a default `@SendTo` or a one-way design; **do not send responses to an arbitrary unverified queue**.
 
-### Manual ACK hay Spring AUTO?
+### Manual ACK or Spring AUTO?
 
-Ví dụ dùng Spring `AcknowledgeMode.AUTO` cho responder synchronous: container ACK **sau khi handler hoàn tất thành công** theo chính sách framework. Điều đó không biến DB + reply publish + request ACK thành một distributed transaction. Nếu response thất lạc sau DB commit, request có thể đã ACK và caller timeout; nếu handler ném exception, request có thể redeliver. **Idempotency của operation vẫn bắt buộc.**
+The example uses Spring `AcknowledgeMode.AUTO` for a synchronous responder: the container ACKs **after the handler completes successfully** per framework policy. That does not turn DB commit + reply publish + request ACK into a distributed transaction. If the response is lost after DB commit, the request may be ACKed and the caller times out; if the handler throws an exception, the request may be redelivered. **Operation idempotency remains mandatory.**
 
-Với async listener trả `CompletableFuture`/`Mono`, Spring AMQP có quy tắc ACK riêng; phải dùng container mode/async completion phù hợp, **không fire-and-forget** một background task rồi trả void khiến request được ACK trước khi business hoàn tất.
+For async listeners returning `CompletableFuture`/`Mono`, Spring AMQP has specific ACK rules; use the appropriate container mode/async completion handling, and **never fire-and-forget** a background task and return `void`, which ACKs the request before business processing finishes.
 
-## 16. Transport correlation so với business idempotency
+## 16. Transport correlation vs. business idempotency
 
-`RabbitTemplate` thường tự tạo correlation identifier cho mỗi synchronous RPC call và dọn pending state khi reply đến hoặc timeout. Khi dùng fixed reply queue, responder phải copy `correlationId` của request sang reply. Với Direct Reply-To, Spring quản lý chi tiết này.
+`RabbitTemplate` typically generates a correlation identifier per synchronous RPC call and cleans up pending state when the reply arrives or times out. When using a fixed reply queue, the responder must copy the request's `correlationId` onto the reply. With Direct Reply-To, Spring handles this detail.
 
 ```text
 User action: "approve account A"
-operationId = O-500                 (giữ nguyên mọi attempts)
+operationId = O-500                 (same across all attempts)
 
 Attempt #1:
-  correlationId = C-1              (chỉ cho pending request #1)
+  correlationId = C-1              (only for pending request #1)
   replyTo = amq.rabbitmq.reply-to
   timeout after 3s -> UNKNOWN
 
@@ -588,28 +588,28 @@ Responder:
   if O-500 already processed -> return stored result, no repeat effect
 ```
 
-**Correlation ID giải quyết ghép kết quả đúng cuộc gọi; operation ID giải quyết lặp nghiệp vụ.** Không suy một cơ chế thay thế cơ chế kia. Người trả lời không nên tự tạo correlationId mới tùy ý: phải **giữ correlation của request** cho reply tương ứng hoặc để Spring adapter thực hiện.
+**Correlation ID matches results to the right call; operation ID prevents duplicate business effects.** Never assume one mechanism replaces the other. Responders should not invent arbitrary new reply correlation IDs: they must **preserve the request's correlation** on the corresponding reply or let the Spring adapter do so.
 
-### `useChannelForCorrelation` của RabbitTemplate
+### `RabbitTemplate`'s `useChannelForCorrelation`
 
-Spring AMQP từ 2.3.7 có tùy chọn `useChannelForCorrelation`. Khi bật, framework có thể dùng channel đã phát request để correlate reply, không cần responder copy correlation ID trong một số tình huống. Đây là **tối ưu transport của Spring**, không thay đổi yêu cầu business operation ID và không khiến Direct Reply-To reply durable.
+Since Spring AMQP 2.3.7, `useChannelForCorrelation` is available. When enabled, the framework can use the channel that sent the request to correlate replies, avoiding the need for the responder to copy correlation IDs in certain scenarios. This is a **Spring transport optimization**; it does not remove the need for a business operation ID and does not make Direct Reply-To replies durable.
 
-Không bật tùy chọn này chỉ vì muốn bỏ hoàn toàn correlation/trace ở tầng ứng dụng; nếu có nhiều clients ngôn ngữ khác, cần giữ protocol contract rõ ràng.
+Do not enable this option just to strip application-level correlation/tracing completely; if clients in multiple languages interact, maintain an explicit protocol contract.
 
-## 17. Thời điểm gửi reply, ACK request và cửa sổ trùng lặp
+## 17. Timing of reply publish, request ACK, and duplicate windows
 
-Một responder không thể đồng thời bảo đảm **DB commit**, **publish reply** và **ACK request** là một transaction nguyên tử chỉ bằng thứ tự ba lệnh. Ví dụ:
+A responder cannot make **DB commit**, **reply publish**, and **request ACK** atomic merely by ordering those three calls. For example:
 
-| Thứ tự | Failure window | Hệ quả |
+| Order | Failure window | Consequence |
 | --- | --- | --- |
-| ACK request → DB commit → reply | Crash sau ACK trước DB | Có thể **mất business work** |
-| DB commit → ACK request → reply | Crash sau ACK trước reply | Client timeout dù DB đã commit |
-| DB commit → reply → ACK request | Crash sau reply trước ACK | Request redeliver, có thể có hai replies |
-| Reply → DB commit → ACK request | Crash sau reply trước DB | Client tưởng success nhưng effect chưa commit |
+| ACK request → DB commit → reply | Crash after ACK before DB | Can **lose business work** |
+| DB commit → ACK request → reply | Crash after ACK before reply | Client times out even though DB committed |
+| DB commit → reply → ACK request | Crash after reply before ACK | Request redelivered, possibly two replies |
+| Reply → DB commit → ACK request | Crash after reply before DB | Client believes success while effect never committed |
 
-Một thứ tự thực dụng là **idempotent DB commit → cố gắng reply → ACK request** (hoặc dùng Spring adapter quản lý reply + container ACK theo listener contract), kèm **outbox/operation ledger** nếu cần quyết định lâu dài. Nhưng mọi thứ tự đều có cửa sổ UNKNOWN của Direct Reply-To.
+A pragmatic order is **idempotent DB commit → attempt reply → ACK request** (or let the Spring adapter manage reply + container ACK per listener contract), paired with an **outbox/operation ledger** if long-lived results are needed. Still, every ordering has Direct Reply-To's `UNKNOWN` window.
 
-**Khi request là lệnh có side effect**, tốt hơn nữa là tách contract thành:
+**When a request is a command with side effects**, it is even better to split the contract:
 
 ```text
 1. Client POST command with operationId.
@@ -619,11 +619,11 @@ Một thứ tự thực dụng là **idempotent DB commit → cố gắng reply 
 5. Business final result stored in durable ledger.
 ```
 
-Nếu reply mất, client tra kết quả theo `operationId`, không phát một lệnh nghiệp vụ mới.
+If the reply is lost, the client queries status by `operationId` rather than issuing a new business command.
 
-## 18. Java Client AMQP 0-9-1: requester với một channel
+## 18. Java AMQP 0-9-1 Client: single-channel requester
 
-Để nhìn rõ wire protocol, dùng `com.rabbitmq.client` mà không cần RabbitTemplate. Mẫu sau cố ý chỉ giữ **một request outstanding trên một channel**, không dùng channel đồng thời từ nhiều application threads:
+To observe the wire protocol clearly, use `com.rabbitmq.client` without `RabbitTemplate`. The following pattern intentionally keeps only **one outstanding request per channel** and never shares the channel concurrently across application threads:
 
 ```java
 package example.rpc;
@@ -716,9 +716,9 @@ public final class JavaDirectReplyToRequester {
 }
 ```
 
-**Giới hạn rõ ràng:** `ConnectionFactory` phải được cấu hình host/port/vhost/TLS/secret; queue request thật phải tồn tại. Ví dụ tạo connection mỗi RPC để giải thích luật cùng channel, **không phải production pooling pattern**. `basicConsume(...,true)` chỉ dành cho reply; responder vẫn manual ACK request. Nếu `pending.get` timeout, kết quả nghiệp vụ là **UNKNOWN**, không phải NACK. Publisher code chưa triển khai durable outbox/publisher confirms; production cần thêm để phát hiện và reconcile một request publish không rõ kết quả.
+**Explicit limitations:** `ConnectionFactory` must be configured with host/port/vhost/TLS/secrets; the real request queue must exist. This example creates a connection per RPC to illustrate the same-channel rule, **not as a production pooling pattern**. `basicConsume(...,true)` applies only to the reply; the responder still manually ACKs requests. If `pending.get` times out, the business outcome is **UNKNOWN**, not NACK. The publisher code does not implement a durable outbox or publisher confirms; production needs them to detect and reconcile requests whose publish outcome is unclear.
 
-### Vì sao không consume trên channel A rồi publish request trên channel B?
+### Why not consume on channel A and publish requests on channel B?
 
 ```java
 // ANTI-PATTERN: do NOT use with AMQP 0-9-1 Direct Reply-To.
@@ -734,11 +734,11 @@ publishChannel.basicPublish(
         "CHECK".getBytes(StandardCharsets.UTF_8));
 ```
 
-RabbitMQ yêu cầu requester dùng **cùng connection và channel** để broker liên kết pseudo target. Khi một channel nhận nhiều RPC đồng thời, application phải đảm bảo channel thread safety và pending correlation map; dùng RabbitTemplate thường đơn giản, ít lỗi hơn.
+RabbitMQ requires the requester to use **the same connection and channel** so the broker can bind the pseudo target. When one channel handles multiple concurrent RPCs, the application must ensure channel thread safety and maintain a pending correlation map; using `RabbitTemplate` is usually simpler and less error-prone.
 
-## 19. Java responder: trả lời tới địa chỉ đã rewrite
+## 19. Java responder: replying to the rewritten address
 
-Responder consume **request queue thật** rồi lấy `replyTo` đã được broker rewrite dạng `amq.rabbitmq.reply-to.<opaque-suffix>`, publish reply tới default exchange `""` với routing key bằng token đó:
+The responder consumes a **real request queue**, reads the broker-rewritten `replyTo` in the form `amq.rabbitmq.reply-to.<opaque-suffix>`, and publishes the reply to the default exchange `""` with that token as the routing key:
 
 ```java
 package example.rpc;
@@ -825,23 +825,23 @@ public final class JavaDirectReplyToResponder {
 }
 ```
 
-**Chú ý:** ví dụ là skeleton lý giải routing, không phải server production. Một message invalid/failed đang để unacked cùng `prefetch=1` có thể làm consumer dừng tiến triển; cần supervisor stop/recreate channel và durable quarantine/DLX nếu có lỗi vĩnh viễn. `Thread.currentThread().join()` chỉ giữ chương trình ví dụ sống; ứng dụng thật dùng managed lifecycle/shutdown. Luồng `evaluateOnce → reply publish → ACK request` vẫn có cửa sổ mất reply hoặc ACK uncertain. `basicPublish` trả về bình thường **không chứng minh requester đã đọc**.
+**Note:** this example is a skeleton demonstrating routing, not a production server. Leaving an invalid/failed message unacked with `prefetch=1` stalls the consumer; you need supervised channel stop/recreate and durable quarantine/DLX for permanent errors. `Thread.currentThread().join()` only keeps the lab program alive; real applications use managed lifecycles and graceful shutdown. The `evaluateOnce → reply publish → ACK request` sequence still has a window for lost replies or uncertain ACKs. Normal return of `basicPublish` **does not prove the requester read the reply**.
 
-### Spring so với Java Client trực tiếp
+### Spring vs. direct Java Client
 
-| Việc | Spring RabbitTemplate | Java Client |
+| Task | Spring RabbitTemplate | Java Client |
 | --- | --- | --- |
-| Pseudo-queue consumer | Template/direct reply container quản lý | Tự gọi `basicConsume(..., true)` |
-| Transport correlation | Template tự quản lý pending calls | Tự quản lý future/map theo ID |
-| Same channel constraint | Template điều phối | Tự phải tuân thủ |
-| Responder | `@RabbitListener` với return value | `basicConsume` rồi `basicPublish` |
-| Timeout | `replyTimeout` trả `null` | `Future.get(timeout)` |
-| Late reply | Framework error handler/logs | Tự xử lý unknown correlation |
-| ACK request | Theo Spring container ACK mode | `basicAck`/`basicNack` |
+| Pseudo-queue consumer | Managed by template/direct reply container | Manual `basicConsume(..., true)` |
+| Transport correlation | Template tracks pending calls automatically | Manual future/map by ID |
+| Same channel constraint | Coordinated by template | Must enforce manually |
+| Responder | `@RabbitListener` with return value | `basicConsume` then `basicPublish` |
+| Timeout | `replyTimeout` returns `null` | `Future.get(timeout)` |
+| Late reply | Framework error handler/logs | Manual unknown-correlation handling |
+| ACK request | Per Spring container ACK mode | `basicAck`/`basicNack` |
 
-## 20. Fixed reply queue: có buffer nhưng cần thiết kế đầy đủ
+## 20. Fixed reply queue: buffered, but requires complete design
 
-Nếu reply **phải sống qua disconnect**, lựa chọn một queue thật `rpc.reply.orders-api.instance-42`. Spring docs yêu cầu khi dùng fixed reply queue, phải **wire reply listener container tới RabbitTemplate**:
+If replies **must survive disconnects**, choose a real queue like `rpc.reply.orders-api.instance-42`. Spring docs require that when using a fixed reply queue, you **wire the reply listener container to `RabbitTemplate`**:
 
 ```java
 package example.rpc;
@@ -890,26 +890,26 @@ public class FixedReplyQueueExample {
 }
 ```
 
-Đây là **minh họa wiring**, không phải solution durable hoàn chỉnh. Reply queue phải riêng cho **mỗi requester instance** hoặc có reply router/ownership. Nếu nhiều pods dùng một queue với competing consumers, reply của pod A có thể giao cho pod B, nơi **không có pending future** của A. Durable queue cũng không đủ nếu responder reply transient, publisher không confirm hoặc pending correlation map bị mất khi requester restart. Cần queue TTL/DLX, durable operation registry, cleanup stale queues và replay status policy.
+This is a **wiring illustration**, not a complete durable solution. The reply queue must be dedicated **per requester instance** or backed by a reply router/ownership model. If multiple pods share one queue as competing consumers, a reply for pod A can be delivered to pod B, which **does not hold A's pending future**. A durable queue is also insufficient if the responder sends transient replies, publishers do not confirm, or pending correlation maps are lost on requester restart. You also need queue TTL/DLX, a durable operation registry, stale queue cleanup, and a status replay policy.
 
-## 21. Temporary exclusive queue: lựa chọn trung gian
+## 21. Temporary exclusive queue: the middle ground
 
-Spring `RabbitTemplate.setUseTemporaryReplyQueues(true)` yêu cầu tạo **temporary exclusive auto-delete reply queue** cho mỗi request. Nó có queue thật để nhận reply trong lifetime ngắn, nhưng **không thể trông đợi còn dữ liệu sau requester disconnect**.
+Spring's `RabbitTemplate.setUseTemporaryReplyQueues(true)` requests creating a **temporary exclusive auto-delete reply queue** for each request. It provides a real queue to receive replies during a short lifetime, but **cannot be expected to retain data after a requester disconnect**.
 
-| Vấn đề | Temporary reply queue | Direct Reply-To |
+| Concern | Temporary reply queue | Direct Reply-To |
 | --- | --- | --- |
-| Metadata/queue process | Có, tạo/xóa theo request | Không |
-| Reply buffer | Có trong lúc queue tồn tại | Không |
-| Reply sống sau disconnect | Thường không do exclusive/auto-delete | Không |
-| Consumer ACK | Có thể thiết kế theo queue semantics | Bắt buộc autoAck |
-| Chi phí client churn | Cao hơn | Thấp |
-| Phù hợp | Client legacy/cần temporary queue | Scale lớn, chấp nhận timeout/retry |
+| Metadata/queue process | Yes, created/deleted per request | No |
+| Reply buffer | Yes while the queue exists | No |
+| Replies survive disconnect | Typically no due to exclusive/auto-delete | No |
+| Consumer ACK | Can be configured per queue semantics | Mandatory autoAck |
+| Client churn cost | Higher | Low |
+| Suitable for | Legacy clients / needing a temporary queue | Large scale, accepting timeouts/retries |
 
-Để tránh queue-per-request overhead nhưng vẫn cần buffer, cân nhắc **một reply queue tái sử dụng riêng trên mỗi requester instance**.
+To avoid queue-per-request overhead while still getting buffering, consider **one dedicated reusable reply queue per requester instance**.
 
-## 22. Timeout là deadline phía caller, không phải cancel responder
+## 22. Timeout is a caller-side deadline, not responder cancellation
 
-Ví dụ:
+Example:
 
 ```text
 T0    Client publish RPC request.
@@ -918,31 +918,31 @@ T0+5s Responder completes business work and tries reply.
        Direct reply may be dropped or ignored as late.
 ```
 
-`replyTimeout` **không tự xóa request khỏi queue**, không cancel DB transaction đang chạy, không rollback side effect và không yêu cầu responder stop. Nếu client đã trả lỗi HTTP `504 Gateway Timeout`, việc responder tiếp tục hoàn tất nghiệp vụ là hoàn toàn có thể.
+`replyTimeout` **does not remove the request from the queue**, does not cancel a running DB transaction, does not roll back side effects, and does not ask the responder to stop. Even if the client has already returned HTTP `504 Gateway Timeout`, the responder may still complete the business operation.
 
-### Ba deadline khác nhau
+### Three distinct deadlines
 
-| Deadline | Ai kiểm soát | Ý nghĩa |
+| Deadline | Who controls it | Meaning |
 | --- | --- | --- |
-| Caller `replyTimeout` | Client/RabbitTemplate | Đợi reply trong bao lâu |
-| Request TTL | Broker queue policy/message expiration | Request còn chờ trên queue được giữ bao lâu |
-| Business execution deadline | Responder/DB/downstream HTTP | Công việc được phép chạy/timeout ra sao |
+| Caller `replyTimeout` | Client/`RabbitTemplate` | How long to wait for a reply |
+| Request TTL | Broker queue policy / message expiration | How long a queued request is retained before delivery |
+| Business execution deadline | Responder/DB/downstream HTTP | How long the work itself is allowed to execute/time out |
 
-Đặt request TTL=3s không có nghĩa một request **đã được consumer nhận** sẽ tự dừng sau 3s. Nếu request đã được lấy khỏi queue, TTL không tương đương cancellation. Tương tự, reply Direct Reply-To **không có queue TTL** do không có queue buffer.
+Setting request TTL=3s does not mean a request **already delivered to a consumer** will automatically stop after 3s. Once taken off the queue, TTL does not equal cancellation. Likewise, Direct Reply-To replies **have no queue TTL** because there is no queue buffer.
 
-### Client retry sau timeout cần quyết định gì?
+### What must a client retry after timeout decide?
 
-1. Nếu operation **chỉ đọc, không side effect** và kết quả có thể tính lại, retry có kiểm soát thường chấp nhận được.
-2. Nếu operation có side effect, trước tiên **tra trạng thái theo operation ID** nếu có API/ledger.
-3. Nếu vẫn phải gửi lại, gửi với **cùng business operation ID**, có thể với **correlation ID mới**.
-4. Responder phải detect duplicate operation ID, trả **cùng kết quả đã commit** hoặc trạng thái PENDING.
-5. Đặt retry budget, exponential backoff/jitter và circuit breaker; không gửi hàng nghìn retries cùng lúc khi broker đang recovery.
+1. If the operation is **read-only with no side effects** and the result can be recomputed, controlled retries are usually acceptable.
+2. If the operation has side effects, first **query status by operation ID** if an API/ledger exists.
+3. If you must still resend, send with the **same business operation ID**, and optionally a **new correlation ID**.
+4. The responder must detect the duplicate operation ID and return the **same committed result** or a `PENDING` status.
+5. Enforce a retry budget, exponential backoff/jitter, and circuit breakers; do not fire thousands of retries simultaneously while the broker is recovering.
 
-## 23. Late replies, unknown correlation và orphan results
+## 23. Late replies, unknown correlation, and orphan results
 
-`RabbitTemplate` lưu pending state để ghép reply với request. Khi timeout, pending future có thể được dọn; một reply đến muộn sẽ không còn caller đang đợi. Với Direct Reply-To, late reply **không thể bị NACK/requeue vào pseudo-queue**.
+`RabbitTemplate` holds pending state to correlate replies with requests. Upon timeout, the pending future can be cleared; a reply arriving late no longer has a waiting caller. With Direct Reply-To, late replies **cannot be NACKed/requeued into the pseudo-queue**.
 
-Spring AMQP cung cấp `RabbitTemplate.setReplyErrorHandler(...)` cho những lỗi nhận reply (ví dụ late reply hoặc thiếu correlation) khi dùng `DirectReplyToMessageListenerContainer`:
+Spring AMQP provides `RabbitTemplate.setReplyErrorHandler(...)` for reply reception errors (such as late replies or missing correlation) when using `DirectReplyToMessageListenerContainer`:
 
 ```java
 // Example applied while configuring RabbitTemplate.
@@ -954,11 +954,11 @@ template.setReplyErrorHandler(error -> {
 });
 ```
 
-Đây **không phải durable inbox**: nếu broker đã drop reply vì requester disconnect, callback này **không thấy reply đó**. Không coi số lần reply error handler chạy là tổng số replies đã mất.
+This is **not a durable inbox**: if the broker dropped the reply because the requester disconnected, this callback **never sees that reply**. Do not treat how often the reply error handler fires as the total count of lost replies.
 
-### `userCorrelationId` và attempt ID
+### `userCorrelationId` and attempt IDs
 
-RabbitTemplate mặc định có thể tự tạo correlation ID, ngay cả khi application truyền một ID. Nếu bật `setUserCorrelationId(true)` để dùng ID do caller cấp, phải đảm bảo **không trùng giữa các in-flight attempts**.
+By default `RabbitTemplate` may generate its own correlation ID, even if the application passes one. If you enable `setUserCorrelationId(true)` to use caller-supplied IDs, you must ensure **no collisions across in-flight attempts**.
 
 ```text
 Business operationId = O-400        (stable across retries)
@@ -975,20 +975,20 @@ Responder:
    evaluateOnce(O-400) => first commit or return stored result.
 ```
 
-Nếu dùng `O-400` làm correlation ID cho cả hai attempts đang overlap, một late reply của #1 có thể nhầm với #2 trong cơ chế correlation tùy ứng dụng. **Tách attempt correlation khỏi business dedup** là cách dễ chứng minh đúng hơn.
+If you reuse `O-400` as the correlation ID for two overlapping attempts, a late reply from #1 can be mistaken for #2 in custom correlation logic. **Separating attempt correlation from business deduplication** is much easier to prove correct.
 
-## 24. Idempotent RPC responder: bảo vệ business side effect
+## 24. Idempotent RPC responder: protecting business side effects
 
-Yêu cầu đối với responder có side effect:
+Requirements for a responder with side effects:
 
-- Một `operationId` ổn định, duy nhất trong business scope và không dựa vào connection/channel.
-- Validate account/resource/tenant identity và quyền caller, không tin mỗi `operationId` là một authorization token.
-- Store operation ID + request fingerprint/payload hash + trạng thái + quyết định cuối **durably**.
-- Nếu duplicate operation ID cùng payload: trả **kết quả đã lưu**.
-- Nếu duplicate operation ID khác payload: báo lỗi integrity/không thực hiện business effect khác.
-- Nếu request có external side effect (thanh toán, email): cần downstream idempotency key hoặc durable outbox/reconciliation.
+- A stable `operationId`, unique within the business scope and independent of connection/channel.
+- Validate account/resource/tenant identity and caller permissions; never treat an `operationId` alone as an authorization token.
+- Store operation ID + request fingerprint/payload hash + status + final decision **durably**.
+- If a duplicate operation ID arrives with the same payload: return the **stored result**.
+- If a duplicate operation ID arrives with a different payload: report an integrity/conflict error and do not execute another business effect.
+- If the request has external side effects (payments, emails): require downstream idempotency keys or a durable outbox/reconciliation.
 
-### PostgreSQL transaction minh họa
+### Illustrative PostgreSQL transaction
 
 ```sql
 CREATE TABLE rpc_operations (
@@ -1021,19 +1021,19 @@ ON CONFLICT (tenant_id, operation_id) DO NOTHING;
 COMMIT;
 ```
 
-**Lưu ý concurrency:** trong triển khai thật phải kiểm tra row-count của INSERT, xử lý race/concurrent transactions đúng PostgreSQL isolation/unique index và không bao giờ tạo side effect lần hai nếu operation đã DONE. Nếu `IN_PROGRESS` được commit trước rồi worker crash, cần leasing/recovery state machine rõ; transaction pseudocode ở đây không phải đầy đủ job scheduler.
+**Concurrency note:** real implementations must check the `INSERT` row count, handle concurrent transaction races properly under PostgreSQL isolation/unique indexes, and never repeat side effects if an operation is already `DONE`. If `IN_PROGRESS` is committed beforehand and a worker crashes, you need an explicit leasing/recovery state machine; the transaction pseudocode above is not a full job scheduler.
 
-### Ranh giới quan trọng nhất
+### The most critical boundary
 
-Nếu ứng dụng ghi `rpc_operations.status='DONE'` **trước** khi business effect commit trong transaction khác, một duplicate request có thể bị bỏ qua dù business effect **chưa xảy ra**. Ngược lại, nếu external payment đã charge nhưng app crash trước khi ghi operation result, cần **idempotency key ở payment provider** và reconciliation. Không có flag Direct Reply-To nào tự giải quyết hai tình huống này.
+If the application sets `rpc_operations.status='DONE'` **before** the business effect commits in another transaction, a duplicate request may be skipped even though the business effect **never happened**. Conversely, if an external payment already charged and the app crashes before recording the operation result, you need a **payment-provider idempotency key** and reconciliation. No Direct Reply-To flag solves either of those cases.
 
-## 25. Bounded concurrency, channel pool và caller-side backpressure
+## 25. Bounded concurrency, channel pools, and caller-side backpressure
 
-Mỗi RPC đang chờ chiếm một số tài nguyên: pending correlation, timeout task/future, connection/channel usage, response decoding và một thread bị block nếu dùng `convertSendAndReceive` synchronous.
+Every waiting RPC consumes resources: pending correlation state, timeout tasks/futures, connection/channel usage, response decoding, and a blocked thread if using synchronous `convertSendAndReceive`.
 
-Theo Spring AMQP docs, `DirectReplyToMessageListenerContainer` **giữ channel trong suốt thời gian một in-flight exchange**. Nếu đang dùng channel pool `PooledChannelConnectionFactory` hoặc channel cache checkout limit, số RPC đồng thời lớn có thể tạo **channel starvation** ngay cả khi RabbitMQ queue request vẫn khỏe.
+Per Spring AMQP docs, `DirectReplyToMessageListenerContainer` **holds a channel for the duration of an in-flight exchange**. If you use a `PooledChannelConnectionFactory` or a bounded channel cache checkout limit, high concurrent RPCs can cause **channel starvation** even when the RabbitMQ request queue is healthy.
 
-Một ước lượng Little's Law:
+A Little's Law estimate:
 
 \[
 \operatorname{inflightRPCs}
@@ -1041,15 +1041,15 @@ Một ước lượng Little's Law:
 \operatorname{arrivalRate}\times\operatorname{meanResponseTime}
 \]
 
-Ví dụ 500 RPC/s với mean 2 s:
+For example, 500 RPCs/s with a 2 s mean response time:
 
 \[
-500\times2=1000\ \text{RPC đang chờ}
+500\times2=1000\ \text{in-flight RPCs}
 \]
 
-Nếu mỗi RPC tương ứng tài nguyên channel tạm giữ, **một pool 100 channels không thể cho 1.000 concurrent calls đi qua mà không có chờ/backpressure**, kể cả Direct Reply-To không có queue metadata.
+If each RPC holds a channel resource temporarily, **a pool of 100 channels cannot sustain 1,000 concurrent calls without waiting or backpressure**, even though Direct Reply-To has no queue metadata.
 
-### Thiết kế bulkhead
+### Bulkhead design
 
 ```text
 HTTP/API ingress
@@ -1065,39 +1065,39 @@ RabbitTemplate.convertSendAndReceive(...)
     +--> exception-> release permit + classify
 ```
 
-**Giới hạn concurrent calls phải có timeout và finally release**. Không tạo một `CompletableFuture` vô hạn cho mọi request rồi coi đó là tăng throughput. Khi không thể nhận thêm RPC, trả lỗi overload có kiểm soát hoặc ghi command bền vững và trả `202 Accepted`.
+**Concurrent call limits must enforce acquisition timeouts and release permits in `finally`.** Do not spawn unbounded `CompletableFuture` instances for every request and mistake that for higher throughput. When unable to accept more RPCs, return a controlled overload error or durably persist a command and return `202 Accepted`.
 
-### RPC đồng bộ không phải phép màu “bất đồng bộ”
+### Synchronous RPC is not "asynchronous magic"
 
-Với Java servlet threads, `convertSendAndReceive` chặn thread trong thời gian đợi. Nếu 200 HTTP threads đều chờ reply 10 giây, một broker outage có thể làm API cạn thread pool. Có thể dùng `AsyncRabbitTemplate`/async completion nếu phù hợp, nhưng **vẫn cần concurrency cap và deadline**. Async không tự tăng broker capacity hay reply reliability.
+With Java servlet threads, `convertSendAndReceive` blocks the thread while waiting. If 200 HTTP threads all block waiting 10 seconds for replies, a broker outage can exhaust the API's thread pool. You can use `AsyncRabbitTemplate`/async completion where appropriate, but **you still need a concurrency cap and deadline**. Async does not increase broker capacity or reply reliability.
 
-`AsyncRabbitTemplate` trả `CompletableFuture` cho request/reply, và khi dùng direct reply-to nó cũng dùng reply listener container; không chọn nó chỉ để “có ACK đáng tin hơn”.
+`AsyncRabbitTemplate` returns a `CompletableFuture` for request/reply, and when using Direct Reply-To it also relies on a reply listener container; do not choose it expecting "more reliable ACKs."
 
-## 26. Bảo mật `replyTo` và nội dung phản hồi
+## 26. Securing `replyTo` and response payloads
 
-Một request gửi tới responder có thể chứa `replyTo` do **bên gọi cung cấp**. Nếu responder mù quáng publish bí mật vào bất kỳ destination nào, một client độc hại (hoặc compromised account) có thể lợi dụng responder làm **open reply relay**.
+A request arriving at a responder can contain a **caller-supplied** `replyTo`. If a responder blindly publishes secrets to any destination, a malicious client (or compromised account) could abuse the responder as an **open reply relay**.
 
-### Các biện pháp
+### Safeguards
 
-1. Dùng **RabbitMQ vhost + permissions** giới hạn exchange/queue theo service identity.
-2. Validate caller authorization và request schema trước khi truy xuất dữ liệu nhạy cảm.
-3. Nếu service **chỉ hỗ trợ Direct Reply-To**, validate pattern `amq.rabbitmq.reply-to.<opaque-suffix>`; không cho arbitrary exchange/routing key.
-4. Nếu cần hỗ trợ named reply queues, dùng **allowlist/routing contract**, không cho caller tự chỉ định “queue bất kỳ” để lấy PII.
-5. Không coi `correlationId`, `messageId`, `operationId` hoặc replyTo token là bằng chứng authentication.
-6. Dùng TLS cho AMQP connections, credentials least-privilege và rotation.
-7. Đặt payload size/schema validation, timeouts/rate-limits để ngăn abuse RPC như DDoS nội bộ.
-8. Không log full reply body, raw auth headers, PII hoặc credentials vào error handler/tracing.
-9. Dùng request/reply content type rõ và schema version, xử lý failed deserialization an toàn.
+1. Use **RabbitMQ vhosts + permissions** to restrict exchanges/queues per service identity.
+2. Validate caller authorization and request schema before reading sensitive data.
+3. If a service **only supports Direct Reply-To**, validate the `amq.rabbitmq.reply-to.<opaque-suffix>` pattern; disallow arbitrary exchanges/routing keys.
+4. If supporting named reply queues, enforce an **allowlist/routing contract**, never letting callers specify an "arbitrary queue" to exfiltrate PII.
+5. Never treat `correlationId`, `messageId`, `operationId`, or a `replyTo` token as authentication proof.
+6. Use TLS for AMQP connections, least-privilege credentials, and credential rotation.
+7. Enforce payload size/schema validation and timeouts/rate limits to prevent RPC abuse as internal DDoS.
+8. Never log full reply bodies, raw auth headers, PII, or credentials in error handlers or tracing.
+9. Enforce explicit request/reply content types and schema versions, handling deserialization failures safely.
 
-**Phân biệt routing contract với consumer identity:** replyTo là cách broker tìm đường trả kết quả trong cùng vhost, không phải định danh được phép nhận dữ liệu. Đối với thông tin bí mật, responder phải xác thực **người yêu cầu/tenant context** và dữ liệu được phép trả.
+**Distinguish routing contracts from consumer identity:** `replyTo` tells the broker where to route the result within the vhost, not who is authorized to read the data. For confidential data, the responder must authenticate the **requester/tenant context** and enforce data access rules.
 
-### Vhost và multi-tenancy
+### Vhosts and multi-tenancy
 
-Một Direct Reply-To token do broker sinh không cho phép client tự nhiên đọc queue của vhost khác. Nhưng một responder có quyền write rộng trong vhost vẫn có thể bị lợi dụng để publish vào destinations không chủ đích nếu app trust `replyTo`. Hạn chế permissions ở broker và validate application-level routing.
+A broker-generated Direct Reply-To token does not let a client automatically read queues in another vhost. However, a responder with broad write permissions in a vhost can still be tricked into publishing to unintended destinations if the application blindly trusts `replyTo`. Restrict broker permissions and validate application-level routing.
 
-## 27. Metrics: không có reply queue để quan sát backlog
+## 27. Metrics: no reply queue to inspect backlog
 
-Direct Reply-To pseudo-queues **không xuất hiện** trong Management UI danh sách queues hay `rabbitmqctl list_queues`. RabbitMQ 4.4 có global Prometheus counters, ví dụ:
+Direct Reply-To pseudo-queues **do not appear** in the Management UI queues list or `rabbitmqctl list_queues`. RabbitMQ 4.4 exposes global Prometheus counters, for example:
 
 ```text
 rabbitmq_global_messages_delivered_total{
@@ -1111,33 +1111,33 @@ rabbitmq_global_messages_dead_lettered_maxlen_total{
 }
 ```
 
-Tên counter `dead_lettered_maxlen_total` nghe giống queue max-length nhưng tài liệu RabbitMQ dùng nó làm ví dụ **Direct Reply-To replies đã bị drop**. Đọc labels/version docs; không tự dịch nó thành “đã có DLQ thật”. Counters là **global**, không bảo đảm correlation tới từng request ID hoặc phản ánh toàn bộ **application timeouts**.
+The counter name `dead_lettered_maxlen_total` looks like a queue max-length metric, yet RabbitMQ documentation uses it to illustrate **dropped Direct Reply-To replies**. Read the labels and version docs carefully; do not misinterpret it as "a real DLQ exists." These counters are **global**, cannot correlate back to individual request IDs, and do not capture all **application timeouts**.
 
-### Telemetry ứng dụng cần tự đo
+### Application telemetry you must instrument yourself
 
-| Metric | Cách dùng |
+| Metric | How it is used |
 | --- | --- |
-| `rpc_requests_submitted_total` | Số attempts được gửi vào RabbitMQ |
-| `rpc_requests_unroutable_total` | Requests bị `basic.return`/routing error |
-| `rpc_replies_received_total` | Replies caller đã nhận/correlate |
-| `rpc_reply_timeout_total` | Caller hết deadline |
-| `rpc_reply_late_or_unmatched_total` | Replies framework nhận nhưng không khớp pending calls |
-| `rpc_pending_requests` | Số in-flight RPC futures/channels |
-| `rpc_request_duration_seconds` | p50/p95/p99 caller-to-result, bao gồm timeout |
-| `rpc_responder_processing_seconds` | Business duration tại responder |
-| `rpc_operation_deduplicated_total` | Attempts được nhận diện là same business operation |
-| `rpc_operation_unknown_total` | Operations đang cần status query/reconciliation |
-| `rpc_response_payload_bytes` | Reply size, tránh đẩy reply quá lớn qua zero-buffer |
-| `rpc_request_queue_ready_unacked` | Broker: backlog request, không phải backlog reply |
-| `rpc_retry_attempts_total` | Load đến từ retry và recovery |
+| `rpc_requests_submitted_total` | Number of attempts sent to RabbitMQ |
+| `rpc_requests_unroutable_total` | Requests failing with `basic.return`/routing error |
+| `rpc_replies_received_total` | Replies received and correlated by the caller |
+| `rpc_reply_timeout_total` | Caller deadline expirations |
+| `rpc_reply_late_or_unmatched_total` | Replies received by the framework that matched no pending call |
+| `rpc_pending_requests` | Current in-flight RPC futures/channels |
+| `rpc_request_duration_seconds` | p50/p95/p99 caller-to-result latency, including timeouts |
+| `rpc_responder_processing_seconds` | Business processing duration at the responder |
+| `rpc_operation_deduplicated_total` | Attempts recognized as the same business operation |
+| `rpc_operation_unknown_total` | Operations requiring status query/reconciliation |
+| `rpc_response_payload_bytes` | Reply size, avoiding large payloads over zero-buffer paths |
+| `rpc_request_queue_ready_unacked` | Broker: request backlog, not reply backlog |
+| `rpc_retry_attempts_total` | Extra load coming from retries and recovery |
 
-Các tên `rpc_*` là **đề xuất instrument**, không phải Prometheus metrics có sẵn của RabbitMQ. Không đặt `operationId`/`correlationId` thành labels có cardinality cao; dùng audit DB/tracing với retention. Ghi protocol, RabbitMQ release, connection state và request/reply type để phân biệt lỗi cấu hình với reply delivery drop.
+The `rpc_*` names are **suggested instrumentation names**, not built-in RabbitMQ Prometheus metrics. Do not put `operationId`/`correlationId` in high-cardinality metric labels; use audit DBs/tracing with retention instead. Record protocol, RabbitMQ release, connection state, and request/reply types to separate configuration bugs from volatile reply drops.
 
-## 28. Một bài toán công suất: nhiều replies đổ về một requester
+## 28. Capacity scenario: many replies converging on one requester
 
-Direct Reply-To không có queue buffer phía reply, nên **một requester chậm đọc reply** có nguy cơ mất kết quả. Không thể chỉ tăng `prefetch` của request queue để cải thiện: `prefetch` ở responder điều khiển requests đang được giao, **không tạo buffer cho direct reply**.
+Because Direct Reply-To has no reply-side queue buffer, **a requester slow at reading replies** risks dropping results. Simply raising `prefetch` on the request queue does not fix this: `prefetch` on the responder controls inbound request deliveries, **it creates no buffer for direct replies**.
 
-Ví dụ:
+Example:
 
 ```text
 Requester A:
@@ -1152,121 +1152,121 @@ Potential outcomes:
    - volatile replies dropped if requester cannot receive
 ```
 
-RabbitMQ khuyến nghị **tránh Direct Reply-To khi một requester cần throughput cao (hàng trăm+ replies/s)** và không thể nhận/giải mã ngay. Một queue thật có thể buffer và cung cấp consumer ACK/retry khi chậm; nó vẫn cần backlog/disk capacity planning.
+RabbitMQ recommends **avoiding Direct Reply-To when a single requester needs high reply throughput (hundreds+ replies/s)** and cannot immediately receive/decode them. A real queue can buffer and provide consumer ACK/retry under slowness, though it still requires backlog and disk capacity planning.
 
-### Bốn ngân sách cần quan sát
+### Four budgets to monitor
 
-1. **Requests in flight:** số pending calls và deadlines.
+1. **Requests in flight:** number of pending calls and deadlines.
 2. **Channels/connections:** channel pool checkout wait, callbacks, network throughput.
-3. **Reply processing:** decode, JSON parsing, business callback latency.
-4. **Server/queue:** request queue ready/unacked và responder throughput.
+3. **Reply processing:** decoding, JSON parsing, business callback latency.
+4. **Server/queue:** request queue ready/unacked counts and responder throughput.
 
-Tăng thread count/số channels mà không giới hạn producer request rate sẽ chuyển bottleneck sang memory hoặc responder DB. Tăng concurrency phải đi cùng **bulkhead, timeout, rate limiting và overload response**.
+Increasing thread/channel counts without bounding producer request rates just moves the bottleneck to memory or the responder DB. Scaling concurrency must go hand in hand with **bulkheads, timeouts, rate limiting, and overload responses**.
 
-## 29. Runbook: client timeout nhiều
+## 29. Runbook: frequent client timeouts
 
-### Bước chẩn đoán
+### Diagnostic steps
 
-1. Ghi correlation/operation IDs, request attempt time, `replyTimeout` và response size (không log PII).
-2. Kiểm tra **request routed** vào đúng exchange/queue/vhost chưa (publisher returns/confirm).
-3. Xem `rpc.credit.requests` ready/unacked, responder consumer count và business processing p95/p99.
-4. Xem requester connection/channels có disconnect, timeout, channel pool exhaustion hay không.
-5. Kiểm tra Direct Reply-To được chọn thật hay template đang dùng một reply queue cố định/temporary fallback.
-6. Kiểm tra late/unmatched replies trong Spring `replyErrorHandler` và global `rabbit_volatile_queue` counters nếu version có.
-7. Nếu responder đã commit, dùng **operation ledger** để xác định kết quả; **không phát operation mới**.
-8. Nếu thiếu capacity, giới hạn requests ở caller hoặc tăng responder capacity có kiểm soát; đừng mặc định kéo timeout lên vô hạn.
+1. Record correlation/operation IDs, request attempt time, `replyTimeout`, and response size (no PII in logs).
+2. Verify **requests routed** to the intended exchange/queue/vhost (publisher returns/confirms).
+3. Check `rpc.credit.requests` ready/unacked counts, responder consumer count, and business processing p95/p99.
+4. Inspect requester connections/channels for disconnects, timeouts, or channel pool exhaustion.
+5. Confirm Direct Reply-To is actually active rather than a fixed reply queue or temporary fallback.
+6. Check late/unmatched replies in Spring's `replyErrorHandler` and global `rabbit_volatile_queue` counters if exposed by your version.
+7. If the responder already committed, use the **operation ledger** to retrieve the outcome; **do not issue a new operation**.
+8. If capacity is lacking, rate-limit requests at the caller or scale responder capacity safely; do not blindly raise timeouts indefinitely.
 
-### Ma trận nguyên nhân
+### Cause matrix
 
-| Hiện tượng | Khả năng | Phương án |
+| Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Request queue ready tăng | Responder chậm/không có consumer | Scale/cải thiện responder, tránh retry storm |
-| Request queue unacked lâu | DB/API downstream chậm | Timeout, idempotency, bounded work |
-| Request queue trống, operation DONE, client timeout | Reply drop/late/connection loss | Query status, retry cùng operation ID nếu cần |
-| `basic.return` trên request | Exchange/binding/vhost sai | Sửa topology, không retry dữ liệu sai route |
-| Client channel pool cạn | RPC concurrency × timeout lớn | Bulkhead, channel capacity phù hợp |
-| Có nhiều unmatched replies | Correlation protocol mismatch/late replies | Check copy correlation ID, template settings |
-| Responder báo publish reply success, client không nhận | Direct path zero-buffer/disconnect | Đây là failure model hợp lệ; dùng real reply queue nếu không chấp nhận |
-| P99 tăng khi một requester burst lớn | Direct path không có buffer | Giới hạn burst hoặc real reply queue |
+| Request queue ready grows | Slow responder / no consumers | Scale/optimize responder, avoid retry storms |
+| Request queue unacked stays high | Slow downstream DB/API | Timeouts, idempotency, bounded work |
+| Request queue empty, operation DONE, client times out | Reply dropped/late/connection lost | Query status, retry with same operation ID if needed |
+| `basic.return` on request | Wrong exchange/binding/vhost | Fix topology; do not retry misrouted data |
+| Client channel pool exhausted | Large RPC concurrency × timeout | Apply bulkhead, size channel capacity appropriately |
+| Many unmatched replies | Correlation protocol mismatch/late replies | Verify correlation ID copying and template settings |
+| Responder logs reply publish success, client gets nothing | Direct path zero-buffer/disconnect | Expected failure mode; use a real reply queue if unacceptable |
+| P99 spikes on single-requester bursts | Direct path has no buffer | Throttle bursts or use a real reply queue |
 
-### Những “fix” sai
+### Wrong "fixes"
 
-- Không coi `replyTimeout=0`/wait forever là giải pháp: có thể làm pending calls/channel resources cạn.
-- Không tăng `spring.rabbitmq.listener.simple.prefetch` vô hạn để “đẩy reply về nhanh hơn” nếu bottleneck ở requester.
-- Không tự tạo queue tên `amq.rabbitmq.reply-to` để mong giữ reply.
-- Không dùng `mandatory=true` ở responder để khẳng định requester đã nhận.
-- Không reset broker cluster hoặc purge request queue chỉ vì caller timeout.
-- Không tự retry payment command mà đổi `operationId` mỗi lần.
+- Never set `replyTimeout=0`/wait forever as a fix: it can exhaust pending calls and channel resources.
+- Never increase `spring.rabbitmq.listener.simple.prefetch` indefinitely to "push replies back faster" if the bottleneck is on the requester.
+- Never manually declare a queue named `amq.rabbitmq.reply-to` hoping to retain replies.
+- Never rely on `mandatory=true` in the responder to claim the requester received the reply.
+- Never reset the broker cluster or purge the request queue just because callers timed out.
+- Never retry payment commands while changing `operationId` each time.
 
-## 30. Runbook: reply có correlation ID sai hoặc thiếu
+## 30. Runbook: replies have wrong or missing correlation IDs
 
-**Nguyên nhân thường gặp:** responder tạo một correlation ID mới, request có header/property khác nhau, Spring template `userCorrelationId` không khớp assumptions, hai attempts reuse cùng ID hoặc message converter làm mất properties.
+**Common causes:** the responder generates a fresh correlation ID, the request uses a mismatched header/property, `RabbitTemplate` `userCorrelationId` settings conflict with assumptions, two attempts reuse the same ID, or a message converter strips properties.
 
-Quy trình:
+Procedure:
 
-1. Đọc thuộc tính AMQP `correlationId` của request và reply ở **trace an toàn**.
-2. Xác nhận responder dùng **correlation ID của request** cho reply tương ứng.
-3. Nếu Spring `@RabbitListener` trả return value, để adapter handle reply thay vì tự tạo một reply publish thứ hai.
-4. Kiểm tra `setUseChannelForCorrelation(...)` và version của Spring nếu cơ chế correlation khác dự kiến.
-5. Ghi số late/unmatched; không để unknown reply làm hỏng các pending requests khác.
-6. Tách business operation ID khỏi correlation attempt ID.
+1. Inspect AMQP `correlationId` properties on both request and reply in a **safe trace**.
+2. Confirm the responder uses the **request's correlation ID** on the corresponding reply.
+3. If Spring `@RabbitListener` returns a value, let the adapter send the reply rather than manually publishing a second reply.
+4. Check `setUseChannelForCorrelation(...)` and your Spring version if correlation behaves unexpectedly.
+5. Track late/unmatched counts; never let an unknown reply break other pending requests.
+6. Separate business operation IDs from attempt correlation IDs.
 
-**Không sửa bằng cách tắt kiểm tra correlation.** Khi nhiều RPC đồng thời, bỏ correlation có thể làm dữ liệu nhạy cảm của người này trả nhầm cho request khác.
+**Never "fix" this by disabling correlation checks.** Under concurrent RPCs, skipping correlation can return one user's sensitive data to another request.
 
-## 31. Runbook: Direct Reply-To không “hiện queue” trong RabbitMQ UI
+## 31. Runbook: Direct Reply-To does not "show a queue" in RabbitMQ UI
 
-Đây **thường là hành vi đúng**. `amq.rabbitmq.reply-to` không phải ordinary queue, nên:
+This is **normal expected behavior**. `amq.rabbitmq.reply-to` is not an ordinary queue, so:
 
 ```bash
-# Lab operator commands; không dùng để thay đổi queue.
+# Lab operator commands; do not use to modify queues.
 rabbitmqctl list_queues -p /rpc-lab name messages_ready consumers
 
-# Pseudo reply target không xuất hiện trong danh sách này.
+# The pseudo reply target will not appear in this list.
 ```
 
-Để xác minh Direct Reply-To:
+To verify Direct Reply-To:
 
-1. Ghi RabbitMQ/server protocol và Spring AMQP client release.
-2. Xác nhận `RabbitTemplate` không có fixed `replyQueue`/`replyAddress`.
-3. Xem Spring debug logs/metrics của reply container nếu cần, không in secret.
-4. Kiểm tra RabbitMQ global metrics gắn `queue_type="rabbit_volatile_queue"`.
-5. Chạy một request/reply synthetic và kiểm tra correlation thành công.
+1. Note your RabbitMQ server protocol and Spring AMQP client release.
+2. Confirm `RabbitTemplate` has no fixed `replyQueue`/`replyAddress`.
+3. Inspect Spring debug logs/metrics for the reply container if needed, without printing secrets.
+4. Check RabbitMQ global metrics tagged `queue_type="rabbit_volatile_queue"`.
+5. Run a synthetic request/reply and verify successful correlation.
 
-**Không khai báo một queue thật tên giống pseudo address**. Làm vậy không tạo chỗ lưu cho Direct Reply-To, có thể gây lỗi hoặc che vấn đề thật.
+**Do not declare a real queue with the pseudo-address name.** That creates no buffer for Direct Reply-To and can cause errors or mask real issues.
 
-## 32. Runbook: tăng độ tin cậy reply khi business đổi yêu cầu
+## 32. Runbook: increasing reply reliability when business requirements change
 
-Khi product từ “gợi ý tạm thời” chuyển thành “quyết định phải lấy lại được sau client restart”:
+When a product shifts from "ephemeral hint" to "decision must be recoverable after client restart":
 
-1. Làm rõ **business invariant**: reply có thể mất không, hồi đáp phải tồn tại trong bao lâu, deadline bao nhiêu?
-2. Thêm durable operation result store ở responder; cho caller tra `operationId`.
-3. Nếu vẫn cần broker-delivered result, provision **reply queue thật** và routing/ownership theo requester instance hoặc centralized reply router.
-4. Cấu hình reply message persistence, publisher confirms và reply consumer manual ACK/idempotency theo RPO.
-5. Đảm bảo pending correlation/operation state còn sau requester restart.
-6. Test broker/reply queue disconnect, delayed replies, replay, TTL/DLX/overflow.
-7. Canary rollout từ Direct Reply-To sang fixed reply path, theo dõi latency/queue metadata/consumer load.
-8. Giữ backward compatibility trong thời gian migrations nếu clients cũ vẫn dùng Direct Reply-To.
+1. Clarify **business invariants**: can a reply be lost, how long must the answer remain accessible, and what is the deadline?
+2. Add a durable operation result store in the responder; let callers query by `operationId`.
+3. If broker-delivered results are still needed, provision a **real reply queue** with per-requester-instance ownership or a centralized reply router.
+4. Configure reply message persistence, publisher confirms, and reply consumer manual ACK/idempotency aligned with RPO.
+5. Ensure pending correlation/operation state survives requester restarts.
+6. Test broker/reply queue disconnects, delayed replies, replay, and TTL/DLX/overflow.
+7. Canary-roll out from Direct Reply-To to the fixed reply path while watching latency, queue metadata, and consumer load.
+8. Maintain backward compatibility during migrations if legacy clients still use Direct Reply-To.
 
-**Chỉ chuyển sang real reply queue** chưa đủ để bảo đảm business correctness nếu client mất pending correlation hoặc server xử lý duplicate commands không an toàn.
+**Switching to a real reply queue alone** is insufficient for business correctness if the client loses pending correlation state or the server handles duplicate commands unsafely.
 
-## 33. AMQP 0-9-1 và AMQP 1.0: tên giống, API không giống
+## 33. AMQP 0-9-1 and AMQP 1.0: similar name, different APIs
 
-RabbitMQ 4.4 hỗ trợ Direct Reply-To cho cả AMQP 0-9-1 và AMQP 1.0, kể cả một số cross-protocol scenarios. Nhưng không sao chép code trực tiếp:
+RabbitMQ 4.4 supports Direct Reply-To for both AMQP 0-9-1 and AMQP 1.0, including some cross-protocol scenarios. However, do not copy code directly across protocols:
 
-| Đặc tính | AMQP 0-9-1 | AMQP 1.0 |
+| Aspect | AMQP 0-9-1 | AMQP 1.0 |
 | --- | --- | --- |
-| Requester nhận reply | `basic.consume("amq.rabbitmq.reply-to", autoAck=true)` | Attach receiver link có volatile-queue capability |
-| Địa chỉ reply | `amq.rabbitmq.reply-to.<suffix>` sau rewrite | Broker trả pseudo address qua attach |
-| Giao tiếp requester | Connection + **same channel** | **Same connection/session** nhận link |
-| Settlement | Không ACK direct reply | Replies settled; không nơi requeue |
-| Flow control | Không dùng consumer prefetch để tạo reply buffer | Link credit/incoming window có thể khiến replies drop |
-| Spring API bài này | `RabbitTemplate` AMQP 0-9-1 | AMQP 1.0 client/API khác |
+| Requester receiving replies | `basic.consume("amq.rabbitmq.reply-to", autoAck=true)` | Attach receiver link with volatile-queue capability |
+| Reply address | `amq.rabbitmq.reply-to.<suffix>` after rewrite | Broker returns pseudo-address on attach |
+| Requester link scope | Connection + **same channel** | **Same connection/session** hosting the link |
+| Settlement | Direct replies are not ACKed | Replies are settled; nowhere to requeue |
+| Flow control | Consumer prefetch does not create a reply buffer | Link credit / incoming window can cause replies to drop |
+| Spring API in this lesson | `RabbitTemplate` AMQP 0-9-1 | Different AMQP 1.0 client/API |
 
-Không dùng `spring.rabbitmq.*` (AMQP 0-9-1) và `com.rabbitmq.client.Channel` để suy code AMQP 1.0. Nếu hệ thống dùng RabbitMQ AMQP 1.0 mới, phải đọc mục [Usage in AMQP 1.0](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-10) và áp dụng proper settlement/link credit.
+Do not extrapolate AMQP 1.0 code from `spring.rabbitmq.*` (AMQP 0-9-1) or `com.rabbitmq.client.Channel`. If using RabbitMQ's newer AMQP 1.0 support, read [Usage in AMQP 1.0](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-10) and implement proper settlement and link credit.
 
-## 34. Giới hạn phạm vi đo và cách đọc SLO
+## 34. Measurement limits and how to read SLOs
 
-Một RPC caller có thể ghi:
+An RPC caller might record:
 
 ```text
 submitted_attempts = 10000
@@ -1275,31 +1275,31 @@ timeouts           = 200
 responder_commits  = 9990
 ```
 
-**Những con số giả định này không cho biết 200 timeouts là 200 business failures.** Phải đối chiếu unique operation IDs:
+**These illustrative numbers do not mean the 200 timeouts were 200 business failures.** Reconcile by unique operation IDs:
 
-- Có operations chưa route/đang queue không?
-- Có operations DONE nhưng direct reply mất không?
-- Có retries tạo duplicate attempts nhưng vẫn một business commit không?
-- Có response conversion errors hoặc expired deadlines không?
+- Are there operations unrouted or still queued?
+- Are there operations that are DONE whose direct replies were dropped?
+- Did retries create duplicate attempts for a single business commit?
+- Were there response conversion errors or expired deadlines?
 
-KPI nên gồm **RPC response success rate**, **operation completion rate**, **duplicate business effects**, **timeout/UNKNOWN reconciliation** và **end-to-end latency**; đừng lấy `reply received / requests submitted` làm chỉ số duy nhất.
+KPIs should include **RPC response success rate**, **operation completion rate**, **duplicate business effects**, **timeout/UNKNOWN reconciliation**, and **end-to-end latency**; never use `reply received / requests submitted` as the sole metric.
 
-### Đề xuất trạng thái nghiệp vụ
+### Suggested business states
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `RECEIVED` | Request được caller gửi, kết quả broker chưa chắc |
-| `ACCEPTED` | Responder đã persist operation command |
-| `IN_PROGRESS` | Đang xử lý |
-| `DONE` | Business result đã commit, có thể tra lại |
-| `FAILED_FINAL` | Lỗi nghiệp vụ vĩnh viễn đã ghi kết quả |
-| `UNKNOWN` | Caller không biết kết quả; cần query/reconcile |
+| `RECEIVED` | Request sent by caller, broker outcome not yet certain |
+| `ACCEPTED` | Responder persisted the operation command |
+| `IN_PROGRESS` | Currently processing |
+| `DONE` | Business result committed and queryable |
+| `FAILED_FINAL` | Permanent business failure recorded |
+| `UNKNOWN` | Caller does not know the outcome; needs query/reconciliation |
 
-Các state là **application contract gợi ý**, không phải trạng thái RabbitMQ tự cấp. `UNKNOWN` có thể chuyển thành DONE sau khi query operation ledger; không được tự động chuyển thành FAILED chỉ vì reply timeout.
+These states are a **suggested application contract**, not states automatically managed by RabbitMQ. `UNKNOWN` can transition to `DONE` after querying the operation ledger; never automatically transition `UNKNOWN` to `FAILED` just because of a reply timeout.
 
-## 35. Integration test Spring AMQP với Testcontainers
+## 35. Spring AMQP integration testing with Testcontainers
 
-Unit test mock `RabbitTemplate` có thể kiểm tra caller truyền arguments, nhưng **không xác thực** Direct Reply-To trên broker, message property rewrite hay timeout/late response. Integration test nên dùng một RabbitMQ container riêng, request queue thật và responder tự trả value.
+Unit tests mocking `RabbitTemplate` verify arguments passed by the caller, but **do not validate** Direct Reply-To on the broker, message property rewriting, or timeouts/late responses. Integration tests should use a dedicated RabbitMQ container, a real request queue, and a responder returning values.
 
 ### Happy-path RPC test
 
@@ -1377,186 +1377,186 @@ class RpcDirectReplyToIT {
 }
 ```
 
-**Giới hạn:** test này giả định RabbitMQ container version và Spring Boot/AMQP dependencies tương thích, Docker chạy được, Testcontainers tự lấy credentials và một ứng dụng TestApp không có thêm RPC listeners cạnh tranh. Nó chứng minh request/reply happy path, **chưa chứng minh zero-buffer drop dưới disconnect**, bởi không có fault injection. `@DynamicPropertySource` host/port sẽ **không thắng** một `spring.rabbitmq.addresses` còn sót trong runtime vì addresses có precedence với host/port; CI phải cô lập cấu hình.
+**Limitations:** this test assumes compatible RabbitMQ container and Spring Boot/AMQP dependency versions, a working Docker runtime, Testcontainers credentials, and a `TestApp` without competing RPC listeners. It verifies the request/reply happy path, **not zero-buffer drops under disconnects**, since there is no fault injection. `@DynamicPropertySource` host/port will **not override** a lingering `spring.rabbitmq.addresses` setting at runtime because `addresses` takes precedence over host/port; CI must isolate configuration.
 
-Nếu môi trường không có image tag `4.4-management` tương ứng, pin một **RabbitMQ release đã được phê duyệt** và ghi version trong test report. Không sửa test sang staging host khi Docker không có sẵn.
+If your environment lacks the `4.4-management` image tag, pin an **approved RabbitMQ release** and note the version in your test report. Never point tests at a staging host when Docker is unavailable.
 
-### Đo Direct Reply-To thật
+### Measuring real Direct Reply-To
 
-Sau khi test chạy:
+After the test runs:
 
-1. Kiểm tra `rpc.lab.requests` tồn tại và có đúng listener.
-2. Quan sát **không xuất hiện queue `amq.rabbitmq.reply-to`** trong queue list.
-3. Nếu Prometheus plugin bật và có quyền, xem counters `rabbit_volatile_queue`.
-4. Chạy một requester Java Client direct reply-to như mục 18 để kiểm tra cùng-channel rule ở mức protocol.
-5. Với failure tests, capture timestamps/correlation IDs và business operation ledger.
+1. Verify `rpc.lab.requests` exists and has the expected listener.
+2. Observe that **no `amq.rabbitmq.reply-to` queue appears** in the queue list.
+3. If the Prometheus plugin is enabled and accessible, inspect `rabbit_volatile_queue` counters.
+4. Run a Java Client Direct Reply-To requester like section 18 to verify the same-channel rule at the protocol level.
+5. For failure tests, capture timestamps, correlation IDs, and the business operation ledger.
 
-Đừng dùng câu “không có reply queue nên test đã thành công” làm assertion duy nhất; một request có thể chưa được gửi hoặc response chưa về và cũng không có reply queue.
+Do not use "there is no reply queue, so the test passed" as the sole assertion; a request might never have been sent or a response might never have returned, and there would still be no reply queue.
 
-### Test kết quả UNKNOWN sau timeout
+### Testing the UNKNOWN outcome after timeout
 
-Tạo responder có latch: nó nhận request rồi **chờ** cho đến khi caller hết deadline; sau đó mới commit business result và trả reply. Kiểm tra:
+Build a latched responder: it receives the request and **waits** until the caller's deadline expires; then it commits the business result and sends the reply. Verify:
 
-- `RabbitTemplate` trả `null` do timeout.
-- Responder vẫn có thể commit operation khi được giải phóng latch.
-- Caller query `operationId` thấy DONE; không tạo effect lần hai khi gửi lại.
-- Late reply không được gán vào pending request mới chỉ vì tên client giống nhau.
-- Chỉ kiểm tra drops/late response qua metrics và ID logs; nếu không bắt được event do timing, test được đánh **INCONCLUSIVE**, không suy luôn là broker đã drop.
+- `RabbitTemplate` returns `null` on timeout.
+- The responder can still commit the operation when the latch is released.
+- Querying `operationId` shows `DONE`; resending does not apply the side effect a second time.
+- The late reply is not matched to a new pending request simply because the client name matches.
+- Check drops/late responses only via metrics and ID logs; if timing prevents capturing the event, mark the test **INCONCLUSIVE** rather than assuming the broker dropped it.
 
-## 36. Bài thực hành theo kịch bản
+## 36. Scenario-based lab exercises
 
-Mỗi lab dùng synthetic events và broker/vhost riêng; xác minh **request queue thật**, protocol AMQP 0-9-1, client/server versions, producer confirm/return policy và end-to-end operation ledger. Không phá cluster production để thử timeout.
+Each lab uses synthetic events and an isolated broker/vhost; verify the **real request queue**, AMQP 0-9-1 protocol, client/server versions, producer confirm/return policy, and end-to-end operation ledger. Never break a production cluster to test timeouts.
 
-### Lab A — RPC với reply queue tạm
+### Lab A — RPC with temporary reply queue
 
-1. Triển khai một request queue `rpc.lab.requests` và requester dùng reply queue exclusive auto-delete.
-2. Mỗi request tạo một queue, record queue creation/deletion và latency.
-3. Thực hiện N request khi connection được giữ và khi mỗi call tạo connection mới.
-4. **PASS:** giải thích overhead metadata và queue processes, không chỉ đo request processing time.
+1. Deploy a request queue `rpc.lab.requests` and a requester using an exclusive auto-delete reply queue.
+2. Create one queue per request, recording queue creation/deletion overhead and latency.
+3. Run N requests with a persistent connection and again with a new connection per call.
+4. **PASS:** explain metadata and queue-process overhead rather than measuring only request processing time.
 
 ### Lab B — Direct Reply-To happy path
 
-1. Dùng Java Client `basicConsume("amq.rabbitmq.reply-to",true)`.
-2. Từ chính channel đó publish request có `replyTo` và correlation ID.
-3. Responder lấy rewritten replyTo, publish default exchange, copy correlation.
-4. **PASS:** caller nhận đúng reply, không có reply queue thật.
+1. Use Java Client `basicConsume("amq.rabbitmq.reply-to",true)`.
+2. From the exact same channel, publish a request with `replyTo` and correlation ID.
+3. Responder reads rewritten `replyTo`, publishes via default exchange, and copies correlation.
+4. **PASS:** caller receives the matching reply with no real reply queue created.
 
-### Lab C — Vi phạm cùng-channel rule
+### Lab C — Violating the same-channel rule
 
-1. Trong lab độc lập, consume pseudo-queue trên channel A.
-2. Publish request trên channel B của cùng connection.
-3. Ghi channel/protocol behavior, errors và observed reply (không giả định cụ thể mọi version).
-4. Sửa bằng cách publish từ channel A.
-5. **PASS:** nêu ràng buộc cùng connection/channel và chứng minh bằng behavior phiên bản đang chạy.
+1. In an isolated lab, consume the pseudo-queue on channel A.
+2. Publish a request on channel B of the same connection.
+3. Record channel/protocol behavior, errors, and observed replies (do not assume identical behavior across all versions).
+4. Fix by publishing from channel A.
+5. **PASS:** state the same-connection/channel constraint and demonstrate it on your running version.
 
-### Lab D — Direct reply phải autoAck
+### Lab D — Direct reply requires autoAck
 
-1. Thử `basicConsume("amq.rabbitmq.reply-to",false,...)` trong lab.
-2. Quan sát server/channel error theo RabbitMQ release.
-3. Chuyển sang `autoAck=true`, thử request/reply lại.
-4. **PASS:** biết vì sao không có broker redelivery/consumer ACK cho direct reply.
+1. Try `basicConsume("amq.rabbitmq.reply-to",false,...)` in the lab.
+2. Observe the server/channel error for your RabbitMQ release.
+3. Switch to `autoAck=true` and rerun request/reply.
+4. **PASS:** explain why there is no broker redelivery or consumer ACK for direct replies.
 
-### Lab E — Pseudo-queue không có metadata
+### Lab E — Pseudo-queue has no metadata
 
-1. Mở 100–1000 synthetic clients trong giới hạn lab, dùng Direct Reply-To.
-2. Quan sát `rabbitmqctl list_queues`/Management queues.
-3. Đo global volatile counters thay vì queue count.
-4. **PASS:** không cố declare/purge `amq.rabbitmq.reply-to`.
+1. Open 100–1,000 synthetic clients within lab limits using Direct Reply-To.
+2. Inspect `rabbitmqctl list_queues`/Management queues.
+3. Measure global volatile counters instead of queue counts.
+4. **PASS:** do not attempt to declare or purge `amq.rabbitmq.reply-to`.
 
-### Lab F — Connection mất khi responder đang xử lý
+### Lab F — Connection lost while responder is processing
 
-1. Client gửi `operationId=O900`, responder latch giữ trước reply.
-2. Client đóng connection/channel.
-3. Responder commit ledger và publish reply theo token cũ.
-4. Client kết nối lại, query trạng thái theo O900.
-5. **PASS:** operation DONE dù reply bị mất; retry không lặp side effect.
+1. Client sends `operationId=O900`; responder pauses at a latch before replying.
+2. Client closes its connection/channel.
+3. Responder commits the ledger and publishes the reply to the old token.
+4. Client reconnects and queries status by `O900`.
+5. **PASS:** operation is `DONE` despite lost reply; retry does not repeat side effects.
 
-### Lab G — `mandatory=true` trên reply không phải chứng cứ delivery
+### Lab G — `mandatory=true` on reply is not delivery proof
 
-1. Bật `mandatory=true` trong responder chỉ trên môi trường lab.
-2. Cho requester disconnect trước reply.
-3. Ghi return listener/publisher confirm của responder theo RabbitMQ **exact patch version**.
-4. **PASS:** không tuyên bố requester đã nhận chỉ vì không có `basic.return`; giải thích semantics RabbitMQ 4.4.
+1. Enable `mandatory=true` in the responder only in the lab environment.
+2. Disconnect the requester before the reply is sent.
+3. Record the responder's return listener and publisher confirm for the **exact RabbitMQ patch version**.
+4. **PASS:** do not claim the requester received the reply just because `basic.return` did not fire; explain RabbitMQ 4.4 semantics.
 
-### Lab H — Spring RabbitTemplate Direct Reply-To mặc định
+### Lab H — Spring `RabbitTemplate` default Direct Reply-To
 
-1. Dùng `RabbitTemplate.convertSendAndReceive` không đặt fixed reply queue.
-2. Đặt một responder `@RabbitListener` trả String.
-3. Ghi replyTimeout, correlation, reply received và queue metadata.
-4. **PASS:** không cấu hình reply listener riêng trên pseudo target.
+1. Use `RabbitTemplate.convertSendAndReceive` without setting a fixed reply queue.
+2. Provide a `@RabbitListener` responder returning a String.
+3. Record `replyTimeout`, correlation, received reply, and queue metadata.
+4. **PASS:** no separate reply listener configured on the pseudo-target.
 
-### Lab I — Fallback và temporary queue
+### Lab I — Fallback and temporary queues
 
-1. Trên một test app, bật `setUseTemporaryReplyQueues(true)` trước request đầu.
-2. Gửi synthetic request, quan sát temporary reply queue.
-3. Chạy lượt khác với Direct Reply-To default.
-4. So sánh queue churn và response latency.
-5. **PASS:** phân biệt temporary queue với `setUseDirectReplyToContainer(false)` (vẫn Direct Reply-To).
+1. In a test app, enable `setUseTemporaryReplyQueues(true)` before the first request.
+2. Send a synthetic request and observe the temporary reply queue.
+3. Run another pass with default Direct Reply-To.
+4. Compare queue churn and response latency.
+5. **PASS:** distinguish temporary queues from `setUseDirectReplyToContainer(false)` (which is still Direct Reply-To).
 
 ### Lab J — Fixed reply queue per requester instance
 
-1. Provision hai reply queues `rpc.reply.A` và `rpc.reply.B` trong vhost lab.
-2. Mỗi requester có own `RabbitTemplate.setReplyAddress` và reply listener.
-3. Gửi request đồng thời, verify responses đúng requester.
-4. **PASS:** không dùng một queue chung khiến competing consumers lấy nhầm replies.
+1. Provision two reply queues `rpc.reply.A` and `rpc.reply.B` in the lab vhost.
+2. Give each requester its own `RabbitTemplate.setReplyAddress` and reply listener.
+3. Send concurrent requests and verify replies reach the right requester.
+4. **PASS:** do not share one queue where competing consumers steal each other's replies.
 
 ### Lab K — Shared reply queue anti-pattern
 
-1. Chỉ trên lab, cấu hình hai requesters A/B cùng reply queue fixed.
-2. Gửi concurrent RPCs; ghi correlation IDs của replies được consume.
-3. Quan sát nguy cơ response đi nhầm consumer.
-4. Sửa bằng queues riêng hoặc centralized reply router có durable correlation registry.
-5. **PASS:** không tuyên bố correlation ID tự khiến RabbitMQ route đúng consumer.
+1. In the lab only, configure two requesters A and B with the same fixed reply queue.
+2. Send concurrent RPCs; log the correlation IDs of consumed replies.
+3. Observe replies being delivered to the wrong consumer.
+4. Fix using separate queues or a centralized reply router backed by a durable correlation registry.
+5. **PASS:** never claim `correlationId` causes RabbitMQ to route to the right consumer.
 
-### Lab L — Timeout không có nghĩa business thất bại
+### Lab L — Timeout does not mean business failure
 
-1. Responder sleep/latch lâu hơn `replyTimeout` trong lab.
-2. Requester nhận `null`/UNKNOWN.
-3. Sau khi responder commit, query ledger theo operation ID.
-4. Retry với same operation ID, different correlation ID.
-5. **PASS:** business side effect count = 1.
+1. Have the responder sleep/latch longer than `replyTimeout` in the lab.
+2. Requester receives `null`/`UNKNOWN`.
+3. Once the responder commits, query the ledger by operation ID.
+4. Retry with the same operation ID and a different correlation ID.
+5. **PASS:** business side-effect count = 1.
 
-### Lab M — Late reply không ghép vào attempt khác
+### Lab M — Late reply does not match another attempt
 
-1. Tạo attempt #1 với correlation ID C1 và timeout ngắn.
-2. Gửi attempt #2 với C2, cùng operation ID.
-3. Thả reply C1 sau timeout rồi reply C2.
-4. Quan sát `replyErrorHandler`/pending correlation.
-5. **PASS:** caller #2 không nhận reply #1 như kết quả mới.
+1. Issue attempt #1 with correlation ID C1 and a short timeout.
+2. Send attempt #2 with C2 and the same operation ID.
+3. Release reply C1 after timeout, followed by reply C2.
+4. Observe `replyErrorHandler` and pending correlation state.
+5. **PASS:** caller #2 never accepts reply #1 as the fresh result.
 
-### Lab N — Responder crash giữa reply và ACK request
+### Lab N — Responder crashes between reply and request ACK
 
-1. Dùng queue request durable và consumer manual ACK, synthetic ledger.
-2. Commit operation, publish reply rồi terminate responder **trước request ACK**.
-3. Khởi động responder khác, request có thể redeliver.
-4. Responder dedup theo operation ID, trả stored result.
-5. **PASS:** physical replies/requests có thể lặp, business effect không trùng.
+1. Use a durable request queue, manual consumer ACK, and a synthetic ledger.
+2. Commit the operation, publish the reply, and terminate the responder **before ACKing the request**.
+3. Start another responder; the request may be redelivered.
+4. Responder deduplicates by operation ID and returns the stored result.
+5. **PASS:** physical requests/replies may repeat, while the business effect is applied once.
 
-### Lab O — Channel pool exhaustion dưới RPC burst
+### Lab O — Channel pool exhaustion under RPC bursts
 
-1. Giữ một số concurrent RPCs có latency cao trong app lab.
-2. Giới hạn channel pool/checkout timeout theo cấu hình thí nghiệm.
-3. Đo pending RPCs, blocked callers, p99, timeout và heap.
-4. Áp bounded semaphore/bulkhead, so sánh.
-5. **PASS:** overload được kiểm soát, không tích lũy vô hạn futures/threads.
+1. Hold a number of high-latency concurrent RPCs in the lab app.
+2. Cap channel pool size and checkout timeout in the test config.
+3. Measure pending RPCs, blocked callers, p99, timeouts, and heap.
+4. Apply a bounded semaphore/bulkhead and compare.
+5. **PASS:** overload is controlled without unbounded accumulation of futures/threads.
 
-### Lab P — Một requester có reply throughput cao
+### Lab P — Single requester with high reply throughput
 
-1. Gửi replies tới một requester đang xử lý chậm, có stop conditions.
-2. So sánh Direct Reply-To với một named classic reply queue.
-3. Đo reply success, p99 latency, drops, queue backlog/consumer lag.
-4. **PASS:** chọn đường reply theo SLO/throughput và buffer requirement, không chỉ peak msg/s.
+1. Send replies to a slow-processing requester with stop conditions.
+2. Compare Direct Reply-To against a named classic reply queue.
+3. Measure reply success, p99 latency, drops, queue backlog, and consumer lag.
+4. **PASS:** choose the reply path based on SLO/throughput and buffering needs rather than peak msg/s alone.
 
-### Lab Q — Authorization và replyTo validation
+### Lab Q — Authorization and `replyTo` validation
 
-1. Tạo responder trả synthetic thông tin nhạy cảm giả.
-2. Gửi replyTo bất thường hoặc queue không thuộc allowlist.
-3. Xác minh input bị từ chối/quarantine theo policy, không publish reply tùy ý.
-4. **PASS:** không dùng correlation ID hoặc replyTo như authentication token.
+1. Build a responder returning synthetic mock sensitive data.
+2. Send an unexpected `replyTo` or a queue outside the allowlist.
+3. Verify the input is rejected/quarantined per policy without publishing arbitrarily.
+4. **PASS:** never use `correlationId` or `replyTo` as an authentication token.
 
-### Lab R — Rollover khi requester mất connection
+### Lab R — Rollover when requester loses connection
 
-1. Tạo N operations có unique IDs và pending correlations.
-2. Kill requester container trên staging lab khi N responses chưa tới.
-3. Restart requester; đo mất pending RAM state và khả năng query durable operation status.
-4. **PASS:** client không tin direct reply được broker giữ qua reconnect.
+1. Create N operations with unique IDs and pending correlations.
+2. Kill the requester container in the staging lab while N responses are still pending.
+3. Restart the requester; measure lost in-memory pending state and ability to query durable operation status.
+4. **PASS:** the client does not assume the broker kept direct replies across reconnects.
 
-### Lab S — Quan sát metrics rabbit_volatile_queue
+### Lab S — Observing `rabbit_volatile_queue` metrics
 
-1. Bật exporter/prometheus plugin trong lab.
-2. Ghi global delivered/dropped counters nếu release expose.
-3. Sinh một số direct replies thành công và lỗi disconnect có kiểm soát.
-4. So sánh với client timeout/operation ledger.
-5. **PASS:** không coi global counters bằng từng eventId hoặc thay một queue metrics dashboard.
+1. Enable the exporter/Prometheus plugin in the lab.
+2. Record global delivered/dropped counters if exposed by your release.
+3. Generate successful direct replies and controlled disconnect errors.
+4. Compare against client timeouts and the operation ledger.
+5. **PASS:** do not equate global counters with per-eventId tracking or a per-queue dashboard.
 
-### Lab T — Thiết kế thay thế RPC đồng bộ
+### Lab T — Designing an alternative to synchronous RPC
 
-1. Đặt bài toán “đặt vé/charge tiền”, yêu cầu recovery sau 30 phút.
-2. Thiết kế command queue + durable operation store + status query hoặc event-based completion.
-3. So sánh Direct Reply-To chỉ trả `ACCEPTED` (best effort) với reply queue durable.
-4. **PASS:** có cách biết operation DONE ngay cả khi direct reply mất; không double charge khi retry.
+1. Frame a "ticket booking / payment charge" scenario requiring recovery after 30 minutes.
+2. Design a command queue + durable operation store + status query or event-based completion.
+3. Compare Direct Reply-To returning only `ACCEPTED` (best-effort) with a durable reply queue.
+4. **PASS:** there is a way to learn the operation is `DONE` even if a direct reply is lost; no double charge on retries.
 
-## 37. Mẫu báo cáo sau thí nghiệm
+## 37. Post-lab report template
 
 ```text
 RUN_ID:                       <uuid>
@@ -1585,106 +1585,106 @@ RESULT:                       PASS | FAIL | INCONCLUSIVE
 EVIDENCE:                     logs, tracing, DB, broker metrics
 ```
 
-**PASS** nếu RPC đáp ứng hợp đồng đã chọn: chấp nhận reply loss khi Direct Reply-To dùng cho truy vấn và có retry/query status an toàn, hoặc cung cấp durable reply path khi reply không được mất. **FAIL** nếu duplicate business effect, mất operation nghĩa vụ không thể khôi phục, hoặc SLO bắt buộc bị vi phạm. **INCONCLUSIVE** nếu chưa biết client có thật sự dùng Direct Reply-To, thiếu operation ID ledger hoặc không xác nhận được loại lỗi đã tiêm.
+**PASS** if the RPC meets the chosen contract: accepting reply loss when Direct Reply-To is used for queries with safe retries/status lookup, or providing a durable reply path when replies must not be lost. **FAIL** if duplicate business effects occur, mandatory operations are lost unrecoverably, or required SLOs are violated. **INCONCLUSIVE** if it is unverified whether the client actually used Direct Reply-To, the operation ID ledger is missing, or the injected failure mode was not confirmed.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-check questions
 
-1. Một request/reply trong RabbitMQ gồm những chặng nào, và reply queue thường được dùng để làm gì?
-2. Vì sao tạo một exclusive queue **mỗi request** có thể tốn metadata hơn gửi reply?
-3. Điểm khác nhau giữa một reply queue tái sử dụng theo client và Direct Reply-To là gì?
-4. `amq.rabbitmq.reply-to` có phải một queue thật có thể declare/durable không?
-5. RabbitMQ 4.4 mô tả `rabbit_volatile_queue` bằng những đặc tính nào?
-6. “Direct” có nghĩa responder nối TCP trực tiếp với requester không?
-7. Khi publish request, requester đặt giá trị nào vào `replyTo`?
-8. Vì sao responder thấy `amq.rabbitmq.reply-to.<opaque-suffix>` thay vì chỉ tên pseudo-queue?
-9. Responder phải publish reply qua exchange nào và routing key nào trong AMQP 0-9-1?
-10. Direct Reply-To reply đi qua consumer ACK mode nào?
-11. Vì sao `basicAck` một reply Direct Reply-To không tăng độ tin cậy?
-12. Requester phải dùng **cùng channel** cho hai hành động nào?
-13. Một AMQP channel được phép có bao nhiêu consumer Direct Reply-To?
-14. Vì sao không nên dùng Java Client `Channel` đồng thời từ nhiều threads một cách tùy tiện?
-15. Nếu requester disconnect trước khi responder gửi reply, broker có giữ phản hồi đến khi reconnect không?
-16. `at-most-once reply` có bảo đảm mỗi operation chỉ thực thi đúng một lần không?
-17. Request queue durable và publisher confirms có làm direct reply durable không?
-18. Nếu responder đã commit DB nhưng requester timeout, business operation có thể đã thành công không?
-19. RabbitMQ 4.4 xử lý responder `mandatory=true` với Direct Reply-To token như thế nào?
-20. Vì sao không có `basic.return` ở reply không chứng minh caller đã nhận response?
-21. Publisher confirm ACK trên reply path có tương đương client nhận/decode reply không?
-22. Trường hợp nào bạn nên tránh Direct Reply-To ngay từ bước thiết kế?
-23. Vì sao RabbitMQ khuyến nghị tránh Direct Reply-To cho reply throughput lớn tới **cùng một requester**?
-24. Vì sao một long-lived classic reply queue có thể hiệu quả gần Direct Reply-To trong một số workload?
-25. Khi nào temporary exclusive reply queue thích hợp hơn Direct Reply-To?
-26. Temporary exclusive auto-delete queue có bảo đảm reply còn sau disconnect không?
-27. Nếu fixed reply queue được hai requester pods dùng chung, reply có thể đến nhầm ai?
-28. Spring RabbitTemplate dùng đường reply nào khi broker hỗ trợ Direct Reply-To và bạn không cấu hình reply queue?
-29. Spring AMQP sử dụng `DirectReplyToMessageListenerContainer` nhằm giảm overhead gì?
-30. `setUseDirectReplyToContainer(false)` có chuyển reply sang durable queue không?
-31. `setUseTemporaryReplyQueues(true)` đổi đường reply thế nào?
-32. Tại sao không nên thiết lập một `@RabbitListener` trên `amq.rabbitmq.reply-to` khi dùng RabbitTemplate?
-33. `RabbitTemplate.convertSendAndReceive` trả gì khi quá `replyTimeout`?
-34. Default reply timeout trong tài liệu Spring AMQP là khoảng bao nhiêu?
-35. `replyTimeout` có tự cancel DB transaction của responder không?
-36. Request TTL có thể tự rollback một request đã được consumer nhận không?
-37. Với async RPC trong Spring, `AsyncRabbitTemplate` có giúp reply được buffer/durable hơn không?
-38. Vì sao DirectReplyToMessageListenerContainer giữ channel trong suốt một in-flight RPC có thể gây pool exhaustion?
-39. Dùng Little's Law, nếu 500 RPC/s và mean response time 2s, có khoảng bao nhiêu in-flight calls?
-40. `correlationId` khác `operationId` ở đâu?
-41. Khi retry một operation sau timeout, nên giữ field nào ổn định?
-42. Vì sao nên tạo correlation ID mới khi retry một request attempt?
-43. `setUserCorrelationId(true)` cần cẩn thận điều gì khi nhiều requests cùng lúc?
-44. Spring `@RabbitListener` có return value sẽ chọn reply address thế nào khi request có `replyTo`?
-45. Responder tự tạo correlation ID reply mới có thể gây hậu quả gì?
-46. Tại sao `@SendTo` cố định không cần thiết cho Direct Reply-To khi request đã chứa replyTo hợp lệ?
-47. Việc `RabbitTemplate` trả `null` có đủ để kết luận operation thất bại không?
-48. Nếu một reply đến sau timeout, Spring có thể gọi hook nào để ghi nhận lỗi?
-49. Vì sao `setReplyErrorHandler(...)` không thay thế durable reply queue?
-50. Vì sao transaction ghi `processed` marker **trước khi** thực hiện business effect ở transaction khác có thể gây mất nghiệp vụ?
-51. Với payment provider ngoài DB, unique operation ID trong DB đã đủ chống double charge chưa?
-52. Nếu một client gửi replyTo tùy ý, responder có thể bị lợi dụng theo cách nào?
-53. Có thể dùng `correlationId` hoặc replyTo token để xác thực user/tenant không?
-54. Direct Reply-To có xuất hiện trong `rabbitmqctl list_queues` và Management queues view không?
-55. Những global metrics nào có thể giúp quan sát replies đã deliver/drop theo `rabbit_volatile_queue`?
-56. Vì sao global metrics không thể thay thế operation ID reconciliation?
-57. Nếu request queue ready tăng mà client timeout, nên điều tra phía nào đầu tiên?
-58. Nếu request queue trống và operation DONE nhưng reply timeout, cần xử lý ra sao?
-59. Direct Reply-To hỗ trợ AMQP 1.0 có cùng kiểu channel/ACK API như AMQP 0-9-1 không?
-60. Điều kiện nào để một test Direct Reply-To đạt **PASS**, và khi nào phải ghi **INCONCLUSIVE**?
+1. What hops make up a RabbitMQ request/reply exchange, and what is a reply queue normally used for?
+2. Why can creating an exclusive queue **per request** cost more metadata work than sending the reply?
+3. What is the difference between a reusable per-client reply queue and Direct Reply-To?
+4. Is `amq.rabbitmq.reply-to` a real queue that can be declared or made durable?
+5. What characteristics does RabbitMQ 4.4 use to describe `rabbit_volatile_queue`?
+6. Does "Direct" mean the responder opens a direct TCP connection to the requester?
+7. When publishing a request, what value does the requester put in `replyTo`?
+8. Why does the responder see `amq.rabbitmq.reply-to.<opaque-suffix>` instead of just the pseudo-queue name?
+9. Which exchange and routing key must the responder use to publish the reply in AMQP 0-9-1?
+10. Which consumer ACK mode do Direct Reply-To replies use?
+11. Why does calling `basicAck` on a Direct Reply-To reply not increase reliability?
+12. Which two actions must a requester perform on the **same channel**?
+13. How many Direct Reply-To consumers are allowed on a single AMQP channel?
+14. Why shouldn't a Java Client `Channel` be used concurrently across arbitrary threads?
+15. If the requester disconnects before the responder sends the reply, does the broker retain the response until reconnect?
+16. Does `at-most-once reply` guarantee each operation executes exactly once?
+17. Do a durable request queue and publisher confirms make direct replies durable?
+18. If the responder committed to the DB while the requester timed out, could the business operation have succeeded?
+19. How does RabbitMQ 4.4 handle a responder's `mandatory=true` with a Direct Reply-To token?
+20. Why does the absence of `basic.return` on a reply not prove the caller received the response?
+21. Is a publisher confirm ACK on the reply path equivalent to the client receiving and decoding the reply?
+22. In which situations should you avoid Direct Reply-To from the design phase?
+23. Why does RabbitMQ recommend avoiding Direct Reply-To for high reply throughput to **a single requester**?
+24. Why can a long-lived classic reply queue perform nearly as efficiently as Direct Reply-To for some workloads?
+25. When is a temporary exclusive reply queue preferable to Direct Reply-To?
+26. Does a temporary exclusive auto-delete queue guarantee replies survive disconnects?
+27. If a fixed reply queue is shared by two requester pods, who can receive the wrong reply?
+28. Which reply path does Spring `RabbitTemplate` use when the broker supports Direct Reply-To and no reply queue is configured?
+29. What overhead does Spring AMQP's `DirectReplyToMessageListenerContainer` reduce?
+30. Does `setUseDirectReplyToContainer(false)` switch replies to a durable queue?
+31. How does `setUseTemporaryReplyQueues(true)` change the reply path?
+32. Why shouldn't you attach a `@RabbitListener` to `amq.rabbitmq.reply-to` when using `RabbitTemplate`?
+33. What does `RabbitTemplate.convertSendAndReceive` return when `replyTimeout` expires?
+34. Roughly what is the default reply timeout in Spring AMQP documentation?
+35. Does `replyTimeout` automatically cancel the responder's DB transaction?
+36. Can request TTL automatically roll back a request already received by a consumer?
+37. For async RPC in Spring, does `AsyncRabbitTemplate` make replies better buffered or more durable?
+38. Why can `DirectReplyToMessageListenerContainer` holding a channel for an in-flight RPC cause pool exhaustion?
+39. Using Little's Law, with 500 RPC/s and a 2s mean response time, roughly how many in-flight calls exist?
+40. How does `correlationId` differ from `operationId`?
+41. When retrying an operation after a timeout, which field should remain stable?
+42. Why should you generate a new correlation ID when retrying a request attempt?
+43. With `setUserCorrelationId(true)`, what must you watch out for when many requests run concurrently?
+44. How does a Spring `@RabbitListener` with a return value choose the reply address when the request has `replyTo`?
+45. What consequence can occur if a responder invents a new reply correlation ID?
+46. Why is a fixed `@SendTo` unnecessary for Direct Reply-To when the request already carries a valid `replyTo`?
+47. Is `RabbitTemplate` returning `null` enough to conclude the operation failed?
+48. If a reply arrives after timeout, which hook can Spring invoke to report the error?
+49. Why does `setReplyErrorHandler(...)` not replace a durable reply queue?
+50. Why can a transaction writing a `processed` marker **before** applying the business effect in another transaction lose business work?
+51. For an external payment provider outside the DB, is a unique operation ID in the DB enough to prevent double charges?
+52. If a client supplies an arbitrary `replyTo`, how could the responder be abused?
+53. Can `correlationId` or a `replyTo` token be used to authenticate a user/tenant?
+54. Does Direct Reply-To appear in `rabbitmqctl list_queues` and the Management queues view?
+55. Which global metrics help observe delivered/dropped replies for `rabbit_volatile_queue`?
+56. Why can't global metrics replace operation ID reconciliation?
+57. If the request queue `ready` count grows while clients time out, which side should you investigate first?
+58. If the request queue is empty and the operation is `DONE` while the reply timed out, how should it be handled?
+59. Does Direct Reply-To for AMQP 1.0 share the same channel/ACK API as AMQP 0-9-1?
+60. What conditions are required for a Direct Reply-To test to be **PASS**, and when must it be marked **INCONCLUSIVE**?
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official references
 
-- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): kiến trúc, động lực, giới hạn, `rabbit_volatile_queue`, metric counters và các yêu cầu AMQP 0-9-1/AMQP 1.0.
-- [RabbitMQ — Direct Reply-To, AMQP 0.9.1](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-091): `basic.consume` autoAck, same channel/connection, pseudo target rewrite và default exchange.
-- [RabbitMQ — Direct Reply-To Caveats](https://www.rabbitmq.com/docs/direct-reply-to#amqp-091-caveats-and-limitations): at-most-once/no buffer, `mandatory` behavior và một consumer per channel.
-- [RabbitMQ — RPC Tutorial 6 (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): request/reply cơ bản, replyTo, correlation ID, client duplicate reply handling và server restart race.
-- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): exchange, queue, binding, delivery model và properties.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): scope ACK/NACK, consumer delivery tags, publisher confirm và giới hạn bảo đảm.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failure, request retry, duplicate delivery và idempotency.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete queues, buffer và queue lifecycle.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): khả năng và tradeoffs classic reply queue.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): isolation/permissions và topology scope.
-- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): quyền `configure/write/read`, principal và authz.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): Management/Prometheus metrics, global vs queue-level, memory/network alarms.
-- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connections/channels, thread safety, automatic recovery và publisher/consumer code.
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate`, DirectReplyToMessageListenerContainer, reply timeouts, temporary/fixed queues, correlation và error handler.
+- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): architecture, motivation, limitations, `rabbit_volatile_queue`, metric counters, and AMQP 0-9-1/AMQP 1.0 requirements.
+- [RabbitMQ — Direct Reply-To, AMQP 0.9.1](https://www.rabbitmq.com/docs/direct-reply-to#usage-in-amqp-091): `basic.consume` autoAck, same channel/connection, pseudo-target rewrite, and default exchange.
+- [RabbitMQ — Direct Reply-To Caveats](https://www.rabbitmq.com/docs/direct-reply-to#amqp-091-caveats-and-limitations): at-most-once/no buffer, `mandatory` behavior, and one consumer per channel.
+- [RabbitMQ — RPC Tutorial 6 (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): basic request/reply, `replyTo`, correlation ID, client duplicate reply handling, and server restart races.
+- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): exchanges, queues, bindings, delivery model, and properties.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK scope, consumer delivery tags, publisher confirms, and guarantee limits.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failures, request retries, duplicate delivery, and idempotency.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable/exclusive/auto-delete queues, buffering, and queue lifecycle.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): capabilities and trade-offs of classic reply queues.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): isolation/permissions and topology scope.
+- [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control): `configure/write/read` permissions, principals, and authz.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): Management/Prometheus metrics, global vs. queue-level, memory/network alarms.
+- [RabbitMQ Java Client — API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connections/channels, thread safety, automatic recovery, and publisher/consumer code.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate`, `DirectReplyToMessageListenerContainer`, reply timeouts, temporary/fixed queues, correlation, and error handler.
 - [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): convert/send/receive, message conversion, publisher returns/confirm integration.
-- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@RabbitListener` return value, replyTo, `@SendTo` và reply correlation.
+- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): `@RabbitListener` return values, `replyTo`, `@SendTo`, and reply correlation.
 - [Spring AMQP — Asynchronous Listener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async ACK/NACK/completion semantics.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): request consumer ACK/prefetch/retry, khác direct reply noAck.
-- [Spring Boot — AMQP Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): RabbitMQ auto-configuration và RabbitTemplate/Listener support.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.template.reply-timeout`, connection, publisher returns và AMQP 0-9-1 properties.
-- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): RabbitMQ ephemeral broker cho integration tests.
-- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): atomic business effect và operation ledger.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): request consumer ACK/prefetch/retry, contrasting with direct reply noAck.
+- [Spring Boot — AMQP Integration](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): RabbitMQ auto-configuration and `RabbitTemplate`/Listener support.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.template.reply-timeout`, connections, publisher returns, and AMQP 0-9-1 properties.
+- [Testcontainers — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): ephemeral RabbitMQ broker for integration tests.
+- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): atomic business effects and operation ledgers.
 
-**Lưu ý phiên bản:** RabbitMQ 4.4 và tài liệu Spring AMQP 4.2 là cơ sở của các behavior trình bày ở đây; các release cũ có thể mô tả `mandatory` khác hoặc dùng client reply container API khác. Trong design review và bug report, luôn ghi **exact RabbitMQ broker patch version, Java Client/Spring AMQP version, protocol và network scenario**. Khi test liên quan tới mất reply, không suy semantics từ tài liệu của phiên bản không đang chạy.
+**Version note:** RabbitMQ 4.4 and Spring AMQP 4.2 documentation form the basis of the behaviors presented here; older releases may describe `mandatory` differently or use different client reply container APIs. In design reviews and bug reports, always record the **exact RabbitMQ broker patch version, Java Client/Spring AMQP version, protocol, and network scenario**. When testing reply loss, never extrapolate semantics from documentation of a version you are not running.
 
-## 40. Ghi nhớ
+## 40. Key takeaways
 
-**Direct Reply-To là cơ chế trả kết quả không qua reply queue thông thường.** Request vẫn có thể đi vào request queue durable; requester AMQP 0-9-1 consume `amq.rabbitmq.reply-to` với `autoAck=true` và publish request **trên cùng channel**, broker rewrite replyTo thành token riêng. Responder publish qua default exchange tới token đó; broker chuyển reply trực tiếp giữa channels, không tạo queue metadata hoặc reply buffer.
+**Direct Reply-To is a mechanism for returning results without going through a regular reply queue.** Requests can still go into a durable request queue; the AMQP 0-9-1 requester consumes `amq.rabbitmq.reply-to` with `autoAck=true` and publishes requests **on the same channel**, while the broker rewrites `replyTo` to an opaque token. The responder publishes via the default exchange to that token; the broker routes the reply directly between channels without creating queue metadata or a reply buffer.
 
-**Ít tài nguyên metadata hơn đồng nghĩa chấp nhận một loại mất dữ liệu riêng.** Direct Reply-To là **non-durable, zero-buffer, at-most-once**: nếu requester rời đi, chậm nhận hoặc network hỏng, reply có thể mất. RabbitMQ 4.4 không bảo đảm `mandatory=true` trả lại một reply khi requester biến mất; publisher confirm của responder cũng không chứng minh requester đã đọc. Không tìm pseudo-queue trong `list_queues` hoặc cấu hình DLX cho nó.
+**Less metadata overhead means accepting a specific kind of data loss.** Direct Reply-To is **non-durable, zero-buffer, and at-most-once**: if the requester disconnects, reads too slowly, or suffers a network drop, replies can be lost. RabbitMQ 4.4 does not guarantee `mandatory=true` returns a reply when the requester vanishes; responder publisher confirms also do not prove the requester read it. Do not look for the pseudo-queue in `list_queues` or configure a DLX on it.
 
-**Timeout là UNKNOWN, không phải business failure.** Request có thể đã được responder xử lý/commit trước khi reply bị mất. Với RPC có side effect, dùng **operation ID ổn định, idempotent responder, durable result store và status query/reconciliation**. Correlation ID chỉ ghép từng response với pending call, không thay thế business idempotency. Spring `RabbitTemplate` có thể tự dùng Direct Reply-To và trả `null` khi quá `replyTimeout`; điều đó phải được phân loại đúng.
+**Timeout means UNKNOWN, not business failure.** The request may have been processed and committed by the responder before the reply was lost. For RPCs with side effects, use a **stable operation ID, idempotent responder, durable result store, and status query/reconciliation**. Correlation ID only matches individual responses to pending calls and does not replace business idempotency. Spring `RabbitTemplate` may use Direct Reply-To automatically and return `null` on `replyTimeout`; that must be classified accurately.
 
-**Chọn reply path theo yêu cầu thay vì theo tên công nghệ.** Direct Reply-To phù hợp nhiều RPC ngắn, mất reply được chấp nhận và caller retry/query status an toàn. Nếu reply phải buffer, survive disconnect hoặc một requester nhận reply với throughput lớn, dùng **reply queue thật** với durability, publisher confirms, consumer ACK, routing ownership, correlation persistence và queue retention phù hợp.
+**Choose the reply path by requirements rather than technology buzzwords.** Direct Reply-To suits many short RPCs where lost replies are acceptable and callers can safely retry or query status. If replies must be buffered, survive disconnects, or converge at high throughput on one requester, use a **real reply queue** with appropriate durability, publisher confirms, consumer ACKs, routing ownership, correlation persistence, and queue retention.
 
-Chỉ coi thiết kế RPC trên RabbitMQ là **đúng** khi có đủ bằng chứng rằng request đến đúng queue, operation thực hiện đúng một lần về mặt nghiệp vụ, timeout/late reply không gây hiệu ứng phụ trùng và data safety của reply path phù hợp SLO/RPO được công bố. Việc một lời gọi `convertSendAndReceive` trả về thành công trong happy path **không chứng minh hệ thống sẽ khôi phục đúng khi mất kết nối**.
+Consider an RPC design over RabbitMQ **correct** only when there is sufficient evidence that requests reach the right queue, operations execute once in business terms, timeouts/late replies cause no duplicate side effects, and reply-path data safety matches the published SLO/RPO. A single `convertSendAndReceive` call succeeding on the happy path **does not prove the system recovers properly on disconnect**.

@@ -1,62 +1,62 @@
-# Phân biệt frontend plugin, backend plugin, module và core service trong Backstage
+# Distinguishing Frontend Plugins, Backend Plugins, Modules, and Core Services in Backstage
 
-## 1. Vì sao cần phân biệt bốn thành phần?
+## 1. Why Distinguish These Four Components?
 
-Backstage là nền tảng xây dựng **developer portal**: nơi lập trình viên khám phá hệ thống qua Software Catalog, xem metadata sở hữu dịch vụ, dùng Software Templates để tự phục vụ, đọc TechDocs và truy cập các công cụ DevOps. Trong phạm vi **DEVOPS_BACKSTAGE**, một tính năng mới thường đi qua cả giao diện, API và hạ tầng tích hợp. Nếu không xác định đúng trách nhiệm, nhóm phát triển dễ đặt logic nghiệp vụ ở frontend, tạo plugin mới chỉ để thêm một bộ xử lý cho Catalog, hoặc biến core service thành nơi chứa logic sản phẩm.
+Backstage is a platform for building a **developer portal**: where developers discover systems through the Software Catalog, inspect service ownership metadata, use Software Templates for self-service, read TechDocs, and access DevOps tools. Within the **DEVOPS_BACKSTAGE** scope, a new feature typically spans the UI, APIs, and integration infrastructure. Without clear boundaries of responsibility, teams easily put business logic in the frontend, create an entire new plugin just to add a Catalog processor, or turn a core service into a place for product logic.
 
-Backstage phân biệt các thành phần chính:
+Backstage distinguishes four primary components:
 
-- **Frontend plugin**: đóng gói tính năng chạy trên trình duyệt và các phần mở rộng giao diện.
-- **Backend plugin**: sở hữu một năng lực phía máy chủ, gồm xử lý nghiệp vụ, API, trạng thái và tích hợp.
-- **Backend module**: lắp thêm hoặc tùy biến hành vi cho **một backend plugin hiện có** thông qua extension point của plugin đó.
-- **Core service**: cung cấp hạ tầng dùng chung cho backend plugin và module, chẳng hạn cấu hình, log, database hoặc HTTP router, qua cơ chế dependency injection.
+- **Frontend plugin**: packages features running in the browser and UI extensions.
+- **Backend plugin**: owns a server-side capability, including business logic, APIs, state, and integrations.
+- **Backend module**: adds or customizes behavior for **an existing backend plugin** through that plugin's extension points.
+- **Core service**: provides shared infrastructure to backend plugins and modules—such as configuration, logging, database, or HTTP router—via dependency injection.
 
-**Mục tiêu học tập:** Sau bài này, người học có thể xác định thành phần phù hợp cho một yêu cầu, mô tả đường đi của request và viết được bộ khung code minh họa cho từng khái niệm.
+**Learning objective:** After this lesson, learners can identify the right component for a requirement, describe the request flow, and write skeleton code illustrating each concept.
 
-## 2. Bản đồ kiến trúc
+## 2. Architecture Map
 
 ~~~mermaid
 flowchart LR
-  Dev["Lập trình viên"] --> App["Frontend app"]
-  subgraph Browser["Trình duyệt"]
-    App --> FE["Frontend plugin<br/>trang, thẻ, điều hướng"]
+  Dev["Developer"] --> App["Frontend app"]
+  subgraph Browser["Browser"]
+    App --> FE["Frontend plugin<br/>pages, cards, navigation"]
   end
-  FE -->|"HTTP API + danh tính"| BP
-  subgraph Server["Backend instance (đơn vị triển khai)"]
-    BP["Backend plugin<br/>API + nghiệp vụ"]
-    Mod["Backend module<br/>bổ sung chức năng"]
-    EP["Extension point<br/>do plugin cung cấp"]
+  FE -->|"HTTP API + identity"| BP
+  subgraph Server["Backend instance (deployment unit)"]
+    BP["Backend plugin<br/>API + business logic"]
+    Mod["Backend module<br/>adds functionality"]
+    EP["Extension point<br/>exposed by plugin"]
     Svc["Core services<br/>logger, config, database, router..."]
-    Mod -->|"đăng ký qua"| EP
+    Mod -->|"registers via"| EP
     EP --> BP
-    BP -->|"yêu cầu qua ServiceRef"| Svc
-    Mod -->|"yêu cầu qua ServiceRef"| Svc
+    BP -->|"requested via ServiceRef"| Svc
+    Mod -->|"requested via ServiceRef"| Svc
   end
-  BP --> External["Git, Kubernetes, CI/CD,<br/>database hoặc API khác"]
+  BP --> External["Git, Kubernetes, CI/CD,<br/>database, or other APIs"]
 ~~~
 
-**App** là điểm lắp ghép các frontend feature; **backend instance** là điểm lắp ghép các backend plugin, module và service factory. Một backend instance có thể chứa nhiều plugin; có thể triển khai một hoặc nhiều backend instance tùy nhu cầu cô lập và mở rộng. Backend plugin vẫn có ranh giới logic độc lập ngay cả khi các plugin cùng chạy trong một tiến trình.
+The **App** is the assembly point for frontend features; the **backend instance** is the assembly point for backend plugins, modules, and service factories. A backend instance can host multiple plugins; you can deploy one or multiple backend instances depending on isolation and scaling needs. Backend plugins retain independent logical boundaries even when co-located in the same process.
 
-Một thao tác minh họa: người dùng mở trang kiểm tra trạng thái dịch vụ trên portal; frontend plugin hiển thị trang và gọi API; backend plugin xử lý truy vấn trạng thái với quyền của người gọi; backend module (nếu cần) thêm cách thu thập dữ liệu; core services cấp logger, config, database và những dịch vụ nền tảng liên quan.
+An illustrative interaction: a user opens the service health check page on the portal; the frontend plugin renders the page and calls an API; the backend plugin queries health status under the caller's permissions; a backend module (if needed) adds a data collection mechanism; and core services supply the logger, config, database, and related platform utilities.
 
-## 3. Bảng so sánh nhanh
+## 3. Quick Comparison Table
 
-| Tiêu chí | Frontend plugin | Backend plugin | Backend module | Core service |
+| Criterion | Frontend plugin | Backend plugin | Backend module | Core service |
 | --- | --- | --- | --- | --- |
-| Nơi chạy | Frontend app, trong trình duyệt | Backend instance | Cùng backend instance với plugin được mở rộng | Trong backend instance, được cấp cho plugin/module |
-| Vai trò chính | Trình bày, tương tác, điều hướng, frontend API | Cung cấp năng lực server và API nghiệp vụ | Bổ sung/tùy biến một backend plugin có sẵn | Cung cấp hạ tầng, tiện ích kỹ thuật dùng chung |
-| Cách khai báo thường gặp | **createFrontendPlugin** | **createBackendPlugin** | **createBackendModule** | **coreServices.xxx** và service factory |
-| Đơn vị kết nối | Frontend extensions, routes, utility APIs | HTTP, services, extension points | Extension point của plugin đích và services | ServiceRef được backend giải quyết thành implementation |
-| Ví dụ | Trang Catalog, thẻ thông tin chủ sở hữu, giao diện TechDocs | Catalog backend, Scaffolder backend, API trạng thái dịch vụ | Catalog processor mới, Scaffolder action mới | Logger, config, database, discovery, httpRouter |
-| Có độc lập về nghiệp vụ? | Có thể sở hữu trải nghiệm riêng | Có, là ranh giới chức năng server | Không: phụ thuộc plugin đích | Không: là hạ tầng hỗ trợ nhiều chức năng |
+| Where it runs | Frontend app, in the browser | Backend instance | Same backend instance as the extended plugin | Inside backend instance, provided to plugins/modules |
+| Primary role | Presentation, interaction, navigation, frontend APIs | Provide server capabilities and domain APIs | Extend/customize an existing backend plugin | Provide shared infrastructure and technical utilities |
+| Common declaration | **createFrontendPlugin** | **createBackendPlugin** | **createBackendModule** | **coreServices.xxx** and service factories |
+| Connection unit | Frontend extensions, routes, utility APIs | HTTP, services, extension points | Target plugin's extension points and services | ServiceRef resolved by backend to an implementation |
+| Examples | Catalog pages, ownership card, TechDocs UI | Catalog backend, Scaffolder backend, service health API | New Catalog processor, new Scaffolder action | Logger, config, database, discovery, httpRouter |
+| Domain-independent? | Can own its own experience | Yes, defines a server functional boundary | No: depends on target plugin | No: infrastructure supporting many features |
 
-Một **frontend plugin không nhất thiết có backend plugin riêng**: nó có thể dùng API hiện có. Một **backend plugin không nhất thiết có frontend plugin riêng**: nó có thể chỉ cung cấp API cho các hệ thống khác. **Module** trong bảng là *backend module* của Backstage, khác với ES module thông thường của JavaScript/TypeScript.
+A **frontend plugin does not necessarily require its own backend plugin**: it can consume existing APIs. A **backend plugin does not necessarily require its own frontend plugin**: it can simply expose APIs for other systems. **Module** in this table refers to a Backstage *backend module*, distinct from standard JavaScript/TypeScript ES modules.
 
-## 4. Frontend plugin: trải nghiệm sử dụng portal
+## 4. Frontend Plugin: The Portal User Experience
 
-Frontend plugin tổ chức những gì người dùng nhìn thấy và thao tác: trang quản trị, dashboard, navigation, card trên trang thực thể của Software Catalog, liên kết route và các frontend utility API. Trong frontend system hiện đại của Backstage, plugin được định nghĩa bằng **createFrontendPlugin** từ **@backstage/frontend-plugin-api**; tính năng được cung cấp dưới dạng **extensions**, thường tạo qua các blueprint như **PageBlueprint**.
+Frontend plugins organize what users see and interact with: admin pages, dashboards, navigation, cards on Software Catalog entity pages, route bindings, and frontend utility APIs. In Backstage's modern frontend system, plugins are defined with **createFrontendPlugin** from **@backstage/frontend-plugin-api**; features are exposed as **extensions**, often created via blueprints such as **PageBlueprint**.
 
-Ví dụ xây một trang hiển thị tình trạng dịch vụ. Giả sử dự án đã có component **ServiceHealthPage**:
+Example building a service health page. Assume the project already has a **ServiceHealthPage** component:
 
 ~~~tsx
 // plugins/service-health/src/routes.ts
@@ -98,17 +98,17 @@ export const serviceHealthPlugin = createFrontendPlugin({
 export { serviceHealthPlugin as default } from './plugin';
 ~~~
 
-**Diễn giải:** **PageBlueprint** công bố một page extension tại đường dẫn mặc định **/service-health**; **routes** giúp các plugin khác tham chiếu trang mà không cần hard-code URL; **loader** tải component theo nhu cầu. Việc thêm plugin vào frontend app làm tính năng xuất hiện trong app theo cơ chế lắp ghép của frontend system. Ví dụ trên giả định đã có component và cấu hình package tương ứng.
+**Explanation:** **PageBlueprint** declares a page extension at the default path **/service-health**; **routes** let other plugins reference the page without hardcoding URLs; **loader** loads the component on demand. Adding the plugin to the frontend app integrates the feature via the frontend system's assembly mechanism. The example assumes the component and package configuration already exist.
 
-Frontend nên tập trung vào dữ liệu trình bày, trạng thái UI, trải nghiệm tìm kiếm/lọc và gọi API đã được bảo vệ. Truy xuất dữ liệu hệ thống nội bộ bằng thông tin xác thực riêng của server, ghi database hoặc thực thi tác vụ DevOps cần được đưa về phía backend.
+The frontend should focus on presentation data, UI state, search/filter experiences, and calling protected APIs. Accessing internal systems with server credentials, writing to databases, or executing DevOps tasks must stay on the backend.
 
-**Lưu ý về phiên bản:** Tài liệu/hệ thống cũ của Backstage có thể dùng **createPlugin** từ **@backstage/core-plugin-api** và khai báo route theo cách legacy. API **createFrontendPlugin** thuộc frontend system mới. Khi đọc code thực tế, nhận diện hệ frontend mà ứng dụng đang sử dụng trước khi áp dụng ví dụ.
+**Version note:** Older Backstage documentation/codebases may use **createPlugin** from **@backstage/core-plugin-api** and legacy route declarations. **createFrontendPlugin** belongs to the new frontend system. When reading an existing codebase, identify which frontend system the app uses before applying examples.
 
-## 5. Backend plugin: chủ thể của một năng lực phía server
+## 5. Backend Plugin: Owner of a Server-Side Capability
 
-Backend plugin sở hữu một miền chức năng tương đối độc lập, ví dụ Catalog quản lý entity, Scaffolder xử lý tác vụ tạo dự án, hoặc một plugin nội bộ cung cấp API tổng hợp trạng thái CI/CD. Backend plugin thường có route HTTP, logic nghiệp vụ, tích hợp bên ngoài và dữ liệu của chính nó. Plugin giao tiếp với plugin khác qua giao diện mạng thay vì gọi trực tiếp implementation nội bộ của plugin khác.
+A backend plugin owns a relatively independent functional domain—such as Catalog managing entities, Scaffolder handling project creation tasks, or an internal plugin exposing a CI/CD status aggregation API. A backend plugin typically contains HTTP routes, business logic, external integrations, and its own data. Plugins communicate with other plugins over network interfaces rather than calling another plugin's internal implementations directly.
 
-Trong backend system, plugin được tạo bằng **createBackendPlugin** từ **@backstage/backend-plugin-api**. Backend khởi tạo plugin, giải quyết các service dependency và gọi **init**:
+In the backend system, plugins are created with **createBackendPlugin** from **@backstage/backend-plugin-api**. The backend initializes the plugin, resolves service dependencies, and invokes **init**:
 
 ~~~ts
 // plugins/service-health-backend/src/plugin.ts
@@ -129,7 +129,7 @@ export const serviceHealthBackendPlugin = createBackendPlugin({
       async init({ httpRouter, logger }) {
         const router = Router();
         router.get('/summary', (_request, response) => {
-          // Dữ liệu mẫu; thực tế cần gọi service nghiệp vụ.
+          // Sample data; real implementations should call a domain service.
           response.json({ service: 'payments', state: 'healthy' });
         });
         httpRouter.use(router);
@@ -140,29 +140,29 @@ export const serviceHealthBackendPlugin = createBackendPlugin({
 });
 ~~~
 
-Ví dụ đăng ký route **GET /summary** trong router của plugin. Theo cách mount HTTP mặc định của backend, endpoint của plugin thường nằm dưới **/api/service-health/summary**; cấu hình router/proxy của từng môi trường có thể thay đổi đường dẫn thực tế. Dữ liệu trả về ở đây là dữ liệu cố định để chỉ ra ranh giới trách nhiệm; trong ứng dụng thật phải kiểm tra xác thực, phân quyền và kết nối tới nguồn dữ liệu phù hợp.
+This example registers a **GET /summary** route on the plugin's router. Under the backend's default HTTP mounting, plugin endpoints typically live under **/api/service-health/summary**; environment-specific router/proxy config may alter the actual path. The returned payload here is static to highlight responsibility boundaries; real applications must enforce authentication, authorization, and connect to real data sources.
 
-Backend app lắp plugin bằng package export của plugin, ví dụ:
+The backend app wires the plugin using the package's export, for example:
 
 ~~~ts
-// packages/backend/src/index.ts — trích đoạn
+// packages/backend/src/index.ts — excerpt
 backend.add(import('@internal/plugin-service-health-backend'));
 ~~~
 
-Trong code thực tế, tên package phải khớp package được khai báo trong workspace. Nếu cần bổ sung một chức năng hoàn toàn mới với API, vòng đời và tài nguyên riêng, backend plugin thường là lựa chọn đúng. Nếu chỉ thêm một bộ xử lý vào plugin Catalog đang tồn tại, hãy cân nhắc backend module.
+In real code, the package name must match the package declared in the workspace. When adding a brand-new capability with its own APIs, lifecycle, and resources, a backend plugin is usually the right choice. When merely adding a processor to the existing Catalog plugin, consider a backend module instead.
 
-## 6. Backend module: mở rộng plugin đang có
+## 6. Backend Module: Extending an Existing Plugin
 
-Backend module là điểm tùy biến *theo hợp đồng* của một plugin. Một module khai báo **pluginId** của plugin đích và **moduleId** của mình; nó dùng **extension point** mà plugin đích công bố. Ví dụ điển hình là thêm **entity processor/provider** vào Catalog hoặc thêm **custom action** vào Scaffolder.
+A backend module is a *contract-based* customization point for a plugin. A module declares the **pluginId** of its target plugin and its own **moduleId**; it uses an **extension point** published by the target plugin. Typical examples include adding an **entity processor/provider** to Catalog or adding a **custom action** to Scaffolder.
 
-Điều kiện quan trọng:
+Key conditions:
 
-1. Một backend module chỉ mở rộng **một backend plugin**; nó phải được cài trong **cùng backend instance** với plugin đích.
-2. Module tương tác với plugin qua **extension point**, không import implementation riêng tư rồi sửa trực tiếp trạng thái của plugin.
-3. Các module của plugin được hoàn tất bước **init trước plugin** để plugin nhận đủ phần mở rộng khi khởi tạo; không dùng extension point để đăng ký thêm sau khi **init** hoàn tất.
-4. Module dùng cùng hệ service của plugin đích; không có tầng service instance chỉ dành riêng cho module.
+1. A backend module extends only **one backend plugin**; it must be installed in the **same backend instance** as the target plugin.
+2. Modules interact with the plugin via **extension points**, never by importing private implementations to mutate plugin state directly.
+3. A plugin's modules complete **init before the plugin itself** so the plugin receives all extensions during initialization; do not use extension points to register additions after **init** completes.
+4. Modules share the service scope of the target plugin; there is no separate module-only service instance tier.
 
-Ví dụ một module gắn bộ xử lý metadata sở hữu vào Software Catalog. Giả sử lớp **TeamOwnershipProcessor** đã triển khai giao diện **CatalogProcessor** thích hợp:
+Example module attaching an ownership metadata processor to the Software Catalog. Assume **TeamOwnershipProcessor** implements the appropriate **CatalogProcessor** interface:
 
 ~~~ts
 // plugins/catalog-backend-module-team-ownership/src/module.ts
@@ -187,43 +187,43 @@ export const teamOwnershipModule = createBackendModule({
 ~~~
 
 ~~~ts
-// packages/backend/src/index.ts — trích đoạn
+// packages/backend/src/index.ts — excerpt
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(
   import('@internal/plugin-catalog-backend-module-team-ownership'),
 );
 ~~~
 
-**Ý nghĩa:** Catalog backend vẫn sở hữu quy trình ingest và xử lý entity; module chỉ đăng ký một processor qua giao diện **catalogProcessingExtensionPoint** do Catalog công bố. Không cần nhân bản Catalog thành plugin riêng chỉ để thêm processor. Processor cần được hiện thực, kiểm thử và cấu hình phù hợp với dữ liệu thực tế; đoạn trên minh họa cách nối module vào kiến trúc.
+**Significance:** The Catalog backend still owns the entity ingestion and processing pipeline; the module simply registers a processor through the **catalogProcessingExtensionPoint** interface exposed by Catalog. There is no need to clone Catalog into a separate plugin just to add a processor. The processor itself must be implemented, tested, and configured for real data; the snippet shows how the module plugs into the architecture.
 
-### Extension point khác core service ở đâu?
+### How Does an Extension Point Differ from a Core Service?
 
-Đây là hai cơ chế đều được tham chiếu trong **deps**, nhưng mục đích khác nhau:
+Both mechanisms are referenced in **deps**, yet serve different purposes:
 
-| Khái niệm | Ai cung cấp? | Ai sử dụng? | Ví dụ |
+| Concept | Who provides it? | Who uses it? | Example |
 | --- | --- | --- | --- |
-| **Extension point** | Plugin/module muốn cho phép mở rộng | Module mở rộng đúng plugin tương ứng | **catalogProcessingExtensionPoint** để thêm Catalog processor |
-| **Core service** | Backend system thông qua service factory | Nhiều backend plugin và module | **coreServices.logger**, **coreServices.database** |
+| **Extension point** | A plugin/module allowing extensibility | Modules extending that specific plugin | **catalogProcessingExtensionPoint** to add a Catalog processor |
+| **Core service** | Backend system via service factories | Many backend plugins and modules | **coreServices.logger**, **coreServices.database** |
 
-Extension point biểu diễn một *chỗ cho phép bổ sung hành vi* của plugin; core service biểu diễn một *năng lực hạ tầng* được dependency injection cung cấp. Cũng cần phân biệt **backend extension point** với **frontend extension**: frontend extension gắn trang/card/điều hướng vào cấu trúc UI, trong khi backend extension point cho module đăng ký tính năng vào plugin server.
+An extension point represents a *slot for contributing behavior* to a plugin; a core service represents an *infrastructure capability* supplied via dependency injection. Also distinguish **backend extension points** from **frontend extensions**: frontend extensions mount pages/cards/navigation into the UI tree, whereas backend extension points let modules register capabilities into a server plugin.
 
-## 7. Core service: nền tảng chung do backend cấp
+## 7. Core Service: Shared Platform Provided by the Backend
 
-Backend có tập **core services** mặc định, được tham chiếu bằng đối tượng **coreServices**. Plugin/module khai báo dependency trong **deps**; backend xác định service factory phù hợp và chuyển implementation vào **init**. Nhờ đó, logic plugin dựa trên interface thay vì tự khởi tạo logger, mở kết nối database hay tự cài cơ chế khám phá plugin.
+The backend provides a default set of **core services**, referenced via the **coreServices** object. Plugins and modules declare dependencies in **deps**; the backend resolves the matching service factory and passes the implementation into **init**. Consequently, plugin logic relies on interfaces instead of instantiating loggers, opening database connections, or building plugin discovery mechanisms manually.
 
-Một số service thường gặp:
+Commonly used services:
 
-| ServiceRef | Công việc tiêu biểu |
+| ServiceRef | Typical responsibility |
 | --- | --- |
-| **coreServices.logger** | Ghi log theo ngữ cảnh plugin |
-| **coreServices.config** | Đọc cấu hình ứng dụng |
-| **coreServices.database** | Truy cập database phù hợp với plugin |
-| **coreServices.httpRouter** | Đăng ký các HTTP handler/route của plugin |
-| **coreServices.discovery** | Xác định địa chỉ endpoint của backend plugin |
-| **coreServices.scheduler** | Điều phối tác vụ định kỳ |
-| **coreServices.auth**, **coreServices.httpAuth** | Xử lý danh tính/ủy quyền ở các giao tiếp backend phù hợp với API hiện hành |
+| **coreServices.logger** | Plugin-scoped logging |
+| **coreServices.config** | Reading application configuration |
+| **coreServices.database** | Plugin-scoped database access |
+| **coreServices.httpRouter** | Registering the plugin's HTTP handlers/routes |
+| **coreServices.discovery** | Resolving endpoint URLs of backend plugins |
+| **coreServices.scheduler** | Scheduling periodic tasks |
+| **coreServices.auth**, **coreServices.httpAuth** | Handling identity/authorization in backend communication per current APIs |
 
-Ví dụ kết hợp cấu hình và log:
+Example combining configuration and logging:
 
 ~~~ts
 import { coreServices, createBackendPlugin } from '@backstage/backend-plugin-api';
@@ -245,102 +245,102 @@ export const examplePlugin = createBackendPlugin({
 });
 ~~~
 
-Ví dụ trên **không tự tạo** logger hay config service. Backend inject implementation; app có thể thay implementation của service qua service factory nếu cần. Nếu muốn cung cấp service tùy chỉnh, cần định nghĩa **ServiceRef** và đăng ký factory; việc bổ sung một service không tự tạo ra API sản phẩm hay trang giao diện.
+The example **does not instantiate** the logger or config service itself. The backend injects implementations; the app can swap service implementations via service factories if needed. Providing a custom service requires defining a **ServiceRef** and registering a factory; adding a service alone does not automatically expose product APIs or UI pages.
 
-### Plugin scope và root scope
+### Plugin Scope and Root Scope
 
-Service trong backend system có hai loại scope:
+Services in the backend system have two scopes:
 
-- **Plugin scope** (mặc định): instance/ngữ cảnh phục vụ từng plugin, phù hợp với logger có plugin ID, database hoặc cấu hình tách biệt theo plugin. Các module dùng dịch vụ trong ngữ cảnh plugin mà chúng mở rộng.
-- **Root scope**: implementation được chia sẻ trong toàn backend instance, phù hợp với chức năng gốc dùng chung. Root service có thể chỉ phụ thuộc các root service khác. Ví dụ **rootLogger** cung cấp logger gốc, còn **logger** bổ sung ngữ cảnh plugin.
+- **Plugin scope** (default): an instance/context tailored to each plugin, suitable for loggers tagged with the plugin ID, databases, or plugin-isolated configuration. Modules receive services in the context of the plugin they extend.
+- **Root scope**: an implementation shared across the entire backend instance, suited for global foundational capabilities. Root services can only depend on other root services. For example, **rootLogger** provides the base logger, whereas **logger** adds plugin context.
 
-Không nên hiểu rằng tất cả plugin dùng chung một instance kết nối nghiệp vụ hay một namespace dữ liệu chỉ vì chúng cùng dùng **coreServices.database**. Service factory và plugin scope xác lập ngữ cảnh sử dụng; thiết kế lưu trữ, cô lập dữ liệu và quyền truy cập vẫn cần được cấu hình ở tầng tương ứng.
+Do not assume all plugins share a single domain connection instance or data namespace simply because they all use **coreServices.database**. Service factories and plugin scopes establish usage context; storage design, data isolation, and access control still require proper configuration at their respective layers.
 
-## 8. Ví dụ xuyên suốt: cổng tự phục vụ DEVOPS_BACKSTAGE
+## 8. End-to-End Example: The DEVOPS_BACKSTAGE Self-Service Portal
 
-Giả sử một tổ chức muốn trang **Thông tin dịch vụ** có tên nhóm sở hữu, tài liệu, nút tạo service và trạng thái deployment.
+Suppose an organization wants its **Service Details** page to show the owning team, documentation, a button to scaffold a service, and deployment status.
 
 ~~~mermaid
 sequenceDiagram
   actor User as Developer
-  participant FE as Frontend plugin / trang thực thể
+  participant FE as Frontend plugin / entity page
   participant CB as Catalog backend plugin
   participant CM as Catalog backend module
   participant SH as Service-health backend plugin
   participant CS as Core services
-  User->>FE: Mở dịch vụ payments
-  FE->>CB: Yêu cầu metadata entity
-  Note over CM,CB: Module đã đăng ký processor ở lúc khởi tạo
-  CB->>CS: Dùng database, config, logger...
+  User->>FE: Open payments service
+  FE->>CB: Request entity metadata
+  Note over CM,CB: Module already registered processor at startup
+  CB->>CS: Use database, config, logger...
   CB-->>FE: owner, links, techdocs...
-  FE->>SH: Yêu cầu deployment health
-  SH->>CS: Dùng auth/discovery/logger theo nhu cầu
-  SH-->>FE: Trạng thái tổng hợp
-  FE-->>User: Hiển thị Catalog + Health + link Templates/TechDocs
+  FE->>SH: Request deployment health
+  SH->>CS: Use auth/discovery/logger as needed
+  SH-->>FE: Aggregated status
+  FE-->>User: Render Catalog + Health + Templates/TechDocs links
 ~~~
 
-Ánh xạ trách nhiệm:
+Responsibility mapping:
 
-| Yêu cầu | Thành phần phù hợp | Giải thích |
+| Requirement | Appropriate component | Explanation |
 | --- | --- | --- |
-| Thêm một thẻ hiển thị nhóm sở hữu lên trang Catalog | Frontend plugin/extension | Đây là cách hiển thị metadata đã có |
-| Lưu, xử lý và cung cấp entity của Software Catalog | Catalog backend plugin | Đây là năng lực server cốt lõi của Catalog |
-| Chuẩn hóa hoặc bổ sung metadata entity khi ingest | Catalog backend module | Mở rộng pipeline của Catalog qua extension point |
-| Tạo custom action cấp repository trong Software Templates | Scaffolder backend module | Đăng ký hành động vào Scaffolder đang chạy |
-| Xây API tổng hợp trạng thái CI/CD và deployment độc lập | Backend plugin nội bộ | Có domain, API và tích hợp server riêng |
-| Ghi log, lấy cấu hình, đặt lịch đồng bộ | Core services | Năng lực kỹ thuật dùng chung được inject |
-| Hiển thị tài liệu trong TechDocs | Frontend TechDocs + backend TechDocs phù hợp | Frontend đọc/hiển thị, backend phục vụ luồng dữ liệu liên quan |
+| Add a card showing the owning team on the Catalog page | Frontend plugin/extension | Presents existing metadata in the UI |
+| Store, process, and serve Software Catalog entities | Catalog backend plugin | Core server capability of Catalog |
+| Normalize or enrich entity metadata during ingestion | Catalog backend module | Extends Catalog's pipeline via extension point |
+| Create a repository-provisioning custom action in Software Templates | Scaffolder backend module | Registers an action into the running Scaffolder |
+| Build an independent API aggregating CI/CD and deployment status | Internal backend plugin | Has its own domain, API, and server integrations |
+| Log events, read config, schedule sync jobs | Core services | Shared technical capabilities injected via DI |
+| Render documentation in TechDocs | TechDocs frontend + appropriate TechDocs backend | Frontend reads/renders, backend serves corresponding data flow |
 
-Khi thiết kế luồng này, metadata sở hữu thường được khai báo từ nguồn Catalog, chẳng hạn trường **spec.owner** trong **catalog-info.yaml** của entity thích hợp. Frontend sử dụng dữ liệu đã được Catalog backend xử lý. Thêm module để xử lý metadata chỉ cần thiết khi yêu cầu thực sự vượt quá các tính năng/cấu hình sẵn có.
+When designing this flow, ownership metadata is normally declared in Catalog sources, such as **spec.owner** in the entity's **catalog-info.yaml**. The frontend consumes data already processed by the Catalog backend. Adding a module for metadata processing is only necessary when requirements exceed built-in features or configuration.
 
-## 9. Cách chọn thành phần khi nhận yêu cầu
+## 9. How to Choose the Right Component for a Requirement
 
-Đặt các câu hỏi theo thứ tự:
+Ask these questions in order:
 
-1. **Chỉ đổi cách hiển thị hoặc tương tác trên portal?** Hãy xem frontend plugin, frontend extension và cấu hình app.
-2. **Cần chức năng server riêng, API riêng, dữ liệu hoặc tích hợp riêng?** Hãy xem backend plugin.
-3. **Cần chèn một khả năng vào plugin đã có extension point?** Hãy dùng backend module gắn với plugin đó, ví dụ Catalog hoặc Scaffolder.
-4. **Nhiều plugin cần một tiện ích kỹ thuật dùng chung, có interface rõ?** Hãy dùng core service có sẵn hoặc cân nhắc custom service với ServiceRef/factory.
-5. **Tính năng có thể đạt bằng cấu hình, extension hay module hiện hữu?** Ưu tiên cơ chế sẵn có trước khi tạo một hệ chức năng mới.
+1. **Only changing presentation or portal interaction?** Look at frontend plugins, frontend extensions, and app configuration.
+2. **Need dedicated server capabilities, APIs, persistence, or integrations?** Look at a backend plugin.
+3. **Need to plug a capability into a plugin that already exposes an extension point?** Use a backend module targeting that plugin, such as Catalog or Scaffolder.
+4. **Do multiple plugins need a shared technical utility with a clear interface?** Use an existing core service or consider a custom service with a ServiceRef/factory.
+5. **Can the requirement be met with existing configuration, extensions, or modules?** Prefer built-in mechanisms before building a new subsystem.
 
-Ví dụ đối chiếu: “Thêm một nút **Restart deployment** trên entity page” là việc của frontend extension ở lớp UI; hành động restart được thực thi qua backend API có kiểm soát quyền và tích hợp Kubernetes/CD; nếu hành động này được thiết kế thành bước reusable trong Software Templates, phần mở rộng phù hợp có thể là **Scaffolder backend module**. Một tính năng người dùng thấy duy nhất có thể cần nhiều thành phần, mỗi thành phần giữ đúng ranh giới.
+Comparison example: "Add a **Restart deployment** button to the entity page" belongs to a frontend extension at the UI layer; the restart action executes via a backend API with permission checks and Kubernetes/CD integration; if that action is designed as a reusable step in Software Templates, the right extension is a **Scaffolder backend module**. A single user-facing feature may span multiple components, each keeping its proper boundary.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Plugin là tất cả phần frontend và backend trong cùng một package.” | Frontend plugin và backend plugin là các đơn vị riêng; chúng có thể dùng cùng plugin ID nhưng nằm trong package khác nhau. |
-| “Backend module là một backend plugin nhỏ.” | Module gắn với **một plugin đích** và mở rộng qua extension point; không sở hữu domain server độc lập như plugin. |
-| “Core service có thể chứa mọi logic dùng chung.” | Core service dành cho khả năng hạ tầng; nghiệp vụ có ranh giới riêng nên nằm trong plugin/API hoặc thư viện được thiết kế phù hợp. |
-| “Dùng coreServices là gọi trực tiếp một singleton toàn cục.” | Service được resolve qua ServiceRef/factory; plugin scope khác root scope. |
-| “Frontend extension và backend extension point là một.” | Frontend extension lắp chức năng UI; backend extension point mở điểm đăng ký cho module phía server. |
-| “Các backend plugin cùng tiến trình thì có thể tùy ý import service nội bộ của nhau.” | Ranh giới plugin vẫn cần giữ độc lập; giao tiếp liên plugin qua network/API và hợp đồng công khai. |
-| “Có module thì có thể thay đổi extension point bất kỳ lúc nào.” | Việc đăng ký qua extension point diễn ra trong giai đoạn khởi tạo, trước khi plugin đích init hoàn tất. |
+| "A plugin means both frontend and backend in a single package." | Frontend plugins and backend plugins are separate units; they may share a plugin ID while living in separate packages. |
+| "A backend module is just a small backend plugin." | A module attaches to **one target plugin** and extends it via extension points; it does not own an independent server domain like a plugin. |
+| "Core services can hold any shared business logic." | Core services are for infrastructure capabilities; domain logic with distinct boundaries belongs in plugins/APIs or properly designed libraries. |
+| "Using coreServices means calling a global singleton directly." | Services are resolved via ServiceRef/factory; plugin scope differs from root scope. |
+| "Frontend extensions and backend extension points are the same thing." | Frontend extensions assemble UI features; backend extension points open registration hooks for server-side modules. |
+| "Backend plugins in the same process can freely import each other's internal services." | Plugin boundaries must stay independent; inter-plugin communication uses network/APIs and public contracts. |
+| "With a module, you can modify an extension point at any time." | Registration through extension points happens during initialization, before the target plugin completes `init`. |
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-**Bối cảnh:** Team Platform muốn bổ sung một trang “Engineering Scorecard” vào portal. Trang phải hiển thị thông tin ownership trong Catalog, kết quả pipeline từ CI và nút tạo repository thông qua Software Templates. Team cũng muốn Catalog tự động gắn nhãn ownership từ nguồn dữ liệu nội bộ khi xử lý entity.
+**Scenario:** The Platform team wants to add an "Engineering Scorecard" page to the portal. The page must display Catalog ownership info, CI pipeline results, and a button to create repositories via Software Templates. The team also wants Catalog to automatically apply ownership labels from an internal data source during entity processing.
 
-**Hãy thiết kế:**
+**Design:**
 
-1. Thành phần chịu trách nhiệm tạo trang Scorecard và gọi các API.
-2. Thành phần cung cấp endpoint tổng hợp tình trạng CI nếu API hiện hữu chưa đáp ứng.
-3. Thành phần bổ sung quy tắc xử lý ownership cho Catalog.
-4. Thành phần cho phép Scaffolder chạy một custom action trong template.
-5. Các core services phía backend sẽ cần sử dụng và lý do.
+1. The component responsible for rendering the Scorecard page and calling APIs.
+2. The component providing an endpoint aggregating CI status if existing APIs are insufficient.
+3. The component adding custom ownership processing rules to Catalog.
+4. The component enabling Scaffolder to run a custom action inside templates.
+5. The backend core services required and why.
 
-**Gợi ý lời giải:** (1) frontend plugin hoặc extension của app; (2) backend plugin cho tích hợp CI; (3) Catalog backend module dùng processing extension point; (4) Scaffolder backend module dùng actions extension point; (5) logger/config cho quan sát và cấu hình, discovery/auth cho gọi API phù hợp, database/scheduler khi cần lưu trữ hoặc đồng bộ định kỳ. Mọi thao tác sửa hạ tầng cần kiểm tra danh tính và quyền ở phía server.
+**Solution hints:** (1) a frontend plugin or app extension; (2) a backend plugin for CI integration; (3) a Catalog backend module using the processing extension point; (4) a Scaffolder backend module using the actions extension point; (5) logger/config for observability and configuration, discovery/auth for proper API calls, database/scheduler if persistence or periodic sync is required. Any operation modifying infrastructure must enforce identity and permission checks on the server side.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Frontend plugin = người dùng nhìn và tương tác với gì.**
-- **Backend plugin = năng lực server nào sở hữu API và nghiệp vụ.**
-- **Backend module = cài thêm hành vi cho plugin backend hiện có bằng extension point.**
-- **Core service = hạ tầng chung mà backend cung cấp qua ServiceRef và dependency injection.**
+- **Frontend plugin = what the user sees and interacts with.**
+- **Backend plugin = which server capability owns the API and domain logic.**
+- **Backend module = plugging extra behavior into an existing backend plugin via extension points.**
+- **Core service = shared infrastructure provided by the backend via ServiceRef and dependency injection.**
 
-Bốn thành phần phối hợp để portal có thể phát triển dần: Software Catalog giữ metadata và quyền sở hữu, Software Templates tự động hóa thao tác, TechDocs công bố tài liệu, còn các plugin/extension nội bộ mang công cụ DevOps vào một trải nghiệm tự phục vụ thống nhất.
+These four components work together so the portal can evolve incrementally: Software Catalog holds metadata and ownership, Software Templates automate workflows, TechDocs publishes documentation, and internal plugins/extensions bring DevOps tools into one unified self-service experience.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Architecture overview](https://backstage.io/docs/overview/architecture-overview/)
 - [Backstage — Frontend plugins](https://backstage.io/docs/frontend-system/architecture/plugins/)

@@ -1,38 +1,38 @@
-# Cấu hình tham số kernel, firewall và SELinux theo phạm vi quản lý
+# Configuring Kernel Parameters, Firewall, and SELinux Within Management Scope
 
-## 1. Vì sao phải xác định phạm vi trước khi cấu hình hệ điều hành?
+## 1. Why Define Scope Before Configuring the Operating System?
 
-Tự động hóa hệ điều hành bằng Ansible thường tác động đến những thành phần có ảnh hưởng rộng: tham số kernel, bảng luật firewall, chính sách SELinux và nhãn bảo mật trên file. Một thay đổi nhỏ có thể ảnh hưởng mọi tiến trình trên máy, làm mất kết nối quản trị hoặc khiến dịch vụ không thể đọc dữ liệu dù quyền Unix đã đúng.
+Automating operating systems with Ansible often touches components with wide blast radius: kernel parameters, firewall rulesets, SELinux policies, and file security labels. One small change can affect every process on a host, drop administrative connectivity, or prevent a service from reading files even when Unix permissions look right.
 
-Vì thế, trước khi viết task, cần xác định **phần nào của hệ thống mà playbook được phép quản lý**. Ví dụ, nhóm nền tảng có thể sở hữu file cấu hình `sysctl` do mình tạo, nhưng firewall của máy chủ có thể được điều phối bởi một vai trò mạng trung tâm. Tắt SELinux để khắc phục lỗi permission cũng có thể phá vỡ chính sách bảo mật do nhóm an toàn thông tin quản lý.
+Before writing tasks, therefore, define **which parts of the system a playbook is authorized to manage**. For instance, a platform team may own the `sysctl` files it creates, while the host firewall is orchestrated by a central networking role. Disabling SELinux to work around a permission error can also violate security policies managed by the information security team.
 
-Bài này tập trung vào Linux server và ba lớp:
+This lesson focuses on Linux servers and three layers:
 
-- **Kernel parameters:** điều chỉnh hành vi kernel ở runtime và cấu hình bền vững sau reboot.
-- **Firewall:** quản lý cổng, service, zone và chính sách truy cập theo đúng firewall daemon đang dùng.
-- **SELinux:** giữ chế độ thực thi và policy phù hợp, quản lý boolean và nhãn file theo ngữ cảnh bảo mật.
+- **Kernel parameters:** tuning runtime kernel behavior and persistent configuration across reboots.
+- **Firewall:** managing ports, services, zones, and access rules using the active firewall daemon.
+- **SELinux:** maintaining enforcing mode and appropriate policies, managing booleans and file labels within security context.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt cấu hình runtime với cấu hình persistent.
-2. Quản lý tham số kernel bằng module `ansible.posix.sysctl`, kèm kiểm chứng giá trị hiệu lực.
-3. Chọn một backend firewall phù hợp như firewalld hoặc UFW, giới hạn rule theo nguồn và tránh khóa phiên SSH.
-4. Duy trì SELinux enforcing, boolean và file context bằng module thích hợp thay vì tắt cơ chế bảo vệ.
-5. Phối hợp các thay đổi theo thứ tự, kiểm tra sau áp dụng, triển khai theo đợt và chuẩn bị phương án khôi phục.
+1. Distinguish runtime configuration from persistent configuration.
+2. Manage kernel parameters with `ansible.posix.sysctl`, alongside verifying effective values.
+3. Choose an appropriate firewall backend such as firewalld or UFW, restrict rules by source, and avoid locking out SSH sessions.
+4. Keep SELinux enforcing and manage booleans and file contexts with proper modules rather than disabling protections.
+5. Sequence changes properly, verify post-apply state, roll out in batches, and prepare rollback plans.
 
-**Nguyên tắc:** chỉ tự động hóa những tài nguyên đã có chủ sở hữu và hợp đồng cấu hình rõ ràng. Kernel, firewall và SELinux cần được kiểm tra như ba lớp riêng, vì một lớp cho phép lưu lượng không có nghĩa lớp khác cho phép tiến trình truy cập tài nguyên.
+**Core rule:** only automate resources with clear ownership and configuration contracts. Kernel, firewall, and SELinux must be verified as three distinct layers, because one layer permitting traffic does not mean another layer allows a process to access a resource.
 
-## 2. Bản đồ các lớp cấu hình và nguồn sự thật
+## 2. Map of Configuration Layers and Source of Truth
 
 ```mermaid
 flowchart TD
-    A["Inventory + biến theo host/group"]
-    B["Playbook Ansible: phạm vi host, become, serial"]
+    A["Inventory + host/group variables"]
+    B["Ansible playbook: host scope, become, serial"]
     C["Kernel parameters"]
     D["Firewall rules / zone / service"]
     E["SELinux mode / boolean / file context"]
-    F["Dịch vụ và ứng dụng"]
-    G["Kiểm chứng: runtime state + persistent state + health"]
+    F["Services and applications"]
+    G["Verification: runtime state + persistent state + health"]
     A --> B
     B --> C
     B --> D
@@ -43,36 +43,36 @@ flowchart TD
     F --> G
 ```
 
-Ba lớp có quan hệ với nhau nhưng không thay thế nhau:
+The three layers interact but do not substitute for one another:
 
-| Lớp | Câu hỏi cần trả lời | Cấu hình thường gặp |
+| Layer | Question to answer | Common configuration |
 | --- | --- | --- |
-| Kernel | Kernel đang dùng giá trị nào, và giá trị có còn sau reboot không? | `sysctl` runtime, file trong `/etc/sysctl.d/` |
-| Firewall | Lưu lượng nào được phép đi vào/ra, trên interface và zone nào? | firewalld permanent/runtime, UFW rules |
-| SELinux | Tiến trình nào được phép truy cập tài nguyên với label/type nào? | enforcing/permissive, policy boolean, file context |
+| Kernel | What value is the kernel using now, and will it persist after reboot? | `sysctl` runtime, files in `/etc/sysctl.d/` |
+| Firewall | What traffic is allowed in/out, on which interface and zone? | firewalld permanent/runtime, UFW rules |
+| SELinux | Which process is allowed to access resources with which label/type? | enforcing/permissive, policy booleans, file contexts |
 
-**Nguồn sự thật (source of truth)** cần được thống nhất. Một tham số `net.ipv4.ip_forward` không nên vừa được Ansible ghi vào `/etc/sysctl.d/90-platform.conf`, vừa bị cloud-init hoặc một agent khác ghi ở nơi khác mà không có quy tắc precedence. Tương tự, firewall rule tạo thủ công và rule do Ansible quản lý có thể va chạm. Nếu một nhóm khác sở hữu lớp đó, hãy tích hợp qua API/hợp đồng của họ thay vì ghi đè cấu hình trực tiếp.
+A **source of truth** must be agreed upon. A parameter like `net.ipv4.ip_forward` should not be written by Ansible into `/etc/sysctl.d/90-platform.conf` while cloud-init or another agent writes it elsewhere without clear precedence rules. Similarly, manually added firewall rules and Ansible-managed rules can collide. If another team owns a layer, integrate via their API or contract instead of overwriting configuration directly.
 
-## 3. Xác định hệ điều hành, quyền và công cụ trước khi thay đổi
+## 3. Identifying OS, Privileges, and Tools Before Making Changes
 
-### 3.1. Kiểm tra facts và nền tảng mục tiêu
+### 3.1. Checking Facts and Target Platforms
 
-Các module và tên package khác nhau theo distribution. Hãy xác nhận hệ điều hành trước khi gọi module:
+Modules and package names vary by distribution. Verify the operating system before calling modules:
 
 ```yaml
 ---
-- name: Kiểm tra nền tảng trước khi cấu hình hệ điều hành
+- name: Check platform before configuring operating system
   hosts: linux
   gather_facts: true
   become: true
   tasks:
-    - name: Chỉ chấp nhận họ Debian hoặc RedHat trong ví dụ này
+    - name: Accept only Debian or RedHat families in this example
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] in ['Debian', 'RedHat']
-        fail_msg: "Host không thuộc nền tảng đã được playbook hỗ trợ."
+        fail_msg: "Host does not belong to a platform supported by this playbook."
 
-    - name: Ghi nhận phân phối và phiên bản
+    - name: Record distribution and version
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
@@ -80,30 +80,30 @@ Các module và tên package khác nhau theo distribution. Hãy xác nhận hệ
           {{ ansible_facts['distribution_version'] }}
 ```
 
-Đây mới là kiểm tra họ hệ điều hành tổng quát; không chứng minh một phiên bản cụ thể đã hỗ trợ module/collection hoặc package mong muốn. Trước khi chạy thật, kiểm tra phiên bản `ansible-core`, collection `ansible.posix` hoặc `community.general`, package manager, systemd service và công cụ quản trị hiện diện trên managed node.
+This is only a broad OS-family check; it does not prove a specific version supports the desired module/collection or package. Before running for real, verify `ansible-core` version, `ansible.posix` or `community.general` collections, package managers, systemd services, and admin utilities present on managed nodes.
 
-### 3.2. Tài khoản và privilege escalation
+### 3.2. Accounts and Privilege Escalation
 
-Thay tham số kernel, firewall hoặc SELinux thường cần quyền quản trị. Có thể dùng:
+Changing kernel parameters, firewall rules, or SELinux usually requires administrative privileges. You can use:
 
 ```yaml
-- name: Cấu hình hệ điều hành
+- name: Configure operating system
   hosts: linux
   become: true
   become_method: sudo
   become_user: root
   tasks:
-    # Các task quản trị
+    # Administrative tasks
 ```
 
-`become: true` chỉ yêu cầu Ansible nâng quyền. Tài khoản kết nối phải được máy đích cho phép sudo, và thông tin xác thực (nếu cần) phải được cấp qua cơ chế bảo mật phù hợp. Không ghi mật khẩu sudo vào inventory hoặc playbook.
+`become: true` only requests privilege escalation from Ansible. The connecting account must be permitted to use sudo on the target host, and credentials (if required) must be supplied through a secure mechanism. Never hardcode sudo passwords in inventories or playbooks.
 
-### 3.3. Phân chia theo distribution bằng điều kiện
+### 3.3. Branching by Distribution with Conditionals
 
-Không nên chạy mọi module trên mọi Linux host:
+Do not run every module on every Linux host:
 
 ```yaml
-- name: Quản lý firewall trên RedHat có firewalld
+- name: Manage firewall on RedHat with firewalld
   ansible.posix.firewalld:
     service: https
     permanent: true
@@ -111,7 +111,7 @@ Không nên chạy mọi module trên mọi Linux host:
     state: enabled
   when: ansible_facts['os_family'] == 'RedHat'
 
-- name: Quản lý firewall UFW trên Debian/Ubuntu
+- name: Manage UFW firewall on Debian/Ubuntu
   community.general.ufw:
     rule: allow
     port: "443"
@@ -119,26 +119,26 @@ Không nên chạy mọi module trên mọi Linux host:
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Hai đoạn trên là **hai lựa chọn theo hệ sinh thái**, không phải hai firewall cần bật cùng lúc. Một máy Debian có thể dùng nftables hoặc firewall khác thay cho UFW; một máy RedHat cũng có thể có chính sách firewall khác firewalld. Inventory và facts chỉ giúp chọn nhánh, còn nhóm vận hành phải xác nhận backend thực tế.
+These two blocks represent **two ecosystem options**, not two firewalls to enable simultaneously. A Debian host might use `nftables` or another firewall instead of UFW; a RedHat host might follow a firewall policy other than firewalld. Inventory and facts only assist in selecting branches; operators must confirm the actual backend in use.
 
-## 4. Kernel parameters: runtime và persistent với sysctl
+## 4. Kernel Parameters: Runtime and Persistence with `sysctl`
 
-### 4.1. Hai trạng thái cần phân biệt
+### 4.1. Two States to Distinguish
 
-`sysctl` cho phép đọc và điều chỉnh các tham số kernel đang có hiệu lực. Ví dụ:
+`sysctl` reads and modifies active kernel parameters. Example:
 
 ```bash
-# Đọc giá trị hiện tại
+# Read current value
 sysctl net.ipv4.ip_forward
 
-# Thay đổi runtime (chỉ là ví dụ; không áp dụng tùy tiện)
+# Runtime change (example only; do not apply arbitrarily)
 sysctl -w net.ipv4.ip_forward=1
 ```
 
-Thay đổi bằng `sysctl -w` có hiệu lực ngay nhưng thông thường **không tự tồn tại sau reboot**. Để duy trì, quản lý một file dưới `/etc/sysctl.d/` hoặc vị trí cấu hình phù hợp với distribution rồi nạp lại sysctl. Một cách làm rõ ràng là dùng module `ansible.posix.sysctl` với `sysctl_file`:
+Changes made with `sysctl -w` take effect immediately but normally **do not persist across reboots**. To persist them, manage a file under `/etc/sysctl.d/` or a distribution-appropriate config location and reload sysctl. A clean approach uses `ansible.posix.sysctl` with `sysctl_file`:
 
 ```yaml
-- name: Bảo đảm IPv4 forwarding theo chính sách router nội bộ
+- name: Ensure IPv4 forwarding per internal router policy
   ansible.posix.sysctl:
     name: net.ipv4.ip_forward
     value: "1"
@@ -148,21 +148,21 @@ Thay đổi bằng `sysctl -w` có hiệu lực ngay nhưng thông thường **k
     reload: true
 ```
 
-Module quản lý dòng trong file chỉ định và có thể đặt giá trị kernel đang chạy. Trong ví dụ:
+The module manages the entry in the specified file and can update the active kernel value. In this example:
 
-- `state: present` bảo đảm tham số có trong file cấu hình.
-- `sysctl_file` chỉ định file persistent do nhóm nền tảng sở hữu.
-- `sysctl_set: true` yêu cầu cập nhật giá trị runtime.
-- `reload: true` yêu cầu nạp lại các thiết lập sysctl sau thay đổi theo hành vi của module.
+- `state: present` ensures the parameter exists in the configuration file.
+- `sysctl_file` specifies the persistent file owned by the platform team.
+- `sysctl_set: true` updates the runtime value.
+- `reload: true` reloads sysctl settings after changes per module behavior.
 
-`net.ipv4.ip_forward=1` thay đổi hành vi định tuyến IPv4; chỉ dùng khi máy thực sự cần chuyển tiếp gói tin (router, gateway, một số node mạng). Bật nó trên máy ứng dụng thông thường có thể mở thêm đường lưu lượng mà nhóm vận hành không dự kiến.
+`net.ipv4.ip_forward=1` changes IPv4 packet forwarding behavior; only enable it when the machine genuinely acts as a router, gateway, or specialized network node. Enabling it on standard application servers can open unexpected traffic paths.
 
-### 4.2. Quản lý nhiều tham số và validate input
+### 4.2. Managing Multiple Parameters and Validating Inputs
 
-Có thể quản lý nhiều tham số trong các task tách biệt để biết rõ task nào tạo thay đổi:
+Manage multiple parameters in separate tasks so it is obvious which task produced a change:
 
 ```yaml
-- name: Áp dụng giới hạn socket backlog đã được duyệt
+- name: Apply approved socket backlog limit
   ansible.posix.sysctl:
     name: net.core.somaxconn
     value: "4096"
@@ -172,20 +172,20 @@ Có thể quản lý nhiều tham số trong các task tách biệt để biết
     reload: true
 ```
 
-`net.core.somaxconn` giới hạn backlog của socket listen ở tầng kernel; giá trị hữu ích phụ thuộc ứng dụng, load balancer và giới hạn hệ thống. Không nên sao chép một con số benchmark thành chuẩn chung cho mọi host.
+`net.core.somaxconn` caps the kernel listen socket backlog; useful values depend on applications, load balancers, and system limits. Do not copy a single benchmark number as a universal standard for every host.
 
-Với biến nhập từ inventory, nên xác minh miền giá trị trước khi ghi:
+For variables sourced from inventory, validate value ranges before writing:
 
 ```yaml
-- name: Kiểm tra tham số cổng backlog trước khi dùng
+- name: Validate backlog parameter before applying
   ansible.builtin.assert:
     that:
       - kernel_somaxconn is integer
       - kernel_somaxconn >= 128
       - kernel_somaxconn <= 65535
-    fail_msg: "kernel_somaxconn không nằm trong miền được phê duyệt."
+    fail_msg: "kernel_somaxconn is outside the approved range."
 
-- name: Ghi tham số backlog
+- name: Write backlog parameter
   ansible.posix.sysctl:
     name: net.core.somaxconn
     value: "{{ kernel_somaxconn }}"
@@ -195,55 +195,55 @@ Với biến nhập từ inventory, nên xác minh miền giá trị trước kh
     reload: true
 ```
 
-Các giới hạn trong `assert` là chính sách minh họa của nhóm, không phải miền giá trị tổng quát bắt buộc của kernel. Với từng tham số thật, hãy tra tài liệu kernel/distribution và xác nhận đơn vị, miền, tác động.
+The bounds in `assert` are an illustrative team policy, not mandatory universal kernel limits. For each real parameter, consult kernel/distribution documentation and verify units, ranges, and impact.
 
-### 4.3. Xác minh trạng thái đang chạy và sau reboot
+### 4.3. Verifying Runtime State and Persistence After Reboot
 
-Sau khi Ansible chạy thành công, kiểm tra riêng hai lớp:
+After Ansible succeeds, check both layers separately:
 
 ```yaml
-- name: Đọc tham số kernel có hiệu lực
+- name: Read effective kernel parameter
   ansible.builtin.command: sysctl -n net.ipv4.ip_forward
   register: ip_forward_runtime
   changed_when: false
 
-- name: Đọc giá trị runtime phải khớp mong muốn
+- name: Runtime value must match desired state
   ansible.builtin.assert:
     that:
       - ip_forward_runtime.stdout | trim == '1'
 
-- name: Kiểm tra dòng cấu hình persistent
+- name: Check persistent configuration line
   ansible.builtin.command: grep -E '^[[:space:]]*net\.ipv4\.ip_forward[[:space:]]*=' /etc/sysctl.d/90-platform-network.conf
   register: ip_forward_file
   changed_when: false
   failed_when: ip_forward_file.rc != 0
 ```
 
-Kiểm tra file xác nhận có cấu hình dự kiến tại đúng nơi; nó không chứng minh không có file khác ghi đè khi khởi động. Muốn kiểm tra persistence, cần kiểm thử reboot trong môi trường lab/đợt bảo trì, sau đó xác nhận runtime và thứ tự nạp file sysctl của distribution. Tham số có thể bị dịch vụ hoặc script khởi động sửa lại.
+Checking the file confirms the expected setting is in the right place; it does not guarantee another file won't override it at boot. To verify persistence, test a reboot in a lab or maintenance window, then confirm runtime state and the distribution's sysctl load order. Services or startup scripts can still alter parameters afterward.
 
-## 5. Firewall: chọn đúng backend và giới hạn rule
+## 5. Firewall: Choosing the Right Backend and Restricting Rules
 
-### 5.1. Firewall runtime và permanent
+### 5.1. Runtime and Permanent Firewall Configuration
 
-Firewall có thể quản lý trạng thái hiện tại và trạng thái sẽ tồn tại sau reload/reboot. Với firewalld:
+Firewalls manage current runtime rules and rules persisted across reloads/reboots. With firewalld:
 
-- **Runtime configuration:** luật hiện có trong daemon đang chạy.
-- **Permanent configuration:** luật lưu trong cấu hình firewalld để dùng sau reload/restart.
+- **Runtime configuration:** active rules inside the running daemon.
+- **Permanent configuration:** rules saved in firewalld config for reload/restart.
 
-Nếu chỉ sửa runtime, rule có thể mất khi reload. Nếu chỉ sửa permanent, rule có thể chưa có hiệu lực cho đến khi reload. Module `ansible.posix.firewalld` cho phép quản lý hai trạng thái theo các tham số `immediate` và `permanent`.
+Editing only runtime loses rules upon reload. Editing only permanent leaves rules inactive until reload. `ansible.posix.firewalld` manages both via `immediate` and `permanent`.
 
-### 5.2. Ví dụ mở HTTPS bằng firewalld
+### 5.2. Example Allowing HTTPS with firewalld
 
-Ví dụ này giả định host RedHat-like đã dùng firewalld, zone đang áp dụng là `public` và nhóm nền tảng cho phép HTTPS từ các nguồn phù hợp:
+This example assumes a RedHat-like host already using firewalld, the active zone is `public`, and the platform team permits HTTPS from appropriate sources:
 
 ```yaml
-- name: Đảm bảo firewalld đang hoạt động
+- name: Ensure firewalld is active
   ansible.builtin.service:
     name: firewalld
     state: started
     enabled: true
 
-- name: Cho phép HTTPS trong zone public
+- name: Allow HTTPS in public zone
   ansible.posix.firewalld:
     service: https
     zone: public
@@ -252,90 +252,90 @@ Ví dụ này giả định host RedHat-like đã dùng firewalld, zone đang á
     immediate: true
 ```
 
-Task đầu bảo đảm daemon chạy. Task sau cập nhật cả runtime và permanent state theo cấu hình zone đã chọn. Tên zone phải tương ứng với zone thực sự gắn vào interface/source của host; cấu hình `public` trong ví dụ không phải mặc định an toàn cho mọi server.
+The first task ensures the daemon is running. The second updates both runtime and permanent states for the chosen zone. The zone name must match the zone actually bound to the host's interface/source; `public` in the example is not automatically safe for every server.
 
-Nếu chỉ cần mở cho một subnet quản trị, dùng rule giới hạn nguồn (ví dụ rich rule phù hợp phiên bản firewalld) thay vì mở toàn mạng. Hãy xác nhận cấu trúc rule và thứ tự ưu tiên với chính sách mạng trước khi triển khai.
+If access should be restricted to an admin subnet, use source-restricted rules (such as rich rules suited to your firewalld version) instead of opening to the whole network. Confirm rule syntax and precedence with network policy before deploying.
 
-### 5.3. UFW trên Debian/Ubuntu
+### 5.3. UFW on Debian/Ubuntu
 
-Nếu môi trường sử dụng UFW và module `community.general.ufw`, có thể khai báo rule như sau:
+If an environment uses UFW and `community.general.ufw`, rules can be declared as:
 
 ```yaml
-- name: Cho phép SSH từ subnet quản trị
+- name: Allow SSH from admin subnet
   community.general.ufw:
     rule: allow
     from_ip: 10.20.0.0/16
     to_port: "22"
     proto: tcp
 
-- name: Cho phép HTTPS
+- name: Allow HTTPS
   community.general.ufw:
     rule: allow
     port: "443"
     proto: tcp
 ```
 
-Ví dụ trên giới hạn SSH vào subnet quản trị thay vì cho phép từ mọi nguồn. Nếu định bật UFW trên máy từ xa, **phải bảo đảm rule SSH cần thiết được cài trước**, xác nhận session đang dùng thuộc nguồn được phép và có console/out-of-band access hoặc cơ chế khôi phục. Kích hoạt firewall sai có thể cắt chính phiên Ansible/SSH.
+The example restricts SSH to the management subnet rather than allowing it from everywhere. If enabling UFW on a remote machine, **ensure required SSH rules are added first**, verify your current session's source is permitted, and have console/out-of-band access or recovery available. Misconfiguring a firewall can sever the active Ansible/SSH session itself.
 
-### 5.4. Không quản lý hai firewall chồng lấn
+### 5.4. Do Not Manage Two Overlapping Firewalls
 
-Trước khi thay đổi, xác định máy đang dùng firewalld, UFW, nftables, iptables hoặc một agent quản lý network policy khác. Không để nhiều công cụ cùng chỉnh một ruleset mà không có hợp đồng. Một số distribution dùng nftables làm backend phía dưới firewalld/UFW; điều đó không có nghĩa nên đồng thời gọi tất cả công cụ để thay đổi.
+Before making changes, determine whether the machine uses firewalld, UFW, nftables, iptables, or another network policy agent. Never let multiple tools modify the same ruleset without an ownership contract. Some distributions use nftables as the underlying backend for firewalld/UFW; that does not mean you should invoke multiple tools simultaneously to alter rules.
 
-### 5.5. Kiểm chứng firewall
+### 5.5. Verifying Firewall Rules
 
-Với firewalld:
+With firewalld:
 
 ```yaml
-- name: Xem zone và service đã cấu hình
+- name: Inspect configured zone and services
   ansible.builtin.command: firewall-cmd --zone=public --list-all
   register: firewalld_public
   changed_when: false
 
-- name: Kiểm tra HTTPS hiện diện trong zone
+- name: Check that HTTPS is present in zone
   ansible.builtin.assert:
     that:
       - "'https' in firewalld_public.stdout"
 ```
 
-Với UFW:
+With UFW:
 
 ```yaml
-- name: Xem trạng thái và numbered rules
+- name: View status and numbered rules
   ansible.builtin.command: ufw status numbered
   register: ufw_status
   changed_when: false
 ```
 
-Kiểm tra command output là một bước xác minh, nhưng kiểm thử thực tế còn phải đến từ **nguồn mạng dự kiến**. Firewall có thể cho phép port tại host nhưng security group/cloud firewall hoặc network ACL bên ngoài vẫn chặn; ngược lại, host firewall có thể không chặn nhưng dịch vụ chưa listen.
+Inspecting command output is one verification step, but real testing must also come from the **expected network source**. A host firewall may allow a port while an external cloud security group or network ACL still blocks it; conversely, the host firewall might allow traffic while the service is not yet listening.
 
-## 6. SELinux: giữ enforcement và điều chỉnh policy đúng cách
+## 6. SELinux: Keeping Enforcement and Adjusting Policy Properly
 
-### 6.1. Chế độ SELinux
+### 6.1. SELinux Modes
 
-SELinux là hệ thống kiểm soát truy cập bắt buộc (MAC), bổ sung cho permission Unix. Trên hệ thống hỗ trợ SELinux, ba trạng thái thường gặp:
+SELinux is a Mandatory Access Control (MAC) system complementing Unix permissions. On SELinux-enabled systems, three states are common:
 
-| Trạng thái | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| `enforcing` | Policy được áp dụng; thao tác vi phạm bị chặn và có thể ghi audit event |
-| `permissive` | Policy được đánh giá và ghi nhận vi phạm, nhưng không chặn theo cách enforcing |
-| `disabled` | SELinux không hoạt động; thay đổi trạng thái có thể yêu cầu cấu hình boot và reboot |
+| `enforcing` | Policy is enforced; violations are blocked and may generate audit events |
+| `permissive` | Policy is evaluated and violations are logged, but not blocked as in enforcing mode |
+| `disabled` | SELinux is inactive; changing state may require boot configuration and reboot |
 
-Trong hệ thống production, mục tiêu phổ biến là **enforcing**. Nếu ứng dụng lỗi vì SELinux, cần tìm nguyên nhân qua audit log, kiểm tra label và policy rồi cấp đúng quyền. Không nên phản xạ bằng cách chuyển toàn máy sang `permissive` hoặc `disabled` để “chạy cho được”.
+In production, the standard target is **`enforcing`**. If an application fails due to SELinux, identify the cause via audit logs, check labels and policy, and grant the proper permissions. Never reflexively switch the whole host to `permissive` or `disabled` just to "make it work."
 
-### 6.2. Duy trì enforcing bằng module ansible.posix.selinux
+### 6.2. Maintaining Enforcing with `ansible.posix.selinux`
 
-`ansible.posix.selinux` quản lý chế độ SELinux và policy:
+`ansible.posix.selinux` manages SELinux mode and policy:
 
 ```yaml
-- name: Duy trì SELinux enforcing với targeted policy
+- name: Maintain SELinux enforcing with targeted policy
   ansible.posix.selinux:
     policy: targeted
     state: enforcing
 ```
 
-Ví dụ giả định distribution dùng policy `targeted` và đã cài đủ thành phần SELinux. Việc đổi từ disabled sang enabled có thể cần reboot và có thể yêu cầu relabel filesystem; module có thể báo cần khởi động lại hoặc không thể hoàn tất ngay ở runtime tùy trạng thái hệ thống. Không chạy thao tác enable/relabel trên diện rộng mà không có quy trình bảo trì và kiểm thử trước.
+This example assumes the distribution uses the `targeted` policy and has SELinux components installed. Switching from `disabled` to enabled may require a reboot and filesystem relabeling; the module may report that a reboot is needed or fail to complete immediately at runtime depending on system state. Do not run enable/relabel operations widely without maintenance windows and prior testing.
 
-Không thể coi `state: enforcing` là thay thế cho việc thiết kế policy phù hợp. Nếu service bị chặn, kiểm tra log AVC:
+`state: enforcing` is no substitute for proper policy design. If a service is blocked, inspect AVC logs:
 
 ```bash
 getenforce
@@ -343,84 +343,84 @@ sestatus
 ausearch -m AVC -ts recent
 ```
 
-`ausearch` cần auditd/audit log hoạt động và đủ quyền đọc. Dữ liệu log có thể chứa đường dẫn, tên user và thông tin nội bộ; chỉ chia sẻ ở nơi được phép.
+`ausearch` requires `auditd`/audit logs to be active and readable. Log entries may contain paths, usernames, and internal details; share only in authorized places.
 
-### 6.3. Boolean: bật đúng quyền truy cập được policy hỗ trợ
+### 6.3. Booleans: Enabling Policy-Supported Access Properly
 
-SELinux boolean cho phép bật/tắt một số hành vi của policy đã được định nghĩa. Ví dụ web server cần kết nối tới backend qua network; nếu policy cung cấp boolean phù hợp, có thể cấu hình:
+SELinux booleans toggle predefined policy behaviors. For example, if a web server needs to initiate outbound network connections to a backend and the policy provides a matching boolean:
 
 ```yaml
-- name: Cho phép httpd khởi tạo kết nối mạng theo policy
+- name: Allow httpd to initiate network connections per policy
   ansible.posix.seboolean:
     name: httpd_can_network_connect
     state: true
     persistent: true
 ```
 
-`persistent: true` yêu cầu lưu giá trị để tồn tại qua reboot (thông qua cơ chế SELinux boolean persistent). Tên boolean và hậu quả phụ thuộc policy/module version; phải xác nhận bằng công cụ/tài liệu trên distribution. Chỉ bật boolean cần thiết, tránh bật tất cả quyền mạng hoặc quyền ghi chỉ vì ứng dụng báo permission denied.
+`persistent: true` saves the value across reboots via the persistent SELinux boolean store. Boolean names and implications depend on policy/module versions; verify via distribution tools/docs. Enable only necessary booleans—avoid enabling broad network or write permissions merely because an app reports permission denied.
 
-### 6.4. File context: sửa nhãn thay vì chmod quá rộng
+### 6.4. File Context: Fixing Labels Instead of Overly Permissive `chmod`
 
-Một ứng dụng web có thể cần đọc nội dung từ `/srv/www`. Dù owner/mode Unix cho phép, SELinux vẫn có thể chặn nếu file type không phù hợp. Thay vì vô hiệu hóa SELinux, quản lý mapping file context và áp nhãn:
+A web application may need to read content from `/srv/www`. Even when Unix owner/mode allows access, SELinux can block it if the file type does not match. Instead of disabling SELinux, manage file context mappings and apply labels:
 
 ```yaml
-- name: Đặt SELinux file context cho nội dung web tùy chỉnh
+- name: Set SELinux file context for custom web content
   ansible.posix.sefcontext:
     target: '/srv/www(/.*)?'
     setype: httpd_sys_content_t
     state: present
 
-- name: Áp file context đã khai báo vào filesystem hiện có
+- name: Apply declared file context to existing filesystem
   ansible.builtin.command: restorecon -irv /srv/www
   register: restorecon_result
   changed_when: restorecon_result.stdout | length > 0
 ```
 
-`ansible.posix.sefcontext` quản lý quy tắc persistent (tương đương phần mapping của `semanage fcontext`); `restorecon` áp lại label theo policy lên các file hiện hữu. Đường dẫn và type `httpd_sys_content_t` chỉ phù hợp ví dụ web content đọc bởi httpd. Nội dung cần ghi có thể cần type khác được policy hỗ trợ, không nên dùng type cho quyền đọc để thay thế nhu cầu ghi.
+`ansible.posix.sefcontext` manages persistent rules (equivalent to `semanage fcontext` mappings); `restorecon` applies policy labels to existing files. The path and `httpd_sys_content_t` type fit read-only web content served by `httpd`. Writable directories may need a different policy-supported type; do not use a read-only type where write access is needed.
 
-Lệnh `restorecon -irv` trong ví dụ lưu output để báo `changed` khi lệnh cho biết có đường dẫn được relabel. Cần xác nhận output của phiên bản công cụ trên distribution đang dùng; nếu wrapper hoặc môi trường phát ra thông tin không liên quan, hãy điều chỉnh điều kiện thay đổi theo output thực tế. Với hệ thống lớn, có thể kiểm tra label trước khi restore hoặc dùng cơ chế quản lý phù hợp với phiên bản collection và quy trình của tổ chức. Quan trọng là **mapping persistent và label hiện tại là hai trạng thái riêng**: thêm mapping không tự bảo đảm mọi file hiện có đã được relabel ngay.
+The `restorecon -irv` command captures stdout to report `changed` when paths are relabeled. Confirm tool output behavior on your target distribution; if a wrapper emits extraneous lines, adapt the change condition accordingly. On large trees, inspect labels before restoring or use mechanisms appropriate to your collection version and operational workflow. Crucially, **persistent mapping and current file labels are two separate states**: adding a mapping does not automatically relabel existing files immediately.
 
-### 6.5. Xác minh SELinux
+### 6.5. Verifying SELinux
 
 ```yaml
-- name: Đọc trạng thái SELinux
+- name: Read SELinux mode
   ansible.builtin.command: getenforce
   register: selinux_mode
   changed_when: false
 
-- name: Xác nhận enforcing
+- name: Confirm enforcing
   ansible.builtin.assert:
     that:
       - selinux_mode.stdout | trim == 'Enforcing'
 
-- name: Xem nhãn trên thư mục web
+- name: Inspect labels on web directory
   ansible.builtin.command: ls -Zd /srv/www
   register: web_context
   changed_when: false
 ```
 
-Kết quả `getenforce` xác nhận mode runtime. Để xác nhận rule file context persistent, dùng `semanage fcontext -l` hoặc kiểm tra bằng module/nguồn cấu hình; để xác nhận label hiện tại, dùng `ls -Z`. Hai kết quả không thay thế nhau. Nếu file context mapping đúng nhưng label cũ, chạy `restorecon` trong phạm vi được phép.
+`getenforce` verifies the runtime mode. To verify persistent file context rules, use `semanage fcontext -l` or check the module/config source; to verify current labels on disk, use `ls -Z`. Neither replaces the other. If the mapping is correct but labels on disk are stale, run `restorecon` within authorized scope.
 
-## 7. Playbook mẫu phối hợp ba lớp
+## 7. Sample Playbook Coordinating All Three Layers
 
-Ví dụ sau cho một nhóm máy web trên distribution RedHat-like dùng firewalld và SELinux. Chỉ áp dụng khi nhóm nền tảng đã xác nhận yêu cầu IPv4 forwarding, firewall zone, policy SELinux và đường dẫn dữ liệu. Với web server thông thường không làm routing, hãy bỏ task `ip_forward`.
+The following example targets a RedHat-like web tier using firewalld and SELinux. Apply it only after the platform team confirms requirements for IPv4 forwarding, firewall zone, SELinux policy, and data paths. On ordinary web servers that do not route packets, omit the `ip_forward` task.
 
 ```yaml
 ---
-- name: Thiết lập baseline OS cho web nodes RedHat-like
+- name: Configure OS baseline for RedHat-like web nodes
   hosts: web_redhat
   gather_facts: true
   become: true
   serial: 1
 
   pre_tasks:
-    - name: Xác nhận distribution được hỗ trợ
+    - name: Confirm supported distribution
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'RedHat'
 
   tasks:
-    - name: Đặt kernel parameter nếu node có chức năng routing được duyệt
+    - name: Set kernel parameter if node has approved routing role
       ansible.posix.sysctl:
         name: net.ipv4.ip_forward
         value: "1"
@@ -430,13 +430,13 @@ Ví dụ sau cho một nhóm máy web trên distribution RedHat-like dùng firew
         reload: true
       when: enable_ipv4_forwarding | default(false) | bool
 
-    - name: Đảm bảo firewalld đang chạy
+    - name: Ensure firewalld is running
       ansible.builtin.service:
         name: firewalld
         state: started
         enabled: true
 
-    - name: Cho phép HTTPS ở zone đã thống nhất
+    - name: Allow HTTPS in agreed zone
       ansible.posix.firewalld:
         service: https
         zone: "{{ firewalld_zone | default('public') }}"
@@ -444,95 +444,95 @@ Ví dụ sau cho một nhóm máy web trên distribution RedHat-like dùng firew
         permanent: true
         immediate: true
 
-    - name: Duy trì SELinux enforcing
+    - name: Maintain SELinux enforcing
       ansible.posix.selinux:
         policy: targeted
         state: enforcing
 
-    - name: Kiểm tra trạng thái SELinux runtime
+    - name: Check runtime SELinux status
       ansible.builtin.command: getenforce
       register: current_selinux
       changed_when: false
 
-    - name: Bảo đảm chế độ SELinux đã đạt yêu cầu
+    - name: Ensure SELinux mode meets requirement
       ansible.builtin.assert:
         that:
           - current_selinux.stdout | trim == 'Enforcing'
 
-    - name: Kiểm tra firewall service HTTPS đã hiện diện
+    - name: Verify firewall HTTPS service is present
       ansible.builtin.command: "firewall-cmd --zone={{ firewalld_zone | default('public') }} --query-service=https"
       register: https_rule
       changed_when: false
       failed_when: https_rule.rc != 0
 ```
 
-Play mẫu dùng `serial: 1` để xử lý từng host theo đợt một máy, hạn chế phạm vi thay đổi đồng thời. Tuy nhiên, playbook này **chưa phải baseline dùng chung cho mọi môi trường**:
+The sample uses `serial: 1` to process one host per batch, limiting concurrent blast radius. However, this playbook is **not yet a universal baseline for every environment**:
 
-- Không bật forwarding trên mọi web node nếu chức năng routing không được duyệt.
-- `public` không mặc nhiên là zone đúng; zone cần khớp interface/source thực tế.
-- Module SELinux có thể yêu cầu reboot khi hệ thống đang disabled; phải lên kế hoạch trước.
-- Cài collection `ansible.posix` và đáp ứng dependencies trên control node.
-- Không có thao tác mở SSH trong ví dụ vì giả định rule SSH đã tồn tại và được quản lý ở nơi khác. Trước khi thay firewall production, xác minh rule quản trị.
+- Do not enable forwarding on web nodes unless routing is explicitly approved.
+- `public` is not automatically the right zone; the zone must match the actual interface/source.
+- The SELinux module may require a reboot if the system is currently disabled; plan ahead.
+- Install `ansible.posix` and satisfy control-node dependencies.
+- There is no task opening SSH in the example because it assumes SSH rules already exist and are managed elsewhere. Before modifying a production firewall, verify administrative access rules.
 
-## 8. Triển khai an toàn: kiểm tra, batch và rollback
+## 8. Safe Deployment: Checks, Batching, and Rollback
 
-### 8.1. Trình tự nên áp dụng
+### 8.1. Recommended Sequence
 
-1. **Xác nhận chủ sở hữu:** nhóm nền tảng, mạng, bảo mật và ứng dụng thống nhất ai quản lý từng file/service/ruleset.
-2. **Thu thập trạng thái ban đầu:** facts hệ điều hành, mode SELinux, sysctl hiện tại, firewall daemon/zone/rules và dịch vụ đang listen.
-3. **Validate đầu vào:** kiểm tra miền tham số kernel, zone/service/port, boolean và file context type.
-4. **Xem trước:** kiểm tra inventory/host list, cú pháp playbook, `--check --diff` với các module hỗ trợ. Một số thao tác có điều kiện runtime hoặc không hỗ trợ check mode; cần hiểu kết quả mô phỏng.
-5. **Thử một host đại diện:** xác nhận console/OOB access, backup cấu hình và phương án khôi phục trước khi đổi firewall, kernel hoặc SELinux.
-6. **Triển khai theo đợt:** dùng `serial` hoặc `--limit` để giảm blast radius, theo dõi từng host trước khi tiếp tục.
-7. **Xác minh hai trạng thái:** runtime và persistent. Test kết nối/health check từ đúng nguồn, kiểm tra audit/log SELinux, và thử qua reboot ở môi trường/phạm vi bảo trì phù hợp.
+1. **Confirm ownership:** platform, networking, security, and application teams agree who owns each file, service, and ruleset.
+2. **Capture baseline state:** OS facts, SELinux mode, current sysctl values, firewall daemon/zones/rules, and listening services.
+3. **Validate inputs:** check kernel parameter ranges, zones/services/ports, booleans, and file context types.
+4. **Preview:** check inventory/host list, playbook syntax, and `--check --diff` for modules that support them. Some operations have runtime dependencies or partial check-mode support; interpret simulation results carefully.
+5. **Test on one representative host:** verify console/out-of-band (OOB) access, config backups, and rollback plans before modifying firewall, kernel, or SELinux settings.
+6. **Roll out in waves:** use `serial` or `--limit` to shrink blast radius, verifying each host before proceeding.
+7. **Verify both states:** runtime and persistent. Test connectivity and health checks from real sources, inspect SELinux audit logs, and validate across a reboot in an appropriate lab/maintenance window.
 
-### 8.2. Những thay đổi có thể làm mất khả năng quản trị
+### 8.2. Changes That Can Cut Administrative Access
 
-| Thay đổi | Rủi ro | Biện pháp giảm thiểu |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| Firewall bật default deny hoặc xóa rule SSH | Mất phiên điều khiển/không kết nối lại được | Cho phép đúng nguồn quản trị trước, dùng console/OOB, thay theo batch |
-| Thay network sysctl | Thay đổi routing/forwarding, kết nối hoặc hiệu năng | Chỉ bật tham số theo vai trò máy, đo trước/sau |
-| Chuyển SELinux mode từ disabled sang enabled | Cần reboot/relabel, dịch vụ có thể lỗi context | Lab, backup, xác minh policy và kế hoạch khôi phục |
-| Đổi file context/boolean sai | Ứng dụng bị chặn hoặc được cấp quyền quá rộng | Phân tích AVC, cấp đúng type/boolean, kiểm tra theo application |
-| Hai agent cùng sửa sysctl/firewall | Trạng thái dao động, khó truy vết | Một nguồn sự thật, loại bỏ ownership chồng lấn |
+| Enabling default-deny firewall or removing SSH rule | Loss of control session / locked out | Allow exact admin sources first, keep console/OOB access, roll out in batches |
+| Changing network sysctls | Alters routing/forwarding, connectivity, or performance | Enable parameters strictly by host role; measure before/after |
+| Switching SELinux from disabled to enabled | Requires reboot/relabel; services may hit context errors | Lab test, backup, verify policy and recovery plan |
+| Wrong file context or boolean | App blocked or granted excessive privileges | Analyze AVC logs, assign exact type/boolean, test by application |
+| Two agents modifying sysctl/firewall | Oscillating state, hard to trace | Single source of truth, eliminate overlapping ownership |
 
-Rollback nên dựa trên file cấu hình được quản lý, bản backup có thời hạn, giá trị runtime trước thay đổi và cách khôi phục riêng của từng backend. `backup: true` hoặc một bản sao file không hoàn tác được rule firewall, sysctl runtime và SELinux boolean nếu những trạng thái đó đã thay đổi ở nơi khác.
+Rollbacks should rely on managed configuration files, time-bounded backups, pre-change runtime values, and backend-specific restore procedures. `backup: true` or a file copy alone cannot revert firewall rules, runtime sysctl settings, or SELinux booleans if those live states were changed elsewhere.
 
-## 9. Chẩn đoán theo lớp
+## 9. Layered Diagnostics
 
-| Triệu chứng | Lớp nghi vấn | Cách kiểm tra |
+| Symptom | Suspected layer | What to check |
 | --- | --- | --- |
-| Kernel value đúng trước reboot, sai sau reboot | Persistent sysctl | Kiểm tra file trong `/etc/sysctl.d`, thứ tự nạp, cloud-init và agent ghi đè |
-| `sysctl` file đúng nhưng runtime sai | Runtime kernel | `sysctl -n <key>`, quyền, reload và module result |
-| Port không truy cập được từ bên ngoài | Firewall/network/service | Host firewall, zone/interface, cloud security group, route và service listen |
-| Firewalld rule hiển thị nhưng traffic vẫn bị chặn | Zone/source hoặc lớp firewall khác | Interface-zone mapping, rich rules, upstream firewall và packet path |
-| UFW vừa bật thì SSH mất | Rule quản trị/nguồn sai | Console/OOB, status numbered, chính sách remote access |
-| File readable theo mode Unix nhưng app bị SELinux AVC | SELinux context/policy | `ausearch -m AVC`, `ls -Z`, `matchpathcon`, file context mapping |
-| SELinux boolean bật nhưng không hết lỗi | Boolean không đúng hoặc lỗi khác | Audit AVC cụ thể, policy/module, Unix permissions và service logs |
-| Mapping `semanage fcontext` đúng nhưng file vẫn label cũ | Chưa restorecon hoặc path không khớp | `semanage fcontext -l` và `restorecon -n -v` trước khi áp dụng |
-| Ansible đổi giá trị lại mỗi lần | Writer khác hoặc regex/file ownership không thống nhất | Truy nguồn cloud-init, package, agent, role khác hoặc script khởi động |
+| Kernel value right before reboot, wrong after reboot | Persistent sysctl | Check files in `/etc/sysctl.d`, load order, cloud-init, and overriding agents |
+| `sysctl` file right but runtime wrong | Runtime kernel | `sysctl -n <key>`, permissions, reload, and module output |
+| Port unreachable externally | Firewall/network/service | Host firewall, zone/interface, cloud security group, routing, and service listening |
+| firewalld rule visible yet traffic blocked | Zone/source or another firewall layer | Interface-zone mapping, rich rules, upstream firewalls, and packet path |
+| SSH drops right after enabling UFW | Wrong admin/source rule | Console/OOB, `status numbered`, remote access policy |
+| File readable per Unix mode yet app gets SELinux AVC | SELinux context/policy | `ausearch -m AVC`, `ls -Z`, `matchpathcon`, file context mappings |
+| SELinux boolean enabled yet error persists | Wrong boolean or separate error | Specific AVC audit entry, policy/module, Unix permissions, and service logs |
+| `semanage fcontext` mapping right yet file retains old label | Missing `restorecon` or path mismatch | `semanage fcontext -l` and `restorecon -n -v` before applying |
+| Ansible changes values on every run | Another writer or inconsistent regex/ownership | Trace cloud-init, packages, agents, other roles, or startup scripts |
 
-Không dùng `setenforce 0` hay tắt firewall như một cách chẩn đoán mặc định. Nếu cần một thử nghiệm tạm thời trong lab, phải hiểu rõ phạm vi, thời gian, quyền phê duyệt và cách khôi phục. Trên production, ưu tiên log, audit, query trạng thái và tái hiện có kiểm soát.
+Never use `setenforce 0` or disable the firewall as a default troubleshooting step. If a temporary test is ever needed in a lab, define its scope, duration, approval, and rollback. In production, rely on logs, audits, state queries, and controlled reproduction.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Một server web thông thường không thực hiện routing. Vì sao không nên bật `net.ipv4.ip_forward=1` chỉ vì thấy nhiều tutorial đặt giá trị đó?
+**Q1.** A standard web server performs no packet routing. Why should you not enable `net.ipv4.ip_forward=1` simply because many tutorials include it?
 
-**Câu 2.** Task `ansible.posix.sysctl` ghi cấu hình vào `/etc/sysctl.d/90-platform-network.conf` nhưng runtime vẫn cũ. Hãy liệt kê các trạng thái và bước kiểm tra cần phân biệt.
+**Q2.** An `ansible.posix.sysctl` task writes a setting to `/etc/sysctl.d/90-platform-network.conf`, yet the runtime value remains unchanged. List the states and checks you need to distinguish.
 
-**Câu 3.** Một nhóm định bật UFW qua Ansible trên máy từ xa. Điều gì phải được bảo đảm trước khi bật firewall để tránh khóa kênh quản trị?
+**Q3.** A team plans to enable UFW via Ansible on remote servers. What must be ensured before enabling the firewall to avoid locking out administrative access?
 
-**Câu 4.** Ứng dụng có quyền Unix đọc `/srv/www/index.html` nhưng log SELinux ghi AVC denial. Vì sao tăng chmod thành `0777` không giải quyết đúng nguyên nhân?
+**Q4.** An application has Unix read permissions on `/srv/www/index.html`, but SELinux logs record an AVC denial. Why does changing permissions to `0777` fail to fix the root cause?
 
-**Câu 5.** `ansible.posix.sefcontext` đã thêm mapping nhưng `ls -Z` vẫn cho thấy nhãn cũ. Bước nào cần thực hiện và vì sao mapping persistent khác label trên file hiện hữu?
+**Q5.** `ansible.posix.sefcontext` added a mapping, yet `ls -Z` still shows the old label. What step is needed next, and why does a persistent mapping differ from labels on existing files?
 
-**Câu 6.** Vì sao không nên để Ansible, cloud-init và một agent khác cùng ghi tham số kernel hoặc firewall mà không có hợp đồng ownership?
+**Q6.** Why should Ansible, cloud-init, and another agent not simultaneously write kernel or firewall settings without an ownership contract?
 
-**Câu 7.** Trong một play dùng `serial: 1`, điều đó giảm rủi ro thế nào và vẫn còn giới hạn gì khi firewall sai khiến một host mất kết nối?
+**Q7.** In a play using `serial: 1`, how does that reduce risk, and what limitation remains if a bad firewall rule disconnects a host?
 
-**Gợi ý đáp án:** (1) Forwarding thay đổi vai trò mạng và có thể mở đường chuyển tiếp ngoài ý muốn; chỉ bật khi kiến trúc yêu cầu. (2) Tách runtime value, persistent file, thứ tự nạp và writer khác; kiểm tra `sysctl -n`, file, reload/log. (3) Cho phép SSH từ đúng nguồn trước, xác minh session/console/OOB và thử một host. (4) SELinux MAC độc lập với DAC Unix; cần sửa file context/policy đúng. (5) Chạy `restorecon` trên phạm vi được phê duyệt, vì mapping quy định label mong đợi nhưng không tự relabel mọi inode đã tồn tại. (6) Writer có thể ghi đè nhau, tạo drift và trạng thái không dự đoán được. (7) Một host được xử lý mỗi đợt và có thể dừng/đánh giá trước đợt kế; nhưng host vừa mất kết nối vẫn cần OOB hoặc quy trình cứu hộ.
+**Answer hints:** (1) Forwarding alters the host's network role and can open unintended forwarding paths; enable only when architecture requires it. (2) Separate runtime value, persistent file, load order, and competing writers; inspect `sysctl -n`, config files, and reload/logs. (3) Allow SSH from authorized sources first, verify active session/console/OOB, and test on a single host. (4) SELinux MAC is independent of Unix DAC; fix the file context or policy properly. (5) Run `restorecon` within approved scope, because persistent mappings define expected labels without automatically relabeling existing inodes. (6) Competing writers overwrite each other, causing drift and unpredictable state. (7) Only one host is processed per batch so rollout can halt before subsequent batches; however, the disconnected host still requires OOB console or recovery procedures.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — ansible.posix.sysctl module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/sysctl_module.html)
 - [Ansible — ansible.posix.firewalld module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/firewalld_module.html)

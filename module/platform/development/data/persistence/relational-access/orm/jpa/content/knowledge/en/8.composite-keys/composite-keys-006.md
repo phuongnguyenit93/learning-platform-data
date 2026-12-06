@@ -1,68 +1,68 @@
-# Ánh xạ khóa ngoại nhiều cột bằng JoinColumns
+# Mapping Multi-Column Foreign Keys with JoinColumns
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Khóa ghép
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Composite Keys
 
-Trong cơ sở dữ liệu quan hệ, một bản ghi có thể được định danh bằng **nhiều cột cùng lúc**, ví dụ khách hàng được xác định duy nhất bởi cặp `(tenant_id, customer_code)`. Một đơn hàng muốn tham chiếu chính xác đến khách hàng đó cũng phải lưu **cả hai thành phần khóa ngoại**, thay vì chỉ lưu `customer_code`. Trong Jakarta Persistence (JPA), annotation `@JoinColumns` cho phép mô tả một association dùng nhiều `@JoinColumn` để ánh xạ một khóa ngoại ghép.
+In relational databases, a record can be identified by **multiple columns simultaneously**, for example a customer uniquely identified by the pair `(tenant_id, customer_code)`. An order that references that customer accurately must also store **both foreign key components**, rather than storing `customer_code` alone. In Jakarta Persistence (JPA), the `@JoinColumns` annotation describes an association using multiple `@JoinColumn` entries to map a composite foreign key.
 
-Bài học tập trung vào cách thiết kế quan hệ trong database, viết mapping JPA, hiểu chính xác `name` và `referencedColumnName`, truy vấn dữ liệu, xử lý tình huống khóa ngoại cũng nằm trong khóa chính của entity con, và giải quyết các lỗi thường gặp. Các ví dụ sử dụng API `jakarta.persistence` và một mô hình bán hàng đa tenant.
+This lesson focuses on designing the relationship in the database, writing JPA mappings, understanding `name` and `referencedColumnName` precisely, querying data, handling cases where foreign keys also participate in the child entity's primary key, and resolving common mistakes. Examples use the `jakarta.persistence` API and a multi-tenant sales domain.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khóa chính ghép** (*composite primary key*) và **khóa ngoại ghép** (*composite foreign key*).
-- Giải thích vì sao `@JoinColumn` đơn lẻ không đủ khi association phụ thuộc đồng thời nhiều cột.
-- Khai báo `@JoinColumns` trên `@ManyToOne` hoặc `@OneToOne`, ghép đúng cột nguồn với cột được tham chiếu.
-- Kết hợp `@EmbeddedId` hoặc `@IdClass` của entity đích với `@JoinColumns` trên entity nguồn.
-- Phân biệt association có FK riêng với association mà các cột FK **đồng thời thuộc khóa chính** của entity con.
-- Nhận biết tình huống cần `@MapsId` hoặc mapping chỉ đọc bằng `insertable = false, updatable = false`.
-- Truy vấn association bằng JPQL và xác định SQL JOIN với nhiều điều kiện.
-- Tránh các lỗi sai tên cột, sai thứ tự/ghép cột, trùng ánh xạ writable, thiếu constraint hoặc trộn dữ liệu giữa các tenant.
-- Hiểu tác động của khóa ghép đến persistence context, fetch strategy và việc tạo schema bằng migration.
+- Distinguish between a **composite primary key** and a **composite foreign key**.
+- Explain why a single `@JoinColumn` is insufficient when an association depends on multiple columns simultaneously.
+- Declare `@JoinColumns` on `@ManyToOne` or `@OneToOne`, pairing source columns accurately with referenced columns.
+- Combine `@EmbeddedId` or `@IdClass` on the target entity with `@JoinColumns` on the source entity.
+- Distinguish an association with separate FK columns from an association whose FK columns **also belong to the child entity's primary key**.
+- Recognize when `@MapsId` or a read-only mapping with `insertable = false, updatable = false` is needed.
+- Query the association with JPQL and identify multi-condition SQL JOINs.
+- Avoid bugs involving wrong column names, mismatched column order/pairing, duplicate writable mappings, missing constraints, or cross-tenant data mixing.
+- Understand how composite keys impact the persistence context, fetch strategies, and schema creation via migrations.
 
-## 2. Phân biệt khóa chính ghép và khóa ngoại ghép
+## 2. Distinguishing Composite Primary Keys and Composite Foreign Keys
 
-### 2.1. Khóa chính ghép xác định một bản ghi
+### 2.1. A Composite Primary Key Identifies a Record
 
-Một ứng dụng phục vụ nhiều doanh nghiệp (*tenant*) có thể cho phép mỗi doanh nghiệp tự đặt mã khách hàng. Mã `C001` có thể xuất hiện ở hai tenant khác nhau:
+An application serving multiple businesses (*tenants*) may let each tenant assign its own customer codes. Code `C001` can appear in two different tenants:
 
 | tenant_id | customer_code | display_name |
 |---|---|---|
-| `TENANT-A` | `C001` | Công ty An |
-| `TENANT-B` | `C001` | Công ty Bình |
-| `TENANT-A` | `C002` | Công ty Cường |
+| `TENANT-A` | `C001` | Company An |
+| `TENANT-B` | `C001` | Company Binh |
+| `TENANT-A` | `C002` | Company Cuong |
 
-Ở đây, `customer_code` riêng lẻ **không duy nhất**. Khóa chính phù hợp là:
+Here, `customer_code` alone **is not unique**. The proper primary key is:
 
 ```sql
 PRIMARY KEY (tenant_id, customer_code)
 ```
 
-Một định danh đầy đủ phải gồm **cả tenant và mã khách hàng**. Entity `Customer` vì thế có thể sử dụng `@EmbeddedId` bao chứa hai trường `tenantId` và `customerCode`.
+A complete identifier must include **both the tenant and the customer code**. The `Customer` entity can therefore use `@EmbeddedId` containing `tenantId` and `customerCode`.
 
-### 2.2. Khóa ngoại ghép tham chiếu cả cặp khóa
+### 2.2. A Composite Foreign Key References the Entire Key Pair
 
-Giả sử bảng `purchase_orders` chứa một khóa chính đơn `id`, nhưng mỗi đơn hàng phải thuộc một customer. Dữ liệu như sau:
+Suppose `purchase_orders` has a single primary key `id`, yet every order must belong to a customer. Sample data:
 
 | id | tenant_id | customer_code | description |
 |---:|---|---|---|
-| 101 | `TENANT-A` | `C001` | Đơn giấy in |
-| 102 | `TENANT-B` | `C001` | Đơn bút viết |
-| 103 | `TENANT-A` | `C002` | Đơn sổ tay |
+| 101 | `TENANT-A` | `C001` | Printing paper order |
+| 102 | `TENANT-B` | `C001` | Pen order |
+| 103 | `TENANT-A` | `C002` | Notebook order |
 
-Mỗi đơn hàng cần **hai cột khóa ngoại**:
+Each order requires **two foreign key columns**:
 
 ```sql
 FOREIGN KEY (tenant_id, customer_code)
 REFERENCES customers (tenant_id, customer_code)
 ```
 
-Nếu chỉ nối theo `customer_code = 'C001'`, một đơn hàng của TENANT-A có thể khớp nhầm khách hàng TENANT-B. Vì vậy khi thiết kế khóa ghép trong hệ thống đa tenant, ánh xạ đủ các cột còn là một phần quan trọng để bảo toàn phạm vi dữ liệu.
+Joining solely on `customer_code = 'C001'` could match a TENANT-A order to a TENANT-B customer by mistake. Thus, when designing composite keys in multi-tenant systems, mapping all columns is also crucial for preserving data isolation.
 
-### 2.3. Một khóa ngoại ghép là một quan hệ
+### 2.3. One Composite Foreign Key Represents One Relationship
 
-Sơ đồ:
+Diagram:
 
 ```text
 customers                              purchase_orders
@@ -73,17 +73,17 @@ customers                              purchase_orders
 +------------------------+            | description                 |
                                       +-----------------------------+
 
-Một FK gồm hai thành phần:
+One two-component FK:
   (purchase_orders.tenant_id, purchase_orders.customer_code)
       ->
   (customers.tenant_id, customers.customer_code)
 ```
 
-Đây là **một** quan hệ nhiều đơn hàng đến **một** khách hàng. Nó không phải hai quan hệ độc lập “đơn hàng → tenant” và “đơn hàng → customer code”.
+This is **one** many-orders-to-**one**-customer relationship. It is not two independent relationships ("order → tenant" and "order → customer code").
 
-## 3. DDL: thiết kế schema trước khi viết annotation
+## 3. DDL: Designing the Schema Before Writing Annotations
 
-Bài học dùng DDL minh họa gần với cú pháp H2 hoặc PostgreSQL:
+This lesson uses illustrative DDL close to H2 or PostgreSQL syntax:
 
 ```sql
 CREATE TABLE customers (
@@ -105,21 +105,21 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Cần hiểu:
+Key points:
 
-- `customers` có **khóa chính ghép** gồm hai cột.
-- `purchase_orders.id` là khóa chính độc lập của đơn hàng; hai cột FK **không** thuộc PK của đơn hàng trong mô hình chính này.
-- Ràng buộc `FOREIGN KEY (tenant_id, customer_code)` buộc **cặp giá trị** tồn tại trong `customers`.
-- Cả hai cột FK đều `NOT NULL` vì nghiệp vụ yêu cầu mỗi đơn hàng phải thuộc một khách hàng.
-- Database phải có PK hoặc unique key phù hợp để tham chiếu. JPA mapping đúng tên cột không thể thay thế constraint quan hệ trong database.
+- `customers` has a two-column **composite primary key**.
+- `purchase_orders.id` is the order's independent primary key; the two FK columns are **not** part of the order's PK in this primary model.
+- `FOREIGN KEY (tenant_id, customer_code)` enforces that **the value pair** exists in `customers`.
+- Both FK columns are `NOT NULL` because business rules require every order to belong to a customer.
+- The database must have an appropriate PK or unique key to reference. Correct column names in JPA mappings cannot replace relational constraints in the database.
 
-Trong hệ thống thật, cú pháp tạo IDENTITY và cấu hình index khác nhau giữa PostgreSQL, MySQL, Oracle, SQL Server hoặc H2. Hãy dùng migration tương thích với database triển khai. Tránh dựa vào tự sinh schema để thay cho quá trình quản lý migration.
+In real systems, IDENTITY syntax and index configuration vary across PostgreSQL, MySQL, Oracle, SQL Server, and H2. Use migrations compatible with your target database, and avoid relying on automatic schema generation in place of managed migrations.
 
-## 4. Khóa ghép của entity đích bằng @EmbeddedId
+## 4. Target Entity Composite Key Using @EmbeddedId
 
-Trước hết, ánh xạ định danh `(tenant_id, customer_code)` thành một kiểu Java riêng. `@EmbeddedId` được dùng ở entity, còn kiểu định danh được đánh dấu `@Embeddable`.
+First, map the `(tenant_id, customer_code)` identifier as a dedicated Java type. `@EmbeddedId` is placed on the entity, and the identifier type is annotated with `@Embeddable`.
 
-### 4.1. Lớp CustomerId
+### 4.1. The CustomerId Class
 
 File `CustomerId.java`:
 
@@ -143,7 +143,7 @@ public class CustomerId implements Serializable {
     private String customerCode;
 
     protected CustomerId() {
-        // JPA cần khởi tạo và hydrate ID.
+        // JPA requires this for instantiation and hydration.
     }
 
     public CustomerId(String tenantId, String customerCode) {
@@ -189,17 +189,17 @@ public class CustomerId implements Serializable {
 }
 ```
 
-**Vì sao ID class cần chú ý?**
+**Why does the ID class matter?**
 
-- `CustomerId` thể hiện đầy đủ entity identity: chỉ cùng `tenantId` **và** cùng `customerCode` mới bằng nhau.
-- Primary key class cần cung cấp no-arg constructor, kiểu tuần tự hóa phù hợp (`Serializable` trong mẫu thông dụng), và `equals()/hashCode()` đúng theo giá trị.
-- Không cho mã nghiệp vụ sửa `tenantId` hoặc `customerCode` sau khi đã tạo ID. Thay đổi primary key của một entity đang managed không phải một thao tác cập nhật thông thường mà ứng dụng nên thực hiện.
-- `String` không bị thay đổi nội dung tại chỗ, và lớp không cung cấp setter công khai; điều này giúp giữ hash ổn định.
-- Lớp `CustomerId` không phải một `@Entity` độc lập và không có `@Id` riêng.
+- `CustomerId` expresses complete entity identity: only equal `tenantId` **and** equal `customerCode` compare equal.
+- A primary key class needs a no-arg constructor, proper serializability (`Serializable` in standard patterns), and value-based `equals()/hashCode()`.
+- Prevent business code from mutating `tenantId` or `customerCode` after creating the ID. Mutating the primary key of a managed entity is not a normal update operation applications should perform.
+- `String` is immutable in place, and the class exposes no public setters; this keeps hashes stable.
+- `CustomerId` is not a standalone `@Entity` and has no `@Id` of its own.
 
-**Lưu ý:** kiểu ID phải phù hợp với kiểu column thật. Nếu ứng dụng dùng `UUID` hoặc `Long` cho tenant, cần thay field/DDL/converter nhất quán thay vì chỉ đổi một phía.
+**Note:** ID types must match the real column types. If your app uses `UUID` or `Long` for tenants, update fields, DDL, and converters consistently across both sides rather than changing only one.
 
-### 4.2. Entity Customer với @EmbeddedId
+### 4.2. The Customer Entity with @EmbeddedId
 
 File `Customer.java`:
 
@@ -247,9 +247,9 @@ public class Customer {
 }
 ```
 
-JPA nhìn `Customer.id.tenantId` và `Customer.id.customerCode` như hai thuộc tính khóa được nhúng. Chúng ánh xạ tới `customers.tenant_id` và `customers.customer_code`.
+JPA sees `Customer.id.tenantId` and `Customer.id.customerCode` as two embedded key attributes mapping to `customers.tenant_id` and `customers.customer_code`.
 
-Để tìm một customer:
+To find a customer:
 
 ```java
 CustomerId customerId = new CustomerId("TENANT-A", "C001");
@@ -257,11 +257,11 @@ CustomerId customerId = new CustomerId("TENANT-A", "C001");
 Customer customer = em.find(Customer.class, customerId);
 ```
 
-`em.find` nhận **CustomerId**, không nhận một chuỗi `"C001"`. Chỉ mã khách hàng là không đủ để xác định bản ghi nếu ID là cặp giá trị.
+`em.find` accepts **`CustomerId`**, not a single string `"C001"`. Customer code alone cannot identify a record when the ID is a pair of values.
 
-## 5. Dùng @JoinColumns trên entity nguồn
+## 5. Using @JoinColumns on the Source Entity
 
-Bây giờ xây dựng `PurchaseOrder`, có association many-to-one đến `Customer`. Đây là nơi cần `@JoinColumns`.
+Now build `PurchaseOrder`, which has a many-to-one association to `Customer`. This is where `@JoinColumns` is needed.
 
 File `PurchaseOrder.java`:
 
@@ -334,7 +334,7 @@ public class PurchaseOrder {
 }
 ```
 
-Cấu hình trọng tâm:
+Core configuration:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -351,23 +351,23 @@ Cấu hình trọng tâm:
 private Customer customer;
 ```
 
-### 5.1. Ý nghĩa của từng thành phần
+### 5.1. Meaning of Each Element
 
-| Thành phần | Ý nghĩa cụ thể trong ví dụ |
+| Element | Specific Meaning in the Example |
 |---|---|
-| `@ManyToOne` | Nhiều `PurchaseOrder` có thể cùng tham chiếu một `Customer` |
-| `@JoinColumns` | Nhóm các cột kết hợp thành **một** khóa ngoại của association |
-| `@JoinColumn(name = "tenant_id")` | Cột `tenant_id` nằm ở bảng **nguồn** `purchase_orders` |
-| `referencedColumnName = "tenant_id"` | Cột `tenant_id` nằm ở bảng **đích** `customers` |
-| `@JoinColumn(name = "customer_code")` | Cột `customer_code` của bảng nguồn |
-| `referencedColumnName = "customer_code"` | Cột `customer_code` của bảng đích |
-| `fetch = FetchType.LAZY` | Định hướng trì hoãn tải `Customer` khi chỉ cần dữ liệu của `PurchaseOrder` |
-| `optional = false` | Association bắt buộc ở mức mô hình JPA |
-| `nullable = false` | Metadata cho từng cột; database vẫn cần constraint thực tế |
+| `@ManyToOne` | Multiple `PurchaseOrder` instances can reference one `Customer` |
+| `@JoinColumns` | Groups the columns that combine into **one** foreign key for the association |
+| `@JoinColumn(name = "tenant_id")` | The `tenant_id` column on the **source** table `purchase_orders` |
+| `referencedColumnName = "tenant_id"` | The `tenant_id` column on the **target** table `customers` |
+| `@JoinColumn(name = "customer_code")` | The `customer_code` column of the source table |
+| `referencedColumnName = "customer_code"` | The `customer_code` column of the target table |
+| `fetch = FetchType.LAZY` | Requests deferred loading of `Customer` when only `PurchaseOrder` data is needed |
+| `optional = false` | Required association at the JPA model level |
+| `nullable = false` | Metadata per column; the database still needs real constraints |
 
-**Quy tắc nhớ nhanh:** trong mỗi `@JoinColumn`, **`name` là cột nằm ở bảng chứa khóa ngoại**, còn **`referencedColumnName` là cột ở bảng được tham chiếu**.
+**Quick rule of thumb:** in every `@JoinColumn`, **`name` is the column on the table holding the foreign key**, while **`referencedColumnName` is the column on the referenced table**.
 
-Hai tên có thể giống nhau hoặc khác nhau. Ví dụ bảng nguồn có `buyer_tenant` và `buyer_code` nhưng bảng đích vẫn có `tenant_id` và `customer_code`:
+The two names can match or differ. For instance, the source table could have `buyer_tenant` and `buyer_code` while the target table keeps `tenant_id` and `customer_code`:
 
 ```java
 @JoinColumns({
@@ -382,26 +382,26 @@ Hai tên có thể giống nhau hoặc khác nhau. Ví dụ bảng nguồn có `
 })
 ```
 
-Điều quan trọng là mỗi cặp `name / referencedColumnName` mô tả **đúng cặp cột quan hệ**, không phải giống chữ.
+What matters is that each `name / referencedColumnName` pair describes **the right relational column pair**, not identical spelling.
 
-### 5.2. Tại sao khai báo referencedColumnName tường minh?
+### 5.2. Why Declare referencedColumnName Explicitly?
 
-Với một FK đơn tham chiếu PK đơn, provider thường có thể suy ra cột đích. Với khóa ngoại nhiều cột, ánh xạ từng cột rất dễ gây nhầm lẫn nếu bỏ qua tên đích, nhất là khi tên cột hai bảng khác nhau.
+With a single FK referencing a single PK, the provider can usually infer the target column. With multi-column foreign keys, omitting target names easily causes mapping confusion, especially when column names differ across tables.
 
-Khi dùng `@JoinColumns`, nên khai báo `referencedColumnName` cho **tất cả** các thành phần, để từng cặp cột có ý nghĩa rõ ràng. Các phần tử được ghép thành một association; cách viết dưới đây không tạo đủ cấu trúc để tham chiếu khóa chính ghép:
+When using `@JoinColumns`, declare `referencedColumnName` for **every** entry so each column pair has unambiguous meaning. All entries combine into one association; writing the following does not form a valid structure to reference a composite primary key:
 
 ```java
-// SAI với PK (tenant_id, customer_code):
+// WRONG for PK (tenant_id, customer_code):
 @ManyToOne
 @JoinColumn(name = "customer_code")
 private Customer customer;
 ```
 
-Một FK chỉ chứa `customer_code` không thể xác định customer khi cùng mã tồn tại ở nhiều tenant.
+An FK containing only `customer_code` cannot identify a customer when the same code exists in multiple tenants.
 
-### 5.3. SQL JOIN tương ứng
+### 5.3. Corresponding SQL JOIN
 
-Về mặt quan hệ, việc truy cập `PurchaseOrder.customer` tương ứng phép nối:
+Relationally, accessing `PurchaseOrder.customer` corresponds to the join:
 
 ```sql
 SELECT o.id, o.description,
@@ -413,11 +413,11 @@ JOIN customers c
 WHERE o.id = ?;
 ```
 
-Cả hai điều kiện trong `ON` phải đúng. ORM có thể chọn thời điểm và hình thức truy vấn khác nhau tùy lazy/eager, JPQL và provider, nhưng **ngữ nghĩa khóa ngoại ghép** luôn phụ thuộc đồng thời các thành phần đó.
+Both predicates in `ON` must hold. The ORM may choose different query timings and shapes depending on lazy/eager settings, JPQL, and provider, yet **composite foreign key semantics** always depend on all components simultaneously.
 
-## 6. Tạo dữ liệu với EntityManager
+## 6. Creating Data with EntityManager
 
-Ví dụ ứng dụng Java SE sử dụng transaction `RESOURCE_LOCAL`. Giả sử persistence unit tên `compositeJoinPU` đã được cấu hình với JPA provider, driver database và hai entity `Customer`, `PurchaseOrder`.
+Java SE example using a `RESOURCE_LOCAL` transaction. Assume a persistence unit named `compositeJoinPU` is configured with a JPA provider, database driver, and both `Customer` and `PurchaseOrder` entities.
 
 ```java
 import demo.domain.Customer;
@@ -453,12 +453,12 @@ public final class DemoApp {
 
                 Customer customer = em.find(Customer.class, id);
                 if (customer == null) {
-                    customer = new Customer(id, "Công ty An");
+                    customer = new Customer(id, "Company An");
                     em.persist(customer);
                 }
 
                 PurchaseOrder order =
-                    new PurchaseOrder(customer, "Đơn giấy in");
+                    new PurchaseOrder(customer, "Printing paper order");
                 em.persist(order);
 
                 tx.commit();
@@ -481,19 +481,19 @@ public final class DemoApp {
 }
 ```
 
-Với mô hình trên:
+In this flow:
 
-1. `em.find(Customer.class, id)` dùng toàn bộ khóa ghép.
-2. Nếu chưa có customer, mã tạo và persist customer mới.
-3. `new PurchaseOrder(customer, ...)` gắn tham chiếu entity, không tự nối chuỗi tạo FK.
-4. JPA provider dùng mapping `@JoinColumns` để ghi `purchase_orders.tenant_id` và `purchase_orders.customer_code` từ định danh của customer.
-5. Transaction được commit hoặc rollback, `EntityManager` được đóng trong `finally`.
+1. `em.find(Customer.class, id)` uses the complete composite key.
+2. If the customer does not yet exist, the code creates and persists a new customer.
+3. `new PurchaseOrder(customer, ...)` attaches the entity reference rather than manually assembling FK strings.
+4. The JPA provider uses the `@JoinColumns` mapping to populate `purchase_orders.tenant_id` and `purchase_orders.customer_code` from the customer's identifier.
+5. The transaction commits or rolls back, and `EntityManager` closes in `finally`.
 
-**Lưu ý phạm vi:** đây là resource-local transaction. Trong ứng dụng Spring được quản lý bằng `@Transactional`, framework điều khiển transaction, nên không gọi `em.getTransaction()` trực tiếp theo mẫu này.
+**Scope note:** this uses a resource-local transaction. In a Spring application managed via `@Transactional`, the framework controls transactions, so do not call `em.getTransaction()` directly in this style.
 
-### 6.1. Một cấu hình persistence.xml mẫu
+### 6.1. Sample persistence.xml Configuration
 
-File `src/main/resources/META-INF/persistence.xml` dùng cho thử nghiệm Java SE với Hibernate ORM và H2:
+File `src/main/resources/META-INF/persistence.xml` for Java SE testing with Hibernate ORM and H2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -528,13 +528,13 @@ File `src/main/resources/META-INF/persistence.xml` dùng cho thử nghiệm Java
 </persistence>
 ```
 
-Ứng dụng cần thư viện Jakarta Persistence API, Hibernate provider và H2 JDBC driver tương thích. Cấu hình `hibernate.hbm2ddl.auto=create-drop` chỉ dành cho database thử nghiệm vì có thể xóa dữ liệu; ứng dụng thật nên dùng migration và constraint được quản lý rõ ràng.
+The application needs compatible Jakarta Persistence API, Hibernate provider, and H2 JDBC driver libraries. `hibernate.hbm2ddl.auto=create-drop` is strictly for test databases since it can drop data; real applications should use explicit migrations and managed constraints.
 
-## 7. Truy vấn quan hệ khóa ngoại ghép
+## 7. Querying Composite Foreign Key Associations
 
-JPQL làm việc với **tên entity và thuộc tính Java**, còn provider xử lý điều kiện JOIN theo mapping.
+JPQL works with **entity names and Java properties**, while the provider handles JOIN conditions from the mapping.
 
-### 7.1. Tìm đơn hàng bằng thuộc tính của customer
+### 7.1. Finding Orders by Customer Attributes
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -548,11 +548,11 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Cần import `java.util.List`. Trong JPQL, `c.id.tenantId` là đường dẫn qua `Customer.id` (embedded ID) tới field `tenantId`, **không phải tên cột `tenant_id`** của SQL.
+Import `java.util.List`. In JPQL, `c.id.tenantId` navigates through `Customer.id` (the embedded ID) to field `tenantId`, **not the SQL column name `tenant_id`**.
 
-### 7.2. So sánh trực tiếp association
+### 7.2. Comparing the Association Directly
 
-Một cách diễn đạt khác là truyền chính entity `Customer`:
+Another style passes the `Customer` entity directly:
 
 ```java
 Customer customer = em.find(
@@ -565,11 +565,11 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Ví dụ giả định `customer != null`; mã nghiệp vụ cần xử lý trường hợp không tìm thấy. Provider suy ra khóa tham chiếu từ entity identity. Cách viết này giúp domain dùng object association thay vì lặp lại mọi thành phần FK ở mỗi query.
+The example assumes `customer != null`; production code must handle missing customers. The provider extracts the referenced key from the entity's identity. This lets the domain express object associations rather than repeating every FK component in every query.
 
-### 7.3. Chủ động tải quan hệ bằng JOIN FETCH
+### 7.3. Eagerly Loading the Association with JOIN FETCH
 
-`@ManyToOne(fetch = FetchType.LAZY)` không bảo đảm dữ liệu customer được tải ngay khi lấy danh sách order. Nếu API cần trả tên khách hàng cho từng đơn hàng, có thể dùng `JOIN FETCH`:
+`@ManyToOne(fetch = FetchType.LAZY)` does not ensure customer data is loaded when fetching a list of orders. If an API needs customer display names for each order, you can use `JOIN FETCH`:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -581,11 +581,11 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Khóa ngoại gồm hai cột vẫn được provider xử lý theo mapping. `JOIN FETCH` giúp ứng dụng chủ động tải association trong một truy vấn thay vì truy cập lazy sau đó và có nguy cơ N+1. Với collection lớn hoặc phân trang nhiều collection, cần cân nhắc chiến lược fetch riêng; đừng dùng fetch join máy móc.
+The two-column foreign key is still handled by the provider via the mapping. `JOIN FETCH` lets the application load the association in one query instead of lazily accessing it later and risking N+1 queries. With large collections or pagination across multiple collections, weigh fetch strategies carefully rather than applying fetch joins mechanically.
 
-### 7.4. Native SQL vẫn phải nối đủ hai cột
+### 7.4. Native SQL Still Must Join Both Columns
 
-Nếu dùng native SQL, developer phải viết điều kiện JOIN đúng:
+If using native SQL, the developer must write the join condition completely:
 
 ```sql
 SELECT o.id, o.description, c.display_name
@@ -596,13 +596,13 @@ JOIN customers AS c
 WHERE o.tenant_id = :tenant_id;
 ```
 
-Bỏ một trong hai điều kiện có thể tạo **bản ghi ghép sai**, nhân bản kết quả hoặc làm lộ dữ liệu khác tenant nếu thiếu thêm kiểm soát truy cập. Khóa ngoại trong database kiểm tra tính hợp lệ của cặp FK, nhưng một câu SQL JOIN tự viết sai vẫn có thể tạo kết quả sai.
+Omitting either condition can produce **mismatched joins**, multiplied rows, or cross-tenant data exposure if access controls are lacking. Database foreign keys validate FK pairs on write, yet a handwritten SQL JOIN missing a column still produces wrong results.
 
-## 8. Khi dùng @IdClass thay cho @EmbeddedId
+## 8. When Using @IdClass Instead of @EmbeddedId
 
-Entity đích có thể khai báo khóa ghép bằng `@IdClass`. Trong trường hợp đó, `@JoinColumns` ở entity nguồn **vẫn dựa trên các cột database được tham chiếu**, nên cách khai báo association về cơ bản không thay đổi.
+The target entity may declare its composite key using `@IdClass`. In that case, `@JoinColumns` on the source entity **still relies on the referenced database columns**, so the association mapping stays essentially the same.
 
-Ví dụ cấu trúc thay thế cho `Customer`:
+Alternative structure for `Customer`:
 
 ```java
 // CustomerPk.java
@@ -657,26 +657,26 @@ public class Customer {
 }
 ```
 
-**Hai ví dụ `Customer` là hai phương án thay thế nhau**, không dùng đồng thời trong cùng persistence unit. Trong mã thực, lớp `CustomerPk` cần có quy ước tên/type field khớp các thuộc tính `@Id` trên entity, no-arg constructor, equality và serialization phù hợp.
+**These two `Customer` examples are alternatives**; do not place both in the same persistence unit. In real code, `CustomerPk` must match the field names and types of `@Id` attributes on the entity, provide a no-arg constructor, and implement equality and serialization properly.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `@EmbeddedId` | `@IdClass` |
+| Criterion | `@EmbeddedId` | `@IdClass` |
 |---|---|---|
-| Entity giữ ID | Một field `CustomerId id` | Nhiều field `@Id` trên entity |
-| Đường dẫn JPQL tới tenant | `c.id.tenantId` | `c.tenantId` |
-| Đối tượng khóa | `@Embeddable` gói các thành phần | Class PK phản ánh tên/type các field ID |
-| Tham số `EntityManager.find` | Instance của embedded ID | Instance của ID class |
-| Association `@JoinColumns` đến Customer | Vẫn chỉ rõ cặp cột nguồn/đích | Vẫn chỉ rõ cặp cột nguồn/đích |
+| How entity holds ID | One `CustomerId id` field | Multiple `@Id` fields on entity |
+| JPQL path to tenant | `c.id.tenantId` | `c.tenantId` |
+| Key object | `@Embeddable` wrapping components | PK class mirroring ID field names/types |
+| `EntityManager.find` argument | Embedded ID instance | ID class instance |
+| `@JoinColumns` association to Customer | Still specifies source/target column pairs | Still specifies source/target column pairs |
 
-Lựa chọn giữa `@EmbeddedId` và `@IdClass` ảnh hưởng cấu trúc code Java và cách viết đường dẫn JPQL; nó **không biến FK hai cột thành một FK một cột**.
+Choosing between `@EmbeddedId` and `@IdClass` affects Java code structure and JPQL property paths; it **does not turn a two-column FK into a single-column FK**.
 
-## 9. Association hai chiều và owning side
+## 9. Bidirectional Associations and Owning Side
 
-Trong mô hình chính, `PurchaseOrder.customer` là phía **owning side** vì bảng `purchase_orders` giữ hai cột khóa ngoại. Nếu muốn từ `Customer` đi đến danh sách đơn hàng, có thể bổ sung:
+In the main model, `PurchaseOrder.customer` is the **owning side** because `purchase_orders` owns the two foreign key columns. To navigate from `Customer` to its orders, you can add:
 
 ```java
-// Thêm trong entity Customer:
+// Added inside the Customer entity:
 @OneToMany(mappedBy = "customer", fetch = FetchType.LAZY)
 private List<PurchaseOrder> orders = new ArrayList<>();
 
@@ -685,17 +685,17 @@ public List<PurchaseOrder> getOrders() {
 }
 ```
 
-Cần các import tương ứng: `jakarta.persistence.OneToMany`, `jakarta.persistence.FetchType` và `java.util.List`, `java.util.ArrayList`, `java.util.Collections`.
+Include corresponding imports: `jakarta.persistence.OneToMany`, `jakarta.persistence.FetchType`, and `java.util.List`, `java.util.ArrayList`, `java.util.Collections`.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `mappedBy = "customer"` là **tên thuộc tính association Java** trong `PurchaseOrder`.
-- `mappedBy` **không phải** `"tenant_id,customer_code"` hoặc tên các cột FK.
-- Phía `Customer.orders` không cần khai báo lại `@JoinColumns` khi đã là inverse side.
-- Nếu quản lý collection hai chiều, mã nghiệp vụ cần giữ tham chiếu `order.customer` và `customer.orders` nhất quán. Phía owning side quyết định giá trị FK được ghi.
-- Không tự bật cascade remove cho mọi quan hệ: một customer có thể liên quan nhiều đơn hàng, và quy tắc xóa phải theo vòng đời nghiệp vụ.
+- `mappedBy = "customer"` is the **Java association attribute name** in `PurchaseOrder`.
+- `mappedBy` is **not** `"tenant_id,customer_code"` or FK column names.
+- `Customer.orders` does not redeclare `@JoinColumns` when acting as the inverse side.
+- When managing bidirectional collections, business code must keep `order.customer` and `customer.orders` consistent. The owning side controls which FK values are written.
+- Do not enable cascade remove indiscriminately: a customer can relate to many orders, and deletion rules must follow business lifecycles.
 
-Ví dụ helper cho trường hợp một order có thể thay customer chỉ để minh họa cập nhật phía owning side:
+Illustrative helper if an order can switch customers, purely to demonstrate updating the owning side:
 
 ```java
 public void assignCustomer(Customer newCustomer) {
@@ -703,19 +703,19 @@ public void assignCustomer(Customer newCustomer) {
 }
 ```
 
-Nếu collection của customer cũng được quản lý hai chiều, helper cần đồng bộ collection cũ/mới. Nhưng khi tenant là ranh giới bảo mật, không nên cho phép đổi customer sang tenant khác nếu nghiệp vụ cấm; validation ở domain/service và chính sách truy cập phải kiểm tra điều đó.
+If the customer's collection is also maintained bidirectionally, the helper must synchronize old and new collections. However, when tenant is a security boundary, disallow reassigning a customer from a different tenant if forbidden by business rules; domain/service validation and access policies must enforce this.
 
-## 10. Khi các cột khóa ngoại cũng nằm trong khóa chính của entity con
+## 10. When Foreign Key Columns Also Belong to the Child Entity's Primary Key
 
-Một biến thể thường gặp là **khóa chính của chi tiết đơn hàng** gồm:
+A common variant is **an order line primary key** consisting of:
 
 ```text
 (tenant_id, order_no, line_no)
 ```
 
-trong đó cặp `(tenant_id, order_no)` **vừa là một phần PK của chi tiết, vừa là FK** tham chiếu khóa chính `(tenant_id, order_no)` của đơn hàng. Tình huống này được gọi là *derived identity* khi entity con lấy một phần định danh từ entity cha.
+where `(tenant_id, order_no)` is **both part of the line's PK and an FK** referencing the order's primary key `(tenant_id, order_no)`. This situation is known as *derived identity* when the child entity derives part of its identifier from its parent entity.
 
-Ví dụ DDL:
+Example DDL:
 
 ```sql
 CREATE TABLE customer_orders (
@@ -736,13 +736,13 @@ CREATE TABLE order_lines (
 );
 ```
 
-Khác biệt với ví dụ trước: `purchase_orders` có ID đơn và FK riêng, còn `order_lines` của biến thể này dùng **các cột FK trong chính PK** của nó. Nếu khai báo các cột trùng tên vừa trong `@EmbeddedId` vừa trong association `@ManyToOne` mà cả hai đều muốn ghi, provider có thể báo lỗi duplicate column mapping.
+Difference from the earlier example: `purchase_orders` had its own order ID and separate FK, whereas `order_lines` in this variant uses **its FK columns directly inside its PK**. If you declare matching column names both inside `@EmbeddedId` and on a `@ManyToOne` association with both writable, the provider will raise a duplicate column mapping error.
 
-### 10.1. Cách A: @MapsId với khóa cha lồng trong khóa con
+### 10.1. Approach A: @MapsId with the Parent Key Nested Inside the Child Key
 
-Đây là hướng phù hợp khi khóa của chi tiết được hình thành từ khóa của order và số thứ tự dòng.
+This fits well when the line's key is built from the order's key plus the line sequence number.
 
-Định danh đơn hàng:
+Order identifier:
 
 ```java
 @Embeddable
@@ -777,7 +777,7 @@ public class OrderId implements java.io.Serializable {
 }
 ```
 
-Định danh chi tiết đơn hàng:
+Order line identifier:
 
 ```java
 @Embeddable
@@ -812,7 +812,7 @@ public class OrderLineId implements java.io.Serializable {
 }
 ```
 
-Entity cha và con:
+Parent and child entities:
 
 ```java
 @Entity
@@ -873,9 +873,9 @@ public class OrderLine {
 }
 ```
 
-Trong ví dụ này, `@MapsId("orderId")` nói rằng association `order` cung cấp phần `orderId` của `OrderLineId`. Phần còn lại `lineNo` làm cho từng dòng chi tiết khác nhau. `@JoinColumns` vẫn mô tả cặp FK của quan hệ.
+In this example, `@MapsId("orderId")` states that the `order` association supplies the `orderId` part of `OrderLineId`. The remaining `lineNo` distinguishes each line item. `@JoinColumns` still describes the FK column pair of the relationship.
 
-Mối liên hệ:
+Relationship diagram:
 
 ```text
 CustomerOrder.id = OrderId("TENANT-A", "ORD-10")
@@ -891,13 +891,13 @@ order_lines PK = (TENANT-A, ORD-10, 1)
 order_lines FK = (TENANT-A, ORD-10)
 ```
 
-Các đoạn class ở phần này là sơ đồ Java rút gọn để tập trung vào mapping: cần import `jakarta.persistence.*`, đặt từng public class vào file riêng, và thêm validation/constructor theo yêu cầu ứng dụng. `OrderId` và `OrderLineId` phải có equality/hash theo toàn bộ thành phần khóa. Không sửa primary key sau khi entity đã persistent.
+These class snippets are condensed Java outlines focusing on mapping: add `jakarta.persistence.*` imports, place each public class in its own file, and include validation/constructors per your app's needs. Both `OrderId` and `OrderLineId` must implement equality/hashing across all key components. Never mutate primary keys after an entity is persistent.
 
-**Không nhầm `@MapsId` với `@JoinColumns`:** `@MapsId` nói về **định danh phụ thuộc** của entity con, còn `@JoinColumns` nói về **các cặp cột khóa ngoại**. Hai annotation có thể phối hợp, nhưng không thay thế nhau.
+**Do not confuse `@MapsId` with `@JoinColumns`:** `@MapsId` specifies **derived identity** of the child entity, whereas `@JoinColumns` specifies **the foreign key column pairs**. Both annotations work together, yet neither replaces the other.
 
-### 10.2. Cách B: một phía ghi ID, association chỉ đọc
+### 10.2. Approach B: One Side Writes the ID, Read-Only Association
 
-Một phương án khác là giữ rõ các field khóa trong `OrderLineId` rồi đánh dấu association không ghi trùng cột:
+Another option keeps explicit key fields in `OrderLineId` and marks the association so it does not write duplicate columns:
 
 ```java
 @Embeddable
@@ -945,27 +945,27 @@ public class OrderLine {
 }
 ```
 
-Trong cách này, `id.tenantId` và `id.orderNo` là các field được ánh xạ để ghi cột; association `order` **chỉ đọc** các cột đó. Khi tạo entity con, ứng dụng phải gán ID đúng với khách hàng/đơn hàng tương ứng. Chỉ đặt `line.order = parent` chưa chắc đã làm thay đổi các trường trong `line.id` vì mapping association đã được đánh dấu không insert/update.
+In this approach, `id.tenantId` and `id.orderNo` are the writable mapped fields; the `order` association is **read-only** over those columns. When creating a child entity, the application must assign the ID matching the parent order. Setting only `line.order = parent` will not update the fields inside `line.id` because the association mapping is marked non-insertable and non-updatable.
 
-**Không lạm dụng `insertable=false, updatable=false` trong trường hợp bình thường.** Với entity `PurchaseOrder` ở phần 5, hai cột FK không được mapping writable ở chỗ khác, nên association `customer` phải có khả năng ghi. Nếu vô tình đặt cả hai join column thành read-only, persist đơn hàng có thể để cột FK rỗng và bị database từ chối.
+**Do not abuse `insertable=false, updatable=false` in ordinary cases.** In the `PurchaseOrder` entity from section 5, the two FK columns are not mapped writable elsewhere, so the `customer` association must be writable. Accidentally marking both join columns read-only leaves FK columns null on persist, causing database rejection.
 
-### 10.3. Chọn giữa @MapsId và read-only association
+### 10.3. Choosing Between @MapsId and a Read-Only Association
 
-| Tình huống | Hướng tiếp cận |
+| Scenario | Recommended Approach |
 |---|---|
-| FK tách riêng khỏi PK entity con | `@ManyToOne` + `@JoinColumns` writable như phần 5 |
-| FK cũng là một phần PK, quan hệ tạo định danh của child | `@MapsId` + `@JoinColumns` thường rõ ý nghĩa |
-| Legacy schema có scalar ID fields cần ghi và relation để đọc | Association `insertable=false, updatable=false` có thể phù hợp |
-| Muốn thay đổi parent của child có PK phụ thuộc parent | Thường cần quy trình tái định danh/tạo mới phù hợp; không sửa PK managed entity tùy tiện |
-| Child có PK độc lập nhưng cần đọc FK dưới dạng scalar | Có thể mapping scalar read-only tùy use case, tránh trùng writable mapping |
+| FK is separate from the child entity's PK | Writable `@ManyToOne` + `@JoinColumns` as in section 5 |
+| FK is also part of the PK, and the relationship defines child identity | `@MapsId` + `@JoinColumns` is usually clearest |
+| Legacy schema has scalar ID fields for writing and an association for reading | `insertable=false, updatable=false` association may fit |
+| Need to reassign the parent of a child whose PK depends on parent | Typically requires an explicit re-identification/recreate workflow; never mutate a managed entity's PK casually |
+| Child has an independent PK but needs to read FK values as scalars | Can map read-only scalar fields per use case, avoiding duplicate writable mappings |
 
-Quy tắc cốt lõi là **mỗi cột vật lý nên có một cách ghi rõ ràng**. Nếu nhiều persistent attributes cùng yêu cầu ghi một cột mà không có cơ chế derived identity, mapping có thể không hợp lệ hoặc sinh hành vi khó hiểu.
+The core rule is that **every physical column should have one clear write owner**. If multiple persistent attributes try to write the same column without derived identity, the mapping becomes invalid or behaves unpredictably.
 
-## 11. @JoinColumns trong quan hệ OneToOne và JoinTable
+## 11. @JoinColumns in OneToOne and JoinTable Relationships
 
-`@JoinColumns` không chỉ xuất hiện trên `@ManyToOne`. Nó cũng được dùng khi một `@OneToOne` có FK nhiều cột.
+`@JoinColumns` does not appear solely on `@ManyToOne`. It is also used when a `@OneToOne` association has a multi-column FK.
 
-Ví dụ tài khoản ở bảng `accounts` có PK `(tenant_id, account_no)` và bảng `account_profiles` tham chiếu cặp khóa:
+For example, `accounts` has PK `(tenant_id, account_no)` and `account_profiles` references that key pair:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY, optional = false)
@@ -982,9 +982,9 @@ Ví dụ tài khoản ở bảng `accounts` có PK `(tenant_id, account_no)` và
 private Account account;
 ```
 
-Ở đây cần database constraint `UNIQUE (tenant_id, account_no)` trên bảng `account_profiles` nếu nghiệp vụ yêu cầu **một profile cho một account**. Nếu không, chỉ FK ghép chưa đủ ngăn nhiều profile cùng tham chiếu một account. Một-to-one là ý nghĩa cardinality của association; constraint database phải thực thi tương ứng.
+Here, a database constraint `UNIQUE (tenant_id, account_no)` is required on `account_profiles` if the business enforces **one profile per account**. Without it, a composite FK alone will not stop multiple profiles from pointing to the same account. One-to-one expresses association cardinality; database constraints must enforce it accordingly.
 
-Với `@JoinTable` (ví dụ many-to-many có khóa ghép), hai danh sách `joinColumns` và `inverseJoinColumns` cũng có thể chứa nhiều `@JoinColumn`:
+With `@JoinTable` (such as a many-to-many over composite keys), both `joinColumns` and `inverseJoinColumns` can also contain multiple `@JoinColumn` entries:
 
 ```java
 @ManyToMany
@@ -1014,15 +1014,15 @@ Với `@JoinTable` (ví dụ many-to-many có khóa ghép), hai danh sách `join
 private Set<Student> students = new HashSet<>();
 ```
 
-Đoạn này là minh họa cú pháp của `@JoinTable` khi `Course` và `Student` đều có composite PK; để dùng cần khai báo đầy đủ hai entity, schema và constraint bảng nối. Các `name` ở đây chỉ cột **trong bảng nối** `course_enrollments`, còn `referencedColumnName` chỉ cột PK tương ứng ở bảng `Course` hoặc `Student`.
+This snippet illustrates `@JoinTable` syntax when both `Course` and `Student` have composite PKs; full entity definitions, schemas, and join-table constraints are required to run it. Here `name` refers to columns **in the join table** `course_enrollments`, whereas `referencedColumnName` refers to the corresponding PK columns in the `Course` or `Student` table.
 
-Nếu bảng nối có thêm thuộc tính nghiệp vụ như thời gian đăng ký, điểm số hoặc trạng thái, nên xem xét ánh xạ nó thành một entity riêng thay vì many-to-many trực tiếp.
+If the join table carries extra business attributes such as enrollment time, grade, or status, consider mapping it as a dedicated entity instead of a direct many-to-many.
 
-## 12. Tham chiếu khóa duy nhất không phải khóa chính
+## 12. Referencing a Non-Primary Unique Key
 
-Phổ biến nhất, `@JoinColumns` trỏ tới **composite primary key**. Về mặt quan hệ, một FK cũng có thể trỏ tới một **unique key** gồm nhiều cột, ví dụ khách hàng có PK `id` nhưng unique key `(tenant_id, external_code)`.
+Most commonly, `@JoinColumns` targets a **composite primary key**. Relationally, an FK can also target a multi-column **unique key**—for instance, a customer with PK `id` and unique key `(tenant_id, external_code)`.
 
-Trong database:
+In the database:
 
 ```sql
 CREATE TABLE external_customers (
@@ -1033,22 +1033,22 @@ CREATE TABLE external_customers (
 );
 ```
 
-Về mặt mapping, `referencedColumnName` có thể chỉ tên các cột đích này. Tuy nhiên, khả năng ánh xạ association đến khóa duy nhất **không phải PK** và hành vi với natural-id hoặc composite non-PK target có thể khác nhau theo JPA provider và phiên bản. Cần xác minh chính sách portability, uniqueness và behavior của provider thực tế trước khi chọn mô hình.
+In the mapping, `referencedColumnName` can name those target columns. However, support for mapping associations to **non-PK** unique keys and behavior with natural IDs or composite non-PK targets vary by JPA provider and version. Verify portability, uniqueness, and provider behavior before choosing that model.
 
-Nếu không có yêu cầu domain đủ mạnh, tham chiếu đến primary key thường dễ quản lý hơn. Không được bỏ ràng buộc unique ở DB rồi giả định provider sẽ tự đảm bảo một cặp giá trị là duy nhất.
+Without a compelling domain reason, referencing the primary key is simpler to maintain. Never drop the DB unique constraint assuming the provider will automatically guarantee pair uniqueness.
 
-## 13. Nullable và toàn vẹn của khóa ngoại nhiều cột
+## 13. Nullability and Integrity of Multi-Column Foreign Keys
 
-Khóa ngoại ghép cần lưu ý khi **một phần các cột bị NULL**.
+Composite foreign keys need special care when **some columns are NULL**.
 
-Ví dụ một hàng child có:
+For example, a child row has:
 
 ```text
 tenant_id = "TENANT-A"
 customer_code = NULL
 ```
 
-Trong nhiều database dùng cơ chế kiểm tra foreign key mặc định kiểu `MATCH SIMPLE`, một FK ghép có thành phần null có thể không bị kiểm tra tương ứng với bản ghi cha theo cách bạn mong đợi. Nếu association **bắt buộc**, nên kết hợp:
+In many databases using default `MATCH SIMPLE` foreign key checks, a composite FK containing a null component may skip matching against a parent row in ways you did not expect. When an association is **required**, combine:
 
 ```sql
 tenant_id VARCHAR(36) NOT NULL,
@@ -1057,7 +1057,7 @@ FOREIGN KEY (tenant_id, customer_code)
     REFERENCES customers(tenant_id, customer_code)
 ```
 
-và trong mapping:
+and in the mapping:
 
 ```java
 @ManyToOne(optional = false)
@@ -1075,25 +1075,25 @@ và trong mapping:
 })
 ```
 
-`optional=false` là ý định ở mức JPA; `nullable=false` hỗ trợ metadata cột/DDL; **NOT NULL và FOREIGN KEY trong database** là cơ chế bảo vệ dữ liệu cuối cùng khi có nhiều đường ghi.
+`optional=false` expresses intent at the JPA level; `nullable=false` provides column/DDL metadata; **database `NOT NULL` and `FOREIGN KEY` constraints** are the final data protection across all write paths.
 
-Nếu association tùy chọn, phải thống nhất trạng thái null: thường là **cả cặp cột đều null** khi không có customer. Tránh trường hợp chỉ một thành phần null trừ khi nghiệp vụ và DB constraint đã quy định rõ.
+If an association is optional, enforce consistent null states: normally **both columns are null** when no customer is present. Avoid partial-null states unless business rules and DB constraints explicitly define them.
 
-## 14. Khóa ghép và tenant isolation
+## 14. Composite Keys and Tenant Isolation
 
-Mẫu `(tenant_id, customer_code)` thường gặp trong multi-tenancy. Cấu trúc FK ghép giúp bảo vệ một tính chất:
+The `(tenant_id, customer_code)` pattern is common in multi-tenancy. The composite FK structure enforces one invariant:
 
 ```text
 purchase_orders.tenant_id == customers.tenant_id
-và
+and
 purchase_orders.customer_code == customers.customer_code
 ```
 
-Nếu đơn hàng của tenant A tham chiếu mã `C001` nhưng hệ thống đưa vào entity customer của tenant B, database có thể từ chối khi FK không khớp đúng cặp.
+If an order for tenant A references code `C001` yet code supplies a customer entity belonging to tenant B, the database can reject it when the FK pair fails to match.
 
-Tuy nhiên, **FK ghép không tự thay thế việc kiểm soát quyền truy cập**. Nếu application cố ý gán cả `tenant_id` và customer của B cho đơn hàng mới, constraint vẫn có thể hợp lệ ở mức quan hệ, nhưng request của A đang tác động đến dữ liệu B. Tầng service và policy cần xác thực tenant hiện tại, dùng filter/query đúng tenant và không tin tưởng tenant ID từ client mà chưa kiểm tra.
+However, **a composite FK does not replace access control**. If an application mistakenly assigns both tenant B's `tenant_id` and customer to a new order, the relational constraint still passes while tenant A's request modifies tenant B's data. Service layers and policies must authenticate the current tenant, apply tenant filters/queries consistently, and never trust unverified client-supplied tenant IDs.
 
-Đối với query native SQL, luôn nối **đủ các thành phần** và áp dụng điều kiện tenant phù hợp:
+For native SQL queries, always join **all components** and apply tenant filters:
 
 ```sql
 SELECT o.id, o.description
@@ -1104,22 +1104,22 @@ JOIN customers c
 WHERE o.tenant_id = :current_tenant;
 ```
 
-Nếu chỉ lọc theo customer code, bạn có thể thấy dữ liệu của tenant khác. Việc mapping đúng `@JoinColumns` giúp ORM tạo association chính xác, còn bảo mật truy cập vẫn phải được thiết kế chủ động.
+Filtering solely by customer code can expose data from other tenants. Proper `@JoinColumns` mapping ensures the ORM builds accurate associations, while access security must be actively engineered alongside it.
 
-## 15. Tác động tới hiệu năng, index và fetch
+## 15. Impact on Performance, Indexes, and Fetching
 
-### 15.1. Index theo các cột khóa ngoại
+### 15.1. Indexes on Foreign Key Columns
 
-Khóa chính `customers(tenant_id, customer_code)` thường đã tạo index phù hợp cho truy vấn theo cặp khóa trên bảng đích. Bảng nguồn `purchase_orders` có thể cần index riêng trên `(tenant_id, customer_code)` nếu thường lọc/join theo customer:
+The primary key `customers(tenant_id, customer_code)` usually already creates a suitable index for key-pair lookups on the target table. The source table `purchase_orders` may need its own index on `(tenant_id, customer_code)` if queries frequently filter or join by customer:
 
 ```sql
 CREATE INDEX idx_orders_customer
     ON purchase_orders (tenant_id, customer_code);
 ```
 
-Việc có index tự động cho cột FK trên bảng nguồn **khác nhau theo database**. Không nên mặc định khai báo FK sẽ tạo index tối ưu cho mọi truy vấn. Hãy xem query plan và workload thực tế; thứ tự các cột trong composite index ảnh hưởng khả năng dùng index theo tiền tố.
+Whether indexes are created automatically on source FK columns **varies across databases**. Never assume declaring an FK creates an optimal index for every query. Inspect query plans and real workloads; column order in a composite index determines prefix usability.
 
-### 15.2. Lazy loading vẫn có thể tạo N+1
+### 15.2. Lazy Loading Can Still Cause N+1
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1132,35 +1132,35 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Khi các customer chưa có trong persistence context, việc truy cập association lazy có thể khiến provider phát sinh nhiều query bổ sung. `@JoinColumns` chỉ diễn đạt **cách nối theo khóa ghép**, không tự quyết định chiến lược tải hay bảo đảm một SQL duy nhất.
+When customers are not yet in the persistence context, accessing a lazy association in a loop causes the provider to issue extra queries. `@JoinColumns` only describes **how to join on the composite key**; it does not determine fetch strategy or guarantee a single SQL statement.
 
-Dùng `JOIN FETCH` hoặc DTO projection khi màn hình cần tên customer cho nhiều đơn hàng. Với phân trang, đo SQL thực tế để tránh kế hoạch truy vấn quá nặng.
+Use `JOIN FETCH` or DTO projections when screens need customer names across many orders. With pagination, measure actual SQL to avoid heavy execution plans.
 
-### 15.3. Composite key và cache/identity map
+### 15.3. Composite Keys and Cache / Identity Map
 
-Trong cùng một persistence context, entity `Customer` được định danh bằng loại entity và **toàn bộ CustomerId**. Một object có `CustomerId("TENANT-A", "C001")` và object có `CustomerId("TENANT-B", "C001")` là **hai identity khác nhau**.
+Within one persistence context, a `Customer` entity is identified by entity type and **the entire `CustomerId`**. An object with `CustomerId("TENANT-A", "C001")` and one with `CustomerId("TENANT-B", "C001")` are **two distinct identities**.
 
-Một khóa ghép càng rộng càng tăng kích thước các cột FK, index và key truyền trong truy vấn. Điều này không có nghĩa khóa ghép luôn kém hiệu quả: nó có thể mô hình hóa ràng buộc domain rất rõ. Hãy cân nhắc kích thước và tần suất truy vấn thay vì tối ưu chỉ bằng cách thay khóa thành một số nguyên.
+Wider composite keys increase the size of FK columns, indexes, and query keys. That does not mean composite keys are always inefficient: they express domain constraints cleanly. Evaluate column sizes and query patterns rather than reflexively replacing every key with an integer.
 
-## 16. Các lỗi cấu hình thường gặp và cách tìm nguyên nhân
+## 16. Common Configuration Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Provider báo không tìm thấy cột tham chiếu | `referencedColumnName` trỏ sai tên cột DB của entity đích | Đối chiếu `@Column` trong ID class, DDL và quoting/naming strategy |
-| FK được ghi nhưng ghép sai customer | Thiếu một thành phần hoặc ghép nhầm thứ tự/cặp cột | Kiểm tra từng `name` ↔ `referencedColumnName` |
-| Lỗi “repeated column in mapping” | Cùng cột được mapping writable trong `@EmbeddedId` và association | Xem xét `@MapsId` hoặc để association read-only khi phù hợp |
-| Lỗi NOT NULL khi insert child | FK không được ghi hoặc association read-only nhưng scalar ID chưa gán | Xác định vị trí chịu trách nhiệm ghi các cột FK |
-| Foreign key violation | Cặp khóa cha không tồn tại, sai tenant hoặc thiếu persist parent | Kiểm tra dữ liệu cha, thứ tự/cascade persist, transaction và cặp FK thực tế |
-| `em.find` không tìm thấy customer | Chỉ truyền một phần ID hoặc tạo ID khác kiểu/giá trị | Dùng đầy đủ `CustomerId`; kiểm tra normalize và kiểu cột |
-| Dữ liệu trả về bị nhân bản khi JOIN | Native SQL nối thiếu thành phần hoặc quan hệ sai cardinality | Xem toàn bộ điều kiện JOIN và khóa đích |
-| Lazy loading ngoài context | Association chưa tải khi EM đóng | Fetch/projection dữ liệu cần dùng trong transaction phù hợp |
-| Truy vấn chậm trên bảng lớn | Thiếu composite index, query plan kém hoặc N+1 | Xem SQL thực tế, EXPLAIN và thống kê provider |
-| Khóa chính đổi trong lúc entity đang managed | Application sửa thành phần ID | Coi PK là bất biến; nếu cần thay mã nghiệp vụ, thiết kế lại identity |
-| `@IdClass` mapping lỗi | Field ID class không khớp tên/type field `@Id` | So sánh chính xác field và metadata theo yêu cầu JPA |
+| Provider reports referenced column not found | `referencedColumnName` points to the wrong DB column name on the target entity | Check `@Column` in ID class, DDL, quoting, and naming strategy |
+| FK is written yet links to wrong customer | Missing a component or mismatched column order/pairing | Verify every `name` ↔ `referencedColumnName` pair |
+| Error "repeated column in mapping" | Same column mapped writable in both `@EmbeddedId` and association | Consider `@MapsId` or make association read-only if appropriate |
+| NOT NULL error on child insert | FK not written, or association read-only while scalar ID unassigned | Clarify which mapping owns writes to the FK columns |
+| Foreign key violation | Parent key pair does not exist, wrong tenant, or parent not persisted | Verify parent data, persist order/cascades, transaction, and actual FK pair |
+| `em.find` does not find customer | Passed partial ID or wrong type/unnormalized value | Pass full `CustomerId`; verify normalization and column types |
+| Query results duplicated on JOIN | Native SQL omitted a join column or wrong association cardinality | Inspect all JOIN conditions and target key |
+| Lazy loading outside context | Association not loaded before EM closed | Fetch/project needed data within an active transaction |
+| Slow queries on large tables | Missing composite index, poor query plan, or N+1 | Check real SQL, EXPLAIN, and provider statistics |
+| Primary key changed while entity is managed | Application mutated an ID component | Keep PK immutable; redesign identity if business codes must change |
+| `@IdClass` mapping error | ID class field name/type does not match `@Id` field | Align exact field names and metadata per JPA rules |
 
-### 16.1. Chẩn đoán duplicate column mapping
+### 16.1. Diagnosing Duplicate Column Mapping
 
-Ví dụ sai khi cả field scalar và association đều muốn ghi cùng cột:
+Faulty example where both a scalar field and an association attempt to write the same column:
 
 ```java
 @Column(name = "tenant_id")
@@ -1180,57 +1180,57 @@ private String tenantId;
 private Customer customer;
 ```
 
-Ở đây `tenantId` và `customer` cùng yêu cầu ghi `tenant_id`. Một số provider báo lỗi khi khởi tạo mapping, ví dụ “column is duplicated in mapping”. Cách giải quyết phụ thuộc sở hữu dữ liệu:
+Here `tenantId` and `customer` both claim writes to `tenant_id`. Providers fail at mapping initialization with errors such as "column is duplicated in mapping." Resolution depends on write ownership:
 
-- Nếu muốn entity relation quyết định FK, có thể bỏ field scalar hoặc chuyển scalar thành read-only.
-- Nếu các field ID/scalar là nguồn ghi chính, có thể để toàn bộ join columns của association thành read-only.
-- Nếu association quyết định một phần PK của child, dùng `@MapsId` để biểu diễn derived identity rõ ràng.
+- If the entity association owns the FK, drop the scalar field or mark the scalar field read-only.
+- If ID/scalar fields are the primary write source, mark all join columns on the association read-only.
+- If the association supplies part of the child's PK, use `@MapsId` to express derived identity cleanly.
 
-Đừng sửa bằng cách đánh dấu ngẫu nhiên một trong hai `@JoinColumn` thành read-only trong khi cột còn lại writable. Với khóa ghép, cần xác định **tất cả thành phần có cùng chính sách ghi** theo mapping chính xác của use case.
+Never fix this by randomly marking one `@JoinColumn` read-only while leaving the other writable. For composite keys, ensure **all components share a consistent write policy** matching your use case.
 
-### 16.2. Bật SQL log để nhìn điều kiện JOIN
+### 16.2. Enabling SQL Logging to Inspect JOIN Conditions
 
-Với Hibernate trong môi trường học tập:
+With Hibernate in a learning environment:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Sau đó chạy một query có `JOIN FETCH` và quan sát SQL. Điều cần xem là các mệnh đề:
+Then run a query with `JOIN FETCH` and inspect the SQL. Look for clauses like:
 
 ```sql
 ... ON source.tenant_id = target.tenant_id
    AND source.customer_code = target.customer_code
 ```
 
-Không cần chính xác alias hay cú pháp quote giống nhau; điều quan trọng là provider đang nối **đúng các cặp cột** và dữ liệu trả về thuộc đúng customer.
+Exact aliases and quoting syntax do not matter; what matters is that the provider joins **all matching column pairs** and returns rows for the right customer.
 
-## 17. Bài thực hành: ánh xạ và truy vấn FK hai cột
+## 17. Practice Exercise: Mapping and Querying a Two-Column FK
 
-Tạo một ứng dụng Java SE nhỏ với hai entity `Customer` và `PurchaseOrder` như phần 4–6.
+Build a small Java SE application with `Customer` and `PurchaseOrder` as shown in sections 4–6.
 
-**Bước 1 — Chuẩn bị schema và dữ liệu**
+**Step 1 — Prepare schema and data**
 
-Thêm ba customer:
+Insert three customers:
 
 ```sql
 INSERT INTO customers (tenant_id, customer_code, display_name)
 VALUES
-    ('TENANT-A', 'C001', 'Công ty An'),
-    ('TENANT-A', 'C002', 'Công ty Cường'),
-    ('TENANT-B', 'C001', 'Công ty Bình');
+    ('TENANT-A', 'C001', 'Company An'),
+    ('TENANT-A', 'C002', 'Company Cuong'),
+    ('TENANT-B', 'C001', 'Company Binh');
 ```
 
-Cú pháp multi-row `INSERT` có thể cần điều chỉnh theo database. Quan trọng là tồn tại **hai customer trùng customer_code nhưng khác tenant**.
+Multi-row `INSERT` syntax may require adjustment depending on your database. What matters is having **two customers sharing the same customer_code under different tenants**.
 
-**Bước 2 — Persist đơn hàng đúng tenant**
+**Step 2 — Persist an order under the right tenant**
 
-Lấy `CustomerId("TENANT-A", "C001")`, tạo một `PurchaseOrder` tham chiếu customer đó, persist và commit. Kiểm tra hai cột `tenant_id`, `customer_code` của hàng mới trong `purchase_orders`.
+Look up `CustomerId("TENANT-A", "C001")`, create a `PurchaseOrder` referencing that customer, persist, and commit. Inspect both `tenant_id` and `customer_code` columns on the new row in `purchase_orders`.
 
-**Bước 3 — Kiểm tra truy vấn JPQL**
+**Step 3 — Verify JPQL querying**
 
-Dùng query:
+Run:
 
 ```java
 "select o from PurchaseOrder o " +
@@ -1239,11 +1239,11 @@ Dùng query:
 "and c.id.customerCode = :code"
 ```
 
-Với `tenant = "TENANT-A"` và `code = "C001"`, chỉ đơn hàng của customer thuộc TENANT-A được trả về.
+With `tenant = "TENANT-A"` and `code = "C001"`, only orders belonging to TENANT-A's customer are returned.
 
-**Bước 4 — Quan sát sai sót do thiếu một cột**
+**Step 4 — Observe errors from omitting one column**
 
-Trong một query SQL chỉ để minh họa, thử nối:
+In an illustrative SQL query only, try joining with:
 
 ```sql
 SELECT o.id, c.display_name
@@ -1253,50 +1253,50 @@ JOIN customers c
 WHERE o.customer_code = 'C001';
 ```
 
-So sánh với phép JOIN đủ cả `tenant_id` và `customer_code`. Giải thích vì sao câu SQL sai có thể nhân kết quả hoặc ghép đơn hàng với customer của tenant khác. Không sửa mapping JPA chính để cố tình duy trì lỗi này.
+Compare this against a full JOIN on both `tenant_id` and `customer_code`. Explain why the broken SQL multiplies rows or joins orders to another tenant's customer. Do not alter the main JPA mapping to retain this bug.
 
-**Bước 5 — Kiểm tra FK database**
+**Step 5 — Verify database FK enforcement**
 
-Thử insert một đơn hàng có `(TENANT-A, C999)` trong khi không có customer tương ứng. Database phải từ chối nếu FK được tạo và bật đúng. Thử trường hợp một thành phần null để hiểu vai trò của `NOT NULL`.
+Try inserting an order with `(TENANT-A, C999)` when no matching customer exists. The database must reject it when FKs are enabled. Test a partial-null case to understand the role of `NOT NULL`.
 
-**Bước 6 — Quan sát lazy loading**
+**Step 6 — Observe lazy loading**
 
-Tải nhiều đơn hàng rồi truy cập `getCustomer().getDisplayName()`. Quan sát số câu SQL và thử thay query bằng `JOIN FETCH`.
+Load multiple orders and access `getCustomer().getDisplayName()`. Count the SQL statements, then switch the query to `JOIN FETCH`.
 
-**Bước 7 — Mở rộng derived identity**
+**Step 7 — Extend to derived identity**
 
-Tạo hai bảng `customer_orders` và `order_lines` theo phần 10. Thử mô hình `@MapsId("orderId")`, giải thích tại sao hai cột vừa nằm trong PK của child vừa tham gia FK đến parent.
+Create `customer_orders` and `order_lines` per section 10. Try `@MapsId("orderId")` and explain why both columns sit in the child's PK while participating in the FK to the parent.
 
-**Bước 8 — Ghi nhận bài học**
+**Step 8 — Record observations**
 
-Điền bảng quan sát:
+Fill out the observation table:
 
-| Tình huống | Các cột cần khớp | Kết quả mong đợi |
+| Scenario | Columns That Must Match | Expected Outcome |
 |---|---|---|
-| Order A tham chiếu Customer A/C001 | `TENANT-A` + `C001` | Quan hệ hợp lệ |
-| Order B tham chiếu Customer B/C001 | `TENANT-B` + `C001` | Quan hệ hợp lệ và khác customer trên |
-| Order A chỉ JOIN theo `C001` | Thiếu tenant | Có thể ghép sai hoặc nhân kết quả |
-| FK `TENANT-A` + `C999` | Không có parent | Vi phạm FK |
-| Child dùng FK đồng thời trong PK | `tenant_id` + `order_no` | Nên dùng mapping derived identity hoặc chọn bên ghi rõ ràng |
+| Order A references Customer A/C001 | `TENANT-A` + `C001` | Valid association |
+| Order B references Customer B/C001 | `TENANT-B` + `C001` | Valid association, distinct from customer above |
+| Order A joins only on `C001` | Missing tenant | Can mismatch or multiply rows |
+| FK `TENANT-A` + `C999` | Missing parent | FK violation |
+| Child uses FK inside its own PK | `tenant_id` + `order_no` | Use derived identity mapping or clear single write owner |
 
-Bài thực hành này có thể triển khai trên H2 để học mapping, sau đó kiểm tra trên database thật để hiểu dialect, index và constraint. Các trường hợp trên là **kịch bản thực hành**, không phải khẳng định đã chạy trong một repository cụ thể.
+This exercise can run on H2 to practice mapping, then on a real database to inspect dialects, indexes, and constraints. These are **practice scenarios**, not assertions executed against a specific repository.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-1. Khi customer được định danh bởi `(tenant_id, customer_code)`, tại sao đơn hàng không thể chỉ lưu `customer_code`?
-2. Trong `@JoinColumn(name = "x", referencedColumnName = "y")`, `x` và `y` lần lượt thuộc bảng nào?
-3. `@JoinColumns` biểu diễn hai association riêng hay một association với nhiều cặp cột?
-4. Khi entity đích dùng `@EmbeddedId`, tham số cho `EntityManager.find` phải có dạng gì?
-5. Nếu chuyển entity đích sang `@IdClass`, có cần đổi số lượng `@JoinColumn` ở phía nguồn không?
-6. `mappedBy = "customer"` trong `@OneToMany` nói đến tên cột hay thuộc tính Java?
-7. Tại sao một FK ghép có thể cho phép trạng thái nửa null nếu không có `NOT NULL`?
-8. Khi cột khóa ngoại cũng nằm trong `@EmbeddedId` của child, tại sao provider có thể báo duplicate mapping?
-9. `@MapsId("orderId")` giải quyết điều gì và nó khác `@JoinColumns` ra sao?
-10. Vì sao `@JoinColumns` đúng không thay thế kiểm tra quyền truy cập đa tenant?
-11. Chỉ nhìn `@ManyToOne(fetch = LAZY)` có thể kết luận danh sách 100 order sẽ dùng một SQL không?
-12. Một index trên `(tenant_id, customer_code)` mang lại lợi ích gì cho truy vấn theo tenant và customer code?
+1. When a customer is identified by `(tenant_id, customer_code)`, why can an order not store `customer_code` alone?
+2. In `@JoinColumn(name = "x", referencedColumnName = "y")`, which table does `x` belong to and which does `y` belong to?
+3. Does `@JoinColumns` represent two separate associations or one association with multiple column pairs?
+4. When the target entity uses `@EmbeddedId`, what form must the argument to `EntityManager.find` take?
+5. If the target entity switches to `@IdClass`, does the number of `@JoinColumn` entries on the source side change?
+6. Does `mappedBy = "customer"` in `@OneToMany` refer to a column name or a Java attribute?
+7. Why can a composite FK allow half-null states without `NOT NULL`?
+8. When foreign key columns also live inside the child's `@EmbeddedId`, why can the provider report a duplicate mapping error?
+9. What does `@MapsId("orderId")` solve, and how does it differ from `@JoinColumns`?
+10. Why does a correct `@JoinColumns` mapping not replace multi-tenant access-control checks?
+11. Looking solely at `@ManyToOne(fetch = LAZY)`, can you conclude that listing 100 orders will issue only one SQL statement?
+12. What benefit does an index on `(tenant_id, customer_code)` bring to tenant- and customer-code-scoped queries?
 
-## 19. Tổng kết kiến thức cốt lõi
+## 19. Summary of Core Knowledge
 
 ```text
 Composite PK:
@@ -1319,11 +1319,10 @@ JPA PurchaseOrder:
     })
     Customer customer
 
-Khi FK đồng thời là một phần PK của child:
+When the FK is also part of the child's PK:
     @MapsId(...) + @JoinColumns(...)
-    hoặc chọn một mapping ghi cột và association read-only
-    theo cấu trúc dữ liệu thực tế.
+    or designate one column-writing mapping and a read-only association
+    according to the actual data structure.
 ```
 
-**Nguyên tắc cần ghi nhớ:** `@JoinColumns` dùng để ánh xạ **một khóa ngoại có nhiều thành phần**. Hãy bắt đầu từ ràng buộc `FOREIGN KEY (cột_1, cột_2, ...) REFERENCES bảng_đích(cột_1, cột_2, ...)` trong schema, rồi bảo đảm mỗi `@JoinColumn` ghép đúng **cột nguồn** (`name`) với **cột đích** (`referencedColumnName`). Khi các cột FK trùng với một phần khóa chính của entity con, cần thêm chính sách derived identity/ghi cột rõ ràng để mapping không tranh chấp cùng một cột.
-
+**Principle to remember:** `@JoinColumns` maps **a single multi-component foreign key**. Start from the `FOREIGN KEY (col_1, col_2, ...) REFERENCES target_table(col_1, col_2, ...)` constraint in the schema, then ensure each `@JoinColumn` accurately pairs the **source column** (`name`) with the **target column** (`referencedColumnName`). When FK columns overlap part of the child entity's primary key, add an explicit derived-identity or column-writing policy so mappings never compete over the same column.

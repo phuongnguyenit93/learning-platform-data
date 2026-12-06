@@ -1,51 +1,51 @@
-# ClientSession và điều kiện hỗ trợ giao dịch theo topology
+# `ClientSession` and Topology Requirements for Transactions
 
-## 1. Bài toán: một lệnh ghi thành công chưa đủ cho cả quy trình
+## 1. Problem: One Successful Write Is Not Enough for an Entire Workflow
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java học cách truy cập các mô hình NoSQL gồm document, key-value, wide-column và graph. **MongoDB** lưu document trong collection và cung cấp thao tác nguyên tử trên từng document, đồng thời hỗ trợ **multi-document transaction** khi topology và phiên bản triển khai đáp ứng điều kiện. Bài học thuộc chương **MongoDB căn bản** tập trung vào đối tượng `ClientSession` của MongoDB Java Driver, phạm vi giao dịch và những giới hạn thường bị bỏ qua khi chạy từ máy phát triển đến cluster.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications learn to work with NoSQL models including document, key-value, wide-column, and graph. **MongoDB** stores documents in collections, provides single-document atomic operations, and supports **multi-document transactions** when deployment topology and server versions meet prerequisites. This lesson in **MongoDB Foundations** focuses on the MongoDB Java Driver's `ClientSession`, transaction boundaries, and pitfalls frequently overlooked when moving from local development to clustered environments.
 
-Giả sử dịch vụ đặt hàng cần thực hiện ba thay đổi:
+Suppose an ordering service must perform three updates:
 
-1. Giảm `available` của một sản phẩm trong collection `inventory`.
-2. Tạo một document trong `orders`.
-3. Tạo một sự kiện trong `outbox` để dịch vụ khác cập nhật Redis cache, Cassandra event store hoặc Neo4j graph.
+1. Decrement `available` on a product in `inventory`.
+2. Insert a document in `orders`.
+3. Insert an event in `outbox` so downstream workers update a Redis cache, Cassandra event store, or Neo4j graph.
 
-Nếu mỗi thao tác được gửi thành một lệnh độc lập, tình huống mất kết nối sau bước 1 có thể để lại tồn kho đã trừ nhưng không có đơn hàng. Nếu cả ba thao tác **ở cùng một MongoDB deployment hỗ trợ transaction**, ta có thể nhóm chúng trong một giao dịch để commit hoặc abort như một đơn vị.
+If each operation runs independently, a disconnect after step 1 leaves stock deducted with no corresponding order. When all three operations target **the same transaction-capable MongoDB deployment**, we can group them inside a transaction so they commit or abort as one unit.
 
 ```mermaid
 flowchart TD
-    A[Java service nhận đặt hàng] --> B[ClientSession + transaction]
-    B --> C[Giảm tồn kho có điều kiện]
+    A[Java service receives order] --> B[ClientSession + transaction]
+    B --> C[Conditional stock deduction]
     C --> D[Insert Order]
     D --> E[Insert Outbox event]
-    E --> F{Commit thành công?}
-    F -->|Có| G[Ba thay đổi trở thành một kết quả commit]
-    F -->|Không| H[Abort / phân loại kết quả chưa rõ]
-    G --> I[Worker phát Outbox đến kho khác]
+    E --> F{Commit succeeded?}
+    F -->|Yes| G[All three changes become one committed outcome]
+    F -->|No| H[Abort / classify indeterminate outcome]
+    G --> I[Worker relays Outbox to other stores]
 ```
 
-**Cảnh báo:** transaction MongoDB **không** tự bao trùm Redis, Cassandra, Neo4j, HTTP payment provider hoặc message broker. Outbox là cách ghi lại ý định phát sự kiện **trong transaction MongoDB**, còn việc gửi và tiêu thụ sự kiện cần retry/idempotency riêng.
+**Warning:** MongoDB transactions **do not** extend across Redis, Cassandra, Neo4j, external HTTP payment gateways, or message brokers. An outbox records event intent **inside the MongoDB transaction**, while event delivery and consumption require separate retry and idempotency mechanisms.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `ClientSession` dùng để làm gì và nó khác một transaction đang chạy như thế nào.
-- Phân biệt MongoDB **standalone**, **replica set** và **sharded cluster** về điều kiện hỗ trợ transaction.
-- Dùng MongoDB Sync Java Driver để truyền session vào các lệnh và commit transaction có kiểm soát.
-- Chọn read concern, write concern, read preference và quản lý session theo request.
-- Phân loại các lỗi transaction, đặc biệt tình huống **commit có thể đã thành công nhưng client nhận timeout**.
-- Hiểu phạm vi cấu hình Spring Data MongoDB, giới hạn hiệu năng và cách kiểm thử trên topology thật.
+- Explain what `ClientSession` is for and how it differs from an active transaction.
+- Distinguish MongoDB **standalone**, **replica set**, and **sharded cluster** transaction prerequisites.
+- Use the MongoDB Sync Java Driver to pass sessions into commands and commit transactions cleanly.
+- Configure read concern, write concern, read preference, and per-request session lifecycles.
+- Classify transaction errors, especially when **a commit may have succeeded while the client timed out**.
+- Understand Spring Data MongoDB transaction configuration limits, performance trade-offs, and testing on real topologies.
 
-## 2. Các khái niệm nền tảng
+## 2. Core Concepts
 
-### 2.1. ClientSession là logical session của client
+### 2.1. `ClientSession` Is a Client-Side Logical Session
 
-`ClientSession` là đối tượng Java đại diện một **logical session** để driver nhóm các thao tác có ngữ cảnh phiên làm việc. MongoDB có những khả năng gắn với session như causal consistency, retryable operations và transaction. Tuy nhiên:
+`ClientSession` is a Java object representing a **logical session** used by the driver to group causally or transactionally related operations. MongoDB ties capabilities such as causal consistency, retryable operations, and transactions to sessions. However:
 
-> **Có `ClientSession` không đồng nghĩa có transaction.** Chỉ khi bắt đầu transaction và gửi các lệnh trong session đó, những lệnh phù hợp mới thuộc cùng một giao dịch.
+> **Having a `ClientSession` does not mean you have a transaction.** Only after explicitly starting a transaction and passing the session to eligible commands do those operations belong to the same transaction.
 
-Một session có thể tồn tại mà chưa bắt đầu transaction:
+A session can exist without an active transaction:
 
 ```java
 import com.mongodb.client.ClientSession;
@@ -56,96 +56,96 @@ try (ClientSession session = mongoClient.startSession()) {
     Document product = database.getCollection("products")
         .find(session, new Document("_id", productId))
         .first();
-    // Đây là một thao tác dùng session, chưa phải multi-document transaction.
+    // This operation uses a session, not a multi-document transaction.
 }
 ```
 
-Trong ví dụ, `mongoClient`, `database` và `productId` đã được tạo trong ứng dụng. Session được đóng bằng `try-with-resources` để tránh giữ tài nguyên phiên không cần thiết. Có thể dùng session cho nhiều thao tác tuần tự, nhưng không nên chia sẻ một session cho các request độc lập hoặc cho các luồng concurrent.
+In this snippet, `mongoClient`, `database`, and `productId` already exist in the application. The session is closed via `try-with-resources` to release session state promptly. A session can execute sequential operations, though it must never be shared across independent requests or concurrent threads.
 
-### 2.2. Các thao tác cần tách bạch
+### 2.2. Operations to Keep Separate
 
-| Khái niệm | Đơn vị/ý nghĩa | Khi nào dùng? |
+| Concept | Unit / Meaning | When to Use |
 |---|---|---|
-| Atomic update một document | Một lệnh phù hợp tác động nguyên tử lên một document | Trừ tồn kho bằng filter `available >= 1` và `$inc` |
-| Logical session | Ngữ cảnh của các thao tác liên quan | Causal consistency, transaction, truy vết thứ tự logic |
-| Transaction | Nhóm các thao tác MongoDB được commit/abort cùng nhau theo semantics hỗ trợ | Thay đổi nhiều document/collection cần đồng bộ |
-| Retryable write | Driver có thể thử lại một số lệnh theo điều kiện được hỗ trợ | Xử lý lỗi mạng ngắn hạn trên thao tác phù hợp |
-| Transaction retry | Thử lại phần công việc hoặc commit theo error label | Xung đột ghi hoặc trạng thái commit chưa rõ |
-| Outbox | Ghi record sự kiện cùng business mutation | Đồng bộ các hệ khác theo eventual consistency |
+| Single-document atomic update | One qualifying write acting atomically on one document | Deducting stock with filter `available >= 1` and `$inc` |
+| Logical session | Context linking related operations | Causal consistency, transactions, logical operation tracking |
+| Transaction | Group of MongoDB operations committed/aborted together per supported semantics | Mutating multiple documents/collections that must agree atomically |
+| Retryable write | Driver-level retry of eligible commands under supported conditions | Recovering from brief transient network errors on eligible writes |
+| Transaction retry | Re-running transaction work or commit per driver error labels | Write conflicts or unknown commit outcomes |
+| Outbox | Storing event records alongside business mutations | Synchronizing external stores via eventual consistency |
 
-**Single-document atomicity vẫn rất quan trọng.** Không mở transaction nhiều document chỉ để làm một lệnh `updateOne` có điều kiện vốn đã bảo vệ được một bất biến trên một document. Transaction tăng thời gian giữ tài nguyên, chi phí phối hợp và số trường hợp cần xử lý lỗi.
+**Single-document atomicity remains crucial.** Never open a multi-document transaction just to wrap a single conditional `updateOne` that already enforces the invariant within one document. Transactions hold resources longer, add coordination overhead, and introduce additional failure cases.
 
-### 2.3. Session không phải connection được giữ vĩnh viễn
+### 2.3. A Session Is Not a Permanently Pinned Connection
 
-Một MongoDB Java Driver thường dùng `MongoClient` và **connection pool** để quản lý kết nối. Logical session không nên được hiểu là “một TCP connection riêng mãi mãi”; driver quản lý lựa chọn server/kết nối theo trạng thái và từng thao tác. Transaction có những yêu cầu định tuyến/kết nối riêng do driver thực hiện.
+The MongoDB Java Driver uses `MongoClient` and **connection pools** to manage network sockets. Never think of a logical session as "a dedicated TCP connection kept forever"; the driver manages server selection and connection checkout per operation and state. Transactions follow specific driver-managed routing and pinning rules while active.
 
-Quy tắc ứng dụng: dùng **một `MongoClient` lâu dài được quản lý theo lifecycle**, lấy session ngắn hạn theo tác vụ, truyền session cho mọi lệnh thuộc transaction và đóng session đúng lúc. Không tạo `MongoClient` mới cho mỗi HTTP request.
+Application rule: maintain **one long-lived `MongoClient` tied to the application lifecycle**, acquire short-lived sessions per unit of work, pass the session to every command inside the transaction, and close sessions promptly. Never create a new `MongoClient` per HTTP request.
 
-## 3. Điều kiện hỗ trợ transaction phụ thuộc topology
+## 3. Transaction Support Depends on Topology
 
-Đây là điểm cốt lõi của bài: **cùng một đoạn Java dùng `startTransaction()` có thể chạy trên replica set nhưng thất bại trên MongoDB standalone**.
+This is the core point of the lesson: **the exact same Java code calling `startTransaction()` can succeed against a replica set and fail against standalone MongoDB**.
 
-| Topology | Có hỗ trợ multi-document transaction? | Ý nghĩa thực hành |
+| Topology | Supports Multi-Document Transactions? | Practical Implication |
 |---|---|---|
-| **Standalone `mongod`** | **Không** | Có thể dùng các lệnh atomic trên một document; không kiểm thử transaction nhiều document trên standalone |
-| **Replica set** | **Có**, khi server/driver/feature compatibility phù hợp | Thích hợp cho giao dịch giữa các document/collection trong deployment; có thể chạy single-node replica set để học |
-| **Sharded cluster qua `mongos`** | **Có**, với phiên bản/tính năng hỗ trợ giao dịch phân tán | Có thể có transaction xuyên shard, nhưng thêm phối hợp, giới hạn và chi phí |
-| Managed MongoDB deployment | Phụ thuộc topology, phiên bản, loại dịch vụ và cấu hình thực tế | Xác nhận khả năng transaction được nhà cung cấp hỗ trợ, không suy từ tên thương mại |
+| **Standalone `mongod`** | **No** | Supports single-document atomic commands; cannot test multi-document transactions on standalone |
+| **Replica set** | **Yes**, with compatible server/driver/feature compatibility versions | Supports cross-document/collection transactions in the deployment; single-node replica set works for learning |
+| **Sharded cluster via `mongos`** | **Yes**, on versions/features supporting distributed transactions | Enables cross-shard transactions at higher coordination, constraint, and latency cost |
+| Managed MongoDB deployment | Depends on topology, version, service tier, and actual settings | Verify provider transaction support rather than assuming from product branding |
 
-Lịch sử hỗ trợ: multi-document transaction xuất hiện trên **replica set từ MongoDB 4.0** và **sharded cluster từ MongoDB 4.2**. Các giới hạn/khả năng chi tiết có thể thay đổi theo server version và Feature Compatibility Version (FCV); cần kiểm tra tài liệu khớp chính phiên bản đang vận hành.
+Historical support: multi-document transactions arrived in **MongoDB 4.0 for replica sets** and **MongoDB 4.2 for sharded clusters**. Specific limits and capabilities vary by server version and Feature Compatibility Version (FCV); consult documentation matching your exact version.
 
-### 3.1. Standalone khác single-node replica set
+### 3.1. Standalone vs. Single-Node Replica Set
 
-Hai môi trường đều có thể chạy **một tiến trình `mongod`**, nhưng cấu hình topology khác nhau:
+Both setups may run **a single `mongod` process**, yet their topologies differ:
 
 ```text
 Standalone:
-  mongod chạy không kích hoạt replica set
-  -> Không hỗ trợ multi-document transaction.
+  mongod running without replica set enabled
+  -> Does NOT support multi-document transactions.
 
 Single-node replica set:
-  mongod được cấu hình replSetName
-  replica set đã được khởi tạo (rs.initiate)
-  -> Có thể thực hành transaction với topology replica set.
+  mongod configured with replSetName
+  replica set initialized (rs.initiate)
+  -> Can practice transactions against replica-set topology.
 ```
 
-**Single-node replica set là lựa chọn học tập, không phải thiết kế high availability.** Nó vẫn chỉ có một bản dữ liệu chính. Đừng nhầm “transaction chạy được” với “đã có khả năng chịu mất node hoặc có RPO phù hợp production”.
+**A single-node replica set is for learning, not high availability.** It still has only one primary data copy. Never equate "transactions work" with "tolerates node loss or meets production RPO."
 
-### 3.2. Vì sao sharded cluster phức tạp hơn?
+### 3.2. Why Sharded Clusters Are More Complex
 
-Một transaction trên sharded cluster có thể liên quan nhiều shard. Driver gửi lệnh qua router `mongos` và hệ thống cần điều phối commit theo cơ chế của MongoDB. Chi phí và khả năng xảy ra lỗi tăng theo số shard/bản ghi và thời gian giao dịch.
+A transaction on a sharded cluster can span multiple shards. Drivers route commands through `mongos` routers and MongoDB coordinates distributed commit protocols. Coordination overhead, failure surface, and latency grow with the number of shards, documents, and duration.
 
-Đối với dữ liệu nhiều tenant, thiết kế **shard key**, query filter và phạm vi aggregate sao cho một transaction thường có thể nhắm tới ít shard, nếu phù hợp nghiệp vụ. Nhưng:
+For multi-tenant data, design **shard keys**, query filters, and aggregate boundaries so transactions target as few shards as possible when business logic allows. Still:
 
-- Không coi mọi transaction đều local chỉ vì đã dùng shard key ở một query.
-- Không truy cập trực tiếp từng shard và tự nghĩ rằng Java có một transaction xuyên chúng; dùng topology kết nối được hỗ trợ, thường qua `mongos`.
-- Không giả định mọi thao tác quản trị, tạo collection/index hoặc thay shard key đều được phép trong bất kỳ giao dịch nào; giới hạn phụ thuộc server version, phân vùng và thao tác.
+- Never assume all transactions are single-shard merely because one query filters by shard key.
+- Never connect directly to individual shards thinking Java can span a transaction across them manually; always connect through supported cluster topology, typically `mongos`.
+- Never assume administrative commands, collection/index creation, or shard-key changes are permitted inside arbitrary transactions; restrictions vary by server version, partitioning, and command type.
 
-### 3.3. Replica set và yêu cầu primary
+### 3.3. Replica Sets and the Primary Requirement
 
-Trong transaction MongoDB thông thường, các thao tác cần được định tuyến theo semantics **read preference primary**. Cấu hình read preference để transaction chạy qua secondary có thể không được hỗ trợ. Nếu ứng dụng đang dùng `secondaryPreferred` cho workload đọc thông thường, cần **thiết lập primary ở session/transaction hoặc luồng giao dịch** thay vì sao chép nguyên cấu hình đọc vào transaction.
+Standard MongoDB transactions must route reads under **`primary` read preference semantics**. Configuring a transaction to read from secondaries is generally unsupported. If your application uses `secondaryPreferred` for ordinary reads, **explicitly set primary read preference on the session/transaction or transactional path** instead of inheriting secondary settings.
 
-MongoDB tự quản lý election và replication theo topology. Khi primary đổi trong lúc transaction, client có thể nhận transient error hoặc trạng thái commit chưa xác định; yêu cầu này sẽ được xử lý bằng transaction retry, kiểm tra operation ID và lựa chọn write concern phù hợp.
+MongoDB handles elections and replication automatically per topology. If a primary steps down mid-transaction, clients can encounter transient errors or indeterminate commit outcomes; handle these via transaction retries, `operationId` checks, and appropriate write concerns.
 
-## 4. Kiểm tra topology trước khi kết luận “MongoDB hỗ trợ transaction”
+## 4. Inspecting Topology Before Assuming Transaction Support
 
-Một phép kiểm tra nhanh bằng `mongosh`:
+Quick check in `mongosh`:
 
 ```javascript
 db.adminCommand({ hello: 1 });
 ```
 
-Phản hồi có thể chứa những dấu hiệu:
+Response indicators:
 
-| Dấu hiệu `hello` | Gợi ý topology |
+| `hello` Field | Topology Hint |
 |---|---|
-| `setName` | Kết nối đến một thành viên replica set |
-| `msg: "isdbgrid"` | Kết nối qua router `mongos` của sharded cluster |
-| Không có dấu hiệu replica set hoặc `mongos` | Có thể là standalone; cần kiểm tra cấu hình thực tế |
+| `setName` | Connected to a replica set member |
+| `msg: "isdbgrid"` | Connected via a sharded cluster `mongos` router |
+| Neither replica set nor `mongos` marker | Likely standalone; verify deployment configuration |
 
-Đây là dấu hiệu chẩn đoán ban đầu, **không phải kiểm tra đủ mọi precondition**. Vẫn cần xác nhận cluster đã healthy, phiên bản server/driver hỗ trợ, quyền truy cập, FCV và cách URI phân giải host/replica set. Nếu một công cụ kết nối trực tiếp tới shard member hoặc proxy đặc biệt, việc suy luận từ một response đơn lẻ có thể thiếu ngữ cảnh.
+This provides an initial diagnostic signal, **not a complete readiness check**. Also verify cluster health, compatible server/driver versions, user privileges, FCV, and URI host resolution. Connecting straight to an individual shard member or custom proxy can yield incomplete topology context.
 
-Ví dụ chẩn đoán trong Java:
+Diagnostic snippet in Java:
 
 ```java
 import org.bson.Document;
@@ -166,59 +166,59 @@ if ("isdbgrid".equals(message)) {
 }
 ```
 
-Ví dụ chỉ dùng thông tin topology **không nhạy cảm** để chẩn đoán; không in toàn bộ server config hoặc URI chứa mật khẩu. Nếu user role không được phép chạy command hoặc kết nối lỗi, không tự biến lỗi đó thành kết luận “standalone”.
+Use only **non-sensitive** topology markers for diagnostics; never print full server configs or URIs containing credentials. If user roles prohibit the command or connectivity fails, do not misclassify the failure as "standalone."
 
-### 4.1. Cấu hình môi trường học tập
+### 4.1. Setting Up a Local Learning Environment
 
-Ví dụ lý thuyết cho MongoDB chạy local:
+Conceptual example for running MongoDB locally:
 
 ```bash
-# Khởi động mongod có bật cơ chế replica set trong môi trường local.
+# Start mongod with replica set enabled locally.
 mongod --dbpath /path/to/mongo-data --replSet rs0 --port 27017
 
-# Kết nối bằng mongosh, sau đó khởi tạo nếu chưa cấu hình.
+# Connect with mongosh, then initialize if unconfigured.
 mongosh --port 27017
 ```
 
-Trong phiên `mongosh`:
+Inside `mongosh`:
 
 ```javascript
 rs.initiate();
 rs.status();
 ```
 
-Ứng dụng Java có thể kết nối bằng URI minh họa:
+Java applications can connect via an illustrative URI:
 
 ```text
 mongodb://localhost:27017/?replicaSet=rs0
 ```
 
-**Không chạy `rs.initiate()` lặp trên replica set đã được khởi tạo.** Trong môi trường Docker/Kubernetes, hostname/port được quảng bá trong replica-set configuration phải **được Java app resolve và truy cập được**. Nếu replica set quảng bá `localhost` bên trong container, một client ở container khác có thể không kết nối được dù `mongosh` chạy trong container đó hoạt động. Giải pháp là cấu hình tên host phù hợp topology và kiểm tra discovery; không “sửa” bằng cách tắt replica set rồi kỳ vọng transaction vẫn chạy.
+**Never run `rs.initiate()` repeatedly on an already-initialized replica set.** In Docker/Kubernetes, every hostname/port advertised in replica-set config must be **resolvable and reachable from the Java app**. If a replica set advertises `localhost` inside its container, a Java client in another container will fail to connect even though `mongosh` works inside that container. Configure proper network-reachable hostnames and verify discovery—never "fix" connectivity by disabling replica sets and expecting transactions to keep working.
 
-Môi trường production còn cần authentication, TLS, secret management, monitoring, health check và backup. URI thật không nên hardcode credential hoặc bật logging ở mức làm lộ username/password.
+Production environments also require authentication, TLS, secret management, monitoring, health checks, and backups. Never hardcode credentials in URIs or enable logs that expose usernames/passwords.
 
-## 5. Phạm vi và ngữ nghĩa của transaction MongoDB
+## 5. Scope and Semantics of MongoDB Transactions
 
-Một transaction có thể chứa nhiều thao tác CRUD được hỗ trợ trên các document và collection **thuộc cùng MongoDB deployment**. Trong giới hạn được hỗ trợ, transaction có thể:
+A transaction can combine multiple supported CRUD operations across documents and collections **within the same MongoDB deployment**. Within supported limits, transactions:
 
-- Đọc các document liên quan rồi thực hiện các thay đổi như insert/update/delete.
-- Bảo đảm các thay đổi đã nằm trong transaction được commit cùng nhau hoặc bị abort, thay vì để lộ một phần kết quả đã commit.
-- Phát hiện những tranh chấp theo cơ chế transaction/storage engine, khiến một giao dịch có thể phải abort và thử lại.
-- Dùng read concern và write concern ở **mức transaction** để yêu cầu ngữ nghĩa đọc/ghi phù hợp.
+- Read related documents and apply inserts, updates, or deletes.
+- Ensure included changes commit atomically together or abort without exposing partial states.
+- Detect storage/engine write conflicts, causing a transaction to abort and require retry.
+- Support transaction-level read concern and write concern settings.
 
-Nhưng transaction **không**:
+However, transactions **do not**:
 
-- Tự ngăn tất cả lỗi nghiệp vụ nếu ứng dụng không kiểm tra điều kiện hoặc bất biến.
-- Là khóa phân tán phủ toàn bộ các request và các datastore khác nhau.
-- Tự deduplicate một HTTP request nếu response bị mất rồi người dùng gửi lệnh mới.
-- Đảm bảo các query rất lớn hoặc transaction kéo dài vô hạn không ảnh hưởng đến tài nguyên cluster.
-- Bảo đảm ứng dụng đã gửi email, thanh toán hoặc event broker đúng một lần.
+- Prevent business logic bugs if the application fails to verify preconditions or invariants.
+- Act as a global distributed lock across unrelated requests and external datastores.
+- Deduplicate retried HTTP requests when a lost response causes a user to submit a brand-new call.
+- Protect cluster resources from unbounded queries or long-running transactions.
+- Guarantee exactly-once email delivery, payment charging, or broker publishing.
 
-### 5.1. ACID không thay thế thiết kế ràng buộc nghiệp vụ
+### 5.1. ACID Does Not Replace Business Constraint Design
 
-Ví dụ hai đơn hàng cùng muốn mua sản phẩm `p-42` với tồn kho bằng 1. Một cách sai là hai request cùng đọc `available = 1`, sau đó chỉ insert hai Order khác nhau mà **không cập nhật/kiểm tra cùng một nguồn tồn kho**. Hai transaction có thể cùng chèn hai document Order riêng và không tranh chấp ghi trên tài nguyên chung.
+Suppose two orders try to buy the last unit (`available = 1`) of product `p-42`. A buggy implementation reads `available = 1` in both transactions and then inserts two separate Orders **without conditionally updating the shared inventory record**. Both transactions insert distinct Order documents without conflicting on any shared write resource.
 
-Để ngăn bán quá tồn kho, phải giữ một **điểm điều kiện ghi**:
+To prevent overselling, include a **conditional write guard**:
 
 ```javascript
 db.inventory.updateOne(
@@ -227,54 +227,54 @@ db.inventory.updateOne(
 );
 ```
 
-Trong transaction, nếu điều kiện không khớp thì code cần coi đó là **không thể cấp phát**, abort cả transaction và không tạo Order. Tại mức logic, đây là bảo vệ bất biến, còn transaction là cơ chế kết hợp phép trừ tồn kho với thao tác tạo đơn.
+Inside the transaction, if no document matches, treat it as **insufficient stock**, abort the transaction, and avoid inserting an Order. Logically, the conditional write guards the invariant, while the transaction binds stock deduction to order creation.
 
-### 5.2. Những thao tác thường cần được chuẩn bị ngoài transaction
+### 5.2. Setup Tasks Belonging Outside Transactions
 
-Thực tế triển khai nên **tạo collection, index và validation rules trước** khi xử lý đơn hàng. MongoDB hỗ trợ một số thao tác tạo collection/index trong transaction ở những phiên bản và điều kiện nhất định, nhưng các giới hạn với sharded cluster, catalog changes và lock có thể khác nhau. Không dựa vào việc ứng dụng “tự tạo index ngay giữa transaction đặt hàng”.
+Provision **collections, indexes, and validation rules beforehand**, outside order-processing paths. While MongoDB allows certain collection/index creations in transactions under specific versions and constraints, sharded clusters, catalog locks, and permissions impose limits. Never rely on "auto-creating indexes mid-transaction during an order."
 
-Đối với truy vấn hỗ trợ giao dịch, cần thiết kế index phục vụ filter và update. Ví dụ:
+Create supporting indexes for transactional filters and updates ahead of time:
 
 ```javascript
-// Giả định mỗi sản phẩm có một _id duy nhất.
+// Assuming each product has a unique _id.
 db.inventory.createIndex({ tenantId: 1, sku: 1 }, { unique: true });
 
-// Ngăn một operation ID tạo nhiều outbox event cùng loại.
+// Prevent one operation ID from creating duplicate outbox events of the same type.
 db.outbox.createIndex(
   { tenantId: 1, operationId: 1 },
   { unique: true }
 );
 ```
 
-Unique index cần được đánh giá theo phạm vi business key. Nếu `_id` là mã đơn không có tiền tố tenant, ứng dụng phải có quy tắc đảm bảo không trùng giữa tenant hoặc dùng khóa ghép. Không cho request gửi từ client tự chọn tenant ở query mà chưa kiểm tra quyền.
+Design unique indexes around proper business scopes. If `_id` is an order ID without a tenant prefix, prevent cross-tenant collisions or use composite keys. Never accept client-supplied tenant IDs without authorization.
 
-## 6. Vòng đời ClientSession và transaction trong Java
+## 6. Lifecycle of `ClientSession` and Transactions in Java
 
-Các bước logic:
+Logical flow:
 
 ```text
-1. Tạo MongoClient dùng lâu dài, kết nối topology hợp lệ.
-2. startSession() để có ClientSession riêng của tác vụ.
-3. Bắt đầu transaction với TransactionOptions phù hợp.
-4. Thực thi mọi lệnh thuộc transaction qua cùng ClientSession.
-5. Commit; nếu có lỗi, phân loại giữa abort, retry và unknown commit.
-6. Đóng ClientSession bằng try-with-resources.
+1. Create a long-lived MongoClient connected to a valid topology.
+2. Call startSession() for a task-scoped ClientSession.
+3. Start the transaction with appropriate TransactionOptions.
+4. Pass the same ClientSession to every command in the transaction.
+5. Commit; on errors, classify abort, retry, vs. unknown commit outcome.
+6. Close ClientSession via try-with-resources.
 ```
 
-### 6.1. Phải truyền session vào **mọi** câu lệnh
+### 6.1. Pass `session` to **Every** Statement
 
-Một lỗi phổ biến:
+A frequent bug:
 
 ```java
 try (ClientSession session = mongoClient.startSession()) {
     session.startTransaction();
-    orders.insertOne(session, orderDocument); // Có transaction.
-    outbox.insertOne(eventDocument);           // KHÔNG truyền session!
+    orders.insertOne(session, orderDocument); // Inside transaction.
+    outbox.insertOne(eventDocument);           // Forgot session!
     session.commitTransaction();
 }
 ```
 
-Trong ví dụ, `outbox.insertOne(eventDocument)` là lệnh **ngoài transaction**. Nếu transaction bị abort, outbox event vẫn có thể đã được ghi, gây thông tin “đã tạo đơn” sai. Phiên bản đúng:
+Here, `outbox.insertOne(eventDocument)` runs **outside the transaction**. If the transaction aborts, the outbox event still persists, falsely broadcasting "order created." Fixed version:
 
 ```java
 try (ClientSession session = mongoClient.startSession()) {
@@ -284,8 +284,8 @@ try (ClientSession session = mongoClient.startSession()) {
         outbox.insertOne(session, eventDocument);
         session.commitTransaction();
     } catch (RuntimeException failure) {
-        // Chỉ minh họa đường abort khi transaction chưa commit;
-        // không dùng logic này để kết luận một commit timeout đã thất bại.
+        // Illustrates pre-commit abort only;
+        // never treat a commit timeout as proven rollback.
         if (session.hasActiveTransaction()) {
             session.abortTransaction();
         }
@@ -294,30 +294,30 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ```
 
-Đây là **ví dụ vòng đời cơ bản**, chưa cài đầy đủ chính sách retry/unknown commit. Khi `commitTransaction()` ném lỗi mạng, commit có thể đã thành công; không được tự coi gọi `abortTransaction()` sau đó là bằng chứng đã rollback. Trong production thường ưu tiên convenience API `withTransaction` và xử lý kết quả chưa chắc chắn ở mức command.
+This shows a **basic lifecycle** without full retry or unknown-commit policies. If `commitTransaction()` throws a network error, the commit might have succeeded; calling `abortTransaction()` afterward does not prove rollback. In production, prefer the `withTransaction` convenience API and reconcile ambiguous outcomes.
 
-### 6.2. Không chạy đồng thời nhiều thao tác trên một session
+### 6.2. Never Run Concurrent Operations on One Session
 
-Một `ClientSession` đại diện một ngữ cảnh transaction tuần tự. Đừng chia sẻ session giữa các thread/HTTP request, dùng `parallelStream()` để gọi hàng loạt thao tác trên cùng session hoặc chạy nhiều reactive streams đồng thời trong cùng transaction rồi kỳ vọng driver tự sắp xếp đúng.
+A `ClientSession` represents a sequential transactional context. Never share one session across threads or HTTP requests, invoke `parallelStream()` against one session, or fire concurrent reactive streams inside one transaction expecting the driver to serialize them cleanly.
 
-Điều này đặc biệt cần nhớ với Java:
+Keep this in mind in Java:
 
 ```java
-// KHÔNG áp dụng kiểu này với cùng một ClientSession.
+// NEVER do this with a shared ClientSession.
 productIds.parallelStream().forEach(id -> {
     inventory.updateOne(session, /* filter */, /* update */);
 });
 ```
 
-Đoạn trên là **ví dụ phản mẫu, không phải code hoàn chỉnh để biên dịch**. Thay vào đó, thực hiện tuần tự trong cùng transaction nếu thật sự cần, hoặc tổ chức lại dữ liệu để thao tác theo aggregate/atomic update. Đừng làm transaction rất dài chỉ để cập nhật hàng nghìn document độc lập.
+That is an **anti-pattern, not compilable production code**. Run operations sequentially inside the transaction when genuinely required, or redesign aggregates and single-document updates. Avoid long transactions updating thousands of independent documents.
 
-### 6.3. Một session có thể dùng cho nhiều transaction?
+### 6.3. Can One Session Run Multiple Sequential Transactions?
 
-Session có thể được dùng cho các thao tác hoặc transaction **tuần tự** theo API được hỗ trợ, nhưng mỗi transaction có vòng đời bắt đầu–commit/abort riêng. Không bắt đầu transaction mới khi transaction cũ còn active. Không lưu session vào singleton repository hoặc truyền nó qua message queue: transaction là phần của tương tác driver và topology, không phải token nghiệp vụ có thể lưu lâu dài.
+A session can execute **sequential** operations or transactions under supported APIs, with each transaction owning its own start and commit/abort lifecycle. Never start a new transaction while one is still active. Never store a session inside a singleton repository or serialize it across queues: sessions belong to driver/topology interaction, not long-lived business state.
 
-## 7. Ví dụ Java đầy đủ: tồn kho, đơn hàng và outbox
+## 7. Full Java Example: Inventory, Orders, and Outbox
 
-Giả định hệ thống có ba collection `inventory`, `orders` và `outbox` đã được tạo. `inventory` lưu:
+Suppose `inventory`, `orders`, and `outbox` collections already exist. `inventory` stores:
 
 ```json
 {
@@ -328,9 +328,9 @@ Giả định hệ thống có ba collection `inventory`, `orders` và `outbox` 
 }
 ```
 
-Mỗi HTTP request có một `operationId` ổn định và một `orderId` được xác định **trước khi transaction callback chạy**, tránh tạo ID mới mỗi lần driver thử lại callback.
+Each HTTP request supplies a deterministic `operationId` and `orderId` determined **before the transaction callback executes**, ensuring driver retries do not mint fresh IDs.
 
-### 7.1. Phương thức service dùng `withTransaction`
+### 7.1. Service Method Using `withTransaction`
 
 ```java
 import com.mongodb.ReadConcern;
@@ -369,7 +369,7 @@ final class MongoOrderService {
     }
 
     String placeOrder(PlaceOrderCommand command) {
-        // command và quyền truy cập đã được validate bên ngoài.
+        // command and caller authorization already validated upstream.
         MongoCollection<Document> inventory =
             database.getCollection("inventory");
         MongoCollection<Document> orders =
@@ -420,73 +420,73 @@ final class MongoOrderService {
 }
 ```
 
-**Đọc ví dụ theo đúng phạm vi:**
+**Reading the example within its exact scope:**
 
-- Mọi thao tác ghi đều truyền `session`; cả ba thay đổi thuộc transaction nếu server hỗ trợ.
-- Nếu `reserved.getMatchedCount() != 1`, callback ném một lỗi nghiệp vụ; transaction không được commit một Order mới.
-- `orderId`/`operationId` cố định giúp unique key phát hiện lần gửi trùng; nhưng mã trên **chưa cài đầy đủ replay HTTP response** khi duplicate hoặc commit timeout.
-- Collection `orders` và `outbox` cần khóa/unique index đúng logic. Trong ví dụ `_id` phải duy nhất trên từng collection; ứng dụng cần chuẩn hóa ID có tenant scope để tránh va chạm.
-- `withTransaction` có thể **gọi lại callback** khi gặp lỗi transient phù hợp; không sinh ID khác nhau, gọi thanh toán, gửi email hoặc thực hiện thao tác Redis bên trong callback.
-- Nếu thao tác với một sản phẩm đang bị tranh chấp, có thể xảy ra write conflict/abort; phải đo latency và xử lý retry có giới hạn.
+- Every write passes `session`; all three mutations belong to the transaction on supported servers.
+- If `reserved.getMatchedCount() != 1`, the callback throws a domain exception, preventing an Order from committing.
+- Fixed `orderId`/`operationId` enables unique indexes to catch duplicate requests, though this snippet **does not yet implement full HTTP response replay** on duplicates or commit timeouts.
+- `orders` and `outbox` need properly scoped unique keys/indexes. Here `_id` must be unique per collection; scope IDs with tenant prefixes to avoid cross-tenant collisions.
+- `withTransaction` may **re-invoke the callback** on eligible transient errors; never generate fresh IDs, charge payments, send emails, or update Redis inside the callback.
+- Hot products under heavy contention may experience write conflicts/aborts; measure latency and enforce bounded retries.
 
-### 7.2. Trách nhiệm tầng API sau transaction
+### 7.2. API Layer Responsibility Around Transactions
 
 ```text
 HTTP request (tenant, operationId, payload)
     |
     v
-Xác thực, kiểm tra fingerprint + idempotency
+Authenticate, validate fingerprint + idempotency
     |
     v
-placeOrder() trong MongoDB transaction
+placeOrder() inside MongoDB transaction
     |
-    +-- commit được xác nhận  --> trả orderId, ghi nhận receipt
+    +-- commit confirmed       --> return orderId, record receipt
     |
-    +-- không đủ tồn kho     --> phản hồi lỗi nghiệp vụ
+    +-- out of stock           --> return business error
     |
-    +-- duplicate ID/key    --> đọc operation hiện có và đối chiếu
+    +-- duplicate ID/key       --> read existing operation and compare
     |
-    +-- timeout/commit chưa rõ --> tra cứu theo operationId
+    +-- timeout/commit unknown --> reconcile by operationId
 ```
 
-Để replay kết quả nguyên vẹn qua nhiều lần retry HTTP, có thể đưa **receipt** (fingerprint, status, resource ID) vào cùng transaction thay vì chỉ outbox event, hoặc dùng business document có unique operationId đủ để tra cứu. Không lấy `MongoOrderService` trên làm hệ thống thanh toán exactly-once hoàn chỉnh.
+To replay identical responses across HTTP retries, include a **receipt** (fingerprint, status, resource ID) inside the same transaction alongside the outbox event, or use a business record with a queryable unique `operationId`. Never mistake `MongoOrderService` above for a complete exactly-once payment system.
 
-### 7.3. Kiểm tra transaction thực sự abort
+### 7.3. Verifying That Transactions Truly Abort
 
-Trong test với một môi trường replica set:
+In integration tests against a replica set:
 
-1. Ghi `inventory.available = 0` cho sản phẩm.
-2. Gọi `placeOrder`, kỳ vọng `OutOfStockException`.
-3. Kiểm tra **không có** Order mới và **không có** Outbox event cho operation.
-4. Đổi `available = 1`, gọi với operation ID mới, kỳ vọng Order và Outbox được tạo đồng thời.
-5. Thử trùng `operationId` và kiểm tra unique constraint/logic replay; không để tồn kho bị trừ thêm lần nữa.
+1. Seed `inventory.available = 0` for the product.
+2. Invoke `placeOrder` and expect `OutOfStockException`.
+3. Assert **no** new Order and **no** Outbox event exist for that operation.
+4. Set `available = 1`, invoke with a fresh `operationId`, and verify both Order and Outbox appear together.
+5. Replay with the same `operationId` and verify unique constraint/replay logic without deducting stock a second time.
 
-Khi câu lệnh thứ hai/ba trong transaction thất bại (ví dụ lỗi duplicate key), **lần update đầu phải được rollback**. Nếu outbox vẫn tồn tại sau khi transaction lỗi, cần kiểm tra xem có quên truyền session cho một lệnh hay không.
+When the second or third statement inside a transaction fails (e.g., duplicate key), **the first update must roll back**. If an outbox record still exists after an aborted transaction, check whether you forgot to pass `session` to one statement.
 
-## 8. Read concern, write concern và read preference trong transaction
+## 8. Read Concern, Write Concern, and Read Preference in Transactions
 
-Ba cấu hình này phục vụ **ba mục đích khác nhau**:
+These three settings serve **three distinct roles**:
 
-| Cấu hình | Hỏi điều gì? | Ví dụ |
+| Setting | Question Asked | Example |
 |---|---|---|
-| `readConcern` | Những phiên bản dữ liệu nào được transaction phép đọc quan sát? | `SNAPSHOT` |
-| `writeConcern` | Điều kiện xác nhận/độ bền ghi và commit là gì? | `MAJORITY` |
-| `readPreference` | Driver định tuyến đọc đến loại thành viên nào? | `primary` trong transaction |
+| `readConcern` | Which versions of data may reads inside the transaction observe? | `SNAPSHOT` |
+| `writeConcern` | What acknowledgement/durability is required for writes and commit? | `MAJORITY` |
+| `readPreference` | Which replica member type receives reads? | `primary` inside transactions |
 
-### 8.1. Read concern `SNAPSHOT`
+### 8.1. `SNAPSHOT` Read Concern
 
-`ReadConcern.SNAPSHOT` nhằm cung cấp một cách nhìn nhất quán theo snapshot cho các thao tác được hỗ trợ trong transaction. Khi kết hợp với commit write concern phù hợp (thường `majority`), bảo đảm về dữ liệu majority-committed của snapshot được xác định rõ hơn theo semantics MongoDB.
+`ReadConcern.SNAPSHOT` provides a consistent snapshot view across supported operations in a transaction. When paired with an appropriate commit write concern (typically `majority`), snapshot data reflects majority-committed state per MongoDB semantics.
 
-Nhưng:
+However:
 
-- Snapshot **trong một transaction** không tự là snapshot xuyên hai HTTP request khác nhau.
-- Một transaction có snapshot không tự loại bỏ tất cả **write skew** hoặc xung đột logic nếu hai writer thay đổi những document độc lập và không có constraint chung.
-- Thực hiện query trên một collection, kết thúc transaction, rồi mở transaction mới có thể quan sát một trạng thái mới.
-- Transaction không làm dữ liệu ở Redis/Cassandra/Neo4j có cùng snapshot với MongoDB.
+- A snapshot **within one transaction** does not span two separate HTTP requests.
+- Snapshot isolation alone does not eliminate all **write skew** or logical conflicts if two writers modify disjoint documents without a shared constraint.
+- Querying a collection, ending the transaction, and opening a second transaction can observe newer state.
+- Transactions do not align snapshots across MongoDB, Redis, Cassandra, or Neo4j.
 
-### 8.2. Write concern `MAJORITY` ở mức commit
+### 8.2. `MAJORITY` Write Concern at Commit
 
-Với transaction, đặt write concern ở **transaction options**, không gắn một write concern khác cho từng lệnh bên trong rồi kỳ vọng mọi lệnh dùng mức riêng. Ví dụ:
+For transactions, specify write concern on **`TransactionOptions`** rather than overriding individual statements inside the transaction expecting independent ACKs:
 
 ```java
 TransactionOptions options = TransactionOptions.builder()
@@ -496,133 +496,133 @@ TransactionOptions options = TransactionOptions.builder()
     .build();
 ```
 
-Mức `majority` có ý nghĩa lớn đối với độ bền của commit khi replica set failover, nhưng không thay thế backup, idempotency, transaction error handling hoặc phục hồi sau thao tác xóa nhầm đã được nhân bản. Hành vi chi tiết còn liên quan topology, journaling và phiên bản.
+`majority` improves commit durability across replica-set failovers, yet it does not replace backups, idempotency, transaction error handling, or recovery from replicated accidental deletes. Exact semantics also involve topology, journaling, and server versions.
 
-Nếu lựa chọn `w:1` hoặc một cấu hình khác cho commit, cần đánh giá rõ rủi ro sau failover/rollback, không chỉ thấy độ trễ thấp hơn rồi coi mọi kết quả đã được xác nhận là bất biến.
+If choosing `w:1` or another commit concern, evaluate failover rollback risks carefully rather than assuming lower latency implies unconditional durability.
 
-### 8.3. Causal consistency của session không phải transaction
+### 8.3. Causal Sessions Are Not Transactions
 
-Một logical session có thể hỗ trợ **causally consistent operations** khi cấu hình/thực thi đáp ứng điều kiện, hữu ích cho một số bảo đảm thứ tự như read-your-writes. Với MongoDB, các bảo đảm nhân quả thường cần kết hợp read concern `majority` và write concern `majority` theo semantics được tài liệu hóa.
+A logical session can provide **causally consistent operations** when configured properly, supporting guarantees such as read-your-writes. In MongoDB, causal guarantees typically pair `readConcern: "majority"` with `writeConcern: "majority"` per documented semantics.
 
-Điều đó khác với snapshot isolation: **causal consistency không đóng băng cả tập dữ liệu** và không tự biến các thao tác lẻ thành một multi-document transaction. Chọn kỹ yêu cầu: chỉ cần nhìn thấy lần ghi trước, cần đọc nhất quán trong một transaction, hay cần phục hồi qua crash/region failure.
+This differs from snapshot isolation: **causal consistency does not freeze an entire dataset** and does not combine independent writes into an atomic multi-document transaction. Choose based on exact needs: observing your own prior write, reading a consistent snapshot across queries, or surviving crashes and region failures.
 
-## 9. Lỗi transaction và retry: không xử lý như một lỗi CRUD bình thường
+## 9. Transaction Errors and Retries: Not Ordinary CRUD Errors
 
-Trong hệ phân tán, một exception khi thực hiện transaction có thể xuất phát từ:
+In distributed deployments, a transaction exception can stem from:
 
-- **Lỗi nghiệp vụ xác định:** không đủ tồn kho, ID đã tồn tại, dữ liệu vi phạm constraint.
-- **Tranh chấp dữ liệu:** write conflict hoặc transaction phải abort vì snapshot không còn phù hợp với một số thao tác ghi.
-- **Lỗi hạ tầng tạm thời:** network reset, primary step-down, election, lựa chọn server thất bại.
-- **Commit không xác định kết quả:** server có thể đã commit nhưng response hoặc ACK bị mất.
-- **Lỗi cấu hình/topology:** standalone, không đủ quyền, transaction option không được hỗ trợ, cluster không sẵn sàng.
+- **Deterministic business errors:** out of stock, duplicate ID, constraint violation.
+- **Data contention:** write conflicts or snapshot conflicts forcing abort and retry.
+- **Transient infrastructure errors:** network resets, primary step-downs, elections, server selection failures.
+- **Ambiguous commit results:** server may have committed while the response or ACK was lost.
+- **Configuration/topology errors:** standalone server, missing permissions, unsupported transaction options, unhealthy cluster.
 
-Mỗi loại yêu cầu chính sách khác nhau. **Không viết `catch (Exception e) { retry(); }` cho mọi trường hợp.**
+Each requires a distinct policy. **Never write `catch (Exception e) { retry(); }` everywhere.**
 
-### 9.1. Hai error label đặc biệt
+### 9.1. Two Special Error Labels
 
-MongoDB Driver có cơ chế **error labels** để hỗ trợ transaction error handling. Hai nhãn cần nhận diện:
+The MongoDB Driver attaches **error labels** to aid transaction error handling. Two key labels:
 
-| Error label | Ý nghĩa ở mức khái niệm | Hướng xử lý |
+| Error Label | Conceptual Meaning | Handling |
 |---|---|---|
-| `TransientTransactionError` | Có lỗi transient trong quá trình transaction, giao dịch có thể cần thực hiện lại | Thử lại **toàn transaction** nếu idempotency/side effects/timeout budget cho phép |
-| `UnknownTransactionCommitResult` | Kết quả của thao tác commit chưa rõ | Thử lại **commit của cùng transaction** theo protocol driver hoặc đối chiếu bằng operation ID; không tự chạy một lệnh nghiệp vụ mới |
+| `TransientTransactionError` | Transient failure occurred during the transaction; transaction can be retried | Retry **the entire transaction** if idempotency, side effects, and timeout budgets permit |
+| `UnknownTransactionCommitResult` | Outcome of the commit operation is uncertain | Retry **committing the same transaction** per driver protocol or reconcile by `operationId`; do not submit a fresh business command |
 
-**Điểm phân biệt cốt lõi:** retry toàn bộ callback và retry commit là **hai thao tác khác nhau**. Nếu commit thành công nhưng mất response, chạy lại callback như một yêu cầu tạo đơn hoàn toàn mới có thể tạo tác dụng kép nếu business identity không ổn định.
+**Crucial distinction:** retrying the entire callback and retrying commit are **two different actions**. If commit succeeded and only the response dropped, re-running the callback as a brand-new order request can duplicate business effects if identity is not deterministic.
 
-Ví dụ đọc label của một ngoại lệ:
+Inspecting labels in Java:
 
 ```java
 import com.mongodb.MongoException;
 
 void inspectTransactionFailure(MongoException error) {
     if (error.hasErrorLabel("UnknownTransactionCommitResult")) {
-        // Không kết luận giao dịch đã abort.
-        // Theo cơ chế driver, retry commit hoặc tra operation ID.
+        // Do not assume transaction aborted.
+        // Per driver protocol, retry commit or look up operationId.
     } else if (error.hasErrorLabel("TransientTransactionError")) {
-        // Cân nhắc retry toàn transaction theo giới hạn đã định.
+        // Consider retrying full transaction within defined budget.
     } else {
-        // Phân loại lỗi nghiệp vụ, quyền, schema hoặc lỗi hệ thống khác.
+        // Classify business, permission, schema, or system error.
     }
 }
 ```
 
-Nhãn lỗi là một **tín hiệu để phân loại**, không có nghĩa cứ gắn nhãn nào cũng được phép retry không giới hạn. Cần theo tài liệu driver/server khớp phiên bản và xử lý đúng loại exception trong stack Java của ứng dụng.
+Error labels are **classification signals**, not blank checks for infinite retries. Follow driver/server docs for your exact version and handle exception wrapping cleanly in your Java stack.
 
-### 9.2. Convenience API `withTransaction` làm gì?
+### 9.2. What Does the `withTransaction` Convenience API Do?
 
-Trong Sync Java Driver, `ClientSession.withTransaction(...)` hỗ trợ vòng đời transaction và xử lý một số lỗi transient/unknown commit theo protocol của driver. Nó giúp tránh tự viết sai các vòng retry phức tạp, nhưng **callback có thể chạy nhiều lần**.
+In the Sync Java Driver, `ClientSession.withTransaction(...)` manages transaction lifecycles and retries eligible transient and unknown-commit errors per driver protocol. It prevents buggy hand-rolled retry loops, though **your callback may run multiple times**.
 
-Do đó, callback phải:
+Therefore, callbacks must:
 
-1. Chỉ thực hiện các lệnh MongoDB phù hợp trong **cùng session**.
-2. Không tạo side effect bên ngoài như gửi email, gọi HTTP thanh toán hoặc cập nhật Redis.
-3. Giữ business ID/operation ID **ổn định** qua mọi lần callback được thử lại.
-4. Ném lỗi để abort khi bất biến nghiệp vụ không đạt; không nuốt exception rồi trả thành công.
-5. Tránh đọc một nguồn không ổn định ở ngoài transaction rồi giả định dữ liệu đó nằm cùng snapshot.
+1. Execute only eligible MongoDB commands using **the same session**.
+2. Avoid external side effects such as sending emails, calling HTTP payment APIs, or mutating Redis.
+3. Keep business IDs and `operationId` **identical** across callback retries.
+4. Throw exceptions to abort when business invariants fail; never swallow errors and return success.
+5. Avoid reading unstable external state outside the transaction assuming it shares the snapshot.
 
-Một lưu ý quan trọng: `withTransaction` **không** biến callback bất kỳ thành idempotent end-to-end. Nếu callback tạo một timestamp/ID mới mỗi lần gọi, phản hồi HTTP sau cùng có thể không tương ứng với ID đã dùng ở một tác dụng phụ trước đó. Tạo command identity và dữ liệu cần giữ ổn định trước khi vào callback.
+Note carefully: `withTransaction` **does not** automatically make arbitrary callbacks end-to-end idempotent. If a callback mints a fresh timestamp or ID on each attempt, the final HTTP response may diverge from an earlier side effect. Pre-allocate command identity and deterministic payloads before entering the callback.
 
-### 9.3. Manual transaction khi cần kiểm soát riêng
+### 9.3. Manual Transactions When Explicit Control Is Required
 
-Có những tình huống cần dùng `startTransaction`, `commitTransaction` và `abortTransaction` trực tiếp, ví dụ framework xây một transaction abstraction. Khi đó:
+Frameworks building custom transaction abstractions may invoke `startTransaction`, `commitTransaction`, and `abortTransaction` directly:
 
 ```text
 BEGIN
-  Chạy các lệnh trong session.
-  Nếu có lỗi pre-commit -> abort theo semantics hỗ trợ.
-  Nếu có TransientTransactionError -> retry toàn transaction có giới hạn.
-  Nếu commit có UnknownTransactionCommitResult ->
-      retry commit đúng protocol, không tự coi transaction thất bại.
-  Nếu commit được xác nhận -> trả kết quả.
+  Execute statements with session.
+  If pre-commit error -> abort per supported semantics.
+  If TransientTransactionError -> retry full transaction with bounds.
+  If commit throws UnknownTransactionCommitResult ->
+      retry commit per protocol; do not assume failure.
+  If commit acknowledged -> return result.
 END
 ```
 
-Đừng cố tự khôi phục một transaction đã mất session hoặc đã bị hủy bằng cách gửi lại lệnh commit từ một session mới bất kỳ. Commit retry phải tuân theo nhận dạng transaction và session của driver; nếu session cũ không còn khả dụng, dùng **operation ID/receipt** để kiểm tra tác dụng đã xảy ra.
+Never try to recover a lost or aborted session by firing `commitTransaction` on a fresh session. Commit retries belong to the active driver session/transaction; if the session is gone, query **`operationId`/receipt** to verify whether changes took effect.
 
-### 9.4. Timeout và write concern không phải “bằng chứng chưa ghi”
+### 9.4. Timeouts and Write Concerns Are Not "Proof of Rollback"
 
-Giả sử:
+Suppose:
 
 ```text
-T1  Java gửi commitTransaction().
-T2  MongoDB primary chấp nhận commit.
-T3  Phản hồi bị mất do network reset.
-T4  Java nhận timeout.
+T1  Java sends commitTransaction().
+T2  MongoDB primary accepts commit.
+T3  Response drops due to network reset.
+T4  Java receives timeout.
 ```
 
-Tại T4, lệnh có thể đã được commit. **Không** mở session mới, tạo `orderId` mới và chạy lại toàn bộ quy trình như thể đơn chưa từng được tạo. Thiết kế đúng:
+At T4, the transaction may already be committed. **Never** open a new session, generate a new `orderId`, and re-execute the workflow as if no order existed. Proper design:
 
-- Giữ một `operationId` ổn định cho lệnh nghiệp vụ.
-- Có unique key hoặc receipt phù hợp trong MongoDB.
-- Khi kết quả commit không rõ, tra cứu theo operation ID với chính sách đọc nhất quán thích hợp.
-- Nếu không thấy dữ liệu, không vội kết luận thất bại nếu môi trường có failover/replica lag; áp dụng quy trình retry/reconciliation và thời hạn rõ ràng.
+- Maintain a stable `operationId` per business command.
+- Keep a unique key or receipt inside MongoDB.
+- When commit outcome is unknown, query by `operationId` with an appropriate read consistency policy.
+- If absent, do not jump to declaring failure during failovers or replica lag; apply bounded retry/reconciliation workflows and explicit deadlines.
 
-Transaction là **cơ chế nguyên tử trong database**, còn idempotency key là cách nhận diện **một ý định nghiệp vụ qua nhiều lần HTTP gọi lại**. Hai cơ chế bổ sung nhau.
+**Transactions enforce database atomicity, whereas idempotency keys recognize one business intent across repeated HTTP retries.** The two complement each other.
 
-### 9.5. Retry budget, backoff và lỗi không nên retry
+### 9.5. Retry Budgets, Backoff, and Non-Retryable Errors
 
-Một chính sách thực tế cần tổng thời gian xử lý, số lần thử và giới hạn tài nguyên. Có thể dùng retry có backoff/jitter ở tầng thích hợp khi lỗi được phân loại transient, nhưng không retry vô hạn:
+Practical policies enforce overall deadlines, attempt limits, and resource caps. Backoff with jitter works for classified transient errors, never endlessly:
 
-| Tình huống | Có nên retry transaction? | Lý do |
+| Situation | Should You Retry Transaction? | Rationale |
 |---|---|---|
-| `TransientTransactionError` | Có thể, theo protocol và budget | Xung đột/điều kiện tạm thời |
-| `UnknownTransactionCommitResult` | Retry commit hoặc xác minh outcome | Không biết commit có thành công không |
-| Không đủ tồn kho | Không cùng lệnh một cách mù quáng | Lỗi nghiệp vụ; cần thay đổi điều kiện/yêu cầu |
-| Duplicate key của `operationId` | Không tạo orderId mới để vượt qua | Có thể request đã thực hiện trước |
-| Standalone không hỗ trợ transaction | Không | Phải sửa topology/cấu hình |
-| Permission denied | Không | Cần quyền hợp lệ, không phải retry |
-| Lỗi schema/validation | Không | Đầu vào hoặc code phải sửa |
-| Quá giới hạn transaction/dung lượng cache | Không retry vô hạn | Cần giảm scope hoặc thiết kế lại transaction |
+| `TransientTransactionError` | Yes, per protocol and budget | Temporary conflict or transient fault |
+| `UnknownTransactionCommitResult` | Retry commit or verify outcome | Unknown whether commit succeeded |
+| Out of stock | Never blindly with same request | Business precondition failed; state/input must change |
+| Duplicate key on `operationId` | Never mint new `orderId` to bypass | Original request likely succeeded earlier |
+| Standalone lacks transaction support | No | Topology/configuration must be fixed |
+| Permission denied | No | Requires valid privileges, not retries |
+| Schema/validation error | No | Bad input or code must be fixed |
+| Exceeded transaction time/cache limits | Never infinitely | Shrink scope or redesign workflow |
 
-Nếu thao tác nhiều bước có thể mất hàng phút, thay vì kéo dài transaction đến khi user chờ hết HTTP timeout, nên tách thành command có ID và workflow bất đồng bộ.
+If multi-step workflows take minutes, do not hold a MongoDB transaction open across HTTP timeouts—split into durable commands with IDs and asynchronous workflows.
 
-## 10. Spring Data MongoDB và `@Transactional`
+## 10. Spring Data MongoDB and `@Transactional`
 
-Spring Data MongoDB cung cấp abstraction để dùng transaction, nhưng **không làm mất yêu cầu topology**. Một ứng dụng chạy bằng `MongoTemplate` hoặc repository vẫn không thể thực hiện MongoDB multi-document transaction trên standalone chỉ vì đã thêm `@Transactional`.
+Spring Data MongoDB provides transaction abstractions, yet **never eliminates topology requirements**. An app using `MongoTemplate` or repositories still cannot run multi-document transactions on standalone MongoDB merely by adding `@Transactional`.
 
-### 10.1. Cấu hình transaction manager (imperative/synchronous)
+### 10.1. Configuring Transaction Manager (Imperative / Synchronous)
 
-Ví dụ Spring Boot sử dụng MongoDB driver synchronous:
+Spring Boot example with synchronous MongoDB driver:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -641,9 +641,9 @@ class MongoTransactionConfiguration {
 }
 ```
 
-Khi transaction manager được chọn, Spring Data có thể gắn `ClientSession` với transaction context để các thao tác `MongoTemplate` tham gia cùng transaction. Phải chắc chắn các repository/template sử dụng **cùng MongoDB transaction manager và MongoDB deployment**.
+With the transaction manager registered, Spring Data binds `ClientSession` to the transaction context so `MongoTemplate` operations participate together. Ensure all templates/repositories target **the same MongoDB transaction manager and deployment**.
 
-Ví dụ service:
+Service example:
 
 ```java
 import com.mongodb.client.result.UpdateResult;
@@ -691,25 +691,25 @@ class SpringOrderService {
 }
 ```
 
-Ví dụ giả định `MongoTransactionManager` đã được khai báo, method `place` được gọi qua Spring-managed proxy, các collection/index tồn tại và code xử lý duplicate/timeout ở lớp ngoài. `OutOfStockException` là runtime exception đã được định nghĩa ở phần ví dụ Java trước; Spring transaction mặc định rollback khi runtime exception được ném qua boundary.
+This assumes `MongoTransactionManager` is configured, `place` is invoked through the Spring proxy, collections/indexes exist, and outer layers handle duplicates/timeouts. `OutOfStockException` is the runtime exception defined earlier; Spring transactions roll back by default when runtime exceptions cross the proxy boundary.
 
-### 10.2. Các bẫy khi dùng Spring transaction
+### 10.2. Pitfalls with Spring Transactions
 
-- **Self-invocation:** một method trong cùng bean tự gọi method gắn `@Transactional` có thể không đi qua proxy theo cơ chế Spring proxy mặc định; transaction có thể không được kích hoạt như mong muốn.
-- **Sai transaction manager:** nếu có nhiều datasource/manager, phải chỉ rõ manager cho MongoDB, không dùng nhầm manager của JDBC.
-- **Trộn driver trực tiếp với template:** nếu dùng `MongoClient` raw mà không truyền session đang được Spring transaction quản lý, thao tác đó có thể đứng ngoài transaction.
-- **Swallow exception:** bắt lỗi rồi trả kết quả bình thường có thể làm transaction được commit với trạng thái nghiệp vụ chưa đầy đủ.
-- **Rollback rules:** lỗi checked exception và custom rollback policy có thể không được xử lý giống runtime exception; xác định `rollbackFor` nếu thật sự cần.
-- **Async/thread boundary:** logic trên thread khác không mặc nhiên thừa hưởng transaction context imperative của thread hiện tại.
-- **Truy vấn qua kho khác:** `@Transactional` của MongoDB không tự đồng bộ commit với Redis, Cassandra hoặc Neo4j.
+- **Self-invocation:** a method inside the same bean calling another `@Transactional` method bypasses Spring's default proxy, skipping transaction creation.
+- **Wrong transaction manager:** in multi-datasource apps, specify the MongoDB manager explicitly instead of defaulting to a JDBC manager.
+- **Mixing raw driver with template:** calling raw `MongoClient` without retrieving Spring's bound session runs outside the transaction.
+- **Swallowing exceptions:** catching failures and returning normally can commit incomplete business state.
+- **Rollback rules:** checked exceptions and custom rollback rules behave differently from runtime exceptions; configure `rollbackFor` explicitly when needed.
+- **Async/thread boundaries:** work spawned on another thread does not inherit the current thread-local imperative transaction context.
+- **Cross-store calls:** MongoDB `@Transactional` never rolls back Redis, Cassandra, or Neo4j writes.
 
-Với code có outbox, ghi record sự kiện qua **cùng template/database/transaction** rồi để publisher chạy **sau commit** bằng một worker riêng. Đừng gửi event đến message broker ngay trong method và kỳ vọng broker tự rollback khi MongoDB abort.
+For outbox patterns, write event records via **the same template/database/transaction** and let a separate worker publish **after commit**. Never publish directly to a message broker mid-method expecting the broker to roll back if MongoDB aborts.
 
-### 10.3. Reactive MongoDB dùng transaction context khác
+### 10.3. Reactive MongoDB Uses a Different Transaction Context
 
-Ứng dụng Reactive MongoDB có thể dùng `ReactiveMongoTransactionManager` với `ReactiveMongoDatabaseFactory`. Transaction/session được truyền qua **Reactor context** của reactive pipeline, khác với binding thread-local của mô hình imperative.
+Reactive MongoDB apps use `ReactiveMongoTransactionManager` with `ReactiveMongoDatabaseFactory`. Session/transaction state flows through the **Reactor context** of the reactive pipeline rather than thread-local imperative bindings.
 
-Một cấu hình khái niệm:
+Conceptual configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -727,134 +727,134 @@ class ReactiveMongoTxConfiguration {
 }
 ```
 
-Nếu dùng reactive stack:
+When using the reactive stack:
 
-- Không tự gọi `subscribe()` trong giữa business pipeline rồi kỳ vọng các thao tác ngoài luồng đó tham gia cùng transaction.
-- Không trộn mã blocking/sync một cách tùy tiện với reactive session.
-- Không chạy song song nhiều database operations trong cùng MongoDB transaction/session khi driver không hỗ trợ.
-- Kiểm tra method có được subscribe trong transaction boundary hay không; tạo publisher nhưng không subscribe chưa thực thi thao tác.
+- Never call `.subscribe()` mid-pipeline expecting detached streams to join the transaction.
+- Never mix blocking/sync calls recklessly with reactive sessions.
+- Never execute concurrent DB operations inside one MongoDB transaction/session where unsupported by the driver.
+- Ensure publishers are actually subscribed inside the transaction boundary; unsubscribed publishers execute nothing.
 
-**Chọn một mô hình thực thi nhất quán** theo framework/driver, kiểm thử trên replica set và xác nhận transaction commit/abort bằng trạng thái database thật.
+**Pick one consistent execution model** per stack, test on a replica set, and verify commit/abort via actual database state.
 
-## 11. Đánh đổi hiệu năng và giới hạn vận hành
+## 11. Performance Trade-offs and Operational Limits
 
-Transaction nhiều document giúp biểu diễn một bất biến nhưng **không miễn phí**. Các tác động có thể gồm:
+Multi-document transactions enforce cross-document invariants, yet **they are not free**. Potential impacts include:
 
-- Giữ snapshot/tài nguyên lâu hơn, làm tăng áp lực memory/cache và thời gian xử lý dữ liệu.
-- Tăng nguy cơ write conflict khi nhiều request sửa cùng document nóng.
-- Giữ hoặc phải chờ lock trong một số thao tác, khiến tail latency tăng.
-- Tăng chi phí điều phối khi transaction trải nhiều shard trong sharded cluster.
-- Tăng dữ liệu transaction cần ghi, replicate hoặc commit, đặc biệt khi thay đổi nhiều document.
-- Tạo trạng thái chưa rõ sau failover/timeout, khiến ứng dụng phải tra cứu và retry.
+- Holding snapshots and resources longer, raising memory/cache pressure and execution overhead.
+- Higher write-conflict rates when concurrent requests update hot documents.
+- Lock acquisition/waiting during operations, elevating tail latency.
+- Distributed coordination costs when touching multiple shards in sharded clusters.
+- Increased oplog/journal/commit volume, especially across many modified documents.
+- Ambiguous outcomes on failover/timeout requiring lookup and retry machinery.
 
-### 11.1. Transaction nên ngắn và có giới hạn
+### 11.1. Keep Transactions Short and Bounded
 
-MongoDB có các tham số/giới hạn liên quan **thời gian sống transaction** (ví dụ `transactionLifetimeLimitSeconds`), dung lượng cần thiết, thao tác được hỗ trợ và hành vi transaction quá lớn. Giá trị mặc định/các giới hạn chi tiết có thể thay đổi theo server version, topology và dịch vụ quản lý; không hardcode kỳ vọng “transaction có thể chạy nhiều phút”.
+MongoDB enforces **transaction lifetime limits** (such as `transactionLifetimeLimitSeconds`), cache-pressure caps, operation restrictions, and size limits. Exact defaults and limits depend on server version, topology, and managed service tiers; never assume "transactions can run for minutes."
 
-Quy tắc triển khai:
+Implementation guidelines:
 
-1. Tính toán/validate không cần database nên thực hiện **trước** transaction khi an toàn.
-2. Transaction chỉ chứa những thao tác cần atomicity, không gọi HTTP ngoài, không chờ người dùng xác nhận.
-3. Filter/index phải đủ tốt để không biến transaction thành một full scan dài.
-4. Giảm số document/collection/shard tham gia khi phù hợp thiết kế domain.
-5. Đo contention, latency và kết quả retry ở tải thật; không chỉ chạy happy path.
+1. Perform non-DB computations and validation **before** starting the transaction when safe.
+2. Keep only operations requiring atomicity inside the transaction—never make HTTP calls or await user input.
+3. Ensure filters/indexes are sharp so transactions never perform slow collection scans.
+4. Minimize touched documents, collections, and shards through sound aggregate design.
+5. Measure contention, latency, and retry behavior under real load—not just happy paths.
 
-### 11.2. Khi nào nên tránh multi-document transaction?
+### 11.2. When Should You Avoid Multi-Document Transactions?
 
-| Nhu cầu | Phương án cân nhắc |
+| Need | Alternative to Consider |
 |---|---|
-| Trừ một số lượng có điều kiện trên một document | Một `updateOne` atomic với `$inc` và filter |
-| Thêm event log không cần đồng bộ với nhiều aggregate | Lệnh insert có unique operation ID |
-| Ghi lại một aggregate document có nhiều trường | Thiết kế aggregate và update trên một document |
-| Đồng bộ cache/read model ngoài MongoDB | Outbox + idempotent consumer; transaction MongoDB chỉ chứa nguồn và outbox |
-| Quy trình nhiều phút/chờ thanh toán ngoài | Command state machine/Saga/workflow có compensation |
-| Sửa nhiều tenant không liên quan | Cân nhắc batch có kiểm soát thay vì một transaction khổng lồ |
+| Conditional counter/stock deduction on one document | Single atomic `updateOne` with `$inc` and filter |
+| Appending event log without multi-aggregate synchronization | Insert with unique `operationId` |
+| Updating multiple fields of one aggregate | Proper aggregate embedding and single-document update |
+| Syncing external caches/read models | Outbox + idempotent consumers; MongoDB tx spans source + outbox only |
+| Multi-minute workflows / external payment waits | State machines / Sagas / compensating workflows |
+| Updating many unrelated tenants | Bounded controlled batches instead of one giant transaction |
 
-Đây là các hướng thiết kế, không phải quy tắc tránh transaction bằng mọi giá. Nếu một bất biến thực sự cần nhiều document cùng commit, transaction là công cụ phù hợp khi phạm vi và topology cho phép.
+These are design guidelines, not dogma against transactions. Whenever an invariant truly requires multiple documents to commit atomically and topology permits, transactions are the right tool.
 
-## 12. Checklist topology: từ local đến production
+## 12. Topology Checklist: From Local to Production
 
-Cùng một ứng dụng Java có thể cần điều chỉnh cấu hình khi chuyển môi trường:
+The same Java application needs environment-appropriate settings as it progresses:
 
-| Hạng mục | Local thử nghiệm | Replica set production | Sharded cluster |
+| Item | Local Testing | Production Replica Set | Sharded Cluster |
 |---|---|---|---|
-| MongoDB topology | Nên dùng single-node replica set nếu cần test transaction | Replica set nhiều member đủ điều kiện bầu primary | Kết nối qua `mongos` hoặc endpoint router được hỗ trợ |
-| URI | Có `replicaSet=rs0` và host phù hợp | Seed list/discovery, TLS/auth, replicaSet name thích hợp | URI router/discovery theo deployment |
-| Quyền | Role được cấp trên các collection thao tác | Nguyên tắc quyền tối thiểu, secret rotation | Quyền trên namespace/shard data liên quan |
-| Write concern | Kiểm tra tính năng và hành vi logic | Chọn mức xác nhận phù hợp SLA | Đánh giá commit xuyên shard và topology |
-| Read concern | Thử `SNAPSHOT` và đọc sau commit | Chọn theo mức nhất quán cần thiết | Kiểm tra hỗ trợ và chi phí distributed transaction |
-| Index/filter | Dữ liệu test nhỏ, cần index đại diện | Theo tenant, aggregate và điều kiện update | Xem shard key targeting và phạm vi các shard |
-| Retry | Test timeout/transient error | Kiểm tra primary step-down, conflict, unknown commit | Kiểm tra lỗi router/shard và commit phối hợp |
-| Backup/monitoring | Khởi tạo lại được dữ liệu mẫu | Backup, failover drill, RPO/RTO | Backup và khôi phục nhất quán với cluster lớn |
+| MongoDB topology | Use single-node replica set to test transactions | Multi-member replica set with voting majority | Connect via `mongos` or supported router endpoint |
+| URI | Includes `replicaSet=rs0` and reachable host | Seed list/discovery, TLS/auth, exact `replicaSet` name | Router/discovery URI per deployment |
+| Privileges | Granted roles on target collections | Least privilege, secret rotation | Scoped permissions across target namespaces/shards |
+| Write concern | Verify logic and rollback semantics | Durability matched to SLA | Evaluate cross-shard commit costs and topology |
+| Read concern | Test `SNAPSHOT` and post-commit visibility | Match consistency requirements | Check distributed transaction support and overhead |
+| Indexes/filters | Small test set with representative indexes | Tuned for tenant, aggregate, and update filters | Evaluate shard-key targeting and shard fan-out |
+| Retries | Test timeouts and transient errors | Test primary step-downs, conflicts, unknown commits | Test router/shard faults and coordinated commits |
+| Backups/monitoring | Reproducible seed data | Backups, failover drills, RPO/RTO | Cluster-consistent backup and restore |
 
-**Không chỉ kiểm tra `rs.status()` rồi khẳng định hệ thống đã production-ready.** Một replica set có thể ở trạng thái đủ chạy transaction nhưng thiếu TLS, có key quảng bá sai DNS, tài khoản có quyền quá rộng, backup chưa thử restore hoặc connection pool không đáp ứng concurrency.
+**Never check `rs.status()` alone and declare production-readiness.** A replica set can support transactions while still lacking TLS, advertising unresolvable hostnames, holding over-privileged accounts, having untested backups, or starving connection pools.
 
-### 12.1. URI và discovery có thể gây lỗi “trông như transaction lỗi”
+### 12.1. URI and Discovery Misconfigurations That Masquerade as "Transaction Bugs"
 
-Một số tình huống phổ biến:
+Common culprits:
 
-- Replica set dùng hostname `mongo-1` trong Docker network nhưng Java chạy ngoài Docker chỉ biết `localhost`.
-- Java client kết nối một endpoint trả về danh sách các member mà client không resolve được.
-- TLS certificate hostname không khớp host mà driver discovery nhận.
-- Replica-set name trong URI không khớp topology thực tế.
-- Cluster đang bầu lại primary hoặc primary chưa sẵn sàng.
-- URI/config cố định read preference khác primary cho luồng transaction.
-- Driver version, MongoDB Server version hoặc FCV không tương thích với tính năng mong muốn.
+- Replica set advertises Docker-internal hostname `mongo-1`, while host-run Java only resolves `localhost`.
+- Java connects to an endpoint returning member addresses unresolvable from the client's network.
+- TLS certificate SANs do not match discovered member hostnames.
+- `replicaSet` name in the URI mismatches actual cluster config.
+- Cluster is undergoing election or lacks an available primary.
+- URI/config forces non-primary read preference onto a transactional flow.
+- Driver version, MongoDB server version, or FCV lacks requested transaction features.
 
-Cần phân biệt **server selection timeout**, **authentication failure**, **unsupported transaction** và **business write conflict**. Cùng biểu hiện “đơn hàng không tạo được” ở API, nhưng cách sửa hoàn toàn khác.
+Separate **server selection timeouts**, **authentication failures**, **unsupported transaction errors**, and **business write conflicts**. All can surface externally as "order creation failed," yet each demands a different fix.
 
-### 12.2. Kiểm tra sức khỏe replica set
+### 12.2. Checking Replica Set Health
 
-Trong `mongosh` ở môi trường được cấp quyền:
+In `mongosh` in an authorized environment:
 
 ```javascript
 rs.status();
 db.adminCommand({ hello: 1 });
 ```
 
-Những dữ liệu cần quan sát là member nào là primary, secondary có bắt kịp không, cluster đang election hay không, và driver có khám phá đúng các host không. Không chia sẻ output thô có thông tin nhạy cảm vào hệ thống log công khai.
+Check which member is primary, whether secondaries are keeping up, whether elections are occurring, and whether clients can resolve discovered hosts. Never paste raw outputs containing sensitive details into public logs.
 
-Trên sharded cluster, kiểm tra router, shard health và topology qua công cụ vận hành phù hợp; không chạy các lệnh quản trị replica set trên router rồi giả định kết quả giống một `mongod` member.
+In sharded clusters, inspect router, shard health, and topology via appropriate operational commands; do not run replica-set member commands on `mongos` expecting `mongod`-member output.
 
-## 13. Xử lý lỗi theo triệu chứng
+## 13. Troubleshooting by Symptom
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Likely Cause to Inspect | Remediation |
 |---|---|---|
-| Báo transaction number/transaction unsupported | Đang dùng standalone, retryable writes hoặc transaction bị gửi đến endpoint không hỗ trợ | Kiểm tra `hello`, URI, replica set/sharded topology và version; không cố retry vô hạn |
-| Không tìm thấy primary | Election, DNS/network/TLS, topology không healthy | Kiểm tra routing và server selection; chờ/retry transient có giới hạn |
-| `MongoCommandException` liên quan permission | Role thiếu quyền trên collection/database | Cấp quyền tối thiểu phù hợp, không ghi đè lỗi thành 409 |
-| `WriteConflict`/transient error | Nhiều transaction tranh chấp hoặc trạng thái snapshot | Retry theo error label và budget, đo contention |
-| Transaction vượt thời gian/giới hạn | Code giữ transaction quá lâu hoặc đổi quá nhiều dữ liệu | Giảm scope, tối ưu query/index, chuyển workflow phù hợp |
-| Duplicate key ở `orders`/`outbox` | Operation ID đã dùng hoặc dữ liệu không hợp lệ | Tra receipt/resource theo cùng scope và fingerprint; không tự sinh ID mới |
-| Commit timeout | Outcome chưa chắc chắn | Dùng protocol commit retry/operation ID; tránh lệnh tạo mới |
-| Outbox vẫn được ghi khi Order bị abort | Có thao tác không truyền session hoặc sai transaction manager | Rà soát mọi lệnh trong transaction và test rollback |
-| `@Transactional` không rollback | Tự gọi method qua `this`, sai manager, swallow exception hoặc rollback rule | Kiểm tra Spring proxy/transaction boundary và exception |
-| Chạy local được, production chậm | Distributed/sharded transaction, index, network latency hoặc hot document | Kiểm tra shard targeting, plan, metrics, giới hạn phạm vi giao dịch |
+| Transaction number / transaction unsupported error | Running against standalone, or unsupported endpoint/config | Inspect `hello`, URI, replica set/sharded topology, and version; do not retry endlessly |
+| Cannot locate primary | Election in progress, DNS/network/TLS issue, unhealthy topology | Fix routing and server selection; bounded transient retry |
+| `MongoCommandException` permission error | User lacks privileges on target collection/database | Grant least-privilege role; do not map to 409 |
+| `WriteConflict` / transient error | Concurrent transaction contention or snapshot conflict | Retry per error label and budget; measure contention |
+| Transaction exceeded time/cache limit | Transaction held too long or touched too much data | Shrink scope, add indexes, redesign workflow |
+| Duplicate key on `orders`/`outbox` | Reused `operationId` or bad data | Look up receipt/resource within scope and fingerprint; never mint fresh IDs |
+| Commit timeout | Uncertain outcome | Use protocol commit retry / `operationId` lookup; avoid creating fresh records |
+| Outbox persisted despite Order abort | Forgot to pass `session` or wrong transaction manager | Audit all statements in transaction and test abort |
+| `@Transactional` does not roll back | Self-invocation via `this`, wrong manager, swallowed exception, or rollback rules | Verify Spring proxy, transaction boundary, and exception flow |
+| Fast locally, slow in production | Distributed/sharded transactions, missing indexes, network RTT, hot documents | Inspect shard targeting, explain plans, metrics, transaction scope |
 
-### 13.1. Phân loại lỗi trước khi quyết định phản hồi HTTP
+### 13.1. Classifying Errors Before Choosing HTTP Responses
 
-Đối với API đặt hàng:
+For an order creation API:
 
 ```text
-OUT_OF_STOCK       -> 409 hoặc domain code tương đương.
-DUPLICATE_REQUEST  -> replay response đã lưu của cùng operation.
-INVALID_INPUT      -> 400; sửa request.
-PERMISSION_DENIED   -> 403; không retry tự động.
-TRANSIENT_DB_ERROR  -> retry nội bộ có giới hạn hoặc 503 khi hết budget.
-UNKNOWN_COMMIT     -> kiểm tra operationId, có thể trả pending/status lookup.
+OUT_OF_STOCK       -> 409 or equivalent domain error code.
+DUPLICATE_REQUEST  -> replay stored response for the same operation.
+INVALID_INPUT      -> 400; caller must fix payload.
+PERMISSION_DENIED   -> 403; never auto-retry.
+TRANSIENT_DB_ERROR  -> bounded internal retry or 503 if budget exhausted.
+UNKNOWN_COMMIT     -> inspect operationId; may return pending/status lookup.
 ```
 
-Không lộ stack trace, MongoDB connection URI chứa credential, document nhạy cảm hoặc thông tin topology nội bộ trong lỗi HTTP. Vẫn phải giữ correlation ID, operation ID và error category trong observability để xử lý sự cố.
+Never expose stack traces, MongoDB connection URIs with credentials, sensitive documents, or internal topology in HTTP responses. Keep correlation IDs, `operationId`, and sanitized error categories in observability logs for incident response.
 
-## 14. Giao dịch MongoDB và kiến trúc nhiều kho NoSQL
+## 14. MongoDB Transactions in a Multi-Store NoSQL Architecture
 
-Dịch vụ trong module này có thể dùng MongoDB, Redis, Cassandra và Neo4j cho các read/write model khác nhau. Transaction MongoDB chỉ bảo vệ dữ liệu **nằm trong cùng MongoDB deployment theo phạm vi hỗ trợ**, không mở rộng tới các kho khác.
+Services in this module may combine MongoDB, Redis, Cassandra, and Neo4j for distinct read/write models. MongoDB transactions protect data **solely within the same supported MongoDB deployment**, never extending to external stores.
 
-Ví dụ luồng đúng về ranh giới:
+Proper boundary flow:
 
 ```mermaid
 flowchart LR
-    A[HTTP tạo đơn] --> B[Java + MongoDB transaction]
+    A[HTTP create order] --> B[Java + MongoDB transaction]
     B --> C[(MongoDB: order, inventory, outbox)]
     C --> D[Outbox relay]
     D --> E[Broker]
@@ -863,194 +863,194 @@ flowchart LR
     E --> H[Neo4j: graph projection]
 ```
 
-Những yêu cầu bổ sung:
+Additional requirements:
 
-1. **Outbox nằm trong transaction MongoDB** cùng mutation nghiệp vụ, bảo đảm event không xuất hiện khi transaction abort.
-2. **Publisher có thể phát lại sự kiện.** Nó thường chạy sau commit và không có cách đơn giản để commit broker với MongoDB như một transaction local; consumer phải chống trùng.
-3. **Redis/Cassandra/Neo4j có cơ chế ghi riêng.** Mỗi consumer cần event ID, revision hoặc idempotency theo khả năng của kho.
-4. **Dữ liệu dẫn xuất có thể trễ.** UI có thể thấy Order đã tồn tại nhưng cache/graph chưa cập nhật; API phải có hợp đồng về độ mới.
-5. **Cần reconciliation.** Nếu consumer bỏ lỡ event, có đường dựng lại projection từ nguồn có thẩm quyền.
+1. **Outbox lives inside the MongoDB transaction** with the domain write so events never appear when transactions abort.
+2. **Publishers can redeliver events.** Running post-commit cannot atomically commit both broker and MongoDB as a single local transaction; consumers must deduplicate.
+3. **Redis/Cassandra/Neo4j have distinct write semantics.** Each consumer needs event IDs, revision checks, or store-specific idempotency.
+4. **Derived projections can lag.** UIs may see the Order exists while cache/graph lags; define freshness contracts explicitly.
+5. **Maintain reconciliation.** If consumers miss events, provide a path to rebuild projections from the authoritative source.
 
-### 14.1. Anti-pattern: transaction đang mở rồi gọi dịch vụ ngoài
+### 14.1. Anti-Pattern: Holding a Transaction Open While Calling External Services
 
 ```text
 BEGIN MONGODB TRANSACTION
   UPDATE inventory
   INSERT order
-  HTTP call payment provider     <-- Có thể mất vài giây hoặc timeout
-  PUBLISH to message broker      <-- Không rollback theo MongoDB
+  HTTP call payment provider     <-- May take seconds or time out
+  PUBLISH to message broker      <-- Cannot roll back with MongoDB
 COMMIT MONGODB TRANSACTION
 ```
 
-Nếu payment provider đã trừ tiền nhưng transaction MongoDB abort, tiền không tự hoàn về. Nếu driver retry callback, request thanh toán có thể chạy lại. Hơn nữa, giữ transaction trong lúc đợi HTTP tăng nguy cơ timeout, write conflict và tài nguyên bị giữ.
+If the payment gateway charges the card and MongoDB then aborts, the money is not automatically refunded. If the driver retries the callback, the payment charge could fire twice. Furthermore, holding transactions open across HTTP waits inflates timeouts, write conflicts, and resource holds.
 
-Giải pháp phù hợp hơn là ghi **command/state/outbox** trong transaction MongoDB rồi điều phối thanh toán/sự kiện ở workflow sau commit, với payment attempt ID ổn định, idempotent consumer và cơ chế bù trừ nếu cần.
+A better design writes **command/state/outbox** inside the MongoDB transaction, then orchestrates payments and event publishing post-commit using deterministic payment attempt IDs, idempotent consumers, and compensating actions if needed.
 
-### 14.2. Tại sao transaction không thay idempotency?
+### 14.2. Why Transactions Do Not Replace Idempotency
 
-Giả sử lần HTTP đầu transaction đã commit Order O1 và trả response bị mất. Client gửi lại request, code sinh O2 rồi mở **transaction mới**. Hai transaction đều có thể thành công nếu không có unique business key/operation ID và kiểm tra ràng buộc.
+Suppose the first HTTP call commits Order `O1`, then the response drops. The client retries, code generates `O2`, and opens a **brand-new transaction**. Both transactions succeed cleanly unless unique business keys/`operationId` guards stop them.
 
-Vì vậy, cần thêm:
+Therefore, pair transactions with:
 
-- Idempotency key do caller giữ nguyên khi retry.
-- Fingerprint của yêu cầu, scope theo tenant/operation.
-- Receipt hoặc unique ID của resource/event được ghi trong transaction.
-- Logic replay cùng kết quả khi thấy cùng key và cùng fingerprint.
-- Chính sách xử lý commit không rõ để không tạo operation mới.
+- A caller-preserved idempotency key across retries.
+- Request fingerprinting scoped to tenant and operation.
+- A receipt or unique resource/event ID written inside the transaction.
+- Replay logic returning the original response when key and fingerprint match.
+- Ambiguous-commit lookup so timeouts never spawn duplicate operations.
 
-**Transaction = atomicity của một lần commit. Idempotency = một ý định nghiệp vụ không được thực thi thêm lần nữa khi request/message bị lặp.**
+**Transaction = single-commit atomicity. Idempotency = ensuring a repeated request or message does not re-execute the same business intent.**
 
-## 15. Kiểm thử transaction trên topology phù hợp
+## 15. Testing Transactions on Representative Topologies
 
-Các bài test không nên chạy tất cả trên standalone rồi kết luận transaction không quan trọng. Nên có môi trường integration test **replica set** và, nếu hệ thống production có shard, thêm các tình huống đánh giá trong **sharded cluster** tương thích.
+Do not run all tests on standalone MongoDB and ignore transactions. Maintain integration tests on a **replica set**, and if production uses sharding, test scenarios against a compatible **sharded cluster**.
 
-### 15.1. Ma trận kiểm thử kỹ thuật
+### 15.1. Technical Test Matrix
 
-| Ca kiểm thử | Môi trường | Kỳ vọng |
+| Test Case | Environment | Expected Result |
 |---|---|---|
-| Bắt đầu transaction rồi ghi nhiều collection | Standalone | Thao tác transaction không được hỗ trợ; phân loại lỗi cấu hình |
-| Ghi Order + Outbox và commit | Replica set | Hai document cùng xuất hiện sau commit |
-| Ném lỗi sau insert Order nhưng trước Outbox | Replica set | Không còn Order của transaction bị abort |
-| Quên truyền session cho Outbox | Replica set | Test phát hiện Outbox có thể tồn tại dù transaction bị abort |
-| Hai transaction cùng trừ một đơn vị tồn kho cuối | Replica set | Không cùng được chấp nhận hai Order; bất biến tồn kho không âm |
-| Unique operation ID được gửi hai lần | Replica set | Chỉ một business operation; request lặp được phân loại/replay |
-| Primary step-down trong transaction | Replica set nhiều member | Driver/application xử lý transient failure, retry an toàn |
-| Network cut sau khi gửi commit | Replica set/cluster test | Không tự sinh operation mới; kiểm tra unknown commit |
-| Transaction chạm nhiều shard | Sharded cluster | Quan sát chi phí và hành vi commit/retry theo topology |
-| Transaction kéo dài vượt giới hạn | Môi trường test | Bị abort/timeout theo cấu hình; không giữ dữ liệu commit một phần |
-| Concurrent operations dùng chung session | Code review/test tiêu cực | Không dùng mô hình chia sẻ session không được hỗ trợ |
-| @Transactional sai manager hoặc self-invocation | Spring Data integration test | Phát hiện transaction không được áp dụng đúng |
+| Start transaction and write multiple collections | Standalone | Transaction unsupported error; classified as config failure |
+| Write Order + Outbox and commit | Replica set | Both documents appear together after commit |
+| Throw exception after Order insert, before Outbox | Replica set | Aborted Order does not remain |
+| Omit `session` from Outbox insert | Replica set | Test proves Outbox leaks despite transaction abort |
+| Two transactions race for last inventory unit | Replica set | Never accepts both Orders; stock stays non-negative |
+| Same unique `operationId` submitted twice | Replica set | Only one business action; retry classified/replayed |
+| Primary step-down mid-transaction | Multi-member replica set | Driver/app handles transient failure with safe retry |
+| Network cut right after sending commit | Replica set/cluster test | Does not create fresh operation; reconciles unknown commit |
+| Transaction spanning multiple shards | Sharded cluster | Observes latency and commit/retry behavior per topology |
+| Transaction exceeding lifetime limit | Test environment | Aborts/times out per config; no partial commit left behind |
+| Concurrent ops sharing one session | Code review / negative test | Disallowed unsupported session sharing |
+| `@Transactional` wrong manager or self-invocation | Spring Data integration test | Catches transaction silently failing to engage |
 
-### 15.2. Test logic mất response sau commit
+### 15.2. Testing Lost Responses After Commit
 
-Một test có thể mô phỏng:
+A test can simulate:
 
 ```text
-Lần 1:
+Attempt 1:
   requestId=R42, orderId=O42
-  MongoDB commit Order + Outbox + Receipt thành công
-  HTTP response bị chặn, client nhận timeout
+  MongoDB commits Order + Outbox + Receipt
+  HTTP response dropped; client times out
 
-Lần 2:
-  client gửi lại requestId=R42, cùng fingerprint
-  service đọc Receipt/Order đã được commit
-  trả đúng O42, không trừ tồn kho thêm
+Attempt 2:
+  client retries requestId=R42 with same fingerprint
+  service reads committed Receipt/Order
+  returns O42 without deducting stock again
 
 Assertions:
-  count(Order theo R42) = 1
-  count(Outbox theo R42) = 1
-  available bị giảm đúng 1
+  count(Orders for R42) = 1
+  count(Outbox for R42) = 1
+  available decremented by exactly 1
 ```
 
-**Không chỉ kiểm tra HTTP 200/201**: việc có hai Order khác nhau nhưng cả hai lần request đều trả “success” là lỗi nghiêm trọng. Phải kiểm tra bản ghi và các bất biến trong database.
+**Never assert HTTP 200/201 alone:** returning "success" for two requests that silently created two distinct Orders is a critical bug. Always assert database records and invariants.
 
-### 15.3. Nên quan sát metrics gì?
+### 15.3. Metrics to Observe
 
-- Tỷ lệ transaction commit, abort, retry và transaction duration.
-- Phân bố p50/p95/p99 của thao tác đặt hàng có transaction.
-- Write conflicts, duplicate keys, server-selection timeout, primary election.
-- Số lần gặp `TransientTransactionError` và `UnknownTransactionCommitResult`.
-- Connection pool waiting time, số lệnh MongoDB trong mỗi transaction.
-- Số document/collection/shard tham gia, query index effectiveness.
-- Outbox backlog, tốc độ publish/replay và độ trễ projection sang Redis/Cassandra/Neo4j.
+- Transaction commit, abort, retry counts, and duration.
+- Latency distribution (p50/p95/p99) for transactional order paths.
+- Write conflicts, duplicate keys, server-selection timeouts, primary elections.
+- Frequency of `TransientTransactionError` and `UnknownTransactionCommitResult`.
+- Connection pool wait times and number of MongoDB commands per transaction.
+- Document/collection/shard fan-out and query index efficiency.
+- Outbox backlog, publish/replay rates, and projection lag to Redis/Cassandra/Neo4j.
 
-Không gắn raw request ID hoặc toàn bộ query payload làm metric label vì cardinality cao và nguy cơ lộ dữ liệu. Dùng route/operation name, error code đã allowlist và trace ID theo chính sách lưu log.
+Never attach raw request IDs or full payloads as metric labels due to high cardinality and data-leakage risk. Use allowlisted route/operation names, error codes, and trace IDs per logging policies.
 
-## 16. Những nhận định sai cần tránh
+## 16. Common Misconceptions to Avoid
 
-| Nhận định | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Accurate Understanding |
 |---|---|---|
-| “Có `ClientSession` nghĩa là có transaction” | Session có thể chỉ chứa các thao tác không transactional | Transaction phải được bắt đầu và lệnh phải tham gia session đó |
-| “Standalone MongoDB hỗ trợ multi-document transaction vì driver có API” | API Java không thay đổi topology server | Cần replica set hoặc sharded cluster được hỗ trợ |
-| “Một node thì chắc chắn không chạy transaction” | Single-node replica set khác standalone | Cấu hình replica set vẫn là điều kiện quan trọng |
-| “Transaction chỉ cần truyền session cho lệnh đầu” | Lệnh không truyền session đứng ngoài giao dịch | Mọi lệnh phải dùng đúng session hoặc cùng Spring transaction context |
-| “`withTransaction` chạy callback đúng một lần” | Driver có thể retry callback khi transient failure | Callback tránh side effect ngoài DB và giữ ID ổn định |
-| “Timeout commit nghĩa là đã rollback” | Server có thể đã commit nhưng client mất response | Xử lý unknown result và đối chiếu operation ID |
-| “`MAJORITY` nghĩa là không thể mất dữ liệu trong mọi sự cố” | ACK phụ thuộc fault model và không thay backup | Kết hợp write concern, journaling, replica và DR |
-| “Read concern SNAPSHOT đóng băng dữ liệu giữa mọi HTTP request” | Snapshot giới hạn trong phạm vi transaction | Muốn snapshot dài hạn cần thiết kế riêng |
-| “`@Transactional` luôn áp dụng cho mọi repository” | Transaction manager, proxy/context và datasource khác nhau | Kiểm tra MongoTransactionManager và boundary |
-| “Sharded transaction có chi phí như một lệnh đơn” | Có phối hợp qua shard và giới hạn vận hành | Thu hẹp scope, tối ưu shard targeting |
-| “Transaction MongoDB rollback luôn Redis/Neo4j” | Chúng là các hệ lưu trữ khác nhau | Outbox/workflow/idempotency và reconciliation |
-| “MongoDB transaction ngăn mọi lost update/write skew” | Logic nghiệp vụ và constraint vẫn cần được thực thi | Bảo vệ bất biến bằng conditional update/unique key |
+| "Having a `ClientSession` means I have a transaction" | Sessions can run non-transactional operations | Transactions must be started explicitly and commands must attach the session |
+| "Standalone MongoDB supports multi-doc transactions because the driver has the API" | Java API does not alter server topology | Requires a supported replica set or sharded cluster |
+| "A single node definitely cannot run transactions" | Single-node replica set differs from standalone | Replica-set configuration is the key prerequisite |
+| "Only the first command in a transaction needs `session`" | Commands omitting `session` execute outside the transaction | Every statement must receive the same session or Spring tx context |
+| "`withTransaction` executes its callback once" | Driver may retry the callback on transient faults | Keep callbacks free of external side effects and use stable IDs |
+| "Commit timeout means rolled back" | Server may have committed while response dropped | Handle unknown results and reconcile via `operationId` |
+| "`MAJORITY` means data can never be lost under any disaster" | ACK depends on fault model and does not replace backups | Combine write concern, journaling, replication, and DR |
+| "Read concern SNAPSHOT freezes data across HTTP requests" | Snapshots are scoped to a single transaction | Long-lived snapshots require separate designs |
+| "`@Transactional` always applies to any repository" | Transaction managers, proxies/contexts, and datasources differ | Verify `MongoTransactionManager` and boundaries |
+| "Sharded transactions cost the same as single-node commands" | Cross-shard coordination and operational limits apply | Narrow scope and optimize shard targeting |
+| "MongoDB transactions roll back Redis/Neo4j automatically" | They are separate storage engines | Use outbox, workflows, idempotency, and reconciliation |
+| "MongoDB transactions prevent all lost updates/write skew" | Business rules and constraints must still be enforced | Guard invariants with conditional writes and unique keys |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Nhận diện topology
+### Exercise 1 — Identifying Topologies
 
-Bạn có ba môi trường:
+Given three environments:
 
 ```text
-Environment A: mongod chạy không có replSetName
-Environment B: mongod --replSet rs0, rs.initiate() hoàn tất
-Environment C: ứng dụng kết nối một sharded cluster qua mongos
+Environment A: mongod running without replSetName
+Environment B: mongod --replSet rs0 with rs.initiate() completed
+Environment C: app connects to a sharded cluster via mongos
 ```
 
-1. Môi trường nào có thể chạy multi-document transaction theo khả năng MongoDB được hỗ trợ?
-2. Vì sao A và B có thể đều chỉ có một process nhưng kết quả khác nhau?
-3. Dùng `hello` để tìm các dấu hiệu `setName` hoặc `isdbgrid`.
-4. Nếu Java ở container khác không kết nối được member của B, hãy mô tả vấn đề hostname/discovery và cách xử lý.
-5. Nếu C có nhiều shard, cần kiểm tra chi phí và điều kiện thao tác nào trước khi production?
+1. Which environments support MongoDB multi-document transactions?
+2. Why can A and B both run a single process yet differ in support?
+3. Inspect `hello` output to locate `setName` or `isdbgrid`.
+4. If Java in another container cannot reach member hosts advertised by B, explain the hostname/discovery issue and fix.
+5. If C spans multiple shards, what costs and operational constraints must be checked before production?
 
-### Bài tập 2 — Một transaction Java
+### Exercise 2 — Implementing a Java Transaction
 
-Tạo một service có hai collection:
+Create a service with two collections:
 
 ```text
 inventory(_id, tenantId, available)
 orders(_id, tenantId, productId, operationId)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Với cùng `ClientSession`, giảm `available` khi `available >= 1` rồi insert Order.
-2. Dùng `TransactionOptions` với `SNAPSHOT`, `MAJORITY` và `primary`.
-3. Nếu không đủ hàng, ném một exception để transaction abort.
-4. Chứng minh qua integration test rằng Order không xuất hiện khi phép trừ tồn kho bị từ chối.
-5. Cố tình bỏ tham số session khỏi lệnh insert, quan sát vì sao rollback có thể để lại trạng thái sai.
+1. Using the same `ClientSession`, decrement `available` when `available >= 1` and insert an Order.
+2. Configure `TransactionOptions` with `SNAPSHOT`, `MAJORITY`, and `primary`.
+3. Throw an exception when out of stock so the transaction aborts.
+4. Prove via integration test that no Order appears when inventory deduction fails.
+5. Intentionally omit `session` from the insert call and observe how an abort can leave corrupt partial state.
 
-### Bài tập 3 — Primary failover và idempotency
+### Exercise 3 — Primary Failover and Idempotency
 
-Giả sử client gửi `operationId=R42`, transaction commit nhưng response bị mất do election:
+Suppose a client sends `operationId=R42`, the transaction commits, and the response drops during an election:
 
-1. Vì sao không được sinh `orderId` mới rồi chạy lại như một yêu cầu khác?
-2. Khác biệt giữa `TransientTransactionError` và `UnknownTransactionCommitResult`?
-3. Thiết kế unique index hoặc receipt để retry HTTP vẫn trả cùng `orderId`.
-4. Viết timeline có một commit được chấp nhận nhưng client nhận timeout.
-5. Cần đo và giới hạn retry thế nào để tránh request treo vô hạn?
+1. Why must you never generate a new `orderId` and retry as a fresh request?
+2. What distinguishes `TransientTransactionError` from `UnknownTransactionCommitResult`?
+3. Design unique indexes or receipts so HTTP retries still return the original `orderId`.
+4. Sketch a timeline showing a committed transaction whose client observes a timeout.
+5. How should retries be bounded and measured to prevent hanging requests?
 
-### Bài tập 4 — Spring Data MongoDB
+### Exercise 4 — Spring Data MongoDB
 
-1. Khai báo một `MongoTransactionManager` từ `MongoDatabaseFactory`.
-2. Viết method `@Transactional` thay đổi hai collection bằng `MongoTemplate`.
-3. Kiểm tra self-invocation và các trường hợp sai transaction manager.
-4. Nêu khác biệt giữa imperative và reactive transaction context.
-5. Giải thích vì sao `@Transactional` trên service không thể rollback email đã gửi hoặc Redis cache đã cập nhật.
+1. Declare a `MongoTransactionManager` bean backed by `MongoDatabaseFactory`.
+2. Write a `@Transactional` method updating two collections via `MongoTemplate`.
+3. Test self-invocation and mismatched transaction manager bugs.
+4. Explain how imperative and reactive transaction contexts differ.
+5. Explain why `@Transactional` on a service cannot roll back already-sent emails or updated Redis caches.
 
-### Bài tập 5 — Thiết kế nhiều kho
+### Exercise 5 — Multi-Store Architecture
 
-Ứng dụng Java lưu order ở MongoDB, Redis cache trạng thái, Cassandra lưu audit event và Neo4j chứa quan hệ người dùng–đơn hàng.
+A Java app stores orders in MongoDB, caches status in Redis, logs audit events in Cassandra, and stores user–order edges in Neo4j.
 
-1. Xác định hệ nào là nguồn có thẩm quyền cho Order.
-2. Thiết kế transaction MongoDB ghi Order, inventory và Outbox.
-3. Nêu idempotency key riêng cho request HTTP và event consumer.
-4. Nếu Outbox publisher gửi lại cùng message, consumer Redis/Cassandra/Neo4j phải xử lý thế nào?
-5. Nếu MongoDB được restore về một mốc cũ hơn projection, cần reconciliation như thế nào?
+1. Identify the authoritative source of truth for orders.
+2. Design the MongoDB transaction writing Order, inventory, and Outbox.
+3. Specify separate idempotency keys for HTTP requests and event consumers.
+4. If the Outbox publisher redelivers the same message, how must Redis/Cassandra/Neo4j consumers handle it?
+5. If MongoDB is restored to an earlier backup than projections, how should reconciliation proceed?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ClientSession` khác `ClientSession.startTransaction()` ở điểm nào?
-2. Vì sao MongoDB standalone không hỗ trợ multi-document transaction dù vẫn có atomic update một document?
-3. Khi nào single-node replica set hữu ích, và vì sao nó không tạo high availability?
-4. Tại sao cần dùng `mongos` và quan tâm shard key khi thực hiện transaction trong sharded cluster?
-5. Nếu một lệnh `insertOne` quên truyền session, nó có được rollback cùng transaction không?
-6. Vì sao không nên dùng cùng một `ClientSession` cho nhiều request/luồng concurrent?
-7. `ReadConcern.SNAPSHOT`, `WriteConcern.MAJORITY` và `ReadPreference.primary()` phục vụ những mục đích khác nhau nào?
-8. Vì sao một transaction có snapshot chưa chắc loại được mọi xung đột nghiệp vụ?
-9. Khi nào callback của `withTransaction` có thể được gọi lại, và side effect nào cần tránh đặt trong đó?
-10. Timeout sau `commitTransaction` cho biết điều gì, và điều gì vẫn chưa rõ?
-11. Spring Data MongoDB cần cấu hình gì để `@Transactional` sử dụng MongoDB transaction?
-12. Tại sao Outbox phải được lưu trong MongoDB transaction còn việc publish và consume event cần cơ chế riêng?
-13. Những chỉ số nào giúp xác định một transaction quá dài hay gặp contention?
-14. Trong bài toán tồn kho, khi nào một lệnh atomic `updateOne` đã đủ mà không cần multi-document transaction?
+1. How does `ClientSession` differ from `ClientSession.startTransaction()`?
+2. Why does standalone MongoDB lack multi-document transactions despite having single-document atomicity?
+3. When is a single-node replica set useful, and why does it not provide high availability?
+4. Why connect via `mongos` and pay attention to shard keys for sharded transactions?
+5. If an `insertOne` forgets to pass `session`, does it roll back with the transaction?
+6. Why must you never share one `ClientSession` across concurrent threads or requests?
+7. What distinct purposes do `ReadConcern.SNAPSHOT`, `WriteConcern.MAJORITY`, and `ReadPreference.primary()` serve?
+8. Why does a snapshot transaction not automatically eliminate every business concurrency conflict?
+9. When can `withTransaction` re-run its callback, and which side effects must stay out of it?
+10. What does a timeout after `commitTransaction` tell you, and what remains uncertain?
+11. What configuration does Spring Data MongoDB need for `@Transactional` to manage MongoDB transactions?
+12. Why must Outbox writes happen inside the MongoDB transaction while publishing and consumption use separate mechanisms?
+13. Which metrics reveal overly long transactions or high contention?
+14. In inventory management, when is a single atomic `updateOne` sufficient without needing a multi-document transaction?
 
-**Ghi nhớ:** `ClientSession` tạo ngữ cảnh phiên của MongoDB Java Driver; **transaction phải được bắt đầu rõ ràng và mọi lệnh liên quan phải dùng cùng session**. Multi-document transaction yêu cầu topology MongoDB được hỗ trợ: **replica set** hoặc **sharded cluster**, không phải standalone. Trong Java, `withTransaction` giúp quản lý commit/abort và một số retry, nhưng callback có thể chạy lại và commit timeout có thể mang kết quả chưa rõ. Cần chọn read/write concern và primary routing phù hợp, giữ giao dịch ngắn, kiểm thử trên topology thật, bảo vệ bất biến bằng điều kiện ghi/unique key, và kết hợp **idempotency + outbox** khi nghiệp vụ cần đồng bộ sang Redis, Cassandra hay Neo4j.
+**Takeaway:** `ClientSession` provides the MongoDB Java Driver session context; **transactions must be started explicitly, and every participating command must pass that same session**. Multi-document transactions require a supported MongoDB topology—a **replica set** or **sharded cluster**, never standalone. In Java, `withTransaction` manages commits, aborts, and eligible retries, yet callbacks can re-execute and commit timeouts can yield indeterminate outcomes. Choose read/write concerns and primary routing deliberately, keep transactions short, test on real topologies, guard invariants with conditional writes and unique keys, and combine **idempotency + outbox** when synchronizing downstream to Redis, Cassandra, or Neo4j.

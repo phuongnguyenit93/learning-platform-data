@@ -1,80 +1,80 @@
-# Deadlock, timeout khóa và thứ tự truy cập dữ liệu
+# Deadlocks, Lock Timeouts, and Data Access Ordering
 
-Deadlock và timeout khóa xảy ra khi các giao dịch cạnh tranh tài nguyên trong cơ sở dữ liệu. MyBatis thực thi SQL và truyền lỗi về ứng dụng; nó không tự chọn lại thứ tự khóa hoặc tự chạy lại toàn bộ nghiệp vụ khi có xung đột.
+Deadlocks and lock timeouts occur when transactions contend for resources in the database. MyBatis executes SQL and propagates errors to the application; it does not automatically reorder locks or re-run the entire business operation when a conflict occurs.
 
-Muốn xử lý đúng, cần phân biệt một giao dịch đang chờ với một chu trình deadlock, xác định phạm vi rollback và tổ chức mọi đường truy cập theo thứ tự tài nguyên nhất quán. Timeout và retry là các phần hỗ trợ, không thay thế thiết kế giao dịch.
+To handle them properly, distinguish a waiting transaction from a deadlock cycle, determine the rollback scope, and organize all access paths in a consistent resource order. Timeouts and retries are supporting tools, not substitutes for transaction design.
 
-## 1. Chờ khóa chưa phải deadlock
+## 1. Lock waiting is not a deadlock yet
 
-Giả sử A đang cập nhật một hàng còn B cũng muốn cập nhật hàng đó:
+Suppose A is updating a row while B also wants to update that row:
 
 ```text
-A giữ khóa hàng 10
-B muốn khóa hàng 10 --> chờ A hoàn tất
-A commit
-B tiếp tục
+A holds lock on row 10
+B wants lock on row 10 --> waits for A to finish
+A commits
+B proceeds
 ```
 
-Đây có thể là hành vi cạnh tranh bình thường. B chỉ cần A giải phóng tài nguyên; chưa có chu trình phụ thuộc.
+This can be normal contention behavior. B simply needs A to release the resource; there is no dependency cycle.
 
-Deadlock xuất hiện khi các giao dịch chờ lẫn nhau theo một chu trình:
+A deadlock occurs when transactions wait for one another in a cycle:
 
-| Thời điểm | Giao dịch A | Giao dịch B |
+| Time | Transaction A | Transaction B |
 |---|---|---|
-| 1 | Giữ khóa tài khoản 10 | |
-| 2 | | Giữ khóa tài khoản 20 |
-| 3 | Muốn khóa 20, phải chờ B | |
-| 4 | | Muốn khóa 10, phải chờ A |
+| 1 | Holds lock on account 10 | |
+| 2 | | Holds lock on account 20 |
+| 3 | Wants lock on 20, must wait on B | |
+| 4 | | Wants lock on 10, must wait on A |
 
 ```text
-A giữ 10, chờ 20
+A holds 10, waits for 20
     ^          |
     |          v
-B chờ 10, giữ 20
+B waits for 10, holds 20
 ```
 
-Không giao dịch nào tự tiếp tục được nếu cả hai cùng giữ tài nguyên và chỉ chờ giao dịch còn lại. Cơ sở dữ liệu thường có cơ chế phát hiện, chọn một giao dịch làm nạn nhân và trả lỗi để phá chu trình.
+Neither transaction can proceed if both hold resources while waiting solely on the other. The database typically detects this, picks one transaction as the victim, and returns an error to break the cycle.
 
-Không nên thiết kế ứng dụng theo giả định một request cụ thể luôn là nạn nhân hoặc deadlock chỉ xảy ra khi hai câu SQL giống hệt nhau.
+Do not design applications assuming a specific request will always be the victim or that deadlocks only occur between two identical SQL statements.
 
-## 2. Phân biệt các loại timeout
+## 2. Distinguishing timeout types
 
-| Hiện tượng | Đang chờ điều gì? | Cấu hình thường liên quan |
+| Symptom | What is it waiting on? | Typically related configuration |
 |---|---|---|
-| Lock wait timeout | Một khóa hoặc tài nguyên khóa trong cơ sở dữ liệu | Thiết lập khóa của hệ quản trị/giao dịch |
-| Query/statement timeout | Statement chạy quá thời gian cho phép | JDBC query timeout, MyBatis statement timeout, thiết lập statement của DB |
-| Transaction timeout | Thời gian cho một đơn vị giao dịch | Hạ tầng transaction manager và cơ sở dữ liệu |
-| Pool connection timeout | Chưa lấy được kết nối từ pool | Cấu hình pool như thời gian chờ kết nối |
-| Timeout ở API hoặc nơi gọi | Chưa nhận được kết quả của toàn lời gọi | HTTP client/server hoặc hạ tầng điều phối |
+| Lock wait timeout | A lock or locked resource in the database | DBMS/transaction lock settings |
+| Query/statement timeout | Statement running longer than allowed | JDBC query timeout, MyBatis statement timeout, DB statement settings |
+| Transaction timeout | Time budget for a transaction unit | Transaction manager and database infrastructure |
+| Pool connection timeout | Not yet able to acquire a connection from pool | Pool settings such as connection wait timeout |
+| Timeout at API or caller | Not yet received result for the overall call | HTTP client/server or orchestration layer |
 
-Các loại này có thể liên quan nhưng không đồng nghĩa. Một query timeout có thể xảy ra vì statement chờ khóa quá lâu, nhưng nó cũng có thể xảy ra do quét hoặc sắp xếp dữ liệu tốn thời gian.
+These types can be related but are not synonymous. A query timeout can happen because a statement waited too long on a lock, or because of an expensive table scan or sort.
 
-Pool timeout có thể xuất hiện vì nhiều giao dịch giữ kết nối trong lúc chờ khóa. Tuy nhiên, chỉ tăng thời gian chờ pool không giải quyết được chu trình deadlock phía cơ sở dữ liệu.
+A pool timeout can happen because multiple transactions hold connections while waiting on locks. However, simply increasing pool wait timeout will not resolve a database-side deadlock cycle.
 
-## 3. Thứ tự truy cập đối nghịch tạo điều kiện cho deadlock
+## 3. Opposing access orders create deadlock conditions
 
-Ví dụ chuyển dữ liệu giữa hai đối tượng:
-
-```text
-Luồng A: cập nhật đối tượng nguồn 10 rồi đối tượng đích 20
-Luồng B: cập nhật đối tượng nguồn 20 rồi đối tượng đích 10
-```
-
-Cả hai đều theo quy tắc “nguồn trước, đích sau”, nhưng thứ tự khóa vật lý lại ngược nhau. Tên vai trò nghiệp vụ không phải một thứ tự tài nguyên thống nhất.
-
-Một quy tắc dễ kiểm tra hơn là luôn tiếp cận các ID theo thứ tự tăng, bất kể chúng là nguồn hay đích:
+Example transferring data between two entities:
 
 ```text
-Mọi luồng: khóa ID nhỏ trước, ID lớn sau
+Thread A: updates source entity 10, then target entity 20
+Thread B: updates source entity 20, then target entity 10
 ```
 
-Với nhiều bảng, còn cần một thứ tự nhóm tài nguyên phù hợp, chẳng hạn luôn thao tác bảng đơn hàng trước bảng tồn kho trong mọi đường liên quan. Không chỉ sửa một service rồi để luồng hủy đơn, tác vụ nền hoặc migration tiếp tục lấy khóa ngược lại.
+Both follow the rule "source first, target second," yet the physical lock acquisition order is reversed. Business role names do not form a unified resource ordering.
 
-Thứ tự thống nhất giúp giảm một nhóm deadlock, nhưng không chứng minh mọi deadlock đã biến mất. Khóa liên quan đến index, khóa ngoại, trigger hoặc các statement khác vẫn có thể tham gia.
+An easier-to-verify rule is always approaching IDs in ascending order, regardless of whether they are source or target:
 
-## 4. Ví dụ khóa hàng theo thứ tự trong MyBatis
+```text
+Every thread: lock smaller ID first, larger ID second
+```
 
-Ví dụ dùng cú pháp `FOR UPDATE` phù hợp với PostgreSQL/MySQL trong những cấu hình tương ứng:
+Across multiple tables, you also need a consistent resource-group order, such as always touching the orders table before the inventory table across all related paths. Do not fix just one service while leaving cancellation flows, background jobs, or migrations acquiring locks in reverse.
+
+Consistent ordering eliminates one class of deadlocks, but does not prove all deadlocks are gone. Locks involving indexes, foreign keys, triggers, or other statements can still participate.
+
+## 4. Example of ordered row locking in MyBatis
+
+Example using `FOR UPDATE` syntax compatible with PostgreSQL/MySQL in appropriate configurations:
 
 ```java
 public interface AccountMapper {
@@ -117,13 +117,13 @@ public interface AccountMapper {
 </mapper>
 ```
 
-Interface cần nằm trong package khớp namespace; `@Param` thuộc MyBatis và `BigDecimal` thuộc `java.math`. Các XML được khai báo đầy đủ theo định dạng của dự án.
+The interface must live in a package matching the namespace; `@Param` is from MyBatis and `BigDecimal` is from `java.math`. The XML declarations follow the project's standard format.
 
-Đối với statement có mục đích lấy khóa, không muốn lần đọc được phục vụ bằng một kết quả cache cũ. Ví dụ tắt cache cấp hai và yêu cầu flush khi gọi SELECT ngoài cùng để tránh tái sử dụng local cache trước đó theo đường thông thường.
+For a statement intended to acquire a lock, you do not want the read served from a stale cached result. The example disables second-level cache and requests a flush on top-level SELECT calls to avoid reusing an earlier local cache along standard paths.
 
-Đây không phải một setting thay thế cho giao dịch. `FOR UPDATE` cần nằm trong giao dịch có vòng đời phù hợp; nếu khóa được giải phóng ngay sau một statement auto-commit, nó không bảo vệ được cả chuỗi thao tác phía sau như dự kiến.
+This is not a setting that replaces a transaction. `FOR UPDATE` must sit inside a transaction with an appropriate lifecycle; if the lock is released immediately after an auto-commit statement, it does not protect the subsequent sequence of operations as intended.
 
-## 5. Service khóa tài nguyên trước rồi thực hiện nghiệp vụ
+## 5. Service locks resources first, then executes business logic
 
 ```java
 @Service
@@ -137,10 +137,10 @@ public class TransferService {
     @Transactional
     public void transfer(long fromId, long toId, BigDecimal amount) {
         if (fromId == toId) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("Both accounts must be different");
         }
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
 
         long firstId = Math.min(fromId, toId);
@@ -148,46 +148,46 @@ public class TransferService {
 
         if (accountMapper.lockById(firstId) == null
                 || accountMapper.lockById(secondId) == null) {
-            throw new IllegalStateException("Không tìm thấy tài khoản");
+            throw new IllegalStateException("Account not found");
         }
 
         if (accountMapper.debit(fromId, amount) != 1) {
-            throw new IllegalStateException("Không đủ điều kiện trừ tiền");
+            throw new IllegalStateException("Insufficient balance to debit");
         }
         if (accountMapper.credit(toId, amount) != 1) {
-            throw new IllegalStateException("Không cộng được tiền");
+            throw new IllegalStateException("Unable to credit amount");
         }
     }
 }
 ```
 
-Giả định lời gọi đi qua proxy Spring, manager dùng đúng nguồn dữ liệu và các phương thức ghi dùng Executor cho kết quả số hàng tức thời phù hợp.
+Assumes calls pass through the Spring proxy, the manager uses the proper data source, and write methods use an Executor returning immediate row counts appropriately.
 
-Hai giao dịch chuyển ngược chiều đều thử khóa ID nhỏ trước. Một giao dịch có thể chờ ngay ở khóa đầu thay vì giữ hai đầu đối nghịch rồi tạo chu trình như ví dụ ban đầu.
+Two opposing transfer transactions both attempt to lock the smaller ID first. One transaction can wait immediately on the first lock rather than holding opposite ends and forming a cycle as in the initial example.
 
-Ví dụ minh họa thứ tự khóa, không phải toàn bộ thiết kế của một hệ thống giao dịch nghiệp vụ. Các đường khác đụng tới cùng dữ liệu cũng phải tuân theo quy tắc tài nguyên đã chọn.
+The example illustrates lock ordering, not the full design of a production financial system. Other paths touching the same data must also follow the chosen resource-ordering rule.
 
-Không chỉ thêm `ORDER BY id` vào một câu UPDATE bất kỳ rồi coi thứ tự lấy mọi khóa bên trong đã được bảo đảm. Kế hoạch thực thi và cách khóa phụ thuộc hệ quản trị; chọn kỹ thuật mà hệ thống có thể kiểm chứng.
+Do not simply append `ORDER BY id` to an arbitrary UPDATE statement and assume all internal lock acquisition ordering is guaranteed. Execution plans and locking behavior depend on the DBMS; choose techniques the system can verify.
 
-## 6. Giữ giao dịch ngắn và phạm vi khóa hẹp
+## 6. Keep transactions short and lock scopes narrow
 
-Thứ tự nhất quán hiệu quả hơn khi giao dịch không giữ khóa lâu hơn cần thiết.
+Consistent ordering works better when transactions do not hold locks longer than necessary.
 
-Những nguyên nhân thường kéo dài thời gian giữ khóa gồm:
+Common causes of prolonged lock hold times include:
 
-- Gọi một dịch vụ mạng chậm sau khi đã ghi dữ liệu.
-- Chờ người dùng hoặc tác vụ khác trong lúc giao dịch còn mở.
-- Truy vấn thiếu index làm đọc nhiều hàng trước khi xác định đối tượng cần ghi.
-- Một batch lớn giữ nhiều khóa cho đến cuối giao dịch.
-- Nhiều bước đọc/ghi không cần thiết bị đưa chung vào một ranh giới transaction.
+- Calling a slow network service after writing data.
+- Waiting on user input or other tasks while the transaction remains open.
+- Missing indexes causing queries to scan many rows before locating target records.
+- Large batches holding many locks until the end of the transaction.
+- Bundling unnecessary read/write steps into a single transaction boundary.
 
-Có thể chuẩn bị dữ liệu đầu vào và thực hiện những tính toán thuần Java trước lúc lấy khóa. Tuy nhiên, các điều kiện có thể thay đổi do cạnh tranh vẫn cần được kiểm tra lại bằng SQL hoặc cơ chế giao dịch phù hợp.
+You can validate inputs and run pure Java computations before acquiring locks. However, conditions that can shift due to contention must still be re-checked via SQL or an appropriate transactional mechanism.
 
-Chia nhỏ giao dịch làm giảm thời gian giữ khóa nhưng thay đổi tính nguyên tử của toàn luồng. Không tách chỉ để giảm deadlock nếu nghiệp vụ yêu cầu các thay đổi phải hoàn tất cùng nhau mà chưa có cơ chế phối hợp thay thế.
+Splitting transactions reduces lock hold times but alters overall atomicity. Do not split solely to reduce deadlocks if business requirements dictate the changes must complete together without an alternative coordination mechanism.
 
-## 7. Cấu hình timeout trong MyBatis
+## 7. Configuring timeouts in MyBatis
 
-Một statement có thể đặt query timeout:
+A statement can specify a query timeout:
 
 ```xml
 <update id="updateStatus" timeout="5">
@@ -197,7 +197,7 @@ Một statement có thể đặt query timeout:
 </update>
 ```
 
-MyBatis cũng có thiết lập mặc định:
+MyBatis also has a default setting:
 
 ```yaml
 mybatis:
@@ -205,102 +205,102 @@ mybatis:
     default-statement-timeout: 5
 ```
 
-Giá trị statement timeout được dùng theo hợp đồng JDBC, tính bằng giây trong cấu hình này. Khả năng hủy lệnh và thời điểm lỗi trả về vẫn phụ thuộc driver cùng cơ sở dữ liệu.
+The statement timeout value follows the JDBC contract, measured in seconds in this configuration. Cancellation support and error reporting timing still depend on the driver and database.
 
-Đây không phải cấu hình trực tiếp một lock timeout riêng cho mọi hệ quản trị. Ví dụ PostgreSQL có thể đặt giới hạn chờ khóa trong giao dịch bằng một lệnh riêng:
+This does not directly configure a dedicated lock timeout across all database engines. For instance, PostgreSQL can set a per-transaction lock wait limit with a dedicated command:
 
 ```sql
 SET LOCAL lock_timeout = '2s';
 ```
 
-Lệnh trên có phạm vi và cú pháp riêng của PostgreSQL, cần chạy trong giao dịch phù hợp trước statement cần chịu chính sách đó. Không đem nó dùng chung cho MySQL hoặc SQL Server.
+This command has PostgreSQL-specific scope and syntax, and must run inside the relevant transaction before the statement governed by that policy. Do not reuse it generically for MySQL or SQL Server.
 
-Transaction timeout của Spring cũng cần được hiểu theo cách hạ tầng áp dụng. Nó không phải một bộ đếm tự ngắt mọi dòng Java hoặc mọi lời gọi mạng tại đúng thời điểm tuyệt đối.
+Spring's transaction timeout also needs to be understood in terms of how the infrastructure applies it. It is not a timer that abruptly interrupts every line of Java or every network call at an exact instant.
 
-## 8. Sau lỗi, phải biết giao dịch còn ở trạng thái nào
+## 8. After an error, know what state the transaction is in
 
-Hệ quản trị có thể rollback toàn bộ giao dịch, chỉ hủy statement hoặc yêu cầu giao dịch phải được rollback trước khi tiếp tục. Deadlock và lock timeout cũng không nhất thiết có cùng hành vi.
+The DBMS may roll back the entire transaction, abort only the statement, or require the transaction to be rolled back before continuing. Deadlocks and lock timeouts do not necessarily share the same behavior.
 
-Ví dụ, một môi trường có thể hủy cả giao dịch khi chọn nạn nhân deadlock, còn lock timeout theo cấu hình khác chỉ hủy statement. Không áp dụng một giả định duy nhất cho mọi database/driver.
+For example, one environment may abort the whole transaction when picking a deadlock victim, whereas a lock timeout under another configuration only cancels the statement. Do not apply a single assumption to every database and driver.
 
-Trong một service Spring, cách dễ điều phối thường là để lỗi phù hợp truyền qua ranh giới `@Transactional`, làm đơn vị công việc thất bại và hoàn tất rollback theo chính sách trước khi cân nhắc chạy lại.
+In a Spring service, the easiest coordination approach is typically letting an appropriate exception propagate past the `@Transactional` boundary, failing the unit of work and completing rollback per policy before considering a retry.
 
-Không bắt lỗi rồi tiếp tục chạy các câu ghi còn lại như thể những bước trước luôn còn nguyên hoặc luôn đã được hoàn tác. Cần hiểu trạng thái thực tế và hợp đồng nghiệp vụ của toàn giao dịch.
+Do not catch the error and continue running remaining writes as if earlier steps were always intact or always rolled back. You need to understand the actual transaction state and business contract.
 
-## 9. Retry ở ranh giới giao dịch mới
+## 9. Retry at a fresh transaction boundary
 
-Deadlock có thể là một tình huống tạm thời mà lần thử mới với thứ tự thời gian khác sẽ thành công. Nhưng retry phải chạy lại đơn vị công việc đúng nghĩa, sau khi lần thất bại đã được kết thúc.
+A deadlock can be a transient situation where a new attempt with different timing succeeds. However, a retry must re-run the true unit of work after the failed attempt has ended.
 
 ```text
-Bộ điều phối retry
-    +-- lần 1 --> giao dịch 1 --> deadlock --> rollback xong
-    +-- chờ theo chính sách
-    +-- lần 2 --> giao dịch 2 --> đọc/kiểm tra lại --> ghi --> commit
+Retry coordinator
+    +-- attempt 1 --> transaction 1 --> deadlock --> rollback complete
+    +-- wait per policy
+    +-- attempt 2 --> transaction 2 --> re-read/re-check --> write --> commit
 ```
 
-Không chỉ lặp lại câu SQL cuối trong cùng giao dịch đã gặp lỗi. Các dữ liệu đã đọc, những khóa đã lấy và những ghi trước đó có thể không còn ở trạng thái mà lần thử mới cần.
+Do not simply repeat the last SQL statement inside the same failed transaction. Previously read data, acquired locks, and earlier writes may no longer be in the state the new attempt requires.
 
-Một cách tổ chức trong Spring là để bộ điều phối retry gọi một phương thức giao dịch của bean khác qua proxy. Bộ điều phối không bao toàn bộ vòng retry trong cùng một giao dịch dài; mỗi lần gọi cần có ranh giới thật sự phù hợp.
+One way to structure this in Spring is having a retry coordinator invoke a transactional method on another bean via its proxy. The coordinator must not wrap the entire retry loop inside one long transaction; each call needs its own genuine boundary.
 
-Nếu đã có giao dịch bao ngoài, cần đánh giá lại propagation và ý nghĩa hoàn tất. `REQUIRES_NEW` tạo giao dịch riêng nhưng cũng tạo khả năng phần trong commit độc lập với phần ngoài; không dùng nó như mẹo bỏ qua việc thiết kế đơn vị công việc.
+If an outer transaction already exists, re-evaluate propagation and completion semantics. `REQUIRES_NEW` creates a separate transaction, yet introduces the possibility of the inner part committing independently of the outer part; do not use it as a shortcut to bypass unit-of-work design.
 
-Chính sách retry nên gồm:
+A retry policy should include:
 
-- Chỉ nhận diện những lỗi mà dự án đã xác định có thể thử lại.
-- Giới hạn số lần thử và tổng thời gian chờ.
-- Có backoff, thường kèm biến thiên thời gian để tránh các tác vụ đồng loạt tranh lại.
-- Đọc và kiểm tra lại dữ liệu cần thiết trong lần giao dịch mới.
-- Bảo đảm các tác động bên ngoài có thể lặp an toàn hoặc được phối hợp đúng cách.
+- Matching only errors the project has explicitly classified as retryable.
+- Bounding attempt counts and total wait time.
+- Backoff, usually with jitter to prevent competing tasks from colliding again simultaneously.
+- Re-reading and re-checking required data inside the fresh transaction.
+- Ensuring external side effects are safe to repeat or properly coordinated.
 
-Một thông báo “deadlock” không làm việc gửi email hoặc gọi hệ thống ngoài trước lỗi tự được hoàn tác. Thiết kế tác động đó cùng cơ chế giao dịch, chẳng hạn một quy trình outbox khi phù hợp.
+A "deadlock" error does not automatically undo emails sent or external services called prior to the failure. Design those side effects alongside the transaction mechanism, such as an outbox workflow when appropriate.
 
-## 10. Nhận diện lỗi bằng thông tin có cấu trúc
+## 10. Identifying errors via structured information
 
-MyBatis-Spring có thể dịch lỗi JDBC sang các nhóm `DataAccessException`. Tùy driver và phiên bản thư viện, lỗi khóa hoặc deadlock có thể nằm trong nhóm liên quan đến locking/concurrency hoặc một loại tổng quát hơn.
+MyBatis-Spring can translate JDBC errors into `DataAccessException` subclasses. Depending on the driver and library version, lock or deadlock errors may fall under locking/concurrency hierarchies or a more general category.
 
-Không retry mọi `DataAccessException`. Một lỗi unique, SQL sai hoặc thiếu bảng thường không được giải quyết bằng việc chạy lại y nguyên.
+Do not retry every `DataAccessException`. A unique violation, syntax error, or missing table generally will not be solved by running the exact same code again.
 
-Ưu tiên phân loại theo loại exception cùng mã lỗi/SQLState được kiểm chứng cho database đang dùng, giữ nguyên nguyên nhân gốc và cô lập logic phân loại ở một nơi. Không rải điều kiện `message.contains("deadlock")` khắp service.
+Prefer classifying by exception type together with verified error codes/SQLState for the active database, preserving the root cause and isolating classification logic in one place. Do not scatter `message.contains("deadlock")` checks throughout services.
 
-Lock timeout còn có thể là dấu hiệu một giao dịch khác đang giữ khóa quá lâu. Retry liên tục có thể làm tăng tải nếu nguyên nhân giữ khóa không được xử lý.
+A lock timeout can also signal that another transaction is holding locks for too long. Relentless retries can amplify load if the underlying cause of lock retention goes unaddressed.
 
-## 11. Thu thập bằng chứng để tìm chu trình
+## 11. Gathering evidence to find the cycle
 
-Một báo cáo lỗi ở ứng dụng thường chỉ cho thấy giao dịch bị chọn làm nạn nhân, không tự mô tả đủ giao dịch còn lại.
+An application error report typically only shows the transaction chosen as the victim, without describing the other participating transaction completely.
 
-Khi điều tra, cần liên kết được:
+When investigating, link together:
 
-| Thông tin | Lý do cần |
+| Information | Why it is needed |
 |---|---|
-| Statement và tham số khóa liên quan | Biết hàng hoặc miền dữ liệu bị cạnh tranh |
-| Thứ tự các câu SQL trong từng giao dịch | Phát hiện thứ tự lấy tài nguyên đối nghịch |
-| Thời điểm bắt đầu/kết thúc và thời gian chờ | Phân biệt giao dịch dài với truy vấn tự chạy chậm |
-| Kết nối, phiên DB hoặc định danh giao dịch phù hợp | Liên kết log ứng dụng với chẩn đoán DB |
-| Báo cáo deadlock/lock wait của hệ quản trị | Thấy khóa đang giữ, khóa đang chờ và các bên tham gia |
-| Execution plan cùng index | Hiểu vì sao statement chạm tới nhiều hàng hoặc index hơn dự kiến |
+| Statements and lock-related parameters | Identify the contested rows or data ranges |
+| SQL statement sequence within each transaction | Spot opposing resource acquisition orders |
+| Start/end timestamps and wait durations | Separate long-running transactions from slow standalone queries |
+| Connection, DB session, or relevant transaction ID | Correlate application logs with DB diagnostics |
+| DBMS deadlock/lock-wait reports | See held locks, waiting locks, and participating sessions |
+| Execution plans and indexes | Understand why a statement touched more rows or index entries than expected |
 
-Đọc cả các đường truy cập khác như tác vụ nền, trigger và những ứng dụng cùng dùng bảng. Không chỉ sửa câu SQL xuất hiện cuối stack trace mà bỏ qua giao dịch đang giữ khóa phía đối diện.
+Inspect other access paths as well, such as background jobs, triggers, and other applications sharing the table. Do not fix only the SQL appearing at the bottom of the stack trace while ignoring the opposing transaction holding the lock.
 
-## 12. Kiểm thử cạnh tranh có kiểm soát
+## 12. Controlled concurrency testing
 
-Để tái hiện thứ tự đối nghịch, dùng hai kết nối/giao dịch độc lập và điều phối các bước bằng latch hoặc barrier trước những vị trí thích hợp. Không dùng chung một `SqlSession` cho hai luồng.
+To reproduce opposing lock orderings, use two independent connections/transactions and coordinate steps with latches or barriers before key points. Never share a single `SqlSession` across two threads.
 
-Một kịch bản thử có thể là:
+A test scenario could look like:
 
-1. A khóa hàng 10, B khóa hàng 20.
-2. Sau khi xác nhận cả hai đã giữ khóa đầu, A yêu cầu 20 và B yêu cầu 10.
-3. Thu thập lỗi và xác nhận các giao dịch được kết thúc đúng cách.
-4. Đổi cả hai đường sang cùng thứ tự 10 rồi 20.
-5. Xác nhận kịch bản chu trình cũ không còn xuất hiện theo cấu trúc thử và dữ liệu cuối đúng.
+1. A locks row 10, B locks row 20.
+2. After confirming both hold their first locks, A requests 20 and B requests 10.
+3. Collect errors and verify transactions terminate cleanly.
+4. Change both paths to use the same 10-then-20 order.
+5. Verify the old cycle no longer reproduces under the test setup and final data is correct.
 
-Phép thử cần có thời hạn và luôn dọn tài nguyên khi thất bại. Một test chờ vô hạn có thể che lỗi điều phối của chính test thay vì cung cấp bằng chứng về ứng dụng.
+Tests must have bounded timeouts and always clean up resources on failure. An infinitely hanging test can mask a test coordination bug rather than providing evidence about the application.
 
-Ngoài deadlock, kiểm tra riêng tình huống một giao dịch giữ khóa lâu còn giao dịch khác hết lock timeout. Đừng coi hai tình huống là cùng một bài thử.
+Beyond deadlocks, separately test a scenario where one transaction holds a lock too long while another hits a lock timeout. Do not treat both scenarios as the same test.
 
-Mock Mapper ném một exception khóa hữu ích để kiểm tra logic retry, nhưng không chứng minh thứ tự khóa hoặc rollback thật của cơ sở dữ liệu.
+Mocking a Mapper to throw a lock exception is useful for testing retry logic, but proves neither real lock ordering nor actual database rollback.
 
-## 13. Quy tắc thiết kế
+## 13. Design rules
 
-Chọn một thứ tự tài nguyên thống nhất, giữ giao dịch ngắn trong phạm vi nghiệp vụ cho phép và dùng SQL/index để thu hẹp công việc khóa. Phân biệt timeout ở từng tầng để cấu hình đúng mục tiêu.
+Pick a unified resource ordering, keep transactions as short as business rules permit, and use SQL/indexes to narrow locked work. Distinguish timeouts across layers so you configure the right target.
 
-Khi lỗi xảy ra, kết thúc giao dịch đúng cách rồi chỉ retry những tình huống đã được phân loại với giới hạn rõ ràng. MyBatis giúp giữ SQL và kết quả thực thi tường minh; tính đúng đắn khi có deadlock vẫn phụ thuộc thiết kế truy cập cùng ranh giới giao dịch của toàn ứng dụng.
+When errors happen, terminate the transaction cleanly and retry only narrowly classified cases with explicit bounds. MyBatis keeps SQL and execution outcomes explicit; correctness under deadlocks still depends on access design and transaction boundaries across the entire application.

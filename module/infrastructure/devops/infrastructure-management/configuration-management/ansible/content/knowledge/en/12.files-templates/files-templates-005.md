@@ -1,154 +1,154 @@
-# Thiết lập owner, group, mode và biểu diễn quyền tệp rõ ràng trong Ansible
+# Setting Owner, Group, Mode, and Explicit File Permissions in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **owner**, **group** và **mode** trong mô hình quyền UNIX/Linux, bao gồm sự khác biệt giữa quyền trên tệp và thư mục.
-- Đọc, chuyển đổi và lựa chọn giá trị quyền phổ biến như `0644`, `0640`, `0600`, `0755` và `0750`.
-- Khai báo `owner`, `group` và `mode` đúng trong các module `ansible.builtin.file`, `ansible.builtin.copy` và `ansible.builtin.template`; tránh lỗi diễn giải số bát phân của YAML.
-- Hiểu tác động của quyền nâng cao `become`, tài khoản/nhóm phải tồn tại, `umask`, quyền trên thư mục cha và những cơ chế bổ sung như ACL/SELinux.
-- Tạo một role ví dụ quản lý tệp cấu hình theo nguyên tắc quyền tối thiểu, rồi dùng `stat` và `assert` xác minh trạng thái thực tế.
-- Kiểm tra thay đổi trước khi chạy hàng loạt, hạn chế rò rỉ bí mật và tránh thay quyền đệ quy sai phạm vi.
+- Explain **owner**, **group**, and **mode** in the UNIX/Linux permission model, including differences between permissions on files and directories.
+- Read, convert, and choose common permission values such as `0644`, `0640`, `0600`, `0755`, and `0750`.
+- Declare `owner`, `group`, and `mode` properly in `ansible.builtin.file`, `ansible.builtin.copy`, and `ansible.builtin.template`, avoiding YAML octal parsing pitfalls.
+- Understand the impact of privilege escalation (`become`), required user/group existence, `umask`, parent directory permissions, and additional mechanisms such as ACLs/SELinux.
+- Build an example role that manages configuration files under least privilege, then use `stat` and `assert` to verify actual state.
+- Preview changes before mass execution, limit secret leakage, and avoid out-of-scope recursive permission changes.
 
-## 1. Vì sao quyền tệp là một phần của cấu hình hạ tầng?
+## 1. Why Are File Permissions Part of Infrastructure Configuration?
 
-Trong DevOps, một hệ thống không chỉ cần **đúng nội dung tệp** mà còn cần **đúng người sở hữu và quyền truy cập**. Cùng một file cấu hình có thể hoạt động trên máy thử nghiệm nhưng thất bại trên production nếu service account không đọc được; ngược lại, một file chứa thông tin đăng nhập đặt ở chế độ quá rộng có thể làm lộ bí mật cho những tài khoản khác.
+In DevOps, a system does not just need the **right file content**—it also needs the **right owner and access permissions**. The exact same configuration file can work on a test machine yet fail in production if the service account cannot read it; conversely, a credential file given overly broad permissions can expose secrets to other accounts.
 
-Ví dụ:
+Examples:
 
-- `/etc/myapp/config.json` cần cho phép tiến trình ứng dụng đọc cấu hình nhưng không cho phép tài khoản ứng dụng tự ý sửa file.
-- `/etc/myapp/private.env` chứa token; nếu chỉ chủ sở hữu cần đọc, quyền có thể là `0600`. Nếu tiến trình chạy với nhóm dịch vụ riêng cần đọc tệp thuộc `root`, phải thiết kế nhóm và quyền truy cập phù hợp thay vì chỉ chọn `0600` theo thói quen.
-- `/var/lib/myapp` là thư mục dữ liệu: tiến trình cần có quyền truy cập và, khi được phép ghi, quyền tạo tệp bên trong.
-- `/usr/local/bin/my-tool` là chương trình thực thi: mode cần có bit `x` cho đúng đối tượng được phép chạy, khác với file JSON hoặc YAML thông thường.
+- `/etc/myapp/config.json` must allow the application process to read configuration without allowing the application account to modify the file arbitrarily.
+- `/etc/myapp/private.env` holds a token; if only the owner needs read access, `0600` may apply. If a process running under a dedicated service group needs to read a `root`-owned file, design the group and access permissions appropriately instead of picking `0600` by habit.
+- `/var/lib/myapp` is a data directory: the process needs access and, where permitted to write, permission to create files inside.
+- `/usr/local/bin/my-tool` is an executable program: its mode needs the `x` bit for authorized subjects, unlike ordinary JSON or YAML files.
 
-Ansible giúp mô tả các mục tiêu này bằng các module theo **trạng thái mong muốn** thay vì chạy `chown`/`chmod` thủ công trên từng máy. Khi có configuration drift, playbook có thể đưa owner/group/mode về quy ước đã phê duyệt, dù nội dung file chưa đổi.
+Ansible lets you express these goals using desired-state modules instead of running `chown`/`chmod` manually on each host. When configuration drift occurs, a playbook can restore owner/group/mode to approved conventions even when file content has not changed.
 
-Câu hỏi quan trọng không chỉ là “file có tồn tại không?” mà là:
+The key question is not merely "does the file exist?" but:
 
-> **Ai được sở hữu, ai được đọc, ai được sửa và tiến trình nào cần đi qua những thư mục cha để sử dụng file đó?**
+> **Who owns it, who can read it, who can modify it, and which processes must traverse its parent directories to use it?**
 
-## 2. Mô hình owner, group, others và các bit `rwx`
+## 2. The Owner, Group, Others Model and `rwx` Bits
 
-Trên Linux/Unix với quyền POSIX truyền thống, một đối tượng hệ thống tệp có:
+On Linux/Unix with traditional POSIX permissions, a filesystem object has:
 
-- **Owner (user):** tài khoản sở hữu file/thư mục, biểu diễn nội bộ bằng UID.
-- **Group:** nhóm sở hữu, biểu diễn nội bộ bằng GID.
-- **Mode:** tập bit quyền dành cho **user sở hữu**, **group sở hữu** và **others**; ngoài ra còn có các bit đặc biệt trong những tình huống nhất định.
+- **Owner (user):** the account owning the file/directory, represented internally by a UID.
+- **Group:** the owning group, represented internally by a GID.
+- **Mode:** permission bits for the **owning user**, **owning group**, and **others**, plus special bits in certain situations.
 
-Ví dụ kết quả từ `ls -l`:
+Example output from `ls -l`:
 
 ```text
 -rw-r----- 1 root appsvc 1780 Nov 20 10:00 config.json
 ```
 
-Đây là đầu ra minh họa. Ta đọc được:
+This is illustrative output. We can read:
 
-| Phần | Giá trị | Ý nghĩa |
+| Part | Value | Meaning |
 | --- | --- | --- |
-| Ký tự đầu | `-` | Đây là tệp thường; nếu `d` thì là thư mục |
-| Ba ký tự quyền owner | `rw-` | `root` có thể đọc và sửa |
-| Ba ký tự quyền group | `r--` | Thành viên `appsvc` được đọc |
-| Ba ký tự quyền others | `---` | Những đối tượng còn lại không có quyền theo ba bit cơ bản |
-| Owner | `root` | Tài khoản sở hữu |
-| Group | `appsvc` | Nhóm sở hữu |
+| First character | `-` | Regular file; `d` indicates a directory |
+| Three owner bits | `rw-` | `root` can read and modify |
+| Three group bits | `r--` | Members of `appsvc` can read |
+| Three others bits | `---` | All other accounts have no access under the three basic bits |
+| Owner | `root` | Owning account |
+| Group | `appsvc` | Owning group |
 
-Ở mức mode, ví dụ trên tương ứng `0640`.
+In octal mode, this example corresponds to `0640`.
 
-### 2.1. Ý nghĩa `r`, `w` và `x` trên tệp
+### 2.1. Meaning of `r`, `w`, and `x` on Files
 
-| Bit | Trên **tệp thông thường** |
+| Bit | On a **Regular File** |
 | --- | --- |
-| `r` (read) | Cho phép đọc nội dung theo cơ chế quyền file |
-| `w` (write) | Cho phép sửa nội dung file khi có thể truy cập và các kiểm soát khác cho phép |
-| `x` (execute) | Cho phép thực thi file nếu định dạng và môi trường hỗ trợ |
+| `r` (read) | Permits reading file content under file permission rules |
+| `w` (write) | Permits modifying file content when reachable and allowed by other controls |
+| `x` (execute) | Permits executing the file if format and environment support it |
 
-Một tệp cấu hình JSON thường **không cần quyền thực thi**, nên các mode như `0644`, `0640`, `0600` phù hợp hơn `0755`. Tự đặt `0755` cho mọi file chỉ vì muốn “tránh lỗi permission” là cách làm thiếu nguyên tắc quyền tối thiểu.
+A JSON configuration file generally **needs no execute permission**, so modes like `0644`, `0640`, or `0600` fit better than `0755`. Setting `0755` on every file just to "avoid permission errors" violates least privilege.
 
-### 2.2. Ý nghĩa `r`, `w` và `x` trên thư mục
+### 2.2. Meaning of `r`, `w`, and `x` on Directories
 
-| Bit | Trên **thư mục** |
+| Bit | On a **Directory** |
 | --- | --- |
-| `r` | Cho phép đọc/danh sách các tên entry trong thư mục, tùy quyền và cơ chế kiểm soát khác |
-| `w` | Cho phép thay đổi các entry của thư mục, như tạo/xóa/đổi tên, khi đi cùng những quyền cần thiết |
-| `x` | Cho phép **đi qua/truy cập (traverse/search)** đường dẫn trong thư mục |
+| `r` | Permits reading/listing entry names in the directory, subject to other permissions and controls |
+| `w` | Permits modifying directory entries—creating, deleting, or renaming—when combined with required permissions |
+| `x` | Permits **traversing/searching** paths through the directory |
 
-Điểm rất dễ nhầm: **đọc được tệp không chỉ phụ thuộc mode của chính tệp**. Tiến trình cần có quyền `x` trên **tất cả thư mục cha** cần đi qua. Ví dụ file `/etc/myapp/config.json` có mode `0640` và group `appsvc`, nhưng thư mục `/etc/myapp` đặt `0700` thuộc `root` thì user `appsvc` thường không thể mở file bằng đường dẫn đó, vì không đi qua được thư mục.
+A common misconception: **being able to read a file does not depend solely on the file's own mode**. A process needs `x` permission on **every parent directory** along the path. For example, if `/etc/myapp/config.json` has mode `0640` and group `appsvc`, yet `/etc/myapp` is `0700` owned by `root`, user `appsvc` generally cannot open the file via that path because it cannot traverse the directory.
 
-Ngược lại, quyền `r` trên một thư mục không phải điều kiện đủ để truy cập mọi file bên trong nếu thiếu `x`. Quyền xóa/đổi tên một file cũng liên quan quyền của **thư mục chứa file**, không đơn thuần là bit `w` trên chính file; các cơ chế như sticky bit có thể bổ sung hạn chế.
+Conversely, `r` on a directory is insufficient to access files inside if `x` is missing. Deleting or renaming a file also depends on permissions of the **containing directory**, not merely the `w` bit on the file itself; mechanisms such as the sticky bit can impose further limits.
 
-## 3. Đọc và chuyển đổi mode bát phân (octal)
+## 3. Reading and Converting Octal Modes
 
-Mỗi nhóm quyền `rwx` có ba bit:
+Each `rwx` triad has three bits:
 
-| Bit | Giá trị |
+| Bit | Value |
 | --- | --- |
 | `r` | 4 |
 | `w` | 2 |
 | `x` | 1 |
-| Không cấp quyền | 0 |
+| No permission | 0 |
 
-Cộng các giá trị của từng nhóm, ví dụ:
+Sum the values per triad, for example:
 
 - `rw-` = 4 + 2 = **6**.
 - `r--` = **4**.
 - `r-x` = 4 + 1 = **5**.
 - `---` = **0**.
 
-Do đó, `rw-r-----` → owner `6`, group `4`, others `0` → `0640`. Chữ số `0` phía trước là phần thể hiện các bit đặc biệt không được bật trong cách viết bốn chữ số phổ biến.
+Thus `rw-r-----` → owner `6`, group `4`, others `0` → `0640`. The leading `0` represents unset special bits in standard four-digit notation.
 
-| Mode | Ký hiệu quyền | Cách dùng phổ biến |
+| Mode | Symbolic Notation | Common Usage |
 | --- | --- | --- |
-| `0644` | `rw-r--r--` | File cấu hình **không nhạy cảm**, owner được sửa; group/others đọc |
-| `0640` | `rw-r-----` | File do root quản lý, group dịch vụ được đọc; others không được đọc |
-| `0600` | `rw-------` | File chỉ owner đọc/ghi, thường dùng cho bí mật chỉ owner cần |
-| `0755` | `rwxr-xr-x` | Thư mục hoặc chương trình cần được group/others truy cập/thực thi |
-| `0750` | `rwxr-x---` | Thư mục chỉ owner và group được đi qua, others không có quyền |
-| `0700` | `rwx------` | Thư mục chỉ owner được truy cập |
-| `0444` | `r--r--r--` | File không cấp bit ghi cho các đối tượng thông thường; **không thay thế cơ chế bảo vệ khỏi root** |
+| `0644` | `rw-r--r--` | **Non-sensitive** config file; owner modifies, group/others read |
+| `0640` | `rw-r-----` | Root-managed file; service group reads, others have no access |
+| `0600` | `rw-------` | Owner-only read/write, often used for secrets needed only by owner |
+| `0755` | `rwxr-xr-x` | Directory or program needing group/others traverse/execute access |
+| `0750` | `rwxr-x---` | Directory traversable only by owner and group; others denied |
+| `0700` | `rwx------` | Owner-only accessible directory |
+| `0444` | `r--r--r--` | File without write bits for ordinary subjects; **does not protect against root** |
 
-Không tồn tại một mode “an toàn nhất” cho mọi đối tượng. `0600` có thể bảo vệ file bí mật nhưng cũng khiến tiến trình ứng dụng chạy dưới user khác không đọc được. `0755` thường phù hợp cho thư mục công khai nhưng có thể để lộ tên file cho nhiều tài khoản hơn cần thiết.
+No single mode is "safest" for every object. `0600` protects a secret file yet prevents processes running as another user from reading it. `0755` fits public directories yet may expose filenames to more accounts than needed.
 
-### 3.1. Vì sao nên viết đủ bốn chữ số?
+### 3.1. Why Write All Four Digits?
 
-Trong Ansible, nên dùng dạng:
+In Ansible, write:
 
 ```yaml
 mode: "0640"
 ```
 
-hoặc:
+or:
 
 ```yaml
 mode: '0750'
 ```
 
-Việc dùng **chuỗi trong dấu nháy** thể hiện rõ đây là mode bát phân, tránh phụ thuộc cách YAML, parser hoặc dữ liệu đầu vào diễn giải giá trị số.
+Using a **quoted string** explicitly marks an octal mode, avoiding dependence on how YAML, parsers, or input data interpret numeric values.
 
-Tránh các ví dụ mơ hồ:
+Avoid ambiguous examples:
 
 ```yaml
-# Không nên: số không có dấu nháy dễ gây nhầm kiểu dữ liệu
+# Avoid: unquoted numbers easily cause type confusion
 mode: 644
 
-# Không nên dựa vào parser của môi trường để hiểu đúng số này
+# Avoid relying on environment parsers to interpret leading-zero numbers correctly
 mode: 0644
 
-# Khuyến nghị cho file thông thường
+# Recommended for regular files
 mode: "0644"
 
-# Khuyến nghị cho thư mục dịch vụ có quyền hạn chế
+# Recommended for restricted service directories
 mode: "0750"
 ```
 
-Nếu `644` bị hiểu là **số thập phân**, nó không tương đương permission octal `0644`; dẫn tới quyền thực tế khác mong muốn. Sự khác biệt còn đáng ngại khi mode được tính trong một vòng lặp hoặc truyền dưới dạng biến. Vì vậy, hãy **đặt mode trong dấu nháy nhất quán** trong YAML, kể cả ở `group_vars` và `defaults`.
+If `644` is parsed as **decimal**, it does not match octal permission `0644`, resulting in unintended actual permissions. This discrepancy is especially treacherous when modes are computed in loops or passed via variables. Therefore, **quote modes consistently** in YAML, including in `group_vars` and `defaults`.
 
-### 3.2. Mode dạng ký hiệu (symbolic)
+### 3.2. Symbolic Modes
 
-Ansible còn hỗ trợ chế độ ký hiệu tương tự `chmod`:
+Ansible also supports `chmod`-style symbolic notation:
 
 ```yaml
-- name: Đặt quyền file cấu hình theo ký hiệu
+- name: Set config file permissions symbolically
   ansible.builtin.file:
     path: /etc/myapp/config.json
     owner: root
@@ -156,18 +156,18 @@ Ansible còn hỗ trợ chế độ ký hiệu tương tự `chmod`:
     mode: "u=rw,g=r,o="
 ```
 
-Trong đó:
+Where:
 
-- `u` là owner/user;
-- `g` là group;
-- `o` là others;
-- `=` gán đúng bộ quyền cho lớp đó; `+` và `-` tăng/giảm quyền tương ứng.
+- `u` is owner/user;
+- `g` is group;
+- `o` is others;
+- `=` assigns the exact permission set for that class; `+` and `-` add/remove permissions respectively.
 
-`u=rw,g=r,o=` có ý nghĩa tương đương `0640` cho ba nhóm bit truyền thống. Nếu muốn đạt một **trạng thái cố định, dễ so sánh giữa các máy**, cách khai báo đầy đủ bằng `=` hoặc số octal là lựa chọn rõ hơn các thay đổi tương đối như `u+rw` vì kết quả của phép `+` còn phụ thuộc quyền ban đầu.
+`u=rw,g=r,o=` is equivalent to `0640` for the three traditional bit classes. To achieve a **fixed, easily comparable state across hosts**, full declarations with `=` or octal strings are clearer than relative adjustments like `u+rw`, since `+` results depend on prior permissions.
 
-## 4. Owner và group: tên tài khoản quan trọng hơn con số tùy tiện
+## 4. Owner and Group: Account Names Matter More Than Arbitrary Numbers
 
-Trong Ansible, các module quản lý tệp thường có tham số:
+In Ansible, file-management modules typically accept:
 
 ```yaml
 owner: root
@@ -175,20 +175,20 @@ group: appsvc
 mode: "0640"
 ```
 
-Ansible yêu cầu tài khoản/nhóm tương ứng tồn tại và được hệ thống đích nhận diện khi thực hiện thay đổi. Nếu nhóm `appsvc` không có trên host, task đặt group có thể thất bại.
+Ansible requires the corresponding account/group to exist and be recognized by the target system when applying changes. If the `appsvc` group does not exist on the host, the task setting `group` can fail.
 
-### 4.1. Khai báo user/group theo thứ tự
+### 4.1. Declaring Users/Groups in Order
 
-Trên một máy Ubuntu/Debian thử nghiệm, có thể chuẩn bị tài khoản dịch vụ chuyên biệt:
+On a test Ubuntu/Debian host, you can prepare a dedicated service account:
 
 ```yaml
-- name: Bảo đảm nhóm hệ thống appsvc tồn tại
+- name: Ensure appsvc system group exists
   ansible.builtin.group:
     name: appsvc
     system: true
     state: present
 
-- name: Bảo đảm tài khoản dịch vụ appsvc tồn tại
+- name: Ensure appsvc service account exists
   ansible.builtin.user:
     name: appsvc
     group: appsvc
@@ -198,22 +198,22 @@ Trên một máy Ubuntu/Debian thử nghiệm, có thể chuẩn bị tài kho�
     state: present
 ```
 
-Giá trị `/usr/sbin/nologin` là ví dụ trên hệ Linux tương thích; cần xác nhận đường dẫn trên image cụ thể. Các task tạo user/group thường cần `become: true`. Việc tạo user không tự tạo hoặc đổi chủ tất cả các file ứng dụng; phải khai báo chủ sở hữu cho file/thư mục cần quản lý.
+`/usr/sbin/nologin` is an example for compatible Linux systems; confirm the path on your specific image. User/group creation tasks typically need `become: true`. Creating a user does not automatically create or re-own all application files; ownership must be declared on each managed file/directory.
 
-Nếu service chạy với user `appsvc`, nó có thể truy cập file thuộc group `appsvc` theo quyền group, **miễn là** account thực sự có group này, các thư mục cha cho phép đi qua, và không có chính sách bổ sung chặn truy cập.
+If a service runs as user `appsvc`, it can access files owned by group `appsvc` via group permissions, **provided** the account actually holds that group, parent directories allow traversal, and no additional policy blocks access.
 
-### 4.2. Dùng tên thay vì số khi có thể
+### 4.2. Use Names Instead of Numbers Whenever Possible
 
-Có thể viết owner/group theo UID/GID, nhưng điều đó thường khó kiểm soát khi cùng một số trên hai máy thuộc hai tài khoản khác nhau. Tên như `root`, `appsvc` thể hiện **ý định quản trị** tốt hơn, miễn image đã chuẩn hóa cách ánh xạ tên sang ID.
+Owner/group can be written as UID/GID, yet numeric IDs are hard to govern when the same number maps to different accounts on two machines. Names like `root` and `appsvc` express **administrative intent** better, provided images standardize name-to-ID mapping.
 
-Ngoài ra, khi một **chuỗi tên owner chỉ toàn chữ số**, một số module có thể hiểu đó là UID thay vì username. Tránh đặt tên tài khoản dễ nhầm với số hoặc khai báo UID theo cách bất nhất giữa các môi trường.
+Furthermore, when an **owner name string consists solely of digits**, some modules may interpret it as a UID rather than a username. Avoid account names that look like numbers or inconsistent UID assignments across environments.
 
-### 4.3. Nâng quyền với `become`
+### 4.3. Privilege Escalation with `become`
 
-Task sửa file hệ thống có thể cần đặc quyền:
+Tasks modifying system files may require elevated privileges:
 
 ```yaml
-- name: Tạo thư mục cấu hình dưới /etc
+- name: Create configuration directory under /etc
   ansible.builtin.file:
     path: /etc/ansible-files-demo
     state: directory
@@ -223,26 +223,26 @@ Task sửa file hệ thống có thể cần đặc quyền:
   become: true
 ```
 
-`become: true` chỉ yêu cầu Ansible dùng phương thức nâng quyền đã được cấu hình, **không tự cấp quyền root**. User kết nối phải có cơ chế `sudo`/become hợp lệ. Với playbook chuyên quản lý file hệ thống, có thể đặt `become: true` ở cấp play để tránh lặp, nhưng vẫn cần kiểm soát credential và phạm vi quyền.
+`become: true` simply tells Ansible to use the configured escalation method; it **does not grant root by itself**. The connection user must have valid `sudo`/become authorization. In playbooks dedicated to system files, `become: true` can be set at the play level to avoid repetition while still controlling credentials and privilege scope.
 
-**Không đồng nhất người chạy Ansible với owner của file đích.** Người kết nối qua SSH có thể là `deploy`; task nâng quyền để tạo tệp thuộc `root:appsvc`. Owner/group là trạng thái cuối cùng trên managed node, không phải tên tài khoản trên control node.
+**Never equate the user running Ansible with the destination file's owner.** The SSH user might be `deploy`, while the escalated task creates files owned by `root:appsvc`. Owner/group describe the resulting state on the managed node, not the account on the control node.
 
-## 5. Ba module quan trọng và trách nhiệm của từng module
+## 5. Three Core Modules and Their Responsibilities
 
-| Module | Mục đích chính | Hỗ trợ owner/group/mode? | Chú ý |
+| Module | Primary Purpose | Supports owner/group/mode? | Notes |
 | --- | --- | --- | --- |
-| `ansible.builtin.file` | Quản lý đường dẫn, loại đối tượng, owner, group, mode, symlink | Có | Không dùng để ghi nội dung file thông thường |
-| `ansible.builtin.copy` | Chuyển nội dung từ control node (mặc định) hoặc copy từ host khi `remote_src: true` | Có | Khai báo mode rõ, nhất là khi file chứa cấu hình nhạy cảm |
-| `ansible.builtin.template` | Kết xuất Jinja2 từ file nguồn rồi đưa nội dung lên host | Có | Cần quản lý biến, template và thay đổi nội dung an toàn |
-| `ansible.builtin.stat` | Đọc metadata của file/thư mục đang có | Chỉ đọc | Dùng để xác minh owner/group/mode thực tế |
-| `ansible.builtin.lineinfile` | Đảm bảo một dòng trong tệp | Có với các tình huống hỗ trợ | Cần quản lý nội dung/regexp và metadata có chủ đích |
+| `ansible.builtin.file` | Manage paths, object types, owner, group, mode, symlinks | Yes | Not for writing regular file contents |
+| `ansible.builtin.copy` | Transfer content from control node (default) or host copy with `remote_src: true` | Yes | Specify mode explicitly, especially for sensitive configs |
+| `ansible.builtin.template` | Render Jinja2 from source file and deliver content to host | Yes | Requires managing variables, templates, and safe content updates |
+| `ansible.builtin.stat` | Read metadata of existing files/directories | Read-only | Used to verify actual owner/group/mode |
+| `ansible.builtin.lineinfile` | Ensure a single line in a file | Yes in supported cases | Manage content/regexp and metadata intentionally |
 
-### 5.1. `file`: tập trung vào trạng thái đường dẫn
+### 5.1. `file`: Focused on Path State
 
-Ví dụ cho một thư mục:
+Example for a directory:
 
 ```yaml
-- name: Tạo thư mục dành cho cấu hình dịch vụ
+- name: Create directory for service configuration
   ansible.builtin.file:
     path: /etc/ansible-files-demo
     state: directory
@@ -251,12 +251,12 @@ Ví dụ cho một thư mục:
     mode: "0750"
 ```
 
-`state: directory` yêu cầu thư mục tồn tại, và module có thể tạo các thư mục cha cần thiết khi phù hợp. Nếu muốn các thư mục cha có quyền riêng, hãy quản lý chúng rõ ràng thay vì giả định chúng sẽ tự nhận cùng owner/group/mode.
+`state: directory` ensures the directory exists, and the module can create missing parent directories where appropriate. If parent directories require distinct permissions, manage them explicitly instead of assuming they inherit the same owner/group/mode.
 
-Đối với **file đã tồn tại**, `file` có thể đặt lại thuộc tính:
+For an **existing file**, `file` can enforce attributes:
 
 ```yaml
-- name: Chuẩn hóa quyền file cấu hình hiện có
+- name: Standardize permissions on existing config file
   ansible.builtin.file:
     path: /etc/ansible-files-demo/config.json
     state: file
@@ -265,14 +265,14 @@ Ví dụ cho một thư mục:
     mode: "0640"
 ```
 
-Chú ý: `state: file` **không tự tạo tệp mới nếu đường dẫn chưa tồn tại**. Nếu mục tiêu là tạo tệp có nội dung, dùng `copy`/`template`; nếu muốn tạo file rỗng theo chủ đích có thể dùng `state: touch`, nhưng hãy cân nhắc sự thay đổi timestamp và tính lặp lại của task.
+Note: `state: file` **does not create a new file if the path does not exist**. When the goal is creating a file with content, use `copy`/`template`; to intentionally create an empty file, `state: touch` works, though consider its timestamp updates and task idempotency.
 
-### 5.2. `copy`: file cố định và metadata
+### 5.2. `copy`: Static Files and Metadata
 
-Từ tệp `files/NOTICE.txt` trên control node:
+From `files/NOTICE.txt` on the control node:
 
 ```yaml
-- name: Phân phối file hướng dẫn vận hành
+- name: Distribute operational notice file
   ansible.builtin.copy:
     src: NOTICE.txt
     dest: /etc/ansible-files-demo/NOTICE.txt
@@ -282,18 +282,18 @@ Từ tệp `files/NOTICE.txt` trên control node:
     backup: true
 ```
 
-Khi chạy trong role, `src` có thể tham chiếu tới file trong thư mục `files/` của role; trong playbook thuần, quy tắc tìm đường dẫn liên quan đến vị trí playbook. `dest` là đường dẫn **trên managed node**.
+Inside a role, `src` resolves within the role's `files/` directory; in a standalone playbook, path lookup relates to the playbook's location. `dest` is the path **on the managed node**.
 
-`backup: true` giúp giữ bản sao của file đích khi thích hợp trước lúc module cập nhật. Đây không phải hệ thống quản lý version đầy đủ hoặc bảo đảm rollback ứng dụng.
+`backup: true` preserves a copy of the destination file when applicable before updating. It is not a full version-control system or application rollback guarantee.
 
-Nếu không khai báo `mode`, quyền của file mới có thể phụ thuộc `umask` hoặc ngữ cảnh tạo file; với file đã tồn tại, Ansible có thể giữ mode cũ. **Đừng phụ thuộc vào mặc định này** khi quyền là một phần của yêu cầu bảo mật. Dùng `mode: "0640"` hay `"0600"` theo nhu cầu truy cập thực tế.
+If `mode` is omitted, newly created file permissions can depend on `umask` or creation context; for existing files, Ansible may preserve the prior mode. **Never rely on these defaults** when permissions are a security requirement. Use `mode: "0640"` or `"0600"` matching actual access needs.
 
-### 5.3. `template`: nội dung động, quyền phải độc lập với dữ liệu
+### 5.3. `template`: Dynamic Content, Permissions Independent of Data
 
-Ví dụ file Jinja2 khác nhau theo host, nhưng có owner/group/mode thống nhất:
+Example of a Jinja2 file varying per host while enforcing uniform owner/group/mode:
 
 ```yaml
-- name: Kết xuất cấu hình ứng dụng
+- name: Render application configuration
   ansible.builtin.template:
     src: config.json.j2
     dest: /etc/ansible-files-demo/config.json
@@ -302,24 +302,24 @@ Ví dụ file Jinja2 khác nhau theo host, nhưng có owner/group/mode thống n
     mode: "0640"
 ```
 
-Template có thể lấy dữ liệu từ inventory, `group_vars`, `host_vars` và role defaults. Nội dung được render theo host; quyền truy cập **được kiểm soát riêng** bởi `owner`, `group` và `mode`. Không nên chèn ngẫu nhiên các giá trị quyền vào Jinja2 theo tên môi trường nếu chính sách truy cập cần thống nhất.
+Templates draw data from inventory, `group_vars`, `host_vars`, and role defaults. Content is rendered per host, while access permissions are **controlled independently** by `owner`, `group`, and `mode`. Do not randomly vary permissions inside Jinja2 by environment name when access policy should remain uniform.
 
-Cả `copy` và `template` thường hỗ trợ trạng thái idempotent: nếu nội dung và thuộc tính đã phù hợp, lần chạy sau không cần ghi lại file. Một người sửa mode bằng tay có thể khiến module báo `changed` và đưa quyền về chuẩn.
+Both `copy` and `template` generally behave idempotently: if content and attributes already match, subsequent runs need not rewrite the file. A manual mode change can cause the module to report `changed` and restore compliant permissions.
 
-## 6. Thực hành: role quản lý file cấu hình với quyền tối thiểu
+## 6. Hands-On: A Role Managing Config Files with Least Privilege
 
-Ta tạo một dự án mô phỏng ứng dụng chạy với tài khoản `appsvc`. Mục tiêu:
+We will build a project modeling an application running as `appsvc`. Goals:
 
-- Tạo group và account hệ thống `appsvc`.
-- Tạo thư mục cấu hình `/etc/ansible-files-demo` thuộc `root:appsvc` với mode `0750`.
-- Kết xuất `config.json` thuộc `root:appsvc`, mode `0640`.
-- Chép tệp hướng dẫn `NOTICE.txt` cùng owner/group/mode.
-- Xác minh metadata bằng `stat`/`assert`, không phải chỉ đọc output task `copy` hay `template`.
-- Có thể áp dụng cùng role cho nhiều máy thông qua inventory.
+- Create system group and account `appsvc`.
+- Create config directory `/etc/ansible-files-demo` owned by `root:appsvc` with mode `0750`.
+- Render `config.json` owned by `root:appsvc`, mode `0640`.
+- Copy guide file `NOTICE.txt` with matching owner/group/mode.
+- Verify metadata via `stat`/`assert`, rather than trusting `copy` or `template` output alone.
+- Apply the same role across multiple hosts via inventory.
 
-**Môi trường:** các máy Ubuntu/Debian thử nghiệm với SSH, Python 3 tương thích, quyền `sudo` đã được cấu hình. Các ví dụ chỉ quản lý file demo, không khởi chạy ứng dụng thật hoặc tạo thông tin bí mật có giá trị.
+**Environment:** test Ubuntu/Debian machines with SSH, compatible Python 3, and configured `sudo`. Examples manage only demo files without launching a real application or storing real secrets.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 ansible-files-demo/
@@ -343,9 +343,9 @@ ansible-files-demo/
             └── config.json.j2
 ```
 
-Cấu trúc phân tách inventory, playbook, role, file tĩnh và template Jinja2. Khi tổ chức lớn hơn, role có thể được đóng gói trong collection; điều này không thay đổi ý nghĩa của `owner`, `group` và `mode` trên máy đích.
+This layout separates inventory, playbooks, roles, static files, and Jinja2 templates. As an organization grows, roles can be packaged in collections without altering the meaning of `owner`, `group`, and `mode` on target hosts.
 
-### 6.2. Inventory và biến
+### 6.2. Inventory and Variables
 
 `inventories/dev/hosts.yml`:
 
@@ -363,7 +363,7 @@ all:
           ansible_user: deploy
 ```
 
-Địa chỉ `192.0.2.71`/`192.0.2.72` là IP minh họa, phải thay bằng địa chỉ máy được phép quản lý.
+Addresses `192.0.2.71`/`192.0.2.72` are illustrative IPs and must be replaced with machines you are authorized to manage.
 
 `inventories/dev/group_vars/web.yml`:
 
@@ -384,9 +384,9 @@ app_config_dir_mode: "0750"
 app_config_file_mode: "0640"
 ```
 
-Đặt mode trong **chuỗi được nháy** ngay cả khi lưu ở defaults. Các tên biến role có tiền tố `app_` để giảm xung đột với các role khác.
+Keep modes as **quoted strings** even in defaults. Role variable names use the `app_` prefix to reduce collisions with other roles.
 
-### 6.3. File tĩnh và template
+### 6.3. Static File and Template
 
 `roles/app_files/files/NOTICE.txt`:
 
@@ -406,21 +406,21 @@ Do not change files manually; update the project and deploy again.
 }
 ```
 
-Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ liệu đầu vào có kiểu đúng. Khi mở rộng dự án, nên đưa `environment` thành biến thay vì hardcode; bài này tập trung vào **metadata quyền truy cập**, không phải thiết kế cấu hình ứng dụng phức tạp.
+The `to_json` filter keeps strings and numbers in valid JSON format when inputs are properly typed. When expanding the project, parameterize `environment` instead of hardcoding it; this lesson focuses on **permission metadata**, not complex application config design.
 
-### 6.4. Các task của role
+### 6.4. Role Tasks
 
 `roles/app_files/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Bảo đảm nhóm dịch vụ tồn tại
+- name: Ensure service group exists
   ansible.builtin.group:
     name: "{{ app_service_group }}"
     system: true
     state: present
 
-- name: Bảo đảm tài khoản dịch vụ tồn tại
+- name: Ensure service account exists
   ansible.builtin.user:
     name: "{{ app_service_user }}"
     group: "{{ app_service_group }}"
@@ -429,7 +429,7 @@ Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ
     shell: /usr/sbin/nologin
     state: present
 
-- name: Tạo thư mục cấu hình với quyền hạn chế
+- name: Create configuration directory with restricted permissions
   ansible.builtin.file:
     path: "{{ app_config_dir }}"
     state: directory
@@ -437,7 +437,7 @@ Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ
     group: "{{ app_service_group }}"
     mode: "{{ app_config_dir_mode }}"
 
-- name: Kết xuất JSON với quyền cho nhóm dịch vụ đọc
+- name: Render JSON readable by service group
   ansible.builtin.template:
     src: config.json.j2
     dest: "{{ app_config_dir }}/config.json"
@@ -446,7 +446,7 @@ Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ
     mode: "{{ app_config_file_mode }}"
     validate: "/usr/bin/python3 -m json.tool %s"
 
-- name: Chép file hướng dẫn với quyền tương ứng
+- name: Copy notice file with matching permissions
   ansible.builtin.copy:
     src: NOTICE.txt
     dest: "{{ app_config_dir }}/NOTICE.txt"
@@ -454,17 +454,17 @@ Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ
     group: "{{ app_service_group }}"
     mode: "{{ app_config_file_mode }}"
 
-- name: Đọc metadata thư mục
+- name: Read directory metadata
   ansible.builtin.stat:
     path: "{{ app_config_dir }}"
   register: app_dir_stat
 
-- name: Đọc metadata file JSON
+- name: Read JSON file metadata
   ansible.builtin.stat:
     path: "{{ app_config_dir }}/config.json"
   register: app_file_stat
 
-- name: Kiểm tra owner, group và mode thực tế
+- name: Verify actual owner, group, and mode
   ansible.builtin.assert:
     that:
       - app_dir_stat.stat.exists
@@ -477,20 +477,20 @@ Filter `to_json` giữ chuỗi và số ở dạng JSON tương ứng nếu dữ
       - app_file_stat.stat.pw_name == 'root'
       - app_file_stat.stat.gr_name == app_service_group
       - app_file_stat.stat.mode == app_config_file_mode
-    fail_msg: "Quyền owner/group/mode không khớp chính sách đã định"
+    fail_msg: "Owner/group/mode permissions do not match defined policy"
 ```
 
-Lệnh `validate` chạy trên **managed node**, dùng Python 3 tại `/usr/bin/python3` để phân tích JSON tạm trước khi chuyển thành file đích. Nó chỉ xác nhận JSON hợp lệ, không kiểm tra schema ứng dụng thật. Trên một image có Python ở đường dẫn khác, cần sửa câu lệnh này theo runtime có sẵn; ví dụ giả định Python đúng đường dẫn đó.
+`validate` runs on the **managed node**, invoking Python 3 at `/usr/bin/python3` to parse the temporary JSON before promoting it to the destination. It confirms only valid JSON, not real application schema. On images where Python resides elsewhere, update the command to the available runtime; this example assumes Python is at that path.
 
-Task `stat` đọc metadata trên từng host, cho phép kiểm tra không chỉ việc file được tạo mà còn owner/group/mode thực tế. Các thuộc tính `pw_name` và `gr_name` phản ánh tên tài khoản/nhóm mà hệ thống đích có thể phân giải; trong môi trường nhận diện danh tính đặc biệt, cần kiểm tra khả năng trả về các trường này.
+`stat` tasks inspect metadata per host, verifying not just file creation but actual owner/group/mode. Attributes `pw_name` and `gr_name` reflect account/group names resolvable on the target host; in specialized identity environments, verify whether these fields resolve as expected.
 
-### 6.5. Playbook và cấu hình tìm role
+### 6.5. Playbook and Role Lookup Configuration
 
 `playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Triển khai file demo với quyền có chủ đích
+- name: Deploy demo files with intentional permissions
   hosts: web
   gather_facts: false
   become: true
@@ -498,18 +498,18 @@ Task `stat` đọc metadata trên từng host, cho phép kiểm tra không chỉ
     - app_files
 ```
 
-`ansible.cfg` ở thư mục gốc:
+`ansible.cfg` in the project root:
 
 ```ini
 [defaults]
 roles_path = ./roles
 ```
 
-Chạy từ thư mục gốc `ansible-files-demo` để Ansible tìm cấu hình và role đúng nơi. Biến môi trường và thứ tự tìm cấu hình Ansible có thể khiến một file `ansible.cfg` khác được chọn; runner CI nên cố định working directory và kiểm tra config đang dùng nếu kết quả không như dự kiến.
+Run from the `ansible-files-demo` root directory so Ansible locates configuration and roles properly. Environment variables and Ansible config precedence can cause a different `ansible.cfg` to be loaded; CI runners should pin the working directory and inspect active configuration if behavior differs from expectations.
 
-### 6.6. Trạng thái dự kiến
+### 6.6. Expected State
 
-Sau lần chạy thành công, metadata kỳ vọng:
+After a successful run, expected metadata:
 
 ```text
 drwxr-x--- root appsvc /etc/ansible-files-demo
@@ -517,84 +517,84 @@ drwxr-x--- root appsvc /etc/ansible-files-demo
 -rw-r----- root appsvc /etc/ansible-files-demo/NOTICE.txt
 ```
 
-Các dòng trên là **kết quả minh họa dạng rút gọn**, không phải đầu ra thu được từ máy thật.
+These lines are **abbreviated illustrative output**, not raw output captured from a live host.
 
-- User `root` quản lý quyền sửa nội dung file cấu hình.
-- Account `appsvc` là thành viên group `appsvc`, có quyền đọc file và đi qua thư mục.
-- Những đối tượng chỉ thuộc lớp `others` không được cấp quyền vào thư mục qua ba bit POSIX cơ bản.
-- File JSON và NOTICE không có bit execute vì chúng là dữ liệu, không phải chương trình.
+- User `root` controls modification rights for the config files.
+- Account `appsvc` is a member of group `appsvc`, able to read the files and traverse the directory.
+- Accounts in `others` receive no directory access via the three basic POSIX bits.
+- JSON and NOTICE files lack execute bits because they are data, not programs.
 
-Quyền trên các thư mục **cha** (ví dụ `/etc`) và các cơ chế khác vẫn phải cho phép việc truy cập hợp lệ. Mode không thay thế chính sách SELinux, ACL hay ranh giới quyền của container.
+Permissions on **parent** directories (such as `/etc`) and other controls must still permit valid access. Modes do not replace SELinux policies, ACLs, or container privilege boundaries.
 
-## 7. Kiểm tra cú pháp, host đích và quyền trước khi chạy thật
+## 7. Checking Syntax, Target Hosts, and Permissions Before Real Runs
 
-Từ thư mục gốc dự án:
+From the project root directory:
 
 ```bash
-# 1. Xem nhóm web, số lượng và tên máy.
+# 1. Inspect web group, host count, and names.
 ansible-inventory -i inventories/dev/hosts.yml --graph
 
-# 2. Kiểm tra cú pháp của playbook và nội dung tĩnh liên quan.
+# 2. Check playbook syntax and related static content.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --syntax-check
 
-# 3. Xác định host và các task được nhận diện trước thực thi.
+# 3. Confirm hosts and tasks resolved before execution.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --list-hosts
 
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --list-tasks
 
-# 4. Mô phỏng thay đổi trên một máy thử nghiệm.
+# 4. Simulate changes on a test host.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --limit web-dev-01 --check --diff
 
-# 5. Sau khi xem xét, chạy thật trên một máy thử nghiệm.
+# 5. After review, execute for real on one test host.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml --limit web-dev-01
 
-# 6. Khi đã xác minh, mới áp dụng cho nhóm web.
+# 6. Once verified, apply to the web group.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/site.yml
 ```
 
-**Hạn chế của check mode:** trên máy mới, `group`/`user`/`file` có thể dự đoán rằng chúng sẽ tạo tài khoản, nhóm hoặc thư mục, nhưng chưa tạo thật. Task `template` phía sau có thể lỗi vì thư mục đích hoặc nhóm vẫn chưa tồn tại. Khi đó, check mode **không thể mô phỏng đầy đủ chuỗi phụ thuộc**, không chứng minh lần chạy thật chắc chắn lỗi. Cần kiểm thử trên máy đại diện có thể khôi phục hoặc trên môi trường đã chuẩn bị các tiền đề phù hợp.
+**Check mode limitation:** on a fresh machine, `group`/`user`/`file` may predict creating accounts, groups, or directories without actually creating them. Subsequent `template` tasks may fail because the target directory or group still does not exist. In such cases, check mode **cannot simulate the full dependency chain** and does not prove a real run would fail. Test on a representative, recoverable host or an environment with prerequisites prepared.
 
-Sau khi chạy thật, kiểm tra `stat` và `assert` đều thành công. Có thể dùng `ls -ld` hoặc `stat` của hệ điều hành để kiểm tra độc lập nếu có quyền truy cập, nhưng tránh đồng nhất các lệnh kiểm tra cục bộ trên control node với trạng thái file trên managed node.
+After a real run, verify `stat` and `assert` pass. You can also run `ls -ld` or OS `stat` independently if authorized, while avoiding confusing local checks on the control node with file state on the managed node.
 
-### 7.1. Khi thay quyền là thay đổi duy nhất
+### 7.1. When Permission Change Is the Only Change
 
-Giả sử nội dung `config.json` không thay đổi, nhưng ai đó chạy `chmod 666 /etc/ansible-files-demo/config.json` trên máy thử nghiệm. Lần chạy Ansible tiếp theo sẽ đưa mode về `0640`, nếu account/permission cho phép và task thực thi thành công. Module có thể trả `changed` vì **metadata đã thay đổi** dù nội dung JSON giữ nguyên.
+Suppose `config.json` content stays identical, yet someone runs `chmod 666 /etc/ansible-files-demo/config.json` on the test machine. The next Ansible run restores the mode to `0640` if account/privileges permit and the task succeeds. The module reports `changed` because **metadata changed** even though JSON content remained unchanged.
 
-Điều này cho thấy idempotence không có nghĩa “luôn `ok`”: task sẽ `changed` khi sửa configuration drift, sau đó thường `ok` khi trạng thái đã phù hợp. Nếu liên tục `changed` sau nhiều lần chạy không có lý do, cần điều tra công cụ khác đang sửa file, sự không ổn định của template hoặc việc gán owner/mode mâu thuẫn giữa các role.
+This shows idempotence does not mean "always `ok`": tasks report `changed` when fixing configuration drift, then `ok` once state is compliant. If a task repeatedly reports `changed` across runs without reason, investigate competing tools modifying the file, unstable template output, or conflicting owner/mode assignments across roles.
 
-## 8. Các bẫy thường gặp khi quản lý owner/group/mode
+## 8. Common Pitfalls When Managing owner/group/mode
 
-### 8.1. Không chỉ định `mode` và phụ thuộc `umask`
+### 8.1. Omitting `mode` and Relying on `umask`
 
-`umask` của tiến trình và các giá trị mặc định hệ thống ảnh hưởng quyền cấp cho file/thư mục mới khi module không được yêu cầu mode cụ thể. Với file đã tồn tại, việc không truyền mode có thể giữ quyền cũ. Hệ quả là hai máy cùng nhận nội dung giống nhau nhưng có mode khác nếu trạng thái ban đầu hoặc cách tạo file khác nhau.
+Process `umask` and system defaults affect permissions assigned to newly created files/directories when no explicit `mode` is specified. For existing files, omitting `mode` can retain old permissions. Consequently, two hosts receiving identical content can end up with different modes if initial state or creation paths differed.
 
-**Quy tắc:** các tệp cấu hình và thư mục quan trọng nên khai báo `mode` tường minh. Không trông chờ `umask` của tài khoản `deploy` giống nhau giữa máy thử nghiệm và production.
+**Rule:** critical config files and directories should declare `mode` explicitly. Never assume the `deploy` user's `umask` matches between test hosts and production.
 
-### 8.2. File `0640` nhưng thư mục cha `0700`
+### 8.2. File `0640` Inside a `0700` Parent Directory
 
-Nếu `config.json` thuộc `root:appsvc` và có mode `0640`, nhưng thư mục `/etc/ansible-files-demo` thuộc `root:root` mode `0700`, user `appsvc` vẫn không đọc được file bằng đường dẫn thông thường. Cần kiểm tra toàn bộ đường đi và cấp quyền traverse cho đúng đối tượng; ví dụ thư mục `root:appsvc` mode `0750`.
+If `config.json` belongs to `root:appsvc` with mode `0640`, yet `/etc/ansible-files-demo` belongs to `root:root` with mode `0700`, user `appsvc` still cannot read the file through normal paths. Inspect the entire path and grant traverse permission to the right subject—for example, setting the directory to `root:appsvc` mode `0750`.
 
-Cách sửa không phải tự động chuyển thư mục thành `0777`. Hãy xác định đúng nhóm và quyền cần thiết.
+The fix is never blindly switching the directory to `0777`. Identify the exact group and permissions required.
 
-### 8.3. Đặt `0644` cho secrets
+### 8.3. Setting `0644` on Secrets
 
-`0644` cho phép others đọc theo quyền POSIX cơ bản. Với file chứa token hoặc private key, điều này thường quá rộng. Hãy đặt chính sách dựa trên **danh tính thực tế của tiến trình cần đọc**: `0600` nếu chỉ owner, `0640` nếu nhóm dịch vụ riêng cần đọc, kết hợp directory traverse hạn chế và các kiểm soát khác.
+`0644` allows `others` to read under basic POSIX permissions. For files containing tokens or private keys, this is usually far too broad. Base policies on the **actual identity of the process needing read access**: `0600` for owner-only, `0640` if a dedicated service group needs read access, paired with restricted directory traversal and additional controls.
 
-Ansible Vault chỉ bảo vệ file/biến **khi lưu ở dạng mã hóa**. Sau khi được giải mã và render lên host, quyền file, quyền nhóm, log, sao lưu và vòng đời bí mật vẫn phải được thiết kế.
+Ansible Vault protects files/variables **only while stored encrypted**. Once decrypted and rendered onto a host, file permissions, group memberships, logs, backups, and secret lifecycles must still be engineered properly.
 
-### 8.4. Dùng `recurse: true` không kiểm soát
+### 8.4. Uncontrolled `recurse: true`
 
-Module `ansible.builtin.file` cho phép quản lý owner/group/mode đệ quy trên thư mục với `recurse: true` trong trường hợp thích hợp. Ví dụ sau **có rủi ro cao**, chỉ dùng để nhận biết:
+`ansible.builtin.file` allows managing owner/group/mode recursively on a directory with `recurse: true` where appropriate. The following example carries **high risk** and is shown only for awareness:
 
 ```yaml
-# Không dùng máy móc trên cây thư mục chứa cả script và dữ liệu.
-- name: Ví dụ cần đánh giá rất kỹ
+# Do not apply blindly to a tree containing both scripts and data.
+- name: Example requiring very careful evaluation
   ansible.builtin.file:
     path: /srv/application
     state: directory
@@ -604,51 +604,51 @@ Module `ansible.builtin.file` cho phép quản lý owner/group/mode đệ quy tr
     recurse: true
 ```
 
-Vấn đề: quyền `0640` không có bit `x`, nên việc áp cùng mode lên **thư mục con** có thể khiến không ai đi qua chúng bằng quyền thông thường. Nếu trong cây có executable, tệp có yêu cầu quyền khác hoặc dữ liệu nhiều chủ sở hữu, lệnh đệ quy có thể gây lỗi nghiêm trọng.
+Problem: `0640` lacks the `x` bit, so applying the same mode to **subdirectories** can lock everyone out of traversing them under ordinary permissions. If the tree contains executables, files with distinct permission requirements, or data with varied owners, recursion can cause severe outages.
 
-Cách tốt hơn: phân loại thư mục, file cấu hình, script, log và data rồi quản lý **từng nhóm đường dẫn có mode riêng**. Với cấu trúc phức tạp, role chia task rõ ràng thường dễ review hơn thay quyền cả cây.
+Better approach: classify directories, config files, scripts, logs, and data, then manage **each path group with its own mode**. For complex layouts, splitting tasks cleanly in a role is far easier to review than recursively changing permissions across an entire tree.
 
-### 8.5. Nhầm giữa quyền file và quyền thư mục chứa file
+### 8.5. Confusing File Permissions with Containing Directory Permissions
 
-Quyền ghi trên file cho phép sửa nội dung file; quyền ghi và traverse trên thư mục có thể cho phép thay đổi entry trong thư mục, kể cả xóa hoặc thay thế file trong một số điều kiện. Sticky bit (như thường thấy ở `/tmp`) và các chính sách đặc biệt có thể hạn chế hành vi này.
+Write permission on a file permits modifying its content; write and traverse permissions on the containing directory can permit altering directory entries, including deleting or replacing the file under certain conditions. Sticky bits (commonly seen on `/tmp`) and special policies can restrict this behavior.
 
-Vì thế không thể chỉ dựa vào `0640` của file để khẳng định “user appsvc không thể thay thế file”. Cần kiểm tra cả owner/group/mode của **thư mục chứa file**. Trong ví dụ, thư mục do root sở hữu, group `appsvc` chỉ có `r-x`, giúp hạn chế khả năng thay đổi entry bởi group này theo ba bit POSIX cơ bản.
+Thus, `0640` on a file alone does not prove "user appsvc cannot replace the file". Check owner/group/mode of the **containing directory** as well. In our example, the directory is owned by root and group `appsvc` has only `r-x`, limiting entry modifications by that group under the three basic POSIX bits.
 
-### 8.6. Tài khoản hoặc nhóm chưa tồn tại
+### 8.6. Nonexistent Accounts or Groups
 
-`owner: appsvc` hoặc `group: appsvc` có thể thất bại nếu user/group chưa được tạo, bị đặt tên khác giữa các distribution hoặc chưa đồng bộ từ dịch vụ danh tính. Trong role, tạo user/group hoặc kiểm tra chúng trước khi đặt metadata, và không suy rằng UID/GID giống nhau giữa các máy chỉ vì dùng cùng một số.
+`owner: appsvc` or `group: appsvc` will fail if the user/group has not been created yet, is named differently across distributions, or has not synced from an identity service. In a role, create users/groups or verify them before setting metadata, and never assume UID/GID numbers match across hosts just because the same numeric value is specified.
 
-### 8.7. Symlink và quyền truy cập tới đích
+### 8.7. Symlinks and Target Access Permissions
 
-Với symlink, quyền và chủ sở hữu của **đường dẫn liên kết** khác với quyền và chủ sở hữu của **đối tượng mà liên kết trỏ tới**. Trên Linux, bit mode của symlink thường không mang cùng ý nghĩa với mode của file đích. Khi dùng `ansible.builtin.file` với `state: link`, cần kiểm tra tham số `follow`, quyền của đường dẫn thật và cách module áp dụng metadata; không mặc định việc đặt mode trên symlink sẽ khóa quyền đối với target.
+For symlinks, permissions and ownership of **the link path itself** differ from those of **the target object it points to**. On Linux, symlink mode bits generally do not carry the same meaning as target file modes. When using `ansible.builtin.file` with `state: link`, examine the `follow` parameter, permissions on the real target path, and how the module applies metadata; never assume setting a mode on a symlink restricts access to the target.
 
-### 8.8. ACL, SELinux và các lớp kiểm soát bổ sung
+### 8.8. ACLs, SELinux, and Additional Control Layers
 
-Owner/group/mode chỉ là một phần của quyết định truy cập:
+Owner/group/mode are only part of access decisions:
 
-- **POSIX ACL** có thể cấp hoặc hạn chế quyền chi tiết hơn cho một user/group cụ thể; mode truyền thống không mô tả toàn bộ chính sách.
-- **SELinux** có context và policy có thể chặn thao tác dù ba bit mode nhìn có vẻ cho phép. Một số module Ansible có tham số như `setype`, `seuser`, `serole`, `selevel` khi cần quản lý nhãn phù hợp.
-- **Mount options**, thuộc tính file system, immutable flag, container isolation và các cơ chế hệ thống khác cũng có thể tác động.
+- **POSIX ACLs** can grant or restrict finer-grained permissions for specific users/groups; traditional modes do not express the entire policy.
+- **SELinux** enforces contexts and policies that can deny operations even when the three mode triads appear permissive. Some Ansible modules accept parameters like `setype`, `seuser`, `serole`, and `selevel` to manage labels properly.
+- **Mount options**, filesystem attributes, immutable flags, container isolation, and other system mechanisms can also affect access.
 
-Nếu gặp `Permission denied` dù mode đúng, không nên mặc định chữa bằng `chmod 777`. Kiểm tra danh tính thực sự của process, group membership, thư mục cha, ACL và SELinux/audit logs theo chính sách vận hành.
+If you hit `Permission denied` despite matching modes, never "fix" it with `chmod 777`. Check actual process identity, group memberships, parent directories, ACLs, and SELinux/audit logs per operational policy.
 
-### 8.9. Log và chế độ diff có thể làm lộ nội dung
+### 8.9. Logs and Diff Mode Can Expose Content
 
-`--diff` hữu ích để so sánh file đã render nhưng cũng có thể hiển thị nội dung cấu hình chứa bí mật. Với task nhạy cảm, cân nhắc `no_log: true`, hạn chế diff, đặt permission phù hợp và tránh debug toàn bộ biến. Việc sử dụng `no_log` không thay thế chính sách bảo vệ dữ liệu sau khi file được ghi trên managed node.
+`--diff` is helpful for comparing rendered files yet can print secret-bearing configuration content. On sensitive tasks, consider `no_log: true`, suppressing diff, enforcing proper permissions, and avoiding debugging entire variables. Using `no_log` does not replace policies protecting data once written on managed nodes.
 
-## 9. Xác minh quyền bằng Ansible và các điều kiện kiểm tra
+## 9. Verifying Permissions with Ansible and Validation Conditions
 
-### 9.1. `stat` là bằng chứng metadata, không chỉ là kết quả “changed”
+### 9.1. `stat` Is Metadata Evidence, Not Just "changed" Status
 
-Ví dụ kiểm tra một file đã tồn tại:
+Example inspecting an existing file:
 
 ```yaml
-- name: Kiểm tra metadata của file cấu hình
+- name: Check configuration file metadata
   ansible.builtin.stat:
     path: /etc/ansible-files-demo/config.json
   register: config_stat
 
-- name: Xác minh quyền chỉ cho root ghi và appsvc đọc
+- name: Verify only root can write and appsvc can read
   ansible.builtin.assert:
     that:
       - config_stat.stat.exists
@@ -658,11 +658,11 @@ Ví dụ kiểm tra một file đã tồn tại:
       - config_stat.stat.mode == '0640'
 ```
 
-Task này kiểm tra trạng thái trên **managed node** trong lần chạy, chứ không chỉ suy luận từ YAML. Kết quả vẫn chỉ phản ánh metadata có thể quan sát tại thời điểm đọc, không tự kiểm thử mọi khả năng truy cập theo ACL, SELinux hoặc trạng thái của tiến trình ứng dụng.
+This checks live state on the **managed node** during the run rather than inferring it from YAML. Still, results reflect only observable metadata at read time, without testing every ACL rule, SELinux policy, or running application process behavior.
 
-### 9.2. Kiểm tra quyền theo danh sách file
+### 9.2. Checking Permissions Across a List of Files
 
-Khi có nhiều file với mode khác nhau, mô tả bằng dữ liệu thay vì viết lặp những task gần giống nhau:
+When managing many files with varying modes, describe them as data instead of duplicating near-identical tasks:
 
 ```yaml
 vars:
@@ -673,7 +673,7 @@ vars:
       expected_mode: "0640"
 
 tasks:
-  - name: Đọc metadata của các file được quản lý
+  - name: Read metadata of managed files
     ansible.builtin.stat:
       path: "{{ item.path }}"
     loop: "{{ managed_files }}"
@@ -681,90 +681,90 @@ tasks:
       label: "{{ item.path }}"
     register: file_scan
 
-  - name: Xác minh mode của từng file
+  - name: Verify mode of each file
     ansible.builtin.assert:
       that:
         - item.stat.exists
         - item.stat.isreg
         - item.stat.mode == item.item.expected_mode
-      fail_msg: "Mode không khớp: {{ item.item.path }}"
+      fail_msg: "Mode mismatch: {{ item.item.path }}"
     loop: "{{ file_scan.results }}"
     loop_control:
       label: "{{ item.item.path }}"
 ```
 
-Đây là ví dụ phần `vars`/`tasks` **nằm bên trong một play**, không phải một playbook độc lập. `register` lưu kết quả từng phần tử ở `file_scan.results`, còn `item.item` tại task kiểm tra trỏ tới dictionary nguồn của từng file.
+This snippet represents `vars`/`tasks` **inside a play**, not a standalone playbook. `register` stores per-item results in `file_scan.results`, while `item.item` in the assertion task points back to each file's source dictionary.
 
-Nếu file không tồn tại, phép đọc `item.stat.mode` có thể không có dữ liệu; trong môi trường yêu cầu báo lỗi rõ, nên phân tách bước kiểm tra tồn tại và bước kiểm tra metadata hoặc sử dụng cách truy cập an toàn phù hợp. Ví dụ trên được thiết kế cho các file mà role đã tạo thành công trước đó.
+If a file does not exist, reading `item.stat.mode` may have no value; where clear error reporting is required, separate existence checks from metadata checks or use safe accessors. The example above is designed for files previously created by the role.
 
-### 9.3. Kiểm tra khả năng đọc thực tế khi cần
+### 9.3. Testing Actual Readability When Necessary
 
-Mode đúng chưa đảm bảo một tiến trình cụ thể mở được file. Nếu kiểm soát truy cập là yêu cầu quan trọng, bổ sung bài kiểm tra thực hiện **dưới đúng account dịch vụ** trong môi trường được cấp phép, ví dụ task đọc file không nhạy cảm với `become_user: appsvc`. Không in nội dung file bí mật để chứng minh quyền đọc; có thể kiểm tra một file test không chứa secret hoặc dùng phép kiểm tra được thiết kế để chỉ trả trạng thái thành công/thất bại.
+Having the right mode does not guarantee a specific process can open the file. When access control is critical, add a test running **under the actual service account** in an authorized environment—for instance, reading a non-sensitive test file with `become_user: appsvc`. Never print secret file contents to prove readability; verify against a non-secret test file or run a check designed to return only pass/fail status.
 
-Nếu một service chạy trong container, systemd sandbox hoặc với SELinux domain riêng, việc kiểm tra bằng shell của account có thể chưa hoàn toàn tương đương quyền thực của service. Khi đó cần kiểm tra cả process và policy tương ứng.
+If a service runs inside a container, systemd sandbox, or dedicated SELinux domain, testing via an interactive account shell may not match the service's effective privileges. In those cases, verify both the live process and corresponding policy.
 
-## 10. Cách quyết định mode theo yêu cầu, không theo thói quen
+## 10. Deciding Modes by Requirements, Not Habit
 
-Dùng các câu hỏi sau cho mỗi đường dẫn:
+Ask these questions for every path:
 
-1. **Đây là file hay thư mục?** Thư mục cần `x` để traverse; file dữ liệu thường không cần `x`.
-2. **Tiến trình nào phải đọc nội dung?** Xác định user/group thực tế của process.
-3. **Ai được sửa?** Với file cấu hình, thường nên giới hạn khả năng sửa cho role quản trị/owner và không cho service account tự sửa nếu không cần.
-4. **Có bí mật không?** Nếu có, hạn chế others, cân nhắc quyền group thật sự cần thiết và bảo vệ log/bản sao lưu.
-5. **Có quyền truy cập bổ sung không?** Kiểm tra tất cả thư mục cha, ACL, SELinux, mount và policy liên quan.
-6. **Có thể chứng minh sau triển khai không?** Dùng `stat`, `assert` và kiểm tra hành vi ứng dụng.
+1. **Is this a file or a directory?** Directories need `x` for traversal; data files usually do not need `x`.
+2. **Which process must read the content?** Identify the process's actual user/group.
+3. **Who may modify it?** For config files, typically restrict writes to the admin/owner role and avoid letting the service account self-modify unless needed.
+4. **Does it hold secrets?** If so, deny others, scrutinize whether group read is truly needed, and protect logs/backups.
+5. **Are there extra access controls?** Check all parent directories, ACLs, SELinux, mounts, and related policies.
+6. **Can we prove it post-deploy?** Use `stat`, `assert`, and application behavior checks.
 
-Ví dụ:
+Examples:
 
-| Đối tượng | Owner/group minh họa | Mode gợi ý trong bối cảnh nêu ra | Lý do |
+| Object | Illustrative Owner/Group | Suggested Mode in Stated Context | Reason |
 | --- | --- | --- | --- |
-| File JSON không chứa secret, mọi người cần đọc | `root:root` | `0644` | Owner sửa, những tài khoản khác đọc |
-| File cấu hình chỉ dịch vụ appsvc cần đọc | `root:appsvc` | `0640` | Group dịch vụ đọc, others không có quyền |
-| Private key chỉ root cần đọc | `root:root` | `0600` | Không cho group/others đọc |
-| Thư mục public static assets | `root:root` | `0755` | Cho phép traverse và đọc danh sách theo yêu cầu |
-| Thư mục cấu hình chỉ nhóm dịch vụ cần truy cập | `root:appsvc` | `0750` | Group traverse/read, others không được truy cập |
-| Thư mục dữ liệu ứng dụng cần appsvc tự ghi | `appsvc:appsvc` | `0750` | Owner appsvc có `rwx`; phải kiểm soát nội dung bên trong riêng |
+| Non-secret JSON file everyone may read | `root:root` | `0644` | Owner modifies, other accounts read |
+| Config file needed only by appsvc service | `root:appsvc` | `0640` | Service group reads, others denied |
+| Private key needed only by root | `root:root` | `0600` | Denies group and others |
+| Public static assets directory | `root:root` | `0755` | Permits traversal and listing as required |
+| Config directory needed only by service group | `root:appsvc` | `0750` | Group traverses/reads, others denied |
+| App data directory appsvc must write to | `appsvc:appsvc` | `0750` | Owner appsvc gets `rwx`; control inner contents separately |
 
-Đây là **các chính sách minh họa**, không phải đáp án bảo mật mặc định. Nếu một file không được phép lộ metadata hoặc service có cơ chế đọc dữ liệu khác, cần đánh giá cụ thể hơn trước khi áp mode.
+These are **illustrative policies**, not universal security defaults. If metadata itself must be hidden or the service reads data differently, evaluate further before applying modes.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| Mode thực tế khác dự định | `mode` viết dạng số không nháy hoặc nguồn biến sai kiểu | Dùng `"0640"`/`"0750"` và xác minh bằng `stat` |
-| File tồn tại nhưng dịch vụ không đọc được | Group sai, directory thiếu `x`, ACL/SELinux hoặc process dùng user khác | Kiểm tra account, membership, thư mục cha và chính sách bổ sung |
-| `chown failed` / `group not found` | User/group chưa tồn tại hoặc tên không khớp | Chuẩn hóa user/group trước task file/template |
-| `Permission denied` khi ghi dưới `/etc` | SSH user không có quyền hoặc become chưa hợp lệ | Cấu hình `become` và quyền tối thiểu được phép, tránh cấp root rộng tùy tiện |
-| File bị tạo với mode quá rộng | Không chỉ định `mode`, phụ thuộc `umask` hoặc file đích đã có mode sai | Khai báo owner/group/mode tường minh trong module |
-| Task `file state=file` không tạo được file mới | `state=file` chỉ quản lý file đã có | Dùng `copy`, `template` hoặc `state=touch` theo mục đích |
-| `--check` thất bại do group/thư mục chưa có | Các task trước ở check mode chưa tạo trạng thái thật | Kiểm thử trên máy đã bootstrap hoặc môi trường có thể khôi phục |
-| `copy` không tìm thấy `src` | File nguồn không tồn tại trên control node hoặc sai vị trí role/playbook | Kiểm tra quy tắc tìm file nguồn và cấu trúc thư mục |
-| `template` ghi được nhưng JSON sai | Jinja2 serialize không đúng hoặc validate thiếu | Dùng `to_json`/`validate`, kiểm tra schema và ứng dụng thực |
-| Đặt `mode: 0640` đệ quy làm thư mục con không truy cập được | Trộn mode file và directory, dùng `recurse: true` không kiểm soát | Chia task theo loại đường dẫn, tránh chmod toàn cây |
-| Có symlink và metadata khác kỳ vọng | Đường dẫn symlink trỏ nơi khác, `follow` và target khác nhau | Kiểm tra symlink/target và chế độ module |
-| File tiếp tục `changed` mỗi lần chạy | Role khác sửa mode, template không ổn định, thay đổi ngoài Ansible | So sánh metadata/content có kiểm soát, truy nguồn thay đổi |
-| `--diff` chứa private key/password | Ghi log nội dung file nhạy cảm | Không bật diff cho secret, dùng `no_log` và kiểm soát log |
+| Actual mode differs from intent | Unquoted numeric `mode` or wrongly typed variable | Use `"0640"`/`"0750"` and verify with `stat` |
+| File exists yet service cannot read it | Wrong group, directory lacks `x`, ACL/SELinux, or process runs as another user | Check account, group membership, parent dirs, and additional policies |
+| `chown failed` / `group not found` | User/group missing or mismatched name | Provision user/group before file/template tasks |
+| `Permission denied` writing under `/etc` | SSH user lacks rights or `become` invalid | Configure `become` and least-privilege access without granting blanket root |
+| File created with overly broad mode | Omitted `mode`, affected by `umask`, or existing destination kept loose mode | Declare owner/group/mode explicitly in module |
+| `file state=file` fails to create new file | `state=file` only manages existing files | Use `copy`, `template`, or `state=touch` per intent |
+| `--check` fails due to missing group/directory | Prior tasks in check mode did not create real state | Test on bootstrapped host or recoverable environment |
+| `copy` cannot find `src` | Source file missing on control node or wrong role/playbook layout | Check file-search rules and directory structure |
+| `template` writes file yet JSON is invalid | Broken Jinja2 serialization or missing validation | Use `to_json`/`validate`; verify schema and real app |
+| Recursive `mode: 0640` blocks subdirectory access | Mixed file and directory modes with uncontrolled `recurse: true` | Separate tasks by path type; avoid tree-wide chmod |
+| Symlink present yet metadata differs from expected | Symlink points elsewhere; `follow` and target differ | Check symlink/target and module settings |
+| File keeps reporting `changed` every run | Another role modifies mode, unstable template, or out-of-band edits | Compare metadata/content carefully; trace change source |
+| `--diff` exposes private key/password | Sensitive file contents logged | Disable diff for secrets, use `no_log`, and control logs |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Đọc mode.** Giải thích ý nghĩa của `0644`, `0640`, `0600`, `0755` và `0750`. Trong những mode đó, lựa chọn nào phù hợp cho file JSON do root quản lý mà group `appsvc` được phép đọc còn others không được đọc?
+**Exercise 1 — Reading modes.** Explain the meanings of `0644`, `0640`, `0600`, `0755`, and `0750`. Among them, which fits a root-managed JSON file that group `appsvc` may read while `others` may not?
 
-**Bài 2 — Tệp và thư mục.** File `/etc/app/config.yml` có `root:appsvc` và `0640`, nhưng thư mục `/etc/app` là `root:root` và `0700`. User `appsvc` có đọc file được không? Hãy chỉ ra bước kiểm tra và cách thiết kế lại quyền đường dẫn.
+**Exercise 2 — Files and directories.** File `/etc/app/config.yml` has `root:appsvc` and `0640`, yet directory `/etc/app` has `root:root` and `0700`. Can user `appsvc` read the file? Outline verification steps and how to redesign path permissions.
 
-**Bài 3 — YAML và octal.** Vì sao `mode: 644` không tương đương khai báo an toàn với `mode: "0644"`? Hãy sửa ba task file, copy và template sao cho mode được khai báo thống nhất.
+**Exercise 3 — YAML and octal.** Why is `mode: 644` not safely equivalent to `mode: "0644"`? Fix three tasks (`file`, `copy`, and `template`) so modes are declared consistently.
 
-**Bài 4 — Chủ sở hữu.** Một máy mới chưa có group `appsvc`, nhưng role đã cố tạo file `group: appsvc`. Vì sao task có thể thất bại? Hãy đề xuất thứ tự task chuẩn bị user/group, thư mục và file.
+**Exercise 4 — Ownership.** A fresh host lacks group `appsvc`, yet a role attempts to create a file with `group: appsvc`. Why might the task fail? Propose an ordering for user/group, directory, and file tasks.
 
-**Bài 5 — Kiểm tra metadata.** Viết `ansible.builtin.stat` và `ansible.builtin.assert` để xác minh `/etc/app/config.yml` tồn tại, là file thường, thuộc `root:appsvc` và có mode `0640`. Trong trường hợp nào kiểm tra này vẫn chưa chứng minh tiến trình ứng dụng mở được file?
+**Exercise 5 — Metadata verification.** Write `ansible.builtin.stat` and `ansible.builtin.assert` tasks to confirm `/etc/app/config.yml` exists, is a regular file, belongs to `root:appsvc`, and has mode `0640`. When might this check pass while the app process still cannot open the file?
 
-**Bài 6 — Rủi ro đệ quy.** Đồng nghiệp đề xuất chạy `file` với `path=/srv/app`, `state=directory`, `mode="0640"`, `recurse=true` để “bảo mật toàn bộ app”. Nêu ít nhất ba rủi ro và cách thay bằng các task cụ thể cho directory, config, executable và data.
+**Exercise 6 — Recursion risks.** A colleague proposes running `file` with `path=/srv/app`, `state=directory`, `mode="0640"`, `recurse=true` to "secure the whole app". Name at least three risks and show how to replace it with separate tasks for directories, configs, executables, and data.
 
-**Bài 7 — Secrets và quyền đọc.** Một file chứa token được đặt `root:root` mode `0600`, nhưng tiến trình ứng dụng chạy dưới `appsvc` cần đọc token. Vì sao cấu hình có thể làm ứng dụng lỗi? Nêu các lựa chọn quản lý quyền phù hợp hơn, kết hợp kiểm soát bí mật từ Vault/secret manager và log.
+**Exercise 7 — Secrets and read permissions.** A token file is set to `root:root` mode `0600`, yet the application process running as `appsvc` needs to read it. Why does this break the app? Suggest better permission designs combined with Vault/secrets manager controls and logging safeguards.
 
-**Bài 8 — Check mode và drift.** Trong lần `--check --diff` trên máy mới, task template thất bại vì thư mục đích chưa tồn tại; trên máy đã cấu hình, thay đổi chỉ ở mode file. Giải thích hai hiện tượng và cách kiểm tra an toàn trước rollout production.
+**Exercise 8 — Check mode and drift.** During `--check --diff` on a fresh machine, a template task fails because the destination directory does not exist; on an already-configured host, the only change is the file mode. Explain both behaviors and how to verify safely before production rollout.
 
-**Gợi ý đối chiếu:** (1) `0640` phù hợp cho file root:appsvc theo giả định nhóm có quyền đọc. (2) Không, thư mục thiếu quyền traverse cho appsvc; cần sửa group/mode thư mục cha theo chính sách. (3) Dạng số không nháy có thể bị diễn giải sai; dùng chuỗi `"0644"`. (4) Tạo group/user trước, rồi thư mục, copy/template. (5) `stat` trả `pw_name`/`gr_name`/`mode`; ACL, SELinux và đường đi còn có thể chặn quyền thực tế. (6) Thư mục mất `x`, executable mất bit chạy, file có chủ khác bị thay quyền; quản lý theo từng loại. (7) `0600` chỉ root đọc theo các bit cơ bản; cần thiết kế quyền group riêng hoặc cơ chế cấp secret khác, tránh `0644` tùy tiện. (8) Check mode không tạo mọi trạng thái trung gian; sửa mode trên máy đã có file là một thay đổi metadata được Ansible phát hiện.
+**Answer hints:** (1) `0640` fits a `root:appsvc` file where the group has read access. (2) No, the directory lacks traverse permission for `appsvc`; adjust parent group/mode per policy. (3) Unquoted numbers can be parsed wrongly; use `"0644"`. (4) Create group/user first, then directory, then copy/template. (5) `stat` returns `pw_name`/`gr_name`/`mode`; ACLs, SELinux, and parent paths can still block actual access. (6) Directories lose `x`, executables lose execute bits, files with distinct owners are overwritten; manage per object type. (7) `0600` grants read access only to `root` under basic bits; design dedicated group permissions or another secret-delivery method instead of falling back to `0644`. (8) Check mode skips creating intermediate state; fixing mode drift on an existing file is a metadata change detected by Ansible.
 
-## Tổng kết
+## Summary
 
-**Owner, group và mode** là một phần của cấu hình mong muốn, có tác động trực tiếp tới khả năng chạy dịch vụ và an toàn thông tin. Với Ansible, hãy đặt quyền một cách **tường minh** trong `file`, `copy` và `template`, ưu tiên biểu diễn mode bằng chuỗi octal có bốn chữ số như `"0640"` hoặc `"0750"`, thay vì dựa vào cách parser hiểu số hay `umask`. Phân biệt file và thư mục, chuẩn bị đúng user/group, kiểm tra cả các thư mục cha và giới hạn tác động của thay đổi đệ quy. Dùng `stat`/`assert` để xác minh metadata, kết hợp kiểm tra chức năng thực tế cùng quy trình `--check --diff` có kiểm soát. Cách làm này giúp roles, templates và playbooks duy trì quyền truy cập nhất quán trên nhiều máy, giảm configuration drift và bảo vệ dữ liệu tốt hơn trong vận hành DevOps.
+**Owner, group, and mode** are core elements of desired configuration state, directly affecting service availability and information security. In Ansible, declare permissions **explicitly** in `file`, `copy`, and `template`, favoring four-digit quoted octal strings like `"0640"` or `"0750"` over unquoted numeric assumptions or `umask`. Distinguish files from directories, provision users/groups beforehand, check all parent directories, and bound recursive changes. Use `stat`/`assert` to verify metadata alongside functional testing and controlled `--check --diff` workflows. Doing so enables roles, templates, and playbooks to maintain consistent permissions across hosts, curb configuration drift, and protect data better in DevOps operations.

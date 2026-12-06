@@ -1,26 +1,26 @@
-# Mô hình request-stream: một yêu cầu và nhiều phần tử phản hồi
+# The Request-Stream Model: One Request and Multiple Response Items
 
-Request-stream là interaction model của RSocket trong đó bên yêu cầu gửi một payload ban đầu và bên phản hồi phát ra một luồng gồm không, một hoặc nhiều phần tử. Mô hình này phù hợp khi client cần đăng ký nhận dữ liệu liên tục, chẳng hạn giá thị trường, trạng thái thiết bị, tiến độ xử lý hoặc các sự kiện của một đơn hàng.
+Request-stream is an RSocket interaction model in which the requester sends a single initial payload and the responder emits a stream of zero, one, or more items. This model fits scenarios where the client needs to subscribe to continuous data, such as market prices, device status, processing progress, or events for an order.
 
-Khác với request-response, nơi một request mong đợi tối đa một kết quả, request-stream giữ tương tác mở để gửi nhiều kết quả theo thời gian. Client vẫn có thể điều tiết lượng dữ liệu muốn nhận bằng backpressure và hủy stream khi không còn nhu cầu. RSocket kết hợp mô hình này với Reactive Streams, vì vậy Java thường biểu diễn luồng phản hồi bằng Reactor <code>Flux&lt;T&gt;</code>.
+Unlike request-response, where one request expects at most one result, request-stream keeps the interaction open to send multiple results over time. The client can still regulate the amount of data it wants to receive using backpressure and cancel the stream when it is no longer needed. RSocket combines this model with Reactive Streams, so Java typically represents the response stream using Reactor <code>Flux&lt;T&gt;</code>.
 
-## 1. Request-stream giải quyết bài toán nào?
+## 1. What Problem Does Request-Stream Solve?
 
-Giả sử một ứng dụng theo dõi nhiệt độ của một cảm biến. Client gửi mã cảm biến một lần, sau đó server gửi các lần đo mới khi chúng xuất hiện. Nếu dùng request-response, client phải gửi request lặp đi lặp lại để hỏi giá trị mới. Với request-stream, client chỉ cần mở một tương tác và nhận nhiều giá trị trên cùng stream.
+Suppose an application monitors the temperature of a sensor. The client sends the sensor ID once, and then the server sends new measurements as they occur. With request-response, the client would have to send repeated requests to poll for new values. With request-stream, the client only opens one interaction and receives multiple values on the same stream.
 
-Một số trường hợp sử dụng điển hình:
+Some typical use cases:
 
-- Theo dõi giá cổ phiếu, tỷ giá hoặc giá sản phẩm theo thời gian.
-- Nhận trạng thái và tiến độ của một tác vụ chạy lâu.
-- Theo dõi telemetry như nhiệt độ, độ ẩm, CPU hoặc trạng thái thiết bị IoT.
-- Nhận sự kiện cập nhật của đơn hàng, chuyến giao hàng hoặc phiên làm việc.
-- Phát dữ liệu phân trang hoặc kết quả tính toán thành nhiều phần.
+- Tracking stock prices, exchange rates, or product prices over time.
+- Receiving the status and progress of a long-running task.
+- Monitoring telemetry such as temperature, humidity, CPU, or IoT device status.
+- Receiving update events for an order, delivery trip, or work session.
+- Streaming paginated data or computation results in multiple chunks.
 
-Request-stream phù hợp khi client chỉ cần gửi một yêu cầu đầu vào và nhận một chiều dữ liệu phản hồi. Nếu client cũng cần liên tục gửi nhiều phần tử đầu vào trong cùng tương tác, hãy xem xét request-channel.
+Request-stream is suitable when the client only needs to send one input request and receive a unidirectional stream of response data. If the client also needs to continuously send multiple input items within the same interaction, consider request-channel.
 
-## 2. Cấu trúc của một tương tác request-stream
+## 2. Structure of a Request-Stream Interaction
 
-Một request-stream bắt đầu bằng một request duy nhất từ requester. Request này mang payload đầu vào và số lượng phần tử phản hồi ban đầu mà requester sẵn sàng nhận. Responder sau đó phát các payload phản hồi trên cùng stream.
+A request-stream starts with a single request from the requester. This request carries the input payload and the initial number of response items the requester is ready to receive. The responder then emits response payloads on the same stream.
 
 ~~~text
 Requester (client)                         Responder (server)
@@ -39,28 +39,28 @@ Requester (client)                         Responder (server)
        |                                           |
 ~~~
 
-Ở mức giao thức, các frame chính có ý nghĩa như sau:
+At the protocol level, the main frames have the following meanings:
 
-| Frame | Hướng thường gặp | Ý nghĩa |
+| Frame | Typical Direction | Meaning |
 | --- | --- | --- |
-| REQUEST_STREAM | Requester → Responder | Mở stream, mang payload yêu cầu ban đầu và demand ban đầu. |
-| PAYLOAD với NEXT | Responder → Requester | Mang một phần tử phản hồi. |
-| REQUEST_N | Requester → Responder | Yêu cầu thêm một số lượng phần tử phản hồi. |
-| PAYLOAD với COMPLETE | Responder → Requester | Báo chiều phản hồi đã hoàn tất; có thể đi kèm phần tử cuối. |
-| CANCEL | Requester → Responder | Hủy stream vì requester không còn cần dữ liệu. |
-| ERROR (stream-level) | Responder → Requester | Kết thúc stream này do lỗi; ERROR ở cấp connection có phạm vi ảnh hưởng rộng hơn. |
+| REQUEST_STREAM | Requester → Responder | Opens the stream, carrying the initial request payload and initial demand. |
+| PAYLOAD with NEXT | Responder → Requester | Carries one response item. |
+| REQUEST_N | Requester → Responder | Requests an additional number of response items. |
+| PAYLOAD with COMPLETE | Responder → Requester | Signals that the response side has completed; may accompany the final item. |
+| CANCEL | Requester → Responder | Cancels the stream because the requester no longer needs data. |
+| ERROR (stream-level) | Responder → Requester | Terminates this stream due to an error; connection-level ERROR has a broader scope. |
 
-Một stream có stream ID riêng. Nhiều request-stream có thể cùng tồn tại trên một RSocket connection; việc một stream hoàn tất hoặc bị hủy không tự động đóng các stream khác.
+Each stream has its own stream ID. Multiple request-streams can coexist on a single RSocket connection; completing or canceling one stream does not automatically close other streams.
 
-## 3. Vòng đời tín hiệu của request-stream
+## 3. Signal Lifecycle of Request-Stream
 
-Ở phía client, Subscriber nhận các tín hiệu Reactive Streams theo thứ tự hợp lệ:
+On the client side, the Subscriber receives Reactive Streams signals in a valid order:
 
-1. <code>onSubscribe</code>: nhận Subscription để điều khiển nhu cầu hoặc hủy stream.
-2. Không hoặc nhiều lần <code>onNext</code>: mỗi lần mang một phần tử phản hồi.
-3. Một tín hiệu kết thúc: <code>onComplete</code> nếu hoàn tất bình thường hoặc <code>onError</code> nếu có lỗi.
+1. <code>onSubscribe</code>: receives the Subscription to control demand or cancel the stream.
+2. Zero or more <code>onNext</code> signals: each carrying one response item.
+3. One terminal signal: <code>onComplete</code> for normal completion, or <code>onError</code> if an error occurs.
 
-Một request-stream có thể hoàn tất mà không phát phần tử nào. Ví dụ, client yêu cầu theo dõi một thiết bị không còn tồn tại và server quyết định trả về luồng rỗng. Điều này khác với trường hợp server phát lỗi vì thiết bị không hợp lệ hoặc client không có quyền truy cập.
+A request-stream can complete without emitting any items. For example, the client requests to monitor a device that no longer exists and the server decides to return an empty stream. This differs from the case where the server emits an error because the device is invalid or the client lacks access permission.
 
 ~~~text
 onSubscribe
@@ -72,21 +72,21 @@ onSubscribe
     +---- onNext(item 3)
     |
     +---- onComplete
-       hoặc
-         onError(error)
+        or
+          onError(error)
 ~~~
 
-Sau <code>onComplete</code> hoặc <code>onError</code>, không có phần tử tiếp theo trong cùng stream. Nếu requester gọi cancel, nó chủ động kết thúc nhu cầu nhận dữ liệu; không nên chờ server gửi <code>onComplete</code> như một xác nhận hủy.
+After <code>onComplete</code> or <code>onError</code>, no further items follow on the same stream. If the requester calls cancel, it actively ends its demand for data; it should not wait for the server to send <code>onComplete</code> as a cancellation acknowledgment.
 
-## 4. Backpressure và điều tiết luồng phản hồi
+## 4. Backpressure and Response Flow Regulation
 
-Request-stream được thiết kế để requester điều khiển số phần tử mà nó sẵn sàng nhận. Cơ chế này gọi là backpressure. Khi mở stream, requester gửi initial request N trong frame REQUEST_STREAM. Khi đã tiêu thụ một phần demand, requester có thể gửi REQUEST_N để yêu cầu thêm phần tử.
+Request-stream is designed so that the requester controls the number of items it is ready to receive. This mechanism is called backpressure. When opening the stream, the requester sends an initial request N in the REQUEST_STREAM frame. Once it has consumed part of that demand, the requester can send REQUEST_N to request additional items.
 
-Ví dụ, client ban đầu yêu cầu 5 phần tử. Server có thể phát tối đa 5 phần tử theo demand đó. Sau khi client xử lý xong một số phần tử, nó yêu cầu thêm 3 phần tử. Server chỉ được tiếp tục phát theo nhu cầu còn lại.
+For example, the client initially requests 5 items. The server may emit up to 5 items under that demand. After the client finishes processing some items, it requests 3 more items. The server may only continue emitting according to the remaining demand.
 
-Backpressure giúp hạn chế việc server đẩy quá nhiều dữ liệu vào hàng đợi hoặc bộ nhớ của client. Tuy nhiên, backpressure không phải giới hạn tốc độ theo giây, không phải quota người dùng và cũng không tự giải quyết mọi vấn đề của nguồn dữ liệu nóng. Ứng dụng vẫn cần chọn chiến lược buffer, giới hạn stream và xử lý nguồn phát nhanh hơn tốc độ tiêu thụ.
+Backpressure helps prevent the server from pushing too much data into the client's queues or memory. However, backpressure is not a per-second rate limit, not a user quota, and does not automatically solve every issue with hot data sources. The application still needs to choose a buffering strategy, bound the stream, and handle sources that emit faster than the consumption rate.
 
-Với Reactor, các toán tử trung gian và Subscriber quyết định demand được truyền ngược lên nguồn. Nếu client chỉ cần xử lý từng phần tử rồi yêu cầu phần tử tiếp theo, có thể dùng <code>BaseSubscriber</code>:
+With Reactor, intermediate operators and the Subscriber determine the demand propagated upstream. If the client only needs to process one item at a time and then request the next item, it can use <code>BaseSubscriber</code>:
 
 ~~~java
 prices.subscribe(new BaseSubscriber<PriceUpdate>() {
@@ -114,20 +114,20 @@ prices.subscribe(new BaseSubscriber<PriceUpdate>() {
 });
 ~~~
 
-Subscriber này yêu cầu ban đầu 5 phần tử. Sau mỗi lần xử lý một phần tử, nó yêu cầu thêm một phần tử. Trong ứng dụng thật, cần bảo đảm <code>process</code> không chặn quá lâu; nếu xử lý nặng, hãy tổ chức thực thi và giới hạn concurrency phù hợp.
+This Subscriber initially requests 5 items. After processing each item, it requests one more item. In a real application, ensure <code>process</code> does not block for too long; if processing is heavy, organize execution and limit concurrency appropriately.
 
-### Nguồn dữ liệu nóng và chính sách buffer
+### Hot Data Sources and Buffering Policies
 
-Một nguồn như <code>Flux.interval</code>, callback từ thiết bị hoặc message broker có thể phát dữ liệu theo đồng hồ riêng. Nếu nguồn phát nhanh hơn tốc độ tiêu thụ, ứng dụng phải quyết định cách xử lý:
+A source such as <code>Flux.interval</code>, a device callback, or a message broker may emit data on its own clock. If the source emits faster than the consumption rate, the application must decide how to handle it:
 
-| Chiến lược | Hành vi | Khi phù hợp |
+| Strategy | Behavior | When Suitable |
 | --- | --- | --- |
-| Buffer có giới hạn | Giữ tối đa số phần tử đã cấu hình; cần quyết định khi đầy. | Sự kiện cần giữ thứ tự và có thể chấp nhận độ trễ ngắn. |
-| Drop | Bỏ phần tử mới hoặc phần tử cũ theo chính sách. | Dữ liệu lấy mẫu mà không cần giữ mọi lần phát. |
-| Latest | Giữ giá trị mới nhất, bỏ các giá trị trung gian. | Dashboard chỉ cần trạng thái hiện tại. |
-| Giảm tốc nguồn | Yêu cầu nguồn phát theo demand nếu nguồn hỗ trợ. | Nguồn có thể điều tiết theo Reactive Streams. |
+| Bounded buffer | Retains up to a configured number of items; must decide what happens when full. | Events that must preserve order and can tolerate brief latency. |
+| Drop | Discards new or old items according to policy. | Sampled data where retaining every emission is unnecessary. |
+| Latest | Keeps only the latest value, discarding intermediate values. | Dashboards that only need the current state. |
+| Slow down the source | Requests the source to emit based on demand if the source supports it. | Sources that can throttle according to Reactive Streams. |
 
-Ví dụ dashboard chỉ cần giá mới nhất có thể dùng chính sách latest:
+For example, a dashboard that only needs the latest price can use the latest policy:
 
 ~~~java
 Flux<PriceUpdate> latestPrices =
@@ -135,13 +135,13 @@ Flux<PriceUpdate> latestPrices =
         .onBackpressureLatest();
 ~~~
 
-Chính sách này có thể làm mất các giá trị trung gian. Với audit log, giao dịch hoặc sự kiện cần bảo toàn đầy đủ, không được tùy tiện drop hoặc latest; cần buffer có giới hạn, lưu trữ bền vững hoặc thiết kế một luồng xử lý có xác nhận.
+This policy can lose intermediate values. For audit logs, transactions, or events that must be fully preserved, you must not arbitrarily drop or keep only the latest; use bounded buffering, durable storage, or design a processing flow with acknowledgments.
 
-## 5. Triển khai request-stream ở phía server với Spring Boot
+## 5. Implementing Request-Stream on the Server with Spring Boot
 
-Trong Spring Boot, một method được đánh dấu bằng <code>@MessageMapping</code> có thể trả về <code>Flux&lt;T&gt;</code>. Khi client gọi route bằng request-stream, Spring chuyển payload đầu vào thành tham số method và chuyển các phần tử của Flux thành phản hồi trên stream.
+In Spring Boot, a method annotated with <code>@MessageMapping</code> can return <code>Flux&lt;T&gt;</code>. When a client calls the route via request-stream, Spring converts the input payload into the method parameter and turns the items of the Flux into responses on the stream.
 
-Ví dụ một server cung cấp dữ liệu giá:
+Example of a server providing price data:
 
 ~~~java
 @Controller
@@ -168,7 +168,7 @@ public class PriceStreamController {
 }
 ~~~
 
-Request đầu vào có thể là:
+The input request can be:
 
 ~~~java
 public record PriceWatchRequest(String symbol) {}
@@ -180,13 +180,13 @@ public record PriceUpdate(
 ) {}
 ~~~
 
-Method <code>watch</code> nhận một <code>PriceWatchRequest</code> duy nhất và trả về <code>Flux&lt;PriceUpdate&gt;</code>. Mỗi phần tử trong Flux trở thành một phần tử phản hồi. Khi nguồn hoàn tất, client nhận tín hiệu hoàn tất; khi nguồn lỗi và lỗi không được phục hồi, client nhận lỗi của stream.
+The <code>watch</code> method receives a single <code>PriceWatchRequest</code> and returns <code>Flux&lt;PriceUpdate&gt;</code>. Each item in the Flux becomes a response item. When the source completes, the client receives a completion signal; when the source errors and the error is not recovered, the client receives a stream error.
 
-Không nên gọi <code>subscribe()</code> bên trong handler rồi trả về một Publisher khác không liên quan. Spring cần quản lý Publisher được trả về để truyền demand, cancellation và lỗi qua RSocket. Nếu tự subscribe và tách luồng, việc hủy từ client có thể không dừng được công việc phía server.
+Do not call <code>subscribe()</code> inside the handler and return another unrelated Publisher. Spring needs to manage the returned Publisher to propagate demand, cancellation, and errors over RSocket. If you subscribe manually and detach the flow, cancellation from the client may fail to stop the server-side work.
 
-### Nguồn phát theo chu kỳ
+### Periodic Emission Sources
 
-Nếu dữ liệu được tạo theo chu kỳ, có thể tạo Flux từ nguồn thời gian:
+If data is generated periodically, you can create a Flux from a time-based source:
 
 ~~~java
 public Flux<PriceUpdate> watch(String symbol) {
@@ -196,11 +196,11 @@ public Flux<PriceUpdate> watch(String symbol) {
 }
 ~~~
 
-Ví dụ này minh họa nguồn cập nhật theo chu kỳ. Trong triển khai thật, không nên gọi repository đồng bộ chặn event loop; hãy dùng API non-blocking hoặc chuyển thao tác blocking sang scheduler phù hợp. Cũng cần đặt chính sách buffer/drop/latest nếu nguồn không thể giảm tốc theo demand.
+This example illustrates a periodic update source. In a real implementation, do not call a synchronous repository that blocks the event loop; use a non-blocking API or offload blocking operations to an appropriate scheduler. You also need to configure a buffer/drop/latest policy if the source cannot slow down according to demand.
 
-## 6. Gọi request-stream từ client bằng RSocketRequester
+## 6. Calling Request-Stream from the Client with RSocketRequester
 
-Client dùng <code>RSocketRequester</code> để chọn route, gửi payload ban đầu và nhận nhiều phần tử bằng <code>retrieveFlux</code>.
+The client uses <code>RSocketRequester</code> to select a route, send the initial payload, and receive multiple items via <code>retrieveFlux</code>.
 
 ~~~java
 Flux<PriceUpdate> prices = requester
@@ -219,31 +219,31 @@ Disposable subscription = prices.subscribe(
 );
 ~~~
 
-Lời gọi trên tạo một request-stream. Client gửi một payload <code>PriceWatchRequest</code>, sau đó nhận các <code>PriceUpdate</code> trong một Flux. Ba callback lần lượt xử lý dữ liệu, lỗi và hoàn tất.
+The call above creates a request-stream. The client sends one <code>PriceWatchRequest</code> payload, then receives <code>PriceUpdate</code> items in a Flux. The three callbacks handle data, errors, and completion respectively.
 
-Nếu người dùng rời màn hình hoặc không còn theo dõi mã đó, client có thể hủy subscription:
+If the user leaves the screen or stops watching that symbol, the client can cancel the subscription:
 
 ~~~java
 subscription.dispose();
 ~~~
 
-Với Reactor, dispose subscription sẽ truyền cancellation về upstream. RSocket chuyển việc hủy thành tín hiệu CANCEL cho stream tương ứng. Server nên dùng tín hiệu cancellation để dừng subscription tới nguồn dữ liệu, giải phóng listener hoặc hủy tác vụ đang chạy nếu có thể.
+With Reactor, disposing the subscription propagates cancellation upstream. RSocket translates the cancellation into a CANCEL signal for the corresponding stream. The server should use the cancellation signal to stop the subscription to the data source, release listeners, or cancel running tasks when possible.
 
-Một connection có thể phục vụ nhiều request-stream đồng thời. Vì vậy, ứng dụng nên giữ Disposable theo từng tác vụ hoặc từng người dùng; không dùng một biến subscription chung cho nhiều stream độc lập.
+A single connection can serve multiple concurrent request-streams. Therefore, the application should hold a Disposable per task or per user; do not share one subscription variable across multiple independent streams.
 
-## 7. Xử lý lỗi và timeout của stream
+## 7. Stream Error Handling and Timeouts
 
-Lỗi trong request-stream có thể xuất hiện trước khi có phần tử đầu tiên hoặc sau khi client đã nhận một số phần tử. Khi lỗi xảy ra, stream kết thúc bằng <code>onError</code>; những phần tử đã nhận trước đó vẫn đã được xử lý và không tự động bị hoàn tác.
+Errors in a request-stream can occur before the first item or after the client has already received several items. When an error occurs, the stream terminates with <code>onError</code>; items received earlier have already been processed and are not automatically rolled back.
 
-Một số nguồn lỗi thường gặp:
+Some common error sources:
 
-- Route không tồn tại hoặc client không có quyền truy cập.
-- Nguồn dữ liệu phía server bị lỗi.
-- Kết nối transport bị mất hoặc session đóng.
-- Serializer không giải mã được payload.
-- Một thao tác downstream trong pipeline phát sinh exception.
+- The route does not exist or the client does not have access permission.
+- The server-side data source fails.
+- The transport connection is lost or the session closes.
+- The serializer cannot decode the payload.
+- A downstream operation in the pipeline throws an exception.
 
-Có thể xử lý lỗi bằng các toán tử Reactor:
+Errors can be handled using Reactor operators:
 
 ~~~java
 Flux<PriceUpdate> safePrices = requester
@@ -254,9 +254,9 @@ Flux<PriceUpdate> safePrices = requester
     .onErrorResume(error -> fallbackPriceFeed("ACME"));
 ~~~
 
-<code>doOnError</code> chỉ quan sát lỗi, còn <code>onErrorResume</code> thay nhánh lỗi bằng một Publisher khác. Nếu fallback là luồng rỗng, client nhận hoàn tất bình thường sau khi phục hồi. Cần bảo đảm fallback có cùng ý nghĩa nghiệp vụ và không che giấu lỗi cần được hiển thị cho người dùng.
+<code>doOnError</code> only observes the error, whereas <code>onErrorResume</code> replaces the error branch with another Publisher. If the fallback is an empty stream, the client receives normal completion after recovery. Ensure the fallback has the same business semantics and does not mask errors that should be surfaced to the user.
 
-Timeout cũng cần được chọn theo loại stream. Một stream cập nhật liên tục có thể cần timeout cho khoảng thời gian không nhận được phần tử; stream chỉ phát khi có sự kiện có thể im lặng hợp lệ trong thời gian dài. Ví dụ:
+Timeouts should also be chosen according to the stream type. A continuously updating stream may need a timeout for intervals with no items received; an event-driven stream that only emits when events happen can legitimately stay silent for long periods. For example:
 
 ~~~java
 Flux<PriceUpdate> prices = requester
@@ -266,40 +266,40 @@ Flux<PriceUpdate> prices = requester
     .timeout(Duration.ofSeconds(30));
 ~~~
 
-Timeout ở đây áp dụng cho thời gian chờ tín hiệu tiếp theo theo semantics của Reactor. Với nguồn event thưa, nên dùng heartbeat hoặc timeout theo SLA phù hợp để tránh kết thúc stream chỉ vì không có thay đổi nghiệp vụ.
+Here, timeout applies to the wait time for the next signal according to Reactor semantics. For sparse event sources, use a heartbeat or an SLA-appropriate timeout to avoid terminating the stream merely because no business change occurred.
 
-## 8. Reconnect và khôi phục stream
+## 8. Reconnect and Stream Recovery
 
-Khi RSocket connection bị mất, các request-stream đang chạy trên connection đó có thể kết thúc bằng lỗi. Tạo một connection mới không tự động khôi phục các stream cũ. Ứng dụng cần quyết định stream nào nên được đăng ký lại và cách tiếp tục dữ liệu từ vị trí nào.
+When an RSocket connection is lost, active request-streams on that connection may terminate with an error. Creating a new connection does not automatically restore old streams. The application needs to decide which streams should be re-subscribed and from which position data should resume.
 
-Một quy trình khôi phục thường gồm:
+A typical recovery workflow includes:
 
-1. Phát hiện connection hoặc stream đã lỗi.
-2. Kết nối lại và chờ RSocket session mới sẵn sàng.
-3. Đăng ký lại các stream còn cần thiết.
-4. Nếu nguồn hỗ trợ, gửi cursor, sequence number hoặc timestamp trong payload để tiếp tục từ vị trí đã nhận.
-5. Loại bỏ bản ghi trùng nếu server có thể phát lại một khoảng dữ liệu.
+1. Detecting that the connection or stream has failed.
+2. Reconnecting and waiting for the new RSocket session to become ready.
+3. Re-subscribing to the streams that are still needed.
+4. If supported by the source, sending a cursor, sequence number, or timestamp in the payload to resume from the last received position.
+5. Deduplicating records if the server may replay a range of data.
 
-Không nên retry request-stream một cách mù quáng. Việc đăng ký lại có thể tạo stream mới và nhận dữ liệu từ đầu, từ thời điểm hiện tại hoặc từ cursor do ứng dụng cung cấp, tùy thiết kế của server. Nếu sự kiện có thể bị phát lại, client cần xử lý duplicate bằng sequence number hoặc event ID.
+Do not blindly retry a request-stream. Re-subscribing may create a new stream and receive data from the beginning, from the current point in time, or from a client-provided cursor, depending on the server design. If events can be replayed, the client must handle duplicates using sequence numbers or event IDs.
 
-RSocket Resume là một extension ở cấp phiên giúp tiếp tục truyền frame trong các điều kiện cấu hình và lưu giữ trạng thái phù hợp. Nó không thay thế cursor nghiệp vụ hoặc cơ chế chống trùng khi ứng dụng cần khôi phục một subscription theo logic miền.
+RSocket Resume is a session-level extension that helps continue frame transmission under suitable configuration and state-retention conditions. It does not replace business cursors or deduplication mechanisms when the application needs to recover a subscription according to domain logic.
 
-## 9. So sánh request-stream với các interaction model khác
+## 9. Comparing Request-Stream with Other Interaction Models
 
-Các interaction model có thể cùng dùng payload và route, nhưng khác nhau về số lượng dữ liệu và chiều truyền:
+Interaction models can share the same payload and route mechanisms, but they differ in data cardinality and transmission direction:
 
-| Interaction model | Dữ liệu đầu vào | Dữ liệu đầu ra | Trường hợp phù hợp |
+| Interaction Model | Input Data | Output Data | Suitable Use Case |
 | --- | --- | --- | --- |
-| Request-response | Một request | Tối đa một response | Tra cứu một đơn hàng hoặc lấy hồ sơ. |
-| Fire-and-forget | Một request | Không có response nghiệp vụ | Gửi một sự kiện hoặc lệnh không cần xác nhận kết quả ngay. |
-| Request-stream | Một request | Nhiều response | Theo dõi giá, telemetry hoặc tiến độ. |
-| Request-channel | Một luồng request | Một luồng response | Đồng bộ dữ liệu hai chiều hoặc xử lý tương tác liên tục. |
+| Request-response | One request | At most one response | Looking up an order or fetching a profile. |
+| Fire-and-forget | One request | No business response | Sending an event or command that needs no immediate result confirmation. |
+| Request-stream | One request | Multiple responses | Tracking prices, telemetry, or progress. |
+| Request-channel | A stream of requests | A stream of responses | Bidirectional data synchronization or continuous interactive processing. |
 
-Nếu client chỉ cần gửi mã thiết bị rồi nhận các lần đo, request-stream là lựa chọn tự nhiên. Nếu client cũng gửi liên tục lệnh điều khiển hoặc dữ liệu cảm biến lên server trong cùng tương tác, request-channel có thể phù hợp hơn.
+If the client only needs to send a device ID and receive measurements, request-stream is the natural choice. If the client also continuously sends control commands or sensor data to the server within the same interaction, request-channel may be more appropriate.
 
-## 10. Kiểm thử request-stream bằng StepVerifier
+## 10. Testing Request-Stream with StepVerifier
 
-Có thể kiểm thử Publisher phản hồi bằng <code>StepVerifier</code> mà không cần kiểm tra log. Ví dụ với một luồng hữu hạn:
+You can test the response Publisher using <code>StepVerifier</code> without inspecting logs. For example, with a finite stream:
 
 ~~~java
 Flux<Integer> response = Flux.just(10, 20, 30);
@@ -309,7 +309,7 @@ StepVerifier.create(response)
     .verifyComplete();
 ~~~
 
-Để xác nhận backpressure, bắt đầu với demand bằng không rồi yêu cầu từng phần tử:
+To verify backpressure, start with zero demand and request items incrementally:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 3), 0)
@@ -320,7 +320,7 @@ StepVerifier.create(Flux.range(1, 3), 0)
     .verifyComplete();
 ~~~
 
-Có thể kiểm thử cancellation bằng Publisher quan sát tín hiệu hủy:
+Cancellation can be tested using a Publisher that observes the cancel signal:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -336,36 +336,36 @@ StepVerifier.create(source)
 assertTrue(cancelled.get());
 ~~~
 
-Ngoài kiểm thử Publisher đơn lẻ, integration test nên mở RSocket server và client thật trên transport thử nghiệm, gọi route request-stream và xác nhận dữ liệu, lỗi, hoàn tất cũng như cancellation đi qua đúng hai phía.
+In addition to testing an isolated Publisher, integration tests should start a real RSocket server and client over a test transport, call the request-stream route, and verify that data, errors, completion, and cancellation flow properly across both sides.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-- Server phát nhiều phần tử theo đúng thứ tự.
-- Server trả stream rỗng và hoàn tất bình thường.
-- Server phát lỗi trước phần tử đầu tiên.
-- Server phát một số phần tử rồi mới lỗi.
-- Client yêu cầu theo nhóm và server tôn trọng demand.
-- Client cancel và server giải phóng nguồn dữ liệu.
-- Nhiều client mở các stream đồng thời mà không dùng chung trạng thái subscription.
-- Reconnect và đăng ký lại stream không tạo dữ liệu trùng ngoài chính sách đã công bố.
+- The server emits multiple items in the correct order.
+- The server returns an empty stream and completes normally.
+- The server emits an error before the first item.
+- The server emits several items and then errors.
+- The client requests in batches and the server honors demand.
+- The client cancels and the server releases the data source.
+- Multiple clients open concurrent streams without sharing subscription state.
+- Reconnecting and re-subscribing to a stream does not produce duplicate data outside the published policy.
 
-## 11. Những lỗi thường gặp khi triển khai
+## 11. Common Implementation Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible Cause | How to Check or Fix |
 | --- | --- | --- |
-| Chỉ nhận được một phần tử | Client dùng request-response hoặc server chỉ trả một giá trị. | Dùng request-stream và trả về Flux ở server. |
-| Không nhận được phần tử nào | Nguồn chưa phát, filter loại bỏ hết dữ liệu hoặc stream rỗng. | Kiểm tra nguồn, filter và điều kiện đăng ký. |
-| Client nhận lỗi khi tải tăng | Nguồn nóng phát nhanh hơn demand hoặc buffer vượt giới hạn. | Chọn chính sách buffer/drop/latest và đo tốc độ tiêu thụ. |
-| Server tiếp tục làm việc sau khi client rời đi | Nguồn không phản ứng với cancellation hoặc handler đã tự subscribe. | Truyền cancellation tới nguồn và để framework quản lý Publisher trả về. |
-| Dữ liệu bị lặp sau reconnect | Client đăng ký lại từ đầu hoặc server phát lại event. | Dùng cursor, sequence number hoặc event ID để deduplicate. |
-| Stream tự timeout dù không có lỗi | Timeout ngắn hơn khoảng im lặng hợp lệ của nguồn. | Chọn timeout theo SLA hoặc bổ sung heartbeat. |
+| Only one item is received | Client used request-response or server only returned a single value. | Use request-stream and return a Flux on the server. |
+| No items are received | Source has not emitted yet, filter removed all data, or stream is empty. | Check the source, filters, and subscription conditions. |
+| Client receives errors under increasing load | Hot source emits faster than demand or buffer exceeds its limit. | Choose a buffer/drop/latest policy and measure consumption rate. |
+| Server keeps working after client leaves | Source does not react to cancellation or handler called subscribe manually. | Propagate cancellation to the source and let the framework manage the returned Publisher. |
+| Duplicate data after reconnect | Client re-subscribes from the beginning or server replays events. | Use a cursor, sequence number, or event ID to deduplicate. |
+| Stream times out despite no error | Timeout is shorter than the source's valid silent interval. | Choose an SLA-appropriate timeout or add heartbeats. |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Request-stream gửi một payload yêu cầu ban đầu và nhận không hoặc nhiều payload phản hồi trên cùng stream.
-- Trong Java, client thường nhận <code>Flux&lt;T&gt;</code>; Spring handler thường trả về <code>Flux&lt;T&gt;</code>.
-- REQUEST_STREAM mở stream và mang initial demand; REQUEST_N yêu cầu thêm dữ liệu; CANCEL hủy stream.
-- Backpressure điều tiết số phần tử được phát theo demand, nhưng không thay thế quota, rate limit hoặc chính sách buffer cho nguồn nóng.
-- Cancellation cần được truyền tới nguồn để giải phóng listener và công việc không còn cần thiết.
-- Reconnect tạo tương tác mới; muốn tiếp tục đúng vị trí cần cursor hoặc sequence nghiệp vụ, và có thể cần deduplication.
-- Hãy kiểm thử cả dữ liệu, hoàn tất, lỗi, backpressure và cancellation bằng StepVerifier cùng integration test RSocket.
+- Request-stream sends one initial request payload and receives zero or more response payloads on the same stream.
+- In Java, the client typically receives a <code>Flux&lt;T&gt;</code>; a Spring handler typically returns a <code>Flux&lt;T&gt;</code>.
+- REQUEST_STREAM opens the stream and carries initial demand; REQUEST_N requests more data; CANCEL cancels the stream.
+- Backpressure regulates the number of emitted items according to demand, but does not replace quotas, rate limits, or buffering policies for hot sources.
+- Cancellation must be propagated to the source to release listeners and work that is no longer needed.
+- Reconnecting creates a new interaction; resuming from the exact position requires a business cursor or sequence, and may require deduplication.
+- Always test data, completion, errors, backpressure, and cancellation with StepVerifier and RSocket integration tests.

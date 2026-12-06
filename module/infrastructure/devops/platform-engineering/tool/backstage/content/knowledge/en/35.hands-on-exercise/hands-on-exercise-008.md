@@ -1,25 +1,25 @@
-# Tích hợp trạng thái pipeline hoặc Kubernetes vào trang entity
+# Integrating Pipeline or Kubernetes Status into the Entity Page
 
-Trong module `DEVOPS_BACKSTAGE`, Backstage kết nối Software Catalog với các công cụ DevOps để developer xem thông tin dịch vụ tại một nơi. Một entity có thể mô tả owner, repository, tài liệu TechDocs và các tài nguyên runtime. Khi tích hợp trạng thái pipeline hoặc Kubernetes vào trang entity, người dùng có thể trả lời nhanh những câu hỏi vận hành: bản build gần nhất đang thành công hay thất bại, workload đang chạy phiên bản nào, Pod nào chưa Ready và dịch vụ thuộc nhóm nào.
+In the `DEVOPS_BACKSTAGE` module, Backstage connects the Software Catalog with DevOps tools so developers can view service information in one place. An entity can describe its owner, repository, TechDocs documentation, and runtime resources. By integrating pipeline or Kubernetes status into the entity page, users can quickly answer operational questions: did the latest build succeed or fail, which version is the workload running, which Pods are NotReady, and which team owns the service.
 
-Bài thực hành này sử dụng entity `payments-api`. Bạn sẽ khai báo metadata trong Software Catalog, gắn nhãn workload Kubernetes với entity, cấu hình Kubernetes plugin theo quyền chỉ đọc và thêm tab trạng thái vào entity page. Bài cũng trình bày nhánh tích hợp CI/CD bằng GitHub Actions plugin để bạn chọn nguồn trạng thái phù hợp. Cuối bài, bạn kiểm thử quyền truy cập, dữ liệu hiển thị, xử lý lỗi tích hợp và chuẩn bị portal an toàn trước khi triển khai.
+This hands-on exercise uses the `payments-api` entity. You will declare metadata in the Software Catalog, label Kubernetes workloads to match the entity, configure the Kubernetes plugin with read-only permissions, and add a status tab to the entity page. The exercise also presents the CI/CD integration path using the GitHub Actions plugin so you can choose the appropriate status source. Finally, you test access permissions, displayed data, integration error handling, and secure portal deployment.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this hands-on exercise, you will be able to:
 
-- Xác định entity cần liên kết với pipeline hoặc Kubernetes workload.
-- Khai báo owner, system, repository và annotation đúng trong `catalog-info.yaml`.
-- Kết nối Kubernetes plugin với cluster bằng danh tính chỉ đọc.
-- Gắn nhãn Deployment/Pod để Backstage tìm đúng tài nguyên của entity.
-- Thêm tab Kubernetes vào trang entity bằng frontend plugin.
-- Tích hợp trạng thái pipeline từ provider phù hợp và hiển thị trên cùng entity page.
-- Phân biệt metadata ownership của Catalog với quyền truy cập thật ở Kubernetes, GitHub hoặc hệ thống CI/CD.
-- Kiểm thử đường đi dữ liệu, chẩn đoán lỗi và triển khai thay đổi portal an toàn.
+- Identify the entity to link with pipelines or Kubernetes workloads.
+- Declare owner, system, repository, and correct annotations in `catalog-info.yaml`.
+- Connect the Kubernetes plugin to a cluster using a read-only identity.
+- Label Deployments/Pods so Backstage locates the entity's exact resources.
+- Add a Kubernetes tab to the entity page via the frontend plugin.
+- Integrate pipeline status from an appropriate provider and display it on the same entity page.
+- Distinguish Catalog ownership metadata from actual access permissions in Kubernetes, GitHub, or CI/CD systems.
+- Test data paths, diagnose errors, and deploy portal changes safely.
 
-## 2. Kiến trúc tích hợp
+## 2. Integration Architecture
 
-Backstage không tự suy ra mọi trạng thái vận hành chỉ từ tên component. Các hệ thống phải có khóa liên kết ổn định để plugin biết dữ liệu nào thuộc entity nào.
+Backstage does not automatically infer all operational states solely from a component name. Systems must share stable linking keys so plugins know which data belongs to which entity.
 
 ```mermaid
 flowchart LR
@@ -36,18 +36,18 @@ flowchart LR
     H --> J
 ```
 
-Luồng dữ liệu có thể tóm tắt như sau:
+The data flow can be summarized as follows:
 
-1. Software Catalog lưu entity và các annotation liên kết.
-2. Frontend đọc entity hiện tại rồi hiển thị plugin phù hợp.
-3. Backend plugin dùng credential được cấu hình ở phía server để truy vấn Kubernetes hoặc CI provider.
-4. Plugin ánh xạ kết quả về entity và render trạng thái trên trang entity.
+1. Software Catalog stores the entity and linking annotations.
+2. Frontend reads the current entity and renders appropriate plugins.
+3. Backend plugins use server-configured credentials to query Kubernetes or the CI provider.
+4. Plugins map results back to the entity and render status on the entity page.
 
-Entity annotation là khóa liên kết, không phải credential. `spec.owner` mô tả nhóm chịu trách nhiệm; nó không tự cấp quyền xem Pod, đọc log hoặc chạy pipeline.
+Entity annotations are linking keys, not credentials. `spec.owner` describes the responsible team; it does not automatically grant permission to view Pods, read logs, or run pipelines.
 
-## 3. Chuẩn bị entity và metadata ownership
+## 3. Preparing the Entity and Ownership Metadata
 
-Tạo hoặc cập nhật `catalog-info.yaml` trong repository của `payments-api`:
+Create or update `catalog-info.yaml` in the `payments-api` repository:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -55,7 +55,7 @@ kind: Component
 metadata:
   name: payments-api
   title: Payments API
-  description: API xử lý thanh toán và trạng thái giao dịch
+  description: API handling payments and transaction status
   annotations:
     backstage.io/kubernetes-id: payments-api
     backstage.io/kubernetes-namespace: payments
@@ -74,18 +74,18 @@ spec:
     - resource:default/payments-database
 ```
 
-Các giá trị `acme`, namespace, owner, system và resource là ví dụ; thay bằng tên thực tế trong Catalog của bạn. `backstage.io/kubernetes-id` là khóa dùng để tìm workload được gắn nhãn tương ứng. `backstage.io/kubernetes-namespace` giới hạn namespace cần tra cứu. `github.com/project-slug` cho GitHub Actions plugin biết repository nào chứa workflow.
+Values such as `acme`, namespaces, owner, system, and resources are examples; substitute the actual names in your Catalog. `backstage.io/kubernetes-id` is the key used to locate workloads bearing the matching label. `backstage.io/kubernetes-namespace` narrows the namespace to search. `github.com/project-slug` tells the GitHub Actions plugin which repository contains workflows.
 
-### 3.1. Khai báo owner trong Software Catalog
+### 3.1. Declaring the Owner in the Software Catalog
 
-Entity `group:default/payments` phải tồn tại trong Catalog, ví dụ:
+The entity `group:default/payments` must exist in the Catalog, for example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm sở hữu dịch vụ thanh toán
+  description: Team owning payment services
 spec:
   type: team
   profile:
@@ -93,23 +93,23 @@ spec:
   children: []
 ```
 
-Trong tổ chức thực tế, Group thường được đồng bộ từ nguồn danh tính hoặc directory provider. Không tạo Group giả chỉ để làm cho entity hợp lệ; hãy dùng đúng namespace và tên owner đã được tổ chức quản lý.
+In real organizations, Groups are typically synchronized from an identity source or directory provider. Do not create fake Groups just to make an entity valid; use the exact namespace and owner name managed by your organization.
 
-### 3.2. Kiểm tra entity sau khi đăng ký
+### 3.2. Verifying the Entity After Registration
 
-Đăng ký `catalog-info.yaml` theo luồng Catalog Import hoặc cơ chế discovery mà tổ chức đang dùng. Mở Catalog và xác minh:
+Register `catalog-info.yaml` via the Catalog Import flow or the discovery mechanism used by your organization. Open the Catalog and verify:
 
-- Entity có kind `Component`, tên `payments-api` và namespace mong muốn.
-- Owner trỏ tới Group hợp lệ.
-- System và dependency được resolve đúng.
-- Annotation Kubernetes và GitHub repository xuất hiện trong metadata.
-- TechDocs reference trỏ tới vị trí tài liệu hợp lệ nếu repository đã bật TechDocs.
+- The entity has kind `Component`, name `payments-api`, and the desired namespace.
+- Owner points to a valid Group.
+- System and dependencies resolve properly.
+- Kubernetes and GitHub repository annotations appear in metadata.
+- TechDocs reference points to a valid documentation location if the repository has TechDocs enabled.
 
-Nếu entity chưa xuất hiện, kiểm tra catalog location, quyền đọc repository và lỗi ingestion trước khi tiếp tục cấu hình plugin.
+If the entity has not appeared yet, inspect catalog locations, repository read permissions, and ingestion errors before proceeding to plugin configuration.
 
-## 4. Gắn nhãn Kubernetes resource với entity
+## 4. Labeling Kubernetes Resources for the Entity
 
-Kubernetes plugin cần tìm đúng resource của `payments-api`. Gắn cùng khóa `backstage.io/kubernetes-id` vào metadata của workload và Pod template.
+The Kubernetes plugin needs to find the exact resources belonging to `payments-api`. Attach the same `backstage.io/kubernetes-id` key to the metadata of both the workload and the Pod template.
 
 ```yaml
 apiVersion: apps/v1
@@ -145,11 +145,11 @@ spec:
             timeoutSeconds: 2
 ```
 
-Thay image digest bằng giá trị thật từ registry. Selector của Deployment vẫn dùng label ứng dụng riêng; không thay selector hiện có chỉ để thêm annotation Backstage. Nhãn liên kết nên được thêm vào cả resource và Pod template để plugin có thể liên hệ workload và Pod.
+Replace the image digest with a real value from the registry. Keep the Deployment selector using its own application label; do not alter existing selectors just to add Backstage labels. Linking labels should be added to both the resource and Pod template so the plugin can correlate workloads and Pods.
 
-Nếu một entity có nhiều workload, hãy chọn quy ước nhãn nhất quán. Có thể dùng selector annotation để tìm theo label khác khi cần, nhưng cần tránh một selector quá rộng khiến entity hiển thị tài nguyên của dịch vụ khác. Không gắn cùng một ID cho hai component không liên quan.
+If one entity has multiple workloads, adopt a consistent labeling convention. A selector annotation can be used to match different labels when needed, but avoid overly broad selectors that cause an entity to display another service's resources. Never assign the same ID to two unrelated components.
 
-Áp dụng manifest và kiểm tra nhãn:
+Apply the manifest and inspect labels:
 
 ```bash
 kubectl apply -f k8s/payments-api-deployment.yaml
@@ -161,32 +161,32 @@ kubectl get pods -n payments \
   -l backstage.io/kubernetes-id=payments-api --show-labels
 ```
 
-Kết quả mong đợi là Deployment và các Pod của `payments-api` có cùng ID. Nếu workload được tạo bởi Helm, Kustomize hoặc Software Template, cập nhật nguồn manifest/template để nhãn không bị mất ở lần render hoặc deploy kế tiếp.
+The expected result is that the Deployment and Pods of `payments-api` share the same ID. If workloads are generated by Helm, Kustomize, or a Software Template, update the source manifests/templates so labels are not lost on the next render or deploy.
 
-## 5. Cấu hình Kubernetes plugin backend
+## 5. Configuring the Kubernetes Plugin Backend
 
-Kubernetes plugin gồm phần backend truy vấn Kubernetes API và phần frontend hiển thị tài nguyên trong entity page. Cài package tương thích với phiên bản Backstage đang dùng; kiểm tra release notes và lockfile của repository thay vì nâng riêng một package lên phiên bản không tương thích.
+The Kubernetes plugin consists of a backend querying the Kubernetes API and a frontend displaying resources on the entity page. Install packages compatible with your Backstage version; check release notes and the repository lockfile rather than upgrading a single package to an incompatible version.
 
-Trong monorepo Backstage dùng Yarn, ví dụ cài package:
+In a Backstage monorepo using Yarn, example package installation:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 yarn --cwd packages/app add @backstage/plugin-kubernetes
 ```
 
-### 5.1. Đăng ký backend plugin
+### 5.1. Registering the Backend Plugin
 
-Với backend system mới, thêm plugin vào `packages/backend/src/index.ts`:
+With the new backend system, add the plugin to `packages/backend/src/index.ts`:
 
 ```typescript
 backend.add(import('@backstage/plugin-kubernetes-backend'));
 ```
 
-Đặt dòng này cùng các backend plugin khác trước `backend.start()`. Nếu ứng dụng đang dùng backend system cũ, làm theo hướng dẫn migration của đúng phiên bản Backstage; không trộn cấu hình router cũ và backend module mới trong cùng một lần thay đổi nếu chưa có kế hoạch chuyển đổi.
+Place this line alongside other backend plugins before `backend.start()`. If the app uses the legacy backend system, follow the migration guide for your exact Backstage version; do not mix legacy router configuration and new backend modules in the same change without a migration plan.
 
-### 5.2. Khai báo cluster locator
+### 5.2. Declaring the Cluster Locator
 
-Trong `app-config.yaml`, cấu hình cluster mà backend được phép đọc:
+In `app-config.yaml`, configure the cluster the backend is permitted to read:
 
 ```yaml
 kubernetes:
@@ -206,13 +206,13 @@ kubernetes:
             - payments
 ```
 
-Đây là cấu hình minh họa cho cluster locator dùng service account. Định dạng credential và trường cấu hình có thể thay đổi theo phiên bản plugin; đối chiếu schema của package đã cài trước khi áp dụng. Token và CA data phải được cấp qua secret manager hoặc environment injection ở backend runtime, không commit giá trị thật vào Git.
+This is an illustrative configuration for a cluster locator using a service account. Credential formats and configuration fields may change across plugin versions; check the schema of the installed package before applying. Token and CA data must be supplied via a secret manager or backend runtime environment injection, never committed as literal values into Git.
 
-`multiTenant` cho phép plugin tìm resource theo entity và cluster/namespace mapping. Nếu tổ chức dùng Kubernetes service locator hoặc cluster discovery riêng, chọn locator tương ứng và khai báo rõ cluster nào thuộc phạm vi portal.
+`multiTenant` enables the plugin to locate resources by entity and cluster/namespace mapping. If your organization uses a custom Kubernetes service locator or cluster discovery, choose the corresponding locator and explicitly declare which clusters fall within the portal's scope.
 
-### 5.3. RBAC chỉ đọc cho Backstage
+### 5.3. Read-Only RBAC for Backstage
 
-Backend chỉ cần đọc trạng thái workload. Tạo ServiceAccount cho backend trong namespace `backstage`:
+The backend only needs to read workload status. Create a ServiceAccount for the backend in the `backstage` namespace:
 
 ```yaml
 apiVersion: v1
@@ -222,7 +222,7 @@ metadata:
   namespace: backstage
 ```
 
-Cấp Role chỉ đọc resource trong namespace `payments`:
+Grant a read-only Role for resources in the `payments` namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -270,13 +270,13 @@ roleRef:
   name: backstage-kubernetes-reader
 ```
 
-Role này chỉ là ví dụ tối thiểu; resource cần thiết phụ thuộc loại workload và khả năng của plugin/version. Nếu cần metrics, cấp quyền đọc resource metrics riêng và cấu hình metrics provider phù hợp. Không cấp `secrets`, `pods/exec`, `pods/portforward`, quyền create/update/delete hoặc `cluster-admin` cho mục tiêu chỉ hiển thị trạng thái.
+This Role is only a minimal example; required resources depend on workload types and plugin/version capabilities. If metrics are needed, grant read access to metrics resources separately and configure an appropriate metrics provider. Never grant `secrets`, `pods/exec`, `pods/portforward`, create/update/delete permissions, or `cluster-admin` solely to display status.
 
-Nếu portal cần xem nhiều namespace, tạo Role/RoleBinding theo từng namespace được phê duyệt hoặc dùng ClusterRole/ClusterRoleBinding được giới hạn cẩn thận. Không mở quyền cluster-wide chỉ vì tiện cấu hình.
+If the portal needs visibility across multiple namespaces, create Roles/RoleBindings per approved namespace or use a carefully scoped ClusterRole/ClusterRoleBinding. Do not open cluster-wide permissions merely for configuration convenience.
 
-### 5.4. Kiểm tra quyền trước khi bật giao diện
+### 5.4. Verifying Permissions Before Enabling the UI
 
-Kiểm tra RoleBinding đã cấp đúng danh tính:
+Check that the RoleBinding grants permissions to the right identity:
 
 ```bash
 kubectl auth can-i get pods \
@@ -292,11 +292,11 @@ kubectl auth can-i get secrets \
   -n payments
 ```
 
-Hai lệnh đầu cần trả `yes`; lệnh đọc Secret cần trả `no`. Nếu lệnh impersonation yêu cầu quyền của cluster admin, người thực hiện phải dùng danh tính có quyền kiểm tra phù hợp; không cấp quyền đó cho Backstage runtime.
+The first two commands must return `yes`; the command to read Secrets must return `no`. If impersonation commands require cluster-admin privileges, the operator running the check must use an appropriately authorized identity; do not grant that privilege to the Backstage runtime.
 
-## 6. Thêm Kubernetes tab vào entity page
+## 6. Adding the Kubernetes Tab to the Entity Page
 
-Trong `packages/app/src/components/catalog/EntityPage.tsx`, import component và predicate của plugin:
+In `packages/app/src/components/catalog/EntityPage.tsx`, import the plugin component and predicate:
 
 ```typescript
 import {
@@ -309,13 +309,13 @@ import {
 } from '@backstage/plugin-catalog';
 ```
 
-Thêm route vào layout của entity:
+Add the route to the entity layout:
 
 ```tsx
 const serviceEntityPage = (
   <EntityLayout>
     <EntityLayout.Route path="/" title="Overview">
-      {/* Giữ các card overview hiện có của ứng dụng */}
+      {/* Keep existing overview cards of the application */}
       <Grid container spacing={3}>
         <Grid item xs={12}>
           <EntityAboutCard variant="gridItem" />
@@ -334,22 +334,22 @@ const serviceEntityPage = (
 );
 ```
 
-Đoạn trên minh họa vị trí route; giữ nguyên các import, card và layout hiện tại của ứng dụng. Nếu `EntityPage.tsx` đã có `EntitySwitch`, thêm `Case` Kubernetes vào switch hiện có thay vì tạo layout lồng nhau. Component `EntityKubernetesContent` hiển thị khi entity có annotation/metadata mà plugin nhận diện.
+The snippet above illustrates route placement; preserve existing imports, cards, and layout in your app. If `EntityPage.tsx` already has an `EntitySwitch`, add the Kubernetes `Case` inside the existing switch rather than creating nested layouts. `EntityKubernetesContent` displays when the entity carries annotations/metadata recognized by the plugin.
 
-Khởi động app, mở entity `payments-api` và chọn tab Kubernetes. Kiểm tra plugin hiển thị đúng cluster, namespace, Deployment và Pod. Không dùng trạng thái Pod từ một namespace khác để kết luận entity đang khỏe.
+Start the app, open the `payments-api` entity, and select the Kubernetes tab. Verify that the plugin displays the right cluster, namespace, Deployment, and Pods. Never use Pod status from a different namespace to conclude an entity is healthy.
 
-## 7. Nhánh thay thế: tích hợp trạng thái pipeline CI/CD
+## 7. Alternative Path: Integrating CI/CD Pipeline Status
 
-Nếu mục tiêu của entity page là cho developer biết lần build/deploy gần nhất, có thể tích hợp plugin dành cho CI provider. Backstage không áp đặt một API pipeline duy nhất cho mọi hệ thống; plugin cần khớp provider đang dùng và cách tổ chức workflow.
+If the entity page needs to show developers the latest build/deploy status, integrate the plugin for your CI provider. Backstage does not enforce a single pipeline API across all systems; the plugin must match the provider in use and how workflows are structured.
 
-Ví dụ với GitHub Actions:
+Example with GitHub Actions:
 
-1. Cài `@backstage/plugin-github-actions` vào app theo phiên bản Backstage hiện tại.
-2. Khai báo annotation `github.com/project-slug: acme/payments-api` trong Component entity.
-3. Cấu hình proxy/backend credential để gọi GitHub API từ server.
-4. Thêm `EntityGithubActionsContent` vào route CI/CD trên entity page.
+1. Install `@backstage/plugin-github-actions` into the app matching your current Backstage version.
+2. Declare the `github.com/project-slug: acme/payments-api` annotation in the Component entity.
+3. Configure proxy/backend credentials to call the GitHub API from the server.
+4. Add `EntityGithubActionsContent` to the CI/CD route on the entity page.
 
-Ví dụ route frontend:
+Frontend route example:
 
 ```tsx
 import {
@@ -357,7 +357,7 @@ import {
   isGithubActionsAvailable,
 } from '@backstage/plugin-github-actions';
 
-// Thêm vào EntityLayout hiện có:
+// Add to existing EntityLayout:
 <EntitySwitch>
   <EntitySwitch.Case if={isGithubActionsAvailable}>
     <EntityLayout.Route path="/ci-cd" title="CI/CD">
@@ -367,7 +367,7 @@ import {
 </EntitySwitch>
 ```
 
-Ví dụ proxy endpoint:
+Proxy endpoint example:
 
 ```yaml
 proxy:
@@ -381,180 +381,180 @@ proxy:
         X-GitHub-Api-Version: '2022-11-28'
 ```
 
-Đường dẫn proxy và các thiết lập provider phải khớp hướng dẫn của phiên bản GitHub Actions plugin đang cài. Dùng token fine-grained chỉ có quyền đọc metadata repository và Actions/workflow run cần thiết. Token được inject vào backend proxy; không đưa vào `app-config` công khai, frontend bundle, catalog annotation hoặc browser storage.
+Proxy paths and provider settings must match the documentation of the installed GitHub Actions plugin version. Use a fine-grained token with read-only permissions to required repository metadata and Actions/workflow runs. Inject the token into the backend proxy; never place it in public `app-config`, frontend bundles, catalog annotations, or browser storage.
 
-Nếu tổ chức dùng Jenkins, GitLab CI, Azure DevOps hoặc một hệ thống nội bộ, chọn plugin tương ứng hoặc viết integration plugin nhỏ theo API được hỗ trợ. Đừng gắn annotation GitHub vào repository không dùng GitHub Actions chỉ để làm ví dụ hoạt động.
+If your organization uses Jenkins, GitLab CI, Azure DevOps, or an internal system, pick the corresponding plugin or write a small integration plugin against supported APIs. Do not attach GitHub annotations to a repository that does not use GitHub Actions just to make the example work.
 
-### 7.1. Đặt pipeline và Kubernetes status cạnh nhau
+### 7.1. Placing Pipeline and Kubernetes Status Side by Side
 
-Một entity page có thể có hai tab:
+An entity page can have both tabs:
 
-- **CI/CD:** workflow run, branch/commit, trạng thái build/test/deploy và thời điểm chạy gần nhất.
-- **Kubernetes:** cluster, namespace, Deployment rollout, Pod readiness và trạng thái runtime.
+- **CI/CD:** workflow runs, branch/commit, build/test/deploy status, and last run timestamp.
+- **Kubernetes:** cluster, namespace, Deployment rollout, Pod readiness, and runtime status.
 
-Hai nguồn dữ liệu bổ sung cho nhau. Pipeline xanh không chứng minh workload đã rollout thành công; Pod Ready không chứng minh pipeline, test hoặc business check đã đạt. Người vận hành cần xem commit/image digest trong pipeline và đối chiếu với image đang chạy ở Kubernetes.
+The two data sources complement each other. A green pipeline does not prove the workload rolled out successfully; Ready Pods do not prove the pipeline, tests, or business checks passed. Operators should inspect the commit/image digest in the pipeline and cross-check it against the image running in Kubernetes.
 
-## 8. Liên kết Software Templates và TechDocs với trải nghiệm entity
+## 8. Connecting Software Templates and TechDocs to the Entity Experience
 
-Khi developer tạo service mới bằng Software Template, template nên sinh sẵn metadata và nhãn để entity page hoạt động ngay:
+When developers create a new service via a Software Template, the template should pre-generate metadata and labels so the entity page works right away:
 
-- `catalog-info.yaml` có `spec.owner`, `spec.system`, repository annotation và Kubernetes ID.
-- Deployment manifest có cùng `backstage.io/kubernetes-id` trên resource/Pod labels.
-- Pipeline workflow được đặt trong repository và có thể được plugin CI provider nhận diện.
-- TechDocs cấu hình `mkdocs.yml` và annotation `backstage.io/techdocs-ref` nếu template tạo tài liệu.
-- README/runbook chỉ dẫn cách debug health check, rollout và pipeline.
+- `catalog-info.yaml` includes `spec.owner`, `spec.system`, repository annotation, and Kubernetes ID.
+- Deployment manifests include the same `backstage.io/kubernetes-id` on resource/Pod labels.
+- Pipeline workflows reside in the repository and can be detected by the CI provider plugin.
+- TechDocs configures `mkdocs.yml` and `backstage.io/techdocs-ref` if the template generates documentation.
+- README/runbook explains how to debug health checks, rollouts, and pipelines.
 
-Nhờ vậy, service mới không cần người tạo nhớ thêm từng annotation thủ công. Tuy nhiên, template phải dùng owner/system hợp lệ từ form input hoặc policy; không hardcode cùng một team cho mọi component.
+This eliminates the need for creators to manually remember each annotation. However, templates must use valid owners/systems from form inputs or policy; never hardcode the same team for every component.
 
-TechDocs có thể được mở từ cùng entity page, giúp developer chuyển từ trạng thái runtime sang runbook và kiến trúc mà không rời portal. Nội dung TechDocs nên giải thích ownership, dependency, dashboard, cảnh báo và quy trình ứng phó; không đưa credential hoặc endpoint nội bộ nhạy cảm vào tài liệu hiển thị rộng.
+TechDocs can be opened from the same entity page, allowing developers to jump from runtime status to runbooks and architecture without leaving the portal. TechDocs content should explain ownership, dependencies, dashboards, alerts, and incident response; never include credentials or sensitive internal endpoints in widely visible docs.
 
-## 9. Identity, ownership và quyền truy cập dữ liệu
+## 9. Identity, Ownership, and Data Access Control
 
-Có ba lớp cần phân biệt:
+Distinguish three layers:
 
-| Lớp | Câu hỏi trả lời | Cơ chế |
+| Layer | Question Answered | Mechanism |
 |---|---|---|
-| Catalog ownership | Ai chịu trách nhiệm với component? | `spec.owner`, Group/User entity và quan hệ catalog |
-| Backstage identity | Ai đang đăng nhập portal? | Authentication provider, sign-in resolver và user/group identity |
-| Runtime authorization | Backend được phép đọc hoặc thao tác tài nguyên nào? | Kubernetes RBAC, GitHub token scope, CI provider permission và Backstage permission policy |
+| Catalog ownership | Who is responsible for the component? | `spec.owner`, Group/User entities, and catalog relations |
+| Backstage identity | Who is logged into the portal? | Authentication provider, sign-in resolver, and user/group identity |
+| Runtime authorization | Which resources can the backend read or act on? | Kubernetes RBAC, GitHub token scope, CI provider permissions, and Backstage permission policy |
 
-Một user thuộc Group `payments` không tự động được Kubernetes cấp quyền. Tương tự, Backstage backend dùng một service account đọc Pod có thể nhìn thấy dữ liệu của nhiều entity; nếu mọi người dùng portal đều xem được trang đó, cần đánh giá liệu đó có đúng chính sách dữ liệu hay không.
+A user belonging to Group `payments` is not automatically granted Kubernetes permissions. Similarly, a Backstage backend using a service account to read Pods can see data across multiple entities; if every portal user can view that page, evaluate whether that aligns with data classification policies.
 
-Với thông tin runtime nhạy cảm hoặc nhiều tenant:
+For sensitive runtime data or multi-tenant environments:
 
-- Giới hạn cluster/namespace mà backend plugin được phép truy cập.
-- Không cấp quyền đọc Secret, exec hoặc sửa workload nếu chỉ cần status.
-- Áp dụng Backstage permission framework hoặc cơ chế phân quyền ở backend/proxy nếu một số entity chỉ được nhóm nhất định xem.
-- Không coi việc ẩn tab trên frontend là kiểm soát bảo mật duy nhất; backend vẫn phải xác thực/ủy quyền request.
-- Tách credential theo môi trường hoặc trust boundary khi portal quản lý nhiều cluster.
-- Ghi audit cho truy cập và thay đổi quyền; không log token hoặc dữ liệu secret.
+- Restrict which clusters/namespaces the backend plugin can access.
+- Do not grant permissions to read Secrets, exec, or modify workloads when only status is needed.
+- Apply the Backstage permission framework or backend/proxy authorization if certain entities should only be viewed by specific groups.
+- Do not treat hiding tabs on the frontend as the sole security control; the backend must still authenticate/authorize requests.
+- Separate credentials by environment or trust boundary when the portal manages multiple clusters.
+- Audit access and permission changes; never log tokens or secret data.
 
-## 10. Kiểm thử tích hợp end-to-end
+## 10. End-to-End Integration Testing
 
-Thực hiện theo trình tự để khoanh vùng lỗi:
+Follow this sequence to isolate errors:
 
-### Bước 1 — Kiểm tra Catalog
+### Step 1 — Check Catalog
 
-- Mở entity `payments-api`.
-- Xác nhận owner, system, repository annotation và Kubernetes annotation.
-- Xác nhận không có duplicate entity hoặc catalog processing error.
+- Open the `payments-api` entity.
+- Confirm owner, system, repository annotation, and Kubernetes annotation.
+- Confirm there are no duplicate entities or catalog processing errors.
 
-### Bước 2 — Kiểm tra Kubernetes discovery
+### Step 2 — Check Kubernetes Discovery
 
-- Xác nhận backend có thể kết nối cluster qua TLS.
-- Xác nhận service account đọc được Pod/Deployment trong namespace `payments`.
-- Xác nhận service account không đọc được Secret.
-- Đối chiếu `backstage.io/kubernetes-id` ở entity và resource/Pod.
-- Mở tab Kubernetes và kiểm tra workload hiển thị đúng.
+- Confirm the backend can connect to the cluster over TLS.
+- Confirm the service account can read Pods/Deployments in the `payments` namespace.
+- Confirm the service account cannot read Secrets.
+- Cross-check `backstage.io/kubernetes-id` between the entity and resources/Pods.
+- Open the Kubernetes tab and verify workloads display properly.
 
-### Bước 3 — Kiểm tra trạng thái thực
+### Step 3 — Check Live Status
 
-Trong cluster thử nghiệm, cập nhật image hoặc readiness probe có kiểm soát để tạo một rollout đang diễn ra. Quan sát:
+In a test cluster, perform a controlled update to the image or readiness probe to trigger an active rollout. Observe:
 
-- Desired replicas và available replicas.
-- Pod Pending/Ready/NotReady và restart count.
-- Deployment rollout status và events.
-- Thời điểm trạng thái thay đổi trên entity page.
+- Desired replicas and available replicas.
+- Pod Pending/Ready/NotReady states and restart counts.
+- Deployment rollout status and events.
+- When status changes appear on the entity page.
 
-Không cố tình làm hỏng production để kiểm tra giao diện. Dùng namespace lab hoặc môi trường staging.
+Never intentionally break production to test the UI. Use a lab namespace or staging environment.
 
-### Bước 4 — Kiểm tra CI/CD (nếu triển khai nhánh này)
+### Step 4 — Check CI/CD (if implementing this path)
 
-- Xác nhận repository slug đúng với entity.
-- Chạy workflow test có kết quả thành công và một lần thất bại có chủ đích trong repository lab.
-- Kiểm tra entity page hiển thị đúng run, branch/commit và status.
-- Xác nhận token chỉ được dùng phía backend và không xuất hiện trong DevTools/network response.
+- Confirm the repository slug matches the entity.
+- Run one successful test workflow and one intentional failure in a lab repository.
+- Verify the entity page shows the right runs, branch/commit, and status.
+- Confirm tokens are used backend-only and do not appear in DevTools/network responses.
 
-### Bước 5 — Đối chiếu pipeline với runtime
+### Step 5 — Reconcile Pipeline with Runtime
 
-So sánh commit/digest trong workflow run với image reference của Deployment và Pod. Nếu pipeline vừa deploy commit `abc123` nhưng Pod vẫn chạy digest cũ, trạng thái CI xanh không có nghĩa release đã đến cluster. Ghi nhận thời gian đồng bộ và điều tra rollout/GitOps controller.
+Compare the commit/digest in the workflow run with the image reference of the Deployment and Pods. If the pipeline just deployed commit `abc123` while Pods still run an old digest, a green CI status does not mean the release reached the cluster. Note synchronization latency and investigate the rollout/GitOps controller.
 
 ## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| Entity không có tab Kubernetes | Thiếu annotation hoặc predicate không khớp | Kiểm tra entity metadata và `isKubernetesAvailable` |
-| Tab mở nhưng không có resource | Label ID sai, namespace sai hoặc selector quá hẹp | Đối chiếu annotation với Pod/Deployment labels và namespace |
-| Backend trả 401/403 | Token hết hạn hoặc RBAC thiếu quyền đọc | Kiểm tra backend log, token injection và `kubectl auth can-i` |
-| Backend không kết nối cluster | URL, CA, DNS, network policy hoặc TLS sai | Kiểm tra kết nối từ backend runtime và chứng thư CA |
-| Deployment có nhưng Pod không hiển thị | Pod template thiếu label hoặc plugin query loại resource khác | Kiểm tra label trên Pod, selector và plugin version |
-| Metrics không xuất hiện | Metrics API chưa được bật hoặc thiếu quyền | Kiểm tra metrics-server/provider và cấu hình plugin; trạng thái workload vẫn có thể hiển thị |
-| GitHub Actions tab trống | Repository annotation sai, proxy route/token sai hoặc không có workflow run | Kiểm tra project slug, proxy log và quyền Actions read |
-| Pipeline xanh nhưng runtime cũ | Pipeline chỉ build/test hoặc deploy chưa hoàn tất | Đối chiếu digest/commit với image đang chạy và rollout status |
-| Người không thuộc team xem được dữ liệu nhạy cảm | Backend dùng shared identity và thiếu authorization theo entity | Rà soát permission policy và phạm vi dữ liệu được phép hiển thị |
+| Entity has no Kubernetes tab | Missing annotation or predicate mismatch | Check entity metadata and `isKubernetesAvailable` |
+| Tab opens but shows no resources | Wrong label ID, wrong namespace, or overly narrow selector | Compare annotation with Pod/Deployment labels and namespace |
+| Backend returns 401/403 | Expired token or RBAC lacks read permissions | Check backend logs, token injection, and `kubectl auth can-i` |
+| Backend cannot connect to cluster | Wrong URL, CA, DNS, network policy, or TLS | Check connectivity from backend runtime and CA certificate |
+| Deployment shows but Pods do not | Pod template missing label or plugin queries different resource | Check labels on Pods, selectors, and plugin version |
+| Metrics missing | Metrics API not enabled or missing permissions | Check metrics-server/provider and plugin config; workload status may still display |
+| GitHub Actions tab empty | Wrong repository annotation, wrong proxy route/token, or no runs | Check project slug, proxy logs, and Actions read permissions |
+| Pipeline green but runtime stale | Pipeline only builds/tests or deploy not complete | Compare digest/commit against running image and rollout status |
+| Users outside team see sensitive data | Backend uses shared identity without entity-level authorization | Review permission policy and allowed data visibility scope |
 
-Không khắc phục lỗi 403 bằng cách cấp `cluster-admin` hoặc token owner toàn quyền. Xác định chính xác API/resource cần đọc rồi mở quyền tối thiểu.
+Never fix a 403 error by granting `cluster-admin` or full owner tokens. Identify the exact API/resource needed for reading and grant minimal permissions.
 
-## 12. Triển khai portal an toàn
+## 12. Deploying the Portal Safely
 
-Trước khi đưa tích hợp vào production portal:
+Before promoting the integration to a production portal:
 
-1. Khóa phiên bản plugin theo Backstage release và kiểm tra dependency compatibility.
-2. Lưu credential trong secret manager hoặc secret injection của runtime.
-3. Bật TLS verification; không dùng `skipTLSVerify: true` để né lỗi CA.
-4. Cấp Kubernetes RBAC chỉ đọc và giới hạn namespace/cluster.
-5. Cấp CI token theo repository và permission tối thiểu.
-6. Kiểm tra quyền truy cập entity/runtime data theo nhóm người dùng.
-7. Giới hạn egress backend đến Kubernetes API và CI provider cần thiết.
-8. Bật health check, structured logs, metrics và alert cho backend plugin.
-9. Không đưa secret, token hoặc payload nhạy cảm vào Catalog metadata/TechDocs.
-10. Có rollback cho cấu hình/plugin nếu backend startup hoặc entity page lỗi.
+1. Pin plugin versions to the Backstage release and verify dependency compatibility.
+2. Store credentials in a secret manager or runtime secret injection.
+3. Enable TLS verification; never set `skipTLSVerify: true` to bypass CA errors.
+4. Grant read-only Kubernetes RBAC scoped by namespace/cluster.
+5. Scope CI tokens by repository with minimal permissions.
+6. Verify access permissions for entity/runtime data across user groups.
+7. Restrict backend egress to only required Kubernetes APIs and CI providers.
+8. Enable health checks, structured logs, metrics, and alerts for backend plugins.
+9. Never put secrets, tokens, or sensitive payloads in Catalog metadata/TechDocs.
+10. Maintain a rollback plan for config/plugins in case backend startup or entity pages fail.
 
-Khi triển khai qua Kubernetes, có thể dùng Rolling Update cho Backstage backend/frontend nếu hai phiên bản tương thích với database, plugin API và config. Theo dõi readiness, error rate và backend dependency trước khi mở rộng replica. Nếu plugin yêu cầu migration hoặc thay đổi cấu hình không tương thích, thực hiện theo quy trình migration của Backstage thay vì giả định chỉ đổi image là đủ.
+When deploying via Kubernetes, Rolling Updates can be used for Backstage backend/frontend if both versions are compatible with the database, plugin APIs, and config. Monitor readiness, error rates, and backend dependencies before scaling replicas. If a plugin requires migrations or incompatible config changes, follow Backstage's migration process instead of assuming swapping the image is sufficient.
 
-## 13. Bài tập mở rộng
+## 13. Extended Exercises
 
-### Bài tập A — Hiển thị Kubernetes status
+### Exercise A — Displaying Kubernetes Status
 
-1. Tạo entity `payments-api` với owner và Kubernetes annotations.
-2. Thêm `backstage.io/kubernetes-id` vào Deployment và Pod labels.
-3. Cấu hình Kubernetes backend với service account read-only.
-4. Thêm Kubernetes tab vào EntityPage.
-5. Chụp lại trạng thái Deployment/Pod và ghi nhận một trường hợp Pod NotReady.
+1. Create the `payments-api` entity with owner and Kubernetes annotations.
+2. Add `backstage.io/kubernetes-id` to Deployment and Pod labels.
+3. Configure the Kubernetes backend with a read-only service account.
+4. Add the Kubernetes tab to `EntityPage`.
+5. Capture Deployment/Pod status and document a Pod NotReady scenario.
 
-### Bài tập B — Hiển thị pipeline status
+### Exercise B — Displaying Pipeline Status
 
-1. Gắn repository slug vào entity.
-2. Cài plugin CI provider phù hợp (GitHub Actions nếu dùng GitHub).
-3. Cấu hình backend proxy/token có quyền đọc tối thiểu.
-4. Thêm tab CI/CD vào entity page.
-5. Chạy workflow thành công và thất bại trong repository lab; đối chiếu status trên portal.
+1. Attach the repository slug to the entity.
+2. Install the matching CI provider plugin (GitHub Actions if using GitHub).
+3. Configure the backend proxy/token with minimal read permissions.
+4. Add the CI/CD tab to the entity page.
+5. Run successful and failed workflows in the lab repository; verify status in the portal.
 
-### Bài tập C — Nối pipeline với runtime
+### Exercise C — Linking Pipeline to Runtime
 
-1. Lấy commit và image digest từ pipeline run.
-2. Đối chiếu với Deployment Pod template và runtime image ID.
-3. Tạo một rollout staging có readiness delay.
-4. Quan sát pipeline status và Kubernetes status thay đổi ở hai thời điểm khác nhau.
-5. Viết runbook chỉ rõ ai xử lý khi pipeline xanh nhưng workload chưa đạt Available.
+1. Extract the commit and image digest from a pipeline run.
+2. Compare with the Deployment Pod template and runtime image ID.
+3. Trigger a staging rollout with a readiness delay.
+4. Observe pipeline status and Kubernetes status changing at different times.
+5. Write a runbook clarifying who responds when the pipeline is green but the workload has not reached Available.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 |---|---|
-| Catalog metadata | Entity có owner, system, repository và annotation đúng |
-| Kubernetes mapping | Workload và Pod được liên kết đúng entity bằng label |
-| Backend access | Plugin truy vấn được resource cần thiết; không đọc được Secret |
-| Entity page | Tab Kubernetes hoặc CI/CD hiển thị trạng thái thật của đúng entity |
-| Version traceability | Có thể đối chiếu pipeline commit/digest với image đang chạy |
-| Security | Credential chỉ ở backend, TLS bật, quyền tối thiểu và access boundary được kiểm tra |
-| Operations | Có hướng dẫn troubleshooting và rollback cấu hình plugin |
+| Catalog metadata | Entity has accurate owner, system, repository, and annotations |
+| Kubernetes mapping | Workloads and Pods are linked to the right entity by label |
+| Backend access | Plugin queries required resources; cannot read Secrets |
+| Entity page | Kubernetes or CI/CD tab displays live status of the right entity |
+| Version traceability | Pipeline commit/digest can be reconciled with running image |
+| Security | Credentials stay backend-only, TLS enabled, least privilege, and access boundaries verified |
+| Operations | Troubleshooting instructions and plugin config rollback plan exist |
 
-## 14. Checklist trước khi bàn giao
+## 14. Handover Checklist
 
-- [ ] `catalog-info.yaml` có `spec.owner` và các annotation cần thiết.
-- [ ] Owner/Group tồn tại và được đồng bộ đúng trong Catalog.
-- [ ] Kubernetes ID ở entity khớp với label trên Deployment và Pod.
-- [ ] Backend plugin được đăng ký đúng với backend system của phiên bản đang dùng.
-- [ ] Cluster locator trỏ đúng API endpoint và xác minh TLS.
-- [ ] Service account có quyền get/list/watch cần thiết trong phạm vi được duyệt.
-- [ ] Service account không có quyền đọc Secret hoặc thay đổi workload.
-- [ ] Entity page chỉ hiển thị tab khi entity có annotation tương ứng.
-- [ ] Pipeline plugin trỏ đúng repository và credential chỉ có quyền đọc.
-- [ ] Commit/image digest của pipeline có thể đối chiếu với runtime.
-- [ ] Permission policy và visibility của dữ liệu đã được rà soát.
-- [ ] Backend log/metric không làm lộ token hoặc dữ liệu nhạy cảm.
-- [ ] Đã kiểm tra tình huống plugin mất kết nối, RBAC thiếu quyền và workload NotReady.
-- [ ] Có người sở hữu tích hợp, runbook và kế hoạch rollback.
+- [ ] `catalog-info.yaml` has `spec.owner` and required annotations.
+- [ ] Owner/Group exists and is synced properly in the Catalog.
+- [ ] Kubernetes ID on the entity matches labels on Deployments and Pods.
+- [ ] Backend plugins are registered matching the backend system of the version in use.
+- [ ] Cluster locator points to the right API endpoint and verifies TLS.
+- [ ] Service account has required get/list/watch permissions within approved scope.
+- [ ] Service account cannot read Secrets or mutate workloads.
+- [ ] Entity page displays tabs only when the entity has matching annotations.
+- [ ] Pipeline plugin points to the right repository and credentials are read-only.
+- [ ] Pipeline commits/image digests can be reconciled with runtime.
+- [ ] Permission policies and data visibility have been reviewed.
+- [ ] Backend logs/metrics do not leak tokens or sensitive data.
+- [ ] Disconnected plugin, insufficient RBAC, and NotReady workload scenarios have been tested.
+- [ ] Integration owner, runbook, and rollback plan are in place.
 
-Khi hoàn thành, trang entity của `payments-api` trở thành điểm tra cứu vận hành: developer biết ai sở hữu dịch vụ, repository và tài liệu nằm ở đâu, pipeline đang ở trạng thái nào và workload Kubernetes đang chạy ra sao. Chất lượng tích hợp phụ thuộc vào metadata liên kết chính xác, backend credential có quyền tối thiểu và khả năng đối chiếu trạng thái giữa pipeline với runtime; chỉ hiển thị một badge xanh là chưa đủ để chứng minh release đã hoạt động đúng.
+Upon completion, the `payments-api` entity page becomes an operational lookup hub: developers know who owns the service, where the repository and docs live, what state the pipeline is in, and how Kubernetes workloads are running. Integration quality depends on accurate linking metadata, least-privilege backend credentials, and the ability to reconcile pipeline state with runtime; displaying a green badge alone is not enough to prove a release is healthy.

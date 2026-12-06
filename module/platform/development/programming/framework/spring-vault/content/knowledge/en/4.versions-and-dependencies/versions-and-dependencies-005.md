@@ -1,21 +1,21 @@
-# HTTP client, thư viện JSON và cơ chế chuyển đổi dữ liệu
+# HTTP Clients, JSON Libraries, and Data Conversion Mechanisms
 
-Trong **SPRING_VAULT**, ứng dụng Java thường gọi HashiCorp Vault thông qua `VaultOperations`/`VaultTemplate` để đọc KV secrets, mã hóa bằng Transit, xin chứng chỉ PKI, xác thực theo workload và theo dõi token/lease. Lời gọi Java như `kv.get("orders/config")` nhìn rất gọn, nhưng bên dưới phải hoàn thành nhiều việc: xây đường dẫn HTTP đúng, gắn token và namespace, thiết lập TLS, gửi request, đọc phản hồi JSON, chuyển thành đối tượng Java, rồi phân loại lỗi.
+In **SPRING_VAULT**, Java applications typically call HashiCorp Vault via `VaultOperations`/`VaultTemplate` to read KV secrets, encrypt with Transit, request PKI certificates, authenticate by workload identity, and track tokens/leases. A Java call like `kv.get("orders/config")` looks concise, but under the hood it has to perform several steps: construct the right HTTP path, attach the token and namespace, establish TLS, send the request, parse the JSON response, convert it into Java objects, and classify errors.
 
-**Chương:** Phiên bản và phụ thuộc. Bài này giải thích **HTTP client, thư viện JSON và cơ chế chuyển đổi dữ liệu** trong Spring Vault; đồng thời hướng dẫn chọn dependency, cấu hình bảo mật/kết nối, xử lý KV v1/v2 và kiểm thử tích hợp.
+**Chapter:** Versions and Dependencies. This lesson explains **HTTP clients, JSON libraries, and data conversion mechanisms** in Spring Vault; it also guides dependency selection, security/connection configuration, KV v1/v2 handling, and integration testing.
 
-**Kết quả mong đợi:** người học có thể giải thích đường đi của dữ liệu, chọn `RestClient`/`VaultClient` hoặc reactive client phù hợp, cấu hình HTTP transport và Jackson, đọc secret thành `Map` hoặc POJO mà không nhầm định dạng response, và phát hiện lỗi do TLS, quyền Vault, JSON mapping hay khác biệt API.
+**Expected outcomes:** you can trace the data flow, select the right `RestClient`/`VaultClient` or reactive client, configure the HTTP transport and Jackson, read secrets into a `Map` or POJO without confusing response formats, and diagnose errors caused by TLS, Vault permissions, JSON mapping, or API differences.
 
-> **Phiên bản tham chiếu: 25/11/2026.** Ví dụ tập trung vào **Spring Vault 4.1.2**, **Java 17+**, **Spring Framework 7.0.11+** theo tài liệu dependency 4.1.2. Dòng 3.x dùng nền Spring Framework 6.x và kiến trúc HTTP khác. Tên artifact, class và cách khởi tạo cần được đối chiếu với Javadoc của đúng phiên bản đang triển khai.
+> **Reference version: 2026-11-25.** Examples focus on **Spring Vault 4.1.2**, **Java 17+**, and **Spring Framework 7.0.11+** per the 4.1.2 dependency documentation. The 3.x line targets Spring Framework 6.x and uses a different HTTP architecture. Artifact names, classes, and initialization calls should be cross-checked against the Javadoc of the exact version being deployed.
 
-## 1. Đường đi của một thao tác đọc secret
+## 1. Path of a Secret Read Operation
 
 ```text
 Business code: VaultOperations / VaultTemplate
               |
               |  kv.get("orders/config", AppSettings.class)
               v
-  API KV (biết KV v1 hay v2, ghép endpoint, đọc response)
+  KV API (knows KV v1 vs. v2, builds endpoint, reads response)
               |
               v
   VaultClient (Spring Vault 4.1+)
@@ -34,59 +34,59 @@ Business code: VaultOperations / VaultTemplate
       workload token --> ACL policy --> KV / Transit / PKI
 ```
 
-Chiều phản hồi đi ngược lại:
+The response flows back in reverse:
 
-1. HTTP transport nhận **status, headers và body**.
-2. Spring Web HTTP message converter dùng **Jackson** để giải mã JSON; kiểu đích có thể là `VaultResponse`, `VaultResponseSupport<T>` hoặc kiểu khác.
-3. `VaultClient`/`VaultTemplate` xử lý status và các chi tiết Vault như KV version, lease metadata, `wrap_info`.
-4. API domain trả về `Map`, POJO hoặc kiểu domain như token/certificate tùy thao tác.
+1. The HTTP transport receives the **status, headers, and body**.
+2. Spring Web's HTTP message converter uses **Jackson** to decode JSON; target types can be `VaultResponse`, `VaultResponseSupport<T>`, or another type.
+3. `VaultClient`/`VaultTemplate` processes the status and Vault details such as KV version, lease metadata, and `wrap_info`.
+4. The domain API returns a `Map`, POJO, or domain type such as a token/certificate depending on the operation.
 
-**Ba tầng không nên đánh đồng:** transport quyết định kết nối HTTPS; converter quyết định JSON ↔ Java; Vault API domain quyết định ý nghĩa của đường dẫn và dữ liệu. Một dependency JSON sai có thể làm request HTTP thành công nhưng ứng dụng không chuyển được response, còn một Vault policy sai có thể gây HTTP 403 dù tất cả thư viện và mapper đều đúng.
+**Three layers not to conflate:** the transport handles HTTPS connectivity; the converter handles JSON ↔ Java; the Vault domain API determines the meaning of paths and payloads. A broken JSON dependency can let the HTTP request succeed while the app fails to deserialize the response, whereas a misconfigured Vault policy can produce HTTP 403 even when every library and mapper is right.
 
-## 2. Phân biệt API HTTP theo thế hệ Spring Vault
+## 2. Distinguishing HTTP APIs Across Spring Vault Generations
 
-| Dòng | API HTTP nền | API Spring Vault nên dùng | Lưu ý khi nâng cấp |
+| Line | Underlying HTTP API | Recommended Spring Vault API | Upgrade Notes |
 | --- | --- | --- | --- |
-| **3.1.x / 3.2.x** | `RestTemplate`, `RestOperations` (imperative); `WebClient` (reactive) | `VaultTemplate`, `ReactiveVaultTemplate` | Giữ cùng thế hệ Spring Framework 6.x; kiểm tra các `RestTemplateCustomizer` và request factory đang dùng |
-| **4.0.x** | Bổ sung `RestClient` và `RestClientBuilder` trên Spring Framework 7 | `VaultTemplate`; có thể khởi tạo từ `RestClientBuilder` | Kiểm tra HTTP transport, Jackson 3/2, API đã deprecated/bị bỏ; OkHttp không còn là client được hỗ trợ |
-| **4.1.x** | `VaultClient` fluent dựa trên `RestClient`, `ReactiveVaultClient` dựa trên `WebClient` | `VaultOperations`/`VaultTemplate` cho API domain; `VaultClient` cho endpoint đặc biệt | `VaultTemplate(VaultClient, SessionManager)`; một số API `RestTemplate`/customizer cũ được đánh dấu deprecated từ 4.1 |
+| **3.1.x / 3.2.x** | `RestTemplate`, `RestOperations` (imperative); `WebClient` (reactive) | `VaultTemplate`, `ReactiveVaultTemplate` | Stay on the same Spring Framework 6.x generation; inspect active `RestTemplateCustomizer` and request factories |
+| **4.0.x** | Adds `RestClient` and `RestClientBuilder` on Spring Framework 7 | `VaultTemplate`; can be initialized from `RestClientBuilder` | Check HTTP transport, Jackson 3/2, and deprecated/removed APIs; OkHttp is no longer a supported client |
+| **4.1.x** | Fluent `VaultClient` backed by `RestClient`, `ReactiveVaultClient` backed by `WebClient` | `VaultOperations`/`VaultTemplate` for domain APIs; `VaultClient` for specialized endpoints | `VaultTemplate(VaultClient, SessionManager)`; some older `RestTemplate`/customizer APIs are deprecated starting in 4.1 |
 
-**Chọn theo nhu cầu:**
+**Choosing by need:**
 
-- **`VaultTemplate`:** lựa chọn chính cho KV, Transit, PKI, token và lease. Nó che bớt chi tiết của Vault HTTP API và cung cấp tiện ích chuyển đổi dữ liệu.
-- **`VaultClient`:** dùng khi cần gọi endpoint Vault chưa có abstraction domain, muốn thao tác method/path/header/response ở tầng HTTP nhưng vẫn có cú pháp dành riêng cho Vault.
-- **`RestClient`:** dành cho code hạ tầng cần điều khiển HTTP trực tiếp. Bản thân `RestClient` **không tự đăng nhập Vault**; phải xử lý token/namespace và path.
-- **`ReactiveVaultTemplate` / `ReactiveVaultClient`:** dùng cho chuỗi non-blocking dựa trên `WebClient` và Reactor; cần quản lý session/token theo reactive contract.
+- **`VaultTemplate`:** primary choice for KV, Transit, PKI, tokens, and leases. It hides Vault HTTP API details and provides data-conversion conveniences.
+- **`VaultClient`:** use when calling a Vault endpoint without a domain abstraction, or when working with HTTP methods/paths/headers/responses while keeping Vault-specific syntax.
+- **`RestClient`:** for infrastructure code requiring direct HTTP control. `RestClient` itself **does not log in to Vault automatically**; you must manage tokens/namespaces and paths.
+- **`ReactiveVaultTemplate` / `ReactiveVaultClient`:** for non-blocking chains built on `WebClient` and Reactor; session/token management must follow the reactive contract.
 
-Đừng chuyển toàn bộ business code từ `VaultOperations` sang HTTP fluent chỉ vì có API 4.1. Ngược lại, nếu code đang tùy biến `RestTemplate` sâu để thêm Vault token, namespace, nên cân nhắc nâng lên `VaultClient` và `VaultClientCustomizer` khi nền đã tương thích.
+Do not rewrite all business code from `VaultOperations` to the fluent HTTP client just because 4.1 APIs exist. Conversely, if code deeply customizes `RestTemplate` to inject Vault tokens and namespaces, consider moving to `VaultClient` and `VaultClientCustomizer` once the baseline is compatible.
 
-Nguồn: [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html), [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultTemplate Javadoc 4.1](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html).
+Sources: [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html), [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultTemplate Javadoc 4.1](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html).
 
-## 3. Chọn HTTP transport: JDK hay thư viện bên ngoài?
+## 3. Choosing an HTTP Transport: JDK or External Library?
 
-Spring Vault 4.1.2 hỗ trợ các transport sau; **JDK `HttpClient` là lựa chọn mặc định khi không có client bên ngoài phù hợp**:
+Spring Vault 4.1.2 supports the following transports; **JDK `HttpClient` is the default choice when no suitable external client is present**:
 
-| HTTP transport | Dependency thường gặp | Khi phù hợp | Điều cần kiểm tra |
+| HTTP Transport | Typical Dependency | When It Fits | What to Check |
 | --- | --- | --- | --- |
-| **JDK `HttpClient`** | Không cần thư viện HTTP ngoài JDK | Ứng dụng đơn giản, TLS theo truststore của JVM | Truststore, connect/read timeout, proxy; mặc định không thể suy ra đã cấu hình mTLS riêng |
-| **Apache HttpComponents 5** | `org.apache.httpcomponents.client5:httpclient5` | Muốn `SslConfiguration` riêng cho Vault, keystore/truststore, quản trị kết nối chi tiết | Xác minh request factory thực tế, mTLS, pooling, shutdown; tránh wire logging |
-| **Reactor Netty** | `io.projectreactor.netty:reactor-netty` | Ứng dụng cần transport Netty, đặc biệt với reactive integration | Reactor/WebFlux phiên bản phù hợp, resource lifecycle, timeout và TLS |
-| **Jetty** | Client module Jetty phù hợp với stack | Hệ thống đang dùng Jetty hoặc yêu cầu connector riêng | Không nhầm artifact reactive Jetty với các artifact Jetty khác |
-| **Apache HTTP Core reactive** | `org.apache.httpcomponents.core5:httpcore5-reactive` | Reactive client theo HTTP Components | Phiên bản và tích hợp reactive tương ứng |
+| **JDK `HttpClient`** | No external HTTP library beyond the JDK | Simple apps using the JVM truststore for TLS | Truststore, connect/read timeouts, proxies; do not assume custom mTLS is configured by default |
+| **Apache HttpComponents 5** | `org.apache.httpcomponents.client5:httpclient5` | Need Vault-specific `SslConfiguration`, custom keystore/truststore, fine-grained connection pooling | Verify active request factory, mTLS, pooling, shutdown; avoid wire logging |
+| **Reactor Netty** | `io.projectreactor.netty:reactor-netty` | Apps needing Netty transport, especially with reactive integration | Aligned Reactor/WebFlux versions, resource lifecycle, timeouts, and TLS |
+| **Jetty** | Matching Jetty client module for the stack | Systems already using Jetty or requiring its connector | Do not confuse reactive Jetty artifacts with other Jetty artifacts |
+| **Apache HTTP Core reactive** | `org.apache.httpcomponents.core5:httpcore5-reactive` | Reactive client using HttpComponents | Matching versions and reactive integration |
 
-Việc thêm một JAR **không bảo đảm** client được chọn đúng như mong muốn nếu classpath có nhiều transport. Trong trường hợp cần cố định transport, tạo `ClientHttpRequestFactory` / reactive connector theo cấu hình rõ ràng rồi xác minh lúc chạy.
+Adding a JAR **does not guarantee** the desired client is selected if multiple transports sit on the classpath. When you must pin a specific transport, construct the `ClientHttpRequestFactory` or reactive connector explicitly and verify it at runtime.
 
-Ví dụ Maven chỉ khi **muốn Apache HttpComponents 5**:
+Maven example only when **you want Apache HttpComponents 5**:
 
 ```xml
 <dependency>
     <groupId>org.apache.httpcomponents.client5</groupId>
     <artifactId>httpclient5</artifactId>
-    <!-- Phiên bản do BOM tương thích quản lý -->
+    <!-- Version managed by a compatible BOM -->
 </dependency>
 ```
 
-Ví dụ Gradle nếu chọn **Reactor Netty** và đã import BOM tương ứng:
+Gradle example if choosing **Reactor Netty** with the matching BOM imported:
 
 ```kotlin
 dependencies {
@@ -94,17 +94,17 @@ dependencies {
 }
 ```
 
-Các đoạn trên chỉ minh họa dependency. Cần đồng bộ Spring Framework/WebFlux, HTTP client và Reactor theo BOM; không khai báo nhiều transport chỉ vì muốn “đủ tính năng”. **Không bật HTTP wire logging trong production**: header `X-Vault-Token` và body secret có thể xuất hiện trong log.
+These snippets illustrate dependencies only. Keep Spring Framework/WebFlux, HTTP client, and Reactor aligned via the BOM; do not add multiple transports just to "have everything." **Never enable HTTP wire logging in production**: `X-Vault-Token` headers and secret bodies can appear in logs.
 
-Nguồn: [HTTP Client Support – Spring Vault 4.1.2](https://docs.spring.io/spring-vault/reference/vault/client-support.html).
+Source: [HTTP Client Support – Spring Vault 4.1.2](https://docs.spring.io/spring-vault/reference/vault/client-support.html).
 
-## 4. Dependency JSON: Jackson 3, Jackson 2 và HTTP message converters
+## 4. JSON Dependencies: Jackson 3, Jackson 2, and HTTP Message Converters
 
-### 4.1. Vì sao `spring-vault-core` chưa đủ cho JSON?
+### 4.1. Why `spring-vault-core` Alone Is Not Enough for JSON
 
-Spring Vault 4.x **không kéo Jackson transitively** theo mặc định để ứng dụng có thể chọn thế hệ JSON. Với Spring Framework 7, **Jackson 3** (group `tools.jackson.*`) là hướng ưu tiên. Spring Vault 4.x còn khả năng tương thích Jackson 2 (group `com.fasterxml.jackson.*`), nhưng nếu **cả Jackson 2 và 3** có mặt, Spring Vault **ưu tiên Jackson 3**; tài liệu cũng nêu HTTP client hướng đến Jackson 3.
+Spring Vault 4.x **does not pull Jackson in transitively** by default so the application can pick its JSON generation. On Spring Framework 7, **Jackson 3** (group `tools.jackson.*`) is the preferred path. Spring Vault 4.x maintains compatibility with Jackson 2 (group `com.fasterxml.jackson.*`), but if **both Jackson 2 and 3** are present, Spring Vault **prefers Jackson 3**; the docs also note the HTTP client targets Jackson 3.
 
-Ví dụ `pom.xml` trong ứng dụng **đã có Spring Boot 4.x parent/BOM**, có thể khai báo:
+Example `pom.xml` in an application **that already has a Spring Boot 4.x parent/BOM**:
 
 ```xml
 <dependencies>
@@ -116,12 +116,12 @@ Ví dụ `pom.xml` trong ứng dụng **đã có Spring Boot 4.x parent/BOM**, c
     <dependency>
         <groupId>tools.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>
-        <!-- Version được BOM Boot 4.x quản lý -->
+        <!-- Version managed by the Boot 4.x BOM -->
     </dependency>
 </dependencies>
 ```
 
-Ví dụ Gradle tương ứng, khi **đã import Spring Boot BOM**:
+Corresponding Gradle example when **the Spring Boot BOM is already imported**:
 
 ```kotlin
 dependencies {
@@ -130,13 +130,13 @@ dependencies {
 }
 ```
 
-Nếu dùng Spring Framework thuần, cần chủ động quản lý phiên bản Jackson 3 và Spring Framework 7 bằng BOM hoặc khai báo cụ thể. **Không copy một dependency không có `<version>` sang Maven/Gradle không dùng dependency management.**
+If using plain Spring Framework, actively manage Jackson 3 and Spring Framework 7 versions via a BOM or explicit versions. **Never copy a dependency without `<version>` into Maven/Gradle without dependency management.**
 
-Với dự án Spring Vault 3.x + Spring Framework 6.x, hãy giữ **Jackson 2** theo BOM của stack 3.x và đọc đúng tài liệu phiên bản đó. Khi nâng lên Framework 7, kiểm tra toàn bộ mapper/module (kể cả Java Time, Kotlin, custom serializers) chứ không chỉ đổi groupId.
+For Spring Vault 3.x + Spring Framework 6.x projects, keep **Jackson 2** from the 3.x stack's BOM and follow that version's documentation. When upgrading to Framework 7, check all mappers and modules (including Java Time, Kotlin, and custom serializers) rather than merely changing the `groupId`.
 
-### 4.2. Mapper khác converter
+### 4.2. Mapper vs. Converter
 
-**Jackson mapper** chuyển JSON ↔ Java object; ví dụ Jackson 3 có các loại thuộc namespace `tools.jackson.databind` và Spring Boot 4 thường quản lý `JsonMapper`. **Spring HTTP message converters/codecs** chọn mapper thích hợp cho `Content-Type: application/json` và kiểu đích của request/response.
+The **Jackson mapper** converts JSON ↔ Java objects; for example, Jackson 3 uses types under `tools.jackson.databind` and Spring Boot 4 typically manages `JsonMapper`. **Spring HTTP message converters/codecs** select the appropriate mapper for `Content-Type: application/json` and the target request/response type.
 
 ```text
 Java request object
@@ -148,17 +148,17 @@ Vault JSON response
 VaultResponse / VaultResponseSupport<T> / domain object
 ```
 
-Nếu ứng dụng tự cấu hình một `RestClient` rồi truyền vào `VaultClient.builder(restClient)`, client đó **phải có message converters** hỗ trợ `String`, `byte[]` và JSON. Một client được tạo chỉ với converter tùy biến và bỏ mất JSON converter có thể kết nối được nhưng thất bại lúc `retrieve().body(...)`.
+If an application configures a custom `RestClient` and passes it to `VaultClient.builder(restClient)`, that client **must include message converters** supporting `String`, `byte[]`, and JSON. A client configured with only a custom converter that drops the JSON converter can connect successfully yet fail at `retrieve().body(...)`.
 
-Trong ứng dụng Boot có cả Jackson 2/3, đừng mặc định rằng custom `com.fasterxml.jackson.databind.ObjectMapper` cũ tự động điều khiển mọi request của Spring Vault 4.x. Kiểm tra converter thực sự được gắn với client và kiểm thử response có cấu trúc của Vault.
+In a Boot app containing both Jackson 2 and 3, do not assume a legacy custom `com.fasterxml.jackson.databind.ObjectMapper` automatically governs every Spring Vault 4.x request. Check which converter is actually wired into the client and test against structured Vault responses.
 
-Nguồn: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [VaultClient API – Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html), [Spring Boot – JSON](https://docs.spring.io/spring-boot/reference/features/json.html).
+Sources: [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [VaultClient API – Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClient.html), [Spring Boot – JSON](https://docs.spring.io/spring-boot/reference/features/json.html).
 
-## 5. Cấu hình endpoint, timeout và TLS cho `VaultClient`
+## 5. Configuring Endpoint, Timeout, and TLS for `VaultClient`
 
-### 5.1. Khởi tạo bằng `VaultEndpoint` và `SessionManager`
+### 5.1. Initializing with `VaultEndpoint` and `SessionManager`
 
-Với Spring Vault 4.1, đoạn code sau thể hiện cách gắn **HTTP client cấp thấp** vào `VaultTemplate`; giả định ứng dụng đã cấu hình một `SessionManager` có thể đăng nhập workload (Kubernetes/JWT/AppRole hoặc cơ chế thích hợp):
+With Spring Vault 4.1, the code below shows how to wire a **low-level HTTP client** into `VaultTemplate`, assuming the app already configured a `SessionManager` capable of workload login (Kubernetes/JWT/AppRole or another fitting method):
 
 ```java
 import java.net.URI;
@@ -181,11 +181,11 @@ class VaultClientSetup {
 }
 ```
 
-`https://vault.internal.example:8200` chỉ là endpoint minh họa. `VaultClient` xử lý request Vault; **`SessionManager` chịu trách nhiệm lấy và tái sử dụng token** khi được kết hợp với `VaultTemplate`. Nếu gọi `VaultClient` trực tiếp để làm một thao tác có xác thực, cần đặt token của session hoặc dùng cơ chế client phù hợp; việc gọi `VaultClient.create(...)` đơn lẻ không tự đăng nhập.
+`https://vault.internal.example:8200` is an illustrative endpoint only. `VaultClient` handles Vault requests; **`SessionManager` is responsible for obtaining and reusing tokens** when paired with `VaultTemplate`. If calling `VaultClient` directly for an authenticated operation, attach the session token or use an appropriate client mechanism; calling `VaultClient.create(...)` alone does not log in automatically.
 
-### 5.2. Timeout và SSL certificate
+### 5.2. Timeouts and SSL Certificates
 
-`ClientOptions` của Spring Vault cung cấp connect/read timeout (mặc định được Javadoc mô tả là 5 giây kết nối và 15 giây đọc). Có thể tạo request factory với cấu hình phù hợp. Ví dụ dưới đây cố ý không ghi mật khẩu truststore vào source:
+Spring Vault's `ClientOptions` provides connect/read timeouts (defaults documented in Javadoc are 5 seconds connect and 15 seconds read). You can build a request factory with appropriate settings. The example below deliberately avoids hard-coding the truststore password in source:
 
 ```java
 import java.time.Duration;
@@ -195,8 +195,8 @@ import org.springframework.vault.client.ClientHttpRequestFactoryFactory;
 import org.springframework.vault.support.ClientOptions;
 import org.springframework.vault.support.SslConfiguration;
 
-// trustStorePassword được cấp từ secret/config runtime,
-// không viết hằng mật khẩu vào file Java.
+// trustStorePassword is supplied from runtime secret/config,
+// never hard-coded as a literal in a Java file.
 ClientOptions options = new ClientOptions(
         Duration.ofSeconds(3), Duration.ofSeconds(12));
 
@@ -208,7 +208,7 @@ ClientHttpRequestFactory factory =
         ClientHttpRequestFactoryFactory.create(options, ssl);
 ```
 
-Đoạn trên giả định **`trustStorePassword` là `char[]` đã được cấp bởi môi trường** và file truststore đã tồn tại; phần kết nối factory với client:
+This assumes **`trustStorePassword` is a `char[]` supplied by the environment** and the truststore file exists; wiring the factory into the client:
 
 ```java
 VaultClient client = VaultClient.builder()
@@ -220,29 +220,29 @@ VaultClient client = VaultClient.builder()
 VaultOperations operations = new VaultTemplate(client, sessionManager);
 ```
 
-Hai khối mã là **minh họa cấu hình**, cần đặt trong cùng method với các import và biến thuộc phạm vi. Khi tạo/chạy request factory thủ công, quản lý lifecycle khởi tạo và đóng tài nguyên theo loại factory. Trong Spring context, nên để các thành phần có lifecycle được quản lý đúng cách.
+These two blocks are **configuration illustrations** and should live in the same method with in-scope imports and variables. When manually creating/running a request factory, manage its initialization and resource shutdown lifecycle appropriately. Inside a Spring context, let managed beans handle lifecycle cleanly.
 
-**Ràng buộc quan trọng:** tài liệu Spring Vault ghi `SslConfiguration` **chỉ được áp dụng theo cơ chế này khi Apache HttpComponents có mặt trên classpath**. Nếu dùng JDK `HttpClient` mặc định, cấu hình JVM truststore như `javax.net.ssl.trustStore` hoặc cung cấp SSL context/request factory phù hợp; không giả định truyền `SslConfiguration` vào bất kỳ transport nào cũng mang lại cùng kết quả. Với mTLS, ngoài truststore còn phải cấu hình **keystore chứa client certificate/private key**, và Vault server phải bật xác thực TLS tương ứng.
+**Important constraint:** Spring Vault documentation notes that `SslConfiguration` **is applied via this mechanism only when Apache HttpComponents is on the classpath**. If using the default JDK `HttpClient`, configure the JVM truststore (such as `javax.net.ssl.trustStore`) or provide an appropriate SSL context/request factory; do not assume passing `SslConfiguration` to any transport yields the same result. For mTLS, besides the truststore you must configure a **keystore holding the client certificate/private key**, and the Vault server must enable corresponding TLS authentication.
 
-Kiểm tra riêng:
+Check individually:
 
-- **Connect timeout:** thời gian thiết lập kết nối, kể cả DNS/proxy theo đặc tính transport.
-- **Read/response timeout:** chờ phản hồi Vault; đừng đặt ngắn đến mức các request PKI hoặc retry ngắn thường xuyên bị ngắt.
-- **TLS:** hostname verification, CA chain, ngày hết hạn certificate, SNI, mTLS client cert, truststore đúng vị trí.
-- **Connection pooling/keep-alive:** phù hợp với số pod, số request và giới hạn Vault; không tạo một HTTP client mới trên mỗi lần gọi `kv.get()`.
-- **HA/load balancer:** endpoint hoặc cơ chế failover phù hợp; timeout không tự tạo chiến lược retry và không bảo đảm idempotency.
+- **Connect timeout:** time to establish the connection, including DNS/proxy behavior per transport.
+- **Read/response timeout:** waiting for Vault's reply; do not set it so low that PKI requests or short retries frequently abort.
+- **TLS:** hostname verification, CA chain, certificate expiration, SNI, mTLS client cert, and exact truststore path.
+- **Connection pooling/keep-alive:** sized for pod count, request volume, and Vault limits; never instantiate a fresh HTTP client on every `kv.get()` call.
+- **HA/load balancer:** proper endpoint or failover strategy; timeouts alone do not create a retry policy or guarantee idempotency.
 
-Không khắc phục lỗi TLS bằng cách tắt kiểm tra chứng chỉ/hostname trong production. Điều này làm mất bảo đảm định danh Vault server và có thể khiến token/secret bị gửi đến endpoint giả mạo.
+Never fix TLS errors by disabling certificate or hostname verification in production. Doing so destroys Vault server identity guarantees and can allow tokens/secrets to be sent to a spoofed endpoint.
 
-Nguồn: [ClientOptions API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/ClientOptions.html), [ClientHttpRequestFactoryFactory API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ClientHttpRequestFactoryFactory.html), [HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html).
+Sources: [ClientOptions API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/ClientOptions.html), [ClientHttpRequestFactoryFactory API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ClientHttpRequestFactoryFactory.html), [HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html).
 
-## 6. Dữ liệu Vault JSON: envelope khác payload của secret
+## 6. Vault JSON Data: Envelope vs. Secret Payload
 
-### 6.1. Phản hồi Vault không phải lúc nào cũng là POJO “trần”
+### 6.1. Vault Responses Are Not Always "Flat" POJOs
 
-Vault HTTP API thường trả **envelope** gồm metadata như `request_id`, `lease_id`, `lease_duration`, `renewable`, `data`, `auth` hoặc `wrap_info` tùy endpoint. `VaultResponse` ánh xạ trường `data` thành `Map<String, Object>`; `VaultResponseSupport<T>` là kiểu tổng quát cho `data` có kiểu `T`.
+The Vault HTTP API usually returns an **envelope** containing metadata such as `request_id`, `lease_id`, `lease_duration`, `renewable`, `data`, `auth`, or `wrap_info` depending on the endpoint. `VaultResponse` maps the `data` field as `Map<String, Object>`; `VaultResponseSupport<T>` is the generic variant for `data` of type `T`.
 
-Ví dụ payload logic của một KV v1 có thể là:
+Example logical payload of KV v1:
 
 ```json
 {
@@ -256,7 +256,7 @@ Ví dụ payload logic của một KV v1 có thể là:
 }
 ```
 
-Với KV v2, **HTTP JSON thô** thường có một lớp `data` lồng bên trong `data` và metadata phiên bản:
+With KV v2, the **raw HTTP JSON** normally has a nested `data` object inside `data` alongside version metadata:
 
 ```json
 {
@@ -272,13 +272,13 @@ Với KV v2, **HTTP JSON thô** thường có một lớp `data` lồng bên tro
 }
 ```
 
-Hai ví dụ được **rút gọn** để tập trung vào sự khác nhau, không phải toàn bộ response có thể có từ Vault Server. Nếu gọi `VaultClient.get().path("secret/data/orders/config")` trực tiếp, bạn phải hiểu cấu trúc JSON của endpoint v2. Nếu gọi API domain `vault.opsForKeyValue("secret", KV_2).get("orders/config")`, Spring Vault xử lý khác biệt KV v1/v2 và trả phần **secret data** qua `VaultResponse.getData()`.
+Both examples are **trimmed** to highlight the structural difference, not the full response returned by Vault Server. If you call `VaultClient.get().path("secret/data/orders/config")` directly, you must understand the v2 endpoint's JSON structure. If you call the domain API `vault.opsForKeyValue("secret", KV_2).get("orders/config")`, Spring Vault handles the KV v1/v2 difference and exposes the **secret data** through `VaultResponse.getData()`.
 
-**Sai lầm phổ biến:** truyền `"secret/data/orders/config"` vào `opsForKeyValue("secret", KV_2).get(...)`, khiến tiền tố KV bị thêm hai lần. Hãy tách **mount** (`secret`) và **đường dẫn trong mount** (`orders/config`).
+**Common mistake:** passing `"secret/data/orders/config"` to `opsForKeyValue("secret", KV_2).get(...)`, which prepends the KV prefix twice. Keep **mount** (`secret`) and **path within mount** (`orders/config`) separate.
 
-### 6.2. Đọc KV dưới dạng `Map<String, Object>`
+### 6.2. Reading KV as `Map<String, Object>`
 
-Ví dụ dưới đây giả định đã inject bean `VaultOperations` và Vault mount `secret` là **KV v2**:
+The example below assumes a `VaultOperations` bean is injected and the Vault mount `secret` is **KV v2**:
 
 ```java
 import java.util.Map;
@@ -307,17 +307,17 @@ class SecretSettingsReader {
 }
 ```
 
-Kiểu `Map` hữu ích cho secret có cấu trúc động; nhưng nên kiểm tra kiểu dữ liệu cụ thể trước khi ép kiểu. Chẳng hạn, một số JSON number có thể thành `Integer`, `Long` hoặc kiểu số khác tùy mapper và độ lớn; không viết `(Integer) map.get("maxRetries")` nếu không kiểm soát kiểu. Với cấu hình có schema cố định, dùng POJO thường an toàn hơn.
+`Map` is useful for secrets with dynamic structures; however, check actual runtime types before casting. For example, JSON numbers can become `Integer`, `Long`, or another numeric type depending on the mapper and magnitude; avoid writing `(Integer) map.get("maxRetries")` without type checks. For fixed-schema configs, POJOs are usually safer.
 
-### 6.3. Chuyển đổi typed response thành POJO
+### 6.3. Converting Typed Responses into POJOs
 
-`VaultKeyValueOperations` có overload `get(String path, Class<T> responseType)`, trả `VaultResponseSupport<T>`. Có thể định nghĩa DTO:
+`VaultKeyValueOperations` provides `get(String path, Class<T> responseType)`, returning `VaultResponseSupport<T>`. You can define a DTO:
 
 ```java
 public record OrderConfig(String url, int maxRetries) { }
 ```
 
-Và đọc thành kiểu cụ thể:
+And read into the concrete type:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -343,15 +343,15 @@ class TypedSecretReader {
 }
 ```
 
-`OrderConfig` là **Java record** (Java 17+), các trường JSON phải có tên và kiểu tương ứng. Đoạn code không xác thực dữ liệu nghiệp vụ: ngoài việc đọc thành công, nên validate `url`, giới hạn `maxRetries` và những thuộc tính bắt buộc. Với nested object, datetime, enum hoặc kiểu giá trị riêng, có thể cần Jackson modules/converters tương ứng.
+`OrderConfig` is a **Java record** (Java 17+), so JSON field names and types must align. This code does not validate business values: beyond successful parsing, validate `url`, bounds on `maxRetries`, and required properties. For nested objects, datetimes, enums, or custom value types, you may need matching Jackson modules/converters.
 
-**Khi nào không nên map thẳng vào POJO?** Secret có schema thường xuyên thay đổi, response chứa metadata lease/token đặc biệt hoặc endpoint Transit/PKI có response domain riêng. Khi đó bắt đầu từ API domain hoặc `VaultResponse`, rồi chuyển đổi đúng phần `data` cần thiết.
+**When should you avoid mapping straight to a POJO?** When the secret's schema changes frequently, when the response holds special lease/token metadata, or when Transit/PKI endpoints return distinct domain responses. In those cases, start from the domain API or `VaultResponse`, then extract and convert the exact `data` section needed.
 
-Nguồn: [VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html), [VaultResponse API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html), [Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html).
+Sources: [VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html), [VaultResponse API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html), [Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html).
 
-## 7. Gọi endpoint bằng `VaultClient` và hiểu HTTP message conversion
+## 7. Calling Endpoints with `VaultClient` and Understanding HTTP Message Conversion
 
-Ví dụ khi cần một endpoint không có API domain tương ứng, sử dụng client fluent (Spring Vault 4.1+). Đoạn code nhận `VaultClient` và `SessionManager` từ cấu hình hạ tầng:
+Example when you need an endpoint without a domain API, using the fluent client (Spring Vault 4.1+). The code receives `VaultClient` and `SessionManager` from infrastructure configuration:
 
 ```java
 import org.springframework.vault.authentication.SessionManager;
@@ -371,50 +371,50 @@ class RawVaultReader {
 }
 ```
 
-Ở đây:
+Here:
 
-- `path(...)` là **đường dẫn Vault HTTP API**, không phải đường dẫn tương đối trong KV mount như `kv.get(...)`.
-- `token(...)` nhận `VaultToken` từ session manager. Không hard-code token, cũng không in token hoặc toàn bộ `VaultResponse` ra log.
-- `retrieve()` chỉ tạo `ResponseSpec`; **lời gọi terminal** như `body(...)`, `requiredBody()` hoặc `toBodilessEntity()` mới gửi HTTP request.
-- `requiredBody()` lấy response theo kiểu Vault mặc định; `body(SomeType.class)` dựa trên HTTP message converter để chuyển **toàn bộ JSON response** sang kiểu đích. Nếu muốn chỉ payload ở `data.data` của KV v2, xử lý envelope đúng cách hoặc ưu tiên `VaultKeyValueOperations`.
+- `path(...)` is the **Vault HTTP API path**, not a relative path inside a KV mount like `kv.get(...)`.
+- `token(...)` takes a `VaultToken` from the session manager. Never hard-code tokens, and never log tokens or full `VaultResponse` payloads.
+- `retrieve()` only builds a `ResponseSpec`; the **terminal call** such as `body(...)`, `requiredBody()`, or `toBodilessEntity()` is what sends the HTTP request.
+- `requiredBody()` deserializes the response using Vault's default type; `body(SomeType.class)` uses HTTP message converters to convert the **entire JSON response** to the target type. If you only want the KV v2 payload inside `data.data`, handle the envelope properly or prefer `VaultKeyValueOperations`.
 
-Khi chuyển dữ liệu với generic type, Spring `ParameterizedTypeReference<T>` giúp giữ thông tin kiểu (ví dụ `List<SomeDto>`) cho message converter. Tuy nhiên không giả định response của Vault là danh sách thuần: hầu hết endpoint đặt dữ liệu dưới khóa `data` và có metadata. Cần xác minh schema API cụ thể trước khi tạo type đích.
+When converting generic types, Spring's `ParameterizedTypeReference<T>` preserves type information (e.g., `List<SomeDto>`) for the message converter. Still, never assume a Vault response is a bare list: most endpoints wrap data under `data` alongside metadata. Verify the exact API schema before choosing the target type.
 
-### Phân biệt chuyển đổi của `VaultClient` và Spring Data Vault repositories
+### Distinguishing `VaultClient` Conversion from Spring Data Vault Repositories
 
-Nếu dùng **Spring Data Vault repositories**, còn có tầng mapping khác:
+If using **Spring Data Vault repositories**, there is another mapping layer:
 
 ```text
 Vault JSON
    ↓ Jackson (HTTP → VaultResponse.data)
 Map<String, Object>
    ↓ SecretDocument / VaultConverter / VaultCustomConversions
-Spring Data entity (có @Secret, @Id...)
+Spring Data entity (with @Secret, @Id...)
 ```
 
-`VaultConverter` ánh xạ document sang entity, có thể ghi metadata `_class` cho kiểu đa hình; `VaultCustomConversions` tùy biến mapping một số kiểu như `LocalDate` hoặc một kiểu value object. Tầng này chỉ cần khi dùng **repositories**; một ứng dụng gọi `VaultTemplate.opsForKeyValue(...)` trực tiếp **không phải** cấu hình toàn bộ Spring Data mapping.
+`VaultConverter` maps documents to entities and may write `_class` metadata for polymorphic types; `VaultCustomConversions` customizes mapping for types like `LocalDate` or value objects. This layer is only needed for **repositories**; an application calling `VaultTemplate.opsForKeyValue(...)` directly **does not** need to configure full Spring Data mapping.
 
-Lưu ý khi ghi repository: mapping lại document có thể **ghi đè trường không được model hóa** trong entity. Nếu nhiều ứng dụng cùng sửa một KV secret, cần thỏa thuận schema, concurrency/CAS (khi dùng KV v2) và tránh lưu object chứa field nhạy cảm ngoài ý muốn.
+Caution when writing via repositories: re-mapping a document can **overwrite fields not modeled** on the entity. If multiple apps edit the same KV secret, agree on schema, concurrency/CAS (when using KV v2), and avoid saving objects with unintended sensitive fields.
 
-Nguồn: [VaultClient – Request/Response Conversion](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [Vault Repositories – Object to Vault JSON Mapping](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).
+Sources: [VaultClient – Request/Response Conversion](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [Vault Repositories – Object to Vault JSON Mapping](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html).
 
-## 8. JSON ngoài KV: Transit, PKI, token và lease
+## 8. JSON Beyond KV: Transit, PKI, Tokens, and Leases
 
-Cùng là response HTTP/JSON nhưng **không thể coi `data` của mọi endpoint là một cấu trúc secret KV**:
+All responses are HTTP/JSON, yet **you cannot treat `data` from every endpoint as a flat KV secret structure**:
 
-| Vault endpoint | Ví dụ nội dung trong JSON response | Cách dùng ở Spring Vault |
+| Vault Endpoint | Example JSON Response Contents | How to Use in Spring Vault |
 | --- | --- | --- |
-| KV v1/v2 | Những cặp khóa–giá trị của secret; KV v2 có metadata phiên bản | `opsForKeyValue` / `opsForVersionedKeyValue` |
-| Transit encrypt/decrypt | Ciphertext, key version, plaintext Base64 theo API | `opsForTransit`; đối tượng kết quả domain thay cho tự ép kiểu JSON thô |
-| PKI issue | Certificate, private key, issuing CA, serial, lease/duration tùy vai trò | `opsForPki`; bảo vệ key/cert và vòng đời rotation |
-| Token/auth | `auth.client_token`, policies, TTL, renewable | `ClientAuthentication` + `SessionManager`; không chỉ đọc `data` |
-| Dynamic credentials | `data.username`/`data.password` cùng `lease_id`, `lease_duration` | `SecretLeaseContainer` và các API quản lý vòng đời; metadata quyết định renew/rotate |
+| KV v1/v2 | Secret key–value pairs; KV v2 includes version metadata | `opsForKeyValue` / `opsForVersionedKeyValue` |
+| Transit encrypt/decrypt | Ciphertext, key version, Base64 plaintext per API | `opsForTransit`; use domain result objects rather than casting raw JSON |
+| PKI issue | Certificate, private key, issuing CA, serial, lease/duration per role | `opsForPki`; protect keys/certs and manage rotation lifecycle |
+| Token/auth | `auth.client_token`, policies, TTL, renewable | `ClientAuthentication` + `SessionManager`; do not just read `data` |
+| Dynamic credentials | `data.username`/`data.password` with `lease_id`, `lease_duration` | `SecretLeaseContainer` and lifecycle APIs; metadata drives renewal/rotation |
 
-**Ví dụ lỗi logic:** map mọi response vào `Map<String, String>` rồi bỏ qua `lease_duration` sẽ khiến ứng dụng giữ credential đã hết hạn. Hoặc map JSON Transit trực tiếp thành secret KV có thể dẫn đến nhầm một chuỗi Base64 với plaintext. Nên ưu tiên domain API đã hiểu semantics của engine, rồi kiểm thử schema với server thực.
+**Example logic bug:** mapping every response into `Map<String, String>` and ignoring `lease_duration` leaves the app holding expired credentials. Or mapping Transit JSON directly as a KV secret can lead to mistaking a Base64 string for plaintext. Prefer domain APIs that understand engine semantics, and test schemas against a real server.
 
-## 9. Reactive `WebClient` và chuyển đổi không chặn luồng
+## 9. Reactive `WebClient` and Non-Blocking Conversion
 
-Spring Vault reactive dùng **`ReactiveVaultTemplate`/`ReactiveVaultClient`** dựa trên `WebClient`. Để dùng, classpath cần Spring WebFlux và Reactor (thông thường được `spring-webflux`/starter kéo theo), cùng JSON codecs thích hợp.
+Reactive Spring Vault uses **`ReactiveVaultTemplate`/`ReactiveVaultClient`** built on `WebClient`. To use them, the classpath needs Spring WebFlux and Reactor (normally brought in by `spring-webflux`/starter), plus appropriate JSON codecs.
 
 ```kotlin
 dependencies {
@@ -424,59 +424,59 @@ dependencies {
 }
 ```
 
-Đoạn Gradle giả định có BOM quản lý phiên bản Spring/Jackson. **Không cần chạy HTTP server WebFlux** chỉ để gọi Vault theo reactive API; vẫn cần cấu hình reactive session manager và HTTP connector phù hợp.
+This Gradle snippet assumes a BOM manages Spring/Jackson versions. **You do not need to run a WebFlux HTTP server** just to call Vault via reactive APIs; you still need a configured reactive session manager and HTTP connector.
 
-Điểm cần kiểm tra:
+Points to check:
 
-- **Reactive chain** trả `Mono`/`Flux`; mapping JSON có thể xảy ra khi được subscribe, không phải tại thời điểm tạo pipeline.
-- Dùng `ReactiveSessionManager` để cấp token theo reactive contract; tránh lấy token bằng lời gọi chặn luồng trong event loop.
-- Timeout, retry, cancellation và backpressure được quản lý phù hợp; retry vô hạn với 403/404 hoặc lặp lại request ghi secret/PKI không có kiểm soát có thể tạo tác dụng phụ.
-- WebFlux codec có kích thước buffer và cách giải mã riêng. Nếu response chứa certificate chain hoặc payload lớn, kiểm tra giới hạn codec thay vì tăng vô điều kiện.
+- **Reactive chains** return `Mono`/`Flux`; JSON mapping happens on subscription, not when assembling the pipeline.
+- Use `ReactiveSessionManager` to supply tokens under the reactive contract; avoid obtaining tokens via blocking calls on the event loop.
+- Manage timeouts, retries, cancellation, and backpressure carefully; infinite retries on 403/404 or uncontrolled retries of secret-write/PKI calls can cause side effects.
+- WebFlux codecs enforce specific buffer limits and decoding rules. If responses contain large certificate chains or payloads, inspect codec limits carefully rather than raising them unconditionally.
 
-**Không trộn `RestTemplate` và `WebClient` chỉ vì cùng dùng Jackson.** Tầng HTTP và cơ chế giải mã/khởi tạo client khác nhau; phải xác minh converter (imperative) hoặc codec (reactive) trên đường thực thi.
+**Do not mix up `RestTemplate` and `WebClient` just because both use Jackson.** Their HTTP layers, decoding mechanisms, and client initialization differ; verify the active converters (imperative) or codecs (reactive) on the actual execution path.
 
-Nguồn: [Reactive Infrastructure – Spring Vault](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html), [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html).
+Sources: [Reactive Infrastructure – Spring Vault](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html), [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html).
 
-## 10. Bảng chẩn đoán lỗi HTTP/JSON và hướng xử lý
+## 10. HTTP/JSON Diagnostic Table and Resolution Guide
 
-| Hiện tượng | Tầng nghi ngờ | Cách xác minh |
+| Symptom | Suspected Layer | How to Verify |
 | --- | --- | --- |
-| `SSLHandshakeException` hoặc `PKIX path building failed` | TLS/truststore/CA | Kiểm tra certificate chain, hostname, truststore của **transport đang dùng**, mTLS role |
-| `ConnectException`, timeout | DNS/network/proxy/request factory | Kiểm tra endpoint, routing, timeout kết nối/đọc và kết nối từ cùng container/pod |
-| JSON `HttpMessageNotReadableException`, lỗi converter hoặc deserialize | Jackson/HTTP message conversion | Kiểm tra Jackson 2/3, `Content-Type`, DTO schema, custom module, converter đã cấu hình |
-| `NoClassDefFoundError`/`NoSuchMethodError` | Classpath/BOM | Kiểm tra `spring-vault-core`, Spring Framework, Jackson/WebFlux/transport ở runtime |
-| Dữ liệu KV v2 trông như `{data:{...},metadata:{...}}` | Chọn sai tầng API | Phân biệt `VaultClient` raw với `opsForKeyValue(..., KV_2)`; tránh lồng `data` hai lần |
-| Không tìm thấy secret, trả `null` hoặc `404` | Sai mount/version/path, secret bị xóa | Kiểm tra KV v1/v2 và đường dẫn tương đối; `readRequired` và optional read khác semantics |
-| HTTP 401/403 | Auth, namespace, Vault policy | Kiểm tra token workload, TTL, ACL path/capability, auth mount; không tự coi là lỗi JSON |
-| HTTP 429/5xx | Vault tải cao hoặc lỗi server | Áp dụng retry giới hạn có backoff/jitter theo loại thao tác; giám sát saturation |
-| JSON đã đọc được nhưng POJO có `null` sai | Schema/mapping | Kiểm tra tên khóa, camelCase/snake_case, trường thiếu, kiểu số, null, nested object |
-| Lỗi chỉ xảy ra sau khi token/lease hết hạn | Session/rotation | Xem `SessionManager`, lease renewal/rotation và các client đang giữ credential cũ |
+| `SSLHandshakeException` or `PKIX path building failed` | TLS/truststore/CA | Check certificate chain, hostname, truststore of the **active transport**, and mTLS role |
+| `ConnectException`, timeout | DNS/network/proxy/request factory | Check endpoint, routing, connect/read timeouts, and connectivity from the same container/pod |
+| JSON `HttpMessageNotReadableException`, converter or deserialization error | Jackson/HTTP message conversion | Check Jackson 2/3, `Content-Type`, DTO schema, custom modules, and configured converters |
+| `NoClassDefFoundError`/`NoSuchMethodError` | Classpath/BOM | Inspect `spring-vault-core`, Spring Framework, Jackson/WebFlux/transport at runtime |
+| KV v2 data looks like `{data:{...},metadata:{...}}` | Wrong API layer selected | Distinguish raw `VaultClient` from `opsForKeyValue(..., KV_2)`; avoid nesting `data` twice |
+| Secret not found, returns `null` or `404` | Wrong mount/version/path, or deleted secret | Check KV v1/v2 and relative path; `readRequired` vs. optional read have different semantics |
+| HTTP 401/403 | Auth, namespace, Vault policy | Check workload token, TTL, ACL path/capability, auth mount; do not assume a JSON error |
+| HTTP 429/5xx | Vault load or server error | Apply bounded retries with backoff/jitter per operation type; monitor saturation |
+| JSON parsed, yet POJO has unexpected `null` fields | Schema/mapping | Check key names, camelCase/snake_case, missing fields, numeric types, nulls, nested objects |
+| Failures occur only after token/lease expires | Session/rotation | Inspect `SessionManager`, lease renewal/rotation, and clients holding stale credentials |
 
-### Nguyên tắc xử lý lỗi
+### Error-Handling Principles
 
-`VaultClient` chuyển HTTP **4xx/5xx** thành `VaultClientResponseException` hoặc lớp con theo chính sách mặc định; `VaultTemplate` có thể chuyển đổi thành `VaultException`/lỗi domain tương ứng. Chỉ override `onStatus(...)` khi hiểu rõ semantics. Đặc biệt:
+`VaultClient` translates HTTP **4xx/5xx** responses into `VaultClientResponseException` or subclasses by default; `VaultTemplate` can translate errors into `VaultException` or domain-specific exceptions. Override `onStatus(...)` only when you fully understand its semantics. Specifically:
 
-- **Không retry 403** vô hạn; kiểm tra ACL và phương thức xác thực.
-- **Không coi 404 nào cũng là “đường dẫn không tồn tại”**: có thể sai KV version, mount/path hoặc endpoint.
-- **Không retry POST PKI/ghi KV** mà không đánh giá idempotency, CAS và tác dụng phụ.
-- **Không log response đầy đủ** để debug JSON nếu có secret hoặc token; dùng mã lỗi, thời gian, tên endpoint đã làm mờ và correlation/request id an toàn.
+- **Never retry 403** infinitely; inspect ACLs and authentication setup.
+- **Do not treat every 404 as "path does not exist"**: it can indicate wrong KV version, mount/path, or endpoint.
+- **Do not retry PKI POST or KV writes** without evaluating idempotency, CAS, and side effects.
+- **Never log full responses** to debug JSON if secrets or tokens may be present; log error codes, timestamps, masked endpoint names, and safe correlation/request IDs.
 
-**Ghi chú bảo mật phiên bản:** Spring công bố **4.0.5 và 4.1.2** ngày **19/11/2026** để sửa **CVE-2026-41698** liên quan path traversal của secret path. Khi nhận path từ dữ liệu ngoài, validate segment, loại bỏ `../` hoặc URL tuyệt đối không mong muốn, ưu tiên `VaultClient.path(...)` với endpoint đã cố định và giữ dependency đã vá. Tự thay đổi converter/transport không sửa được vấn đề validate path.
+**Version security note:** Spring announced **4.0.5 and 4.1.2** on **2026-11-19** to fix **CVE-2026-41698** involving path traversal of secret paths. When accepting paths from external inputs, validate segments, reject `../` or unintended absolute URLs, prefer `VaultClient.path(...)` with a fixed endpoint, and keep dependencies patched. Swapping converters or transports alone does not fix path validation.
 
-## 11. Bài tập tích hợp: từ HTTPS đến DTO có kiểu
+## 11. Integration Exercise: From HTTPS to a Typed DTO
 
-Một nhóm phát triển cần dịch vụ `orders-api` đọc cấu hình từ `secret/orders/config` (KV v2), dùng Kubernetes workload authentication, Vault policy chỉ cho phép đúng secret đó. Mục tiêu: đọc thành `OrderConfig`, từ chối thiếu field và không rò dữ liệu.
+A team needs the `orders-api` service to read configuration from `secret/orders/config` (KV v2) using Kubernetes workload authentication, with a Vault policy allowing only that secret. Goal: deserialize into `OrderConfig`, reject missing fields, and prevent data leaks.
 
-**Các bước đề xuất:**
+**Suggested steps:**
 
-1. Chọn bộ phiên bản đồng nhất `JDK 17+ / Spring Framework 7 / Spring Vault 4.1.2`; khai báo Jackson 3. Chỉ thêm Apache HttpComponents nếu cần `SslConfiguration` riêng.
-2. Xác định endpoint HTTPS, CA truststore, connect/read timeout; cấu hình `VaultClient` và `SessionManager` dùng ServiceAccount JWT/workload role thay vì root token.
-3. Mount KV v2 tại `secret`; tạo secret `orders/config` với hai khóa `url`, `maxRetries`; cấp ACL `read` trên path API `secret/data/orders/config`.
-4. Đọc bằng `opsForKeyValue("secret", KV_2).get("orders/config", OrderConfig.class)`; kiểm tra `null`, validate url/retries và tránh in giá trị.
-5. Kiểm thử đường thành công, field JSON sai kiểu, secret chưa tồn tại, policy thiếu `read`, CA sai và Vault timeout.
-6. Nếu dùng Transit/PKI hoặc dynamic credentials, bổ sung thử nghiệm theo domain API tương ứng, bao gồm token/lease hết hạn và việc sử dụng dữ liệu sau rotation.
+1. Pick a consistent version set `JDK 17+ / Spring Framework 7 / Spring Vault 4.1.2`; declare Jackson 3. Add Apache HttpComponents only if specialized `SslConfiguration` is needed.
+2. Specify the HTTPS endpoint, CA truststore, and connect/read timeouts; configure `VaultClient` and `SessionManager` using the ServiceAccount JWT/workload role instead of a root token.
+3. Mount KV v2 at `secret`; create the `orders/config` secret with `url` and `maxRetries` keys; grant ACL `read` on API path `secret/data/orders/config`.
+4. Read via `opsForKeyValue("secret", KV_2).get("orders/config", OrderConfig.class)`; check for `null`, validate `url` and `maxRetries`, and avoid printing values.
+5. Test the happy path, mismatched JSON field types, missing secret, policy lacking `read`, bad CA, and Vault timeout.
+6. If using Transit/PKI or dynamic credentials, add tests via the matching domain APIs, including token/lease expiration and consuming credentials after rotation.
 
-Ví dụ kiểm tra quyền (Vault policy minh họa):
+Permission check example (illustrative Vault policy):
 
 ```hcl
 path "secret/data/orders/config" {
@@ -484,23 +484,23 @@ path "secret/data/orders/config" {
 }
 ```
 
-Policy này **chỉ cho quyền đọc secret KV v2** ở path đã chỉ định. Nó không tự cho quyền phát hiện mount, list metadata, ghi secret, gọi Transit hay PKI. Nếu chọn `opsForKeyValue("secret")` tự phát hiện KV version, cần kiểm tra thêm quyền/phản hồi mount discovery theo cách Spring Vault sử dụng; khi đã biết chắc KV v2, chỉ định rõ `KeyValueBackend.KV_2` giúp chủ động hơn.
+This policy **grants read access only to the KV v2 secret** at the specified path. It does not grant mount discovery, metadata listing, secret writes, Transit, or PKI. If you use `opsForKeyValue("secret")` with automatic KV version detection, verify the mount-discovery permissions/responses required by Spring Vault; when you already know it is KV v2, specifying `KeyValueBackend.KV_2` explicitly is more predictable.
 
-## 12. Checklist trước khi đưa vào production
+## 12. Production Readiness Checklist
 
-- [ ] Dòng Spring Vault và Spring Framework/JDK tương thích; `spring-vault-core` chỉ resolve về một phiên bản đúng.
-- [ ] Jackson 3/2 đã được chọn có chủ đích, test được converter và POJO response thực tế.
-- [ ] HTTP client được xác minh (JDK, Apache, Reactor/Jetty); timeout, TLS, mTLS, proxy và tài nguyên kết nối được quản lý.
-- [ ] `VaultClient`/`VaultTemplate` được tái sử dụng, session manager gắn với workload auth và Vault policy quyền tối thiểu.
-- [ ] Path KV v1/v2, lớp envelope `data` và metadata được xử lý đúng theo API domain.
-- [ ] Transit/PKI và dynamic secret không bị map sai thành KV thuần; token/lease renewal/rotation có test.
-- [ ] Không hard-code root token, bỏ qua certificate validation hay bật wire logging chứa secret.
-- [ ] Có integration test với Vault thật/mô phỏng và có metric/trace an toàn cho lỗi HTTP/JSON.
-- [ ] Các bản vá bảo mật Spring Vault và dependency HTTP/JSON đã được đối chiếu trước khi triển khai.
+- [ ] Spring Vault line matches Spring Framework and JDK; `spring-vault-core` resolves to a single expected version.
+- [ ] Jackson 3/2 is chosen intentionally, and real converters and POJO responses are tested.
+- [ ] HTTP client is verified (JDK, Apache, Reactor/Jetty); timeouts, TLS, mTLS, proxies, and connection resources are managed.
+- [ ] `VaultClient`/`VaultTemplate` instances are reused, and the session manager is wired to workload auth with least-privilege Vault policies.
+- [ ] KV v1/v2 paths, `data` envelope layers, and metadata are handled properly via domain APIs.
+- [ ] Transit/PKI and dynamic secrets are not mis-mapped as plain KV; token/lease renewal and rotation are tested.
+- [ ] No hard-coded root tokens, disabled certificate validation, or wire logging exposing secrets.
+- [ ] Integration tests exist against a real or containerized Vault, with safe metrics/traces for HTTP/JSON errors.
+- [ ] Spring Vault and HTTP/JSON dependency security patches are verified before deployment.
 
-**Quy tắc ghi nhớ:** **`VaultTemplate` hiểu nghiệp vụ Vault**, **`VaultClient` hiểu request/response Vault**, **HTTP client đảm nhiệm HTTPS/TLS/timeout**, **Jackson cùng message converters/codecs chuyển JSON thành Java**. Khi gặp lỗi, hãy phân loại đúng tầng trước khi sửa dependency hoặc sửa chính sách truy cập.
+**Rule of thumb:** **`VaultTemplate` understands Vault operations**, **`VaultClient` understands Vault requests/responses**, **the HTTP client handles HTTPS/TLS/timeouts**, and **Jackson with message converters/codecs translates JSON to Java**. When errors occur, isolate the failing layer before tweaking dependencies or access policies.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Spring Vault 4.1.2 – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
 2. [Spring Vault – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html)
@@ -513,4 +513,4 @@ Policy này **chỉ cho quyền đọc secret KV v2** ở path đã chỉ địn
 9. [Spring Vault 4.1 – VaultKeyValueOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html)
 10. [Spring Vault 4.1 – ClientHttpRequestFactoryFactory Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ClientHttpRequestFactoryFactory.html)
 11. [Spring Boot 4 – JSON](https://docs.spring.io/spring-boot/reference/features/json.html)
-12. [Spring Vault 4.0.5/4.1.2 – Security Fixes, 19/11/2026](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+12. [Spring Vault 4.0.5/4.1.2 – Security Fixes, 2026-11-19](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)

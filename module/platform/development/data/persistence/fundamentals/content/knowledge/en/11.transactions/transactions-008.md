@@ -1,65 +1,65 @@
-# Điểm lưu (savepoint) và giới hạn khôi phục một phần
+# Savepoints and Limits of Partial Recovery
 
-Trong một giao dịch cơ sở dữ liệu, đôi khi ứng dụng cần thử một thao tác có thể thất bại nhưng vẫn muốn giữ những thay đổi hợp lệ đã thực hiện trước đó. **Điểm lưu (savepoint)** là mốc nằm *bên trong một giao dịch đang mở*, cho phép quay lại mốc ấy mà không nhất thiết phải hủy toàn bộ giao dịch. Cơ chế này thường xuất hiện trong xử lý theo lô, quy trình có bước tùy chọn, hoặc đoạn mã Java cần phục hồi từ một lỗi SQL cụ thể.
+In a database transaction, an application sometimes needs to attempt an operation that might fail while still keeping valid changes made earlier. A **savepoint** is a marker *inside an open transaction* allowing rollback to that point without necessarily discarding the entire transaction. This mechanism often appears in batch processing, workflows with optional steps, or Java code that needs to recover from a specific SQL error.
 
-Ví dụ: hệ thống tạo đơn hàng bắt buộc phải lưu bản ghi đơn và sự kiện tạo đơn. Việc gắn một nhãn phục vụ giao diện chỉ là tính năng tùy chọn; nếu mã nhãn không còn tồn tại, hệ thống có thể hủy những thay đổi liên quan đến nhãn, tiếp tục lưu sự kiện chính và hoàn tất đơn hàng. Savepoint giúp xác định chính xác phạm vi cần hủy.
+For example: an order-creation system must save the order record and the order-created event. Attaching a UI display tag is only an optional feature; if the tag ID no longer exists, the system can discard the tag-related changes, continue saving the primary event, and complete the order. Savepoints help specify the exact scope to discard.
 
-Trong phạm vi **DATA_PERSISTENCE_FUNDAMENTALS**, hiểu savepoint còn đòi hỏi nắm ranh giới giao dịch của tầng persistence Java, cách xử lý lỗi kết nối và sự khác biệt giữa khôi phục một phần dữ liệu với khôi phục cả quy trình nghiệp vụ. Savepoint **không** tạo ra một giao dịch đã commit độc lập.
+Within **DATA_PERSISTENCE_FUNDAMENTALS**, understanding savepoints also requires knowing transaction boundaries in the Java persistence layer, how to handle connection errors, and the difference between recovering partial data and recovering an entire business workflow. A savepoint **does not** create an independently committed transaction.
 
-## 1. Ba thao tác: tạo, quay lại và giải phóng điểm lưu
+## 1. Three Operations: Create, Roll Back To, and Release a Savepoint
 
-Các hệ quản trị có hỗ trợ savepoint thường cung cấp các lệnh tương tự:
+DBMSs that support savepoints typically provide commands like:
 
 ```sql
 BEGIN;
 
--- Thay đổi A: bắt buộc
+-- Change A: mandatory
 SAVEPOINT before_optional_step;
 
--- Thay đổi B: có thể hủy nếu bước tùy chọn thất bại
+-- Change B: can be discarded if the optional step fails
 ROLLBACK TO SAVEPOINT before_optional_step;
 
--- Có thể giải phóng mốc sau khi không còn cần dùng
+-- Can release the marker once no longer needed
 RELEASE SAVEPOINT before_optional_step;
 
--- Thay đổi C: bắt buộc, thực hiện sau khi phục hồi
+-- Change C: mandatory, executed after recovery
 COMMIT;
 ```
 
-Phần trên là **sơ đồ cú pháp**; những dòng "Thay đổi A/B/C" cần được thay bằng SQL thật. Ý nghĩa từng lệnh:
+The block above is a **syntax outline**; the "Change A/B/C" placeholders should be replaced with real SQL. Meaning of each command:
 
-| Lệnh | Vai trò | Điều cần nhớ |
+| Command | Role | Things to Remember |
 | --- | --- | --- |
-| `SAVEPOINT name` | Đặt một mốc trong giao dịch hiện tại. | Chỉ có ý nghĩa khi đang có giao dịch mở; cần DB/driver hỗ trợ. |
-| `ROLLBACK TO SAVEPOINT name` | Hoàn tác những thay đổi thuộc giao dịch kể từ mốc đã chọn. | Những thay đổi trước mốc vẫn còn *chưa commit*; giao dịch có thể tiếp tục. |
-| `RELEASE SAVEPOINT name` | Bỏ mốc savepoint khi không cần quay lại mốc đó. | **Không commit** bất kỳ thay đổi nào. |
-| `COMMIT` | Xác nhận giao dịch hiện tại. | Những thay đổi còn tồn tại sau các lần rollback tới savepoint mới được commit. |
-| `ROLLBACK` (không có `TO`) | Hủy toàn bộ giao dịch đang mở. | Hủy cả thay đổi trước và sau savepoint, trừ các hiệu ứng không thuộc phạm vi giao dịch. |
+| `SAVEPOINT name` | Places a marker within the current transaction. | Meaningful only while a transaction is open; requires DB/driver support. |
+| `ROLLBACK TO SAVEPOINT name` | Undoes transaction changes made since the chosen marker. | Changes before the marker remain *uncommitted*; the transaction can continue. |
+| `RELEASE SAVEPOINT name` | Removes the savepoint marker when returning to it is no longer needed. | **Does not commit** any changes. |
+| `COMMIT` | Confirms the current transaction. | Only changes remaining after any rollbacks to savepoints are committed. |
+| `ROLLBACK` (without `TO`) | Cancels the entire open transaction. | Discards changes both before and after savepoints, except side effects outside transaction scope. |
 
-Hình dung dòng thời gian:
+Timeline visualization:
 
 ```text
 BEGIN
   |
-  +-- A: tạo đơn hàng            [giữ lại]
+  +-- A: create order            [kept]
   |
-  +-- SAVEPOINT s1  <----------- mốc khôi phục
+  +-- SAVEPOINT s1  <----------- recovery marker
   |
-  +-- B1: tạo ghi chú giao diện  [hủy]
-  +-- B2: gắn nhãn không hợp lệ [lỗi]
+  +-- B1: create UI note         [discarded]
+  +-- B2: attach invalid tag     [error]
   |
-  +-- ROLLBACK TO s1 ------------ trở lại trạng thái tại s1
+  +-- ROLLBACK TO s1 ------------ return to state at s1
   |
-  +-- C: ghi sự kiện tạo đơn    [giữ lại]
+  +-- C: record order event      [kept]
   |
-COMMIT                            A và C được commit
+COMMIT                            A and C are committed
 ```
 
-Việc "quay lại" mốc chỉ khôi phục trạng thái dữ liệu theo khả năng của hệ quản trị, không làm thời gian chạy chương trình quay ngược. Mã Java, lời gọi HTTP, email đã gửi và các hiệu ứng bên ngoài vẫn đã xảy ra.
+"Rolling back" to a marker only restores data state within the DBMS's capabilities; it does not rewind program execution time. Java code, HTTP calls, sent emails, and external side effects have still occurred.
 
-## 2. Ví dụ SQL: một nhóm bước tùy chọn thất bại
+## 2. SQL Example: A Group of Optional Steps Fails
 
-Ví dụ sau dùng **PostgreSQL**. Giả sử ứng dụng có các bảng:
+The following example uses **PostgreSQL**. Assume the application has these tables:
 
 ```sql
 CREATE TABLE orders (
@@ -91,9 +91,9 @@ CREATE TABLE order_events (
 );
 ```
 
-Quy tắc nghiệp vụ ở đây là: **đơn hàng và sự kiện tạo đơn phải thành công cùng nhau**; ghi chú và nhãn hiển thị chỉ được lưu nếu *cả hai* đều thành công. Bởi `order_tags.tag_id` có khóa ngoại đến `tags`, một mã nhãn không tồn tại sẽ gây lỗi ràng buộc.
+The business rule here is: **the order and the order-created event must succeed together**; the display note and tag are saved only if *both* succeed. Because `order_tags.tag_id` has a foreign key to `tags`, a non-existent tag ID causes a constraint error.
 
-Trong cùng một phiên kết nối, có thể thực hiện từng bước như sau (giả sử mã nhãn `999999` chưa có trong `tags`):
+In the same connection session, you can execute step by step as follows (assuming tag ID `999999` is not in `tags`):
 
 ```sql
 BEGIN;
@@ -104,13 +104,13 @@ VALUES (1001, 42, 250000, 'NEW');
 SAVEPOINT before_optional_tag;
 
 INSERT INTO order_ui_notes (order_id, note)
-VALUES (1001, 'Hiển thị nhãn quà tặng');
+VALUES (1001, 'Display gift tag');
 
--- Lệnh sau thất bại nếu tag_id = 999999 không có trong tags.
+-- The next statement fails if tag_id = 999999 is not in tags.
 INSERT INTO order_tags (order_id, tag_id)
 VALUES (1001, 999999);
 
--- Sau lỗi, ứng dụng bắt ngoại lệ và thực hiện:
+-- After the error, the application catches the exception and runs:
 ROLLBACK TO SAVEPOINT before_optional_tag;
 RELEASE SAVEPOINT before_optional_tag;
 
@@ -120,11 +120,11 @@ VALUES (1001, 'CREATED');
 COMMIT;
 ```
 
-Trong PostgreSQL, khi câu `INSERT INTO order_tags` vi phạm khóa ngoại (SQLSTATE `23503`), trạng thái phần giao dịch sau savepoint bị lỗi. Trước khi tiếp tục với SQL thông thường, ứng dụng cần `ROLLBACK TO SAVEPOINT before_optional_tag`. Sau lệnh này, bản ghi ghi chú tạo sau mốc cũng bị hủy; bản ghi `orders` tạo trước mốc vẫn còn trong giao dịch. Câu `INSERT INTO order_events` sau đó có thể thành công và `COMMIT` sẽ xác nhận đơn hàng cùng sự kiện.
+In PostgreSQL, when `INSERT INTO order_tags` violates the foreign key (SQLSTATE `23503`), the portion of the transaction after the savepoint enters an error state. Before continuing with normal SQL, the application needs `ROLLBACK TO SAVEPOINT before_optional_tag`. After this command, the note record created after the marker is also undone; the `orders` record created before the marker remains in the transaction. The subsequent `INSERT INTO order_events` can then succeed, and `COMMIT` confirms both the order and the event.
 
-Để chạy ví dụ lỗi theo dạng thủ công, cần cho phép tiếp tục gửi lệnh sau lỗi trong cùng phiên giao dịch; một SQL client được cấu hình dừng toàn bộ script ngay khi có lỗi sẽ không tự chạy các câu `ROLLBACK TO` ở phía sau. Trong ứng dụng thực, cần bắt lỗi và phát lệnh phục hồi một cách có kiểm soát.
+To run the failure example manually, the client must allow continuing to send commands after an error in the same transaction session; an SQL client configured to abort the entire script on any error will not automatically run the trailing `ROLLBACK TO` commands. In a real application, catch the error and issue the recovery commands in a controlled way.
 
-**Nếu hai bước tùy chọn đều thành công**, không gọi `ROLLBACK TO`; chỉ `RELEASE SAVEPOINT before_optional_tag` trước khi tiếp tục các bước bắt buộc. Có thể tự kiểm tra trạng thái sau ví dụ lỗi bằng:
+**If both optional steps succeed**, do not call `ROLLBACK TO`; simply call `RELEASE SAVEPOINT before_optional_tag` before proceeding with the mandatory steps. You can verify the state after the failure example with:
 
 ```sql
 SELECT * FROM orders WHERE order_id = 1001;
@@ -133,11 +133,11 @@ SELECT * FROM order_tags WHERE order_id = 1001;
 SELECT * FROM order_events WHERE order_id = 1001;
 ```
 
-Kết quả kỳ vọng: có đơn hàng `1001` và sự kiện `CREATED`; không có ghi chú và nhãn đã bị hủy. Điều này đúng khi các câu lệnh thật sự chạy trong một giao dịch và `COMMIT` thành công.
+Expected outcome: order `1001` and event `CREATED` exist; the rolled-back note and tag do not. This holds when the statements truly execute in one transaction and `COMMIT` succeeds.
 
-## 3. Savepoint không phải giao dịch lồng độc lập
+## 3. A Savepoint Is Not an Independent Nested Transaction
 
-Một số tài liệu gọi savepoint là hình thức "nested transaction", nhưng cách hiểu chính xác là **mốc hoàn tác nằm trong cùng giao dịch cha**. Giả sử:
+Some resources refer to savepoints as a form of "nested transaction," yet the accurate understanding is **an undo marker inside the same parent transaction**. Suppose:
 
 ```sql
 BEGIN;
@@ -152,58 +152,58 @@ RELEASE SAVEPOINT after_order;
 ROLLBACK;
 ```
 
-Dù đã `RELEASE SAVEPOINT`, lệnh `ROLLBACK` cuối cùng vẫn xóa *cả hai* bản ghi. Bởi vậy:
+Even after `RELEASE SAVEPOINT`, the final `ROLLBACK` deletes *both* records. Therefore:
 
-- Không có thao tác "commit riêng phần B" chỉ bằng `RELEASE SAVEPOINT`.
-- Nếu giao dịch cha bị rollback, tất cả những thay đổi có thể hoàn tác trong giao dịch đó đều bị hủy.
-- Savepoint dùng **cùng kết nối, cùng ranh giới giao dịch** và không tự tạo một cấp cô lập mới.
-- Nếu cần một thao tác thực sự commit dù giao dịch chính bị hủy, đó là yêu cầu về **giao dịch khác**, với các rủi ro nhất quán riêng; savepoint không đáp ứng được.
+- There is no "commit only part B" simply by calling `RELEASE SAVEPOINT`.
+- If the parent transaction is rolled back, all undoable changes in that transaction are discarded.
+- Savepoints share the **same connection and same transaction boundary** and do not create a new isolation level.
+- If an operation must truly commit even when the main transaction is aborted, that requires a **separate transaction**, with its own consistency risks; savepoints cannot provide that.
 
-Một giao dịch có thể có nhiều savepoint. Ví dụ `s1` rồi `s2`: khi quay về `s1`, các thay đổi sau `s1` được hủy và các mốc tạo sau `s1` không còn dùng được theo cách hoạt động của PostgreSQL. `ROLLBACK TO s1` không tự xóa `s1`; có thể quay về nó thêm lần nữa hoặc giải phóng nó sau khi phục hồi. Nên dùng tên rõ ràng và tránh đặt trùng tên trong cùng giao dịch để tránh nhập nhằng khi chọn mốc.
+A transaction can have multiple savepoints. For example `s1` then `s2`: when rolling back to `s1`, changes after `s1` are discarded and markers created after `s1` are no longer usable under PostgreSQL behavior. `ROLLBACK TO s1` does not itself destroy `s1`; you can roll back to it again or release it after recovery. Use clear names and avoid duplicate names within the same transaction to prevent ambiguity when selecting markers.
 
-## 4. Những giới hạn quan trọng của khôi phục một phần
+## 4. Important Limits of Partial Recovery
 
-### 4.1. Không cứu được lỗi xảy ra trước mốc
+### 4.1. Cannot Rescue Errors Before the Marker
 
-Nếu câu `INSERT orders` thất bại trước khi tạo savepoint, việc quay về mốc phía sau (nếu chưa từng được tạo) là bất khả thi. Ngay cả khi đã có savepoint trước đó, hủy đến mốc ấy có thể loại bỏ các thay đổi mà nghiệp vụ coi là bắt buộc. Khi không thể giữ các bất biến của giao dịch, phải **rollback toàn bộ**.
+If `INSERT orders` fails before creating the savepoint, rolling back to a later marker (which was never created) is impossible. Even if an earlier savepoint existed, rolling back to it might discard changes the business considers mandatory. When transaction invariants cannot be preserved, you must **roll back everything**.
 
-### 4.2. Không thay thế quyết định nghiệp vụ
+### 4.2. Does Not Replace Business Decisions
 
-Chỉ nên bỏ qua lỗi ở bước tùy chọn khi nghiệp vụ cho phép. Ví dụ, nhãn giao diện bị thiếu có thể chấp nhận được; nhưng lỗi trừ tiền, cập nhật tồn kho hay ghi nhật ký bắt buộc thường phải làm thất bại cả giao dịch. Nếu người mua đã được hứa một mức giá giảm nhờ mã ưu đãi, không thể tự ý bỏ qua lỗi áp mã rồi commit ở giá khác mà không xử lý yêu cầu nghiệp vụ.
+Only ignore an error in an optional step when business rules permit. For instance, a missing UI tag may be acceptable; however, failing to debit funds, update inventory, or write a required log should normally fail the entire transaction. If a buyer was promised a discounted price via a promo code, you cannot silently ignore a promo-application error and commit at a different price without handling the business requirement.
 
-Trong code, **không bắt mọi `SQLException` rồi mặc nhiên tiếp tục**. Lỗi kết nối, lỗi giao dịch, deadlock hay lỗi dữ liệu ngoài dự kiến có thể khiến quá trình tiếp tục không an toàn. Chỉ phục hồi một phần khi đã xác định loại lỗi cụ thể, thao tác còn khả dụng và kết quả phù hợp quy tắc nghiệp vụ.
+In code, **never catch every `SQLException` and blindly continue**. Connection errors, transaction failures, deadlocks, or unexpected data errors can make continuing unsafe. Only recover partially after identifying the specific error type, confirming the operation remains viable, and verifying the outcome meets business rules.
 
-### 4.3. Không hoàn tác tác động ngoài cơ sở dữ liệu
+### 4.3. Does Not Undo Side Effects Outside the Database
 
-Savepoint chỉ tác động đến dữ liệu và tài nguyên mà hệ quản trị có khả năng quản lý trong giao dịch. Nó không thu hồi email/SMS đã gửi, file đã ghi, HTTP request sang đối tác, sự kiện đã publish trực tiếp hay tiền đã thu ở một dịch vụ thanh toán riêng. Những hệ thống cần phối hợp các tác động này thường sử dụng transactional outbox, xử lý idempotent, saga hoặc các bước bù trừ phù hợp. Không nên gửi sự kiện ra broker trước khi biết trạng thái commit nếu hệ thống đòi hỏi thông tin chính xác.
+Savepoints affect only data and resources that the DBMS can manage within the transaction. They cannot recall sent emails/SMS messages, written files, HTTP requests sent to partners, directly published events, or money captured in a separate payment service. Systems needing to coordinate such effects typically use a transactional outbox, idempotent processing, sagas, or suitable compensating steps. Do not publish events to a broker before knowing the commit status if the system requires accurate data.
 
-### 4.4. Không đảo ngược tất cả bộ đếm hay trạng thái phụ
+### 4.4. Does Not Reverse All Counters or Auxiliary State
 
-Trong PostgreSQL, giá trị được cấp từ `SEQUENCE` / `nextval()` không bị lấy lại khi rollback về savepoint. Vì vậy có thể có khoảng trống ID dù bản ghi tương ứng đã bị hủy. Nhiều hệ quản trị có cơ chế cấp ID tương tự; không nên suy diễn rằng ID phải liên tục hoặc chính xác về số lượng giao dịch thành công.
+In PostgreSQL, values generated from `SEQUENCE` / `nextval()` are not reclaimed when rolling back to a savepoint. Thus ID gaps can occur even though the corresponding row was undone. Many DBMSs have similar ID-generation mechanisms; never assume IDs must be gapless or reflect exact successful transaction counts.
 
-Khóa và tài nguyên cũng có quy tắc riêng: PostgreSQL thông thường giải phóng các khóa được lấy sau savepoint khi rollback đến mốc đó; ở những hệ khác như InnoDB, một số khóa có thể tiếp tục được giữ. Vì vậy không thiết kế kiểm soát đồng thời dựa trên giả định rằng `ROLLBACK TO SAVEPOINT` luôn giải phóng *mọi* khóa đã lấy.
+Locks and resources follow specific rules too: PostgreSQL normally releases locks acquired after a savepoint upon rolling back to it; in other engines such as InnoDB, some locks may remain held. Never design concurrency control on the assumption that `ROLLBACK TO SAVEPOINT` always releases *every* acquired lock.
 
-### 4.5. Không chống được lỗi commit hoặc mất kết nối
+### 4.5. Does Not Protect Against Commit Failures or Connection Drops
 
-Lệnh `ROLLBACK TO SAVEPOINT` cũng có thể thất bại, chẳng hạn do kết nối hỏng hoặc savepoint không còn hợp lệ. Sau khi phục hồi thành công, `COMMIT` vẫn có thể thất bại vì kiểm tra ràng buộc trì hoãn, xung đột cô lập hoặc lỗi hệ thống. Khi mất kết nối đúng thời điểm gửi `COMMIT`, phía ứng dụng thậm chí có thể **không biết chắc** giao dịch đã commit hay chưa. Cách xử lý cần dựa vào khóa nghiệp vụ duy nhất, truy vấn đối soát và retry có idempotency, không coi savepoint là bảo đảm giao dịch sẽ hoàn tất.
+`ROLLBACK TO SAVEPOINT` itself can fail, for example due to a broken connection or an invalid savepoint. Even after successful recovery, `COMMIT` can still fail because of deferred constraint checks, isolation conflicts, or system errors. When the connection drops right when sending `COMMIT`, the application may **not even know for sure** whether the transaction committed. Handling must rely on unique business keys, reconciliation queries, and idempotent retries—never treat savepoints as a guarantee that the transaction will finish.
 
-### 4.6. Không vượt qua ranh giới transaction hoặc DDL
+### 4.6. Does Not Cross Transaction Boundaries or DDL
 
-Khi giao dịch cha đã `COMMIT` hoặc `ROLLBACK`, các savepoint trong đó không còn dùng được. Một số câu DDL hoặc thao tác đặc biệt có thể gây *implicit commit* tùy hệ quản trị (đáng chú ý là nhiều lệnh DDL trong MySQL). Vì vậy phải kiểm tra đặc tính của DB đang dùng trước khi kỳ vọng rollback tới savepoint có thể hoàn tác thay đổi schema.
+Once the parent transaction executes `COMMIT` or `ROLLBACK`, savepoints inside it are no longer usable. Certain DDL statements or special operations can trigger an *implicit commit* depending on the DBMS (notably many DDL commands in MySQL). Check your DB's characteristics before expecting rollback to a savepoint to undo schema changes.
 
-## 5. Sử dụng savepoint bằng JDBC trong Java
+## 5. Using Savepoints with JDBC in Java
 
-JDBC cung cấp `java.sql.Savepoint` và các phương thức trên `Connection`:
+JDBC provides `java.sql.Savepoint` and methods on `Connection`:
 
 ```java
 Savepoint point = connection.setSavepoint("before_optional_tag");
-connection.rollback(point);           // quay lại mốc
-connection.releaseSavepoint(point);   // giải phóng mốc
+connection.rollback(point);           // roll back to marker
+connection.releaseSavepoint(point);   // release marker
 ```
 
-Những lời gọi này thường yêu cầu `autoCommit = false` và driver/database hỗ trợ savepoint. Có thể kiểm tra qua `connection.getMetaData().supportsSavepoints()`. Không sử dụng savepoint trên kết nối đang ở chế độ tự động commit từng câu lệnh; trong tình huống đó không có một giao dịch dài để quay về.
+These calls normally require `autoCommit = false` and driver/database savepoint support. You can check via `connection.getMetaData().supportsSavepoints()`. Never use savepoints on a connection in auto-commit-per-statement mode; in that state there is no long-running transaction to return to.
 
-Ví dụ sau minh họa **một service tự sở hữu giao dịch**: nhận `DataSource`, lấy kết nối riêng và đóng kết nối khi xong. Nhãn và ghi chú là tùy chọn; nếu mã nhãn không tồn tại và gây lỗi khóa ngoại PostgreSQL `23503`, service loại bỏ *cả hai* thay đổi tùy chọn và vẫn có thể hoàn tất đơn hàng. Các lỗi khác sẽ làm hủy toàn bộ giao dịch.
+The following example illustrates **a service that owns its transaction**: it takes a `DataSource`, acquires its own connection, and closes the connection when done. The tag and note are optional; if the tag ID does not exist and triggers PostgreSQL foreign-key error `23503`, the service removes *both* optional changes and can still complete the order. Any other errors abort the whole transaction.
 
 ```java
 import javax.sql.DataSource;
@@ -235,15 +235,15 @@ public final class OrderWriter {
                         insertTag(connection, orderId, optionalTagId);
                         connection.releaseSavepoint(sp);
                     } catch (SQLException optionalError) {
-                        // PostgreSQL: phục hồi subtransaction lỗi trước
-                        // khi thực hiện các câu SQL tiếp theo.
+                        // PostgreSQL: recover the failed subtransaction before
+                        // executing subsequent SQL statements.
                         connection.rollback(sp);
                         connection.releaseSavepoint(sp);
                         if (!"23503".equals(optionalError.getSQLState())) {
                             throw optionalError;
                         }
-                        // Nhãn không tồn tại: nghiệp vụ cho phép bỏ qua
-                        // cả nhãn lẫn ghi chú, rồi tiếp tục tạo đơn.
+                        // Tag does not exist: business allows skipping
+                        // both tag and note, then continuing order creation.
                     }
                 }
 
@@ -251,7 +251,7 @@ public final class OrderWriter {
                 connection.commit();
             } catch (SQLException | RuntimeException error) {
                 try {
-                    connection.rollback(); // lỗi không phục hồi được
+                    connection.rollback(); // unrecoverable error
                 } catch (SQLException rollbackError) {
                     error.addSuppressed(rollbackError);
                 }
@@ -279,7 +279,7 @@ public final class OrderWriter {
             throws SQLException {
         String sql = """
             INSERT INTO order_ui_notes (order_id, note)
-            VALUES (?, 'Hiển thị nhãn tùy chọn')
+            VALUES (?, 'Optional tag display')
             """;
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, orderId);
@@ -311,39 +311,39 @@ public final class OrderWriter {
 }
 ```
 
-Điểm cần đọc kỹ:
+Key details to examine carefully:
 
-1. `setAutoCommit(false)` khiến các lệnh chạy chung một giao dịch. Kết nối được service tự lấy và đóng, vì thế service được phép quyết định `commit` hoặc `rollback`. Nếu nhận kết nối/giao dịch do tầng gọi quản lý, **không tự commit hoặc đổi auto-commit**: phải tuân theo quyền sở hữu giao dịch của tầng đó.
-2. Savepoint được tạo **sau** bản ghi đơn bắt buộc, **trước** hai câu ghi dữ liệu tùy chọn. Nếu `insertTag` thất bại, `rollback(sp)` hủy cả `insertUiNote`.
-3. Lỗi khóa ngoại `23503` được bỏ qua theo quy tắc nghiệp vụ **chỉ trong phạm vi bước tùy chọn này**. Nếu thêm các ràng buộc khóa ngoại khác vào đoạn ghi tùy chọn, phải nhận diện lỗi đủ cụ thể để tránh vô tình bỏ qua lỗi sai đối tượng. Với các lỗi ngoài dự kiến, service ném lại ngoại lệ để rollback toàn phần.
-4. Nếu `rollback(sp)` hoặc `releaseSavepoint(sp)` thất bại, ngoại lệ lan ra vòng `catch` ngoài, nơi service cố gắng rollback toàn bộ. Việc xử lý lỗi kết nối có thể cần phân loại riêng ở tầng điều phối và có chiến lược retry/idempotency.
-5. `PreparedStatement` gắn các tham số dữ liệu và đóng tài nguyên bằng `try-with-resources`. Dù `releaseSavepoint` thành công, chỉ `connection.commit()` mới xác nhận giao dịch.
+1. `setAutoCommit(false)` makes the statements execute in one transaction. The service acquires and closes the connection itself, so it is authorized to decide `commit` or `rollback`. If receiving a connection/transaction managed by a caller, **never commit or alter auto-commit yourself**: obey that layer's transaction ownership.
+2. The savepoint is created **after** the mandatory order record and **before** the two optional write statements. If `insertTag` fails, `rollback(sp)` also undoes `insertUiNote`.
+3. Foreign-key error `23503` is ignored per business rules **only within this optional step**. If additional foreign-key constraints are added inside the optional block, identify the error specifically enough to avoid accidentally ignoring a wrong-object failure. For unexpected errors, the service rethrows to trigger full rollback.
+4. If `rollback(sp)` or `releaseSavepoint(sp)` fails, the exception propagates to the outer `catch`, where the service attempts a full rollback. Connection error handling may require separate classification at the orchestration layer alongside a retry/idempotency strategy.
+5. `PreparedStatement` binds data parameters and closes resources with `try-with-resources`. Even if `releaseSavepoint` succeeds, only `connection.commit()` confirms the transaction.
 
-Đây là ví dụ JDBC có chủ đích minh họa savepoint trên PostgreSQL. Trong sản phẩm thực tế, hãy kiểm tra `SQLException.getSQLState()` đúng với DB/driver, theo dõi lỗi được bỏ qua và chọn thông báo phù hợp cho khách hàng. Nếu lỗi chỉ là mã nhãn không hợp lệ, xác thực hoặc kiểm tra tồn tại trước khi ghi cũng đáng cân nhắc; savepoint vẫn hữu ích khi nhiều thay đổi tùy chọn đã được thực hiện và cần hoàn tác theo nhóm.
+This is a purposeful JDBC example demonstrating savepoints on PostgreSQL. In real production systems, check `SQLException.getSQLState()` accurately for your DB/driver, track ignored errors, and choose appropriate customer notifications. If the error is merely an invalid tag ID, validating or checking existence before writing is also worth considering; savepoints remain helpful when multiple optional changes have already executed and must be undone as a group.
 
-## 6. Savepoint với framework và các hệ quản trị
+## 6. Savepoints Across Frameworks and DBMSs
 
-| Môi trường | Cách dùng / giới hạn thường gặp |
+| Environment | Common Usage / Limitations |
 | --- | --- |
-| PostgreSQL | Hỗ trợ `SAVEPOINT`, `ROLLBACK TO SAVEPOINT`, `RELEASE SAVEPOINT`. Sau nhiều loại lỗi SQL trong transaction, cần rollback đến savepoint hợp lệ hoặc rollback toàn bộ trước khi tiếp tục. Có thể có tác động không được rollback như `nextval()`. |
-| MySQL với InnoDB | Có savepoint trong transaction; cần lưu ý các lệnh gây implicit commit và việc giải phóng khóa sau rollback đến savepoint không hoàn toàn giống PostgreSQL. |
-| SQLite | Hỗ trợ `SAVEPOINT`, `ROLLBACK TO` và `RELEASE`; có thể dùng với cơ chế transaction lồng theo ngăn xếp savepoint. `RELEASE` một savepoint bên trong không nhất thiết là commit bền vững cho toàn giao dịch bên ngoài. |
-| JDBC | Dùng `Connection.setSavepoint()`, `rollback(Savepoint)` và `releaseSavepoint()` nếu driver hỗ trợ; cần quản lý `autoCommit` và vòng đời kết nối. |
-| Spring | `Propagation.NESTED` có thể dùng JDBC savepoint trên cùng giao dịch vật lý **nếu** transaction manager và tài nguyên hỗ trợ; `REQUIRES_NEW` thường tạo giao dịch vật lý độc lập. Không thể mặc định mọi cấu hình JPA đều hỗ trợ `NESTED`. |
+| PostgreSQL | Supports `SAVEPOINT`, `ROLLBACK TO SAVEPOINT`, `RELEASE SAVEPOINT`. After many SQL error types inside a transaction, rolling back to a valid savepoint or rolling back entirely is required before continuing. Side effects like `nextval()` are not rolled back. |
+| MySQL with InnoDB | Supports savepoints inside transactions; watch out for statements causing implicit commits, and note lock release after rolling back to a savepoint is not identical to PostgreSQL. |
+| SQLite | Supports `SAVEPOINT`, `ROLLBACK TO`, and `RELEASE`; can be used as a nested-transaction stack. Releasing an inner savepoint does not necessarily commit durably for the entire outer transaction. |
+| JDBC | Uses `Connection.setSavepoint()`, `rollback(Savepoint)`, and `releaseSavepoint()` if driver supports them; requires managing `autoCommit` and connection lifecycle. |
+| Spring | `Propagation.NESTED` can use JDBC savepoints on the same physical transaction **if** the transaction manager and resource support them; `REQUIRES_NEW` typically creates an independent physical transaction. Do not assume every JPA configuration supports `NESTED`. |
 
-Một lưu ý về framework: lỗi xảy ra trong một transaction do Spring quản lý có thể đã khiến trạng thái giao dịch bị đánh dấu `rollback-only`; thao tác tạo hoặc quay lại savepoint ở tầng thấp không tự xóa mọi quyết định rollback của transaction manager. Vì vậy hãy đặt ranh giới quản lý lỗi tại cùng lớp sở hữu giao dịch, cấu hình propagation phù hợp và kiểm thử trường hợp ngoại lệ thực tế.
+A framework note: an error occurring inside a Spring-managed transaction may already mark the transaction `rollback-only`; creating or rolling back to a savepoint at a low layer does not automatically clear all rollback decisions of the transaction manager. Therefore, place error-handling boundaries in the same layer that owns the transaction, configure propagation appropriately, and test real exception scenarios.
 
-## 7. Khi nào nên dùng và khi nào nên tránh?
+## 7. When to Use and When to Avoid
 
-**Các tình huống hợp lý:** một bước bổ sung không bắt buộc gồm nhiều câu SQL, mỗi phần tử trong một đợt xử lý có thể bị bỏ qua theo quy tắc rõ ràng, hoặc một đoạn thao tác dự kiến có thể gặp lỗi ràng buộc mà vẫn khôi phục được và vẫn giữ được các bất biến nghiệp vụ.
+**Reasonable situations:** an optional supplementary step spanning multiple SQL statements, per-item handling in a batch where individual failures can be skipped by clear rules, or a block expected to hit recoverable constraint errors while preserving business invariants.
 
-**Các tình huống cần giải pháp khác:** ghi dữ liệu qua nhiều database, gọi cổng thanh toán, phát sự kiện cho dịch vụ khác, nghiệp vụ đòi hỏi rollback toàn bộ khi một bước thất bại, hoặc cần xác nhận độc lập một phần dữ liệu trước khi giao dịch chính hoàn tất.
+**Situations needing other solutions:** writing across multiple databases, calling payment gateways, publishing events to other services, business rules requiring full rollback when any step fails, or needing to independently commit part of the data before the main transaction finishes.
 
-Savepoint có chi phí quản lý trạng thái transaction. Nếu tạo hàng chục nghìn savepoint tồn tại đồng thời trong một giao dịch dài, có thể tốn tài nguyên và làm việc quản lý lỗi/khóa phức tạp. Ưu tiên giao dịch có thời lượng hợp lý; giải phóng mốc khi không còn cần; dùng batch, upsert hoặc xử lý lại theo lô nếu thích hợp. Với trường hợp xử lý trùng khóa đơn giản, câu lệnh như PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` đôi khi dễ hiểu và ít phức tạp hơn việc cố ý gây lỗi rồi rollback đến savepoint.
+Savepoints carry transaction state management overhead. Creating tens of thousands of simultaneous savepoints inside one long transaction can consume significant resources and complicate error/lock management. Prefer transactions of reasonable duration; release markers when no longer needed; use batching, upserts, or batch retries where appropriate. For simple duplicate-key handling, statements such as PostgreSQL `INSERT ... ON CONFLICT DO NOTHING` are often clearer and less complex than intentionally triggering an error and rolling back to a savepoint.
 
-## 8. Thực hành và câu hỏi kiểm tra
+## 8. Practice and Review Questions
 
-**Bài tập 1 — theo dõi trạng thái.** Một transaction lần lượt chạy:
+**Exercise 1 — state tracking.** A transaction runs sequentially:
 
 ```sql
 BEGIN;
@@ -356,26 +356,26 @@ VALUES (2001, 'CREATED');
 
 SAVEPOINT s2;
 INSERT INTO order_ui_notes (order_id, note)
-VALUES (2001, 'Mẫu ghi chú');
+VALUES (2001, 'Sample note');
 
 ROLLBACK TO SAVEPOINT s2;
 ROLLBACK TO SAVEPOINT s1;
 COMMIT;
 ```
 
-Hãy dự đoán hàng nào còn tồn tại ở ba bảng `orders`, `order_events` và `order_ui_notes`. Sau đó tự chạy trên cơ sở dữ liệu thử nghiệm và so sánh. **Đáp án:** chỉ bản ghi `orders(2001, ...)` còn lại; sự kiện bị rollback ở `s1`, ghi chú bị rollback ở `s2`.
+Predict which rows remain in the three tables `orders`, `order_events`, and `order_ui_notes`. Then run it on a test database and compare. **Answer:** only the `orders(2001, ...)` row remains; the event was rolled back at `s1`, and the note was rolled back at `s2`.
 
-**Bài tập 2 — xử lý lỗi.** Nếu `insertCreatedEvent` trong ví dụ Java gặp lỗi kết nối, có nên dùng savepoint tùy chọn để bỏ qua lỗi rồi commit đơn không? **Không:** đây là bước bắt buộc và cũng có thể là lỗi khiến kết nối không còn dùng được. Cần rollback toàn bộ khi khả thi, ném lỗi cho tầng gọi và xử lý khả năng kết quả commit không rõ ràng theo thiết kế ứng dụng.
+**Exercise 2 — error handling.** If `insertCreatedEvent` in the Java example encounters a connection error, should an optional savepoint be used to ignore the error and commit the order anyway? **No:** that is a mandatory step, and the error may also render the connection unusable. Perform a full rollback when feasible, propagate the error to the caller, and handle indeterminate commit outcomes per application design.
 
-**Bài tập 3 — phân biệt cơ chế.** Trong Spring, hãy giải thích vì sao `NESTED` (khi thực sự dùng savepoint trên cùng transaction) và `REQUIRES_NEW` cho kết quả khác nhau nếu transaction cha cuối cùng bị rollback. **Gợi ý:** savepoint chỉ cho phép hoàn tác từng phần của giao dịch cha; giao dịch độc lập có thể commit riêng, đồng thời cần xét rủi ro không nhất quán giữa hai giao dịch.
+**Exercise 3 — distinguishing mechanisms.** In Spring, explain why `NESTED` (when actually backed by a savepoint on the same transaction) and `REQUIRES_NEW` yield different results if the parent transaction ultimately rolls back. **Hint:** a savepoint only allows undoing portions of the parent transaction; an independent transaction can commit separately, while introducing consistency risks between the two transactions.
 
-### Checklist trước khi dùng savepoint trong dịch vụ Java
+### Checklist Before Using Savepoints in a Java Service
 
-- Đã xác định những thay đổi nào **bắt buộc** và nhóm thay đổi nào được phép hủy độc lập theo nghiệp vụ chưa?
-- Code có sở hữu giao dịch/kết nối không? Driver có hỗ trợ savepoint, và `autoCommit` có phù hợp không?
-- Sau một lỗi SQL, có rollback đến savepoint **trước** khi tiếp tục? Có xử lý được trường hợp rollback đến savepoint cũng thất bại không?
-- Chỉ những lỗi dự kiến, được nhận diện đủ cụ thể mới được bỏ qua? Giao dịch cha còn giữ được các bất biến dữ liệu không?
-- Có side effect ngoài DB, cấp ID, DDL, khóa hoặc kiểm tra ràng buộc tại commit khiến việc "khôi phục" chưa đầy đủ không?
-- Đã kiểm tra tình huống thành công, lỗi tùy chọn, lỗi bắt buộc và lỗi commit bằng dữ liệu thử nghiệm chưa?
+- Have you identified which changes are **mandatory** and which group of changes may be independently discarded by business rules?
+- Does the code own the transaction/connection? Does the driver support savepoints, and is `autoCommit` configured properly?
+- After an SQL error, do you roll back to the savepoint **before** continuing? Is failure of rolling back to the savepoint itself handled?
+- Are only expected, specifically identified errors ignored? Does the parent transaction still preserve all data invariants?
+- Are there external side effects, ID allocations, DDL, locks, or commit-time constraint checks that make "recovery" incomplete?
+- Have you tested success, optional failure, mandatory failure, and commit failure with test data?
 
-Điểm cốt lõi của savepoint là **giảm phạm vi hoàn tác bên trong một giao dịch đang mở**. Kết quả cuối cùng vẫn phụ thuộc vào giao dịch cha, đặc tính của hệ quản trị và quyết định nghiệp vụ về những lỗi được phép phục hồi.
+The core point of savepoints is **narrowing the undo scope inside an open transaction**. The final outcome still depends on the parent transaction, DBMS characteristics, and business decisions about which errors are recoverable.

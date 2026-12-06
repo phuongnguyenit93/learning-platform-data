@@ -1,67 +1,67 @@
-# Tránh retry lồng nhau giữa ứng dụng, Spring và driver
+# Avoiding Nested Retries Across Application Code, Spring, and Drivers
 
-## 1. Vì sao retry đúng ở từng tầng vẫn có thể làm hệ thống lỗi nặng hơn?
+## 1. Why Locally Valid Retries at Every Layer Can Make System Failures Worse
 
-Một request HTTP của ứng dụng Java có thể đi qua API gateway, controller, application service, Spring AOP/Retry, repository và NoSQL driver trước khi tới MongoDB, Redis, Cassandra hoặc Neo4j. Mỗi tầng có thể phát hiện lỗi tạm thời và muốn thử lại, nhưng nếu **không có một chính sách phối hợp**, các lần retry sẽ lồng nhau.
+An HTTP request in a Java application can traverse an API gateway, controller, application service, Spring AOP/Retry, repository, and NoSQL driver before reaching MongoDB, Redis, Cassandra, or Neo4j. Each layer may detect a transient failure and want to retry—yet **without a coordinated policy**, those retries stack and nest.
 
-Ví dụ:
+For example:
 
-- API gateway thử lại tối đa 2 lần.
-- Một application service tự chạy vòng lặp 3 lần.
-- Phương thức Spring có `@Retryable(maxAttempts = 3)`.
-- Driver retry tối đa 2 lần đối với một loại thao tác đủ điều kiện.
+- API gateway retries up to 2 times.
+- Application service runs a 3-attempt loop.
+- Spring method carries `@Retryable(maxAttempts = 3)`.
+- Driver retries up to 2 times for an eligible operation.
 
-Nếu các cơ chế đều thực sự chạy đến giới hạn và mỗi lượt gọi bên ngoài khởi động lại mọi lượt bên trong, **một ý định nghiệp vụ** có thể kích hoạt tối đa:
+If every mechanism hits its limit and each outer call restarts every inner loop, **one business intent** can trigger up to:
 
 ```text
-2 × 3 × 3 × 2 = 36 lần thử ở tầng thấp nhất
+2 × 3 × 3 × 2 = 36 attempts at the lowest layer
 ```
 
-Trong thực tế, retry của nhiều driver phụ thuộc loại lỗi, deadline và đôi khi không dựa vào số lần cố định. Phép nhân trên là mô hình giải thích **retry amplification**, không phải khẳng định mọi driver dùng đúng hai lượt.
+In practice, many driver retries depend on error type, deadlines, and sometimes time-based rather than fixed attempt limits. The multiplication above is an illustrative model of **retry amplification**, not a claim that every driver executes exactly two attempts.
 
-Khi database đã quá tải, 100 yêu cầu có thể biến thành hàng trăm hoặc hàng nghìn lần kết nối/truy vấn. Điều này làm tăng hàng đợi, timeout và số retry tiếp theo: **retry storm**.
+When a database is already overloaded, 100 inbound requests can turn into hundreds or thousands of connection/query attempts. This grows queues, increases timeouts, and triggers even more retries—a **retry storm**.
 
-Bài học thuộc chương **Xử lý lỗi** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Trọng tâm là cách Java làm việc với các driver MongoDB, Redis/Lettuce, Cassandra và Neo4j mà không để **ứng dụng, Spring và driver cùng retry một công việc không kiểm soát**.
+This lesson belongs to the **Error Handling** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The focus is working with MongoDB, Redis/Lettuce, Cassandra, and Neo4j drivers in Java without letting **application code, Spring, and drivers retry the same work uncontrollably**.
 
-Sau bài, bạn cần:
+After this lesson, you should be able to:
 
-1. Nhận diện tất cả vị trí có retry thực sự, kể cả gateway, consumer, client thư viện và callback transaction.
-2. Phân biệt **retry của một lệnh**, **retry một transaction**, **retry toàn use case** và **reconnect**.
-3. Chọn **một tầng chịu trách nhiệm retry chính** cho một thao tác, hoặc phân chia phạm vi có giới hạn rõ.
-4. Chỉ retry khi lỗi có khả năng tạm thời **và** thao tác có ngữ nghĩa thực hiện lại an toàn.
-5. Thiết kế deadline tổng, backoff, jitter, retry budget, backpressure và observability.
-6. Xử lý đúng kết quả ghi **UNKNOWN** khi server có thể đã commit nhưng ACK bị mất.
+1. Identify every location where retries actually happen, including gateways, consumers, client libraries, and transaction callbacks.
+2. Distinguish **single-command retry**, **transaction retry**, **whole-use-case retry**, and **reconnect**.
+3. Assign **one primary retry owner** per operation, or partition scopes with strict shared limits.
+4. Retry only when the error is likely transient **and** repeating the operation is semantically safe.
+5. Design overall deadlines, backoff, jitter, retry budgets, backpressure, and observability.
+6. Handle **UNKNOWN** write outcomes cleanly when the server may have committed yet the ACK was lost.
 
-## 2. Retry là gì và nó không phải là gì?
+## 2. What Retry Is—and What It Is Not
 
-**Retry** là thực hiện lại cùng một thao tác hoặc một đơn vị công việc sau khi một lượt trước thất bại hoặc có kết quả không đủ rõ.
+**Retrying** means re-executing the same operation or unit of work after an earlier attempt failed or returned an ambiguous result.
 
-Cần phân biệt với:
+Distinguish it from adjacent mechanisms:
 
-| Cơ chế | Ý nghĩa | Có phải luôn phát lại yêu cầu nghiệp vụ? |
+| Mechanism | Meaning | Always Replays the Business Request? |
 | --- | --- | --- |
-| **Retry một lệnh** | Phát lại command/read/query tới database | Có thể, theo API và loại lỗi |
-| **Retry transaction** | Chạy lại một transaction/callback theo quy tắc driver | Có thể chạy lại nhiều statement |
-| **Reconnect** | Tạo lại đường truyền TCP/TLS sau mất kết nối | Không đồng nghĩa lệnh đã gửi được thực thi lại an toàn |
-| **Failover / server selection** | Chọn node khác đủ điều kiện | Có thể thay node mà chưa phát lại toàn use case |
-| **Circuit breaker** | Từ chối nhanh khi dependency đang lỗi | Không phải retry |
-| **Timeout / deadline** | Giới hạn thời gian chờ cho thao tác | Không hủy được mọi tác dụng đã xảy ra ở server |
-| **Queue redelivery** | Broker giao lại message chưa ACK | Có thể xử lý lại toàn bộ event |
-| **Compensation** | Thực hiện tác vụ bù sau một bước đã commit | Không tương đương rollback ACID xuyên kho |
+| **Command retry** | Re-sending a command/read/query to the database | Possibly, per API and error type |
+| **Transaction retry** | Re-running a transaction/callback per driver rules | May re-execute multiple statements |
+| **Reconnect** | Re-establishing TCP/TLS transport after a disconnect | Does not imply the prior sent command can safely re-run |
+| **Failover / server selection** | Switching to another eligible node | May switch nodes without replaying the whole use case |
+| **Circuit breaker** | Failing fast while a dependency is unhealthy | Not a retry |
+| **Timeout / deadline** | Bounding how long an operation may wait | Does not cancel effects already executed on the server |
+| **Queue redelivery** | Broker re-delivers an unacknowledged message | May re-process the entire event |
+| **Compensation** | Running an offsetting action after a committed step | Not equivalent to cross-store ACID rollback |
 
-Một client tái kết nối thành công không chứng minh một lệnh vừa timeout **chưa chạy**. Và transaction callback được driver chạy lại có thể lặp cả đoạn mã Java bên trong callback, không chỉ một gói TCP.
+A client reconnecting cleanly does not prove a timed-out command **never ran**. And a driver-retried transaction callback can re-run Java code inside the callback—not just a single TCP packet.
 
-### 2.1. “Spring tự retry” có đúng không?
+### 2.1. Does "Spring Retries Automatically" Hold True?
 
-**Không mặc định.** Spring Framework, Spring Data và `@Transactional` không tự động retry mọi exception. Retry chỉ xuất hiện khi ứng dụng bật/cấu hình một cơ chế, chẳng hạn Spring Retry (`@EnableRetry`, `@Retryable` hoặc `RetryTemplate`), Resilience4j, interceptor của HTTP client, logic tự viết hoặc các cơ chế riêng của Spring Kafka/broker.
+**Not by default.** Spring Framework, Spring Data, and `@Transactional` do not automatically retry every exception. Retries exist only when explicitly enabled/configured via mechanisms like Spring Retry (`@EnableRetry`, `@Retryable`, or `RetryTemplate`), Resilience4j, HTTP client interceptors, custom loops, or Spring Kafka/broker listeners.
 
-Tương tự, **exception translation** của Spring Data chuyển ngoại lệ driver thành nhóm `DataAccessException` không phải là hành động retry. Tên lớp exception chỉ giúp phân loại; bản thân việc chuyển loại không gửi lệnh lần hai.
+Likewise, Spring Data's **exception translation** mapping driver exceptions into `DataAccessException` subclasses is not a retry. Exception names help classify faults; converting exception types never re-sends a command.
 
-Vì vậy phải **kiểm kê cấu hình đang chạy**, không suy đoán có hay không retry chỉ từ việc dự án dùng Spring Boot.
+Always **inventory active retry configurations** rather than guessing from the mere presence of Spring Boot.
 
-## 3. Retry khuếch đại tải theo cấp số nhân
+## 3. Retries Amplify Load Multiplicatively
 
-Giả sử gateway cho **2 attempts**, Spring Retry cho **3 attempts** và driver cho **2 attempts** trên một truy vấn đọc đủ điều kiện. Trần lý thuyết:
+Suppose the gateway allows **2 attempts**, Spring Retry allows **3 attempts**, and the driver allows **2 attempts** on an eligible read query. Theoretical ceiling:
 
 ```text
 HTTP request
@@ -76,162 +76,162 @@ HTTP request
         ├── Driver attempt 1
         └── Driver attempt 2
 └── Gateway attempt 2
-    └── Spring attempt 1..3, mỗi attempt có Driver attempt 1..2
+    └── Spring attempts 1..3, each with Driver attempts 1..2
 
-Tổng tối đa: 2 × 3 × 2 = 12 database attempts
+Maximum total: 2 × 3 × 2 = 12 database attempts
 ```
 
-Nếu có **200 request** cùng gặp lỗi thoáng qua, lượng attempt tối đa tăng từ 200 lên **2.400**. Với database đang ở giới hạn CPU, connection pool hoặc queue, tải bổ sung có thể làm quá trình phục hồi khó hơn.
+If **200 requests** hit a brief glitch simultaneously, worst-case attempts jump from 200 to **2,400**. For a database already near CPU, connection pool, or queue limits, that extra load can stall recovery.
 
-### 3.1. Tại sao backoff ở từng tầng chưa đủ?
+### 3.1. Why Per-Layer Backoff Alone Is Insufficient
 
-Giả sử driver đợi trước retry, Spring lại đợi giữa các lượt gọi driver và gateway tiếp tục đợi trước khi phát lại cả request. Tổng latency có thể cộng dồn nhiều chu kỳ đợi; request chạm timeout của client ngay cả khi một attempt đơn lẻ chưa quá chậm.
+If the driver sleeps before retrying, Spring sleeps between driver calls, and the gateway sleeps before replaying the request, total latency compounds across wait cycles—causing clients to time out even when no single attempt was slow.
 
-Mỗi tầng còn có thể đặt timeout khác nhau:
+Layers may also use mismatched timeouts:
 
 ```text
 Gateway deadline:        800 ms
-Spring retry attempts:  3 lần
-Driver request timeout: 500 ms/lần
-Backoff Spring:          100 ms, 200 ms
+Spring retry attempts:   3 attempts
+Driver request timeout:  500 ms/attempt
+Spring backoff:          100 ms, 200 ms
 ```
 
-Nếu không có **deadline tổng**, cấu hình trên không thể hoàn tất ba lượt driver trong 800 ms. Lúc gateway hết thời gian rồi retry toàn request, server vẫn có thể đang xử lý một số thao tác trước đó.
+Without an **overall deadline**, three driver attempts cannot finish inside 800 ms. When the gateway times out and retries the whole request, the server may still be executing earlier attempts.
 
-Backoff giảm tốc độ gửi lại giữa các attempt, nhưng **không thay thế** việc chọn một retry owner, đặt giới hạn tổng và hủy/bỏ công việc quá hạn ở những điểm cho phép.
+Backoff slows the cadence between attempts, yet **does not replace** choosing one retry owner, enforcing global limits, and cancelling expired work where supported.
 
-### 3.2. Điều gì nguy hiểm khi nhiều replica cùng retry?
+### 3.2. Why Synchronized Retries Across Replicas Are Dangerous
 
-Một node database ngừng phục vụ 10 giây. Hàng chục replica Java cùng gặp timeout và khởi động retry với lịch giống hệt nhau:
+A database node goes unreachable for 10 seconds. Dozens of Java replicas time out and kick off identical retry schedules:
 
 ```text
-T0:        500 requests thất bại
-T0+100ms: 500 retries cùng lúc
-T0+300ms: 500 retries cùng lúc
-T0+700ms: 500 retries cùng lúc
+T0:        500 requests fail
+T0+100ms: 500 retries fire together
+T0+300ms: 500 retries fire together
+T0+700ms: 500 retries fire together
 ```
 
-Hiện tượng này là **thundering herd**. Randomized jitter giúp phân tán thời điểm gửi lại, nhưng nếu không giới hạn số lệnh in-flight và retry budget thì tổng tải vẫn có thể quá cao.
+This is a **thundering herd**. Randomized jitter spreads retry timestamps, yet without in-flight caps and retry budgets, aggregate traffic can still overwhelm the cluster.
 
-## 4. Hai điều kiện trước khi retry: lỗi tạm thời và thao tác an toàn
+## 4. Two Prerequisites Before Retrying: Transient Fault and Safe Operation
 
-Một chính sách retry tốt phải trả lời **cả hai câu hỏi**:
+A sound retry policy must satisfy **both questions**:
 
-1. **Lỗi có khả năng tự phục hồi khi thử lại trong thời gian hợp lý không?**
-2. **Thực thi lại có giữ đúng kết quả nghiệp vụ không, kể cả khi lượt trước đã được server áp dụng?**
+1. **Is the error likely to recover on retry within a reasonable window?**
+2. **Does re-executing preserve business correctness even if the earlier attempt already applied on the server?**
 
-Chỉ đáp ứng câu hỏi thứ nhất là chưa đủ. Network timeout có thể hết ở lần sau, nhưng một lần `INCR` Redis hoặc trừ tiền có thể đã được thực hiện. Retry mù sẽ tạo **hai tác dụng**.
+Answering only question 1 is insufficient. A network timeout might clear on the next attempt, yet a Redis `INCR` or payment deduction may already have happened. Blind retries create **double effects**.
 
-### 4.1. Bảng phân loại ban đầu
+### 4.1. Initial Classification Table
 
-| Tình huống | Có nên retry tự động? | Lý do |
+| Situation | Auto-Retry? | Reason |
 | --- | --- | --- |
-| Đọc theo ID bị lỗi mạng ngắn hạn | Có thể, nếu còn deadline và có giới hạn | Thường không tạo side effect |
-| Không tìm thấy khóa | Thông thường không | `NOT_FOUND` là kết quả hợp lệ, không phải transport failure |
-| MongoDB lỗi validation/schema | Không | Gửi lại cùng dữ liệu không sửa được lỗi |
-| Cassandra LWT `[applied]=false` | Không theo cơ chế retry lỗi hạ tầng | Điều kiện bị từ chối; cần xử lý conflict |
-| Neo4j constraint violation | Không retry nguyên xi | Cần thay dữ liệu/ý định nghiệp vụ |
-| Redis `INCR` timeout sau gửi | Không retry mù | Có thể tăng hai lần |
-| MongoDB write concern/transport timeout sau gửi | Cần phân loại, có thể `UNKNOWN` | Không chứng minh chưa commit |
-| Connection reset trước khi request thật sự được gửi, có bằng chứng | Có thể nếu thao tác đủ điều kiện | Phải biết rõ giai đoạn lỗi và API driver |
-| Pool acquisition timeout vì toàn hệ bão hòa | Thường phải giảm tải trước | Retry ngay có thể tăng nghẽn |
-| Lỗi quyền, mật khẩu, TLS configuration sai | Không | Cấu hình không tự sửa chỉ sau vài mili-giây |
-| Server tạm chuyển primary/leader | Có thể trong phạm vi driver hỗ trợ | Phải giữ deadline và điều kiện an toàn |
+| Read by ID hits brief network glitch | Possible if deadline and limits remain | Usually side-effect free |
+| Key not found | Normally no | `NOT_FOUND` is a valid outcome, not a transport failure |
+| MongoDB schema/validation error | No | Resending identical bad data won't fix it |
+| Cassandra LWT `[applied]=false` | Not via infra retry | Condition rejected; handle as conflict |
+| Neo4j constraint violation | Never retry as-is | Requires changing data or business intent |
+| Redis `INCR` post-send timeout | Never retry blindly | Can increment twice |
+| MongoDB write-concern/transport timeout post-send | Classify carefully; may be `UNKNOWN` | Does not prove uncommitted |
+| Connection reset proven pre-send | Possible if operation qualifies | Requires clear phase evidence and driver API support |
+| Pool acquisition timeout from global saturation | Usually shed/reduce load first | Immediate retries deepen congestion |
+| Wrong permissions, password, or TLS config | No | Misconfiguration won't heal in milliseconds |
+| Temporary primary/leader failover | Possible within driver capabilities | Must still honor deadlines and safety rules |
 
-Bảng là quy tắc tư duy, **không phải danh sách tên exception dùng được cho mọi phiên bản**. Error code, label và ngữ nghĩa của driver cụ thể quyết định việc retry hợp lệ.
+This table captures mental rules, **not a fixed list of exception names valid across every driver version**. Exact error codes, labels, and semantics of your driver determine valid retry behavior.
 
-### 4.2. Đọc cũng có thể mang side effect ở cấp ứng dụng
+### 4.2. Application-Level "Reads" Can Still Have Side Effects
 
-Một hàm tên `getProduct()` có thể đồng thời ghi audit, làm nóng cache, gửi analytics hoặc tăng lượt xem. Nếu Spring Retry lặp **toàn service method**, các tác dụng này cũng bị lặp, dù truy vấn cơ sở dữ liệu bên trong là read-only.
+A method named `getProduct()` might also write audit logs, warm caches, emit analytics, or increment view counts. If Spring Retry wraps the **entire service method**, all of those side effects repeat too—even if the database query inside is read-only.
 
-Do đó đơn vị retry nên đủ nhỏ: **lặp đúng thao tác đọc**, không lặp các hiệu ứng bên ngoài chỉ vì tên service có chữ “get”.
+Keep the retry unit narrow: **retry only the pure read step**, not external side effects merely wrapped inside a "get" method.
 
-## 5. Idempotency: yếu tố quyết định an toàn cho ghi
+## 5. Idempotency: What Makes Write Retries Safe
 
-**Idempotency** nghĩa là việc thực hiện lại cùng một ý định sẽ không tạo thêm hiệu ứng nghiệp vụ vượt ngoài một lần thực hiện theo contract.
+**Idempotency** means re-executing the same intent creates no additional business effects beyond a single execution under the contract.
 
-Ví dụ:
+Examples:
 
-- Gán trạng thái cố định `SET status=ACTIVE` có vẻ idempotent ở mức key, nhưng nếu một người khác vừa đổi thành `PAUSED`, retry trễ có thể **ghi lùi trạng thái**.
-- `INCR counter` không idempotent theo cùng ý định “tăng một lần”.
-- Tạo đơn hàng với ID mới mỗi retry có thể tạo nhiều đơn.
-- `UPDATE product WHERE version=7 SET ... version=8` ngăn một lần CAS cũ áp dụng hai lần, nhưng sau timeout, lượt retry có thể trả conflict dù lượt đầu đã thành công.
+- Fixed assignment `SET status=ACTIVE` looks idempotent per key, yet if another actor changed it to `PAUSED`, a late retry can **revert state backward**.
+- `INCR counter` is not idempotent for the intent "increment once."
+- Creating an order with a fresh ID per retry creates multiple orders.
+- `UPDATE product WHERE version=7 SET ... version=8` stops an old CAS from applying twice, yet after a timeout a retry returns conflict even when the first attempt succeeded.
 
-### 5.1. Ba lớp thường dùng cùng nhau
+### 5.1. Three Mechanisms Frequently Paired Together
 
-| Cơ chế | Giải quyết vấn đề nào? | Còn thiếu gì? |
+| Mechanism | What Problem Does It Solve? | What Is Still Missing? |
 | --- | --- | --- |
-| Khóa nghiệp vụ/ID xác định | Tránh tạo vô tình nhiều bản cùng danh tính | Không tự phân biệt hai ý định cùng khóa |
-| CAS / expected version | Ngăn ghi đè trạng thái đã thay đổi | Không xác nhận request nào đã thắng sau timeout |
-| **Idempotency key / operation ID** | Tra cứu kết quả của cùng một ý định gửi lại | Cần lưu và tra kết quả trong ranh giới nguyên tử đáng tin |
+| Deterministic business key / ID | Avoids accidentally creating multiple records for one entity | Does not distinguish two intents sharing the key |
+| CAS / expected version | Prevents overwriting newer state changes | Does not tell which request won after a timeout |
+| **Idempotency key / operation ID** | Looks up the outcome of a replayed intent | Requires persisting and querying outcomes within a reliable atomic boundary |
 
-Một request thanh toán hoặc cập nhật nhạy cảm nên có `operationId` **ổn định qua mọi attempt**, không tạo UUID mới mỗi lần retry.
+Payment or sensitive state-change requests should carry an **`operationId` unchanged across every attempt**, never generating a fresh UUID per retry.
 
-### 5.2. Bẫy rất thường gặp trong code
+### 5.2. A Very Common Code Trap
 
 ```java
-// SAI nếu retry wrapper gọi lại method này:
+// WRONG if a retry wrapper re-invokes this method:
 void placeOrder(CreateOrderCommand command) {
     String orderId = UUID.randomUUID().toString();
     orders.insert(orderId, command);
 }
 ```
 
-Nếu response của lần insert đầu mất, attempt tiếp theo tạo ID mới. Cách đúng đòi hỏi định nghĩa request ID ở **ranh giới tiếp nhận yêu cầu**, có unique constraint/operation record và một thuật toán đảm bảo một ý định nghiệp vụ không được áp dụng trùng.
+If the first insert's reply disappears, the next attempt mints a brand-new ID. Proper design defines the request ID at the **request ingress boundary**, enforces unique constraints or operation records, and ensures one business intent cannot apply twice.
 
 ```java
 record CreateOrderCommand(
-    String operationId, // giữ nguyên qua retry
+    String operationId, // kept constant across retries
     String customerId,
     List<String> productIds
 ) {}
 ```
 
-Chỉ thêm `operationId` vào DTO chưa đủ: nó phải được **ghi/kiểm tra cùng với thay đổi** theo bảo đảm của kho, và trả kết quả cũ khi thấy yêu cầu đã xử lý.
+Putting `operationId` on the DTO alone is not enough: it must be **persisted/checked atomically alongside the mutation** per store guarantees, returning the prior outcome when already processed.
 
-## 6. Chọn một retry owner cho một đơn vị công việc
+## 6. Choosing One Retry Owner per Unit of Work
 
-Một cách tránh retry lồng nhau là thiết kế rõ **tầng nào có quyền quyết định gửi lại**.
+A clean way to stop nested retries is declaring **which layer owns retry decisions**.
 
-### 6.1. Ma trận phân trách nhiệm gợi ý
+### 6.1. Suggested Responsibility Matrix
 
-| Loại thao tác | Retry owner thường phù hợp | Tầng cần hạn chế |
+| Operation Type | Usually Suitable Retry Owner | Layer to Restrict |
 | --- | --- | --- |
-| MongoDB point read đủ điều kiện retry | Driver (nếu bật retry reads) | Spring không retry lại cùng point read không cần thiết |
-| MongoDB eligible write đơn lẻ | Driver khi cơ chế retryable writes đáp ứng yêu cầu | Không thêm vòng lặp ghi toàn use case thiếu idempotency |
-| Neo4j managed transaction | Neo4j driver transaction function | Spring không tự retry bao quanh `executeWrite`/`executeRead` |
-| Cassandra CQL theo RetryPolicy | Driver theo statement/consistency/idempotency | Adapter không retry lại toàn batch thiếu kiểm soát |
-| Redis GET đơn giản | Adapter hoặc một wrapper được chỉ định, có giới hạn | Không nhân đôi thêm retry bên HTTP/app |
-| Redis INCR / transaction trạng thái | Logic nghiệp vụ có idempotency/đối soát | Không retry thô theo mọi timeout |
-| Workflow nhiều kho | Application/workflow coordinator theo step và operation ID | Không lặp lại toàn saga chỉ vì một bước projection lỗi |
+| Eligible MongoDB point read | Driver (if `retryReads` enabled) | Avoid wrapping identical point read with redundant Spring retries |
+| Single eligible MongoDB write | Driver when retryable writes meet requirements | Do not wrap un-idempotent use cases with app loops |
+| Neo4j managed transaction | Neo4j driver transaction function | Do not wrap `executeWrite`/`executeRead` with Spring Retry |
+| Cassandra CQL via `RetryPolicy` | Driver per statement/consistency/idempotence | Adapter must not blindly retry whole batches |
+| Simple Redis `GET` | Adapter or one designated bounded wrapper | Avoid stacking HTTP and app retries on top |
+| Redis `INCR` / state transitions | Business logic with idempotency/reconciliation | Never retry raw commands on every timeout |
+| Multi-store workflow | Application/workflow coordinator per step and operation ID | Never replay an entire saga because a projection step failed |
 
-Đây không phải quy định “driver luôn tốt hơn Spring”. Trong nhiều ứng dụng, retry ở application là hợp lý vì cần **hiểu ý nghĩa nghiệp vụ**. Điều bắt buộc là các tầng phải phối hợp để không nhân attempts và không phát lại side effect vô tình.
+This is not a rule saying "drivers always beat Spring." Application-level retries make sense when **business semantics decide safety**. What is mandatory is coordinating layers so attempts do not multiply and side effects do not repeat unintentionally.
 
-### 6.2. Một nơi ghi chính sách thay vì rải trong từng repository
+### 6.2. Declare Policy in One Place Instead of Scattering Across Repositories
 
-Ví dụ bản thiết kế:
+Example architecture:
 
 ```text
 HTTP gateway
-  -> deadline chung, không retry POST nhạy cảm một cách mù
+  -> overall deadline; never blindly retry sensitive POSTs
 Application service
-  -> phân loại ý định và operationId
+  -> classify intent and track operationId
 Storage adapter
-  -> driver có retry mặc định đã được kiểm kê
+  -> inventory default driver retry behavior
 NoSQL driver
-  -> retry các lỗi/command được tài liệu cho phép
+  -> retry documented eligible commands/errors
 Database
 ```
 
-Nếu một thao tác cần retry ở cấp application, **tài liệu hóa tương tác với retry của driver**: hoặc tắt retry chồng lặp khi có thể và an toàn, hoặc chấp nhận có hai mức nhưng tính **cả attempts, deadline và idempotency** trong một budget. Không “tắt tất cả retry driver” vì đôi khi driver biết nhiều hơn về request có được gửi hay chưa và có cơ chế retryable write đặc thù an toàn hơn việc application tự lặp.
+If an operation requires application-level retries, **document how they interact with driver retries**: either disable overlapping retries where safe and supported, or account for both layers' **attempts, deadlines, and idempotency** inside one shared budget. Never blindly "turn off all driver retries," because drivers often have better visibility into whether bytes were sent and built-in protocol retryable writes safer than homegrown loops.
 
-### 6.3. Retry owner không nhất thiết là owner timeout
+### 6.3. Retry Owner Need Not Own the Overall Timeout
 
-Deadline tổng thường do request/application boundary sở hữu. Driver vẫn cần connect/socket/request timeout cục bộ. Điểm khác là **mọi lần thử phải bị giới hạn bởi ngân sách thời gian còn lại**, chứ mỗi lần lại được cấp trọn một timeout lớn.
+The request/application boundary typically owns the overall deadline. Drivers still need local connect/socket/request timeouts. The key is **bounding every retry attempt by the remaining time budget** rather than granting each attempt a full fresh timeout.
 
-## 7. Spring Retry: tránh chú thích `@Retryable` trên service có nhiều side effect
+## 7. Spring Retry: Avoid Annotating Multi-Side-Effect Services with `@Retryable`
 
-Giả sử service:
+Consider this service:
 
 ```java
 @Service
@@ -250,18 +250,18 @@ public class CheckoutService {
 }
 ```
 
-Đây là **anti-pattern minh họa**:
+This is an **illustrative anti-pattern**:
 
-- Bất cứ `RuntimeException` nào, kể cả lỗi validation hoặc thiếu quyền, đều có thể kích hoạt retry.
-- Nếu `paymentGateway.charge` thành công rồi `orderRepository.save` timeout, callback chạy lại có thể tính tiền hai lần.
-- Nếu `emailService` lỗi, service chạy lại cả reserve/charge/save dù các bước trước đã áp dụng.
-- Nếu bên trong repository còn có driver retry, số lần thử nhân lên.
+- Any `RuntimeException`—including validation or authorization errors—triggers retries.
+- If `paymentGateway.charge` succeeds and `orderRepository.save` times out, the retry can charge twice.
+- If `emailService` fails, the service re-runs reserve/charge/save even though earlier steps already committed.
+- If repositories also trigger driver retries, attempts multiply further.
 
-**Không bao toàn bộ use case nhiều side effect bằng retry rộng** khi chưa thiết kế idempotency, bước bù, transaction và sổ kết quả.
+**Never wrap a multi-side-effect use case in a broad retry** without idempotency, compensation, transactions, and outcome ledgers.
 
-### 7.1. Giới hạn retry cho một thao tác đọc
+### 7.1. Scoping Retries to an Idempotent Read
 
-Nếu quyết định **Spring là retry owner** cho một thao tác đọc idempotent cụ thể, có thể cấu hình riêng:
+If **Spring is chosen as retry owner** for a specific idempotent read, configure it narrowly:
 
 ```java
 @Configuration
@@ -292,24 +292,24 @@ public class ProductLookup {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `TemporarilyUnavailableException` là exception **ứng dụng tự định nghĩa** sau khi adapter phân loại lỗi.
-- Lệnh đọc phải thực sự an toàn khi gọi lại.
-- Annotation chỉ hoạt động khi Spring Retry/AOP được cấu hình phù hợp và lời gọi **đi qua proxy**.
-- Phải kiểm tra và phối hợp với driver retry đang có; nếu driver cũng retry thì vẫn có nhiều tầng. Cấu hình này **không tự đảm bảo deadline tổng**.
+- `TemporarilyUnavailableException` is an **application-defined exception** emitted after adapter classification.
+- The read must genuinely be safe to repeat.
+- The annotation fires only when Spring Retry/AOP is enabled and the call **passes through the proxy**.
+- Coordinate with driver retries; if the driver retries too, two layers still stack. This annotation **does not enforce an overall deadline**.
 
-Có thể dùng `RetryTemplate` hoặc Resilience4j để đặt chính sách rõ hơn (ví dụ predicate, retry event, budget), nhưng không nên đồng thời lồng thêm một cơ chế khác chỉ để “chắc ăn”.
+You can use `RetryTemplate` or Resilience4j for finer policies (predicates, events, budgets), yet avoid stacking another mechanism alongside it "just in case."
 
-### 7.2. Spring proxy và self-invocation
+### 7.2. Spring Proxies and Self-Invocation
 
-Trong mô hình AOP proxy thông thường:
+In standard AOP proxy mode:
 
 ```java
 @Service
 class CatalogService {
     public Product get(String id) {
-        return loadWithRetry(id);  // gọi nội bộ: có thể BỎ QUA proxy
+        return loadWithRetry(id);  // internal call: BYPASSES proxy
     }
 
     @Retryable(
@@ -322,29 +322,29 @@ class CatalogService {
 }
 ```
 
-Lời gọi `this.loadWithRetry()` từ cùng object thường không đi qua proxy nên `@Retryable` có thể không được áp dụng như mong đợi. Điều này khiến môi trường có nơi retry, có nơi không. Tách method retry ra bean được inject và kiểm thử số attempts thực tế, hoặc dùng cấu hình AOP thích hợp thay vì dựa vào giả định.
+Calling `this.loadWithRetry()` inside the same bean bypasses the AOP proxy, so `@Retryable` silently fails to run—causing inconsistent behavior across call paths. Extract the retried method into an injected bean and verify actual attempt counts in tests, or configure AOP appropriately instead of assuming.
 
-### 7.3. `@Transactional` và thứ tự advice
+### 7.3. `@Transactional` and Advice Ordering
 
-`@Transactional` không phải retry. Khi kết hợp `@Transactional` và `@Retryable` trên cùng hoặc các method lồng nhau, phải hiểu **thứ tự interceptor** và nơi transaction bắt đầu/kết thúc cho mỗi attempt.
+`@Transactional` does not retry. When combining `@Transactional` and `@Retryable` on the same or nested methods, verify **interceptor ordering** and where transactions open/close for each attempt.
 
-Một cấu trúc cần cân nhắc là **mỗi attempt tạo một transaction riêng** (khi nghiệp vụ cho phép) thay vì retry bên trong một transaction đã bị đánh dấu rollback. Tuy vậy, nếu transaction bao nhiều bước hoặc đã phát side effect ra ngoài, retry cả transaction có thể lặp tác dụng đó.
+Often each **attempt needs its own fresh transaction** (where domain rules permit), rather than retrying inside a transaction already marked rollback-only. Still, if a transaction spans multiple steps or leaked external side effects, retrying the whole transaction repeats them.
 
-Tránh dựa vào thứ tự mặc định mà không kiểm chứng bằng test. Với MongoDB/Neo4j, các callback transaction của driver còn có cơ chế retry riêng; kết hợp nhiều lớp càng cần rà soát.
+Never rely on default ordering without verifying in tests. With MongoDB/Neo4j, driver transaction callbacks also retry internally; combining multiple layers demands extra scrutiny.
 
-## 8. MongoDB Java Driver: retryable reads/writes và callback transaction
+## 8. MongoDB Java Driver: Retryable Reads/Writes and Transaction Callbacks
 
-MongoDB Java Driver có các cơ chế **retryable reads** và **retryable writes** cho những thao tác đủ điều kiện, với những ràng buộc về deployment, topology và command.
+MongoDB Java Driver supports **retryable reads** and **retryable writes** for eligible operations under deployment, topology, and command rules.
 
-### 8.1. Phân biệt phạm vi retry của driver
+### 8.1. Distinguishing Driver Retry Scopes
 
-- **Retryable reads:** driver có thể thử lại một số thao tác đọc khi gặp lỗi phù hợp.
-- **Retryable writes:** driver có thể thử lại các lệnh ghi thuộc loại hỗ trợ, theo điều kiện và cơ chế nhận dạng thao tác của MongoDB.
-- **Transaction callback:** API tiện ích như `ClientSession.withTransaction` có thể retry transaction callback hoặc commit theo các loại lỗi/label được hỗ trợ.
+- **Retryable reads:** the driver can retry certain reads on eligible errors.
+- **Retryable writes:** the driver can retry supported write commands using MongoDB's operation-identification rules.
+- **Transaction callbacks:** helpers like `ClientSession.withTransaction` can retry callbacks or commits on supported error labels.
 
-Không thể kết luận “driver luôn thử lại tất cả lệnh” hoặc “bất kỳ update nào cũng an toàn khi application lặp lại”. Thao tác không đủ điều kiện có thể lỗi trực tiếp; những lựa chọn như write concern và topology ảnh hưởng bảo đảm.
+Do not assume "the driver retries every command" or "every update is safe for the application to repeat." Ineligible operations fail directly; write concerns and topology shape the guarantees.
 
-### 8.2. Cấu hình minh họa
+### 8.2. Illustrative Configuration
 
 ```java
 MongoClientSettings settings = MongoClientSettings.builder()
@@ -356,11 +356,11 @@ MongoClientSettings settings = MongoClientSettings.builder()
 MongoClient client = MongoClients.create(settings);
 ```
 
-Khi giữ cơ chế retry này, **không bọc tất cả MongoRepository bằng Spring `@Retryable(RuntimeException.class)`** theo thói quen. Đối với từng use case, xác định trường hợp lỗi nào driver đã xử lý và trường hợp nào cần trả lỗi/`UNKNOWN` ra application.
+When relying on driver retries, **never habitually wrap every `MongoRepository` with Spring `@Retryable(RuntimeException.class)`**. For each use case, clarify which faults the driver handles and which must surface as errors or `UNKNOWN` to the application.
 
-Các tùy chọn có thể tắt retry ở driver trong tình huống được thiết kế đặc biệt (ví dụ cấu hình `retryReads(false)`, `retryWrites(false)` hoặc connection string tương ứng), nhưng **tắt retryable writes không làm application tự có bảo đảm idempotency**. Lựa chọn phải dựa trên semantics và nhu cầu thật.
+Driver retries can be turned off in specialized designs (e.g., `retryReads(false)`, `retryWrites(false)`, or connection-string parameters), yet **disabling retryable writes does not grant your application idempotency**. Choose based on actual semantics and requirements.
 
-### 8.3. Transaction callback có thể chạy lại
+### 8.3. Transaction Callbacks Can Re-Execute
 
 ```java
 try (ClientSession session = client.startSession()) {
@@ -378,49 +378,49 @@ try (ClientSession session = client.startSession()) {
 }
 ```
 
-Ví dụ nêu mục đích: cập nhật sản phẩm và outbox trong **cùng transaction MongoDB**; cần có uniqueness/idempotency khi xử lý `eventId` và mọi precondition nghiệp vụ.
+This shows the intended use: updating the product and inserting an outbox entry inside **one MongoDB transaction**, backed by uniqueness/idempotency on `eventId` and business preconditions.
 
-**Không làm** trong callback:
+**Never do this** inside the callback:
 
 ```java
 session.withTransaction(() -> {
     products.updateOne(session, ...);
-    paymentGateway.charge(...); // Side effect ngoài transaction!
-    emailService.send(...);      // Có thể bị lặp nếu callback retry
+    paymentGateway.charge(...); // Side effect outside transaction!
+    emailService.send(...);      // Can repeat if callback retries
     return null;
 });
 ```
 
-Nếu callback bị chạy lại, MongoDB có thể rollback các ghi thuộc transaction thất bại trước đó, nhưng không rollback cuộc gọi HTTP hoặc email bên ngoài. Dùng outbox và consumer xử lý sau commit nếu cần phát sự kiện đáng tin cậy.
+If the callback re-runs, MongoDB aborts writes from the failed attempt, yet cannot roll back external HTTP calls or emails. Use an outbox and post-commit consumers for reliable event delivery.
 
-### 8.4. Lỗi với kết quả commit chưa rõ
+### 8.4. Errors with Unknown Commit Outcomes
 
-Có những trường hợp driver gặp lỗi tại giai đoạn commit hoặc mất ACK mà **không thể xác định chắc** kết quả cuối. MongoDB cung cấp error labels và quy tắc xử lý riêng cho transaction, ví dụ các loại lỗi có thể yêu cầu retry commit hay retry transaction theo hướng dẫn driver.
+In some failures during commit or lost ACKs, the driver **cannot determine** the final outcome. MongoDB exposes error labels and dedicated transaction rules indicating whether to retry the commit or the transaction.
 
-Ứng dụng không nên bắt mọi `MongoException` rồi gọi lại **toàn create-order service**. Nếu server đã commit transaction, việc tạo order mới với ID khác có thể gây trùng. Cần operation ID, tra kết quả và chính sách riêng cho các trường hợp chưa xác định.
+Never catch any `MongoException` and re-run the **entire `createOrder` service**. If the server already committed, retrying with a new order ID creates duplicates. Maintain operation IDs, look up results, and follow explicit policies for indeterminate cases.
 
-## 9. Redis/Lettuce: auto-reconnect không đồng nghĩa retry lệnh an toàn
+## 9. Redis/Lettuce: Auto-Reconnect Does Not Mean Safe Command Retries
 
-Lettuce dùng connection có trạng thái và hỗ trợ tái kết nối theo cấu hình. Khi network chập chờn, một số lệnh có thể ở hàng đợi, chờ được gửi hoặc có kết quả chưa rõ. Chính sách ở đây khác MongoDB retryable writes.
+Lettuce uses stateful connections with configurable auto-reconnect. During flaky networking, commands may sit queued, wait to flush, or leave uncertain outcomes—completely different from MongoDB retryable writes.
 
-### 9.1. Lệnh nào dễ retry hơn?
+### 9.1. Which Commands Retry More Safely?
 
-| Lệnh/nhóm | Nhận định ban đầu | Lưu ý |
+| Command / Group | Initial Assessment | Notes |
 | --- | --- | --- |
-| `GET` | Có thể retry khi cần, giới hạn deadline | Dữ liệu có thể đổi giữa các lần đọc |
-| `EXISTS` | Thường không tạo side effect | Kết quả phản ánh thời điểm đọc lại |
-| `SET key fixedValue` | Có vẻ idempotent tại key | Retry trễ có thể ghi đè thay đổi mới |
-| `DEL key` | Trạng thái đích “không có key” có vẻ idempotent | Key có thể được tạo lại giữa hai lần gửi |
-| `INCR`, `DECR` | **Không retry mù** | Có thể tăng/giảm hai lần |
-| `LPUSH`, `RPUSH` | **Không retry mù** | Có thể thêm phần tử hai lần |
-| `MULTI/EXEC` | Cần kiểm tra trạng thái connection và kết quả | ACK mất có thể làm commit không rõ |
-| Lua script thay đổi nhiều field | Phụ thuộc script | Script atomic ở Redis không mặc định idempotent khi chạy hai lần |
+| `GET` | Retryable when needed within deadline | Data may change between reads |
+| `EXISTS` | Usually no side effects | Reflects state at retry time |
+| `SET key fixedValue` | Appears key-idempotent | Late retries can overwrite newer writes |
+| `DEL key` | Target state "absent" appears idempotent | Key could be recreated between calls |
+| `INCR`, `DECR` | **Never retry blindly** | Can increment/decrement twice |
+| `LPUSH`, `RPUSH` | **Never retry blindly** | Can push duplicate elements |
+| `MULTI/EXEC` | Check connection state and replies | Lost ACK makes execution unclear |
+| Multi-field Lua scripts | Depends on script | Redis script atomicity does not make running it twice idempotent |
 
-### 9.2. Cấu hình reconnection là chính sách transport
+### 9.2. Reconnect Configuration Is a Transport Policy
 
-Lettuce có tùy chọn quản lý reconnect và hành vi command khi mất kết nối. Nó không cho phép ứng dụng khẳng định một lần timeout nghĩa là Redis chưa thực thi command.
+Lettuce exposes options governing reconnection and queued-command behavior on disconnect. None of them lets an application assume a timeout means Redis never executed the command.
 
-Ví dụ:
+Example:
 
 ```java
 RedisClient redisClient = RedisClient.create(redisUri);
@@ -433,24 +433,24 @@ RedisCommands<String, String> commands =
 
 String value = commands.get("product:P-101");
 
-// Khi shutdown: connection.close(); redisClient.shutdown();
+// On shutdown: connection.close(); redisClient.shutdown();
 ```
 
-Trong production, cần thiết lập command timeout, số lệnh đang chờ, reconnect, backpressure và các chính sách khi connection không sẵn sàng. **Đừng** gọi `commands.incr(...)` bên trong vòng retry tùy ý chỉ vì bắt được `RedisException` hoặc `RedisCommandTimeoutException`.
+In production, configure command timeouts, pending command limits, reconnection policies, backpressure, and disconnected behavior. **Never** call `commands.incr(...)` inside an arbitrary retry loop just because `RedisException` or `RedisCommandTimeoutException` was caught.
 
-### 9.3. Lua script với operation ID khi cần chính xác một lần
+### 9.3. Lua Script with Operation ID When Once-Only Semantics Are Required
 
-Nếu nghiệp vụ bắt buộc “một request chỉ tăng counter một lần”, có thể thiết kế Lua script **kiểm tra operation ID và thực hiện tăng trong cùng một script** trên các key cùng slot/instance phù hợp.
+When business rules demand "one request increments the counter at most once," a Lua script can **check the operation ID and increment inside one script** on keys sharing the same slot/instance.
 
-Phác thảo:
+Sketch:
 
 ```lua
 -- KEYS[1]: counter key
 -- KEYS[2]: processed operations set
 -- ARGV[1]: operationId
 --
--- Ví dụ khái niệm: cần thiết kế TTL/retention và xử lý khi set
--- operations tăng quá lớn; hai key phải cùng slot nếu dùng Cluster.
+-- Conceptual example: design TTL/retention and bound set growth;
+-- both keys must share a hash slot under Cluster.
 
 if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
     return {0, redis.call('GET', KEYS[1])}
@@ -461,28 +461,28 @@ redis.call('SADD', KEYS[2], ARGV[1])
 return {1, after}
 ```
 
-Script minh họa cách đặt **kiểm tra + cập nhật + đánh dấu** trong một phạm vi atomic Redis; không phải thiết kế production hoàn chỉnh. Phải xử lý script error, giá trị counter không hợp lệ, bộ nhớ của tập operation IDs, TTL sao cho marker **không hết hạn trước khi request có thể được retry**, replication/failover và khả năng đọc kết quả sau timeout. Nếu cần phản hồi đúng y hệt cho request đã xử lý, phải lưu **kết quả theo operation ID**, không chỉ cờ đã xử lý.
+This illustrates putting **check + update + mark** in one atomic Redis scope—not a production-ready design. Production requires handling script errors, invalid counter values, growth of the operation set, TTL sizing so markers **never expire inside the retry window**, replication/failover, and post-timeout lookups. If exact reply replay is needed, store **per-operation results** rather than just a boolean flag.
 
-### 9.4. Retry sai trong cache-aside
+### 9.4. Wrong Retries in Cache-Aside
 
-Giả sử Redis timeout khi đọc, service quyết định fallback MongoDB. Nếu đồng thời Spring Retry lại toàn `ProductService.get`, ứng dụng có thể vừa retry cache nhiều lần vừa gọi nguồn nhiều lần, tạo **cache stampede**.
+Suppose Redis times out on read and the service falls back to MongoDB. If Spring Retry wraps the whole `ProductService.get`, the app retries both the failing cache and the primary store repeatedly—causing a **cache stampede**.
 
-Với cache không phải nguồn thẩm quyền, nên có quy tắc rõ: sau một lỗi/miss, fallback nguồn với bounded concurrency, có thể dùng single-flight hoặc TTL jitter để tránh nhiều request cùng tải một key. Đừng biến lỗi cache không quan trọng thành retry storm ở database nguồn.
+For non-authoritative caches, after a brief error/miss, fall back to the primary store under bounded concurrency, optionally using single-flight coalescing or TTL jitter so concurrent callers don't hammer the same key. Never turn a non-critical cache glitch into a retry storm against your source of truth.
 
-## 10. Cassandra Java Driver: RetryPolicy, idempotence và consistency
+## 10. Cassandra Java Driver: `RetryPolicy`, Idempotence, and Consistency
 
-Cassandra Java Driver 4.x có cơ chế chính sách retry và xử lý một số lỗi truy vấn theo ngữ nghĩa của driver. Cấu hình policy cần phù hợp với **consistency level**, loại lỗi và câu CQL.
+Apache Cassandra Java Driver 4.x uses configurable retry policies aligned with request properties. Standard **`SELECT`** queries can often retry safely under policy rules, whereas non-idempotent operations like **counter updates** or **LWTs** need special care.
 
-### 10.1. Không tự coi mọi statement là idempotent
+### 10.1. Do Not Assume Every Statement Is Idempotent
 
-Một statement idempotent có cùng hiệu ứng dữ liệu khi thực thi lại trong điều kiện hợp đồng được định nghĩa. Trong Cassandra:
+An idempotent statement yields the same data state when re-executed under contract conditions. In Cassandra:
 
-- Một upsert giá trị cố định có thể được xem là idempotent trong một số điều kiện, nhưng timestamp server, TTL, counter hoặc các side effect liên quan có thể thay đổi ngữ nghĩa.
-- CQL counter update thông thường **không được retry mù** khi có khả năng lượt đầu đã áp dụng.
-- LWT `IF version = ?` cần kiểm tra `[applied]`; một lần timeout chưa chứng minh điều kiện đã không thỏa.
-- Batch nhiều partition không tự biến thành transaction SQL và không cho phép retry tùy ý.
+- Fixed-value upserts may look idempotent at the row level, yet server timestamps, TTLs, counters, or side effects alter semantics.
+- Regular CQL counter updates **must never be blindly retried** if the first attempt may have applied.
+- LWT `IF version = ?` requires checking `[applied]`; a timeout does not prove the condition failed.
+- Multi-partition batches do not become SQL transactions and do not permit arbitrary retries.
 
-### 10.2. Khai báo idempotence phải đúng với câu lệnh
+### 10.2. Set `idempotent` Accurately per Statement
 
 ```java
 PreparedStatement prepared = cqlSession.prepare(
@@ -498,15 +498,15 @@ BoundStatement statement = prepared.bind(productId)
 Row row = cqlSession.execute(statement).one();
 ```
 
-Đoạn này dùng `SELECT` theo partition key, không có side effect ứng dụng và có thể phân loại idempotent theo đúng mục đích. Không gọi `setIdempotent(true)` như một mẹo chung “bật retry cho nhanh” trên mọi `INSERT`, `UPDATE` hoặc counter.
+This executes a partition-key `SELECT` with no application side effects, properly flagged idempotent. Never call `setIdempotent(true)` as a blanket trick to "enable fast retries" on `INSERT`, `UPDATE`, or counter statements.
 
-### 10.3. Retry policy có biết điều gì application không biết?
+### 10.3. What Does the Driver's Retry Policy Know That the App Does Not?
 
-Driver có thông tin như loại lỗi đọc/ghi, số replica đáp ứng, loại request/consistency, khả năng gửi lại theo chính sách. Vì vậy một RetryPolicy ở driver có thể đưa ra quyết định tốt hơn một `catch (Exception) { retry(); }` ở service.
+The driver knows read vs. write error types, how many replicas responded, request/consistency details, and protocol retry eligibility. Thus a driver `RetryPolicy` makes better transport-level retry decisions than a coarse `catch (Exception) { retry(); }` in a service.
 
-Tuy nhiên policy vẫn **không hiểu hoàn toàn ý định nghiệp vụ**, như “đây là lần trừ tồn kho duy nhất cho đơn hàng X”. Với mutation có thể tạo tác dụng trùng, tầng nghiệp vụ cần operation ID/condition và đối soát.
+However, policies **do not understand full business intent**, such as "this is the sole inventory deduction for order X." Mutations with duplicate-effect hazards require business-level operation IDs, conditions, and reconciliation.
 
-### 10.4. LWT conflict là kết quả, không phải lỗi retryable
+### 10.4. LWT Conflicts Are Outcomes, Not Retryable Errors
 
 ```java
 PreparedStatement cas = cqlSession.prepare(
@@ -525,18 +525,18 @@ if (result == null) {
 boolean applied = result.getBoolean("[applied]");
 
 if (!applied) {
-    // VERSION_CONFLICT theo hợp đồng nghiệp vụ.
-    // Không retry lại cùng expectedVersion như xử lý transient error.
+    // VERSION_CONFLICT per business contract.
+    // Do not retry the same expectedVersion as a transient error.
 }
 ```
 
-Dù lời gọi `execute` không ném exception, `[applied] = false` vẫn là một kết quả điều kiện không thỏa. Retry nhiều tầng trên “mọi kết quả không thành công” làm tăng tải Paxos/LWT và không giải quyết contention.
+Even without throwing an exception, `[applied] = false` is an unmet condition. Multi-layer retries on "any non-applied outcome" amplify Paxos/LWT load without resolving contention.
 
-## 11. Neo4j Java Driver: managed transaction function có thể chạy lại
+## 11. Neo4j Java Driver: Managed Transaction Functions Re-Run Callbacks
 
-Neo4j Java Driver có `Session.executeRead` và `Session.executeWrite` (trên các phiên bản hỗ trợ) thực thi **managed transaction functions**. Driver có thể tự retry callback cho một số lỗi transient.
+Neo4j Java Driver exposes `Session.executeRead` and `Session.executeWrite` (in supported versions) to run **managed transaction functions**. The driver automatically retries the callback on eligible transient errors.
 
-### 11.1. Ví dụ transaction callback
+### 11.1. Transaction Callback Example
 
 ```java
 try (Session session = driver.session()) {
@@ -552,9 +552,9 @@ try (Session session = driver.session()) {
 }
 ```
 
-Nếu driver retry callback, phần chạy lại là **nội dung callback**, có thể bao gồm nhiều query. Không đặt email, charge API, ghi file hoặc phát event ngoài Neo4j trong callback khi chúng không idempotent.
+When the driver retries, it re-executes the **entire callback body**, which may span several queries. Never send emails, charge APIs, write files, or emit non-idempotent external events inside the callback.
 
-### 11.2. Lồng thêm Spring Retry có thể nhân transaction attempts
+### 11.2. Stacking Spring Retry Multiplies Transaction Attempts
 
 ```java
 @Retryable(
@@ -572,47 +572,47 @@ public void updateGraph(String id, String name) {
 }
 ```
 
-Đây là **anti-pattern nếu không có chủ ý và budget**: Neo4j driver có thể đã retry transaction function trước khi cuối cùng ném exception; Spring khởi tạo một session và chạy **toàn transaction** nhiều lần nữa. Nếu service còn xử lý side effect ngoài transaction, mức rủi ro tăng.
+This is an **anti-pattern unless intentionally budgeted**: Neo4j's driver may already have retried the transaction function before throwing; Spring opens a new session and re-runs the **whole transaction** multiple times more. Any external side effects amplify the risk further.
 
-Tốt hơn là xác định **driver là retry owner** cho managed transaction theo chính sách lỗi của Neo4j, dùng giới hạn thời gian thử lại có cấu hình và để application xử lý failure/unknown sau khi driver kết thúc.
+Prefer letting **the driver own managed-transaction retries** per Neo4j error policy with configured max retry time, and let the application handle final failures or `UNKNOWN` outcomes once the driver finishes.
 
-### 11.3. Retry time-based, không phải lúc nào có số attempts cố định
+### 11.3. Time-Based Retries Rather Than Fixed Attempt Counts
 
-Neo4j Driver có cấu hình thời gian tối đa dành cho managed-transaction retries, ví dụ thuộc `Config` trong những phiên bản driver hỗ trợ. Vì thế **không nên tính trần attempt Neo4j bằng một số cố định** trừ khi đã đo hoặc có cấu hình thật.
+Neo4j Driver configures a maximum retry duration for managed transactions via `Config` in supported versions. Therefore, **never compute Neo4j's retry ceiling as a fixed attempt count** without checking real configuration or measurements.
 
-Phải cân đối tổng thời gian retry của driver với HTTP deadline và timeout của những dependency khác. Một retry còn trong budget của driver nhưng đã quá deadline caller vẫn có thể tạo tải thừa.
+Align the driver's max retry time with HTTP deadlines and sibling dependency timeouts. Driver retries still inside driver budget yet past the caller's deadline only generate wasted load.
 
-### 11.4. Auto-commit khác managed transaction
+### 11.4. Auto-Commit Differs from Managed Transactions
 
-Lệnh chạy theo auto-commit, explicit transaction và managed transaction có **đường xử lý lỗi/retry khác nhau**. Không suy ra một câu Cypher bất kỳ đều được driver retry chỉ vì `executeWrite` có cơ chế đó. Tương tự, một transaction commit ở Neo4j không rollback tác dụng đã gửi đến MongoDB, Redis hoặc broker.
+Auto-commit queries, explicit transactions, and managed transactions follow **different error/retry paths**. Never assume arbitrary Cypher statements inherit `executeWrite` retry behavior. Likewise, a Neo4j commit never rolls back changes already sent to MongoDB, Redis, or a message broker.
 
-## 12. So sánh bốn driver qua lăng kính retry
+## 12. Comparing All Four Drivers Through a Retry Lens
 
-| Hệ/Java driver | Cơ chế thường cần kiểm kê | Loại thao tác phải đặc biệt thận trọng | Hướng chính sách |
+| System / Java Driver | Mechanisms to Inventory | Operations Requiring Extra Caution | Policy Direction |
 | --- | --- | --- | --- |
-| **MongoDB Sync Driver** | Retryable reads/writes, transaction callback, commit retry | Ghi sau timeout, side effect trong `withTransaction` | Để driver xử lý các loại retry hỗ trợ; app có operation ID và không retry toàn workflow mù |
-| **Redis Lettuce** | Reconnect, command queue/replay behavior, timeout, custom retry | `INCR`, `LPUSH`, Lua, `MULTI/EXEC`, cached write | Chọn adapter/app owner theo lệnh; kiểm soát command uncertainty và TTL |
-| **Cassandra Driver 4.x** | RetryPolicy, speculative execution nếu bật, idempotence flag | Counter, LWT, TTL/timestamp-sensitive mutation | Policy gắn với statement và loại lỗi; không lồng fan-out retry ở Spring |
-| **Neo4j Driver** | Managed transaction callback retry, routing/failover | Callback có external side effect, ghi không idempotent | Driver sở hữu retry transaction; application xử lý sau cùng |
-| **Spring/app** | `@Retryable`, `RetryTemplate`, Resilience4j, vòng lặp tự viết, broker redelivery | Service gọi nhiều database/gateway | Chỉ retry bước có hợp đồng rõ, với budget chung |
+| **MongoDB Sync Driver** | Retryable reads/writes, transaction callbacks, commit retries | Post-timeout writes, side effects inside `withTransaction` | Let driver handle supported retries; app tracks operation ID and avoids blind workflow loops |
+| **Redis Lettuce** | Reconnect, command queue/replay behavior, timeouts, custom retries | `INCR`, `LPUSH`, Lua, `MULTI/EXEC`, cached writes | Assign adapter/app owner per command; manage uncertainty and TTLs |
+| **Cassandra Driver 4.x** | `RetryPolicy`, speculative execution if enabled, idempotence flag | Counters, LWTs, TTL/timestamp-sensitive mutations | Bind policy to statement and error class; never stack Spring fan-out retries |
+| **Neo4j Driver** | Managed transaction callback retries, routing/failover | Callbacks with external side effects, non-idempotent writes | Driver owns transaction retries; app handles final outcome |
+| **Spring / App** | `@Retryable`, `RetryTemplate`, Resilience4j, custom loops, broker redelivery | Services spanning multiple DBs/gateways | Retry only steps with clear contracts inside a shared budget |
 
-**Speculative execution** trong một số driver là việc gửi thêm một attempt khi request chưa hoàn tất đủ nhanh, không phải retry sau khi lỗi. Nó vẫn có thể **nhân tải** và chỉ nên áp dụng cho thao tác thật sự an toàn theo hợp đồng.
+**Speculative execution** in some drivers dispatches an extra attempt when a request runs slowly, not after an error. It also **multiplies load** and should only be enabled for truly safe operations per contract.
 
-## 13. Không retry cả chuỗi thao tác phân tán
+## 13. Never Retry an Entire Distributed Chain
 
-Một use case cập nhật sản phẩm:
+Consider a product-update use case:
 
 ```text
-1. MongoDB: sửa giá (nguồn sự thật)
+1. MongoDB: update price (source of truth)
 2. Redis: DEL cache
-3. Neo4j: cập nhật graph projection
-4. Cassandra: ghi event thống kê
-5. HTTP: trả response
+3. Neo4j: update graph projection
+4. Cassandra: write analytics event
+5. HTTP: return response
 ```
 
-Nếu bọc cả hàm bằng `@Retryable` và bước 3 lỗi sau bước 1 thành công, attempt tiếp theo có thể chạy lại bước 1, thậm chí đổi version, tạo outbox/event trùng hoặc đưa dữ liệu vào trạng thái sai.
+Wrapping the whole method with `@Retryable` means a failure at step 3 after step 1 commits causes the next attempt to re-run step 1—potentially altering versions, duplicating outbox/events, or corrupting state.
 
-### 13.1. Sơ đồ đường đi có thể gây lỗi
+### 13.1. Diagram of a Failure-Prone Retry Path
 
 ```mermaid
 flowchart TD
@@ -620,69 +620,69 @@ flowchart TD
     M --> R["Redis invalidate"]
     R --> N["Neo4j projection"]
     N --> C["Cassandra event"]
-    N -->|Timeout| X["Spring retry service"]
+    N -->|Timeout| X["Spring retries service"]
     X --> M
 ```
 
-Điểm nguy hiểm là **retry ở service bắt đầu lại từ MongoDB**, dù MongoDB đã commit trước lần lỗi.
+The danger is **the service retry restarts from MongoDB**, even though MongoDB already committed before the error.
 
-### 13.2. Chọn nguồn thẩm quyền và workflow riêng
+### 13.2. Authoritative Source Plus Decoupled Per-Step Workflows
 
-Mẫu tốt hơn:
+Better pattern:
 
 ```mermaid
 flowchart TD
     API["Java application service"] --> DB["MongoDB transaction\nsource change + outbox"]
-    DB --> RESP["Trả kết quả nguồn đã commit"]
+    DB --> RESP["Return committed source result"]
     DB --> PUB["Outbox publisher"]
     PUB --> BUS["Broker"]
     BUS --> R["Redis invalidation consumer"]
     BUS --> N["Neo4j projection consumer"]
     BUS --> C["Cassandra event consumer"]
 
-    R --> RD["Retry riêng theo eventId"]
-    N --> ND["Retry riêng theo eventId/version"]
-    C --> CD["Retry riêng theo eventId"]
+    R --> RD["Independent retry by eventId"]
+    N --> ND["Independent retry by eventId/version"]
+    C --> CD["Independent retry by eventId"]
 ```
 
-Lưu ý:
+Key points:
 
-- Ghi nguồn và outbox trong **cùng một transaction được kho hỗ trợ**.
-- Publisher có thể phát event trùng khi mất ACK; consumer phải idempotent.
-- Mỗi consumer retry **đúng một bước** theo operation/event ID, không yêu cầu lặp cả API.
-- Khi consumer tạm lỗi lâu, quản lý hàng đợi/delay/dead-letter và đối soát, tránh vòng lặp quá nhanh.
-- API cần công bố trạng thái rõ: **nguồn đã commit** khác **tất cả projection đã đồng bộ**.
+- Write source changes and outbox entries in **one store-supported transaction**.
+- Publishers may emit duplicate events on lost ACKs; consumers must be idempotent.
+- Each consumer retries **only its own single step** using operation/event IDs, never re-running the whole API.
+- On prolonged consumer errors, manage queues, delays, dead-lettering, and reconciliation without tight retry loops.
+- Expose clear API semantics: **source committed** differs from **all projections synced**.
 
-Nếu một business invariant bắt buộc atomicity xuyên nhiều kho, outbox/eventual consistency không tự thỏa điều đó. Có thể phải đổi ranh giới dữ liệu hoặc dùng workflow có trạng thái và compensation thiết kế chính thức.
+When a business invariant strictly requires cross-store atomicity, outbox/eventual consistency alone cannot satisfy it. Redesign data boundaries or use a formal stateful workflow with explicit compensations.
 
-## 14. Retry budget: cả attempts, thời gian và mức tải
+## 14. Retry Budgets: Attempts, Time, and Load Together
 
-Một retry policy đầy đủ nên giới hạn:
+A complete retry policy bounds:
 
-1. **Số attempts:** bao gồm attempt đầu tiên. Ví dụ `maxAttempts=3` nghĩa là tối đa ba lượt gọi ở tầng đó, không phải ba lượt retry cộng một.
-2. **Deadline tổng:** thời gian tối đa từ đầu đến khi không còn chờ thêm.
-3. **Thời gian một attempt:** connect/read/request timeout của dependency.
-4. **Backoff/jitter:** khoảng cách và độ ngẫu nhiên giữa các lần thử.
-5. **Concurrency/bulkhead:** số request được phép chạy đồng thời.
-6. **Retry budget toàn hệ:** tỉ lệ hoặc số retry bổ sung cho phép so với request mới, đặc biệt khi outage.
-7. **Cancellation:** khi caller đã hủy, không tiếp tục gửi lệnh mới không còn ý nghĩa; hiểu rằng hủy phía client không rollback server.
+1. **Attempts:** includes the initial call. `maxAttempts=3` means at most three calls at that layer, not one initial call plus three retries.
+2. **Overall deadline:** total elapsed time from start until giving up.
+3. **Per-attempt timeout:** dependency connect/read/request timeouts.
+4. **Backoff/jitter:** spacing and randomness between attempts.
+5. **Concurrency/bulkhead:** maximum simultaneous executions.
+6. **Global retry budget:** ratio or cap on extra retries relative to fresh traffic, especially during outages.
+7. **Cancellation:** stop firing futile new attempts once the caller cancels, recognizing client cancellation never rolls back the server.
 
-### 14.1. Ví dụ phân bổ thời gian
+### 14.1. Time Allocation Example
 
-Một endpoint có deadline 900 ms. Sau validation, auth và serialization dự kiến còn ~650 ms cho bước DB. Có thể chọn:
+An endpoint has a 900 ms deadline. After validation, auth, and serialization, ~650 ms remain for DB work:
 
 ```text
-Deadline request: 900 ms
-Budget DB:        tối đa 650 ms
-Attempt 1:        timeout 200 ms
+Request deadline: 900 ms
+DB budget:        at most 650 ms
+Attempt 1:        200 ms timeout
 Backoff + jitter: 50..100 ms
-Attempt 2:        timeout <= thời gian còn lại
-Return/fallback:  trước deadline request
+Attempt 2:        timeout <= remaining time
+Return/fallback:  before request deadline
 ```
 
-Các con số chỉ minh họa. **Không** cấu hình Spring thử 3 lần, mỗi lần driver timeout 500 ms rồi trông đợi endpoint hoàn tất trong 900 ms.
+These numbers are illustrative. **Never** configure Spring for 3 attempts with 500 ms driver timeouts each and expect the endpoint to finish inside 900 ms.
 
-### 14.2. Cơ chế dừng khi đã quá hạn
+### 14.2. Stopping on Expiry
 
 Pseudocode:
 
@@ -698,8 +698,8 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
         throw new DeadlineExceededException();
     }
 
-    // Phải truyền một per-attempt timeout <= remainingNanos
-    // tới client/driver phù hợp, không chỉ kiểm tra ở Java.
+    // Pass per-attempt timeout <= remainingNanos to the driver/client
+    // rather than checking only in Java.
     try {
         return store.readWithTimeout(
             productId, Duration.ofNanos(remainingNanos)
@@ -716,41 +716,41 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             throw new DeadlineExceededException();
         }
 
-        // Sleep hoặc scheduler phù hợp với mô hình sync/async.
+        // Sleep or async scheduler matching sync/async execution model.
         pauseBeforeNextAttempt(pause);
     }
 }
 throw new IllegalStateException("Unreachable");
 ```
 
-Các lớp `DeadlineExceededException`, `TemporarilyUnavailableException` và helper trong ví dụ là **khái niệm do ứng dụng tự triển khai**, không phải API có sẵn của mọi driver. Trong production cần bảo toàn trạng thái interrupt, không block event loop của Lettuce/Netty và xử lý cancellation theo API bất đồng bộ tương ứng.
+`DeadlineExceededException`, `TemporarilyUnavailableException`, and helpers are **application abstractions**, not built-in APIs across all drivers. In production, preserve interrupt flags, never block Lettuce/Netty event loops, and propagate cancellation through async APIs.
 
-### 14.3. Exponential backoff có jitter
+### 14.3. Exponential Backoff with Jitter
 
-Một cách thiết kế:
+Design sketch:
 
 ```text
-maxDelay = 1.000 ms
+maxDelay = 1,000 ms
 base = 100 ms
 
-attempt 1 failure: delay tùy chính sách, không > base
-attempt 2 failure: delay tối đa 200 ms
-attempt 3 failure: delay tối đa 400 ms
+attempt 1 failure: policy-defined delay, <= base
+attempt 2 failure: delay up to 200 ms
+attempt 3 failure: delay up to 400 ms
 ...
-Giới hạn ở maxDelay; thêm random jitter.
+Cap at maxDelay; add random jitter.
 ```
 
-Ví dụ *full jitter*: chọn ngẫu nhiên trong `[0, min(maxDelay, base × 2^k)]`. Cần giới hạn overflow khi tính mũ và luôn cắt theo deadline còn lại. Không dùng một lịch cố định cho mọi replica nếu có nguy cơ thundering herd.
+For *full jitter*, draw uniformly in `[0, min(maxDelay, base × 2^k)]`. Guard exponentiation against overflow and clamp to remaining deadline. Avoid identical fixed delays across replicas when thundering herds are a risk.
 
-### 14.4. Vì sao retry budget còn quan trọng khi request riêng lẻ an toàn?
+### 14.4. Why Retry Budgets Matter Even When Individual Requests Are Safe
 
-Nếu tất cả 10.000 request đọc đều retry đúng một lần khi database ngừng hoạt động, tải vẫn tăng gần gấp đôi đúng lúc nguồn không còn khả năng xử lý. Retry budget giúp **cắt bớt các retry phụ** để giữ capacity cho request mới và quá trình phục hồi. Circuit breaker/bulkhead/load shedding có thể hữu ích bên cạnh retry, nhưng mỗi cơ chế phải có trách nhiệm và metric rõ.
+If all 10,000 read requests retry even once during an outage, traffic nearly doubles right when the backend is crippled. A retry budget **throttles secondary retries** to preserve capacity for fresh requests and recovery. Circuit breakers, bulkheads, and load shedding complement retries, each with clear responsibilities and metrics.
 
-## 15. Phân loại lỗi tại adapter, không lan truyền tùy tiện exception driver
+## 15. Classify Errors at the Adapter Instead of Leaking Driver Exceptions
 
-Application service nên hiểu **hành vi và trách nhiệm** thay vì phụ thuộc tất cả tên lỗi của MongoDB, Redis, Cassandra hay Neo4j.
+Application services should depend on **behaviors and responsibilities**, not raw MongoDB, Redis, Cassandra, or Neo4j exception classes.
 
-Một mô hình:
+Model sketch:
 
 ```java
 public enum FailureKind {
@@ -772,98 +772,98 @@ public record StoreFailure(
 ) {}
 ```
 
-Trường `retryPermitted` không nên được tính chỉ từ mã exception; phải xem **thao tác cụ thể**, trạng thái đã gửi, idempotency và deadline. Cũng không nên cho phép caller tự gửi lại chỉ vì `retryPermitted=true` nếu caller không sở hữu retry.
+Never compute `retryPermitted` from the exception class alone; weigh **operation type**, dispatch status, idempotency, and deadline. Nor should non-owning callers resend blindly merely because `retryPermitted=true`.
 
-### 15.1. Phân biệt bốn trạng thái sau ghi
+### 15.1. Four Distinct Post-Write States
 
-| Tình huống | Kết luận | Hướng xử lý |
+| Situation | Conclusion | Handling |
 | --- | --- | --- |
-| Có ACK thành công đúng mức đã yêu cầu | `APPLIED` | Trả kết quả |
-| CAS/LWT nhận phản hồi điều kiện sai | `CONFLICT` | Người gọi tải lại/merge, không retry hạ tầng |
-| Validate thất bại trước khi gửi | `REJECTED` | Sửa input |
-| Mất response sau khi có thể đã gửi và commit | `UNKNOWN` | Tra operation record/đối soát, không tự khẳng định thất bại |
+| Valid ACK meeting required level | `APPLIED` | Return result |
+| CAS/LWT returns unmet condition | `CONFLICT` | Caller reloads/merges; no infra retry |
+| Pre-send validation failed | `REJECTED` | Fix input |
+| Lost response after likely send and commit | `UNKNOWN` | Inspect operation record / reconcile; never claim failed |
 
-`UNKNOWN` là lý do đặc biệt để **không lặp thao tác mutation mù**. Một số driver hỗ trợ retry cho những command có cơ chế nhận dạng transaction/statement đủ an toàn; đó là chính sách của chính driver theo điều kiện của nó, không cho phép application tự khởi tạo một ý định mới.
+`UNKNOWN` is the primary reason **never to repeat mutations blindly**. Some drivers safely retry commands carrying protocol transaction/statement identities; that stays internal to the driver's rules and never authorizes the app to mint a new intent.
 
-### 15.2. Không coi NOT_FOUND là lỗi retryable
+### 15.2. Never Treat `NOT_FOUND` as a Retryable Error
 
-Repository có thể trả `Optional.empty()` khi không tìm thấy sản phẩm. Nếu service ném exception “không tồn tại” rồi Spring tự retry ba lần, database chỉ bị truy vấn thêm vô ích. Với eventual consistency, có use case **cần chờ một projection bắt kịp**, nhưng đây là hợp đồng khác: retry/chờ có deadline dựa trên `minVersion` hoặc event ack, không đánh đồng “khóa thiếu” với “mạng lỗi”.
+Repositories return `Optional.empty()` when an item is absent. If a service throws "not found" and Spring retries it three times, the database takes useless load. In eventual-consistency use cases that **wait for a projection to catch up**, model that as a distinct deadline-bound `minVersion` / event-ACK wait—not conflating "missing key" with "network failure."
 
-## 16. Retry HTTP, gateway và broker: kiểm kê bên ngoài Java service
+## 16. HTTP, Gateway, and Broker Retries: Inventory Outside the Java Service
 
-Retry có thể diễn ra **trước khi** request tới Spring:
+Retries also occur **upstream and around Spring**:
 
-- Reverse proxy/API gateway có thể retry một số HTTP method/response theo cấu hình.
-- Load balancer hoặc service mesh có thể tự thử lại sau lỗi kết nối.
-- Một HTTP client khác trong service có thể retry request gửi sang dịch vụ phụ.
-- Spring Kafka hoặc consumer framework có thể redeliver message khi chưa ACK.
-- Scheduler/job có thể chạy lại tác vụ sau restart hoặc failure.
+- Reverse proxies / API gateways retrying configured HTTP methods/statuses.
+- Load balancers / service meshes retrying failed connections.
+- Internal HTTP clients retrying downstream calls.
+- Spring Kafka / message consumers redelivering unacknowledged messages.
+- Schedulers/jobs re-running tasks after restarts or failures.
 
-Nếu business action phải thực hiện đúng một lần theo ý định, **chỉ tắt Spring Retry không đủ**. Cần nhìn toàn bộ chuỗi call và bảo đảm operation ID không đổi qua redelivery/HTTP retries.
+When a business action must apply once per intent, **disabling Spring Retry alone is insufficient**. Trace the entire call chain and keep `operationId` constant across HTTP retries and broker redeliveries.
 
-### 16.1. HTTP method không tự chứng minh idempotency của toàn workflow
+### 16.1. HTTP Methods Alone Do Not Prove End-to-End Idempotency
 
-GET được kỳ vọng safe theo HTTP semantics, nhưng code sai có thể có side effect. PUT được mô tả idempotent về ý định cập nhật resource, nhưng nếu service thực hiện thanh toán hoặc phát thông báo mỗi lượt, behavior thực tế có thể không idempotent.
+`GET` is supposed to be safe per HTTP semantics, yet buggy handlers can mutate state. `PUT` expresses idempotent resource replacement, yet a service that charges a card or sends notifications on each call breaks idempotency.
 
-POST thông thường **không nên retry mù** khi không có cơ chế idempotency. Nếu gateway retry POST sau mất ACK, cả hai HTTP request có thể đến server; cần idempotency key và cơ chế lưu kết quả bền vững để tránh lặp.
+`POST` **must not be blindly retried** without idempotency. If a gateway retries `POST` after a lost ACK, both HTTP requests reach the server; durable idempotency keys and receipts are mandatory.
 
-### 16.2. Redelivery là lặp toàn consumer, không phải retry một statement
+### 16.2. Redelivery Repeats the Whole Consumer, Not One Statement
 
-Ví dụ consumer Neo4j:
+Neo4j consumer example:
 
 ```text
 Receive ProductUpdated(eventId=evt-101, version=9)
-  -> Update Neo4j transaction committed
+  -> Neo4j transaction commits
   -> Consumer crashes before ACK
 Broker delivers evt-101 again
 ```
 
-Lúc này consumer phải phát hiện **event đã xử lý** hoặc áp dụng update có điều kiện theo version. Không dựa vào việc Neo4j managed transaction đã retry nội bộ; broker redelivery là **một cấp ngoài hoàn toàn khác**.
+The consumer must detect the **already-processed event** or apply version-guarded conditional updates. Relying on Neo4j managed transaction retries helps nothing here; broker redelivery operates at a **completely different outer layer**.
 
-## 17. Khi retry tăng thêm tải: circuit breaker, bulkhead, fallback
+## 17. When Retries Amplify Load: Circuit Breakers, Bulkheads, Fallbacks
 
-Retry không nên là phản ứng duy nhất khi kho đang lỗi kéo dài.
+Retries should never be the sole response to prolonged store degradation.
 
-### 17.1. Circuit breaker
+### 17.1. Circuit Breakers
 
-Khi liên tục gặp lỗi đủ điều kiện, circuit breaker có thể từ chối nhanh một phần request để không tiếp tục tạo tải vào backend chưa khỏe. Khi mở thử lại (half-open), chỉ cho lượng probe có giới hạn.
+Upon repeated eligible failures, a circuit breaker rejects calls fast so unhealthy backends aren't hammered. In half-open state, it admits only limited probes.
 
-Cần chọn ngưỡng theo metric và hiểu loại lỗi: **business conflict** không nên được tính như database outage. Nếu tính mọi `CONFLICT` vào breaker, một ngày người dùng sửa nhiều cùng sản phẩm có thể làm cả hệ thống bị từ chối không cần thiết.
+Tune thresholds carefully and filter fault types: **business conflicts** are not database outages. Counting `CONFLICT` toward breaker trips during heavy concurrent edits on a popular product can lock out the whole system unnecessarily.
 
-### 17.2. Bulkhead
+### 17.2. Bulkheads
 
-Giới hạn số thao tác cùng chạy/chờ trên một dependency để lỗi hoặc truy vấn chậm không nuốt hết thread/connection pool. Với Cassandra async fan-out, Redis pipeline và query graph tốn kém, đây thường là phần quan trọng hơn tăng số lần retry.
+Cap concurrent/queued operations per dependency so one slow store doesn't drain every thread and connection pool. For Cassandra async fan-outs, Redis pipelines, and expensive graph traversals, bounding concurrency matters more than adding retries.
 
-### 17.3. Fallback có ý nghĩa nghiệp vụ
+### 17.3. Semantically Sound Fallbacks
 
-- Redis cache lỗi: có thể fallback MongoDB khi tải nguồn cho phép.
-- Neo4j gợi ý lỗi: có thể trả danh sách mặc định nếu hợp đồng cho phép.
-- Cassandra thống kê lượt xem lỗi: có thể ghi vào queue để xử lý sau nếu không được mất sự kiện.
-- MongoDB nguồn giá thanh toán lỗi: không nên dùng giá cache cũ để chốt đơn chỉ vì “fallback luôn tốt”.
+- Redis cache error: fall back to MongoDB if primary capacity allows.
+- Neo4j recommendations error: return a default list if contract permits.
+- Cassandra view-count error: buffer to a durable queue if event loss is unacceptable.
+- MongoDB authoritative pricing failure: never serve stale cached prices to finalize checkout just because "fallbacks are nice."
 
-Đường fallback cũng phải có **giới hạn concurrency, timeout và metric**; một cache outage có thể chuyển toàn bộ tải đọc sang MongoDB và gây outage dây chuyền.
+Fallback paths need **concurrency limits, deadlines, and metrics** too; a cache outage shifting 100% of read load onto MongoDB can cause a cascading outage.
 
-## 18. Observability: đo attempts thực tế, không chỉ exception
+## 18. Observability: Measure Real Attempts, Not Just Exceptions
 
-Để phát hiện retry lồng nhau, cần theo dõi **số thao tác tới database** trên một yêu cầu nghiệp vụ và biết **tầng nào retry**.
+To detect nested retries, measure **actual database commands issued** per business request and record **which layer retried**.
 
-| Chỉ số / trace attribute | Ý nghĩa |
+| Metric / Trace Attribute | Meaning |
 | --- | --- |
-| `request_id` / `operation_id` | Liên hệ những attempts thuộc cùng ý định |
+| `request_id` / `operation_id` | Correlates attempts belonging to one intent |
 | `retry.owner` | `driver`, `spring`, `application`, `gateway`, `consumer` |
-| `retry.attempt` | Thứ tự attempt trong phạm vi owner |
-| `retry.reason` | Mã lỗi đã phân loại an toàn |
-| `db.commands.total` | Số lệnh thực sự đã gửi tới database |
-| `retry.additional_attempts_total` | Số attempt thêm ngoài attempt đầu |
-| `retry_exhausted_total` | Hết attempts hoặc deadline |
-| `retry_budget_rejected_total` | Retry bị chặn để bảo vệ capacity |
-| `unknown_write_total` | Số ghi chưa xác minh sau lỗi |
-| `db.pool.wait` | Thời gian chờ connection; có overload không? |
-| `p95/p99 request latency` | Retry có làm tail latency tăng không? |
+| `retry.attempt` | Attempt sequence within that owner |
+| `retry.reason` | Sanitized classified failure code |
+| `db.commands.total` | Physical commands dispatched to the database |
+| `retry.additional_attempts_total` | Extra attempts beyond the initial call |
+| `retry_exhausted_total` | Attempts or deadline exhausted |
+| `retry_budget_rejected_total` | Retries blocked to protect capacity |
+| `unknown_write_total` | Writes left unverified after failures |
+| `db.pool.wait` | Connection wait time indicating saturation |
+| `p95/p99 request latency` | Reveals whether retries push tail latency up |
 
-Giữ số nhãn (metric cardinality) ở mức có kiểm soát: không dùng mỗi `operationId` hoặc `productId` làm **metric tag** vì sẽ tạo lượng time series khổng lồ. Đưa correlation ID vào tracing/log có kiểm soát quyền riêng tư thay vì tag metric.
+Keep metric cardinality bounded: never put per-request `operationId` or `productId` in **metric tags**, which explodes time series. Keep correlation IDs in privacy-controlled traces and logs.
 
-### 18.1. Trace giúp phát hiện nhân attempts
+### 18.1. Traces Expose Multiplicative Attempts
 
 ```text
 HTTP request req-301
@@ -877,14 +877,14 @@ HTTP request req-301
      └─ MongoDB find             [driver attempt 1]
      └─ MongoDB find             [driver attempt 2]
 
-Một request -> tối đa 6 database attempts
+One request -> up to 6 database attempts
 ```
 
-Một số driver không xuất mọi internal retry thành span riêng theo mặc định; có thể cần command listener, tracing integration hoặc counter ở adapter phù hợp. Không suy ra chỉ dựa trên số exception ứng dụng, vì nhiều retry đã được driver xử lý và không thành exception ở service.
+Many drivers omit spans for internal retries by default; wire command listeners, driver tracing hooks, or adapter counters. Never judge solely by application exception counts, because driver-handled retries hide beneath the service layer.
 
-### 18.2. Log an toàn
+### 18.2. Safe Logging
 
-Ví dụ log:
+Sample log entry:
 
 ```json
 {
@@ -897,24 +897,24 @@ Ví dụ log:
 }
 ```
 
-Không log URI chứa credential, password, token, payload có dữ liệu nhạy cảm hay stack trace tràn lan ở mỗi attempt. Có thể log chi tiết cuối cùng với exception chain đủ chẩn đoán, và counter tóm tắt cho các attempt trước.
+Never log credentialed URIs, passwords, tokens, sensitive payloads, or repetitive full stack traces on every attempt. Log diagnostic exception chains cleanly on final failure and emit summary counters for intermediate attempts.
 
-## 19. Kiểm thử retry lồng nhau: đếm số lần thật sự gửi
+## 19. Testing Nested Retries: Count Real Dispatches
 
-### 19.1. Không chỉ test cuối cùng “thành công”
+### 19.1. Do Not Just Assert Final "Success"
 
-Một test nơi lần đầu lỗi, lần sau thành công có thể pass dù hệ đã gọi database 12 lần thay vì hai lần. Phải kiểm tra:
+A test where attempt 1 fails and attempt 2 succeeds can pass even while hitting the database 12 times instead of twice. Verify:
 
-- Số lần gọi port/driver thấp nhất.
-- Tầng nào chủ động retry.
-- Kết quả khi lỗi vĩnh viễn, lỗi tạm thời và timeout không rõ commit.
-- Không lặp side effect ngoài transaction.
-- Hết deadline thì dừng gửi attempt mới.
-- Khi nhiều request cùng lỗi, retry được giới hạn theo capacity.
+- Call counts at the lowest port/driver boundary.
+- Which layer actually performed retries.
+- Behavior on permanent failures, transient errors, and unknown-commit timeouts.
+- Zero repeated side effects outside transactions.
+- Halting new attempts upon deadline expiration.
+- Capacity protection when many requests fail concurrently.
 
-### 19.2. Ví dụ unit test với Spring Retry
+### 19.2. Spring Retry Unit Test Example
 
-Giả sử bean `ProductLookup` được Spring tạo qua proxy như mục 7, adapter giả ném lỗi tạm thời hai lần đầu:
+Assuming `ProductLookup` is proxied by Spring as in Section 7 and a mock port fails twice before succeeding:
 
 ```java
 @Test
@@ -924,9 +924,9 @@ void retriesOnlyTransientReadThreeAttempts() {
     when(port.findRequired("P-101"))
         .thenThrow(new TemporarilyUnavailableException())
         .thenThrow(new TemporarilyUnavailableException())
-        .thenReturn(new Product("P-101", "Áo navy"));
+        .thenReturn(new Product("P-101", "Navy Shirt"));
 
-    // Lấy bean ProductLookup từ Spring test context có @EnableRetry.
+    // Obtain ProductLookup bean from a Spring test context with @EnableRetry.
     Product actual = productLookup.loadFromStore("P-101");
 
     assertEquals("P-101", actual.id());
@@ -934,43 +934,43 @@ void retriesOnlyTransientReadThreeAttempts() {
 }
 ```
 
-Ví dụ là **phần lõi test**, cần xây Spring test context và các lớp dự án. Nó chưa đo internal retry driver. Nếu port giả đại diện một MongoDB driver đã bật retry, kiểm thử này chỉ thấy ba lượt *gọi port*; driver bên dưới có thể phát nhiều lệnh hơn. Cần integration test hoặc listener của driver để xác minh tổng attempts.
+This illustrates the **core test logic** requiring a Spring test context and project types. It does not measure internal driver retries: if the port wraps a retry-enabled MongoDB driver, three *port calls* can trigger far more wire commands. Pair with integration tests and driver command listeners to verify real dispatch counts.
 
-### 19.3. Ma trận test tối thiểu
+### 19.3. Minimum Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Đọc thành công lần đầu | Không retry |
-| Đọc lỗi tạm thời rồi thành công | Chỉ retry theo owner/budget |
-| Validation error | Không retry |
-| `NOT_FOUND` | Không retry theo chính sách lỗi hạ tầng |
-| MongoDB write đã commit nhưng mất ACK | Không tạo ý định ghi mới; đối soát |
-| Redis `INCR` timeout | Không tăng hai lần do automatic app retry |
-| Cassandra LWT `[applied]=false` | Trả conflict, không gửi lại như transient |
-| Neo4j callback tự được driver retry | Spring không nhân thêm attempts ngoài budget |
-| Spring self-invocation | Test cho thấy `@Retryable` có hoạt động không |
-| Outage kéo dài | Breaker/budget giới hạn thêm tải |
-| Nhiều request cùng retry | Jitter/bulkhead ngăn bùng nổ đồng loạt |
-| Broker redeliver cùng event | Consumer idempotent |
-| Deadline hết giữa backoff | Không gửi attempt tiếp |
-| Hủy request Java | Không khẳng định lệnh đã commit được rollback |
+| Read succeeds first try | Zero retries |
+| Read fails transiently then succeeds | Retries solely via designated owner within budget |
+| Validation error | Zero retries |
+| `NOT_FOUND` | Zero infrastructure retries |
+| MongoDB write commits, ACK lost | Never mints a new write intent; reconciles |
+| Redis `INCR` timeout | Never double-increments via automatic app retries |
+| Cassandra LWT `[applied]=false` | Returns conflict; never retried as transient |
+| Neo4j callback retried by driver | Spring does not multiply attempts past budget |
+| Spring self-invocation | Test explicitly verifies whether `@Retryable` triggers |
+| Prolonged outage | Breaker/budget caps extra load |
+| Concurrent retries across callers | Jitter/bulkhead prevents synchronized spikes |
+| Broker redelivers same event | Consumer processes idempotently |
+| Deadline expires mid-backoff | Next attempt never starts |
+| Java request cancelled | Never claims committed server writes rolled back |
 
-### 19.4. Fault injection và lịch sử thực thi
+### 19.4. Fault Injection and Execution Traces
 
-Nên tạo các tình huống:
+Simulate these conditions:
 
-1. Ngắt kết nối **trước khi gửi** command.
-2. Ngắt mạng **sau khi server áp dụng nhưng trước khi client nhận ACK**.
-3. Chuyển primary/leader trong lúc ghi.
-4. Làm chậm database đến khi vượt request deadline.
-5. Cho pool hết connection.
-6. Cho lỗi đến từ bước phụ sau khi bước nguồn đã commit.
+1. Disconnect **before sending** the command.
+2. Drop connection **after server applies but before client receives ACK**.
+3. Switch primary/leader mid-write.
+4. Throttle database latency past the request deadline.
+5. Exhaust the connection pool.
+6. Fail a secondary step after the primary source committed.
 
-Test cần quan sát operation ID, số row/version, transaction log hoặc sổ kết quả. Đặc biệt, test “ngắt ACK sau commit” là cách xác minh ứng dụng biết xử lý **UNKNOWN** thay vì cứ retry.
+Inspect operation IDs, row/version counts, transaction logs, and outcome ledgers. Especially, the "drop ACK post-commit" test proves the application surfaces **UNKNOWN** instead of blindly retrying.
 
-## 20. Cách tái cấu trúc ứng dụng đang có retry chồng lớp
+## 20. Refactoring an Existing App with Overlapping Retries
 
-Giả sử hệ hiện tại dùng:
+Suppose an existing system configures:
 
 ```text
 Gateway retry = 2
@@ -980,101 +980,101 @@ Mongo driver retryWrites = true
 Mongo transaction withTransaction callback retry
 ```
 
-Không sửa bằng cách tìm một dòng `@Retryable` rồi xóa ngay mà chưa hiểu use case. Quy trình:
+Never fix this by blindly deleting a `@Retryable` line without understanding the use case. Follow a structured plan:
 
-1. **Lập bản đồ retry:** liệt kê caller, interceptor, library, driver, broker/job; ghi rõ retry predicate, attempts và thời gian mỗi nơi.
-2. **Phân loại thao tác:** read, idempotent write, conditional write, counter, transaction, multi-store workflow.
-3. **Chọn chủ sở hữu:** driver cho lệnh/transaction mà driver hiểu tốt; application cho workflow theo operation ID; không để mọi tầng lặp cùng một đoạn code.
-4. **Đặt deadline tổng:** phân bổ thời gian từng step, điều chỉnh các timeout để không vượt budget.
-5. **Xác định retry không an toàn:** ghi sau timeout, callback chứa HTTP/email, counter, tạo ID mới trong attempt.
-6. **Đưa idempotency vào business boundary:** request ID cố định, unique constraints, operation result, outbox nếu cần.
-7. **Tối ưu retry có ích:** transient error riêng, max attempts/budget, backoff+jitter, bulkhead.
-8. **Đo trước và sau:** database attempts/request, error rate, p95/p99, unknown writes, tải server.
-9. **Fault-test:** timeout sau commit, failover, redelivery, concurrency cao và rollback/fallback.
-10. **Công bố contract:** client biết khi nào “thất bại chắc chắn”, khi nào “đã commit”, khi nào “đang đối soát”.
+1. **Map all retries:** list callers, interceptors, libraries, drivers, and brokers/jobs; document predicates, attempt counts, and timeouts everywhere.
+2. **Classify operations:** reads, idempotent writes, conditional writes, counters, transactions, multi-store workflows.
+3. **Assign one owner:** let drivers handle low-level commands/transactions they understand; let the application coordinate operation-ID workflows; avoid duplicating loops over identical code.
+4. **Set overall deadlines:** budget each step and align timeouts so total retries stay inside the deadline.
+5. **Identify unsafe retries:** post-timeout writes, callbacks with HTTP/emails, counters, ID generation inside attempts.
+6. **Push idempotency to the business boundary:** stable request IDs, unique constraints, operation ledgers, outboxes as needed.
+7. **Tune beneficial retries:** narrow transient predicates, max attempts/budgets, backoff + jitter, bulkheads.
+8. **Measure before and after:** DB attempts/request, error rates, p95/p99 latency, unknown writes, server load.
+9. **Fault-test:** post-commit timeouts, failovers, redeliveries, high concurrency, and fallbacks.
+10. **Publish the contract:** clients know when something "definitely failed," "committed," or is "reconciling."
 
-Một hệ được thiết kế tốt có thể **không retry** một số thao tác nguy hiểm, nhưng lại **retry hiệu quả** các read/transient errors trong một ngân sách nhỏ.
+A well-engineered system may **forbid retries** on hazardous operations while **retrying efficiently** on safe reads and transient errors within a tight budget.
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-### Bài tập A: tính retry amplification
+### Exercise A: Calculating Retry Amplification
 
-Một request đi qua gateway tối đa 2 attempts, Spring tối đa 4 attempts và driver tối đa 2 attempts. Có 100 request cùng gặp lỗi, mọi tầng chạy đủ lượt.
+A request passes through a gateway with max 2 attempts, Spring with max 4 attempts, and a driver with max 2 attempts. 100 requests hit errors concurrently and every layer exhausts its attempts.
 
-**Câu hỏi:** trần số database attempts và vì sao con số thực tế có thể khác?
+**Question:** What is the theoretical DB attempt ceiling, and why can real counts differ?
 
-**Hướng trả lời:** `100 × 2 × 4 × 2 = 1.600` attempts. Thực tế có thể ít hơn vì mỗi tầng chỉ retry một số lỗi, timeout/deadline chặn sớm, driver retry theo điều kiện và breaker có thể từ chối. Nhưng **cấu hình đủ để tạo nguy cơ tải gấp 16 lần**.
+**Answer guide:** `100 × 2 × 4 × 2 = 1,600` attempts. Actual counts can be lower because each layer filters specific error types, deadlines/timeouts cut retries short, drivers retry conditionally, and circuit breakers may reject early. Still, **the configuration exposes a 16× amplification hazard**.
 
-### Bài tập B: Redis counter timeout
+### Exercise B: Redis Counter Timeout
 
-Hệ tăng lượt mua bằng `INCR sales:P-101`. Driver báo timeout sau khi gửi. Một Spring service có `@Retryable(maxAttempts=3)` gọi lại toàn method.
+A system tracks purchases using `INCR sales:P-101`. The driver reports a post-send timeout. A Spring service with `@Retryable(maxAttempts=3)` re-invokes the entire method.
 
-**Câu hỏi:** vì sao kết quả có thể tăng 2–3 lần? Thiết kế thay thế.
+**Question:** Why can sales jump by 2–3×? Propose an alternative design.
 
-**Hướng trả lời:** server có thể đã tăng nhưng ACK mất. Không retry mù. Dùng event/operation ID ổn định với cơ chế idempotent tăng một lần trong ranh giới nguyên tử phù hợp; hoặc ghi sự kiện vào nguồn bền và tính projection từ event đã dedupe.
+**Answer guide:** The server may have incremented before losing the ACK. Never retry blindly. Track a stable event/operation ID with an atomic once-only increment mechanism, or append events to a durable source and derive projections from deduplicated events.
 
-### Bài tập C: Neo4j và email
+### Exercise C: Neo4j and Email
 
-`executeWrite` callback tạo quan hệ `(User)-[:FOLLOWS]->(Product)` rồi gửi email. Neo4j gặp transient error, callback được chạy lại.
+An `executeWrite` callback creates `(User)-[:FOLLOWS]->(Product)` and sends an email. Neo4j hits a transient error and re-runs the callback.
 
-**Câu hỏi:** email có thể gửi mấy lần và cách sửa?
+**Question:** How many emails could be sent, and how do you fix it?
 
-**Hướng trả lời:** có thể nhiều lần nếu gửi email trước khi transaction cuối thành công. Chỉ ghi thay đổi/ý định sự kiện trong transaction Neo4j nếu kiến trúc hỗ trợ, hoặc dùng outbox/workflow phù hợp, gửi email sau commit với eventId/idempotent consumer. Không phát email trực tiếp trong callback retryable.
+**Answer guide:** Multiple emails if sent before the final transaction commits. Persist the change and event intent inside the Neo4j transaction (or use an outbox/workflow) and deliver the email post-commit via an `eventId`/idempotent consumer. Never send emails directly inside retryable callbacks.
 
-### Bài tập D: Cassandra LWT không applied
+### Exercise D: Cassandra LWT Not Applied
 
-`UPDATE ... IF version=7` trả `[applied]=false`. Spring Retry đang retry mọi kết quả khác `APPLIED`.
+`UPDATE ... IF version=7` returns `[applied]=false`. Spring Retry retries every outcome other than `APPLIED`.
 
-**Câu hỏi:** có nên retry như lỗi tạm thời không?
+**Question:** Should this be retried like a transient failure?
 
-**Hướng trả lời:** không. Đây là conflict theo điều kiện, không phải request timeout; cần tải lại hoặc yêu cầu nghiệp vụ giải quyết xung đột. Retry lại cùng expectedVersion chỉ làm tăng tải.
+**Answer guide:** No. That is a conditional conflict, not a timeout; reload state and resolve the conflict in business logic. Retrying the stale `expectedVersion` only wastes cluster capacity.
 
-### Bài tập E: kiểm thử có đủ không?
+### Exercise E: Is This Test Sufficient?
 
-Test mock một repository đọc, khiến nó lỗi hai lần rồi trả kết quả, kiểm tra `verify(repo,times(3))`. MongoDB driver bên trong được cấu hình retryable reads.
+A test mocks a read repository to fail twice then succeed, asserting `verify(repo, times(3))`. Underneath, the MongoDB driver enables retryable reads.
 
-**Câu hỏi:** test đó đã chứng minh có đúng ba database attempts chưa?
+**Question:** Does this test prove at most three database attempts occurred?
 
-**Hướng trả lời:** chưa. Nó chỉ đo số lần gọi repository; mỗi lượt có thể gồm internal driver retries. Phải kiểm tra driver listener/tracing hoặc tạo integration test với fault injection và đếm attempts phù hợp.
+**Answer guide:** No. It only counts repository method calls; each call may execute internal driver retries. Use driver command listeners/tracing or integration tests with fault injection to count wire attempts.
 
-### Bài tập F: lựa chọn owner
+### Exercise F: Assigning Retry Ownership
 
-Một API cần đọc cache Redis, fallback MongoDB nếu cache lỗi, rồi ghi event “product viewed” vào Cassandra.
+An API reads a Redis cache, falls back to MongoDB on cache error, and writes a "product viewed" event to Cassandra.
 
-**Nhiệm vụ:** chia rõ ba ranh giới công việc; quyết định nơi retry, nơi không retry, nơi cần idempotency; nêu hành vi khi Redis bị outage và khi ghi event Cassandra có kết quả chưa rõ.
+**Task:** Separate the three boundaries; specify where to retry, where not to retry, and where idempotency is needed; describe behavior when Redis is down and when Cassandra event writes end with unknown status.
 
-**Hướng trả lời:** đọc Redis có timeout ngắn và fallback; giới hạn số request fallback vào MongoDB, tránh cache stampede. Không retry toàn API chỉ vì event Cassandra lỗi sau khi response đã có dữ liệu. Ghi event có `eventId` ổn định, dùng queue/outbox hoặc workflow bền phù hợp, dedupe khi tiêu thụ, giữ trạng thái `UNKNOWN` khi không rõ event đã ghi. Chọn retry owner riêng cho từng bước và ngân sách tổng rõ ràng.
+**Answer guide:** Redis reads use a short timeout and fallback; cap fallback concurrency to MongoDB to prevent cache stampedes. Never retry the entire API just because Cassandra event logging fails after data was already read. Give Cassandra events a stable `eventId`, buffer through a durable queue/outbox/workflow as needed, deduplicate on consumption, and treat unconfirmed event writes as `UNKNOWN`. Assign distinct retry owners per step under a unified total budget.
 
-## 22. Checklist review pull request có retry
+## 22. Pull Request Review Checklist for Retries
 
-Trước khi merge, hãy trả lời:
+Before merging, verify:
 
-1. Lớp này **đang retry ở đâu**: gateway, Spring, custom code, driver, broker hay job?
-2. Mỗi cơ chế retry **cùng một lệnh** hay một phạm vi lớn hơn?
-3. Tầng nào là **owner chính** cho thao tác và tại sao?
-4. `maxAttempts` đã bao gồm attempt đầu chưa, tổng attempts tối đa là bao nhiêu?
-5. Có **deadline tổng** và per-attempt timeout không?
-6. Chỉ retry lỗi tạm thời phù hợp, không retry validation, auth, conflict, NOT_FOUND thông thường chứ?
-7. Thao tác thực sự **idempotent**, hay có operation ID và sổ kết quả để nhận diện attempt trùng?
-8. Nếu server **đã commit nhưng ACK mất**, ứng dụng có trả `UNKNOWN` và đối soát thay vì tạo ý định mới không?
-9. Callback MongoDB/Neo4j transaction có side effect ngoài database không?
-10. Retry có gọi lại toàn bộ workflow nhiều kho sau một bước đã commit không?
-11. Spring `@Retryable` có đi qua proxy đúng cách và có tương tác rõ với `@Transactional` không?
-12. Có kiểm soát bulkhead, circuit breaker, backoff+jitter và retry budget để giảm storm không?
-13. Có **metric attempts/request** theo tầng owner và trace liên kết operation ID không?
-14. Test đã đếm driver/database attempts thực tế, thử outage, failover, timeout sau commit và consumer redelivery chưa?
-15. Đã kiểm tra chính sách theo **phiên bản driver và deployment topology** đang chạy chưa?
+1. **Where do retries live** in this change: gateway, Spring, custom code, driver, broker, or job?
+2. Does each layer retry **one command** or a broader scope?
+3. Which layer is the **primary owner** for this operation and why?
+4. Does `maxAttempts` include the initial attempt, and what is the worst-case aggregate attempt count?
+5. Are **overall deadlines** and per-attempt timeouts enforced?
+6. Do retries target only eligible transient faults—excluding validation, auth, conflicts, and normal `NOT_FOUND`?
+7. Is the operation truly **idempotent**, or backed by an operation ID and outcome ledger to detect duplicates?
+8. If the server **commits yet the ACK drops**, does the app return `UNKNOWN` and reconcile instead of creating a new intent?
+9. Are MongoDB/Neo4j transaction callbacks free of external side effects?
+10. Can retries replay a multi-store workflow after one step already committed?
+11. Does Spring `@Retryable` go through a proxy properly, and is its interaction with `@Transactional` verified?
+12. Are bulkheads, circuit breakers, backoff + jitter, and retry budgets preventing storms?
+13. Do metrics track **attempts per request** by retry owner, and do traces correlate operation IDs?
+14. Do tests count physical driver/DB attempts and cover outages, failovers, post-commit timeouts, and consumer redelivery?
+15. Have policies been verified against the exact **driver versions and deployment topology** in production?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Retry nhiều tầng có thể nhân số request xuống database.** Một số lần thử lại nhỏ ở gateway, Spring và driver có thể tạo hàng chục database attempts cho một nghiệp vụ.
-- **Spring không mặc định retry mọi lỗi.** Phải bật/cấu hình Spring Retry, Resilience4j hay cơ chế riêng; `@Transactional` và exception translation không phải retry.
-- **Chọn retry owner cho từng đơn vị công việc**, xác định rõ khi nào driver xử lý, khi nào application cần idempotency/đối soát và khi nào không nên retry.
-- **Retry phải xét cả loại lỗi lẫn tính an toàn thực thi lại.** Đọc idempotent khác với `INCR`, thanh toán, gửi email và transaction có side effect ngoài kho.
-- **MongoDB** có retryable reads/writes và retry transaction callback theo điều kiện; không cộng thêm retry Spring vô hạn bên ngoài.
-- **Redis/Lettuce** reconnect không chứng minh command chưa chạy; xử lý uncertainty khi timeout, nhất là counter, queue, Lua và transaction.
-- **Cassandra** có RetryPolicy gắn với consistency/idempotence; LWT `[applied]=false` là conflict, không phải lỗi transient để retry.
-- **Neo4j** managed transaction functions có thể chạy callback nhiều lần; không đặt email/thanh toán bên ngoài trong callback.
-- **Ghi timeout có thể đã commit.** Dùng operation ID ổn định, idempotency, version và sổ kết quả để đối soát, không biến mọi timeout thành thất bại chắc chắn.
-- **Deadline, backoff+jitter, circuit breaker, bulkhead và retry budget** giới hạn tác động của sự cố; cần quan sát attempts thực sự, không chỉ số exception.
-- **Không retry mù cả một workflow đa kho sau khi một bước đã commit.** Outbox, consumer idempotent và orchestration theo step giúp xử lý lỗi cục bộ, tránh ghi trùng nguồn.
+- **Multi-layer retries multiply database traffic.** Small retry counts at gateway, Spring, and driver layers stack into dozens of DB attempts per user action.
+- **Spring does not retry every error automatically.** Retries appear only when Spring Retry, Resilience4j, or custom mechanisms are configured; `@Transactional` and exception translation are not retries.
+- **Assign one retry owner per unit of work**, specifying when drivers handle faults, when apps require idempotency/reconciliation, and when retries are forbidden.
+- **Retries must evaluate both fault type and re-execution safety.** Idempotent reads differ sharply from `INCR`, payments, emails, and transactions with external side effects.
+- **MongoDB** offers conditional retryable reads/writes and transaction callback retries; avoid piling unbounded Spring retries on top.
+- **Redis/Lettuce** reconnections do not prove commands didn't run; handle timeout uncertainty carefully for counters, queues, Lua, and transactions.
+- **Cassandra** pairs `RetryPolicy` with consistency and statement idempotence; LWT `[applied]=false` is a conflict, not a transient error.
+- **Neo4j** managed transaction functions can re-run callbacks repeatedly; keep emails and payments outside callbacks.
+- **Timed-out writes may have committed.** Use stable operation IDs, idempotency, versions, and outcome ledgers to reconcile rather than turning timeouts into definite failures.
+- **Deadlines, backoff + jitter, circuit breakers, bulkheads, and retry budgets** bound blast radius; observe actual physical attempts rather than just counting exceptions.
+- **Never blindly retry a multi-store workflow once a step commits.** Outboxes, idempotent consumers, and step-level orchestration handle local failures without duplicating source writes.

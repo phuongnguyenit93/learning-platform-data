@@ -1,100 +1,100 @@
-# Giảm chức năng có kiểm soát và điều kiện trả dữ liệu rút gọn
+# Graceful degradation and conditions for returning reduced data
 
-## 1. Bối cảnh: không phải mọi dependency đều quan trọng như nhau
+## 1. Context: not every dependency is equally critical
 
-Trong module **INTEGRATION_API_REST**, API cần có URI, phương thức HTTP, mã trạng thái, hợp đồng dữ liệu, cache, xác thực và phân quyền rõ ràng. Tuy nhiên, một endpoint có thể tổng hợp dữ liệu từ nhiều dịch vụ: khi **một nguồn phụ bị lỗi**, có nhất thiết phải làm hỏng toàn bộ response?
+In the **INTEGRATION_API_REST** module, APIs need clear URIs, HTTP methods, status codes, data contracts, caching, authentication, and authorization. Yet an endpoint often aggregates data from multiple services: when **a secondary source fails**, must it break the entire response?
 
-Ví dụ **GET /api/v1/products/{id}/overview** trên hệ thống thương mại điện tử:
+Consider **GET /api/v1/products/{id}/overview** in an e-commerce system:
 
-- **Product Core**: ID, tên, giá đang có hiệu lực, tiền tệ, khả năng hiển thị trong tenant.
-- **Ratings Service**: điểm đánh giá trung bình và số lượt đánh giá.
-- **Recommendation Service**: các sản phẩm gợi ý dựa trên hành vi.
-- **Inventory Service**: tồn kho dùng để xác nhận đặt hàng, không phải nguồn dữ liệu có thể giả định tùy ý.
+- **Product Core**: ID, name, active price, currency, tenant visibility.
+- **Ratings Service**: average rating and review count.
+- **Recommendation Service**: behavior-based product suggestions.
+- **Inventory Service**: stock counts used to confirm orders, not something that can be guessed arbitrarily.
 
-Nếu Ratings hoặc Recommendation quá tải, UI vẫn có thể hiển thị **tên và giá được xác thực** nhưng ẩn điểm đánh giá/gợi ý. Đó là **giảm chức năng có kiểm soát** (*graceful degradation*). Ngược lại, nếu không thể xác định giá chính xác hoặc quyền xem sản phẩm, trả một giá đoán, giá cũ không được phép hoặc bỏ qua kiểm quyền là **sai ngữ nghĩa và nguy hiểm**.
+If Ratings or Recommendation is overloaded, the UI can still show the **verified name and price** while hiding ratings/recommendations. That is **graceful degradation**. Conversely, if the system cannot verify the real price or product visibility permissions, returning a guessed price, unauthorized stale prices, or skipping permission checks is **semantically wrong and dangerous**.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân loại **dữ liệu bắt buộc, dữ liệu tùy chọn, dữ liệu được phép stale và dữ liệu không được fallback** theo từng operation.
-2. Thiết kế điều kiện trả bản **FULL**, **REDUCED**, **STALE** hoặc **UNAVAILABLE** mà không nhập nhằng lỗi với kết quả rỗng hợp lệ.
-3. Chọn HTTP status, JSON metadata, header, cache policy và OpenAPI 3.1 đúng hợp đồng.
-4. Đặt timeout, circuit breaker, bulkhead, retry budget và feature flag tại đúng dependency.
-5. Viết ví dụ Java/Spring giữ authentication/authorization và core data nhất quán khi dependency tùy chọn bị lỗi.
-6. Kiểm thử hành vi degraded, dữ liệu cũ, race, mất quyền, cache isolation và hiệu ứng lên UI/client.
+1. Classify **required data, optional data, staleness-permitted data, and non-fallback data** per operation.
+2. Design conditions for returning **FULL**, **REDUCED**, **STALE**, or **UNAVAILABLE** without confusing errors with legitimate empty results.
+3. Choose contract-compliant HTTP statuses, JSON metadata, headers, cache policies, and OpenAPI 3.1 schemas.
+4. Place timeouts, circuit breakers, bulkheads, retry budgets, and feature flags on the right dependencies.
+5. Write Java/Spring examples that keep authentication/authorization and core data consistent when optional dependencies fail.
+6. Test degraded behavior, stale data, races, revoked permissions, cache isolation, and UI/client impact.
 
-**Luận điểm chính:** chỉ trả response rút gọn nếu **các bất biến bắt buộc vẫn đúng**, các phần bị thiếu đã được đánh dấu theo hợp đồng, và client được thiết kế để dùng phiên bản rút gọn an toàn.
+**Core thesis:** return a reduced response only when **all mandatory invariants still hold**, missing parts are explicitly flagged per contract, and clients are built to handle the reduced variant safely.
 
-## 2. Phân biệt graceful degradation, fallback và fail-closed
+## 2. Distinguishing graceful degradation, fallback, and fail-closed
 
-| Khái niệm | Nghĩa trong REST API | Ví dụ |
+| Concept | Meaning in REST APIs | Example |
 | --- | --- | --- |
-| **FULL** | Mọi phần bắt buộc và tùy chọn trong hợp đồng đã có dữ liệu/hành vi hoàn chỉnh | Product + ratings + recommendations |
-| **REDUCED** | Giữ dữ liệu bắt buộc, bỏ một số khả năng tùy chọn có thông báo | Product + giá đúng, không có recommendations |
-| **STALE** | Dùng bản đã lưu trước đó theo chính sách độ cũ cho phép, có dấu thời gian nguồn | Ratings cache 2 phút trước, trong giới hạn 5 phút |
-| **FALLBACK** | Cơ chế thay thế một nguồn lỗi bằng dữ liệu/hành vi dự phòng được định nghĩa | Ratings từ cache thay vì service hiện tại |
-| **FAIL CLOSED** | Khi không xác định được điều kiện an toàn/bắt buộc thì **từ chối** thay vì giả định được phép | Không xác định quyền truy cập → không trả product |
-| **UNAVAILABLE** | Không thể đáp ứng mức tối thiểu hợp đồng; trả lỗi phù hợp | Product Core không sẵn sàng → 503 |
-| **PARTIAL SUCCESS** | Một nhóm thao tác độc lập có kết quả khác nhau | Batch cập nhật từng item; không đồng nghĩa với REDUCED representation |
+| **FULL** | All required and optional sections in the contract succeeded completely | Product + ratings + recommendations |
+| **REDUCED** | Preserves required data, omits certain optional capabilities with notice | Product + accurate price, no recommendations |
+| **STALE** | Serves previously stored data within an allowed age policy, with source timestamp | Cached ratings from 2 min ago, within a 5-min limit |
+| **FALLBACK** | Mechanism substituting a failing source with defined backup data/behavior | Ratings from cache instead of live service |
+| **FAIL CLOSED** | When mandatory/safety conditions cannot be verified, **reject** rather than assuming allowed | Cannot verify access permission → do not return product |
+| **UNAVAILABLE** | Cannot meet the contract's minimum viable representation; return error | Product Core down → 503 |
+| **PARTIAL SUCCESS** | Independent operations in a group yield mixed outcomes | Batch item updates; not the same as a REDUCED representation |
 
-**Điểm tinh tế:** có thể có response vừa **REDUCED** (thiếu recommendations) vừa có ratings **STALE**. Nên mô hình hóa **completeness** và **freshness** độc lập; không nhét mọi tình huống vào một boolean duy nhất.
+**Subtlety:** a response can be both **REDUCED** (missing recommendations) and contain **STALE** ratings. Model **completeness** and **freshness** independently rather than cramming everything into a single boolean.
 
-Đối với dữ liệu tùy chọn, **mảng trống hợp lệ** khác **không tải được mảng**:
+For optional lists, a **valid empty array** differs from **failed to load array**:
 
 ~~~json
 {"recommendations":[]}
 ~~~
 
-Có thể có nghĩa hệ thống đã tính toán và tìm thấy **0** gợi ý. Nếu dependency đang down, trả cùng một mảng trống **không có dấu hiệu** sẽ khiến client hiểu sai rằng phép tính đã hoàn tất. Cần ghi rõ omitted/unavailable trong payload hoặc trạng thái riêng của section.
+This can mean the engine ran and found **0** suggestions. If the dependency is down, returning the same empty array **without signaling degradation** misleads clients into believing computation finished. Explicitly signal omitted/unavailable sections in payload metadata.
 
-## 3. Quyết định cái gì được suy giảm theo ngữ nghĩa nghiệp vụ
+## 3. Deciding what may degrade by business semantics
 
-Không thể gắn nhãn một dependency là "optional" chung cho mọi endpoint. **Cùng một dữ liệu có thể là tùy chọn ở trang chi tiết, nhưng bắt buộc trong thao tác khác.**
+You cannot label a dependency “optional” globally across every endpoint. **The same data can be optional on a detail page yet mandatory in another operation.**
 
-| Thao tác | Bắt buộc | Có thể rút gọn? | Khi thiếu phần bắt buộc |
+| Operation | Mandatory | Can degrade? | When mandatory data is missing |
 | --- | --- | --- | --- |
-| **GET /products/{id}/overview** | ID, tên, giá/currency được phép công bố, quyền xem | Ratings, recommendations | 503 hoặc lỗi xác thực/quyền/tồn tại đúng nguyên nhân |
-| **GET /products/{id}/recommendations** | Kết quả recommendation là nội dung chính | Không giả mảng rỗng vì service down | 503 hoặc status được contract quy định |
-| **POST /orders** | Giá/thuế/tồn kho xác nhận, idempotency, quyền đặt, payment rules | Có thể bỏ theo dõi/phân tích không thiết yếu | Không tạo order bằng giá/tồn kho giả |
-| **GET /orders/{id}** | Owner/tenant ACL và trạng thái đơn hàng đúng | Hình minh họa/gợi ý kèm theo nếu có contract | 401/403/404 hoặc 503; không bypass ACL |
-| **GET /dashboard** | Scope/tenant và metrics cốt lõi được định nghĩa | Charts phụ nếu ghi rõ thiếu | 200 reduced hoặc lỗi theo yêu cầu mức đầy đủ |
-| **POST /refunds** | Quyền hoàn tiền, số tiền, trạng thái giao dịch | Telemetry/marketing events không ảnh hưởng commit | Fail-closed, không giả lập thành công |
+| **GET /products/{id}/overview** | ID, name, publishable price/currency, read permission | Ratings, recommendations | 503 or exact auth/permission/not-found error |
+| **GET /products/{id}/recommendations** | Recommendation results are the primary content | Never fake `[]` when service is down | 503 or contract-defined status |
+| **POST /orders** | Verified price/tax/stock, idempotency, order permission, payment rules | Non-essential analytics/tracking | Never create orders with fake prices or stock |
+| **GET /orders/{id}** | Owner/tenant ACL and accurate order state | Auxiliary graphics/suggestions if contracted | 401/403/404 or 503; never bypass ACL |
+| **GET /dashboard** | Scope/tenant and defined core metrics | Secondary charts if flagged missing | 200 reduced or error if full fidelity is required |
+| **POST /refunds** | Refund permission, amount, transaction state | Telemetry/marketing events unrelated to commit | Fail-closed; never simulate success |
 
-**Nguyên tắc phân loại:**
+**Classification rules:**
 
-1. **Cốt lõi** là dữ liệu thiếu sẽ làm response sai lời hứa nghiệp vụ, sai pháp lý, sai tài chính hoặc gây quyết định nguy hiểm.
-2. **Tùy chọn** chỉ khi omission không làm client hiểu sai trạng thái tài nguyên và đã được document.
-3. **Stale** chỉ khi có ngưỡng độ cũ, xuất xứ, kiểm quyền đọc hiện tại và cơ chế invalidate phù hợp.
-4. **Security-critical** (JWT, tenant scope, ACL, consent, policy rules, kiểm soát giá/thanh toán) **không được thay bằng "allow" khi lỗi**.
-5. **Write side effects** cần xem tính nhất quán và idempotency riêng; degraded read không tự cho phép degraded write.
+1. **Core** data is anything whose absence would violate business promises, legal/financial accuracy, or safety decisions.
+2. **Optional** applies only when omission does not mislead the client about resource state and is documented.
+3. **Stale** applies only with explicit max age, provenance, current read-permission checks, and proper invalidation.
+4. **Security-critical** checks (JWT, tenant scope, ACL, consent, policy rules, price/payment validation) **must never fail open to “allow.”**
+5. **Write side effects** require separate consistency and idempotency guarantees; degraded reads do not justify degraded writes.
 
-### 3.1. Ma trận quyết định trước khi bật fallback
+### 3.1. Pre-fallback decision matrix
 
-| Câu hỏi | Nếu "không" |
+| Question | If “no” |
 | --- | --- |
-| Mọi dữ liệu **bắt buộc** đã được lấy và validate? | Không trả representation rút gọn; lỗi |
-| Authentication, tenant và object-level authorization còn hợp lệ? | Trả 401/403/404, không fallback |
-| Phần bị thiếu thực sự nằm trong **allowlist optional** của operation? | Không được bỏ phần đó |
-| Client/hợp đồng có định nghĩa cách hiển thị/tiêu thụ khi thiếu? | Không trả REDUCED âm thầm |
-| Nếu dùng cache, dữ liệu cũ trong giới hạn **staleness + scope**? | Không dùng cache đó |
-| Đã giới hạn timeout, tải chờ và fallback cascade? | Fail fast hoặc bảo vệ tài nguyên trước khi mở |
-| Có metric, alert, kill switch và test khả năng trở lại FULL? | Chưa nên bật trong production |
+| Is all **mandatory** data fetched and validated? | Do not return reduced representation; error out |
+| Are authentication, tenant, and object-level authorization still valid? | Return 401/403/404; no fallback |
+| Is the missing section genuinely in the operation's **optional allowlist**? | Cannot omit that section |
+| Does the client/contract define how to consume/render when missing? | Do not silently return REDUCED |
+| If cached, is data within **staleness + scope** bounds? | Do not use that cache entry |
+| Are timeouts, pending load, and fallback cascades bounded? | Fail fast or protect resources before enabling |
+| Are metrics, alerts, kill switch, and FULL-recovery tests in place? | Not ready for production |
 
-**Degrade là chính sách sản phẩm có điều kiện**, không phải một đoạn catch Exception nhằm giấu lỗi lập trình.
+**Degradation is a conditional product policy**, not a catch-all `Exception` block hiding bugs.
 
-## 4. Thiết kế contract FULL và REDUCED rõ ràng
+## 4. Designing explicit FULL and REDUCED contracts
 
-Tài nguyên minh họa có core bắt buộc:
+The illustrative resource has mandatory core fields:
 
 ~~~json
 {
   "id": "11111111-1111-4111-8111-111111111111",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "priceMinor": 2590000,
   "currency": "VND"
 }
 ~~~
 
-Khi đủ các nguồn, response:
+When all sources succeed:
 
 ~~~http
 GET /api/v1/products/11111111-1111-4111-8111-111111111111/overview HTTP/1.1
@@ -110,7 +110,7 @@ Cache-Control: private, no-store
 {
   "product": {
     "id": "11111111-1111-4111-8111-111111111111",
-    "name": "Bàn phím cơ",
+    "name": "Mechanical Keyboard",
     "priceMinor": 2590000,
     "currency": "VND"
   },
@@ -128,7 +128,7 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Nếu recommendation service timeout nhưng core/ratings hợp lệ:
+If the recommendation service times out while core and ratings are valid:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -138,7 +138,7 @@ Cache-Control: private, no-store
 {
   "product": {
     "id": "11111111-1111-4111-8111-111111111111",
-    "name": "Bàn phím cơ",
+    "name": "Mechanical Keyboard",
     "priceMinor": 2590000,
     "currency": "VND"
   },
@@ -157,52 +157,52 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- **200 OK** hợp lý vì representation đáp ứng **mức tối thiểu** của endpoint và contract cho phép omission tùy chọn.
-- **recommendations: null + omittedSections** diễn tả không có kết quả vì nguồn tùy chọn không khả dụng, khác **[]** khi đã tính toán nhưng không có gợi ý.
-- **reasonCodes** là mã ổn định, không tiết lộ hostname, stack trace, topology, quyền/tenant khác.
-- **ratings.asOf** nói thời điểm nguồn đánh giá, không phải thời điểm response được tạo; nếu ratings cũ hơn ngưỡng theo policy thì hoặc đánh dấu STALE hợp lệ, hoặc omit.
-- Client phải được lập trình để hiển thị "Tạm ẩn gợi ý" hoặc bỏ widget, **không** biến null thành "không có đề xuất" như dữ kiện nghiệp vụ.
+- **200 OK** is valid because the representation meets the endpoint's **minimum contract** and permits omitting optional fields.
+- **recommendations: null + omittedSections** means no result due to an unavailable optional source, distinct from **[]** meaning zero recommendations were computed.
+- **reasonCodes** are stable enums revealing no hostnames, stack traces, topology, or other tenants' permissions.
+- **ratings.asOf** states the rating source's timestamp, not when the overview response was built; if ratings exceed max staleness under policy, either flag valid STALE or omit.
+- Clients must render “Suggestions temporarily hidden” or omit the widget—**never** treat null as “zero suggestions exist” as a business fact.
 
-**Không loại bỏ dữ liệu bắt buộc khỏi JSON và vẫn khai báo FULL.** Nếu product price không lấy được, cần trả error, không để priceMinor = 0 hoặc currency = null để khách hàng hiểu nhầm miễn phí.
+**Never omit mandatory fields from JSON while still reporting FULL.** If product price cannot be retrieved, return an error—never set `priceMinor = 0` or `currency = null` misleading customers into thinking it is free.
 
-### 4.1. Chế độ tiêu thụ linh hoạt và yêu cầu đầy đủ
+### 4.1. Flexible consumption mode vs. strict full requirement
 
-Một API có thể định nghĩa:
+An API may define:
 
 ~~~http
 GET /api/v1/products/{id}/overview?completeness=flexible
 GET /api/v1/products/{id}/overview?completeness=full
 ~~~
 
-- **flexible**: cho phép thiếu sections nằm trong allowlist; server trả FULL hoặc REDUCED và chỉ rõ tình trạng.
-- **full**: client cần toàn bộ sections theo contract; nếu không đáp ứng thì **không trả 200 reduced**, mà trả 503/504 hoặc status được quy định, kèm Problem Details.
-- **Giá trị không hợp lệ**: 400 với mã lỗi phù hợp.
-- Query parameter làm các variant có URI khác nhau; nếu dùng header cho chế độ, phải khai báo **Vary** đúng khi response cacheable.
+- **flexible**: allows omitting allowlisted sections; server returns FULL or REDUCED with explicit status metadata.
+- **full**: client requires every contracted section; if any is unavailable, **never return 200 reduced**, instead return 503/504 or defined error status with Problem Details.
+- **Invalid value**: 400 with an appropriate error code.
+- Query parameters produce distinct URIs per variant; if using a header to select mode, include it in **Vary** whenever responses are cacheable.
 
-Có thể dùng **Prefer: return=minimal** của RFC 7240 nếu mục tiêu là yêu cầu representation ngắn gọn, và **Preference-Applied: return=minimal** khi chấp nhận. Tuy nhiên **return=minimal không có nghĩa chuẩn rằng server được phép bỏ dữ liệu tùy chọn vì dependency lỗi**. Hai khái niệm tối ưu payload và suy giảm do lỗi cần được ghi rõ trong contract riêng; không suy diễn preference thay nghĩa FULL/REDUCED.
+You can use RFC 7240 **`Prefer: return=minimal`** when requesting compact representations and **`Preference-Applied: return=minimal`** when honored. However, **`return=minimal` does not mean the server may drop optional sections because a dependency failed**. Keep payload optimization separate from failure-induced degradation in contracts rather than conflating `Prefer` with FULL/REDUCED.
 
-## 5. HTTP status: không dùng 206 cho JSON thiếu một số section
+## 5. HTTP status: never use 206 for JSON missing sections
 
-| Tình huống | HTTP status | Lý do |
+| Situation | HTTP status | Rationale |
 | --- | --- | --- |
-| Core chính xác, optional thiếu được phép | **200 OK** | Representation hợp lệ nhưng metadata thông báo REDUCED |
-| Core chính xác, optional từ cache trong policy | **200 OK** | Có thể là FULL + staleSections hoặc REDUCED tùy section thiếu |
-| Core không khả dụng, không có fallback được duyệt | **503 Service Unavailable** | Không đáp ứng mức tối thiểu |
-| Request qua gateway chờ upstream quá hạn | **504 Gateway Timeout** | Phù hợp khi gateway thực sự timeout |
-| Client yêu cầu completeness=full nhưng optional lỗi | **503** theo contract | Không âm thầm trả REDUCED cho client yêu cầu FULL |
-| Không có tài nguyên trong scope | **404 Not Found** | Không biến mất quyền/tồn tại thành degraded |
-| Thiếu JWT/permission | **401/403** (hoặc 404 che tồn tại) | Fail-closed |
-| Dữ liệu input không hợp lệ | **400/422** theo contract | Không dùng fallback để che input sai |
-| Job async được tiếp nhận | **202 Accepted** | Chưa có representation cuối |
-| Batch item có kết quả riêng | **200** với per-item outcomes | Không dùng mã response tùy tiện cho aggregation |
+| Core accurate, allowed optional missing | **200 OK** | Valid representation with metadata indicating REDUCED |
+| Core accurate, optional from policy-compliant cache | **200 OK** | Either FULL + `staleSections` or REDUCED depending on missing parts |
+| Core unavailable, no approved fallback | **503 Service Unavailable** | Fails minimum viable contract |
+| Gateway request timed out waiting on upstream | **504 Gateway Timeout** | Appropriate when gateway genuinely timed out |
+| Client requested `completeness=full` and optional failed | **503** per contract | Never silently return REDUCED when FULL was required |
+| Resource not in scope | **404 Not Found** | Do not turn missing permissions/resources into degraded |
+| Missing JWT/permission | **401/403** (or 404 to hide existence) | Fail-closed |
+| Invalid input data | **400/422** per contract | Do not mask bad input with fallback |
+| Async job accepted | **202 Accepted** | Final representation does not exist yet |
+| Batch with per-item outcomes | **200** with per-item results | Do not invent arbitrary aggregation statuses |
 
-**HTTP 206 Partial Content dành cho một phần representation được truyền theo semantics HTTP Range**, cùng các quy tắc như **Content-Range** hoặc multipart/byteranges; **không dành cho JSON bị thiếu trường recommendation hoặc ratings**. Gắn 206 vào response rút gọn có thể phá range/cache/client semantics.
+**HTTP 206 Partial Content is reserved for partial representations delivered under HTTP Range semantics**, paired with headers like **Content-Range** or `multipart/byteranges`; **it is not for JSON missing recommendation or rating fields**. Returning 206 on reduced JSON breaks range caches and HTTP client semantics.
 
-**207 Multi-Status** đến từ WebDAV và không phải mã chuẩn chung cho việc trả JSON overview thiếu tính năng. **202 Accepted** chỉ phù hợp khi request đã nhận để xử lý bất đồng bộ, không thay 200 REDUCED.
+**207 Multi-Status** comes from WebDAV and is not a standard code for returning partial JSON overviews. **202 Accepted** fits deferred async processing, not 200 REDUCED.
 
-Nếu API trả lỗi vì không thể cung cấp core:
+When the API fails because it cannot provide core data:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -218,73 +218,73 @@ Retry-After: 5
 }
 ~~~
 
-**Retry-After** chỉ nên xuất hiện khi có chỉ dẫn retry có cơ sở, không hứa thời gian phục hồi chính xác. 503 không phải lúc nào cũng cần Retry-After. Bên cạnh đó, **lỗi authn/authz phải được kiểm trước khi gọi optional dependencies**, tránh chuyển 403 thành 200 kèm dữ liệu rút gọn.
+Include **Retry-After** only when grounded in retry guidance, without promising exact recovery times. Not every 503 needs `Retry-After`. Moreover, **authn/authz checks must run before calling optional dependencies**, preventing a 403 from turning into a 200 with reduced data.
 
-## 6. Freshness: khi nào được dùng dữ liệu cũ?
+## 6. Freshness: when is stale data acceptable?
 
-Fallback thường gặp là **stale-while-error ở tầng application**. Không đồng nghĩa với **stale-if-error** của HTTP cache (RFC 5861) hay cơ chế CDN: mỗi tầng có điều kiện, cache key và phạm vi xác thực khác nhau.
+A common fallback is **application-layer stale-while-error**. It is not identical to HTTP cache **`stale-if-error`** (RFC 5861) or CDN behavior: each layer differs in conditions, cache keys, and authorization scope.
 
-Ví dụ một chính sách **minh họa**, cần được chủ sản phẩm xác nhận:
+An **illustrative policy** requiring product-owner approval:
 
-| Data | Stale tối đa | Quy tắc |
+| Data | Max staleness | Rules |
 | --- | ---: | --- |
-| Tên/hình ảnh catalog công khai | 5 phút tùy use case | Chỉ nếu đúng tenant/visibility và không bị gỡ |
-| Điểm đánh giá | 10 phút | asOf rõ; không giả rating 0 |
-| Recommendations cá nhân | 2 phút | Chỉ cùng user/tenant/consent/policy version; cân nhắc bỏ hẳn |
-| Giá hiện hành | **Không stale** trong operation yêu cầu giá tức thời | Lỗi nếu không có nguồn được ủy quyền |
-| Tồn kho để đặt hàng | **Không stale** | Không xác nhận giữ hàng dựa trên snapshot cũ |
-| Quyền truy cập/consent/tenant scope | **Không stale theo kiểu allow-all** | Kiểm quyền hiện tại, fail-closed |
+| Public catalog name/images | 5 minutes per use case | Only if tenant/visibility matches and item wasn't unpublished |
+| Rating score | 10 minutes | Explicit `asOf`; never fabricate 0 rating |
+| Personalized recommendations | 2 minutes | Same user/tenant/consent/policy version only; consider omitting instead |
+| Active price | **No stale** in operations requiring live pricing | Error if authorized source is unavailable |
+| Checkout inventory | **No stale** | Never confirm holds from stale snapshots |
+| Permissions/consent/tenant scope | **Never stale fail-open** | Verify current permissions; fail-closed |
 
-Khi dùng cache:
+When reading from cache:
 
-1. Key theo **tenant, resource, user/permission/consent context, projection/version** và các tham số ảnh hưởng; không dùng chỉ productId khi có dữ liệu riêng tư.
-2. Chỉ đọc cached value **sau khi xác thực và phân quyền hiện tại**, không dựa vào quyền lúc cache được tạo.
-3. Xác nhận **age** không vượt mức cho phép, có timestamp từ nguồn đáng tin; nếu timestamp mất thì không được tự coi fresh.
-4. Phân biệt dữ liệu **stale nhưng được phép dùng** với **missing, corrupted, revoked hoặc invalid**.
-5. Trả **asOf**/staleSections, không giả giá trị mới.
-6. Kiểm invalidate khi xóa sản phẩm, rút consent, thay ACL, đổi giá hoặc chuyển tenant.
+1. Key by **tenant, resource, user/permission/consent context, projection/version**, and relevant parameters—never `productId` alone for private data.
+2. Read cached values **only after current authentication and authorization**, never relying on permissions from cache-write time.
+3. Verify **age** stays within budget using a trusted source timestamp; if missing, never assume fresh.
+4. Distinguish **allowed-stale** data from **missing, corrupted, revoked, or invalid** entries.
+5. Return **`asOf`/`staleSections`**, never pretending stale values are live.
+6. Invalidate on product deletion, consent revocation, ACL changes, price updates, or tenant transfers.
 
-Khi cache data đã được ủy quyền hết hạn, **hệ thống phải bỏ section hoặc trả lỗi**, không kéo dài TTL vô hạn chỉ để tăng availability. Các response riêng tư có thể dùng **Cache-Control: private, no-store** và vẫn dùng application-side cache có kiểm soát; HTTP cache directive không tự mô tả policy Redis nội bộ.
+Once authorized cached data expires, **omit the section or fail**, rather than stretching TTLs endlessly to inflate availability. Private responses can carry **`Cache-Control: private, no-store`** while still using controlled application-side caches; HTTP cache headers do not dictate internal Redis policies.
 
-## 7. Thứ tự quyết định degrade: xác thực trước, fallback sau
+## 7. Degradation decision order: authorize first, fallback second
 
 ~~~mermaid
 flowchart TD
-    R[Request GET overview] --> V[Validate input + authenticate]
+    R[GET overview request] --> V[Validate input + authenticate]
     V --> A{Authorize tenant + product?}
-    A -- Không --> E[401 / 403 / 404]
-    A -- Có --> C[Load required core within deadline]
-    C --> D{Core valid, current and complete?}
-    D -- Không --> U[503 or permitted error]
-    D -- Có --> O[Fetch optional sources with budgets]
-    O --> F{Every optional source successful?}
-    F -- Có --> FULL[200 FULL]
-    F -- Không --> P{Optional failure and fallback policy allowed?}
-    P -- Có --> S[Use bounded stale or omit optional]
+    A -- No --> E[401 / 403 / 404]
+    A -- Yes --> C[Load required core within deadline]
+    C --> D{Core valid, current, and complete?}
+    D -- No --> U[503 or permitted error]
+    D -- Yes --> O[Fetch optional sources with budgets]
+    O --> F{Every optional source succeeded?}
+    F -- Yes --> FULL[200 FULL]
+    F -- No --> P{Optional failure and fallback allowed?}
+    P -- Yes --> S[Use bounded stale or omit optional]
     S --> RED[200 REDUCED / freshness metadata]
-    P -- Không --> ERR[503 when full required, or policy error]
+    P -- No --> ERR[503 when full required, or policy error]
 ~~~
 
-**Không catch tất cả exception rồi trả 200**. Các lỗi có thể giảm cấp phải nằm trong **allowlist** (ví dụ timeout/503 tạm thời của recommendation service). Các lỗi **401/403**, dữ liệu vi phạm contract/schema, dữ liệu tenant khác, lỗi kiểm tính toàn vẹn và exception lập trình **không phải** tín hiệu hợp lệ để thay bằng fallback.
+**Never catch every exception and return 200.** Degradable errors must belong to an explicit **allowlist** (e.g., transient timeout/503 from recommendation service). **401/403** errors, schema/contract violations, cross-tenant data, integrity errors, and programming bugs are **never** valid triggers for fallback.
 
-### 7.1. Định nghĩa minimum viable representation
+### 7.1. Defining the minimum viable representation
 
-Trước khi triển khai, ghi một **minimum data contract** cho từng operation:
+Before implementation, write a **minimum data contract** per operation:
 
-- Danh sách **required fields và invariants** (giá, tiền tệ, visibility, identifier).
-- Các **optional sections** được phép vắng và cách thể hiện omission/empty/stale.
-- **Max age**, ownership/consent và tính nhất quán với dữ liệu chính.
-- Chính sách HTTP khi client yêu cầu **full**.
-- Mốc thời gian tối đa cho core, optional, tổng operation và retry budget.
-- Quyền lưu/cache/trace data và cách rollback chính sách bằng feature flag.
+- List of **required fields and invariants** (price, currency, visibility, identifier).
+- **Optional sections** allowed to be absent and how omission/empty/stale is represented.
+- **Max age**, ownership/consent checks, and consistency with core data.
+- HTTP behavior when clients request **full**.
+- Time budgets for core, optional, total operation, and retries.
+- Storage/cache/tracing rules and feature-flag rollback controls.
 
-Một endpoint không có minimum data contract rõ ràng **không nên tự degrade** chỉ vì dependency đang down.
+An endpoint lacking an explicit minimum data contract **should not auto-degrade** merely because a dependency went down.
 
-## 8. Java/Spring: compose core chính xác và optional có giới hạn
+## 8. Java/Spring: composing accurate core with bounded optional data
 
-Ví dụ skeleton dùng **Spring Boot 3 / Java 17+**. Mục tiêu là làm rõ boundary và policy; repository/gateway/exception là interface/domain class cần cài đặt trong dự án thực.
+Skeleton uses **Spring Boot 3 / Java 17+** to clarify boundaries and policies; repositories, gateways, and exceptions represent domain classes to implement in a real project.
 
-### 8.1. DTO phân biệt dữ liệu thật, rút gọn và stale
+### 8.1. DTOs separating real, reduced, and stale data
 
 ~~~java
 public record ProductCore(
@@ -309,11 +309,11 @@ public record ProductOverview(
         RepresentationQuality quality) {}
 ~~~
 
-Quy tắc DTO: **product** luôn có mặt; **ratings/recommendations** có thể là null **chỉ khi** mục tương ứng có trong omittedSections. Danh sách recommendation rỗng **[]** là kết quả tính toán hợp lệ, không có nghĩa dependency lỗi. **Ratings.average = null** với count 0 có thể biểu diễn chưa có đánh giá thật, khác ratings toàn phần bị bỏ.
+DTO invariants: **product** is always present; **ratings/recommendations** may be null **only when** the corresponding name appears in `omittedSections`. An empty recommendations list **[]** is a valid computed result, not a dependency failure. **`Ratings.average = null`** with count 0 can represent genuinely zero reviews, distinct from omitting ratings altogether.
 
-Cần thêm **JSON Schema/Bean Validation** và integration tests để đảm bảo các bất biến này không bị phá khi nâng phiên bản serialization.
+Add **JSON Schema/Bean Validation** and integration tests to ensure serialization upgrades never break these invariants.
 
-### 8.2. Service phân loại lỗi trước khi fallback
+### 8.2. Service classifying failures before fallback
 
 ~~~java
 @Service
@@ -334,8 +334,8 @@ public class ProductOverviewService {
     public ProductOverview load(
             Caller caller, UUID productId, boolean requireFull) {
 
-        // Đây là bước BẮT BUỘC: kiểm quyền và đọc core đã scope.
-        // Bất kỳ lỗi auth/core nào đều thoát ra, KHÔNG fallback.
+        // MANDATORY step: check permissions and read scoped core.
+        // Any auth/core error propagates out; NO fallback.
         ProductCore core =
             productReader.requireCurrentVisible(caller, productId);
 
@@ -376,16 +376,16 @@ public class ProductOverviewService {
 }
 ~~~
 
-**Hợp đồng cần cài đặt:**
+**Contracts to implement:**
 
-- **AuthorizedProductReader.requireCurrentVisible** phải lấy core **sau xác thực/kiểm tenant/ACL** với nguồn hiện hành, trả 401/403/404 theo privacy policy. Không lấy core từ một cache không scope, không tự bỏ qua 404.
-- **RatingsGateway/RecommendationGateway** phải tự giới hạn timeout, connection pool và fallback budget; đối với dữ liệu riêng tư, gửi delegated context được xác minh hoặc gọi service theo policy, không tin userId ở body.
-- Chỉ catch **OptionalDependencyUnavailableException** do gateway **phân loại chính xác** từ timeout, circuit open hoặc 503/429 transient được chính sách cho phép. **Không catch Exception** rồi trả 200: JSON schema lỗi, authn/authz 401/403, dữ liệu sai tenant, lỗi lập trình và vi phạm integrity phải được quan sát và xử lý riêng.
-- Nếu policy cho phép cached ratings, gateway có thể trả **Ratings** cùng metadata freshness. Service cần đánh dấu **staleSections** (không phải luôn trả List.of() như skeleton không-cache này).
-- Dạng code tuần tự dễ hiểu nhưng tăng latency khi cả hai optional services chậm; có thể chạy song song có **deadline chung**, cancellation và cap concurrency khi đã có tests.
-- Giá, tiền tệ và quyền xem phải đi theo **cùng một consistency contract**. Nếu Product Core trả dữ liệu không thể xác minh, không giả priceMinor = 0.
+- **AuthorizedProductReader.requireCurrentVisible** must read core **after authentication/tenant/ACL checks** from an authoritative source, returning 401/403/404 per privacy policy. Never fetch core from an unscoped cache or swallow 404.
+- **RatingsGateway/RecommendationGateway** must bound timeouts, connection pools, and fallback budgets; for private data, pass verified delegated context or invoke services per policy rather than trusting userId in bodies.
+- Catch only **OptionalDependencyUnavailableException** explicitly mapped by the gateway from policy-allowed transient timeouts, open circuits, or 503/429s. **Never catch generic `Exception`** and return 200: schema failures, 401/403 auth errors, cross-tenant data, bugs, and integrity violations must be surfaced and investigated.
+- If policy permits cached ratings, the gateway can return **Ratings** with freshness metadata, and the service must populate **staleSections** (rather than always returning `List.of()` as in this cacheless skeleton).
+- Sequential calls are easy to read yet add latency when both optional services lag; run them in parallel with a **shared deadline**, cancellation, and concurrency caps once tested.
+- Price, currency, and view permissions must follow **the same consistency contract**. If Product Core fails verification, never substitute `priceMinor = 0`.
 
-### 8.3. Controller và HTTP response
+### 8.3. Controller and HTTP response
 
 ~~~java
 @RestController
@@ -421,27 +421,27 @@ public class ProductOverviewController {
 }
 ~~~
 
-**Lớp Caller, CallerResolver và các custom exceptions được định nghĩa ở ứng dụng thật**. SecurityFilterChain cần xác thực Bearer JWT trước khi controller; method/object permission còn được kiểm ở productReader. Nếu request thiếu token, không lấy optional data hoặc trả cached product để biến lỗi thành 200.
+**`Caller`, `CallerResolver`, and custom exceptions are defined in the real application.** `SecurityFilterChain` must verify Bearer JWTs before reaching the controller; method/object permissions are also enforced in `productReader`. Missing tokens must never reach optional sources or return cached products as 200.
 
-Để client phân biệt lỗi, triển khai **@RestControllerAdvice** ánh xạ RequiredRepresentationUnavailableException thành **503 Problem Details**; do request full yêu cầu đầy đủ, không trả response REDUCED cùng status 200. Không dùng một catch chung khiến cả **AccessDeniedException** biến thành 503.
+Implement **`@RestControllerAdvice`** mapping `RequiredRepresentationUnavailableException` to **503 Problem Details** so clients distinguish full-mode failures rather than getting 200 REDUCED. Avoid a catch-all handler that turns **`AccessDeniedException`** into 503.
 
-## 9. Timeout, circuit breaker, bulkhead và retry đặt ở đâu?
+## 9. Where do timeouts, circuit breakers, bulkheads, and retries belong?
 
-Một fallback chỉ có ích nếu failure được **phát hiện có giới hạn thời gian và tài nguyên**. Ví dụ tổng endpoint có budget **700 ms**, trong đó core cần hoàn tất trong khoảng 350 ms, optional ratings và recommendations cùng chạy trong **cửa sổ tối đa 200–300 ms** nếu song song. Đây là giả định để load test, không phải preset production.
+Fallback only works when failures are **detected within bounded time and resources**. For example, an endpoint with a **700 ms** total budget might allocate ~350 ms to core and **200–300 ms max** to parallel optional ratings and recommendations. These are load-test assumptions, not universal presets.
 
-| Cơ chế | Tác dụng | Không tự làm được |
+| Mechanism | Purpose | Cannot do alone |
 | --- | --- | --- |
-| **Timeout/deadline** | Không chờ upstream tùy chọn vô hạn | Không rollback transaction đã commit ở upstream |
-| **Circuit breaker** | Ngừng gọi tạm thời nguồn đang fail theo ngưỡng | Không chứng minh dữ liệu cache hợp lệ hoặc caller có quyền |
-| **Bulkhead** | Chặn optional dependency dùng hết thread/connection | Không giải quyết consistency của core |
-| **Bounded queue/pool acquisition timeout** | Giảm overload và thời gian xếp hàng | Không tự thay retry budget |
-| **Retry + jitter** | Có thể phục hồi lỗi ngắn hạn | Có nguy cơ nhân tải khi upstream down |
-| **Feature flag/kill switch** | Vô hiệu một widget/adapter không thiết yếu | Không được bỏ các security checks |
-| **Fallback cache** | Cung cấp dữ liệu cũ theo policy | Không bảo đảm dữ liệu vẫn đúng quyền/giá |
+| **Timeout/deadline** | Avoids waiting indefinitely on optional upstreams | Cannot roll back already-committed upstream transactions |
+| **Circuit breaker** | Temporarily stops calling failing sources by threshold | Cannot prove cached data is valid or caller is authorized |
+| **Bulkhead** | Prevents optional dependencies from exhausting threads/connections | Cannot fix core consistency |
+| **Bounded queue/pool acquisition timeout** | Reduces overload and queue waits | Does not replace retry budgets |
+| **Retry + jitter** | Recovers brief transient glitches | Risks amplifying load when upstream is down |
+| **Feature flag/kill switch** | Disables non-essential widgets/adapters | Must never disable security checks |
+| **Fallback cache** | Serves bounded stale data per policy | Does not guarantee current permissions or prices |
 
-**Thứ tự tư duy:** validate/auth → core bắt buộc → kiểm deadline còn lại → gọi optional qua bulkhead/timeout/circuit → nếu optional failure được phân loại, dùng fallback đã duyệt → compose representation/metadata → áp cache/HTTP contract. Chi tiết thứ tự thực thi trong framework thay đổi theo decorator, nhưng các bất biến trên không được thay.
+**Mental ordering:** validate/auth → mandatory core → check remaining deadline → call optional via bulkhead/timeout/circuit → on classified optional failure, apply approved fallback → compose representation/metadata → enforce cache/HTTP contract. Exact framework decorator order varies, yet these invariants stay fixed.
 
-### 9.1. Gọi WebClient cho recommendation với timeout mục tiêu
+### 9.1. WebClient recommendation call with target timeout
 
 ~~~java
 public Mono<List<Recommendation>> getRecommendations(UUID productId) {
@@ -454,115 +454,115 @@ public Mono<List<Recommendation>> getRecommendations(UUID productId) {
 }
 ~~~
 
-Ví dụ reactive này **chỉ giới thiệu timeout**, chưa bao gồm authentication service-to-service, bulkhead, mapping exception hay limit body. Khi timeout, Mono phát lỗi, **không đồng nghĩa server đã hủy nghiệp vụ**. Nếu dùng Spring MVC và muốn block, phải thực hiện ở boundary có thread budget được đo; đừng block event loop. Khi dùng Resilience4j, đặt cấu hình **instance riêng cho từng optional dependency**, không để recommendation lỗi kéo theo circuit breaker dùng chung cho Product Core.
+This reactive snippet **illustrates timeout only**, omitting service-to-service auth, bulkheads, exception mapping, and response size caps. On timeout, `Mono` signals an error—**which does not mean the server canceled business execution**. In Spring MVC, blocking must occur behind measured thread budgets; never block event loops. With Resilience4j, configure **separate instances per optional dependency** so failing recommendations never trip Product Core's circuit breaker.
 
-**Không được viết onErrorResume(error -> Mono.just(Collections.emptyList())) vô điều kiện**, vì nó biến timeout, 401, 403, 500, lỗi JSON và thiếu permission thành cùng kết quả rỗng. Thay vào đó, chuyển những lỗi **transient** được chấp nhận thành một kiểu **OptionalDependencyUnavailableException**, rồi để service đánh dấu omitted.
+**Never write unconditional `onErrorResume(error -> Mono.just(Collections.emptyList()))`**, which collapses timeouts, 401, 403, 500, JSON errors, and missing permissions into an empty list. Instead, translate only approved **transient** faults into `OptionalDependencyUnavailableException` so the service marks the section omitted.
 
-### 9.2. Chọn retry bảo vệ upstream
+### 9.2. Choosing upstream-safe retries
 
-- GET tới optional read service thường có thể retry **tối đa một lần** nếu lỗi transient, còn deadline và bulkhead có capacity. Dùng backoff/jitter, xét **Retry-After** cho 429/503 khi phù hợp.
-- Không retry 400/401/403 hoặc dữ liệu sai schema như thể kết nối tạm thời; đây là điều cần điều tra và không nên bị che.
-- Có nhiều tầng retry (gateway, service client, SDK) dễ tạo **retry storm**. Giảm số attempts khi circuit open; đặt retry budget tính cả **queue wait + timeouts + backoff**.
-- Đối với POST tạo order, tuyệt đối không dùng fallback "trả 201 từ queue" nếu chưa có hợp đồng async/idempotency đúng; 202 Accepted chỉ được sử dụng khi công việc đã thật sự được nhận để xử lý sau.
+- Optional read GETs may retry **at most once** on transient faults if deadline and bulkhead capacity remain. Use backoff/jitter, honoring `Retry-After` on 429/503 where appropriate.
+- Never retry 400/401/403 or schema errors as if they were transient network glitches; these need investigation rather than masking.
+- Multi-layer retries (gateway, service client, SDK) invite **retry storms**. Cut attempts when circuits open; size retry budgets across **queue wait + timeouts + backoff**.
+- For order-creating POSTs, never fake “201 from queue” without proper async/idempotency contracts; `202 Accepted` applies only when work was genuinely accepted for deferred processing.
 
-### 9.3. Fallback không nên kéo theo một dependency lớn hơn
+### 9.3. Fallbacks must not trigger a heavier dependency
 
-Nếu Recommendation lỗi mà fallback lập tức gọi Search rồi gọi Analytics rồi gọi User Profile, degradation lại có thể tạo **cascade dependency** và failure amplification. Fallback nên **rẻ hơn, có giới hạn, không phát sinh side effect**, ví dụ omit widget hoặc trả bản cache đã kiểm scope và TTL. Khi fallback cũng lỗi, bỏ section theo policy, không tạo vòng lặp.
+If Recommendation fails and its fallback immediately calls Search, then Analytics, then User Profile, degradation causes a **dependency cascade** and failure amplification. Fallbacks must be **cheaper, bounded, and side-effect-free**—such as omitting the widget or reading a scope- and TTL-checked cache. If the fallback itself fails, omit the section per policy rather than looping.
 
-## 10. Chế độ rút gọn được quyết định bởi trạng thái hay yêu cầu client?
+## 10. Is reduced mode triggered by system state or client preference?
 
-Có hai tác nhân:
+There are two triggers:
 
-**Degrade chủ động (load shedding):** hệ thống đo upstream p95, queue depth, saturation/circuit state và quyết định **bỏ optional work** trước khi nó làm nghẽn core. Không cần chờ một timeout thực tế cho từng request. Phải có ngưỡng, hysteresis/cooldown và cơ chế phục hồi có kiểm soát, tránh trạng thái FULL ↔ REDUCED dao động từng giây.
+**Proactive degradation (load shedding):** the system monitors upstream p95, queue depth, saturation, or circuit state and **skips optional work** before it stalls core—without waiting for every request to time out. Requires clear thresholds, hysteresis/cooldowns, and controlled recovery to avoid second-by-second FULL ↔ REDUCED flapping.
 
-**Degrade phản ứng:** một optional call đã gặp timeout, 503 hoặc circuit open và service bỏ section hoặc dùng cache đúng policy. Tất cả failures phải có metric riêng, không biến thành thành công giả không quan sát được.
+**Reactive degradation:** an optional call timed out, returned 503, or hit an open circuit, so the service omits the section or uses policy-compliant cache. Every failure must emit metrics rather than hiding behind silent 200 successes.
 
-**Yêu cầu client** có thể giới hạn mức cho phép:
-- Chế độ flexible: server được phép trả reduced khi thiếu optional.
-- Chế độ full: nếu optional thiếu thì **503** theo contract, không trả 200 dù core đúng.
-- Client có thể chủ động chỉ muốn ít section để tiết kiệm dữ liệu (**projection/minimal**) ngay cả khi hệ thống khỏe. Đừng nhầm **client không yêu cầu** với **server không thể cung cấp**.
-- Nếu client chưa hỗ trợ reduced, migration an toàn có thể dùng **API version, media type profile hoặc opt-in**; đừng đột ngột làm required fields thành optional.
+**Client preferences** can narrow allowed modes:
+- `flexible`: server may return reduced when optional fails.
+- `full`: missing optional must return **503** per contract, never 200 even if core succeeded.
+- Clients may also request fewer sections to save bandwidth (**projection/minimal**) when healthy. Never confuse **client didn't ask for it** with **server failed to provide it**.
+- If legacy clients cannot parse reduced mode, migrate safely via **API versioning, media-type profiles, or opt-in** rather than abruptly turning required fields nullable.
 
-### 10.1. Đánh dấu metadata không làm rò topology
+### 10.1. Metadata flags without leaking topology
 
-Một số thông tin hữu ích cho frontend/telemetry:
+Helpful fields for frontends and telemetry:
 
-| Trường | Ví dụ | Quy tắc |
+| Field | Example | Rule |
 | --- | --- | --- |
-| quality.completeness | FULL / REDUCED | Mô tả representation hiện tại |
-| quality.omittedSections | ["recommendations"] | Enum/allowlist đã công bố |
-| quality.staleSections | ["ratings"] | Chỉ khi dữ liệu cũ còn được policy chấp nhận |
-| ratings.asOf | timestamp ISO-8601 | Thời điểm dữ liệu nguồn |
-| quality.reasonCodes | OPTIONAL_DEPENDENCY_UNAVAILABLE | Mã ổn định, không lộ nội bộ |
-| X-Request-Id | Request ID dùng audit/trace | Không phải secret hay authorization |
-| Retry-After | Khi trả 503/429 nếu có cơ sở | Không tạo kỳ vọng phục hồi chắc chắn |
+| `quality.completeness` | FULL / REDUCED | Describes current representation |
+| `quality.omittedSections` | ["recommendations"] | Published enum/allowlist |
+| `quality.staleSections` | ["ratings"] | Only when stale data is policy-permitted |
+| `ratings.asOf` | ISO-8601 timestamp | Source data timestamp |
+| `quality.reasonCodes` | OPTIONAL_DEPENDENCY_UNAVAILABLE | Stable code; no internals leaked |
+| `X-Request-Id` | Request ID for audit/tracing | Not a secret or authorization proof |
+| `Retry-After` | On 503/429 when grounded | Never promise guaranteed recovery |
 
-Không trả **tên cluster, IP backend, chi tiết circuit breaker, userId của tài khoản khác hoặc path S3 nội bộ**. Frontend cần biết phần nào thiếu, không cần cấu trúc hạ tầng.
+Never return **cluster names, backend IPs, internal circuit breaker details, other accounts' userIds, or internal S3 paths**. Frontends need to know what is missing, not infrastructure topology.
 
-## 11. Bảo mật trong chế độ degraded
+## 11. Security in degraded mode
 
-Lỗ hổng nguy hiểm nhất là **fail-open khi security dependency down**. Ví dụ:
+The gravest vulnerability is **failing open when a security dependency is down**. Example:
 
 ~~~java
-// SAI: lỗi authorization service không có nghĩa cho phép.
+// WRONG: an authorization service error does not mean allow.
 try {
     policy.requireCanRead(caller, productId);
 } catch (Exception ignored) {
-    return cachedProduct; // Có thể rò dữ liệu tenant khác.
+    return cachedProduct; // Can leak another tenant's data.
 }
 ~~~
 
-Bất biến an ninh:
+Security invariants:
 
-1. **JWT/session được xác minh**, token không được phép bỏ qua vì gateway/AuthZ quá tải.
-2. **Tenant + BOLA/BOPLA** được áp trên core và mọi optional source; cache không được trả dữ liệu của caller/tenant khác.
-3. Nếu consent cá nhân hóa bị thu hồi, **recommendations cache không được tiếp tục phục vụ** chỉ vì gateway lỗi.
-4. **Schema rút gọn không thêm quyền**: data classification vẫn áp dụng cho FULL và REDUCED.
-5. **Feature flag giảm tải** chỉ tắt widget/tác vụ tùy chọn, không tắt validation, audit bảo mật, rate limit hay fraud checks bắt buộc.
-6. Một fallback dùng **public recommendations** không được làm lộ dữ liệu cá nhân; phải kiểm nguồn/publicness và policy.
-7. API dùng **cookie** vẫn cần CSRF protections đối với unsafe methods; CORS không tạo authorization.
-8. Error/telemetry không echo access token, hồ sơ người dùng khác, số tiền nhạy cảm hoặc raw request.
+1. **JWT/session stays verified**; never skip token validation because a gateway/AuthZ service is overloaded.
+2. **Tenant + BOLA/BOPLA** apply across core and every optional source; caches must never return another caller/tenant's data.
+3. If personalization consent is revoked, **cached recommendations must stop serving** even during gateway failures.
+4. **Reduced schemas grant no extra permissions**: data classification applies identically to FULL and REDUCED.
+5. **Load-shedding feature flags** toggle only optional widgets/tasks—never validation, security auditing, rate limits, or mandatory fraud checks.
+6. Any fallback to **public recommendations** must not leak personal data; verify source/publicness and policy.
+7. **Cookie-based** APIs still require CSRF protection on unsafe methods; CORS does not grant authorization.
+8. Errors and telemetry must never echo access tokens, other users' profiles, sensitive amounts, or raw requests.
 
-### 11.1. Không dùng HTTP cache để truyền representation sai quyền
+### 11.1. Never let HTTP caching serve unauthorized variants
 
-- Dữ liệu riêng tư và multi-tenant: **Cache-Control: private, no-store** khi dữ liệu nhạy cảm.
-- Nếu cache được dùng cho data public, cache key phải phân biệt **projection, mode (full/flexible), locale, authorization scope nếu có, freshness version**.
-- Không để CDN cache một REDUCED response theo URL rồi tiếp tục trả bản thiếu phần cho mọi user sau khi upstream phục hồi, nếu không có TTL/invalidation phù hợp.
-- **ETag** cần mô tả đúng variant representation và thời điểm xuất bản. Một ETag của FULL không được tái dùng cho REDUCED có body khác.
-- **304 Not Modified** chỉ được dùng khi validator cho representation được chọn thực sự match và vẫn đáp ứng authorization/cache semantics. Không dùng 304 để che không đủ quyền.
-- Không trả **206 Partial Content** cho JSON thiếu sections vì có thể làm hỏng range caches.
+- Private and multi-tenant data: **`Cache-Control: private, no-store`** for sensitive payloads.
+- For cacheable public data, cache keys must include **projection, mode (full/flexible), locale, authorization scope if any, and freshness version**.
+- Never let a CDN cache a REDUCED response under a shared URL and keep serving degraded payloads to everyone after upstream recovers without proper TTL/invalidation.
+- **ETag** must reflect the exact variant representation and publication state; never reuse FULL's ETag for a REDUCED body.
+- **304 Not Modified** applies only when the validator matches the selected representation and passes current authorization/cache rules—never use 304 to bypass permissions.
+- Never return **206 Partial Content** for JSON missing sections, as it corrupts range caches.
 
-## 12. Observability, SLO và các ngưỡng kích hoạt
+## 12. Observability, SLOs, and activation thresholds
 
-Trả 200 REDUCED có thể giúp tổng tỷ lệ HTTP 2xx tăng, nhưng người dùng vẫn mất chức năng. Phải đo **availability của core** và **availability của experience FULL** riêng.
+Returning 200 REDUCED keeps aggregate HTTP 2xx high even as users lose features. Measure **core availability** and **FULL-experience availability** separately.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **response.full.count / reduced.count / error.count** | Tỷ lệ từng chất lượng representation |
+| **response.full.count / reduced.count / error.count** | Breakdown of representation quality |
 | **degradation.reason** | Timeout, circuit open, bulkhead reject, stale fallback |
-| **omittedSections per endpoint** | Tính năng nào đang mất |
-| **optional dependency latency/error/timeout** | Nguồn lỗi và xu hướng |
-| **core latency / total latency p95/p99** | Có bảo vệ core thực sự không |
-| **stale value age p95/max** | Có vượt staleness policy không |
-| **bulkhead active/queue/rejected** | Hàng chờ có được giới hạn không |
-| **circuit state transitions** | Có flapping hay outage kéo dài không |
-| **client mode full/flexible** | Đáp ứng hợp đồng từng nhóm caller |
-| **auth denial rate và cache isolation failures** | Bảo mật không bị suy giảm |
+| **omittedSections per endpoint** | Which features are currently missing |
+| **optional dependency latency/error/timeout** | Failure source and trend |
+| **core latency / total latency p95/p99** | Confirms core is actually protected |
+| **stale value age p95/max** | Confirms staleness stays within policy |
+| **bulkhead active/queue/rejected** | Confirms queues stay bounded |
+| **circuit state transitions** | Detects flapping vs. prolonged outages |
+| **client mode full/flexible** | Verifies adherence per caller group |
+| **auth denial rate and cache isolation failures** | Confirms security remains intact |
 
-Metric labels theo **route template, optional section, reason code, environment**, không theo productId, userId, token hoặc raw URL có high cardinality/PII.
+Use metric labels for **route template, optional section, reason code, and environment**—never high-cardinality/PII fields like `productId`, `userId`, tokens, or raw URLs.
 
-**Ví dụ trigger vận hành minh họa:**
+**Illustrative operational triggers:**
 
-- Nếu Recommendation p95 tăng mạnh hoặc error rate vượt ngưỡng trong một khoảng đủ dài, bật **disableRecommendations** cho nhóm traffic cụ thể.
-- Tiếp tục phục vụ core, quan sát tỷ lệ FULL/REDUCED và ghi sự kiện bật flag có người chịu trách nhiệm.
-- Khi upstream ổn định trong nhiều cửa sổ liên tiếp, phục hồi từng phần qua canary; có hysteresis để không bật/tắt liên tục.
-- Nếu **core error/latency** tăng hoặc reduced rate vượt ngưỡng product/SLO, alert và cân nhắc hạn chế traffic, không cố trả 200 bằng mọi giá.
+- If Recommendation p95 or error rate spikes past threshold for a sustained window, enable **`disableRecommendations`** for a targeted traffic slice.
+- Keep serving core, watch FULL/REDUCED ratios, and log flag activation with an accountable owner.
+- Once upstream stays healthy across consecutive windows, restore gradually via canary with hysteresis to prevent rapid toggling.
+- If **core error/latency** climbs or reduced rate breaches product/SLO thresholds, alert and shed load rather than clinging to 200 at all costs.
 
-**Không cộng response REDUCED vào chỉ số "toàn bộ tính năng hoạt động"**. Báo cáo tách **reliability của tính năng cốt lõi**, **full-fidelity rate** và **degraded experience rate** để tránh che outage.
+**Never count REDUCED responses under “100% features healthy.”** Report **core reliability**, **full-fidelity rate**, and **degraded experience rate** separately so outages are never masked.
 
-## 13. OpenAPI 3.1 cho FULL và REDUCED
+## 13. OpenAPI 3.1 for FULL and REDUCED
 
-Contract phải thể hiện **core luôn có**, các section tùy chọn có thể **null khi bị omit**, và **quality metadata bắt buộc**. Việc đổi field đã từng required thành nullable có thể làm hỏng client cũ; cần version hoặc opt-in khi thay đổi hợp đồng.
+Contracts must show **core is always present**, optional sections are **nullable when omitted**, and **quality metadata is required**. Turning previously required fields nullable breaks older clients; version or opt-in cleanly when evolving contracts.
 
 ~~~yaml
 openapi: 3.1.0
@@ -584,16 +584,16 @@ paths:
           schema: { type: string, enum: [flexible, full], default: flexible }
       responses:
         '200':
-          description: FULL hoặc REDUCED theo quality.completeness
+          description: FULL or REDUCED per quality.completeness
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Overview' }
-        '400': { description: Input không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '404': { description: Product không được công bố }
+        '400': { description: Invalid input }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Product not published }
         '503':
-          description: Core lỗi hoặc không đáp ứng chế độ full
+          description: Core failure or unable to satisfy full mode
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -661,20 +661,20 @@ components:
         code: { type: string }
 ~~~
 
-**Lưu ý:** Schema này kiểm kiểu dữ liệu nhưng chưa tự enforce bất biến **section null phải xuất hiện trong omittedSections**; cần thêm validation/contract tests. **recommendations=[]** là kết quả đã tính hợp lệ, không phải failure. API không có **206** vì không dùng HTTP Range. Trong production, mô tả thêm Cache-Control/ETag, JSON examples và security scopes thực.
+**Note:** This schema enforces field types, not the cross-field invariant that **every null section appears in `omittedSections`**; enforce that with validation and contract tests. **`recommendations=[]`** is a valid computed empty result, not a failure. There is no **206** response because HTTP Range is unused. In production, add `Cache-Control`/ETag headers, JSON examples, and actual security scopes.
 
-## 14. Kiểm thử degraded mode và khả năng phục hồi
+## 14. Testing degraded mode and recovery
 
-Không chỉ mock một dependency trả null. Cần kiểm **timeout thật, circuit open, stale cache, authorization, optimistic consistency** và HTTP response của gateway/controller.
+Do not just mock a dependency returning null. Test **real timeouts, open circuits, stale caches, authorization, optimistic consistency**, and gateway/controller HTTP responses.
 
-### 14.1. Unit test chính sách với JUnit/Mockito
+### 14.1. Unit testing policy with JUnit/Mockito
 
 ~~~java
 @Test
 void recommendationTimeoutKeepsCoreAndMarksReduced() {
     UUID id = UUID.randomUUID();
     Caller caller = validCaller();
-    ProductCore core = new ProductCore(id, "Bàn phím", 2590000, "VND");
+    ProductCore core = new ProductCore(id, "Keyboard", 2590000, "VND");
 
     when(productReader.requireCurrentVisible(caller, id))
         .thenReturn(core);
@@ -693,53 +693,53 @@ void recommendationTimeoutKeepsCoreAndMarksReduced() {
 }
 ~~~
 
-Đây là **test skeleton**: cần khai báo fixtures, imports và constructors. Dùng WireMock/MockWebServer để delay response 1 giây khi optional budget 250 ms; kiểm service **không chờ toàn bộ 1 giây**. Dùng fault proxy cho connect stalls và bulkhead saturation; MockMvc với SecurityFilterChain thật để test authn/authz và status.
+This is a **test skeleton**: add fixtures, imports, and constructor wiring. Use WireMock/MockWebServer with a 1-second delay against a 250 ms optional budget to verify **the service does not wait the full second**. Use fault proxies for connect stalls and bulkhead saturation, and MockMvc with a real `SecurityFilterChain` for authn/authz and status mapping.
 
-### 14.2. Ma trận kiểm thử tối thiểu
+### 14.2. Minimum test matrix
 
-| ID | Kịch bản | Kết quả |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| R01 | Tất cả dependencies khỏe | **200 FULL** |
-| R02 | Recommendation tính ra danh sách rỗng | FULL, recommendations **[]**, không omitted |
-| R03 | Recommendation timeout | **200 REDUCED**, null, omittedSections đúng |
-| R04 | Ratings lỗi, cache trong TTL và đúng scope | asOf/staleSections đúng |
-| R05 | Cache vượt TTL, tenant/consent đã đổi | Không dùng cache trái quyền |
-| R06 | Product Core không sẵn sàng | **503**, không giả giá 0 |
-| R07 | completeness=full, optional timeout | 503, không trả 200 REDUCED |
-| R08 | JWT thiếu/sai hoặc tenant khác | **401/403/404**, không phục vụ fallback |
-| R09 | Optional trả 401/403 hoặc schema corrupted | Không nuốt thành empty success |
-| R10 | Ratings không có đánh giá thật | count=0, không nhầm omitted |
-| R11 | Client/cache nhận FULL và REDUCED liên tiếp | ETag/cache semantics đúng variant |
-| R12 | Server trả 206 cho JSON thiếu sections | Test phải phát hiện lỗi contract |
-| R13 | Circuit open, bulkhead queue đầy | Fail fast, core p95 vẫn trong budget |
-| R14 | Circuit đóng sau recovery | Quay lại FULL có cooldown, không flap |
-| R15 | Retry 429/503 từ optional service | Attempts và deadline có giới hạn |
-| R16 | Product/ACL thay đổi sau cache | Không trả data cũ trái quyền |
-| R17 | Checkout thiếu stock/giá hiện hành | Fail-closed, không tạo giao dịch |
-| R18 | Error response/metrics | Không lộ token/hostname/PII |
+| R01 | All dependencies healthy | **200 FULL** |
+| R02 | Recommendation computes empty list | FULL, recommendations **[]**, not omitted |
+| R03 | Recommendation times out | **200 REDUCED**, null, accurate `omittedSections` |
+| R04 | Ratings fails; cache within TTL and scope | Accurate `asOf`/`staleSections` |
+| R05 | Cache past TTL, tenant/consent changed | Unauthorized cache entry is not served |
+| R06 | Product Core unavailable | **503**, never fabricates price 0 |
+| R07 | `completeness=full`, optional times out | 503, never returns 200 REDUCED |
+| R08 | Missing/bad JWT or wrong tenant | **401/403/404**, no fallback served |
+| R09 | Optional returns 401/403 or corrupt schema | Not swallowed into empty success |
+| R10 | Ratings genuinely has zero reviews | `count=0`, not confused with omitted |
+| R11 | Client/cache receives FULL then REDUCED | ETag/cache semantics distinguish variants |
+| R12 | Server returns 206 for partial JSON | Test catches contract violation |
+| R13 | Circuit open, bulkhead queue full | Fails fast; core p95 stays in budget |
+| R14 | Circuit closes after recovery | Returns to FULL with cooldown, no flapping |
+| R15 | Retries on optional 429/503 | Attempts and deadline remain bounded |
+| R16 | Product/ACL changes after cache write | Stale data never leaks across revoked access |
+| R17 | Checkout missing live stock/price | Fails closed; creates no transaction |
+| R18 | Error responses/metrics | Never leaks tokens/hostnames/PII |
 
-**Kiểm thử nhiều người dùng, nhiều tenant, consent revoke, concurrent policy change và tải cao** mới đủ chứng minh response rút gọn an toàn. Tỷ lệ 2xx cao không chứng minh không rò dữ liệu và không chứng minh mọi chức năng đã hoạt động.
+**Testing across multiple users, tenants, consent revocations, concurrent policy updates, and high load** is essential to prove reduced responses are safe. A high 2xx rate proves neither data isolation nor full feature health.
 
-## 15. Bài tập: Product Overview chịu lỗi trong 700 ms
+## 15. Exercise: resilient Product Overview within 700 ms
 
-Một API tổng hợp **Product Core, Ratings và Recommendations**. Core chứa giá hiện hành; Ratings có cache tối đa **10 phút**; Recommendations được phép bỏ. Client gọi **completeness=full|flexible**. **POST /orders** cần tồn kho và giá đúng, không được rút gọn hai phần đó.
+An API aggregates **Product Core, Ratings, and Recommendations**. Core holds live price; Ratings allows up to **10 minutes** of cache staleness; Recommendations may be omitted. Clients pass **`completeness=full|flexible`**. **`POST /orders`** requires live stock and price and must never degrade either.
 
-**Yêu cầu (100 điểm):** (1) **Policy – 25:** xác định minimum contract, optional sections, TTL và bốn điều kiện bắt buộc fail-closed. (2) **HTTP/OpenAPI – 25:** viết response FULL, REDUCED, 503; giải thích null khác [] và vì sao không dùng 206. (3) **Java/Spring – 30:** thiết kế controller/service/gateway với JWT/tenant, optional timeout/circuit/bulkhead, không catch Exception rộng, full mode. (4) **Security/testing – 20:** ít nhất mười test về lỗi core, timeout, cache stale/revoked, cross-tenant, recovery, checkout.
+**Tasks (100 points):** (1) **Policy – 25:** define minimum contract, optional sections, TTLs, and four mandatory fail-closed conditions. (2) **HTTP/OpenAPI – 25:** write FULL, REDUCED, and 503 responses; explain why null differs from `[]` and why 206 is invalid. (3) **Java/Spring – 30:** design controller/service/gateway with JWT/tenant checks, optional timeout/circuit/bulkhead, no broad `Exception` catch, and full mode. (4) **Security/testing – 20:** at least ten tests covering core errors, timeouts, stale/revoked caches, cross-tenant isolation, recovery, and checkout.
 
-**Hướng giải:** luôn xác thực và đọc core hiện hành trước. Optional có budget riêng; recommendation lỗi thì omit và đánh dấu; ratings cache chỉ dùng khi đúng **scope, asOf và TTL**, đánh dấu stale. Full mode không chấp nhận omission; checkout thất bại nếu price/stock không được xác nhận. Đo **core latency, full-fidelity rate, reduced rate và error rate** tách biệt.
+**Solution hints:** always authenticate and load live core first. Optional sources get isolated budgets; failing recommendations are omitted and flagged; cached ratings serve only with matching **scope, asOf, and TTL** and stale marking. Full mode rejects omissions; checkout fails if price/stock cannot be verified. Measure **core latency, full-fidelity rate, reduced rate, and error rate** independently.
 
-## 16. Checklist và nguồn tham khảo
+## 16. Checklist and references
 
-- [ ] Endpoint có **minimum data contract** và allowlist section được phép thiếu.
-- [ ] Không biến lỗi core, security, consent hoặc dữ liệu sai thành 200.
-- [ ] FULL/REDUCED/STALE phân biệt; empty thật không bị coi là dependency outage.
-- [ ] 200 rút gọn có metadata; full mode và 503 rõ; **không dùng 206** cho JSON thiếu field.
-- [ ] Cache TTL, asOf, tenant/permission scope và invalidation được kiểm.
-- [ ] Optional dependencies có timeout, retry budget, bulkhead, circuit riêng.
-- [ ] Feature flag có guardrail, rollback và cách phục hồi có kiểm soát.
-- [ ] Response/error/metrics không rò thông tin nội bộ.
-- [ ] Có fault injection, contract tests, security tests và load test.
+- [ ] Endpoint defines a **minimum data contract** and allowlist of omittable sections.
+- [ ] Core, security, consent, or data-integrity errors never become 200.
+- [ ] FULL/REDUCED/STALE are distinct; genuine empty values are not mislabeled as dependency outages.
+- [ ] Reduced 200 carries metadata; full mode and 503 are explicit; **never use 206** for partial JSON.
+- [ ] Cache TTL, `asOf`, tenant/permission scope, and invalidation are verified.
+- [ ] Optional dependencies have independent timeouts, retry budgets, bulkheads, and circuits.
+- [ ] Feature flags have guardrails, rollback, and controlled recovery.
+- [ ] Responses, errors, and metrics leak no internal details.
+- [ ] Fault injection, contract tests, security tests, and load tests exist.
 
-**Ghi nhớ:** graceful degradation không phải **trả 200 bằng mọi giá**. Chỉ bỏ phần **thực sự tùy chọn**, bảo toàn các bất biến nghiệp vụ/bảo mật và **nói rõ phần dữ liệu đã mất hoặc cũ** cho client.
+**Remember:** graceful degradation is not **returning 200 at any cost**. Drop only **genuinely optional** parts, preserve business and security invariants, and **explicitly tell the client what was lost or stale**.
 
-**Nguồn:** RFC 9110 (HTTP Semantics, 206/Range), RFC 9111 (HTTP Caching), RFC 5861 (stale cache extensions), RFC 7240 (Prefer), RFC 9457 (Problem Details); OpenAPI 3.1; Spring Framework/Boot; Resilience4j và OWASP API Security Top 10.
+**Sources:** RFC 9110 (HTTP Semantics, 206/Range), RFC 9111 (HTTP Caching), RFC 5861 (stale cache extensions), RFC 7240 (Prefer), RFC 9457 (Problem Details); OpenAPI 3.1; Spring Framework/Boot; Resilience4j; and OWASP API Security Top 10.

@@ -1,18 +1,18 @@
-# Lưu trữ dữ liệu với volume, bind mount và tmpfs
+# Data Storage with Volumes, Bind Mounts, and tmpfs
 
-## Dữ liệu image bị che khi mount vào một đường dẫn đã có nội dung
+## Image Data Is Obscured When Mounting onto a Path with Existing Contents
 
-Một image có thể chứa sẵn file và thư mục tại các đường dẫn như `/app/config`, `/var/www/html` hoặc `/usr/share/nginx/html`. Khi khởi chạy container và gắn một volume, bind mount hoặc tmpfs vào đúng đường dẫn đó, mount sẽ trở thành filesystem được nhìn thấy tại điểm gắn. Nội dung vốn có trong image ở phía dưới mount vẫn còn trong image layer, nhưng tiến trình trong container không nhìn thấy nó trong thời gian mount đang phủ lên đường dẫn.
+An image may already contain files and directories at paths such as `/app/config`, `/var/www/html`, or `/usr/share/nginx/html`. When starting a container and attaching a volume, bind mount, or tmpfs onto that exact path, the mount becomes the filesystem seen at the mount point. The original contents in the image underneath the mount still exist in the image layer, but processes inside the container cannot see them while the mount overlays the path.
 
-Hiện tượng này thường được gọi là *mount obscures existing data* (mount che khuất dữ liệu có sẵn). Nó không đồng nghĩa dữ liệu image bị xóa. Khi container được tạo lại mà không gắn mount đó, nội dung gốc của image lại xuất hiện. Hiểu rõ hành vi này giúp tránh nhầm lẫn khi ứng dụng báo thiếu file cấu hình, thư viện, web asset hoặc thư mục dữ liệu sau khi thêm volume.
+This phenomenon is commonly described as *mount obscures existing data*. It does not mean the image data is deleted. When the container is recreated without attaching that mount, the original image contents reappear. Understanding this behavior avoids confusion when an application reports missing configuration files, libraries, web assets, or data directories after adding a volume.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Hành vi mount che khuất là một phần quan trọng của mô hình filesystem container: image cung cấp nội dung ban đầu, còn mount thay thế góc nhìn filesystem tại một đường dẫn trong container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. Mount obscuration behavior is a key part of the container filesystem model: the image supplies initial contents, whereas a mount replaces the filesystem view at a path inside the container.
 
-### 1. Vì sao dữ liệu trong image bị che?
+### 1. Why is data in the image obscured?
 
-Container có một filesystem được tạo từ các layer của image và một writable layer riêng của container. Khi container chạy, runtime thiết lập các mount trong mount namespace của container. Nếu một filesystem khác được mount vào một thư mục đang có nội dung, tiến trình nhìn thấy nội dung của filesystem được mount tại đường dẫn đó.
+A container has a filesystem built from image layers and its own writable layer. When the container runs, the runtime sets up mounts inside the container's mount namespace. If another filesystem is mounted onto a directory that already has contents, processes see the contents of the mounted filesystem at that path.
 
-Ví dụ image chứa:
+For example, the image contains:
 
 ```text
 /app/
@@ -25,7 +25,7 @@ Ví dụ image chứa:
     └── app.js
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 docker run --rm \
@@ -33,9 +33,9 @@ docker run --rm \
   my-company/app:1.0
 ```
 
-và thư mục host `/srv/empty-config` đang rỗng, bên trong container `/app/config` sẽ nhìn thấy thư mục host rỗng. Hai file `default.yml` và `logging.yml` vốn có trong image bị che khuất trong lúc mount hoạt động. Các file `/app/server` và `/app/static` không bị ảnh hưởng vì chúng nằm ngoài mount target.
+and the host directory `/srv/empty-config` is empty, inside the container `/app/config` will show the empty host directory. The two files `default.yml` and `logging.yml` originally present in the image are obscured while the mount is active. `/app/server` and `/app/static` are unaffected because they lie outside the mount target.
 
-Sơ đồ minh họa:
+Diagram:
 
 ```mermaid
 flowchart TB
@@ -45,54 +45,54 @@ flowchart TB
       I3[/app/config/logging.yml]
       I4[/app/static/index.html]
     end
-    subgraph Mount[Filesystem được mount vào /app/config]
-      M1[Host directory hoặc volume]
-      M2[Nội dung hiện có của mount]
+    subgraph Mount[Filesystem mounted onto /app/config]
+      M1[Host directory or volume]
+      M2[Existing contents of the mount]
     end
-    M1 -->|Mount tại /app/config| V[View của container]
+    M1 -->|Mount at /app/config| V[Container view]
     I1 --> V
     I4 --> V
     M2 --> V
-    I2 -. bị che .-> V
-    I3 -. bị che .-> V
+    I2 -. obscured .-> V
+    I3 -. obscured .-> V
 ```
 
-Mount target là ranh giới quyết định nội dung nào bị che. Mount vào `/app/config` che nội dung bên dưới `/app/config`, nhưng không che `/app/server`. Mount vào `/app` có phạm vi rộng hơn và có thể che toàn bộ `server`, `config` và `static` của image.
+The mount target is the boundary determining which contents are obscured. Mounting onto `/app/config` obscures contents beneath `/app/config`, but does not obscure `/app/server`. Mounting onto `/app` has a broader scope and can obscure the image's entire `server`, `config`, and `static`.
 
-### 2. Dữ liệu bị che không bị xóa khỏi image
+### 2. Obscured data is not deleted from the image
 
-Mount tạo ra một góc nhìn filesystem mới tại mount point. Các file image layer vẫn tồn tại trong image; chúng chỉ không được phân giải qua đường dẫn đã bị mount phủ lên.
+A mount creates a new filesystem view at the mount point. Image layer files still exist in the image; they are simply not resolved through the path overlaid by the mount.
 
-Giả sử image có `/usr/share/nginx/html/index.html`. Nếu mount thư mục host rỗng vào `/usr/share/nginx/html`, Nginx nhìn thấy thư mục host rỗng và có thể trả về lỗi 403/404 hoặc trang trống tùy cấu hình. Nếu bỏ mount, nội dung mặc định của image lại xuất hiện.
+Suppose the image has `/usr/share/nginx/html/index.html`. If an empty host directory is mounted onto `/usr/share/nginx/html`, Nginx sees an empty host directory and may return a 403/404 error or a blank page depending on configuration. If the mount is removed, the image's default contents reappear.
 
-Điều này khác với xóa file bằng `rm` trong container:
+This differs from deleting a file with `rm` inside the container:
 
-- **Mount che khuất:** nội dung phía dưới vẫn thuộc image hoặc filesystem gốc; thay đổi mount có thể làm nội dung đó xuất hiện trở lại.
-- **Xóa file trong writable layer:** thao tác tạo thay đổi trong filesystem container, có thể được biểu diễn bằng whiteout trong overlay filesystem; nội dung gốc của image bị che theo cơ chế layer.
-- **Xóa file trên bind mount:** thao tác tác động trực tiếp lên file ở host, không chỉ lên writable layer của container.
-- **Xóa file trong volume:** thao tác tác động lên dữ liệu volume và có thể tồn tại sau khi container bị xóa.
+- **Mount obscures:** the underlying content still belongs to the image or original filesystem; changing the mount can make that content appear again.
+- **Deleting a file in the writable layer:** the operation creates a change in the container filesystem, which may be represented by a whiteout in an overlay filesystem; the original image content is hidden by the layer mechanism.
+- **Deleting a file on a bind mount:** the operation directly affects the file on the host, not just the container's writable layer.
+- **Deleting a file in a volume:** the operation affects the volume data and may persist after the container is removed.
 
-Vì vậy, trước khi kết luận file đã mất, cần xác định file nằm trong image layer, writable layer, bind mount hay volume.
+Therefore, before concluding a file is lost, determine whether the file resides in an image layer, writable layer, bind mount, or volume.
 
-### 3. Phân biệt bind mount, named volume và tmpfs khi che dữ liệu
+### 3. Distinguishing bind mounts, named volumes, and tmpfs when obscuring data
 
-Cả ba loại mount đều có thể che nội dung có sẵn ở mount target, nhưng nguồn dữ liệu và vòng đời khác nhau.
+All three mount types can obscure existing contents at the mount target, but their data sources and lifecycles differ.
 
-| Loại mount | Nguồn filesystem tại mount target | Hành vi với nội dung image bên dưới | Vòng đời dữ liệu |
+| Mount Type | Filesystem Source at Mount Target | Behavior Toward Underlying Image Contents | Data Lifecycle |
 |---|---|---|---|
-| Bind mount | Một file/thư mục cụ thể trên host | Che nội dung image tại target; container thấy nội dung host | Dữ liệu nằm trên host và tồn tại độc lập với container |
-| Named volume mới, rỗng | Thư mục volume do Docker quản lý | Docker mặc định có thể sao chép nội dung có sẵn tại target vào volume trước khi mount | Dữ liệu volume tồn tại sau khi xóa container |
-| Named volume đã có dữ liệu | Nội dung volume hiện có | Nội dung volume phủ nội dung image tại target | Dữ liệu volume tồn tại theo vòng đời volume |
-| Anonymous volume | Volume do Docker tạo tự động | Có hành vi khởi tạo từ image tương tự volume rỗng nếu không tắt copy | Tồn tại độc lập; việc dọn dẹp phụ thuộc cách quản lý |
-| tmpfs | Filesystem tạm trong bộ nhớ host | Che nội dung image tại target khi mount | Nội dung mất khi mount/container kết thúc |
+| Bind mount | A specific file/directory on the host | Obscures image contents at target; container sees host contents | Data resides on host and exists independently of the container |
+| New, empty named volume | Volume directory managed by Docker | By default, Docker may copy existing contents at target into the volume before mounting | Volume data persists after container removal |
+| Named volume with existing data | Existing volume contents | Volume contents overlay image contents at target | Volume data persists according to the volume's lifecycle |
+| Anonymous volume | Auto-created Docker volume | Has initialization behavior from image similar to an empty volume unless copy is disabled | Exists independently; cleanup depends on management practices |
+| tmpfs | Temporary filesystem in host memory | Obscures image contents at target while mounted | Contents are lost when mount/container ends |
 
-Điểm cần nhớ: bind mount và tmpfs trực tiếp thay thế góc nhìn tại target bằng filesystem được mount. Với Docker volume rỗng, Docker thường thực hiện copy-up nội dung có sẵn ở target vào volume trước khi sử dụng, trừ khi tắt hành vi này bằng `volume-nocopy`. Sau đó, volume là nguồn nội dung được nhìn thấy tại target.
+Key point: bind mounts and tmpfs directly replace the view at the target with the mounted filesystem. With an empty Docker volume, Docker normally performs copy-up of existing contents at the target into the volume before use, unless disabled with `volume-nocopy`. Afterward, the volume is the source of contents seen at the target.
 
-### 4. Bind mount: thư mục host che thư mục image
+### 4. Bind mount: host directory obscures image directory
 
-Bind mount gắn một đường dẫn có thật trên host vào container. Nếu đường dẫn host rỗng, nó vẫn che nội dung image tại target bằng một thư mục rỗng.
+A bind mount attaches an actual path on the host into the container. If the host path is empty, it still obscures image contents at the target with an empty directory.
 
-Ví dụ:
+Example:
 
 ```bash
 mkdir -p /srv/app-config
@@ -102,9 +102,9 @@ docker run --rm \
   my-company/app:1.0
 ```
 
-Nếu image có `/app/config/default.yml`, ứng dụng sẽ không nhìn thấy file đó vì `/srv/app-config` đang rỗng. Muốn ứng dụng dùng file cấu hình từ host, hãy đặt file cần thiết vào `/srv/app-config` trước khi khởi chạy.
+If the image has `/app/config/default.yml`, the application will not see that file because `/srv/app-config` is empty. To have the application use configuration files from the host, place the required files into `/srv/app-config` before starting.
 
-Có thể dùng short syntax:
+You can use short syntax:
 
 ```bash
 docker run --rm \
@@ -112,22 +112,22 @@ docker run --rm \
   my-company/app:1.0
 ```
 
-Trên Linux, đường dẫn nguồn bind mount thường phải tồn tại hoặc được tạo theo hành vi của cú pháp sử dụng. `--mount` thường báo lỗi nếu source path không tồn tại; `-v` có thể tạo thư mục nguồn rỗng trong một số trường hợp. Hành vi path trên Docker Desktop/Windows cũng phụ thuộc môi trường. Nên tạo và kiểm tra đường dẫn host trước khi chạy để tránh mount nhầm thư mục rỗng.
+On Linux, the bind mount source path generally must exist or be created according to the behavior of the syntax used. `--mount` typically returns an error if the source path does not exist; `-v` may create an empty source directory in some cases. Path behavior on Docker Desktop/Windows also depends on the environment. Create and inspect the host path before running to avoid accidentally mounting an empty directory.
 
-Bind mount thường phù hợp khi cần chia sẻ source code trong development, cung cấp file cấu hình do host quản lý hoặc lưu dữ liệu vào vị trí host đã định. Không nên bind mount một thư mục host rỗng lên thư mục ứng dụng chỉ để “thêm volume” nếu thư mục đó chứa artifact cần chạy trong image.
+Bind mounts are typically suitable when sharing source code during development, providing host-managed configuration files, or saving data to a designated host location. Do not bind mount an empty host directory over an application directory just to "add a volume" if that directory holds artifacts required to run in the image.
 
-### 5. Named volume rỗng có thể được khởi tạo từ nội dung image
+### 5. Empty named volumes can be initialized from image contents
 
-Docker volume có hành vi khởi tạo đặc biệt. Khi mount một volume rỗng vào một thư mục không rỗng trong image, Docker mặc định sao chép nội dung sẵn có tại đường dẫn image đó vào volume trước khi gắn volume. Cơ chế này thường được gọi là *copy-up* hoặc volume population.
+Docker volumes have special initialization behavior. When mounting an empty volume onto a non-empty directory in an image, Docker by default copies the existing contents at that image path into the volume before attaching it. This mechanism is commonly called *copy-up* or volume population.
 
-Ví dụ image có dữ liệu mặc định:
+Example image with default data:
 
 ```dockerfile
 FROM nginx:alpine
 COPY ./site/ /usr/share/nginx/html/
 ```
 
-Tạo named volume và mount:
+Create a named volume and mount it:
 
 ```bash
 docker volume create site-data
@@ -138,11 +138,11 @@ docker run -d \
   nginx:alpine
 ```
 
-Nếu `site-data` mới và rỗng, Docker mặc định có thể khởi tạo volume từ nội dung `/usr/share/nginx/html` của image. Sau khi volume được khởi tạo, container nhìn thấy dữ liệu trong volume. Các lần chạy sau tiếp tục dùng dữ liệu volume hiện có; nội dung image mới ở cùng đường dẫn không tự động ghi đè volume.
+If `site-data` is new and empty, Docker can by default initialize the volume from `/usr/share/nginx/html` in the image. Once the volume is initialized, the container sees the data in the volume. Subsequent runs continue using the existing volume data; new image contents at the same path do not automatically overwrite the volume.
 
-Điều này khác với bind mount rỗng. Một bind mount trỏ tới thư mục host rỗng sẽ che nội dung image mà không tự động copy dữ liệu image vào host directory.
+This differs from an empty bind mount. A bind mount pointing to an empty host directory obscures image contents without automatically copying image data into the host directory.
 
-Có thể tắt copy-up cho volume bằng tùy chọn `volume-nocopy`:
+You can disable copy-up for a volume using the `volume-nocopy` option:
 
 ```bash
 docker run --rm \
@@ -150,11 +150,11 @@ docker run --rm \
   nginx:alpine
 ```
 
-Khi đó Docker không sao chép dữ liệu sẵn có của image vào volume rỗng; volume rỗng sẽ che nội dung tại mount target. Tùy chọn này hữu ích khi muốn volume bắt đầu rỗng hoặc ứng dụng tự khởi tạo dữ liệu, nhưng cần hiểu rằng nội dung mặc định trong image sẽ không được nhìn thấy qua mount point.
+In that case, Docker does not copy pre-existing image data into the empty volume; the empty volume obscures contents at the mount target. This option is useful when you want the volume to start empty or have the application initialize data itself, though you must understand that default image contents will not be visible through the mount point.
 
-### 6. Named volume đã có dữ liệu che nội dung image mới
+### 6. Named volumes with existing data obscure new image contents
 
-Giả sử image phiên bản 1 chứa `/app/data/default.json`, và một volume đã được tạo từ image đó. Sau này image phiên bản 2 cập nhật file mặc định. Khi chạy image mới với cùng volume, volume vẫn chứa nội dung cũ và tiếp tục che file mới ở cùng đường dẫn.
+Suppose image version 1 contains `/app/data/default.json`, and a volume was created from that image. Later, image version 2 updates the default file. When running the new image with the same volume, the volume still contains the old contents and continues obscuring the new file at the same path.
 
 ```bash
 docker run -d \
@@ -163,7 +163,7 @@ docker run -d \
   my-company/app:1.0
 ```
 
-Sau khi cập nhật image:
+After updating the image:
 
 ```bash
 docker rm -f app-v1
@@ -174,15 +174,15 @@ docker run -d \
   my-company/app:2.0
 ```
 
-Nếu volume `app-data` đã chứa file từ lần chạy trước, ứng dụng phiên bản 2 vẫn thấy dữ liệu volume đó. Docker không tự hợp nhất file mới trong image vào volume đã có dữ liệu. Đây là lý do phổ biến khiến người vận hành cập nhật image nhưng không thấy file mặc định hoặc cấu hình mới xuất hiện.
+If the `app-data` volume already contains files from the previous run, application version 2 still sees that volume's data. Docker does not automatically merge new files in the image into a volume that already has data. This is a common reason operators update an image yet do not see new default files or configurations appear.
 
-Không nên xóa volume ngay để “lấy file mới” nếu volume chứa dữ liệu người dùng hoặc dữ liệu production. Hãy xác định dữ liệu nào là persistent, sao lưu và thực hiện migration/copy có kiểm soát.
+Do not delete the volume right away to "get the new files" if the volume holds user or production data. Identify which data is persistent, back it up, and perform a controlled migration/copy.
 
-### 7. tmpfs cũng che nội dung image tại mount target
+### 7. tmpfs also obscures image contents at the mount target
 
-Tmpfs mount tạo filesystem tạm trong bộ nhớ host và gắn vào container. Khi mount tmpfs lên thư mục có sẵn trong image, tiến trình thấy filesystem tmpfs thay cho nội dung phía dưới. Dữ liệu ghi vào tmpfs không được lưu trong writable layer hoặc volume bền vững theo cách thông thường và sẽ mất khi container/mount kết thúc.
+A tmpfs mount creates a temporary filesystem in host memory and attaches it to the container. When mounting tmpfs over an existing directory in the image, processes see the tmpfs filesystem instead of the underlying contents. Data written to tmpfs is not stored in the writable layer or a persistent volume in the normal way and will be lost when the container/mount ends.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d \
@@ -191,9 +191,9 @@ docker run -d \
   my-company/app:1.0
 ```
 
-Nếu image đã có file tại `/app/cache`, chúng bị che trong khi tmpfs được mount. Đây thường là điều mong muốn với cache hoặc dữ liệu tạm, nhưng không phù hợp nếu ứng dụng cần đọc file mặc định đã đóng gói tại chính thư mục đó.
+If the image already had files at `/app/cache`, they are obscured while tmpfs is mounted. This is usually desirable for caches or temporary data, but unsuitable if the application needs to read default files packaged in that exact directory.
 
-Có thể dùng `--mount` dạng tmpfs:
+You can use `--mount` with tmpfs:
 
 ```bash
 docker run -d \
@@ -201,31 +201,31 @@ docker run -d \
   my-company/app:1.0
 ```
 
-Tmpfs thường phù hợp cho file tạm, socket hoặc dữ liệu nhạy cảm cần tránh ghi xuống filesystem bền vững, nhưng nội dung vẫn có thể được truy cập bởi tiến trình có quyền trong container và có thể bị ảnh hưởng bởi swap tùy cấu hình host. Không xem tmpfs là secret manager hoặc ranh giới bảo mật tuyệt đối.
+tmpfs is often suitable for temporary files, sockets, or sensitive data that should avoid being written to persistent storage, though contents can still be accessed by privileged processes inside the container and may be affected by swap depending on host configuration. Do not treat tmpfs as a secret manager or an absolute security boundary.
 
-### 8. Mount target càng rộng thì càng che nhiều dữ liệu
+### 8. The broader the mount target, the more data is obscured
 
-Mount vào một thư mục cha có thể che toàn bộ cây thư mục image phía dưới. Ví dụ:
+Mounting onto a parent directory can obscure the entire image directory tree beneath it. Example:
 
 ```bash
-# Mount vào thư mục config: chỉ che /app/config
+# Mount onto config directory: obscures only /app/config
 docker run --rm \
   -v /srv/config:/app/config \
   my-company/app:1.0
 
-# Mount vào /app: che server, config và static trong image
+# Mount onto /app: obscures server, config, and static in the image
 docker run --rm \
   -v /srv/app:/app \
   my-company/app:1.0
 ```
 
-Nếu `/srv/app` chỉ chứa một file `config.yml`, việc mount lên `/app` có thể khiến `/app/server` hoặc `/app/static` của image biến mất khỏi góc nhìn container. Ứng dụng có thể báo không tìm thấy executable hoặc asset dù các file vẫn có trong image.
+If `/srv/app` contains only a single `config.yml` file, mounting it onto `/app` can cause `/app/server` or `/app/static` from the image to vanish from the container's view. The application may report missing executables or assets even though the files exist in the image.
 
-Nên mount vào thư mục con cụ thể nhất có thể, ví dụ `/app/config/production.yml` nếu chỉ cần thay một file cấu hình và cách mount file được kiểm soát. Khi mount file lên một file đã có trong image, file image đó cũng bị che bởi file được mount. Cần kiểm tra chính xác source và target, đặc biệt khi target là thư mục cha chứa executable.
+Mount onto the most specific subdirectory possible, such as `/app/config/production.yml` if you only need to replace one configuration file and file mounting is properly controlled. When mounting a file over an existing file in the image, that image file is also obscured by the mounted file. Verify the exact source and target, especially when the target is a parent directory containing executables.
 
-### 9. Mount lồng nhau và phạm vi che khuất
+### 9. Nested mounts and obscuration scope
 
-Một container có thể có nhiều mount ở các đường dẫn lồng nhau. Mount ở đường dẫn con có thể nằm bên trong mount ở đường dẫn cha, tạo nhiều lớp filesystem view. Ví dụ mount một volume vào `/app` rồi mount tmpfs vào `/app/cache`:
+A container can have multiple mounts at nested paths. A mount at a child path can sit inside a mount at a parent path, creating multiple layers of filesystem views. For example, mounting a volume at `/app` and then mounting tmpfs at `/app/cache`:
 
 ```bash
 docker run -d \
@@ -235,13 +235,13 @@ docker run -d \
   my-company/app:1.0
 ```
 
-Khi đó `/app` được cung cấp từ volume `app-root`; riêng `/app/cache` được tmpfs mount phủ lên. Nội dung `cache` trong volume vẫn nằm dưới mount tmpfs nhưng không được nhìn thấy qua đường dẫn đó. Khi tmpfs được tháo bỏ cùng container, nội dung trong volume có thể xuất hiện trở lại.
+In this case, `/app` is served from the `app-root` volume; `/app/cache` specifically is overlaid by the tmpfs mount. `cache` contents in the volume remain beneath the tmpfs mount, but are not visible through that path. When the tmpfs is unmounted along with the container, the contents in the volume can reappear.
 
-Thứ tự và tính hợp lệ của các mount được runtime kiểm tra. Khi cấu hình mount lồng nhau, cần xem `docker inspect` để xác nhận mount thực tế và tránh để một mount cha che mất target mà ứng dụng mong đợi.
+Mount ordering and validity are checked by the runtime. When configuring nested mounts, inspect `docker inspect` to confirm actual mounts and avoid having a parent mount obscure a target expected by the application.
 
-### 10. Quan sát mount thực tế trong container
+### 10. Inspecting actual mounts inside a container
 
-Có thể kiểm tra các mount Docker đã áp dụng:
+You can inspect the mounts Docker has applied:
 
 ```bash
 docker inspect \
@@ -249,38 +249,38 @@ docker inspect \
   app
 ```
 
-Trường `.Mounts` cho biết type, source, destination, read/write và thông tin liên quan. Đây là cách nhanh để xác định thư mục nào đang bị volume hoặc bind mount phủ lên.
+The `.Mounts` field shows type, source, destination, read/write, and related details. This is a quick way to identify which directories are overlaid by volumes or bind mounts.
 
-Trong Linux container, có thể quan sát mount table:
+Inside a Linux container, you can inspect the mount table:
 
 ```bash
 docker exec app sh -c 'cat /proc/self/mountinfo'
 ```
 
-Nếu image có `findmnt`, có thể dùng:
+If the image includes `findmnt`, you can use:
 
 ```bash
 docker exec app findmnt /app/config
 ```
 
-Image tối giản có thể không có shell hoặc tiện ích `findmnt`. Khi đó, dùng `docker inspect` từ host hoặc chạy một container chẩn đoán trong môi trường phù hợp. Không cần thêm công cụ debug vào image production chỉ để kiểm tra mount.
+Minimal images may lack a shell or `findmnt`. In that case, use `docker inspect` from the host or run a diagnostic container in an appropriate environment. There is no need to add debugging tools into production images solely to inspect mounts.
 
-### 11. Cách chẩn đoán file “biến mất” sau khi thêm mount
+### 11. How to diagnose "disappearing" files after adding a mount
 
-Khi file vốn có trong image không còn nhìn thấy, hãy kiểm tra theo trình tự:
+When files that originally existed in the image are no longer visible, check in sequence:
 
-1. Xác định đường dẫn file trong image và mount target có trùng hoặc có quan hệ cha/con không.
-2. Dùng `docker inspect` xem container có mount tại đường dẫn đó hay không.
-3. Xác định mount type: bind, volume hay tmpfs.
-4. Kiểm tra source path/volume có nội dung gì.
-5. Xác định volume là mới/rỗng hay đã có dữ liệu từ lần chạy trước.
-6. Nếu là volume rỗng, kiểm tra có copy-up từ image hay tùy chọn `volume-nocopy`.
-7. Nếu là bind mount, kiểm tra host directory có bị tạo rỗng hoặc trỏ nhầm path không.
-8. Nếu là tmpfs, xác định ứng dụng có đang kỳ vọng file image nằm trong mount target hay không.
-9. Kiểm tra mount cha và mount con có che khuất lẫn nhau không.
-10. Thử chạy cùng image không mount trong một container kiểm tra riêng để xác nhận file vẫn có trong image.
+1. Determine whether the file path in the image and the mount target match or have a parent/child relationship.
+2. Use `docker inspect` to see whether the container has a mount at that path.
+3. Identify the mount type: bind, volume, or tmpfs.
+4. Check what contents exist in the source path/volume.
+5. Determine whether the volume is new/empty or already has data from a previous run.
+6. If it is an empty volume, check for copy-up from the image or the `volume-nocopy` option.
+7. If it is a bind mount, check whether an empty host directory was created or the path points to the wrong location.
+8. If it is tmpfs, determine whether the application expects image files inside the mount target.
+9. Check whether parent and child mounts obscure each other.
+10. Try running the same image without mounts in a separate test container to confirm the files still exist in the image.
 
-Ví dụ xác minh image không mount:
+Example verifying the image without mounts:
 
 ```bash
 docker run --rm \
@@ -289,20 +289,20 @@ docker run --rm \
   -c 'ls -la /app/config'
 ```
 
-Nếu file xuất hiện khi chạy không mount nhưng biến mất khi thêm bind mount, nguyên nhân nằm ở mount view. Nếu file không xuất hiện ngay cả khi không mount, cần kiểm tra nội dung image/tag hoặc đường dẫn build.
+If files appear when running without mounts but vanish when adding a bind mount, the cause lies in the mount view. If files do not appear even without mounts, check image contents/tag or build paths.
 
-### 12. Phục hồi nội dung bị che mà không xóa dữ liệu
+### 12. Recovering obscured contents without deleting data
 
-Không nên lập tức xóa volume hoặc thư mục host khi gặp lỗi file bị che. Một quy trình an toàn hơn:
+Do not immediately delete a volume or host directory when encountering obscured file errors. A safer workflow:
 
-1. Dừng thao tác ghi mới nếu có nguy cơ ứng dụng đang làm hỏng dữ liệu.
-2. Ghi nhận tên container, image digest, mount source và mount destination.
-3. Sao lưu volume hoặc bind source trước khi thay đổi.
-4. Chạy một container kiểm tra từ cùng image nhưng không gắn mount để xem nội dung gốc.
-5. Nếu cần file mặc định, copy chúng vào volume/host directory bằng một bước migration có kiểm soát.
-6. Khởi chạy lại ứng dụng và xác minh quyền sở hữu, permission, nội dung và log.
+1. Stop new writes if there is a risk the application is corrupting data.
+2. Record the container name, image digest, mount source, and mount destination.
+3. Back up the volume or bind source before making changes.
+4. Run a test container from the same image without attaching mounts to inspect original contents.
+5. If default files are needed, copy them into the volume/host directory via a controlled migration step.
+6. Restart the application and verify ownership, permissions, contents, and logs.
 
-Ví dụ sao lưu named volume bằng container tạm (giả sử image `busybox` có sẵn hoặc đã được pull):
+Example backing up a named volume using a temporary container (assuming the `busybox` image is available or already pulled):
 
 ```bash
 docker run --rm \
@@ -312,7 +312,7 @@ docker run --rm \
   tar -czf /backup/app-data-backup.tgz -C /data .
 ```
 
-Sau khi sao lưu, có thể tạo container tạm không mount để lấy file mặc định từ image:
+After backing up, you can create a temporary container without mounts to extract default files from the image:
 
 ```bash
 docker create --name app-image-inspect my-company/app:1.0
@@ -320,35 +320,35 @@ docker cp app-image-inspect:/app/config/default.yml /srv/recovered/default.yml
 docker rm app-image-inspect
 ```
 
-`docker create` tạo container mà không cần khởi chạy tiến trình; `docker cp` có thể sao chép file từ filesystem container. Nếu container được tạo với các mount thì đường dẫn vẫn có thể bị che, vì vậy container tạm ở ví dụ không khai báo mount. Không ghi đè volume production trước khi so sánh và xác nhận file cần phục hồi.
+`docker create` creates a container without starting a process; `docker cp` can copy files from the container filesystem. If a container is created with mounts, the path could still be obscured, so the temporary container in this example declares no mounts. Do not overwrite a production volume before comparing and confirming the files to recover.
 
-### 13. Cập nhật nội dung mặc định trong volume qua phiên bản image
+### 13. Updating default contents in a volume across image versions
 
-Khi image mới có file mặc định mới nhưng named volume đã tồn tại, Docker không tự merge dữ liệu mới vào volume. Ứng dụng hoặc quy trình deploy phải quản lý migration dữ liệu.
+When a new image has new default files while a named volume already exists, Docker does not automatically merge new data into the volume. The application or deployment workflow must manage data migration.
 
-Một số chiến lược:
+Some strategies:
 
-- **Giữ dữ liệu volume độc lập:** chỉ lưu dữ liệu người dùng hoặc cấu hình cần tồn tại; không mount volume lên thư mục chứa toàn bộ asset ứng dụng.
-- **Mount vào thư mục con chuyên biệt:** ví dụ `/app/data` thay vì `/app`, để code và asset của image không bị che.
-- **Migration có version:** khi schema hoặc file mặc định thay đổi, chạy migration idempotent có backup và log.
-- **Init container/job:** sao chép hoặc chuẩn hóa dữ liệu từ image vào volume theo phiên bản, có kiểm tra file đã tồn tại.
-- **Tách read-only defaults và writable state:** giữ cấu hình mặc định trong image ở một đường dẫn, mount dữ liệu override ở đường dẫn khác rồi để ứng dụng kết hợp.
+- **Keep volume data independent:** store only user data or configuration that must persist; do not mount a volume over a directory containing all application assets.
+- **Mount onto a dedicated subdirectory:** e.g., `/app/data` instead of `/app`, so code and image assets are not obscured.
+- **Versioned migrations:** when schemas or default files change, run idempotent migrations with backups and logs.
+- **Init container/job:** copy or normalize data from the image into the volume by version, checking for existing files.
+- **Separate read-only defaults and writable state:** keep default configuration from the image in one path, mount override data at another path, and let the application merge them.
 
-Ví dụ bố trí thư mục:
+Example directory layout:
 
 ```text
 /app/
-├── bin/                 # executable từ image
-├── defaults/            # cấu hình mặc định read-only từ image
-├── config/              # cấu hình được mount nếu cần
-└── data/                # volume chứa dữ liệu bền vững
+├── bin/                 # executables from image
+├── defaults/            # read-only default configs from image
+├── config/              # mounted config if needed
+└── data/                # volume holding persistent data
 ```
 
-Thiết kế này giảm nguy cơ mount volume lên toàn bộ thư mục ứng dụng. Ứng dụng có thể đọc default từ `/app/defaults`, nhận override từ `/app/config` và ghi dữ liệu vào `/app/data`.
+This design reduces the risk of mounting a volume over the entire application directory. The application can read defaults from `/app/defaults`, accept overrides from `/app/config`, and write data to `/app/data`.
 
-### 14. Mount read-only vẫn che nội dung image
+### 14. Read-only mounts still obscure image contents
 
-Read-only chỉ điều khiển khả năng ghi vào filesystem được mount; nó không thay đổi nguyên tắc che khuất. Ví dụ:
+Read-only only controls whether writes are permitted to the mounted filesystem; it does not change the obscuration rule. Example:
 
 ```bash
 docker run --rm \
@@ -356,13 +356,13 @@ docker run --rm \
   my-company/app:1.0
 ```
 
-Container nhìn thấy nội dung `/srv/config` tại `/app/config`, nhưng không được ghi vào mount đó. File gốc của image tại `/app/config` vẫn bị che. `readonly` không làm Docker hợp nhất hai cây thư mục và cũng không khiến file image trở thành fallback nếu source rỗng.
+The container sees the contents of `/srv/config` at `/app/config`, and cannot write into that mount. The original image files at `/app/config` remain obscured. `readonly` does not make Docker merge the two directory trees, nor does it cause image files to act as a fallback if the source is empty.
 
-Read-only mount phù hợp với cấu hình hoặc dữ liệu tham chiếu không cần thay đổi trong container. Nếu ứng dụng cần ghi file, hãy mount một thư mục riêng có quyền ghi thay vì mở rộng quyền ghi trên toàn bộ config hoặc application directory.
+Read-only mounts are suitable for configuration or reference data that does not need to change inside the container. If the application needs to write files, mount a separate writable directory instead of opening write permissions across the entire config or application directory.
 
-### 15. Docker Compose: bind mount và volume target
+### 15. Docker Compose: bind mounts and volume targets
 
-Compose khai báo mount trong trường `volumes` của service. Ví dụ bind mount:
+Compose declares mounts in a service's `volumes` field. Bind mount example:
 
 ```yaml
 services:
@@ -375,9 +375,9 @@ services:
         read_only: true
 ```
 
-Nếu thư mục `./config` trên host rỗng, nó che các file có sẵn trong `/app/config` của image. Compose không tự sao chép file từ image vào bind source.
+If `./config` on the host is empty, it obscures existing files in `/app/config` of the image. Compose does not automatically copy files from the image into a bind source.
 
-Ví dụ named volume:
+Named volume example:
 
 ```yaml
 services:
@@ -390,9 +390,9 @@ volumes:
   app-data: {}
 ```
 
-Nếu volume `app-data` mới và rỗng, Docker có thể khởi tạo nội dung từ `/app/data` của image theo hành vi volume copy-up mặc định. Nếu volume đã có dữ liệu, dữ liệu đó được nhìn thấy tại `/app/data` và che nội dung image ở target.
+If the `app-data` volume is new and empty, Docker can initialize contents from `/app/data` in the image under default volume copy-up behavior. If the volume already has data, that data is seen at `/app/data` and obscures image contents at the target.
 
-Với long syntax, có thể điều khiển copy-up bằng `volume.nocopy` nếu Compose implementation/version hỗ trợ:
+With long syntax, you can control copy-up via `volume.nocopy` if the Compose implementation/version supports it:
 
 ```yaml
 services:
@@ -409,34 +409,34 @@ volumes:
   empty-data: {}
 ```
 
-Kiểm tra Compose version và schema hỗ trợ `nocopy` trước khi dùng trong pipeline. Cấu hình không được hỗ trợ có thể bị từ chối hoặc không mang lại hành vi mong muốn.
+Check your Compose version and schema support for `nocopy` before using it in a pipeline. Unsupported configuration may be rejected or fail to deliver the intended behavior.
 
-### 16. Các lỗi thường gặp
+### 16. Common errors
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| File config trong image biến mất sau khi mount | Bind mount hoặc volume phủ lên thư mục chứa config | Kiểm tra `.Mounts`, mount target và source content |
-| Web server trả trang trống sau khi bind mount | Host directory rỗng che static assets trong image | Copy assets vào host directory hoặc mount đúng thư mục con |
-| Volume lần đầu có file mặc định nhưng lần sau không cập nhật | Volume đã được khởi tạo và giữ dữ liệu cũ | Dùng migration có version; không kỳ vọng copy-up chạy lại |
-| Bind mount rỗng không nhận file từ image | Bind mount không tự copy-up | Chuẩn bị nội dung host hoặc dùng named volume nếu phù hợp |
-| Ứng dụng không ghi được vào mount | Mount read-only hoặc permission/UID không phù hợp | Kiểm tra `RW`, owner, mode và user container |
-| File biến mất sau khi container dừng | File được ghi vào tmpfs hoặc writable layer của container | Dùng volume/bind mount cho dữ liệu cần lưu bền vững |
-| Executable không tìm thấy | Mount vào thư mục cha như `/app` che executable | Thu hẹp mount target hoặc đưa executable ra ngoài target |
-| Không rõ source nào đang cung cấp file | Có nhiều mount lồng nhau | Xem `docker inspect .Mounts` và `/proc/self/mountinfo` |
-| Xóa volume làm mất dữ liệu | Nhầm volume với nội dung image có thể tạo lại | Backup và xác minh trước mọi thao tác xóa volume |
+| Config files in image vanish after mounting | Bind mount or volume overlays directory containing config | Check `.Mounts`, mount target, and source content |
+| Web server returns blank page after bind mount | Empty host directory obscures static assets in image | Copy assets into host directory or mount the exact subdirectory |
+| Volume has default files the first time, but does not update next time | Volume was already initialized and retains old data | Use versioned migrations; do not expect copy-up to run again |
+| Empty bind mount does not receive files from image | Bind mounts do not perform copy-up | Prepare host contents or use a named volume if appropriate |
+| Application cannot write to mount | Read-only mount or mismatched permissions/UID | Check `RW`, owner, mode, and container user |
+| Files vanish after container stops | Files were written to tmpfs or the container's writable layer | Use volumes/bind mounts for data needing persistence |
+| Executable not found | Mounting onto parent directory like `/app` obscures executable | Narrow the mount target or move executable outside the target |
+| Unclear which source is providing a file | Multiple nested mounts exist | Check `docker inspect .Mounts` and `/proc/self/mountinfo` |
+| Removing volume causes data loss | Confused volume with regenerable image contents | Back up and verify before any volume removal operation |
 
-### 17. Checklist trước khi mount vào thư mục có sẵn dữ liệu
+### 17. Checklist before mounting onto a directory with existing data
 
-- [ ] Xác định file/thư mục image có sẵn tại mount target.
-- [ ] Chọn target hẹp nhất có thể, tránh mount lên thư mục gốc ứng dụng.
-- [ ] Xác định mount type là bind, named volume, anonymous volume hay tmpfs.
-- [ ] Kiểm tra source path có tồn tại và có nội dung phù hợp.
-- [ ] Với named volume, xác định volume mới/rỗng hay đã có dữ liệu.
-- [ ] Hiểu volume copy-up mặc định và tùy chọn `volume-nocopy`.
-- [ ] Xác định dữ liệu cần tồn tại qua việc recreate container và chọn volume/bind phù hợp.
-- [ ] Kiểm tra quyền đọc/ghi, UID/GID và chế độ read-only.
-- [ ] Xem `docker inspect` để xác nhận mount thực tế.
-- [ ] Sao lưu dữ liệu trước khi migration, thay source hoặc xóa volume.
-- [ ] Kiểm thử image không mount và image có mount để so sánh góc nhìn filesystem.
+- [ ] Identify existing image files/directories at the mount target.
+- [ ] Choose the narrowest possible target; avoid mounting onto the application root directory.
+- [ ] Determine whether the mount type is bind, named volume, anonymous volume, or tmpfs.
+- [ ] Verify the source path exists and has appropriate contents.
+- [ ] For named volumes, determine whether the volume is new/empty or already contains data.
+- [ ] Understand default volume copy-up and the `volume-nocopy` option.
+- [ ] Identify data that must survive container recreation and choose an appropriate volume/bind.
+- [ ] Check read/write permissions, UID/GID, and read-only mode.
+- [ ] Check `docker inspect` to confirm actual mounts.
+- [ ] Back up data before migrating, changing sources, or deleting volumes.
+- [ ] Test the image without mounts and with mounts to compare filesystem views.
 
-Mount vào một đường dẫn đã có nội dung sẽ thay thế góc nhìn filesystem tại đường dẫn đó bằng nội dung của filesystem được mount. Dữ liệu gốc trong image vẫn còn nhưng bị che trong thời gian mount hoạt động. Bind mount rỗng và tmpfs không tự copy dữ liệu image; named volume mới/rỗng có thể được Docker khởi tạo từ nội dung image, còn volume đã có dữ liệu tiếp tục che nội dung image mới. Khi chọn mount target hẹp, hiểu rõ copy-up và sao lưu trước khi thay đổi, người vận hành có thể quản lý dữ liệu container mà không vô tình làm ứng dụng mất file cần thiết.
+Mounting onto a path that already has contents replaces the filesystem view at that path with the contents of the mounted filesystem. Original data in the image remains intact but is obscured while the mount is active. Empty bind mounts and tmpfs do not automatically copy image data; new/empty named volumes can be initialized by Docker from image contents, while volumes with existing data continue obscuring new image contents. By choosing narrow mount targets, understanding copy-up, and backing up before making changes, operators can manage container data without accidentally causing the application to lose essential files.

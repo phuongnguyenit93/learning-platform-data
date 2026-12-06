@@ -1,50 +1,50 @@
-# Kiểm thử nội dung rỗng, HEAD, 204 và 304
+# Testing Empty Content, HEAD, 204, and 304
 
-Trong hành trình HTTP request–response, **không có dữ liệu trong phần thân phản hồi** không phải lúc nào cũng mang cùng một ý nghĩa. Client có thể nhận một biểu diễn rỗng thật sự, một phản hồi chỉ trả metadata, một thao tác thành công nhưng không cần trả nội dung, hoặc một thông báo rằng biểu diễn đã lưu trong cache vẫn dùng được. Nếu chỉ kiểm tra `response.body.length == 0`, bài kiểm thử có thể bỏ sót lỗi về method, status code, header, cache và ranh giới thông điệp.
+In an HTTP request–response exchange, **having no data in the response body** does not always carry the same meaning. A client might receive a genuinely empty representation, a metadata-only response, a successful operation that does not need to return content, or a notification that a cached representation is still usable. If a test only checks `response.body.length == 0`, it can miss errors related to methods, status codes, headers, caching, and message boundaries.
 
-Bài thuộc chương **Kiểm thử giao tiếp**, trong phạm vi module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**: hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để client và server giao tiếp đúng ngữ nghĩa.
+This lesson belongs to the **Communication Testing** chapter within the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module: fully understanding the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; and practicing reading messages, analyzing caching, redirects, content negotiation, and transport errors so that clients and servers communicate with accurate semantics.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **body dài 0 byte** với **phản hồi không được phép mang body**.
-2. Thiết kế kiểm thử cho `HEAD`, `204 No Content` và `304 Not Modified` theo đúng ngữ nghĩa HTTP.
-3. Kiểm tra `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`, `Vary` và các header liên quan mà không suy diễn sai từ việc thiếu body.
-4. Thực hiện các luồng GET → HEAD, GET → conditional GET và thao tác trả 204 bằng `curl` hoặc Java `HttpClient`.
-5. Nhận diện lỗi đóng gói thông điệp có thể làm lệch ranh giới response trên kết nối HTTP/1.1 tái sử dụng.
+1. Distinguish a **0-byte body** from a **response that is forbidden from carrying a body**.
+2. Design tests for `HEAD`, `204 No Content`, and `304 Not Modified` in accordance with HTTP semantics.
+3. Verify `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`, `Vary`, and related headers without drawing false conclusions from the absence of a body.
+4. Execute GET → HEAD, GET → conditional GET, and 204-returning operation flows using `curl` or Java `HttpClient`.
+5. Identify message framing bugs that can misalign response boundaries on reused HTTP/1.1 connections.
 
-## 2. Trước tiên: “rỗng” có ít nhất bốn trường hợp
+## 2. First: "Empty" Has at Least Four Distinct Cases
 
-| Tình huống | Ví dụ | Body của response | Điều cần xác nhận |
+| Scenario | Example | Response body | What to verify |
 | --- | --- | --- | --- |
-| Biểu diễn rỗng hợp lệ | `GET /reports/empty` → `200 OK`, `Content-Length: 0` | Có thể có body dài **0 byte** | Status, nội dung mong đợi và độ dài biểu diễn |
-| Yêu cầu chỉ lấy metadata | `HEAD /documents/42` → `200 OK` | **Không có** body theo phương thức HEAD | Header mô tả đúng biểu diễn mà GET tương ứng sẽ trả |
-| Thao tác thành công, không trả nội dung | `POST /documents/42/ack` → `204 No Content` | **Không được có** body | Status 204; không có body, trailer hay `Content-Length` |
-| Biểu diễn trong cache chưa thay đổi | Conditional `GET /documents/42` → `304 Not Modified` | **Không được có** body | Điều kiện request, validator, metadata cache; dùng lại bản đã lưu |
+| Valid empty representation | `GET /reports/empty` → `200 OK`, `Content-Length: 0` | May have a **0-byte** body | Status, expected content, and representation length |
+| Metadata-only request | `HEAD /documents/42` → `200 OK` | **No** body due to the HEAD method | Headers accurately describe the representation a corresponding GET would return |
+| Successful operation, no content returned | `POST /documents/42/ack` → `204 No Content` | **Must not have** a body | Status 204; no body, trailers, or `Content-Length` |
+| Cached representation unchanged | Conditional `GET /documents/42` → `304 Not Modified` | **Must not have** a body | Request condition, validator, cache metadata; reuse stored copy |
 
-Sự phân biệt quan trọng nhất:
+The most important distinction:
 
-- `200 OK` với `Content-Length: 0` nói rằng response *có thể mang biểu diễn*, và biểu diễn lần này dài 0 byte.
-- `HEAD` là một **request method**: bất kể response có status 200, 404 hay redirect, server không gửi response content cho yêu cầu HEAD.
-- `204` và `304` là **status code** quy định response không được chứa content. Chúng vẫn có thể mang một số header có ý nghĩa.
-- `304` không có nghĩa resource rỗng. Body cần hiển thị hoặc sử dụng thường đã nằm trong cache từ phản hồi `200` trước đó.
+- `200 OK` with `Content-Length: 0` states that the response *can carry a representation*, and this time that representation is 0 bytes long.
+- `HEAD` is a **request method**: regardless of whether the response status is 200, 404, or a redirect, the server does not send response content for a HEAD request.
+- `204` and `304` are **status codes** specifying that the response must not contain content. They can still carry meaningful headers.
+- `304` does not mean the resource is empty. The body to display or use is typically already in the cache from a prior `200` response.
 
-Vì vậy, một assertion chỉ nhìn vào độ dài body không đủ để khẳng định các tình huống trên đúng.
+Therefore, an assertion that only checks body length is insufficient to verify that any of the scenarios above is correct.
 
-## 3. HEAD: lấy thông tin như GET mà không tải biểu diễn
+## 3. HEAD: Retrieving Metadata Like GET Without Downloading the Representation
 
-### 3.1. Ngữ nghĩa của HEAD
+### 3.1. Semantics of HEAD
 
-`HEAD` giống `GET` về đối tượng tài nguyên và phần lớn cách xử lý, ngoại trừ server **không được gửi nội dung phản hồi**. Nó hữu ích khi client muốn xem metadata (ví dụ: `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`) trước khi cân nhắc GET hoặc muốn kiểm tra sự tồn tại, khả năng truy cập và thay đổi tài nguyên.
+`HEAD` is identical to `GET` with respect to the target resource and most of the processing, except that the server **must not send response content**. It is useful when a client wants to inspect metadata (for example, `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, `Cache-Control`) before deciding to issue a GET, or wants to check a resource's existence, accessibility, and changes.
 
-Với cùng URL, cùng header thương lượng nội dung và cùng trạng thái tài nguyên, HEAD thường nhận status cùng ý nghĩa với GET. HEAD **không bảo đảm luôn trả 200**: tài nguyên không tồn tại vẫn có thể trả 404; tài nguyên cần chuyển hướng có thể trả 301/302/307/308 kèm `Location`; điều kiện cache có thể dẫn đến 304.
+With the same URL, the same content negotiation headers, and the same resource state, HEAD usually receives a status with the same meaning as GET. HEAD **is not guaranteed to always return 200**: a nonexistent resource can still return 404; a resource requiring redirection can return 301/302/307/308 with `Location`; cache conditions can lead to 304.
 
-Server **nên** gửi các header giống response GET tương ứng, nhưng có thể bỏ qua một số header chỉ tính được khi tạo nội dung. Vì vậy, không nên so sánh hai tập header theo kiểu bằng nhau tuyệt đối: `Date` có thể khác, và HEAD được phép không có `Content-Length`.
+The server **should** send the same headers as the corresponding GET response, though it may omit certain headers that can only be computed when generating the content. Thus, you should not compare the two header sets for strict equality: `Date` may differ, and HEAD is allowed to omit `Content-Length`.
 
-### 3.2. `Content-Length` trên HEAD không đo body của HEAD
+### 3.2. `Content-Length` on HEAD Does Not Measure the HEAD Body
 
-Ví dụ với biểu diễn JSON gồm đúng **20 byte ASCII**:
+Example with a JSON representation consisting of exactly **20 ASCII bytes**:
 
 ~~~http
 GET /documents/42 HTTP/1.1
@@ -61,7 +61,7 @@ Vary: Accept
 {"id":42,"name":"A"}
 ~~~
 
-HEAD tương ứng có thể trả:
+The corresponding HEAD request may return:
 
 ~~~http
 HEAD /documents/42 HTTP/1.1
@@ -77,21 +77,21 @@ Vary: Accept
 
 ~~~
 
-Phần rỗng sau dòng trắng kết thúc header ở ví dụ HEAD là **kết thúc response**, không phải điểm bắt đầu một body 20 byte. `Content-Length: 20` hợp lệ vì nó chỉ độ dài nội dung **sẽ được gửi nếu yêu cầu tương ứng là GET**. Nếu server gửi `Content-Length` trong HEAD, giá trị phải phù hợp với số byte nội dung của response GET tương ứng; nếu không biết chính xác thì nên bỏ header đó.
+The empty space after the blank line terminating the headers in the HEAD example is the **end of the response**, not the start of a 20-byte body. `Content-Length: 20` is valid because it indicates the length of the content **that would be sent if the corresponding request were GET**. If the server sends `Content-Length` in HEAD, the value must match the number of content bytes of the corresponding GET response; if it is not known accurately, that header should be omitted.
 
-Khi kiểm thử HEAD:
+When testing HEAD:
 
-1. Gửi GET vào một fixture ổn định, lưu status, media type, ETag và số byte biểu diễn thực tế.
-2. Gửi HEAD với **cùng URL và các header chọn biểu diễn** (như `Accept`, `Accept-Language`, `Accept-Encoding` nếu dùng).
-3. Xác nhận status và các metadata được hợp đồng API quy định là nhất quán; body HEAD bằng 0 byte.
-4. Nếu HEAD có `Content-Length`, đối chiếu với độ dài nội dung **của GET tương ứng**, không so sánh với độ dài body HEAD.
-5. Lặp lại cho 404, redirect và điều kiện cache nếu endpoint hỗ trợ.
+1. Send GET to a stable fixture, recording status, media type, ETag, and the actual number of representation bytes.
+2. Send HEAD with the **same URL and representation-selecting headers** (such as `Accept`, `Accept-Language`, `Accept-Encoding` if used).
+3. Verify that the status and metadata specified by the API contract are consistent; the HEAD body is 0 bytes.
+4. If HEAD includes `Content-Length`, compare it against the content length **of the corresponding GET**, not against the HEAD body length.
+5. Repeat for 404, redirects, and cache conditions if the endpoint supports them.
 
-Chú ý: Nếu GET trả nội dung nén hoặc thay đổi theo `Accept`, `Accept-Encoding`, ngôn ngữ, xác thực hay `Vary`, phải so sánh **cùng một biến thể**. Không lấy độ dài JSON chưa nén để kiểm tra `Content-Length` của biến thể nén.
+Note: If GET returns compressed content or varies by `Accept`, `Accept-Encoding`, language, authentication, or `Vary`, you must compare **the same variant**. Do not use the uncompressed JSON length to check the `Content-Length` of a compressed variant.
 
-## 4. 204 No Content: thao tác thành công, không có nội dung trả về
+## 4. 204 No Content: Operation Succeeded, No Content Returned
 
-`204 No Content` thuộc nhóm 2xx: server đã thực hiện thành công request và **không cần gửi thêm nội dung phản hồi**. Ví dụ thực tế là cập nhật một trạng thái, đánh dấu đã đọc hoặc DELETE khi API chọn không trả representation.
+`204 No Content` belongs to the 2xx class: the server has successfully fulfilled the request and **does not need to send any additional response content**. Practical examples include updating a status, marking something as read, or DELETE when the API chooses not to return a representation.
 
 ~~~http
 POST /documents/42/ack HTTP/1.1
@@ -104,23 +104,23 @@ Cache-Control: no-store
 
 ~~~
 
-Đây là một response 204 hợp lệ theo quy tắc body: dòng trắng chấm dứt thông điệp. `ETag` có thể cho client biết phiên bản mới sau thao tác. Không được tự suy rằng *mọi* endpoint DELETE/POST đều phải trả 204: API có thể quy định 200, 201 hoặc status khác.
+This is a valid 204 response according to body rules: the blank line terminates the message. `ETag` can inform the client of the new version after the operation. Do not assume that *every* DELETE/POST endpoint must return 204: an API can specify 200, 201, or another status.
 
-Đối với **response 204**:
+For a **204 response**:
 
-- Không có response content và không có trailer; thông điệp kết thúc ngay sau phần header.
-- **Không được gửi `Content-Length`, kể cả `Content-Length: 0`.**
-- Trong HTTP/1.1, không được gửi `Transfer-Encoding` cho response 204.
-- Không trả JSON `{}`, `null`, chuỗi rỗng được serialize thành literal, HTML báo thành công hoặc byte xuống dòng như body.
-- Các header có nghĩa như `ETag` hoặc `Cache-Control` vẫn có thể xuất hiện; chỉ thấy một header không có nghĩa là có body.
+- There is no response content and no trailers; the message ends immediately after the header section.
+- **`Content-Length` must not be sent, including `Content-Length: 0`.**
+- In HTTP/1.1, `Transfer-Encoding` must not be sent for a 204 response.
+- Do not return JSON `{}`, `null`, an empty string serialized as a literal, an HTML success message, or newline bytes as a body.
+- Meaningful headers such as `ETag` or `Cache-Control` may still appear; merely seeing a header does not mean there is a body.
 
-Nếu ứng dụng muốn trả đối tượng kết quả dạng JSON, status phù hợp thường là `200 OK` (hoặc status khác theo hợp đồng), cùng body và `Content-Type` phù hợp. Tránh cài đặt “204 + body” với hy vọng client tự bỏ qua: một số client có thể nuốt dữ liệu sai chuẩn, che giấu lỗi phía server.
+If the application wants to return a JSON result object, the appropriate status is usually `200 OK` (or another status per the contract), along with a body and appropriate `Content-Type`. Avoid implementing "204 + body" hoping the client will silently ignore it: some clients may swallow non-compliant data, masking server-side bugs.
 
-## 5. 304 Not Modified: phản hồi cho điều kiện cache
+## 5. 304 Not Modified: Response to a Cache Condition
 
-### 5.1. Luồng xác thực cache bằng ETag
+### 5.1. Cache Validation Flow with ETag
 
-Giả sử client đã GET và lưu body cùng `ETag: "doc-v3"`. Khi cần kiểm tra lại phiên bản, nó gửi điều kiện `If-None-Match`:
+Suppose a client has already issued a GET and stored the body along with `ETag: "doc-v3"`. When it needs to revalidate the version, it sends an `If-None-Match` condition:
 
 ~~~http
 GET /documents/42 HTTP/1.1
@@ -136,15 +136,15 @@ Content-Length: 20
 
 ~~~
 
-`304` có nghĩa: một yêu cầu **GET hoặc HEAD có điều kiện** sẽ được đáp ứng bằng `200 OK` nếu không vì điều kiện xác thực cache cho thấy representation chưa thay đổi. Server không gửi lại body; client/cache tiếp tục dùng biểu diễn cũ và cập nhật metadata cache phù hợp từ response 304.
+`304` means: a **conditional GET or HEAD request** would have been fulfilled with `200 OK` were it not for the cache validation condition showing that the representation has not changed. The server does not resend the body; the client/cache continues using the old representation and updates appropriate cache metadata from the 304 response.
 
-Ở ví dụ trên, `Content-Length: 20` trên **304 của conditional GET** là hợp lệ **chỉ vì** body của 200 tương ứng sẽ dài 20 byte. Nó **không** báo rằng response 304 có 20 byte body. Server có thể bỏ `Content-Length` trên 304. Ngược lại, gửi `Content-Length: 0` trong khi biểu diễn 200 tương ứng dài 20 byte là sai.
+In the example above, `Content-Length: 20` on a **304 for a conditional GET** is valid **only because** the corresponding 200 body would be 20 bytes long. It does **not** indicate that the 304 response has a 20-byte body. The server may omit `Content-Length` on 304. Conversely, sending `Content-Length: 0` when the corresponding 200 representation is 20 bytes long is wrong.
 
-Nếu nội dung đã đổi (ví dụ ETag hiện tại là `"doc-v4"`), request có `If-None-Match: "doc-v3"` thường phải nhận `200 OK` với biểu diễn mới và validator mới, thay vì 304.
+If the content has changed (for example, the current ETag is `"doc-v4"`), a request with `If-None-Match: "doc-v3"` must normally receive `200 OK` with the new representation and new validator, instead of 304.
 
-### 5.2. `If-Modified-Since` và thứ tự ưu tiên
+### 5.2. `If-Modified-Since` and Precedence Order
 
-Khi resource có `Last-Modified`, client có thể gửi:
+When a resource has `Last-Modified`, the client can send:
 
 ~~~http
 GET /documents/42 HTTP/1.1
@@ -152,115 +152,115 @@ Host: api.example.test
 If-Modified-Since: Sun, 29 Nov 2026 10:00:00 GMT
 ~~~
 
-Nếu biểu diễn không được sửa kể từ mốc đó và điều kiện áp dụng, server có thể trả 304. Thời gian sửa đổi thường có độ phân giải đến giây; `ETag` thường là lựa chọn tốt hơn để nhận diện phiên bản chính xác.
+If the representation has not been modified since that timestamp and the condition applies, the server may return 304. Modification timestamps typically have one-second resolution; `ETag` is usually a better choice for exact version identification.
 
-Nếu request chứa **cả** `If-None-Match` và `If-Modified-Since`, `If-None-Match` được ưu tiên; không đánh giá chúng như hai điều kiện độc lập bắt buộc đều đúng. Với phương thức thay đổi dữ liệu (không phải GET/HEAD), một `If-None-Match` không thỏa có thể dẫn đến `412 Precondition Failed`, **không** phải mặc định 304.
+If a request contains **both** `If-None-Match` and `If-Modified-Since`, `If-None-Match` takes precedence; do not evaluate them as two independent conditions that must both be satisfied. For state-changing methods (other than GET/HEAD), an unmet `If-None-Match` can lead to `412 Precondition Failed`, **not** 304 by default.
 
-### 5.3. Điều kiện để bài kiểm thử 304 có ý nghĩa
+### 5.3. Conditions for a Meaningful 304 Test
 
-Chuẩn bị ít nhất một bản GET 200 đã lưu, cùng validator và cùng biến thể nội dung. Sau đó kiểm tra:
+Prepare at least one stored GET 200 copy, along with its validator and content variant. Then verify:
 
-- **Chưa thay đổi:** conditional GET với ETag hiện tại → 304, không có body, ETag/metadata cache nhất quán.
-- **Đã thay đổi:** cập nhật fixture sang phiên bản mới, gửi validator cũ → 200 và body phiên bản mới.
-- **Khác biến thể:** thay `Accept` hoặc `Accept-Language` theo `Vary` → cache không được dùng nhầm body thuộc biến thể khác; validator phải được hiểu trong phạm vi biểu diễn phù hợp.
-- **Không có bản cache:** 304 tự nó không cung cấp body để dựng resource; cần có bản đã lưu hoặc thực hiện lại GET không điều kiện.
-- **Không gửi điều kiện:** GET thông thường không được dùng 304 để thay cho “thành công không có dữ liệu”.
+- **Unchanged:** conditional GET with current ETag → 304, no body, consistent ETag/cache metadata.
+- **Changed:** update the fixture to a new version, send the old validator → 200 and new version body.
+- **Different variant:** change `Accept` or `Accept-Language` according to `Vary` → the cache must not mistakenly serve a body belonging to a different variant; the validator must be interpreted within the scope of the appropriate representation.
+- **No cached copy:** 304 itself does not supply a body to construct the resource; a stored copy is needed, or an unconditional GET must be retried.
+- **No condition sent:** a regular GET must not use 304 to stand in for "success with no data".
 
-Metadata trên 304 có thể phục vụ cập nhật cache, chẳng hạn `Cache-Control`, `Date`, `ETag`, `Expires`, `Vary`, `Content-Location`. Nếu một trong các header này sẽ được gửi trong 200 tương ứng thì các quy tắc HTTP còn yêu cầu server duy trì những header thích hợp trên 304. Không cần và không nên kiểm tra 304 như một “200 với body rỗng”.
+Metadata on 304 can serve to update the cache, such as `Cache-Control`, `Date`, `ETag`, `Expires`, `Vary`, and `Content-Location`. If one of these headers would have been sent in the corresponding 200, HTTP rules also require the server to maintain the appropriate headers on 304. You do not need to and should not test 304 as a "200 with an empty body".
 
-## 6. Header và ranh giới thông điệp: các điểm dễ sai
+## 6. Headers and Message Boundaries: Common Pitfalls
 
-| Phản hồi | `Content-Length` | Body / content | Kiểm thử quan trọng |
+| Response | `Content-Length` | Body / content | Key test checks |
 | --- | --- | --- | --- |
-| GET → `200`, biểu diễn 0 byte | Có thể là `0` | Được phép có biểu diễn dài 0 byte | Status đúng; số byte thực nhận bằng 0 |
-| HEAD → `200` | **Có thể có**, bằng độ dài nội dung GET tương ứng nếu được gửi | **Không có** | Không đọc tiếp một body chỉ vì header ghi độ dài dương |
-| Bất kỳ method → `204` | **Cấm**, kể cả `0` | **Cấm**, kể cả trailer | Kết thúc response ngay sau header |
-| Conditional GET → `304` | **Có thể có** nếu bằng độ dài nội dung của `200` tương ứng | **Cấm**, kể cả trailer | Validator đúng; không đọc body; giữ đúng cache |
+| GET → `200`, 0-byte representation | May be `0` | Allowed to have a 0-byte representation | Status is right; actual bytes received equal 0 |
+| HEAD → `200` | **May be present**, equal to the corresponding GET content length if sent | **None** | Do not keep reading a body just because the header states a positive length |
+| Any method → `204` | **Forbidden**, including `0` | **Forbidden**, including trailers | End the response immediately after headers |
+| Conditional GET → `304` | **May be present** if equal to the content length of the corresponding `200` | **Forbidden**, including trailers | Validator is right; do not read a body; maintain cache properly |
 
-Quy tắc 204 vẫn áp dụng nếu request là HEAD: **không** vì HEAD cho phép `Content-Length` mô tả GET mà thêm header bị cấm trên status 204.
+The 204 rule still applies if the request is HEAD: do **not** add a forbidden header on status 204 just because HEAD allows `Content-Length` describing GET.
 
-Trong **HTTP/1.1**, response cho HEAD hoặc có status 204/304 kết thúc ngay sau dòng trống kết thúc header, *bất kể* có header độ dài được phép xuất hiện ở HEAD/304. Nếu server vô tình ghi thêm byte body, client có thể xem chúng là byte đầu của response kế tiếp trên cùng kết nối keep-alive, dẫn đến lỗi phân tích status line, nhầm response, treo kết nối hoặc đóng kết nối. `Transfer-Encoding` bị cấm trên response 204; không nên suy ra rằng cứ thấy `Transfer-Encoding` trên HEAD/304 thì response có body để đọc.
+In **HTTP/1.1**, a response to HEAD or with status 204/304 ends immediately after the blank line terminating the headers, *regardless* of whether a length header is permitted on HEAD/304. If a server accidentally writes extra body bytes, the client may interpret them as the first bytes of the next response on the same keep-alive connection, leading to status line parsing errors, response mix-ups, hanging connections, or closed connections. `Transfer-Encoding` is forbidden on 204 responses; you should not infer that merely seeing `Transfer-Encoding` on HEAD/304 means the response has a body to read.
 
-Trong **HTTP/2 và HTTP/3**, việc đóng gói dùng frame/stream thay cho dòng trống HTTP/1.1; ý nghĩa **không có response content** của HEAD, 204 và 304 vẫn giữ nguyên. `Transfer-Encoding` kiểu HTTP/1.1 không phải cách framing ở HTTP/2/3. Test cần đánh giá ngữ nghĩa response và kết thúc stream đúng cách, không áp một parser raw HTTP/1.1 lên traffic HTTP/2/3.
+In **HTTP/2 and HTTP/3**, framing uses frames/streams instead of HTTP/1.1 blank lines; the **no response content** semantics of HEAD, 204, and 304 remain intact. HTTP/1.1-style `Transfer-Encoding` is not the framing mechanism in HTTP/2/3. Tests should evaluate response semantics and proper stream termination rather than applying a raw HTTP/1.1 parser to HTTP/2/3 traffic.
 
-Một phép thử hữu ích là gửi ngay một GET hợp lệ sau HEAD/204/304 trên kết nối HTTP/1.1 được tái sử dụng và xác nhận response GET tiếp theo vẫn đọc được đầy đủ, đúng status, đúng body. Điều này có thể phát hiện byte thừa trên đường truyền mà assertion body của thư viện HTTP đã tự bỏ qua chưa chắc phát hiện được.
+A useful check is to immediately send a valid GET after HEAD/204/304 on a reused HTTP/1.1 connection and confirm that the subsequent GET response can still be read completely with the right status and body. This can catch stray bytes on the wire that an HTTP library's body assertion might silently discard and miss.
 
-## 7. Thiết kế bộ ca kiểm thử
+## 7. Designing the Test Suite
 
-Giả sử một API thử nghiệm có:
+Suppose a test API has:
 
-- `GET /documents/42`: tài liệu ổn định, body JSON có nội dung và validator `ETag`.
-- `HEAD /documents/42`: cùng tài liệu; hỗ trợ HEAD.
-- `POST /documents/42/ack`: thao tác xác nhận, hợp đồng quy định thành công bằng `204`.
-- `GET /documents/empty`: tài liệu có representation rỗng hợp lệ và hợp đồng trả `200`.
+- `GET /documents/42`: stable document, JSON body with content and an `ETag` validator.
+- `HEAD /documents/42`: same document; supports HEAD.
+- `POST /documents/42/ack`: acknowledgment operation, contract specifies `204` on success.
+- `GET /documents/empty`: document with a valid empty representation and contract returning `200`.
 
-Các endpoint trên chỉ là fixture minh họa; khi kiểm thử dự án thật phải căn cứ hợp đồng API của dự án.
+The endpoints above are illustrative fixtures only; when testing a real project, base tests on the project's API contract.
 
-| ID | Request / điều kiện | Kết quả mong đợi | Lỗi mục tiêu |
+| ID | Request / condition | Expected result | Target bug |
 | --- | --- | --- | --- |
-| T01 | GET tài liệu có nội dung | 200, body đúng, validator nhất quán | Sai dữ liệu nền khiến so sánh HEAD/304 vô nghĩa |
-| T02 | GET tài liệu có biểu diễn rỗng | 200, body 0 byte; `Content-Length: 0` nếu có | Nhầm 200 rỗng thành 204 |
-| T03 | HEAD tài liệu có nội dung | 200, body 0 byte; metadata phù hợp GET | Trả body JSON cho HEAD |
-| T04 | HEAD có `Content-Length` | Bằng độ dài biểu diễn GET tương ứng | Đặt `Content-Length: 0` theo body HEAD |
-| T05 | HEAD tới URL thiếu / redirect | 404 hoặc 3xx theo fixture; body vẫn rỗng, `Location` hợp lệ nếu chuyển hướng | Ép HEAD luôn 200 hoặc có body lỗi |
-| T06 | POST ack thành công | 204, không body, không trailer, không `Content-Length` | Trả `{}` / `null` hoặc `Content-Length: 0` |
-| T07 | POST ack thành công và có ETag | 204 vẫn có thể có ETag hợp lệ | Nhầm “không body” với “không header” |
-| T08 | GET với `If-None-Match` hiện tại | 304, body 0 byte, metadata cache phù hợp | Trả 200 không cần thiết hoặc 304 kèm body |
-| T09 | GET với `If-None-Match` cũ | 200, body và ETag phiên bản mới | Trả 304 dù nội dung đã đổi |
-| T10 | GET với `If-Modified-Since` hợp lệ | 304 khi không đổi; 200 khi đã đổi | So sánh mốc thời gian sai |
-| T11 | GET với cả hai validator | Ưu tiên `If-None-Match` | Xác thực sai thứ tự điều kiện |
-| T12 | HEAD có điều kiện | Có thể 304 nếu thỏa logic cache; body vẫn rỗng | Bỏ qua điều kiện chỉ vì method HEAD |
-| T13 | GET khác biến thể do `Vary` | Không dùng nhầm cache/ETag của biến thể khác | Trả dữ liệu sai ngôn ngữ/media type |
-| T14 | HEAD/204/304 rồi GET trên cùng kết nối HTTP/1.1 | GET tiếp theo vẫn parse đúng | Byte body thừa làm lệch ranh giới thông điệp |
+| T01 | GET document with content | 200, valid body, consistent validator | Wrong baseline data rendering HEAD/304 comparisons meaningless |
+| T02 | GET document with empty representation | 200, 0-byte body; `Content-Length: 0` if present | Confusing empty 200 with 204 |
+| T03 | HEAD document with content | 200, 0-byte body; metadata matches GET | Returning JSON body for HEAD |
+| T04 | HEAD with `Content-Length` | Equals the corresponding GET representation length | Setting `Content-Length: 0` based on the HEAD body |
+| T05 | HEAD to missing URL / redirect | 404 or 3xx per fixture; body still empty, valid `Location` if redirected | Forcing HEAD to always return 200 or an error body |
+| T06 | Successful POST ack | 204, no body, no trailers, no `Content-Length` | Returning `{}` / `null` or `Content-Length: 0` |
+| T07 | Successful POST ack with ETag | 204 can still have a valid ETag | Confusing "no body" with "no headers" |
+| T08 | GET with current `If-None-Match` | 304, 0-byte body, appropriate cache metadata | Unnecessarily returning 200 or returning 304 with a body |
+| T09 | GET with stale `If-None-Match` | 200, new version body and ETag | Returning 304 even though content changed |
+| T10 | GET with valid `If-Modified-Since` | 304 when unchanged; 200 when changed | Incorrect timestamp comparison |
+| T11 | GET with both validators | `If-None-Match` takes precedence | Wrong condition evaluation order |
+| T12 | Conditional HEAD | May return 304 if cache logic matches; body still empty | Ignoring conditions just because the method is HEAD |
+| T13 | GET different variant per `Vary` | Do not mistakenly reuse cache/ETag from another variant | Returning wrong language/media type data |
+| T14 | HEAD/204/304 followed by GET on same HTTP/1.1 connection | Next GET still parses properly | Extra body bytes misaligning message boundaries |
 
-Nên kiểm thử ở **hai lớp**: lớp client/API để kiểm tra status, header, body được expose; và lớp HTTP thực tế (server integration hoặc capture raw traffic) để bắt lỗi framing, header bị cấm và byte thừa. Một thư viện client có thể tự bỏ nội dung sai chuẩn trong 204/304, nên `body.length == 0` ở phía client là điều kiện cần nhưng chưa đủ cho chất lượng server.
+You should test at **two layers**: the client/API layer to verify exposed status, headers, and body; and the actual HTTP protocol layer (server integration or raw traffic capture) to catch framing errors, forbidden headers, and stray bytes. A client library might automatically discard non-compliant content in 204/304, so `body.length == 0` on the client side is a necessary but insufficient condition for server quality.
 
-## 8. Thực hành nhanh bằng curl
+## 8. Quick Practice with curl
 
-Giả sử server fixture đang chạy ở `http://localhost:8080`. Các lệnh dưới đây dùng cú pháp shell POSIX; nếu dùng PowerShell, thay cách khai báo `BASE` và chỗ nhận `/dev/null` theo môi trường.
+Assume the fixture server is running at `http://localhost:8080`. The commands below use POSIX shell syntax; if using PowerShell, adjust the `BASE` variable declaration and `/dev/null` destination to match your environment.
 
 ~~~bash
 BASE=http://localhost:8080
 
-# 1. GET thông thường: xem header, đếm byte response body.
+# 1. Standard GET: inspect headers, count response body bytes.
 curl -sS -D - -o /dev/null \
   -w '\nstatus=%{http_code} bytes=%{size_download}\n' \
   "$BASE/documents/42"
 
-# 2. HEAD đúng cách: -I/--head (không dùng -X HEAD để mô phỏng).
+# 2. Proper HEAD: -I/--head (do not use -X HEAD to simulate).
 curl -sS -I \
   -w '\nstatus=%{http_code} bytes=%{size_download}\n' \
   "$BASE/documents/42"
 
-# 3. GET có điều kiện: ETag phải lấy từ GET thực tế trước đó.
+# 3. Conditional GET: ETag must be taken from an earlier actual GET.
 curl -sS -D - -o /dev/null \
   -H 'If-None-Match: "doc-v3"' \
   -w '\nstatus=%{http_code} bytes=%{size_download}\n' \
   "$BASE/documents/42"
 
-# 4. Gọi endpoint mà hợp đồng quy định trả 204.
+# 4. Call endpoint whose contract specifies 204.
 curl -sS -D - -o /dev/null \
   -X POST \
   -w '\nstatus=%{http_code} bytes=%{size_download}\n' \
   "$BASE/documents/42/ack"
 
-# 5. Xem trao đổi header ở HTTP/1.1 để nghiên cứu framing.
+# 5. Inspect header exchange over HTTP/1.1 to study framing.
 curl --http1.1 -v -I "$BASE/documents/42"
 ~~~
 
-Đọc kết quả theo thứ tự:
+Read the output in order:
 
-1. Dòng status có đúng tình huống không (200, 204 hay 304)?
-2. `bytes=%{size_download}` có bằng 0 với HEAD/204/304 không? Đếm byte này phản ánh dữ liệu client nhận làm body, **chưa chứng minh** server không ghi byte thừa trên wire.
-3. HEAD có metadata phù hợp GET không? Nếu có `Content-Length`, giá trị đó phải là kích thước biểu diễn GET, có thể lớn hơn 0.
-4. 204 có gửi `Content-Length` hoặc `Transfer-Encoding` sai quy tắc không?
-5. 304 có đi kèm validator và các cache header phù hợp không? Nếu có `Content-Length`, nó có bằng số byte sẽ được gửi bởi GET 200 cùng biến thể không?
+1. Does the status line match the scenario (200, 204, or 304)?
+2. Does `bytes=%{size_download}` equal 0 for HEAD/204/304? This byte count reflects the data the client received as body, which **does not yet prove** the server did not write extra bytes on the wire.
+3. Does HEAD have metadata matching GET? If `Content-Length` is present, its value must be the GET representation size, which may be greater than 0.
+4. Does 204 violate rules by sending `Content-Length` or `Transfer-Encoding`?
+5. Does 304 include the validator and appropriate cache headers? If `Content-Length` is present, does it equal the number of bytes that would be sent by a 200 GET of the same variant?
 
-Lưu ý: `curl -X HEAD` chỉ đổi chữ method của request; nó không thiết lập đầy đủ chế độ xử lý HEAD như `-I` và có thể gây hành vi khó hiểu nếu server gửi `Content-Length` dương. Để kiểm thử HEAD, dùng `-I`/`--head`.
+Note: `curl -X HEAD` only changes the method string of the request; it does not enable full HEAD handling mode like `-I` and can cause confusing behavior if the server sends a positive `Content-Length`. To test HEAD, use `-I`/`--head`.
 
-## 9. Ví dụ integration test Java với HttpClient và JUnit 5
+## 9. Java Integration Test Example with HttpClient and JUnit 5
 
-Đoạn sau kiểm thử một fixture HTTP có đúng ba endpoint mô tả ở phần 7. Chạy trên JDK 17+ với JUnit Jupiter 5. Dùng `BodyHandlers.ofByteArray()` để tránh việc so sánh chuỗi làm sai lệch kích thước byte. Các yêu cầu dùng cùng client, cùng URI và cùng biến thể.
+The snippet below tests an HTTP fixture having the exact three endpoints described in Section 7. Run on JDK 17+ with JUnit Jupiter 5. Use `BodyHandlers.ofByteArray()` to prevent string comparisons from distorting byte sizes. Requests use the same client, same URI, and same variant.
 
 ~~~java
 import java.net.URI;
@@ -331,43 +331,43 @@ class BodylessHttpResponseTest {
 }
 ~~~
 
-Các assertion trên xác minh **hành vi quan sát từ Java client**. Để kiểm tra toàn bộ tính đúng chuẩn của server, bổ sung kiểm thử tầng giao thức cho trường hợp 204/304/HEAD có byte thừa, trailer hoặc framing sai; một client thường đã bỏ hoặc ẩn các byte không được phép trước khi trả `HttpResponse`.
+These assertions verify **behavior observed from the Java client**. To test full server compliance, add protocol-layer tests for cases where 204/304/HEAD has stray bytes, trailers, or invalid framing; a client often strips or hides disallowed bytes before returning `HttpResponse`.
 
-Đối với fixture động, hãy cố định phiên bản dữ liệu trong suốt test hoặc tạo dữ liệu riêng cho từng test. Nếu một tiến trình khác sửa tài liệu giữa GET và HEAD/conditional GET, những kiểm tra so sánh ETag, độ dài và 304 có thể sai vì điều kiện đầu vào thay đổi, không phải vì HTTP implementation sai.
+For dynamic fixtures, pin the data version for the duration of the test or isolate data per test. If another process modifies the document between GET and HEAD/conditional GET, checks comparing ETag, length, and 304 may fail because the input state changed, not because the HTTP implementation is wrong.
 
-## 10. Những sai lầm thường gặp và cách chẩn đoán
+## 10. Common Mistakes and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách sửa / xác minh |
+| Symptom | Common cause | How to fix / verify |
 | --- | --- | --- |
-| HEAD có body rỗng nhưng `Content-Length: 20` và test báo lỗi | Test nhầm `Content-Length` với body thực nhận của HEAD | Đối chiếu 20 byte với GET cùng biến thể; body HEAD vẫn phải 0 byte |
-| 204 có `Content-Length: 0` | Framework/middleware tự thêm header độ dài | Bỏ `Content-Length` khỏi response 204, kể cả giá trị 0 |
-| 204 trả chuỗi `null` hoặc `{}` | Bộ serialize vẫn ghi body sau khi status đã là 204 | Không serialize content cho 204; nếu cần trả JSON thì dùng status phù hợp |
-| Conditional GET trả 304 nhưng giao diện trống | Client dùng body của 304 thay cho bản trong cache | Dùng lại biểu diễn đã cache và áp dụng cập nhật metadata từ 304 |
-| 304 kèm `Content-Length: 0` trong khi GET 200 có dữ liệu | Server đặt độ dài theo body 304, thay vì biểu diễn 200 tương ứng | Bỏ `Content-Length` hoặc đặt chính xác độ dài của GET tương ứng |
-| Đổi `Accept-Language` nhưng vẫn nhận body cũ | Cache bỏ qua `Vary` / biến thể | Kiểm tra khóa cache, header `Vary` và validator theo từng representation |
-| HEAD/204/304 đầu tiên ổn, request tiếp theo trên keep-alive lỗi | Có byte body thừa hoặc framing HTTP/1.1 sai | Kiểm tra raw traffic và parser; xác nhận ranh giới sau dòng trống |
-| Chỉ có GET thông thường nhưng server trả 304 | Logic condition/cache sai hoặc proxy gửi request có điều kiện ngoài dự tính | Xem toàn bộ request header và trace từ proxy/cache |
-| GET trả 200 body rỗng nhưng test đòi 204 | Dùng status làm dấu hiệu độ dài thay vì ngữ nghĩa thao tác | Giữ 200 nếu hợp đồng cho phép biểu diễn rỗng; dùng 204 khi không gửi nội dung sau thao tác |
+| HEAD has an empty body but `Content-Length: 20` and the test fails | Test confuses `Content-Length` with the actual HEAD body received | Compare the 20 bytes with a GET of the same variant; the HEAD body must still be 0 bytes |
+| 204 has `Content-Length: 0` | Framework/middleware automatically adds a length header | Remove `Content-Length` from 204 responses, even with value 0 |
+| 204 returns string `null` or `{}` | Serializer still writes a body after status is set to 204 | Do not serialize content for 204; if JSON must be returned, use an appropriate status |
+| Conditional GET returns 304 but the UI is blank | Client uses the 304 body instead of the cached copy | Reuse the cached representation and apply metadata updates from 304 |
+| 304 includes `Content-Length: 0` while GET 200 has data | Server sets length based on the 304 body rather than the corresponding 200 representation | Omit `Content-Length` or set it to the exact length of the corresponding GET |
+| Changing `Accept-Language` still returns the old body | Cache ignores `Vary` / variants | Check cache keys, `Vary` header, and per-representation validators |
+| First HEAD/204/304 is fine, next request on keep-alive fails | Extra body bytes or incorrect HTTP/1.1 framing | Inspect raw traffic and parser; confirm boundary after blank line |
+| Only regular GET sent, yet server returns 304 | Broken condition/cache logic, or a proxy sent an unexpected conditional request | Inspect all request headers and traces from proxy/cache |
+| GET returns 200 empty body, yet test demands 204 | Using status as a length indicator rather than operation semantics | Keep 200 if the contract permits an empty representation; use 204 when no content is sent after an operation |
 
-Không kiểm tra byte thừa chỉ bằng cách ép thư viện deserialize JSON: HEAD/204/304 vốn không có body hợp lệ để deserialize. Lỗi parsing khi cố parse 304 không chứng minh server sai; có thể chính client đang xử lý nhầm response.
+Do not check for stray bytes solely by forcing a JSON library to deserialize: HEAD/204/304 do not have a valid body to deserialize in the first place. A parsing error when trying to parse 304 does not prove the server is wrong; the client itself may be mishandling the response.
 
-## 11. Checklist trước khi chấp nhận một implementation
+## 11. Pre-Acceptance Checklist for an Implementation
 
-- [ ] Mỗi endpoint có hợp đồng rõ: GET 200 (kể cả rỗng), HEAD, 204 sau thao tác hay 304 để tái xác thực cache.
-- [ ] HEAD không gửi content, kể cả khi GET sẽ trả body hoặc status là lỗi/redirect; header và `Content-Length` (nếu có) mô tả đúng GET tương ứng.
-- [ ] 204 không gửi content, trailer, `Content-Length` hoặc `Transfer-Encoding` của HTTP/1.1.
-- [ ] 304 chỉ xuất hiện khi conditional GET/HEAD phù hợp; không gửi content/trailer; `Content-Length` (nếu có trong conditional GET) đúng bằng kích thước nội dung GET 200 tương ứng.
-- [ ] `ETag`, `Last-Modified`, `If-None-Match`, `If-Modified-Since`, `Cache-Control` và `Vary` được kiểm thử với cả tài nguyên giữ nguyên lẫn đã cập nhật.
-- [ ] Test GET/HEAD/304 đối chiếu cùng URL, cùng điều kiện xác thực và cùng biến thể nội dung.
-- [ ] Kết nối HTTP/1.1 tiếp tục nhận được request–response kế tiếp mà không lệch framing sau HEAD/204/304.
-- [ ] Có cả test tại lớp HTTP client và kiểm tra tầng giao thức cho header bị cấm hoặc byte thừa nếu hệ thống quản lý HTTP server/proxy trực tiếp.
+- [ ] Each endpoint has a clear contract: GET 200 (even empty), HEAD, 204 after an operation, or 304 to revalidate cache.
+- [ ] HEAD sends no content, even when GET would return a body or the status is an error/redirect; headers and `Content-Length` (if present) accurately describe the corresponding GET.
+- [ ] 204 sends no content, trailers, `Content-Length`, or HTTP/1.1 `Transfer-Encoding`.
+- [ ] 304 appears only on appropriate conditional GET/HEAD; sends no content/trailers; `Content-Length` (if present in conditional GET) equals the content size of the corresponding GET 200.
+- [ ] `ETag`, `Last-Modified`, `If-None-Match`, `If-Modified-Since`, `Cache-Control`, and `Vary` are tested with both unchanged and updated resources.
+- [ ] GET/HEAD/304 tests compare the same URL, same authentication conditions, and same content variant.
+- [ ] HTTP/1.1 connections continue receiving subsequent request–response exchanges without framing misalignment after HEAD/204/304.
+- [ ] Both HTTP client-layer tests and protocol-layer checks exist for forbidden headers or stray bytes if the system directly manages an HTTP server/proxy.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. HEAD trả `Content-Length: 4096` nhưng body dài 0 byte. Đây có phải lỗi không? **Không**, nếu GET tương ứng sẽ gửi 4096 byte và HEAD không gửi body.
-2. Response `204` có `Content-Length: 0` có hợp lệ không? **Không**. Header này bị cấm trên 204.
-3. Response `304` có `Content-Length: 4096` nhưng không có body có hợp lệ không? **Có thể**, nếu đây là response của conditional GET mà GET 200 tương ứng sẽ gửi đúng 4096 byte.
-4. Khi nhận 304, client có nên thay cache bằng body rỗng vừa nhận không? **Không**. Client dùng bản đã cache nếu còn phù hợp và cập nhật metadata cần thiết.
-5. GET trả 200, body rỗng và HEAD trả 200, body rỗng. Làm sao biết chúng khác nhau? **Xem method, status, header và ngữ nghĩa**: GET có biểu diễn dài 0 byte; HEAD bị cấm gửi response content dù biểu diễn GET dài bao nhiêu.
+1. HEAD returns `Content-Length: 4096` with a 0-byte body. Is this an error? **No**, if the corresponding GET would send 4096 bytes and HEAD sends no body.
+2. Is a `204` response with `Content-Length: 0` valid? **No**. This header is forbidden on 204.
+3. Is a `304` response with `Content-Length: 4096` and no body valid? **Possibly**, if it is a response to a conditional GET whose corresponding GET 200 would send exactly 4096 bytes.
+4. When receiving 304, should the client overwrite its cache with the empty body just received? **No**. The client uses the cached copy if still appropriate and updates necessary metadata.
+5. GET returns 200 with an empty body and HEAD returns 200 with an empty body. How do you know they differ? **Look at the method, status, headers, and semantics**: GET has a 0-byte representation; HEAD is forbidden from sending response content regardless of how long the GET representation is.
 
-**Tài liệu chuẩn để đối chiếu:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (HEAD, `Content-Length`, 204, 304); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html) (cache và revalidation); [RFC 9112 – HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) (message framing và ranh giới body).
+**Standards references:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (HEAD, `Content-Length`, 204, 304); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html) (caching and revalidation); [RFC 9112 – HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) (message framing and body boundaries).

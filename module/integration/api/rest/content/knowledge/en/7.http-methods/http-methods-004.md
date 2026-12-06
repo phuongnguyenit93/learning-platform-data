@@ -1,22 +1,22 @@
-# POST để xử lý biểu diễn hoặc tạo tài nguyên trong tập hợp
+# POST for processing representations or creating resources in a collection
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Phương thức HTTP** của module **INTEGRATION_API_REST**, bài học này giải thích cách dùng POST để yêu cầu một tài nguyên xử lý dữ liệu đầu vào và cách áp dụng ngữ nghĩa đó khi tạo tài nguyên mới trong một tập hợp. Đây là nền tảng để thiết kế REST API dựa trên resource, URI, phương thức HTTP và hợp đồng dữ liệu rõ ràng.
+In the **HTTP Methods** chapter of the **INTEGRATION_API_REST** module, this lesson explains how to use POST to ask a resource to process input data and how to apply those semantics when creating a new resource in a collection. This is the foundation for designing REST APIs based on clear resources, URIs, HTTP methods, and data contracts.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt POST dùng để tạo tài nguyên với POST dùng để thực hiện một xử lý nghiệp vụ.
-- Chọn tài nguyên đích, cấu trúc request và mã trạng thái phù hợp.
-- Thiết kế phản hồi có `Location`, biểu diễn kết quả hoặc thông tin theo dõi tác vụ.
-- Giải thích vì sao retry POST có thể tạo hiệu ứng lặp và cách xây dựng hợp đồng chống trùng.
-- Áp dụng các quyết định trên vào một endpoint Java/Spring và các tình huống kiểm thử API.
+- Distinguish POST used to create a resource from POST used to perform a business operation.
+- Choose the appropriate target resource, request structure, and status code.
+- Design responses with `Location`, result representations, or task tracking information.
+- Explain why retrying POST can produce duplicate effects and how to build a deduplication contract.
+- Apply these decisions to a Java/Spring endpoint and API test scenarios.
 
-## 1. Ngữ nghĩa cốt lõi: tài nguyên đích quyết định cách xử lý
+## 1. Core semantics: the target resource determines processing
 
-POST yêu cầu tài nguyên đích xử lý biểu diễn gửi trong request theo ngữ nghĩa riêng của tài nguyên đó. Biểu diễn thường là JSON, nhưng cũng có thể là dữ liệu biểu mẫu, nội dung văn bản hoặc dữ liệu khác mà endpoint hỗ trợ.
+POST requests that the target resource process the representation enclosed in the request according to that resource's own semantics. The representation is often JSON, though it can also be form data, plain text, or another format supported by the endpoint.
 
-Ví dụ:
+Example:
 
 ```http
 POST /orders HTTP/1.1
@@ -32,31 +32,31 @@ Accept: application/json
 }
 ```
 
-Tài nguyên đích của request là tập hợp `/orders`. Hợp đồng của API quy định rằng xử lý biểu diễn này sẽ tạo một đơn hàng mới và thêm đơn hàng đó vào tập hợp.
+The target resource of the request is the `/orders` collection. The API contract specifies that processing this representation creates a new order and adds it to the collection.
 
-Điều cần phân biệt là **phương thức POST tự nó không có nghĩa rằng mọi request đều tạo một tài nguyên mới**. Ý nghĩa cụ thể còn phụ thuộc vào tài nguyên đích và hợp đồng của endpoint.
+What must be distinguished is that **the POST method itself does not mean every request creates a new resource**. The concrete meaning depends on the target resource and the endpoint's contract.
 
-| Request | Tài nguyên đích | Xử lý được hợp đồng quy định |
+| Request | Target resource | Processing defined by contract |
 | --- | --- | --- |
-| `POST /orders` | Tập hợp đơn hàng | Tạo một đơn hàng mới |
-| `POST /orders/ord-501/cancellations` | Tập hợp yêu cầu hủy của một đơn hàng | Ghi nhận yêu cầu hủy và thực hiện chuyển trạng thái nếu hợp lệ |
-| `POST /price-quotes` | Tài nguyên xử lý báo giá | Tính và trả báo giá, có thể không lưu một tài nguyên lâu dài |
-| `POST /report-jobs` | Tập hợp tác vụ tạo báo cáo | Tiếp nhận yêu cầu và khởi động xử lý nền |
+| `POST /orders` | Orders collection | Creates a new order |
+| `POST /orders/ord-501/cancellations` | Cancellation requests collection of an order | Records a cancellation request and performs the state transition if valid |
+| `POST /price-quotes` | Quote calculation resource | Computes and returns a quote, possibly without persisting a long-lived resource |
+| `POST /report-jobs` | Report-generation jobs collection | Accepts the request and starts background processing |
 
-API cần mô tả rõ dữ liệu nào được nhận, điều kiện nào phải thỏa mãn, trạng thái nào bị thay đổi và kết quả nào được trả về. Tên phương thức không thay thế cho hợp đồng nghiệp vụ.
+The API must clearly document what data is accepted, what conditions must hold, what state changes, and what result is returned. The method name does not substitute for the business contract.
 
-## 2. POST vào tập hợp để tạo tài nguyên
+## 2. POST to a collection to create a resource
 
-### 2.1. Tập hợp nhận yêu cầu, tài nguyên thành viên có URI riêng
+### 2.1. The collection receives the request; member resources have their own URIs
 
-Một cách thiết kế phổ biến là:
+A common design is:
 
 ```text
-/orders             Tập hợp đơn hàng
-/orders/ord-501     Một đơn hàng cụ thể
+/orders             Orders collection
+/orders/ord-501     A specific order
 ```
 
-Client gửi thông tin cần thiết để tạo đơn hàng đến `/orders`. Server quyết định mã định danh và URI của đơn hàng mới.
+The client sends the data needed to create an order to `/orders`. The server decides the identifier and URI of the new order.
 
 ```http
 HTTP/1.1 201 Created
@@ -75,14 +75,14 @@ Cache-Control: no-store
 }
 ```
 
-Ở đây:
+Here:
 
-- `201 Created` thông báo request đã được thực hiện và tạo tài nguyên mới.
-- `Location` chỉ đến đơn hàng mới, giúp client tìm được tài nguyên vừa tạo.
-- Body trả về biểu diễn đơn hàng theo hợp đồng của API.
-- `Cache-Control: no-store` là lựa chọn của ví dụ vì phản hồi chứa dữ liệu đơn hàng cá nhân.
+- `201 Created` notifies that the request succeeded and created a new resource.
+- `Location` points to the new order, enabling the client to locate the newly created resource.
+- The body returns an order representation per the API contract.
+- `Cache-Control: no-store` is this example's choice because the response contains personal order data.
 
-Client có thể dùng URI từ `Location` cho request tiếp theo:
+The client can use the URI from `Location` for subsequent requests:
 
 ```http
 GET /orders/ord-501 HTTP/1.1
@@ -90,41 +90,41 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Với kiểu endpoint tạo tài nguyên này, nên quy định `Location` trong hợp đồng và kiểm thử giá trị của nó. `Location` có thể là URI tuyệt đối hoặc tham chiếu URI tương đối hợp lệ; API nên chọn một quy ước thống nhất. Ví dụ dùng URI tuyệt đối để minh họa rõ đích đến.
+For this style of resource-creating endpoint, `Location` should be specified in the contract and its value tested. `Location` can be an absolute URI or a valid relative URI reference; the API should pick a consistent convention. The example uses an absolute URI to show the destination clearly.
 
-### 2.2. Request là dữ liệu tạo mới, không nhất thiết là bản sao resource
+### 2.2. Creation input is not necessarily a copy of the resource
 
-Biểu diễn đầu vào có thể khác biểu diễn đầu ra:
+The input representation can differ from the output representation:
 
-| Trường | Request tạo đơn | Response đơn hàng | Ai quyết định? |
+| Field | Order creation request | Order response | Who decides? |
 | --- | --- | --- | --- |
-| `items` | Có | Có | Client chọn sản phẩm và số lượng; server kiểm tra |
-| `shippingAddress` | Có | Theo hợp đồng đọc | Client cung cấp, server xác thực |
-| `id` | Không | Có | Server sinh |
-| `status` | Không | Có | Server áp dụng quy tắc nghiệp vụ |
-| `total` | Không | Có | Server tính theo giá và chính sách có hiệu lực |
-| `currency` | Theo hợp đồng | Có | Server xác định hoặc kiểm tra theo thị trường |
+| `items` | Yes | Yes | Client chooses products and quantities; server validates |
+| `shippingAddress` | Yes | Per read contract | Client provides; server validates |
+| `id` | No | Yes | Server generates |
+| `status` | No | Yes | Server applies business rules |
+| `total` | No | Yes | Server calculates from active prices and policies |
+| `currency` | Per contract | Yes | Server determines or validates against market |
 
-Không nhận thẳng toàn bộ entity từ request rồi lưu vào cơ sở dữ liệu. Cách đó có thể cho phép client tự đặt trạng thái `PAID`, thay đổi chủ sở hữu hoặc sửa tổng tiền.
+Do not accept an entire entity directly from the request and save it to the database. Doing so could allow clients to set status `PAID`, change ownership, or alter the total amount.
 
-Nên tách DTO đầu vào khỏi entity và DTO phản hồi. Nếu cần biết người đặt hàng, server lấy danh tính từ ngữ cảnh xác thực thay vì tin vào một `customerId` bất kỳ trong body.
+Separate input DTOs from entities and response DTOs. If the server needs to know who placed the order, obtain identity from the authenticated context rather than trusting an arbitrary `customerId` in the body.
 
-### 2.3. ID do client cung cấp không tự quyết định phương thức
+### 2.3. A client-provided ID does not dictate the method
 
-POST vẫn có thể nhận một mã tham chiếu nghiệp vụ do client cung cấp, chẳng hạn `externalOrderId`. Việc có mã này không tự động làm request trở thành PUT.
+POST can still accept a client-provided business reference code, such as `externalOrderId`. Having that code does not automatically turn the request into PUT.
 
-Hãy nhìn vào hợp đồng:
+Look at the contract:
 
-- Nếu client gửi yêu cầu đến một tập hợp và server xử lý để tạo thành viên mới, POST thường phù hợp.
-- Nếu client chọn chính URI tài nguyên và yêu cầu tạo hoặc thay thế trạng thái tại URI đó theo ngữ nghĩa PUT, hãy cân nhắc PUT.
+- If the client sends a request to a collection and the server processes it to create a new member, POST is usually appropriate.
+- If the client chooses the resource URI itself and asks to create or replace state at that URI under PUT semantics, consider PUT.
 
-Ví dụ `POST /orders` có `externalOrderId` vẫn có thể trả về `/orders/ord-501`. API phải nói rõ mã tham chiếu có duy nhất trong phạm vi nào và gửi lại cùng mã sẽ được xử lý ra sao.
+For example, `POST /orders` with `externalOrderId` can still return `/orders/ord-501`. The API must state the uniqueness scope of that reference code and how resending the same code is handled.
 
-## 3. POST để xử lý nghiệp vụ
+## 3. POST for business processing
 
-### 3.1. Không phải mọi xử lý đều cần tạo tài nguyên lâu dài
+### 3.1. Not every processing operation needs a long-lived resource
 
-Một endpoint tính báo giá có thể xử lý dữ liệu và trả kết quả ngay:
+A quote calculation endpoint can process data and return the result immediately:
 
 ```http
 POST /price-quotes HTTP/1.1
@@ -153,13 +153,13 @@ Cache-Control: no-store
 }
 ```
 
-Trong hợp đồng ví dụ này, báo giá chỉ là kết quả xử lý và không có URI để đọc lại. Vì vậy, `200 OK` cùng biểu diễn kết quả phù hợp hơn `201 Created`.
+In this example contract, the quote is only a processing result with no URI for later retrieval. Therefore, `200 OK` with the result representation is more appropriate than `201 Created`.
 
-Nếu sản phẩm cần lưu báo giá để người dùng chấp nhận sau đó, API có thể thiết kế báo giá thành tài nguyên có vòng đời riêng. Khi tạo thành công, `201 Created` cùng `Location: /price-quotes/quote-701` trở nên phù hợp.
+If the product needs to save quotes for users to accept later, the API can model a quote as a resource with its own lifecycle. Upon creation, `201 Created` with `Location: /price-quotes/quote-701` becomes appropriate.
 
-### 3.2. Biểu diễn một chuyển trạng thái nghiệp vụ
+### 3.2. Representing a business state transition
 
-Với việc hủy đơn, có thể mô hình hóa yêu cầu hủy thành tài nguyên:
+For order cancellation, the cancellation request can be modeled as a resource:
 
 ```http
 POST /orders/ord-501/cancellations HTTP/1.1
@@ -172,7 +172,7 @@ Accept: application/json
 }
 ```
 
-Nếu server thực sự tạo bản ghi hủy có thể truy xuất, API có thể trả:
+If the server actually creates a retrievable cancellation record, the API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -187,18 +187,18 @@ Content-Type: application/json
 }
 ```
 
-Cần quy định thêm:
+Additional rules to specify:
 
-- Đơn đang ở trạng thái nào thì được hủy?
-- Người gọi có quyền hủy đơn đó không?
-- Nếu đã hủy thì trả lại kết quả, từ chối, hay tạo thêm một yêu cầu khác?
-- Hoàn tiền đã hoàn tất cùng việc hủy hay còn là bước xử lý riêng?
+- In which states is an order eligible for cancellation?
+- Does the caller have permission to cancel that order?
+- If already cancelled, return the existing result, reject, or create another request?
+- Is the refund completed alongside cancellation or is it a separate processing step?
 
-Một số API chọn URI hành động như `POST /orders/ord-501/cancel`. Khi đó vẫn phải mô tả đầy đủ ngữ nghĩa và kết quả. Mô hình tài nguyên hủy có ích khi cần lịch sử, lý do, người thực hiện và URI theo dõi riêng; tránh tạo một resource giả chỉ để thay cách viết URI.
+Some APIs choose an action URI like `POST /orders/ord-501/cancel`. In that case, full semantics and outcomes must still be documented. A cancellation resource model is useful when history, reason, actor, and a dedicated tracking URI are needed; avoid inventing a fake resource just to change URI phrasing.
 
-### 3.3. Xử lý nền và ý nghĩa của 202
+### 3.3. Background processing and the meaning of 202
 
-Giả sử tạo báo cáo mất vài phút:
+Suppose generating a report takes several minutes:
 
 ```http
 POST /report-jobs HTTP/1.1
@@ -224,80 +224,80 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` chỉ cho biết yêu cầu đã được chấp nhận để xử lý. Nó không bảo đảm tác vụ nghiệp vụ đã hoàn tất hoặc sau này chắc chắn thành công. Trong ví dụ này, hợp đồng dùng `Location` và `statusUrl` để cung cấp nơi theo dõi; không nên giả định mọi phản hồi 202 của mọi API đều có cơ chế đó.
+`202 Accepted` only indicates that the request has been accepted for processing. It does not guarantee the business task has finished or will ultimately succeed. In this example, the contract uses `Location` and `statusUrl` to provide a tracking location; do not assume every 202 response in every API includes that mechanism.
 
-Endpoint theo dõi cần mô tả các trạng thái như `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, kết quả khi thành công và lỗi khi thất bại. Nếu mục tiêu của request chỉ là tạo bản ghi job và bản ghi đó đã được tạo xong, `201 Created` cũng có thể phù hợp; hãy chọn dựa trên điều API tuyên bố đã hoàn thành và ghi rõ trong hợp đồng.
+The tracking endpoint must describe statuses such as `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, the result on success, and errors on failure. If the request's sole purpose is creating a job record and that record is already created, `201 Created` can also fit; choose based on what the API declares completed and state it clearly in the contract.
 
-## 4. Chọn mã trạng thái dựa trên kết quả
+## 4. Choosing status codes based on outcome
 
-| Mã | Khi dùng với POST | Nội dung phản hồi cần cân nhắc |
+| Code | When used with POST | Response content to consider |
 | --- | --- | --- |
-| `201 Created` | Đã tạo tài nguyên mới | URI tài nguyên mới và biểu diễn phù hợp |
-| `200 OK` | Đã xử lý thành công và có kết quả để trả | Body mô tả kết quả xử lý |
-| `204 No Content` | Đã xử lý thành công và không có nội dung phản hồi | Không gửi body |
-| `202 Accepted` | Đã chấp nhận, xử lý nghiệp vụ chưa hoàn tất | Thông tin trạng thái và cơ chế theo dõi theo hợp đồng |
-| `303 See Other` | Hướng client tới tài nguyên khác để lấy kết quả qua GET | `Location` của tài nguyên kết quả |
+| `201 Created` | New resource created | URI of new resource and appropriate representation |
+| `200 OK` | Processed successfully with a result to return | Body describing processing result |
+| `204 No Content` | Processed successfully with no response content | Send no body |
+| `202 Accepted` | Accepted; business processing not yet complete | Status info and tracking mechanism per contract |
+| `303 See Other` | Direct client to another resource to fetch result via GET | `Location` of the result resource |
 
-Ví dụ biểu mẫu web thường áp dụng POST rồi chuyển hướng để trình duyệt tải trang kết quả bằng GET. Điều này giảm nguy cơ gửi lại biểu mẫu khi refresh trang. Nó không thay thế cơ chế chống trùng tại server nếu việc gửi POST ban đầu vẫn có thể lặp.
+Web form examples often apply POST followed by a redirect so the browser loads the result page via GET. This reduces the risk of resubmitting the form on page refresh. It does not replace server-side deduplication if the initial POST can still be sent twice.
 
-Một số lỗi thường gặp:
+Common error codes:
 
-| Mã | Tình huống ví dụ |
+| Code | Example scenario |
 | --- | --- |
-| `400 Bad Request` | JSON hỏng hoặc dữ liệu đầu vào không thỏa hợp đồng được API ánh xạ thành 400 |
-| `401 Unauthorized` | Chưa có thông tin xác thực hợp lệ; phản hồi dùng cơ chế challenge phù hợp qua `WWW-Authenticate` |
-| `403 Forbidden` | Người gọi đã được nhận diện nhưng không được phép thực hiện thao tác |
-| `404 Not Found` | Không tìm thấy tài nguyên đích hoặc tài nguyên liên quan theo chính sách của API |
-| `409 Conflict` | Yêu cầu xung đột với trạng thái hiện tại, như hủy đơn đã giao |
-| `415 Unsupported Media Type` | Kiểu nội dung request không được endpoint hỗ trợ |
-| `422 Unprocessable Content` | Nội dung đã được hiểu nhưng không thể xử lý theo quy tắc mà API chọn ánh xạ thành 422 |
-| `429 Too Many Requests` | Vượt giới hạn tần suất được API áp dụng |
+| `400 Bad Request` | Malformed JSON or input failing contract checks mapped to 400 by the API |
+| `401 Unauthorized` | Lacks valid authentication credentials; response uses appropriate challenge via `WWW-Authenticate` |
+| `403 Forbidden` | Caller is identified but not permitted to perform the operation |
+| `404 Not Found` | Target or related resource not found per API policy |
+| `409 Conflict` | Request conflicts with current state, such as cancelling an already delivered order |
+| `415 Unsupported Media Type` | Request content type is not supported by the endpoint |
+| `422 Unprocessable Content` | Content is understood but cannot be processed under rules the API maps to 422 |
+| `429 Too Many Requests` | Exceeds rate limit enforced by the API |
 
-Việc chọn 400 hay 422 cho từng loại lỗi cần nhất quán trong toàn API. Không mặc định framework sẽ tự sinh đúng mọi phản hồi nghiệp vụ trong bảng. Endpoint hỗ trợ thương lượng nội dung cũng cần có chính sách rõ khi `Accept` của client không có kiểu phản hồi phù hợp, thường là `406 Not Acceptable`.
+The choice between 400 and 422 for each error category must be consistent across the API. Do not assume the framework will automatically produce every business error response in the table. Endpoints supporting content negotiation also need a clear policy when the client's `Accept` header has no matching response type, typically `406 Not Acceptable`.
 
-Không trả `200 OK` kèm `{ "success": false }` cho mọi lỗi. Client, công cụ quan sát và kiểm thử cần đọc được kết quả ở cả mã HTTP và cấu trúc body.
+Do not return `200 OK` with `{ "success": false }` for every error. Clients, observability tools, and tests need to read the outcome from both the HTTP status code and body structure.
 
-## 5. POST không safe và không mặc nhiên idempotent
+## 5. POST is neither safe nor inherently idempotent
 
-### 5.1. Safe: client có yêu cầu thay đổi trạng thái hay không?
+### 5.1. Safe: does the client request a state change?
 
-Một phương thức safe có ngữ nghĩa đọc, không yêu cầu thay đổi trạng thái nghiệp vụ. POST không được định nghĩa là safe, vì nó có thể yêu cầu tạo đơn, gửi thông báo hoặc thực hiện thanh toán.
+A safe method has read semantics and does not request business state changes. POST is not defined as safe because it can request creating orders, sending notifications, or executing payments.
 
-Một endpoint POST cụ thể có thể chỉ tính toán mà không ghi dữ liệu, như báo giá tạm thời. Điều đó không biến POST thành phương thức safe ở cấp giao thức. Nếu chỉ cần đọc dữ liệu và có thể biểu diễn truy vấn phù hợp qua URI, nên xem xét GET để giữ được ngữ nghĩa đọc và các khả năng hỗ trợ tương ứng của HTTP.
+A specific POST endpoint might only compute without writing data, such as a temporary price quote. That does not make POST a safe method at the protocol level. If you only need to read data and the query fits cleanly in a URI, consider GET to preserve read semantics and the corresponding HTTP capabilities.
 
-### 5.2. Idempotent: gửi lại cùng request có cùng hiệu ứng dự kiến không?
+### 5.2. Idempotent: does resending the same request have the same intended effect?
 
-POST không được bảo đảm idempotent theo ngữ nghĩa chung của phương thức. Hai lần gửi cùng body đến `/orders` có thể tạo hai đơn hàng:
+POST is not guaranteed to be idempotent under general method semantics. Sending the same body twice to `/orders` can create two orders:
 
 ```text
 POST /orders, body A  -> ord-501
 POST /orders, body A  -> ord-502
 ```
 
-Body giống nhau không đủ để server kết luận hai request là cùng một ý định. Một người dùng hoàn toàn có thể muốn mua cùng các sản phẩm hai lần.
+Identical bodies are not enough for the server to conclude two requests represent the same intent. A user may genuinely want to purchase the same items twice.
 
-Idempotency liên quan tới **hiệu ứng dự kiến lên trạng thái**, không yêu cầu mọi byte của response đều giống nhau. Một endpoint POST có thể bổ sung hợp đồng chống lặp, nhưng client chỉ được dựa vào bảo đảm mà endpoint công bố.
+Idempotency concerns the **intended effect on state**, not requiring every byte of the response to be identical. A POST endpoint can add a deduplication contract, but clients may rely only on guarantees the endpoint explicitly publishes.
 
-### 5.3. Timeout tạo ra kết quả chưa biết
+### 5.3. Timeouts produce unknown outcomes
 
 ```text
 Client                         Server
   | POST /orders                  |
   |------------------------------>|
-  |                      Tạo ord-501, commit
+  |                      Create ord-501, commit
   |                               |
-  |<---- Response bị mất ---------|
+  |<---- Response lost -----------|
   |                               |
-  | Timeout: chưa biết kết quả    |
+  | Timeout: outcome unknown      |
 ```
 
-Timeout không có nghĩa là server chưa làm gì. Retry ngay có thể tạo thêm đơn, trong khi không retry có thể khiến client bỏ sót đơn đã tồn tại.
+A timeout does not mean the server did nothing. Retrying immediately can create an extra order, while not retrying can cause the client to miss an existing order.
 
-Không tự động retry mọi POST chỉ vì gặp timeout, lỗi kết nối hoặc mã 5xx. Client cần hợp đồng chống trùng hoặc một cách tra cứu chắc chắn kết quả của ý định ban đầu.
+Do not automatically retry every POST just because of a timeout, connection error, or 5xx status. Clients need a deduplication contract or a reliable way to look up the outcome of the original intent.
 
-## 6. Hợp đồng chống trùng với Idempotency-Key
+## 6. Deduplication contract with Idempotency-Key
 
-Một lựa chọn phổ biến cho thao tác nhạy cảm là API quy định header `Idempotency-Key`. Các chi tiết như phạm vi key, thời hạn lưu và cách phát lại kết quả phải do hợp đồng của API nêu rõ; không coi header này là một bảo đảm tự có của HTTP hay của Spring.
+A common choice for sensitive operations is for the API to specify an `Idempotency-Key` header. Details such as key scope, retention window, and result replay must be stated in the API contract; do not treat this header as an automatic guarantee of HTTP or Spring.
 
 ```http
 POST /orders HTTP/1.1
@@ -314,57 +314,57 @@ Idempotency-Key: order-submit-7d7c2a
 }
 ```
 
-Ví dụ một hợp đồng cụ thể:
+Example of a concrete contract:
 
-| Tình huống | Cách xử lý đã quy định |
+| Scenario | Specified handling |
 | --- | --- |
-| Key chưa xuất hiện trong phạm vi người gọi và endpoint | Tiếp nhận và xử lý một ý định mới |
-| Cùng key, cùng dữ liệu, lần đầu đã hoàn tất | Trả lại kết quả đã lưu, không tạo thêm đơn |
-| Cùng key, dữ liệu khác | Từ chối với `409 Conflict` và mã lỗi `IDEMPOTENCY_KEY_REUSED` |
-| Cùng key, lần đầu đang xử lý | Trả `409 Conflict` với mã `REQUEST_IN_PROGRESS`; hướng dẫn thời điểm thử lại |
-| Key đã hết thời gian lưu | Không còn bảo đảm phát lại kết quả cũ; client cần cách đối soát được tài liệu hóa |
+| Key has not appeared within caller and endpoint scope | Accept and process a new intent |
+| Same key, same data, first request already completed | Return the stored result; do not create another order |
+| Same key, different data | Reject with `409 Conflict` and error code `IDEMPOTENCY_KEY_REUSED` |
+| Same key, first request still processing | Return `409 Conflict` with code `REQUEST_IN_PROGRESS`; guide when to retry |
+| Key retention window expired | Replaying old result is no longer guaranteed; client needs a documented reconciliation path |
 
-Các mã lỗi ở bảng là lựa chọn của API ví dụ. API khác có thể chọn hợp đồng khác, nhưng phải đủ rõ để client không đoán.
+The error codes in the table are choices of the example API. Another API may choose a different contract, provided it is clear enough that clients do not have to guess.
 
-### 6.1. Những phần server cần thực hiện
+### 6.1. What the server must implement
 
-Một thiết kế đáng tin cậy cần:
+A reliable design requires:
 
-1. Xác thực và phân quyền người gọi, xác định phạm vi key, chẳng hạn theo tenant, người gọi và loại thao tác.
-2. Gắn key với dấu nhận diện dữ liệu có ý nghĩa nghiệp vụ, bao gồm tài nguyên đích khi cần. Phải quy định cách xác định hai payload tương đương; băm chuỗi JSON nguyên trạng sẽ coi khác thứ tự thuộc tính là dữ liệu khác.
-3. Giữ chỗ key bằng thao tác nguyên tử hoặc ràng buộc duy nhất, để hai request đồng thời không cùng đi qua bước kiểm tra.
-4. Liên kết kết quả tạo đơn với trạng thái xử lý key bằng cơ chế nhất quán. Tránh tình huống đã tạo đơn nhưng mất thông tin nhận diện lần xử lý đó khi tiến trình bị dừng.
-5. Lưu đủ thông tin để phát lại response theo hợp đồng, ví dụ status code, `Location` và body.
-6. Quy định thời hạn lưu, xử lý trạng thái đang chạy và cách phục hồi khi tiến trình lỗi.
+1. Authenticating and authorizing the caller, and defining key scope, such as by tenant, caller, and operation type.
+2. Binding the key to a fingerprint of business-significant data, including the target resource when applicable. Define how two payloads are deemed equivalent; hashing raw JSON strings will treat different property ordering as different data.
+3. Reserving the key via an atomic operation or unique constraint so two concurrent requests cannot both pass the check.
+4. Linking the order creation result with key processing state via a consistent mechanism. Avoid creating an order while losing the tracking record of that execution if the process stops.
+5. Storing enough information to replay the response per contract, such as status code, `Location`, and body.
+6. Defining retention duration, in-progress handling, and crash-recovery behavior.
 
-Nếu cùng một cơ sở dữ liệu quản lý đơn hàng và bản ghi key, transaction và ràng buộc duy nhất có thể là phần quan trọng của giải pháp. Nếu thao tác gọi thêm cổng thanh toán hoặc gửi sự kiện, transaction cục bộ không tự bao phủ dịch vụ bên ngoài; cần cơ chế phối hợp và chống trùng tương ứng ở bước đó.
+If the same database manages orders and key records, transactions and unique constraints can form a key part of the solution. If the operation calls an external payment gateway or emits events, a local transaction does not automatically cover external services; corresponding coordination and deduplication mechanisms are needed at that step.
 
-Một `Map` trong bộ nhớ của một instance không đủ để bảo đảm trong hệ thống nhiều instance hoặc sau khi khởi động lại. Cũng không nên tuyên bố thực thi nghiệp vụ “đúng một lần” chỉ vì đã thêm header vào controller.
+An in-memory `Map` in a single instance is insufficient in a multi-instance system or across restarts. Nor should you claim "exactly-once" business execution simply for adding a header to a controller.
 
-### 6.2. Trách nhiệm của client
+### 6.2. Client responsibilities
 
-Client tạo key khi bắt đầu một ý định nghiệp vụ và giữ nguyên key cho các lần gửi lại của chính ý định đó. Một đơn hàng mới thực sự phải dùng key mới.
+The client generates a key when starting a business intent and keeps the same key across retries of that exact intent. A genuinely new order must use a new key.
 
-Nếu mỗi lần retry đều sinh key khác thì server nhìn thấy các ý định mới. Nếu tái sử dụng mãi một key cho nhiều lần mua hàng thì server không thể phân biệt đúng yêu cầu của người dùng.
+If each retry generates a different key, the server sees new intents. If one key is reused forever across multiple purchases, the server cannot distinguish user requests properly.
 
-Chống trùng không thay thế phân quyền. Khi phát lại kết quả, server vẫn phải bảo đảm người gọi được xem dữ liệu đó, đặc biệt trong hệ thống nhiều tenant.
+Deduplication does not replace authorization. When replaying a result, the server must still ensure the caller is permitted to view that data, especially in multi-tenant systems.
 
-## 7. Hợp đồng request và response rõ ràng
+## 7. Clear request and response contracts
 
-### 7.1. Media type và dữ liệu
+### 7.1. Media types and data
 
-Với endpoint JSON:
+For JSON endpoints:
 
-- `Content-Type: application/json` mô tả kiểu nội dung client đang gửi.
-- `Accept: application/json` cho biết client mong nhận biểu diễn JSON.
-- Schema đầu vào cần có trường bắt buộc, giới hạn số lượng, độ dài và quy tắc xử lý trường không được hỗ trợ.
-- Schema đầu ra cần phân biệt các trạng thái nghiệp vụ và giá trị do server tính.
+- `Content-Type: application/json` describes the content type the client is sending.
+- `Accept: application/json` indicates the client expects a JSON representation.
+- Input schemas should specify required fields, quantity/length bounds, and handling of unsupported fields.
+- Output schemas should distinguish business statuses and server-computed values.
 
-Không dùng GET với body để thay cho mọi thao tác xử lý phức tạp. Nếu chọn POST cho một truy vấn vì dữ liệu đầu vào lớn hoặc có cấu trúc phức tạp, phải mô tả rõ đây là xử lý truy vấn, các tác động nếu có và hạn chế đối với cache hoặc retry.
+Do not use GET with a body as a substitute for every complex processing operation. If choosing POST for a query because input data is large or structurally complex, document clearly that it is a query processor, any side effects, and limitations regarding caching or retries.
 
-### 7.2. Lỗi có cấu trúc
+### 7.2. Structured errors
 
-Ví dụ API lựa chọn biểu diễn lỗi theo Problem Details, dùng `application/problem+json`:
+For example, the API chooses to represent errors as Problem Details using `application/problem+json`:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -372,38 +372,38 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-state-conflict",
-  "title": "Không thể hủy đơn hàng",
+  "title": "Cannot cancel order",
   "status": 409,
-  "detail": "Đơn hàng đã được giao nên không thể hủy theo quy trình này.",
+  "detail": "The order has already been delivered and cannot be cancelled via this flow.",
   "instance": "/orders/ord-501/cancellations",
   "code": "ORDER_ALREADY_DELIVERED"
 }
 ```
 
-`code` là trường mở rộng của API ví dụ, giúp client xử lý lỗi ổn định mà không phải phân tích câu chữ trong `detail`. Không trả stack trace, thông tin kết nối cơ sở dữ liệu hoặc dữ liệu nhạy cảm trong thông báo lỗi.
+`code` is an extension field of the example API, allowing clients to handle errors reliably without parsing prose in `detail`. Do not return stack traces, database connection details, or sensitive data in error messages.
 
-### 7.3. Cache phải được thiết kế có chủ ý
+### 7.3. Caching must be intentionally designed
 
-Không giả định response POST sẽ được cache và tái sử dụng như GET. Việc cache phản hồi POST có những điều kiện và giới hạn riêng, đồng thời mức hỗ trợ của các cache có thể khác nhau.
+Do not assume POST responses will be cached and reused like GET. Caching POST responses has its own specific conditions and limits, and cache support varies.
 
-Trong ví dụ đơn hàng có dữ liệu cá nhân, `Cache-Control: no-store` nêu rõ không lưu phản hồi. Nếu muốn client đọc lại tài nguyên và áp dụng chính sách cache có kiểm soát, hãy thiết kế endpoint GET trên URI tài nguyên cùng các header thích hợp. Cache không phải cơ chế chống tạo đơn trùng.
+In the order example containing personal data, `Cache-Control: no-store` states not to store the response. If you want clients to re-read the resource with controlled caching policies, design a GET endpoint on the resource URI with appropriate headers. Caching is not a duplicate-order prevention mechanism.
 
-### 7.4. Những thông tin cần ghi trong OpenAPI
+### 7.4. What to document in OpenAPI
 
-Hợp đồng OpenAPI của `POST /orders` nên mô tả ít nhất:
+The OpenAPI contract for `POST /orders` should document at least:
 
-- `requestBody` bắt buộc, media type và schema dữ liệu tạo đơn.
-- Cơ chế xác thực, quyền gọi endpoint và cách xác định chủ sở hữu.
-- Response thành công: mã trạng thái, schema body, header `Location`.
-- Các lỗi có cấu trúc, đặc biệt lỗi dữ liệu, lỗi quyền và xung đột.
-- Header chống trùng nếu có, phạm vi key, thời hạn và các trường hợp phát lại hoặc từ chối.
-- Giới hạn nghiệp vụ như số dòng hàng tối đa, số lượng mỗi dòng và cách tính giá.
+- Required `requestBody`, media type, and order creation schema.
+- Authentication scheme, endpoint call permissions, and how ownership is determined.
+- Success response: status code, body schema, `Location` header.
+- Structured errors, especially validation errors, permission errors, and conflicts.
+- Deduplication header if supported, key scope, lifetime, and replay or rejection cases.
+- Business limits such as max line items, quantity per line, and pricing rules.
 
-Ví dụ request/response phải khớp với schema. Tài liệu hóa 201 nhưng code luôn trả 200 sẽ làm client sinh tự động và kiểm thử hợp đồng hiểu sai hành vi.
+Request/response examples must match the schema. Documenting 201 while code always returns 200 misleads generated clients and contract tests.
 
-## 8. Minh họa ranh giới HTTP bằng Java/Spring
+## 8. Illustrating the HTTP boundary in Java/Spring
 
-Đoạn code dưới đây minh họa controller và hợp đồng giữa controller với service. Đây là một phần của ứng dụng Spring MVC có Bean Validation; cần triển khai `OrderService`, persistence, cấu hình bảo mật và ánh xạ lỗi trong ứng dụng thực tế.
+The code below illustrates the controller and the contract between controller and service. This is part of a Spring MVC application with Bean Validation; `OrderService`, persistence, security configuration, and error mapping must be implemented in a real application.
 
 ```java
 import jakarta.validation.Valid;
@@ -478,74 +478,74 @@ public class OrderController {
 }
 ```
 
-Các quyết định quan trọng trong ví dụ:
+Key decisions in the example:
 
-- Controller nhận DTO tạo mới, không nhận entity để client sửa mọi trường.
-- `@Valid` kích hoạt kiểm tra đầu vào khi ứng dụng có thành phần Bean Validation phù hợp.
-- `Integer` kết hợp `@NotNull` giúp phân biệt thiếu số lượng với giá trị số được gửi; `@Min` và `@Max` giới hạn số lượng.
-- `@NotNull` trên phần tử danh sách ngăn dòng hàng `null`; `@Valid` tiếp tục kiểm tra từng dòng hàng.
-- `ResponseEntity.created(location)` trả 201 cùng header `Location`.
-- Service phải hoàn tất phần tạo tài nguyên mà hợp đồng cam kết trước khi controller trả 201. Chỉ đưa yêu cầu vào hàng đợi chưa đủ để tuyên bố đơn hàng đã được tạo thành công nếu đơn còn có thể bị từ chối sau đó.
+- The controller accepts a creation DTO, not an entity that lets clients modify arbitrary fields.
+- `@Valid` triggers input validation when the application has appropriate Bean Validation components.
+- `Integer` combined with `@NotNull` distinguishes a missing quantity from a sent numeric value; `@Min` and `@Max` constrain quantity.
+- `@NotNull` on list elements prevents `null` line items; `@Valid` validates each line item.
+- `ResponseEntity.created(location)` returns 201 with the `Location` header.
+- The service must finish the resource creation promised by the contract before the controller returns 201. Enqueuing a request is not enough to claim an order was created successfully if the order can still be rejected afterward.
 
-Các validation về cấu trúc không kiểm tra được mọi điều kiện nghiệp vụ. Service vẫn phải kiểm tra sản phẩm tồn tại, quyền đặt hàng, trạng thái khả dụng, giá và tồn kho theo quy tắc của hệ thống. Ràng buộc dữ liệu và transaction giúp xử lý cạnh tranh mà kiểm tra ở controller không giải quyết được.
+Structural validations cannot check every business condition. The service must still verify product existence, ordering permissions, availability status, prices, and inventory per system rules. Data constraints and transactions handle concurrency that controller validation cannot solve.
 
-Ví dụ này chưa triển khai `Idempotency-Key`. Nếu bổ sung, cần đưa thông tin key và danh tính người gọi vào luồng xử lý nghiệp vụ, giữ chỗ nguyên tử và lưu kết quả như phần trước; chỉ thêm một tham số `@RequestHeader` không đủ.
+This example does not yet implement `Idempotency-Key`. If added, the key and caller identity must flow into business processing with atomic reservation and result storage as described earlier; merely adding a `@RequestHeader` parameter is not enough.
 
-Trong triển khai có reverse proxy, URI tuyệt đối được dựng từ request cần phản ánh đúng địa chỉ công khai của API. Chỉ sử dụng thông tin forwarded từ hạ tầng được tin cậy và cấu hình theo môi trường triển khai, tránh để client tùy ý quyết định host của `Location`.
+In deployments behind a reverse proxy, the absolute URI built from the request must reflect the API's public address accurately. Only use forwarded headers from trusted infrastructure configured for the deployment environment, preventing clients from arbitrarily controlling the host in `Location`.
 
-## 9. Kiểm thử hành vi của endpoint POST
+## 9. Testing POST endpoint behavior
 
-Kiểm thử API cần kiểm tra hiệu ứng nghiệp vụ và hợp đồng HTTP, không chỉ kiểm tra controller trả một con số.
+API tests must verify business effects and the HTTP contract, not just that a controller returns a status number.
 
-| Nhóm | Kịch bản | Điều cần xác minh |
+| Group | Scenario | What to verify |
 | --- | --- | --- |
-| Tạo mới | Request hợp lệ | Trả 201; đúng một đơn được tạo; ID và dữ liệu phản hồi hợp lệ |
-| URI | Theo `Location` sau khi tạo | GET bằng cùng ngữ cảnh có quyền trả đúng đơn vừa tạo |
-| Dữ liệu | JSON hỏng, thiếu `items`, số lượng bằng 0, dòng hàng `null` | Trả lỗi theo hợp đồng; không tạo đơn |
-| Media type | Gửi loại nội dung không được hỗ trợ | Trả 415 theo hợp đồng |
-| Xác thực | Gọi khi chưa xác thực | Trả 401 với challenge phù hợp của cơ chế xác thực |
-| Phân quyền | Người gọi không có quyền thực hiện hoặc truy cập tài nguyên | Trả lỗi theo chính sách, thường là 403 hoặc 404 khi cần che giấu sự tồn tại |
-| Dữ liệu do server quản lý | Client gửi thêm `status` hoặc tổng tiền | Không cho phép client điều khiển trường ngoài hợp đồng; từ chối hoặc bỏ qua theo chính sách đã công bố |
-| Xung đột | Hủy đơn không còn đủ điều kiện | Trả 409 và mã lỗi ổn định; trạng thái đơn không bị chuyển sai |
-| Chống trùng | Gửi lại cùng key và dữ liệu sau khi thành công | Không tạo thêm đơn; phát lại kết quả theo hợp đồng |
-| Cạnh tranh | Hai request cùng key đến đồng thời | Chỉ một lần thực hiện hiệu ứng tạo đơn; request còn lại được xử lý theo hợp đồng |
-| Dùng sai key | Cùng key nhưng body khác | Trả lỗi tái sử dụng key; không tạo đơn thứ hai |
-| Xử lý nền | Nhận 202 rồi theo dõi job | Trạng thái cuối phản ánh thành công hoặc thất bại thực tế |
+| Creation | Valid request | Returns 201; exactly one order created; ID and response data valid |
+| URI | Follow `Location` after creation | Authorized GET in same context returns the newly created order |
+| Data | Malformed JSON, missing `items`, quantity 0, `null` line item | Returns error per contract; no order created |
+| Media type | Send unsupported content type | Returns 415 per contract |
+| Authentication | Call unauthenticated | Returns 401 with challenge matching auth scheme |
+| Authorization | Caller lacks permission to act or access resource | Returns error per policy, typically 403 or 404 when hiding existence |
+| Server-managed fields | Client also sends `status` or total amount | Client cannot control out-of-contract fields; reject or ignore per published policy |
+| Conflict | Cancel ineligible order | Returns 409 and stable error code; order state not improperly changed |
+| Deduplication | Resend same key and data after success | Does not create another order; replays result per contract |
+| Concurrency | Two requests with same key arrive concurrently | Order-creation effect executes only once; other request handled per contract |
+| Key misuse | Same key with different body | Returns key-reuse error; does not create a second order |
+| Background work | Receive 202 then track job | Final status reflects actual success or failure |
 
-Với luồng chống trùng, nên có kiểm thử tích hợp sử dụng cơ chế lưu trữ thực tế của ứng dụng. Mock một service luôn trả cùng ID không chứng minh rằng ràng buộc đồng thời hoặc phục hồi sau lỗi hoạt động đúng.
+For deduplication flows, write integration tests using the application's real persistence mechanism. Mocking a service to always return the same ID does not prove concurrency constraints or failure recovery work correctly.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-### “POST lúc nào cũng trả 201”
+### "POST always returns 201"
 
-POST có thể trả kết quả xử lý, không có nội dung, chấp nhận xử lý nền hoặc chuyển hướng tới kết quả. Chọn mã trạng thái theo điều đã thực sự xảy ra và theo hợp đồng đã công bố.
+POST can return a processing result, no content, acceptance for background work, or a redirect to the result. Choose the status code based on what actually happened and the published contract.
 
-### “Cùng JSON thì server phải biết là retry”
+### "Identical JSON means the server should know it is a retry"
 
-Hai đơn hàng hợp lệ có thể có nội dung giống hệt nhau. Cần mã nhận diện ý định hoặc ràng buộc nghiệp vụ rõ ràng để phân biệt retry với yêu cầu mới.
+Two valid orders can have identical contents. An explicit intent identifier or business constraint is required to distinguish a retry from a new request.
 
-### “Đã nhận request thì coi là đặt hàng thành công”
+### "Request received means order placed successfully"
 
-Việc request được tiếp nhận, đơn hàng được tạo và thanh toán thành công là những mốc khác nhau. Response và trạng thái tài nguyên phải phản ánh đúng mốc mà hệ thống đã đạt được.
+Accepting a request, creating an order, and succeeding at payment are distinct milestones. Responses and resource states must reflect the exact milestone the system has reached.
 
-### “Có @PostMapping là đủ hợp đồng REST”
+### "Having @PostMapping is a sufficient REST contract"
 
-Annotation chỉ ánh xạ phương thức và đường dẫn. Hợp đồng còn gồm schema, trạng thái, URI tài nguyên, lỗi, quyền, giới hạn và cách retry.
+The annotation only maps method and path. The contract also encompasses schemas, states, resource URIs, errors, permissions, limits, and retry behavior.
 
-### “POST giấu dữ liệu nên an toàn hơn”
+### "POST hides data so it is more secure"
 
-Đưa dữ liệu vào body không tự tạo ra tính bảo mật. API vẫn cần HTTPS, xác thực, phân quyền, giới hạn kích thước request và chính sách ghi log tránh lộ thông tin nhạy cảm.
+Putting data in the body does not create security by itself. The API still needs HTTPS, authentication, authorization, request size limits, and logging policies that avoid exposing sensitive data.
 
-## 11. Bài thực hành
+## 11. Practice exercise
 
-Thiết kế `POST /orders` cho hệ thống bán hàng với yêu cầu:
+Design `POST /orders` for an e-commerce system with these requirements:
 
-1. Nhận danh sách sản phẩm, số lượng và địa chỉ giao hàng; không cho client quyết định giá hoặc trạng thái thanh toán.
-2. Tạo đơn ở trạng thái `PENDING`, trả 201, `Location` và biểu diễn tối thiểu của đơn.
-3. Mô tả ít nhất một lỗi dữ liệu, một lỗi quyền và một lỗi xung đột bằng mã HTTP cùng body lỗi cụ thể.
-4. Bổ sung hợp đồng chống trùng, nêu cách xử lý khi hai request cùng key đến đồng thời và khi key hết thời hạn lưu.
-5. Viết các ca kiểm thử để chứng minh retry cùng ý định không sinh thêm đơn và người dùng khác không đọc được kết quả của key đó.
+1. Accept a product list, quantities, and shipping address; do not let clients decide prices or payment status.
+2. Create the order in `PENDING` status, returning 201, `Location`, and a minimal order representation.
+3. Specify at least one validation error, one permission error, and one conflict error with concrete HTTP status codes and error bodies.
+4. Add a deduplication contract specifying how two concurrent requests with the same key and expired keys are handled.
+5. Write test cases proving that retrying the same intent does not generate extra orders and another user cannot read that key's result.
 
-Sau đó, thiết kế thêm `POST /report-jobs` trả 202. Chỉ ra điều gì đã hoàn thành tại thời điểm phản hồi và cách client phân biệt tác vụ thành công với thất bại về sau.
+Next, also design `POST /report-jobs` returning 202. Specify what has completed at response time and how clients later distinguish task success from failure.
 
-Một thiết kế đạt yêu cầu phải giải thích được ba điểm: tài nguyên đích đang được yêu cầu làm gì, response xác nhận điều gì đã xảy ra, và client được phép làm gì khi chưa biết kết quả của lần gửi trước.
+A satisfactory design must explain three points: what the target resource is being asked to do, what the response confirms has happened, and what the client is permitted to do when the outcome of a previous send is unknown.

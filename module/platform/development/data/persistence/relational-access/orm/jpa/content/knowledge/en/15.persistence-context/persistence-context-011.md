@@ -1,26 +1,26 @@
-# Kiểm tra trạng thái tải bằng PersistenceUnitUtil và PersistenceUtil trong JPA
+# Checking Load State with PersistenceUnitUtil and PersistenceUtil in JPA
 
-Trong **Jakarta Persistence (JPA)**, một entity lấy từ database không nhất thiết đã tải mọi thuộc tính và mọi quan hệ liên quan. JPA có thể trì hoãn việc tải một số trường hoặc collection bằng cơ chế **lazy loading**. Điều đó giúp tránh truy vấn và chuyển dữ liệu không cần thiết, nhưng cũng đặt ra câu hỏi quan trọng:
+In **Jakarta Persistence (JPA)**, an entity retrieved from the database has not necessarily loaded all of its attributes and related associations. JPA can defer loading certain fields or collections via **lazy loading**. This avoids unnecessary queries and data transfer, yet raises an important question:
 
-> Trước khi truy cập một thuộc tính, làm thế nào biết thuộc tính ấy đã được JPA tải hay chưa, mà không vô tình kích hoạt thêm truy vấn?
+> Before accessing an attribute, how can you tell whether JPA has already loaded that attribute without accidentally triggering another query?
 
-JPA cung cấp hai API chuẩn để kiểm tra:
+JPA provides two standard APIs to check:
 
-- **`PersistenceUnitUtil`**: tiện ích gắn với một `EntityManagerFactory`, tức một **persistence unit** cụ thể.
-- **`PersistenceUtil`**: tiện ích lấy qua `Persistence.getPersistenceUtil()`, hữu ích khi code muốn kiểm tra trạng thái tải theo cơ chế chung của các persistence provider đang được nhận diện.
+- **`PersistenceUnitUtil`**: a utility tied to an `EntityManagerFactory`, i.e., a specific **persistence unit**.
+- **`PersistenceUtil`**: a utility obtained via `Persistence.getPersistenceUtil()`, useful when code wants to check load state through the general mechanism of recognized persistence providers.
 
-Cả hai đều hỗ trợ `isLoaded(entity)` và `isLoaded(entity, attributeName)`. Khác biệt quan trọng nằm ở **phạm vi sử dụng**, **cách lấy đối tượng tiện ích** và việc `PersistenceUnitUtil` còn cung cấp `getIdentifier(entity)`.
+Both support `isLoaded(entity)` and `isLoaded(entity, attributeName)`. Key differences lie in **usage scope**, **how the utility object is obtained**, and the fact that `PersistenceUnitUtil` also provides `getIdentifier(entity)`.
 
-Bài học đặt hai công cụ vào bối cảnh **Persistence Context**: một entity đang managed, một tham chiếu lazy, một collection chưa tải, hay một entity đã detached có thể cho những kết quả kiểm tra khác nhau. Cần hiểu trạng thái tải trước khi thiết kế API, mapper DTO, xử lý transaction hoặc tối ưu vấn đề N+1 queries.
+This lesson places both tools in the context of the **Persistence Context**: a managed entity, a lazy reference, an unloaded collection, or a detached entity can yield different inspection results. Understanding load state is essential before designing APIs, DTO mappers, transaction handling, or N+1 query optimizations.
 
-## 1. “Đã tải” không đồng nghĩa “đang được quản lý”
+## 1. "Loaded" Does Not Mean "Managed"
 
-Trước hết cần phân biệt hai câu hỏi độc lập:
+First, distinguish two independent questions:
 
-1. **Entity có thuộc persistence context hiện hành không?** Đây là vấn đề của trạng thái **managed/detached**, có thể kiểm tra bằng `EntityManager.contains(entity)` trong ngữ cảnh phù hợp.
-2. **Các giá trị của entity đã được nạp từ cơ chế persistence chưa?** Đây là vấn đề **load state**, được kiểm tra bằng `PersistenceUnitUtil.isLoaded(...)` hoặc `PersistenceUtil.isLoaded(...)`.
+1. **Does the entity belong to the current persistence context?** This is a question of **managed/detached** state, checkable via `EntityManager.contains(entity)` in the appropriate context.
+2. **Have the entity's values been populated from persistence yet?** This is a question of **load state**, checked via `PersistenceUnitUtil.isLoaded(...)` or `PersistenceUtil.isLoaded(...)`.
 
-Ví dụ một khách hàng có nhiều đơn hàng:
+Example of a customer with multiple orders:
 
 ~~~text
 Persistence context
@@ -28,9 +28,9 @@ Persistence context
     +-- Customer#42  [managed]
           id = 42
           fullName = "Mai"
-          orders = [chưa tải]
+          orders = [not yet loaded]
                        |
-                       | gọi customer.getOrders()
+                       | call customer.getOrders()
                        v
                      SELECT ... FROM purchase_orders
                      WHERE customer_id = 42
@@ -39,39 +39,39 @@ Persistence context
           orders = [Order#91, Order#92]
 ~~~
 
-Ở đây:
+Here:
 
-- `Customer#42` có thể đã **managed** ngay sau `em.find(Customer.class, 42L)`.
-- Trường `fullName` có thể đã tải cùng bản ghi khách hàng.
-- Collection `orders` có thể **chưa tải**, dù entity owner đang managed.
-- Sau khi tải collection, entity vẫn managed nhưng trạng thái tải của thuộc tính `orders` đã thay đổi.
+- `Customer#42` may already be **managed** right after `em.find(Customer.class, 42L)`.
+- The `fullName` field may have been loaded with the customer row.
+- The `orders` collection may be **unloaded**, even though the owning entity is managed.
+- After loading the collection, the entity stays managed while the load state of the `orders` attribute changes.
 
-Vì vậy **`em.contains(customer) == true` không chứng minh `orders` đã tải**; ngược lại, một entity đã detached vẫn có thể giữ những thuộc tính đã được tải trước khi detach.
+Therefore, **`em.contains(customer) == true` does not prove `orders` is loaded**; conversely, a detached entity can still retain attributes that were loaded prior to detachment.
 
-### 1.1. Tại sao không gọi getter để “kiểm tra”?
+### 1.1. Why Not Call a Getter to "Check"?
 
-Đoạn sau không chỉ kiểm tra:
+The snippet below does more than check:
 
 ~~~java
 int count = customer.getOrders().size();
 ~~~
 
-Tùy provider và cách ánh xạ collection, truy cập như vậy có thể khiến ORM thực hiện SQL để lấy dữ liệu. Với nhiều entity, gọi getter trong vòng lặp dễ tạo **N+1 queries**. Khi persistence context đã đóng và collection chưa tải, nó có thể gây lỗi lazy loading tùy provider.
+Depending on the provider and collection mapping, such access can cause the ORM to run SQL to fetch data. Across many entities, calling getters in a loop easily produces **N+1 queries**. When the persistence context is closed and the collection is unloaded, it can raise lazy-loading errors depending on the provider.
 
-Đối với mục tiêu chỉ xem thuộc tính đã tải hay chưa, nên dùng:
+When the goal is merely checking whether an attribute is loaded, use:
 
 ~~~java
 boolean loaded =
     util.isLoaded(customer, "orders");
 ~~~
 
-API kiểm tra load state được thiết kế để **không chủ động nạp thuộc tính đang kiểm tra**.
+Load-state inspection APIs are designed **not to actively load the attribute being checked**.
 
-## 2. Hai interface cần biết
+## 2. Two Interfaces to Know
 
 ### 2.1. PersistenceUnitUtil
 
-Interface `jakarta.persistence.PersistenceUnitUtil` gắn với một persistence unit:
+The `jakarta.persistence.PersistenceUnitUtil` interface is bound to a persistence unit:
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -81,7 +81,7 @@ PersistenceUnitUtil unitUtil =
     entityManagerFactory.getPersistenceUnitUtil();
 ~~~
 
-Những thao tác cốt lõi:
+Core operations:
 
 ~~~java
 boolean entityLoaded = unitUtil.isLoaded(customer);
@@ -92,11 +92,11 @@ boolean ordersLoaded =
 Object primaryKey = unitUtil.getIdentifier(customer);
 ~~~
 
-`getIdentifier(...)` là khả năng bổ sung của `PersistenceUnitUtil`. Nó lấy định danh của entity theo metadata ORM trong persistence unit, không cần ứng dụng tự đoán trường `id` hay gọi getter của một entity proxy.
+`getIdentifier(...)` is an extra capability of `PersistenceUnitUtil`. It retrieves the entity's identifier using ORM metadata in the persistence unit, without requiring the application to guess the `id` field or invoke getters on an entity proxy.
 
 ### 2.2. PersistenceUtil
 
-Interface `jakarta.persistence.PersistenceUtil` được lấy qua lớp `Persistence`:
+The `jakarta.persistence.PersistenceUtil` interface is obtained via the `Persistence` class:
 
 ~~~java
 import jakarta.persistence.Persistence;
@@ -106,7 +106,7 @@ PersistenceUtil persistenceUtil =
     Persistence.getPersistenceUtil();
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 boolean entityLoaded =
@@ -116,28 +116,28 @@ boolean ordersLoaded =
     persistenceUtil.isLoaded(customer, "orders");
 ~~~
 
-`PersistenceUtil` chỉ cung cấp những thao tác kiểm tra trạng thái tải trong phạm vi đang xét; **không có phương thức `getIdentifier(...)`** như `PersistenceUnitUtil`.
+`PersistenceUtil` provides only load-state check operations within its scope; **it does not have a `getIdentifier(...)` method** like `PersistenceUnitUtil`.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Tiêu chí | `PersistenceUnitUtil` | `PersistenceUtil` |
+| Criterion | `PersistenceUnitUtil` | `PersistenceUtil` |
 | --- | --- | --- |
-| Namespace Jakarta | `jakarta.persistence.PersistenceUnitUtil` | `jakarta.persistence.PersistenceUtil` |
-| Cách lấy | `emf.getPersistenceUnitUtil()` | `Persistence.getPersistenceUtil()` |
-| Gắn với một persistence unit xác định | Có | Không gắn với một `EntityManagerFactory` cụ thể |
-| Kiểm tra toàn entity | `isLoaded(entity)` | `isLoaded(entity)` |
-| Kiểm tra từng attribute | `isLoaded(entity, "attributeName")` | `isLoaded(entity, "attributeName")` |
-| Lấy primary key bằng metadata | `getIdentifier(entity)` | Không có |
-| Tình huống dùng | Service/repository đã có EMF hoặc biết PU | Thư viện/tầng tiện ích không muốn nhận EMF cụ thể |
-| Điểm cần lưu ý | Dùng entity thuộc persistence unit phù hợp | Provider phải nhận diện được đối tượng để diễn giải trạng thái |
+| Jakarta namespace | `jakarta.persistence.PersistenceUnitUtil` | `jakarta.persistence.PersistenceUtil` |
+| How obtained | `emf.getPersistenceUnitUtil()` | `Persistence.getPersistenceUtil()` |
+| Bound to a specific persistence unit | Yes | Not bound to a specific `EntityManagerFactory` |
+| Check whole entity | `isLoaded(entity)` | `isLoaded(entity)` |
+| Check individual attribute | `isLoaded(entity, "attributeName")` | `isLoaded(entity, "attributeName")` |
+| Get primary key via metadata | `getIdentifier(entity)` | Not available |
+| Use case | Service/repository already holding EMF or knowing PU | Utility library/layer not wanting a specific EMF dependency |
+| Caveat | Use with entities belonging to the right persistence unit | Provider must recognize the object to interpret state |
 
-Nếu đã có `EntityManagerFactory` tương ứng với entity, `PersistenceUnitUtil` thường là lựa chọn rõ ràng nhất vì thể hiện phạm vi persistence unit một cách tường minh.
+If you already have the `EntityManagerFactory` corresponding to the entity, `PersistenceUnitUtil` is usually the clearest choice because it explicitly expresses the persistence unit scope.
 
-## 3. Ví dụ mô hình: Customer và PurchaseOrder
+## 3. Model Example: Customer and PurchaseOrder
 
-Bài học dùng Java 17+ và namespace **Jakarta Persistence**. Với dự án JPA 2.x cũ, tên package tương ứng bắt đầu bằng `javax.persistence`; nguyên tắc phân biệt hai tiện ích vẫn tương tự, nhưng phải dùng dependency phù hợp phiên bản dự án.
+This lesson uses Java 17+ and the **Jakarta Persistence** namespace. In older JPA 2.x projects, corresponding package names start with `javax.persistence`; the principles distinguishing the two utilities remain similar, though dependencies must match the project version.
 
-### 3.1. Entity Customer
+### 3.1. Customer Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -196,7 +196,7 @@ public class Customer {
 }
 ~~~
 
-### 3.2. Entity PurchaseOrder
+### 3.2. PurchaseOrder Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -254,12 +254,12 @@ public class PurchaseOrder {
 }
 ~~~
 
-Có hai hướng lazy đáng chú ý:
+There are two notable lazy directions:
 
-- `Customer.orders` là collection `@OneToMany`. Nếu không chỉ định fetch, mặc định của `@OneToMany` là **LAZY**.
-- `PurchaseOrder.customer` là `@ManyToOne(fetch = FetchType.LAZY)`. Mặc định của `@ManyToOne` là **EAGER**, nên ở đây cần ghi rõ LAZY khi muốn trì hoãn tải quan hệ.
+- `Customer.orders` is a `@OneToMany` collection. Without specifying fetch, the default for `@OneToMany` is **LAZY**.
+- `PurchaseOrder.customer` is `@ManyToOne(fetch = FetchType.LAZY)`. The default for `@ManyToOne` is **EAGER**, so LAZY must be written explicitly here when wanting to defer loading the relationship.
 
-Ví dụ schema:
+Example schema:
 
 ~~~sql
 CREATE TABLE customers (
@@ -276,11 +276,11 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Các bảng và class chỉ tạo ngữ cảnh để kiểm tra load state; `isLoaded` không kiểm tra trực tiếp tên cột SQL.
+The tables and classes simply establish context for checking load state; `isLoaded` does not inspect SQL column names directly.
 
-## 4. Dùng PersistenceUnitUtil kiểm tra một attribute
+## 4. Using PersistenceUnitUtil to Check an Attribute
 
-Ví dụ ứng dụng quản lý `EntityManagerFactory emf` và `EntityManager em`:
+Example of an application managing `EntityManagerFactory emf` and `EntityManager em`:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -308,48 +308,48 @@ try {
 }
 ~~~
 
-`isLoaded(customer, "orders")` kiểm tra **thuộc tính collection** mà không cần gọi `customer.getOrders()` để đọc phần tử.
+`isLoaded(customer, "orders")` checks **the collection attribute** without calling `customer.getOrders()` to read elements.
 
-### 4.1. Tên attribute là tên thuộc tính Java
+### 4.1. Attribute Names Are Java Property/Field Names
 
-Trong model trên:
+In the model above:
 
 ~~~java
 util.isLoaded(customer, "orders");
 util.isLoaded(customer, "fullName");
 ~~~
 
-là các cách gọi dựa trên **tên attribute JPA trong entity**.
+are calls based on **JPA attribute names on the entity**.
 
-Không dùng tên bảng hoặc tên cột:
+Do not use table names or column names:
 
 ~~~java
-// Không phải tên attribute của Customer:
+// Not attribute names of Customer:
 util.isLoaded(customer, "purchase_orders");
 util.isLoaded(customer, "full_name");
 ~~~
 
-`@Table(name = "customers")` và `@Column(name = "full_name")` mô tả dữ liệu vật lý; load-state API dùng **mô hình đối tượng đã ánh xạ**.
+`@Table(name = "customers")` and `@Column(name = "full_name")` describe physical storage; the load-state API uses the **mapped object model**.
 
-Nếu dùng `@Access(AccessType.PROPERTY)`, attribute name là tên property JPA suy ra theo metadata truy cập, không phải một tên tùy ý do database đặt. Với ví dụ dùng field access, thuộc tính `fullName` và `orders` có tên trùng với field Java.
+If `@Access(AccessType.PROPERTY)` is used, the attribute name is the JPA property name derived from access metadata, not an arbitrary database name. In this example using field access, the `fullName` and `orders` attributes match the Java field names.
 
-### 4.2. Kết quả true và false có ý nghĩa gì?
+### 4.2. What Do True and False Results Mean?
 
 ~~~java
 boolean ordersLoaded =
     util.isLoaded(customer, "orders");
 ~~~
 
-- `true`: provider xác định thuộc tính `orders` ở trạng thái đã tải theo hợp đồng load-state.
-- `false`: thuộc tính chưa được xác định là đã tải; với lazy collection thông thường, điều này thường có nghĩa collection chưa được khởi tạo.
-- Kết quả **không phải số lần SQL đã chạy**.
-- Kết quả **không nói collection có bao nhiêu phần tử** hoặc có rỗng không.
+- `true`: the provider determines the `orders` attribute is in the loaded state per the load-state contract.
+- `false`: the attribute has not been determined as loaded; for typical lazy collections, this usually means the collection is uninitialized.
+- The result **is not the number of SQL queries executed**.
+- The result **does not tell how many elements the collection has** or whether it is empty.
 
-Ví dụ, `ordersLoaded == true` vẫn có thể tương ứng với `customer.getOrders().isEmpty() == true`. Một collection đã tải nhưng không có bản ghi là điều hoàn toàn bình thường.
+For example, `ordersLoaded == true` can still correspond to `customer.getOrders().isEmpty() == true`. A loaded collection with zero records is completely normal.
 
-### 4.3. Không dùng tên đường dẫn tùy ý như JPQL
+### 4.3. Do Not Use Arbitrary Path Strings Like JPQL
 
-JPQL có thể dùng đường dẫn:
+JPQL can use paths:
 
 ~~~jpql
 SELECT o
@@ -357,15 +357,15 @@ FROM PurchaseOrder o
 WHERE o.customer.fullName = :name
 ~~~
 
-Nhưng `isLoaded(entity, attributeName)` nhận **một tên thuộc tính ánh xạ của entity được truyền vào**, không phải ngôn ngữ path expression tổng quát như JPQL.
+However, `isLoaded(entity, attributeName)` takes **one mapped attribute name on the passed-in entity**, not a general path expression language like JPQL.
 
-Vì vậy không mặc định chuỗi sau sẽ được hiểu theo chuẩn:
+Therefore, do not assume the following string is understood by the standard:
 
 ~~~java
 util.isLoaded(order, "customer.fullName");
 ~~~
 
-Thay vào đó, kiểm tra theo từng đối tượng:
+Instead, check object by object:
 
 ~~~java
 if (util.isLoaded(order, "customer")) {
@@ -378,11 +378,11 @@ if (util.isLoaded(order, "customer")) {
 }
 ~~~
 
-Cách kiểm tra này tránh tự truy cập association `customer` khi nó chưa được tải. Với giá trị null hoặc mô hình proxy, vẫn cần xử lý theo hành vi provider phù hợp.
+This check avoids touching the `customer` association while it is unloaded. With null values or proxy models, handle according to appropriate provider behavior.
 
-## 5. isLoaded(entity) khác isLoaded(entity, attributeName)
+## 5. isLoaded(entity) Differs from isLoaded(entity, attributeName)
 
-Đây là điểm dễ gây hiểu nhầm nhất.
+This is the single easiest point to misunderstand.
 
 ### 5.1. isLoaded(entity)
 
@@ -390,9 +390,9 @@ Cách kiểm tra này tránh tự truy cập association `customer` khi nó chư
 boolean loaded = util.isLoaded(customer);
 ~~~
 
-Theo hợp đồng tải entity của JPA, việc đánh giá trạng thái **toàn entity** chủ yếu liên quan tới những thuộc tính phải được tải theo **FetchType.EAGER**. Vì vậy, một entity có thể được xem là **loaded** ngay cả khi một hoặc nhiều thuộc tính LAZY vẫn chưa được khởi tạo.
+Under JPA's entity loading contract, evaluating **whole-entity** load status primarily concerns attributes that must be loaded under **`FetchType.EAGER`**. Thus, an entity can be considered **loaded** even when one or more LAZY attributes remain uninitialized.
 
-Ví dụ thường gặp:
+Common example:
 
 ~~~text
 Customer#42
@@ -400,22 +400,22 @@ Customer#42
   fullName : loaded
   orders   : not loaded (LAZY)
 
-isLoaded(customer)           -> có thể là true
+isLoaded(customer)           -> may be true
 isLoaded(customer, "orders") -> false
 ~~~
 
-Không nên viết:
+Do not write:
 
 ~~~java
 if (util.isLoaded(customer)) {
-    // SAI SUY LUẬN: mọi LAZY relation đều an toàn để duyệt.
+    // WRONG INFERENCE: every LAZY relation is safe to traverse.
     for (PurchaseOrder order : customer.getOrders()) {
         // ...
     }
 }
 ~~~
 
-`isLoaded(customer)` **không phải lời cam kết mọi quan hệ LAZY đã tải**. Nếu nghiệp vụ cần bảo đảm một collection cụ thể có sẵn, hãy hỏi trực tiếp **`isLoaded(customer, "orders")`**.
+`isLoaded(customer)` **is not a promise that all LAZY associations have loaded**. When business logic needs to ensure a specific collection is available, ask directly via **`isLoaded(customer, "orders")`**.
 
 ### 5.2. isLoaded(entity, attributeName)
 
@@ -424,40 +424,40 @@ boolean ordersLoaded =
     util.isLoaded(customer, "orders");
 ~~~
 
-Đây là lựa chọn cụ thể hơn khi muốn biết **một attribute đã tải hay chưa**.
+This is the more specific choice when wanting to know whether **one particular attribute has loaded**.
 
-| Câu hỏi | API nên dùng |
+| Question | API to Use |
 | --- | --- |
-| Provider xem entity là đã tải theo quy tắc load state tổng thể chưa? | `isLoaded(entity)` |
-| Collection `orders` có đang ở trạng thái loaded không? | `isLoaded(customer, "orders")` |
-| Thuộc tính `fullName` đã tải không? | `isLoaded(customer, "fullName")` |
-| ID của entity đang được JPA nhận diện là gì? | `PersistenceUnitUtil.getIdentifier(entity)` |
-| Entity có đang managed trong `em` cụ thể không? | `em.contains(entity)` |
-| Có bao nhiêu SQL SELECT được thực thi? | SQL logging, metrics hoặc thống kê provider |
+| Does the provider consider the entity loaded per overall load-state rules? | `isLoaded(entity)` |
+| Is the `orders` collection currently in loaded state? | `isLoaded(customer, "orders")` |
+| Is the `fullName` attribute loaded? | `isLoaded(customer, "fullName")` |
+| What is the entity's ID as recognized by JPA? | `PersistenceUnitUtil.getIdentifier(entity)` |
+| Is the entity currently managed in a specific `em`? | `em.contains(entity)` |
+| How many SQL SELECTs were executed? | SQL logging, metrics, or provider statistics |
 
-**Không dùng `isLoaded(entity)` thay cho từng phép kiểm tra thuộc tính LAZY.** Hai overload có mục đích khác nhau.
+**Do not use `isLoaded(entity)` as a substitute for checking individual LAZY attributes.** The two overloads have different purposes.
 
-### 5.3. True không đồng nghĩa “không có khả năng phát sinh SQL nữa”
+### 5.3. True Does Not Mean "Zero Possibility of Further SQL"
 
-Ngay cả khi `isLoaded(customer, "orders") == true`, việc duyệt từng `PurchaseOrder` rồi truy cập `order.getCustomer()` hoặc các quan hệ khác chưa tải vẫn có thể kích hoạt SQL.
+Even when `isLoaded(customer, "orders") == true`, iterating over each `PurchaseOrder` and accessing `order.getCustomer()` or other unloaded associations can still trigger SQL.
 
-Một collection đã loaded chỉ xác nhận trạng thái của **collection đó**. Nó không chứng minh **toàn bộ object graph lồng nhau** đều loaded:
+A loaded collection confirms only the status of **that collection**. It does not prove **the entire nested object graph** is loaded:
 
 ~~~text
 Customer.orders          : loaded
   |
-  +-- Order#91           : entity đang truy cập được
+  +-- Order#91           : accessible entity
         |
-        +-- orderItems   : có thể vẫn LAZY
+        +-- orderItems   : may still be LAZY
               |
-              +-- product: có thể vẫn LAZY
+              +-- product: may still be LAZY
 ~~~
 
-Cần xác định **đường truy cập dữ liệu** của chức năng cụ thể, rồi đánh giá từng quan hệ cần dùng.
+Identify **the data traversal path** of the specific feature, then evaluate each relationship to be used.
 
-## 6. Dùng PersistenceUtil khi không có EntityManagerFactory cụ thể
+## 6. Using PersistenceUtil When No Specific EntityManagerFactory Is Available
 
-Một lớp tiện ích độc lập có thể sử dụng `Persistence.getPersistenceUtil()`:
+A standalone utility class can use `Persistence.getPersistenceUtil()`:
 
 ~~~java
 package com.example.shop.util;
@@ -485,18 +485,18 @@ public final class LoadState {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 boolean loaded =
     LoadState.isAttributeLoaded(customer, "orders");
 ~~~
 
-Cách này phù hợp khi một module xử lý đối tượng persistence nhưng không trực tiếp nhận `EntityManagerFactory`, chẳng hạn một thành phần hỗ trợ ánh xạ hoặc một thư viện dùng chung.
+This fits when a module handles persistence objects without directly receiving an `EntityManagerFactory`, such as a mapping helper component or a shared utility library.
 
-Tuy nhiên, `PersistenceUtil` cần có khả năng xác định provider quản lý entity trong môi trường đang chạy. Với ứng dụng nhiều provider hoặc nhiều persistence unit, hành vi nhận diện có thể phụ thuộc cách provider đăng ký và cách entity được tạo. **Không xem `PersistenceUtil` là cơ chế phát hiện tùy ý các object Java**, kể cả những object không hề được JPA quản lý.
+However, `PersistenceUtil` must be able to identify the provider managing the entity in the running environment. With multiple providers or multiple persistence units, detection behavior can depend on how providers are registered and how entities were instantiated. **Do not treat `PersistenceUtil` as an arbitrary Java object detector**, including objects not managed by JPA at all.
 
-### 6.1. Hai tiện ích không tạo ra cùng một loại object
+### 6.1. The Two Utilities Do Not Create the Same Kind of Object
 
 ~~~java
 PersistenceUnitUtil unitUtil =
@@ -506,18 +506,18 @@ PersistenceUtil generalUtil =
     Persistence.getPersistenceUtil();
 ~~~
 
-Hai biến trên đều kiểm tra trạng thái tải, nhưng:
+Both variables check load state, yet:
 
-- `unitUtil` mang ngữ cảnh persistence unit cụ thể.
-- `generalUtil` sử dụng cơ chế tiện ích persistence tổng quát.
-- `unitUtil` có `getIdentifier(...)`.
-- `generalUtil` không phải đối tượng `EntityManager`, không có `find`, `persist`, `flush` hoặc `clear`.
+- `unitUtil` carries a specific persistence unit context.
+- `generalUtil` uses the general persistence utility mechanism.
+- `unitUtil` has `getIdentifier(...)`.
+- `generalUtil` is not an `EntityManager` object; it has no `find`, `persist`, `flush`, or `clear`.
 
-Không có phương thức “load toàn bộ entity” được chuẩn hóa chỉ bằng việc gọi `isLoaded`. Đây là **API quan sát trạng thái**, không phải API yêu cầu eager fetch.
+There is no standardized "load entire entity" method triggered merely by calling `isLoaded`. It is a **state-observation API**, not an API requesting eager fetching.
 
-## 7. Lấy ID bằng PersistenceUnitUtil.getIdentifier
+## 7. Getting the ID with PersistenceUnitUtil.getIdentifier
 
-Khi một mapper hoặc service cần biết khóa chính của entity, `PersistenceUnitUtil` có tiện ích:
+When a mapper or service needs an entity's primary key, `PersistenceUnitUtil` provides a helper:
 
 ~~~java
 PersistenceUnitUtil util =
@@ -530,42 +530,42 @@ if (identifier instanceof Long customerId) {
 }
 ~~~
 
-Khi loại entity đã biết:
+When the entity type is known:
 
 ~~~java
 Long customerId =
     (Long) util.getIdentifier(customer);
 ~~~
 
-Lưu ý:
+Notes:
 
-- Kiểu trả về là `Object` vì ID có thể là `Long`, `UUID`, `String` hoặc một **composite key object** tùy entity.
-- Với entity mới chưa được cấp ID, kết quả có thể chưa có giá trị; không giả định mọi object vừa `new` đã có khóa.
-- Với ID ghép, giá trị có thể là instance của lớp khóa đã ánh xạ.
-- Không dùng `getIdentifier(...)` như một “dịch vụ cấp ID mới”. Nó **đọc định danh của entity**, không sinh khóa.
+- The return type is `Object` because an ID can be `Long`, `UUID`, `String`, or a **composite key object** depending on the entity.
+- For a new entity without an assigned ID yet, the result may have no value; do not assume every newly `new`ed object already has a key.
+- For composite IDs, the value can be an instance of the mapped key class.
+- Do not use `getIdentifier(...)` as a "new ID allocation service". It **reads an entity's identifier**, not generates keys.
 
-### 7.1. ID và lazy reference
+### 7.1. IDs and Lazy References
 
-Giả sử có một khóa `orderId` và ứng dụng lấy tham chiếu:
+Suppose you have an `orderId` key and the application obtains a reference:
 
 ~~~java
 PurchaseOrder orderRef =
     em.getReference(PurchaseOrder.class, orderId);
 ~~~
 
-Một provider có thể trả về proxy/reference mà chưa phải tải mọi dữ liệu của `PurchaseOrder`. Việc lấy ID qua metadata persistence unit có thể hữu ích khi chỉ cần khóa:
+A provider can return a proxy/reference without having to load all `PurchaseOrder` data yet. Retrieving the ID via persistence unit metadata can be useful when only the key is needed:
 
 ~~~java
 Object id = util.getIdentifier(orderRef);
 ~~~
 
-Đừng chỉ vì muốn ID mà gọi nhiều getter khác khiến proxy bị khởi tạo không cần thiết. Trạng thái của reference cần được đánh giá riêng với `isLoaded(orderRef)` hoặc `isLoaded(orderRef, "orderNumber")`.
+Do not call several other getters just to get an ID, causing the proxy to initialize unnecessarily. The state of the reference must be evaluated separately with `isLoaded(orderRef)` or `isLoaded(orderRef, "orderNumber")`.
 
-**`getReference()` không cam kết object đã được nạp đầy đủ.** Thời điểm provider phải xác thực sự tồn tại của bản ghi hoặc phát sinh exception có thể khác nhau tùy cách sử dụng reference và provider. Chỉ dùng reference khi hiểu điều kiện transaction và tính hợp lệ của ID.
+**`getReference()` does not promise the object is fully populated.** When the provider must verify record existence or throw exceptions can differ depending on reference usage and provider. Use references only when transaction conditions and ID validity are understood.
 
-## 8. Kiểm tra trạng thái tải không kích hoạt lazy load
+## 8. Checking Load State Does Not Trigger Lazy Loading
 
-Một pattern thường dùng:
+A common pattern:
 
 ~~~java
 PersistenceUnitUtil util =
@@ -578,44 +578,44 @@ if (customer == null) {
 }
 
 if (util.isLoaded(customer, "orders")) {
-    // Chỉ xử lý dữ liệu đã được tải theo mục tiêu của đoạn code.
+    // Only process data already loaded per this code's goal.
     for (PurchaseOrder order : customer.getOrders()) {
         System.out.println(order.getOrderNumber());
     }
 } else {
-    System.out.println("orders chưa được tải");
+    System.out.println("orders not yet loaded");
 }
 ~~~
 
-Điểm chính: lời gọi `isLoaded(customer, "orders")` không nhằm gây SQL `SELECT purchase_orders ...`.
+Key point: calling `isLoaded(customer, "orders")` is designed not to trigger `SELECT purchase_orders ...`.
 
-Nhưng cần phân biệt **không cố ý tải thêm** với **đảm bảo dữ liệu nghiệp vụ**. Nếu hàm bắt buộc phải trả danh sách đơn hàng, việc “bỏ qua vì chưa loaded” có thể khiến response bị thiếu dữ liệu. Khi cần dữ liệu, hãy **truy vấn đúng cách**, không lạm dụng isLoaded để quyết định tùy tiện bỏ qua trường.
+Yet distinguish **avoiding unintentional loading** from **fulfilling required business data**. If a function must return the list of orders, "skipping because unloaded" can leave the response missing data. When data is needed, **query properly**, rather than misusing `isLoaded` to arbitrarily omit fields.
 
-### 8.1. Vì sao không dùng getter rồi bắt exception?
+### 8.1. Why Not Call Getter and Catch Exceptions?
 
-Đoạn như sau là pattern không phù hợp để kiểm tra trạng thái:
+Code like this is an unsuitable pattern for checking state:
 
 ~~~java
 try {
     customer.getOrders().size();
-    // Đoán rằng dữ liệu đã tải.
+    // Guessing data was loaded.
 } catch (RuntimeException ex) {
-    // Đoán rằng dữ liệu chưa tải.
+    // Guessing data was not loaded.
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-1. Getter có thể kích hoạt truy vấn không mong muốn.
-2. Exception có thể do SQL, quyền truy cập, session, mapping hoặc nguyên nhân khác.
-3. Lỗi bị bắt quá rộng làm che giấu sự cố thật.
-4. Đọc dữ liệu và kiểm tra trạng thái bị trộn thành một hành động không rõ trách nhiệm.
+1. The getter can trigger unwanted queries.
+2. The exception may stem from SQL, permissions, sessions, mappings, or other causes.
+3. Catching overly broad exceptions masks real failures.
+4. Reading data and checking state are mixed into one unclear action.
 
-Nếu chỉ cần câu trả lời boolean, dùng `isLoaded`. Nếu thật sự cần dữ liệu, thực hiện fetch có chủ đích trong transaction phù hợp.
+If only a boolean answer is needed, use `isLoaded`. If data is genuinely needed, execute an intentional fetch inside an appropriate transaction.
 
-## 9. Entity managed, detached và persistence context đã đóng
+## 9. Managed Entities, Detached Entities, and Closed Persistence Contexts
 
-### 9.1. Managed với thuộc tính LAZY chưa tải
+### 9.1. Managed with an Unloaded LAZY Attribute
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
@@ -624,16 +624,16 @@ boolean managed = em.contains(customer);
 boolean ordersLoaded = util.isLoaded(customer, "orders");
 ~~~
 
-Một kết quả có thể xảy ra là:
+A possible outcome is:
 
 ~~~text
 managed      = true
 ordersLoaded = false
 ~~~
 
-Không có mâu thuẫn: entity được quản lý, nhưng collection được phép tải trễ.
+There is no contradiction: the entity is managed, yet the collection is permitted to load lazily.
 
-### 9.2. Sau khi tải collection
+### 9.2. After Loading the Collection
 
 ~~~java
 customer.getOrders().size();
@@ -642,11 +642,11 @@ boolean ordersLoadedAfter =
     util.isLoaded(customer, "orders");
 ~~~
 
-Trong cách dùng collection lazy thông thường, thao tác truy cập trên có thể tải collection và trạng thái sau đó được nhận diện là loaded. Tuy nhiên một số provider có tối ưu hóa như **extra-lazy** hoặc xử lý truy vấn đếm riêng, nên không dùng `size()` như công cụ chuẩn bắt buộc tải **toàn bộ phần tử** trong mọi cấu hình.
+In ordinary lazy collection usage, accessing it as above can load the collection and subsequent status is reported as loaded. However, some providers have optimizations like **extra-lazy** or separate count-query handling, so do not rely on `size()` as a standard tool guaranteed to load **all elements** in every configuration.
 
-Để yêu cầu collection được tải phục vụ nghiệp vụ, nên dùng fetch plan hoặc truy vấn tường minh thay vì dựa vào một thao tác phụ như `size()`.
+To ensure a collection is loaded for business logic, use a fetch plan or explicit query rather than relying on a side effect like `size()`.
 
-### 9.3. Sau khi detach/clear
+### 9.3. After Detach/Clear
 
 ~~~java
 Customer customer = em.find(Customer.class, customerId);
@@ -663,13 +663,13 @@ boolean loadedAfter =
     util.isLoaded(customer, "orders");
 ~~~
 
-Detaching khiến entity không còn được context hiện tại theo dõi. **Detach không tự xóa các giá trị đã được tải khỏi object**. Nếu collection đã loaded trước detach, dữ liệu thường vẫn có thể được sử dụng trong object đã detached.
+Detaching causes the entity to no longer be tracked by the current context. **Detaching does not erase already-loaded values from the object.** If the collection was loaded before detach, the data can normally still be used on the detached object.
 
-Nếu collection chưa tải và provider cần context/session để khởi tạo nó, gọi getter sau detach có thể thất bại. Với Hibernate, lỗi điển hình là `LazyInitializationException`. Lỗi đó thuộc provider, không phải tên exception chuẩn của mọi JPA implementation.
+If the collection was unloaded and the provider needs a context/session to initialize it, calling a getter after detach can fail. With Hibernate, the typical error is `LazyInitializationException`. That error is provider-specific, not a mandatory standard exception name across every JPA implementation.
 
-`isLoaded` hữu ích để kiểm tra tình huống này, nhưng **đừng xem nó là giải pháp cho một API được thiết kế cần dữ liệu bắt buộc**. Trong trường hợp đó, tải dữ liệu trước khi detach hoặc dùng DTO projection phù hợp.
+`isLoaded` is helpful for checking this condition, yet **do not treat it as the solution for an API designed around mandatory data**. In that case, load the data before detaching or use an appropriate DTO projection.
 
-### 9.4. Sau khi EntityManager đóng
+### 9.4. After EntityManager Closes
 
 ~~~java
 Customer detachedCustomer;
@@ -685,52 +685,52 @@ boolean loaded =
     util.isLoaded(detachedCustomer, "orders");
 ~~~
 
-Đối với entity đã lấy ra từ persistence unit phù hợp, việc đọc thông tin trạng thái tải là một nhu cầu hợp lệ. Nhưng lúc này nếu `orders` chưa loaded thì không nên truy cập nó theo cách buộc provider phải phát sinh SQL từ một context đã đóng.
+For an entity obtained from the appropriate persistence unit, checking load state information remains a valid operation. However, at this point if `orders` is unloaded, do not access it in a way that forces the provider to issue SQL from a closed context.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Trạng thái | `em.contains(entity)` | `isLoaded(entity, "orders")` |
+| State | `em.contains(entity)` | `isLoaded(entity, "orders")` |
 | --- | --- | --- |
-| Managed, orders chưa tải | `true` | Có thể `false` |
-| Managed, orders đã tải | `true` | `true` nếu provider nhận diện đã tải |
-| Detached, orders đã tải trước đó | `false` trong EM cũ/phù hợp | Có thể vẫn `true` |
-| Detached, orders chưa tải | `false` | Có thể vẫn `false` |
-| Object DTO không phải entity | Không phải đối tượng dùng để đánh giá managed entity | Không dùng như một entity JPA |
+| Managed, orders unloaded | `true` | Can be `false` |
+| Managed, orders loaded | `true` | `true` if provider recognizes as loaded |
+| Detached, orders previously loaded | `false` in old/appropriate EM | Can still be `true` |
+| Detached, orders unloaded | `false` | Can still be `false` |
+| Non-entity DTO object | Not an object for evaluating managed entities | Do not use as a JPA entity |
 
-Hai cột trong bảng mô tả **hai trục trạng thái khác nhau**; không suy diễn kết quả của cột này từ cột kia.
+The two columns describe **two different state axes**; do not infer one column's result from the other.
 
-## 10. FetchType.EAGER và LAZY tác động thế nào?
+## 10. How Do FetchType.EAGER and LAZY Affect Things?
 
-Các association có giá trị fetch mặc định theo JPA:
+Associations have default fetch values in JPA:
 
-| Loại ánh xạ | Mặc định fetch trong JPA | Nhận xét |
+| Mapping Type | Default Fetch in JPA | Remarks |
 | --- | --- | --- |
-| `@ManyToOne` | EAGER | Cần ghi `fetch = LAZY` nếu muốn yêu cầu tải trễ |
-| `@OneToOne` | EAGER | LAZY ở một số chiều có thể phụ thuộc enhancement/provider |
-| `@OneToMany` | LAZY | Thường là collection chưa tải ngay sau khi đọc owner |
-| `@ManyToMany` | LAZY | Cần chú ý N+1 khi duyệt nhiều owner |
-| `@ElementCollection` | LAZY | Dùng cho basic/embeddable collection |
-| `@Basic` | EAGER | Có thể chỉ định LAZY theo khả năng hỗ trợ của provider |
+| `@ManyToOne` | EAGER | Must specify `fetch = LAZY` when requesting lazy loading |
+| `@OneToOne` | EAGER | LAZY on certain sides may depend on enhancement/provider |
+| `@OneToMany` | LAZY | Usually a collection unloaded right after reading owner |
+| `@ManyToMany` | LAZY | Watch for N+1 when iterating multiple owners |
+| `@ElementCollection` | LAZY | Used for basic/embeddable collections |
+| `@Basic` | EAGER | Can specify LAZY depending on provider support |
 
-Trong JPA, **EAGER** là yêu cầu provider phải bảo đảm dữ liệu được tải theo fetch semantics; không có nghĩa nhất thiết phải dùng **một câu SQL JOIN duy nhất**. Provider có thể thực hiện nhiều câu SQL để đáp ứng eager fetch.
+In JPA, **EAGER** is a requirement that the provider ensure the data is loaded per fetch semantics; it does not necessarily mandate using **a single SQL JOIN statement**. The provider may execute multiple SQL statements to satisfy eager fetching.
 
-Ngược lại, **LAZY là một gợi ý (hint)** để provider có thể trì hoãn tải. Tùy provider, phiên bản, enhancement và cấu hình, một thuộc tính khai báo LAZY vẫn có thể được tải sớm.
+Conversely, **LAZY is a hint** allowing the provider to defer loading. Depending on provider, version, enhancement, and configuration, an attribute declared LAZY can still be loaded eagerly.
 
-Vì vậy không nên kết luận tuyệt đối:
+Therefore, never draw an absolute conclusion like:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 
-// KẾT LUẬN SAI:
-// isLoaded(order, "customer") chắc chắn là false.
+// WRONG CONCLUSION:
+// isLoaded(order, "customer") is definitely false.
 ~~~
 
-Kết quả thực tế còn phụ thuộc provider đã materialize thuộc tính như thế nào.
+The actual result depends on how the provider materialized the attribute.
 
-### 10.1. @Basic(fetch = LAZY) và các trường lớn
+### 10.1. @Basic(fetch = LAZY) and Large Fields
 
-Ví dụ:
+For example:
 
 ~~~java
 @Lob
@@ -739,20 +739,20 @@ Ví dụ:
 private String documentBody;
 ~~~
 
-Một số provider cần **bytecode enhancement** để thực sự trì hoãn việc nạp basic attribute này. Không nên chỉ nhìn annotation mà khẳng định `documentBody` chưa loaded.
+Some providers require **bytecode enhancement** to actually defer loading this basic attribute. Do not judge solely from the annotation that `documentBody` is unloaded.
 
-Dùng:
+Use:
 
 ~~~java
 boolean bodyLoaded =
     util.isLoaded(document, "documentBody");
 ~~~
 
-và kiểm tra SQL/behavior của provider khi cần đánh giá tối ưu tải. Kể cả khi một attribute dùng LAZY, `isLoaded(entity)` vẫn không phải công cụ thay cho `isLoaded(entity, "documentBody")` nếu muốn biết trạng thái của chính attribute đó.
+and inspect SQL/provider behavior when evaluating load optimizations. Even when an attribute uses LAZY, `isLoaded(entity)` still does not substitute for `isLoaded(entity, "documentBody")` if you want to know that specific attribute's status.
 
-## 11. Lazy proxy và trạng thái tải của reference
+## 11. Lazy Proxies and Reference Load State
 
-Một quan hệ many-to-one LAZY có thể được biểu diễn bởi proxy hoặc cơ chế enhancement:
+A LAZY many-to-one association can be represented by a proxy or enhancement mechanism:
 
 ~~~java
 PurchaseOrder order =
@@ -762,31 +762,31 @@ boolean customerLoaded =
     util.isLoaded(order, "customer");
 ~~~
 
-Một tình huống có thể gặp:
+A situation you might encounter:
 
 ~~~text
 PurchaseOrder#91 loaded
   |
   +-- customer -> Customer reference
                        |
-                       +-- id có thể đã biết
-                       +-- fullName chưa tải
+                       +-- id may already be known
+                       +-- fullName not yet loaded
 ~~~
 
-Cần phân biệt **liên kết đã được gắn reference** với **dữ liệu của entity đích đã được nạp**. Provider có thể biểu diễn association thông qua proxy mà chưa cần SELECT toàn bộ customer.
+Distinguish **the link having a reference attached** from **the target entity's data having been populated**. The provider can represent the association via a proxy without yet SELECTing the entire customer.
 
-Một số tình huống thực tế:
+Several real-world scenarios:
 
-- Provider đã tải target trong cùng persistence context: kiểm tra có thể trả loaded.
-- Provider chỉ tạo proxy: target có thể chưa được khởi tạo.
-- FK null trong association tùy chọn: không có target để tải.
-- Fetch join hoặc entity graph đã nạp target: trạng thái loaded có thể khác.
+- The provider already loaded the target in the same persistence context: check may return loaded.
+- The provider only created a proxy: target may remain uninitialized.
+- Null FK in an optional association: no target exists to load.
+- A fetch join or entity graph already loaded the target: loaded state can differ.
 
-Không nên viết logic dựa trên việc kiểm tra concrete Java class của một proxy bằng `getClass()` rồi suy ra trạng thái tải. Dùng API JPA chuẩn giúp giảm phụ thuộc vào cơ chế proxy riêng của ORM.
+Do not write logic relying on inspecting a proxy's concrete Java class with `getClass()` to infer load state. Using standard JPA APIs reduces coupling to proprietary ORM proxy mechanics.
 
-## 12. Chủ động tải dữ liệu thay vì chỉ hỏi trạng thái
+## 12. Actively Fetching Data Instead of Only Asking State
 
-`isLoaded` không phải thao tác gọi SQL để tải; nếu một chức năng **cần** orders, có thể yêu cầu fetch ngay trong truy vấn.
+`isLoaded` is not an operation that runs SQL to load data; if a feature **needs** orders, request fetching right in the query.
 
 ### 12.1. JPQL JOIN FETCH
 
@@ -807,9 +807,9 @@ Customer customer =
     result.isEmpty() ? null : result.get(0);
 ~~~
 
-`LEFT JOIN FETCH` yêu cầu truy vấn đồng thời lấy collection `orders` cho customer được chọn. Dùng LEFT JOIN để customer không có đơn hàng vẫn xuất hiện. `DISTINCT` trong JPQL diễn đạt mong muốn không trả bản sao parent entity ở kết quả logic khi join collection có nhiều dòng; SQL/provider có thể xử lý deduplication theo cách khác nhau.
+`LEFT JOIN FETCH` requests fetching the `orders` collection alongside the selected customer. Using LEFT JOIN ensures a customer without orders still appears. `DISTINCT` in JPQL expresses the intent not to return duplicate parent entities in the logical result when joining a multi-row collection; SQL/providers may handle deduplication differently.
 
-Sau truy vấn, kiểm tra trạng thái:
+After the query, check status:
 
 ~~~java
 if (customer != null) {
@@ -818,13 +818,13 @@ if (customer != null) {
 }
 ~~~
 
-Đây là cách sử dụng `isLoaded` để **quan sát kết quả của một fetch plan đã chọn**, không phải dựa vào `isLoaded` để tự thực hiện fetch.
+This is how `isLoaded` is used to **observe the outcome of a chosen fetch plan**, rather than relying on `isLoaded` to perform fetching itself.
 
-**Lưu ý phân trang:** fetch join collection một-nhiều có thể làm số dòng SQL tăng theo số phần tử và không phù hợp với cách phân trang offset thông thường trên parent. Với danh sách lớn, nên cân nhắc query hai bước, batch fetching hoặc projection riêng.
+**Pagination warning:** fetch-joining a one-to-many collection can multiply SQL rows by child element count and is unsuitable for normal offset pagination on the parent. For large lists, consider two-step queries, batch fetching, or dedicated projections.
 
 ### 12.2. EntityGraph
 
-JPA cho phép khai báo các attribute cần tải qua entity graph:
+JPA allows declaring attributes to fetch via an entity graph:
 
 ~~~java
 import jakarta.persistence.EntityGraph;
@@ -842,18 +842,18 @@ Customer customer = em.find(
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Graph khai báo `orders` là thuộc tính cần được tải.
-2. `find` sử dụng graph để điều chỉnh fetch plan.
-3. Sau thao tác, kiểm tra `isLoaded(customer, "orders")` có thể giúp quan sát trạng thái đã tải.
-4. Cách provider phát sinh SQL (JOIN hay SELECT bổ sung) không được quyết định chỉ bởi cách viết graph.
+1. The graph declares `orders` as an attribute to be fetched.
+2. `find` uses the graph to adjust the fetch plan.
+3. Afterward, checking `isLoaded(customer, "orders")` helps observe loaded status.
+4. How the provider generates SQL (JOIN or additional SELECTs) is not dictated solely by how the graph is written.
 
-Với dự án JPA 2.x sử dụng namespace `javax.persistence`, tên hint tương ứng là `"javax.persistence.fetchgraph"`. Không trộn namespace/hint giữa hai thế hệ API một cách tùy tiện.
+For JPA 2.x projects using the `javax.persistence` namespace, the corresponding hint name is `"javax.persistence.fetchgraph"`. Do not mix namespaces/hints across API generations arbitrarily.
 
-### 12.3. DTO projection
+### 12.3. DTO Projections
 
-Nếu API chỉ cần mã đơn hàng và tên khách hàng, không nhất thiết phải materialize một object graph rồi kiểm tra lazy state:
+If an API only needs order numbers and customer names, materializing an object graph and checking lazy state is unnecessary:
 
 ~~~java
 public record OrderSummary(
@@ -880,35 +880,35 @@ List<OrderSummary> summaries = em.createQuery(
 ).getResultList();
 ~~~
 
-`OrderSummary` là DTO, không phải managed JPA entity. Nó mang giá trị đã chọn trong truy vấn. **Không sử dụng `isLoaded(summary, "customerName")` như thể record là entity có lazy attribute**.
+`OrderSummary` is a DTO, not a managed JPA entity. It carries values selected in the query. **Do not call `isLoaded(summary, "customerName")` as if the record were an entity with lazy attributes.**
 
-Nếu một response bắt buộc có những trường cụ thể, projection thường tạo hợp đồng dữ liệu rõ hơn việc kiểm tra từng association rồi quyết định có trả field hay không.
+When a response requires specific fields, a projection usually creates a clearer data contract than inspecting individual associations and deciding whether to return fields.
 
-## 13. isLoaded không phải công cụ đo số lượng truy vấn
+## 13. isLoaded Is Not a Query-Count Measurement Tool
 
-Hai trạng thái có thể giống nhau nhưng số SQL khác nhau:
+Two runs can end in the same state yet execute different numbers of SQL statements:
 
 ~~~text
-Lần chạy A: lấy Customer rồi lazy-load orders bằng SELECT riêng.
-Lần chạy B: JOIN FETCH Customer cùng orders trong SELECT chính.
+Run A: fetch Customer, then lazy-load orders via a separate SELECT.
+Run B: JOIN FETCH Customer along with orders in the main SELECT.
 
-Cuối cả hai:
+At the end of both:
 isLoaded(customer, "orders") == true
 ~~~
 
-`isLoaded` trả lời **trạng thái hiện tại**. Nó không trả lời:
+`isLoaded` answers **current state**. It does not answer:
 
-- Có bao nhiêu `SELECT` đã chạy?
-- Đã lấy dữ liệu từ database hay second-level cache?
-- Có xảy ra N+1 queries trước khi kiểm tra?
-- Một fetch join có được provider tối ưu thành nhiều SQL không?
-- Bao nhiêu hàng được đọc từ bảng và bao nhiêu byte được truyền qua mạng?
+- How many `SELECT`s ran?
+- Was data retrieved from the database or second-level cache?
+- Did N+1 queries occur before checking?
+- Did the provider split a fetch join into multiple SQL statements?
+- How many rows were read from tables and how many bytes crossed the network?
 
-Để đánh giá những câu hỏi này, dùng **SQL logging**, số liệu thống kê của provider hoặc công cụ quan sát database. Ví dụ Hibernate có các API thống kê riêng; chúng hữu ích cho đo hiệu năng nhưng không phải một phần của `PersistenceUtil` chuẩn.
+To evaluate these questions, use **SQL logging**, provider statistics, or database observability tools. For example, Hibernate has proprietary statistics APIs; they are useful for performance measurement yet not part of standard `PersistenceUtil`.
 
-### 13.1. N+1 khi lặp qua nhiều customer
+### 13.1. N+1 When Looping Over Multiple Customers
 
-Ví dụ:
+For example:
 
 ~~~java
 List<Customer> customers =
@@ -922,9 +922,9 @@ for (Customer c : customers) {
 }
 ~~~
 
-Trong một cách fetch lazy thường gặp, provider có thể chạy một query lấy customers, sau đó một query lấy orders cho mỗi customer: **1 + N queries**.
+With common lazy fetching, the provider may run one query fetching customers, then one query fetching orders for each customer: **1 + N queries**.
 
-Thêm:
+Adding:
 
 ~~~java
 for (Customer c : customers) {
@@ -934,15 +934,15 @@ for (Customer c : customers) {
 }
 ~~~
 
-chỉ giúp quan sát collection nào đang loaded, không tự xử lý N+1. Để tối ưu, cần thiết kế fetch plan hoặc truy vấn phù hợp với dữ liệu và yêu cầu phân trang.
+only helps observe which collections are loaded; it does not eliminate N+1. To optimize, design fetch plans or queries suited to the data and pagination requirements.
 
-**Tránh giải pháp “chỉ truy cập collection nếu đã loaded”** nếu hợp đồng nghiệp vụ bắt buộc có dữ liệu đơn hàng: đó là bỏ qua dữ liệu chứ không giải quyết truy vấn.
+**Avoid the "access collection only if already loaded" workaround** if the business contract mandates order data: that silently omits data rather than fixing the query.
 
-## 14. Sử dụng trong service, mapper và serializer
+## 14. Use in Services, Mappers, and Serializers
 
-### 14.1. Kiểm tra để tránh vô tình chạm vào lazy association
+### 14.1. Checking to Avoid Accidentally Touching Lazy Associations
 
-Giả sử có một mapper tùy chọn, chỉ bổ sung danh sách order number nếu collection đã có sẵn trong phạm vi sử dụng:
+Suppose there is an optional mapper that includes the list of order numbers only if the collection is already available in scope:
 
 ~~~java
 public record CustomerPreview(
@@ -974,37 +974,37 @@ public CustomerPreview toPreview(
 }
 ~~~
 
-Đoạn này minh họa **mapper tùy chọn** có hợp đồng rõ: `orderNumbers == null` nghĩa là không đưa dữ liệu vào preview vì collection chưa loaded. Nếu API cần phân biệt ba trạng thái “không lấy”, “đã lấy nhưng rỗng”, “đã lấy và có giá trị”, phải thiết kế kiểu response phản ánh rõ ba trạng thái đó.
+This illustrates an **optional mapper** with a clear contract: `orderNumbers == null` means data was omitted from the preview because the collection was not loaded. If the API needs to distinguish three states—"not fetched", "fetched and empty", "fetched and populated"—design a response type explicitly representing those three states.
 
-**Không sử dụng pattern này để vô tình giấu dữ liệu bắt buộc**. Nếu caller cần đầy đủ order numbers, service phải fetch chúng chủ động và truyền vào mapper với điều kiện xác định.
+**Do not use this pattern to silently hide mandatory data.** If callers need full order numbers, the service must fetch them deliberately and pass them to the mapper under deterministic conditions.
 
-### 14.2. Tránh serialize entity trực tiếp ra JSON
+### 14.2. Avoid Serializing Entities Directly to JSON
 
-Khi API trả thẳng entity `Customer`, serializer có thể lần theo `getOrders()`:
+When an API returns a `Customer` entity directly, the serializer can follow `getOrders()`:
 
 ~~~text
 HTTP controller
     |
     +-- return Customer entity
             |
-            +-- JSON serializer gọi getOrders()
+            +-- JSON serializer calls getOrders()
                     |
-                    +-- SQL lazy load bất ngờ
-                        hoặc lỗi nếu context đóng
+                    +-- unexpected lazy-load SQL
+                        or error if context closed
 ~~~
 
-`isLoaded` có thể phục vụ một số serializer tích hợp JPA để tránh truy cập thuộc tính chưa nạp. Nhưng việc dùng load state làm tiêu chí loại field có thể khiến hình dạng JSON phụ thuộc vào fetch plan vô tình của request.
+`isLoaded` can help some JPA-integrated serializers avoid touching unloaded attributes. However, using load state as a criterion to omit fields can make JSON shape depend on accidental fetch plans of a request.
 
-Một chiến lược thường rõ ràng hơn là:
+A clearer strategy is usually:
 
-1. Xác định DTO response cho từng API.
-2. Truy vấn đủ những trường cần công khai.
-3. Map từ dữ liệu đã tải trong transaction thích hợp.
-4. Không để serializer tự duyệt mọi association của entity.
+1. Define response DTOs for each API.
+2. Query all fields needed for exposure.
+3. Map from loaded data inside an appropriate transaction.
+4. Do not let serializers automatically traverse every entity association.
 
-### 14.3. Dùng trong Jakarta EE
+### 14.3. Using in Jakarta EE
 
-Khi container quản lý EntityManager:
+When a container manages EntityManagers:
 
 ~~~java
 import jakarta.ejb.Stateless;
@@ -1037,33 +1037,33 @@ public class CustomerReader {
 }
 ~~~
 
-Ví dụ trả về boolean chỉ để minh họa API; trong business service thực tế, `false` do **không tìm thấy customer** nên được phân biệt với `false` do **collection chưa loaded**. Có thể trả về một DTO trạng thái, `Optional` hoặc exception domain phù hợp, thay vì gộp hai nguyên nhân nếu caller cần biết rõ.
+Returning a boolean only illustrates the API; in real business services, `false` due to **customer not found** should be distinguished from `false` due to **unloaded collection**. You can return a status DTO, `Optional`, or appropriate domain exception instead of conflating both causes if callers need clarity.
 
-Trong Jakarta EE container-managed transaction, không gọi `em.getTransaction().begin()` như với RESOURCE_LOCAL. Framework/container quản lý ranh giới giao dịch phù hợp.
+In Jakarta EE container-managed transactions, do not call `em.getTransaction().begin()` as with RESOURCE_LOCAL. The framework/container manages transaction boundaries appropriately.
 
-## 15. Multiple persistence units và lựa chọn tiện ích phù hợp
+## 15. Multiple Persistence Units and Choosing the Right Utility
 
-Ứng dụng có thể có nhiều persistence unit, ví dụ:
+An application may have multiple persistence units, for example:
 
 ~~~text
 shopPU         -> customers, purchase_orders
 reportingPU    -> reporting_snapshots, audit_records
 ~~~
 
-Khi đã biết entity thuộc `shopPU`:
+When you know an entity belongs to `shopPU`:
 
 ~~~java
 PersistenceUnitUtil shopUtil =
     shopEntityManagerFactory.getPersistenceUnitUtil();
 ~~~
 
-là cách gắn câu hỏi về entity vào đúng ngữ cảnh metadata.
+ties questions about the entity to the exact metadata context.
 
-Nếu một code tiện ích chỉ nhận `Object entity` mà không biết entity đến từ PU nào, `Persistence.getPersistenceUtil()` có thể cung cấp cơ chế kiểm tra tổng quát. Tuy nhiên không nên dùng nó để suy ra mọi object đang thuộc PU nào, đang tồn tại trong DB nào hay có quyền truy cập hay không.
+If utility code receives only `Object entity` without knowing which PU it came from, `Persistence.getPersistenceUtil()` can provide a general checking mechanism. However, do not use it to deduce which PU an object belongs to, which DB it exists in, or whether access is permitted.
 
-### 15.1. POJO và DTO không phải đối tượng kiểm tra hợp lệ
+### 15.1. POJOs and DTOs Are Not Valid Inspection Targets
 
-Một đối tượng thông thường:
+An ordinary object:
 
 ~~~java
 public record CustomerCard(
@@ -1073,21 +1073,21 @@ public record CustomerCard(
 }
 ~~~
 
-không có JPA identity hay lazy association. Vì vậy:
+has no JPA identity or lazy associations. Therefore:
 
 ~~~java
 CustomerCard card =
     new CustomerCard(42L, "Mai");
 
-// Không xem đây là phép kiểm tra lazy state của entity:
+// Do not treat this as checking entity lazy state:
 persistenceUtil.isLoaded(card);
 ~~~
 
-không có giá trị ứng dụng như kiểm tra một managed JPA entity. Tùy API và provider, đối tượng không phải entity hoặc thuộc tính không tồn tại có thể dẫn tới hành vi xác định riêng, thậm chí exception. Hãy giới hạn `isLoaded` vào các đối tượng thuộc mô hình JPA được hỗ trợ.
+has no application value akin to checking a managed JPA entity. Depending on the API and provider, non-entity objects or nonexistent attributes can lead to provider-specific behavior or even exceptions. Restrict `isLoaded` to objects belonging to a supported JPA model.
 
-### 15.2. Attribute name không hợp lệ
+### 15.2. Invalid Attribute Names
 
-Không nên viết:
+Do not write:
 
 ~~~java
 util.isLoaded(customer, "orders[0]");
@@ -1095,119 +1095,119 @@ util.isLoaded(customer, "orders.customer");
 util.isLoaded(customer, "customer_id");
 ~~~
 
-Ba chuỗi này không phải những attribute name đúng của `Customer` trong ví dụ. `isLoaded` không phải expression evaluator, không đọc chỉ số collection và không diễn giải tên khóa ngoại.
+These three strings are not valid attribute names on `Customer` in the example. `isLoaded` is not an expression evaluator, does not index collections, and does not interpret foreign key column names.
 
-Nếu tên attribute nhận từ input ngoài, nên đối chiếu nó với metadata hoặc danh sách được phép của application thay vì truyền chuỗi tùy ý.
+If attribute names come from external input, validate them against metadata or an application allowlist rather than passing arbitrary strings.
 
-## 16. Một số bẫy về độ chính xác của kết quả
+## 16. Pitfalls Regarding Result Accuracy
 
-### 16.1. Entity loaded nhưng một lazy collection chưa loaded
+### 16.1. Entity Loaded Yet a Lazy Collection Unloaded
 
 ~~~java
-util.isLoaded(customer)            // Có thể true
-util.isLoaded(customer, "orders")   // Có thể false
+util.isLoaded(customer)            // May be true
+util.isLoaded(customer, "orders")   // May be false
 ~~~
 
-Đây không phải lỗi. `isLoaded(entity)` có ngữ nghĩa khác `isLoaded(entity, attributeName)`; đừng coi hai phép kiểm tra là thay thế hoàn toàn.
+This is not a bug. `isLoaded(entity)` has different semantics from `isLoaded(entity, attributeName)`; do not treat the two checks as interchangeable.
 
-### 16.2. FetchType.LAZY nhưng attribute đã loaded
+### 16.2. FetchType.LAZY Yet Attribute Already Loaded
 
 ~~~java
 @OneToMany(fetch = FetchType.LAZY, mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ~~~
 
-Annotation LAZY không có nghĩa trạng thái sẽ luôn false. Collection có thể đã được tải bởi fetch join, entity graph, truy cập trước đó, hoặc provider có quyết định fetch phù hợp khác.
+The LAZY annotation does not mean status will always be false. The collection may already have been loaded via fetch join, entity graph, prior access, or another fetch decision by the provider.
 
-### 16.3. Attribute đã loaded không đồng nghĩa association lồng nhau đã loaded
+### 16.3. Loaded Attribute Does Not Mean Nested Associations Are Loaded
 
 ~~~java
 util.isLoaded(customer, "orders") // true
 ~~~
 
-không có nghĩa mọi lazy property của mọi `PurchaseOrder` trong list đã loaded. Cần xác định rõ **node nào trong object graph** ứng dụng chuẩn bị truy cập.
+does not mean every lazy property of every `PurchaseOrder` in the list is loaded. Explicitly identify **which nodes in the object graph** the application is about to access.
 
-### 16.4. Cache không thể suy ra từ isLoaded
+### 16.4. Caching Cannot Be Inferred from isLoaded
 
-Nếu dữ liệu lấy từ second-level cache thay vì SQL query, attribute vẫn có thể được xem là loaded. `isLoaded` không phân biệt nguồn dữ liệu của lần tải.
+If data came from the second-level cache instead of a SQL query, the attribute can still be reported as loaded. `isLoaded` does not distinguish the source of the load.
 
-### 16.5. Sau flush không nhất thiết mọi lazy attribute đã loaded
+### 16.5. After flush, Lazy Attributes Are Not Necessarily Loaded
 
 ~~~java
 em.flush();
 ~~~
 
-là thao tác **đồng bộ dữ liệu thay đổi** xuống database, không phải yêu cầu tải mọi collection LAZY. Không dùng `flush` như giải pháp “khởi tạo toàn bộ entity graph”.
+is an operation **synchronizing modified data** down to the database, not a request to load all LAZY collections. Do not use `flush` as a solution to "initialize the entire entity graph".
 
-### 16.6. Load state không phản ánh dữ liệu mới nhất trong database
+### 16.6. Load State Does Not Reflect Latest Database Data
 
-Một entity loaded có thể đã bị thay đổi bởi transaction khác. `isLoaded` không có nghĩa dữ liệu đang mới nhất, hợp lệ cho nghiệp vụ hay đã được refresh từ DB.
+A loaded entity may have been modified by another transaction. `isLoaded` does not mean data is the latest, valid for business rules, or refreshed from the DB.
 
-Nếu cần xử lý cập nhật cạnh tranh, phải dùng transaction isolation, optimistic locking (ví dụ `@Version`), pessimistic lock hoặc refresh khi phù hợp. `isLoaded` chỉ cung cấp **trạng thái tải**, không phải trạng thái đồng bộ dữ liệu giữa các transaction.
+If concurrent updates must be handled, use transaction isolation, optimistic locking (e.g., `@Version`), pessimistic locking, or refresh where appropriate. `isLoaded` provides only **load status**, not cross-transaction data synchronization status.
 
-## 17. Khi nào nên dùng API riêng của provider?
+## 17. When Should Provider-Specific APIs Be Used?
 
-Trong Hibernate có API như:
+In Hibernate, APIs exist such as:
 
 ~~~java
-// Phụ thuộc Hibernate, không phải Jakarta Persistence API:
+// Depends on Hibernate, not Jakarta Persistence API:
 org.hibernate.Hibernate.isInitialized(object);
 ~~~
 
-Nó có thể hữu ích để kiểm tra proxy/collection theo cơ chế của Hibernate trong dự án xác định rõ provider. Tuy nhiên:
+This can be useful for checking proxies/collections under Hibernate's mechanics in a project with a fixed provider. However:
 
-- `Hibernate.isInitialized` không portable sang EclipseLink hoặc JPA provider khác.
-- Ý nghĩa và cách nhận diện proxy/collection có thể khác so với `PersistenceUnitUtil.isLoaded(...)` ở những tình huống phức tạp.
-- Nếu chỉ cần kiểm tra một attribute JPA thông thường, nên cân nhắc API chuẩn trước.
-- Không nên trộn logic ứng dụng với API nội bộ của provider chỉ để giải quyết bài toán fetch plan chưa được thiết kế rõ.
+- `Hibernate.isInitialized` is not portable to EclipseLink or other JPA providers.
+- Semantics and proxy/collection handling can differ from `PersistenceUnitUtil.isLoaded(...)` in complex cases.
+- When only needing to check a standard JPA attribute, consider the standard API first.
+- Do not mix application logic with provider internals merely to patch an ill-designed fetch plan.
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Appropriate Tool |
 | --- | --- |
-| Kiểm tra attribute JPA được tải chưa | `PersistenceUnitUtil.isLoaded(entity, name)` |
-| Không biết EMF cụ thể, cần tiện ích persistence chung | `Persistence.getPersistenceUtil()` |
-| Lấy ID theo metadata persistence unit | `PersistenceUnitUtil.getIdentifier(entity)` |
-| Biết entity có managed trong EM hiện hành không | `EntityManager.contains(entity)` |
-| Kiểm tra cơ chế proxy Hibernate chuyên biệt | `Hibernate.isInitialized` nếu chấp nhận phụ thuộc provider |
-| Chủ động tải đúng dữ liệu cho API | Fetch join, entity graph hoặc projection |
-| Đếm SQL và phát hiện N+1 | SQL logs, metrics và statistics của provider |
+| Check whether a JPA attribute is loaded | `PersistenceUnitUtil.isLoaded(entity, name)` |
+| Don't know specific EMF, need general persistence helper | `Persistence.getPersistenceUtil()` |
+| Get ID via persistence unit metadata | `PersistenceUnitUtil.getIdentifier(entity)` |
+| Know whether entity is managed in current EM | `EntityManager.contains(entity)` |
+| Check Hibernate-specific proxy state | `Hibernate.isInitialized` if provider coupling is acceptable |
+| Proactively load exact data needed for API | Fetch join, entity graph, or projection |
+| Count SQL and detect N+1 | SQL logs, metrics, and provider statistics |
 
-## 18. Những lỗi và cách xử lý thường gặp
+## 18. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `isLoaded(entity) == true` nhưng truy cập collection vẫn phát SQL | Entity loaded theo EAGER, collection vẫn LAZY | Kiểm tra `isLoaded(entity, "collectionName")` |
-| Gọi `getOrders()` để “kiểm tra” rồi phát SQL | Getter kích hoạt lazy loading | Dùng `isLoaded` nếu chỉ cần load state |
-| Lỗi lazy loading sau khi đóng EM | Association chưa tải, nhưng code tiếp tục dereference | Fetch dữ liệu trước khi detach/close, hoặc dùng DTO query |
-| `isLoaded` luôn true dù field có `LAZY` | Provider đã tải sớm hoặc cấu hình chưa hỗ trợ lazy basic attribute | Xem fetch plan và khả năng enhancement/provider |
-| `isLoaded(entity, "full_name")` không hợp lệ | Dùng tên cột SQL thay cho attribute Java | Đổi thành `"fullName"` |
-| Thử `isLoaded(entity, "orders[0]")` | API không xử lý cú pháp index/path tùy ý | Kiểm tra attribute entity trực tiếp |
-| `PersistenceUtil` không có `getIdentifier` | Nhầm hai interface | Dùng `emf.getPersistenceUnitUtil().getIdentifier(...)` |
-| Đã `flush()` nhưng collection vẫn chưa loaded | Flush không phải eager fetch | Chọn query/fetch plan cần thiết |
-| `em.contains(entity) == false` nhưng dữ liệu vẫn đọc được | Entity detached vẫn giữ giá trị đã tải | Phân biệt managed state và loaded state |
-| Truy vấn bị N+1 mặc dù đã thêm isLoaded | isLoaded chỉ quan sát, không tối ưu fetch | Dùng fetch join, batch fetching hoặc DTO projection |
-| DTO có `id` nhưng không được JPA nhận diện | DTO không phải entity | Không dùng `isLoaded` để đánh giá DTO |
-| Đọc entity loaded nhưng dữ liệu không mới | Transaction khác đã cập nhật DB | Dùng cơ chế concurrency/refresh phù hợp, không suy từ load state |
-| Test cứng “LAZY luôn false” thất bại | LAZY là hint và provider có quyền tải sớm | Kiểm tra điều kiện thực tế thay vì suy diễn cứng |
-| Trạng thái collection loaded nhưng phần tử gây SQL | Các quan hệ của phần tử vẫn LAZY | Đánh giá object graph đến đúng mức cần sử dụng |
+| `isLoaded(entity) == true` yet accessing collection still runs SQL | EAGER part of entity loaded, collection still LAZY | Check `isLoaded(entity, "collectionName")` |
+| Calling `getOrders()` to "check" triggers SQL | Getter triggers lazy loading | Use `isLoaded` when only load state is needed |
+| Lazy-loading error after closing EM | Association unloaded, yet code keeps dereferencing | Fetch data before detach/close, or use DTO queries |
+| `isLoaded` always true even though field is `LAZY` | Provider fetched eagerly or config lacks lazy basic support | Check fetch plan and enhancement/provider capability |
+| `isLoaded(entity, "full_name")` invalid | Used SQL column name instead of Java attribute | Change to `"fullName"` |
+| Tried `isLoaded(entity, "orders[0]")` | API does not evaluate arbitrary index/path syntax | Check direct entity attributes |
+| `PersistenceUtil` lacks `getIdentifier` | Confused the two interfaces | Use `emf.getPersistenceUnitUtil().getIdentifier(...)` |
+| Called `flush()` yet collection still unloaded | Flush is not eager fetch | Choose required query/fetch plan |
+| `em.contains(entity) == false` yet data still readable | Detached entity retains already-loaded values | Distinguish managed state from loaded state |
+| Queries hit N+1 despite adding isLoaded | isLoaded only observes; does not optimize fetching | Use fetch join, batch fetching, or DTO projections |
+| DTO has `id` yet not recognized by JPA | DTO is not an entity | Do not use `isLoaded` to evaluate DTOs |
+| Read loaded entity yet data is stale | Another transaction updated DB | Use appropriate concurrency/refresh, do not infer from load state |
+| Rigid test "LAZY always false" fails | LAZY is a hint and provider may fetch early | Check actual conditions instead of rigid assumptions |
+| Collection state is loaded yet elements trigger SQL | Relationships of elements remain LAZY | Evaluate object graph to the exact depth used |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1. Phân biệt hai overload
+### Exercise 1. Distinguish Two Overloads
 
-Có entity `Customer` với `fullName` và `orders` khai báo lazy. Code:
+You have a `Customer` entity with `fullName` and `orders` declared lazy. Code:
 
 ~~~java
 boolean a = util.isLoaded(customer);
 boolean b = util.isLoaded(customer, "orders");
 ~~~
 
-**Câu hỏi:** Có thể có `a == true` và `b == false` không?
+**Question:** Can `a == true` and `b == false` happen?
 
-**Đáp án:** Có. `isLoaded(entity)` không đồng nghĩa toàn bộ lazy attributes đã tải. Muốn biết collection `orders`, phải kiểm tra thuộc tính đó.
+**Answer:** Yes. `isLoaded(entity)` does not mean all lazy attributes have loaded. To know about the `orders` collection, check that specific attribute.
 
-### Bài 2. Tên attribute nào hợp lệ?
+### Exercise 2. Which Attribute Names Are Valid?
 
-Entity có:
+Entity has:
 
 ~~~java
 @Column(name = "full_name")
@@ -1217,7 +1217,7 @@ private String fullName;
 private List<PurchaseOrder> orders;
 ~~~
 
-Các cách gọi:
+Calls:
 
 ~~~java
 util.isLoaded(customer, "fullName");
@@ -1225,13 +1225,13 @@ util.isLoaded(customer, "full_name");
 util.isLoaded(customer, "orders");
 ~~~
 
-**Đáp án:** `"fullName"` và `"orders"` là tên thuộc tính Java được mapping. `"full_name"` là tên cột vật lý, không phải tên attribute tương ứng.
+**Answer:** `"fullName"` and `"orders"` are mapped Java attribute names. `"full_name"` is a physical column name, not the corresponding attribute name.
 
-### Bài 3. Kiểm tra mà không chạy query
+### Exercise 3. Check Without Running a Query
 
-Bạn chỉ muốn log xem `orders` đã tải hay chưa, không muốn phát sinh query lấy orders.
+You only want to log whether `orders` is loaded, without emitting a query to fetch orders.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 boolean loaded =
@@ -1241,21 +1241,21 @@ boolean loaded =
 System.out.println("orders loaded = " + loaded);
 ~~~
 
-Không dùng `customer.getOrders().size()` như phép kiểm tra thuần.
+Do not use `customer.getOrders().size()` as a pure check.
 
-### Bài 4. Entity đã detached nhưng orders đã loaded
+### Exercise 4. Entity Detached Yet Orders Already Loaded
 
-Trước khi đóng `EntityManager`, application đã tải collection `orders`. Sau khi đóng, entity không còn managed.
+Before closing `EntityManager`, the application loaded the `orders` collection. After closing, the entity is no longer managed.
 
-**Câu hỏi:** Có chắc `isLoaded(customer, "orders")` phải false?
+**Question:** Must `isLoaded(customer, "orders")` necessarily be false?
 
-**Đáp án:** Không. Detach không xóa dữ liệu đã tải. Load state và trạng thái managed/detached là hai đặc tính khác nhau.
+**Answer:** No. Detaching does not erase already-loaded data. Load state and managed/detached status are two separate properties.
 
-### Bài 5. Chỉ cần ID của proxy
+### Exercise 5. Only Need the ID of a Proxy
 
-Service có một JPA reference tới `PurchaseOrder`, cần lấy ID mà không muốn đọc toàn bộ field.
+A service has a JPA reference to `PurchaseOrder` and needs the ID without reading all fields.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 Object id =
@@ -1263,48 +1263,48 @@ Object id =
        .getIdentifier(orderReference);
 ~~~
 
-API này lấy định danh theo metadata của persistence unit, khác với việc kiểm tra thuộc tính lazy.
+This API retrieves the identifier using persistence unit metadata, distinct from checking lazy attributes.
 
-### Bài 6. Có cần lấy tất cả order numbers khi API trả response?
+### Exercise 6. Must All Order Numbers Be Returned in the API Response?
 
-Response bắt buộc phải có trường `orderNumbers` đầy đủ. Collection của customer hiện chưa loaded.
+The response contract requires a complete `orderNumbers` field. The customer's collection is currently unloaded.
 
-**Đáp án:** Không nên dùng `if (isLoaded) ... else []` để trả danh sách rỗng giả. Nên truy vấn hoặc fetch các order numbers trước khi xây DTO, vì dữ liệu là bắt buộc theo hợp đồng API.
+**Answer:** Do not use `if (isLoaded) ... else []` to return a fake empty list. Query or fetch the order numbers before constructing the DTO, because the data is mandatory under the API contract.
 
-### Bài 7. isLoaded có phát hiện N+1 không?
+### Exercise 7. Does isLoaded Detect N+1?
 
-Một vòng lặp qua 100 customers đã phát sinh nhiều SELECT tải order collection. Cuối vòng lặp `isLoaded(c, "orders")` trả true.
+A loop over 100 customers emitted many SELECTs loading order collections. At the end of the loop `isLoaded(c, "orders")` returns true.
 
-**Đáp án:** True chỉ nói trạng thái collection hiện đã loaded; nó không tiết lộ số query hay dữ liệu được lấy bằng cache. Dùng SQL logging/metrics để xác định N+1, sau đó thiết kế fetch plan phù hợp.
+**Answer:** True only states the collection is currently loaded; it does not reveal query counts or whether data came from cache. Use SQL logging/metrics to detect N+1, then design an appropriate fetch plan.
 
-### Bài 8. PersistenceUtil hay PersistenceUnitUtil?
+### Exercise 8. PersistenceUtil or PersistenceUnitUtil?
 
-Bạn ở trong repository/service đã có `EntityManagerFactory` thuộc `shopPU` và cần vừa kiểm tra `orders` vừa lấy ID.
+You are in a repository/service that already has `EntityManagerFactory` for `shopPU` and need to both check `orders` and retrieve the ID.
 
-**Đáp án:** Dùng `PersistenceUnitUtil` từ `emf.getPersistenceUnitUtil()` vì biết rõ PU và cần `getIdentifier`. `PersistenceUtil` phù hợp hơn khi chỉ cần kiểm tra chung và không giữ EMF cụ thể.
+**Answer:** Use `PersistenceUnitUtil` from `emf.getPersistenceUnitUtil()` because the PU is known and `getIdentifier` is needed. `PersistenceUtil` fits better when only general checks are needed without holding a specific EMF.
 
-### Bài 9. isLoaded(customer, "orders") true nghĩa là gì?
+### Exercise 9. What Does isLoaded(customer, "orders") == true Mean?
 
-**Đáp án:** Collection `orders` được xem là loaded. Không suy ra tất cả các quan hệ của mỗi `PurchaseOrder` đều loaded, không suy ra không có SQL nào đã chạy và không suy ra dữ liệu vừa được refresh từ database.
+**Answer:** The `orders` collection is considered loaded. Do not infer that every relationship on every `PurchaseOrder` is loaded, do not infer zero SQL ran, and do not infer the data was just refreshed from the database.
 
-### Bài 10. Flush có làm lazy load không?
+### Exercise 10. Does Flush Trigger Lazy Loading?
 
 ~~~java
 em.flush();
 boolean loaded = util.isLoaded(customer, "orders");
 ~~~
 
-**Đáp án:** Flush đồng bộ thay đổi với database, không phải yêu cầu tải collection lazy. Trạng thái loaded phụ thuộc việc dữ liệu đã được nạp như thế nào, không phải chỉ vì vừa gọi flush.
+**Answer:** Flush synchronizes changes with the database; it does not request loading lazy collections. Loaded status depends on how data was fetched, not merely because flush was called.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **`PersistenceUnitUtil`** lấy từ `EntityManagerFactory.getPersistenceUnitUtil()`, gắn với persistence unit và hỗ trợ `isLoaded(...)` cùng `getIdentifier(...)`.
-- **`PersistenceUtil`** lấy từ `Persistence.getPersistenceUtil()`, cung cấp các phép kiểm tra tải chung mà không cần một EMF cụ thể.
-- **`isLoaded(entity)` không chứng minh mọi thuộc tính LAZY đã tải**; với collection hay field cụ thể, dùng `isLoaded(entity, "attributeName")`.
-- **`attributeName` là tên attribute Java được JPA ánh xạ**, không phải tên cột SQL hay biểu thức đường dẫn tùy ý.
-- **Load state khác managed state**. `em.contains(entity)` cho biết association với persistence context cụ thể; `isLoaded` cho biết trạng thái dữ liệu đã nạp.
-- **Kiểm tra trạng thái tải không phải thao tác chủ động fetch**. Khi nghiệp vụ cần dữ liệu, dùng JPQL fetch join, entity graph hoặc DTO projection.
-- **Kết quả loaded không đo hiệu năng và không khẳng định dữ liệu mới nhất**. Muốn đếm SQL/N+1 phải dùng công cụ quan sát; muốn xử lý đồng thời phải dùng cơ chế transaction/locking thích hợp.
-- **Không dùng isLoaded trên DTO** như thể DTO là entity; API này có ý nghĩa với các đối tượng JPA thuộc persistence unit/provider phù hợp.
+- **`PersistenceUnitUtil`** is obtained from `EntityManagerFactory.getPersistenceUnitUtil()`, bound to a persistence unit, and supports both `isLoaded(...)` and `getIdentifier(...)`.
+- **`PersistenceUtil`** is obtained from `Persistence.getPersistenceUtil()`, providing general load checks without needing a specific EMF.
+- **`isLoaded(entity)` does not prove every LAZY attribute is loaded**; for a specific collection or field, use `isLoaded(entity, "attributeName")`.
+- **`attributeName` is the JPA-mapped Java attribute name**, not a SQL column name or arbitrary path expression.
+- **Load state differs from managed state.** `em.contains(entity)` tells association with a specific persistence context; `isLoaded` tells populated data state.
+- **Checking load state is not an active fetch operation.** When business logic needs data, use JPQL fetch joins, entity graphs, or DTO projections.
+- **A loaded result does not measure performance and does not guarantee the latest data.** Count SQL/N+1 with observability tools; handle concurrency with appropriate transaction/locking mechanisms.
+- **Do not use isLoaded on DTOs** as if DTOs were entities; this API applies to JPA objects belonging to an appropriate persistence unit/provider.
 
-Cách đặt câu hỏi đúng trước mỗi lần truy cập quan hệ LAZY là: **“Tôi chỉ cần biết dữ liệu đã được tải, hay nghiệp vụ thực sự cần tải dữ liệu đó?”** Nếu chỉ cần biết, dùng `isLoaded`. Nếu cần dữ liệu, thiết kế fetch plan và ranh giới transaction để tải đúng phần dữ liệu cần dùng, rồi chuyển sang DTO hoặc xử lý trong persistence context một cách có chủ đích.
+The right question to ask before every LAZY association access is: **"Do I only need to know whether the data has been loaded, or does the business logic actually need to load that data?"** If you only need to know, use `isLoaded`. If you need the data, design fetch plans and transaction boundaries to load exactly what is needed, then convert to DTOs or process intentionally within the persistence context.

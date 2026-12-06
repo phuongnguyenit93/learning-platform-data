@@ -1,225 +1,225 @@
-# Ghi nhận dòng thời gian, nguyên nhân và biện pháp ngăn tái diễn
+# Recording Timelines, Root Causes, and Preventive Measures
 
-## 1. Vì sao sự cố triển khai cần timeline và phân tích nguyên nhân?
+## 1. Why Do Deployment Incidents Require Timelines and Root Cause Analysis?
 
-Một lần release có thể đi qua build, approval, rollout, health check, traffic shift, database migration và nhiều dependency. Khi lỗi xuất hiện, thông tin thường nằm rải rác ở CI/CD, Kubernetes, cloud control plane, load balancer, application logs, metrics, traces, database và cuộc trao đổi của đội vận hành.
+A single release can pass through builds, approvals, rollouts, health checks, traffic shifts, database migrations, and multiple dependencies. When errors occur, information is often scattered across CI/CD, Kubernetes, cloud control planes, load balancers, application logs, metrics, traces, databases, and operator chats.
 
-Nếu chỉ ghi “deploy lúc 10:00, lỗi lúc 10:05, rollback lúc 10:10”, đội điều tra chưa biết:
+Recording only "deployed at 10:00, errored at 10:05, rolled back at 10:10" leaves investigators without answers to:
 
-- Artifact và cấu hình nào thực sự được triển khai?
-- Traffic bắt đầu đi tới phiên bản mới lúc nào, theo tỷ lệ nào?
-- Health check có phát hiện lỗi hay vẫn báo healthy?
-- Request đầu tiên bị ảnh hưởng xảy ra trước hay sau khi chuyển traffic?
-- Database, queue hoặc cache đã thay đổi gì trong khoảng thời gian đó?
-- Quyết định rollback dựa trên tín hiệu nào và ai thực hiện?
-- Điều kiện nào khiến sự cố có thể xảy ra, và kiểm soát nào đã không ngăn được nó?
+- Which exact artifact and configuration were actually deployed?
+- When did traffic start reaching the new version, and at what ratio?
+- Did health checks detect failures or keep reporting healthy?
+- Did the first impacted request occur before or after traffic shifting?
+- What changed in databases, queues, or caches during that window?
+- Which signal drove the rollback decision, and who executed it?
+- What underlying condition allowed the incident to happen, and which control failed to stop it?
 
-Timeline là bản ghi có thứ tự của các sự kiện quan trọng. Phân tích nguyên nhân kết nối những sự kiện đó thành lời giải thích có bằng chứng. Biện pháp ngăn tái diễn chuyển kết luận thành thay đổi có owner, thời hạn và cách xác minh.
+A timeline is an ordered record of key events. Root cause analysis connects those events into an evidence-backed explanation. Preventive measures translate findings into changes with owners, due dates, and verification methods.
 
-Trong module này, việc điều tra tập trung vào Recreate, Rolling Update, Blue-Green và Canary trên Kubernetes hoặc cloud. Cần xét cả downtime, capacity, routing, health checks, compatibility của dữ liệu và khả năng rollback.
+In this module, investigations focus on Recreate, Rolling Update, Blue-Green, and Canary on Kubernetes or cloud. Consider downtime, capacity, routing, health checks, data compatibility, and rollback capability.
 
-## 2. Phân biệt symptom, trigger, root cause và contributing factor
+## 2. Distinguishing Symptom, Trigger, Root Cause, and Contributing Factor
 
-Không nên gọi mọi điều nhìn thấy trong dashboard là nguyên nhân gốc.
+Do not label everything visible on a dashboard as a root cause.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Symptom | Biểu hiện người dùng hoặc hệ thống nhìn thấy | 5xx tăng lên 12%, p95 tăng |
-| Trigger | Sự kiện gần thời điểm bắt đầu sự cố | Traffic được chuyển 25% sang release mới |
-| Root cause | Điều kiện kỹ thuật hoặc kiểm soát nền tảng khiến lỗi có thể xảy ra | Candidate dùng connection pool mặc định quá lớn, làm database cạn connection khi nhận tải thật |
-| Contributing factor | Yếu tố làm tăng xác suất hoặc mức độ ảnh hưởng | Canary gate chỉ kiểm tra Pod Ready, không theo dõi database saturation |
-| Detection gap | Lý do hệ thống không phát hiện sớm hoặc không cảnh báo đúng | Alert chỉ dùng service-wide average nên lỗi ở candidate bị che khuất |
-| Recovery gap | Yếu tố làm phục hồi chậm hoặc rủi ro hơn | Nhóm Blue đã bị scale về 0 trước khi rollback window kết thúc |
+| Symptom | Observable effect seen by users or systems | 5xx rises to 12%, p95 increases |
+| Trigger | Event close to incident onset | 25% of traffic shifted to the new release |
+| Root cause | Underlying technical condition or missing control enabling the failure | Candidate uses an oversized default connection pool, exhausting database connections under real load |
+| Contributing factor | Factor increasing probability or severity of impact | Canary gate only checks Pod Ready, without tracking database saturation |
+| Detection gap | Reason the system failed to detect early or alert accurately | Alerts use service-wide averages, masking candidate failures |
+| Recovery gap | Factor making recovery slower or riskier | Blue pool was scaled to 0 before the rollback window ended |
 
-Một incident có thể có nhiều nguyên nhân gốc và nhiều yếu tố góp phần. Root cause nên giải thích được bằng chứng, không phải là một nhãn chung như “human error”, “deploy lỗi” hoặc “thiếu monitoring”.
+An incident can have multiple root causes and contributing factors. A root cause should explain mechanisms supported by evidence, not a generic label like "human error," "bad deploy," or "lack of monitoring."
 
-Ví dụ: “kỹ sư bấm deploy” mô tả hành động, không giải thích vì sao một hành động được phép làm production gián đoạn. Cần xem approval, guardrail, blast radius, validation và khả năng rollback đã được thiết kế ra sao.
+For instance, "engineer clicked deploy" describes an action, not why one action was allowed to disrupt production. Examine how approvals, guardrails, blast radius, validation, and rollback capability were designed.
 
-## 3. Incident lifecycle và vai trò điều phối
+## 3. Incident Lifecycle and Coordination Roles
 
-Một quy trình điều tra triển khai thường có các giai đoạn:
+A deployment investigation typically follows these phases:
 
-1. **Detect:** phát hiện qua alert, SLO, customer report hoặc synthetic test.
-2. **Declare:** xác nhận incident, severity, service và incident commander.
-3. **Stabilize:** giảm tác động, dừng promotion hoặc chuyển traffic về phiên bản an toàn.
-4. **Preserve evidence:** lưu timeline, deployment revision, logs, metrics, traces và trạng thái tài nguyên.
-5. **Diagnose:** hình thành và kiểm tra giả thuyết bằng dữ liệu.
-6. **Recover:** khôi phục chức năng, xác minh business outcome và backlog.
-7. **Review:** viết postmortem blameless, thống nhất nguyên nhân và phạm vi ảnh hưởng.
-8. **Prevent:** tạo action items, theo dõi thực hiện và kiểm chứng hiệu quả.
+1. **Detect:** spotted via alerts, SLOs, customer reports, or synthetic tests.
+2. **Declare:** confirm incident, severity, service, and incident commander.
+3. **Stabilize:** reduce impact, halt promotion, or shift traffic to a safe version.
+4. **Preserve evidence:** save timelines, deployment revisions, logs, metrics, traces, and resource states.
+5. **Diagnose:** form and test hypotheses using data.
+6. **Recover:** restore functionality, verify business outcomes and backlogs.
+7. **Review:** write a blameless postmortem, align on causes and impact scope.
+8. **Prevent:** create action items, track execution, and verify effectiveness.
 
-Vai trò có thể gộp ở đội nhỏ, nhưng trách nhiệm cần rõ:
+Roles may be combined on small teams, but responsibilities must remain clear:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident commander | Điều phối, đặt ưu tiên, quyết định hoặc xác nhận containment/rollback |
-| Operations lead | Thực hiện thao tác runtime, traffic và recovery |
-| Technical investigator | Thu thập evidence, kiểm tra giả thuyết và dựng timeline |
-| Communications lead | Cập nhật trạng thái cho stakeholder theo cadence |
-| Scribe | Ghi quyết định, thời điểm, actor và kết quả |
-| Service owner | Xác nhận business behavior, compatibility và corrective actions |
+| Incident commander | Coordinates, prioritizes, decides or confirms containment/rollback |
+| Operations lead | Executes runtime, traffic, and recovery actions |
+| Technical investigator | Gathers evidence, tests hypotheses, and builds the timeline |
+| Communications lead | Updates stakeholders on an established cadence |
+| Scribe | Records decisions, timestamps, actors, and outcomes |
+| Service owner | Confirms business behavior, compatibility, and corrective actions |
 
-Không để nhiều người đồng thời thay đổi production mà không ghi nhận. Mỗi thao tác cần có owner, mục tiêu và kết quả quan sát được.
+Do not let multiple people modify production concurrently without logging actions. Every action requires an owner, objective, and observed outcome.
 
-## 4. Thu thập timeline: timestamp, nguồn và độ tin cậy
+## 4. Collecting Timelines: Timestamps, Sources, and Reliability
 
-### 4.1. Dùng UTC và giữ cả thời điểm xảy ra lẫn thời điểm ghi nhận
+### 4.1. Use UTC and Preserve Both Event Time and Observed Time
 
-Mỗi event nên có:
+Each event should capture:
 
-- `event_time`: thời điểm nguồn nói hành động xảy ra.
-- `observed_at`: thời điểm hệ thống điều tra nhận hoặc ghi nhận event.
-- `source`: hệ thống tạo bằng chứng.
-- `actor`: user, workload identity hoặc controller.
-- `correlation_id`: liên kết request, deployment hoặc incident.
-- `confidence`: mức tin cậy nếu thời điểm được suy ra hoặc thiếu chính xác.
+- `event_time`: when the source states the action occurred.
+- `observed_at`: when the investigative system received or recorded the event.
+- `source`: system producing the evidence.
+- `actor`: user, workload identity, or controller.
+- `correlation_id`: ties requests, deployments, or incidents together.
+- `confidence`: confidence level if timestamps are inferred or imprecise.
 
-Đồng bộ clock của runner, cluster nodes, cloud workloads, database và log collector bằng nguồn thời gian tin cậy. Clock skew có thể khiến log từ hai hệ thống có vẻ sai thứ tự.
+Synchronize clocks across runners, cluster nodes, cloud workloads, databases, and log collectors via trusted time sources. Clock skew can make logs from two systems appear out of order.
 
-Nếu source chỉ ghi phút hoặc event đến trễ, không tự tạo độ chính xác đến mili giây. Giữ nguyên precision gốc và đánh dấu khoảng thời gian ước lượng.
+If a source records only minute precision or events arrive delayed, do not fabricate millisecond precision. Keep original precision and mark estimated windows.
 
-### 4.2. Phân biệt thời gian sự kiện và thời gian ingestion
+### 4.2. Distinguish Event Time from Ingestion Time
 
-Ví dụ log ứng dụng được buffer 90 giây trước khi gửi tới collector. Timestamp ingestion không phải thời điểm request xảy ra. Dùng event timestamp khi dựng chronology, nhưng ghi ingestion delay để hiểu giới hạn dữ liệu.
+For example, application logs may buffer 90 seconds before shipping to a collector. Ingestion timestamp is not when the request occurred. Use event timestamps to build chronology, while noting ingestion delays to understand data limits.
 
-### 4.3. Nguồn evidence cần xem
+### 4.3. Evidence Sources to Inspect
 
-| Nguồn | Thông tin cần lấy |
+| Source | Information to Extract |
 | --- | --- |
-| Change/PR system | Change ID, review, approval, commit SHA |
-| CI/CD | Pipeline/job ID, artifact digest, test, deploy start/end |
-| GitOps controller | Source revision, reconcile/sync, health và drift |
+| Change/PR system | Change ID, reviews, approvals, commit SHA |
+| CI/CD | Pipeline/job ID, artifact digest, tests, deploy start/end |
+| GitOps controller | Source revision, reconcile/sync, health, and drift |
 | Kubernetes API audit | Actor, verb, resource, namespace, request ID, result |
-| Kubernetes events | Scheduling, probe failure, restart, eviction, rollout |
+| Kubernetes events | Scheduling, probe failures, restarts, evictions, rollouts |
 | Cloud audit | API action, principal, resource, region, result |
-| Load balancer/ingress | Target health, traffic weight, request distribution, drain |
-| Application logs | Exception, error code, release ID, request ID |
-| Metrics | Error rate, latency, saturation, throughput, SLO |
-| Distributed traces | Dependency call sequence, timing, error propagation |
-| Database | Connection, lock, query latency, migration, schema version |
-| Queue/event system | Backlog, oldest age, retry, DLQ, consumer lag |
-| Customer support | Thời điểm và nhóm người dùng bị ảnh hưởng |
+| Load balancer/ingress | Target health, traffic weights, request distribution, drain |
+| Application logs | Exceptions, error codes, release IDs, request IDs |
+| Metrics | Error rates, latency, saturation, throughput, SLOs |
+| Distributed traces | Dependency call sequences, timing, error propagation |
+| Database | Connections, locks, query latency, migrations, schema versions |
+| Queue/event system | Backlog, oldest age, retries, DLQ, consumer lag |
+| Customer support | Timing and impacted user groups |
 
-Không chỉ thu thập nguồn dễ truy cập. Chọn nguồn có thể xác nhận hoặc bác bỏ giả thuyết cụ thể.
+Do not collect only easily accessible sources. Select sources capable of confirming or refuting specific hypotheses.
 
-## 5. Xây dựng deployment timeline
+## 5. Building a Deployment Timeline
 
-Timeline nên ghi sự kiện có ý nghĩa với sự cố, không phải mọi log line. Tối thiểu cần:
+The timeline should capture events meaningful to the incident, not every log line. At minimum include:
 
-- Trạng thái trước release và release ID.
-- Change/PR approval và artifact digest.
-- Bắt đầu deployment, từng rollout step và thời điểm traffic đổi.
-- Health/readiness/synthetic result.
-- Metric đầu tiên vượt guardrail và request đầu tiên lỗi.
-- Alert, customer report và incident declaration.
-- Các quyết định pause, rollback, scale hoặc traffic shift.
-- Thời điểm phục hồi và xác minh business flow.
+- Pre-release state and release ID.
+- Change/PR approval and artifact digest.
+- Deployment start, each rollout step, and traffic shift timestamps.
+- Health/readiness/synthetic results.
+- First metric breaching guardrails and first failing request.
+- Alerts, customer reports, and incident declaration.
+- Pause, rollback, scaling, or traffic-shift decisions.
+- Recovery timestamp and business flow verification.
 
-### 5.1. Mẫu timeline
+### 5.1. Timeline Template
 
-| UTC | Sự kiện | Nguồn | Actor | Bằng chứng/kết quả |
+| UTC | Event | Source | Actor | Evidence/Outcome |
 | --- | --- | --- | --- | --- |
-| 09:42:10 | PR được approve cho production | SCM | approver-17 | commit SHA, approval ID |
-| 09:48:32 | Build artifact hoàn tất | CI | pipeline-882 | image digest |
-| 10:00:04 | Canary bắt đầu ở 5% | deploy controller | release-bot | deployment ID, weight |
-| 10:03:15 | p95 candidate vượt baseline | metrics | alert manager | dashboard/query |
+| 09:42:10 | PR approved for production | SCM | approver-17 | commit SHA, approval ID |
+| 09:48:32 | Artifact build completed | CI | pipeline-882 | image digest |
+| 10:00:04 | Canary started at 5% | deploy controller | release-bot | deployment ID, weight |
+| 10:03:15 | Candidate p95 exceeded baseline | metrics | alert manager | dashboard/query |
 | 10:04:02 | 5xx alert firing | monitoring | alert manager | alert ID |
-| 10:05:20 | Promotion được pause | release controller | on-call | rollout state |
-| 10:07:40 | Traffic về stable | load balancer | on-call | before/after weight |
-| 10:11:05 | Smoke test và business flow đạt | synthetic | verifier | test run ID |
+| 10:05:20 | Promotion paused | release controller | on-call | rollout state |
+| 10:07:40 | Traffic shifted to stable | load balancer | on-call | before/after weight |
+| 10:11:05 | Smoke tests and business flows passed | synthetic | verifier | test run ID |
 
-Các mốc trên là ví dụ minh họa. Timeline thực tế phải dùng evidence của incident đang điều tra.
+These entries are illustrative examples. Real timelines must cite evidence from the incident under investigation.
 
-### 5.2. Ghi cả quyết định và lý do
+### 5.2. Record Decisions and Rationale
 
-“Rollback lúc 10:07” chưa đủ. Ghi:
+"Rolled back at 10:07" is insufficient. Record:
 
-- Ai đề xuất và ai quyết định.
-- Tín hiệu nào kích hoạt quyết định.
-- Phạm vi: một region, một service, một route hay toàn fleet.
-- Target version và traffic/resource trước/sau.
-- Có pause consumer, queue hoặc background job không.
-- Kết quả sau thao tác và bước xác minh tiếp theo.
+- Who proposed and who decided.
+- Which signal triggered the decision.
+- Scope: one region, one service, one route, or the entire fleet.
+- Target version and pre/post traffic/resources.
+- Whether consumers, queues, or background jobs were paused.
+- Post-action outcome and next verification step.
 
-### 5.3. Không chỉnh sửa raw evidence
+### 5.3. Never Alter Raw Evidence
 
-Giữ raw log/event theo retention policy. Timeline là bản tổng hợp có reference tới raw source. Nếu phát hiện sai timestamp hoặc kết luận mới, thêm annotation hoặc revision; không ghi đè evidence gốc.
+Retain raw logs/events per retention policy. The timeline is a summary referencing raw sources. If timestamp errors or new findings emerge, add annotations or revisions; never overwrite original evidence.
 
-## 6. Phân tích timeline theo từng chiến lược triển khai
+## 6. Analyzing Timelines by Deployment Strategy
 
 ### 6.1. Recreate
 
-Recreate dừng nhóm cũ rồi tạo nhóm mới. Timeline cần làm rõ:
+Recreate stops the old group, then creates the new group. The timeline must clarify:
 
-- Thời điểm endpoint ngừng phục vụ.
-- Thời gian terminate/shutdown nhóm cũ.
-- Thời gian provision, bootstrap và startup nhóm mới.
-- Readiness/health check đầu tiên pass.
-- Thời điểm load balancer đăng ký target mới.
-- Thời điểm request đầu tiên thành công.
-- Thời điểm rollback hoặc tạo lại nhóm cũ nếu cần.
+- When endpoints stopped serving.
+- Termination/shutdown duration of the old group.
+- Provisioning, bootstrapping, and startup duration of the new group.
+- First passing readiness/health check.
+- When the load balancer registered new targets.
+- When the first request succeeded.
+- When rollback or recreation of the old group occurred if needed.
 
-Điều tra downtime cần tách thời gian chờ provision, startup, migration và routing. Nếu service chỉ lỗi trong khoảng không có healthy target, nguyên nhân có thể liên quan tới sequencing/capacity. Nếu target đã healthy nhưng request vẫn lỗi, xem application/dependency behavior.
+Investigating downtime requires separating wait times for provisioning, startup, migrations, and routing. If errors happen only while zero healthy targets exist, causes likely tie to sequencing/capacity. If targets are healthy yet requests still fail, inspect application/dependency behavior.
 
 ### 6.2. Rolling Update
 
-Rolling Update thay instance theo từng đợt; phiên bản cũ và mới có thể cùng tồn tại. Timeline cần ghi:
+Rolling Update replaces instances in batches; old and new versions may coexist. The timeline must record:
 
-- Replicas desired/available/updated theo thời gian.
-- maxSurge, maxUnavailable và rollout strategy.
-- Pod/instance nào thuộc release nào.
+- Desired/available/updated replicas over time.
+- `maxSurge`, `maxUnavailable`, and rollout strategy.
+- Which Pods/instances belong to which release.
 - Readiness/liveness/startup probe transitions.
-- PDB, scheduling, resource pressure và eviction.
-- Traffic distribution tới từng version.
-- Thời điểm version cũ ngừng nhận traffic.
+- PDB, scheduling, resource pressure, and evictions.
+- Traffic distribution across versions.
+- When the old version stopped receiving traffic.
 
-Nếu lỗi bắt đầu khi tỷ lệ instance mới tăng, kiểm tra tương thích giữa old/new, shared database/cache/session và dependency. Nếu Pod Ready nhưng lỗi 5xx, readiness có thể chưa phản ánh khả năng phục vụ thực.
+If errors begin as new instance ratios rise, check old/new compatibility, shared databases/caches/sessions, and dependencies. If Pods are Ready yet return 5xx, readiness may not reflect real serving capability.
 
 ### 6.3. Blue-Green
 
-Hai nhóm chạy song song, thường cùng dùng database hoặc dependency. Timeline cần ghi:
+Two groups run in parallel, often sharing databases or dependencies. The timeline must record:
 
-- Blue/Green release identity và capacity.
-- Thời điểm Green provision/bootstrapping/warm-up hoàn tất.
-- Health/synthetic checks trước khi nhận traffic.
-- Traffic weight trước/sau từng lần cutover.
-- Sticky session, long-lived connection và drain.
-- Database/schema/cache/event writes trong thời gian coexistence.
-- Thời điểm Blue bị scale down hoặc retire.
+- Blue/Green release identities and capacities.
+- When Green provisioning/bootstrapping/warm-up finished.
+- Health/synthetic checks prior to taking traffic.
+- Traffic weights before/after each cutover.
+- Sticky sessions, long-lived connections, and draining.
+- Database/schema/cache/event writes during coexistence.
+- When Blue was scaled down or retired.
 
-Nếu rollback thất bại, kiểm tra Blue còn warm và đủ capacity không; schema hoặc dữ liệu do Green tạo có tương thích với code Blue không; connection/session đã drain hay chưa.
+If rollback fails, check whether Blue stayed warm with sufficient capacity; whether schemas or data written by Green are compatible with Blue code; and whether connections/sessions drained.
 
 ### 6.4. Canary
 
-Canary chuyển một phần traffic sang candidate trước khi mở rộng. Timeline cần ghi:
+Canary shifts a portion of traffic to the candidate before expanding. The timeline must record:
 
-- Weight và request count thực tế theo version.
-- Sample size và thời gian quan sát ở mỗi step.
-- Baseline, candidate metrics và guardrail.
+- Configured weights and actual request counts per version.
+- Sample sizes and observation durations at each step.
+- Baselines, candidate metrics, and guardrails.
 - Pause/HOLD/ABORT/Promotion events.
-- Cohort/tenant/region hoặc route nhận candidate.
-- Event producer có phát payload mới ra toàn bộ downstream không.
+- Cohorts/tenants/regions or routes receiving the candidate.
+- Whether event producers emitted new payloads to all downstream consumers.
 
-Nếu canary không phát hiện lỗi, kiểm tra sample có đủ đại diện không, traffic có thực sự tới candidate không, metric có bị gộp với stable không và lỗi có chỉ xuất hiện dưới tải hoặc business flow nhất định không.
+If canary misses a bug, check whether samples were representative, whether traffic actually reached candidate, whether metrics were aggregated with stable, and whether failures only trigger under specific loads or business flows.
 
-## 7. Bảo toàn evidence trong lúc xử lý
+## 7. Preserving Evidence During Remediation
 
-Ổn định dịch vụ là ưu tiên, nhưng một số evidence có thể biến mất sau restart, scale down hoặc rollback. Nếu có thể, capture trước thao tác mà không trì hoãn containment:
+Stabilizing service comes first, yet certain evidence disappears after restarts, scale-downs, or rollbacks. Where possible, capture prior to acting without delaying containment:
 
-- Release ID, image digest, config revision và deployment controller state.
-- Replica/instance list cùng version và zone.
-- Traffic weights, backend target health và connection state.
-- Logs, traces, alert payload và metric query window.
-- Database migration/schema version và connection metrics.
-- Queue backlog, consumer offset/checkpoint, retry và DLQ.
-- Audit event cho thao tác manual/automated.
-- Snapshot hoặc diff của resource khi phù hợp.
+- Release IDs, image digests, config revisions, and deployment controller states.
+- Replica/instance lists with versions and zones.
+- Traffic weights, backend target health, and connection states.
+- Logs, traces, alert payloads, and metric query windows.
+- Database migration/schema versions and connection metrics.
+- Queue backlogs, consumer offsets/checkpoints, retries, and DLQs.
+- Audit events for manual/automated actions.
+- Resource snapshots or diffs when applicable.
 
-Không chụp/ghi secret hoặc dữ liệu khách hàng không cần thiết. Dùng reference tới kho evidence có phân quyền và giữ raw data theo policy.
+Do not capture/log secrets or unnecessary customer data. Reference access-controlled evidence stores and retain raw data per policy.
 
-### 7.1. Evidence bundle
+### 7.1. Evidence Bundle
 
-Một incident bundle nên có:
+An incident bundle might look like:
 
 ~~~text
 incident/
@@ -236,63 +236,63 @@ incident/
   recovery-verification.md
 ~~~
 
-Đây là cấu trúc gợi ý. Lưu file trong hệ thống incident/evidence được tổ chức phê duyệt; không tự tạo nơi lưu mới chứa dữ liệu nhạy cảm.
+This is a suggested structure. Store files in your organization's approved incident/evidence system; never spin up ad-hoc storage holding sensitive data.
 
-## 8. Từ timeline tới giả thuyết nguyên nhân
+## 8. From Timeline to Root Cause Hypotheses
 
-Sau khi dựng timeline, viết các giả thuyết có thể kiểm chứng. Mỗi giả thuyết cần nêu:
+After building the timeline, write testable hypotheses. Each hypothesis should state:
 
-1. **Claim:** điều gì được cho là đã xảy ra.
-2. **Evidence:** log, metric, trace, audit hoặc state nào ủng hộ.
-3. **Counter-evidence:** dữ liệu nào có thể bác bỏ.
-4. **Test:** truy vấn hoặc thử nghiệm nào phân biệt giả thuyết với giả thuyết khác.
-5. **Conclusion:** confirmed, rejected hoặc unresolved.
+1. **Claim:** what is believed to have happened.
+2. **Evidence:** which logs, metrics, traces, audits, or states support it.
+3. **Counter-evidence:** what data could refute it.
+4. **Test:** which query or experiment distinguishes this hypothesis from others.
+5. **Conclusion:** confirmed, rejected, or unresolved.
 
-Ví dụ:
+Examples:
 
-| Giả thuyết | Evidence cần tìm | Cách bác bỏ |
+| Hypothesis | Evidence to Look For | How to Refute |
 | --- | --- | --- |
-| Candidate làm cạn DB connections | Connection count tăng theo candidate request; pool wait tăng | Connection count không đổi và lỗi xuất hiện trước candidate traffic |
-| Readiness probe quá nông | Pod Ready nhưng dependency call thất bại | Probe đã xác minh dependency và synthetic test vẫn pass |
-| Canary sample không đại diện | Candidate chỉ nhận request GET nhẹ | Traffic mix candidate giống production và lỗi vẫn không tái hiện |
-| Migration phá compatibility | Code cũ lỗi sau khi schema thay đổi | Schema trước/sau tương thích và lỗi xuất hiện trước migration |
-| Load balancer giữ target cũ | Traffic vẫn tới Blue sau cutover | Access logs xác nhận toàn bộ request mới tới Green |
+| Candidate exhausts DB connections | Connection counts climb with candidate requests; pool waits climb | Connection counts stay flat and errors precede candidate traffic |
+| Readiness probe too shallow | Pod Ready yet dependency calls fail | Probe verifies dependencies and synthetic tests still pass |
+| Canary sample unrepresentative | Candidate receives only lightweight GETs | Candidate traffic mix matches production and errors still do not reproduce |
+| Migration breaks compatibility | Old code fails after schema change | Pre/post schemas are compatible and errors precede migration |
+| Load balancer retains old targets | Traffic keeps hitting Blue post-cutover | Access logs confirm all new requests hit Green |
 
-Không chọn giả thuyết chỉ vì nó phù hợp với câu chuyện ban đầu. Giữ các giả thuyết cạnh tranh cho tới khi evidence phân biệt được chúng.
+Never accept a hypothesis simply because it fits the initial narrative. Keep competing hypotheses active until evidence separates them.
 
-## 9. Phân tích nguyên nhân: 5 Whys, fishbone và causal graph
+## 9. Root Cause Analysis: 5 Whys, Fishbone, and Causal Graphs
 
 ### 9.1. 5 Whys
 
-5 Whys giúp đi từ triệu chứng tới điều kiện hệ thống sâu hơn. Không cần đúng năm câu hỏi; dừng khi đã tìm được cơ chế có thể kiểm soát và có bằng chứng.
+5 Whys traces from symptoms down to deeper systemic conditions. Exactly five questions are unnecessary; stop once you reach controllable mechanisms backed by evidence.
 
-Ví dụ:
+Example:
 
-1. Vì sao request bị timeout? Vì candidate chờ DB connection quá lâu.
-2. Vì sao pool hết connection? Vì mỗi instance candidate mở pool lớn hơn cấu hình production.
-3. Vì sao cấu hình lớn được đưa vào release? Vì chart value mới không được kiểm tra với max replica count.
-4. Vì sao CI không phát hiện? Vì test chỉ chạy một instance và dataset nhỏ.
-5. Vì sao canary không dừng sớm? Vì gate theo dõi CPU và 5xx service-wide, không theo dõi DB pool wait theo release.
+1. Why did requests time out? Because the candidate waited too long for DB connections.
+2. Why did the pool run out of connections? Because each candidate instance opened a larger pool than production sizing.
+3. Why did the oversized setting enter the release? Because new chart values were not validated against max replica counts.
+4. Why didn't CI catch it? Because tests ran only a single instance against a small dataset.
+5. Why didn't canary stop earlier? Because gates tracked CPU and service-wide 5xx, missing per-release DB pool wait.
 
-Kết luận có thể là nhiều kiểm soát cùng thiếu: capacity model, test topology và canary signal. Không kết luận “người triển khai quên kiểm tra” nếu quy trình không cung cấp bằng chứng hoặc guardrail cần thiết.
+Conclusions may reveal multiple missing controls: capacity models, test topologies, and canary signals. Never conclude "deployer forgot to check" if the process lacked required evidence or guardrails.
 
 ### 9.2. Fishbone / Ishikawa
 
-Nhóm nguyên nhân theo các nhánh:
+Group causes across branches:
 
-- **Code:** logic, dependency version, concurrency, timeout.
-- **Configuration:** env var, resource limits, pool size, feature flag.
-- **Data:** schema, migration, cache/session format, event contract.
-- **Infrastructure:** capacity, network, DNS, load balancer, quota.
-- **Deployment process:** sequencing, rollout policy, approval, health gate.
-- **Observability:** metric aggregation, sampling, alert delay, missing labels.
-- **People/coordination:** ownership, handoff, runbook, incident communication.
+- **Code:** logic, dependency versions, concurrency, timeouts.
+- **Configuration:** env vars, resource limits, pool sizes, feature flags.
+- **Data:** schemas, migrations, cache/session formats, event contracts.
+- **Infrastructure:** capacity, network, DNS, load balancers, quotas.
+- **Deployment process:** sequencing, rollout policies, approvals, health gates.
+- **Observability:** metric aggregation, sampling, alert delays, missing labels.
+- **People/coordination:** ownership, handoffs, runbooks, incident communication.
 
-Fishbone dùng để mở rộng phạm vi tìm kiếm, không tự chứng minh nhánh nào là root cause.
+Fishbone expands your search space; it does not by itself prove which branch is root cause.
 
-### 9.3. Causal graph
+### 9.3. Causal Graphs
 
-Vẽ quan hệ nhân quả giúp tránh gán mọi sự kiện nối tiếp thành nguyên nhân:
+Mapping causal links avoids treating every consecutive event as a direct cause:
 
 ~~~mermaid
 flowchart TD
@@ -305,216 +305,216 @@ flowchart TD
     H[Stable group retained] --> I[Rollback can restore service]
 ~~~
 
-Trong ví dụ, cấu hình pool là cơ chế gây quá tải; thiếu metric per-version làm tăng blast radius; giữ stable capacity giúp recovery. Cần kiểm tra từng cạnh bằng evidence, không chỉ dựa vào sơ đồ.
+In this example, pool config is the overload mechanism; missing per-version metrics widened blast radius; retaining stable capacity enabled recovery. Validate every edge with evidence rather than relying solely on diagrams.
 
-## 10. Đánh giá kiểm soát đã hoạt động ra sao
+## 10. Evaluating How Controls Performed
 
-Điều tra không dừng ở câu hỏi “có lỗi gì trong code?”. Hãy kiểm tra các lớp phòng vệ:
+Investigations do not stop at "what was the bug in code?" Inspect your defensive layers:
 
-| Lớp kiểm soát | Câu hỏi điều tra |
+| Control Layer | Investigative Question |
 | --- | --- |
-| Pre-deploy validation | Có test đúng artifact, config và migration không? |
-| Approval | Approval có gắn với digest, environment và scope thật không? |
-| Capacity | Có đủ headroom/quota cho rollout strategy không? |
-| Readiness | Probe phản ánh khả năng nhận traffic thật không? |
-| Traffic control | Có thể pause, shift và rollback độc lập không? |
-| Observability | Metric/log/trace phân biệt release và cohort không? |
-| Compatibility | Old/new code có cùng đọc/ghi schema và event không? |
-| Rollback | Target cũ còn healthy, đủ capacity và dữ liệu tương thích không? |
-| Access control | Ai có thể thay đổi runtime ngoài pipeline? |
-| Recovery verification | Có xác nhận business flow sau rollback không? |
+| Pre-deploy validation | Were exact artifacts, configs, and migrations tested? |
+| Approval | Were approvals bound to exact digests, environments, and scopes? |
+| Capacity | Was headroom/quota sufficient for the rollout strategy? |
+| Readiness | Did probes reflect genuine traffic-serving capability? |
+| Traffic control | Could traffic be paused, shifted, and rolled back independently? |
+| Observability | Did metrics/logs/traces distinguish releases and cohorts? |
+| Compatibility | Could old/new code read/write schemas and events together? |
+| Rollback | Were old targets healthy, sufficiently sized, and data-compatible? |
+| Access control | Who could modify runtime outside pipelines? |
+| Recovery verification | Were business flows verified post-rollback? |
 
-Một kiểm soát có thể tồn tại trên giấy nhưng không hiệu quả trong incident. Ghi rõ policy được cấu hình, có chạy, có tạo tín hiệu và có tác động tới quyết định hay không.
+A control may exist on paper yet fail during an incident. Document whether policies were configured, executed, emitted signals, and influenced decisions.
 
-## 11. Các mẫu nguyên nhân thường gặp theo deployment strategy
+## 11. Common Failure Patterns by Deployment Strategy
 
 ### 11.1. Recreate
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Downtime dài hơn dự kiến | Provision time, image pull, startup, migration và target registration |
-| Không có healthy endpoint | Trình tự stop/start, readiness và load balancer health |
-| Rollback chậm | Image cũ, quota, bootstrap, database compatibility |
-| Service lên nhưng request lỗi | Config/dependency drift và smoke test |
+| Downtime longer than expected | Provisioning time, image pulls, startup, migrations, and target registration |
+| Zero healthy endpoints | Stop/start sequencing, readiness, and load balancer health |
+| Slow rollback | Old images, quotas, bootstrapping, database compatibility |
+| Service boots yet requests fail | Config/dependency drift and smoke tests |
 
 ### 11.2. Rolling Update
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Lỗi tăng khi rollout đạt một tỷ lệ nhất định | Version skew, shared data và dependency compatibility |
-| Capacity tụt trong rollout | maxUnavailable, maxSurge, PDB và scheduling |
-| Pod Ready nhưng request lỗi | Readiness probe và dependency health |
-| Rollout treo | Image pull, startup, probe, quota hoặc unavailable replicas |
+| Errors rise at a certain rollout percentage | Version skew, shared data, and dependency compatibility |
+| Capacity drops during rollout | `maxUnavailable`, `maxSurge`, PDB, and scheduling |
+| Pods Ready yet requests fail | Readiness probes and dependency health |
+| Rollout hangs | Image pull, startup, probes, quotas, or unavailable replicas |
 
 ### 11.3. Blue-Green
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Green healthy nhưng lỗi sau cutover | Traffic mix, config, dependency và data compatibility |
-| Rollback về Blue vẫn lỗi | Schema/data write mới, session/cache, connection và capacity |
-| Traffic không đúng weight | Sticky session, connection reuse, DNS cache hoặc listener rule |
-| Chi phí tăng bất thường | Overlap duration, autoscaling và nhóm standby chưa retire |
+| Green healthy yet errors post-cutover | Traffic mix, configs, dependencies, and data compatibility |
+| Rolling back to Blue still fails | New schema/data writes, sessions/caches, connections, and capacity |
+| Traffic fails to match weights | Sticky sessions, connection reuse, DNS caches, or listener rules |
+| Unusual cost spikes | Overlap duration, autoscaling, and un-retired standby pools |
 
 ### 11.4. Canary
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Canary pass nhưng lỗi khi 100% | Sample size, workload mix, saturation và nonlinear capacity |
-| Metric không phản ánh candidate | Thiếu release label hoặc service-wide aggregation che lỗi |
-| Candidate không nhận đủ traffic | Routing rule, cohort selection, sticky session |
-| Event downstream lỗi dù HTTP canary pass | Producer event không được canary độc lập hoặc schema consumer không tương thích |
+| Canary passes yet fails at 100% | Sample size, workload mix, saturation, and nonlinear capacity |
+| Metrics fail to reflect candidate | Missing release labels or service-wide aggregation hiding bugs |
+| Candidate gets insufficient traffic | Routing rules, cohort selection, sticky sessions |
+| Downstream events fail despite green HTTP canary | Event producers not canaried independently or incompatible consumer schemas |
 
-## 12. Phân biệt nguyên nhân kỹ thuật với yếu tố góp phần
+## 12. Distinguishing Technical Causes from Contributing Factors
 
-Một phân tích cân bằng cần nói rõ:
+A balanced analysis clearly states:
 
-- Cơ chế kỹ thuật trực tiếp tạo lỗi.
-- Vì sao thay đổi đó lọt qua validation.
-- Vì sao rollout cho phép lỗi lan rộng.
-- Vì sao monitoring không phát hiện hoặc cảnh báo chậm.
-- Vì sao rollback mất thời gian hoặc không an toàn.
-- Yếu tố nào làm tác động lớn hơn nhưng không trực tiếp tạo lỗi.
+- The direct technical failure mechanism.
+- Why that change bypassed validation.
+- Why the rollout permitted errors to spread.
+- Why monitoring missed or alerted late.
+- Why rollback took long or became unsafe.
+- Which factors worsened impact without directly causing the failure.
 
-Ví dụ: schema migration xóa cột cũ làm phiên bản Blue không đọc được dữ liệu sau khi Green rollback. Root cause của rollback failure là migration phá compatibility trong rollback window. Việc thiếu integration test old code/new schema và thiếu migration gate là contributing factors. Người chạy migration là actor trong timeline, không phải lời giải thích đầy đủ.
+For example: a schema migration drops an old column, preventing Blue from reading data after Green rolls back. The root cause of the rollback failure is a migration breaking compatibility within the rollback window. Missing old-code/new-schema integration tests and missing migration gates are contributing factors. Whoever ran the migration is an actor in the timeline, not a complete explanation.
 
-## 13. Đánh giá blast radius và mức độ ảnh hưởng
+## 13. Assessing Blast Radius and Impact Severity
 
-Ghi nhận phạm vi theo dữ liệu:
+Quantify scope with data:
 
-- Thời gian bắt đầu/kết thúc ảnh hưởng.
-- Số request, user, tenant hoặc transaction bị ảnh hưởng.
-- Region, zone, cluster, namespace và service.
-- Release ID, version, image digest và config revision.
-- Tỷ lệ traffic vào candidate theo thời gian.
-- Số lỗi, timeout, retry, duplicate hoặc message backlog.
-- Dữ liệu sai/mất, side effect và transaction cần đối soát.
-- SLO/SLI bị vi phạm và thời gian phục hồi.
+- Impact start/end timestamps.
+- Count of affected requests, users, tenants, or transactions.
+- Regions, zones, clusters, namespaces, and services.
+- Release IDs, versions, image digests, and config revisions.
+- Candidate traffic share over time.
+- Counts of errors, timeouts, retries, duplicates, or message backlogs.
+- Corrupt/lost data, side effects, and transactions requiring reconciliation.
+- Breached SLOs/SLIs and recovery duration.
 
-Phân biệt thời gian phát sinh lỗi, thời gian phát hiện, thời gian tuyên bố incident và thời gian phục hồi. Các khoảng này giúp đánh giá detection latency và recovery latency.
+Separate error onset time, detection time, incident declaration time, and recovery time. These intervals measure detection latency and recovery latency.
 
-### 13.1. Ví dụ chỉ số incident
+### 13.1. Example Incident Metrics
 
-| Chỉ số | Cách tính/ý nghĩa |
+| Metric | Definition/Meaning |
 | --- | --- |
-| Time to Detect | Từ lỗi đầu tiên có bằng chứng tới alert/nhận biết |
-| Time to Acknowledge | Từ alert tới người chịu trách nhiệm xác nhận |
-| Time to Mitigate | Từ khi bắt đầu ảnh hưởng tới khi tác động được chặn |
-| Time to Recover | Tới khi service và business flow trở lại mức chấp nhận |
-| Change Failure Rate | Tỷ lệ change dẫn tới degradation/incident/rollback theo định nghĩa tổ chức |
-| Rollback Duration | Thời gian từ quyết định tới khi rollback được xác minh |
+| Time to Detect | From first evidenced error to alert/awareness |
+| Time to Acknowledge | From alert to responsible responder acknowledgment |
+| Time to Mitigate | From impact onset to impact containment |
+| Time to Recover | Until service and business flows return to acceptable levels |
+| Change Failure Rate | Proportion of changes causing degradation/incident/rollback per org definition |
+| Rollback Duration | Time from decision to verified rollback completion |
 
-Định nghĩa các chỉ số nhất quán trước khi so sánh giữa service hoặc release.
+Standardize metric definitions before comparing across services or releases.
 
-## 14. Phân tích tương thích dữ liệu và rollback
+## 14. Analyzing Data Compatibility and Rollback
 
-Rollback application không tự hoàn tác database, queue, cache hoặc side effect bên ngoài. Khi điều tra, cần xác định:
+Application rollback does not automatically undo databases, queues, caches, or external side effects. In your investigation, establish:
 
-- Migration đã chạy trước hay sau thời điểm code mới nhận traffic?
-- Schema mới có giữ tương thích với code cũ không?
-- Code mới đã ghi field/event/cache format mà code cũ không hiểu chưa?
-- Queue có event do producer mới phát không?
-- Có message đang in-flight hoặc retry không?
-- Payment, email, shipment hoặc external API đã tạo side effect nào?
-- Có cần replay, compensation hoặc roll-forward không?
+- Did migrations run before or after new code received traffic?
+- Did the new schema remain compatible with old code?
+- Did new code write fields/events/cache formats unreadable by old code?
+- Did queues receive events published by the new producer?
+- Are messages in flight or retrying?
+- Which payments, emails, shipments, or external API side effects occurred?
+- Is replay, compensation, or roll-forward required?
 
-### 14.1. Expand-contract
+### 14.1. Expand-Contract
 
-Một migration an toàn cho rollout thường chia:
+A rollout-safe migration typically splits into:
 
-1. Expand schema theo hướng additive.
-2. Deploy code đọc/ghi tương thích cả cấu trúc cũ và mới.
-3. Backfill có checkpoint và kiểm tra.
-4. Chuyển read path khi dữ liệu đã sẵn sàng.
-5. Ngừng old writes sau khi không còn code cũ.
-6. Contract/xóa cấu trúc cũ khi rollback window đã đóng.
+1. Expand schema additively.
+2. Deploy code reading/writing compatibly with both old and new structures.
+3. Backfill with checkpoints and verification.
+4. Switch read paths once data is ready.
+5. Stop old writes once zero old code remains.
+6. Contract/drop old structures after the rollback window closes.
 
-Nếu contract step đã chạy trước khi xác minh compatibility, rollback về code cũ có thể làm sự cố nặng hơn. Đừng chạy down migration phá hủy chỉ để khớp binary cũ.
+If the contract step runs before verifying compatibility, rolling back code can worsen the incident. Never run destructive down migrations merely to match an old binary.
 
-### 14.2. Event và background job
+### 14.2. Events and Background Jobs
 
-Ghi event ID, producer release, schema version, consumer version, attempt, checkpoint, DLQ và side-effect reference. Không replay hàng loạt trước khi kiểm tra idempotency và business state. Event đã thành công có thể đã tạo side effect dù invocation sau đó timeout.
+Record event IDs, producer releases, schema versions, consumer versions, attempts, checkpoints, DLQs, and side-effect references. Do not bulk-replay before checking idempotency and business states. Already successful events may have committed side effects even if subsequent invocations timed out.
 
-## 15. Chuyển kết luận thành biện pháp ngăn tái diễn
+## 15. Turning Conclusions into Preventive Measures
 
-Mỗi action item cần:
+Each action item requires:
 
-- **Finding:** phát hiện cụ thể dựa trên evidence.
-- **Action:** thay đổi sẽ thực hiện.
-- **Owner:** cá nhân/đội chịu trách nhiệm.
-- **Due date:** thời hạn.
-- **Priority:** ưu tiên theo risk và impact.
-- **Verification:** cách chứng minh action hoạt động.
-- **Status:** open, in progress, blocked hoặc done.
-- **Link:** PR, ticket, test, dashboard hoặc policy.
+- **Finding:** specific evidence-backed discovery.
+- **Action:** concrete change to implement.
+- **Owner:** accountable individual/team.
+- **Due date:** deadline.
+- **Priority:** ranked by risk and impact.
+- **Verification:** how to prove the action works.
+- **Status:** open, in progress, blocked, or done.
+- **Link:** PR, ticket, test, dashboard, or policy.
 
-Action tốt thay đổi một cơ chế, kiểm soát hoặc khả năng phát hiện. Ví dụ:
+Effective actions modify a mechanism, control, or detection capability. Examples:
 
-| Finding | Action cụ thể | Verification |
+| Finding | Concrete Action | Verification |
 | --- | --- | --- |
-| Canary chỉ đo service-wide 5xx | Thêm error/latency/DB saturation theo release ID | Fault injection trên candidate làm gate HOLD/ABORT |
-| Readiness chỉ kiểm tra process | Thêm synthetic dependency check có timeout giới hạn | Dependency test failure khiến target không Ready |
-| Rollback mất capacity | Giữ stable capacity tối thiểu trong rollback window | Diễn tập rollback dưới tải đạt RTO |
-| Migration xóa cột sớm | Thêm compatibility check và trì hoãn contract migration | Old binary test pass trên schema mới |
-| Không biết ai đổi traffic | Gắn actor, deployment ID và before/after weight vào audit | Mọi traffic shift có audit event truy vấn được |
+| Canary measures only service-wide 5xx | Add error/latency/DB saturation by release ID | Fault injection on candidate triggers gate HOLD/ABORT |
+| Readiness checks only process liveness | Add bounded-timeout synthetic dependency checks | Dependency test failure marks target NotReady |
+| Rollback lost capacity | Retain minimum stable capacity through rollback window | Rollback drill under load meets RTO |
+| Migration dropped column early | Add compatibility checks and defer contract migration | Old binary tests pass on new schema |
+| Unclear who shifted traffic | Attach actor, deployment ID, and before/after weights to audits | Every traffic shift emits a queryable audit event |
 
-### 15.1. Ưu tiên theo thứ bậc kiểm soát
+### 15.1. Prioritizing by Control Hierarchy
 
-Ưu tiên:
+Order of priority:
 
-1. Loại bỏ điều kiện gây lỗi nếu có thể.
-2. Thiết kế hệ thống chịu lỗi và giới hạn blast radius.
-3. Tự động chặn release khi điều kiện không đạt.
-4. Cải thiện phát hiện và cảnh báo.
-5. Cải thiện runbook, đào tạo và phối hợp.
+1. Eliminate the failure condition if possible.
+2. Design fault-tolerant systems and bound blast radius.
+3. Automatically block releases when conditions fail.
+4. Improve detection and alerting.
+5. Improve runbooks, training, and coordination.
 
-Đào tạo và nhắc nhở có ích nhưng không thay thế guardrail kỹ thuật có thể tự kiểm tra.
+Training and reminders help, yet cannot substitute for verifiable technical guardrails.
 
-### 15.2. Action item cần tránh
+### 15.2. Action Items to Avoid
 
-Các mục như “cẩn thận hơn”, “monitor kỹ hơn”, “review tốt hơn” không đủ cụ thể. Chuyển chúng thành:
+Items like "be more careful," "monitor more closely," or "review better" lack specificity. Convert them into:
 
-- Metric/query nào sẽ được thêm?
-- Gate nào sẽ chặn rollout?
-- Owner nào cập nhật policy?
-- Test nào tái hiện điều kiện lỗi?
-- Bằng chứng nào xác nhận thay đổi đã có hiệu lực?
+- Which metric/query will be added?
+- Which gate will block the rollout?
+- Which owner updates the policy?
+- Which test reproduces the failure condition?
+- What evidence proves the change took effect?
 
-## 16. Đo hiệu quả của corrective actions
+## 16. Measuring Corrective Action Effectiveness
 
-Action chỉ được đóng khi có bằng chứng kiểm tra, không phải khi PR merge hoặc ticket chuyển Done.
+Close an action item only upon verification evidence, never simply when a PR merges or a ticket moves to Done.
 
-Ví dụ:
+Examples:
 
-- Chạy test candidate với DB connection limit thấp và xác nhận rollout gate dừng.
-- Diễn tập rollback Blue-Green khi Green đã ghi dữ liệu mới.
-- Kiểm tra alert phát hiện canary error trong thời gian mục tiêu.
-- Xác minh manual traffic change tạo audit event có actor và deployment ID.
-- Chạy old consumer/new provider contract test trong CI.
-- Đo thời gian phục hồi sau khi giữ stable capacity.
+- Test candidate under low DB connection limits and confirm the rollout gate halts.
+- Drill Blue-Green rollback after Green writes new data.
+- Verify alerts detect canary errors within target latency.
+- Verify manual traffic shifts generate audit events with actor and deployment ID.
+- Run old-consumer/new-provider contract tests in CI.
+- Measure recovery time after preserving stable capacity.
 
-Phân biệt:
+Distinguish:
 
-- **Implementation complete:** thay đổi đã được đưa vào hệ thống.
-- **Control verified:** test hoặc diễn tập chứng minh kiểm soát hoạt động.
-- **Outcome effective:** qua một khoảng vận hành đủ đại diện, rủi ro hoặc metric đã cải thiện.
+- **Implementation complete:** the change is deployed into the system.
+- **Control verified:** tests or drills prove the control operates.
+- **Outcome effective:** over a representative operating window, risks or metrics measurably improved.
 
-Một action có thể được triển khai nhưng chưa hiệu quả. Giữ trạng thái theo dõi nếu chưa có đủ bằng chứng.
+An action can be implemented yet ineffective. Keep monitoring status until sufficient evidence exists.
 
-## 17. Viết postmortem blameless
+## 17. Writing Blameless Postmortems
 
-Postmortem tập trung vào hệ thống, điều kiện và quyết định trong bối cảnh lúc đó. Tránh quy lỗi cá nhân bằng cách hỏi:
+Postmortems focus on systems, conditions, and decisions within the context of that moment. Avoid blaming individuals by asking:
 
-- Người thực hiện có thông tin và công cụ gì tại thời điểm đó?
-- Hệ thống cho phép hoặc khuyến khích hành động nào?
-- Guardrail nào tồn tại và vì sao không chặn?
-- Tín hiệu nào có sẵn, tín hiệu nào thiếu hoặc bị che khuất?
-- Quy trình có hỗ trợ quyết định đúng trong áp lực incident không?
+- What information and tools did responders have at the time?
+- What actions did the system permit or encourage?
+- Which guardrails existed and why didn't they block?
+- Which signals were visible, missing, or obscured?
+- Did processes support sound decisions under incident pressure?
 
-Blameless không có nghĩa bỏ qua trách nhiệm. Vẫn ghi actor và action chính xác trong timeline; phân tích hành động cùng bối cảnh, quyền hạn, thông tin và thiết kế hệ thống.
+Blameless does not mean skipping accountability. Still record exact actors and actions in timelines; analyze actions alongside context, permissions, available information, and system design.
 
-Postmortem nên được chia sẻ với các đội có dependency liên quan. Mục tiêu là giảm khả năng tái diễn và rút ngắn thời gian phát hiện/phục hồi, không phải tạo danh sách lỗi của một cá nhân.
+Share postmortems with teams owning related dependencies. The goal is lowering recurrence probability and cutting detection/recovery time, not compiling a list of personal mistakes.
 
-## 18. Mẫu postmortem
+## 18. Postmortem Template
 
 ~~~markdown
 # Incident: [service] - [short impact]
@@ -567,111 +567,111 @@ Postmortem nên được chia sẻ với các đội có dependency liên quan. 
 ## Follow-up review date
 ~~~
 
-Mẫu này là khung làm việc. Bỏ mục không liên quan hoặc thêm chi tiết cần thiết, nhưng không bỏ phần impact, timeline, evidence, root cause và corrective actions.
+This template is a working framework. Drop irrelevant items or expand needed details, but never omit impact, timeline, evidence, root cause, and corrective actions.
 
-## 19. Runbook dựng timeline và RCA cho deployment incident
+## 19. Runbook: Building Timelines and RCA for Deployment Incidents
 
-### Khi incident đang diễn ra
+### While the Incident Is Active
 
-1. Ghi incident ID, severity, service và incident commander.
-2. Xác nhận symptom và phạm vi ảnh hưởng bằng SLI/business signal.
-3. Dừng promotion nếu release vẫn đang mở rộng.
-4. Capture release ID, artifact digest, config, traffic weights và health state.
-5. Chọn containment/rollback theo data compatibility và runbook.
-6. Ghi từng quyết định, actor, timestamp, scope và outcome.
-7. Xác minh business flow sau recovery.
+1. Record incident ID, severity, service, and incident commander.
+2. Confirm symptoms and impact scope using SLIs/business signals.
+3. Halt promotion if the release is still ramping.
+4. Capture release IDs, artifact digests, configs, traffic weights, and health states.
+5. Select containment/rollback per data compatibility and runbook.
+6. Log every decision, actor, timestamp, scope, and outcome.
+7. Verify business flows post-recovery.
 
-### Sau khi ổn định
+### After Stabilization
 
-1. Thu thập raw evidence từ CI/CD, cloud/Kubernetes, LB, app, DB và queue.
-2. Chuẩn hóa timeline theo UTC, giữ source và confidence.
-3. Xác định first bad event, first user impact, detection và mitigation.
-4. Lập các giả thuyết cạnh tranh và tìm counter-evidence.
-5. Xác nhận root cause, contributing factors và detection/recovery gaps.
-6. Kiểm tra compatibility, side effects và data integrity.
-7. Viết postmortem blameless.
-8. Tạo action items có owner, due date và verification.
-9. Theo dõi tới khi control được kiểm chứng.
+1. Gather raw evidence from CI/CD, cloud/Kubernetes, LBs, apps, DBs, and queues.
+2. Normalize the timeline to UTC, preserving sources and confidence.
+3. Identify first bad event, first user impact, detection, and mitigation.
+4. Form competing hypotheses and seek counter-evidence.
+5. Confirm root causes, contributing factors, and detection/recovery gaps.
+6. Inspect compatibility, side effects, and data integrity.
+7. Write a blameless postmortem.
+8. Create action items with owners, due dates, and verification.
+9. Track until controls are verified.
 
-### Khi evidence thiếu
+### When Evidence Is Missing
 
-Ghi rõ nguồn nào không có, retention đã hết hay correlation ID không được truyền. Không tự suy diễn timestamp hoặc actor. Tạo action để cải thiện telemetry/audit nếu thiếu evidence làm chậm điều tra.
+Explicitly note which sources were unavailable, whether retention expired, or whether correlation IDs failed to propagate. Never fabricate timestamps or actors. Create action items to improve telemetry/auditing if missing evidence slowed investigation.
 
-## 20. Bài thực hành: điều tra sự cố Canary gây lỗi database
+## 20. Lab Exercise: Investigating a Canary Incident Causing Database Failure
 
-**Bối cảnh:** Orders API đang chạy v2.7.4. Release v2.8.0 được triển khai bằng Canary: 5%, 25%, 50%, 100%. Ở mức 25%, p95 và 5xx tăng; database connection wait cũng tăng. Đội vận hành pause promotion và chuyển traffic về stable. Database migration additive đã chạy trước release.
+**Context:** Orders API runs v2.7.4. Release v2.8.0 rolls out via Canary: 5%, 25%, 50%, 100%. At 25%, p95 and 5xx spike; database connection waits rise as well. Operations pauses promotion and shifts traffic back to stable. An additive database migration ran prior to the release.
 
-### Phần A – Dựng timeline
+### Part A – Build the Timeline
 
-1. Thu thập PR approval, commit SHA, artifact digest và deployment ID.
-2. Lấy thời điểm canary bắt đầu và từng traffic step.
-3. Lấy request count/error/latency theo release ID.
-4. Lấy database connection count, pool wait và query latency.
-5. Ghi alert, pause, rollback và business verification.
+1. Collect PR approval, commit SHA, artifact digest, and deployment ID.
+2. Capture canary start time and each traffic step.
+3. Capture request counts/errors/latency by release ID.
+4. Capture database connection counts, pool waits, and query latency.
+5. Record alerts, pause, rollback, and business verification.
 
-**Kết quả cần ghi:** timeline có UTC, source, actor và evidence link.
+**Deliverable:** timeline with UTC, sources, actors, and evidence links.
 
-### Phần B – Kiểm tra giả thuyết
+### Part B – Test Hypotheses
 
-1. Giả thuyết candidate tăng connection pool trên mỗi instance.
-2. So sánh config v2.7.4 và v2.8.0.
-3. Kiểm tra số instance tối đa và tổng connection budget.
-4. So sánh candidate request với stable request qua trace.
-5. Kiểm tra readiness/canary gate có metric DB saturation theo version không.
-6. Tìm counter-evidence trước khi kết luận.
+1. Hypothesis: candidate increased per-instance connection pool size.
+2. Compare configs between v2.7.4 and v2.8.0.
+3. Check max instance counts and total connection budget.
+4. Compare candidate vs. stable requests via traces.
+5. Check whether readiness/canary gates track per-version DB saturation.
+6. Seek counter-evidence before concluding.
 
-**Kết quả cần ghi:** root cause, contributing factors và detection gap có bằng chứng.
+**Deliverable:** evidence-backed root cause, contributing factors, and detection gaps.
 
-### Phần C – Kiểm tra recovery và data compatibility
+### Part C – Verify Recovery and Data Compatibility
 
-1. Xác minh traffic đã về stable và candidate không còn nhận request mới.
-2. Kiểm tra migration additive có giữ schema cũ không.
-3. Kiểm tra event/job đã phát hoặc side effect trong thời gian canary.
-4. Xác minh order/payment/shipment state và backlog.
-5. Ghi các thao tác compensation/reconciliation nếu có.
+1. Confirm traffic returned to stable and candidate takes zero new requests.
+2. Verify the additive migration kept the old schema intact.
+3. Check events/jobs emitted or side effects committed during the canary window.
+4. Verify order/payment/shipment states and backlogs.
+5. Record any compensation/reconciliation actions taken.
 
-**Kết quả cần ghi:** recovery verification và data disposition.
+**Deliverable:** recovery verification and data disposition.
 
-### Phần D – Tạo prevention actions
+### Part D – Create Prevention Actions
 
-1. Đề xuất giới hạn connection pool theo tổng replica capacity.
-2. Thêm metric DB pool wait/saturation theo release ID vào canary gate.
-3. Thêm load test với topology gần production.
-4. Thêm regression test cho config và rollout capacity.
-5. Diễn tập rollback sau migration additive.
-6. Gán owner, priority, due date và verification cho từng action.
+1. Propose bounding connection pools against total replica capacity.
+2. Add per-release-ID DB pool wait/saturation metrics to the canary gate.
+3. Add load tests matching production-like topology.
+4. Add regression tests for config and rollout capacity.
+5. Drill rollback following additive migrations.
+6. Assign owners, priorities, due dates, and verification per action.
 
-**Tiêu chí hoàn thành:** người học dựng được timeline có nguồn; phân biệt symptom, trigger, root cause và contributing factor; chứng minh cơ chế lỗi; xác minh rollback/data compatibility; và tạo action items có thể kiểm chứng.
+**Completion criteria:** learners build a sourced timeline; distinguish symptom, trigger, root cause, and contributing factor; prove the failure mechanism; verify rollback/data compatibility; and create verifiable action items.
 
-## 21. Checklist timeline, RCA và prevention
+## 21. Timeline, RCA, and Prevention Checklist
 
-### Timeline và evidence
+### Timeline and Evidence
 
-- [ ] Incident ID, severity, service và environment đã rõ.
-- [ ] Timestamp dùng UTC và có source.
-- [ ] Event time được phân biệt với ingestion time.
-- [ ] Có PR/commit, artifact digest, deployment ID và release ID.
-- [ ] Có traffic, health, metrics, traces và audit events.
-- [ ] Ghi rõ actor, quyết định, scope và outcome.
-- [ ] Raw evidence được giữ nguyên và có reference.
+- [ ] Incident ID, severity, service, and environment are clear.
+- [ ] Timestamps use UTC and include sources.
+- [ ] Event time is distinguished from ingestion time.
+- [ ] Includes PR/commit, artifact digest, deployment ID, and release ID.
+- [ ] Includes traffic, health, metrics, traces, and audit events.
+- [ ] Clearly records actors, decisions, scope, and outcomes.
+- [ ] Raw evidence is preserved intact and referenced.
 
-### Root cause analysis
+### Root Cause Analysis
 
-- [ ] Symptom, trigger, root cause và contributing factor được phân biệt.
-- [ ] Có giả thuyết và evidence ủng hộ/bác bỏ.
-- [ ] Kiểm tra các lớp validation, approval, capacity, health, routing và observability.
-- [ ] Phân tích strategy-specific failure mode.
-- [ ] Kiểm tra database, cache, event, queue và external side effects.
-- [ ] Root cause mô tả cơ chế, không đổ lỗi cá nhân.
+- [ ] Symptom, trigger, root cause, and contributing factors are distinguished.
+- [ ] Hypotheses include supporting and refuting evidence.
+- [ ] Validation, approval, capacity, health, routing, and observability layers are reviewed.
+- [ ] Strategy-specific failure modes are analyzed.
+- [ ] Databases, caches, events, queues, and external side effects are checked.
+- [ ] Root cause describes mechanisms rather than blaming individuals.
 
-### Recovery và prevention
+### Recovery and Prevention
 
-- [ ] Rollback/containment có evidence trước/sau.
-- [ ] Business flow và data integrity được xác minh.
-- [ ] Action có owner, priority, due date và verification.
-- [ ] Action thay đổi guardrail/detection/recovery, không chỉ nhắc nhở.
-- [ ] Control được kiểm thử hoặc diễn tập.
-- [ ] Outcome được theo dõi sau khi triển khai action.
-- [ ] Postmortem được chia sẻ và có follow-up review.
+- [ ] Rollback/containment includes pre/post evidence.
+- [ ] Business flows and data integrity are verified.
+- [ ] Actions have owners, priorities, due dates, and verification.
+- [ ] Actions modify guardrails/detection/recovery, not just reminders.
+- [ ] Controls are tested or drilled.
+- [ ] Outcomes are monitored after implementing actions.
+- [ ] Postmortem is shared with a scheduled follow-up review.
 
-**Ghi nhớ:** timeline cho biết điều gì xảy ra và theo thứ tự nào; RCA giải thích cơ chế bằng bằng chứng; corrective actions thay đổi hệ thống để giảm xác suất hoặc mức độ ảnh hưởng của sự cố tiếp theo. Ghi cả rollout, traffic, health, data compatibility và rollback, rồi chỉ đóng action khi kiểm soát đã được xác minh.
+**Key takeaway:** timelines show what happened and in what order; RCA explains the mechanism with evidence; corrective actions alter the system to reduce likelihood or impact of future incidents. Capture rollouts, traffic, health, data compatibility, and rollback, and close actions only once controls are verified.

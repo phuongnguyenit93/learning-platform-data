@@ -1,43 +1,43 @@
-# Phân biệt plugin tự viết với tiện ích phân trang của bên thứ ba
+# Distinguishing Custom Plugins from Third-Party Pagination Utilities
 
-Một plugin tự viết và một thư viện phân trang MyBatis không phải hai cơ chế hoàn toàn tách biệt. Thư viện phân trang có thể sử dụng chính cơ chế interceptor của MyBatis để sửa SQL, bổ sung truy vấn đếm hoặc quản lý thông tin trang. Điểm khác nhau quan trọng nằm ở **phạm vi trách nhiệm, hợp đồng sử dụng và phần công việc mà nhóm phát triển phải tự duy trì**.
+A custom-written plugin and a MyBatis pagination library are not two completely separate mechanisms. A pagination library may use MyBatis's own interceptor mechanism to rewrite SQL, add count queries, or manage page metadata. The crucial difference lies in **the scope of responsibility, usage contract, and how much work the development team must maintain**.
 
-Trong ứng dụng Java chủ động viết SQL bằng MyBatis, không nên xem “có interceptor” là đã có một giải pháp phân trang hoàn chỉnh. Thay một câu SQL thành `... LIMIT ...` mới chỉ giải quyết một phần. Còn phải xác định thứ tự kết quả, cách tính tổng, sự tương thích với SQL động, cache, ánh xạ quan hệ, dialect và vòng đời của ngữ cảnh phân trang.
+In a Java application explicitly writing SQL with MyBatis, having an interceptor should not be mistaken for having a complete pagination solution. Rewriting a query to `... LIMIT ...` only solves part of the problem. You must also define result ordering, total counting, compatibility with dynamic SQL, caching, relationship mapping, dialects, and the lifecycle of pagination context.
 
-## 1. Bắt đầu từ ba khái niệm khác nhau
+## 1. Starting from Three Distinct Concepts
 
-### 1.1. Plugin MyBatis là một cơ chế mở rộng
+### 1.1. A MyBatis Plugin Is an Extension Mechanism
 
-Một lớp triển khai `Interceptor` có thể can thiệp vào các phương thức được chọn trên `Executor`, `StatementHandler`, `ParameterHandler` hoặc `ResultSetHandler`. Plugin có thể dùng để đo thời gian, quan sát tham số, kiểm soát một quy tắc hoặc thay đổi cách xử lý.
+A class implementing `Interceptor` can intercept selected methods on `Executor`, `StatementHandler`, `ParameterHandler`, or `ResultSetHandler`. Plugins can measure timing, observe parameters, enforce a rule, or alter processing.
 
-Plugin không có ý nghĩa phân trang mặc định. Bạn phải tự định nghĩa nó làm gì và bằng cách nào.
+A plugin has no built-in pagination semantics. You must define what it does and how.
 
 ```text
-Plugin tự viết
+Custom plugin
     |
-    +-- Chọn điểm can thiệp
-    +-- Đọc hoặc thay đổi lời gọi
-    +-- Gọi tiếp chuỗi xử lý
-    +-- Tự chịu trách nhiệm về hành vi đã thêm
+    +-- Choose interception point
+    +-- Read or modify call
+    +-- Forward along processing chain
+    +-- Take responsibility for added behavior
 ```
 
-Một interceptor chỉ ghi thời gian `Executor.query` vẫn là plugin, nhưng không có khả năng phân trang.
+An interceptor that merely logs `Executor.query` duration is still a plugin, yet has no pagination capability.
 
-### 1.2. Tiện ích phân trang là một giải pháp cho một bài toán cụ thể
+### 1.2. A Pagination Utility Is a Solution to a Specific Problem
 
-Tiện ích phân trang thường cung cấp một số thành phần như:
+Pagination utilities typically provide components such as:
 
-- API nhận số trang, kích thước trang hoặc offset.
-- Cách tạo SQL phân trang phù hợp với hệ quản trị cơ sở dữ liệu.
-- Cơ chế truy vấn tổng số kết quả hoặc tùy chọn bỏ truy vấn đếm.
-- Đối tượng kết quả chứa dữ liệu và metadata trang.
-- Quy tắc tích hợp với lời gọi mapper, executor và cấu hình MyBatis.
+- An API accepting page number, page size, or offset.
+- Logic to generate paginated SQL tailored to the database management system.
+- A mechanism to query total result counts or optionally skip counting.
+- A result object holding items and page metadata.
+- Integration rules with mapper calls, executors, and MyBatis configuration.
 
-PageHelper và khả năng phân trang trong MyBatis-Plus là những ví dụ về hướng tiếp cận này. Chúng có API và cách tích hợp riêng; không được coi tên lớp, cách kích hoạt hay hành vi của thư viện này là hợp đồng của thư viện khác. Cấu hình, dialect và giới hạn hỗ trợ phải được đối chiếu với đúng phiên bản dự án lựa chọn.
+PageHelper and pagination features in MyBatis-Plus are examples of this approach. Each has its own API and integration model; never assume class names, activation mechanics, or behavior of one library serve as the contract of another. Settings, dialects, and support limits must be checked against the exact version chosen by your project.
 
-### 1.3. SQL phân trang viết trực tiếp là một lựa chọn riêng
+### 1.3. Directly Written Paginated SQL Is a Separate Option
 
-Bạn cũng có thể viết rõ câu SQL phân trang trong mapper mà không cần plugin phân trang:
+You can also write explicit paginated SQL in a mapper without any pagination plugin:
 
 ```sql
 SELECT id, display_name, created_at
@@ -47,122 +47,122 @@ ORDER BY created_at DESC, id DESC
 LIMIT ? OFFSET ?
 ```
 
-Ví dụ này dùng cú pháp `LIMIT ... OFFSET ...` theo một dialect hỗ trợ nó. Với hệ quản trị khác, cần dùng cú pháp phù hợp.
+This example uses `LIMIT ... OFFSET ...` syntax for a dialect that supports it. For other database systems, use the appropriate syntax.
 
-Vì vậy, lựa chọn thực tế không chỉ có “tự viết plugin” hoặc “thêm thư viện”. Nếu chỉ có vài truy vấn đặc thù, SQL tường minh có thể đơn giản hơn cả hai.
+Thus, the real choice is not only “write a plugin” or “add a library”. If there are only a few specialized queries, explicit SQL can be simpler than either.
 
-## 2. So sánh theo phần việc phải chịu trách nhiệm
+## 2. Comparing by Areas of Responsibility
 
-| Khía cạnh | Plugin phân trang tự viết | Tiện ích phân trang bên thứ ba |
+| Aspect | Custom pagination plugin | Third-party pagination utility |
 |---|---|---|
-| Cơ chế mở rộng | Nhóm tự chọn và triển khai interceptor | Thư viện có thể đóng gói interceptor và các thành phần hỗ trợ |
-| API nhận yêu cầu trang | Nhóm tự thiết kế | Theo hợp đồng của thư viện hoặc adapter của ứng dụng |
-| Dialect | Tự hỗ trợ và kiểm thử | Phụ thuộc danh sách và cấu hình mà thư viện cung cấp |
-| SQL đếm tổng | Tự viết hoặc tự biến đổi SQL | Có thể hỗ trợ tự tạo, tùy chỉnh hoặc bỏ count |
-| SQL động và parameter mapping | Nhóm tự bảo toàn | Thư viện xử lý trong phạm vi được hỗ trợ; vẫn cần kiểm thử |
-| Cache | Tự bảo đảm truy vấn trang có định danh cache đúng | Cần xác nhận với cấu hình cache và phiên bản tích hợp thực tế |
-| SQL phức tạp | Nhóm phải hiểu và xử lý từng dạng | Không mặc nhiên đúng với mọi truy vấn và mọi dialect |
-| Lỗi và nâng cấp MyBatis | Nhóm tự điều tra, sửa và duy trì | Theo dõi tương thích, bản sửa và thay đổi của thư viện |
-| Quyền kiểm soát | Có thể rất cụ thể với hệ thống | Phụ thuộc điểm mở rộng mà thư viện cho phép |
-| Chi phí lâu dài | Chi phí phát triển và bảo trì thuộc nhóm | Có chi phí tích hợp, kiểm thử, nâng cấp và phụ thuộc ngoài |
+| Extension mechanism | Team selects and implements interceptor | Library may package interceptors and supporting components |
+| Page request API | Team designs it | Follows library contract or application adapter |
+| Dialects | Self-supported and tested | Depends on list and configuration provided by library |
+| Total count SQL | Hand-written or self-transformed SQL | May support auto-generation, customization, or skipping count |
+| Dynamic SQL and parameter mapping | Team preserves them | Library handles within supported scope; still needs testing |
+| Cache | Team ensures page queries have proper cache identity | Must verify against real cache configuration and integration version |
+| Complex SQL | Team must understand and handle each shape | Not automatically right for every query and every dialect |
+| Bugs and MyBatis upgrades | Team investigates, fixes, and maintains | Track compatibility, patches, and library changes |
+| Control | Can be tailored closely to the system | Depends on extension points exposed by the library |
+| Long-term cost | Development and maintenance stay with team | Carries integration, testing, upgrade, and external dependency costs |
 
-Thư viện giảm lượng mã hạ tầng phải tự viết, nhưng không thay thế việc hiểu ngữ nghĩa truy vấn. Plugin tự viết cho nhiều quyền kiểm soát, nhưng không làm các vấn đề SQL và cache biến mất.
+A library reduces infrastructure boilerplate, yet does not replace understanding query semantics. A custom plugin grants finer control, yet does not make SQL and cache problems disappear.
 
-## 3. Phân trang đầy đủ cần một hợp đồng rõ
+## 3. Complete Pagination Needs a Clear Contract
 
-Trước khi chọn công cụ, cần trả lời:
+Before picking a tool, answer:
 
-1. Đầu vào là số trang hay offset? Số trang bắt đầu từ 0 hay 1?
-2. Kích thước tối đa là bao nhiêu? Giá trị không hợp lệ bị từ chối hay được chuẩn hóa?
-3. Có bắt buộc trả tổng số kết quả và tổng số trang không?
-4. Trang vượt quá cuối danh sách trả rỗng hay tự chuyển về một trang khác?
-5. Thứ tự sắp xếp nào được phép và có ổn định không?
-6. Đơn vị được phân trang là dòng SQL hay đối tượng nghiệp vụ sau ánh xạ?
-7. Kết quả có yêu cầu tính nhất quán giữa truy vấn đếm và truy vấn dữ liệu không?
+1. Is the input a page number or an offset? Are page numbers 0-based or 1-based?
+2. What is the maximum page size? Are invalid values rejected or normalized?
+3. Are total item count and total page count mandatory?
+4. Does requesting past the last page return an empty list or clamp to another page?
+5. Which sort orders are permitted, and are they deterministic?
+6. Is the paginated unit an SQL row or a mapped business object?
+7. Does the result require snapshot consistency between the count query and the data query?
 
-Ví dụ một hợp đồng có thể là:
+Example contract:
 
 ```text
-pageNumber: bắt đầu từ 1
-pageSize: từ 1 đến 100
-sort: chỉ nhận các lựa chọn đã định nghĩa
-needTotal: do API xác định
-vượt trang cuối: trả danh sách rỗng
-đơn vị kết quả: một người dùng
+pageNumber: 1-based
+pageSize: from 1 to 100
+sort: accepts only predefined choices
+needTotal: determined by API
+past last page: return empty list
+result unit: one user
 ```
 
-Hợp đồng này tồn tại ở tầng ứng dụng. Thư viện hoặc plugin chỉ là cách thực hiện nó. Nếu để mỗi mapper tự hiểu khác nhau, đổi thư viện sẽ làm lộ các khác biệt ra API.
+This contract lives at the application layer. Libraries or plugins are merely ways to implement it. Letting each mapper interpret rules differently will expose behavioral differences in the API if you ever switch libraries.
 
-## 4. `RowBounds` không đồng nghĩa phân trang tại cơ sở dữ liệu
+## 4. `RowBounds` Does Not Mean Database-Side Pagination
 
-MyBatis có `RowBounds` với offset và limit. Tuy nhiên, truyền `RowBounds` vào lời gọi mapper không tự bảo đảm câu SQL được viết lại để cơ sở dữ liệu chỉ trả một trang.
+MyBatis includes `RowBounds` with offset and limit. However, passing `RowBounds` into a mapper call does not automatically ensure the SQL is rewritten so the database returns only one page.
 
-Trong cơ chế xử lý kết quả thông thường, MyBatis có thể dùng `RowBounds` để bỏ qua và giới hạn kết quả ở tầng đọc/ánh xạ. Chi phí thực tế còn phụ thuộc driver và cách lấy dữ liệu. Không nên suy ra rằng `RowBounds(100000, 20)` tương đương một SQL đã được tối ưu ở database.
+In standard result handling, MyBatis may use `RowBounds` to skip and limit rows at the reading/mapping layer. Actual cost still depends on the driver and fetch mechanics. Never assume `RowBounds(100000, 20)` equals database-optimized SQL.
 
-Một plugin phân trang có thể chọn diễn giải `RowBounds` thành SQL phân trang, nhưng đó là hành vi của plugin, không phải ý nghĩa mặc định của mọi cấu hình MyBatis. Một thư viện khác có thể yêu cầu API hoặc đối tượng trang riêng.
+A pagination plugin may choose to translate `RowBounds` into paginated SQL, yet that is behavior of the plugin rather than the default meaning in every MyBatis configuration. Another library may require its own API or page object.
 
 ```text
-Có RowBounds
+RowBounds provided
     |
-    +-- Không có cơ chế viết lại SQL phù hợp
-    |       --> Giới hạn ở đường xử lý kết quả
+    +-- No matching SQL rewrite mechanism
+    |       --> Sliced in the result processing path
     |
-    +-- Có plugin hỗ trợ đúng hợp đồng
-            --> Có thể chuyển thành phân trang trong SQL
+    +-- Plugin supporting that contract
+            --> Can translate into SQL pagination
 ```
 
-Khi đánh giá giải pháp, kiểm tra SQL thực tế được thực thi và số dòng phải xử lý. Đừng chỉ nhìn danh sách Java trả về có đúng 20 phần tử hay không.
+When evaluating a solution, inspect the actual executed SQL and rows processed. Do not check only whether the returned Java list happens to contain 20 elements.
 
-## 5. Tại sao tự thêm `LIMIT` chưa đủ?
+## 5. Why Appending `LIMIT` Alone Is Insufficient
 
-Một ý tưởng ban đầu thường là intercept `StatementHandler.prepare`, lấy `BoundSql.getSql()` rồi nối thêm giới hạn. Cách đó có thể chạy với một truy vấn đơn giản, nhưng chưa trả lời các câu hỏi sau:
+A common initial idea is intercepting `StatementHandler.prepare`, reading `BoundSql.getSql()`, and appending a limit clause. That may work for one simple query, yet leaves these questions unanswered:
 
-- SQL đã có phân trang chưa?
-- Cú pháp hợp lệ khi có `FOR UPDATE`, CTE, `UNION`, comment hoặc dấu kết thúc câu lệnh là gì?
-- Dialect có hỗ trợ bind tham số ở vị trí phân trang đang dùng không?
-- Nếu thêm dấu `?`, ai cập nhật `ParameterMapping` và giá trị tương ứng?
-- Additional parameter từ `<foreach>` hoặc `<bind>` có được giữ nguyên không?
-- Cache key đã được tạo trước lúc sửa SQL chưa?
-- `RowBounds` còn được áp dụng tiếp hay đã được chuyển thành giới hạn SQL?
-- Có plugin khác sẽ tiếp tục sửa SQL sau đó không?
+- Does the SQL already contain pagination?
+- What is valid syntax when `FOR UPDATE`, CTEs, `UNION`, comments, or statement terminators are present?
+- Does the dialect support parameter binding in that pagination position?
+- If adding `?` placeholders, who updates `ParameterMapping` and its values?
+- Are additional parameters from `<foreach>` or `<bind>` preserved?
+- Was the cache key already created before SQL was modified?
+- Is `RowBounds` still applied afterward or already converted into an SQL limit?
+- Will another plugin further alter SQL downstream?
 
-Chỉ đổi chuỗi SQL mà không giữ đồng bộ các thành phần còn lại có thể làm sai binding, trả sai trang hoặc gây lỗi chỉ xuất hiện ở một nhánh SQL động.
+Mutating only the SQL string without syncing everything else can break bindings, return wrong pages, or trigger errors only on certain dynamic SQL branches.
 
-Đặc biệt, không sửa một đối tượng `MappedStatement` dùng chung theo dữ liệu của từng request. Các session và thread có thể cùng sử dụng cấu hình đó. Một thao tác mở rộng cần phân biệt metadata dùng chung với trạng thái của một lần thực thi.
+Specifically, never mutate a shared `MappedStatement` object with per-request data. Multiple sessions and threads can share that configuration. Extensions must separate shared metadata from per-execution state.
 
-## 6. Cache là một phần của tính đúng đắn
+## 6. Cache Is Part of Correctness
 
-Hai yêu cầu sau khác nhau về kết quả:
+These two requests differ in results:
 
 ```text
-Bộ lọc A, trang 1, kích thước 20
-Bộ lọc A, trang 2, kích thước 20
+Filter A, page 1, size 20
+Filter A, page 2, size 20
 ```
 
-Nếu SQL hoặc thông tin trang bị thay đổi sau khi cache key đã được tính mà không được xử lý phù hợp, hai lần thực thi có nguy cơ dùng cùng định danh cache cho những dữ liệu khác nhau.
+If SQL or page metadata changes after the cache key has been calculated without proper handling, two executions risk sharing the same cache identity for different datasets.
 
-Không có quy tắc đơn giản rằng “sửa SQL ở một interface cụ thể thì luôn sai” hoặc “thư viện thì chắc chắn đúng”. Cần hiểu thứ tự tạo `BoundSql`, tạo cache key và áp dụng plugin trong đường thực thi đang dùng.
+There is no simplistic rule that “modifying SQL on interface X is always wrong” or “a library is always right”. You must understand the order of `BoundSql` creation, cache key creation, and plugin application in your active execution path.
 
-Khi tự viết, nhóm phải thiết kế việc này. Khi dùng thư viện, nhóm vẫn cần kiểm thử với cache thực tế của ứng dụng, chẳng hạn:
+When self-implementing, the team must design this. When using a library, the team still needs tests with the application's real cache, such as:
 
-1. Đọc trang 1 và ghi lại các ID.
-2. Đọc trang 2 với cùng bộ lọc trong cùng session.
-3. Đọc lại trang 1.
-4. Nếu có cache cấp hai, thực hiện tiếp qua các session và ranh giới transaction phù hợp.
-5. Xác nhận dữ liệu không bị lẫn trang và thao tác ghi làm mất hiệu lực cache theo chính sách của mapper.
+1. Read page 1 and record IDs.
+2. Read page 2 with the same filter inside the same session.
+3. Re-read page 1.
+4. If second-level cache is active, repeat across sessions and matching transaction boundaries.
+5. Confirm pages do not cross-contaminate and write operations invalidate cache per mapper policy.
 
-Một bài kiểm thử chỉ tắt mọi cache có thể bỏ qua một lỗi quan trọng của cơ chế phân trang.
+A test suite that disables all caches can miss a serious pagination bug.
 
-## 7. Truy vấn đếm không chỉ là bọc thêm `COUNT(*)`
+## 7. Count Queries Are More Than Wrapping with `COUNT(*)`
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- Số dòng SQL khớp điều kiện.
-- Số thực thể nghiệp vụ sau khi ánh xạ.
-- Số nhóm sau `GROUP BY`.
-- Số giá trị khác nhau sau `DISTINCT`.
+- SQL rows matching the filter.
+- Business entities after mapping.
+- Groups after `GROUP BY`.
+- Distinct values after `DISTINCT`.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT customer_id, SUM(amount) AS total_amount
@@ -172,9 +172,9 @@ GROUP BY customer_id
 HAVING SUM(amount) >= ?
 ```
 
-Nếu trang hiển thị một dòng cho mỗi khách hàng đạt điều kiện, tổng cần đếm là số nhóm còn lại sau `HAVING`, không phải số đơn hàng trước khi gom nhóm.
+If a page displays one row per qualifying customer, the total to count is the number of groups surviving `HAVING`, not the number of raw orders before grouping.
 
-Một dạng count theo ngữ nghĩa đó có thể là:
+A semantically matching count query might look like:
 
 ```sql
 SELECT COUNT(*)
@@ -187,15 +187,15 @@ FROM (
 ) grouped_customer
 ```
 
-Cú pháp và kế hoạch thực thi vẫn cần được kiểm tra trên database mục tiêu.
+Syntax and execution plans must still be checked on the target database.
 
-Thư viện có thể tự tạo count hoặc cung cấp cơ chế count tùy chỉnh, nhưng kết quả cần được đối chiếu khi SQL có `DISTINCT`, `GROUP BY`, `HAVING`, `UNION` hoặc join làm nhân số dòng. Các phép tối ưu như bỏ join hay bỏ phần select chỉ đúng khi vẫn giữ nguyên tập kết quả cần đếm.
+Libraries may auto-generate count SQL or allow custom counts, yet results must be verified whenever SQL uses `DISTINCT`, `GROUP BY`, `HAVING`, `UNION`, or joins that multiply rows. Optimizations such as dropping joins or select columns are only valid when they preserve the exact counted set.
 
-Nếu API không cần tổng, bỏ count thường là một lựa chọn tốt hơn việc cố tối ưu một truy vấn đếm đắt tiền. Một mô hình “còn trang tiếp theo hay không” có thể đọc `pageSize + 1` dòng rồi trả cờ, nếu hợp đồng API cho phép.
+If the API does not need totals, omitting the count query is often better than trying to optimize an expensive count. A “has next page” model can read `pageSize + 1` rows and return a flag if the API contract permits.
 
-## 8. Phân trang dòng SQL và ánh xạ collection có thể xung đột
+## 8. SQL Row Pagination and Collection Mapping Can Conflict
 
-Giả sử mapper dùng join và `resultMap` để trả về người dùng cùng danh sách đơn hàng:
+Suppose a mapper uses a join and `resultMap` to return users along with their order lists:
 
 ```sql
 SELECT u.id AS user_id, o.id AS order_id
@@ -204,44 +204,44 @@ LEFT JOIN purchase_order o ON o.user_id = u.id
 ORDER BY u.id, o.id
 ```
 
-Một người dùng có ba đơn hàng có thể xuất hiện trên ba dòng SQL. Nếu giới hạn hai dòng trước khi ánh xạ:
+One user with three orders appears across three SQL rows. If limited to two rows before mapping:
 
 ```text
-Dòng 1: user 10, order 101
-Dòng 2: user 10, order 102
+Row 1: user 10, order 101
+Row 2: user 10, order 102
 ```
 
-Kết quả Java có thể chỉ có một người dùng, và collection đơn hàng của người đó chưa đầy đủ. Plugin hoặc thư viện phân trang không tự biết đơn vị nghiệp vụ mong muốn là “hai người dùng” thay vì “hai dòng join”.
+The Java result may hold only one user, and that user's order collection is incomplete. Neither a plugin nor a pagination library automatically knows the desired business unit is “two users” instead of “two joined rows”.
 
-Một hướng xử lý thường dùng là:
+A common resolution is:
 
-1. Phân trang danh sách ID của thực thể cha bằng điều kiện và thứ tự phù hợp.
-2. Truy vấn chi tiết cho tập ID của trang đó.
-3. Ánh xạ collection và giữ lại đúng thứ tự thực thể cha.
+1. Paginate the parent entity's ID list with matching filters and ordering.
+2. Query details for that page's ID set.
+3. Map collections while preserving the parent entities' order.
 
-Đây là quyết định thiết kế truy vấn. Không nên kỳ vọng việc đổi thư viện phân trang tự sửa một mô hình ánh xạ không phù hợp.
+This is a query-design decision. Never expect swapping pagination libraries to fix an incompatible mapping shape.
 
-## 9. Ngữ cảnh phân trang phải có vòng đời rõ
+## 9. Pagination Context Must Have a Clear Lifecycle
 
-Một số tiện ích dùng API có ý nghĩa “bật phân trang cho truy vấn tiếp theo”, thường thông qua ngữ cảnh gắn với thread. Một số giải pháp khác truyền đối tượng trang trực tiếp vào mapper hoặc executor. Hai cách này có hợp đồng khác nhau.
+Some utilities provide an API meaning “enable pagination for the next query”, typically via thread-bound context. Other solutions pass a page object directly into the mapper or executor. These two approaches carry different contracts.
 
-Với cách kích hoạt ngữ cảnh trước một lời gọi, cần chú ý:
+With context activation ahead of a call, watch out for:
 
 ```text
-Bật ngữ cảnh trang
+Enable page context
         |
         v
-Một truy vấn kiểm tra quyền hoặc lấy cấu hình
+A permission check or config lookup query
         |
         v
-Truy vấn danh sách chính
+Main list query
 ```
 
-Nếu hợp đồng thư viện áp dụng cho truy vấn đủ điều kiện tiếp theo, truy vấn kiểm tra có thể tiêu thụ hoặc bị ảnh hưởng bởi ngữ cảnh trước truy vấn mà lập trình viên định phân trang.
+If the library's contract applies to the next eligible query, the lookup query can consume or be altered by the context ahead of the query the developer meant to paginate.
 
-Cũng cần xử lý trường hợp đã bật context nhưng sau đó rẽ nhánh không gọi mapper hoặc phát sinh exception trước khi truy vấn chạy. Không giữ trạng thái trang ngoài phạm vi cần thiết và không giả định thread pool tự xóa context sau mỗi request.
+You must also handle branching where context was enabled yet no mapper was called, or an exception occurred before the query ran. Never leave page state beyond its needed scope, and never assume thread pools automatically scrub context after each request.
 
-Mã giả sau chỉ diễn tả vòng đời mong muốn, không phải API của một thư viện cụ thể:
+The pseudocode below expresses the desired lifecycle, not the API of a specific library:
 
 ```java
 PaginationScope scope = pagination.open(request);
@@ -252,13 +252,13 @@ try {
 }
 ```
 
-Khi dùng thư viện thật, tuân theo cơ chế dọn context mà đúng phiên bản của nó cung cấp. Không tự truyền context gắn với thread sang tác vụ bất đồng bộ rồi kỳ vọng nó hoạt động như một tham số phương thức.
+When using a real library, follow the context cleanup mechanism provided by your exact version. Never carry thread-bound context across asynchronous tasks expecting it to behave like a method parameter.
 
-Nếu dùng đối tượng trang tường minh, vẫn cần xác định mapper nào đọc đối tượng đó, có truy vấn nào khác trong cùng lời gọi và metadata tổng được cập nhật ở đâu.
+If passing explicit page objects, verify which mappers read that object, whether other queries happen inside the same call, and where total metadata gets updated.
 
-## 10. Ví dụ kiểm soát hợp đồng ở tầng ứng dụng
+## 10. Example of Enforcing the Contract at the Application Layer
 
-Có thể giữ yêu cầu và kết quả trang độc lập với lớp của thư viện. Ví dụ dưới đây dùng Java 17:
+You can keep page requests and results independent of library classes. The example below uses Java 17:
 
 ```java
 public record PageRequest(int number, int size) {
@@ -278,9 +278,9 @@ public record PageRequest(int number, int size) {
 }
 ```
 
-Phép ép kiểu sang `long` diễn ra trước phép nhân để tránh tràn `int` khi tính offset. Điều này chưa bảo đảm offset lớn được phép trong mọi driver hoặc API thư viện; adapter vẫn phải kiểm tra giới hạn của cơ chế thực thi.
+Casting to `long` happens before multiplication to prevent `int` overflow when computing offset. This does not guarantee large offsets are permitted by every driver or library API; the adapter must still check limits of the execution mechanism.
 
-Một kiểu kết quả ứng dụng có thể là:
+An application result type might look like:
 
 ```java
 import java.util.List;
@@ -297,28 +297,28 @@ public record PageResult<T>(
 }
 ```
 
-Ví dụ này giả định API cần tổng chính xác và `items` không chứa phần tử `null`. Nếu không truy vấn tổng, dùng một hợp đồng kết quả khác thể hiện rõ điều đó; không tự đặt `totalElements = 0` rồi để bên gọi hiểu là không có dữ liệu.
+This example assumes the API requires an accurate total and `items` contains no `null` elements. If not querying totals, use a separate result contract making that explicit; never hardcode `totalElements = 0` leaving callers to interpret it as no data.
 
-Tầng adapter có thể thực hiện một trong các cách:
+The adapter layer can implement one of these options:
 
 ```text
-PageRequest của ứng dụng
+Application PageRequest
         |
-        +-- Mapper SQL phân trang tường minh
+        +-- Explicit paginated Mapper SQL
         |
-        +-- Adapter gọi API thư viện
+        +-- Adapter calling library API
         |
-        +-- Plugin riêng có hợp đồng được kiểm thử
+        +-- Custom plugin with tested contract
         |
         v
-PageResult của ứng dụng
+Application PageResult
 ```
 
-Cách này giúp kiểm soát đầu vào và đầu ra. Nó không loại bỏ khác biệt ngữ nghĩa giữa các thư viện, nhưng tạo một nơi để chuyển đổi và kiểm thử các khác biệt đó.
+This keeps inputs and outputs under control. It does not erase semantic differences between libraries, yet provides one place to translate and test them.
 
-## 11. Khi SQL tường minh là đủ
+## 11. When Explicit SQL Is Enough
 
-Giả sử dự án có một màn hình tìm người dùng, dùng một database hỗ trợ `LIMIT ... OFFSET ...` và cần count theo cùng bộ lọc tenant.
+Suppose a project has a user search screen using a database supporting `LIMIT ... OFFSET ...` and needs a count under the same tenant filter.
 
 ```xml
 <sql id="userFilter">
@@ -343,7 +343,7 @@ Giả sử dự án có một màn hình tìm người dùng, dùng một databa
 </select>
 ```
 
-Mapper có thể nhận tham số tường minh:
+The mapper can accept explicit parameters:
 
 ```java
 List<User> findPage(
@@ -359,147 +359,147 @@ long countMatching(
 );
 ```
 
-`@Param` ở đây là `org.apache.ibatis.annotations.Param`; `List` là `java.util.List`. Tầng service kiểm tra `PageRequest`, gọi count và data theo hợp đồng API.
+Here `@Param` is `org.apache.ibatis.annotations.Param`; `List` is `java.util.List`. The service layer validates `PageRequest` and calls count and data per the API contract.
 
-Ưu điểm của cách này là SQL và điều kiện count nhìn thấy rõ trong mapper. Nhược điểm là nhiều mapper có thể phải lặp lại mẫu phân trang và cần quản lý riêng khi hỗ trợ nhiều dialect.
+The advantage is that SQL and count conditions are directly visible in the mapper. The downside is that multiple mappers may repeat pagination boilerplate and require separate handling when supporting multiple dialects.
 
-Không áp dụng thêm một tiện ích phân trang khác lên chính SQL đã có giới hạn này trừ khi đã có thiết kế rõ. Hai cơ chế cùng thêm giới hạn dễ dẫn đến SQL không hợp lệ hoặc hành vi khó đoán.
+Never layer another pagination utility onto SQL that already includes these limits unless explicitly designed. Two mechanisms adding limits can produce invalid SQL or unpredictable behavior.
 
-## 12. Khi nên cân nhắc thư viện
+## 12. When to Consider a Library
 
-Một tiện ích bên thứ ba thường đáng cân nhắc khi:
+A third-party utility is usually worth considering when:
 
-- Nhiều mapper có cùng nhu cầu phân trang thông thường.
-- Nhóm cần một API và cách trả metadata trang nhất quán.
-- Database và dạng SQL nằm trong phạm vi hỗ trợ đã được xác nhận.
-- Có nhiều công việc hạ tầng lặp lại mà nhóm không muốn tự duy trì.
-- Thư viện cho phép xử lý riêng những truy vấn count phức tạp.
+- Many mappers share standard pagination needs.
+- The team wants a uniform API and page metadata return convention.
+- Databases and SQL forms lie within verified support boundaries.
+- There is repetitive infrastructure boilerplate the team does not want to maintain itself.
+- The library allows custom handling for complex count queries.
 
-Trước khi đưa vào ứng dụng, kiểm tra tối thiểu:
+Before adopting one, verify at minimum:
 
-| Câu hỏi | Bằng chứng nên có |
+| Question | Evidence needed |
 |---|---|
-| Tích hợp thế nào với MyBatis hiện có? | Cấu hình trên đúng `SqlSessionFactory` |
-| Dialect nào đang dùng? | SQL sinh ra chạy trên database thật của dự án |
-| Count được tạo như thế nào? | So sánh kết quả với count đã xác định ngữ nghĩa |
-| Có hỗ trợ truy vấn đặc thù không? | Kiểm thử SQL có join, CTE, nhóm hoặc union đang dùng |
-| Context có được dọn đúng không? | Kiểm thử exception, rẽ nhánh và tái sử dụng thread |
-| Có tương tác với cache hoặc plugin khác không? | Kiểm thử cấu hình tích hợp thực tế |
-| Nâng cấp có rủi ro gì? | Bộ kiểm thử hồi quy và phạm vi phiên bản tương thích |
+| How does it integrate with existing MyBatis setup? | Configuration on the exact `SqlSessionFactory` |
+| Which dialect is used? | Generated SQL running on the project's real database |
+| How are counts generated? | Compare results against semantically defined counts |
+| Are specialized queries supported? | Test SQL with joins, CTEs, grouping, or unions in use |
+| Is context cleaned up properly? | Test exceptions, early branches, and thread reuse |
+| Does it interact with caching or other plugins? | Test realistic integrated configuration |
+| What are upgrade risks? | Regression test suite and compatible version ranges |
 
-Không suy ra rằng một thư viện hỗ trợ mọi chức năng chỉ vì nó được gọi là “pagination plugin”. Các tính năng như tự đếm, nhận `RowBounds`, tối ưu join hoặc xử lý nhiều dialect đều cần kiểm tra theo đúng sản phẩm và phiên bản.
+Do not assume a library supports every feature simply because it is called a “pagination plugin”. Features like auto-counting, `RowBounds` support, join optimization, or multi-dialect handling must be verified for your exact product and version.
 
-## 13. Khi plugin riêng có lý do rõ ràng
+## 13. When a Custom Plugin Has Clear Justification
 
-Plugin tự viết có thể phù hợp khi nhóm có một yêu cầu cụ thể mà thư viện không đáp ứng, chẳng hạn:
+A custom plugin can make sense when the team has a concrete requirement libraries do not satisfy, such as:
 
-- Quy tắc giới hạn đặc thù trên một tập statement đã biết.
-- Dialect hoặc cơ chế truy vấn nội bộ không nằm trong phạm vi công cụ đang có.
-- Một hợp đồng context và cách điều phối SQL đã được thiết kế riêng.
-- Mục tiêu mở rộng chỉ là quan sát hành vi phân trang, không phải thay thế toàn bộ thư viện.
+- Specialized limit rules across a known set of statements.
+- A dialect or internal query mechanism outside existing tools' scope.
+- A custom-designed context contract and SQL orchestration scheme.
+- An extension goal focused purely on observing pagination behavior rather than replacing a full library.
 
-Trước khi chọn hướng này, cần mô tả phần công việc mà nhóm sẽ sở hữu: SQL rewrite, parameter mapping, count, cache, ordering, lỗi, đồng thời và tương thích khi nâng cấp.
+Before choosing this path, detail what the team will own: SQL rewriting, parameter mapping, count queries, caching, ordering, error handling, concurrency, and upgrade compatibility.
 
-Một plugin chỉ phục vụ một tập truy vấn đã giới hạn có thể dễ kiểm chứng hơn một plugin tuyên bố xử lý mọi SQL. Phạm vi hỗ trợ phải được viết rõ. Với SQL không được hỗ trợ, hành vi từ chối có thông báo rõ thường dễ quản lý hơn việc âm thầm viết lại một cách phỏng đoán.
+A plugin serving a bounded set of queries is easier to verify than one claiming to handle arbitrary SQL. Supported scope must be documented. For unsupported SQL, failing explicitly with a clear message is easier to manage than silently guessing a rewrite.
 
-Không cần viết plugin riêng chỉ để quy định `pageSize <= 100`; tầng nhận yêu cầu có thể kiểm tra quy tắc đó trước khi gọi mapper.
+You do not need a custom plugin just to enforce `pageSize <= 100`; the request-handling layer can validate that rule before calling mappers.
 
-## 14. Offset lớn và thứ tự là bài toán SQL
+## 14. Large Offsets and Ordering Are SQL Problems
 
-Dù dùng công cụ nào, phân trang cần thứ tự ổn định. Ví dụ:
+Regardless of the tool chosen, pagination requires deterministic ordering. For example:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-`id` đóng vai trò phân định khi nhiều dòng có cùng `created_at`. Nếu chỉ sắp theo một trường có nhiều giá trị trùng, trang có thể không ổn định ngay cả khi dữ liệu không thay đổi theo cách ứng dụng dự kiến.
+`id` serves as a tie-breaker when multiple rows share `created_at`. Sorting only on a column with many duplicates makes pages unstable even when data does not change as expected.
 
-Offset sâu vẫn có thể khiến database phải xử lý hoặc bỏ qua nhiều dòng. Thêm thư viện không tự thay đổi tính chất đó. Với luồng duyệt tuần tự và thứ tự phù hợp, có thể cân nhắc keyset pagination, ví dụ theo cặp `(created_at, id)` của dòng cuối trang trước.
+Deep offsets can still force the database to process or skip many rows. Adding a library does not alter that characteristic. For sequential browsing flows with suitable ordering, consider keyset pagination, such as using the `(created_at, id)` pair of the previous page's last row.
 
-Keyset là một hợp đồng khác với “nhảy tới trang số 5000”. Nó cần điều kiện so sánh nhất quán với `ORDER BY`, xử lý giá trị trùng và thiết kế cursor phù hợp. Không đổi sang keyset chỉ bằng cách thay một thuộc tính của plugin nếu API của ứng dụng vẫn yêu cầu truy cập ngẫu nhiên theo số trang.
+Keyset is a different contract from “jump to page 5000”. It needs comparison conditions aligned with `ORDER BY`, duplicate handling, and suitable cursor design. Do not switch to keyset merely by flipping a plugin property if the application API still requires random page-number access.
 
-Thứ tự ổn định cũng không tự giải quyết mọi thay đổi dữ liệu đồng thời. Khi bản ghi được thêm hoặc xóa giữa hai yêu cầu, offset có thể làm một số kết quả xuất hiện lại hoặc bị bỏ qua. Cần chọn mô hình phù hợp với nhu cầu trải nghiệm và tính nhất quán.
+Deterministic ordering also does not solve concurrent data modifications by itself. When records are inserted or deleted between requests, offsets can cause items to reappear or be skipped. Choose a model fitting user-experience and consistency expectations.
 
-## 15. Count và dữ liệu có thể quan sát hai trạng thái khác nhau
+## 15. Count and Data Can Observe Two Different States
 
-Một tiện ích trả `total` thường phải thực hiện count và truy vấn dữ liệu riêng. Nếu có giao dịch khác thay đổi dữ liệu giữa hai câu lệnh, tổng và danh sách có thể không cùng phản ánh một trạng thái.
+A utility returning `total` usually runs separate count and data queries. If another transaction modifies data between those two statements, the total and list may not reflect the same snapshot.
 
-Không mặc định cho rằng gọi trong cùng một phương thức Java hoặc cùng một transaction luôn bảo đảm cùng snapshot. Kết quả còn phụ thuộc database và mức cô lập thực tế.
+Never assume calling both inside the same Java method or same transaction guarantees the same snapshot. Outcomes also depend on the database and actual isolation level.
 
-Cần xác định yêu cầu của API:
+Clarify your API requirements:
 
-- Với danh sách thông thường, có thể chấp nhận tổng thay đổi trong thời gian người dùng duyệt.
-- Với báo cáo cần nhất quán, phải thiết kế transaction và cách đọc phù hợp.
-- Với luồng chỉ cần “còn dữ liệu tiếp không”, bỏ tổng có thể giảm cả chi phí lẫn một nguồn bất nhất.
+- For ordinary lists, total shifts during user browsing may be acceptable.
+- For consistent reports, design transactions and read strategies accordingly.
+- For flows needing only “more data available?”, dropping totals reduces both cost and a source of inconsistency.
 
-Thư viện phân trang có thể điều phối câu lệnh; yêu cầu nhất quán vẫn thuộc thiết kế của ứng dụng và database.
+Pagination libraries can orchestrate statements; consistency guarantees still belong to application and database design.
 
-## 16. Ma trận kiểm thử trước khi chọn hoặc thay công cụ
+## 16. Verification Matrix Before Choosing or Replacing a Tool
 
-Chạy kiểm thử trên database và driver tương ứng với môi trường mục tiêu, đặc biệt khi mục tiêu là xác nhận dialect hoặc kế hoạch thực thi.
+Run tests against the database and driver matching your target environment, especially when verifying dialects or execution plans.
 
-| Nhóm | Tình huống | Điều cần xác nhận |
+| Category | Scenarios | What to confirm |
 |---|---|---|
-| Đầu vào | Trang đầu, kích thước 1, giá trị không hợp lệ | Đúng hợp đồng API |
-| Ranh giới | Không có dữ liệu, trang cuối, vượt trang cuối | Danh sách và metadata nhất quán |
-| Thứ tự | Nhiều dòng trùng giá trị sort | Không đổi thứ tự ngoài quy tắc đã chọn |
-| SQL động | Điều kiện bật/tắt, `<foreach>`, `<bind>` | SQL và binding vẫn đúng |
-| SQL phức tạp | Join, distinct, group, having, union | Count và dữ liệu cùng ngữ nghĩa |
-| Ánh xạ | Collection trong `resultMap` | Đúng đơn vị phân trang và không cắt collection |
-| Cache | Đọc nhiều trang trong cùng và khác session | Không lấy nhầm dữ liệu trang |
-| Context | Exception hoặc không gọi mapper sau khi kích hoạt | Không ảnh hưởng truy vấn sau |
-| Plugin | Kết hợp các interceptor khác | SQL cuối cùng và count đúng |
-| Hiệu năng | Offset sâu, count trên tập lớn | Có kế hoạch thực thi và thời gian chấp nhận được |
-| Đồng thời | Thêm/xóa dữ liệu giữa count và data | Đáp ứng mức nhất quán được công bố |
+| Inputs | First page, size 1, invalid values | Matches API contract |
+| Boundaries | Empty data, last page, past last page | List and metadata remain consistent |
+| Ordering | Multiple rows sharing sort values | Order never shifts outside chosen rules |
+| Dynamic SQL | Conditions toggled, `<foreach>`, `<bind>` | SQL and bindings stay accurate |
+| Complex SQL | Joins, distinct, group, having, union | Count and data share the same semantics |
+| Mapping | Collections inside `resultMap` | Correct pagination unit without truncating collections |
+| Cache | Reading multiple pages within and across sessions | No cross-page data mix-ups |
+| Context | Exceptions or skipping mapper after activation | No impact on subsequent queries |
+| Plugins | Combined with other interceptors | Final SQL and count are accurate |
+| Performance | Deep offsets, counts on large sets | Acceptable execution plans and latency |
+| Concurrency | Inserts/deletes between count and data | Meets published consistency guarantees |
 
-Một kiểm thử “trang 1 trả 10 dòng” chưa đủ để kết luận giải pháp đúng. Các lỗi khó thường nằm ở count, ánh xạ nhiều dòng thành một đối tượng, cache và context bị giữ quá lâu.
+A test checking “page 1 returns 10 rows” is not enough to declare a solution sound. Hard bugs usually hide in counts, multi-row-to-object mapping, caching, and leaked context.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-**“Plugin tự viết luôn nhanh hơn thư viện.”**
+**“A custom plugin is always faster than a library.”**
 
-Không có kết luận chung như vậy. Chi phí có thể đến từ SQL và count, parser, số dòng database xử lý hoặc các truy vấn phát sinh. Cần đo theo tình huống thực tế và so sánh cùng ngữ nghĩa.
+No general rule supports this. Costs may come from SQL and count queries, parsing, rows scanned by the database, or extra queries triggered. Measure under realistic scenarios comparing identical semantics.
 
-**“Dùng thư viện thì không cần xem SQL.”**
+**“Using a library means you never need to inspect SQL.”**
 
-Vẫn phải xem SQL phân trang và count trong môi trường kiểm thử, cùng kế hoạch thực thi khi có vấn đề hiệu năng. Việc quan sát cần tránh đưa dữ liệu nhạy cảm vào log vận hành.
+You still must inspect paginated and count SQL in test environments, along with execution plans when performance degrades. Observation should avoid putting sensitive data into operational logs.
 
-**“Cứ intercept `prepare` rồi nối `LIMIT` là đủ.”**
+**“Intercepting `prepare` and appending `LIMIT` is enough.”**
 
-Chưa đủ. Còn parameter mapping, cache key, dialect, SQL đã có giới hạn, `RowBounds` và tương tác plugin.
+Not enough. Parameter mappings, cache keys, dialects, SQL already carrying limits, `RowBounds`, and plugin interactions remain.
 
-**“Thư viện tự đếm được nên tổng luôn đúng.”**
+**“The library auto-counts, so totals are always right.”**
 
-Tổng chỉ đúng khi câu count giữ đúng ngữ nghĩa kết quả mà ứng dụng muốn phân trang. SQL nhóm, distinct và join cần được xác nhận riêng.
+Totals are only right when the count query preserves the semantics of the result unit the application paginates. Grouping, distinct, and joins need explicit verification.
 
-**“Có thể bật hai plugin phân trang để dự phòng.”**
+**“You can enable two pagination plugins as a backup.”**
 
-Hai cơ chế cùng viết lại SQL có thể thêm giới hạn hai lần, tạo hai count hoặc áp dụng quy tắc khác nhau. Chọn một cơ chế chịu trách nhiệm cho mỗi đường truy vấn.
+Two mechanisms rewriting SQL can apply limits twice, issue two counts, or enforce conflicting rules. Pick a single mechanism responsible for each query path.
 
-## 18. Cách đưa ra quyết định
+## 18. Making the Decision
 
-Có thể dùng trình tự sau:
+You can follow this sequence:
 
 ```text
-Xác định hợp đồng trang và đơn vị kết quả
+Define page contract and result unit
                     |
                     v
-Có ít truy vấn đặc thù, SQL tường minh dễ duy trì?
+Few custom queries where explicit SQL is easy to maintain?
           |                         |
-         Có                       Không
+         Yes                        No
           |                         |
           v                         v
-Viết SQL rõ trong mapper    Đánh giá tiện ích phù hợp
-                                    |
+Write explicit SQL           Evaluate suitable utility
+in mapper                           |
                                     v
-                        Có đáp ứng phạm vi đã kiểm thử?
+                        Meets verified scope?
                               |             |
-                             Có           Không
+                             Yes            No
                               |             |
                               v             v
-                         Tích hợp       Giới hạn yêu cầu,
-                         thư viện       tùy chỉnh SQL hoặc
-                                        thiết kế plugin riêng
+                         Integrate      Narrow requirements,
+                         library        customize SQL, or
+                                        design custom plugin
 ```
 
-Với MyBatis, quyền chủ động viết SQL giúp bạn giữ rõ ngữ nghĩa truy vấn. Hãy chọn công cụ phân trang dựa trên phần việc cần thực hiện và chi phí duy trì: cơ chế plugin là điểm mở rộng; tiện ích phân trang là một cách đóng gói lời giải; còn tính đúng đắn cuối cùng phải được xác nhận trên SQL, ánh xạ, cache và hợp đồng của ứng dụng.
+With MyBatis, direct SQL control lets you keep query semantics explicit. Choose pagination tools based on the work required and maintenance cost: plugins are extension points; pagination utilities package a solution; final correctness must be verified across SQL, mappings, caching, and your application's contract.

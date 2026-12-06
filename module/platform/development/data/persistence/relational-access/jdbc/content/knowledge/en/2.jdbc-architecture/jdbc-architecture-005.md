@@ -1,35 +1,35 @@
-# Phân biệt kết nối vật lý và kết nối logic
+# Distinguishing Physical Connections and Logical Connections
 
-## 1. Hai khái niệm trong kiến trúc JDBC
+## 1. Two Concepts in JDBC Architecture
 
-**JDBC (Java Database Connectivity)** là API của Java để truy cập cơ sở dữ liệu quan hệ. Khi ứng dụng gọi `Connection` để chạy SQL, điều nhìn thấy trong mã Java chưa chắc là toàn bộ kết nối đang tồn tại giữa ứng dụng và hệ quản trị cơ sở dữ liệu (DBMS).
+**JDBC (Java Database Connectivity)** is Java's API for accessing relational databases. When an application uses a `Connection` to run SQL, what is visible in Java code is not necessarily the entire connection existing between the application and the database management system (DBMS).
 
-Trong kiến trúc JDBC, đặc biệt khi có **connection pool** (bộ quản lý nhóm kết nối), cần phân biệt:
+In JDBC architecture, especially when a **connection pool** is present, we must distinguish:
 
-- **Kết nối vật lý (*physical connection*)**: tài nguyên kết nối thực sự do JDBC driver và hệ quản trị cơ sở dữ liệu duy trì để trao đổi yêu cầu SQL. Việc tạo kết nối vật lý thường đòi hỏi thiết lập giao tiếp, xác thực và cấp phát tài nguyên phía máy chủ.
-- **Kết nối logic (*logical connection*)**: đối tượng `java.sql.Connection` mà mã ứng dụng nhận và sử dụng để thực thi SQL. Khi có pool, đối tượng này thường là một **handle/wrapper** đại diện cho quyền sử dụng tạm thời một kết nối vật lý.
+- **Physical connection**: the actual connection resource maintained by the JDBC driver and the database management system to exchange SQL requests. Creating a physical connection typically requires establishing communication, authenticating, and allocating server-side resources.
+- **Logical connection**: the `java.sql.Connection` object that application code receives and uses to execute SQL. When a pool is used, this object is usually a **handle/wrapper** representing temporary permission to use a physical connection.
 
-Hai khái niệm này khác nhau ở **vòng đời và trách nhiệm quản lý**. Ứng dụng mở/đóng handle logic cho từng công việc; pool có thể giữ kết nối vật lý tồn tại lâu hơn để tái sử dụng. Một `Connection` trong Java chỉ công khai hợp đồng JDBC, nên **không thể kết luận nó là kết nối vật lý chỉ bằng kiểu `Connection`**.
+These two concepts differ in **lifecycle and management responsibility**. The application opens/closes the logical handle per unit of work; the pool can keep the physical connection alive longer for reuse. A `Connection` in Java only exposes the JDBC contract, so **you cannot conclude it is a physical connection solely from the `Connection` type**.
 
-> Cách ghi nhớ: kết nối vật lý là *tài nguyên có thể tái sử dụng*; kết nối logic là *lượt sử dụng tài nguyên đó của một đoạn mã ứng dụng*.
+> Rule of thumb: a physical connection is a *reusable resource*; a logical connection is *one usage turn of that resource by a piece of application code*.
 
-## 2. Khi không dùng pool: vòng đời gần như trùng nhau
+## 2. Without a Pool: Lifecycles Almost Coincide
 
-Với cách kết nối trực tiếp thông thường qua `DriverManager` hoặc một `DataSource` không sử dụng pool, mỗi lần mở kết nối thường khiến driver thiết lập một kết nối thực sự tới DBMS:
+With typical direct connections via `DriverManager` or a non-pooled `DataSource`, each time a connection is opened, the driver normally establishes an actual connection to the DBMS:
 
 ```text
-Ứng dụng Java
+Java Application
      │
      │ DriverManager.getConnection(...)
      ▼
-java.sql.Connection ─── JDBC driver ─── Kết nối DB thực tế ─── DBMS
+java.sql.Connection ─── JDBC driver ─── Actual DB connection ─── DBMS
      │
      │ connection.close()
      ▼
-  Driver giải phóng kết nối tương ứng
+  Driver releases corresponding connection
 ```
 
-Ví dụ mở kết nối trực tiếp:
+Example opening a direct connection:
 
 ```java
 import java.sql.Connection;
@@ -41,102 +41,102 @@ public class DirectConnectionExample {
             throws SQLException {
         try (Connection connection =
                      DriverManager.getConnection(url, user, password)) {
-            System.out.println("Đã nhận kết nối JDBC: " + !connection.isClosed());
-            // Thực thi SQL bằng connection tại đây.
-        } // Với kết nối trực tiếp, close() thường đóng kết nối DB tương ứng.
+            System.out.println("Received JDBC connection: " + !connection.isClosed());
+            // Execute SQL with connection here.
+        } // For a direct connection, close() normally closes the underlying DB connection.
     }
 }
 ```
 
-Trong trường hợp này, **thời gian sử dụng đối tượng `Connection` và thời gian tồn tại của kết nối vật lý thường gần nhau**. Đóng `Connection` thường kéo theo giải phóng kết nối thực tế.
+In this case, **the usage period of the `Connection` object and the lifetime of the physical connection closely align**. Closing `Connection` typically entails releasing the actual connection.
 
-Tuy nhiên, `DriverManager` chỉ là cơ chế tìm driver và lấy `Connection`; bản thân API không bảo đảm mọi driver hoặc URL kết nối đều có đúng một socket mạng cho mỗi đối tượng Java. Một số hệ thống dùng proxy, transport đặc biệt hoặc cơ chế quản lý kết nối riêng. Vì vậy, nên hiểu “vật lý” theo nghĩa tài nguyên kết nối thực tế mà driver/DBMS quản lý, không đồng nhất máy móc với một socket TCP.
+However, `DriverManager` is just a mechanism for finding a driver and obtaining a `Connection`; the API itself does not guarantee every driver or connection URL has exactly one network socket per Java object. Some systems use proxies, special transports, or custom connection management mechanisms. Therefore, understand "physical" as the actual connection resource managed by the driver/DBMS, not mechanically equating it one-to-one with a TCP socket.
 
-## 3. Khi có connection pool: vòng đời được tách riêng
+## 3. With a Connection Pool: Lifecycles Are Decoupled
 
-**Connection pool** lưu trữ các kết nối vật lý đã được tạo, cấp quyền sử dụng chúng cho ứng dụng và nhận lại khi công việc kết thúc. Thay vì mỗi yêu cầu đều tạo rồi hủy kết nối DB, pool cố gắng dùng lại tài nguyên sẵn có.
+A **connection pool** stores already-created physical connections, lends usage rights to the application, and reclaims them when work finishes. Instead of creating and destroying a DB connection for every request, the pool tries to reuse existing resources.
 
 ```text
-                        ỨNG DỤNG JDBC
+                       JDBC APPLICATION
                               │
                               │ dataSource.getConnection()
                               ▼
-                      Kết nối LOGIC A
+                      LOGICAL connection A
                         (Connection)
-                              │ dùng trong công việc A
+                              │ used in task A
                               ▼
                   ┌──────────────────────┐
                   │   CONNECTION POOL    │
                   │                      │
-                  │ Vật lý 1: ĐANG MƯỢN │ ────► DBMS
-                  │ Vật lý 2: SẴN SÀNG   │ ────► DBMS
-                  │ Vật lý 3: SẴN SÀNG   │ ────► DBMS
+                  │ Physical 1: BORROWED │ ────► DBMS
+                  │ Physical 2: READY    │ ────► DBMS
+                  │ Physical 3: READY    │ ────► DBMS
                   └──────────────────────┘
                               ▲
                               │ connection.close()
-                              │ trả quyền sử dụng
+                              │ returns usage rights
 
-      Công việc B sau đó có thể mượn Vật lý 1 qua kết nối LOGIC B.
+       Task B can later borrow Physical 1 via LOGICAL connection B.
 ```
 
-Diễn biến của một lượt mượn kết nối:
+Sequence of a connection borrow:
 
-1. Ứng dụng gọi `dataSource.getConnection()`.
-2. Nếu pool có kết nối vật lý phù hợp đang rảnh, pool cấp một `Connection` logic cho ứng dụng. Nếu chưa có tài nguyên sẵn và còn khả năng mở thêm, pool có thể tạo kết nối vật lý mới.
-3. Ứng dụng dùng `Connection` logic để tạo `PreparedStatement`, chạy SQL và xử lý kết quả.
-4. Ứng dụng gọi `connection.close()`, thường bằng `try-with-resources`.
-5. Pool nhận lại tài nguyên, thực hiện các thao tác thu dọn hoặc kiểm tra cần thiết, rồi có thể cho lượt mượn khác sử dụng.
+1. The application calls `dataSource.getConnection()`.
+2. If the pool has an appropriate idle physical connection, it issues a logical `Connection` to the application. If none is ready and capacity remains, the pool may create a new physical connection.
+3. The application uses the logical `Connection` to create `PreparedStatement`s, run SQL, and process results.
+4. The application calls `connection.close()`, usually via `try-with-resources`.
+5. The pool reclaims the resource, performs necessary cleanup or validation checks, and can make it available for another borrow.
 
-**Điểm cốt lõi:** trong một pool hoạt động bình thường, `close()` của handle logic thường **kết thúc lượt mượn**, không đóng ngay kết nối vật lý. Kết nối vật lý có thể tiếp tục sống trong pool để phục vụ yêu cầu tiếp theo. Tuy nhiên, pool vẫn có thể thực sự đóng nó khi phát hiện lỗi, quá thời gian sống, cần giảm số kết nối nhàn rỗi hoặc khi pool dừng.
+**Core point:** in a normally operating pool, `close()` on the logical handle usually **ends the borrow**, rather than immediately closing the physical connection. The physical connection can remain alive in the pool to serve the next request. However, the pool can still genuinely close it upon detecting an error, exceeding max lifetime, needing to shrink idle connections, or shutting down the pool.
 
-Một kết nối vật lý thường được dành cho **một lượt mượn tại một thời điểm**. Hai tác vụ không nên dùng đồng thời một handle `Connection` để chia sẻ trạng thái giao dịch; việc cấp phát độc quyền cho các lượt mượn thông thường là trách nhiệm của pool.
+A physical connection is normally dedicated to **one borrow at a time**. Two tasks must not concurrently use one `Connection` handle to share transaction state; granting exclusive access per borrow is normally the pool's responsibility.
 
-## 4. Bảng đối chiếu vật lý và logic
+## 4. Comparison Table: Physical vs. Logical
 
-| Tiêu chí | Kết nối vật lý | Kết nối logic |
+| Criterion | Physical Connection | Logical Connection |
 |---|---|---|
-| Bản chất | Tài nguyên giao tiếp thực tế với cơ sở dữ liệu | Đối tượng/handle `Connection` được ứng dụng sử dụng |
-| Thành phần quản lý | Driver, pool và DBMS | Mã ứng dụng trong phạm vi một công việc; pool có thể cung cấp wrapper |
-| Chi phí tạo | Có thể tốn thời gian cho kết nối, xác thực, tài nguyên DB | Nếu mượn từ pool đang có tài nguyên rảnh, thường nhanh hơn mở kết nối vật lý mới |
-| Thời gian tồn tại | Có thể kéo dài qua nhiều lượt mượn | Thường ngắn, giới hạn trong một thao tác/yêu cầu/giao dịch |
-| Khi ứng dụng gọi `close()` | Có thể vẫn tồn tại khi dùng pool; thường bị đóng nếu không pool | Handle kết thúc hiệu lực sử dụng; không được tiếp tục truy vấn qua handle đó |
-| Tái sử dụng | Pool có thể dùng lại cho lượt mượn mới | Một handle đã `close()` không được tái sử dụng |
-| Quan sát từ mã Java | Không nhất thiết có đối tượng công khai biểu diễn trực tiếp | Thường được nhận qua `DataSource.getConnection()` hoặc `DriverManager.getConnection()` |
+| Nature | Actual communication resource with the database | `Connection` object/handle used by the application |
+| Managing component | Driver, pool, and DBMS | Application code within a unit of work; pool may provide a wrapper |
+| Creation cost | Can take time for networking, auth, and DB resources | If borrowed from a pool with idle resources, usually faster than opening a new physical connection |
+| Lifetime | Can span across multiple borrows | Usually short, bounded to a single operation/request/transaction |
+| When application calls `close()` | May remain alive when pooled; normally closed if not pooled | Handle ends its valid usage period; no further queries may run through it |
+| Reuse | Pool can reuse it for a new borrow | A handle after `close()` must not be reused |
+| Visibility from Java code | Not necessarily represented directly by a public object | Usually received via `DataSource.getConnection()` or `DriverManager.getConnection()` |
 
-Ví dụ: một dịch vụ web xử lý tuần tự 100 yêu cầu đọc dữ liệu. Nếu các yêu cầu đều lấy và trả kết nối đúng cách, pool **có thể** phục vụ nhiều yêu cầu bằng số kết nối vật lý ít hơn rất nhiều so với 100. Không có nghĩa là pool luôn chỉ mở một kết nối: số kết nối cần thiết phụ thuộc **mức đồng thời**, cấu hình và trạng thái kết nối.
+Example: a web service handles 100 sequential read requests. If all requests acquire and return connections properly, the pool **can** serve many requests using far fewer than 100 physical connections. This does not mean the pool always keeps only one connection open: the number of connections needed depends on **concurrency**, configuration, and connection state.
 
-## 5. `DataSource`, `ConnectionPoolDataSource` và `PooledConnection`
+## 5. `DataSource`, `ConnectionPoolDataSource`, and `PooledConnection`
 
-Trong JDBC, ba giao diện/lớp sau liên quan trực tiếp đến kiến trúc này:
+In JDBC, three interfaces/classes relate directly to this architecture:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `javax.sql.DataSource` | Điểm truy cập thông dụng để **mã ứng dụng** lấy `Connection` thông qua `getConnection()` |
-| `javax.sql.ConnectionPoolDataSource` | API phía hạ tầng quản lý pool để tạo đối tượng `PooledConnection` |
-| `javax.sql.PooledConnection` | Đại diện cho kết nối vật lý dùng trong cơ chế pooling chuẩn JDBC; có thể cấp một `Connection` logic qua `getConnection()` và thông báo sự kiện liên quan đến lượt sử dụng |
+| `javax.sql.DataSource` | Common entry point for **application code** to acquire a `Connection` via `getConnection()` |
+| `javax.sql.ConnectionPoolDataSource` | Infrastructure API for a pool manager to create `PooledConnection` objects |
+| `javax.sql.PooledConnection` | Represents a physical connection used in standard JDBC pooling; can provide a logical `Connection` via `getConnection()` and notify events related to usage turns |
 
-Trong mô hình JDBC pooling chuẩn, pool manager có thể nhận `PooledConnection` từ `ConnectionPoolDataSource`, giữ nó và cấp các handle `Connection` logic cho ứng dụng thông qua một `DataSource` có tích hợp pool. Pool lắng nghe sự kiện như đóng handle hoặc lỗi kết nối để quản lý tài nguyên.
+In the standard JDBC pooling model, a pool manager may obtain a `PooledConnection` from a `ConnectionPoolDataSource`, hold it, and issue logical `Connection` handles to the application via a pool-backed `DataSource`. The pool listens for events such as handle closure or connection errors to manage resources.
 
 ```text
-Ứng dụng
+Application
    │
-   └── DataSource.getConnection() ─────► Connection logic
+   └── DataSource.getConnection() ─────► Logical Connection
               ▲                                │
-              │                                │ dùng SQL
+              │                                │ runs SQL
          Pool manager                         ▼
-              │                         Kết nối vật lý ───► DBMS
+              │                         Physical connection ───► DBMS
               │
               └── ConnectionPoolDataSource / PooledConnection
-                         (cơ chế hạ tầng có thể sử dụng)
+                         (infrastructure mechanism that may be used)
 ```
 
-Ứng dụng nghiệp vụ **thường chỉ cần `DataSource` và `Connection`**, không nên tự điều phối `PooledConnection` hoặc gọi `PooledConnection.close()` để trả tài nguyên của pool. Việc quản lý chúng thuộc về thư viện pool/container.
+Business applications **normally only need `DataSource` and `Connection`**, and should not coordinate `PooledConnection` directly or call `PooledConnection.close()` to return pool resources. Managing them belongs to the pool library/container.
 
-Đặc biệt, **`DataSource` không tự động đồng nghĩa với pooling**. Cùng một giao diện `DataSource` có thể được triển khai theo kiểu không pool hoặc có pool. Muốn biết `close()` sẽ trả tài nguyên vào pool hay đóng vật lý, phải kiểm tra **cấu hình và loại `DataSource` thực tế**.
+Specifically, **`DataSource` does not automatically mean pooling**. The same `DataSource` interface can be implemented as non-pooled or pooled. To know whether `close()` returns a resource to a pool or closes it physically, check the **actual `DataSource` type and configuration**.
 
-## 6. Ví dụ sử dụng kết nối logic đúng cách
+## 6. Example of Using a Logical Connection Properly
 
-Giả sử ứng dụng đã cấu hình và truyền một `DataSource` vào lớp truy cập dữ liệu. Đoạn mã sau hoạt động với cả `DataSource` có pool lẫn không pool:
+Suppose the application has configured and passed a `DataSource` to a data access class. The following code works with both pooled and non-pooled `DataSource`s:
 
 ```java
 import java.sql.Connection;
@@ -172,56 +172,56 @@ public class CustomerReader {
 }
 ```
 
-Giả định bảng `customers` có hai cột `id`, `full_name` và `DataSource` đã được cấu hình kết nối hợp lệ. Ý nghĩa đoạn mã:
+Assume the `customers` table has columns `id`, `full_name` and `DataSource` is validly configured. Meaning of the snippet:
 
-- `dataSource.getConnection()` là thời điểm ứng dụng **nhận quyền sử dụng** một `Connection`. Với pool, đây thường là thao tác *borrow* (mượn).
-- Các phương thức `prepareStatement`, `executeQuery` và `next` hoạt động qua chính handle logic đã mượn; ứng dụng không phải biết driver thực thi qua kết nối vật lý nào.
-- Khi ra khỏi khối `try-with-resources`, Java đóng các tài nguyên theo thứ tự ngược: `ResultSet` → `PreparedStatement` → `Connection`.
-- Nếu `DataSource` được quản lý bởi pool, lời gọi `Connection.close()` **thường trả quyền sử dụng cho pool**. Nếu `DataSource` không có pool, hành vi thường là đóng kết nối thực sự.
+- `dataSource.getConnection()` is the moment the application **receives permission to use** a `Connection`. With a pool, this is normally a *borrow* operation.
+- `prepareStatement`, `executeQuery`, and `next` operate through the borrowed logical handle itself; the application does not need to know which physical connection the driver uses to execute.
+- Upon exiting `try-with-resources`, Java closes resources in reverse order: `ResultSet` → `PreparedStatement` → `Connection`.
+- If `DataSource` is managed by a pool, calling `Connection.close()` **normally returns usage rights to the pool**. If `DataSource` is not pooled, the behavior is usually closing the actual connection.
 
-Không giữ `Connection` trong biến dùng chung lâu dài hoặc trả nó ra ngoài khi khối `try-with-resources` đã kết thúc. Một `Connection` đã đóng không còn là handle hợp lệ để thực thi câu lệnh, kể cả khi pool vẫn giữ kết nối vật lý phía dưới.
+Do not store `Connection` in a long-lived shared variable or return it outside once the `try-with-resources` block finishes. A closed `Connection` is no longer a valid handle to execute statements, even when the pool still keeps the underlying physical connection open.
 
-## 7. Điều gì xảy ra khi `close()` được gọi?
+## 7. What Happens When `close()` Is Called?
 
-Tên phương thức giống nhau nhưng **hiệu ứng đối với tài nguyên vật lý có thể khác nhau**:
+The method name is the same, but **the effect on physical resources can differ**:
 
 ```text
-KHÔNG POOL                          CÓ POOL
+NOT POOLED                          POOLED
 
-getConnection()                      getConnection()
-   │                                    │
-   ▼                                    ▼
-Connection + DB connection          Connection logic → DB connection
-   │                                    │
-   │ close()                            │ close()
-   ▼                                    ▼
-Đóng/giải phóng kết nối DB          Trả handle về pool
-                                        │
-                                        ▼
-                                   DB connection có thể
-                                   tiếp tục tồn tại nhàn rỗi
+getConnection()                     getConnection()
+   │                                   │
+   ▼                                   ▼
+Connection + DB connection         Logical Connection → DB connection
+   │                                   │
+   │ close()                           │ close()
+   ▼                                   ▼
+Closes/releases DB connection      Returns handle to pool
+                                       │
+                                       ▼
+                                   DB connection may
+                                   remain alive while idle
 ```
 
-Với kết nối có pool, pool còn phải giữ an toàn cho người mượn tiếp theo. Ví dụ, nếu công việc trước thay đổi `autoCommit`, mức cô lập giao dịch, chế độ chỉ đọc, schema hoặc giữ một giao dịch chưa kết thúc, lượt sử dụng sau có thể bị ảnh hưởng nếu trạng thái không được thu dọn đúng cách.
+With pooled connections, the pool must also keep things safe for the next borrower. For example, if the previous task changed `autoCommit`, transaction isolation level, read-only mode, schema, or left an open transaction, subsequent borrows could be affected if state is not cleaned up properly.
 
-Một pool tốt thường triển khai cơ chế **reset trạng thái kết nối**, đóng tài nguyên còn sót lại, rollback giao dịch chưa hoàn tất khi cần và loại bỏ kết nối hỏng. Tuy nhiên, **những thuộc tính được reset và cách reset phụ thuộc thư viện pool, driver và cấu hình**; không nên giả định mọi trạng thái phiên SQL do ứng dụng tạo (chẳng hạn bảng tạm hoặc biến session đặc thù DB) đều sẽ tự động trở về mặc định.
+A good pool typically implements **connection state reset**, closing leftover resources, rolling back unfinished transactions when needed, and discarding broken connections. However, **which properties are reset and how depends on the pool library, driver, and configuration**; do not assume every SQL session state created by the application (such as temporary tables or DBMS-specific session variables) automatically reverts to default.
 
-Vì thế, trách nhiệm của mã ứng dụng vẫn là:
+Therefore, application code still bears responsibility for:
 
-1. **Kết thúc rõ ràng giao dịch** bằng `commit()` hoặc `rollback()` trước khi trả kết nối.
-2. **Đóng `ResultSet`, `Statement` và `Connection` đúng phạm vi**, ưu tiên `try-with-resources`.
-3. **Không tái sử dụng handle logic đã đóng**, không chuyển handle đó giữa các tác vụ đang chạy đồng thời.
-4. **Không dựa vào session state còn sót từ lần mượn trước**, ngay cả khi những lần mượn có thể cùng dùng một kết nối vật lý.
+1. **Explicitly ending transactions** with `commit()` or `rollback()` before returning the connection.
+2. **Closing `ResultSet`, `Statement`, and `Connection` within scope**, preferring `try-with-resources`.
+3. **Never reusing a closed logical handle**, and never passing that handle across concurrently executing tasks.
+4. **Never relying on leftover session state from a previous borrow**, even if borrows may share the same physical connection.
 
-Ví dụ khung quản lý giao dịch trên một handle được mượn từ `DataSource`:
+Example transaction management skeleton on a handle borrowed from `DataSource`:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     try {
-        // Thực thi các câu lệnh của cùng một giao dịch tại đây.
-        // Mỗi Statement/ResultSet vẫn cần được đóng đúng cách.
+        // Execute statements of the same transaction here.
+        // Each Statement/ResultSet still needs to be closed properly.
         connection.commit();
     } catch (SQLException | RuntimeException error) {
         try {
@@ -231,65 +231,65 @@ try (Connection connection = dataSource.getConnection()) {
         }
         throw error;
     }
-} // Handle được đóng/trả về pool sau khi giao dịch kết thúc.
+} // Handle is closed/returned to pool after transaction ends.
 ```
 
-Đoạn mã giả định nằm trong phương thức có khai báo `throws SQLException`. Khi dùng framework quản lý giao dịch, hãy tuân theo cơ chế transaction của framework thay vì tự can thiệp trái với phạm vi giao dịch đã được framework điều phối.
+The snippet assumes it sits inside a method declaring `throws SQLException`. When using a transaction-managing framework, follow the framework's transaction mechanism instead of interfering against the transaction scope coordinated by the framework.
 
-## 8. Pool có bao nhiêu kết nối vật lý, bao nhiêu lượt mượn logic?
+## 8. How Many Physical Connections Does a Pool Have, and How Many Logical Borrows?
 
-Giả sử một pool được cấu hình **tối đa 3 kết nối vật lý**. Có ba yêu cầu độc lập đang thực thi SQL cùng lúc:
+Suppose a pool is configured with **at most 3 physical connections**. Three independent requests execute SQL concurrently:
 
-| Thời điểm | Kết nối vật lý đang mượn | Kết nối vật lý còn rảnh | Diễn giải |
+| Moment | Physical Connections Borrowed | Physical Connections Idle | Interpretation |
 |---|---:|---:|---|
-| A mượn | 1 | Tùy pool | A nhận một handle logic |
-| B và C cùng mượn | 3 | 0 | Ba handle có thể sử dụng ba kết nối vật lý |
-| D cũng yêu cầu kết nối | 3 | 0 | D thường phải đợi tài nguyên trả về hoặc chạm timeout của pool |
-| A đóng handle | 2 | 1 | Pool có thể cấp lại tài nguyên cho D |
-| B, C và D lần lượt hoàn tất | 0 | Tùy cấu hình | Pool có thể giữ các kết nối nhàn rỗi hoặc đóng bớt |
+| A borrows | 1 | Depends on pool | A receives a logical handle |
+| B and C also borrow | 3 | 0 | Three handles may use three physical connections |
+| D also requests a connection | 3 | 0 | D normally waits for a resource return or hits pool timeout |
+| A closes handle | 2 | 1 | Pool can reissue the resource to D |
+| B, C, and D finish in turn | 0 | Depends on config | Pool may keep idle connections or close some |
 
-Đây chỉ là **kịch bản minh họa** của một pool giới hạn ba kết nối. Thời điểm mở kết nối ban đầu, số kết nối tối thiểu, timeout, validation và chính sách đóng kết nối nhàn rỗi do thư viện pool quyết định.
+This is only an **illustrative scenario** of a three-connection-limited pool. Initial connection opening time, minimum connections, timeouts, validation, and idle connection closing policies are determined by the pool library.
 
-Các hệ quả thực tế:
+Practical consequences:
 
-- Pool giúp **giảm số lần thiết lập kết nối vật lý**, nên thường cải thiện độ trễ và hiệu quả sử dụng DB đối với ứng dụng có nhiều yêu cầu.
-- Pool **không loại bỏ giới hạn kết nối của DBMS**. Tăng kích thước pool quá mức có thể tăng áp lực lên máy chủ.
-- Nếu mã ứng dụng quên `close()` một handle, pool có thể dần **hết kết nối sẵn sàng** (*connection leak*), dù một số handle không còn làm việc hữu ích.
-- Với nhiều instance ứng dụng, tổng kết nối vật lý ở phía DB có thể xấp xỉ tổng các pool đang hoạt động, chứ không chỉ là kích thước pool của một instance.
+- Pools help **reduce how often physical connections are established**, typically improving latency and DB efficiency for applications with many requests.
+- Pools **do not remove DBMS connection limits**. Over-sizing the pool can increase pressure on the server.
+- If application code forgets to `close()` a handle, the pool can gradually **run out of available connections** (*connection leak*), even when some handles are no longer doing useful work.
+- With multiple application instances, total physical connections at the DB side can approximate the sum across active pools, not just a single instance's pool size.
 
-Đặc biệt, **không thể nhìn số đối tượng `Connection` logic được tạo trong một khoảng thời gian rồi suy trực tiếp ra số kết nối vật lý**. Mười nghìn lượt mượn tuần tự vẫn có thể dùng đi dùng lại một số ít kết nối vật lý; ngược lại nhiều yêu cầu đồng thời có thể buộc pool mở thêm kết nối trong giới hạn cấu hình.
+Specifically, **you cannot look at the number of logical `Connection` objects created over a period and directly deduce the number of physical connections**. Ten thousand sequential borrows can repeatedly use just a handful of physical connections; conversely, many concurrent requests can force the pool to open more connections up to the configured limit.
 
-## 9. Khi kết nối vật lý gặp sự cố
+## 9. When a Physical Connection Encounters a Failure
 
-Việc có pool không đảm bảo kết nối vật lý luôn còn sử dụng được. Máy chủ DB có thể restart; mạng có thể bị ngắt; proxy hoặc DBMS có thể chủ động đóng kết nối nhàn rỗi. Pool có thể kiểm tra tính hợp lệ khi mượn hoặc khi kết nối nhàn rỗi, loại bỏ kết nối lỗi và tạo kết nối mới theo chính sách cấu hình.
+Having a pool does not guarantee physical connections always remain usable. The DB server may restart; the network may drop; a proxy or DBMS may actively close idle connections. The pool can validate connections on borrow or while idle, evict faulty connections, and create new ones according to configured policy.
 
-JDBC cung cấp `Connection.isValid(int timeout)` để yêu cầu driver kiểm tra một kết nối có còn hợp lệ hay không. Tuy nhiên, kết quả kiểm tra tại một thời điểm **không bảo đảm kết nối sẽ còn hoạt động ở câu SQL kế tiếp**. Ứng dụng vẫn phải xử lý `SQLException` khi thao tác thất bại.
+JDBC provides `Connection.isValid(int timeout)` to ask the driver whether a connection is still valid. However, a check result at one instant **does not guarantee the connection will still work on the next SQL statement**. The application must still handle `SQLException` when operations fail.
 
-Khi xảy ra lỗi kết nối:
+When a connection error occurs:
 
-- **Handle logic đang dùng** có thể không thực hiện được câu SQL tiếp theo và cần kết thúc theo quy trình xử lý lỗi.
-- **Kết nối vật lý tương ứng** có thể bị pool đánh dấu hỏng và loại bỏ thay vì tái sử dụng.
-- **Lượt mượn mới** có thể nhận một kết nối vật lý khác hoặc chờ pool tạo lại tài nguyên.
-- **Trạng thái thực hiện của thao tác ghi hoặc transaction** có thể chưa chắc chắn nếu lỗi xảy ra trong lúc giao tiếp; không tự động chạy lại lệnh ghi chỉ vì đã có một `Connection` mới.
+- **The active logical handle** may fail to execute the next SQL statement and must terminate via error handling.
+- **The corresponding physical connection** may be marked broken and discarded by the pool instead of reused.
+- **A new borrow** may receive a different physical connection or wait for the pool to recreate a resource.
+- **The execution status of a write operation or transaction** may be uncertain if the error occurred mid-communication; do not automatically rerun write commands just because you got a new `Connection`.
 
-Đó là lý do việc ghi log thời gian mượn/trả handle, số kết nối đang dùng/nhàn rỗi, số yêu cầu phải chờ và số lỗi kết nối thường hữu ích hơn việc so sánh địa chỉ hay `hashCode()` của các đối tượng `Connection`. **Hai handle khác nhau có thể lần lượt dùng cùng kết nối vật lý; hai handle trông giống nhau cũng không chứng minh đang dùng cùng phiên DB.**
+That is why logging handle borrow/return duration, active/idle connection counts, waiting requests, and connection errors is usually far more useful than comparing object addresses or `hashCode()` of `Connection` objects. **Two different handles can successively use the same physical connection; two similar-looking handles do not prove they use the same DB session.**
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 |---|---|
-| “Gọi `getConnection()` là tạo kết nối TCP mới.” | Với pool, thường chỉ là mượn một handle logic trên kết nối vật lý có sẵn. |
-| “`Connection.close()` luôn đóng socket tới DB.” | Với pool, thông thường là trả handle; việc đóng kết nối vật lý do pool quản lý. |
-| “Dùng `DataSource` là chắc chắn có connection pool.” | `DataSource` chỉ là giao diện; phải kiểm tra triển khai và cấu hình cụ thể. |
-| “Handle đã `close()` vẫn dùng được vì kết nối vật lý còn mở.” | Handle logic đã kết thúc lượt sử dụng và không được thực thi SQL tiếp. |
-| “Một `Connection` có thể lưu làm biến toàn cục để mọi thread cùng dùng.” | Handle chứa trạng thái giao dịch/session và nên được quản lý theo phạm vi công việc; không chia sẻ đồng thời một handle. |
-| “Pool tự sửa mọi trạng thái SQL nên không cần `rollback()`.” | Ứng dụng phải kết thúc giao dịch đúng cách; mức reset phụ thuộc pool và driver. |
-| “`hashCode()` giống nhau nghĩa là dùng cùng kết nối vật lý.” | Hash hoặc định danh wrapper Java không phải bằng chứng về phiên DB vật lý. |
-| “Pool có 20 kết nối thì DB luôn có đúng 20 session.” | Số vật lý thực tế thay đổi tùy chính sách tạo, giữ nhàn rỗi và loại bỏ kết nối. |
+| "Calling `getConnection()` creates a new TCP connection." | With a pool, it usually just borrows a logical handle over an existing physical connection. |
+| "`Connection.close()` always closes the socket to the DB." | With a pool, it normally returns the handle; closing the physical connection is managed by the pool. |
+| "Using `DataSource` definitely means there is a connection pool." | `DataSource` is just an interface; check the specific implementation and configuration. |
+| "A handle after `close()` still works because the physical connection is open." | The logical handle has ended its usage turn and must not execute further SQL. |
+| "A `Connection` can be saved in a global variable for all threads to share." | A handle holds transaction/session state and should be scoped to a unit of work; never share one handle concurrently. |
+| "The pool fixes all SQL state automatically so `rollback()` isn't needed." | The application must end transactions properly; reset extent depends on the pool and driver. |
+| "Identical `hashCode()` means using the same physical connection." | Java wrapper hashes or identities are not proof of the underlying physical DB session. |
+| "A pool of 20 connections means the DB always has exactly 20 sessions." | Actual physical counts vary with creation, idle retention, and eviction policies. |
 
-## 11. Tự kiểm tra bằng một tình huống
+## 11. Self-Check with a Scenario
 
-Giả sử ứng dụng dùng `DataSource` có pool và thực hiện:
+Suppose an application uses a pooled `DataSource` and executes:
 
 ```java
 Connection first = dataSource.getConnection();
@@ -297,20 +297,20 @@ first.close();
 
 Connection second = dataSource.getConnection();
 try {
-    // Chạy SQL với second.
+    // Run SQL with second.
 } finally {
     second.close();
 }
 ```
 
-Các kết luận đúng là:
+The correct conclusions are:
 
-1. `first` và `second` đại diện cho **hai lượt mượn logic** khác nhau.
-2. Sau `first.close()`, không được dùng `first` để tiếp tục thực thi SQL.
-3. Pool **có thể** cấp cho `second` cùng kết nối vật lý mà `first` từng dùng, nhưng không có bảo đảm đó là kết nối vật lý cũ.
-4. Khi `second.close()` hoàn tất, kết nối vật lý phía dưới có thể vẫn tồn tại để phục vụ lượt mượn tiếp theo.
-5. Chỉ bằng `first == second` hoặc `hashCode()` không thể kết luận kết nối vật lý có được tái sử dụng hay không.
+1. `first` and `second` represent **two distinct logical borrows**.
+2. After `first.close()`, you must not use `first` to execute any further SQL.
+3. The pool **may** give `second` the same physical connection that `first` used, though there is no guarantee it is the old physical connection.
+4. When `second.close()` completes, the underlying physical connection may remain alive to serve the next borrow.
+5. Using `first == second` or `hashCode()` alone cannot determine whether the physical connection was reused.
 
-Trong mã ứng dụng thực tế, nên dùng `try-with-resources` cho **cả hai** lượt mượn để việc trả kết nối diễn ra ngay cả khi có ngoại lệ.
+In real application code, use `try-with-resources` for **both** borrows so connection return happens even if an exception occurs.
 
-**Ghi nhớ:** `Connection` là giao diện thao tác JDBC mà ứng dụng nhìn thấy. Trong cơ chế connection pooling, **kết nối logic** là handle có vòng đời theo công việc, còn **kết nối vật lý** là tài nguyên kết nối thật do pool/driver quản lý và có thể phục vụ nhiều lượt mượn nối tiếp nhau. Hiểu rõ sự khác biệt giúp đóng tài nguyên đúng cách, quản lý transaction an toàn và cấu hình pool phù hợp với tải ứng dụng.
+**Takeaway:** `Connection` is the JDBC interface that application code sees. In connection pooling, a **logical connection** is a handle scoped to a unit of work, whereas a **physical connection** is the real connection resource managed by the pool/driver that can serve multiple sequential borrows. Understanding this distinction helps close resources properly, manage transactions safely, and size pools for application load.

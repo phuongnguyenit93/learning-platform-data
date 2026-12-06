@@ -1,43 +1,43 @@
-# Đọc dữ liệu vừa ghi trong cùng giao dịch
+# Reading newly written data in the same transaction
 
-Một giao dịch thông thường có thể đọc các thay đổi do chính nó đã thực thi dù chưa commit. Với MyBatis, điều đó cần các câu lệnh ghi và đọc thực sự tham gia cùng giao dịch/connection, đồng thời đường đọc không bị cache hoặc cơ chế định tuyến trả một giá trị khác với dữ liệu trên kết nối đó.
+A standard transaction can read changes that it has executed itself even before committing. With MyBatis, this requires write and read statements to actually participate in the same transaction/connection, while ensuring the read path does not let caching or routing mechanisms return a value different from the data on that connection.
 
-Không cần commit sớm chỉ để đọc lại dữ liệu vừa cập nhật. Commit sớm làm kết thúc ranh giới nguyên tử và có thể khiến phần công việc sau không còn rollback cùng phần trước.
+There is no need to commit early just to re-read newly updated data. Committing early ends the atomicity boundary and can prevent later work from rolling back together with earlier work.
 
-## 1. Nhìn riêng khả năng tự đọc và khả năng nhìn từ giao dịch khác
+## 1. Separate self-visibility from visibility by other transactions
 
-Giả sử giá sản phẩm ban đầu là 100000:
+Suppose a product's initial price is 100000:
 
 ```text
-Giao dịch A:
-    UPDATE giá thành 120000
-    SELECT lại sản phẩm
-    -> Có thể đọc giá 120000 trước commit
+Transaction A:
+    UPDATE price to 120000
+    SELECT product again
+    -> Can read price 120000 before commit
 
-Giao dịch B độc lập:
-    SELECT sản phẩm trong khi A chưa commit
-    -> Phụ thuộc isolation, khóa, snapshot và thời điểm đọc
+Independent Transaction B:
+    SELECT product while A has not committed
+    -> Depends on isolation, locks, snapshot, and read timing
 ```
 
-Với các mức không cho dirty read, B thường đọc phiên bản đã commit phù hợp với snapshot của nó hoặc phải chờ, tùy hệ quản trị và loại câu lệnh. Không suy luận rằng A đọc được giá mới nghĩa là mọi giao dịch khác cũng đã đọc được.
+At levels disallowing dirty reads, B typically reads a committed version matching its snapshot or waits, depending on the DBMS and statement type. Do not infer that because A can read the new price, every other transaction can already read it too.
 
-Sau A commit, một giao dịch B đã có snapshot cũ vẫn có thể tiếp tục quan sát phiên bản cũ theo isolation. Cache hoặc replica cũng có thể ảnh hưởng đường đọc. “Đã commit” và “mọi caller sẽ ngay lập tức nhận đối tượng mới” là hai hợp đồng khác nhau.
+After A commits, an already-started transaction B with an older snapshot may still continue observing the older version depending on isolation. Caches or replicas can also affect the read path. "Committed" and "every caller will immediately receive the new object" are two different contracts.
 
-## 2. Các điều kiện cho luồng đọc lại thông thường
+## 2. Conditions for a standard read-after-write flow
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 | --- | --- |
-| Ghi và đọc cùng transaction | Câu đọc có quyền quan sát thay đổi của chính transaction đó |
-| Cùng connection trong quản lý JDBC thông thường | Không vô tình chuyển câu đọc sang một giao dịch khác |
-| Câu ghi đã thực thi | Lệnh còn nằm trong batch chưa gửi tới JDBC chưa phải thay đổi đã được cơ sở dữ liệu áp dụng |
-| Đọc đúng bản ghi/projection | Khóa, alias và result mapping phải khớp |
-| Cache không cung cấp dữ liệu cũ ngoài ý định | Phải phân biệt đường đọc cache với câu SELECT thực sự |
+| Write and read in the same transaction | The read statement is permitted to observe that transaction's own changes |
+| Same connection under normal JDBC management | Does not accidentally route the read to another transaction |
+| Write statement already executed | Statements still sitting in a batch not yet sent to JDBC are not changes applied by the database |
+| Reading the right record/projection | Keys, aliases, and result mappings must match |
+| Cache does not serve stale data unintentionally | Must distinguish a cached read path from an actual SELECT query |
 
-Một `SqlSession` trực tiếp thường là phạm vi dễ kiểm soát cho chuỗi thao tác. Nhưng nếu tự mở thêm session, dùng JDBC riêng hoặc route SELECT sang nguồn dữ liệu khác, cần đánh giá lại những điều kiện này.
+A direct `SqlSession` is usually an easy-to-control scope for a sequence of operations. However, if you open additional sessions, use raw JDBC separately, or route SELECTs to another data source, you must re-evaluate these conditions.
 
-## 3. Ví dụ mapper đọc và cập nhật giá
+## 3. Example mapper for reading and updating price
 
-Dùng Java 17 với một record nhỏ:
+Using Java 17 with a small record:
 
 ```java
 package example.model;
@@ -77,13 +77,13 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ không khai báo cache cấp hai riêng cho mapper. Truy vấn dùng khóa định danh nên kỳ vọng tối đa một sản phẩm.
+The example does not declare a separate second-level cache for the mapper. The query uses an identity key so at most one product is expected.
 
-Record là giá trị đã được đọc tại một thời điểm. Một biến giữ `ProductPrice` cũ không tự thay đổi thành giá mới chỉ vì bảng đã được cập nhật.
+The record is a value read at a point in time. A variable holding the old `ProductPrice` does not automatically mutate to the new price just because the table was updated.
 
-## 4. Đọc lại trước commit với MyBatis trực tiếp
+## 4. Re-reading before commit with direct MyBatis
 
-Ví dụ giả định `JdbcTransactionFactory`, mapper đã đăng ký và executor thực thi thông thường:
+The example assumes `JdbcTransactionFactory`, a registered mapper, and standard execution:
 
 ```java
 package example.service;
@@ -137,93 +137,93 @@ public final class PriceService {
 }
 ```
 
-Thứ tự quan trọng:
+Order matters:
 
 ```text
-Đọc trước
+Read before
     -> Update
-    -> Đọc sau
+    -> Read after
     -> Commit
 ```
 
-Câu đọc sau không cần một commit ở giữa. Nếu công việc tiếp theo trước commit thất bại, giao dịch vẫn có thể rollback cả phần cập nhật.
+The read-after step does not need an intermediate commit. If subsequent work before commit fails, the transaction can still roll back the update as well.
 
-Nếu cột có quy tắc làm tròn, trigger hoặc phép biến đổi phía cơ sở dữ liệu, giá trị đọc lại có thể phản ánh quy tắc đó. Không đồng nhất “đọc được thay đổi của mình” với “mọi biểu diễn trả về phải giống nguyên văn đối tượng đầu vào”.
+If the column has database rounding rules, triggers, or transformations, the re-read value may reflect those rules. Do not equate "reading your own change" with "every returned representation must be verbatim identical to the input object."
 
-Ví dụ coi việc update theo khóa tác động một dòng là hợp đồng và dùng chế độ thực thi thông thường. Hành vi báo số dòng khi gán lại đúng giá trị hiện có có thể phụ thuộc driver; ứng dụng cần kiểm thử theo môi trường triển khai.
+The example treats updating by key affecting one row as the contract and uses normal execution mode. Row-count reporting when assigning the exact existing value may depend on the driver; the application needs to test against its deployment environment.
 
-## 5. Local cache khi đọc trước rồi ghi rồi đọc lại
+## 5. Local cache when reading, then writing, then reading again
 
-Local cache thuộc session có thể giữ kết quả của `findPriceById(id)` lần đầu. Vậy lần gọi sau có nhận lại dữ liệu cũ không?
+The session's local cache may hold the result of the first `findPriceById(id)`. So will the subsequent call receive stale data?
 
-Trong luồng ghi thông thường qua executor MyBatis, các lệnh insert/update/delete làm local cache được xóa. Sau update trong ví dụ, lần đọc tiếp không chỉ lấy lại kết quả local cache từ trước update.
-
-```text
-SELECT trước -> Có thể lưu kết quả cũ trong local cache
-UPDATE       -> Xóa local cache trong đường ghi thông thường
-SELECT sau   -> Đọc theo trạng thái mới của transaction và cache đang có hiệu lực
-```
-
-Đối tượng `before` đã trả về cho mã Java vẫn là snapshot cũ. Việc local cache bị xóa không sửa các object mà ứng dụng đang giữ. Cần sử dụng biến `after` khi muốn giá trị vừa đọc lại.
-
-Nếu ứng dụng tự sửa một JavaBean trong bộ nhớ, điều đó cũng không tự tạo lệnh SQL. Cache và tham chiếu object không phải cơ chế dirty checking kiểu tự động ghi ngược mọi thay đổi về cơ sở dữ liệu.
-
-## 6. Khi ghi bằng JDBC trực tiếp hoặc một cơ chế ngoài MyBatis
-
-Nếu lấy connection rồi chạy SQL bằng JDBC trực tiếp, local cache MyBatis có thể không biết dữ liệu đã đổi. Một lần đọc cùng statement và tham số có thể nhận lại kết quả đã lưu từ trước.
-
-Cần phân biệt:
+In the standard write flow through MyBatis's executor, insert/update/delete statements cause the local cache to be cleared. After the update in the example, the next read does not merely pull the stale local cache entry from before the update.
 
 ```text
-UPDATE đi qua mapper MyBatis
-    -> Đường thực thi MyBatis theo dõi thao tác ghi
-
-UPDATE chạy bằng cơ chế ngoài luồng mapper
-    -> Không mặc nhiên kích hoạt cùng cơ chế xóa cache/trạng thái dirty
+SELECT before -> May store old result in local cache
+UPDATE        -> Clears local cache in normal write path
+SELECT after  -> Reads per current transaction state and active caching
 ```
 
-Có thể cần xóa local cache bằng:
+The `before` object already returned to Java code remains the old snapshot. Clearing the local cache does not mutate objects the application is already holding. You must use the `after` variable when you want the newly re-read value.
+
+If the application mutates a JavaBean in memory, that also does not automatically generate SQL statements. Caching and object references are not a dirty-checking mechanism that automatically writes changes back to the database.
+
+## 6. When writing via direct JDBC or a mechanism outside MyBatis
+
+If you grab the connection and run SQL via direct JDBC, MyBatis's local cache may not know the data changed. A read with the same statement and parameters could return the previously cached result.
+
+Distinguish between:
+
+```text
+UPDATE goes through MyBatis mapper
+    -> MyBatis execution path tracks the write operation
+
+UPDATE runs via a mechanism outside the mapper flow
+    -> Does not automatically trigger the same cache-clear/dirty tracking
+```
+
+You may need to clear the local cache using:
 
 ```java
 session.clearCache();
 ```
 
-Nhưng lệnh này chỉ xử lý local cache, không tự invalidation mọi cache cấp hai, không commit và không thay isolation. Nếu thực sự trộn JDBC với MyBatis, còn phải hiểu cơ chế commit/rollback dựa trên trạng thái mà session theo dõi, bao gồm các trường hợp cần overload có `force`.
+However, this command only handles local cache; it does not automatically invalidate all second-level caches, does not commit, and does not change isolation. If actually mixing JDBC with MyBatis, you also need to understand commit/rollback based on session-tracked dirty state, including cases requiring overloads with `force`.
 
-Một cách dễ quản lý hơn khi không có yêu cầu đặc biệt là để các thao tác liên quan đi qua cùng cơ chế mapper và ranh giới giao dịch thống nhất.
+A more manageable approach when there are no special requirements is to route related operations through the same mapper mechanism and a unified transaction boundary.
 
-## 7. Cache cấp hai có thể là một đường đọc khác
+## 7. Second-level cache can be a separate read path
 
-Cache cấp hai, nếu được cấu hình, gắn với namespace/result caching của MyBatis, không phải một bộ theo dõi mọi bảng trong cơ sở dữ liệu.
+Second-level cache, if configured, is tied to MyBatis namespaces/result caching, not a watcher over every table in the database.
 
-Với cấu hình thông thường, lệnh ghi có thiết lập flush cache mặc định và truy vấn cùng cache được xử lý theo cơ chế giao dịch cache của MyBatis. Tuy nhiên, cần kiểm tra nếu:
+In typical setups, write statements default to flushing cache and queries sharing the cache are handled per MyBatis's transactional cache mechanism. However, check if:
 
-- Lệnh ghi bị cấu hình không flush cache liên quan.
-- Đọc và ghi nằm ở hai namespace có cache riêng dù cùng truy cập bảng `product`.
-- Dữ liệu được thay đổi bởi JDBC trực tiếp hoặc ứng dụng khác.
-- Một cache tùy chỉnh có chính sách riêng.
+- The write statement is configured not to flush the related cache.
+- Reads and writes sit in two namespaces with separate caches despite accessing the same `product` table.
+- Data is modified by direct JDBC or another application.
+- A custom cache has its own policy.
 
-Ví dụ `ProductWriteMapper` cập nhật bảng không có nghĩa mọi cache của `ProductReadMapper` tự được invalidation theo tên bảng. Nếu hai mapper cần chia sẻ cùng cơ chế cache, phải thiết kế cấu hình phù hợp, chẳng hạn một cache dùng chung được tham chiếu đúng, hoặc không dùng cache kết quả ở đường yêu cầu đọc ngay dữ liệu mới.
+For instance, `ProductWriteMapper` updating a table does not mean every cache of `ProductReadMapper` is automatically invalidated by table name. If two mappers need to share the same cache mechanism, design the appropriate configuration—such as a properly referenced shared cache—or disable result caching on paths requiring immediate fresh reads.
 
-Đừng sửa một vấn đề cache bằng cách commit sớm. Commit thay đổi ranh giới nguyên tử nhưng không tạo ra một cơ chế invalidation toàn cục cho mọi namespace và mọi hệ thống.
+Do not fix a caching issue by committing early. Committing changes the atomicity boundary without creating a global invalidation mechanism across all namespaces and systems.
 
-## 8. Các tùy chọn cache có phạm vi khác nhau
+## 8. Cache options have different scopes
 
-| Cơ chế | Tác dụng chính | Không tự giải quyết |
+| Mechanism | Primary effect | Does not solve by itself |
 | --- | --- | --- |
-| `session.clearCache()` | Xóa local cache của session | Cache cấp hai, snapshot DB, replication lag |
-| `useCache = false` trên select | Không dùng cache cấp hai cho query đó theo cơ chế MyBatis | Local cache của session vẫn là cơ chế riêng |
-| `localCacheScope = STATEMENT` | Thu hẹp thời gian giữ local cache qua các statement | Cache cấp hai và nhất quán transaction |
-| Tắt `cacheEnabled` | Tắt cơ chế cache cấp hai tương ứng của cấu hình | Không đồng nghĩa không còn local cache |
-| Commit | Kết thúc giao dịch hiện tại theo cơ chế quản lý | Không là cách thay thế cho chính sách cache đúng |
+| `session.clearCache()` | Clears the session's local cache | Second-level cache, DB snapshot, replication lag |
+| `useCache = false` on select | Skips second-level cache for that query per MyBatis rules | Session local cache remains a separate mechanism |
+| `localCacheScope = STATEMENT` | Narrows local cache retention across statements | Second-level cache and transaction consistency |
+| Disabling `cacheEnabled` | Disables the corresponding second-level cache config | Does not mean local cache is gone |
+| Commit | Ends current transaction per management mechanism | Not a substitute for a proper caching policy |
 
-Khi cần kiểm tra một SELECT có thực sự xuống cơ sở dữ liệu, phải xem cả local cache lẫn cache cấp hai. Xóa một lớp rồi vẫn đọc từ lớp khác có thể làm việc chẩn đoán sai hướng.
+When checking whether a SELECT actually hits the database, inspect both local cache and second-level cache. Clearing one layer and still reading from the other can misdirect diagnosis.
 
-Không nên tắt mọi cache toàn hệ thống trước khi biết đường đọc nào đang trả dữ liệu cũ. Xác định scope rồi áp dụng thay đổi phù hợp với hợp đồng nhất quán của truy vấn.
+Avoid disabling all caches system-wide before knowing which read path is serving stale data. Identify the scope and apply changes matching the query's consistency contract.
 
-## 9. Batch: đã gọi mapper chưa chắc SQL đã chạy
+## 9. Batch: calling a mapper does not mean SQL has run
 
-Với `ExecutorType.BATCH`, lệnh cập nhật có thể còn nằm trong batch chờ thực thi:
+With `ExecutorType.BATCH`, an update statement may still sit in the batch waiting to execute:
 
 ```java
 try (SqlSession session = factory.openSession(
@@ -243,36 +243,36 @@ try (SqlSession session = factory.openSession(
 }
 ```
 
-`flushStatements()` đưa các lệnh chờ tới JDBC, không phải commit. Sau flush, câu đọc trên cùng transaction có thể thấy thay đổi chưa commit của mình.
+`flushStatements()` sends pending statements to JDBC, not commit. After flushing, a read in the same transaction can see its own uncommitted changes.
 
-Một truy vấn thực sự đi xuống `BatchExecutor` cũng có cơ chế flush batch trước khi truy vấn. Tuy vậy, nếu mục đích là kiểm soát chính thời điểm gửi batch và quan sát lỗi, nên dùng flush tường minh thay vì dùng một SELECT không liên quan chỉ để ép thực thi.
+A query actually reaching `BatchExecutor` also flushes the batch prior to querying. Still, if the goal is to control the exact timing of batch submission and observe errors, use explicit flush rather than relying on an unrelated SELECT just to force execution.
 
-Không dùng giá trị `int` trả ngay từ `updatePrice` trong batch như số dòng đã thực thi cuối cùng. Phải đọc kết quả batch theo hợp đồng phù hợp. Nếu cần khóa sinh tự động để đọc lại bản ghi insert, thời điểm khóa được gán cũng cần được kiểm tra cùng cơ chế flush và driver.
+Do not use the `int` returned immediately by `updatePrice` in batch mode as the final executed row count. Read batch results per the appropriate contract. If generated keys are needed to re-read an inserted record, verify key-assignment timing alongside flush behavior and the driver.
 
-## 10. Đọc qua một session mới không phải “làm mới cùng giao dịch”
+## 10. Reading via a new session is not "refreshing the same transaction"
 
-Mẫu sau không bảo đảm đọc thay đổi chưa commit của session ghi:
+The following pattern does not guarantee reading uncommitted changes of the writing session:
 
 ```text
-Session A: UPDATE, chưa commit
-Session B: SELECT lại cùng mã
+Session A: UPDATE, uncommitted
+Session B: SELECT same ID again
 ```
 
-A và B có thể có connection/transaction độc lập. B không tự có quyền quan sát dữ liệu chưa commit của A ở các mức không cho dirty read; nó có thể đọc dữ liệu cũ hoặc chờ khóa.
+A and B may have independent connections/transactions. B does not automatically have visibility into A's uncommitted data at levels disallowing dirty reads; it may read stale data or block on locks.
 
-Tương tự, một method đọc dùng `REQUIRES_NEW` trong Spring tạo ranh giới transaction khác với transaction ngoài đang ghi. Nó không phải một nút “refresh” để thấy phần ghi chưa commit của transaction ngoài, và có thể làm việc đọc chờ chính khóa đang được giao dịch ngoài giữ.
+Similarly, a read method using `REQUIRES_NEW` in Spring creates a transaction boundary distinct from the outer writing transaction. It is not a "refresh" button to see uncommitted writes of the outer transaction, and reading may wait on the very lock held by the outer transaction.
 
-Muốn đọc lại thay đổi để tiếp tục cùng nghiệp vụ, hãy giữ trong cùng phạm vi giao dịch thay vì mở một giao dịch mới chỉ để đọc.
+To re-read changes and continue the same business operation, stay within the same transaction scope instead of opening a new transaction just to read.
 
-## 11. Read replica và định tuyến đọc/ghi
+## 11. Read replicas and read/write routing
 
-Một số ứng dụng route lệnh ghi tới primary và lệnh đọc tới replica. Replica có thể chưa nhận được thay đổi mới hoặc không tham gia connection của transaction đang ghi.
+Some applications route writes to a primary and reads to a replica. The replica may not yet have received new changes or does not participate in the writing transaction's connection.
 
-Nếu một câu SELECT bị route sang replica trong luồng cần đọc chính phần vừa ghi, việc “cùng service method” không bảo đảm read-your-writes. Đường đọc cần tuân theo chính sách nhất quán và transaction binding của hệ thống, thường giữ trên nguồn dữ liệu đang thực hiện giao dịch đó.
+If a SELECT is routed to a replica in a flow needing to read what it just wrote, "same service method" does not guarantee read-your-writes. The read path must follow the system's consistency and transaction-binding policy, typically staying on the data source executing that transaction.
 
-Khi kiểm tra, đối chiếu data source và connection thực sự dùng bởi từng mapper call. Cấu hình tên method là “read” hoặc một annotation tùy chỉnh không tự làm dữ liệu mới có mặt trên nguồn đọc khác.
+When inspecting, cross-check the actual data source and connection used by each mapper call. Naming a method "read" or adding a custom annotation does not automatically make new data present on another read source.
 
-## 12. Spring: đọc lại trong cùng transaction của service
+## 12. Spring: re-reading inside the same service transaction
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -287,52 +287,52 @@ public ProductPrice changePrice(long id, BigDecimal newPrice) {
 }
 ```
 
-Đoạn method giả định mapper được inject, transaction manager và `SqlSessionFactory` dùng data source phù hợp, và lời gọi đi qua proxy transaction có hiệu lực.
+This method assumes the mapper is injected, the transaction manager and `SqlSessionFactory` use the appropriate data source, and the call passes through an active transaction proxy.
 
-Câu đọc trong thân method diễn ra trước khi transaction được hoàn tất bởi lớp tích hợp. Không tự `openSession(true)` hoặc mở JDBC connection khác để thực hiện phần đọc đó.
+The read inside the method body occurs before the transaction is completed by the integration layer. Do not manually call `openSession(true)` or open another JDBC connection to perform that read.
 
-Nếu gọi bất đồng bộ, transaction của luồng hiện tại không tự chuyển sang worker. Nếu method bị gọi nội bộ không qua cơ chế proxy cần thiết, annotation có thể không tạo ranh giới như mong đợi. Chẩn đoán phải dựa vào transaction thực tế, không chỉ sự hiện diện của annotation.
+If called asynchronously, the current thread's transaction does not automatically transfer to the worker. If the method is invoked internally without passing through the required proxy mechanism, the annotation may not create the expected boundary. Diagnosis must rely on the actual transaction, not merely the presence of an annotation.
 
-## 13. Giá trị đọc lại có thể khác đầu vào vì cơ sở dữ liệu
+## 13. Re-read values can differ from input because of the database
 
-Đọc lại hữu ích khi cần dữ liệu do cơ sở dữ liệu quyết định, chẳng hạn:
+Re-reading is useful when you need database-determined values, such as:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Insert có khóa sinh tự động | Khóa đã được gán đúng trước khi truy vấn theo khóa |
-| Cột có default | Default được áp dụng theo việc bỏ cột hay truyền null |
-| Giá có scale cố định | Giá trị sau khi lưu có thể được chuẩn hóa hoặc làm tròn |
-| Trigger cập nhật dữ liệu liên quan | Kết quả tùy trigger và thời điểm tác động của cơ sở dữ liệu |
-| Cột tính toán | Kết quả phải được SELECT trong projection phù hợp |
+| Insert with auto-generated key | Key is properly assigned before querying by key |
+| Column with default | Default is applied depending on omitting the column vs passing null |
+| Price with fixed scale | Saved value may be normalized or rounded |
+| Trigger updating related data | Result depends on the trigger and database execution timing |
+| Computed column | Result must be selected in an appropriate projection |
 
-Không tìm thấy một giá trị như mong đợi luôn là vấn đề isolation. Có thể câu insert đã truyền null thay vì bỏ cột để dùng default, query thiếu cột, alias sai hoặc mô hình không ánh xạ thuộc tính đó.
+Not seeing an expected value is not always an isolation issue. The insert might have passed null instead of omitting the column to use default, the query might miss a column, have a wrong alias, or the model might not map that property.
 
-Một bản ghi đã đọc lại trước commit vẫn chưa có nghĩa giao dịch chắc chắn sẽ commit thành công. Nếu nghiệp vụ tiếp tục thất bại, giá trị đã nhìn thấy trong bộ nhớ có thể mô tả một trạng thái cuối cùng bị rollback.
+A record re-read before commit still does not mean the transaction is guaranteed to commit successfully. If the business operation subsequently fails, the value observed in memory may describe a final state that was rolled back.
 
-## 14. Kiểm thử tự đọc và quan sát từ bên ngoài
+## 14. Testing self-reads and external observation
 
-Một bộ kiểm thử tích hợp nên dùng dữ liệu gốc đã được chuẩn bị rõ ràng và các session có phạm vi riêng:
+An integration test suite should use clearly prepared baseline data and properly scoped sessions:
 
-1. A đọc giá cũ, A update, A đọc lại trước commit: xác nhận giá mới trên cùng transaction.
-2. A rollback, một session mới đọc: xác nhận giá đã lưu vẫn là giá cũ.
-3. A update rồi commit, một transaction mới đọc với đường cache/nguồn dữ liệu được kiểm soát: xác nhận giá đã commit.
-4. Ghi bằng mapper sau khi đã có local cache: xác nhận không nhận lại snapshot cũ từ trước update.
-5. Nếu có nhiều namespace/cache, kiểm tra đường ghi invalidation đúng đường đọc yêu cầu.
-6. Nếu dùng batch, kiểm tra thời điểm flush và kết quả đọc sau flush trước commit.
-7. Nếu có routing hoặc replica, kiểm tra chính sách read-your-writes thực tế.
+1. A reads old price, A updates, A re-reads before commit: verify new price within the same transaction.
+2. A rolls back, a new session reads: verify stored price is still the old price.
+3. A updates then commits, a new transaction reads with controlled cache/data-source paths: verify committed price.
+4. Write via mapper after local cache is populated: verify no stale pre-update snapshot is returned.
+5. If multiple namespaces/caches exist, verify the write path invalidates the required read path.
+6. If using batch, verify flush timing and read results after flush before commit.
+7. If routing or replicas exist, verify actual read-your-writes policy.
 
-Khi muốn quan sát hành vi cơ sở dữ liệu, phải bảo đảm query không chỉ được đáp ứng bởi cache MyBatis. Đồng thời, khi so sánh hai session độc lập, kiểm soát isolation và thời điểm bắt đầu transaction để không nhầm snapshot cũ với lỗi không đọc được phần vừa ghi của chính mình.
+When observing database behavior, ensure queries are not served solely by MyBatis cache. Likewise, when comparing two independent sessions, control isolation and transaction start timing so an old snapshot is not mistaken for a failure to read one's own writes.
 
-## 15. Chẩn đoán khi đọc lại vẫn thấy giá trị cũ
+## 15. Diagnosing when re-reading still returns old values
 
-| Câu hỏi | Hướng kiểm tra |
+| Question | Direction to check |
 | --- | --- |
-| Câu ghi đã thực thi chưa? | Batch đang chờ, số dòng tác động hoặc lỗi bị nuốt |
-| Ghi đúng bản ghi chưa? | Khóa, điều kiện tenant, điều kiện phiên bản |
-| Đọc cùng transaction/connection chưa? | Session mới, `REQUIRES_NEW`, async hoặc data source khác |
-| SELECT có xuống cơ sở dữ liệu không? | Local cache, cache cấp hai, namespace chia tách |
-| Có route sang replica không? | Connection thực tế và chính sách định tuyến |
-| Đang xem object nào? | Snapshot cũ đã giữ trong biến hay kết quả đọc lại mới |
-| Dữ liệu bị biến đổi khi lưu không? | Scale, default, trigger, projection và TypeHandler |
+| Has the write statement executed? | Pending batch, affected row count, or swallowed errors |
+| Did it write the right record? | Keys, tenant conditions, version conditions |
+| Are read and write in the same transaction/connection? | New session, `REQUIRES_NEW`, async, or different data source |
+| Did SELECT hit the database? | Local cache, second-level cache, split namespaces |
+| Was it routed to a replica? | Actual connection and routing policy |
+| Which object is being inspected? | Old snapshot held in a variable vs newly re-read result |
+| Was data transformed on save? | Scale, default, trigger, projection, and TypeHandler |
 
-Giữ câu ghi và câu đọc trong cùng ranh giới cần thiết, kiểm soát thời điểm thực thi và phân biệt từng lớp cache. Khi đó, đọc dữ liệu vừa ghi trước commit là một thao tác bình thường của giao dịch, không phải lý do để kết thúc giao dịch sớm.
+Keep writes and reads within the required boundary, control execution timing, and distinguish each cache layer. Then reading newly written data before commit is a normal transactional operation, not a reason to end a transaction early.

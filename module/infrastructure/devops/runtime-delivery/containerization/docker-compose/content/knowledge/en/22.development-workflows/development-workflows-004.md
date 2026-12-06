@@ -1,155 +1,155 @@
-# Thiết kế hành động đồng bộ, khởi động lại hoặc build lại khi tệp thay đổi
+# Designing Sync, Restart, or Rebuild Actions on File Changes
 
-## 1. Bài toán: sửa một tệp thì Compose nên làm gì?
+## 1. The Problem: What Should Compose Do When a File Changes?
 
-Trong một stack phát triển dùng Docker Compose, cùng một thao tác **lưu tệp trên máy host** có thể đòi hỏi những hành động khác nhau:
+In a development stack using Docker Compose, the exact same **save file on host** action can demand very different responses:
 
-- Sửa một file văn bản mà ứng dụng **đọc lại trên mỗi request**: chỉ cần **đồng bộ file** vào container.
-- Sửa một file cấu hình mà ứng dụng **chỉ nạp lúc khởi động**: phải đưa nội dung mới vào container **và khởi động lại tiến trình**.
-- Sửa file vốn đã **bind mount** và chỉ được đọc ở startup: file đã hiện diện trong container; chỉ cần **restart** để nạp lại.
-- Sửa Dockerfile, thư viện hoặc các gói phụ thuộc được cài vào image: thường phải **rebuild image và recreate container**.
+- Editing a text file that the app **re-reads on every request**: you only need to **sync the file** into the container.
+- Editing a config file that the app **loads only at startup**: you must push the new content into the container **and restart the process**.
+- Editing a file that is already **bind-mounted** and read only at startup: the file is already visible inside the container; you only need to **restart** to reload it.
+- Editing a Dockerfile, libraries, or packages installed in the image: you usually need to **rebuild the image and recreate the container**.
 
-Nếu dùng một hành động cho tất cả, vòng lặp phát triển có thể quá chậm, hoặc nguy hiểm hơn là **tưởng code/config đã cập nhật nhưng container đang chạy vẫn dùng phiên bản cũ**.
+Using a single action for everything can make your development loop far too slow—or worse, leave you **thinking code/config updated while the running container still executes the old version**.
 
-Ví dụ với API Python:
+Example with a Python API:
 
 ```text
-content/message.txt   -> dữ liệu đọc lại mỗi HTTP request -> sync
-config/banner.txt     -> giá trị đọc một lần khi Python start -> sync+restart
-runtime/boot.txt      -> bind mount, đọc một lần khi start -> restart
-Dockerfile            -> ENV và các lớp image thay đổi -> rebuild
-app.py                -> mã Python được nạp vào tiến trình -> rebuild (theo thiết kế lab)
+content/message.txt   -> data re-read on every HTTP request -> sync
+config/banner.txt     -> value read once when Python starts -> sync+restart
+runtime/boot.txt      -> bind-mounted, read once at startup -> restart
+Dockerfile            -> ENV and image layers change -> rebuild
+app.py                -> Python code loaded into process -> rebuild (per lab design)
 ```
 
-Bài **“Thiết kế hành động đồng bộ, khởi động lại hoặc build lại khi tệp thay đổi”** thuộc chương **Quy trình phát triển** của module **DEVOPS_DOCKER_COMPOSE**. Bên cạnh khai báo service, network, volume, biến môi trường, healthcheck và phụ thuộc, mục tiêu là thiết kế một **development feedback loop nhanh, đúng và có thể tái tạo** bằng Compose Develop/Watch.
+**"Designing Sync, Restart, or Rebuild Actions on File Changes"** belongs to the **Development Workflows** chapter of module **DEVOPS_DOCKER_COMPOSE**. Alongside declaring services, networks, volumes, environment variables, healthchecks, and dependencies, the goal is designing a **fast, accurate, and reproducible development feedback loop** using Compose Develop/Watch.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt các hành động `sync`, `restart`, `sync+restart` và `rebuild` theo vòng đời của tệp và ứng dụng.
-2. Dùng `develop.watch` với `docker compose watch` hoặc `docker compose up --watch` ở phiên bản hỗ trợ.
-3. Lựa chọn `path`, `target` và `ignore` để theo dõi đúng phạm vi, tránh file rác gây cập nhật liên tục.
-4. Hiểu giới hạn của bind mount, writable layer, volume bền vững, quyền người dùng và rebuild.
-5. Tự chạy một lab có bốn phép thử và xác minh bằng HTTP response, container ID, healthcheck, log.
-6. Biết chuyển từ workflow phát triển sang build/test/deploy có kiểm soát; không dùng Watch làm cơ chế phát hành production.
+1. Distinguish `sync`, `restart`, `sync+restart`, and `rebuild` actions based on file and application lifecycles.
+2. Use `develop.watch` with `docker compose watch` or `docker compose up --watch` on supported versions.
+3. Choose `path`, `target`, and `ignore` to watch the right scope and avoid junk files triggering continuous updates.
+4. Understand the boundaries of bind mounts, writable layers, persistent volumes, user permissions, and rebuilds.
+5. Run a lab with four verification experiments and validate via HTTP responses, container IDs, healthchecks, and logs.
+6. Transition from a development workflow to controlled build/test/deploy pipelines; never use Watch as a production release mechanism.
 
-> **Phạm vi:** Ví dụ sử dụng Docker Compose V2 và Linux container. Các hành động Watch phát triển theo phiên bản Compose, vì vậy hãy kiểm tra `docker compose version` và `docker compose watch --help` trên máy thực tế. Không áp dụng nguyên xi lab phát triển cho production.
+> **Scope:** Examples use Docker Compose V2 and Linux containers. Watch actions evolve across Compose releases, so verify `docker compose version` and `docker compose watch --help` on your actual machine. Never apply the development lab directly to production.
 
-## 2. Phân biệt bốn hành động trước khi viết YAML
+## 2. Distinguishing the Four Actions Before Writing YAML
 
-| Hành động | File mới đi vào container bằng cách nào? | Tiến trình ứng dụng có khởi động lại? | Image có build lại? | Dùng khi nào? |
+| Action | How Does the New File Enter the Container? | Does the App Process Restart? | Does the Image Rebuild? | When to Use? |
 | --- | --- | --- | --- | --- |
-| `sync` | Compose đồng bộ tệp từ host tới `target` | **Không** do hành động này | **Không** | Hot reload, static content, code được watcher của runtime nạp lại |
-| `restart` | **Không đồng bộ**; cần file đã hiện diện qua bind mount hoặc cơ chế khác | **Có** | **Không** | Cấu hình trên bind mount chỉ được đọc lúc process start |
-| `sync+restart` | Đồng bộ nội dung vào container rồi restart | **Có** | **Không** | Config/script nằm trong filesystem container, ứng dụng chỉ nạp lúc startup |
-| `rebuild` | Build image mới từ build context; Compose cập nhật/tạo lại service container | **Có** thông qua vòng đời container mới | **Có** | Dockerfile, dependency manifest/lockfile, artifact cần build |
+| `sync` | Compose syncs file from host to `target` | **No** from this action | **No** | Hot reload, static content, code reloaded by runtime watcher |
+| `restart` | **Does not sync**; requires file already present via bind mount or other mechanism | **Yes** | **No** | Config on a bind mount read only at process start |
+| `sync+restart` | Syncs content into container, then restarts | **Yes** | **No** | Config/scripts in container filesystem loaded only at startup |
+| `rebuild` | Builds new image from build context; Compose updates/recreates service container | **Yes**, via new container lifecycle | **Yes** | Dockerfile, dependency manifests/lockfiles, build artifacts |
 
-### 2.1. `sync` nhanh nhưng cần ứng dụng có khả năng thấy thay đổi
+### 2.1. `sync` Is Fast, Provided the App Can Detect Changes
 
-Compose Watch không tự tạo “hot reload” cho mọi chương trình. Nó chỉ đưa file mới tới đường dẫn container theo quy tắc đồng bộ. **Ai dùng file và dùng lúc nào** là trách nhiệm của ứng dụng.
+Compose Watch does not magically create "hot reload" for every program. It only delivers the updated file to the container path per sync rules. **Who uses the file and when** is the application's responsibility.
 
-Ví dụ:
+Examples:
 
-- Web server đọc file HTML từ filesystem ở mỗi request: sync đủ để response mới xuất hiện.
-- Python process import module lúc startup, không có autoreloader: sync file `.py` không khiến code đã import tự chạy lại.
-- Node dev server có HMR/file watcher đúng cách: sync source có thể kích hoạt reload mà không cần restart container.
+- A web server reading HTML files from disk on every request: syncing alone produces the new response.
+- A Python process importing modules at startup with no autoreloader: syncing a `.py` file does not re-execute already imported code.
+- A Node dev server with properly configured HMR/file watching: syncing source triggers reload without restarting the container.
 
-Vì vậy lựa chọn `sync` không chỉ dựa vào phần mở rộng `.py`, `.js` hoặc `.html`; hãy xem **cơ chế nạp lại thật của tiến trình**.
+Therefore, choosing `sync` shouldn't rely solely on `.py`, `.js`, or `.html` extensions; look at **the process's actual reload mechanism**.
 
-### 2.2. `restart` không thay nội dung image hay biến runtime đã cấp
+### 2.2. `restart` Does Not Change Image Contents or Injected Runtime Variables
 
-Restart container **không build image mới** và không tự sao chép một file chỉ có trên host nếu file ấy chưa được mount/sync. Nó cũng không tạo lại container với giá trị `environment`/`ports` mới trong cấu hình Compose.
+Restarting a container **does not build a new image** and does not copy a host-only file unless it is already mounted or synced. Nor does it recreate the container with updated `environment`/`ports` values from Compose config.
 
-Ví dụ cấu hình runtime được **bind mount** đến container và app chỉ đọc khi start: bạn thay file host, restart sẽ khiến app đọc lại. Nhưng nếu chỉ sửa Dockerfile `ENV FEATURE=v2` rồi restart, tiến trình vẫn chạy với **image/container configuration đã tạo**. Cần build/recreate phù hợp.
+For instance, when runtime config is **bind-mounted** into the container and read only at startup: editing the host file followed by restart makes the app re-read it. However, editing `ENV FEATURE=v2` in the Dockerfile and then restarting keeps the process running with the **previously created image/container configuration**. You need an appropriate build/recreate.
 
-### 2.3. `sync+restart` khác `restart` ở bước chuyển file
+### 2.3. `sync+restart` Differs from `restart` by Transferring the File
 
-Giả sử `./config/app.ini` **không bind mount** vào container và hiện chỉ tồn tại bản copy lúc build. Nếu Watch chỉ `restart` khi bạn sửa file host, container không tự nhận bản config mới. Ngược lại `sync+restart` có hai bước:
+Suppose `./config/app.ini` is **not bind-mounted** into the container and exists only as a build-time copy. If Watch only runs `restart` when you edit the host file, the container won't receive the new config. By contrast, `sync+restart` takes two steps:
 
 ```text
-Host config thay đổi
+Host config changes
         |
         v
-Compose đồng bộ sang /app/config trong container
+Compose syncs to /app/config in container
         |
         v
-Restart tiến trình/container hiện có
+Restart existing process/container
         |
         v
-Ứng dụng đọc bản config mới lúc startup
+Application reads new config at startup
 ```
 
-Khác biệt này rất quan trọng với ứng dụng dùng startup-only configuration.
+This distinction is critical for applications using startup-only configuration.
 
-### 2.4. `rebuild` phù hợp khi lớp image phải thay đổi
+### 2.4. `rebuild` Fits When Image Layers Must Change
 
-Nếu bạn thay `requirements.txt` và Dockerfile có `RUN pip install ...`, chỉ sync `requirements.txt` không cài lại thư viện. Tương tự với `package-lock.json` hoặc các dependency tạo native binary. Cần build image lại và cập nhật container từ image mới.
+If you update `requirements.txt` and the Dockerfile runs `RUN pip install ...`, simply syncing `requirements.txt` will not reinstall libraries. The same goes for `package-lock.json` or dependencies compiling native binaries. You need to rebuild the image and update the container from the new image.
 
-Rebuild có thể mất thời gian, nhưng đưa thay đổi dependency vào **artifact image có thể tái tạo**. Với code cần compile/bundle ở build time, rebuild có thể cần thiết ngay cả khi source file rất nhỏ.
+Rebuilding takes time, but captures dependency changes inside a **reproducible image artifact**. For code compiled or bundled at build time, rebuilds can be necessary even for tiny source edits.
 
-**Nguyên tắc chọn hành động:** Hỏi “thay đổi có cần *chuyển file*, *nạp lại process* hay *thay artifact image*?” rồi chọn hành động nhỏ nhất **vẫn đủ đúng**.
+**Rule for choosing an action:** Ask "does this change need *file transfer*, *process reload*, or *an image artifact change*?" and pick the smallest action that **remains correct**.
 
-## 3. Compose Develop/Watch hoạt động ở đâu trong vòng đời?
+## 3. Where Does Compose Develop/Watch Fit in the Lifecycle?
 
-Từ góc nhìn phát triển:
+From a development perspective:
 
 ```mermaid
 flowchart TD
-    F["Developer lưu file trên host"] --> D{"Loại thay đổi?"}
-    D -->|Dữ liệu được đọc động| S["sync vào container"]
-    D -->|Config đã bind mount| R["restart process/container"]
-    D -->|Config chỉ có trong container| SR["sync+restart"]
-    D -->|Dockerfile/dependency/build artifact| B["rebuild image + recreate"]
-    S --> V["Kiểm tra response/log"]
+    F["Developer saves file on host"] --> D{"Type of change?"}
+    D -->|Dynamically read data| S["sync into container"]
+    D -->|Bind-mounted config| R["restart process/container"]
+    D -->|Container-only config| SR["sync+restart"]
+    D -->|Dockerfile/dependencies/build artifacts| B["rebuild image + recreate"]
+    S --> V["Check response/logs"]
     R --> V
     SR --> V
     B --> V
-    V --> C{"Đúng hành vi mong đợi?"}
-    C -->|Chưa| X["Inspect watch output, path, user, image, mount"]
-    C -->|Đúng| E["Tiếp tục phát triển/test"]
+    V --> C{"Expected behavior?"}
+    C -->|Not yet| X["Inspect watch output, path, user, image, mounts"]
+    C -->|Yes| E["Continue developing/testing"]
 ```
 
-Hai lệnh thường gặp:
+Two common commands:
 
 ```bash
-# Khi đã có một stack, chạy vòng theo dõi tệp (foreground)
+# When a stack already exists, run the file-watching loop (foreground)
 docker compose watch
 
-# Khởi động service và theo dõi thay đổi trong cùng workflow
+# Start services and watch changes in one workflow
 docker compose up --watch
 ```
 
-Chúng phụ thuộc vào `develop.watch` trong mô hình Compose và yêu cầu phiên bản Compose tương thích. Lệnh watch là một **quá trình cần duy trì hoạt động**; nếu terminal Watch bị dừng, thay đổi tệp sau đó không còn được Compose tự xử lý.
+Both depend on `develop.watch` in the Compose model and require a compatible Compose version. Watch is a **process that must remain running**; if the Watch terminal exits, subsequent file changes are no longer handled automatically by Compose.
 
-### 3.1. `docker compose up -d` một mình không bật file watcher
+### 3.1. `docker compose up -d` Alone Does Not Start a File Watcher
 
-Khai báo `develop.watch` **không có nghĩa mọi lệnh `up -d` từ đó đều tự theo dõi file vĩnh viễn**. Bạn cần dùng đúng cách khởi chạy Watch, ví dụ giữ `docker compose watch` chạy trong terminal riêng hoặc dùng chế độ `up --watch` được hỗ trợ.
+Declaring `develop.watch` **does not mean every `up -d` automatically watches files forever**. You must invoke Watch explicitly, such as keeping `docker compose watch` running in a dedicated terminal or using `up --watch` where supported.
 
-Trong lab, chúng ta sẽ:
+In the lab, we will:
 
-1. `build` và `up -d` để có stack sẵn sàng.
-2. Mở **terminal thứ nhất** chạy `docker compose watch`, giữ phiên đó hoạt động.
-3. Ở **terminal thứ hai** sửa file host và gọi HTTP để kiểm tra.
+1. `build` and `up -d` to get a ready stack.
+2. Open **Terminal A** running `docker compose watch` and keep that session active.
+3. In **Terminal B**, edit host files and make HTTP requests to verify.
 
-Cách này tách việc quan sát logs/events của Watch khỏi lệnh thao tác với filesystem.
+This separates observing Watch logs/events from commands manipulating the filesystem.
 
-### 3.2. Đồng bộ khác bind mount
+### 3.2. Syncing Differs from Bind Mounting
 
-**Bind mount** trình bày thư mục/file host trực tiếp ở một đường dẫn container theo cơ chế mount. **Watch sync** chủ động chuyển file thay đổi từ host sang filesystem container.
+A **bind mount** exposes a host file/directory directly at a container path via mounting. **Watch sync** actively transfers changed files from the host to the container filesystem.
 
-| Tiêu chí | Bind mount | Compose Watch `sync` |
-| --- | --- | --- |
-| Cơ chế | Mount source host vào container | Theo dõi host path rồi copy/sync thay đổi |
-| Ghi từ container trở lại source host | Có thể xảy ra nếu mount RW và quyền cho phép | Không phải đồng bộ hai chiều kiểu filesystem shared |
-| Hỗ trợ thay đổi sau khi save | File host nhìn thấy qua mount | Watch phải đang chạy, phải theo dõi đúng path |
-| Có tự restart app? | Không | `sync` đơn thuần **không** |
-| Vòng đời khi recreate | Bind mount được gắn lại nếu Compose còn khai báo | Dữ liệu chỉ sync vào writable layer có thể mất khi recreate; cần build/initial sync phù hợp |
-| Rủi ro | Mount che file image; RW có thể sửa host | Quyền target, bỏ sót file, file cũ khi watcher dừng |
+| Criterion | Bind Mount | Compose Watch `sync` |
+|---|---|---|
+| Mechanism | Mounts host source into container | Watches host path and copies/syncs changes |
+| Container writes back to host source | Possible if RW mount and permissions allow | Not bidirectional shared-filesystem syncing |
+| Updates after save | Host file visible through mount | Watch must be running and watching the right path |
+| Auto-restarts app? | No | Pure `sync` does **not** |
+| Lifecycle on recreate | Bind mount reattaches if still declared in Compose | Files synced only into writable layer can be lost on recreate; needs proper build/initial sync |
+| Risks | Mount shadows image files; RW can modify host | Target permissions, missed files, stale files when watcher stops |
 
-Không nên đồng thời **bind mount RW và Watch sync chính cùng một directory target** mà không có lý do rõ ràng: hai cơ chế có thể chồng lấn, làm khó xác định nguồn dữ liệu thật. Bài lab chỉ dùng bind mount cho một directory riêng, còn hai directory khác do Watch sync.
+Do not simultaneously **RW bind-mount and Watch `sync` the exact same target directory** without a clear reason: the two mechanisms overlap and make the true data source hard to reason about. The lab uses a bind mount only for one separate directory while Watch syncs the other two.
 
-## 4. Cú pháp `develop.watch` và vai trò các trường
+## 4. `develop.watch` Syntax and Field Roles
 
-Ví dụ khung:
+Skeleton example:
 
 ```yaml
 services:
@@ -175,19 +175,19 @@ services:
           path: ./Dockerfile
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `develop.watch` là danh sách quy tắc; mỗi quy tắc xác định **nguồn thay đổi** và **hành động cần làm**.
-- `action` là `sync`, `sync+restart`, `restart` hoặc `rebuild`; một số bản Compose hiện đại còn có hành động khác như `sync+exec`, nhưng không cần cho lab này.
-- `path` trỏ tới file hoặc directory **ở host**, tương đối theo quy tắc Compose project/base path.
-- `target` là đường dẫn **trong container** cho những hành động đồng bộ; `restart`/`rebuild` không đồng bộ theo target.
-- `ignore` giúp bỏ qua những tệp không cần kích hoạt rule. Đối với rule có `path` là directory, pattern thường được hiểu tương đối với directory ấy theo cú pháp Watch được hỗ trợ.
+- `develop.watch` is a list of rules; each rule defines a **change source** and an **action to take**.
+- `action` is `sync`, `sync+restart`, `restart`, or `rebuild`; modern Compose releases also offer actions like `sync+exec`, which are not needed for this lab.
+- `path` points to a file or directory **on the host**, relative to Compose project/base path rules.
+- `target` is the path **inside the container** for sync actions; `restart`/`rebuild` do not sync to a target.
+- `ignore` skips files that shouldn't trigger the rule. When `path` is a directory, patterns are typically evaluated relative to that directory per supported Watch syntax.
 
-**Lưu ý quan trọng về phiên bản:** Không phải tất cả các Compose CLI cũ đều hiểu mọi hành động (`restart` hoặc `sync+restart`). Trước khi chạy, kiểm tra `docker compose version` và `docker compose config --quiet`. Nếu máy thiếu tính năng, **cập nhật Compose** hoặc tạm thực hiện thao tác thủ công tương đương; không đổi bừa `action` khiến hành vi khác mục tiêu.
+**Important version note:** Not all older Compose CLIs recognize every action (`restart` or `sync+restart`). Before running, check `docker compose version` and `docker compose config --quiet`. If your machine lacks a feature, **upgrade Compose** or manually perform the equivalent operation; do not randomly swap `action` to something with different semantics.
 
-### 4.1. `path` là đường dẫn host; `target` là đường dẫn container
+### 4.1. `path` Is a Host Path; `target` Is a Container Path
 
-Ví dụ:
+Example:
 
 ```yaml
 develop:
@@ -197,13 +197,13 @@ develop:
       target: /app/templates
 ```
 
-Khi một file `./templates/welcome.html` đổi, Watch sẽ cố đồng bộ file dưới `/app/templates` theo quan hệ đường dẫn tương ứng. Trong ứng dụng, mã đọc **`/app/templates/welcome.html`**, không đọc chuỗi `./templates` trên host.
+When `./templates/welcome.html` changes, Watch syncs the file beneath `/app/templates` preserving relative paths. Inside the application, code reads **`/app/templates/welcome.html`**, not the host's `./templates`.
 
-Từ container, `localhost` và hệ thống file cũng có ngữ cảnh riêng; đừng nhầm project directory của host với current working directory trong container.
+From inside the container, `localhost` and the filesystem have their own context; never confuse the host project directory with the container's current working directory.
 
-### 4.2. `ignore` chỉ nên bỏ qua những thứ không cần thiết
+### 4.2. `ignore` Should Exclude Only What Is Unnecessary
 
-Ví dụ:
+Example:
 
 ```yaml
 develop:
@@ -217,20 +217,20 @@ develop:
         - "*.log"
 ```
 
-Những file như cache Python, log, backup editor hoặc output build có thể thay đổi liên tục, tạo vòng lặp Watch và làm chậm máy. Tuy nhiên **đừng ignore những file cần thiết**; nếu file test fixture hay template thực sự được ứng dụng đọc, bỏ qua nó sẽ làm môi trường dev dùng dữ liệu cũ.
+Files like Python caches, logs, editor backups, or build outputs can change continuously, triggering Watch loops and slowing the machine. However, **do not ignore essential files**; if a test fixture or template is actually read by the app, ignoring it leaves the dev environment using stale data.
 
-`.dockerignore` kiểm soát **file gửi vào build context**, còn `develop.watch.ignore` thể hiện ý định **bỏ qua thay đổi khi theo dõi**. Những quy tắc có thể có tương tác theo Compose version, nhưng không nên cho rằng chúng luôn đồng nghĩa. Cần kiểm tra cả hai khi debug việc “file sửa rồi không thấy cập nhật”.
+`.dockerignore` controls **files sent to the build context**, whereas `develop.watch.ignore` expresses **changes to skip while watching**. Rules can interact depending on Compose version, so do not treat them as always identical. Check both when debugging "edited file isn't updating."
 
-### 4.3. Quyền ghi target và công cụ trong image
+### 4.3. Target Write Permissions and Tools Inside the Image
 
-Watch sync cần có khả năng thao tác filesystem tại `target`. Hãy lưu ý:
+Watch sync needs to manipulate the filesystem at `target`. Note:
 
-- Target directory nên tồn tại hoặc có khả năng được tạo theo cơ chế Watch đang dùng.
-- User thực tế của container phải có quyền ghi target khi cần sync.
-- Một số triển khai Compose Watch cần các tiện ích filesystem cơ bản trong image (ví dụ `stat`, `mkdir`, `rmdir`).
-- Với image chạy non-root, đặt ownership cho thư mục đích ở build time theo nguyên tắc tối thiểu.
+- The target directory should exist or be creatable by the active Watch mechanism.
+- The container's effective user must have write permission on `target` for syncing.
+- Some Compose Watch implementations require basic filesystem utilities inside the image (e.g., `stat`, `mkdir`, `rmdir`).
+- For images running as non-root, set ownership on target directories at build time following least privilege.
 
-Một mẫu Dockerfile cho non-root (chỉ minh họa cách cấp quyền):
+A non-root Dockerfile pattern (illustrating permission setup only):
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -241,23 +241,23 @@ RUN addgroup -S app && adduser -S app -G app \
 USER app
 ```
 
-Nếu file được `COPY` thêm sau bước `chown` với owner root, có thể cần `COPY --chown=app:app ...`. **Không sửa lỗi sync bằng cách `chmod -R 777` hoặc chạy root cho mọi dịch vụ production.**
+If additional files are copied via `COPY` after `chown` as root, you may need `COPY --chown=app:app ...`. **Never fix sync errors with `chmod -R 777` or by running all production services as root.**
 
-### 4.4. Tệp mới, xóa tệp và sự kiện filesystem
+### 4.4. New Files, Deletions, and Filesystem Events
 
-Một rule theo dõi directory có thể xử lý thêm/sửa/xóa file trong phạm vi của nó; cách vận chuyển event và thời điểm đồng bộ phụ thuộc Watch, filesystem host và Docker Desktop/Engine.
+A directory-watching rule can handle adding, editing, and deleting files within its scope; how events travel and sync timing depend on Watch, the host filesystem, and Docker Desktop/Engine.
 
-Nếu thay đổi không kích hoạt:
+If changes fail to trigger:
 
-1. Kiểm tra terminal Watch có còn chạy và có báo lỗi không.
-2. Kiểm tra file được sửa có nằm **trong `path`** và không bị `ignore` hay `.dockerignore` loại bỏ không.
-3. Kiểm tra build context, source path tương đối và Docker context.
-4. Kiểm tra quyền của target và mount nào đang che target.
-5. Đọc nội dung thực trong container; không chỉ dựa vào log “synced”.
+1. Check if the Watch terminal is still running and reporting any errors.
+2. Check if the edited file lies **inside `path`** and is not excluded by `ignore` or `.dockerignore`.
+3. Check the build context, relative source paths, and Docker context.
+4. Check `target` permissions and whether another mount shadows `target`.
+5. Read the actual content inside the container; do not rely solely on a "synced" log message.
 
-## 5. Lab end-to-end: Python HTTP app với bốn hành động
+## 5. End-to-End Lab: Python HTTP App with Four Actions
 
-Lab dùng Python standard library, **không cần cài thư viện**. Một HTTP request tới `http://127.0.0.1:8098/` trả về bốn dòng:
+This lab uses Python's standard library, requiring **no external library installs**. An HTTP request to `http://127.0.0.1:8098/` returns four lines:
 
 ```text
 content=hello-v1
@@ -266,28 +266,28 @@ boot=boot-v1
 image=build-v1
 ```
 
-Nguồn dữ liệu của chúng khác nhau:
+Their data sources differ:
 
-| Dòng response | Được nạp khi nào? | Nguồn trên host | Hành động Watch |
+| Response Line | When Loaded? | Host Source | Watch Action |
 | --- | --- | --- | --- |
-| `content` | Mỗi HTTP request | `content/message.txt` | `sync` |
-| `banner` | Một lần khi Python process start | `config/banner.txt` | `sync+restart` |
-| `boot` | Một lần khi Python process start | `runtime/boot.txt`, đã bind mount | `restart` |
-| `image` | Giá trị ENV đóng vào image qua Dockerfile | `Dockerfile` | `rebuild` |
+| `content` | Every HTTP request | `content/message.txt` | `sync` |
+| `banner` | Once when Python process starts | `config/banner.txt` | `sync+restart` |
+| `boot` | Once when Python process starts | `runtime/boot.txt`, bind-mounted | `restart` |
+| `image` | ENV value baked into image via Dockerfile | `Dockerfile` | `rebuild` |
 
-Chúng ta còn theo dõi `app.py` bằng `rebuild`: trong lab không có Python autoreloader, nên thay source Python phải đưa code mới vào image và chạy tiến trình mới.
+We also watch `app.py` with `rebuild`: the lab has no Python autoreloader, so modifying Python source must bake new code into the image and start a new process.
 
-### 5.1. Điều kiện và cấu trúc lab
+### 5.1. Prerequisites and Lab Layout
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine và Compose V2 tương thích các `develop.watch.action` sử dụng.
-- Có thể tải image `python:3.12-alpine`.
-- Có công cụ HTTP client trên host như `curl` hoặc `curl.exe` trên Windows.
-- Host port `127.0.0.1:8098` chưa được dùng bởi service khác.
-- Tạo một thư mục lab riêng, ví dụ `compose-watch-actions-lab/`; không trộn với project/secret thực.
+- Docker Engine and Compose V2 compatible with the used `develop.watch.action` values.
+- Ability to pull `python:3.12-alpine`.
+- An HTTP client on the host such as `curl` or `curl.exe` on Windows.
+- Host port `127.0.0.1:8098` free from other services.
+- Create a dedicated lab directory, e.g., `compose-watch-actions-lab/`; do not mix with real projects/secrets.
 
-Cây thư mục:
+Directory tree:
 
 ```text
 compose-watch-actions-lab/
@@ -303,7 +303,7 @@ compose-watch-actions-lab/
     └── boot.txt
 ```
 
-Tạo **ba thư mục** `content`, `config`, `runtime` và các file văn bản tương ứng. File văn bản chứa một dòng, không cần dấu nháy:
+Create **three directories** (`content`, `config`, `runtime`) and their text files. Each text file contains one line without quotes:
 
 ```text
 # content/message.txt
@@ -316,11 +316,11 @@ banner-v1
 boot-v1
 ```
 
-Ba phần trên minh họa **ba file riêng**; đừng đặt dòng `# content/message.txt` vào nội dung file. Chỉ sửa những file của thư mục lab, vì lệnh ghi đè file sẽ làm mất nội dung cũ nếu dùng nhầm project.
+These three blocks represent **three separate files**; do not put `# content/message.txt` lines inside the files. Edit only files inside the lab directory, as overwriting commands will erase old content if run in the wrong project.
 
-### 5.2. `app.py` — cố ý khác nhau giữa giá trị động và startup-only
+### 5.2. `app.py` — Intentionally Separating Dynamic vs. Startup-Only Values
 
-Tạo file `app.py`:
+Create `app.py`:
 
 ```python
 import os
@@ -332,7 +332,7 @@ def read_value(path: str) -> str:
     return Path(path).read_text(encoding="utf-8").strip()
 
 
-# Hai giá trị dưới đây chỉ được nạp một lần khi Python process start.
+# The two values below are loaded only once when the Python process starts.
 BANNER = read_value("/app/config/banner.txt")
 BOOT = read_value("/app/runtime/boot.txt")
 
@@ -343,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
 
-        # File này được đọc lại MỖI request, nên sync đủ để thay response.
+        # This file is re-read on EVERY request, so sync suffices to update the response.
         content = read_value("/app/content/message.txt")
         body = (
             f"content={content}\n"
@@ -367,15 +367,15 @@ print(
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Giải thích:
+Explanation:
 
-- `read_value("/app/content/message.txt")` nằm trong `do_GET`: mỗi HTTP request đọc file một lần. Vì vậy sync là đủ để response thay đổi.
-- `BANNER` và `BOOT` được tính **ngoài Handler, khi module Python được nạp**. Nếu file bên dưới đổi mà process không restart, hai biến trong bộ nhớ vẫn cũ.
-- `IMAGE_MARKER` là environment của container được nhận lúc container tạo/chạy. Nó không tự đổi khi một Dockerfile trên host bị sửa.
-- HTTP server bind `0.0.0.0:8000` trong container để Docker port mapping có thể truy cập.
-- Lab không xử lý bảo mật, giới hạn tài nguyên hay graceful shutdown đầy đủ; chỉ là ứng dụng minh họa việc nạp file.
+- `read_value("/app/content/message.txt")` runs inside `do_GET`: every HTTP request reads the file once. Thus syncing alone updates the response.
+- `BANNER` and `BOOT` are evaluated **outside `Handler`, at Python module load time**. If the underlying files change without a process restart, those in-memory variables remain stale.
+- `IMAGE_MARKER` is a container environment variable set at creation/startup. It does not change just because a host Dockerfile is edited.
+- The HTTP server binds `0.0.0.0:8000` inside the container so Docker port mapping can reach it.
+- The lab omits security hardening, resource limits, and full graceful shutdown; it exists purely to demonstrate file loading behavior.
 
-### 5.3. `Dockerfile` — đóng nguồn ứng dụng và marker vào image
+### 5.3. `Dockerfile` — Baking App Source and Marker into the Image
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -388,18 +388,18 @@ COPY app.py /app/app.py
 COPY content/ /app/content/
 COPY config/ /app/config/
 
-# Directory dành cho bind mount runtime; không bake dữ liệu runtime vào image.
+# Directory for runtime bind mount; do not bake runtime data into the image.
 RUN mkdir -p /app/runtime
 
 EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Lệnh `COPY` bảo đảm image ban đầu có `message.txt` và `banner.txt`. Điều này quan trọng: dữ liệu được sync khi phát triển **không nên là nguồn duy nhất** để build artifact có thể tái tạo. Khi `rebuild`, image sẽ nhận nội dung hiện tại từ build context.
+`COPY` ensures the initial image already has `message.txt` and `banner.txt`. This matters: data synced during development **should not be the sole source** for building reproducible artifacts. On `rebuild`, the image captures current contents from the build context.
 
-`ENV IMAGE_MARKER=build-v1` được đóng vào image. Trong bước rebuild, chúng ta sửa thành `build-v2` để thấy rõ image và container được cập nhật.
+`ENV IMAGE_MARKER=build-v1` is baked into the image. In the rebuild step, we update it to `build-v2` to clearly observe the image and container updating.
 
-### 5.4. `.dockerignore` — không đóng dữ liệu host không cần thiết vào image
+### 5.4. `.dockerignore` — Keep Unnecessary Host Data Out of the Image
 
 ```dockerignore
 .git/
@@ -413,11 +413,11 @@ runtime/
 secrets/
 ```
 
-Giải thích: thư mục `runtime` được bind mount khi chạy, nên **không cần** được gửi vào build context; không nên vô tình bake dữ liệu runtime hoặc secrets vào image.
+Explanation: the `runtime` directory is bind-mounted when running, so it **does not need** to be sent in the build context; never accidentally bake runtime data or secrets into an image.
 
-**Đừng bỏ `content/` hoặc `config/` khỏi build context** trong lab này, vì Dockerfile cần `COPY` hai thư mục để tạo image có nội dung sẵn có sau khi container được recreate.
+**Do not exclude `content/` or `config/` from the build context** in this lab, because the Dockerfile needs to `COPY` both directories so the image retains ready content when recreated.
 
-### 5.5. `compose.yaml` — bốn rule Watch trong một service
+### 5.5. `compose.yaml` — Four Watch Rules in One Service
 
 ```yaml
 services:
@@ -472,17 +472,17 @@ services:
           path: ./Dockerfile
 ```
 
-**Điểm cần quan sát trong Compose:**
+**Points to observe in Compose:**
 
-- Chỉ publish host port `8098` trên `127.0.0.1` cho máy phát triển. Cổng container của Python là `8000`.
-- Bind mount `./runtime` là **read-only**, source phải có sẵn vì `create_host_path: false`; nó tách biệt với `content`/`config` do Watch sync.
-- HTTP healthcheck chạy trong container, gọi `127.0.0.1:8000` của chính container; `up --wait` có thể dùng probe này để chờ ứng dụng chạy.
-- `develop.watch` mô tả hành động theo host file change; bản Compose thiếu support sẽ không chạy được đúng workflow.
-- Không có named volume vì lab không lưu dữ liệu nghiệp vụ. Với project thật, đặt database/upload vào volume riêng, không sync nhầm lên đó.
+- Host port `8098` is published only on `127.0.0.1` for the dev machine. Python's container port is `8000`.
+- Bind mount `./runtime` is **read-only**, and the source must exist because `create_host_path: false`; it stays isolated from `content`/`config` managed by Watch sync.
+- The HTTP healthcheck runs inside the container against the container's own `127.0.0.1:8000`; `up --wait` can use this probe to wait until the app is serving.
+- `develop.watch` declares actions for host file changes; Compose versions lacking support cannot execute the workflow properly.
+- There is no named volume because the lab stores no business data. In real projects, place databases/uploads in separate volumes and never sync into them by mistake.
 
-### 5.6. Preflight và khởi động ban đầu
+### 5.6. Preflight and Initial Startup
 
-Từ thư mục lab:
+From the lab directory:
 
 ```bash
 docker compose version
@@ -490,7 +490,7 @@ docker compose watch --help
 docker compose -p watch-actions-lab config --quiet
 docker compose -p watch-actions-lab config
 
-# Build image hiện tại, sau đó chạy web ở chế độ nền
+# Build current image, then run web in background
 docker compose -p watch-actions-lab build web
 docker compose -p watch-actions-lab up -d --no-build --wait web
 
@@ -498,9 +498,9 @@ docker compose -p watch-actions-lab ps
 curl -sS http://127.0.0.1:8098/
 ```
 
-Nếu Compose V2 trên máy không hỗ trợ `--wait`, dùng `up -d --no-build web` rồi quan sát `ps`, `logs` và thử HTTP đến khi sẵn sàng. Nếu `config` báo không hỗ trợ một hành động Watch, cần nâng cấp Compose trước khi thử đầy đủ; không được coi đó là lỗi code Python.
+If your Compose V2 lacks `--wait`, use `up -d --no-build web` and check `ps`, `logs`, and HTTP until ready. If `config` rejects a Watch action, upgrade Compose before attempting the full lab; do not treat it as a Python code bug.
 
-Kết quả HTTP đầu tiên dự kiến:
+Expected initial HTTP response:
 
 ```text
 content=hello-v1
@@ -509,30 +509,30 @@ boot=boot-v1
 image=build-v1
 ```
 
-Trên Windows PowerShell, `curl` có thể là alias của `Invoke-WebRequest`; sử dụng `curl.exe -sS http://127.0.0.1:8098/` để nhận output text theo cú pháp minh họa.
+In Windows PowerShell, `curl` may alias `Invoke-WebRequest`; use `curl.exe -sS http://127.0.0.1:8098/` to get plain text output matching the examples.
 
-### 5.7. Mở terminal Watch, không đóng giữa các bước
+### 5.7. Open a Watch Terminal and Keep It Running Between Steps
 
-Trong **terminal A**, tại đúng thư mục lab:
+In **Terminal A**, inside the exact lab directory:
 
 ```bash
 docker compose -p watch-actions-lab watch
 ```
 
-Giữ terminal A chạy để Compose theo dõi file. Trong **terminal B**, cũng tại thư mục lab, sửa file và kiểm tra HTTP. Nếu bạn dùng lệnh `docker compose up --watch` thay thế, không chạy hai watcher đồng thời trên cùng project nếu không có lý do rõ ràng.
+Leave Terminal A running so Compose watches files. In **Terminal B**, also in the lab directory, edit files and check HTTP. If you use `docker compose up --watch` instead, do not run two watchers concurrently on the same project without a clear reason.
 
-Sau mỗi lần sửa, nhìn output của terminal A để biết rule đã kích hoạt và xử lý thành công hay gặp lỗi permission/build. **Không suy đoán tác vụ đã chạy chỉ vì editor báo lưu file thành công.**
+After each edit, read Terminal A's output to see whether the rule fired and succeeded or hit permission/build errors. **Never assume an action ran just because your editor saved the file.**
 
-## 6. Phép thử A — `sync`: thay nội dung, tiến trình không restart
+## 6. Test A — `sync`: Update Content Without Restarting Process
 
-Mở `content/message.txt` và thay:
+Open `content/message.txt` and change:
 
 ```diff
 -hello-v1
 +hello-v2
 ```
 
-Lưu file trong terminal/editor B. Vì Watch có:
+Save the file in terminal/editor B. Because Watch has:
 
 ```yaml
 - action: sync
@@ -540,16 +540,16 @@ Lưu file trong terminal/editor B. Vì Watch có:
   target: /app/content
 ```
 
-Compose sẽ đồng bộ nội dung mới đến `/app/content/message.txt`. Python đọc file ở **mỗi request**, nên không cần restart.
+Compose syncs the new content to `/app/content/message.txt`. Python reads the file on **every request**, so no restart is needed.
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl -sS http://127.0.0.1:8098/
 docker compose -p watch-actions-lab exec -T web cat /app/content/message.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 content=hello-v2
@@ -558,31 +558,31 @@ boot=boot-v1
 image=build-v1
 ```
 
-Lấy container ID trước và sau để đối chiếu:
+Compare container IDs before and after:
 
 ```bash
 docker compose -p watch-actions-lab ps -q web
 ```
 
-Với `sync` đơn thuần, container ID dự kiến giữ nguyên; tiến trình Python không phải restart vì file chỉ là dữ liệu được đọc động.
+With pure `sync`, the container ID is expected to stay the same; the Python process did not have to restart because the file is dynamically read data.
 
-**Không suy rộng rằng `sync` luôn làm app cập nhật response.** Trong một ứng dụng khác, nếu file được cache trong memory, thì dù Watch báo sync thành công, response có thể vẫn cũ. Khi đó cần reload trong ứng dụng, `sync+restart` hoặc cơ chế HMR phù hợp.
+**Do not generalize that `sync` always updates app responses.** In another app, if the file is cached in memory, the response can stay stale even after Watch reports sync succeeded. That calls for in-app reloading, `sync+restart`, or a proper HMR mechanism.
 
-### 6.1. Nếu response chưa đổi
+### 6.1. If the Response Hasn't Changed
 
-Kiểm tra tuần tự:
+Check in order:
 
-1. Terminal A có log `sync` tương ứng và không báo lỗi?
-2. `cat /app/content/message.txt` đã là `hello-v2`?
-3. Ứng dụng đọc file này ở mỗi request, hay vẫn dùng cache/giá trị nạp lúc startup?
-4. Host có đang sửa đúng `content/message.txt` trong project mà Watch theo dõi?
-5. Đường dẫn có bị mount khác che mất hoặc file bị `ignore` không?
+1. Does Terminal A show the corresponding `sync` log with no errors?
+2. Does `cat /app/content/message.txt` return `hello-v2`?
+3. Does the app read this file per request, or use a cached/startup-loaded value?
+4. Did the host edit the exact `content/message.txt` inside the project being watched?
+5. Is another mount shadowing the path or is the file excluded by `ignore`?
 
-Đừng vội `docker compose build`: nếu file đã được sync nhưng app cache trong process, rebuild có thể làm response đổi nhưng che khuất việc bạn chọn sai hành động.
+Do not rush to `docker compose build`: if the file already synced while the app caches it in memory, rebuilding might change the response while hiding that you chose the wrong Watch action.
 
-## 7. Phép thử B — `sync+restart`: cập nhật config đọc lúc startup
+## 7. Test B — `sync+restart`: Update Startup-Only Config
 
-Mở `config/banner.txt`, đổi:
+Open `config/banner.txt`, change:
 
 ```diff
 -banner-v1
@@ -597,13 +597,13 @@ Rule:
   target: /app/config
 ```
 
-Khi watcher xử lý file:
+When the watcher handles the file:
 
-1. Đồng bộ `banner-v2` đến `/app/config/banner.txt` trong container.
-2. Restart service container/tiến trình để Python chạy lại `app.py`.
-3. Khi Python start mới, biến `BANNER` được nạp từ file đã sync.
+1. Syncs `banner-v2` to `/app/config/banner.txt` inside the container.
+2. Restarts the service container/process so Python re-runs `app.py`.
+3. On Python's fresh start, `BANNER` loads from the synced file.
 
-Gọi:
+Run:
 
 ```bash
 curl -sS http://127.0.0.1:8098/
@@ -611,7 +611,7 @@ docker compose -p watch-actions-lab exec -T web cat /app/config/banner.txt
 docker compose -p watch-actions-lab logs --tail=30 web
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 content=hello-v2
@@ -620,23 +620,23 @@ boot=boot-v1
 image=build-v1
 ```
 
-Trong logs, một dòng `process-start banner=banner-v2` mới có thể xuất hiện sau hành động. Container ID **thường vẫn giữ nguyên khi chỉ restart**; điều bạn muốn xác minh là **tiến trình đã khởi động lại** và response đọc đúng banner mới.
+In the logs, a new `process-start banner=banner-v2` line should appear after the action. The container ID **usually stays the same on restart alone**; what you want to confirm is that **the process restarted** and the response reads the new banner.
 
-### Tại sao `restart` đơn thuần không đủ cho `config`?
+### Why Wasn't `restart` Alone Enough for `config`?
 
-`config/banner.txt` không có bind mount trong Compose. Nó được `COPY` vào image ở lúc build, và sau đó được cập nhật bởi Watch sync. Nếu chỉ khai báo `restart` khi host file đổi, container có thể restart nhưng vẫn đọc `banner-v1` từ filesystem cũ. **Bước sync là bắt buộc theo kiến trúc lab.**
+`config/banner.txt` has no bind mount in Compose. It was `COPY`'d into the image at build time and later updated by Watch sync. If only `restart` were declared when the host file changed, the container would restart and still read `banner-v1` from its old filesystem. **The sync step is mandatory given the lab's architecture.**
 
-### Nếu Watch có nhiều sự kiện khi editor lưu file
+### If Watch Emits Multiple Events When the Editor Saves
 
-Một số editor ghi tệp tạm rồi rename, hoặc thực hiện nhiều filesystem events cho một lần save. Watch có thể xử lý nhiều sự kiện gần nhau. Không nên khẳng định mỗi save chỉ tạo đúng một restart theo mọi platform.
+Some editors write a temporary file and rename, or emit multiple filesystem events per save. Watch may process several closely spaced events. Do not assert that one save always causes strictly one restart across all platforms.
 
-Với ứng dụng startup nặng, hãy giới hạn rule, tránh sync file tạm và cân nhắc cơ chế reload trong ứng dụng để giảm chi phí.
+For apps with heavy startup cost, narrow your rules, exclude temp files, and consider in-app reload mechanisms to reduce overhead.
 
-## 8. Phép thử C — `restart`: cấu hình đã ở container qua bind mount
+## 8. Test C — `restart`: Config Already in Container via Bind Mount
 
-Trong `compose.yaml`, host directory `./runtime` đã được bind mount read-only vào `/app/runtime`. Vì vậy file `runtime/boot.txt` hiện trong container **không cần Watch sync**.
+In `compose.yaml`, the host directory `./runtime` is already bind-mounted read-only to `/app/runtime`. Thus `runtime/boot.txt` is visible inside the container **without needing Watch sync**.
 
-Mở `runtime/boot.txt`, đổi:
+Open `runtime/boot.txt`, change:
 
 ```diff
 -boot-v1
@@ -650,7 +650,7 @@ Rule:
   path: ./runtime/boot.txt
 ```
 
-Sau khi Watch phát hiện, Compose restart service để Python đọc lại `BOOT` từ mount đã cập nhật.
+Once Watch detects the edit, Compose restarts the service so Python re-reads `BOOT` from the updated mount.
 
 ```bash
 curl -sS http://127.0.0.1:8098/
@@ -658,7 +658,7 @@ docker compose -p watch-actions-lab exec -T web cat /app/runtime/boot.txt
 docker compose -p watch-actions-lab logs --tail=30 web
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 content=hello-v2
@@ -667,22 +667,22 @@ boot=boot-v2
 image=build-v1
 ```
 
-**Hai điều cần chứng minh:**
+**Two things proved:**
 
-- Vì `runtime` được bind mount, file host mới đã có sẵn ở `/app/runtime/boot.txt`; không cần sync.
-- Vì Python chỉ đọc `BOOT` một lần lúc start, restart mới khiến response dùng giá trị `boot-v2`.
+- Because `runtime` is bind-mounted, the new host file is already at `/app/runtime/boot.txt`; no sync is needed.
+- Because Python reads `BOOT` once at startup, only restarting makes the response use `boot-v2`.
 
-Trong lab, chúng ta bind **cả directory** `runtime` chứ không bind riêng một file. Cách này giảm rủi ro một số trình soạn thảo thay thế file bằng atomic rename làm single-file bind mount tiếp tục trỏ inode cũ trên vài nền tảng. Tuy nhiên bind directory có thể **che** các file sẵn có ở cùng directory trong image; chỉ áp dụng khi thiết kế đường dẫn phù hợp.
+In the lab, we bind-mount the **entire `runtime` directory** rather than a single file. This lowers the risk of editors using atomic renames causing single-file bind mounts to keep pointing at an old inode on some platforms. However, directory bind mounts can **shadow** existing files in that directory inside the image; apply only with a fitting path layout.
 
-### 8.1. `restart` không phải recreate
+### 8.1. `restart` Is Not `recreate`
 
-Nếu bạn đồng thời sửa `environment.APP_MODE` trong `compose.yaml` rồi chỉ chạy restart, giá trị môi trường đã được cấp lúc tạo container **không tự cập nhật**. Đối với thay đổi model Compose như env, ports, mounts hoặc healthcheck, cần chạy `docker compose up` để Compose đối chiếu cấu hình và tạo lại container nếu cần.
+If you simultaneously edit `environment.APP_MODE` in `compose.yaml` and only restart, the environment injected at container creation **does not update automatically**. For Compose model changes like env, ports, mounts, or healthchecks, run `docker compose up` so Compose reconciles config and recreates containers as needed.
 
-Vì vậy đừng dùng Watch `restart` như cơ chế chung cho **thay đổi nội dung chính file Compose**; một thay đổi có thể yêu cầu recreate để áp dụng.
+Therefore, never use Watch `restart` as a catch-all for **edits to the Compose file itself**; such changes may require recreation to take effect.
 
-## 9. Phép thử D — `rebuild`: cập nhật image và recreate container
+## 9. Test D — `rebuild`: Update Image and Recreate Container
 
-Mở `Dockerfile`, sửa:
+Open `Dockerfile`, edit:
 
 ```diff
 -ENV IMAGE_MARKER=build-v1
@@ -696,13 +696,13 @@ Rule:
   path: ./Dockerfile
 ```
 
-Khi Watch thấy Dockerfile đổi:
+When Watch sees the Dockerfile change:
 
-1. Compose build image `compose-watch-actions:dev` từ build context hiện tại.
-2. Compose cập nhật service container để chạy image mới; trong luồng rebuild, container thường được recreate.
-3. Giá trị `IMAGE_MARKER` mới được cấp khi container mới khởi động.
+1. Compose builds image `compose-watch-actions:dev` from the current build context.
+2. Compose updates the service container to run the new image; in the rebuild flow, the container is typically recreated.
+3. The new `IMAGE_MARKER` value takes effect when the new container starts.
 
-Gọi:
+Run:
 
 ```bash
 docker compose -p watch-actions-lab ps
@@ -711,7 +711,7 @@ docker compose -p watch-actions-lab images
 curl -sS http://127.0.0.1:8098/
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 content=hello-v2
@@ -720,64 +720,64 @@ boot=boot-v2
 image=build-v2
 ```
 
-Do Dockerfile `COPY content/` và `COPY config/` từ source hiện tại, image mới cũng mang `hello-v2` và `banner-v2`; bind mount `runtime` vẫn hiển thị `boot-v2` từ host.
+Because the Dockerfile runs `COPY content/` and `COPY config/` from current host source, the new image also carries `hello-v2` and `banner-v2`; the `runtime` bind mount still displays `boot-v2` from the host.
 
-**Đối chiếu container ID:** Lưu giá trị `docker compose ps -q web` trước và sau bước rebuild. Khi Compose recreate service từ image mới, ID container thay đổi. Không dùng PID bên trong container làm dấu hiệu duy nhất: một tiến trình Python mới trong container mới vẫn có thể có PID giống tiến trình của container cũ (ví dụ PID 1).
+**Comparing container IDs:** Save `docker compose ps -q web` before and after the rebuild step. When Compose recreates the service from a new image, the container ID changes. Do not use the PID inside the container as your sole indicator: a new Python process in a new container can still have the same PID as the old container's process (e.g., PID 1).
 
-### 9.1. Rebuild không đồng nghĩa xóa volume
+### 9.1. Rebuilding Does Not Mean Deleting Volumes
 
-Nếu service thật mount named volume cho database/upload, rebuild image thường không xóa named volume. Nhưng data đó **không tự migrate** theo image. Cần kiểm tra tương thích schema, backup và cách ứng dụng phục hồi sau recreate.
+If a real service mounts a named volume for a database/uploads, rebuilding the image normally leaves the named volume intact. However, that data **does not automatically migrate** with the image. You still need schema compatibility checks, backups, and proper recovery after recreation.
 
-Trong lab không có named volume, nhưng file đã sync vào writable layer của container **có thể mất khi container được recreate**. Chính vì vậy Dockerfile `COPY content/` và `COPY config/` là quan trọng để image mới tái tạo được trạng thái cần thiết.
+The lab has no named volume, yet files synced into the container's writable layer **can be lost when the container is recreated**. That is why the Dockerfile's `COPY content/` and `COPY config/` matter so the new image recreates the needed baseline state.
 
-### 9.2. Chỉnh `app.py` thì sao?
+### 9.2. What About Editing `app.py`?
 
-Rule cuối:
+The final rule:
 
 ```yaml
 - action: rebuild
   path: ./app.py
 ```
 
-được chọn vì Python trong lab **không có auto-reloader** và source `app.py` được `COPY` vào image. Khi thay code, rebuild sẽ đóng phiên bản mới vào image và khởi động process mới.
+was chosen because Python in this lab **has no auto-reloader** and `app.py` is copied via `COPY` into the image. When code changes, rebuilding bakes the new version into the image and launches a new process.
 
-Trong dự án có framework dev server với HMR, bạn **có thể chọn `sync`** cho source code thay vì rebuild. Quyết định phụ thuộc vào kiến trúc của app, không phải một “đáp án mặc định” cho ngôn ngữ Python hoặc JavaScript.
+In projects using a framework dev server with HMR, you **can choose `sync`** for source code instead of rebuilding. The decision depends on your app's architecture, not a blanket rule for Python or JavaScript.
 
-## 10. Phân biệt Watch với build, up và restart thủ công
+## 10. Distinguishing Watch from Manual `build`, `up`, and `restart`
 
-Không phải mọi thay đổi đều cần Watch. Khi debug, thao tác thủ công giúp bạn xác định phần nào đang sai:
+Not every change needs Watch. While debugging, manual commands help isolate what is broken:
 
-| Mục tiêu | Lệnh thủ công tương ứng | Giới hạn |
+| Goal | Equivalent Manual Command | Limitation |
 | --- | --- | --- |
-| Xem nội dung vừa sync | `docker compose exec web cat /app/content/message.txt` | Chỉ đọc; không tự thay file |
-| Restart process hiện có | `docker compose restart web` | Không áp dụng model/env/ports/image mới |
-| Rebuild image | `docker compose build web` | Build xong không bảo đảm container đang chạy đã dùng image mới |
-| Build và hội tụ service | `docker compose up -d --build web` | Dùng nếu muốn rebuild theo lệnh, không cần watcher |
-| Áp dụng thay đổi config Compose | `docker compose up -d web` | Compose đối chiếu model, recreate khi cần |
-| Theo dõi tự động tệp | `docker compose watch` | Phải chạy phiên watcher và đúng rules |
-| Xem model hiệu lực | `docker compose config` | Không chứng minh runtime đã cập nhật |
+| Inspect newly synced content | `docker compose exec web cat /app/content/message.txt` | Read-only; does not update files |
+| Restart existing process | `docker compose restart web` | Does not apply new model/env/ports/image |
+| Rebuild image | `docker compose build web` | Building alone does not make running container use new image |
+| Build and converge service | `docker compose up -d --build web` | Use when rebuilding on demand without a watcher |
+| Apply Compose config changes | `docker compose up -d web` | Compose reconciles model, recreating if needed |
+| Watch files automatically | `docker compose watch` | Watcher session must be running with accurate rules |
+| View effective model | `docker compose config` | Does not prove runtime has updated |
 
-### 10.1. Không dùng `restart` thay cho `up` khi sửa YAML
+### 10.1. Do Not Use `restart` Instead of `up` After Editing YAML
 
-Giả sử trước đó Compose có:
+Suppose Compose previously had:
 
 ```yaml
 environment:
   APP_MODE: development
 ```
 
-Bạn sửa thành:
+You edit it to:
 
 ```yaml
 environment:
   APP_MODE: testing
 ```
 
-Container đã tạo vẫn chứa environment ban đầu trong config của nó. `docker compose restart web` không cập nhật giá trị ấy theo YAML mới. Phải `docker compose up -d web` để Compose áp dụng thay đổi và tạo lại container khi cần.
+The already created container still holds the initial environment in its config. `docker compose restart web` will not update that value to match the new YAML. You must run `docker compose up -d web` so Compose applies the change and recreates the container if needed.
 
-### 10.2. Watch `rebuild` với Docker cache
+### 10.2. Watch `rebuild` and Docker Build Cache
 
-Rebuild không nhất thiết tải/cài lại toàn bộ mỗi lần; Docker build cache có thể giúp giảm thời gian. Nhưng việc sắp xếp Dockerfile ảnh hưởng trực tiếp tới hiệu quả:
+Rebuilding does not necessarily re-download/reinstall everything each time; Docker build cache cuts build time. However, Dockerfile ordering directly affects cache efficiency:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -788,45 +788,45 @@ COPY src/ ./src/
 CMD ["python", "-m", "src.main"]
 ```
 
-Với Dockerfile kiểu này, thay `requirements.txt` cần rebuild để cài dependency mới. Thay `src/` có thể dùng sync nếu app có reload phù hợp; nếu không, dùng sync+restart hoặc rebuild. Dockerfile trên là **mẫu kiến trúc**, không phải file của lab; cần có `requirements.txt`/`src.main` thật mới chạy được.
+With a Dockerfile structured this way, changing `requirements.txt` requires a rebuild to install new dependencies. Changing `src/` can use `sync` if the app has proper reload; otherwise use `sync+restart` or `rebuild`. The Dockerfile above is an **architectural pattern**, not a lab file; real `requirements.txt`/`src.main` files are needed to run it.
 
-### 10.3. Khi nào Watch có thể gây build/restart loop?
+### 10.3. When Can Watch Cause a Build/Restart Loop?
 
-Ví dụ app ghi file log, cache, compiled bundle ngay dưới directory `path` đang theo dõi; mỗi lần restart tạo lại file, Watch lại kích hoạt restart. Dấu hiệu thường thấy:
+For instance, an app writes logs, caches, or compiled bundles directly under the watched `path` directory; every restart recreates those files, causing Watch to trigger another restart. Common signs:
 
-- Terminal Watch báo xử lý liên tục dù không có thao tác save từ developer.
-- Container uptime ngắn, log startup lặp lại nhiều lần.
-- CPU/I/O tăng mạnh, file chưa kịp được ứng dụng ổn định.
+- The Watch terminal continuously logs activity with no developer saves.
+- Short container uptime with startup logs repeating endlessly.
+- High CPU/IO usage and files failing to stabilize.
 
-Khắc phục bằng cách:
+Fix this by:
 
-- Chỉ watch các thư mục nguồn cần thiết, không watch toàn repository vô điều kiện.
-- Ignore cache, build output, log, backup editor; đặt output vào directory khác.
-- Không đồng bộ ngược file do container tạo vào chính host source đang watched nếu workflow không cần.
-- Nếu cần sinh code, tách pipeline generate khỏi watcher hoặc dùng rule/ignore rõ ràng.
+- Watching only necessary source directories rather than the entire repository indiscriminately.
+- Ignoring caches, build outputs, logs, and editor backups; placing outputs in a separate directory.
+- Avoiding writing container-generated files back into the watched host source if the workflow doesn't require it.
+- Separating code-generation pipelines from the watcher or using explicit rules/ignores.
 
-## 11. Ma trận ra quyết định cho dự án thực
+## 11. Decision Matrix for Real Projects
 
-| Tệp thay đổi | App xử lý thay đổi ra sao? | Hành động ưu tiên | Vì sao? |
+| Changed File | How Does the App Handle Changes? | Preferred Action | Why? |
 | --- | --- | --- | --- |
-| HTML/CSS được web server đọc từ disk | Server đọc lại mỗi request | `sync` | Không cần restart/rebuild |
-| Source React/Vue đang chạy HMR dev server | Dev server theo dõi file trong container | `sync` | HMR tự cập nhật |
-| File template được Python đọc mỗi request | Mỗi request mở file mới | `sync` | Không cache trong memory |
-| File config chỉ đọc lúc process start, không bind mount | File host không tự hiện trong container | `sync+restart` | Phải chuyển file và nạp lại |
-| File config đã bind mount RO, chỉ đọc startup | File host đã hiện trong container | `restart` | Chỉ cần process đọc lại |
-| Cấu hình sửa trong `compose.yaml` như `environment` | Container config phải tạo lại | `docker compose up -d` | Restart không áp model mới |
-| Dockerfile hoặc startup executable | Thay đổi image/process runtime | `rebuild` | Cần artifact mới |
-| `requirements.txt`, `poetry.lock` | Dependency cài trong build | `rebuild` | Sync manifest không cài package |
-| `package.json`, `package-lock.json` | Dependency được install trong image | `rebuild` | Phải cài lại node_modules theo image |
-| Mã Python không autoreload | Module đã import trong process | `sync+restart` hoặc `rebuild` | Phải tạo process mới; rebuild nếu cần image mới |
-| Static asset được bundle ở build time | Không đọc source trực tiếp ở runtime | `rebuild` | Cần tạo bundle mới |
-| SQL migration/schema | Cần job migration, an toàn dữ liệu | Không dùng Watch đơn thuần | Chạy quy trình migration có kiểm soát |
-| Database file trong named volume | Dữ liệu trạng thái cần bền vững | Không sync/rebuild bừa | Dùng transaction, backup, migration |
-| Password/secret thật | Cần cấp/rotate bằng kênh an toàn | Không watch/copy công khai | Tránh lộ dữ liệu, theo chính sách secret |
+| HTML/CSS read from disk by web server | Server re-reads on every request | `sync` | No restart/rebuild needed |
+| React/Vue source running HMR dev server | Dev server watches files inside container | `sync` | HMR updates automatically |
+| Template file read by Python on every request | Each request opens fresh file | `sync` | Not cached in memory |
+| Config file read only at process start, not bind-mounted | Host file doesn't appear automatically in container | `sync+restart` | Must transfer file and reload |
+| Config file RO bind-mounted, read only at startup | Host file already visible in container | `restart` | Just needs process to re-read |
+| Settings edited in `compose.yaml` like `environment` | Container config must be recreated | `docker compose up -d` | Restart does not apply new model |
+| Dockerfile or startup executable | Alters runtime image/process | `rebuild` | Needs new artifact |
+| `requirements.txt`, `poetry.lock` | Dependencies installed at build time | `rebuild` | Syncing manifest doesn't install packages |
+| `package.json`, `package-lock.json` | Dependencies installed inside image | `rebuild` | Must reinstall `node_modules` for image |
+| Python code without autoreload | Modules imported in process memory | `sync+restart` or `rebuild` | Needs new process; rebuild if new image needed |
+| Static assets bundled at build time | Source not read directly at runtime | `rebuild` | Must produce a new bundle |
+| SQL migration/schema | Needs migration job, data safety | Never use plain Watch | Run controlled migration workflow |
+| Database files in named volume | Stateful persistent data | Never sync/rebuild blindly | Use transactions, backups, migrations |
+| Real passwords/secrets | Must provision/rotate via secure channel | Never watch/copy openly | Avoid data leaks, follow secret policies |
 
-**Lựa chọn tốt không phải hành động nhanh nhất tuyệt đối.** Đó là hành động ít tốn kém nhất **vẫn đưa thay đổi đến đúng nơi và khiến ứng dụng nhận thay đổi theo đúng vòng đời**.
+**The best choice is not necessarily the fastest action in isolation.** It is the least costly action that **still puts the change in the right place and causes the app to pick it up properly for its lifecycle**.
 
-### 11.1. Ví dụ Node.js có hot reload
+### 11.1. Hot-Reloading Node.js Example
 
 ```yaml
 services:
@@ -845,9 +845,9 @@ services:
           path: ./package-lock.json
 ```
 
-Ý nghĩa: source được sync cho dev server/HMR; manifest và lockfile thay đổi thì rebuild để dependency trong image được cập nhật. Đây là **đoạn minh họa**, không chạy riêng nếu thiếu Dockerfile/source thực, và HMR chỉ hoạt động khi dev server được cấu hình tương ứng.
+Meaning: source is synced to the dev server/HMR; manifest and lockfile edits trigger a rebuild to update dependencies in the image. This is an **illustrative snippet**, not runnable without a real Dockerfile/source, and HMR works only when the dev server is configured accordingly.
 
-### 11.2. Ví dụ cấu hình đọc một lần
+### 11.2. Read-Once Config Example
 
 ```yaml
 services:
@@ -860,14 +860,14 @@ services:
           target: /app/config
 ```
 
-Ở đây không bind config từ host; Watch copy config rồi restart. Nếu thay bằng `restart` mà không có bind mount/sync khác, config trong image/container có thể vẫn cũ.
+Here, config is not bind-mounted from the host; Watch copies the config and restarts. Replacing this with `restart` without another bind mount or sync leaves the image/container config stale.
 
-### 11.3. Ví dụ worker đọc cấu hình bind mount
+### 11.3. Worker Reading Bind-Mounted Config Example
 
 ```yaml
 services:
   worker:
-    image: example/worker:1.0  # Minh họa
+    image: example/worker:1.0  # Illustrative
     volumes:
       - type: bind
         source: ./runtime
@@ -881,142 +881,142 @@ services:
           path: ./runtime/worker.conf
 ```
 
-Watch restart khi file host đổi; bind mount đưa file mới vào container. Hành động này phù hợp khi process chỉ nạp file tại startup, nhưng **không làm image/example worker tự có cơ chế reload** nếu app không đọc đúng file.
+Watch restarts when the host file changes; the bind mount brings the new file into the container. This works when the process loads the file only at startup, though it **will not add reload logic to `example/worker`** if the app doesn't read that file.
 
-## 12. Cấu hình CI và triển khai: Watch là công cụ phát triển, không phải pipeline phát hành
+## 12. CI and Deployment: Watch Is a Dev Tool, Not a Release Pipeline
 
-Compose Watch nhắm tới vòng lặp chỉnh sửa local/dev. Trong CI hoặc triển khai một máy chủ, ta thường cần **artifact và quá trình chuyển trạng thái có thể kiểm chứng**, không phải một watcher nền phụ thuộc vào terminal của developer.
+Compose Watch targets the local/dev editing loop. In CI or single-host deployments, you generally need **verifiable artifacts and state transitions**, not a background watcher tied to a developer's terminal.
 
-### 12.1. Workflow phát triển
+### 12.1. Development Workflow
 
 ```text
-Developer lưu file
+Developer saves file
       |
       v
-Compose Watch chọn rule
+Compose Watch picks rule
       |
       +--> sync / restart / sync+restart / rebuild
       |
       v
-Smoke test, debug, unit test
+Smoke tests, debug, unit tests
       |
       v
 Commit source + Dockerfile/Compose config
 ```
 
-Lợi ích: feedback nhanh, giảm thời gian build không cần thiết. Nhưng artifact test trên local cần được đối chiếu với lần build **không phụ thuộc các file đã sync ngoài image**.
+Benefit: fast feedback, eliminating unnecessary builds. Still, locally tested artifacts should be validated with a clean build **independent of files synced outside the image**.
 
-### 12.2. Workflow CI
+### 12.2. CI Workflow
 
 ```text
 Git commit
     |
     v
-Build sạch theo Dockerfile/lockfile
+Clean build from Dockerfile/lockfile
     |
     v
-Compose up với project name riêng
+Compose up with dedicated project name
     |
     v
-Healthcheck + migration/seed có kiểm soát
+Healthchecks + controlled migrations/seeding
     |
     v
-Integration tests và exit code
+Integration tests and exit codes
     |
     v
-Thu log/artifacts, cleanup
+Collect logs/artifacts, clean up
 ```
 
-Trong CI, không nên yêu cầu một tiến trình Watch chạy vô hạn rồi mới coi job thành công. Thay vào đó:
+In CI, you should never leave a Watch process running indefinitely to deem a job successful. Instead:
 
-1. Build image từ source đã commit, có `.dockerignore` đúng.
-2. Dùng project name riêng cho từng job để tách container/network/volume theo namespace thích hợp.
-3. Dựng stack với `up -d --wait` khi service có healthcheck hữu ích.
-4. Chạy test runner/job hữu hạn, **bắt đúng exit code**.
-5. Thu logs và artifact, thực hiện cleanup trong bước luôn chạy.
+1. Build the image from committed source with an accurate `.dockerignore`.
+2. Use a dedicated project name per job to isolate containers/networks/volumes under an appropriate namespace.
+3. Bring up the stack with `up -d --wait` when services provide useful healthchecks.
+4. Run a finite test runner/job, **capturing the exact exit code**.
+5. Collect logs and artifacts, running cleanup in an always-execute step.
 
-Nếu CI chạy test runner ngay sau `up -d` mà không chờ backend/database sẵn sàng, bạn có thể gặp race condition không liên quan đến Watch. Cần giải quyết bằng healthcheck, `depends_on: service_healthy`, migration và retry phù hợp.
+If CI runs the test runner right after `up -d` without waiting for backends/databases to become ready, you can hit race conditions unrelated to Watch. Solve those with healthchecks, `depends_on: service_healthy`, migrations, and proper retries.
 
-### 12.3. Workflow triển khai trên một máy chủ
+### 12.3. Single-Host Deployment Workflow
 
-Trong production, thông thường:
+In production, typically:
 
-- Đưa image đã build/push với tag/digest rõ ràng lên host.
-- Dùng Compose config/secret/env phù hợp môi trường đích; xác minh `docker compose config`.
-- Chạy `pull`/`up -d` hoặc quy trình rollout được kiểm soát.
-- Quan sát healthcheck, logs, metrics và smoke test.
-- Có phương án backup/restore/migration cho named volume hoặc database.
+- Deliver built/pushed images with explicit tags/digests to the host.
+- Use target-appropriate Compose config/secrets/env; validate with `docker compose config`.
+- Run `pull`/`up -d` or a controlled rollout procedure.
+- Monitor healthchecks, logs, metrics, and smoke tests.
+- Have backup/restore/migration procedures for named volumes or databases.
 
-Watch không quản lý đầy đủ rollback, traffic draining, readiness sau migration hoặc bảo mật secrets. **Đừng dùng thay đổi file trực tiếp trên host production như một cơ chế phát hành không có audit.**
+Watch does not manage full rollbacks, traffic draining, post-migration readiness, or secrets security. **Never use direct host file edits in production as an unaudited release mechanism.**
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible Cause | Check / Fix |
 | --- | --- | --- |
-| Sửa file nhưng không có hành động | Chưa chạy Watch, đang ở project khác, file ngoài `path`, bị `ignore` | Xem terminal Watch, `config`, working directory, rule |
-| `docker compose watch` báo không hiểu `sync+restart` hoặc `restart` | Compose CLI quá cũ cho action đã dùng | Xem `docker compose version`, nâng cấp hoặc thao tác thủ công đúng ngữ nghĩa |
-| Watch báo sync xong nhưng app vẫn dùng giá trị cũ | App cache/nạp file lúc startup | Chuyển sang `sync+restart` hoặc thêm app-level reload |
-| `restart` chạy nhưng file config vẫn cũ | Host file không bind mount, không được sync | Dùng `sync+restart` hoặc bind mount đúng source/target |
-| Sửa Dockerfile nhưng `restart` không đổi ENV | Restart không rebuild/image recreate | `rebuild` và kiểm tra image/container ID |
-| Sửa `requirements.txt` rồi chỉ sync, import lỗi | Package chưa được install vào image | Rebuild image theo dependency manifest |
-| Sync lỗi `permission denied` | User container không ghi được `target` | Sửa ownership ở Dockerfile, tránh `chmod 777` |
-| File thay đổi rồi build nhiều lần liên tục | Watch cả generated output/cache/log | Thu hẹp `path`, thêm `ignore`, tách output |
-| Host file đổi nhưng container không thấy | Sai source path, target bị mount che, watcher dừng | `config`, `inspect .Mounts`, `exec cat` |
-| Sau `rebuild` nội dung sync trước đó mất | Writable layer cũ bị thay khi recreate, build context thiếu file | Bảo đảm `COPY` đúng source hiện tại và không ignore nhầm |
-| Thay bind file nhưng app vẫn đọc inode cũ | Editor atomic replace, single-file bind hoặc process cache | Bind directory khi phù hợp; kiểm tra file từ container, restart |
-| HTTP lỗi sau `sync+restart` | App startup thất bại, config sai, chưa ready | `ps`/`logs`/healthcheck, rollback config |
-| `config` đúng mà runtime env cũ | Container chưa được recreate sau khi sửa Compose YAML | `up -d` với đúng bộ file và env |
-| Watch quá chậm trên Docker Desktop | Host filesystem events, volume/file sync, build context lớn | Thu hẹp scope, exclude generated files, tối ưu Dockerfile/cache |
-| CI chỉ chạy được nếu developer bật Watch | Image thiếu source/artifact được sync lúc dev | Build sạch từ Git/CI để kiểm tra reproducibility |
-| Dữ liệu database bị thay bất ngờ | Watch path/target bao trùm thư mục state | Không watch/sync DB data; dùng volume, migration/backup |
-| Secret lộ trong Watch/config/log | Copy nhầm secrets hoặc in giá trị nhạy cảm | Thu hẹp build/watch context, dùng secret facility, rotate nếu lộ |
+| File edited but no action happens | Watch not running, wrong project, file outside `path`, excluded by `ignore` | Inspect Watch terminal, `config`, working directory, rules |
+| `docker compose watch` rejects `sync+restart` or `restart` | Compose CLI too old for chosen action | Check `docker compose version`, upgrade or perform manual equivalent |
+| Watch reports sync done but app still uses old value | App caches/loads file at startup | Switch to `sync+restart` or add app-level reload |
+| `restart` runs but config file remains stale | Host file neither bind-mounted nor synced | Use `sync+restart` or proper source/target bind mount |
+| Dockerfile edited but `restart` doesn't change ENV | Restart doesn't rebuild/recreate image | `rebuild` and inspect image/container IDs |
+| `requirements.txt` edited then only synced, import fails | Package wasn't installed into image | Rebuild image from dependency manifest |
+| Sync fails with `permission denied` | Container user cannot write `target` | Fix ownership in Dockerfile, avoid `chmod 777` |
+| File changes trigger repeated continuous builds | Watching generated output/cache/logs | Narrow `path`, add `ignore`, isolate outputs |
+| Host file changed yet container doesn't see it | Wrong source path, target shadowed by mount, watcher stopped | `config`, `inspect .Mounts`, `exec cat` |
+| Previously synced content disappears after `rebuild` | Old writable layer replaced on recreate, build context missing file | Ensure `COPY` includes current source and isn't accidentally ignored |
+| Bind-mounted file updated yet app reads old inode | Editor atomic replace, single-file bind, or process cache | Bind directory where appropriate; inspect file inside container, restart |
+| HTTP errors after `sync+restart` | App startup failure, invalid config, not ready yet | `ps`/`logs`/healthchecks, roll back config |
+| `config` valid yet runtime env is stale | Container not recreated after editing Compose YAML | `up -d` with exact files and env |
+| Watch very slow on Docker Desktop | Host filesystem events, volume/file sync, large build context | Narrow scope, exclude generated files, optimize Dockerfile/cache |
+| CI passes only if developer runs Watch | Image lacks source/artifacts synced in dev | Clean build from Git/CI to test reproducibility |
+| Database data changes unexpectedly | Watch path/target overlaps state directory | Never watch/sync DB data; use volumes, migrations/backups |
+| Secret exposed in Watch/config/logs | Accidentally copied secrets or printed sensitive values | Narrow build/watch context, use secret facility, rotate if exposed |
 
-### 13.1. Bộ lệnh kiểm tra có thứ tự
+### 13.1. Ordered Diagnostic Commands
 
 ```bash
-# 1. Cấu hình model cuối và các rule develop.watch
+# 1. Final Compose model and develop.watch rules
 docker compose -p watch-actions-lab config
 
-# 2. Phiên bản CLI và trợ giúp
+# 2. CLI version and help
 docker compose version
 docker compose watch --help
 
-# 3. Trạng thái, container ID, logs và healthcheck
+# 3. Status, container ID, logs, and healthcheck
 docker compose -p watch-actions-lab ps -a
 docker compose -p watch-actions-lab ps -q web
 docker compose -p watch-actions-lab logs --tail=60 web
 
-# 4. Kiểm tra file thực tế bên trong container
+# 4. Inspect actual files inside the container
 docker compose -p watch-actions-lab exec -T web cat /app/content/message.txt
 docker compose -p watch-actions-lab exec -T web cat /app/config/banner.txt
 docker compose -p watch-actions-lab exec -T web cat /app/runtime/boot.txt
 
-# 5. Xem mount và image của container
+# 5. Inspect container mounts and image
 cid="$(docker compose -p watch-actions-lab ps -q web)"
 docker inspect --format '{{json .Mounts}}' "$cid"
 docker inspect --format 'image={{.Image}}' "$cid"
 ```
 
-Trên PowerShell, thay phép gán `cid="$( ... )"` bằng `$cid = docker compose -p watch-actions-lab ps -q web` và dùng `$cid` trong `docker inspect`. `docker inspect` có thể in thông tin nhạy cảm khi bạn xem env/mount; không đăng nguyên output lên hệ thống public.
+In PowerShell, replace `cid="$( ... )"` with `$cid = docker compose -p watch-actions-lab ps -q web` and pass `$cid` to `docker inspect`. `docker inspect` can print sensitive information when displaying env/mounts; never paste full outputs into public systems.
 
-### 13.2. Phân loại đúng vị trí file cũ
+### 13.2. Pinpointing Where Stale Files Live
 
-Nếu HTTP vẫn trả một giá trị cũ, hãy hỏi lần lượt:
+If HTTP still returns a stale value, ask in order:
 
-1. **Host source:** File developer vừa sửa có đúng nội dung mới không?
-2. **Watcher:** Có sự kiện thay đổi và action thành công không?
-3. **Container filesystem:** `docker compose exec web cat ...` cho bản nào?
-4. **Application memory:** App nạp giá trị khi start hay mỗi request?
-5. **Image/container lifecycle:** Có rebuild và recreate chưa; image/ID đang dùng là bản nào?
-6. **Runtime external:** Có bind mount/named volume/network/secret nào che hoặc thay nguồn dữ liệu không?
+1. **Host source:** Does the file just edited by the developer actually hold the new content?
+2. **Watcher:** Was a change event detected and did the action succeed?
+3. **Container filesystem:** What does `docker compose exec web cat ...` show?
+4. **Application memory:** Does the app load the value at startup or per request?
+5. **Image/container lifecycle:** Did it rebuild and recreate; which image/ID is currently running?
+6. **External runtime:** Is a bind mount, named volume, network, or secret overriding or replacing the data source?
 
-Nếu file trong container **đã mới** nhưng response **vẫn cũ**, ưu tiên xem **cơ chế reload**. Nếu file trong container **chưa mới**, ưu tiên xem **Watch path/action/permission/mount**. Nếu `IMAGE_MARKER` vẫn cũ sau khi Dockerfile đổi, ưu tiên xem **rebuild, cache và image/container ID**.
+If the file inside the container **is new** while the response **is stale**, check the **reload mechanism** first. If the file inside the container **is stale**, check **Watch path/action/permissions/mounts**. If `IMAGE_MARKER` stays old after changing the Dockerfile, check **rebuild, cache, and image/container IDs**.
 
-## 14. Các sai lầm thiết kế cần tránh
+## 14. Design Mistakes to Avoid
 
-### 14.1. Watch cả repository và sync cả thư mục ứng dụng
+### 14.1. Watching the Entire Repo and Syncing the Whole App Directory
 
-Ví dụ:
+Example:
 
 ```yaml
 develop:
@@ -1026,145 +1026,145 @@ develop:
       target: /app
 ```
 
-Cấu hình này có thể đồng bộ file không cần thiết, cache, khóa bí mật, output build, thậm chí **ghi đè filesystem ứng dụng đã được build** nếu không có ignore/cấu trúc rõ ràng. Nó còn có thể làm app reload liên tục.
+This configuration can sync unnecessary files, caches, secret keys, build outputs, or even **overwrite the built application filesystem** without clear ignores/layout. It can also trigger continuous app reloads.
 
-Tốt hơn là watch **những directory cần sửa theo workflow** và để dependency/build output trong image hoặc volume phù hợp.
+Prefer watching **only directories edited in your workflow** and keeping dependencies/build outputs in the image or proper volumes.
 
-### 14.2. Dùng `sync` cho dependency nhưng không cài lại package
+### 14.2. Using `sync` for Dependencies Without Reinstalling Packages
 
-Thay `package-lock.json`/`requirements.txt` rồi chỉ sync manifest không đủ thay đổi package đã được cài trong image. Một app có thể chạy vì máy dev còn package cũ, nhưng CI build sạch lại thất bại. Gắn rule `rebuild` cho các file quyết định dependency.
+Updating `package-lock.json`/`requirements.txt` and merely syncing the manifest does not update packages already installed inside the image. An app might still work on a dev machine with old packages while a clean CI build fails. Attach `rebuild` rules to files governing dependencies.
 
-### 14.3. Dùng `restart` cho mọi thay đổi để “tiết kiệm thời gian”
+### 14.3. Using `restart` for Every Change to "Save Time"
 
-Restart không đưa nội dung mới vào container khi chưa có bind mount/sync, không cài package, không thay image và không áp dụng model Compose mới. Một workflow “không lỗi nhưng không thấy thay đổi” thường bắt nguồn từ nhầm các khái niệm này.
+Restarting does not bring new content into the container without a bind mount/sync, does not install packages, does not swap the image, and does not apply a new Compose model. A "no errors, yet no changes visible" workflow usually stems from confusing these concepts.
 
-### 14.4. Sync trực tiếp vào thư mục dữ liệu bền vững
+### 14.4. Syncing Directly Into Persistent Data Directories
 
-Các đường dẫn như `/var/lib/postgresql/data`, `/data` của Redis hay thư mục upload có thể chứa dữ liệu đang được ứng dụng ghi. Sync tệp code từ host vào đó không phải migration, có thể gây hỏng dữ liệu hoặc race với tiến trình thực.
+Paths such as `/var/lib/postgresql/data`, Redis `/data`, or upload directories may hold data actively written by the app. Syncing host code files there is no migration; it can corrupt data or race with running processes.
 
-Hãy phân biệt **mã nguồn và cấu hình dev** với **state**. State phải được quản lý qua volume, transaction, backup, migration và quy trình vận hành được kiểm chứng.
+Distinguish **dev source/config** from **state**. State must be managed via volumes, transactions, backups, migrations, and tested operational workflows.
 
-### 14.5. Nhầm Watch với runtime config reload
+### 14.5. Confusing Watch with Runtime Config Reload
 
-Watch chỉ quản lý file actions theo cấu hình; không biết một web framework đang cache module/config hay không. Có ứng dụng cần signal riêng (ví dụ SIGHUP), có ứng dụng cần restart process, có ứng dụng hỗ trợ hot reload. Chọn hành động dựa trên hành vi thật của framework và endpoint smoke test.
+Watch only executes configured file actions; it doesn't know whether a web framework caches modules/configs. Some apps need a specific signal (e.g., `SIGHUP`), some need a process restart, and some support hot reload. Choose actions based on actual framework behavior and endpoint smoke tests.
 
-### 14.6. Chạy hai watcher trên cùng một project không cần thiết
+### 14.6. Running Two Watchers on the Same Project Unnecessarily
 
-Nếu nhiều terminal cùng theo dõi cùng `develop.watch`, một lần save có thể kích hoạt nhiều tác vụ trùng nhau hoặc gây cạnh tranh. Dùng một phiên Watch có chủ đích và chia sẻ quy ước khởi động trong nhóm.
+If multiple terminals watch the same `develop.watch`, one save can trigger duplicate actions or race conditions. Run one intentional Watch session and share startup conventions across the team.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-### Câu 1. Template đọc mỗi request
+### Question 1. Template Read Per Request
 
-Ứng dụng đọc `/app/templates/welcome.html` mỗi khi có HTTP request. File host ở `./templates/welcome.html`, không bind mount. Nên dùng rule gì?
+An app reads `/app/templates/welcome.html` on every HTTP request. The host file is at `./templates/welcome.html`, not bind-mounted. Which rule should you use?
 
-**Đáp án:** `action: sync` với `path: ./templates` và `target: /app/templates`; ứng dụng tự đọc file mới khi request đến. Không cần restart nếu không cache.
+**Answer:** `action: sync` with `path: ./templates` and `target: /app/templates`; the app automatically reads the new file when requests arrive. No restart needed unless cached.
 
-### Câu 2. Config nạp lúc startup, không bind mount
+### Question 2. Config Loaded at Startup, Not Bind-Mounted
 
-Ứng dụng đọc `/app/config/settings.yaml` một lần khi start. Bạn sửa `./config/settings.yaml` trên host; file đó không bind mount. `restart` đơn thuần có đủ không?
+An app reads `/app/config/settings.yaml` once at startup. You edit `./config/settings.yaml` on the host; that file is not bind-mounted. Is plain `restart` sufficient?
 
-**Đáp án:** Không. Cần chuyển file mới vào container và cho process đọc lại, nên dùng `sync+restart` (hoặc rebuild/recreate nếu đó là thiết kế artifact). `restart` không tự copy file host.
+**Answer:** No. The new file must be transferred into the container and re-read by the process, so use `sync+restart` (or `rebuild`/recreate if designed as an image artifact). `restart` does not copy host files.
 
-### Câu 3. Config đã bind mount read-only
+### Question 3. Read-Only Bind-Mounted Config
 
-Ứng dụng nạp `/app/runtime/worker.conf` khi start, nguồn `./runtime` đã bind mount RO. Khi host file đổi, có cần `sync+restart` không?
+An app loads `/app/runtime/worker.conf` at startup; `./runtime` is RO bind-mounted. When the host file changes, is `sync+restart` needed?
 
-**Đáp án:** Thường chỉ cần `restart` để app đọc lại; bind mount đã cung cấp bản file host. Kiểm tra quyền/mount và tính tương thích của hành động `restart` trên Compose version.
+**Answer:** Usually just `restart` so the app re-reads it; the bind mount already supplies the updated host file. Verify permissions/mounts and `restart` action compatibility on your Compose version.
 
-### Câu 4. Dependency được cài ở build time
+### Question 4. Build-Time Installed Dependencies
 
-Dockerfile có `RUN npm ci`. Developer sửa `package-lock.json`. Nên sync lockfile, restart hay rebuild?
+The Dockerfile has `RUN npm ci`. A developer edits `package-lock.json`. Should you sync the lockfile, restart, or rebuild?
 
-**Đáp án:** `rebuild` vì package trong image được cài theo lockfile khi build. Chỉ sync lockfile không thay `node_modules` đã được cài.
+**Answer:** `rebuild`, because packages inside the image are installed from the lockfile at build time. Merely syncing the lockfile does not alter installed `node_modules`.
 
-### Câu 5. Python không autoreload
+### Question 5. Python Without Autoreload
 
-App Python import `service.py` lúc start. Developer sync `service.py` vào container nhưng response không đổi; file trong container đã là phiên bản mới. Lỗi ở đâu?
+A Python app imports `service.py` at startup. The developer syncs `service.py` into the container, yet responses do not change; the file inside the container is already the new version. Where is the issue?
 
-**Đáp án:** Watch sync có thể đã hoạt động đúng; **process chưa nạp lại module**. Dùng `sync+restart` hoặc thiết lập dev autoreloader phù hợp. Nếu muốn image mới chứa source, dùng rebuild.
+**Answer:** Watch sync worked; **the process has not reloaded the module**. Use `sync+restart` or set up an appropriate dev autoreloader. To bake source into a new image, use `rebuild`.
 
-### Câu 6. Dockerfile thay ENV nhưng container vẫn cũ
+### Question 6. Dockerfile Changes ENV Yet Container Remains Old
 
-Bạn đổi `ENV APP_VERSION=v2` trong Dockerfile, sau đó chạy `docker compose restart`. Vì sao `printenv APP_VERSION` vẫn là v1?
+You change `ENV APP_VERSION=v2` in the Dockerfile, then run `docker compose restart`. Why is `printenv APP_VERSION` still `v1`?
 
-**Đáp án:** Restart không rebuild image hay recreate container configuration. Cần build image mới và áp dụng container từ image đó, bằng `rebuild` hoặc `build` + `up`.
+**Answer:** Restart does not rebuild the image or recreate the container configuration. You must build a new image and apply a container from that image via `rebuild` or `build` + `up`.
 
-### Câu 7. Container ID có ý nghĩa gì?
+### Question 7. What Does Container ID Mean?
 
-Sau `sync+restart`, ID container không đổi nhưng log có dòng startup mới. Sau `rebuild`, ID thay đổi. Có mâu thuẫn không?
+After `sync+restart`, the container ID stays unchanged while logs show a new startup line. After `rebuild`, the ID changes. Is there a contradiction?
 
-**Đáp án:** Không. Restart thường khởi động lại tiến trình trong container hiện có; rebuild thường tạo image mới và recreate container. Không dùng PID đơn lẻ để phân biệt hai trường hợp.
+**Answer:** No. Restarting typically restarts the process inside the existing container; rebuilding creates a new image and recreates the container. Never rely on PID alone to tell them apart.
 
-### Câu 8. Developer sửa file nhưng Watch không chạy
+### Question 8. Developer Edits File but Watch Isn't Running
 
-`develop.watch` đã khai báo trong YAML, nhưng developer chỉ chạy `docker compose up -d` rồi sửa file. Vì sao không có cập nhật tự động?
+`develop.watch` is declared in YAML, yet the developer only runs `docker compose up -d` and edits files. Why are there no automatic updates?
 
-**Đáp án:** Khai báo rule chưa đủ; cần chạy một phiên Watch như `docker compose watch` hoặc `up --watch` ở phiên bản hỗ trợ. Kiểm tra terminal Watch và project name.
+**Answer:** Declaring rules isn't enough; you must run a Watch session such as `docker compose watch` or `up --watch` on supported versions. Check the Watch terminal and project name.
 
-### Câu 9. Dữ liệu mất sau rebuild
+### Question 9. Data Lost After Rebuild
 
-Bạn đã sync một file vào container nhưng file ấy không có trong build context/image. Sau Watch `rebuild`, container mới không thấy file. Docker có làm mất dữ liệu volume không?
+You synced a file into the container, yet it wasn't in the build context/image. After Watch `rebuild`, the new container lacks the file. Did Docker delete volume data?
 
-**Đáp án:** Chưa thể kết luận về volume. File có thể chỉ nằm trong **writable layer của container cũ**; khi recreate, layer ấy mất. Thiết kế build context/`COPY` hoặc initial sync phù hợp; dữ liệu cần bền vững phải ở volume hoặc storage riêng.
+**Answer:** Not necessarily volume data. The file may have lived only in the **old container's writable layer**; on recreate, that layer is discarded. Configure build context/`COPY` or `initial_sync` properly; persistent data belongs in volumes or dedicated storage.
 
-### Câu 10. Một stack chạy đúng trong dev nhưng CI lỗi
+### Question 10. Stack Works in Dev but Fails in CI
 
-Lúc dev app cần file đã được Watch sync nhưng Dockerfile lại không `COPY` nó. CI build image từ Git rồi chạy `up -d` (không Watch) và app báo thiếu file. Thiết kế nào sai?
+In dev, the app needed a file delivered via Watch sync, yet the Dockerfile did not `COPY` it. CI builds the image from Git and runs `up -d` (no Watch), and the app reports the file missing. What is wrong with the design?
 
-**Đáp án:** Image không **tự chứa** dữ liệu/mã cần thiết để chạy độc lập với Watch. Bổ sung file phù hợp vào build context/`COPY` hoặc một bước cấp config runtime rõ ràng, rồi kiểm thử build sạch.
+**Answer:** The image is not **self-contained** with the data/code required to run independently of Watch. Add the needed files to the build context/`COPY` or provide an explicit runtime config step, then test a clean build.
 
-### Câu 11. Tmpfs và file tạm
+### Question 11. Tmpfs and Temporary Files
 
-Ứng dụng ghi scratch data vào `/tmp` rồi process được Watch restart. Có nên cho Watch sync file tạm từ host ngược vào thư mục này để giữ dữ liệu không?
+The app writes scratch data to `/tmp`, and then Watch restarts the process. Should Watch sync temp files back from the host into this directory to keep data?
 
-**Đáp án:** Thường không. Scratch data phải được phép mất hoặc có vòng đời riêng; tmpfs/writable layer khác với volume bền vững. Nếu dữ liệu cần giữ, thiết kế lưu trữ/backup phù hợp thay vì đồng bộ file tạm tùy tiện.
+**Answer:** Usually no. Scratch data should be expendable or have its own lifecycle; tmpfs/writable layers differ from persistent volumes. If data must survive, design proper storage/backups rather than syncing temp files arbitrarily.
 
-### Câu 12. Cấu hình Compose thay đổi
+### Question 12. Compose Configuration Changed
 
-Developer sửa `ports: ["127.0.0.1:8099:8000"]` trong `compose.yaml` rồi thấy watcher vẫn hoạt động nhưng host port chưa đổi. Nên làm gì?
+A developer updates `ports: ["127.0.0.1:8099:8000"]` in `compose.yaml` and sees the watcher still running, yet the host port hasn't changed. What should be done?
 
-**Đáp án:** `ports` là configuration của container khi tạo. Chạy `docker compose config` để kiểm tra model, rồi `docker compose up -d` với đúng bộ tham số để Compose recreate nếu cần; Watch restart đơn thuần không áp mapping mới.
+**Answer:** `ports` is a container creation configuration. Run `docker compose config` to verify the model, then `docker compose up -d` with the right flags so Compose recreates if needed; plain Watch `restart` does not apply new port mappings.
 
-## 16. Checklist trước khi bật Compose Watch cho dự án
+## 16. Pre-Watch Adoption Checklist
 
-- [ ] Tôi biết **file thay đổi ảnh hưởng tới dữ liệu đọc động, giá trị trong memory hay artifact image**.
-- [ ] Tôi chọn đúng giữa `sync`, `restart`, `sync+restart` và `rebuild`; không mặc định một hành động cho mọi path.
-- [ ] Tôi xác định ứng dụng có HMR/autoreloader hay chỉ đọc source/config lúc startup.
-- [ ] Tôi biết `restart` **không đồng bộ file mới**, không rebuild image và không áp dụng `environment`/`ports` mới.
-- [ ] Tôi kiểm tra `path` ở host và `target` trong container; tránh dùng sai working/project directory.
-- [ ] Tôi giới hạn `ignore` để tránh cache, generated file, log, backup editor gây vòng lặp.
-- [ ] Tôi đã xem `.dockerignore` để build context đầy đủ mà không chứa dữ liệu nhạy cảm.
-- [ ] Target sync có quyền ghi phù hợp với user container; không dùng quyền quá rộng.
-- [ ] Tôi không chồng lấn bind mount và sync cùng target một cách vô chủ đích.
-- [ ] Tôi không sync vào named volume database, thư mục upload hoặc vùng dữ liệu bền vững đang được ứng dụng quản lý.
-- [ ] Tôi biết sync vào writable layer có thể mất khi recreate; image mới phải tái tạo được trạng thái cần thiết.
-- [ ] Tôi kiểm tra Compose version và khả năng hỗ trợ các action trước khi dùng trên máy nhóm/CI.
-- [ ] Tôi giữ một terminal Watch hoạt động và quan sát báo lỗi của từng action.
-- [ ] Tôi đối chiếu response/log/`exec`/healthcheck, không chỉ tin một dòng “synced”.
-- [ ] Tôi so container ID và image ID khi cần chứng minh restart khác rebuild/recreate.
-- [ ] Tôi tách quy trình phát triển có Watch khỏi CI build sạch và production rollout có kiểm soát.
-- [ ] Tôi không để Watch copy secrets hoặc ghi đè cấu hình/dữ liệu ngoài ý muốn.
-- [ ] Tôi có quy trình dừng watcher, dọn project đúng tên, và không dùng `down --volumes` khi chưa kiểm tra dữ liệu.
+- [ ] I know whether **the changed file affects dynamically read data, in-memory values, or image artifacts**.
+- [ ] I choose accurately among `sync`, `restart`, `sync+restart`, and `rebuild` instead of defaulting to one action for all paths.
+- [ ] I confirmed whether the application has HMR/autoreloader or reads source/config only at startup.
+- [ ] I know `restart` **does not sync new files**, rebuild images, or apply new `environment`/`ports`.
+- [ ] I verified host `path` and container `target`; avoiding wrong working/project directories.
+- [ ] I restricted `ignore` to keep caches, generated files, logs, and editor backups from causing loops.
+- [ ] I reviewed `.dockerignore` so the build context is complete without sensitive data.
+- [ ] The sync target has appropriate write permissions for the container user; avoiding overly broad permissions.
+- [ ] I do not unintentionally overlap a bind mount and sync on the same target.
+- [ ] I do not sync into database named volumes, upload folders, or app-managed persistent data areas.
+- [ ] I know files synced into the writable layer can be lost on recreate; new images must recreate required state.
+- [ ] I verified the Compose version and action support before using them across team machines/CI.
+- [ ] I keep a Watch terminal open and monitor errors for each action.
+- [ ] I verify via responses/logs/`exec`/healthchecks rather than trusting a single "synced" line.
+- [ ] I compare container IDs and image IDs when proving restart vs. rebuild/recreate.
+- [ ] I separate Watch-based dev workflows from clean CI builds and controlled production rollouts.
+- [ ] I prevent Watch from copying secrets or unintentionally overwriting config/data.
+- [ ] I have a procedure to stop the watcher, clean up the exact project name, and never use `down --volumes` without checking data.
 
-## 17. Dọn lab và tổng kết
+## 17. Lab Cleanup and Summary
 
-Sau khi thực hành, ở terminal A nhấn **Ctrl+C** để dừng tiến trình Watch đang chạy. Sau đó kiểm tra project, rồi dừng/gỡ container và network của **đúng project lab**:
+After finishing practice, press **Ctrl+C** in Terminal A to stop the running Watch process. Then inspect the project and stop/remove containers and networks for **only the lab project**:
 
 ```bash
 docker compose -p watch-actions-lab ps -a
 docker compose -p watch-actions-lab down
 ```
 
-`down` không tự xóa source files trên host như `content/message.txt`, `config/banner.txt` hoặc `runtime/boot.txt`. Image đã build cũng có thể còn trong image store. Lab không khai báo named volume, nên không cần `down --volumes`.
+`down` does not delete host source files like `content/message.txt`, `config/banner.txt`, or `runtime/boot.txt`. Built images may remain in the image store. The lab declares no named volumes, so `down --volumes` is unnecessary.
 
-Bạn có thể giữ bộ file để chạy lại. Lưu ý lần sau Dockerfile đang có `IMAGE_MARKER=build-v2` và các file host có giá trị `v2`; nếu muốn quan sát lại từ `v1`, phải chủ động hoàn nguyên **những file trong thư mục lab**, không xóa tài nguyên khác để “reset”.
+You can keep the files to re-run later. Note that the Dockerfile currently has `IMAGE_MARKER=build-v2` and host files have `v2` values; if you want to observe from `v1` again, intentionally revert **only the files inside the lab directory** rather than deleting unrelated resources to "reset."
 
-**Ghi nhớ:** Khi tệp thay đổi trong Docker Compose, hãy chọn hành động theo **cách ứng dụng nhận thay đổi**:
+**Key Takeaways:** When files change in Docker Compose, choose the action based on **how the application consumes the change**:
 
-- **`sync`**: chuyển file, app tự đọc lại/hot reload; không restart.
-- **`restart`**: file mới đã ở container (thường qua bind mount); chỉ cần nạp lại process.
-- **`sync+restart`**: phải vừa chuyển file mới vào container, vừa restart để app đọc lại.
-- **`rebuild`**: thay nội dung image/dependency/artifact và recreate container để chạy bản mới.
+- **`sync`**: transfers the file; the app re-reads/hot-reloads automatically; no restart.
+- **`restart`**: the new file is already in the container (typically via bind mount); only the process needs to reload.
+- **`sync+restart`**: must both push the new file into the container and restart so the app reloads it.
+- **`rebuild`**: updates image contents/dependencies/artifacts and recreates the container to run the new build.
 
-Hãy xác minh từng bước bằng **`docker compose config`, output Watch, file trong container, HTTP response, logs, healthcheck và container/image ID**. Watch tối ưu vòng lặp phát triển; build sạch, migration, secrets, volume bền vững và kiểm thử tích hợp vẫn cần một quy trình riêng để đảm bảo stack có thể tái tạo và triển khai an toàn.
+Verify each step with **`docker compose config`, Watch output, container files, HTTP responses, logs, healthchecks, and container/image IDs**. Watch optimizes the development loop; clean builds, migrations, secrets, persistent volumes, and integration tests still require dedicated workflows to ensure stacks remain reproducible and safe to deploy.

@@ -1,49 +1,49 @@
-# Mở rộng Scaffolder actions hoặc Search collators qua module
+# Extending Scaffolder Actions or Search Collators via Modules
 
-## 1. Mục tiêu của backend module
+## 1. Purpose of Backend Modules
 
-Backstage Backend System cung cấp plugin để đóng gói chức năng và module để bổ sung chức năng cho một plugin đã có. Module thường được dùng khi tổ chức muốn thêm một khả năng chuyên biệt mà không phải fork hoặc sửa mã nguồn plugin gốc.
+The Backstage Backend System provides plugins to package core capabilities and modules to augment an existing plugin. Modules are typically used when an organization wants to add specialized functionality without forking or modifying the original plugin's source code.
 
-Hai trường hợp phổ biến trong developer portal:
+Two common use cases in a developer portal:
 
-- **Scaffolder backend module:** đăng ký custom actions để Software Templates có thể thực hiện các thao tác riêng của tổ chức, ví dụ tạo manifest chuẩn, đăng ký service với hệ thống nội bộ hoặc khởi tạo cấu hình triển khai.
-- **Search backend module:** đăng ký custom collator để thu thập dữ liệu từ một nguồn mới, chuyển thành search documents và đưa vào Backstage Search index, ví dụ runbooks, deployment records hoặc knowledge articles.
+- **Scaffolder backend module:** registers custom actions so Software Templates can execute organization-specific operations, such as generating standard manifests, registering a service with an internal system, or initializing deployment configurations.
+- **Search backend module:** registers a custom collator to gather data from a new source, transform it into search documents, and push them into the Backstage Search index—for example, runbooks, deployment records, or knowledge articles.
 
-Trong module **DEVOPS_BACKSTAGE**, hai extension point này giúp nền tảng tự phục vụ và tìm kiếm được mở rộng theo nhu cầu vận hành. Bài học trình bày cả hai hướng, từ scaffold package, viết implementation, đăng ký module, cấu hình, bảo mật đến kiểm thử.
+In the **DEVOPS_BACKSTAGE** module, these two extension points enable self-service workflows and search to expand alongside operational needs. This lesson walks through both paths, from package scaffolding and implementation to module registration, configuration, security, and testing.
 
-## 2. Plugin, module và extension point
+## 2. Plugin, Module, and Extension Point
 
-Trong New Backend System, ba khái niệm có vai trò riêng:
+In the New Backend System, these three concepts each have a distinct role:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Backend plugin | Cung cấp một chức năng độc lập và công bố extension points | Scaffolder, Search, Catalog |
-| Backend module | Bổ sung một khả năng cho đúng một plugin thông qua extension point | Module đăng ký action cho Scaffolder |
-| Extension point | Hợp đồng mà plugin công bố để module có thể thêm hoặc cấu hình thành phần | `scaffolderActionsExtensionPoint` |
+| Backend plugin | Provides an independent capability and exposes extension points | Scaffolder, Search, Catalog |
+| Backend module | Adds a capability to a single plugin via an extension point | Module registering an action for Scaffolder |
+| Extension point | Contract exposed by a plugin so modules can add or configure components | `scaffolderActionsExtensionPoint` |
 
-Module có thể dùng core services như config, logger, scheduler và database thông qua dependency injection. Module chỉ mở rộng một plugin đích; nó phải được triển khai cùng plugin đó trong cùng backend instance và giao tiếp với plugin thông qua extension points đã công bố.
+Modules can access core services such as config, logger, scheduler, and database via dependency injection. A module extends only one target plugin; it must be deployed alongside that plugin in the same backend instance and communicate with the plugin through its exposed extension points.
 
-Một module không phải plugin backend độc lập có router riêng. Nó là phần mở rộng được plugin chủ quản tiếp nhận khi backend khởi tạo. Module cũng không nên import trực tiếp implementation nội bộ của plugin đích; hãy phụ thuộc vào package công khai chứa extension point.
+A module is not an independent backend plugin with its own router. It is an extension received by the host plugin during backend initialization. A module should also not directly import internal implementations of the target plugin; depend on the public package containing the extension point instead.
 
-## 3. Chọn Scaffolder action hay Search collator?
+## 3. Choosing a Scaffolder Action or a Search Collator
 
-Hai extension point giải quyết hai bài toán khác nhau:
+These two extension points solve two different problems:
 
-| Tiêu chí | Scaffolder custom action | Search custom collator |
+| Criterion | Scaffolder custom action | Search custom collator |
 | --- | --- | --- |
-| Mục đích | Thực hiện một bước trong template task | Đưa dữ liệu nguồn vào Search index |
-| Thời điểm chạy | Khi người dùng chạy Software Template | Theo lịch indexing hoặc khi index được kích hoạt |
-| Đầu vào | Input đã khai báo trong action schema | Config, credentials và dữ liệu từ nguồn |
-| Đầu ra | Files, outputs hoặc side effects của task | Một stream các Search documents |
+| Purpose | Performs a step within a template task | Feeds source data into the Search index |
+| Execution timing | When a user runs a Software Template | On an indexing schedule or when indexing is triggered |
+| Input | Inputs declared in the action schema | Config, credentials, and source data |
+| Output | Files, outputs, or task side effects | A stream of Search documents |
 | Extension point | `scaffolderActionsExtensionPoint` | `searchIndexRegistryExtensionPoint` |
-| Interface chính | `createTemplateAction` | `DocumentCollatorFactory` |
-| Ví dụ | Tạo deployment descriptor | Index runbooks từ hệ thống vận hành |
+| Main interface | `createTemplateAction` | `DocumentCollatorFactory` |
+| Example | Generating a deployment descriptor | Indexing runbooks from an operations system |
 
-Chọn Scaffolder action khi cần thực hiện công việc có chủ đích trong một workflow. Chọn Search collator khi cần biến dữ liệu từ hệ thống khác thành nội dung có thể tìm kiếm. Một module có thể chứa nhiều action cùng nhóm hoặc một collator cho một nguồn dữ liệu, nhưng nên giữ mỗi module có trách nhiệm rõ ràng.
+Choose a Scaffolder action when performing an intentional operation inside a workflow. Choose a Search collator when turning data from another system into searchable content. A single module may contain multiple related actions or one collator for a data source, while keeping each module's responsibility focused.
 
-## 4. Backend module được khởi tạo như thế nào?
+## 4. How Are Backend Modules Initialized?
 
-Khi backend khởi động, plugin đăng ký extension point và module đăng ký phần mở rộng vào extension point đó. Các module mở rộng plugin được khởi tạo trước plugin chủ quản, vì vậy plugin có thể thu thập các phần mở rộng đã đăng ký khi chạy bước init của chính nó.
+When the backend starts, the plugin registers its extension point and modules register their extensions into that extension point. Modules extending a plugin initialize before the host plugin, allowing the plugin to collect registered extensions when its own init step runs.
 
 ~~~mermaid
 flowchart TD
@@ -56,17 +56,17 @@ flowchart TD
     INIT --> RUN[Scaffolder task engine / Search index registry]
 ~~~
 
-Đối với Scaffolder, module thêm action vào registry; Scaffolder sử dụng các action đã đăng ký để thực thi steps. Đối với Search, module thêm collator cùng schedule vào index registry; Search backend gọi collator để xây dựng index.
+For Scaffolder, modules add actions to a registry; Scaffolder uses registered actions to execute steps. For Search, modules add collators along with schedules to the index registry; the Search backend invokes collators to build the index.
 
-## 5. Tạo Scaffolder backend module bằng CLI
+## 5. Creating a Scaffolder Backend Module with the CLI
 
-Từ thư mục root của Backstage app, chạy:
+From the Backstage app root directory, run:
 
 ~~~bash
 yarn backstage-cli new
 ~~~
 
-Trong danh sách loại package, chọn `scaffolder-backend-module`, sau đó nhập tên module, ví dụ `acme-actions`. CLI tạo package trong workspace plugins với cấu trúc gần như sau:
+In the package type list, select `scaffolder-backend-module`, then enter a module name such as `acme-actions`. The CLI creates a package in the plugins workspace with a structure similar to:
 
 ~~~text
 plugins/
@@ -81,23 +81,23 @@ plugins/
       index.ts
 ~~~
 
-Tên thư mục và file cụ thể có thể khác theo template CLI của phiên bản Backstage đang dùng. Giữ module ID ổn định và có ý nghĩa; module ID phải duy nhất trong plugin `scaffolder`.
+Exact directory and file names may vary depending on the Backstage CLI template version in use. Keep the module ID stable and meaningful; the module ID must be unique within the `scaffolder` plugin.
 
-## 6. Thiết kế custom action
+## 6. Designing a Custom Action
 
-Một custom action được tạo bằng `createTemplateAction` từ package `@backstage/plugin-scaffolder-node`. Mỗi action cần có:
+A custom action is created with `createTemplateAction` from the `@backstage/plugin-scaffolder-node` package. Each action needs:
 
-- ID duy nhất, nên namespace theo tổ chức và domain.
-- Description để người viết template hiểu mục đích.
-- Input schema và output schema bằng Zod.
-- Handler chứa logic thực thi.
-- Ví dụ template nếu muốn tài liệu hóa cách sử dụng trong `/create/actions`.
+- A unique ID, preferably namespaced by organization and domain.
+- A description so template authors understand its purpose.
+- Input and output schemas using Zod.
+- A handler containing the execution logic.
+- Example templates if you want to document usage in `/create/actions`.
 
-Backstage khuyến nghị tên action theo dạng `provider:entity:verb`, ví dụ `github:repo:create` hoặc `acme:deployment:descriptor:create`. Dùng camelCase trong tên step và output để template expression dễ đọc và tránh dấu gạch ngang bị hiểu thành phép trừ.
+Backstage recommends naming actions in the `provider:entity:verb` format, such as `github:repo:create` or `acme:deployment:descriptor:create`. Use camelCase in step and output names so template expressions remain readable and hyphens are not misinterpreted as subtraction.
 
-## 7. Ví dụ custom action tạo deployment descriptor
+## 7. Example Custom Action Creating a Deployment Descriptor
 
-Ví dụ sau tạo file JSON mô tả deployment trong workspace của Scaffolder task. Action không gọi hệ thống production và không tự triển khai workload; nó chỉ tạo artifact để template có thể tiếp tục publish lên SCM.
+The following example creates a JSON file describing a deployment in the Scaffolder task workspace. The action does not call production systems and does not deploy workloads itself; it only generates an artifact so the template can subsequently publish it to SCM.
 
 ~~~ts
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -149,13 +149,13 @@ export const createDeploymentDescriptorAction = () =>
   });
 ~~~
 
-Trong package thật, import Zod type/schema helper theo đúng phiên bản được dùng bởi Backstage CLI template. Ví dụ trên rút gọn phần khai báo để tập trung vào input/output và handler. Nếu action nhận file path từ người dùng, luôn dùng `resolveSafeChildPath` để giới hạn đường dẫn bên trong workspace; không nối chuỗi path trực tiếp.
+In a real package, import Zod types/schema helpers matching the version used by the Backstage CLI template. The example above condenses declarations to focus on input/output and the handler. If an action accepts a file path from the user, always use `resolveSafeChildPath` to confine paths inside the workspace; never concatenate path strings directly.
 
-`ctx.workspacePath` là thư mục làm việc của task. `ctx.input` chứa dữ liệu đã được validate theo schema; `ctx.output` công bố giá trị để các bước sau tham chiếu. `ctx.logger` có thể dùng để ghi log tiến trình nhưng không ghi secret hoặc nội dung nhạy cảm.
+`ctx.workspacePath` is the task's working directory. `ctx.input` contains data validated against the schema; `ctx.output` publishes values for subsequent steps to reference. `ctx.logger` can be used to log progress, but never log secrets or sensitive content.
 
-## 8. Đăng ký action qua Scaffolder extension point
+## 8. Registering the Action via the Scaffolder Extension Point
 
-Scaffolder công bố `scaffolderActionsExtensionPoint` từ package `@backstage/plugin-scaffolder-node`. Backend module phụ thuộc extension point này và thêm một hoặc nhiều action bằng `addActions`.
+Scaffolder exposes `scaffolderActionsExtensionPoint` from `@backstage/plugin-scaffolder-node`. The backend module depends on this extension point and adds one or more actions using `addActions`.
 
 ~~~ts
 import {
@@ -184,9 +184,9 @@ export const scaffolderAcmeActionsModule = createBackendModule({
 });
 ~~~
 
-`pluginId: 'scaffolder'` xác định plugin được mở rộng; `moduleId: 'acme-actions'` định danh module trong plugin đó. Extension point hiện hành có phương thức `addActions(...actions)`; kiểm tra type definitions của package đang pin nếu API thay đổi giữa các release.
+`pluginId: 'scaffolder'` identifies the extended plugin; `moduleId: 'acme-actions'` identifies the module within that plugin. The current extension point provides the `addActions(...actions)` method; check the pinned package's type definitions if the API changes across releases.
 
-Export module từ `src/index.ts`:
+Export the module from `src/index.ts`:
 
 ~~~ts
 export {
@@ -194,9 +194,9 @@ export {
 } from './module';
 ~~~
 
-## 9. Cài Scaffolder module vào backend
+## 9. Installing the Scaffolder Module in the Backend
 
-Đảm bảo Scaffolder backend đã được đăng ký. Trong `packages/backend/src/index.ts`:
+Ensure the Scaffolder backend is already registered. In `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -211,13 +211,13 @@ backend.add(
 backend.start();
 ~~~
 
-Package name `@internal/plugin-scaffolder-backend-module-acme-actions` là ví dụ theo convention của workspace; dùng đúng tên trong `package.json` của module đã tạo. Nếu CLI đã thêm module vào backend entrypoint, kiểm tra để tránh đăng ký trùng.
+The package name `@internal/plugin-scaffolder-backend-module-acme-actions` is an example following workspace conventions; use the exact name from the generated module's `package.json`. If the CLI already added the module to the backend entrypoint, check to avoid duplicate registration.
 
-Module phải nằm cùng backend deployment với Scaffolder backend. Nếu tổ chức tách Scaffolder sang backend riêng, module cũng phải được cài trong deployment đó.
+The module must reside in the same backend deployment as the Scaffolder backend. If the organization splits Scaffolder into a dedicated backend, the module must be installed in that deployment as well.
 
-## 10. Dùng custom action trong Software Template
+## 10. Using the Custom Action in a Software Template
 
-Khi action đã được đăng ký, template gọi action bằng ID:
+Once the action is registered, templates invoke it by ID:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -259,11 +259,11 @@ spec:
         message: Generated ${{ steps.createDescriptor.output.filePath }}
 ~~~
 
-Template cần được đăng ký trong Software Catalog để xuất hiện trong trang `/create`. Sau khi backend khởi động, kiểm tra `/create/actions` để xác nhận custom action đã được Scaffolder nhận diện và schema hiển thị đúng.
+The template must be registered in the Software Catalog to appear on the `/create` page. After the backend starts, inspect `/create/actions` to confirm Scaffolder recognizes the custom action and renders its schema properly.
 
-## 11. Truyền core services và secrets vào custom action
+## 11. Passing Core Services and Secrets to a Custom Action
 
-Nếu action cần config, cache, logger hoặc service khác, hãy inject service vào backend module rồi truyền dependency vào factory tạo action. Không đọc biến môi trường tùy tiện trong handler nếu Backstage config/secret management đã là nguồn cấu hình chuẩn.
+If an action needs config, cache, logger, or another service, inject the service into the backend module and pass the dependency into the action factory. Do not read arbitrary environment variables directly inside the handler when Backstage config/secret management is the standard configuration source.
 
 ~~~ts
 import {
@@ -295,11 +295,11 @@ export const registryActionsModule = createBackendModule({
 });
 ~~~
 
-Credential nên được cung cấp qua secret manager hoặc biến môi trường được tham chiếu trong backend config. Không đưa secret vào action input schema nếu người dùng template không cần nhập; không ghi secret vào workspace, output, log hoặc task summary. Scaffolder hỗ trợ `defaultEnvironment.secrets` để cấp secret cho action trong lúc thực thi; secret không xuất hiện trong form frontend.
+Credentials should be supplied via a secret manager or environment variables referenced in backend config. Do not include secrets in the action input schema unless the template user must enter them; never write secrets to the workspace, outputs, logs, or task summary. Scaffolder supports `defaultEnvironment.secrets` to pass secrets to actions during execution without exposing them in frontend forms.
 
-## 12. Idempotency và task recovery trong custom action
+## 12. Idempotency and Task Recovery in Custom Actions
 
-Một action có side effect như tạo project, repository hoặc resource cloud cần tính đến task restart và retry. Nếu task chạy lại sau khi backend restart, handler có thể được gọi lại. Dùng API checkpoint của context khi thao tác có thể được thực hiện an toàn theo task recovery:
+An action with side effects—such as creating a project, repository, or cloud resource—must account for task restarts and retries. If a task resumes after a backend restart, the handler may be invoked again. Use the context's checkpoint API when operations can safely rely on task recovery:
 
 ~~~ts
 const result = await ctx.checkpoint?.({
@@ -316,25 +316,25 @@ if (result) {
 }
 ~~~
 
-Checkpoint lưu kết quả thành công trong phạm vi task; khi task được resume, callback đã hoàn thành có thể được bỏ qua và trả lại kết quả đã lưu. Key phải duy nhất trong task và nên đổi version khi kiểu dữ liệu trả về thay đổi. Checkpoint không thay thế idempotency ở upstream: nếu upstream tạo resource nhưng request timeout trước khi kết quả được lưu, vẫn cần idempotency key hoặc thao tác lookup/reconcile.
+A checkpoint persists a successful result scoped to the task; when the task resumes, a completed callback can be skipped and return the saved result. Keys must be unique within the task and should be versioned if the return shape changes. Checkpoints do not replace upstream idempotency: if the upstream creates a resource but the request times out before the result is saved, you still need an idempotency key or lookup/reconcile logic.
 
-## 13. Phân quyền cho Scaffolder actions
+## 13. Authorizing Scaffolder Actions
 
-Việc action xuất hiện trong `/create/actions` không có nghĩa mọi user đều nên được phép thực thi. Backstage Scaffolder tích hợp Permission Framework, trong đó `actionExecutePermission` có thể được dùng để giới hạn action ID và một số giá trị input.
+Having an action appear in `/create/actions` does not mean every user should be allowed to run it. Backstage Scaffolder integrates with the Permission Framework, where `actionExecutePermission` can restrict action IDs and specific input values.
 
-Các nguyên tắc:
+Guidelines:
 
-- Chỉ cho phép nhóm được ủy quyền chạy action có side effect hoặc dùng credential quyền rộng.
-- Hạn chế project, namespace, repository, cloud account và environment mà action được phép tác động.
-- Áp dụng permission policy cho action execution; ẩn template hoặc step trên UI không thay thế kiểm tra quyền ở backend.
-- Phân biệt quyền tạo task, đọc task, đọc log và hủy task.
-- Kiểm tra nguồn template và quyền sửa template; template YAML có thể gọi các action mà backend đã đăng ký.
+- Allow only authorized teams to execute actions with side effects or broad credentials.
+- Restrict which projects, namespaces, repositories, cloud accounts, and environments an action can affect.
+- Enforce permission policies on action execution; hiding templates or steps in the UI does not replace backend authorization checks.
+- Separate permissions for creating tasks, reading tasks, viewing logs, and canceling tasks.
+- Control template sources and template editing permissions; template YAML can invoke any action registered in the backend.
 
-Permission API cho Scaffolder có thể thuộc `/alpha` tùy version. Hãy kiểm tra tài liệu authorization và package versions đang dùng trước khi áp dụng policy production.
+Scaffolder Permission APIs may reside under `/alpha` depending on the version. Verify the authorization docs and package versions in use before enforcing production policies.
 
-## 14. Kiểm thử custom action
+## 14. Testing Custom Actions
 
-Backstage cung cấp `createMockActionContext` từ `@backstage/plugin-scaffolder-node-test-utils`. Có thể gọi trực tiếp handler và kiểm tra file/output mà không cần chạy toàn bộ Backstage app.
+Backstage provides `createMockActionContext` from `@backstage/plugin-scaffolder-node-test-utils`. You can invoke the handler directly and assert files/outputs without running the entire Backstage app.
 
 ~~~ts
 import fs from 'fs-extra';
@@ -380,17 +380,17 @@ describe('createDeploymentDescriptorAction', () => {
 });
 ~~~
 
-Kiểm tra thêm input sai, tên namespace không hợp lệ, path traversal nếu action nhận path, lỗi filesystem, upstream 401/403/429/5xx và hành vi checkpoint khi task resume. Với action ghi hệ thống ngoài, mock API client và xác minh request không được gửi khi validation hoặc authorization thất bại.
+Also test invalid inputs, malformed namespace names, path traversal if the action accepts paths, filesystem errors, upstream 401/403/429/5xx responses, and checkpoint behavior during task resume. For actions writing to external systems, mock the API client and verify no request is sent when validation or authorization fails.
 
-## 15. Tạo Search collator module bằng CLI
+## 15. Creating a Search Collator Module with the CLI
 
-Nếu mục tiêu là đưa một nguồn dữ liệu mới vào Backstage Search, tạo module bằng:
+If the goal is to feed a new data source into Backstage Search, scaffold the module with:
 
 ~~~bash
 yarn new --select search-collator-module
 ~~~
 
-Nhập module ID, ví dụ `runbooks`. CLI tạo package `search-backend-module-runbooks` và thường tự thêm dependency vào backend package. Cấu trúc sinh ra gồm:
+Enter a module ID, for example `runbooks`. The CLI creates the `search-backend-module-runbooks` package and typically adds it as a dependency to the backend package. The generated structure includes:
 
 ~~~text
 plugins/
@@ -405,33 +405,33 @@ plugins/
       index.ts
 ~~~
 
-Module này mở rộng plugin `search`, vì vậy nó cần Search backend plugin và Search index registry extension point. Package `@backstage/plugin-search-common` cung cấp interface document; `@backstage/plugin-search-backend-node` cung cấp Search backend extension point và test pipeline.
+This module extends the `search` plugin, so it requires the Search backend plugin and the Search index registry extension point. `@backstage/plugin-search-common` provides document interfaces; `@backstage/plugin-search-backend-node` provides Search backend extension points and the test pipeline.
 
-Nếu template CLI chưa thêm các package này vào module, cài chúng trong workspace của module:
+If the CLI template has not already added these packages to the module, install them in the module's workspace:
 
 ~~~bash
 yarn workspace @internal/plugin-search-backend-module-runbooks add @backstage/plugin-search-common @backstage/plugin-search-backend-node
 ~~~
 
-Đồng thời xác nhận package module đã là dependency của `packages/backend`. Dùng đúng workspace name được khai báo trong `package.json`; tên `@internal/...` ở đây là ví dụ.
+Also verify the module package is listed as a dependency of `packages/backend`. Use the exact workspace name declared in `package.json`; `@internal/...` here is illustrative.
 
-## 16. Mô hình Search document
+## 16. Search Document Model
 
-Mỗi item từ nguồn dữ liệu được chuyển thành một Search document. Tối thiểu cần ba field:
+Each item from the data source is transformed into a Search document. At minimum, three fields are required:
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `title` | Tiêu đề kết quả | Runbook: Restart payments API |
-| `text` | Nội dung được lập chỉ mục để tìm kiếm | Hướng dẫn kiểm tra Pod và restart deployment |
-| `location` | Đường dẫn người dùng mở khi chọn kết quả | `/docs/runbooks/restart-payments-api` |
+| `title` | Result title | Runbook: Restart payments API |
+| `text` | Indexed content for searching | Guide to inspect Pods and restart deployment |
+| `location` | Path opened when a user selects the result | `/docs/runbooks/restart-payments-api` |
 
-`DocumentCollatorFactory.type` định danh loại kết quả của collator, ví dụ `runbooks`. Có thể bổ sung metadata như owner, tags, lifecycle hoặc environment nếu Search document contract và renderer cần. Không đưa secret, token, dữ liệu cá nhân hoặc nội dung mà người dùng không có quyền xem vào index.
+`DocumentCollatorFactory.type` identifies the collator's result type, such as `runbooks`. You can add metadata such as owner, tags, lifecycle, or environment if your Search document contract and renderer require them. Never index secrets, tokens, personal data, or content that users are not authorized to view.
 
-`location` phải là route hợp lệ của Backstage hoặc URL được kiểm soát. Không tạo link dựa trên dữ liệu không tin cậy nếu chưa validate; không để collator trả về URL có thể dẫn người dùng tới host tùy ý.
+`location` must be a valid Backstage route or controlled URL. Never construct links from untrusted data without validation; never let a collator return URLs that redirect users to arbitrary hosts.
 
-## 17. Cấu hình nguồn dữ liệu cho Search collator
+## 17. Configuring the Data Source for a Search Collator
 
-Khai báo endpoint và credential ở backend config:
+Declare endpoints and credentials in backend config:
 
 ~~~yaml
 runbooks:
@@ -447,13 +447,13 @@ search:
         timeout: { minutes: 5 }
 ~~~
 
-`RUNBOOKS_API_TOKEN` được inject từ secret manager/runtime environment. Không commit token thật vào repository. `baseUrl` phải là endpoint tin cậy do quản trị viên cấu hình; không lấy hostname từ Search query hoặc dữ liệu do người dùng gửi.
+`RUNBOOKS_API_TOKEN` is injected from a secret manager/runtime environment. Never commit real tokens to the repository. `baseUrl` must be an administrator-configured trusted endpoint; never read hostnames from Search queries or user-submitted data.
 
-Nếu không cấu hình schedule riêng, template collator mặc định thường chạy mỗi 10 phút, có initial delay 3 giây và timeout 15 phút. Tần suất phải phù hợp với tốc độ thay đổi dữ liệu, quota upstream và thời gian xây dựng index.
+If no custom schedule is configured, the default collator template usually runs every 10 minutes with a 3-second initial delay and a 15-minute timeout. Choose a frequency matching your freshness SLA, data volume, and search engine capacity.
 
-## 18. Triển khai DocumentCollatorFactory
+## 18. Implementing DocumentCollatorFactory
 
-Collator factory triển khai `DocumentCollatorFactory`, khai báo `type` và cung cấp `getCollator()` trả về Node Readable. Async generator giúp phát từng document, tránh phải tải toàn bộ nguồn dữ liệu vào memory.
+A collator factory implements `DocumentCollatorFactory`, declares `type`, and provides `getCollator()` returning a Node Readable stream. An async generator yields documents incrementally, avoiding loading the entire data source into memory.
 
 ~~~ts
 import {
@@ -548,13 +548,13 @@ export class RunbooksCollatorFactory
 }
 ~~~
 
-Ví dụ giả định API trả về `items` và `nextCursor`; thay bằng response schema thực tế. Trong production, validate JSON ở runtime, xử lý timeout/network error, retry có giới hạn và log status/request ID nhưng không log Authorization header. Kiểm tra Node runtime hỗ trợ `AbortSignal.timeout`; nếu không, dùng `AbortController` và timer có cleanup.
+This example assumes the API returns `items` and `nextCursor`; replace it with your actual response schema. In production, validate JSON at runtime, handle timeouts/network errors, perform bounded retries, and log status/request IDs without logging Authorization headers. Verify your Node runtime supports `AbortSignal.timeout`; if not, use `AbortController` with a cleaned-up timer.
 
-Với nguồn dữ liệu lớn, luôn dùng cursor/page pagination và yield từng record. Đừng gom tất cả records thành một mảng rồi mới tạo Readable. Nếu API hỗ trợ incremental sync hoặc updated-since cursor, cân nhắc để giảm chi phí indexing nhưng vẫn cần chiến lược xóa document đã bị xóa ở nguồn.
+For large datasets, always use cursor/page pagination and yield each record individually. Never collect all records into an array before creating the Readable stream. If the API supports incremental sync or updated-since cursors, consider it to reduce indexing cost, while keeping a strategy for removing documents deleted at the source.
 
-## 19. Đăng ký collator qua Search extension point
+## 19. Registering the Collator via the Search Extension Point
 
-Search backend công bố `searchIndexRegistryExtensionPoint` từ `@backstage/plugin-search-backend-node/alpha`. Module dùng Scheduler Service để chạy collator theo lịch:
+The Search backend exposes `searchIndexRegistryExtensionPoint` from `@backstage/plugin-search-backend-node/alpha`. The module uses the Scheduler Service to run the collator on a schedule:
 
 ~~~ts
 import {
@@ -605,17 +605,17 @@ export const searchRunbooksModule = createBackendModule({
 });
 ~~~
 
-`pluginId: 'search'` xác định plugin đích; `moduleId` định danh collator module. `searchIndexRegistryExtensionPoint` hiện được import từ `/alpha`, vì vậy cần pin các package Backstage tương thích và kiểm tra API khi nâng cấp. Không thay bằng extension point tự tạo hoặc import từ package không công bố API đó.
+`pluginId: 'search'` identifies the target plugin; `moduleId` identifies the collator module. `searchIndexRegistryExtensionPoint` is currently imported from `/alpha`, so pin compatible Backstage packages and verify the API when upgrading. Do not substitute a custom extension point or import from a package that does not publish that API.
 
-Export module:
+Export the module:
 
 ~~~ts
 export { searchRunbooksModule as default } from './module';
 ~~~
 
-## 20. Cài Search collator module vào backend
+## 20. Installing the Search Collator Module in the Backend
 
-Search backend và custom module phải cùng được cài vào backend instance:
+Both the Search backend and the custom module must be installed in the same backend instance:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -630,11 +630,11 @@ backend.add(
 backend.start();
 ~~~
 
-Nếu Search backend chưa được cài, module không thể resolve extension point. Nếu CLI đã thêm package module vào `packages/backend/src/index.ts`, chỉ xác minh cấu hình thay vì thêm một dòng import trùng lặp.
+If the Search backend is not installed, the module cannot resolve the extension point. If the CLI already added the module package to `packages/backend/src/index.ts`, verify the configuration instead of adding a duplicate import line.
 
-## 21. Kiểm thử Search collator bằng TestPipeline
+## 21. Testing the Search Collator with TestPipeline
 
-Search cung cấp `TestPipeline` từ `@backstage/plugin-search-backend-node` để chạy collator như một pipeline test và kiểm tra các documents được tạo.
+Search provides `TestPipeline` from `@backstage/plugin-search-backend-node` to run the collator as a test pipeline and inspect generated documents.
 
 ~~~ts
 import { mockServices } from '@backstage/backend-test-utils';
@@ -674,144 +674,144 @@ describe('RunbooksCollatorFactory', () => {
 });
 ~~~
 
-Test cần mock HTTP upstream thay vì gọi API thật. Kiểm tra type của factory, số lượng documents, title/text/location, pagination, duplicate IDs, dữ liệu thiếu, HTTP error, timeout và hành vi khi một page lỗi. Đảm bảo test restore mock fetch/handlers sau mỗi case.
+Tests should mock upstream HTTP calls rather than hitting real APIs. Verify the factory's type, document count, title/text/location, pagination, duplicate IDs, missing fields, HTTP errors, timeouts, and behavior when a page fails. Ensure tests restore mocked fetch/handlers after each case.
 
-## 22. Theo dõi lịch indexing và chất lượng Search
+## 22. Monitoring Indexing Schedules and Search Quality
 
-Collator chạy theo Scheduler Service. Khi vận hành, cần theo dõi:
+The collator runs via the Scheduler Service. In operations, monitor:
 
-- Lần chạy gần nhất và thời gian chạy.
-- Số documents được phát ra và số documents lỗi.
-- Thời gian phản hồi của upstream API.
-- Số page/cursor và số lần retry.
-- Lỗi authentication, rate limit, timeout và schema mismatch.
-- Thời điểm dữ liệu Search index được cập nhật gần nhất.
+- Last run timestamp and execution duration.
+- Number of documents emitted and number of failed documents.
+- Upstream API response time.
+- Number of pages/cursors and retry counts.
+- Authentication errors, rate limits, timeouts, and schema mismatches.
+- Timestamp of the most recent Search index update.
 
-Schedule quá dày làm tăng tải nguồn dữ liệu và index engine; schedule quá thưa khiến Search results stale. Chọn frequency theo SLA freshness, lượng dữ liệu và khả năng của Search engine. Timeout của scheduled task không tự hủy mọi HTTP request trong collator; mỗi outbound request vẫn cần deadline/cancellation riêng.
+Running too frequently increases load on the data source and index engine; running too infrequently leaves Search results stale. Pick a frequency suited to freshness SLAs, data volume, and Search engine capacity. Scheduled task timeouts do not automatically abort every HTTP request inside a collator; each outbound request still needs its own deadline/cancellation.
 
-Nếu collator thất bại giữa chừng, kiểm tra trạng thái scheduler và log backend. Không giả định một lần index thất bại sẽ tự động giữ được toàn bộ kết quả mới nhất; xác minh hành vi indexer/search engine của phiên bản đang triển khai.
+If a collator fails mid-run, inspect scheduler status and backend logs. Do not assume a failed indexing run automatically preserves the latest full set of results; verify the indexer/search engine behavior for your deployed version.
 
-## 23. Bảo mật cho Scaffolder actions và Search collators
+## 23. Security for Scaffolder Actions and Search Collators
 
-Scaffolder action có thể ghi file, tạo repository, cấp cloud resource hoặc gọi API quản trị. Search collator có thể sao chép nội dung từ hệ thống nguồn vào một index tập trung. Cần đánh giá cả hai theo quyền và dữ liệu.
+A Scaffolder action can write files, create repositories, provision cloud resources, or call administrative APIs. A Search collator can replicate content from source systems into a centralized index. Both must be evaluated for permissions and data exposure.
 
-**Đối với Scaffolder actions:**
+**For Scaffolder actions:**
 
-- Validate input bằng schema và kiểm tra nghiệp vụ trong handler.
-- Giới hạn path trong workspace bằng `resolveSafeChildPath`.
-- Giữ credential ở backend/secret manager; không trả secret qua `ctx.output`.
-- Áp dụng action permission và giới hạn project, namespace, repository, cloud account.
-- Dùng checkpoint/idempotency cho side effect có thể bị lặp khi task recovery.
-- Không cho template không tin cậy gọi action có quyền production.
+- Validate inputs with schemas and check business rules in the handler.
+- Confine paths inside the workspace using `resolveSafeChildPath`.
+- Keep credentials in the backend/secret manager; never return secrets via `ctx.output`.
+- Apply action permissions and restrict projects, namespaces, repositories, and cloud accounts.
+- Use checkpoints/idempotency for side effects that could repeat during task recovery.
+- Do not allow untrusted templates to invoke actions holding production privileges.
 
-**Đối với Search collators:**
+**For Search collators:**
 
-- Chỉ index nội dung người dùng của portal được phép tìm.
-- Không index token, secret, private key hoặc thông tin cá nhân không cần thiết.
-- Nếu nguồn có ACL theo người dùng/nhóm, phải thiết kế cơ chế authorization tương ứng cho Search; filter UI không phải ranh giới bảo mật.
-- Validate source IDs và location; không tạo link tới host tùy ý.
-- Dùng credential read-only và giới hạn phạm vi endpoint/project.
-- Không ghi token hoặc response nhạy cảm vào log.
+- Index only content that portal users are permitted to search.
+- Never index tokens, secrets, private keys, or unnecessary personal information.
+- If the source enforces user/group ACLs, design corresponding authorization for Search; UI filtering is not a security boundary.
+- Validate source IDs and locations; never construct links to arbitrary hosts.
+- Use read-only credentials and scope them to the required endpoints/projects.
+- Never write tokens or sensitive responses into logs.
 
-## 24. So sánh hai module và các lựa chọn vận hành
+## 24. Comparing the Two Modules and Operational Choices
 
-| Tiêu chí | Scaffolder module | Search module |
+| Criterion | Scaffolder module | Search module |
 | --- | --- | --- |
-| Plugin đích | `scaffolder` | `search` |
+| Target plugin | `scaffolder` | `search` |
 | Extension point | `scaffolderActionsExtensionPoint` | `searchIndexRegistryExtensionPoint` |
-| Package API | `@backstage/plugin-scaffolder-node` | `@backstage/plugin-search-backend-node/alpha` |
+| API package | `@backstage/plugin-scaffolder-node` | `@backstage/plugin-search-backend-node/alpha` |
 | Implementation | `createTemplateAction` | `DocumentCollatorFactory` |
-| Trigger | Người dùng chạy template | Scheduler/indexing |
-| Contract | Zod input/output và action context | `type`, stream `IndexableDocument` |
-| Kiểm thử chính | `createMockActionContext` | `TestPipeline.fromCollator` |
-| Rủi ro nổi bật | Side effect, quyền ghi, task retry | Dữ liệu nhạy cảm, freshness, tải index |
+| Trigger | User runs a template | Scheduler/indexing |
+| Contract | Zod input/output and action context | `type`, `IndexableDocument` stream |
+| Primary testing | `createMockActionContext` | `TestPipeline.fromCollator` |
+| Key risks | Side effects, write permissions, task retries | Sensitive data, freshness, indexing load |
 
-Module phù hợp khi muốn triển khai một phần mở rộng có thể bật/tắt độc lập, quản lý version riêng và dùng lại ở nhiều Backstage app. Nếu chỉ có một logic nhỏ và plugin đã có action/collator tương đương, ưu tiên tái sử dụng extension hiện có thay vì tạo thêm một module trùng chức năng.
+Modules are appropriate when you want to deploy an extension that can be toggled independently, versioned separately, and reused across multiple Backstage apps. If you only need minor logic and the plugin already provides an equivalent action/collator, prefer reusing the existing extension over creating a duplicate module.
 
 ## 25. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Action không xuất hiện ở `/create/actions` | Module chưa được cài hoặc chưa đăng ký vào Scaffolder | Kiểm tra backend entrypoint, module ID và plugin ID |
-| Backend báo không tìm thấy extension point | Thiếu Scaffolder/Search plugin đích hoặc sai package export | Cài plugin đích cùng backend và kiểm tra import path |
-| Action ID bị trùng | Hai module đăng ký cùng ID | Namespace action ID và rà soát các module |
-| Template báo action không tồn tại | Sai action ID hoặc module chưa được load | So khớp `action:` với `createTemplateAction.id` |
-| Input validation thất bại | Template input không khớp Zod schema | Kiểm tra required fields, kiểu và regex |
-| File được ghi ra ngoài workspace | Dùng path join không an toàn | Dùng `resolveSafeChildPath` và test traversal |
-| Task recovery tạo resource trùng | Handler không idempotent | Dùng checkpoint và idempotency key upstream |
-| Action không nhận config/cache | Module chưa inject core service | Thêm service vào `deps` và truyền vào factory |
-| Search không có runbook results | Collator chưa đăng ký hoặc index job lỗi | Kiểm tra module, schedule và scheduler logs |
-| Search results có type sai | `factory.type` không nhất quán | Dùng type ổn định và đồng bộ renderer/filter |
-| Collator không chạy theo lịch | Sai config path hoặc schedule schema | Kiểm tra `search.collators.<id>.schedule` |
-| Collator dùng quá nhiều memory | Tải toàn bộ records trước khi yield | Dùng async generator và cursor pagination |
-| Collator bị 401/403 | Token sai hoặc thiếu quyền đọc | Kiểm tra secret và source-system RBAC |
-| Search index có dữ liệu cũ | Schedule quá thưa hoặc indexing fail | Kiểm tra last run, frequency và upstream errors |
-| Module build lỗi sau khi nâng Backstage | Extension point/API version thay đổi | So sánh package versions và type definitions |
+| Action does not appear in `/create/actions` | Module not installed or not registered with Scaffolder | Check backend entrypoint, module ID, and plugin ID |
+| Backend reports extension point not found | Missing target Scaffolder/Search plugin or wrong package export | Install target plugin in same backend and check import path |
+| Duplicate action ID | Two modules register the same ID | Namespace action IDs and audit modules |
+| Template reports action does not exist | Wrong action ID or module not loaded | Match `action:` with `createTemplateAction.id` |
+| Input validation fails | Template input does not match Zod schema | Check required fields, types, and regex |
+| File written outside workspace | Unsafe path joining used | Use `resolveSafeChildPath` and test path traversal |
+| Task recovery creates duplicate resource | Handler is not idempotent | Use checkpoints and upstream idempotency keys |
+| Action does not receive config/cache | Module did not inject core services | Add service to `deps` and pass into factory |
+| Search returns no runbook results | Collator not registered or index job failed | Check module, schedule, and scheduler logs |
+| Search results have wrong type | Inconsistent `factory.type` | Use a stable type aligned with renderers/filters |
+| Collator does not run on schedule | Wrong config path or schedule schema | Check `search.collators.<id>.schedule` |
+| Collator consumes excessive memory | Loading all records before yielding | Use an async generator and cursor pagination |
+| Collator hits 401/403 | Invalid token or missing read permissions | Check secrets and source-system RBAC |
+| Search index serves stale data | Schedule too infrequent or indexing failing | Check last run, frequency, and upstream errors |
+| Module build fails after Backstage upgrade | Extension point/API version changed | Compare package versions and type definitions |
 
-Thứ tự điều tra nên là **module package → backend registration → plugin ID/module ID → extension point import → configuration/dependencies → handler/factory → task/scheduler logs → output/index**.
+The investigation order should be **module package → backend registration → plugin ID/module ID → extension point import → configuration/dependencies → handler/factory → task/scheduler logs → output/index**.
 
-## 26. Bài thực hành Scaffolder action
+## 26. Hands-on Practice: Scaffolder Action
 
-Tạo action `acme:deployment:descriptor:create` cho template khởi tạo service:
+Create the `acme:deployment:descriptor:create` action for a service scaffolding template:
 
-1. Dùng CLI tạo `scaffolder-backend-module`.
-2. Viết action với input schema gồm service name, namespace và container image.
-3. Tạo file deployment descriptor trong workspace bằng `resolveSafeChildPath`.
-4. Khai báo output `filePath` để template sử dụng ở bước tiếp theo.
-5. Tạo backend module với `pluginId: 'scaffolder'` và module ID riêng.
-6. Inject action qua `scaffolderActionsExtensionPoint.addActions`.
-7. Export module và cài vào backend cùng Scaffolder backend.
-8. Tạo Software Template gọi action và kiểm tra output.
-9. Viết unit test bằng `createMockActionContext`.
-10. Thử input sai, path traversal và permission policy.
+1. Use the CLI to create a `scaffolder-backend-module`.
+2. Write the action with an input schema for service name, namespace, and container image.
+3. Create the deployment descriptor file in the workspace using `resolveSafeChildPath`.
+4. Declare output `filePath` for the template to use in subsequent steps.
+5. Create a backend module with `pluginId: 'scaffolder'` and a unique module ID.
+6. Inject the action via `scaffolderActionsExtensionPoint.addActions`.
+7. Export the module and install it in the backend alongside the Scaffolder backend.
+8. Create a Software Template invoking the action and verify the output.
+9. Write unit tests using `createMockActionContext`.
+10. Test invalid inputs, path traversal, and permission policies.
 
-Tiêu chí hoàn thành: action xuất hiện trong `/create/actions`, template tạo đúng file, output có thể được tham chiếu ở step sau và request không thể ghi ra ngoài workspace.
+Completion criteria: the action appears in `/create/actions`, the template generates the expected file, the output can be referenced in later steps, and requests cannot write outside the workspace.
 
-## 27. Bài thực hành Search collator
+## 27. Hands-on Practice: Search Collator
 
-Tạo collator `runbooks` để đưa runbooks từ API vận hành vào Search:
+Create a `runbooks` collator to ingest runbooks from an operations API into Search:
 
-1. Dùng CLI tạo `search-collator-module`.
-2. Cài `@backstage/plugin-search-common` và `@backstage/plugin-search-backend-node` theo template.
-3. Khai báo `runbooks.baseUrl` và token read-only qua secret manager.
-4. Viết `RunbooksCollatorFactory` với `type = 'runbooks'`.
-5. Đọc API theo cursor pagination và yield `title`, `text`, `location`.
-6. Tạo module `pluginId: 'search'`, module ID `runbooks-collator`.
-7. Inject root config, logger, scheduler và `searchIndexRegistryExtensionPoint`.
-8. Đăng ký collator với schedule 15 phút.
-9. Cài Search backend và module vào cùng backend instance.
-10. Kiểm thử bằng `TestPipeline.fromCollator`.
-11. Tìm kiếm một runbook trong Search UI và xác nhận location mở đúng trang.
-12. Kiểm tra ACL, token scope, timeout, rate limit và dữ liệu stale.
+1. Use the CLI to create a `search-collator-module`.
+2. Install `@backstage/plugin-search-common` and `@backstage/plugin-search-backend-node` per the template.
+3. Declare `runbooks.baseUrl` and a read-only token via secret manager.
+4. Implement `RunbooksCollatorFactory` with `type = 'runbooks'`.
+5. Read the API with cursor pagination and yield `title`, `text`, and `location`.
+6. Create a module with `pluginId: 'search'` and module ID `runbooks-collator`.
+7. Inject root config, logger, scheduler, and `searchIndexRegistryExtensionPoint`.
+8. Register the collator with a 15-minute schedule.
+9. Install the Search backend and module into the same backend instance.
+10. Test using `TestPipeline.fromCollator`.
+11. Search for a runbook in the Search UI and confirm the location opens the right page.
+12. Verify ACLs, token scopes, timeouts, rate limits, and stale-data handling.
 
-Tiêu chí hoàn thành: collator tạo đúng documents, Search index nhận type `runbooks`, schedule hoạt động và không có nội dung vượt quá quyền đọc của portal.
+Completion criteria: the collator produces valid documents, the Search index receives the `runbooks` type, the schedule executes properly, and no content beyond portal read permissions is indexed.
 
-## 28. Checklist và tiêu chí hoàn thành
+## 28. Checklist and Completion Criteria
 
-- [ ] Đã xác định plugin đích và extension point phù hợp.
-- [ ] Module có `pluginId` đúng và `moduleId` duy nhất.
-- [ ] Module chỉ phụ thuộc vào public extension point của plugin đích.
-- [ ] Module được cài cùng plugin đích trong cùng backend instance.
-- [ ] Scaffolder action có ID namespaced, schema input/output và description rõ ràng.
-- [ ] Action validate input, giới hạn file path và kiểm soát side effects.
-- [ ] Action dùng `ctx.output`, `ctx.logger` và checkpoint đúng mục đích.
-- [ ] Action permission được áp dụng cho hành động nhạy cảm.
-- [ ] Search collator triển khai `DocumentCollatorFactory` và type ổn định.
-- [ ] Mỗi Search document có `title`, `text`, `location` hợp lệ.
-- [ ] Collator dùng async generator và pagination cho dữ liệu lớn.
-- [ ] Config, secret và endpoint được quản lý ở backend.
-- [ ] Schedule có initial delay, frequency và timeout phù hợp.
-- [ ] API alpha của Search extension point được pin và kiểm tra compatibility.
-- [ ] Action test dùng `createMockActionContext`.
-- [ ] Collator test dùng `TestPipeline.fromCollator`.
-- [ ] Đã kiểm tra lỗi upstream, timeout, rate limit và dữ liệu sai schema.
-- [ ] Không index secret hoặc nội dung ngoài phạm vi quyền đọc.
-- [ ] Có log, metrics và runbook cho task/scheduler/index failures.
-- [ ] Đã kiểm tra module registration trong backend sandbox trước production.
+- [ ] Target plugin and appropriate extension point have been identified.
+- [ ] Module has the right `pluginId` and a unique `moduleId`.
+- [ ] Module depends only on the target plugin's public extension point.
+- [ ] Module is installed alongside the target plugin in the same backend instance.
+- [ ] Scaffolder action has a namespaced ID, input/output schemas, and clear description.
+- [ ] Action validates inputs, confines file paths, and controls side effects.
+- [ ] Action uses `ctx.output`, `ctx.logger`, and checkpoints appropriately.
+- [ ] Action permissions are enforced on sensitive operations.
+- [ ] Search collator implements `DocumentCollatorFactory` with a stable type.
+- [ ] Every Search document has valid `title`, `text`, and `location`.
+- [ ] Collator uses an async generator and pagination for large datasets.
+- [ ] Config, secrets, and endpoints are managed on the backend.
+- [ ] Schedule has appropriate initial delay, frequency, and timeout.
+- [ ] Alpha API for the Search extension point is pinned and checked for compatibility.
+- [ ] Action tests use `createMockActionContext`.
+- [ ] Collator tests use `TestPipeline.fromCollator`.
+- [ ] Upstream errors, timeouts, rate limits, and malformed schemas have been tested.
+- [ ] No secrets or unauthorized content are indexed.
+- [ ] Logs, metrics, and runbooks exist for task/scheduler/index failures.
+- [ ] Module registration verified in a backend sandbox before production.
 
-Người học hoàn thành chủ đề **Mở rộng backend — Mở rộng Scaffolder actions hoặc Search collators qua module** khi có thể tạo backend module, đăng ký custom action hoặc collator qua extension point, tích hợp module vào backend, kiểm thử contract và thiết kế quyền/credential phù hợp. Đây là kỹ năng giúp **DEVOPS_BACKSTAGE** mở rộng workflow tự phục vụ và đưa thêm tri thức vận hành vào Search mà vẫn giữ cấu trúc plugin có thể bảo trì.
+Learners complete the topic **Backend Extensions — Extending Scaffolder Actions or Search Collators via Modules** when they can create a backend module, register a custom action or collator through an extension point, integrate the module into the backend, test the contract, and design appropriate permissions and credentials. This skill enables **DEVOPS_BACKSTAGE** to extend self-service workflows and bring additional operational knowledge into Search while keeping plugin structure maintainable.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
 - [Backstage — Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/)

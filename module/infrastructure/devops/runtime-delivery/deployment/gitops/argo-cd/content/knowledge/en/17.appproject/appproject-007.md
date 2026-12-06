@@ -1,32 +1,32 @@
-# Thiết lập sync windows với lịch, múi giờ và quyền đồng bộ thủ công
+# Configuring Sync Windows with Schedules, Timezones, and Manual Sync Permissions
 
-Sync window là quy tắc thời gian trong AppProject để cho phép hoặc chặn việc đồng bộ Application. Nó phù hợp khi đội vận hành chỉ muốn triển khai trong giờ có người theo dõi, đóng băng thay đổi ở một khoảng bảo trì hoặc cho phép một ngoại lệ manual sync được quản lý.
+A sync window is a time-based rule in an AppProject to allow or block Application synchronization. It fits cases where operations teams only want deployments during monitored hours, want to freeze changes during a maintenance period, or want to allow a managed manual sync exception.
 
-Để cấu hình đúng, phải tách ba quyết định: window chọn Application nào, window có đang active theo lịch và múi giờ hay không, rồi việc sync tự động/thủ công có được phép theo tập window khớp hay không. Chỉ nhìn một dòng cron chưa đủ kết luận kết quả.
+To configure it properly, separate three decisions: which Applications a window selects, whether the window is currently active according to its schedule and timezone, and whether automated/manual sync is permitted under the set of matching windows. Looking at a single cron line alone is not enough to conclude the outcome.
 
-## 1. Sync window điều khiển điều gì?
+## 1. What does a sync window control?
 
-Một window có `kind: allow` hoặc `kind: deny`, `schedule` dạng cron, `duration` và selector. Nhiều window có thể ảnh hưởng cùng một Application. Sync windows tác động cả manual và automated sync; deny đang active có ưu tiên chặn so với allow đang active, trừ ngoại lệ manual được cấu hình phù hợp. [Argo CD: Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
+A window has `kind: allow` or `kind: deny`, a cron `schedule`, a `duration`, and selectors. Multiple windows can affect the same Application. Sync windows affect both manual and automated syncs; an active deny takes precedence in blocking over an active allow, unless a manual exception is appropriately configured. [Argo CD: Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
 
-Sync window không phải:
+A sync window is not:
 
-- Một cron job bắt buộc triển khai vào đúng mỗi mốc mở cửa.
-- Một cơ chế thay đổi nguồn Git hoặc phê duyệt nội dung commit.
-- Kubernetes RBAC hay quyền đăng nhập Argo CD.
-- Cơ chế chặn mọi thao tác trực tiếp vào Kubernetes API hoặc mọi controller khác.
+- A cron job forcing a deployment at every window opening tick.
+- A mechanism that alters Git sources or approves commit contents.
+- Kubernetes RBAC or Argo CD login permissions.
+- A mechanism blocking direct Kubernetes API requests or other controllers.
 
-Application vẫn có thể được refresh, render và phát hiện `OutOfSync` khi cửa sổ chặn việc áp dụng. Điều đó giúp người vận hành thấy thay đổi đang chờ. Nếu nhiều commit xuất hiện trong thời gian chờ, đừng coi window là hàng đợi bảo đảm từng commit sẽ lần lượt được triển khai; cần kiểm tra revision mà Application đang theo dõi khi sync được thực hiện.
+Applications can still be refreshed, rendered, and detected as `OutOfSync` while a window blocks applying changes. This helps operators see pending changes. If multiple commits arrive while waiting, do not treat the window as a queue guaranteeing each commit will be deployed one by one; inspect which revision the Application tracks when sync executes.
 
 ```mermaid
 flowchart LR
-    G[Git có thay đổi] --> C[Render và so sánh desired/live]
-    C --> O[Application có thể OutOfSync]
-    O --> W{Sync window và các quyền cho phép?}
-    W -->|Có| S[Thực hiện sync]
-    W -->|Chưa| P[Giữ trạng thái chờ, tiếp tục quan sát]
+    G[Change in Git] --> C[Render and compare desired/live]
+    C --> O[Application may be OutOfSync]
+    O --> W{Sync window and permissions allow?}
+    W -->|Yes| S[Execute sync]
+    W -->|Not yet| P[Stay pending, keep observing]
 ```
 
-## 2. Những field cần hiểu
+## 2. Fields to understand
 
 ```yaml
 spec:
@@ -38,62 +38,62 @@ spec:
       applications:
         - "*-prod"
       manualSync: false
-      description: "Giờ triển khai thường lệ của các ứng dụng production"
+      description: "Regular deployment hours for production applications"
 ```
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `kind` | `allow` hoặc `deny` |
-| `schedule` | Mốc bắt đầu lặp lại theo cron |
-| `duration` | Độ dài mỗi lần mở/đóng cửa sổ |
-| `timeZone` | Múi giờ dùng để diễn giải lịch |
-| `applications` | Chọn theo tên Application |
-| `namespaces` | Chọn theo destination namespace của Application |
-| `clusters` | Chọn theo cluster đích của Application |
-| `andOperator` | Dùng AND giữa các nhóm selector thay cho OR mặc định |
-| `manualSync` | Cho phép ngoại lệ manual khi window lẽ ra chặn sync |
-| `description` | Ghi mục đích hoặc thông tin thay đổi cần thiết |
-| `syncOverrun` | Ở phiên bản hỗ trợ, cho phép operation đang chạy tiếp tục qua một chuyển tiếp window phù hợp |
+| `kind` | `allow` or `deny` |
+| `schedule` | Repeating start time in cron format |
+| `duration` | Length of each window open/close interval |
+| `timeZone` | Timezone used to interpret the schedule |
+| `applications` | Select by Application name |
+| `namespaces` | Select by the Application's destination namespace |
+| `clusters` | Select by the Application's target cluster |
+| `andOperator` | Use AND across selector groups instead of the default OR |
+| `manualSync` | Allow a manual exception when the window would otherwise block sync |
+| `description` | Document the purpose or required change info |
+| `syncOverrun` | On supported versions, allows an in-flight operation to continue across a window transition |
 
-Tên YAML là `andOperator`, không phải tên biến `UseAndOperator` trong mã Go. Trước khi sử dụng field mới như `syncOverrun`, kiểm tra server và CRD đã cài, không chỉ phiên bản CLI. Các field và logic đánh giá nằm trong kiểu SyncWindow của Argo CD. [Mã nguồn API SyncWindows](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
+The YAML field name is `andOperator`, not the `UseAndOperator` Go variable name. Before using newer fields like `syncOverrun`, verify the installed server and CRDs, not just the CLI version. Fields and evaluation logic reside in Argo CD's SyncWindow type. [SyncWindows API source code](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
 
-## 3. Viết lịch cron và duration
+## 3. Writing cron schedules and durations
 
-Sync windows sử dụng lịch năm field:
+Sync windows use a five-field schedule:
 
 ```text
-phút  giờ  ngày-trong-tháng  tháng  ngày-trong-tuần
+minute  hour  day-of-month  month  day-of-week
 ```
 
-Ví dụ:
+Examples:
 
-| `schedule` | Diễn giải theo `timeZone` của window |
+| `schedule` | Interpretation in the window's `timeZone` |
 |---|---|
-| `"0 9 * * 1-5"` | Bắt đầu lúc 09:00 từ thứ Hai đến thứ Sáu |
-| `"30 22 * * *"` | Bắt đầu lúc 22:30 hằng ngày |
-| `"0 0 * * 0"` | Bắt đầu lúc 00:00 Chủ nhật |
-| `"*/15 * * * *"` | Có mốc bắt đầu mỗi 15 phút |
+| `"0 9 * * 1-5"` | Starts at 09:00 Monday through Friday |
+| `"30 22 * * *"` | Starts at 22:30 every day |
+| `"0 0 * * 0"` | Starts at 00:00 Sunday |
+| `"*/15 * * * *"` | Starts every 15 minutes |
 
-Cron xác định **mốc bắt đầu**, duration xác định khoảng có hiệu lực sau mỗi mốc. Ví dụ `schedule: "0 9 * * 1-5"` với `duration: 8h` mô tả khoảng triển khai thường lệ từ 09:00 đến khoảng 17:00 trong các ngày làm việc đã chọn. Hãy tránh dùng snapshot đúng sát biên để kết luận một lịch sai; đọc thời điểm và trạng thái window thực tế.
+Cron specifies the **start time**; `duration` specifies the active interval after each start. For example, `schedule: "0 9 * * 1-5"` with `duration: 8h` describes a regular deployment interval from 09:00 to roughly 17:00 on selected weekdays. Avoid taking snapshots right on the boundary to conclude a schedule is wrong; inspect the actual timestamp and window state.
 
-Duration dùng dạng thời lượng như `30m`, `1h`, `1h30m` hoặc `24h`. Không tự đổi `1d` thành một giả định được hỗ trợ. Cron của Argo CD được parse với các thành phần phút, giờ, ngày, tháng và ngày trong tuần; không thêm field giây như một lịch Quartz sáu hoặc bảy field. [Mã nguồn parse sync window](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go), [tài liệu thư viện cron](https://pkg.go.dev/github.com/robfig/cron/v3).
+Duration uses time duration formats like `30m`, `1h`, `1h30m`, or `24h`. Do not assume `1d` is supported. Argo CD cron parses minute, hour, day, month, and day-of-week fields; do not add a seconds field like a six- or seven-field Quartz schedule. [Sync window parsing source code](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go), [cron library docs](https://pkg.go.dev/github.com/robfig/cron/v3).
 
-Nếu cấu hình đồng thời ngày trong tháng và ngày trong tuần, cần kiểm tra semantics parser thay vì giả định hai điều kiện luôn được AND. Với lịch triển khai thông thường, dùng mẫu đơn giản, dễ kiểm chứng, rồi ghi một vài mốc dự kiến làm ví dụ.
+If configuring both day-of-month and day-of-week, verify parser semantics rather than assuming both conditions are always ANDed. For standard deployment schedules, use simple, verifiable patterns and document a few expected timestamps as examples.
 
-### Window lặp chồng nhau
+### Overlapping repeating windows
 
 ```yaml
 schedule: "* * * * *"
 duration: 2m
 ```
 
-Lịch này có mốc bắt đầu mỗi phút, mỗi lần dài hai phút. Các khoảng chồng nhau tạo trạng thái active gần như liên tục theo phép đánh giá lịch. Nó hữu ích cho lab không phụ thuộc giờ đang chạy, nhưng không phải mẫu “chỉ cho sync hai phút mỗi giờ”.
+This schedule has a start tick every minute, each lasting two minutes. Overlapping intervals produce a nearly continuous active state under schedule evaluation. It is useful for labs independent of the current hour, but it is not a pattern for "allow sync for only two minutes every hour".
 
-Nếu muốn một khoảng ngắn mỗi giờ, mốc cron cần lặp mỗi giờ, chẳng hạn `"0 * * * *"` với duration phù hợp. Luôn đọc kết hợp cả tần suất lẫn độ dài; một lịch rất thường xuyên với duration dài có thể vô tình mở hoặc chặn liên tục.
+If you want a short interval every hour, the cron tick must repeat hourly, such as `"0 * * * *"` with an appropriate duration. Always read frequency and length together; a very frequent schedule with a long duration can accidentally open or block continuously.
 
-## 4. Múi giờ phải được khai báo rõ
+## 4. Timezone must be declared explicitly
 
-Ví dụ:
+Example:
 
 ```yaml
 timeZone: Asia/Ho_Chi_Minh
@@ -101,36 +101,36 @@ schedule: "0 9 * * 1-5"
 duration: 8h
 ```
 
-Với múi giờ Việt Nam hiện hành UTC+07:00, 09:00 tương ứng 02:00 UTC. Dữ liệu múi giờ IANA có định danh `Asia/Ho_Chi_Minh` với offset hiện hành này. [IANA Time Zone Database: Asia](https://data.iana.org/time-zones/tzdb/asia).
+With Vietnam's current UTC+07:00 timezone, 09:00 corresponds to 02:00 UTC. IANA timezone data has the identifier `Asia/Ho_Chi_Minh` with this current offset. [IANA Time Zone Database: Asia](https://data.iana.org/time-zones/tzdb/asia).
 
-Không để múi giờ của trình duyệt, máy chạy CLI hoặc người xem UI quyết định cách bạn giải thích lịch. Nếu không chỉ định, Argo CD dùng UTC theo cấu hình/logic mặc định hiện hành; viết `timeZone` tường minh giúp người đọc không phải đoán.
+Do not let the timezone of the browser, CLI machine, or UI viewer dictate how you interpret the schedule. If omitted, Argo CD uses UTC under current default configuration/logic; writing `timeZone` explicitly saves readers from guessing.
 
-Khi điều tra sai lệch thời gian, ghi cả:
+When investigating time discrepancies, record all of:
 
 ```text
-Thời điểm quan sát UTC:
-Thời điểm địa phương tương ứng:
+Observed UTC timestamp:
+Corresponding local timestamp:
 Window timeZone:
-Schedule và duration:
-Application/destination đang xét:
-Window đang active hay inactive theo server:
+Schedule and duration:
+Application/destination under evaluation:
+Whether the server considers the window active or inactive:
 ```
 
-Dùng định danh IANA hợp lệ, không dùng một nhãn tự nghĩ như `Vietnam Time`. Không giả định sai tên múi giờ luôn bị mọi đường API từ chối: hành vi validation/fallback phụ thuộc phiên bản và đường cấu hình. Đọc cấu hình live cùng trạng thái thực tế sau khi cập nhật.
+Use valid IANA identifiers, not an invented label like `Vietnam Time`. Do not assume invalid timezone names are always rejected by every API path: validation/fallback behavior depends on version and configuration path. Read back live configuration and actual state after updates.
 
-Với vùng có daylight saving time, kiểm tra các mốc chuyển giờ và thời lượng nghiệp vụ mong muốn. Không thay một zone có quy tắc thay đổi theo mùa bằng offset cố định chỉ vì nó khớp trong một tuần thử nghiệm.
+For regions with daylight saving time, verify transition times and desired business hours. Do not replace a zone with seasonal rules by a fixed offset just because it matched during a test week.
 
-## 5. Selector chọn Application nào?
+## 5. Which Applications do selectors choose?
 
-Ba nhóm chọn theo:
+Three groups select by:
 
-- `applications`: tên Application.
-- `namespaces`: `spec.destination.namespace`, không phải namespace lưu đối tượng Application.
-- `clusters`: cluster đích theo định danh được Application sử dụng.
+- `applications`: Application name.
+- `namespaces`: `spec.destination.namespace`, not the namespace storing the Application object.
+- `clusters`: target cluster by the identifier used by the Application.
 
-Mỗi nhóm hỗ trợ mẫu wildcard. Mặc định, các nhóm selector được kết hợp bằng **OR**. [Argo CD: Relationship between Sync Windows and Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/#relationship-between-sync-windows-and-applications).
+Each group supports wildcard patterns. By default, selector groups are combined using **OR**. [Argo CD: Relationship between Sync Windows and Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/#relationship-between-sync-windows-and-applications).
 
-Ví dụ:
+Example:
 
 ```yaml
 applications:
@@ -139,9 +139,9 @@ namespaces:
   - production
 ```
 
-Theo OR, window ảnh hưởng Application tên `payments-dev` ngay cả khi nó deploy namespace `development`; nó cũng ảnh hưởng Application `catalog` nếu destination namespace là `production`.
+With OR, the window affects an Application named `payments-dev` even if it deploys to namespace `development`; it also affects Application `catalog` if its destination namespace is `production`.
 
-Muốn yêu cầu cả tên lẫn destination namespace khớp:
+To require both the name and destination namespace to match:
 
 ```yaml
 applications:
@@ -151,35 +151,35 @@ namespaces:
 andOperator: true
 ```
 
-| Application | Destination namespace | OR mặc định | AND giữa hai nhóm |
+| Application | Destination namespace | Default OR | AND between the two groups |
 |---|---|---|---|
-| `payments-api` | `production` | Khớp | Khớp |
-| `payments-dev` | `development` | Khớp | Không khớp |
-| `catalog` | `production` | Khớp | Không khớp |
-| `catalog-dev` | `development` | Không khớp | Không khớp |
+| `payments-api` | `production` | Matches | Matches |
+| `payments-dev` | `development` | Matches | Does not match |
+| `catalog` | `production` | Matches | Does not match |
+| `catalog-dev` | `development` | Does not match | Does not match |
 
-AND áp dụng giữa các nhóm đã cấu hình; danh sách nhiều mẫu trong một nhóm vẫn là các lựa chọn để khớp nhóm đó. Kiểm tra Assigned Windows của một vài Application đại diện sau thay đổi. Một selector quá rộng có thể tác động nhiều ứng dụng cùng project; selector không khớp lại có thể khiến Application không được bảo vệ bởi lịch dự kiến.
+AND applies across configured groups; multiple patterns inside a single group still act as alternatives to match that group. Check Assigned Windows on a few representative Applications after changes. Overly broad selectors can impact many apps in the same project; non-matching selectors can leave an Application unprotected by the intended schedule.
 
-## 6. Bảng quyết định cho một yêu cầu sync mới
+## 6. Decision table for a new sync request
 
-Bảng dưới xét những window **khớp Application đang xét**, không phải mọi window có trong project. Chưa xét operation đang chạy và overrun:
+The table below evaluates windows **matching the Application under consideration**, not all windows in the project. In-flight operations and overrun are not yet considered:
 
-| Tập window khớp tại thời điểm yêu cầu | Automated sync mới | Manual sync mới theo window |
+| Matching window set at request time | New automated sync | New manual sync per window |
 |---|---|---|
-| Không có window khớp | Được phép | Được phép |
-| Có allow đang active, không có deny active | Được phép | Được phép |
-| Có allow khớp nhưng không allow nào active, không deny active | Bị chặn | Chỉ có ngoại lệ nếu các allow inactive liên quan đều cho manual |
-| Có deny active, không có ngoại lệ manual đầy đủ | Bị chặn | Bị chặn |
-| Có deny active và tất cả deny active đều cho manual | Bị chặn | Được phép theo ngoại lệ manual |
-| Chỉ có deny khớp nhưng tất cả đang inactive | Được phép | Được phép |
+| No matching windows | Allowed | Allowed |
+| Active allow, no active deny | Allowed | Allowed |
+| Matching allow(s) but none active, no active deny | Blocked | Exception only if all relevant inactive allows permit manual |
+| Active deny, insufficient manual exception | Blocked | Blocked |
+| Active deny and all active denies permit manual | Blocked | Allowed via manual exception |
+| Only matching denies, all inactive | Allowed | Allowed |
 
-Một allow đang active không thắng deny đang active. Một Application không khớp bất kỳ allow nào cũng không tự bị chặn chỉ vì project có allow dành cho một Application khác.
+An active allow does not beat an active deny. An Application not matching any allow is not automatically blocked merely because the project has an allow for a different Application.
 
-Đặc biệt, `manualSync: false` trên một allow window **không cấm mọi manual sync**. Khi allow đang active và không có deny chặn, manual sync vẫn được phép theo window. Field đó điều khiển ngoại lệ khi việc sync lẽ ra bị window chặn.
+Notably, `manualSync: false` on an allow window **does not forbid all manual syncs**. When the allow is active and no deny blocks it, manual sync is still permitted by the window. That field controls the exception when sync would otherwise be blocked by a window.
 
-Mã nguồn evaluator xét deny active trước, sau đó allow active, rồi trường hợp các allow đều không active. Khi nhiều deny cùng active, chỉ cần một deny không cho manual là ngoại lệ manual bị chặn. Với các allow inactive, cũng không đủ chỉ bật manual trên một cửa sổ nếu cửa sổ liên quan khác vẫn không cho ngoại lệ. [Argo CD: CanSync và các helper đánh giá window](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
+Evaluator source code checks active denies first, then active allows, then the case where all allows are inactive. When multiple denies are active simultaneously, a single deny disallowing manual blocks the manual exception. With inactive allows, enabling manual on just one window is also insufficient if another relevant window still disallows the exception. [Argo CD: CanSync and window evaluation helpers](https://github.com/argoproj/argo-cd/blob/stable/pkg/apis/application/v1alpha1/types.go).
 
-### Một ví dụ chồng cửa sổ
+### An overlapping window example
 
 ```yaml
 spec:
@@ -200,44 +200,44 @@ spec:
       manualSync: false
 ```
 
-Giả sử không có window khác khớp:
+Assuming no other matching windows:
 
-| Thời điểm địa phương | Kết quả |
+| Local time | Result |
 |---|---|
-| Thứ Hai 10:00 | Allow active, automated/manual đều được window cho phép |
-| Thứ Hai 12:30 | Deny active, cả hai bị chặn theo cấu hình trên |
-| Thứ Hai 18:00 | Allow không active, không có ngoại lệ manual nên bị chặn |
-| Chủ nhật 10:00 | Allow khớp ứng dụng nhưng không active; bị chặn ngoài lịch |
+| Monday 10:00 | Allow active; automated/manual both permitted by window |
+| Monday 12:30 | Deny active; both blocked under the configuration above |
+| Monday 18:00 | Allow inactive; no manual exception so blocked |
+| Sunday 10:00 | Allow matches app but is inactive; blocked outside schedule |
 
-Nếu bật `manualSync: true` trên allow, ngoại lệ manual có thể áp dụng ngoài giờ, kể cả cuối tuần; nó không chỉ có tác dụng trong các ngày nêu ở cron. Nếu muốn giữ khoảng nghỉ trưa tuyệt đối với manual, deny đang active vẫn phải không cho ngoại lệ. Hãy mô tả yêu cầu nghiệp vụ rồi kiểm tra bảng thời điểm, thay vì chỉnh bool đến khi một lần thử đi qua.
+If `manualSync: true` is enabled on the allow, the manual exception can apply outside hours, including weekends; it does not apply only on the days listed in the cron. To keep a strict lunch break against manual syncs, the active deny must still disallow the exception. Describe the business requirement first and check a timestamp table, rather than toggling booleans until one test passes.
 
-## 7. Ngoại lệ manual không tự cấp quyền người dùng
+## 7. Manual exception does not grant user permissions
 
-Để một người manual sync được, ít nhất phải có:
+For someone to run a manual sync, at minimum they need:
 
-1. Quyền thao tác Application trong Argo CD phù hợp.
-2. Window cho phép yêu cầu manual tại thời điểm đó.
-3. Source, destination và resource policy của AppProject hợp lệ.
-4. Credentials/quyền Kubernetes và admission cho phép thao tác thực tế.
+1. Appropriate Argo CD permissions to operate on the Application.
+2. Windows permitting a manual request at that time.
+3. Valid AppProject source, destination, and resource policies.
+4. Kubernetes credentials/permissions and admission allowing the actual operation.
 
-`manualSync: true` không thêm một người vào nhóm triển khai, không cấp quyền sửa project và không vượt qua việc thiếu quyền API ở cluster đích. Argo CD RBAC quản lý hành động của người dùng/pipeline trên Application và các tài nguyên của Argo CD. [Argo CD: RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+`manualSync: true` does not add someone to a deployment group, does not grant project-editing permissions, and does not bypass missing API permissions on the target cluster. Argo CD RBAC governs user/pipeline actions on Applications and Argo CD resources. [Argo CD: RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-Cần phân biệt hai thẩm quyền:
+Distinguish two authorities:
 
-| Thẩm quyền | Tác động |
+| Authority | Impact |
 |---|---|
-| Được sync Application | Có thể gửi yêu cầu triển khai trong điều kiện policy cho phép |
-| Được sửa sync windows/AppProject | Có thể thay đổi chính điều kiện thời gian hoặc ngoại lệ |
+| Permitted to sync Application | Can submit deployment requests when policy conditions allow |
+| Permitted to edit sync windows/AppProject | Can alter the time conditions or exceptions themselves |
 
-Nếu bật manual trên một window chọn nhiều Application, ngoại lệ áp dụng cho tập được chọn theo policy; nó không chỉ dành cho một người vừa xin hỗ trợ. Muốn quản lý nhóm người nào được dùng ngoại lệ, thiết kế RBAC tương ứng và giữ bằng chứng ai thực hiện thao tác.
+If manual is enabled on a window selecting multiple Applications, the exception applies to the selected set per policy; it is not reserved solely for the one person who requested assistance. To control which groups can use the exception, design corresponding RBAC and retain evidence of who performed the operation.
 
-Một pipeline gọi API/CLI sync là một yêu cầu được khởi tạo thủ công theo luồng API, dù nó chạy từ máy tự động hóa. Không coi mọi lệnh từ CI là automated sync của application controller. Xác định đúng loại operation khi điều tra ngoại lệ manual.
+A pipeline invoking API/CLI sync is a manually initiated request via the API flow, even though it runs from an automation machine. Do not assume every CI command is an automated sync by the application controller. Identify the exact operation type when investigating manual exceptions.
 
-## 8. Sync đang chạy qua biên cửa sổ
+## 8. Sync running across a window boundary
 
-Một operation có nhiều tài nguyên, hook hoặc wave có thể bắt đầu trong cửa sổ rồi còn chạy khi cửa sổ đóng. Không khẳng định mọi phiên bản đều luôn cho chạy hết hoặc luôn hủy tức thì.
+An operation with multiple resources, hooks, or waves may start inside a window and still be running when the window closes. Do not assert that every version always lets it finish or always cancels it immediately.
 
-Ở phiên bản hỗ trợ `syncOverrun`, có thể cấu hình để operation đang chạy tiếp tục trong các trường hợp phù hợp:
+On versions supporting `syncOverrun`, you can configure an in-flight operation to continue in appropriate cases:
 
 ```yaml
 - kind: allow
@@ -249,22 +249,22 @@ Một operation có nhiều tài nguyên, hook hoặc wave có thể bắt đầ
   syncOverrun: true
 ```
 
-Với deny window, overrun có thể cho operation đã bắt đầu khi được phép tiếp tục sau khi deny mở; operation mới vẫn bị chặn. Các window chồng nhau phải được xét cùng nhau, không chỉ một bool trên một window. [Argo CD: Sync Overrun](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/#sync-overrun).
+With a deny window, overrun can let an operation that already started while permitted continue after the deny opens; new operations remain blocked. Overlapping windows must be evaluated together, not just one boolean on one window. [Argo CD: Sync Overrun](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/#sync-overrun).
 
-Cần giữ hai giới hạn:
+Keep two limits in mind:
 
-- Không lấy `syncOverrun` làm cách bắt đầu một operation mới ngoài giờ.
-- Window không rollback các thao tác đã hoàn tất và không làm Kubernetes ngừng chạy controller cho đối tượng đã áp dụng.
+- Do not treat `syncOverrun` as a way to start a new operation outside hours.
+- Windows do not roll back completed operations and do not stop Kubernetes controllers from running on already-applied objects.
 
-Nếu tổ chức yêu cầu không có thay đổi sau giờ đóng, cần xem thời lượng triển khai, các bước đã gửi sang cluster và controller ngoài Argo CD. Lịch của Argo CD không tạo một giao dịch thời gian bao trùm mọi tác động của hệ thống.
+If the organization requires zero changes after closing hours, examine deployment duration, steps already sent to the cluster, and controllers outside Argo CD. Argo CD schedules do not create a time-bounded transaction encompassing every system effect.
 
-## 9. Thực hành bằng cửa sổ active liên tục trong project riêng
+## 9. Lab: using continuously active windows in a dedicated project
 
-Lab này không cần thay đồng hồ hay chờ đến một giờ cụ thể. Nó dùng ConfigMap riêng và hai window lặp mỗi phút để kiểm tra deny ưu tiên, manual bị chặn và manual được cho phép theo ngoại lệ.
+This lab does not require changing clocks or waiting for a specific hour. It uses a dedicated ConfigMap and two per-minute windows to verify deny precedence, blocked manual sync, and allowed manual sync via exception.
 
-Không đưa mẫu active liên tục vào project dùng chung. Namespace `sync-window-lab` đã được chuẩn bị, không có dữ liệu hoặc workload thật. Application standalone, không có nguồn quản lý phía trên thay đổi policy trong lúc học.
+Do not put continuously active patterns into shared projects. Namespace `sync-window-lab` is pre-provisioned, containing no real data or workloads. The Application is standalone, with no upstream management source altering policies during practice.
 
-### 9.1. Baseline project và Application
+### 9.1. Baseline project and Application
 
 `bootstrap/sync-window-project.yaml`:
 
@@ -288,7 +288,7 @@ spec:
   syncWindows: []
 ```
 
-Manifest ConfigMap trong path Git `lab/sync-window`:
+ConfigMap manifest in Git path `lab/sync-window`:
 
 ```yaml
 apiVersion: v1
@@ -302,7 +302,7 @@ data:
   message: "baseline before window tests"
 ```
 
-Manifest Application nằm ngoài path workload:
+Application manifest outside the workload path:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -324,11 +324,11 @@ spec:
   syncPolicy: {}
 ```
 
-Thay repository URL bằng môi trường lab thực tế và giữ nó khớp với sourceRepos. Lab minh họa in-cluster; nếu dùng cluster từ xa, thay server URL đúng đăng ký và xác nhận context đích riêng. Không bật automated sync ở baseline.
+Replace the repository URL with your actual lab environment and keep it matching `sourceRepos`. The lab illustrates in-cluster; if using a remote cluster, replace the registered server URL and verify the target context separately. Do not enable automated sync in the baseline.
 
-### 9.2. Đọc context và triển khai baseline
+### 9.2. Read contexts and deploy baseline
 
-Các lệnh dùng Bash:
+Commands use Bash:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -343,14 +343,14 @@ argocd version --argocd-context "$ARGO_CONTEXT"
 kubectl --context "$TARGET_CONTEXT" get namespace "$TARGET_NAMESPACE"
 ```
 
-Đưa manifest qua luồng Git/bootstrap của lab. Người vận hành project có thể apply đúng file project vào cluster quản lý:
+Pass manifests through the lab's Git/bootstrap flow. The project operator can apply the project file to the management cluster:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   apply -f bootstrap/sync-window-project.yaml
 ```
 
-Sau khi Application đã được tạo và source workload đã commit/push:
+Once the Application is created and the workload source is committed/pushed:
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$ARGO_NAMESPACE" \
@@ -366,11 +366,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap sync-window-demo -o yaml
 ```
 
-Xác minh ConfigMap có dữ liệu baseline và chỉ tài nguyên này thuộc Application lab. Nếu có lỗi repository, project hoặc Kubernetes quyền, giải quyết trước khi thử cửa sổ. `app diff` có thể báo có khác biệt bằng exit code; đọc nội dung để phân biệt với lỗi render.
+Verify the ConfigMap contains the baseline data and only this resource belongs to the lab Application. If repository, project, or Kubernetes permission errors occur, resolve them before testing windows. `app diff` may report differences via exit code; read its output to distinguish that from rendering errors.
 
-### 9.3. Thêm allow và deny cùng active
+### 9.3. Add simultaneously active allow and deny
 
-Trong đúng project lab, thay phần `syncWindows` bằng:
+In the same lab project, replace the `syncWindows` section with:
 
 ```yaml
 syncWindows:
@@ -392,7 +392,7 @@ syncWindows:
     description: "Lab: block new manual and automated syncs"
 ```
 
-Giữ nguyên các field source/destination/resource policy. Ghi thay đổi vào nguồn quản lý rồi apply lại đúng manifest project. Đọc trạng thái:
+Keep source/destination/resource policy fields unchanged. Write the change to the management source, then reapply the project manifest. Check state:
 
 ```bash
 argocd proj windows list "$PROJECT" --argocd-context "$ARGO_CONTEXT"
@@ -404,20 +404,20 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get appproject "$PROJECT" -o yaml
 ```
 
-Kỳ vọng hai window khớp và active, Application hiển thị sync bị chặn theo window. Trạng thái hiển thị có thể dùng các nhãn như `Sync Denied` tùy phiên bản. Phải đọc cả Assigned Windows và status, không chỉ kết luận từ file vừa lưu.
+Expect both windows to match and be active, and the Application to show sync blocked by window. Displayed status may use labels such as `Sync Denied` depending on version. Read both Assigned Windows and status rather than concluding from the saved file alone.
 
-Nếu chưa có trạng thái mong đợi, kiểm tra selector, project, nguồn quản lý và lịch live. Không thay đồng hồ hệ thống để ép kết quả.
+If the expected state does not appear, check selectors, project, management source, and live schedule. Do not change the system clock to force results.
 
-### 9.4. Tạo thay đổi và xác minh manual bị chặn
+### 9.4. Create a change and verify manual sync is blocked
 
-Sửa `data.message` trong Git:
+Edit `data.message` in Git:
 
 ```yaml
 data:
   message: "change waiting behind the deny window"
 ```
 
-Commit/push theo quy trình repository, rồi:
+Commit/push per repository workflow, then:
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$ARGO_NAMESPACE" \
@@ -430,26 +430,26 @@ argocd app sync "$APP" --app-namespace "$ARGO_NAMESPACE" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Kỳ vọng yêu cầu sync bị từ chối do window; live ConfigMap vẫn có message baseline. Đọc lại:
+Expect the sync request to be rejected due to the window; the live ConfigMap still holds the baseline message. Read it back:
 
 ```bash
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap sync-window-demo -o jsonpath='{.data.message}{"\n"}'
 ```
 
-Kết quả chứng minh deny active thắng allow active. Nếu lỗi là RBAC hoặc repository, chưa thể dùng nó làm bằng chứng kiểm thử window. Đọc nội dung lỗi và trạng thái Application để phân loại đúng.
+The result proves active deny beats active allow. If the error is RBAC or repository, it cannot be used as window test evidence. Read the error text and Application status to classify properly.
 
-### 9.5. Cho phép ngoại lệ manual trên đúng deny window
+### 9.5. Enable the manual exception on the deny window
 
-Trong file project, đổi **deny window của bài** sang:
+In the project file, change **the exercise's deny window** to:
 
 ```yaml
 manualSync: true
 ```
 
-Không đổi allow, không thêm wildcard selector mới, không xóa các giới hạn project khác. Ghi/apply thay đổi theo nguồn quản lý và đọc windows list cùng Application lần nữa.
+Do not change the allow, add new wildcard selectors, or remove other project limits. Save/apply the change via the management source and inspect windows list and Application again.
 
-Bây giờ automated sync mới vẫn bị deny, nhưng manual được phép theo ngoại lệ nếu không có deny active khác chặn. Thực hiện:
+Now new automated syncs remain denied, but manual sync is permitted via exception if no other active deny blocks it. Execute:
 
 ```bash
 argocd app sync "$APP" --app-namespace "$ARGO_NAMESPACE" \
@@ -462,11 +462,11 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   get configmap sync-window-demo -o jsonpath='{.data.message}{"\n"}'
 ```
 
-Kỳ vọng message mới được áp dụng. Nếu người dùng không có quyền sync, ngoại lệ window không sửa được lỗi đó. Phải ghi riêng “window cho phép” và “người dùng được cấp quyền” trong kết quả.
+Expect the new message to be applied. If the user lacks sync permission, the window exception will not fix that error. Record "window allows" and "user authorized" separately in results.
 
-### 9.6. Mở rộng tùy chọn: quan sát automated sync vẫn bị chặn
+### 9.6. Optional extension: observe automated sync remains blocked
 
-Chỉ thực hiện trong Application lab và khi server/CRD hỗ trợ cấu hình dưới đây. Giữ deny active với manual cho phép, rồi bật automated sync trong đúng nguồn bootstrap Application:
+Perform this only in the lab Application and when server/CRDs support the configuration below. Keep the active deny with manual allowed, then enable automated sync in the Application's bootstrap source:
 
 ```yaml
 spec:
@@ -477,27 +477,27 @@ spec:
       selfHeal: false
 ```
 
-Sau khi xác minh cấu hình live, tạo một commit mới đổi message thành `pending automated change`. Refresh Application và đọc message live. Kỳ vọng controller thấy khác biệt nhưng chưa tự áp dụng vì deny đang active; manual ngoại lệ vẫn có thể áp dụng thay đổi đó.
+After verifying the live configuration, make a new commit changing the message to `pending automated change`. Refresh the Application and read the live message. Expect the controller to see the difference yet not auto-apply because deny is active; manual exception can still apply that change.
 
-Không kết luận từ việc đợi vài giây mà live chưa đổi. Cần bằng chứng window active, revision mới đã được so sánh, automated policy đúng và trạng thái/log phù hợp nếu cần. Sau thử nghiệm, tắt automated sync qua nguồn quản lý trước khi kết thúc lab.
+Do not conclude merely from waiting a few seconds without live changes. You need evidence of the active window, new revision compared, proper automated policy, and relevant status/logs if needed. After the test, disable automated sync via the management source before finishing the lab.
 
-### 9.7. Khôi phục policy và dọn lab
+### 9.7. Restore policy and clean up the lab
 
-Đưa project lab về `syncWindows: []` hoặc lịch cuối cùng đã chọn, tùy mục tiêu. Nếu đã thử automated sync, xác nhận nó đã tắt. Đọc lại windows list, Application và ConfigMap để chắc rằng không còn một cửa sổ thử nghiệm tác động về sau.
+Reset the lab project to `syncWindows: []` or the final chosen schedule, depending on objective. If you tested automated sync, confirm it is turned off. Inspect windows list, Application, and ConfigMap again to ensure no test window remains active afterward.
 
-Nếu dọn Application, xác nhận chỉ có ConfigMap của bài rồi thực hiện xóa theo policy vòng đời đã chọn. Sync windows không phải chính sách giữ dữ liệu hay lựa chọn cascade/non-cascade, nên không dùng việc “đang đóng cửa sổ” làm bằng chứng tài nguyên không thể bị xóa qua một đường khác.
+If deleting the Application, confirm only the exercise's ConfigMap exists, then delete per the chosen lifecycle policy. Sync windows are not a data retention policy or cascade/non-cascade choice, so do not use "window is closed" as proof resources cannot be deleted via another path.
 
-Cập nhật nguồn bootstrap/project để lab không tự xuất hiện lại. Không xóa Namespace do quy trình khác chuẩn bị và không sửa window của project dùng chung để dọn bài.
+Update bootstrap/project sources so the lab does not reappear automatically. Do not delete Namespaces prepared by other processes, and do not modify windows of shared projects to clean up the exercise.
 
-## 10. Quản lý bằng CLI và nguồn Git
+## 10. Managing via CLI and Git sources
 
-CLI hỗ trợ đọc, thêm và chỉnh window. Ví dụ đọc:
+The CLI supports listing, adding, and editing windows. Read example:
 
 ```bash
 argocd proj windows list "$PROJECT" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Thêm một lịch giờ làm việc qua CLI, nếu CLI là nguồn thay đổi được chọn:
+Add a business-hours schedule via CLI, if CLI is the chosen change source:
 
 ```bash
 argocd proj windows add "$PROJECT" \
@@ -507,73 +507,73 @@ argocd proj windows add "$PROJECT" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Bật ngoại lệ manual bằng CLI cần ID từ danh sách hiện tại:
+Enabling the manual exception via CLI requires the ID from the current list:
 
 ```bash
-# WINDOW_ID phải lấy từ windows list vừa đọc, không đoán từ một ví dụ cũ
+# WINDOW_ID must come from the windows list just read, not guessed from an old example
 argocd proj windows enable-manual-sync "$PROJECT" "$WINDOW_ID" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Lệnh tương ứng `disable-manual-sync` tắt ngoại lệ. [Argo CD CLI: windows add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_windows_add/), [enable-manual-sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_windows_enable-manual-sync/).
+The counterpart `disable-manual-sync` disables the exception. [Argo CD CLI: windows add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_windows_add/), [enable-manual-sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_proj_windows_enable-manual-sync/).
 
-Không chạy cả cách chỉnh YAML trong lab và cách CLI thêm window mà không đối chiếu, vì có thể vô tình tạo thêm window chồng nhau. Nếu project được GitOps quản lý, thao tác CLI trực tiếp có thể bị nguồn Git ghi đè; sửa đúng nguồn hoặc ghi nhận thay đổi theo quy trình đã thống nhất.
+Do not mix YAML edits in the lab and CLI `windows add` without reconciling them, as you can accidentally create overlapping windows. If the project is GitOps-managed, direct CLI edits can be overwritten by the Git source; update the proper source or record changes per agreed workflow.
 
-ID cửa sổ phải được đọc lại sau khi sửa/thêm/xóa danh sách. Khi cập nhật một danh sách selector, kiểm tra công cụ có thay toàn bộ danh sách hay không; không giả định một giá trị mới chỉ được nối thêm mà giữ mọi giá trị cũ.
+Window IDs must be re-read after editing/adding/removing items in the list. When updating a selector list, check whether the tool replaces the entire list; do not assume a new value is only appended while keeping all old values.
 
-## 11. Chẩn đoán sai lịch hoặc sai quyền
+## 11. Diagnosing wrong schedules or wrong permissions
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Đang giờ cho phép nhưng vẫn bị chặn | Có deny active khác không? Timezone và selector của tất cả window khớp? |
-| Ứng dụng ngoài dự kiến bị chặn | OR mặc định có làm khớp namespace/cluster quá rộng không? |
-| Ứng dụng cần bảo vệ vẫn sync được | Nó có thực sự khớp window nào không? Đang dùng đúng AppProject không? |
-| Manual bị chặn dù một window bật manual | Có deny active khác không cho manual, hoặc allow inactive khác không cho ngoại lệ? |
-| Manual được window cho phép nhưng API báo thiếu quyền | Quyền `applications, sync`, quyền xem Application và các quyền cluster đích |
-| Cron chạy lệch bảy giờ | Đã khai báo UTC thay cho giờ Việt Nam, hoặc đang đọc giờ UI khác timezone policy? |
-| Lịch thay đổi trong Git nhưng live quay lại cấu hình cũ | Nguồn quản lý project hoặc một quy trình khác đang ghi đè |
-| Operation qua biên cửa sổ có hành vi khác kỳ vọng | Server/CRD hỗ trợ overrun không, các window chồng nhau và thời điểm bắt đầu operation |
-| Bật allow nhưng không có deploy | Có thay đổi desired/live và automated policy phù hợp không? Window không tự tạo một deployment job |
+| Inside allowed hours yet still blocked | Is there another active deny? Timezone and selectors of all matching windows? |
+| Unintended application blocked | Did default OR match namespaces/clusters too broadly? |
+| Protected application still syncs | Does it actually match any window? Is it using the right AppProject? |
+| Manual blocked despite one window enabling manual | Is there another active deny disallowing manual, or another inactive allow disallowing exception? |
+| Manual allowed by window yet API reports missing permissions | `applications, sync` permission, Application view permission, and target cluster permissions |
+| Cron runs seven hours off | Was UTC declared instead of Vietnam time, or is UI displaying a different timezone than the policy? |
+| Schedule changed in Git yet live reverts to old config | Project-managing source or another process overwriting |
+| Operation across window boundary behaves unexpectedly | Do server/CRDs support overrun, overlapping windows, and operation start time |
+| Allow turned on yet no deployment occurs | Is there a desired/live diff and suitable automated policy? Windows do not create deployment jobs on their own |
 
-Phiếu điều tra tối thiểu:
+Minimum investigation sheet:
 
 ```text
 Argo CD server/CLI version:
-Application namespace/name và project:
+Application namespace/name and project:
 Destination cluster/namespace:
-Thời điểm UTC và giờ địa phương:
-Tập window khớp:
-Window active/inactive, schedule/duration/timeZone:
-Manual hay automated operation:
-manualSync/syncOverrun liên quan:
-Revision, diff và message live:
-Nội dung lỗi hoặc trạng thái operation:
+UTC and local timestamp:
+Matching window set:
+Active/inactive windows, schedule/duration/timeZone:
+Manual or automated operation:
+Relevant manualSync/syncOverrun:
+Revision, diff, and live message:
+Error message or operation status:
 ```
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Check your understanding
 
-**1. Một allow window đang active, `manualSync: false`, không có deny active. Manual sync bị chặn không?**
+**1. An allow window is active, `manualSync: false`, no active deny. Is manual sync blocked?**
 
-Không chỉ vì field đó. Allow đang mở đã cho phép sync; `manualSync` điều khiển ngoại lệ khi cửa sổ lẽ ra chặn.
+Not because of that field. The active allow already permits sync; `manualSync` controls the exception when a window would otherwise block.
 
-**2. Hai deny cùng active, một bật manual và một tắt. Có đủ ngoại lệ manual không?**
+**2. Two denies are active together, one with manual enabled and one disabled. Is the manual exception sufficient?**
 
-Không. Cần xét toàn bộ deny active; một deny không cho manual vẫn chặn theo evaluator hiện hành.
+No. All active denies must be considered; one deny disallowing manual still blocks under the current evaluator.
 
-**3. Window có `applications: payments-*` và `namespaces: production`, không có `andOperator`. Nó có chỉ áp dụng cho payments trong production không?**
+**3. A window has `applications: payments-*` and `namespaces: production`, without `andOperator`. Does it apply only to payments in production?**
 
-Không. Mặc định OR, mỗi nhóm có thể làm window khớp. Dùng AND nếu yêu cầu thật sự cần cả hai nhóm.
+No. With default OR, either group can make the window match. Use AND if the requirement truly needs both groups.
 
-**4. Đặt `timeZone` có đổi múi giờ của Pod ứng dụng không?**
+**4. Does setting `timeZone` change the timezone of application Pods?**
 
-Không. Đây là múi giờ diễn giải lịch sync window, không phải cấu hình thời gian của workload.
+No. That is the timezone for interpreting the sync window schedule, not the workload's time configuration.
 
-**5. Một cron allow mở lúc 09:00 có tự bảo đảm đúng 09:00 một commit được triển khai không?**
+**5. Does an allow cron opening at 09:00 guarantee a commit deploys right at 09:00?**
 
-Không. Nó cho phép đối soát khi các điều kiện khác phù hợp. Controller, trạng thái Application, revision và policy vẫn tham gia quyết định triển khai.
+No. It permits reconciliation when other conditions fit. The controller, Application state, revision, and policies still govern deployment decisions.
 
-**6. Có thể dùng manualSync để trao quyền triển khai cho một nhóm chưa có quyền Argo CD không?**
+**6. Can `manualSync` be used to grant deployment permissions to a team lacking Argo CD permissions?**
 
-Không. Cần quyền sync độc lập; window chỉ mở điều kiện thời gian.
+No. Independent sync permission is required; the window only opens the time condition.
 
-Một cấu hình sync window tốt có phạm vi selector rõ ràng, lịch/múi giờ dễ kiểm tra, quy tắc chồng cửa sổ có thể giải thích và ngoại lệ manual gắn với quyền vận hành phù hợp. Khi kiểm chứng, đọc quyết định trên Application cùng dữ liệu live thay vì chỉ đọc lịch trong Git.
+A good sync window configuration has clear selector scopes, easily verifiable schedules/timezones, explainable window-overlap rules, and manual exceptions paired with appropriate operational permissions. When verifying, inspect decisions on the Application together with live data instead of reading only the schedule in Git.

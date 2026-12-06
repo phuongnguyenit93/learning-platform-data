@@ -1,71 +1,71 @@
-# ReactiveVaultClient và thay đổi callback theo phiên bản
+# ReactiveVaultClient and Callback Changes Across Versions
 
-Trong chương **Nâng cấp và tương thích**, một điểm cần đặc biệt lưu ý khi nâng cấp Spring Vault là sự xuất hiện của **`ReactiveVaultClient` ở Spring Vault 4.1**. Trước đó, lập trình reactive thường bắt đầu từ `ReactiveVaultOperations`/`ReactiveVaultTemplate` hoặc dùng callback `doWithSession(...)`/`doWithVault(...)` để thao tác trực tiếp trên `WebClient`. Từ 4.1, Spring Vault bổ sung client fluent chuyên biệt dành cho Vault, cùng callback tùy chỉnh `ReactiveVaultClientCustomizer`.
+In the **Upgrade and Compatibility** chapter, a key point to watch when upgrading Spring Vault is the introduction of **`ReactiveVaultClient` in Spring Vault 4.1**. Previously, reactive programming typically started from `ReactiveVaultOperations`/`ReactiveVaultTemplate` or used `doWithSession(...)`/`doWithVault(...)` callbacks to drop down directly to `WebClient`. Starting in 4.1, Spring Vault adds a fluent client tailored to Vault alongside the `ReactiveVaultClientCustomizer` configuration callback.
 
-Điểm dễ nhầm nhất: **thêm `ReactiveVaultClient` không đồng nghĩa các callback cũ đã đổi tham số thành `ReactiveVaultClient`**. Theo Javadoc Spring Vault 4.1, `doWithSession` và `doWithVault` vẫn nhận `Function<WebClient, ? extends Publisher>`. Callback mới dành cho **cấu hình client builder** có nhiệm vụ khác với callback **thực thi một HTTP request**.
+The easiest mistake to make: **adding `ReactiveVaultClient` does not mean the old template callbacks changed their parameter type to `ReactiveVaultClient`**. According to the Spring Vault 4.1 Javadoc, `doWithSession` and `doWithVault` still accept `Function<WebClient, ? extends Publisher>`. A new callback meant for **configuring a client builder** has a completely different job from a callback that **executes an HTTP request**.
 
-Bài này đặt trong bối cảnh **SPRING_VAULT**: ứng dụng Java truy cập HashiCorp Vault để đọc KV secrets, xác thực theo workload và policy, quản lý token/lease, gọi Transit encryption hoặc PKI. Mục tiêu là nâng cấp thư viện mà vẫn duy trì tính đúng đắn của Vault endpoint, token, callback, xử lý lỗi và quy trình kiểm thử tích hợp.
+This lesson is set in the context of **SPRING_VAULT**: Java applications accessing HashiCorp Vault to read KV secrets, authenticate via workload identities and policies, manage tokens/leases, and call Transit encryption or PKI. The goal is to upgrade the library while keeping Vault endpoints, tokens, callbacks, error handling, and integration tests intact.
 
-> **Phạm vi phiên bản:** Các ví dụ `ReactiveVaultClient` dưới đây dựa trên **dòng Spring Vault 4.1.x**, nơi interface này được giới thiệu. Khi dự án dùng 2.x, 3.x hay 4.0.x, không sao chép API 4.1 rồi kỳ vọng compile. Hãy khóa version cụ thể, xem Javadoc tương ứng và dùng ma trận kiểm thử trước khi đổi dependency.
+> **Version scope:** The `ReactiveVaultClient` examples below are based on the **Spring Vault 4.1.x line**, where this interface was introduced. When a project uses 2.x, 3.x, or 4.0.x, do not copy 4.1 APIs and expect them to compile. Lock the exact version, consult the matching Javadoc, and run a test matrix before changing dependencies.
 
-## 1. Bốn khái niệm không được đồng nhất
+## 1. Four Concepts That Must Not Be Conflated
 
-| Thành phần | Lớp/interface | Vai trò |
+| Component | Class / Interface | Role |
 | --- | --- | --- |
-| **API thao tác mức cao** | `ReactiveVaultOperations`, `ReactiveVaultTemplate` | Đọc/ghi KV, quản lý secret engine, dùng Transit, xử lý session theo cấu hình |
-| **Callback thực thi của Template** | `doWithSession(Function<WebClient,...>)`, `doWithVault(Function<WebClient,...>)` | Thoát xuống `WebClient` để gọi endpoint Vault chưa có API mức cao; có/không có session |
-| **Client HTTP fluent mới** | `ReactiveVaultClient` (từ 4.1) | Gửi request reactive với `get/post/put/delete`, `path`, `token`, `namespace`, `retrieve` |
-| **Callback cấu hình client** | `ReactiveVaultClientCustomizer` (từ 4.1) | Tùy chỉnh `ReactiveVaultClient.Builder` **khi xây bean/client**, không thực thi một request |
+| **High-level operations API** | `ReactiveVaultOperations`, `ReactiveVaultTemplate` | Read/write KV, manage secrets engines, use Transit, handle sessions per config |
+| **Template execution callbacks** | `doWithSession(Function<WebClient,...>)`, `doWithVault(Function<WebClient,...>)` | Drop down to `WebClient` to call Vault endpoints without a high-level API; with/without session |
+| **New fluent HTTP client** | `ReactiveVaultClient` (from 4.1) | Send reactive requests with `get/post/put/delete`, `path`, `token`, `namespace`, `retrieve` |
+| **Client configuration callback** | `ReactiveVaultClientCustomizer` (from 4.1) | Customize `ReactiveVaultClient.Builder` **when constructing the bean/client**, not when executing a request |
 
-### Phân biệt với cách đồng bộ
+### Contrast with the Synchronous Path
 
-`VaultTemplate` và `VaultOperations` là API **imperative**, các callback của chúng gắn với `RestOperations`. Còn `ReactiveVaultTemplate`/`ReactiveVaultOperations` là API **reactive** trên Reactor `Mono`/`Flux`, các callback lịch sử gắn với `WebClient`.
+`VaultTemplate` and `VaultOperations` are **imperative** APIs whose callbacks bind to `RestOperations`. `ReactiveVaultTemplate`/`ReactiveVaultOperations` are **reactive** APIs built on Reactor `Mono`/`Flux`, whose historical callbacks bind to `WebClient`.
 
-Spring Vault 4.1 cũng thêm `VaultClient` **đồng bộ** dựa trên `RestClient`. Tên gần giống nhưng **`VaultClient` không trả `Mono`**, còn **`ReactiveVaultClient` trả publisher/reactive stream**. Nhầm hai kiểu có thể gây lỗi compile hoặc chèn blocking I/O vào WebFlux.
+Spring Vault 4.1 also introduces the **synchronous** `VaultClient` backed by `RestClient`. Despite the similar names, **`VaultClient` does not return a `Mono`**, whereas **`ReactiveVaultClient` returns a publisher/reactive stream**. Mixing them up can break compilation or introduce blocking I/O onto a WebFlux event loop.
 
-### `ReactiveVaultClients` có chữ “s” ở cuối không phải `ReactiveVaultClient`
+### `ReactiveVaultClients` (Plural) Is Not `ReactiveVaultClient`
 
-Lớp tiện ích `org.springframework.vault.client.ReactiveVaultClients` đã có từ dòng **2.0**, dùng để tạo/cấu hình `WebClient` cho Vault. Nó **không phải** interface fluent `org.springframework.vault.client.ReactiveVaultClient` được giới thiệu trong **4.1**.
+The utility class `org.springframework.vault.client.ReactiveVaultClients` has existed since **2.0** to create/configure `WebClient` for Vault. It is **not** the fluent interface `org.springframework.vault.client.ReactiveVaultClient` introduced in **4.1**.
 
-| Tên | Xuất hiện | Cần nhớ |
+| Name | Introduced | Remember |
 | --- | --- | --- |
-| `ReactiveVaultClients` (số nhiều) | Từ 2.0 | Factory/utilities cho `WebClient` và endpoint |
-| `ReactiveVaultClient` (số ít) | Từ 4.1 | Client fluent chuyên biệt cho Vault |
-| `ReactiveVaultClientCustomizer` | Từ 4.1 | Callback nhận `ReactiveVaultClient.Builder` |
+| `ReactiveVaultClients` (plural) | Since 2.0 | Factory/utilities for `WebClient` and endpoints |
+| `ReactiveVaultClient` (singular) | Since 4.1 | Fluent client specialized for Vault |
+| `ReactiveVaultClientCustomizer` | Since 4.1 | Callback accepting `ReactiveVaultClient.Builder` |
 
-Đừng sửa import bằng cách thêm/bớt chữ `s` rồi cho rằng đó chỉ là đổi tên class.
+Do not fix an import by adding or removing a trailing `s` and assume it was just a class rename.
 
-## 2. Ma trận phiên bản và phương án sử dụng
+## 2. Version Matrix and Usage Strategy
 
-| Spring Vault | Hạ tầng HTTP reactive chính | Có `ReactiveVaultClient`? | Callback `doWithSession` / `doWithVault` | Hướng xử lý |
+| Spring Vault | Primary Reactive HTTP Layer | Has `ReactiveVaultClient`? | `doWithSession` / `doWithVault` Callback | Recommended Approach |
 | --- | --- | --- | --- | --- |
-| **2.x / 3.x** | `ReactiveVaultTemplate` với `WebClient` | **Chưa** | `Function<WebClient,...>` | Dùng `ReactiveVaultOperations`, callback `WebClient` khi cần |
-| **4.0.x** | Template reactive trên nền `WebClient`; baseline Spring Framework 7 | **Chưa** | Vẫn `Function<WebClient,...>` | Kiểm tra Spring 7, Jackson, HTTP client và các API Template |
-| **4.1.x** | `ReactiveVaultClient` + Template có thể dựa trên client mới | **Có** | Theo Javadoc 4.1 vẫn `Function<WebClient,...>` | Ưu tiên API engine mức cao; dùng client fluent cho request thấp tầng; chuyển customization phù hợp |
-| **Phiên bản tương lai** | Chưa chốt từ ví dụ này | Tra Javadoc/notes | Không suy đoán callback sẽ tự đổi kiểu | Kiểm tra API tại đúng version đang nâng cấp |
+| **2.x / 3.x** | `ReactiveVaultTemplate` with `WebClient` | **No** | `Function<WebClient,...>` | Use `ReactiveVaultOperations` and `WebClient` callbacks where needed |
+| **4.0.x** | Reactive template on `WebClient`; Spring Framework 7 baseline | **No** | Still `Function<WebClient,...>` | Verify Spring 7, Jackson, HTTP client, and Template APIs |
+| **4.1.x** | `ReactiveVaultClient` + Template can build on the new client | **Yes** | Per 4.1 Javadoc, still `Function<WebClient,...>` | Prefer high-level engine APIs; use fluent client for low-level requests; port customizations properly |
+| **Future versions** | Not assumed from these examples | Check Javadoc/release notes | Do not assume callbacks automatically change types | Verify APIs in the exact target version |
 
-**Không đặt `ReactiveVaultClient` vào source module vẫn dùng `spring-vault-core:4.0.x`**: class chưa tồn tại trong dòng đó. Ngược lại, khi chuyển lên 4.1, không xóa mọi `doWithSession` vì giả định nó bị loại bỏ: API này vẫn được tài liệu 4.1 mô tả.
+**Do not put `ReactiveVaultClient` into a module still on `spring-vault-core:4.0.x`**: the class does not exist in that line. Conversely, when moving to 4.1, do not delete every `doWithSession` assuming it was removed: the API remains documented in 4.1.
 
-### Tương thích dependency không chỉ là một con số
+### Dependency Compatibility Is More Than One Number
 
-Spring Vault 4.0 nâng baseline lên **Spring Framework 7.0**, đồng thời hỗ trợ hướng Jackson 3 và tương thích Jackson 2. Dòng 4.1 tiếp tục dựa trên hệ sinh thái đó. Vì vậy một dự án Boot/Framework đời trước không thể chỉ đổi `spring-vault-core` sang 4.1 mà bỏ qua:
+Spring Vault 4.0 raises its baseline to **Spring Framework 7.0**, supporting Jackson 3 alongside Jackson 2 compatibility. The 4.1 line continues on that ecosystem. Therefore, a project on an older Boot/Framework generation cannot simply bump `spring-vault-core` to 4.1 while ignoring:
 
-- Phiên bản **Spring Framework / Spring Boot / Spring Cloud Vault** được BOM quản lý; tránh trộn release train không tương thích.
-- Java runtime và bytecode target mà từng phiên bản Spring Boot/Framework yêu cầu.
-- Jackson 2 hay Jackson 3 hiện diện trong classpath; codec JSON của `WebClient` phải hoạt động cho `VaultResponse` và POJO.
-- Reactor, Reactor Netty, HTTP connector, TLS trust, timeout và dependency bảo mật liên quan.
-- Các constructor và customizer cũ bị đánh dấu deprecated, đặc biệt quanh `RestTemplate`/`RestOperations` ở 4.1.
+- **Spring Framework / Spring Boot / Spring Cloud Vault** versions managed by the BOM; avoid mixing incompatible release trains.
+- Java runtime and bytecode targets required by each Spring Boot/Framework line.
+- Whether Jackson 2 or Jackson 3 is on the classpath; `WebClient` JSON codecs must handle `VaultResponse` and POJOs.
+- Reactor, Reactor Netty, HTTP connectors, TLS trust, timeouts, and security patches.
+- Legacy deprecated constructors and customizers, especially around `RestTemplate`/`RestOperations` in 4.1.
 
-Nếu dùng Spring Boot với dependency management, kiểm tra version cuối cùng qua `dependency:tree` (Maven) hoặc `dependencyInsight` (Gradle) **trong bước kiểm thử dự án**, không chốt version thủ công theo ví dụ. Bài này là tài liệu hướng dẫn; không đòi hỏi người học nâng tất cả thành phần cùng lúc trên production.
+When using Spring Boot dependency management, verify final resolved versions with `dependency:tree` (Maven) or `dependencyInsight` (Gradle) **during project testing**, rather than pinning versions manually from examples. This lesson is a reference guide; it does not require upgrading every component simultaneously in production.
 
-## 3. Callback lịch sử: `doWithVault` khác `doWithSession`
+## 3. Historical Callbacks: `doWithVault` vs. `doWithSession`
 
-`ReactiveVaultOperations` cho phép dùng API mức cao `read`/`write`, hoặc callback khi cần endpoint chưa được trừu tượng hóa. Với callback:
+`ReactiveVaultOperations` lets you call high-level `read`/`write` APIs, or use callbacks for endpoints not yet abstracted. With callbacks:
 
-- **`doWithVault`**: cung cấp `WebClient` cho thao tác **không dùng Vault login session**, ví dụ các endpoint health/init được phép gọi theo policy/kiểu endpoint. Không phải mọi endpoint ở đây đều có quyền truy cập công khai.
-- **`doWithSession`**: cung cấp `WebClient` **trong ngữ cảnh session đã xác thực**; token/headers được quản lý theo cấu hình của Template.
+- **`doWithVault`**: provides a `WebClient` for operations **without a Vault login session**, such as health/init endpoints allowed by policy or endpoint semantics. Not every endpoint called here is publicly accessible.
+- **`doWithSession`**: provides a `WebClient` **within an authenticated session context**; tokens/headers are managed according to Template configuration.
 
-Ví dụ phù hợp với dạng callback trong các dòng 3.x, 4.0 và Javadoc 4.1:
+Example compatible with 3.x, 4.0, and the 4.1 Javadoc:
 
 ~~~java
 import org.springframework.vault.core.ReactiveVaultOperations;
@@ -83,7 +83,7 @@ public final class LegacyVaultCallbackReader {
     public Mono<VaultResponse> readKv2() {
         return vault.doWithSession(webClient ->
                 webClient.get()
-                        // Đường dẫn HTTP của KV v2:
+                        // KV v2 HTTP path:
                         .uri("secret/data/orders/config")
                         .retrieve()
                         .bodyToMono(VaultResponse.class));
@@ -91,16 +91,16 @@ public final class LegacyVaultCallbackReader {
 }
 ~~~
 
-Hàm `webClient` trong lambda trên là **`org.springframework.web.reactive.function.client.WebClient`**, không phải `ReactiveVaultClient`. Nếu mã viết `webClient.path(...)` thì không compile, vì `WebClient` truyền thống dùng `uri(...)`.
+The `webClient` argument in the lambda above is **`org.springframework.web.reactive.function.client.WebClient`**, not `ReactiveVaultClient`. Writing `webClient.path(...)` will not compile because traditional `WebClient` uses `uri(...)`.
 
-Callback `WebClient` nhận URI string; nếu application lấy nguyên URL tuyệt đối từ đầu vào không tin cậy, một thao tác `doWithSession` có thể bị đưa tới máy chủ ngoài dự kiến **kèm thông tin session**. Hãy dùng **đường dẫn tương đối cố định hoặc allowlist**, không ghép URL do người dùng cung cấp vào callback đã xác thực.
+The `WebClient` callback accepts a URI string; if an application takes a raw absolute URL from untrusted input, a `doWithSession` call could be routed to an unintended server **carrying session credentials**. Use **fixed relative paths or an allowlist**, and never pass user-supplied URLs into an authenticated callback.
 
-### Sự thay đổi ở WebClient có thể bị nhầm là thay đổi Spring Vault
+### WebClient Changes Can Be Mistaken for Spring Vault Changes
 
-Trong ví dụ code cũ, bạn có thể gặp:
+In older codebases, you may encounter:
 
 ~~~java
-// Ví dụ MÃ CŨ dùng một số API WebClient đã thay đổi/deprecated:
+// LEGACY CODE example using WebClient APIs that changed/were deprecated:
 // webClient.put()
 //     .uri("some/path")
 //     .syncBody(request)
@@ -108,7 +108,7 @@ Trong ví dụ code cũ, bạn có thể gặp:
 //     .bodyToMono(Response.class);
 ~~~
 
-`syncBody(...)` là cú pháp của `WebClient` đời trước; khi chuyển sang Spring Framework mới, dùng `bodyValue(request)` theo API `WebClient` tương ứng:
+`syncBody(...)` belonged to earlier `WebClient` versions; when moving to newer Spring Framework versions, use `bodyValue(request)` per the corresponding `WebClient` API:
 
 ~~~java
 return vault.doWithSession(webClient ->
@@ -119,11 +119,11 @@ return vault.doWithSession(webClient ->
                 .bodyToMono(VaultResponse.class));
 ~~~
 
-Đoạn trên giả định `request` đã chứa payload phù hợp hợp đồng Transit (ví dụ `plaintext` phải được Base64 encode) và có scope kiểu `Mono<VaultResponse>`. **Đổi `syncBody` sang `bodyValue` là thay đổi API WebClient**, không phải bằng chứng `doWithSession` đã đổi callback type.
+The snippet assumes `request` already conforms to the Transit contract (for example, `plaintext` must be Base64-encoded) and fits a `Mono<VaultResponse>` return type. **Switching `syncBody` to `bodyValue` is a `WebClient` API change**, not evidence that `doWithSession` changed its callback signature.
 
-## 4. Khi endpoint có API mức cao, đừng tự rơi xuống HTTP
+## 4. When an Endpoint Has a High-Level API, Do Not Drop to HTTP
 
-Từ Spring Vault 3.1, `ReactiveVaultOperations` có `opsForKeyValue` và các API `opsForTransit`/`opsForSys` tương ứng. Khi đọc KV v2, sử dụng API đúng engine thường dễ nâng cấp và ít lỗi đường dẫn:
+Since Spring Vault 3.1, `ReactiveVaultOperations` provides `opsForKeyValue` along with `opsForTransit`/`opsForSys`. For reading KV v2, using the engine-specific API is easier to upgrade and less error-prone with paths:
 
 ~~~java
 import java.util.Map;
@@ -143,9 +143,9 @@ public final class OrdersSecretReader {
 
     public Mono<String> currentApiKey() {
         return vault.opsForKeyValue("secret", KeyValueBackend.KV_2)
-                .get("orders/config") // Đường logic, KHÔNG thêm data/.
+                .get("orders/config") // Logical path; DO NOT prepend data/.
                 .switchIfEmpty(Mono.error(
-                        new IllegalStateException("KV secret bắt buộc không tồn tại")))
+                        new IllegalStateException("Required KV secret does not exist")))
                 .map(VaultResponse::getRequiredData)
                 .flatMap(data -> {
                     Object value = data.get("apiKey");
@@ -153,31 +153,31 @@ public final class OrdersSecretReader {
                         return Mono.just(key);
                     }
                     return Mono.error(new IllegalStateException(
-                            "KV secret thiếu trường cấu hình bắt buộc"));
+                            "KV secret is missing required configuration field"));
                 });
     }
 }
 ~~~
 
-Code này **không cần biết `ReactiveVaultClient` đã xuất hiện hay chưa** nếu phiên bản đang dùng hỗ trợ API `opsForKeyValue`. Trình xử lý KV biết mount là `secret` và backend là `KV_2`; đường dẫn `data/` được framework quản lý.
+This code **does not care whether `ReactiveVaultClient` exists yet** as long as the active version supports `opsForKeyValue`. The KV helper knows the mount is `secret` and the backend is `KV_2`; the `data/` segment is managed by the framework.
 
-### Mỗi tầng có mức tương thích khác nhau
+### Different Code Layers Carry Different Upgrade Risk
 
-| Tầng code | Phụ thuộc vào | Rủi ro nâng cấp |
+| Code Layer | Depends On | Upgrade Risk |
 | --- | --- | --- |
-| `opsForKeyValue(...).get(...)` | Contract Spring Vault + KV version | Thấp hơn, vì ít phụ thuộc HTTP/client details |
-| `ReactiveVaultOperations.read("...")` | Vault API path và response | Cần quản lý `data/`, JSON shape, mounted path |
-| `doWithSession(webClient -> ...)` | Contract Spring Vault callback **và** `WebClient` | Có rủi ro với URI, body, status handling và codec |
-| `ReactiveVaultClient.get().path(...)` | API fluent mới từ 4.1 | Không compile ở 4.0; cần hiểu token/namespace và response |
-| Tự tạo raw `WebClient` | Spring Framework, URL, token, codec, TLS | Dễ bỏ sót Vault-specific safety, retry và session management |
+| `opsForKeyValue(...).get(...)` | Spring Vault contract + KV version | Lower, since it has less coupling to HTTP/client details |
+| `ReactiveVaultOperations.read("...")` | Vault API path and response shape | Must manage `data/`, JSON shape, and mount paths |
+| `doWithSession(webClient -> ...)` | Spring Vault callback contract **and** `WebClient` | Exposed to URI, body, status handling, and codec changes |
+| `ReactiveVaultClient.get().path(...)` | New fluent API starting in 4.1 | Does not compile on 4.0; must handle tokens/namespaces and responses |
+| Custom raw `WebClient` | Spring Framework, URLs, tokens, codecs, TLS | Easy to miss Vault-specific safety, retries, and session management |
 
-Ưu tiên API mức cao cho KV/Transit/PKI khi có đầy đủ chức năng. Client fluent là công cụ phù hợp cho HTTP request Vault thấp tầng, **không phải lý do để thay toàn bộ code nghiệp vụ bằng manual JSON/HTTP**.
+Prefer high-level APIs for KV/Transit/PKI whenever they cover your needs. The fluent client is the right tool for low-level Vault HTTP requests, **not a reason to rewrite all business logic into manual JSON/HTTP**.
 
-## 5. `ReactiveVaultClient` từ 4.1: client fluent riêng cho Vault
+## 5. `ReactiveVaultClient` in 4.1: A Dedicated Fluent Client for Vault
 
-Client mới thuộc package `org.springframework.vault.client`, hỗ trợ `get`, `post`, `put`, `delete`, `method(HttpMethod)` và đối tượng request spec có `path`, `token`, `namespace`, `retrieve`, `exchangeToMono`/`exchangeToFlux`.
+The new client lives in `org.springframework.vault.client` and supports `get`, `post`, `put`, `delete`, `method(HttpMethod)`, and a request spec with `path`, `token`, `namespace`, `retrieve`, and `exchangeToMono`/`exchangeToFlux`.
 
-Với `VaultEndpoint` được cấu hình, dùng **`path(...)` cho đường dẫn tương đối**: API ngăn việc đưa một absolute URI vào `path(...)` nhằm tránh gửi request đến server ngoài Vault đã được cấu hình.
+With a configured `VaultEndpoint`, use **`path(...)` for relative paths**: the API blocks passing an absolute URI to `path(...)` so requests cannot escape to servers outside the configured Vault endpoint.
 
 ~~~java
 import org.springframework.vault.client.ReactiveVaultClient;
@@ -188,11 +188,11 @@ ReactiveVaultClient client = ReactiveVaultClient.builder()
         .build();
 ~~~
 
-Đây là **mã ví dụ**, không thực hiện kết nối ngay. Ứng dụng production phải cấu hình TLS trust/HTTP connector phù hợp. **Không mặc định `ReactiveVaultClient.create()` tự cung cấp token**: khi gọi API cần auth, phải chỉ định token bằng `token(...)` hoặc sử dụng `ReactiveVaultTemplate` đã được cấu hình với `VaultTokenSupplier`.
+This is **example code** and does not open a connection immediately. Production applications must configure appropriate TLS trust and HTTP connectors. **Never assume `ReactiveVaultClient.create()` supplies tokens automatically**: for authenticated APIs, supply tokens via `token(...)` or use `ReactiveVaultTemplate` configured with a `VaultTokenSupplier`.
 
-### Gọi KV v2 qua low-level fluent API và token supplier
+### Calling KV v2 via the Low-Level Fluent API and Token Supplier
 
-Ví dụ dưới đây minh họa hợp đồng của `ReactiveVaultClient` (4.1+) và `VaultTokenSupplier`; supplier được cấu hình từ workload identity/session manager, không lấy token từ chuỗi hardcode:
+The example below illustrates the `ReactiveVaultClient` (4.1+) and `VaultTokenSupplier` contract; the supplier is backed by a workload identity/session manager rather than a hardcoded string:
 
 ~~~java
 import org.springframework.vault.authentication.VaultTokenSupplier;
@@ -219,18 +219,18 @@ public final class OrdersRawVaultReader {
                         .retrieve()
                         .body())
                 .switchIfEmpty(Mono.error(
-                        new IllegalStateException("Vault KV response rỗng")));
+                        new IllegalStateException("Vault KV response was empty")));
     }
 }
 ~~~
 
-Đây là **dạng thấp tầng**, nên response KV v2 vẫn có cấu trúc JSON của Vault (thường `data.data` chứa giá trị secret). **Không gọi `getRequiredData().get("apiKey")` trên response KV v2 thô rồi mặc định thấy field đó ở tầng ngoài**; với API `ReactiveVaultKeyValueOperations`, framework đã xử lý cấu trúc này.
+Because this is a **low-level call**, the KV v2 response still carries Vault's raw JSON wrapper (typically `data.data` holds the secret values). **Do not call `getRequiredData().get("apiKey")` on a raw KV v2 response expecting that field at the top level**; `ReactiveVaultKeyValueOperations` handles that unwrapping for you.
 
-`VaultTokenSupplier.getVaultToken()` trả `Mono<VaultToken>`; một implementation quản lý session có thể cache/renew token. Không tự login trong mỗi request. Nếu không cần truy cập HTTP thấp tầng, inject `ReactiveVaultOperations` và dùng API engine mức cao vẫn đơn giản hơn.
+`VaultTokenSupplier.getVaultToken()` returns `Mono<VaultToken>`; a session-managing implementation can cache and renew tokens. Do not perform a fresh login on every request. Unless you truly need low-level HTTP access, injecting `ReactiveVaultOperations` and using high-level engine APIs remains simpler.
 
-### Gửi body với client fluent
+### Sending a Request Body with the Fluent Client
 
-Ví dụ ký/ mã hóa bằng Transit dưới dạng HTTP POST (chỉ minh họa cấu trúc request; dữ liệu đầu vào là giả):
+Example Transit encryption POST (illustrates request structure only; input data is synthetic):
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -268,51 +268,51 @@ public final class RawTransitEncryptor {
 }
 ~~~
 
-Trước khi dùng trong ứng dụng thật, bảo đảm Transit key `orders-key` đã được tạo, workload được cấp policy `update` trên `transit/encrypt/orders-key`, body tuân API và dữ liệu mã hóa không bị ghi log. Với chức năng Transit phổ biến, cân nhắc `ReactiveVaultOperations.opsForTransit()` trước khi tự dựng HTTP.
+Before using in a real app, ensure the Transit key `orders-key` exists, the workload holds `update` policy on `transit/encrypt/orders-key`, the payload matches the API, and unencrypted data is never logged. For standard Transit operations, consider `ReactiveVaultOperations.opsForTransit()` before hand-crafting HTTP calls.
 
-## 6. Ba loại callback và khác biệt chữ ký
+## 6. Three Callback Types and Signature Differences
 
-Đây là phần quyết định khi sửa code theo phiên bản:
+This distinction is decisive when updating code across versions:
 
-| Callback | Thời điểm được gọi | Tham số lambda | Kết quả |
+| Callback | When Invoked | Lambda Parameter | Result |
 | --- | --- | --- | --- |
-| `ReactiveVaultOperations.doWithSession` | Khi thực hiện thao tác qua Template | `WebClient` | Một `Publisher` (`Mono`/`Flux`), với session auth |
-| `ReactiveVaultOperations.doWithVault` | Khi thực hiện thao tác qua Template | `WebClient` | Một `Publisher`, không có session auth |
-| `ReactiveVaultClientCustomizer.customize` (4.1+) | **Lúc xây client bean/builder** | `ReactiveVaultClient.Builder` | `void`; sửa cấu hình HTTP/Vault |
-| `ReactiveVaultClient.exchangeToMono` (4.1+) | Khi xử lý một response HTTP | `ClientResponse` | `Mono<V>` sau khi tự xử lý response |
-| `ReactiveVaultClient.ResponseSpec.onStatus` (4.1+) | Khi status khớp rule | `ClientResponse` | `Mono<? extends Throwable>` để phát lỗi |
+| `ReactiveVaultOperations.doWithSession` | When executing an operation via Template | `WebClient` | A `Publisher` (`Mono`/`Flux`), with session auth |
+| `ReactiveVaultOperations.doWithVault` | When executing an operation via Template | `WebClient` | A `Publisher`, without session auth |
+| `ReactiveVaultClientCustomizer.customize` (4.1+) | **When building the client bean/builder** | `ReactiveVaultClient.Builder` | `void`; modifies HTTP/Vault configuration |
+| `ReactiveVaultClient.exchangeToMono` (4.1+) | When handling an HTTP response | `ClientResponse` | `Mono<V>` after custom response handling |
+| `ReactiveVaultClient.ResponseSpec.onStatus` (4.1+) | When status matches a predicate | `ClientResponse` | `Mono<? extends Throwable>` to emit an error |
 
-**Không có phép đổi cơ học** từ:
+**There is no mechanical rewrite** from:
 
 ~~~java
-// Callback cũ: nhận WebClient, được dùng để gọi Vault API.
+// Legacy callback: receives WebClient, used to invoke a Vault API.
 vault.doWithSession(webClient -> webClient.get()
         .uri("secret/data/orders/config")
         .retrieve()
         .bodyToMono(VaultResponse.class));
 ~~~
 
-sang:
+to:
 
 ~~~java
-// KHÔNG ĐÚNG: doWithSession không đột ngột chuyển callback sang
-// ReactiveVaultClient; WebClient không có phương thức path(...).
+// INCORRECT: doWithSession did not suddenly switch its callback to
+// ReactiveVaultClient; WebClient does not have a path(...) method.
 // vault.doWithSession(client -> client.get()
 //         .path("secret/data/orders/config")
 //         .retrieve().body());
 ~~~
 
-Khi nâng cấp lên 4.1, bạn có thể **giữ callback cũ nếu vẫn còn phù hợp**, hoặc chủ động **chuyển sang client fluent mới** với token supplier/session được quản lý đúng cách. Việc đổi là **di chuyển sang một API khác**, không phải thay chữ ký tự động của method cũ.
+When upgrading to 4.1, you can **keep the legacy callback if it still fits**, or deliberately **migrate to the new fluent client** with properly managed token suppliers/sessions. Switching is **moving to a different API**, not an automatic signature change on the old method.
 
-### Callback tùy chỉnh client builder (4.1+)
+### Client Builder Customization Callback (4.1+)
 
-`ReactiveVaultClientCustomizer` là functional interface:
+`ReactiveVaultClientCustomizer` is a functional interface:
 
 ~~~java
 void customize(ReactiveVaultClient.Builder builder);
 ~~~
 
-Ví dụ cấu hình giới hạn bộ nhớ dùng để decode HTTP response, bằng cách can thiệp `WebClient.Builder` bên dưới:
+Example configuring the HTTP response decoding memory limit by customizing the underlying `WebClient.Builder`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -331,29 +331,29 @@ public class VaultClientTuning {
 }
 ~~~
 
-Callback trên được áp dụng khi framework **xây `ReactiveVaultClient` qua infrastructure có hỗ trợ customizer bean** (ví dụ `AbstractReactiveVaultConfiguration`). Nếu bạn tự gọi `ReactiveVaultClient.builder().build()` độc lập, **đừng giả định** mọi bean customizer được tự động áp dụng: phải truyền/applied rõ ràng hoặc dùng bean do cấu hình Spring tạo.
+This callback runs when the framework **constructs `ReactiveVaultClient` through infrastructure supporting customizer beans** (such as `AbstractReactiveVaultConfiguration`). If you call `ReactiveVaultClient.builder().build()` on your own, **do not assume** customizer beans apply automatically: pass/apply them explicitly or use the Spring-configured client bean.
 
-Ví dụ này chỉ thay kích thước bộ nhớ dành cho codec; tăng quá cao có thể làm một response không mong đợi tiêu thụ quá nhiều RAM. Không bật filter log body hoặc header `X-Vault-Token` chỉ để điều tra nâng cấp.
+This example only changes codec buffer size; raising it too high can let an unexpected response consume excessive RAM. Never enable filters that log request bodies or `X-Vault-Token` headers just to debug an upgrade.
 
-### Không đồng nhất customizer của các thế hệ HTTP client
+### Do Not Confuse Customizers Across HTTP Client Generations
 
-`RestTemplateCustomizer` là hướng customizer **imperative/RestTemplate**, trong Spring Vault 4.1 được đánh dấu deprecated theo đường chuyển sang `VaultClientCustomizer`/`RestClientCustomizer`. Trong luồng **reactive**, cần xem `ReactiveVaultClientCustomizer` hoặc customization của `WebClient` tùy phạm vi. Đây là những callback **cấu hình**, khác hoàn toàn callback `doWithSession`.
+`RestTemplateCustomizer` is the **imperative/RestTemplate** customizer, marked deprecated in Spring Vault 4.1 in favor of `VaultClientCustomizer`/`RestClientCustomizer`. In the **reactive** stack, look at `ReactiveVaultClientCustomizer` or `WebClient` customization depending on scope. These are **configuration** callbacks, completely distinct from `doWithSession`.
 
-Một đoạn cấu hình cần audit có thể đang dùng:
+Code under audit might use:
 
 ~~~text
-RestTemplateCustomizer       -> imperative RestTemplate (đời cũ)
-VaultClientCustomizer        -> VaultClient.Builder (4.1+)
-RestClientCustomizer         -> RestClient.Builder
+RestTemplateCustomizer        -> imperative RestTemplate (legacy)
+VaultClientCustomizer         -> VaultClient.Builder (4.1+)
+RestClientCustomizer          -> RestClient.Builder
 ReactiveVaultClientCustomizer -> ReactiveVaultClient.Builder (4.1+)
-WebClient customization      -> WebClient.Builder (reactive HTTP)
+WebClient customization       -> WebClient.Builder (reactive HTTP)
 ~~~
 
-Không tự đổi import trong project reactive sang `VaultClientCustomizer` chỉ vì thấy `ReactiveVaultClient` có tên gần giống. Hãy đối chiếu loại bean, loại callback và nơi Spring Vault thực sự áp dụng nó.
+Do not blindly change an import in a reactive project to `VaultClientCustomizer` just because `ReactiveVaultClient` sounds similar. Always verify bean types, callback types, and where Spring Vault actually invokes them.
 
-## 7. `retrieve`, `exchangeToMono` và `onStatus` khác nhau thế nào?
+## 7. How `retrieve`, `exchangeToMono`, and `onStatus` Differ
 
-### `retrieve()` dành cho trường hợp phổ biến
+### `retrieve()` for Common Cases
 
 ~~~java
 Mono<VaultResponse> result = client.get()
@@ -363,9 +363,9 @@ Mono<VaultResponse> result = client.get()
         .body();
 ~~~
 
-`ReactiveVaultClient.ResponseSpec.body()` trả `Mono<VaultResponse>`. Bạn cũng có thể dùng `bodyToMono(SomeType.class)` khi response khớp kiểu đó. Mặc định response lỗi HTTP 4xx/5xx được chuyển thành exception họ **`VaultClientResponseException`**, thay vì trả như một body thành công.
+`ReactiveVaultClient.ResponseSpec.body()` returns `Mono<VaultResponse>`. You can also use `bodyToMono(SomeType.class)` when the response matches that type. By default, HTTP 4xx/5xx error responses are translated into exceptions in the **`VaultClientResponseException`** family rather than returned as success bodies.
 
-### `exchangeToMono` khi cần xử lý status thấp tầng
+### `exchangeToMono` for Low-Level Status Handling
 
 ~~~java
 Mono<VaultResponse> response = client.get()
@@ -379,9 +379,9 @@ Mono<VaultResponse> response = client.get()
         });
 ~~~
 
-Trong callback này, `raw` là **Spring WebClient `ClientResponse`**; bạn phải chủ động quyết định decode hay tạo lỗi. Javadoc nêu response body chưa được tiêu thụ sẽ được giải phóng sau khi publisher từ callback hoàn tất. Không giữ `ClientResponse` ở field để đọc lại sau đó.
+Inside this callback, `raw` is a **Spring WebClient `ClientResponse`**; you must explicitly decide whether to decode the body or create an error. The Javadoc notes that unconsumed response bodies are released once the callback's publisher completes. Never store `ClientResponse` in a field to read later.
 
-### `onStatus` nhận callback trả `Mono<Throwable>`, không phải message
+### `onStatus` Expects a Callback Returning `Mono<Throwable>`, Not a Message
 
 ~~~java
 Mono<VaultResponse> response = client.get()
@@ -394,18 +394,18 @@ Mono<VaultResponse> response = client.get()
         .body();
 ~~~
 
-Ví dụ chỉ cho thấy callback signature: `onStatus(Predicate<HttpStatusCode>, Function<ClientResponse, Mono<? extends Throwable>>)`. Callback có thể tạo lỗi khác cho một status nhất định; không chuyển mọi 4xx thành cùng một loại lỗi chỉ để pass test. Nếu cần chẩn đoán, giữ exception gốc/cause trong kênh nội bộ có bảo vệ, nhưng **không ghi raw response body, token hoặc secret vào log/HTTP**.
+This snippet illustrates the callback signature: `onStatus(Predicate<HttpStatusCode>, Function<ClientResponse, Mono<? extends Throwable>>)`. The callback can map specific statuses to distinct errors; do not collapse every 4xx into a single error type just to make a test pass. For diagnostics, keep the original exception/cause on protected internal channels, but **never log raw response bodies, tokens, or secrets to logs or HTTP outputs**.
 
-Một khác biệt quan trọng khi học từ blog cũ: `WebClient.retrieve().onStatus(...)` và `ReactiveVaultClient.ResponseSpec.onStatus(...)` có hình dạng tương tự nhưng nằm trên **hai kiểu nhận khác nhau**. Tên `ClientResponse` ở callback không biến `ReactiveVaultClient` thành `WebClient`.
+An important nuance when reading older blog posts: `WebClient.retrieve().onStatus(...)` and `ReactiveVaultClient.ResponseSpec.onStatus(...)` look similar in shape, yet belong to **two different receiver types**. Seeing `ClientResponse` in the callback does not turn `ReactiveVaultClient` into `WebClient`.
 
-## 8. Path, endpoint và token: nâng cấp mà không đổi ranh giới tin cậy
+## 8. Paths, Endpoints, and Tokens: Upgrading Without Shifting Trust Boundaries
 
-### Vì sao nên dùng `path(...)` với endpoint cố định?
+### Why Use `path(...)` with a Fixed Endpoint?
 
-Client mới được thiết kế để dùng đường dẫn tương đối Vault và ngăn URL tuyệt đối đi qua `path(...)` khi client đã gắn `VaultEndpoint`. Điều này hạn chế lỗi SSRF/gửi token sai server thường gặp khi callback raw `WebClient` nhận một URL bất kỳ.
+The new client is built around relative Vault paths and rejects absolute URLs in `path(...)` when a `VaultEndpoint` is configured. This mitigates SSRF and token-leakage bugs common when raw `WebClient` callbacks accept arbitrary URLs.
 
 ~~~java
-// ĐÚNG: path là phần đường dẫn Vault, được code cố định hoặc allowlist.
+// CORRECT: path is a Vault relative path, fixed in code or allowlisted.
 client.get()
         .path("secret/data/orders/config")
         .token(token)
@@ -413,70 +413,70 @@ client.get()
         .body();
 ~~~
 
-Tuy nhiên, `ReactiveVaultClient` còn có phương thức `uri(URI)` và có thể dùng URI tuyệt đối trong những tình huống được thiết kế. **Không kết luận mọi request đều được bảo vệ tuyệt đối chỉ vì đang dùng client mới**. Nếu tham số từ người dùng có thể trở thành `uri(...)`, vẫn phải chặn host ngoài Vault, xử lý path traversal, path escape và giới hạn namespace.
+However, `ReactiveVaultClient` also exposes `uri(URI)` and can accept absolute URIs in intentional use cases. **Do not assume every request is unconditionally protected simply because you adopted the new client**. If user-controlled parameters can reach `uri(...)`, you must still block non-Vault hosts, path traversal, path escapes, and unauthorized namespaces.
 
-### Token và session phải được theo dõi sau migration
+### Tokens and Sessions Must Be Tracked After Migration
 
-`ReactiveVaultTemplate` có constructor mới trong dòng 4.1, chẳng hạn:
+`ReactiveVaultTemplate` adds new constructors in the 4.1 line, for example:
 
 ~~~java
-// Spring Vault 4.1+; các bean cần được cấu hình thực tế trước.
+// Spring Vault 4.1+; beans must be properly configured beforehand.
 ReactiveVaultTemplate template =
         new ReactiveVaultTemplate(client, vaultTokenSupplier);
 ~~~
 
-Constructor nhận `ReactiveVaultClient` cùng `VaultTokenSupplier` cho phép Template gắn token theo flow đã cấu hình. Ngược lại, khi dùng `ReactiveVaultClient` **trực tiếp**, code phải chủ động truyền `token(token)` cho endpoint yêu cầu xác thực. Không được bỏ qua bước này rồi diễn giải mọi HTTP 403 thành lỗi policy của role.
+Accepting `ReactiveVaultClient` alongside `VaultTokenSupplier` lets the template attach tokens per the configured flow. Conversely, when using `ReactiveVaultClient` **directly**, your code must pass `token(token)` for authenticated endpoints. Never skip this step and then misdiagnose every HTTP 403 as a role policy error.
 
-Đảm bảo workload authentication tiếp tục hoạt động với đúng **auth mount path**, policy và Vault namespace. Với Kubernetes/AppRole, kiểm thử login/renew/re-login thực tế sau khi nâng cấp; không chỉ test object `ReactiveVaultClient` được tạo thành công.
+Ensure workload authentication keeps working with the exact **auth mount path**, policies, and Vault namespace. For Kubernetes/AppRole, test actual login/renew/re-login behavior after upgrading rather than testing only that `ReactiveVaultClient` instantiates.
 
-### Tương thích bảo mật kết nối
+### Connection Security Compatibility
 
-Khi tạo `ReactiveVaultClient` bằng builder riêng:
+When building `ReactiveVaultClient` with a custom builder:
 
-- Cấu hình `VaultEndpoint` đúng host/port/scheme.
-- Sử dụng HTTP connector có TLS trust/hostname verification chuẩn; không dùng trust-all certificate.
-- Giữ namespace đúng nếu dùng Vault Enterprise/HCP Vault.
-- Không làm mất timeout, connection pool limits, request headers bắt buộc và HTTP codecs đã có từ cấu hình cũ.
-- Không dùng `.block()` trong Reactor event loop khi triển khai WebFlux, vì làm mất tính non-blocking và có thể gây nghẽn luồng.
+- Configure `VaultEndpoint` with the exact host, port, and scheme.
+- Use an HTTP connector with proper TLS trust and hostname verification; never use trust-all certificates.
+- Preserve the right namespace when using Vault Enterprise/HCP Vault.
+- Retain timeouts, connection pool limits, required request headers, and HTTP codecs from the previous setup.
+- Never call `.block()` on a Reactor event loop in WebFlux, as it breaks non-blocking execution and can stall threads.
 
-## 9. Sự khác nhau về lỗi và retry giữa phiên bản
+## 9. Error and Retry Differences Across Versions
 
-Ở client fluent 4.1, lỗi response được biểu diễn bởi exception họ `org.springframework.vault.client.VaultClientResponseException` (subclass của `VaultException`), có thể lấy `getStatusCode()` và metadata cần thiết. Từ các callback `WebClient` trước đây, loại lỗi phát sinh có thể là `WebClientResponseException`, `VaultException` hoặc lớp bọc khác tùy API/phiên bản.
+In the 4.1 fluent client, response errors are represented by the `org.springframework.vault.client.VaultClientResponseException` hierarchy (a subclass of `VaultException`), exposing `getStatusCode()` and related metadata. From earlier `WebClient` callbacks, thrown exceptions could be `WebClientResponseException`, `VaultException`, or other wrappers depending on API and version.
 
-| Tình huống | Rủi ro khi nâng cấp | Cách kiểm tra |
+| Scenario | Upgrade Risk | How to Verify |
 | --- | --- | --- |
-| `404` đọc KV path không tồn tại | `Mono.empty()` hoặc error có thể khác giữa API engine và raw HTTP | Test endpoint bằng cả API cao/thấp và xác định hợp đồng mong muốn |
-| `403` policy thiếu | Exception class/metadata thay đổi | Assert status bằng typed API, không parse text |
-| `429` giới hạn request | Retry có thể nhân số request khi nhiều Pod cùng lên | Backoff/jitter/deadline, kiểm tra tối đa attempts |
-| `500/503` từ Vault | `onStatus` và `exchangeToMono` phải trả publisher lỗi đúng | Kiểm tra mapping từ response tới error signal |
-| Timeout hoặc lỗi TLS | Có thể nằm ở HTTP connector, không phải HTTP status | Bảo toàn cause, phân biệt I/O và lỗi quyền |
-| Vault trả response 204/no body | `Mono.empty()` có thể là kết quả hợp lệ cho thao tác ghi | Không coi mọi empty response là lỗi |
-| URI tuyệt đối không hợp lệ ở `path` | Client mới từ chối sớm | Sửa caller dùng path tương đối, không bỏ guard |
+| `404` reading missing KV path | `Mono.empty()` vs. error signal may differ between engine APIs and raw HTTP | Test the endpoint via both high- and low-level APIs and lock in the desired contract |
+| `403` insufficient policy | Exception class/metadata changes | Assert status via typed APIs instead of parsing message strings |
+| `429` rate limit | Retries can amplify request storms when many pods start at once | Use backoff/jitter/deadlines and verify max retry attempts |
+| `500/503` from Vault | `onStatus` and `exchangeToMono` must emit proper error signals | Verify response-to-error-signal mapping |
+| Timeouts or TLS errors | May originate in the HTTP connector without an HTTP status | Preserve causes and distinguish I/O errors from permission denials |
+| Vault returns 204 / no body | `Mono.empty()` may be a valid result for write operations | Do not treat every empty response as an error |
+| Invalid absolute URI in `path` | The new client rejects it early | Fix callers to use relative paths; do not remove the guard |
 
-Đừng gọi `onErrorResume(e -> Mono.empty())` cho **mọi lỗi**: một lỗi policy 403 hoặc mất Vault có thể bị nuốt thành “secret không tồn tại”, khiến app chạy với thiếu cấu hình. Hãy chỉ chuyển thành empty khi nghiệp vụ thật sự cho phép vắng secret và class/status được xác minh.
+Never apply `onErrorResume(e -> Mono.empty())` across **all errors**: a 403 policy error or Vault outage can get swallowed as “secret does not exist”, causing the app to boot with missing configuration. Convert to empty only when the business contract explicitly allows an absent secret and the error class/status has been verified.
 
-Với các endpoint **cấp PKI certificate, rotate Transit key hoặc tạo dynamic credential**, retry sau timeout có thể có tác dụng phụ nếu request đầu đã được Vault xử lý nhưng response thất lạc. Không sao chép chính sách retry của `GET KV` sang mọi POST.
+For endpoints that **issue PKI certificates, rotate Transit keys, or create dynamic credentials**, retrying after a timeout can cause side effects if Vault processed the first request and only the response was lost. Never copy a `GET KV` retry policy blindly onto every `POST`.
 
-## 10. Checklist migration theo từng bước
+## 10. Step-by-Step Migration Checklist
 
-Để nâng cấp từ 3.x/4.0.x lên 4.1.x, có thể đi theo trình tự:
+To upgrade from 3.x/4.0.x to 4.1.x, follow this sequence:
 
-1. **Inventory dependency:** khóa version `spring-vault-core`, Spring Framework/Boot/Cloud, Jackson, Reactor, HTTP connector. Ghi baseline hoạt động trước thay đổi.
-2. **Tìm mọi callback:** tìm `doWithSession`, `doWithVault`, `WebClientCustomizer`, `WebClientBuilder`, `RestTemplateCustomizer`, các chỗ tự tạo `WebClient` và client tự dựng.
-3. **Phân loại callback:** callback thực thi request (`WebClient`) hay callback cấu hình builder? Không thay import theo tên gần giống.
-4. **Ưu tiên API engine:** nơi chỉ đọc KV/Transit/PKI thông thường, thử chuyển sang `ReactiveVaultOperations` cho logic ít phụ thuộc HTTP.
-5. **Xem có thật sự cần client 4.1:** nếu cần HTTP API đặc biệt, cân nhắc `ReactiveVaultClient` với `path`, `token`/`VaultTokenSupplier` và exception handling rõ ràng.
-6. **Chuyển customization đúng tầng:** đánh giá `ReactiveVaultClientCustomizer`, `WebClient.Builder`, TLS connector và namespace; kiểm tra bean customizer có được apply.
-7. **Cập nhật WebClient cũ:** `syncBody` sang `bodyValue`, kiểm tra status handler, Reactor operators và cách decode JSON.
-8. **Thử ranh giới auth/URI:** kiểm tra endpoint cố định, path không tuyệt đối, policy đúng KV v2/Transit/PKI; thử URL độc hại xem có bị chặn.
-9. **Thử failure behavior:** 403, 404, 429, 5xx, timeout, body rỗng, TLS lỗi, token hết hạn, cancellation và retry.
-10. **Triển khai canary:** đo latency, error rate, token/lease count, session login/re-login; rollback về artifact/dependency cũ nếu fail gate.
+1. **Inventory dependencies:** Lock versions of `spring-vault-core`, Spring Framework/Boot/Cloud, Jackson, Reactor, and HTTP connectors. Record a working baseline before making changes.
+2. **Find all callbacks:** Locate `doWithSession`, `doWithVault`, `WebClientCustomizer`, `WebClientBuilder`, `RestTemplateCustomizer`, manual `WebClient` creation, and custom clients.
+3. **Classify callbacks:** Request-execution callback (`WebClient`) vs. builder-configuration callback? Never swap imports by name similarity alone.
+4. **Prefer engine APIs:** For routine KV/Transit/PKI reads, consider migrating to `ReactiveVaultOperations` to reduce coupling to HTTP.
+5. **Evaluate whether the 4.1 client is truly needed:** When custom HTTP APIs are required, adopt `ReactiveVaultClient` with explicit `path`, `token`/`VaultTokenSupplier`, and exception handling.
+6. **Migrate customizations to the right layer:** Check `ReactiveVaultClientCustomizer`, `WebClient.Builder`, TLS connectors, and namespaces; confirm customizer beans actually run.
+7. **Update legacy `WebClient` calls:** Migrate `syncBody` to `bodyValue`, and verify status handlers, Reactor operators, and JSON decoding.
+8. **Test auth/URI boundaries:** Verify fixed endpoints, relative paths, and proper policies on KV v2/Transit/PKI; test malicious URLs to confirm rejection.
+9. **Test failure modes:** 403, 404, 429, 5xx, timeouts, empty bodies, TLS errors, expired tokens, cancellations, and retries.
+10. **Roll out via canary:** Measure latency, error rates, token/lease counts, and session logins/re-logins; roll back to the previous artifact/dependencies if gates fail.
 
-Không áp dụng đồng thời quá nhiều thay đổi không liên quan (chuyển HTTP client, nâng Jackson, đổi Vault auth role, sửa path KV) trong một commit/đợt phát hành nếu có thể tách ra. Việc cô lập thay đổi giúp tìm nguyên nhân chính xác khi xảy ra lỗi.
+Avoid bundling unrelated changes (switching HTTP clients, bumping Jackson, altering Vault auth roles, changing KV paths) in a single commit/release whenever they can be separated. Isolating changes makes root-cause analysis straightforward when something breaks.
 
-### Kiểm thử bằng StepVerifier
+### Testing with `StepVerifier`
 
-`StepVerifier` giúp khẳng định `Mono` phát đúng value hoặc error. Ví dụ dưới đây giả sử đã có một bean `ReactiveVaultOperations` trỏ đến Vault test instance chứa KV v2 `secret/orders/config` với `apiKey` giả; **không dùng secret thật trong test**:
+`StepVerifier` asserts that a `Mono` emits the expected value or error. The example below assumes a `ReactiveVaultOperations` bean pointing to a test Vault instance holding KV v2 `secret/orders/config` with a synthetic `apiKey`; **never use real secrets in tests**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -502,54 +502,54 @@ final class VaultReactiveCompatibilityTest {
 }
 ~~~
 
-Đoạn `@Test` chỉ minh họa phần assert Reactor; muốn chạy nó cần thiết lập JUnit/Spring test injection đúng cách (ví dụ Spring test context hoặc constructor được test fixture gọi) và test Vault đã provision. Không coi ví dụ đó là một test class chạy độc lập không cần fixture.
+This `@Test` snippet illustrates only the Reactor assertion; running it requires proper JUnit/Spring test injection (such as a Spring test context or fixture-invoked constructor) and a provisioned test Vault. Do not treat it as a standalone zero-fixture test class.
 
-### Ma trận regression cho callback/client
+### Callback/Client Regression Matrix
 
-| Kiểm thử | Legacy callback `WebClient` | `ReactiveVaultClient` 4.1 | Kỳ vọng |
+| Test | Legacy `WebClient` Callback | `ReactiveVaultClient` 4.1 | Expectation |
 | --- | --- | --- | --- |
-| KV v2 GET thành công | `doWithSession(...uri...)` | `get().path(...).token(...).retrieve().body()` | Đọc được `data.data`, không lộ secret ở log |
-| KV v2 qua API engine | `opsForKeyValue(...).get(...)` | Vẫn dùng API engine | Kết quả business nhất quán |
-| Không có Vault token | Session manager thất bại | Raw client không truyền `token` | Nhận lỗi xác thực/phân quyền, không dùng token giả |
-| Token renew hoặc re-login | Reactive session manager | Token supplier khi dùng low-level client | Không tạo login cho từng request |
-| 404 / 403 / 429 | WebClient/template response | `VaultClientResponseException`/handler | Phân loại bằng status/loại, không parse message |
-| Untrusted absolute URL | Callback raw có nguy cơ | `path` cố định từ chối URL tuyệt đối | Không có request tới host ngoài Vault |
-| HTTP 204 no body | Có thể `Mono.empty()` | Có thể `Mono.empty()` | Hợp đồng thao tác ghi xác định rõ |
-| Header/namespace | Cấu hình WebClient/Template | Builder `defaultNamespace`/request `namespace` | Chỉ đúng namespace, không lộ token |
-| Mất mạng/TLS lỗi | I/O từ WebClient | Connector/client mới | Preserve cause và dùng deadline |
-| Canary trước/ sau | Theo dõi p95, lỗi và session | Cùng bộ đo | Không tăng rate 403, không sinh token bất thường |
+| Successful KV v2 GET | `doWithSession(...uri...)` | `get().path(...).token(...).retrieve().body()` | Reads `data.data` without logging secrets |
+| KV v2 via engine API | `opsForKeyValue(...).get(...)` | Continues using engine API | Consistent business outcome |
+| Missing Vault token | Session manager fails | Raw client omits `token` | Auth/authorization error returned; no fallback dummy token |
+| Token renew or re-login | Reactive session manager | Token supplier for low-level client | Does not re-login per request |
+| 404 / 403 / 429 | WebClient/template response | `VaultClientResponseException`/handler | Classified by status/type, not message parsing |
+| Untrusted absolute URL | Raw callback risk | Fixed `path` rejects absolute URLs | No request ever leaves to non-Vault hosts |
+| HTTP 204 no body | May emit `Mono.empty()` | May emit `Mono.empty()` | Write-operation contract clearly defined |
+| Headers/namespaces | WebClient/Template config | Builder `defaultNamespace`/request `namespace` | Scoped to right namespace without token leaks |
+| Network drop/TLS failure | `WebClient` I/O error | New connector/client | Cause preserved and bounded by deadline |
+| Pre/post canary | Track p95, errors, and sessions | Same telemetry suite | No spike in 403 rate or abnormal token churn |
 
-Trong các test bảo mật, bắt request outgoing bằng fake Vault server/HTTP test transport và xác nhận **host, path, token header, namespace header** đúng. Tránh ghi toàn request vào log test nếu request có secret, JWT hoặc Vault token. Khi cần đối chiếu, chỉ log tên operation cố định và request ID giả.
+In security tests, capture outgoing requests via a fake Vault server or HTTP test transport and verify exact **host, path, token header, and namespace header**. Avoid dumping full requests into test logs when requests contain secrets, JWTs, or Vault tokens. When correlation is needed, log only fixed operation names and synthetic request IDs.
 
-## 11. Câu hỏi ôn tập
+## 11. Review Questions
 
-1. `ReactiveVaultClients` và `ReactiveVaultClient` khác nhau ở chữ ký, thời điểm xuất hiện và trách nhiệm như thế nào?
-2. Tại sao nói Spring Vault 4.1 giới thiệu client mới **không có nghĩa** `doWithSession` đã đổi callback `WebClient` thành `ReactiveVaultClient`?
-3. Phân biệt `ReactiveVaultClientCustomizer` với `doWithSession` và `exchangeToMono`; mỗi callback được gọi lúc nào?
-4. Khi nâng cấp từ 4.0 lên 4.1, vì sao `ReactiveVaultClient.get().path(...)` không compile trên bản cũ?
-5. Khi dùng `ReactiveVaultClient` trực tiếp, token đến từ đâu? `VaultTokenSupplier` khác với hardcode token như thế nào?
-6. Khi đọc KV v2, vì sao `ReactiveVaultOperations.opsForKeyValue(...).get("orders/config")` dễ bảo trì hơn gọi raw `GET secret/data/orders/config`?
-7. Khi thay `WebClient.syncBody(...)` bằng `bodyValue(...)`, bạn đang xử lý thay đổi của thư viện nào?
-8. Vì sao nên dùng `path(...)` với `VaultEndpoint` được cấu hình và vẫn phải cẩn trọng khi dùng `uri(URI)`?
-9. Một `Mono.empty()` sau HTTP 204 có phải luôn là lỗi không? Làm sao kiểm tra hợp đồng?
-10. Bạn sẽ dùng những test nào để bảo đảm migration không gây tăng login, lỗi policy, gửi token ra sai host hoặc rò rỉ secret?
+1. How do `ReactiveVaultClients` and `ReactiveVaultClient` differ in signature, release introduced, and responsibility?
+2. Why does the arrival of `ReactiveVaultClient` in Spring Vault 4.1 **not** mean `doWithSession` changed its `WebClient` callback to `ReactiveVaultClient`?
+3. Distinguish `ReactiveVaultClientCustomizer` from `doWithSession` and `exchangeToMono`; when is each invoked?
+4. When upgrading from 4.0 to 4.1, why will `ReactiveVaultClient.get().path(...)` fail to compile on the older release?
+5. When calling `ReactiveVaultClient` directly, where does the token come from, and how does `VaultTokenSupplier` differ from hardcoding a token?
+6. When reading KV v2, why is `ReactiveVaultOperations.opsForKeyValue(...).get("orders/config")` easier to maintain than raw `GET secret/data/orders/config`?
+7. When replacing `WebClient.syncBody(...)` with `bodyValue(...)`, which library's API change are you addressing?
+8. Why should you prefer `path(...)` with a configured `VaultEndpoint` and still exercise caution with `uri(URI)`?
+9. Is a `Mono.empty()` after HTTP 204 always an error? How do you verify the contract?
+10. What tests would you run to ensure a migration causes no login storms, policy failures, token leaks to wrong hosts, or secret exposure?
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Spring Vault 4.1 thêm `ReactiveVaultClient`, không thay thế tức thì `ReactiveVaultOperations`.** API mức cao tiếp tục phù hợp cho KV, Transit và các tác vụ secrets engine thông thường. Callback `doWithSession`/`doWithVault` vẫn dùng `WebClient` trong Javadoc 4.1; `ReactiveVaultClientCustomizer` mới nhận `ReactiveVaultClient.Builder` để cấu hình, còn `exchangeToMono`/`onStatus` xử lý một response.
+**Spring Vault 4.1 adds `ReactiveVaultClient`; it does not immediately replace `ReactiveVaultOperations`.** High-level APIs remain the best fit for KV, Transit, and standard secrets engine tasks. The `doWithSession`/`doWithVault` callbacks continue using `WebClient` in the 4.1 Javadoc; the new `ReactiveVaultClientCustomizer` receives `ReactiveVaultClient.Builder` for configuration, while `exchangeToMono`/`onStatus` handle individual responses.
 
-Khi nâng cấp, kiểm tra **đúng dependency version, đúng callback signature, token/session, path tương đối, namespace, TLS và error mapping**. Chuyển sang client fluent mới một cách có chủ đích, không tự động thay import. Đặt kiểm thử compile, integration, failure/security và canary làm điều kiện trước production để tránh một thay đổi API vô tình trở thành sự cố Vault auth hoặc lộ token.
+During upgrades, check **exact dependency versions, exact callback signatures, tokens/sessions, relative paths, namespaces, TLS, and error mapping**. Adopt the new fluent client intentionally rather than blindly swapping imports. Require compilation, integration, failure/security, and canary checks before production so an API upgrade never turns into a Vault auth outage or token leak.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Vault — Reactive Infrastructure và execution callbacks](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
+- [Spring Vault — Reactive Infrastructure and Execution Callbacks](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
-- [Spring Vault — ReactiveVaultClient API (4.1.x)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.html)
-- [Spring Vault — ReactiveVaultClient.ResponseSpec API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.ResponseSpec.html)
-- [Spring Vault — ReactiveVaultClientCustomizer API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClientCustomizer.html)
-- [Spring Vault — ReactiveVaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
-- [Spring Vault — ReactiveVaultTemplate constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultTemplate.html)
-- [Spring Vault — Dependencies và Spring Framework baseline](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
+- [Spring Vault — `ReactiveVaultClient` API (4.1.x)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.html)
+- [Spring Vault — `ReactiveVaultClient.ResponseSpec` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.ResponseSpec.html)
+- [Spring Vault — `ReactiveVaultClientCustomizer` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClientCustomizer.html)
+- [Spring Vault — `ReactiveVaultOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
+- [Spring Vault — `ReactiveVaultTemplate` Constructors](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultTemplate.html)
+- [Spring Vault — Dependencies and Spring Framework Baseline](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
 - [Spring Vault — Deprecated APIs](https://docs.spring.io/spring-vault/reference/api/java/deprecated-list.html)
-- [Spring Blog — Evolving Spring Vault: Introducing VaultClient (26/12/2025)](https://spring.io/blog/2025/12/26/evolving-spring-vault/)
-- [Spring Blog — Spring Vault 4.1 Generally Available (10/06/2026)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/)
+- [Spring Blog — Evolving Spring Vault: Introducing VaultClient (2025-12-26)](https://spring.io/blog/2025/12/26/evolving-spring-vault/)
+- [Spring Blog — Spring Vault 4.1 Generally Available (2026-06-10)](https://spring.io/blog/2026/06/10/spring-vault-4-1-available/)

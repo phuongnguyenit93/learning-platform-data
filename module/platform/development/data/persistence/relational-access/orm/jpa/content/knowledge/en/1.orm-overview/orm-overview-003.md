@@ -1,32 +1,32 @@
-# Phân biệt entity, đối tượng giá trị, DTO và bản ghi trong bảng
+# Distinguishing Entities, Value Objects, DTOs, and Table Rows
 
-Trong ứng dụng Java lưu dữ liệu bằng cơ sở dữ liệu quan hệ, cùng một thông tin có thể xuất hiện ở nhiều hình thức: **entity** đang được JPA quản lý, **đối tượng giá trị** nằm trong entity, **DTO** gửi cho API và **bản ghi (row)** được lưu trong bảng SQL. Bốn khái niệm này có thể chứa các trường trông giống nhau nhưng **khác nhau về danh tính, trách nhiệm, vòng đời và cách cập nhật**.
+In a Java application storing data in a relational database, the same information can appear in multiple forms: an **entity** managed by JPA, a **value object** inside an entity, a **DTO** sent over an API, and a **row** stored in an SQL table. These four concepts may contain similar-looking fields, yet they **differ in identity, responsibility, lifecycle, and update semantics**.
 
-Bài học đặt chúng trong ngữ cảnh ORM (Object–Relational Mapping) với Jakarta Persistence API (JPA). Mục tiêu là hiểu bản chất từng loại, nhận ra ranh giới giữa mô hình đối tượng và mô hình quan hệ, đồng thời chọn cách biểu diễn dữ liệu phù hợp khi thiết kế ứng dụng.
+This lesson places them in the context of ORM (Object–Relational Mapping) with the Jakarta Persistence API (JPA). The goal is to understand the nature of each type, recognize the boundary between the object model and the relational model, and choose the right data representation when designing applications.
 
-## 1. Bức tranh tổng thể: một khách hàng, bốn góc nhìn
+## 1. The Big Picture: One Customer, Four Perspectives
 
-Giả sử hệ thống lưu thông tin khách hàng:
+Suppose a system stores customer information:
 
-- Khách hàng có mã định danh `101`, tên `An`, địa chỉ `12 Nguyễn Trãi, Hà Nội, 100000`.
-- Một khách hàng vẫn là **cùng khách hàng đó** khi đổi tên hoặc chuyển nhà.
-- Địa chỉ có thể được mô tả bằng bộ ba `(đường, thành phố, mã bưu chính)`.
-- API danh sách khách hàng chỉ trả `id`, `name` và `city`.
-- Trong cơ sở dữ liệu, các cột này nằm trong một hoặc nhiều hàng của bảng.
+- A customer has identifier `101`, name `An`, and address `12 Nguyễn Trãi, Hà Nội, 100000`.
+- A customer remains **the same customer** when changing their name or moving house.
+- An address can be described by the triplet `(street, city, postalCode)`.
+- The customer list API returns only `id`, `name`, and `city`.
+- In the database, these columns reside in one or more table rows.
 
-Nhìn vào thông tin trên ta có:
+Looking at the information above, we have:
 
-| Khái niệm | Ví dụ | Câu hỏi cốt lõi |
+| Concept | Example | Core Question |
 |---|---|---|
-| **Entity** | `Customer` có `id = 101` | Đây là **khách hàng nào**, và trạng thái của khách hàng thay đổi thế nào? |
-| **Đối tượng giá trị** (*value object*) | `Address("12 Nguyễn Trãi", "Hà Nội", "100000")` | **Giá trị địa chỉ** là gì? |
-| **DTO** (*Data Transfer Object*) | `CustomerSummaryDto(101, "An", "Hà Nội")` | Bên nhận **cần trao đổi những dữ liệu nào**? |
-| **Bản ghi trong bảng** (*database row*) | Hàng `id=101` của bảng `customer` | Dữ liệu được **lưu dưới dạng cột và ràng buộc SQL** ra sao? |
+| **Entity** | `Customer` with `id = 101` | **Which customer** is this, and how does the customer's state change? |
+| **Value object** | `Address("12 Nguyễn Trãi", "Hà Nội", "100000")` | What is the **address value**? |
+| **DTO** (*Data Transfer Object*) | `CustomerSummaryDto(101, "An", "Hà Nội")` | **Which fields** does the recipient need to exchange? |
+| **Database row** | Row `id=101` of table `customer` | How is the data **stored as SQL columns and constraints**? |
 
-Một mô hình trực quan:
+A visual model:
 
 ```text
-                  ỨNG DỤNG JAVA
+                  JAVA APPLICATION
 
      Customer (entity, id=101)
          |
@@ -35,39 +35,39 @@ Một mô hình trực quan:
          +-- Address (value object)
                street, city, postalCode
          |
-         +-- JPA quản lý trạng thái và ánh xạ
+         +-- JPA manages state and mapping
                    |
                    v
-             CƠ SỞ DỮ LIỆU
-             bảng customer
+              DATABASE
+              customer table
              +-----+------+----------------+--------+-------------+
              | id  | name | street         | city   | postal_code |
              +-----+------+----------------+--------+-------------+
              | 101 | An   | 12 Nguyễn Trãi | Hà Nội | 100000      |
              +-----+------+----------------+--------+-------------+
 
-     API có thể đọc Customer và tạo:
+     API can read Customer and create:
      CustomerSummaryDto(101, "An", "Hà Nội")
 ```
 
-Sơ đồ thể hiện một cách ánh xạ phổ biến; không có quy tắc buộc mọi entity phải tương ứng đúng một hàng, hay mọi đối tượng giá trị phải nằm trong cùng bảng với entity.
+The diagram shows one common mapping; there is no rule forcing every entity to correspond to exactly one row, or every value object to reside in the same table as its owning entity.
 
-## 2. Entity: có danh tính và vòng đời
+## 2. Entity: Has Identity and Lifecycle
 
-### 2.1. Danh tính quan trọng hơn bộ thuộc tính
+### 2.1. Identity Matters More Than the Set of Attributes
 
-**Entity** là đối tượng được nhận diện bằng **danh tính** (*identity*), thường tiếp tục tồn tại qua nhiều lần thay đổi thuộc tính.
+An **entity** is an object identified by its **identity**, typically persisting across many attribute changes.
 
-Ví dụ, khách hàng `101` hôm nay tên `An`, ngày mai đổi thành `An Nguyễn`. Trạng thái đã đổi nhưng về mặt nghiệp vụ đó vẫn là một khách hàng. Ngược lại, hai khách hàng cùng tên, cùng địa chỉ vẫn là hai entity khác nhau nếu danh tính của họ khác nhau.
+For example, customer `101` is named `An` today and changes to `An Nguyễn` tomorrow. The state changed, yet from a business perspective it is still the same customer. Conversely, two customers with the same name and same address are still two distinct entities if their identities differ.
 
-Trong JPA, lớp được ánh xạ như một entity thường có:
+In JPA, a class mapped as an entity usually has:
 
-- `@Entity` để khai báo loại đối tượng có thể được persistence provider quản lý.
-- `@Id` hoặc `@EmbeddedId` để mô tả **khóa định danh trong ánh xạ JPA**.
-- `@Table`, `@Column`, `@ManyToOne`, `@OneToMany` và các annotation khác khi cần cấu hình ánh xạ sang mô hình quan hệ.
-- Constructor không tham số có mức truy cập `public` hoặc `protected` theo yêu cầu phổ biến của JPA; lớp entity chuẩn cũng không được khai báo `final`.
+- `@Entity` to declare the type of object that can be managed by a persistence provider.
+- `@Id` or `@EmbeddedId` to describe the **identifier key in the JPA mapping**.
+- `@Table`, `@Column`, `@ManyToOne`, `@OneToMany`, and other annotations when configuring mapping to the relational model.
+- A no-arg constructor with `public` or `protected` visibility as commonly required by JPA; a standard entity class also cannot be declared `final`.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -85,7 +85,7 @@ public class Customer {
 
     private String name;
 
-    protected Customer() { } // Cho JPA
+    protected Customer() { } // For JPA
 
     public Customer(String name) {
         this.name = name;
@@ -101,81 +101,81 @@ public class Customer {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
         this.name = newName;
     }
 }
 ```
 
-Ở đây, `id` dùng để định danh một bản thể `Customer` đã được lưu. Phương thức `rename` mô tả thay đổi trạng thái theo ngữ nghĩa nghiệp vụ; không nhất thiết phải cung cấp setter tùy ý cho mọi thuộc tính.
+Here, `id` identifies a persisted `Customer` instance. The `rename` method models a state change with business semantics; there is no need to expose arbitrary setters for every attribute.
 
-**Phân biệt ba dạng danh tính dễ bị nhầm lẫn:**
+**Distinguish three forms of identity that are easily confused:**
 
-1. **Danh tính nghiệp vụ:** quy tắc xác định một thực thể ngoài đời, như mã khách hàng do hệ thống cấp. Nó có thể trùng hoặc không trùng với khóa lưu trữ.
-2. **Định danh JPA:** thuộc tính được đánh dấu `@Id`/`@EmbeddedId`, dùng để nhận diện entity trong mô hình persistence.
-3. **Danh tính đối tượng Java:** so sánh tham chiếu bằng `==`, chỉ trả lời hai biến có trỏ đến cùng một instance trong bộ nhớ hay không.
+1. **Business identity:** the rule identifying a real-world entity, such as a system-issued customer code. It may or may not coincide with the storage key.
+2. **JPA identifier:** the attribute marked `@Id`/`@EmbeddedId`, used to identify the entity in the persistence model.
+3. **Java object identity:** reference comparison with `==`, which only answers whether two variables point to the same instance in memory.
 
-Trong một **persistence context**, JPA duy trì một instance được quản lý cho mỗi cặp loại entity và khóa định danh. Nhưng sau khi tách entity khỏi context, ở transaction khác hoặc sau khi tải lại, có thể có nhiều instance Java biểu diễn cùng một hàng dữ liệu. Vì vậy, `==` không phải phép kiểm tra chung để xác định hai entity có cùng định danh nghiệp vụ.
+Within a **persistence context**, JPA maintains a single managed instance per pair of entity type and identifier key. However, after detaching the entity from the context, in another transaction, or after reloading, multiple Java instances can represent the same data row. Hence, `==` is not a general check for whether two entities share the same business identity.
 
-### 2.2. Entity có trạng thái quản lý của JPA
+### 2.2. Entities Have JPA Management States
 
-Một entity có thể trải qua các trạng thái thông dụng:
+An entity can transition through common states:
 
-| Trạng thái | Ý nghĩa | Hệ quả cần nhớ |
+| State | Meaning | Consequence to Remember |
 |---|---|---|
-| **New / transient** | Đối tượng vừa được tạo bằng `new`, chưa được persistence context quản lý | Thay đổi của đối tượng chưa tự tạo lệnh SQL |
-| **Managed / persistent** | Entity đang được một persistence context quản lý | JPA có thể phát hiện thay đổi và đồng bộ qua *dirty checking* |
-| **Detached** | Entity từng được quản lý nhưng hiện không còn gắn với context đó | Sửa trực tiếp không tự động cập nhật cơ sở dữ liệu |
-| **Removed** | Entity được đánh dấu xóa trong context | Lệnh xóa được đồng bộ theo quy tắc flush/transaction |
+| **New / transient** | Object just created with `new`, not yet managed by a persistence context | Changes to the object do not automatically generate SQL statements |
+| **Managed / persistent** | Entity currently managed by a persistence context | JPA can detect changes and synchronize them via *dirty checking* |
+| **Detached** | Entity was once managed but is no longer attached to that context | Direct edits do not automatically update the database |
+| **Removed** | Entity marked for deletion in the context | Delete statement is synchronized per flush/transaction rules |
 
-Ví dụ trong một transaction:
+Example inside a transaction:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 101L);
 customer.rename("An Nguyễn");
 
-// customer đang managed: JPA có thể nhận biết name đã đổi.
-entityManager.flush(); // Đồng bộ thay đổi xuống DB trong transaction.
+// customer is managed: JPA can detect that name changed.
+entityManager.flush(); // Synchronize changes to DB inside the transaction.
 ```
 
-Không nhất thiết phải gọi `UPDATE` bằng tay mỗi khi chỉnh một entity managed. Tuy nhiên, **`flush()` không đồng nghĩa `commit()`**: SQL có thể đã được gửi đi, nhưng việc xác nhận transaction và khả năng nhìn thấy từ transaction khác còn phụ thuộc commit và mức cô lập.
+You do not necessarily have to call `UPDATE` manually every time you modify a managed entity. However, **`flush()` does not mean `commit()`**: SQL may have been sent, yet transaction confirmation and visibility to other transactions still depend on commit and isolation levels.
 
-Sau `entityManager.clear()` hoặc khi persistence context kết thúc, đối tượng có thể trở thành *detached*. Việc sửa một instance detached không tự động được lưu; `merge` có thể sao chép trạng thái của detached entity sang một instance managed và trả về instance managed đó.
+After `entityManager.clear()` or when the persistence context ends, the object can become *detached*. Modifying a detached instance is not automatically saved; `merge` can copy the state of a detached entity into a managed instance and return that managed instance.
 
-### 2.3. Entity có thể mang hành vi nghiệp vụ
+### 2.3. Entities Can Carry Business Behavior
 
-Entity không bắt buộc chỉ là một túi dữ liệu. Với bài toán có quy tắc, các thao tác như `cancelOrder()`, `changeShippingAddress()` hoặc `increaseQuantity()` có thể được đóng gói trong entity để bảo vệ tính hợp lệ của trạng thái.
+An entity does not have to be just a data bag. For domains with rules, operations such as `cancelOrder()`, `changeShippingAddress()`, or `increaseQuantity()` can be encapsulated inside the entity to protect state validity.
 
-Trong thiết kế theo Domain-Driven Design (DDD), *domain entity* là khái niệm nghiệp vụ được nhận diện theo danh tính. **JPA entity** là khái niệm của công nghệ lưu trữ. Một lớp có thể đồng thời đảm nhiệm cả hai vai trò, nhưng chúng không luôn là một: hệ thống phức tạp có thể dùng mô hình domain riêng và entity riêng cho tầng persistence.
+In Domain-Driven Design (DDD), a *domain entity* is a business concept identified by identity. A **JPA entity** is a persistence technology concept. One class can fulfill both roles, though they are not always one and the same: complex systems may separate the domain model from persistence-layer entities.
 
-## 3. Đối tượng giá trị: định nghĩa bằng thuộc tính, không bằng danh tính
+## 3. Value Object: Defined by Attributes, Not Identity
 
-### 3.1. Hai địa chỉ giống nhau có thể là cùng một giá trị
+### 3.1. Two Identical Addresses Can Be the Same Value
 
-**Value object** mô tả một khái niệm bằng **tập thuộc tính cấu thành giá trị**. Ví dụ:
+A **value object** describes a concept by the **set of attributes forming its value**. For example:
 
 ```text
 Address("12 Nguyễn Trãi", "Hà Nội", "100000")
 Address("12 Nguyễn Trãi", "Hà Nội", "100000")
-                        => cùng giá trị địa chỉ
+                        => same address value
 ```
 
-Ta thường không quan tâm “địa chỉ instance A có phải chính địa chỉ instance B hay không”; điều cần biết là chúng có cùng đường, thành phố và mã bưu chính hay không.
+We usually do not care "whether address instance A is the exact same instance as address instance B"; what matters is whether they have the same street, city, and postal code.
 
-Một value object tốt thường:
+A good value object typically:
 
-- Có **ngữ nghĩa nghiệp vụ rõ ràng**: `Money`, `Address`, `DateRange`, `EmailAddress`.
-- So sánh bằng **giá trị các thành phần**, không dựa vào ID do cơ sở dữ liệu cấp.
-- Được đối xử theo hướng **bất biến** (*immutable*): muốn đổi giá trị, tạo giá trị mới và thay thế giá trị cũ.
-- Kiểm tra các bất biến phù hợp, chẳng hạn khoảng ngày phải có `start <= end`.
-- Không có vòng đời độc lập chỉ vì nó là một phần của entity sở hữu.
+- Has **clear business semantics**: `Money`, `Address`, `DateRange`, `EmailAddress`.
+- Compares by **component values**, not by a database-assigned ID.
+- Is treated as **immutable**: to change a value, create a new value and replace the old one.
+- Enforces relevant invariants, such as a date range requiring `start <= end`.
+- Has no independent lifecycle simply because it is part of its owning entity.
 
-Không phải mọi lớp có vài thuộc tính hay mọi lớp bất biến đều tự động là value object. Điều quyết định là **vai trò và ngữ nghĩa trong miền nghiệp vụ**.
+Not every class with a few fields or every immutable class is automatically a value object. What decides it is its **role and semantics in the business domain**.
 
-### 3.2. Biểu diễn value object bằng `@Embeddable`
+### 3.2. Representing Value Objects with `@Embeddable`
 
-JPA cung cấp `@Embeddable` và `@Embedded` để ánh xạ một nhóm thuộc tính vào entity sở hữu. Ví dụ địa chỉ:
+JPA provides `@Embeddable` and `@Embedded` to map a group of attributes into an owning entity. Address example:
 
 ```java
 package com.example.domain;
@@ -195,7 +195,7 @@ public class Address {
     @Column(name = "postal_code", nullable = false)
     private String postalCode;
 
-    protected Address() { } // JPA cần khởi tạo đối tượng
+    protected Address() { } // JPA needs to instantiate the object
 
     public Address(String street, String city, String postalCode) {
         this.street = requireText(street, "street");
@@ -205,7 +205,7 @@ public class Address {
 
     private static String requireText(String text, String field) {
         if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException(field + " không được trống");
+            throw new IllegalArgumentException(field + " must not be blank");
         }
         return text;
     }
@@ -230,9 +230,9 @@ public class Address {
 }
 ```
 
-Lớp trên **bất biến ở mức API nghiệp vụ**: không công khai setter, mọi giá trị cần thiết được cung cấp qua constructor. Tuy vậy, để hỗ trợ ánh xạ JPA theo cách phổ biến và dễ mang sang nhiều provider, các trường không khai báo `final`, có constructor không tham số và JPA có thể nạp giá trị qua cơ chế persistence. Nếu muốn sử dụng Java `record` hoặc lớp thực sự bất biến làm embeddable, phải kiểm tra phiên bản Jakarta Persistence và khả năng của provider cụ thể.
+The class above is **immutable at the business API level**: it exposes no setters, and all required values are passed through the constructor. However, to support JPA mapping portably across providers, fields are not declared `final`, a no-arg constructor is provided, and JPA can populate values via its persistence mechanism. If you want to use a Java `record` or a strictly immutable class as an embeddable, check the Jakarta Persistence version and the capabilities of your specific provider.
 
-Một entity có thể chứa value object này:
+An entity can contain this value object:
 
 ```java
 package com.example.domain;
@@ -271,58 +271,58 @@ public class Customer {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.name = newName;
     }
 
     public void moveTo(Address newAddress) {
         if (newAddress == null) {
-            throw new IllegalArgumentException("Phải có địa chỉ");
+            throw new IllegalArgumentException("Address is required");
         }
-        this.address = newAddress; // Thay thế bằng giá trị mới
+        this.address = newAddress; // Replace with a new value
     }
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 101L);
 Address newAddress = new Address("5 Lê Lợi", "Đà Nẵng", "550000");
 customer.moveTo(newAddress);
 
-// JPA ghi nhận thay đổi trên entity Customer đang managed.
-// Address không phải một entity được persist độc lập trong ví dụ này.
+// JPA records the change on the managed Customer entity.
+// Address is not an independently persisted entity in this example.
 ```
 
-Ở cách ánh xạ mặc định vừa nêu, các trường của `Address` thường trở thành các cột `street`, `city`, `postal_code` trong bảng `customer`. Không có bảng `address` riêng chỉ vì ta đã tạo lớp `Address`.
+In the default mapping just shown, the fields of `Address` become the `street`, `city`, and `postal_code` columns in the `customer` table. There is no separate `address` table just because we created an `Address` class.
 
-### 3.3. Value object khác entity ở đâu?
+### 3.3. Where Do Value Objects Differ from Entities?
 
-Xem hai trường hợp:
+Consider two cases:
 
-- **Địa chỉ giao hàng** của một đơn hàng: giá trị có thể được chụp lại tại thời điểm đặt hàng và thay thế nếu người dùng đổi địa chỉ. Cách thiết kế value object thường phù hợp.
-- **Kho hàng** có mã kho, nhân viên, tồn kho và vòng đời riêng: ngay cả khi hai kho cùng nằm trên một địa chỉ, chúng vẫn là hai đối tượng khác nhau. Kho hàng nên là entity.
+- **Shipping address** of an order: the value can be captured at order placement time and replaced if the user changes address. A value object design is usually suitable.
+- **Warehouse** with a warehouse code, staff, inventory, and its own lifecycle: even if two warehouses sit at the same street address, they are still two distinct objects. A warehouse should be an entity.
 
-Cùng một dữ liệu “tên đường, thành phố” có thể thuộc value object hoặc entity tùy yêu cầu. **Có bảng riêng không đủ để kết luận đó là entity nghiệp vụ**; ngược lại, có thể có entity ánh xạ qua nhiều bảng.
+The same data—"street name, city"—can belong to a value object or an entity depending on requirements. **Having a separate table is not enough to conclude it is a business entity**; conversely, an entity can map across multiple tables.
 
-Ngoài `@Embeddable`, giá trị đơn giản có thể được ánh xạ qua `@Convert`/`AttributeConverter` (ví dụ `EmailAddress` ↔ một cột chuỗi). Một tập hợp value object có thể được ánh xạ qua `@ElementCollection`, khi đó JPA thường dùng bảng collection riêng. Cách lưu khác nhau không làm mất ý nghĩa “được nhận diện bằng giá trị”.
+Besides `@Embeddable`, simple values can be mapped via `@Convert`/`AttributeConverter` (e.g., `EmailAddress` ↔ a string column). A collection of value objects can be mapped via `@ElementCollection`, in which case JPA typically uses a separate collection table. Different storage layouts do not remove the meaning of being "identified by value".
 
-## 4. DTO: dữ liệu được thiết kế cho một ranh giới giao tiếp
+## 4. DTO: Data Designed for a Communication Boundary
 
-### 4.1. DTO nhằm chuyển dữ liệu
+### 4.1. DTOs Exist to Transfer Data
 
-**DTO (Data Transfer Object)** là kiểu dữ liệu dùng để chuyển thông tin giữa các tầng, tiến trình hoặc hệ thống, ví dụ:
+A **DTO (Data Transfer Object)** is a data type used to transfer information across layers, processes, or systems, for example:
 
-- Controller trả dữ liệu JSON cho trình duyệt.
-- Service nhận dữ liệu đã được phân tích từ request.
-- Hai dịch vụ trao đổi message.
-- Tầng truy vấn trả một phép chiếu (*projection*) chỉ gồm các trường cần hiển thị.
+- A controller returning JSON data to a browser.
+- A service receiving parsed data from a request.
+- Two services exchanging messages.
+- A query layer returning a *projection* containing only the fields needed for display.
 
-DTO không nhất thiết phản ánh toàn bộ cấu trúc entity hay cấu trúc bảng. Nó được quyết định bởi **hợp đồng giao tiếp** (*contract*) của nơi gửi và nơi nhận.
+A DTO does not have to reflect the full structure of an entity or table. It is dictated by the **communication contract** between sender and receiver.
 
-Ví dụ, trang danh sách khách hàng chỉ cần mã, tên và thành phố:
+For example, a customer list page only needs ID, name, and city:
 
 ```java
 package com.example.api;
@@ -334,15 +334,15 @@ public record CustomerSummaryDto(
 ) { }
 ```
 
-`CustomerSummaryDto` ở đây là một Java `record`, nhưng **Java record không phải là “bản ghi SQL”**. Đây là cú pháp Java tạo một kiểu mang dữ liệu, có constructor, accessor, `equals`, `hashCode` và `toString` theo các thành phần khai báo. Tên `record` trong Java và “row/record” trong quan hệ SQL chỉ trùng từ vựng; chúng là hai khái niệm khác nhau.
+`CustomerSummaryDto` here is a Java `record`, yet **a Java record is not an "SQL record/row"**. It is Java syntax for creating a data-carrier type with a constructor, accessors, `equals`, `hashCode`, and `toString` based on the declared components. The name `record` in Java and "row/record" in relational SQL are merely homonyms; they are two different concepts.
 
-DTO có thể dùng `record`, lớp thường, hoặc kiểu khác phù hợp thư viện truyền dữ liệu. **DTO là một vai trò kiến trúc, không phải annotation JPA.**
+A DTO can use a `record`, a regular class, or another type suitable for the serialization/transport library. **DTO is an architectural role, not a JPA annotation.**
 
-### 4.2. Lấy DTO từ entity hoặc truy vấn trực tiếp
+### 4.2. Building DTOs from Entities or Direct Queries
 
-Có hai cách phổ biến để xây `CustomerSummaryDto`.
+There are two common ways to construct `CustomerSummaryDto`.
 
-**Cách 1: ánh xạ từ entity đã tải.**
+**Approach 1: mapping from a loaded entity.**
 
 ```java
 Customer customer = entityManager.find(Customer.class, 101L);
@@ -354,9 +354,9 @@ CustomerSummaryDto dto = new CustomerSummaryDto(
 );
 ```
 
-Ưu điểm là dễ hiểu, có thể dùng logic của entity. Nhược điểm là nếu màn hình chỉ cần ba trường mà tải cả graph lớn, việc lấy entity có thể tốn truy vấn hoặc bộ nhớ không cần thiết.
+The advantage is simplicity and the ability to reuse entity logic. The drawback is that if a screen only needs three fields and loads a large graph, fetching the entity may waste queries or memory unnecessarily.
 
-**Cách 2: JPQL constructor projection, tạo DTO trực tiếp từ kết quả truy vấn.**
+**Approach 2: JPQL constructor projection, creating DTOs directly from query results.**
 
 ```java
 var result = entityManager.createQuery(
@@ -373,13 +373,13 @@ var result = entityManager.createQuery(
 .getResultList();
 ```
 
-Trong truy vấn này, JPA tạo `CustomerSummaryDto` theo constructor khớp tham số. Danh sách trả về **không gồm các entity `Customer` managed** chỉ vì nguồn dữ liệu đến từ bảng của entity.
+In this query, JPA instantiates `CustomerSummaryDto` via the matching constructor. The returned list **does not contain managed `Customer` entities** simply because the data originates from the entity's table.
 
-Lưu ý: `CustomerSummaryDto` cần tên lớp đầy đủ trong JPQL constructor expression và constructor phù hợp với kiểu dữ liệu được chọn. Khi dùng truy vấn native SQL, cách ánh xạ sang DTO phụ thuộc API hoặc cấu hình mapping khác; không tự động giống JPQL constructor projection.
+Note: `CustomerSummaryDto` requires its fully qualified class name in a JPQL constructor expression and a constructor matching the selected data types. When using native SQL queries, mapping to a DTO depends on a different API or mapping configuration; it does not automatically behave like a JPQL constructor projection.
 
-### 4.3. DTO đầu vào và DTO đầu ra có thể khác nhau
+### 4.3. Input DTOs and Output DTOs Can Differ
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateCustomerRequest(
@@ -398,9 +398,9 @@ public record CustomerDetailResponse(
 ) { }
 ```
 
-Request tạo mới không chứa ID do máy chủ tự cấp; response chứa ID được công bố cho client. Một endpoint quản trị có thể trả thêm dữ liệu mà endpoint công khai không trả. Việc có các DTO phù hợp từng use case giúp kiểm soát dữ liệu được tiếp nhận/công bố và tránh buộc client phụ thuộc chặt vào cấu trúc persistence.
+A creation request does not contain the server-generated ID; the response includes the ID exposed to the client. An admin endpoint may return extra fields that a public endpoint does not. Having DTOs tailored to each use case helps control accepted/exposed data and avoids coupling clients tightly to the persistence structure.
 
-Khi tạo mới, service chuyển DTO sang entity và value object:
+When creating a record, the service translates the DTO into an entity and value object:
 
 ```java
 public CustomerDetailResponse create(
@@ -413,8 +413,8 @@ public CustomerDetailResponse create(
     Customer customer = new Customer(request.name(), address);
     entityManager.persist(customer);
 
-    // Giả định phương thức chạy trong transaction thích hợp;
-    // thời điểm có ID phụ thuộc chiến lược sinh khóa/provider.
+    // Assumes the method runs within an appropriate transaction;
+    // when the ID becomes available depends on the key generation strategy/provider.
     return new CustomerDetailResponse(
         customer.getId(),
         customer.getName(),
@@ -425,27 +425,27 @@ public CustomerDetailResponse create(
 }
 ```
 
-Đây là minh họa cách chuyển đổi; trong ứng dụng thực tế thường đặt logic transaction ở service và kiểm tra dữ liệu đầu vào tại ranh giới API. Với chiến lược sinh khóa hoặc provider khác, có thể cần flush trước khi chắc chắn ID đã sẵn sàng.
+This illustrates the conversion; in real applications, transaction boundaries are typically placed at the service layer and input validation is performed at the API boundary. With different key generation strategies or providers, a flush may be needed before the ID is guaranteed to be available.
 
-### 4.4. Vì sao không trả thẳng JPA entity qua API?
+### 4.4. Why Not Return JPA Entities Directly from an API?
 
-Việc trả entity trực tiếp đôi khi vẫn chạy được trong ví dụ nhỏ, nhưng có những rủi ro thiết kế cụ thể:
+Returning entities directly may still work in small examples, but it carries concrete design risks:
 
-- **Lộ dữ liệu ngoài hợp đồng:** entity có thể chứa các trường nội bộ mà client không được phép xem.
-- **Quan hệ hai chiều và vòng lặp serialization:** `Customer -> orders -> customer` có thể tạo vòng tham chiếu.
-- **Lazy loading:** serializer đụng vào quan hệ chưa tải khi persistence context đã đóng có thể gây lỗi; nếu context còn mở lại có thể phát sinh các truy vấn ngoài dự tính.
-- **Ràng buộc API vào persistence:** đổi tên cột ánh xạ, thay quan hệ hoặc tách entity có thể vô tình làm thay đổi JSON.
-- **Nhận dữ liệu quá mức:** bind trực tiếp request vào entity có thể khiến các thuộc tính nội bộ bị thay đổi nếu không kiểm soát.
+- **Exposing data outside the contract:** entities may hold internal fields clients must not see.
+- **Bidirectional relationships and serialization loops:** `Customer -> orders -> customer` can create circular references.
+- **Lazy loading:** a serializer touching an unloaded relationship after the persistence context closes can fail; if the context stays open, it may trigger unintended queries.
+- **Coupling the API to persistence:** renaming a mapped column, changing a relationship, or splitting an entity can accidentally alter JSON output.
+- **Over-posting / mass assignment:** binding a request directly to an entity can allow internal attributes to be modified without control.
 
-DTO tạo ra một ranh giới rõ ràng. Dù DTO có `id`, nó **không trở thành entity**: JPA không dirty-check đối tượng DTO và không tự lưu thay đổi của DTO vào bảng.
+DTOs establish a clear boundary. Even if a DTO has an `id`, it **does not become an entity**: JPA does not dirty-check a DTO object and does not automatically save changes made to a DTO back to a table.
 
-## 5. Bản ghi trong bảng: biểu diễn quan hệ ở tầng lưu trữ
+## 5. Table Row: Relational Representation at the Storage Layer
 
-### 5.1. Row là một bộ giá trị cột
+### 5.1. A Row Is a Tuple of Column Values
 
-Trong cơ sở dữ liệu quan hệ, bảng gồm các cột và các hàng. Một **row** là một bộ giá trị tương ứng với lược đồ bảng; nó không có phương thức Java, constructor Java hay trạng thái `managed/detached` của JPA.
+In a relational database, a table consists of columns and rows. A **row** is a tuple of values conforming to the table schema; it has no Java methods, Java constructors, or JPA `managed/detached` state.
 
-Với ánh xạ `Customer` + `Address` ở trên, một lược đồ minh họa có thể là:
+With the `Customer` + `Address` mapping above, an illustrative schema is:
 
 ```sql
 CREATE TABLE customer (
@@ -457,25 +457,25 @@ CREATE TABLE customer (
 );
 ```
 
-Ví dụ dữ liệu:
+Sample data:
 
 | id | name | street | city | postal_code |
 |---:|---|---|---|---|
 | 101 | An | 12 Nguyễn Trãi | Hà Nội | 100000 |
 | 102 | Bình | 8 Trần Phú | Huế | 530000 |
 
-DDL được đơn giản hóa để làm rõ cấu trúc; cú pháp tạo ID tự động khác nhau giữa PostgreSQL, Oracle, MySQL và các hệ quản trị khác. Khi sử dụng `@GeneratedValue(strategy = IDENTITY)`, cần cấu hình cột sinh giá trị theo hệ quản trị/provider phù hợp.
+The DDL is simplified for structural clarity; auto-generated ID syntax differs across PostgreSQL, Oracle, MySQL, and other DBMSs. When using `@GeneratedValue(strategy = IDENTITY)`, configure the generated column appropriately for the DBMS/provider.
 
-Trong bảng này:
+In this table:
 
-- Cột `id` là khóa chính (*primary key*) của bảng `customer`.
-- Bộ ba cột `street`, `city`, `postal_code` diễn tả value object `Address` được nhúng trong `Customer`.
-- JPA đọc giá trị các cột để dựng lại entity và embedded object.
-- Truy vấn SQL có thể chỉ chọn một số cột, ghép nhiều bảng hoặc tính toán trường phát sinh; kết quả truy vấn không bắt buộc tương ứng với nguyên một entity.
+- Column `id` is the primary key of the `customer` table.
+- The three columns `street`, `city`, and `postal_code` represent the `Address` value object embedded inside `Customer`.
+- JPA reads column values to reconstruct the entity and embedded object.
+- SQL queries can select a subset of columns, join multiple tables, or compute derived fields; a query result does not have to correspond to a whole entity.
 
-### 5.2. Một entity không luôn bằng một hàng
+### 5.2. One Entity Does Not Always Equal One Row
 
-Ví dụ một entity `Order` có nhiều `OrderLine`:
+For example, an `Order` entity with multiple `OrderLine` items:
 
 ```text
 Java:
@@ -491,20 +491,20 @@ order_line
   id=2, order_id=500, product="Bút",  quantity=3
 ```
 
-`Order` được thể hiện bởi một hàng ở bảng `orders`, còn collection của nó được liên kết tới nhiều hàng `order_line`. Với `@SecondaryTable`, một entity có thể lấy thuộc tính từ nhiều bảng. Với `@ElementCollection`, một tập value object có thể có bảng riêng. Với chiến lược kế thừa entity, dữ liệu cũng có thể phân bố ở một hoặc nhiều bảng tùy mapping.
+`Order` is represented by one row in the `orders` table, while its collection links to multiple rows in `order_line`. With `@SecondaryTable`, one entity can draw attributes from multiple tables. With `@ElementCollection`, a collection of value objects can have its own table. With entity inheritance strategies, data can also be distributed across one or more tables depending on the mapping.
 
-**Không nên suy luận “mỗi object Java tương ứng một row SQL”**. ORM làm nhiệm vụ ánh xạ giữa hai mô hình có quy tắc khác nhau, trong đó quan hệ đối tượng, collection, kế thừa và identity phải được diễn giải thành cột, khóa và quan hệ giữa bảng.
+**Do not assume "every Java object corresponds to one SQL row".** ORM translates between two models with different rules, where object relationships, collections, inheritance, and identity must be expressed as columns, keys, and inter-table relationships.
 
-### 5.3. Row thay đổi khi nào?
+### 5.3. When Does a Row Change?
 
-Giả sử có entity managed:
+Suppose we have a managed entity:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 101L);
 customer.rename("An Nguyễn");
 ```
 
-Trong bộ nhớ, thuộc tính `name` đã đổi. JPA thường phát hiện thay đổi ở giai đoạn *flush* và phát SQL tương đương:
+In memory, the `name` attribute has changed. JPA typically detects the change during *flush* and issues an equivalent SQL statement:
 
 ```sql
 UPDATE customer
@@ -512,35 +512,35 @@ SET name = 'An Nguyễn'
 WHERE id = 101;
 ```
 
-SQL ở đây chỉ là diễn giải ý nghĩa; provider có thể cập nhật nhiều cột, batch lệnh hoặc dùng câu SQL khác tùy cấu hình. Nếu transaction rollback, việc đồng bộ đó không trở thành thay đổi đã commit. Ngược lại, một câu SQL thực thi ngoài persistence context có thể sửa row mà các entity đã được tải trong context **chưa tự biết**; khi đó cần quan tâm đến làm mới trạng thái, cache và tính nhất quán.
+The SQL here is merely an illustration of intent; the provider may update multiple columns, batch statements, or emit different SQL depending on configuration. If the transaction rolls back, that synchronization does not become a committed change. Conversely, an SQL statement executed outside the persistence context can modify a row without entities already loaded in the context **automatically knowing about it**; in that case you need to consider state refreshing, caching, and consistency.
 
-### 5.4. Row không mang toàn bộ ý nghĩa của entity
+### 5.4. A Row Does Not Carry the Full Semantics of an Entity
 
-Database bảo vệ dữ liệu bằng primary key, foreign key, unique constraint, `NOT NULL`, check constraint và transaction. Entity có thể thêm các hành vi nghiệp vụ và bất biến mà một row riêng lẻ không biểu đạt hết.
+The database protects data via primary keys, foreign keys, unique constraints, `NOT NULL`, check constraints, and transactions. An entity can add business behaviors and invariants that a single standalone row cannot fully express.
 
-Ví dụ, điều kiện “đơn hàng đã giao thì không được hủy” có thể là một phương thức `cancel()` trong mô hình domain, đồng thời cần chiến lược transaction và ràng buộc lưu trữ phù hợp để tránh vi phạm khi nhiều thao tác đồng thời. Chỉ nhìn vào một hàng `orders` không thể suy ra mọi quy tắc vận hành của ứng dụng.
+For example, the rule "a shipped order cannot be cancelled" can be a `cancel()` method in the domain model, while also requiring an appropriate transaction strategy and storage constraints to avoid violations under concurrency. Looking solely at an `orders` row cannot reveal all operational rules of the application.
 
-## 6. So sánh theo những tiêu chí quyết định
+## 6. Comparison by Decision Criteria
 
-| Tiêu chí | Entity | Value object | DTO | Row trong bảng |
+| Criterion | Entity | Value Object | DTO | Table Row |
 |---|---|---|---|---|
-| **Mục đích** | Mô hình hóa đối tượng có danh tính và trạng thái | Mô hình hóa một giá trị có ý nghĩa | Chuyển dữ liệu qua ranh giới | Lưu một bộ giá trị theo lược đồ quan hệ |
-| **Danh tính** | Có danh tính ổn định theo miền nghiệp vụ/ánh xạ | Không cần danh tính riêng; nhận diện qua giá trị | Không có danh tính JPA, dù có trường `id` | Xác định bằng khóa/thuộc tính trong mô hình quan hệ |
-| **So sánh** | Theo chính sách identity thích hợp | Thường theo các thành phần giá trị | Theo nhu cầu contract; Java `record` so sánh thành phần | So sánh giá trị cột theo SQL/quy tắc khóa |
-| **Thay đổi** | Giữ identity, đổi trạng thái | Thường thay cả giá trị bằng instance mới | Tạo bản chuyển dữ liệu khác hoặc cập nhật dữ liệu DTO | `INSERT`, `UPDATE`, `DELETE` trong transaction |
-| **JPA quản lý vòng đời** | Có: managed, detached, removed… | Là một phần mapping của chủ sở hữu khi nhúng | Không, nếu chỉ là DTO | Không; do DBMS quản lý |
-| **Ánh xạ** | `@Entity`, `@Id`, quan hệ… | `@Embeddable`, `@Convert`, `@ElementCollection`… | Có thể ánh xạ thủ công hoặc projection | Lược đồ bảng, cột, khóa, constraint |
-| **Ví dụ** | `Customer`, `Order` | `Address`, `Money` | `CustomerSummaryDto` | Một hàng trong `customer` |
+| **Purpose** | Models an object with identity and state | Models a meaningful value | Transfers data across a boundary | Stores a tuple of values per relational schema |
+| **Identity** | Has stable identity per domain/mapping | No separate identity needed; identified by value | No JPA identity, even if it has an `id` field | Identified by keys/attributes in the relational model |
+| **Comparison** | According to an appropriate identity policy | Typically by component values | Per contract needs; Java `record` compares components | Column value comparison per SQL/key rules |
+| **Mutation** | Keeps identity, changes state | Usually replaces the whole value with a new instance | Creates another transfer object or updates DTO data | `INSERT`, `UPDATE`, `DELETE` in a transaction |
+| **JPA lifecycle management** | Yes: managed, detached, removed… | Part of owner's mapping when embedded | No, if purely a DTO | No; managed by the DBMS |
+| **Mapping** | `@Entity`, `@Id`, associations… | `@Embeddable`, `@Convert`, `@ElementCollection`… | Manual mapping or projection | Table schema, columns, keys, constraints |
+| **Example** | `Customer`, `Order` | `Address`, `Money` | `CustomerSummaryDto` | A row in `customer` |
 
-Một câu hỏi thực dụng để lựa chọn:
+A practical question for choosing:
 
-> **Nếu mọi thuộc tính thay đổi, đối tượng có vẫn là “chính nó” không?** Nếu có, nhiều khả năng cần một entity. Nếu thay đổi thuộc tính nghĩa là có một giá trị khác, cân nhắc value object. Nếu chỉ cần mang dữ liệu đi qua ranh giới, dùng DTO. Nếu đang nói đến dữ liệu hiện diện ở các cột vật lý của database, đó là row.
+> **If all attributes change, is the object still "itself"?** If yes, you likely need an entity. If changing an attribute means having a different value, consider a value object. If you only need to carry data across a boundary, use a DTO. If you are referring to data residing in physical database columns, that is a row.
 
-Đây là tiêu chí tư duy, không phải thuật toán tự động: yêu cầu nghiệp vụ và chiến lược lưu trữ mới quyết định thiết kế cuối cùng.
+This is a heuristic for thinking, not an automatic algorithm: business requirements and storage strategy ultimately determine the final design.
 
-## 7. Đi xuyên suốt một yêu cầu: từ request đến database rồi trở về DTO
+## 7. Tracing a Request End-to-End: From Request to Database and Back to DTO
 
-Giả sử client gọi API tạo khách hàng. Luồng xử lý có thể là:
+Suppose a client calls an API to create a customer. The flow might look like:
 
 ```text
 HTTP POST /customers
@@ -552,170 +552,170 @@ HTTP POST /customers
 }
         |
         v
-CreateCustomerRequest        <-- DTO đầu vào
+CreateCustomerRequest        <-- Input DTO
         |
-        | kiểm tra dữ liệu, tạo giá trị nghiệp vụ
+        | validate input, construct domain values
         v
 Address                      <-- Value object
         |
         | new Customer(name, address)
         v
-Customer                     <-- Entity chưa managed
+Customer                     <-- Unmanaged entity
         |
-        | entityManager.persist(...) trong transaction
+        | entityManager.persist(...) inside transaction
         v
-Customer được quản lý        <-- Persistence context
+Managed Customer             <-- Persistence context
         |
         | flush / SQL INSERT / commit
         v
-row trong bảng customer      <-- Database
+row in customer table        <-- Database
         |
-        | truy vấn/ánh xạ kết quả
+        | query/map result
         v
-CustomerDetailResponse       <-- DTO đầu ra
+CustomerDetailResponse       <-- Output DTO
         |
         v
 HTTP response JSON
 ```
 
-Các điểm cần quan sát:
+Key observations:
 
-1. **Request DTO không được lưu nguyên xi:** service giải thích dữ liệu đầu vào theo quy tắc nghiệp vụ, tạo `Address` và `Customer`.
-2. **Address không có ID riêng:** nó góp các giá trị vào trạng thái của khách hàng.
-3. **Customer có ID và được JPA quản lý:** việc lưu liên quan đến persistence context và transaction.
-4. **Row là kết quả lưu trữ:** database lưu những cột và ràng buộc mà mapping quy định.
-5. **Response DTO là hợp đồng đầu ra:** có thể khác request DTO, entity và danh sách cột thực tế.
+1. **The request DTO is not saved as-is:** the service interprets input per business rules and creates `Address` and `Customer`.
+2. **Address has no separate ID:** it contributes values to the customer's state.
+3. **Customer has an ID and is managed by JPA:** saving involves the persistence context and transaction.
+4. **The row is the storage outcome:** the database stores the columns and constraints specified by the mapping.
+5. **The response DTO is the output contract:** it can differ from the request DTO, the entity, and the physical column list.
 
-Khi khách hàng chuyển nhà, luồng có thể ngắn hơn:
+When a customer moves house, the flow can be shorter:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 101L);
 customer.moveTo(new Address("5 Lê Lợi", "Đà Nẵng", "550000"));
-// Khi flush/commit phù hợp: các cột địa chỉ được đồng bộ.
+// On appropriate flush/commit: address columns are synchronized.
 ```
 
-Trong ví dụ này, khách hàng vẫn giữ `id = 101`; `Address` cũ bị thay bằng giá trị mới; row tương ứng được cập nhật theo transaction. Nếu trước đó một DTO đã được gửi tới client, **DTO cũ không tự cập nhật** khi entity hay row thay đổi: client cần dữ liệu mới theo giao thức ứng dụng.
+In this example, the customer keeps `id = 101`; the old `Address` is replaced by the new value; the corresponding row is updated according to the transaction. If a DTO was previously sent to a client, **the old DTO does not update itself** when the entity or row changes: the client must fetch fresh data per the application protocol.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Confusions
 
-### 8.1. “Có `id` thì chắc chắn là entity”
+### 8.1. "If it has an `id`, it must be an entity"
 
-Không đúng. `CustomerSummaryDto` có `id` vì client cần biết khách hàng nào, nhưng nó không được JPA quản lý. Ngược lại, nhiều value object cũng có thể chứa chuỗi mã tham chiếu như `currencyCode` mà không có danh tính độc lập. Vai trò mới là điểm phân biệt.
+Incorrect. `CustomerSummaryDto` has an `id` because the client needs to know which customer it refers to, yet it is not managed by JPA. Conversely, many value objects can also contain reference code strings such as `currencyCode` without having an independent identity. Role is what distinguishes them.
 
-### 8.2. “`@Embeddable` là entity con”
+### 8.2. "`@Embeddable` is a child entity"
 
-Không chính xác. Một đối tượng `@Embeddable` không tự có định danh JPA và vòng đời entity riêng. Nó đóng góp các thuộc tính vào chủ thể chứa nó. Nếu cần lưu độc lập, truy cập độc lập, phân quyền hoặc lịch sử riêng thì phải xem xét mô hình entity.
+Inaccurate. An `@Embeddable` object has no JPA identifier or independent entity lifecycle of its own. It contributes attributes to the owning entity that holds it. If it needs independent persistence, independent querying, separate access control, or separate history, consider an entity model.
 
-### 8.3. “Mỗi bảng ứng với một entity; mỗi dòng là một object”
+### 8.3. "Every table corresponds to one entity; every row is one object"
 
-Không bắt buộc. Một entity có thể trải trên nhiều bảng; collection có thể sinh nhiều row; bảng trung gian chỉ mô tả một quan hệ; native query có thể trả row không ánh xạ vào entity nào. Mối quan hệ giữa mô hình object và relational là **mapping**, không phải tương ứng một-một tuyệt đối.
+Not mandatory. One entity can span multiple tables; a collection can produce multiple rows; a join table merely describes an association; native queries can return rows not mapped to any entity. The relationship between the object and relational models is a **mapping**, not a strict one-to-one correspondence.
 
-### 8.4. “Sửa DTO là database tự cập nhật”
+### 8.4. "Modifying a DTO automatically updates the database"
 
-Không. DTO không tham gia *dirty checking*. Muốn đổi dữ liệu, service phải tìm hoặc tạo entity thích hợp, áp dụng thay đổi theo quy tắc nghiệp vụ và đồng bộ trong transaction.
+No. DTOs do not participate in *dirty checking*. To change data, the service must find or create the appropriate entity, apply changes per business rules, and synchronize within a transaction.
 
 ```java
-CustomerSummaryDto dto = new CustomerSummaryDto(101L, "Tên mới", "Huế");
-// Chỉ tạo một đối tượng dữ liệu mới; không có lệnh UPDATE nào.
+CustomerSummaryDto dto = new CustomerSummaryDto(101L, "New Name", "Huế");
+// Only creates a new data object; no UPDATE statement is issued.
 ```
 
-### 8.5. “Entity chỉ cần so sánh tất cả trường bằng `equals`”
+### 8.5. "An entity just needs `equals` comparing all fields"
 
-Điều này dễ gây lỗi. Khác value object, entity có identity tồn tại qua thay đổi thuộc tính. Dùng toàn bộ trường mutable hoặc collection trong `equals`/`hashCode` có thể khiến kết quả đổi khi entity bị sửa, gây lỗi với `HashSet`/`HashMap`, chạm lazy loading hoặc đi vào vòng lặp quan hệ hai chiều.
+This is error-prone. Unlike a value object, an entity has an identity that persists across attribute changes. Using all mutable fields or collections in `equals`/`hashCode` can cause results to change when the entity is edited, break `HashSet`/`HashMap`, trigger lazy loading, or enter infinite loops in bidirectional relationships.
 
-Việc hiện thực equality cho entity cần xem xét ID sinh tự động (có thể `null` trước `persist`), khóa nghiệp vụ ổn định, proxy của Hibernate/JPA provider và thời điểm entity detached. Không sao chép máy móc cách `equals` của value object sang entity. Cũng cần thận trọng với annotation sinh tự động `equals`, `hashCode`, `toString` trên mọi trường của entity, ví dụ một số cách dùng Lombok `@Data`.
+Implementing equality for entities requires considering auto-generated IDs (which can be `null` before `persist`), stable business keys, Hibernate/JPA provider proxies, and detached states. Do not mechanically copy value object `equals` logic onto entities. Also be cautious with annotations that auto-generate `equals`, `hashCode`, and `toString` across all entity fields, such as certain uses of Lombok `@Data`.
 
-### 8.6. “Value object luôn không thể thay đổi về mặt kỹ thuật”
+### 8.6. "Value objects are always technically immutable"
 
-**Bất biến** là lựa chọn thiết kế thường được khuyến khích để tránh thay đổi khó kiểm soát, nhưng có những giới hạn ánh xạ trong JPA. Một `@Embeddable` có thể phải có constructor mặc định và trường không `final`; ORM có quyền gán trường khi hydrate dữ liệu. Vì vậy nên phân biệt **bất biến theo giao diện và hành vi nghiệp vụ** với bất biến tuyệt đối của ngôn ngữ Java.
+**Immutability** is a commonly recommended design choice to avoid uncontrolled mutations, yet JPA mapping has constraints. An `@Embeddable` may require a default constructor and non-`final` fields; the ORM is allowed to assign fields when hydrating data. Therefore, distinguish **immutability at the API and business-behavior level** from strict language-level immutability in Java.
 
-Nếu value object được dùng làm khóa trong `HashMap` hoặc nằm trong `HashSet`, tránh thay đổi các thành phần được đưa vào `equals/hashCode`. Thực hành thay cả value object bằng đối tượng mới thường an toàn, rõ nghĩa hơn.
+If a value object is used as a key in a `HashMap` or placed in a `HashSet`, avoid mutating the components included in `equals/hashCode`. The practice of replacing the entire value object with a new instance is usually safer and clearer.
 
-### 8.7. “Java `record` nghĩa là SQL row”
+### 8.7. "A Java `record` means an SQL row"
 
-Không. Một Java `record` như `CustomerSummaryDto` là một kiểu dữ liệu của Java; SQL row là bộ dữ liệu trong bảng hay tập kết quả. Java record phù hợp với nhiều DTO bất biến, nhưng không tự động có annotation `@Entity`, transaction hay identity của JPA.
+No. A Java `record` such as `CustomerSummaryDto` is a Java data type; an SQL row is a tuple of data in a table or result set. Java records fit many immutable DTOs well, but they do not automatically carry `@Entity`, transactions, or JPA identity.
 
-### 8.8. “`flush` nghĩa là dữ liệu đã lưu vĩnh viễn”
+### 8.8. "`flush` means the data is permanently saved"
 
-Không. `flush` đồng bộ thay đổi của persistence context thành thao tác với database trong transaction; **commit** mới xác nhận transaction. Rollback có thể hủy thao tác đã flush. Ngoài ra, trong nhiều cấu hình JPA có thể flush tự động trước truy vấn hoặc khi commit.
+No. `flush` synchronizes persistence context changes into database operations within the transaction; **commit** is what confirms the transaction. A rollback can cancel flushed operations. Additionally, in many JPA configurations, flushing can occur automatically before queries or at commit.
 
-## 9. Chọn mô hình trong một số tình huống
+## 9. Choosing a Model in Practical Scenarios
 
-| Bài toán | Lựa chọn thường phù hợp | Lý do |
+| Problem | Usually Suitable Choice | Reason |
 |---|---|---|
-| Khách hàng đổi tên nhưng vẫn giữ lịch sử đơn hàng | `Customer` là entity | Cần danh tính ổn định và trạng thái thay đổi |
-| Giá tiền gồm số lượng và đơn vị tiền tệ | `Money` là value object | Phép so sánh và phép toán dựa trên giá trị |
-| Địa chỉ giao hàng được chụp lúc đặt hàng | `ShippingAddress` là value object của `Order` | Giá trị gắn với đơn hàng, có thể thay bằng bản khác |
-| Địa điểm giao nhận dùng chung, có mã, lịch làm việc riêng | `PickupLocation` là entity | Có danh tính và vòng đời độc lập |
-| Trả danh sách khách hàng chỉ gồm tên và thành phố | `CustomerListItemDto` | Contract tối giản cho giao diện |
-| Gửi yêu cầu thay đổi địa chỉ từ client | `ChangeAddressRequest` DTO | Biểu diễn dữ liệu đầu vào; service phải xác thực và áp dụng |
-| Lưu khóa ngoại `customer_id` trong `orders` | Cột SQL, quan hệ giữa bảng | Cấu trúc lưu trữ và tính toàn vẹn tham chiếu |
-| Đọc số đơn hàng theo mỗi khách hàng từ truy vấn `GROUP BY` | DTO/projection từ kết quả truy vấn | Đây là dữ liệu tổng hợp, không nhất thiết là entity |
+| Customer changes name while keeping order history | `Customer` is an entity | Needs stable identity and mutable state |
+| Monetary price with amount and currency | `Money` is a value object | Comparisons and arithmetic are value-based |
+| Shipping address captured at order placement | `ShippingAddress` is a value object of `Order` | Value tied to the order, replaceable by another copy |
+| Shared pickup location with code and schedule | `PickupLocation` is an entity | Has independent identity and lifecycle |
+| Return customer list with only name and city | `CustomerListItemDto` | Minimal contract for the UI |
+| Client sends an address change request | `ChangeAddressRequest` DTO | Represents input data; service must validate and apply |
+| Store foreign key `customer_id` in `orders` | SQL column, inter-table relationship | Storage structure and referential integrity |
+| Read order counts per customer from a `GROUP BY` query | DTO/projection from query result | Aggregated data, not necessarily an entity |
 
-Một số value object cần bảng riêng vì là collection; một số DTO có hàng chục trường vì hợp đồng xuất báo cáo. Do đó, quyết định **entity / value object / DTO** dựa trên vai trò của đối tượng, còn quyết định **bảng / cột / quan hệ** dựa trên mô hình lưu trữ và yêu cầu truy vấn.
+Some value objects need a separate table because they are collections; some DTOs have dozens of fields due to reporting export contracts. Thus, deciding **entity / value object / DTO** is based on the object's role, whereas deciding **table / column / relationship** is based on the storage model and query requirements.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check Your Understanding
 
-**Tình huống 1.** Hai khách hàng cùng tên, cùng địa chỉ nhưng có mã khách hàng khác nhau. Chúng là một hay hai entity?
+**Scenario 1.** Two customers have the same name and same address, but different customer IDs. Are they one entity or two?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Là **hai entity** nếu mã khách hàng là định danh được chọn. Trùng các thuộc tính hiển thị không làm hai entity có cùng identity.
+They are **two entities** if the customer ID is the chosen identifier. Matching display attributes does not give two entities the same identity.
 
 </details>
 
-**Tình huống 2.** Hai đối tượng `Address` được tạo riêng nhưng có cùng `street`, `city`, `postalCode`. Chúng có thể được coi là bằng nhau không?
+**Scenario 2.** Two `Address` objects are created separately with the same `street`, `city`, and `postalCode`. Can they be considered equal?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Có. Theo ngữ nghĩa value object, chúng có cùng giá trị; `equals/hashCode` nên dựa vào các thành phần giá trị tương ứng.
+Yes. Under value object semantics, they represent the same value; `equals/hashCode` should be based on the corresponding value components.
 
 </details>
 
-**Tình huống 3.** API trả `CustomerSummaryDto(101, "An", "Hà Nội")`. Sau đó bạn đổi `name` trong DTO. Database có tự cập nhật không?
+**Scenario 3.** An API returns `CustomerSummaryDto(101, "An", "Hà Nội")`. Afterward, you change `name` in the DTO. Does the database update automatically?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. DTO không managed bởi JPA. Service cần áp dụng thay đổi trên entity thích hợp trong transaction và để JPA đồng bộ.
+No. DTOs are not managed by JPA. The service must apply the change to the appropriate entity inside a transaction and let JPA synchronize it.
 
 </details>
 
-**Tình huống 4.** `Customer` có `@Embedded Address`. Vậy bắt buộc phải có bảng `address`?
+**Scenario 4.** `Customer` has `@Embedded Address`. Does that require an `address` table to exist?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Mapping embedded thông thường trải thuộc tính của `Address` thành các cột của bảng entity chủ. `@ElementCollection` và các mapping khác có thể dùng thêm bảng.
+No. Standard embedded mapping flattens the attributes of `Address` into columns of the owning entity's table. `@ElementCollection` and other mappings may use an additional table.
 
 </details>
 
-**Tình huống 5.** Một entity `Order` có 15 dòng hàng. Trong cơ sở dữ liệu có nhất thiết chỉ một row chứa mọi dữ liệu của `Order`?
+**Scenario 5.** An `Order` entity has 15 order lines. In the database, must all data of `Order` reside in a single row?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. `Order` có thể được ánh xạ vào một bảng, còn các dòng hàng nằm ở bảng quan hệ liên kết, hoặc có chiến lược mapping khác.
+No. `Order` can be mapped to one table while the order lines live in a related table, or another mapping strategy can be used.
 
 </details>
 
-**Tình huống 6.** Đã gọi `flush()` sau khi sửa entity. Người dùng khác có chắc chắn thấy dữ liệu mới chưa?
+**Scenario 6.** You called `flush()` after modifying an entity. Are other users guaranteed to see the new data yet?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Chưa chắc. Transaction có thể chưa commit; khả năng nhìn thấy còn phụ thuộc transaction isolation. Rollback sẽ hủy thay đổi.
+Not necessarily. The transaction may not have committed yet; visibility also depends on transaction isolation. A rollback will discard the changes.
 
 </details>
 
-## 11. Ghi nhớ khi thiết kế với JPA
+## 11. Takeaways When Designing with JPA
 
-- Dùng **entity** khi đối tượng cần danh tính và vòng đời riêng. Với JPA, quan sát cả ID, persistence context và transaction.
-- Dùng **value object** khi ý nghĩa nằm ở các thành phần giá trị. Khuyến khích kiểm tra bất biến và thay thế giá trị khi sửa; `@Embeddable` là một cách ánh xạ thông dụng.
-- Dùng **DTO** để định nghĩa dữ liệu trao đổi theo use case. DTO có thể là Java `record`, nhưng không vì thế mà thành entity hay SQL row.
-- Hiểu **row** là biểu diễn của dữ liệu trong mô hình quan hệ. Database lưu cột, khóa, constraint và thực thi SQL; ORM chịu trách nhiệm chuyển đổi giữa hai mô hình.
-- Không đồng nhất **object trong bộ nhớ**, **entity managed**, **dữ liệu gửi qua API** và **hàng đã commit**. Chúng có thể biểu diễn cùng thông tin ở các thời điểm khác nhau nhưng không có cùng hành vi.
+- Use an **entity** when an object needs its own identity and lifecycle. With JPA, pay attention to IDs, persistence contexts, and transactions.
+- Use a **value object** when meaning lies in its component values. Enforcing invariants and replacing the value on change are recommended; `@Embeddable` is a common mapping approach.
+- Use a **DTO** to define data exchanged per use case. A DTO can be a Java `record`, which does not make it an entity or an SQL row.
+- Understand a **row** as the data representation in the relational model. The database stores columns, keys, and constraints and executes SQL; ORM is responsible for converting between the two models.
+- Do not equate an **in-memory object**, a **managed entity**, **data sent over an API**, and a **committed row**. They can represent the same information at different points in time without sharing the same behavior.
 
-Khi gặp một lớp Java mới trong dự án persistence, hãy hỏi lần lượt: **Nó có danh tính nghiệp vụ không? Nó biểu diễn một giá trị hay một đối tượng có vòng đời? Nó có mục đích truyền dữ liệu? Nó được JPA quản lý theo mapping nào? Những cột và bảng nào thực sự lưu thông tin đó?** Trả lời được các câu hỏi này sẽ tránh phần lớn nhầm lẫn giữa entity, value object, DTO và bản ghi trong bảng.
+When encountering a new Java class in a persistence project, ask in order: **Does it have a business identity? Does it represent a value or an object with a lifecycle? Is its purpose data transfer? How is it managed by JPA mapping? Which columns and tables actually store that information?** Answering these questions prevents most confusion among entities, value objects, DTOs, and table rows.

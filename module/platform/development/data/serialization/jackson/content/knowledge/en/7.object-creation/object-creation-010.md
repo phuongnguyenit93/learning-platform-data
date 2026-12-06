@@ -1,45 +1,45 @@
-# Bảo toàn bất biến nghiệp vụ khi tạo đối tượng từ dữ liệu ngoài
+# Preserving Business Invariants When Creating Objects from External Data
 
-JSON nhận từ HTTP request, message queue, file hoặc hệ thống đối tác là dữ liệu bên ngoài. Dữ liệu đó có thể thiếu field, chứa `null`, sai kiểu, sai định dạng hoặc hợp lệ về cú pháp nhưng vi phạm quy tắc nghiệp vụ. Jackson có thể chuyển JSON thành object Java, nhưng việc deserialize thành công không chứng minh object đó hợp lệ để đưa vào nghiệp vụ.
+JSON received from HTTP requests, message queues, files, or partner systems is external data. Such data can omit fields, contain `null`, have wrong types, use invalid formats, or be syntactically valid yet violate business rules. Jackson can turn JSON into Java objects, but successful deserialization does not prove an object is valid to enter business logic.
 
-Khi dùng Jackson để tạo đối tượng, cần bảo đảm các **bất biến nghiệp vụ** luôn được giữ đúng. Bất biến là điều kiện phải đúng trong suốt vòng đời của một object, chẳng hạn số tiền phải dương, tài khoản nguồn và đích phải khác nhau, mã tiền tệ phải hợp lệ hoặc trạng thái đơn hàng chỉ được chuyển theo những bước cho phép.
+When using Jackson to create objects, you must ensure **business invariants** are always preserved. An invariant is a condition that must hold true throughout an object's lifecycle—such as an amount being positive, source and destination accounts being different, a currency code being valid, or an order status transitioning only through allowed steps.
 
-Một thiết kế an toàn thường có các bước:
+A safe design typically follows these steps:
 
 ```text
-Dữ liệu ngoài (JSON)
+External data (JSON)
        |
        v
 Jackson parse + deserialize
        |
        v
-Input DTO (dữ liệu tiếp nhận)
+Input DTO (incoming data)
        |
        v
-Kiểm tra field, kiểu dữ liệu, validation
+Check fields, types, validation
        |
        v
-Factory / constructor của domain
+Domain factory / constructor
        |
        v
-Đối tượng nghiệp vụ đã thỏa bất biến
+Domain object satisfying invariants
 ```
 
-Jackson chịu trách nhiệm chuyển đổi cấu trúc và kiểu dữ liệu. Lớp nghiệp vụ chịu trách nhiệm bảo vệ trạng thái hợp lệ. Hai trách nhiệm này liên quan chặt chẽ nhưng không nên bị nhầm lẫn.
+Jackson is responsible for structural and type conversion. Domain classes are responsible for protecting valid state. These two responsibilities are closely related, yet should never be conflated.
 
-## 1. Bất biến nghiệp vụ là gì?
+## 1. What Is a Business Invariant?
 
-Giả sử hệ thống có nghiệp vụ chuyển tiền. Một giao dịch chuyển tiền có thể cần bảo đảm:
+Suppose a system implements money transfers. A transfer transaction might need to guarantee:
 
-- Tài khoản nguồn và tài khoản nhận phải tồn tại dưới dạng mã hợp lệ.
-- Tài khoản nguồn không được trùng tài khoản nhận.
-- Số tiền phải lớn hơn 0.
-- Đơn vị tiền tệ phải thuộc danh sách hệ thống hỗ trợ.
-- Một giao dịch đã được tạo không được thay đổi số tiền hoặc tài khoản tùy ý.
+- Source and destination accounts must exist as valid identifiers.
+- Source account must not equal destination account.
+- Amount must be greater than 0.
+- Currency unit must belong to the system's supported list.
+- Once created, a transaction's amount or accounts cannot be modified arbitrarily.
 
-Đây là các điều kiện của domain. Nếu một object `Transfer` đã được tạo, code phía sau phải có quyền tin rằng những điều kiện này luôn đúng.
+These are domain conditions. Once a `Transfer` object exists, downstream code should be able to trust that these conditions always hold.
 
-Ví dụ, một object như sau là nguy hiểm:
+For example, an object like the following is dangerous:
 
 ```java
 public class Transfer {
@@ -49,7 +49,7 @@ public class Transfer {
 }
 ```
 
-Mọi đoạn code đều có thể gán lại field sau khi object được tạo:
+Any code can reassign fields after the object is created:
 
 ```java
 Transfer transfer = new Transfer();
@@ -57,27 +57,27 @@ transfer.amount = new BigDecimal("100");
 transfer.amount = new BigDecimal("-500");
 ```
 
-Nếu object được lưu vào database hoặc gửi tới service khác sau lần gán thứ hai, nghiệp vụ có thể nhận một trạng thái không hợp lệ. Chỉ kiểm tra dữ liệu ở controller hoặc ngay sau deserialize không đủ, vì một đoạn code nội bộ khác cũng có thể tạo hoặc sửa object theo cách sai.
+If the object is saved to a database or sent to another service after the second assignment, business logic can receive an invalid state. Validating data only in a controller or right after deserialization is insufficient, because internal code elsewhere could still construct or mutate the object incorrectly.
 
-## 2. Phân biệt lỗi JSON, lỗi dữ liệu và lỗi nghiệp vụ
+## 2. Distinguishing JSON Errors, Data Errors, and Business Errors
 
-Một request có thể thất bại ở nhiều tầng khác nhau:
+A request can fail at multiple layers:
 
-| Tầng | Ví dụ lỗi | Thành phần thường xử lý |
+| Layer | Example Error | Typical Handler |
 |---|---|---|
-| Cú pháp JSON | Thiếu dấu `}`, dấu nháy không hợp lệ | Jackson parser |
-| Ánh xạ kiểu | Chuỗi không chuyển được thành `BigDecimal`, cấu trúc object không khớp kiểu đích | Jackson deserializer |
-| Dữ liệu đầu vào | Thiếu mã tài khoản, chuỗi rỗng, số tiền null | Input validation |
-| Bất biến domain | Tài khoản nguồn trùng tài khoản nhận, số tiền không dương | Constructor hoặc domain factory |
-| Quy tắc phụ thuộc trạng thái hệ thống | Tài khoản không tồn tại, không đủ số dư, giao dịch bị từ chối theo trạng thái hiện tại | Domain service / application service / database |
+| JSON syntax | Missing `}`, invalid quotes | Jackson parser |
+| Type mapping | String cannot convert to `BigDecimal`, object shape mismatches target type | Jackson deserializer |
+| Input data | Missing account ID, empty string, null amount | Input validation |
+| Domain invariant | Source account equals destination account, non-positive amount | Constructor or domain factory |
+| Rules depending on system state | Account does not exist, insufficient balance, transaction rejected by current state | Domain service / application service / database |
 
-Không phải mọi quy tắc đều có thể kiểm tra trong constructor. Ví dụ, việc tài khoản có đủ số dư hay không phụ thuộc dữ liệu đang thay đổi trong hệ thống và thường cần transaction hoặc domain service. Tuy nhiên, những điều kiện nội tại của object vẫn phải được constructor/factory bảo vệ.
+Not every rule can be checked inside a constructor. For example, whether an account has sufficient balance depends on changing system data and typically requires a transaction or domain service. Nevertheless, intrinsic object invariants must still be enforced by the constructor or factory.
 
-## 3. Tách Input DTO khỏi domain object
+## 3. Separating Input DTOs from Domain Objects
 
-Một cách phổ biến là deserialize JSON vào một DTO dành riêng cho đầu vào. DTO phản ánh cấu trúc giao tiếp bên ngoài; domain object phản ánh trạng thái nghiệp vụ mà hệ thống cho phép.
+A common pattern is deserializing JSON into a dedicated input DTO. The DTO reflects the external communication contract; the domain object reflects the valid business state permitted by the system.
 
-Ví dụ request JSON:
+Example request JSON:
 
 ```json
 {
@@ -88,7 +88,7 @@ Ví dụ request JSON:
 }
 ```
 
-DTO dùng cho Jackson:
+DTO for Jackson:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -126,24 +126,24 @@ public class CreateTransferRequest {
 }
 ```
 
-Đọc JSON:
+Reading JSON:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 CreateTransferRequest request = mapper.readValue(json, CreateTransferRequest.class);
 ```
 
-Ở bước này, Jackson chỉ tạo `CreateTransferRequest`. Việc tạo DTO thành công chưa có nghĩa đã tạo được một giao dịch hợp lệ. Các field vẫn có thể null hoặc chứa giá trị không đáp ứng quy tắc nghiệp vụ.
+At this step, Jackson only creates `CreateTransferRequest`. Successfully creating the DTO does not mean a valid transfer has been created. Fields can still be null or contain values that violate business rules.
 
-DTO có thể linh hoạt theo hợp đồng API, ví dụ nhận tên field cũ bằng `@JsonAlias`, hỗ trợ field tùy chọn hoặc có cấu trúc lồng nhau. Không cần buộc domain object phải mang toàn bộ sự phức tạp tương thích của API bên ngoài.
+DTOs can adapt flexibly to the API contract—for example accepting legacy field names via `@JsonAlias`, supporting optional fields, or using nested structures. There is no need to burden domain objects with external API compatibility complexity.
 
-## 4. Kiểm tra dữ liệu đầu vào trước khi gọi domain factory
+## 4. Validating Input Data Before Calling the Domain Factory
 
-Validation kiểm tra những điều kiện của request trước khi chuyển nó thành đối tượng nghiệp vụ. Có thể dùng Jakarta Bean Validation hoặc kiểm tra tường minh tùy ứng dụng.
+Validation verifies request conditions before converting the request into a business object. Depending on the application, you can use Jakarta Bean Validation or explicit checks.
 
-### 4.1. Validation bằng Jakarta Bean Validation
+### 4.1. Validation with Jakarta Bean Validation
 
-Ví dụ DTO có annotation:
+Example annotated DTO:
 
 ```java
 import jakarta.validation.constraints.DecimalMin;
@@ -168,11 +168,11 @@ public class CreateTransferRequest {
     @Pattern(regexp = "[A-Z]{3}")
     private String currency;
 
-    // constructor, getters và setters
+    // constructor, getters, and setters
 }
 ```
 
-Các annotation mô tả ràng buộc dữ liệu. Chúng không tự chạy chỉ vì Jackson deserialize object. Ứng dụng phải gọi Validator, hoặc dùng tích hợp validation của framework tại đúng điểm tiếp nhận request.
+Annotations describe data constraints. They do not run automatically just because Jackson deserializes the object. The application must invoke a Validator or rely on framework validation integration at the request entry point.
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -193,11 +193,11 @@ try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
 }
 ```
 
-Đoạn minh họa trên lược bỏ việc chuyển từng violation thành lỗi API cụ thể. Ứng dụng thực tế nên trả lỗi có field/path và thông điệp phù hợp, đồng thời không đưa dữ liệu nhạy cảm vào log. Cần có implementation của Jakarta Validation, chẳng hạn Hibernate Validator, trên classpath.
+This snippet omits translating individual violations into specific API errors. Real applications should return errors with field/path and clear messages while avoiding logging sensitive data. A Jakarta Validation implementation, such as Hibernate Validator, is required on the classpath.
 
-### 4.2. Kiểm tra tường minh khi không dùng Bean Validation
+### 4.2. Explicit Validation Without Bean Validation
 
-Với một ứng dụng nhỏ hoặc quy tắc đơn giản, có thể tạo phương thức chuyển DTO thành domain object và kiểm tra đầu vào tại đó:
+For small applications or simple rules, you can write a method converting the DTO to a domain object and validate inputs there:
 
 ```java
 public Transfer toDomain() {
@@ -220,13 +220,13 @@ public Transfer toDomain() {
 }
 ```
 
-Kiểm tra ở DTO giúp đưa ra lỗi đầu vào dễ hiểu. Tuy vậy, `Transfer.create()` vẫn phải kiểm tra lại những bất biến cốt lõi. Domain object không nên phụ thuộc vào giả định rằng mọi caller đều đã chạy qua đúng DTO validator.
+Checking in the DTO provides user-friendly input errors. Even so, `Transfer.create()` must still enforce core invariants. Domain objects must never rely on the assumption that every caller went through the exact DTO validator.
 
-## 5. Bảo vệ bất biến trong constructor hoặc factory của domain
+## 5. Protecting Invariants in Domain Constructors or Factories
 
-Domain object nên hạn chế trạng thái có thể thay đổi tùy tiện. Một constructor hoặc factory là điểm kiểm soát tập trung để bảo đảm mọi instance được tạo ra đều hợp lệ.
+Domain objects should restrict arbitrary state mutations. A constructor or factory acts as a centralized checkpoint ensuring every instantiated object is valid.
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -297,13 +297,13 @@ public final class Transfer {
 }
 ```
 
-Constructor là private để caller không thể bỏ qua factory. Các field là `private final`, không có setter; sau khi tạo, object không thể bị sửa sang trạng thái âm tiền hoặc trùng tài khoản qua setter công khai.
+The constructor is private so callers cannot bypass the factory. Fields are `private final` with no setters; once created, the object cannot be mutated into a negative amount or identical accounts through public setters.
 
-`Currency.getInstance()` còn kiểm tra mã tiền tệ theo danh sách currency mà JDK hỗ trợ. Nếu domain chỉ cho phép một tập con như VND, USD và EUR, cần kiểm tra thêm danh sách được nghiệp vụ cho phép; mã hợp lệ theo JDK chưa chắc hợp lệ với sản phẩm.
+`Currency.getInstance()` also validates the currency code against JDK-supported currencies. If the domain only permits a subset such as VND, USD, and EUR, check the business-approved list as well; a JDK-valid code is not necessarily valid for the product.
 
-### 5.1. Chuyển DTO thành domain object
+### 5.1. Converting DTOs into Domain Objects
 
-Service điều phối hai bước:
+A service coordinates the two steps:
 
 ```java
 public Transfer createTransfer(CreateTransferRequest request) {
@@ -318,11 +318,11 @@ public Transfer createTransfer(CreateTransferRequest request) {
 }
 ```
 
-Ngay cả khi có một batch job, message consumer hoặc unit test gọi `Transfer.create()` trực tiếp, bất biến vẫn được bảo vệ. Đây là lợi ích quan trọng của việc đặt quy tắc trong domain object.
+Even when a batch job, message consumer, or unit test invokes `Transfer.create()` directly, invariants remain protected. That is a major advantage of enforcing rules inside the domain object.
 
-## 6. Khi nào nên để Jackson gọi constructor trực tiếp?
+## 6. When Should Jackson Invoke a Constructor Directly?
 
-Không phải lúc nào cũng cần DTO trung gian. Với một kiểu dữ liệu nhỏ, bất biến và có cấu trúc JSON trùng khớp với cấu trúc domain, có thể cho Jackson gọi constructor được đánh dấu `@JsonCreator`.
+An intermediate DTO is not always necessary. For small, immutable data types whose JSON structure matches the domain structure directly, you can let Jackson call a constructor annotated with `@JsonCreator`.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -359,19 +359,19 @@ JSON:
 }
 ```
 
-Deserialize:
+Deserialization:
 
 ```java
 PositiveAmount amount = mapper.readValue(json, PositiveAmount.class);
 ```
 
-Jackson đọc property `value`, chuyển nó thành `BigDecimal` rồi truyền vào constructor. Constructor kiểm tra điều kiện trước khi gán field. Nếu JSON chứa `null` hoặc số âm, quá trình tạo object thất bại; Jackson thường bọc lỗi phát sinh từ creator trong một exception mapping/instantiation để bổ sung ngữ cảnh đường dẫn JSON.
+Jackson reads the `value` property, converts it to `BigDecimal`, and passes it to the constructor. The constructor checks conditions before assigning the field. If JSON contains `null` or a negative number, object creation fails; Jackson typically wraps creator exceptions in a mapping/instantiation exception that includes JSON path context.
 
-`@JsonProperty(required = true)` hữu ích cho creator property nhưng không nên xem nó là cơ chế validation đầy đủ cho mọi trường hợp. Constructor vẫn cần kiểm tra null và giá trị. Đặc biệt, phải phân biệt field bị thiếu với field có giá trị null nếu hợp đồng cần hai cách xử lý khác nhau.
+`@JsonProperty(required = true)` is useful for creator properties, but should not be treated as complete validation for every case. The constructor still needs to check null and value bounds. In particular, distinguish missing fields from null fields when the contract requires different handling.
 
-### 6.1. `@JsonCreator` với nhiều tham số
+### 6.1. `@JsonCreator` with Multiple Parameters
 
-Với constructor nhiều tham số, khai báo tên JSON tường minh giúp Jackson ánh xạ đúng:
+For multi-parameter constructors, explicit JSON names help Jackson map accurately:
 
 ```java
 public final class Coordinate {
@@ -402,19 +402,19 @@ public final class Coordinate {
 }
 ```
 
-Đây là ví dụ phù hợp cho value object nhỏ: constructor có thể tự kiểm tra toàn bộ bất biến chỉ từ tham số. Với aggregate lớn cần truy vấn repository, kiểm tra quyền hoặc phối hợp nhiều dịch vụ, không nên đưa các phụ thuộc đó vào constructor để Jackson gọi. Hãy deserialize DTO rồi dùng application/domain service tạo aggregate.
+This suits small value objects: the constructor can verify all invariants purely from its arguments. For large aggregates needing repository queries, permission checks, or coordination across services, do not inject those dependencies into a constructor invoked by Jackson. Deserialize a DTO and use an application or domain service to build the aggregate.
 
-## 7. Thiếu field, `null`, giá trị mặc định và primitive
+## 7. Missing Fields, `null`, Default Values, and Primitives
 
-Một trong những nguyên nhân làm bất biến bị phá vỡ là không phân biệt được các trạng thái đầu vào.
+One common cause of broken invariants is failing to distinguish input states.
 
-Với JSON sau:
+Both JSON:
 
 ```json
 {}
 ```
 
-và JSON:
+and JSON:
 
 ```json
 {
@@ -422,9 +422,9 @@ và JSON:
 }
 ```
 
-đều có thể dẫn tới giá trị Java null hoặc giá trị mặc định tùy kiểu đích và cấu hình. Với primitive, field bị thiếu thường giữ giá trị mặc định như `0` hoặc `false`; điều này có thể khiến ứng dụng nhầm dữ liệu không được gửi thành giá trị hợp lệ.
+can produce Java null or default values depending on target types and settings. For primitives, a missing field usually keeps a default like `0` or `false`; this can trick the application into treating omitted data as a valid value.
 
-Nếu cần phân biệt field không có, field null và field có giá trị 0, dùng kiểu wrapper như `Integer`, `Long`, `Boolean` hoặc `BigDecimal` trong DTO:
+To distinguish omitted fields, null fields, and fields equal to 0, use wrapper types like `Integer`, `Long`, `Boolean`, or `BigDecimal` in DTOs:
 
 ```java
 public class CreateItemRequest {
@@ -440,20 +440,20 @@ public class CreateItemRequest {
 }
 ```
 
-Sau deserialize:
+After deserialization:
 
-| JSON | Giá trị DTO thường nhận được |
+| JSON | Typical DTO Value Received |
 |---|---|
 | `{}` | `quantity == null` |
 | `{"quantity": null}` | `quantity == null` |
 | `{"quantity": 0}` | `quantity == 0` |
 | `{"quantity": 5}` | `quantity == 5` |
 
-Nếu cần phân biệt cả trường hợp thiếu và null, một field wrapper đơn giản chưa đủ vì cả hai cùng thành null. Có thể dùng DTO có setter theo dõi sự hiện diện, custom deserializer, `JsonNode` hoặc một kiểu biểu diễn ba trạng thái. Chỉ thêm độ phức tạp này khi hợp đồng thực sự quy định hành vi khác nhau giữa missing và explicit null.
+If you also need to distinguish missing from explicit null, a simple wrapper field is not enough because both become null. You can use a DTO with presence-tracking setters, a custom deserializer, `JsonNode`, or a three-state representation. Only add this complexity when the contract genuinely defines different behavior for missing vs. explicit null.
 
-### 7.1. Các feature giúp từ chối dữ liệu thiếu/null
+### 7.1. Features to Reject Missing/Null Data
 
-Jackson 2.x cung cấp các feature để siết chặt việc tạo object qua creator:
+Jackson 2.x offers features to tighten creator-based object instantiation:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -465,15 +465,15 @@ ObjectMapper mapper = new ObjectMapper()
         .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
 ```
 
-- `FAIL_ON_MISSING_CREATOR_PROPERTIES`: từ chối creator property không xuất hiện trong JSON.
-- `FAIL_ON_NULL_CREATOR_PROPERTIES`: từ chối creator property có giá trị null.
-- `FAIL_ON_NULL_FOR_PRIMITIVES`: từ chối null được gán cho primitive thay vì âm thầm dùng giá trị mặc định.
+- `FAIL_ON_MISSING_CREATOR_PROPERTIES`: rejects creator properties omitted from JSON.
+- `FAIL_ON_NULL_CREATOR_PROPERTIES`: rejects creator properties with null values.
+- `FAIL_ON_NULL_FOR_PRIMITIVES`: rejects null assigned to primitives instead of silently substituting defaults.
 
-Đây là các chính sách có phạm vi ảnh hưởng trên mapper. Bật chúng toàn cục có thể làm một số payload cũ hoặc field tùy chọn không còn deserialize được. Cần đánh giá hợp đồng API trước khi áp dụng. Với chính sách chỉ dành cho một endpoint, cân nhắc mapper/reader riêng hoặc validation DTO.
+These policies affect the mapper globally. Enabling them globally may break legacy payloads or optional fields. Evaluate the API contract before applying them. For policies targeting a single endpoint, consider a separate mapper/reader or DTO validation.
 
-## 8. Không để setter công khai phá bất biến
+## 8. Do Not Let Public Setters Break Invariants
 
-Một object có constructor kiểm tra nhưng vẫn mở setter có thể bị đưa về trạng thái sai sau khi được tạo:
+An object with a validating constructor that still exposes setters can be placed into an invalid state after creation:
 
 ```java
 public class BankAccount {
@@ -487,12 +487,12 @@ public class BankAccount {
     }
 
     public void setBalance(BigDecimal balance) {
-        this.balance = balance; // Không kiểm tra lại bất biến
+        this.balance = balance; // Does not re-check invariant
     }
 }
 ```
 
-Đoạn code này chỉ bảo vệ lúc tạo object. Caller vẫn có thể gọi `setBalance(new BigDecimal("-1"))`. Nếu một thuộc tính cần thay đổi trong vòng đời, hãy cung cấp hành vi domain có ý nghĩa và kiểm tra điều kiện trước khi cập nhật:
+This code only protects object creation. Callers can still invoke `setBalance(new BigDecimal("-1"))`. If an attribute must change during its lifecycle, expose meaningful domain behavior and check preconditions before updating:
 
 ```java
 public void debit(BigDecimal amount) {
@@ -507,11 +507,11 @@ public void debit(BigDecimal amount) {
 }
 ```
 
-Không cung cấp setter tổng quát cho trạng thái có quy tắc. Hãy cung cấp phương thức thể hiện hành vi nghiệp vụ như `debit()`, `activate()`, `cancel()` hoặc `changeAddress()` và bảo vệ điều kiện trong chính hành vi đó.
+Do not provide generic setters for rule-bound state. Provide methods expressing business actions such as `debit()`, `activate()`, `cancel()`, or `changeAddress()` and enforce preconditions inside those operations.
 
-## 9. Sử dụng record cho dữ liệu đầu vào và value object
+## 9. Using Records for Input Data and Value Objects
 
-Java record có thể biểu diễn DTO ngắn gọn. Jackson 2.12+ hỗ trợ deserialize record khi chạy trên JDK hỗ trợ record:
+Java records represent DTOs concisely. Jackson 2.12+ supports deserializing records on record-capable JDKs:
 
 ```java
 public record CreateTransferRequest(
@@ -522,7 +522,7 @@ public record CreateTransferRequest(
 }
 ```
 
-Record tự tạo field final và accessor, nhưng điều đó không tự động làm dữ liệu hợp lệ. Có thể kiểm tra ngay trong compact constructor:
+Records generate final fields and accessors, though that does not automatically make data valid. You can validate directly inside a compact constructor:
 
 ```java
 public record PositiveAmount(BigDecimal value) {
@@ -535,30 +535,30 @@ public record PositiveAmount(BigDecimal value) {
 }
 ```
 
-Khi Jackson tạo record, nó gọi canonical constructor; các kiểm tra trong compact constructor vì thế vẫn được thực thi. Đây là một cách phù hợp cho value object nhỏ, bất biến và không cần phụ thuộc bên ngoài.
+When Jackson creates a record, it invokes the canonical constructor, so checks inside the compact constructor run as well. This fits small, immutable value objects that have no external dependencies.
 
-Tuy nhiên, DTO nhận request và domain value object có thể có mục đích khác nhau. Record DTO có thể chấp nhận trạng thái chưa hợp lệ để validation tổng hợp nhiều lỗi cho client; record domain nên bảo vệ bất biến ngay tại constructor. Đừng nhầm tính bất biến của field với tính hợp lệ của giá trị.
+However, request DTOs and domain value objects serve different purposes. A DTO record may accept invalid input so validation can collect multiple errors for the client; a domain record should protect invariants right in its constructor. Do not confuse field immutability with value validity.
 
-## 10. Phân biệt validation cục bộ với quy tắc cần trạng thái hệ thống
+## 10. Distinguishing Local Validation from System-State Rules
 
-Một số điều kiện chỉ dựa vào dữ liệu của object có thể kiểm tra trong constructor/factory:
+Some conditions depend solely on the object's own data and can be checked inside a constructor or factory:
 
-- Số tiền phải lớn hơn 0.
-- Ngày kết thúc không được trước ngày bắt đầu.
-- Mã quốc gia phải đúng định dạng.
-- Hai đầu của một quan hệ không được trùng nhau.
+- Amount must be greater than 0.
+- End date must not precede start date.
+- Country code must match the expected format.
+- Two endpoints of a relationship must not be identical.
 
-Những điều kiện khác cần dữ liệu bên ngoài:
+Other conditions require external data:
 
-- Tài khoản có tồn tại hay đang bị khóa không.
-- Người dùng hiện tại có quyền tạo giao dịch không.
-- Kho hàng còn đủ số lượng không.
-- Số dư hiện tại có đủ để thanh toán không.
-- Một mã định danh có bị trùng trong database không.
+- Whether an account exists or is locked.
+- Whether the current user is authorized to create the transaction.
+- Whether inventory has enough stock.
+- Whether the current balance covers payment.
+- Whether an identifier already exists in the database.
 
-Không nên gọi repository, HTTP client hoặc service bên ngoài từ constructor chỉ để kiểm tra những điều kiện này. Constructor cần đơn giản, xác định và không tạo side effect. Application service hoặc domain service thực hiện truy vấn và phối hợp transaction; sau đó domain method thay đổi trạng thái theo kết quả.
+Do not call repositories, HTTP clients, or external services from a constructor just to check these conditions. Constructors should stay simple, deterministic, and side-effect-free. Application services or domain services perform queries and coordinate transactions; domain methods then transition state based on the result.
 
-Ví dụ luồng tạo chuyển tiền:
+Example transfer creation flow:
 
 ```text
 Controller
@@ -574,46 +574,46 @@ Input validation
    |
    v
 Application service
-   |-- kiểm tra quyền
-   |-- tải tài khoản nguồn/đích
-   |-- kiểm tra trạng thái và số dư trong transaction
+   |-- check permissions
+   |-- load source/destination accounts
+   |-- check status and balance inside transaction
    v
 Transfer.create(...)
    |
    v
-Domain object hợp lệ
+Valid domain object
    |
    v
 Persist / publish event
 ```
 
-Các kiểm tra phụ thuộc trạng thái cần được thực hiện trong ranh giới transaction phù hợp để tránh race condition. Ví dụ, kiểm tra số dư ở ngoài transaction rồi mới trừ tiền có thể khiến hai request đồng thời cùng vượt qua bước kiểm tra.
+State-dependent checks must execute within appropriate transaction boundaries to prevent race conditions. For instance, checking balance outside a transaction before debiting could allow two concurrent requests to pass the check against the same stale balance.
 
-## 11. Xử lý lỗi tạo object từ JSON
+## 11. Handling Errors When Creating Objects from JSON
 
-Khi constructor hoặc factory được Jackson gọi trực tiếp, exception nghiệp vụ có thể được Jackson bọc trong `ValueInstantiationException` hoặc một exception mapping liên quan. Khi deserialize vào DTO rồi gọi domain factory, lỗi Jackson và lỗi domain xuất hiện ở hai giai đoạn khác nhau, giúp phân loại rõ hơn.
+When Jackson calls a constructor or factory directly, domain exceptions may be wrapped in `ValueInstantiationException` or a related mapping exception. When deserializing into a DTO and then calling a domain factory, Jackson errors and domain errors happen at separate stages, making classification clearer.
 
-Một bộ xử lý request có thể phân biệt:
+A request handler can distinguish:
 
-| Lỗi | Cách phản hồi thường phù hợp |
+| Error | Typically Appropriate Response |
 |---|---|
-| JSON sai cú pháp | HTTP 400 với thông báo payload không hợp lệ |
-| Không chuyển được kiểu dữ liệu | HTTP 400, nêu field và kiểu mong đợi nếu an toàn |
-| DTO thiếu field bắt buộc hoặc sai định dạng | HTTP 400 với danh sách lỗi validation |
-| Vi phạm bất biến domain | HTTP 400 hoặc 422 theo quy ước API |
-| Tài khoản không tồn tại hoặc không đủ điều kiện | Lỗi nghiệp vụ theo mã lỗi được định nghĩa |
-| Lỗi database hoặc hạ tầng | Lỗi server phù hợp; không biến thành lỗi dữ liệu đầu vào |
+| Malformed JSON syntax | HTTP 400 with invalid payload message |
+| Failed data-type conversion | HTTP 400, noting field and expected type when safe |
+| DTO missing required field or invalid format | HTTP 400 with list of validation errors |
+| Domain invariant violation | HTTP 400 or 422 per API conventions |
+| Account missing or ineligible | Business error according to defined error codes |
+| Database or infrastructure failure | Appropriate server error; do not turn into an input error |
 
-Không trả stack trace, tên class nội bộ hoặc chi tiết database cho client. Giữ nguyên nguyên nhân gốc trong log nội bộ với correlation id để có thể điều tra.
+Never return stack traces, internal class names, or database details to clients. Retain the root cause in internal logs with a correlation ID for investigation.
 
-## 12. Tránh deserialization quá rộng đối với dữ liệu không tin cậy
+## 12. Avoiding Overly Broad Deserialization for Untrusted Data
 
-Khi nhận JSON từ client hoặc đối tác, chỉ nên ánh xạ vào các kiểu DTO/domain được xác định trước. Không bật default typing rộng một cách tùy tiện cho dữ liệu không tin cậy. Cơ chế polymorphic deserialization có thể làm Jackson tạo kiểu con dựa trên type metadata trong JSON; nếu cấu hình allowlist không chặt, bề mặt tấn công sẽ tăng.
+When receiving JSON from clients or partners, map only to predefined DTO or domain types. Never enable broad default typing arbitrarily for untrusted data. Polymorphic deserialization can let Jackson instantiate subtypes based on type metadata inside JSON; without a strict allowlist, the attack surface widens.
 
-Nếu nghiệp vụ thực sự cần polymorphism, hãy khai báo các subtype được phép bằng `@JsonSubTypes`/`@JsonTypeInfo` hoặc dùng `PolymorphicTypeValidator` phù hợp với phiên bản. Chỉ cho phép các kiểu cần thiết và kiểm tra dữ liệu sau khi tạo object. Type metadata cũng là dữ liệu đầu vào, không phải bằng chứng rằng object đó được phép thực hiện mọi hành vi.
+If polymorphism is truly needed, declare allowed subtypes explicitly using `@JsonSubTypes`/`@JsonTypeInfo` or use a version-appropriate `PolymorphicTypeValidator`. Permit only necessary types and validate data after instantiation. Type metadata is also untrusted input, not proof that an object is authorized to perform arbitrary actions.
 
-## 13. Ghi nhớ khi tạo đối tượng từ dữ liệu ngoài
+## 13. Key Takeaways When Creating Objects from External Data
 
-Jackson đảm nhiệm việc đọc JSON và ánh xạ giá trị vào kiểu Java. Validation đầu vào giúp phản hồi lỗi dữ liệu rõ ràng. Constructor hoặc factory của domain phải bảo vệ bất biến để không caller nào có thể tạo object sai. Với object nhỏ, bất biến và tự kiểm tra được từ tham số, `@JsonCreator` hoặc record compact constructor có thể là lựa chọn phù hợp. Với aggregate cần phối hợp repository, quyền truy cập hoặc trạng thái hệ thống, hãy dùng DTO và application/domain service.
+Jackson reads JSON and maps values into Java types. Input validation returns clear data errors. Domain constructors or factories protect invariants so no caller can construct an invalid object. For small, immutable objects verifiable solely from their parameters, `@JsonCreator` or record compact constructors can be suitable. For aggregates needing repositories, authorization, or system state, use DTOs and application/domain services.
 
-Một object chỉ nên được đưa vào luồng nghiệp vụ sau khi nó đã thỏa các điều kiện nội tại. Thiết kế như vậy giúp dữ liệu JSON không hợp lệ dừng ở biên hệ thống, còn phần domain có thể làm việc với trạng thái nhất quán.
+An object should enter business workflows only after satisfying its intrinsic conditions. Designing boundaries this way stops invalid JSON data at the system edge while letting the domain operate on consistent state.

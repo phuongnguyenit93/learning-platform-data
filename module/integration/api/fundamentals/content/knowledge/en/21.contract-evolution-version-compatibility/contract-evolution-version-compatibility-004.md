@@ -1,18 +1,18 @@
-# Xóa, đổi tên, đổi kiểu và siết ràng buộc của dữ liệu trao đổi
+# Removing, Renaming, Retyping, and Tightening Constraints on Exchanged Data
 
-Một API đơn hàng đã được nhiều đối tác tích hợp trong hai năm. Phiên bản đầu trả trường `customerName` dạng chuỗi và `totalAmount` dạng số JSON. Nhóm phát triển muốn “dọn schema”: bỏ `customerName`, thay `totalAmount` bằng một object có đơn vị tiền tệ và quy định `note` bắt buộc dài tối thiểu 10 ký tự. Những thay đổi có vẻ hợp lý nếu nhìn vào code mới, nhưng client cũ có thể mất dữ liệu, không parse được JSON hoặc không còn tạo được đơn hàng.
+An orders API has been integrated by multiple partners for two years. The first version returns `customerName` as a string and `totalAmount` as a JSON number. The development team wants to "clean up the schema": drop `customerName`, replace `totalAmount` with an object carrying currency, and require `note` to be at least 10 characters long. Those changes look reasonable in the new codebase, yet old clients may lose data, fail to parse JSON, or become unable to place orders.
 
-**Tiến hóa hợp đồng API** không đơn giản là thay một schema để sạch hơn. Hợp đồng đang tồn tại là **cam kết giao tiếp giữa provider và những consumer đang chạy**: dữ liệu nào phải có, kiểu và ý nghĩa của nó ra sao, dữ liệu nào được nhận, lỗi và hành vi nào được trả, mỗi bên có thể triển khai/nâng cấp vào lúc nào. Đặc biệt, **xóa, đổi tên, đổi kiểu và siết ràng buộc** là bốn nhóm thay đổi cần phân tích từ cả phía **request** lẫn **response**.
+**Evolving an API contract** is not simply swapping in a cleaner schema. An existing contract is a **communication commitment between the provider and running consumers**: which data must appear, what its types and meanings are, which inputs are accepted, which errors and behaviors are returned, and when each side can deploy or upgrade. In particular, **removing, renaming, retyping, and tightening constraints** are four change categories that must be analyzed from both the **request** and **response** sides.
 
-Bài thuộc chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích** của module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu module là xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Bài dùng ví dụ JSON/HTTP/OpenAPI và kế hoạch rollout để giúp người thiết kế phân biệt **thay đổi an toàn**, **thay đổi có điều kiện** và **thay đổi phải quản lý như breaking change**.
+This lesson belongs to the chapter **Contract Evolution, Versioning, and Compatibility** of the **INTEGRATION_API_FUNDAMENTALS** module. The module aims to build API design foundations as **communication contracts between systems**, from request–response, exchanged data, and HTTP to errors, versioning, compatibility, security, reliability, and performance. The lesson uses JSON/HTTP/OpenAPI examples and rollout plans to help designers distinguish **safe changes**, **conditional changes**, and **changes that must be managed as breaking changes**.
 
-> **Nguyên tắc trung tâm:** Không kết luận “tương thích” chỉ vì schema mới hợp lệ. Hãy xác định **ai tạo dữ liệu, ai đọc dữ liệu, tập giá trị cũ/mới và hành vi thực của consumer**. Thay đổi làm mất giá trị được hứa hẹn, đưa ra dạng mà consumer không hiểu hoặc từ chối input từng hợp lệ là ứng viên breaking change.
+> **Central principle:** Never conclude "compatible" merely because the new schema is valid. Identify **who produces the data, who reads it, the old/new value sets, and actual consumer behavior**. Changes that drop promised values, emit shapes consumers cannot understand, or reject previously valid inputs are breaking change candidates.
 
-Endpoint, ID, status, thời điểm, version và dữ liệu trong bài chỉ mang tính **minh họa**. Không tồn tại một quy tắc versioning duy nhất do HTTP bắt buộc áp dụng cho mọi API.
+Endpoints, IDs, statuses, timestamps, versions, and data in this lesson are **illustrative**. No single versioning rule is mandated by HTTP for every API.
 
-## 1. Đổi schema vì sao có thể làm đứt tích hợp?
+## 1. Why can changing a schema break integrations?
 
-Xét hợp đồng ban đầu:
+Consider the initial contract:
 
 ```http
 GET /v1/orders/ord_1042 HTTP/1.1
@@ -34,134 +34,134 @@ Content-Type: application/json
 }
 ```
 
-Một consumer hiện hữu có thể đang:
+An existing consumer may be:
 
-- Hiển thị `customerName` trong hóa đơn.
-- Parse `totalAmount` thành số và lưu vào một hệ thống kế toán.
-- Phân biệt `note: null` với `note: ""`.
-- Dùng enum `status` để quyết định khi nào phát shipment.
-- Serialize chính response ấy vào cache, event hoặc báo cáo.
+- Displaying `customerName` on invoices.
+- Parsing `totalAmount` as a number and saving it to an accounting system.
+- Distinguishing `note: null` from `note: ""`.
+- Using the `status` enum to decide when to dispatch shipments.
+- Serializing that exact response into caches, events, or reports.
 
-Giờ provider trả:
+Now the provider returns:
 
 ```json
 {
   "id": "ord_1042",
   "customer": {"displayName": "Nguyễn An"},
   "totalAmount": {"value": "299000.00", "currency": "VND"},
-  "note": "Giao trong giờ hành chính",
+  "note": "Deliver during business hours",
   "status": "confirmed"
 }
 ```
 
-Dù JSON mới **parse được**, nó **không còn cùng hợp đồng**:
+Even though the new JSON **parses**, it **no longer satisfies the same contract**:
 
-- `customerName` biến mất.
-- `totalAmount` chuyển từ **number** sang **object**.
-- `currency` chuyển vào cấu trúc khác.
-- `note` từng nullable, có thể nay bị yêu cầu non-null hoặc độ dài tối thiểu.
+- `customerName` vanished.
+- `totalAmount` changed from **number** to **object**.
+- `currency` moved into another structure.
+- `note` used to be nullable, and may now require non-null or a minimum length.
 
-Lỗi có thể xuất hiện lúc parse, trong mapping, ở nghiệp vụ hoặc **im lặng**: màn hình vẫn tải nhưng hiển thị số tiền sai. Vì vậy cần kiểm cả **schema compatibility** lẫn **semantic compatibility**.
+Failures can occur during parsing, mapping, business logic, or **silently**: the screen still loads yet displays the wrong amount. Hence both **schema compatibility** and **semantic compatibility** must be verified.
 
-### 1.1. Hợp đồng không chỉ là tên và kiểu field
+### 1.1. A contract is more than field names and types
 
-| Tầng | Ví dụ cam kết | Thay đổi có thể phá vỡ |
+| Layer | Example commitment | Potentially breaking change |
 | --- | --- | --- |
-| Cú pháp | `application/json`, object có trường `totalAmount` | Bỏ trường, đổi số thành object |
-| Cấu trúc | `items` là array, `note` có thể null | Đổi array thành object; bắt buộc non-null |
-| Ngữ nghĩa | `totalAmount` là tổng tiền theo VND | Cùng số nhưng đổi từ đồng sang nghìn đồng |
-| Quyền | `customerName` chỉ được trả cho người có quyền | Rò dữ liệu hoặc ngừng trả thông tin đã được phép |
-| Hành vi | `POST` nhận order có `note` tùy chọn | Bỗng từ chối request không có `note` |
-| Lỗi | `409 ORDER_ALREADY_CONFIRMED` | Trả code khác khiến nhánh xử lý cũ không chạy |
-| Thời gian | Timestamp là instant UTC | Đổi sang local datetime không có offset |
-| Khả năng quan sát | Status/field còn được dùng bởi SDK | Không có telemetry, không biết client cũ còn phụ thuộc |
+| Syntax | `application/json`, object with `totalAmount` field | Drop field, change number to object |
+| Structure | `items` is an array, `note` may be null | Change array to object; require non-null |
+| Semantics | `totalAmount` is total in VND | Same number changed from VND to thousands of VND |
+| Permissions | `customerName` returned only to authorized users | Data leak or stopping permitted info |
+| Behavior | `POST` accepts orders with optional `note` | Suddenly rejects requests omitting `note` |
+| Errors | `409 ORDER_ALREADY_CONFIRMED` | Returning another code skips old handler branch |
+| Time | Timestamp is a UTC instant | Switching to local datetime without offset |
+| Observability | Statuses/fields still used by SDKs | No telemetry, unaware old clients still depend on them |
 
-OpenAPI/JSON Schema bắt được nhiều sai khác cấu trúc, nhưng **không tự hiểu mọi ý nghĩa nghiệp vụ**. Cần mô tả và kiểm thử cả semantics.
+OpenAPI/JSON Schema catches many structural mismatches, yet **cannot automatically understand every business meaning**. Semantics must also be documented and tested.
 
-## 2. Hai hướng compatibility: dữ liệu vào và dữ liệu ra
+## 2. Two compatibility directions: inbound data and outbound data
 
-Đầu tiên cần xác định **ai là producer và consumer của representation**:
+First determine **who produces and who consumes each representation**:
 
-| Hướng | Producer | Consumer | Câu hỏi khi provider nâng phiên bản |
+| Direction | Producer | Consumer | Question when provider upgrades |
 | --- | --- | --- | --- |
-| **Request body** | Client/đối tác | API server | Server mới có tiếp tục chấp nhận request cũ hợp lệ không? |
-| **Response body** | API server | Client/đối tác | Client cũ có tiếp tục đọc và hiểu response mới đúng không? |
-| **Webhook/event outbound** | Service phát event | Receiver | Receiver cũ có hiểu payload event mới không? |
-| **Callback/request inbound** | Đối tác gửi callback | Service nhận | Listener mới có tiếp tục nhận payload cũ không? |
+| **Request body** | Client/partner | API server | Does the new server still accept previously valid requests? |
+| **Response body** | API server | Client/partner | Do old clients still read and interpret new responses correctly? |
+| **Outbound webhook/event** | Event-emitting service | Receiver | Do old receivers understand the new event payload? |
+| **Inbound callback/request** | Partner sending callback | Receiving service | Does the new listener still accept old payloads? |
 
-Không nên dùng câu “thêm field là an toàn” mà không chỉ rõ **thêm ở hướng nào** và consumer xử lý unknown field ra sao.
+Do not say "adding a field is safe" without specifying **in which direction** and how consumers handle unknown fields.
 
-### 2.1. Mô hình tập dữ liệu hợp lệ
+### 2.1. Valid data set model
 
-Gọi:
+Let:
 
-- \(I_{\mathrm{old}}\): tập request được hợp đồng cũ chấp nhận.
-- \(I_{\mathrm{new}}\): tập request được hợp đồng mới chấp nhận.
-- \(O_{\mathrm{old}}\): tập response phù hợp hợp đồng cũ.
-- \(O_{\mathrm{new}}\): tập response phù hợp hợp đồng mới.
+- \(I_{\mathrm{old}}\): the set of requests accepted by the old contract.
+- \(I_{\mathrm{new}}\): the set of requests accepted by the new contract.
+- \(O_{\mathrm{old}}\): the set of responses conforming to the old contract.
+- \(O_{\mathrm{new}}\): the set of responses conforming to the new contract.
 
-Nếu muốn **server mới phục vụ client cũ** mà không bắt client sửa request, điều kiện cấu trúc lý tưởng:
+If you want the **new server to serve old clients** without forcing clients to change requests, the ideal structural condition is:
 
 \[
 I_{\mathrm{old}} \subseteq I_{\mathrm{new}}
 \]
 
-Nghĩa là request đã hợp lệ **không bị server mới từ chối thêm**.
+Meaning previously valid requests **are not newly rejected by the new server**.
 
-Đối với response, client cũ vốn chỉ được hứa dữ liệu nằm trong \(O_{\mathrm{old}}\). Một điều kiện cấu trúc đủ chặt để không phát sinh output ngoài cam kết:
+For responses, old clients were only promised data within \(O_{\mathrm{old}}\). A structural condition strict enough not to emit outputs outside the promise is:
 
 \[
 O_{\mathrm{new}} \subseteq O_{\mathrm{old}}
 \]
 
-Nghĩa là server mới **không trả dạng dữ liệu nằm ngoài những gì hợp đồng cũ đã cho phép**.
+Meaning the new server **does not return data shapes outside what the old contract allowed**.
 
-**Đây là mô hình đơn giản hóa, không phải chứng minh tương thích trọn vẹn.** Còn phải xét:
+**This is a simplified model, not complete proof of compatibility.** You must also consider:
 
-- Consumer có xử lý **unknown fields** hay enum chưa biết không?
-- Trường optional có thực sự được consumer xem là optional không?
-- Giá trị bị thu hẹp trên response có làm thay đổi hành vi nghiệp vụ không?
-- Schema mới có định nghĩa khác về currency, timezone, precision, uniqueness hoặc ordering không?
-- Có thay đổi quyền, caching, error mapping, status HTTP hoặc retention không?
+- Do consumers handle **unknown fields** or unknown enums?
+- Do consumers truly treat optional fields as optional?
+- Does narrowing response values alter business behavior?
+- Does the new schema redefine currency, timezone, precision, uniqueness, or ordering?
+- Are permissions, caching, error mapping, HTTP statuses, or retention changed?
 
-Một schema response “chặt hơn” có thể vẫn phá một client nếu provider **đổi ý nghĩa dữ liệu** hoặc không còn cung cấp tình huống mà client phụ thuộc. Không nên dùng mỗi phép bao hàm tập để phê duyệt rollout.
+A "tighter" response schema can still break a client if the provider **changes data meaning** or stops producing cases the client relies on. Never approve rollouts using set inclusion alone.
 
-### 2.2. Ví dụ siết ràng buộc theo hai hướng
+### 2.2. Example of tightening constraints in both directions
 
-Giả sử `note` của request cũ cho phép chuỗi từ 0 đến 500 ký tự. Server mới yêu cầu tối thiểu 10 ký tự:
+Suppose old request `note` allowed strings of 0 to 500 characters. The new server requires at least 10 characters:
 
 ```text
-Request cũ hợp lệ: {"note":"Hi"}
-Request mới:       yêu cầu note.length >= 10
-Kết quả:           request từng hợp lệ bị từ chối
+Old valid request: {"note":"Hi"}
+New request:       requires note.length >= 10
+Result:            previously valid request is rejected
 ```
 
-Đây là **breaking request change** nếu tiếp tục dùng cùng hợp đồng cũ.
+This is a **breaking request change** if kept under the same old contract.
 
-Ngược lại, nếu server **luôn trả** response `status` thuộc `["draft","confirmed","cancelled"]` và nay cam kết chỉ trả `["confirmed","cancelled"]`, dữ liệu mới về mặt shape nằm trong tập cũ. Nhưng nếu consumer chờ thấy `draft` để hoàn tất một workflow, **hành vi nghiệp vụ đã thay đổi**. Cần kiểm cả behavior và expectations.
+Conversely, if the server **always returned** `status` in `["draft","confirmed","cancelled"]` and now commits to returning only `["confirmed","cancelled"]`, the new data structurally lies inside the old set. Yet if a consumer waits to see `draft` to complete a workflow, **business behavior has changed**. Check both behavior and expectations.
 
-## 3. Bản đồ rủi ro của bốn loại thay đổi
+## 3. Risk map of the four change types
 
-| Loại thay đổi | Request: server mới nhận dữ liệu | Response: client cũ đọc dữ liệu | Kết luận mặc định |
+| Change type | Request: new server receives data | Response: old client reads data | Default conclusion |
 | --- | --- | --- | --- |
-| **Xóa field** | Từ chối hoặc bỏ qua một field client cũ còn gửi | Field mà client cũ cần không còn | **Rủi ro cao**, nhất là field required |
-| **Đổi tên field** | Client cũ tiếp tục gửi tên cũ, server mới chỉ nhận tên mới | Client cũ tìm tên cũ và nhận missing | **Thường là breaking** nếu không có alias |
-| **Đổi kiểu** | Input cũ không hợp type mới | Parser/mapping không nhận type mới | **Thường là breaking**, kể cả khi giá trị “trông tương tự” |
-| **Siết ràng buộc** | Loại bớt các request từng hợp lệ | Output nằm trong tập hẹp hơn nhưng có thể đổi semantics | **Request thường breaking; response cần đánh giá semantics** |
+| **Remove field** | Rejects or ignores a field old clients still send | Field needed by old clients disappears | **High risk**, especially for required fields |
+| **Rename field** | Old clients send old name, new server only accepts new name | Old clients look for old name and get missing | **Usually breaking** without an alias |
+| **Change type** | Old input fails new type | Parser/mapping rejects new type | **Usually breaking**, even if values "look similar" |
+| **Tighten constraints** | Excludes previously valid requests | Output stays in narrower set but may alter semantics | **Requests usually breaking; responses need semantic check** |
 
-“Thường”, “có thể” và “theo hợp đồng” ở đây rất quan trọng. Một field đã optional, không còn client nào dùng, hoặc một provider được quyền phát triển theo cơ chế mở rộng có thể là ngoại lệ. **Phải xác minh**, không phê duyệt bằng cảm giác.
+Words like "usually", "may", and "per contract" matter here. An already-optional field with zero remaining consumers, or a provider authorized to evolve via an extensibility mechanism, can be an exception. **Verify**, never approve by gut feeling.
 
-### 3.1. Phân biệt tương thích cú pháp và tương thích kỳ vọng
+### 3.1. Distinguishing syntactic compatibility from expectation compatibility
 
-Một SDK có thể deserialize JSON thành class và tự đặt `customerName = null` khi key vắng, không ném exception. Nhưng UI sau đó vẫn có thể hiển thị “Khách hàng: null” hoặc tạo hóa đơn thiếu tên. **Không crash không đồng nghĩa không breaking**.
+An SDK may deserialize JSON into a class and default `customerName = null` when the key is missing, throwing no exception. Yet the UI may then render "Customer: null" or generate an invoice missing the name. **Not crashing does not mean non-breaking.**
 
-Tương tự, một API có thể chấp nhận chuỗi `"299000"` thay số `299000`, nhưng mapping sang số có thể mất precision, thay rounding hoặc fail với định dạng thập phân. Cần test **đầu ra nghiệp vụ**.
+Similarly, an API might accept `"299000"` instead of `299000`, yet numeric mapping can lose precision, change rounding, or fail on decimal formats. Test **business outputs**.
 
-## 4. Xóa trường: khác nhau giữa bỏ khỏi request và bỏ khỏi response
+## 4. Removing fields: difference between dropping from request vs response
 
-### 4.1. Xóa field khỏi response
+### 4.1. Removing a field from a response
 
-Hợp đồng cũ:
+Old contract:
 
 ```json
 {
@@ -170,7 +170,7 @@ Hợp đồng cũ:
 }
 ```
 
-Hợp đồng mới chỉ trả:
+New contract returns only:
 
 ```json
 {
@@ -178,69 +178,69 @@ Hợp đồng mới chỉ trả:
 }
 ```
 
-Nếu `customerName` là **required** hoặc một client thực tế đang dùng, đây là breaking change. Ngay cả khi schema cho optional, việc server **ngừng trả hoàn toàn** có thể là semantic break với consumer xây dựng dựa trên thói quen provider luôn cung cấp field.
+If `customerName` is **required** or actually used by a client, this is a breaking change. Even when the schema marks it optional, the server **ceasing to return it altogether** can be a semantic break for consumers built on the habit of the provider always supplying the field.
 
-Phân biệt:
+Distinguish:
 
-- **Required field:** schema cũ bảo đảm có mặt; bỏ là vi phạm cấu trúc.
-- **Optional field:** schema cũ cho phép thiếu; bỏ có thể đúng cấu trúc, nhưng cần kiểm tiêu thụ thực.
-- **Nullable field:** nếu vẫn required nhưng value có thể `null`, thì **vắng field** vẫn khác `field: null`.
-- **Field deprecated:** đánh dấu deprecated là tín hiệu di trú, **không tự cho phép xóa ngay** khi còn client hỗ trợ.
+- **Required field:** old schema guarantees presence; removing it violates structure.
+- **Optional field:** old schema allows absence; removing may be structurally valid, yet actual consumption must be checked.
+- **Nullable field:** if still required while allowing `null`, **field absence** still differs from `field: null`.
+- **Deprecated field:** marking deprecated is a migration signal; **it does not allow immediate deletion** while clients remain supported.
 
-### 4.2. Xóa field khỏi request
+### 4.2. Removing a field from a request
 
-Client cũ gửi:
+Old client sends:
 
 ```json
 {
   "externalOrderId": "order-1042",
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 6 PM"
 }
 ```
 
-Server mới không còn lưu `note`:
+The new server no longer stores `note`:
 
-- Nếu schema có `additionalProperties: false` và `note` bị xóa khỏi properties, client cũ có thể nhận `422` hoặc `400`.
-- Nếu server **bỏ qua** `note`, request vẫn được chấp nhận nhưng **ý định giao hàng của client không còn được thực hiện**. Đây có thể là **semantic breaking change nguy hiểm hơn lỗi rõ ràng**.
-- Nếu trường chứa thông tin nhạy cảm không còn được phép nhận, tiếp tục nhận/bỏ qua có thể trái yêu cầu compliance; cần chính sách chấm dứt rõ.
+- If the schema has `additionalProperties: false` and `note` is removed from properties, old clients may receive `422` or `400`.
+- If the server **ignores** `note`, the request is accepted yet **the client's delivery instruction is no longer executed**. This can be a **more dangerous semantic breaking change than an explicit error**.
+- If the field carries sensitive information no longer permitted to be collected, continuing to accept/ignore it may violate compliance; a clear termination policy is required.
 
-**“Accept but ignore” chỉ phù hợp khi field được xác định không còn tác dụng nghiệp vụ, client được thông báo rõ và có bằng chứng/điều khoản tương thích.** Không nên che việc mất dữ liệu bằng response `200` hoặc `202`.
+**"Accept but ignore" is appropriate only when the field is verified to have no remaining business effect, clients are clearly notified, and compatibility evidence/terms exist.** Do not mask data loss behind a `200` or `202` response.
 
-### 4.3. Trường đã deprecated vẫn là cam kết trong giai đoạn hỗ trợ
+### 4.3. A deprecated field remains a commitment during the support window
 
-Ví dụ tài liệu:
+Documentation example:
 
 ```yaml
 customerName:
   type: string
   deprecated: true
   description: >
-    Dùng customer.displayName trên client mới.
-    Trường này vẫn được trả cho các client thuộc phiên bản v1
-    trong thời gian hỗ trợ đã công bố.
+    Use customer.displayName on new clients.
+    This field continues to be returned for v1 clients
+    during the published support window.
 ```
 
-`deprecated: true` trong OpenAPI giúp công cụ hiển thị cảnh báo, **không tự chuyển đổi client hoặc dừng gửi field**. Cần kế hoạch loại bỏ, quan sát usage và thời hạn hỗ trợ.
+`deprecated: true` in OpenAPI lets tools show warnings; **it does not automatically migrate clients or stop field usage**. You need a retirement plan, usage monitoring, and support timelines.
 
-### 4.4. Trường nên được xóa vào thời điểm nào?
+### 4.4. When should a field be removed?
 
-Một tiêu chí xét:
+Evaluation criteria:
 
-1. Contract cũ đã **hết thời hạn hỗ trợ chính thức** hay chưa?
-2. Có biết **client/SDK đang dùng field** không, hay chỉ phỏng đoán từ access log?
-3. Có adapter hoặc version endpoint phục vụ client cũ không?
-4. Có thông báo, ví dụ migration và test cũ/mới không?
-5. Field có chứa PII/secret cần dừng lộ sớm hơn lộ trình thông thường không?
+1. Has the old contract reached its **official end-of-support date**?
+2. Do you know **which clients/SDKs use the field**, rather than guessing from access logs?
+3. Is there an adapter or versioned endpoint serving old clients?
+4. Are notices, migration examples, and old/new tests in place?
+5. Does the field contain PII/secrets that must stop being exposed earlier than the normal schedule?
 
-Nếu cần bỏ field để khắc phục rò dữ liệu nghiêm trọng, **bảo mật có thể ưu tiên hơn compatibility**, nhưng provider vẫn cần công bố thay đổi, phân tích tác động, điều chỉnh contract và hỗ trợ consumer thích nghi; không coi đó là “non-breaking”.
+If a field must be removed to stop a severe data leak, **security can take precedence over compatibility**, though the provider still needs to announce the change, assess impact, update the contract, and help consumers adapt; do not label it "non-breaking".
 
-## 5. Đổi tên field: thêm đường di trú, đừng thay một phát
+## 5. Renaming fields: add a migration path, do not swap in one shot
 
-Giả sử muốn đổi `customerName` thành `customer.displayName` vì cần thêm nhiều thuộc tính.
+Suppose you want to rename `customerName` to `customer.displayName` to accommodate more attributes.
 
 ### 5.1. Breaking rename
 
-Từ:
+From:
 
 ```json
 {
@@ -248,7 +248,7 @@ Từ:
 }
 ```
 
-sang:
+to:
 
 ```json
 {
@@ -258,11 +258,11 @@ sang:
 }
 ```
 
-Đây **không chỉ đổi nhãn**: cả **tên field và đường dẫn dữ liệu** thay đổi. Consumer đọc `response.customerName` không thể tự biết phải tìm `response.customer.displayName`.
+This is **not just relabeling**: both the **field name and data path** changed. A consumer reading `response.customerName` cannot automatically know to look at `response.customer.displayName`.
 
-### 5.2. Expand: trong giai đoạn chuyển tiếp, trả cả hai
+### 5.2. Expand: return both during the transition phase
 
-Response chuyển tiếp:
+Transition response:
 
 ```json
 {
@@ -273,28 +273,28 @@ Response chuyển tiếp:
 }
 ```
 
-Với consumer **cho phép unknown fields**, việc thêm `customer` có thể tương thích, trong khi client mới dùng đường dẫn mới. Tuy nhiên:
+For consumers **allowing unknown fields**, adding `customer` can be compatible while new clients adopt the new path. However:
 
-- Client có parser strict `additionalProperties: false` theo schema cũ có thể từ chối field mới.
-- Hai field phải có **một source of truth**, không được trả `customerName` khác `customer.displayName`.
-- Việc đổi sang object có thể ảnh hưởng cache body size, ETag và field-level authorization.
-- Nếu tên hiển thị có khác biệt về locale, format hoặc redaction, không thể gọi hai field “alias tương đương” mà không định nghĩa rõ.
+- Clients with strict `additionalProperties: false` parsers under the old schema may reject the new field.
+- Both fields must share **one source of truth**; never return `customerName` differing from `customer.displayName`.
+- Moving to an object can affect cached body size, ETags, and field-level authorization.
+- If display names differ in locale, format, or redaction, the two fields cannot be called "equivalent aliases" without explicit definition.
 
-### 5.3. Request alias: nhận tên cũ và tên mới
+### 5.3. Request aliases: accept old and new names
 
-Trong giai đoạn chuyển tiếp, server có thể nhận:
+During the transition phase, the server can accept:
 
 ```json
 {"customerName":"Nguyễn An"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"customer":{"displayName":"Nguyễn An"}}
 ```
 
-Nhưng nếu client gửi **cả hai**:
+Yet if a client sends **both**:
 
 ```json
 {
@@ -303,23 +303,23 @@ Nhưng nếu client gửi **cả hai**:
 }
 ```
 
-phải có **quy tắc xử lý xung đột**. Phương án an toàn của ví dụ: **từ chối request khi hai representation hiện diện và giá trị không nhất quán** bằng code `CONFLICTING_CUSTOMER_FIELDS`, thay vì chọn field mới âm thầm.
+there must be a **conflict resolution rule**. A safe option in this example: **reject the request when both representations are present with inconsistent values** using code `CONFLICTING_CUSTOMER_FIELDS`, instead of silently picking the new field.
 
-Với dữ liệu tương đương, có thể chấp nhận cả hai theo migration policy, chuẩn hóa vào **một canonical value** và trả cảnh báo deprecation. Nếu hợp đồng muốn chỉ chấp nhận **một trong hai**, dùng `oneOf`/validation thích hợp và giải thích rõ vì sao payload gửi cả hai bị từ chối.
+When the values match, both can be accepted per migration policy, normalized to **one canonical value**, and accompanied by a deprecation warning. If the contract wants to accept **only one of the two**, use `oneOf`/appropriate validation and clearly explain why sending both is rejected.
 
-### 5.4. Không đồng nhất tên mới với nghĩa mới
+### 5.4. Do not equate a new name with a new meaning
 
-Nếu `customerName` trước đây nghĩa “tên trên hóa đơn” nhưng `customer.displayName` là “tên hiển thị người dùng”, chúng **không phải alias an toàn**. Cần đặt field mới theo đúng semantics (ví dụ `billingName`), giữ field cũ tới khi có quy trình chuyển đổi dữ liệu và consumer xác nhận.
+If `customerName` previously meant "name on invoice" while `customer.displayName` is "user display name", they **are not safe aliases**. Name the new field according to its exact semantics (e.g., `billingName`), and keep the old field until data conversion and consumer sign-off are complete.
 
-## 6. Đổi kiểu field: lỗi thường ẩn trong parse và tính toán
+## 6. Changing field types: bugs often hide in parsing and math
 
-Đổi `totalAmount` từ JSON number sang object:
+Changing `totalAmount` from a JSON number to an object:
 
 ```json
 {"totalAmount":299000}
 ```
 
-sang:
+to:
 
 ```json
 {
@@ -330,36 +330,36 @@ sang:
 }
 ```
 
-đây là **breaking type change**: `number` → `object`, thêm đường dẫn và thay representation của decimal. Việc dùng cùng tên `totalAmount` **không khiến hai dạng tương thích**.
+is a **breaking type change**: `number` → `object`, adding nesting and changing the decimal representation. Reusing the name `totalAmount` **does not make the two shapes compatible**.
 
-### 6.1. Bảng các thay đổi kiểu thường gặp
+### 6.1. Table of common type changes
 
-| Trước | Sau | Rủi ro |
+| Before | After | Risk |
 | --- | --- | --- |
-| `number` | `string` | SDK nhận type khác; parse số, locale, precision khác |
-| `number` | `object{amount,currency}` | Thay toàn bộ shape và đường dẫn |
-| `integer` | `number` cho phép thập phân | Consumer chỉ hỗ trợ integer có thể không xử lý |
-| `string` | `integer` | Leading zeros của mã đơn, mã bưu chính hoặc identifier bị mất |
-| `string timestamp` | `integer epoch` | Đổi kiểu, đơn vị và timezone |
-| `object` | `array` | Đổi cấu trúc và thứ tự/uniqueness semantics |
-| `array` | `object keyed by ID` | Consumer lặp mảng không còn hoạt động |
-| `boolean` | `string enum` | `true/false` không tương đương `"yes"/"no"` |
-| `string` | `string` nhưng đổi nghĩa | Không lỗi parser nhưng có thể hỏng nghiệp vụ |
+| `number` | `string` | SDK receives wrong type; numeric parsing, locale, precision differ |
+| `number` | `object{amount,currency}` | Changes entire shape and path |
+| `integer` | `number` allowing decimals | Integer-only consumers may fail |
+| `string` | `integer` | Leading zeros in order codes, postal codes, or identifiers are lost |
+| `string timestamp` | `integer epoch` | Changes type, unit, and timezone |
+| `object` | `array` | Changes structure and ordering/uniqueness semantics |
+| `array` | `object keyed by ID` | Consumers iterating over arrays stop working |
+| `boolean` | `string enum` | `true/false` are not equivalent to `"yes"/"no"` |
+| `string` | `string` with changed meaning | No parser error yet business logic breaks |
 
-**Một field giữ nguyên JSON type vẫn có thể breaking nếu đổi semantics.** Ví dụ `"2026-11-27"` là calendar date nhưng giờ lại được hiểu là timestamp; `"299000"` được đổi từ đồng sang nghìn đồng mà không đổi kiểu.
+**A field keeping the same JSON type can still be breaking if semantics change.** For instance, `"2026-11-27"` was a calendar date and is now treated as a timestamp; `"299000"` changed from VND to thousands of VND without changing type.
 
-### 6.2. Vấn đề number, precision và tiền tệ
+### 6.2. Numbers, precision, and currency issues
 
-JSON có kiểu `number` nhưng client runtime có giới hạn precision. JavaScript Number biểu diễn số nguyên chính xác trong khoảng an toàn đến `Number.MAX_SAFE_INTEGER`. Một order ID 19 chữ số nên là **string identifier**, không biến thành number chỉ vì “nhìn giống số”.
+JSON has a `number` type, yet client runtimes have precision limits. JavaScript `Number` represents integers accurately only up to `Number.MAX_SAFE_INTEGER`. A 19-digit order ID should be a **string identifier**, not turned into a number just because it "looks numeric".
 
-Tiền tệ cần có:
+Currency requires:
 
-- Đơn vị tiền và currency được chỉ rõ.
-- Decimal precision và rounding rõ.
-- Quy tắc cho amount âm, số rất lớn, minor units, null.
-- Conversion code không thay đổi nghĩa ngầm.
+- Explicit monetary unit and currency code.
+- Clear decimal precision and rounding rules.
+- Rules for negative amounts, very large numbers, minor units, and null.
+- Conversion code that does not silently alter meaning.
 
-Một migration an toàn hơn là:
+A safer migration is:
 
 ```json
 {
@@ -371,11 +371,11 @@ Một migration an toàn hơn là:
 }
 ```
 
-Trường `totalAmount` cũ **giữ kiểu và ý nghĩa cũ**, `total` mới có nghĩa mới. Consumer mới chuyển dần sang `total`; sau thời hạn hỗ trợ, field cũ được xóa ở version mới. Đừng dùng một field chứa **hai kiểu tùy lần gọi**, vì làm parser/schema/test rất khó dự đoán.
+The old `totalAmount` field **retains its old type and meaning**, while `total` carries the new meaning. New consumers gradually switch to `total`; after the support window, the old field is removed in a new version. Never put **two types in one field depending on the call**, as that makes parsers, schemas, and tests unpredictable.
 
-### 6.3. Vì sao `oneOf: [number, object]` chưa chắc là giải pháp tốt?
+### 6.3. Why `oneOf: [number, object]` is rarely a good solution
 
-Server có thể công bố schema cho phép hai dạng:
+The server could publish a schema permitting both forms:
 
 ```yaml
 totalAmount:
@@ -388,50 +388,50 @@ totalAmount:
         currency: {type: string}
 ```
 
-Nhưng provider nếu **bắt đầu trả object** trong cùng response cho client cũ, parser vốn chỉ nhận number vẫn hỏng. **Nới schema trên giấy không tự nâng cấp consumer đã deploy**. Có thể dùng union ở một request API mới hoặc version mới khi consumer biết cả hai loại, nhưng không coi đó là bằng chứng backward compatible với client cũ.
+Yet if the provider **starts returning an object** in the same response to old clients, parsers expecting only a number still crash. **Widening a schema on paper does not automatically upgrade deployed consumers.** Unions can be used in a new API or new version when consumers know both variants, but should not be treated as proof of backward compatibility with old clients.
 
-### 6.4. Date/time type và timezone
+### 6.4. Date/time types and timezones
 
-Ví dụ đổi:
+For example, changing:
 
 ```json
 {"orderedAt":"2026-11-27T10:00:00Z"}
 ```
 
-sang:
+to:
 
 ```json
 {"orderedAt":1795773600}
 ```
 
-sẽ đổi **string → number**, đổi luôn quy ước đơn vị (giây hay mili giây). Ngay cả khi chuyển từ `Z` sang `+07:00` vẫn cần xác định consumer có so instant hay so chuỗi literal. Với ngày lịch như `2026-11-27`, timezone conversion có thể biến đổi **ngày nghiệp vụ**. Nên định nghĩa rõ RFC 3339 instant, date-only, offset, precision và nullability thay vì tự suy.
+changes **string → number** and also changes the unit convention (seconds vs milliseconds). Even switching from `Z` to `+07:00` requires knowing whether consumers compare instants or literal strings. For calendar dates like `2026-11-27`, timezone conversion can shift the **business date**. Explicitly define RFC 3339 instant, date-only, offset, precision, and nullability instead of guessing.
 
-## 7. Siết ràng buộc: đổi tập giá trị hợp lệ
+## 7. Tightening constraints: changing the valid value set
 
-Ràng buộc có thể nằm ở JSON Schema/OpenAPI, validation code, DB constraint hoặc business rules. Khi siết, API **thu hẹp tập giá trị nó chấp nhận hoặc có thể trả**.
+Constraints can live in JSON Schema/OpenAPI, validation code, DB constraints, or business rules. When tightening, the API **narrows the set of values it accepts or can return**.
 
-### 7.1. Những kiểu siết thường gặp
+### 7.1. Common constraint tightenings
 
-| Ràng buộc | Trước | Sau | Tác động request phổ biến |
+| Constraint | Before | After | Common request impact |
 | --- | --- | --- | --- |
-| `minLength` | 0 | 10 | Chuỗi cũ dài 1–9 bị từ chối |
-| `maxLength` | 500 | 100 | Chuỗi dài 101–500 bị từ chối |
-| `minimum` | 0 | 1 | Giá trị 0 từng hợp lệ bị loại |
-| `maximum` | 10000 | 1000 | Giá trị 1001–10000 bị loại |
-| `pattern` | Bất kỳ chuỗi | Chỉ uppercase + dấu gạch ngang | Giá trị cũ không khớp regex |
-| `enum` | draft, confirmed, cancelled | confirmed, cancelled | Draft từng hợp lệ không được nhận |
-| `required` | `note` tùy chọn | `note` bắt buộc | Request thiếu note bị từ chối |
-| `nullable` | `string \| null` | `string` | `note: null` bị từ chối |
-| `additionalProperties` | Cho phép field mở rộng | `false` | Unknown request field bị từ chối |
-| `minItems` | 0 | 1 | Danh sách rỗng bị từ chối |
-| `uniqueItems` | Không ràng buộc | `true` | Mảng lặp phần tử từng hợp lệ bị từ chối |
-| `format` / business validator | Kiểm tra nới lỏng | Kiểm tra chặt hơn | Có thể loại dữ liệu lịch sử mà client từng gửi |
+| `minLength` | 0 | 10 | Old strings of length 1–9 are rejected |
+| `maxLength` | 500 | 100 | Strings of length 101–500 are rejected |
+| `minimum` | 0 | 1 | Previously valid 0 is rejected |
+| `maximum` | 10000 | 1000 | Previously valid 1001–10000 are rejected |
+| `pattern` | Any string | Uppercase + hyphen only | Old values fail regex |
+| `enum` | draft, confirmed, cancelled | confirmed, cancelled | Previously valid draft is rejected |
+| `required` | `note` optional | `note` required | Requests omitting note are rejected |
+| `nullable` | `string \| null` | `string` | `note: null` is rejected |
+| `additionalProperties` | Allows extra fields | `false` | Unknown request fields are rejected |
+| `minItems` | 0 | 1 | Empty arrays are rejected |
+| `uniqueItems` | Unconstrained | `true` | Previously valid arrays with duplicates are rejected |
+| `format` / business validator | Loose check | Stricter check | May reject historical values clients used to send |
 
-Với **request**, siết bất kỳ ràng buộc nào có thể làm `I_new` **không chứa toàn bộ** `I_old` và là breaking change, trừ khi contract cũ đã nói rõ yêu cầu đó và server trước đây chỉ **thực thi sai** (vẫn cần đánh giá ảnh hưởng thực tế).
+For **requests**, tightening any constraint can keep `I_new` from **containing all of** `I_old` and is a breaking change, unless the old contract already stated that requirement and the server previously **enforced it wrongly** (real impact must still be evaluated).
 
-### 7.2. `required`, `nullable` và `default` khác nhau
+### 7.2. `required`, `nullable`, and `default` differ
 
-Ví dụ JSON Schema:
+JSON Schema example:
 
 ```yaml
 type: object
@@ -443,9 +443,9 @@ properties:
     type: [string, "null"]
 ```
 
-Ở đây `note` **bắt buộc hiện diện**, nhưng value có thể `null`.
+Here `note` is **required to be present**, though its value may be `null`.
 
-Ba request:
+Three requests:
 
 ```json
 {"id":"ord_1042"}
@@ -459,29 +459,29 @@ Ba request:
 {"id":"ord_1042","note":""}
 ```
 
-Theo schema ví dụ, request thứ nhất **không hợp lệ** (thiếu `note`), hai request sau hợp lệ (trừ khi có thêm minLength). Không được gộp **absent / null / empty string** làm một chỉ vì tiện cho serializer.
+Under this example schema, the first request is **invalid** (missing `note`), while the next two are valid (unless a minLength also applies). Never conflate **absent / null / empty string** merely for serializer convenience.
 
-Một JSON Schema `default` mang thông tin mặc định cho công cụ/consumer; **không bảo đảm mọi JSON Schema validator tự chèn default**. Nếu API muốn áp giá trị mặc định khi request thiếu field, phải công bố **runtime semantics** và test.
+A JSON Schema `default` carries default metadata for tools/consumers; **it does not guarantee every JSON Schema validator auto-inserts defaults**. If the API intends to apply a default when a field is omitted, publish the **runtime semantics** and test them.
 
-### 7.3. Siết ràng buộc ở response có thể khác
+### 7.3. Tightening constraints on responses can differ
 
-Nếu response trước đây bảo đảm `quantity` nằm trong `[0, 1000]` nhưng server mới chỉ trả `[1, 1000]`, response mới **vẫn hợp schema cũ** về kiểu và khoảng. Tuy nhiên:
+If a response previously guaranteed `quantity` in `[0, 1000]` and the new server returns only `[1, 1000]`, the new response **still conforms to the old schema** in type and range. However:
 
-- Một consumer dùng `quantity=0` để phát hiện hàng hết có thể không còn thấy tín hiệu đó.
-- Việc không trả đơn hàng `draft` nữa có thể phá workflow.
-- Nếu schema cũ nói `note` có thể null và server mới luôn trả string, đó thường là **thu hẹp dạng response**, nhưng làm thay đổi semantics của trường hợp chưa có note.
+- A consumer using `quantity=0` to detect out-of-stock items stops seeing that signal.
+- Omitting `draft` orders can break workflows.
+- If the old schema allowed `note` to be null and the new server always returns a string, that is **narrowing the response domain**, yet changes the semantics of "no note yet".
 
-Tóm lại: **thu hẹp output có thể tương thích cấu trúc nhưng không tự động tương thích nghiệp vụ**.
+In summary: **narrowing outputs can be structurally compatible without being automatically business-compatible**.
 
-### 7.4. Nới ràng buộc cũng có thể breaking ở chiều ngược
+### 7.4. Loosening constraints can also break in the opposite direction
 
-Nếu server đổi `status` response từ enum ba giá trị thành năm giá trị, đây là **mở rộng tập output**. Consumer dùng exhaustive switch trên ba giá trị có thể crash hoặc đi vào nhánh sai.
+If the server expands response `status` from a three-value enum to five values, that **expands the output set**. Consumers using exhaustive switches over three values may crash or take wrong branches.
 
-Nếu server **nới request** để nhận thêm giá trị, client cũ thường không bị ảnh hưởng khi gửi request cũ; nhưng nếu client mới bắt đầu gửi giá trị mới đến server cũ trong quá trình rollout phân tán, có thể gặp lỗi. Phải xét **mixed-version deployment và thứ tự cập nhật**.
+If the server **loosens requests** to accept more values, old clients sending old requests are usually unaffected; yet if new clients start sending the new values to old servers during a distributed rollout, failures can occur. Always consider **mixed-version deployments and update ordering**.
 
-## 8. Đừng quên response lỗi, metadata và enum
+## 8. Do not forget error responses, metadata, and enums
 
-“Dữ liệu trao đổi” không chỉ là JSON body của `200 OK`. Một API còn gửi lỗi, headers và event:
+"Exchanged data" is not limited to `200 OK` JSON bodies. An API also sends errors, headers, and events:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -489,42 +489,42 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.orders.example/problems/order-already-confirmed",
-  "title": "Đơn hàng đã được xác nhận",
+  "title": "Order is already confirmed",
   "status": 409,
   "code": "ORDER_ALREADY_CONFIRMED",
   "orderId": "ord_1042"
 }
 ```
 
-Nếu provider đổi `code` thành `ALREADY_DONE`, loại bỏ `orderId` hoặc chuyển `409` thành `200` kèm `success=false`, consumer có thể không còn xử lý đúng.
+If the provider renames `code` to `ALREADY_DONE`, drops `orderId`, or switches `409` to `200` with `success=false`, consumers may stop handling errors properly.
 
-### 8.1. Mã lỗi thường ổn định hơn câu mô tả
+### 8.1. Error codes are usually more stable than prose messages
 
-Với Problem Details (RFC 9457), `type` định danh loại vấn đề, `title` và `detail` là thông tin dễ đọc, `status` phản ánh HTTP status của response. Trường `code` và `orderId` trong ví dụ là **extension do API định nghĩa**, không phải field bắt buộc của RFC.
+With Problem Details (RFC 9457), `type` identifies the problem type, `title` and `detail` are human-readable descriptions, and `status` mirrors the HTTP status of the response. Fields `code` and `orderId` in the example are **API-defined extensions**, not mandatory RFC fields.
 
-Các thay đổi nên phân loại:
+Changes should be classified:
 
-| Thay đổi | Phân tích tương thích |
+| Change | Compatibility analysis |
 | --- | --- |
-| Sửa chính tả `title` hoặc bản dịch `detail` | Thường an toàn **nếu** consumer không parse câu mô tả |
-| Đổi `type` hoặc `code` đang được client dùng | Có thể breaking, cần alias/phiên bản/chuyển tiếp |
-| Bỏ `orderId` mà consumer dùng để đối soát | Breaking với consumer ấy |
-| Thêm extension field tùy chọn | Có điều kiện: consumer phải chịu unknown field |
-| Đổi `409` thành `422` | Có thể breaking đối với retry/branching SDK |
-| Đổi boolean `retryable` hoặc ý nghĩa của nó | Có thể gây retry sai và side effect |
-| Đổi `Retry-After` thành dạng khác hoặc bỏ đi | Có thể thay hành vi tải và độ tin cậy |
+| Fix typo in `title` or localize `detail` | Usually safe **if** consumers do not parse prose text |
+| Change `type` or `code` in client use | Can be breaking, requires alias/versioning/transition |
+| Drop `orderId` used by consumer for reconciliation | Breaking for that consumer |
+| Add optional extension field | Conditional: consumers must tolerate unknown fields |
+| Change `409` to `422` | Can break SDK retry/branching |
+| Change `retryable` boolean or its meaning | Can trigger wrong retries and side effects |
+| Change `Retry-After` format or omit it | Can alter load behavior and reliability |
 
-### 8.2. Enum là trường hợp dễ đánh giá nhầm
+### 8.2. Enums are easily misjudged
 
-Đối với **response enum**, thêm giá trị `"on_hold"` vào `status` có thể breaking nếu consumer cũ dùng exhaustive switch và không có nhánh unknown. Đối với **request enum**, thêm giá trị mà server chấp nhận thường nới tập input; nhưng client mới chỉ được gửi giá trị ấy tới **server version đã hỗ trợ**.
+For **response enums**, adding `"on_hold"` to `status` can be breaking if old consumers use exhaustive switches with no unknown branch. For **request enums**, adding an accepted value usually widens inputs; however, new clients must send that value only to **supporting server versions**.
 
-Đối với **xóa giá trị enum ở request**, client cũ có thể tiếp tục gửi giá trị đã bị cấm. Đối với **xóa giá trị enum ở response**, schema có thể thu hẹp, nhưng workflow đã dựa vào trạng thái đó có thể không chạy nữa.
+For **removing a request enum value**, old clients may keep sending the now-forbidden value. For **removing a response enum value**, the schema narrows, yet workflows depending on that state may stop triggering.
 
-Thiết kế SDK có nhánh fallback `UNKNOWN` giúp chịu **giá trị enum response mới** khi hợp đồng cho phép mở rộng. Nhưng không nên âm thầm biến một trạng thái thanh toán chưa biết thành `PAID` hoặc `FAILED`; fallback phải có semantics an toàn.
+Designing SDKs with an `UNKNOWN` fallback helps tolerate **new response enum values** when the contract allows extension. Never silently turn an unknown payment status into `PAID` or `FAILED`; fallbacks must have safe semantics.
 
-### 8.3. Webhook và event cũng cần contract migration
+### 8.3. Webhooks and events also need contract migration
 
-Ví dụ consumer nhận `order.confirmed` event v1:
+Suppose a consumer receives `order.confirmed` event v1:
 
 ```json
 {
@@ -538,15 +538,15 @@ Ví dụ consumer nhận `order.confirmed` event v1:
 }
 ```
 
-Nếu đổi `data.totalAmount` từ number sang object, **receiver của event cũ** có thể hỏng dù REST API được version. Cần version/schema cho **message/event riêng**, giữ event ID để dedup và xác định adapter/dual-publish nếu cần.
+If `data.totalAmount` changes from number to object, **old event receivers** can break even if the REST API is versioned. **Messages/events need their own versioning/schemas**, preserving event IDs for deduplication and providing adapters/dual-publish if needed.
 
-Việc publish hai phiên bản event có thể làm consumer xử lý cùng một business event **hai lần** nếu không có scope/event identity đúng. Không “dual publish” mà bỏ qua thiết kế dedup/idempotency.
+Publishing two versions of an event can cause consumers to process the same business event **twice** without proper scoping/event identity. Never "dual publish" while neglecting deduplication/idempotency design.
 
-## 9. Case xuyên suốt: nâng Order API mà client cũ vẫn chạy
+## 9. End-to-end case: upgrading the Order API while old clients keep running
 
-**Mục tiêu thiết kế:** tách tên khách hàng, biểu diễn tiền tệ chính xác hơn và chuẩn hóa ghi chú, nhưng không làm sập ERP cũ ngay khi deploy.
+**Design goal:** separate customer name, represent currency more accurately, and standardize notes without crashing the legacy ERP upon deployment.
 
-### 9.1. Hợp đồng v1 đang chạy
+### 9.1. Active v1 contract
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -560,7 +560,7 @@ Idempotency-Key: 12d799bb-a2fe-4e87-a8e6-275ead2d68fb
   "customerName": "Nguyễn An",
   "totalAmount": 299000,
   "currency": "VND",
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 6 PM"
 }
 ```
 
@@ -574,38 +574,38 @@ Content-Type: application/json
   "customerName": "Nguyễn An",
   "totalAmount": 299000,
   "currency": "VND",
-  "note": "Giao sau 18 giờ",
+  "note": "Deliver after 6 PM",
   "status": "created"
 }
 ```
 
-Hợp đồng v1 quy định:
+The v1 contract specifies:
 
-- `customerName` là **string bắt buộc** cho request, phản hồi cũng phải có.
-- `totalAmount` là **integer VND theo đơn vị đồng** (không dùng để lưu thập phân ngoại tệ).
-- `currency` hiện chỉ hỗ trợ `VND`.
-- `note` là optional trong request; response có thể `null`.
-- `status` trả một trong `created`, `confirmed`, `cancelled`.
+- `customerName` is a **required string** in requests and must also appear in responses.
+- `totalAmount` is an **integer VND in whole đồng** (not used for foreign currency decimals).
+- `currency` currently supports only `VND`.
+- `note` is optional in requests; responses may contain `null`.
+- `status` returns one of `created`, `confirmed`, `cancelled`.
 
-Nhóm mới muốn thêm `customer.displayName` và `total: {amount, currency}`, đồng thời bỏ `customerName`, `totalAmount` và `currency` khỏi v2.
+The team wants to add `customer.displayName` and `total: {amount, currency}`, while dropping `customerName`, `totalAmount`, and `currency` from v2.
 
-### 9.2. Phương án sai: thay trực tiếp representation v1
+### 9.2. Wrong approach: replacing the v1 representation directly
 
 ```json
 {
   "id": "ord_1042",
   "customer": {"displayName": "Nguyễn An"},
   "total": {"amount": "299000.00", "currency": "VND"},
-  "note": "Giao sau 18 giờ",
+  "note": "Deliver after 6 PM",
   "status": "created"
 }
 ```
 
-Nếu response này được trả ngay từ `GET /v1/orders/{id}`, các client đang nhận `number totalAmount` và `string customerName` **bị phá contract**. Dù OpenAPI mới mô tả object đúng, SDK cũ chưa được tái biên dịch và deploy.
+If this response is immediately returned from `GET /v1/orders/{id}`, clients expecting `number totalAmount` and `string customerName` **have their contract broken**. Even though the new OpenAPI describes the object accurately, old SDKs have not been recompiled and deployed.
 
-### 9.3. Giai đoạn expand ở phiên bản hỗ trợ hai kiểu client
+### 9.3. Expand phase when a version supports two client shapes
 
-Nếu response schema cũ cho phép extension fields và client đã được xác nhận chịu unknown fields, có thể **thêm field mới nhưng giữ field cũ**:
+If the old response schema permits extension fields and clients are verified to tolerate unknown fields, you can **add new fields while keeping old fields**:
 
 ```json
 {
@@ -620,33 +620,33 @@ Nếu response schema cũ cho phép extension fields và client đã được x�
     "amount": "299000.00",
     "currency": "VND"
   },
-  "note": "Giao sau 18 giờ",
+  "note": "Deliver after 6 PM",
   "status": "created"
 }
 ```
 
-Điều kiện:
+Conditions:
 
-- **Cùng một source of truth** cho cả representation cũ/mới.
-- Có kiểm thử mapping amount chính xác, không drift tiền tệ.
-- Có schema/tài liệu nêu field mới optional cho client cũ.
-- Client strict không chấp nhận unknown field phải được phục vụ bằng representation v1 nguyên dạng hoặc version/profile riêng.
-- Field cũ không bị bỏ chỉ vì số client mới tăng nhanh.
+- **Single source of truth** for both old and new representations.
+- Tests verifying exact amount mapping with zero currency drift.
+- Schema/documentation stating new fields are optional for old clients.
+- Strict clients rejecting unknown fields must receive the exact v1 representation or use a separate version/profile.
+- Old fields are not removed merely because new client adoption is growing fast.
 
-### 9.4. Request trong giai đoạn migration
+### 9.4. Requests during the migration phase
 
-Server có thể chấp nhận **hai shape** và map vào model chuẩn nội bộ:
+The server can accept **two shapes** and map them into an internal canonical model:
 
 ```mermaid
 flowchart TD
-    IN["POST /v1/orders hoặc /v2/orders"]
+    IN["POST /v1/orders or /v2/orders"]
     AUTH["Authn/authz, tenant scope, size limits"]
     V1["Validate v1<br/>customerName + integer totalAmount + currency"]
     V2["Validate v2<br/>customer.displayName + total.amount + currency"]
-    MAP["Map vào canonical domain model"]
+    MAP["Map into canonical domain model"]
     BIZ["Business validation, transaction, idempotency"]
-    R1["Serialize response v1"]
-    R2["Serialize response v2"]
+    R1["Serialize v1 response"]
+    R2["Serialize v2 response"]
     IN --> AUTH
     AUTH -->|"v1 profile"| V1
     AUTH -->|"v2 profile"| V2
@@ -657,9 +657,9 @@ flowchart TD
     BIZ --> R2
 ```
 
-Đây là **sơ đồ kiến trúc**, không có nghĩa server phải thực thi cả serializers cho mỗi request. API chọn **đúng một version/profile** cho từng request và trả response tương ứng.
+This is an **architectural diagram**, not an implication that the server runs both serializers per request. The API picks **exactly one version/profile** per request and returns the matching response.
 
-### 9.5. Hợp đồng v2 minh họa
+### 9.5. Illustrative v2 contract
 
 ```http
 POST /v2/orders HTTP/1.1
@@ -677,7 +677,7 @@ Idempotency-Key: 818ab3d9-79e2-4e9b-841e-65a67e6c5e38
     "amount": "299000.00",
     "currency": "VND"
   },
-  "note": "Giao trong giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
@@ -693,145 +693,145 @@ Content-Type: application/json
     "amount": "299000.00",
     "currency": "VND"
   },
-  "note": "Giao trong giờ hành chính",
+  "note": "Deliver during business hours",
   "status": "created"
 }
 ```
 
-V2 **không mặc nhiên nhận các ràng buộc siết mới** nếu điều đó phá nghiệp vụ consumer cần được hỗ trợ. Ví dụ muốn yêu cầu note tối thiểu 10 ký tự, provider phải giải thích **vì sao**, làm gì với `note=null`/missing của v1 và bảo đảm migration v2 được chuẩn bị. Ràng buộc version mới không nên được áp ngầm lên v1 khi cả hai còn được hỗ trợ.
+V2 **does not automatically inherit newly tightened constraints** if doing so breaks business needs of supported consumers. For example, to require `note` to be at least 10 characters, the provider must explain **why**, decide what to do with v1's `note=null`/missing, and ensure v2 migration is ready. New version constraints must not be applied implicitly to v1 while both remain supported.
 
-### 9.6. Hai version cùng ghi một đơn hàng
+### 9.6. Both versions writing the same order
 
-Trong giai đoạn chuyển đổi:
+During transition:
 
-- V1 và v2 đều map về **canonical domain model**, không lưu hai bản business object độc lập.
-- Business uniqueness như `(tenantId, externalOrderId)` vẫn phải được enforce xuyên phiên bản khi nghiệp vụ yêu cầu.
-- `Idempotency-Key` cần namespace/operation semantics rõ: **retry cùng logical operation không được tạo trùng** chỉ vì URL được đổi từ `/v1` sang `/v2`.
-- Nếu cross-version replay không được hỗ trợ, công bố rằng client phải giữ **cùng version của request ban đầu** và có business lookup/reconciliation khi di trú.
-- Response bản cũ giữ nguyên ý nghĩa số và enum, bản mới dùng projection mới.
+- Both v1 and v2 map to the **canonical domain model**, rather than storing two independent business objects.
+- Business uniqueness such as `(tenantId, externalOrderId)` must still be enforced across versions when business rules require.
+- `Idempotency-Key` needs clear namespace/operation semantics: **retrying the same logical operation must not create duplicates** merely because the URL changed from `/v1` to `/v2`.
+- If cross-version replay is unsupported, document that clients must stay on **the original request version** and provide business lookup/reconciliation during migration.
+- The old version response keeps old numeric and enum meanings; the new version uses the new projection.
 
-Không chạy “dual write” hai database riêng rồi giả định tự nhất quán; cần transaction/outbox/reconciliation theo kiến trúc thực.
+Do not "dual write" to two separate databases assuming automatic consistency; use real transactions/outbox/reconciliation per architecture.
 
-## 10. Expand → migrate → contract: quy trình giảm rủi ro
+## 10. Expand → migrate → contract: risk-reduction workflow
 
-Quy trình thường có ba giai đoạn, nhưng cần thêm **quan sát và điểm dừng rollback**:
+The workflow typically has three stages, plus **observability and rollback checkpoints**:
 
 ### 10.1. Expand
 
-Provider chuẩn bị khả năng chấp nhận hoặc phát **cả shape cũ và mới** trong đúng profile đã hỗ trợ:
+The provider prepares to accept or emit **both old and new shapes** in the right supported profiles:
 
-- Bổ sung field mới **mà chưa xóa field cũ**, nếu điều đó tương thích với consumer hoặc dùng version-specific response.
-- Server chấp nhận request cũ; endpoint v2 có thể bắt đầu nhận request mới.
-- Tạo adapter v1↔domain và v2↔domain, tránh đưa logic v2 lẫn vào code v1.
-- Bổ sung CI schema diff, contract tests, telemetry sử dụng version/field.
-- Đặt marker `deprecated` và tài liệu migration, không chỉ viết release note chung.
+- Add new fields **without deleting old fields**, if compatible with consumers or via version-specific responses.
+- Server keeps accepting old requests; v2 endpoint starts accepting new requests.
+- Build v1↔domain and v2↔domain adapters, avoiding leaking v2 logic into v1 code.
+- Add CI schema diffs, contract tests, and version/field usage telemetry.
+- Add `deprecated` markers and migration docs, not just generic release notes.
 
 ### 10.2. Migrate
 
-- Nâng SDK/client theo từng nhóm đã nhận diện.
-- Consumer đọc field mới, có fallback **đúng semantics**, không fallback tùy tiện.
-- Theo dõi client nào còn yêu cầu response v1; với response field cụ thể, chỉ traffic log **không chứng minh** consumer không đọc field cũ.
-- Đối chiếu giá trị cũ/mới để tìm mapping drift.
-- Với input đã đổi shape, kiểm reject rate, mismatch rate, data correctness và side effect trùng.
-- Giữ khả năng rollback mà không làm hỏng dữ liệu đã được v2 ghi.
+- Upgrade SDKs/clients by identified cohorts.
+- Consumers read new fields with **semantically safe fallbacks**, never arbitrary guesses.
+- Track which clients still request v1 responses; for specific response fields, traffic logs alone **do not prove** consumers stopped reading old fields.
+- Reconcile old/new values to catch mapping drift.
+- For reshaped inputs, monitor rejection rates, mismatch rates, data correctness, and duplicate side effects.
+- Preserve rollback capability without corrupting data already written by v2.
 
 ### 10.3. Contract
 
-Sau khi các điều kiện kết thúc được đáp ứng:
+Once exit criteria are met:
 
-- Ngừng hỗ trợ field cũ **ở version/profile đã công bố end-of-support**; không làm mất dữ liệu v1 khi v1 vẫn hỗ trợ.
-- Có thể xóa adapter cũ sau khi không còn consumer, message lịch sử và retry cần đọc.
-- Cập nhật tài liệu/changelog, code generation và contract tests.
-- Loại bỏ feature flag/dual-write sau khi có chứng cứ.
+- Retire old fields **in the version/profile with published end-of-support**; do not break v1 data while v1 remains supported.
+- Remove old adapters once no supported consumers, historical messages, or retries depend on them.
+- Update documentation/changelogs, code generation, and contract tests.
+- Remove feature flags/dual-writes after gathering evidence.
 
 ```mermaid
 flowchart LR
-    E["EXPAND<br/>schema + adapters hỗ trợ cũ/mới"]
-    M["MIGRATE<br/>client rollout + quan sát + đối soát"]
-    G{"Đủ điều kiện<br/>chấm dứt hỗ trợ?"}
-    C["CONTRACT<br/>bỏ field/adapter cũ ở version mới"]
-    H["Giữ hỗ trợ<br/>điều tra và thông báo"]
+    E["EXPAND<br/>schema + adapters supporting old/new"]
+    M["MIGRATE<br/>client rollout + observation + reconciliation"]
+    G{"Exit criteria met<br/>to retire support?"}
+    C["CONTRACT<br/>remove old fields/adapters in new version"]
+    H["Keep support<br/>investigate and communicate"]
     E --> M --> G
-    G -->|"Có"| C
-    G -->|"Chưa"| H --> M
+    G -->|"Yes"| C
+    G -->|"Not yet"| H --> M
 ```
 
-### 10.4. Điều kiện chấm dứt phải dựa trên bằng chứng
+### 10.4. Exit criteria must be evidence-based
 
-| Kiểm tra | Tiêu chí ví dụ |
+| Check | Example criterion |
 | --- | --- |
-| Consumer inventory | Có danh sách client owner, SDK versions và kênh liên hệ |
-| Traffic version | Không còn request v1 trong thời gian quan sát phù hợp, **nếu đủ để kết luận** |
-| Field usage | Consumer xác nhận đã bỏ field; contract tests của client mới chạy |
-| Data conversion | Old/new values đối chiếu qua bộ mẫu đa dạng, không mất precision |
-| Backfill/history | Dữ liệu cũ đã migrate hoặc adapter đọc được |
-| Pending workflows | Không còn job/retry/event lịch sử cần shape cũ |
-| Change communication | Có mốc thông báo, lộ trình và hướng dẫn rollback |
-| Security | Không duy trì field nhạy cảm lâu hơn nhu cầu được phê duyệt |
+| Consumer inventory | List of client owners, SDK versions, and contact channels |
+| Version traffic | Zero v1 requests over an appropriate window, **if sufficient to conclude** |
+| Field usage | Consumers confirmed dropping the field; new client contract tests running |
+| Data conversion | Old/new values reconciled across diverse samples without precision loss |
+| Backfill/history | Old data migrated or readable via adapters |
+| Pending workflows | No remaining jobs/retries/historical events needing old shape |
+| Change communication | Notices, timeline, and rollback instructions published |
+| Security | Sensitive fields not kept longer than approved necessity |
 
-**Không thể quan sát mọi field được client đọc chỉ từ request logs**. Provider có thể biết client gọi `GET /orders` nhưng không biết nó lấy `customerName` hay không. Consumer-driven contracts và xác nhận của các bên tích hợp giúp lấp khoảng trống này.
+**Not every field read by a client is observable from request logs.** The provider sees that a client called `GET /orders`, not whether it read `customerName`. Consumer-driven contracts and integrator confirmations close this gap.
 
-## 11. Versioning khi không thể giữ hai schema trong một representation
+## 11. Versioning when two schemas cannot live in one representation
 
-Khi thay đổi phá vỡ hợp đồng đã công bố, provider cần tách phiên bản hoặc profile để consumer cũ và mới không bị ép dùng cùng representation.
+When a change breaks the published contract, the provider must separate versions or profiles so old and new consumers are not forced onto the same representation.
 
-### 11.1. Những cách thể hiện version
+### 11.1. Ways to express versions
 
-| Cách | Ví dụ | Điểm cần quyết định |
+| Method | Example | Decisions needed |
 | --- | --- | --- |
-| URL path | `/v1/orders` và `/v2/orders` | Rõ trên URL; route và cache/docs phải hỗ trợ hai version |
-| Media type | `Accept: application/vnd.example.order-v2+json` | Content negotiation và cache `Vary: Accept` |
-| Version header riêng | `Api-Version: 2026-11-27` | Gateway, cache và SDK phải truyền chính xác |
-| API theo release date | `2026-11-27` | Cần tài liệu version selection và sunset |
-| Separate endpoint/resource | `/orders` vs `/order-views` | Có thể phù hợp khi đổi hẳn mô hình, không chỉ field name |
+| URL path | `/v1/orders` and `/v2/orders` | Visible in URLs; routing, caching, and docs must support both |
+| Media type | `Accept: application/vnd.example.order-v2+json` | Content negotiation and cache `Vary: Accept` |
+| Custom version header | `Api-Version: 2026-11-27` | Gateways, caches, and SDKs must forward accurately |
+| Release-date API | `2026-11-27` | Needs version selection and sunset docs |
+| Separate endpoint/resource | `/orders` vs `/order-views` | Suitable when model changes fundamentally, not just field names |
 
-Không có cách nào tự bảo đảm backward compatibility. **Version là ranh giới contract được công bố**, còn backend có thể dùng chung code/domain model. Nếu version trong header quyết định representation, phải xem xét cache keys, `Vary`, observability và quyền.
+None of these automatically guarantees backward compatibility. **Version is a published contract boundary**, while the backend may share code/domain models. If headers select representations, cache keys, `Vary`, observability, and permissions must be handled.
 
-### 11.2. SemVer không thay phép thử consumer
+### 11.2. SemVer does not replace consumer testing
 
-Một API dùng “major version” khi breaking change là một **quy ước tốt có thể áp dụng**, không phải luật HTTP. Một schema diff tool có thể gắn nhãn “major” cho việc bỏ required field, nhưng không biết:
+Using a "major version" on breaking changes is a **good convention to adopt**, not an HTTP law. A schema diff tool may tag removing a required field as "major", yet cannot know:
 
-- Đơn vị amount bị đổi mà JSON type vẫn `number`.
-- Field cũ chỉ được phép trả cho một nhóm quyền.
-- Client có dùng giá trị enum cũ để kích hoạt workflow không.
-- Bảng dữ liệu cũ còn record vi phạm constraint mới.
+- That the amount unit changed while the JSON type stayed `number`.
+- That an old field may be returned only to one permission group.
+- Whether clients use an old enum value to trigger a workflow.
+- Whether legacy database tables still hold records violating new constraints.
 
-Versioning cần kết hợp **semantic review, consumer contracts và real deployment**.
+Versioning must combine **semantic review, consumer contracts, and real deployments**.
 
-### 11.3. Không nhầm version API với version persistence
+### 11.3. Do not confuse API version with persistence version
 
-Một database có thể migrate `customer_name` thành hai cột khác nhưng endpoint v1 vẫn có thể map và trả `customerName` đúng như trước. Ngược lại, dữ liệu database giữ nguyên không có nghĩa API response được phép đổi tên field.
+A database can migrate `customer_name` into two separate columns while endpoint v1 still maps and returns `customerName` as before. Conversely, an unchanged database does not permit renaming API response fields.
 
-Tách **internal schema evolution** khỏi **external API contract** giúp provider cải tiến storage mà không bắt mọi đối tác nâng cấp đồng thời.
+Separating **internal schema evolution** from **external API contracts** lets providers improve storage without forcing all partners to upgrade simultaneously.
 
-### 11.4. Deprecation, Sunset và thông báo
+### 11.4. Deprecation, Sunset, and notices
 
-Provider có thể công bố lộ trình:
-
-```text
-T0:  Công bố field customerName deprecated; hỗ trợ customer.displayName.
-T1:  SDK mới và endpoint v2 có mặt; bắt đầu migration.
-T2:  Theo dõi mức sử dụng, đối soát, contact client còn phụ thuộc.
-T3:  Công bố thời điểm ngừng hỗ trợ v1 và hướng dẫn nâng cấp.
-T4:  Ngừng v1 sau khi chính sách hỗ trợ/ngoại lệ được giải quyết.
-```
-
-HTTP có các cơ chế header có thể hỗ trợ thông báo deprecation/sunset, nhưng client sẽ không tự di trú chỉ vì server gửi header. Nếu dùng, cần triển khai theo semantics/format của đặc tả tương ứng và **không thay thế** tài liệu, email/portal thông báo, hỗ trợ SDK và theo dõi consumer.
-
-### 11.5. Mixed-version deployment là một trạng thái bình thường
-
-Trong triển khai rolling/canary, một phần server hoặc client có thể chạy version cũ:
+Providers can publish a schedule:
 
 ```text
-Client v1 -> Server v1 hoặc v2
-Client v2 -> Server v1 hoặc v2
+T0:  Announce customerName deprecated; support customer.displayName.
+T1:  New SDKs and v2 endpoints live; migration begins.
+T2:  Monitor usage, reconcile, contact remaining dependent clients.
+T3:  Announce v1 end-of-support date and upgrade guide.
+T4:  Retire v1 after support policies/exceptions are resolved.
 ```
 
-Ma trận bốn kết hợp phải được đánh giá. Nếu server v1 chưa nhận field mới, không bật client gửi field mới tới mọi server trước khi server fleet đã hỗ trợ. Nếu phản hồi mới được phát trước khi client fleet đã cập nhật, các thiết bị offline lâu ngày có thể bị hỏng.
+HTTP offers header mechanisms to aid deprecation/sunset signaling, yet clients will not migrate automatically just because the server sends headers. If used, follow the semantics/format of the relevant specifications, and **never treat them as replacements** for docs, email/portal notices, SDK support, and consumer tracking.
 
-## 12. OpenAPI/JSON Schema: ví dụ before–after có thể kiểm tra
+### 11.5. Mixed-version deployment is normal
 
-### 12.1. Schema request v1
+During rolling/canary deployments, part of the server or client fleet runs old versions:
+
+```text
+Client v1 -> Server v1 or v2
+Client v2 -> Server v1 or v2
+```
+
+All four combinations in the matrix must be evaluated. If server v1 does not yet accept a new field, do not enable clients to send it across the fleet before servers support it. If new responses are emitted before clients update, long-offline devices can break.
+
+## 12. OpenAPI/JSON Schema: testable before–after examples
+
+### 12.1. Request schema v1
 
 ```yaml
 OrderCreateV1:
@@ -852,7 +852,7 @@ OrderCreateV1:
     totalAmount:
       type: integer
       minimum: 0
-      description: Số tiền nguyên theo đơn vị đồng VND
+      description: Integer amount in whole VND
     currency:
       type: string
       enum: [VND]
@@ -862,7 +862,7 @@ OrderCreateV1:
   additionalProperties: false
 ```
 
-### 12.2. Schema request v2
+### 12.2. Request schema v2
 
 ```yaml
 OrderCreateV2:
@@ -891,7 +891,7 @@ OrderCreateV2:
         amount:
           type: string
           pattern: '^[0-9]+(\.[0-9]{1,2})?$'
-          description: Decimal string không âm; quy tắc scale rõ theo currency
+          description: Non-negative decimal string; explicit scale rules per currency
         currency:
           type: string
           enum: [VND]
@@ -902,9 +902,9 @@ OrderCreateV2:
   additionalProperties: false
 ```
 
-Hai schema trên **không thay thế cho nhau**. V2 dùng type/shape khác, nên cần version/adapter. Lưu ý ví dụ **chưa siết** `note` để chứng minh **việc đổi shape không bắt buộc kéo theo siết validation**. Nếu muốn siết, thực hiện quyết định riêng với đánh giá migration và dữ liệu lịch sử.
+These two schemas **are not interchangeable**. V2 uses different types/shapes, requiring versioning/adapters. Notice the example **does not tighten** `note` to demonstrate that **changing shape does not require tightening validation**. If tightening is desired, treat it as a separate decision evaluated for migration and historical data.
 
-### 12.3. Schema response v1 giữ nguyên khi v1 còn hỗ trợ
+### 12.3. Response schema v1 stays intact while v1 is supported
 
 ```yaml
 OrderResponseV1:
@@ -920,9 +920,9 @@ OrderResponseV1:
   additionalProperties: false
 ```
 
-Vì `additionalProperties: false`, việc thêm `customer` vào chính response v1 **có thể phá client tuân schema strict**. Trong ví dụ, cách an toàn là **trả representation v1 đúng schema v1** cho consumer v1; response v2 chỉ trả ở endpoint/profile v2. Đây là lý do không luôn dùng kỹ thuật “trả cả field cũ và mới” trên một endpoint đã công bố closed schema.
+Because of `additionalProperties: false`, adding `customer` directly to the v1 response **can break strict-schema clients**. In this example, the safe approach is **returning the v1 representation matching v1 schema** to v1 consumers; v2 responses are returned only on the v2 endpoint/profile. That is why "returning both old and new fields" cannot always be used on an endpoint with a published closed schema.
 
-### 12.4. Schema response v2
+### 12.4. Response schema v2
 
 ```yaml
 OrderResponseV2:
@@ -945,30 +945,30 @@ OrderResponseV2:
     status: {type: string, enum: [created, confirmed, cancelled]}
 ```
 
-Các snippet là **fragment OpenAPI 3.1/JSON Schema** để so sánh, chưa phải file OpenAPI hoàn chỉnh có `openapi/info/paths/securitySchemes` và mọi metadata. Server phải validate **runtime** và test mapping; chỉ viết schema không làm adapter hoạt động đúng.
+These snippets are **OpenAPI 3.1/JSON Schema fragments** for comparison, not complete OpenAPI files with `openapi/info/paths/securitySchemes` and full metadata. The server must validate at **runtime** and test mapping; writing a schema alone does not make an adapter work.
 
-### 12.5. Schema diff có thể và không thể làm gì?
+### 12.5. What can and cannot schema diff do?
 
-Diff tự động thường có thể phát hiện:
+Automated diffs usually detect:
 
-- Required field bị xóa hoặc thêm.
-- Property đổi kiểu, `enum` bị thay, min/max/pattern bị siết.
-- Path/method/response code bị bỏ.
-- Media type, parameter hoặc security requirement thay đổi.
+- Added or removed required fields.
+- Property type changes, `enum` changes, tightened min/max/patterns.
+- Removed paths/methods/response codes.
+- Changed media types, parameters, or security requirements.
 
-Nhưng diff không chứng minh:
+Yet diffs cannot prove:
 
-- Hai field alias có cùng nghĩa.
-- Dữ liệu lịch sử convert không mất số/currency.
-- Business validation và authorization giữ nguyên.
-- Dịch vụ phụ trợ vẫn nhận event schema cũ.
-- Các consumer đang chạy đã thực sự nâng cấp.
+- That two aliased fields share the same meaning.
+- That historical data converts without losing precision/currency.
+- That business validation and authorization stay preserved.
+- That auxiliary services still receive old event schemas.
+- That running consumers have actually upgraded.
 
-**Diff là tín hiệu sớm để review, không phải giấy chứng nhận compatible.**
+**Diff is an early signal for review, not a compatibility certificate.**
 
-## 13. Adapter và chuyển đổi dữ liệu: bảo toàn ý nghĩa, không chỉ ép kiểu
+## 13. Adapters and data conversion: preserve meaning, not just cast types
 
-Trong hai phiên bản, nên chọn một **mô hình nghiệp vụ chuẩn** để tránh hai nhánh code có hai logic xử lý đơn hàng khác nhau.
+Across two versions, choose a **canonical business model** to avoid two code branches having divergent order-processing logic.
 
 ```text
             Contract v1           Contract v2
@@ -986,13 +986,13 @@ Trong hai phiên bản, nên chọn một **mô hình nghiệp vụ chuẩn** đ
              serialize v1             serialize v2
 ```
 
-### 13.1. Pseudocode TypeScript minh họa adapter
+### 13.1. Illustrative TypeScript adapter pseudocode
 
 ```typescript
 type OrderV1 = {
   externalOrderId: string;
   customerName: string;
-  totalAmount: number; // integer đồng VND, chỉ khi bảo đảm safe integer
+  totalAmount: number; // integer VND, only when safe integer is guaranteed
   currency: "VND";
   note?: string | null;
 };
@@ -1026,8 +1026,8 @@ function fromV1(input: OrderV1): CanonicalOrder {
 }
 
 function fromV2(input: OrderV2): CanonicalOrder {
-  // Ví dụ: VND sử dụng số nguyên đồng. Chỉ nhận decimal .00,
-  // không dùng Number(input.total.amount) để làm tròn âm thầm.
+  // Example: VND uses whole-unit integers. Accept only .00 decimals;
+  // never use Number(input.total.amount) to round silently.
   if (!/^(0|[1-9][0-9]*)(\.00)?$/.test(input.total.amount)) {
     throw new Error("INVALID_TOTAL_AMOUNT");
   }
@@ -1042,27 +1042,27 @@ function fromV2(input: OrderV2): CanonicalOrder {
 }
 ```
 
-Đây là **đoạn học thuật**, không phải validation đầy đủ. Trước khi gọi adapter vẫn phải kiểm schema, xác thực caller, tenant, quyền, độ dài input và giới hạn số tiền phù hợp nghiệp vụ; khi trả v1 phải kiểm số tiền có thể biểu diễn theo **integer range của v1**. Mô hình dùng `bigint` để tránh sai số ở domain, nhưng JSON serializer **không tự stringify BigInt** trong JavaScript: cần chuyển sang representation v1/v2 đã định nghĩa trước khi gửi HTTP.
+This is an **academic snippet**, not complete validation. Before invoking the adapter, you still must validate schemas, authenticate callers, verify tenants, permissions, input lengths, and business amount bounds; when returning v1, verify the amount fits **v1's integer range**. The model uses `bigint` to avoid domain precision loss, yet JSON serializers **do not automatically stringify `BigInt`** in JavaScript: convert to the defined v1/v2 representation before sending over HTTP.
 
-### 13.2. Không tự làm tròn dữ liệu khi migrate
+### 13.2. Do not auto-round data during migration
 
-Nếu v2 nhận `"299000.50"` VND mà nghiệp vụ chỉ hỗ trợ số nguyên đồng, adapter ví dụ **từ chối**. Nếu tự làm tròn thành 299001, chuyển sang v1 rồi lại lấy lại v2, dữ liệu **không còn giữ nguyên ý nghĩa**. Với currency có minor units khác, phải có quy tắc cụ thể theo currency; không ép mọi đồng tiền vào một regex cố định rồi tuyên bố tương thích đa tiền tệ.
+If v2 receives `"299000.50"` VND when the business only supports whole VND, the example adapter **rejects** it. If it silently rounded to 299001, converted to v1, and was fetched again via v2, the data **would no longer retain its original meaning**. Currencies with different minor units require currency-specific rules; never force all currencies into a single fixed regex and claim multi-currency compatibility.
 
-### 13.3. Data backfill và schema migration
+### 13.3. Data backfill and schema migration
 
-Nếu storage cũ chỉ có `customer_name`, version v2 có thể đọc từ đó qua adapter mà không cần backfill ngay. Nhưng khi cần thêm cấu trúc customer mới:
+If legacy storage only has `customer_name`, v2 can read from it via an adapter without immediate backfilling. Yet when adding a new customer structure:
 
-- **Expand database schema** trước khi app mới ghi dữ liệu mới.
-- Backfill theo batch có checkpoint, idempotency và audit; không khóa hệ thống vô hạn.
-- Ghi đồng bộ hoặc dùng nguồn canonical để giữ old/new projection nhất quán.
-- Đọc đối chiếu các bản ghi đã chuyển, gồm null/Unicode/amount lớn.
-- Chỉ drop cột cũ khi không còn reader/job/event lịch sử phụ thuộc.
+- **Expand the database schema** before new apps write new data.
+- Backfill in checkpointed, idempotent, audited batches; never lock the system indefinitely.
+- Write consistently or use a canonical source to keep old/new projections aligned.
+- Reconcile migrated records, including nulls, Unicode, and large amounts.
+- Drop old columns only when no readers, jobs, or historical events still rely on them.
 
-**External API change và database schema migration là hai lịch trình khác nhau**; phối hợp thứ tự để tránh downtime, nhưng không lộ tên cột database thành hợp đồng công khai.
+**External API changes and database schema migrations follow separate schedules**; coordinate their ordering to prevent downtime, without leaking DB column names into the public contract.
 
-## 14. Biên giới validation: đừng áp rule v2 lên client v1
+## 14. Validation boundaries: do not apply v2 rules to v1 clients
 
-Mỗi version nên có **schema và error mapping tương ứng**:
+Each version should have its own **schema and corresponding error mapping**:
 
 ```mermaid
 sequenceDiagram
@@ -1085,451 +1085,451 @@ sequenceDiagram
     V2-->>C2: Serialize v2 response
 ```
 
-### 14.1. Validation order hợp lý
+### 14.1. Sensible validation order
 
-1. Parse media type/request body đúng giới hạn.
-2. Authenticate/authorize trong scope đã được xác minh.
-3. Chọn **version/profile** dựa trên route/header/media type hợp lệ.
-4. Validate cấu trúc theo schema version đã chọn.
-5. Chuẩn hóa kiểu với adapter **không mất semantics**.
-6. Apply business rules áp dụng cho operation/caller, có cân nhắc contract version.
-7. Thực thi idempotency/concurrency/transaction đúng scope.
-8. Serialize response theo **cùng version đã chọn** và quyền hiện tại.
+1. Parse media type/request body within size bounds.
+2. Authenticate/authorize within the verified scope.
+3. Select **version/profile** from a valid route/header/media type.
+4. Validate structure against the selected version's schema.
+5. Normalize types in the adapter **without losing semantics**.
+6. Apply business rules for the operation/caller, respecting contract version.
+7. Execute idempotency/concurrency/transactions in the right scope.
+8. Serialize the response under the **same selected version** and current permissions.
 
-Thứ tự chi tiết của authentication, parsing và routing có thể thay đổi theo gateway/framework; điểm thiết yếu là **không chọn policy theo một field do caller tự khai mà không kiểm tra**, và không lẫn validation v2 với v1.
+Exact ordering of authentication, parsing, and routing can vary by gateway/framework; the essential rule is **never choose policies based on an unverified self-declared caller field**, and never mix v2 validation into v1.
 
-### 14.2. Cách xử lý unknown field cần được công bố
+### 14.2. Unknown-field handling must be published
 
-Nếu API **đóng schema** với `additionalProperties: false`, client gửi field ngoài danh mục có thể bị reject. Điều này bảo vệ việc typo input bị lặng lẽ bỏ qua nhưng làm additive evolution khó hơn.
+If the API **closes schemas** with `additionalProperties: false`, clients sending unlisted fields are rejected. That prevents input typos from being silently dropped, though it makes additive evolution harder.
 
-Nếu API **mở schema**, nó có thể bỏ qua field chưa biết hoặc giữ extension ở nơi được định nghĩa. Nhưng **không được bỏ qua các field có ảnh hưởng đến side effect khi consumer tưởng đã được xử lý**. Ví dụ `"sendEmail": false` bị server bỏ qua rồi vẫn gửi email là lỗi semantic nguy hiểm.
+If the API **opens schemas**, it can ignore unknown fields or retain extensions in designated places. However, **it must not ignore fields affecting side effects when consumers think they were processed**. For instance, ignoring `"sendEmail": false` and still sending an email is a dangerous semantic bug.
 
-Nên:
+Best practices:
 
-- Dùng allowlist cho field điều khiển nghiệp vụ/bảo mật.
-- Phân biệt **unknown extension** với **known-but-deprecated** field.
-- Không đánh đồng “JSON parser bỏ qua” với “server có bảo đảm tương thích”.
-- Với event, receiver có thể bỏ qua extension không hiểu nhưng vẫn phải validate envelope và các field quyết định hành động.
+- Use allowlists for fields controlling business logic/security.
+- Distinguish **unknown extensions** from **known-but-deprecated** fields.
+- Never equate "JSON parser ignored it" with "server guarantees compatibility".
+- For events, receivers can ignore unknown extensions yet must still validate the envelope and action-driving fields.
 
-### 14.3. Mismatch giữa OpenAPI và runtime là một lỗi contract
+### 14.3. Mismatches between OpenAPI and runtime are contract bugs
 
-Nếu schema v1 nêu `note maxLength=500` nhưng server mới đột nhiên từ chối note dài hơn 100, contract **đã bị siết tại runtime** dù OpenAPI không đổi. Một API diff chỉ so file OpenAPI sẽ không phát hiện.
+If schema v1 specifies `note maxLength=500` yet the new server suddenly rejects notes over 100 characters, the contract **was tightened at runtime** even though OpenAPI did not change. An API diff comparing only OpenAPI files misses this.
 
-Cần contract tests gửi **giá trị biên hợp lệ theo v1** tới provider đang chạy, không chỉ validate tài liệu. Tương tự, nếu server trả object mới trong field mà schema vẫn ghi number, response validation phải phát hiện.
+You need contract tests sending **valid v1 boundary values** to the running provider, not just validating documents. Similarly, if the server returns an object in a field documented as a number, response validation must catch it.
 
-## 15. Ma trận phân loại tương thích để review thay đổi
+## 15. Compatibility classification matrix for reviewing changes
 
-Đối với một API v1 đang phục vụ client cũ:
+For a v1 API serving old clients:
 
-| Thay đổi | Request compatibility | Response compatibility | Lưu ý |
+| Change | Request compatibility | Response compatibility | Notes |
 | --- | --- | --- | --- |
-| Thêm field **optional** vào request schema, server vẫn nhận input cũ | Thường được | Không áp dụng trực tiếp | Không đòi client cũ gửi ngay |
-| Thêm field **required** vào request | **Breaking** | Không áp dụng | Request cũ thiếu field |
-| Bỏ required field khỏi request schema | Có thể nới input nếu server vẫn giữ semantics | Không áp dụng | Bỏ validation khác với bỏ **hành vi** của field |
-| Bỏ field request đang dùng, server reject nó | **Breaking** | Không áp dụng | Client cũ tiếp tục gửi |
-| Bỏ field request nhưng server ignore | Có thể chấp nhận về syntax | Không áp dụng | Có thể breaking về side effect |
-| Đổi tên request và chỉ nhận tên mới | **Breaking** | Không áp dụng | Cần alias/adapter hoặc v2 |
-| Đổi type request | **Thường breaking** | Không áp dụng | Cần converter có semantics |
-| Siết min/max/pattern/enum request | **Breaking** khi loại giá trị cũ | Không áp dụng | Phải đo dữ liệu gửi thực |
-| Nới min/max/enum request | Thường tương thích với client cũ | Không áp dụng | Client mới chưa nên gửi tới server cũ |
-| Thêm field optional vào response | Không áp dụng | **Có điều kiện** | Strict parser/closed schema có thể reject |
-| Thêm field required vào response | Không áp dụng | Có điều kiện | Output có field mới; client cũ có thể không biết |
-| Bỏ required field response | Không áp dụng | **Breaking** | Client cũ được hứa luôn có |
-| Bỏ optional field response | Không áp dụng | Có thể đúng cấu trúc | Vẫn cần xem consumer thực tế |
-| Đổi tên response field | Không áp dụng | **Thường breaking** | Cần giữ field cũ hoặc v2 |
-| Đổi type response field | Không áp dụng | **Thường breaking** | Không nên tự trả union cho parser cũ |
-| Siết tập giá trị response | Không áp dụng | Có thể đúng cấu trúc | Cần kiểm nghĩa và workflow |
-| Nới tập giá trị response/enum | Không áp dụng | Có thể breaking | Consumer phải có fallback an toàn |
-| Đổi ý nghĩa field nhưng giữ type | Có thể breaking | Có thể breaking | Schema diff khó nhận ra |
+| Add **optional** field to request schema; server still accepts old input | Usually fine | Not directly applicable | Does not force old clients to send immediately |
+| Add **required** field to request | **Breaking** | Not applicable | Old requests lack the field |
+| Drop required constraint from request schema | Can widen input if server keeps semantics | Not applicable | Dropping validation differs from dropping **behavior** of the field |
+| Drop active request field; server rejects it | **Breaking** | Not applicable | Old clients keep sending it |
+| Drop request field while server ignores it | May pass syntax | Not applicable | Can break side effects |
+| Rename request field and accept only new name | **Breaking** | Not applicable | Needs alias/adapter or v2 |
+| Change request type | **Usually breaking** | Not applicable | Needs semantic-preserving converter |
+| Tighten request min/max/pattern/enum | **Breaking** if rejecting old values | Not applicable | Must measure real traffic values |
+| Loosen request min/max/enum | Usually compatible with old clients | Not applicable | New clients must not send to old servers yet |
+| Add optional field to response | Not applicable | **Conditional** | Strict parsers/closed schemas may reject |
+| Add required field to response | Not applicable | Conditional | Output adds field; old clients may not know it |
+| Remove required response field | Not applicable | **Breaking** | Old clients were promised it |
+| Remove optional response field | Not applicable | May be structurally valid | Still must check real consumers |
+| Rename response field | Not applicable | **Usually breaking** | Must retain old field or use v2 |
+| Change response field type | Not applicable | **Usually breaking** | Do not emit union to old parsers |
+| Narrow response value set | Not applicable | May be structurally valid | Check semantics and workflows |
+| Widen response value/enum set | Not applicable | Can be breaking | Consumers need safe fallbacks |
+| Change field meaning while keeping type | Can be breaking | Can be breaking | Hard for schema diffs to catch |
 
-**Một thay đổi có thể thuộc nhiều dòng.** Chẳng hạn đổi `totalAmount` sang `total.amount` vừa **rename, đổi type, đổi cấu trúc và đổi representation precision**.
+**A single change can span multiple rows.** For example, changing `totalAmount` to `total.amount` simultaneously **renames, retypes, restructures, and changes representation precision**.
 
-## 16. CI và consumer-driven contract tests
+## 16. CI and consumer-driven contract tests
 
-### 16.1. Bốn lớp kiểm tra bổ sung nhau
+### 16.1. Four complementary verification layers
 
-| Lớp | Cách kiểm tra | Điều nó không tự chứng minh |
+| Layer | How it checks | What it cannot prove alone |
 | --- | --- | --- |
-| **Schema diff** | So `OpenAPI` cũ/mới và phân loại thay đổi | Semantics nghiệp vụ, runtime thực tế |
-| **Provider contract tests** | Gửi request biên, validate response thực | Client cụ thể có đọc field nào |
-| **Consumer-driven contracts** | Consumer mô tả phần contract họ cần; provider xác nhận | Mọi consumer đều được biết hoặc luôn cập nhật |
-| **End-to-end migration tests** | Chạy SDK cũ/mới, dữ liệu cũ/mới, thử mixed versions | Hành vi ngoài môi trường/tải chưa được đại diện |
+| **Schema diff** | Compares old/new `OpenAPI` and classifies changes | Business semantics, actual runtime |
+| **Provider contract tests** | Sends boundary requests, validates real responses | Which fields specific clients read |
+| **Consumer-driven contracts** | Consumers describe needed contract slices; provider verifies | Every consumer is known or always up to date |
+| **End-to-end migration tests** | Runs old/new SDKs, old/new data, tests mixed versions | Unrepresented environments/load behavior |
 
-### 16.2. Bộ kiểm thử v1 → v2 cần chứng minh gì?
+### 16.2. What must a v1 → v2 test suite prove?
 
-Với một SDK v1 còn được hỗ trợ:
+For a supported v1 SDK:
 
-- Vẫn gửi được request v1 không có field mới.
-- Provider vẫn trả `customerName` **string** và `totalAmount` **integer VND**.
-- `note=null`/missing được xử lý theo **đúng quy tắc v1**.
-- Các giá trị `status` mà v1 đã hỗ trợ vẫn có semantics tương ứng.
-- Response lỗi giữ `status/type/code` ổn định hoặc có alias/đường migration.
-- Dữ liệu không bị mất precision hay lộ sai tenant.
+- Still sends v1 requests without new fields.
+- Provider still returns `customerName` as **string** and `totalAmount` as **integer VND**.
+- `note=null`/missing follows **exact v1 rules**.
+- Supported `status` values preserve their semantics.
+- Error responses keep stable `status/type/code` or aliases/migration paths.
+- Data suffers no precision loss or cross-tenant leakage.
 
-Với SDK v2:
+For SDK v2:
 
-- Gửi `customer.displayName` và `total.amount` theo schema.
-- Không trông chờ field v1 nếu v2 không có.
-- Giá trị amount không hợp lệ nhận lỗi validation **ổn định**.
-- Nếu chọn cùng business reference, dedup/idempotency không bị phá vì có hai version.
-- Kết quả domain sau map v1/v2 **tương đương** trên tập giá trị hai version cùng biểu diễn được.
+- Sends `customer.displayName` and `total.amount` per schema.
+- Does not expect v1-only fields absent in v2.
+- Invalid amount values receive **stable** validation errors.
+- On shared business references, dedup/idempotency is not broken by having two versions.
+- Domain outcomes after v1/v2 mapping are **equivalent** across values representable in both versions.
 
-### 16.3. Kiểm thử tương đương theo nghiệp vụ
+### 16.3. Business equivalence testing
 
-Ví dụ cùng đơn hàng theo hai shape:
+For example, the same order in two shapes:
 
 ```text
 v1: totalAmount=299000, currency=VND
 v2: total.amount="299000.00", currency=VND
-expected canonical amount = 299000 đồng VND
+expected canonical amount = 299000 VND
 ```
 
-Test không chỉ so hai JSON string; kiểm **canonical amount, order ID, business action, output của serializer** và trường hợp lỗi.
+Tests do not just compare two JSON strings; they check **canonical amounts, order IDs, business actions, serializer output**, and error cases.
 
-Không thử `v2 amount="299000.50"` rồi “mong v1 trả 299001” trừ khi có rounding policy được công bố. Một migration có thể **từ chối** những giá trị không biểu diễn được trong model cũ.
+Do not test `v2 amount="299000.50"` and "expect v1 to return 299001" unless a rounding policy is published. A migration may **reject** values unrepresentable in the old model.
 
-### 16.4. Test không chỉ với ví dụ “đẹp”
+### 16.4. Test beyond "clean" examples
 
-Các input cần đưa vào:
+Inputs to include:
 
-- Field missing, `null`, empty string, whitespace-only.
-- Unicode tiếng Việt, emoji, chữ có dấu, escaping.
-- Số lớn ở biên safe integer và precision decimal.
-- Enum chưa biết, tên field sai chính tả.
-- Length đúng bằng min/max, ngay dưới/trên ranh giới.
-- Timezone/offset khác nhau nhưng cùng instant.
-- Hai alias hiện diện cùng giá trị, khác giá trị.
-- Client strict unknown fields và client tolerant reader.
-- Tenant không có quyền, ID đoán được, consumer cũ đi qua proxy/cache.
+- Missing fields, `null`, empty string, whitespace-only.
+- Vietnamese Unicode, emojis, diacritics, escaping.
+- Large numbers at safe-integer boundaries and decimal precision edges.
+- Unknown enums, misspelled field names.
+- Lengths right at min/max, just below/above bounds.
+- Different timezones/offsets representing the same instant.
+- Both aliases present with matching values, and with differing values.
+- Clients enforcing strict unknown fields and tolerant readers.
+- Unauthorized tenants, guessable IDs, old consumers behind proxies/caches.
 
-## 17. Rollout an toàn: telemetry, canary và rollback
+## 17. Safe rollout: telemetry, canary, and rollback
 
-### 17.1. Trước deploy
+### 17.1. Before deploy
 
-1. Ghi rõ **contract version đang được hỗ trợ** và các bên phụ thuộc.
-2. Tạo schema diff/consumer contracts/behavior tests trong CI.
-3. Đảm bảo storage hỗ trợ cả payload cũ/mới và dữ liệu lịch sử.
-4. Có kế hoạch rollback schema/routing **không làm mất dữ liệu v2 đã ghi**.
-5. Chuẩn bị tài liệu, ví dụ migration và owner của từng consumer trọng yếu.
+1. Record **supported contract versions** and dependent parties.
+2. Add schema diff/consumer contracts/behavior tests in CI.
+3. Ensure storage handles both old/new payloads and historical data.
+4. Have a schema/routing rollback plan **that does not lose v2-written data**.
+5. Prepare docs, migration examples, and owners for key consumers.
 
-### 17.2. Khi canary
+### 17.2. During canary
 
-Phân phối có kiểm soát và quan sát:
+Controlled rollout and monitoring:
 
-- Tỷ lệ `400`/`409`/`422` theo version, operation và **error code**.
-- Trường request v1 còn được gửi, theo **số lượng/shape**, không log full payload nhạy cảm.
-- Tỷ lệ mapping old→new thất bại hoặc round-trip không tương đương.
-- Client SDK version khi có metadata đáng tin; lưu ý header SDK tự khai không thay authentication.
-- Mức dùng endpoint `/v1`/`/v2` và các job/event còn chạy theo schema cũ.
-- Hiệu năng serialize, kích thước response và query latency khi tạm trả hai trường.
-- Lỗi cache/ETag khi phục vụ nhiều representation.
+- `400`/`409`/`422` rates by version, operation, and **error code**.
+- Remaining v1 request fields sent, tracked by **count/shape** without logging sensitive full payloads.
+- Old→new mapping failure rates or round-trip mismatches.
+- Client SDK versions where reliable metadata exists; note self-reported SDK headers never replace auth.
+- Traffic share on `/v1`/`/v2` and remaining jobs/events on old schemas.
+- Serialization performance, response sizes, and query latencies when temporarily emitting both fields.
+- Cache/ETag bugs when serving multiple representations.
 
-**Không dùng raw PII, access token hoặc order body làm metric label.** Nên dùng operation ID, version, code, caller group đã được phép và phép đếm tổng hợp.
+**Never use raw PII, access tokens, or order bodies as metric labels.** Use operation IDs, versions, codes, authorized caller groups, and aggregate counters.
 
-### 17.3. Khi phát hiện breaking impact
+### 17.3. When breaking impact is detected
 
-- **Dừng tăng canary** hoặc rollback về schema/serializer vẫn tương thích.
-- Không xóa/migrate dữ liệu v2 đã ghi theo cách làm old readers crash sau rollback.
-- Có adapter tạm thời để restore field cũ với đúng semantics khi có thể.
-- Thông báo consumer chịu ảnh hưởng và mã lỗi/triệu chứng cụ thể.
-- Mở regression test để lỗi không tái diễn.
+- **Halt canary expansion** or roll back to a compatible schema/serializer.
+- Do not delete/migrate v2-written data in a way that crashes old readers after rollback.
+- Use temporary adapters to restore old fields with accurate semantics when possible.
+- Notify affected consumers with specific error codes/symptoms.
+- Add regression tests so the bug does not recur.
 
-Một rollback không phải lúc nào cũng chỉ là deploy lại binary cũ. Nếu dữ liệu mới không còn được code cũ đọc được, phải có **forward/backward-compatible storage migration** hoặc đường rollback được thử nghiệm.
+A rollback is not always just redeploying the old binary. If old code can no longer read newly written data, you need **forward/backward-compatible storage migrations** or a tested recovery path.
 
-## 18. Bảo mật, quyền và lý do thay đổi hợp đồng
+## 18. Security, permissions, and legitimate reasons for breaking contracts
 
-### 18.1. Xóa field nhạy cảm có thể là bắt buộc
+### 18.1. Removing a sensitive field can be mandatory
 
-Nếu provider nhận ra `customerName` bị trả cho caller không có quyền, việc duy trì field để “không breaking” có thể duy trì rò dữ liệu. Cần sửa kiểm tra object/field-level authorization, giảm dữ liệu trả, thông báo thay đổi và đánh giá khách hàng bị ảnh hưởng.
+If the provider discovers `customerName` is returned to unauthorized callers, keeping it to stay "non-breaking" perpetuates a data leak. Fix object/field-level authorization, trim returned data, notify affected customers, and assess impact.
 
-**Không coi compatibility là lý do để tiếp tục phát dữ liệu ngoài quyền.** Nhưng vẫn phải **đặt tên rõ đây là thay đổi có tác động** và có kế hoạch phục hồi workflow đúng quyền.
+**Never treat compatibility as an excuse to continue exposing unauthorized data.** Still, **label it explicitly as an impactful change** and plan workflow recovery with proper permissions.
 
-### 18.2. Siết validation vì bảo mật
+### 18.2. Tightening validation for security
 
-Một API từng nhận URL tùy ý và nay chỉ cho phép URL HTTPS từ nguồn đã phê duyệt. Đó là **siết request input có chủ ý** để ngăn SSRF. Việc một request cũ bị chặn có thể là **hành vi bảo mật đúng**, nhưng với đối tác hợp lệ dùng URL cũ cần migration path hoặc connector riêng.
+An API that previously accepted arbitrary URLs now accepts only HTTPS URLs from approved origins. That is **intentional input tightening** to prevent SSRF. Blocking an old request may be **the right security behavior**, yet legitimate partners using old URLs still need a migration path or dedicated connector.
 
-Tương tự, siết độ dài string, giới hạn nesting, max items hoặc tắt unknown executable fields có thể cần thiết để chống DoS/injection. Phải:
+Similarly, tightening string lengths, nesting depth, max items, or disabling unknown executable fields may be necessary against DoS/injection. You must:
 
-- Tách giá trị không còn an toàn khỏi trường hợp hợp lệ cần hỗ trợ.
-- Công bố lỗi `400`/`413`/`422` theo policy và code ổn định.
-- Không trả thông tin nội bộ nhạy cảm trong detail lỗi.
-- Kiểm thử client cũ để tránh phá hơn mức cần thiết.
+- Separate unsafe values from valid cases needing support.
+- Publish `400`/`413`/`422` errors per policy with stable codes.
+- Avoid returning sensitive internal details in error details.
+- Test old clients to avoid breaking more than necessary.
 
-### 18.3. Alias và dual representation tăng bề mặt tấn công
+### 18.3. Aliases and dual representations increase attack surface
 
-Nhận cả `customerName` và `customer.displayName` có thể tạo **parameter pollution** nếu hai field mâu thuẫn. Điều đó cần quy tắc conflict rõ, không để lớp authz đọc tên cũ còn lớp business logic đọc tên mới.
+Accepting both `customerName` and `customer.displayName` can create **parameter pollution** if the two conflict. This requires explicit conflict rules so authz never reads the old name while business logic reads the new name.
 
-Nếu có hai representation số tiền, phải tránh việc validator kiểm `totalAmount` nhưng transaction dùng `total.amount` chưa kiểm; nếu có hai tenant fields, **chỉ tin tenant scope đã xác thực**. Migration code có thể chứa bug bảo mật dù schema mới trông sạch.
+When two amount representations exist, avoid validating `totalAmount` while executing transactions on unvalidated `total.amount`; when two tenant fields exist, **trust only the authenticated tenant scope**. Migration code can harbor security bugs even when the new schema looks clean.
 
-## 19. Các quyết định thiết kế thường bị bỏ sót
+## 19. Commonly overlooked design decisions
 
-### 19.1. Thêm field mới vào response có thực sự non-breaking?
+### 19.1. Is adding a new response field truly non-breaking?
 
-Với consumer bỏ qua unknown fields và schema mở, thêm optional field thường phù hợp. Nhưng nếu client dùng deserializer strict, hash toàn body, cache raw response hoặc kiểm chữ ký trên nội dung, thay đổi representation có thể làm hỏng tích hợp. **Chỉ gọi non-breaking sau khi có điều khoản tolerance hoặc kiểm chứng consumer cụ thể**.
+For consumers ignoring unknown fields under open schemas, adding an optional field usually fits. However, if clients use strict deserializers, hash entire bodies, cache raw responses, or verify content signatures, changing the representation can break integrations. **Call it non-breaking only after verifying tolerance clauses or specific consumers.**
 
-### 19.2. Tên field thay nhưng ID/ETag không thay?
+### 19.2. Field names changed yet ID/ETag did not?
 
-Nếu `GET` response thay shape, ETag/cache key phải phản ánh representation/version đúng semantics. Không phục vụ v1 cached JSON cho v2 request chỉ vì resource ID giống nhau. Với version qua `Accept`, cache có thể cần `Vary: Accept`; với URL version, URI khác thường giúp tách representation nhưng quyền vẫn phải kiểm.
+If a `GET` response changes shape, ETag/cache keys must reflect the representation/version semantically. Never serve cached v1 JSON to a v2 request just because the resource ID matches. With `Accept`-based versioning, caches may need `Vary: Accept`; with URL versioning, distinct URIs help separate representations, though permissions must still be checked.
 
-### 19.3. Event schema cũ trong queue
+### 19.3. Old event schemas in queues
 
-Khi consumer mới deploy, queue vẫn có message v1 đã tồn tại nhiều ngày. Nếu consumer mới chỉ đọc v2, nó có thể không xử lý được message cũ. Cần giữ deserializer/adapter v1 cho tới khi hàng đợi, DLQ và replay window đã kết thúc, hoặc migrate message theo quy tắc có idempotency.
+When a new consumer deploys, queues still hold days-old v1 messages. If the new consumer reads only v2, it will fail on older messages. Keep v1 deserializers/adapters until queues, DLQs, and replay windows drain, or migrate messages idempotently.
 
-### 19.4. Field đổi kiểu ở request nhưng stored idempotency fingerprint còn phiên bản cũ
+### 19.4. Request field types change while stored idempotency fingerprints hold old versions
 
-Một client gửi `POST /v1/orders` với key `K` rồi timeout. Trong lúc retry, nó nâng SDK và gửi `POST /v2/orders` cùng business data nhưng shape khác. Nếu fingerprint dựa trên raw JSON, server thấy mismatch; nếu namespace theo route, nó có thể tạo job/order thứ hai.
+A client sends `POST /v1/orders` with key `K` and times out. While retrying, it upgrades its SDK and sends `POST /v2/orders` with the same business data in a different shape. If fingerprints hash raw JSON, the server sees a mismatch; if scoped by route, it may create a second order/job.
 
-Một contract an toàn có thể yêu cầu **retry cùng version/key/payload đã gửi ban đầu** cho đến khi có outcome, rồi mới nâng cấp. Nếu provider hỗ trợ cross-version retry, phải có **canonical fingerprint và operation identity** có phiên bản, uniqueness và reconciliation rõ; không mặc định có sẵn.
+A safe contract can require **retrying with the original version/key/payload** until an outcome is reached, then upgrading. If the provider supports cross-version retries, it must have a **canonical fingerprint and operation identity** with clear versioning, uniqueness, and reconciliation; do not assume it works automatically.
 
-### 19.5. Siết pattern trong schema có luôn là bug fix?
+### 19.5. Is tightening a schema pattern always just a bug fix?
 
-Nếu contract cũ công bố pattern `^[A-Z0-9-]+$` nhưng runtime từng chấp nhận chữ thường, sửa runtime theo spec là **phù hợp tài liệu**. Tuy nhiên, có thể đã có client phụ thuộc vào hành vi nới lỏng. Provider nên thông báo, đo request thực, triển khai cảnh báo hoặc grace period khi không gây rủi ro, và bảo đảm lỗi không làm mất dữ liệu âm thầm.
+If the old contract published `^[A-Z0-9-]+$` yet runtime accepted lowercase, aligning runtime with the spec matches **the documentation**. However, clients may already depend on the lax behavior. The provider should notify, measure real requests, roll out warnings or a grace period when safe, and ensure errors do not cause silent data loss.
 
-### 19.6. Thêm `required` ở response có an toàn hơn ở request?
+### 19.6. Is adding `required` in responses safer than in requests?
 
-Một provider trước đây có response optional field, giờ luôn trả giá trị non-null có thể **thu hẹp tập response được phép** và tương thích về cấu trúc. Nhưng thêm field **không có trong schema closed v1** và bắt nó required trong schema mới có thể làm strict client fail. Lại phải xét dữ liệu và consumer thực, không phân loại bằng từ `required` đứng một mình.
+A provider that had an optional response field and now always populates a non-null value **narrows the allowed response set** and stays structurally compatible. Yet adding a field **absent from closed schema v1** and marking it required in a new schema can break strict clients. Evaluate real data and consumers rather than classifying by the word `required` alone.
 
-## 20. Ma trận kiểm thử hợp đồng khi thay đổi field
+## 20. Contract test matrix when fields change
 
-Kiểm thử trong môi trường được phép với **schema v1 và v2 được cố định, SDK hoặc contract fixture đại diện, dữ liệu biên và kiểm tra side effect thực**. Các ID bên dưới là một bộ gợi ý dành cho bài học, không phải một framework test tự động đã được chạy.
+Test in an authorized environment with **pinned v1 and v2 schemas, representative SDKs or contract fixtures, boundary data, and verification of actual side effects**. The IDs below are an illustrative lesson set, not an already-executed automated test framework.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| EVOL-01 | Client v1 gửi request v1 không chứa field mới | Endpoint v1 còn hỗ trợ vẫn chấp nhận nếu request hợp lệ theo v1 |
-| EVOL-02 | Response v1 sau khi server triển khai v2 | Vẫn giữ `customerName` string và `totalAmount` integer theo schema v1 |
-| EVOL-03 | Provider bỏ required response `customerName` ngay trên v1 | Contract test phát hiện breaking change |
-| EVOL-04 | Provider bỏ optional response `note` | Schema có thể cho phép; consumer-driven test vẫn kiểm nghĩa thực tế |
-| EVOL-05 | Response v1 closed schema nhận thêm `customer` | Strict deserializer/schema test phát hiện field không được phép |
-| EVOL-06 | Response v1 open schema nhận optional field mới | Consumer chịu unknown field không hỏng theo policy |
-| EVOL-07 | Client v1 gửi request `note` trước đây có tác dụng | Server không lặng lẽ ignore và làm mất chỉ dẫn giao hàng |
-| EVOL-08 | Server mới chỉ nhận `customer` mà v1 gửi `customerName` | Test phát hiện request từng hợp lệ bị reject |
-| EVOL-09 | Giai đoạn alias nhận chỉ `customerName` | Adapter tạo canonical value đúng |
-| EVOL-10 | Giai đoạn alias nhận chỉ `customer.displayName` | Adapter tạo cùng canonical value theo semantics |
-| EVOL-11 | Request có cả alias và giá trị bằng nhau | Theo policy chấp nhận hoặc từ chối rõ, không mapping không ổn định |
-| EVOL-12 | Request có hai alias nhưng giá trị khác | Trả code `CONFLICTING_CUSTOMER_FIELDS`, không tạo side effect |
-| EVOL-13 | `totalAmount` từ number sang object trên v1 | Contract test phát hiện type mismatch |
-| EVOL-14 | v2 dùng `total.amount` decimal string | SDK v2 parse không mất precision |
-| EVOL-15 | VND v2 amount `"299000.00"` | Canonical value đúng 299000 đồng nếu policy chấp nhận |
-| EVOL-16 | VND v2 amount `"299000.50"` | Reject theo policy v2 minh họa; không âm thầm làm tròn |
-| EVOL-17 | v1 amount vượt `Number.MAX_SAFE_INTEGER` của client tương ứng | Không ép số sai precision rồi chấp nhận |
-| EVOL-18 | External ID `"001042"` | Không biến thành number `1042` |
-| EVOL-19 | Timestamp instant có offset khác nhau | Chuyển đổi đúng instant; không đổi ngày lịch ngoài semantics |
-| EVOL-20 | Client v1 gửi `note` rỗng khi old minLength=0 | Nếu v1 còn hỗ trợ, không áp minLength=10 của v2 lên v1 |
-| EVOL-21 | Client v1 gửi 500 ký tự khi maxLength v1=500 | Biên hợp lệ vẫn được chấp nhận |
-| EVOL-22 | Client v2 gửi 501 ký tự khi maxLength=500 | Validation v2 từ chối rõ |
-| EVOL-23 | Request v1 thiếu `note` optional | Server xử lý theo v1, không bỗng bắt buộc |
-| EVOL-24 | Request v1 có `note: null` | Phân biệt null với missing/empty theo v1 |
-| EVOL-25 | Response v1 required `note` nullable | Vắng field không bị coi như `null` khi schema yêu cầu present |
-| EVOL-26 | Siết enum request bỏ giá trị `draft` | Review phát hiện request cũ có thể bị từ chối |
-| EVOL-27 | Thêm response enum `on_hold` | Consumer cũ có fallback an toàn hoặc rollout version riêng |
-| EVOL-28 | Sửa `title` lỗi Problem Details | Client không parse message tiếng Việt để nhánh nghiệp vụ |
-| EVOL-29 | Đổi `code` của lỗi `ORDER_ALREADY_CONFIRMED` | Contract test đánh dấu breaking nếu client phụ thuộc |
-| EVOL-30 | Đổi HTTP `409` thành `200` kèm error object | Contract test phát hiện status semantics thay đổi |
-| EVOL-31 | JSON Schema `default` xuất hiện nhưng runtime không chèn | Test hành vi mặc định được xác định rõ thay vì suy từ schema |
-| EVOL-32 | Server v1 và v2 cùng xử lý một `externalOrderId` | Business uniqueness/idempotency ngăn tạo trùng theo domain |
-| EVOL-33 | Retry sau timeout của `POST /v1/orders` | Giữ version/key/payload, không tạo order thứ hai |
-| EVOL-34 | Client đổi v1→v2 giữa cùng logical retry | Có chính sách rõ về fingerprint và business reconciliation |
-| EVOL-35 | Event v1 còn trong message queue khi consumer mới deploy | Consumer mới còn đọc được v1 hoặc có adapter/migration |
-| EVOL-36 | Dual-publish event v1/v2 cho cùng business event | Dedup/event identity không xử lý giao dịch hai lần |
-| EVOL-37 | SDK v1 đi qua canary server mới | Cùng request/response semantics như v1 đã công bố |
-| EVOL-38 | SDK v2 gặp old server trong rolling deploy | Không gửi shape mới tới server chưa hỗ trợ; routing/rollout bảo vệ |
-| EVOL-39 | API v1 response đổi nhưng ETag/cache validator không đổi | Kiểm thử phát hiện variant/cached representation sai |
-| EVOL-40 | Version theo `Accept` | `Vary: Accept` và representation caching đúng |
-| EVOL-41 | Response có PII mới khi mở rộng customer object | Field-level authz và cache không lộ ngoài quyền |
-| EVOL-42 | Request v2 gửi hai field amount có nghĩa mâu thuẫn qua alias | Canonical mapping reject conflict, không “chọn đại” |
-| EVOL-43 | Runtime siết maxLength dù OpenAPI v1 chưa đổi | Provider contract test trên input biên phát hiện |
-| EVOL-44 | Adapter v2 dữ liệu cũ thiếu customer metadata | Dựng đúng fallback hoặc trạng thái lỗi được công bố |
-| EVOL-45 | Schema migration rollback khi đã ghi dữ liệu v2 | Code rollback vẫn có đọc/khôi phục theo kế hoạch |
-| EVOL-46 | Consumer cố gửi field unknown có ảnh hưởng business | Không chấp nhận rồi im lặng bỏ ý định quan trọng |
-| EVOL-47 | Bỏ field nhạy cảm vì bảo mật | Authorization và migration notice được xử lý; không giữ leak |
-| EVOL-48 | Thêm `required` ở request v2 | Chỉ v2 bị enforce; v1 vẫn chấp nhận shape v1 còn hỗ trợ |
-| EVOL-49 | Đọc record cũ qua endpoint v2 | Converter không mất số, null semantics và unit |
-| EVOL-50 | Ghi record v2 rồi đọc qua endpoint v1 còn hỗ trợ | Có representation v1 đúng hoặc lỗi giới hạn biểu diễn được công bố |
-| EVOL-51 | Thay đổi JSON number thành string trong event response | Contract event consumer phát hiện mismatch |
-| EVOL-52 | Đổi pattern mã đơn cho cả historical data | Backfill/compat test xác định record cũ không bị bỏ sót |
-| EVOL-53 | Provider thêm field chỉ được trả cho role admin | Non-admin không thấy field nhạy cảm, kể cả qua cache |
-| EVOL-54 | Khi deprecated field, traffic v1 giảm nhưng client chưa xác nhận | Không suy “zero traffic = không ai đọc field”; có acceptance owner |
-| EVOL-55 | Loại v1 sau window hỗ trợ | Chỉ thực hiện theo kế hoạch/mốc công bố và policy ngoại lệ |
+| EVOL-01 | Client v1 sends v1 request without new fields | Supported v1 endpoint accepts valid v1 request |
+| EVOL-02 | v1 response after server deploys v2 | Retains `customerName` string and `totalAmount` integer per v1 schema |
+| EVOL-03 | Provider drops required `customerName` directly on v1 | Contract test detects breaking change |
+| EVOL-04 | Provider drops optional response `note` | Schema may allow it; consumer-driven test still checks actual meaning |
+| EVOL-05 | Closed-schema v1 response receives added `customer` | Strict deserializer/schema test catches disallowed field |
+| EVOL-06 | Open-schema v1 response receives new optional field | Tolerant consumer handles it without breaking per policy |
+| EVOL-07 | Client v1 sends `note` that previously had effect | Server does not silently ignore and lose delivery instructions |
+| EVOL-08 | New server accepts only `customer` while v1 sends `customerName` | Test detects previously valid requests getting rejected |
+| EVOL-09 | Alias phase receives only `customerName` | Adapter builds correct canonical value |
+| EVOL-10 | Alias phase receives only `customer.displayName` | Adapter builds identical canonical value per semantics |
+| EVOL-11 | Request contains both aliases with equal values | Accepted or rejected consistently per policy, no unstable mapping |
+| EVOL-12 | Request contains both aliases with different values | Returns `CONFLICTING_CUSTOMER_FIELDS`, commits no side effects |
+| EVOL-13 | `totalAmount` changes from number to object on v1 | Contract test catches type mismatch |
+| EVOL-14 | v2 uses `total.amount` decimal string | SDK v2 parses without precision loss |
+| EVOL-15 | VND v2 amount `"299000.00"` | Canonical value equals 299000 đồng if accepted by policy |
+| EVOL-16 | VND v2 amount `"299000.50"` | Rejected per illustrative v2 policy; no silent rounding |
+| EVOL-17 | v1 amount exceeds client's `Number.MAX_SAFE_INTEGER` | Not coerced with precision loss and accepted |
+| EVOL-18 | External ID `"001042"` | Not turned into number `1042` |
+| EVOL-19 | Timestamp instants with different offsets | Converts to same instant; does not alter calendar date out of semantics |
+| EVOL-20 | Client v1 sends empty `note` when old minLength=0 | While v1 is supported, v2's minLength=10 is not applied to v1 |
+| EVOL-21 | Client v1 sends 500 chars when v1 maxLength=500 | Valid boundary continues to be accepted |
+| EVOL-22 | Client v2 sends 501 chars when maxLength=500 | v2 validation rejects clearly |
+| EVOL-23 | Request v1 omits optional `note` | Server handles per v1, does not suddenly require it |
+| EVOL-24 | Request v1 has `note: null` | Distinguishes null from missing/empty per v1 |
+| EVOL-25 | Response v1 required nullable `note` | Absent field not treated as `null` when schema requires presence |
+| EVOL-26 | Tighten request enum removing `draft` | Review flags that old requests may be rejected |
+| EVOL-27 | Add response enum `on_hold` | Old consumers have safe fallback or separate version rollout |
+| EVOL-28 | Edit `title` of Problem Details error | Clients do not parse Vietnamese message for business branching |
+| EVOL-29 | Change error `code` `ORDER_ALREADY_CONFIRMED` | Contract test flags breaking if clients depend on it |
+| EVOL-30 | Change HTTP `409` to `200` with error object | Contract test catches altered status semantics |
+| EVOL-31 | JSON Schema `default` present yet runtime does not insert | Tests verify explicit default behavior rather than inferring from schema |
+| EVOL-32 | Server v1 and v2 both process same `externalOrderId` | Business uniqueness/idempotency prevents duplicates in domain |
+| EVOL-33 | Retry after timeout on `POST /v1/orders` | Keeps version/key/payload, does not create second order |
+| EVOL-34 | Client switches v1→v2 mid-logical retry | Clear policy on fingerprints and business reconciliation |
+| EVOL-35 | Event v1 still in message queue when new consumer deploys | New consumer still reads v1 or has adapter/migration |
+| EVOL-36 | Dual-publish v1/v2 events for same business event | Dedup/event identity prevents double processing |
+| EVOL-37 | SDK v1 hits new canary server | Same request/response semantics as published v1 |
+| EVOL-38 | SDK v2 hits old server during rolling deploy | Does not send new shape to unsupported server; routing/rollout protects |
+| EVOL-39 | API v1 response changes yet ETag/cache validator does not | Tests catch stale/wrong cached variant |
+| EVOL-40 | Versioning via `Accept` | `Vary: Accept` and representation caching work properly |
+| EVOL-41 | Response gains PII when expanding customer object | Field-level authz and caches do not leak out of scope |
+| EVOL-42 | Request v2 sends conflicting amount fields via alias | Canonical mapping rejects conflict, does not "pick one randomly" |
+| EVOL-43 | Runtime tightens maxLength while OpenAPI v1 unchanged | Provider contract test on boundary inputs catches it |
+| EVOL-44 | v2 adapter reads old data lacking customer metadata | Builds proper fallback or published error state |
+| EVOL-45 | Schema migration rollback after writing v2 data | Rollback code can still read/recover per plan |
+| EVOL-46 | Consumer sends unknown field affecting business logic | Does not accept and silently ignore important intent |
+| EVOL-47 | Remove sensitive field for security | Authorization and migration notice handled; leak not kept |
+| EVOL-48 | Add `required` on v2 request | Enforced only on v2; v1 still accepts supported v1 shapes |
+| EVOL-49 | Read old record via v2 endpoint | Converter preserves numbers, null semantics, and units |
+| EVOL-50 | Write v2 record then read via supported v1 endpoint | Returns valid v1 representation or published representation-limit error |
+| EVOL-51 | Change JSON number to string in event response | Event consumer contract catches mismatch |
+| EVOL-52 | Change order code pattern including historical data | Backfill/compat tests ensure old records are not dropped |
+| EVOL-53 | Provider adds field returned only to admin role | Non-admins never see sensitive field, even via cache |
+| EVOL-54 | After deprecating field, v1 traffic drops yet client unconfirmed | Never equate "zero traffic = nobody reads field"; owner acceptance required |
+| EVOL-55 | Retire v1 after support window | Executed only per published plan/milestones and exception policy |
 
-### 20.1. Given–When–Then: hành vi phải được quan sát, không chỉ biên dịch
+### 20.1. Given–When–Then: behavior must be observed, not just compiled
 
 ```text
-AC-EVOL-01: Bỏ required field response là breaking
-Given SDK v1 cần customerName theo OrderResponseV1
-When  provider thử trả response v1 không có customerName
-Then  provider contract test hoặc consumer contract test thất bại
-And   rollout cùng version v1 bị chặn
+AC-EVOL-01: Dropping required response field is breaking
+Given SDK v1 requires customerName per OrderResponseV1
+When  provider tries returning v1 response without customerName
+Then  provider contract test or consumer contract test fails
+And   rollout under the same v1 version is blocked
 
-AC-EVOL-02: Rename qua version vẫn giữ client cũ
-Given v1 trả customerName và v2 trả customer.displayName
-When  hai client gọi phiên bản tương ứng với cùng order
-Then  mỗi client nhận đúng shape được hứa
-And   hai trường biểu diễn cùng nghĩa nguồn khi ánh xạ được
-And   không client nào cần parse field ngoài version của họ
+AC-EVOL-02: Rename across versions preserves old clients
+Given v1 returns customerName and v2 returns customer.displayName
+When  both clients call their respective versions for the same order
+Then  each client receives the promised shape
+And   both fields represent the same source meaning when mappable
+And   neither client must parse fields outside its version
 
-AC-EVOL-03: Type đổi nhưng tiền không mất precision
-Given v1 biểu diễn 299000 đồng VND theo integer
-And   v2 biểu diễn amount="299000.00" currency=VND
-When  adapter chuyển hai request qua canonical domain model
-Then  business amount bằng nhau
-And   không có floating-point rounding
-And   value v2 không thể biểu diễn trong v1 bị xử lý theo policy
+AC-EVOL-03: Type changes yet money loses no precision
+Given v1 represents 299000 whole VND as an integer
+And   v2 represents amount="299000.00" currency=VND
+When  adapters convert both requests through canonical domain model
+Then  business amounts match
+And   no floating-point rounding occurs
+And   v2 values unrepresentable in v1 are handled per policy
 
-AC-EVOL-04: Siết input không phá v1
-Given v1 công bố note optional, maxLength=500
-When  client v1 gửi note dài 200 ký tự
-And   validator v2 có ràng buộc mới chặt hơn
-Then  route v1 vẫn xử lý theo v1 trong thời gian hỗ trợ
-And   không trả lỗi vì đã lấy nhầm rule v2
+AC-EVOL-04: Input tightening does not break v1
+Given v1 publishes optional note with maxLength=500
+When  client v1 sends a 200-character note
+And   validator v2 has stricter constraints
+Then  v1 route still processes per v1 during the support window
+And   does not fail by accidentally picking v2 rules
 
-AC-EVOL-05: Alias mâu thuẫn phải bị phát hiện
-Given request migration có customerName="Nguyễn An"
+AC-EVOL-05: Conflicting aliases must be detected
+Given migration request has customerName="Nguyễn An"
 And   customer.displayName="Nguyễn Bình"
-When  provider chuẩn hóa input
-Then  request bị từ chối với code CONFLICTING_CUSTOMER_FIELDS
-And   không có order mới được commit
+When  provider normalizes input
+Then  request is rejected with code CONFLICTING_CUSTOMER_FIELDS
+And   no new order is committed
 
-AC-EVOL-06: Versioning không tạo trùng giao dịch
-Given một order đã commit khi client gọi POST v1
-And   response bị mất trên mạng
-When  client retry logical attempt theo idempotency policy
-Then  kết quả trỏ về order đã tạo
-And   không có side effect tạo order thứ hai
-And   thay phiên bản phải tuân policy cross-version đã công bố
+AC-EVOL-06: Versioning does not duplicate transactions
+Given an order committed when client called POST v1
+And   the response was lost on the network
+When  client retries logical attempt per idempotency policy
+Then  result points to the already created order
+And   no second order side effect occurs
+And   switching versions follows published cross-version policy
 
 AC-EVOL-07: Mixed-version rollout
-Given client v1 và v2 cùng hoạt động trong thời gian migration
-When  provider triển khai canary mới
-Then  v1 request/response tiếp tục tuân contract v1
-And   v2 request/response tuân contract v2
-And   hệ thống không trộn schema/cache/tenant permissions giữa hai nhóm
+Given client v1 and v2 both operate during migration
+When  provider deploys a new canary
+Then  v1 requests/responses keep complying with v1 contract
+And   v2 requests/responses comply with v2 contract
+And   system does not mix schemas/caches/tenant permissions across groups
 
-AC-EVOL-08: Hủy hỗ trợ có kiểm soát
-Given field cũ đã deprecated và ngày ngừng hỗ trợ được công bố
-And   consumer inventory và migration tests đã được xem xét
-When  provider kết thúc thời gian hỗ trợ field/v1
-Then  hành vi mới khớp hợp đồng phiên bản được công bố
-And   rollback, audit, dữ liệu lịch sử và consumer còn phụ thuộc được xử lý
+AC-EVOL-08: Controlled retirement
+Given old field is deprecated and end-of-support date is published
+And   consumer inventory and migration tests have been reviewed
+When  provider ends support window for field/v1
+Then  new behavior matches published version contract
+And   rollback, audit, historical data, and remaining consumers are addressed
 ```
 
-Khi đánh giá, cần quan sát **schema thực, body request/response, dữ liệu persisted, error code, giao dịch phát sinh, cache behavior và quyền theo tenant**. Một test chỉ kiểm `HTTP 200` hoặc `JSON.parse` thành công **không phát hiện được sai nghĩa hoặc mất dữ liệu âm thầm**.
+During evaluation, inspect **actual schemas, request/response bodies, persisted data, error codes, committed transactions, cache behavior, and tenant permissions**. A test checking only `HTTP 200` or successful `JSON.parse` **cannot detect wrong semantics or silent data loss**.
 
-## 21. Bài tập tình huống và lời giải
+## 21. Case exercises and solutions
 
-### Tình huống A — “Bỏ required field vì frontend mới không dùng”
+### Scenario A — "Drop required field because new frontend doesn't use it"
 
-Nhóm backend xóa `customerName` khỏi `GET /v1/orders/{id}` vì màn hình mới chỉ hiển thị order ID.
+Backend drops `customerName` from `GET /v1/orders/{id}` because the new screen only displays the order ID.
 
-**Lời giải:** Frontend mới không đại diện mọi consumer. Nếu `customerName` required theo v1, việc xóa là breaking. Giữ representation v1 hoặc tạo v2, kiểm inventory/consumer contracts và có thông báo migration trước khi contract v1 hết hỗ trợ.
+**Solution:** The new frontend does not represent all consumers. If `customerName` is required in v1, deleting it is breaking. Keep the v1 representation or create v2, check consumer inventories/contracts, and publish migration notices before v1 support ends.
 
-### Tình huống B — “Đổi tên trực tiếp rồi gắn deprecated”
+### Scenario B — "Rename directly and mark deprecated"
 
-Team đổi `customerName` thành `customer.displayName` trong response và đánh dấu `customerName deprecated` ở OpenAPI.
+The team renames `customerName` to `customer.displayName` in the response and marks `customerName deprecated` in OpenAPI.
 
-**Lời giải:** Deprecated marker không trả lại field đã biến mất. Cần **giữ field cũ trong thời gian hỗ trợ** hoặc phục vụ hai version/profile; field mới phải giữ đúng ý nghĩa. Test SDK cũ, không chỉ swagger docs.
+**Solution:** A deprecated marker does not bring back a missing field. You must **keep the old field during the support window** or serve two versions/profiles; the new field must preserve accurate meaning. Test old SDKs, not just swagger docs.
 
-### Tình huống C — “Cùng key nhưng hai alias khác giá trị”
+### Scenario C — "Same concept, two aliases with different values"
 
-Client gửi `customerName="An"` và `customer.displayName="Bình"` khi migration.
+Client sends `customerName="An"` and `customer.displayName="Bình"` during migration.
 
-**Lời giải:** Không âm thầm ưu tiên một alias vì hai layer có thể đọc hai giá trị khác nhau. Theo policy bài, reject với `CONFLICTING_CUSTOMER_FIELDS`; log mã lỗi, không log PII; không ghi đơn.
+**Solution:** Do not silently pick one alias because two layers might read different values. Under this lesson's policy, reject with `CONFLICTING_CUSTOMER_FIELDS`; log the error code without logging PII; do not persist the order.
 
-### Tình huống D — “Number thành string để giữ precision”
+### Scenario D — "Number to string to preserve precision"
 
-API muốn đổi field amount từ `299000` sang `"299000.00"` trên cùng endpoint.
+The API wants to change amount from `299000` to `"299000.00"` on the same endpoint.
 
-**Lời giải:** Có lý do kỹ thuật hợp lý nhưng đổi JSON type vẫn breaking. Thêm field/version mới với decimal semantics rõ, adapter conversion không làm tròn, test giá trị biên. Không dựa vào việc một số client JavaScript tự cast được string thành number.
+**Solution:** Sound technical rationale, yet changing JSON type is still breaking. Add a new field/version with clear decimal semantics, convert in adapters without rounding, and test boundary values. Never rely on some JavaScript clients auto-coercing strings to numbers.
 
-### Tình huống E — “Field optional giờ thành required”
+### Scenario E — "Optional field now becomes required"
 
-Đối tác cũ không gửi `note`. Provider cho rằng mọi đơn hàng phải có ghi chú tối thiểu 10 ký tự.
+Old partners do not send `note`. The provider decides every order must have a note of at least 10 characters.
 
-**Lời giải:** Đây là siết request, loại request v1 từng hợp lệ. Nếu cần quy tắc mới, áp ở v2 với migration, xác định fallback/mặc định nghiệp vụ thật; không tự chèn ghi chú giả nếu làm thay đổi ý định của người mua.
+**Solution:** This tightens requests, excluding previously valid v1 requests. If the new rule is needed, apply it in v2 with migration, define real business fallbacks/defaults; do not fabricate dummy notes if that alters buyer intent.
 
-### Tình huống F — “Client strict thấy field mới thì crash”
+### Scenario F — "Strict client crashes on seeing new field"
 
-Provider thêm `customer` bên cạnh `customerName` và gọi đó là additive non-breaking, nhưng SDK cũ reject unknown field.
+Provider adds `customer` alongside `customerName` and calls it additive non-breaking, yet an old SDK rejects unknown fields.
 
-**Lời giải:** Cần kiểm schema cũ có closed object/strict parser không. Giữ response v1 nguyên dạng, phục vụ v2 riêng hoặc sửa SDK sau thỏa thuận. Không coi mọi additive output change đều an toàn.
+**Solution:** Check whether the old schema has closed objects/strict parsers. Keep the v1 response unchanged, serve v2 separately, or update the SDK after agreement. Never assume every additive output change is safe.
 
-### Tình huống G — “Enum mới nhưng server cũ còn chạy”
+### Scenario G — "New enum while old servers still run"
 
-Client v2 bắt đầu gửi `status="on_hold"` khi một nửa server fleet vẫn chỉ chấp nhận `created/confirmed/cancelled`.
+Client v2 starts sending `status="on_hold"` while half of the server fleet still accepts only `created/confirmed/cancelled`.
 
-**Lời giải:** Thứ tự triển khai sai. Server fleet phải hỗ trợ input mới trước khi client mới gửi, hoặc version-aware routing. Trên response, client cũ cần fallback nếu hợp đồng cho phép mở rộng enum; không mặc định unknown là confirmed.
+**Solution:** Wrong deployment order. Server fleet must support the new input before new clients send it, or use version-aware routing. On responses, old clients need fallbacks if the contract permits enum expansion; never default unknown to confirmed.
 
-### Tình huống H — “Mặc định mới nhưng JSON Schema chỉ có default”
+### Scenario H — "New default yet only JSON Schema has default"
 
-OpenAPI bổ sung `default: "VND"` cho currency rồi xóa validation cũ, nghĩ server tự gán VND khi field thiếu.
+OpenAPI adds `default: "VND"` for currency and deletes old validation, thinking the server auto-fills VND when missing.
 
-**Lời giải:** JSON Schema `default` không buộc validator tự điền. Cần implementation runtime rõ, test request thiếu currency và kiểm currency thực được lưu. Nếu default semantics thay, review breaking impact.
+**Solution:** JSON Schema `default` does not force validators to auto-fill. Explicit runtime implementation is needed; test requests missing currency and verify the stored currency. If default semantics changed, review breaking impact.
 
-### Tình huống I — “Đổi timestamp từ giây sang mili giây”
+### Scenario I — "Changing timestamp from seconds to milliseconds"
 
-Response vẫn là JSON number, nhưng `orderedAt` từ epoch seconds chuyển sang epoch milliseconds.
+Response stays a JSON number, yet `orderedAt` switches from epoch seconds to epoch milliseconds.
 
-**Lời giải:** Kiểu không đổi nhưng **đơn vị đổi**, là semantic breaking change. Tạo field mới (ví dụ `orderedAtEpochMs`) hoặc dùng version, có docs timezone/unit/precision; test các giá trị cố định qua hai representation.
+**Solution:** Type is unchanged yet **unit changed**, a semantic breaking change. Create a new field (e.g., `orderedAtEpochMs`) or version, document timezone/unit/precision, and test fixed values across both representations.
 
-### Tình huống J — “Bỏ giá trị enum vì không còn tạo mới”
+### Scenario J — "Drop enum value because no longer newly created"
 
-Provider ngừng tạo order ở `draft` và xóa `draft` khỏi schema, nhưng database vẫn còn hàng triệu order draft cũ.
+Provider stops creating `draft` orders and deletes `draft` from the schema, yet the database holds millions of old draft orders.
 
-**Lời giải:** Cần phân biệt **new writes** và **historical reads**. Request mới có thể được siết ở version mới, nhưng response GET có thể vẫn phải biểu diễn draft lịch sử. Không làm dữ liệu cũ biến mất hoặc chuyển sai trạng thái chỉ để thỏa schema mới.
+**Solution:** Distinguish **new writes** from **historical reads**. New writes may tighten in a new version, while GET responses may still need to represent historical drafts. Never erase old data or misclassify states just to satisfy a new schema.
 
-### Tình huống K — “Diff OpenAPI xanh nhưng client vẫn hỏng”
+### Scenario K — "Green OpenAPI diff yet clients still break"
 
-Đội phát triển không đổi property name/type, chỉ chuyển `totalAmount` từ đồng sang nghìn đồng.
+Dev team keeps property name/type unchanged, only switching `totalAmount` from VND to thousands of VND.
 
-**Lời giải:** Schema diff không thấy semantic break. Cần domain examples/invariants, consumer contracts, test đối soát giá trị và review versioning. Tên và kiểu giống nhau không chứng minh cùng nghĩa.
+**Solution:** Schema diff misses semantic breaks. You need domain examples/invariants, consumer contracts, value reconciliation tests, and versioning reviews. Same name and type do not prove same meaning.
 
-### Tình huống L — “Dùng field v1 để duy trì rò dữ liệu”
+### Scenario L — "Using v1 field to perpetuate a data leak"
 
-Một field response cũ chứa tên khách hàng được phát cho role không còn được phép xem.
+An old response field containing customer names is still returned to a role no longer permitted to view it.
 
-**Lời giải:** Ưu tiên sửa field-level authorization và privacy risk; đó có thể là breaking change có chủ ý. Công bố/đánh giá tác động, cung cấp representation thay thế đúng quyền thay vì giữ lỗ hổng để duy trì schema.
+**Solution:** Prioritize fixing field-level authorization and privacy risk; that may be an intentional breaking change. Announce/assess impact and provide an authorized alternative representation instead of keeping a vulnerability to preserve the schema.
 
-### Tình huống M — “Hai event cùng nghiệp vụ, một bản v1 một bản v2”
+### Scenario M — "Two events for the same business occurrence, one v1 and one v2"
 
-Receiver nhận hai webhook `order.confirmed` cùng `orderId` và thực hiện shipment hai lần.
+Receiver gets two `order.confirmed` webhooks for the same `orderId` and triggers shipment twice.
 
-**Lời giải:** Dual-publish cần event identity/dedup scope rõ hoặc kênh phân tách consumer theo version. Duy trì idempotency theo nghiệp vụ, không coi mỗi phiên bản event là một giao dịch khác.
+**Solution:** Dual-publishing requires clear event identity/dedup scope or per-version consumer channels. Enforce business idempotency rather than treating each event version as a separate transaction.
 
-### Tình huống N — “Không có traffic v1 nên xóa ngay”
+### Scenario N — "No v1 traffic so delete immediately"
 
-Dashboard cho thấy `/v1/orders` không có request trong ba ngày; team định gỡ endpoint.
+Dashboard shows `/v1/orders` had zero requests for three days; team plans to remove the endpoint.
 
-**Lời giải:** Client offline, batch monthly, webhook retry hoặc đối tác ít dùng có thể chưa xuất hiện. Cần inventory, window phù hợp SLA, thông báo, xác nhận consumer và exception policy. Traffic là một tín hiệu, không phải bằng chứng tuyệt đối.
+**Solution:** Offline clients, monthly batches, webhook retries, or infrequent partners may not have appeared yet. You need inventories, SLA-appropriate windows, notices, consumer confirmation, and exception policies. Traffic is a signal, not absolute proof.
 
-## 22. Checklist đánh giá thay đổi breaking/non-breaking
+## 22. Breaking/non-breaking change review checklist
 
-1. **Hướng:** thay đổi nằm ở request, response, event hay callback?
-2. **Nguồn sở hữu:** provider/consumer nào phát dữ liệu và ai parse nó?
-3. **Contract cũ:** schema, HTTP status, error code, nullability và semantics nào đã công bố?
-4. **Required/optional:** field có bắt buộc hiện diện hay chỉ có thể null?
-5. **Xóa field:** consumer có dùng field không, có adapter hoặc version hỗ trợ cũ không?
-6. **Đổi tên:** đường dẫn cũ/mới có cùng nghĩa không, cần alias bao lâu?
-7. **Alias conflict:** nếu cả hai giá trị hiện diện và mâu thuẫn thì xử lý thế nào?
-8. **Đổi kiểu:** numeric/string/object/array, decimal precision, ID và timezone có bảo toàn nghĩa?
-9. **Siết ràng buộc:** min/max/length/pattern/enum/required có loại request từng hợp lệ?
-10. **Output constraint:** tập output có thu hẹp/mở rộng và có làm đổi workflow consumer?
-11. **Unknown fields:** closed schema/strict parser hay tolerant reader, đã kiểm chứng chưa?
-12. **Enum fallback:** consumer xử lý giá trị mới không biết một cách an toàn?
-13. **Default:** runtime thật có áp mặc định, hay chỉ schema có annotation?
-14. **OpenAPI/runtime:** schema và validation code có khớp trên dữ liệu biên?
-15. **Version boundary:** v1/v2 qua path, header hoặc media type được chọn, cache đúng profile?
-16. **Schema migration:** database, data backfill và rollback đọc được cả cũ/mới?
-17. **Source of truth:** dual fields/dual write có nhất quán, có kiểm drift?
-18. **Idempotency:** retry, business IDs và operation scope có tránh duplicate khi đổi version?
-19. **Events:** queue/webhook/DLQ/historical messages còn hỗ trợ schema cũ?
-20. **Bảo mật:** field-level authz, PII, request validation và alias confusion được kiểm tra?
-21. **Error contract:** status/type/code/headers của Problem Details có ổn định hoặc migration?
-22. **Consumer inventory:** ai đang dùng v1, có owner và ngày nâng cấp dự kiến?
-23. **Verification:** schema diff, provider tests, consumer-driven tests và mixed-version e2e có chạy?
-24. **Rollout:** canary, metrics, mốc deprecation/sunset, hướng rollback và điều kiện contract được công bố?
-25. **Tương thích thực chất:** có test cả kết quả nghiệp vụ, dữ liệu lịch sử và quyền, không chỉ JSON parse thành công?
+1. **Direction:** is the change in request, response, event, or callback?
+2. **Ownership:** which producer/consumer emits the data and who parses it?
+3. **Old contract:** which schema, HTTP status, error codes, nullability, and semantics were published?
+4. **Required/optional:** must the field be present, or merely nullable?
+5. **Field removal:** do consumers use the field; is there an adapter or legacy version support?
+6. **Renaming:** do old and new paths share the exact meaning; how long is the alias needed?
+7. **Alias conflict:** if both values appear and conflict, how is it handled?
+8. **Type changes:** do numeric/string/object/array changes, decimal precision, IDs, and timezones preserve meaning?
+9. **Tightening constraints:** do min/max/length/pattern/enum/required reject previously valid requests?
+10. **Output constraints:** does narrowing/widening the output set alter consumer workflows?
+11. **Unknown fields:** closed schema/strict parser or tolerant reader—has it been verified?
+12. **Enum fallback:** do consumers handle new unknown values safely?
+13. **Defaults:** does real runtime apply defaults, or are they only schema annotations?
+14. **OpenAPI/runtime:** do schema and validation code match on boundary data?
+15. **Version boundary:** are v1/v2 selected via path, header, or media type, and cached under the right profile?
+16. **Schema migration:** do database, backfill, and rollback read both old and new shapes?
+17. **Source of truth:** are dual fields/dual writes consistent and checked for drift?
+18. **Idempotency:** do retries, business IDs, and operation scopes prevent duplicates across versions?
+19. **Events:** do queues/webhooks/DLQs/historical messages still support old schemas?
+20. **Security:** are field-level authz, PII, request validation, and alias confusion checked?
+21. **Error contract:** are Problem Details status/type/code/headers stable or migrated?
+22. **Consumer inventory:** who still uses v1, with what owners and target upgrade dates?
+23. **Verification:** have schema diffs, provider tests, consumer-driven tests, and mixed-version e2e run?
+24. **Rollout:** are canaries, metrics, deprecation/sunset dates, rollback paths, and contract exit conditions published?
+25. **Substantive compatibility:** were business outcomes, historical data, and permissions tested, not just JSON parse success?
 
-## Ghi nhớ
+## Key takeaways
 
-**Xóa, đổi tên, đổi kiểu và siết ràng buộc của dữ liệu trao đổi đều có thể phá hợp đồng API đang tồn tại.** Với request, server mới cần tiếp tục chấp nhận những input cũ đã được hứa hỗ trợ; với response, consumer cũ cần tiếp tục nhận những dạng và ý nghĩa dữ liệu nó có thể hiểu. Một field optional có thể vẫn quan trọng, một thay đổi “additive” có thể phá strict parser, và một field giữ nguyên type vẫn có thể đổi nghĩa.
+**Removing, renaming, retyping, and tightening constraints on exchanged data can all break existing API contracts.** On requests, the new server must continue accepting promised legacy inputs; on responses, old consumers must continue receiving data shapes and meanings they can understand. An optional field can still be critical, an "additive" change can break strict parsers, and a field keeping the same type can still change meaning.
 
-Thay vì sửa schema rồi yêu cầu mọi client nâng cấp cùng lúc, hãy **đánh giá từng hướng tương thích, phân tách version/profile khi cần, mở rộng trước, di trú có đo lường, rồi mới thu hẹp hợp đồng khi đủ điều kiện**. Dùng adapter và canonical domain model để bảo toàn ý nghĩa, contract tests để bắt cả lỗi cấu trúc lẫn hành vi, và thông báo deprecation/retention rõ cho consumer. Một API tiến hóa tốt không phải API không bao giờ thay đổi, mà là API **thay đổi có kiểm soát, minh bạch và không làm mất dữ liệu hoặc nhân đôi side effect ngoài ý định**.
+Instead of editing schemas and demanding every client upgrade at once, **evaluate each compatibility direction, separate versions/profiles when needed, expand first, migrate with measurement, and contract only when criteria are met**. Use adapters and a canonical domain model to preserve meaning, contract tests to catch both structural and behavioral bugs, and clear deprecation/retention notices for consumers. A well-evolved API is not one that never changes, but one that **changes under control, transparently, and without data loss or unintended duplicate side effects**.

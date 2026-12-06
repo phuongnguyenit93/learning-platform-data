@@ -1,196 +1,196 @@
-# Giới hạn của snapshot lưu trữ đối với tính nhất quán và phục hồi dịch vụ
+# Limitations of Storage Snapshots for Consistency and Service Recovery
 
-Một PersistentVolumeClaim (PVC) của PostgreSQL được snapshot thành công, Kubernetes báo `readyToUse: true`, nhưng sau khi tạo volume mới từ snapshot, database không khởi động hoặc dữ liệu đơn hàng không khớp với file hóa đơn trong object storage. Đây không nhất thiết là lỗi của Kubernetes: **snapshot lưu trữ chỉ ghi nhận trạng thái của một phạm vi lưu trữ tại một thời điểm theo khả năng của backend**. Nó không tự biến toàn bộ hệ thống phân tán thành một bản sao lưu nhất quán và có thể phục hồi dịch vụ.
+A PostgreSQL PersistentVolumeClaim (PVC) is snapshotted successfully, Kubernetes reports `readyToUse: true`, yet after provisioning a new volume from the snapshot, the database refuses to start or order data does not match invoice files in object storage. This is not necessarily a Kubernetes bug: **a storage snapshot only records the state of a storage scope at a point in time according to the backend's capabilities**. It does not automatically turn an entire distributed system into a consistent, service-recoverable backup.
 
-Bài thuộc chương **Sao lưu và phục hồi** trong module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trọng tâm là hiểu ranh giới giữa dữ liệu volume, trạng thái Kubernetes, giao dịch ứng dụng và những phụ thuộc bên ngoài; từ đó xây dựng quy trình snapshot, khôi phục và xác minh dựa trên **trạng thái mong muốn, networking, storage, scheduling, RBAC và vận hành an toàn**.
+This lesson belongs to the **Backup and Recovery** chapter in module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. The focus is understanding boundaries between volume data, Kubernetes state, application transactions, and external dependencies; and building snapshot, recovery, and verification procedures grounded in **desired state, networking, storage, scheduling, RBAC, and safe operations**.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích `VolumeSnapshot`, `VolumeSnapshotClass`, `VolumeSnapshotContent` và vai trò CSI driver/snapshot controller.
-- Phân biệt **storage-level consistency**, **crash consistency**, **filesystem consistency**, **application/transaction consistency** và **multi-volume/distributed consistency**.
-- Nhận diện vì sao `readyToUse: true` hoặc tạo được PVC từ snapshot chưa chứng minh dữ liệu ứng dụng có thể sử dụng.
-- Tách sao lưu dữ liệu PVC khỏi sao lưu metadata Kubernetes, etcd, Secret, chứng chỉ, cấu hình và hệ thống ngoài cluster.
-- Phân tích giới hạn về RPO, RTO, retention, khả năng phục hồi khi mất cluster/zone/region, khóa mã hóa và độ phụ thuộc vào backend snapshot.
-- Thực hành quy trình kiểm tra snapshot và khôi phục **cô lập**, kiểm chứng dữ liệu cùng chức năng dịch vụ trước khi chuyển traffic.
+- Explain `VolumeSnapshot`, `VolumeSnapshotClass`, `VolumeSnapshotContent`, and the roles of the CSI driver and snapshot controller.
+- Distinguish **storage-level consistency**, **crash consistency**, **filesystem consistency**, **application/transaction consistency**, and **multi-volume/distributed consistency**.
+- Recognize why `readyToUse: true` or creating a PVC from a snapshot does not yet prove application data is usable.
+- Separate PVC data backups from Kubernetes metadata, etcd, Secrets, certificates, configs, and off-cluster system backups.
+- Analyze limits on RPO, RTO, retention, recoverability across cluster/zone/region loss, encryption keys, and snapshot backend dependencies.
+- Practice snapshot inspection and **isolated** restore workflows, verifying both data and service functionality before shifting traffic.
 
-## 2. Snapshot nằm ở lớp nào?
+## 2. Which Layer Does a Snapshot Live At?
 
-Ứng dụng Kubernetes vận hành trên nhiều lớp trạng thái:
+Kubernetes applications operate across multiple state layers:
 
 ```mermaid
 flowchart TD
-    APP["Ứng dụng và giao dịch nghiệp vụ"] --> DB["Database, WAL/binlog, cache, queue"]
-    DB --> FS["Filesystem / block device trong Pod"]
+    APP["Application and business transactions"] --> DB["Database, WAL/binlog, cache, queue"]
+    DB --> FS["Filesystem / block device inside Pod"]
     FS --> PVC["PVC -> PV -> CSI volume"]
     PVC --> SNAP["CSI / backend storage snapshot"]
     APP --> META["Deployment, StatefulSet, Service, Secret, RBAC, CRD"]
-    APP --> EXT["Dịch vụ ngoài: object storage, API, message broker"]
+    APP --> EXT["External services: object storage, APIs, message brokers"]
     META --> API["Kubernetes API / etcd"]
-    SNAP -. "chỉ bao phủ phạm vi volume được chụp" .-> PVC
+    SNAP -. "covers only the captured volume scope" .-> PVC
 ```
 
-Khi CSI snapshot một PVC, dữ liệu được bảo vệ chủ yếu là **nội dung volume**. Nó không tự chụp các đối tượng API trong `etcd`, không sao lưu toàn bộ filesystem container ngoài volume, không bảo đảm ứng dụng đã flush dữ liệu trong bộ nhớ xuống đĩa và không chụp trạng thái của hệ thống ngoài volume đó.
+When CSI snapshots a PVC, the protected data is primarily **volume contents**. It does not automatically capture API objects in `etcd`, does not back up container filesystems outside the volume, does not guarantee the application flushed in-memory data to disk, and does not capture state in systems outside that volume.
 
-### 2.1. Các lớp thường bị lẫn lộn
+### 2.1. Frequently Confused Layers
 
-| Lớp | Ví dụ | Snapshot PVC thường ghi lại được? |
+| Layer | Examples | Usually Captured by PVC Snapshot? |
 | --- | --- | --- |
-| Block/file trên PV được chọn | File DB, data directory, file upload trên PVC | Có, trong phạm vi backend/driver hỗ trợ và trạng thái lưu trữ tại thời điểm chụp. |
-| Buffer chưa ghi xuống volume | Dirty page trong RAM, transaction chưa flush | **Không bảo đảm**; các byte chưa xuống storage có thể không nằm trong snapshot. |
-| Tính nhất quán của DB | Quan hệ giữa nhiều bảng, WAL/binlog, checkpoint, giao dịch phân tán | **Không tự bảo đảm**; cần phối hợp database/backup workflow. |
-| PVC thứ hai của cùng ứng dụng | Volume log, volume dữ liệu khác | Không, trừ khi được snapshot riêng hay dùng cơ chế group nhất quán có hỗ trợ. |
-| Kubernetes API metadata | Namespace, StatefulSet, Service, ConfigMap, RBAC, Secret, CRD | Không; cần kế hoạch sao lưu/khôi phục metadata riêng. |
-| Cấu hình và chứng chỉ của control plane | etcd, PKI, manifest của installer | Không được bảo vệ chỉ nhờ snapshot PVC ứng dụng. |
-| Dữ liệu ngoài cluster | S3-compatible object store, SaaS, queue được quản lý bên ngoài | Không; phải có phương án dữ liệu và đồng bộ riêng. |
-| Image và dependency triển khai | Container image, Helm chart, GitOps revision, CSI/CNI version | Không; cần registry, artifact/IaC và quy trình tái dựng tương thích. |
+| Blocks/files on selected PV | DB files, data directory, uploaded files on PVC | Yes, within backend/driver support and storage state at capture time. |
+| Unflushed buffers | Dirty pages in RAM, uncommitted/unflushed transactions | **Not guaranteed**; bytes not yet written to storage may be absent from the snapshot. |
+| DB consistency | Multi-table relations, WAL/binlog, checkpoints, distributed transactions | **Not guaranteed automatically**; requires coordinated database/backup workflows. |
+| Second PVC of the same app | Log volume, another data volume | No, unless snapshotted separately or using a supported consistent group mechanism. |
+| Kubernetes API metadata | Namespace, StatefulSet, Service, ConfigMap, RBAC, Secret, CRD | No; requires separate metadata backup/recovery plans. |
+| Control plane configs and certs | etcd, PKI, installer manifests | Not protected simply by snapshotting application PVCs. |
+| Off-cluster data | S3-compatible object store, SaaS, externally managed queues | No; requires separate data and synchronization plans. |
+| Images and deployment dependencies | Container images, Helm charts, GitOps revisions, CSI/CNI versions | No; requires registries, artifacts/IaC, and compatible rebuild workflows. |
 
-Tương tự, **etcd snapshot** lưu trạng thái Kubernetes API và **CSI VolumeSnapshot** lưu volume là hai cơ chế khác nhau. Có cả hai vẫn chưa đủ để bảo đảm khôi phục dịch vụ nếu dữ liệu ngoài cluster, credential, khóa mã hóa hoặc chương trình ứng dụng không còn.
+Similarly, **etcd snapshots** store Kubernetes API state and **CSI VolumeSnapshots** store volumes—two distinct mechanisms. Having both is still insufficient to guarantee service recovery if off-cluster data, credentials, encryption keys, or application artifacts are gone.
 
-## 3. CSI VolumeSnapshot hoạt động thế nào?
+## 3. How Does CSI VolumeSnapshot Work?
 
-### 3.1. Ba đối tượng chính
+### 3.1. Three Core Objects
 
-Kubernetes dùng các tài nguyên API mở rộng để yêu cầu snapshot volume thông qua **Container Storage Interface (CSI)**. Cluster cần các CRD snapshot, snapshot controller và CSI driver hỗ trợ snapshot; không phải mọi cluster/StorageClass đều có chức năng này.
+Kubernetes uses extension API resources to request volume snapshots via **Container Storage Interface (CSI)**. Clusters require snapshot CRDs, the snapshot controller, and a snapshot-capable CSI driver; not every cluster or StorageClass provides this functionality.
 
-| Đối tượng | Scope | Vai trò |
+| Object | Scope | Role |
 | --- | --- | --- |
-| `VolumeSnapshot` (`snapshot.storage.k8s.io/v1`) | Namespace | Yêu cầu snapshot của PVC hoặc tham chiếu snapshot content đã có; cung cấp status cho người dùng. |
-| `VolumeSnapshotClass` | Cluster | Chọn CSI driver và tham số snapshot; `deletionPolicy` định nghĩa xử lý snapshot backend khi tài nguyên liên quan bị xóa. |
-| `VolumeSnapshotContent` | Cluster | Liên kết một snapshot API với snapshot thực trên backend CSI; chứa thông tin driver, snapshot handle và binding tới `VolumeSnapshot`. |
+| `VolumeSnapshot` (`snapshot.storage.k8s.io/v1`) | Namespace | Requests a PVC snapshot or references an existing snapshot content; reports user status. |
+| `VolumeSnapshotClass` | Cluster | Selects CSI driver and snapshot parameters; `deletionPolicy` defines backend snapshot handling upon deletion. |
+| `VolumeSnapshotContent` | Cluster | Binds an API snapshot to the real snapshot on the CSI backend; holds driver, snapshot handle, and binding to `VolumeSnapshot`. |
 
-Các thành phần điều phối:
+Orchestration components:
 
-- **Snapshot controller** theo dõi `VolumeSnapshot` và `VolumeSnapshotContent`, quản lý binding và cập nhật các trạng thái liên quan.
-- **CSI external-snapshotter sidecar** phối hợp với driver CSI để gọi các thao tác snapshot/kiểm tra trạng thái trên storage backend.
-- **CSI storage driver + backend** thực hiện tạo, lưu trữ, nhân bản hoặc khôi phục snapshot theo khả năng của nhà cung cấp.
+- **Snapshot controller** watches `VolumeSnapshot` and `VolumeSnapshotContent`, managing bindings and status updates.
+- **CSI external-snapshotter sidecar** works with the CSI driver to invoke snapshot/status operations on the storage backend.
+- **CSI storage driver + backend** create, store, replicate, or restore snapshots according to provider capabilities.
 
 ```mermaid
 flowchart LR
-    U["Operator tạo VolumeSnapshot"] --> VS["VolumeSnapshot"]
+    U["Operator creates VolumeSnapshot"] --> VS["VolumeSnapshot"]
     VS --> CTRL["Snapshot controller"]
     CTRL --> VSC["VolumeSnapshotContent"]
     VSC --> SIDE["CSI external-snapshotter"]
     SIDE --> DRIVER["CSI driver / storage backend"]
-    DRIVER --> STORE["Snapshot thực tế"]
-    STORE -. "trạng thái khả dụng" .-> VS
-    VS --> REST["PVC mới: dataSource=VolumeSnapshot"]
-    REST --> PV["PV mới từ snapshot"]
+    DRIVER --> STORE["Actual snapshot"]
+    STORE -. "availability status" .-> VS
+    VS --> REST["New PVC: dataSource=VolumeSnapshot"]
+    REST --> PV["New PV from snapshot"]
 ```
 
-Khi snapshot động thành công, backend có thể dùng copy-on-write, redirect-on-write hoặc một cơ chế khác. Những đặc điểm như thời gian chụp, dung lượng tính phí, atomicity, hỗ trợ cross-zone, mã hóa và cách khôi phục **do CSI driver và storage provider quy định**. Kubernetes API không áp đặt một mức nhất quán giao dịch cho cơ sở dữ liệu.
+When dynamic snapshotting succeeds, the backend may use copy-on-write, redirect-on-write, or another mechanism. Properties such as capture duration, billed capacity, atomicity, cross-zone support, encryption, and restore behavior **are defined by the CSI driver and storage provider**. The Kubernetes API does not enforce transactional database consistency.
 
-### 3.2. `readyToUse` có và không có ý nghĩa gì?
+### 3.2. What `readyToUse` Means and Does Not Mean
 
-`VolumeSnapshot.status.readyToUse: true` cho biết snapshot được driver báo là **sẵn sàng dùng làm nguồn tạo volume mới** theo giao thức snapshot. Không nên suy diễn:
+`VolumeSnapshot.status.readyToUse: true` indicates the driver reports the snapshot is **ready to serve as a source for provisioning a new volume** per snapshot protocol. Do not over-infer:
 
-- Không có nghĩa database đã chạy checkpoint đúng lúc hoặc backup đã qua kiểm tra `restore`.
-- Không có nghĩa nhiều PVC được snapshot cùng đúng một mốc thời gian.
-- Không có nghĩa snapshot đã được copy sang tài khoản/khu vực độc lập để chịu sự cố xóa tài khoản hoặc mất backend.
-- Không có nghĩa đã backup namespace, Secret, ứng dụng hoặc toàn bộ cluster.
-- Không có nghĩa việc khôi phục PVC và khởi động workload sẽ đạt RTO/SLO mong muốn.
+- It does not mean the database ran a checkpoint at the right moment or that the backup passed a `restore` test.
+- It does not mean multiple PVCs were snapshotted at the exact same instant.
+- It does not mean the snapshot was copied to an independent account/region to survive account deletion or backend outage.
+- It does not mean namespaces, Secrets, applications, or the whole cluster are backed up.
+- It does not mean restoring the PVC and starting workloads will meet desired RTO/SLO.
 
-Ngược lại, `readyToUse: false` hoặc chưa có trường này có thể là snapshot đang xử lý, driver chưa hoàn tất, thiếu quyền hoặc lỗi storage. Xem `status.error`, Events và log snapshot controller/CSI trước khi kết luận.
+Conversely, `readyToUse: false` or an absent field may mean the snapshot is still processing, the driver hasn't completed, permissions are missing, or storage failed. Inspect `status.error`, Events, and snapshot controller/CSI logs before concluding.
 
-### 3.3. Snapshots không tự biến thành bản backup độc lập
+### 3.3. Snapshots Do Not Automatically Become Independent Backups
 
-Nhiều storage snapshot tham chiếu dữ liệu gốc hoặc các khối chia sẻ trong cùng hệ thống lưu trữ. Nếu cả volume gốc và snapshot cùng phụ thuộc một pool/backend hoặc cùng tài khoản quản lý, sự cố ở failure domain ấy có thể ảnh hưởng cả hai. Chính sách `Retain` của `VolumeSnapshotContent` giữ tài nguyên backend theo cách driver hỗ trợ, nhưng **không thay thế** một bản sao dữ liệu độc lập, được kiểm thử, có phân quyền và retention riêng.
+Many storage snapshots reference source data or shared blocks within the same storage system. If both source volume and snapshot depend on the same pool/backend or management account, an outage in that failure domain can affect both. `VolumeSnapshotContent`'s `Retain` policy preserves backend resources as supported by the driver, but **does not replace** an independent, tested copy with separate permissions and retention.
 
-Để bảo vệ trước mất cluster, lỗi người vận hành, ransomware hoặc mất khu vực, thường cần kết hợp **backup/copy có thể khôi phục độc lập**, versioning/object lock nếu phù hợp, tách quyền và kiểm thử khôi phục trên một môi trường khác.
+To guard against cluster loss, operator error, ransomware, or regional outages, you generally need **independently restorable backups/copies**, versioning/object lock where suitable, separated permissions, and restore tests in another environment.
 
-## 4. Năm mức nhất quán: snapshot đang bảo vệ điều gì?
+## 4. Five Consistency Levels: What Is the Snapshot Protecting?
 
-Một snapshot “thành công” chỉ là tín hiệu kỹ thuật. Muốn biết dữ liệu có sử dụng được sau restore phải xác định **consistency contract** của dữ liệu đó.
+A "successful" snapshot is only a technical signal. To know whether data is usable post-restore, define its **consistency contract**.
 
-### 4.1. Storage-level consistency
+### 4.1. Storage-Level Consistency
 
-Backend ghi nhận các block ở một mốc hoặc theo cơ chế snapshot của nó. Với driver/backend cung cấp snapshot nguyên tử ở mức volume, bản chụp có thể phản ánh một ảnh block thống nhất tại điểm cắt. Nhưng Kubernetes không chuẩn hóa cách backend thực hiện atomic snapshot cho mọi thiết bị. Nếu driver không cung cấp bảo đảm đó, không tự gán nhãn “crash-consistent” chỉ vì API trả thành công.
+The backend records blocks at a point or via its snapshot mechanism. With drivers/backends offering atomic volume-level snapshots, the capture can reflect a coherent block image at the cutover point. However, Kubernetes does not standardize atomic snapshot execution across every device. If the driver provides no such guarantee, do not label it "crash-consistent" merely because the API returned success.
 
-### 4.2. Crash consistency
+### 4.2. Crash Consistency
 
-Một snapshot **crash-consistent** phản ánh dữ liệu tương tự trạng thái sau khi máy bất ngờ mất điện ở một thời điểm. Đây có thể là mức chấp nhận được cho filesystem hoặc ứng dụng có **journal/WAL** và cơ chế recovery đúng. Tuy nhiên, ứng dụng có thể mất các ghi chưa được fsync, phải replay journal/WAL, và có thể không phục hồi được nếu thiết kế lưu trữ không đủ.
+A **crash-consistent** snapshot reflects data equivalent to a machine suddenly losing power at a point in time. This can be acceptable for filesystems or applications with **journals/WAL** and proper recovery mechanisms. However, un-fsynced writes may be lost, journals/WALs must replay, and recovery may fail if storage layout is inadequate.
 
-Ví dụ: database dùng write-ahead log (WAL) trên **cùng một volume** và có cơ chế crash recovery hợp lệ. Snapshot block nguyên tử có thể cho phép database thực hiện recovery khi được chạy lại. Nhưng nếu WAL và data nằm trên **hai PVC snapshot lệch mốc**, database có thể thấy tập log và data file không tương thích.
+For example: a database keeps its write-ahead log (WAL) on **the same volume** and has valid crash recovery. An atomic block snapshot can let the database recover on restart. Yet if WAL and data sit on **two PVCs snapshotted at skewed times**, the database may encounter incompatible log and data files.
 
-### 4.3. Filesystem consistency
+### 4.3. Filesystem Consistency
 
-Filesystem consistency là tình trạng metadata/file được đồng bộ để filesystem có thể mount hoặc kiểm tra nhất quán. Công cụ như `fsfreeze` có thể hỗ trợ tạm ngừng ghi filesystem khi snapshot, tùy filesystem, storage driver và quy trình. **Filesystem nhất quán không đồng nghĩa ứng dụng nhất quán**: DB vẫn có cache và transaction chưa hoàn tất, còn các dịch vụ khác có thể tiếp tục ghi.
+Filesystem consistency means metadata/files are synchronized so the filesystem can mount or pass checks cleanly. Tools like `fsfreeze` can help pause filesystem writes during snapshotting, depending on filesystem, storage driver, and procedure. **Filesystem consistency does not mean application consistency**: the DB still holds caches and uncommitted transactions, while other services may keep writing.
 
-Nếu thao tác freeze không được phối hợp và có giới hạn thời gian, ứng dụng có thể bị chặn I/O, timeout, mất readiness hoặc gây gián đoạn. Việc freeze/unfreeze phải được thiết kế và giám sát bằng công cụ backup tương thích; Kubernetes `VolumeSnapshot` không tự cung cấp một hook pre/post snapshot chung cho mọi ứng dụng.
+If freeze operations lack coordination and time bounds, applications can block on I/O, time out, fail readiness, or suffer disruption. Freeze/unfreeze must be engineered and monitored with compatible backup tools; Kubernetes `VolumeSnapshot` does not provide a universal pre/post snapshot hook for all applications.
 
-### 4.4. Application/transaction consistency
+### 4.4. Application/Transaction Consistency
 
-Application-consistent backup phải bảo đảm dữ liệu phản ánh một trạng thái logic mà ứng dụng có thể sử dụng, ví dụ:
+Application-consistent backups ensure data reflects a logically usable state for the application, for example:
 
-- Chờ các transaction quan trọng hoàn thành hoặc đảm bảo có thể replay/rollback chính xác.
-- Dùng API backup/checkpoint/flush chuyên dụng của database; đảm bảo WAL/binlog hoặc log cần thiết được giữ đủ.
-- Giữ version/schema và dependency tương thích với dữ liệu.
-- Với message queue hoặc hệ thống đặt hàng, xác định trạng thái “đã commit DB”, “đã phát event”, “đã ghi object” và cách xử lý khi lệch.
+- Waiting for critical transactions to finish or ensuring accurate replay/rollback capability.
+- Using database-specific backup/checkpoint/flush APIs; ensuring required WALs/binlogs are preserved completely.
+- Keeping version/schema and dependencies compatible with the data.
+- For message queues or ordering systems, defining states across "DB committed", "event emitted", and "object written", plus skew handling.
 
-Các database khác nhau có phương pháp chuẩn khác nhau. PostgreSQL có base backup/WAL và phương án point-in-time recovery; MySQL/MariaDB có backup nhất quán theo engine và binlog; các hệ phân tán có snapshot/backup protocol riêng. Không giả định một lời gọi `fsfreeze` hay `kubectl exec ... checkpoint` là quy trình backup được hỗ trợ cho mọi database.
+Different databases have different standard methods. PostgreSQL has base backups/WAL and point-in-time recovery; MySQL/MariaDB have engine-consistent backups and binlogs; distributed systems have specialized snapshot/backup protocols. Never assume calling `fsfreeze` or `kubectl exec ... checkpoint` is a supported backup workflow for every database.
 
-### 4.5. Multi-volume và distributed consistency
+### 4.5. Multi-Volume and Distributed Consistency
 
-Nếu dịch vụ ghi vào nhiều PVC, storage snapshot từng PVC **không mặc nhiên cùng một thời điểm**. Nếu dịch vụ trải nhiều Pod/nhiều node hay có external queue/object store, vấn đề còn lớn hơn.
+If a service writes to multiple PVCs, individual PVC storage snapshots **do not happen at the exact same time by default**. If the service spans multiple Pods/nodes or external queues/object stores, the gap widens further.
 
-Một số storage provider hỗ trợ **consistency group** hoặc tính năng group snapshot, nhưng khả năng hỗ trợ, mức ổn định của API và semantics phụ thuộc driver/nền tảng. Cần xác minh cụ thể rằng cơ chế đó **cam kết tính nhất quán nguyên tử cho tập volume yêu cầu**; không coi việc tạo nhiều `VolumeSnapshot` liên tiếp là một group snapshot.
+Some storage providers support **consistency groups** or group snapshot features, though support, API maturity, and semantics depend on the driver/platform. Verify specifically that the mechanism **guarantees atomic consistency across the requested volume set**; never treat creating sequential `VolumeSnapshot` objects as a group snapshot.
 
-| Mức bảo vệ | Điều kiện cần | Điều vẫn có thể thiếu |
+| Protection Level | Prerequisite | What May Still Be Missing |
 | --- | --- | --- |
-| Tạo được snapshot PVC | CRD/controller/driver/storage backend hoạt động. | Tính nhất quán logic, bản sao ngoài failure domain. |
-| Snapshot nguyên tử mức block | Backend/driver cam kết một ảnh dữ liệu thống nhất tại một thời điểm. | Buffer ứng dụng, transaction nhất quán. |
-| Crash-consistent database | Storage snapshot đúng semantics, database có journaling/WAL và recovery khả dụng. | Giao dịch trên hệ ngoài volume; restore test chưa chắc đã qua. |
-| Application-consistent database | Workflow database backup/checkpoint/flush/WAL phù hợp. | Nhất quán giữa nhiều hệ thống/DB hoặc mốc đồng bộ. |
-| Phục hồi dịch vụ | Dữ liệu + cấu hình + Secret + image + network + dependencies + quy trình restore + kiểm thử. | Khả năng đáp ứng RPO/RTO nếu chưa đo trong diễn tập. |
+| PVC snapshot created | Functional CRD/controller/driver/storage backend. | Logical consistency, copies outside failure domain. |
+| Block-level atomic snapshot | Backend/driver commits to a unified point-in-time image. | App buffers, consistent transactions. |
+| Crash-consistent database | Right storage snapshot semantics, DB journaling/WAL and working recovery. | Off-volume transactions; restore test not yet passed. |
+| Application-consistent database | Proper database backup/checkpoint/flush/WAL workflow. | Cross-system/cross-DB consistency or aligned timestamps. |
+| Service recovery | Data + config + Secrets + images + network + dependencies + restore procedure + tests. | Ability to meet RPO/RTO if unmeasured in drills. |
 
-## 5. Ví dụ thực tế: order-service, database và object storage
+## 5. Practical Example: order-service, Database, and Object Storage
 
-Hệ thống xử lý đơn hàng gồm:
+An order-processing system consists of:
 
-- `orders-api` là Deployment, có 3 Pod, dùng ConfigMap và Secret để kết nối hệ thống.
-- PostgreSQL là StatefulSet, data directory nằm trên PVC `pgdata-orders-0`.
-- Đối tượng hóa đơn PDF lưu trên object storage ngoài cluster.
-- Khi đơn được thanh toán, ứng dụng cập nhật DB rồi phát một event đến queue cho dịch vụ email.
+- `orders-api` Deployment, 3 Pods, using ConfigMap and Secret for connectivity.
+- PostgreSQL StatefulSet, data directory on PVC `pgdata-orders-0`.
+- PDF invoice objects stored on off-cluster object storage.
+- Once an order is paid, the app updates the DB and publishes an event to a queue for the email service.
 
-Lúc 10:00 hệ thống ghi DB `order#42 = PAID`, lúc 10:00:02 upload file hóa đơn, lúc 10:00:04 phát event. Snapshot PVC tại khoảng 10:00:01 chỉ có thể phản ánh phần DB tùy semantics storage; nó **không** đồng thời sao lưu file PDF và trạng thái queue. Nếu khôi phục DB về 10:00:01 nhưng object store/queue ở trạng thái 10:05, ứng dụng có thể gặp:
+At 10:00 the system writes `order#42 = PAID` to the DB; at 10:00:02 it uploads the invoice file; at 10:00:04 it emits the event. A PVC snapshot around 10:00:01 can only reflect the DB portion per storage semantics; it does **not** simultaneously back up the PDF file and queue state. Restoring the DB to 10:00:01 while object store/queue sit at 10:05 can cause:
 
-- File hóa đơn tồn tại nhưng không còn bản ghi DB tham chiếu, hoặc ngược lại.
-- Event/email đã được gửi trước sự cố nhưng DB sau restore cho thấy chưa gửi.
-- Một transaction cũ được retry và tạo giao dịch trùng, nếu workflow không có idempotency key.
-- Ứng dụng deploy phiên bản schema mới nhưng restore database schema cũ.
+- Invoice files existing with no matching DB record, or vice versa.
+- Events/emails already sent before the incident, while the restored DB shows unsent.
+- Old transactions retried and creating duplicate charges if workflows lack idempotency keys.
+- Application deployed with a new schema version against a restored older database schema.
 
-Đây là lý do cần **recovery boundary** rõ ràng: thời điểm nhất quán của mỗi hệ, cơ chế log/replay, outbox/idempotency, thứ tự khôi phục và cách đối soát dữ liệu sau sự cố. Một snapshot PVC đúng kỹ thuật có thể chỉ là **một thành phần** của kế hoạch.
+This is why a clear **recovery boundary** is required: consistent timestamps per system, log/replay mechanisms, outbox/idempotency, recovery ordering, and post-incident data reconciliation. A technically sound PVC snapshot may only be **one component** of the plan.
 
-## 6. Mục tiêu RPO/RTO và các giới hạn cần tính trước
+## 6. RPO/RTO Targets and Limits to Plan Ahead For
 
-**RPO (Recovery Point Objective)** là mức độ dữ liệu có thể mất tối đa tính theo thời gian. **RTO (Recovery Time Objective)** là thời gian tối đa để phục hồi chức năng dịch vụ đến mức đã cam kết.
+**RPO (Recovery Point Objective)** is the maximum data loss measured in time. **RTO (Recovery Time Objective)** is the maximum time to restore service functionality to committed levels.
 
-Ví dụ hệ thống snapshot database mỗi 6 giờ, không có WAL/PITR hoặc bản backup độc lập bổ sung:
+Suppose a system snapshots the database every 6 hours without WAL/PITR or additional independent backups:
 
-- Nếu snapshot gần nhất hợp lệ cách thời điểm sự cố gần 6 giờ, **RPO thực tế có thể xấp xỉ 6 giờ**, thậm chí tệ hơn nếu snapshot gần nhất lỗi hoặc không thể restore.
-- Nếu mất 20 phút tạo volume, 15 phút khởi động/replay DB, 30 phút khôi phục metadata/secrets, 10 phút kiểm thử nghiệp vụ và 20 phút xử lý DNS/traffic, RTO đã là **95 phút**, chưa kể thời gian phát hiện/sự cố ngoài dự kiến.
-- `readyToUse=true` sau vài giây không đại diện cho **thời gian khôi phục dịch vụ**.
+- If the newest valid snapshot is nearly 6 hours old at incident time, **actual RPO can approach 6 hours**, or worse if the latest snapshot failed or won't restore.
+- If provisioning volumes takes 20 minutes, DB startup/replay takes 15 minutes, restoring metadata/secrets takes 30 minutes, business testing takes 10 minutes, and DNS/traffic takes 20 minutes, RTO is already **95 minutes**, excluding detection or unexpected setbacks.
+- `readyToUse=true` within seconds does not represent **service recovery time**.
 
-| Yếu tố | Ảnh hưởng RPO | Ảnh hưởng RTO |
+| Factor | Impact on RPO | Impact on RTO |
 | --- | --- | --- |
-| Tần suất snapshot | Khoảng cách giữa các điểm dữ liệu khả dụng. | Số bản và việc chọn điểm restore. |
-| WAL/binlog/PITR | Có thể giảm mất dữ liệu giữa hai base backup. | Cần phát lại log và xác nhận điểm dừng chính xác. |
-| Copy độc lập/cross-region | Bảo vệ khi bản snapshot cùng backend không còn. | Thời gian tải/chuyển dữ liệu lớn hoặc chờ tài nguyên khu vực khác. |
-| Kích thước volume và throughput | Không trực tiếp làm tăng độ mới dữ liệu. | Tác động thời gian provisioning, copy, mount, replay. |
-| CSI/StorageClass/zone | Snapshot có thể chỉ restore được trong vùng/storage được hỗ trợ. | Pod có thể Pending vì topology/volume attachment. |
-| Kubernetes metadata và Secret | Thiếu cấu hình có thể làm mất bối cảnh recovery. | Chậm tái tạo Deployment, RBAC, Service, certificate, webhook. |
-| Dịch vụ phụ thuộc | Nhiều hệ có thể ở mốc dữ liệu khác nhau. | Phục hồi và đối soát nhiều hệ trước khi mở traffic. |
-| Diễn tập restore | Giúp phát hiện backup hỏng sớm để không bị mất dữ liệu quá mức. | Giúp đo thời gian và tìm bước thủ công làm chậm phục hồi. |
+| Snapshot frequency | Gap between available data points. | Number of copies and selecting the restore point. |
+| WAL/binlog/PITR | Can cut data loss between base backups. | Requires replaying logs and confirming exact stop points. |
+| Independent/cross-region copy | Protects when same-backend snapshots vanish. | Large data transfer times or provisioning in another region. |
+| Volume size and throughput | Does not directly make data fresher. | Impacts provisioning, copy, mount, and replay times. |
+| CSI/StorageClass/zone | Snapshots may only restore within supported zones/storage. | Pods can stay Pending due to topology/volume attachment. |
+| Kubernetes metadata and Secrets | Missing configs can lose recovery context. | Slows rebuilding Deployments, RBAC, Services, certs, webhooks. |
+| Dependent services | Different systems may sit at different data timestamps. | Restoring and reconciling multiple systems before opening traffic. |
+| Restore drills | Catches broken backups early to avoid excessive data loss. | Measures durations and identifies slow manual steps. |
 
-Viết mục tiêu kiểu “snapshot mỗi giờ nên RPO chắc chắn 1 giờ” là chưa đủ. Cần có giám sát backup thành công, retention phù hợp, chain log/PITR không bị đứt, độ lệch đồng hồ và bằng chứng **restore thực sự thành công**.
+Writing a goal like "hourly snapshots so RPO is guaranteed 1 hour" is insufficient. You need monitoring of backup success, proper retention, unbroken log/PITR chains, clock skew tracking, and proof that **restores actually succeed**.
 
-## 7. Kiểm tra cluster có hỗ trợ VolumeSnapshot không
+## 7. Checking Whether the Cluster Supports VolumeSnapshot
 
-Các câu lệnh sau chỉ **đọc trạng thái**. `shop` là namespace ví dụ; thay bằng namespace thực tế:
+The following commands only **read state**. `shop` is an example namespace; replace with your real namespace:
 
 ```bash
-# API resources cần thiết để dùng CSI VolumeSnapshot
+# API resources required to use CSI VolumeSnapshot
 kubectl get crd volumesnapshots.snapshot.storage.k8s.io
 kubectl get crd volumesnapshotcontents.snapshot.storage.k8s.io
 kubectl get crd volumesnapshotclasses.snapshot.storage.k8s.io
@@ -202,9 +202,9 @@ kubectl get pods -n shop -o wide
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu CRD không tồn tại, `kubectl get volumesnapshotclass`/`volumesnapshot` có thể báo Kubernetes không nhận diện resource; đây là dấu hiệu cluster **chưa cài API snapshot phù hợp**, không phải bằng chứng PVC đã mất dữ liệu.
+If CRDs do not exist, `kubectl get volumesnapshotclass`/`volumesnapshot` may report unrecognized resources; this shows the cluster **has not installed snapshot APIs**, not that PVC data was lost.
 
-Tiếp theo, kiểm tra StorageClass và PV có gắn với CSI driver hỗ trợ snapshot:
+Next, verify the StorageClass and PV link to a snapshot-supporting CSI driver:
 
 ```bash
 kubectl get storageclass STORAGE_CLASS -o yaml
@@ -213,21 +213,21 @@ kubectl get pv PV_NAME -o yaml
 kubectl get volumesnapshotclass SNAPSHOT_CLASS -o yaml
 ```
 
-Thay `STORAGE_CLASS`, `PVC_NAME`, `PV_NAME`, `SNAPSHOT_CLASS` bằng tên thật. Các điểm cần xác nhận:
+Replace `STORAGE_CLASS`, `PVC_NAME`, `PV_NAME`, and `SNAPSHOT_CLASS` with real names. Confirm:
 
-- `StorageClass.provisioner` và `PV.spec.csi.driver` (nếu là CSI PV) có phù hợp `VolumeSnapshotClass.driver` không?
-- CSI driver có hỗ trợ thao tác snapshot và **restore từ snapshot** cho volume type, vùng, encryption và phiên bản driver hiện tại không?
-- Các snapshot controller/sidecar có hoạt động và có quyền đọc/ghi các tài nguyên cần thiết không?
-- Snapshot có retention, quota, phí storage, backup location và policy xóa nào?
-- Hạ tầng khác môi trường ban đầu có hỗ trợ nhập/xuất/khôi phục snapshot không, hay chỉ restore được trong cùng tài khoản/pool/zone?
+- Does `StorageClass.provisioner` and `PV.spec.csi.driver` (if CSI PV) match `VolumeSnapshotClass.driver`?
+- Does the CSI driver support snapshotting and **restoring from snapshots** for the volume type, zone, encryption, and current driver version?
+- Are snapshot controllers/sidecars running with read/write permissions for required resources?
+- What retention, quotas, storage costs, backup locations, and deletion policies apply?
+- Does alternate infrastructure support importing/exporting/restoring snapshots, or only restores within the same account/pool/zone?
 
-Không dựa duy nhất vào tên StorageClass chứa chữ “snapshot” để kết luận driver hỗ trợ. Hành vi thực tế phụ thuộc CSI driver.
+Do not rely solely on a StorageClass name containing "snapshot" to conclude the driver supports it. Actual behavior depends on the CSI driver.
 
-## 8. Ví dụ VolumeSnapshot: tạo và quan sát
+## 8. VolumeSnapshot Example: Create and Observe
 
-Giả sử namespace `shop` có PVC `orders-data` được CSI driver hỗ trợ snapshot. Cấu hình minh họa dưới đây có **placeholder** `example.csi.driver` và tên lớp snapshot; phải đối chiếu driver/class thực tế trước khi dùng. Ví dụ chỉ tập trung vào API, chưa bảo đảm application consistency.
+Suppose namespace `shop` has PVC `orders-data` backed by a snapshot-capable CSI driver. The illustrative config below uses **placeholders** `example.csi.driver` and class names; verify actual drivers/classes before use. The example focuses solely on the API and does not guarantee application consistency.
 
-### 8.1. VolumeSnapshotClass: do người quản lý storage chuẩn bị
+### 8.1. VolumeSnapshotClass: Prepared by Storage Administrators
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -238,11 +238,11 @@ driver: example.csi.driver
 deletionPolicy: Retain
 ```
 
-`VolumeSnapshotClass` có phạm vi cluster. `driver` phải khớp CSI driver của PV. `deletionPolicy: Retain` hướng tới việc giữ snapshot backend khi xóa đối tượng snapshot/content theo semantics của CSI; nó **không** sao chép snapshot sang storage độc lập. Nếu dùng `Delete`, xóa các tài nguyên liên quan có thể làm xóa snapshot backend theo chính sách; cần kiểm tra cách backend triển khai và quyền thực tế.
+`VolumeSnapshotClass` is cluster-scoped. `driver` must match the PV's CSI driver. `deletionPolicy: Retain` aims to keep backend snapshots when snapshot/content objects are deleted per CSI semantics; it **does not** copy snapshots to independent storage. With `Delete`, deleting related resources can delete the backend snapshot per policy; verify backend behavior and actual permissions.
 
-Không nên tạo một VolumeSnapshotClass mới với driver giả trên cluster thật. Hãy dùng class đã được quản trị và được xác nhận phù hợp.
+Do not create a new VolumeSnapshotClass with a dummy driver on a live cluster. Use an administered, verified class.
 
-### 8.2. VolumeSnapshot: chọn đúng PVC
+### 8.2. VolumeSnapshot: Choosing the Right PVC
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -256,9 +256,9 @@ spec:
     persistentVolumeClaimName: orders-data
 ```
 
-Với snapshot động, `VolumeSnapshot` yêu cầu lấy nội dung từ PVC `orders-data` trong **cùng namespace** với VolumeSnapshot. Trước thao tác, workflow ứng dụng phải xác định có cần quiesce, backup/checkpoint hay đóng ghi không. Nếu dữ liệu là database, không dùng manifest này một mình làm cam kết “backup nhất quán”.
+For dynamic snapshots, `VolumeSnapshot` requests data from PVC `orders-data` in the **same namespace** as the VolumeSnapshot. Prior to execution, the app workflow must decide whether quiescing, backup/checkpoints, or pausing writes is needed. For databases, never rely on this manifest alone as a guarantee of a "consistent backup".
 
-Sau khi hệ thống có snapshot được tạo qua GitOps/quy trình vận hành, quan sát:
+Once the snapshot is created via GitOps/operational procedures, observe:
 
 ```bash
 kubectl get volumesnapshot -n shop
@@ -268,22 +268,22 @@ kubectl get volumesnapshotcontent
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Kiểm tra `status.readyToUse`, `status.restoreSize` (nếu có), `status.boundVolumeSnapshotContentName` và `status.error`. Nếu snapshot lỗi, trace từ Events tới CSI snapshot controller/sidecar và storage backend; tên Pod/namespace controller phụ thuộc cách cài đặt, không mặc định luôn ở một tên cố định.
+Check `status.readyToUse`, `status.restoreSize` (if present), `status.boundVolumeSnapshotContentName`, and `status.error`. If snapshotting fails, trace from Events to the CSI snapshot controller/sidecar and storage backend; controller Pod/namespace names depend on installation method rather than one fixed default.
 
-### 8.3. Các trạng thái thường gặp
+### 8.3. Common Statuses
 
-| Quan sát | Diễn giải có thể có | Hướng điều tra |
+| Observation | Possible Interpretation | Investigation Direction |
 | --- | --- | --- |
-| Không nhận diện resource `VolumeSnapshot` | Chưa cài/đăng ký CRD thích hợp hoặc quyền API. | CRD, snapshot controller, RBAC. |
-| VolumeSnapshot không `readyToUse` | Backend tạo snapshot chưa hoàn tất hoặc gặp lỗi. | `status.error`, Events, log controller/CSI, quota/permission. |
-| `boundVolumeSnapshotContentName` tồn tại nhưng vẫn lỗi | Có binding với content, song backend chưa tạo/đọc snapshot thành công. | VolumeSnapshotContent, snapshot handle, driver, status. |
-| `readyToUse=true` nhưng restore PVC Pending | Snapshot sẵn cho restore, song provisioning/StorageClass/topology/quota còn lỗi. | PVC Events, provisioner, PV/CSI, encryption/zone. |
-| PVC Bound nhưng database không khởi động | Khả năng lỗi consistency, WAL, version, permission, filesystem hoặc config. | DB recovery log, checksum, data directory, bảo đảm application consistency. |
-| Restore được nhưng sai dữ liệu nghiệp vụ | Snapshot ở mốc không khớp giao dịch hoặc phụ thuộc ngoài volume. | Transaction/WAL/PITR, đối soát đối tượng ngoài cluster và event. |
+| Unrecognized `VolumeSnapshot` resource | Missing CRDs or API permissions. | CRDs, snapshot controller, RBAC. |
+| VolumeSnapshot not `readyToUse` | Backend snapshot still pending or failed. | `status.error`, Events, controller/CSI logs, quotas/permissions. |
+| `boundVolumeSnapshotContentName` exists yet still failing | Bound to content, but backend failed creating/reading snapshot. | VolumeSnapshotContent, snapshot handle, driver, status. |
+| `readyToUse=true` yet restored PVC stays Pending | Snapshot ready for restore, but provisioning/StorageClass/topology/quota errors exist. | PVC Events, provisioner, PV/CSI, encryption/zones. |
+| PVC Bound yet database won't start | Possible consistency, WAL, version, permission, filesystem, or config error. | DB recovery logs, checksums, data directory, ensure application consistency. |
+| Restore works yet business data is wrong | Snapshot at point mismatched with transactions or external dependencies. | Transactions/WAL/PITR, reconcile external objects and events. |
 
-## 9. Khôi phục từ snapshot thành một PVC mới
+## 9. Restoring from a Snapshot into a New PVC
 
-Để giảm rủi ro ghi đè dữ liệu hiện hành, **ưu tiên tạo một PVC phục hồi mới** và thử trong môi trường cô lập trước khi quyết định cutover. Ví dụ:
+To minimize risking live data, **prefer provisioning a new recovery PVC** and testing in an isolated environment before deciding on cutover. Example:
 
 ```yaml
 apiVersion: v1
@@ -304,9 +304,9 @@ spec:
     apiGroup: snapshot.storage.k8s.io
 ```
 
-Ở ví dụ, `orders-csi` là tên StorageClass placeholder, `100Gi` là kích thước yêu cầu **giả định không nhỏ hơn kích thước nguồn mà driver yêu cầu**. Trước khi triển khai phải xác nhận `VolumeSnapshot.status.restoreSize`, access mode/volume mode, driver, vùng, cấu hình mã hóa và các hạn chế của CSI provisioner. Không phải mọi snapshot có thể restore ra mọi StorageClass hoặc mọi zone.
+In this example, `orders-csi` is a placeholder StorageClass name, and `100Gi` is an assumed request size **no smaller than the source size required by the driver**. Before applying, verify `VolumeSnapshot.status.restoreSize`, access modes/volume modes, driver, zone, encryption config, and CSI provisioner constraints. Not every snapshot can restore into any StorageClass or zone.
 
-Sau khi PVC được tạo, theo dõi:
+After the PVC is created, monitor:
 
 ```bash
 kubectl get pvc orders-data-restore-test -n shop -o wide
@@ -314,127 +314,127 @@ kubectl describe pvc orders-data-restore-test -n shop
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-`Bound` cho biết PVC đã gắn với PV, **không** khẳng định dữ liệu lành hoặc ứng dụng tương thích. Cần gắn PVC mới vào một Pod **đọc/kiểm thử cô lập**, có image, UID/GID, filesystem permissions và cấu hình DB phù hợp. Không cho Pod production và Pod restore **cùng ghi** vào một data directory/volume nếu engine không hỗ trợ.
+`Bound` shows the PVC is attached to a PV, **not** that data is healthy or the app is compatible. Attach the new PVC to an **isolated read/test Pod** with matching image, UID/GID, filesystem permissions, and DB configs. Never let production Pods and restored Pods **write simultaneously** to the same data directory/volume unless explicitly supported by the engine.
 
-Với StatefulSet, claim có thể được tạo từ `volumeClaimTemplates` với tên xác định theo Pod ordinal. Khôi phục sang claim mới rồi chuyển StatefulSet sang dùng dữ liệu mới đòi hỏi quy trình mapping PVC/cutover phù hợp; **không xóa PVC cũ và đổi ngẫu nhiên tên claim** khi chưa xác minh ownership, retentionPolicy và mức gián đoạn.
+For StatefulSets, claims may be created from `volumeClaimTemplates` with names tied to Pod ordinals. Restoring to a new claim and switching a StatefulSet to use the new data requires proper PVC mapping/cutover procedures; **do not delete old PVCs and randomly rename claims** before verifying ownership, retentionPolicy, and downtime impact.
 
-### 9.1. Một kịch bản khôi phục an toàn để thử
+### 9.1. A Safe Restore Test Scenario
 
-1. Xác định mốc snapshot, ứng dụng/data version, loại consistency dự kiến và log/WAL cần thiết.
-2. Dựng namespace hoặc môi trường thử cô lập với tài nguyên config tối thiểu cần thiết; không mở Ingress hoặc nối vào queue production khi chưa kiểm soát.
-3. Tạo PVC mới từ VolumeSnapshot, chờ Bound, kiểm tra filesystem và log khởi động. Bảo đảm Pod test không chạy các background job có tác dụng lên dữ liệu production.
-4. Chạy kiểm thử nghiệp vụ có thể kiểm chứng: số bản ghi, ràng buộc FK, checksum, mẫu giao dịch, DB integrity checks và query quan trọng.
-5. Kiểm tra compatibility giữa image app, migration/schema, Secret/TLS, DNS/service dependency; nếu dùng WAL/PITR, phục hồi về mốc được chấp nhận và đối chiếu điểm dừng.
-6. Đo thời gian từng bước: lấy snapshot, provision/restore volume, replay log, khởi động DB, khôi phục API/network và xác nhận lưu lượng.
-7. Chỉ khi đủ bằng chứng mới thiết kế cutover thực tế với backup hiện trạng, maintenance window và kế hoạch khôi phục nếu cutover thất bại.
+1. Identify snapshot timestamp, app/data version, expected consistency type, and required logs/WAL.
+2. Set up an isolated test namespace or environment with minimum needed configs; do not open Ingress or connect to production queues uncontrolled.
+3. Create a new PVC from the VolumeSnapshot, wait for Bound, check filesystem and startup logs. Ensure test Pods do not run background jobs affecting production data.
+4. Run verifiable business checks: record counts, FK constraints, checksums, sample transactions, DB integrity checks, and key queries.
+5. Check compatibility across app images, migrations/schemas, Secrets/TLS, and DNS/service dependencies; if using WAL/PITR, recover to an accepted timestamp and verify stop point.
+6. Measure duration of each step: fetching snapshot, volume provision/restore, log replay, DB startup, API/network recovery, and traffic validation.
+7. Only with sufficient evidence should you design an actual cutover with current-state backups, a maintenance window, and rollback plans if cutover fails.
 
-Các lệnh `kubectl apply`, đổi PVC của StatefulSet hoặc chuyển traffic đều **thay đổi cluster**; không thực hiện trên production chỉ để kiểm tra ví dụ sách học. Tập trung vào quy trình có khả năng quan sát, phê duyệt và rollback theo hệ thống đang quản lý.
+Commands like `kubectl apply`, swapping StatefulSet PVCs, or shifting traffic **modify the cluster**; do not run them on production just to test textbook examples. Focus on observable, approved, and rollback-capable workflows for your managed system.
 
-## 10. Tính nhất quán của database: vì sao WAL, checkpoint và PITR quan trọng?
+## 10. Database Consistency: Why Do WAL, Checkpoints, and PITR Matter?
 
-### 10.1. Data file và log phải tương thích
+### 10.1. Data Files and Logs Must Be Compatible
 
-Database thường có buffer pool, metadata nội bộ, transaction log/WAL/binlog và cơ chế commit. Nếu hệ lưu trữ chụp một snapshot trong lúc có ghi:
+Databases typically maintain buffer pools, internal metadata, transaction logs/WAL/binlogs, and commit protocols. If storage captures a snapshot during active writes:
 
-- Các thay đổi đã được xác nhận ở tầng ứng dụng nhưng chưa durable đúng theo cam kết của DB có thể chưa nằm trong snapshot.
-- Một giao dịch đang dở có thể cần rollback khi khởi động lại.
-- Các data page đã ghi một phần cần được khôi phục bằng journal/WAL; mức độ thành công phụ thuộc thiết kế DB và tính nguyên tử của snapshot.
-- Nếu WAL và data directory ở **volume khác nhau**, snapshot lệch mốc có thể phá ranh giới crash recovery.
+- Application-acknowledged changes not yet durable per DB guarantees may be absent from the snapshot.
+- In-flight transactions may require rollback on restart.
+- Partially written data pages need recovery via journal/WAL; success depends on DB design and snapshot atomicity.
+- If WAL and data directory sit on **separate volumes**, skewed snapshots can break crash recovery boundaries.
 
-Vì vậy, không đưa ra bảo đảm chung “có WAL thì snapshot online luôn an toàn”. Đọc tài liệu backup/recovery của database, cấu hình fsync/durability và **thử restore** từ chính storage/driver đang dùng.
+Therefore, never make blanket claims like "having WAL makes online snapshots always safe". Read the database's backup/recovery docs, fsync/durability settings, and **test restores** on the exact storage/driver in use.
 
-### 10.2. Base backup + continuous log và point-in-time recovery
+### 10.2. Base Backup + Continuous Logs and Point-in-Time Recovery
 
-Một chiến lược thường gặp là:
+A common strategy:
 
 ```mermaid
 flowchart LR
-    BASE["Base backup nhất quán"] --> LOG["Lưu WAL / binlog liên tục"]
-    LOG --> POINT["Chọn recovery target"]
-    POINT --> RESTORE["Khôi phục + replay log"]
-    RESTORE --> VERIFY["DB integrity + kiểm tra ứng dụng"]
+    BASE["Consistent base backup"] --> LOG["Continuous WAL / binlog archiving"]
+    LOG --> POINT["Select recovery target"]
+    POINT --> RESTORE["Restore + replay logs"]
+    RESTORE --> VERIFY["DB integrity + application checks"]
 ```
 
-Snapshot PVC có thể là một phần của base backup nếu workflow database và backend **hỗ trợ** cách chụp đó. Log liên tục được lưu ở nơi độc lập giúp giảm RPO, nhưng chain log phải đủ, liên tục và khớp base backup. Nếu thiếu một đoạn WAL/binlog hoặc khóa mã hóa của backup, không thể mặc nhiên phục hồi đến mốc mong muốn.
+PVC snapshots can serve as part of base backups if the database workflow and backend **support** that capture method. Continuous logs stored independently reduce RPO, provided the log chain is complete, continuous, and matches the base backup. Missing a WAL/binlog segment or backup decryption key makes recovering to the target point impossible by default.
 
-Trong hệ DB có replication, một lựa chọn là backup từ replica phù hợp. Tuy nhiên, replica lag, failover và tính nhất quán của log vẫn phải được tính vào RPO. Không cho rằng snapshot của một replica đang lag phản ánh trạng thái mới nhất của primary.
+In replicated DBs, one option is backing up from a suitable replica. However, replica lag, failovers, and log consistency must still factor into RPO. Never assume a snapshot of a lagging replica reflects the primary's latest state.
 
-### 10.3. Chụp snapshot đồng thời nhiều thành phần
+### 10.3. Snapshotting Multiple Components Simultaneously
 
-Ứng dụng có thể cần cả volume dữ liệu, volume WAL và một filesystem chứa dữ liệu tham chiếu. Có ba hướng thiết kế tùy công nghệ:
+An app may need a data volume, a WAL volume, and a filesystem holding referenced files. Three architectural options exist depending on technology:
 
-| Phương án | Khi nào phù hợp | Giới hạn |
+| Option | When Suitable | Limitations |
 | --- | --- | --- |
-| Gom dữ liệu cần crash recovery vào một volume có snapshot nguyên tử được xác minh | Database nhỏ/vừa hoặc layout được DB hỗ trợ, có recovery journal/WAL. | Vẫn phải kiểm thử crash recovery và phụ thuộc ngoài volume. |
-| Quiesce ứng dụng + snapshot theo orchestration | Có khả năng tạm dừng ghi an toàn và thời gian freeze đủ ngắn. | Có thể ảnh hưởng traffic, timeout; snapshot nhiều volume tuần tự không tự atomic. |
-| Consistency group / native DB backup + log streaming | Nhiều volume hoặc hệ cần transaction consistency nghiêm ngặt. | Phụ thuộc hỗ trợ provider/DB, yêu cầu runbook và kiểm thử liên hệ giữa các bản. |
+| Co-locate data needed for crash recovery on one volume with verified atomic snapshots | Small/medium DBs or layouts supported by the DB with crash recovery journal/WAL. | Still requires crash recovery testing and off-volume dependencies. |
+| Application quiesce + orchestrated snapshots | Able to pause writes safely with brief freeze windows. | Can affect traffic/timeouts; sequential multi-volume snapshots are not automatically atomic. |
+| Consistency groups / native DB backups + log streaming | Multiple volumes or strict transaction consistency requirements. | Depends on provider/DB support; requires runbooks and cross-copy testing. |
 
-Nếu có hai database khác nhau cùng tham gia một giao dịch nghiệp vụ, ngay cả hai backup “application-consistent” riêng vẫn có thể không đồng nhất **trên ranh giới giao dịch phân tán**. Cần thiết kế recovery protocol, event replay/compensation, outbox hoặc khả năng đối soát.
+If two distinct databases participate in one business transaction, even two individually "application-consistent" backups may be misaligned **across the distributed transaction boundary**. You need recovery protocols, event replay/compensation, outboxes, or reconciliation.
 
-## 11. Snapshot không sao lưu cluster và metadata phục vụ khôi phục
+## 11. Snapshots Do Not Back Up Clusters and Recovery Metadata
 
-Khi mất toàn bộ cluster và chỉ còn snapshot volume, người vận hành vẫn cần tái tạo:
+When losing an entire cluster with only volume snapshots left, operators still must rebuild:
 
-- Namespace, Deployment/StatefulSet, Service, Ingress/Gateway, NetworkPolicy và các label/selector.
-- StorageClass, CSI driver/version, PV/PVC mapping, topology zone, access mode và các controller cần thiết để restore.
-- Secret, certificate, khóa KMS, image registry credential, ServiceAccount và RBAC; lưu backup nhạy cảm bằng mã hóa và quyền truy cập phù hợp.
-- CRD, custom resources, admission webhook, operator cùng đúng phiên bản để đọc schema/dữ liệu.
-- GitOps/Helm/IaC, image digest, configuration, migration scripts và lịch sử release tương thích với data schema.
-- DNS, TLS endpoint, external dependencies, queue/object storage, policy egress và các tuyến traffic khác.
+- Namespaces, Deployments/StatefulSets, Services, Ingresses/Gateways, NetworkPolicies, and labels/selectors.
+- StorageClasses, CSI drivers/versions, PV/PVC mappings, topology zones, access modes, and restore controllers.
+- Secrets, certificates, KMS keys, image registry credentials, ServiceAccounts, and RBAC; store sensitive backups encrypted with proper access controls.
+- CRDs, custom resources, admission webhooks, and operators at compatible versions to interpret schemas/data.
+- GitOps/Helm/IaC, image digests, configuration, migration scripts, and release history matching data schemas.
+- DNS, TLS endpoints, external dependencies, queues/object storage, egress policies, and other traffic paths.
 
-`kubectl get all` **không** liệt kê đầy đủ mọi loại đối tượng Kubernetes; không dùng một bản export lệnh này làm toàn bộ cluster backup. Ngược lại, **etcd snapshot** bảo vệ phần lớn trạng thái API được lưu trong etcd nhưng không chứa byte dữ liệu của PVC thông thường, không bảo đảm bảo vệ dữ liệu hệ ngoài và không thay thế backup PKI/config của installer. Restore etcd là tác vụ control-plane có tác động lớn, phải theo runbook phiên bản/topology phù hợp.
+`kubectl get all` does **not** list every Kubernetes object kind; never use a single export of it as a full cluster backup. Conversely, **etcd snapshots** protect most API state inside etcd, but do not contain standard PVC byte data, do not automatically protect external system data, and do not replace installer PKI/config backups. Etcd restore is a high-impact control-plane operation requiring version/topology-matched runbooks.
 
-### 11.1. Khôi phục thứ tự nào?
+### 11.1. In What Order to Restore?
 
-Một trình tự tham khảo khi phải dựng môi trường mới:
+A reference sequence when building a new environment:
 
-1. Khôi phục nền tảng cluster theo installer/provider, mạng node, storage driver/CSI và quyền truy cập cơ bản.
-2. Áp dụng CRD/operator/admission và cấu hình hệ thống theo thứ tự phụ thuộc, tránh webhook chưa có endpoint làm kẹt API.
-3. Khôi phục Namespace, cấu hình, Secret/certificate, StorageClass, PV/PVC binding theo cách hỗ trợ của backup tool.
-4. Provision volume từ snapshot/backup phù hợp; đưa database/stateful dependency lên và thực hiện recovery/consistency checks.
-5. Khôi phục Deployment/StatefulSet/service workload và các tích hợp bên ngoài sau khi DB đã đạt điểm phục hồi mong muốn.
-6. Kiểm thử nghiệp vụ, TLS/DNS/network và readiness; chỉ sau đó mở traffic, theo dõi lỗi/latency và đối soát dữ liệu.
+1. Restore cluster foundation per installer/provider, node networking, storage drivers/CSI, and basic access controls.
+2. Apply CRDs/operators/admission and system configs in dependency order, avoiding webhooks without endpoints blocking the API.
+3. Restore Namespaces, configs, Secrets/certificates, StorageClasses, and PV/PVC bindings per backup tool capabilities.
+4. Provision volumes from matching snapshots/backups; bring up databases/stateful dependencies and run recovery/consistency checks.
+5. Restore Deployment/StatefulSet/service workloads and external integrations once the DB reaches the target recovery point.
+6. Run business tests, TLS/DNS/network checks, and readiness probes; only then open traffic, monitor errors/latency, and reconcile data.
 
-Thứ tự chính xác phụ thuộc công cụ backup, plugin CSI, loại database và quan hệ phụ thuộc. Một số bước có thể được tự động hóa trong GitOps/backup solution nhưng cần xác nhận rollback, cấu hình và tính nhất quán thực tế.
+Exact order depends on backup tools, CSI plugins, database types, and dependency graphs. Some steps can be automated in GitOps/backup solutions, yet rollback, config, and actual consistency must still be verified.
 
-## 12. Bảo mật, retention và khả năng khôi phục khi gặp sự cố lớn
+## 12. Security, Retention, and Resilience Against Major Outages
 
-### 12.1. Phạm vi lỗi: snapshot có nằm cùng nơi với dữ liệu gốc?
+### 12.1. Blast Radius: Does the Snapshot Live Alongside Original Data?
 
-| Sự cố giả định | Snapshot cùng backend có thể giúp? | Cần bổ sung gì? |
+| Hypothetical Incident | Can Same-Backend Snapshot Help? | What Must Be Added? |
 | --- | --- | --- |
-| Xóa nhầm file trong PVC, snapshot trước đó còn hợp lệ | Có thể, nếu có khả năng restore và retention. | Kiểm thử khôi phục file/volume, thời điểm snapshot và quyền. |
-| Hỏng filesystem/database logic đã tồn tại trước snapshot | Có thể restore chính dữ liệu lỗi. | Giữ nhiều điểm backup, integrity checks và PITR. |
-| Mất node nhưng backend storage vẫn còn | Có thể không cần restore snapshot; volume có thể attach lại. | HA, storage topology, scheduler và thời gian attach/recover. |
-| Mất storage pool/account/zone gốc | Snapshot cùng failure domain cũng có thể mất. | Copy/backup sang failure domain độc lập, kiểm tra cross-region restore. |
-| Xóa snapshot bằng quyền quản trị bị lộ | Snapshot retention thông thường có thể không đủ. | Least privilege, immutable/offsite backup, tách tài khoản/quyền. |
-| Mất khóa KMS hoặc Secret để giải mã | Snapshot còn byte nhưng không đọc được. | Key backup/escrow/lifecycle phù hợp với chính sách bảo mật. |
-| Xóa Namespace/cluster metadata | Snapshot backend có thể còn nhưng không tự khôi phục API objects. | Backup cấu hình/metadata, mapping snapshot handles và công cụ restore. |
+| Accidental file deletion in PVC; prior snapshot valid | Possibly, if restorable and within retention. | File/volume restore tests, snapshot timing, and permissions. |
+| Logical filesystem/DB corruption predating snapshot | May restore the corrupted data itself. | Keep multiple backup points, integrity checks, and PITR. |
+| Node loss while backend storage survives | May not need snapshot restore; volume can reattach. | HA, storage topology, scheduling, and attach/recover timing. |
+| Loss of source storage pool/account/zone | Snapshots in the same failure domain may be lost too. | Copy/back up to independent failure domain; test cross-region restore. |
+| Snapshot deletion via compromised admin credentials | Standard snapshot retention may be insufficient. | Least privilege, immutable/offsite backups, separate accounts/permissions. |
+| Loss of KMS key or decryption Secret | Snapshot bytes exist yet remain unreadable. | Security-policy-compliant key backup/escrow/lifecycle. |
+| Deletion of Namespace/cluster metadata | Backend snapshots may survive, yet won't restore API objects. | Metadata/config backups, snapshot handle mappings, and restore tooling. |
 
-### 12.2. Retention và deletionPolicy
+### 12.2. Retention and deletionPolicy
 
-`VolumeSnapshotClass.deletionPolicy` quyết định cách xóa tài nguyên snapshot backend khi các đối tượng được dọn, theo semantics của CSI. `Retain` có thể giữ snapshot backend ngay cả khi VolumeSnapshotContent bị xóa, dẫn tới **tài nguyên mồ côi, chi phí và nhu cầu quản lý riêng**. `Delete` có thể xóa snapshot backend khi dọn resource, làm mất điểm khôi phục. Đây là quyết định vòng đời dữ liệu, cần quản lý qua policy retention, ownership, backup inventory và kiểm tra định kỳ.
+`VolumeSnapshotClass.deletionPolicy` controls how backend snapshot resources are handled upon object cleanup per CSI semantics. `Retain` can leave backend snapshots behind even if `VolumeSnapshotContent` is deleted, leading to **orphaned resources, costs, and separate management**. `Delete` can remove backend snapshots during cleanup, destroying restore points. This is a data lifecycle decision requiring retention policies, ownership, backup inventories, and periodic audits.
 
-Một snapshot không thể thay thế backup retention đa lớp: giữ nhiều mốc thời gian, bản sao offsite/immutable khi cần, mã hóa khi lưu và truyền, quyền tạo/xóa được tách hợp lý và cảnh báo khi job thất bại.
+A snapshot cannot replace multi-layer backup retention: multiple timestamps, offsite/immutable copies where needed, encryption at rest and in transit, separated create/delete permissions, and alerts on job failures.
 
-## 13. Runbook kiểm tra snapshot và diễn tập phục hồi
+## 13. Runbook for Snapshot Checks and Recovery Drills
 
-### Giai đoạn A: Thiết kế backup contract
+### Phase A: Designing the Backup Contract
 
-Trước khi cấu hình schedule, đội ứng dụng và đội nền tảng cần thống nhất:
+Before configuring schedules, application and platform teams must align on:
 
-| Câu hỏi | Ví dụ câu trả lời cần có |
+| Question | Example Required Answer |
 | --- | --- |
-| Dữ liệu nào phải phục hồi? | DB PostgreSQL, object hóa đơn, queue state, Kubernetes metadata. |
-| Đơn vị nhất quán là gì? | Một transaction DB, nhiều PVC, hoặc toàn bộ đơn hàng + file + event. |
-| RPO/RTO cho từng dịch vụ? | RPO 15 phút, RTO 2 giờ (chỉ đạt nếu đã kiểm chứng). |
-| Làm sao đạt consistency? | Native DB backup + WAL/PITR, quiesce hoặc group snapshot có cam kết. |
-| Dữ liệu nằm ở đâu? | CSI PV, DB managed, object storage; có cùng failure domain không? |
-| Ai sở hữu backup/snapshot? | RBAC/service account cụ thể, on-call, key custodian, đội ứng dụng. |
-| Restore bằng công cụ nào? | CSI restore PVC + workflow DB recovery + GitOps metadata. |
-| Kiểm tra thế nào? | Restore cô lập, checksum, DB integrity, smoke test API, đối soát sự kiện. |
+| Which data must recover? | PostgreSQL DB, invoice objects, queue state, Kubernetes metadata. |
+| What is the unit of consistency? | Single DB transaction, multiple PVCs, or full order + file + event bundle. |
+| RPO/RTO per service? | 15-minute RPO, 2-hour RTO (only valid once verified). |
+| How is consistency achieved? | Native DB backup + WAL/PITR, quiesce, or committed group snapshots. |
+| Where does data live? | CSI PV, managed DB, object storage; do they share a failure domain? |
+| Who owns backups/snapshots? | Specific RBAC/service accounts, on-call, key custodians, app team. |
+| Which tools restore it? | CSI PVC restore + DB recovery workflow + GitOps metadata. |
+| How is it verified? | Isolated restore, checksums, DB integrity, API smoke tests, event reconciliation. |
 
-### Giai đoạn B: Preflight trước khi chụp
+### Phase B: Preflight Before Capture
 
 ```bash
 kubectl get pvc -n shop -o wide
@@ -445,120 +445,120 @@ kubectl get volumesnapshot -n shop
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Ngoài việc đọc Kubernetes, đối chiếu backup job của DB, log/WAL archival, latency/dung lượng disk, volume topology và thời điểm dữ liệu ứng dụng được quiesce nếu quy trình cần. Xác minh snapshot class, driver và chính sách retention. Các lệnh `kubectl` chỉ là một phần của bằng chứng.
+Beyond reading Kubernetes, verify DB backup jobs, log/WAL archiving, disk latency/capacity, volume topology, and app quiesce timestamps if required. Confirm snapshot class, driver, and retention policy. `kubectl` commands are only part of the evidence.
 
-### Giai đoạn C: Tạo snapshot theo workflow của ứng dụng
+### Phase C: Creating Snapshots via Application Workflow
 
-1. Ghi nhận timestamp/ID backup, phiên bản application/schema, volume/PVC và driver.
-2. Thực hiện **bước ứng dụng hỗ trợ** để lấy consistency contract (ví dụ native DB backup/WAL hoặc quiesce), kèm kiểm tra timeout và rollback nếu không thể freeze.
-3. Tạo VolumeSnapshot hoặc nhóm snapshot theo cơ chế hỗ trợ; nếu nhiều volume, bảo đảm có điểm nhất quán chung theo cam kết của công nghệ.
-4. Đọc `readyToUse`, error/Events, bản ghi backend và checksum/manifest backup cần thiết; chỉ đánh dấu backup usable khi các kiểm tra phù hợp đã pass.
-5. Kết thúc quiesce một cách an toàn và xác nhận dịch vụ phục vụ bình thường.
-6. Copy dữ liệu sang nơi độc lập nếu yêu cầu RPO/DR; kiểm tra snapshot retention, key và quyền xóa.
+1. Record backup timestamp/ID, app/schema version, volume/PVC, and driver.
+2. Perform **application-supported steps** to establish the consistency contract (e.g., native DB backup/WAL or quiesce), with timeouts and rollback if freezing fails.
+3. Create the VolumeSnapshot or snapshot group via supported mechanisms; if multi-volume, ensure a common consistent point per technology guarantees.
+4. Inspect `readyToUse`, errors/Events, backend records, and required backup checksums/manifests; mark usable only once appropriate checks pass.
+5. Safely end quiescing and verify the service operates normally.
+6. Copy data independently if required for RPO/DR; inspect snapshot retention, keys, and delete permissions.
 
-### Giai đoạn D: Restore test cô lập
+### Phase D: Isolated Restore Test
 
-1. Chọn snapshot theo mục tiêu RPO; xác định có cần WAL/binlog nào để đạt mốc yêu cầu.
-2. Dựng tài nguyên restore ở môi trường riêng; tránh nối Pod test với queue/payment/email production.
-3. Tạo PVC từ snapshot hoặc import backup theo driver; ghi thời gian volume `Bound`.
-4. Khôi phục DB, chạy crash recovery/PITR và các integrity checks theo hướng dẫn database.
-5. Chạy smoke test API và kiểm tra một chuỗi thao tác nghiệp vụ, đối soát dữ liệu ngoài DB.
-6. Đo tổng RTO từ lúc phát hiện đến khi phục vụ được, không chỉ thời gian PVC Bound; lưu bằng chứng và cải tiến runbook.
+1. Select a snapshot matching RPO targets; identify any WAL/binlogs needed to reach the target timestamp.
+2. Spin up restore resources in a separate environment; prevent test Pods from hitting production queues/payments/emails.
+3. Provision new PVCs from snapshots or import backups per driver; record time until volumes are `Bound`.
+4. Restore the DB, run crash recovery/PITR, and run integrity checks per database guides.
+5. Run API smoke tests and a business operation sequence, reconciling off-DB data.
+6. Measure total RTO from detection to servable state, not just PVC Bound time; store evidence and improve the runbook.
 
-### Giai đoạn E: Quyết định cutover
+### Phase E: Cutover Decision
 
-Chỉ chuyển production traffic khi có bằng chứng dữ liệu/ứng dụng đạt mục tiêu. Ghi rõ thời điểm kết thúc nhận ghi vào hệ cũ, điểm phục hồi được chọn, thay đổi DNS/Service/Ingress/Gateway và cách ngăn double writer. Có phương án tạm dừng và quay lại phiên bản an toàn nếu validation thất bại.
+Shift production traffic only with evidence that data/apps meet targets. Record when writes stopped on the old system, chosen recovery point, DNS/Service/Ingress/Gateway changes, and how double writers are prevented. Keep pause and fallback plans ready if validation fails.
 
-## 14. Năm tình huống điều tra điển hình
+## 14. Five Typical Investigation Scenarios
 
-### Tình huống 1: Snapshot `readyToUse=true`, PostgreSQL vẫn không start
+### Scenario 1: Snapshot `readyToUse=true`, Yet PostgreSQL Still Won't Start
 
-**Dấu hiệu:** PVC restored ở trạng thái Bound; Pod DB CrashLoopBackOff, log báo missing WAL hoặc data files không tương thích.
+**Symptoms:** Restored PVC is Bound; DB Pod is in `CrashLoopBackOff`, logs report missing WAL or incompatible data files.
 
-**Điều tra:** Snapshot có đạt cam kết block-level atomicity không? Data và WAL có nằm cùng volume hay được snapshot đồng bộ? Cấu hình fsync/backup có đúng không? Phiên bản PostgreSQL và UID/file permissions có khớp? Có đoạn WAL archive cần replay không?
+**Investigation:** Did the snapshot guarantee block-level atomicity? Are data and WAL on the same volume or snapshotted atomically? Were fsync/backup settings valid? Do PostgreSQL version and UID/file permissions match? Are archived WAL segments needed for replay?
 
-**Hành động:** Dùng workflow backup/restore được PostgreSQL hỗ trợ, xác minh WAL và version; không coi PVC Bound là bằng chứng backup thành công. Nếu log đòi WAL còn thiếu, không ép DB bỏ qua khôi phục để mở dịch vụ.
+**Action:** Use PostgreSQL-supported backup/restore workflows, verify WALs and versions; never treat PVC Bound as proof of a valid backup. If logs require missing WALs, never force the DB to bypass recovery to open service.
 
-### Tình huống 2: Một ứng dụng dùng hai PVC, snapshot từng cái đều thành công
+### Scenario 2: An App Uses Two PVCs, and Both Individual Snapshots Succeed
 
-**Dấu hiệu:** PVC data snapshot lúc 12:00:00, PVC log snapshot 12:00:08. Khi restore, database báo recovery error.
+**Symptoms:** Data PVC snapshotted at 12:00:00, log PVC snapshotted at 12:00:08. On restore, the database reports a recovery error.
 
-**Phân tích:** Mốc dữ liệu và log khác nhau; Kubernetes không cung cấp cam kết consistency group chỉ bằng hai tài nguyên VolumeSnapshot độc lập.
+**Analysis:** Data and log timestamps differ; Kubernetes does not provide consistency group guarantees from two independent VolumeSnapshot resources.
 
-**Hướng xử lý:** Thiết kế một điểm đóng ghi/backup nhất quán, dùng native DB backup hoặc group snapshot được backend cam kết; thử restore cả bộ theo đúng thứ tự và logic DB.
+**Resolution:** Design a single consistent write-barrier/backup point, use native DB backups or backend-guaranteed group snapshots; test restoring the full set in proper order and DB logic.
 
-### Tình huống 3: Khôi phục database xong nhưng thiếu hóa đơn
+### Scenario 3: Database Restored Cleanly, Yet Invoices Are Missing
 
-**Dấu hiệu:** DB trở lại mốc 08:00, object store vẫn ở 12:00. Một số hóa đơn tồn tại không có order tương ứng; một số event đã phát nhưng DB chưa ghi nhận.
+**Symptoms:** DB reverted to 08:00 while object store stayed at 12:00. Some invoices exist without matching orders; some events fired yet aren't recorded in the DB.
 
-**Phân tích:** Snapshot PVC DB không bao phủ object storage/queue. Cần xác định điểm nhất quán nghiệp vụ, dùng đối soát và cơ chế idempotency/replay/compensation.
+**Analysis:** DB PVC snapshots do not cover object storage/queues. Business consistency boundaries, reconciliation, and idempotency/replay/compensation mechanisms are required.
 
-**Hướng xử lý:** Lập thứ tự restore dữ liệu, audit các transaction sau mốc 08:00, xử lý lại event theo khóa chống trùng, kiểm thử luồng thanh toán/hóa đơn trước khi mở traffic.
+**Resolution:** Establish data restore ordering, audit transactions after 08:00, reprocess events with deduplication keys, and test payment/invoicing flows before opening traffic.
 
-### Tình huống 4: Cluster mất vùng lưu trữ, snapshot cũng biến mất
+### Scenario 4: Cluster Loses Storage Zone, Snapshots Vanish Too
 
-**Dấu hiệu:** PVC và snapshot được tạo trên cùng storage pool/tài khoản, sự cố làm không truy cập được cả hai.
+**Symptoms:** PVC and snapshots sit on the same storage pool/account; an outage makes both inaccessible.
 
-**Phân tích:** Snapshot không tạo bản sao độc lập qua failure domain. `Retain` trên SnapshotClass không bảo vệ khi backend bị mất.
+**Analysis:** Snapshots do not create independent copies across failure domains. `Retain` on SnapshotClass does not protect when the backend is lost.
 
-**Hướng xử lý:** Dùng backup/copy offsite hoặc giải pháp provider hỗ trợ cross-region; thử dựng volume trong vùng/cluster khác, kiểm tra quyền, mã hóa và thông lượng phục hồi.
+**Resolution:** Use offsite backups/copies or provider cross-region support; practice rebuilding volumes in another region/cluster, checking permissions, encryption, and restore throughput.
 
-### Tình huống 5: Có snapshot PVC nhưng ứng dụng không phục vụ sau restore
+### Scenario 5: PVC Snapshot Exists, Yet App Fails to Serve Post-Restore
 
-**Dấu hiệu:** Data volume mount thành công, nhưng Pod bị lỗi Secret, Service không có endpoint ready hoặc CRD/Operator chưa có.
+**Symptoms:** Data volume mounts cleanly, but Pods fail on Secrets, Services have no ready endpoints, or CRDs/Operators are missing.
 
-**Phân tích:** Phục hồi dữ liệu không khôi phục metadata Kubernetes, image, RBAC, CRD và dependencies. Ngay cả khi DB lên được, request ngoài còn phụ thuộc DNS/TLS/Ingress/Gateway.
+**Analysis:** Data recovery does not restore Kubernetes metadata, images, RBAC, CRDs, and dependencies. Even when the DB boots, external requests still depend on DNS/TLS/Ingress/Gateway.
 
-**Hướng xử lý:** Khôi phục cấu hình từ backup/GitOps, xác minh operator/CRD/CSI, Secret và certificate; kiểm tra rollout, readiness, EndpointSlice, kết nối ngoài, workload và smoke test trước khi kết luận phục hồi hoàn tất.
+**Resolution:** Restore configs from backups/GitOps, verify operators/CRDs/CSI, Secrets, and certificates; check rollouts, readiness, EndpointSlices, external connections, workloads, and smoke tests before declaring recovery complete.
 
-## 15. Bài thực hành tự đánh giá
+## 15. Self-Assessment Exercises
 
-### Bài 1: Đánh giá tính nhất quán
+### Exercise 1: Evaluating Consistency
 
-Một hệ PostgreSQL sử dụng PVC `pg-data` cho data files, PVC `pg-wal` cho WAL; snapshot độc lập của hai volume được tạo chênh nhau 15 giây, cả hai `readyToUse=true`.
+A PostgreSQL setup uses PVC `pg-data` for data files and PVC `pg-wal` for WAL; independent snapshots of the two volumes are taken 15 seconds apart, both showing `readyToUse=true`.
 
-**Câu hỏi:** Có thể tuyên bố đạt application consistency không? Bằng chứng gì cần bổ sung?
+**Question:** Can you declare application consistency achieved? What evidence must be added?
 
-**Đáp án định hướng:** Chưa. Cần xác minh khả năng atomic group snapshot hoặc quy trình DB backup tạo một điểm nhất quán giữa data/WAL, tính liên tục của log và thử restore/recovery đúng phiên bản. Hai `readyToUse` chỉ nói từng snapshot đã sẵn sàng theo driver.
+**Guided Answer:** Not yet. You must verify atomic group snapshot capability or a DB backup workflow creating one consistent point across data/WAL, log continuity, and an actual version-matched restore/recovery test. Two `readyToUse` flags only indicate each individual snapshot is ready per driver.
 
-### Bài 2: Tính RPO và RTO thực tế
+### Exercise 2: Computing Actual RPO and RTO
 
-Ứng dụng có snapshot mỗi 4 giờ, bản mới nhất hợp lệ chụp lúc 08:00, xảy ra sự cố lúc 11:30. Không có WAL/PITR. Quá trình khôi phục volume mất 40 phút, DB recovery 20 phút, kiểm tra/đưa API lên 25 phút, phát hiện sự cố sau 15 phút.
+An app has snapshots every 4 hours; the newest valid one was at 08:00; an incident occurs at 11:30 with no WAL/PITR. Volume restore takes 40 minutes, DB recovery 20 minutes, checking/bringing up the API 25 minutes, and incident detection took 15 minutes.
 
-**Câu hỏi:** Nếu dùng snapshot 08:00, mất dữ liệu trong khoảng nào? Tổng thời gian phục hồi theo kịch bản này?
+**Question:** Using the 08:00 snapshot, what window of data is lost? What is the total recovery time in this scenario?
 
-**Đáp án:** Có nguy cơ mất các thay đổi từ sau 08:00 tới 11:30, tức **3 giờ 30 phút**. RTO thực tế giả định là **15 + 40 + 20 + 25 = 100 phút**, chưa tính bất kỳ thời gian phát sinh khác. Lịch snapshot 4 giờ không nói gì về RTO 100 phút nếu chưa được đo và kiểm thử.
+**Answer:** Changes from after 08:00 until 11:30 are at risk of loss, i.e., **3 hours 30 minutes**. Hypothetical actual RTO is **15 + 40 + 20 + 25 = 100 minutes**, excluding any extra unforeseen delays. A 4-hour snapshot schedule says nothing about a 100-minute RTO until measured and tested.
 
-### Bài 3: Restore sang cluster mới
+### Exercise 3: Restoring to a New Cluster
 
-Bạn có một CSI snapshot và một bản xuất YAML Deployment. Cluster cũ bị xóa. Cluster mới chưa cài CSI driver và mất Secret giải mã volume.
+You have a CSI snapshot and an exported Deployment YAML. The old cluster was deleted. The new cluster has not installed a CSI driver and lost the volume decryption Secret.
 
-**Câu hỏi:** Vì sao không thể tạo PVC từ snapshot ngay? Cần chuẩn bị thêm gì?
+**Question:** Why can't you provision a PVC from the snapshot immediately? What else must be prepared?
 
-**Đáp án định hướng:** Cần CRD/controller snapshot, CSI provisioner/driver phù hợp, khả năng truy cập snapshot backend, StorageClass/topology được hỗ trợ và khóa mã hóa. Deployment YAML đơn lẻ không gồm đủ Namespace, Secret, ConfigMap, Service/RBAC, CRD và external dependencies; phải khôi phục toàn bộ phần cần thiết cho dịch vụ.
+**Guided Answer:** You need snapshot CRDs/controller, matching CSI provisioner/driver, access to the snapshot backend, supported StorageClass/topology, and encryption keys. A standalone Deployment YAML lacks Namespace, Secrets, ConfigMaps, Services/RBAC, CRDs, and external dependencies; everything required by the service must be restored.
 
-### Bài 4: Chọn chiến lược đúng với mục tiêu
+### Exercise 4: Choosing a Strategy Matching Targets
 
-Hệ thống đặt hàng có RPO 5 phút, RTO 45 phút, database ghi liên tục vào PVC, object store nằm ngoài cluster. Có hai đề xuất:
+An ordering system has a 5-minute RPO, 45-minute RTO, a database continuously writing to a PVC, and an off-cluster object store. Two proposals exist:
 
-- **A:** Snapshot PVC mỗi 24 giờ, không kiểm thử restore.
-- **B:** Native DB base backup + log archival/PITR, snapshot volume làm điểm phục hồi bổ sung, sao lưu object/metadata độc lập và diễn tập restore định kỳ.
+- **A:** Snapshot the PVC every 24 hours, no restore testing.
+- **B:** Native DB base backups + log archival/PITR, volume snapshots as supplementary restore points, independent object/metadata backups, and periodic restore drills.
 
-**Đáp án định hướng:** B là hướng đáp ứng mục tiêu tốt hơn vì có khả năng phục hồi theo mốc thời gian và bảo vệ nhiều lớp trạng thái. Nhưng vẫn phải **đo** tốc độ restore, đảm bảo log liên tục, điểm nhất quán giữa DB và object/queue cùng đủ tài nguyên để đạt RTO 45 phút. Không thể cam kết 45 phút chỉ từ tên giải pháp.
+**Guided Answer:** B is the better approach for meeting targets because it supports point-in-time recovery and protects multiple state layers. However, you must still **measure** restore speeds, ensure continuous logs, align DB and object/queue consistency, and maintain enough capacity to meet the 45-minute RTO. You cannot guarantee 45 minutes from solution names alone.
 
-## 16. Checklist đánh giá snapshot có thực sự phục hồi được dịch vụ
+## 16. Checklist to Evaluate Whether Snapshots Truly Recover the Service
 
-- [ ] Biết rõ dữ liệu nằm trên PVC nào, DB nào, object store/queue nào và metadata Kubernetes nào.
-- [ ] Xác minh CSI driver/VolumeSnapshotClass, snapshot controller, StorageClass và khả năng restore trên môi trường mục tiêu.
-- [ ] Hiểu mức nhất quán mà **backend cam kết**, không suy luận từ `readyToUse=true`.
-- [ ] Đảm bảo có workflow DB backup/WAL/PITR hoặc quiesce phù hợp với giao dịch cần bảo vệ.
-- [ ] Với nhiều PVC, có kế hoạch consistency group hoặc orchestration tạo cùng điểm khôi phục; không chỉ tạo snapshot tuần tự.
-- [ ] Xác định RPO/RTO, tần suất snapshot, log retention, storage throughput và thời gian phục hồi đã đo.
-- [ ] Có backup Kubernetes metadata, CRD/operator, Secret/PKI, image/config, CSI/CNI và dịch vụ bên ngoài.
-- [ ] Có bản sao/backup ngoài failure domain khi yêu cầu bảo vệ trước mất backend/region/tài khoản.
-- [ ] Hiểu `deletionPolicy`, retention, quyền xóa, mã hóa/KMS, quota và khả năng chi trả storage.
-- [ ] Kiểm thử restore PVC mới ở môi trường cô lập, không tạo double writer hay phát side effect production.
-- [ ] Kiểm tra data integrity, DB recovery, schema version, endpoints, readiness và request nghiệp vụ.
-- [ ] Lưu biên bản diễn tập: mốc backup, hash/ID, thời gian từng pha, lỗi, chênh lệch dữ liệu và thay đổi runbook.
+- [ ] Clearly identify which PVC, DB, object store/queue, and Kubernetes metadata hold data.
+- [ ] Verify CSI driver/VolumeSnapshotClass, snapshot controller, StorageClass, and restore capability on the target environment.
+- [ ] Understand the consistency level **promised by the backend**, rather than inferring from `readyToUse=true`.
+- [ ] Ensure DB backup/WAL/PITR or quiesce workflows match transactions needing protection.
+- [ ] For multiple PVCs, plan consistency groups or orchestration creating aligned recovery points; never just run sequential snapshots.
+- [ ] Define RPO/RTO, snapshot frequency, log retention, storage throughput, and measured recovery times.
+- [ ] Back up Kubernetes metadata, CRDs/operators, Secrets/PKI, images/configs, CSI/CNI, and external services.
+- [ ] Maintain copies/backups outside the failure domain when defending against backend/region/account loss.
+- [ ] Understand `deletionPolicy`, retention, delete permissions, encryption/KMS, quotas, and storage costs.
+- [ ] Test restoring to new PVCs in an isolated environment without creating double writers or production side effects.
+- [ ] Verify data integrity, DB recovery, schema versions, endpoints, readiness, and business requests.
+- [ ] Keep drill records: backup timestamps, hashes/IDs, phase durations, errors, data deltas, and runbook updates.
 
-**Ghi nhớ:** Snapshot lưu trữ giúp ghi lại trạng thái volume theo khả năng của CSI/backend, nhưng **snapshot thành công không đồng nghĩa ứng dụng nhất quán, backup độc lập hoặc dịch vụ đã có thể phục hồi**. Muốn đáp ứng RPO/RTO cần kết hợp backup database đúng cơ chế, lưu log, bảo vệ metadata và phụ thuộc ngoài volume, kiểm thử restore cô lập và xác nhận nghiệp vụ trước khi chuyển traffic.
+**Remember:** Storage snapshots capture volume state per CSI/backend capabilities, yet **a successful snapshot does not mean application consistency, independent backup, or service recoverability**. Meeting RPO/RTO requires combining proper database backups, log archiving, metadata and off-volume dependency protection, isolated restore testing, and business validation prior to traffic cutover.

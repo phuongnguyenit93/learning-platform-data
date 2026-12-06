@@ -1,27 +1,27 @@
-# Điều kiện chéo giữa các trường và giữa nhiều bước
+# Cross-Field and Multi-Step Validation Conditions
 
-Spring Web Flow mô hình hóa hành trình web nhiều bước bằng flow, state, event và transition. Trong một quy trình như đặt chỗ, người dùng có thể nhập ngày nhận và ngày trả ở bước đầu, số khách ở bước tiếp theo rồi kiểm tra thông tin liên hệ trước khi xác nhận. Mỗi trường riêng lẻ có thể hợp lệ nhưng tổ hợp dữ liệu vẫn có thể sai. Ví dụ, ngày trả phải sau ngày nhận; số trẻ em không được vượt quá tổng số khách; hoặc thông tin giao hàng ở bước sau phải phù hợp với quốc gia đã chọn ở bước trước.
+Spring Web Flow models multi-step web journeys using flows, states, events, and transitions. In a process like booking, users might enter check-in and check-out dates on the first step, guest counts on the next step, and review contact info before confirming. Each individual field may be valid while the combination of inputs is still invalid. For example, check-out date must follow check-in date; the number of children cannot exceed total guests; or shipping details on a later step must match the country chosen on an earlier step.
 
-Những quy tắc phụ thuộc nhiều trường được gọi là **điều kiện chéo**. Khi dữ liệu được thu thập qua nhiều view-state, ứng dụng còn phải kiểm tra các điều kiện phụ thuộc vào dữ liệu của nhiều bước. Để xử lý đúng, cần giữ một mô hình dữ liệu chung trong flow, kiểm tra dữ liệu sau binding ở từng bước, kiểm tra lại các bất biến tổng thể trước khi xác nhận và kiểm tra các điều kiện nghiệp vụ có thể thay đổi tại thời điểm ghi dữ liệu.
+Rules depending on multiple fields are called **cross-field conditions**. When data is collected across multiple `view-state`s, the application must also validate conditions spanning multiple steps. To handle this cleanly, maintain a shared data model across the flow, validate after binding at each step, revalidate overall invariants before confirmation, and check mutable business conditions at write time.
 
-## 1. Phân biệt các loại điều kiện kiểm tra
+## 1. Distinguishing types of validation conditions
 
-Không phải mọi quy tắc đều thuộc cùng một nơi. Hãy phân loại trước khi thiết kế validator:
+Not every rule belongs in the same place. Classify rules before designing validators:
 
-| Loại điều kiện | Ví dụ | Thời điểm phù hợp |
+| Condition type | Example | Appropriate timing |
 |---|---|---|
-| Điều kiện một trường | Email đúng định dạng, tên không rỗng, số lượng lớn hơn 0. | Ngay sau khi bind dữ liệu của bước nhập trường đó. |
-| Điều kiện chéo trong một bước | Ngày trả sau ngày nhận; mật khẩu xác nhận trùng mật khẩu; phải nhập ít nhất email hoặc số điện thoại. | Sau khi bind toàn bộ form của view-state. |
-| Điều kiện chéo giữa nhiều bước | Tổng số khách khớp số lượng giường đã chọn; quốc gia giao hàng phù hợp với mã vùng thuế đã nhập ở bước khác. | Khi đã thu thập đủ dữ liệu liên quan, thường ở bước rà soát trước xác nhận. |
-| Điều kiện nghiệp vụ phụ thuộc hệ thống | Phòng còn trống, mã khuyến mại còn hiệu lực, hạn mức tài khoản chưa bị vượt. | Khi xác nhận hoặc trong service thực hiện giao dịch, và cần kiểm tra lại ngay trước khi commit. |
+| Single-field condition | Valid email format, non-empty name, quantity greater than 0. | Immediately after binding data for the step entering that field. |
+| Single-step cross-field condition | Check-out after check-in; confirmation password matches password; at least email or phone provided. | After binding the entire `view-state` form. |
+| Multi-step cross-field condition | Total guests matches selected bed count; shipping country matches tax region code entered in another step. | Once all related data is gathered, usually at the review step before confirmation. |
+| System-dependent business condition | Room still available, promo code still valid, account limit not exceeded. | At confirmation or in the transaction-executing service, rechecked right before commit. |
 
-Điều kiện một trường thường dễ kiểm tra và trả lỗi trực tiếp cho trường đó. Điều kiện chéo cần nhìn thấy tất cả giá trị liên quan. Điều kiện nghiệp vụ phụ thuộc dữ liệu bên ngoài có thể thay đổi giữa lúc người dùng nhập form và lúc họ xác nhận, vì vậy kiểm tra ở giao diện chưa đủ để bảo đảm giao dịch thành công.
+Single-field conditions are straightforward to validate and attach directly to that field. Cross-field conditions require visibility into all related values. Business conditions relying on external data can change between form entry and confirmation, so UI-level validation alone cannot guarantee the transaction succeeds.
 
-## 2. Giữ dữ liệu của nhiều bước trong cùng flow
+## 2. Keeping multi-step data within the same flow
 
-Để kiểm tra giữa các bước, các view-state cần làm việc với cùng một đối tượng dữ liệu có vòng đời đủ dài. Một cách phổ biến là khai báo biến ở flow scope rồi đặt biến đó làm model của các view-state.
+To validate across steps, `view-state`s need access to a single data object with a sufficiently long lifecycle. A common pattern is declaring a variable in flow scope and setting it as the model for the `view-state`s.
 
-Ví dụ, flow đặt phòng dùng một đối tượng BookingDraft để giữ ngày ở, số khách và thông tin liên hệ:
+For example, a booking flow uses a `BookingDraft` object to store dates, guest counts, and contact info:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -68,9 +68,9 @@ Ví dụ, flow đặt phòng dùng một đối tượng BookingDraft để gi�
 </flow>
 ~~~
 
-Biến được khai báo bằng var có vòng đời gắn với flow scope. Mỗi view-state dùng cùng model booking nên các bước sau có thể đọc dữ liệu người dùng đã nhập ở bước trước. Nhờ vậy, validator ở màn hình rà soát có thể kiểm tra ngày ở, số khách và thông tin liên hệ cùng lúc.
+Variables declared with `var` are bound to flow scope. Because each `view-state` shares the same `booking` model, later steps can read data entered in earlier steps. Thus, a validator on the review screen can validate dates, guest counts, and contact information together.
 
-Trong ứng dụng thực tế, hãy dùng một đối tượng form hoặc draft có các trường được phép bind. Không nên bind trực tiếp một entity có nhiều thuộc tính quản trị, trạng thái nội bộ hoặc trường nhạy cảm. Một binder có danh sách thuộc tính cho phép giúp giới hạn dữ liệu người dùng có thể gửi:
+In real applications, use a form or draft object containing only bindable fields. Never bind directly to an entity holding administrative properties, internal statuses, or sensitive fields. A binder with an explicit property allowlist limits what users can submit:
 
 ~~~xml
 <view-state id="enterDates"
@@ -84,15 +84,15 @@ Trong ứng dụng thực tế, hãy dùng một đối tượng form hoặc dra
 </view-state>
 ~~~
 
-Chỉ khai báo các thuộc tính cần thiết cho form của bước đó. Các trường không có trong binder không nên được xem là dữ liệu do người dùng được phép cập nhật thông qua request này.
+Declare only the properties needed for that step's form. Fields omitted from the binder should not be treated as user-updatable through that request.
 
-## 3. Kiểm tra điều kiện chéo trong một view-state
+## 3. Validating cross-field conditions within one view-state
 
-Spring Web Flow hỗ trợ phương thức validation trên model theo quy ước tên gắn với view-state. Khi validation được bật cho transition, phương thức có dạng validateTênViewState nhận một ValidationContext có thể được gọi để kiểm tra model. Ví dụ với view-state có id là enterDates, model có thể cung cấp phương thức validateEnterDates(ValidationContext context).
+Spring Web Flow supports convention-named validation methods on the model tied to the `view-state`. When validation is enabled for a transition, a method named `validate<ViewStateId>` accepting a `ValidationContext` is invoked to validate the model. For example, for a `view-state` with id `enterDates`, the model can provide `validateEnterDates(ValidationContext context)`.
 
-ValidationContext cho phép truy cập MessageContext. Validator thêm lỗi vào message context; nếu có lỗi validation, transition không tiếp tục và view-state hiện tại được hiển thị lại để người dùng sửa dữ liệu.
+`ValidationContext` gives access to `MessageContext`. The validator adds errors to the message context; if validation errors exist, the transition halts and the current `view-state` re-renders for the user to correct input.
 
-Ví dụ kiểm tra ngày trả phải sau ngày nhận:
+Example checking that check-out date is after check-in date:
 
 ~~~java
 import java.time.LocalDate;
@@ -114,7 +114,7 @@ public class BookingDraft {
                     .error()
                     .source("checkInDate")
                     .code("booking.checkIn.required")
-                    .defaultText("Vui lòng chọn ngày nhận phòng.")
+                    .defaultText("Please select a check-in date.")
                     .build());
         }
 
@@ -123,7 +123,7 @@ public class BookingDraft {
                     .error()
                     .source("checkOutDate")
                     .code("booking.checkOut.required")
-                    .defaultText("Vui lòng chọn ngày trả phòng.")
+                    .defaultText("Please select a check-out date.")
                     .build());
         }
 
@@ -133,7 +133,7 @@ public class BookingDraft {
                     .error()
                     .source("checkOutDate")
                     .code("booking.date.range")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                    .defaultText("Check-out date must be after check-in date.")
                     .build());
         }
     }
@@ -142,20 +142,20 @@ public class BookingDraft {
 }
 ~~~
 
-Thuộc tính source xác định trường mà lỗi liên quan để view có thể hiển thị thông báo cạnh input tương ứng. Code giúp tra cứu thông báo trong message bundle; defaultText cung cấp nội dung dự phòng. Có thể thêm lỗi không gắn với một trường cụ thể nếu đó là lỗi của toàn bộ form.
+`source` identifies the field the error belongs to so the view can render the message next to that input. `code` resolves localized text from a message bundle; `defaultText` supplies fallback text. Errors not attached to any specific field can also be added when representing whole-form errors.
 
-Trong ví dụ, hai lỗi thiếu ngày được báo riêng. Quy tắc so sánh chỉ chạy khi cả hai ngày có giá trị, tránh lỗi null khi validator đánh giá dữ liệu chưa đầy đủ. Phương thức validation không nên tự lưu đặt phòng hoặc gọi dịch vụ thanh toán; nhiệm vụ của nó là phát hiện và mô tả dữ liệu không hợp lệ.
+In this example, the two missing-date errors are reported separately. The comparison rule runs only when both dates are present, avoiding null errors when evaluating incomplete input. A validation method should never save bookings or invoke payment services; its job is detecting and describing invalid data.
 
-## 4. Kiểm tra điều kiện giữa nhiều bước
+## 4. Validating conditions across multiple steps
 
-Khi dữ liệu đã được thu thập qua nhiều view-state, hãy thực hiện kiểm tra tổng thể ở bước rà soát trước khi xác nhận. Ví dụ, một booking chỉ hợp lệ nếu:
+Once data has been gathered across multiple `view-state`s, run an overall check at the review step before confirmation. For example, a booking is valid only if:
 
-- Ngày nhận và ngày trả tạo thành một khoảng thời gian hợp lệ.
-- Số người lớn ít nhất là một và tổng số khách không vượt quá giới hạn của loại phòng.
-- Có ít nhất một phương thức liên hệ.
-- Nếu người dùng chọn xuất hóa đơn, thông tin mã số thuế và quốc gia phải phù hợp.
+- Check-in and check-out dates form a valid range.
+- There is at least one adult and total guests do not exceed the room type's capacity.
+- At least one contact method is provided.
+- If the user requested an invoice, tax number and billing country are present and consistent.
 
-Phương thức validateReview trên cùng model có thể kiểm tra các trường đã nhập ở những bước trước:
+A `validateReview` method on the same model can check fields entered in previous steps:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -185,7 +185,7 @@ public class BookingDraft {
                     .error()
                     .source("adults")
                     .code("booking.adults.minimum")
-                    .defaultText("Đặt phòng cần ít nhất một người lớn.")
+                    .defaultText("Booking requires at least one adult.")
                     .build());
         }
 
@@ -194,7 +194,7 @@ public class BookingDraft {
                     .error()
                     .source("roomCapacity")
                     .code("booking.guests.capacity")
-                    .defaultText("Số khách vượt quá sức chứa của phòng đã chọn.")
+                    .defaultText("Guest count exceeds the selected room's capacity.")
                     .build());
         }
 
@@ -205,7 +205,7 @@ public class BookingDraft {
                     .error()
                     .source("contact")
                     .code("booking.contact.required")
-                    .defaultText("Vui lòng cung cấp email hoặc số điện thoại.")
+                    .defaultText("Please provide an email or phone number.")
                     .build());
         }
 
@@ -216,7 +216,7 @@ public class BookingDraft {
                     .error()
                     .source("taxNumber")
                     .code("booking.invoice.details.required")
-                    .defaultText("Cần có mã số thuế và quốc gia xuất hóa đơn.")
+                    .defaultText("Tax number and billing country are required for an invoice.")
                     .build());
         }
     }
@@ -225,9 +225,9 @@ public class BookingDraft {
 }
 ~~~
 
-Đây là ví dụ minh họa các quy tắc trên một draft đã được thu thập qua nhiều bước. Trong dự án thực tế, có thể tách validator khỏi DTO để tránh model form chứa quá nhiều logic. Dù đặt validator ở đâu, nó cần nhận đủ dữ liệu của draft và đưa lỗi vào message context của flow.
+This snippet illustrates rules across a draft collected over multiple steps. In real projects, you can separate the validator from the DTO to avoid overloading the form model with logic. Wherever the validator lives, it must see the full draft data and push errors into the flow's message context.
 
-View-state rà soát có thể bật validation khi người dùng xác nhận:
+The review `view-state` can enable validation when the user confirms:
 
 ~~~xml
 <view-state id="reviewBooking"
@@ -237,81 +237,81 @@ View-state rà soát có thể bật validation khi người dùng xác nhận:
 </view-state>
 ~~~
 
-Khi người dùng gửi event confirm, Spring Web Flow bind dữ liệu được phép, gọi validation cho view-state và chỉ tiếp tục transition nếu không có lỗi. Nếu điều kiện chéo giữa các bước không đạt, người dùng vẫn ở màn hình rà soát và có thể quay lại bước liên quan để sửa.
+When the user submits `confirm`, Spring Web Flow binds allowed data, invokes validation for the `view-state`, and executes the transition only if no errors exist. If multi-step conditions fail, the user stays on the review screen and can return to the relevant step to fix them.
 
-## 5. Phân biệt validation của view-state với kiểm tra nghiệp vụ cuối cùng
+## 5. Distinguishing view-state validation from final business validation
 
-Validation ở view-state phù hợp với các quy tắc xác định từ dữ liệu người dùng đã nhập. Tuy nhiên, có những điều kiện phụ thuộc dữ liệu thay đổi theo thời gian hoặc cần truy cập hệ thống khác:
+Validation at `view-state` suits rules determined by user-entered data. However, some conditions depend on time-varying data or require querying other systems:
 
-- Phòng có thể đã được người khác đặt sau khi người dùng mở form.
-- Mã khuyến mại có thể hết hạn trước lúc xác nhận.
-- Hạn mức hoặc số dư có thể thay đổi bởi giao dịch khác.
-- Một tài khoản có thể bị khóa giữa hai request.
+- A room may have been booked by someone else after the user opened the form.
+- A promo code may have expired before confirmation.
+- Credit limits or balances may have changed due to another transaction.
+- An account may have been locked between two requests.
 
-Các điều kiện này phải được kiểm tra lại ở service nghiệp vụ ngay trước thao tác ghi. Không dựa vào kết quả validation ở bước trước như một bảo đảm rằng dữ liệu bên ngoài vẫn còn đúng.
+These conditions must be rechecked in the business service right before persisting. Never rely on an earlier step's validation result as proof that external data still holds.
 
-Ví dụ, service xác nhận đặt chỗ cần kiểm tra sức chứa và tình trạng phòng trong transaction phù hợp, sau đó mới ghi nhận đặt chỗ. Nếu nhiều người cùng đặt một phòng, database cần có ràng buộc hoặc cơ chế khóa để ngăn hai giao dịch cùng chiếm một tài nguyên.
+For instance, the booking confirmation service must verify capacity and room availability inside an appropriate transaction before saving the reservation. If multiple users try to book the same room concurrently, the database needs constraints or locking to prevent two transactions from claiming the same resource.
 
-Quy trình tổng thể:
+Overall flow:
 
 ~~~text
-Nhập dữ liệu bước 1
+Enter step 1 data
        |
        v
-Validate trường và điều kiện chéo bước 1
+Validate step 1 fields and cross-field rules
        |
        v
-Nhập dữ liệu bước 2
+Enter step 2 data
        |
        v
-Validate trường và điều kiện chéo bước 2
+Validate step 2 fields and cross-field rules
        |
        v
-Rà soát toàn bộ draft
+Review full draft
        |
        v
-Validate điều kiện giữa các bước
+Validate cross-step conditions
        |
        v
-Service xác nhận nghiệp vụ
+Service business confirmation
        |
-       +---- hợp lệ, ghi transaction ----> Hoàn tất
+       +---- valid, commit transaction ----> Completed
        |
-       +---- dữ liệu đã thay đổi --------> Báo lỗi / chọn lại
+       +---- data changed -----------------> Report error / re-select
 ~~~
 
-Tách hai lớp kiểm tra giúp thông báo cho người dùng sớm, đồng thời giữ tính đúng đắn ở backend. Validation trong flow hỗ trợ trải nghiệm và điều hướng; service cùng database bảo vệ quy tắc nghiệp vụ khi có request đồng thời hoặc dữ liệu thay đổi.
+Separating these two validation layers gives early feedback to users while preserving backend correctness. Flow validation supports UX and navigation; services and the database protect business invariants under concurrent requests or changing state.
 
-## 6. Trả lỗi đúng trường và đúng bước
+## 6. Returning errors on the right field and step
 
-Khi điều kiện chéo không đạt, thông báo cần chỉ ra dữ liệu nào cần sửa. Nếu lỗi liên quan hai trường, có thể gắn lỗi vào trường cần thay đổi hoặc dùng một lỗi chung ở đầu form.
+When a cross-field rule fails, messages must point out which data needs editing. If an error involves two fields, attach it to the field that should change or use a general error at the top of the form.
 
-Ví dụ:
+Examples:
 
-| Quy tắc | Nơi hiển thị lỗi gợi ý |
+| Rule | Suggested error location |
 |---|---|
-| Ngày trả không sau ngày nhận | Trường ngày trả |
-| Mật khẩu xác nhận không trùng | Trường xác nhận mật khẩu |
-| Không có email hoặc số điện thoại | Khu vực thông tin liên hệ hoặc cả hai trường |
-| Tổng số khách vượt sức chứa | Khu vực số khách và lựa chọn phòng |
-| Mã số thuế không phù hợp quốc gia | Khu vực thông tin hóa đơn |
+| Check-out not after check-in | Check-out date field |
+| Confirmation password mismatch | Confirmation password field |
+| Missing both email and phone | Contact details area or both fields |
+| Total guests exceeds capacity | Guest count area and room selection |
+| Tax number mismatches country | Invoice details area |
 
-Trong message context, source là tên thuộc tính mà view dùng để hiển thị lỗi. Với lỗi toàn cục, chọn một source dành riêng cho thông báo chung hoặc cách hiển thị global message mà view đã hỗ trợ. Không gắn lỗi vào một trường không liên quan chỉ để thông báo xuất hiện.
+In the message context, `source` is the property name the view uses to display errors. For global errors, pick a dedicated source for general alerts or use the view's supported global message rendering. Never attach an error to an unrelated field just to make a message appear.
 
-Nếu lỗi phát hiện ở màn hình rà soát nhưng cần sửa dữ liệu ở bước trước, hãy cho người dùng biết bước nào có vấn đề và cung cấp hành động quay lại bước đó. Không xóa toàn bộ draft khi validation thất bại. Sau khi người dùng sửa dữ liệu, cần chạy lại các quy tắc liên quan vì thay đổi một trường có thể làm cho kết quả kiểm tra trước đó không còn đúng.
+If an error is detected on the review screen yet requires editing an earlier step, tell the user which step has the problem and provide an action to jump back there. Do not wipe the entire draft when validation fails. Once the user edits the data, re-run affected rules because changing one field can invalidate earlier checks.
 
-## 7. Validation group và quy tắc theo từng bước
+## 7. Validation groups and per-step rules
 
-Một draft có thể chứa nhiều trường nhưng mỗi view-state chỉ cho phép sửa một phần. Validator cần phân biệt quy tắc của từng bước với quy tắc tổng thể:
+A draft can hold many fields while each `view-state` edits only a subset. Validators need to separate per-step rules from overall rules:
 
-- Bước ngày ở kiểm tra sự tồn tại và thứ tự ngày.
-- Bước khách kiểm tra số lượng và sức chứa đã chọn.
-- Bước liên hệ kiểm tra ít nhất một kênh liên hệ và định dạng của kênh đã nhập.
-- Bước rà soát kiểm tra các bất biến kết hợp từ toàn bộ draft.
+- The dates step checks presence and chronological order.
+- The guests step checks guest counts and chosen capacity.
+- The contact step checks at least one contact channel and valid formatting.
+- The review step checks combined invariants across the entire draft.
 
-Nếu dùng Spring Validator hoặc Bean Validation, có thể tổ chức các nhóm validation theo bước hoặc gọi các validator chuyên biệt. Cần bảo đảm cấu hình của ứng dụng thực sự gọi đúng nhóm tại transition tương ứng; không giả định mọi annotation sẽ tự động chạy chỉ vì model được gắn vào view-state.
+When using Spring Validator or Bean Validation, you can organize step-based validation groups or invoke specialized validators. Ensure the application configuration actually calls the right group at each transition; never assume annotations run automatically just because a model is attached to a `view-state`.
 
-Một cách tổ chức dễ kiểm soát là tách các validator:
+A controllable way to structure code is splitting validators:
 
 ~~~java
 public interface BookingStepValidator {
@@ -321,96 +321,96 @@ public interface BookingStepValidator {
 public class DateStepValidator implements BookingStepValidator {
     @Override
     public void validate(BookingDraft draft, MessageContext messages) {
-        // Kiểm tra ngày nhận, ngày trả và thứ tự ngày
+        // Validate check-in, check-out, and date order
     }
 }
 
 public class ReviewValidator implements BookingStepValidator {
     @Override
     public void validate(BookingDraft draft, MessageContext messages) {
-        // Kiểm tra điều kiện cần dữ liệu từ nhiều bước
+        // Validate conditions requiring data from multiple steps
     }
 }
 ~~~
 
-Đây là cấu trúc minh họa để tổ chức mã. Có thể gọi các validator từ phương thức validation theo view-state hoặc từ một action validation chuyên biệt. Điều quan trọng là mỗi bước chỉ chạy các quy tắc phù hợp, còn các bất biến tổng thể phải được kiểm tra khi đã có đủ dữ liệu.
+This is an illustrative code structure. You can invoke these validators from `view-state` validation methods or from a dedicated validation action. What matters is that each step runs only relevant rules, while overall invariants are validated once all required data is present.
 
-## 8. Xử lý dữ liệu thay đổi sau khi validation
+## 8. Handling data changes after validation
 
-Validation không phải chứng nhận vĩnh viễn cho một draft. Khi người dùng quay lại sửa số khách, đổi loại phòng hoặc thay ngày, các giá trị phụ thuộc có thể trở nên không hợp lệ:
+Validation is not a permanent stamp of approval for a draft. When a user goes back to adjust guest counts, switch room types, or change dates, dependent values can become invalid:
 
-- Tổng giá có thể thay đổi khi số khách hoặc ngày ở thay đổi.
-- Sức chứa có thể không còn phù hợp với loại phòng mới.
-- Mã khuyến mại có thể không còn áp dụng cho khoảng ngày mới.
-- Thông tin hóa đơn có thể cần kiểm tra lại khi đổi quốc gia.
+- Total price changes when guest counts or dates change.
+- Capacity may no longer fit a newly chosen room type.
+- Promo codes may no longer apply to the new date range.
+- Invoice details may need rechecking when switching countries.
 
-Không nên giữ một cờ boolean như validated=true rồi bỏ qua kiểm tra sau khi dữ liệu thay đổi. Nếu có lưu kết quả kiểm tra tốn kém, hãy gắn kết quả với phiên bản hoặc fingerprint của dữ liệu đã kiểm tra và vô hiệu hóa khi các trường liên quan thay đổi.
+Never keep a boolean flag like `validated=true` and skip checks after edits. If caching expensive checks, bind cached results to a version or fingerprint of the validated fields and invalidate them whenever related fields change.
 
-Các giá trị dẫn xuất như tổng tiền, thuế, chiết khấu và quyền được áp dụng ưu đãi nên được tính lại ở backend. Không tin giá trị tổng tiền do trình duyệt gửi lên. Trước khi xác nhận, service cần tính lại từ dữ liệu chuẩn và kiểm tra các quy tắc liên quan.
+Derived values such as totals, taxes, discounts, and promo eligibility should be recalculated on the backend. Never trust totals submitted by the browser. Before confirming, the service must recompute from authoritative data and verify relevant rules.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-### Kiểm tra từng trường nhưng bỏ qua tổ hợp
+### Validating individual fields while ignoring combinations
 
-Ngày nhận hợp lệ và ngày trả hợp lệ riêng lẻ vẫn có thể tạo thành khoảng thời gian sai. Hãy đặt quy tắc so sánh ở validator có thể nhìn thấy cả hai giá trị.
+Individually valid check-in and check-out dates can still form an invalid range. Place comparison rules in a validator that can inspect both values together.
 
-### Mỗi bước dùng một object độc lập rồi làm mất dữ liệu
+### Using independent objects per step and losing data
 
-Nếu dữ liệu cần cho bước cuối không được lưu trong flow scope hoặc một kho lưu trữ phù hợp, validator tổng thể sẽ thiếu thông tin. Dùng một draft chung hoặc ánh xạ rõ dữ liệu từ từng bước vào đối tượng tổng hợp.
+If data needed on the final step is not kept in flow scope or an appropriate store, the overall validator lacks inputs. Use a shared draft or explicitly map data from each step into the combined object.
 
-### Chỉ kiểm tra ở bước đầu
+### Validating only on the first step
 
-Người dùng có thể quay lại sửa dữ liệu, request có thể bị gửi lặp và trạng thái hệ thống có thể thay đổi. Hãy kiểm tra lại các điều kiện phụ thuộc dữ liệu đã thay đổi và kiểm tra nghiệp vụ tại thời điểm commit.
+Users can go back and edit inputs, requests can replay, and system state can change. Revalidate conditions affected by changed data and recheck business rules at commit time.
 
-### Dựa hoàn toàn vào JavaScript phía trình duyệt
+### Relying solely on browser-side JavaScript
 
-Client-side validation hữu ích để phản hồi nhanh nhưng có thể bị bỏ qua. Mọi quy tắc quan trọng phải được kiểm tra lại ở server.
+Client-side validation is helpful for instant feedback yet can be bypassed. Every important rule must be rechecked on the server.
 
-### Gắn lỗi vào sai trường
+### Attaching errors to the wrong field
 
-Thông báo chung không rõ nguyên nhân khiến người dùng khó sửa. Dùng source phù hợp cho lỗi field-level và một khu vực global cho lỗi toàn form.
+Vague global messages make it hard for users to fix mistakes. Use proper `source` values for field-level errors and a global area for form-wide errors.
 
-### Ghi dữ liệu trước khi kiểm tra toàn bộ
+### Saving data before validating everything
 
-Nếu lưu hoặc phát sinh tác dụng phụ ở giữa quy trình, validation thất bại ở bước sau có thể để lại dữ liệu dở dang. Hãy giữ draft trong flow và chỉ thực hiện thao tác ghi cuối cùng sau khi các điều kiện cần thiết đạt; nếu nghiệp vụ cần giữ tài nguyên tạm thời, phải có cơ chế hết hạn và giải phóng.
+If you persist or trigger side effects mid-workflow, a validation failure on a later step can leave incomplete data behind. Keep the draft in the flow and perform the final write only after required conditions pass; if business rules require temporary resource holds, enforce expiration and release mechanisms.
 
-### Giữ kết quả validation cũ sau khi người dùng sửa form
+### Keeping stale validation results after form edits
 
-Một thay đổi ở trường có thể làm mất hiệu lực kết quả kiểm tra trước đó. Hãy chạy lại validator liên quan và tính lại giá trị phụ thuộc.
+Changing one field can invalidate earlier checks. Re-run related validators and recompute dependent values.
 
-## 10. Kiểm thử điều kiện chéo và nhiều bước
+## 10. Testing cross-field and multi-step conditions
 
-Kiểm thử cần đi qua cả model validator, flow transition và service nghiệp vụ. Các trường hợp nên có:
+Tests should span model validators, flow transitions, and business services. Scenarios to include:
 
-1. **Điều kiện chéo hợp lệ.** Ngày trả sau ngày nhận; flow chuyển sang bước tiếp theo.
-2. **Điều kiện chéo không hợp lệ.** Ngày trả bằng hoặc trước ngày nhận; flow ở lại view-state và thông báo gắn đúng trường.
-3. **Dữ liệu qua nhiều bước.** Nhập ngày ở bước một, số khách ở bước hai; validator ở bước rà soát đọc được cả hai.
-4. **Sửa dữ liệu ở bước trước.** Quay lại đổi loại phòng hoặc ngày ở; các quy tắc phụ thuộc được chạy lại.
-5. **Thiếu một phần dữ liệu.** Validator không ném NullPointerException và trả lỗi dễ hiểu.
-6. **Lỗi toàn cục.** Điều kiện liên quan nhiều trường hiển thị ở khu vực thông báo chung hoặc trường phù hợp.
-7. **Giả mạo request.** Bỏ qua client-side validation hoặc gửi trực tiếp dữ liệu không hợp lệ; server vẫn từ chối.
-8. **Dữ liệu hệ thống thay đổi.** Phòng hết chỗ sau bước rà soát; service xác nhận từ chối an toàn và flow hiển thị hướng xử lý.
-9. **Request đồng thời.** Hai flow cùng xác nhận một tài nguyên; chỉ một giao dịch được commit theo quy tắc nghiệp vụ.
-10. **Không phát sinh tác dụng phụ khi validation lỗi.** Không có đơn hàng, thanh toán hoặc thông báo thành công nào được tạo trước khi điều kiện cần thiết đạt.
+1. **Valid cross-field condition.** Check-out after check-in; flow advances to the next step.
+2. **Invalid cross-field condition.** Check-out equal to or before check-in; flow stays on the `view-state` with the message attached to the right field.
+3. **Data across multiple steps.** Enter dates on step one, guest counts on step two; the review validator reads both.
+4. **Editing earlier-step data.** Go back to change room type or dates; dependent rules re-run.
+5. **Partially missing data.** Validator does not throw `NullPointerException` and returns clear errors.
+6. **Global errors.** Multi-field conditions appear in the general alert area or appropriate field.
+7. **Tampered requests.** Bypass client-side validation or send invalid payloads directly; server still rejects.
+8. **Changed system state.** Room sells out after the review step; confirmation service rejects safely and the flow presents recovery options.
+9. **Concurrent requests.** Two flows confirm the same resource simultaneously; only one transaction commits per business rules.
+10. **No side effects on validation failure.** No order, payment, or success notification is created before required conditions pass.
 
-Ở cấp flow integration test, kiểm tra state hiện tại, event được phát ra, message context và dữ liệu draft sau mỗi transition. Ở cấp service, kiểm tra transaction và ràng buộc dữ liệu để bảo đảm các quy tắc vẫn đúng khi nhiều request cùng chạy.
+In flow integration tests, inspect the active state, emitted events, message context, and draft data after every transition. At the service level, test transactions and database constraints to confirm rules hold under concurrent requests.
 
-## 11. Quy trình thiết kế validator cho flow nhiều bước
+## 11. Workflow for designing validators in a multi-step flow
 
-Khi xây dựng một flow có nhiều form, hãy làm theo trình tự:
+When building a flow with multiple forms, follow this sequence:
 
-1. Liệt kê các trường và xác định bước nào thu thập từng trường.
-2. Viết rõ điều kiện đơn trường, điều kiện chéo trong một bước và điều kiện chéo giữa nhiều bước.
-3. Tạo một draft có vòng đời flow để lưu dữ liệu cần dùng xuyên suốt quy trình.
-4. Giới hạn binding theo từng view-state để người dùng chỉ cập nhật các thuộc tính được phép.
-5. Viết validator theo view-state, dùng message context để gắn lỗi vào trường hoặc thông báo chung.
-6. Thêm bước rà soát và kiểm tra các bất biến tổng thể sau khi đã thu thập đủ dữ liệu.
-7. Đặt kiểm tra nghiệp vụ có thể thay đổi trong service ngay trước thao tác ghi.
-8. Chỉ thực hiện commit và tác dụng phụ sau khi validation phù hợp đã đạt; dùng transaction và cơ chế phục hồi cho thao tác nhiều hệ thống.
-9. Kiểm thử đường đi hợp lệ, không hợp lệ, quay lại sửa, request giả mạo và request đồng thời.
+1. List all fields and map which step collects each one.
+2. Document single-field rules, single-step cross-field rules, and multi-step cross-field rules.
+3. Create a flow-scoped draft storing data needed across the journey.
+4. Restrict binding per `view-state` so users update only allowed properties.
+5. Write `view-state` validators using `MessageContext` to attach errors to fields or global alerts.
+6. Add a review step and validate overall invariants once all data is collected.
+7. Place mutable business checks in the service right before persistence.
+8. Commit and trigger side effects only after required validation passes; use transactions and recovery mechanisms across multi-system operations.
+9. Test happy paths, invalid paths, backward edits, tampered requests, and concurrent requests.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Điều kiện chéo cần nhìn thấy tất cả trường liên quan. Điều kiện giữa nhiều bước cần một draft có vòng đời đủ dài để giữ dữ liệu đã nhập, thường là flow scope. Trong Spring Web Flow, phương thức validation theo tên view-state có thể dùng ValidationContext và MessageContext để tạo lỗi có nguồn rõ ràng; khi có lỗi, transition được giữ lại để người dùng sửa.
+Cross-field conditions require visibility into all related fields. Multi-step conditions require a draft whose lifecycle spans the entered data, typically flow scope. In Spring Web Flow, `view-state`-named validation methods can use `ValidationContext` and `MessageContext` to produce clearly sourced errors; when errors exist, transitions halt so users can fix inputs.
 
-Hãy kiểm tra quy tắc tại bước nhập để phản hồi sớm, kiểm tra tổng thể ở màn hình rà soát và kiểm tra lại các điều kiện nghiệp vụ có thể thay đổi ngay trong service trước khi commit. Kết hợp giới hạn binding, thông báo đúng trường, tính lại dữ liệu dẫn xuất và kiểm thử nhiều nhánh sẽ giúp flow nhiều bước giữ được tính nhất quán ngay cả khi người dùng quay lại sửa dữ liệu hoặc hệ thống thay đổi trong lúc họ thao tác.
+Validate rules at entry steps for fast feedback, validate holistically on the review screen, and recheck mutable business rules inside the service right before commit. Combining binding restrictions, accurate field messages, recalculation of derived data, and multi-branch testing keeps multi-step flows consistent even when users go back to edit or system state changes mid-journey.

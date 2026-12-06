@@ -1,76 +1,76 @@
-# Truyền lệnh và đối số khi chạy một image
+# Passing Commands and Arguments When Running an Image
 
-## 1. Từ image đến lệnh khởi động của container
+## 1. From Image to Container Startup Command
 
-Một Docker image chứa hệ thống tệp và cấu hình mặc định để khởi động ứng dụng. Khi tạo container từ image, Docker Engine kết hợp **cấu hình trong image** với **tham số khi chạy** để xác định chương trình thực thi, danh sách đối số và các thiết lập runtime. Lệnh khởi động thường là tiến trình chính của container, vì vậy nó quyết định cả hành vi phục vụ lẫn vòng đời container.
+A Docker image contains a filesystem and default configuration to start an application. When creating a container from an image, Docker Engine combines **configuration inside the image** with **runtime parameters** to determine the executable program, argument list, and runtime settings. The startup command is typically the container's main process, so it determines both serving behavior and container lifecycle.
 
-Ví dụ, một image chứa Python có thể được thiết kế để mặc định chạy HTTP server ở cổng 8000. Người vận hành có thể đổi cổng phục vụ ở lần tạo container mới mà không cần sửa Dockerfile hoặc build lại image.
+For example, an image containing Python can be designed to run an HTTP server on port 8000 by default. Operators can change the serving port when creating a new container without editing the Dockerfile or rebuilding the image.
 
-Ba câu hỏi cần phân biệt:
+Three questions must be distinguished:
 
-1. **Chương trình nào được chạy?** Chẳng hạn `python`, `nginx`, `java` hay `/app/server`.
-2. **Đối số nào được truyền cho chương trình đó?** Chẳng hạn `--port 8080`, `--config /etc/app/config.yml`.
-3. **Docker dùng thiết lập chạy nào?** Chẳng hạn cổng publish, biến môi trường, mount, network, user và giới hạn tài nguyên.
+1. **Which program runs?** For example, `python`, `nginx`, `java`, or `/app/server`.
+2. **Which arguments are passed to that program?** For example, `--port 8080`, `--config /etc/app/config.yml`.
+3. **Which runtime settings does Docker use?** For example, published ports, environment variables, mounts, networks, user, and resource limits.
 
-Đối số của chương trình khác với tùy chọn của Docker CLI. Tách đúng hai loại này giúp tránh những lỗi như `unknown flag`, ứng dụng thoát ngay hoặc container chạy nhưng không phục vụ trên cổng mong muốn.
+Program arguments differ from Docker CLI options. Separating these two properly helps avoid errors such as `unknown flag`, the application exiting immediately, or the container running without serving on the expected port.
 
 ```mermaid
 flowchart LR
-    A["Image: ENTRYPOINT, CMD và metadata"] --> D["Docker Engine"]
+    A["Image: ENTRYPOINT, CMD, and metadata"] --> D["Docker Engine"]
     B["docker run: OPTIONS"] --> D
-    C["docker run: COMMAND và ARG..."] --> D
-    D --> E["Cấu hình container + tiến trình chính"]
-    E --> F["Ứng dụng nhận argv, env và tài nguyên runtime"]
+    C["docker run: COMMAND and ARG..."] --> D
+    D --> E["Container configuration + main process"]
+    E --> F["Application receives argv, env, and runtime resources"]
 ```
 
-## 2. Cú pháp `docker run`: điểm ngăn cách rất quan trọng
+## 2. `docker run` Syntax: A Critical Separator
 
 ```text
 docker run [OPTIONS] IMAGE [COMMAND] [ARG...]
            ^^^^^^^       ^^^^^^^^^^^^^^^^^
-           tùy chọn Docker  lệnh/đối số phía ứng dụng
+           Docker options  application command/arguments
 ```
 
-Các vị trí mang ý nghĩa khác nhau:
+Different positions carry different meanings:
 
-| Thành phần | Ví dụ | Ai xử lý? |
+| Component | Example | Who handles it? |
 |---|---|---|
-| `docker run` | `docker run` | Docker CLI yêu cầu tạo và chạy container. |
-| `[OPTIONS]` | `--name web -d -p 8080:80 -e APP_ENV=prod` | Docker Engine/CLI dùng để cấu hình container. |
-| `IMAGE` | `alpine:3.20` hoặc `demo/http-args:1` | Xác định image sẽ được dùng để tạo container. |
-| `[COMMAND]` | `sh`, `echo` hoặc một đối số dành cho ENTRYPOINT | Có thể thay cấu hình `CMD` của image. |
-| `[ARG...]` | `-c 'echo hi'`, `--port 9000` | Được truyền vào lệnh chạy cuối cùng trong container. |
+| `docker run` | `docker run` | Docker CLI requests creating and running a container. |
+| `[OPTIONS]` | `--name web -d -p 8080:80 -e APP_ENV=prod` | Used by Docker Engine/CLI to configure the container. |
+| `IMAGE` | `alpine:3.20` or `demo/http-args:1` | Specifies the image used to create the container. |
+| `[COMMAND]` | `sh`, `echo`, or an argument for ENTRYPOINT | Can replace the image's `CMD` configuration. |
+| `[ARG...]` | `-c 'echo hi'`, `--port 9000` | Passed to the final command running inside the container. |
 
-Ví dụ thực thi một lệnh đơn giản:
+Example of executing a simple command:
 
 ```bash
 docker run --rm alpine:3.20 echo "Xin chao Docker"
 ```
 
-Trong đó `--rm` là tùy chọn Docker: xóa container khi kết thúc. Phần `echo "Xin chao Docker"` là lệnh chạy trong container. Vì image Alpine mặc định không có ENTRYPOINT buộc phải chạy ứng dụng cụ thể, `echo` được dùng làm chương trình chính.
+Here `--rm` is a Docker option: remove the container when it exits. The part `echo "Xin chao Docker"` is the command run inside the container. Because the default Alpine image has no ENTRYPOINT forcing a specific application, `echo` is used as the main program.
 
-Trái lại, lệnh sau **không** bật chế độ interactive hay gắn TTY:
+By contrast, the following command does **not** enable interactive mode or attach a TTY:
 
 ```bash
 docker run --rm alpine:3.20 -it sh
 ```
 
-Vì `-it` nằm **sau tên image**, Docker coi nó là tên chương trình cần chạy (trong trường hợp image không có ENTRYPOINT), dẫn đến lỗi tương tự executable file not found. Viết đúng:
+Because `-it` comes **after the image name**, Docker treats it as the name of the program to run (when the image has no ENTRYPOINT), resulting in an error like `executable file not found`. Correct form:
 
 ```bash
 docker run --rm -it alpine:3.20 sh
 ```
 
-Các tùy chọn như `-e`, `-p`, `-v`, `--mount`, `--user`, `--workdir` và `--memory` cũng thuộc phần `[OPTIONS]`, nên đặt trước `IMAGE`. Sau image là vị trí dành cho lệnh và đối số ứng dụng.
+Options such as `-e`, `-p`, `-v`, `--mount`, `--user`, `--workdir`, and `--memory` also belong to `[OPTIONS]`, so place them before `IMAGE`. After the image is the position reserved for application commands and arguments.
 
-## 3. Hai thành phần mặc định trong image: `CMD` và `ENTRYPOINT`
+## 3. Two Default Components in an Image: `CMD` and `ENTRYPOINT`
 
-Dockerfile thường dùng hai chỉ thị để xác định lệnh khởi động:
+A Dockerfile commonly uses two instructions to define the startup command:
 
-- **`CMD`** cung cấp **lệnh mặc định**, hoặc **đối số mặc định** cho một `ENTRYPOINT` đã có. Phần `[COMMAND] [ARG...]` sau tên image trong `docker run` có thể thay thế `CMD`.
-- **`ENTRYPOINT`** xác định **chương trình thực thi mặc định** mà image muốn sử dụng. Khi dùng exec form, các đối số từ `CMD` hoặc từ phần sau `IMAGE` được nối vào `ENTRYPOINT`.
+- **`CMD`** provides the **default command**, or **default arguments** for an existing `ENTRYPOINT`. The `[COMMAND] [ARG...]` part after the image name in `docker run` can replace `CMD`.
+- **`ENTRYPOINT`** specifies the **default executable** that the image intends to use. When using exec form, arguments from `CMD` or from after `IMAGE` are appended to `ENTRYPOINT`.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM python:3.13-slim
@@ -79,69 +79,69 @@ ENTRYPOINT ["python", "-m", "http.server"]
 CMD ["8000", "--bind", "0.0.0.0"]
 ```
 
-Khi tạo container mà không thêm lệnh sau image, Docker chạy tương đương:
+When creating a container without adding a command after the image, Docker runs the equivalent of:
 
 ```text
 python -m http.server 8000 --bind 0.0.0.0
 ```
 
-Khi ghi thêm đối số sau image:
+When adding arguments after the image:
 
 ```bash
 docker run --rm demo/http-args:1 9000 --bind 0.0.0.0
 ```
 
-Docker sử dụng `ENTRYPOINT` từ image và **thay toàn bộ `CMD` mặc định** bằng danh sách `["9000", "--bind", "0.0.0.0"]`:
+Docker uses `ENTRYPOINT` from the image and **replaces the entire default `CMD`** with the list `["9000", "--bind", "0.0.0.0"]`:
 
 ```text
 python -m http.server 9000 --bind 0.0.0.0
 ```
 
-Không phải chỉ thay riêng giá trị cổng 8000 bằng 9000: **cả danh sách CMD bị thay thế**. Nếu chỉ truyền `9000`, tùy chọn mặc định `--bind 0.0.0.0` cũng không còn, và hành vi bind sẽ theo giá trị mặc định của ứng dụng.
+It does not just replace port 8000 with 9000: **the entire CMD list is replaced**. If you only pass `9000`, the default option `--bind 0.0.0.0` is also gone, and the bind behavior falls back to the application's default.
 
-### 3.1. Bảng quy tắc ghép lệnh
+### 3.1. Command Combination Rules Table
 
-| `ENTRYPOINT` trong image | `CMD` trong image | Phần sau tên IMAGE khi chạy | Lệnh thực thi (ý nghĩa) |
+| `ENTRYPOINT` in image | `CMD` in image | Part after IMAGE name at runtime | Executed command (effective) |
 |---|---|---|---|
-| Không có | `["echo", "default"]` | Không có | `echo default` |
-| Không có | `["echo", "default"]` | `echo new` | `echo new` |
-| `["echo"]` | `["default"]` | Không có | `echo default` |
+| None | `["echo", "default"]` | None | `echo default` |
+| None | `["echo", "default"]` | `echo new` | `echo new` |
+| `["echo"]` | `["default"]` | None | `echo default` |
 | `["echo"]` | `["default"]` | `new` | `echo new` |
 | `["python", "-m", "http.server"]` | `["8000", "--bind", "0.0.0.0"]` | `9000 --bind 0.0.0.0` | `python -m http.server 9000 --bind 0.0.0.0` |
 | `["python", "-m", "http.server"]` | `["8000"]` | `--help` | `python -m http.server --help` |
 
-Các hàng trên giả định **dạng exec (JSON array)** cho `ENTRYPOINT` và `CMD`. Dạng shell có những khác biệt cần xét riêng ở phần tiếp theo.
+The rows above assume **exec form (JSON array)** for `ENTRYPOINT` and `CMD`. Shell form has differences that need to be examined separately in the next section.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Image chỉ có `CMD`: có thể thay **toàn bộ chương trình và đối số** bằng cách viết lệnh mới sau `IMAGE`.
-- Image có exec-form `ENTRYPOINT` và `CMD`: phần sau `IMAGE` thay **CMD**, rồi được **nối vào ENTRYPOINT**.
-- Muốn thay hẳn `ENTRYPOINT`: dùng tùy chọn Docker `--entrypoint` **trước** tên image.
-- Nếu cần lệnh khởi động ổn định và cho phép người dùng thay tham số, cặp `ENTRYPOINT` cho executable và `CMD` cho giá trị mặc định thường dễ dùng.
+- Image with only `CMD`: you can replace **both the program and arguments** by writing a new command after `IMAGE`.
+- Image with exec-form `ENTRYPOINT` and `CMD`: the part after `IMAGE` replaces **`CMD`**, and is then **appended to `ENTRYPOINT`**.
+- To replace `ENTRYPOINT` completely: use the Docker option `--entrypoint` **before** the image name.
+- If you need a stable startup command while allowing users to change parameters, pairing `ENTRYPOINT` for the executable with `CMD` for default values is usually convenient.
 
-## 4. Dạng exec và dạng shell: cách truyền đối số khác nhau
+## 4. Exec Form and Shell Form: Different Ways Arguments Are Passed
 
-Dockerfile hỗ trợ hai dạng thường gặp:
+Dockerfile supports two common forms:
 
-### 4.1. Exec form — dạng mảng JSON
+### 4.1. Exec form — JSON array form
 
 ```dockerfile
 ENTRYPOINT ["python", "-m", "http.server"]
 CMD ["8000", "--bind", "0.0.0.0"]
 ```
 
-Mỗi phần tử là **một phần tử argv**, không phải một đoạn shell command. Trong ví dụ, chương trình thực thi là `python`, còn `-m`, `http.server`, `8000`, `--bind` và `0.0.0.0` là các đối số riêng.
+Each element is **an `argv` element**, not a shell command snippet. In the example, the executable is `python`, while `-m`, `http.server`, `8000`, `--bind`, and `0.0.0.0` are separate arguments.
 
-Ưu điểm: dấu cách trong một đối số có thể giữ nguyên, không cần shell tách token; tiến trình chính thường nhận tín hiệu trực tiếp; rõ ràng hơn khi kiểm tra bằng `docker inspect`.
+Advantages: spaces inside an argument can be preserved without a shell splitting tokens; the main process usually receives signals directly; clearer when inspecting with `docker inspect`.
 
-Exec form **không tự chạy shell**, do đó không tự mở rộng các biểu thức như `$PORT`, `*.txt`, `&&` hay dấu `>` thành cú pháp shell:
+Exec form **does not invoke a shell automatically**, so expressions like `$PORT`, `*.txt`, `&&`, or `>` are not expanded as shell syntax:
 
 ```dockerfile
-# Đây là chuỗi literal "$PORT" khi không có shell xử lý.
+# This is the literal string "$PORT" when no shell processes it.
 CMD ["echo", "$PORT"]
 ```
 
-Lệnh trên không lấy giá trị biến môi trường `PORT` của container. Để ứng dụng đọc `PORT`, nên để ứng dụng tự đọc environment. Chỉ dùng shell rõ ràng nếu thực sự cần tính năng của shell.
+The command above does not read the container's `PORT` environment variable. For the application to read `PORT`, let the application read its environment directly. Only invoke a shell explicitly if shell features are truly needed.
 
 ### 4.2. Shell form
 
@@ -149,16 +149,16 @@ Lệnh trên không lấy giá trị biến môi trường `PORT` của containe
 CMD echo "Start app"
 ```
 
-Trên Linux, dạng shell thường được thực thi thông qua `/bin/sh -c`. Nhờ vậy cú pháp như `$VAR`, pipeline và chuyển hướng có thể được shell xử lý. Tuy nhiên, nếu shell trở thành PID 1 và không chuyển tiếp tín hiệu tới ứng dụng con, việc `docker stop` có thể không dừng ứng dụng gọn gàng.
+On Linux, shell form is typically executed via `/bin/sh -c`. Thus syntax such as `$VAR`, pipelines, and redirection can be processed by the shell. However, if the shell becomes PID 1 and does not forward signals to the child application, `docker stop` may not stop the application cleanly.
 
 ```dockerfile
-# Shell form: có thêm shell ở phía trước ứng dụng.
+# Shell form: places a shell in front of the application.
 ENTRYPOINT python -m http.server 8000 --bind 0.0.0.0
 ```
 
-Với **shell-form `ENTRYPOINT`**, các đối số `CMD` và các đối số viết sau `IMAGE` **không được truyền cho executable bên trong shell theo cách ghép ENTRYPOINT + CMD của exec form**. Vì vậy nếu muốn thay cổng bằng đối số runtime, nên viết ENTRYPOINT theo **exec form**.
+With **shell-form `ENTRYPOINT`**, arguments in `CMD` and arguments written after `IMAGE` **are not passed to the executable inside the shell the way exec-form `ENTRYPOINT` + `CMD` combines them**. Therefore, if you want to change the port using runtime arguments, write `ENTRYPOINT` in **exec form**.
 
-Để dùng shell cho một bước chuẩn bị nhưng vẫn chuyển tín hiệu đúng tới ứng dụng, có thể chủ động gọi `exec` trong script:
+To use a shell for a preparation step while still forwarding signals properly to the application, explicitly call `exec` inside a script:
 
 ```sh
 #!/bin/sh
@@ -167,25 +167,25 @@ echo "Khoi dong ung dung"
 exec python -m http.server "$@"
 ```
 
-Nếu script này là ENTRYPOINT, `"$@"` chuyển **từng đối số riêng biệt** từ `CMD` hoặc `docker run IMAGE ARG...` cho Python; `exec` thay thế shell bằng tiến trình Python. Đây là mẫu phổ biến cho entrypoint script, với điều kiện image có script và quyền thực thi phù hợp.
+If this script is `ENTRYPOINT`, `"$@"` forwards **each individual argument** from `CMD` or `docker run IMAGE ARG...` to Python; `exec` replaces the shell with the Python process. This is a common pattern for entrypoint scripts, provided the image contains the script with appropriate executable permissions.
 
-### 4.3. Lưu ý về cú pháp mảng
+### 4.3. Notes on array syntax
 
 ```dockerfile
-# Đúng: mảng JSON dùng dấu ngoặc kép.
+# Correct: JSON array uses double quotes.
 CMD ["python", "app.py", "--port", "8000"]
 
-# Không phải JSON hợp lệ:
+# Not valid JSON:
 # CMD ['python', 'app.py']
 ```
 
-Trong Linux container, nếu ghi đường dẫn có dấu cách vào một chuỗi exec form, đó vẫn là **một đối số**. Docker không tự tách chuỗi `"app.py --port 8000"` thành ba đối số. Về nguyên tắc, nên cho mỗi đối số một phần tử của mảng JSON.
+In a Linux container, if you put a path containing spaces into a single exec-form string, it remains **one argument**. Docker does not split `"app.py --port 8000"` into three arguments. As a rule, give each argument its own element in the JSON array.
 
-## 5. Thực hành 1: truyền lệnh trực tiếp vào image có sẵn
+## 5. Lab 1: Passing Commands Directly to an Existing Image
 
-Chuẩn bị Docker CLI kết nối được với Docker Engine và quyền tải image `alpine:3.20` nếu image chưa có tại máy.
+Prepare the Docker CLI connected to Docker Engine and permission to pull the `alpine:3.20` image if it is not already present locally.
 
-### 5.1. Ghi đè lệnh mặc định
+### 5.1. Overriding the default command
 
 ```bash
 docker run --rm alpine:3.20 echo hello
@@ -193,41 +193,41 @@ docker run --rm alpine:3.20 uname -s
 docker run --rm alpine:3.20 sh -c 'echo first; echo second'
 ```
 
-Ở mỗi lệnh, phần sau `alpine:3.20` xác định chương trình chạy trong container. Lệnh `sh -c ...` là cách yêu cầu **shell bên trong container** thực hiện một chuỗi lệnh.
+In each command, the part after `alpine:3.20` determines the program running in the container. `sh -c ...` is how you ask **the shell inside the container** to execute a sequence of commands.
 
-Lệnh `echo` hoặc `uname` hoàn tất rất nhanh nên container chuyển sang trạng thái đã dừng sau khi in kết quả. Điều này bình thường: một container không bắt buộc phải chạy liên tục như web server.
+`echo` or `uname` finishes very quickly, so the container transitions to a stopped state after printing its output. This is normal: a container does not have to stay running continuously like a web server.
 
-### 5.2. Tùy chọn Docker và đối số của chương trình
+### 5.2. Docker options and program arguments
 
 ```bash
-# Tùy chọn Docker: -e, --workdir.
-# Ứng dụng bên trong: sh -c 'pwd; echo "$APP_ENV"'.
+# Docker options: -e, --workdir.
+# Inside application: sh -c 'pwd; echo "$APP_ENV"'.
 docker run --rm -e APP_ENV=staging --workdir /tmp \
   alpine:3.20 sh -c 'pwd; echo "$APP_ENV"'
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 /tmp
 staging
 ```
 
-`--workdir /tmp` đặt thư mục làm việc của tiến trình. `-e APP_ENV=staging` đưa biến môi trường vào cấu hình container. Shell **bên trong** container đọc biến `APP_ENV` do Docker truyền vào.
+`--workdir /tmp` sets the process working directory. `-e APP_ENV=staging` injects the environment variable into the container configuration. The shell **inside** the container reads the `APP_ENV` variable passed in by Docker.
 
-Với Windows PowerShell, có thể chạy ví dụ đơn giản trên **một dòng**:
+With Windows PowerShell, you can run a simpler example on **one line**:
 
 ```powershell
 docker run --rm -e APP_ENV=staging --workdir /tmp alpine:3.20 printenv APP_ENV
 ```
 
-Các ví dụ xuống dòng bằng ký tự `\` ở cuối dòng dùng cú pháp shell POSIX (Linux/macOS); PowerShell không dùng `\` để tiếp tục dòng lệnh. Nếu muốn sử dụng đa nền tảng, ưu tiên viết lệnh thành một dòng.
+Examples breaking lines with `\` at the end of a line use POSIX shell syntax (Linux/macOS); PowerShell does not use `\` for line continuation. For cross-platform use, prefer writing commands on a single line.
 
-## 6. Thực hành 2: tạo image có ENTRYPOINT và CMD
+## 6. Lab 2: Creating an Image with ENTRYPOINT and CMD
 
-Ví dụ này cho phép người học quan sát cách **cùng một image** chạy dịch vụ HTTP ở nhiều cổng khác nhau.
+This example lets learners observe how **the same image** runs an HTTP service on multiple different ports.
 
-Tạo thư mục dự án `http-args` và file `Dockerfile` như sau:
+Create a project directory `http-args` and a `Dockerfile` as follows:
 
 ```dockerfile
 FROM python:3.13-slim
@@ -240,17 +240,17 @@ ENTRYPOINT ["python", "-m", "http.server"]
 CMD ["8000", "--bind", "0.0.0.0"]
 ```
 
-Giải thích:
+Explanation:
 
-- `WORKDIR /srv` tạo/chọn thư mục phục vụ tài liệu HTTP; `RUN` tạo file `index.html` trong image.
-- `ENTRYPOINT` giữ cố định executable `python -m http.server`.
-- `CMD` cung cấp các đối số mặc định `8000 --bind 0.0.0.0`.
-- `EXPOSE 8000` chỉ là metadata về cổng dự kiến; **không publish cổng ra host**.
-- Image `python:3.13-slim` là ví dụ thuận tiện; trong triển khai có yêu cầu tái lập cần khóa base image theo digest và cập nhật có kiểm soát.
+- `WORKDIR /srv` creates/selects the directory serving HTTP documents; `RUN` creates `index.html` inside the image.
+- `ENTRYPOINT` keeps the `python -m http.server` executable fixed.
+- `CMD` provides the default arguments `8000 --bind 0.0.0.0`.
+- `EXPOSE 8000` is only metadata about the intended port; it **does not publish the port to the host**.
+- `python:3.13-slim` is a convenient example; in deployments requiring reproducibility, pin the base image by digest and update in a controlled manner.
 
-### 6.1. Build và xem cấu hình image
+### 6.1. Building and inspecting image configuration
 
-Trong thư mục chứa Dockerfile:
+In the directory containing the Dockerfile:
 
 ```bash
 docker build -t demo/http-args:1 .
@@ -258,15 +258,15 @@ docker image inspect demo/http-args:1 \
   --format 'ENTRYPOINT={{json .Config.Entrypoint}} CMD={{json .Config.Cmd}}'
 ```
 
-Kết quả dự kiến có cấu trúc tương đương:
+Expected output has a structure equivalent to:
 
 ```text
 ENTRYPOINT=["python","-m","http.server"] CMD=["8000","--bind","0.0.0.0"]
 ```
 
-Cấu hình này nằm trong **image** trước khi có container. Docker Engine sẽ kết hợp metadata với tùy chọn của từng `docker run` để tạo tiến trình thực tế.
+This configuration resides in the **image** before any container exists. Docker Engine combines this metadata with the options of each `docker run` invocation to create the actual process.
 
-### 6.2. Chạy với đối số mặc định
+### 6.2. Running with default arguments
 
 ```bash
 docker run -d --rm --name http-default \
@@ -275,17 +275,17 @@ docker ps
 curl http://127.0.0.1:8080/
 ```
 
-Kết quả HTTP mong đợi:
+Expected HTTP response:
 
 ```text
 Hello from Docker image
 ```
 
-Tiến trình thực tế chạy `python -m http.server 8000 --bind 0.0.0.0`. Tùy chọn `-p 127.0.0.1:8080:8000` thuộc Docker: publish cổng 8000 của container ra địa chỉ loopback/cổng 8080 trên host. Nó **không thay đối số cổng** bên trong Python.
+The actual process runs `python -m http.server 8000 --bind 0.0.0.0`. The `-p 127.0.0.1:8080:8000` option belongs to Docker: it publishes container port 8000 to loopback/port 8080 on the host. It **does not change the port argument** inside Python.
 
-Trong Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; có thể dùng `curl.exe http://127.0.0.1:8080/` hoặc `Invoke-WebRequest` để thử.
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; you can use `curl.exe http://127.0.0.1:8080/` or `Invoke-WebRequest` to test.
 
-### 6.3. Ghi đè CMD khi chạy cùng image
+### 6.3. Overriding CMD when running the same image
 
 ```bash
 docker run -d --rm --name http-custom \
@@ -294,155 +294,155 @@ docker run -d --rm --name http-custom \
 curl http://127.0.0.1:8081/
 ```
 
-Câu lệnh gồm hai nhóm:
+The command has two parts:
 
-- `-p 127.0.0.1:8081:9000`: tùy chọn của Docker, nối host port 8081 đến container port 9000.
-- `9000 --bind 0.0.0.0`: thay danh sách `CMD` của image, được nối vào exec-form `ENTRYPOINT`.
+- `-p 127.0.0.1:8081:9000`: Docker option, mapping host port 8081 to container port 9000.
+- `9000 --bind 0.0.0.0`: replaces the image's `CMD` list, appended to exec-form `ENTRYPOINT`.
 
-Vì vậy lệnh cuối cùng bên trong container tương đương:
+Therefore, the final command inside the container is equivalent to:
 
 ```text
 python -m http.server 9000 --bind 0.0.0.0
 ```
 
-Hai container `http-default` và `http-custom` chạy từ **cùng một image** và phục vụ trên hai cổng host khác nhau. Không cần sửa Dockerfile để thay một tham số được ứng dụng cho phép cấu hình lúc chạy.
+Both `http-default` and `http-custom` run from **the same image** and serve on two different host ports. There is no need to modify the Dockerfile to change a parameter the application exposes at runtime.
 
-Khi đã hoàn thành:
+When finished:
 
 ```bash
 docker stop http-default http-custom
 ```
 
-Do có `--rm`, Docker xóa hai container khi dừng; image vẫn còn.
+Because of `--rm`, Docker removes both containers when stopped; the image remains.
 
-## 7. Ghi đè ENTRYPOINT khi cần chạy chương trình khác
+## 7. Overriding ENTRYPOINT When Running a Different Program
 
-Đôi khi cần kiểm tra runtime trong image, xem phiên bản interpreter hoặc chạy một công cụ sửa lỗi mà **không** sử dụng executable mặc định. Docker cung cấp `--entrypoint`:
+Sometimes you need to inspect the runtime inside an image, check the interpreter version, or run a troubleshooting tool **without** using the default executable. Docker provides `--entrypoint`:
 
 ```bash
 docker run --rm --entrypoint python demo/http-args:1 --version
 ```
 
-Lúc này Docker sử dụng `python` làm executable mới và `--version` làm đối số:
+Docker now uses `python` as the new executable and `--version` as its argument:
 
 ```text
 python --version
 ```
 
-Lệnh trên không khởi động HTTP server. `--entrypoint` được đặt **trước `IMAGE`** vì nó là tùy chọn của Docker. Giá trị của `--entrypoint` chỉ xác định executable; không nên nhét cả chuỗi `"python --version"` vào giá trị này rồi mong Docker tự tách qua shell.
+This command does not start the HTTP server. `--entrypoint` is placed **before `IMAGE`** because it is a Docker option. The value of `--entrypoint` specifies only the executable; do not stuff an entire string `"python --version"` into this value and expect Docker to split it through a shell.
 
-Khi `--entrypoint` ghi đè ENTRYPOINT, `CMD` mặc định của image không được giữ lại theo cách thông thường; nên **chỉ rõ các đối số cần thiết sau tên image**.
+When `--entrypoint` overrides `ENTRYPOINT`, the image's default `CMD` is not preserved in the usual way; you should **explicitly specify the required arguments after the image name**.
 
-Ví dụ mở một shell bên trong container để kiểm tra filesystem:
+Example of opening a shell inside the container to inspect the filesystem:
 
 ```bash
 docker run --rm -it --entrypoint /bin/sh demo/http-args:1
 ```
 
-Image phải thực sự chứa executable `/bin/sh`. Với image tối giản hoặc *distroless*, có thể **không có shell**, và cách debug này sẽ thất bại. Khi đó cần dùng công cụ chẩn đoán phù hợp hoặc quan sát log/metadata, thay vì mặc định shell luôn tồn tại.
+The image must actually contain the `/bin/sh` executable. With minimal or *distroless* images, there may be **no shell**, and this debugging approach will fail. In that case, use appropriate diagnostic tools or observe logs/metadata instead of assuming a shell always exists.
 
-### 7.1. `--entrypoint` khác gì `docker exec`?
+### 7.1. How does `--entrypoint` differ from `docker exec`?
 
-| Lệnh | Hành vi |
+| Command | Behavior |
 |---|---|
-| `docker run --entrypoint ... IMAGE ...` | **Tạo container mới**, khởi động executable mới thay ENTRYPOINT của image. |
-| `docker exec CONTAINER COMMAND ...` | **Tạo tiến trình bổ sung** trong một container đang chạy, không thay tiến trình chính hiện có. |
+| `docker run --entrypoint ... IMAGE ...` | **Creates a new container**, starting a new executable instead of the image's `ENTRYPOINT`. |
+| `docker exec CONTAINER COMMAND ...` | **Creates an additional process** inside an already running container without replacing the existing main process. |
 
-Ví dụ, sau khi có container `http-default` đang chạy:
+For example, once `http-default` is running:
 
 ```bash
 docker exec http-default python --version
 ```
 
-Lệnh này cho biết phiên bản Python trong container đang chạy nhưng không làm HTTP server đổi lệnh khởi động. Muốn đổi lệnh chính, thường phải **tạo container mới** từ image với cấu hình chạy tương ứng.
+This command prints the Python version inside the running container without changing the HTTP server's startup command. To change the main command, you usually must **create a new container** from the image with the corresponding runtime configuration.
 
-## 8. Khi nào lệnh khởi động quyết định container dừng?
+## 8. When Does the Startup Command Determine Container Termination?
 
-Container có vòng đời gắn với **tiến trình chính**. Với image không dùng init trung gian, executable khởi động ở vị trí PID 1 trong PID namespace của container. Nếu nó hoàn thành hoặc gặp lỗi, container chuyển sang trạng thái `exited`.
+A container's lifecycle is tied to its **main process**. For images without an intermediate init process, the executable starts as PID 1 in the container's PID namespace. If it finishes or errors out, the container transitions to `exited`.
 
 ```mermaid
 flowchart TD
-    A["docker run IMAGE ..."] --> B["Xác định ENTRYPOINT + CMD/ARG"]
-    B --> C["Runtime khởi động tiến trình chính"]
-    C --> D{"Tiến trình còn chạy?"}
-    D -->|Có| E["Container running"]
+    A["docker run IMAGE ..."] --> B["Resolve ENTRYPOINT + CMD/ARG"]
+    B --> C["Runtime starts main process"]
+    C --> D{"Process still running?"}
+    D -->|Yes| E["Container running"]
     E --> D
-    D -->|Không| F["Container exited"]
+    D -->|No| F["Container exited"]
 ```
 
-Ví dụ `docker run --rm alpine:3.20 echo hi` không tạo dịch vụ tồn tại lâu dài: `echo` in xong rồi thoát. Trái lại, HTTP server duy trì một vòng lặp nhận request nên container tiếp tục chạy.
+For example, `docker run --rm alpine:3.20 echo hi` does not create a long-lived service: `echo` prints and exits. Conversely, an HTTP server maintains a request-handling loop so the container keeps running.
 
-Docker thường gửi `SIGTERM` cho tiến trình chính khi gọi `docker stop`, sau đó có thể gửi `SIGKILL` nếu hết thời gian chờ. Để nhận tín hiệu trực tiếp, ưu tiên exec-form ENTRYPOINT hoặc startup script dùng `exec`. Nếu ứng dụng có nhiều tiến trình con, có thể cân nhắc `docker run --init ...` để dùng init tối giản hỗ trợ chuyển tín hiệu và thu gom zombie.
+Docker typically sends `SIGTERM` to the main process on `docker stop`, and may follow up with `SIGKILL` after the timeout expires. To receive signals directly, prefer exec-form `ENTRYPOINT` or a startup script using `exec`. If the application spawns multiple child processes, consider `docker run --init ...` to use a minimal init that assists with signal forwarding and zombie reaping.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **`-d`**: detach Docker CLI khỏi terminal; không làm ứng dụng tự chạy nền bên trong container.
-- **`-it`**: kết hợp mở stdin và cấp pseudo-TTY, thích hợp khi dùng shell tương tác.
-- **`--restart`**: thiết lập chính sách restart của Docker cho container; không sửa lệnh thực thi.
-- **`--rm`**: xóa container khi kết thúc; nên bỏ tùy chọn này khi cần giữ container lỗi để điều tra.
+- **`-d`**: detaches the Docker CLI from the terminal; it does not make an application automatically background itself inside the container.
+- **`-it`**: combines opening stdin and allocating a pseudo-TTY, suitable for interactive shells.
+- **`--restart`**: sets Docker's restart policy for the container; does not alter the executed command.
+- **`--rm`**: deletes the container upon exit; omit this option when you need to keep a failed container for investigation.
 
-Không nên khởi động ứng dụng chính bằng `myserver &` rồi để shell thoát; container có thể dừng ngay cả khi bạn muốn server chạy lâu dài.
+Do not start the main application with `myserver &` and let the shell exit; the container can stop even though you wanted the server to stay running long-term.
 
-## 9. Truyền giá trị bằng đối số hay biến môi trường?
+## 9. Passing Values via Arguments or Environment Variables?
 
-Cả **argv** và **environment** đều là đầu vào của tiến trình nhưng có vai trò khác:
+Both **argv** and **environment** are process inputs, but they serve different roles:
 
-| Cách truyền | Ví dụ | Đặc điểm |
+| Passing method | Example | Characteristics |
 |---|---|---|
-| Đối số của ứng dụng | `docker run IMAGE --port 9000` | Thay CMD khi có ENTRYPOINT dạng exec; phụ thuộc CLI mà ứng dụng định nghĩa. |
-| Biến môi trường | `docker run -e APP_ENV=staging IMAGE` | Docker đưa `APP_ENV` vào môi trường tiến trình; ứng dụng phải chủ động đọc biến này. |
-| Working directory | `docker run --workdir /tmp IMAGE pwd` | Docker đặt thư mục làm việc trước khi chạy executable. |
-| User chạy process | `docker run --user 10001:10001 IMAGE ...` | Docker yêu cầu chạy chương trình dưới UID/GID đã chọn, nếu có quyền với tệp cần dùng. |
-| File cấu hình qua mount | `docker run --mount ... IMAGE --config /path` | Dữ liệu file đến từ mount, còn `--config` là đối số ứng dụng. |
+| Application arguments | `docker run IMAGE --port 9000` | Replaces `CMD` when exec-form `ENTRYPOINT` exists; depends on the CLI defined by the application. |
+| Environment variables | `docker run -e APP_ENV=staging IMAGE` | Docker injects `APP_ENV` into the process environment; the application must explicitly read this variable. |
+| Working directory | `docker run --workdir /tmp IMAGE pwd` | Docker sets the working directory before running the executable. |
+| Process user | `docker run --user 10001:10001 IMAGE ...` | Docker runs the program under the chosen UID/GID, provided it has permissions on required files. |
+| Config file via mount | `docker run --mount ... IMAGE --config /path` | File data comes from the mount, while `--config` is an application argument. |
 
-Ví dụ hai cách:
+Example of both approaches:
 
 ```bash
-# Đối số: truyền cổng thẳng cho http.server.
+# Arguments: pass port directly to http.server.
 docker run --rm demo/http-args:1 9000 --bind 0.0.0.0
 
-# Môi trường: Python in giá trị biến APP_ENV.
+# Environment: Python prints the value of APP_ENV.
 docker run --rm --entrypoint python -e APP_ENV=staging \
   demo/http-args:1 -c 'import os; print(os.getenv("APP_ENV"))'
 ```
 
-Trong ví dụ thứ hai, `-e APP_ENV=staging` phải được đặt **trước image**, còn `-c ...` là đối số của executable `python` đã được chọn qua `--entrypoint`. Nếu một ứng dụng không đọc biến `APP_ENV`, việc đặt biến này không tự làm thay đổi hành vi của nó.
+In the second example, `-e APP_ENV=staging` must be placed **before the image**, while `-c ...` is an argument to the `python` executable selected via `--entrypoint`. If an application does not read `APP_ENV`, setting that variable does not automatically change its behavior.
 
-### 9.1. Quoting: shell của host và chương trình trong container
+### 9.1. Quoting: host shell vs. program inside the container
 
-Trước khi Docker CLI nhận lệnh, **shell trên host** đã phân tách các đối số và có thể mở rộng biến môi trường. Sau đó Docker đưa danh sách đối số đã nhận vào cấu hình container. Nếu lệnh trong container gọi `sh -c`, mới có thêm một vòng phân tích cú pháp ở **shell trong container**.
+Before the Docker CLI receives the command, **the host shell** splits arguments and may expand environment variables. Docker then places the received argument list into the container configuration. Only if the command inside the container invokes `sh -c` is there another parsing pass by **the shell inside the container**.
 
-Ví dụ trên Bash:
+Example in Bash:
 
 ```bash
 docker run --rm -e MESSAGE="Xin chao" alpine:3.20 \
   sh -c 'printf "%s\n" "$MESSAGE"'
 ```
 
-Trong ví dụ này dấu nháy đơn bao quanh chương trình shell giúp `$MESSAGE` **không bị Bash của host mở rộng trước**; shell trong container mới đọc biến do Docker truyền vào.
+In this example, single quotes around the shell program prevent `$MESSAGE` from being **expanded prematurely by the host Bash**; the shell inside the container reads the variable passed in by Docker.
 
-Không có shell ở container khi dùng exec form thông thường, nên `"$MESSAGE"` trong argv sẽ không tự được biến thành giá trị của biến. Quoting trên Windows PowerShell và `cmd.exe` có những khác biệt về cách chuyển dấu nháy cho native executable; với command phức tạp nên thử trên đúng shell triển khai hoặc đưa logic vào script có thể kiểm thử được.
+There is no shell in the container when using normal exec form, so `"$MESSAGE"` in `argv` will not automatically turn into the variable's value. Quoting in Windows PowerShell and `cmd.exe` has differences in how quotes are passed to native executables; for complex commands, test on the target deployment shell or put logic into a testable script.
 
-Không nên gửi password, access token hoặc private key bằng đối số dòng lệnh vì chúng có thể xuất hiện trong lịch sử shell, hệ thống quan sát tiến trình hoặc Docker metadata. Biến môi trường cũng có nguy cơ bị xem qua `docker inspect`/công cụ khác nếu không được bảo vệ; secrets nên được cung cấp bằng cơ chế phù hợp với nền tảng và quyền truy cập.
+Do not pass passwords, access tokens, or private keys as command-line arguments because they can appear in shell history, process inspection tools, or Docker metadata. Environment variables also carry risk of exposure via `docker inspect` or other tools if unprotected; secrets should be delivered using mechanisms appropriate to the platform and access controls.
 
-## 10. Kiểm tra Docker thực sự chạy lệnh nào
+## 10. Inspecting Which Command Docker Actually Runs
 
-Có ba lớp thông tin cần so sánh khi một container chạy không như ý:
+Compare three layers of information when a container does not behave as expected:
 
-1. **Image mặc định**: `ENTRYPOINT`/`CMD` từ Dockerfile.
-2. **Container đã tạo**: các override, biến môi trường, working directory và runtime options.
-3. **Tiến trình thực tế**: executable đang chạy, PID, đối số và log.
+1. **Image defaults**: `ENTRYPOINT`/`CMD` from the Dockerfile.
+2. **Created container**: overrides, environment variables, working directory, and runtime options.
+3. **Actual process**: running executable, PID, arguments, and logs.
 
-### 10.1. Xem metadata của image
+### 10.1. Inspecting image metadata
 
 ```bash
 docker image inspect demo/http-args:1 \
   --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ```
 
-### 10.2. Xem cấu hình và tiến trình của container
+### 10.2. Inspecting container configuration and processes
 
-Khi `http-default` đang chạy:
+While `http-default` is running:
 
 ```bash
 docker inspect http-default \
@@ -453,11 +453,11 @@ docker top http-default
 docker logs --tail 30 http-default
 ```
 
-`Path` và `Args` giúp thấy executable cùng danh sách đối số được Docker dùng khi khởi động container. `docker top` và `docker logs` cung cấp thêm bằng chứng về tiến trình và hành vi của ứng dụng. Cột `COMMAND` của `docker ps` có thể bị rút gọn nên không nên chỉ nhìn cột đó khi cần kiểm tra chính xác đối số.
+`Path` and `Args` show the executable and argument list Docker used when starting the container. `docker top` and `docker logs` provide additional evidence of the process and application behavior. The `COMMAND` column in `docker ps` may be truncated, so do not rely solely on that column when you need to inspect exact arguments.
 
-Nếu container đã thoát, chạy `docker ps -a` và `docker inspect` để xem exit code và lỗi. Container chạy với `--rm` có thể đã bị xóa, vì thế khi tái hiện lỗi hãy cân nhắc **không dùng `--rm`** để giữ lại dữ liệu chẩn đoán.
+If the container has exited, run `docker ps -a` and `docker inspect` to see the exit code and error. Containers run with `--rm` may already be deleted, so when reproducing failures consider **omitting `--rm`** to preserve diagnostic data.
 
-### 10.3. Kiểm tra exit code
+### 10.3. Checking exit codes
 
 ```bash
 docker run --name one-shot alpine:3.20 sh -c 'exit 7'
@@ -465,11 +465,11 @@ docker inspect --format '{{.State.ExitCode}}' one-shot
 docker rm one-shot
 ```
 
-Kết quả inspect dự kiến là `7`, bởi tiến trình chính trả exit code 7. Ngoài các mã của ứng dụng, Docker CLI thường dùng `125` cho lỗi Docker/daemon, `126` khi lệnh được chỉ định không thể gọi, và `127` khi không tìm thấy executable. Phân tích log và thông điệp lỗi vẫn cần thiết để kết luận nguyên nhân.
+The expected inspect output is `7`, because the main process returned exit code 7. Aside from application exit codes, Docker CLI commonly uses `125` for Docker/daemon errors, `126` when the specified command cannot be invoked, and `127` when the executable cannot be found. Analyzing logs and error messages remains necessary to conclude the root cause.
 
-## 11. Liên hệ với Docker Compose và quy trình triển khai
+## 11. Relationship to Docker Compose and Deployment Workflows
 
-Khi dùng Compose, hai trường `command` và `entrypoint` cũng tương ứng với việc ghi đè `CMD` và `ENTRYPOINT` của image. Với image `demo/http-args:1` đã tạo:
+When using Compose, the `command` and `entrypoint` fields also correspond to overriding the image's `CMD` and `ENTRYPOINT`. With the `demo/http-args:1` image already built:
 
 ```yaml
 services:
@@ -480,50 +480,50 @@ services:
       - "127.0.0.1:8081:9000"
 ```
 
-Compose giữ exec-form ENTRYPOINT từ image và dùng danh sách `command` làm đối số thay CMD, nên ứng dụng chạy ở cổng 9000 trong container. Trường `entrypoint` của Compose có thể thay executable mặc định; nếu đặt entrypoint khác, cần kiểm tra cả `command` tương ứng. Trong Compose, giá trị chuỗi của `command` không được tự hiểu giống shell-form `CMD` của Dockerfile, vì vậy khi cần shell hãy viết rõ `/bin/sh -c`.
+Compose preserves the image's exec-form `ENTRYPOINT` and uses the `command` list as arguments replacing `CMD`, so the application runs on port 9000 inside the container. Compose's `entrypoint` field can replace the default executable; if setting a different entrypoint, review the corresponding `command` as well. In Compose, a string value for `command` is not automatically interpreted identically to a Dockerfile shell-form `CMD`, so when a shell is needed write `/bin/sh -c` explicitly.
 
-Trong CI/CD, image nên được build/test một lần rồi triển khai nhất quán theo digest hoặc phiên bản đã phê duyệt. Các môi trường dev/staging/production có thể dùng **cùng nội dung image** nhưng chọn đối số runtime khác nhau, chẳng hạn cấu hình cổng hoặc chế độ chạy. Cần ghi rõ `ENTRYPOINT`, `CMD` và cách override trong tài liệu vận hành để người khác có thể tái hiện hành vi.
+In CI/CD, an image should be built and tested once, then deployed consistently by digest or approved version. Dev/staging/production environments can use **the same image contents** while choosing different runtime arguments, such as port configuration or run mode. Document `ENTRYPOINT`, `CMD`, and override mechanisms in operational documentation so others can reproduce behavior.
 
-Khi thay `CMD` trong Dockerfile, cần build lại image mới và tạo container mới để nhận cấu hình. Đổi trực tiếp lệnh mặc định khi chạy bằng `docker run IMAGE ...` thì không cần build lại; nhưng **container đã được tạo trước đó không tự nhận các đối số mới**.
+When changing `CMD` in a Dockerfile, you must rebuild a new image and create a new container to pick up the configuration. Changing the default command directly at runtime with `docker run IMAGE ...` does not require rebuilding; however, **previously created containers do not automatically receive new arguments**.
 
-## 12. Những lỗi phổ biến và cách xử lý
+## 12. Common Pitfalls and Troubleshooting
 
-| Hiện tượng | Lỗi thường gặp | Cách xác định và khắc phục |
+| Symptom | Common mistake | How to diagnose and fix |
 |---|---|---|
-| Docker báo `executable file not found` | Đặt Docker option sau image; executable sai tên hoặc image không có chương trình đó. | Kiểm tra vị trí `IMAGE`, tên binary trong image và `ENTRYPOINT` bằng `docker image inspect`. |
-| Docker báo `unknown flag` từ ứng dụng | Đưa một Docker option như `-p` sau image nên nó trở thành đối số của ứng dụng. | Chuyển Docker options lên trước `IMAGE`; xem lệnh khởi động thực tế. |
-| Thêm `9000` nhưng ứng dụng vẫn không bind như dự kiến | `9000` đã thay toàn bộ `CMD`, làm mất các đối số mặc định khác. | Truyền **đủ danh sách** tham số cần thiết, ví dụ `9000 --bind 0.0.0.0`. |
-| `docker run IMAGE --help` lại in help của ứng dụng | Image có `ENTRYPOINT` nên `--help` là đối số của executable mặc định. | Đây có thể là hành vi đúng; dùng `--entrypoint` nếu muốn chạy công cụ khác. |
-| `--entrypoint "sh -c"` báo không tìm thấy lệnh | Docker xem toàn bộ chuỗi là tên executable, không tự tách như shell. | Viết `--entrypoint sh IMAGE -c '...'` hoặc dùng script rõ ràng. |
-| CMD có `$PORT` nhưng in nguyên ký tự | Exec form không tự thực hiện shell expansion. | Cho ứng dụng đọc biến môi trường hoặc gọi shell tường minh. |
-| Container thoát ngay | Lệnh chính chạy xong, lỗi đối số, thiếu tệp hoặc quyền thực thi. | `docker ps -a`, `docker logs`, `docker inspect` và exit code; chạy foreground để quan sát. |
-| Container không dừng gọn | Shell-form ENTRYPOINT giữ PID 1 và không chuyển tiếp tín hiệu cho ứng dụng. | Dùng exec form, `exec` trong entrypoint script, xử lý `SIGTERM`; cân nhắc `--init`. |
-| HTTP server chạy nhưng không truy cập được | Cổng bên trong và port mapping không khớp, app bind loopback trong container, hoặc Docker options đặt sai. | Đối chiếu đối số `--port` của app với cổng container trong `-p HOST:CONTAINER` và log. |
-| Override ENTRYPOINT mà startup lỗi | Executable mới không có trong image; CMD mặc định không còn phù hợp. | Xác minh đường dẫn chương trình, truyền đối số mới rõ ràng và kiểm tra image contents. |
-| Cấu hình sửa rồi nhưng container cũ vẫn giữ hành vi trước | Container đã tạo vẫn có lệnh và đối số cũ. | Xem `docker inspect`; tạo container mới từ image/cấu hình muốn dùng. |
+| Docker reports `executable file not found` | Docker option placed after image; wrong executable name or image lacks that program. | Check `IMAGE` position, binary name inside image, and `ENTRYPOINT` with `docker image inspect`. |
+| Docker reports `unknown flag` from the application | Passing a Docker option like `-p` after image so it becomes an application argument. | Move Docker options before `IMAGE`; inspect actual startup command. |
+| Passing `9000` causes app not to bind as expected | `9000` replaced the entire `CMD`, dropping other default arguments. | Pass the **full list** of needed parameters, e.g., `9000 --bind 0.0.0.0`. |
+| `docker run IMAGE --help` prints application help | Image has `ENTRYPOINT`, so `--help` is passed as an argument to the default executable. | This may be intended; use `--entrypoint` to run another tool. |
+| `--entrypoint "sh -c"` reports command not found | Docker treats the whole string as the executable name, without splitting via shell. | Write `--entrypoint sh IMAGE -c '...'` or use an explicit script. |
+| `CMD` has `$PORT` but prints literal characters | Exec form does not perform shell expansion automatically. | Have the application read environment variables or invoke a shell explicitly. |
+| Container exits immediately | Main command finished, invalid arguments, missing file, or missing execute permission. | Check `docker ps -a`, `docker logs`, `docker inspect`, and exit code; run in foreground to observe. |
+| Container does not stop cleanly | Shell-form `ENTRYPOINT` holds PID 1 and does not forward signals to the app. | Use exec form, `exec` in entrypoint script, handle `SIGTERM`; consider `--init`. |
+| HTTP server runs but is unreachable | Internal port and port mapping mismatch, app binds loopback inside container, or misplaced Docker options. | Match app `--port` argument with container port in `-p HOST:CONTAINER` and check logs. |
+| Overriding `ENTRYPOINT` fails at startup | New executable missing in image; default `CMD` no longer fits. | Verify program path, pass new arguments explicitly, and inspect image contents. |
+| Config changed but old container keeps prior behavior | Already-created container retains old command and arguments. | Check `docker inspect`; create a new container from the desired image/configuration. |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Với Dockerfile có `ENTRYPOINT ["echo"]` và `CMD ["hello"]`, kết quả của `docker run IMAGE world` là gì? Vì sao?
-2. Với Dockerfile chỉ có `CMD ["echo","hello"]`, `docker run IMAGE echo bye` thay phần nào?
-3. Với `ENTRYPOINT ["python","-m","http.server"]`, tại sao `docker run IMAGE 9000` có thể làm mất `--bind 0.0.0.0` đã khai báo trong CMD?
-4. Muốn chạy `python --version` thay vì HTTP server trên image ví dụ, cần dùng `--entrypoint` thế nào?
-5. Sự khác biệt giữa `-p 8080:8000` và đối số ứng dụng `8000` là gì? Hai giá trị được Docker hay Python xử lý?
-6. Tại sao `CMD ["echo","$PORT"]` không tự in giá trị biến môi trường `PORT`?
-7. Khi dùng một shell script làm ENTRYPOINT, câu lệnh `exec "$@"` giúp ích gì cho tín hiệu và PID 1?
-8. Tại sao `docker exec` không thể thay lệnh khởi động chính của container đang chạy?
-9. Muốn ghi lại chính xác lệnh thực thi và đối số từ một container đang lỗi, nên kiểm tra những trường nào của `docker inspect`?
+1. Given a Dockerfile with `ENTRYPOINT ["echo"]` and `CMD ["hello"]`, what is the output of `docker run IMAGE world`? Why?
+2. Given a Dockerfile with only `CMD ["echo","hello"]`, what does `docker run IMAGE echo bye` replace?
+3. Given `ENTRYPOINT ["python","-m","http.server"]`, why can `docker run IMAGE 9000` drop `--bind 0.0.0.0` declared in `CMD`?
+4. To run `python --version` instead of the HTTP server on the example image, how should `--entrypoint` be used?
+5. What is the difference between `-p 8080:8000` and application argument `8000`? Are these handled by Docker or by Python?
+6. Why does `CMD ["echo","$PORT"]` not automatically print the `PORT` environment variable's value?
+7. When using a shell script as `ENTRYPOINT`, how does `exec "$@"` help with signals and PID 1?
+8. Why cannot `docker exec` replace the main startup command of a running container?
+9. To record the exact executable and arguments of a failing container, which `docker inspect` fields should you check?
 
-### Đáp án định hướng
+### Reference Answers
 
-- Câu 1: chạy `echo world` vì `world` thay `CMD` rồi nối vào exec-form `ENTRYPOINT`.
-- Câu 2: chạy `echo bye`; phần sau image thay toàn bộ CMD mặc định.
-- Câu 3: Docker thay **cả danh sách CMD**, nên cần cung cấp đủ những đối số phải giữ.
-- Câu 4: `docker run --rm --entrypoint python IMAGE --version`.
-- Câu 5: `-p` là cấu hình publish port của Docker; `8000` là đối số để ứng dụng chọn cổng lắng nghe trong container.
-- Câu 6: exec form không khởi tạo shell để mở rộng biến.
-- Câu 7: `exec` thay thế shell bằng executable, giúp chương trình chính nhận tín hiệu trực tiếp; `"$@"` giữ ranh giới của từng đối số.
-- Câu 8: `docker exec` khởi động tiến trình bổ sung; không sửa cấu hình đã dùng khi container được tạo.
-- Câu 9: so sánh `Config.Entrypoint`, `Config.Cmd`, `Path`, `Args` và log/exit code thực tế.
+- Q1: runs `echo world` because `world` replaces `CMD` and is appended to exec-form `ENTRYPOINT`.
+- Q2: runs `echo bye`; what follows the image replaces the entire default `CMD`.
+- Q3: Docker replaces **the entire `CMD` list**, so you must supply all arguments you need to keep.
+- Q4: `docker run --rm --entrypoint python IMAGE --version`.
+- Q5: `-p` is Docker's port-publishing configuration; `8000` is the argument telling the application which port to listen on inside the container.
+- Q6: exec form does not invoke a shell to expand variables.
+- Q7: `exec` replaces the shell with the executable, allowing the main program to receive signals directly; `"$@"` preserves each argument boundary.
+- Q8: `docker exec` starts an additional process; it does not alter the configuration used when the container was created.
+- Q9: compare `Config.Entrypoint`, `Config.Cmd`, `Path`, `Args`, and actual logs/exit code.
 
-Nắm rõ cú pháp `docker run` cùng cách ghép `ENTRYPOINT` và `CMD` giúp truyền đúng lệnh, đối số và cấu hình runtime, qua đó triển khai cùng một image cho nhiều môi trường mà vẫn dự đoán được tiến trình khởi động và cách xử lý sự cố.
+Understanding `docker run` syntax alongside how `ENTRYPOINT` and `CMD` combine allows you to pass the right commands, arguments, and runtime configuration, deploying the same image across multiple environments with predictable startup processes and troubleshooting workflows.

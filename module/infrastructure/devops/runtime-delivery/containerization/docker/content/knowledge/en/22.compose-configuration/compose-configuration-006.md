@@ -1,49 +1,49 @@
-# Profiles để chọn nhóm dịch vụ tùy theo mục đích chạy
+# Profiles for Selecting Service Groups by Run Purpose
 
-Một dự án Docker Compose thường có nhiều thành phần: API và database là dịch vụ cốt lõi; shell chẩn đoán chỉ cần khi phát triển; công cụ kiểm thử chỉ chạy trong CI; bảng điều khiển quan sát chỉ cần ở một vài môi trường. Nếu cứ `docker compose up` tất cả, máy phát triển tốn thêm tài nguyên, cổng bị chiếm, và những công cụ không cần thiết cũng trở thành điểm cần bảo vệ. Nếu tạo quá nhiều Compose file riêng lẻ, cấu hình lại dễ trùng lặp và khó duy trì.
+A Docker Compose project often has multiple components: the API and database are core services; a diagnostic shell is only needed during development; a test runner executes only in CI; an observability dashboard is only needed in certain environments. If you `docker compose up` everything indiscriminately, developer machines waste resources, ports get occupied, and unnecessary tools become additional attack surfaces to defend. Creating too many standalone Compose files, on the other hand, causes configuration duplication and maintenance overhead.
 
-**Compose profiles** cho phép gắn nhãn cho những service *tùy chọn* rồi **chọn nhóm service sẽ tham gia application model** tại mỗi lần gọi CLI. Ví dụ, `docker compose up -d` chỉ chạy ứng dụng lõi; `docker compose --profile dev up -d` bổ sung môi trường phát triển; `docker compose --profile debug up -d` thêm công cụ chẩn đoán mà không cần sửa file Compose.
+**Compose profiles** let you tag *optional* services and **select which service groups join the application model** on each CLI invocation. For example, `docker compose up -d` starts only the core application; `docker compose --profile dev up -d` adds the development environment; `docker compose --profile debug up -d` adds diagnostic tools without editing the Compose file.
 
-Bài thuộc chương **Cấu hình Compose** trong mô-đun Docker về Engine, image, container, mạng, volume, Dockerfile, BuildKit và vận hành. Bạn sẽ thực hành chọn service bằng `profiles`, `--profile`, `COMPOSE_PROFILES`, quan sát tác động của explicit service targets và `depends_on`, xác minh model bằng `docker compose config`, đồng thời thiết kế workflow dev/test/debug/ops/CI an toàn, không hiểu nhầm profiles là cơ chế phân quyền hay cô lập môi trường.
+This lesson belongs to the **Compose Configuration** chapter in the Docker module on Engine, images, containers, networking, volumes, Dockerfiles, BuildKit, and operations. You will practice selecting services via `profiles`, `--profile`, and `COMPOSE_PROFILES`, observe the effects of explicit service targets and `depends_on`, verify models with `docker compose config`, and design safe dev/test/debug/ops/CI workflows without mistaking profiles for access control or environment isolation.
 
-**Phạm vi:** Docker Compose v2 hiện hành với Linux containers. Tài liệu giải thích hành vi ở cấp Compose CLI và Docker Engine; Docker Desktop có lớp backend VM nhưng quy tắc lựa chọn service về cơ bản do Compose CLI xử lý. Lab dùng các image mẫu Python/Alpine, một project riêng và cổng loopback của host. Trước khi chạy, xác nhận đúng Docker context, project name và quyền với daemon.
+**Scope:** Current Docker Compose v2 with Linux containers. This document explains behavior at the Compose CLI and Docker Engine levels; Docker Desktop includes a backend VM layer, yet service selection rules are fundamentally handled by the Compose CLI. The lab uses sample Python/Alpine images, a dedicated project, and host loopback ports. Before running, confirm the right Docker context, project name, and daemon permissions.
 
-## 1. Vấn đề: không phải service nào cũng cần khởi chạy mọi lúc
+## 1. The Problem: Not Every Service Needs to Run All the Time
 
-Giả sử ứng dụng có các vai trò:
+Suppose an application has the following roles:
 
-| Service | Mục đích | Mức độ bắt buộc |
+| Service | Purpose | Requirement level |
 | --- | --- | --- |
-| `web` | API/website chính | Luôn cần |
-| `db` | Database của ứng dụng | Luôn cần nếu ứng dụng phụ thuộc |
-| `devshell` | Shell chứa công cụ tương tác để lập trình | Chỉ khi phát triển |
-| `debugshell` | Probe HTTP/DNS, kiểm tra kết nối | Chỉ khi debug |
-| `inspector` | Công cụ xem trạng thái và chạy lệnh vận hành | Khi debug **hoặc** vận hành |
-| `smoke` | Kiểm thử HTTP end-to-end | Trong lượt kiểm thử/CI |
+| `web` | Main API/website | Always needed |
+| `db` | Application database | Always needed if app depends on it |
+| `devshell` | Interactive tool shell for coding | Only during development |
+| `debugshell` | HTTP/DNS probe, connectivity checks | Only when debugging |
+| `inspector` | Tool for viewing state and running ops commands | When debugging **or** operating |
+| `smoke` | End-to-end HTTP test | During testing/CI runs |
 
-Mô hình thông thường là giữ dịch vụ cốt lõi **không có `profiles`** và gắn profile cho dịch vụ phụ. Nếu đặt nhầm `web` vào profile `dev`, lệnh `docker compose up` mặc định có thể **không chạy web**, gây nhầm tưởng ứng dụng bị lỗi.
+The standard pattern is to keep core services **without `profiles`** and attach profiles to auxiliary services. Accidentally putting `web` into the `dev` profile causes a default `docker compose up` to **skip running `web`**, misleading people into thinking the application failed.
 
 ```mermaid
 flowchart TB
     C["Compose project"]
-    C --> WEB["web<br/>không có profile: core"]
+    C --> WEB["web<br/>no profile: core"]
     C --> DEV["devshell<br/>profiles: dev"]
     C --> DEBUG["debugshell<br/>profiles: debug"]
     C --> INSPECT["inspector<br/>profiles: debug, ops"]
     C --> TEST["smoke<br/>profiles: test"]
-    DEF["Không bật profile"] --> WEB
-    D["Bật dev"] --> DEV
-    G["Bật debug"] --> DEBUG
+    DEF["No profile enabled"] --> WEB
+    D["Enable dev"] --> DEV
+    G["Enable debug"] --> DEBUG
     G --> INSPECT
-    O["Bật ops"] --> INSPECT
-    T["Bật test"] --> TEST
+    O["Enable ops"] --> INSPECT
+    T["Enable test"] --> TEST
 ```
 
-Sơ đồ thể hiện **tính đủ điều kiện của service để chạy** trong model, không cam kết tất cả service tương ứng đã có container chạy tại mọi thời điểm. Lệnh cụ thể (`up`, `run`, `stop`, `config`) và trạng thái trước đó vẫn quyết định hành động cuối cùng.
+The diagram shows **service eligibility to run** in the model, not a guarantee that all corresponding containers are running at all times. The specific command (`up`, `run`, `stop`, `config`) and prior state still determine the final outcome.
 
-## 2. Cú pháp `profiles` và quy tắc chọn service
+## 2. `profiles` Syntax and Service Selection Rules
 
-Trường `profiles` thuộc từng service và có giá trị là **mảng tên profile**:
+The `profiles` field belongs to each service and takes an **array of profile names**:
 
 ```yaml
 services:
@@ -61,94 +61,94 @@ services:
     profiles: ["debug", "ops"]
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. **Không khai báo `profiles`:** service mặc định được đưa vào model khi không có profile nào được bật. Đây là lựa chọn đúng cho core services.
-2. **Có một profile:** service được chọn khi profile đó hoạt động, hoặc khi CLI **target trực tiếp** service trong những lệnh có hỗ trợ cơ chế này.
-3. **Có nhiều profiles:** quan hệ **OR**, không phải AND. `inspector` được chọn nếu bật **debug hoặc ops**; không cần đồng thời cả hai.
-4. **Nhiều profile hoạt động cùng lúc:** Compose chọn hợp các service phù hợp với bất kỳ profile đang bật, cộng các core services không có profile.
-5. **Profile không tạo project/network namespace mới.** Các service được chọn vẫn thuộc **cùng Compose project** khi bạn giữ nguyên project name.
-6. **Profiles không làm thay đổi thuộc tính của service.** Cùng một service không tự đổi image, environment, port hoặc memory limit chỉ vì profile khác được bật; chúng chỉ tác động chủ yếu tới việc **service có tham gia model hay không**.
+1. **No `profiles` declared:** the service is included in the model by default even when no profile is active. This is the right choice for core services.
+2. **One profile:** the service is selected when that profile is active, or when the CLI **targets the service directly** in commands supporting that mechanism.
+3. **Multiple profiles:** **OR** relationship, not AND. `inspector` is selected if **debug or ops** is enabled; both do not need to be active simultaneously.
+4. **Multiple active profiles at once:** Compose takes the union of services matching any active profile, plus core services without profiles.
+5. **Profiles do not create new project/network namespaces.** Selected services still belong to the **same Compose project** when you keep the same project name.
+6. **Profiles do not modify service attributes.** The same service does not change its image, environment, ports, or memory limit simply because another profile is active; they primarily control **whether the service participates in the model**.
 
-Tên profile nên ngắn, ổn định, có nghĩa theo mục đích như `dev`, `test`, `debug`, `ops`, `tools`. Theo Compose specification, tên phải khớp định dạng cho phép gồm chữ, số và một số ký tự `_`, `.`, `-` (với ký tự đầu phù hợp); không viết tên có khoảng trắng hoặc ký tự tùy ý. **Tên profile phân biệt chữ hoa/chữ thường**, nên đội ngũ nên chuẩn hóa chữ thường.
+Profile names should be short, stable, and meaningful by purpose, such as `dev`, `test`, `debug`, `ops`, `tools`. Per the Compose Specification, names must match the allowed format of letters, digits, and certain `_`, `.`, `-` characters (with a suitable leading character); do not write names with spaces or arbitrary symbols. **Profile names are case-sensitive**, so teams should standardize on lowercase.
 
-### Bảng xác định service đủ điều kiện
+### Service Eligibility Table
 
-| Profiles đang bật | `web` (không profile) | `devshell` (dev) | `debugshell` (debug) | `inspector` (debug/ops) | `smoke` (test) |
+| Active profiles | `web` (no profile) | `devshell` (dev) | `debugshell` (debug) | `inspector` (debug/ops) | `smoke` (test) |
 | --- | --- | --- | --- | --- | --- |
-| Không có | Có | Không | Không | Không | Không |
-| `dev` | Có | Có | Không | Không | Không |
-| `debug` | Có | Không | Có | Có | Không |
-| `ops` | Có | Không | Không | Có | Không |
-| `test` | Có | Không | Không | Không | Có |
-| `dev` và `debug` | Có | Có | Có | Có | Không |
-| Tất cả | Có | Có | Có | Có | Có |
+| None | Yes | No | No | No | No |
+| `dev` | Yes | Yes | No | No | No |
+| `debug` | Yes | No | Yes | Yes | No |
+| `ops` | Yes | No | No | Yes | No |
+| `test` | Yes | No | No | No | Yes |
+| `dev` and `debug` | Yes | Yes | Yes | Yes | No |
+| All | Yes | Yes | Yes | Yes | Yes |
 
-**Bảng là tập service được chọn khi đánh giá model cho `up` không có service target cụ thể**, không phải bằng chứng container đang chạy. Khi có container tạo từ lượt chạy trước, cần xem lại thực tế Docker Engine và tránh kết luận “không được chọn hôm nay = đã bị dừng tự động”.
+**This table shows the service set selected when evaluating the model for `up` without a specific service target**, not proof of running containers. When containers remain from a previous run, inspect the actual Docker Engine rather than assuming "not selected today = automatically stopped."
 
-## 3. Ba cách kích hoạt profile
+## 3. Three Ways to Activate Profiles
 
-### 3.1. Flag `--profile` của Docker Compose CLI
+### 3.1. The `--profile` Flag on Docker Compose CLI
 
 ```bash
-# Lấy core service + các service thuộc dev:
+# Include core services + services in dev:
 docker compose --profile dev up -d
 
-# Lấy core service + debug + ops:
+# Include core services + debug + ops:
 docker compose --profile debug --profile ops up -d
 ```
 
-`--profile` là **global option**, đặt sau `compose` và trước subcommand `up`. Có thể lặp flag nhiều lần khi cần kết hợp các nhóm. Với việc kiểm tra model, thay `up -d` bằng `config --services` để chưa tạo container.
+`--profile` is a **global option**, placed after `compose` and before the `up` subcommand. The flag can be repeated multiple times to combine groups. When inspecting models, replace `up -d` with `config --services` to avoid creating containers yet.
 
-### 3.2. Biến môi trường `COMPOSE_PROFILES`
+### 3.2. The `COMPOSE_PROFILES` Environment Variable
 
-Trên Bash/POSIX shell:
+In Bash/POSIX shells:
 
 ```bash
-# Chỉ áp cho lệnh này, không giữ profile trong shell sau lệnh.
+# Applies only to this command; does not persist profile in shell afterward.
 COMPOSE_PROFILES=dev docker compose config --services
 
-# Bật hai nhóm, phân tách bằng dấu phẩy.
+# Enable two groups, comma-separated.
 COMPOSE_PROFILES=dev,debug docker compose config --services
 ```
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 $env:COMPOSE_PROFILES = "dev,debug"
 docker compose config --services
 
-# Gỡ thiết lập chỉ trong phiên PowerShell hiện tại:
+# Unset only in the current PowerShell session:
 Remove-Item Env:COMPOSE_PROFILES
 ```
 
-Biến này chỉ là cách cung cấp **danh sách profile đang hoạt động cho Compose CLI**. Nó không đồng nghĩa service nhận được environment variable tên `COMPOSE_PROFILES`: chỉ những biến được cấu hình vào service hoặc kế thừa theo quy tắc Compose mới vào container.
+This variable only supplies the **active profile list to the Compose CLI**. It does not mean services receive an environment variable named `COMPOSE_PROFILES`: only variables configured on services or inherited per Compose rules enter containers.
 
-### 3.3. Bật tất cả profiles
+### 3.3. Enabling All Profiles
 
 ```bash
-# Chỉ kiểm tra model; chưa chạy tất cả service:
+# Inspect model only; do not start all services yet:
 docker compose --profile "*" config --services
 ```
 
-`"*"` là wildcard dùng cho việc kích hoạt tất cả profiles; **đặt trong dấu nháy** để shell không tự mở rộng thành danh sách file. Với ứng dụng lớn, **không chạy `--profile "*" up` bừa trên daemon dùng chung**: các công cụ debug, test hoặc job một lần có thể cùng hoạt động và tiêu tốn tài nguyên/đụng cổng.
+`"*"` is a wildcard to activate all profiles; **enclose it in quotes** so the shell does not expand it into a file list. In large applications, **never run `--profile "*" up` carelessly on a shared daemon**: debug tools, tests, or one-off jobs could all start together, consuming resources or colliding on ports.
 
-### Global option và thứ tự ưu tiên
+### Global Option and Precedence
 
-`--profile` truyền trên CLI thường được ưu tiên so với nguồn cấu hình profile mặc định qua biến môi trường. Để tránh trường hợp terminal còn đặt `COMPOSE_PROFILES` từ công việc trước, **kiểm tra trạng thái env** khi chạy lab hoặc CI. Ví dụ trên Bash:
+`--profile` passed on the CLI usually takes precedence over default profile settings via environment variables. To avoid terminals carrying `COMPOSE_PROFILES` from prior work, **check env state** when running labs or CI. For example, in Bash:
 
 ```bash
 printenv COMPOSE_PROFILES
 
-# Nếu muốn quay về hành vi không có profile mặc định:
+# To return to having no default profile:
 unset COMPOSE_PROFILES
 ```
 
-`printenv` có thể trả exit code khác 0 khi biến không tồn tại; đó là điều bình thường. Không tự thêm `COMPOSE_PROFILES=debug` vào profile shell toàn máy nếu nó khiến mọi project Compose vô tình kích hoạt dịch vụ debug.
+`printenv` returns a non-zero exit code when the variable does not exist; that is normal. Do not add `COMPOSE_PROFILES=debug` to a system-wide shell profile if it would cause every Compose project to accidentally launch debug services.
 
-## 4. Kiểm tra model bằng `docker compose config` trước khi chạy
+## 4. Inspecting the Model With `docker compose config` Before Running
 
-Compose CLI có thể **parse, merge, interpolate và lọc model** trước khi tạo tài nguyên Docker Engine. Đây là bước đầu của mỗi bài thực hành profile:
+The Compose CLI can **parse, merge, interpolate, and filter the model** before creating Docker Engine resources. This is the first step of every profile exercise:
 
 ```bash
 docker compose version
@@ -160,39 +160,39 @@ docker compose --profile test config --services
 docker compose --profile "*" config --services
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| `config --profiles` | Liệt kê **các profile được khai báo** trong model |
-| `config --services` | Liệt kê **service đang được chọn** theo profile/target trong model hiện hành |
-| `--profile dev config --services` | Xem model khi **dev** được bật |
-| `--profile "*" config --services` | Xem toàn bộ nhóm service được chọn |
-| `config -q` | Kiểm tra tính hợp lệ mà không in toàn bộ YAML |
-| `config --format json` | Xuất model dạng JSON cho công cụ kiểm tra, nếu cần |
+| `config --profiles` | Lists **profiles declared** in the model |
+| `config --services` | Lists **currently selected services** per active profiles/targets |
+| `--profile dev config --services` | Views model when **dev** is active |
+| `--profile "*" config --services` | Views all selected service groups |
+| `config -q` | Validates without printing full YAML |
+| `config --format json` | Outputs model in JSON for verification tools, if needed |
 
-**Không nhầm `config --profiles` với danh sách profile đang chạy**: một project có thể khai báo `dev,debug,ops,test` trong YAML nhưng ở thời điểm đó không có container nào của nhóm debug hoạt động. `docker compose config` cũng **không tự start container**, không kiểm tra host port còn trống và không xác minh ứng dụng đã healthy.
+**Do not confuse `config --profiles` with a list of currently running profiles:** a project may declare `dev,debug,ops,test` in YAML while zero debug containers are actually running. `docker compose config` also **does not start containers**, check host port availability, or verify application health.
 
-### Khi nhiều Compose file được gộp
+### When Multiple Compose Files Are Merged
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile dev config
 ```
 
-Compose merge các file theo quy tắc cấu hình trước khi áp profile. Với một service khai báo `profiles` ở file khác, phải đọc **model cuối** thay vì suy từ nội dung một file đơn lẻ. Việc dùng `--profile` không đồng nghĩa load thêm `compose.dev.yaml`; hai khả năng hoàn toàn khác nhau:
+Compose merges files according to configuration rules before applying profiles. When a service declares `profiles` in another file, read the **final model** rather than inferring from a single file. Passing `--profile` does not automatically load `compose.dev.yaml`; the two capabilities are completely distinct:
 
-- `-f` chọn và **gộp cấu hình file**.
-- `--profile` chọn **những service trong model sau khi gộp** đủ điều kiện chạy.
+- `-f` selects and **merges configuration files**.
+- `--profile` selects **which services in the merged model** are eligible to run.
 
-### Metadata và bí mật trong `config`
+### Metadata and Secrets in `config`
 
-`docker compose config` có thể hiển thị environment đã được interpolate, đường dẫn host và thông tin nhạy cảm nếu cấu hình sai. Với dự án thật, ưu tiên `config -q` hoặc `config --services` trong log CI và tránh chia sẻ nguyên `config` chứa token/secret.
+`docker compose config` can display interpolated environment values, host paths, and sensitive information if misconfigured. For real projects, prefer `config -q` or `config --services` in CI logs and avoid sharing raw `config` output containing tokens/secrets.
 
-## 5. Thiết kế lab: core web cùng các nhóm dev/debug/ops/test
+## 5. Lab Design: Core `web` With `dev`/`debug`/`ops`/`test` Groups
 
-Lab dùng **một file `compose.yaml`** để kiểm tra đúng khả năng profiles; không cần viết Dockerfile hay source file khác. Tạo thư mục thử nghiệm `ps006-profiles-lab`, đặt nội dung sau vào `compose.yaml`.
+The lab uses **one `compose.yaml` file** to demonstrate profiles cleanly without writing a Dockerfile or extra source files. Create a test directory `ps006-profiles-lab` and put the following into `compose.yaml`.
 
-**Điều kiện:** Docker Engine chạy Linux containers, Compose v2, quyền tải `python:3.13-alpine` và `alpine:3.23`, port `127.0.0.1:18086` còn rảnh. Kiểm tra không có project có giá trị đang sử dụng tên `ps006-compose-profiles` trước khi gọi `up`/`down`. Shell ví dụ là Bash; trên PowerShell dùng các lệnh Docker tương tự, nhưng cú pháp env phải thay theo shell.
+**Prerequisites:** Docker Engine running Linux containers, Compose v2, permission to pull `python:3.13-alpine` and `alpine:3.23`, and port `127.0.0.1:18086` free. Confirm no valuable project already uses the name `ps006-compose-profiles` before calling `up`/`down`. Shell examples use Bash; on PowerShell run equivalent Docker commands while adapting env syntax to the shell.
 
 ```yaml
 name: ps006-compose-profiles
@@ -258,21 +258,21 @@ services:
         condition: service_healthy
 ```
 
-### Tại sao chọn mô hình này?
+### Why Choose This Model?
 
-- `web` là **service cốt lõi**, không gắn profiles và sẽ được chọn theo mặc định.
-- `devshell` chỉ ở `dev`; `debugshell` chỉ ở `debug`.
-- `inspector` dùng **OR** giữa `debug` và `ops`, minh họa nhiều profiles trên cùng service.
-- `smoke` thuộc `test`, chạy một HTTP probe có exit code phù hợp cho kiểm thử.
-- Tất cả các service tùy chọn đều chỉ phụ thuộc vào **web không có profile**. Nhờ đó bật một profile đơn lẻ **không làm dependency bị loại khỏi model**.
-- Chỉ `web` publish port ra **loopback host**; các tool containers không có port public.
-- `depends_on: condition: service_healthy` giúp các công cụ chờ healthcheck của `web`, nhưng **không thay thế retries** nếu web lỗi sau khi đã start.
+- `web` is the **core service**, has no profiles, and is selected by default.
+- `devshell` is only in `dev`; `debugshell` is only in `debug`.
+- `inspector` uses **OR** between `debug` and `ops`, illustrating multiple profiles on one service.
+- `smoke` belongs to `test`, running an HTTP probe with an exit code suitable for testing.
+- All optional services depend only on **profile-less `web`**. Thus activating a single profile **never drops its dependency from the model**.
+- Only `web` publishes a port to **host loopback**; tool containers expose no public ports.
+- `depends_on: condition: service_healthy` makes tools wait for `web`'s healthcheck, though **it does not replace retries** if `web` fails after starting.
 
-**Đây là lab minh họa profile, không phải thiết kế production.** Các shell `sleep 3600` chỉ giữ container tool sống đủ lâu để thực hành; chúng không tự thu thập metric, không tự kiểm thử và không cấp quyền bảo mật đặc biệt. `smoke` là một kiểm thử HTTP cơ bản, không chứng minh toàn bộ ứng dụng đáp ứng yêu cầu nghiệp vụ.
+**This lab illustrates profiles, not production design.** The `sleep 3600` shells simply keep tool containers alive long enough for practice; they do not collect metrics, run automatic checks, or confer special security permissions. `smoke` is a basic HTTP check and does not prove the full application satisfies business requirements.
 
-## 6. Lab 1 — Chọn model bằng profile mà chưa tạo container
+## 6. Lab 1 — Selecting Models by Profile Without Creating Containers
 
-Từ thư mục chứa `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker context show
@@ -282,9 +282,9 @@ docker compose config --profiles
 docker compose config --services
 ```
 
-Nếu không có `COMPOSE_PROFILES` bên ngoài hoặc option `--profile`, `config --services` dự kiến chỉ liệt kê `web`. `config --profiles` dự kiến liệt kê `debug`, `dev`, `ops`, `test` (thứ tự in có thể khác nhau).
+Without an external `COMPOSE_PROFILES` or `--profile` option, `config --services` is expected to list only `web`. `config --profiles` is expected to list `debug`, `dev`, `ops`, `test` (print order may vary).
 
-Kiểm tra các biến thể:
+Check the variants:
 
 ```bash
 docker compose --profile dev config --services
@@ -295,30 +295,30 @@ docker compose --profile dev --profile debug config --services
 docker compose --profile "*" config --services
 ```
 
-**Kết quả cần giải thích, không phải học thuộc thứ tự:**
+**Understand the results rather than memorizing output order:**
 
-| Lệnh | Tập service mong đợi |
+| Command | Expected service set |
 | --- | --- |
-| Không bật profile | `web` |
+| No profile active | `web` |
 | `--profile dev` | `web`, `devshell` |
 | `--profile debug` | `web`, `debugshell`, `inspector` |
 | `--profile ops` | `web`, `inspector` |
 | `--profile test` | `web`, `smoke` |
 | `--profile dev --profile debug` | `web`, `devshell`, `debugshell`, `inspector` |
-| `--profile "*"` | Cả năm service |
+| `--profile "*"` | All five services |
 
-Trong lúc xem `config`, chưa có container nào phải chạy. Nếu Docker daemon chưa kết nối được nhưng `config` vẫn phân tích YAML được, đó là khác biệt giữa **kiểm tra mô hình CLI** và **thực thi trên Engine**; để thử nghiệm `up` vẫn cần daemon.
+While inspecting `config`, no container needs to run. If the Docker daemon is unreachable yet `config` still parses YAML, that reflects the difference between **CLI model inspection** and **Engine execution**; testing `up` still requires the daemon.
 
-## 7. Lab 2 — `up` mặc định chỉ chạy service cốt lõi
+## 7. Lab 2 — Default `up` Runs Only Core Services
 
-Trước khi thực thi, xem danh sách container hiện có để tránh nhầm:
+Before executing, list existing containers to avoid confusion:
 
 ```bash
 docker compose ps -a
 docker ps -a --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 ```
 
-Khởi chạy:
+Start:
 
 ```bash
 docker compose up -d
@@ -326,65 +326,65 @@ docker compose ps
 curl -i http://127.0.0.1:18086/
 ```
 
-Mong đợi:
+Expected:
 
-- Container `web` được tạo, chạy HTTP server và có healthcheck.
-- URL trả `hello-from-web` khi web sẵn sàng.
-- Không có container `devshell`, `debugshell`, `inspector` hoặc `smoke` được **tạo mới** bởi lệnh `up` mặc định.
-- Network project được Engine tạo để các service có thể phân giải tên nhau về sau.
+- Container `web` is created, runs the HTTP server, and has a healthcheck.
+- The URL returns `hello-from-web` once `web` is ready.
+- No `devshell`, `debugshell`, `inspector`, or `smoke` containers are **newly created** by default `up`.
+- A project network is created by the Engine so services can resolve each other's names later.
 
-Lưu ý `docker compose ps` hiển thị **trạng thái thực tế của các container thuộc project**, không phải danh sách đầy đủ các service có thể được khai báo trong YAML. Để kiểm chứng từng container, so sánh `docker compose config --services` với `docker ps -a --filter label=...`.
+Note that `docker compose ps` shows the **actual state of containers belonging to the project**, not the full list of services declared in YAML. To verify each container, compare `docker compose config --services` with `docker ps -a --filter label=...`.
 
-Kết thúc bước này và giữ môi trường sạch cho lab tiếp theo:
+Finish this step and keep the environment clean for the next lab:
 
 ```bash
 docker compose down
 ```
 
-**Chỉ chạy `down` trong đúng thư mục và project lab.** Đây là thao tác xóa containers/network của project, không nên chạy trên project có dữ liệu đang sử dụng.
+**Run `down` only inside the exact lab directory and project.** This removes project containers/networks and should not be run on projects holding active data.
 
-## 8. Lab 3 — Bật `dev`, gọi API từ shell phát triển
+## 8. Lab 3 — Enable `dev`, Call the API From the Development Shell
 
-Khởi động nhóm phát triển:
+Start the development group:
 
 ```bash
 docker compose --profile dev up -d
 docker compose --profile dev ps
 ```
 
-Khi `web` healthy, `devshell` bắt đầu chạy. Thử giao tiếp trong Docker network:
+Once `web` is healthy, `devshell` starts. Test communication inside the Docker network:
 
 ```bash
 docker compose --profile dev exec devshell \
   wget -qO- http://web:8000/
 ```
 
-Bạn sẽ thấy `hello-from-web`. Không cần publish port của `devshell`, vì request từ `devshell` tới `web` sử dụng **DNS service name** và container port `8000` trong mạng Compose.
+You will see `hello-from-web`. `devshell` does not need any published port, because the request from `devshell` to `web` uses the **service DNS name** and container port `8000` inside the Compose network.
 
-### Kiểm tra `inspector` không tự chạy trong nhóm dev
+### Verify `inspector` Does Not Auto-Start in the `dev` Group
 
 ```bash
 docker ps --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 docker compose --profile dev config --services
 ```
 
-Tập service dev chỉ gồm `web` và `devshell`. Không bật `debug` hay `ops` thì `inspector` chưa được chọn.
+The `dev` service set includes only `web` and `devshell`. Without `debug` or `ops` enabled, `inspector` is not selected.
 
-### Vì sao service có `profiles` vẫn dùng chung network?
+### Why Do Profiled Services Still Share a Network?
 
-Profile không phải một network driver. Khi `devshell` được tạo, Engine gắn nó vào **default network của cùng Compose project** (theo model lab). Nếu muốn cô lập các nhóm dịch vụ theo độ tin cậy, phải khai báo **networks**, policy, firewall, user/secret permissions riêng; không coi profile là firewall.
+A profile is not a network driver. When `devshell` is created, the Engine attaches it to the **same Compose project's default network** (per the lab model). To isolate service groups by trust level, declare separate **networks**, policies, firewalls, and user/secret permissions; never treat profiles as a firewall.
 
-Thu dọn đúng nhóm:
+Clean up the right group:
 
 ```bash
 docker compose --profile dev down
 ```
 
-Với Compose v2, profile đang bật ảnh hưởng những service được chọn cho thao tác vòng đời. Vì vậy hãy dùng **nhất quán cùng project và tập profile** khi dọn lab; không giả định `docker compose down` không có profile luôn nhận ra và dừng mọi service thuộc profile từng chạy trước đó.
+In Compose v2, active profiles affect which services are selected for lifecycle operations. Therefore, be **consistent with project and profile sets** when cleaning up the lab; do not assume `docker compose down` without profiles always catches and stops every profiled service run earlier.
 
-## 9. Lab 4 — Bật debug, ops và profile OR trên một service
+## 9. Lab 4 — Enable `debug`, `ops`, and OR Profiles on a Single Service
 
-### 9.1. Nhóm debug
+### 9.1. The `debug` Group
 
 ```bash
 docker compose --profile debug up -d
@@ -397,20 +397,20 @@ docker compose --profile debug exec inspector \
   wget -qO- http://web:8000/
 ```
 
-Với `debug` hoạt động, dự kiến `web`, `debugshell` và `inspector` được chọn. `devshell` không có mặt do `dev` không bật; `smoke` không có mặt vì `test` không bật.
+With `debug` active, `web`, `debugshell`, and `inspector` are expected to be selected. `devshell` is absent because `dev` is off; `smoke` is absent because `test` is off.
 
-Lý do `inspector` chạy: trường `profiles: ["debug", "ops"]` có ý nghĩa **debug OR ops**. Không cần bật đồng thời cả hai profile.
+Why `inspector` runs: `profiles: ["debug", "ops"]` means **debug OR ops**. Both profiles do not need to be enabled at once.
 
-### 9.2. Kiểm tra từ Docker Engine
+### 9.2. Inspect From Docker Engine
 
 ```bash
 docker ps --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 docker network ls
 ```
 
-Compose đã chọn service nào và Engine có container nào **đang chạy** là hai câu hỏi liên quan nhưng khác nhau. Nếu service báo `Exited`, cần xem `docker compose logs` và lý do process dừng. `config --services` không chứng minh container đã healthy.
+Which services Compose selected and which containers the Engine **actually has running** are two related yet distinct questions. If a service shows `Exited`, inspect `docker compose logs` and why the process stopped. `config --services` does not prove containers are healthy.
 
-Đọc nhãn container cụ thể:
+Read specific container labels:
 
 ```bash
 DEBUG_ID="$(docker compose --profile debug ps -q debugshell)"
@@ -419,9 +419,9 @@ docker inspect --format \
   "$DEBUG_ID"
 ```
 
-Với một instance, kết quả phải là project `ps006-compose-profiles`, service `debugshell`. **`profiles` là thuộc tính của model Compose, không phải một container runtime security boundary**; label service/project giúp xác định object mà Engine quản lý.
+For a single instance, output should be project `ps006-compose-profiles`, service `debugshell`. **`profiles` is a Compose model attribute, not a container runtime security boundary**; service/project labels identify Engine-managed objects.
 
-### 9.3. Dọn debug và chỉ chạy ops
+### 9.3. Clean Up `debug` and Run Only `ops`
 
 ```bash
 docker compose --profile debug down
@@ -432,124 +432,124 @@ docker compose --profile ops exec inspector \
   wget -qO- http://web:8000/
 ```
 
-Với `ops` nhưng không có `debug`, chỉ `web` và `inspector` được chọn. `debugshell` không phải điều kiện tiên quyết của `inspector`; hai service hoàn toàn độc lập trong cấu hình lab.
+With `ops` enabled and `debug` off, only `web` and `inspector` are selected. `debugshell` is not a prerequisite for `inspector`; the two services are completely independent in the lab config.
 
-Sau khi xác minh:
+After verifying:
 
 ```bash
 docker compose --profile ops down
 ```
 
-**Bài học:** gắn hai tên trong `profiles` của **một service** không đòi cả hai cùng hoạt động. Nếu thực sự cần một nhóm chức năng chỉ xuất hiện khi hai điều kiện cùng đúng, Compose profiles đơn thuần không phải biểu thức logic AND; hãy thiết kế lại file/override hoặc lệnh điều phối có điều kiện rõ ràng.
+**Takeaway:** listing two names in a **single service's** `profiles` does not require both to be active together. If you truly need a feature group enabled only when two conditions both hold, Compose profiles alone do not offer a logical AND operator; redesign with separate override files or explicit conditional orchestration commands.
 
-## 10. Chọn đích trực tiếp: không cần bật cả profile
+## 10. Direct Targeting: No Need to Enable the Entire Profile
 
-Đây là điểm quan trọng nhất khi làm việc với công cụ debug/test một lần. Trong Compose v2, **service được chỉ định trực tiếp trong lệnh** có thể được chọn ngay cả khi profile của service đó chưa được bật. Compose sẽ chạy service được target và giải quyết `depends_on` phù hợp, nhưng **không tự khởi động mọi service khác chỉ vì chúng cùng profile**.
+This is the most important point when working with one-off debug/test tools. In Compose v2, a **service specified directly in a command** can be selected even if its profile is not active. Compose starts the targeted service and resolves its `depends_on` appropriately, yet **does not automatically start other services merely because they share the same profile**.
 
-### Lab 5 — Gọi trực tiếp `debugshell` bằng `run`
+### Lab 5 — Directly Invoking `debugshell` With `run`
 
-Đảm bảo đã kết thúc lab trước hoặc xác nhận project chỉ còn tài nguyên bạn muốn dùng. Chạy:
+Ensure the previous lab is cleaned up or confirm the project contains only intended resources. Run:
 
 ```bash
-# Không hề truyền --profile debug.
+# Not passing --profile debug at all.
 docker compose run --rm debugshell \
   wget -qO- http://web:8000/
 ```
 
-Điều dự kiến:
+Expected behavior:
 
-1. Compose **nhận ra `debugshell` dù service thuộc profile debug** vì lệnh đã target trực tiếp.
-2. Do `depends_on`, Compose đảm bảo service `web` được start và healthy theo điều kiện đã khai báo.
-3. Một **one-off container** của `debugshell` chạy `wget`, nhận nội dung từ web rồi thoát.
-4. `--rm` loại bỏ one-off container khi kết thúc.
-5. Service `inspector` cũng gắn profile debug, nhưng **không được tự khởi chạy chỉ vì bạn target `debugshell`**.
+1. Compose **recognizes `debugshell` despite its `debug` profile** because the command targets it directly.
+2. Due to `depends_on`, Compose ensures `web` is started and healthy per the declared condition.
+3. A **one-off container** for `debugshell` runs `wget`, receives content from `web`, and exits.
+4. `--rm` removes the one-off container upon completion.
+5. Service `inspector` also carries the `debug` profile, yet **does not automatically start just because you targeted `debugshell`**.
 
-Kiểm chứng:
+Verify:
 
 ```bash
 docker ps -a --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 docker compose logs --tail 25 web
 ```
 
-Trên project được dọn sạch trước đó, không có container `inspector` mới. **Nếu đã chạy `--profile debug up` trước mà chưa dọn, `inspector` có thể vẫn chạy từ lần trước**; sự hiện diện của nó không chứng minh lệnh `run debugshell` tự start nó.
+On a previously cleaned project, no new `inspector` container exists. **If `--profile debug up` was run earlier without cleanup, `inspector` may still be running from that run**; its presence does not mean `run debugshell` started it.
 
-### Target với `up`
+### Targeting With `up`
 
-Tương tự:
+Similarly:
 
 ```bash
-# Chỉ định service một cách trực tiếp, không bật debug toàn bộ:
+# Target the service directly without enabling all of debug:
 docker compose up -d debugshell
 ```
 
-Kỳ vọng Compose khởi chạy `debugshell` và dependency `web`, không tự tạo `inspector` nếu chưa được chọn bằng profile hoặc target khác. Lệnh này **có tác dụng khởi chạy container service bình thường**, khác `run` là one-off container.
+Compose is expected to start `debugshell` and its dependency `web`, without creating `inspector` unless selected by profile or another target. This command **starts normal service containers**, unlike `run` which creates a one-off container.
 
-### `exec` có tự tạo container khi chưa chạy không?
+### Does `exec` Auto-Create a Container When Not Running?
 
-Không. `docker compose exec debugshell ...` thực thi command trong **container service hiện có đang chạy**; nó không được dùng để tạo một service chưa từng start. Nếu service chưa chạy, chọn `up` hoặc `run` tùy mục đích.
+No. `docker compose exec debugshell ...` executes a command inside an **existing running service container**; it is not used to create a service that has never started. If the service is not running, choose `up` or `run` as appropriate.
 
-Hãy dọn đúng nhóm sau lab:
+Clean up the right group after the lab:
 
 ```bash
 docker compose --profile debug down
 ```
 
-Nếu muốn kiểm tra chính xác thay vì đoán, hãy đọc `docker ps -a --filter label=...` sau thao tác. Không dùng `down -v` cho dự án có dữ liệu cần giữ.
+To verify accurately instead of guessing, inspect `docker ps -a --filter label=...` afterward. Do not run `down -v` on projects with data to preserve.
 
-## 11. Lab 6 — Profile `test` và one-off smoke test trong CI
+## 11. Lab 6 — The `test` Profile and One-Off Smoke Tests in CI
 
-Service `smoke` được thiết kế để **chạy xong rồi thoát**. Nếu người học chạy `docker compose --profile test up -d`, container smoke có thể ở trạng thái `Exited (0)` sau khi test thành công; đó là **hành vi đúng của một job một lần**, không phải web server bị crash.
+The `smoke` service is designed to **run to completion and exit**. If a learner runs `docker compose --profile test up -d`, the `smoke` container may end up in state `Exited (0)` after passing; that is **proper behavior for a one-shot job**, not a crashed web server.
 
-### Chạy smoke test
+### Run the Smoke Test
 
 ```bash
-# Target trực tiếp smoke dù chưa bật --profile test.
+# Target smoke directly without enabling --profile test.
 docker compose run --rm smoke
 ```
 
-Vì service `smoke` target trực tiếp và phụ thuộc `web`, Compose tạo/start dependency nếu cần. Khi web healthy, container smoke chạy `wget`, kiểm tra response body có `hello-from-web`, in:
+Because `smoke` is targeted directly and depends on `web`, Compose creates/starts the dependency if needed. Once `web` is healthy, the `smoke` container runs `wget`, checks that the response body contains `hello-from-web`, and prints:
 
 ```text
 SMOKE PASS
 ```
 
-Nếu HTTP không thành công hoặc nội dung không khớp, lệnh `sh -ec` phải thoát khác 0 theo logic pipeline trong lab. Điều kiện `grep -q` kiểm tra **chuỗi nội dung**, không phải trạng thái đủ điều kiện của toàn bộ hệ thống; với CI thật cần assertions về status, tính năng, bảo mật và phụ thuộc phù hợp.
+If HTTP fails or the content does not match, `sh -ec` must exit non-zero per the lab's pipeline logic. `grep -q` checks **substring presence**, not full system readiness; real CI needs assertions on status codes, features, security, and appropriate dependencies.
 
-### Vì sao `run --rm` phù hợp hơn `up -d` ở đây?
+### Why Is `run --rm` Better Suited Here Than `up -d`?
 
-| Đặc điểm | `docker compose run --rm smoke` | `docker compose --profile test up -d` |
+| Characteristic | `docker compose run --rm smoke` | `docker compose --profile test up -d` |
 | --- | --- | --- |
-| Tạo loại container | One-off container cho command | Container service thường |
-| Kết thúc khi test xong | Có, rồi xóa nhờ `--rm` | Container thoát nhưng resource còn để inspect/log nếu chưa dọn |
-| Thu exit code vào CI | Dễ lấy trực tiếp từ lệnh `run` | Cần lệnh/wait hoặc orchestration khác để xác nhận exit |
-| Các service cùng profile khác | Không mặc nhiên chạy nếu không target/bật | Được chọn nếu profile `test` bật |
-| Nhu cầu sử dụng | Migration/test/utility một lần | Khởi chạy service liên tục hoặc nhóm test được thiết kế riêng |
+| Container type created | One-off container for command | Normal service container |
+| Exits when test ends | Yes, then removed via `--rm` | Container exits, yet resource remains for inspect/logs until cleaned |
+| Capturing exit code in CI | Easily obtained directly from `run` | Needs separate wait/orchestration to check exit status |
+| Other services in same profile | Do not auto-run unless targeted/enabled | Selected if `test` profile is enabled |
+| Use case | One-off migrations/tests/utilities | Long-running services or custom-designed test groups |
 
-### Tự bật `test` khi muốn xem model
+### Enable `test` Explicitly When Inspecting the Model
 
 ```bash
 docker compose --profile test config --services
 docker compose --profile test config -q
 ```
 
-Tập service dự kiến là `web` và `smoke`. Đừng suy từ một service đã `Exited (0)` rằng profile test bị lỗi; hãy xác minh **exit code, logs và thời gian hoàn tất**.
+Expected service set is `web` and `smoke`. Do not infer from an `Exited (0)` service that the `test` profile failed; verify **exit code, logs, and completion time**.
 
-### Dọn sau test
+### Clean Up After Testing
 
 ```bash
 docker compose --profile test down
 docker ps -a --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 ```
 
-Mục tiêu là project lab không còn container chạy. Không được xóa các resource có tên tương tự nhưng thuộc project khác. Nếu gặp container cũ còn tồn tại, xem label/project/profile và lý do trước khi xóa.
+The goal is zero running containers left in the lab project. Never delete similarly named resources belonging to other projects. If old containers remain, check labels/project/profile and why they exist before deleting.
 
-## 12. `depends_on` và profiles: phụ thuộc phải có mặt trong model
+## 12. `depends_on` and Profiles: Dependencies Must Exist in the Model
 
-**Profiles chọn service; chúng không tự sửa dependency graph.** Đây là nguồn gây lỗi cấu hình khi một service trong profile này tham chiếu một service chỉ có trong profile khác.
+**Profiles select services; they do not rewrite the dependency graph.** This causes configuration errors when a service in one profile references a service existing only in another profile.
 
-### Ví dụ sai: service debug phụ thuộc dịch vụ chỉ ở test
+### Broken Example: Debug Service Depends on Test-Only Service
 
-Ví dụ **độc lập** (không thay file lab đang chạy):
+**Standalone** example (do not alter the active lab file):
 
 ```yaml
 services:
@@ -569,20 +569,20 @@ services:
       - test-data
 ```
 
-Nếu chỉ bật `debug`, service `debug-tool` được đưa vào model, nhưng `test-data` **không** vì nó chỉ thuộc `test`. Compose **có thể báo model không hợp lệ do `depends_on` không tìm thấy service được chọn**. Không nên dựa vào việc Compose tự kích hoạt profile test chỉ vì tên dependency xuất hiện.
+If only `debug` is enabled, `debug-tool` enters the model, while `test-data` **does not** because it belongs solely to `test`. Compose **may report an invalid model because `depends_on` cannot find a selected service**. Do not rely on Compose automatically activating the `test` profile just because a dependency name appears.
 
-Kiểm tra bằng một file thử riêng tên `compose.bad.yaml` nếu bạn tạo nó theo ví dụ:
+Verify with a separate test file `compose.bad.yaml` if you create it per the example:
 
 ```bash
-# Được kỳ vọng báo lỗi dependency đối với model debug đơn lẻ.
+# Expected to fail with a dependency error for the standalone debug model.
 docker compose -f compose.bad.yaml --profile debug config -q
 ```
 
-Lệnh trên chỉ được chạy khi bạn **đã tạo file ví dụ riêng**; nó không phải file có sẵn trong lab chính. Không cần tạo file lỗi trong repository sản xuất để kiểm chứng bài học.
+Run the command above only if you **created the separate example file**; it is not part of the main lab. There is no need to create broken files inside a production repository to verify the lesson.
 
-### Sửa cách 1 — Dependency là core service
+### Fix 1 — Make the Dependency a Core Service
 
-Nếu `test-data` thật ra luôn bắt buộc khi `debug-tool` chạy, và phù hợp với mọi môi trường, **bỏ `profiles` khỏi dependency** để nó luôn nằm trong model:
+If `test-data` is actually always required whenever `debug-tool` runs and is safe for all environments, **remove `profiles` from the dependency** so it always stays in the model:
 
 ```yaml
 services:
@@ -598,9 +598,9 @@ services:
       - test-data
 ```
 
-Tuy nhiên, nếu `test-data` chỉ phục vụ kiểm thử và không nên chạy trên production, **đừng bỏ profile chỉ để xóa lỗi**; hãy thiết kế lại phụ thuộc hoặc file môi trường.
+However, if `test-data` is only for testing and must not run in production, **do not remove its profile just to silence the error**; redesign the dependencies or environment files instead.
 
-### Sửa cách 2 — Phụ thuộc chia sẻ cùng profile
+### Fix 2 — Dependency Shares the Same Profile
 
 ```yaml
 services:
@@ -617,28 +617,28 @@ services:
       - test-data
 ```
 
-Giờ bật `debug` thì cả `debug-tool` và `test-data` đều nằm trong model. Đặt nhiều profiles trên dependency có nghĩa **OR**, nên `test-data` cũng chạy khi bật riêng `test`. Hãy chấp nhận hệ quả đó có chủ đích.
+Now enabling `debug` includes both `debug-tool` and `test-data` in the model. Placing multiple profiles on the dependency means **OR**, so `test-data` also runs when enabling `test` alone. Accept that consequence intentionally.
 
-### Sửa cách 3 — Bật đủ profile thực sự cần
+### Fix 3 — Enable All Actually Needed Profiles
 
-Với ví dụ lỗi ban đầu, nếu bạn **có lý do vận hành hợp lệ** muốn dùng cả hai nhóm:
+With the original broken example, if you have a **valid operational reason** to use both groups together:
 
 ```bash
 docker compose -f compose.bad.yaml \
   --profile debug --profile test config -q
 ```
 
-Sau khi cả hai profiles được bật, dependency trong model có thể hợp lệ. Nhưng giải pháp này chỉ phù hợp nếu **nhóm test** thật sự nên xuất hiện cùng **nhóm debug**; đừng tự động bật mọi profile để che lỗi thiết kế.
+Once both profiles are active, the dependency in the model becomes valid. Yet this approach is appropriate only when the **`test` group** genuinely belongs alongside **`debug`**; do not blindly enable every profile to mask a design flaw.
 
-### Những loại tham chiếu khác cũng phải được kiểm tra
+### Other Reference Types Must Also Be Checked
 
-Ngoài `depends_on`, `links`, `extends` và những tham chiếu shared namespace/resource dạng `service:xxx` không tự kích hoạt service bị profile loại ra. Compose Specification yêu cầu tham chiếu hợp lệ trong model tương ứng.
+Besides `depends_on`, `links`, `extends`, and shared namespace/resource references like `service:xxx` do not automatically activate services excluded by profiles. The Compose Specification requires references to be valid within the active model.
 
-**Kinh nghiệm:** để project không lỗi khi bật từng profile độc lập, mỗi service có profile nên phụ thuộc vào **core service không có profile** hoặc vào service **được bật bởi ít nhất một profile chung** trong các tổ hợp dự định hỗ trợ.
+**Rule of thumb:** so a project never breaks when enabling any profile independently, every profiled service should depend either on **profile-less core services** or on services **enabled by at least one common profile** across all intended combinations.
 
-## 13. Không có “profile AND”; nhiều profile là hợp các service
+## 13. There Is No "Profile AND"; Multiple Profiles Are a Union of Services
 
-Người mới đôi khi viết:
+Beginners sometimes write:
 
 ```yaml
 services:
@@ -648,78 +648,78 @@ services:
     profiles: ["debug", "ops"]
 ```
 
-rồi kỳ vọng metrics chỉ chạy nếu **debug VÀ ops** cùng bật. Đây là hiểu nhầm: chỉ cần **debug HOẶC ops**.
+expecting `metrics` to run only if **debug AND ops** are both active. That is a misconception: it only requires **debug OR ops**.
 
-### Hai cách diễn giải cần tách bạch
+### Two Requirements to Keep Separate
 
-| Yêu cầu | Compose profiles trực tiếp có đáp ứng không? | Cách làm |
+| Requirement | Directly satisfied by Compose profiles? | Approach |
 | --- | --- | --- |
-| “Dùng tools khi phát triển” | Có | `profiles: [dev]` |
-| “Dùng tools khi debug hoặc vận hành” | Có | `profiles: [debug, ops]` |
-| “Chỉ dùng tool khi debug đồng thời trên staging” | Không có toán tử AND nội tại | Tách file override hoặc CI script chọn model riêng |
-| “Khi profile test bật thì web phải dùng database mock thay database thật” | Không tự đổi một service | Dùng override/khai báo service phù hợp, kiểm tra dependency và network |
+| "Use tools during development" | Yes | `profiles: [dev]` |
+| "Use tools during debug or ops" | Yes | `profiles: [debug, ops]` |
+| "Only use tool when debugging AND on staging" | No built-in AND operator | Split override files or have CI script choose separate model |
+| "When profile `test` is active, `web` must use mock DB instead of real DB" | Does not mutate a service | Use overrides/proper service declarations, check dependencies and networks |
 
-### Lựa chọn khi cần nhiều điều kiện
+### Options When Multiple Conditions Are Needed
 
-Ví dụ dùng **Compose files khác nhau**:
+Example using **different Compose files**:
 
 ```text
-compose.yaml          # core services và mặc định an toàn
-compose.dev.yaml      # thay cấu hình source mount, watch, debug settings
-compose.test.yaml     # môi trường test, mock services và test commands
+compose.yaml          # core services and safe defaults
+compose.dev.yaml      # source mounts, watch, debug settings
+compose.test.yaml     # test environment, mock services, and test commands
 ```
 
-Kết hợp:
+Combined:
 
 ```bash
 docker compose -f compose.yaml -f compose.test.yaml \
   --profile test config
 ```
 
-Việc dùng `-f` là **merge/override cấu hình**, khác chức năng lọc service của `--profile`. Ví dụ chỉ minh họa cách tổ chức; cần tạo các file có service dependencies hợp lệ trước khi chạy.
+Using `-f` **merges/overrides model configuration**, unlike `--profile` which filters services. This example only illustrates organization; create files with valid service dependencies before running.
 
-## 14. Các profile không phải namespace, quyền hay lớp bảo mật
+## 14. Profiles Are Not Namespaces, Permissions, or a Security Layer
 
-Profile làm **một nhóm service không được chọn theo mặc định**, nhưng không cấp ranh giới tin cậy:
+Profiles keep **a group of services unselected by default**, yet provide no trust boundary:
 
-- Một người có quyền gọi Docker Engine/Compose vẫn có thể **target trực tiếp** service có profile và khởi chạy nó.
-- Services cùng project có thể ở chung network mặc định nếu không khai báo tách mạng, bất kể gắn profile nào.
-- Các top-level `networks`, `volumes`, `configs` và `secrets` trong Compose **không trở thành tài nguyên được bảo vệ nhờ profiles**; những định nghĩa này có quy tắc quản lý riêng.
-- Bật `debug` có thể chạy container có công cụ truy cập mạng hoặc đọc logs; hãy giữ quyền tối thiểu, tránh privileged mode, tránh Docker socket mount không cần thiết.
-- Không đặt API token, mật khẩu hoặc khóa riêng trực tiếp vào Compose file chỉ vì service chứa chúng gắn profile `dev`.
-- Profile **không thay thế** authentication/authorization, firewall, network segmentation hay secret management.
+- Anyone authorized to invoke Docker Engine/Compose can still **directly target** a profiled service and start it.
+- Services in the same project can share the default network unless network separation is declared, regardless of profile.
+- Top-level `networks`, `volumes`, `configs`, and `secrets` in Compose **do not become protected resources via profiles**; those definitions have their own management rules.
+- Enabling `debug` may launch containers with network-probing or log-reading tools; maintain least privilege, avoid privileged mode, and avoid unnecessary Docker socket mounts.
+- Never place API tokens, passwords, or private keys directly in a Compose file merely because the service carries a `dev` profile.
+- Profiles **do not replace** authentication/authorization, firewalls, network segmentation, or secret management.
 
-### Quản lý cổng và tài nguyên của tools
+### Managing Ports and Resources of Tools
 
-Trong lab, chỉ `web` có `ports: ["127.0.0.1:18086:8000"]`. Các tool containers không publish port, giảm nguy cơ đụng port hoặc lộ giao diện debug ra ngoài. Nếu thêm một `debug UI` có port, nên publish loopback cho lab local, kiểm tra daemon/OS/firewall và có authentication khi thật sự cần truy cập từ xa.
+In the lab, only `web` has `ports: ["127.0.0.1:18086:8000"]`. Tool containers publish no ports, reducing port collisions and exposed debug interfaces. If adding a `debug UI` with a port, bind loopback for local labs, check daemon/OS/firewall rules, and require authentication whenever remote access is truly needed.
 
-Profile `ops` cũng không có quyền “read-only” mặc định. Nếu inspector chạy với user root hoặc mount host path nhạy cảm, **nó vẫn có thể gây rủi ro khi được khởi động**. Dùng Compose security options và chính sách máy chủ phù hợp thay vì dựa vào tên profile.
+The `ops` profile also carries no implicit "read-only" privilege. If `inspector` runs as root or mounts sensitive host paths, **it still poses risk once started**. Use Compose security options and host policies rather than relying on profile names.
 
-## 15. `COMPOSE_PROFILES` trong `.env`, shell và CI
+## 15. `COMPOSE_PROFILES` in `.env`, Shell, and CI
 
-Một dự án có thể lưu mặc định profile qua `COMPOSE_PROFILES` trong môi trường dùng để chạy Compose, nhưng cần nhớ **lựa chọn profile là một input của CLI**, không phải trạng thái được ghi vĩnh viễn vào Docker Engine.
+A project can store default profiles via `COMPOSE_PROFILES` in the environment used to run Compose, yet remember **profile selection is a CLI input**, not state permanently persisted in Docker Engine.
 
-### Ví dụ ở máy phát triển
+### Example on a Developer Machine
 
-File `.env`:
+`.env` file:
 
 ```dotenv
-# Chỉ dùng cho máy phát triển khi thực sự muốn bật dev mặc định.
+# Use on developer machine only when intentionally enabling dev by default.
 COMPOSE_PROFILES=dev
 ```
 
-Khi gọi:
+When invoking:
 
 ```bash
 docker compose config --services
 docker compose up -d
 ```
 
-Compose có thể dùng `COMPOSE_PROFILES=dev` để kích hoạt `dev`, ngay cả khi người vận hành không viết `--profile dev` trong lệnh. **Đó là lý do hai máy có cùng `compose.yaml` vẫn có thể khởi chạy tập service khác nhau** nếu biến môi trường khác nhau.
+Compose can use `COMPOSE_PROFILES=dev` to activate `dev`, even when the operator did not type `--profile dev` in the command. **That is why two machines with identical `compose.yaml` files can launch different sets of services** if their environment variables differ.
 
-### Shell environment có thể làm thay đổi kết quả
+### Shell Environment Can Alter Results
 
-Trong nhiều trường hợp, biến được export từ shell có thể ghi đè giá trị mặc định ở file `.env` theo quy tắc environment của Compose. Hãy kiểm tra:
+In many cases, variables exported in the shell can override defaults in `.env` per Compose's environment rules. Check:
 
 ```bash
 printenv COMPOSE_PROFILES
@@ -727,42 +727,42 @@ docker compose config --profiles
 docker compose config --services
 ```
 
-`config --profiles` liệt kê các profile **được định nghĩa** chứ không nhất thiết là profile đang được kích hoạt. `config --services` giúp xem tập service được chọn sau khi xem xét nguồn profile hiện tại.
+`config --profiles` lists **defined** profiles, not necessarily currently active ones. `config --services` shows the selected service set after evaluating the active profile sources.
 
-### Dùng profile rõ ràng trong CI
+### Use Explicit Profiles in CI
 
-Trong pipeline, tốt hơn nên ghi rõ:
+In pipelines, it is better to specify explicitly:
 
 ```bash
 docker compose -p ci-demo --profile test config -q
 docker compose -p ci-demo --profile test config --services
 ```
 
-Ở môi trường CI thực, thay `ci-demo` bằng tên project **riêng cho từng job** nếu có thể chạy song song. Trong ví dụ lab có top-level name cố định, `-p` vẫn có thể override để phân biệt tài nguyên, nhưng người dùng phải áp đúng `-p` cho cả `up`, `run` và `down`.
+In real CI environments, replace `ci-demo` with a **per-job** project name if jobs can run concurrently. Even in lab examples with a fixed top-level `name`, `-p` still overrides it to separate resources, provided the same `-p` is passed consistently to `up`, `run`, and `down`.
 
-**Không coi tên profile là chính sách bảo đảm production không thể chạy debug**. Một người có quyền gọi CLI vẫn có thể truyền `--profile debug` hoặc target trực tiếp debug service.
+**Never treat profile names as a guarantee that production cannot run debug containers.** Anyone with CLI access can pass `--profile debug` or target a debug service directly.
 
-## 16. Vòng đời khi chuyển từ profile này sang profile khác
+## 16. Lifecycle When Switching From One Profile to Another
 
-Profiles ảnh hưởng **lựa chọn service cho mỗi lệnh Compose**. Chúng **không phải daemon tự động theo dõi và dừng tất cả container không còn thuộc profile mới**.
+Profiles affect **service selection per Compose command**. They are **not a daemon automatically watching and stopping all containers no longer belonging to the new profile**.
 
-### Tình huống dễ nhầm
+### Easy-to-Misunderstand Scenario
 
-Giả sử đã chạy:
+Suppose you ran:
 
 ```bash
 docker compose --profile debug up -d
 ```
 
-Sau đó thực hiện:
+And then ran:
 
 ```bash
 docker compose up -d
 ```
 
-Lệnh sau dùng model core mặc định, nhưng **không thể suy ra `debugshell` và `inspector` chắc chắn đã bị xóa hoặc dừng**. Một số container có thể vẫn đang chạy từ lượt trước tùy hành động đã thực hiện, lựa chọn profile và cách Compose quản lý resource/orphans.
+The second command uses the default core model, yet **you cannot assume `debugshell` and `inspector` were definitely removed or stopped**. Containers may remain running from the earlier invocation depending on the action taken, profile selection, and how Compose manages resources/orphans.
 
-Kiểm tra **Engine state** thay vì dựa vào sự khác biệt giữa hai lệnh `config --services`:
+Inspect **Engine state** instead of relying on differences between two `config --services` calls:
 
 ```bash
 docker ps -a \
@@ -770,70 +770,70 @@ docker ps -a \
 docker compose ps -a
 ```
 
-`docker ps -a` với project label giúp thấy những container Engine của project, kể cả khi cách lọc của một lệnh Compose hiện hành không đưa chúng vào tập service được chọn.
+`docker ps -a` with the project label reveals all Engine containers of the project, even when the current Compose command's filter excludes them from the selected service set.
 
-### Dùng đúng profile khi dọn
+### Use the Right Profiles When Cleaning Up
 
-Theo hướng dẫn Compose, `docker compose --profile debug down` áp dụng cho dịch vụ debug được kích hoạt và các dịch vụ không có profile trong project. Ngược lại, một lượt `docker compose down` không bật profile **không nên được xem là phép dọn tất cả profile tùy chọn đã từng chạy**.
+Per Compose guidance, `docker compose --profile debug down` applies to activated debug services and profile-less services in the project. Conversely, a `docker compose down` without profiles **should not be assumed to clean up every optional profiled service ever run**.
 
 ```bash
-# Đối với project LAB, khi cần dọn các nhóm đã dùng:
+# For the LAB project, when cleaning all groups used:
 docker compose --profile dev --profile debug \
   --profile ops --profile test down
 
-# Xác nhận kết quả bằng Engine metadata:
+# Verify result via Engine metadata:
 docker ps -a \
   --filter 'label=com.docker.compose.project=ps006-compose-profiles'
 ```
 
-Chỉ thực hiện khi toàn bộ project thực sự là lab của bạn. Một số object thuộc project có thể tồn tại ngoài service containers (image, volume hoặc network được quản lý ngoài project). **Không dùng `docker system prune` hoặc `docker volume prune`** chỉ vì còn resource sau `down`.
+Perform this only when the entire project is genuinely your lab. Some project-related objects may exist outside service containers (images, volumes, or externally managed networks). **Never run `docker system prune` or `docker volume prune`** merely because resources remain after `down`.
 
-Nếu cần dừng **một service tùy chọn** mà không ảnh hưởng các service khác:
+If you need to stop **one optional service** without affecting others:
 
 ```bash
 docker compose --profile debug stop debugshell
 ```
 
-Lệnh này chỉ yêu cầu stop container của service được target, không phải tắt toàn bộ debug profile trên một hệ thống đang chạy. Để xóa container đã dừng, dùng `docker compose rm` có scope/flag thích hợp sau khi xác minh tên.
+This command only requests stopping the targeted service's container, rather than shutting down the entire debug profile on a running system. To remove stopped containers, use `docker compose rm` with appropriate scope/flags after confirming names.
 
-### Tính nhất quán khi thay đổi cấu hình
+### Consistency When Modifying Configuration
 
-Nếu bạn sửa `profiles` của một service trong YAML, hoặc đổi tên project, container cũ không tự biến mất chỉ vì file thay đổi. Một vòng phát hành có kiểm soát cần:
+If you edit a service's `profiles` in YAML, or change the project name, old containers do not vanish automatically just because the file changed. A controlled release cycle requires:
 
-1. Xem model trước/sau bằng `config --services` và `config --profiles`.
-2. Kiểm kê container/service hiện tại theo nhãn project.
-3. Quyết định service nào cần create, restart, stop hoặc remove.
-4. Dùng lệnh Compose thích hợp với cùng project name/contexts.
-5. Xác minh lại Engine state, logs và endpoint nghiệp vụ.
+1. Inspecting before/after models with `config --services` and `config --profiles`.
+2. Inventorying existing containers/services by project label.
+3. Deciding which services need create, restart, stop, or remove.
+4. Running the appropriate Compose command with matching project name/context.
+5. Re-verifying Engine state, logs, and business endpoints.
 
-**Không dùng `--remove-orphans` một cách vô thức** khi vừa chuyển profile: container không thuộc model đang chọn có thể bị coi là orphan hoặc bị tác động ngoài dự kiến. Đọc kỹ ý nghĩa và danh sách tài nguyên trước khi dọn; với project dữ liệu thật, việc giữ hay xóa phải có chủ đích.
+**Do not blindly pass `--remove-orphans`** right after switching profiles: containers outside the newly selected model may be treated as orphans or unexpectedly affected. Carefully review the meaning and resource list before deleting; for projects with real data, keeping or deleting must be intentional.
 
-## 17. CI/CD: chọn nhóm test một cách tái lập
+## 17. CI/CD: Selecting Test Groups Reproducibly
 
-Mục tiêu của CI là chạy **đúng** service cần thử nghiệm, lấy được exit code, dọn đúng project mà không chạm vào dữ liệu của job khác.
+CI's goal is to run the **right** test services, capture the exit code, and clean up the exact project without touching other jobs' data.
 
-### Ví dụ pipeline trên Bash
+### Bash Pipeline Example
 
 ```bash
 #!/usr/bin/env bash
 set -eu
 
-# Chỉ dùng cho job CI riêng, không dùng tên project chung ở runner chia sẻ.
+# Only for an isolated CI job; never share a project name on a shared runner.
 PROJECT="ci-profiles-example"
 
-# Kiểm tra model trước khi tạo container:
+# Validate model before creating containers:
 docker compose -p "$PROJECT" --profile test config -q
 docker compose -p "$PROJECT" --profile test config --services
 
-# Chạy smoke trực tiếp. Compose sẽ tự nhận service mục tiêu và dependency.
-# Exit code của smoke được trả về cho lệnh run khi có lỗi.
+# Run smoke directly. Compose resolves the target service and dependency.
+# smoke's exit code is returned by run on failure.
 docker compose -p "$PROJECT" run --rm smoke
 
-# Dọn các service được sử dụng ở job:
+# Clean up services used in the job:
 docker compose -p "$PROJECT" --profile test down
 ```
 
-Đây là **minh họa luồng chính**, chưa phải script CI chống lỗi hoàn chỉnh. Với `set -e`, nếu `run smoke` thất bại, lệnh `down` ở cuối **sẽ không được chạy**. Pipeline thực nên dùng cleanup/trap hoặc bước `always`/`finally` riêng:
+This **illustrates the main flow**, not a failure-proof CI script. Under `set -e`, if `run smoke` fails, the final `down` command **will not execute**. Real pipelines should use a cleanup/trap or a dedicated `always`/`finally` step:
 
 ```bash
 #!/usr/bin/env bash
@@ -850,208 +850,206 @@ docker compose -p "$PROJECT" --profile test config -q
 docker compose -p "$PROJECT" run --rm smoke
 ```
 
-Trong một hệ thống CI thật, hãy tạo **project name duy nhất cho job** (ví dụ dựa vào ID job đã được chuẩn hóa ký tự), tránh cổng host cố định trùng lặp, đặt timeout cho job và thu thập logs trước khi cleanup khi test lỗi. Nếu runner không cần host port, cân nhắc file override dành cho CI để **loại bỏ cổng publish của web**; profiles đơn thuần **không sửa thuộc tính `ports` của web**.
+In a real CI system, generate a **unique project name per job** (e.g., from a sanitized job ID), avoid colliding fixed host ports, set job timeouts, and collect logs before cleanup on test failure. If the runner needs no host port, consider a CI override file that **drops `web`'s published port**; profiles alone **do not modify `web`'s `ports` attribute**.
 
-### Vấn đề project name cố định trong lab
+### Fixed Project Name Issue in the Lab
 
-File lab dùng `name: ps006-compose-profiles` để dễ minh họa. Khi nhiều CI jobs chạy đồng thời trên một daemon, **không dùng cùng project name và host port `18086`**. `-p` thay tên project, nhưng **không thay host port 18086**; muốn song song thật sự, hãy chuyển port thành biến cấu hình hoặc không publish host port trong CI, rồi xác minh model sau merge.
+The lab file uses `name: ps006-compose-profiles` for easy demonstration. When multiple CI jobs run concurrently on one daemon, **never share the same project name and host port `18086`**. `-p` changes the project name, yet **does not change host port 18086**; for true parallelism, parameterize the port or omit host port publishing in CI, then verify the merged model.
 
-### Tại sao profile test không thay thế test runner?
+### Why a `test` Profile Does Not Replace a Test Runner
 
-Profile chỉ quyết định service nào **được chọn**. Nó không tự:
+Profiles only decide which services **are selected**. They do not automatically:
 
-- Biết khi nào cần chạy test.
-- Thu exit code của mọi job nếu chỉ gọi `up -d`.
-- Chặn merge khi assertion không đạt.
-- Thu artifact, logs hoặc báo cáo coverage.
-- Xóa image, volume hoặc secret theo retention policy.
+- Know when tests should run.
+- Capture exit codes of every job if only `up -d` is called.
+- Block merges when assertions fail.
+- Collect artifacts, logs, or coverage reports.
+- Clean up images, volumes, or secrets per retention policy.
 
-CI platform hoặc script job vẫn phải điều phối các trách nhiệm đó.
+The CI platform or job script must still orchestrate those responsibilities.
 
-## 18. Khi nào nên dùng profiles, khi nào dùng nhiều Compose files?
+## 18. When to Use Profiles vs. Multiple Compose Files?
 
-| Bài toán | Profiles phù hợp? | Gợi ý |
+| Problem | Are profiles suitable? | Suggestion |
 | --- | --- | --- |
-| Bật thêm shell debug hoặc công cụ phân tích | **Rất phù hợp** | Gắn `profiles: [debug]` cho service phụ |
-| Chạy HTTP smoke test một lần | **Phù hợp** | `profiles: [test]` và `docker compose run --rm smoke` |
-| Bật dashboard quan sát trong một số lượt | **Phù hợp**, nếu bảo mật/cổng được thiết kế | `profiles: [ops]` |
-| Đổi giá trị `DATABASE_URL` cho cùng `web` giữa dev/prod | **Không đủ** | Dùng env/override/secrets của môi trường |
-| Thay bind mount source ở dev bằng image bất biến ở prod | **Không đủ** | Dùng `compose.dev.yaml`/`compose.prod.yaml` |
-| Chỉ định CPU/RAM khác nhau theo môi trường | **Không tự làm được** | Dùng override files hoặc hệ thống cấu hình phù hợp |
-| Bảo đảm không ai được chạy debug container trên prod | **Không** | Phân quyền Docker daemon, CI policy, kiểm soát deployment |
-| Triển khai cùng app trên nhiều host/cluster | **Không phải chức năng profiles** | Dùng nền tảng điều phối thích hợp |
+| Add a debug shell or analysis tool | **Very suitable** | Attach `profiles: [debug]` to auxiliary service |
+| Run a one-off HTTP smoke test | **Suitable** | `profiles: [test]` and `docker compose run --rm smoke` |
+| Enable an observability dashboard on certain runs | **Suitable**, if security/ports are designed | `profiles: [ops]` |
+| Switch `DATABASE_URL` on the same `web` between dev/prod | **Insufficient** | Use environment-specific env/overrides/secrets |
+| Replace dev source bind mount with immutable image in prod | **Insufficient** | Use `compose.dev.yaml`/`compose.prod.yaml` |
+| Specify different CPU/RAM per environment | **Cannot do on its own** | Use override files or proper config tooling |
+| Guarantee nobody can run a debug container in prod | **No** | Docker daemon permissions, CI policy, deployment controls |
+| Deploy the same app across multiple hosts/clusters | **Not a profile feature** | Use an appropriate orchestration platform |
 
-### Kết hợp profiles với override files
+### Combining Profiles With Override Files
 
-Ví dụ tổ chức:
+Example organization:
 
 ```text
 project/
-├── compose.yaml         # core services, network, named volume
-├── compose.dev.yaml     # bind source, watch, port và debug settings
-└── compose.ci.yaml      # giảm host ports, thêm test-specific options
+├── compose.yaml         # core services, networks, named volumes
+├── compose.dev.yaml     # source bind, watch, ports, and debug settings
+└── compose.ci.yaml      # reduce host ports, add test-specific options
 ```
 
-Lệnh:
+Command:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml \
   --profile dev config
 ```
 
-đầu tiên **merge** hai file thành một application model, sau đó áp dụng profile. Cần đảm bảo service dependencies và cấu hình sau merge hợp lệ; mặc định của `docker compose up` không tự chọn `compose.ci.yaml` chỉ vì profile `test` bật.
+first **merges** the two files into one application model, and then applies the profile. Ensure service dependencies and post-merge configurations are valid; `docker compose up` by default does not automatically select `compose.ci.yaml` just because the `test` profile is enabled.
 
-### Profiles không thay `build.target`
+### Profiles Do Not Switch `build.target`
 
-Nếu muốn build multi-stage Dockerfile khác nhau theo dev/prod, hãy dùng `build.target`, `build.args` và các file override hoặc CI variables có kiểm soát. `profiles` chỉ chọn service; nó không làm Docker tự chọn một stage khác trong service `web` đã khai báo.
+If you want to build different multi-stage Dockerfile targets for dev vs. prod, use `build.target`, `build.args`, and controlled override files or CI variables. `profiles` only selects services; it does not make Docker pick a different stage inside an already-declared `web` service.
 
-## 19. Bảng xử lý lỗi thường gặp
+## 19. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+| Symptom | Likely cause | Check/remediation |
 | --- | --- | --- |
-| `docker compose up` chỉ chạy web, thiếu devshell | `devshell` có profile nhưng `dev` chưa bật | `config --profiles`, `--profile dev up` |
-| `--profile ops` vẫn thấy inspector mà không thấy debugshell | Inspector có `["debug","ops"]` theo logic OR | Kiểm tra danh sách `profiles` trên từng service |
-| `--profile dev` không đổi biến APP_MODE của web | Profile không sửa thuộc tính của service | Dùng interpolation/override, kiểm tra `config` |
-| Bật debug báo dependency không tồn tại | `depends_on` trỏ service chỉ ở profile khác | Đưa dependency vào model hợp lệ hoặc bật các profile cần thiết |
-| Target debugshell nhưng inspector không chạy | Target trực tiếp không mặc nhiên start mọi service cùng profile | Dùng `--profile debug up` nếu muốn cả nhóm |
-| `docker compose exec debug...` báo service không chạy | `exec` không tạo/start container | Dùng `up` hoặc `run` có chủ đích |
-| `docker compose run smoke` chạy rồi thoát | One-off job thành công hoặc thất bại | Kiểm tra exit code/output, dùng `--rm` theo nhu cầu |
-| `up -d` chạy smoke rồi thấy `Exited (0)` | Smoke là command một lần | Dùng `run`/test job để lấy exit status thay vì nghĩ phải Up mãi |
-| Không bật debug nhưng vẫn thấy container debug cũ | Container từ lần chạy trước chưa được dọn | `docker ps -a` theo project label, dọn đúng service/profile |
-| `docker compose down` không gỡ hết tool containers như mong đợi | Tập profile và lệnh dọn không tương ứng | Kích hoạt đủ profiles khi down, kiểm tra label |
-| Chạy `up` trên project khác gây đụng tên/port | Sai `-p`, `name`, Docker context hoặc port cố định | `docker context show`, `config`, `ps`, đổi host port được phép |
-| CI job thứ hai bị `port already allocated` | Nhiều jobs dùng chung host `18086` | Dùng override loại host port hoặc port động/riêng |
-| YAML có profile nhưng `config --profiles` không thấy | Sai file Compose, merge/override hoặc typo | `-f` đúng file, `config`, kiểm tra `profiles` là array |
-| Biến `COMPOSE_PROFILES` gây chạy debug ngoài ý muốn | Env shell/`.env` còn bật | `printenv COMPOSE_PROFILES`, xem model, bỏ thiết lập |
-| `config --services` đúng nhưng container không Up | Build/pull/start/healthcheck/runtime bị lỗi | `docker compose ps -a`, logs, inspect State |
-| Profile test chạy nhưng không có báo cáo CI | Profiles chỉ chọn service, không thu reports | Thiết kế CI script/collector/exit code |
-| Đổi profile làm database “mất dữ liệu” | Thực tế đổi project name hoặc volume name/mount | Kiểm kê volumes và labels, **không prune** |
-| Debug container đọc được secret của service khác | Dùng chung mount/network/credential và quyền quá rộng | Tách secrets, mounts, networks, quyền; profile không bảo vệ |
+| `docker compose up` starts only `web`, missing `devshell` | `devshell` has a profile, yet `dev` is not enabled | `config --profiles`, `--profile dev up` |
+| `--profile ops` includes `inspector` without `debugshell` | `inspector` has `["debug","ops"]` with OR logic | Check `profiles` list on each service |
+| `--profile dev` did not change `APP_MODE` on `web` | Profiles do not modify service attributes | Use interpolation/overrides, inspect `config` |
+| Enabling `debug` reports missing dependency | `depends_on` points to a service in another profile only | Move dependency into valid model or enable required profiles |
+| Targeted `debugshell`, yet `inspector` did not start | Direct targeting does not start all services in that profile | Use `--profile debug up` if you want the whole group |
+| `docker compose exec debug...` says service is not running | `exec` does not create/start containers | Deliberately use `up` or `run` |
+| `docker compose run smoke` ran and exited | One-off job succeeded or failed | Inspect exit code/output, use `--rm` as needed |
+| `up -d` ran `smoke` and left `Exited (0)` | `smoke` is a one-shot command | Use `run`/test job for exit status rather than expecting Up |
+| `debug` not enabled, yet old debug container still seen | Leftover container from an earlier run not cleaned | `docker ps -a` by project label, clean right service/profile |
+| `docker compose down` failed to remove all tool containers | Active profile set did not match earlier run | Enable all relevant profiles during `down`, check labels |
+| `up` on another project collides on name/port | Wrong `-p`, `name`, Docker context, or fixed port | `docker context show`, `config`, `ps`, use allowed host port |
+| Second CI job fails with `port already allocated` | Multiple jobs share host `18086` | Use override removing host port or dynamic/per-job ports |
+| YAML has profiles, yet `config --profiles` misses them | Wrong Compose file, merge/override, or typo | Pass right `-f`, check `config`, verify `profiles` is an array |
+| `COMPOSE_PROFILES` runs debug unexpectedly | Shell/`.env` still has it set | `printenv COMPOSE_PROFILES`, inspect model, unset |
+| `config --services` is right, yet container fails to come Up | Build/pull/start/healthcheck/runtime error | `docker compose ps -a`, logs, inspect State |
+| `test` profile ran, yet CI has no report | Profiles only select services, do not collect reports | Design CI script/collector/exit-code handling |
+| Switching profiles "lost database data" | Actually changed project name or volume name/mount | Inventory volumes and labels; **do not prune** |
+| Debug container reads another service's secrets | Shared mounts/networks/credentials and broad permissions | Separate secrets, mounts, networks, permissions; profiles do not protect |
 
-## 20. Ba tình huống thiết kế và cách lựa chọn
+## 20. Three Design Scenarios and How to Choose
 
-### Tình huống A — Lập trình viên muốn bật thêm công cụ khi sửa lỗi
+### Scenario A — Developers Want Extra Tools When Debugging
 
-Core `web` và `db` luôn chạy. Công cụ DNS probe, shell và inspector chỉ cần khi debug.
+Core `web` and `db` always run. DNS probes, shells, and inspectors are needed only when debugging.
 
-**Giải pháp:** giữ web/db không profile, gắn các công cụ tùy chọn vào `debug`. Lập trình viên dùng `docker compose --profile debug up -d` khi cần cả bộ hoặc `docker compose run --rm debugshell COMMAND` nếu chỉ cần một tác vụ.
+**Solution:** keep `web`/`db` profile-less, assign optional tools to `debug`. Developers run `docker compose --profile debug up -d` when needing the whole toolkit or `docker compose run --rm debugshell COMMAND` for a single task.
 
-**Đánh đổi:** tool container có thể tốn RAM, mạng và quyền truy cập; không publish cổng debug công khai, không gắn docker.sock/host root một cách tùy tiện.
+**Trade-offs:** tool containers consume RAM, network, and access rights; do not publish debug ports publicly, and do not casually mount `docker.sock` or the host root.
 
-### Tình huống B — Pipeline cần chạy migration rồi smoke test
+### Scenario B — Pipeline Needs to Run Migrations Then Smoke Tests
 
-Migration và smoke test không cần chạy như daemon vĩnh viễn.
+Migrations and smoke tests do not need to run as permanent daemons.
 
-**Giải pháp:** nếu dùng services one-off, gắn `profiles: [tools]`/`profiles: [test]` tương ứng, gọi `docker compose run --rm migration` và `docker compose run --rm smoke` với dependencies rõ ràng. Với những phiên bản Compose hỗ trợ **jobs** chuyên dụng, có thể đánh giá mô hình jobs, nhưng đó là feature có yêu cầu phiên bản và không cần thiết cho lab cơ bản.
+**Solution:** if using one-off services, tag them `profiles: [tools]`/`profiles: [test]` respectively, invoking `docker compose run --rm migration` and `docker compose run --rm smoke` with clear dependencies. In Compose versions supporting dedicated **jobs**, you can evaluate job models, though that is a version-dependent feature unnecessary for the basic lab.
 
-**Đánh đổi:** phải có cơ chế khóa/migration idempotent, exit code, logs và CI cleanup. Profile không quyết định thứ tự migration theo nghiệp vụ nếu bạn không khai báo/phối hợp lệnh.
+**Trade-offs:** you need idempotent migration/locking, exit codes, logs, and CI cleanup. Profiles do not dictate business migration ordering unless you declare and coordinate commands properly.
 
-### Tình huống C — Muốn một project dùng cho dev và production
+### Scenario C — Using One Project for Dev and Production
 
-Production chạy image release và không cần bind mount source, còn dev cần hot reload và debug.
+Production runs release images without source bind mounts, while dev needs hot reload and debugging.
 
-**Giải pháp:** tách khác biệt cấu hình thành `compose.dev.yaml`/`compose.prod.yaml`, dùng `profiles` cho **công cụ phụ** (shell, debug UI, test). Xác minh `docker compose ... config` cho từng tổ hợp và bảo vệ secrets theo môi trường.
+**Solution:** separate config differences into `compose.dev.yaml`/`compose.prod.yaml`, and use `profiles` for **auxiliary tools** (shells, debug UIs, tests). Verify `docker compose ... config` for each combination and protect environment-specific secrets.
 
-**Đánh đổi:** nhiều file override có thêm chi phí quản lý, nhưng rõ ràng hơn việc ép `profiles` làm việc mà chúng không được thiết kế để làm (đổi environment hoặc image của cùng service).
+**Trade-offs:** multiple override files add management overhead, yet remain far clearer than forcing `profiles` to do what they were not designed for (altering a service's environment or image).
 
-## 21. Checklist trước khi áp dụng profiles trong dự án
+## 21. Checklist Before Adopting Profiles in a Project
 
-- **Dịch vụ lõi có bị gắn profile nhầm không?** Core nên chạy được khi không bật profile.
-- **Tên profile đã được chuẩn hóa?** Ưu tiên `dev`, `test`, `debug`, `ops` hoặc quy ước đội ngũ.
-- **Các service nhiều profile được hiểu theo OR chưa?** Không nhầm thành điều kiện AND.
-- **Các service có `depends_on` hợp lệ với mọi profile tổ hợp được hỗ trợ?** Đặc biệt dependency chéo profile.
-- **Có cần chạy cả nhóm hay chỉ một service?** Chọn `--profile up` hoặc target service trực tiếp phù hợp.
-- **CI có thu được exit code của smoke/migration không?** Không dùng `up -d` rồi coi trạng thái Up là test pass.
-- **Đã kiểm tra model bằng `config --profiles` và `config --services`?** Không thử trên production trước khi biết tập service được chọn.
-- **Có biến `COMPOSE_PROFILES` từ shell hoặc `.env` không?** Tránh bật nhóm ngoài ý muốn.
-- **Đúng project name, Compose files và Docker context không?** Một tên project khác có thể tạo tài nguyên hoàn toàn mới.
-- **Có service/cổng không nên chạy đồng thời?** Kiểm tra host port và tài nguyên máy.
-- **Profile có được dùng nhầm làm firewall hoặc chính sách quyền không?** Bổ sung network, secrets, identity và runtime hardening.
-- **Có cần thay cấu hình môi trường không?** Dùng `-f`/env/config override; profiles không sửa trường service.
-- **Có container cũ từ profile khác không?** Xem Docker Engine state, không chỉ model hiện tại.
-- **Lệnh dọn có cùng scope không?** Dùng đủ profiles, xác minh trước/sau, tránh `down -v`/prune.
-- **Có lịch sử kiểm thử đủ tin cậy không?** Lưu CI status, logs và trường hợp chạy thất bại.
+- **Were any core services accidentally tagged with a profile?** Core services should run when no profile is active.
+- **Are profile names standardized?** Prefer `dev`, `test`, `debug`, `ops`, or team conventions.
+- **Are multi-profile services understood as OR?** Do not mistake them for AND conditions.
+- **Do services have valid `depends_on` across all supported profile combinations?** Especially cross-profile dependencies.
+- **Do you need the whole group or a single service?** Choose `--profile up` or direct service targeting accordingly.
+- **Does CI capture exit codes for smoke/migration runs?** Never use `up -d` and treat `Up` status as test pass.
+- **Have models been checked with `config --profiles` and `config --services`?** Never test in production before knowing the selected service set.
+- **Is `COMPOSE_PROFILES` set in the shell or `.env`?** Avoid activating groups unintentionally.
+- **Are the project name, Compose files, and Docker context right?** A different project name can create completely new resources.
+- **Are there services/ports that must not run concurrently?** Check host ports and machine resources.
+- **Are profiles mistakenly treated as a firewall or permission policy?** Add networks, secrets, identities, and runtime hardening.
+- **Do environment configurations need to change?** Use `-f`/env/config overrides; profiles do not edit service fields.
+- **Are old containers from other profiles still around?** Inspect Docker Engine state, not just the current model.
+- **Does cleanup have the matching scope?** Enable all relevant profiles, verify before/after, avoid `down -v`/prune.
+- **Are test records reliable?** Preserve CI status, logs, and failure cases.
 
-## 22. Câu hỏi và bài tập tự kiểm tra
+## 22. Self-Check Questions and Exercises
 
-**Câu 1.** Nếu service `web` không có `profiles`, `devshell` có `profiles: [dev]`, chạy `docker compose up` không có profile sẽ chọn những service nào?
+**Question 1.** If service `web` has no `profiles` and `devshell` has `profiles: [dev]`, which services are selected by running `docker compose up` with no profiles?
 
-**Câu 2.** Viết lệnh CLI bật đồng thời `debug` và `ops`, nhưng chỉ xem model mà chưa tạo container.
+**Question 2.** Write a CLI command enabling both `debug` and `ops`, inspecting only the model without creating containers.
 
-**Câu 3.** `profiles: ["debug", "ops"]` của `inspector` nghĩa là OR hay AND? Nếu chỉ bật `ops`, inspector có đủ điều kiện chạy không?
+**Question 3.** Does `profiles: ["debug", "ops"]` on `inspector` mean OR or AND? If only `ops` is enabled, is `inspector` eligible to run?
 
-**Câu 4.** Phân biệt `docker compose config --profiles` và `docker compose config --services`.
+**Question 4.** Distinguish `docker compose config --profiles` from `docker compose config --services`.
 
-**Câu 5.** `COMPOSE_PROFILES=dev,debug` có chức năng gì? Nó có tự đưa biến đó vào container `web` không?
+**Question 5.** What does `COMPOSE_PROFILES=dev,debug` do? Does it automatically pass that variable into the `web` container?
 
-**Câu 6.** Nếu truyền `--profile test` và không target service, những service nào trong lab được chọn?
+**Question 6.** If `--profile test` is passed without targeting a service, which services in the lab are selected?
 
-**Câu 7.** Tại sao `docker compose run --rm debugshell wget ...` có thể chạy khi chưa bật `debug`?
+**Question 7.** Why can `docker compose run --rm debugshell wget ...` run even when `debug` has not been enabled?
 
-**Câu 8.** Khi target trực tiếp `debugshell`, có thể khẳng định `inspector` cùng profile sẽ tự khởi động không?
+**Question 8.** When directly targeting `debugshell`, can you assume `inspector` in the same profile automatically starts?
 
-**Câu 9.** `docker compose exec debugshell ...` có tự tạo container nếu debugshell chưa được start không?
+**Question 9.** Does `docker compose exec debugshell ...` automatically create a container if `debugshell` has not been started?
 
-**Câu 10.** Nếu bật `debug` nhưng `debug-tool` phụ thuộc `test-data` chỉ có profile `test`, lỗi có thể xảy ra là gì? Nêu hai cách xử lý.
+**Question 10.** If `debug` is enabled yet `debug-tool` depends on `test-data` which has only the `test` profile, what error can occur? Give two ways to resolve it.
 
-**Câu 11.** Khi nhiều profile được bật cùng lúc, Compose chọn giao hay hợp các service?
+**Question 11.** When multiple profiles are active simultaneously, does Compose take the intersection or union of services?
 
-**Câu 12.** `docker compose up -d` không bật debug sau một lượt `--profile debug up -d`. Có chắc debug containers cũ đã bị xóa chưa?
+**Question 12.** `docker compose up -d` is run without `debug` after a previous `--profile debug up -d`. Are old debug containers guaranteed to have been removed?
 
-**Câu 13.** `docker compose down` khi không bật profile có phải luôn dọn tất cả service thuộc mọi profile từng chạy không?
+**Question 13.** Does `docker compose down` without profiles always clean up all services belonging to every profile ever run?
 
-**Câu 14.** Vì sao `--profile debug` không tạo một Docker network cách ly tự động?
+**Question 14.** Why does `--profile debug` not automatically create an isolated Docker network?
 
-**Câu 15.** Có nên coi `profiles: [prod]` là biện pháp ngăn người dùng chạy debug container trên production không?
+**Question 15.** Should `profiles: [prod]` be relied upon to prevent users from running debug containers in production?
 
-**Câu 16.** Profile `dev` có tự đổi `ports` hoặc bật bind mount mã nguồn trên service web không?
+**Question 16.** Does the `dev` profile automatically change `ports` or enable source-code bind mounts on `web`?
 
-**Câu 17.** Nếu CI cần chạy smoke test một lần và lấy exit code, chọn `run --rm smoke` hay `up -d` hợp lý hơn? Vì sao?
+**Question 17.** If CI needs to run a one-off smoke test and capture its exit code, is `run --rm smoke` or `up -d` better? Why?
 
-**Câu 18.** Tại sao một file Compose cố định với host port `18086` có thể xung đột khi hai CI jobs bật profile test song song?
+**Question 18.** Why can a Compose file with fixed host port `18086` collide when two CI jobs enable the `test` profile concurrently?
 
-**Câu 19.** Phân biệt việc sử dụng `-f compose.dev.yaml` với `--profile dev`.
+**Question 19.** Distinguish using `-f compose.dev.yaml` from `--profile dev`.
 
-**Câu 20.** Trước khi xóa service debug cũ, cần thu thập những bằng chứng nào để không dọn nhầm project?
+**Question 20.** Before removing old debug services, what evidence should you collect to avoid cleaning up the wrong project?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Chỉ `web`; service thuộc `dev` không được chọn mặc định.
+1. Only `web`; services belonging to `dev` are not selected by default.
 2. `docker compose --profile debug --profile ops config --services`.
-3. **OR**; bật riêng `ops` là đủ để chọn inspector.
-4. `--profiles` liệt kê tên profile khai báo; `--services` liệt kê service trong model được chọn hiện tại.
-5. Bật hai nhóm trong Compose CLI; biến không tự vào container nếu không có cấu hình cấp biến phù hợp.
-6. `web` và `smoke`.
-7. Lệnh **target trực tiếp** service; Compose cho phép chọn service có profile dù profile chưa được bật.
-8. Không. Từ target trực tiếp chỉ suy ra service đó và dependencies cần thiết; những service khác cùng profile không tự chạy.
-9. Không. `exec` cần service container đã chạy; `run` tạo one-off, `up` tạo/start service container.
-10. `depends_on` tham chiếu service bị profile lọc ra nên model invalid; sửa dependency không profile, profile chung hoặc bật đủ profiles thực sự cần.
-11. **Hợp** các service được chọn bởi profile đang hoạt động, cộng core services.
-12. Không. Chọn model mới không nhất thiết tự dừng/xóa toàn bộ container tạo ở các lượt trước.
-13. Không nên giả định. Dùng đủ profile khi dọn và xác minh bằng `docker ps -a` cùng project label.
-14. Profile là bộ lọc service; network là tài nguyên Compose riêng, cần khai báo segmentation có chủ đích.
-15. Không. Người có quyền Docker có thể bật profile/target service; cần cơ chế phân quyền, policy và bảo vệ Engine.
-16. Không. `profiles` không tự thay đổi thuộc tính của web; dùng env/override files hoặc service config phù hợp.
-17. `run --rm smoke` vì one-off job trả exit code trực tiếp và dọn container khi xong.
-18. Project name khác nhau không thay host port cố định; hai jobs tranh cùng `127.0.0.1:18086` trên một host.
-19. `-f` merge/thay đổi **cấu hình model**, `--profile` chọn **service** trong model đó.
-20. Xem Docker context, Compose project name, project/service labels, container IDs, trạng thái/lệnh đang chạy và phụ thuộc trước khi stop/remove.
+3. **OR**; enabling `ops` alone is enough to select `inspector`.
+4. `--profiles` lists declared profile names; `--services` lists services in the currently selected model.
+5. Enables both groups in the Compose CLI; the variable does not automatically enter containers without corresponding variable-passing config.
+6. `web` and `smoke`.
+7. The command **directly targets** the service; Compose allows selecting a profiled service even when its profile is not active.
+8. No. Direct targeting implies only that service and its required dependencies; other services sharing the profile do not auto-start.
+9. No. `exec` requires an already-running service container; `run` creates a one-off container, and `up` creates/starts service containers.
+10. `depends_on` references a service filtered out by profiles so the model is invalid; fix by making the dependency profile-less, sharing a common profile, or enabling all needed profiles.
+11. **Union** of services selected by active profiles, plus core services.
+12. No. Selecting a new model does not necessarily stop/remove all containers created in previous runs.
+13. Do not assume so. Enable all relevant profiles when cleaning up and verify via `docker ps -a` with project labels.
+14. Profiles are a service filter; networks are separate Compose resources requiring intentional segmentation declarations.
+15. No. Anyone with Docker permissions can enable profiles or target services; access controls, policies, and Engine protection are required.
+16. No. `profiles` does not mutate `web`'s attributes; use env/override files or appropriate service config.
+17. `run --rm smoke` because a one-off job returns its exit code directly and removes the container upon exit.
+18. Different project names do not change a fixed host port; two jobs compete for `127.0.0.1:18086` on the same host.
+19. `-f` merges/modifies **model configuration**, while `--profile` selects **services** within that model.
+20. Check Docker context, Compose project name, project/service labels, container IDs, running states/commands, and dependencies before stopping/removing.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): quy tắc chọn service, bật nhiều profile, target trực tiếp và dọn tài nguyên theo profile.
-- [Docker Docs — Compose Specification: Profiles](https://docs.docker.com/reference/compose-file/profiles/): mô hình active service, dependency và trường hợp invalid khi profile bị loại.
-- [Docker Docs — Compose services: profiles](https://docs.docker.com/reference/compose-file/services/#profiles): khai báo `profiles` trong từng service.
-- [Docker Docs — Docker Compose CLI options](https://docs.docker.com/reference/cli/docker/compose/): `--profile`, `-p`, `-f` và nguyên tắc điều phối.
+- [Docker Docs — Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): service selection rules, enabling multiple profiles, direct targeting, and cleaning resources by profile.
+- [Docker Docs — Compose Specification: Profiles](https://docs.docker.com/reference/compose-file/profiles/): active service model, dependencies, and invalid cases when profiles exclude targets.
+- [Docker Docs — Compose services: profiles](https://docs.docker.com/reference/compose-file/services/#profiles): declaring `profiles` per service.
+- [Docker Docs — Docker Compose CLI options](https://docs.docker.com/reference/cli/docker/compose/): `--profile`, `-p`, `-f`, and orchestration principles.
 - [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): `--profiles`, `--services`, `--format`, `-q`.
-- [Docker Docs — Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_PROFILES` và những biến môi trường dành cho CLI.
-- [Docker Docs — Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off container, `--rm`, service targets và dependencies.
-- [Docker Docs — Compose startup/shutdown order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, `service_healthy` và giới hạn thứ tự khởi tạo.
-- [Docker Docs — Compose merge](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): nhiều file Compose và thứ tự merge.
-- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): gỡ resources, tác động đến volumes.
-- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): network mặc định và DNS service name.
-- [Docker Docs — Docker Engine contexts](https://docs.docker.com/engine/manage-resources/contexts/): chọn đúng daemon khi thao tác Compose.
+- [Docker Docs — Pre-defined environment variables](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_PROFILES` and CLI environment variables.
+- [Docker Docs — Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off containers, `--rm`, service targets, and dependencies.
+- [Docker Docs — Compose startup/shutdown order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, `service_healthy`, and startup ordering limits.
+- [Docker Docs — Compose merge](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/): multiple Compose files and merge ordering.
+- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): removing resources and effects on volumes.
+- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): default networks and service name DNS.
+- [Docker Docs — Docker Engine contexts](https://docs.docker.com/engine/manage-resources/contexts/): selecting the right daemon when running Compose.
 
-**Điểm cần nhớ:** `profiles` giúp **chọn nhóm dịch vụ** theo mục đích chạy, không thay thế file override, không tự điều chỉnh cấu hình của một service và không cấp ranh giới bảo mật. Không có profile thì core services vẫn được chọn; bật một hay nhiều profile làm xuất hiện các service phù hợp theo quan hệ **OR**. Chọn service trực tiếp có thể khởi chạy nó và dependencies **mà không bật toàn bộ nhóm**, nhưng dependency chỉ hợp lệ khi nó hiện diện trong model. Luôn kiểm tra `docker compose config --profiles` và `docker compose config --services` trước khi chạy, xác minh container bằng Docker Engine và dọn đúng project/profile sau khi dùng.
-
-
+**Key takeaway:** `profiles` help **select service groups** by run purpose; they do not replace override files, do not adjust a service's configuration, and do not provide security boundaries. Without profiles, core services remain selected; enabling one or more profiles brings in matching services via **OR** logic. Directly targeting a service can launch it and its dependencies **without enabling the entire group**, yet dependencies are valid only when present in the model. Always check `docker compose config --profiles` and `docker compose config --services` before running, verify containers via Docker Engine, and clean up the exact project/profiles afterward.

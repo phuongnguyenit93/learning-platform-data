@@ -1,60 +1,60 @@
-# Phân biệt ApplicationSet controller và application controller
+# Distinguishing the ApplicationSet Controller and the Application Controller
 
-ApplicationSet controller quản lý **tập đối tượng Application**; application controller quản lý việc **đối soát tài nguyên mà từng Application mô tả**. ApplicationSet sinh được Application chưa có nghĩa workload đã được triển khai, và ApplicationSet không thay thế application controller.
+The ApplicationSet controller manages **the set of Application objects**; the application controller manages **reconciling the resources each Application describes**. Generating an Application via ApplicationSet does not mean the workload has been deployed, and ApplicationSet does not replace the application controller.
 
-Hai controller tạo thành các vòng điều khiển nối nhau. Khi điều tra một thay đổi chưa tới cluster, cần xác định nó đang dừng ở tầng generator/template, tầng Application, hay tầng render/sync của workload. Bài này giải thích trách nhiệm, chính sách và vòng đời của từng tầng, rồi quan sát chúng bằng lab hai Application chỉ quản lý ConfigMap.
+The two controllers form chained control loops. When investigating a change that has not reached the cluster, you need to determine whether it stopped at the generator/template layer, the Application layer, or the workload render/sync layer. This lesson explains each layer's responsibilities, policies, and lifecycle, then observes them with a two-Application lab managing only ConfigMaps.
 
-## 1. Hai vòng reconcile, hai loại đầu ra
+## 1. Two Reconcile Loops, Two Kinds of Output
 
 ```mermaid
 flowchart LR
-    S[ApplicationSet và đầu vào generator] --> C1[ApplicationSet controller]
+    S[ApplicationSet and generator inputs] --> C1[ApplicationSet controller]
     C1 --> A1[Application Blue]
     C1 --> A2[Application Green]
     A1 --> C2[Application controller]
     A2 --> C2
-    C2 --> R[Repo-server tạo manifest mong muốn]
+    C2 --> R[Repo-server generates desired manifests]
     R --> C2
-    C2 --> K[Kubernetes API của cluster đích]
-    K --> L[ConfigMap, Deployment, Service và workload khác]
+    C2 --> K[Target cluster Kubernetes API]
+    K --> L[ConfigMap, Deployment, Service, and other workloads]
 ```
 
-Có thể mô tả bằng hai câu hỏi:
+This can be described with two questions:
 
 ```text
-Vòng 1: Các Application hiện có có khớp tập Application
-        mà generator và template của ApplicationSet mô tả không?
+Loop 1: Do existing Applications match the set of Applications
+        described by the ApplicationSet's generator and template?
 
-Vòng 2: Tài nguyên live của từng Application có khớp
-        manifest mong muốn ở source/revision/path của nó không?
+Loop 2: Do live resources of each Application match
+        the desired manifests at its source/revision/path?
 ```
 
-Tài liệu tích hợp mô tả ApplicationSet controller như một nơi tạo Application, còn việc triển khai tài nguyên của các Application thuộc Argo CD. [Argo CD: How ApplicationSet controller interacts with Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
+The integration documentation describes the ApplicationSet controller as a factory for creating Applications, while deploying those Applications' resources belongs to Argo CD. [Argo CD: How ApplicationSet controller interacts with Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
 
-Không coi một `Application` là bản sao Deployment. Nó là đối tượng khai báo nguồn, đích, project và chính sách đối soát cho một đơn vị ứng dụng.
+Do not treat an `Application` as a copy of a Deployment. It is an object declaring source, destination, project, and reconciliation policy for one application unit.
 
-## 2. Bảng trách nhiệm
+## 2. Responsibility Table
 
-| Công việc | ApplicationSet controller | Application controller và thành phần phối hợp |
+| Task | ApplicationSet controller | Application controller and coordinating components |
 |---|---|---|
-| Đọc `ApplicationSet.spec.generators` | Có | Không dùng generator để sinh tập Application |
-| Tạo tham số từ List/Git/Cluster hoặc generator khác | Có, theo generator | Không phải trách nhiệm chính |
-| Áp template tạo desired Application | Có | Không thay template ApplicationSet |
-| Tạo/update/delete Application được quản lý | Theo policy hiệu lực | Không phải vòng generator/template |
-| Theo dõi source/path/revision của Application | Dùng giá trị đó khi sinh spec | Dùng spec để đối soát ứng dụng |
-| Render Helm/Kustomize/manifests | Không phải vòng triển khai workload | Repo-server hỗ trợ tạo manifest cho application controller |
-| So sánh desired/live workload | Không phải nhiệm vụ tạo tập Application | Có |
-| Thực thi sync và hook của Application | Không trực tiếp apply workload theo vòng generator | Có, theo operation/policy và quyền |
-| Phát hiện drift tài nguyên workload | Không thay vòng đối soát của Application | Có |
-| Đăng ký cluster mới và cấp credentials | Không tự làm từ một dòng generator | Được chuẩn bị qua luồng quản lý cluster riêng |
+| Read `ApplicationSet.spec.generators` | Yes | Does not use generators to produce Application sets |
+| Generate parameters from List/Git/Cluster or other generators | Yes, per generator | Not primary responsibility |
+| Apply template to produce desired Applications | Yes | Does not replace ApplicationSet template |
+| Create/update/delete managed Applications | Per effective policy | Not the generator/template loop |
+| Track Application's source/path/revision | Uses those values when generating spec | Uses spec to reconcile the application |
+| Render Helm/Kustomize/manifests | Not the workload deployment loop | Repo-server assists creating manifests for application controller |
+| Compare desired/live workloads | Not the job of generating the Application set | Yes |
+| Execute Application syncs and hooks | Does not directly apply workloads in generator loop | Yes, per operation/policy and permissions |
+| Detect workload resource drift | Does not replace Application's reconciliation loop | Yes |
+| Register new clusters and issue credentials | Not done automatically from a generator row | Prepared via separate cluster management flow |
 
-Application controller liên tục quan sát trạng thái ứng dụng và so sánh live với desired state. Repo-server nhận thông tin source để tạo manifest, còn API server phục vụ UI/CLI và yêu cầu operation. [Argo CD: Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+The application controller continuously observes application state and compares live against desired state. Repo-server takes source info to build manifests, while the API server serves the UI/CLI and operation requests. [Argo CD: Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-Bảng trên mô tả trách nhiệm cốt lõi, không phủ nhận các tính năng phối hợp như Progressive Syncs. Những tính năng đó có thể điều phối thời điểm/nhóm Application được triển khai, nhưng thao tác đối soát và áp tài nguyên vẫn đi qua cơ chế Application tương ứng. Phải kiểm tra tính năng/phiên bản đang bật, thay vì áp một mô hình orchestration đặc biệt cho mọi ApplicationSet. [Argo CD: Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/).
+The table above describes core responsibilities and does not negate coordinating features like Progressive Syncs. Those features can coordinate when or in what groups Applications are deployed, but reconciling and applying resources still goes through the corresponding Application mechanism. Check which features and versions are enabled rather than assuming a special orchestration model for every ApplicationSet. [Argo CD: Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/).
 
-## 3. Generator không phải công cụ render workload
+## 3. A Generator Is Not a Workload Rendering Tool
 
-Ví dụ một List generator có hai phần tử:
+Example of a List generator with two elements:
 
 ```yaml
 generators:
@@ -68,7 +68,7 @@ generators:
           repoPath: lab/appset-loops/v1
 ```
 
-Generator tạo hai bộ tham số. Template dùng chúng để tạo hai Application:
+The generator creates two parameter sets. The template uses them to create two Applications:
 
 ```text
 environment=blue  -> Application appset-loop-blue
@@ -80,20 +80,20 @@ environment=green -> Application appset-loop-green
                     destination.namespace=appset-loop-green
 ```
 
-Sau đó từng Application mới dẫn tới việc render ConfigMap từ path đã chọn và đối soát với cluster đích. List generator không tự đọc file ConfigMap rồi tạo ConfigMap ở từng namespace.
+Only afterward does each Application trigger rendering the ConfigMap from the selected path and reconciling with the target cluster. The List generator does not read the ConfigMap file itself to create ConfigMaps in each namespace.
 
-Với Git generator cũng cần phân biệt hai mục đích đọc Git:
+With the Git generator as well, two Git reading purposes must be distinguished:
 
-| Đường đọc Git | Mục đích |
+| Git read path | Purpose |
 |---|---|
-| Git generator đọc file/thư mục | Tìm tham số hoặc tập Application cần sinh |
-| Source của Application được sinh | Tạo desired manifests cho workload |
+| Git generator reading files/directories | Find parameters or the set of Applications to generate |
+| Generated Application's source | Produce desired manifests for the workload |
 
-Hai đường có thể dùng cùng repo/nhánh hoặc khác nhau. Revision của generator không tự đồng nghĩa revision workload trong `template.spec.source.targetRevision`; phải đọc cả hai cấu hình. Một commit chỉ sửa manifest workload có thể khiến Application OutOfSync mà không cần tập Application thay đổi.
+The two paths may use the same repo/branch or different ones. The generator's revision does not automatically mean the workload revision in `template.spec.source.targetRevision`; both configurations must be read. A commit that only edits a workload manifest can make an Application OutOfSync without changing the Application set.
 
-Cluster generator dùng thông tin cluster đã đăng ký làm đầu vào phù hợp. Nó không tự cấp quyền Kubernetes hoặc tạo cluster credentials chỉ vì một entry mới xuất hiện trong danh sách. [Argo CD: List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
+The Cluster generator uses registered cluster information as appropriate input. It does not automatically grant Kubernetes permissions or create cluster credentials just because a new entry appears in the list. [Argo CD: List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
 
-## 4. Hai vị trí `syncPolicy` có ý nghĩa khác nhau
+## 4. Two `syncPolicy` Locations Have Different Meanings
 
 ```yaml
 spec:
@@ -104,15 +104,15 @@ spec:
       syncPolicy: {}
 ```
 
-Cả hai có tên `syncPolicy` nhưng ở hai cấp API khác nhau:
+Both are named `syncPolicy` but sit at two different API levels:
 
-| Vị trí | Điều khiển |
+| Location | Controls |
 |---|---|
-| `ApplicationSet.spec.syncPolicy` | Chính sách quản lý Application/vòng đời liên quan của ApplicationSet |
-| `ApplicationSet.spec.template.spec.syncPolicy` | Giá trị syncPolicy được ghi vào Application con, điều khiển sync workload |
-| `Application.spec.syncPolicy` sau khi sinh | Cấu hình thực tế application controller đọc cho ứng dụng đó |
+| `ApplicationSet.spec.syncPolicy` | ApplicationSet's Application management policy and related lifecycle |
+| `ApplicationSet.spec.template.spec.syncPolicy` | The `syncPolicy` value written into child Applications, controlling workload sync |
+| Generated `Application.spec.syncPolicy` | The actual configuration the application controller reads for that app |
 
-Ví dụ chính sách tạo/update/delete Application:
+Example policy for creating/updating/deleting Applications:
 
 ```yaml
 spec:
@@ -120,7 +120,7 @@ spec:
     applicationsSync: create-update
 ```
 
-Ví dụ automation workload được đưa vào Application con:
+Example workload automation passed to child Applications:
 
 ```yaml
 spec:
@@ -133,86 +133,86 @@ spec:
           selfHeal: true
 ```
 
-`applicationsSync: create-update` không có nghĩa “workload chỉ được create và update, không bị prune”. Ngược lại, `automated.prune: false` ở Application con không ngăn ApplicationSet xóa chính Application đó khi tập đầu ra thay đổi theo policy.
+`applicationsSync: create-update` does not mean "workloads can only be created and updated, not pruned". Conversely, `automated.prune: false` on a child Application does not stop ApplicationSet from deleting that Application itself when the generated set changes according to policy.
 
-### Policy hiệu lực có thể chịu cấu hình controller
+### Effective Policy May Depend on Controller Configuration
 
-ApplicationSet có các policy như `sync`, `create-only`, `create-update`, `create-delete`. Chúng giới hạn loại thay đổi controller thực hiện lên Application được quản lý. Cấu hình `--policy` và cơ chế cho phép override theo ApplicationSet ảnh hưởng policy hiệu lực; không chỉ nhìn một field trong YAML rồi kết luận controller chắc chắn làm theo nó. [Argo CD: Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+ApplicationSet has policies such as `sync`, `create-only`, `create-update`, and `create-delete`. They restrict what kinds of changes the controller makes to managed Applications. The `--policy` flag and per-ApplicationSet override settings affect the effective policy; do not look at a single field in YAML and conclude the controller will definitely follow it. [Argo CD: Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-| Policy | Tạo Application | Update Application | Xóa theo chênh lệch tập sinh |
+| Policy | Create Application | Update Application | Delete on generated set diff |
 |---|---|---|---|
-| `sync` | Có | Có | Có |
-| `create-only` | Có | Không | Không |
-| `create-update` | Có | Có | Không |
-| `create-delete` | Có | Không | Có |
+| `sync` | Yes | Yes | Yes |
+| `create-only` | Yes | No | No |
+| `create-update` | Yes | Yes | No |
+| `create-delete` | Yes | No | Yes |
 
-Bảng không phải cam kết chặn mọi đường xóa Application, đặc biệt khi owner ApplicationSet bị xóa. Cần xét vòng đời Kubernetes riêng ở phần sau.
+This table is not a guarantee against every Application deletion path, especially when the owner ApplicationSet is deleted. Kubernetes lifecycle must be examined separately below.
 
-## 5. Vì sao sửa Application con có thể bị ghi lại?
+## 5. Why Editing a Child Application Can Be Overwritten
 
-ApplicationSet giữ desired spec của Application theo generator/template. Nếu bạn sửa `source.path` hoặc `targetRevision` trực tiếp trên Application con, controller có thể đưa nó trở lại giá trị template ở lần reconcile sau khi policy cho update và field đó không được bỏ qua.
+ApplicationSet maintains the desired spec of an Application from the generator/template. If you edit `source.path` or `targetRevision` directly on a child Application, the controller can revert it to the template value on the next reconcile when policy allows updates and the field is not ignored.
 
-Điều này khác drift của Deployment:
+This differs from Deployment drift:
 
 ```text
-Sửa Application.spec.source.path bằng tay
-    -> drift ở tầng ApplicationSet quản lý Application
+Manually editing Application.spec.source.path
+    -> drift at the ApplicationSet layer managing Applications
 
-Sửa ConfigMap.data hoặc Deployment.spec bằng tay
-    -> drift ở tầng Application quản lý workload
+Manually editing ConfigMap.data or Deployment.spec
+    -> drift at the Application layer managing workloads
 ```
 
-Muốn đổi lâu dài, sửa nguồn generator/template hoặc nguồn Git đang quản lý ApplicationSet. Không sửa con rồi tăng quyền hoặc restart controller vì thấy thay đổi bị trả lại.
+For durable changes, edit the generator/template source or the Git source managing the ApplicationSet. Do not edit the child and then escalate permissions or restart the controller because changes keep reverting.
 
-Có các ngoại lệ như `ignoreApplicationDifferences` hoặc chính sách không update. Chúng cần được cấu hình chủ đích; đồng thời có giới hạn khi patch các danh sách. Đừng mặc định mọi field live của Application đều luôn bị ghi lại hoặc đều luôn được giữ. [Argo CD: Ignore certain changes to Applications](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/#ignore-certain-changes-to-applications).
+There are exceptions like `ignoreApplicationDifferences` or no-update policies. They must be configured intentionally; they also have limitations when patching lists. Do not assume every live Application field is always overwritten or always preserved. [Argo CD: Ignore certain changes to Applications](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/#ignore-certain-changes-to-applications).
 
-Đặc biệt, tắt auto-sync trực tiếp trên Application con có thể bị template bật lại. Muốn tạm dừng workload, phải xác định nguồn và policy nào quản lý field đó, cùng các nguồn gọi manual sync khác.
+In particular, disabling auto-sync directly on a child Application can be re-enabled by the template. To pause a workload, identify which source and policy manage that field, as well as any other sources triggering manual syncs.
 
-## 6. Tạo được Application không đồng nghĩa triển khai được
+## 6. Generating an Application Does Not Mean It Can Deploy
 
-Có nhiều trạng thái hợp lệ:
+Several valid states exist:
 
-| ApplicationSet | Application con | Workload | Diễn giải |
+| ApplicationSet | Child Application | Workload | Interpretation |
 |---|---|---|---|
-| Sinh đúng Application | Manual sync, OutOfSync | Chưa có ConfigMap | Tầng tạo Application đã đạt; chưa yêu cầu triển khai |
-| Sinh đúng Application | Repo/render lỗi | Chưa đạt desired state | Kiểm tra source và đường render |
-| Sinh đúng Application | Destination/project không hợp lệ | Chưa triển khai | Kiểm tra policy/đăng ký cluster |
-| Sinh đúng Application | Sync bị Kubernetes Forbidden | Chưa hoàn tất | Kiểm tra principal/quyền ở cluster đích |
-| Template/generator lỗi | Application cũ có thể còn | Workload cũ có thể tiếp tục chạy | Lỗi sinh tập mới chưa tự mô tả toàn bộ trạng thái runtime |
-| Không có thay đổi tập sinh | Application phát hiện commit workload mới | OutOfSync | Hai vòng có đầu vào thay đổi độc lập |
+| Generated Applications properly | Manual sync, OutOfSync | No ConfigMap yet | Application creation layer succeeded; deployment not yet requested |
+| Generated Applications properly | Repo/render error | Desired state not reached | Check source and render path |
+| Generated Applications properly | Invalid destination/project | Not deployed | Check policy/cluster registration |
+| Generated Applications properly | Sync got Kubernetes Forbidden | Incomplete | Check principal/permissions on destination cluster |
+| Template/generator error | Old Applications may remain | Old workloads may keep running | Error generating new set does not describe all runtime state by itself |
+| No change in generated set | Application detects new workload commit | OutOfSync | The two loops have independently changing inputs |
 
-Một condition tốt ở ApplicationSet chủ yếu cung cấp bằng chứng về việc sinh/áp tập Application theo cơ chế đó. Muốn kết luận rollout đã đạt, phải đọc sync/health/operation của Application và workload live. Không dùng “ApplicationSet reconcile thành công” thay cho kiểm tra hoạt động dịch vụ.
+A healthy condition on an ApplicationSet mainly provides evidence about generating/applying the Application set via that mechanism. To conclude a rollout succeeded, read the Application's sync/health/operation and live workloads. Do not use "ApplicationSet reconciled successfully" as a substitute for checking service health.
 
-Cũng cần phân biệt lỗi lấy đầu vào với một kết quả generator hợp lệ nhưng rỗng. Kết quả rỗng có thể dẫn tới xóa Applications không còn mong muốn khi policy cho phép. Đừng gọi mọi trường hợp “không sinh được app” là tương đương và tự xóa tài nguyên để sửa.
+Also distinguish an input-fetching error from a valid empty generator result. An empty result can lead to deleting Applications that are no longer desired when policy permits. Do not treat every "failed to generate apps" case as identical and blindly delete resources to fix it.
 
-## 7. Vòng đời khi bỏ một phần tử hoặc xóa ApplicationSet
+## 7. Lifecycle When Removing an Element or Deleting an ApplicationSet
 
 ```mermaid
 flowchart TD
-    G[Đầu ra generator không còn Application X] --> P{Policy cho xóa Application?}
-    P -->|Có| D[Yêu cầu xóa Application X]
-    P -->|Không| K[Application X có thể được giữ theo policy]
-    D --> F{Finalizer và chính sách vòng đời của X}
-    F --> W[Dọn hoặc giữ workload theo cơ chế tương ứng]
+    G[Generator output no longer includes Application X] --> P{Policy allows deleting Application?}
+    P -->|Yes| D[Request deletion of Application X]
+    P -->|No| K[Application X may be kept per policy]
+    D --> F{Finalizers and lifecycle policy of X}
+    F --> W[Clean up or preserve workload per corresponding mechanism]
 ```
 
-Đó là một đường. Đường khác là xóa đối tượng ApplicationSet: Applications sinh ra thường có owner reference về ApplicationSet, nên Kubernetes garbage collection có thể tham gia xóa chúng.
+That is one path. Another path is deleting the ApplicationSet object itself: generated Applications usually have an owner reference to the ApplicationSet, so Kubernetes garbage collection can participate in deleting them.
 
-`create-update` hoặc `create-only` không phải nút chặn mọi cascade qua owner reference khi xóa ApplicationSet. Với finalizer dọn tài nguyên trên Application, việc xóa con tiếp tục có thể dẫn tới dọn workload. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+`create-update` or `create-only` is not a button blocking every cascade through owner references when deleting the ApplicationSet. With a resource-cleanup finalizer on the Application, deleting the child can further trigger workload cleanup. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-`preserveResourcesOnDeletion: true` ở ApplicationSet phục vụ giữ tài nguyên triển khai khi kết thúc Application theo cơ chế được mô tả; nó không tắt prune trong một Application còn tồn tại. Luôn đọc owner references, finalizers và policy live trước thao tác xóa, nhất là khi cấu hình đã thay đổi sau lần tạo ban đầu.
+`preserveResourcesOnDeletion: true` on ApplicationSet serves to retain deployed resources when ending an Application via the described mechanism; it does not disable pruning inside an existing Application. Always read live owner references, finalizers, and policies before deleting, especially if the configuration changed after initial creation.
 
-Một label ghi tên ApplicationSet giúp lọc trong lab nhưng không thay owner reference. Một hàng biến mất khỏi generator không đồng nghĩa ConfigMap đã mất ở cluster đích; phải đọc kết quả từng tầng.
+A label recording the ApplicationSet name helps filter in the lab but does not replace owner references. A row disappearing from a generator does not automatically mean the ConfigMap disappeared in the target cluster; read the result at each layer.
 
-## 8. Thực hành hai vòng reconcile với Blue và Green
+## 8. Hands-On: Two Reconcile Loops with Blue and Green
 
-Lab dùng hai namespace đã chuẩn bị: `appset-loop-blue` và `appset-loop-green`. Hai Application chỉ quản lý một ConfigMap trong namespace tương ứng, không có dữ liệu thật, Namespace manifest, PVC hoặc hook. Không bật Progressive Syncs trong bài này.
+The lab uses two prepared namespaces: `appset-loop-blue` and `appset-loop-green`. The two Applications only manage a ConfigMap in their respective namespaces, with no real data, Namespace manifests, PVCs, or hooks. Progressive Syncs is not enabled in this lesson.
 
-Cần ApplicationSet controller hoạt động với policy cho phép tạo và update Application. Nếu controller được cấu hình create-only hoặc dry-run, ghi lại giới hạn thay vì thay cấu hình toàn instance để làm bài. Project lab và destination credentials được người vận hành chuẩn bị đúng phạm vi.
+You need a running ApplicationSet controller with a policy allowing Application creation and updates. If the controller is configured as `create-only` or `dry-run`, document that limitation rather than changing instance-wide settings just to do the exercise. The lab project and destination credentials are prepared with the proper scope by the operator.
 
-### 8.1. Manifest workload trong Git
+### 8.1. Workload Manifests in Git
 
-Cấu trúc repository:
+Repository structure:
 
 ```text
 lab/
@@ -252,11 +252,11 @@ data:
   message: "version two from the Application source"
 ```
 
-Không ghi namespace; Application con chọn namespace đích. Hai path tạo cùng kind/name để khi Blue chuyển path, ConfigMap có thể được cập nhật tại chỗ thay vì đổi danh tính. Không tự ghi tracking metadata vào Git.
+Do not hardcode namespace; child Applications select the destination namespace. Both paths create the same kind/name so that when Blue switches path, the ConfigMap can be updated in place instead of changing identity. Do not manually write tracking metadata into Git.
 
-Commit/push cả hai path theo quy trình repository lab trước khi tạo ApplicationSet. Thay URL ví dụ trong các bước sau bằng repository thật đã được Argo CD cho phép đọc.
+Commit and push both paths following your lab repository workflow before creating the ApplicationSet. Replace the example URLs in the following steps with a real repository that Argo CD is permitted to read.
 
-### 8.2. Project lab
+### 8.2. Lab Project
 
 `bootstrap/appset-loop-project.yaml`:
 
@@ -280,9 +280,9 @@ spec:
   clusterResourceWhitelist: []
 ```
 
-Lab dùng cluster chứa bản cài làm destination để `https://kubernetes.default.svc` rõ nghĩa. Nếu dùng cluster remote, thay endpoint đăng ký và context đích nhất quán. Namespace được chuẩn bị riêng; không cần `CreateNamespace=true`.
+The lab uses the cluster hosting the installation as the destination so `https://kubernetes.default.svc` is unambiguous. If using a remote cluster, replace the registered endpoint and target context consistently. Namespaces are prepared separately; `CreateNamespace=true` is not needed.
 
-### 8.3. ApplicationSet baseline
+### 8.3. Baseline ApplicationSet
 
 `bootstrap/appset-loops.yaml`:
 
@@ -323,13 +323,13 @@ spec:
       syncPolicy: {}
 ```
 
-Dùng Go Template và `missingkey=error` để tham số thiếu được báo rõ. Các field templated trong ví dụ đều là chuỗi; không template toàn bộ object syncPolicy hoặc bool như một chuỗi. [Argo CD: Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+Use Go Template and `missingkey=error` so missing parameters are reported clearly. All templated fields in the example are strings; do not template an entire `syncPolicy` object or a bool as a string. [Argo CD: Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-Baseline cố ý không có automated sync trong `template.spec.syncPolicy`. `preserveResourcesOnDeletion` ở cấp ApplicationSet hỗ trợ tránh dọn workload ngoài ý định trong lab; kiểm tra finalizers live trước khi dựa vào nó.
+The baseline intentionally has no automated sync in `template.spec.syncPolicy`. `preserveResourcesOnDeletion` at the ApplicationSet level helps prevent unintended workload cleanup in the lab; verify live finalizers before relying on it.
 
-### 8.4. Apply ApplicationSet, quan sát tầng Application
+### 8.4. Apply the ApplicationSet, Observe the Application Layer
 
-Các lệnh dùng Bash:
+Commands use Bash:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -347,9 +347,9 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   apply -f bootstrap/appset-loops.yaml
 ```
 
-Đây là bootstrap đúng hai đối tượng lab do người có quyền thực hiện; không cấp quyền quản trị ApplicationSet dùng chung cho mọi developer chỉ để làm bài.
+This bootstraps the exact two lab objects by an authorized user; do not grant shared ApplicationSet admin permissions to every developer just to do the exercise.
 
-Đọc ApplicationSet và Applications được sinh:
+Read the ApplicationSet and generated Applications:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -363,11 +363,11 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get application appset-loop-blue -o yaml
 ```
 
-Kỳ vọng có đúng hai Application, source path v1, namespace tương ứng, owner reference về ApplicationSet và không có automated sync. Điều kiện/status ApplicationSet có thể khác tên theo phiên bản; đọc thông điệp và generation liên quan, không chỉ tìm một từ `Ready`.
+Expect exactly two Applications, source path v1, matching namespaces, owner references to the ApplicationSet, and no automated sync. ApplicationSet conditions/status names may vary by version; read the message and related generation rather than just looking for a single word like `Ready`.
 
-Nếu chưa có Applications, điều tra conditions/events của ApplicationSet, generator/template, quyền tạo Application và controller namespace/watch configuration. Không chuyển ngay sang lỗi quyền tạo ConfigMap vì chưa tới tầng đó.
+If no Applications exist yet, investigate ApplicationSet conditions/events, generator/template, Application creation permissions, and controller namespace/watch configuration. Do not jump straight to ConfigMap creation permission errors because execution has not reached that layer yet.
 
-### 8.5. Chưa sync: workload chưa được tạo theo baseline
+### 8.5. Not Synced Yet: Workload Not Created Under Baseline
 
 ```bash
 argocd app get appset-loop-blue --refresh \
@@ -377,11 +377,11 @@ kubectl --context "$TARGET_CONTEXT" -n appset-loop-blue \
   get configmap loop-demo
 ```
 
-Trong namespace lab ban đầu không có ConfigMap và không có nguồn ghi khác, kỳ vọng ConfigMap chưa tồn tại, Application có thể OutOfSync/Missing. ApplicationSet đã hoàn thành việc sinh Application nhưng không trực tiếp tạo ConfigMap.
+In a fresh lab namespace with no ConfigMap and no other writers, expect the ConfigMap not to exist yet, and the Application to be OutOfSync/Missing. ApplicationSet finished generating the Application but did not directly create the ConfigMap.
 
-Nếu ConfigMap đã có, kiểm tra UID, metadata, lịch sử và nguồn automation trước khi kết luận ApplicationSet tự sync. Các namespace phải là fixtures riêng để kết quả dễ giải thích.
+If a ConfigMap already exists, check its UID, metadata, history, and automation sources before concluding ApplicationSet auto-synced. Namespaces must be clean fixtures so results remain explainable.
 
-### 8.6. Manual sync Blue, giữ Green chưa sync
+### 8.6. Manual Sync Blue, Keep Green Unsynced
 
 ```bash
 argocd app diff appset-loop-blue \
@@ -397,15 +397,15 @@ kubectl --context "$TARGET_CONTEXT" -n appset-loop-green \
   get configmap loop-demo
 ```
 
-Kỳ vọng Blue có message v1 còn Green chưa có ConfigMap. Cả hai Application vẫn được ApplicationSet quản lý, nhưng trạng thái triển khai riêng biệt theo operation của chúng. Không cần sync toàn bộ set để sửa một app.
+Expect Blue to have message v1 while Green has no ConfigMap yet. Both Applications are still managed by the ApplicationSet, but their deployment states are independent per their operations. You do not need to sync the whole set to update one app.
 
-`app diff` có thể trả exit code báo có khác biệt; đọc output để phân biệt với lỗi render. Không dùng prune, force hoặc replace ở lab ConfigMap này.
+`app diff` may return a non-zero exit code indicating differences exist; read the output to distinguish that from render errors. Do not use prune, force, or replace in this ConfigMap lab.
 
-### 8.7. Đổi một tham số generator, quan sát hai bước riêng
+### 8.7. Change One Generator Parameter, Observe Two Separate Steps
 
-Trong ApplicationSet, chỉ đổi `repoPath` của phần tử Blue thành `lab/appset-loops/v2`; giữ tên/environment/namespace Blue và toàn bộ phần Green. Đưa thay đổi qua nguồn quản lý và apply lại đúng file ApplicationSet.
+In the ApplicationSet, change only the Blue element's `repoPath` to `lab/appset-loops/v2`; keep Blue's name/environment/namespace and all of Green unchanged. Apply the exact updated ApplicationSet file through your management path.
 
-Đọc Application Blue:
+Read Application Blue:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -419,15 +419,15 @@ kubectl --context "$TARGET_CONTEXT" -n appset-loop-blue \
   get configmap loop-demo -o jsonpath='{.data.message}{"\n"}'
 ```
 
-Trước manual sync mới, kỳ vọng source.path của Application đã là v2 nhưng live ConfigMap vẫn v1. Đây là hai bằng chứng ở hai vòng khác nhau:
+Before a new manual sync, expect the Application's `source.path` to already be v2 while the live ConfigMap is still v1. These are two pieces of evidence from two different loops:
 
 ```text
-ApplicationSet controller: cập nhật desired Application sang path v2
-Application controller: thấy desired workload v2 khác live v1
-Chưa có manual sync và không auto-sync: live chưa được cập nhật
+ApplicationSet controller: updated desired Application to path v2
+Application controller: sees desired workload v2 differs from live v1
+No manual sync yet and no auto-sync: live has not been updated
 ```
 
-Sau khi diff đúng ConfigMap, sync riêng Blue:
+After verifying the ConfigMap diff, sync Blue individually:
 
 ```bash
 argocd app diff appset-loop-blue \
@@ -437,45 +437,45 @@ argocd app sync appset-loop-blue \
   --app-namespace "$ARGO_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc lại message và UID ConfigMap. Kỳ vọng message v2, UID giữ nguyên nếu chỉ cập nhật tại chỗ. Green vẫn trỏ v1 và không tự có ConfigMap vì lab chưa sync nó.
+Re-read the ConfigMap message and UID. Expect message v2, with the UID unchanged if updated in place. Green still points to v1 and does not automatically get a ConfigMap because the lab has not synced it.
 
-Nếu path không đổi, kiểm tra policy create/update, template, ignored fields và conditions của ApplicationSet. Nếu path đổi nhưng live không đổi sau yêu cầu sync, chuyển sang operation/source/permission của Application; không sửa generator lặp lại để chữa một lỗi Kubernetes.
+If the path did not change, inspect create/update policy, template, ignored fields, and ApplicationSet conditions. If the path changed but live did not update after a sync request, move to the Application's operation/source/permissions; do not repeatedly edit the generator to cure a Kubernetes error.
 
-### 8.8. Chỉ sửa manifest workload, không sửa ApplicationSet
+### 8.8. Edit Only the Workload Manifest, Not the ApplicationSet
 
-Đổi message trong file Git v2 thành một nội dung mới, commit/push nhánh mà Blue đang theo dõi. Không sửa generator hoặc template.
+Change the message in the Git v2 file to new content, then commit and push to the branch Blue is tracking. Do not touch the generator or template.
 
-Refresh/diff Blue. Kỳ vọng Application phát hiện desired workload mới dù source.path vẫn v2 và tập Applications không thay đổi. Manual sync Blue sẽ áp message mới theo vòng đối soát Application.
+Refresh/diff Blue. Expect the Application to detect the new desired workload even though `source.path` is still v2 and the Application set did not change. Manually syncing Blue will apply the new message via the Application reconciliation loop.
 
-Bước này chứng minh ApplicationSet không cần được apply lại cho mọi commit của workload. Cũng không cần Git generator tham gia để Application hiện có theo dõi source của chính nó.
+This step proves ApplicationSet does not need to be re-applied for every workload commit. Nor does a Git generator need to be involved for an existing Application to track its own source.
 
-### 8.9. Phiếu kết quả
+### 8.9. Result Sheet
 
-| Mốc | ApplicationSet/Applications | Workload Blue | Workload Green |
+| Milestone | ApplicationSet/Applications | Blue Workload | Green Workload |
 |---|---|---|---|
-| Apply baseline | Có hai app, đều path v1 | Chưa có | Chưa có |
-| Manual sync Blue | Tập app không đổi | v1 | Chưa có |
-| Đổi tham số Blue sang v2 | Blue path v2, Green path v1 | Vẫn v1 trước sync | Chưa có |
-| Manual sync Blue tiếp | Tập app không đổi | v2 | Chưa có |
-| Commit workload v2 mới | AppSet không đổi, Blue OutOfSync | Giá trị trước sync | Chưa có |
-| Sync Blue | AppSet không đổi | Giá trị mới | Chưa có |
+| Apply baseline | Two apps exist, both path v1 | Not present | Not present |
+| Manual sync Blue | App set unchanged | v1 | Not present |
+| Change Blue parameter to v2 | Blue path v2, Green path v1 | Still v1 before sync | Not present |
+| Manual sync Blue again | App set unchanged | v2 | Not present |
+| New workload v2 commit | AppSet unchanged, Blue OutOfSync | Pre-sync value | Not present |
+| Sync Blue | AppSet unchanged | New value | Not present |
 
-Bảng dựa trên điều kiện lab không có auto-sync hay nguồn ghi khác. Nếu kết quả khác, ghi nguồn điều khiển thực tế thay vì sửa bằng tay cho giống bảng.
+The table assumes lab conditions with no auto-sync or other writers. If results differ, record the actual controlling source rather than editing manually to match the table.
 
-## 9. Dọn lab mà vẫn hiểu từng tầng
+## 9. Cleaning Up the Lab While Understanding Each Layer
 
-Có thể giữ lab để tiếp tục học. Nếu dọn, xác nhận đúng set chỉ có hai Application và chúng chỉ quản lý ConfigMap bài học.
+You can keep the lab to continue learning. If cleaning up, confirm the exact set has only two Applications and they only manage the lesson ConfigMaps.
 
-Một cách dọn tường minh là giữ Applications trước rồi kết thúc từng app theo phạm vi đã kiểm tra:
+One explicit cleanup approach is keeping the Applications first, then terminating each app within the verified scope:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   delete applicationset appset-loops --cascade=orphan
 ```
 
-Lựa chọn orphan ở đây giữ Application dependents khi xóa set. Đọc lại Applications và owner references; set không còn nên không tạo lại con. Nó không tự tuyên bố workload đã bị dọn.
+The orphan option here preserves dependent Applications when deleting the set. Re-read the Applications and owner references; with the set gone, it will not recreate the children. This does not claim that workloads were cleaned up.
 
-Sau đó dùng Argo CD xóa từng Application có cascade tường minh:
+Then use Argo CD to delete each Application with explicit cascade:
 
 ```bash
 argocd app delete appset-loop-blue --cascade=true --wait \
@@ -485,28 +485,28 @@ argocd app delete appset-loop-green --cascade=true --wait \
   --app-namespace "$ARGO_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-CLI cascade có thể thêm cơ chế finalizer cần thiết cho yêu cầu dọn Application. Đọc prompt và phạm vi trước xác nhận; Green chưa có ConfigMap cũng phải kiểm tra trước khi kết thúc.
+CLI cascade may add the finalizer needed for the Application deletion request. Read prompts and scope before confirming; even Green, which had no ConfigMap, must be verified before finishing.
 
-Xác minh Application đã mất và ConfigMap lab không còn ở cả hai namespace. Chỉ dọn project sau khi không còn Application tham chiếu; không xóa namespace do quy trình khác chuẩn bị. Cập nhật nguồn bootstrap để lab không được tái tạo ngoài ý muốn.
+Verify that the Applications are gone and lab ConfigMaps no longer remain in either namespace. Only clean up the project after no Applications reference it; do not delete namespaces prepared by other processes. Update bootstrap sources so the lab is not recreated unexpectedly.
 
-Không xóa một Application con trong khi ApplicationSet vẫn sinh nó rồi kết luận rằng thao tác xóa “không có tác dụng”: controller có thể đang khôi phục đúng tập mong muốn. Muốn bàn giao hoặc ngừng quản lý cần xử lý nguồn sinh trước.
+Do not delete a child Application while the ApplicationSet is still generating it and conclude that the delete command "had no effect": the controller may be restoring the desired set. To hand over or stop managing, handle the generating source first.
 
-## 10. Chọn nơi bắt đầu điều tra
+## 10. Choosing Where to Start Investigation
 
-| Triệu chứng | Tầng kiểm tra trước |
+| Symptom | Layer to check first |
 |---|---|
-| Không sinh Application hoặc số lượng sai | Generator output, template, ApplicationSet conditions/events |
-| Tên Application trùng hoặc không hợp lệ | Cách tạo metadata.name từ tham số và tính duy nhất đầu ra |
-| Source/path/project của con không cập nhật | Policy update hiệu lực, template và ignore rules |
-| Sửa con bị quay về | Nguồn generator/template đang quản lý field |
-| Có Application nhưng repo/render lỗi | Source/revision/path và repo-server/credentials |
-| Có Application OutOfSync nhưng không triển khai | Manual/automated policy, sync windows và operation |
-| Sync Kubernetes Forbidden | Principal và quyền tại destination |
-| AppSet không lỗi nhưng Deployment không Healthy | Application health và điều kiện workload/controller liên quan |
-| Xóa con rồi nó xuất hiện lại | ApplicationSet còn sinh con, không phải workload self-heal |
-| Bỏ phần tử khiến workload bị dọn | Policy xóa Application, owner references/finalizers và cơ chế cascade |
+| No Applications generated or wrong count | Generator output, template, ApplicationSet conditions/events |
+| Duplicate or invalid Application name | How `metadata.name` is built from parameters and output uniqueness |
+| Child source/path/project not updating | Effective update policy, template, and ignore rules |
+| Child edit gets reverted | Generator/template source owns the field |
+| Application exists but repo/render fails | Source/revision/path and repo-server/credentials |
+| Application OutOfSync but not deployed | Manual/automated policy, sync windows, and operation |
+| Kubernetes Sync Forbidden | Principal and permissions at destination |
+| AppSet healthy but Deployment not Healthy | Application health and relevant workload/controller conditions |
+| Child deleted then reappears | ApplicationSet still generating child, not workload self-heal |
+| Removing element causes workload cleanup | Application deletion policy, owner references/finalizers, and cascade mechanism |
 
-Các lệnh đọc hữu ích:
+Useful read commands:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -519,42 +519,42 @@ argocd app get appset-loop-blue \
   --app-namespace "$ARGO_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Nếu cần logs, xác định deployment/Pod controller thật của bản cài và quyền đọc trước. ApplicationSet controller logs phục vụ generator/template/quản lý con; application controller logs phục vụ đối soát/operation; repo-server logs phục vụ đường render. Không cần restart mọi thành phần để thay cho việc đọc đúng trạng thái.
+If logs are needed, identify the actual controller deployment/Pod of your installation and read permissions first. ApplicationSet controller logs cover generator/template/child management; application controller logs cover reconciliation/operations; repo-server logs cover rendering. Do not restart every component as a substitute for reading the right status.
 
-## 11. Quyền và phạm vi của hai controller
+## 11. Permissions and Scope of the Two Controllers
 
-ApplicationSet có thể tạo nhiều Application và chọn các field có ý nghĩa quản trị như project/destination/source. Vì vậy, quyền sửa ApplicationSet hoặc nguồn generator cần được kiểm soát phù hợp; quyền này khác quyền sync một app có sẵn. [Argo CD: ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet can create many Applications and choose governance-significant fields such as project/destination/source. Therefore, permission to edit an ApplicationSet or generator source must be controlled appropriately; this permission differs from syncing an existing app. [Argo CD: ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-ApplicationSet controller chủ yếu thao tác các Application trong phạm vi Kubernetes mà nó được cấu hình theo dõi/quản lý. Mô hình thường đặt set và con trong namespace Argo CD; các tính năng any-namespace thay đổi phạm vi được hỗ trợ theo cấu hình. Không biến mô tả triển khai mặc định thành khẳng định mọi bản cài đều chỉ có đúng một namespace có thể được theo dõi.
+The ApplicationSet controller primarily operates on Applications within the Kubernetes scope it is configured to watch/manage. The common model places the set and children in the Argo CD namespace; any-namespace features change the supported scope per configuration. Do not turn the default deployment description into a claim that every installation can watch only a single namespace.
 
-Còn application controller cần đường đọc nguồn và credentials/quyền destination cho workload. Người dùng được sửa template không tự cấp credentials remote mới. Khi hai tầng quyền khác nhau, có thể sinh được Application nhưng không triển khai được tài nguyên; đó là trạng thái phải chẩn đoán theo đúng API/principal.
+Meanwhile, the application controller needs source read access and destination credentials/permissions for workloads. A user allowed to edit a template does not automatically provision new remote credentials. When the two permission layers differ, Applications can be generated without being able to deploy resources; that state must be diagnosed per the right API/principal.
 
-Đừng cho dữ liệu generator không được tin cậy tự lựa chọn project rộng hoặc namespace control plane trong template chỉ vì generator giúp tự động hóa. Tự động hóa tạo Application làm tăng nhu cầu hiểu quyền của field, không giảm nhu cầu đó.
+Do not let untrusted generator data freely select broad projects or control-plane namespaces in a template just because the generator automates things. Automating Application creation increases the need to understand field permissions, rather than reducing it.
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Check Your Understanding
 
-**1. ApplicationSet vừa tạo hai Application, có chắc hai ConfigMap đã có không?**
+**1. ApplicationSet just created two Applications; are both ConfigMaps guaranteed to exist?**
 
-Không. Cần xem manual/automated sync và kết quả của từng Application.
+No. You must check manual/automated sync and the outcome of each Application.
 
-**2. ConfigMap bị sửa live, controller nào phát hiện drift workload?**
+**2. A ConfigMap is modified live; which controller detects workload drift?**
 
-Application controller theo desired manifests của Application. ApplicationSet controller không thay vòng đó.
+The application controller, based on the Application's desired manifests. The ApplicationSet controller does not replace that loop.
 
-**3. Thay source.path của Application con rồi bị trả lại, có phải Git workload sai không?**
+**3. Changing a child Application's `source.path` gets reverted; does that mean the workload Git repo is wrong?**
 
-Chưa thể kết luận. Có thể ApplicationSet đang đưa spec con trở về template theo policy update.
+Not yet. ApplicationSet may be restoring the child spec to the template according to the update policy.
 
-**4. `applicationsSync: create-update` có ngăn workload bị prune không?**
+**4. Does `applicationsSync: create-update` prevent workloads from being pruned?**
 
-Không. Nó điều khiển cách ApplicationSet sửa tập Application; prune workload là chính sách/operation của Application.
+No. It controls how ApplicationSet modifies the Application set; workload pruning is an Application policy/operation.
 
-**5. Chỉ sửa message trong path workload đang được con theo dõi có cần apply lại ApplicationSet không?**
+**5. When editing only the message in a workload path tracked by a child, do you need to re-apply the ApplicationSet?**
 
-Không theo baseline. Application hiện có tiếp tục theo dõi source/revision của chính nó và có thể phát hiện thay đổi.
+Not under the baseline. The existing Application continues tracking its own source/revision and can detect the change.
 
-**6. Vì sao phải đọc owner references và finalizers khi xóa set?**
+**6. Why must owner references and finalizers be inspected when deleting a set?**
 
-Vì vòng đời xóa đi qua ApplicationSet, Application và workload, với Kubernetes garbage collection và Argo CD finalization ở các tầng khác nhau.
+Because deletion lifecycle flows through ApplicationSet, Application, and workload, with Kubernetes garbage collection and Argo CD finalization operating at different layers.
 
-Khi nhìn một thay đổi, hãy chỉ ra object đầu vào và object đầu ra của mỗi vòng reconcile. ApplicationSet quản lý tập Application; từng Application tiếp tục quản lý desired/live của workload. Cách tách này giúp đặt policy đúng chỗ và tìm đúng tầng khi việc triển khai chưa đạt trạng thái mong muốn.
+When looking at a change, point out the input object and output object of each reconcile loop. ApplicationSet manages the set of Applications; each Application continues managing the desired/live state of its workload. Separating them this way helps put policies in the right place and find the right layer when a deployment has not reached its desired state.

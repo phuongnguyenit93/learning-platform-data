@@ -1,22 +1,22 @@
-# Thêm và bỏ phần tử mà vẫn đồng bộ hai phía
+# Adding and Removing Elements While Keeping Both Sides Synchronized
 
-Trong JPA, một quan hệ **một-nhiều hai chiều** (*bidirectional one-to-many*) có hai góc nhìn của cùng một liên kết: entity cha giữ một collection các entity con, còn từng entity con giữ tham chiếu về cha. Nếu ứng dụng chỉ cập nhật một phía, hai object trong bộ nhớ sẽ mô tả **hai trạng thái quan hệ khác nhau**. Điều này có thể dẫn tới SQL không như dự kiến, lỗi khóa ngoại hoặc logic nghiệp vụ đọc dữ liệu cũ ngay trong một transaction.
+In JPA, a **bidirectional one-to-many** relationship has two views of the same link: the parent entity holds a collection of child entities, and each child entity holds a reference back to the parent. If the application updates only one side, the two objects in memory describe **two different relationship states**. This can lead to unexpected SQL, foreign key errors, or business logic reading stale data within the same transaction.
 
-Cách thực hành phổ biến là tạo các **phương thức hỗ trợ liên kết** (*association helper methods*) trên entity, chẳng hạn `addLine(...)` và `removeLine(...)`. Mỗi phương thức thay đổi **cả collection phía cha lẫn tham chiếu phía con**, đồng thời được thiết kế phù hợp với vai trò **owning side**, `cascade` và `orphanRemoval`.
+A common practice is to create **association helper methods** on the entity, such as `addLine(...)` and `removeLine(...)`. Each method updates **both the parent-side collection and the child-side reference**, while aligning with the **owning side**, `cascade`, and `orphanRemoval`.
 
-Bài học thuộc chương **Quan hệ một-nhiều** của chủ đề *Data Persistence Relational Access ORM JPA* giải thích vì sao cần đồng bộ hai phía, đưa ra mã Java hoàn chỉnh và phân tích sự khác biệt giữa bỏ liên kết, xóa bản ghi con và chuyển phần tử giữa hai cha.
+This lesson in the **One-to-Many Relationships** chapter of *Data Persistence Relational Access ORM JPA* explains why bidirectional synchronization is needed, provides complete Java code, and analyzes the differences among unlinking, deleting the child record, and transferring an element between two parents.
 
-## 1. Quan hệ một-nhiều hai chiều có những phía nào?
+## 1. Which Sides Exist in a Bidirectional One-to-Many Relationship?
 
-Ví dụ đơn hàng có nhiều dòng hàng:
+Example of an order with many order lines:
 
-- Một `PurchaseOrder` có thể chứa nhiều `OrderLine`.
-- Một `OrderLine` thuộc về đúng một `PurchaseOrder` trong mô hình này.
-- Trong cơ sở dữ liệu, bảng `order_lines` giữ cột `order_id` làm khóa ngoại đến `purchase_orders.id`.
+- One `PurchaseOrder` can contain many `OrderLine`s.
+- One `OrderLine` belongs to exactly one `PurchaseOrder` in this model.
+- In the database, the `order_lines` table holds the `order_id` column as a foreign key to `purchase_orders.id`.
 
 ```mermaid
 erDiagram
-    PURCHASE_ORDERS ||--o{ ORDER_LINES : "chứa"
+    PURCHASE_ORDERS ||--o{ ORDER_LINES : "contains"
     PURCHASE_ORDERS {
         bigint id PK
         varchar order_code UK
@@ -30,7 +30,7 @@ erDiagram
     }
 ```
 
-Một schema quan hệ minh họa:
+An illustrative relational schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -49,71 +49,71 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong JPA, có hai annotation quan trọng:
+In JPA, there are two key annotations:
 
 ```java
-// Bên cha: phía nghịch đảo (inverse / non-owning).
+// Parent side: inverse / non-owning side.
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 
-// Bên con: phía sở hữu (owning side).
+// Child side: owning side.
 @ManyToOne
 @JoinColumn(name = "order_id")
 private PurchaseOrder order;
 ```
 
-**`@ManyToOne` bên con là owning side** của liên kết khóa ngoại. `@OneToMany(mappedBy = "order")` bên cha là inverse side: nó nói rằng tên field `order` trên entity `OrderLine` mới là nơi quyết định quan hệ ở tầng mapping.
+**`@ManyToOne` on the child side is the owning side** of the foreign key link. `@OneToMany(mappedBy = "order")` on the parent side is the inverse side: it states that the `order` field on the `OrderLine` entity is what defines the relationship at the mapping layer.
 
-Thuộc tính `mappedBy = "order"` phải trỏ đúng **tên thuộc tính Java `order`** của `OrderLine`, không phải tên cột SQL `order_id`.
+The attribute `mappedBy = "order"` must point to the exact **Java attribute name `order`** of `OrderLine`, not the SQL column name `order_id`.
 
-### Hai phía không tự được đồng bộ như một cấu trúc Java duy nhất
+### Both Sides Are Not Automatically Synchronized as One Java Structure
 
-Giả sử có:
+Suppose we have:
 
 ```java
 PurchaseOrder order = ...;
 OrderLine line = ...;
 ```
 
-Nếu chỉ gọi `order.getLines().add(line)`, collection phía cha đã chứa `line`, nhưng `line.getOrder()` có thể vẫn `null`. Ngược lại, nếu chỉ gọi `line.setOrder(order)`, khóa ngoại phía sở hữu đã được chỉ định nhưng collection `order.getLines()` trong bộ nhớ có thể vẫn không chứa `line`.
+If you only call `order.getLines().add(line)`, the parent-side collection contains `line`, yet `line.getOrder()` may remain `null`. Conversely, if you only call `line.setOrder(order)`, the owning-side foreign key is set, yet the in-memory `order.getLines()` collection may still not contain `line`.
 
-JPA không tự đảm bảo rằng mọi phép gán Java vào một phía đều ngay lập tức cập nhật phía còn lại. **Ứng dụng phải giữ các object nhất quán khi thao tác quan hệ hai chiều**.
+JPA does not automatically guarantee that every Java assignment on one side immediately updates the other side. **The application must keep objects consistent when manipulating bidirectional relationships.**
 
-## 2. Định nghĩa bất biến khi thêm và bỏ
+## 2. Defining Invariants When Adding and Removing
 
-Một **bất biến** (*invariant*) là điều kiện cần luôn đúng sau mỗi thao tác nghiệp vụ công khai.
+An **invariant** is a condition that must always hold true after every public business operation.
 
-Trong ví dụ này, ta mong muốn:
+In this example, we want:
 
-| Tình huống | `order.lines` | `line.order` |
+| Scenario | `order.lines` | `line.order` |
 |---|---|---|
-| Dòng đã thuộc đơn | Có chứa đúng instance `line` | Trỏ tới `order` |
-| Dòng mới chưa gắn đơn | Không nằm trong collection của đơn nào | `null` |
-| Dòng vừa được thêm vào đơn | Đã chứa `line` | Được gán `order` |
-| Dòng vừa bị bỏ khỏi đơn | Không còn `line` | Được đặt `null` |
-| Dòng của đơn khác | Không được tự động chuyển nếu chính sách cấm | Vẫn trỏ tới đơn cũ |
+| Line already belongs to order | Contains the exact `line` instance | Points to `order` |
+| New line not yet attached to an order | Not in any order's collection | `null` |
+| Line just added to order | Now contains `line` | Assigned to `order` |
+| Line just removed from order | No longer contains `line` | Set to `null` |
+| Line of another order | Must not be silently moved if policy forbids | Still points to old order |
 
-Ta có thể viết bất biến chính bằng ý tưởng:
+We can express the core invariant conceptually as:
 
 ```text
-Nếu một OrderLine thuộc PurchaseOrder:
-    order.lines chứa line
-    VÀ
+If an OrderLine belongs to PurchaseOrder:
+    order.lines contains line
+    AND
     line.order == order
 
-Nếu OrderLine đã được tách khỏi PurchaseOrder:
-    order.lines không chứa line
-    VÀ
+If OrderLine has been detached from PurchaseOrder:
+    order.lines does not contain line
+    AND
     line.order != order
 ```
 
-**Tính nhất quán của object model** là mục tiêu ngay tại thời điểm gọi phương thức; còn **tính nhất quán trong database** phụ thuộc vào transaction, flush, constraint và mapping JPA. Hai lớp trách nhiệm này liên quan nhưng không đồng nhất.
+**Object model consistency** is the goal right at method invocation time; **database consistency** depends on transactions, flush, constraints, and JPA mapping. These two layers of responsibility are related but not identical.
 
-## 3. Mẫu entity hoàn chỉnh: PurchaseOrder và OrderLine
+## 3. Complete Entity Pattern: `PurchaseOrder` and `OrderLine`
 
-Ví dụ sử dụng Jakarta Persistence (`jakarta.persistence.*`), Java 17+ và cách truy cập bằng field vì annotation đặt trên field.
+The example uses Jakarta Persistence (`jakarta.persistence.*`), Java 17+, and field access since annotations are placed on fields.
 
-### 3.1. Bên cha: PurchaseOrder
+### 3.1. Parent Side: `PurchaseOrder`
 
 File `src/main/java/demo/PurchaseOrder.java`:
 
@@ -159,7 +159,7 @@ public class PurchaseOrder {
     private List<OrderLine> lines = new ArrayList<>();
 
     protected PurchaseOrder() {
-        // Constructor không tham số theo yêu cầu JPA.
+        // No-arg constructor required by JPA.
     }
 
     public PurchaseOrder(String orderCode) {
@@ -190,8 +190,8 @@ public class PurchaseOrder {
                     "Line already belongs to another order");
         }
 
-        // So sánh bằng reference để phân biệt các entity mới
-        // chưa có ID, tránh phụ thuộc equals/hashCode.
+        // Compare by reference to distinguish new entities
+        // without IDs, avoiding dependence on equals/hashCode.
         for (OrderLine existing : lines) {
             if (existing == line) {
                 line.linkTo(this);
@@ -220,19 +220,19 @@ public class PurchaseOrder {
 }
 ```
 
-Ý nghĩa các quyết định:
+Meaning of the design decisions:
 
-- `mappedBy = "order"` chỉ ra rằng bên `OrderLine.order` là owning side.
-- `cascade = CascadeType.ALL` có cả `PERSIST`, `MERGE` và `REMOVE`, phù hợp khi các dòng hàng thuộc trọn vòng đời của đơn; **không mặc định phù hợp với entity được nhiều cha dùng chung**.
-- `orphanRemoval = true` yêu cầu xóa entity con khi nó bị tách khỏi quan hệ và trở thành orphan trong mô hình vòng đời này.
-- Collection được khởi tạo thành `new ArrayList<>()` để thêm phần tử trước khi entity được persist.
-- Getter trả một `unmodifiableList` nhằm hướng mã nghiệp vụ đến `addLine`/`removeLine`.
-- Hai phương thức helper thao tác **cả hai phía**, ngăn việc caller sửa collection mà quên sửa `line.order`.
-- So sánh `existing == line` giúp phương thức thao tác với đúng instance, ngay cả khi hai entity mới cùng có `id == null`. Đây là chính sách phù hợp với helper minh họa; không thay thế một chiến lược entity equality tổng quát.
+- `mappedBy = "order"` indicates that `OrderLine.order` is the owning side.
+- `cascade = CascadeType.ALL` includes `PERSIST`, `MERGE`, and `REMOVE`, fitting when order lines belong entirely to the order's lifecycle; **not suitable by default for entities shared across multiple parents**.
+- `orphanRemoval = true` instructs deleting a child entity when it is detached from the relationship and becomes orphaned in this lifecycle model.
+- The collection is initialized to `new ArrayList<>()` so elements can be added before the entity is persisted.
+- The getter returns an `unmodifiableList` to direct business code toward `addLine`/`removeLine`.
+- Both helper methods mutate **both sides**, preventing callers from modifying the collection while forgetting `line.order`.
+- Comparing `existing == line` lets the method operate on the exact instance, even when two new entities both have `id == null`. This policy suits the illustrative helper; it does not replace a general entity equality strategy.
 
-**Lưu ý:** getter không sửa được collection không có nghĩa collection tự bất biến với JPA. Provider vẫn có thể quản lý field `lines` trực tiếp thông qua field access.
+**Note:** an unmodifiable collection returned by a getter does not make the collection immutable to JPA. The provider can still manage the `lines` field directly via field access.
 
-### 3.2. Bên con: OrderLine
+### 3.2. Child Side: `OrderLine`
 
 File `src/main/java/demo/OrderLine.java`:
 
@@ -300,7 +300,7 @@ public class OrderLine {
         return order;
     }
 
-    // Package-private: tránh cho code bên ngoài tự đổi một phía.
+    // Package-private: prevents external code from changing only one side.
     void linkTo(PurchaseOrder order) {
         this.order = order;
     }
@@ -314,19 +314,19 @@ public class OrderLine {
 }
 ```
 
-Các thuộc tính đáng chú ý:
+Notable attributes:
 
-- `@ManyToOne` biểu diễn mỗi dòng thuộc một đơn.
-- `@JoinColumn(name = "order_id")` là nơi ánh xạ FK trong `order_lines`.
-- `optional = false` và `nullable = false` diễn đạt rằng dòng đã lưu phải thuộc về một đơn; constraint `NOT NULL` thực tế ở database vẫn cần được duy trì.
-- `fetch = FetchType.LAZY` tránh mặc định tải cha mỗi khi truy vấn con; provider có thể sử dụng proxy/cơ chế lazy.
-- `linkTo` không public, nhằm thống nhất việc sửa liên kết thông qua helper của cha thay vì để mọi nơi gọi setter độc lập.
+- `@ManyToOne` expresses that each line belongs to one order.
+- `@JoinColumn(name = "order_id")` maps the FK in `order_lines`.
+- `optional = false` and `nullable = false` express that a persisted line must belong to an order; the actual `NOT NULL` constraint in the database still must be maintained.
+- `fetch = FetchType.LAZY` avoids loading the parent by default whenever querying children; the provider may use a proxy/lazy mechanism.
+- `linkTo` is non-public to standardize link changes through the parent's helper rather than exposing an independent setter everywhere.
 
-Đây là hai entity mô tả một quan hệ, không phải hai collection độc lập. Mỗi dòng hàng có một FK thật, và **owning side chính là field `OrderLine.order`**.
+These are two entities describing a single relationship, not two independent collections. Each order line has one real FK, and **the owning side is the `OrderLine.order` field**.
 
-## 4. Đi qua từng bước của addLine()
+## 4. Walking Through `addLine()` Step by Step
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-2026-001");
@@ -335,93 +335,93 @@ OrderLine coffee = new OrderLine("SKU-COFFEE", 2);
 order.addLine(coffee);
 ```
 
-Phương thức `addLine` thực hiện:
+The `addLine` method performs:
 
-1. Từ chối `null` để tránh collection chứa giá trị không phải entity hợp lệ.
-2. Nếu dòng đã thuộc **một đơn khác**, ném lỗi thay vì âm thầm chuyển quyền sở hữu.
-3. Nếu đúng instance đã nằm trong collection, đảm bảo lại phía con rồi kết thúc; không thêm trùng.
-4. Nếu chưa có, thêm `coffee` vào `order.lines`.
-5. Gán `coffee.order = order`.
+1. Reject `null` to prevent the collection from holding invalid non-entity values.
+2. If the line already belongs to **another order**, throw an error instead of silently transferring ownership.
+3. If the exact instance is already in the collection, re-ensure the child side and return; do not add a duplicate.
+4. Otherwise, add `coffee` to `order.lines`.
+5. Assign `coffee.order = order`.
 
-Sau lệnh, các điều kiện sau đúng ngay trong Java:
+Right after the call, these conditions hold in Java:
 
 ```java
-order.getLines().contains(coffee); // true nếu dùng identity-based equals mặc định.
+order.getLines().contains(coffee); // true when using default identity-based equals.
 coffee.getOrder() == order;         // true
 ```
 
-Không phải đợi `flush` hoặc `commit` mới có sự đồng bộ này. Đó là lý do helper nên nằm gần mô hình domain.
+You do not have to wait for `flush` or `commit` to achieve this synchronization. That is why helpers should live close to the domain model.
 
-### Vì sao không viết mỗi dòng này?
+### Why Not Write Just This Single Line?
 
 ```java
 order.getLines().add(coffee);
 ```
 
-Ngoài việc getter minh họa trả collection không cho sửa, ngay cả khi getter trả list trực tiếp thì câu lệnh trên **chỉ thay đổi inverse side**. Field `coffee.order` vẫn `null`. Khi được persist, provider có thể không có giá trị hợp lệ cho FK `order_id` và database từ chối vì `NOT NULL`.
+Aside from the illustrative getter returning an unmodifiable collection, even if the getter returned a mutable list directly, that statement **only changes the inverse side**. The `coffee.order` field remains `null`. When persisted, the provider may lack a valid value for the `order_id` FK and the database will reject it due to `NOT NULL`.
 
-### Vì sao không chỉ gọi setter bên con?
+### Why Not Call Only the Child's Setter?
 
 ```java
-coffee.setOrder(order); // Ví dụ cách viết thường thấy.
+coffee.setOrder(order); // Commonly seen style.
 ```
 
-Nếu setter chỉ gán field owning side, SQL có thể được lập theo FK mới, nhưng `order.getLines()` đang được sử dụng trong cùng persistence context có thể **không phản ánh dòng vừa gắn**. Các quy tắc tính tổng tiền, kiểm tra số lượng hoặc hiển thị dữ liệu đang dùng collection có thể nhận kết quả sai.
+If a setter assigns only the owning-side field, SQL can be emitted with the new FK, yet `order.getLines()` currently in use within the same persistence context may **not reflect the newly attached line**. Rules calculating totals, checking item counts, or rendering data using the collection may receive wrong results.
 
-**Mẫu tốt:** code bên ngoài gọi `order.addLine(coffee)`; entity cha chịu trách nhiệm làm đúng cả hai cập nhật.
+**Good pattern:** external code calls `order.addLine(coffee)`; the parent entity takes responsibility for performing both updates properly.
 
-## 5. Đi qua từng bước của removeLine()
+## 5. Walking Through `removeLine()` Step by Step
 
-Giả sử `coffee` đang nằm trong `order`:
+Suppose `coffee` is currently inside `order`:
 
 ```java
 order.removeLine(coffee);
 ```
 
-Helper:
+The helper:
 
-1. Duyệt collection và tìm **đúng instance** `coffee`.
-2. Xóa instance khỏi `order.lines`.
-3. Nếu phía con đang trỏ về `order`, đặt `coffee.order = null`.
+1. Iterates the collection and finds the **exact instance** `coffee`.
+2. Removes the instance from `order.lines`.
+3. If the child side points to `order`, sets `coffee.order = null`.
 
-Ngay sau đó:
+Immediately afterward:
 
 ```java
 order.getLines().contains(coffee); // false
 coffee.getOrder() == null;          // true
 ```
 
-Đây là trạng thái **đối tượng trong bộ nhớ**. Trong mapping hiện tại, khi entity cha đang managed và transaction flush, `orphanRemoval = true` làm cho entity con bị tách khỏi collection được lên lịch **xóa khỏi database**. Như vậy cột FK có `NOT NULL` không buộc ứng dụng phải lưu trạng thái orphan cuối cùng với `order_id = NULL`.
+This is the **in-memory object** state. In the current mapping, when the parent entity is managed and the transaction flushes, `orphanRemoval = true` causes the child entity detached from the collection to be scheduled for **deletion from the database**. Thus, a `NOT NULL` FK column does not force the application to persist an orphaned state with `order_id = NULL`.
 
-Cần phân biệt ý nghĩa của hai sự kiện:
+Distinguish the meaning of two events:
 
-- **Bỏ khỏi collection:** một thao tác Java.
-- **Xóa hàng của con:** hành vi persistence được cấu hình bằng `orphanRemoval = true` và xảy ra khi provider đồng bộ thay đổi trong transaction.
+- **Removing from collection:** a Java operation.
+- **Deleting the child row:** a persistence behavior configured via `orphanRemoval = true` and occurring when the provider synchronizes changes in a transaction.
 
-Với entity đang `new` chưa được persist, bỏ khỏi collection trước khi persist thường chỉ khiến entity đó **không được chèn** qua cascade từ cha. Không có hàng DB nào để xóa.
+For a `new` entity never yet persisted, removing it from the collection prior to persisting usually just prevents it from **being inserted** via parent cascade. There is no DB row to delete.
 
-### Không dùng removeLine để chuyển một dòng đang tồn tại sang cha khác
+### Do Not Use `removeLine` to Transfer an Existing Line to Another Parent
 
-Ví dụ này đặt `orphanRemoval = true` vì dòng hàng là thành phần vòng đời của đơn. Một khi đã tách, nó được xem là orphan cần xóa. **Không nên** gọi `oldOrder.removeLine(line)` rồi `newOrder.addLine(line)` trong cùng transaction với kỳ vọng dòng cũ được chuyển chủ an toàn: provider có thể đã đánh dấu nó để xóa và báo lỗi khi tái gắn.
+This example sets `orphanRemoval = true` because an order line is a lifecycle component of the order. Once detached, it is treated as an orphan to delete. **Do not** call `oldOrder.removeLine(line)` and then `newOrder.addLine(line)` in the same transaction expecting the old line to transfer safely: the provider may already have marked it for deletion and throw an error when re-attaching.
 
-Nếu nghiệp vụ thực sự cho phép chuyển con giữa các cha, cần thiết kế mapping **không có orphan removal tự động** cho phép chuyển quyền sở hữu; cách làm được trình bày ở phần sau.
+If business rules genuinely allow moving children between parents, design a mapping **without automatic orphan removal** that permits ownership transfer; how to do so is shown in a later section.
 
-## 6. Cascade và orphanRemoval là hai cơ chế khác nhau
+## 6. Cascade and `orphanRemoval` Are Two Different Mechanisms
 
-Dễ nhầm `cascade = CascadeType.REMOVE` và `orphanRemoval = true` vì cả hai đều có thể dẫn tới xóa entity con.
+It is easy to confuse `cascade = CascadeType.REMOVE` with `orphanRemoval = true` because both can result in deleting child entities.
 
-| Hành động | `cascade = REMOVE` | `orphanRemoval = true` |
+| Action | `cascade = REMOVE` | `orphanRemoval = true` |
 |---|---|---|
-| Gọi `em.remove(parent)` | Thao tác remove lan sang con theo mapping | Con thuộc riêng parent cũng được xử lý theo vòng đời phụ thuộc |
-| Chỉ gọi `parent.removeLine(child)` | **Không tự động xóa chỉ vì phần tử bị bỏ khỏi collection** | Có thể xóa child vì bị tách khỏi quan hệ |
-| Đổi parent của child | Không quyết định tự động xóa | Rủi ro child bị coi là orphan; không dùng để chuyển ownership |
-| Phù hợp khi | Parent remove cần lan tới các dependent entity | Child có vòng đời không tồn tại độc lập ngoài parent |
+| Call `em.remove(parent)` | Remove operation propagates to children per mapping | Children exclusively owned by parent are also handled per dependent lifecycle |
+| Call only `parent.removeLine(child)` | **Does not automatically delete merely because element was removed from collection** | Can delete child because it was detached from the relationship |
+| Change child's parent | Does not decide automatic deletion | Risk of child being treated as orphan; do not use for transferring ownership |
+| Suitable when | Parent removal must propagate to dependent entities | Child has no independent existence outside parent |
 
-`CascadeType.ALL` bao gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`. Trong mô hình order/line, lựa chọn `ALL` cộng `orphanRemoval = true` có thể hợp lý vì dòng hàng không tồn tại hợp lệ ngoài đơn. Nhưng nếu quan hệ là **Department–Employee**, nhân viên có vòng đời riêng và có thể chuyển phòng ban, không nên mặc định dùng `orphanRemoval = true` hoặc cascade remove toàn bộ.
+`CascadeType.ALL` includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. In an order/line model, choosing `ALL` plus `orphanRemoval = true` can make sense because an order line cannot validly exist outside an order. However, if the relationship is **Department–Employee**, where employees have their own lifecycles and can transfer departments, do not default to `orphanRemoval = true` or blanket remove cascade.
 
-### Nếu orphanRemoval = false thì sao?
+### What If `orphanRemoval = false`?
 
-Giả sử đổi mapping:
+Suppose the mapping is changed to:
 
 ```java
 @OneToMany(mappedBy = "order",
@@ -429,18 +429,18 @@ Giả sử đổi mapping:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi `removeLine` gán `line.order = null`, bên owning side yêu cầu xóa liên kết. Nếu database cho phép FK `NULL`, JPA có thể cập nhật `order_id = NULL`, và dòng vẫn tồn tại ở DB. Nếu FK bị khai báo `NOT NULL` như ví dụ, transaction có thể thất bại vì không thể lưu một dòng không có cha.
+When `removeLine` sets `line.order = null`, the owning side asks to clear the link. If the database allows `NULL` FK, JPA can update `order_id = NULL`, and the row remains in the DB. If the FK is declared `NOT NULL` as in the example, the transaction can fail because a parentless line cannot be persisted.
 
-Do đó, **helper và mapping phải cùng thể hiện chính sách vòng đời**:
+Therefore, **helpers and mappings must jointly reflect lifecycle policy**:
 
-- Con được phép độc lập → FK nullable phù hợp, không cần orphanRemoval.
-- Con phải bị xóa khi tách → orphanRemoval true và helper remove tương ứng.
-- Con được chuyển từ cha này sang cha khác → không tự động orphan-remove, cập nhật sở hữu bằng một thao tác chuyển liên kết.
-- Muốn “bỏ liên kết” nhưng vẫn giữ FK non-null và con không chuyển cha → yêu cầu nghiệp vụ/schema đang mâu thuẫn; cần chọn hành vi cụ thể thay vì chỉ sửa một phía trong Java.
+- Child allowed to exist independently → nullable FK fits, no `orphanRemoval` needed.
+- Child must be deleted upon detachment → `orphanRemoval` true and matching remove helper.
+- Child moves from one parent to another → no automatic orphan-remove; update ownership with a link-transfer operation.
+- Want to "unlink" while keeping a non-null FK and not moving the child → business/schema requirements conflict; pick a concrete behavior instead of modifying only one side in Java.
 
-## 7. Java SE: ví dụ thêm, persist, bỏ và commit
+## 7. Java SE: Example of Adding, Persisting, Removing, and Committing
 
-Ta sử dụng các entity ở phần 3, `EntityManagerFactory` và transaction `RESOURCE_LOCAL`. Tạo tệp `src/main/resources/META-INF/persistence.xml`:
+We use the entities from Section 3, `EntityManagerFactory`, and `RESOURCE_LOCAL` transactions. Create `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -474,7 +474,7 @@ Ta sử dụng các entity ở phần 3, `EntityManagerFactory` và transaction 
 </persistence>
 ```
 
-Ứng dụng cần dependency tương thích của `jakarta.persistence-api`, một JPA provider như Hibernate ORM và JDBC driver H2. Thuộc tính `drop-and-create` chỉ phù hợp trong môi trường học/test vì có thể **xóa dữ liệu**; ứng dụng thật nên quản lý schema bằng migration.
+The application requires compatible dependencies for `jakarta.persistence-api`, a JPA provider such as Hibernate ORM, and the H2 JDBC driver. `drop-and-create` is appropriate only in learning/test environments because it can **wipe data**; real applications should manage schemas with migrations.
 
 File `src/main/java/demo/Main.java`:
 
@@ -516,8 +516,8 @@ public class Main {
                 order.addLine(first);
                 order.addLine(second);
 
-                // Một lần persist parent; CascadeType.ALL
-                // bao gồm PERSIST cho các dòng đang liên kết.
+                // Single persist on parent; CascadeType.ALL
+                // includes PERSIST for linked lines.
                 em.persist(order);
 
                 tx.commit();
@@ -552,8 +552,8 @@ public class Main {
                 OrderLine first = order.getLines().get(0);
                 order.removeLine(first);
 
-                // orphanRemoval=true => child được xóa
-                // khi transaction flush/commit.
+                // orphanRemoval=true => child is deleted
+                // when transaction flushes/commits.
                 tx.commit();
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -588,18 +588,18 @@ public class Main {
 }
 ```
 
-Với một lần chạy thành công và không có dữ liệu khác, kết quả dự kiến tương tự:
+On a successful run with no pre-existing data, the expected output is similar to:
 
 ```text
 Order: PO-2026-001
 Lines remaining: 1
 ```
 
-Đây là kết quả minh họa; log và thứ tự SQL cụ thể phụ thuộc provider và cấu hình. Chương trình tạo hai dòng, persist cha cùng con nhờ cascade, tải lại đơn rồi bỏ một dòng qua helper. Do orphanRemoval, số hàng con còn lại sau commit là một.
+This is an illustrative result; exact logs and SQL order depend on the provider and configuration. The program creates two lines, persists parent and children via cascade, reloads the order, and removes one line through the helper. Because of `orphanRemoval`, one child row remains after commit.
 
-### SQL có thể trông như thế nào?
+### What Might the SQL Look Like?
 
-Khi tạo:
+On creation:
 
 ```sql
 INSERT INTO purchase_orders (order_code, version) VALUES (?, ?);
@@ -607,37 +607,37 @@ INSERT INTO order_lines (order_id, sku, quantity) VALUES (?, ?, ?);
 INSERT INTO order_lines (order_id, sku, quantity) VALUES (?, ?, ?);
 ```
 
-Khi xóa một dòng:
+When deleting a line:
 
 ```sql
 DELETE FROM order_lines WHERE id = ?;
 ```
 
-SQL trên chỉ diễn đạt **ý tưởng**. Provider có thể thay đổi thứ tự cột, thêm ràng buộc optimistic locking, batch, cách sinh ID hoặc lệnh cập nhật tùy chiến lược và mapping. Nên xem log SQL và execution behavior thực tế nếu cần chẩn đoán.
+The SQL above expresses only the **concept**. The provider may change column order, add optimistic locking checks, batch statements, or modify ID generation and updates depending on strategy and mapping. Inspect actual SQL logs and execution behavior when diagnosing issues.
 
-## 8. Đồng bộ khi xóa cả entity cha
+## 8. Synchronizing When Deleting the Entire Parent Entity
 
-Nếu trong transaction ta gọi:
+If within a transaction you call:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 em.remove(order);
 ```
 
-`cascade = CascadeType.ALL` bao gồm `REMOVE`, nên thao tác remove từ parent được lan đến các dependent `OrderLine`. Provider sắp xếp hoặc phát các thao tác cần thiết để đáp ứng foreign key và semantics của mapping.
+`cascade = CascadeType.ALL` includes `REMOVE`, so the remove operation from the parent propagates to dependent `OrderLine`s. The provider orders or issues the necessary statements to satisfy foreign keys and mapping semantics.
 
-Đây là tình huống **khác** với gọi `order.removeLine(line)`:
+This is a **different** scenario from calling `order.removeLine(line)`:
 
-- `em.remove(order)`: yêu cầu xóa chính entity cha và lan remove theo cascade.
-- `order.removeLine(line)`: entity cha vẫn tồn tại, chỉ một con bị tách và xóa theo orphanRemoval.
+- `em.remove(order)`: requests deleting the parent entity itself and cascading removal.
+- `order.removeLine(line)`: the parent entity remains; only one child is detached and deleted via `orphanRemoval`.
 
-Nếu child còn liên kết với dữ liệu độc lập khác hoặc được nhiều parent tham chiếu, cascade remove rộng có thể gây xóa dữ liệu không mong đợi hoặc lỗi FK. Mô hình vòng đời cần được quyết định theo nghiệp vụ trước khi chọn `CascadeType.ALL`.
+If children are linked to other independent data or referenced by multiple parents, broad remove cascading can cause unintended data deletion or FK errors. Lifecycle models must be decided from business rules before selecting `CascadeType.ALL`.
 
-## 9. Trường hợp chuyển phần tử giữa hai cha
+## 9. Transferring an Element Between Two Parents
 
-Trong một số quan hệ một-nhiều, entity con **được phép chuyển chủ**; ví dụ nhân viên chuyển phòng ban. Đây là nghiệp vụ khác với xóa dòng hàng của đơn.
+In some one-to-many relationships, a child entity **is permitted to change owners**, such as an employee transferring departments. This is a different business operation from deleting an order line.
 
-Giả sử `Department` ↔ `Employee`:
+Suppose `Department` ↔ `Employee`:
 
 ```java
 @Entity
@@ -648,7 +648,7 @@ public class Department {
     @OneToMany(mappedBy = "department")
     private List<Employee> employees = new ArrayList<>();
 
-    // Chuyển employee khi quan hệ không có orphanRemoval.
+    // Transfer employee when relationship has no orphanRemoval.
     public void assignEmployee(Employee employee) {
         Objects.requireNonNull(employee);
 
@@ -672,7 +672,7 @@ public class Department {
 }
 ```
 
-Ở phía con, `Employee.department` là owning side:
+On the child side, `Employee.department` is the owning side:
 
 ```java
 @Entity
@@ -694,22 +694,22 @@ public class Employee {
 }
 ```
 
-Các snippet này chỉ minh họa **phần liên kết**; cần bổ sung constructor JPA, import và thuộc tính nghiệp vụ để thành ứng dụng độc lập. Trong phương thức `assignEmployee`:
+These snippets only illustrate **the linking logic**; JPA constructors, imports, and business attributes must be added to make a standalone application. Inside `assignEmployee`:
 
-1. Lấy cha cũ trước khi thay đổi.
-2. Gỡ đúng instance khỏi collection cha cũ.
-3. Thêm vào collection cha mới.
-4. Đặt `employee.department = newDepartment`, là owning side.
+1. Capture the old parent before modifying anything.
+2. Remove the exact instance from the old parent's collection.
+3. Add it to the new parent's collection.
+4. Set `employee.department = newDepartment`, which is the owning side.
 
-Khi cả hai parent và employee đang managed trong transaction, provider có thể phát `UPDATE employee SET department_id = ? WHERE id = ?`. Cách này tránh trạng thái `department_id = NULL` giữa hai nơi nếu cuối cùng employee luôn phải thuộc một department.
+When both parents and the employee are managed within the transaction, the provider can emit `UPDATE employee SET department_id = ? WHERE id = ?`. This avoids an intermediate `department_id = NULL` state when an employee must always belong to a department.
 
-**Điều kiện:** mapping chuyển chủ trong ví dụ **không dùng orphanRemoval**, không cascade REMOVE tùy tiện và cả hai phía đang được thao tác theo vòng đời phù hợp. Với dòng đơn có orphanRemoval, chuyển quyền sở hữu bằng hai helper remove/add thường không an toàn.
+**Conditions:** the transfer mapping in the example **does not use `orphanRemoval`**, does not arbitrarily cascade `REMOVE`, and manipulates both sides according to the appropriate lifecycle. For order lines with `orphanRemoval`, transferring ownership via remove/add helpers is usually unsafe.
 
-## 10. Đồng bộ trong Spring Data JPA và tầng service
+## 10. Synchronizing in Spring Data JPA and the Service Layer
 
-Mặc dù ví dụ chính dùng Java SE, nguyên tắc tương tự áp dụng khi Spring quản lý transaction.
+Although the main example uses Java SE, the same principles apply when Spring manages transactions.
 
-Một service tạo đơn:
+A service that creates orders:
 
 ```java
 @Service
@@ -743,12 +743,12 @@ public class OrderService {
                         "Line not found in order"));
 
         order.removeLine(target);
-        // Managed entity + orphanRemoval; provider flush khi transaction kết thúc.
+        // Managed entity + orphanRemoval; provider flushes when transaction ends.
     }
 }
 ```
 
-Mẫu này giả định có Spring Data repository:
+This pattern assumes a Spring Data repository:
 
 ```java
 public interface PurchaseOrderRepository
@@ -756,31 +756,31 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Cần các import Spring tương ứng cho `@Service`, `@Transactional` và `JpaRepository`. Phương thức `removeLine` hoạt động trên entity **managed** do repository tải trong transaction; thường không cần gọi `save(order)` lần nữa để dirty checking nhận thay đổi. Nếu entity bị detached do transaction đã kết thúc, việc sửa collection ngoài transaction không tự khiến DB thay đổi.
+Include corresponding Spring imports for `@Service`, `@Transactional`, and `JpaRepository`. The `removeLine` method operates on a **managed** entity loaded by the repository within the transaction; calling `save(order)` again is usually unnecessary for dirty checking to detect changes. If the entity is detached because the transaction has already ended, mutating the collection outside a transaction will not automatically persist changes to the DB.
 
-Phải xử lý lazy loading: truy cập `order.getLines()` khi persistence context còn mở, hoặc dùng truy vấn fetch phù hợp (`@EntityGraph`/JPQL fetch join/projection). Không ép API controller truy cập trực tiếp collection lazy sau khi service đã đóng transaction và kỳ vọng nó luôn hoạt động.
+Lazy loading must be handled: access `order.getLines()` while the persistence context is open, or use an appropriate fetch query (`@EntityGraph`/JPQL fetch join/projection). Do not force API controllers to access lazy collections directly after the service closes the transaction and expect it to always work.
 
-## 11. Thay toàn bộ collection: dùng helper theo chênh lệch
+## 11. Replacing the Entire Collection: Use Helpers by Diff
 
-API cập nhật đơn có thể nhận danh sách các dòng mới. Một cách thiếu an toàn là:
+An order update API may receive a new list of lines. An unsafe approach is:
 
 ```java
-// Tránh thay trực tiếp object collection đang do JPA quản lý:
+// Avoid replacing the JPA-managed collection object directly:
 order.lines = requestLines;
 ```
 
-Với entity managed, Hibernate/JPA có thể đang theo dõi một collection wrapper cụ thể. Thay reference collection trực tiếp có thể làm mất tracking, gây thao tác orphan không mong đợi hoặc exception tùy provider.
+On a managed entity, Hibernate/JPA may be tracking a specific persistent collection wrapper. Replacing the collection reference directly can break tracking, cause unexpected orphan operations, or throw exceptions depending on the provider.
 
-Nếu nghiệp vụ cần thay danh sách, hãy xác định **dòng cần thêm, cần giữ, cần xóa** rồi gọi helper tương ứng:
+If business logic needs to replace the list, determine **lines to add, keep, and remove**, then call the corresponding helpers:
 
 ```java
-// Ví dụ: xóa toàn bộ dòng theo đúng quy tắc hai phía.
+// Example: remove all lines following bidirectional rules.
 List<OrderLine> snapshot = new ArrayList<>(order.getLines());
 for (OrderLine line : snapshot) {
     order.removeLine(line);
 }
 
-// Sau đó thêm các dòng mới.
+// Then add new lines.
 for (RequestedLine requestLine : requestedLines) {
     order.addLine(
             new OrderLine(requestLine.sku(), requestLine.quantity())
@@ -788,49 +788,49 @@ for (RequestedLine requestLine : requestedLines) {
 }
 ```
 
-`RequestedLine` là DTO ví dụ do ứng dụng tự định nghĩa. Cách xóa hết và thêm lại phù hợp khi toàn bộ child thực sự được xem là mới; nếu cần **giữ ID, audit, liên kết phụ hoặc timestamp** của các dòng không đổi, phải tính chênh lệch và cập nhật dòng cũ bằng ID. Với `orphanRemoval = true`, việc gỡ các child cũ có thể làm chúng bị xóa ở flush.
+`RequestedLine` is an illustrative application-defined DTO. Deleting everything and re-adding works when all children are truly treated as new; if you need to **preserve IDs, audit trails, secondary links, or timestamps** of unchanged lines, compute a diff and update existing lines by ID. With `orphanRemoval = true`, removing old children can cause them to be deleted on flush.
 
-Một phương thức update đầy đủ nên kiểm soát các trường hợp trùng dòng, ID không thuộc parent hiện tại, dữ liệu không hợp lệ và cạnh tranh cập nhật.
+A thorough update method should also guard against duplicate lines, IDs not belonging to the current parent, invalid inputs, and concurrent updates.
 
-## 12. List, Set và equals/hashCode ảnh hưởng ra sao?
+## 12. How Do `List`, `Set`, and `equals`/`hashCode` Affect This?
 
-### Dùng List
+### Using `List`
 
-`List<OrderLine>` phù hợp khi cần giữ các phần tử và thao tác theo collection. Tuy nhiên, `List` **không tự đảm bảo thứ tự hàng DB** sau khi tải lại; muốn có thứ tự ổn định có thể dùng `@OrderBy` theo cột hoặc `@OrderColumn` khi thứ tự vị trí phải được lưu như trạng thái quan hệ.
+`List<OrderLine>` works well when holding items and operating as a collection. However, `List` **does not automatically guarantee DB row order** after reloading; if stable order is needed, you can use `@OrderBy` on a column or `@OrderColumn` when positional order must be stored as relationship state.
 
-Trong helper ở phần 3, ta dùng so sánh tham chiếu `==` để tìm đúng instance. Điều này có ích khi hai entity mới chưa có ID và một phương thức `equals/hashCode` không phù hợp có thể coi chúng bằng nhau.
+In Section 3's helper, we used `==` reference comparison to find the exact instance. This helps when two new entities lack IDs and an unsuitable `equals`/`hashCode` method might treat them as equal.
 
-### Dùng Set
+### Using `Set`
 
-`Set<OrderLine>` có thể hợp lý nếu domain muốn ngăn phần tử trùng theo một equality ổn định. Nhưng nếu `equals/hashCode` chỉ dựa vào `id` mà hai entity mới đều có `id == null`, triển khai ngây thơ có thể khiến các phần tử mới bị coi như nhau.
+`Set<OrderLine>` can make sense if the domain wants to prevent duplicates under stable equality. However, if `equals`/`hashCode` relies solely on `id` while two new entities both have `id == null`, a naive implementation can treat distinct new items as equal.
 
-Không đặt các field mutable như `quantity` vào `hashCode` rồi sửa chúng khi entity nằm trong `HashSet`. Khi chọn `Set`, cần chiến lược equality/hash code phù hợp với vòng đời entity và proxy của provider.
+Do not include mutable fields like `quantity` in `hashCode` and then modify them while the entity sits in a `HashSet`. When choosing `Set`, you need an equality/hash code strategy compatible with entity lifecycles and provider proxies.
 
-### Trùng SKU có phải trùng entity không?
+### Is a Duplicate SKU a Duplicate Entity?
 
-Hai dòng có cùng `sku` chưa chắc là cùng entity; ví dụ có thể có chiết khấu/lô hàng khác nhau. Nếu quy tắc nghiệp vụ chỉ cho một SKU trên mỗi đơn, helper cần một kiểm tra nghiệp vụ (ví dụ tìm dòng theo SKU và cộng số lượng), kết hợp unique constraint thích hợp ở DB. `List` và `Set` không tự thay thế quy tắc domain đó.
+Two lines with the same `sku` are not necessarily the same entity; for instance, they may have different discounts or batches. If business rules allow only one SKU per order, the helper needs a business check (e.g., finding the line by SKU and summing quantity), paired with an appropriate DB unique constraint. `List` and `Set` alone do not enforce that domain rule.
 
-## 13. Những tình huống dễ gây sai lệch
+## 13. Situations Prone to Desynchronization
 
-| Cách làm | Hiện tượng | Cách xử lý |
+| Practice | Symptom | How to Handle |
 |---|---|---|
-| Chỉ `order.lines.add(line)` | Owning side `line.order` không đổi; FK có thể sai hoặc null | Luôn gọi `order.addLine(line)` |
-| Chỉ `line.order = order` | Collection của cha đang dùng trong bộ nhớ có thể thiếu dòng | Đồng bộ thêm vào collection cha |
-| Chỉ `order.lines.remove(line)` | Con vẫn trỏ đến cha, object model mâu thuẫn | Đồng bộ cả `line.order` |
-| Gọi `remove` với `orphanRemoval=false` và FK `NOT NULL` | Có thể bị lỗi constraint ở flush | Chọn delete, chuyển cha hoặc cho FK nullable theo nghiệp vụ |
-| Gỡ orphan rồi gắn sang cha khác với `orphanRemoval=true` | Có thể bị xóa hoặc lỗi entity state | Thiết kế chuyển chủ riêng, không dùng orphanRemoval |
-| Sửa collection của detached parent | DB chưa tự được cập nhật | Tải entity managed trong transaction, áp dụng diff qua helper |
-| Thay nguyên collection reference | Tracking/orphan handling có thể sai | Giữ wrapper của provider, thay từng phần tử bằng helper |
-| Dùng `CascadeType.ALL` cho con được chia sẻ | Xóa cha có thể gây xóa con dùng ở nơi khác | Chọn cascade theo vòng đời, cân nhắc model khác |
-| Truy cập lazy collection sau đóng EM | Có thể gặp lazy initialization exception | Fetch trong transaction hoặc projection |
-| Getter public trả list mutable | Caller dễ quên đồng bộ owning side | Trả view không cho sửa và cung cấp helper |
+| Only `order.lines.add(line)` | Owning side `line.order` unchanged; FK may be wrong or null | Always call `order.addLine(line)` |
+| Only `line.order = order` | Parent collection currently in memory may miss the line | Synchronize adding to parent collection |
+| Only `order.lines.remove(line)` | Child still points to parent; object model contradicts itself | Synchronize `line.order` as well |
+| Calling `remove` with `orphanRemoval=false` and `NOT NULL` FK | Can fail constraint on flush | Choose delete, transfer parent, or nullable FK per business rules |
+| Detaching orphan then attaching to another parent with `orphanRemoval=true` | May be deleted or fail entity state | Design dedicated owner transfer without `orphanRemoval` |
+| Modifying collection of detached parent | DB is not automatically updated | Load managed entity in transaction, apply diff via helpers |
+| Replacing entire collection reference | Tracking/orphan handling can break | Preserve provider wrapper, replace elements via helpers |
+| Using `CascadeType.ALL` for shared children | Deleting parent can delete children used elsewhere | Choose cascade per lifecycle, consider another model |
+| Accessing lazy collection after closing EM | Can hit lazy initialization exception | Fetch inside transaction or use projection |
+| Public getter returning mutable list | Callers easily forget to update owning side | Return unmodifiable view and provide helpers |
 
-### Tránh hai setter gọi nhau vô hạn
+### Avoiding Infinite Mutual Setter Calls
 
-Một mẫu dễ mắc lỗi:
+An error-prone pattern:
 
 ```java
-// Ví dụ SAI nếu hai method gọi qua lại không có điểm dừng.
+// WRONG example if two methods call each other without stopping.
 void PurchaseOrder.addLine(OrderLine line) {
     lines.add(line);
     line.setOrder(this);
@@ -842,11 +842,11 @@ void OrderLine.setOrder(PurchaseOrder order) {
 }
 ```
 
-Khi đó `addLine` gọi `setOrder`, `setOrder` lại gọi `addLine` vô tận. Có thể giải quyết bằng việc **chỉ một helper công khai điều phối cả hai phía**, còn setter nội bộ chỉ gán field, như mẫu `addLine` + `linkTo` trong phần 3. Nếu cho cả hai phía một API công khai, phải thiết kế guard và hành vi xóa/thêm rất rõ để tránh vòng lặp, trùng phần tử và trạng thái trung gian sai.
+Here `addLine` calls `setOrder`, and `setOrder` calls `addLine` endlessly. This can be solved by **having only one public helper coordinate both sides**, while the internal setter merely assigns the field, as in the `addLine` + `linkTo` pattern in Section 3. If both sides expose a public API, clear guards and add/remove logic are required to prevent loops, duplicate elements, and invalid intermediate states.
 
-## 14. Transaction, flush và database constraint
+## 14. Transactions, Flush, and Database Constraints
 
-Trong một transaction:
+Inside a transaction:
 
 ```text
 load parent (managed)
@@ -855,59 +855,59 @@ load parent (managed)
 parent.addLine(newChild)
    |
    v
-parent.lines chứa newChild
+parent.lines contains newChild
 newChild.order == parent
    |
    v
 flush / commit
    |
    v
-INSERT child với FK parent_id đúng
+INSERT child with correct parent_id FK
 ```
 
-Cơ chế **dirty checking** và collection tracking của provider dựa vào metadata mapping để quyết định INSERT/UPDATE/DELETE. Tuy nhiên, khi code chỉ sửa inverse side mà không sửa owning side, không thể kỳ vọng provider tự suy ra khóa ngoại đúng từ trạng thái collection.
+The provider's **dirty checking** and collection tracking rely on mapping metadata to decide `INSERT`/`UPDATE`/`DELETE`. However, when code modifies only the inverse side and skips the owning side, you cannot expect the provider to infer the right foreign key from collection state.
 
-Các cơ chế bảo đảm khác nhau:
+Different layers of guarantees:
 
-- **Java helper:** giữ nhất quán hai tham chiếu trong bộ nhớ.
-- **JPA mapping:** xác định owner, cascade, orphan removal và cách ghi liên kết.
-- **Transaction:** gom thay đổi thành một đơn vị commit/rollback.
-- **Database constraint:** bảo vệ FK, NOT NULL, UNIQUE và các invariant quan trọng ngay cả khi có chương trình ngoài JPA ghi dữ liệu.
+- **Java helpers:** keep both references consistent in memory.
+- **JPA mapping:** defines owner, cascade, orphan removal, and how links are persisted.
+- **Transactions:** group changes into an atomic commit/rollback unit.
+- **Database constraints:** enforce FK, `NOT NULL`, `UNIQUE`, and key invariants even when tools outside JPA write data.
 
-Cần cẩn thận với cập nhật đồng thời: hai transaction có thể đọc cùng parent rồi thêm/bỏ con độc lập. `@Version` trên parent là công cụ optimistic locking nhưng **không được mặc định rằng mọi thay đổi collection inverse luôn làm tăng version parent trong mọi provider/mapping**. Khi nghiệp vụ phải chặn lost update hoặc giới hạn số con, hãy đo/kiểm chứng SQL, versioning, khóa và ràng buộc DB theo yêu cầu.
+Be careful with concurrent updates: two transactions may read the same parent and independently add/remove children. `@Version` on the parent is an optimistic locking tool, but **do not assume every inverse collection modification increments the parent's version in every provider/mapping**. When business rules must prevent lost updates or cap child count, measure/verify SQL, versioning, locks, and DB constraints as required.
 
-## 15. Khi dùng orphanRemoval với soft delete và audit
+## 15. Using `orphanRemoval` with Soft Delete and Auditing
 
-`orphanRemoval = true` thể hiện ý nghĩa **xóa entity con** khi bị tách khỏi quan hệ. Nếu hệ thống dùng **soft delete** (chuyển `deleted = true`) hoặc cần lưu lịch sử dòng đơn, cấu hình orphan removal mặc định không tự chuyển thành soft delete nghiệp vụ.
+`orphanRemoval = true` means **deleting the child entity** when it is detached from the relationship. If a system uses **soft delete** (setting `deleted = true`) or must retain order line history, default orphan removal does not automatically turn into a business soft delete.
 
-Các hướng thiết kế:
+Design directions:
 
-1. Nếu con thực sự bị loại khỏi hệ thống, orphanRemoval true là lựa chọn đơn giản.
-2. Nếu cần giữ lịch sử, giữ entity con và cập nhật trạng thái/hành vi đọc theo thiết kế riêng.
-3. Nếu xóa phải tạo audit event hoặc outbox record, đặt logic đó ở service/domain flow hoặc cơ chế lifecycle được thiết kế rõ; không dựa vào việc remove collection tự phát tất cả sự kiện nghiệp vụ.
-4. Nếu child được tái sử dụng giữa các parent, không xem nó là orphan có thể xóa khi một parent bỏ liên kết.
+1. If the child is truly purged from the system, `orphanRemoval` true is a simple choice.
+2. If history must be kept, keep the child entity and update its status/query behavior via a custom design.
+3. If deletion must emit an audit event or outbox record, place that logic in the service/domain flow or a well-designed lifecycle mechanism; do not rely on collection removal to emit all business events.
+4. If a child is reused across parents, do not treat it as an orphan deletable when one parent removes the link.
 
-Đừng chọn `orphanRemoval = true` chỉ để “JPA tự xử lý”. Nó chính là một **quy tắc vòng đời** của dữ liệu.
+Do not pick `orphanRemoval = true` just so "JPA handles it automatically." It is a **data lifecycle rule**.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-### Bài 1 — Phát hiện một phía bị thiếu
+### Exercise 1 — Spot the Missing Side
 
-Cho:
+Given:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-2026-101");
 OrderLine item = new OrderLine("SKU-A", 3);
 
-// Một lập trình viên có thể đã viết:
+// A developer may have written:
 order.getLines().add(item);
 ```
 
-Hãy giải thích vì sao lệnh này bị ngăn bởi getter trong ví dụ, và vì sao nếu đổi getter thành list mutable thì `item.getOrder()` vẫn có thể là `null`. Sửa bằng cách gọi `order.addLine(item)`; quan sát invariant hai phía ngay trong bộ nhớ.
+Explain why this statement is blocked by the getter in our example, and why if the getter returned a mutable list, `item.getOrder()` could still be `null`. Fix it by calling `order.addLine(item)`; observe the two-sided invariant in memory.
 
-### Bài 2 — Viết removeAllLines đúng
+### Exercise 2 — Write `removeAllLines` Correctly
 
-Viết method:
+Write the method:
 
 ```java
 public void removeAllLines() {
@@ -918,38 +918,38 @@ public void removeAllLines() {
 }
 ```
 
-Giải thích vì sao ta duyệt bản copy và gọi helper thay vì chỉ `lines.clear()`. Với `orphanRemoval = true`, dự đoán số bản ghi còn lại sau commit.
+Explain why we iterate over a copy and call the helper instead of merely calling `lines.clear()`. With `orphanRemoval = true`, predict the number of remaining records after commit.
 
-### Bài 3 — So sánh hai cấu hình orphanRemoval
+### Exercise 3 — Compare Two `orphanRemoval` Configurations
 
-Tạo hai cấu hình một-nhiều ở môi trường test:
+Create two one-to-many configurations in a test environment:
 
-- A: `orphanRemoval = true`, FK `NOT NULL`.
-- B: `orphanRemoval = false`, FK nullable.
+- A: `orphanRemoval = true`, `NOT NULL` FK.
+- B: `orphanRemoval = false`, nullable FK.
 
-Persist parent với hai child, gỡ một child bằng helper rồi commit. Quan sát SQL có thể là `DELETE` ở A và `UPDATE ... SET parent_id = NULL` ở B. Giải thích vì sao kết quả phụ thuộc mapping và provider.
+Persist a parent with two children, remove one child via helper, and commit. Observe that SQL may be `DELETE` in A and `UPDATE ... SET parent_id = NULL` in B. Explain why the outcome depends on mapping and provider.
 
-### Bài 4 — Chuyển nhân viên giữa phòng ban
+### Exercise 4 — Transfer Employees Between Departments
 
-Với quan hệ `Department–Employee` không có orphanRemoval, viết method `assignEmployee` đảm bảo nhân viên biến mất khỏi collection của phòng cũ, xuất hiện ở phòng mới và `employee.department` trỏ về phòng mới. Kiểm tra giá trị FK sau commit.
+With a `Department–Employee` relationship having no `orphanRemoval`, write an `assignEmployee` method ensuring the employee disappears from the old department's collection, appears in the new department, and `employee.department` points to the new department. Verify the FK value after commit.
 
-### Bài 5 — Xử lý API cập nhật danh sách
+### Exercise 5 — Handle a List-Update API
 
-Một request gửi các dòng `(id, sku, quantity)`. Hãy xây dựng thuật toán đối chiếu với collection hiện có để giữ dòng không đổi, cập nhật `quantity` của dòng đã tồn tại, thêm dòng mới và remove dòng thật sự bị xóa. Không thay reference của collection managed.
+A request sends lines `(id, sku, quantity)`. Build a reconciliation algorithm against the existing collection to keep unchanged lines, update `quantity` on existing lines, add new lines, and remove genuinely deleted lines. Do not replace the managed collection reference.
 
-### Bài 6 — Dùng entity con mới chưa có ID
+### Exercise 6 — Using New Child Entities Without IDs
 
-Thêm hai đối tượng `new OrderLine("SKU-A", 1)` khác nhau. Giải thích vì sao helper dùng so sánh identity khi kiểm tra có cùng instance hay chưa và vì sao thiết kế `equals/hashCode` chỉ dựa vào `id == null` có thể làm `Set` xử lý sai.
+Add two distinct `new OrderLine("SKU-A", 1)` objects. Explain why the helper uses identity comparison when checking for the same instance, and why an `equals`/`hashCode` design relying solely on `id == null` can cause `Set` to misbehave.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **Phía nào sở hữu FK trong quan hệ `@OneToMany(mappedBy="order")` + `@ManyToOne`?** Phía `@ManyToOne` của entity con, nơi khai báo `@JoinColumn`.
-2. **Vì sao gọi `parent.getChildren().add(child)` chưa đủ?** Vì nó chỉ cập nhật collection inverse, không nhất thiết thay đổi owning side `child.parent`.
-3. **Thêm một con đúng phải làm gì?** Thêm vào collection của cha **và** đặt tham chiếu cha trên con.
-4. **Bỏ một con đúng phải làm gì?** Xóa khỏi collection cha **và** cập nhật tham chiếu con theo chính sách vòng đời.
-5. **`orphanRemoval = true` khác `CascadeType.REMOVE` thế nào?** Orphan removal xử lý con bị tách khỏi quan hệ; cascade remove lan thao tác xóa cha sang con.
-6. **Có dùng `remove(old)` rồi `add(new)` để chuyển con khi bật orphanRemoval không?** Không nên, vì con bị tách có thể được đánh dấu xóa.
-7. **Vì sao không thay toàn bộ `List` của entity managed bằng `new ArrayList`?** Có thể làm mất hoặc phá tracking collection/orphan của provider; nên cập nhật qua helper.
-8. **Nếu ngoài Java hai phía đúng nhưng FK sai ở database thì còn thiếu gì?** Cần kiểm tra mapping owning side, transaction, flush và constraint; object invariant không tự thay thế cơ chế persistence.
+1. **Which side owns the FK in `@OneToMany(mappedBy="order")` + `@ManyToOne`?** The `@ManyToOne` side of the child entity, where `@JoinColumn` is declared.
+2. **Why is calling `parent.getChildren().add(child)` insufficient?** Because it only updates the inverse collection and does not necessarily change the owning side `child.parent`.
+3. **What must adding a child properly do?** Add to the parent's collection **and** set the parent reference on the child.
+4. **What must removing a child properly do?** Remove from the parent's collection **and** update the child reference per lifecycle policy.
+5. **How does `orphanRemoval = true` differ from `CascadeType.REMOVE`?** Orphan removal handles a child detached from the relationship; cascade remove propagates parent deletion down to children.
+6. **Should you use `remove(old)` then `add(new)` to move a child when `orphanRemoval` is enabled?** No, because the detached child may be marked for deletion.
+7. **Why should you not replace a managed entity's `List` with a `new ArrayList`?** It can lose or break the provider's collection/orphan tracking; update through helpers instead.
+8. **If both sides are correct in Java yet the FK is wrong in the database, what might be missing?** Check owning-side mapping, transactions, flush, and constraints; object invariants do not replace persistence mechanisms.
 
-**Ghi nhớ:** Khi mô hình hóa quan hệ một-nhiều hai chiều trong JPA, hãy xác định **`@ManyToOne` là owning side**, dùng các helper như `addLine`/`removeLine` để cập nhật **collection phía cha và tham chiếu phía con trong cùng một thao tác**, rồi cấu hình `cascade`/`orphanRemoval` theo **vòng đời thực sự của entity con**. Đồng bộ hai phía ngay trong Java giúp logic nghiệp vụ nhất quán; transaction và ràng buộc database đảm bảo thay đổi được lưu theo thiết kế.
+**Takeaway:** When modeling a bidirectional one-to-many relationship in JPA, identify **`@ManyToOne` as the owning side**, use helpers like `addLine`/`removeLine` to update **the parent collection and child reference in a single operation**, and configure `cascade`/`orphanRemoval` according to **the child entity's actual lifecycle**. Synchronizing both sides immediately in Java keeps business logic consistent; transactions and database constraints ensure changes persist as designed.

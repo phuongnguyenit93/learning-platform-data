@@ -1,79 +1,79 @@
-# Tổ chức Mapper XML trong tài nguyên được đóng gói
+# Organizing Mapper XML in Packaged Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Mapper XML chỉ có tác dụng khi MyBatis thực sự đọc được nó ở thời điểm chạy. Một tệp nằm trong cửa sổ IDE chưa bảo đảm tệp đó có trong JAR, cũng chưa bảo đảm cấu hình đang dùng trỏ đúng đường dẫn bên trong artifact.
+Mapper XML only takes effect when MyBatis can actually read it at runtime. Seeing a file open in an IDE window does not guarantee that the file is inside the JAR, nor that the active configuration points to the right path inside the artifact.
 
-Trong chương **Mapper** của module **MYBATIS**, bài này hướng dẫn tổ chức tài nguyên XML từ source đến ứng dụng đã đóng gói. Thiết lập đúng giúp ứng dụng Java chủ động viết SQL và duy trì ánh xạ tham số, kết quả nhất quán qua các môi trường. Đây cũng là nền vận hành cho `resultMap`, SQL động, `TypeHandler`, giao dịch, cache, batch và tích hợp Spring Boot.
+In the **Mapper** chapter of the **MYBATIS** module, this lesson guides organizing XML resources from source tree to packaged application. Proper setup enables Java applications to write SQL proactively and maintain consistent parameter and result mappings across environments. This is also the operational foundation for `resultMap`, dynamic SQL, `TypeHandler`, transactions, caching, batching, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đường dẫn trong source, đường dẫn classpath và vị trí trong JAR.
-- Chọn một cách tổ chức Mapper XML dễ quản lý.
-- Đăng ký đúng tài nguyên trong MyBatis thuần hoặc cơ chế tích hợp Spring.
-- Tránh mất XML, thay đổi nội dung ngoài ý muốn và xung đột tài nguyên khi build.
-- Kiểm tra artifact cuối và chẩn đoán tình huống chỉ chạy được trong IDE.
+- Distinguish source paths, classpath resource paths, and locations inside a JAR.
+- Choose a manageable way to organize Mapper XML files.
+- Register resources properly in plain MyBatis or Spring integration mechanisms.
+- Avoid missing XML, unintended content alteration, and resource conflicts during builds.
+- Inspect the final artifact and diagnose "works in IDE only" issues.
 
-## 1. Ba lớp đường dẫn cần phân biệt
+## 1. Three Path Layers to Distinguish
 
-Giả sử source có tệp:
+Suppose the source tree contains:
 
 ```text
 src/main/resources/mybatis/shop/catalog/ProductMapper.xml
 ```
 
-Đường dẫn tài nguyên để MyBatis đọc trên classpath là:
+The resource path for MyBatis to read from the classpath is:
 
 ```text
 mybatis/shop/catalog/ProductMapper.xml
 ```
 
-Trong một JAR ứng dụng thông thường, entry tương ứng có thể là:
+In a standard application JAR, the corresponding entry can be:
 
 ```text
 mybatis/shop/catalog/ProductMapper.xml
 ```
 
-`src/main/resources` là thư mục source mà công cụ build xử lý. Nó không trở thành phần tiền tố bắt buộc trong tên tài nguyên khi chạy ứng dụng.
+`src/main/resources` is the source directory processed by the build tool. It does not become a required prefix in resource names when running the application.
 
-| Loại đường dẫn | Ví dụ | Được dùng bởi |
+| Path Type | Example | Used By |
 | --- | --- | --- |
-| Source | `src/main/resources/mybatis/shop/catalog/ProductMapper.xml` | Người viết mã, IDE và công cụ build |
-| Classpath resource | `mybatis/shop/catalog/ProductMapper.xml` | MyBatis hoặc class loader lúc chạy |
-| JAR entry thông thường | `mybatis/shop/catalog/ProductMapper.xml` | Cấu trúc bên trong JAR thư viện/ứng dụng thông thường |
-| JAR entry trong Spring Boot executable JAR | `BOOT-INF/classes/mybatis/shop/catalog/ProductMapper.xml` | Cấu trúc đóng gói riêng của executable JAR |
+| Source | `src/main/resources/mybatis/shop/catalog/ProductMapper.xml` | Developers, IDEs, and build tools |
+| Classpath resource | `mybatis/shop/catalog/ProductMapper.xml` | MyBatis or class loader at runtime |
+| Standard JAR entry | `mybatis/shop/catalog/ProductMapper.xml` | Internal layout of standard library/app JARs |
+| Entry in Spring Boot executable JAR | `BOOT-INF/classes/mybatis/shop/catalog/ProductMapper.xml` | Packaging layout specific to executable JARs |
 
-Trong trường hợp Spring Boot ở hàng cuối, ứng dụng vẫn thường yêu cầu tài nguyên bằng tên classpath `mybatis/shop/catalog/ProductMapper.xml`. Không thêm `BOOT-INF/classes` vào cấu hình Mapper chỉ vì nhìn thấy tiền tố đó khi mở JAR.
+In the Spring Boot case in the last row, the application still normally requests the resource using the classpath name `mybatis/shop/catalog/ProductMapper.xml`. Do not prepend `BOOT-INF/classes` to Mapper configuration just because you saw that prefix when inspecting the JAR.
 
-## 2. Luồng từ source đến MyBatis
+## 2. Flow from Source to MyBatis
 
 ```mermaid
 flowchart TD
-    A[Mapper XML trong source resources] --> B[Bước xử lý tài nguyên]
-    B --> C[Thư mục đầu ra của build]
-    C --> D[JAR hoặc artifact triển khai]
-    D --> E[Runtime classpath và class loader]
-    E --> F[Cấu hình nạp Mapper]
-    F --> G[Mapped statements trong Configuration]
-    G --> H[Lời gọi Mapper thực thi SQL]
+    A[Mapper XML in source resources] --> B[Resource processing step]
+    B --> C[Build output directory]
+    C --> D[JAR or deployment artifact]
+    D --> E[Runtime classpath and class loader]
+    E --> F[Mapper loading configuration]
+    F --> G[Mapped statements in Configuration]
+    G --> H[Mapper calls execute SQL]
 ```
 
-Có thể lỗi tại từng mắt xích:
+Failures can happen at any link:
 
-- Source đặt ngoài vùng tài nguyên được build.
-- Quy tắc build loại bỏ XML hoặc đổi cấu trúc thư mục.
-- Artifact triển khai không phải artifact vừa kiểm tra.
-- Thư viện chứa Mapper không có trên runtime classpath.
-- Cấu hình nạp Mapper trỏ sai tên tài nguyên.
-- XML được đọc nhưng namespace hoặc ID không khớp interface.
+- Source file placed outside the built resource directories.
+- Build rules exclude XML or alter directory layout.
+- The deployed artifact is not the artifact just inspected.
+- A library containing Mappers is absent from the runtime classpath.
+- Mapper loading configuration points to the wrong resource name.
+- XML is read, yet namespace or ID does not match the interface.
 
-Vì vậy, “đã có file XML” và “đã có statement trong MyBatis” là hai điều khác nhau. Tài nguyên phải đi qua toàn bộ luồng mới trở thành câu lệnh có thể gọi.
+Hence, "having an XML file" and "having statements in MyBatis" are two different things. The resource must pass through the entire chain before becoming a callable statement.
 
-## 3. Hai cách tổ chức Mapper XML phổ biến
+## 3. Two Common Ways to Organize Mapper XML
 
-### 3.1. Theo thư mục tài nguyên riêng
+### 3.1. Dedicated Resource Directory
 
-Ví dụ:
+Example:
 
 ```text
 src/main/java/
@@ -86,9 +86,9 @@ src/main/resources/
   mybatis/shop/inventory/StockMapper.xml
 ```
 
-Ưu điểm là tập trung SQL vào vùng tài nguyên riêng, có thể chia theo nghiệp vụ. Cách này phù hợp khi đăng ký từng resource hoặc dùng cơ chế nạp theo mẫu đường dẫn của Spring.
+The advantage is centralizing SQL in a dedicated resource area, grouped by domain. This works well when registering individual resources or using Spring's path-pattern loader.
 
-Với MyBatis thuần, cần khai báo tên resource rõ ràng:
+With plain MyBatis, declare explicit resource names:
 
 ```xml
 <mappers>
@@ -97,11 +97,11 @@ Với MyBatis thuần, cần khai báo tên resource rõ ràng:
 </mappers>
 ```
 
-Đây là ví dụ cấu hình cho hai tài nguyên giả định đều tồn tại. Nếu ứng dụng chỉ có ProductMapper thì chỉ đăng ký tài nguyên đó; không để tham chiếu tới XML chưa được tạo.
+This is an example configuration assuming both resources exist. If the application only has `ProductMapper`, register only that resource; do not leave references to uncreated XML files.
 
-### 3.2. Theo đường dẫn package của interface
+### 3.2. Matching the Interface Package Path
 
-Ví dụ khác:
+Another layout:
 
 ```text
 src/main/java/
@@ -111,40 +111,40 @@ src/main/resources/
   vn/example/shop/catalog/ProductMapper.xml
 ```
 
-Interface có tên đầy đủ:
+The interface has the fully qualified name:
 
 ```text
 vn.example.shop.catalog.ProductMapper
 ```
 
-XML có tên classpath theo quy ước:
+The XML has the convention classpath name:
 
 ```text
 vn/example/shop/catalog/ProductMapper.xml
 ```
 
-Khi đăng ký interface, MyBatis có cơ chế tìm XML tương ứng tại đường dẫn theo tên interface. Đây là một lý do cách đặt này thuận tiện cho cấu hình theo class hoặc quét package Mapper.
+When registering an interface, MyBatis has a mechanism to search for the matching XML at the path derived from the interface name. This is one reason this layout is convenient for class-based configuration or Mapper package scanning.
 
-Không cần đặt XML cạnh tệp Java ngay trong `src/main/java` để đạt quan hệ đó. Hai tệp có thể nằm trong hai cây source khác nhau nhưng đi tới vị trí classpath tương ứng sau build.
+You do not need to place XML beside `.java` files inside `src/main/java` to achieve that relationship. Both files can live in separate source trees and land at aligned classpath locations after the build.
 
-### 3.3. Chọn theo cách nạp tài nguyên
+### 3.3. Choosing Based on Resource Loading Strategy
 
-| Cách tổ chức | Cách nạp phù hợp | Điều cần giữ đúng |
+| Organization Style | Suitable Loading Approach | What Must Stay Aligned |
 | --- | --- | --- |
-| `mybatis/shop/...` | Resource tường minh hoặc resolver tích hợp | Cấu hình khớp đường dẫn tài nguyên |
-| Theo package interface | Đăng ký interface với XML theo quy ước, hoặc resource tường minh | Tên XML và đường dẫn package khớp interface |
+| `mybatis/shop/...` | Explicit resource or integration resolver | Configuration matches resource path |
+| Interface package path | Register interface with convention XML, or explicit resource | XML filename and package path match interface |
 
-Không bắt buộc một kiểu cho mọi dự án. Điều quan trọng là nhóm hiểu rõ cách nạp và không vô tình trộn nhiều quy ước khiến một số Mapper chỉ được IDE tìm thấy.
+No single style is mandatory for every project. What matters is that the team understands the loading mechanism and avoids mixing conventions where some Mappers are only found by the IDE.
 
-## 4. Ví dụ một Mapper được đóng gói rõ ràng
+## 4. Example of a Cleanly Packaged Mapper
 
-Ví dụ chính của bài chọn vùng tài nguyên riêng:
+The main example in this lesson uses a dedicated resource path:
 
 ```text
 mybatis/shop/catalog/ProductMapper.xml
 ```
 
-### 4.1. Hợp đồng Java
+### 4.1. Java Contract
 
 ```java
 package vn.example.shop.catalog;
@@ -156,7 +156,7 @@ public interface ProductMapper {
 }
 ```
 
-Đối tượng nhận kết quả:
+Result object:
 
 ```java
 package vn.example.shop.catalog;
@@ -186,7 +186,7 @@ public class Product {
 }
 ```
 
-### 4.2. Nội dung XML
+### 4.2. XML Content
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -207,17 +207,17 @@ public class Product {
 </mapper>
 ```
 
-Namespace dùng tên đầy đủ của interface, không dùng đường dẫn `mybatis/shop/catalog`. Statement có ID đầy đủ là:
+The namespace uses the fully qualified name of the interface, not the `mybatis/shop/catalog` path. The statement's full ID is:
 
 ```text
 vn.example.shop.catalog.ProductMapper.findById
 ```
 
-Nếu chuyển XML sang thư mục khác, namespace vẫn có thể giữ nguyên. Chỉ khi đổi tên hoặc package interface thì liên kết namespace cần được cập nhật tương ứng.
+If you move the XML to a different folder, the namespace can stay the same. Only when renaming or moving the interface package must the namespace binding be updated accordingly.
 
-### 4.3. Đăng ký trong MyBatis thuần
+### 4.3. Registering in Plain MyBatis
 
-Trong `mybatis-config.xml` đã có cấu hình nguồn dữ liệu và giao dịch phù hợp, thêm phần:
+In `mybatis-config.xml` that already has data source and transaction configuration, add:
 
 ```xml
 <mappers>
@@ -225,41 +225,41 @@ Trong `mybatis-config.xml` đã có cấu hình nguồn dữ liệu và giao d�
 </mappers>
 ```
 
-Builder đọc tệp cấu hình từ classpath:
+The builder reads the config file from the classpath:
 
 ```java
 try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
     SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(reader);
-    // Đưa factory vào thành phần quản lý vòng đời ứng dụng.
+    // Pass factory to the application lifecycle manager.
 }
 ```
 
-Các kiểu được import từ `java.io`, `org.apache.ibatis.io` và `org.apache.ibatis.session`. Factory thường được tạo ở giai đoạn bootstrap rồi dùng lại; reader có thể đóng sau khi cấu hình đã được đọc.
+Types are imported from `java.io`, `org.apache.ibatis.io`, and `org.apache.ibatis.session`. The factory is normally created during bootstrap and reused; the reader can be closed once configuration has been read.
 
-Đừng viết resource là `src/main/resources/mybatis/shop/catalog/ProductMapper.xml`. Đó là vị trí source, không phải tên tài nguyên mà artifact chuẩn sẽ cung cấp.
+Do not write the resource as `src/main/resources/mybatis/shop/catalog/ProductMapper.xml`. That is a source location, not the resource name exposed by a standard artifact.
 
-## 5. MyBatis thuần không tự hiểu mọi mẫu đường dẫn
+## 5. Plain MyBatis Does Not Understand Arbitrary Path Patterns
 
-### 5.1. Resource là tên tài nguyên cụ thể
+### 5.1. Resource Is a Specific Resource Name
 
-Với cấu hình XML MyBatis thuần:
+In plain MyBatis XML configuration:
 
 ```xml
 <mapper resource="mybatis/shop/catalog/ProductMapper.xml" />
 ```
 
-Thuộc tính `resource` không phải cơ chế tổng quát để mở rộng wildcard của Spring. Không mặc nhiên dùng:
+The `resource` attribute is not a general wildcard-expansion mechanism like Spring's. Do not assume you can write:
 
 ```xml
-<!-- Không coi đây là mẫu quét hợp lệ của MyBatis thuần. -->
+<!-- Do not treat this as a valid plain MyBatis scanning pattern. -->
 <mapper resource="classpath*:mybatis/**/*.xml" />
 ```
 
-Nếu muốn nạp nhiều XML trong MyBatis thuần, hãy liệt kê resource hoặc dùng cơ chế đăng ký phù hợp của ứng dụng. Đừng lấy cú pháp của một framework rồi đưa vào thuộc tính chỉ nhận tên tài nguyên của framework khác.
+To load multiple XML files in plain MyBatis, list each resource or use an appropriate application-level registration mechanism. Do not take syntax from one framework and place it into an attribute of another framework that expects an exact resource name.
 
-### 5.2. Quét interface không thay thế quét XML tùy ý
+### 5.2. Package Scanning Does Not Replace Arbitrary XML Scanning
 
-Đăng ký:
+Registering:
 
 ```xml
 <mappers>
@@ -267,79 +267,79 @@ Nếu muốn nạp nhiều XML trong MyBatis thuần, hãy liệt kê resource h
 </mappers>
 ```
 
-giúp tìm các Mapper interface theo cơ chế đăng ký package. Với SQL nằm ở XML, cần XML được nạp theo quy ước hoặc cách đăng ký khác.
+discovers Mapper interfaces via the package registration mechanism. When SQL lives in XML, that XML must be loaded by convention or another registration mechanism.
 
-Một XML ở `mybatis/shop/catalog/ProductMapper.xml` không trở thành tài nguyên đồng vị trí với interface `vn.example.shop.catalog.ProductMapper` chỉ vì chúng cùng chứa từ `catalog`.
+An XML file at `mybatis/shop/catalog/ProductMapper.xml` does not become co-located with interface `vn.example.shop.catalog.ProductMapper` just because both contain the word `catalog`.
 
-### 5.3. Chọn một đường đăng ký dễ lần theo
+### 5.3. Pick One Easy-to-Trace Registration Path
 
-Không cần đăng ký cùng một Mapper qua resource, class, package scan và nhiều bộ quét khác chỉ để “chắc chắn được nạp”. MyBatis có theo dõi một số tài nguyên đã đọc, nhưng các đường đăng ký chồng chéo vẫn làm cấu hình khó hiểu và có thể dẫn tới statement bị định nghĩa trùng.
+Do not register the same Mapper simultaneously via `resource`, `class`, package scan, and multiple scanners just to "be sure it loads." MyBatis tracks certain already-read resources, yet overlapping registration paths still obscure configuration and can cause duplicate statement definitions.
 
-Giữ một nguồn cấu hình chính cho cách nạp XML; bổ sung đường khác chỉ khi có mục đích rõ ràng và đã kiểm tra quan hệ giữa chúng.
+Maintain one primary configuration source for loading XML; add another path only with clear intent and after verifying how they interact.
 
-## 6. Tài nguyên đi qua bước build như thế nào?
+## 6. How Resources Flow Through the Build Step
 
-### 6.1. Thư mục resources tiêu chuẩn
+### 6.1. Standard Resources Directory
 
-Với bố cục Java thông dụng, `src/main/resources` được xử lý như tài nguyên chính. Kết quả thường thấy:
+In typical Java layouts, `src/main/resources` is processed as main resources. Common output locations:
 
-| Công cụ/bố cục | Vị trí đầu ra tài nguyên thường dùng |
+| Tool / Layout | Common Resource Output Location |
 | --- | --- |
-| Maven tiêu chuẩn | `target/classes/mybatis/shop/catalog/ProductMapper.xml` |
-| Gradle Java plugin tiêu chuẩn | `build/resources/main/mybatis/shop/catalog/ProductMapper.xml` |
+| Standard Maven | `target/classes/mybatis/shop/catalog/ProductMapper.xml` |
+| Standard Gradle Java plugin | `build/resources/main/mybatis/shop/catalog/ProductMapper.xml` |
 
-Đây là đường dẫn đầu ra phổ biến của bố cục tương ứng, không phải cam kết rằng mọi dự án đều giữ mặc định. Khi có tùy biến source set, task hoặc plugin đóng gói, phải kiểm tra cấu hình thực tế.
+These are common default paths for those layouts, not a guarantee every project keeps defaults. When custom source sets, tasks, or packaging plugins exist, inspect the actual build configuration.
 
-Các tệp Java được biên dịch thành `.class`; XML được sao chép như tài nguyên. XML không tự được đưa vào JAR chỉ vì nằm cạnh một tệp Java mà compiler đã biên dịch.
+Java files are compiled to `.class`; XML files are copied as resources. An XML file is not automatically included in a JAR just because it sits next to a `.java` file compiled by the compiler.
 
-### 6.2. Không đặt XML ngoài vùng tài nguyên mà thiếu cấu hình
+### 6.2. Avoid Placing XML Outside Resource Roots Without Configuration
 
-Một lỗi phổ biến là:
+A common mistake is:
 
 ```text
 src/main/java/vn/example/shop/catalog/ProductMapper.java
 src/main/java/vn/example/shop/catalog/ProductMapper.xml
 ```
 
-IDE có thể hỗ trợ hoặc được cấu hình sao chép XML từ vị trí này, còn build ở CI không làm như vậy. Khi đó ứng dụng chạy trong IDE nhưng artifact thiếu Mapper.
+An IDE might support or be configured to copy XML from this location, while CI builds do not. As a result, the app runs in the IDE while the built artifact lacks the Mapper.
 
-Giải pháp dễ hiểu là đưa XML sang `src/main/resources` với đường dẫn mong muốn. Nếu dự án bắt buộc dùng bố cục khác, phải cấu hình vùng tài nguyên riêng có quy tắc include rõ ràng và kiểm tra artifact cuối.
+The straightforward fix is moving XML into `src/main/resources` at the desired path. If a project strictly requires another layout, configure a dedicated resource root with explicit include rules and verify the final artifact.
 
-Không đánh dấu toàn bộ source Java là tài nguyên một cách tùy tiện vì có thể kéo theo các tệp không cần triển khai. Mục tiêu là đóng gói đúng XML, không sao chép mọi nội dung source.
+Do not arbitrarily mark all of Java source as resources, as that can pull undeployable files into the artifact. The goal is packaging the right XML, not copying all source contents.
 
-### 6.3. Include, exclude và profile có thể làm mất XML
+### 6.3. Includes, Excludes, and Profiles Can Drop XML
 
-Kiểm tra những tùy biến như:
+Check for customizations such as:
 
-- Chỉ include `*.properties` nên bỏ sót `*.xml`.
-- Exclude một thư mục quá rộng chứa Mapper.
-- Thay toàn bộ danh sách resource directories và quên thư mục mặc định.
-- Một profile chỉ bật ở máy phát triển mới thêm thư mục XML.
-- Task đóng gói lấy đầu ra classes nhưng quên đầu ra resources.
-- Bước tối giản artifact hoặc shading loại bỏ tài nguyên cần thiết.
+- Including only `*.properties`, thereby skipping `*.xml`.
+- Excluding an overly broad directory containing Mappers.
+- Overriding the resource directory list and forgetting the default directory.
+- A dev-only profile adding the XML directory.
+- A packaging task taking compiled classes while omitting processed resources.
+- Minimization or shading steps stripping needed resources.
 
-Khi chẩn đoán, kiểm tra cả đầu ra xử lý tài nguyên và artifact cuối. Có XML ở đầu ra trung gian vẫn chưa chứng minh bước đóng gói hoặc triển khai đã giữ nó.
+When diagnosing, inspect both the resource-processing output and the final artifact. Finding XML in intermediate build output does not prove packaging or deployment preserved it.
 
-## 7. Giữ nguyên nội dung Mapper qua bước xử lý tài nguyên
+## 7. Preserving Mapper Content Through Resource Processing
 
-### 7.1. Resource filtering có thể đụng cú pháp MyBatis
+### 7.1. Resource Filtering Can Collide with MyBatis Syntax
 
-Mapper có thể chứa:
+A Mapper can contain:
 
 ```xml
 FROM ${app.schema}.product
 WHERE id = #{id}
 ```
 
-`${app.schema}` có thể được thiết kế để MyBatis thay bằng properties khi nạp cấu hình. Một bộ lọc tài nguyên của công cụ build cũng có thể nhận cùng cú pháp `${...}`.
+`${app.schema}` may be designed for MyBatis to substitute from properties when loading configuration. A build tool's resource filter can also recognize the same `${...}` syntax.
 
-Nếu build thay trước, artifact có thể chứa schema đã cố định mà nhóm không dự định. Với một `${sortColumn}` dùng cho SQL động, bước thay văn bản ngoài ý muốn còn có thể làm hành vi khác giữa source và runtime.
+If the build substitutes it first, the artifact may end up with a hardcoded schema the team never intended. For a `${sortColumn}` used in dynamic SQL, unintended text substitution can also make runtime behavior diverge from source.
 
-Vì vậy, cần xác định **thành phần nào được phép thay mỗi loại placeholder**: công cụ build, MyBatis hay cơ chế cấu hình runtime. Không để nhiều lớp cùng thay một biểu thức mà không có quy ước.
+Therefore, clarify **which layer is allowed to substitute each placeholder type**: the build tool, MyBatis, or a runtime configuration mechanism. Do not let multiple layers rewrite the same expression without a clear convention.
 
-### 7.2. Ví dụ cấu hình Maven không lọc tài nguyên
+### 7.2. Example Maven Configuration Without Filtering
 
-Trong một cấu hình build tối giản muốn giữ nguyên tài nguyên:
+In a minimal build configuration aiming to keep resources untouched:
 
 ```xml
 <build>
@@ -352,54 +352,54 @@ Trong một cấu hình build tối giản muốn giữ nguyên tài nguyên:
 </build>
 ```
 
-Đoạn này minh họa chính sách không filtering cho cả vùng resources. Nếu dự án cần lọc những loại tài nguyên khác, hãy thiết kế các vùng/include/exclude để Mapper XML được giữ nguyên mà không phá yêu cầu của tài nguyên đó.
+This snippet illustrates disabling filtering for the entire resources directory. If the project needs filtering for other resource types, structure resource sets and include/exclude patterns so Mapper XML remains intact without breaking those other resources.
 
-Đây là cấu hình minh họa để người học áp dụng vào dự án thích hợp, không phải yêu cầu thay mọi cấu hình build đang có bằng đoạn tối giản này.
+This is an illustrative snippet to apply where suitable, not an instruction to replace your existing build configuration with this minimal block.
 
-### 7.3. Với Gradle và các pipeline khác
+### 7.3. With Gradle and Other Pipelines
 
-Khi dùng bước xử lý tài nguyên như `processResources`, kiểm tra những thao tác mở rộng biến, thay chuỗi hoặc lọc nội dung đã được thêm vào. Không áp dụng một phép `expand` cho mọi tệp nếu Mapper cần giữ lại `${...}` để xử lý lúc chạy.
+When using resource processing steps like `processResources`, inspect any variable expansion, string replacement, or content filtering added. Do not apply an `expand` operation to every file if Mappers must keep `${...}` intact for runtime processing.
 
-Sau build, so sánh nội dung XML trong artifact với source ở những vị trí có placeholder, encoding và ký tự XML đặc biệt. Không chỉ xác nhận tên tệp có tồn tại.
+After building, compare XML content inside the artifact against source around placeholders, encoding, and special XML characters. Do not check only whether the filename exists.
 
-Không đưa mật khẩu triển khai vào Mapper bằng filtering. Mapper nên chứa cấu trúc SQL, còn thông tin kết nối và bí mật thuộc cơ chế cấu hình phù hợp của ứng dụng.
+Never inject deployment passwords into Mappers via filtering. Mappers should hold SQL structure, while connection details and secrets belong in the application's proper configuration mechanism.
 
-## 8. Nạp tài nguyên khi tích hợp Spring Boot
+## 8. Loading Resources When Integrating Spring Boot
 
-### 8.1. Tách quét interface và nạp XML
+### 8.1. Separate Interface Scanning from XML Loading
 
-Trong ứng dụng tích hợp MyBatis với Spring Boot, có hai việc liên quan:
+In an application integrating MyBatis with Spring Boot, two related tasks occur:
 
-1. Đăng ký Mapper interface để có proxy inject vào service.
-2. Nạp XML để các statement có mặt trong cấu hình factory tương ứng.
+1. Registering Mapper interfaces so proxies can be injected into services.
+2. Loading XML so statements exist in the corresponding factory configuration.
 
-Quét interface thành công không chứng minh mọi XML ở thư mục tùy ý đã được tìm thấy. Ngược lại, tài nguyên XML tồn tại cũng không tự chứng minh Mapper proxy đang dùng đúng factory.
+Successful interface scanning does not prove XML files in arbitrary directories were found. Conversely, existing XML resources do not automatically prove Mapper proxies use the right factory.
 
-### 8.2. Ví dụ mẫu đường dẫn của bộ tích hợp
+### 8.2. Example Path Pattern in the Integration Layer
 
-Với bộ tích hợp cung cấp property tương ứng, có thể cấu hình trong định dạng properties:
+When using the integration layer that provides the corresponding property, you can configure in properties format:
 
 ```properties
 mybatis.mapper-locations=classpath*:/mybatis/shop/**/*.xml
 ```
 
-Mẫu này thuộc cơ chế giải quyết tài nguyên của Spring và tích hợp MyBatis, khác với thuộc tính `resource` của MyBatis thuần.
+This pattern belongs to Spring and MyBatis integration's resource resolver, unlike plain MyBatis's `resource` attribute.
 
-`classpath*:` được dùng khi cần tìm tài nguyên phù hợp trên nhiều vị trí classpath, bao gồm các JAR phụ thuộc. `classpath:` và `classpath*:` không phải hai tiền tố có thể hoán đổi tùy ý trong mọi tình huống, đặc biệt khi dùng wildcard và nhiều JAR.
+`classpath*:` is used when matching resources across multiple classpath locations, including dependency JARs. `classpath:` and `classpath*:` are not freely interchangeable in every situation, especially with wildcards and multiple JARs.
 
-Giữ một thư mục gốc cụ thể như `mybatis/shop/` giúp hạn chế vùng tìm và giảm nguy cơ nạp nhầm XML không thuộc ứng dụng. Không quét toàn bộ `**/*.xml` chỉ vì muốn bao phủ mọi Mapper.
+Keeping a specific root directory such as `mybatis/shop/` limits the search scope and reduces the risk of loading unintended XML files not belonging to the application. Do not scan `**/*.xml` globally just to cover all Mappers.
 
-### 8.3. Khi tự tạo factory
+### 8.3. When Creating Factories Manually
 
-Nếu ứng dụng tự cấu hình factory hoặc có nhiều nguồn dữ liệu, không mặc nhiên cho rằng một property auto-configuration sẽ điều khiển mọi factory tự tạo. Cần nạp đúng tập XML vào từng factory và gắn đúng Mapper vào nó.
+If an application configures factories manually or uses multiple data sources, do not assume an auto-configuration property controls manually created factories. Each factory must load the right XML set and attach the right Mappers.
 
-Một XML chứa statement trong factory A không giúp Mapper proxy thuộc factory B tìm thấy câu lệnh. Khi debug, xem cả đường dẫn tài nguyên và mối liên kết Mapper–factory–DataSource.
+An XML statement loaded into factory A does not help a Mapper proxy belonging to factory B locate its statement. When debugging, inspect both resource paths and the Mapper–factory–DataSource linkage.
 
-## 9. JAR thông thường, executable JAR và thư viện phụ thuộc
+## 9. Standard JARs, Executable JARs, and Dependency Libraries
 
-### 9.1. JAR thông thường
+### 9.1. Standard JAR
 
-Một artifact thư viện có thể chứa:
+A library artifact might contain:
 
 ```text
 vn/example/shop/catalog/ProductMapper.class
@@ -407,11 +407,11 @@ vn/example/shop/catalog/Product.class
 mybatis/shop/catalog/ProductMapper.xml
 ```
 
-Nếu thư viện đó có trên runtime classpath, tài nguyên có thể được đọc bằng class loader phù hợp. Việc thư viện xuất hiện ở compile time chưa đủ nếu cấu hình dependency làm nó vắng mặt lúc chạy.
+If that library is on the runtime classpath, resources can be read using an appropriate class loader. Seeing the library at compile time is insufficient if dependency scope leaves it absent at runtime.
 
-### 9.2. Spring Boot executable JAR
+### 9.2. Spring Boot Executable JAR
 
-Artifact có thể có dạng:
+The artifact might look like:
 
 ```text
 BOOT-INF/classes/vn/example/shop/catalog/ProductMapper.class
@@ -419,95 +419,95 @@ BOOT-INF/classes/mybatis/shop/catalog/ProductMapper.xml
 BOOT-INF/lib/catalog-library.jar
 ```
 
-XML của một thư viện phụ thuộc có thể nằm bên trong JAR của chính thư viện đó dưới `BOOT-INF/lib`, không xuất hiện như entry XML trực tiếp ở cấp ngoài.
+XML from a dependency library may live inside that library's own JAR under `BOOT-INF/lib`, not as a direct top-level entry in the outer artifact.
 
-Vì thế, chỉ liệt kê các entry ngoài rồi không thấy XML chưa đủ để kết luận thiếu Mapper từ dependency. Cần kiểm tra thư viện chứa tài nguyên và cách runtime resolver đọc nó.
+Hence, listing only outer entries and not seeing an XML file is not proof that a dependency Mapper is missing. Inspect the library containing the resource and how the runtime resolver reads it.
 
-### 9.3. Không giả định resource là File
+### 9.3. Do Not Assume Resources Are Files
 
-Mã sau có thể chỉ phù hợp khi tài nguyên nằm trên filesystem:
+Code like this may work only when resources sit on the filesystem:
 
 ```java
 File file = new File("src/main/resources/mybatis/shop/catalog/ProductMapper.xml");
 ```
 
-Sau đóng gói, XML có thể ở trong JAR hoặc cấu trúc nested JAR. Hãy dùng API tài nguyên như `Resources.getResourceAsStream`, `getResourceAsReader` hoặc resolver của framework, thay vì yêu cầu một đường dẫn file vật lý.
+After packaging, XML can live inside a JAR or nested JAR structure. Use resource APIs such as `Resources.getResourceAsStream`, `getResourceAsReader`, or framework resolvers instead of requiring a physical file path.
 
-URL tài nguyên cũng không phải lúc nào có thể chuyển trực tiếp thành `Path`. Scheme và cấu trúc URL phụ thuộc cách đóng gói; đọc dưới dạng stream thường thích hợp hơn khi mục tiêu là nạp nội dung XML.
+Resource URLs also cannot always be converted directly into a `Path`. URL schemes and structures depend on packaging; reading as a stream is generally appropriate when the goal is loading XML content.
 
-## 10. Tránh xung đột tài nguyên và statement
+## 10. Avoiding Resource and Statement Conflicts
 
-### 10.1. Hai JAR cùng có một resource path
+### 10.1. Two JARs Sharing a Resource Path
 
-Nếu nhiều dependency đều chứa:
+If multiple dependencies both contain:
 
 ```text
 mybatis/ProductMapper.xml
 ```
 
-việc chọn tài nguyên theo một tên đơn có thể phụ thuộc class loader và thứ tự classpath. Với resolver tìm nhiều vị trí, cả hai có thể được phát hiện rồi gây xung đột nội dung hoặc statement.
+loading a single resource by name can depend on class loader behavior and classpath order. With a multi-location resolver, both may be discovered and cause content or statement conflicts.
 
-Giảm rủi ro bằng một tiền tố thể hiện phạm vi ứng dụng/thư viện và nghiệp vụ:
+Reduce risk using a prefix expressing application/library and domain scope:
 
 ```text
 mybatis/shop/catalog/ProductMapper.xml
 mybatis/accounting/invoice/InvoiceMapper.xml
 ```
 
-Tên classpath khác nhau vẫn cần namespace và ID đầy đủ không trùng ngoài ý muốn. Hai tài nguyên khác đường dẫn nhưng cùng định nghĩa `vn.example.shop.catalog.ProductMapper.findById` không trở thành hai lựa chọn SQL tự động.
+Distinct classpath paths still require non-colliding namespaces and full IDs. Two resources at different paths both defining `vn.example.shop.catalog.ProductMapper.findById` do not automatically become two selectable SQL variants.
 
-### 10.2. Shading hoặc đổi package cần kiểm tra cả XML
+### 10.2. Shading or Package Relocation Requires Checking XML
 
-Nếu quá trình đóng gói di chuyển package lớp Java, các chuỗi namespace, tên kiểu trong `resultMap` và tham chiếu đầy đủ bên trong XML cũng phải còn khớp. Không mặc nhiên cho rằng công cụ đổi package bytecode sẽ sửa mọi chuỗi trong tài nguyên theo đúng quy tắc MyBatis.
+If packaging relocates Java class packages, namespace strings, type names inside `resultMap`, and fully qualified references inside XML must still match. Do not assume bytecode relocation tools rewrite every string inside resources according to MyBatis rules.
 
-### 10.3. Tài nguyên test có thể che mất lỗi chính
+### 10.3. Test Resources Can Mask Main Bugs
 
-Ví dụ có cùng một tên tài nguyên trong:
+For example, having the same resource name in both:
 
 ```text
 src/main/resources/mybatis/shop/catalog/ProductMapper.xml
 src/test/resources/mybatis/shop/catalog/ProductMapper.xml
 ```
 
-Tùy runtime classpath của bài test, tài nguyên test có thể được ưu tiên hoặc làm xuất hiện nhiều ứng viên. Kiểm thử thành công khi đó chưa chắc đã sử dụng XML sẽ được phát hành.
+Depending on the test runtime classpath, test resources may take precedence or introduce multiple candidates. Passing tests then does not guarantee the released XML works.
 
-Nên đặt fixture test ở đường dẫn khác nếu không chủ đích thay thế. Khi cần thay thế, phải có thêm bước xác minh artifact chính và cấu hình chạy thực tế.
+Place test fixtures under distinct paths unless overriding intentionally. When overriding intentionally, include an additional verification step against the main artifact and real runtime configuration.
 
-## 11. Kiểm tra tài nguyên đã đóng gói
+## 11. Verifying Packaged Resources
 
-### 11.1. Kiểm tra entry của JAR
+### 11.1. Inspecting JAR Entries
 
-Người học có thể dùng công cụ `jar` của JDK để liệt kê artifact sau build:
+You can use the JDK `jar` tool to list artifact contents after building:
 
 ```text
 jar tf application.jar
 ```
 
-Đây là lệnh minh họa; cần trỏ tới đúng artifact trong dự án thực hành. Hãy kiểm tra đường dẫn XML theo bố cục JAR, đồng thời xem các thư viện phụ thuộc nếu Mapper nằm trong dependency.
+This is an illustrative command; point it to the actual artifact in your practice project. Check XML paths per JAR layout, and inspect dependency libraries if Mappers reside in dependencies.
 
-Không lấy việc thấy XML trong source hoặc thư mục build cũ làm bằng chứng cho artifact đang triển khai. Tên artifact, phiên bản và nội dung cần khớp với lần chạy được kiểm tra.
+Do not treat seeing XML in source or stale build directories as proof for the deployed artifact. Artifact name, version, and contents must match the run under inspection.
 
-### 11.2. Kiểm tra bằng API tài nguyên ở runtime
+### 11.2. Checking via Resource API at Runtime
 
-Một kiểm tra tối thiểu với MyBatis:
+A minimal check with MyBatis:
 
 ```java
 String resource = "mybatis/shop/catalog/ProductMapper.xml";
 
 try (InputStream input = Resources.getResourceAsStream(resource)) {
     if (input.read() == -1) {
-        throw new IllegalStateException("Mapper XML rỗng");
+        throw new IllegalStateException("Mapper XML is empty");
     }
 }
 ```
 
-Các import là `java.io.InputStream` và `org.apache.ibatis.io.Resources`; phương thức bao ngoài cần xử lý `IOException`. Nếu không mở được resource, tiếp tục kiểm tra classpath và artifact trước khi phân tích SQL.
+Imports are `java.io.InputStream` and `org.apache.ibatis.io.Resources`; the enclosing method must handle `IOException`. If the resource cannot be opened, inspect classpath and artifact before investigating SQL.
 
-Đoạn này chỉ xác nhận đọc được tài nguyên không rỗng. Nó không xác nhận XML hợp lệ, statement đã đăng ký hoặc SQL chạy đúng.
+This snippet only confirms a non-empty resource can be read. It does not confirm valid XML, registered statements, or correct SQL execution.
 
-### 11.3. Phát hiện nhiều tài nguyên trùng tên
+### 11.3. Detecting Duplicate Resource Names
 
-Có thể dùng class loader phù hợp với ứng dụng để xem các URL cùng tên:
+You can use the application-appropriate class loader to list URLs matching a name:
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
@@ -524,92 +524,92 @@ while (locations.hasMoreElements()) {
 }
 ```
 
-Đoạn này dùng `java.net.URL`, `java.util.Enumeration` và xử lý `IOException` ở phương thức bao ngoài. Trong runtime có class loader đặc thù, chọn đúng loader/resolver mà ứng dụng thực sự sử dụng để kết quả chẩn đoán có ý nghĩa.
+This snippet uses `java.net.URL`, `java.util.Enumeration`, and handles `IOException` in the enclosing method. In runtimes with specialized class loaders, select the actual loader/resolver the application uses so diagnostic output is meaningful.
 
-Nếu thấy nhiều vị trí, hãy xác định từng bản đến từ artifact nào. Không sửa bằng cách dựa vào thứ tự ngẫu nhiên để một bản “thắng”.
+If multiple locations appear, identify which artifact each copy comes from. Do not fix it by relying on arbitrary classpath ordering for one copy to "win."
 
-### 11.4. Kiểm tra mapped statement và truy vấn
+### 11.4. Checking Mapped Statements and Running a Query
 
-Sau khi factory được dựng:
+After the factory is built:
 
 ```java
 boolean registered = factory.getConfiguration().hasStatement(
     "vn.example.shop.catalog.ProductMapper.findById"
 );
 if (!registered) {
-    throw new IllegalStateException("Chưa đăng ký statement findById");
+    throw new IllegalStateException("Statement findById is not registered");
 }
 ```
 
-Bước tiếp theo là gọi Mapper với dữ liệu mẫu trong DB thử nghiệm và xác nhận kết quả. Các kiểm tra tạo thành chuỗi bằng chứng:
+Next, invoke the Mapper with sample data in a test DB and verify results. These checks form a chain of evidence:
 
 ```text
-Có entry trong artifact
-    → Runtime đọc được resource
-    → MyBatis đăng ký được statement
-    → Mapper gọi được SQL và nhận đúng dữ liệu
+Entry exists in artifact
+    → Runtime reads resource
+    → MyBatis registers statement
+    → Mapper executes SQL and receives expected data
 ```
 
-Mỗi bước giải quyết một câu hỏi khác nhau. Chỉ xác nhận factory khác null không bao phủ toàn bộ chuỗi này.
+Each step answers a different question. Merely checking that `factory != null` does not cover this entire chain.
 
-## 12. Quy trình chẩn đoán “IDE chạy, JAR lỗi”
+## 12. Diagnosing "Runs in IDE, Fails in JAR"
 
-| Dấu hiệu | Kiểm tra ban đầu |
+| Symptom | Initial Check |
 | --- | --- |
-| Không tìm thấy XML khi khởi động | Artifact có chứa resource đúng tên không? |
-| Interface được inject nhưng gọi phương thức báo thiếu statement | XML đã nạp vào đúng factory chưa, namespace/ID có khớp không? |
-| Chỉ CI làm mất XML | Resource directories, include/exclude, profile và đầu ra task đóng gói |
-| Chỉ executable JAR lỗi | Cách truy cập resource có đang đòi File vật lý không? |
-| Cấu hình wildcard tìm không đúng | Đang dùng resolver nào, tiền tố và thư mục gốc có phù hợp không? |
-| Statement bị định nghĩa trùng | Tài nguyên trùng trong dependency hoặc nhiều đường đăng ký chồng chéo |
-| Source đúng nhưng runtime khác SQL | Artifact cũ, filtering hoặc tài nguyên cùng tên bị chọn từ nơi khác |
-| Test chạy nhưng bản phát hành lỗi | XML trong test resources có đang che XML chính không? |
+| XML not found on startup | Does the artifact contain the resource under the exact name? |
+| Interface injected, calling method reports missing statement | Was XML loaded into the right factory, and do namespace/ID match? |
+| Only CI loses XML | Resource directories, includes/excludes, profiles, and packaging task outputs |
+| Only executable JAR fails | Does resource access require a physical `File`? |
+| Wildcard configuration misses files | Which resolver is used, and do prefix and root directory match? |
+| Duplicate statement definitions | Duplicate resources in dependencies or overlapping registration paths |
+| Source is right, runtime runs different SQL | Stale artifact, filtering, or same-named resource picked from elsewhere |
+| Tests pass, release artifact fails | Is XML in test resources masking main XML? |
 
-Trình tự xử lý nên đi từ artifact đến runtime rồi tới MyBatis:
+Troubleshooting should proceed from artifact to runtime to MyBatis:
 
-1. Xác định đúng artifact và lệnh khởi động đang dùng.
-2. Kiểm tra entry XML, bao gồm dependency liên quan.
-3. Kiểm tra tên classpath mà cấu hình yêu cầu.
-4. Xác nhận runtime mở được resource bằng loader/resolver phù hợp.
-5. Xác nhận factory có statement đầy đủ.
-6. Sau đó kiểm tra tham số, SQL, giao dịch và ánh xạ kết quả.
+1. Identify the exact artifact and launch command being used.
+2. Inspect XML entries, including relevant dependencies.
+3. Check the classpath name requested by configuration.
+4. Verify runtime can open the resource via the appropriate loader/resolver.
+5. Verify the factory contains full statements.
+6. Next, verify parameters, SQL, transactions, and result mapping.
 
-Không sao chép XML vào một đường dẫn tuyệt đối trên máy triển khai chỉ để né lỗi đóng gói nếu thiết kế ứng dụng vốn dùng classpath. Cần sửa đúng quy trình đưa tài nguyên vào artifact và nạp nó.
+Do not copy XML to an absolute path on the deployment machine to work around packaging errors when the application is designed around the classpath. Fix the pipeline that packages resources into the artifact and loads them.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1 — Chuyển đường dẫn source sang classpath
+### Exercise 1 — Convert Source Path to Classpath Path
 
-XML nằm tại `src/main/resources/mybatis/shop/order/OrderMapper.xml`. Với JAR thông thường theo bố cục chuẩn, tên resource cần đăng ký là gì?
+An XML file sits at `src/main/resources/mybatis/shop/order/OrderMapper.xml`. For a standard JAR using conventional layout, what resource name should be registered?
 
-**Hướng trả lời:** `mybatis/shop/order/OrderMapper.xml`, không bao gồm `src/main/resources`.
+**Answer guide:** `mybatis/shop/order/OrderMapper.xml`, excluding `src/main/resources`.
 
-### Bài 2 — Nạp theo quy ước interface
+### Exercise 2 — Convention-Based Interface Loading
 
-Interface có tên `vn.example.shop.order.OrderMapper`. Nhóm muốn đăng ký theo class và dựa vào XML đồng vị trí. XML nên nằm ở đâu trong cây resources?
+The interface is named `vn.example.shop.order.OrderMapper`. The team wants to register by class and rely on co-located XML. Where should the XML reside in the resources tree?
 
-**Hướng trả lời:** `src/main/resources/vn/example/shop/order/OrderMapper.xml`. Nếu chọn thư mục riêng khác, cần cấu hình nạp tài nguyên phù hợp thay vì dựa vào quy ước đồng vị trí.
+**Answer guide:** `src/main/resources/vn/example/shop/order/OrderMapper.xml`. If choosing another dedicated directory, configure an appropriate resource-loading mechanism instead of relying on co-location convention.
 
-### Bài 3 — Phát hiện nhầm framework
+### Exercise 3 — Spot Framework Confusion
 
-Một cấu hình MyBatis thuần dùng `<mapper resource="classpath*:mybatis/**/*.xml" />` và không nạp được Mapper. Sai lệch chính là gì?
+A plain MyBatis config uses `<mapper resource="classpath*:mybatis/**/*.xml" />` and fails to load Mappers. What is the main discrepancy?
 
-**Hướng trả lời:** đưa cú pháp resolver của Spring vào thuộc tính resource vốn dùng tên tài nguyên cụ thể. Cần liệt kê resource hoặc dùng đúng cơ chế nạp của môi trường tích hợp.
+**Answer guide:** placing Spring resolver syntax into a `resource` attribute that expects an exact resource name. List resources explicitly or use the integration environment's proper loader.
 
-### Bài 4 — Tìm lỗi filtering
+### Exercise 4 — Spot Filtering Error
 
-Source có `${app.schema}` nhưng XML trong JAR đã chứa `schema_build`. Thay properties lúc khởi động có còn chắc chắn tác động đúng biểu thức đó không?
+Source contains `${app.schema}`, yet the XML inside the JAR contains `schema_build`. Will changing properties at startup reliably affect that expression?
 
-**Hướng trả lời:** không. Placeholder đã bị thay trước khi MyBatis đọc XML. Cần kiểm tra chính sách filtering và xác định lớp nào chịu trách nhiệm thay biến.
+**Answer guide:** no. The placeholder was already substituted before MyBatis read the XML. Inspect filtering policies and clarify which layer owns variable substitution.
 
-### Bài 5 — Phân biệt tài nguyên và statement
+### Exercise 5 — Distinguish Resource and Statement
 
-Runtime mở được XML nhưng `hasStatement` trả false cho ID cần gọi. Những điểm nào cần kiểm tra tiếp?
+Runtime can open the XML, yet `hasStatement` returns false for the target ID. What should be checked next?
 
-**Hướng trả lời:** cấu hình có thực sự nạp XML vào factory đó không, namespace và ID có khớp interface/phương thức không, có đang dùng nhầm factory hoặc nhầm bản tài nguyên không. Đọc được file chưa tự đăng ký nội dung vào MyBatis.
+**Answer guide:** whether configuration actually loaded the XML into that factory, whether namespace and ID match the interface/method, and whether the wrong factory or wrong copy of the resource is being inspected. Reading a file does not automatically register its contents into MyBatis.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Mapper XML phải được tổ chức như tài nguyên runtime: có đường dẫn ổn định, được build đưa vào artifact, được class loader hoặc resolver đọc đúng và được nạp vào cấu hình MyBatis thích hợp.
+Mapper XML must be organized as a runtime resource: with a stable path, packaged into the artifact by the build, read properly by the class loader or resolver, and loaded into the appropriate MyBatis configuration.
 
-Hãy kiểm tra liên tục từ **source → đầu ra resources → artifact → classpath → mapped statement → truy vấn thực tế**. Khi chuỗi này rõ ràng, thay đổi cách đóng gói hoặc triển khai sẽ dễ chẩn đoán hơn, và SQL trong Mapper tiếp tục hoạt động nhất quán ngoài môi trường IDE.
+Verify continuously along **source → resources output → artifact → classpath → mapped statement → real query**. When this chain is clear, packaging or deployment changes become easier to diagnose, and Mapper SQL continues working consistently outside the IDE.

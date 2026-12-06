@@ -1,26 +1,26 @@
-# Xóa cache cục bộ bằng clearCache
+# Clearing the Local Cache with clearCache
 
-`SqlSession.clearCache()` xóa local cache của phiên đang được gọi. Nó hữu ích khi cần bỏ các kết quả đọc MyBatis đang giữ trong phiên, nhưng không phải một lệnh làm mới mọi dữ liệu của ứng dụng.
+`SqlSession.clearCache()` clears the local cache of the session on which it is called. It is useful when you need to discard read results MyBatis is holding in the session, but it is not a command to refresh all application data.
 
-Để sử dụng đúng, cần phân biệt local cache, second-level cache và snapshot của giao dịch cơ sở dữ liệu. Xóa đúng một tầng không tự thay đổi hai tầng còn lại. `clearCache()` cũng không commit, rollback hoặc gửi các câu batch đang chờ đi thực thi.
+To use it correctly, distinguish local cache, second-level cache, and the database transaction's snapshot. Clearing only one layer does not automatically change the other two. `clearCache()` also does not commit, rollback, or send pending batch statements for execution.
 
-## 1. Local cache giữ gì trong một SqlSession?
+## 1. What does the local cache hold in a SqlSession?
 
-MyBatis sử dụng local cache để tái sử dụng kết quả đọc và hỗ trợ một số quá trình ánh xạ lồng nhau. Với cấu hình `localCacheScope = SESSION`, kết quả có thể được giữ trong phạm vi phiên, cho tới khi bị làm sạch theo cơ chế của MyBatis.
+MyBatis uses a local cache to reuse read results and support certain nested mapping processes. With `localCacheScope = SESSION`, results can be retained within the session scope until cleared by MyBatis mechanisms.
 
-Một lần đọc tiếp theo có thể dùng kết quả đã có nếu khóa cache tương ứng giống nhau. Khóa không chỉ là ID bản ghi. Nó liên quan tới mapped statement, SQL cuối cùng, giá trị tham số, giới hạn kết quả và ngữ cảnh cấu hình phù hợp.
+A subsequent read can reuse an existing result if the corresponding cache key matches. The key is not just a record ID. It involves the mapped statement, final SQL, parameter values, result bounds, and applicable configuration context.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 session A
-  findById(10) -> gửi SELECT, nhận AccountRow
-  findById(10) -> có thể dùng local cache
+  findById(10) -> sends SELECT, receives AccountRow
+  findById(10) -> may use local cache
   clearCache()
-  findById(10) -> không còn local entry của lần đọc trước
+  findById(10) -> previous local entry is no longer present
 ```
 
-Một session B khác có local cache riêng. Gọi `clearCache()` trên A không xóa local cache của B.
+A different session B has its own local cache. Calling `clearCache()` on A does not clear B's local cache.
 
 ```mermaid
 flowchart LR
@@ -28,37 +28,37 @@ flowchart LR
     B[SqlSession B] --> CB[Local cache B]
     A --> X[clearCache]
     X --> CA
-    CA --> D[Truy vấn qua executor khi cache không đáp ứng]
+    CA --> D[Query via executor when cache does not serve]
     CB --> D
 ```
 
-Đây là lý do không nên chia sẻ một raw `SqlSession` cho nhiều request hoặc nhiều luồng: cache chỉ là một phần trạng thái gắn với transaction và executor của phiên đó.
+This is why a raw `SqlSession` should not be shared across multiple requests or threads: the cache is part of the state tied to that session's transaction and executor.
 
-## 2. clearCache tác động ở phạm vi nào?
+## 2. What scope does clearCache affect?
 
-Cách gọi:
+How to call it:
 
 ```java
 session.clearCache();
 ```
 
-Không có đối số ID vì phương thức này làm sạch local cache của phiên, không chỉ một object hoặc một statement cụ thể.
+There is no ID argument because this method clears the session's local cache, not just one specific object or statement.
 
-| Thành phần | Có bị clearCache của phiên xóa không? |
+| Component | Cleared by the session's clearCache? |
 | --- | --- |
-| Local cache thuộc executor của phiên hiện tại | Có, theo cơ chế MyBatis |
-| Local cache của một session khác | Không |
-| Second-level cache theo namespace | Không chỉ bằng lời gọi này |
-| Cache ở Redis hoặc tầng service | Không |
-| Bộ đệm của cơ sở dữ liệu | Không |
-| Snapshot hiện tại của transaction | Không |
-| Object Java mà caller đang giữ tham chiếu | Không tự sửa hoặc hủy |
+| Local cache belonging to the current session's executor | Yes, per MyBatis mechanism |
+| Local cache of another session | No |
+| Namespace second-level cache | Not by this call alone |
+| Cache in Redis or the service layer | No |
+| Database buffers | No |
+| Current transaction's snapshot | No |
+| Java objects to which the caller already holds references | Not automatically modified or invalidated |
 
-`clearCache()` không gửi một câu SQL tới cơ sở dữ liệu chỉ để xóa dữ liệu cache local. Tác dụng của nó là bỏ trạng thái cache trong phiên hiện tại.
+`clearCache()` does not send a SQL statement to the database just to clear local cached data. Its effect is discarding cache state inside the current session.
 
-Phiên phải còn hoạt động theo hợp đồng sử dụng. Không giữ một session đã đóng rồi gọi clear như cách tái mở hoặc tái sử dụng nó.
+The session must still be active under its usage contract. Do not keep a closed session and call clear as a way to reopen or reuse it.
 
-## 3. Ví dụ đọc cùng object trong một phiên
+## 3. Example: reading the same object in one session
 
 Mapper:
 
@@ -83,7 +83,7 @@ public interface AccountMapper {
 }
 ```
 
-Các annotation thuộc `org.apache.ibatis.annotations`. Ví dụ sử dụng Java 17 text block.
+The annotations belong to `org.apache.ibatis.annotations`. The example uses a Java 17 text block.
 
 DTO:
 
@@ -110,7 +110,7 @@ public class AccountRow {
 }
 ```
 
-Với local cache ở scope SESSION và không có thao tác làm sạch ở giữa:
+With local cache at `SESSION` scope and no clearing in between:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -121,41 +121,41 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Trong cơ chế local cache thông thường, hai kết quả có thể trỏ tới cùng object đã được đọc. Không nên sửa object đó rồi mặc định lần đọc sau trong cùng phiên sẽ là một bản mới từ cơ sở dữ liệu.
+Under standard local cache behavior, both results can point to the same already-read object. Do not mutate that object and assume a subsequent read in the same session will be a fresh instance from the database.
 
-`@Options(useCache = false)` ở ví dụ chỉ loại statement khỏi việc sử dụng second-level cache phù hợp. Nó không tắt local cache, nên vẫn có thể quan sát việc tái sử dụng trong cùng phiên.
+`@Options(useCache = false)` in the example only excludes the statement from using the applicable second-level cache. It does not disable the local cache, so reuse within the same session can still be observed.
 
-## 4. Object đã trả ra không tự thay đổi sau clearCache
+## 4. Already-returned objects do not change automatically after clearCache
 
-Ví dụ:
+Example:
 
 ```java
 AccountRow first = mapper.findById(10L);
-first.setDisplayName("Giá trị chỉ sửa trong bộ nhớ");
+first.setDisplayName("Value modified only in memory");
 
 session.clearCache();
 AccountRow reloaded = mapper.findById(10L);
 ```
 
-`clearCache()` bỏ entry local, nhưng không sửa lại `first`. Caller vẫn đang giữ object đã bị thay đổi trong bộ nhớ.
+`clearCache()` drops the local entry, but does not revert `first`. The caller still holds the object mutated in memory.
 
-MyBatis cũng không có dirty checking tự động chỉ vì một DTO được đọc trong session. Gọi setter không tạo UPDATE. Nếu chưa có statement ghi, giá trị trong cơ sở dữ liệu không tự đổi theo `first`.
+MyBatis also has no automatic dirty checking just because a DTO was read inside a session. Calling a setter does not generate an UPDATE. Without a write statement, the database value does not automatically change to match `first`.
 
-Khi đọc lại, kết quả còn phụ thuộc second-level cache và transaction. Với ví dụ đã tắt second-level cache cho statement và không có thay đổi DB tương ứng, lần SELECT mới sẽ đọc theo dữ liệu nhìn thấy của transaction.
+On re-read, the result also depends on second-level cache and the transaction. In the example with second-level cache disabled for the statement and no corresponding DB change, the new SELECT will read data visible to the transaction.
 
-Một mô hình bất biến hoặc việc không sửa DTO đọc có thể giảm nhầm lẫn về tham chiếu. Tuy nhiên, `clearCache()` vẫn là thao tác quản lý cache, không phải cơ chế sao chép phòng vệ hoặc hoàn nguyên object.
+An immutable model or avoiding mutating read DTOs can reduce reference confusion. However, `clearCache()` remains a cache-management operation, not a defensive-copy or object-rollback mechanism.
 
-## 5. Ví dụ hai session khi dữ liệu được cập nhật bên ngoài
+## 5. Two-session example when data is updated externally
 
-Để quan sát rõ tác dụng của local cache, đặt các điều kiện thử nghiệm sau:
+To observe the effect of local cache clearly, set these test conditions:
 
-- Local cache scope là SESSION.
-- SELECT không sử dụng second-level cache, như `@Options(useCache = false)` ở trên.
-- Cơ sở dữ liệu sử dụng READ COMMITTED với khả năng nhìn thấy commit mới ở statement tiếp theo, chẳng hạn PostgreSQL trong cấu hình tương ứng.
-- Có bản ghi ID 10 với tên ban đầu là `An`.
-- Pool có đủ tài nguyên cho hai session lấy connection riêng.
+- Local cache scope is SESSION.
+- SELECT does not use second-level cache, as with `@Options(useCache = false)` above.
+- Database uses READ COMMITTED with visibility of new commits on the next statement, such as PostgreSQL under the corresponding configuration.
+- Record ID 10 exists with initial name `An`.
+- The pool has enough capacity for two sessions to acquire separate connections.
 
-Mã minh họa:
+Illustrative code:
 
 ```java
 try (SqlSession reader = sqlSessionFactory.openSession(
@@ -167,7 +167,7 @@ try (SqlSession reader = sqlSessionFactory.openSession(
 
     AccountRow before = readMapper.findById(10L);
 
-    int rows = writeMapper.rename(10L, "An cập nhật");
+    int rows = writeMapper.rename(10L, "An updated");
     if (rows != 1) {
         writer.rollback();
         throw new IllegalStateException("Expected one updated row");
@@ -180,76 +180,76 @@ try (SqlSession reader = sqlSessionFactory.openSession(
     reader.clearCache();
 
     AccountRow afterClear = readMapper.findById(10L);
-    assertEquals("An cập nhật", afterClear.getDisplayName());
+    assertEquals("An updated", afterClear.getDisplayName());
     assertEquals("An", before.getDisplayName());
 
     reader.rollback(true);
 }
 ```
 
-`SqlSession` và `TransactionIsolationLevel` thuộc `org.apache.ibatis.session`; các assertion là minh họa kiểm thử JUnit.
+`SqlSession` and `TransactionIsolationLevel` belong to `org.apache.ibatis.session`; the assertions illustrate JUnit tests.
 
-Diễn biến cần phân biệt:
+Sequence to distinguish:
 
-1. Reader đọc và giữ kết quả trong local cache của nó.
-2. Writer cập nhật rồi commit trên session khác.
-3. Việc writer ghi không tự xóa local cache của reader.
-4. Reader đọc cùng statement và tham số nên còn có thể dùng giá trị cũ.
-5. `reader.clearCache()` bỏ kết quả local.
-6. SELECT tiếp theo có thể thấy commit mới theo điều kiện isolation đã nêu.
-7. Object `before` vẫn giữ dữ liệu ban đầu vì không bị clearCache sửa lại.
+1. Reader reads and stores the result in its local cache.
+2. Writer updates and commits on another session.
+3. The writer's write does not automatically clear the reader's local cache.
+4. Reader runs the same statement and parameters, so it may still return the old value.
+5. `reader.clearCache()` discards the local result.
+6. The next SELECT can see the new commit under the stated isolation conditions.
+7. Object `before` retains its initial data because it was not modified by `clearCache`.
 
-Ví dụ không áp dụng nguyên kết luận “chắc chắn thấy tên mới” cho mọi mức cô lập hoặc mọi hệ quản trị.
+The example does not apply the conclusion "guaranteed to see the new name" to every isolation level or every DBMS.
 
-## 6. Vì sao đã clearCache mà vẫn đọc dữ liệu cũ?
+## 6. Why can stale data still be read after clearCache?
 
-### 6.1. Second-level cache vẫn có kết quả
+### 6.1. Second-level cache still holds the result
 
-Nếu SELECT được phép dùng second-level cache và namespace có cache phù hợp, bỏ local cache không bắt buộc executor phải truy cập cơ sở dữ liệu. Nó còn có thể nhận kết quả từ tầng cache đó.
+If the SELECT is allowed to use second-level cache and the namespace has a matching cache, dropping the local cache does not force the executor to hit the database. It can still receive the result from that cache layer.
 
-Một phương thức dùng:
+A method using:
 
 ```java
 @Options(useCache = false)
 ```
 
-không dùng second-level cache theo chính sách statement, nhưng vẫn có local cache. Đây là hai công tắc ở hai tầng khác nhau.
+does not use second-level cache per statement policy, yet still has a local cache. These are two switches at two different layers.
 
-### 6.2. Transaction tiếp tục nhìn snapshot cũ
+### 6.2. The transaction continues seeing the old snapshot
 
-Với isolation dựa trên một snapshot ổn định của transaction, SELECT gửi lại thật sự vẫn có thể nhìn cùng dữ liệu trước đó. `clearCache()` không kết thúc transaction và không yêu cầu cơ sở dữ liệu đổi snapshot.
+Under isolation based on a stable transaction snapshot, a truly re-sent SELECT may still see the same prior data. `clearCache()` does not end the transaction and does not ask the database to change its snapshot.
 
-Nếu nghiệp vụ cần một góc nhìn mới, phải thiết kế ranh giới transaction hoặc isolation phù hợp. Không gọi commit chỉ như một mẹo xóa cache, vì commit có ý nghĩa hoàn thành các thay đổi của đơn vị công việc.
+If business logic needs a fresh view, design the transaction boundary or isolation accordingly. Do not call commit merely as a trick to clear cache, because commit means finalizing the unit of work's changes.
 
-### 6.3. Kết quả còn đi qua cache khác
+### 6.3. Results also pass through other caches
 
-Một service có thể trả dữ liệu từ cache ứng dụng trước khi gọi mapper, hoặc caller vẫn hiển thị object cũ đang giữ trong bộ nhớ. Xóa local cache không tác động các nguồn đó.
+A service might return data from an application cache before calling the mapper, or the caller might still display an old object held in memory. Clearing local cache has no effect on those sources.
 
-Khi chẩn đoán, kiểm tra câu SQL có thực sự được gửi không và kết quả người dùng đang xem được tạo từ lời gọi nào.
+When diagnosing, check whether the SQL statement is actually sent and which call produced the result the user is seeing.
 
-## 7. Các thao tác đã có cơ chế làm sạch local cache
+## 7. Operations that already clear the local cache
 
-MyBatis làm sạch local cache theo nhiều đường trong vòng đời executor, chẳng hạn các thao tác ghi qua phiên và việc hoàn thành transaction theo cơ chế tương ứng.
+MyBatis clears the local cache along multiple paths in the executor lifecycle, such as session write operations and completing transactions under the corresponding mechanism.
 
 ```java
 AccountRow before = mapper.findById(10L);
-mapper.rename(10L, "Tên mới");
+mapper.rename(10L, "New name");
 AccountRow after = mapper.findById(10L);
 ```
 
-Khi UPDATE được thực hiện qua cùng session theo cơ chế MyBatis thông thường, local cache được làm sạch. Không nhất thiết phải thêm `clearCache()` sau mọi lệnh ghi.
+When an UPDATE is executed through the same session via normal MyBatis mechanisms, the local cache is cleared. You do not necessarily have to add `clearCache()` after every write command.
 
-Nhưng UPDATE từ một session khác không làm sạch local cache của session đang đọc. Một raw JDBC statement đi ngoài executor cũng không tự được MyBatis nhận biết như một lệnh ghi của nó.
+However, an UPDATE from another session does not clear the reading session's local cache. A raw JDBC statement bypassing the executor is also not automatically recognized by MyBatis as one of its write commands.
 
-Commit và rollback có các hành vi quản lý cache gắn với transaction, nhưng không nên dùng chúng như những tên khác của clearCache. Chúng có trách nhiệm lớn hơn và còn phụ thuộc trạng thái cùng transaction factory.
+Commit and rollback have transaction-tied cache management behavior, but should not be treated as aliases for `clearCache`. They have broader responsibilities and also depend on state and the transaction factory.
 
-## 8. Trường hợp phải phối hợp với raw JDBC
+## 8. When coordinating with raw JDBC
 
-Trong mã legacy, có thể có một phần ghi trực tiếp qua connection của session. Ví dụ sau giả định:
+In legacy code, part of the writes might go directly through the session's connection. The following example assumes:
 
-- MyBatis thuần với JDBC transaction, không auto-commit.
-- SELECT ở mapper không dùng second-level cache.
-- Caller quản lý trọn đơn vị công việc và xử lý SQLException.
+- Plain MyBatis with JDBC transaction, non-auto-commit.
+- Mapper SELECT does not use second-level cache.
+- Caller manages the entire unit of work and handles `SQLException`.
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -260,7 +260,7 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
         try (PreparedStatement statement = session.getConnection()
                 .prepareStatement(
                     "UPDATE app_account SET display_name = ? WHERE id = ?")) {
-            statement.setString(1, "Tên ghi qua JDBC");
+            statement.setString(1, "Name written via JDBC");
             statement.setLong(2, 10L);
             statement.executeUpdate();
         }
@@ -276,37 +276,37 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-`PreparedStatement` và `SQLException` thuộc `java.sql`. Phương thức chứa ví dụ cần khai báo hoặc xử lý checked exception phù hợp.
+`PreparedStatement` and `SQLException` belong to `java.sql`. The method containing the example must declare or handle the checked exception appropriately.
 
-Hai thao tác giải quyết hai việc khác nhau:
+The two calls solve two different problems:
 
-- `clearCache()` bỏ kết quả đọc MyBatis không biết đã bị raw JDBC làm lỗi thời.
-- `commit(true)` yêu cầu hoàn thành transaction theo cơ chế force, vì thay đổi JDBC bên ngoài có thể không được MyBatis đánh dấu dirty như các statement ghi của nó.
+- `clearCache()` discards read results MyBatis did not know were staled by raw JDBC.
+- `commit(true)` requests transaction completion via force mode, because external JDBC changes may not be flagged dirty by MyBatis like its own write statements.
 
-Không đưa cách commit thủ công này vào session do Spring quản lý. Nếu có thể biểu diễn thao tác bằng mapper thông thường, cách đó thường làm ranh giới thực thi và cache rõ hơn.
+Do not bring this manual commit pattern into a Spring-managed session. If the operation can be expressed using a regular mapper, that usually makes execution and cache boundaries clearer.
 
-## 9. clearCache không flush batch
+## 9. clearCache does not flush batch statements
 
-Với `ExecutorType.BATCH`, một số câu ghi có thể đang chờ thực thi:
+With `ExecutorType.BATCH`, some write statements may be waiting for execution:
 
 ```java
 session.insert("account.commands.insert", command);
 session.clearCache();
 ```
 
-Lời gọi clear không đồng nghĩa INSERT đã được gửi tới cơ sở dữ liệu. Muốn chủ động flush batch, dùng API tương ứng:
+Calling clear does not mean the INSERT was sent to the database. To explicitly flush the batch, use the corresponding API:
 
 ```java
 List<BatchResult> results = session.flushStatements();
 ```
 
-Flush vẫn không phải commit. Kết quả batch và lỗi JDBC có thời điểm riêng cần được xử lý theo đơn vị công việc.
+Flushing is still not committing. Batch results and JDBC errors have their own timing that must be handled per unit of work.
 
-Một SELECT sau đó có thể khiến batch executor flush các statement đang chờ trước khi đọc. Nếu quan sát thấy INSERT được thực thi sau clear rồi đọc, đừng kết luận clear là nguyên nhân flush; cần phân biệt các lời gọi executor thực sự tham gia.
+A subsequent SELECT can cause the batch executor to flush pending statements before reading. If you observe the INSERT executing after clear then read, do not conclude that clear caused the flush; distinguish which executor calls were actually involved.
 
-## 10. So sánh với localCacheScope = STATEMENT
+## 10. Comparison with localCacheScope = STATEMENT
 
-Cấu hình:
+The configuration:
 
 ```xml
 <settings>
@@ -314,73 +314,73 @@ Cấu hình:
 </settings>
 ```
 
-làm phạm vi tái sử dụng local cache thu hẹp theo statement theo cơ chế MyBatis. Local cache vẫn có thể phục vụ các nhu cầu nội bộ trong quá trình xử lý statement; đây không phải việc xóa bỏ toàn bộ cơ chế local cache khỏi thư viện.
+narrows local cache reuse to statement scope according to MyBatis mechanisms. The local cache can still serve internal needs during statement processing; this does not remove the entire local cache mechanism from the library.
 
-| Lựa chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| SESSION và gọi clear khi cần | Giữ lợi ích tái sử dụng trong phiên, có điểm làm sạch chủ động |
-| STATEMENT | Không giữ kết quả local để tái sử dụng xuyên các statement theo cùng cách SESSION |
-| `useCache = false` | Điều khiển second-level cache cho statement, không thay localCacheScope |
-| `flushCache` của mapped statement | Chính sách flush ở mức statement, cần phân biệt với lời gọi clear local trực tiếp |
+| SESSION and calling clear when needed | Keeps reuse benefits within the session, with explicit clearing points |
+| STATEMENT | Does not retain local results for reuse across statements in the same way as SESSION |
+| `useCache = false` | Controls second-level cache per statement; does not replace `localCacheScope` |
+| `flushCache` on mapped statement | Statement-level flush policy, distinct from direct local clear calls |
 
-Chọn STATEMENT cho toàn factory có thể làm tăng số truy vấn so với SESSION. Không thay đổi chỉ để che một session có phạm vi quá dài hoặc một vòng đời tài nguyên chưa đúng.
+Choosing `STATEMENT` for the entire factory can increase query counts compared to `SESSION`. Do not change it merely to mask an overly long session scope or an improper resource lifecycle.
 
-Dù dùng STATEMENT, SELECT vẫn có thể chịu ảnh hưởng second-level cache hoặc snapshot giao dịch. Không xem đây là cấu hình bảo đảm mọi lần gọi thấy dữ liệu mới nhất đã commit ở mọi nơi.
+Even with `STATEMENT`, SELECT can still be affected by second-level cache or transaction snapshots. Do not treat this as a setting that guarantees every call sees the latest committed data everywhere.
 
-## 11. Khi gọi qua SqlSessionTemplate
+## 11. When calling through SqlSessionTemplate
 
-`SqlSessionTemplate.clearCache()` được chuyển tới session mà template lấy cho lời gọi đó. Trong một transaction Spring phù hợp, nó có thể tác động session đang được các mapper call sử dụng trong cùng phạm vi.
+`SqlSessionTemplate.clearCache()` is forwarded to the session the template acquires for that call. Inside a matching Spring transaction, it can affect the session being used by mapper calls in the same scope.
 
-Nếu không có transaction bao quanh, mỗi lời gọi có thể có phạm vi session riêng. Một lệnh clear đứng giữa hai mapper call khi đó không có nghĩa nó tìm và xóa local cache của mọi session từng được template tạo.
+Without an enclosing transaction, each call may have its own separate session scope. A clear command placed between two mapper calls then does not find and clear local caches of every session the template ever created.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-không có transaction chung
-  mapper.findById -> session 1, kết thúc lời gọi rồi giải phóng
-  template.clearCache -> một phạm vi session cho lời gọi clear
-  mapper.findById -> session khác
+without a shared transaction
+  mapper.findById -> session 1, call ends and releases
+  template.clearCache -> a session scope for the clear call
+  mapper.findById -> another session
 ```
 
-Không dùng template.clearCache để xóa local cache của những request khác. Nó cũng không xóa second-level cache toàn hệ thống.
+Do not use `template.clearCache` to clear local caches of other requests. Nor does it clear system-wide second-level caches.
 
-Nếu cần phối hợp với JDBC trong ứng dụng Spring, dùng cơ chế truy cập dữ liệu tham gia cùng transaction và DataSource, rồi kiểm thử ranh giới cache rõ ràng. Không tự lấy raw session rồi commit thủ công để thay phần quản lý của Spring.
+If coordinating with JDBC in a Spring application, use data access mechanisms participating in the same transaction and `DataSource`, and test cache boundaries explicitly. Do not grab a raw session and manually commit to replace Spring's management.
 
-## 12. Kiểm thử tác dụng và giới hạn
+## 12. Testing effects and limits
 
-| Ca kiểm thử | Kỳ vọng cần xác nhận |
+| Test case | Expectation to verify |
 | --- | --- |
-| Đọc lặp trong cùng session, scope SESSION | Có thể tái sử dụng local result khi không có thao tác làm sạch |
-| clear rồi đọc, L2 không tham gia | Một lần đọc mới không dùng entry local trước đó |
-| Cập nhật từ session khác | Cache local của reader không tự bị xóa |
-| READ COMMITTED trong môi trường đã chọn | Đọc sau clear thấy commit mới theo quy tắc DB |
-| Snapshot transaction ổn định | Clear không ép đổi snapshot |
-| Object đã được caller sửa | Clear không hoàn nguyên object đó |
-| UPDATE qua cùng MyBatis session | Cơ chế làm sạch local của câu ghi hoạt động |
-| Raw JDBC trong cùng transaction | Clear và hoàn thành transaction được điều phối đúng |
-| Batch | Clear không được coi là flush hoặc commit |
-| Template với và không có transaction | Lời gọi tác động đúng phạm vi session thực tế |
+| Repeated read in same session, SESSION scope | Can reuse local result when no clearing occurs |
+| clear then read, L2 not involved | A new read does not use the previous local entry |
+| Update from another session | Reader's local cache is not cleared automatically |
+| READ COMMITTED in chosen environment | Read after clear sees new commit per DB rules |
+| Stable transaction snapshot | Clear does not force a snapshot change |
+| Object already modified by caller | Clear does not revert that object |
+| UPDATE via same MyBatis session | Write statement's local clearing mechanism works |
+| Raw JDBC in same transaction | Clear and transaction completion are coordinated properly |
+| Batch | Clear is not treated as flush or commit |
+| Template with and without transaction | Call affects the actual session scope |
 
-Nên kiểm tra cả dữ liệu và số statement thực sự gửi tới cơ sở dữ liệu. Một lần đọc trả cùng giá trị có thể do cache hoặc do DB vẫn trả cùng dữ liệu; chỉ nhìn giá trị chưa đủ phân biệt.
+Verify both data and the actual statement count sent to the database. A read returning the same value could be due to cache or because the DB still returns the same data; looking only at values is not enough to distinguish them.
 
-Không khẳng định clear đã thành công chỉ từ việc object Java mới có địa chỉ khác. Điều cần kiểm chứng là nguồn đọc và dữ liệu theo hợp đồng mong muốn, đặc biệt khi còn có TypeHandler, mapper plugin hoặc các tầng cache khác.
+Do not claim clear succeeded merely because a new Java object has a different address. What needs verification is the read source and data matching the expected contract, especially when `TypeHandler`, mapper plugins, or other cache layers are involved.
 
-## 13. Khi nào nên dùng và khi nào nên xem lại thiết kế?
+## 13. When to use it and when to revisit the design?
 
-`clearCache()` hợp lý khi có một điểm rõ ràng mà local result không còn nên được dùng, chẳng hạn sau một thay đổi raw JDBC đã được thiết kế trong cùng đơn vị công việc, hoặc trong một kiểm thử chủ động tách hai lần đọc.
+`clearCache()` makes sense when there is a clear point where local results should no longer be used, such as after a planned raw JDBC change within the same unit of work, or in a test deliberately separating two reads.
 
-Nếu phải gọi clear trước mọi SELECT, hãy kiểm tra:
+If you have to call clear before every SELECT, check:
 
-- Session có đang sống quá lâu hoặc bị chia sẻ sai phạm vi không?
-- Có đang sửa DTO đọc rồi dựa vào cache như một identity map có dirty checking không?
-- Có nhiều đường ghi đi ngoài MyBatis mà không có quy tắc đồng bộ không?
-- Yêu cầu đọc thực tế liên quan tới isolation hoặc second-level cache thay vì local cache không?
-- `localCacheScope` nào phù hợp với đặc điểm truy cập dữ liệu của module?
+- Is the session living too long or being shared across the wrong scope?
+- Are read DTOs being mutated while relying on the cache as an identity map with dirty checking?
+- Are there multiple write paths bypassing MyBatis without synchronization rules?
+- Does the actual read requirement involve isolation or second-level cache rather than local cache?
+- Which `localCacheScope` fits the module's data access characteristics?
 
-Việc làm sạch liên tục có thể bỏ đi lợi ích tái sử dụng và che nguyên nhân của dữ liệu cũ. Chọn đúng vòng đời session thường quan trọng hơn việc thêm clear ở nhiều nơi.
+Clearing constantly can discard reuse benefits and mask the root cause of stale data. Choosing the right session lifecycle is usually more important than adding clear calls in many places.
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-`clearCache()` chỉ làm sạch local cache của phiên hiện tại. Nó không commit, rollback, flush batch, xóa cache ngoài phiên hoặc thay đổi snapshot giao dịch.
+`clearCache()` only clears the local cache of the current session. It does not commit, rollback, flush batch statements, clear caches outside the session, or change transaction snapshots.
 
-Khi cần đọc lại dữ liệu, xác định đầy đủ đường đi của kết quả: local cache, second-level cache, cơ sở dữ liệu và object caller đang giữ. Dùng clear tại ranh giới có chủ đích, đồng thời kiểm thử điều kiện isolation và vòng đời session để biết lần đọc tiếp theo thực sự có ý nghĩa gì.
+When re-reading data is needed, trace the full result path: local cache, second-level cache, database, and objects the caller already holds. Use clear at intentional boundaries, while testing isolation conditions and session lifecycles so you know what the next read truly means.

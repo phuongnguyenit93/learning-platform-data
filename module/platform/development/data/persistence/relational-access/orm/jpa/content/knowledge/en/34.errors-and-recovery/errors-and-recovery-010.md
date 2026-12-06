@@ -1,21 +1,21 @@
-# Thiết kế thử lại theo tính lũy đẳng và trạng thái nghiệp vụ trong JPA
+# Designing Retries Around Idempotency and Business State in JPA
 
-Trong ứng dụng Java dùng JPA, lỗi có thể xuất hiện do `OptimisticLockException`, deadlock, lock timeout, database failover, mất kết nối hoặc một HTTP request được gửi lại sau khi client không nhận được phản hồi. Những lỗi tạm thời (*transient failures*) đôi khi đáng được thử lại. Nhưng thử lại không có thiết kế dễ gây lỗi nghiêm trọng: **tạo hai đơn, trừ kho hai lần, thu tiền hai lần, gửi hai email hoặc ghi một trạng thái nghiệp vụ đã hết hợp lệ**.
+In Java applications using JPA, errors can arise from `OptimisticLockException`, deadlocks, lock timeouts, database failovers, lost connections, or an HTTP request resent after a client failed to receive a response. Such *transient failures* are sometimes worth retrying. Yet poorly designed retries cause severe bugs: **creating duplicate orders, deducting inventory twice, double-charging payments, sending duplicate emails, or writing an obsolete business state**.
 
-Bài **“Thiết kế thử lại theo tính lũy đẳng và trạng thái nghiệp vụ”** thuộc chương **Lỗi và phục hồi** của module **Data Persistence Relational Access ORM JPA**. Trọng tâm là phối hợp:
+This article **"Designing Retries Around Idempotency and Business State"** belongs to the **Errors and Recovery** chapter of the **Data Persistence Relational Access ORM JPA** module. The focus is coordinating:
 
-- **Tính lũy đẳng (*idempotency*):** cùng một yêu cầu logic được gửi lại không làm lặp tác động nghiệp vụ không mong muốn.
-- **State machine nghiệp vụ:** biết operation đã thành công, đang xử lý, đang chờ retry, thất bại cuối cùng hay chưa xác định kết quả.
-- **Giao dịch và retry boundaries:** mỗi attempt có transaction/persistence context hợp lệ; nếu thất bại phải rollback trước khi retry.
-- **Khả năng phục hồi sau crash:** unique constraints, outbox/inbox, retry backoff, idempotency keys tại bên thứ ba và reconciliation.
+- **Idempotency:** resending the same logical request does not repeat unintended business side effects.
+- **Business state machine:** tracking whether an operation succeeded, is in progress, is waiting to retry, failed permanently, or has an uncertain outcome.
+- **Transaction and retry boundaries:** each attempt uses a valid transaction/persistence context; on failure, roll back before retrying.
+- **Crash recovery:** unique constraints, outbox/inbox, retry backoff, third-party idempotency keys, and reconciliation.
 
-> **Nguyên tắc:** Không retry chỉ vì có exception. Hãy xác định trước **điều gì đã xảy ra**, **điều gì có thể chưa xảy ra**, và **business state hiện tại có cho phép thực hiện lại hay không**.
+> **Principle:** Never retry solely because an exception occurred. Determine upfront **what already happened**, **what may not have happened**, and **whether current business state allows re-execution**.
 
 ---
 
-## 1. Kịch bản mở đầu: timeout sau khi tạo đơn
+## 1. Opening Scenario: Timeout After Creating an Order
 
-Client gửi:
+Client sends:
 
 ```http
 POST /orders
@@ -28,7 +28,7 @@ Content-Type: application/json
 }
 ```
 
-Server thực hiện:
+Server executes:
 
 ```text
 BEGIN TRANSACTION
@@ -37,73 +37,73 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nhưng kết nối HTTP đứt **sau commit, trước khi client nhận response**. Client thấy timeout và gửi lại request.
+Yet the HTTP connection drops **after commit, before the client receives the response**. The client sees a timeout and resends the request.
 
-Nếu mỗi lần gọi service lại tạo Order mới:
+If every service invocation creates a new Order:
 
 ```text
-Lần 1: Order#100, trừ kho 2, COMMIT
-Lần 2: Order#101, trừ kho 2, COMMIT
+Attempt 1: Order#100, stock -2, COMMIT
+Attempt 2: Order#101, stock -2, COMMIT
 ```
 
-Client chỉ muốn **một** đơn nhưng hệ thống tạo **hai**. Timeout không chứng minh giao dịch DB đã rollback; đây là failure window quan trọng mà thiết kế retry phải xử lý.
+The client wanted **one** order, yet the system created **two**. A timeout does not prove the DB transaction rolled back; this is a critical failure window that retry design must cover.
 
-## 2. Lũy đẳng là gì?
+## 2. What Is Idempotency?
 
-Trong toán học, phép biến đổi lũy đẳng thỏa:
+In mathematics, an idempotent transformation satisfies:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong ứng dụng, hãy hiểu theo **tác động quan sát được của cùng một ý định nghiệp vụ**, không phải “method Java chỉ được gọi một lần”.
+In applications, view it through the **observable effect of the same business intent**, not "the Java method only runs once."
 
-| Operation | Nếu gọi hai lần | Lũy đẳng theo nghĩa thường gặp? |
+| Operation | If called twice | Idempotent in the common sense? |
 |---|---|---|
-| `SET order.status = CANCELLED` | Trạng thái cuối vẫn CANCELLED | Có thể, nếu không phát side effects lặp |
-| `stock = stock - 2` | Tổng trừ 4 | Không |
-| `CREATE Order` với ID sinh mới | Hai Orders | Không |
-| `charge(100_000)` không có key | Hai charges | Không |
-| Trả kết quả đã lưu theo một idempotency key | Cùng business result | Có thể đạt được |
-| `DELETE resource` | Resource cuối không tồn tại | Có thể theo state; response status có thể khác |
+| `SET order.status = CANCELLED` | Final status remains CANCELLED | Possibly, if no repeated side effects emit |
+| `stock = stock - 2` | Total deducted is 4 | No |
+| `CREATE Order` with newly generated ID | Two Orders | No |
+| `charge(100_000)` without a key | Two charges | No |
+| Return stored result by idempotency key | Same business result | Achievable |
+| `DELETE resource` | Resource ultimately absent | Possibly by state; response status may differ |
 
-**Một SQL statement có vẻ lũy đẳng về dữ liệu chưa chắc lũy đẳng về side effects**: update status có thể phát Kafka event mỗi lần, hoặc trigger tăng counter.
+**An SQL statement that looks data-idempotent may not be side-effect-idempotent**: updating a status could emit a Kafka event each time or trigger a counter increment.
 
-## 3. “Exactly once” cần diễn đạt cẩn thận
+## 3. Expressing "Exactly Once" Carefully
 
-Một message có thể được nhận hai lần; một worker có thể thực thi validations nhiều lần; database có thể rollback một attempt và chấp nhận attempt sau.
+A message can be delivered twice; a worker can run validations multiple times; a database can roll back one attempt and commit the next.
 
-Mục tiêu thực dụng:
+Pragmatic goal:
 
-- **At-least-once delivery** có thể được chấp nhận.
-- **Business effect** được bảo vệ khỏi duplicate nhờ unique keys/CAS/state machine.
-- Events và consumers có thể deduplicate.
-- Bên thứ ba được gọi bằng idempotency key hoặc đối soát kết quả.
-- Sau crash, hệ thống biết tiếp tục từ trạng thái đã commit.
+- **At-least-once delivery** is acceptable.
+- **Business effects** are protected from duplication via unique keys, CAS, and state machines.
+- Events and consumers deduplicate.
+- Third parties are called using idempotency keys or result reconciliation.
+- After crashes, the system resumes from committed state.
 
-Không một `@Retryable` hay `@Transactional` riêng lẻ nào biến HTTP, DB và broker thành hệ thống exactly-once tuyệt đối.
+No single `@Retryable` or `@Transactional` annotation turns HTTP, DB, and message brokers into a magic end-to-end exactly-once system.
 
-## 4. Phân biệt retry, duplicate và command mới
+## 4. Distinguishing Retry, Duplicate, and New Command
 
-**Retry:** cùng intent, cùng idempotency key; ví dụ người dùng bấm “Đặt hàng” một lần nhưng mạng timeout.
+**Retry:** same intent, same idempotency key; e.g., user clicked "Place Order" once yet the network timed out.
 
-**Duplicate delivery:** cùng message/event được broker gửi lại vì ACK thất lạc.
+**Duplicate delivery:** the same message/event redelivered by a broker due to a lost ACK.
 
-**Command mới:** người dùng thực sự muốn đặt thêm một đơn giống hệt.
+**New command:** the user genuinely wants to place a second identical order.
 
-Nếu dedupe chỉ dựa vào body:
+If deduplication relied solely on the body:
 
 ```json
 {"productId":20,"quantity":2}
 ```
 
-thì hai đơn hợp lệ cùng nội dung có thể bị gộp nhầm. Ngược lại, nếu một client retry bằng **key mới**, hai attempts có thể được xem là hai intents độc lập.
+two legitimate orders with identical items would be wrongly merged. Conversely, if a client retries using a **new key**, both attempts appear as two independent intents.
 
-Bởi vậy idempotency key thuộc **hợp đồng command**, không chỉ là hash của dữ liệu.
+Hence, idempotency keys belong to the **command contract**, not merely a hash of payload data.
 
-## 5. Idempotency key nên scope thế nào?
+## 5. How Should Idempotency Keys Be Scoped?
 
-Một identity tham khảo:
+A reference identity:
 
 ```text
 tenantId
@@ -111,7 +111,7 @@ tenantId
 + idempotencyKey
 ```
 
-Ví dụ:
+Example:
 
 ```text
 tenant=acme
@@ -119,44 +119,44 @@ operation=CreateOrder
 idempotencyKey=7ac2c3e6-a463-4e49-9c4f-a8a31ca9db40
 ```
 
-Điều kiện:
+Requirements:
 
-- Client tạo key mới cho một intent mới.
-- Client giữ nguyên key khi retry intent cũ.
-- Server scope key theo tenant/principal và operation phù hợp.
-- Key không thay thế authentication hoặc authorization.
-- Server kiểm tra reuse key với request payload khác.
-- Cần giới hạn độ dài key, rate limit và retention.
+- Clients generate a new key for each new intent.
+- Clients retain the exact same key when retrying an existing intent.
+- Servers scope keys by tenant/principal and operation appropriately.
+- Keys never replace authentication or authorization.
+- Servers reject key reuse with a different request payload.
+- Enforce key length limits, rate limits, and retention policies.
 
-Một UUID ngẫu nhiên có thể là lựa chọn thực dụng; định dạng chính xác phải là một phần của API contract.
+A random UUID is a practical choice; the exact format should be specified in the API contract.
 
-## 6. Key khác những ID nào?
+## 6. How Keys Differ from Other IDs
 
-| Loại ID | Dùng để |
+| ID type | Purpose |
 |---|---|
-| Idempotency key | Nhận diện một logical command |
-| Entity ID `orderId` | Nhận diện một Order |
-| Provider payment reference | Nhận diện tác động ở gateway |
-| Message/event ID | Dedupe một delivery |
-| `@Version` | Phát hiện stale update trên entity |
-| Correlation/trace ID | Theo dõi log qua nhiều services |
+| Idempotency key | Identifies one logical command |
+| Entity ID `orderId` | Identifies one Order |
+| Provider payment reference | Identifies an effect at a payment gateway |
+| Message/event ID | Deduplicates a delivery |
+| `@Version` | Detects stale updates on an entity |
+| Correlation/trace ID | Tracks logs across services |
 
-Một `@Version` không ngăn tạo hai Order khác ID. Một event ID không tự ngăn hai payment attempts có business meaning giống nhau.
+`@Version` does not prevent creating two Orders with different IDs. An event ID alone does not prevent two payment attempts with identical business meaning.
 
-## 7. Kiểm request fingerprint
+## 7. Checking Request Fingerprints
 
-Nếu cùng key được gửi với body khác, server cần từ chối theo policy, không cho thay ý nghĩa của operation đã đăng ký.
+If the same key arrives with a different body, the server must reject it per policy rather than altering the meaning of the registered operation.
 
-Ví dụ:
+Example:
 
 ```text
 K → CreateOrder(product=20, quantity=2)
 K → CreateOrder(product=20, quantity=5)
 ```
 
-Đó là **key reuse conflict**, không phải retry hợp lệ.
+That is a **key reuse conflict**, not a valid retry.
 
-Có thể lưu SHA-256 của *canonicalized request*:
+You can store the SHA-256 of a *canonicalized request*:
 
 ```java
 byte[] canonical = canonicalEncoder.encode(command);
@@ -166,45 +166,45 @@ byte[] digest = MessageDigest
 String hash = HexFormat.of().formatHex(digest);
 ```
 
-`canonicalEncoder` là abstraction giả định. Cần quyết định JSON field ordering, Unicode normalization, số thập phân, defaults, operation/API version và các fields có ý nghĩa nghiệp vụ. Không dùng raw JSON bytes nếu client serialization khác nhau nhưng semantics giống nhau.
+`canonicalEncoder` is an illustrative abstraction. Define rules for JSON field ordering, Unicode normalization, decimal numbers, defaults, operation/API versions, and business-significant fields. Never hash raw JSON bytes if client serialization varies for identical semantics.
 
-## 8. TTL/retention ảnh hưởng tính đúng
+## 8. TTL / Retention Affects Correctness
 
-Một policy mẫu:
+A sample policy:
 
 ```text
 CreateOrder key retention:
-  72 giờ sau terminal result
+  72 hours after terminal result
 
-Same key trong retention:
+Same key within retention:
   replay result / pending
 
-Sau retention:
-  không còn bảo đảm dedupe dựa trên key đó
+After retention:
+  dedupe based on that key is no longer guaranteed
 ```
 
-Đây chỉ là ví dụ, không phải thời hạn chuẩn. Retention phải dài hơn khoảng thời gian retry có thể xảy ra theo client, queue redelivery, downtime và business risk.
+These numbers are examples, not universal standards. Retention must exceed the longest expected retry window across clients, queue redeliveries, outages, and business risk.
 
-Với Payment, business uniqueness và provider reference có thể cần lưu lâu hơn TTL của bảng HTTP idempotency. Xóa key quá sớm có thể khiến client retry một operation cũ tạo effect mới.
+For Payments, business uniqueness and provider references may need longer retention than an HTTP idempotency table's TTL. Purging keys too soon allows late retries of old operations to create duplicate effects.
 
 ---
 
-## 9. Vì sao cần trạng thái nghiệp vụ?
+## 9. Why Is Business State Needed?
 
-Unique key ngăn trùng một request record, nhưng chưa cho biết:
+A unique key prevents duplicating one request record, yet does not tell you:
 
-- Đã tạo Order và commit chưa?
-- Có worker đang xử lý không?
-- Có payment gateway request chưa rõ kết quả không?
-- Có thể retry ngay hay phải chờ?
-- Failure có phải cuối cùng không?
-- Nếu client retry, response nào cần trả?
+- Was the Order already created and committed?
+- Is a worker currently processing it?
+- Is there an external payment gateway call with an uncertain outcome?
+- Can we retry immediately or must we wait?
+- Was the failure permanent?
+- On client retry, what response should be returned?
 
-Vì thế idempotency thường phải đi kèm **operation state machine**.
+That is why idempotency must pair with an **operation state machine**.
 
-## 10. State machine của idempotency operation
+## 10. Idempotency Operation State Machine
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
 RECEIVED
@@ -215,18 +215,18 @@ FAILED_FINAL
 NEEDS_RECONCILIATION
 ```
 
-| State | Ý nghĩa | Duplicate request nên làm gì? |
+| State | Meaning | What should a duplicate request do? |
 |---|---|---|
-| `RECEIVED` | Đã đăng ký, chưa claim | Claim/pending theo policy |
-| `IN_PROGRESS` | Một attempt đang xử lý | Không chạy trùng, trả pending |
-| `SUCCEEDED` | Effect đã commit, result được lưu | Replay stored result |
-| `RETRY_WAIT` | Transient error, chưa đến lúc retry | Trả pending/Retry-After |
-| `FAILED_FINAL` | Lỗi nghiệp vụ cuối cùng | Replay terminal outcome |
-| `NEEDS_RECONCILIATION` | Kết quả ngoài hệ thống chưa chắc chắn | Tra cứu authoritative state |
+| `RECEIVED` | Registered, not yet claimed | Claim / return pending per policy |
+| `IN_PROGRESS` | An attempt is actively executing | Do not run concurrently, return pending |
+| `SUCCEEDED` | Effects committed, result stored | Replay stored result |
+| `RETRY_WAIT` | Transient error, waiting for next attempt | Return pending / `Retry-After` |
+| `FAILED_FINAL` | Terminal business error | Replay terminal outcome |
+| `NEEDS_RECONCILIATION` | External or commit outcome uncertain | Query authoritative state |
 
-Tên states có thể khác. Quan trọng là **business meaning và allowed transitions** được định nghĩa rõ.
+State names may vary. What matters is defining **business meaning and allowed transitions** explicitly.
 
-## 11. Sơ đồ trạng thái
+## 11. State Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -244,11 +244,11 @@ stateDiagram-v2
     FAILED_FINAL --> [*]
 ```
 
-Không cho duplicate request đổi trạng thái terminal `SUCCEEDED` về `IN_PROGRESS`. Một business action đảo ngược như refund là **command mới**, không phải retry cùng CreatePayment command.
+Never let a duplicate request transition terminal `SUCCEEDED` back to `IN_PROGRESS`. Reversing a business action like a refund is a **new command**, never a retry of the `CreatePayment` command.
 
-## 12. Operation status khác Order status
+## 12. Operation Status Differs from Order Status
 
-Ví dụ:
+Example:
 
 ```text
 IdempotencyOperation.status = SUCCEEDED
@@ -256,67 +256,67 @@ PurchaseOrder.status = PENDING_PAYMENT
 PaymentAttempt.status = PROCESSING
 ```
 
-Điều này có thể hợp lệ nếu command `CreateOrder` được định nghĩa là “tạo order thành công”, không phải “thu tiền thành công”.
+This is completely valid when `CreateOrder` is defined as "order created successfully," not "payment collected successfully."
 
-Mỗi state machine cần có owner và meaning riêng:
+Each state machine owns its own meaning:
 
-- Request registry: một logical command đã được nhận/xử lý tới đâu?
-- Order: trạng thái nghiệp vụ đơn hàng.
-- PaymentAttempt: trạng thái tích hợp gateway.
-- Outbox: message đã publish hay chưa.
+- Request registry: how far has this logical command progressed?
+- Order: business lifecycle state of the order.
+- PaymentAttempt: gateway integration state.
+- Outbox: whether the message was published.
 
-Đừng gộp tất cả thành một boolean `processed`.
+Never collapse all of them into a single `processed` boolean.
 
-## 13. Retryable không có nghĩa chưa thành công
+## 13. Retriable Does Not Mean Unapplied
 
-Một lỗi timeout có thể xảy ra **sau khi effect đã thành công**.
+A timeout error can happen **after the effect already succeeded**.
 
-Ví dụ:
+Example:
 
 ```text
-Gateway nhận charge
-Gateway charge thành công
-Gateway trả response
-Network làm mất response
-Worker nhận timeout
+Gateway receives charge
+Gateway charges successfully
+Gateway returns response
+Network drops response
+Worker gets timeout
 ```
 
-Worker không biết success hay failure. Trạng thái phù hợp là `UNKNOWN/NEEDS_RECONCILIATION`, không phải tự suy `FAILED_RETRYABLE` và gửi charge mới.
+The worker does not know whether it succeeded or failed. The proper state is `UNKNOWN`/`NEEDS_RECONCILIATION`, not assuming `FAILED_RETRYABLE` and sending a brand-new charge.
 
-**Retry classification phải xét mức độ chắc chắn của effect**, không chỉ exception type.
+**Retry classification must account for effect certainty**, not just the exception type.
 
-## 14. Lỗi terminal do domain policy
+## 14. Terminal Errors from Domain Policy
 
-Ví dụ:
+Examples:
 
 - Invalid input.
-- Không có quyền.
-- Order đã CANCELLED.
-- Payment bị provider từ chối dứt khoát.
-- Product không thể mua theo contract.
-- Idempotency key reuse với request khác.
+- Unauthorized.
+- Order already `CANCELLED`.
+- Payment definitively declined by provider.
+- Product not purchasable per contract.
+- Idempotency key reused with a different request.
 
-Những lỗi này thường không giải quyết bằng exponential backoff. Với cùng command, hệ thống có thể lưu `FAILED_FINAL` và replay failure. Nếu user thay lựa chọn hoặc thông tin, đó là **command mới với key mới**.
+These errors are normally not cured by exponential backoff. For the same command, store `FAILED_FINAL` and replay the failure. If the user fixes inputs or options, that is a **new command with a new key**.
 
-## 15. Lỗi transient thường gặp
+## 15. Common Transient Errors
 
-Ví dụ:
+Examples:
 
-- Deadlock.
-- Serialization failure.
-- Optimistic lock conflict, **nếu business state vẫn cho phép re-evaluate**.
-- Lock timeout.
-- Database connection tạm mất.
-- HTTP 503/429 từ một dependency có contract cho phép retry.
-- Broker temporary unavailable.
+- Deadlocks.
+- Serialization failures.
+- Optimistic lock conflicts, **when current business state still allows re-evaluation**.
+- Lock timeouts.
+- Temporary database connection loss.
+- HTTP 503/429 from dependencies whose contracts permit retries.
+- Temporary broker unavailability.
 
-Ngay cả ở đây, retry chỉ an toàn khi operation idempotent hoặc được bao bằng cơ chế dedupe/transaction phù hợp.
+Even here, retrying is safe only when the operation is idempotent or wrapped in proper deduplication/transaction guards.
 
 ---
 
-## 16. Thiết kế bảng idempotency_operations
+## 16. Designing the `idempotency_operations` Table
 
-DDL tham khảo:
+Reference DDL:
 
 ```sql
 CREATE TABLE idempotency_operations (
@@ -347,11 +347,11 @@ CREATE TABLE idempotency_operations (
 );
 ```
 
-Đây là schema minh họa, cần indexes phục vụ due jobs và retention. Trường `result_json` có thể chứa dữ liệu nhạy cảm, phải áp authorization/encryption/retention phù hợp.
+This is an illustrative schema; add indexes for due jobs and retention cleanup. Because `result_json` may hold sensitive data, apply appropriate authorization, encryption, and retention.
 
-## 17. Vì sao UNIQUE phải nằm ở DB?
+## 17. Why Must UNIQUE Live in the DB?
 
-Cách dễ race:
+A race-prone pattern:
 
 ```java
 if (repo.findByKey(key).isEmpty()) {
@@ -359,15 +359,15 @@ if (repo.findByKey(key).isEmpty()) {
 }
 ```
 
-Hai threads cùng thấy chưa có K rồi cả hai INSERT. Chỉ `findByKey()` ở Java không bảo vệ uniqueness khi concurrent transactions.
+Two threads both see K missing and both INSERT. Java `findByKey()` alone cannot protect uniqueness across concurrent transactions.
 
-Một **UNIQUE constraint tại DB** giúp quyết định ai được ghi operation record. Application xử lý winner/duplicate theo trạng thái đã commit.
+A **DB UNIQUE constraint** arbitrates who owns the operation record. The application handles winner/duplicate paths from committed state.
 
-## 18. Duplicate INSERT có thể khiến transaction lỗi
+## 18. Duplicate INSERTs Can Fail the Transaction
 
-Nếu cố INSERT cùng unique key, DB có thể ném constraint exception và transaction JPA bị rollback-only.
+Trying to INSERT a duplicate unique key can trigger a DB constraint exception and put the JPA transaction into rollback-only.
 
-Không nên:
+Avoid:
 
 ```java
 @Transactional
@@ -375,18 +375,18 @@ public Result process() {
     try {
         insertIdempotencyRecord();
     } catch (DataIntegrityViolationException duplicate) {
-        return repository.readExistingResult(); // Có thể đang trong tx lỗi.
+        return repository.readExistingResult(); // May run inside broken tx.
     }
 }
 ```
 
-Cần rollback failed transaction rồi **đọc ở transaction mới**, hoặc dùng database-specific atomic upsert với semantics rõ ràng.
+Roll back the failed transaction first and **read inside a new transaction**, or use a database-specific atomic upsert with explicit semantics.
 
-Nếu winner transaction còn uncommitted, duplicate path có thể chờ hoặc phải trả pending; không tự coi key tồn tại là request đã thành công.
+If the winning transaction is still uncommitted, the duplicate path may have to wait or return pending; never treat key existence alone as proof the request succeeded.
 
-## 19. PostgreSQL ON CONFLICT
+## 19. PostgreSQL `ON CONFLICT`
 
-Ví dụ DB-specific:
+DB-specific example:
 
 ```sql
 INSERT INTO idempotency_operations (
@@ -401,11 +401,11 @@ ON CONFLICT (tenant_id, operation_type, idempotency_key)
 DO NOTHING;
 ```
 
-Sau affected rows=0, đọc existing operation và **so request_hash**. Không suy “DO NOTHING” nghĩa là duplicate request hợp lệ.
+When affected rows = 0, read the existing operation and **compare `request_hash`**. Never assume `DO NOTHING` means the duplicate request is valid.
 
-`ON CONFLICT` là PostgreSQL-specific, không phải portable JPQL. SQL Server/MySQL/Oracle có những cơ chế upsert khác và concurrency behavior cần test.
+`ON CONFLICT` is PostgreSQL-specific, not portable JPQL. SQL Server, MySQL, and Oracle have distinct upsert syntax and concurrency behaviors that must be tested.
 
-## 20. Fingerprint mismatch phải reject
+## 20. Fingerprint Mismatches Must Be Rejected
 
 Pseudo-code:
 
@@ -421,13 +421,13 @@ if (!existing.getRequestHash().equals(requestHash)) {
 return resolveByStatus(existing);
 ```
 
-`resolveByStatus()` có thể replay `SUCCEEDED`, trả pending nếu `IN_PROGRESS`, hoặc chuyển flow reconciliation nếu unknown.
+`resolveByStatus()` replays `SUCCEEDED`, returns pending for `IN_PROGRESS`, or routes to reconciliation if unknown.
 
-Không cho cùng key đổi payload, kể cả operation cũ đang RETRY_WAIT.
+Never let the same key switch payloads, even if the prior operation sits in `RETRY_WAIT`.
 
-## 21. Stored result là một phần hợp đồng
+## 21. Stored Results Are Part of the Contract
 
-Nếu server đã commit CreateOrder, hãy lưu đủ thông tin để duplicate request nhận lại **cùng business result**, ví dụ Order ID/Location/HTTP code.
+Once the server commits `CreateOrder`, store enough data so duplicate requests receive **the same business result**, such as Order ID, Location, and HTTP status code.
 
 ```json
 {
@@ -441,28 +441,28 @@ Nếu server đã commit CreateOrder, hãy lưu đủ thông tin để duplicate
 }
 ```
 
-Không nhất thiết lưu mọi response headers; cần xác định API policy, security và serialization version.
+You do not necessarily have to store every response header; define API policies, security, and serialization versioning explicitly.
 
 ---
 
-## 22. Mô hình A: thao tác chỉ trong một database
+## 22. Model A: Operations Within a Single Database
 
-Nếu toàn bộ nghiệp vụ nằm trong cùng DB resource, có thể commit một transaction gồm:
+When the entire business operation resides in one DB resource, a single transaction can commit:
 
 ```text
 BEGIN
-  INSERT idempotency record với UNIQUE key
-  UPDATE products để reserve stock
+  INSERT idempotency record with UNIQUE key
+  UPDATE products to reserve stock
   INSERT purchase_orders
-  UPDATE idempotency record thành SUCCEEDED + stored response
+  UPDATE idempotency record to SUCCEEDED + stored response
 COMMIT
 ```
 
-Nếu transaction rollback, các effects trong transaction đều rollback. Nếu commit thành công nhưng response HTTP mất, client retry đọc operation result đã lưu và **không tạo đơn mới**.
+If the transaction rolls back, all effects roll back together. If commit succeeds yet the HTTP response drops, client retries read the stored operation result and **never create a second order**.
 
-Mô hình này thường đơn giản hơn workflow cần gọi hệ thống ngoài.
+This model is generally simpler than workflows calling external systems.
 
-## 23. Atomic stock decrement
+## 23. Atomic Stock Decrement
 
 ```sql
 UPDATE products
@@ -474,15 +474,15 @@ WHERE id = :product_id
   AND :quantity > 0;
 ```
 
-Service cần kiểm affected rows.
+The service must inspect affected rows:
 
-- 1 row: stock reserve trong transaction.
-- 0 rows: thiếu hàng/không tồn tại/sai tenant/quantity không hợp lệ.
-- Rollback: stock reserve bị rollback.
+- 1 row: stock reserved in the transaction.
+- 0 rows: insufficient stock, missing product, wrong tenant, or invalid quantity.
+- Rollback: stock reservation rolls back.
 
-Không đọc stock=5 rồi ở hai transactions cùng SET stock=3 không điều kiện. Với `@Version` trong JPA, native SQL writer phải tuân version contract.
+Never read `stock=5` and let two transactions unconditionally execute `SET stock=3`. When using `@Version` in JPA, native SQL writers must also maintain the version contract.
 
-## 24. Domain method bảo vệ trạng thái
+## 24. Domain Methods Guard State Transitions
 
 Entity:
 
@@ -503,24 +503,24 @@ public void confirm() {
 }
 ```
 
-Nếu retry cùng key sau thành công, không gọi `confirm()` lần nữa; trả stored result.
+On a retry with the same key after success, do not call `confirm()` again; return the stored result.
 
-Nếu một **key mới** yêu cầu confirm Order đã CONFIRMED, domain policy quyết định return idempotent success hoặc conflict. Nếu Order đã CANCELLED, không tự confirm lại chỉ vì retry classifier nhận `OptimisticLockException` trước đó.
+If a **new key** requests confirming an already `CONFIRMED` Order, domain policy decides between idempotent success or conflict. If the Order is already `CANCELLED`, never force it back to `CONFIRMED` merely because an earlier retry classifier saw `OptimisticLockException`.
 
-## 25. @Version không ngăn duplicate Order creation
+## 25. `@Version` Does Not Prevent Duplicate Order Creation
 
 ```java
 @Version
 private Long version;
 ```
 
-bảo vệ write-write conflict trên **một entity cụ thể**.
+protects write-write conflicts on **one specific entity**.
 
-Nếu request A tạo Order#100, request B tạo Order#101, chúng là hai IDs khác nhau, nên không có optimistic conflict giữa chúng.
+If request A creates `Order#100` and request B creates `Order#101`, they have different IDs, so no optimistic conflict occurs between them.
 
-Cần idempotency key/unique business reference để ngăn hai CREATE effects. `@Version` và idempotency giải quyết hai câu hỏi khác nhau.
+Idempotency keys / unique business references are required to prevent duplicate CREATE effects. `@Version` and idempotency solve different problems.
 
-## 26. Operation entity JPA tối giản
+## 26. Minimal JPA Operation Entity
 
 ```java
 @Entity
@@ -584,9 +584,9 @@ public enum OperationStatus {
 }
 ```
 
-**Ví dụ rút gọn:** Nếu dùng schema ở phần 16, cần mapping/initialization thêm timestamps, `attempt_count`, `fencing_token` và lease fields trước khi chạy thực tế. Đoạn code minh họa vị trí JPA state machine, không phải project build hoàn chỉnh.
+**Abbreviated example:** when pairing with the schema in section 16, add mappings/initialization for timestamps, `attempt_count`, `fencing_token`, and lease fields before running in production. The snippet illustrates the JPA state machine placement, not a complete buildable project.
 
-## 27. Application service một transaction
+## 27. Single-Transaction Application Service
 
 Pseudo-code:
 
@@ -617,7 +617,7 @@ public CreateOrderResult createOrder(
 
     PurchaseOrder order = PurchaseOrder.create(command);
     em.persist(order);
-    em.flush(); // Nếu cần ID được sinh từ DB.
+    em.flush(); // If DB-generated ID is needed.
 
     CreateOrderResult result =
         new CreateOrderResult(order.getId(), "CONFIRMED");
@@ -627,18 +627,18 @@ public CreateOrderResult createOrder(
 }
 ```
 
-Các repositories, factory, DTOs/exceptions là **abstractions minh họa**. Production phải làm rõ tenant authorization, entity mappings, transaction manager và outbox.
+Repositories, factories, and DTOs/exceptions are **illustrative abstractions**. Production code must define tenant authorization, entity mappings, transaction managers, and outboxes explicitly.
 
-Quan trọng nhất:
+Key points:
 
-- Operation record, stock, Order và result **commit cùng transaction**.
-- UNIQUE conflict phải được giải quyết ở boundary transaction phù hợp.
-- Client chỉ được nhận success sau khi transaction interceptor hoàn tất commit.
-- Không gọi payment gateway/email/broker trực tiếp trong transaction rồi tin chúng rollback cùng DB.
+- Operation record, stock update, Order, and stored result **commit in the same transaction**.
+- UNIQUE conflicts must be resolved at the proper transaction boundary.
+- Clients receive success only after the transaction interceptor completes commit.
+- Never call payment gateways, email clients, or brokers directly inside the transaction expecting them to roll back with the DB.
 
-## 28. Tạo result object không có nghĩa đã commit
+## 28. Creating a Result Object Does Not Mean Committed
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -648,33 +648,33 @@ public Result create() {
 }
 ```
 
-Thân method có thể return trước khi Spring interceptor flush/commit. Commit còn có thể lỗi sau dòng `return`.
+The method body can return before the Spring interceptor flushes/commits. Commit can still fail after `return`.
 
-Do đó:
+Therefore:
 
-- Không log “committed success” khi transaction chưa hoàn tất.
-- Không tự trả external event trước commit.
-- Nếu commit success nhưng HTTP response mất, stored idempotency result sẽ hỗ trợ replay.
-- Nếu commit outcome không chắc, tra cứu authoritative DB state theo idempotency key.
+- Never log "committed success" before the transaction finishes.
+- Never emit external events prior to commit.
+- If commit succeeds yet the HTTP response drops, the stored idempotency result supports replay.
+- If the commit outcome is uncertain, query authoritative DB state by idempotency key.
 
-## 29. Duplicate key race giữa hai transactions
+## 29. Duplicate Key Race Between Two Transactions
 
 ```text
 A: INSERT key=K
-B: INSERT key=K → chờ hoặc duplicate
+B: INSERT key=K → waits or hits duplicate
 A: COMMIT
 B: duplicate conflict
 B: ROLLBACK
-B: transaction mới SELECT operation(K)
+B: fresh transaction SELECT operation(K)
 B: check hash + state
 B: replay result / pending
 ```
 
-Nếu B tiếp tục SELECT trên transaction đã bị constraint exception làm aborted, có thể gặp lỗi khác hoặc chỉ rollback cuối cùng. Tách duplicate resolver ra khỏi failed transaction.
+If B keeps running SELECT inside a transaction aborted by a constraint exception, it can hit follow-up errors or roll back at the end. Keep duplicate resolution outside the failed transaction.
 
-## 30. Spring facade và transactional attempt
+## 30. Spring Facade and Transactional Attempts
 
-Một pattern có boundary dễ nhận biết:
+A pattern with clear boundaries:
 
 ```java
 @Service
@@ -704,15 +704,15 @@ public class OrderFacade {
 }
 ```
 
-`attempts.execute()` thuộc bean khác có `@Transactional`. `reader.resolveExisting()` phải chạy trong một **transaction mới/đọc hợp lệ** và so fingerprint/state.
+`attempts.execute()` lives in a separate bean with `@Transactional`. `reader.resolveExisting()` runs inside a **new/valid read transaction** comparing fingerprints and state.
 
-Trong thực tế Spring có thể bọc violation thành `DataIntegrityViolationException`; không bắt mọi DB constraint error rồi coi là duplicate idempotency key. Phân loại constraint chính xác, và có thể dùng atomic upsert thay exception path.
+In real Spring apps, violations may be wrapped as `DataIntegrityViolationException`; never catch every DB constraint error assuming it is a duplicate idempotency key. Classify the constraint accurately, or use atomic upserts instead of exception-driven control flow.
 
 ---
 
-## 31. Mô hình B: workflow gọi external service
+## 31. Model B: Workflows Calling External Services
 
-Nếu phải charge qua payment gateway, `@Transactional` của JPA **không làm HTTP call tham gia cùng database transaction**.
+When charging via a payment gateway, JPA `@Transactional` **does not enlist HTTP calls in the database transaction**.
 
 Anti-pattern:
 
@@ -725,11 +725,11 @@ public void pay(Order order) {
 }
 ```
 
-Nếu gateway charge thành công nhưng DB commit thất bại, retry có thể tạo charge thứ hai.
+If the gateway charge succeeds yet DB commit fails, retrying can charge twice.
 
-Cần tách **DB state registration**, **external call**, **result reconciliation** và **business confirmation**.
+Separate **DB state registration**, **external calls**, **result reconciliation**, and **business confirmation**.
 
-## 32. Thiết kế flow payment có trạng thái rõ
+## 32. Designing Payment Flows with Explicit State
 
 ```text
 T1 (DB):
@@ -749,9 +749,9 @@ T2 (DB):
     COMMIT
 ```
 
-Nếu worker crash, outbox/job record vẫn còn và workflow có thể resume. Nếu provider timeout, không được tự tạo một provider key mới.
+If the worker crashes, outbox/job records remain so the workflow can resume. If the provider times out, never mint a new provider key.
 
-## 33. PaymentAttempt state machine
+## 33. `PaymentAttempt` State Machine
 
 ```mermaid
 stateDiagram-v2
@@ -767,11 +767,11 @@ stateDiagram-v2
     RETRY_WAIT --> PROCESSING: due retry
 ```
 
-**UNKNOWN khác FAILED.** Một gateway timeout không có nghĩa charge chưa xảy ra.
+**`UNKNOWN` differs from `FAILED`.** A gateway timeout does not mean the charge failed to go through.
 
-## 34. Provider idempotency key phải ổn định
+## 34. Provider Idempotency Keys Must Be Stable
 
-Ví dụ:
+Example:
 
 ```http
 POST /charges
@@ -785,18 +785,18 @@ Content-Type: application/json
 }
 ```
 
-Cần xác nhận hợp đồng của payment provider:
+Verify the payment provider's contract:
 
-- Idempotency key được hỗ trợ ở endpoint nào?
-- Scope theo merchant/account nào?
-- Retention bao lâu?
-- Same key, different request bị xử lý ra sao?
-- Timeout rồi retry same key trả prior result hay có thể tạo effect mới?
-- Có API lookup theo merchant reference/provider transaction ID không?
+- Which endpoints support idempotency keys?
+- How are keys scoped per merchant/account?
+- How long is retention?
+- How is same key with a different request handled?
+- Does timeout followed by retrying the same key return the prior result, or can it create a new effect?
+- Is there a lookup API by merchant reference / provider transaction ID?
 
-Không mặc định mọi gateway có chính sách giống nhau.
+Never assume all gateways share identical policies.
 
-## 35. Timeout không cho biết charge đã xảy ra chưa
+## 35. Timeouts Do Not Tell You Whether the Charge Happened
 
 ```mermaid
 sequenceDiagram
@@ -804,51 +804,51 @@ sequenceDiagram
     participant G as Payment Gateway
     participant DB as Local Database
     W->>G: Charge(reference=K)
-    G->>G: Charge thành công
-    G--xW: Response mất / timeout
+    G->>G: Charge succeeds
+    G--xW: Response lost / timeout
     W->>DB: Mark UNKNOWN
     W->>G: Lookup result by reference K
     G-->>W: Already succeeded
     W->>DB: Commit SUCCEEDED, no second charge
 ```
 
-Nếu gateway không có lookup API đáng tin, cần policy reconcile/manual review. **Không gửi charge mới với key mới chỉ vì timeout**.
+If the gateway lacks a reliable lookup API, define a reconciliation / manual review policy. **Never send a new charge with a new key merely because of a timeout.**
 
-## 36. Hai lớp idempotency cần đi cùng nhau
+## 36. Two Layers of Idempotency Must Work Together
 
-**Lớp API:**
+**API layer:**
 
 ```text
 (tenant, CreatePayment, client idempotency key)
-→ một PaymentAttempt/resource
+→ one PaymentAttempt/resource
 ```
 
-**Lớp gateway:**
+**Gateway layer:**
 
 ```text
 PaymentAttempt.providerReference
-→ một provider charge effect theo contract
+→ one provider charge effect per contract
 ```
 
-API dedupe không tự ngăn worker gửi hai gateway charges nếu mỗi retry tạo provider key khác nhau.
+API deduplication alone will not prevent a worker from sending two gateway charges if each retry generates a different provider key.
 
-Gateway key duy nhất cũng không ngăn API tạo hai PaymentAttempts với hai references khác nhau cho cùng client command.
+A unique gateway key alone will not stop the API from creating two `PaymentAttempt` rows with two references for the same client command.
 
-## 37. Commit outcome không chắc chắn
+## 37. Uncertain Commit Outcomes
 
-Một database client gửi COMMIT rồi mất kết nối trước khi nhận ACK. Có thể DB đã commit hoặc chưa.
+A database client sends COMMIT and loses connection before receiving ACK. The DB may or may not have committed.
 
-Không dùng:
+Never reason:
 
 ```text
 commit() threw exception
-⇒ chắc chắn rollback
-⇒ cứ tạo payment mới
+⇒ definitely rolled back
+⇒ just create a new payment
 ```
 
-Cần tra cứu committed operation/business resource qua key trong transaction mới. Với external gateway, kiểm tra provider result. Nếu không xác định được, giữ trạng thái `NEEDS_RECONCILIATION` thay vì double-effect.
+Look up the committed operation/business resource by key inside a fresh transaction. For external gateways, inspect provider results. When still unverified, remain in `NEEDS_RECONCILIATION` rather than causing double effects.
 
-## 38. Transactional outbox
+## 38. Transactional Outbox
 
 ```text
 BEGIN DB TRANSACTION
@@ -858,17 +858,17 @@ COMMIT
 
 Outbox publisher:
     Read committed messages
-    Publish broker
+    Publish to broker
     Mark delivered / retry
 ```
 
-Outbox giải quyết failure window “DB commit rồi process crash trước publish”. Nhưng publisher có thể gửi trùng vì crash sau publish trước khi mark delivered.
+An outbox closes the "DB committed then process crashed before publishing" window. Yet the publisher can still duplicate deliveries if it crashes after publishing and before marking delivered.
 
-Bởi vậy consumer cần idempotency/inbox.
+Therefore consumers need idempotency/inboxes.
 
-## 39. Inbox và dedupe message
+## 39. Inbox and Message Deduplication
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -879,73 +879,73 @@ CREATE TABLE processed_messages (
 );
 ```
 
-Với một **local DB effect**, consumer có thể trong cùng transaction:
+For a **local DB effect**, the consumer can run in one transaction:
 
 1. INSERT message ID marker.
-2. Thực hiện business DML.
-3. COMMIT cả marker và effect.
+2. Execute business DML.
+3. COMMIT both marker and effect.
 
-Nếu message gửi lại, unique constraint ngăn effect lặp.
+If redelivered, the unique constraint blocks repeated effects.
 
-Nếu consumer gọi **external provider**, marker DB không atomic với provider; vẫn cần stable provider idempotency key và reconciliation.
+When a consumer calls an **external provider**, the local DB marker is not atomic with the provider; stable provider idempotency keys and reconciliation remain required.
 
-## 40. Message ID khác business operation ID
+## 40. Message ID Differs from Business Operation ID
 
-Broker có thể redeliver cùng message ID. Producer cũng có thể vô tình phát hai events khác IDs cho **cùng PaymentAttempt**.
+Brokers can redeliver the same message ID. Producers can also accidentally emit two events with different IDs for **the same `PaymentAttempt`**.
 
-Cần dedupe ở nhiều cấp:
+Deduplicate across levels:
 
 - Message ID: duplicate delivery.
-- Business operation ID: duplicate intention/effect.
+- Business operation ID: duplicate intent/effect.
 - External provider reference: duplicate remote charge.
 - Unique DB constraints/versions: concurrent write safety.
 
-Không một ID nào tự giải quyết mọi loại trùng lặp.
+No single ID eliminates all classes of duplication.
 
-## 41. Out-of-order events và state transition
+## 41. Out-of-Order Events and State Transitions
 
-Giả sử events đến theo thứ tự sai:
+Suppose events arrive out of order:
 
 ```text
 PaymentSucceeded(attempt=321, version=3)
 PaymentProcessing(attempt=321, version=2)
 ```
 
-Nếu consumer cứ set status theo event mới nhận, state có thể **lùi** từ SUCCEEDED sang PROCESSING.
+If a consumer blindly overwrites status from the latest received event, state can **regress** from `SUCCEEDED` to `PROCESSING`.
 
-Dùng event sequence/version, allowed transition guards và authoritative lookup. Terminal states thường không được ghi đè bằng events cũ.
+Enforce event sequence/versions, allowed-transition guards, and authoritative lookups. Terminal states must never be overwritten by older events.
 
 ---
 
-## 42. Chỉ retry những lỗi phù hợp
+## 42. Retry Only Suitable Errors
 
-| Tình huống | Có thể retry? | Lưu ý |
+| Scenario | Retriable? | Notes |
 |---|---|---|
-| Deadlock | Thường có | Transaction mới, backoff |
-| Serialization failure | Thường có | Reload/recompute toàn unit of work |
-| Optimistic conflict | Tùy domain | Reload và revalidate |
-| Lock timeout | Có thể | Kiểm DB/transaction state |
-| Temporary DB outage | Có thể | Commit outcome có thể unknown |
-| HTTP 429 | Có thể | Tôn trọng Retry-After |
-| HTTP 503 | Có thể | Backoff/circuit breaker |
-| Invalid payload | Không | Sửa request |
-| Authorization 403 | Không | Không giải bằng retry |
-| Order CANCELLED | Không tự retry | Business conflict |
-| Không đủ stock | Không tự retry | Business outcome |
-| Same key/different hash | Không | Reject key reuse |
-| Duplicate idempotency key | Không tạo effect mới | Resolve existing |
-| Timeout khi charge | Không blind retry | Reconcile/same provider key |
-| SQL syntax/schema mismatch | Không | Sửa code/migration |
+| Deadlock | Usually yes | Fresh transaction, backoff |
+| Serialization failure | Usually yes | Reload/recompute entire unit of work |
+| Optimistic conflict | Domain-dependent | Reload and revalidate |
+| Lock timeout | Possibly | Check DB/transaction state |
+| Temporary DB outage | Possibly | Commit outcome may be unknown |
+| HTTP 429 | Possibly | Respect `Retry-After` |
+| HTTP 503 | Possibly | Backoff / circuit breaker |
+| Invalid payload | No | Fix request |
+| Authorization 403 | No | Never solved by retrying |
+| Order `CANCELLED` | Do not auto-retry | Business conflict |
+| Insufficient stock | Do not auto-retry | Business outcome |
+| Same key / different hash | No | Reject key reuse |
+| Duplicate idempotency key | Do not create new effect | Resolve existing |
+| Timeout during charge | No blind retry | Reconcile / same provider key |
+| SQL syntax / schema mismatch | No | Fix code / migration |
 
-Một exception class không đủ để quyết định retry; phải xét operation type, state và những effects đã có thể xảy ra.
+An exception class alone does not determine retry eligibility; evaluate operation type, current state, and effects that may already have occurred.
 
-## 43. Retryability là thuộc tính của operation
+## 43. Retryability Is a Property of the Operation
 
-Một `IOException` có thể an toàn để retry khi đọc một GET, nhưng không an toàn cho một POST charge không có idempotency key.
+An `IOException` may be safe to retry on a `GET` read, yet unsafe on a `POST` charge lacking an idempotency key.
 
-Một `OptimisticLockException` có thể retry khi cập nhật note, nhưng nếu Order đã bị CANCELLED bởi transaction khác thì command ConfirmOrder phải kết thúc bằng business conflict.
+An `OptimisticLockException` may be retriable when updating a note, yet if the Order was `CANCELLED` by another transaction, `ConfirmOrder` must terminate with a business conflict.
 
-Classifier cần xét:
+Classifiers should consider:
 
 ```text
 error category
@@ -956,11 +956,11 @@ error category
 + attempt budget
 ```
 
-## 44. Retry phải dùng transaction mới
+## 44. Retries Must Use a Fresh Transaction
 
-Sau `OptimisticLockException`, deadlock hoặc flush failure, transaction có thể rollback-only hoặc persistence context không còn an toàn.
+After `OptimisticLockException`, deadlock, or flush failure, the transaction may be rollback-only or the persistence context unsafe.
 
-Sai:
+Wrong:
 
 ```java
 @Transactional
@@ -970,12 +970,12 @@ public void change() {
         em.flush();
     } catch (OptimisticLockException ex) {
         em.clear();
-        updateEntity(); // Cùng transaction đã hỏng.
+        updateEntity(); // Still inside the broken transaction.
     }
 }
 ```
 
-Đúng về ý tưởng:
+Right concept:
 
 ```text
 Attempt 1:
@@ -988,11 +988,11 @@ Attempt 2:
     COMMIT T2
 ```
 
-`em.clear()` không xóa rollback-only marker. **Không sleep/retry trong transaction lỗi.**
+`em.clear()` does not clear rollback-only markers. **Never sleep or retry inside a failed transaction.**
 
-## 45. Spring Retry và @Transactional phải có boundary rõ
+## 45. Spring Retry and `@Transactional` Must Have Clear Boundaries
 
-Một attempt service:
+An attempt service:
 
 ```java
 @Service
@@ -1008,7 +1008,7 @@ public class OrderAttemptService {
 }
 ```
 
-Một facade **không mang transaction bao ngoài**:
+A facade **with no enclosing transaction**:
 
 ```java
 @Service
@@ -1036,13 +1036,13 @@ public class OrderRetryFacade {
 }
 ```
 
-Các dependencies/helper methods là minh họa; production cần interrupt handling, error classification, business state evaluation và metrics.
+Dependencies and helper methods are illustrative; production code requires interrupt handling, error classification, business state checks, and metrics.
 
-Quan trọng: mỗi lời gọi proxied `confirmOnce()` là một transaction attempt riêng khi không có outer transaction đang bao quanh.
+Crucially, each call to proxied `confirmOnce()` runs as its own separate transaction attempt when no outer transaction encloses it.
 
-## 46. @Retryable không tự đảm bảo transaction mới
+## 46. `@Retryable` Does Not Automatically Guarantee a Fresh Transaction
 
-Spring Retry có thể cung cấp:
+Spring Retry allows:
 
 ```java
 @Retryable(
@@ -1055,41 +1055,41 @@ public void updateOrder() {
 }
 ```
 
-Nhưng phải kiểm tra:
+Yet you must verify:
 
-- Thứ tự AOP retry advice và transaction advice.
-- Retry interceptor nằm ngoài hay trong transaction.
-- Có outer `@Transactional(REQUIRED)` không.
-- Self-invocation qua `this` có bypass proxy không.
-- Lỗi có ném sau method body lúc commit không.
-- Side effects có lũy đẳng không.
-- Backoff có diễn ra ngoài transaction không.
+- AOP ordering between retry advice and transaction advice.
+- Whether the retry interceptor wraps outside or inside the transaction.
+- Whether an outer `@Transactional(REQUIRED)` exists.
+- Whether `this` self-invocation bypasses proxies.
+- Whether exceptions surface after the method body at commit.
+- Whether side effects are idempotent.
+- Whether backoff executes outside the transaction.
 
-Khi không chắc, một non-transactional retry coordinator gọi một transactional attempt service riêng là cấu trúc dễ review và test.
+When uncertain, a non-transactional retry coordinator calling a separate transactional attempt service is far easier to review and test.
 
-## 47. REQUIRED và UnexpectedRollbackException
+## 47. `REQUIRED` and `UnexpectedRollbackException`
 
-Outer `@Transactional` gọi inner `@Transactional(REQUIRED)`.
+Outer `@Transactional` calls inner `@Transactional(REQUIRED)`.
 
-Nếu inner ném RuntimeException qua transactional advice, nó có thể mark **transaction chung** rollback-only. Outer catch rồi retry trong cùng transaction vẫn không thể commit.
+If inner throws a `RuntimeException` across transactional advice, it can mark the **shared transaction** rollback-only. Outer catching and retrying inside the same transaction still cannot commit.
 
-Triệu chứng là `UnexpectedRollbackException` ở outer commit.
+Symptom: `UnexpectedRollbackException` at outer commit.
 
-Không cố “clear rollback-only”. Hãy kết thúc transaction cũ, sau đó retry bằng transaction mới nếu command còn hợp lệ.
+Never try to "clear rollback-only." Finish the old transaction and retry in a fresh transaction if the command remains valid.
 
-## 48. REQUIRES_NEW có trade-offs
+## 48. Trade-Offs of `REQUIRES_NEW`
 
-`Propagation.REQUIRES_NEW` có thể tạo transaction độc lập khi đi qua Spring proxy:
+`Propagation.REQUIRES_NEW` can open an independent transaction when invoked through a Spring proxy:
 
-- Inner có thể commit dù outer rollback.
-- Có thể đòi thêm DB connection/resource capacity.
-- Nếu outer đang giữ locks, inner có thể bị blocking.
-- Không làm external HTTP call trở thành atomic với DB.
-- Không thay sự cần thiết của idempotency.
+- Inner can commit even when outer rolls back.
+- Can demand additional DB connection/resource capacity.
+- If outer holds locks, inner may block on them.
+- Does not make external HTTP calls atomic with the DB.
+- Does not eliminate the need for idempotency.
 
-Không dùng REQUIRES_NEW bừa như một mẹo “làm transaction lỗi khỏe lại”.
+Never abuse `REQUIRES_NEW` as a trick to "heal a broken transaction."
 
-## 49. Retry và JPA @Version
+## 49. Retries and JPA `@Version`
 
 ```java
 @Entity
@@ -1114,11 +1114,11 @@ public class PurchaseOrder {
 }
 ```
 
-Khi transaction T1 dùng version 7 nhưng T2 đã commit version 8, T1 có thể bị optimistic lock conflict.
+When transaction T1 uses version 7 while T2 already committed version 8, T1 hits an optimistic lock conflict.
 
-Retry T1 phải **reload state** và quyết định lại. Nếu đã CONFIRMED bởi cùng idempotency operation, replay result; nếu bị CANCELLED, không cố force CONFIRMED.
+Retrying T1 must **reload state** and re-decide. If already `CONFIRMED` by the same idempotency operation, replay the result; if `CANCELLED`, never force it to `CONFIRMED`.
 
-## 50. Pessimistic locking và retry
+## 50. Pessimistic Locking and Retries
 
 ```java
 PurchaseOrder order = em.find(
@@ -1128,30 +1128,30 @@ PurchaseOrder order = em.find(
 );
 ```
 
-Nếu lock timeout/deadlock:
+On lock timeout or deadlock:
 
-- Rollback attempt.
-- Tạo transaction mới.
-- Giữ lock ordering nhất quán.
-- Dùng bounded backoff.
-- Không retry domain conflict.
-- Không giữ transaction mở trong lúc sleep.
+- Roll back the attempt.
+- Start a new transaction.
+- Maintain consistent lock ordering.
+- Use bounded backoff.
+- Do not retry domain conflicts.
+- Do not keep transactions open while sleeping.
 
-Thêm khóa không thay business idempotency key. Lock chỉ phối hợp những operations đụng cùng resource theo DB semantics.
+Adding locks does not replace business idempotency keys. Locks only serialize operations touching the same resource per DB semantics.
 
 ---
 
-## 51. Exponential backoff
+## 51. Exponential Backoff
 
-Một chiến lược cơ bản:
+A basic strategy:
 
 \[
 d_n = \min(d_{\max}, d_0 \cdot 2^{n-1})
 \]
 
-Với delay ban đầu 200 ms và cap 3200 ms:
+With a 200 ms initial delay and 3200 ms cap:
 
-| Retry thứ | Delay |
+| Retry # | Delay |
 |---|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
@@ -1159,19 +1159,19 @@ Với delay ban đầu 200 ms và cap 3200 ms:
 | 4 | 1600 ms |
 | 5+ | 3200 ms |
 
-Không tăng vô hạn. Cần thêm `maxAttempts` và tổng thời gian cho phép (*retry budget/deadline*).
+Never grow unboundedly. Add `maxAttempts` and a total elapsed deadline (*retry budget/deadline*).
 
-## 52. Jitter tránh retry storm
+## 52. Jitter Prevents Retry Storms
 
-Nếu 1.000 clients cùng nhận 503, việc tất cả retry ở mốc 200/400/800 ms gây tập trung tải.
+If 1,000 clients receive 503 simultaneously, retrying identically at 200/400/800 ms concentrates load spikes.
 
-*Full jitter* lấy delay ngẫu nhiên trong khoảng:
+*Full jitter* picks a random delay within:
 
 \[
 \operatorname{delay}_n \sim U\left(0, \min(d_{\max}, d_0 2^{n-1})\right)
 \]
 
-Ví dụ Java utility:
+Java utility example:
 
 ```java
 static long jitterMillis(
@@ -1195,22 +1195,22 @@ static long jitterMillis(
 }
 ```
 
-Đây là đoạn minh họa; cần imports, interrupted-thread policy và scheduling phù hợp khi triển khai thực. Với batch jobs thường nên lưu `nextAttemptAt` thay vì giữ thread ngủ lâu.
+This is illustrative; production code needs imports, thread-interruption handling, and appropriate scheduling. For batch jobs, persist `nextAttemptAt` rather than blocking worker threads in long sleeps.
 
-## 53. Retry-After và deadline
+## 53. `Retry-After` and Deadlines
 
-Provider có thể trả:
+Providers may return:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 30
 ```
 
-Client nên tôn trọng header và retry budget khi contract cho phép. `Retry-After` có thể là số giây hoặc HTTP-date.
+Clients should honor the header and retry budget when permitted by contract. `Retry-After` may be seconds or an HTTP-date.
 
-Nếu operation có deadline 5 giây nhưng provider yêu cầu chờ 30 giây, hãy trả pending/hẹn async processing thay vì giữ HTTP thread hoặc DB locks.
+If an operation has a 5-second deadline yet the provider asks to wait 30 seconds, return pending or schedule async processing rather than tying up HTTP threads or DB locks.
 
-## 54. Retry policy ví dụ
+## 54. Example Retry Policy
 
 ```text
 ConfirmOrder:
@@ -1229,31 +1229,31 @@ ConfirmOrder:
     - invalid input
 ```
 
-Các con số chỉ minh họa. Thực tế cần điều chỉnh theo SLA, DB capacity, queue backlog, downstream rate limits và business criticality.
+Numbers are illustrative. Tune them to SLAs, DB capacity, queue backlogs, downstream rate limits, and business criticality.
 
-## 55. Circuit breaker và bulkhead
+## 55. Circuit Breakers and Bulkheads
 
-Retry có thể làm hệ thống quá tải hơn nếu dependency đã lỗi lâu.
+Retries can overload a system further when a dependency stays broken.
 
-Nên cân nhắc:
+Consider:
 
-- Circuit breaker hạn chế calls tới dependency không ổn định.
-- Bulkhead giới hạn concurrent attempts.
+- Circuit breakers limiting calls to unstable dependencies.
+- Bulkheads capping concurrent attempts.
 - Rate limiting.
-- Backpressure/queue capacity.
-- Bounded exponential backoff với jitter.
-- Alert khi retry exhaustion tăng.
-- Không giữ DB connections/locks trong lúc chờ external API.
+- Backpressure / bounded queues.
+- Bounded exponential backoff with jitter.
+- Alerts when retry exhaustion rises.
+- Never holding DB connections/locks while waiting on external APIs.
 
-Không phải mọi retry cần đồng bộ trong HTTP request.
+Not every retry needs to run synchronously inside an HTTP request.
 
 ---
 
-## 56. Nhiều worker và lease
+## 56. Multiple Workers and Leases
 
-Operation đang `IN_PROGRESS` có thể bị worker crash.
+An `IN_PROGRESS` operation may suffer a worker crash.
 
-Một mô hình:
+A model:
 
 ```text
 status=IN_PROGRESS
@@ -1262,13 +1262,13 @@ leaseExpiresAt=...
 fencingToken=5
 ```
 
-Khi lease hết hạn, worker khác có thể claim và resume.
+Once the lease expires, another worker can claim and resume it.
 
-**Lease expiration không chứng minh worker cũ chưa thực hiện external side effect.** Nó chỉ báo rằng quyền xử lý cần được xem xét lại.
+**Lease expiration does not prove the old worker did not perform an external side effect.** It only indicates processing ownership needs reconsideration.
 
-## 57. Claim operation bằng CAS
+## 57. Claiming Operations with CAS
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE idempotency_operations
@@ -1292,22 +1292,22 @@ WHERE id = :id
   );
 ```
 
-Nếu affected rows=0, worker **không có quyền claim**. Đừng chỉ SELECT rồi set Java state, vì hai workers có thể cùng đọc.
+If affected rows = 0, the worker **did not win the claim**. Never SELECT and update Java state without CAS, since two workers can read simultaneously.
 
-Sau khi claim, cần lấy current fencing token từ DB theo transaction/isolation phù hợp.
+After claiming, read the current fencing token from the DB under appropriate transaction/isolation rules.
 
-## 58. Fencing token chặn stale worker
+## 58. Fencing Tokens Block Stale Workers
 
 ```text
-A claim token=5
-A bị pause
-Lease A hết hạn
-B claim token=6
-B finalize
-A tỉnh lại và cố finalize bằng token=5
+A claims token=5
+A pauses
+A's lease expires
+B claims token=6
+B finalizes
+A wakes up and tries finalizing with token=5
 ```
 
-Một conditional update:
+A conditional update:
 
 ```sql
 UPDATE idempotency_operations
@@ -1320,60 +1320,60 @@ WHERE id = :id
   AND fencing_token = :token;
 ```
 
-A với token 5 không thể overwrite result nếu B đã thay token lên 6. Điều này bảo vệ **local DB state** khi mọi writers tuân CAS.
+A holding token 5 cannot overwrite the result once B bumped the token to 6. This protects **local DB state** provided all writers respect CAS.
 
-Nhưng fencing token DB không thể thu hồi một remote charge mà A đã gửi; external API vẫn cần stable idempotency key hoặc downstream fencing support.
+Yet DB fencing tokens cannot recall a remote charge A already sent; external APIs still need stable idempotency keys or downstream fencing support.
 
-## 59. Lease hết hạn không phải failed attempt
+## 59. Lease Expiration Is Not a Failed Attempt
 
-A có thể đã charge thành công rồi crash trước khi lưu DB, hoặc đang đợi response.
+A may have charged successfully and crashed before writing to the DB, or may still be awaiting a response.
 
-Khi worker B resume:
+When worker B resumes:
 
 1. Read current operation/attempt.
-2. Kiểm tra stable provider reference.
-3. Reconcile provider outcome.
-4. Nếu confirmed success, finalize local state.
-5. Nếu confirmed not-applied, có thể retry safe step.
-6. Nếu unknown, giữ NEEDS_RECONCILIATION và theo policy chờ/escalate.
+2. Check the stable provider reference.
+3. Reconcile the provider outcome.
+4. If confirmed succeeded, finalize local state.
+5. If confirmed not applied, retry the safe step.
+6. If unknown, remain in `NEEDS_RECONCILIATION` and wait/escalate per policy.
 
-Đừng tự charge bằng reference mới chỉ vì lease hết hạn.
+Never recharge with a new reference merely because a lease expired.
 
-## 60. Message retry và poison events
+## 60. Message Retries and Poison Events
 
-Nếu một message luôn lỗi do invalid schema/unknown event type, retry mãi sẽ lấp đầy queue.
+If a message fails permanently due to invalid schema or unknown event types, endless retries fill the queue.
 
-Cần:
+You need:
 
-- Phân biệt transient errors và poison message.
-- Giới hạn attempts.
-- Dead-letter/quarantine state.
-- Alert và manual repair/replay.
-- Idempotency cho replay.
-- Không tự biến DLQ status thành business `CANCELLED` nếu không có business policy rõ.
+- Separation of transient errors from poison messages.
+- Attempt caps.
+- Dead-letter / quarantine states.
+- Alerts and manual repair/replay workflows.
+- Idempotency on replays.
+- Never turn a DLQ status automatically into business `CANCELLED` without an explicit business policy.
 
-Trạng thái message delivery và trạng thái business operation là hai khái niệm khác nhau.
+Message delivery state and business operation state are two separate concepts.
 
 ---
 
-## 61. HTTP response cho duplicate request
+## 61. HTTP Responses for Duplicate Requests
 
-Một API có thể định nghĩa:
+An API can define:
 
-| Operation state | Response gợi ý |
+| Operation state | Suggested response |
 |---|---|
-| New request, completed synchronously | 201 Created/200 OK |
-| SUCCEEDED duplicate | Replay stored 201/200 và business result |
-| IN_PROGRESS | 202 Accepted + status endpoint |
-| RETRY_WAIT | 202 Accepted + Retry-After |
-| Same key, different fingerprint | 409 Conflict |
-| FAILED_FINAL | Replay terminal error theo contract |
-| NEEDS_RECONCILIATION | 202/pending hoặc controlled error |
-| Hết retention | Theo documented new-request policy |
+| New request, completed synchronously | `201 Created` / `200 OK` |
+| `SUCCEEDED` duplicate | Replay stored `201`/`200` and business result |
+| `IN_PROGRESS` | `202 Accepted` + status endpoint |
+| `RETRY_WAIT` | `202 Accepted` + `Retry-After` |
+| Same key, different fingerprint | `409 Conflict` |
+| `FAILED_FINAL` | Replay terminal error per contract |
+| `NEEDS_RECONCILIATION` | `202`/pending or controlled error |
+| Past retention | Follow documented new-request policy |
 
-Các status codes là **gợi ý thiết kế**, không phải yêu cầu cố định của HTTP/JPA. Quan trọng là không gây duplicate effects và client hiểu có cần polling hay phải bắt đầu business action mới.
+These status codes are **design suggestions**, not rigid HTTP/JPA rules. What matters is avoiding duplicate effects and letting clients know whether to poll or start a new business action.
 
-## 62. Ví dụ 202 Pending
+## 62. Example `202 Pending`
 
 ```http
 HTTP/1.1 202 Accepted
@@ -1387,23 +1387,11 @@ Content-Type: application/json
 }
 ```
 
-Client nên poll với interval phù hợp; không tạo idempotency key mới vì server chưa có kết quả.
+The client should poll at an appropriate interval without generating a new idempotency key while the server has no result yet.
 
-## 63. Replay success
+## 63. Replaying Success
 
-Lần đầu:
-
-```http
-HTTP/1.1 201 Created
-Location: /orders/100
-
-{
-  "orderId": 100,
-  "status": "CONFIRMED"
-}
-```
-
-Retry cùng key:
+First call:
 
 ```http
 HTTP/1.1 201 Created
@@ -1415,47 +1403,59 @@ Location: /orders/100
 }
 ```
 
-Một số APIs có thể trả 200 khi replay hoặc thêm header riêng. Hợp đồng cần nhất quán về business result và trạng thái, không nhất thiết phải giống từng byte response.
+Retry with same key:
 
-## 64. Authorization khi replay
+```http
+HTTP/1.1 201 Created
+Location: /orders/100
 
-Key không phải bearer token cấp quyền.
+{
+  "orderId": 100,
+  "status": "CONFIRMED"
+}
+```
 
-Một user biết K của tenant A không được đọc stored Order result của A nếu user thuộc tenant B.
+Some APIs return 200 on replay or attach custom headers. Contracts must stay consistent on business results and state, not necessarily byte-for-byte identical headers.
 
-Mỗi duplicate request cần:
+## 64. Authorization During Replays
+
+Keys are not authorization bearer tokens.
+
+A user knowing tenant A's key K must never read A's stored Order result if the user belongs to tenant B.
+
+Every duplicate request requires:
 
 - Authentication.
 - Tenant/principal authorization.
-- Operation scope.
+- Operation scoping.
 - Fingerprint comparison.
 - Rate limiting.
 - Response redaction/permissions.
-- Không lộ resource existence của tenant khác qua conflict messages.
+- Avoiding leaking another tenant's resource existence in conflict messages.
 
-## 65. Client retry policy
+## 65. Client Retry Policy
 
-Client nên:
+Clients should:
 
-1. Tạo key trước request đầu tiên.
-2. Retry cùng intent với key cũ.
-3. Không đổi key khi timeout chưa rõ effect.
-4. Tôn trọng Retry-After/backoff.
-5. Có max attempts và deadline.
-6. Poll status khi server trả 202.
-7. Không retry permanent 4xx/business rejection.
-8. Tạo key mới chỉ cho command/intent mới.
-9. Có telemetry/correlation để hỗ trợ customer support.
+1. Generate the key before the first request.
+2. Retry the same intent with the old key.
+3. Keep the key unchanged on timeouts with uncertain effects.
+4. Respect `Retry-After` and backoff.
+5. Enforce max attempts and deadlines.
+6. Poll status when the server returns 202.
+7. Never retry permanent 4xx / business rejections.
+8. Generate a new key only for a new command/intent.
+9. Emit telemetry/correlation IDs to assist customer support.
 
-Idempotency là **hợp đồng phối hợp client-server**, không chỉ một bảng lưu ở backend.
+Idempotency is a **client-server cooperative contract**, not just a backend table.
 
 ---
 
-## 66. Saga và compensation
+## 66. Sagas and Compensation
 
-Nếu Order đã tạo, Payment charge thành công nhưng shipment booking thất bại, không thể rollback giao dịch DB đã commit và kỳ vọng charge biến mất.
+If Order was created and Payment charge succeeded, yet shipment booking fails, you cannot roll back the committed DB transaction expecting the charge to vanish.
 
-Workflow có thể:
+Workflow can proceed as:
 
 ```text
 Order CONFIRMED
@@ -1468,13 +1468,13 @@ Refund SUCCEEDED
 Order CANCELLED / REFUNDED
 ```
 
-**Refund là một business command mới**, cần idempotency key, provider reference và state machine riêng.
+**Refund is a new business command**, needing its own idempotency key, provider reference, and state machine.
 
-Không “sửa” lịch sử bằng cách DELETE Payment record đã thành công. Cần giữ audit trail và trạng thái bù trừ.
+Never "rewrite history" by DELETEing a successful Payment record. Preserve the audit trail and compensating records.
 
-## 67. Không dùng callback JPA để phát external event
+## 67. Do Not Use JPA Callbacks to Emit External Events
 
-Sai:
+Wrong:
 
 ```java
 @PostPersist
@@ -1483,15 +1483,15 @@ void afterInsert() {
 }
 ```
 
-`@PostPersist` chạy sau database INSERT theo JPA lifecycle, **không phải after-commit**. Transaction có thể rollback sau callback.
+`@PostPersist` runs after the database INSERT in the JPA lifecycle, **not after commit**. The transaction can roll back after the callback runs.
 
-Tương tự `@PostUpdate`/`@PostRemove` không chứng minh commit.
+Similarly `@PostUpdate` and `@PostRemove` do not prove commit.
 
-Đưa external effects sang outbox/worker hoặc một transaction-safe workflow. Chỉ dùng callbacks cho metadata cục bộ như `createdAt`, `updatedAt` nếu phù hợp.
+Move external effects to outboxes/workers or transaction-safe workflows. Reserve callbacks for local metadata like `createdAt` and `updatedAt` where appropriate.
 
-## 68. Bulk SQL cũng cần idempotency
+## 68. Bulk SQL Also Needs Idempotency
 
-Một batch:
+A batch statement:
 
 ```sql
 UPDATE quotas
@@ -1499,41 +1499,41 @@ SET remaining = remaining - 1
 WHERE id = :quota;
 ```
 
-nếu chạy lại sau crash sẽ trừ tiếp. Batch không tự lũy đẳng chỉ vì là SQL trực tiếp.
+will decrement again if re-run after a crash. Batches are not automatically idempotent merely because they use raw SQL.
 
-Cần một logical job-operation ID và atomic marker/unique rule trong cùng transaction, hoặc một statement được thiết kế lũy đẳng với đúng business precondition.
+Use a logical job-operation ID and an atomic marker/unique rule in the same transaction, or craft an idempotent statement with explicit business preconditions.
 
-## 69. Transaction isolation không thay command dedupe
+## 69. Transaction Isolation Does Not Replace Command Deduplication
 
-SERIALIZABLE hoặc pessimistic locking có thể giảm một số anomalies, nhưng không tự xác định hai HTTP requests cùng body là **cùng intent**.
+`SERIALIZABLE` or pessimistic locking mitigates certain concurrency anomalies, yet cannot recognize that two HTTP requests with matching bodies share **the same intent**.
 
-Vẫn cần:
+You still need:
 
-- Idempotency key.
+- Idempotency keys.
 - Business unique constraints.
 - Domain state transitions.
 - Outbox/external idempotency.
-- Retry sau serialization failure trong transaction mới.
+- Retrying serialization failures in a fresh transaction.
 
-## 70. Retrying terminal operation khác retrying pending operation
+## 70. Retrying Terminal Operations Differs from Retrying Pending Operations
 
-Nếu operation đã SUCCEEDED, trả stored result; không mở attempt mới.
+If an operation is `SUCCEEDED`, return the stored result; never open a new attempt.
 
-Nếu FAILED_FINAL, replay failure hoặc trả terminal status theo contract.
+If `FAILED_FINAL`, replay the failure or return terminal status per contract.
 
-Nếu IN_PROGRESS, đợi/poll; không claim trùng khi lease còn hiệu lực.
+If `IN_PROGRESS`, wait/poll; never double-claim while the lease holds.
 
-Nếu RETRY_WAIT, chỉ claim sau `nextAttemptAt` và còn budget.
+If `RETRY_WAIT`, claim only after `nextAttemptAt` while budget remains.
 
-Nếu UNKNOWN, reconcile trước.
+If `UNKNOWN`, reconcile first.
 
-Điều kiện trên phải được thực thi bởi DB transition/CAS hoặc transaction protocol, không chỉ bằng if-check trong Java trên một stale object.
+Enforce these conditions via DB transitions/CAS or transaction protocols, not Java `if`-checks on stale objects.
 
 ---
 
 ## 71. Observability
 
-Một operation log có thể chứa:
+An operation log can capture:
 
 ```json
 {
@@ -1549,369 +1549,369 @@ Một operation log có thể chứa:
 }
 ```
 
-Không log raw payment tokens, credentials hay toàn sensitive payload.
+Never log raw payment tokens, credentials, or full sensitive payloads.
 
-Metrics hữu ích:
+Useful metrics:
 
-- Retry attempts/success after retry.
+- Retry attempts / success after retry.
 - Idempotency duplicate hit rate.
-- Fingerprint mismatch.
-- Deadlocks/optimistic conflicts.
-- Retry exhaustion.
-- IN_PROGRESS age/lease reclaim count.
-- UNKNOWN reconciliation backlog.
+- Fingerprint mismatches.
+- Deadlocks / optimistic conflicts.
+- Retry exhaustion count.
+- `IN_PROGRESS` age / lease reclaim counts.
+- `UNKNOWN` reconciliation backlog.
 - Outbox/inbox lag.
-- Provider errors/rate limits.
+- Provider errors / rate limits.
 - Double-effect incidents.
 - Business completion latency.
 
-## 72. Phân biệt attempt success và business completion
+## 72. Distinguishing Attempt Success from Business Completion
 
-| Quan sát | Diễn giải |
+| Observation | Interpretation |
 |---|---|
-| Attempt returned | Method/worker attempt có return |
-| Transaction committed | DB unit of work đã commit |
-| API response delivered | Client đã nhận được response |
-| Business operation completed | Domain effect và external dependencies đạt terminal goal |
+| Attempt returned | Method/worker attempt returned |
+| Transaction committed | DB unit of work committed |
+| API response delivered | Client received the response |
+| Business operation completed | Domain effects and external dependencies reached terminal goal |
 
-Một DB transaction có thể commit Order `PENDING_PAYMENT` trong khi payment chưa xong. Một gateway charge có thể thành công nhưng DB chưa biết, cần reconciliation. Không gom tất cả vào một boolean `success`.
+A DB transaction may commit Order `PENDING_PAYMENT` while payment is still underway. A gateway charge may succeed while the DB does not know yet, requiring reconciliation. Never collapse all of them into one boolean `success`.
 
-## 73. Runbook operation kẹt
+## 73. Runbook for Stuck Operations
 
-Khi record ở IN_PROGRESS quá lâu:
+When a record sits in `IN_PROGRESS` too long:
 
-1. Xác định current lease/fencing token.
-2. Kiểm worker heartbeat và last attempt.
-3. Đọc business aggregate status.
-4. Kiểm inbox/outbox message IDs.
-5. Với external provider, query theo stable reference.
-6. Phân loại succeeded, definitive failed, retryable hoặc unknown.
-7. Nếu retry, claim bằng CAS với token mới.
-8. Ghi audit thao tác manual repair.
-9. Không phát effect mới khi chưa rõ old effect.
-10. Verify terminal outcome/alerts.
+1. Check the current lease and fencing token.
+2. Check worker heartbeats and last attempt.
+3. Read the business aggregate status.
+4. Inspect inbox/outbox message IDs.
+5. For external providers, query by stable reference.
+6. Classify as succeeded, definitely failed, retriable, or unknown.
+7. If retrying, claim via CAS with a new token.
+8. Audit manual repair actions.
+9. Never trigger a new effect while the old effect's status is uncertain.
+10. Verify terminal outcomes and alerts.
 
-Manual “Retry” button cũng phải an toàn khi operator bấm nhiều lần.
+Manual "Retry" buttons must also stay safe if an operator clicks multiple times.
 
 ---
 
-## 74. Integration test 1: same key tuần tự
+## 74. Integration Test 1: Sequential Same Key
 
-Thực hiện CreateOrder K/H một lần, commit, sau đó gọi lại cùng K/H.
+Execute `CreateOrder` K/H once, commit, then call again with the same K/H.
 
-Xác minh:
+Verify:
 
-- Cùng orderId/result.
-- Một Order.
-- Stock chỉ trừ một lần.
-- Một logical outbox event.
-- Không có second payment/notification effect.
+- Same `orderId`/result.
+- One Order.
+- Stock decremented only once.
+- One logical outbox event.
+- Zero duplicate payment/notification effects.
 
-Đọc lại database ở persistence context mới; đừng chỉ assert mock invocation count.
+Re-read the database in a fresh persistence context; do not just assert mock invocation counts.
 
-## 75. Test 2: concurrent duplicate requests
+## 75. Test 2: Concurrent Duplicate Requests
 
-Hai requests cùng key K chạy gần đồng thời, điều phối bằng `CountDownLatch`/barriers.
+Two requests with the same key K run concurrently, coordinated via `CountDownLatch`/barriers.
 
-Xác minh:
+Verify:
 
-- UNIQUE constraint chặn tạo hai operation records.
-- Không có hai Orders cho cùng logical command.
-- Duplicate request đọc prior result hoặc nhận pending theo contract.
-- Không query trong aborted transaction sau constraint exception.
-- Test với database/dialect mục tiêu.
+- The UNIQUE constraint blocks creating two operation records.
+- No two Orders exist for the same logical command.
+- The duplicate request reads the prior result or receives pending per contract.
+- No queries run inside an aborted transaction after a constraint exception.
+- Run against the target database/dialect.
 
-## 76. Test 3: same key, different payload
+## 76. Test 3: Same Key, Different Payload
 
 ```text
 Request A: key=K, quantity=2
 Request B: key=K, quantity=5
 ```
 
-Xác minh B bị từ chối key reuse; A result/effect không đổi. Kiểm thêm JSON canonicalization, field order, number formatting và tenant scope.
+Verify B is rejected for key reuse while A's result and effects remain unchanged. Also test JSON canonicalization, field ordering, number formatting, and tenant scoping.
 
-## 77. Test 4: response mất sau commit
+## 77. Test 4: Response Lost After Commit
 
-Inject failure **sau DB commit, trước khi HTTP client nhận response**.
+Inject a failure **after DB commit, before the HTTP client receives the response**.
 
-Client retry cùng K.
+Client retries with the same K.
 
-Kỳ vọng server trả stored Order#100, không tạo Order mới hay trừ stock lần hai.
+Expect the server to return stored `Order#100` without creating a second Order or decrementing stock twice.
 
-Đây là một trong các test quan trọng nhất cho idempotency.
+This is one of the most critical idempotency tests.
 
-## 78. Test 5: rollback trước commit
+## 78. Test 5: Rollback Before Commit
 
-Inject exception sau INSERT Order/UPDATE Stock nhưng trước COMMIT.
+Inject an exception after INSERT Order / UPDATE Stock yet before COMMIT.
 
-Nếu dùng all-DB atomic pattern, cả Order, Stock và result row rollback cùng nhau.
+With an all-DB atomic pattern, Order, Stock, and result rows roll back together.
 
-Retry cùng K có thể chạy lại theo policy. Không được có external email/payment effect đã gửi sớm.
+Retrying the same K can re-execute per policy. Zero external email/payment effects may have fired early.
 
-Nếu registration và execution dùng transactions khác nhau, cần kiểm state record chuyển về RECEIVED/RETRY_WAIT đúng cách.
+If registration and execution use separate transactions, verify the state record transitions back to `RECEIVED`/`RETRY_WAIT` properly.
 
-## 79. Test 6: optimistic conflict
+## 79. Test 6: Optimistic Conflict
 
-T1 và T2 load Order cùng version cũ. T2 commit trước. T1 nhận optimistic conflict.
+T1 and T2 load Order at the same old version. T2 commits first. T1 receives an optimistic conflict.
 
-Xác minh:
+Verify:
 
-- T1 rollback.
-- Tạo transaction/persistence context mới.
-- Reload state mới.
-- Revalidate allowed transition.
-- Retry chỉ khi business rule cho phép.
-- Không double-publish outbox event.
+- T1 rolls back.
+- A fresh transaction/persistence context starts.
+- Fresh state reloads.
+- Allowed transition is revalidated.
+- Retry succeeds only when business rules allow.
+- No double-published outbox events.
 
-## 80. Test 7: gateway thành công nhưng DB fail
+## 80. Test 7: Gateway Succeeds Yet DB Fails
 
-Gateway charge success; transaction ghi PaymentAttempt outcome rollback.
+Gateway charge succeeds; transaction saving `PaymentAttempt` outcome rolls back.
 
-Khi worker resume:
+When the worker resumes:
 
-- Dùng same provider key.
-- Lookup/reconcile provider.
-- Không charge lần nữa bằng reference mới.
-- Finalize local state/idempotent outbox.
-- Nếu không biết outcome, giữ UNKNOWN chứ không giả định failure.
+- Uses the same provider key.
+- Looks up / reconciles with the provider.
+- Does not charge again with a new reference.
+- Finalizes local state / idempotent outbox.
+- If outcome remains unknown, stays in `UNKNOWN` rather than assuming failure.
 
-## 81. Test 8: lease hết hạn
+## 81. Test 8: Lease Expiration
 
-A token=5 pause, B claim token=6 và finalize, sau đó A resume.
+A with token=5 pauses; B claims token=6 and finalizes; then A wakes up.
 
-Xác minh stale A không thể ghi kết quả với token cũ; provider effects vẫn được dedupe bằng stable idempotency key.
+Verify stale A cannot write state with its old token, and provider effects stay deduplicated via the stable idempotency key.
 
-## 82. Test 9: duplicate/out-of-order events
+## 82. Test 9: Duplicate / Out-of-Order Events
 
-Gửi cùng event hai lần rồi event có sequence cũ sau sequence mới.
+Send the same event twice, then send an older-sequence event after a newer-sequence event.
 
-Xác minh inbox dedupe, transition guard và không lùi trạng thái SUCCEEDED về PROCESSING.
+Verify inbox deduplication, transition guards, and that `SUCCEEDED` never regresses to `PROCESSING`.
 
-## 83. Test 10: retry exhaustion
+## 83. Test 10: Retry Exhaustion
 
-Inject transient error liên tục.
+Continuously inject a transient error.
 
-Xác minh:
+Verify:
 
-- Không quá max attempts/budget.
-- Backoff có cap và jitter policy phù hợp.
-- Không giữ DB locks trong lúc chờ.
-- Operation chuyển state phản ánh exhaustion/needs review.
-- Có metric/alert.
-- Manual retry được audit và idempotent.
+- Max attempts/budget are respected.
+- Backoff respects caps and jitter policies.
+- DB locks are not held while waiting.
+- The operation transitions to a state reflecting exhaustion/needs review.
+- Metrics/alerts fire.
+- Manual retries are audited and idempotent.
 
-## 84. Test 11: terminal business rejection
+## 84. Test 11: Terminal Business Rejection
 
-Provider trả definitive decline hoặc Order đã CANCELLED.
+Provider returns a definitive decline or Order is already `CANCELLED`.
 
-Kỳ vọng không tự retry như 503. API trả domain outcome phù hợp; một payment method/order command mới dùng operation/key mới.
+Expect no automatic retry like 503. API returns the proper domain outcome; a new payment method or order command uses a new operation/key.
 
-## 85. Test 12: multi-tenant
+## 85. Test 12: Multi-Tenancy
 
-Tenant A và B cùng gửi key K; nếu scope theo tenant, chúng là hai operations độc lập.
+Tenants A and B both submit key K; when scoped per tenant, they are two independent operations.
 
-Xác minh A không đọc được B stored result, không bị hash collision giả, cache keys có tenant/operation, và replay luôn kiểm authorization.
+Verify A cannot read B's stored result, no false hash collisions occur, cache keys include tenant/operation, and replays always enforce authorization.
 
 ---
 
-## 86. Bảng lỗi thường gặp
+## 86. Common Errors Table
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Handling direction |
 |---|---|---|
-| Timeout rồi tạo hai đơn | Không lưu idempotency key | Unique key + replay |
-| Hai requests cùng key đều INSERT | Race check-then-insert | DB UNIQUE/upsert |
-| Same key nhưng body khác vẫn chạy | Không compare fingerprint | 409/reject |
-| Duplicate exception rồi query cùng transaction | DB/JPA tx đã rollback-only | Rollback, query trong tx mới |
-| Optimistic retry vẫn fail | Dùng persistence context lỗi | New tx + reload |
-| Retry charge hai lần | Provider key thay đổi | Stable key + reconciliation |
-| Gateway timeout bị coi rollback | Unknown effect | NEEDS_RECONCILIATION |
-| Commit exception bị coi chắc chắn thất bại | Có thể committed | Query authoritative state |
-| IN_PROGRESS không bao giờ kết thúc | Worker crash không recovery | Lease/monitoring |
-| Hai workers cùng finalize | Không CAS/fencing | Fencing token |
-| Worker cũ vẫn charge sau lease | Local fencing không bảo vệ remote | Provider idempotency |
-| @Version nhưng vẫn hai Payments | Hai entities khác IDs | Business unique key |
-| Inner REQUIRED fail, outer retry | Transaction chung rollback-only | Retry ngoài transaction |
-| @Retryable không tạo tx mới | Advice order/self-invocation | Facade + attempt service |
-| Backoff giữ lock lâu | Sleep trong transaction | Schedule ngoài transaction |
-| 1000 retries cùng mốc | Không jitter | Randomized backoff |
-| 429 bị retry ngay | Bỏ Retry-After | Honor header/budget |
-| Terminal failure bị retry mãi | Không classifier/state machine | FAILED_FINAL |
-| Event đến trễ làm state lùi | No transition/version guard | Version/CAS |
-| Outbox gửi message trùng | At-least-once delivery | Inbox/idempotent consumer |
-| Dedupe message nhưng payment vẫn trùng | Business effect có key khác | PaymentAttempt/provider key |
-| Key hết TTL sớm | Retention ngắn | Policy theo retry window |
-| Duplicate key lộ dữ liệu tenant | Scope/auth sai | Tenant-scoped authorization |
-| Manual retry charge thêm | Không đối soát unknown state | Controlled repair |
-| Test pass nhưng production duplicate | Chỉ happy-path | Fault injection/concurrency tests |
-| DLQ bị coi CANCELLED | Lẫn technical và business state | Separate state machines |
+| Timeout creates two orders | Idempotency key not stored | Unique key + replay |
+| Two requests with same key both INSERT | Check-then-insert race | DB UNIQUE / upsert |
+| Same key with different body runs anyway | Fingerprint not compared | 409 / reject |
+| Duplicate exception then query in same tx | DB/JPA tx already rollback-only | Roll back, query in new tx |
+| Optimistic retry keeps failing | Reusing failed persistence context | Fresh tx + reload |
+| Retry charges twice | Provider key changed | Stable key + reconciliation |
+| Gateway timeout treated as rollback | Unknown effect | `NEEDS_RECONCILIATION` |
+| Commit exception assumed definitely failed | May have committed | Query authoritative state |
+| `IN_PROGRESS` never finishes | Worker crashed without recovery | Leases / monitoring |
+| Two workers both finalize | Missing CAS/fencing | Fencing tokens |
+| Old worker still charges after lease | Local fencing does not protect remote | Provider idempotency |
+| `@Version` yet two Payments created | Two entities with different IDs | Business unique keys |
+| Inner `REQUIRED` fails, outer retries | Shared tx rollback-only | Retry outside transaction |
+| `@Retryable` fails to start fresh tx | Advice ordering / self-invocation | Facade + attempt service |
+| Backoff holds locks too long | Sleeping inside transaction | Schedule outside transaction |
+| 1,000 retries hit at the exact same ms | No jitter | Randomized backoff |
+| 429 retried immediately | Ignored `Retry-After` | Honor header/budget |
+| Terminal failure retried endlessly | Missing classifier / state machine | `FAILED_FINAL` |
+| Late event regresses state | Missing transition/version guard | Version / CAS |
+| Outbox sends duplicate messages | At-least-once delivery | Inbox / idempotent consumer |
+| Message deduplicated yet payment duplicated | Business effect used separate key | `PaymentAttempt`/provider key |
+| Keys expire too early | Short retention | Align policy with retry window |
+| Duplicate key leaks tenant data | Wrong scope/auth | Tenant-scoped authorization |
+| Manual retry charges again | Unknown state not reconciled | Controlled repair |
+| Tests pass yet production duplicates | Happy-path testing only | Fault injection / concurrency tests |
+| DLQ treated as `CANCELLED` | Mixing technical and business states | Separate state machines |
 
 ---
 
-## 87. Bài tập 1: hai đơn giống nhau
+## 87. Exercise 1: Two Identical Orders
 
-Một khách chủ động đặt hai Orders cùng product/quantity.
+A customer intentionally places two Orders for the same product and quantity.
 
-**Hỏi:** Server có nên dedupe theo payload?
+**Question:** Should the server deduplicate by payload?
 
-**Đáp án:** Không. Hai intents có thể giống payload. Client dùng hai keys khác nhau cho hai đơn hợp lệ.
+**Answer:** No. Two distinct intents can share identical payloads. The client uses two different keys for two legitimate orders.
 
-## 88. Bài tập 2: timeout sau commit
+## 88. Exercise 2: Timeout After Commit
 
-Server tạo Order#100 và commit nhưng response mất. Client retry cùng key.
+The server creates `Order#100` and commits, yet the response drops. The client retries with the same key.
 
-**Đáp án:** Replay stored result Order#100. Không tạo Order khác.
+**Answer:** Replay the stored result for `Order#100`. Never create another Order.
 
-## 89. Bài tập 3: duplicate key trong PostgreSQL
+## 89. Exercise 3: Duplicate Key in PostgreSQL
 
-B bị unique violation rồi SELECT existing record ngay trong transaction cũ.
+B hits a unique violation and immediately SELECTs the existing record inside the old transaction.
 
-**Đáp án:** Transaction có thể aborted/rollback-only. Rollback rồi đọc bằng transaction mới hoặc dùng atomic upsert.
+**Answer:** The transaction may be aborted/rollback-only. Roll back and read in a fresh transaction, or use an atomic upsert.
 
-## 90. Bài tập 4: optimistic conflict
+## 90. Exercise 4: Optimistic Conflict
 
-Developer catch OptimisticLockException rồi em.clear() và retry trong cùng @Transactional.
+A developer catches `OptimisticLockException`, calls `em.clear()`, and retries inside the same `@Transactional`.
 
-**Đáp án:** Không an toàn. Clear không reset rollback-only; cần tx và persistence context mới, reload và revalidate.
+**Answer:** Unsafe. `clear` does not reset rollback-only; use a fresh tx and persistence context, reload, and revalidate.
 
-## 91. Bài tập 5: gateway UNKNOWN
+## 91. Exercise 5: Gateway `UNKNOWN`
 
-Gateway timeout sau request charge; worker muốn gửi request mới với key mới.
+Gateway times out on a charge request; the worker wants to send a new request with a fresh key.
 
-**Đáp án:** Không. Tra cứu provider và giữ stable idempotency reference; unknown outcome phải reconcile.
+**Answer:** No. Query the provider and keep the stable idempotency reference; unknown outcomes must be reconciled.
 
-## 92. Bài tập 6: worker cũ
+## 92. Exercise 6: Stale Worker
 
-A token=5 đã hết lease; B token=6 finalize; A resume.
+A with `token=5` expires its lease; B with `token=6` finalizes; A resumes.
 
-**Đáp án:** CAS/fencing chặn A ghi state stale. External effect vẫn cần idempotency.
+**Answer:** CAS/fencing blocks A from writing stale state. External effects still need idempotency.
 
-## 93. Bài tập 7: outbox duplicate
+## 93. Exercise 7: Outbox Duplicate
 
-Publisher gửi event, crash trước ACK database, restart gửi lại.
+The publisher emits an event, crashes before database ACK, restarts, and sends again.
 
-**Đáp án:** Consumer dedupe bằng event ID/inbox và business operation ID; at-least-once publish không tự exactly-once effect.
+**Answer:** Consumers deduplicate by event ID/inbox and business operation ID; at-least-once publishing does not automatically yield exactly-once effects.
 
-## 94. Bài tập 8: 409 do Order CANCELLED
+## 94. Exercise 8: 409 Because Order Is `CANCELLED`
 
-ConfirmOrder trả conflict vì Order đã CANCELLED.
+`ConfirmOrder` returns a conflict because the Order was already `CANCELLED`.
 
-**Đáp án:** Không retry bằng backoff như deadlock. Đây là domain rejection; cần command mới nếu nghiệp vụ cho phép.
+**Answer:** Do not retry with backoff as if it were a deadlock. This is a domain rejection; a new command is needed if business rules permit.
 
-## 95. Bài tập 9: stock decrement
+## 95. Exercise 9: Stock Decrement
 
-Worker retry câu `stock = stock - 2` sau timeout, không có operation marker.
+A worker retries `stock = stock - 2` after a timeout without an operation marker.
 
-**Đáp án:** Có thể trừ hai lần. Dùng unique operation record trong cùng DB transaction hoặc một atomic conditional effect gắn với idempotency identity.
+**Answer:** Can deduct twice. Use a unique operation record in the same DB transaction or an atomic conditional effect tied to the idempotency identity.
 
-## 96. Bài tập 10: client đổi key khi timeout
+## 96. Exercise 10: Client Switches Key on Timeout
 
-Client gửi CreatePayment với key K, timeout, rồi gửi lại key K2.
+Client sends `CreatePayment` with key `K`, times out, and resends with key `K2`.
 
-**Đáp án:** K2 có thể được xem là intent mới; nguy cơ tạo hai payments. Retry phải giữ cùng key khi outcome chưa rõ.
+**Answer:** `K2` can be treated as a new intent, risking two payments. Retries must keep the same key while outcomes remain uncertain.
 
 ---
 
-## 97. Checklist thiết kế retry
+## 97. Retry Design Checklist
 
-**Ngữ nghĩa và idempotency:**
+**Semantics and idempotency:**
 
-- Xác định “cùng một logical command” bằng gì?
-- Key scope tenant/operation/principal như thế nào?
-- Có cần fingerprint và canonicalization không?
-- Business unique key có được enforce ở database không?
-- Retention đủ dài không?
-- Replay stored result hay pending/terminal response thế nào?
-- Có hidden side effects không?
+- Define what "the same logical command" means.
+- How are keys scoped across tenant, operation, and principal?
+- Are fingerprints and canonicalization required?
+- Are business unique keys enforced in the database?
+- Is retention long enough?
+- How are stored results vs. pending/terminal responses replayed?
+- Are there hidden side effects?
 
 **Business state:**
 
-- Những trạng thái nào là terminal?
-- Những trạng thái nào retryable?
-- Unknown external/commit outcome được xử lý ra sao?
-- Có allowed transitions và CAS/version checks không?
-- Refund/cancel có phải compensation command riêng không?
+- Which states are terminal?
+- Which states are retriable?
+- How are unknown external/commit outcomes handled?
+- Are allowed transitions and CAS/version checks enforced?
+- Are refunds/cancellations modeled as separate compensation commands?
 
-**Transaction và JPA:**
+**Transactions and JPA:**
 
-- Mỗi attempt có transaction mới không?
-- Có outer REQUIRED transaction hoặc self-invocation không?
-- Sau lỗi có rollback/discard failed EntityManager không?
-- Có @Version/atomic SQL/unique constraints không?
-- Có đọc lại và revalidate trước retry không?
-- Có publication hay external call trước DB commit không?
+- Does each attempt run in a fresh transaction?
+- Are accidental outer `REQUIRED` transactions or self-invocation absent?
+- After errors, are failed EntityManagers rolled back and discarded?
+- Are `@Version`, atomic SQL, and unique constraints in place?
+- Do retries reload and revalidate state?
+- Are publications or external calls withheld before DB commit?
 
-**Distribution và resilience:**
+**Distribution and resilience:**
 
-- Provider có idempotency key/lookup không?
-- Outbox/inbox xử lý duplicates không?
-- Lease/fencing có bảo vệ stale workers không?
-- Retry budget/backoff/jitter/Retry-After/circuit breaker rõ chưa?
-- Có reconciliation và manual intervention path không?
-- Có data retention/replay/ordering policy không?
+- Does the provider support idempotency keys and lookups?
+- Do outbox/inbox patterns handle duplicates?
+- Do leases and fencing protect against stale workers?
+- Are retry budgets, backoff, jitter, `Retry-After`, and circuit breakers set?
+- Are reconciliation and manual intervention paths defined?
+- Are data retention, replay, and ordering policies defined?
 
-**Tests và quan sát:**
+**Tests and observability:**
 
-- Sequential/concurrent duplicate?
-- Same key/different hash?
+- Sequential and concurrent duplicates?
+- Same key / different hash?
 - Lost response after commit?
 - Rollback before commit?
 - Gateway success + DB failure?
 - Unknown outcome + retry?
-- Lease expiry/stale worker?
-- Out-of-order/duplicate messages?
+- Lease expiry / stale worker?
+- Out-of-order / duplicate messages?
 - Retry exhaustion?
 - Cross-tenant replay authorization?
 
-## 98. Sơ đồ quyết định
+## 98. Decision Diagram
 
 ```mermaid
 flowchart TD
-    A[Nhận command/job] --> B[Resolve tenant + operation + idempotency key]
+    A[Receive command/job] --> B[Resolve tenant + operation + idempotency key]
     B --> C{Existing operation?}
-    C -->|Không| D[Insert unique record + fingerprint]
-    C -->|Có| E{Fingerprint match?}
-    E -->|Không| F[Reject key reuse]
-    E -->|Có| G{Current state?}
+    C -->|No| D[Insert unique record + fingerprint]
+    C -->|Yes| E{Fingerprint matches?}
+    E -->|No| F[Reject key reuse]
+    E -->|Yes| G{Current state?}
     G -->|SUCCEEDED| H[Replay stored result]
     G -->|FAILED_FINAL| I[Replay terminal outcome]
     G -->|IN_PROGRESS| J[Return pending / dedupe]
     G -->|UNKNOWN| K[Reconcile authoritative outcome]
     G -->|RETRY_WAIT| L{Retry due + budget?}
-    L -->|Không| J
-    L -->|Có| M[Claim with CAS + fencing]
+    L -->|No| J
+    L -->|Yes| M[Claim with CAS + fencing]
     D --> M
     M --> N[New transaction attempt]
     N --> O{Outcome}
     O -->|Committed| P[SUCCEEDED + stored result]
-    O -->|Transient| Q[Rollback + RETRY_WAIT]
+    O -->|Transient| Q[Roll back + RETRY_WAIT]
     O -->|Terminal| R[FAILED_FINAL]
     O -->|Unknown external| K
     Q --> L
     K --> G
 ```
 
-Sơ đồ chỉ biểu diễn decision flow; với remote provider, claim DB transaction, external call và finalize DB transaction là các ranh giới khác nhau.
+The diagram shows the decision flow; with remote providers, the claim DB transaction, external call, and finalize DB transaction sit in distinct boundaries.
 
-## 99. Tổng kết
+## 99. Summary
 
-**Tính lũy đẳng không phải một annotation JPA**. Đó là thiết kế phối hợp giữa command identity, database constraints, domain state, transaction boundaries và những systems bên ngoài.
+**Idempotency is not a JPA annotation.** It is coordinated design across command identity, database constraints, domain state, transaction boundaries, and external systems.
 
-Những nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. **Retry cùng intent phải dùng lại idempotency key**, còn intent mới phải có key mới.
-2. **Scope key theo tenant/operation và so fingerprint**; key không thay quyền truy cập.
-3. **UNIQUE constraint ngăn race check-then-insert**; duplicate DB error có thể làm transaction rollback-only.
-4. **All-DB business effects và stored response nên commit atomically** khi có thể.
-5. **Timeout và commit exception có thể để lại kết quả UNKNOWN**; phải tra cứu authoritative state.
-6. **External HTTP/payment không tự nằm trong JPA @Transactional**; dùng provider idempotency/reconciliation.
-7. **@Version/CAS bảo vệ concurrent updates**, không thay idempotency key của CREATE.
-8. **SUCCEEDED, FAILED_FINAL, RETRY_WAIT, IN_PROGRESS và NEEDS_RECONCILIATION** phải có semantics/transition rõ.
-9. **Sau lỗi persistence, rollback và bắt đầu transaction mới**; `em.clear()` không cứu transaction rollback-only.
-10. **Spring retry phải nằm ngoài transactional attempt** và tránh self-invocation/advice ordering sai.
-11. **Backoff, jitter, retry budget, circuit breaker và rate limiting** tránh làm hệ thống hỏng nặng hơn.
-12. **Lease + fencing bảo vệ local DB state**, nhưng không tự ngăn external side effects.
-13. **Outbox/inbox giúp làm việc với at-least-once delivery**, consumer vẫn cần dedupe và allowed transitions.
-14. **Refund/compensation là nghiệp vụ mới**, không phải rollback transaction đã commit.
-15. **Kiểm thử concurrent duplicates và những failure windows khó** quan trọng hơn chỉ test happy path.
+1. **Retries of the same intent must reuse the idempotency key**, while new intents require new keys.
+2. **Scope keys by tenant/operation and compare fingerprints**; keys never replace access control.
+3. **UNIQUE constraints stop check-then-insert races**; duplicate DB errors can mark transactions rollback-only.
+4. **All-DB business effects and stored responses should commit atomically** whenever possible.
+5. **Timeouts and commit exceptions can leave `UNKNOWN` outcomes**; inspect authoritative state.
+6. **External HTTP/payments do not automatically participate in JPA `@Transactional`**; use provider idempotency and reconciliation.
+7. **`@Version`/CAS protects concurrent updates**, not duplicate CREATE idempotency keys.
+8. **`SUCCEEDED`, `FAILED_FINAL`, `RETRY_WAIT`, `IN_PROGRESS`, and `NEEDS_RECONCILIATION`** need explicit semantics and transitions.
+9. **After persistence failures, roll back and start a fresh transaction**; `em.clear()` never rescues a rollback-only transaction.
+10. **Spring retries must sit outside transactional attempts**, avoiding self-invocation and wrong advice ordering.
+11. **Backoff, jitter, retry budgets, circuit breakers, and rate limiting** prevent worsening system failures.
+12. **Leases + fencing protect local DB state**, yet cannot prevent remote external side effects alone.
+13. **Outboxes and inboxes work with at-least-once delivery**, while consumers still need deduplication and allowed-transition guards.
+14. **Refunds/compensations are new business commands**, never rollbacks of already committed transactions.
+15. **Testing concurrent duplicates and tricky failure windows** matters far more than testing only happy paths.
 
-Thiết kế retry đúng không hứa sẽ không còn lỗi. Nó bảo đảm rằng **sau lỗi, hệ thống vẫn biết operation đang ở đâu, không tự nhân đôi tác động nghiệp vụ, và có một đường phục hồi minh bạch, giới hạn được và có thể kiểm chứng**.
+Good retry design does not promise errors will never happen. It guarantees that **after an error, the system still knows where the operation stands, never duplicates business effects, and follows a transparent, bounded, and verifiable path to recovery**.

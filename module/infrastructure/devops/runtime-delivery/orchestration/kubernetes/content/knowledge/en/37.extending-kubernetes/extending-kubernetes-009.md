@@ -1,98 +1,98 @@
-# Đánh giá Operator bên thứ ba theo quyền, khả năng nâng cấp và phụ thuộc
+# Evaluating Third-Party Operators by Permissions, Upgradeability, and Dependencies
 
-## Mục tiêu
+## Objectives
 
-Trong chương **Mở rộng Kubernetes**, Operator là cách đóng gói tri thức vận hành thành một bộ điều khiển tự động. Một Operator bên thứ ba có thể theo dõi **Custom Resource (CR)**, tạo hoặc sửa Deployment, StatefulSet, Service, PVC và các tài nguyên khác, rồi liên tục cố gắng đưa hệ thống về **trạng thái mong muốn**. Nó giúp cài đặt, mở rộng, nâng cấp và khôi phục phần mềm phức tạp — nhưng cũng trở thành một thành phần có quyền, có phiên bản và có phụ thuộc mới bên trong cluster.
+In the **Extending Kubernetes** chapter, an Operator packages operational expertise into an automated controller. A third-party Operator can watch **Custom Resources (CRs)**, create or modify Deployments, StatefulSets, Services, PVCs, and other resources, continuously trying to drive the system toward **desired state**. It helps install, scale, upgrade, and recover complex software—yet also introduces a new privileged, versioned, and dependency-bearing component inside the cluster.
 
-Khi đánh giá một Operator, câu hỏi không chỉ là “cài được không?” mà là:
+When evaluating an Operator, the question is not just "does it install?" but:
 
-1. **Nó có quyền làm những gì, trên tài nguyên nào và trong phạm vi nào?**
-2. **Khi Kubernetes hoặc chính Operator được nâng cấp, các CRD, dữ liệu CR, controller và webhook có còn tương thích?**
-3. **Nếu một phụ thuộc của Operator ngừng hoạt động, tác động chỉ nằm ở ứng dụng do nó quản lý hay lan ra Kubernetes API và các workload khác?**
+1. **What permissions does it hold, over which resources, and at what scope?**
+2. **When Kubernetes or the Operator itself is upgraded, will CRDs, CR data, controllers, and webhooks remain compatible?**
+3. **If one of the Operator's dependencies goes down, is the blast radius contained to its managed apps or does it spill onto the Kubernetes API and other workloads?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt CRD, Custom Resource, controller/Operator, operand và các thành phần cài đặt bổ sung.
-- Kiểm tra RBAC, ServiceAccount, quyền cluster-scoped, Pod Security và đường đi của admission/conversion webhook.
-- Đánh giá ma trận tương thích Kubernetes–Operator–CRD–operand, chiến lược nâng cấp và giới hạn rollback.
-- Lập dependency graph cho registry, cert, webhook, storage, API server, CNI, DNS, cloud API và tài nguyên bên ngoài.
-- Thiết kế quy trình kiểm tra, thí điểm, triển khai và giám sát có thể dừng/khôi phục.
-- Đưa ra quyết định **GO / CONDITIONAL GO / NO-GO** dựa trên bằng chứng thay vì quảng cáo của nhà cung cấp.
+- Distinguish CRDs, Custom Resources, controller/Operator, operands, and accompanying installation components.
+- Inspect RBAC, ServiceAccounts, cluster-scoped privileges, Pod Security, and admission/conversion webhook paths.
+- Assess the Kubernetes–Operator–CRD–operand compatibility matrix, upgrade strategies, and rollback limits.
+- Map a dependency graph covering registries, certs, webhooks, storage, API server, CNI, DNS, cloud APIs, and external resources.
+- Design a testing, piloting, rollout, and monitoring process with stop/recovery gates.
+- Reach an evidence-backed **GO / CONDITIONAL GO / NO-GO** decision rather than relying on vendor marketing.
 
-Bài học liên hệ trực tiếp tới vận hành Kubernetes an toàn: RBAC, deployment, storage, networking, autoscaling, quan sát và troubleshooting theo mô hình reconciliation.
+This lesson connects directly to safe Kubernetes operations: RBAC, deployments, storage, networking, autoscaling, observability, and reconciliation-based troubleshooting.
 
-## 1. Hiểu đúng “Operator bên thứ ba” đang cài những gì
+## 1. Understanding What a "Third-Party Operator" Actually Installs
 
-Một Operator thường gồm **controller chạy dưới dạng Pod** và một hoặc nhiều CRD. Tùy sản phẩm, gói cài đặt có thể còn chứa ServiceAccount, Role/ClusterRole, RoleBinding/ClusterRoleBinding, admission webhook, conversion webhook, Service, Secret/certificate, PodDisruptionBudget, APIService, Job và các tài nguyên khác.
+An Operator typically includes a **controller running as a Pod** and one or more CRDs. Depending on the product, the installation bundle may also deploy ServiceAccounts, Roles/ClusterRoles, RoleBindings/ClusterRoleBindings, admission webhooks, conversion webhooks, Services, Secrets/certificates, PodDisruptionBudgets, APIServices, Jobs, and more.
 
-**Operand** là phần mềm hoặc dịch vụ mà Operator thực sự quản lý, ví dụ một database cluster hoặc hệ thống message broker. Operator và operand có thể có **phiên bản, quyền, SLO và vòng đời** khác nhau.
+The **Operand** is the software or service the Operator actually manages—for instance, a database cluster or message broker. The Operator and operand may carry different **versions, permissions, SLOs, and lifecycles**.
 
 ```mermaid
 flowchart TD
-    U["GitOps / người vận hành"] --> CR["Custom Resource<br/>spec: trạng thái mong muốn"]
+    U["GitOps / human operator"] --> CR["Custom Resource<br/>spec: desired state"]
     CRD["CRD<br/>schema, versions, conversion"] --> API["kube-apiserver"]
     CR --> API
     API <-->|"watch / get / patch"| OP["Operator Controller<br/>ServiceAccount + RBAC"]
     OP --> O["Operand<br/>StatefulSet, Deployment, PVC ..."]
     OP --> ST["CR status, conditions, events"]
-    WH["Admission / conversion webhook<br/>nếu có"] <-->|"API calls"| API
+    WH["Admission / conversion webhook<br/>if present"] <-->|"API calls"| API
     DEP["DNS / CNI / CSI / registry / certs<br/>cloud API / storage"] --> OP
     DEP --> O
 ```
 
-Một Operator khỏe không bảo đảm operand khỏe. Ngược lại, nếu Operator tạm dừng, các Pod operand đang chạy **có thể tiếp tục phục vụ**, nhưng self-healing, rotation chứng chỉ hoặc thay đổi cấu hình có thể bị đình trệ. Nếu Operator còn cung cấp admission hoặc conversion webhook, lỗi của nó **có thể trực tiếp làm thất bại request API** ngay cả khi operand chưa thay đổi.
+A healthy Operator does not guarantee a healthy operand. Conversely, if the Operator pauses temporarily, running operand Pods **may keep serving**, though self-healing, certificate rotation, or config changes can stall. If the Operator also ships admission or conversion webhooks, webhook failures **can directly break API requests** even when the operand has not changed.
 
-### Ranh giới cần kiểm kê
+### Boundaries to Inventory
 
-| Ranh giới | Ví dụ | Vì sao quan trọng |
+| Boundary | Example | Why It Matters |
 | --- | --- | --- |
-| API | CRD group/version, custom resources, webhook | Thay đổi toàn cluster hoặc tác động request API |
-| Quyền | ServiceAccount và RBAC bindings | Quyết định phạm vi đọc bí mật, sửa workload và nâng quyền |
-| Runtime | Pod controller, securityContext, image, Node placement | Ảnh hưởng khả năng bị khai thác, sự sẵn sàng và chi phí |
-| Operand | Database, cache, gateway, broker | Chứa dữ liệu và phục vụ traffic thực tế |
-| Hạ tầng | PV/CSI, CNI, DNS, cloud IAM/API | Một sự cố bên ngoài có thể chặn reconcile |
-| Vòng đời | Operator version, CRD storage version, schema, data migration | Upgrade/rollback có thể không thuận nghịch |
+| API | CRD group/version, custom resources, webhooks | Cluster-wide changes or impacts on API request paths |
+| Permissions | ServiceAccount and RBAC bindings | Governs ability to read secrets, edit workloads, and escalate privileges |
+| Runtime | Controller Pod, securityContext, image, Node placement | Affects exploitability, availability, and cost |
+| Operand | Database, cache, gateway, broker | Holds live data and serves production traffic |
+| Infrastructure | PV/CSI, CNI, DNS, cloud IAM/API | An external outage can block reconciliation |
+| Lifecycle | Operator version, CRD storage version, schemas, data migration | Upgrades/rollbacks may be irreversible |
 
-**Nguyên tắc:** đánh giá **toàn bộ manifest và hành vi sau cài đặt**, không chỉ Deployment của controller.
+**Principle:** evaluate **every installed manifest and post-install behavior**, not only the controller Deployment.
 
-## 2. Mô hình rủi ro: một Operator là bộ điều khiển có quyền
+## 2. Threat Model: An Operator Is a Privileged Automated Actor
 
-Operator nhận sự kiện, đọc resource và ghi thay đổi qua API server. Một lỗi logic hoặc xâm nhập image có thể khiến nó thực thi những hành động đã được RBAC cho phép.
+An Operator receives events, reads resources, and writes changes via the API server. A logic bug or compromised image can execute any action permitted by its RBAC.
 
-Ví dụ một Operator quản lý database trong namespace `data-system` có thể cần quyền tạo StatefulSet, Service, PVC và cập nhật `DatabaseCluster/status`. Điều đó **không tự động biện minh** cho `cluster-admin` trên toàn cluster.
+For example, a database Operator in namespace `data-system` might need permission to create StatefulSets, Services, PVCs, and update `DatabaseCluster/status`. That **does not automatically justify** cluster-wide `cluster-admin`.
 
-### 2.1. Nguồn quyền phải kiểm tra
+### 2.1. Permission Sources to Inspect
 
-- **ServiceAccount nào** được controller Pod sử dụng (`spec.serviceAccountName`)?
-- Các **RoleBinding** và **ClusterRoleBinding** liên kết ServiceAccount đó với Role/ClusterRole nào?
-- Các **verbs** nào được cấp: `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, `deletecollection`?
-- Quyền áp dụng cho **API group/resource/subresource** nào, ở namespace nào hay toàn cluster?
-- Operator có quản lý **CRD**, webhook configuration, RBAC, Node, Pod, Secret hoặc APIService không?
-- Controller Pod có mount token của ServiceAccount và có cần nó không?
-- Có **quyền bên ngoài Kubernetes** qua cloud workload identity, kubeconfig, secret, cloud API hoặc node-level access không?
+- **Which ServiceAccount** does the controller Pod use (`spec.serviceAccountName`)?
+- Which **RoleBindings** and **ClusterRoleBindings** connect that ServiceAccount to Roles/ClusterRoles?
+- Which **verbs** are granted: `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, `deletecollection`?
+- To which **API groups/resources/subresources**, in which namespaces or cluster-wide, do permissions apply?
+- Does the Operator manage **CRDs**, webhook configurations, RBAC, Nodes, Pods, Secrets, or APIServices?
+- Does the controller Pod mount a ServiceAccount token and actually need it?
+- Are there **off-Kubernetes permissions** via cloud workload identity, kubeconfigs, secrets, cloud APIs, or node-level access?
 
-Một Operator có thể được cài trong namespace riêng nhưng có **ClusterRoleBinding** cho phép đọc/ghi tài nguyên trên mọi namespace. **Namespace cài đặt không tạo ra ranh giới quyền tuyệt đối.**
+An Operator installed in its own dedicated namespace can still hold a **ClusterRoleBinding** granting read/write across every namespace. **The installation namespace does not create a hard permission boundary.**
 
-### 2.2. Nhận biết quyền có sức ảnh hưởng lớn
+### 2.2. Recognizing High-Impact Permissions
 
-| Quyền hoặc hành vi | Vì sao phải đánh giá kỹ |
+| Permission or Behavior | Why It Needs Close Review |
 | --- | --- |
-| `cluster-admin` hoặc `apiGroups/resources/verbs: ["*"]` | Có thể thao tác trên phạm vi rất rộng, kể cả các tài nguyên không cần thiết |
-| `get/list/watch secrets` trên nhiều namespace | Có nguy cơ đọc thông tin xác thực và khóa của workload khác |
-| `create pods`, sửa Deployments/DaemonSets | Có thể chạy code trong container với ServiceAccount, volume hoặc runtime security context khác |
-| `create/update clusterrolebindings`, RBAC `bind` hoặc `escalate` | Có thể thay đổi hoặc mở rộng quyền truy cập |
-| `impersonate` | Có thể thực hiện request dưới danh tính khác trong phạm vi quyền được cấp |
-| Sửa `validatingwebhookconfigurations` hoặc `mutatingwebhookconfigurations` | Có thể thay đổi chính sách admission của tài nguyên khác |
-| Sửa CRD/APIService | Có thể ảnh hưởng hợp đồng API hoặc tuyến truy cập cluster-wide |
-| Sửa Node, DaemonSet, Namespace hoặc NetworkPolicy | Có thể ảnh hưởng nhiều workload và ranh giới mạng |
-| `privileged`, `hostPath`, `hostNetwork`, `hostPID` | Có thể mở rộng phạm vi tác động từ Pod lên Node hoặc hệ thống host |
-| Cloud IAM role quyền rộng | Có thể thao tác tài nguyên ngoài cluster: storage, DNS, secrets, VM |
+| `cluster-admin` or `apiGroups/resources/verbs: ["*"]` | Can act across an immense scope, including unrelated resources |
+| `get/list/watch secrets` across multiple namespaces | Risks reading credentials and keys belonging to other workloads |
+| `create pods`, editing Deployments/DaemonSets | Can execute arbitrary code inside containers under other ServiceAccounts, volumes, or security contexts |
+| `create/update clusterrolebindings`, RBAC `bind` or `escalate` | Can alter or expand access privileges |
+| `impersonate` | Can issue requests under other identities within allowed bounds |
+| Editing `validatingwebhookconfigurations` or `mutatingwebhookconfigurations` | Can alter admission policies affecting other resources |
+| Editing CRDs/APIServices | Can alter cluster-wide API contracts or routing |
+| Editing Nodes, DaemonSets, Namespaces, or NetworkPolicies | Can affect multiple workloads and network boundaries |
+| `privileged`, `hostPath`, `hostNetwork`, `hostPID` | Can expand compromise reach from Pod onto Node or host OS |
+| Broad cloud IAM roles | Can manipulate off-cluster resources: storage, DNS, secrets, VMs |
 
-Không phải mọi quyền trên đều là lỗ hổng nếu Operator thật sự cần. Tuy nhiên, **quyền mạnh cần lý do, giới hạn blast radius và biện pháp kiểm soát tương ứng**. Hãy phân biệt quyền của controller, quyền của operand và quyền dùng khi cài đặt/nâng cấp.
+Not every privilege above is a vulnerability if the Operator truly requires it. However, **powerful permissions need justification, blast-radius containment, and compensating controls**. Distinguish controller permissions, operand permissions, and install/upgrade-time permissions.
 
-### 2.3. RBAC namespace-scoped khi có thể
+### 2.3. Namespace-Scoped RBAC Whenever Possible
 
-Ví dụ minh họa cho Operator chỉ quản lý tài nguyên trong `demo-ops`:
+Illustrative example for an Operator managing resources solely inside `demo-ops`:
 
 ```yaml
 apiVersion: v1
@@ -132,26 +132,26 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Đây chỉ là **mẫu minh họa ranh giới quyền**, không phải manifest cài được một Operator thật. Controller thực tế có thể cần thêm `delete`, Event, finalizer hoặc resource khác. Mục tiêu là **chứng minh nhu cầu trước khi mở rộng quyền**, đồng thời giữ quyền ghi `/status` tách biệt khỏi quyền sửa `spec`.
+This is only a **permission-boundary sample**, not a deployable real Operator manifest. Actual controllers may require `delete`, Events, finalizers, or additional resources. The goal is to **prove need before expanding permissions**, while keeping `/status` write access separated from `spec` modification rights.
 
-Một ClusterRole cũng có thể được ràng buộc bằng **RoleBinding trong một namespace** nếu resource có scope phù hợp. Khi cần watch toàn cluster, phải cân nhắc rằng ClusterRoleBinding làm tăng blast radius đáng kể.
+A ClusterRole can also be bound via a **RoleBinding within a single namespace** if the resource scope fits. When cluster-wide watching is required, weigh the fact that ClusterRoleBindings significantly enlarge blast radius.
 
-### 2.4. Quyền thực tế còn gồm Pod Security và mạng
+### 2.4. Effective Privileges Include Pod Security and Networking
 
-Ngay cả khi RBAC hẹp, image Operator có thể:
+Even with narrow RBAC, an Operator image can:
 
-- Chạy với root, Linux capabilities dư thừa hoặc filesystem có thể ghi tùy ý.
-- Mount `hostPath` hoặc truy cập socket container runtime trên Node.
-- Sử dụng token ServiceAccount từ projected volume hoặc credential qua Secret.
-- Kết nối tới Internet, metadata service, API cloud hoặc các namespace khác do NetworkPolicy chưa hạn chế.
+- Run as root, retain unnecessary Linux capabilities, or use an unrestricted writable filesystem.
+- Mount `hostPath` or access the container runtime socket on the Node.
+- Leverage mounted projected ServiceAccount tokens or Secret-injected credentials.
+- Connect out to the Internet, cloud metadata services, cloud APIs, or other namespaces if NetworkPolicies are absent.
 
-Xem `securityContext`, `automountServiceAccountToken`, `volumes`, `hostNetwork`, `hostPID`, `tolerations` và các NetworkPolicy. Không mặc định một Pod chạy non-root là an toàn nếu vẫn có quyền ghi tài nguyên cluster-wide.
+Inspect `securityContext`, `automountServiceAccountToken`, `volumes`, `hostNetwork`, `hostPID`, `tolerations`, and NetworkPolicies. Never assume a non-root Pod is safe if it still holds cluster-wide write RBAC.
 
-## 3. Kiểm kê quyền bằng lệnh chỉ đọc
+## 3. Auditing Permissions with Read-Only Commands
 
-Giả sử Operator tên `sample-operator` được cài trong namespace `demo-ops`. Thay bằng tên thực và **chỉ đọc ở cluster được cấp phép**.
+Assume an Operator named `sample-operator` is installed in namespace `demo-ops`. Substitute actual names and **read only in authorized clusters**.
 
-### 3.1. Tìm controller và ServiceAccount
+### 3.1. Finding the Controller and ServiceAccount
 
 ```bash
 kubectl config current-context
@@ -166,14 +166,14 @@ kubectl get deployment sample-operator -n demo-ops \
 kubectl get serviceaccounts -n demo-ops
 ```
 
-Nếu `serviceAccountName` bỏ trống, Pod thường dùng ServiceAccount `default` của namespace. Cần kiểm tra Pod spec thực tế vì admission/mutation có thể làm kết quả khác template gốc.
+If `serviceAccountName` is empty, the Pod typically uses the namespace's `default` ServiceAccount. Inspect the actual running Pod spec as well, since admission/mutation can alter the original template.
 
-Đừng in toàn bộ giá trị Secret, ServiceAccount token hoặc biến môi trường có chứa credential trong báo cáo.
+Never dump raw Secret values, ServiceAccount tokens, or credential-bearing environment variables into reports.
 
-### 3.2. Lần ngược từ binding tới quyền
+### 3.2. Tracing Bindings Back to Effective Rules
 
 ```bash
-# Liệt kê binding, sau đó chọn tên liên quan để describe chi tiết
+# List bindings, then pick relevant names to describe in detail
 kubectl get rolebindings -n demo-ops
 kubectl get clusterrolebindings
 
@@ -184,24 +184,24 @@ kubectl describe role <role-name> -n demo-ops
 kubectl describe clusterrole <clusterrole-name>
 ```
 
-Một ServiceAccount có thể được liên kết thông qua **nhiều binding ở nhiều namespace**; chỉ nhìn `rolebindings -n demo-ops` là chưa đủ. Nếu RBAC cho phép, kiểm tra binding liên quan ở những namespace Operator quản lý:
+A single ServiceAccount can be linked via **multiple bindings across many namespaces**; checking only `rolebindings -n demo-ops` is incomplete. If RBAC permits, inspect bindings across namespaces the Operator touches:
 
 ```bash
 kubectl get rolebindings -A
 ```
 
-Với operator đã xác định, lập bảng:
+For the identified operator, build an audit table:
 
-| Danh tính | Binding | Role/ClusterRole | Verbs | API resource và scope | Được giải thích? |
+| Identity | Binding | Role/ClusterRole | Verbs | API Resource & Scope | Justified? |
 | --- | --- | --- | --- | --- | --- |
-| `system:serviceaccount:demo-ops:sample-operator` | RoleBinding trong `demo-ops` | `sample-operator` | `get/list/watch/patch` | CR + Deployment trong `demo-ops` | Có |
-| Cùng ServiceAccount | ClusterRoleBinding bất kỳ | ClusterRole rộng | `*` | Tất cả namespace/cluster | **Chưa** |
+| `system:serviceaccount:demo-ops:sample-operator` | RoleBinding in `demo-ops` | `sample-operator` | `get/list/watch/patch` | CR + Deployment in `demo-ops` | Yes |
+| Same ServiceAccount | Any ClusterRoleBinding | Broad ClusterRole | `*` | All namespaces/cluster | **No** |
 
-Bảng trên là ví dụ đánh giá, **không phải kết quả từ cluster thật**.
+The table above is an evaluation example, **not output from a live cluster**.
 
-Một lệnh như `kubectl auth can-i --as=system:serviceaccount:...` có thể giúp xác minh quyền theo danh tính mục tiêu **chỉ khi người vận hành được cấp quyền impersonate**. Nếu bị `Forbidden`, đó là giới hạn quyền hợp lệ; không tự nâng quyền để hoàn tất đánh giá.
+A command like `kubectl auth can-i --as=system:serviceaccount:...` helps verify effective rights under the target identity **only when the human operator holds impersonation permissions**. If `Forbidden` occurs, that is a valid privilege boundary; never escalate your own privileges to complete the review.
 
-### 3.3. Kiểm tra cấu hình Pod có ảnh hưởng Node và secrets
+### 3.3. Checking Pod Configurations Affecting Nodes and Secrets
 
 ```bash
 kubectl get deployment sample-operator -n demo-ops \
@@ -211,23 +211,23 @@ kubectl get deployment sample-operator -n demo-ops \
   -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{" image="}{.image}{"\n"}{end}'
 ```
 
-Đọc manifest Pod template để đánh giá `securityContext`, `volumes`, `envFrom`, `imagePullPolicy`, probes và resources. Nếu công cụ hiển thị giá trị nhạy cảm trong env, phải che trước khi lưu/chia sẻ.
+Read the Pod template manifest to evaluate `securityContext`, `volumes`, `envFrom`, `imagePullPolicy`, probes, and resources. If tooling prints sensitive env values, redact them before saving/sharing.
 
-**Không suy đoán** một ServiceAccount chỉ có token khi có Secret kiểu `kubernetes.io/service-account-token`. Nhiều cluster hiện đại dùng **projected, time-bound ServiceAccount tokens**, và thông tin này không xuất hiện như một Secret token lâu dài.
+**Never assume** a ServiceAccount lacks tokens merely because no `kubernetes.io/service-account-token` Secret exists. Modern clusters use **projected, time-bound ServiceAccount tokens**, which do not appear as static Secret tokens.
 
-## 4. CRD, webhook và tác động API toàn cluster
+## 4. CRDs, Webhooks, and Cluster-Wide API Impact
 
-Một Operator đặt tại namespace riêng vẫn có thể cài CRD ở phạm vi **cluster**. CRD quyết định những kiểu dữ liệu CR có thể được lưu, cách schema validate, default, convert và các subresource `/status` hoặc `/scale`.
+An Operator deployed in its own namespace can still install **cluster-scoped** CRDs. CRDs govern which CR data types can be stored, schema validation, defaulting, conversion, and `/status` or `/scale` subresources.
 
-### 4.1. Các câu hỏi về CRD trước khi cài
+### 4.1. CRD Questions Before Installing
 
-- CRD tên `plural.group` có trùng tài nguyên đã cài không?
-- Group và các versions nào đang `served`, version nào `storage`?
-- Schema có chặt chẽ, có giữ unknown fields hay mở rộng tùy ý không?
-- Dữ liệu CR có chứa Secret hoặc thông tin nhạy cảm không?
-- CR có `finalizer` và phụ thuộc bên ngoài không?
-- Operator có thay CRD không cần phê duyệt khi tự cập nhật?
-- Nếu xóa Operator, CR và CRD còn hay mất? Ai chịu trách nhiệm cleanup?
+- Does the CRD name `plural.group` collide with already-installed resources?
+- Which group and versions are `served`, and which is `storage`?
+- Is the schema strict, or does it preserve unknown fields arbitrarily?
+- Can CR data hold Secrets or sensitive information?
+- Do CRs use `finalizers` and external dependencies?
+- Does the Operator modify CRDs without explicit approval during self-updates?
+- If the Operator is removed, do CRs and CRDs remain or vanish? Who owns cleanup?
 
 ```bash
 kubectl get crds
@@ -240,36 +240,36 @@ kubectl get crd <crd-name> \
   -o jsonpath='{.status.storedVersions}{"\n"}'
 ```
 
-**Xóa CRD có thể xóa tất cả CR thuộc kiểu đó** khi quá trình xóa hoàn tất. Do đó, rollback hoặc gỡ Operator không bao giờ được mặc định bao gồm `kubectl delete crd`.
+**Deleting a CRD can delete every CR of that type** once deletion completes. Consequently, Operator rollbacks or uninstalls must never include `kubectl delete crd` by default.
 
-### 4.2. Admission webhook: điểm lỗi trên đường ghi API
+### 4.2. Admission Webhooks: Failure Points on the API Write Path
 
-Operator có thể cài **ValidatingWebhookConfiguration** hoặc **MutatingWebhookConfiguration**. Khi webhook match một request API, kube-apiserver có thể gọi Service hoặc URL của webhook trước khi chấp nhận request.
+An Operator may install a **ValidatingWebhookConfiguration** or **MutatingWebhookConfiguration**. When a webhook matches an API request, kube-apiserver calls the webhook's Service or URL before accepting the request.
 
 ```mermaid
 flowchart LR
     C["kubectl / controller request"] --> A["kube-apiserver"]
-    A --> M{"Webhook match<br/>resource / operation?"}
-    M -- "Có" --> W["Service webhook<br/>DNS / TLS / Endpoints / Pod"]
-    W --> R{"Trả lời kịp và hợp lệ?"}
-    R -- "Có" --> S["Tiếp tục admission<br/>và xử lý request"]
-    R -- "Không" --> P["failurePolicy và timeout<br/>quyết định hệ quả"]
-    M -- "Không" --> S
+    A --> M{"Webhook matches<br/>resource / operation?"}
+    M -- "Yes" --> W["Webhook Service<br/>DNS / TLS / Endpoints / Pod"]
+    W --> R{"Responds in time and validly?"}
+    R -- "Yes" --> S["Continue admission<br/>and process request"]
+    R -- "No" --> P["failurePolicy and timeout<br/>determine outcome"]
+    M -- "No" --> S
 ```
 
-Kiểm tra:
+Inspect:
 
-| Trường | Điều cần hiểu |
+| Field | What to Understand |
 | --- | --- |
-| `rules` | Các resource, operations, API groups/versions nào bị match |
-| `namespaceSelector` / `objectSelector` | Webhook có tác động mọi namespace/đối tượng hay chỉ phạm vi hẹp |
-| `failurePolicy` | `Fail` có thể chặn request khi webhook lỗi; `Ignore` có thể cho qua nhưng bỏ qua kiểm tra tương ứng |
-| `timeoutSeconds` | Mức chờ tối đa mỗi lời gọi webhook; góp vào latency API |
-| `clientConfig.service` hoặc `url` | Đích webhook, TLS, DNS, endpoint phụ thuộc |
-| `sideEffects` | Hợp đồng hành vi và dry-run compatibility |
-| `matchPolicy` / `matchConditions` nếu có | Cách match request theo API/version và điều kiện |
+| `rules` | Which resources, operations, and API groups/versions are matched |
+| `namespaceSelector` / `objectSelector` | Whether the webhook hits all namespaces/objects or a narrow subset |
+| `failurePolicy` | `Fail` can block requests when the webhook breaks; `Ignore` lets requests pass while bypassing that check |
+| `timeoutSeconds` | Max wait per webhook invocation; adds directly to API latency |
+| `clientConfig.service` or `url` | Webhook target, TLS, DNS, and endpoint dependencies |
+| `sideEffects` | Behavioral contract and dry-run compatibility |
+| `matchPolicy` / `matchConditions` (if used) | How requests match across APIs/versions and conditions |
 
-Webhook có `failurePolicy: Fail` có thể trở thành **điểm lỗi làm gián đoạn các request match** nếu Service webhook mất Ready endpoints, TLS certificate hết hạn hoặc mạng từ API server không tới được webhook. Webhook `Ignore` làm tăng khả năng nhận request trong sự cố nhưng giảm bảo vệ validation/mutation; phải xác định ý nghĩa chính sách, không chuyển sang Ignore như giải pháp mặc định.
+A webhook with `failurePolicy: Fail` becomes a **critical failure point disrupting matching API requests** if its Service loses Ready endpoints, its TLS certificate expires, or control-plane-to-webhook networking breaks. `Ignore` improves availability during outages at the cost of skipping validation/mutation enforcement; assess the policy tradeoff intentionally rather than switching to Ignore blindly.
 
 ```bash
 kubectl get validatingwebhookconfigurations
@@ -279,13 +279,13 @@ kubectl describe validatingwebhookconfiguration <name>
 kubectl describe mutatingwebhookconfiguration <name>
 ```
 
-Hãy xem webhook nào thật sự thuộc Operator, tên Service/namespace và backend Deployment/Pod/PDB tương ứng. Không quy một webhook theo tên gần giống là của Operator khi chưa đối chiếu owner/manifest cài đặt.
+Verify which webhooks truly belong to the Operator, their Service/namespace, and backing Deployment/Pod/PDB. Never assume a similarly named webhook belongs to the Operator without checking owners/install manifests.
 
-### 4.3. Conversion webhook và vòng đời của CRD
+### 4.3. Conversion Webhooks and CRD Lifecycle
 
-Một CRD có nhiều API versions có thể dùng conversion webhook để đổi hình dạng dữ liệu khi client đọc/ghi version khác với storage version. Lỗi conversion webhook có thể làm **GET/LIST/WATCH/UPDATE CR liên quan gặp lỗi**, kể cả khi controller của Operator đã dừng từ trước.
+A multi-version CRD may rely on a conversion webhook to translate data shapes when clients read/write a version different from the storage version. A conversion webhook outage can cause **GET/LIST/WATCH/UPDATE on related CRs to fail**, even if the Operator's controller has long been stopped.
 
-Kiểm tra:
+Check:
 
 ```bash
 kubectl get crd <crd-name> \
@@ -294,39 +294,39 @@ kubectl get crd <crd-name> \
 kubectl get crd <crd-name> -o yaml
 ```
 
-Nếu `spec.conversion.strategy: Webhook`, cần lập rõ dependency tới Service webhook, chứng chỉ, CA bundle, DNS, readiness và sự tương thích của các phiên bản. **Không gỡ webhook Service hoặc controller phục vụ conversion trước khi biết API không còn phụ thuộc nó**.
+If `spec.conversion.strategy: Webhook`, map dependencies on the webhook Service, certs, CA bundle, DNS, readiness, and version compatibility. **Never remove the conversion webhook Service or controller before confirming the API no longer depends on it.**
 
-### 4.4. APIService và API aggregation
+### 4.4. APIService and API Aggregation
 
-Một số gói mở rộng đăng ký `APIService` để phục vụ aggregated API. Đây là cơ chế khác CRD, có backend Service và condition `Available` riêng:
+Some extension packages register an `APIService` to serve an aggregated API. This differs from CRDs and carries its own backend Service and `Available` condition:
 
 ```bash
 kubectl get apiservices
 kubectl describe apiservice <apiservice-name>
 ```
 
-Chỉ đánh giá `APIService` nếu gói Operator thực sự triển khai nó; không phải Operator nào cũng có thành phần này. Aggregated API backend lỗi có thể ảnh hưởng các resource do APIService đó cung cấp, cần phân biệt với lỗi CRD.
+Evaluate `APIService` only if the Operator bundle actually deploys one; not all Operators use API aggregation. Failures in an aggregated API backend affect resources served by that APIService and must be distinguished from CRD errors.
 
-## 5. Kiểm kê phụ thuộc: điều gì xảy ra khi từng mắt xích hỏng?
+## 5. Inventorying Dependencies: What Breaks When Each Link Fails?
 
-Operator thường là hệ thống phân tán thu nhỏ: controller, webhook, API, volume, registry và dịch vụ bên ngoài tương tác với nhau.
+Operators behave like miniature distributed systems: controllers, webhooks, APIs, volumes, registries, and external services interact continuously.
 
-| Phụ thuộc | Cần xác minh | Failure mode |
+| Dependency | What to Verify | Failure Mode |
 | --- | --- | --- |
-| Kubernetes API server, watch và RBAC | QPS, lỗi 429/403, retry/backoff, watch relist | Reconcile đình trệ hoặc gây thêm tải API |
-| CRD và schema/conversion | Versions, storage, conversion endpoint | Client không đọc/ghi CR được |
-| Admission webhook | HA, readiness, timeout, failurePolicy, TLS | API mutate/create/update bị chặn hoặc validation bị bỏ qua |
-| DNS/Service/EndpointSlice/CNI | API server kết nối được tới webhook? Pod đi được tới cloud API? | Timeout, TLS lỗi, request API thất bại |
-| Certificate management/CA | Issuer, rotation, thời hạn, bootstrap | Webhook/manager TLS hết hạn, mất khả dụng |
-| Image registry và provenance | Mirror, digest, khả năng pull, credentials | Operator/operand không khởi động khi thay Pod |
-| CSI/PV/StorageClass | Zone, attach/detach, topology, snapshot | Stateful operand kẹt Pending hoặc mất quorum |
-| Cloud API/IAM | Permission, quota, rate limit, sự cố vùng | Không tạo LB, volume, DNS, node hoặc backup |
-| Secret/KMS/credential rotation | Ai phát hành, TTL, quyền đọc, thu hồi | Không kết nối được phụ thuộc hoặc lộ bí mật |
-| Cert/controller/Operator khác | Thứ tự cài đặt, API versions | Đặt hoặc nâng Operator A có thể làm Operator B ngừng hoạt động |
-| Metrics/logging/tracing | Lỗi và queue metrics có sẵn không? | Không phát hiện kịp reconcile lỗi hoặc lag |
-| HPA/node provisioning | Headroom CPU/RAM, Pod slots, topology | Operator hoặc operand không schedule lại được |
+| Kubernetes API server, watch, RBAC | QPS, 429/403 errors, retry/backoff, watch relists | Reconcile stalls or amplifies API load |
+| CRD and schema/conversion | Versions, storage, conversion endpoint | Clients cannot read/write CRs |
+| Admission webhook | HA, readiness, timeouts, failurePolicy, TLS | API mutate/create/update blocked or validation bypassed |
+| DNS/Service/EndpointSlice/CNI | Can API server reach webhook? Can Pods reach cloud APIs? | Timeouts, TLS failures, failed API requests |
+| Certificate management/CA | Issuer, rotation, expiration, bootstrap | Webhook/manager TLS expires, outage |
+| Image registry and provenance | Mirrors, digests, pull availability, credentials | Operator/operand fails to start on Pod replacement |
+| CSI/PV/StorageClass | Zones, attach/detach, topology, snapshots | Stateful operand stuck Pending or loses quorum |
+| Cloud API/IAM | Permissions, quotas, rate limits, regional outages | Cannot provision LBs, volumes, DNS, nodes, or backups |
+| Secret/KMS/credential rotation | Issuer, TTL, read permissions, revocation | Cannot connect to dependencies or secret leaks |
+| Other certs/controllers/Operators | Install order, API versions | Upgrading Operator A can break Operator B |
+| Metrics/logging/tracing | Are error and queue metrics available? | Reconcile failures or lag go undetected |
+| HPA/node provisioning | CPU/RAM headroom, Pod slots, topology | Operator or operand cannot reschedule |
 
-### 5.1. Lập sơ đồ “phụ thuộc tới hạn”
+### 5.1. Mapping the "Critical Dependency" Graph
 
 ```mermaid
 flowchart TD
@@ -335,274 +335,274 @@ flowchart TD
     AW --> S["Webhook Service/EndpointSlice"]
     CW --> S
     S --> P["Controller / webhook Pod"]
-    P --> CERT["Chứng chỉ / CA rotation"]
+    P --> CERT["Certificates / CA rotation"]
     P --> REG["Registry / image pull"]
     P --> DNS["DNS / CNI / NetworkPolicy"]
     P --> IAM["Cloud IAM / API"]
     P --> ST["Operand storage / CSI"]
 ```
 
-Với mỗi mũi tên, hỏi: **nếu thành phần đích mất 30 phút, hành động Kubernetes nào bị chặn?** Mất dashboard monitoring không giống mất conversion webhook trong API path. Mất controller có thể chặn scale/repair nhưng không làm Pod cũ dừng; mất admission webhook Fail có thể chặn ngay việc tạo Pod hoặc Deployment trên phạm vi match.
+For every arrow, ask: **if the target goes down for 30 minutes, which Kubernetes operations stop working?** Losing a monitoring dashboard is nothing like losing a conversion webhook on the API path. Losing the controller might halt scaling/healing without killing existing Pods; losing a `Fail` admission webhook can immediately block Pod or Deployment creation across its match scope.
 
-### 5.2. Sự phụ thuộc vòng tròn nguy hiểm
+### 5.2. Dangerous Circular Dependencies
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Operator A cung cấp certificate/webhook TLS cho Operator B.
-- Operator B quản lý workload giúp Operator A khởi động, hoặc chứa một phần networking mà webhook A cần.
-- Khi nâng cấp B, webhook A mất endpoints và chặn Pod CREATE cần thiết để khôi phục B.
+- Operator A manages TLS certificates for Operator B's webhooks.
+- Operator B manages workloads needed for Operator A to boot, or controls networking required by Operator A's webhook.
+- During an upgrade of B, A's webhook loses endpoints and blocks the Pod CREATE needed to recover B.
 
-Đây là **bootstrap/deadlock dependency**. Cần phân tách thành phần nền cốt lõi, cung cấp đường phục hồi độc lập hoặc xác nhận cơ chế failover/restore. Thiết kế HA không chỉ đếm replica; phải xem **chuỗi phụ thuộc khi mọi thành phần cần khởi động lại**.
+This is a **bootstrap/deadlock dependency**. Isolate foundational components, provide independent recovery paths, and verify startup/restore sequences. HA design is not just counting replicas; it requires checking **the dependency chain when everything restarts together**.
 
-## 6. Đánh giá chuỗi cung ứng và mức tin cậy
+## 6. Supply Chain and Trust Evaluation
 
-Một Operator bên thứ ba chạy code trong cluster, thường có thông tin xác thực API. Vì vậy không nên chỉ dựa vào danh tiếng dự án hoặc một lượt `helm install` thành công.
+A third-party Operator runs code inside your cluster, often with broad API credentials. Never rely solely on project popularity or a single clean `helm install`.
 
-### Các bằng chứng nên có
+### Evidence to Collect
 
-| Nhóm | Câu hỏi kiểm tra |
+| Category | Verification Questions |
 | --- | --- |
-| Nguồn phát hành | Dự án/nhà cung cấp có kênh phát hành chính thức, lịch sử duy trì và chính sách hỗ trợ? |
-| Hình ảnh container | Image có được pin bằng digest, chữ ký/attestation được kiểm chứng theo quy trình của tổ chức? |
-| SBOM và lỗ hổng | Có danh mục thành phần, quy trình xử lý CVE và thời gian khắc phục rõ ràng? |
-| Artifact triển khai | Helm chart/manifests/operator bundle có nguồn đáng tin cậy và phiên bản cố định? |
-| License & compliance | Giấy phép code, phụ thuộc và chính sách sử dụng phù hợp với tổ chức? |
-| Telemetry & dữ liệu | Có gửi dữ liệu/metadata ra ngoài cluster? Thu thập log/diagnostic gì? |
-| Security disclosure | Có quy trình báo cáo lỗ hổng, ký phát hành và thông báo thay đổi quyền? |
-| Phản ứng sự cố | Khi Operator bị lỗi hoặc bị xâm nhập, có cách vô hiệu hóa và thu hồi credential không? |
+| Release provenance | Does the project/vendor publish via official channels with maintenance history and support policy? |
+| Container images | Are images pinned by digest, with signatures/attestations verified per org policy? |
+| SBOM and CVEs | Are software bills of materials, CVE handling SLAs, and patch timelines clear? |
+| Deployment artifacts | Are Helm charts/manifests/operator bundles from trusted sources and version-pinned? |
+| License & compliance | Do code licenses, dependencies, and usage terms fit org requirements? |
+| Telemetry & egress | Does it phone home or export metadata outside the cluster? What diagnostic data is collected? |
+| Security disclosure | Is there a vulnerability reporting process, signed releases, and permission-change notices? |
+| Incident response | If the Operator misbehaves or is compromised, can it be disabled and its credentials revoked cleanly? |
 
-**Image tag không phải định danh bất biến tuyệt đối.** Một tag có thể được publish lại; lưu digest/artifact nguồn và quy trình xác thực để bảo đảm môi trường thử nghiệm và production sử dụng cùng bản build.
+**Image tags are not immutable identifiers.** A tag can be overwritten; pin digests/source artifacts and enforce verification so staging and production run identical builds.
 
-Một image được ký không tự chứng minh an toàn. Cần kiểm tra đúng identity của publisher, chính sách ký, nội dung artifact, cập nhật bảo mật và RBAC runtime.
+A signed image alone does not guarantee safety. Check the publisher identity, signing policy, artifact contents, security patch cadence, and runtime RBAC.
 
-### Kiểm tra quyền thay đổi giữa các bản release
+### Diffing Permission Changes Between Releases
 
-Khi nâng Operator, so manifest trước/sau về:
+When upgrading an Operator, diff old vs. new manifests for:
 
-- Thêm ClusterRole/ClusterRoleBinding hoặc tăng verbs/resources.
-- Thêm webhook hoặc mở rộng `rules`, `namespaceSelector`.
-- Chuyển image, registry, entrypoint, `securityContext` hoặc volume mount.
-- Bổ sung CRD group/version, conversion webhook và `storedVersions`.
-- Thêm quyền cloud IAM hoặc Secrets.
-- Thay finalizer, cleanup, ownership và chính sách backup.
+- Added ClusterRoles/ClusterRoleBindings or expanded verbs/resources.
+- New webhooks or broadened `rules` / `namespaceSelector`.
+- Changed images, registries, entrypoints, `securityContext`, or volume mounts.
+- Added CRD groups/versions, conversion webhooks, and `storedVersions`.
+- Expanded cloud IAM permissions or Secret access.
+- Altered finalizers, cleanup logic, ownership, or backup policies.
 
-**Release notes “minor” không chứng minh quyền và hợp đồng dữ liệu không đổi.** Thay đổi RBAC hoặc webhook match scope cần được duyệt như thay đổi bảo mật, dù số phiên bản tăng ít.
+**"Minor" release notes do not prove permissions and data contracts stayed unchanged.** RBAC or webhook match-scope changes require security review regardless of version bump size.
 
-## 7. Tính tương thích: không chỉ nâng phiên bản image Operator
+## 7. Compatibility: More Than Just Bumping the Operator Image Tag
 
-Operator có nhiều lớp version:
+An Operator spans multiple versioned layers:
 
-| Lớp | Ví dụ biến thay đổi | Tác động |
+| Layer | Examples of Changing Variables | Impact |
 | --- | --- | --- |
-| Kubernetes cluster | API removal, validation, admission, CSI/CNI behavior | Controller/client có thể dùng API bị xóa hoặc khác ngữ nghĩa |
-| Operator/controller | Logic reconcile, flags, dependencies | Thay đổi cách tạo/điều chỉnh operand |
-| CRD/API version | `served`, `storage`, OpenAPI schema, conversion | Client cũ và dữ liệu CR cũ có thể không tương thích |
-| Custom Resource spec | Field, default, required/enum, semantic | Manifest GitOps cũ có thể bị reject hoặc hiểu khác |
-| Operand software | Database engine, broker, CRD-backed software | Data format hoặc quorum có thể cần migration |
-| Webhook/certificate | API versions, TLS và backend endpoint | Admission/conversion có thể lỗi khi thay phiên bản |
-| Helm/OLM/GitOps tooling | Cách quản lý CRD, subscription, plan và ownership | Install/upgrade/uninstall có thể khác nhau |
+| Kubernetes cluster | API removals, validation, admission, CSI/CNI behavior | Controller/client may call removed APIs or encounter altered semantics |
+| Operator/controller | Reconcile logic, flags, dependencies | Changes how operands are created or reconciled |
+| CRD/API version | `served`, `storage`, OpenAPI schema, conversion | Legacy clients and old CRs may break |
+| Custom Resource spec | Fields, defaults, required/enums, semantics | Existing GitOps manifests may be rejected or interpreted differently |
+| Operand software | Database engine, broker, CRD-backed service | Data formats or quorum may require migration |
+| Webhooks/certificates | API versions, TLS, backend endpoints | Admission/conversion can fail across versions |
+| Helm/OLM/GitOps tooling | How CRDs, subscriptions, plans, and ownership are managed | Install/upgrade/uninstall behavior varies |
 
-Đọc **support matrix chính thức của nhà cung cấp** cho tập phiên bản **Kubernetes × Operator × operand**, không dùng suy luận “Operator mới nhất sẽ hỗ trợ mọi Kubernetes”. Nếu version đang chạy đã hết hỗ trợ, cần đánh giá đường nâng theo từng bước chứ không nhảy tùy tiện.
+Read the **vendor's official support matrix** for **Kubernetes × Operator × operand**, rather than assuming "latest Operator supports every Kubernetes version". If your running version is end-of-life, map out a multi-hop upgrade path rather than jumping blindly.
 
-### 7.1. CRD version và data migration
+### 7.1. CRD Versions and Data Migration
 
-Một CRD có thể phục vụ nhiều version nhưng chỉ chọn một **storage version** tại một thời điểm. Khi chuyển storage version, dữ liệu CR đã lưu trước đó không nhất thiết tự được rewrite ngay. `status.storedVersions` giúp nhận biết những version đã từng lưu.
+A CRD can serve multiple versions while storing only one **storage version** at a time. When switching storage versions, previously persisted CRs are not immediately rewritten. `status.storedVersions` shows which versions may still exist in storage.
 
-Các rủi ro:
+Risks:
 
-1. Controller mới chỉ hiểu schema mới nhưng CR cũ vẫn dùng field/semantics cũ.
-2. Conversion webhook phiên bản cũ bị gỡ quá sớm, khiến dữ liệu CR không đọc được.
-3. Schema mới bắt buộc trường chưa có trong object cũ.
-4. Đổi default làm thay đổi hành vi với CR không khai báo rõ giá trị.
-5. Migration thay format dữ liệu của operand và không thể rollback bằng cách đổi image.
+1. The new controller only understands the new schema while old CRs still carry legacy fields/semantics.
+2. The old conversion webhook is removed too early, rendering stored CRs unreadable.
+3. The new schema marks a field required that older objects lack.
+4. Changed defaults alter behavior for CRs that omitted explicit values.
+5. Migrations upgrade operand data formats in ways that cannot be rolled back via an image change.
 
-**Không sửa thủ công `status.storedVersions` hoặc tắt conversion webhook để “ép upgrade thành công”**. Cần kế hoạch chuyển đổi, đọc lại dữ liệu và backup theo tài liệu phiên bản.
+**Never manually edit `status.storedVersions` or disable a conversion webhook just to "force an upgrade through".** Plan data conversion, re-reads, and backups per version release docs.
 
-### 7.2. Helm, OLM và GitOps có hành vi khác nhau
+### 7.2. Helm, OLM, and GitOps Behave Differently
 
-- Với **Helm**, CRD đặt trong thư mục `crds/` có cơ chế quản lý đặc biệt: thường được cài khi chưa có, nhưng Helm không tự nâng cấp/xóa những CRD đó trong vòng đời chart theo cách tương tự template thông thường. Cần xem chart thực tế và quy trình CRD upgrade do vendor cung cấp.
-- Với **Operator Lifecycle Manager (OLM)**, gói Operator có thể dùng CatalogSource, Subscription, InstallPlan hoặc ClusterServiceVersion tùy môi trường. Phải xem upgrade channel, approval policy, dependency resolution và trạng thái chuyển version; **không mặc định** tất cả Operator dùng OLM.
-- Với **GitOps**, áp dụng thứ tự CRD → CR → controller/webhook phải theo khả năng tương thích và dependency thực tế. Nếu CRD có conversion webhook mới, đôi khi cần dựng backend webhook tương thích **trước** khi chuyển CRD sang cấu hình phụ thuộc vào webhook đó.
+- With **Helm**, CRDs inside the `crds/` directory follow special lifecycle rules: installed if missing, yet Helm does not automatically upgrade or delete them like standard templates. Inspect the actual chart and follow vendor CRD upgrade instructions.
+- With **Operator Lifecycle Manager (OLM)**, bundles may use CatalogSource, Subscription, InstallPlan, or ClusterServiceVersion depending on the environment. Review upgrade channels, approval policies, dependency resolution, and version transitions; **never assume** every Operator uses OLM.
+- With **GitOps**, ordering CRD → CR → controller/webhook must match real compatibility and dependencies. If a new CRD introduces a conversion webhook, you may need the compatible webhook backend running **before** applying the CRD pointing to it.
 
-Không có một thứ tự apply cố định phù hợp mọi Operator. Trình tự được chấp nhận phải dựa vào **đường nâng cấp do nhà cung cấp kiểm thử**, có kế hoạch xử lý cả trạng thái API và dữ liệu operand.
+No single fixed apply order fits every Operator. Acceptable sequencing must follow **vendor-tested upgrade paths**, covering both API objects and operand data.
 
-## 8. Nâng cấp an toàn theo pha
+## 8. Phased Safe Upgrades
 
 ```mermaid
 flowchart TD
-    A["1. Inventory + risk review"] --> B["2. Backup / export CR và dữ liệu"]
-    B --> C["3. Thử upgrade trên staging<br/>với object/dữ liệu tương tự"]
-    C --> D{"Đạt tương thích,<br/>reconcile và SLO?"}
-    D -- "Không" --> H["Dừng / sửa blocker"]
-    D -- "Có" --> E["4. Đóng băng thay đổi xung đột<br/>và chuẩn bị rollback"]
-    E --> F["5. Nâng theo thứ tự vendor<br/>webhook / CRD / controller / operand"]
-    F --> G["6. Kiểm tra API, status, logs,<br/>workload, storage và traffic"]
-    G --> I{"Đạt tiêu chí?"}
-    I -- "Không" --> J["Pause, đánh giá restore/<br/>rollback theo khả năng dữ liệu"]
-    I -- "Có" --> K["7. Mở rộng rollout và giám sát"]
+    A["1. Inventory + risk review"] --> B["2. Backup / export CRs and data"]
+    B --> C["3. Rehearse upgrade in staging<br/>with representative objects/data"]
+    C --> D{"Meets compatibility,<br/>reconcile, and SLOs?"}
+    D -- "No" --> H["Stop / resolve blockers"]
+    D -- "Yes" --> E["4. Freeze conflicting changes<br/>and prepare rollback"]
+    E --> F["5. Upgrade in vendor order<br/>webhook / CRD / controller / operand"]
+    F --> G["6. Check API, status, logs,<br/>workloads, storage, and traffic"]
+    G --> I{"Passes criteria?"}
+    I -- "No" --> J["Pause, evaluate restore/<br/>rollback per data constraints"]
+    I -- "Yes" --> K["7. Expand rollout and monitor"]
 ```
 
-### 8.1. Pha 1 — Thu thập trạng thái hiện tại
+### 8.1. Phase 1 — Capture Current Baseline
 
-Ghi lại:
+Record:
 
-- Cluster Kubernetes version, Node/pool architecture, admission/Pod Security policy.
-- Phiên bản controller image **digest**, chart/bundle, flags, replicas, resources, PDB, ServiceAccount.
-- CRD tên/group, `served/storage` versions, `storedVersions`, số lượng CR và loại dữ liệu nhạy cảm.
-- RBAC, webhook configuration, endpoint Service và certificate lifecycle.
-- Phiên bản operand và trạng thái ứng dụng/dữ liệu thực tế.
-- Dependency map, metric/error rate và thời gian reconcile baseline.
+- Kubernetes cluster version, Node/pool architecture, admission/Pod Security policies.
+- Controller image **digest**, chart/bundle version, flags, replicas, resources, PDB, ServiceAccount.
+- CRD names/groups, `served/storage` versions, `storedVersions`, CR counts, and sensitivity of stored data.
+- RBAC, webhook configurations, Service endpoints, and certificate lifecycles.
+- Operand versions and actual application/data health.
+- Dependency map, baseline error rates, and reconcile durations.
 
-Không dùng `kubectl get secrets -o yaml` để đưa thẳng credential vào tài liệu baseline.
+Never run `kubectl get secrets -o yaml` to paste raw credentials into baseline notes.
 
-### 8.2. Pha 2 — Phương án backup và restore được thử nghiệm
+### 8.2. Phase 2 — Tested Backup and Restore Plan
 
-Backup **CR và configuration** chưa chắc đủ với hệ thống có dữ liệu ngoài Kubernetes:
+Backing up **CRs and manifests** alone is rarely sufficient for stateful systems:
 
-- Snapshot/backup dữ liệu operand (database/PV) với cơ chế nhất quán phù hợp.
-- Export versioned manifests CRD/CR và policy từ hệ thống quản lý cấu hình; bảo vệ dữ liệu nhạy cảm.
-- Ghi cấu hình conversion/webhook và chứng chỉ nếu cần cho quá trình khôi phục.
-- Kiểm tra backup có thể **restore vào môi trường thử nghiệm** với version tương thích, không chỉ tạo được file.
-- Xác định RPO/RTO và ai ra quyết định dừng/khôi phục.
+- Snapshot/back up operand data (databases/PVs) with application-consistent mechanisms.
+- Export versioned CRD/CR manifests and policies from config management; protect sensitive fields.
+- Save webhook/conversion configs and certs if required during restoration.
+- Prove backups can actually **restore into a test environment** on compatible versions—do not stop at file creation.
+- Define RPO/RTO and who holds authority to halt or trigger recovery.
 
-Etcd snapshot là hoạt động control-plane có quyền cao; không coi nó là cách backup nghiệp vụ mặc định dành cho mọi người dùng. Trên managed cluster thường phải dùng cơ chế backup được nhà cung cấp/tổ chức hỗ trợ.
+Etcd snapshots are high-privilege control-plane operations; never treat them as routine application backups for users. On managed clusters, rely on platform/provider-supported backup tooling.
 
-### 8.3. Pha 3 — Staging và canary
+### 8.3. Phase 3 — Staging and Canary
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-1. Cài đúng artifact được pin, trùng digest/values với phương án production.
-2. Tạo CR với các schema/version hiện đang tồn tại ở production, kể cả edge cases.
-3. Thực hiện update spec, scale, delete, rotation cert và tình huống phụ thuộc lỗi có kiểm soát.
-4. Kiểm tra controller reconcile idempotent và không xóa dữ liệu ngoài dự kiến.
-5. Kiểm tra migration/rollback nếu có; khôi phục bản backup trên staging.
-6. Đánh giá PDB, topology, resource headroom và security policy.
+1. Install exact digest-pinned artifacts matching the production plan.
+2. Populate CRs representing every schema/version active in production, including edge cases.
+3. Exercise spec updates, scaling, deletions, cert rotations, and controlled dependency failures.
+4. Confirm idempotent reconciliation and zero unintended data deletion.
+5. Test migrations/rollbacks if applicable; restore backups in staging.
+6. Verify PDBs, topology spread, resource headroom, and security policies.
 
-Nếu CRD là cluster-scoped, một “canary trong namespace production” vẫn có thể tác động **toàn cluster**. Muốn canary thực sự cô lập thường cần **cluster staging riêng**, hoặc một cơ chế version/feature gate được nhà cung cấp hỗ trợ mà không thay đổi API chung ngoài phạm vi kiểm soát.
+Because CRDs are cluster-scoped, a "canary inside a production namespace" can still affect **the entire cluster**. True isolation usually requires a **separate staging cluster**, or a vendor-supported version/feature gate that avoids altering shared APIs unexpectedly.
 
-### 8.4. Pha 4 — Nâng cấp và xác minh từng cổng
+### 8.4. Phase 4 — Gate-by-Gate Upgrade and Verification
 
-| Gate | Bằng chứng cần có |
+| Gate | Required Evidence |
 | --- | --- |
-| Trước khi nâng | SLO bình thường, quorum/dữ liệu ổn định, backup được thử |
-| Sau chuẩn bị webhook/certs | Backend Ready, TLS/CA hợp lệ, API call match webhook không lỗi |
-| Sau CRD/schema update | CRD `Established=True`, API discovery, CR cũ đọc được, conversion hoạt động |
-| Sau controller update | Pod Ready, leader election ổn, reconcile error/queue không tăng bền vững |
-| Sau operand migration | Quorum/replication, PVC, data check, backup và traffic đạt tiêu chí |
-| Trước mở rộng rollout | Không còn lỗi API 5xx/429 bất thường, webhook latency và workload Ready đáp ứng SLO |
+| Pre-upgrade | Normal SLOs, healthy quorum/data, verified backups |
+| Post webhook/cert prep | Backends Ready, valid TLS/CA, webhook-matched API calls succeed |
+| Post CRD/schema update | CRD `Established=True`, API discovery intact, legacy CRs readable, conversion works |
+| Post controller update | Pods Ready, stable leader election, no sustained spike in reconcile errors/queues |
+| Post operand migration | Quorum/replication, PVCs, data checks, backups, and traffic pass criteria |
+| Before widening rollout | No abnormal API 5xx/429s, webhook latency and workload readiness meet SLOs |
 
-Không tiếp tục sang bước mới chỉ vì một Job cài đặt có status `Succeeded`. Phải kiểm chứng **hành vi API và ứng dụng**.
+Never advance simply because an install Job reported `Succeeded`. Verify actual **API and application behavior**.
 
-### 8.5. Rollback không luôn bằng `helm rollback`
+### 8.5. Rollback Is Not Always `helm rollback`
 
-Một số thay đổi có thể rollback image/controller tương đối dễ; các thay đổi sau **có thể không đảo ngược tự động**:
+Controller image rollbacks can be relatively straightforward, whereas the following **may not reverse automatically**:
 
-- Schema CRD hoặc stored version đã chuyển.
-- Conversion webhook mới tạo dữ liệu không tương thích controller cũ.
-- Database/operand đã nâng data format.
-- PVC/PV hoặc object ngoài Kubernetes đã bị xóa/tạo theo trạng thái mới.
-- Finalizer/owner reference và credential được rotate.
-- Webhook failurePolicy/rules hoặc RBAC đã đổi.
+- Modified CRD schemas or switched storage versions.
+- New conversion webhooks persisting data unreadable by old controllers.
+- Upgraded database/operand on-disk data formats.
+- Deleted or recreated PVCs/PVs or off-cluster resources.
+- Changed finalizers/owner references and rotated credentials.
+- Altered webhook failurePolicies/rules or RBAC.
 
-Kế hoạch phải phân biệt: **rollback code**, **rollback CRD/API contract**, **rollback dữ liệu** và **khôi phục dịch vụ**. Nếu dữ liệu không thể downgrade, hướng phục hồi có thể là restore từ backup hoặc tiếp tục upgrade lên bản sửa lỗi, tùy runbook.
+Plans must separate: **code rollback**, **CRD/API contract rollback**, **data rollback**, and **service recovery**. If data cannot be downgraded, recovery may mean restoring from backup or rolling forward to a patch release per runbook.
 
-## 9. Khả dụng của Operator và ảnh hưởng tới workload
+## 9. Operator Availability and Workload Impact
 
-### 9.1. Một replica controller có đủ không?
+### 9.1. Is a Single Controller Replica Enough?
 
-Không có đáp án chung. Một Operator đơn replica có thể chạy ổn cho workload ít thay đổi, nhưng khi Pod chết sẽ có khoảng trống reconcile. Nếu controller hỗ trợ nhiều replica, cần bảo đảm leader election/concurrency và idempotency đúng. **Tăng replicas mà không hỗ trợ leader election** có thể gây ghi trùng hoặc cạnh tranh tài nguyên.
+There is no universal answer. A single-replica Operator may suffice for low-churn workloads, though Pod restarts create reconciliation gaps. For multi-replica controllers, ensure proper leader election/concurrency and idempotency. **Increasing replicas without leader election support** risks duplicate writes and contention.
 
-Kiểm tra:
+Verify:
 
-- Readiness/liveness/startup probes có phản ánh khả năng xử lý của controller?
-- Có PDB, topology spread, requests/limits và capacity dự phòng?
-- Có leader election và graceful shutdown khi chuyển leader?
-- Workqueue backlog/latency, reconcile retry/error và thời gian phục hồi sau restart?
-- Khi controller tạm dừng, operand có tiếp tục phục vụ không? Ai xử lý thất bại bảo trì/backup/certificate rotation?
+- Do readiness/liveness/startup probes reflect controller processing capability?
+- Are PDBs, topology spread, requests/limits, and spare capacity configured?
+- Are leader election and graceful shutdown implemented for handoffs?
+- Are workqueue backlog/latency, reconcile retries/errors, and restart recovery time tracked?
+- When the controller stops, do operands keep serving? Who handles maintenance failures, backups, or cert rotation?
 
-### 9.2. Nếu webhook cùng Pod với controller
+### 9.2. When Webhooks Share the Controller Pod
 
-Một số Operator gộp controller và webhook trong cùng Pod. Khi nâng controller hoặc drain Node, webhook có thể mất Ready endpoint. Nếu webhook match các request quan trọng với `failurePolicy: Fail`, nâng cấp Operator có thể gây lỗi API cho workload khác.
+Many Operators bundle controllers and webhooks in the same Pod. During upgrades or Node drains, webhooks can lose Ready endpoints. If a webhook matches critical requests with `failurePolicy: Fail`, upgrading the Operator can break unrelated workloads' API calls.
 
-Cần cân nhắc:
+Consider:
 
-- Replicas và phân bố Node/zone của webhook.
-- PDB và rollout maxUnavailable/maxSurge của chính Operator/webhook.
-- Readiness endpoint của Service webhook, certificate validity/rotation.
-- APIServer-to-webhook networking thực tế, không chỉ Pod-to-Pod.
-- Thời gian timeout và mô hình failurePolicy theo mức bảo vệ cần thiết.
+- Webhook replica counts and Node/zone distribution.
+- PDBs and `maxUnavailable`/`maxSurge` settings on the Operator/webhook itself.
+- Readiness endpoints on the webhook Service and certificate validity/rotation.
+- Real APIServer-to-webhook networking, not merely Pod-to-Pod.
+- Timeouts and failurePolicy matched to required protection levels.
 
-Một webhook có hai Pod nhưng cả hai đặt cùng Node hoặc cùng zone vẫn có chung failure domain. Kế hoạch node rotation cần tính cả Pod Operator, webhook và operand.
+Two webhook Pods scheduled onto the same Node or zone still share a failure domain. Node rotation plans must account for Operator, webhook, and operand Pods together.
 
-### 9.3. Các SLI quan sát tối thiểu
+### 9.3. Minimum Observability SLIs
 
-| SLI | Ý nghĩa |
+| SLI | Meaning |
 | --- | --- |
-| Controller `Ready` và restart count | Tiến trình còn hoạt động và có dấu hiệu crash loop không? |
-| Reconcile success/error rate | Có liên tục thất bại khi đồng bộ CR không? |
-| Workqueue depth, queue wait và retry | Có backlog tích tụ? |
-| `observedGeneration` so với `metadata.generation` | CR status đã phản ánh spec mới chưa? |
-| CR conditions `Ready/Progressing/Degraded` | Operand có được báo cáo chính xác không? |
-| Admission/conversion webhook request errors/latency | API path có bị chặn hoặc chậm không? |
-| API rate/errors/429 do controller gây ra | Operator có tạo tải quá lớn lên kube-apiserver? |
-| Backup/restore, cert expiry, PV/DB health | Các phụ thuộc quan trọng có còn an toàn? |
-| Client-facing error/latency | Người dùng có thực sự được phục vụ? |
+| Controller `Ready` and restart count | Is the process alive and free of crash loops? |
+| Reconcile success/error rate | Are CR syncs failing repeatedly? |
+| Workqueue depth, wait time, and retries | Is a backlog building up? |
+| `observedGeneration` vs. `metadata.generation` | Has CR status caught up to new specs? |
+| CR conditions `Ready/Progressing/Degraded` | Is the operand reporting healthy? |
+| Admission/conversion webhook errors/latency | Is the API path slowed or blocked? |
+| Controller-driven API rate/errors/429s | Is the Operator overloading kube-apiserver? |
+| Backup/restore, cert expiry, PV/DB health | Are critical dependencies healthy? |
+| Client-facing errors/latency | Are end users actually being served? |
 
-Không phải mọi Operator công bố đầy đủ metrics hoặc status conditions. Thiếu metrics không tự chứng minh lỗi, nhưng làm tăng rủi ro vận hành và cần được phản ánh trong điểm đánh giá.
+Not all Operators expose complete metrics or status conditions. Missing telemetry does not prove a bug, but it raises operational risk and should weigh into the evaluation score.
 
-## 10. Ma trận rủi ro để ra quyết định
+## 10. Risk Matrix for Decision-Making
 
-Không nên dùng một nhãn “đã qua security review” nếu chưa biết bằng chứng. Có thể chấm từng chiều theo mức độ **rủi ro tồn dư**:
+Never stamp "security reviewed" without supporting evidence. Score each dimension by **residual risk**:
 
-| Điểm | Diễn giải |
+| Score | Interpretation |
 | ---: | --- |
-| 0 | Rủi ro thấp; có bằng chứng và kiểm soát đã thử nghiệm |
-| 1 | Rủi ro chấp nhận được, còn hạn chế nhỏ có chủ sở hữu |
-| 2 | Rủi ro cao, phải có biện pháp giảm rủi ro trước production |
-| 3 | Chưa kiểm chứng hoặc nguy cơ nghiêm trọng; không được phê duyệt mặc định |
+| 0 | Low risk; documented evidence and tested controls |
+| 1 | Acceptable risk; minor limitations with clear owner |
+| 2 | High risk; requires mitigations prior to production |
+| 3 | Unverified or severe hazard; cannot approve by default |
 
-Ví dụ bảng trọng số cho review nội bộ (chỉ là **gợi ý**, phải hiệu chỉnh theo tổ chức):
+Illustrative internal review weighting table (**suggested baseline**; calibrate per organization):
 
-| Chiều đánh giá | Trọng số | Bằng chứng tối thiểu |
+| Evaluation Dimension | Weight | Minimum Evidence |
 | --- | ---: | --- |
-| RBAC, runtime security, supply chain | 30% | Role/Binding, SecurityContext, image provenance |
-| Nâng cấp, versioning, rollback/data migration | 25% | Compatibility matrix, upgrade/restore test |
-| Phụ thuộc và blast radius API | 20% | CRD, webhook, TLS, dependency graph |
-| HA/khả dụng, headroom, quan sát | 15% | PDB, readiness, SLI, failure test |
-| Duy trì, hỗ trợ, chính sách vận hành | 10% | Release cadence, support window, incident runbook |
+| RBAC, runtime security, supply chain | 30% | Roles/Bindings, SecurityContext, image provenance |
+| Upgrades, versioning, rollback/data migration | 25% | Compatibility matrix, upgrade/restore tests |
+| Dependencies and API blast radius | 20% | CRDs, webhooks, TLS, dependency graph |
+| HA/availability, headroom, observability | 15% | PDBs, readiness, SLIs, failure tests |
+| Maintenance, support, operational policy | 10% | Release cadence, support windows, incident runbooks |
 
-Ví dụ một ứng viên nhận điểm rủi ro `2, 3, 2, 1, 1` theo thứ tự các chiều trên. Điểm tổng minh họa:
+Suppose a candidate scores `2, 3, 2, 1, 1` across the dimensions above. Sample weighted total:
 
 ```text
 0.30 × 2 + 0.25 × 3 + 0.20 × 2 + 0.15 × 1 + 0.10 × 1
 = 2.00 / 3.00
 ```
 
-Điểm số **không được dùng để làm mờ blocker nghiêm trọng**. Có thể xác định trước một số tiêu chí **NO-GO bắt buộc**:
+Scores **must never obscure critical blockers**. Define mandatory **NO-GO criteria** upfront:
 
-- Không giải thích được nhu cầu `cluster-admin` hoặc quyền đọc toàn bộ Secret.
-- Webhook `failurePolicy: Fail` ảnh hưởng diện rộng nhưng không có HA hoặc phương án khôi phục API path.
-- Không có đường nâng cấp được hỗ trợ giữa Kubernetes/Operator/CRD/operand hiện tại.
-- Có migration dữ liệu không thuận nghịch nhưng không có backup/restore đã kiểm chứng.
-- Image/artifact không xác định nguồn hoặc nhà cung cấp không có chính sách xử lý lỗ hổng phù hợp.
-- Operator cần quyền cloud IAM quá rộng, không thể giới hạn và không được phê duyệt.
-- Không có người chịu trách nhiệm trực vận hành/can thiệp sự cố.
+- Unjustified `cluster-admin` or cluster-wide Secret read access.
+- Broad-scope `failurePolicy: Fail` webhook lacking HA or API path recovery plan.
+- No supported upgrade path across current Kubernetes/Operator/CRD/operand versions.
+- Irreversible data migrations without verified backup/restore procedures.
+- Unverified image/artifact provenance or vendor lacking vulnerability response practices.
+- Overly broad, un-scopable, unapproved cloud IAM permissions.
+- No designated on-call/operational owner for incident response.
 
-### GO, CONDITIONAL GO và NO-GO
+### GO, CONDITIONAL GO, and NO-GO
 
-| Quyết định | Điều kiện |
+| Decision | Criteria |
 | --- | --- |
-| **GO** | Không có blocker, evidence đầy đủ, rủi ro tồn dư nằm trong ngưỡng đã duyệt, có runbook và monitoring |
-| **CONDITIONAL GO** | Chỉ thí điểm ở staging/cluster cô lập hoặc trong phạm vi hạn chế, có hạn chót giải quyết rủi ro và owner |
-| **NO-GO** | Có blocker bảo mật, tương thích, dữ liệu hoặc dependency chưa được kiểm soát |
+| **GO** | Zero blockers, complete evidence, residual risk within approved bounds, runbooks and monitoring ready |
+| **CONDITIONAL GO** | Pilot only in staging/isolated cluster or bounded scope, with a remediation deadline and assigned owner |
+| **NO-GO** | Unmitigated security, compatibility, data, or dependency blocker |
 
-**Điểm rủi ro là công cụ ra quyết định, không phải chứng minh kỹ thuật tự thân.** Báo cáo phải giữ đường dẫn/bằng chứng cho từng đánh giá và nêu rõ ai chấp thuận rủi ro còn lại.
+**A risk score is a decision aid, not technical proof by itself.** Reports must preserve evidence links for every score and name who accepted any remaining risk.
 
-## 11. Bài thực hành chỉ đọc: audit một Operator đã cài
+## 11. Read-Only Hands-On Lab: Auditing an Installed Operator
 
-Bài lab này **không cài, nâng cấp, xóa CRD hoặc thay webhook/RBAC**. Chọn một Operator có sẵn trong cluster học tập hoặc được người quản trị cho phép quan sát. Trong lệnh minh họa, thay `demo-ops`, `sample-operator` và `<...>` bằng tên thực. Nếu không được phép xem tài nguyên cluster-scoped, ghi rõ khoảng trống bằng chứng và dừng phần kiểm tra cần quyền cao; không tự nâng quyền.
+This lab **never installs, upgrades, deletes CRDs, or alters webhooks/RBAC**. Pick an existing Operator in a training cluster or one you are authorized to inspect. In illustrative commands, substitute actual names for `demo-ops`, `sample-operator`, and `<...>`. If cluster-scoped resources are restricted, document the evidence gap and stop checks requiring elevated permissions; never attempt privilege escalation.
 
-### 11.1. Xác định bản cài và ServiceAccount
+### 11.1. Identify the Installation and ServiceAccount
 
 ```bash
 kubectl config current-context
@@ -619,41 +619,41 @@ kubectl get deployment sample-operator -n demo-ops \
 kubectl describe deployment sample-operator -n demo-ops
 ```
 
-Ghi: namespace, image tag/digest (ưu tiên digest), ServiceAccount, số replica và securityContext/probes/resources. **Không sao chép toàn bộ Pod env/log** vào báo cáo nếu có Secret hoặc credential.
+Record: namespace, image tag/digest (prefer digest), ServiceAccount, replica count, and securityContext/probes/resources. **Never paste full Pod env/logs** into reports if Secrets or credentials may be present.
 
-### 11.2. Xác định quyền
+### 11.2. Audit Permissions
 
 ```bash
 kubectl get rolebindings -n demo-ops
 kubectl get clusterrolebindings
 kubectl get rolebindings -A
 
-# Với các binding đã xác nhận tham chiếu đúng ServiceAccount
+# For bindings confirmed to reference the ServiceAccount
 kubectl describe rolebinding <rolebinding-name> -n <namespace>
 kubectl describe clusterrolebinding <clusterrolebinding-name>
 
-# Với các Role/ClusterRole được binding tham chiếu
+# For Roles/ClusterRoles referenced by those bindings
 kubectl describe role <role-name> -n <namespace>
 kubectl describe clusterrole <clusterrole-name>
 ```
 
-Điền bảng:
+Fill in the table:
 
-| Resource/verb | Scope | Có thực sự cần? | Bằng chứng vendor | Phương án giảm phạm vi |
+| Resource/Verb | Scope | Truly Needed? | Vendor Evidence | Scope-Reduction Option |
 | --- | --- | --- | --- | --- |
-| `get/list/watch` CR | Namespaced/all namespaces | Cần xác minh | Controller watch scope | Namespace watch limit |
-| `create/patch` StatefulSet | Namespace operand | Có nếu quản lý DB | Reconcile contract | Role giới hạn namespace |
-| `get secrets` | Namespace hay toàn cluster | Rủi ro cao | Chức năng TLS/credential | Thu hẹp namespace/secret ref |
-| `*` trên `*` | Cluster | **Chưa chấp nhận** | Cần giải trình | RBAC cụ thể và kiểm thử |
+| `get/list/watch` CR | Namespaced/all namespaces | Needs verification | Controller watch scope | Limit watch to specific namespaces |
+| `create/patch` StatefulSet | Operand namespace | Yes if managing DB | Reconcile contract | Namespace-scoped Role |
+| `get secrets` | Namespace or cluster-wide | High risk | TLS/credential function | Narrow to specific namespaces/secret refs |
+| `*` on `*` | Cluster | **Unacceptable** | Requires justification | Explicit RBAC + testing |
 
-Không kết luận “có ClusterRole thì chắc chắn nguy hiểm”; phải đọc **rules + binding + subjects + scope**. Tuy nhiên ClusterRoleBinding và các verbs quyền cao cần giải trình.
+Never conclude "having a ClusterRole is automatically dangerous"; read **rules + bindings + subjects + scope**. However, ClusterRoleBindings and high-privilege verbs always require justification.
 
-### 11.3. Kiểm kê CRD và webhook
+### 11.3. Inventory CRDs and Webhooks
 
 ```bash
 kubectl get crds
 
-# Chỉ inspect CRD đã xác nhận thuộc Operator
+# Inspect only CRDs confirmed to belong to the Operator
 kubectl describe crd <crd-name>
 kubectl get crd <crd-name> -o yaml
 
@@ -662,18 +662,18 @@ kubectl get mutatingwebhookconfigurations
 kubectl get apiservices
 ```
 
-Với webhook đã xác nhận thuộc Operator:
+For webhooks confirmed to belong to the Operator:
 
 ```bash
 kubectl describe validatingwebhookconfiguration <webhook-config-name>
 
-# Hoặc với MutatingWebhookConfiguration nếu đúng loại
+# Or for MutatingWebhookConfiguration if applicable
 kubectl describe mutatingwebhookconfiguration <webhook-config-name>
 ```
 
-Xác định resource/operation bị match, `failurePolicy`, `timeoutSeconds`, destination Service, cert/CA, backend Pod và khả năng chịu mất một Node. Khi xem full YAML, tránh đưa `caBundle` hay dữ liệu nhạy cảm không cần thiết vào báo cáo; bản thân `caBundle` thường là chứng chỉ CA public, nhưng báo cáo chỉ cần mô tả cấu hình và tình trạng hợp lệ.
+Identify matched resources/operations, `failurePolicy`, `timeoutSeconds`, destination Service, cert/CA, backend Pods, and tolerance to losing a Node. When viewing full YAML, avoid pasting `caBundle` or unnecessary sensitive fields into reports; `caBundle` itself is usually a public CA cert, yet reports only need to describe configuration and validity.
 
-### 11.4. Kiểm tra tính sẵn sàng và phụ thuộc
+### 11.4. Check Availability and Dependencies
 
 ```bash
 kubectl get deployments -n demo-ops
@@ -686,64 +686,64 @@ kubectl get events -n demo-ops \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Operator quản lý StatefulSet/PVC, xem workload và storage trong namespace operand (khi có quyền) thay vì chỉ Pod controller. Ghi lại quy trình backup, chứng chỉ, registry và cloud IAM qua tài liệu/metadata được phép truy cập, **không thử lấy khóa bí mật**.
+If the Operator manages StatefulSets/PVCs, inspect workloads and storage in operand namespaces (when authorized) rather than only controller Pods. Document backup workflows, certificates, registries, and cloud IAM from accessible docs/metadata—**never attempt to extract secret keys**.
 
-### 11.5. Đánh giá nâng cấp ở mức tài liệu, không chạy upgrade
+### 11.5. Evaluate Upgrades on Paper (Do Not Run Upgrade)
 
-Dựa trên support matrix và release notes chính thức do vendor cung cấp, điền:
+Using the vendor's official support matrix and release notes, complete:
 
-| Thành phần | Version hiện tại | Version đích | Tương thích đã kiểm thử? | Ghi chú |
+| Component | Current Version | Target Version | Tested Compatible? | Notes |
 | --- | --- | --- | --- | --- |
-| Kubernetes | Điền thực tế | Kế hoạch cluster | Có/không/chưa rõ | API deprecation |
-| Operator controller | Image/chart/bundle hiện tại | Release dự kiến | Có/không/chưa rõ | RBAC/webhook diff |
-| CRD storage | `storage` + `storedVersions` | Schema đích | Có/không/chưa rõ | Conversion/migration |
-| Operand | Engine/app version | Release đích | Có/không/chưa rõ | Data format/quorum |
-| Dependency | certs/CSI/cloud API | Version đích | Có/không/chưa rõ | Ownership và fallback |
+| Kubernetes | Fill actual | Cluster plan | Yes/no/unknown | API deprecations |
+| Operator controller | Current image/chart/bundle | Planned release | Yes/no/unknown | RBAC/webhook diff |
+| CRD storage | `storage` + `storedVersions` | Target schema | Yes/no/unknown | Conversion/migration |
+| Operand | Engine/app version | Target release | Yes/no/unknown | Data format/quorum |
+| Dependencies | certs/CSI/cloud API | Target versions | Yes/no/unknown | Ownership and fallbacks |
 
-Không có support matrix đủ rõ thì **không tự kết luận “đang chạy được” là sẽ nâng được**.
+Without a clear support matrix, **never conclude "it runs today so it will upgrade cleanly"**.
 
-### 11.6. Đưa quyết định cho ba tình huống giả định
+### 11.6. Make Decisions for Three Hypothetical Scenarios
 
-**Tình huống A:** Operator xin `cluster-admin`, Pod chạy `privileged` và có `hostPath` tới filesystem Node; vendor không giải thích nhu cầu. Dù controller Ready, kết luận phù hợp là **NO-GO cho production** cho tới khi có lý do/giới hạn quyền, review bảo mật và thử nghiệm phù hợp.
+**Scenario A:** An Operator requests `cluster-admin`, runs `privileged` Pods, and mounts `hostPath` to the Node filesystem; the vendor offers no justification. Even with a Ready controller, the right call is **NO-GO for production** until justified/scoped down, security reviewed, and tested properly.
 
-**Tình huống B:** Operator có Role namespace-scoped, image pin digest và CRD ổn; nhưng conversion webhook `failurePolicy` theo thiết kế cần backend TLS, chỉ có một Pod không có PDB hoặc node spread. Đưa **CONDITIONAL GO** cho staging, ưu tiên kiểm thử mất backend, bổ sung HA và runbook trước production.
+**Scenario B:** An Operator uses a namespace-scoped Role, digest-pinned images, and stable CRDs; however, its conversion webhook (`failurePolicy` per design) needs a TLS backend and runs only one Pod with no PDB or node spread. Issue **CONDITIONAL GO** for staging, prioritizing backend-loss testing, adding HA, and writing runbooks before production.
 
-**Tình huống C:** Operator có quyền hợp lý, webhook HA, backup được kiểm tra; nhưng operand mới cần migration không thể đảo ngược và restore chưa từng thử. **NO-GO cho đợt upgrade** cho tới khi DR test đạt RPO/RTO, dù cài Operator hiện tại đang ổn.
+**Scenario C:** An Operator has sound permissions, HA webhooks, and tested backups; however, the new operand version performs an irreversible migration and restore has never been tested. Issue **NO-GO for the upgrade** until DR testing meets RPO/RTO, even though the current installation is healthy.
 
-### 11.7. Mẫu báo cáo đánh giá
+### 11.7. Sample Evaluation Report Template
 
-| Mục | Ghi nhận cần có |
+| Item | Required Findings |
 | --- | --- |
-| Nhận diện | Operator, publisher, artifact digest, môi trường |
-| Nhiệm vụ | Loại CRD/operand được quản lý, lợi ích kinh doanh |
-| RBAC | ServiceAccount, Binding, quyền nhạy cảm, scope và giải trình |
-| Pod Security / supply chain | Privileged/hostPath, image provenance, SBOM/CVE, IAM |
-| API blast radius | CRD, webhook match, failurePolicy, conversion, APIService |
-| Dependency graph | DNS/CNI/CSI, certs, cloud API, registry, external service |
-| Upgrade path | Kubernetes/Operator/CRD/operand matrix, dữ liệu và migration |
-| Backup & rollback | Restore test, RPO/RTO, giới hạn rollback |
-| HA và quan sát | Replicas, PDB/spread, readiness, error/latency/reconcile metrics |
-| Blockers và owner | Bằng chứng, kế hoạch giảm rủi ro, người chịu trách nhiệm |
-| Quyết định | GO / CONDITIONAL GO / NO-GO và phạm vi áp dụng |
+| Identification | Operator, publisher, artifact digest, environment |
+| Scope/Purpose | Managed CRD/operand types, business value |
+| RBAC | ServiceAccount, Bindings, sensitive rules, scope, and justifications |
+| Pod Security / Supply Chain | Privileged/hostPath, image provenance, SBOM/CVE, IAM |
+| API Blast Radius | CRDs, webhook matches, failurePolicy, conversion, APIService |
+| Dependency Graph | DNS/CNI/CSI, certs, cloud APIs, registry, external services |
+| Upgrade Path | Kubernetes/Operator/CRD/operand matrix, data and migrations |
+| Backup & Rollback | Restore tests, RPO/RTO, rollback limitations |
+| HA & Observability | Replicas, PDB/spread, readiness, error/latency/reconcile metrics |
+| Blockers & Owner | Evidence, mitigation plan, accountable owner |
+| Decision | GO / CONDITIONAL GO / NO-GO and applicability scope |
 
-Dữ liệu nhạy cảm như token, credential, private key, nội dung Secret và dữ liệu khách hàng phải được bảo vệ; chỉ đưa thông tin tối thiểu cần thiết vào biên bản đánh giá.
+Sensitive data such as tokens, credentials, private keys, Secret contents, and customer data must be protected; include only the minimum facts needed in the assessment report.
 
-## 12. Troubleshooting sau khi cài Operator
+## 12. Troubleshooting After Installing an Operator
 
-| Triệu chứng | Giả thuyết | Bước kiểm tra |
+| Symptom | Hypothesis | Inspection Steps |
 | --- | --- | --- |
-| CR được tạo nhưng `status.observedGeneration` không cập nhật | Controller không watch, lỗi RBAC, queue/reconcile thất bại | Deployment/Pod logs, Role, events, CR status |
-| Operator `CrashLoopBackOff` | Config/cert/secret thiếu, runtime error, image | `kubectl describe pod`, logs `--previous` |
-| CRD `Established=False` | Schema/tên group xung đột hoặc manifest không hợp lệ | CRD conditions, validation errors |
-| API create/update timeout trên resource nhất định | Admission webhook `Fail` không có endpoint, TLS, network | Webhook rules, Service/EndpointSlice, API logs |
-| CR GET/LIST lỗi sau upgrade | Conversion webhook hoặc stored version không tương thích | CRD conversion, webhook readiness, version matrix |
-| Operator Ready nhưng operand không Ready | Scheduling/PVC/CNI/image/quorum/ứng dụng | Operand Pods, Events, StatefulSet status, storage |
-| Operator chỉ xử lý một namespace | Watch scope/config hoặc RBAC không bao phủ namespace khác | Operator flags, bindings, controller logs |
-| Workqueue/retries tăng | API throttling, dependency lỗi, reconcile non-idempotent | Metrics, logs, API 429, credential expiry |
-| Uninstall bị kẹt | Finalizer/cleanup chưa xong | CR finalizers, controller health, external resources |
-| Nâng xong nhưng không rollback được dữ liệu | Operand format/CRD storage migration | Backup, restore runbook, compatibility matrix |
+| CR created yet `status.observedGeneration` never updates | Controller not watching, RBAC error, queue/reconcile failing | Deployment/Pod logs, Role, events, CR status |
+| Operator `CrashLoopBackOff` | Missing config/cert/secret, runtime error, bad image | `kubectl describe pod`, logs `--previous` |
+| CRD `Established=False` | Schema/group name collision or invalid manifest | CRD conditions, validation errors |
+| API create/update times out on specific resources | `Fail` admission webhook missing endpoints, TLS, or network path | Webhook rules, Service/EndpointSlice, API logs |
+| CR GET/LIST fails after upgrade | Conversion webhook or stored version incompatibility | CRD conversion, webhook readiness, version matrix |
+| Operator Ready yet operand NotReady | Scheduling/PVC/CNI/image/quorum/application issue | Operand Pods, Events, StatefulSet status, storage |
+| Operator processes only one namespace | Watch scope/flags or RBAC excludes other namespaces | Operator flags, bindings, controller logs |
+| Workqueue/retries climbing | API throttling, dependency failure, non-idempotent reconcile | Metrics, logs, API 429s, credential expiry |
+| Uninstall stuck | Finalizer/cleanup unfinished | CR finalizers, controller health, external resources |
+| Upgrade completed yet data cannot roll back | Operand format/CRD storage migration | Backups, restore runbook, compatibility matrix |
 
-Một số lệnh chẩn đoán mẫu, **không gây thay đổi**:
+Sample read-only diagnostic commands (**non-mutating**):
 
 ```bash
 kubectl describe deployment sample-operator -n demo-ops
@@ -752,7 +752,7 @@ kubectl get pods -n demo-ops -o wide
 kubectl get events -n demo-ops \
   --sort-by=.metadata.creationTimestamp
 
-# Chọn Pod/container thực tế; log có thể chứa dữ liệu nhạy cảm
+# Choose actual Pod/container; logs may contain sensitive data
 kubectl logs <operator-pod> -n demo-ops \
   -c <container-name> --tail=100 --timestamps=true
 
@@ -760,46 +760,46 @@ kubectl get crd <crd-name> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{"\n"}{end}'
 ```
 
-Nếu controller logs có credential hoặc thông tin khách hàng, không chia sẻ raw logs. Đối với CR có finalizer, đừng gỡ finalizer để “mở khóa” khi chưa kiểm tra cleanup, nhất là nếu Operator quản lý storage hay tài nguyên cloud bên ngoài.
+If controller logs expose credentials or customer data, never share raw logs. For CRs with finalizers, never strip finalizers to "unblock" without inspecting cleanup—especially when the Operator manages storage or external cloud resources.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Operator chỉ chạy trong namespace riêng nên quyền bị giới hạn ở đó” | ClusterRoleBinding, CRD, webhook và cloud IAM có thể tạo ảnh hưởng toàn cluster |
-| “RBAC `get secrets` chỉ đọc nên không nguy hiểm” | Đọc bí mật có thể dẫn đến chiếm quyền, truy cập dữ liệu và mở rộng phạm vi tấn công |
-| “CRD chỉ là schema, đổi/xóa thoải mái” | CRD là API contract và chứa dữ liệu CR trên cluster; xóa có thể phá hủy CR |
-| “Controller Ready là mọi operand đã khỏe” | Phải kiểm tra CR conditions, Pod, PV, Service và ứng dụng |
-| “Có PDB là webhook không bao giờ down” | PDB chủ yếu bảo vệ gián đoạn tự nguyện, không chống mất Node/zone hoặc crash |
-| “Webhook `Ignore` luôn an toàn hơn `Fail`” | Ignore có thể bỏ qua chính sách validation/bảo vệ quan trọng |
-| “Operator mới nhất sẽ tương thích Kubernetes hiện tại” | Phải kiểm tra support matrix của từng phiên bản |
-| “Rollback image sẽ rollback CRD và dữ liệu” | Migration/schema/storage/operand data có thể không đảo ngược |
-| “Helm tự động upgrade/delete mọi CRD cùng chart” | CRD trong `crds/` có vòng đời đặc biệt; phải kiểm tra chart và tài liệu |
-| “Có nhiều replica controller là HA” | Cần leader election/concurrency an toàn, trải Node và phụ thuộc webhook |
-| “Một Pod webhook đủ nếu có auto restart” | Trong thời gian phục hồi, request API match webhook có thể bị chặn |
-| “Không có metrics nghĩa Operator không có lỗi” | Thiếu quan sát làm tăng rủi ro; cần logs/conditions và test đầy đủ |
-| “Xóa finalizer là sửa được uninstall” | Có thể bỏ dở cleanup, rò rỉ resource cloud hoặc mất tính nhất quán dữ liệu |
-| “Đổi sang `cluster-admin` sẽ giải quyết mọi lỗi RBAC” | Tăng blast radius và che vấn đề quyền thiếu cụ thể; cần sửa tối thiểu |
+| "An Operator runs in its own namespace so its powers are confined there." | ClusterRoleBindings, CRDs, webhooks, and cloud IAM can impact the entire cluster |
+| "RBAC `get secrets` is read-only so it's harmless." | Reading secrets enables credential theft, data access, and lateral privilege escalation |
+| "CRDs are just schemas; edit or delete freely." | CRDs are API contracts holding cluster CR data; deletion can wipe CRs |
+| "Controller Ready means all operands are healthy." | Check CR conditions, Pods, PVs, Services, and application behavior |
+| "A PDB guarantees the webhook will never go down." | PDBs mainly govern voluntary disruptions, not Node/zone losses or crashes |
+| "Webhook `Ignore` is always safer than `Fail`." | Ignore bypasses critical validation and protection policies |
+| "Latest Operator automatically supports current Kubernetes." | Always check the per-version support matrix |
+| "Rolling back the image rolls back CRDs and data." | Migrations, schemas, storage, and operand data formats may be irreversible |
+| "Helm automatically upgrades/deletes all CRDs with the chart." | CRDs in `crds/` follow special lifecycle rules; verify chart and docs |
+| "Multiple controller replicas equals HA." | Requires safe leader election/concurrency, Node spread, and webhook HA |
+| "One webhook Pod is fine if auto-restart exists." | During recovery, API requests matching the webhook can still fail |
+| "No metrics means the Operator has no errors." | Lack of observability increases risk; rely on logs, conditions, and thorough testing |
+| "Deleting the finalizer fixes uninstall." | Can abort cleanup, leak cloud resources, or corrupt data consistency |
+| "Switching to `cluster-admin` fixes all RBAC errors." | Enlarges blast radius and hides exact missing rules; fix with least privilege |
 
-## 14. Checklist phê duyệt trước production
+## 14. Pre-Production Approval Checklist
 
-| Câu hỏi | PASS khi |
+| Question | PASS When |
 | --- | --- |
-| Nguồn cung cấp đáng tin cậy? | Artifact có provenance, policy security, cách xử lý CVE và owner rõ |
-| Cần những RBAC nào? | ServiceAccount, rules, bindings, scope được giải thích; không có quyền dư thừa chưa duyệt |
-| Pod có quyền host/secret/cloud gì? | SecurityContext/IAM/NetworkPolicy được giới hạn và thử nghiệm |
-| Có CRD/webhook/APIService nào? | Tác động cluster-wide, TLS và failure behavior đã được lập bản đồ |
-| Có tương thích phiên bản không? | Support matrix Kubernetes–Operator–CRD–operand và dependency rõ |
-| Upgrade có chạy được trên staging? | Migration, reconciliation, webhook và operand pass |
-| Backup và restore có thật sự dùng được? | Restore test đạt RPO/RTO, giới hạn rollback được ghi nhận |
-| Có đủ HA và headroom? | Operator/webhook/operand readiness, PDB, topology và capacity hợp lý |
-| Có kiểm tra sự cố phụ thuộc? | Webhook down, cert expiry, API 429, Node loss và registry outage được đánh giá |
-| Có thể quan sát và xử lý sự cố? | Metrics/log/status/events, runbook, alert, owner trực |
-| Có kế hoạch dừng và gỡ cài đặt? | Không vô tình xóa CRD/CR/volume, cleanup/finalizer được hiểu rõ |
+| Is the publisher trustworthy? | Artifacts have provenance, security policy, CVE SLA, and clear owner |
+| Which RBAC rules are needed? | ServiceAccount, rules, bindings, scope justified; no unapproved excess rules |
+| What host/secret/cloud access does the Pod have? | SecurityContext/IAM/NetworkPolicy restricted and tested |
+| Are there CRDs/webhooks/APIServices? | Cluster-wide impact, TLS, and failure modes mapped |
+| Are versions compatible? | Kubernetes–Operator–CRD–operand matrix and dependencies clear |
+| Did upgrade pass in staging? | Migrations, reconciliation, webhooks, and operands verified |
+| Do backup and restore actually work? | Restore test meets RPO/RTO; rollback limits documented |
+| Is HA and headroom sufficient? | Operator/webhook/operand readiness, PDBs, topology, and capacity verified |
+| Were dependency failures tested? | Webhook outage, cert expiry, API 429s, Node loss, and registry outages evaluated |
+| Is it observable and supportable? | Metrics/logs/status/events, runbooks, alerts, on-call owner ready |
+| Is there a stop and uninstall plan? | No accidental CRD/CR/volume loss; cleanup/finalizers understood |
 
-**Tóm lược:** Đánh giá Operator bên thứ ba là đánh giá một **tác nhân có quyền tự động điều chỉnh cluster**, không chỉ một gói YAML. Phải cùng lúc xét **RBAC và runtime security**, **khả năng nâng cấp API/dữ liệu**, **phụ thuộc có thể làm hỏng đường API**, cùng **tính sẵn sàng và cách khôi phục**. Chỉ khi các điều kiện này được chứng minh bằng manifest, thử nghiệm và telemetry phù hợp mới nên cho Operator tham gia vòng đời vận hành Kubernetes production.
+**Summary:** Evaluating a third-party Operator means evaluating an **autonomous privileged actor adjusting your cluster**, not merely a YAML bundle. You must jointly evaluate **RBAC and runtime security**, **API/data upgradeability**, **dependencies capable of breaking the API path**, and **availability and recovery**. Only once these conditions are backed by manifests, testing, and telemetry should an Operator enter production Kubernetes operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Operator pattern — Kubernetes](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
 - [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)

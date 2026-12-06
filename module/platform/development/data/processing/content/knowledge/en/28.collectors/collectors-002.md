@@ -1,171 +1,171 @@
-# Chọn toList, toSet hoặc toCollection
+# Choosing toList, toSet, or toCollection
 
-> **Chương:** Collector  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Collector  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn `Collectors.toList()`, `Collectors.toSet()` hoặc `Collectors.toCollection(supplier)` theo yêu cầu **giữ bản trùng, thứ tự, cấu trúc dữ liệu, tính sửa được và thao tác tiếp theo**.
-2. Phân biệt `stream.collect(Collectors.toList())` và `stream.toList()` trong Java 17, cũng như `toUnmodifiableList()`, `toUnmodifiableSet()` và `toCollection(ArrayList::new)`.
-3. Giải thích `Set` xác định phần tử trùng bằng `equals/hashCode` (hoặc comparator đối với `TreeSet`), không mặc nhiên dựa vào business key như `eventId`, `paymentId` hay `(paymentId,revision)`.
-4. Dùng `LinkedHashSet` để giữ thứ tự chèn, `TreeSet` để sắp theo comparator, `ArrayList` để có danh sách mutable, và nhận diện các hạn chế của `HashSet`/`ArrayDeque`.
-5. Viết Java 17 đối chiếu việc thu thập 10 delivery chứa các bản phát lại: 9 PAID delivery, 6 PAID event duy nhất; kiểm chứng `SUM/COUNT` theo khách hàng bằng oracle vòng lặp độc lập.
-6. Hiểu các rủi ro của `null`, `BigDecimal.equals`, duplicate ID nhưng payload khác, thứ tự trong parallel Stream và collector supplier trả đối tượng shared.
-7. Phân biệt **thu thập kết quả trong bộ nhớ** với dedup bền vững, checkpoint, retry, phát lại, tính đúng của aggregate và công bố báo cáo.
-8. Thiết kế kiểm thử, phép đối soát và tiêu chí chọn collector cho batch, streaming và xử lý phân tán.
+1. Choose `Collectors.toList()`, `Collectors.toSet()`, or `Collectors.toCollection(supplier)` based on requirements for **retaining duplicates, ordering, data structure, mutability, and downstream operations**.
+2. Distinguish `stream.collect(Collectors.toList())` and `stream.toList()` in Java 17, as well as `toUnmodifiableList()`, `toUnmodifiableSet()`, and `toCollection(ArrayList::new)`.
+3. Explain that `Set` determines duplicate elements via `equals/hashCode` (or a comparator for `TreeSet`), not implicitly by a business key such as `eventId`, `paymentId`, or `(paymentId,revision)`.
+4. Use `LinkedHashSet` to preserve insertion order, `TreeSet` to sort by comparator, and `ArrayList` for a mutable list, while recognizing the limitations of `HashSet`/`ArrayDeque`.
+5. Write Java 17 code comparing the collection of 10 deliveries containing replays: 9 PAID deliveries, 6 unique PAID events; verify per-customer `SUM/COUNT` with an independent loop oracle.
+6. Understand the risks of `null`, `BigDecimal.equals`, duplicate IDs with different payloads, ordering in parallel Streams, and collector suppliers returning shared objects.
+7. Distinguish **in-memory result collection** from durable deduplication, checkpoints, retries, replays, aggregate correctness, and report publication.
+8. Design tests, reconciliation checks, and selection criteria for collectors across batch, streaming, and distributed processing.
 
-## 2. Bài toán dẫn nhập: cùng một Stream nhưng ba kết quả khác nhau
+## 2. Motivating Problem: Same Stream, Three Different Outcomes
 
-Pipeline `DATA_PROCESSING` đọc các sự kiện thanh toán theo thứ tự nguồn:
+A `DATA_PROCESSING` pipeline reads payment events in source order:
 
 ```text
 e-01 PAID 100.00
 e-02 PAID  20.00
-e-01 PAID 100.00   ← redelivery của e-01
+e-01 PAID 100.00   ← redelivery of e-01
 e-03 PAID  40.00
 e-04 PAID   5.00
-e-03 PAID  40.00   ← redelivery của e-03
+e-03 PAID  40.00   ← redelivery of e-03
 e-05 PAID  12.50
 e-06 PAID   7.50
 e-07 PENDING 999.00
-e-05 PAID  12.50   ← redelivery của e-05
+e-05 PAID  12.50   ← redelivery of e-05
 ```
 
-Nếu chỉ lọc `PAID`:
+If we only filter for `PAID`:
 
 ```java
 Stream<Payment> paid = deliveries.stream()
     .filter(p -> p.status() == Status.PAID);
 ```
 
-và thu thập thành List, ta nhận **9 phần tử**: giữ cả ba bản phát lại. Nếu thu thập thành Set theo `equals/hashCode` của Java `record Payment`, có thể nhận **6 phần tử** trong dữ liệu mẫu vì các redelivery ở đây là các đối tượng có toàn bộ trường tương đương. Nếu dùng `toCollection(LinkedHashSet::new)`, vẫn là **6 phần tử**, nhưng thứ tự gặp đầu tiên được giữ trong một `LinkedHashSet`.
+and collect into a List, we get **9 elements**: all three redeliveries are kept. If we collect into a Set using `equals/hashCode` of a Java `record Payment`, we get **6 elements** on this sample dataset because the redeliveries here are objects whose fields are completely equivalent. If we use `toCollection(LinkedHashSet::new)`, we still get **6 elements**, but first-encounter order is preserved inside a `LinkedHashSet`.
 
-**Không được suy rằng Set luôn khử trùng lặp đúng nghiệp vụ**: trường hợp hai bản ghi cùng `eventId` nhưng amount khác sẽ được xử lý khác đi tùy kiểu phần tử và comparator. Collector quyết định cấu trúc kết quả; quy tắc dedup nghiệp vụ phải được định nghĩa riêng.
+**Never assume a Set always deduplicates correctly for business logic**: two records sharing the same `eventId` with different amounts will be handled differently depending on element type and comparator. The collector decides the result structure; business deduplication rules must be defined separately.
 
 ```mermaid
 flowchart TD
-    S["Stream<Payment> đã lọc PAID"] --> T{"Chọn Collector"}
-    T --> L["Collectors.toList(): giữ 9 deliveries"]
-    T --> E["Collectors.toSet(): 6 values khác nhau theo equals/hashCode"]
-    T --> C["Collectors.toCollection(LinkedHashSet::new): 6 values, giữ thứ tự chèn"]
-    L --> A["Nếu SUM trực tiếp: có nguy cơ cộng trùng"]
-    E --> B["Nếu equals đúng hợp đồng: tránh các bản sao giống hệt"]
-    C --> D["Thứ tự ổn định từ encounter order, nhưng vẫn cần business identity"]
+    S["Stream<Payment> filtered PAID"] --> T{"Choose Collector"}
+    T --> L["Collectors.toList(): keeps 9 deliveries"]
+    T --> E["Collectors.toSet(): 6 distinct values by equals/hashCode"]
+    T --> C["Collectors.toCollection(LinkedHashSet::new): 6 values, preserves insertion order"]
+    L --> A["If summed directly: risk of double counting"]
+    E --> B["If equals matches contract: avoids identical copies"]
+    C --> D["Stable order from encounter order, but business identity is still needed"]
 ```
 
-## 3. Bảng quyết định ban đầu
+## 3. Initial Decision Table
 
-| Mục tiêu | Lựa chọn thường phù hợp | Điều không được suy diễn |
+| Goal | Typical Choice | What Must Not Be Inferred |
 |---|---|---|
-| Giữ mọi phần tử, kể cả trùng | `Collectors.toList()` | Không có cam kết List trả về là `ArrayList` hoặc mutable |
-| Giữ phần tử duy nhất theo equality của kiểu | `Collectors.toSet()` | Không cam kết thứ tự, loại Set, mutability hay đúng business key |
-| Cần List mutable cụ thể | `Collectors.toCollection(ArrayList::new)` | Không tự giúp dedup hoặc bảo đảm thread-safe |
-| Cần thứ tự gặp đầu tiên và uniqueness theo `equals` | `Collectors.toCollection(LinkedHashSet::new)` | Chỉ có ý nghĩa encounter order khi nguồn có thứ tự |
-| Cần sắp theo một comparator | `Collectors.toCollection(() -> new TreeSet<>(comparator))` | Comparator định nghĩa cả thứ tự **và** phần tử bị xem là trùng |
-| Cần queue/deque để xử lý tiếp | `Collectors.toCollection(ArrayDeque::new)` | `ArrayDeque` không nhận `null` và không tự là bounded queue |
-| Cần List không sửa được trong Java 17 | `stream.toList()` hoặc `Collectors.toUnmodifiableList()` | Hai API có chính sách `null`/triển khai khác nhau; không coi chúng là `Collectors.toList()` |
-| Cần dedup theo `eventId` rồi tổng hợp | Collector vào `Map<eventId,Payment>` với conflict policy, hoặc ledger | Chỉ chọn Set không đủ khi record cùng ID khác payload |
+| Keep all elements, including duplicates | `Collectors.toList()` | No guarantee the returned List is an `ArrayList` or mutable |
+| Keep unique elements by type equality | `Collectors.toSet()` | No guarantee on order, Set class, mutability, or right business key |
+| Need a specific mutable List | `Collectors.toCollection(ArrayList::new)` | Does not provide dedup or thread safety |
+| Need first-seen order and uniqueness by `equals` | `Collectors.toCollection(LinkedHashSet::new)` | Encounter order is meaningful only when the source is ordered |
+| Need sorting by a comparator | `Collectors.toCollection(() -> new TreeSet<>(comparator))` | The comparator defines both order **and** which elements count as duplicates |
+| Need a queue/deque for further processing | `Collectors.toCollection(ArrayDeque::new)` | `ArrayDeque` rejects `null` and is not a bounded queue |
+| Need an unmodifiable List in Java 17 | `stream.toList()` or `Collectors.toUnmodifiableList()` | The two APIs differ in `null` policy/implementation; do not equate them with `Collectors.toList()` |
+| Need dedup by `eventId` then aggregation | Collector into `Map<eventId,Payment>` with conflict policy, or ledger | Choosing Set alone fails when records share IDs with different payloads |
 
-## 4. Collectors.toList(): giữ phần tử, không cam kết loại/mutability
+## 4. Collectors.toList(): Keeps Elements, No Guarantee on Concrete Type or Mutability
 
-`Collectors.toList()` thu thập các phần tử từ Stream vào một List mới theo **encounter order** khi nguồn có thứ tự:
+`Collectors.toList()` collects elements from a Stream into a new List in **encounter order** when the source is ordered:
 
 ```java
 List<String> ids = Stream.of("p-01", "p-02", "p-01")
     .collect(Collectors.toList());
-// Ba phần tử, có cả "p-01" lặp lại.
+// Three elements, including repeated "p-01".
 ```
 
-### Đặc tính quan trọng
+### Important Characteristics
 
-- **Giữ duplicate**: nếu Stream có N phần tử sau filter, List chứa N phần tử.
-- **Giữ encounter order** cho Stream có order; không có contract thứ tự nghiệp vụ nếu nguồn tự nó unordered.
-- **Không cam kết** loại implementation, tính sửa được, serializable hoặc thread-safe của List trả về.
-- Với pipeline chỉ đọc kết quả, `List` có thể là abstraction phù hợp. Nếu code sau cần `add/remove/set`, **đừng dựa vào việc hiện tại JDK trả một ArrayList có thể sửa**.
+- **Preserves duplicates**: if the Stream has N elements after filtering, the List contains N elements.
+- **Preserves encounter order** for ordered Streams; carries no business-order contract if the source itself is unordered.
+- **Makes no guarantees** regarding the concrete implementation type, mutability, serializability, or thread safety of the returned List.
+- For pipelines that only read the result, `List` can be a suitable abstraction. If subsequent code needs `add/remove/set`, **do not rely on the current JDK returning a mutable ArrayList**.
 
-Ví dụ phụ thuộc vào mutability không được bảo đảm:
+Example of relying on unguaranteed mutability:
 
 ```java
 List<String> ids = stream.collect(Collectors.toList());
-ids.add("p-03"); // Không có bảo đảm API rằng thao tác này sẽ được phép.
+ids.add("p-03"); // No API guarantee that this operation is permitted.
 ```
 
-*Đoạn này là minh họa sự phụ thuộc nguy hiểm; `stream` cần được khai báo.*
+*This snippet illustrates a dangerous assumption; `stream` must be declared.*
 
-Nếu chắc chắn cần `ArrayList` mutable, hãy chọn:
+If you specifically need a mutable `ArrayList`, choose:
 
 ```java
 ArrayList<String> ids = Stream.of("p-01", "p-02")
     .collect(Collectors.toCollection(ArrayList::new));
-ids.add("p-03"); // Hợp lệ với ArrayList do chính supplier tạo ra.
+ids.add("p-03"); // Valid on an ArrayList created by our own supplier.
 ```
 
-### toList không loại bản phát lại
+### toList Does Not Remove Redeliveries
 
-Nếu `Payment e-01` được broker giao hai lần, `toList()` sẽ giữ cả hai. Một bước `SUM(amountUsd)` trên List trả về có thể làm tăng doanh thu hai lần. **Đây không phải lỗi của Collector**: nó đúng với hợp đồng “giữ tất cả phần tử”; lỗi là không xác định đơn vị nghiệp vụ trước aggregation.
+If `Payment e-01` is delivered twice by a broker, `toList()` keeps both copies. A `SUM(amountUsd)` over the returned List will double-count revenue. **This is not a bug in the Collector**: it fulfills the "keep all elements" contract; the bug is failing to establish the business unit before aggregation.
 
-## 5. Stream.toList() và Collectors.toUnmodifiableList(): không nhầm tên
+## 5. Stream.toList() and Collectors.toUnmodifiableList(): Do Not Confuse the Names
 
-Từ Java 16, `Stream<T>` có terminal operation `toList()`:
+Since Java 16, `Stream<T>` provides the terminal operation `toList()`:
 
 ```java
 List<String> fixed = Stream.of("p-01", "p-02")
     .toList();
-// fixed.add("p-03"); // Ném UnsupportedOperationException.
+// fixed.add("p-03"); // Throws UnsupportedOperationException.
 ```
 
-`Stream.toList()` trả List **không sửa được**. Nó giữ encounter order khi Stream có thứ tự. Không có cam kết về class cụ thể hay identity của List. Không được coi nó là `new ArrayList`.
+`Stream.toList()` returns an **unmodifiable** List. It preserves encounter order when the Stream is ordered. There is no guarantee on concrete class or List identity. Do not treat it as `new ArrayList`.
 
-`Collectors.toUnmodifiableList()` (Java 10+) cũng trả List không sửa được:
+`Collectors.toUnmodifiableList()` (Java 10+) also returns an unmodifiable List:
 
 ```java
 List<String> fixed = Stream.of("p-01", "p-02")
     .collect(Collectors.toUnmodifiableList());
 ```
 
-### Khác biệt khi gặp null
+### Difference When Encountering Null
 
-`Collectors.toUnmodifiableList()` từ chối phần tử `null` theo contract và có thể ném `NullPointerException` khi thu thập. `Stream.toList()` có thể chứa `null` trong kết quả không sửa được trên Java 17. `Collectors.toList()` **không có bảo đảm API chung về null policy**.
+`Collectors.toUnmodifiableList()` rejects `null` elements by contract and throws `NullPointerException` during collection. `Stream.toList()` may contain `null` elements in its unmodifiable result on Java 17. `Collectors.toList()` **has no general API guarantee on null policy**.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 List<String> values = Stream.<String>of("a", null, "b").toList();
-// List không sửa được, vẫn có thể chứa phần tử null.
+// Unmodifiable List, can still contain a null element.
 
-// Ví dụ này phải ném NullPointerException:
+// This example must throw NullPointerException:
 // Stream.<String>of("a", null, "b")
 //     .collect(Collectors.toUnmodifiableList());
 ```
 
-Trong pipeline thực, không nên dùng việc collector có thể chứa null làm cơ chế bỏ qua validation. Chốt `null` là dữ liệu lỗi, giá trị thiếu hợp lệ hay record cần quarantine **trước khi chọn collector**.
+In real pipelines, do not use a collector's ability to hold nulls as a way to bypass validation. Decide whether `null` is malformed data, a valid missing value, or a record to quarantine **before selecting a collector**.
 
-### Bốn kiểu kết quả không đồng nghĩa
+### Four Result Forms That Are Not Equivalent
 
-| Biểu thức | Mutability được hứa | Bản trùng | Thứ tự (với nguồn ordered) |
+| Expression | Promised Mutability | Duplicates | Order (for ordered source) |
 |---|---|---|---|
-| `collect(Collectors.toList())` | **Không được cam kết** | Giữ | Encounter order |
-| `stream.toList()` | Không sửa được | Giữ | Encounter order |
-| `collect(Collectors.toUnmodifiableList())` | Không sửa được, từ chối null | Giữ | Encounter order |
-| `collect(Collectors.toCollection(ArrayList::new))` | Mutable theo `ArrayList` | Giữ | Encounter order |
+| `collect(Collectors.toList())` | **Not guaranteed** | Kept | Encounter order |
+| `stream.toList()` | Unmodifiable | Kept | Encounter order |
+| `collect(Collectors.toUnmodifiableList())` | Unmodifiable, rejects null | Kept | Encounter order |
+| `collect(Collectors.toCollection(ArrayList::new))` | Mutable per `ArrayList` | Kept | Encounter order |
 
-Nếu cần một **snapshot không thể thay đổi cấu trúc**, chọn API bất biến phù hợp với null policy. Nếu cần working collection để lọc/xóa, chọn supplier cụ thể hoặc tạo bản sao `new ArrayList<>(...)`.
+If you need a **structurally immutable snapshot**, pick the immutable API matching your null policy. If you need a working collection to filter or remove items, choose an explicit supplier or copy via `new ArrayList<>(...)`.
 
-## 6. Collectors.toSet(): uniqueness theo equality, không giữ order
+## 6. Collectors.toSet(): Uniqueness by Equality, Does Not Preserve Order
 
-`Collectors.toSet()` thu thập các phần tử duy nhất vào Set:
+`Collectors.toSet()` collects unique elements into a Set:
 
 ```java
 Set<String> ids = Stream.of("e-01", "e-02", "e-01")
     .collect(Collectors.toSet());
-// Có hai phần tử "e-01" và "e-02".
+// Contains two elements: "e-01" and "e-02".
 ```
 
-Với `Set` dựa trên equality, tính trùng dùng `equals/hashCode`. Nhưng contract của `Collectors.toSet()` **không bảo đảm** class Set, mutability, serializability, thread safety hay iteration order; nó là **unordered collector**.
+With an equality-based `Set`, duplicate detection uses `equals/hashCode`. However, `Collectors.toSet()` **does not guarantee** Set class, mutability, serializability, thread safety, or iteration order; it is an **unordered collector**.
 
-### Vì sao không dùng Set làm danh sách có thứ tự?
+### Why Not Use Set as an Ordered List?
 
 ```java
 Set<String> ids = Stream.of("c-02", "c-01", "c-03")
@@ -175,104 +175,104 @@ for (String id : ids) {
 }
 ```
 
-Không viết unit test mong chính xác thứ tự `c-02,c-01,c-03`. Việc một lần chạy ra thứ tự giống đầu vào chỉ là chi tiết tình cờ, không phải hợp đồng.
+Do not write unit tests expecting the exact order `c-02,c-01,c-03`. Getting the input order on one run is an accidental detail, not a contract.
 
-Nếu cần **duy nhất + thứ tự gặp đầu tiên**, chọn `LinkedHashSet` qua `toCollection`. Nếu cần **duy nhất + thứ tự so sánh**, chọn `TreeSet` và comparator đúng nghĩa.
+If you need **uniqueness + first-seen order**, choose `LinkedHashSet` via `toCollection`. If you need **uniqueness + comparison order**, choose `TreeSet` with a meaningful comparator.
 
-### Tập hợp unique khác dedup nghiệp vụ
+### Unique Set vs. Business Deduplication
 
-Java `record Payment` so `equals` dựa trên tất cả thành phần. Hai bản ghi có cùng `eventId` nhưng `amountUsd` khác nhau sẽ **không equals**, nên `toSet` có thể giữ **cả hai**; nếu dùng chúng như hai thanh toán khác nhau thì báo cáo sai.
+A Java `record Payment` computes `equals` across all components. Two records with the same `eventId` but different `amountUsd` will **not be equal**, so `toSet` can keep **both**; treating them as two distinct payments produces wrong reports.
 
-Ngược lại, một `TreeSet` với comparator chỉ so `eventId` có thể bỏ một trong hai bản ghi xung đột mà **không báo lỗi**. Điều đúng thường là có một bước **kiểm tra xung đột cùng business ID** thay vì ngầm lấy một phiên bản.
+Conversely, a `TreeSet` whose comparator checks only `eventId` can drop one of two conflicting records **without reporting an error**. Usually the right approach is a **conflict check per business ID** rather than silently picking one version.
 
-## 7. toCollection: tự quyết định cấu trúc dữ liệu đích
+## 7. toCollection: Choosing the Target Data Structure Yourself
 
-`Collectors.toCollection(Supplier<C>)` dùng supplier để tạo collection mới, đưa các phần tử vào collection và trả chính loại collection đó:
+`Collectors.toCollection(Supplier<C>)` uses the supplier to create a new collection, inserts elements into it, and returns that exact collection type:
 
 ```java
 ArrayList<String> mutable = Stream.of("b", "a", "b")
     .collect(Collectors.toCollection(ArrayList::new));
-// [b,a,b] và được phép add/remove.
+// [b,a,b] and allows add/remove.
 
 LinkedHashSet<String> orderedUnique = Stream.of("b", "a", "b")
     .collect(Collectors.toCollection(LinkedHashSet::new));
-// Duyệt theo thứ tự [b,a], phần tử trùng được giữ một lần.
+// Iterates in order [b,a], duplicates kept once.
 
 TreeSet<String> sortedUnique = Stream.of("b", "a", "b")
     .collect(Collectors.toCollection(TreeSet::new));
-// Duyệt theo thứ tự [a,b].
+// Iterates in order [a,b].
 
 ArrayDeque<String> deque = Stream.of("b", "a", "b")
     .collect(Collectors.toCollection(ArrayDeque::new));
-// Duyệt theo thứ tự chèn; vẫn có 3 phần tử.
+// Iterates in insertion order; still has 3 elements.
 ```
 
-### Ý nghĩa của Supplier
+### Meaning of the Supplier
 
-Collector phải có khả năng tạo **collection độc lập**, đặc biệt khi Stream chạy song song. Không được trả cùng một biến mutable shared trong supplier:
+The collector must be able to create **independent collections**, especially when the Stream runs in parallel. Never return the same shared mutable variable inside the supplier:
 
 ```java
 List<String> shared = new ArrayList<>();
 
-// KHÔNG ĐÚNG: supplier luôn trả cùng List, gây state shared.
+// INCORRECT: supplier always returns the same List, causing shared state.
 // stream.parallel().collect(
 //     Collectors.toCollection(() -> shared));
 ```
 
-Đây không phải cách làm collector “dùng ít bộ nhớ”; nó vi phạm kỳ vọng về container mới và có thể gây race, nhân bản, mất dữ liệu hoặc sai khi combiner hoạt động.
+This is not a "low-memory" collector trick; it violates the fresh-container expectation and can cause races, duplication, data loss, or corruption when the combiner runs.
 
-### Chọn collection theo thao tác tiếp theo
+### Choosing a Collection Based on Subsequent Operations
 
-| Đích | Khi nên chọn | Trường hợp cần chú ý |
+| Target | When to Choose | Caveats |
 |---|---|---|
-| `ArrayList` | Mutable List, cần index/get/sort/sửa bản sao | Không thread-safe; trùng được giữ |
-| `LinkedList` | API yêu cầu List/Deque với thao tác đầu-cuối | `get(i)` liên tiếp có thể O(N²); overhead node |
-| `LinkedHashSet` | Unique theo equality, giữ insertion/encounter order | Tốn bộ nhớ hơn HashSet, không sort |
-| `TreeSet` | Unique và sắp theo comparator | Comparator quyết định cả định danh “trùng”, có chi phí O(log U) mỗi chèn |
-| `ArrayDeque` | Xử lý FIFO/LIFO trong RAM | Cho phép duplicate, từ chối null, không là queue bounded |
-| `PriorityQueue` | Lấy phần tử ưu tiên | Iterator không sắp thứ tự ưu tiên; phải `poll()` để lấy theo comparator |
+| `ArrayList` | Mutable List, need index/`get`/sort/edit copy | Not thread-safe; duplicates retained |
+| `LinkedList` | API requires List/Deque with head-tail operations | Sequential `get(i)` can be O(N²); node overhead |
+| `LinkedHashSet` | Unique by equality, preserves insertion/encounter order | More memory than HashSet, not sorted |
+| `TreeSet` | Unique and sorted by comparator | Comparator also defines "duplicate" identity, O(log U) per insert |
+| `ArrayDeque` | In-RAM FIFO/LIFO processing | Allows duplicates, rejects null, not a bounded queue |
+| `PriorityQueue` | Retrieve priority elements | Iterator does not yield priority order; must `poll()` per comparator |
 
-**Dừng ở yêu cầu nghiệp vụ trước khi chọn tốc độ.** Nhanh hơn một ít nhưng vô tình bỏ bản ghi hợp lệ hoặc xếp sai thứ tự sẽ làm hỏng kết quả.
+**Start with business requirements before optimizing for speed.** A slightly faster structure that silently drops valid records or misorders items ruins the result.
 
-## 8. Thứ tự, trùng lặp và tính ổn định của dữ liệu
+## 8. Ordering, Duplicates, and Data Stability
 
-Giả sử Stream có **encounter order**:
+Suppose a Stream has **encounter order**:
 
 ```text
 [e-03, e-01, e-03, e-02]
 ```
 
-| Collector | Nội dung logic | Thứ tự duyệt được cam kết |
+| Collector | Logical Content | Guaranteed Iteration Order |
 |---|---|---|
-| `toList()` | Bốn phần tử, kể cả e-03 lặp | Encounter order |
-| `toSet()` | Ba ID khác nhau | Không |
-| `toCollection(LinkedHashSet::new)` | Ba ID, bỏ e-03 thứ hai | e-03, e-01, e-02 |
-| `toCollection(TreeSet::new)` | Ba ID | e-01, e-02, e-03 |
-| `toCollection(ArrayDeque::new)` | Bốn phần tử | Theo trình tự thêm, kể cả duplicate |
+| `toList()` | Four elements, including repeated `e-03` | Encounter order |
+| `toSet()` | Three distinct IDs | None |
+| `toCollection(LinkedHashSet::new)` | Three IDs, second `e-03` dropped | `e-03, e-01, e-02` |
+| `toCollection(TreeSet::new)` | Three IDs | `e-01, e-02, e-03` |
+| `toCollection(ArrayDeque::new)` | Four elements | Insertion order, including duplicates |
 
-Nếu source vốn là `HashSet` hoặc `HashMap.keySet()`, **không có encounter order theo nghiệp vụ để bảo toàn**. `LinkedHashSet` chỉ giữ thứ tự mà source cung cấp, không biến một nguồn unordered thành thứ tự deterministic.
+If the source is inherently a `HashSet` or `HashMap.keySet()`, **there is no business encounter order to preserve**. `LinkedHashSet` only preserves the order supplied by the source; it does not turn an unordered source into a deterministic order.
 
-Muốn đầu ra ổn định cho checksum hoặc đối soát, chọn comparator theo hợp đồng, ví dụ `(businessDay, customerId, paymentId)`, rồi sort. Không suy rằng Set bất kỳ sẽ lưu “first event” theo event time.
+For stable checksums or reconciliation output, choose a contract comparator—such as `(businessDay, customerId, paymentId)`—and sort explicitly. Never assume an arbitrary Set stores the "first event" by event time.
 
-### Tính đúng của distinct phụ thuộc khóa
+### Correctness of distinct Depends on the Key
 
-`distinct()` trên Stream cũng dùng `equals/hashCode` (và có trạng thái), nên:
+`distinct()` on a Stream also uses `equals/hashCode` (and maintains state), so:
 
 ```java
 List<String> uniqueInEncounterOrder = Stream.of(
     "e-03", "e-01", "e-03", "e-02")
     .distinct()
     .toList();
-// [e-03, e-01, e-02] với Stream ordered.
+// [e-03, e-01, e-02] on an ordered Stream.
 ```
 
-Tuy nhiên, `distinct()` không tự đồng nghĩa với dedup theo `eventId` của một `Payment` có nhiều trường. Phải chuẩn hóa danh tính business và xử lý payload conflicts riêng.
+However, `distinct()` is not automatically equivalent to deduplicating by `eventId` on a multi-field `Payment`. You must normalize business identity and handle payload conflicts separately.
 
-## 9. Java 17: dataset có phát lại và kết quả đếm kỳ vọng
+## 9. Java 17: Dataset with Replays and Expected Counts
 
-Tập sự kiện chuẩn có **7 event logic** (6 PAID, 1 PENDING). Source delivery chứa thêm ba bản sao PAID:
+The reference event set has **7 logical events** (6 PAID, 1 PENDING). Source deliveries include three extra PAID duplicates:
 
-| eventId | customerId | status | amountUsd | Delivery count | Hiệu lực hợp lệ |
+| eventId | customerId | status | amountUsd | Delivery count | Valid effect |
 |---|---|---|---:|---:|---:|
 | e-01 | c-01 | PAID | 100.00 | 2 | 1 |
 | e-02 | c-01 | PAID | 20.00 | 1 | 1 |
@@ -282,7 +282,7 @@ Tập sự kiện chuẩn có **7 event logic** (6 PAID, 1 PENDING). Source deli
 | e-06 | c-03 | PAID | 7.50 | 1 | 1 |
 | e-07 | c-01 | PENDING | 999.00 | 1 | 0 |
 
-Đếm theo tầng:
+Counts by layer:
 
 ```text
 source deliveries         = 10
@@ -292,36 +292,36 @@ unique PAID events        = 6
 replayed PAID deliveries  = 3
 ```
 
-Nếu cộng trực tiếp chín PAID delivery, tổng sẽ bị cộng thêm `100.00+40.00+12.50=152.50`, tức:
+Summing all nine PAID deliveries directly adds `100.00+40.00+12.50=152.50` extra:
 
 \[
 \mathrm{naivePaidAmount}=337.50,\quad
 \mathrm{correctPaidAmount}=185.00.
 \]
 
-Kết quả chuẩn theo khách hàng sau dedup nghiệp vụ:
+Expected per-customer results after business deduplication:
 
 | customerId | SUM(amountUsd) | COUNT(PAID events) |
 |---|---:|---:|
 | c-01 | 120.00 | 2 |
 | c-02 | 45.00 | 2 |
 | c-03 | 20.00 | 2 |
-| **Tổng** | **185.00** | **6** |
+| **Total** | **185.00** | **6** |
 
-**Một Set duy nhất có thể tình cờ cho kết quả đúng** trong dataset này vì duplicate delivery giống hệt mọi trường record. Nhưng source thật có thể có correction, event version hoặc cùng ID xung đột, nên phải nêu rõ định danh và phạm vi bảo đảm.
+**A plain Set happens to give the right result** on this dataset only because duplicate deliveries match across all record fields. Real sources may have corrections, event versions, or conflicting same-ID records, so you must specify the identity and guarantee scope explicitly.
 
-## 10. Java 17 hoàn chỉnh: so ba collector và oracle nghiệp vụ
+## 10. Complete Java 17 Example: Comparing Three Collectors and Business Oracle
 
-Chương trình sau không dùng dependency ngoài Java SE 17:
+The following program requires no dependencies outside Java SE 17:
 
-- `Payment` là record bất biến; `amountUsd` là `BigDecimal` với scale 2.
-- `deliveries` có 10 lượt nhận, bao gồm 3 bản phát lại PAID giống hệt.
-- `Collectors.toList()`, `Collectors.toSet()`, `toCollection(ArrayList::new)`, `toCollection(LinkedHashSet::new)`, `toCollection(TreeSet::new)`, `toCollection(ArrayDeque::new)` và `Stream.toList()` được so về kích thước và ngữ nghĩa.
-- Dữ liệu chuẩn `uniquePaidReference` do người học nhìn thấy tường minh; `summarize` dùng vòng lặp và `Map.merge` để so độc lập với cách thu thập.
-- Chương trình cố tình so **tổng sai** nếu lấy tất cả delivery, rồi xác nhận danh sách unique từ `LinkedHashSet`/`toSet` khớp kết quả chuẩn.
-- Đây là **minh họa trong RAM**, không thay thế transaction/idempotent ledger của sink thực.
+- `Payment` is an immutable record; `amountUsd` is a `BigDecimal` with scale 2.
+- `deliveries` has 10 deliveries, including 3 identical PAID replays.
+- `Collectors.toList()`, `Collectors.toSet()`, `toCollection(ArrayList::new)`, `toCollection(LinkedHashSet::new)`, `toCollection(TreeSet::new)`, `toCollection(ArrayDeque::new)`, and `Stream.toList()` are compared by size and semantics.
+- The reference dataset `uniquePaidReference` is explicitly visible; `summarize` uses a loop and `Map.merge` to verify independently of collection method.
+- The program intentionally checks the **wrong sum** when taking all deliveries, then confirms the unique collections from `LinkedHashSet`/`toSet` match the oracle.
+- This is an **in-RAM illustration** and does not replace transactions/idempotent ledgers at a real sink.
 
-Lưu thành `CollectorChoiceExample.java`:
+Save as `CollectorChoiceExample.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -511,7 +511,7 @@ public class CollectorChoiceExample {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Deliveries=10 PaidDeliveries=9 UniquePaid=6
@@ -523,36 +523,37 @@ c-03 sum=20.00 count=2
 Matches oracle=true
 ```
 
-Đây là kết quả **kiểm chứng ngữ nghĩa**. Code không benchmark, không gọi database, không ACK broker; dữ liệu nằm trong một JVM. Một kết quả đúng trong RAM không tự chứng minh exactly-once effect sau crash hoặc trên nhiều node.
-## 11. Mổ xẻ ví dụ: khác nhau ở kết quả và hợp đồng
+This is a **semantic verification** result. The code performs no benchmarking, database calls, or broker ACKs; data resides inside a single JVM. A correct result in RAM does not by itself prove an exactly-once effect after a crash or across multiple nodes.
 
-### `toList` giữ mọi lượt nhận
+## 11. Dissecting the Example: Differences in Results and Contracts
 
-`paidList` có chín phần tử. `summarize(paidList)` cố tình làm một phép tính sai nghiệp vụ: nó nhìn mỗi delivery như một payment độc lập. Các event `e-01`, `e-03` và `e-05` có mặt hai lần, nên số lượng PAID tăng từ 6 lên 9, tổng từ 185.00 lên 337.50.
+### `toList` Keeps Every Delivery
 
-Đây là lý do **không thể dùng `COUNT(Stream elements)` làm `COUNT(unique payments)`** nếu source có redelivery.
+`paidList` has nine elements. `summarize(paidList)` intentionally performs a business-incorrect calculation: it treats each delivery as an independent payment. Events `e-01`, `e-03`, and `e-05` appear twice, raising the PAID count from 6 to 9 and the sum from 185.00 to 337.50.
 
-### `toSet` khử các record giống hệt theo equality
+This is why **`COUNT(Stream elements)` cannot be used as `COUNT(unique payments)`** when the source has redeliveries.
 
-`paidSet` có sáu phần tử, vì trong ví dụ mọi redelivery là cùng `Payment` hoặc có nội dung tương đương hoàn toàn. Tuy nhiên, **không có cam kết về thứ tự duyệt** của `paidSet`. Chương trình so `paidSet.equals(new HashSet<>(reference))`, không so `new ArrayList<>(paidSet)` với thứ tự đầu vào.
+### `toSet` Eliminates Identical Records by Equality
 
-### `LinkedHashSet` bảo toàn thứ tự gặp đầu tiên
+`paidSet` has six elements because in the example every redelivery is the same `Payment` or has completely equivalent contents. However, **there is no guarantee on iteration order** for `paidSet`. The program asserts `paidSet.equals(new HashSet<>(reference))`, not `new ArrayList<>(paidSet)` against input order.
 
-`orderedSet` trả các sự kiện theo thứ tự lần gặp đầu tiên: `e-01,e-02,e-03,e-04,e-05,e-06`. Lần gặp sau của `e-01` không được chèn thêm và cũng không di chuyển vị trí `e-01` sang cuối.
+### `LinkedHashSet` Preserves First-Encounter Order
 
-Điều này phù hợp khi cần **unique + first-encounter order** trên một Stream có encounter order ổn định. Không được suy diễn rằng lần gặp đầu tiên chính là **event sớm nhất theo event time** hoặc version nghiệp vụ mới nhất.
+`orderedSet` yields events in first-seen order: `e-01,e-02,e-03,e-04,e-05,e-06`. Subsequent encounters of `e-01` are neither inserted again nor moved to the end.
 
-### `TreeSet` dùng comparator để sort và xác định trùng
+This is suitable when you need **unique + first-encounter order** on a Stream with stable encounter order. Never infer that the first encounter is the **earliest event by event time** or the latest business version.
 
-`sortedSet` so theo `Payment::eventId`, nên sắp tăng dần theo chuỗi ID. Trong dữ liệu mẫu, các ID đã theo thứ tự tự nhiên, nên List từ TreeSet trùng với oracle. Nhưng comparator theo eventId **bỏ qua customer/status/amount**, do đó cùng ID nhưng payload mâu thuẫn có nguy cơ bị coi như một phần tử và **che mất conflict**. Không dùng ví dụ này làm bảo đảm dedup nghiệp vụ.
+### `TreeSet` Uses the Comparator Both to Sort and to Define Duplicates
 
-### `ArrayDeque` giữ tất cả bản phát lại
+`sortedSet` compares by `Payment::eventId`, sorting ascending by ID string. In the sample dataset, the IDs already follow natural order, so the List from `TreeSet` matches the oracle. However, a comparator on `eventId` **ignores customer/status/amount**, so records with the same ID and conflicting payloads risk being treated as one element, **hiding the conflict**. Do not use this pattern as a business dedup guarantee.
 
-`deque` có chín phần tử sau khi lọc PAID: deque là cấu trúc queue/deque, không phải Set. Có thể dùng nó làm buffer xử lý tuần tự trong RAM nhưng bản thân nó không tạo durable queue, không có dung lượng giới hạn và không tự chống replay.
+### `ArrayDeque` Keeps All Replays
 
-### Vì sao kiểm tra per-key?
+`deque` has nine elements after filtering PAID: a deque is a queue/deque structure, not a Set. You can use it as an in-RAM sequential processing buffer, but it does not create a durable queue, enforce bounded capacity, or prevent replay.
 
-Giả sử một lỗi vô tình chuyển `e-02` (20.00) từ c-01 sang c-02. Tổng toàn cục vẫn là 185.00, nhưng số tiền từng khách sẽ sai. Chương trình vì thế kiểm tra riêng:
+### Why Check Per-Key?
+
+Suppose a bug accidentally moved `e-02` (20.00) from `c-01` to `c-02`. The global total remains 185.00, yet each customer's figures are wrong. Therefore the program asserts each customer individually:
 
 ```text
 c-01 = (sum=120.00,count=2)
@@ -560,27 +561,27 @@ c-02 = (sum= 45.00,count=2)
 c-03 = (sum= 20.00,count=2)
 ```
 
-Chỉ so số phần tử Set hoặc tổng tiền toàn cục **không đủ** để chứng minh báo cáo hợp lệ.
+Comparing only Set size or the global monetary total is **insufficient** to prove report validity.
 
-## 12. Business identity khác Java equality: cùng eventId, payload khác
+## 12. Business Identity vs. Java Equality: Same eventId, Different Payload
 
-Một bản phát lại đúng thường có **cùng `eventId` và cùng business payload**. Nhưng hệ thực có thể xuất hiện:
+A true redelivery normally has the **same `eventId` and the same business payload**. Real systems, however, can receive:
 
 ```text
 (eventId=e-01, customer=c-01, amount=100.00)
 (eventId=e-01, customer=c-01, amount=900.00)
 ```
 
-Hai record này **không bằng nhau** theo `record Payment.equals`, vì `amountUsd` khác nhau. `Collectors.toSet()` có thể giữ cả hai; nếu tổng hợp cả hai sẽ thành 1.000.00 thay vì xử lý một xung đột.
+These two records are **not equal** under `record Payment.equals`, because `amountUsd` differs. `Collectors.toSet()` keeps both; aggregating both yields 1,000.00 instead of handling a conflict.
 
-Ngược lại, nếu dùng `TreeSet` comparator chỉ theo `eventId`, comparator coi chúng là bằng nhau và Set **giữ một bản**, làm mất chứng cứ payload mâu thuẫn.
+Conversely, using a `TreeSet` comparator on `eventId` alone treats them as equal, so the Set **keeps one copy** and discards evidence of the conflicting payload.
 
-### Chọn Map theo business key và kiểm tra payload
+### Choosing a Map by Business Key and Validating Payloads
 
-Một lựa chọn khi input là snapshot nhỏ trong RAM:
+One option when the input is a small in-RAM snapshot:
 
 ```java
-// Đặt bên trong class CollectorChoiceExample ở mục 10.
+// Placed inside the CollectorChoiceExample class in section 10.
 Map<String, Payment> byEventId = deliveries.stream()
     .collect(Collectors.toMap(
         Payment::eventId,
@@ -590,43 +591,43 @@ Map<String, Payment> byEventId = deliveries.stream()
                 throw new IllegalStateException(
                     "EVENT_ID_PAYLOAD_CONFLICT");
             }
-            return previous; // Duplicate cùng payload được phép.
+            return previous; // Duplicates with identical payload are allowed.
         },
         java.util.LinkedHashMap::new
     ));
 ```
 
-Ở đây:
+Here:
 
-1. Khóa là `eventId`, thay vì toàn bộ object.
-2. Hai bản sao cùng payload chỉ tạo một giá trị cho ID.
-3. Nếu cùng ID nhưng có nội dung khác, chương trình **fail có chủ đích**, không im lặng chọn “bản đầu” hoặc “bản cuối”.
-4. `LinkedHashMap` giữ thứ tự chèn của key trong nguồn ordered, hữu ích cho điều tra/đối chiếu.
-5. Phải xác định phạm vi key: `(source,eventId)`, `(consumer,eventId)` hoặc `(paymentId,revision)` có thể phù hợp hơn eventId trần trong hệ nhiều nguồn.
-6. Đây vẫn là state trong RAM, **không** bảo vệ commit tại DB nếu tiến trình crash và source replay.
+1. The key is `eventId`, rather than the whole object.
+2. Two copies with identical payloads yield a single value for the ID.
+3. If the same ID has differing content, the program **fails intentionally** instead of silently choosing "first" or "last."
+4. `LinkedHashMap` preserves key insertion order from an ordered source, helpful for investigation/reconciliation.
+5. Key scope must be defined: `(source,eventId)`, `(consumer,eventId)`, or `(paymentId,revision)` may fit better than bare `eventId` in multi-source systems.
+6. This remains in-RAM state and does **not** protect DB commits if the process crashes and the source replays.
 
-### Trùng hợp lệ khác correction
+### Valid Duplicates vs. Corrections
 
-Một `paymentId=p-01` có `revision=1` amount 100 và `revision=2` amount 120 không nhất thiết là lỗi ID trùng. Đây có thể là hai **thay đổi hợp lệ** trên cùng payment. Nếu report biểu diễn trạng thái hiện hành, cần rút đóng góp rev1 rồi thêm rev2 và lưu latest revision; dùng Set trên paymentId để bỏ rev2 sẽ làm sai.
+A `paymentId=p-01` with `revision=1` amount 100 and `revision=2` amount 120 is not necessarily a duplicate-ID error. These may be two **valid changes** on the same payment. If the report represents current state, you must retract rev1's contribution, add rev2, and store the latest revision; using a Set on `paymentId` to drop rev2 would produce wrong numbers.
 
-**Quy tắc:** trước khi chọn collector khử trùng, phải định nghĩa **đơn vị nghiệp vụ, version và chính sách xung đột**.
+**Rule:** Before choosing a deduplicating collector, define the **business unit, version, and conflict policy**.
 
-## 13. BigDecimal và đặc tính equality: 1.0 không phải 1.00 theo equals
+## 13. BigDecimal and Equality Behavior: 1.0 Is Not 1.00 Under equals
 
-Một chi tiết khó trong Java:
+A subtle detail in Java:
 
 ```java
 BigDecimal a = new BigDecimal("1.0");
 BigDecimal b = new BigDecimal("1.00");
 
-System.out.println(a.compareTo(b) == 0); // true: giá trị số bằng nhau.
-System.out.println(a.equals(b));          // false: scale khác nhau.
+System.out.println(a.compareTo(b) == 0); // true: numeric values are equal.
+System.out.println(a.equals(b));          // false: scales differ.
 ```
 
-- `BigDecimal.compareTo` so giá trị số, không bắt buộc cùng scale.
-- `BigDecimal.equals` xét **cả value và scale**, nên `1.0` khác `1.00` theo equals.
-- `HashSet<BigDecimal>` dùng `equals/hashCode`, có thể chứa **cả hai**.
-- `TreeSet<BigDecimal>` theo natural order dùng `compareTo`, thường giữ **một** vì comparator coi hai giá trị bằng nhau.
+- `BigDecimal.compareTo` compares numeric value without requiring identical scale.
+- `BigDecimal.equals` checks **both value and scale**, so `1.0` differs from `1.00` under `equals`.
+- `HashSet<BigDecimal>` uses `equals/hashCode` and can hold **both**.
+- `TreeSet<BigDecimal>` with natural order uses `compareTo` and typically keeps **one**, as the comparator treats them as equal.
 
 ```java
 Set<BigDecimal> hashValues = Stream.of(
@@ -639,60 +640,60 @@ TreeSet<BigDecimal> sortedValues = Stream.of(
     new BigDecimal("1.00")
 ).collect(Collectors.toCollection(TreeSet::new));
 
-// Với ngữ nghĩa được nêu: hashValues có 2, sortedValues có 1.
+// Under the stated semantics: hashValues has 2, sortedValues has 1.
 ```
 
-### Đừng dùng Set giá tiền để dedup payment
+### Never Use a Set of Amounts to Deduplicate Payments
 
-Hai payment độc lập cùng amount 100.00 là **hai payment**, không phải một. Nếu thu thập `payment.amountUsd` thành `Set<BigDecimal>` rồi `SUM`, sẽ loại bỏ các payment có amount trùng và làm thiếu doanh thu.
+Two independent payments both with amount 100.00 are **two payments**, not one. Collecting `payment.amountUsd` into a `Set<BigDecimal>` and summing drops payments with identical amounts and understates revenue.
 
-Trong tài chính nên:
-- Quy định `currency`, scale và rounding trước khi tính toán.
-- Dùng `BigDecimal` hoặc minor units với kiểm soát overflow.
-- Dùng **business ID** để dedup transaction/event, không dùng amount làm định danh.
-- Hiểu rằng chuẩn hóa scale thay đổi equality của giá trị nhưng không tự thay đổi danh tính payment.
+In financial code, you should:
+- Specify `currency`, scale, and rounding before calculating.
+- Use `BigDecimal` or integer minor units with overflow checks.
+- Use **business IDs** to deduplicate transactions/events, never amounts as identifiers.
+- Understand that normalizing scale changes value equality without changing payment identity.
 
-## 14. HashSet, LinkedHashSet và TreeSet: cùng interface, ba ý nghĩa
+## 14. HashSet, LinkedHashSet, and TreeSet: Same Interface, Three Meanings
 
-| Đặc điểm | `HashSet` | `LinkedHashSet` | `TreeSet` |
+| Characteristic | `HashSet` | `LinkedHashSet` | `TreeSet` |
 |---|---|---|---|
-| Uniqueness | `equals/hashCode` | `equals/hashCode` | Comparator hoặc natural ordering trả 0 |
-| Thứ tự duyệt | Không cam kết | Thứ tự chèn/encounter | Thứ tự comparator |
-| Tìm/thêm trung bình | Thường O(1) | Thường O(1) + liên kết thứ tự | O(log U) |
-| Bộ nhớ | Dựa vào hash table | Hash table và liên kết thứ tự | Cấu trúc cây có node |
-| Có cần comparator? | Không | Không | Có nếu kiểu không `Comparable` |
-| Null | Tùy Set/implementation | Tùy Set/implementation | Thường từ chối với comparator/natural order không hỗ trợ |
-| Phù hợp | Unique không cần order | Unique và first-encounter order | Unique theo tiêu chí so sánh và sorted iteration |
+| Uniqueness | `equals/hashCode` | `equals/hashCode` | Comparator or natural ordering returns 0 |
+| Iteration order | Not guaranteed | Insertion/encounter order | Comparator order |
+| Average lookup/insert | Typically O(1) | Typically O(1) + order links | O(log U) |
+| Memory | Hash table based | Hash table plus order links | Node-based tree structure |
+| Comparator needed? | No | No | Yes if type is not `Comparable` |
+| Null | Depends on Set/implementation | Depends on Set/implementation | Usually rejected when comparator/natural order does not support it |
+| Best suited for | Uniqueness without ordering | Uniqueness and first-encounter order | Uniqueness by comparison criteria and sorted iteration |
 
-`U` là số phần tử unique. Độ phức tạp trung bình của hash structure giả định hash distribution đủ tốt; với key xấu/collision và chi phí equality lớn, thời gian khác kỳ vọng.
+`U` is the number of unique elements. Average-case complexity of hash structures assumes good hash distribution; with bad keys/collisions and costly equality checks, runtime differs from expectations.
 
-### Comparator nhất quán với equals
+### Comparator Consistent with equals
 
-Một comparator lý tưởng cho `SortedSet` nên nhất quán với `equals` nếu muốn giữ **Set contract theo equals**. Nếu comparator chỉ nhìn một số trường:
+An ideal comparator for `SortedSet` should be consistent with `equals` to preserve the **equality-based Set contract**. If the comparator inspects only a subset of fields:
 
 ```java
 Comparator<Payment> byEventId =
     Comparator.comparing(Payment::eventId);
 ```
 
-thì hai `Payment` cùng eventId nhưng amount khác nhau được `TreeSet` coi là “trùng” theo comparator, dù `Payment.equals` trả false. Java cho phép dùng comparator như vậy trong một số trường hợp, nhưng kết quả Set có hành vi không nhất quán với định nghĩa `Set` dựa trên `equals`. Khi cần cả sort và phát hiện conflict, hãy **validate uniqueness bằng business-key Map trước**, sau đó sort các bản ghi đã được chấp nhận.
+then two `Payment` records with the same `eventId` and different amounts are considered "duplicates" by `TreeSet` even though `Payment.equals` returns false. Java permits such comparators in certain cases, but the resulting Set behaves inconsistently with an `equals`-based `Set`. When both sorting and conflict detection are needed, **validate uniqueness with a business-key Map first**, then sort the accepted records.
 
-### Equality của phần tử phải ổn định trong Set
+### Element Equality Must Remain Stable Inside a Set
 
-Nếu object nằm trong `HashSet` mà những trường tham gia `equals/hashCode` bị thay đổi trong khi còn ở Set, thao tác `contains/remove` có thể sai. Nên dùng record/DTO bất biến và normalize trước khi thêm vào Set. Không mutate business key của phần tử đã được hash.
+If an object inside a `HashSet` has fields participating in `equals/hashCode` mutated while in the Set, `contains/remove` operations can fail. Prefer immutable records/DTOs and normalize before inserting into a Set. Never mutate the business key of an already-hashed element.
 
-## 15. toCollection với Supplier: loại đích và lifecycle
+## 15. toCollection with a Supplier: Target Type and Lifecycle
 
-Chữ ký rút gọn:
+Abbreviated signature:
 
 ```java
 <T, C extends Collection<T>> Collector<T, ?, C>
 toCollection(Supplier<C> collectionFactory)
 ```
 
-Đây là minh họa chữ ký, không phải code định nghĩa lại `Collectors`. Supplier được dùng để tạo container thu thập; `toCollection` trả một Collection với kiểu theo factory.
+This illustrates the signature, not a redefinition of `Collectors`. The supplier is invoked to create the collection container; `toCollection` returns a Collection of the factory's type.
 
-### Chọn ArrayList khi cần chỉnh sửa tiếp
+### Choosing ArrayList When Further Modification Is Needed
 
 ```java
 ArrayList<String> working = Stream.of("a", "b", "c")
@@ -700,12 +701,12 @@ ArrayList<String> working = Stream.of("a", "b", "c")
 
 working.remove("b");
 working.add("d");
-// Có thể sửa vì factory trả ArrayList mới.
+// Mutable because the factory returns a fresh ArrayList.
 ```
 
-Trường hợp như filter-in-place hoặc sắp xếp là lý do rõ ràng để chọn `ArrayList::new`. Nhưng nếu cần giữ bản gốc bất biến để audit, nên tạo working copy và không sửa dữ liệu nguồn.
+Cases such as filter-in-place or sorting are clear reasons to pick `ArrayList::new`. However, if the original must remain immutable for auditing, create a working copy and leave source data untouched.
 
-### Chọn LinkedHashSet khi cần giữ thứ tự đầu tiên
+### Choosing LinkedHashSet When First-Encounter Order Is Needed
 
 ```java
 LinkedHashSet<String> firstEncounter = Stream.of(
@@ -714,9 +715,9 @@ LinkedHashSet<String> firstEncounter = Stream.of(
 // Iteration order: e-03, e-01, e-02.
 ```
 
-Đây là **first encountered in Stream**, không mặc định là bản nghiệp vụ “earliest event time”. Nếu muốn earliest theo timestamp, phải có eventTime và quy tắc tie-break.
+This is **first encountered in the Stream**, not necessarily the business "earliest event time." If you want earliest by timestamp, you need `eventTime` and a tie-breaking rule.
 
-### Chọn TreeSet với comparator rõ
+### Choosing TreeSet with an Explicit Comparator
 
 ```java
 TreeSet<String> sorted = Stream.of("b", "c", "a")
@@ -725,9 +726,9 @@ TreeSet<String> sorted = Stream.of("b", "c", "a")
 // a,b,c.
 ```
 
-Nếu phần tử là `Payment` và comparator chỉ theo customerId, TreeSet sẽ giữ tối đa **một Payment/customer**, có thể loại vô số payment hợp lệ. Comparator phải tương ứng đúng đơn vị uniqueness mong muốn hoặc dùng bước sort **sau** khi đã xác định tập phần tử hợp lệ.
+If elements are `Payment` and the comparator checks only `customerId`, `TreeSet` retains at most **one Payment per customer**, potentially dropping countless valid payments. The comparator must match the exact desired unit of uniqueness, or sorting must run **after** the valid element set is determined.
 
-### Chọn ArrayDeque khi muốn xử lý tuần tự tiếp
+### Choosing ArrayDeque for Subsequent Sequential Processing
 
 ```java
 ArrayDeque<String> workQueue = Stream.of("p-01", "p-02", "p-01")
@@ -739,36 +740,36 @@ while (!workQueue.isEmpty()) {
 }
 ```
 
-Có ba ID được xử lý; duplicate vẫn tồn tại. `ArrayDeque` không hỗ trợ null, không đồng bộ nhiều thread và không có dung lượng cố định như `ArrayBlockingQueue`. Đừng dùng nó như durable broker hoặc bounded backpressure queue.
+Three IDs are processed; duplicates remain. `ArrayDeque` does not support nulls, is not thread-safe across threads, and has no fixed capacity like `ArrayBlockingQueue`. Do not treat it as a durable broker or a bounded backpressure queue.
 
-## 16. Chọn toCollection theo thứ tự của thao tác phía sau
+## 16. Choosing toCollection Based on Downstream Operation Order
 
-Người học đôi khi chọn collection chỉ dựa trên terminal operation mà quên **việc tiếp theo**:
+Learners sometimes select a collection solely based on the terminal operation and forget **what happens next**:
 
 ```mermaid
 flowchart TD
-    A["Stream kết quả đã validate"] --> B{"Cần gì tiếp theo?"}
-    B -->|Đọc tất cả và giữ duplicate| L["List: toList hoặc Stream.toList"]
-    B -->|Unique không cần thứ tự| S["toSet"]
-    B -->|Unique và first-encounter order| H["toCollection(LinkedHashSet::new)"]
-    B -->|Sort và uniqueness theo comparator| T["toCollection(TreeSet supplier)"]
-    B -->|Sửa/xóa phần tử trong working copy| M["toCollection(ArrayList::new)"]
-    B -->|FIFO/LIFO trong RAM| Q["toCollection(ArrayDeque::new)"]
-    B -->|Dedup theo eventId + báo conflict| D["Map/ledger theo business key"]
-    D --> R["Kiểm tra mọi payload conflict trước aggregate"]
+    A["Validated result stream"] --> B{"What is needed next?"}
+    B -->|Read all and keep duplicates| L["List: toList or Stream.toList"]
+    B -->|Unique without order| S["toSet"]
+    B -->|Unique and first-encounter order| H["toCollection(LinkedHashSet::new)"]
+    B -->|Sorted and unique per comparator| T["toCollection(TreeSet supplier)"]
+    B -->|Add/remove elements in working copy| M["toCollection(ArrayList::new)"]
+    B -->|In-RAM FIFO/LIFO| Q["toCollection(ArrayDeque::new)"]
+    B -->|Dedup by eventId + report conflicts| D["Map/ledger by business key"]
+    D --> R["Check all payload conflicts before aggregating"]
 ```
 
-Một vài lỗi quy ước:
-- Cần `List` mutable nhưng dùng `Stream.toList()` → gọi `remove/add` sẽ ném exception.
-- Cần unique theo `paymentId` nhưng dùng `toSet` trên full `Payment` record → vẫn giữ record cùng ID khác payload.
-- Cần sorted output nhưng dùng `Collectors.toSet()` → thứ tự chưa xác định.
-- Cần bản đồ `customerId → SUM/COUNT` nhưng giữ toàn bộ hàng trong List trước khi group → có thể tốn RAM không cần thiết.
-- Cần 10 bản ghi đầu tiên của nguồn nhưng duyệt Set → không còn nghĩa “đầu tiên” đáng tin nếu Set không giữ encounter order.
-- Muốn mutate nhưng chỉ tạo wrapper unmodifiable trên một List mutable khác → có thể vẫn bị thay đổi qua tham chiếu nền, không phải snapshot bền vững.
+Common design mistakes:
+- Needing a mutable `List` while using `Stream.toList()` → calling `remove/add` throws an exception.
+- Needing uniqueness by `paymentId` while using `toSet` on full `Payment` records → keeps records with the same ID and different payloads.
+- Needing sorted output while using `Collectors.toSet()` → order is unspecified.
+- Needing a `customerId → SUM/COUNT` map while materializing all rows into a List before grouping → can waste RAM unnecessarily.
+- Needing the first 10 source records while iterating a Set → "first" is no longer reliable if the Set does not preserve encounter order.
+- Wanting immutability while only wrapping another mutable List in an unmodifiable view → underlying references may still mutate it; not a durable snapshot.
 
-## 17. Bất biến Collection và defensive copy
+## 17. Collection Immutability and Defensive Copies
 
-“Không sửa được” khác với “toàn bộ object bên trong cũng bất biến”:
+"Unmodifiable" differs from "every nested object inside is also immutable":
 
 ```java
 record MutableHolder(StringBuilder content) {}
@@ -778,31 +779,31 @@ MutableHolder holder = new MutableHolder(
 List<MutableHolder> view = Stream.of(holder).toList();
 
 holder.content().append("-after");
-// view vẫn không cho thêm/xóa phần tử,
-// nhưng nội dung StringBuilder bên trong holder đã thay đổi.
+// view still forbids adding/removing elements,
+// but the StringBuilder content inside holder has changed.
 ```
 
-`Stream.toList()` và `List.copyOf()` không deep-copy các object mutable. Với pipeline có nhiều worker, nên ưu tiên record thật sự bất biến tới các thành phần bên trong hoặc tạo bản sao sâu khi cần.
+`Stream.toList()` and `List.copyOf()` do not deep-copy mutable objects. In multi-worker pipelines, prefer records that are truly immutable down to their components or make deep copies where needed.
 
-### Snapshot khác view
+### Snapshot vs. View
 
-`Collections.unmodifiableList(existingMutableList)` tạo wrapper từ chối sửa qua wrapper, nhưng nếu code khác còn tham chiếu `existingMutableList` thì dữ liệu nền có thể đổi.
+`Collections.unmodifiableList(existingMutableList)` creates a wrapper rejecting mutations through the wrapper, yet if other code retains a reference to `existingMutableList`, the backing data can change.
 
-Ngược lại, `List.copyOf(existingMutableList)` trả List không sửa được chứa các phần tử hiện tại, miễn không có null; các thay đổi cấu trúc về sau ở source List không xuất hiện trong List kết quả. Tuy nhiên, các object mutable trong List vẫn cần bảo vệ riêng.
+Conversely, `List.copyOf(existingMutableList)` returns an unmodifiable List holding the current elements, provided none are null; subsequent structural changes to the source List do not appear in the resulting List. However, mutable objects inside the List still need separate protection.
 
-### Muốn snapshot theo phiên bản
+### When You Need a Versioned Snapshot
 
-Đối với báo cáo batch, một List không sửa được trong RAM **không** đồng nghĩa snapshot nguồn bền vững qua restart. Cần source snapshot/object version, schema/rule version, manifest và checksum để tái tạo đúng kết quả. Java Collection không làm nhiệm vụ durable snapshot.
+For batch reports, an unmodifiable List in RAM **does not** equal a durable source snapshot across restarts. You need a source snapshot/object version, schema/rule version, manifest, and checksum to reproduce exact results. A Java Collection does not serve as a durable snapshot.
 
-## 18. Chính sách null và phần tử lỗi
+## 18. Null Policy and Invalid Elements
 
-Trong dữ liệu thực, một `null` có thể có nhiều nghĩa:
-- Một record lỗi do parse không thành công.
-- Một giá trị trường thiếu hợp lệ nhưng được phép.
-- Một lookup không tìm thấy tham chiếu.
-- Một mapper sai trả null thay vì `Optional.empty()` hoặc error type.
+In real data, a `null` can mean several things:
+- A malformed record from failed parsing.
+- A valid optional missing field.
+- A lookup that found no reference.
+- A buggy mapper returning `null` instead of `Optional.empty()` or an error type.
 
-### Không dùng collector như công cụ validation
+### Do Not Use a Collector as a Validation Tool
 
 ```java
 List<String> values = Stream.of("a", null, "b")
@@ -810,63 +811,64 @@ List<String> values = Stream.of("a", null, "b")
     .toList();
 ```
 
-Đoạn này hợp lệ **chỉ khi nghiệp vụ cho phép bỏ phần tử null**. Trong một báo cáo doanh thu, việc âm thầm xóa payment null có thể làm mất dữ liệu và xuất báo cáo sai.
+This is valid **only when business rules allow dropping null elements**. In a revenue report, silently dropping a null payment can lose data and produce inaccurate reports.
 
-Nếu null là lỗi, phải tạo error record có source locator, stage và rule version hoặc fail job theo quality policy.
+If null is an error, produce an error record with source locator, stage, and rule version, or fail the job per quality policy.
 
-### Null behavior khác nhau theo collector
+### Null Behavior Varies by Collector
 
-| Collector/đích | Chính sách cần nhớ |
+| Collector/Target | Policy to Remember |
 |---|---|
-| `Stream.toList()` trong Java 17 | Kết quả không sửa được; có thể chứa null |
-| `Collectors.toUnmodifiableList()` | Từ chối null |
-| `Collectors.toUnmodifiableSet()` | Từ chối null |
-| `Collectors.toList()` và `toSet()` | Không có bảo đảm chung cho mọi implementation về khả năng chấp nhận null |
-| `toCollection(ArrayList::new)` | ArrayList cho phép null |
-| `toCollection(LinkedHashSet::new)` | LinkedHashSet cho phép một null |
-| `toCollection(ArrayDeque::new)` | ArrayDeque từ chối null |
-| `toCollection(TreeSet::new)` | Tùy comparator; natural ordering thường không chấp nhận null |
+| `Stream.toList()` in Java 17 | Unmodifiable result; may contain null |
+| `Collectors.toUnmodifiableList()` | Rejects null |
+| `Collectors.toUnmodifiableSet()` | Rejects null |
+| `Collectors.toList()` and `toSet()` | No universal guarantee across implementations on null acceptance |
+| `toCollection(ArrayList::new)` | `ArrayList` permits null |
+| `toCollection(LinkedHashSet::new)` | `LinkedHashSet` permits one null |
+| `toCollection(ArrayDeque::new)` | `ArrayDeque` rejects null |
+| `toCollection(TreeSet::new)` | Depends on comparator; natural ordering usually rejects null |
 
-Nếu dùng `TreeSet` với comparator `Comparator.nullsFirst(...)` hoặc tương đương thì null policy có thể khác. Cần xác định rule trước, không dựa vào việc một collection nhất định ném exception làm cơ chế quality control.
+Using `TreeSet` with `Comparator.nullsFirst(...)` or equivalent changes the null policy. Define the rule upfront instead of relying on a specific collection throwing an exception as your quality control mechanism.
 
-### Phân biệt empty và invalid
+### Distinguishing Empty from Invalid
 
-Một `Stream` rỗng có thể là dữ liệu hợp lệ không có phần tử. Một record PENDING được filter khỏi doanh thu là thao tác nghiệp vụ, không phải dữ liệu lỗi. Một bản ghi không parse được và một lookup HTTP timeout **không** được coi như phần tử rỗng nếu hệ phải xử lý lại hoặc quarantine.
+An empty `Stream` may represent valid data with zero elements. Filtering a `PENDING` record out of revenue is a business operation, not invalid data. An unparseable record or an HTTP lookup timeout must **not** be treated as empty if the system must retry or quarantine it.
 
-## 19. Thứ tự khi dùng parallel Stream
+## 19. Ordering When Using Parallel Streams
 
-Một Stream có encounter order như `List.stream()` có thể dùng `parallelStream()`. Với Collector phù hợp, thư viện Stream tạo nhiều kết quả tích lũy cục bộ rồi merge; **không cần tự chia sẻ một ArrayList/HashSet mutable giữa các thread**.
+A Stream with encounter order such as `List.stream()` can use `parallelStream()`. With a proper Collector, the Stream library creates multiple local accumulation results and merges them; **there is no need to manually share a mutable `ArrayList`/`HashSet` across threads**.
 
-### Thứ tự và các collectors
+### Ordering and Collectors
 
-- `Collectors.toList()` và `toCollection(ArrayList::new)` tích lũy theo encounter order được quy định khi nguồn có thứ tự, dù implementation có thể thực hiện song song.
-- `Collectors.toSet()` là **unordered collector**, nên không có cam kết thứ tự duyệt Set.
-- `toCollection(LinkedHashSet::new)` được thiết kế để tích lũy theo encounter order của nguồn ordered, nhưng đừng giả định “first” có nghĩa source event-time nhỏ nhất.
-- Với nguồn unordered như `HashSet` hoặc sau `unordered()`, thứ tự đầu ra tùy nguồn và cách thực thi.
-- `forEach` trên parallel stream không đảm bảo encounter order; `forEachOrdered` nếu cần có thể giảm khả năng song song.
+- `Collectors.toList()` and `toCollection(ArrayList::new)` accumulate according to the specified encounter order when the source is ordered, even though execution may run in parallel.
+- `Collectors.toSet()` is an **unordered collector**, so Set iteration order has no guarantee.
+- `toCollection(LinkedHashSet::new)` is designed to accumulate in the encounter order of an ordered source, though you must not assume "first" means smallest source event-time.
+- With unordered sources like `HashSet` or after `unordered()`, output order depends on the source and execution.
+- `forEach` on a parallel stream does not guarantee encounter order; `forEachOrdered` can preserve order where needed at the cost of reduced parallelism.
 
-### Đừng dùng supplier shared trong parallel collect
+### Never Use a Shared Supplier in Parallel Collect
 
 ```java
 List<String> shared = new ArrayList<>();
 
-// SAI: shared collection dùng lại cho mọi accumulator.
+// WRONG: shared collection reused by every accumulator.
 // var result = values.parallelStream().collect(
 //     Collectors.toCollection(() -> shared));
 ```
 
-Đúng hơn là mỗi accumulator được cấp **container mới** bằng `ArrayList::new`, để Collector/combiner làm việc theo contract. Nếu muốn concurrent aggregation, đánh giá `toConcurrentMap`, `groupingByConcurrent` hoặc cấu trúc phù hợp với key/effect, thay vì cố biến `toCollection` thành concurrent bằng cách dùng cùng Set.
+Instead, each accumulator must receive a **new container** via `ArrayList::new` so the Collector/combiner works per contract. If you want concurrent aggregation, evaluate `toConcurrentMap`, `groupingByConcurrent`, or an appropriate key/effect structure rather than trying to make `toCollection` concurrent by sharing one Set.
 
-### Parallel không giải quyết dedup bền vững
+### Parallel Does Not Solve Durable Deduplication
 
-Một Set tạo ở mỗi task partition có thể loại các bản trùng **trong partition đó**, nhưng cùng `eventId` ở partition khác vẫn có thể được xem là mới nếu kết quả được ghi trực tiếp ra sink. Phải thiết kế merge/dedup toàn phạm vi và commit hợp lệ; `parallelStream()` không tự cung cấp exactly-once effect.
-## 20. Downstream collector trong groupingBy: List, Set hay LinkedHashSet cho từng nhóm?
+A Set created per task partition eliminates duplicates **within that partition**, yet the same `eventId` in another partition will still appear new if results are written straight to a sink. You must design global/scoped merging/dedup and proper commits; `parallelStream()` does not provide exactly-once effects by itself.
 
-Các collector này không chỉ được dùng ở terminal của một Stream. Chúng còn có thể là **downstream collector** trong `groupingBy`, `mapping`, `filtering`, `flatMapping` hoặc `partitioningBy`.
+## 20. Downstream Collectors in groupingBy: List, Set, or LinkedHashSet Per Group?
 
-Giả sử dùng dữ liệu `deliveries` ở mục 10.
+These collectors are not used only as Stream terminals. They can also serve as **downstream collectors** inside `groupingBy`, `mapping`, `filtering`, `flatMapping`, or `partitioningBy`.
 
-### Giữ tất cả eventId theo khách (kể cả bản phát lại)
+Assume the `deliveries` dataset from section 10.
+
+### Retaining All eventIds Per Customer (Including Replays)
 
 ```java
 Map<String, List<String>> allIdsByCustomer = deliveries.stream()
@@ -880,9 +882,9 @@ Map<String, List<String>> allIdsByCustomer = deliveries.stream()
     ));
 ```
 
-Với c-01, danh sách là `[e-01,e-02,e-01]`. Kết quả phản ánh **delivery log**, không phải danh sách payment duy nhất.
+For `c-01`, the list is `[e-01,e-02,e-01]`. The result reflects the **delivery log**, not a list of unique payments.
 
-### Thu thập ID unique theo khách
+### Collecting Unique IDs Per Customer
 
 ```java
 Map<String, Set<String>> uniqueIdsByCustomer = deliveries.stream()
@@ -896,9 +898,9 @@ Map<String, Set<String>> uniqueIdsByCustomer = deliveries.stream()
     ));
 ```
 
-c-01 có hai eventId là e-01/e-02; không được dựa vào thứ tự iterate Set. Lưu ý: điều này **chỉ khử trùng theo ID**, không kiểm tra cùng ID có payload khác.
+`c-01` has two eventIds, `e-01` and `e-02`; do not rely on Set iteration order. Note: this **deduplicates only by ID** and does not check whether identical IDs carry different payloads.
 
-### Cần thứ tự khách và thứ tự event đầu tiên
+### Needing Both Customer Order and First-Seen Event Order
 
 ```java
 Map<String, LinkedHashSet<String>> orderedUniqueIds =
@@ -914,62 +916,62 @@ Map<String, LinkedHashSet<String>> orderedUniqueIds =
         ));
 ```
 
-`LinkedHashMap` giữ thứ tự nhóm được gặp, `LinkedHashSet` giữ thứ tự event ID đầu tiên **bên trong nhóm**. Đây là lựa chọn khi đầu ra cần deterministic encounter order từ một nguồn ordered ổn định.
+`LinkedHashMap` preserves group encounter order, and `LinkedHashSet` preserves first-seen event ID order **within each group**. Choose this when output requires deterministic encounter order from a stable ordered source.
 
-### Phân biệt ba độ đo
+### Distinguishing Three Metrics
 
-Với c-01:
+For `c-01`:
 - `COUNT(deliveries) = 3`.
 - `COUNT(unique eventId) = 2`.
 - `SUM(amount by unique effective event) = 120.00`.
 
-Cả ba có thể là metric hợp lệ tùy mục đích. Nếu quan sát retry, cần số delivery. Nếu lập báo cáo doanh thu, cần số effect nghiệp vụ. Đừng chọn `toSet` chỉ để làm kết quả đẹp hơn mà vô tình xóa chứng cứ retry.
+All three can be valid metrics depending on the goal. For monitoring retries, you want delivery counts. For revenue reporting, you want unique business effects. Never pick `toSet` merely to make numbers look cleaner while inadvertently erasing retry evidence.
 
-### Khi không cần giữ từng event trong Map
+### When You Do Not Need to Retain Each Event in the Map
 
-Nếu chỉ cần `SUM/COUNT` per key, giữ `Map<customerId,Stats>` qua `groupingBy`/`reducing` hoặc `toMap` với merge là đủ sau khi đã xác định sự kiện unique. **Không nhất thiết** tạo `Map<customerId,List<Payment>>`, vì List có thể tăng tới toàn bộ N event và gây tốn RAM.
+If you only need per-key `SUM/COUNT`, maintaining `Map<customerId,Stats>` via `groupingBy`/`reducing` or `toMap` with a merge is sufficient once unique events are determined. **There is no need** to build `Map<customerId,List<Payment>>`, because the Lists can grow up to all N events and consume excessive RAM.
 
-## 21. Độ phức tạp và ngân sách bộ nhớ
+## 21. Complexity and Memory Budgets
 
-Gọi:
-- `N`: số phần tử đầu vào sau filter.
-- `U`: số giá trị unique theo equality/comparator.
-- `K`: số nhóm đầu ra cần giữ khi tổng hợp.
+Let:
+- `N`: number of input elements after filtering.
+- `U`: number of unique values by equality/comparator.
+- `K`: number of output groups retained during aggregation.
 
-| Collector/đích | Chi phí thời gian thường gặp | Bộ nhớ kết quả | Điểm cân nhắc |
+| Collector/Target | Typical Time Cost | Result Memory | Considerations |
 |---|---|---|---|
-| `toList()` / `toCollection(ArrayList::new)` | Thường O(N) | O(N) tham chiếu/phần tử | Giữ mọi duplicate |
-| `toSet()` trên hash-based Set | Trung bình O(N) nếu hash hiệu quả | O(U) | Không giữ thứ tự; kiểu Set không cam kết |
-| `toCollection(LinkedHashSet::new)` | Trung bình O(N) | O(U) + liên kết thứ tự | Giữ first encounter |
-| `toCollection(TreeSet::new)` | O(N log U) theo comparator | O(U) | Thứ tự xác định nhưng có nguy cơ comparator gộp business record |
-| `toCollection(ArrayDeque::new)` | Thường O(N) | O(N) | Queue trong RAM, có duplicate |
-| `groupingBy(key, downstream toList)` | Tùy key/Map; thường xử lý từng input | O(N+K) | Giữ mọi phần tử trong từng nhóm |
-| `groupingBy + aggregate Stats` | Tùy Map, thường một lượt | O(K) | Không giữ từng event nếu không cần audit riêng |
+| `toList()` / `toCollection(ArrayList::new)` | Typically O(N) | O(N) references/elements | Keeps all duplicates |
+| `toSet()` on hash-based Set | Average O(N) with good hash | O(U) | Unordered; Set type unspecified |
+| `toCollection(LinkedHashSet::new)` | Average O(N) | O(U) + order links | Preserves first encounter |
+| `toCollection(TreeSet::new)` | O(N log U) per comparator | O(U) | Deterministic order, but comparator may collapse business records |
+| `toCollection(ArrayDeque::new)` | Typically O(N) | O(N) | In-RAM queue, keeps duplicates |
+| `groupingBy(key, downstream toList)` | Depends on key/Map; typically processes each input | O(N+K) | Retains every element in each group |
+| `groupingBy + aggregate Stats` | Depends on Map, typically one pass | O(K) | Avoids keeping each event if not needed for separate audit |
 
-Đây là **ước lượng theo cấu trúc điển hình**, không phải benchmark của một JDK cụ thể. Chi phí hashing, equality, comparator, resize, boxing, GC và phân phối key làm thay đổi throughput thực.
+These are **typical structural estimates**, not benchmarks of a specific JDK. Hashing, equality, comparator, resizing, boxing, GC, and key distribution all affect real throughput.
 
-### Một Set không tự giải quyết vấn đề bộ nhớ
+### A Set Alone Does Not Solve Memory Issues
 
-Nếu 10 triệu event đều unique thì `U≈N`, Set vẫn phải giữ hàng triệu phần tử. Nếu cần dedup trên nguồn lớn, cân nhắc:
-- Partition theo business key và xử lý từng phần.
-- External sort/merge hoặc state store có disk/TTL.
-- Local pre-aggregation trước shuffle.
-- Source ledger/ID store theo replay horizon.
-- Bounded chunk và output staging có manifest.
-- Approximate structures **chỉ** khi nghiệp vụ chấp nhận false positive/khác biệt; không dùng Bloom filter một mình để bỏ payment có thể hợp lệ.
+If 10 million events are all unique (`U≈N`), a Set still holds millions of elements. To deduplicate large sources, consider:
+- Partitioning by business key and processing piece by piece.
+- External sort/merge or a disk/TTL-backed state store.
+- Local pre-aggregation before shuffle.
+- A source ledger/ID store covering the replay horizon.
+- Bounded chunks and staged outputs with manifests.
+- Approximate structures **only** when business rules tolerate false positives/discrepancies; never use a Bloom filter alone to drop potentially valid payments.
 
-### Parallel có thể tăng bộ nhớ tạm
+### Parallelism Can Increase Peak Temporary Memory
 
-Stream parallel có thể tạo nhiều accumulator cục bộ rồi kết hợp. Tổng bộ nhớ đỉnh có thể lớn hơn lần tuần tự, dù collector trả kết quả cuối cùng như nhau. Đo memory/GC với input, key distribution và số thread thực; không khẳng định parallel luôn nhanh hơn.
+Parallel Streams create multiple local accumulators before merging them. Peak memory can exceed sequential runs, even though the collector yields the same final result. Measure memory/GC with realistic inputs, key distributions, and thread counts; do not assume parallel is always faster.
 
-## 22. Batch: khi nào cần giữ tất cả row, khi nào cần unique set?
+## 22. Batch: When to Keep Every Row vs. a Unique Set?
 
-Một batch có thể đọc các file CSV/Parquet rồi tổng hợp theo khách. Chọn collector nên dựa trên **mục tiêu từng stage**:
+A batch job might read CSV/Parquet files and aggregate by customer. Collector choice should match **each stage's goal**:
 
 ```mermaid
 flowchart LR
     S[(Immutable input snapshot)] --> V["Parse + validate"]
-    V --> R["Raw valid delivery list cho audit (nếu cần)"]
+    V --> R["Raw valid delivery list for audit (if needed)"]
     V --> I["Business ID check / conflict handling"]
     I --> F["Filter PAID"]
     F --> G["groupBy + SUM/COUNT"]
@@ -977,28 +979,28 @@ flowchart LR
     M --> P[(Published version)]
 ```
 
-- **Stage audit:** có thể cần giữ mọi delivery, gồm duplicate, để thấy retry/đọc trùng.
-- **Stage dedup:** cần business ID, policy xung đột/version; Set theo full record có thể không đủ.
-- **Stage grouping:** nếu chỉ cần tổng, không bắt buộc giữ danh sách toàn bộ payment.
-- **Stage publish:** cần version, source snapshot, rule/config và chunk manifest; `List`/`Set` trong RAM không phải output publication.
-- **Stage error:** dữ liệu không parse được phải vào error record/quarantine theo hợp đồng, không bị loại khỏi Stream một cách âm thầm.
+- **Audit stage:** may need to retain every delivery, including duplicates, to observe retries/re-reads.
+- **Dedup stage:** requires business IDs and conflict/version policies; a full-record Set may not suffice.
+- **Grouping stage:** if only totals are needed, retaining lists of every payment is unnecessary.
+- **Publish stage:** requires version, source snapshot, rule/config, and chunk manifest; an in-RAM `List`/`Set` is not output publication.
+- **Error stage:** unparseable data must go to error records/quarantine per contract, never silently dropped from the Stream.
 
-### Chunk retry
+### Chunk Retries
 
-Giả sử chunk C-07 được worker A và B xử lý do retry/speculation:
- 
+Suppose chunk `C-07` is processed by both worker A and worker B due to retry/speculation:
+
 ```text
 C-07/attempt-A: paid=500, amount=20000.00
 C-07/attempt-B: paid=500, amount=20000.00
 ```
 
-Nếu coordinator nối tất cả partial vào List rồi `SUM`, kết quả thành amount 40000.00. Nếu dùng Set trên `Stats`, hai partial tình cờ bằng nhau sẽ bị gộp, **nhưng hai chunk độc lập khác nhau có cùng Stats cũng có thể bị gộp sai**.
+If the coordinator puts all partials in a List and runs `SUM`, the total becomes `40000.00`. If it uses a Set of `Stats`, two identical partials merge—**but two different independent chunks that happen to have identical `Stats` would also be wrongly collapsed**.
 
-Cần logical identity `(jobId,sourceSnapshotId,chunkId)` và attempt identity riêng. Chọn đúng **một partial hợp lệ/chunk**, đối soát input coverage rồi mới merge. Không dùng equality của tổng tiền làm định danh chunk.
+You need logical identity `(jobId,sourceSnapshotId,chunkId)` and a separate attempt identity. Pick **exactly one valid partial per chunk**, reconcile input coverage, and then merge. Never use equality of monetary totals as chunk identity.
 
-### Đối soát coverage
+### Coverage Reconciliation
 
-Khi tập source đã validate và dedup, nếu mỗi PAID event đóng góp đúng một nhóm:
+When the source is validated and deduplicated, and each PAID event contributes to exactly one group:
 
 \[
 \mathrm{recordsRead}
@@ -1010,31 +1012,31 @@ Khi tập source đã validate và dedup, nếu mỗi PAID event đóng góp đ�
 =\mathrm{uniqueEvents}+\mathrm{duplicateDeliveries}
 \]
 
-**chỉ** khi mọi delivery hợp lệ được phân loại đúng một trong hai tập; ngoài ra phải tính trạng thái pending/in-flight nếu có.
+**only** when every valid delivery is classified into one of those two disjoint sets; otherwise pending/in-flight states must also be accounted for.
 
-Sau filter:
+After filtering:
 
 \[
 \sum_{\mathrm{customers}}\mathrm{groupCount}
 =\mathrm{uniquePaidEvents}.
 \]
 
-Dữ liệu có correction/CDC, join một-nhiều hay window xuất nhiều bản cần quy tắc đối soát khác, không áp máy móc các công thức trên.
+Data involving CDC corrections, one-to-many joins, or multi-emission windows requires different reconciliation rules rather than mechanically applying these formulas.
 
-## 23. Streaming: Java Stream terminal collection khác streaming engine
+## 23. Streaming: Java Stream Terminal Collection vs. Streaming Engines
 
-`Stream<T>` trong Java Collections là abstraction tính toán pipeline trên nguồn hữu hạn hoặc có giới hạn trong từng lượt; nó **không tự cung cấp**:
-- Watermark/event-time window.
-- Broker offset hay checkpoint bền vững.
-- State partition trên nhiều node.
-- Retry, failover, fencing hoặc replay.
-- Exactly-once effect tại sink.
-- Backpressure xuyên mạng.
-- Retention cho dedup state.
+`Stream<T>` in Java Collections is a computation pipeline abstraction over finite or per-batch-bounded sources; it **does not provide**:
+- Watermarks or event-time windows.
+- Broker offsets or durable checkpoints.
+- Multi-node partitioned state.
+- Retries, failover, fencing, or replay.
+- Exactly-once effects at sinks.
+- Network-wide backpressure.
+- Retention for dedup state.
 
-Một luồng vô hạn không thể `collect(toList())` hoặc `collect(toSet())` toàn bộ mà không giới hạn: memory có thể tăng tới cạn kiệt hoặc terminal operation không bao giờ hoàn tất.
+An unbounded stream cannot run `collect(toList())` or `collect(toSet())` across all data without bounds: memory will exhaust or the terminal operation will never finish.
 
-### Thu thập theo window hoặc micro-batch
+### Collecting Per Window or Micro-Batch
 
 ```text
 Kafka/source events
@@ -1048,165 +1050,165 @@ commit state/sink according to protocol
 ACK/checkpoint source safely
 ```
 
-Collector có thể dùng **bên trong một micro-batch hoặc window có giới hạn**, nhưng cần một công cụ/thiết kế khác để quản lý thời gian, lateness và checkpoint.
+A Collector can be used **inside a bounded micro-batch or window**, but another engine/design is needed to manage time, lateness, and checkpoints.
 
-### Dedupe TTL và late replay
+### Dedup TTL and Late Replay
 
-Nếu Set giữ ID trong RAM chỉ 24 giờ nhưng broker có thể replay event sau 30 ngày, cùng payment có thể được áp dụng lần hai. Không thể gọi đó là exactly-once effect vô thời hạn. Phải chốt replay horizon, retention marker, reportVersion/backfill và cách đối soát khi state bị dọn.
+If an in-RAM Set keeps IDs for only 24 hours while the broker can replay events after 30 days, the same payment can be applied a second time. You cannot call that indefinite exactly-once. Pin the replay horizon, retention markers, `reportVersion`/backfill, and reconciliation rules when state expires.
 
-### Đổi thứ tự giữa các window
+### Reordering Across Windows
 
-Một event có `eventTime=10:04` được xử lý lúc 10:08 vẫn thuộc tumbling window `[10:00,10:05)`. Nếu Set/dedup áp dụng theo `processingTime` thay vì business eventTime, event có thể bị gộp nhầm hoặc bị tính ở window khác. Tên collector không quyết định window; phải truyền đúng key, source locator và version.
+An event with `eventTime=10:04` processed at `10:08` still belongs to tumbling window `[10:00,10:05)`. If Set/dedup operates by `processingTime` rather than business `eventTime`, the event may be misgrouped or counted in the wrong window. A collector's name does not determine windowing; pass the proper key, source locator, and version.
 
-## 24. Xử lý phân tán: uniqueness là toàn phạm vi hay theo partition?
+## 24. Distributed Processing: Is Uniqueness Global or Per-Partition?
 
-Một `toSet` chạy trên **mỗi partition** chỉ bảo đảm unique theo equality trong **partition đó**. Hai bản sao `e-01` xuất hiện ở hai partition vẫn có thể có hai result độc lập. Nếu giảm từng partition thành một Set rồi đẩy kết quả vào sink như hai đóng góp riêng, vẫn có nguy cơ double-count.
+Running `toSet` on **each partition** guarantees uniqueness by equality only **within that partition**. Two copies of `e-01` landing on two partitions still yield two independent results. Reducing each partition to a Set and pushing results straight to a sink as separate contributions still risks double counting.
 
-### Các mức dedup
+### Levels of Deduplication
 
-| Mức | Đơn vị | Điều nó không bảo đảm |
+| Level | Unit | What It Does Not Guarantee |
 |---|---|---|
-| Trong một Stream terminal | Một lượt collect | Không bền qua restart |
-| Trong một chunk | Các record của chunk | Duplicate xuất hiện ở chunk khác |
-| Trong một worker | State worker | Duplicate ở worker khác hoặc sau rescale |
-| Trong một partition theo business key | Các event vào partition đó | Lỗi routing/version và replay ngoài retention |
-| Trong sink transactional ledger | Khóa nghiệp vụ tại sink | Không mặc định kiểm soát các hệ sink khác |
-| Toàn hệ với protocol phối hợp | Phạm vi đã khai báo | Không mở rộng vô hạn sang HTTP side effect không hỗ trợ |
+| Inside one Stream terminal | Single `collect` call | Durability across restarts |
+| Inside one chunk | Records in that chunk | Duplicates appearing in other chunks |
+| Inside one worker | Worker state | Duplicates on other workers or after rescale |
+| Inside a business-key partition | Events routed to that partition | Routing/version bugs and replays past retention |
+| In a transactional sink ledger | Business key at the sink | Control over external non-transactional sinks |
+| System-wide via coordinated protocol | Declared scope | Arbitrary extension to unsupported HTTP side effects |
 
-### Hot key sau grouping
+### Hot Keys After Grouping
 
-Một khách có 70% payment có thể làm một reducer/partition trở thành điểm nghẽn. Collector `toSet` không tự giải quyết key skew. Cân nhắc local partial aggregation, phân vùng khóa nóng có kế hoạch và merge hai cấp nếu phép toán cho phép; giữ quyền sở hữu state/version của CDC và điều kiện exactly-once effect.
+A customer generating 70% of payments can bottleneck a single reducer/partition. A `toSet` collector does not solve key skew. Consider local partial aggregation, planned hot-key partitioning, and two-stage merges where mathematically valid, while preserving CDC state/version ownership and exactly-once effect conditions.
 
-### Fencing và winner
+### Fencing and Winner Selection
 
-Nếu hai speculative attempt cùng ghi output, Set theo object ở từng task không quyết định attempt nào được công nhận. Cần `jobId/partitionId/attemptId`, ownership epoch/fencing, immutable partial staging và one-winner commit, sau đó atomic publication của report version.
+If two speculative attempts write output simultaneously, per-task Sets do not decide which attempt wins. You need `jobId/partitionId/attemptId`, owner epoch/fencing, immutable partial staging, and one-winner commit followed by atomic publication of the report version.
 
-## 25. Lỗi, chất lượng dữ liệu và điều kiện cho collector
+## 25. Errors, Data Quality, and Preconditions for Collectors
 
-Chọn `toList`/`toSet`/`toCollection` chỉ sau khi xác định trạng thái input:
- 
-| Input condition | Cách xử lý gợi ý |
+Choose `toList`/`toSet`/`toCollection` only after defining input states:
+
+| Input Condition | Recommended Handling |
 |---|---|
-| Record PAID hợp lệ | Đưa vào phép tổng hợp đúng theo business ID |
-| Record PENDING hợp lệ | Giữ trong audit hoặc filter khỏi doanh thu theo policy |
-| Duplicate delivery cùng event ID/payload | Tách metric attempt, chỉ áp một effect |
-| Cùng event ID nhưng payload khác | `EVENT_ID_CONFLICT`; không mặc định lấy một |
-| Amount sai định dạng | `INVALID_AMOUNT`, quarantine hoặc fail theo quality policy |
-| Currency chưa normalize | Không gộp SUM nhiều currency vào một tổng |
-| Amount sai scale/rounding | Áp quy tắc rõ, ghi rule version |
-| Lookup reference timeout | Retry theo budget, không coi lookup rỗng |
-| CustomerId bị null | Validate; `groupingBy` không nên dùng null key thiếu hợp đồng |
-| Một payment chuyển customer do correction | Retract/add đúng key với revision |
-| Sink commit outcome không chắc | Retry cùng idempotency key hoặc xác minh trạng thái |
+| Valid PAID record | Include in aggregation per business ID |
+| Valid PENDING record | Retain in audit or filter from revenue per policy |
+| Duplicate delivery with same event ID/payload | Track attempt metric, apply only one effect |
+| Same event ID with differing payload | `EVENT_ID_CONFLICT`; never pick one arbitrarily |
+| Malformed amount | `INVALID_AMOUNT`, quarantine or fail per quality policy |
+| Unnormalized currency | Never sum multiple currencies into one total |
+| Wrong amount scale/rounding | Apply explicit rules and record rule version |
+| Reference lookup timeout | Retry within budget, do not treat as missing |
+| Null `customerId` | Validate; `groupingBy` should not accept null keys without a contract |
+| Payment reassigned to another customer via correction | Retract/add on proper keys by revision |
+| Uncertain sink commit outcome | Retry with idempotency key or verify state |
 
-### Đừng để collector “nuốt” lỗi nghiệp vụ
+### Do Not Let a Collector "Swallow" Business Errors
 
-Nếu upstream đang:
- 
+If upstream code does:
+
 ```java
 .filter(p -> p != null)
 .distinct()
 .collect(Collectors.toSet())
 ```
 
-thì có thể vừa bỏ record null, vừa xóa duplicate theo equality mà **không ghi lại nguồn/cause/rule**. Hành vi đó chỉ đúng nếu hợp đồng cho phép loại cả hai loại. Trong báo cáo cần kiểm toán, hãy ghi error metrics/records cho dữ liệu bị reject và số duplicate được nhận diện, không xem “Set nhỏ đi” là đã xử lý sạch.
+it can drop null records and eliminate equality duplicates **without recording source, cause, or rule**. That is acceptable only if the contract allows silently discarding both. In auditable reports, emit error metrics/records for rejected rows and track detected duplicates instead of treating a "smaller Set" as clean data.
 
-### Kiểm soát overflow và SUM
+### Controlling Overflow and SUM
 
-`COUNT` nên cân nhắc `Math.addExact` nếu cộng dồn vào `long` trong ngữ cảnh cần phát hiện overflow. Với tiền tệ, dùng `BigDecimal` hoặc minor units có kiểm soát scale/currency, không dựa vào `double` khi yêu cầu đối soát từng cent. Collector Set không sửa được sai số rounding hoặc giá tiền đọc sai.
+`COUNT` should consider `Math.addExact` when accumulating into `long` if overflow detection is needed. For currency, use `BigDecimal` or integer minor units with explicit scale/currency checks rather than `double` when cent-exact reconciliation is required. A Set collector cannot fix rounding errors or misparsed prices.
 
-## 26. Ma trận kiểm thử các Collector đầu ra
+## 26. Test Matrix for Output Collectors
 
-| Ca | Input | Điều kiện PASS |
+| Case | Input | Pass Condition |
 |---|---|---|
-| Stream rỗng | 0 phần tử | List/Set/Collection có 0 phần tử |
-| Một phần tử | `[a]` | Cả ba giữ a |
-| Hai phần tử bằng nhau | `[a,a]` | List giữ 2; Set giữ 1 |
-| Hai object cùng eventId khác amount | Payload conflict | Không coi Set là business dedup tự động |
-| Source ordered với duplicates | `[b,a,b]` | List `[b,a,b]`, LinkedHashSet `[b,a]` |
-| HashSet source unordered | Nhiều phần tử | Không assert encounter order nghiệp vụ |
+| Empty stream | 0 elements | List/Set/Collection has 0 elements |
+| Single element | `[a]` | All three keep `a` |
+| Two equal elements | `[a,a]` | List keeps 2; Set keeps 1 |
+| Two objects same `eventId`, different amount | Payload conflict | Do not treat Set as automatic business dedup |
+| Ordered source with duplicates | `[b,a,b]` | List `[b,a,b]`, LinkedHashSet `[b,a]` |
+| Unordered HashSet source | Multiple elements | Do not assert business encounter order |
 | TreeSet sorted | `[b,a,c]` | `[a,b,c]` |
-| Comparator chỉ so customerId | Hai payment cùng khách | Phát hiện nguy cơ mất event hợp lệ |
-| TreeSet comparator inconsistent with equals | Payment cùng ID khác payload | Không âm thầm khẳng định đúng dedup |
-| `BigDecimal(1.0)` vs `BigDecimal(1.00)` | HashSet và TreeSet | Thấy sự khác nhau của equals/compareTo |
-| `Collectors.toList()` mutability | Thử `add` | Không xây hợp đồng dựa vào thao tác đó |
-| `Stream.toList()` mutability | Thử `add` | Ném `UnsupportedOperationException` |
-| `toUnmodifiableList` gặp null | `["a",null]` | Ném `NullPointerException` |
-| `ArrayList` supplier | Cần mutate | `add/remove` hợp lệ |
-| `ArrayDeque` gặp null | Nguồn có null | Ném lỗi, không dùng để “validate” ngầm |
-| `LinkedHashSet` giữ thứ tự | `[e3,e1,e3,e2]` | `[e3,e1,e2]` |
-| Map grouped List vs Set | Gặp duplicate theo khách | Delivery count khác unique ID count |
-| Parallel ordered List | Dùng `parallelStream` | Kết quả theo contract và oracle, không dùng shared supplier |
-| Shared supplier sai | Trả cùng ArrayList | Test phát hiện race/sai; không dùng production |
-| Input 10 deliveries ở mục 9 | 9 PAID, 1 PENDING | 6 unique PAID; 3 duplicate |
-| Naive SUM | Tổng cả 9 PAID | 337.50, khác oracle |
-| Unique SUM | 6 sự kiện PAID | 185.00, nhóm 120/45/20 |
-| File/chunk retry | Hai attempt cùng chunk | Chỉ một partial được công nhận |
-| Phát lại qua hai partition | Cùng eventId ở hai nơi | Global/business-key dedup không bị bỏ quên |
-| CDC revision | v1 amount 100, v2 amount 120 | Không drop revision 2 như duplicate |
-| Source nullable | Null payment | Error record rõ theo policy |
-| Quá nhiều unique IDs | Set tăng mạnh | Có ngưỡng bộ nhớ/TTL/state design |
-| Streaming window | Event đến muộn | Dedup key theo event-time/window/revision |
-| Sink commit trước ACK | Worker crash | Replay không cộng trùng effect |
-| Tạo output version | Một số chunk chưa xong | Không publish như báo cáo đủ |
+| Comparator comparing `customerId` only | Two payments for same customer | Risk of dropping valid events detected |
+| TreeSet comparator inconsistent with equals | Same-ID payments with differing payloads | Does not silently claim valid dedup |
+| `BigDecimal(1.0)` vs `BigDecimal(1.00)` | HashSet and TreeSet | Shows difference between `equals` and `compareTo` |
+| `Collectors.toList()` mutability | Attempt `add` | Contract does not depend on that operation |
+| `Stream.toList()` mutability | Attempt `add` | Throws `UnsupportedOperationException` |
+| `toUnmodifiableList` with null | `["a",null]` | Throws `NullPointerException` |
+| `ArrayList` supplier | Needs mutation | `add/remove` permitted |
+| `ArrayDeque` with null | Source contains null | Throws error; not used for implicit validation |
+| `LinkedHashSet` preserves order | `[e3,e1,e3,e2]` | `[e3,e1,e2]` |
+| Map grouped List vs Set | Duplicates per customer | Delivery count differs from unique ID count |
+| Parallel ordered List | Uses `parallelStream` | Matches contract and oracle without shared supplier |
+| Broken shared supplier | Returns same ArrayList | Test detects race/corruption; never used in prod |
+| Section 9 input of 10 deliveries | 9 PAID, 1 PENDING | 6 unique PAID; 3 duplicates |
+| Naive SUM | Sum of all 9 PAID | 337.50, differs from oracle |
+| Unique SUM | 6 PAID events | 185.00, groups 120/45/20 |
+| File/chunk retry | Two attempts for same chunk | Only one partial accepted |
+| Replay across two partitions | Same `eventId` in two places | Global/business-key dedup not bypassed |
+| CDC revision | v1 amount 100, v2 amount 120 | Revision 2 not dropped as duplicate |
+| Nullable source | Null payment | Explicit error record per policy |
+| Too many unique IDs | Set grows rapidly | Memory bound/TTL/state design enforced |
+| Streaming window | Late-arriving event | Dedup key includes event-time/window/revision |
+| Sink commit before ACK | Worker crash | Replay does not double-add effects |
+| Versioned output build | Some chunks incomplete | Not published as a complete report |
 
-### Cách tổ chức kiểm thử
+### Organizing Tests
 
-**Unit test:** kiểm size, membership, encounter order, mutability theo contract, exception, comparator và `null`.
+**Unit tests:** verify size, membership, encounter order, contract mutability, exceptions, comparators, and `null`.
 
-**Property-based test:** sinh nhiều List event có duplicate ngẫu nhiên, so `toSet` và `toCollection(LinkedHashSet::new)` về tập phần tử; kiểm LinkedHashSet giữ first encounter order từ nguồn có order. Khi sinh eventId conflict, bắt lỗi bằng Map merge/check thay vì coi Set là đủ.
+**Property-based tests:** generate randomized event Lists with duplicates, compare `toSet` and `toCollection(LinkedHashSet::new)` by element set; verify `LinkedHashSet` preserves first-encounter order on ordered sources. When generating `eventId` conflicts, assert failures via Map merge/check rather than treating Set as sufficient.
 
-**Integration test:** kiểm source replay, retries, chunk owner/fencing, sink commit, checkpoint và output manifest; so aggregate theo business ID/per-key với oracle độc lập.
+**Integration tests:** test source replays, retries, chunk ownership/fencing, sink commits, checkpoints, and output manifests; reconcile per-business-ID/per-key aggregates against an independent oracle.
 
-## 27. Quy trình chọn collector cho pipeline
+## 27. Workflow for Choosing a Pipeline Collector
 
-1. **Xác định đơn vị phần tử Stream:** delivery, business event, payment state, line item hay chunk partial.
-2. **Chốt duplicate semantics:** cho phép trùng, unique theo `equals/hashCode` hay theo business ID và revision?
-3. **Quyết định thứ tự:** có cần encounter order, sorted order hay không cần order?
-4. **Quyết định mutability:** downstream có cần `add/remove/sort` trên collection hay chỉ đọc?
-5. **Chọn collection rõ ràng:** `toList` để giữ phần tử, `toSet` cho Set unordered, `toCollection` để bảo đảm loại đích.
-6. **Xử lý null/validation:** xác định null hợp lệ hay lỗi, rule version, error routing trước khi collect.
-7. **Chốt numeric/key normalization:** BigDecimal scale, currency, ID canonicalization và comparator.
-8. **Phân biệt State/Report:** source snapshot/record coverage và business effect là tầng khác với Java Collection RAM.
-9. **Đánh giá memory:** N deliveries, U unique keys, K groups, overhead/GC và song song.
-10. **Không lạm dụng terminal collection:** nếu chỉ cần aggregate per key, có thể dùng `groupingBy`/`toMap` hoặc partial aggregation trực tiếp.
-11. **Bảo vệ replay:** source ACK/checkpoint sau effect an toàn, sink idempotent theo business ID/epoch.
-12. **Đối soát:** count read/valid/duplicate/paid, group COUNT và per-key SUM; kiểm output version trước publish.
+1. **Identify the Stream element unit:** delivery, business event, payment state, line item, or chunk partial.
+2. **Define duplicate semantics:** keep duplicates, unique by `equals/hashCode`, or unique by business ID and revision?
+3. **Decide ordering:** encounter order, sorted order, or order-independent?
+4. **Decide mutability:** will downstream `add/remove/sort` on the collection, or only read?
+5. **Select the concrete collector:** `toList` to keep elements, `toSet` for an unordered Set, `toCollection` to guarantee target type.
+6. **Handle nulls/validation:** decide whether null is valid or an error, pin rule version, and route errors before collecting.
+7. **Pin numeric/key normalization:** `BigDecimal` scale, currency, ID canonicalization, and comparators.
+8. **Separate State/Report:** source snapshot/record coverage and business effects belong to layers outside in-RAM Java Collections.
+9. **Evaluate memory:** N deliveries, U unique keys, K groups, GC overhead, and parallelism.
+10. **Avoid overusing terminal collections:** if you only need per-key aggregates, use `groupingBy`/`toMap` or direct partial aggregation.
+11. **Protect against replay:** ACK/checkpoint source only after safe effects; keep sinks idempotent by business ID/epoch.
+12. **Reconcile:** read/valid/duplicate/paid counts, per-group COUNT, and per-key SUM; verify output version before publishing.
 
-### Cây lựa chọn bằng lời
+### Verbal Decision Tree
 
-Nếu cần **tất cả phần tử và có thể có trùng**, chọn List. Nếu cần **loại trùng đúng theo Java equality** và không yêu cầu thứ tự, chọn `toSet`. Nếu cần **loại collection cụ thể**, chọn `toCollection` với Supplier mới: `ArrayList` khi mutable, `LinkedHashSet` khi unique + encounter order, `TreeSet` khi sorted theo comparator. Nếu yêu cầu là **business-key dedup, CDC revision, conflict detection hoặc exactly-once effect**, chọn **Map/ledger/transaction protocol**, không chỉ thay đổi một Collector.
+If you need **all elements including possible duplicates**, pick a List. If you need **deduplication purely by Java equality** and no ordering, pick `toSet`. If you need a **specific collection type**, pick `toCollection` with a fresh Supplier: `ArrayList` when mutable, `LinkedHashSet` when unique + encounter order, `TreeSet` when sorted by comparator. If the requirement is **business-key dedup, CDC revisions, conflict detection, or exactly-once effects**, pick a **Map/ledger/transaction protocol** rather than merely swapping one Collector for another.
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-**Bài 1 — Ba collector.** Cho Stream `["b","a","b","c"]`. Thu thập bằng `toList`, `toSet`, `toCollection(LinkedHashSet::new)` và `toCollection(TreeSet::new)`. Viết thứ tự/size nào được bảo đảm và thứ tự nào không.
+**Exercise 1 — Three collectors.** Given Stream `["b","a","b","c"]`, collect with `toList`, `toSet`, `toCollection(LinkedHashSet::new)`, and `toCollection(TreeSet::new)`. State which orders/sizes are guaranteed and which are not.
 
-**Bài 2 — Tính mutable.** Tạo List bằng `collect(Collectors.toList())`, `stream.toList()` và `toCollection(ArrayList::new)`. Thử thêm/xóa, phân biệt một hành vi hiện tại của JDK với cam kết API; giải thích vì sao không dùng `toList()` khi sau đó phải `removeIf`.
+**Exercise 2 — Mutability.** Create Lists via `collect(Collectors.toList())`, `stream.toList()`, and `toCollection(ArrayList::new)`. Try adding/removing elements, distinguish current JDK behavior from API guarantees, and explain why `toList()` must not be used if `removeIf` will be called afterward.
 
-**Bài 3 — Java 17.** Chạy `CollectorChoiceExample`. Thêm một lần phát lại `e-02` (20.00), dự đoán số deliveries, số unique, naive SUM và kết quả đúng. Cập nhật các assertion/expected output.
+**Exercise 3 — Java 17.** Run `CollectorChoiceExample`. Add another replay of `e-02` (20.00), predict delivery count, unique count, naive SUM, and correct result. Update assertions and expected output.
 
-**Bài 4 — Phát hiện conflict.** Tạo event mới có `eventId=e-01` nhưng amount 900.00. So kết quả `toSet`, `TreeSet` comparator theo eventId và `Collectors.toMap` có merge kiểm tra payload. Giải thích vì sao chỉ phương án có conflict check phù hợp yêu cầu kiểm toán.
+**Exercise 4 — Conflict detection.** Create a new event with `eventId=e-01` and amount 900.00. Compare `toSet`, a `TreeSet` with an `eventId` comparator, and `Collectors.toMap` with a payload-checking merge function. Explain why only the conflict-checking approach satisfies audit requirements.
 
-**Bài 5 — BigDecimal.** Thu thập `1.0` và `1.00` vào HashSet, TreeSet, rồi giải thích `equals` khác `compareTo`. Nêu vì sao hai payment cùng amount không thể bị gộp thành một payment.
+**Exercise 5 — BigDecimal.** Collect `1.0` and `1.00` into `HashSet` and `TreeSet`, then explain how `equals` differs from `compareTo`. Explain why two payments with the same amount cannot be collapsed into one payment.
 
-**Bài 6 — LinkedHashSet và source order.** Cho một nguồn List theo order `e-03,e-01,e-03,e-02` và một nguồn HashSet chứa cùng ID. Tại sao `LinkedHashSet` đầu ra của nguồn List đáng tin về first encounter hơn đầu ra của nguồn HashSet?
+**Exercise 6 — LinkedHashSet and source order.** Compare a List source ordered `e-03,e-01,e-03,e-02` against a HashSet source holding the same IDs. Why is the `LinkedHashSet` output from the List source trustworthy for first-encounter order while the HashSet output is not?
 
-**Bài 7 — groupingBy downstream.** Dùng dữ liệu 10 deliveries, tạo `Map<customerId,List<eventId>>` và `Map<customerId,Set<eventId>>`. Đối chiếu delivery count với số unique event cho mỗi khách; thêm `LinkedHashMap + LinkedHashSet` để giữ thứ tự.
+**Exercise 7 — groupingBy downstream.** Using the 10-delivery dataset, create `Map<customerId,List<eventId>>` and `Map<customerId,Set<eventId>>`. Reconcile delivery counts against unique event counts per customer; add `LinkedHashMap + LinkedHashSet` to preserve order.
 
-**Bài 8 — TreeSet comparator.** Tạo Set Payment được sort theo customerId. Cho hai payment của cùng khách, quan sát việc comparator có thể khiến một payment biến mất. Thiết kế comparator hoặc tách bước sort/dedup để không loại business event hợp lệ.
+**Exercise 8 — TreeSet comparator.** Create a `Set<Payment>` sorted by `customerId`. Supply two payments for the same customer and observe one disappearing. Design a comparator or separate sort/dedup steps so valid business events are never dropped.
 
-**Bài 9 — ArrayDeque.** Thu thập ID đã validate vào `ArrayDeque`, dùng `removeFirst` để xử lý FIFO. Tại sao deque không được xem như broker bền vững hoặc bounded queue? Làm gì khi cần xử lý đa luồng?
+**Exercise 9 — ArrayDeque.** Collect validated IDs into an `ArrayDeque` and process FIFO using `removeFirst`. Why is a deque neither a durable broker nor a bounded queue? What should be done for multi-threaded processing?
 
-**Bài 10 — Tối ưu bộ nhớ.** Một nguồn có 10 triệu record nhưng chỉ 10.000 khách. So lưu `List<Payment>` rồi groupingBy với aggregate trực tiếp vào `Map<customerId,Stats>` sau dedup. Nêu chỗ cần giữ ledger để không cộng trùng khi retry.
+**Exercise 10 — Memory optimization.** A source has 10 million records across only 10,000 customers. Compare storing `List<Payment>` then `groupingBy` against aggregating directly into `Map<customerId,Stats>` after dedup. Identify where a ledger is still required to prevent double counting on retry.
 
-**Bài 11 — Batch retry.** Hai chunk khác nhau có cùng `Stats(sum=100,count=5)`, còn một chunk được chạy hai attempt. Tại sao dùng `Set<Stats>` để merge là sai? Thiết kế `(jobId,chunkId,attemptId)` và winner/manifest.
+**Exercise 11 — Batch retry.** Two distinct chunks share `Stats(sum=100,count=5)`, while one chunk executes two attempts. Why is using `Set<Stats>` to merge wrong? Design `(jobId,chunkId,attemptId)` and winner/manifest selection.
 
-**Bài 12 — CDC.** Payment `p-01` rev1 amount 100, rev2 amount 120. Nếu Set theo paymentId chỉ giữ một bản, hậu quả là gì? Thiết kế update theo `(paymentId,revision)` và phép retract/add để kết quả hiện hành là 120.
+**Exercise 12 — CDC.** Payment `p-01` has rev1 amount 100 and rev2 amount 120. What happens if a `Set` on `paymentId` keeps only one entry? Design updates by `(paymentId,revision)` and retract/add logic so the current result is 120.
 
-**Bài 13 — Streaming window.** Một event được replay sau khi marker dedup TTL hết hạn, lại thuộc cửa sổ đã publish. Phân tích vì sao `collect(toSet())` trong window mới không ngăn được double effect; đề xuất sink ledger/report version/replay horizon.
+**Exercise 13 — Streaming window.** An event is replayed after its dedup marker TTL expires, targeting an already-published window. Analyze why `collect(toSet())` in the new window fails to prevent a double effect; propose a sink ledger, report version, and replay horizon.
 
-**Bài 14 — Tổng hợp kiến trúc.** Thiết kế pipeline `read → validate → dedup → filter → groupBy → publish`. Chọn collection và collector cho audit, dedup, per-key aggregation, staging và output; chỉ rõ nơi Java Stream kết thúc vai trò và nơi cần transaction/checkpoint/outbox/manifest để bảo đảm kết quả.
+**Exercise 14 — End-to-end architecture.** Design the pipeline `read → validate → dedup → filter → groupBy → publish`. Select collections and collectors for audit, dedup, per-key aggregation, staging, and output; specify clearly where Java Stream's role ends and where transactions/checkpoints/outbox/manifests take over to guarantee results.
 
-### Ghi nhớ
+### Key Takeaways
 
-**`Collectors.toList()` giữ phần tử, `Collectors.toSet()` loại trùng theo equality nhưng không hứa thứ tự, còn `Collectors.toCollection(supplier)` cho phép chọn loại Collection cụ thể như ArrayList, LinkedHashSet hoặc TreeSet.** Trong Java 17, `Stream.toList()` là List không sửa được, khác với việc `Collectors.toList()` không cam kết mutability. Chọn đúng Collector phải bắt đầu từ **đơn vị dữ liệu, điều kiện trùng, thứ tự và nhu cầu downstream**, không chỉ từ tốc độ. Với `DATA_PROCESSING`, Set không thay được business-key ledger, retry-safe commit hoặc logic correction. Hãy kiểm tra source coverage, lỗi, duplicate, `SUM/COUNT` theo khóa và phiên bản đầu ra, để việc thu thập kết quả trong RAM không che sai lệch nghiệp vụ.
+**`Collectors.toList()` preserves elements, `Collectors.toSet()` removes duplicates by equality without promising order, and `Collectors.toCollection(supplier)` lets you choose a concrete Collection such as `ArrayList`, `LinkedHashSet`, or `TreeSet`.** In Java 17, `Stream.toList()` returns an unmodifiable List, unlike `Collectors.toList()` which makes no mutability promise. Choosing the right Collector must start with **data grain, duplicate semantics, ordering, and downstream needs**, not speed alone. In `DATA_PROCESSING`, a Set cannot replace a business-key ledger, retry-safe commits, or correction logic. Always check source coverage, errors, duplicates, per-key `SUM/COUNT`, and output versions so in-RAM collection never masks business discrepancies.

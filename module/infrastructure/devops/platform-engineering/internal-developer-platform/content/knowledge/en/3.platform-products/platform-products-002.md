@@ -1,218 +1,218 @@
-# Xác định giá trị cung cấp và phạm vi khả năng được cam kết
+# Defining the Value Proposition and Committed Scope of Capabilities
 
-> **Chương:** Sản phẩm nền tảng  
-> **Phạm vi:** Internal Developer Platform (IDP) trong Platform Engineering.  
-> **Trọng tâm:** Định nghĩa giá trị mà nhóm phát triển nhận được, chọn phạm vi dịch vụ của IDP và biến mỗi khả năng thành cam kết rõ ràng, có thể kiểm chứng.
+> **Chapter:** Platform Products  
+> **Scope:** Internal Developer Platform (IDP) in Platform Engineering.  
+> **Focus:** Defining the value development teams receive, selecting IDP service scope, and turning each capability into a clear, verifiable commitment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị cung cấp (value proposition)**, **khả năng nền tảng (platform capability)** và **cam kết cung cấp dịch vụ (service commitment)**.
-2. Chọn nhóm người dùng, công việc ưu tiên và kết quả mong đợi thay vì bắt đầu từ danh sách công nghệ.
-3. Xác định ranh giới **được hỗ trợ theo chuẩn**, **được hỗ trợ có điều kiện** và **chưa hỗ trợ** cho golden path, catalog, template, self-service API và quy trình triển khai.
-4. Viết một bản mô tả khả năng IDP có đầu vào, đầu ra, giới hạn, trách nhiệm, kỳ vọng thời gian, chính sách và cơ chế hỗ trợ.
-5. Thiết lập chỉ số và cách nghiệm thu để kiểm tra liệu lời hứa sản phẩm có được thực hiện trong thực tế.
-6. Quản lý ngoại lệ, thay đổi phiên bản, suy giảm chất lượng và vòng đời của những cam kết đã công bố.
+1. Distinguish **value proposition**, **platform capability**, and **service commitment**.
+2. Select target user groups, priority jobs, and expected outcomes instead of starting from a list of technologies.
+3. Define boundaries for **standard supported**, **conditionally supported**, and **unsupported** across golden paths, catalogs, templates, self-service APIs, and deployment workflows.
+4. Write an IDP capability specification covering inputs, outputs, limits, accountabilities, timing expectations, policies, and support mechanisms.
+5. Establish metrics and acceptance criteria to verify whether the product promise is fulfilled in practice.
+6. Manage exceptions, version changes, quality degradation, and the lifecycle of published commitments.
 
-## 1. Vì sao IDP cần tuyên bố giá trị và phạm vi rõ ràng?
+## 1. Why Does an IDP Need a Clear Value Proposition and Scope Statement?
 
-Một Internal Developer Platform (IDP) có thể cung cấp service catalog, software template, API tự cấp tài nguyên, pipeline triển khai, chính sách bảo vệ và công cụ quan sát. Tuy nhiên, những thành phần này chỉ có ý nghĩa nếu giúp lập trình viên hoàn thành công việc nhanh hơn, ít sai sót hơn và chủ động hơn.
+An Internal Developer Platform (IDP) may offer a service catalog, software templates, self-service resource APIs, deployment pipelines, guardrails, and observability tools. However, these components only matter if they help developers complete their work faster, with fewer errors and greater autonomy.
 
-Hãy xét hai cách giới thiệu IDP:
+Compare two ways of introducing an IDP:
 
-- “Chúng tôi cung cấp portal, Kubernetes, GitOps, Terraform, service catalog và hơn 20 template.”
-- “Với dịch vụ HTTP container hóa thuộc phạm vi hỗ trợ, nhóm phát triển có thể tự tạo repository, cấp môi trường phát triển và triển khai bản đầu tiên theo một quy trình thống nhất; thông tin owner, kiểm soát quyền và hướng dẫn vận hành được thiết lập ngay từ đầu.”
+- "We provide a portal, Kubernetes, GitOps, Terraform, a service catalog, and over 20 templates."
+- "For containerized HTTP services within supported scope, development teams can self-create a repository, provision a dev environment, and deploy their first build through a unified workflow; owner metadata, access controls, and operational guides are configured from the start."
 
-Thông điệp thứ hai hữu ích hơn vì chỉ ra **người dùng**, **công việc**, **kết quả** và **điều kiện áp dụng**. Người dùng có thể đối chiếu lời hứa đó với trải nghiệm thực tế; nhóm nền tảng có thể lập kế hoạch, đo lường và hỗ trợ đúng phạm vi.
+The second message is far more useful because it names the **users**, **job**, **outcome**, and **applicability conditions**. Users can compare that promise against real experience; the platform team can plan, measure, and support within the right boundaries.
 
-Một IDP vận hành như sản phẩm nội bộ cần trả lời nhất quán ba câu hỏi:
+An IDP operated as an internal product must consistently answer three questions:
 
-| Câu hỏi | Nội dung cần xác định | Ví dụ với dịch vụ HTTP |
+| Question | What must be defined | Example for HTTP services |
 | --- | --- | --- |
-| **Chúng tôi tạo giá trị gì?** | Thay đổi mong muốn trong trải nghiệm và kết quả công việc | Giảm chờ đợi khi tạo và triển khai dịch vụ |
-| **Chúng tôi cung cấp khả năng gì?** | Hành động cụ thể nền tảng hỗ trợ người dùng thực hiện | Template, API cấp namespace, pipeline, catalog |
-| **Chúng tôi cam kết đến đâu?** | Đối tượng, điều kiện, giới hạn, trách nhiệm và mức phục vụ | Chỉ hỗ trợ một số runtime, môi trường, quota và chính sách đã công bố |
+| **What value do we create?** | Desired change in user experience and work outcomes | Reduce waiting when creating and deploying services |
+| **What capabilities do we provide?** | Concrete actions the platform enables users to perform | Templates, namespace provisioning API, pipeline, catalog |
+| **What do we commit to?** | Audience, conditions, limits, responsibilities, and service levels | Only specific runtimes, environments, quotas, and published policies are supported |
 
-Không phân định rõ ba lớp sẽ tạo **khoảng cách kỳ vọng**: người dùng tưởng rằng “self-service database” nghĩa là được cấp mọi loại cơ sở dữ liệu trên mọi môi trường, trong khi nhóm nền tảng chỉ triển khai được PostgreSQL cho môi trường phát triển. Khoảng cách ấy làm tăng yêu cầu hỗ trợ, tạo giải pháp đi đường vòng và làm giảm niềm tin vào IDP.
+Failing to separate these three layers creates an **expectation gap**: users assume "self-service database" means any database engine in any environment, while the platform team only supports PostgreSQL in dev environments. That gap drives up support requests, encourages workarounds, and erodes trust in the IDP.
 
-### 1.1. Phân biệt sản phẩm, khả năng, tính năng và công cụ
+### 1.1. Distinguishing Product, Capability, Feature, Tool, and Commitment
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Examples |
 | --- | --- | --- |
-| **IDP như sản phẩm** | Trải nghiệm tổng thể nhằm giúp nhóm phát triển đạt kết quả | “Từ ý tưởng đến dịch vụ có thể triển khai và vận hành” |
-| **Khả năng (capability)** | Việc người dùng có thể làm nhờ nền tảng | “Tạo dịch vụ HTTP theo chuẩn” |
-| **Tính năng (feature)** | Cơ chế cụ thể cung cấp khả năng | Form khởi tạo, template, endpoint cấp tài nguyên |
-| **Công cụ (tool)** | Thành phần thực thi phía sau | Git, CI/CD engine, IaC, orchestrator, registry |
-| **Cam kết (commitment)** | Điều người dùng được quyền kỳ vọng khi đáp ứng điều kiện sử dụng | “Yêu cầu hợp lệ có trạng thái rõ ràng; lỗi trả về hướng xử lý; có owner hỗ trợ” |
+| **IDP as a product** | End-to-end experience enabling development teams to achieve outcomes | "From idea to deployable and operable service" |
+| **Capability** | What users can accomplish thanks to the platform | "Create standard HTTP service" |
+| **Feature** | Specific mechanism delivering the capability | Bootstrap form, template, resource provisioning endpoint |
+| **Tool** | Underlying execution component | Git, CI/CD engine, IaC, orchestrator, registry |
+| **Commitment** | What users are entitled to expect when meeting usage conditions | "Valid requests have clear status; errors return remediation guidance; supported by an owner" |
 
-Có công cụ không đồng nghĩa có khả năng sử dụng hoàn chỉnh. Có khả năng chạy được một lần không đồng nghĩa đã có cam kết dịch vụ đủ tin cậy để các nhóm ứng dụng phụ thuộc lâu dài.
+Having tools does not equal having a complete usable capability. Having a capability work once does not equal having a service commitment reliable enough for application teams to depend on long-term.
 
-## 2. Bắt đầu từ người dùng và kết quả họ cần
+## 2. Starting from Users and the Outcomes They Need
 
-Giá trị của IDP phụ thuộc vào **ngữ cảnh người dùng**. Kỹ sư mới vào tổ chức cần khởi tạo dịch vụ với hướng dẫn rõ ràng; nhóm ứng dụng đã trưởng thành có thể muốn API để tự động hóa; SRE cần khả năng truy vết ownership và vận hành; nhóm bảo mật muốn chính sách được thực thi nhất quán.
+An IDP's value depends on **user context**. Newly onboarded engineers need guided service creation; mature application teams may want APIs for automation; SREs need ownership traceability and operational readiness; security teams want policies enforced consistently.
 
-Để tìm đúng nhu cầu, hãy đặt những câu hỏi sau:
+To identify the right needs, ask:
 
-1. **Ai là người sử dụng trực tiếp?** Nhóm, vai trò, kinh nghiệm, công cụ và loại workload.
-2. **Công việc nào họ cần hoàn thành?** Tạo dịch vụ, xin tài nguyên, triển khai, tìm owner, xử lý sự cố hay ngừng dịch vụ.
-3. **Việc gì đang gây cản trở?** Chờ người khác, chuyển qua nhiều công cụ, lặp lại cấu hình, thiếu thông tin hoặc sợ vi phạm chính sách.
-4. **Kết quả nào chứng minh đã cải thiện?** Hoàn tất nhiệm vụ, giảm thời gian chờ, ít sai cấu hình, tự xử lý lỗi.
-5. **Có điều kiện không thể bỏ qua nào?** Quyền hạn, phân loại dữ liệu, yêu cầu vận hành, quota, ngân sách, quy trình phê duyệt.
+1. **Who are the direct users?** Teams, roles, experience, tools, and workload types.
+2. **What jobs do they need to complete?** Create services, request resources, deploy, find owners, handle incidents, or retire services.
+3. **What is slowing them down?** Waiting on other teams, switching between tools, repeating configuration, missing information, or fear of violating policy.
+4. **What outcomes prove improvement?** Task completion, shorter wait times, fewer misconfigurations, self-resolved errors.
+5. **What non-negotiable constraints exist?** Permissions, data classification, operational requirements, quotas, budgets, approval workflows.
 
-### 2.1. Viết nhu cầu bằng Jobs to Be Done
+### 2.1. Writing Needs Using Jobs to Be Done
 
-Cấu trúc đơn giản:
+Simple structure:
 
-> **Khi** [tình huống], **tôi muốn** [thực hiện công việc], **để** [đạt kết quả].
+> **When** [situation], **I want to** [perform job], **so that** [achieve outcome].
 
-Ví dụ:
+Example:
 
-> Khi nhóm cần phát triển một microservice mới, tôi muốn chọn một template đã được phê duyệt, cấp môi trường và triển khai bản thử đầu tiên mà không phải phối hợp thủ công với nhiều nhóm, để có thể bắt đầu thực hiện chức năng nghiệp vụ với cấu hình vận hành nhất quán.
+> When my team needs to build a new microservice, I want to pick an approved template, provision an environment, and deploy the first test build without manually coordinating with multiple teams, so that I can start implementing business logic with consistent operational configuration.
 
-Từ công việc này có thể tách hai loại yêu cầu:
+Two types of requirements emerge from this job:
 
-- **Giá trị đối với người dùng:** nhanh bắt đầu, tự chủ, ít bước thủ công, dễ sửa lỗi.
-- **Điều kiện tổ chức:** mỗi dịch vụ phải có owner, nguồn mã, cấu hình quyền phù hợp, audit trail, cách xem log và chính sách chi phí.
+- **User value:** fast start, autonomy, fewer manual steps, easy troubleshooting.
+- **Organizational requirements:** every service must have an owner, source repo, proper access configuration, audit trail, log access, and cost policy.
 
-Không nên mặc định những yếu tố tổ chức là thứ người dùng chủ động tìm kiếm. IDP cần làm chúng xuất hiện trong hành trình một cách rõ ràng và hợp lý, để đạt cả trải nghiệm lẫn yêu cầu quản trị.
+Do not assume users actively seek out organizational governance requirements. The IDP must weave them into the journey clearly and reasonably to satisfy both user experience and governance needs.
 
-### 2.2. Chuyển nhu cầu thành tuyên bố giá trị
+### 2.2. Turning Needs into a Value Proposition Statement
 
-Có thể dùng mẫu:
+Template:
 
-> **Dành cho** [nhóm đủ điều kiện], **khi** [công việc], **IDP cung cấp** [khả năng và trải nghiệm], **giúp** [kết quả], **trong phạm vi** [điều kiện / giới hạn]; **thành công được đo bằng** [chỉ số].
+> **For** [eligible group], **when** [job], **the IDP provides** [capability and experience], **helping** [outcome], **within** [conditions / limits]; **success is measured by** [metrics].
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
-> Dành cho các nhóm tạo dịch vụ HTTP container hóa trên môi trường phát triển tiêu chuẩn, IDP cung cấp luồng tạo dịch vụ và triển khai tự phục vụ qua template và API; giúp giảm thời gian từ yêu cầu đến bản triển khai đầu tiên và giảm số ticket provisioning. Phạm vi ban đầu chỉ gồm runtime đã công bố, namespace dùng chung và mức tài nguyên dưới quota của nhóm.
+> For teams creating containerized HTTP services in standard dev environments, the IDP provides a self-service creation and deployment flow via templates and APIs; reducing time from request to first deployment and lowering provisioning ticket volume. Initial scope covers published runtimes, shared namespaces, and resource usage within team quotas.
 
-Tuyên bố này có thể được kiểm thử ngay: nhóm đủ điều kiện có thực sự hoàn tất luồng không, cần hỗ trợ ở bước nào và những bước nào nằm ngoài lời hứa?
+This statement is immediately testable: do eligible teams actually complete the flow, where do they need help, and which steps fall outside the promise?
 
-## 3. Kết nối lời hứa giá trị với khả năng cụ thể
+## 3. Connecting the Value Promise to Concrete Capabilities
 
-Đừng lập roadmap dựa hoàn toàn vào số lượng tích hợp. Hãy liên kết từ kết quả của người dùng đến năng lực cần cung cấp và bằng chứng đo được.
+Do not build a roadmap solely around integration counts. Link user outcomes to required capabilities and measurable evidence.
 
 ~~~mermaid
 flowchart TD
-    A["Nỗi đau: tạo dịch vụ phải chờ nhiều nhóm"] --> B["Giá trị: tự hoàn tất và có cấu hình chuẩn"]
-    B --> C["Khả năng: khởi tạo dịch vụ theo golden path"]
-    C --> D["Template + cấp tài nguyên + CI/CD + catalog"]
-    D --> E["Hành trình triển khai thử thành công"]
-    E --> F["Đo thời gian, tỷ lệ hoàn tất, hỗ trợ và lỗi"]
-    F --> G["Điều chỉnh phạm vi / cam kết"]
+    A["Pain: creating services requires waiting on many teams"] --> B["Value: self-completion with standard configuration"]
+    B --> C["Capability: bootstrap service via golden path"]
+    C --> D["Template + resource provisioning + CI/CD + catalog"]
+    D --> E["Successful test deployment journey"]
+    E --> F["Measure duration, completion rate, support, and errors"]
+    F --> G["Adjust scope / commitments"]
     G --> C
 ~~~
 
-Một nhóm nền tảng có thể sắp xếp danh mục giá trị như sau:
+A platform team can organize its value portfolio like this:
 
-| Giá trị với người dùng | Khả năng IDP | Giao diện sử dụng | Bằng chứng giá trị |
+| User value | IDP capability | Usage interface | Evidence of value |
 | --- | --- | --- | --- |
-| Biết hệ thống nào tồn tại và ai chịu trách nhiệm | Service discovery | Service catalog / API | Tìm được owner và runbook đúng |
-| Bắt đầu dịch vụ mới nhất quán | Service scaffolding | Software template / CLI | Tạo và chạy thành công dịch vụ mẫu |
-| Không chờ ticket cho tài nguyên phổ biến | Resource self-service | Portal / API / workflow | Provisioning hợp lệ hoàn tất không cần can thiệp |
-| Triển khai an toàn và có thể lặp lại | Deployment golden path | CI/CD, GitOps, hướng dẫn | Bản triển khai thành công, biết rollback |
-| Thực hiện chính sách mà ít thao tác hơn | Built-in guardrails | Policy check, IAM, quota | Các vi phạm bị phát hiện và hướng sửa rõ ràng |
-| Có thể vận hành sau khi triển khai | Observability & operations | Dashboard, alert, catalog, runbook | Xác định được tình trạng, owner và quy trình khắc phục |
+| Know what systems exist and who owns them | Service discovery | Service catalog / API | Accurate owner and runbook found |
+| Start new services consistently | Service scaffolding | Software template / CLI | Sample service created and running |
+| Avoid waiting on tickets for common resources | Resource self-service | Portal / API / workflow | Valid provisioning completes without intervention |
+| Deploy safely and repeatably | Deployment golden path | CI/CD, GitOps, guides | Successful deploy, known rollback |
+| Comply with policies with less effort | Built-in guardrails | Policy checks, IAM, quotas | Violations detected with clear remediation |
+| Operate after deployment | Observability & operations | Dashboards, alerts, catalog, runbooks | Health, owner, and recovery process identified |
 
-Một khả năng có thể xuất hiện qua portal, CLI và API. Phạm vi, chính sách và ngữ nghĩa kết quả phải nhất quán trên các bề mặt này; nếu CLI cấp được tài nguyên bị portal cấm, ranh giới sản phẩm bị phá vỡ.
+A capability may be exposed via portal, CLI, and API. Scope, policies, and outcome semantics must remain consistent across these surfaces; if the CLI provisions a resource forbidden by the portal, product boundaries break down.
 
-## 4. Định nghĩa phạm vi: IDP hỗ trợ điều gì?
+## 4. Defining Scope: What Does the IDP Support?
 
-**Phạm vi** là tập hợp các điều kiện mà trong đó nền tảng chấp nhận chịu trách nhiệm cung cấp khả năng đã công bố. Phạm vi được xác định theo nhiều chiều, không chỉ theo tên tính năng:
+**Scope** is the set of conditions under which the platform accepts responsibility for delivering a published capability. Scope spans multiple dimensions, not just feature names:
 
-- **Người sử dụng:** nhóm, tổ chức, vai trò, quyền và mức onboarding.
-- **Workload:** dịch vụ HTTP, worker, batch job, data pipeline; runtime và quy mô.
-- **Môi trường:** phát triển, kiểm thử, staging, production; region và cloud account.
-- **Loại tài nguyên:** cơ sở dữ liệu, message queue, namespace, secret, storage; phiên bản và cấu hình được phép.
-- **Phân loại dữ liệu:** dữ liệu thử, dữ liệu nội bộ, dữ liệu nhạy cảm hoặc có yêu cầu tuân thủ riêng.
-- **Hạn mức:** CPU, bộ nhớ, lưu trữ, kết nối, số lượng tài nguyên, ngân sách.
-- **Vòng đời:** tạo mới, cập nhật, sao lưu, khôi phục, giám sát, chuyển owner, xóa bỏ.
-- **Hình thức hỗ trợ:** tự phục vụ hoàn toàn, hỗ trợ có phê duyệt, hoặc xử lý theo yêu cầu riêng.
+- **Users:** teams, org units, roles, permissions, and onboarding status.
+- **Workloads:** HTTP services, workers, batch jobs, data pipelines; runtimes and scale.
+- **Environments:** dev, test, staging, production; regions and cloud accounts.
+- **Resource types:** databases, message queues, namespaces, secrets, storage; allowed versions and configurations.
+- **Data classification:** test data, internal data, sensitive data, or regulated compliance data.
+- **Quotas and limits:** CPU, memory, storage, connection counts, resource counts, budgets.
+- **Lifecycle:** create, update, backup, restore, monitor, transfer ownership, delete.
+- **Support model:** full self-service, assisted with approval, or handled via custom request.
 
-Chỉ công bố “Có self-service PostgreSQL” mà không nêu môi trường, phiên bản và trách nhiệm sao lưu là chưa đủ để người dùng quyết định sử dụng.
+Publishing "Self-service PostgreSQL available" without stating environments, versions, and backup responsibilities is not enough for users to decide whether to adopt it.
 
-### 4.1. Phân tầng lời hứa theo mức hỗ trợ
+### 4.1. Tiering Promises by Support Level
 
-| Trạng thái khả năng | Ý nghĩa với người dùng | Nghĩa vụ của nhóm nền tảng |
+| Capability status | Meaning to users | Platform team obligation |
 | --- | --- | --- |
-| **Được hỗ trợ chuẩn (standard / golden path)** | Người dùng đủ điều kiện có thể thực hiện qua luồng đã công bố | Cung cấp hướng dẫn, automation, policy, telemetry, kênh hỗ trợ và mục tiêu chất lượng |
-| **Được hỗ trợ có điều kiện (assisted / exception)** | Có thể thực hiện khi được xét duyệt hoặc có người phối hợp | Công bố điều kiện xét duyệt, người quyết định, thời gian phản hồi kỳ vọng và trách nhiệm đặc biệt |
-| **Thử nghiệm (preview / beta)** | Có thể dùng để đánh giá nhưng phạm vi và độ ổn định còn hạn chế | Công bố hạn chế, khả năng thay đổi và cách gửi phản hồi; không ngầm hứa chuẩn production |
-| **Chưa được hỗ trợ (out of scope)** | Không có cam kết cung cấp hoặc vận hành qua IDP | Giải thích giới hạn và đường đề xuất nhu cầu hoặc tích hợp ngoài khi phù hợp |
+| **Standard supported (golden path)** | Eligible users can execute via the published flow | Provide guides, automation, policies, telemetry, support channel, and quality targets |
+| **Conditionally supported (assisted / exception)** | Achievable upon review or human coordination | Publish review criteria, decision makers, expected response time, and special responsibilities |
+| **Preview / beta** | Available for evaluation, with limited scope and stability | Publish limitations, breaking-change potential, and feedback path; do not imply production readiness |
+| **Unsupported (out of scope)** | No commitment to provision or operate via IDP | Explain limitations and path to request demand or external integration when appropriate |
 
-Không nên trình bày “chưa hỗ trợ” như lỗi của người dùng. Một ngoại lệ chính đáng có thể trở thành tín hiệu để mở rộng sản phẩm sau khi xác nhận nhu cầu, rủi ro và chi phí.
+Do not frame "unsupported" as a user error. A legitimate exception can become a signal to expand the product once demand, risk, and cost are validated.
 
-### 4.2. Ví dụ ma trận phạm vi cho Golden Path HTTP
+### 4.2. Example Scope Matrix for an HTTP Golden Path
 
-**Tình huống giả định:** Nhóm nền tảng triển khai golden path đầu tiên cho dịch vụ HTTP.
+**Hypothetical scenario:** The platform team rolls out its first golden path for HTTP services.
 
-| Chiều | Hỗ trợ chuẩn | Có điều kiện | Chưa hỗ trợ trong bản đầu |
+| Dimension | Standard support | Conditional support | Unsupported in initial release |
 | --- | --- | --- | --- |
-| Runtime | Java 21, Node.js 22 | Runtime khác sau đánh giá | Runtime không có image hoặc quy trình kiểm thử phù hợp |
-| Môi trường | Dev, test | Staging sau kiểm tra | Production trong pilot |
-| Workload | HTTP stateless container | Worker nền khi template sẵn có | Stateful workload đặc thù |
-| Tài nguyên | Namespace, cấu hình log, resource quota tiêu chuẩn | Tăng quota khi có phê duyệt | Database chuyên biệt chưa tích hợp |
-| Dữ liệu | Dữ liệu phát triển không nhạy cảm | Dữ liệu nội bộ có kiểm soát bổ sung | Dữ liệu thuộc nhóm yêu cầu cách ly đặc biệt |
-| Hình thức dùng | Portal và API cùng policy | Tùy biến template có review | Tự ý sửa policy của nền tảng |
+| Runtime | Java 21, Node.js 22 | Other runtimes after review | Runtimes without approved images or test pipelines |
+| Environment | Dev, test | Staging after checks | Production during pilot |
+| Workload | Stateless HTTP container | Background worker when template exists | Specialized stateful workloads |
+| Resources | Namespace, log config, standard resource quota | Quota increase with approval | Unintegrated specialized databases |
+| Data | Non-sensitive dev data | Internal data with extra controls | Data requiring strict isolation |
+| Usage channel | Portal and API with shared policies | Reviewed template customization | Ad-hoc edits to platform policies |
 
-Các phiên bản, giới hạn và phạm vi trong bảng chỉ để minh họa cách công bố sản phẩm. Một tổ chức phải chọn chúng theo hạ tầng và quy định thực tế, không sao chép mặc định.
+Versions, limits, and scope in this table only illustrate how to communicate product boundaries. An organization must select them based on its real infrastructure and regulations, rather than copying defaults blindly.
 
-### 4.3. Tránh các lời hứa mơ hồ
+### 4.3. Avoiding Vague Promises
 
-Các câu như “triển khai nhanh”, “sẵn sàng production”, “an toàn theo chuẩn”, “hỗ trợ 24/7” có thể gây hiểu lầm nếu thiếu tiêu chí. Hãy thay bằng mô tả có thể quan sát:
+Phrases like "fast deployment," "production-ready," "secure by default," or "24/7 support" mislead users when criteria are missing. Replace them with observable descriptions:
 
-- “Tự tạo dịch vụ” → **Công việc hoàn thành khi** repository, pipeline, catalog entry và lần deploy thử thành công.
-- “Triển khai an toàn” → **Kiểm soát cụ thể** gồm kiểm tra quyền, secret không xuất hiện trong log, policy về image và quota, đường rollback.
-- “Hỗ trợ nhanh” → **Kênh, phạm vi giờ hỗ trợ, quy tắc ưu tiên và kỳ vọng phản hồi** theo mức ảnh hưởng.
-- “Có backup” → **Dữ liệu nào được sao lưu, tần suất, thời gian lưu, quyền khôi phục, RPO/RTO nếu được cam kết**.
-- “Có khả năng tự phục vụ” → **Tác vụ nào và loại yêu cầu nào tự động hoàn toàn**, tác vụ nào vẫn cần phê duyệt.
+- "Self-create a service" → **Done when** repository, pipeline, catalog entry, and first test deployment succeed.
+- "Safe deployment" → **Specific controls** including permission checks, no secrets in logs, image and quota policies, and rollback path.
+- "Fast support" → **Channel, support hours, triage rules, and response expectations** by impact level.
+- "Backups included" → **Which data is backed up, frequency, retention, restore permissions, and committed RPO/RTO if any**.
+- "Self-service capable" → **Which tasks and request types are fully automated**, and which still require approval.
 
-## 5. Biến mỗi khả năng thành một bản cam kết sản phẩm
+## 5. Turning Each Capability into a Product Commitment
 
-Đối với các năng lực IDP có người dùng phụ thuộc thường xuyên, nên có **capability contract** (hợp đồng kỳ vọng của khả năng). Đây có thể là trang tài liệu, phần metadata trong catalog hoặc manifest do nhóm nền tảng quản lý. Nó mô tả những gì người dùng được mong đợi, thay vì chỉ liệt kê nút bấm và endpoint.
+For IDP capabilities that users depend on regularly, maintain a **capability contract** (an expectation agreement for the capability). This can be a documentation page, catalog metadata, or a manifest managed by the platform team. It describes what users can expect, rather than just listing UI buttons and endpoints.
 
-Một bản cam kết nên chứa:
+A commitment should contain:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Questions to answer |
 | --- | --- |
-| **Tên, mục đích, owner** | Khả năng giải quyết công việc gì và nhóm nào chịu trách nhiệm? |
-| **Đối tượng và điều kiện sử dụng** | Ai được dùng, cần tài khoản/quyền/điều kiện nào? |
-| **Đầu vào bắt buộc** | Tham số, metadata, quota, phân loại dữ liệu, nguồn cấu hình từ đâu? |
-| **Đầu ra và tiêu chí hoàn tất** | Người dùng nhận được tài nguyên/trạng thái gì; biết thành công bằng cách nào? |
-| **Phạm vi hỗ trợ / ngoài phạm vi** | Loại workload, môi trường, region, phiên bản, giới hạn nào được cam kết? |
-| **Hành vi lỗi và thử lại** | Có mã lỗi, trạng thái, cách khắc phục, xử lý yêu cầu trùng và rollback không? |
-| **Chính sách và trách nhiệm** | Policy, phê duyệt, audit, owner tài nguyên và nghĩa vụ của người dùng? |
-| **Mức phục vụ** | SLI/SLO phù hợp, cửa sổ đo, thời gian hỗ trợ, kênh escalation? |
-| **Vòng đời và tương thích** | Version, lịch thay đổi, migration, deprecation và thu hồi tài nguyên ra sao? |
-| **Chi phí / hạn mức** | Giới hạn sử dụng, nhãn phân bổ, ngân sách, ai trả chi phí phát sinh? |
+| **Name, purpose, owner** | What job does the capability solve, and which team is accountable? |
+| **Audience and prerequisites** | Who can use it, and what accounts/permissions/conditions are required? |
+| **Required inputs** | Parameters, metadata, quotas, data classification, and where config comes from? |
+| **Outputs and completion criteria** | What resources/states do users receive; how do they know it succeeded? |
+| **Supported / out-of-scope boundaries** | Which workloads, environments, regions, versions, and limits are committed? |
+| **Error and retry behavior** | Are there error codes, statuses, remediation steps, duplicate handling, and rollback? |
+| **Policies and accountabilities** | Policies, approvals, audit, resource owners, and user obligations? |
+| **Service levels** | Appropriate SLIs/SLOs, measurement windows, support hours, escalation channels? |
+| **Lifecycle and compatibility** | Versioning, change schedule, migration, deprecation, and resource deprovisioning? |
+| **Cost / quotas** | Usage caps, allocation tags, budgets, who pays incurred costs? |
 
-Điểm quan trọng là **định nghĩa hoàn tất**. Ví dụ, API trả HTTP 202 chỉ có nghĩa yêu cầu đã được chấp nhận xử lý; chưa chứng minh namespace hoặc database đã sẵn sàng sử dụng. Hợp đồng cần nêu cách theo dõi tác vụ bất đồng bộ và trạng thái nào mới là hoàn tất.
+A critical point is the **definition of done**. For example, an API returning HTTP 202 only means the request was accepted for processing; it does not prove the namespace or database is ready to use. The contract must specify how to track asynchronous tasks and which state denotes completion.
 
-### 5.1. Ví dụ: “PostgreSQL tự phục vụ cho môi trường dev/test”
+### 5.1. Example: "Self-Service PostgreSQL for Dev/Test"
 
-**Đề xuất giá trị:** Nhóm ứng dụng có thể tự cấp một PostgreSQL dùng cho phát triển hoặc kiểm thử, với cấu hình nhất quán, owner và giới hạn chi phí rõ ràng.
+**Value proposition:** Application teams can self-provision a PostgreSQL instance for development or testing with consistent configuration, clear ownership, and explicit cost limits.
 
-**Bản mô tả năng lực mẫu:**
+**Sample capability specification:**
 
-| Mục | Cam kết minh họa |
+| Item | Illustrative commitment |
 | --- | --- |
-| Người dùng | Nhóm ứng dụng đã có workspace và quyền yêu cầu resource |
-| Phạm vi | PostgreSQL phiên bản được công bố, môi trường dev/test trong region được hỗ trợ |
-| Điều kiện | Tài nguyên có owner, nhãn dự án, ngân sách và quota khả dụng |
-| Đầu vào | Tên, environment, dung lượng, kích thước instance, owner, thời hạn sử dụng |
-| Đầu ra | Resource ID, endpoint nội bộ, secret reference, trạng thái ready, dashboard sử dụng |
-| Thành công | Trạng thái READY, kiểm tra kết nối từ workload được phép thành công |
-| Không bao gồm | Production SLA, HA liên vùng, khôi phục theo RPO/RTO riêng, database engine khác |
-| An toàn | IAM theo vai trò, network policy, mã hóa phù hợp, audit, không hiển thị password trong phản hồi thường |
-| Vận hành | Hiện trạng thái và lỗi, có quy trình hỗ trợ, gia hạn và xóa tài nguyên |
-| Chi phí | Có quota và nhãn chi phí; tài nguyên quá hạn được thông báo trước khi thu hồi |
+| Users | Application teams with a workspace and resource-creation permissions |
+| Scope | Published PostgreSQL versions, dev/test environments in supported regions |
+| Prerequisites | Resource has owner, project label, budget, and available quota |
+| Inputs | Name, environment, storage capacity, instance size, owner, expiration date |
+| Outputs | Resource ID, internal endpoint, secret reference, ready status, usage dashboard |
+| Success | READY state, connection check from authorized workload succeeds |
+| Exclusions | Production SLA, cross-region HA, custom RPO/RTO recovery, other DB engines |
+| Safety | Role-based IAM, network policy, appropriate encryption, audit, no passwords in standard responses |
+| Operations | Displays status and errors; supports help, renewal, and deletion workflows |
+| Cost | Quotas and cost labels enforced; expiring resources receive notice before reclamation |
 
-Cần xác định rõ **ai vận hành cơ sở dữ liệu**. Nếu IDP chỉ tạo hạ tầng bằng workflow nhưng nhóm database khác chịu trách nhiệm backup và incident, công bố hai đầu mối thay vì ghi mơ hồ “do Platform quản lý”.
+Clarify **who operates the database**. If the IDP only runs the provisioning workflow while a separate database team handles backups and incidents, publish both points of contact instead of vaguely stating "managed by Platform."
 
-### 5.2. Bản manifest có thể sử dụng trong catalog
+### 5.2. Catalog-Usable Manifest Example
 
-Ví dụ minh họa; **không phải schema chuẩn của một công cụ IDP cụ thể**:
+Illustrative example; **not a standard schema of any specific IDP tool**:
 
 ~~~yaml
 apiVersion: platform.example.org/v1
@@ -262,111 +262,111 @@ spec:
     deprovisionSupported: true
 ~~~
 
-Ví dụ dùng nhãn tiếng Anh trong cấu trúc dữ liệu để dễ ánh xạ tới một API giả định; phần giải thích, lựa chọn hạn mức, giờ hỗ trợ và cách thực thi vẫn phải được điều chỉnh theo thực tế.
+Note that the example uses structural keys in English for easy mapping to a hypothetical API; explanations, chosen limits, support hours, and enforcement must still be tailored to reality.
 
-**Một manifest không tự tạo ra cam kết.** Chỉ công bố khi workflow, tài liệu, chính sách, kênh hỗ trợ và cách đo đã đủ để thực hiện nội dung được khai báo.
+**A manifest alone does not create a commitment.** Publish it only when workflows, documentation, policies, support channels, and measurement are ready to fulfill what is declared.
 
-## 6. Cam kết vận hành: SLI, SLO, SLA và trách nhiệm
+## 6. Operational Commitments: SLIs, SLOs, SLAs, and Accountabilities
 
-Người dùng cần biết IDP vận hành đáng tin cậy đến đâu. Để diễn đạt chính xác, phân biệt:
+Users need to know how reliably the IDP operates. To express this accurately, distinguish:
 
-- **SLI (Service Level Indicator):** phép đo chất lượng, như tỷ lệ yêu cầu cấp tài nguyên thành công hoặc thời gian xử lý.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho SLI trong một cửa sổ thời gian, ví dụ “95% yêu cầu đủ điều kiện được cấp thành công trong 20 phút, tính theo tháng”.
-- **SLA (Service Level Agreement):** thỏa thuận chính thức giữa các bên, thường gắn với nghĩa vụ và quy trình xử lý khi không đáp ứng; không đồng nghĩa với SLO.
+- **SLI (Service Level Indicator):** a quality measurement, such as provisioning request success rate or processing latency.
+- **SLO (Service Level Objective):** an internal target for an SLI over a measurement window, e.g., "95% of eligible requests provisioned successfully within 20 minutes, measured monthly."
+- **SLA (Service Level Agreement):** a formal agreement between parties, typically tied to obligations and remedies when missed; not synonymous with an SLO.
 
-Với IDP nội bộ, thường nên bắt đầu từ **SLI và SLO có thể đo**. Chỉ dùng chữ “SLA” nếu tổ chức thực sự có thỏa thuận trách nhiệm tương ứng.
+For an internal IDP, start with measurable **SLIs and SLOs**. Only use the term "SLA" if the organization actually has corresponding binding agreements.
 
-### 6.1. Chọn SLO sát với hành trình, không chỉ với thành phần
+### 6.1. Aligning SLOs with Journeys, Not Just Components
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Khả năng | SLI nên đo | SLO giả định | Lưu ý đo lường |
+| Capability | Recommended SLI | Hypothetical SLO | Measurement notes |
 | --- | --- | --- | --- |
-| Tìm kiếm catalog | Tỷ lệ truy vấn thành công, độ trễ tìm kiếm | 99,5% truy vấn hợp lệ thành công trong tháng | Thành công kỹ thuật vẫn cần kiểm tra metadata đúng |
-| Template khởi tạo | Tỷ lệ run tạo đủ artifact và build mẫu thành công | 97% run đủ điều kiện thành công trong tháng | Phân biệt lỗi platform, template và mã sửa bởi người dùng |
-| Cấp namespace | Thời gian từ lúc xác nhận yêu cầu đến trạng thái READY | 95% yêu cầu hợp lệ sẵn sàng trong 15 phút | Bao gồm thời gian chờ phụ thuộc thực tế của workflow |
-| Portal/API IDP | Tỷ lệ request hợp lệ được phục vụ | 99,9% trong cửa sổ 30 ngày | Portal khỏe chưa có nghĩa provisioning hoạt động |
-| Thông tin tiến trình | Tỷ lệ yêu cầu dài có status có thể tra cứu | 99% request đang xử lý có trạng thái khả dụng | Cần cảnh báo khi trạng thái bị kẹt |
+| Catalog search | Query success rate, search latency | 99.5% of valid queries succeed monthly | Technical success still requires verifying metadata accuracy |
+| Bootstrap template | Rate of runs generating all artifacts and passing sample build | 97% of eligible runs succeed monthly | Separate platform errors, template bugs, and user code edits |
+| Namespace provisioning | Time from request validation to READY state | 95% of valid requests ready within 15 minutes | Include actual downstream workflow wait times |
+| IDP Portal/API | Rate of valid requests served | 99.9% over a 30-day rolling window | Healthy portal does not guarantee provisioning works |
+| Progress visibility | Rate of long-running requests with queryable status | 99% of in-flight requests expose live status | Alert when requests get stuck |
 
-Các mức ở bảng **không phải tiêu chuẩn ngành hoặc lời cam kết bắt buộc**. Mức mục tiêu phải được chọn theo baseline, nhu cầu và chi phí đáng tin cậy của hệ thống.
+Levels in this table are **not industry standards or mandatory commitments**. Targets must be chosen from baselines, user needs, and the cost of reliability.
 
-Nếu đặt SLO 99,9% khả dụng trong 30 ngày, ngân sách lỗi lý thuyết cho SLI đó tương đương khoảng **43,2 phút** không đáp ứng mục tiêu, với cách tính liên tục theo thời gian. Cần định nghĩa rõ phút nào được tính là lỗi; không tự loại các lỗi của hệ thống phụ thuộc chỉ để làm đẹp kết quả.
+With a 99.9% availability SLO over 30 days, the theoretical error budget for that time-based SLI equals roughly **43.2 minutes** of non-compliance. Clearly define which minutes count as errors; do not exclude downstream dependency failures just to make numbers look better.
 
-### 6.2. Cách tránh cam kết vượt quyền kiểm soát
+### 6.2. Avoiding Commitments Beyond Your Control
 
-IDP có thể đảm bảo việc **tạo pipeline theo template**, nhưng chưa chắc có quyền cam kết uptime của **dịch vụ ứng dụng** do nhóm khác phát triển. IDP có thể cấp một database do dịch vụ managed của cloud cung cấp, nhưng không mặc nhiên sở hữu mọi điều khoản backup, khôi phục dữ liệu và hỗ trợ liên vùng.
+An IDP can guarantee **pipeline generation from a template**, but not necessarily the uptime of an **application service** built by another team. An IDP can provision a cloud-managed database, yet not automatically own all backup, restore, and cross-region support terms.
 
-Một ma trận ranh giới trách nhiệm:
+A responsibility boundary matrix:
 
-| Phần việc | Trách nhiệm mặc định cần công bố | Điều cần làm rõ |
+| Area | Default responsibility to publish | What must be clarified |
 | --- | --- | --- |
-| Template và policy khởi tạo | Platform team | Version, lỗi template và cách nâng cấp |
-| Mã ứng dụng | Nhóm phát triển | Kiểm thử, logic nghiệp vụ, lỗi runtime |
-| Pipeline chung | Platform team hoặc DevEx team | Nền tảng pipeline và cấu hình được hỗ trợ |
-| Quyết định phát hành | Nhóm phát triển cùng kiểm soát tổ chức | Ai phê duyệt, ai rollback và khi nào |
-| Hạ tầng chạy ứng dụng | Theo mô hình platform/SRE/cloud | SLO hạ tầng khác với SLO ứng dụng |
-| Tài nguyên lưu trữ dữ liệu | Theo hợp đồng managed service/database team | Backup, retention, RPO/RTO và trách nhiệm restore |
-| Sự cố ảnh hưởng nhiều nhóm | Đầu mối on-call của nền tảng | Nhận diện sự cố, truyền thông và escalation |
+| Templates and bootstrap policies | Platform team | Versions, template bugs, and upgrade path |
+| Application code | Development team | Testing, business logic, runtime bugs |
+| Shared pipelines | Platform team or DevEx team | Pipeline engine and supported configurations |
+| Release decisions | Development team with org controls | Who approves, who rolls back, and when |
+| Application runtime infrastructure | Per platform/SRE/cloud model | Infrastructure SLO differs from app SLO |
+| Data storage resources | Per managed service/database team contract | Backup, retention, RPO/RTO, and restore duties |
+| Multi-team incidents | Platform on-call point of contact | Incident detection, communication, and escalation |
 
-RACI hoặc bảng phân công trách nhiệm cụ thể có thể cần thiết ở tổ chức lớn. Điều cốt lõi: **người dùng biết ai chịu trách nhiệm cho kết quả nào** và đường xử lý khi có sự cố.
+A RACI or detailed responsibility chart may be needed in larger organizations. The core requirement: **users know who is accountable for which outcome** and the incident path.
 
-### 6.3. Cam kết hỗ trợ là một phần của sản phẩm
+### 6.3. Support Commitments Are Part of the Product
 
-Ngoài chỉ số kỹ thuật, một capability cần nêu:
+Beyond technical metrics, a capability should state:
 
-- Kênh nhận yêu cầu và báo sự cố: portal, ticket, chat hoặc trực on-call.
-- Khung giờ: giờ hành chính hay 24/7, áp dụng cho lỗi nào.
-- Phân loại mức ảnh hưởng: ngừng toàn bộ golden path khác với lỗi của một người dùng.
-- Kỳ vọng phản hồi, cập nhật trạng thái và cơ chế chuyển cấp.
-- Hướng tự xử lý, link runbook và lịch bảo trì hoặc thay đổi đã thông báo.
+- Request and incident intake channels: portal, tickets, chat, or on-call rotation.
+- Support hours: business hours vs. 24/7, and for which severity levels.
+- Impact classification: a full golden path outage differs from a single user error.
+- Response expectations, status updates, and escalation paths.
+- Self-help guides, runbook links, and announced maintenance/change windows.
 
-Không nên ghi “24/7” khi nhóm chỉ theo dõi hệ thống tự động nhưng không có người trực nhận sự cố. Hãy tách **khả năng giám sát 24/7** khỏi **cam kết hỗ trợ của con người**.
+Do not advertise "24/7" when the team only collects automated alerts without human on-call responders. Separate **24/7 automated monitoring** from **human support commitments**.
 
-## 7. Tích hợp guardrail vào phạm vi cam kết
+## 7. Integrating Guardrails into the Committed Scope
 
-Chính sách bảo vệ (guardrails) giúp người dùng tự phục vụ trong giới hạn được chấp nhận. Chúng cần được thiết kế cùng khả năng nền tảng, không bổ sung sau khi đã cho phép sử dụng.
+Guardrails enable users to self-serve within acceptable bounds. They must be designed alongside platform capabilities, not bolted on after access is opened.
 
-| Guardrail | Khi nào áp dụng? | Thông tin người dùng cần thấy |
+| Guardrail | When enforced? | Information users need to see |
 | --- | --- | --- |
-| **Authentication / authorization** | Trước khi xem hoặc tạo tài nguyên | Cần quyền nào, cách yêu cầu quyền |
-| **Quota / budget** | Khi chọn cấu hình và trước provisioning | Mức tối đa, mức đã dùng, lựa chọn giảm hoặc xin tăng |
-| **Policy-as-code** | Khi đánh giá cấu hình hoặc triển khai | Policy bị vi phạm, lý do, ví dụ sửa |
-| **Template mặc định an toàn** | Khi tạo dịch vụ | Các cấu hình đã áp dụng và cấu hình được phép đổi |
-| **Audit / ownership** | Trong toàn bộ vòng đời | Ai yêu cầu, ai sở hữu, lịch sử thay đổi |
-| **Secret management** | Khi tạo và sử dụng credential | Đường tham chiếu secret và quyền truy cập, không lộ secret |
-| **Resource lifecycle** | Khi tạo, gia hạn, chuyển owner và xóa | Thời hạn, phụ thuộc, chi phí, hậu quả thu hồi |
+| **Authentication / authorization** | Before viewing or creating resources | Which permissions are needed and how to request them |
+| **Quotas / budgets** | During configuration and before provisioning | Max limit, current usage, options to downsize or request increase |
+| **Policy-as-code** | When evaluating config or deployment | Violated policy, reason, example fix |
+| **Safe template defaults** | During service creation | Applied configs and which fields may be overridden |
+| **Audit / ownership** | Across the entire lifecycle | Who requested, who owns, change history |
+| **Secret management** | When creating and consuming credentials | Secret reference path and access rules, never exposing secrets |
+| **Resource lifecycle** | On creation, renewal, owner transfer, deletion | Expiration, dependencies, cost, reclamation impact |
 
-### 7.1. Ngoại lệ phải là một quy trình minh bạch
+### 7.1. Exceptions Must Be a Transparent Workflow
 
-Không phải nhu cầu nào cũng phù hợp golden path. Khi một nhóm cần tài nguyên vượt quota hoặc workload đặc thù, IDP nên có đường ngoại lệ:
+Not every need fits the golden path. When a team requires resources above quota or a specialized workload, the IDP should offer an exception path:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi yêu cầu"] --> B{"Đủ điều kiện / trong quota?"}
-    B -->|Có| C["Chạy golden path tự phục vụ"]
-    B -->|Không| D["Hiển thị lý do + lựa chọn"]
-    D --> E{"Có loại ngoại lệ được đánh giá?"}
-    E -->|Có| F["Gửi yêu cầu, owner và lý do"]
-    F --> G["Xem xét bảo mật, chi phí, vận hành"]
-    G --> H{"Được duyệt?"}
-    H -->|Có| I["Cấp quyền / tài nguyên có thời hạn"]
-    H -->|Không| J["Giải thích và đề xuất lựa chọn khác"]
-    E -->|Chưa| J
-    C --> K["Theo dõi trạng thái và kết quả"]
+    A["User submits request"] --> B{"Eligible / within quota?"}
+    B -->|Yes| C["Run self-service golden path"]
+    B -->|No| D["Display reason + options"]
+    D --> E{"Reviewed exception type exists?"}
+    E -->|Yes| F["Submit request, owner, and rationale"]
+    F --> G["Security, cost, operations review"]
+    G --> H{"Approved?"}
+    H -->|Yes| I["Grant time-bound permission / resource"]
+    H -->|No| J["Explain and suggest alternatives"]
+    E -->|Not yet| J
+    C --> K["Track status and outcomes"]
     I --> K
 ~~~
 
-Ngoại lệ nên có người phê duyệt, lý do, phạm vi, ngày hết hạn hoặc kỳ đánh giá lại, dấu vết kiểm toán và trách nhiệm vận hành. Không mở “bypass toàn bộ policy” chỉ để tăng tỷ lệ self-service.
+Exceptions should capture approver, rationale, scope, expiration or review date, audit trail, and operational accountability. Never open a "bypass all policies" switch just to inflate self-service rates.
 
-Nếu các ngoại lệ giống nhau xảy ra thường xuyên, nhóm nền tảng nên xem xét mở rộng phạm vi chuẩn, thay vì duy trì mãi quy trình thủ công.
+If identical exceptions recur frequently, the platform team should consider expanding standard scope instead of maintaining a manual workaround indefinitely.
 
-## 8. Hợp đồng API và hành vi tự phục vụ
+## 8. API Contracts and Self-Service Behavior
 
-Một khả năng chỉ thực sự tự phục vụ nếu người dùng hiểu **cách bắt đầu, theo dõi, xử lý lỗi và hoàn tất**. Điều này đặc biệt quan trọng với tác vụ bất đồng bộ như tạo database hoặc namespace.
+A capability is truly self-service only if users understand **how to start, monitor, troubleshoot, and complete** it. This is especially critical for asynchronous tasks like creating a database or namespace.
 
-### 8.1. Ví dụ luồng cấp tài nguyên
+### 8.1. Resource Provisioning Flow Example
 
-Một API giả định có thể nhận yêu cầu:
+A hypothetical API might accept a request:
 
 ~~~http
 POST /v1/resource-requests
@@ -382,7 +382,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phản hồi thể hiện **đã nhận yêu cầu**, chưa xác nhận tài nguyên sẵn sàng:
+The response indicates the **request was accepted**, not yet that the resource is ready:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -395,7 +395,7 @@ Content-Type: application/json
 }
 ~~~
 
-Người dùng truy vấn trạng thái và nhận một trong các kết quả: đang chờ, đang cấp tài nguyên, hoàn tất, thất bại hoặc bị từ chối theo policy. Ví dụ khi hoàn tất:
+Users query status and receive one of: pending, provisioning, ready, failed, or policy-denied. Example upon completion:
 
 ~~~json
 {
@@ -408,218 +408,218 @@ Người dùng truy vấn trạng thái và nhận một trong các kết quả:
 }
 ~~~
 
-Các đoạn trên minh họa hợp đồng, không mô tả API thực của một sản phẩm cụ thể. Một triển khai cần cân nhắc bảo mật, chuẩn mã lỗi, tình trạng không đồng bộ, thời hạn hiệu lực, quyền đọc phản hồi và ràng buộc truy cập tài nguyên.
+These snippets illustrate a contract, not an actual product's API. Real implementations must address security, error-code standards, async states, TTLs, response read permissions, and resource access constraints.
 
-### 8.2. Những hành vi cần cam kết nhất quán
+### 8.2. Behaviors That Must Be Consistently Committed
 
-**Chống tạo trùng:** Có cơ chế idempotency hoặc định danh yêu cầu thích hợp, đặc biệt khi mạng mất kết nối và người dùng thử lại.
+**Deduplication:** Implement proper idempotency or request identifiers, especially when networks drop and clients retry.
 
-**Theo dõi trạng thái:** Có request ID, trạng thái tiến trình, sự kiện lỗi và đường xem lịch sử. Người dùng không phải hỏi trong chat “database của tôi tạo xong chưa?”.
+**Status tracking:** Provide request ID, progress state, error events, and history lookup. Users should not have to ask in chat "is my database ready yet?".
 
-**Lỗi có thể hành động:** Ví dụ “QUOTA_EXCEEDED: nhóm đang dùng 90/100 GiB, yêu cầu thêm 20 GiB” hữu ích hơn “Internal Error”. Thông báo không tiết lộ secret hoặc chi tiết nhạy cảm.
+**Actionable errors:** For instance, "QUOTA_EXCEEDED: team using 90/100 GiB, requested 20 GiB" is far more helpful than "Internal Error." Never leak secrets or sensitive internals in messages.
 
-**Tính nhất quán giữa giao diện:** Portal, CLI và API dùng cùng policy và trạng thái. Sự khác biệt về UX không được tạo đường vượt kiểm soát.
+**Cross-interface consistency:** Portal, CLI, and API enforce identical policies and states. UX differences must never create control bypasses.
 
-**Thu hồi và vòng đời:** Nếu có khả năng tạo, cần nói rõ việc sửa, nâng cấp, gia hạn, chuyển owner và xóa có được hỗ trợ hay không. Tạo tài nguyên mà không có quy trình thu hồi gây chi phí và rủi ro tích tụ.
+**Deprovisioning and lifecycle:** If creation is supported, clarify whether updates, upgrades, renewals, owner transfers, and deletion are supported. Provisioning without deprovisioning accumulates cost and risk.
 
-**Hệ quả khi thất bại một phần:** Nếu repository đã tạo nhưng database chưa cấp được, người dùng cần biết những phần nào tồn tại, phần nào có thể thử lại và cách dọn dẹp.
+**Partial failure behavior:** If the repository was created but the database failed to provision, users need to know what exists, what can be retried, and how to clean up.
 
-## 9. Chọn phạm vi MVP có thể thực hiện trọn vẹn
+## 9. Selecting an MVP Scope That Can Be Delivered End-to-End
 
-MVP của IDP nên là một **hành trình hữu ích hoàn chỉnh** cho nhóm người dùng xác định, thay vì nhiều tính năng rời rạc. Một flow tạo dịch vụ chỉ kết thúc khi người dùng thực sự có thể chạy hoặc triển khai thành công theo mục tiêu đã công bố.
+An IDP MVP should be one **complete, useful journey** for a defined user group, rather than disconnected features. A service-creation flow only ends when users can genuinely run or deploy according to the published goal.
 
-Cách quyết định phạm vi:
+How to scope:
 
-1. **Chọn JTBD có tần suất hoặc mức đau cao:** ví dụ tạo dịch vụ HTTP mới.
-2. **Ghi baseline:** thời gian và số lượt tương tác thủ công hiện tại, lỗi phổ biến, lượng ticket.
-3. **Chọn trường hợp đủ điều kiện hẹp:** một loại runtime, một môi trường, một mức quota.
-4. **Xác định điều kiện thành công cuối hành trình:** dịch vụ có repository, pipeline, catalog entry và bản deploy thử.
-5. **Đưa các ràng buộc bắt buộc vào từ đầu:** quyền, metadata, quota, chính sách và audit.
-6. **Phân biệt cam kết hiện tại với roadmap:** chỉ giới thiệu tính năng đã hoạt động và được hỗ trợ.
-7. **Chạy pilot và đo lại:** số người hoàn tất, thời gian, lỗi, can thiệp thủ công, chi phí và phản hồi.
-8. **Mở rộng từng chiều:** thêm runtime, môi trường hoặc tài nguyên khi bằng chứng và năng lực vận hành cho phép.
+1. **Choose a high-frequency or high-pain JTBD:** e.g., creating a new HTTP service.
+2. **Capture baseline:** current lead time and manual touches, common errors, ticket volume.
+3. **Select a narrow eligible slice:** one runtime, one environment, one quota tier.
+4. **Define end-of-journey success:** service has repository, pipeline, catalog entry, and test deployment.
+5. **Embed mandatory constraints from the start:** permissions, metadata, quotas, policies, and audit.
+6. **Separate current commitments from roadmap:** advertise only capabilities that actually work and are supported.
+7. **Run pilot and re-measure:** completions, duration, errors, manual interventions, costs, and feedback.
+8. **Expand one dimension at a time:** add runtimes, environments, or resources as evidence and operational capacity permit.
 
-Ví dụ bảng quyết định:
+Example decision table:
 
-| Hạng mục | MVP nên nhận | Để sau / xem xét riêng | Lý do |
+| Item | Include in MVP? | Defer / evaluate separately | Rationale |
 | --- | --- | --- | --- |
-| Một template HTTP tiêu chuẩn | Có | Các runtime khác | Hạn chế biến thể khi xác thực journey |
-| Tạo namespace dev/test | Có | Production và cấu hình chuyên biệt | Kiểm soát rủi ro và chi phí |
-| Policy, owner, quota, audit | Có | — | Là điều kiện cung cấp self-service an toàn |
-| CI/CD đến deploy thử | Có | Chiến lược progressive delivery nâng cao | Cần kết quả trọn hành trình |
-| Tài liệu, trạng thái, lỗi và hỗ trợ | Có | Giao diện tùy biến rộng | Tạo niềm tin và khả năng sử dụng |
-| HA liên vùng, backup nâng cao | Chỉ khi thuộc lời hứa MVP | Đánh giá riêng | Không nên ngầm nhận trách nhiệm vượt khả năng |
+| One standard HTTP template | Yes | Other runtimes | Limit variants while validating journey |
+| Dev/test namespace provisioning | Yes | Production and custom configs | Control risk and cost |
+| Policies, owner, quota, audit | Yes | — | Prerequisite for safe self-service |
+| CI/CD to test deploy | Yes | Advanced progressive delivery | Need end-to-end journey outcome |
+| Docs, status, errors, support | Yes | Broad UI customization | Build trust and usability |
+| Multi-region HA, advanced backup | Only if in MVP promise | Separate review | Never implicitly accept unresourced liability |
 
-Cần tránh hai thái cực: định nghĩa MVP quá rộng khiến không có hành trình nào đáng tin, hoặc cắt bỏ các điều kiện tối thiểu về bảo mật/vận hành để tạo một demo chỉ chạy được một lần.
+Avoid two extremes: scoping an MVP so broadly that no journey is reliable, or stripping minimal security/operational controls just to demo something once.
 
-## 10. Đo liệu giá trị đã được thực hiện hay chưa
+## 10. Measuring Whether Value Was Delivered
 
-Chỉ số nên bám theo **lời hứa**, **mức sử dụng trong phạm vi đủ điều kiện** và **sức khỏe vận hành**.
+Metrics should track the **promise**, **usage within eligible scope**, and **operational health**.
 
-| Điều đã hứa | Chỉ số chính | Chỉ số bổ sung / guardrail |
+| Promise | Primary metric | Supporting / guardrail metrics |
 | --- | --- | --- |
-| Tự tạo dịch vụ không chờ ticket | Tỷ lệ hành trình đủ điều kiện hoàn tất self-service | Số lần cần hỗ trợ/100 yêu cầu; tỷ lệ bỏ dở |
-| Rút ngắn thời gian bắt đầu | p50/p75/p90 từ yêu cầu đến lần deploy thử đầu tiên | Thời gian ở từng bước, chờ phê duyệt, lỗi thử lại |
-| Cấp tài nguyên đáng tin cậy | Tỷ lệ READY trong mục tiêu thời gian | Lỗi provisioning, tài nguyên mồ côi, lượng retry |
-| Dễ khám phá và vận hành | Tỷ lệ tìm đúng owner/runbook, phản hồi theo tác vụ | Tỷ lệ metadata thiếu/sai; câu hỏi lặp lại |
-| An toàn trong giới hạn | Tỷ lệ yêu cầu tuân thủ policy, số sự cố | Vi phạm bảo mật, vượt quota, chi phí phát sinh |
-| Hỗ trợ đúng kỳ vọng | Thời gian phản hồi và xử lý theo mức ảnh hưởng | Số lần escalations, mức hài lòng sau hỗ trợ |
+| Create services without waiting on tickets | Eligible self-service completion rate | Support touches per 100 requests; drop-off rate |
+| Shorten startup time | p50/p75/p90 from request to first test deploy | Per-step durations, approval waits, retry errors |
+| Reliable resource provisioning | Rate reaching READY within target time | Provisioning errors, orphaned resources, retry volume |
+| Easy discovery and operations | Owner/runbook lookup accuracy, task feedback | Missing/stale metadata rate; recurring questions |
+| Safe within bounds | Policy compliance rate, incident count | Security violations, quota overruns, incurred costs |
+| Support as expected | Response and resolution times by severity | Escalation counts, post-support satisfaction |
 
-### 10.1. Mẫu số đúng để tránh hiểu sai “adoption”
+### 10.1. Proper Denominators to Avoid Misreading "Adoption"
 
-Giả sử trong tháng có 100 yêu cầu tạo dịch vụ. Trong đó:
+Suppose a month sees 100 service-creation requests:
 
-- 70 yêu cầu thuộc phạm vi golden path đã công bố.
-- 56 trong 70 yêu cầu đủ điều kiện hoàn tất tự phục vụ.
-- 14 yêu cầu đủ điều kiện cần can thiệp hoặc thất bại.
-- 30 yêu cầu còn lại thuộc runtime/môi trường chưa được hỗ trợ.
+- 70 requests fall within published golden path scope.
+- 56 of the 70 eligible requests complete via self-service.
+- 14 eligible requests require intervention or fail.
+- The remaining 30 requests target unsupported runtimes or environments.
 
-Khi đó:
+Then:
 
-- **Tỷ lệ hoàn tất self-service trong phạm vi đủ điều kiện:** 56 / 70 = **80%**.
-- **Tỷ lệ yêu cầu được bao phủ bởi phạm vi hiện tại:** 70 / 100 = **70%**.
-- **Tỷ lệ mọi yêu cầu được giải quyết hoàn toàn qua golden path:** 56 / 100 = **56%**.
+- **Self-service completion rate within eligible scope:** 56 / 70 = **80%**.
+- **Request coverage by current scope:** 70 / 100 = **70%**.
+- **Overall requests resolved completely via golden path:** 56 / 100 = **56%**.
 
-Chỉ báo cáo 80% sẽ che giấu việc 30% nhu cầu chưa được phục vụ. Chỉ báo cáo 56% có thể che giấu tiến bộ đáng kể trong phạm vi MVP. **Cả ba chỉ số cung cấp những góc nhìn khác nhau** và giúp quyết định nên cải thiện trải nghiệm hiện có hay mở rộng phạm vi.
+Reporting only 80% hides the 30% unserved demand. Reporting only 56% hides strong progress inside the MVP slice. **All three numbers provide distinct perspectives** and inform whether to fix the current experience or expand scope.
 
-### 10.2. Phép đo phải phù hợp với điều kiện nghiệm thu
+### 10.2. Measurements Must Match Acceptance Criteria
 
-Định nghĩa sự kiện trước khi triển khai telemetry:
+Define events before instrumenting telemetry:
 
-- **Start:** người dùng bắt đầu một yêu cầu đủ điều kiện, không phải khi job nội bộ bắt đầu chạy.
-- **Success:** kết quả sẵn sàng sử dụng theo contract, không phải chỉ có HTTP 200 hoặc 202.
-- **Failure:** yêu cầu không hoàn tất hoặc kết thúc lỗi, có nguyên nhân; tránh tự loại lỗi khó để làm đẹp tỷ lệ.
-- **Manual intervention:** có người ngoài người dùng yêu cầu phải thao tác cấp tài nguyên hoặc sửa workflow.
-- **Scope eligibility:** được xác định từ thông số và phạm vi hỗ trợ tại thời điểm yêu cầu, có version của offering.
+- **Start:** user initiates an eligible request, not when an internal job starts running.
+- **Success:** outcome ready to use per contract, not merely HTTP 200 or 202.
+- **Failure:** incomplete or errored request with root cause; do not exclude hard failures to inflate rates.
+- **Manual intervention:** someone other than the requester manually provisions resources or fixes workflows.
+- **Scope eligibility:** determined from request parameters and supported scope at submission time, including offering version.
 
-Đo theo cohort người dùng mới/cũ, runtime, môi trường, nhóm và phiên bản. Công bố kích thước mẫu, cửa sổ đo và mức biến động trước khi kết luận.
+Segment by new/returning users, runtime, environment, team, and version. Report sample sizes, measurement windows, and variance before drawing conclusions.
 
-### 10.3. Không đồng nhất tác động tổ chức với số lượt sử dụng
+### 10.3. Do Not Equate Organizational Impact with Usage Counts
 
-Số người đăng nhập portal, số API call hoặc số template được tạo là tín hiệu về hoạt động. Chúng không tự chứng minh thời gian đưa tính năng ra thị trường giảm hay mức tải nhận thức của lập trình viên thấp hơn.
+Portal logins, API calls, or created templates are activity signals. They do not automatically prove faster time to market or lower developer cognitive load.
 
-Để kiểm tra tác động rộng hơn, có thể kết hợp:
+To evaluate broader impact, combine:
 
-- Phỏng vấn và khảo sát sau một hành trình hoàn tất hoặc thất bại.
-- Thời gian đến lần triển khai đầu tiên và các bước phải chuyển công cụ.
-- Ticket hỗ trợ lặp lại, số lỗi cấu hình và thời gian chờ thực.
-- Các chỉ số phân phối phần mềm khi có cơ sở so sánh; không quy toàn bộ biến động cho IDP vì còn ảnh hưởng từ quy mô nhóm, sản phẩm và kiến trúc.
+- Interviews and post-task surveys after journey completion or failure.
+- Time to first deployment and number of tool switches.
+- Recurring support tickets, misconfiguration counts, and actual wait times.
+- Software delivery metrics where baselines exist; avoid attributing every shift solely to the IDP since team size, product complexity, and architecture also influence them.
 
-## 11. Quản lý cam kết khi sản phẩm thay đổi
+## 11. Managing Commitments as the Product Evolves
 
-Mỗi capability có vòng đời. Việc thêm runtime, đổi template hoặc bỏ hỗ trợ một phiên bản có thể ảnh hưởng hàng chục nhóm ứng dụng. Vì vậy, cam kết cần có **chủ sở hữu, phiên bản và cơ chế thay đổi**.
+Every capability has a lifecycle. Adding a runtime, changing a template, or retiring a version can impact dozens of application teams. Commitments therefore require **owners, versions, and change processes**.
 
-### 11.1. Trạng thái vòng đời nên rõ ràng
+### 11.1. Lifecycle States Should Be Explicit
 
-| Trạng thái | Kỳ vọng sử dụng | Công việc của platform team |
+| State | Usage expectation | Platform team responsibilities |
 | --- | --- | --- |
-| **Experimental / preview** | Dùng thử có kiểm soát; giao diện có thể thay đổi | Nêu rõ giới hạn, người tham gia pilot, kênh phản hồi |
-| **Generally available / supported** | Phù hợp phạm vi được công bố và được hỗ trợ chính thức | Duy trì SLI/SLO, docs, incident, owner và roadmap |
-| **Deprecated** | Vẫn hoạt động trong thời gian chuyển đổi, khuyến khích chuyển sang lựa chọn mới | Công bố lý do, hạn chuyển, migration guide và phạm vi hỗ trợ còn lại |
-| **Retired / removed** | Không nhận yêu cầu mới; chức năng cũ đã được thu hồi theo kế hoạch | Xác nhận không còn phụ thuộc, dọn tài nguyên và lưu bằng chứng cần thiết |
+| **Experimental / preview** | Controlled trials; interfaces may change | Publish limits, pilot participants, feedback channel |
+| **Generally available / supported** | Matches published scope with formal support | Maintain SLIs/SLOs, docs, incidents, owner, and roadmap |
+| **Deprecated** | Remains operational during transition; migration encouraged | Announce reason, cutoff date, migration guide, remaining support scope |
+| **Retired / removed** | Rejects new requests; legacy capability decommissioned per plan | Verify zero dependencies, clean up resources, retain needed records |
 
-Đổi trạng thái từ supported sang deprecated mà không có hướng nâng cấp sẽ khiến người dùng rơi vào tình trạng phụ thuộc bị bỏ rơi. Những thay đổi phá vỡ tương thích cần có kế hoạch, phân tích người dùng bị ảnh hưởng và thông báo phù hợp.
+Flipping from supported to deprecated without an upgrade path leaves dependents stranded. Breaking changes require planning, impact analysis, and timely communication.
 
-### 11.2. Thiết lập quy trình đổi phạm vi
+### 11.2. Establishing a Scope-Change Process
 
-Một thay đổi có trách nhiệm thường diễn ra theo chuỗi:
+Responsible changes typically follow this sequence:
 
-1. **Đề xuất:** Nêu nhu cầu, phần capability chịu ảnh hưởng, nhóm người dùng và giá trị.
-2. **Đánh giá:** Xem ảnh hưởng đến bảo mật, độ tin cậy, chi phí, version, hỗ trợ và trách nhiệm.
-3. **Thử nghiệm:** Kiểm tra template/API/workflow trên các trường hợp đã cam kết; thử đường lỗi và rollback.
-4. **Cập nhật hợp đồng:** Scope matrix, tài liệu, catalog, quota, SLI/SLO và trạng thái vòng đời.
-5. **Thông báo:** Nêu thay đổi và tác động, ngày áp dụng, cách chuyển, kênh hỏi đáp.
-6. **Theo dõi sau phát hành:** So sánh hành vi thực với cam kết, incident, ticket và phản hồi.
-7. **Điều chỉnh:** Sửa nguyên nhân khi SLO không đạt hoặc lời hứa không còn phù hợp.
+1. **Propose:** state demand, affected capability components, target users, and value.
+2. **Assess:** evaluate security, reliability, cost, versioning, support, and accountability impacts.
+3. **Test:** validate templates/APIs/workflows on committed scenarios; test failure and rollback paths.
+4. **Update contract:** scope matrix, docs, catalog, quotas, SLIs/SLOs, and lifecycle status.
+5. **Communicate:** describe change and impact, effective date, migration path, Q&A channel.
+6. **Monitor post-release:** compare actual behavior against commitments, incidents, tickets, and feedback.
+7. **Adjust:** fix root causes when SLOs slip or promises no longer fit.
 
-Không nên xóa một capability khỏi catalog chỉ vì code phía sau đã bị ngừng chạy; cần tính đến những người còn phụ thuộc và trách nhiệm thu hồi.
+Never delete a capability from the catalog simply because backend code was turned off; account for remaining consumers and deprovisioning obligations.
 
-## 12. Tình huống thực hành: xác định lời hứa của nền tảng
+## 12. Applied Scenario: Defining the Platform's Promise
 
-**Bối cảnh giả định:** Công ty Ánh Dương có 18 nhóm sản phẩm. Mỗi quý có khoảng 60 yêu cầu tạo dịch vụ mới; phần lớn là HTTP service cho môi trường phát triển và kiểm thử. Quy trình hiện tại cần gửi ticket tạo repository, xin namespace, ghép pipeline và hỏi cách gắn dashboard. Nhiều nhóm cho biết họ “không biết yêu cầu nào có thể tự làm”.
+**Hypothetical scenario:** Anh Duong Corp has 18 product teams. Each quarter sees roughly 60 new service requests, mostly HTTP services for dev and test. The current flow requires filing tickets for repositories, requesting namespaces, stitching pipelines, and asking how to attach dashboards. Many teams report they "do not know which requests can be self-served."
 
-Nhóm nền tảng ban đầu viết backlog gồm: “Xây developer portal”, “Tích hợp Terraform”, “Làm 10 template”, “Bổ sung catalog”. Những mục này chưa chỉ rõ người dùng sẽ đạt kết quả gì.
+The platform team initially wrote a backlog of: "Build developer portal," "Integrate Terraform," "Make 10 templates," "Add catalog." None of these specify what outcomes users will achieve.
 
-### 12.1. Làm rõ nhu cầu và lời hứa
+### 12.1. Clarifying Needs and the Promise
 
-Nhóm quan sát ba hành trình tạo dịch vụ và xem dữ liệu ticket. Họ phát hiện 70% yêu cầu thuộc một dạng HTTP service phổ biến và trễ chủ yếu do chờ cấp tài nguyên. Họ viết:
+The team observes three service-creation journeys and reviews ticket data. They find 70% of requests match a common HTTP service pattern, and delays come mainly from waiting for resource provisioning. They write:
 
-> “Các nhóm có quyền tạo dịch vụ HTTP trên dev/test có thể tự tạo repository theo template được hỗ trợ, cấp namespace và deploy bản thử đầu tiên, đồng thời nhận owner, pipeline, dashboard và hướng dẫn vận hành. Yêu cầu ngoài runtime, quota hoặc môi trường được hỗ trợ sẽ có cách xin ngoại lệ rõ ràng.”
+> "Teams authorized to create HTTP services in dev/test can self-create a repository from a supported template, provision a namespace, and deploy their first test build, receiving an owner, pipeline, dashboard, and operational guide. Requests outside supported runtimes, quotas, or environments have a clear exception path."
 
-Đó là lời hứa có người dùng, điều kiện và kết quả; backlog kỹ thuật được sắp theo khả năng cần để hiện thực lời hứa.
+That promise specifies users, conditions, and outcomes; the technical backlog is then ordered by the capabilities required to fulfill it.
 
-### 12.2. Công bố phạm vi và trách nhiệm
+### 12.2. Publishing Scope and Accountabilities
 
-**Giai đoạn pilot giả định:**
+**Hypothetical pilot phase:**
 
-| Nội dung | Cam kết được công bố |
+| Item | Published commitment |
 | --- | --- |
-| Đối tượng | Ba nhóm ứng dụng thí điểm đã onboarding |
-| Workload | HTTP stateless với hai runtime được hỗ trợ |
-| Môi trường | Dev/test tiêu chuẩn |
-| Tác vụ | Tạo repository, metadata, namespace, pipeline, deploy thử, dashboard |
-| Giới hạn | Quota theo nhóm; production và workload stateful ngoài phạm vi |
-| Thành công | Lần deploy thử thành công, có đường xem log và owner |
-| Sự cố nền tảng | Kênh hỗ trợ giờ hành chính, tài liệu tự xử lý và chủ sở hữu rõ |
-| Ngoại lệ | Phiếu đánh giá cho quota lớn và workload đặc thù |
-| Vòng đời | Template có version, có hướng nâng cấp và thông báo thay đổi |
+| Audience | Three onboarded pilot application teams |
+| Workload | Stateless HTTP with two supported runtimes |
+| Environment | Standard dev/test |
+| Tasks | Create repository, metadata, namespace, pipeline, test deploy, dashboard |
+| Limits | Per-team quota; production and stateful workloads out of scope |
+| Success | Successful test deployment, log access, and owner |
+| Platform incidents | Business-hours support channel, self-help docs, clear owner |
+| Exceptions | Review form for larger quotas and specialized workloads |
+| Lifecycle | Versioned template, upgrade path, change notifications |
 
-Nhóm nền tảng chỉ gắn nhãn “supported” sau khi thử đủ đường thành công, lỗi, rollback và có người chịu trách nhiệm hỗ trợ. Mọi con số SLO phải được xác định từ khả năng đo và vận hành thực tế.
+The platform team applies the "supported" label only after testing happy paths, failures, rollbacks, and assigning support ownership. All SLO numbers must be grounded in actual measurement and operational capacity.
 
-### 12.3. Kiểm chứng bằng hành vi người dùng
+### 12.3. Validating Through User Behavior
 
-Sau pilot, nhóm có thể quan sát:
+Post-pilot, the team can observe:
 
-- Người dùng đủ điều kiện có tự hoàn tất không?
-- Người mới có tìm đúng template và biết bước tiếp theo không?
-- Có yêu cầu nào bị kẹt ở trạng thái “đang xử lý” không rõ nguyên nhân?
-- Người dùng có hiểu giới hạn quota và cách xin ngoại lệ không?
-- Những việc nào buộc phải nhắn tin cho platform team dù tài liệu tuyên bố self-service?
-- Chi phí và số tài nguyên vô chủ có tăng sau khi giảm rào cản tạo mới không?
+- Do eligible users complete the journey on their own?
+- Do newcomers find the right template and know the next step?
+- Do any requests get stuck in "in progress" without clear reasons?
+- Do users understand quota limits and how to request exceptions?
+- Which tasks still force users to message the platform team despite docs claiming self-service?
+- Do costs and unowned resources rise after lowering creation barriers?
 
-Nếu tỷ lệ hoàn tất tốt nhưng đa số nhóm khác cần production hoặc runtime chưa hỗ trợ, roadmap cần xem xét mở rộng **độ bao phủ**. Nếu độ bao phủ cao nhưng tỷ lệ hoàn tất thấp, ưu tiên sửa **độ tin cậy và trải nghiệm** của khả năng hiện có.
+If completion is high yet most teams need production or unsupported runtimes, the roadmap should evaluate expanding **coverage**. If coverage is high yet completion is low, prioritize fixing **reliability and UX** of existing capabilities.
 
-## 13. Checklist trước khi công bố một khả năng IDP
+## 13. Pre-Publication Checklist for an IDP Capability
 
-Hãy dùng bảng kiểm dưới đây trong buổi review sản phẩm trước khi mở rộng người dùng:
+Use this checklist during product reviews before expanding user access:
 
-| Câu hỏi kiểm tra | Bằng chứng tối thiểu |
+| Review question | Minimum evidence |
 | --- | --- |
-| Người dùng và JTBD có cụ thể? | Phân khúc, tình huống, nhu cầu được xác minh |
-| Lời hứa có gắn với kết quả? | Kết quả mong đợi và chỉ số theo hành trình |
-| Scope có minh bạch? | In-scope/out-of-scope, môi trường, phiên bản, quota |
-| Đầu ra có kiểm chứng được? | Ready condition, smoke test hoặc kiểm tra tương ứng |
-| Có thể tự xử lý lỗi cơ bản? | Trạng thái, mã lỗi, hướng thử lại, runbook |
-| Guardrail được áp dụng nhất quán? | IAM, policy, quota, audit, secret và ownership |
-| Có hỗ trợ và escalation? | Owner, kênh, giờ hỗ trợ, mức ưu tiên và hướng xử lý |
-| Có đo từ đầu đến cuối? | SLI, cửa sổ đo, mẫu số, telemetry, baseline |
-| Có đường ngoại lệ? | Quy trình xem xét và giới hạn trách nhiệm |
-| Có vòng đời đầy đủ? | Version, thay đổi, nâng cấp, ngừng hỗ trợ và thu hồi tài nguyên |
+| Are users and JTBD concrete? | Verified segment, situation, and need |
+| Is the promise tied to outcomes? | Expected outcomes and journey metrics |
+| Is scope transparent? | In-scope/out-of-scope, environments, versions, quotas |
+| Are outputs verifiable? | Ready condition, smoke test, or equivalent check |
+| Can basic errors be self-resolved? | Status, error codes, retry guidance, runbook |
+| Are guardrails consistently enforced? | IAM, policies, quotas, audit, secrets, ownership |
+| Are support and escalation defined? | Owner, channel, hours, severity tiers, handling path |
+| Is end-to-end measurement in place? | SLIs, windows, denominators, telemetry, baseline |
+| Is there an exception path? | Review process and liability boundaries |
+| Is the lifecycle complete? | Versioning, changes, upgrades, deprecation, resource reclamation |
 
-Nếu một tiêu chí thiết yếu chưa có, có thể duy trì nhãn preview, thu hẹp phạm vi hoặc bổ sung điều kiện trước khi cam kết hỗ trợ chính thức.
+If a critical criterion is missing, keep the preview label, narrow scope, or add prerequisites before making a formal support commitment.
 
-## 14. Bài tập tự áp dụng
+## 14. Practice Exercise
 
-Một nhóm nền tảng dự kiến công bố “Self-service tạo database cho tất cả developer”. Thực tế mới tự động tạo được PostgreSQL trên dev, có quota mặc định nhưng chưa có trạng thái yêu cầu, chưa có luồng xóa và người dùng phải nhắn tin cho SRE để nhận mật khẩu.
+A platform team plans to announce "Self-service database creation for all developers." In reality, only PostgreSQL in dev is automated, with default quotas, no request status tracking, no deletion flow, and users must message SREs to retrieve passwords.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Viết lại **tuyên bố giá trị** kèm phân khúc, công việc, kết quả và điều kiện.
-2. Liệt kê **phạm vi chuẩn, có điều kiện và ngoài phạm vi**, bao gồm môi trường, loại database, quyền và loại dữ liệu.
-3. Xây một **capability contract** với ít nhất tám trường cần công bố.
-4. Chỉ ra ba **lỗ hổng giữa lời hứa và khả năng hiện tại**, đề xuất cách xử lý trước khi chuyển sang supported.
-5. Đặt hai **chỉ số outcome**, hai **chỉ số vận hành/guardrail** và định nghĩa sự kiện bắt đầu-kết thúc.
-6. Mô tả cách xử lý yêu cầu từ nhóm cần production với dữ liệu nhạy cảm, chưa nằm trong scope.
+1. Rewrite the **value proposition** with segment, job, outcome, and conditions.
+2. List **standard, conditional, and out-of-scope boundaries**, covering environments, database types, permissions, and data classifications.
+3. Draft a **capability contract** with at least eight published fields.
+4. Identify three **gaps between the promise and current capabilities**, proposing fixes before moving to supported status.
+5. Define two **outcome metrics**, two **operational/guardrail metrics**, and start-end event definitions.
+6. Describe how to handle requests from teams needing production with sensitive data, currently out of scope.
 
-**Gợi ý đáp án:** Thu hẹp lời hứa thành “cấp PostgreSQL dev cho nhóm đã được cấp quyền, trong quota cho phép”. Tạm duy trì preview trong khi bổ sung trạng thái READY/FAILED, secret reference an toàn và khả năng thu hồi; công bố owner hỗ trợ và giới hạn. Đo tỷ lệ yêu cầu hợp lệ hoàn tất không cần SRE và thời gian từ bắt đầu đến khi kiểm tra kết nối thành công; theo dõi policy violation và tài nguyên không có owner. Với production chứa dữ liệu nhạy cảm, cung cấp đường đánh giá riêng thay vì để người dùng vượt policy.
+**Sample answer:** Narrow the promise to "provision dev PostgreSQL for authorized teams within available quotas." Keep preview status while adding READY/FAILED states, secure secret references, and deprovisioning; publish support owner and limits. Measure eligible completion rate without SRE help and time from start to passing connection check; monitor policy violations and unowned resources. For production with sensitive data, provide a separate review path instead of letting users bypass policies.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Giá trị cung cấp** trả lời người dùng đạt kết quả gì; **khả năng** trả lời nền tảng giúp họ làm gì; **cam kết** trả lời điều gì chắc chắn được hỗ trợ trong những điều kiện nào.
-- Phạm vi của IDP phải rõ theo người dùng, workload, môi trường, tài nguyên, dữ liệu, quota và vòng đời; nên phân biệt standard, assisted, preview và unsupported.
-- Một capability được công bố cần có người chịu trách nhiệm, đầu vào, đầu ra, điều kiện thành công, lỗi, policy, hỗ trợ, chỉ số và kế hoạch thay đổi.
-- Self-service chỉ đáng tin khi người dùng có thể đi từ **yêu cầu** đến **kết quả sẵn sàng sử dụng**, kể cả quan sát trạng thái, sửa lỗi và thu hồi tài nguyên.
-- Đo cả **hiệu quả trong phạm vi** lẫn **độ bao phủ nhu cầu**, cùng các guardrail về bảo mật, vận hành và chi phí.
-- Bắt đầu với một hành trình hẹp nhưng hoàn chỉnh, mở rộng cam kết theo năng lực thực và chứng cứ người dùng; không để lộ trình dự kiến bị hiểu là dịch vụ đã sẵn sàng.
+- **Value proposition** answers what outcome users achieve; **capability** answers what the platform enables them to do; **commitment** answers what is reliably supported under which conditions.
+- IDP scope must be explicit across users, workloads, environments, resources, data, quotas, and lifecycle; distinguish standard, assisted, preview, and unsupported.
+- A published capability requires an owner, inputs, outputs, completion criteria, errors, policies, support, metrics, and a change plan.
+- Self-service is trustworthy only when users can travel from **request** to **ready-to-use outcome**, including status visibility, error recovery, and resource reclamation.
+- Measure both **in-scope effectiveness** and **demand coverage**, alongside security, operational, and cost guardrails.
+- Start with a narrow yet complete journey, expanding commitments in line with real capacity and user evidence; never let planned roadmap items be mistaken for production-ready services.
 
-**Câu hỏi tự kiểm tra:** Một nhóm quảng bá IDP “hỗ trợ triển khai production” vì portal có nút Deploy, nhưng chưa có rollback, owner trực sự cố và giới hạn thời gian hỗ trợ. Bạn sẽ yêu cầu bổ sung những bằng chứng và ranh giới nào trước khi chấp nhận lời cam kết này?
+**Self-check question:** A team advertises that its IDP "supports production deployments" because the portal has a Deploy button, yet lacks rollback, an on-call owner, and defined support hours. What evidence and boundaries would you require before accepting this commitment?

@@ -1,75 +1,75 @@
-# Giữ cấu hình và kiểu dữ liệu đại diện khi đo hiệu năng
+# Keeping Configurations and Data Types Representative When Measuring Performance
 
-Đo hiệu năng serialization chỉ có ý nghĩa khi benchmark mô phỏng đúng công việc ứng dụng thực sự làm. Nếu benchmark dùng một DTO quá đơn giản, một payload rất nhỏ hoặc một mapper được tạo mới trong mỗi lần gọi, kết quả có thể dẫn đến quyết định sai về Jackson, định dạng JSON/Smile/CBOR hoặc cách cấu hình mapper.
+Measuring serialization performance is only meaningful when the benchmark accurately simulates the work the application actually performs. If a benchmark uses an overly simple DTO, a tiny payload, or a mapper instantiated on every call, the results can lead to wrong decisions about Jackson, JSON/Smile/CBOR formats, or mapper configuration.
 
-Một phép đo đáng tin cậy cần giữ ổn định hai thứ: **cấu hình serialization** và **kiểu dữ liệu đại diện**. Cấu hình gồm mapper, module, annotation, naming strategy, serializer/deserializer, feature và cách tạo parser/generator. Kiểu dữ liệu đại diện gồm DTO, object lồng nhau, collection, map, kiểu số/ngày giờ, binary value và phân bố kích thước dữ liệu giống production.
+A reliable measurement must keep two things realistic and stable: **serialization configuration** and **representative data types**. Configuration covers the mapper, modules, annotations, naming strategy, serializers/deserializers, features, and parser/generator creation. Representative data types cover DTOs, nested objects, collections, maps, numeric/date-time types, binary values, and a realistic production size distribution.
 
-Bài học này trình bày cách xây dựng benchmark có thể lặp lại, dùng JMH để đo, chuẩn bị fixture trước vùng đo, so sánh các mapper trên cùng workload, tách chi phí parse/bind/encode/transport, và đọc kết quả cùng allocation/GC thay vì chỉ nhìn một con số ops/second.
+This lesson explains how to build repeatable benchmarks, measure with JMH, prepare fixtures outside the measured region, compare mappers on identical workloads, separate parse/bind/encode/transport costs, and read results alongside allocation/GC rather than staring at a single ops/second figure.
 
-## 1. Benchmark phải trả lời một câu hỏi cụ thể
+## 1. A Benchmark Must Answer a Specific Question
 
-Trước khi viết benchmark, hãy xác định quyết định kỹ thuật cần hỗ trợ. Ví dụ:
+Before writing a benchmark, define the technical decision it needs to support. For example:
 
-- JSON hay Smile/CBOR phù hợp hơn cho event message?
-- Đọc bằng byte array có nhanh hơn đọc bằng String trong luồng hiện tại không?
-- Một custom serializer có tạo overhead đáng kể không?
-- Dùng record hay mutable bean có ảnh hưởng tới mapping không?
-- Tái sử dụng ObjectReader/ObjectWriter có thay đổi chi phí không?
-- Payload có nested collection lớn gây allocation ở đâu?
-- Nâng phiên bản Jackson có làm throughput hoặc allocation thay đổi không?
+- Is JSON or Smile/CBOR more suitable for event messages?
+- Is reading from a byte array faster than reading from a `String` in the current flow?
+- Does a custom serializer introduce significant overhead?
+- Does using a `record` vs. a mutable bean affect mapping?
+- Does reusing `ObjectReader`/`ObjectWriter` change costs?
+- Where do payloads with large nested collections cause allocations?
+- Does upgrading Jackson alter throughput or allocation?
 
-Mỗi câu hỏi cần một workload tương ứng. Nếu muốn so sánh format, phải dùng cùng dữ liệu logic và cùng cách xử lý đầu vào/đầu ra. Nếu muốn so sánh kiểu DTO, phải giữ format, mapper feature và payload distribution như nhau.
+Each question requires a matching workload. To compare formats, use the same logical data and the same input/output handling. To compare DTO styles, keep format, mapper features, and payload distribution identical.
 
-Không nên gom mọi thay đổi vào một benchmark duy nhất rồi kết luận nguyên nhân. Ví dụ đổi JSON sang CBOR, đổi DTO mutable sang record, bật custom serializer và thay luôn kích thước payload sẽ khiến kết quả không cho biết yếu tố nào tạo ra chênh lệch.
+Do not bundle multiple changes into one benchmark and then try to deduce causality. For instance, switching JSON to CBOR, switching a mutable DTO to a `record`, enabling a custom serializer, and altering payload size all at once makes it impossible to tell which factor caused the difference.
 
-Một benchmark tốt thay đổi một biến có chủ đích, giữ các biến còn lại cố định và ghi rõ điều kiện đo.
+A good benchmark varies one intentional variable, holds the remaining variables constant, and records exact measurement conditions.
 
-## 2. Hai yếu tố phải đại diện: cấu hình và kiểu dữ liệu
+## 2. Two Elements Must Be Representative: Configuration and Data Types
 
-### 2.1. Cấu hình serialization
+### 2.1. Serialization Configuration
 
-Cấu hình thực tế có thể gồm:
+Real-world configuration can include:
 
-- Jackson Core, Databind, Annotations và module version.
-- ObjectMapper và JsonFactory cụ thể.
-- JavaTimeModule hoặc module datatype khác.
-- Naming strategy và visibility.
-- SerializationFeature, DeserializationFeature và MapperFeature.
-- Null handling, inclusion và coercion.
-- Custom serializer/deserializer và key serializer.
-- Polymorphic typing, subtype resolver và type metadata.
-- StreamReadConstraints/StreamWriteConstraints nếu ứng dụng dùng.
-- ObjectReader/ObjectWriter hoặc cách gọi mapper trong production.
-- Đường dữ liệu: String, byte array, InputStream, OutputStream hay parser/generator trực tiếp.
+- Exact versions of Jackson Core, Databind, Annotations, and modules.
+- Specific `ObjectMapper` and `JsonFactory`.
+- `JavaTimeModule` or other datatype modules.
+- Naming strategies and visibility settings.
+- `SerializationFeature`, `DeserializationFeature`, and `MapperFeature`.
+- Null handling, inclusion, and coercion rules.
+- Custom serializers/deserializers and key serializers.
+- Polymorphic typing, subtype resolvers, and type metadata.
+- `StreamReadConstraints`/`StreamWriteConstraints` if used by the application.
+- `ObjectReader`/`ObjectWriter` or the mapper call pattern used in production.
+- Data path: `String`, byte array, `InputStream`, `OutputStream`, or direct parser/generator.
 
-Nếu production dùng Spring Boot auto-configured mapper có nhiều module và mix-in, benchmark bằng một ObjectMapper mới hoàn toàn có thể không phản ánh chi phí thực tế. Ngược lại, nếu benchmark thêm nhiều module mà production không dùng, kết quả cũng không còn đại diện.
+If production uses a Spring Boot auto-configured mapper with many modules and mix-ins, benchmarking a bare `ObjectMapper` may not reflect real cost. Conversely, adding modules to a benchmark that production never uses also makes results unrepresentative.
 
-### 2.2. Kiểu dữ liệu và phân bố payload
+### 2.2. Data Types and Payload Distribution
 
-Một DTO thực tế thường không chỉ có vài field String. Nó có thể gồm:
+A realistic DTO rarely contains only a few `String` fields. It may contain:
 
-- Object lồng nhau nhiều cấp.
-- List/Set có số lượng phần tử khác nhau.
-- Map có nhiều key/value.
-- BigDecimal, BigInteger và số nguyên lớn.
-- Instant, LocalDate, OffsetDateTime.
-- Enum và polymorphic subtype.
-- byte[] hoặc nội dung binary.
-- Field null, field thiếu, field có default.
-- String ngắn, string dài, string lặp lại hoặc có cardinality cao.
-- Custom value object như Money, EmailAddress hoặc CustomerId.
+- Multi-level nested objects.
+- `List`/`Set` collections with varying element counts.
+- `Map` structures with many keys/values.
+- `BigDecimal`, `BigInteger`, and large integers.
+- `Instant`, `LocalDate`, `OffsetDateTime`.
+- Enums and polymorphic subtypes.
+- `byte[]` or binary contents.
+- Null fields, missing fields, and fields with defaults.
+- Short strings, long strings, repeated strings, or high-cardinality strings.
+- Custom value objects such as `Money`, `EmailAddress`, or `CustomerId`.
 
-Kiểu dữ liệu đại diện không có nghĩa là phải sao chép nguyên dữ liệu production nhạy cảm. Có thể dùng fixture đã ẩn danh hoặc dữ liệu tổng hợp có phân bố giống thật.
+Representative data types do not require copying raw sensitive production data. Anonymized fixtures or synthetic data matching real distributions work well.
 
-## 3. Tránh benchmark DTO quá đơn giản
+## 3. Avoid Overly Simple DTO Benchmarks
 
-Một ví dụ quá nhỏ:
+An overly trivial example:
 
 ```java
 public record Person(String name, int age) {}
 ```
 
-và payload:
+and payload:
 
 ```json
 {
@@ -78,9 +78,9 @@ và payload:
 }
 ```
 
-có thể hữu ích để xác nhận benchmark hoạt động, nhưng không đủ để kết luận về hệ thống có event lớn, nested object, list và custom type.
+may be helpful to confirm the benchmark harness works, but is insufficient to draw conclusions about a system with large events, nested objects, lists, and custom types.
 
-Ví dụ một model gần với message nghiệp vụ hơn:
+Example of a model closer to a business message:
 
 ```java
 public record OrderEvent(
@@ -114,15 +114,15 @@ public enum CustomerTier {
 }
 ```
 
-Model này tạo ra nhiều loại công việc cho Databind: constructor/record binding, nested object, collection, map, enum, decimal, Java Time và binary data.
+This model exercises diverse Databind paths: constructor/record binding, nested objects, collections, maps, enums, decimals, Java Time, and binary data.
 
-Không cần mọi benchmark đều dùng một model lớn. Nên có nhiều profile: payload nhỏ thường gặp, payload trung bình đại diện và payload lớn ở gần giới hạn thực tế.
+Not every benchmark needs one huge model. Maintain multiple profiles: common small payloads, representative medium payloads, and large payloads near practical limits.
 
-## 4. Giữ cấu hình mapper cố định trong toàn bộ phép đo
+## 4. Keep Mapper Configuration Fixed Throughout Measurement
 
-ObjectMapper được thiết kế để tái sử dụng sau khi cấu hình hoàn tất. Jackson có thể cache serializer/deserializer và metadata của kiểu. Tạo mapper mới trong mỗi lần benchmark làm phép đo bao gồm chi phí khởi tạo và bỏ qua lợi ích cache mà production thường có.
+`ObjectMapper` is designed for reuse after configuration completes. Jackson caches serializers/deserializers and type metadata. Creating a fresh mapper on every benchmark call injects initialization cost and bypasses the cache benefits production normally gets.
 
-Ví dụ không phù hợp để đo chi phí đọc/ghi thường xuyên:
+Example unsuitable for measuring regular read/write cost:
 
 ```java
 @Benchmark
@@ -132,9 +132,9 @@ public byte[] serializeBad() throws Exception {
 }
 ```
 
-Benchmark trên đo cả việc tạo mapper, khởi tạo factory, cấu hình mặc định và serialize. Nó trả lời câu hỏi về cold setup, không phải chi phí serialization steady-state.
+This benchmark measures mapper creation, factory initialization, default configuration, and serialization combined. It answers a question about cold setup, not steady-state serialization cost.
 
-Mẫu phù hợp hơn:
+A better pattern:
 
 ```java
 @State(Scope.Thread)
@@ -156,13 +156,13 @@ public class MapperState {
 }
 ```
 
-Mapper được tạo một lần trong setup của trial. Benchmark method chỉ thực hiện công việc cần đo.
+The mapper is created once during trial setup. The benchmark method performs only the work under measurement.
 
-Nếu muốn đo chi phí khởi tạo mapper, hãy tạo benchmark riêng với tên và mục tiêu rõ ràng. Không trộn startup benchmark với throughput benchmark.
+If you want to measure mapper initialization cost, write a dedicated benchmark with an explicit name and goal. Never mix startup benchmarks with throughput benchmarks.
 
-## 5. Cấu hình phải giống production
+## 5. Configuration Must Mirror Production
 
-Ví dụ mapper có Java Time module, naming strategy và feature:
+Example mapper with Java Time module, naming strategy, and features:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -173,25 +173,25 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Nếu production dùng custom serializer cho Money hoặc @JsonTypeInfo cho event subtype, benchmark cũng cần dùng chúng. Nếu production có mix-in, visibility override hoặc null policy, cần giữ lại.
+If production uses a custom serializer for `Money` or `@JsonTypeInfo` for event subtypes, the benchmark must include them too. If production uses mix-ins, visibility overrides, or null policies, keep them.
 
-Không nên thêm module chỉ vì benchmark muốn “thử Jackson đầy đủ”. Mỗi module có thể thay đổi serializer được chọn, startup metadata hoặc cách xử lý kiểu. Cấu hình cần được ghi nhận như một phần của kết quả.
+Do not add modules just because you want to "test Jackson with everything." Every module can change selected serializers, startup metadata, or type handling. Configuration must be documented as part of the results.
 
-Khi so sánh hai phiên bản Jackson:
+When comparing two Jackson versions:
 
-1. Giữ cùng DTO và fixture.
-2. Giữ cùng feature và module tương đương.
-3. Giữ cùng JDK, JVM options và hardware.
-4. Chỉ thay phiên bản thư viện được kiểm tra.
-5. Xác nhận output/semantic correctness trước khi so sánh tốc độ.
+1. Keep the exact same DTOs and fixtures.
+2. Keep equivalent features and modules.
+3. Keep the same JDK, JVM options, and hardware.
+4. Change only the library version under evaluation.
+5. Verify output/semantic correctness before comparing speed.
 
-Nếu version mới thay đổi behavior hoặc API, ghi lại khác biệt đó. Không ép cấu hình cũ vào version mới theo cách khiến hai mapper không còn tương đương.
+If the new version alters behavior or APIs, document those differences. Do not force legacy settings onto a new version in a way that makes the two mappers non-equivalent.
 
-## 6. Giữ cách giải quyết kiểu dữ liệu giống nhau
+## 6. Keep Type Resolution Identical
 
-Khi benchmark một DTO, hãy dùng đúng target type trong cả setup và timed method.
+When benchmarking a DTO, use the exact target type in both setup and the timed method.
 
-Ví dụ đọc generic list:
+Example reading a generic list:
 
 ```java
 List<OrderEvent> events = mapper.readValue(
@@ -200,37 +200,37 @@ List<OrderEvent> events = mapper.readValue(
 );
 ```
 
-Nếu production dùng JavaType, benchmark cũng nên tạo type tương ứng và quyết định rõ việc tạo JavaType có nằm trong vùng đo hay không.
+If production uses `JavaType`, the benchmark should construct the matching type and explicitly decide whether `JavaType` construction lies inside or outside the measured region.
 
-Có thể tạo trước:
+You can pre-construct it:
 
 ```java
 JavaType eventListType = mapper.getTypeFactory()
     .constructCollectionType(List.class, OrderEvent.class);
 ```
 
-rồi dùng lại:
+and reuse it:
 
 ```java
 List<OrderEvent> events =
     mapper.readValue(jsonBytes, eventListType);
 ```
 
-Hai cách có thể có chi phí khác nhau nếu type construction diễn ra trong mỗi lần gọi. Không benchmark một cách tạo type trước rồi so với cách tạo type trong timed method mà không ghi rõ đó là hai workload khác nhau.
+These two approaches can have different costs if type construction occurs on every call. Do not benchmark pre-built types against per-call type construction without clearly stating they are different workloads.
 
-Tương tự, nếu production dùng ObjectReader đã tạo trước:
+Similarly, if production uses a pre-created `ObjectReader`:
 
 ```java
 ObjectReader eventReader = mapper.readerFor(OrderEvent.class);
 ```
 
-thì benchmark nên đo reader đó. Nếu production gọi mapper.readValue(bytes, OrderEvent.class), hãy đo đúng đường đó. Chọn API theo workload thực tế, không theo giả định rằng một API luôn nhanh hơn.
+the benchmark should measure that reader. If production calls `mapper.readValue(bytes, OrderEvent.class)`, measure that exact path. Choose the API matching production rather than assuming one API is always faster.
 
-## 7. Chuẩn bị dữ liệu ngoài vùng đo
+## 7. Prepare Data Outside the Measured Region
 
-Việc tạo fixture thường tốn thời gian và allocation. Nếu mục tiêu là đo deserialize, không nên tạo JSON ngay trong benchmark method rồi mới parse; nếu mục tiêu là serialize, không nên xây object graph trong vùng đo.
+Constructing fixtures costs time and allocations. If the goal is measuring deserialization, do not generate JSON inside the benchmark method before parsing; if the goal is measuring serialization, do not construct the object graph inside the measured region.
 
-Chuẩn bị trước trong @Setup(Level.Trial):
+Prepare beforehand in `@Setup(Level.Trial)`:
 
 ```java
 @Setup(Level.Trial)
@@ -242,7 +242,7 @@ public void setup() throws Exception {
 }
 ```
 
-Sau đó benchmark đọc:
+Then the read benchmark:
 
 ```java
 @Benchmark
@@ -251,7 +251,7 @@ public OrderEvent readJson() throws Exception {
 }
 ```
 
-Benchmark ghi:
+Write benchmark:
 
 ```java
 @Benchmark
@@ -260,26 +260,26 @@ public byte[] writeJson() throws Exception {
 }
 ```
 
-Hai benchmark có vùng đo khác nhau:
+The two benchmarks have distinct measured scopes:
 
-- Read benchmark gồm tạo parser, đọc token, bind object và allocation của object graph.
-- Write benchmark gồm serializer, generator, buffer và tạo output bytes.
-- Cả hai không bao gồm việc tạo dữ liệu mẫu trong setup.
+- Read benchmark includes parser creation, token reading, object binding, and object-graph allocation.
+- Write benchmark includes serializer, generator, buffering, and output byte creation.
+- Neither includes setup fixture construction.
 
-Nếu production phải tải dữ liệu từ file, đọc từ socket hoặc giải nén trước khi parse, có thể tạo benchmark end-to-end riêng để đo toàn bộ pipeline. Hãy đặt tên rõ để không nhầm kết quả parser-only với transport-plus-parser.
+If production must load data from disk, read from a socket, or decompress before parsing, build a separate end-to-end benchmark for the entire pipeline. Name it clearly so parser-only numbers are not confused with transport-plus-parser numbers.
 
-## 8. Dùng JMH thay cho vòng lặp nanoTime tự viết
+## 8. Use JMH Instead of Hand-Rolled `nanoTime` Loops
 
-JMH (Java Microbenchmark Harness) xử lý nhiều vấn đề của microbenchmark JVM:
+JMH (Java Microbenchmark Harness) addresses many pitfalls of JVM microbenchmarking:
 
-- Warmup để JIT biên dịch code nóng.
-- Nhiều measurement iteration.
-- Fork JVM để giảm ảnh hưởng trạng thái từ lần chạy trước.
-- Điều phối benchmark method và tránh một số dạng dead-code elimination.
-- Cung cấp mode đo throughput, average time và sample time.
-- Hỗ trợ profiler cho allocation và GC.
+- Warmup so the JIT compiles hot code.
+- Multiple measurement iterations.
+- JVM forks to reduce state carryover from prior runs.
+- Coordinating benchmark methods and preventing certain dead-code optimizations.
+- Providing modes for throughput, average time, and sample time.
+- Supporting profilers for allocation and GC.
 
-Một vòng lặp tự viết:
+A hand-rolled loop:
 
 ```java
 long start = System.nanoTime();
@@ -291,13 +291,13 @@ for (int i = 0; i < 1_000_000; i++) {
 long elapsed = System.nanoTime() - start;
 ```
 
-có thể sai lệch do JIT, GC, dead-code elimination, warmup, CPU frequency, background process và cách chọn số vòng lặp. Dùng System.nanoTime() phù hợp cho timing đơn giản trong ứng dụng, nhưng không phải nền tảng tốt cho kết luận microbenchmark JVM.
+can be skewed by JIT, GC, dead-code elimination, warmup, CPU frequency scaling, background processes, and iteration count choice. `System.nanoTime()` is suitable for simple timing inside an application, not as a solid basis for JVM microbenchmark conclusions.
 
-JMH không loại bỏ mọi sai số. Nó cung cấp phương pháp có kiểm soát hơn; người viết vẫn phải chọn workload, state, mode và môi trường đúng.
+JMH does not eliminate all error. It gives a more controlled methodology; the author must still choose the right workload, state, mode, and environment.
 
-## 9. Cấu hình benchmark JMH cơ bản
+## 9. Basic JMH Benchmark Configuration
 
-Ví dụ class benchmark:
+Example benchmark class:
 
 ```java
 import org.openjdk.jmh.annotations.*;
@@ -312,28 +312,28 @@ import java.util.concurrent.TimeUnit;
 @State(Scope.Thread)
 public class JacksonFormatBenchmark {
 
-    // Mapper, fixture và benchmark methods
+    // Mapper, fixtures, and benchmark methods
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 | --- | --- |
-| @BenchmarkMode(Mode.Throughput) | Đo số operation hoàn thành trong một đơn vị thời gian |
-| @OutputTimeUnit(TimeUnit.SECONDS) | Hiển thị throughput theo giây |
-| @Warmup | Cho JVM và JIT ổn định trước khi lấy kết quả |
-| @Measurement | Số iteration được dùng để đo |
-| @Fork(3) | Chạy nhiều JVM fork độc lập |
-| @State(Scope.Thread) | Mỗi benchmark thread có state riêng |
+| `@BenchmarkMode(Mode.Throughput)` | Measures operations completed per unit of time |
+| `@OutputTimeUnit(TimeUnit.SECONDS)` | Displays throughput per second |
+| `@Warmup` | Lets JVM and JIT stabilize before collecting results |
+| `@Measurement` | Number of iterations used for measurement |
+| `@Fork(3)` | Runs multiple independent JVM forks |
+| `@State(Scope.Thread)` | Each benchmark thread gets its own state |
 
-Các giá trị warmup/measurement/fork là điểm bắt đầu, không phải hằng số cho mọi dự án. Benchmark lâu hơn có thể cần nhiều iteration; thao tác rất ngắn có thể cần thời gian đo đủ dài.
+These warmup/measurement/fork counts are starting points, not constants for every project. Longer benchmarks may need more iterations; very fast operations may need sufficient measurement duration.
 
-Không chạy benchmark trong IDE khi đang debug hoặc có nhiều workload khác chiếm CPU. Nên chạy trên máy ít tải, ghi lại JDK/JVM options và giữ điều kiện giữa các lần so sánh.
+Never run benchmarks inside an IDE while debugging or while heavy workloads compete for CPU. Run on a quiet machine, record JDK/JVM options, and hold conditions constant across comparisons.
 
-## 10. Ví dụ benchmark JSON, Smile và CBOR trên cùng dữ liệu
+## 10. Example Benchmarking JSON, Smile, and CBOR on the Same Data
 
-Để so sánh format, chuẩn bị ba mapper và ba payload từ cùng một object. Ví dụ skeleton:
+To compare formats, prepare three mappers and three payloads from the exact same object. Example skeleton:
 
 ```java
 @State(Scope.Thread)
@@ -401,20 +401,20 @@ public class FormatBenchmark {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Cùng một object logic được dùng cho ba format.
-- Fixture đọc được tạo trước khi measurement bắt đầu.
-- Mapper được tạo và cấu hình trong setup.
-- Read và write là benchmark method riêng.
-- Kết quả trả về được JMH tiêu thụ để tránh code bị loại bỏ.
-- verifyEquivalentPayloads() chạy ngoài vùng đo để xác nhận các format tạo ra dữ liệu nghiệp vụ tương đương.
+- The exact same logical object is used across all three formats.
+- Read fixtures are prepared before measurement begins.
+- Mappers are created and configured in setup.
+- Reads and writes are separate benchmark methods.
+- Returned results are consumed by JMH to prevent code elimination.
+- `verifyEquivalentPayloads()` runs outside the measured region to confirm all formats produce equivalent business data.
 
-Đây là skeleton để tổ chức benchmark; các helper tạo mapper, fixture và so sánh cần được viết theo model thực tế của ứng dụng.
+This is a skeleton for structuring benchmarks; helpers creating mappers, fixtures, and comparisons should be written to match your application's actual models.
 
-## 11. Không để benchmark vô tình đo việc tạo mapper
+## 11. Do Not Accidentally Measure Mapper Creation
 
-Nếu muốn đo startup, hãy tạo benchmark riêng:
+If you want to measure startup, write a separate benchmark:
 
 ```java
 @State(Scope.Thread)
@@ -427,84 +427,84 @@ public class MapperStartupBenchmark {
 }
 ```
 
-Benchmark này trả lời câu hỏi về chi phí tạo mapper. Nó không thay thế benchmark serialize/deserialize steady-state.
+This benchmark answers the cost of creating a mapper. It does not substitute for steady-state serialization/deserialization benchmarks.
 
-Trong production, mapper thường được tạo một lần khi khởi động và tái sử dụng. Nếu mỗi request tạo mapper mới, đó có thể là vấn đề thiết kế hoặc dependency injection. Không lấy kết quả startup benchmark để tuyên bố Jackson serialize chậm.
+In production, mappers are normally created once at startup and reused. If every request builds a new mapper, that is likely a design or dependency-injection issue. Never take startup benchmark numbers and claim Jackson serialization is slow.
 
-## 12. Giữ payload distribution đại diện
+## 12. Keep Payload Distribution Representative
 
-Một payload duy nhất không đủ để đại diện cho workload có nhiều kích thước. Nên chia profile dựa trên dữ liệu thực tế, ví dụ:
+A single payload cannot represent a workload spanning diverse sizes. Split profiles based on real data, for example:
 
-| Profile | Đặc điểm minh họa | Mục tiêu |
+| Profile | Illustrative Characteristics | Goal |
 | --- | --- | --- |
-| SMALL | Vài field, list ngắn, ít nested object | Request thường gặp |
-| MEDIUM | Nhiều nested object, list/map vừa phải | Workload điển hình |
-| LARGE | Collection lớn, string/binary dài, nested graph sâu hơn | Payload lớn nhưng hợp lệ |
+| SMALL | Few fields, short lists, minimal nesting | Common everyday requests |
+| MEDIUM | Multiple nested objects, moderate lists/maps | Typical workload |
+| LARGE | Large collections, long strings/binary, deeper graphs | Large yet valid payloads |
 
-Có thể dùng @Param:
+You can use `@Param`:
 
 ```java
 @Param({"SMALL", "MEDIUM", "LARGE"})
 public String profile;
 ```
 
-Trong setup, tạo fixture tương ứng. Cần ghi lại chính xác số item, độ dài string, kích thước byte array và số tầng nesting để kết quả có thể tái tạo.
+In setup, construct the corresponding fixture. Record exact item counts, string lengths, byte array sizes, and nesting levels so results remain reproducible.
 
-Nếu production có phân bố như 80% small, 18% medium và 2% large, có thể báo cáo từng profile riêng và thêm một workload hỗn hợp có trọng số gần thực tế. Không lấy trung bình số học đơn giản của throughput các profile nếu tần suất thực tế khác nhau.
+If production has a distribution like 80% small, 18% medium, and 2% large, report each profile individually and add a weighted mixed workload approximating reality. Never take a simple arithmetic mean of throughputs across profiles if their real frequencies differ.
 
-### 12.1. Dữ liệu tổng hợp cần giữ phân bố, không chỉ giữ tổng kích thước
+### 12.1. Synthetic Data Must Preserve Structure Distribution, Not Just Total Size
 
-Hai payload có cùng số byte có thể tạo chi phí rất khác:
+Two payloads with the exact same byte count can behave very differently:
 
-- Một string lớn khác với hàng nghìn string ngắn.
-- Một list lớn khác với nhiều object lồng nhau.
-- Tên field lặp lại nhiều khác với tên field có cardinality cao.
-- Binary payload khác với text Base64.
-- Một object có nhiều null khác với object có đủ field.
-- Một map nhỏ có key phức tạp khác với map string key thông thường.
+- One huge string vs. thousands of short strings.
+- One huge list vs. many nested objects.
+- Repeated field names vs. high-cardinality field names.
+- Binary payloads vs. Base64 text.
+- An object full of nulls vs. an object with populated fields.
+- A small map with complex keys vs. typical string-key maps.
 
-Nếu dữ liệu tổng hợp chỉ giữ tổng kích thước mà bỏ qua cấu trúc, benchmark có thể không đại diện.
+If synthetic data matches total byte count while ignoring shape, benchmarks may be unrepresentative.
 
-## 13. Những kiểu dữ liệu cần có trong workload
+## 13. Data Types to Include in Workloads
 
-Hãy chọn kiểu dựa trên ứng dụng, nhưng các nhóm sau thường đáng cân nhắc:
+Select types based on your application, though the following categories are often worth considering:
 
-| Nhóm | Ví dụ | Chi phí cần quan sát |
+| Category | Examples | Costs to Observe |
 | --- | --- | --- |
-| Scalar | String, int, boolean | Token parse, conversion |
-| Decimal | BigDecimal, BigInteger | Parse số, precision, allocation |
-| Date/time | Instant, LocalDate, OffsetDateTime | Module lookup, parse/format |
-| Enum | Enum code, custom creator | String matching và lookup |
-| Nested bean | Customer, Address | Object creation, property binding |
-| Collection | List, Set | Số item, container allocation |
-| Map | Map<String, Value> | Key parsing và map insertion |
-| Binary | byte[] | Binary token hoặc Base64 conversion |
-| Polymorphic | Base type + subtype | Type id lookup và subtype creation |
-| Custom value object | Money, Identifier | Custom serializer/deserializer |
+| Scalar | `String`, `int`, `boolean` | Token parsing, conversion |
+| Decimal | `BigDecimal`, `BigInteger` | Number parsing, precision, allocation |
+| Date/time | `Instant`, `LocalDate`, `OffsetDateTime` | Module lookup, parse/format |
+| Enum | Enum codes, custom creators | String matching and lookup |
+| Nested bean | `Customer`, `Address` | Object creation, property binding |
+| Collection | `List`, `Set` | Item count, container allocation |
+| Map | `Map<String, Value>` | Key parsing and map insertion |
+| Binary | `byte[]` | Binary tokens or Base64 conversion |
+| Polymorphic | Base type + subtypes | Type ID lookup and subtype creation |
+| Custom value object | `Money`, `Identifier` | Custom serializer/deserializer |
 
-Không phải benchmark nào cũng cần tất cả. Chỉ đưa các kiểu có mặt trong workload mục tiêu và ghi rõ phần nào được bỏ qua.
+Not every benchmark needs all of them. Include only types present in your target workload and note what is omitted.
 
-## 14. Giữ null, missing và default giống production
+## 14. Keep Nulls, Missing Fields, and Defaults Like Production
 
-Null handling có thể ảnh hưởng cả thời gian lẫn ngữ nghĩa. Một payload mà mọi field đều có giá trị sẽ không đại diện cho hệ thống có nhiều optional property.
+Null handling can affect both timing and semantics. A payload where every field is populated will not represent a system with many optional properties.
 
-Cần xác định tỷ lệ:
+Determine proportions of:
 
-- Property luôn có mặt.
-- Property bị thiếu.
-- Property có giá trị null.
-- Property có giá trị default như false, 0 hoặc empty string.
-- Collection rỗng so với collection null.
+- Always-present properties.
+- Missing properties.
+- Explicit `null` properties.
+- Default-valued properties like `false`, `0`, or empty strings.
+- Empty collections vs. `null` collections.
 
-Với benchmark read, tạo fixture có phân bố tương ứng. Với benchmark write, tạo object graph có tỷ lệ null tương ứng.
+For read benchmarks, craft fixtures matching those distributions. For write benchmarks, build object graphs matching those null ratios.
 
-Không thay payload null bằng empty string chỉ để benchmark dễ hơn. Điều đó có thể thay đổi serializer path và làm thay đổi kích thước output.
+Do not swap `null`s for empty strings just to simplify benchmark setup. Doing so can alter serializer branches and output sizes.
 
-Nếu muốn đo riêng một trường hợp null-heavy, đặt tên benchmark rõ ràng thay vì gộp nó vào workload trung bình.
+If you want to isolate a null-heavy edge case, name the benchmark explicitly instead of folding it into the average workload.
 
-## 15. Custom serializer/deserializer phải được giữ lại nếu production dùng
+## 15. Retain Custom Serializers/Deserializers Used in Production
 
-Ví dụ production có:
+If production has:
 
 ```java
 @JsonSerialize(using = MoneySerializer.class)
@@ -512,29 +512,29 @@ Ví dụ production có:
 private Money total;
 ```
 
-thì benchmark bỏ annotation/module này đang đo một workload khác.
+then a benchmark omitting those annotations/modules measures a different workload.
 
-Custom serializer có thể thêm:
+Custom serializers can add:
 
-- Kiểm tra null.
-- Chuyển đổi scale hoặc currency.
-- Ghi nested object.
-- Tạo string tạm.
-- Parse nhiều field.
-- Tra cứu context hoặc property annotation.
+- Null checks.
+- Scale or currency conversions.
+- Nested object writes.
+- Temporary string creation.
+- Multi-field parsing.
+- Context or property-annotation lookups.
 
-Nếu custom code là một phần của đường dữ liệu thực tế, phải giữ nguyên trong benchmark. Nếu mục tiêu là đo overhead của custom serializer, tạo cặp benchmark đối chứng:
+If custom code is part of the real data path, keep it in the benchmark. If the goal is measuring the custom serializer's overhead, build a controlled pair:
 
-1. Mapper dùng serializer mặc định hoặc DTO tương đương.
-2. Mapper dùng custom serializer.
-3. Cùng fixture và cùng contract.
-4. Xác nhận output tương đương trước khi so sánh.
+1. Mapper using default serializer or equivalent DTO.
+2. Mapper using custom serializer.
+3. Identical fixtures and identical contract.
+4. Equivalent output verified prior to comparison.
 
-Không dùng custom serializer chỉ ở một phía khi đang tuyên bố so sánh JSON với CBOR/Smile tổng thể.
+Never include a custom serializer on only one side when claiming a general JSON vs. CBOR/Smile comparison.
 
-## 16. Polymorphism và generic type resolution
+## 16. Polymorphism and Generic Type Resolution
 
-Một số hệ thống nhận nhiều subtype qua base type:
+Some systems accept multiple subtypes through a base type:
 
 ```java
 public sealed interface DomainEvent
@@ -548,55 +548,55 @@ public record CustomerUpdated(String customerId, String name)
     implements DomainEvent {}
 ```
 
-Nếu production dùng @JsonTypeInfo, subtype resolver hoặc default typing có kiểm soát, benchmark cần giữ cấu hình đó. Type id lookup và construction có thể ảnh hưởng đáng kể.
+If production uses `@JsonTypeInfo`, subtype resolvers, or controlled default typing, benchmarks must keep those settings. Type ID lookup and construction can matter significantly.
 
-Với generic type, phải giữ đúng JavaType hoặc TypeReference. Đọc raw List.class rồi cast sau không tương đương với deserialize trực tiếp List<OrderEvent>; nó có thể tạo Map/List lồng nhau thay vì object mong muốn.
+For generic types, preserve exact `JavaType` or `TypeReference`. Reading raw `List.class` and casting afterward is not equivalent to deserializing `List<OrderEvent>` directly; it can produce nested `Map`/`List` instances instead of target objects.
 
-Nếu ứng dụng có nhiều subtype, dùng distribution subtype giống production. Benchmark chỉ một subtype sẽ không đo chi phí lookup và phân bố thực tế.
+If the application has multiple subtypes, match production subtype distributions. Benchmarking a single subtype misses real lookup and dispatch distribution costs.
 
-## 17. Phân biệt byte[], String và InputStream
+## 17. Distinguish `byte[]`, `String`, and `InputStream`
 
-Đường input/output có thể thay đổi kết quả đáng kể:
+The input/output path can shift results noticeably:
 
-| Đường đọc | Công việc được tính trong benchmark |
+| Read Path | Work Included in Benchmark |
 | --- | --- |
-| readValue(String, Type) | Parser tạo từ String/character source và databind |
-| readValue(byte[], Type) | Parser từ bytes và databind |
-| readValue(InputStream, Type) | Đọc stream, parser và databind |
-| Parser token trực tiếp | Parse token, không nhất thiết tạo object graph |
-| readTree(...) | Parse thành tree node thay vì DTO |
+| `readValue(String, Type)` | Parser from `String`/character source and databinding |
+| `readValue(byte[], Type)` | Parser from bytes and databinding |
+| `readValue(InputStream, Type)` | Stream reads, parser, and databinding |
+| Direct parser tokens | Token parsing, not necessarily object graph creation |
+| `readTree(...)` | Parsing into tree nodes instead of DTO |
 
-Với JSON, đọc từ String có thể bỏ qua một phần byte-to-character decoding nếu upstream đã có String. Nhưng production có thể nhận request body dưới dạng bytes/stream; benchmark cần theo đúng đường đó.
+For JSON, reading from `String` can bypass byte-to-character decoding if upstream already produced a `String`. Yet production might receive request bodies as bytes/streams; benchmarks must follow the real path.
 
-Tương tự, writeValueAsString và writeValueAsBytes có chi phí output khác nhau. Binary format nên dùng bytes hoặc stream. Không so sánh JSON String output với Smile byte output rồi quy mọi chênh lệch cho serializer.
+Likewise, `writeValueAsString` and `writeValueAsBytes` carry different output costs. Binary formats should use bytes or streams. Never compare JSON `String` output against Smile `byte[]` output and blame the serializer for the entire gap.
 
-Nếu muốn đo encoding UTF-8, có thể benchmark riêng bước chuyển String thành bytes. Nếu muốn đo toàn bộ HTTP path, đo từ request bytes đến response bytes trong integration/load test riêng.
+If you want to measure UTF-8 encoding, benchmark `String`-to-bytes conversion separately. If you want to measure the full HTTP path, measure request bytes to response bytes in a dedicated integration/load test.
 
-## 18. Tách parse-only, databind và end-to-end
+## 18. Separate Parse-Only, Databind, and End-to-End
 
-Một benchmark read bằng ObjectMapper.readValue gồm parser và Databind. Nếu cần tìm bottleneck, có thể tách:
+A read benchmark via `ObjectMapper.readValue` combines parser and Databind. To isolate bottlenecks, split:
 
-1. **Token parsing**: tạo JsonParser và đi qua token.
-2. **Tree binding**: đọc thành JsonNode.
-3. **POJO binding**: đọc thành DTO.
-4. **Custom mapping**: chạy serializer/deserializer đặc thù.
-5. **Transport path**: nhận bytes, giải nén, parse, validate và xử lý.
+1. **Token parsing**: create `JsonParser` and walk tokens.
+2. **Tree binding**: read into `JsonNode`.
+3. **POJO binding**: read into DTO.
+4. **Custom mapping**: run specialized serializers/deserializers.
+5. **Transport path**: receive bytes, decompress, parse, validate, and process.
 
-Tương tự với write:
+Similarly for write:
 
-1. Tạo token bằng generator trực tiếp.
-2. Serialize POJO bằng Databind.
-3. Serialize ra byte buffer.
-4. Ghi ra stream/file.
-5. Nén hoặc đóng gói message.
+1. Emit tokens with a direct generator.
+2. Serialize POJO with Databind.
+3. Serialize to byte buffer.
+4. Write to stream/file.
+5. Compress or frame message.
 
-Không dùng parse-only để kết luận toàn bộ API nhanh hơn. Parse-only có thể loại bỏ chi phí object creation, validation hoặc transport vốn chiếm phần lớn thời gian production.
+Never use parse-only numbers to claim an entire API is faster. Parse-only excludes object instantiation, validation, or transport, which may dominate production time.
 
-## 19. Không để dữ liệu bị tối ưu hóa hoặc benchmark thành no-op
+## 19. Prevent Optimization Away or No-Op Benchmarks
 
-Benchmark cần thực sự sử dụng kết quả.
+Benchmarks must genuinely consume results.
 
-Ví dụ không tốt:
+Bad example:
 
 ```java
 @Benchmark
@@ -605,7 +605,7 @@ public void readButIgnore() throws Exception {
 }
 ```
 
-JMH có cơ chế hỗ trợ benchmark method, nhưng tốt hơn là trả về kết quả hoặc dùng Blackhole khi cần tiêu thụ nhiều kết quả:
+JMH provides support for benchmark methods, though returning the result or passing multiple outputs to `Blackhole` is better:
 
 ```java
 @Benchmark
@@ -614,7 +614,7 @@ public OrderEvent read() throws Exception {
 }
 ```
 
-Với một benchmark có nhiều kết quả:
+For benchmarks with multiple outputs:
 
 ```java
 @Benchmark
@@ -627,57 +627,57 @@ public void readMany(Blackhole blackhole) throws Exception {
 }
 ```
 
-Không tự thêm vòng lặp lớn bên trong benchmark nếu không có lý do. JMH đã lặp benchmark method; batch benchmark chỉ phù hợp khi workload production thực sự xử lý batch và overhead invocation cần được phản ánh.
+Do not wrap large manual loops inside benchmarks without reason. JMH already loops benchmark methods; batch benchmarks are only appropriate when production truly processes batches and invocation overhead should reflect that.
 
-## 20. Warmup, measurement và fork
+## 20. Warmup, Measurement, and Forks
 
-JVM dùng JIT compiler, profile và runtime optimization. Những lần chạy đầu thường chưa đại diện steady-state.
+The JVM uses a JIT compiler, profiling, and runtime optimizations. Early invocations do not represent steady state.
 
-- Warmup cho JVM thực hiện class loading, profiling và compilation.
-- Measurement thu thập dữ liệu sau warmup.
-- Fork chạy benchmark trong JVM riêng để giảm ảnh hưởng trạng thái.
-- Nhiều iteration giúp quan sát độ dao động.
+- Warmup lets the JVM execute class loading, profiling, and compilation.
+- Measurement collects data after warmup.
+- Forks run the benchmark in separate JVMs to limit state contamination.
+- Multiple iterations reveal variance.
 
-Một benchmark chạy một lần trong vài mili giây thường không đủ cơ sở để kết luận.
+A single few-millisecond run is never enough evidence to draw conclusions.
 
-Nếu ứng dụng quan tâm startup latency hoặc cold path, hãy đo riêng bằng benchmark phù hợp, có thể là single-shot hoặc integration startup measurement. Đừng cố dùng một bộ warmup steady-state để trả lời câu hỏi cold start.
+If the application cares about startup latency or cold paths, measure them separately with an appropriate benchmark, such as single-shot or integration startup measurement. Never try to use a steady-state warmup suite to answer cold-start questions.
 
-## 21. Đo allocation và GC, không chỉ throughput
+## 21. Measure Allocation and GC, Not Just Throughput
 
-Serialization thường tạo nhiều object tạm: parser, token buffer, String, collection, DTO và output byte array. Hai cấu hình có throughput gần nhau vẫn có thể tạo allocation rất khác.
+Serialization often creates many temporary objects: parsers, token buffers, `String`s, collections, DTOs, and output byte arrays. Two setups with nearly identical throughput can still have vastly different allocation rates.
 
-Chạy JMH với GC profiler:
+Run JMH with the GC profiler:
 
 ```bash
 java -jar target/benchmarks.jar FormatBenchmark -prof gc
 ```
 
-Các chỉ số thường quan tâm:
+Key metrics:
 
-- gc.alloc.rate: tốc độ allocation.
-- gc.alloc.rate.norm: byte allocation trung bình trên mỗi operation.
-- gc.count: số lần GC trong khoảng đo.
-- gc.time: tổng thời gian GC.
+- `gc.alloc.rate`: allocation rate.
+- `gc.alloc.rate.norm`: average bytes allocated per operation.
+- `gc.count`: GC count during measurement.
+- `gc.time`: total GC time.
 
-Nếu một format giảm thời gian serialize một ít nhưng tạo allocation nhiều hơn đáng kể, dưới tải concurrent có thể làm tăng GC pressure và tail latency.
+If one format slightly reduces serialization time yet allocates substantially more, under concurrent load it can raise GC pressure and tail latency.
 
-JMH GC profiler giúp quan sát allocation/GC trong benchmark. Nó không thay thế profiling ứng dụng production, nơi heap size, concurrency, request mix và pause behavior có thể khác.
+The JMH GC profiler reveals benchmark allocation/GC. It does not replace profiling production applications, where heap size, concurrency, request mix, and pause behavior may differ.
 
-## 22. Đo throughput, latency và kích thước riêng
+## 22. Measure Throughput, Latency, and Size Separately
 
-Các metric trả lời câu hỏi khác nhau:
+Different metrics answer different questions:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Throughput | Số operation hoàn thành mỗi giây |
-| Average time | Thời gian trung bình cho một operation |
-| Sample time | Phân bố thời gian sample, có thể xem percentile |
-| Allocation/op | Lượng bộ nhớ cấp phát trung bình mỗi operation |
-| Output bytes | Kích thước payload được serialize |
-| CPU utilization | Mức CPU dùng trong workload |
-| End-to-end latency | Thời gian từ đầu đến cuối trong hệ thống thực |
+| Throughput | Operations completed per second |
+| Average time | Mean duration of one operation |
+| Sample time | Sampled latency distribution, providing percentiles |
+| Allocation/op | Average memory allocated per operation |
+| Output bytes | Serialized payload size |
+| CPU utilization | CPU consumed during workload |
+| End-to-end latency | Total time end-to-end in a real system |
 
-Không suy ra payload nhỏ hơn từ throughput cao hơn. Hãy đo output size riêng:
+Never infer smaller payloads from higher throughput. Measure output size separately:
 
 ```java
 int jsonSize = jsonBytes.length;
@@ -685,13 +685,13 @@ int smileSize = smileBytes.length;
 int cborSize = cborBytes.length;
 ```
 
-Khi báo cáo, nêu rõ output size của cùng một fixture. Nếu có compression, báo kích thước trước và sau nén riêng; đừng gộp binary serialization và compression thành một kết luận không phân biệt.
+When reporting, state output sizes for the exact same fixture. With compression, report uncompressed and compressed sizes separately; never merge binary serialization and compression into an undifferentiated conclusion.
 
-## 23. Benchmark streaming phải mô phỏng đúng sink
+## 23. Streaming Benchmarks Must Simulate the Real Sink
 
-Nếu production ghi vào HTTP response hoặc file, writeValueAsBytes có thể không đại diện hoàn toàn vì nó tạo byte array trong bộ nhớ.
+If production writes to an HTTP response or file, `writeValueAsBytes` may not be fully representative because it builds an in-memory byte array.
 
-Có thể đo stream path:
+You can measure the stream path:
 
 ```java
 @State(Scope.Thread)
@@ -717,40 +717,40 @@ public class StreamWriteState {
 }
 ```
 
-Cách này tái sử dụng buffer nên không đo cùng allocation pattern với writeValueAsBytes. Điều đó không sai nếu production cũng tái sử dụng buffer, nhưng phải ghi rõ. Nếu production tạo buffer mới mỗi request, benchmark cũng cần mô phỏng điều đó.
+This reuses the buffer, so it does not exhibit the same allocation pattern as `writeValueAsBytes`. That is valid if production also reuses buffers, provided it is explicitly noted. If production creates a new buffer per request, the benchmark must simulate that too.
 
-Không dùng network thật trong microbenchmark cơ bản vì độ trễ mạng, socket buffer và server scheduling sẽ che chi phí serializer. Hãy dùng JMH cho phần encode/decode, rồi dùng load/integration test để đo network end-to-end.
+Never use real networking inside basic microbenchmarks, because network latency, socket buffers, and server scheduling will mask serializer cost. Use JMH for encoding/decoding, then load/integration tests for end-to-end networking.
 
-## 24. Compression cần benchmark riêng hoặc pipeline riêng
+## 24. Compression Needs Separate Benchmarks or Pipelines
 
-Smile/CBOR và gzip/zstd giải quyết những lớp khác nhau. Nếu muốn so sánh:
+Smile/CBOR and gzip/zstd address different layers. To compare:
 
-- JSON không nén.
+- Uncompressed JSON.
 - JSON + gzip.
-- Smile không nén.
-- CBOR không nén.
+- Uncompressed Smile.
+- Uncompressed CBOR.
 - Smile + gzip.
 - CBOR + gzip.
 
-hãy đo cả encode/decode time và byte size. Compression có thể giảm payload nhưng tăng CPU và allocation. Dữ liệu đã compact có thể không giảm nhiều sau nén.
+measure both encode/decode time and byte size. Compression can shrink payloads while increasing CPU and allocation. Already compact data may shrink very little after compression.
 
-Tạo benchmark riêng cho compression-only nếu cần tìm chi phí thuật toán. Sau đó đo pipeline end-to-end gồm serialize, compress, decompress và deserialize. Giữ cùng mức compression, dictionary, buffer size và dữ liệu đầu vào giữa các lần so sánh.
+Build a compression-only benchmark if isolating algorithm cost. Then measure the end-to-end pipeline: serialize, compress, decompress, and deserialize. Keep compression level, dictionary, buffer size, and input data identical across comparisons.
 
-Không so sánh JSON + gzip với CBOR không nén rồi kết luận format nào nhanh hơn mà không nói rõ trade-off.
+Do not compare JSON + gzip against uncompressed CBOR and declare which format is faster without explaining trade-offs.
 
-## 25. Cẩn thận với việc chọn một payload lặp đi lặp lại
+## 25. Beware Repeating a Single Payload Over and Over
 
-Dùng cùng một payload trong mọi invocation giúp phép đo ổn định, nhưng có thể tạo workload quá nóng:
+Using a single identical payload across every invocation yields stable numbers, yet can create an unrealistically hot workload:
 
-- Cùng tên field lặp lại.
-- Cùng string value lặp lại.
-- Cùng subtype.
-- Cùng độ dài list.
-- Cùng nhánh null/nonnull.
+- Identical repeated field names.
+- Identical repeated string values.
+- Same subtype every time.
+- Same list lengths.
+- Same null/non-null branches.
 
-Production có thể có nhiều giá trị khác nhau. Một bộ payload cố định gồm nhiều fixture đại diện thường tốt hơn một chuỗi duy nhất.
+Production likely sees diverse values. A fixed corpus of multiple representative fixtures is usually better than a single string.
 
-Có thể chuẩn bị mảng payload trong setup và luân phiên qua chúng. Nếu dùng cursor, bảo đảm phép chọn payload không trở thành phần chi phí chi phối và dùng cùng chiến lược cho mọi benchmark. Ví dụ mảng có số phần tử là lũy thừa hai để chọn bằng bit mask:
+You can prepare an array of payloads in setup and rotate through them. When using a cursor, ensure payload selection does not dominate cost and keep the selection strategy identical across benchmarks. For instance, use a power-of-two array length with a bit mask:
 
 ```java
 private int cursor;
@@ -762,35 +762,35 @@ private byte[] nextPayload() {
 }
 ```
 
-Cách này phù hợp khi payloads.length là lũy thừa hai. Nếu không, dùng phép modulo hoặc cách chọn khác và ghi nhận overhead. Không thay đổi phân bố payload giữa các format.
+This fits when `payloads.length` is a power of two. Otherwise use modulo or another selector and note any overhead. Never alter payload distributions across formats.
 
-## 26. Tách hot type và dynamic type lookup
+## 26. Separate Hot Known Types from Dynamic Type Lookup
 
-Trong ứng dụng thông thường, mapper có thể đọc lặp lại một tập kiểu đã biết. Serializer/deserializer metadata được cache, nên steady-state có thể rất nhanh.
+In standard applications, a mapper repeatedly reads a known set of types. Serializer/deserializer metadata is cached, making steady state fast.
 
-Một workload khác có thể chọn kiểu động theo message type:
+Another workload may select types dynamically by message type:
 
 ```java
 JavaType targetType = typeRegistry.resolve(eventType);
 Object value = mapper.readValue(bytes, targetType);
 ```
 
-Nếu type registry lookup hoặc JavaType construction diễn ra mỗi message, chi phí đó nên được đo trong benchmark dynamic-dispatch riêng.
+If type-registry lookup or `JavaType` construction happens on every message, measure that cost in a separate dynamic-dispatch benchmark.
 
-Nên phân biệt:
+Distinguish:
 
-- **Hot known type**: target class/reader đã biết.
-- **Generic known type**: target JavaType được tạo trước.
-- **Dynamic type**: mỗi message tra registry hoặc tạo target type.
-- **Polymorphic binding**: parser đọc type id rồi chọn subtype.
+- **Hot known type**: known target class/reader.
+- **Generic known type**: pre-constructed target `JavaType`.
+- **Dynamic type**: per-message registry lookup or target-type construction.
+- **Polymorphic binding**: parser reads type ID and selects subtype.
 
-Đừng đưa type lookup vào benchmark format nếu câu hỏi chỉ là JSON so với CBOR. Ngược lại, nếu production thực sự có dynamic dispatch, đừng bỏ nó khỏi benchmark end-to-end.
+Do not include type lookup in a format benchmark when the question is solely JSON vs. CBOR. Conversely, if production uses dynamic dispatch, do not omit it from end-to-end benchmarks.
 
-## 27. Kiểm tra correctness ngoài vùng đo
+## 27. Verify Correctness Outside the Measured Region
 
-Benchmark nhanh nhưng deserialize sai dữ liệu thì không có giá trị. Trước measurement, xác nhận từng mapper tạo và đọc dữ liệu đúng.
+A fast benchmark that deserializes wrong data is worthless. Prior to measurement, verify each mapper writes and reads data accurately.
 
-Có thể kiểm tra các field quan trọng:
+Verify critical fields:
 
 ```java
 private void verifyEquivalentPayloads() throws Exception {
@@ -809,118 +809,118 @@ private void verifyEquivalentPayloads() throws Exception {
 }
 ```
 
-Helper nên so sánh đúng semantics:
+The helper should compare semantics properly:
 
-- BigDecimal bằng compareTo nếu scale không thuộc hợp đồng.
-- byte[] bằng Arrays.equals hoặc assertArrayEquals.
-- Instant/LocalDateTime theo timezone/precision đã quy định.
-- List giữ thứ tự nếu thứ tự có ý nghĩa.
-- Map so sánh key/value theo contract.
-- Enum so sánh external code hoặc giá trị domain.
+- `BigDecimal` via `compareTo` if scale is not part of the contract.
+- `byte[]` via `Arrays.equals` or `assertArrayEquals`.
+- `Instant`/`LocalDateTime` according to specified timezone/precision.
+- `List` preserving order when order is meaningful.
+- `Map` comparing keys/values per contract.
+- `Enum` comparing external codes or domain values.
 
-Không đặt assertion nặng trong benchmark method vì nó làm thay đổi công việc được đo. Correctness setup và benchmark measurement là hai phần riêng.
+Never place heavy assertions inside benchmark methods because they alter the measured work. Correctness setup and benchmark measurement belong apart.
 
-## 28. Dùng cùng điều kiện chạy
+## 28. Keep Execution Conditions Identical
 
-Khi so sánh hai phiên bản hoặc hai format, giữ các điều kiện sau càng giống nhau càng tốt:
+When comparing two versions or formats, keep these conditions as close as possible:
 
-- Cùng JDK vendor và version.
-- Cùng JVM options, heap size và GC.
-- Cùng CPU, memory và power profile.
-- Cùng OS và kiến trúc.
-- Cùng số benchmark thread.
-- Cùng warmup, measurement và fork.
-- Cùng dataset và thứ tự chạy hợp lý.
-- Không chạy tác vụ CPU nặng khác cùng lúc.
-- Cùng dependency graph ngoài phần đang so sánh.
-- Cùng cấu hình mapper về mặt semantics.
+- Same JDK vendor and version.
+- Same JVM options, heap size, and GC.
+- Same CPU, memory, and power profile.
+- Same OS and architecture.
+- Same benchmark thread count.
+- Same warmup, measurement, and forks.
+- Same dataset and sensible execution order.
+- No other heavy CPU tasks running concurrently.
+- Same dependency graph outside the item under comparison.
+- Semantically equivalent mapper configurations.
 
-Nếu chạy trên CI runner dùng chung, ghi nhận biến động môi trường. Không so sánh số liệu từ laptop nhàn rỗi với CI runner đang chạy nhiều job rồi kết luận phiên bản thư viện chậm hơn.
+If running on shared CI runners, note environment variance. Never compare numbers from an idle laptop against a busy CI runner and conclude a library version regressed.
 
-## 29. Đọc kết quả có ý nghĩa thống kê
+## 29. Interpret Results with Statistical Awareness
 
-Kết quả JMH thường hiển thị score và error margin. Không nên chỉ nhìn số lớn hơn vài phần trăm rồi kết luận có cải thiện.
+JMH output typically displays scores and error margins. Do not celebrate a few percent improvement from raw scores alone.
 
-Cần xem:
+Check:
 
-- Error margin có chồng lấn không?
-- Các fork có ổn định không?
-- Kết quả có biến động lớn giữa iteration không?
-- Allocation/op có thay đổi không?
-- Có thay đổi output size hoặc semantics không?
-- Chênh lệch có đủ lớn để ảnh hưởng workload production không?
+- Do error margins overlap?
+- Are forks consistent?
+- Is there high iteration-to-iteration variance?
+- Did allocation/op change?
+- Did output size or semantics change?
+- Is the difference large enough to impact production workloads?
 
-Nếu chênh lệch nhỏ hơn mức nhiễu của môi trường, kết luận phù hợp là chưa có bằng chứng rõ ràng. Có thể tăng thời gian đo, giảm background load, thêm fork hoặc lặp lại trên máy ổn định hơn.
+If the difference is smaller than environment noise, the right conclusion is that there is no clear evidence yet. Increase measurement duration, cut background load, add forks, or repeat on a quieter machine.
 
-Đừng làm tròn quá sớm hoặc báo cáo chỉ một số đẹp. Giữ raw JMH result để người khác có thể xem lại.
+Avoid premature rounding or reporting only one flattering number. Keep raw JMH results so others can audit them.
 
-## 30. Lưu cấu hình và kết quả benchmark
+## 30. Save Benchmark Configuration and Results
 
-Một báo cáo benchmark cần đủ thông tin để tái lập:
+A benchmark report needs enough information for reproducibility:
 
-| Nhóm | Thông tin cần lưu |
+| Group | Information to Save |
 | --- | --- |
 | Code | Commit hash, benchmark source version |
 | Runtime | JDK, JVM flags, GC, heap |
-| Dependencies | Jackson Core/Databind/module version, JMH version |
-| Mapper | Factory, module, feature, naming, custom serializer |
-| Data | DTO schema, fixture/profile, số item, payload size |
-| Execution | Warmup, measurement, fork, thread, mode |
+| Dependencies | Jackson Core/Databind/module versions, JMH version |
+| Mapper | Factory, modules, features, naming, custom serializers |
+| Data | DTO schema, fixtures/profiles, item counts, payload sizes |
+| Execution | Warmup, measurement, forks, threads, mode |
 | Results | Score, error, allocation/op, GC, output bytes |
-| Environment | CPU, RAM, OS, load condition |
-| Correctness | Test/fixture version và kết quả semantic check |
+| Environment | CPU, RAM, OS, load conditions |
+| Correctness | Test/fixture versions and semantic check outcomes |
 
-Có thể lưu output JSON của JMH:
+You can save JMH JSON output:
 
 ```bash
 java -jar target/benchmarks.jar FormatBenchmark -rf json -rff results.json
 ```
 
-Khi chạy lại, dùng tên file khác hoặc lưu theo commit/version để không ghi đè kết quả cũ. Báo cáo nên ghi cả command thực tế và profile được chạy.
+When re-running, use distinct filenames or organize by commit/version so old results are preserved. Reports should record the exact command and profiles run.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-| Sai lầm | Vì sao kết quả sai lệch | Cách sửa |
+| Mistake | Why Results Skew | Fix |
 | --- | --- | --- |
-| Tạo ObjectMapper trong mỗi operation | Đo startup cùng serialization | Tạo mapper trong setup; benchmark startup riêng |
-| Dùng DTO chỉ có hai field | Không đại diện workload thực | Dùng nested DTO và payload profile |
-| Dùng cùng một payload cực nhỏ | Không phản ánh distribution | Có small/medium/large và nhiều shape |
-| Không đăng ký module production | Serializer path khác | Giữ module/config như production |
-| Bỏ custom serializer | Bỏ qua logic thực tế | Dùng cùng custom mapping hoặc đo riêng overhead |
-| So sánh String với binary bytes | Đường I/O khác nhau | So sánh cùng loại input/output path |
-| Tạo fixture trong timed method | Đo cả fixture generation | Chuẩn bị fixture ở setup |
-| Không consume kết quả | Có thể bị tối ưu hoặc không đại diện | Trả kết quả hoặc dùng Blackhole |
-| Không warmup/fork | JIT và trạng thái JVM làm nhiễu | Dùng JMH với cấu hình phù hợp |
-| Chỉ nhìn throughput | Bỏ qua allocation và GC | Dùng profiler và đo size riêng |
-| Đặt assertion trong benchmark | Đo thêm chi phí kiểm tra | Verify correctness ngoài vùng đo |
-| Chạy benchmark cùng tải nền | CPU và GC bị tranh chấp | Chạy trong môi trường ổn định |
-| Chỉ benchmark một subtype | Bỏ qua polymorphic distribution | Dùng tỷ lệ subtype đại diện |
-| Chỉ benchmark round-trip | Không biết read/write riêng tốn bao nhiêu | Tách benchmark read và write |
-| Gộp compression với serialization | Không xác định được chi phí từng lớp | Đo từng bước và pipeline riêng |
-| So sánh bytes giữa format | Encoding khác nhau là bình thường | So sánh semantic values và size |
+| Creating `ObjectMapper` in every op | Measures startup along with serialization | Create mapper in setup; benchmark startup separately |
+| Using a two-field DTO | Unrepresentative of real workloads | Use nested DTOs and payload profiles |
+| Using one tiny payload | Fails to reflect distribution | Include small/medium/large and diverse shapes |
+| Omitting production modules | Serializer path differs | Keep production modules/config |
+| Omitting custom serializers | Ignores real logic | Keep custom mappings or isolate overhead separately |
+| Comparing `String` against binary bytes | Different I/O paths | Compare matching input/output paths |
+| Building fixtures inside timed methods | Measures fixture generation | Prepare fixtures in setup |
+| Not consuming results | May be optimized away or unrepresentative | Return results or use `Blackhole` |
+| Omitting warmup/forks | JIT and JVM state distort numbers | Configure JMH appropriately |
+| Looking only at throughput | Ignores allocation and GC | Use profilers and measure sizes separately |
+| Putting assertions inside benchmarks | Adds validation work to measurement | Verify correctness outside measured region |
+| Running alongside background load | CPU and GC contention | Run in a quiet, stable environment |
+| Benchmarking a single subtype | Misses polymorphic dispatch distribution | Use representative subtype ratios |
+| Benchmarking round-trip only | Hides separate read vs. write costs | Split read and write benchmarks |
+| Merging compression into serialization | Obscures per-layer costs | Measure individual steps and pipeline separately |
+| Comparing raw bytes across formats | Differing encodings are expected | Compare semantic values and sizes |
 
-## 32. Quy trình benchmark thực tế
+## 32. Practical Benchmarking Workflow
 
-Khi chuẩn bị một phép đo Jackson:
+When preparing a Jackson measurement:
 
-1. Viết câu hỏi benchmark và quyết định kỹ thuật cần hỗ trợ.
-2. Chụp lại cấu hình mapper, module và phiên bản dependency production.
-3. Chọn DTO đại diện cùng các kiểu dữ liệu thực sự xuất hiện.
-4. Chuẩn bị fixture đã ẩn danh hoặc dữ liệu tổng hợp giữ phân bố thực tế.
-5. Tạo mapper và fixture trong JMH setup, ngoài vùng đo.
-6. Xác nhận correctness và semantic equivalence trước measurement.
-7. Tách read, write, parse-only, streaming và compression nếu cần.
-8. Dùng JMH warmup, measurement và fork.
-9. Đo throughput/latency, allocation/GC và output size.
-10. Chạy small/medium/large hoặc workload mix có trọng số thực tế.
-11. Giữ JDK, JVM, hardware, thread và dependency ổn định.
-12. Lưu command, cấu hình, raw result và commit hash.
-13. Lặp lại khi chênh lệch nhỏ hoặc kết quả biến động.
-14. Xác nhận bằng load/integration test trước khi đưa ra quyết định production.
+1. Write down the benchmark question and the engineering decision it supports.
+2. Capture production mapper configuration, modules, and dependency versions.
+3. Select representative DTOs covering the types that actually occur.
+4. Prepare anonymized fixtures or synthetic data preserving real distributions.
+5. Create mappers and fixtures in JMH setup outside the measured region.
+6. Verify correctness and semantic equivalence prior to measurement.
+7. Separate read, write, parse-only, streaming, and compression where needed.
+8. Use JMH warmup, measurement, and forks.
+9. Measure throughput/latency, allocation/GC, and output size.
+10. Run small/medium/large profiles or a realistically weighted mix.
+11. Keep JDK, JVM, hardware, threads, and dependencies stable.
+12. Archive commands, configuration, raw results, and commit hashes.
+13. Repeat runs when differences are small or results fluctuate.
+14. Confirm via load/integration tests before making production decisions.
 
-## 33. Bài thực hành tổng hợp
+## 33. Comprehensive Hands-On Exercise
 
-Tạo một benchmark module nhỏ với JMH và model:
+Build a small benchmark module with JMH and a model:
 
 ```java
 public record PaymentEvent(
@@ -934,45 +934,45 @@ public record PaymentEvent(
 ) {}
 ```
 
-Thực hiện:
+Execute:
 
-1. Tạo JSON mapper với JavaTimeModule và cấu hình giống production.
-2. Nếu ứng dụng dùng Smile hoặc CBOR, tạo mapper tương ứng với cùng module và feature.
-3. Tạo payload profile SMALL, MEDIUM và LARGE bằng seed cố định.
-4. Đảm bảo profile có nested objects, collection, map, decimal, enum, timestamp và binary data phù hợp.
-5. Tạo fixture bytes/string trong @Setup(Level.Trial).
-6. Tạo benchmark read riêng cho JSON, Smile và CBOR.
-7. Tạo benchmark write riêng cho từng format.
-8. Tạo benchmark InputStream nếu production đọc từ stream.
-9. Tạo benchmark riêng cho startup mapper nếu cần đo cold initialization.
-10. Verify dữ liệu sau deserialize bằng helper ngoài vùng đo.
-11. Chạy JMH với nhiều warmup, measurement và fork.
-12. Chạy GC profiler để đo allocation/op.
-13. Ghi output size của từng format.
-14. Chạy thêm một workload có custom serializer nếu production dùng.
-15. Chạy thêm polymorphic subtype distribution nếu production có type id.
-16. Lưu JMH JSON result, dependency version, JDK và commit hash.
-17. So sánh kết quả qua nhiều lần chạy và nêu error margin.
-18. Xác nhận kết luận bằng integration/load test khi thay đổi có ảnh hưởng hệ thống.
+1. Create a JSON mapper with `JavaTimeModule` and production-like configuration.
+2. If the application uses Smile or CBOR, create matching mappers with identical modules and features.
+3. Build `SMALL`, `MEDIUM`, and `LARGE` payload profiles using a fixed seed.
+4. Ensure profiles include nested objects, collections, maps, decimals, enums, timestamps, and appropriate binary data.
+5. Generate fixture bytes/strings in `@Setup(Level.Trial)`.
+6. Write separate read benchmarks for JSON, Smile, and CBOR.
+7. Write separate write benchmarks for each format.
+8. Add an `InputStream` benchmark if production reads from streams.
+9. Add a separate mapper-startup benchmark if cold initialization matters.
+10. Verify deserialized values with a helper outside the measured region.
+11. Run JMH with multiple warmups, measurements, and forks.
+12. Run the GC profiler to measure allocation/op.
+13. Record output sizes for every format.
+14. Run an additional workload with a custom serializer if production uses one.
+15. Run a polymorphic subtype distribution if production uses type IDs.
+16. Save JMH JSON results, dependency versions, JDK, and commit hash.
+17. Compare results across multiple runs and report error margins.
+18. Confirm conclusions with integration/load tests when changes impact the system.
 
-Bài thực hành hoàn thành khi người khác có thể chạy lại benchmark với cùng cấu hình và fixture, hiểu rõ mỗi con số đo phần nào của pipeline, và xác nhận dữ liệu của các mapper vẫn giữ đúng semantics.
+The exercise is complete when someone else can re-run the benchmark with the exact same configuration and fixtures, understands what portion of the pipeline each figure measures, and verifies that data across mappers preserves identical semantics.
 
-## 34. Nguyên tắc ghi nhớ
+## 34. Principles to Remember
 
-- Benchmark phải trả lời một câu hỏi cụ thể và thay đổi từng yếu tố có chủ đích.
-- Giữ cấu hình mapper, module, feature và serializer giống production.
-- Giữ DTO và phân bố dữ liệu đại diện: nested object, collection, map, decimal, date/time, enum, null và binary.
-- Tạo ObjectMapper một lần trong setup cho steady-state benchmark; đo startup riêng.
-- Chuẩn bị fixture ngoài timed method.
-- Dùng đúng target Java type, generic type và đường String/bytes/stream của production.
-- Dùng JMH để có warmup, measurement và fork; tránh vòng lặp nanoTime tự viết làm cơ sở kết luận.
-- Tách read, write, parse, bind, stream và compression để biết chi phí thuộc lớp nào.
-- Dùng return value hoặc Blackhole để kết quả thực sự được tiêu thụ.
-- Kiểm tra correctness ngoài vùng đo; không đặt assertion nặng trong benchmark method.
-- Đo allocation/GC và output size bên cạnh throughput/latency.
-- Dùng nhiều profile và subtype distribution, không chỉ một payload lặp lại.
-- Giữ JDK, JVM, hardware và dependency ổn định khi so sánh.
-- Lưu raw results, cấu hình, fixture version và commit hash.
-- Chỉ kết luận khi chênh lệch lớn hơn nhiễu đo và workload đại diện; xác nhận bằng integration/load test khi cần.
+- Benchmarks must answer a specific question and vary one factor intentionally.
+- Keep mapper configuration, modules, features, and serializers faithful to production.
+- Keep DTOs and data distributions representative: nested objects, collections, maps, decimals, dates/times, enums, nulls, and binary data.
+- Create `ObjectMapper` once in setup for steady-state benchmarks; measure startup separately.
+- Prepare fixtures outside timed methods.
+- Use the exact target Java types, generic types, and `String`/byte/stream paths used in production.
+- Use JMH for warmup, measurement, and forks; avoid drawing conclusions from hand-rolled `nanoTime` loops.
+- Separate read, write, parse, bind, stream, and compression to isolate per-layer costs.
+- Use return values or `Blackhole` so results are genuinely consumed.
+- Verify correctness outside measured regions; avoid heavy assertions inside benchmark methods.
+- Measure allocation/GC and output sizes alongside throughput/latency.
+- Use multiple profiles and subtype distributions instead of a single repeated payload.
+- Keep JDK, JVM, hardware, and dependencies steady during comparisons.
+- Archive raw results, configurations, fixture versions, and commit hashes.
+- Conclude only when differences exceed measurement noise on representative workloads; verify with integration/load tests when needed.
 
-Một con số benchmark chỉ hữu ích khi biết chính xác nó được tạo ra từ mapper nào, kiểu dữ liệu nào và đường xử lý nào. Hãy giữ cấu hình cùng workload đại diện, tách từng phần cần đo và lưu đủ thông tin để tái lập; như vậy kết quả mới có thể hỗ trợ quyết định hiệu năng thay vì chỉ tạo ra một bảng số liệu khó áp dụng vào production.
+A benchmark number is only useful when you know exactly which mapper produced it, which data types were exercised, and which processing path was measured. Keep configuration and workloads representative, isolate each layer under test, and record enough detail for reproducibility; only then can numbers guide engineering performance decisions instead of producing a table of figures that fail to translate to production.

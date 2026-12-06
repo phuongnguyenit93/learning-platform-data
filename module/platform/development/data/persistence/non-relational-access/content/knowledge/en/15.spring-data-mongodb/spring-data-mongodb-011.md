@@ -1,10 +1,10 @@
-# Phân biệt save, insert và cập nhật từng phần để tránh ghi đè ngoài dự kiến
+# Distinguishing save, insert, and Partial Updates to Prevent Unintended Overwrites
 
-## 1. Bài toán: một lần lưu hồ sơ có thể làm mất thay đổi của người khác
+## 1. The Problem: Saving a Record Can Erase Someone Else's Changes
 
-Spring Data MongoDB cung cấp `MongoRepository`, `MongoTemplate` và nhiều cách ghi thuận tiện. Những tên phương thức như `save`, `insert`, `updateFirst` hoặc `upsert` nhìn qua khá giống nhau, nhưng **ý nghĩa ghi, điều kiện tồn tại và khả năng bảo vệ dữ liệu đồng thời rất khác**.
+Spring Data MongoDB offers `MongoRepository`, `MongoTemplate`, and several convenient write methods. Names such as `save`, `insert`, `updateFirst`, and `upsert` look similar at a glance, yet their **write semantics, existence conditions, and concurrent-data protection differ vastly**.
 
-Giả sử MongoDB có tài liệu sản phẩm:
+Suppose MongoDB stores a product document:
 
 ```javascript
 {
@@ -17,54 +17,54 @@ Giả sử MongoDB có tài liệu sản phẩm:
 }
 ```
 
-Hai request cùng đọc version 7:
+Two requests read version 7 concurrently:
 
 ```text
-T0  A đọc toàn bộ sản phẩm: name="Áo xanh", stock=12
-T1  B đọc toàn bộ sản phẩm: name="Áo xanh", stock=12
-T2  A đổi name="Áo navy", lưu entity đã đọc
-T3  B đổi stock=11, lưu entity đã đọc với name="Áo xanh"
-T4  Nếu không kiểm soát phiên bản: name có thể quay về "Áo xanh"
+T0  A reads entire product: name="Áo xanh", stock=12
+T1  B reads entire product: name="Áo xanh", stock=12
+T2  A changes name="Áo navy", saves loaded entity
+T3  B changes stock=11, saves loaded entity with name="Áo xanh"
+T4  Without version control: name can revert to "Áo xanh"
 ```
 
-Request B chỉ có ý định trừ tồn kho, nhưng một lần lưu lại toàn bộ trạng thái cũ có thể vô tình **ghi đè tên** mà A vừa sửa. Trong thực tế, việc thiếu field ở DTO hoặc sự khác biệt giữa `null` và missing còn khiến các trường khác bị xóa/đổi ngoài ý muốn.
+Request B only intended to decrement stock, yet re-saving the full stale state accidentally **overwrote the name** A had just changed. In practice, missing fields in DTOs or confusion between `null` and missing fields can also delete or alter unrelated fields unexpectedly.
 
-Bài thuộc chương **Spring Data MongoDB** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát Java truy cập MongoDB, Redis, Cassandra và Neo4j cùng các vấn đề truy vấn, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này tập trung vào **chọn thao tác ghi MongoDB đúng ý định** trước khi đồng bộ thay đổi ra những kho khác.
+This lesson belongs to the **Spring Data MongoDB** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module explores Java access to MongoDB, Redis, Cassandra, and Neo4j alongside querying, indexing, consistency, transactions, scaling, and error handling. Here we focus on **choosing the MongoDB write operation matching your exact intent** before synchronizing changes out to other stores.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `save`, `insert`, `updateFirst`, `findAndModify`, `upsert` và thao tác thay thế tài liệu.
-2. Hiểu khi nào một entity được lưu lại làm thay đổi các field mà request **không định sửa**.
-3. Dùng `Update.set`, `unset`, `inc` và query điều kiện để sửa đúng những field cần thiết.
-4. Áp dụng `@Version` và compare-and-set để ngăn lost update.
-5. Thiết kế PATCH với ba trạng thái **không gửi field / gửi null / gửi giá trị**.
-6. Xử lý duplicate, no-match, conflict, timeout không rõ commit và integration tests.
+1. Distinguish `save`, `insert`, `updateFirst`, `findAndModify`, `upsert`, and full-document replacement.
+2. Recognize when re-saving an entity modifies fields the request **never meant to touch**.
+3. Use `Update.set`, `unset`, `inc`, and conditional queries to modify only target fields.
+4. Apply `@Version` and compare-and-set to prevent lost updates.
+5. Design PATCH APIs handling three states: **field omitted / explicit null / value provided**.
+6. Handle duplicates, zero matches, conflicts, unknown-commit timeouts, and integration tests.
 
-## 2. Chọn thao tác theo ý định, không theo tên quen thuộc
+## 2. Choose Operations by Intent, Not Familiar Names
 
-| Ý định nghiệp vụ | Lựa chọn thường phù hợp | Điều cần tránh |
+| Business Intent | Usually Appropriate Choice | What to Avoid |
 | --- | --- | --- |
-| Tạo đối tượng mới; ID phải chưa tồn tại | `insert` | `save` có thể cập nhật/thay thế đối tượng cùng ID |
-| Lưu một entity hoàn chỉnh theo hợp đồng thay thế | `save` hoặc replace có kiểm soát | Tưởng đây là PATCH chỉ cập nhật các field được sửa |
-| Chỉ thay đổi tên sản phẩm | `updateFirst` với `$set` ở đúng field | Đọc cả document rồi `save` một object cũ |
-| Xóa giá trị một field nhưng giữ document | `Update.unset` | `save` một DTO có field null không rõ chính sách mapping |
-| Tăng số lượng/counter có tính nguyên tử trên một document | `Update.inc` | Đọc số → cộng ở Java → `save` vô điều kiện |
-| Sửa có điều kiện phiên bản | Filter `_id + version` và update nguyên tử | Kiểm tra version trong Java rồi ghi không điều kiện |
-| Cập nhật và lấy document sau khi sửa | `findAndModify` + `returnNew(true)` | Đọc lại bằng một query rời rồi tưởng là cùng snapshot |
-| Cập nhật nếu có, tạo mới nếu thiếu | `upsert` | Dùng khi thiếu field bắt buộc hoặc không có unique index |
-| Tất-cả-hoặc-không cho nhiều document | Transaction MongoDB phù hợp | Tin rằng `saveAll` hoặc bulk tự tạo transaction |
+| Create new object; ID must not exist yet | `insert` | `save` may update/replace an existing object with that ID |
+| Persist a complete entity under replacement contract | `save` or controlled replace | Thinking it acts as a PATCH updating only changed fields |
+| Change only the product name | `updateFirst` with `$set` on that field | Reading the entire document and calling `save` on a stale object |
+| Remove a field's value while keeping the document | `Update.unset` | Calling `save` with a DTO having null fields and unclear mapping policy |
+| Atomically increment a quantity/counter on one document | `Update.inc` | Reading number → adding in Java → unconditional `save` |
+| Version-conditioned edit | Filter `_id + version` and atomic update | Checking version in Java then issuing an unguarded write |
+| Update and return the post-update document | `findAndModify` + `returnNew(true)` | Re-reading via a separate query assuming the same snapshot |
+| Update if present, create if absent | `upsert` | Using when required fields are missing or unique index is absent |
+| All-or-nothing across multiple documents | Configured MongoDB transaction | Believing `saveAll` or bulk ops create transactions automatically |
 
-**Nguyên tắc:** phương thức phải phản ánh **ý định tạo, thay thế hay sửa một tập thuộc tính**. Không chọn `save` chỉ vì nó ít dòng code.
+**Principle:** the chosen method must reflect **whether you intend to create, replace, or patch a subset of attributes**. Never pick `save` just because it takes fewer lines of code.
 
-### 2.1. Ranh giới nguyên tử là một document hay nhiều document?
+### 2.1. Is the Atomicity Boundary One Document or Many?
 
-MongoDB có ngữ nghĩa nguyên tử đối với một thao tác ghi trên **một document**. Vì vậy, `updateFirst` với filter và các operator trong một lệnh có thể bảo vệ điều kiện trên document đó.
+MongoDB provides atomic semantics for a single write operation on **one document**. Therefore, `updateFirst` combining filters and update operators in one command protects invariants within that document.
 
-Nếu nghiệp vụ phải cập nhật **hai document khác nhau** hoặc ghi outbox cùng nguồn trong một thay đổi nguyên tử, cần một transaction MongoDB được cấu hình đúng. Gọi `save` hai lần trong một method Java thông thường không tự tạo transaction.
+If business rules require modifying **two separate documents** or writing an outbox record atomically alongside the source, use a properly configured MongoDB transaction. Calling `save` twice inside an ordinary Java method does not automatically create a transaction.
 
-## 3. Mô hình entity minh họa cho bài học
+## 3. Illustrative Entity Model for This Lesson
 
-Dùng một lớp lưu trữ riêng để thể hiện cách Spring Data ánh xạ document:
+Use a dedicated persistence class to illustrate how Spring Data maps documents:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -91,25 +91,25 @@ public class ProductDocument {
     @Version
     private Long version;
 
-    // Constructor, getters và setters theo convention của dự án.
+    // Constructors, getters, and setters per project convention.
 }
 ```
 
-Các quyết định quan trọng:
+Key decisions:
 
-- `@Document("products")` xác định collection.
-- `@MongoId(FieldType.STRING)` minh họa lựa chọn giữ `_id` dạng **BSON String** cho mã sản phẩm `P-101`. Nếu schema dùng ObjectId, phải thiết kế conversion khác.
-- `@Field("price_vnd")` ánh xạ Java property `priceVnd` sang BSON field `price_vnd`.
-- `@Version` đánh dấu trường phục vụ **optimistic locking** trong những thao tác Spring Data hỗ trợ.
-- Dùng `Long` cho version giúp phân biệt entity mới chưa có version trong Java. Giá trị version ban đầu/khả năng nhận biết entity mới phụ thuộc cơ chế is-new và loại property được Spring Data sử dụng; không tự gán bừa version ở controller.
+- `@Document("products")` identifies the collection.
+- `@MongoId(FieldType.STRING)` illustrates preserving `_id` as **BSON String** for product codes like `P-101`. If the schema uses ObjectId, design conversions accordingly.
+- `@Field("price_vnd")` maps Java property `priceVnd` to BSON field `price_vnd`.
+- `@Version` marks the field used for **optimistic locking** in supported Spring Data operations.
+- Using `Long` for version distinguishes new entities lacking a version in Java. Initial version values and entity-newness detection depend on Spring Data's is-new mechanism and property type; never let controllers set arbitrary versions.
 
-Ví dụ giả định một cấu hình Spring Data MongoDB tương thích với annotation và API đang dùng. Các import cho `MongoTemplate`, `Query`, `Criteria`, `Update` sẽ xuất hiện theo từng ví dụ.
+Examples assume a Spring Data MongoDB setup compatible with the annotations and APIs shown. Imports for `MongoTemplate`, `Query`, `Criteria`, and `Update` appear as needed per snippet.
 
-### 3.1. Entity khác DTO API
+### 3.1. Entities Differ from API DTOs
 
-Không nhận nguyên một `ProductDocument` từ mọi POST/PATCH rồi lưu trực tiếp. DTO của client thường không chứa đủ mọi field của database, có thể không có version hoặc có field khách hàng không được phép sửa.
+Never accept a raw `ProductDocument` directly from every POST/PATCH and save it straight away. Client DTOs often omit database fields, lack versions, or include attributes customers are forbidden to alter.
 
-Một cấu trúc rõ hơn:
+A cleaner flow:
 
 ```text
 HTTP DTO
@@ -121,11 +121,11 @@ Spring Data MongoDB adapter
 MongoDB collection
 ```
 
-Tầng adapter quyết định **những field nào được ghi**, thay vì dựa vào một phép copy toàn bộ DTO sang entity.
+The adapter decides **which fields are written**, rather than relying on blindly copying DTO fields onto an entity.
 
-## 4. `insert`: tạo mới và không âm thầm ghi đè tài liệu đã tồn tại
+## 4. `insert`: Create New Without Silently Overwriting Existing Documents
 
-Spring Data MongoDB có:
+Spring Data MongoDB provides:
 
 ```java
 public interface ProductRepository
@@ -133,7 +133,7 @@ public interface ProductRepository
 }
 ```
 
-Khi tạo sản phẩm mới:
+Creating a new product:
 
 ```java
 ProductDocument product = new ProductDocument();
@@ -145,17 +145,17 @@ product.setStock(12);
 ProductDocument created = productRepository.insert(product);
 ```
 
-`insert` diễn đạt ý định **chỉ thêm tài liệu mới**. Nếu `_id = "P-101"` đã tồn tại và unique index bảo vệ định danh, thao tác chèn không được đổi thành cập nhật. MongoDB báo lỗi duplicate key, thường được Spring Data dịch thành một ngoại lệ thuộc nhóm `DuplicateKeyException` hoặc exception tương ứng.
+`insert` expresses **insert-only creation**. If `_id = "P-101"` already exists under the unique index protecting identity, insertion is not turned into an update. MongoDB raises a duplicate key error, typically translated by Spring Data into `DuplicateKeyException` or a matching exception.
 
-### 4.1. Khi nào ID được sinh?
+### 4.1. When Is an ID Generated?
 
-Nếu entity không có `id`, tùy kiểu ID và mapping, Spring Data/driver có thể sinh ID khi insert. Đừng suy ra mọi entity với `String id = null` sẽ tự sinh **một mã nghiệp vụ dạng `P-101`**. Nếu ứng dụng yêu cầu ID theo quy tắc nghiệp vụ, tạo ID ở ranh giới phù hợp và kiểm tra uniqueness tại database.
+If an entity lacks `id`, depending on ID type and mapping, Spring Data/driver may generate an ID on insert. Never assume an entity with `String id = null` will auto-generate **a business code like `P-101`**. If the application requires rule-based business IDs, generate them at the proper boundary and enforce uniqueness in the database.
 
-Đối với các collection có `_id` kiểu ObjectId, nên định nghĩa policy ID rõ ràng. Việc tự chuyển String 24 ký tự hex sang ObjectId ở một mapping khác có thể tạo bất đồng loại ID; `@MongoId(FieldType.STRING)` trong ví dụ nhằm **tránh nhập nhằng** cho collection này.
+For collections using ObjectId `_id`, define a clear ID policy. Automatic conversion of 24-hex Strings to ObjectId in other mappings can cause type mismatches; `@MongoId(FieldType.STRING)` here avoids **ambiguity** for this collection.
 
-### 4.2. Kiểm tra tồn tại trước insert không tránh race
+### 4.2. Checking Existence Before Insert Does Not Prevent Races
 
-Không đủ an toàn:
+Unsafe:
 
 ```java
 if (!productRepository.existsById(id)) {
@@ -163,23 +163,23 @@ if (!productRepository.existsById(id)) {
 }
 ```
 
-Hai request có thể cùng thấy “chưa có” rồi cùng insert. **Unique index** vẫn là lớp bảo vệ cuối cùng. Xử lý duplicate tại adapter/service như một tình huống cạnh tranh hoặc intent trùng, thay vì dựa vào pre-check.
+Two requests can concurrently see "not found" and both call insert. A **unique index** remains the final line of defense. Handle duplicates in adapters/services as concurrency or duplicate-intent cases instead of relying on pre-checks.
 
-### 4.3. Duplicate key không nhất thiết là retry thành công
+### 4.3. Duplicate Key Does Not Automatically Mean Successful Retry
 
-Nếu client timeout sau khi insert nhưng server đã commit, lần gửi lại cùng ID có thể nhận duplicate key. Nhưng duplicate cũng có thể do **một người khác** tạo document cùng ID.
+If a client times out after insert while the server committed, retrying with the same ID triggers a duplicate key error. However, a duplicate key can also mean **someone else** created a document with that ID.
 
-Muốn chứng minh cùng ý định, dùng `operationId`, payload hash hoặc operation record với cơ chế nguyên tử phù hợp. Không map mọi duplicate key thành “đã tạo thành công trước đó” nếu thiếu bằng chứng.
+To prove identical intent, track `operationId`, payload hashes, or operation records with an atomic mechanism. Never map every duplicate key to "previously succeeded" without proof.
 
-## 5. `save`: tạo khi được xem là mới, lưu trạng thái entity khi đã có ID
+## 5. `save`: Creates When Considered New, Persists Entity State When ID Exists
 
-`MongoRepository.save(entity)` và `MongoTemplate.save(entity)` thuận tiện cho việc lưu một đối tượng. Tuy nhiên `save` **không phải một bản vá gồm những field vừa thay đổi**.
+`MongoRepository.save(entity)` and `MongoTemplate.save(entity)` are convenient for saving an object. However, `save` **is not a surgical patch of only the fields you just mutated**.
 
-Theo metadata và chính sách is-new của Spring Data, entity mới có thể đi qua đường insert; entity đã được nhận biết là tồn tại được lưu lại qua cơ chế ghi trạng thái mapped entity. Với entity **không có version** hoặc một số trường hợp mapping, `save` có thể mang ý nghĩa upsert/replace khi dùng ID đã có; với **`@Version`**, Spring Data sử dụng cơ chế optimistic locking và có thể từ chối lưu nếu version không khớp hoặc target không còn tồn tại.
+Guided by Spring Data's metadata and is-new policy, new entities take an insert path, while existing entities persist their mapped entity state. For entities **without a version** or certain mappings, `save` can behave as upsert/replace for existing IDs; with **`@Version`**, Spring Data applies optimistic locking and rejects saves if the version mismatches or the target disappeared.
 
-Vì vậy không có một câu an toàn kiểu “`save` lúc nào cũng INSERT nếu ID chưa tồn tại” hoặc “`save` lúc nào cũng UPDATE đúng một field”. Phải đọc **entity newness, mapping, version và hành vi của API đang dùng**.
+Therefore, there is no blanket rule like "`save` always INSERTS when ID is missing" or "`save` always UPDATES one field". Always verify **entity newness, mapping, version, and exact API behavior**.
 
-### 5.1. Code lưu lại entity đã đọc
+### 5.1. Saving Back a Previously Loaded Entity
 
 ```java
 ProductDocument product = productRepository.findById("P-101")
@@ -189,19 +189,19 @@ product.setName("Áo navy");
 productRepository.save(product);
 ```
 
-Đây là một cách lưu **entity state**. Nếu entity được đọc từ trước và có `description`, `stock` hoặc field khác đã cũ, lưu toàn bộ state có thể ghi lại trạng thái không còn mới, trừ khi cơ chế version phát hiện xung đột.
+This persists **entity state**. If the entity was loaded earlier and `description`, `stock`, or other fields changed since, saving the full state can overwrite fresher values unless versioning catches the conflict.
 
-Nếu chỉ muốn đổi tên, ứng dụng có thể dùng `Update.set("name", ...)` với filter thích hợp, để tránh vô tình mang các field khác vào thao tác.
+When only renaming, `Update.set("name", ...)` with an appropriate filter avoids dragging unrelated fields into the write.
 
-### 5.2. `save` trên POJO không có dirty tracking kiểu JPA mặc định
+### 5.2. `save` on POJOs Has No JPA-Style Dirty Tracking by Default
 
-Không nên suy rằng vì lập trình viên chỉ gọi `setName()`, Spring Data MongoDB sẽ tự tìm ra “chỉ name dirty” và phát `$set` đúng field đó theo cơ chế JPA persistence context.
+Do not assume that because you only called `setName()`, Spring Data MongoDB automatically diffs "only name is dirty" and emits `$set` for that field alone like a JPA persistence context.
 
-Cơ chế lưu của Spring Data MongoDB dựa trên **trạng thái entity được mapped** và đường ghi của `save`, không phải một lời hứa phổ quát về dirty checking/field-level patch. Với `@Version`, chi tiết lệnh có thể khác cách ghi của entity không version, nhưng **mục đích vẫn là lưu trạng thái entity theo mapper**, không phải chỉ trường đã đổi trong command PATCH.
+Spring Data MongoDB persistence relies on the **mapped entity state** and `save` execution path, not a universal dirty-checking/field-level patch guarantee. Even when `@Version` alters the underlying update command details compared to unversioned saves, **its purpose remains saving mapped entity state**, not surgical PATCH semantics.
 
-### 5.3. Một tài liệu có field chưa được entity khai báo
+### 5.3. Documents Containing Unmapped Fields
 
-Ví dụ BSON chứa:
+Suppose BSON holds:
 
 ```javascript
 {
@@ -212,13 +212,13 @@ Ví dụ BSON chứa:
 }
 ```
 
-Nếu Spring Data entity không có `extraMetadata`, đường lưu **thay thế document** có thể loại bỏ field này. Với đường lưu versioned và mapping đặc thù, hành vi với field không được mapped/null có thể phụ thuộc cách update document được xây.
+If the Spring Data entity lacks `extraMetadata`, a **document replacement** save path can drop that field. With versioned writes and custom mappings, handling of unmapped/null fields depends on how the update document is built.
 
-**Đừng đặt giả định “unmapped fields chắc chắn luôn còn” hoặc “chắc chắn luôn mất” cho mọi phiên bản/cấu hình**. Nếu cần preserve field, dùng cập nhật có chọn lọc và integration test kiểm tra BSON thật sau khi ghi.
+**Never assume "unmapped fields definitely survive" or "definitely vanish" across all versions/configs.** To preserve unmapped fields, use targeted updates and integration tests inspecting raw BSON after writes.
 
-## 6. Thí nghiệm lost update với hai bản entity
+## 6. Lost-Update Experiment with Two Entity Copies
 
-Giả sử tạm thời một entity **không khai báo `@Version`**, hoặc một writer bỏ qua optimistic locking:
+Temporarily assume an entity **without `@Version`**, or a writer bypassing optimistic locking:
 
 ```java
 ProductDocument a = productRepository.findById("P-101")
@@ -234,23 +234,23 @@ b.setStock(11);
 productRepository.save(b);
 ```
 
-Đây là mẫu minh họa một lịch sử cập nhật cũ: `b` vẫn mang `name="Áo xanh"` nên việc lưu lại trạng thái `b` có thể ghi đè thay đổi của `a`.
+This illustrates the classic overwrite hazard: `b` still holds `name="Áo xanh"`, so saving `b` can overwrite `a`'s name change.
 
-**Cẩn trọng:** nếu entity có `@Version` và mọi writer đi qua đường optimistic locking phù hợp, lần `save(b)` với version cũ phải bị từ chối thay vì âm thầm ghi đè. Khi kiểm thử vấn đề, hãy tách rõ kịch bản **không có OCC** và kịch bản **có OCC**.
+**Caution:** if the entity has `@Version` and every writer uses optimistic-locking-aware paths, `save(b)` with the stale version is rejected instead of silently overwriting. When testing this issue, separate the **without-OCC** scenario from the **with-OCC** scenario.
 
-### 6.1. Vì sao `synchronized` trong service không đủ?
+### 6.1. Why `synchronized` in a Service Is Insufficient
 
-`synchronized` chỉ khóa những luồng cùng chia sẻ lock trong **một JVM**. Khi ứng dụng chạy trên nhiều pod hoặc có job/consumer riêng, lock đó không bảo vệ MongoDB.
+`synchronized` only locks threads sharing a monitor inside **one JVM**. Across multiple pods or separate worker/consumer jobs, JVM locks do not protect MongoDB.
 
-Điều kiện chống lost update phải được bảo vệ **ở thao tác database** bằng version/CAS, update operator phù hợp hoặc transaction/lock theo yêu cầu.
+Lost-update protection must be enforced **at the database operation** via versions/CAS, atomic update operators, or transactions/locks as required.
 
-### 6.2. Không thể sửa bằng cách đọc lại sau `save`
+### 6.2. Re-Reading After `save` Does Not Fix Anything
 
-Đọc lại chỉ cho biết trạng thái tại một thời điểm **sau ghi**, không ngăn lần save đã ghi đè trước đó. Nếu cần tránh mất thay đổi, phải **ngăn thao tác không còn hợp lệ trước/đúng lúc commit**, không chỉ phát hiện khi đã muộn.
+Re-reading only shows the state at a moment **after the write**; it did not prevent the stale save from overwriting earlier changes. To prevent lost updates, **reject invalid writes before/at commit time**, not after the damage is done.
 
-## 7. `@Version`: optimistic locking cho entity được lưu bởi Spring Data
+## 7. `@Version`: Optimistic Locking for Spring Data Persisted Entities
 
-`@Version` cho phép Spring Data MongoDB dùng version trong những thao tác được hỗ trợ để nhận diện entity đã thay đổi kể từ lúc được đọc.
+`@Version` lets Spring Data MongoDB include the version in supported operations to detect whether an entity changed since it was read.
 
 ```java
 @Document("products")
@@ -267,18 +267,18 @@ public class ProductDocument {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```text
-A đọc version=7
-B đọc version=7
-A save -> version được tăng theo cơ chế Spring Data
-B save -> version cũ không khớp -> optimistic locking conflict
+A reads version=7
+B reads version=7
+A saves -> version advances per Spring Data mechanism
+B saves -> stale version mismatches -> optimistic locking conflict
 ```
 
-Khi cập nhật versioned entity theo đường `save` được hỗ trợ, Spring Data có thể ném `OptimisticLockingFailureException` nếu bản ghi đã được cập nhật bởi người khác. Khả năng phát hiện xung đột phụ thuộc **acknowledged writes** và phiên bản Spring Data/driver phù hợp; `w:0` không thích hợp khi cần xác nhận conflict.
+When updating a versioned entity via supported `save` paths, Spring Data throws `OptimisticLockingFailureException` if the document was already modified by someone else. Conflict detection relies on **acknowledged writes** and compatible Spring Data/driver versions; `w:0` is unsuitable when conflict detection is needed.
 
-### 7.1. Xử lý lỗi ở service
+### 7.1. Service-Layer Error Handling
 
 ```java
 try {
@@ -290,13 +290,13 @@ try {
 }
 ```
 
-`ProductVersionConflictException` là exception do ứng dụng định nghĩa. REST API có thể trả `409 Conflict` hoặc `412 Precondition Failed` khi dùng HTTP `If-Match`, tùy hợp đồng.
+`ProductVersionConflictException` is an application-defined exception. REST APIs can return `409 Conflict`, or `412 Precondition Failed` when honoring HTTP `If-Match`, per contract.
 
-**Không** tự bắt exception rồi đọc version mới và `save` lại toàn entity cũ nếu điều đó sẽ ghi đè ý định của request khác.
+**Never** catch the exception, silently read the latest version, and re-save the stale entity if doing so overwrites the other request's intent.
 
-### 7.2. Version không bảo vệ đường ghi bỏ qua điều kiện
+### 7.2. Version Does Not Protect Write Paths That Omit the Guard
 
-Nếu một job dùng raw MongoDB driver:
+If a job uses the raw MongoDB driver:
 
 ```java
 productsRaw.updateOne(
@@ -305,25 +305,25 @@ productsRaw.updateOne(
 );
 ```
 
-thì annotation `@Version` trên Java entity không tự được MongoDB server biết đến. Nó chỉ có tác dụng thông qua **đường mapping/ghi áp dụng quy tắc version**.
+MongoDB Server has no knowledge of the `@Version` annotation on the Java entity. It only works through **mapping/write paths that enforce version checks**.
 
-Tương tự, nếu gọi `MongoTemplate.updateFirst` với query chỉ có ID, ứng dụng không thể mặc định thao tác này sẽ tự từ chối khi một request khác đã sửa version. Muốn CAS, phải đưa **expectedVersion** vào filter.
+Similarly, calling `MongoTemplate.updateFirst` with a query filtering only by ID will not automatically reject concurrent version updates. For CAS, put **expectedVersion** directly in the filter.
 
-### 7.3. Không gán version thủ công không kiểm soát
+### 7.3. Never Allow Uncontrolled Manual Version Assignment
 
-Đừng để client tùy ý gửi version “999999” rồi save một entity và mong Spring Data bảo vệ nghiệp vụ. Version là token kiểm soát đồng thời, không phải field tự do để người dùng tăng/giảm.
+Never let clients submit version `"999999"` and save the entity expecting Spring Data to protect business invariants. Version is a concurrency token, not a free-form user-editable field.
 
-Đặt `expectedVersion` trong command, validate miền giá trị, và bảo đảm version hiện tại do nguồn dữ liệu quản lý.
+Carry `expectedVersion` in commands, validate ranges, and ensure current versions are managed solely by the persistence source.
 
-## 8. `MongoTemplate.updateFirst`: sửa đúng các field cần thay đổi
+## 8. `MongoTemplate.updateFirst`: Modifying Only Target Fields
 
-Khác `save`, `updateFirst` nhận:
+Unlike `save`, `updateFirst` takes:
 
-- `Query`: điều kiện tìm document.
-- `Update`: tập operator như `$set`, `$unset`, `$inc`.
-- Entity class hoặc collection name để áp dụng mapping tùy overload.
+- `Query`: criteria locating the document.
+- `Update`: operators such as `$set`, `$unset`, `$inc`.
+- Entity class or collection name to apply mapping depending on the overload.
 
-Ví dụ chỉ đổi tên:
+Example renaming only the product name:
 
 ```java
 Query query = Query.query(
@@ -338,7 +338,7 @@ UpdateResult result = mongoTemplate.updateFirst(
 );
 ```
 
-Câu lệnh có ý nghĩa tương tự:
+Equivalent MongoDB command:
 
 ```javascript
 db.products.updateOne(
@@ -347,9 +347,9 @@ db.products.updateOne(
 )
 ```
 
-Đường update có chọn lọc giúp không gửi `stock`, `description`, `price_vnd` chỉ vì chúng có trong một entity cũ.
+Selective updates avoid touching `stock`, `description`, or `price_vnd` just because they sit on an old entity copy.
 
-### 8.1. Phân biệt không match và không sửa giá trị
+### 8.1. Distinguishing No-Match from Unchanged Value
 
 ```java
 if (!result.wasAcknowledged()) {
@@ -362,21 +362,21 @@ long matched = result.getMatchedCount();
 long modified = result.getModifiedCount();
 ```
 
-- `matched=0`: không có document khớp filter ở thời điểm update.
-- `matched=1, modified=0`: có thể vì giá trị đặt giống giá trị đang lưu, hoặc trường hợp update không làm thay đổi BSON theo semantics MongoDB.
-- `modified=1`: document đã thay đổi theo result acknowledged.
+- `matched=0`: no document satisfied the filter at update time.
+- `matched=1, modified=0`: matched, yet the target value equaled what was already stored, or the update produced no BSON change per MongoDB semantics.
+- `modified=1`: the document changed per acknowledged result.
 
-Không hiểu `modified=0` là “không có sản phẩm”; cần xem `matchedCount` và điều kiện query.
+Never interpret `modified=0` as "product not found"; inspect `matchedCount` and query filters.
 
-### 8.2. Lưu ý trường version
+### 8.2. Note on the Version Field
 
-Với entity có `@Version`, Spring Data MongoDB có cơ chế **tăng version tự động cho một số update không chỉ định version** theo hành vi của `Update` và bản phát hành tương ứng. Nhưng **tăng version không giống kiểm tra expectedVersion**.
+For entities with `@Version`, Spring Data MongoDB can **auto-increment version on certain updates that omit version** depending on `Update` behavior and release version. Still, **incrementing version is not the same as checking expectedVersion**.
 
-Nếu một request cần chống lost update, bạn **phải đặt version kỳ vọng vào query**, không dựa vào việc version tự tăng sau ghi. Khi tự `Update.inc("version", 1L)`, không nên đồng thời để thêm một cơ chế tăng version lần nữa mà chưa xác minh cách mapper nhận diện update.
+To prevent lost updates, you **must put expectedVersion in the query filter**, rather than relying on post-write auto-incrementing. When calling `Update.inc("version", 1L)` explicitly, avoid triggering a second framework bump without verifying how the mapper inspects updates.
 
-## 9. CAS bằng `updateFirst`: chặn ghi đè dựa trên expectedVersion
+## 9. CAS with `updateFirst`: Blocking Overwrites via `expectedVersion`
 
-Một phiên bản cập nhật tên an toàn hơn:
+A safer rename implementation:
 
 ```java
 static UpdateResult renameIfCurrent(
@@ -404,18 +404,18 @@ static UpdateResult renameIfCurrent(
 }
 ```
 
-Trong ví dụ, trường `version` được **đưa vào cả điều kiện và thao tác tăng**. Nó được thực thi trong cùng thao tác update trên document nên hai request dùng cùng `expectedVersion` không thể cùng cập nhật phiên bản đó khi các writer tuân thủ quy tắc.
+Here `version` appears **in both the filter condition and the increment operation**. Both run in one atomic document update, so two requests carrying the same `expectedVersion` cannot both update that version as long as writers follow the contract.
 
-Khi dùng `@Version` cùng custom updates, cần quy ước **một cách tăng version**: ở đây đã chỉ định `inc`, không để nhiều cơ chế cùng tăng ngoài dự kiến.
+When mixing `@Version` with custom updates, adopt **one clear increment convention**: here `inc` is explicit, avoiding accidental double increments.
 
-### 9.1. Kết quả zero match chưa phân biệt NOT_FOUND và CONFLICT
+### 9.1. Zero Matches Do Not Distinguish NOT_FOUND from CONFLICT
 
-Nếu `matched=0`, có hai khả năng:
+When `matched=0`, two possibilities exist:
 
-- Sản phẩm chưa tồn tại/bị xóa.
-- Sản phẩm tồn tại nhưng version không còn bằng expectedVersion.
+- The product does not exist or was deleted.
+- The product exists, yet version no longer equals `expectedVersion`.
 
-Có thể đọc lại theo ID để phân loại **ở thời điểm đọc lại**. Nhưng dữ liệu có thể đổi thêm giữa hai lệnh, nên đọc lại không phải một snapshot của thời điểm CAS bị từ chối.
+You can re-read by ID to classify **as of the re-read**. Remember data may change again between the two commands, so the re-read is not an atomic snapshot of the moment CAS failed.
 
 ```java
 if (result.getMatchedCount() == 0) {
@@ -423,20 +423,20 @@ if (result.getMatchedCount() == 0) {
         Query.query(Criteria.where("_id").is(id)),
         ProductDocument.class
     );
-    // exists == false: không thấy khi kiểm tra lại
-    // exists == true: khả năng version conflict.
+    // exists == false: absent at re-check
+    // exists == true: likely a version conflict.
 }
 ```
 
-Nếu API cần chứng minh kết quả chính xác của một intent sau lỗi mạng, phải lưu thêm operation ID/operation record thích hợp; chỉ đọc lại trạng thái hiện tại có thể chưa đủ.
+If an API must confirm the exact outcome of an intent after a network failure, store an operation ID/operation record; re-reading current state alone may not suffice.
 
-### 9.2. Không tạo transaction cho mỗi CAS một document nếu không cần
+### 9.2. Do Not Create Transactions for Single-Document CAS Unless Needed
 
-Một update đơn lẻ với filter phiên bản và các update operators trên **một document** đã có ranh giới nguyên tử phù hợp. Transaction nhiều document có thể cần khi đồng thời sửa stock và ledger ở các document riêng, nhưng không phải điều kiện bắt buộc chỉ để đổi tên một document.
+A single update combining a version filter and update operators on **one document** already has the right atomicity boundary. Multi-document transactions make sense when updating stock and a separate ledger document together, not just to rename one document safely.
 
-## 10. `findAndModify`: cập nhật và nhận document mới trong cùng thao tác
+## 10. `findAndModify`: Updating and Returning the New Document Atomically
 
-Khi service cần biết trạng thái **ngay sau chính thao tác cập nhật**, dùng `findAndModify` với tùy chọn `returnNew(true)`.
+When a service needs the exact state **right after that update**, use `findAndModify` with `returnNew(true)`.
 
 ```java
 Query query = Query.query(
@@ -459,68 +459,68 @@ ProductDocument updated = mongoTemplate.findAndModify(
 );
 
 if (updated == null) {
-    // Không có document match; xử lý NOT_FOUND/CONFLICT.
+    // No document matched; handle NOT_FOUND/CONFLICT.
 } else {
-    // updated là document sau thay đổi của thao tác.
+    // updated reflects the post-operation document.
 }
 ```
 
-Lợi ích so với `updateFirst` rồi `findById`:
+Advantages over `updateFirst` followed by `findById`:
 
-- Trả về trạng thái sau update trong cùng một thao tác trên document.
-- Tránh một lượt đọc riêng có thể thấy phiên bản do request khác cập nhật sau đó.
-- Phù hợp với CAS yêu cầu trả version mới hoặc giá trị được server cập nhật.
+- Returns post-update state within the same single-document operation.
+- Avoids a separate read seeing changes from a subsequent concurrent request.
+- Suits CAS flows needing the incremented version or server-updated values back immediately.
 
-**Giới hạn:** nếu query không match, trả `null` không tự phân biệt thiếu ID với conflict. Và khi client timeout sau gửi, trạng thái commit vẫn có thể chưa xác định; `findAndModify` không làm mọi lỗi mạng biến mất.
+**Limitations:** on zero match, returning `null` does not separate missing ID from conflict. And if the client times out after sending, commit status remains unknown; `findAndModify` does not eliminate network uncertainty.
 
-### 10.1. `returnNew` khác `upsert`
+### 10.1. `returnNew` Differs from `upsert`
 
-`returnNew(true)` chỉ chọn **document trả về trước hay sau update**. Nó **không** có nghĩa sẽ tự tạo mới document nếu không match. Nếu muốn tạo, phải bật `upsert(true)` có chủ ý; nếu muốn CAS không tạo dữ liệu mới, giữ upsert tắt.
+`returnNew(true)` only selects **pre-update vs. post-update document return**. It **does not** create a new document when nothing matches. To create on miss, enable `upsert(true)` explicitly; for strict CAS updates, keep upsert disabled.
 
-### 10.2. Dữ liệu trả về phụ thuộc projection/mapping
+### 10.2. Returned Data Depends on Projection/Mapping
 
-Nếu query dùng field mapping, converter hoặc projection tùy biến, object nhận được có thể không chứa mọi BSON field. Không dùng object đó làm bằng chứng tồn tại của các field ngoài contract khi mapper bỏ qua chúng.
+If a query uses field mapping, converters, or custom projections, the returned object might exclude certain BSON fields. Never treat that object as proof that omitted fields don't exist in the database.
 
-## 11. PATCH ba trạng thái: không gửi, null và giá trị
+## 11. Three-State PATCH: Omitted, Null, and Value
 
-Một request thay đổi profile có thể là:
+A profile update request might be:
 
 ```json
 {}
 ```
 
-Nghĩa là **không động đến nickname**.
+Meaning **leave nickname untouched**.
 
 ```json
 {"nickname": null}
 ```
 
-Có thể được hợp đồng quy định là **xóa nickname**.
+Which the API contract may define as **remove nickname**.
 
 ```json
 {"nickname": "Minh"}
 ```
 
-Nghĩa là **gán nickname mới**.
+Meaning **set a new nickname**.
 
-MongoDB phân biệt:
+MongoDB distinguishes:
 
-- `$set: {nickname: null}`: field **tồn tại** với BSON Null.
-- `$unset: {nickname: ""}`: field **không còn tồn tại**.
-- Không có operator trên `nickname`: giữ nguyên field hiện tại.
+- `$set: {nickname: null}`: field **exists** with BSON Null.
+- `$unset: {nickname: ""}`: field **no longer exists**.
+- No operator on `nickname`: existing field stays unchanged.
 
-**JSON PATCH semantics phải được định nghĩa ở tầng API**. Không mặc định mọi JSON null đều phải chuyển sang `$unset`; đối với JSON Merge Patch, JSON Patch hay custom PATCH, quy tắc có thể khác nhau.
+**JSON PATCH semantics must be defined at the API layer.** Never assume every JSON null maps to `$unset`; JSON Merge Patch, JSON Patch, and custom PATCH contracts define different rules.
 
-### 11.1. Dùng JsonNode để giữ thông tin field presence
+### 11.1. Using `JsonNode` to Preserve Field Presence
 
-Ví dụ với Jackson:
+Example with Jackson:
 
 ```java
 static Update buildNicknamePatch(JsonNode payload) {
     Update update = new Update();
 
     if (!payload.has("nickname")) {
-        return update; // Không thay đổi nickname.
+        return update; // Leave nickname untouched.
     }
 
     JsonNode node = payload.get("nickname");
@@ -544,50 +544,50 @@ static Update buildNicknamePatch(JsonNode payload) {
 }
 ```
 
-Hàm chỉ tạo `Update`, **chưa gửi lệnh**. Nếu payload không có field cần đổi, nên trả “no changes” và không gọi database bằng một update rỗng. Ứng dụng cũng nên từ chối hoặc xử lý có kiểm soát các field không được hỗ trợ.
+This helper only builds `Update`; **it does not execute a command**. If the payload has no fields to change, return "no changes" rather than sending an empty update to the database. Also reject or explicitly handle unsupported fields.
 
-### 11.2. Vì sao DTO nullable dễ làm sai PATCH?
+### 11.2. Why Nullable DTOs Break PATCH Semantics
 
 ```java
 public record ProfilePatch(String nickname) {}
 ```
 
-Khi Jackson deserialize, `nickname == null` có thể đến từ **field thiếu** hoặc field có JSON null. Nếu service không giữ thông tin presence, nó không biết nên giữ hay xóa.
+When Jackson deserializes into this record, `nickname == null` can come from **an omitted field** or an explicit JSON null. Without tracking presence, the service cannot tell whether to keep or delete.
 
-Có thể dùng `JsonNode`, kiểu tri-state do ứng dụng định nghĩa hoặc thư viện hỗ trợ field presence đã được kiểm chứng; không dùng `Optional` đơn thuần rồi mặc định nó giải quyết đủ ba trạng thái.
+Use `JsonNode`, a custom tri-state wrapper, or a verified presence-tracking library; never rely on bare `Optional` assuming it cleanly handles all three states out of the box.
 
-### 11.3. Chỉ update field được cho phép
+### 11.3. Update Only Permitted Fields
 
-Không cho client truyền:
+Never let clients send:
 
 ```json
 {"_id":"P-101","version":999,"isAdmin":true}
 ```
 
-rồi tự động chuyển mọi property thành `Update.set(name, value)`. Điều này có thể tạo **mass assignment vulnerability** hoặc phá bất biến.
+and blindly turn every property into `Update.set(name, value)`. That creates a **mass assignment vulnerability** or breaks invariants.
 
-Danh sách field được phép PATCH phải được whitelist, kiểm tra quyền theo entity/tenant, validate kiểu và thực hiện conditional update nếu cần.
+Allowlist patchable fields, verify entity/tenant permissions, validate types, and issue conditional updates where required.
 
-## 12. `Update.set`, `unset`, `inc` và các operator khác
+## 12. `Update.set`, `unset`, `inc`, and Other Operators
 
-Spring Data MongoDB `Update` là công cụ biểu diễn MongoDB update operators.
+Spring Data MongoDB `Update` models MongoDB update operators.
 
-| Thao tác Spring | Tương đương MongoDB | Use case |
+| Spring Operation | MongoDB Equivalent | Use Case |
 | --- | --- | --- |
-| `new Update().set("name", "X")` | `$set` | Gán một field |
-| `new Update().unset("nickname")` | `$unset` | Loại field |
-| `new Update().inc("stock", -1)` | `$inc` | Điều chỉnh số nguyên/counter |
-| `new Update().setOnInsert("createdAt", date)` | `$setOnInsert` | Chỉ gán khi upsert tạo mới |
-| `new Update().push("tags", tag)` | `$push` | Thêm phần tử vào array |
-| `new Update().addToSet("tags", tag)` | `$addToSet` | Thêm khi phần tử chưa có theo điều kiện equality |
-| `new Update().pull("tags", tag)` | `$pull` | Xóa phần tử khớp khỏi array |
-| `new Update().rename("oldName", "newName")` | `$rename` | Đổi tên field theo nhu cầu migration |
+| `new Update().set("name", "X")` | `$set` | Assign a field |
+| `new Update().unset("nickname")` | `$unset` | Remove a field |
+| `new Update().inc("stock", -1)` | `$inc` | Adjust integer/counter |
+| `new Update().setOnInsert("createdAt", date)` | `$setOnInsert` | Assign only when upsert creates |
+| `new Update().push("tags", tag)` | `$push` | Append element to array |
+| `new Update().addToSet("tags", tag)` | `$addToSet` | Add if equivalent element absent |
+| `new Update().pull("tags", tag)` | `$pull` | Remove matching elements from array |
+| `new Update().rename("oldName", "newName")` | `$rename` | Rename field during migrations |
 
-Đây là các operator khác nhau, không thể thay thế bằng một lần `save` mà không xét concurrency và mapping.
+These operators have distinct semantics and cannot be substituted by a blind `save` without addressing concurrency and mapping.
 
-### 12.1. Tăng stock: đừng đọc rồi save
+### 12.1. Updating Stock: Never Read-Then-Save
 
-Rủi ro:
+Risky:
 
 ```java
 ProductDocument product = repository.findById(id)
@@ -597,9 +597,9 @@ product.setStock(product.getStock() - 1);
 repository.save(product);
 ```
 
-Hai request có thể cùng đọc stock=12 và cùng lưu stock=11 nếu không có OCC phù hợp.
+Two requests can both read stock=12 and both save stock=11 without OCC.
 
-Một hướng dùng update operator nguyên tử:
+Atomic update operator approach:
 
 ```java
 Query query = Query.query(
@@ -615,24 +615,24 @@ UpdateResult result = mongoTemplate.updateFirst(
 );
 ```
 
-Điều kiện `stock > 0` và `$inc` trong cùng update bảo vệ bất biến **stock không bị trừ dưới 0 bởi đường ghi này**, với giả định các writer khác tuân thủ quy tắc và stock là kiểu số hợp lệ.
+Putting `stock > 0` and `$inc` in the same update protects the invariant **stock never drops below 0 on this write path**, assuming other writers respect the rule and stock is a valid number.
 
-### 12.2. Không hiểu `matched=0` là lỗi mạng
+### 12.2. Do Not Treat `matched=0` as a Network Failure
 
-Nếu không có document nào match `_id` và `stock > 0`, có thể:
+If no document matches `_id` and `stock > 0`, possible causes are:
 
-- ID không tồn tại.
-- Stock bằng 0.
-- Stock thiếu/sai kiểu.
-- Một thay đổi đồng thời làm điều kiện không còn đúng.
+- Missing ID.
+- Stock is 0.
+- Stock field missing or wrong type.
+- A concurrent modification invalidated the condition.
 
-Hãy phân loại kết quả theo nghiệp vụ; không tự retry vì “update không thành công” trong khi thực chất điều kiện đã bị từ chối.
+Classify results per business semantics; never blindly retry "because the update failed" when the database rightfully rejected the precondition.
 
-### 12.3. `$inc` không tự làm intent idempotent
+### 12.3. `$inc` Does Not Make Business Intent Idempotent
 
-Nếu client timeout sau khi `$inc("stock",-1)` đã được server áp dụng, retry toàn use case có thể trừ **hai lần**. Muốn gắn một lần trừ với một đơn hàng, cần ID ổn định, điều kiện và/hoặc ledger tương ứng.
+If the client times out after `$inc("stock",-1)` executed on the server, retrying the entire use case deducts **twice**. Binding one deduction to one order requires stable IDs, conditions, and/or an operation ledger.
 
-## 13. Cập nhật nested field và array: một đường dẫn sai có thể thay cả object
+## 13. Updating Nested Fields and Arrays: One Wrong Path Replaces the Whole Object
 
 Document:
 
@@ -647,42 +647,42 @@ Document:
 }
 ```
 
-Nếu chỉ đổi `displayName`:
+To change only `displayName`:
 
 ```java
 new Update()
     .set("profile.displayName", "Áo navy");
 ```
 
-sẽ nhắm vào một field lồng cụ thể.
+targets that specific nested field.
 
-Trong khi:
+Whereas:
 
 ```java
 new Update()
     .set("profile", Map.of("displayName", "Áo navy"));
 ```
 
-gán lại **toàn bộ giá trị `profile`** theo object được serialize, có thể làm mất `language` và `theme`.
+replaces the **entire `profile` object** with the serialized map, erasing `language` and `theme`.
 
-### 13.1. Dotted path không tự giải quyết mọi trường hợp
+### 13.1. Dotted Paths Do Not Solve Every Case
 
-Nếu `profile` hiện tại là String hoặc kiểu khác Object, update dotted path có thể lỗi. Nếu cấu trúc array chứa nhiều phần tử cần cập nhật theo predicate, có thể cần positional operator hoặc array filters; không dùng `set("addresses", partialList)` nếu chỉ muốn cập nhật một địa chỉ.
+If `profile` is currently a String or non-object type, dotted-path updates can fail. For arrays with multiple elements needing predicate matching, positional operators or array filters may be needed; never call `set("addresses", partialList)` when updating one address.
 
-### 13.2. Thao tác trên array thay vì save list cũ
+### 13.2. Array Operators vs. Saving Stale Lists
 
-Giả sử hai request cùng muốn thêm tag:
+Suppose two requests concurrently add tags:
 
 ```text
-A đọc tags = ["basic"]
-B đọc tags = ["basic"]
-A thêm "summer" và save -> ["basic","summer"]
-B thêm "sale" và save -> ["basic","sale"]
+A reads tags = ["basic"]
+B reads tags = ["basic"]
+A adds "summer" and saves -> ["basic","summer"]
+B adds "sale" and saves -> ["basic","sale"]
 ```
 
-Một tag có thể bị mất nếu lưu toàn bộ list theo snapshot cũ.
+A tag disappears when re-saving the full stale list.
 
-Với use case thêm phần tử nếu chưa có:
+When adding unique elements:
 
 ```java
 mongoTemplate.updateFirst(
@@ -692,11 +692,11 @@ mongoTemplate.updateFirst(
 );
 ```
 
-Dùng `$push` khi cho phép trùng và thứ tự thêm là điều cần thiết. Để loại phần tử, `pull` phù hợp hơn ghi đè cả list. Không suy ra MongoDB array là một set nghiệp vụ hoàn chỉnh chỉ từ `addToSet`: điều kiện equality của object, thứ tự và phần tử legacy vẫn cần kiểm chứng.
+Use `$push` when duplicates and insertion order matter. For removals, `pull` is safer than overwriting the entire list. Never treat MongoDB arrays as full business sets solely from `addToSet`: verify object equality semantics, ordering, and legacy elements.
 
-## 14. `upsert`: update nếu match, tạo mới nếu không match
+## 14. `upsert`: Update If Matched, Create If Unmatched
 
-`MongoTemplate.upsert(query, update, EntityClass.class)` có ý nghĩa **tạo document khi không tìm thấy**. Nó khác `insert` và cũng khác `updateFirst` mặc định.
+`MongoTemplate.upsert(query, update, EntityClass.class)` **creates a document when none matches**. It differs from `insert` and default `updateFirst`.
 
 ```java
 Query query = Query.query(
@@ -713,14 +713,14 @@ UpdateResult result = mongoTemplate.upsert(
 );
 ```
 
-- Nếu document match: áp dụng update trên document đó.
-- Nếu không match: MongoDB có thể tạo document mới từ điều kiện và update fields theo ngữ nghĩa upsert.
-- `setOnInsert` chỉ có tác dụng ở nhánh tạo mới.
-- `getUpsertedId()` có thể cho biết ID được tạo nếu nhánh upsert thành công theo mức acknowledgment.
+- If a document matches: applies the update to that document.
+- If none matches: MongoDB inserts a new document from query conditions and update operators per upsert semantics.
+- `setOnInsert` applies only in the creation branch.
+- `getUpsertedId()` returns the generated ID if creation occurred under acknowledged writes.
 
-### 14.1. Cẩn trọng: điều kiện version có thể dẫn tới upsert sai
+### 14.1. Caution: Version Conditions Can Misdirect Upserts
 
-Không nên chuyển một CAS update:
+Never switch a CAS update:
 
 ```java
 Query.query(
@@ -729,59 +729,59 @@ Query.query(
 )
 ```
 
-sang `upsert` chỉ để “tránh trả no-match”. Nếu ID tồn tại nhưng version khác, query không match; nhánh upsert có thể cố **tạo tài liệu khác/cùng _id**, dẫn đến duplicate-key hoặc hành vi không mong muốn.
+to `upsert` just to "avoid no-match responses". When the ID exists at a different version, the query misses; the upsert branch tries to **create a new document with the same `_id`**, triggering duplicate-key errors or unintended behavior.
 
-**CAS có mục tiêu “chỉ sửa nếu version đúng” thường phải dùng `updateFirst`/`findAndModify` với upsert tắt**, không phải tự động tạo mới.
+**CAS intended to "update only if version matches" must use `updateFirst`/`findAndModify` with upsert disabled**, never auto-creation.
 
-### 14.2. Upsert cần uniqueness để chống race
+### 14.2. Upserts Need Uniqueness to Prevent Races
 
-Hai request cùng không tìm thấy document có thể cạnh tranh tạo mới. Unique index trên `_id` hoặc khóa nghiệp vụ phù hợp vẫn cần để bảo vệ định danh. Không dựa vào `upsert` như một transaction nguyên tử đa document hay “always only once” cho mọi ý định.
+Two concurrent requests finding no document can race to create one. A unique index on `_id` or the business key is still required to protect identity. Never treat `upsert` as a multi-document atomic transaction or "always-only-once" guarantee.
 
-### 14.3. Không dùng upsert để tạo document thiếu field bắt buộc
+### 14.3. Never Use Upsert to Create Documents Missing Required Fields
 
-Nếu entity yêu cầu `sku`, `currency`, `createdAt`, `ownerId` nhưng Update chỉ có `name`, nhánh tạo mới có thể tạo document thiếu các trường đó hoặc bị schema validation từ chối.
+If the entity requires `sku`, `currency`, `createdAt`, and `ownerId` while `Update` sets only `name`, the insert branch produces an incomplete document or fails schema validation.
 
-Thiết kế tách rõ:
+Keep commands separate:
 
-- **Create command:** validate đủ dữ liệu, `insert`.
-- **Update-existing command:** `updateFirst`/CAS với upsert false.
-- **Create-or-update thật sự:** `upsert`, có `setOnInsert` và validation/unique index thích hợp.
+- **Create command:** validate all fields, call `insert`.
+- **Update-existing command:** `updateFirst`/CAS with upsert false.
+- **True create-or-update:** `upsert` with `setOnInsert` and matching validation/unique indexes.
 
-## 15. `save`, `insert` và `upsert` khi tài liệu đã/không tồn tại
+## 15. `save`, `insert`, and `upsert` When Documents Exist or Are Absent
 
-| Trạng thái đầu vào | `insert` | `save` | `updateFirst` | `upsert` |
+| Input State | `insert` | `save` | `updateFirst` | `upsert` |
 | --- | --- | --- | --- | --- |
-| ID chưa tồn tại | Tạo mới khi hợp lệ | Có thể tạo mới theo is-new/version/mapping | Mặc định 0 matched, không tạo | Tạo mới theo query/update |
-| ID đã tồn tại | Duplicate key/unique conflict | Lưu entity state, có thể có OCC | Sửa field được chỉ định khi filter match | Sửa khi match |
-| ID tồn tại nhưng version khác | Tạo mới cùng ID bị từ chối | Có `@Version`: có thể bị optimistic locking failure | Query CAS: 0 matched | Có thể rẽ nhánh tạo mới không mong muốn |
-| Payload chỉ có một field | Không đủ cho schema create nếu field bắt buộc | Có nguy cơ mất/làm đổi field không gửi | Phù hợp nếu dùng `$set` chọn lọc | Cần xét đủ field cho nhánh tạo mới |
-| Cần kết quả document mới | Entity insert/save được trả về | Entity được trả về theo API | Chỉ có UpdateResult | Upsert ID hoặc UpdateResult |
-| Cần cập nhật rồi trả state sau | Không phải mục đích chính | Không phải một lệnh PATCH có trả document sau update | Có thể đọc lại nhưng có race | Có thể dùng `findAndModify` theo mục đích |
+| ID does not exist | Inserts when valid | May insert per is-new/version/mapping | Default 0 matched, no insert | Inserts per query/update |
+| ID already exists | Duplicate key/unique conflict | Persists entity state, OCC if versioned | Modifies specified fields if filter matches | Modifies when matched |
+| ID exists with different version | Rejects duplicate ID | With `@Version`: optimistic locking failure | CAS query: 0 matched | May erroneously branch to insert |
+| Payload has only one field | Insufficient for create schema with required fields | Risks erasing/changing omitted fields | Ideal with selective `$set` | Must populate full required fields on insert branch |
+| Need the new document returned | Returns inserted entity | Returns saved entity per API | Returns UpdateResult only | Upsert ID or UpdateResult |
+| Update then return post-update state | Not its primary role | Not a PATCH returning post-update state | Separate read has a race | Use `findAndModify` when appropriate |
 
-Bảng mô tả **ý nghĩa và hướng chọn**, không phải một đặc tả đầy đủ cho mọi phiên bản Spring Data. Khi code dùng `@Version`, custom converter hoặc transaction, phải kiểm chứng hành vi thực tế bằng integration tests.
+This table summarizes **intent and selection guidance**, not a complete spec for every Spring Data version. When using `@Version`, custom converters, or transactions, verify exact behavior with integration tests.
 
-## 16. `saveAll` không có nghĩa là transaction và không phải PATCH hàng loạt
+## 16. `saveAll` Is Neither a Transaction Nor a Bulk PATCH
 
-Một phương thức quen thuộc:
+A familiar method:
 
 ```java
 List<ProductDocument> saved =
     productRepository.saveAll(products);
 ```
 
-Nó không hứa:
+It does not promise:
 
-- Tất cả document cùng commit hoặc cùng rollback.
-- Tất cả document được ghi bằng một lệnh duy nhất.
-- Tất cả update giữ thứ tự toàn cục khi có lỗi/hệ phân tán.
-- Tất cả entity được tự merge từng field.
-- Mỗi item có một trạng thái conflict dễ phân biệt.
+- All documents commit or roll back together.
+- All documents are written in one single command.
+- Global ordering across errors/distributed conditions.
+- Automatic field-level merging per entity.
+- Granular per-item conflict reporting.
 
-Tùy phiên bản/implementation và trạng thái is-new của entity, `saveAll` có thể có đường đi tối ưu cho các entity mới hoặc lưu từng entity. Đừng dựa vào chi tiết tối ưu nội bộ như một hợp đồng nghiệp vụ.
+Depending on Spring Data version and entity is-new status, `saveAll` may optimize batches for new entities or persist item by item. Never rely on internal batch optimizations as a business contract.
 
-### 16.1. BulkOperations và per-item result
+### 16.1. `BulkOperations` and Per-Item Results
 
-Khi cần nạp dữ liệu lớn, `MongoTemplate.bulkOps` hỗ trợ gom nhiều thao tác:
+For large data loads, `MongoTemplate.bulkOps` batches operations:
 
 ```java
 BulkOperations bulk = mongoTemplate.bulkOps(
@@ -797,22 +797,22 @@ bulk.updateOne(
 BulkWriteResult result = bulk.execute();
 ```
 
-Đây là **bulk update**, không phải tập `save` từng entity có đầy đủ lifecycle của repository. Trong Spring Data MongoDB, đường bulk có những giới hạn về **entity callbacks, auditing, versioning** so với các thao tác entity thông thường; không giả định `@Version` và mọi mapping callback sẽ được áp dụng y hệt `save`. Cần kiểm tra bản phát hành và ghi rõ expectedVersion trong từng filter nếu có CAS.
+This is a **bulk update**, not a collection of repository `save` calls with full entity lifecycles. In Spring Data MongoDB, bulk paths have limitations regarding **entity callbacks, auditing, and versioning** compared to standard entity operations; never assume `@Version` and all mapping callbacks run identically to `save`. Check your exact release and specify `expectedVersion` explicitly inside each CAS filter.
 
-### 16.2. Trả kết quả từng item khó hơn số đếm tổng
+### 16.2. Returning Per-Item Results Is Harder Than Aggregate Counts
 
-Bulk result thường có số matched/modified/inserted tổng. Nếu cần kết luận **chính xác sản phẩm nào version conflict**, số matched tổng không đủ. Chọn các lời gọi conditional update có kết quả riêng, concurrency giới hạn, hoặc thiết kế operation record/đối soát có bằng chứng.
+Bulk results typically expose total matched/modified/inserted counts. When you must know **exactly which product hit a version conflict**, aggregate matched counts fall short. Issue individual conditional updates with per-item results, bound concurrency, or design an auditable operation ledger.
 
-## 17. Ánh xạ field: Java property không phải lúc nào trùng BSON field
+## 17. Field Mapping: Java Properties Do Not Always Match BSON Fields
 
-Trong entity:
+In an entity:
 
 ```java
 @Field("price_vnd")
 private Long priceVnd;
 ```
 
-Khi dùng Spring Data query/update theo entity class, mapping context có thể chuyển **property path** thành tên field lưu trữ:
+When running Spring Data queries/updates with the entity class, the mapping context translates **property paths** into storage field names:
 
 ```java
 Update update = new Update()
@@ -825,25 +825,25 @@ mongoTemplate.updateFirst(
 );
 ```
 
-Vì đã cung cấp `ProductDocument.class`, Spring Data có cơ sở áp dụng mapping metadata cho property path. Ngược lại, khi dùng **raw MongoDB Java Driver** hoặc API chỉ định collection mà không có entity metadata phù hợp, tên field cần khớp với BSON thực.
+Because `ProductDocument.class` is supplied, Spring Data applies entity mapping metadata to the property path. Conversely, with the **raw MongoDB Java Driver** or collection-only APIs lacking entity metadata, field names must match actual BSON names.
 
-### 17.1. Đừng trộn tùy tiện hai tên
+### 17.1. Never Mix Naming Conventions Arbitrarily
 
-Nếu developer viết một update path sai như `"priceVnd"` trong raw `Document` trực tiếp gửi MongoDB nhưng dữ liệu thực dùng `"price_vnd"`, MongoDB có thể tạo **hai field khác nhau**. Truy vấn tiếp theo có thể trả giá cũ do mapper đọc field kia.
+If a developer passes `"priceVnd"` in a raw `Document` update directly to MongoDB when stored documents use `"price_vnd"`, MongoDB creates **two separate fields**. Subsequent queries read the stale price from the mapped field.
 
-Nên:
+Best practices:
 
-- Sử dụng tên **Java property** nhất quán khi gọi các API Spring Data có entity mapping.
-- Sử dụng tên **BSON thực** khi gọi raw driver/aggregation không đi qua mapping theo cách mong đợi.
-- Có integration test kiểm tra document thật để phát hiện field kép/không khớp.
+- Consistently use **Java property names** in entity-mapped Spring Data APIs.
+- Consistently use **actual BSON names** in raw driver calls or unmapped aggregations.
+- Write integration tests inspecting real documents to catch duplicate/mismatched fields.
 
-### 17.2. Update ở đường dữ liệu legacy
+### 17.2. Updating Legacy Data Paths
 
-Khi đổi tên field BSON hoặc di chuyển data model, các update chọn lọc giúp hạn chế tác động không mong muốn nhưng vẫn phải có kế hoạch migration. Không dùng `save` của entity mới để “tự động sửa” mọi document legacy mà không xét field cũ có cần giữ/di trú hay không.
+When renaming BSON fields or evolving data models, selective updates contain blast radius while migrations proceed. Never rely on `save` from a new entity to "auto-fix" legacy documents without checking whether legacy fields must be retained or migrated.
 
-## 18. Null, missing và dữ liệu không được mapper biết
+## 18. Nulls, Missing Fields, and Unmapped Data
 
-Đây là nhóm rủi ro thường gặp khi dùng DTO:
+A frequent DTO hazard:
 
 ```text
 MongoDB:
@@ -854,23 +854,23 @@ MongoDB:
   promotion: { campaignId: "SUMMER" }
 }
 
-DTO PATCH:
+PATCH DTO:
 { "name": "Áo navy" }
 ```
 
-Nếu service tạo một entity mới chỉ có `id` và `name` rồi `save`, các field `description`, `promotion` không có trong entity object. Tùy schema, converter, version và đường ghi, những field không có trong representation **có thể bị xóa hoặc không còn bảo toàn theo hợp đồng**.
+If the service constructs a new entity containing only `id` and `name` and calls `save`, `description` and `promotion` are missing from that object. Depending on schema, converters, version, and write path, unrepresented fields **may be erased or fail to preserve per contract**.
 
-**Không viết:**
+**Never write:**
 
 ```java
 ProductDocument p = new ProductDocument();
 p.setId(request.id());
 p.setName(request.name());
 
-repository.save(p); // Không phải PATCH.
+repository.save(p); // Not a PATCH.
 ```
 
-**Nên biểu diễn ý định rõ:**
+**Express the exact intent:**
 
 ```java
 mongoTemplate.updateFirst(
@@ -882,41 +882,41 @@ mongoTemplate.updateFirst(
 );
 ```
 
-### 18.1. Nếu cần thay thế toàn bộ tài liệu thì sao?
+### 18.1. What If Full-Document Replacement Is Actually Needed?
 
-Thay thế toàn bộ cũng có thể là hợp đồng hợp lệ, ví dụ một API PUT nhận **toàn bộ representation** và muốn bỏ các field không còn được phép tồn tại. Khi đó phải:
+Full replacement is valid when intended—for instance, a PUT API receiving a **full representation** meant to drop fields no longer permitted. Then you must:
 
-- Validate payload đủ field bắt buộc.
-- Kiểm soát version/ETag và concurrency.
-- Quy định null/missing/unmapped fields.
-- Quy định audit fields, metadata và trường do hệ thống quản lý.
-- Tránh để client thay `_id` hoặc version tùy ý.
+- Validate all required fields on the payload.
+- Enforce version/ETag and concurrency controls.
+- Define null/missing/unmapped-field policies.
+- Handle audit fields, metadata, and system-owned attributes.
+- Prevent clients from altering `_id` or version arbitrarily.
 
-Không có quy tắc “luôn dùng partial update”; lựa chọn là **sửa từng field theo PATCH hay thay thế state theo PUT**.
+There is no rule saying "always use partial updates"; the choice is **updating specific fields for PATCH vs. replacing state for PUT**.
 
-### 18.2. Converter null là một phần contract
+### 18.2. Null Conversion Is Part of the Contract
 
-Spring Data MongoDB có cơ chế converter/annotation/configuration và các phiên bản có thể xử lý Java null khác nhau. Việc lưu `null` có thể tạo BSON Null hoặc bỏ field theo cách serializer áp dụng.
+Spring Data MongoDB converters, annotations, configuration, and versions handle Java `null` differently—storing BSON Null or omitting the field depending on serialization rules.
 
-Vì vậy bài học yêu cầu **test trên document thật**: một property Java null được lưu ra sao trong entity cụ thể? `save` có làm biến mất field không? `$set(null)` và `$unset` khác nhau như mong đợi không?
+Hence this lesson emphasizes **testing on real documents**: how is a null Java property stored in your entity? Does `save` remove the field? Do `$set(null)` and `$unset` behave as intended?
 
-## 19. Một API POST/PUT/PATCH rõ ý nghĩa
+## 19. Meaningful POST / PUT / PATCH API Semantics
 
-REST có thể diễn đạt:
+REST endpoints map naturally:
 
-| Endpoint minh họa | Ý định | Hướng ghi |
+| Illustrative Endpoint | Intent | Write Approach |
 | --- | --- | --- |
-| `POST /products` | Tạo sản phẩm mới | `insert`, unique ID |
-| `PUT /products/{id}` | Thay thế trạng thái đã được định nghĩa | `save`/replace có version, validate đủ representation |
-| `PATCH /products/{id}` | Thay đổi một tập field | `updateFirst`/`findAndModify` với `$set/$unset` |
-| `POST /products/{id}/reserve` | Thực hiện một nghiệp vụ điều kiện | Atomic update có filter + operation ID |
-| `POST /imports` | Nhập nhiều sản phẩm độc lập | Bulk/queue có batch ID và kết quả từng phần |
+| `POST /products` | Create new product | `insert`, unique ID |
+| `PUT /products/{id}` | Replace defined state | Versioned `save`/replace, full representation validation |
+| `PATCH /products/{id}` | Modify subset of fields | `updateFirst`/`findAndModify` with `$set/$unset` |
+| `POST /products/{id}/reserve` | Execute conditional business action | Atomic update with filter + operation ID |
+| `POST /imports` | Import many independent products | Bulk/queue with batch ID and per-item outcomes |
 
-Không bắt buộc mọi hệ dùng mapping HTTP này, nhưng cách chọn nên **nhất quán và được công bố**. PUT với replace nếu target không tồn tại có thể được API cho phép tạo mới hoặc phải trả 404; đó là hợp đồng HTTP/business, không chỉ quyết định mặc định của `save`.
+Systems aren't forced to adopt this exact HTTP mapping, yet choices must be **consistent and documented**. Whether PUT on a missing target creates or returns 404 is an HTTP/business contract decision, not something left to default `save` behavior.
 
-### 19.1. ETag và `If-Match`
+### 19.1. ETag and `If-Match`
 
-Ví dụ server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -926,7 +926,7 @@ Content-Type: application/json
 {"id":"P-101","name":"Áo xanh","version":7}
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 PATCH /products/P-101
@@ -936,19 +936,19 @@ Content-Type: application/json
 {"name":"Áo navy"}
 ```
 
-Controller kiểm tra/parse ETag, ánh xạ vào `expectedVersion=7` rồi adapter dùng **query CAS**. Nếu điều kiện không còn khớp, `412 Precondition Failed` phù hợp với HTTP precondition; một API nhận version dưới dạng command nhưng không dùng precondition HTTP có thể trả `409 Conflict`.
+The controller parses ETag into `expectedVersion=7` and the adapter runs a **CAS query**. When preconditions fail, `412 Precondition Failed` matches HTTP semantics; APIs passing version inside command bodies without HTTP preconditions often return `409 Conflict`.
 
-Chỉ kiểm tra version bằng một lần `findById` trong controller rồi gọi `updateFirst` không điều kiện **vẫn có race**.
+Checking version via `findById` in the controller and then calling an unguarded `updateFirst` **still suffers from race conditions**.
 
-## 20. Transaction: khi một thay đổi cần nhiều document
+## 20. Transactions: When One Change Spans Multiple Documents
 
-Ví dụ đặt trước hàng:
+Example stock reservation:
 
-1. Trừ stock trong tài liệu sản phẩm nếu còn hàng.
-2. Tạo reservation với `reservationId` duy nhất.
-3. Ghi outbox event để cập nhật Redis cache hoặc Neo4j projection.
+1. Decrement stock in the product document if sufficient stock exists.
+2. Insert a reservation with a unique `reservationId`.
+3. Write an outbox event to update Redis cache or Neo4j projection.
 
-Nếu yêu cầu các thay đổi MongoDB phải cùng commit, có thể dùng `@Transactional` với **MongoTransactionManager** được cấu hình, trên deployment MongoDB hỗ trợ transactions.
+When these MongoDB changes must commit atomically, use `@Transactional` with a configured **MongoTransactionManager** on a MongoDB deployment supporting transactions.
 
 ```java
 @Service
@@ -986,34 +986,34 @@ public class ReservationService {
             new ReservationDocument(reservationId, productId)
         );
 
-        // Outbox event có thể được insert trong cùng transaction
-        // khi collection/transaction đáp ứng yêu cầu.
+        // Outbox event can be inserted in the same transaction
+        // when collections/transactions meet requirements.
     }
 }
 ```
 
-`ReservationDocument`, `InsufficientStockException` là lớp do dự án định nghĩa. Đoạn mã minh họa business transaction; cần cấu hình transaction manager, các constructor/import và handle duplicate/reservation idempotency khi triển khai.
+`ReservationDocument` and `InsufficientStockException` are project-defined classes. This snippet illustrates a business transaction; configure the transaction manager, constructors/imports, and duplicate/reservation idempotency in real code.
 
-### 20.1. Không có transaction chỉ vì gắn annotation
+### 20.1. Annotations Alone Do Not Create Transactions
 
-`@Transactional` trong Spring chỉ có tác dụng khi:
+`@Transactional` in Spring works only when:
 
-- Có transaction manager phù hợp.
-- Lời gọi đi qua Spring proxy hoặc cơ chế weaving tương ứng.
-- MongoDB topology hỗ trợ transaction.
-- Những thao tác được thực hiện với session/transaction do infrastructure gắn đúng.
+- An appropriate transaction manager exists.
+- The call passes through a Spring proxy or matching weaving mechanism.
+- The MongoDB topology supports transactions.
+- Operations run on the session/transaction bound by infrastructure.
 
-Một method gọi nội bộ qua `this.reserve(...)` có thể bỏ qua AOP proxy trong cấu hình thường gặp. Đừng suy ra transaction từ annotation nếu chưa kiểm thử trên deployment thật.
+Self-invoking `this.reserve(...)` typically bypasses AOP proxies. Never assume transactions work from annotations without testing on a real deployment.
 
-### 20.2. Transaction MongoDB không bao Redis/Neo4j/Cassandra
+### 20.2. MongoDB Transactions Do Not Span Redis/Neo4j/Cassandra
 
-Sau khi MongoDB commit, việc xóa Redis cache, cập nhật Neo4j graph và ghi Cassandra là **những hệ riêng**. Không đặt các external side effect bên trong transaction rồi hy vọng có rollback xuyên driver.
+After MongoDB commits, invalidating Redis caches, updating Neo4j graphs, and writing to Cassandra happen in **separate systems**. Never execute external side effects inside a transaction expecting cross-driver rollbacks.
 
-Với mô hình bất đồng bộ, ghi **source + outbox** trong MongoDB transaction, publisher gửi sự kiện, consumer dùng `eventId` và version để idempotent và không ghi lùi projection.
+With asynchronous propagation, persist **source + outbox** inside the MongoDB transaction, publish via relay, and make consumers idempotent by `eventId` and version so projections never apply stale updates backward.
 
-## 21. Audit fields, entity callbacks và bulk writes
+## 21. Audit Fields, Entity Callbacks, and Bulk Writes
 
-Một entity có thể dùng auditing:
+An entity can declare auditing fields:
 
 ```java
 @CreatedDate
@@ -1023,13 +1023,13 @@ private Instant createdAt;
 private Instant updatedAt;
 ```
 
-Thông thường cần bật auditing/cấu hình phù hợp, ví dụ `@EnableMongoAuditing` và hạ tầng để lấy auditor/time nếu dự án cần.
+Normally you enable auditing and supporting config, e.g., `@EnableMongoAuditing` plus auditor/time infrastructure as needed.
 
-Nhưng **không mặc định mọi lệnh `updateFirst`, `bulkOps`, raw driver hay aggregation update đều gọi entity lifecycle callbacks giống repository.save**.
+However, **never assume `updateFirst`, `bulkOps`, raw driver calls, or aggregation updates run entity lifecycle callbacks like `repository.save`**.
 
-### 21.1. Khi PATCH cần cập nhật `updatedAt`
+### 21.1. When PATCH Needs to Update `updatedAt`
 
-Có thể ghi timestamp theo cùng thao tác:
+Set the timestamp in the same operation:
 
 ```java
 Update update = new Update()
@@ -1038,43 +1038,43 @@ Update update = new Update()
     .inc("version", 1L);
 ```
 
-Đây là một policy minh họa; nếu thời gian server là nguồn chuẩn, có thể xem operator phù hợp để lấy thời gian từ MongoDB thay vì clock Java. **Đừng để hai cơ chế cùng cập nhật một field audit ngoài ý muốn**; chọn một source of truth cho auditing trong mỗi đường ghi.
+This illustrates one policy; if server time is canonical, use MongoDB's server-date operator instead of the Java clock. **Never let two mechanisms contend over updating the same audit field unexpectedly**; pick a single source of truth per write path.
 
-### 21.2. Event sau save không thay thế outbox bền vững
+### 21.2. Post-Save Events Do Not Replace Durable Outbox
 
-Một event listener/callback chạy sau `save` không tự đảm bảo đã publish một thông điệp bền vững khi process chết giữa commit MongoDB và gửi broker. Với yêu cầu không mất intent phát sự kiện, dùng transactional outbox hoặc cơ chế có bằng chứng tương đương.
+An event listener/callback firing after `save` does not guarantee durable broker publishing if the process crashes between MongoDB commit and broker send. When event delivery must not be lost, use a transactional outbox or equivalent durable mechanism.
 
-## 22. Các lỗi thường gặp và phân loại tại adapter
+## 22. Common Failures and Adapter Classification
 
-| Tình huống | Trạng thái nghiệp vụ gợi ý | Điều không nên làm |
+| Situation | Suggested Business Outcome | What Not to Do |
 | --- | --- | --- |
-| `insert` gặp duplicate `_id` | `ALREADY_EXISTS`/`CONFLICT` | Tự đổi sang `save` để ghi đè |
-| `save` version cũ | `VERSION_CONFLICT` | Bắt lỗi rồi save lại toàn state cũ |
-| `updateFirst` matched=0 | `NOT_FOUND`/`CONFLICT`/`PRECONDITION_FAILED` | Coi như write exception hạ tầng |
-| `updateFirst` matched=1, modified=0 | Đã match điều kiện, có thể no-op | Tự coi là lỗi |
-| PATCH JSON không có field | Không thao tác trên field đó | `set(null)` tự động |
-| PATCH JSON null | Theo contract: `unset` hoặc explicit null | Đánh đồng với field thiếu |
-| `upsert` với version mismatch | Có thể dẫn tới nhánh tạo mới sai | Dùng upsert cho CAS update-existing |
-| Mapped field khác BSON name | Có thể ghi nhầm field mới | Trộn raw path và property path |
-| Timeout sau gửi write | `UNKNOWN` nếu chưa rõ commit | Khẳng định chưa ghi và retry mù |
-| MongoDB validation failure | `REJECTED`/data error | Retry như lỗi mạng |
-| Bulk write partial failure | Kết quả từng item/chunk khi có bằng chứng | Nói toàn lô rollback |
+| `insert` hits duplicate `_id` | `ALREADY_EXISTS`/`CONFLICT` | Switch to `save` and silently overwrite |
+| `save` with stale version | `VERSION_CONFLICT` | Catch and re-save full stale state |
+| `updateFirst` matched=0 | `NOT_FOUND`/`CONFLICT`/`PRECONDITION_FAILED` | Treat as infrastructure write exception |
+| `updateFirst` matched=1, modified=0 | Matched conditions, likely no-op | Treat as error automatically |
+| PATCH JSON omits field | Leave field untouched | Automatically `set(null)` |
+| PATCH JSON null | Per contract: `unset` or explicit null | Conflate with missing field |
+| `upsert` on version mismatch | May trigger wrong insert branch | Use upsert for update-existing CAS |
+| Mapped field differs from BSON name | Risks writing duplicate shadow field | Mix raw paths and Java property paths |
+| Timeout after sending write | `UNKNOWN` if commit unconfirmed | Claim not written and blindly retry |
+| MongoDB validation failure | `REJECTED`/data error | Retry as transient network error |
+| Bulk write partial failure | Per-item/chunk outcome with proof | Claim whole batch rolled back |
 
-### 22.1. `DuplicateKeyException` và `OptimisticLockingFailureException` là khác nhau
+### 22.1. `DuplicateKeyException` Differs from `OptimisticLockingFailureException`
 
-Một cái là lỗi **ràng buộc duy nhất** (thường trong insert/upsert). Cái còn lại là lỗi **điều khiển đồng thời** của entity versioned theo cơ chế Spring Data. Hai trường hợp có thể cùng HTTP 409 nhưng khác cách xử lý và message cho người dùng.
+One signals a **uniqueness violation** (typically on insert/upsert). The other signals **optimistic concurrency control failure** on a Spring Data versioned entity. Both may map to HTTP 409, yet require different handling and user messages.
 
-### 22.2. Không che mọi exception thành `Optional.empty()`
+### 22.2. Never Hide Every Exception Behind `Optional.empty()`
 
-`Optional.empty()` phù hợp với một **kết quả đọc không tìm thấy**. Nếu query timeout, deserialization lỗi hoặc server không sẵn sàng, trả empty sẽ làm application tin rằng sản phẩm không tồn tại.
+`Optional.empty()` means a **successful read found nothing**. On query timeout, deserialization errors, or cluster unavailability, returning empty tricks the application into believing the product doesn't exist.
 
-Đường ghi cũng vậy: trả `false` cho cả duplicate, conflict và network timeout sẽ khiến người gọi không biết có thể retry hay phải đối soát.
+The same holds for writes: returning `false` for duplicates, conflicts, and network timeouts leaves callers unable to tell whether to retry or reconcile.
 
-## 23. Timeout, retry và idempotency của các thao tác ghi
+## 23. Timeouts, Retries, and Idempotency of Write Operations
 
-Một lần `save`, `insert` hoặc `updateFirst` có thể đã đến server và được áp dụng, nhưng response bị mất. Spring Data/driver có thể ném lỗi timeout; từ phía Java chưa chắc biết commit đã xảy ra hay chưa.
+A `save`, `insert`, or `updateFirst` may reach the server and apply while the response is lost. Spring Data/driver throws a timeout; Java cannot immediately tell if the commit happened.
 
-### 23.1. Không retry toàn service method mù
+### 23.1. Never Blindly Retry Whole Service Methods
 
 ```java
 @Retryable(maxAttempts = 3)
@@ -1086,43 +1086,43 @@ public void createProduct(CreateProductCommand command) {
 }
 ```
 
-Đây là **anti-pattern**: nếu lần đầu insert/email đã hoàn tất rồi timeout ở một bước khác, retry tạo ID khác và gửi thêm email.
+This is an **anti-pattern**: if the first insert/email finished and a later step timed out, retrying generates a brand-new ID and sends a duplicate email.
 
-Nên có `operationId` ổn định từ ranh giới API, unique ID phù hợp, sổ kết quả/idempotency và outbox nếu có side effect bên ngoài.
+Generate a stable `operationId` at the API boundary, enforce unique IDs, maintain an operation/idempotency ledger, and use outbox for external side effects.
 
-### 23.2. Retry của driver không giống retry toàn workflow
+### 23.2. Driver Retries Differ from Full-Workflow Retries
 
-MongoDB Driver có cơ chế retryable reads/writes cho các thao tác đủ điều kiện theo deployment/config. Spring Retry, Resilience4j hoặc gateway có thể thêm retry bên ngoài.
+The MongoDB Driver supports retryable reads/writes for eligible operations per deployment/config. Spring Retry, Resilience4j, or API gateways can layer additional retries on top.
 
-Trước khi thêm `@Retryable`, kiểm kê:
+Before adding `@Retryable`, inventory:
 
-- Những thao tác nào driver đã retry?
-- Một attempt Spring có phát lại toàn use case không?
-- Có tạo lại ID, updatedAt hoặc event ID khác giữa attempts?
-- Timeout tổng, backoff và retry budget đã tính đủ chưa?
-- Nếu result là `UNKNOWN`, có cách tra cứu operation ID hay không?
+- Which operations does the driver already retry?
+- Would a Spring retry replay the entire use case?
+- Would retries regenerate IDs, `updatedAt`, or event IDs?
+- Are total timeout, backoff, and retry budgets bounded?
+- On `UNKNOWN` results, is there an operation ID lookup path?
 
-### 23.3. `$inc` không idempotent theo intent
+### 23.3. `$inc` Is Not Intent-Idempotent
 
-Lệnh `Update.inc("stock",-1)` là nguyên tử trên một document, nhưng **chạy hai lần** thường trừ hai đơn vị. Tính nguyên tử của một lệnh và idempotency của việc retry là **hai khái niệm khác nhau**.
+`Update.inc("stock",-1)` is atomic on one document, yet **running it twice** deducts two units. Command atomicity and retry idempotency are **two distinct concepts**.
 
-Với đặt hàng, một reservation ID ổn định và transaction/operation ledger có thể dùng để ngăn cùng intent trừ stock hai lần.
+For orders, a stable reservation ID inside a transaction/operation ledger prevents the same intent from deducting stock twice.
 
-## 24. Bảo mật: tránh mass assignment và cập nhật sai tenant
+## 24. Security: Preventing Mass Assignment and Cross-Tenant Updates
 
-Khi dùng Spring Data, việc dễ convert request JSON thành entity có thể khiến developer vô tình cho phép sửa những field không thuộc quyền người gọi.
+Convenient JSON-to-entity binding in Spring Data can let developers accidentally expose unauthorized fields to edits.
 
-Các điểm kiểm tra:
+Checklist:
 
-1. Không cho client tự sửa `_id`, `version`, `ownerId`, `createdAt`, `isAdmin` hay các field nội bộ nếu không có quyền.
-2. **Whitelisted patch fields**; không xây `Update.set(path, value)` từ tên field do người gọi gửi trực tiếp.
-3. Đưa `tenantId` vào filter nếu data model có đa tenant.
-4. Phân quyền **trước khi ghi** và làm rõ nếu document không tồn tại/không thuộc tenant cần trả 404 hay 403 theo chính sách tránh lộ thông tin.
-5. Nếu cập nhật có điều kiện quyền/phạm vi, đẩy điều kiện cần thiết vào **filter nguyên tử** để tránh time-of-check/time-of-use race.
-6. Không phản hồi raw MongoDB error message/stack trace chứa dữ liệu nhạy cảm.
-7. Giới hạn độ dài chuỗi, kích thước array và giá trị số để tránh document/phép ghi quá lớn.
+1. Never let clients overwrite `_id`, `version`, `ownerId`, `createdAt`, `isAdmin`, or internal fields without privilege.
+2. **Allowlist patchable fields**; never construct `Update.set(path, value)` directly from user-supplied field names.
+3. Put `tenantId` inside filters for multi-tenant models.
+4. Authorize **before writing**, and standardize whether unauthorized/missing documents return 404 or 403 to avoid information disclosure.
+5. For permission/scope-conditioned updates, push conditions into the **atomic filter** to prevent time-of-check/time-of-use races.
+6. Never return raw MongoDB error messages or stack traces with sensitive data.
+7. Bound string lengths, array sizes, and numeric ranges to prevent oversized documents/writes.
 
-Ví dụ update trong tenant:
+Tenant-scoped update example:
 
 ```java
 Query query = Query.query(
@@ -1136,68 +1136,68 @@ Update update = new Update()
     .inc("version", 1L);
 ```
 
-Đặt tenant condition trong filter bảo đảm không sửa nhầm document của tenant khác ngay cả khi request song song.
+Putting the tenant predicate inside the filter guarantees another tenant's document is never modified even under concurrent requests.
 
-## 25. Hiệu năng và chỉ mục cho update có điều kiện
+## 25. Performance and Indexes for Conditional Updates
 
-Một update đẹp về mặt API vẫn có thể chậm nếu query không dùng được index phù hợp.
+Even a clean update API slows down if the query lacks a supporting index.
 
-### 25.1. Các filter thường gặp
+### 25.1. Common Filters
 
-| Filter | Index / tác động |
+| Filter | Index / Impact |
 | --- | --- |
-| `_id = ?` | Unique `_id` index mặc định giúp nhắm một document |
-| `_id = ? AND version = ?` | Thường bắt đầu từ unique ID; kiểm tra plan khi dữ liệu/thực thi phức tạp |
-| `tenantId = ? AND sku = ?` | Cần unique/compound index theo identity model |
-| `status = PENDING` trên nhiều document | Index phụ thuộc số bản ghi, selectivity và pattern cập nhật |
-| `stock > 0` với `_id = ?` | Truy cập theo ID rồi kiểm tra điều kiện trên document |
-| Bulk update theo nhiều ID | Cần batch/chunk phù hợp và mapping kết quả khi lỗi |
+| `_id = ?` | Default unique `_id` index targets one document |
+| `_id = ? AND version = ?` | Usually starts from unique ID; check plans for complex queries |
+| `tenantId = ? AND sku = ?` | Needs unique/compound index matching identity model |
+| `status = PENDING` across many documents | Index effectiveness depends on count, selectivity, and update pattern |
+| `stock > 0` with `_id = ?` | Look up by ID then check document condition |
+| Bulk updates across many IDs | Proper batching/chunking and per-error handling |
 
-Không tạo hàng loạt compound indexes chỉ vì filter có nhiều field: index có chi phí ghi, RAM và storage. Dùng query explain/metrics và kế hoạch truy cập thực tế để đánh giá.
+Avoid creating compound indexes for every combination of filter fields: indexes add write overhead, RAM, and storage. Use query `explain`/metrics and real access plans to decide.
 
-### 25.2. Query loại `updateFirst` không có sort
+### 25.2. `updateFirst` Queries Have No Sort
 
-Nếu nhiều document khớp một filter không duy nhất, `updateFirst` cập nhật **một document** theo semantics/server plan; không chọn “document mới nhất” chỉ vì code muốn vậy. Nếu cần chính xác một đối tượng, dùng unique key/điều kiện cụ thể. Nếu cần chọn theo thứ tự, xem xét API `findAndModify` với sort phù hợp và index hỗ trợ.
+When multiple documents match a non-unique filter, `updateFirst` updates **one document** per server plan; it will not pick the "newest document" merely because your code hopes so. To target one exact record, filter by a unique key/predicate. To select in a defined order, use `findAndModify` with sorting and a supporting index.
 
-### 25.3. Không chọn `updateMulti` cho thay đổi phải đúng một entity
+### 25.3. Never Use `updateMulti` for Single-Entity Changes
 
-`updateMulti`/`updateMany` cập nhật nhiều document, phù hợp với bulk policy có chủ ý. Nếu dùng sai filter, phạm vi ảnh hưởng có thể lớn. Luôn xác định cardinality và quyền truy cập; với thay đổi một sản phẩm, nên dùng ID duy nhất và một thao tác cho một document.
+`updateMulti`/`updateMany` updates multiple documents, suited for intentional bulk policies. A loose filter can widen blast radius dramatically. Always verify cardinality and authorization; for single-product edits, target a unique ID with a single-document operation.
 
-## 26. Kiểm thử: xác minh document thật, không chỉ mock repository
+## 26. Testing: Verify Real Documents, Not Just Mocked Repositories
 
-Một unit test gọi `repository.save` và xác minh mock `save` đã được gọi **không chứng minh** rằng MongoDB sẽ giữ các field không liên quan.
+A unit test asserting `repository.save` was called on a mock **does not prove** MongoDB keeps unrelated fields intact.
 
-Cần integration test trên MongoDB tương thích với version Spring Data đang dùng, có cấu hình mapping, index, validator và transaction gần môi trường thật.
+Write integration tests against a MongoDB compatible with your Spring Data version, configuring mappings, indexes, validators, and transactions close to production.
 
-### 26.1. Ma trận test tối thiểu
+### 26.1. Minimum Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| `insert` ID mới | Tạo document đúng schema |
-| `insert` ID tồn tại | Duplicate, không ghi đè |
-| `save` entity không version đã cũ | Nhận diện nguy cơ lost update/field loss |
-| `save` entity có `@Version` và version cũ | Conflict theo đường Spring Data đã chọn |
-| PATCH chỉ đổi name | Stock/description/metadata không đổi |
-| PATCH không có nickname | Giữ nguyên nickname |
-| PATCH nickname=null với contract unset | Field không còn tồn tại trong BSON |
-| PATCH nickname="X" | Field được set đúng |
-| `updateFirst` có filter version đúng | Matched=1; tăng version đúng |
-| `updateFirst` version sai | Matched=0; không sửa data |
-| `findAndModify` returnNew | Nhận document sau chính update |
-| `upsert` target thiếu | Nhánh tạo đủ field bắt buộc |
-| `upsert` filter có version sai | Không vô tình tạo tài liệu trùng |
-| Nested `set("profile.displayName",...)` | Giữ các sibling fields |
-| `addToSet` với tags | Không làm mất tag do request đồng thời |
-| `Update.inc` với stock>0 | Không có stock âm theo đường ghi |
-| Field mapping `priceVnd/price_vnd` | Không tạo field kép |
-| Timeout sau commit | Không retry intent thành nhiều lần |
-| `saveAll`/bulk failure | Không giả định all-or-nothing |
-| Transaction cấu hình đúng | Rollback cả các thay đổi MongoDB thuộc transaction |
-| Nhiều tenant cùng ID/định danh | Không update sai tenant |
+| `insert` new ID | Creates document matching schema |
+| `insert` existing ID | Duplicate error, no overwrite |
+| `save` stale unversioned entity | Exposes lost-update / field-loss risk |
+| `save` versioned entity with stale `@Version` | Raises optimistic conflict per Spring Data path |
+| PATCH changing only name | Stock/description/metadata unchanged |
+| PATCH omitting nickname | Nickname remains intact |
+| PATCH nickname=null under unset contract | Field absent in BSON |
+| PATCH nickname="X" | Field updated accurately |
+| `updateFirst` with matching version | Matched=1; version increments once |
+| `updateFirst` with stale version | Matched=0; data untouched |
+| `findAndModify` returnNew | Returns document produced by that update |
+| `upsert` on missing target | Creation branch populates required fields |
+| `upsert` with stale-version filter | Does not mistakenly trigger insert branch |
+| Nested `set("profile.displayName",...)` | Sibling fields preserved |
+| `addToSet` on tags | Concurrent requests don't lose tags |
+| `Update.inc` with `stock>0` | Stock never goes negative on this path |
+| Field mapping `priceVnd/price_vnd` | No shadow duplicate field created |
+| Post-commit timeout | Retrying intent does not execute twice |
+| `saveAll`/bulk failure | Does not assume all-or-nothing |
+| Properly configured transaction | Rolls back all MongoDB changes in scope |
+| Multi-tenant shared IDs/keys | Cannot update wrong tenant |
 
-### 26.2. JUnit: PATCH giữ các field khác
+### 26.2. JUnit: PATCH Preserves Other Fields
 
-Ví dụ bộ test có `MongoTemplate mongoTemplate` thật được inject; tên collection và mapping tương thích:
+Assuming a real `MongoTemplate mongoTemplate` injected with matching collection and mapping:
 
 ```java
 @Test
@@ -1227,9 +1227,9 @@ void partialUpdatePreservesUnrelatedFields() {
 }
 ```
 
-Đoạn này dùng overload truyền **collection name** để minh họa update raw field ở một collection thử nghiệm, không cần khởi tạo ProductDocument. Trong code dự án, cần cleanup/test isolation để cùng ID không bị ảnh hưởng giữa các lần chạy.
+This snippet uses the **collection-name** overload to demonstrate raw field updates in a test collection without constructing `ProductDocument`. In real projects, add cleanup/test isolation so identical IDs don't collide across runs.
 
-### 26.3. JUnit: hai lần CAS cùng version
+### 26.3. JUnit: Two CAS Attempts with Same Version
 
 ```java
 @Test
@@ -1266,43 +1266,43 @@ void conditionalUpdateRejectsStaleVersion() {
 }
 ```
 
-Test này mô phỏng request thứ hai sử dụng version cũ một cách tuần tự. Để kiểm tra cạnh tranh thực sự, chạy hai client/threads với cùng expectedVersion trên MongoDB thử nghiệm và khẳng định **không thể cả hai cùng match version 7**. Nếu có timeout/failover, phải đối soát thay vì kết luận chỉ từ số exception.
+This test simulates a stale-version second request sequentially. For true concurrency testing, run two threads/clients concurrently with the same `expectedVersion` against test MongoDB and assert **both cannot match version 7**. Under timeouts/failovers, reconcile instead of drawing conclusions purely from exception counts.
 
-### 26.4. Test với `@Version` và entity thật
+### 26.4. Testing `@Version` with Real Entities
 
-Một test bổ sung nên:
+An additional test should:
 
-1. Insert entity versioned qua repository.
-2. Đọc ra **hai bản entity độc lập**, sao cho cả hai có cùng version.
-3. Save bản A qua repository và xác nhận version tiến lên theo mapping.
-4. Save bản B với version cũ, xác minh optimistic locking failure.
-5. Xác minh document cuối không bị B ghi đè.
-6. Lặp trên cấu hình write concern acknowledged.
-7. Kiểm tra những đường `MongoTemplate.updateFirst` và bulk không bị hiểu lầm là cùng cơ chế.
+1. Insert a versioned entity via the repository.
+2. Read **two independent entity copies**, both holding the same version.
+3. Save copy A via repository and confirm version increments per mapping.
+4. Save copy B with the stale version and verify optimistic locking failure.
+5. Verify the final document was not overwritten by B.
+6. Run under acknowledged write concern.
+7. Verify `MongoTemplate.updateFirst` and bulk paths are not mistakenly assumed to use identical mechanics.
 
-**Không thay test này bằng test mock `repository.save`**: hành vi version phụ thuộc MongoDB + Spring Data integration.
+**Never replace this with mocked `repository.save` tests**: version behavior depends on MongoDB + Spring Data integration.
 
-## 27. Khi nào chọn repository và khi nào chọn template?
+## 27. When to Choose Repository vs. Template?
 
-| Công việc | `MongoRepository` | `MongoTemplate` |
+| Task | `MongoRepository` | `MongoTemplate` |
 | --- | --- | --- |
-| CRUD entity đơn giản | Rất tiện với `save`, `insert`, `findById` | Có thể làm nhưng thường dài hơn |
-| Tạo mới với ID duy nhất | `insert` | `insert` |
-| PATCH nhiều field tùy chọn | Cần custom method/adapter khác | `Update` rõ operator và filter |
-| CAS update không cần trả document | Custom code | `updateFirst` với expectedVersion |
-| CAS và lấy state sau update | Custom code | `findAndModify` |
-| Upsert theo điều kiện | Custom repository/adapter | `upsert` |
-| Ghi nhiều operations độc lập | `saveAll` có thể tiện nhưng không đáp ứng mọi ngữ nghĩa | `bulkOps` linh hoạt, cần xử lý partial errors |
-| Transaction nhiều document | Có thể tham gia transaction khi được cấu hình | Có thể tham gia cùng transaction |
-| Truy vấn nâng cao/mapping update | Hạn chế hơn nếu chỉ derived methods | Chủ động query, update, aggregation |
+| Simple entity CRUD | Very convenient with `save`, `insert`, `findById` | Works, usually more verbose |
+| Create new with unique ID | `insert` | `insert` |
+| PATCH with optional fields | Needs custom methods/adapters | `Update` clearly specifies operators and filters |
+| CAS update without returning document | Custom code | `updateFirst` with expectedVersion |
+| CAS returning post-update state | Custom code | `findAndModify` |
+| Conditional upsert | Custom repository/adapter | `upsert` |
+| Batching independent operations | `saveAll` convenient, lacks granular semantics | `bulkOps` flexible, handle partial failures |
+| Multi-document transactions | Participates when configured | Participates in same transaction |
+| Advanced queries/mapped updates | Limited with derived methods alone | Full control over queries, updates, aggregations |
 
-Lựa chọn theo **mức kiểm soát cần có đối với write semantics**. Trong một dự án có thể dùng cả hai: repository cho tạo/đọc CRUD thông thường, template cho update có điều kiện và partial update.
+Choose based on **how much control over write semantics you need**. A project can use both: repositories for routine creates/reads, templates for conditional and partial updates.
 
-## 28. Bài tập thực hành
+## 28. Practical Exercises
 
-### Bài tập A: SAVE làm mất field
+### Exercise A: `save` Dropping Fields
 
-Một tài liệu hiện có:
+Existing document:
 
 ```javascript
 {
@@ -1313,31 +1313,31 @@ Một tài liệu hiện có:
 }
 ```
 
-Client gửi PATCH:
+Client sends PATCH:
 
 ```json
 {"name":"Áo navy"}
 ```
 
-Developer tạo `ProductDocument` mới với `id` và `name` rồi gọi `save`.
+A developer creates a new `ProductDocument` with only `id` and `name`, then calls `save`.
 
-**Câu hỏi:** điều gì có thể xảy ra với `stock`, `promotion`? Sửa bằng cách nào?
+**Question:** What can happen to `stock` and `promotion`? How do you fix it?
 
-**Gợi ý:** lưu state từ DTO không đầy đủ có thể làm mất hoặc đổi những field không được gửi, tùy mapping và đường ghi. Tạo update chỉ chứa `$set name`; kiểm tra version nếu cần chống ghi đè đồng thời; test BSON sau update.
+**Hint:** saving state from a partial DTO can drop or overwrite omitted fields depending on mapping and write path. Build an update with only `$set name`; enforce version if guarding concurrent overwrites; inspect raw BSON afterward.
 
-### Bài tập B: chọn INSERT hay SAVE
+### Exercise B: Choosing `insert` vs. `save`
 
-Có request tạo mới `P-2`, nhưng ID này đã tồn tại do một request khác.
+A request creates `P-2`, which already exists from an earlier request.
 
-**Câu hỏi:** dùng `save` có thể gây rủi ro gì? Phương án nào diễn đạt đúng create-only?
+**Question:** What risk does `save` introduce? Which option expresses create-only?
 
-**Gợi ý:** dùng `insert` với unique `_id`, xử lý duplicate như conflict hoặc retry intent đã biết; không cho create request ghi đè một sản phẩm đã tồn tại.
+**Hint:** use `insert` with a unique `_id`, handling duplicate keys as conflicts or known-intent retries; never let a create request overwrite an existing product.
 
-### Bài tập C: null và field thiếu
+### Exercise C: Null vs. Missing Field
 
-API PATCH quy định không có `nickname` nghĩa là giữ nguyên, JSON null nghĩa là xóa field.
+A PATCH API specifies omitting `nickname` leaves it untouched, while JSON null deletes the field.
 
-**Yêu cầu:** phân loại ba payload và chọn operator MongoDB.
+**Task:** classify these three payloads and choose the MongoDB operators.
 
 ```json
 {}
@@ -1351,19 +1351,19 @@ API PATCH quy định không có `nickname` nghĩa là giữ nguyên, JSON null 
 {"nickname":"Lan"}
 ```
 
-**Gợi ý:** không cập nhật nickname; `$unset`; `$set("nickname","Lan")`. Không map cả hai trường hợp đầu thành `Update.set(null)`.
+**Hint:** do not update nickname; `$unset`; `$set("nickname","Lan")`. Never map both of the first two to `Update.set(null)`.
 
-### Bài tập D: version conflict khi đổi giá
+### Exercise D: Version Conflict on Price Change
 
-A và B cùng đọc version 4. A cập nhật giá và tăng thành 5; B gửi cập nhật với expectedVersion=4.
+A and B both read version 4. A updates the price and bumps to 5; B submits an update with `expectedVersion=4`.
 
-**Câu hỏi:** `Query` và `Update` của B cần gì? Kết quả expected?
+**Question:** What do B's `Query` and `Update` need? Expected result?
 
-**Gợi ý:** filter `_id` và `version=4`; update giá và `inc(version,1)`. B match=0; không ghi, trả conflict hoặc kiểm tra thêm NOT_FOUND. Không tự đọc lại version 5 rồi ghi đè giá của A.
+**Hint:** filter `_id` and `version=4`; update price and `inc(version,1)`. B gets `matched=0`; do not write, return conflict or re-check NOT_FOUND. Never silently reload version 5 and overwrite A's price.
 
-### Bài tập E: nested profile
+### Exercise E: Nested Profile
 
-Document chứa:
+Document contains:
 
 ```javascript
 profile: {
@@ -1373,61 +1373,61 @@ profile: {
 }
 ```
 
-**Câu hỏi:** khác nhau giữa `set("profile", Map.of("displayName","B"))` và `set("profile.displayName","B")`?
+**Question:** How does `set("profile", Map.of("displayName","B"))` differ from `set("profile.displayName","B")`?
 
-**Gợi ý:** set cả object có thể loại các sibling `language`, `theme`; dotted path sửa một field trong document lồng.
+**Hint:** setting the whole object can wipe siblings `language` and `theme`; the dotted path updates only one field inside the nested document.
 
-### Bài tập F: upsert nhầm vào CAS
+### Exercise F: Misusing `upsert` in CAS
 
-Application muốn “chỉ sửa tên nếu product P-3 đang version 7”, nhưng dùng `mongoTemplate.upsert(Query(_id=P-3, version=7), Update.set(name,...))`.
+An application wants "rename product P-3 only if currently at version 7", yet calls `mongoTemplate.upsert(Query(_id=P-3, version=7), Update.set(name,...))`.
 
-**Câu hỏi:** nếu P-3 tồn tại version 8, kết quả/rủi ro là gì?
+**Question:** If P-3 exists at version 8, what happens / what is the risk?
 
-**Gợi ý:** query không match dù ID tồn tại, nhánh upsert có thể cố tạo mới và gặp duplicate key hoặc không đúng intent. CAS update-existing nên dùng `updateFirst`/`findAndModify` với upsert false và explicit version condition.
+**Hint:** the query fails to match despite ID existing, so the upsert branch tries to create a new document and hits duplicate-key errors or violates intent. Update-existing CAS must use `updateFirst`/`findAndModify` with upsert disabled and explicit version predicates.
 
-### Bài tập G: timeout sau decrement
+### Exercise G: Timeout After Decrement
 
-Một request đặt chỗ trừ stock bằng `$inc(-1)`, server đã commit nhưng ACK mất. Spring Retry chạy toàn method.
+A reservation request deducts stock via `$inc(-1)`; the server committed, yet the ACK was lost. Spring Retry reruns the whole method.
 
-**Yêu cầu:** nêu nguy cơ và thiết kế lại.
+**Task:** state the risk and redesign it.
 
-**Gợi ý:** có thể trừ hai lần. Gắn reservation ID/operation ID cố định, bảo vệ uniqueness/ledger và stock update trong transaction phù hợp, kiểm tra trạng thái của intent sau timeout thay vì gửi lại decrement mù.
+**Hint:** stock may be deducted twice. Attach a stable reservation/operation ID, guard uniqueness/ledger and stock update inside an appropriate transaction, and check intent state after timeouts instead of resending raw decrements blindly.
 
-## 29. Checklist review PR Spring Data MongoDB
+## 29. Spring Data MongoDB Write-Path PR Review Checklist
 
-Trước khi merge code ghi MongoDB, hãy kiểm tra:
+Before merging MongoDB write code, verify:
 
-1. **Ý định là create, replace hay partial update?** Phương thức đã phù hợp?
-2. **Có dùng `save` từ DTO PATCH không đầy đủ không?** Có nguy cơ xóa/ghi đè field?
-3. **Entity có `@Version` không?** Mọi writer quan trọng có tuân thủ version?
-4. **`updateFirst` có filter expectedVersion khi cần không?** Chỉ tăng version chưa phải CAS.
-5. **Dùng `insert` cho create-only không?** Unique index và duplicate được xử lý?
-6. **Dùng `upsert` có chủ đích không?** Nhánh tạo mới có đủ field và index bảo vệ?
-7. **PATCH phân biệt missing/null/value không?** `set(null)` khác `unset`.
-8. **Có whitelist field cập nhật và kiểm tra quyền/tenant không?**
-9. **Nested field/array update có dùng đúng operator không?** Không ghi đè cả object/list cũ.
-10. **Entity field mapping có khớp BSON không?** `@Field`, `@MongoId`, raw driver paths?
-11. **Đã xử lý `matchedCount` khác `modifiedCount` chưa?**
-12. **Không tự suy per-item outcome từ `saveAll`/bulk summary chứ?**
-13. **Đã xem transaction manager/topology và proxy behavior của `@Transactional` chưa?**
-14. **Callback/auditing/version có khác nhau giữa repository, template và bulk không?**
-15. **Timeout có thể đã commit không?** Operation ID và đối soát đã được thiết kế?
-16. **Retry nhiều tầng có gây ghi trùng/ghi lùi không?**
-17. **Có migration/schema validation/index phù hợp với writer hiện hành không?**
-18. **Integration test đã đọc BSON thật sau save/insert/PATCH chưa?**
-19. **Các đường cập nhật có được đo matched/modified/conflict/unknown và latency không?**
-20. **Projection Redis/Cassandra/Neo4j có phiên bản/idempotency để không nhận dữ liệu cũ sau update nguồn không?**
+1. **Is the intent create, replace, or partial update?** Does the chosen method match?
+2. **Is `save` called from an incomplete PATCH DTO?** Any risk of erasing/overwriting fields?
+3. **Does the entity have `@Version`?** Do all important writers obey versioning?
+4. **Does `updateFirst` filter `expectedVersion` when needed?** Incrementing version alone is not CAS.
+5. **Is `insert` used for create-only?** Are unique indexes and duplicates handled?
+6. **Is `upsert` intentional?** Does the insert branch populate required fields and have unique-index protection?
+7. **Does PATCH separate missing/null/value?** `set(null)` differs from `unset`.
+8. **Are update fields allowlisted and tenant/permissions checked?**
+9. **Do nested/array updates use proper operators?** Never overwrite entire stale objects/lists.
+10. **Does entity field mapping match BSON?** Check `@Field`, `@MongoId`, and raw driver paths.
+11. **Is `matchedCount` distinguished from `modifiedCount`?**
+12. **Are per-item outcomes never guessed from `saveAll`/bulk summaries?**
+13. **Are transaction manager/topology and `@Transactional` proxy rules verified?**
+14. **Are differences in callbacks/auditing/versioning across repository, template, and bulk understood?**
+15. **Could timeouts have committed?** Are operation IDs and reconciliation designed?
+16. **Could multi-layer retries cause duplicate writes or regressions?**
+17. **Are migrations/schema validation/indexes aligned with current writers?**
+18. **Do integration tests inspect real BSON after save/insert/PATCH?**
+19. **Are update paths instrumented for matched/modified/conflict/unknown counts and latency?**
+20. **Do Redis/Cassandra/Neo4j projections enforce versioning/idempotency to avoid applying stale source updates?**
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- **`insert` diễn đạt tạo mới:** nếu ID/unique key đã tồn tại, không được lặng lẽ cập nhật.
-- **`save` lưu trạng thái entity theo mapping, không phải PATCH tự nhận diện field vừa đổi.** Dùng save cho entity đầy đủ theo hợp đồng và cân nhắc OCC.
-- **`updateFirst` với `Update` sửa các field chỉ định**, phù hợp với PATCH, bộ đếm và điều kiện nghiệp vụ trên một document.
-- **`findAndModify` có thể cập nhật và trả document sau ghi trong một thao tác**, nhưng no-match vẫn phải phân loại.
-- **`upsert` chỉ dùng khi thật sự chấp nhận tạo mới nếu không match**; đừng dùng upsert để che version conflict.
-- **`@Version` hữu ích với optimistic locking khi dùng đúng đường Spring Data**, nhưng raw driver và template query không có expectedVersion vẫn có thể bỏ qua yêu cầu CAS.
-- **`$set: null` và `$unset` khác nhau;** HTTP PATCH phải giữ thông tin field thiếu, null và giá trị.
-- **Dotted path, array operators và atomic increment** thường an toàn hơn đọc toàn bộ object/list cũ rồi save.
-- **`saveAll`, bulk và nhiều lời gọi save không mặc nhiên là một transaction.** Khi cần atomicity nhiều document, cấu hình MongoDB transaction phù hợp.
-- **Timeout sau gửi không chứng minh ghi chưa commit.** Idempotency/operation ID, bounded retry và reconciliation là phần của write contract.
-- **Kiểm thử trên MongoDB thật** các hành vi save/insert/update, field preservation, version conflict, uniqueness, mapping và transaction; không chỉ mock repository.
+- **`insert` expresses create-only:** if an ID/unique key exists, it must never silently update.
+- **`save` persists mapped entity state, not a diffing PATCH of changed fields.** Use `save` for complete entities under contract and consider OCC.
+- **`updateFirst` with `Update` modifies only specified fields**, suited for PATCHes, counters, and single-document conditional transitions.
+- **`findAndModify` updates and returns the post-write document atomically**, though zero matches still require classification.
+- **`upsert` is only for cases genuinely allowing creation on miss**; never use upsert to mask version conflicts.
+- **`@Version` supports optimistic locking on appropriate Spring Data paths**, yet raw drivers and unguarded template queries bypass CAS expectations.
+- **`$set: null` and `$unset` differ;** HTTP PATCH must preserve omitted, null, and present field states.
+- **Dotted paths, array operators, and atomic increments** are usually far safer than reading stale objects/lists and calling `save`.
+- **`saveAll`, bulk ops, and multiple `save` calls are not automatically a transaction.** Configure MongoDB transactions when multi-document atomicity is required.
+- **Post-send timeouts do not prove writes aborted.** Operation IDs/idempotency, bounded retries, and reconciliation belong to the write contract.
+- **Test on real MongoDB** covering save/insert/update behavior, field preservation, version conflicts, uniqueness, mapping, and transactions—not mocks alone.

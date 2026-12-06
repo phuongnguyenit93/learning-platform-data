@@ -1,106 +1,106 @@
-# Phân biệt kết nối mạng, yêu cầu HTTP và phiên người dùng
+# Distinguishing Network Connections, HTTP Requests, and User Sessions
 
-Trong giao tiếp HTTP request–response, ba khái niệm **kết nối mạng (network connection)**, **yêu cầu HTTP (HTTP request)** và **phiên người dùng (user session)** thường xuất hiện cùng lúc nhưng có **vòng đời, trạng thái và trách nhiệm khác nhau**. Một kết nối có thể chở nhiều request; một phiên đăng nhập có thể tồn tại qua nhiều kết nối; và một request có thể được gửi mà không có phiên đăng nhập nào.
+In HTTP request–response communication, three concepts—**network connection**, **HTTP request**, and **user session**—often appear at the same time, yet have **different lifecycles, states, and responsibilities**. One connection can carry many requests; one login session can span many connections; and a request can be sent with no login session at all.
 
-Nhầm lẫn ba lớp này dẫn đến những nhận định sai như “ngắt TCP thì người dùng đăng xuất”, “mỗi request mở một socket”, “đã có kết nối TLS thì đã xác thực người dùng”, hoặc “timeout nghĩa là server chưa xử lý”. Bài học trong nhóm **Thành phần giao tiếp** sẽ lần theo URL, method, header, body, status, giao thức và kết nối để phân biệt rõ từng lớp, rồi áp dụng vào cookie, API token, cache, redirect, cân bằng tải và xử lý lỗi.
+Confusing these three layers leads to mistaken claims such as "closing TCP logs the user out," "every request opens a socket," "having a TLS connection means the user is authenticated," or "a timeout means the server never processed it." This lesson in the **Communication Components** group follows URLs, methods, headers, bodies, status codes, protocols, and connections to clearly separate each layer, then applies them to cookies, API tokens, caching, redirects, load balancing, and error handling.
 
-## 1. Ba khái niệm, ba câu hỏi khác nhau
+## 1. Three Concepts, Three Different Questions
 
-| Khái niệm | Câu hỏi nó trả lời | Phạm vi / vòng đời điển hình | Dấu hiệu thường quan sát |
+| Concept | Question it answers | Typical scope / lifecycle | Commonly observed signals |
 | --- | --- | --- | --- |
-| **Kết nối mạng** | Hai đầu mút đang truyền byte qua đường nào? | Tồn tại trong thời gian thiết lập và duy trì một chặng kết nối; có thể được tái sử dụng | IP/port, TCP connection, TLS handshake, QUIC connection, timeout |
-| **HTTP request–response** | Lần này client yêu cầu thao tác gì trên tài nguyên nào và nhận kết quả gì? | Mỗi lượt trao đổi HTTP logic, có thể chia sẻ kết nối với các request khác | URL/path, method, headers, body, status code, response headers/body |
-| **Phiên người dùng** | Hệ thống nhận biết và duy trì ngữ cảnh tương tác của người dùng qua các request như thế nào? | Do ứng dụng định nghĩa: từ lúc tạo/đăng nhập đến khi hết hạn, đăng xuất hoặc bị thu hồi | Session cookie, server-side session store, bearer token, identity đã xác thực |
+| **Network connection** | Over which channel are two endpoints exchanging bytes? | Exists while establishing and maintaining one connection hop; can be reused | IP/port, TCP connection, TLS handshake, QUIC connection, timeout |
+| **HTTP request–response** | On this exchange, what action is the client requesting on which resource, and what result returns? | Each logical HTTP exchange; may share a connection with other requests | URL/path, method, headers, body, status code, response headers/body |
+| **User session** | How does the system recognize and maintain a user's interaction context across requests? | Defined by the app: from creation/login until expiration, logout, or revocation | Session cookie, server-side session store, bearer token, verified identity |
 
-Phân biệt ngắn gọn:
+Brief distinction:
 
-- **Connection** là **đường truyền**. Nó không tự chứa quy tắc “người dùng A đã đăng nhập”.
-- **Request** là **thông điệp yêu cầu cụ thể**. Mỗi request mang method, target, headers và có thể có body riêng.
-- **User session** là **ngữ cảnh ở tầng ứng dụng/xác thực** được liên kết qua nhiều request; HTTP không tự tạo phiên đăng nhập chỉ vì kết nối còn mở.
+- **Connection** is the **transport pipe**. It does not itself hold a rule like "user A is logged in."
+- **Request** is a **specific request message**. Each request carries its own method, target, headers, and optional body.
+- **User session** is **application/auth-layer context** linked across multiple requests; HTTP does not automatically create a login session just because a connection stays open.
 
-Ba vòng đời có thể liên hệ với nhau nhưng không có ánh xạ một–một. Đặc biệt, một kết nối TCP giữa reverse proxy và origin có thể được **tái sử dụng cho request thuộc nhiều người dùng khác nhau**; không được dùng kết nối đó làm bằng chứng danh tính người dùng.
+These three lifecycles can relate to each other without a one-to-one mapping. In particular, a TCP connection between a reverse proxy and an origin can be **reused for requests belonging to many different users**; never use that connection as proof of user identity.
 
-### Sơ đồ tổng quan
+### Overview Diagram
 
 ```mermaid
 flowchart TB
-    S["Phiên ứng dụng của người dùng A\nCookie hoặc token có thời hạn"] --> R1["Request 1: GET /v1/me"]
+    S["User A's app session\nTime-limited cookie or token"] --> R1["Request 1: GET /v1/me"]
     S --> R2["Request 2: GET /v1/orders"]
     S --> R3["Request 3: POST /v1/orders"]
-    R1 --> C1["Kết nối mạng X"]
+    R1 --> C1["Network connection X"]
     R2 --> C1
-    R3 --> C2["Kết nối mạng Y"]
+    R3 --> C2["Network connection Y"]
     C1 --> O["HTTP server / gateway"]
     C2 --> O
 ```
 
-Sơ đồ cho thấy **một phiên** có thể liên kết **nhiều request**; các request ấy có thể dùng **một hoặc nhiều kết nối**, tùy HTTP version, khả năng tái sử dụng kết nối, route và tình trạng mạng.
+The diagram shows **one session** can tie together **multiple requests**; those requests can use **one or multiple connections**, depending on HTTP version, connection reuse, routing, and network conditions.
 
-## 2. Kết nối mạng: nơi byte được truyền
+## 2. Network Connection: Where Bytes Travel
 
-Với URL `https://api.example.test/v1/products/42`, client thường phải có một đường truyền tới đầu mút mạng phục vụ tên miền đó:
+For the URL `https://api.example.test/v1/products/42`, the client typically needs a transport path to the network endpoint serving that domain:
 
-1. Phân tích URL để lấy scheme, host, port, path và query.
-2. Phân giải tên miền nếu cần; DNS cache hoặc cơ chế cấu hình có thể làm bước này không xuất hiện ở mọi lần gọi.
-3. Thiết lập kết nối/transport tới endpoint, có thể là CDN hoặc gateway thay vì origin.
-4. Với HTTPS, thiết lập bảo mật bằng TLS; HTTP/3 sử dụng QUIC tích hợp TLS 1.3, còn HTTP/1.1 và HTTP/2 thường chạy trên TCP/TLS khi dùng HTTPS.
-5. Truyền các thông điệp HTTP qua đường đã có; có thể gửi thêm request trên cùng kết nối hoặc tạo kết nối khác.
+1. Parse the URL to obtain scheme, host, port, path, and query.
+2. Resolve the domain name if needed; DNS caches or configuration mechanisms may omit this step on subsequent calls.
+3. Establish a connection/transport to the endpoint, which may be a CDN or gateway rather than the origin.
+4. For HTTPS, establish TLS security; HTTP/3 uses QUIC with integrated TLS 1.3, whereas HTTP/1.1 and HTTP/2 typically run over TCP/TLS when using HTTPS.
+5. Transmit HTTP messages over the established channel; additional requests may follow on the same connection or open another connection.
 
-**DNS lookup không phải là một HTTP request**, còn router/NAT thường chỉ xử lý tầng mạng và không trở thành HTTP server chỉ vì gói tin đi qua chúng.
+**A DNS lookup is not an HTTP request**, and routers/NAT typically operate only at the network layer rather than becoming HTTP servers just because packets traverse them.
 
-### 2.1. TCP connection và TLS connection không đồng nghĩa phiên đăng nhập
+### 2.1. TCP Connections and TLS Connections Are Not Login Sessions
 
-Một TCP connection thường được nhận diện theo các endpoint IP/port và protocol trong phạm vi mạng. TLS tạo kênh bảo mật trên transport thích hợp, giúp bảo vệ dữ liệu truyền và xác thực đầu mút theo cấu hình chứng chỉ. TLS có thể hỗ trợ **session resumption** để rút ngắn quá trình bắt tay bảo mật sau này.
+A TCP connection is typically identified by endpoint IP/port pairs and protocol within a network scope. TLS builds a secure channel over an appropriate transport, protecting transmitted data and authenticating endpoints per certificate configuration. TLS may support **session resumption** to shorten future security handshakes.
 
-Dù thuật ngữ “TLS session” tồn tại, nó **không phải user session của ứng dụng**. Một người đăng nhập bằng cookie hôm nay không có nghĩa cookie gắn vĩnh viễn với đúng một TLS connection; kết nối cũ đóng đi và kết nối mới thiết lập không mặc nhiên làm mất trạng thái đăng nhập.
+Even though the term "TLS session" exists, it is **not an application user session**. A user logging in with a cookie today does not mean the cookie is permanently bound to one specific TLS connection; closing the old connection and opening a new one does not automatically drop login state.
 
-Ngược lại, thiết lập TLS thành công với `api.example.test` chỉ có nghĩa client đã thiết lập kênh bảo mật tới endpoint được xác minh theo cơ chế TLS. Nó **không chứng minh client đang đăng nhập với tư cách một người dùng ứng dụng**.
+Conversely, completing a TLS handshake with `api.example.test` only means the client established a secure channel to an endpoint verified by TLS mechanisms. It **does not prove the client is logged in as an application user**.
 
-### 2.2. Kết nối được tái sử dụng
+### 2.2. Connections Are Reused
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant H as HTTP/1.1 server
 
-    Note over C,H: Một TCP/TLS connection được duy trì
+    Note over C,H: One TCP/TLS connection kept open
     C->>H: GET /v1/products/42
     H-->>C: 200 OK + body
     C->>H: GET /v1/products/43
     H-->>C: 200 OK + body
     C->>H: POST /v1/cart
     H-->>C: 201 Created
-    Note over C,H: Connection có thể đóng sau đó
+    Note over C,H: Connection may close later
 ```
 
-Ở HTTP/1.1, connection thường có thể được giữ để xử lý nhiều request tuần tự. Trong HTTP/2, một connection có thể có **nhiều stream đang hoạt động đồng thời** (multiplexing). Với HTTP/3, các request có thể dùng stream trong một **QUIC connection**, giảm một số vấn đề chặn đầu dòng ở tầng transport so với HTTP/2 trên TCP.
+In HTTP/1.1, a connection can typically be kept open to process multiple requests sequentially. In HTTP/2, one connection can hold **multiple concurrently active streams** (multiplexing). In HTTP/3, requests can use streams inside a **QUIC connection**, reducing certain transport-level head-of-line blocking issues compared to HTTP/2 over TCP.
 
-| Phiên bản | Transport điển hình | Nhiều HTTP request dùng chung kết nối? | Đặc điểm dễ nhớ |
+| Version | Typical transport | Multiple HTTP requests share a connection? | Easy-to-remember trait |
 | --- | --- | --- | --- |
-| HTTP/1.1 | TCP; HTTPS dùng TLS trên TCP | Có, thường tái sử dụng tuần tự; pipelining ít được dùng trong thực tế | Giảm chi phí mở kết nối lại |
-| HTTP/2 | TCP; HTTPS dùng TLS trên TCP | Có, nhiều stream có thể đồng thời | Multiplexing trong cùng kết nối |
-| HTTP/3 | QUIC trên UDP, có bảo mật TLS 1.3 trong QUIC | Có, nhiều stream trên một QUIC connection | Không dựa trên TCP; stream độc lập theo cơ chế QUIC |
+| HTTP/1.1 | TCP; HTTPS uses TLS over TCP | Yes, usually sequential reuse; pipelining is rarely used in practice | Cuts cost of re-opening connections |
+| HTTP/2 | TCP; HTTPS uses TLS over TCP | Yes, multiple streams can run concurrently | Multiplexing within a single connection |
+| HTTP/3 | QUIC over UDP, with TLS 1.3 built into QUIC | Yes, multiple streams over one QUIC connection | Not TCP-based; streams are independent per QUIC mechanics |
 
-HTTP version ảnh hưởng **cách chuyên chở request** nhưng không đổi ý nghĩa cơ bản của `GET`, `POST`, status `200`/`404` hay chức năng của session cookie.
+The HTTP version affects **how requests are carried** without changing the basic meaning of `GET`, `POST`, status `200`/`404`, or the function of a session cookie.
 
-### 2.3. Một request có thể đi qua nhiều kết nối
+### 2.3. One Request Can Traverse Multiple Connections
 
 ```mermaid
 flowchart LR
     B["Browser"] -->|"HTTPS / HTTP/3"| E["CDN"]
     E -->|"HTTPS / HTTP/2"| G["Gateway"]
-    G -->|"HTTP/1.1 nội bộ"| O["Origin API"]
+    G -->|"Internal HTTP/1.1"| O["Origin API"]
 ```
 
-Một HTTP request logic được chuyển tiếp qua nhiều chặng, nhưng mỗi chặng có thể có kết nối, protocol version và TLS endpoint riêng. Vì vậy:
+A single logical HTTP request is forwarded across multiple hops, yet each hop can have its own connection, protocol version, and TLS endpoint. Therefore:
 
-- Browser báo `HTTP/3` không chứng minh origin nhận HTTP/3.
-- Client nhận `502 Bad Gateway` có thể do lỗi kết nối **gateway → origin**, dù kết nối **client → gateway** hoàn toàn hoạt động.
-- Origin nhìn thấy IP của gateway như peer trực tiếp; nếu cần thông tin client ban đầu, phải dùng cơ chế forwarded/tracing đã được cấu hình và tin cậy, không lấy IP peer làm định danh tài khoản.
+- The browser reporting `HTTP/3` does not prove the origin receives HTTP/3.
+- The client receiving `502 Bad Gateway` can stem from a **gateway → origin** connection failure even though the **client → gateway** connection works completely fine.
+- The origin sees the gateway's IP as its direct peer; if original client info is needed, use configured and trusted forwarded/tracing mechanisms rather than treating peer IP as an account identifier.
 
-## 3. HTTP request: một lần yêu cầu độc lập về ngữ nghĩa
+## 3. HTTP Request: A Semantically Independent Exchange
 
-Khi một đường truyền đã sẵn sàng, client tạo request có **method**, **target URL/path**, **header** và **body** nếu cần. Ví dụ ở dạng văn bản HTTP/1.1 để dễ đọc:
+Once a transport path is ready, the client constructs a request with a **method**, **target URL/path**, **headers**, and an optional **body**. Text HTTP/1.1 example for readability:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -111,7 +111,7 @@ X-Request-ID: request-001
 
 ```
 
-Origin có thể tạo response:
+The origin might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -121,48 +121,48 @@ Cache-Control: public, max-age=60
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Thông tin cần đọc:
+Details to read:
 
-| Thành phần | Vai trò trong **request cụ thể** |
+| Component | Role in **a specific request** |
 | --- | --- |
-| `GET` | Yêu cầu đọc biểu diễn tài nguyên; theo ngữ nghĩa HTTP, GET là safe và idempotent |
-| `/v1/products/42?locale=vi` | Tài nguyên đích và tham số truy vấn |
-| `Host` | Xác định host/authority đích trong HTTP/1.1 |
-| `Accept` | Client muốn nhận định dạng JSON |
-| `X-Request-ID` | Nhãn liên kết log/tracing nếu hệ thống dùng; không phải danh tính đăng nhập |
-| `200 OK` | Response đã được nhận và request thành công theo ý nghĩa HTTP |
-| `Content-Type` | Kiểu representation body được trả |
-| `Cache-Control` | Metadata điều khiển HTTP cache cho response này |
+| `GET` | Requests reading a resource representation; in HTTP semantics, GET is safe and idempotent |
+| `/v1/products/42?locale=vi` | Target resource and query parameters |
+| `Host` | Identifies target host/authority in HTTP/1.1 |
+| `Accept` | Client wants JSON format |
+| `X-Request-ID` | Label correlating logs/tracing if used by the system; not a login identity |
+| `200 OK` | Response received and request succeeded per HTTP semantics |
+| `Content-Type` | Type of the returned representation body |
+| `Cache-Control` | Metadata governing HTTP caching for this response |
 
-Response của một request có thể là `200`, `201`, `204`, `3xx`, `4xx` hoặc `5xx`. Một client có thể có **nhiều request đang chờ** và vẫn chỉ có một phiên đăng nhập; hoặc gửi request không có thông tin phiên.
+A request's response can be `200`, `201`, `204`, `3xx`, `4xx`, or `5xx`. A client can have **multiple in-flight requests** and still hold only one login session, or send requests with no session info at all.
 
-### 3.1. Không phải request nào cũng cần user session
+### 3.1. Not Every Request Needs a User Session
 
-Ví dụ `GET /v1/public-catalog` có thể được phép truy cập công khai. Client không gửi cookie hoặc token vẫn có thể nhận `200 OK`. Ngược lại, `GET /v1/me` cần xác thực có thể trả `401 Unauthorized` nếu thiếu thông tin hợp lệ.
+For example, `GET /v1/public-catalog` can be publicly accessible. A client sending no cookies or tokens can still get `200 OK`. Conversely, `GET /v1/me` requiring authentication can return `401 Unauthorized` when valid credentials are missing.
 
-Các yêu cầu tới file ảnh, file JavaScript hoặc endpoint health check cũng thường **không đại diện cho một phiên người dùng đã đăng nhập**. Chúng vẫn là HTTP request đầy đủ.
+Requests for images, JavaScript files, or health-check endpoints also commonly **do not represent a logged-in user session**. They are still full HTTP requests.
 
-### 3.2. Thông điệp HTTP không phải socket
+### 3.2. An HTTP Message Is Not a Socket
 
-Trong HTTP/2 và HTTP/3, request được biểu diễn qua headers và các stream/frame phù hợp với phiên bản giao thức, không phải raw start line `GET ... HTTP/1.1` như ví dụ. Dù thế, mỗi request vẫn mang method, target và metadata riêng.
+In HTTP/2 and HTTP/3, requests are represented via headers and protocol-appropriate streams/frames, not a raw `GET ... HTTP/1.1` start line as in the example. Even so, each request carries its own method, target, and metadata.
 
-**Nhiều request trên một kết nối** không tự động trở thành một “request dài”. Ngược lại, một HTTP response có body lớn hoặc streaming có thể được truyền **trong thời gian dài** mà chỉ thuộc về một request logic, nếu không sử dụng cơ chế giao tiếp khác.
+**Multiple requests on one connection** do not automatically merge into one "long request." Conversely, a single HTTP response with a large or streaming body can be transmitted **over a long duration** while still belonging to one logical request, unless another communication mechanism is used.
 
-## 4. Phiên người dùng: ngữ cảnh nằm ở tầng ứng dụng
+## 4. User Session: Context Lives at the Application Layer
 
-HTTP được thiết kế để mỗi request có ngữ nghĩa riêng; giao thức không tự cung cấp một “tài khoản đang đăng nhập” chỉ nhờ giữ kết nối. Ứng dụng muốn ghi nhớ người dùng, giỏ hàng, lựa chọn ngôn ngữ hoặc trạng thái xác thực phải thiết kế một cách **liên kết các request**.
+HTTP is designed so each request has its own semantics; the protocol does not automatically provide a "logged-in account" merely by keeping a connection open. Applications wanting to remember a user, shopping cart, language preference, or authentication state must design a way to **correlate requests**.
 
-Các cách phổ biến:
+Common approaches:
 
-1. **Session do server quản lý:** server lưu ngữ cảnh trong memory/database/Redis; client giữ **session identifier** thường được gửi bằng cookie. Khi nhận request mới, server tra session ID để phục hồi trạng thái.
-2. **Bearer token:** client gửi token trong header `Authorization: Bearer ...` ở mỗi request cần xác thực. Server xác minh token và quyền; token có thể là chuỗi opaque cần introspection hoặc JWT tự mang một số claims.
-3. **Giải pháp kết hợp:** ví dụ cookie chứa định danh session, ứng dụng giữ thông tin người dùng trên server; hoặc access token ngắn hạn đi cùng cơ chế refresh token có kiểm soát.
+1. **Server-managed sessions:** the server stores context in memory/database/Redis; the client holds a **session identifier** typically sent via cookie. When a new request arrives, the server looks up the session ID to restore state.
+2. **Bearer tokens:** the client sends a token in the `Authorization: Bearer ...` header on every request requiring authentication. The server validates the token and permissions; tokens can be opaque strings requiring introspection or JWTs carrying certain claims.
+3. **Hybrid approaches:** e.g., a cookie holding a session identifier while the app stores user info on the server; or short-lived access tokens paired with a controlled refresh-token mechanism.
 
-**User session** không bắt buộc đồng nghĩa một bản ghi server-side cụ thể. Với token tự mang claims, hệ thống vẫn có thể nói về trải nghiệm phiên đăng nhập, dù cách lưu/thu hồi trạng thái khác so với session store truyền thống.
+**User session** does not strictly have to mean a specific server-side record. Even with self-contained claim tokens, a system can speak of a login session experience, even though state storage/revocation differs from a traditional session store.
 
-### 4.1. Một phiên cookie hoạt động như thế nào?
+### 4.1. How Does a Cookie Session Work?
 
-Ví dụ mang tính minh họa: sau khi ứng dụng xác thực thành công ở một request trước đó, origin trả:
+Illustrative example: after the app successfully authenticated on an earlier request, the origin returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -170,10 +170,10 @@ Content-Type: application/json
 Cache-Control: no-store
 Set-Cookie: sid=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 
-{"message":"Đã xác thực"}
+{"message":"Authenticated"}
 ```
 
-Ở những request tiếp theo phù hợp với phạm vi cookie, trình duyệt có thể tự gửi:
+On subsequent requests matching the cookie's scope, the browser can automatically send:
 
 ```http
 GET /v1/me HTTP/1.1
@@ -183,56 +183,56 @@ Cookie: sid=<opaque-session-id>
 
 ```
 
-Ứng dụng kiểm tra session ID, xác định user/permission theo chính sách và có thể trả:
+The application checks the session ID, determines user/permissions per policy, and can return:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: no-store
 
-{"userId":"u123","displayName":"Người dùng A"}
+{"userId":"u123","displayName":"User A"}
 ```
 
-`<opaque-session-id>` là **ký hiệu**, không phải session token thực. Trong thực tế, giá trị session ID phải khó đoán, được bảo vệ và không đưa vào URL, log hoặc response body. Session ID là **secret dùng để truy cập phiên**, không phải request ID công khai.
+`<opaque-session-id>` is a **placeholder**, not a real session token. In practice, a session ID value must be unguessable, protected, and kept out of URLs, logs, and response bodies. A session ID is a **secret used to access the session**, not a public request ID.
 
-Các thuộc tính cookie cần hiểu:
+Cookie attributes to understand:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `Secure` | Trình duyệt chỉ gửi cookie qua kết nối bảo mật phù hợp (ngoại lệ môi trường/địa chỉ đặc biệt do trình duyệt xử lý riêng) |
-| `HttpOnly` | JavaScript trong trang không thể đọc cookie qua `document.cookie`; cookie vẫn có thể được gửi cùng HTTP request hợp lệ |
-| `SameSite=Lax` | Hạn chế gửi cookie trong một số ngữ cảnh cross-site theo chính sách SameSite, hỗ trợ giảm một số rủi ro CSRF |
-| `Path=/` | Phạm vi path nơi trình duyệt có thể gửi cookie; không phải ranh giới phân quyền an toàn giữa các ứng dụng |
-| `Domain` (nếu có) | Quy định phạm vi domain gửi cookie theo quy tắc; nếu bỏ thường là host-only cookie |
-| `Max-Age` / `Expires` | Kiểm soát thời gian cookie được trình duyệt giữ; không tự buộc server session còn hợp lệ đến thời điểm đó |
+| `Secure` | Browser only sends the cookie over suitable secure connections (special-case environments/addresses handled separately by browsers) |
+| `HttpOnly` | Page JavaScript cannot read the cookie via `document.cookie`; the cookie can still be sent with valid HTTP requests |
+| `SameSite=Lax` | Restricts sending the cookie in certain cross-site contexts per SameSite policy, helping mitigate some CSRF risks |
+| `Path=/` | Path scope where the browser can send the cookie; not a secure authorization boundary between applications |
+| `Domain` (if set) | Defines domain scope for sending the cookie per rules; if omitted, usually a host-only cookie |
+| `Max-Age` / `Expires` | Controls how long the browser retains the cookie; does not force the server session to stay valid until that time |
 
-Cookie **không tự mang quyền truy cập**: ứng dụng phải xác thực session, phân quyền cho từng tài nguyên, quản lý hết hạn/thu hồi và chống CSRF nếu dùng cookie auth với các thao tác thay đổi trạng thái. `SameSite` hỗ trợ nhưng không phải giải pháp chống CSRF đầy đủ trong mọi kiến trúc.
+Cookies **do not automatically carry access permissions**: the application must validate the session, authorize per resource, manage expiration/revocation, and defend against CSRF when using cookie auth for state-changing operations. `SameSite` helps, yet is not a complete CSRF defense across every architecture.
 
-### 4.2. Session ID và trạng thái session là hai thứ khác nhau
+### 4.2. Session ID and Session State Are Two Different Things
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant A as API server
     participant S as Session store
-    Note over B,S: Phiên được tạo sau xác thực
+    Note over B,S: Session created after authentication
     A-->>B: Set-Cookie: sid=opaque-value
     B->>A: GET /v1/me + Cookie: sid=...
-    A->>S: Tra session ID
-    S-->>A: userId, quyền, thời hạn
-    A-->>B: 200 OK + hồ sơ
-    Note over B,S: Sau đó có thể mở kết nối mạng mới
-    B->>A: GET /v1/orders + cùng Cookie
-    A->>S: Kiểm tra session và quyền
-    S-->>A: Session hợp lệ
-    A-->>B: 200 OK + danh sách đơn
+    A->>S: Look up session ID
+    S-->>A: userId, permissions, expiry
+    A-->>B: 200 OK + profile
+    Note over B,S: Later, a new network connection may open
+    B->>A: GET /v1/orders + same Cookie
+    A->>S: Verify session and permissions
+    S-->>A: Session valid
+    A-->>B: 200 OK + order list
 ```
 
-Đường truyền có thể thay đổi giữa hai request. Nếu session store còn hiệu lực và trình duyệt gửi lại cookie hợp lệ, người dùng vẫn được nhận diện.
+The transport path can change between two requests. As long as the session store entry remains valid and the browser sends back the valid cookie, the user is still recognized.
 
-**Không bắt buộc server luôn truy vấn Redis cho mỗi request:** một số kiến trúc có cache session hoặc token-based validation khác. Sơ đồ chỉ minh họa cơ chế phổ biến của server-side session.
+**Servers do not necessarily have to query Redis on every single request:** some architectures use session caching or other token-based validation. The diagram simply illustrates the common server-side session mechanism.
 
-### 4.3. Bearer token khác session cookie thế nào?
+### 4.3. How Do Bearer Tokens Differ from Session Cookies?
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -242,24 +242,24 @@ Authorization: Bearer <access-token>
 
 ```
 
-Ở đây, client chủ động cung cấp access token; API xác minh token theo hợp đồng (issuer, audience, chữ ký/introspection, hạn, quyền...). Không được coi **có token** là **đã có quyền thao tác với mọi tài nguyên**.
+Here, the client explicitly supplies the access token; the API validates the token per contract (issuer, audience, signature/introspection, expiration, permissions...). Never assume **having a token** means **having permission to act on every resource**.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Cookie chứa server-side session ID | Bearer access token |
+| Criterion | Cookie holding server-side session ID | Bearer access token |
 | --- | --- | --- |
-| Thứ client giữ | ID opaque để tra session server | Token dùng làm bằng chứng truy cập |
-| Cách gửi | Trình duyệt thường tự gửi cookie khi đúng phạm vi và chính sách | Client thường gửi trong `Authorization` mỗi request |
-| Trạng thái server | Thường có session store hoặc cơ chế lưu trạng thái tương đương | Có thể tự xác minh một số token hoặc gọi introspection, tùy loại token |
-| Hết hạn/thu hồi | Có thể xóa/vô hiệu hóa session và xóa cookie ở client | Phải xử lý thời hạn và cơ chế thu hồi/rotation phù hợp |
-| Rủi ro đặc thù | Session fixation, CSRF với cookie auth, lộ session ID | Lộ bearer token, replay, lưu trữ token không an toàn |
-| Phụ thuộc vào TCP connection | Không gắn cố định với một connection | Không gắn cố định với một connection trong Bearer authentication thông thường |
+| What the client holds | Opaque ID to look up server session | Token serving as access credential |
+| How it is sent | Browser usually sends cookie automatically when scope and policy match | Client usually sends it in `Authorization` on each request |
+| Server state | Usually has a session store or equivalent state storage | Can self-verify certain tokens or call introspection, depending on token type |
+| Expiration/revocation | Can delete/invalidate session on server and clear client cookie | Must handle expiration and proper revocation/rotation mechanisms |
+| Specific risks | Session fixation, CSRF with cookie auth, session ID leak | Bearer token leak, replay, insecure token storage |
+| Tied to a TCP connection | Not fixed to a single connection | Not fixed to a single connection in standard Bearer authentication |
 
-Đây là hai **cơ chế truyền bằng chứng xác thực/ngữ cảnh**, không phải hai kiểu kết nối mạng. Dù dùng cookie hay bearer token, endpoint vẫn phải xác định quyền ở **mỗi request phù hợp với chính sách**.
+These are two **mechanisms for carrying authentication/context proof**, not two types of network connections. Whether using cookies or bearer tokens, endpoints must still enforce permissions on **each request per policy**.
 
-## 5. Một phiên có thể đi qua nhiều request và nhiều kết nối
+## 5. One Session Can Span Many Requests and Many Connections
 
-Xét kịch bản người dùng mở website, đăng nhập rồi vào trang đơn hàng:
+Consider a scenario where a user opens a website, logs in, and then visits the orders page:
 
 ```mermaid
 sequenceDiagram
@@ -268,56 +268,56 @@ sequenceDiagram
     participant E as CDN / Gateway
     participant O as Origin API
     Note over B,E: Connection 1
-    B->>E: POST /sessions (đăng nhập)
+    B->>E: POST /sessions (login)
     E->>O: Forward request
     O-->>E: 200 + Set-Cookie: sid=...
     E-->>B: 200 + Set-Cookie
-    B->>E: GET /v1/me + Cookie (cùng connection nếu có thể)
+    B->>E: GET /v1/me + Cookie (same connection if possible)
     E->>O: Forward request
     O-->>E: 200 + JSON
     E-->>B: 200 + JSON
-    Note over B,E: Connection 1 đóng / đổi mạng
+    Note over B,E: Connection 1 closes / network switches
     Note over B,E: Connection 2
-    B->>E: GET /v1/orders + cùng Cookie
+    B->>E: GET /v1/orders + same Cookie
     E->>O: Forward request
     O-->>E: 200 + JSON
     E-->>B: 200 + JSON
 ```
 
-Phiên vẫn có thể hoạt động sau khi connection cũ đóng, bởi session không bị quyết định bởi trạng thái socket. Ngược lại, nếu ứng dụng **thu hồi session** khi người dùng logout, cookie/token cũ không còn được chấp nhận dù một connection HTTP/2 vẫn đang mở.
+The session continues to work after the old connection closes because a session is not determined by socket state. Conversely, if the app **revokes the session** on user logout, old cookies/tokens are no longer accepted even while an HTTP/2 connection remains open.
 
-### Tình huống hai tab trình duyệt
+### Scenario: Two Browser Tabs
 
-Một người dùng mở hai tab cùng site. Mỗi tab có thể phát nhiều request, trình duyệt có thể dùng chung hoặc nhiều kết nối tùy nguồn và chính sách, nhưng **cookie store của cùng browser profile** thường được chia sẻ theo phạm vi cookie. Cả hai tab có thể cùng dùng một user session.
+A user opens two tabs on the same site. Each tab can issue many requests, and the browser may share one connection or use several depending on origins and policies, yet **the cookie store of the same browser profile** is normally shared per cookie scope. Both tabs can share the same user session.
 
-Nếu mở **private/incognito profile** độc lập hoặc một browser profile khác, cookie store thường được tách; dù truy cập cùng hostname, đó có thể là user session khác hoặc không có session.
+Opening an independent **private/incognito profile** or a different browser profile usually separates the cookie store; even when visiting the same hostname, it can hold a different user session or no session.
 
-### Tình huống reverse proxy dùng connection pool
+### Scenario: Reverse Proxy Using a Connection Pool
 
-Nginx/gateway nhận request từ user A rồi user B và có thể tái sử dụng một connection upstream tới origin để gửi cả hai request (theo khả năng và cấu hình). Vì vậy:
+Nginx/gateway receives requests from user A and then user B and may reuse one upstream connection to the origin for both requests (depending on capabilities and configuration). Therefore:
 
-> **Không ánh xạ “một TCP connection từ gateway” thành “một người dùng”.** Danh tính phải đến từ thông tin xác thực/ngữ cảnh của từng request và phải được xác minh theo ranh giới tin cậy của hệ thống.
+> **Do not map "one TCP connection from the gateway" to "one user."** Identity must come from each request's auth credentials/context and be verified across the system's trust boundary.
 
-Điều này cũng ảnh hưởng log: remote IP/port phía origin không đủ để nhận diện một người dùng thật.
+This also impacts logging: remote IP/port at the origin is insufficient to identify a real user.
 
-## 6. Bảng so sánh vòng đời và sự kiện
+## 6. Lifecycle and Event Comparison Table
 
-| Sự kiện | Kết nối mạng | HTTP request | User session |
+| Event | Network connection | HTTP request | User session |
 | --- | --- | --- | --- |
-| Client gửi request mới trên keep-alive | Có thể giữ nguyên | **Tạo một request mới** | Có thể giữ nguyên |
-| Browser mở thêm tab | Có thể dùng chung hoặc thêm connection | Các request mới | Thường dùng chung session trong cùng profile và phạm vi cookie |
-| Người dùng đổi Wi-Fi sang 4G | TCP connection cũ thường không tiếp tục; QUIC có cơ chế migration khi điều kiện cho phép | Request có thể cần retry nếu bị gián đoạn | Có thể vẫn hợp lệ |
-| HTTP/2 multiplex nhiều stream | Một connection có nhiều stream | Nhiều request độc lập ở mức logic | Một hoặc nhiều session tùy request/ứng dụng |
-| Server trả `401` do session hết hạn | Connection có thể vẫn mở | Request đã nhận HTTP response `401` | Session không còn được chấp nhận |
-| Người dùng logout | Không bắt buộc đóng connection | Có thể có request logout | Session bị thu hồi theo cơ chế ứng dụng |
-| Client timeout chờ response | Connection/request có thể bị hủy hoặc còn tùy triển khai | Kết quả chưa chắc được client nhận | Thường không tự đăng xuất |
-| Gateway chuyển request sang replica khác | Connection upstream có thể khác | Vẫn là cùng request logic được forward hoặc request mới khi retry | Phải được kiểm tra với session store/token phù hợp |
+| Client sends new request over keep-alive | Can stay open | **Creates a new request** | Can stay unchanged |
+| Browser opens another tab | May reuse or open extra connection | New requests | Usually shares session within same profile and cookie scope |
+| User switches from Wi-Fi to 4G | Old TCP connection usually drops; QUIC supports connection migration when conditions allow | Interrupted requests may need retry | Can remain valid |
+| HTTP/2 multiplexes streams | One connection holds many streams | Multiple logically independent requests | One or many sessions depending on requests/app |
+| Server returns `401` due to expired session | Connection can stay open | Request received HTTP `401` response | Session is no longer accepted |
+| User logs out | Does not require closing connection | May involve a logout request | Session is revoked per app mechanism |
+| Client times out waiting for response | Connection/request may cancel or depend on implementation | Client unsure whether result arrived | Usually does not automatically log out |
+| Gateway routes request to another replica | Upstream connection differs | Same logical request forwarded, or new request on retry | Must be verified against appropriate session store/tokens |
 
-Các ô mô tả **khả năng thông thường**, không phải cam kết mọi browser/framework luôn hành xử như vậy. Session, connection pool và retry do các lớp khác nhau kiểm soát.
+Cells describe **typical behavior**, not guarantees across every browser/framework. Sessions, connection pools, and retries are controlled by separate layers.
 
-## 7. Một phiên người dùng cần gì khi có nhiều backend replica?
+## 7. What Does a User Session Need Across Multiple Backend Replicas?
 
-Giả sử API có ba origin instance phía sau load balancer:
+Suppose an API runs three origin instances behind a load balancer:
 
 ```mermaid
 flowchart LR
@@ -325,24 +325,24 @@ flowchart LR
     G --> O1["API instance 1"]
     G --> O2["API instance 2"]
     G --> O3["API instance 3"]
-    O1 --> S[("Session store dùng chung")]
+    O1 --> S[("Shared session store")]
     O2 --> S
     O3 --> S
 ```
 
-Nếu session được lưu **chỉ trong RAM của instance 1**, request kế tiếp được load balance tới instance 2 có thể không tìm thấy session. Giải pháp tùy yêu cầu:
+If sessions are stored **only in instance 1's RAM**, the next request load-balanced to instance 2 will not find the session. Solutions depend on requirements:
 
-- **Shared session store:** các instance cùng tra một kho phiên (ví dụ Redis/database), phù hợp khi cần thu hồi session tập trung và xử lý failover.
-- **Sticky session/session affinity:** LB cố gắng đưa các request của cùng một client về một instance; cần cân nhắc độ bền khi instance bị loại, mất kết nối hoặc scale.
-- **Token validation trên nhiều instance:** mỗi instance xác minh token theo cùng cấu hình/khóa/issuer, đồng thời cần cơ chế nhất quán cho expiry, revocation và quyền nếu có yêu cầu.
+- **Shared session store:** instances look up a shared session store (e.g., Redis/database), suitable when centralized session revocation and failover handling are needed.
+- **Sticky sessions / session affinity:** the LB tries to steer requests from the same client to one instance; consider durability when instances are removed, disconnected, or scaled.
+- **Multi-instance token validation:** every instance validates tokens with shared configuration/keys/issuer, paired with consistent expiry, revocation, and permission checks if required.
 
-**Sticky session không đồng nghĩa “giữ nguyên một TCP connection”.** Affinity có thể dùng cookie hoặc khóa khác để lựa chọn instance trên các request/kết nối khác nhau. Và cũng không nên coi sticky session là giải pháp thay thế hoàn toàn cho thiết kế dữ liệu phiên khi cần tính sẵn sàng cao.
+**Sticky sessions do not mean "holding one single TCP connection."** Affinity can use cookies or other keys to select instances across different requests/connections. Nor should sticky sessions be treated as a complete substitute for session data design when high availability is required.
 
-Đặc biệt, **TLS terminate ở gateway** không làm gateway tự biết user session nội bộ. Gateway phải nhận hoặc xác minh ngữ cảnh auth theo hợp đồng, còn origin cần bảo đảm các đường truy cập không được phép bypass security.
+Specifically, **terminating TLS at the gateway** does not automatically inform the gateway of internal user sessions. The gateway must receive or verify auth context per contract, and the origin must ensure access paths cannot bypass security.
 
-## 8. Ví dụ Java Spring Boot: phiên ứng dụng qua nhiều request
+## 8. Java Spring Boot Example: Application Session Across Multiple Requests
 
-Ví dụ sau minh họa cách **ứng dụng lưu một tùy chọn ngôn ngữ trong HTTP session** thay vì gắn nó với một TCP connection. Nó không triển khai đăng nhập thật và không dùng như cơ chế bảo mật. Giả định dự án dùng **Java 17+, Spring Boot 3 / Spring MVC và servlet container** với dependency Spring Web.
+The following example illustrates how **an application stores a language preference in an HTTP session** rather than tying it to a TCP connection. It does not implement real login and is not a security mechanism. Assume the project uses **Java 17+, Spring Boot 3 / Spring MVC, and a servlet container** with the Spring Web dependency.
 
 ```java
 package example.session;
@@ -381,7 +381,7 @@ public class PreferenceController {
             );
         }
 
-        // Tạo/lấy session ứng dụng, không mở TCP connection mới tại đây.
+        // Create/fetch application session; does not open a new TCP connection here.
         HttpSession session = request.getSession(true);
         session.setAttribute("preferredLanguage", input.language());
 
@@ -394,7 +394,7 @@ public class PreferenceController {
     public ResponseEntity<Map<String, String>> read(
             HttpServletRequest request) {
 
-        // Không tạo session chỉ để đọc tùy chọn mặc định.
+        // Do not create a session just to read the default preference.
         HttpSession session = request.getSession(false);
         String language = "vi";
 
@@ -410,71 +410,71 @@ public class PreferenceController {
 }
 ```
 
-Điểm cần quan sát:
+Things to observe:
 
-1. **Servlet container** quản lý HTTP request và object `HttpSession`; controller không truy cập trực tiếp raw TCP socket.
-2. `POST /demo/preferences` lưu ngôn ngữ vào session và trả **`204 No Content`**, không kèm response body.
-3. Nếu container tạo session lần đầu, nó thường thiết lập một **session cookie** (ví dụ `JSESSIONID` trong cấu hình servlet truyền thống). Tên cookie và các thuộc tính thực tế tùy container/cấu hình bảo mật.
-4. `GET /demo/preferences` dùng session có sẵn nếu có; đây là một GET chỉ **đọc ngữ cảnh**, không ghi thay đổi nghiệp vụ.
-5. `Cache-Control: no-store` hạn chế HTTP cache lưu response, vì dữ liệu preference có thể thay đổi theo phiên.
-6. `HttpSession` lưu state theo request/session ứng dụng. Nó **không bảo đảm dữ liệu tồn tại qua restart hoặc nhiều replica** nếu chưa cấu hình session persistence/distribution.
+1. **The servlet container** manages HTTP requests and `HttpSession` objects; the controller never touches raw TCP sockets.
+2. `POST /demo/preferences` saves the language in the session and returns **`204 No Content`** with no response body.
+3. When the container creates a session for the first time, it usually sets a **session cookie** (such as `JSESSIONID` in classic servlet configs). Exact cookie name and attributes depend on container/security config.
+4. `GET /demo/preferences` uses an existing session if present; this is a GET that only **reads context**, making no business write changes.
+5. `Cache-Control: no-store` restricts HTTP caches from storing the response, since preference data can vary per session.
+6. `HttpSession` holds state per request/application session. It **does not guarantee data survives restarts or multiple replicas** unless session persistence/distribution is configured.
 
-Ví dụ này chỉ cho thấy nơi lưu state, không triển khai xác thực, CSRF protection, session rotation hoặc cấu hình cookie production. Nếu dùng session cookie để xác thực ở API thật, phải bổ sung đầy đủ các biện pháp đó theo thiết kế.
+This example only shows where state lives; it does not implement authentication, CSRF protection, session rotation, or production cookie configuration. When using session cookies for auth in real APIs, add all such safeguards per design.
 
-### 8.1. Thực hành với cookie jar bằng curl
+### 8.1. Practicing with a Cookie Jar Using curl
 
-Nếu chạy ứng dụng ví dụ ở `http://localhost:8080`, thực hiện bằng `curl` trên Linux/macOS hoặc `curl.exe` trên Windows PowerShell:
+If running the example app at `http://localhost:8080`, run using `curl` on Linux/macOS or `curl.exe` on Windows PowerShell:
 
 ```bash
-# Bước 1: POST lưu preference; lưu cookie trả về vào cookie jar.
+# Step 1: POST saves preference; store returned cookie in cookie jar.
 curl -i -c session-demo.cookies \
   -H 'Content-Type: application/json' \
   -d '{"language":"en"}' \
   http://localhost:8080/demo/preferences
 
-# Bước 2: Request GET mới, gửi lại cookie từ file.
+# Step 2: New GET request, sending back the cookie from the file.
 curl -i -b session-demo.cookies \
   http://localhost:8080/demo/preferences
 
-# Bước 3: Không gửi cookie jar => tùy chọn mặc định.
+# Step 3: Without cookie jar => default preference.
 curl -i http://localhost:8080/demo/preferences
 ```
 
-Dự kiến bước 2 trả `{"language":"en"}`; bước 3 thường trả `{"language":"vi"}` nếu client không có session cookie khác. Các request là **ba thông điệp HTTP khác nhau**. Chạy ba lệnh `curl` riêng thường tạo các kết nối độc lập, nhưng bước 2 vẫn đọc được state do **cookie session**, không phải do connection đầu tiên còn mở.
+Step 2 is expected to return `{"language":"en"}`; step 3 typically returns `{"language":"vi"}` if the client holds no other session cookie. The requests are **three separate HTTP messages**. Running three separate `curl` commands typically opens independent connections, yet step 2 still reads state thanks to the **session cookie**, not because the first connection stayed open.
 
-File `session-demo.cookies` chứa thông tin phiên thử nghiệm, nên không chia sẻ, commit vào git hoặc dùng session thật nhạy cảm trong ví dụ. Nếu dùng PowerShell, thay `curl` bằng `curl.exe` và điều chỉnh ký tự nối dòng cho phù hợp, hoặc viết mỗi lệnh trên một dòng.
+The `session-demo.cookies` file holds test session data, so never share it, commit it to git, or use sensitive real sessions in examples. In PowerShell, replace `curl` with `curl.exe` and adjust line continuation characters accordingly, or write each command on a single line.
 
-### 8.2. Cookie Secure và HTTPS trong production
+### 8.2. Secure Cookies and HTTPS in Production
 
-Ví dụ local dùng `http://localhost` để dễ thử, không đại diện cấu hình bảo mật production. Ứng dụng thật cần HTTPS, cookie session có `Secure` và `HttpOnly` cùng `SameSite` phù hợp; luồng xác thực cần chống CSRF/session fixation, thời hạn và thu hồi phiên. Những thuộc tính này có thể được cấu hình tại framework/container hoặc gateway.
+The local example uses `http://localhost` for easy testing and does not represent production security config. Production apps need HTTPS, session cookies with `Secure`, `HttpOnly`, and appropriate `SameSite`; auth flows need CSRF/session fixation defenses, lifetimes, and revocation. These attributes can be configured at the framework/container or gateway.
 
-## 9. Khi kết nối lỗi, request lỗi hay session hết hạn?
+## 9. When Is It a Connection Error, Request Error, or Expired Session?
 
-Ba lớp gây lỗi khác nhau. Một client phải phân biệt **HTTP response đã tới** với **lỗi truyền tải trước khi có response**.
+The three layers fail differently. A client must distinguish an **arrived HTTP response** from a **transport error prior to receiving a response**.
 
-| Hiện tượng | Có HTTP response? | Liên quan chính | Hành động thường phù hợp |
+| Symptom | Is there an HTTP response? | Primarily involves | Usually appropriate action |
 | --- | --- | --- | --- |
-| DNS không phân giải được host | Thường không | Tra tên/đường đi mạng | Kiểm tra hostname, DNS, kết nối |
-| TCP connection refused hoặc reset | Có thể không | Transport/đầu mút kết nối | Kiểm tra server/port, upstream, retry có kiểm soát |
-| TLS handshake/certificate thất bại | Thường không | Thiết lập bảo mật đường truyền | Kiểm tra chứng chỉ, hostname, trust; không tắt xác minh tùy tiện |
-| `400 Bad Request` | Có | Request cú pháp/input sai | Sửa request |
-| `401 Unauthorized` | Có | Thiếu hoặc không có credential hợp lệ | Xử lý đăng nhập/làm mới credential theo hợp đồng |
-| `403 Forbidden` | Có | Không được phép thực hiện thao tác | Kiểm tra quyền, không retry vô hạn |
-| `404 Not Found` | Có | Không tìm thấy tài nguyên/route | Kiểm tra ID/URL hoặc trạng thái tài nguyên |
-| `408 Request Timeout` | Có, nếu server tạo response này | Server không nhận đủ request đúng hạn | Kiểm tra thời gian gửi, chính sách retry |
-| `429 Too Many Requests` | Có | Quota/rate limit | Giảm tốc, xét `Retry-After` nếu có |
-| `502 Bad Gateway` | Có | Gateway gặp lỗi đáp ứng từ upstream | Kiểm tra chặng proxy → origin |
-| `503 Service Unavailable` | Có | Thành phần phục vụ tạm không sẵn sàng | Xem `Retry-After` nếu có, backoff |
-| `504 Gateway Timeout` | Có | Gateway không nhận phản hồi upstream kịp thời | Kiểm tra timeout và log từng chặng |
-| Client tự timeout / hủy `fetch` | Có thể không | Client/request/connection | Xác định request đã có tác dụng phụ chưa |
-| Session hết hạn dù connection còn mở | Có thể nhận `401` hoặc response khác theo API | State/identity ở tầng ứng dụng | Xác thực lại hoặc kết thúc trạng thái đăng nhập |
-| User logout rồi gọi endpoint cần auth | Có thể nhận `401` | Phiên bị thu hồi | Không gửi lại token đã hết hiệu lực |
+| DNS cannot resolve host | Usually no | Name lookup / network path | Check hostname, DNS, connectivity |
+| TCP connection refused or reset | Possibly no | Transport/connection endpoint | Check server/port, upstream, controlled retry |
+| TLS handshake/certificate failure | Usually no | Secure channel establishment | Check certificate, hostname, trust; do not disable verification carelessly |
+| `400 Bad Request` | Yes | Malformed request syntax/input | Fix request |
+| `401 Unauthorized` | Yes | Missing or invalid credentials | Handle login/refresh credentials per contract |
+| `403 Forbidden` | Yes | Operation not permitted | Check permissions, do not retry endlessly |
+| `404 Not Found` | Yes | Resource/route not found | Check ID/URL or resource state |
+| `408 Request Timeout` | Yes, if server generates this response | Server did not receive full request in time | Check send timing, retry policy |
+| `429 Too Many Requests` | Yes | Quota/rate limit | Slow down, inspect `Retry-After` if present |
+| `502 Bad Gateway` | Yes | Gateway encountered bad upstream response | Check proxy → origin hop |
+| `503 Service Unavailable` | Yes | Serving component temporarily unavailable | Check `Retry-After` if present, backoff |
+| `504 Gateway Timeout` | Yes | Gateway did not get timely upstream response | Inspect timeouts and per-hop logs |
+| Client self-timeout / aborted `fetch` | Possibly no | Client/request/connection | Determine whether request already caused side effects |
+| Session expired while connection stays open | May receive `401` or another API-defined response | Application-layer state/identity | Re-authenticate or end logged-in state |
+| User logged out then called auth endpoint | May receive `401` | Session revoked | Stop sending invalidated tokens |
 
-**`401` không đồng nghĩa “TCP bị ngắt”**; server hoàn toàn có thể giữ connection cho request tiếp theo. **`504` là một HTTP response**, trong khi client timeout chưa nhận response có thể không có status code để đọc. Không suy ra “status = 0” là mã trạng thái HTTP chuẩn; một số API dùng 0 chỉ để biểu thị lỗi ở mức ứng dụng/công cụ.
+**`401` does not mean "TCP dropped"**; the server can keep the connection open for subsequent requests. **`504` is an HTTP response**, whereas a client timeout before receiving a response may have no status code to read. Never treat "status = 0" as a standard HTTP status code; some APIs use 0 only to indicate an application/tool-level failure.
 
-### 9.1. Mất response sau khi nghiệp vụ đã thành công
+### 9.1. Losing the Response After Business Logic Succeeded
 
-Giả sử client gửi `POST /v1/orders` và origin commit đơn hàng. Response `201 Created` bị mất do kết nối đứt. Client không biết chắc đã thành công hay chưa:
+Suppose a client sends `POST /v1/orders` and the origin commits the order. The `201 Created` response is lost due to a dropped connection. The client cannot be sure whether it succeeded:
 
 ```mermaid
 sequenceDiagram
@@ -485,32 +485,32 @@ sequenceDiagram
 
     C->>G: POST /v1/orders
     G->>O: Forward
-    O->>D: Tạo đơn hàng
-    D-->>O: COMMIT thành công
-    Note over C,G: Kết nối phía client bị ngắt
+    O->>D: Create order
+    D-->>O: COMMIT succeeded
+    Note over C,G: Client-side connection drops
     O-->>G: 201 Created
-    Note over G,C: Client có thể không nhận 201
+    Note over G,C: Client may not receive 201
 ```
 
-Đây là vấn đề **thực thi một request và khả năng quan sát kết quả**, không nhất thiết là lỗi session. Việc client vẫn đăng nhập không giúp biết request cũ đã commit chưa.
+This is an issue of **single-request execution and outcome observability**, not necessarily a session error. The client still being logged in does not reveal whether the previous request committed.
 
-Để retry an toàn với thao tác có tác dụng phụ, API thường cần **idempotency key**, endpoint kiểm tra trạng thái hoặc cơ chế đối soát phù hợp. Không tự động gửi lại mọi `POST` chỉ vì mất kết nối; request có thể chạy lại trên replica khác.
+To retry operations with side effects safely, APIs usually require an **idempotency key**, status-check endpoint, or suitable reconciliation mechanism. Never automatically resend every `POST` simply due to a dropped connection; the request might re-run on another replica.
 
-### 9.2. Session hết hạn không buộc connection phải hết hạn
+### 9.2. Session Expiration Does Not Force Connection Expiration
 
-Server có thể đánh dấu session hết hạn sau một khoảng không hoạt động hoặc sau thời gian tối đa. Khi client tiếp tục gửi cookie cũ qua một kết nối đang mở, endpoint bảo vệ có thể trả `401`; đường truyền vẫn hoạt động. Khi người dùng đăng nhập lại, hệ thống có thể tạo session mới và thay cookie mà **không cần đóng mọi TCP connection**.
+A server can mark a session expired after an idle interval or maximum lifetime. When the client keeps sending the old cookie over an open connection, protected endpoints can return `401`; the transport remains working. When the user logs in again, the system can create a new session and replace the cookie without **closing every TCP connection**.
 
-### 9.3. Logout không chỉ là xóa cookie ở trình duyệt
+### 9.3. Logout Is Not Just Deleting a Browser Cookie
 
-Với server-side session, logout phù hợp thường phải **vô hiệu hóa session ở server** và yêu cầu trình duyệt xóa cookie. Với bearer token, cách thu hồi tùy thiết kế: token ngắn hạn, revocation list, refresh token rotation, quản lý phiên tập trung v.v. Xóa cookie phía client không tự chứng minh mọi token hay session server đã bị thu hồi.
+With server-side sessions, proper logout generally must **invalidate the session on the server** and instruct the browser to delete the cookie. With bearer tokens, revocation depends on design: short-lived tokens, revocation lists, refresh token rotation, centralized session management, etc. Deleting a cookie on the client does not prove all server tokens or sessions were revoked.
 
-## 10. Cookie, cache và redirect liên quan phiên như thế nào?
+## 10. How Do Cookies, Caching, and Redirects Relate to Sessions?
 
-### 10.1. Cache có thể trả response mà không hỏi session store
+### 10.1. Caches Can Serve Responses Without Querying the Session Store
 
-Một HTTP cache ở browser/CDN có thể trả bản lưu của `GET` khi hợp lệ. Với dữ liệu công khai (ảnh sản phẩm, file CSS), điều này bình thường. Với `GET /v1/me` hoặc `GET /v1/orders`, cần cẩn trọng vì representation phụ thuộc **người dùng đang đăng nhập**.
+An HTTP cache in the browser/CDN can return a stored `GET` entry when valid. For public data (product images, CSS files), this is normal. For `GET /v1/me` or `GET /v1/orders`, care is required because the representation depends on the **logged-in user**.
 
-Ví dụ response riêng tư không muốn lưu:
+Example private response not meant for storage:
 
 ```http
 HTTP/1.1 200 OK
@@ -520,13 +520,13 @@ Cache-Control: no-store
 {"userId":"u123","orders":[123,124]}
 ```
 
-`no-store` là chỉ thị không lưu dành cho HTTP cache tuân chuẩn; nó không bảo đảm mọi application cache/log đã có hoặc dữ liệu cũ ở nơi khác tự biến mất. Một lựa chọn khác có thể là `private` kèm chính sách freshness/revalidation phù hợp nếu muốn cho **private browser cache** lưu mà cấm shared cache lưu.
+`no-store` is a no-storage directive for compliant HTTP caches; it does not guarantee existing application caches/logs or old data elsewhere vanish automatically. Another option can be `private` with appropriate freshness/revalidation policies if **private browser caches** are allowed to store while forbidding shared caches.
 
-**Không dùng một bản `public` cho dữ liệu của user A rồi trả cho user B** chỉ vì URL giống nhau. `Vary` giúp cache phân biệt các request header ảnh hưởng representation, nhưng không thay thế thiết kế quyền truy cập và chính sách không shared-cache với dữ liệu nhạy cảm.
+**Never serve a `public` copy of user A's data to user B** just because the URL matches. `Vary` helps caches distinguish request headers affecting representations, yet does not replace access-control design and non-shared-cache policies for sensitive data.
 
-### 10.2. Cookie và content negotiation
+### 10.2. Cookies and Content Negotiation
 
-Một người dùng có thể gửi:
+A user might send:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -537,13 +537,13 @@ Cookie: sid=<opaque-session-id>
 
 ```
 
-Cookie giúp ứng dụng nhận diện **phiên**, còn `Accept`/`Accept-Language` giúp server chọn **biểu diễn** mong muốn. Đừng gộp các vai trò: `Content-Type` của request body không có nghĩa client muốn response JSON, còn `Accept` không xác thực người dùng.
+The cookie lets the app identify the **session**, while `Accept`/`Accept-Language` help the server choose the desired **representation**. Do not merge roles: `Content-Type` of a request body does not mean the client wants JSON back, and `Accept` does not authenticate the user.
 
-Nếu response công khai thay đổi theo `Accept-Language`, origin có thể gửi `Vary: Accept-Language` để cache chọn đúng biến thể. Nếu ngôn ngữ được lưu riêng trong session và làm response khác nhau, phải xác định policy cache phù hợp để tránh dùng chung bản cá nhân hóa.
+If a public response varies by `Accept-Language`, the origin can send `Vary: Accept-Language` so caches pick the right variant. If language is stored privately in the session and alters the response, define an appropriate cache policy to avoid sharing personalized copies.
 
-### 10.3. Redirect không phải một lần đăng nhập mới
+### 10.3. Redirects Are Not a New Login
 
-Sau khi xác thực, server có thể trả:
+After authentication, a server may return:
 
 ```http
 HTTP/1.1 303 See Other
@@ -552,116 +552,116 @@ Set-Cookie: sid=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 
 ```
 
-Trình duyệt có thể gửi **request mới** tới `/dashboard` và gửi cookie nếu thỏa phạm vi/chính sách. Đây là **hai request** nối tiếp, nhưng có thể thuộc **một phiên**. Với `303`, client thường dùng `GET` để truy xuất URL mới (ngoại trừ `HEAD`); `307` và `308` yêu cầu giữ method/body khi tự động theo redirect.
+The browser can send a **new request** to `/dashboard` and attach the cookie if scope/policy permits. These are **two consecutive requests**, yet they can belong to **one session**. With `303`, the client normally uses `GET` for the new URL (except `HEAD`); `307` and `308` require keeping method/body when automatically following redirects.
 
-Khi redirect sang **host hoặc origin khác**, cookie có thể không còn được gửi do phạm vi Domain/Path, chính sách SameSite hoặc credentials mode. Không nên chuyển bearer token hay session secret vào query string của redirect để “giữ đăng nhập”: URL có thể bị lộ qua log, lịch sử trình duyệt hoặc hệ thống trung gian.
+When redirecting to a **different host or origin**, cookies may no longer be sent due to Domain/Path scope, SameSite policy, or credentials mode. Never place bearer tokens or session secrets in redirect query strings to "stay logged in": URLs can leak through logs, browser history, or intermediaries.
 
-### 10.4. CORS không tạo hoặc xác minh phiên
+### 10.4. CORS Neither Creates Nor Verifies Sessions
 
-JavaScript từ `https://app.example.test` gọi API ở `https://api.example.test` là **cross-origin**. Nếu cần gửi cookie cross-origin bằng `fetch`, ứng dụng phải chọn `credentials` phù hợp; server phải trả CORS headers cho phép origin cụ thể và credentials phù hợp. Một response CORS chia sẻ với credentials không thể dùng `Access-Control-Allow-Origin: *`.
+JavaScript on `https://app.example.test` calling an API at `https://api.example.test` is **cross-origin**. If cross-origin cookies need to be sent via `fetch`, the app must set the right `credentials` mode, and the server must return CORS headers permitting the specific origin and credentials. A CORS response shared with credentials cannot use `Access-Control-Allow-Origin: *`.
 
-CORS là chính sách được **trình duyệt** thực thi để kiểm soát việc JavaScript đọc response cross-origin; nó **không phải** cơ chế đăng nhập hay phân quyền. Tương tự, `SameSite` nói về **site context**, khác với kiểm tra **origin** của CORS. Một request cross-origin nhưng same-site vẫn có những quy tắc cookie/CORS riêng cần xem xét.
+CORS is a policy enforced by **browsers** controlling whether JavaScript can read cross-origin responses; it is **not** a login or authorization mechanism. Likewise, `SameSite` concerns **site context**, which differs from CORS **origin** checks. A request that is cross-origin yet same-site still has distinct cookie/CORS rules to evaluate.
 
-## 11. Dấu hiệu nhận biết từng lớp khi debug
+## 11. Identifying Signals per Layer When Debugging
 
-### 11.1. Ba loại định danh không thể thay thế nhau
+### 11.1. Three Identifiers That Cannot Replace Each Other
 
-| Định danh | Phạm vi dùng | Có nên coi là secret? |
+| Identifier | Usage scope | Should it be treated as a secret? |
 | --- | --- | --- |
-| **Connection ID/4-tuple, socket info** | Kết nối/flow của một chặng mạng; giúp xem timeout, reuse, peer | Thông tin vận hành; không phải credential người dùng |
-| **Request ID/trace ID** | Liên kết log và span cho từng lượt gọi hoặc chuỗi gọi | Không được dùng để xác thực; tránh ghi thông tin nhạy cảm vào giá trị ID |
-| **Session ID/access token** | Bằng chứng truy cập hoặc khóa tra phiên người dùng | **Có**, phải bảo vệ như credential, không ghi vào URL/log |
+| **Connection ID / 4-tuple, socket info** | Connection/flow of one network hop; helps inspect timeouts, reuse, peer | Operational info; not a user credential |
+| **Request ID / trace ID** | Correlates logs and spans for each call or call chain | Must not be used for auth; avoid embedding sensitive data in ID values |
+| **Session ID / access token** | Proof of access or key to look up user session | **Yes**, must be protected like a credential; never log or put in URLs |
 
-Một hệ thống có thể có **connection ID riêng cho mỗi chặng**, **request ID xuyên chuỗi** và **session ID bền hơn nhiều request**. Không nên ghi đầy đủ session cookie vào log chỉ để đối chiếu request; dùng trace ID và user ID đã xử lý an toàn theo chính sách quan sát.
+A system can have **separate connection IDs per hop**, a **cross-chain request ID**, and a **session ID outliving many requests**. Do not log full session cookies just to correlate requests; use trace IDs and safely sanitized user IDs per observability policy.
 
-### 11.2. Thực hành quan sát bằng curl
+### 11.2. Practical Observation with curl
 
-Với một API thử nghiệm đã có sẵn (thay tên miền minh họa bằng endpoint thực), có thể xem:
+Given an available test API (replace the illustrative domain with a real endpoint), you can inspect:
 
 ```bash
-# Trạng thái, header, body của một HTTP request
+# Status, headers, and body of an HTTP request
 curl --include https://api.example.test/v1/products/42
 
-# Thông tin kết nối/giao thức ở chặng curl nhìn thấy
+# Connection/protocol details on the hop visible to curl
 curl --verbose https://api.example.test/v1/products/42
 
-# Gửi hai HTTP request qua cùng một tiến trình curl:
-# khả năng reuse connection phụ thuộc host, protocol và chính sách kết nối
+# Send two HTTP requests within one curl process:
+# connection reuse depends on host, protocol, and connection policy
 curl --verbose \
   https://api.example.test/v1/products/42 \
   https://api.example.test/v1/products/43
 
-# Gửi conditional request: vẫn là request mới, dù response có thể 304
+# Send a conditional request: still a new request, even if response is 304
 curl --include \
   -H 'If-None-Match: "p42-v7"' \
   https://api.example.test/v1/products/42
 ```
 
-`curl --verbose` chỉ quan sát những gì curl và proxy cấu hình của nó thấy; không tự hiển thị mọi chặng của hệ thống. Không chia sẻ output chứa cookie, bearer token, mật khẩu hoặc thông tin cá nhân.
+`curl --verbose` only shows what curl and its configured proxy see; it does not automatically reveal every hop of the system. Never share output containing cookies, bearer tokens, passwords, or personal information.
 
-Để kiểm tra session cần server/test API có cơ chế cookie; đừng kết luận “curl bị đăng xuất” chỉ vì lệnh mới không gửi cookie jar. Curl không tự giữ cookie giữa **các tiến trình riêng** nếu bạn không chủ động dùng cookie jar.
+Testing sessions requires a server/test API with cookie support; do not conclude "curl got logged out" merely because a new command did not pass a cookie jar. Curl does not automatically persist cookies across **separate processes** unless you explicitly use a cookie jar.
 
-### 11.3. Chẩn đoán theo từng câu hỏi
+### 11.3. Diagnosing Question by Question
 
-1. **Có liên lạc được endpoint không?** Kiểm tra DNS, IP/port, TLS, transport và phiên bản HTTP ở **chặng client**.
-2. **Có HTTP response chưa?** Nếu có, đọc status/header/body; nếu không, xử lý lỗi mạng/timeout riêng.
-3. **Request có đến đúng route không?** Kiểm tra URL/method, gateway, server logs và request ID.
-4. **Request có mang bằng chứng xác thực không?** Kiểm tra sự hiện diện/format/policy của cookie hoặc Authorization header, **không log giá trị bí mật**.
-5. **Phiên/token có hợp lệ và đủ quyền không?** Kiểm tra expiry, revocation, session store, tenant/resource permission.
-6. **Đang dùng cache nào?** Browser HTTP cache, Service Worker cache, CDN shared cache hay app cache có thể ảnh hưởng dữ liệu nhìn thấy nhưng không thay thế session.
-7. **Có thay đổi dữ liệu sau request không?** Khi client timeout, kiểm tra idempotency/transaction và request trace trước khi retry.
+1. **Is the endpoint reachable?** Check DNS, IP/port, TLS, transport, and HTTP version on the **client hop**.
+2. **Is there an HTTP response yet?** If yes, read status/headers/body; if not, handle network/timeout errors separately.
+3. **Did the request reach the right route?** Check URL/method, gateway, server logs, and request ID.
+4. **Did the request carry auth proof?** Check presence/format/policy of cookie or `Authorization` header **without logging secret values**.
+5. **Is the session/token valid and authorized?** Check expiry, revocation, session store, tenant/resource permissions.
+6. **Which caches are involved?** Browser HTTP cache, Service Worker cache, CDN shared cache, or app cache may affect observed data without replacing the session.
+7. **Did the request modify data?** On client timeout, verify idempotency/transactions and request traces before retrying.
 
-## 12. Những nhầm lẫn phổ biến
+## 12. Common Misconceptions
 
-- **“HTTP là stateless nên không thể đăng nhập.”** HTTP không tự lưu phiên đăng nhập xuyên request; ứng dụng tạo cơ chế liên kết bằng cookie, session store, token hoặc phương án khác.
-- **“Một TCP connection tương ứng một user.”** Không. Một connection có thể mang nhiều request, kể cả request của nhiều user qua proxy pool.
-- **“Mỗi request mở một kết nối mới.”** Không. HTTP/1.1 thường dùng keep-alive, HTTP/2 và HTTP/3 hỗ trợ nhiều request trên một connection.
-- **“Một session chỉ tồn tại trong một kết nối.”** Không. Cookie/token có thể được gửi ở nhiều request trên nhiều kết nối.
-- **“TLS session chính là user session.”** Không. TLS bảo vệ transport; user session do ứng dụng quản lý.
-- **“Đóng tab hoặc mất Wi-Fi chắc chắn logout.”** Không. Phiên có thể còn hợp lệ; ứng dụng có thể có chính sách riêng về timeout/logout.
-- **“Có cookie thì đã xác thực.”** Không. Cookie có thể chứa dữ liệu tùy chọn hoặc session ID hết hạn; server vẫn phải xác minh quyền.
-- **“Có `401` nghĩa là kết nối bị đóng.”** Không. `401` là HTTP response; kết nối có thể tiếp tục được dùng.
-- **“Timeout nghĩa là request chưa chạy.”** Không. Server có thể đã commit thay đổi nhưng response bị mất.
-- **“Request ID là session ID.”** Không. Request ID phục vụ tracing; session ID là credential/ngữ cảnh phiên và cần giữ bí mật.
-- **“Cache HIT xác nhận session còn hợp lệ.”** Không. Một cache có thể trả response mà không hỏi origin; API riêng tư cần cache policy phù hợp.
-- **“JWT luôn cho phép logout/thu hồi ngay.”** Không mặc định. Thu hồi phụ thuộc thiết kế token/kiểm tra trạng thái.
-- **“Cookie SameSite và CORS là cùng một chính sách.”** Không. Chúng giải quyết các quy tắc trình duyệt khác nhau; vẫn cần xác thực/phân quyền tại server.
+- **"HTTP is stateless so you cannot log in."** HTTP does not natively retain login sessions across requests; applications build correlation via cookies, session stores, tokens, or other schemes.
+- **"One TCP connection equals one user."** No. One connection can carry many requests, including requests from different users via a proxy pool.
+- **"Every request opens a new connection."** No. HTTP/1.1 typically uses keep-alive, and HTTP/2 and HTTP/3 support multiple requests over one connection.
+- **"A session only lives for one connection."** No. Cookies/tokens can be sent across many requests over multiple connections.
+- **"TLS session means user session."** No. TLS secures transport; user sessions are managed by the application.
+- **"Closing a tab or losing Wi-Fi definitely logs you out."** No. The session may remain valid; applications may have separate timeout/logout policies.
+- **"Having a cookie means you are authenticated."** No. A cookie may hold preference data or an expired session ID; the server must still verify permissions.
+- **"Getting `401` means the connection was closed."** No. `401` is an HTTP response; the connection can continue to be used.
+- **"Timeout means the request never ran."** No. The server might have committed changes while the response was lost.
+- **"Request ID is session ID."** No. Request IDs serve tracing; session IDs are credentials/session context and must be kept secret.
+- **"Cache HIT confirms the session is still valid."** No. A cache can serve a response without consulting the origin; private APIs require proper cache policies.
+- **"JWTs always allow instant logout/revocation."** Not by default. Revocation depends on token design and state checks.
+- **"Cookie SameSite and CORS are the same policy."** No. They enforce different browser rules; server authentication/authorization is still required.
 
-## 13. Tình huống thực hành
+## 13. Practical Scenarios
 
-**Tình huống A.** Browser đang dùng HTTP/2 trên một TCP connection và tải đồng thời danh sách sản phẩm, giỏ hàng và thông báo. Có bao nhiêu HTTP request? Có nhất thiết ba TCP connection không?
+**Scenario A.** A browser uses HTTP/2 over a single TCP connection and loads product listings, cart, and notifications simultaneously. How many HTTP requests are there? Are three TCP connections required?
 
-**Tình huống B.** Người dùng đang đăng nhập, đổi từ Wi-Fi sang dữ liệu di động và trình duyệt mở kết nối mới. Vì sao họ có thể vẫn đăng nhập?
+**Scenario B.** A logged-in user switches from Wi-Fi to cellular data and the browser opens a new connection. Why can they remain logged in?
 
-**Tình huống C.** Gateway dùng keep-alive upstream cho hai người dùng A và B. Origin thấy cùng remote IP/port ở nhiều request. Có thể kết luận đây là cùng một tài khoản không?
+**Scenario C.** A gateway uses upstream keep-alive for two users A and B. The origin sees the same remote IP/port across multiple requests. Can it conclude they belong to the same account?
 
-**Tình huống D.** Client gửi `GET /v1/me` không có cookie/token và nhận `401`. Đây là lỗi DNS/TLS hay lỗi về bằng chứng truy cập ở tầng ứng dụng?
+**Scenario D.** A client sends `GET /v1/me` without cookies/tokens and receives `401`. Is this a DNS/TLS error or a missing-credentials issue at the application layer?
 
-**Tình huống E.** User logout nhưng browser vẫn giữ một kết nối HTTP/2 đến API. Request tiếp theo kèm cookie cũ phải được xử lý thế nào nếu server đã thu hồi session?
+**Scenario E.** A user logs out yet the browser keeps an HTTP/2 connection open to the API. How must the next request carrying the old cookie be handled if the server already revoked the session?
 
-**Tình huống F.** Server commit `POST /v1/orders` thành công, nhưng client mất kết nối trước khi nhận `201`. Vì sao retry ngay có thể tạo đơn trùng?
+**Scenario F.** The server commits `POST /v1/orders` successfully, yet the client loses connection before receiving `201`. Why can an immediate retry create duplicate orders?
 
-**Tình huống G.** Một CDN trả JSON chứa thông tin của user A cho user B. Đây chỉ là vấn đề connection pooling hay còn là cấu hình HTTP cache và xác thực?
+**Scenario G.** A CDN returns JSON containing user A's info to user B. Is this merely a connection-pooling issue, or also an HTTP caching and authentication configuration issue?
 
-**Tình huống H.** Client truy cập `https://api.example.test` qua gateway, browser báo HTTP/3, origin log HTTP/1.1. Có mâu thuẫn không?
+**Scenario H.** A client accesses `https://api.example.test` via a gateway; the browser reports HTTP/3 while the origin logs HTTP/1.1. Is there a contradiction?
 
-**Tình huống I.** Với ví dụ `PreferenceController`, vì sao request `POST` và `GET` từ hai tiến trình curl riêng vẫn có thể đọc cùng giá trị ngôn ngữ nếu dùng cookie jar?
+**Scenario I.** In the `PreferenceController` example, why can `POST` and `GET` requests from two separate curl processes still read the same language value when using a cookie jar?
 
-**Tình huống J.** Client gửi `Authorization: Bearer ...` nhưng server trả `403`. Vì sao “có token hợp lệ” chưa chắc đủ để thực hiện thao tác?
+**Scenario J.** A client sends `Authorization: Bearer ...` yet the server returns `403`. Why is "having a valid token" not necessarily sufficient to perform the operation?
 
-### Gợi ý đáp án
+### Reference Answers
 
-1. A: Có **ba request logic**. HTTP/2 có thể multiplex cả ba trên **một connection**; số kết nối thực tế tùy client và hạ tầng.
-2. B: Phiên được liên kết bằng cookie/token và trạng thái ứng dụng, không gắn cố định với connection cũ; nếu session vẫn hợp lệ, request trên connection mới có thể được xác thực.
-3. C: Không. Gateway có thể dùng chung connection upstream cho nhiều user; identity phải lấy từ ngữ cảnh xác thực của từng request.
-4. D: Đây là HTTP response `401`, thường liên quan xác thực, không phải bằng chứng DNS/TLS thất bại.
-5. E: Server phải từ chối dùng session đã bị thu hồi (thường `401` với endpoint cần auth), dù transport còn mở.
-6. F: Kết quả nghiệp vụ có thể đã commit; cần idempotency key hoặc tra cứu kết quả theo hợp đồng trước khi retry.
-7. G: Đây có thể là lỗi **shared cache policy/cache key** khiến lộ dữ liệu riêng, đồng thời cần kiểm tra thiết kế xác thực/phân quyền; connection pooling không làm việc dùng chung dữ liệu đó trở nên đúng.
-8. H: Không. HTTP version và TLS connection có thể khác nhau giữa client → gateway và gateway → origin.
-9. I: Tiến trình sau gửi lại cookie `JSESSIONID` (hoặc tên session cookie đã cấu hình); servlet container dùng session ID để lấy state còn hiệu lực, bất kể connection TCP ban đầu còn tồn tại hay không.
-10. J: `403` có thể biểu thị request đã được hiểu nhưng không được phép thực hiện; token tồn tại/hợp lệ không chứng minh user có quyền với resource cụ thể.
+1. A: There are **three logical requests**. HTTP/2 can multiplex all three over **one connection**; actual connection count depends on client and infrastructure.
+2. B: The session is linked via cookies/tokens and application state, not bound permanently to the old connection; if the session remains valid, requests on the new connection can be authenticated.
+3. C: No. The gateway can share an upstream connection across multiple users; identity must come from each request's authentication context.
+4. D: It is an HTTP `401` response, typically related to authentication, not evidence of DNS/TLS failure.
+5. E: The server must reject the revoked session (usually `401` on auth-required endpoints), even while the transport remains open.
+6. F: Business changes may already be committed; an idempotency key or result lookup per contract is needed before retrying.
+7. G: This can be a **shared cache policy/cache key** mistake exposing private data, and authentication/authorization design must also be checked; connection pooling does not justify sharing private data.
+8. H: No. HTTP version and TLS connections can differ between client → gateway and gateway → origin.
+9. I: The second process sends back the `JSESSIONID` cookie (or configured session cookie name); the servlet container uses the session ID to retrieve the active state regardless of whether the initial TCP connection still exists.
+10. J: `403` can mean the request was understood yet refused; a present/valid token does not prove the user has permission for that specific resource.
 
 ---
 
-**Ghi nhớ:** **Connection** là chặng vận chuyển dữ liệu, **HTTP request–response** là lượt giao tiếp có URL/method/header/body/status riêng, còn **user session** là ngữ cảnh ứng dụng được nối qua nhiều lượt bằng cookie, token hoặc cơ chế tương đương. Giữ kết nối không tạo đăng nhập; đóng kết nối không tự làm mất phiên; có phiên không bảo đảm một request đã hoàn tất. Khi xử lý lỗi, retry, cache, redirect hay phân quyền, hãy xác định đúng **lớp nào đang thay đổi trạng thái** và **lớp nào có bằng chứng quan sát được**.
+**Remember:** **Connection** is the data-transport hop, **HTTP request–response** is an individual exchange with its own URL/method/headers/body/status, and **user session** is application context linked across multiple exchanges via cookies, tokens, or equivalent mechanisms. Keeping a connection open does not create a login; closing a connection does not automatically end a session; having a session does not guarantee a request completed. When handling errors, retries, caching, redirects, or authorization, identify **which layer is changing state** and **which layer holds observable evidence**.

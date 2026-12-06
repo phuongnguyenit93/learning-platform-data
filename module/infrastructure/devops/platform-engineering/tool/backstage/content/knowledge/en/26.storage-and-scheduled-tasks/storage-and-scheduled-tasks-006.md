@@ -1,41 +1,41 @@
-# Cấu hình tần suất, timeout, initial delay và phạm vi chạy
+# Configuring Frequency, Timeout, Initial Delay, and Execution Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Lưu trữ và lịch tác vụ** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Storage and Scheduled Tasks** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Giải thích vai trò của Scheduler Service trong backend Backstage và cách nó điều phối tác vụ định kỳ qua nhiều backend instance.
-2. Chọn frequency phù hợp bằng duration, cron hoặc manual trigger.
-3. Thiết lập timeout dựa trên thời gian thực thi và cách phục hồi khi task bị treo.
-4. Dùng initialDelay để giãn tải khi backend khởi động và hiểu giới hạn per-worker của nó.
-5. Chọn scope global hoặc local theo loại tài nguyên mà task truy cập.
-6. Đọc cấu hình lịch từ app-config.yaml và đăng ký task qua coreServices.scheduler.
-7. Phân biệt scheduleTask với createScheduledTaskRunner trong plugin và module.
-8. Hiểu quan hệ giữa Scheduler Service, database persistence và trạng thái task.
-9. Theo dõi task qua Scheduler REST API, trigger, cancel và test bằng mockServices.scheduler.
-10. Thiết kế task có tính idempotent, xử lý lỗi, cancellation và checkpoint an toàn.
+1. Explain the role of Scheduler Service in Backstage backends and how it coordinates periodic tasks across multiple backend instances.
+2. Choose an appropriate `frequency` using duration, cron, or manual trigger.
+3. Set `timeout` based on execution duration and recovery behavior when a task hangs.
+4. Use `initialDelay` to stagger load on backend startup and understand its per-worker limitation.
+5. Choose `global` or `local` scope according to the type of resource the task accesses.
+6. Read schedule config from `app-config.yaml` and register tasks via `coreServices.scheduler`.
+7. Distinguish `scheduleTask` from `createScheduledTaskRunner` in plugins and modules.
+8. Understand the relationship between Scheduler Service, database persistence, and task state.
+9. Monitor tasks via the Scheduler REST API, trigger, cancel, and test with `mockServices.scheduler`.
+10. Design tasks with idempotency, error handling, cancellation, and safe checkpoints.
 
-## 1. Vì sao backend cần Scheduler Service?
+## 1. Why Does the Backend Need Scheduler Service?
 
-Backstage thường phải chạy công việc nền mà không chờ người dùng mở một trang:
+Backstage often needs to run background jobs without waiting for a user to open a page:
 
-- Đồng bộ User và Group từ HR Directory.
-- Quét repository và cập nhật Software Catalog.
-- Thu thập tài nguyên cloud từ AWS, Azure hoặc GCP.
-- Đọc tài liệu TechDocs và xây dựng Search index.
-- Tổng hợp metrics, chi phí hoặc báo cáo vận hành.
-- Dọn dữ liệu cache đã hết hạn.
-- Gửi thông báo hoặc thực hiện tác vụ bảo trì theo lịch.
+- Syncing Users and Groups from an HR Directory.
+- Scanning repositories and updating the Software Catalog.
+- Collecting cloud resources from AWS, Azure, or GCP.
+- Reading TechDocs documentation and building Search indexes.
+- Aggregating metrics, costs, or operational reports.
+- Cleaning up expired cache data.
+- Sending notifications or performing scheduled maintenance tasks.
 
-Nếu mỗi plugin tự dùng setInterval hoặc cron process riêng, khi Backstage chạy nhiều replica, mỗi replica có thể cùng thực hiện một tác vụ. Một lần đồng bộ Catalog có thể bị chạy lặp, một báo cáo có thể được tạo nhiều lần hoặc API nguồn bị gọi quá mức.
+If each plugin independently uses `setInterval` or a separate cron process, when Backstage runs multiple replicas, every replica may execute the same task simultaneously. A Catalog sync could run repeatedly, a report could be generated multiple times, or source APIs could be over-called.
 
-Scheduler Service cung cấp cơ chế đăng ký và điều phối task theo plugin. Nó hỗ trợ lịch định kỳ, giới hạn thời gian, độ trễ khởi động và phạm vi phối hợp giữa các worker.
+Scheduler Service provides a mechanism to register and coordinate tasks per plugin. It supports recurring schedules, time limits, startup delays, and coordination scopes across workers.
 
 ~~~mermaid
 flowchart TD
     PLUGIN["Backend plugin / module"] --> SCHED["Scheduler Service"]
     CONFIG["app-config.yaml<br/>frequency / timeout / initialDelay / scope"] --> SCHED
-    SCHED --> STATE["Task state và coordination"]
+    SCHED --> STATE["Task state and coordination"]
     STATE --> W1["Backend worker A"]
     STATE --> W2["Backend worker B"]
     STATE --> W3["Backend worker C"]
@@ -43,25 +43,25 @@ flowchart TD
     W2 --> TASK
     W3 --> TASK
     TASK --> SOURCE["API / Catalog / Search / Storage"]
-    TASK --> DB["Database và checkpoint của plugin"]
+    TASK --> DB["Plugin database and checkpoints"]
 ~~~
 
-Task được đăng ký trong backend plugin. Scheduler chọn worker thực hiện theo cadence và scope. Task function làm công việc thực tế như gọi API, xử lý dữ liệu hoặc cập nhật database.
+Tasks are registered inside backend plugins. The Scheduler selects a worker to execute according to cadence and scope. The task function performs actual work such as calling APIs, processing data, or updating databases.
 
-Scheduler điều khiển thời điểm và trạng thái chạy. Logic nghiệp vụ, dữ liệu cần lưu, checkpoint và cách xử lý lỗi vẫn thuộc trách nhiệm của plugin.
+The Scheduler controls execution timing and state. Business logic, persisted data, checkpoints, and error handling remain the plugin's responsibility.
 
-## 2. Cấu trúc lịch tác vụ
+## 2. Task Schedule Structure
 
-Backstage định nghĩa SchedulerServiceTaskScheduleDefinition với bốn trường chính:
+Backstage defines `SchedulerServiceTaskScheduleDefinition` with four main fields:
 
-| Trường | Bắt buộc | Ý nghĩa |
+| Field | Required | Meaning |
 | --- | --- | --- |
-| frequency | Có | Khi nào task được gọi tiếp theo |
-| timeout | Có | Thời gian tối đa trước khi invocation được coi là timeout và được phép retry |
-| initialDelay | Không | Khoảng chờ trước lần chạy đầu tiên của mỗi worker |
-| scope | Không | Phạm vi phối hợp chạy giữa các backend worker |
+| `frequency` | Yes | When the task is invoked next |
+| `timeout` | Yes | Maximum duration before an invocation is deemed timed out and eligible for retry |
+| `initialDelay` | No | Wait interval before each worker's first run |
+| `scope` | No | Coordination scope across backend workers |
 
-Ví dụ một lịch chạy đồng bộ tổ chức mỗi 30 phút:
+Example schedule syncing an organization every 30 minutes:
 
 ~~~ts
 const schedule = {
@@ -72,15 +72,15 @@ const schedule = {
 };
 ~~~
 
-Các giá trị trên là ví dụ để bắt đầu. Hãy điều chỉnh theo thời gian chạy thực tế, giới hạn API nguồn, số lượng dữ liệu và số replica backend.
+These values are a starting example. Adjust them based on actual runtime, source API rate limits, data volume, and backend replica count.
 
-## 3. Cấu hình frequency
+## 3. Configuring `frequency`
 
-frequency xác định cadence mà Scheduler dùng để lên lịch invocation tiếp theo. Trường này hỗ trợ duration, cron expression và manual trigger.
+`frequency` determines the cadence the Scheduler uses to schedule the next invocation. It supports durations, cron expressions, and manual triggers.
 
-### 3.1. Dùng duration
+### 3.1. Using Duration
 
-Dùng duration khi task cần chạy lặp theo một khoảng thời gian:
+Use duration when a task should repeat at an interval:
 
 ~~~ts
 const schedule = {
@@ -89,21 +89,21 @@ const schedule = {
 };
 ~~~
 
-Một số dạng thường dùng:
+Common forms:
 
-| Cấu hình | Ý nghĩa |
+| Config | Meaning |
 | --- | --- |
-| { seconds: 30 } | Mỗi 30 giây |
-| { minutes: 5 } | Mỗi 5 phút |
-| { minutes: 30 } | Mỗi 30 phút |
-| { hours: 2 } | Mỗi 2 giờ |
-| { days: 1 } | Mỗi ngày |
+| `{ seconds: 30 }` | Every 30 seconds |
+| `{ minutes: 5 }` | Every 5 minutes |
+| `{ minutes: 30 }` | Every 30 minutes |
+| `{ hours: 2 }` | Every 2 hours |
+| `{ days: 1 }` | Every day |
 
-Duration object dễ đọc và phù hợp với cấu hình TypeScript. Trong app-config, các plugin cũng có thể hỗ trợ human duration hoặc ISO duration string thông qua schedule parser.
+Duration objects are readable and fit TypeScript configs. In `app-config`, plugins may also support human durations or ISO duration strings via the schedule parser.
 
-### 3.2. Dùng cron expression
+### 3.2. Using Cron Expressions
 
-Cron phù hợp khi task phải chạy vào thời điểm cụ thể trong lịch:
+Cron fits tasks that must run at specific calendar times:
 
 ~~~yaml
 schedule:
@@ -114,22 +114,22 @@ schedule:
   scope: global
 ~~~
 
-Ví dụ trên biểu diễn lịch chạy lúc 02:00 mỗi ngày theo cron expression năm trường. Scheduler API cũng mô tả dạng cron có thể có trường giây tùy định dạng được hỗ trợ.
+This example represents running daily at 02:00 using a five-field cron expression. The Scheduler API also notes cron expressions can include a seconds field depending on supported formats.
 
-Một số ví dụ cron:
+Some cron examples:
 
-| Expression | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| 0 * * * * | Đầu mỗi giờ |
-| 0 2 * * * | 02:00 mỗi ngày |
-| 30 1 * * 1 | 01:30 mỗi thứ Hai |
-| 0 0 1 * * | 00:00 ngày đầu mỗi tháng |
+| `0 * * * *` | Top of every hour |
+| `0 2 * * *` | Daily at 02:00 |
+| `30 1 * * 1` | Every Monday at 01:30 |
+| `0 0 1 * *` | 00:00 on the first day of every month |
 
-Khi dùng cron, kiểm tra timezone của môi trường backend và xác minh thời điểm chạy thực tế ở staging. Không giả định cron luôn chạy theo múi giờ của người dùng đang mở portal.
+When using cron, check the backend environment's timezone and verify actual run times in staging. Do not assume cron always runs in the timezone of a user viewing the portal.
 
-### 3.3. Dùng manual trigger
+### 3.3. Using Manual Triggers
 
-Có thể đăng ký task nhưng không tự chạy theo lịch:
+You can register a task without automatic scheduled runs:
 
 ~~~yaml
 schedule:
@@ -140,28 +140,28 @@ schedule:
   scope: global
 ~~~
 
-Manual trigger hữu ích cho:
+Manual triggers are useful for:
 
-- Đồng bộ dữ liệu theo yêu cầu của operator.
-- Tác vụ migration cần người vận hành chủ động kích hoạt.
-- Rebuild index khi có thay đổi lớn.
-- Công việc hỗ trợ hoặc xử lý sự cố.
+- Operator-initiated data synchronization.
+- Migration tasks requiring deliberate operator activation.
+- Index rebuilds after major changes.
+- Support or incident remediation tasks.
 
-Task vẫn cần được đăng ký và có task ID. Nó chỉ chạy khi được kích hoạt bằng SchedulerService.triggerTask hoặc REST API trigger.
+The task must still be registered and have a task ID. It runs only when invoked via `SchedulerService.triggerTask` or the trigger REST API.
 
-### 3.4. Frequency không phải đồng hồ thời gian thực
+### 3.4. Frequency Is Not a Real-Time Clock
 
-Scheduler cố gắng tránh các invocation chồng lấn và thực hiện theo cadence đã khai báo, nhưng thời điểm chạy là best-effort.
+The Scheduler tries to avoid overlapping invocations and adhere to the declared cadence, but execution timing is best-effort.
 
-Nếu task mất 12 phút nhưng frequency là 10 phút và timeout chưa bị vượt quá, lần chạy tiếp theo có thể phải đợi lần hiện tại hoàn tất. Vì vậy, không nên thiết kế nghiệp vụ phụ thuộc vào việc task bắt đầu chính xác từng giây.
+If a task takes 12 minutes while `frequency` is 10 minutes and `timeout` has not expired, the next run may wait until the current run finishes. Therefore, do not design business logic that relies on tasks starting at exact-second boundaries.
 
-Nếu task cần chạy gần thời gian thực theo event, hãy cân nhắc event bus hoặc message queue. Scheduler phù hợp hơn với polling, reconciliation, indexing và batch work.
+If a task must react nearly in real time to events, consider an event bus or message queue. Scheduler is better suited for polling, reconciliation, indexing, and batch work.
 
-## 4. Cấu hình timeout
+## 4. Configuring `timeout`
 
-timeout là thời gian tối đa cho một invocation trước khi Scheduler coi invocation đó đã timeout và giải phóng nó để một invocation mới có thể được thực hiện, có thể trên worker khác.
+`timeout` is the maximum duration for a single invocation before the Scheduler considers it timed out and releases it so a new invocation can execute, potentially on another worker.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const schedule = {
@@ -170,54 +170,54 @@ const schedule = {
 };
 ~~~
 
-### 4.1. Chọn timeout dựa trên thời gian thực thi
+### 4.1. Choosing Timeout Based on Execution Time
 
-Không nên chọn timeout chỉ dựa trên thời gian chạy trung bình. Hãy đo thời gian chạy ở các tình huống dữ liệu lớn và API chậm.
+Do not pick a timeout based solely on average runtime. Measure runtime under large-dataset and slow-API conditions.
 
-Một cách thực tế:
+A practical approach:
 
-1. Đo thời gian chạy ở staging với dữ liệu gần production.
-2. Thu thập p50, p95 và p99 duration.
-3. Đặt timeout cao hơn thời gian bình thường ở p95/p99 với một khoảng dự phòng.
-4. Đặt giới hạn riêng cho từng request tới API bên ngoài.
-5. Theo dõi timeout và điều chỉnh sau khi có số liệu thực tế.
+1. Measure runtime in staging with near-production data.
+2. Collect p50, p95, and p99 durations.
+3. Set `timeout` above normal p95/p99 duration with a safety margin.
+4. Set individual limits for external API requests.
+5. Monitor timeouts and refine based on real metrics.
 
-Ví dụ, một lần đồng bộ thường mất 2 phút, p99 mất 5 phút. Timeout 8 phút có thể là điểm bắt đầu hợp lý. Nếu nguồn dữ liệu tăng gấp nhiều lần, phải đo lại.
+For example, a sync normally takes 2 minutes, with p99 at 5 minutes. An 8-minute timeout is a reasonable starting point. If the data source grows several-fold, re-measure.
 
-### 4.2. Timeout không phải cơ chế giết mọi thao tác đang chạy
+### 4.2. Timeout Does Not Kill Running Operations
 
-Khi invocation vượt timeout, Scheduler giải phóng task để một lần chạy khác có thể được nhận. Điều đó không bảo đảm mọi promise, request HTTP hoặc thao tác database trong tiến trình cũ đã tự dừng.
+When an invocation exceeds `timeout`, the Scheduler releases the task so another run can be claimed. That does not guarantee every promise, HTTP request, or database operation in the old process stopped automatically.
 
-Vì vậy:
+Therefore:
 
-- Đặt timeout riêng cho HTTP request và database query.
-- Dùng AbortSignal khi task được yêu cầu hủy hoặc worker cần dừng.
-- Kiểm tra signal ở các điểm xử lý dài.
-- Thiết kế thao tác ghi có tính idempotent.
-- Dùng khóa hoặc unique constraint nếu hai invocation có thể cùng cập nhật một tài nguyên.
-- Tránh tạo side effect không thể lặp an toàn.
+- Set explicit timeouts on HTTP requests and database queries.
+- Use `AbortSignal` when a task is asked to cancel or the worker stops.
+- Check the signal across long-running processing points.
+- Design write operations to be idempotent.
+- Use locks or unique constraints if two invocations could update the same resource concurrently.
+- Avoid side effects that cannot be safely repeated.
 
-Nếu invocation cũ vẫn tiếp tục sau khi Scheduler giải phóng timeout, một invocation mới có thể bắt đầu ở worker khác. Task cần chịu được tình huống đó.
+If an old invocation keeps running after the Scheduler releases the timeout, a new invocation can start on another worker. Your task must tolerate that situation.
 
-### 4.3. Timeout và retry
+### 4.3. Timeout and Retries
 
-Task thất bại hoặc bị timeout có thể được Scheduler thử lại theo trạng thái và cadence. Không giả định retry luôn diễn ra ngay lập tức hoặc cùng một worker.
+Failed or timed-out tasks may be retried by the Scheduler according to state and cadence. Do not assume retries always happen immediately or on the same worker.
 
-Task function nên:
+The task function should:
 
-- Ghi log lỗi có task ID và correlation ID.
-- Ném lỗi khi công việc chưa hoàn tất để trạng thái lỗi được ghi nhận.
-- Không đánh dấu thành công nếu mới xử lý được một phần.
-- Dùng checkpoint để tiếp tục từ vị trí an toàn nếu tác vụ dài.
-- Tránh nhân đôi dữ liệu hoặc thông báo khi chạy lại.
+- Log errors with task ID and correlation ID.
+- Throw errors when work is incomplete so the failure state is recorded.
+- Not report success after partial processing.
+- Use checkpoints to resume from a safe position on long tasks.
+- Avoid duplicating data or notifications on reruns.
 
-Không catch lỗi rồi chỉ log và return nếu hệ thống cần nhận biết invocation đã thất bại. Nếu lỗi đã được xử lý và task thực sự hoàn tất theo chính sách, hãy ghi nhận rõ kết quả đó.
+Do not catch an error, log it, and simply return if the system needs to know the invocation failed. If an error was handled and the task truly succeeded per policy, explicitly record that outcome.
 
-## 5. Cấu hình initialDelay
+## 5. Configuring `initialDelay`
 
-initialDelay là thời gian một worker chờ trước lần invocation đầu tiên sau khi worker khởi động.
+`initialDelay` is how long a worker waits before its first invocation after starting up.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 schedule:
@@ -230,59 +230,59 @@ schedule:
   scope: global
 ~~~
 
-Initial delay hữu ích khi backend vừa khởi động và cần thời gian để:
+Initial delay helps when a backend has just started and needs time to:
 
-- Thiết lập kết nối database.
-- Khởi tạo cache hoặc client.
-- Hoàn tất quá trình warm-up.
-- Phân tán các batch job nặng để tránh tất cả cùng bắt đầu.
-- Đợi các dependency nội bộ sẵn sàng.
+- Establish database connections.
+- Initialize caches or clients.
+- Complete warm-up.
+- Stagger heavy batch jobs so they do not all start simultaneously.
+- Wait for internal dependencies to become ready.
 
-### 5.1. Initial delay là per-worker
+### 5.1. `initialDelay` Is Per-Worker
 
-Đây là điểm cần hiểu đúng: initialDelay áp dụng cho từng worker, không phải khoảng tạm dừng toàn cục của cả cluster.
+This is important to understand accurately: `initialDelay` applies to each worker, not as a cluster-wide pause.
 
-Giả sử Backstage có ba backend replica:
+Suppose Backstage has three backend replicas:
 
-- Worker A đã chạy ổn định từ trước.
-- Worker B vừa deploy và đang trong initial delay.
-- Worker C cũng vừa deploy và đang trong initial delay.
+- Worker A has been running steadily.
+- Worker B just deployed and is in its initial delay.
+- Worker C also just deployed and is in its initial delay.
 
-Nếu task dùng scope global, worker A vẫn có thể thực hiện task trong lúc B và C đang chờ. Initial delay không ngăn các worker khác tiếp tục xử lý.
+If the task uses `global` scope, Worker A can still execute the task while B and C are waiting. Initial delay does not stop other workers from continuing processing.
 
-Nếu cần tạm dừng toàn bộ task trong thời gian bảo trì, hãy dùng cơ chế disable/maintenance riêng hoặc thay đổi lịch có kiểm soát. Không dùng initialDelay như một global pause switch.
+If you need to pause a task across the whole system during maintenance, use a dedicated disable/maintenance mechanism or controlled schedule change. Do not use `initialDelay` as a global pause switch.
 
-### 5.2. Khi nào không cần initialDelay?
+### 5.2. When Is `initialDelay` Unnecessary?
 
-Nếu task nhẹ, không phụ thuộc vào warm-up và không tạo tải đáng kể khi backend khởi động, có thể bỏ qua initialDelay. Khi không khai báo, lần chạy đầu sẽ diễn ra sớm nhất theo cadence.
+If a task is lightweight, has no warm-up dependencies, and adds negligible startup load, you can omit `initialDelay`. When omitted, the first run occurs as soon as cadence allows.
 
-Không đặt initialDelay quá dài chỉ để che giấu lỗi khởi tạo dependency. Nếu API hoặc database chưa sẵn sàng, hãy xử lý retry và readiness đúng cách.
+Do not set an overly long `initialDelay` just to mask dependency initialization failures. If an API or database is not ready yet, handle retries and readiness properly.
 
-## 6. Chọn scope: global hay local
+## 6. Choosing Scope: `global` or `local`
 
-scope quyết định phạm vi concurrency control giữa các worker.
+`scope` determines concurrency control boundaries across workers.
 
-| Scope | Hành vi |
+| Scope | Behavior |
 | --- | --- |
-| **global** (mặc định) | Scheduler phối hợp giữa các backend host để chỉ một worker chạy task tại một thời điểm theo cadence. |
-| **local** | Mỗi backend host chạy task theo cadence riêng. Không có phối hợp khóa giữa các host. |
+| **`global`** (default) | Scheduler coordinates across backend hosts so only one worker runs the task at a time per cadence. |
+| **`local`** | Each backend host runs the task on its own cadence. No lock coordination between hosts. |
 
-### 6.1. scope global
+### 6.1. `global` Scope
 
-Khi scope là global hoặc không khai báo scope:
+When `scope` is `global` or omitted:
 
-- Scheduler cố gắng bảo đảm chỉ một worker host thực hiện task tại một thời điểm.
-- Tăng số replica backend không làm tăng số lần chạy task theo cadence.
-- Worker được chọn có thể thay đổi giữa các lần chạy.
-- Phù hợp với tác vụ truy cập tài nguyên dùng chung.
+- The Scheduler attempts to ensure only one worker host runs the task at a time.
+- Scaling backend replicas does not multiply task execution frequency per cadence.
+- The selected worker may vary between runs.
+- Suitable for tasks accessing shared resources.
 
-Ví dụ:
+Examples:
 
-- Đồng bộ Catalog từ GitHub.
-- Import User/Group từ HR.
-- Rebuild Search index.
-- Tạo báo cáo tổng hợp cho toàn tổ chức.
-- Dọn dữ liệu dùng chung trong database.
+- Syncing Catalog from GitHub.
+- Importing Users/Groups from HR.
+- Rebuilding a shared Search index.
+- Generating organization-wide summary reports.
+- Cleaning up shared database records.
 
 ~~~ts
 await scheduler.scheduleTask({
@@ -296,23 +296,23 @@ await scheduler.scheduleTask({
 });
 ~~~
 
-### 6.2. scope local
+### 6.2. `local` Scope
 
-Khi scope là local:
+When `scope` is `local`:
 
-- Mỗi backend host thực hiện task theo cadence của riêng nó.
-- Không có concurrency control giữa các host.
-- Scheduler tránh các invocation chồng lấn trong cùng worker.
-- Khi có nhiều replica, tổng số invocation có thể tăng theo số host.
+- Each backend host executes the task on its own cadence.
+- No concurrency control exists across hosts.
+- The Scheduler prevents overlapping invocations within the same worker.
+- With multiple replicas, total invocations grow with the number of hosts.
 
-Ví dụ, với ba backend replica và frequency 10 phút, task local có thể chạy trên cả ba host trong mỗi chu kỳ. Nếu task ghi cùng một bản ghi dùng chung, có thể phát sinh cập nhật lặp hoặc xung đột.
+For example, with three backend replicas and a 10-minute frequency, a `local` task can run on all three hosts in each cycle. If the task writes to the same shared record, duplicate updates or conflicts may occur.
 
-Local phù hợp với công việc thực sự thuộc về từng instance, ví dụ:
+`local` fits work strictly tied to each instance, such as:
 
-- Làm mới cache trong bộ nhớ của từng host.
-- Kiểm tra trạng thái local process.
-- Dọn temporary file chỉ tồn tại trên ổ đĩa của host đó.
-- Công việc cần chạy riêng trên mỗi worker.
+- Refreshing an in-memory cache on each host.
+- Checking local process state.
+- Cleaning temporary files residing only on that host's disk.
+- Work that must execute separately on every worker.
 
 ~~~ts
 await scheduler.scheduleTask({
@@ -326,37 +326,37 @@ await scheduler.scheduleTask({
 });
 ~~~
 
-### 6.3. So sánh global và local
+### 6.3. Comparing `global` and `local`
 
-| Tiêu chí | global | local |
+| Criterion | `global` | `local` |
 | --- | --- | --- |
-| Phối hợp giữa host | Có | Không |
-| Số worker chạy theo cadence | Một worker tại một thời điểm | Mỗi host |
-| Chống overlap giữa host | Có | Không |
-| Chống overlap trong cùng host | Có | Có |
-| Tác vụ cập nhật tài nguyên dùng chung | Phù hợp | Cần idempotency/locking riêng |
-| Cache chỉ thuộc một host | Thường không cần | Phù hợp |
-| Tác động khi scale replica | Không tăng số lần chạy tổng thể theo cadence | Số lần chạy tăng theo số host |
+| Cross-host coordination | Yes | No |
+| Workers running per cadence | One worker at a time | Every host |
+| Cross-host overlap prevention | Yes | No |
+| Same-host overlap prevention | Yes | Yes |
+| Tasks updating shared resources | Suitable | Requires custom idempotency/locking |
+| Host-specific caches | Usually unnecessary | Suitable |
+| Impact of scaling replicas | Does not increase overall runs per cadence | Runs scale with host count |
 
-### 6.4. Không nhầm task scope với service scope
+### 6.4. Do Not Confuse Task Scope with Service Scope
 
-Backstage còn có khái niệm scope của backend service:
+Backstage also has the concept of backend service scope:
 
-- Plugin-scoped service: mỗi plugin có instance service riêng.
-- Root-scoped service: service instance được chia sẻ ở cấp backend.
+- Plugin-scoped service: each plugin gets its own service instance.
+- Root-scoped service: a service instance is shared at the backend level.
 
-Đây là phạm vi dependency injection. Nó khác với task scope:
+That is dependency injection scope. It differs from task scope:
 
-- Scheduler task scope là global/local và quyết định cách phối hợp worker.
-- Backend service scope là plugin/root và quyết định service instance được tạo, chia sẻ như thế nào.
+- Scheduler task scope (`global`/`local`) governs how workers coordinate.
+- Backend service scope (`plugin`/`root`) governs how service instances are created and shared.
 
-Ví dụ, coreServices.scheduler là service mà plugin phụ thuộc vào; task được đăng ký qua service đó vẫn có thể dùng scope global hoặc local.
+For example, `coreServices.scheduler` is a service plugins depend on; tasks registered through that service can still use either `global` or `local` scope.
 
-## 7. Lưu cấu hình lịch trong app-config.yaml
+## 7. Storing Schedule Configuration in `app-config.yaml`
 
-Plugin thường đọc schedule từ app-config để mỗi môi trường có thể dùng cadence khác nhau.
+Plugins typically read schedules from `app-config` so each environment can use a different cadence.
 
-Ví dụ cấu hình plugin đồng bộ tổ chức:
+Example configuration for an org-sync plugin:
 
 ~~~yaml
 orgSync:
@@ -370,7 +370,7 @@ orgSync:
     scope: global
 ~~~
 
-Production có thể đồng bộ mỗi 30 phút, còn staging chạy mỗi 60 phút:
+Production may sync every 30 minutes, while staging runs every 60 minutes:
 
 ~~~yaml
 orgSync:
@@ -397,11 +397,11 @@ orgSync:
     scope: global
 ~~~
 
-Các file cấu hình được merge theo thứ tự tải của Backstage. Kiểm tra lệnh start/deployment đang nạp app-config.yaml và app-config.staging.yaml như dự định.
+Config files are merged in Backstage's load order. Verify start/deployment commands load `app-config.yaml` and `app-config.staging.yaml` as intended.
 
-### 7.1. Đọc schedule bằng config parser
+### 7.1. Reading Schedules with the Config Parser
 
-Backstage cung cấp readSchedulerServiceTaskScheduleDefinitionFromConfig để chuyển Config object thành schedule definition.
+Backstage provides `readSchedulerServiceTaskScheduleDefinitionFromConfig` to convert a `Config` object into a schedule definition.
 
 ~~~ts
 import {
@@ -413,11 +413,11 @@ const schedule = readSchedulerServiceTaskScheduleDefinitionFromConfig(
 );
 ~~~
 
-Dùng parser của Backstage để xử lý các kiểu duration, cron và scope theo contract của Scheduler Service. Tránh tự parse duration string bằng logic riêng.
+Use Backstage's parser to handle duration, cron, and scope formats per the Scheduler Service contract. Avoid writing custom duration string parsing logic.
 
-### 7.2. Đặt giá trị mặc định
+### 7.2. Setting Default Values
 
-Có thể cho phép operator bỏ qua schedule và dùng default:
+You can allow operators to omit the schedule and fall back to defaults:
 
 ~~~ts
 import {
@@ -438,31 +438,31 @@ const schedule = config.has('orgSync.schedule')
   : DEFAULT_SCHEDULE;
 ~~~
 
-Giữ default gần với đặc điểm của nguồn dữ liệu. Một job đồng bộ repository lớn có thể cần timeout dài hơn một job dọn cache.
+Keep defaults aligned with data source characteristics. A job syncing large repositories may need a longer timeout than a cache-cleanup job.
 
-### 7.3. Khai báo config schema
+### 7.3. Declaring a Config Schema
 
-Package plugin có thể khai báo config.d.ts để mô tả các key mà plugin hỗ trợ. Schema giúp operator biết:
+A plugin package can declare `config.d.ts` to describe supported keys. Schemas tell operators:
 
-- frequency là duration, cron hay manual.
-- timeout có bắt buộc không.
-- initialDelay có thể bỏ qua không.
-- scope chỉ nhận global hoặc local.
-- Config nào thuộc plugin nào.
+- Whether `frequency` is duration, cron, or manual.
+- Whether `timeout` is required.
+- Whether `initialDelay` is optional.
+- That `scope` accepts only `global` or `local`.
+- Which config belongs to which plugin.
 
-Sau khi thêm config schema, chạy lệnh sau trong Backstage workspace để tạo tài liệu cấu hình của ứng dụng:
+After adding a config schema, run the following command in the Backstage workspace to generate the application's config documentation:
 
 ~~~bash
 yarn backstage-cli config:docs
 ~~~
 
-Kiểm tra output để chắc chắn key mới được phát hiện và không trùng với config của plugin khác.
+Inspect the output to ensure new keys are discovered and do not collide with other plugins' configs.
 
-## 8. Đăng ký task bằng SchedulerService
+## 8. Registering Tasks with `SchedulerService`
 
-Backend system mới cung cấp Scheduler Service qua coreServices.scheduler.
+The new backend system provides Scheduler Service via `coreServices.scheduler`.
 
-Ví dụ plugin đăng ký task:
+Example plugin registering a task:
 
 ~~~ts
 import {
@@ -507,13 +507,13 @@ export const orgSyncPlugin = createBackendPlugin({
 });
 ~~~
 
-Task ID phải duy nhất trong phạm vi plugin. Nếu một plugin có nhiều tác vụ, hãy đặt ID mô tả rõ mục đích, ví dụ refresh-directory, cleanup-expired-records hoặc rebuild-report.
+Task IDs must be unique within the plugin. If a plugin has multiple tasks, use descriptive IDs such as `refresh-directory`, `cleanup-expired-records`, or `rebuild-report`.
 
-### 8.1. Truyền AbortSignal vào công việc
+### 8.1. Passing `AbortSignal` into the Work
 
-Scheduler task function có thể nhận AbortSignal. Khi signal được kích hoạt, task nên dừng công việc càng sớm càng tốt.
+A scheduler task function can receive an `AbortSignal`. When triggered, the task should stop work as soon as possible.
 
-Ví dụ với fetch:
+Example with `fetch`:
 
 ~~~ts
 async function refreshDirectory(options: {
@@ -535,13 +535,13 @@ async function refreshDirectory(options: {
 }
 ~~~
 
-Signal hỗ trợ task phản hồi yêu cầu cancellation hoặc quá trình dừng worker. Ngoài ra, vẫn nên đặt timeout ở HTTP client, database query và các dependency bên ngoài. Đừng phụ thuộc duy nhất vào timeout của Scheduler để dừng mọi thao tác.
+The signal helps the task respond to cancellation requests or worker shutdown. Additionally, set timeouts on HTTP clients, database queries, and external dependencies. Do not rely solely on Scheduler's timeout to halt every operation.
 
-### 8.2. Khi nào dùng createScheduledTaskRunner?
+### 8.2. When to Use `createScheduledTaskRunner`?
 
-Một số plugin không trực tiếp đăng ký task function. Plugin tạo SchedulerServiceTaskRunner rồi truyền runner cho component bên trong.
+Some plugins do not register the task function directly. The plugin creates a `SchedulerServiceTaskRunner` and passes the runner to an inner component.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const taskRunner = scheduler.createScheduledTaskRunner(schedule);
@@ -554,64 +554,64 @@ await taskRunner.run({
 });
 ~~~
 
-createScheduledTaskRunner tạo một recurring runner đang ở trạng thái dormant. Component bên trong gọi run để gắn task ID và function thực thi.
+`createScheduledTaskRunner` creates a dormant recurring runner. The inner component calls `run` to bind the task ID and execution function.
 
-Mẫu này phù hợp với:
+This pattern fits:
 
-- Catalog Entity Provider.
-- Search Collator.
-- Thành phần nhận schedule từ module bên ngoài.
-- Provider có nhiều instance, mỗi instance cần lịch riêng.
+- Catalog Entity Providers.
+- Search Collators.
+- Components receiving schedules from external modules.
+- Multi-instance providers where each instance needs its own schedule.
 
-Nếu plugin có một task đơn giản, scheduler.scheduleTask thường dễ đọc hơn vì nó nhận cả schedule và function trong cùng một lời gọi.
+If a plugin has a single straightforward task, `scheduler.scheduleTask` is usually clearer because it accepts both schedule and function in one call.
 
-## 9. Scheduler và database persistence
+## 9. Scheduler and Database Persistence
 
-Scheduler không chỉ là timer chạy trong RAM. Để phối hợp task trên nhiều backend host, Scheduler Service cần lưu và điều phối trạng thái task.
+The Scheduler is not merely an in-RAM timer. To coordinate tasks across multiple backend hosts, Scheduler Service must store and coordinate task state.
 
-Backend Scheduler Service tạo các bảng có prefix backstage_backend_tasks__ trong logical database của hệ thống. Các bảng này thuộc hạ tầng scheduler; không tự ý chỉnh sửa trực tiếp schema hoặc xóa record bằng SQL nếu chưa hiểu tác động.
+Backend Scheduler Service creates tables prefixed with `backstage_backend_tasks__` inside the system's logical database. These tables belong to scheduler infrastructure; do not manually alter their schema or delete records via SQL without understanding the impact.
 
-### 9.1. Dùng database bền vững trong production
+### 9.1. Using a Persistent Database in Production
 
-Nếu không cấu hình backend.database, Backstage có thể dùng SQLite in-memory cho từng plugin. Dữ liệu trong database này mất khi service restart.
+If `backend.database` is not configured, Backstage may use in-memory SQLite per plugin. Data in that database is lost on service restart.
 
-Điều đó phù hợp với local development nhưng không phải lựa chọn cho môi trường production nhiều replica cần chia sẻ trạng thái task.
+That works for local development, but is not an option for multi-replica production environments needing shared task state.
 
-Trong production:
+In production:
 
-- Cấu hình database bền vững cho backend.
-- Các backend replica cần truy cập cùng hệ thống database phù hợp với kiến trúc triển khai.
-- Kiểm tra kết nối và quyền tạo/đọc/cập nhật bảng scheduler.
-- Theo dõi database latency và connection pool.
-- Backup theo chính sách database chung.
-- Không sửa bảng scheduler trực tiếp để thay đổi frequency hoặc scope; dùng app-config và Scheduler API.
+- Configure a persistent database for the backend.
+- Backend replicas must access the same database system aligned with the deployment architecture.
+- Verify connectivity and permissions to create/read/update scheduler tables.
+- Monitor database latency and connection pools.
+- Back up per general database policy.
+- Do not edit scheduler tables directly to change `frequency` or `scope`; use `app-config` and Scheduler APIs.
 
-### 9.2. Scheduler state khác business state
+### 9.2. Scheduler State Differs from Business State
 
-Scheduler quản lý trạng thái chạy và lịch của task. Nó không tự động lưu mọi dữ liệu nghiệp vụ mà task xử lý.
+The Scheduler manages task execution state and scheduling. It does not automatically store all business data processed by the task.
 
-Ví dụ task đồng bộ 500.000 record có thể cần lưu:
+For example, a task syncing 500,000 records may need to store:
 
-- Cursor hoặc page đang xử lý.
-- Timestamp lần đồng bộ thành công.
-- ID event cuối cùng đã xử lý.
-- Checkpoint theo batch.
-- Idempotency key.
-- Kết quả hoặc lỗi của từng batch.
+- Current cursor or page being processed.
+- Timestamp of the last successful sync.
+- ID of the last processed event.
+- Per-batch checkpoints.
+- Idempotency keys.
+- Outcomes or errors per batch.
 
-Các thông tin đó thuộc database hoặc storage của plugin. Nếu task restart giữa chừng, plugin có thể tiếp tục từ checkpoint mà không xử lý lại toàn bộ dữ liệu.
+That information belongs in the plugin's database or storage. If a task restarts midway, the plugin can resume from the checkpoint without reprocessing everything.
 
-### 9.3. Không lưu dữ liệu lớn vào scheduler settings
+### 9.3. Do Not Store Large Data in Scheduler Settings
 
-Schedule settings chỉ mô tả cách chạy, chẳng hạn cadence, initial delay và timeout. Không đưa payload lớn, danh sách hàng nghìn ID hoặc thông tin nhạy cảm vào schedule config.
+Schedule settings only describe how to run, such as cadence, initial delay, and timeout. Do not place large payloads, lists of thousands of IDs, or sensitive data into schedule config.
 
-Hãy lưu payload/checkpoint trong database của plugin hoặc hệ thống nguồn. Schedule giữ vai trò điều khiển thời gian thực thi.
+Store payloads/checkpoints in the plugin's database or source system. The schedule serves solely to control execution timing.
 
-## 10. Trigger và cancel task
+## 10. Triggering and Cancelling Tasks
 
-Scheduler Service cung cấp API để xem và điều khiển task đã đăng ký.
+Scheduler Service provides APIs to inspect and control registered tasks.
 
-### 10.1. Xem danh sách task
+### 10.1. Listing Tasks
 
 REST endpoint:
 
@@ -619,57 +619,57 @@ REST endpoint:
 GET /api/<pluginId>/.backstage/scheduler/v1/tasks
 ~~~
 
-Ví dụ với Catalog:
+Example for Catalog:
 
 ~~~http
 GET /api/catalog/.backstage/scheduler/v1/tasks
 ~~~
 
-Response có thể chứa:
+The response may contain:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| taskId | ID của task trong plugin |
-| pluginId | Plugin đăng ký task |
-| scope | global hoặc local |
-| settings | Cadence, initial delay, timeout và version của settings |
-| taskState | Trạng thái task, lần chạy trước và thời điểm chạy tiếp theo |
-| workerState | Trạng thái worker đang quản lý task |
+| `taskId` | ID of the task within the plugin |
+| `pluginId` | Plugin that registered the task |
+| `scope` | `global` or `local` |
+| `settings` | Cadence, initial delay, timeout, and settings version |
+| `taskState` | Task status, previous run, and next run time |
+| `workerState` | Status of the worker managing the task |
 
-Các trạng thái thường gặp:
+Common statuses:
 
-- taskState.status: idle hoặc running.
-- workerState.status: initial-wait, running hoặc idle.
-- lastRunError: lỗi của lần chạy trước nếu có.
-- lastRunEndedAt: thời điểm lần chạy trước kết thúc.
-- startsAt: thời điểm task dự kiến chạy tiếp khi đang idle.
-- timesOutAt: thời điểm invocation hiện tại được coi là timeout.
+- `taskState.status`: `idle` or `running`.
+- `workerState.status`: `initial-wait`, `running`, or `idle`.
+- `lastRunError`: error from the previous run if any.
+- `lastRunEndedAt`: timestamp when the previous run ended.
+- `startsAt`: timestamp when the task is next scheduled to run while idle.
+- `timesOutAt`: timestamp when the current invocation is considered timed out.
 
-### 10.2. Trigger task ngay lập tức
+### 10.2. Triggering a Task Immediately
 
-Có thể gọi SchedulerService.triggerTask:
+You can call `SchedulerService.triggerTask`:
 
 ~~~ts
 await scheduler.triggerTask('refresh-directory');
 ~~~
 
-Hoặc dùng REST endpoint:
+Or use the REST endpoint:
 
 ~~~http
 POST /api/<pluginId>/.backstage/scheduler/v1/tasks/<taskId>/trigger
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/org-sync/.backstage/scheduler/v1/tasks/refresh-directory/trigger
 ~~~
 
-Scheduler sẽ đưa task vào hàng đợi chạy sớm thay vì chờ cadence tiếp theo. Worker có thể mất một khoảng ngắn để nhận task. Nếu task không tồn tại, endpoint trả 404; nếu task đang chạy, endpoint có thể trả 409 Conflict.
+The Scheduler queues the task to run early instead of waiting for the next cadence. A worker may take a short time to pick up the task. If the task does not exist, the endpoint returns `404`; if the task is running, it may return `409 Conflict`.
 
-### 10.3. Cancel task đang chạy
+### 10.3. Cancelling a Running Task
 
-SchedulerService có phương thức cancelTask:
+`SchedulerService` provides `cancelTask`:
 
 ~~~ts
 await scheduler.cancelTask('refresh-directory');
@@ -681,27 +681,27 @@ REST endpoint:
 POST /api/<pluginId>/.backstage/scheduler/v1/tasks/<taskId>/cancel
 ~~~
 
-Task cần tôn trọng AbortSignal để dừng công việc. Hãy đảm bảo các request, loop và bước xử lý dài có thể phản hồi cancellation.
+The task must honor `AbortSignal` to stop work. Ensure requests, loops, and long processing steps respond to cancellation.
 
-Cancel chỉ áp dụng với task đang chạy. Nếu task không tồn tại hoặc không ở trạng thái running, Scheduler có thể trả NotFoundError hoặc ConflictError.
+Cancel applies only to running tasks. If the task does not exist or is not in the `running` state, the Scheduler may return `NotFoundError` or `ConflictError`.
 
-### 10.4. Bảo vệ Scheduler REST API
+### 10.4. Securing the Scheduler REST API
 
-REST API có thể kích hoạt hoặc hủy công việc backend. Không mở endpoint này cho người dùng không có quyền vận hành.
+The REST API can trigger or cancel backend jobs. Do not expose these endpoints to users lacking operational permissions.
 
-- Dùng xác thực backend phù hợp.
-- Giới hạn quyền trigger/cancel theo vai trò vận hành.
-- Không đặt endpoint trigger trong giao diện công khai nếu chưa có permission policy.
-- Ghi audit log cho các thao tác manual trigger/cancel.
-- Không truyền secret hoặc payload nhạy cảm trong URL.
+- Use appropriate backend authentication.
+- Restrict trigger/cancel permissions to operational roles.
+- Do not place trigger endpoints in public UIs without permission policies.
+- Record audit logs for manual trigger/cancel operations.
+- Never pass secrets or sensitive payloads in URLs.
 
-## 11. Kiểm thử lịch tác vụ
+## 11. Testing Scheduled Tasks
 
-Backstage cung cấp mockServices.scheduler từ package @backstage/backend-test-utils.
+Backstage provides `mockServices.scheduler` from `@backstage/backend-test-utils`.
 
-Mock scheduler thường chạy task ngay khi được đăng ký, trừ task dùng manual trigger hoặc có initialDelay. Vì vậy, test cần xác định rõ hành vi mong muốn.
+The mock scheduler often runs tasks immediately when registered, except tasks using `manual` trigger or `initialDelay`. Therefore, tests should explicitly specify intended behavior.
 
-### 11.1. Trigger task trong test
+### 11.1. Triggering Tasks in Tests
 
 ~~~ts
 import {
@@ -719,255 +719,255 @@ describe('scheduled organization sync', () => {
 
     await scheduler.triggerTask('refresh-directory');
 
-    // Kiểm tra dữ liệu hoặc trạng thái được cập nhật.
-    // Ví dụ: gọi API test hoặc kiểm tra repository mock.
+    // Verify updated data or state.
+    // For example: call test API or assert against a mock repository.
   });
 });
 ~~~
 
-Đây là khung minh họa. Trong test thực tế, cần đăng ký plugin chứa task vào test backend và inject scheduler mock vào plugin.
+This is an illustrative skeleton. In real tests, register the plugin containing the task in the test backend and inject the mock scheduler into the plugin.
 
-### 11.2. Các trường hợp cần test
+### 11.2. Test Cases to Cover
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Task được đăng ký | Task xuất hiện trong danh sách scheduler |
-| Frequency là duration | Task có cadence đúng |
-| Frequency là cron | Task được parse và lên lịch theo expression |
-| Manual trigger | Task không tự chạy theo cadence |
-| Initial delay | Worker chờ trước invocation đầu |
-| Scope global | Test xác minh một invocation theo coordinator |
-| Scope local | Test xác minh hành vi per-worker nếu test môi trường nhiều instance |
-| Task hoàn tất | taskState chuyển về idle |
-| Task ném lỗi | lastRunError được ghi nhận |
-| Task vượt timeout | Scheduler cho phép invocation mới theo timeout policy |
-| Task bị cancel | Task phản hồi AbortSignal và dừng an toàn |
-| Task restart | Checkpoint giúp xử lý tiếp mà không nhân đôi side effect |
+| Task registered | Task appears in scheduler task list |
+| Frequency is duration | Task has correct cadence |
+| Frequency is cron | Task is parsed and scheduled per expression |
+| Manual trigger | Task does not auto-run on a cadence |
+| Initial delay | Worker waits before first invocation |
+| `global` scope | Test verifies single invocation per coordinator |
+| `local` scope | Test verifies per-worker behavior in multi-instance tests |
+| Task completes | `taskState` transitions back to `idle` |
+| Task throws error | `lastRunError` is recorded |
+| Task exceeds timeout | Scheduler permits new invocation per timeout policy |
+| Task cancelled | Task honors `AbortSignal` and stops safely |
+| Task restarts | Checkpoint resumes processing without duplicate side effects |
 
-### 11.3. Tránh dùng sleep trong unit test
+### 11.3. Avoiding `sleep` in Unit Tests
 
-Không nên đợi 30 phút hoặc dùng setTimeout dài để kiểm thử cadence. Dùng mock scheduler và triggerTask để kiểm soát thời điểm chạy.
+Do not wait 30 minutes or use long `setTimeout` delays to test cadence. Use the mock scheduler and `triggerTask` to control execution timing.
 
-Với integration test cần kiểm tra cron parser hoặc distributed locking, tách thành test riêng có môi trường và database phù hợp.
+For integration tests verifying cron parsing or distributed locking, isolate them into dedicated tests with appropriate environments and databases.
 
-## 12. Chọn lịch theo loại công việc
+## 12. Choosing Schedules by Workload Type
 
-Bảng dưới đây là điểm bắt đầu để thảo luận, không phải mặc định áp dụng cho mọi hệ thống:
+The table below serves as a starting point for discussion, not a universal default:
 
-| Tác vụ | Frequency gợi ý | Timeout gợi ý | Scope gợi ý |
+| Task | Suggested Frequency | Suggested Timeout | Suggested Scope |
 | --- | --- | --- | --- |
-| Đồng bộ HR User/Group | 30–60 phút | 5–10 phút | global |
-| GitHub repository discovery | 30–60 phút | 5–15 phút | global |
-| Catalog ingestion lớn | 15–60 phút | Theo thời gian xử lý thực tế | global |
-| Search index rebuild | 1–6 giờ | 15–45 phút | global |
-| Báo cáo chi phí hàng ngày | Cron mỗi ngày | 10–30 phút | global |
-| Dọn cache trong bộ nhớ | 5–15 phút | 1–3 phút | local |
-| Kiểm tra temporary file của host | 10–30 phút | 1–5 phút | local |
-| Migration hoặc rebuild thủ công | manual | Theo khối lượng | global |
+| HR User/Group sync | 30–60 minutes | 5–10 minutes | `global` |
+| GitHub repository discovery | 30–60 minutes | 5–15 minutes | `global` |
+| Large Catalog ingestion | 15–60 minutes | Based on actual runtime | `global` |
+| Search index rebuild | 1–6 hours | 15–45 minutes | `global` |
+| Daily cost report | Daily cron | 10–30 minutes | `global` |
+| In-memory cache cleanup | 5–15 minutes | 1–3 minutes | `local` |
+| Host temporary file check | 10–30 minutes | 1–5 minutes | `local` |
+| Manual migration or rebuild | `manual` | Based on volume | `global` |
 
-### 12.1. Tính tần suất theo freshness
+### 12.1. Sizing Frequency by Freshness
 
-Nếu dữ liệu nguồn thay đổi mỗi giờ và developer cần thấy cập nhật trong vòng 30 phút, frequency 15–20 phút có thể là điểm bắt đầu. Nhưng cần tính cả thời gian xử lý, độ trễ API và thời điểm task thực sự được worker nhận.
+If source data changes hourly and developers need updates within 30 minutes, a 15–20 minute frequency can be a starting point. Account for processing time, API latency, and delay before a worker picks up the task.
 
-Đừng đặt frequency quá ngắn nếu nguồn có rate limit hoặc task tiêu thụ nhiều tài nguyên.
+Do not set `frequency` too short if the source has rate limits or the task consumes heavy resources.
 
-### 12.2. Tránh đồng loạt chạy task nặng
+### 12.2. Avoiding Simultaneous Spikes of Heavy Tasks
 
-Nếu có nhiều plugin đều chạy mỗi 00 phút, chúng có thể tạo đỉnh tải database và API nguồn.
+If many plugins all run at minute 00, they can cause spikes in database and source API load.
 
-Dùng initialDelay để giãn lần chạy đầu, chọn cron khác phút hoặc phân bố frequency khác nhau. Theo dõi tải tổng thể của backend thay vì chỉ tối ưu một plugin.
+Use `initialDelay` to stagger initial runs, pick different cron minutes, or vary frequencies. Monitor aggregate backend load rather than optimizing one plugin in isolation.
 
-### 12.3. Khi task cần lâu hơn frequency
+### 12.3. When a Task Takes Longer Than `frequency`
 
-Nếu một task cần 25 phút để hoàn tất nhưng frequency là 10 phút, Scheduler không tạo một invocation mới chồng lên invocation hiện tại khi lần chạy trước vẫn còn trong thời hạn. Lần chạy tiếp theo sẽ bị trễ. Nếu timeout là 15 phút, task có thể bị giải phóng sau 15 phút và invocation mới có thể được worker khác nhận.
+If a task takes 25 minutes to finish while `frequency` is 10 minutes, the Scheduler does not launch a new overlapping invocation while the prior run is still within its timeout. The next run will be delayed. If `timeout` is 15 minutes, the task may be released after 15 minutes and a new invocation can be picked up by another worker.
 
-Hãy xem xét tăng timeout, giảm khối lượng mỗi batch, chia task thành các bước hoặc dùng queue/incremental processing nếu công việc quá dài.
+Consider increasing `timeout`, reducing batch size, breaking the task into steps, or using a queue/incremental processing if the work is too long.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### 13.1. Dùng scope local cho dữ liệu dùng chung
+### 13.1. Using `local` Scope for Shared Data
 
-Khi có bốn replica, một task local có thể chạy bốn lần theo cadence. Nếu task gửi thông báo, tạo invoice hoặc cập nhật dữ liệu chung, người dùng có thể nhận kết quả trùng.
+With four replicas, a `local` task can run four times per cadence. If the task sends notifications, creates invoices, or updates shared data, users may receive duplicate outcomes.
 
-Dùng global cho công việc chung hoặc bổ sung idempotency key/locking nghiệp vụ nếu có lý do bắt buộc phải chạy per-host.
+Use `global` for shared work, or add idempotency keys/business locking if per-host execution is strictly necessary.
 
-### 13.2. Đặt timeout thấp hơn thời gian bình thường
+### 13.2. Setting Timeout Below Normal Runtime
 
-Task liên tục timeout có thể được giải phóng và retry khi invocation cũ chưa dừng hoàn toàn. Điều này tăng tải và có thể tạo side effect lặp.
+Tasks that repeatedly time out may be released and retried while previous invocations have not fully stopped. This increases load and can cause duplicate side effects.
 
-Đo thời gian thực tế và chọn timeout có khoảng dự phòng.
+Measure actual runtime and choose a timeout with headroom.
 
-### 13.3. Dùng initialDelay như global pause
+### 13.3. Using `initialDelay` as a Global Pause
 
-Initial delay chỉ áp dụng cho worker đang khởi động. Các worker khác có thể vẫn chạy task.
+Initial delay applies only to the starting worker. Other workers may continue running the task.
 
-Dùng maintenance flag hoặc cơ chế quản trị task nếu cần tạm dừng toàn bộ hệ thống.
+Use a maintenance flag or task administration mechanism when needing to pause the entire system.
 
-### 13.4. Bỏ qua lỗi rồi trả success
+### 13.4. Swallowing Errors and Returning Success
 
-Nếu task catch lỗi và return bình thường, scheduler có thể xem invocation đã hoàn tất dù dữ liệu chưa được đồng bộ.
+If a task catches an error and returns normally, the scheduler may assume the invocation succeeded even though data was not synced.
 
-Chỉ bắt lỗi khi có thể xử lý hoàn chỉnh. Nếu cần retry, hãy để lỗi được ghi nhận hoặc triển khai retry có giới hạn với trạng thái rõ ràng.
+Only catch errors when you can resolve them completely. If retry is needed, let the error be recorded or implement bounded retries with explicit status tracking.
 
-### 13.5. Task không idempotent
+### 13.5. Non-Idempotent Tasks
 
-Một task có thể chạy lại sau timeout, restart hoặc manual trigger. Nếu mỗi lần chạy đều tạo một bản ghi mới mà không kiểm tra ID nghiệp vụ, dữ liệu sẽ bị trùng.
+A task can rerun after a timeout, restart, or manual trigger. If every run creates a new record without checking a business ID, data will be duplicated.
 
-Dùng stable ID, upsert, unique constraint, event ID hoặc idempotency key để cùng một công việc có thể được chạy lại an toàn.
+Use stable IDs, upserts, unique constraints, event IDs, or idempotency keys so the same work can rerun safely.
 
-### 13.6. Dựa vào in-memory state
+### 13.6. Relying on In-Memory State
 
-Biến trong RAM mất khi worker restart và không được chia sẻ giữa các replica. Không lưu cursor, checkpoint hoặc trạng thái nghiệp vụ quan trọng chỉ trong biến toàn cục.
+Variables in RAM vanish when a worker restarts and are not shared across replicas. Never store cursors, checkpoints, or critical business state solely in global variables.
 
-Dùng database hoặc storage bền vững của plugin nếu cần tiếp tục công việc sau restart.
+Use the plugin's database or persistent storage if work must resume after restarts.
 
-## 14. Monitoring và troubleshooting
+## 14. Monitoring and Troubleshooting
 
-### 14.1. Chỉ số cần theo dõi
+### 14.1. Metrics to Monitor
 
-- Task duration và p95/p99 runtime.
+- Task duration and p95/p99 runtime.
 - Last successful run.
-- LastRunError và số lần thất bại liên tiếp.
-- Số task đang running hoặc idle.
-- Thời điểm task dự kiến chạy tiếp.
-- Số lần timeout/cancel.
-- Database latency và lỗi kết nối.
-- API rate limit của nguồn dữ liệu.
-- Độ trễ giữa thời điểm dữ liệu nguồn thay đổi và thời điểm Backstage cập nhật.
+- `lastRunError` and consecutive failure count.
+- Count of running vs. idle tasks.
+- Next scheduled run timestamp.
+- Timeout/cancellation counts.
+- Database latency and connection errors.
+- Source API rate limits.
+- Lag between source data changes and Backstage updates.
 
-Một task có frequency 10 phút nhưng lần chạy thành công cuối cùng từ 5 giờ trước là tín hiệu vận hành cần điều tra.
+A task with a 10-minute frequency whose last successful run was 5 hours ago is an operational signal requiring investigation.
 
-### 14.2. Bảng troubleshooting
+### 14.2. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Task không chạy | Plugin chưa đăng ký task hoặc module chưa được load | Kiểm tra backend startup log và task list |
-| Task chạy ngay khi khởi động | Không khai báo initialDelay | Thêm initialDelay nếu cần giãn tải |
-| Task chạy nhiều lần trên nhiều host | scope local | Đổi sang global nếu tác vụ dùng chung |
-| Task chạy chậm hơn frequency | Runtime dài hoặc timeout chưa hết | Đo duration, tăng timeout hoặc chia batch |
-| Task bị timeout liên tục | Timeout thấp hoặc dependency chậm | Đo API/DB latency và đặt timeout hợp lý |
-| Task chạy lặp side effect | Task không idempotent hoặc scope local | Thêm idempotency/unique key hoặc dùng global |
-| Task không chạy sau khi restart | Database state/connection lỗi hoặc config không được nạp | Kiểm tra backend.database và scheduler logs |
-| Manual trigger trả 404 | Task ID sai hoặc plugin chưa đăng ký task | Kiểm tra task list và plugin ID |
-| Manual trigger trả 409 | Task đang chạy | Chờ hoàn tất hoặc kiểm tra trạng thái trước khi trigger |
-| Cancel không dừng ngay | Worker chưa nhận cancel hoặc function bỏ qua signal | Xử lý AbortSignal trong task |
-| Task state không nhất quán | Database coordination có vấn đề hoặc invocation treo | Kiểm tra DB, timeout và worker liveness |
-| Task không chạy theo cron dự kiến | Cron expression hoặc timezone sai | Kiểm tra expression và môi trường runtime |
-| Task bị mất checkpoint | Chỉ lưu tiến độ trong memory | Lưu checkpoint trong database của plugin |
-| Tất cả task nặng chạy cùng lúc | Cadence trùng nhau | Phân tán cron/frequency và initialDelay |
+| Task never runs | Plugin did not register task or module not loaded | Check backend startup logs and task list |
+| Task runs immediately on startup | No `initialDelay` declared | Add `initialDelay` if startup load needs staggering |
+| Task runs multiple times across hosts | `local` scope | Change to `global` if task updates shared resources |
+| Task runs slower than frequency | Long runtime or timeout not reached | Measure duration, increase timeout, or batch work |
+| Task times out repeatedly | Low timeout or slow dependency | Measure API/DB latency and set appropriate timeout |
+| Task repeats side effects | Non-idempotent task or `local` scope | Add idempotency/unique keys or use `global` |
+| Task fails to run after restart | Database state/connection error or config not loaded | Check `backend.database` and scheduler logs |
+| Manual trigger returns 404 | Wrong task ID or plugin didn't register task | Check task list and plugin ID |
+| Manual trigger returns 409 | Task is currently running | Wait for completion or check state before triggering |
+| Cancel does not stop immediately | Worker hasn't received cancel or function ignores signal | Handle `AbortSignal` inside task |
+| Inconsistent task state | Database coordination issue or hung invocation | Check DB, timeouts, and worker liveness |
+| Task misses expected cron schedule | Wrong cron expression or timezone | Verify expression and runtime environment |
+| Task loses checkpoints | Progress kept only in memory | Persist checkpoints in plugin database |
+| All heavy tasks run simultaneously | Overlapping cadences | Stagger cron/frequency and `initialDelay` |
 
-### 14.3. Kiểm tra trạng thái bằng REST API
+### 14.3. Inspecting Status via REST API
 
-Bắt đầu với endpoint task list:
+Start with the task list endpoint:
 
 ~~~http
 GET /api/catalog/.backstage/scheduler/v1/tasks
 ~~~
 
-Tìm task ID, plugin ID, scope, settings, taskState và workerState. Kiểm tra lastRunError, startsAt và timesOutAt để xác định task đang chờ, đang chạy hay đã thất bại.
+Look for task ID, plugin ID, scope, settings, `taskState`, and `workerState`. Check `lastRunError`, `startsAt`, and `timesOutAt` to determine whether the task is waiting, running, or failed.
 
-Nếu task cần chạy thử, dùng trigger endpoint sau khi xác nhận task chưa chạy. Không trigger liên tục vì endpoint có thể trả Conflict khi invocation đang hoạt động.
+To test-run a task, use the trigger endpoint after confirming it is not already running. Do not trigger repeatedly because the endpoint may return Conflict while an invocation is active.
 
-### 14.4. Kiểm tra database
+### 14.4. Checking the Database
 
-Nếu nhiều task cùng gặp lỗi điều phối:
+If multiple tasks experience coordination errors simultaneously:
 
-- Xác minh database backend đang truy cập được.
-- Kiểm tra connection pool và timeout.
-- Kiểm tra quyền tạo/đọc/cập nhật bảng scheduler.
-- Kiểm tra các backend replica có dùng cùng database logic hay không.
-- Kiểm tra database failover và network latency.
-- Không sửa trực tiếp bảng scheduler để ép trạng thái task.
+- Verify the backend database is reachable.
+- Check connection pools and timeouts.
+- Check permissions to create/read/update scheduler tables.
+- Verify backend replicas point to the same logical database.
+- Check database failover and network latency.
+- Do not manually edit scheduler tables to force task state.
 
-Nếu đang dùng SQLite in-memory, task state có thể mất sau restart và không phù hợp với cụm backend nhiều replica cần phối hợp bền vững.
+If using in-memory SQLite, task state may be lost on restart and it is unsuitable for multi-replica backend clusters needing durable coordination.
 
-## 15. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 15. Practice Exercise for DEVOPS_BACKSTAGE
 
-Platform Engineering cần đồng bộ danh sách User/Group từ HR Directory mỗi 30 phút. Tác vụ chạy trong ba backend replica và cập nhật dữ liệu Catalog dùng chung.
+Platform Engineering needs to sync Users/Groups from an HR Directory every 30 minutes. The job runs across three backend replicas and updates shared Catalog data.
 
-Hãy cấu hình và kiểm thử task:
+Configure and test the task:
 
-1. Tạo backend plugin hoặc module có dependency coreServices.scheduler.
-2. Đăng ký task ID refresh-directory.
-3. Đọc schedule từ orgSync.schedule trong app-config.yaml.
-4. Cấu hình frequency 30 phút, timeout 8 phút và initialDelay 45 giây.
-5. Đặt scope global để chỉ một worker thực hiện mỗi chu kỳ.
-6. Truyền AbortSignal vào HTTP request của HR Directory.
-7. Lưu checkpoint nếu API phải đọc nhiều trang.
-8. Dùng upsert hoặc stable ID để task có thể chạy lại an toàn.
-9. Dùng mockServices.scheduler để trigger task trong test.
-10. Xác minh task xuất hiện trong GET /api/org-sync/.backstage/scheduler/v1/tasks.
-11. Trigger thủ công một lần và kiểm tra kết quả.
-12. Thử API trả 500 và xác minh lỗi được ghi nhận.
-13. Thử timeout và kiểm tra task không tạo dữ liệu trùng khi chạy lại.
-14. Đổi scope thành local trong môi trường test nhiều replica và quan sát số invocation.
-15. Khôi phục scope global và xác minh chỉ một worker chạy theo cadence.
-16. Kiểm tra database bền vững và trạng thái task sau khi restart backend.
+1. Create a backend plugin or module depending on `coreServices.scheduler`.
+2. Register task ID `refresh-directory`.
+3. Read the schedule from `orgSync.schedule` in `app-config.yaml`.
+4. Configure a 30-minute `frequency`, 8-minute `timeout`, and 45-second `initialDelay`.
+5. Set `scope` to `global` so only one worker executes per cycle.
+6. Pass `AbortSignal` into the HR Directory HTTP request.
+7. Save checkpoints if the API requires reading multiple pages.
+8. Use upserts or stable IDs so the task can rerun safely.
+9. Use `mockServices.scheduler` to trigger the task in tests.
+10. Verify the task appears in `GET /api/org-sync/.backstage/scheduler/v1/tasks`.
+11. Trigger manually once and inspect the result.
+12. Simulate the API returning 500 and verify the error is recorded.
+13. Simulate a timeout and check that rerunning does not duplicate data.
+14. Switch `scope` to `local` in a multi-replica test environment and observe invocation counts.
+15. Restore `global` scope and confirm only one worker executes per cadence.
+16. Verify persistent database storage and task state after restarting the backend.
 
-**Gợi ý đối chiếu:**
+**Reference takeaways:**
 
-- frequency là cadence best-effort, không phải thời gian thực.
-- timeout giải phóng invocation sau giới hạn, không thay thế timeout của API/database.
-- initialDelay áp dụng riêng cho worker.
-- global phối hợp giữa các host; local chạy trên từng host.
-- scope mặc định là global.
-- Task ID duy nhất trong phạm vi plugin.
-- Scheduler REST API dùng để xem, trigger và cancel task.
-- Task phải tôn trọng AbortSignal và idempotency.
-- Checkpoint nghiệp vụ thuộc database của plugin, không nằm trong schedule settings.
-- Production nhiều replica cần database bền vững và dùng chung theo kiến trúc triển khai.
+- `frequency` is a best-effort cadence, not real-time execution.
+- `timeout` releases an invocation after the limit; it does not replace API/database timeouts.
+- `initialDelay` applies per worker.
+- `global` coordinates across hosts; `local` runs on every host.
+- Default scope is `global`.
+- Task IDs are unique within a plugin.
+- Scheduler REST API is used to inspect, trigger, and cancel tasks.
+- Tasks must respect `AbortSignal` and idempotency.
+- Business checkpoints belong in the plugin database, not schedule settings.
+- Multi-replica production needs a persistent shared database per deployment architecture.
 
-## 16. Checklist production
+## 16. Production Checklist
 
-- [ ] Task có mục đích và owner rõ ràng.
-- [ ] Task ID duy nhất trong plugin.
-- [ ] Frequency phù hợp với freshness và tải nguồn.
-- [ ] Cron expression được kiểm tra với timezone triển khai.
-- [ ] Timeout cao hơn runtime bình thường và có khoảng dự phòng.
-- [ ] Timeout của HTTP/database được cấu hình riêng.
-- [ ] Task có thể dừng khi nhận AbortSignal.
-- [ ] Task idempotent hoặc có cơ chế chống side effect trùng.
-- [ ] InitialDelay dùng để giãn tải theo từng worker.
-- [ ] Scope global/local được chọn theo tài nguyên task truy cập.
-- [ ] Không nhầm task scope với backend service scope.
-- [ ] Schedule được đọc qua parser của Backstage.
-- [ ] Config schema được khai báo và tài liệu hóa.
-- [ ] Database production bền vững và phù hợp với số replica.
-- [ ] Checkpoint và business state được lưu trong plugin storage.
-- [ ] Manual trigger/cancel được giới hạn quyền.
-- [ ] Có test bằng mockServices.scheduler.
-- [ ] Có monitoring lastRunError, duration và last successful run.
-- [ ] Có alert khi task thất bại liên tiếp hoặc stale.
-- [ ] Có kế hoạch xử lý khi nguồn dữ liệu hoặc database ngừng hoạt động.
+- [ ] Task has a clear purpose and owner.
+- [ ] Task ID is unique within the plugin.
+- [ ] Frequency matches freshness requirements and source load limits.
+- [ ] Cron expressions are verified against deployment timezone.
+- [ ] Timeout exceeds normal runtime with safety headroom.
+- [ ] HTTP/database timeouts are configured independently.
+- [ ] Task can stop upon receiving `AbortSignal`.
+- [ ] Task is idempotent or prevents duplicate side effects.
+- [ ] `initialDelay` is used to stagger per-worker startup load.
+- [ ] `global`/`local` scope matches the resources accessed.
+- [ ] Task scope is not confused with backend service scope.
+- [ ] Schedules are parsed using Backstage's parser.
+- [ ] Config schema is declared and documented.
+- [ ] Production database is persistent and sized for replica count.
+- [ ] Checkpoints and business state are stored in plugin storage.
+- [ ] Manual trigger/cancel endpoints are access-controlled.
+- [ ] Tests exist using `mockServices.scheduler`.
+- [ ] Monitoring covers `lastRunError`, duration, and last successful run.
+- [ ] Alerts exist for consecutive failures or stale runs.
+- [ ] Contingency plan exists for data source or database outages.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Scheduler Service điều phối task nền cho backend plugin.
-- frequency hỗ trợ duration, cron và manual trigger.
-- frequency là best-effort; task chạy lâu có thể làm lần tiếp theo bị trễ.
-- timeout xác định khi invocation được coi là timeout và được phép retry.
-- Timeout không thay thế timeout riêng của API hoặc database.
-- initialDelay là độ trễ per-worker, không phải global pause.
-- scope global phối hợp task giữa các backend host và là mặc định.
-- scope local chạy task trên mỗi host, không phối hợp khóa giữa các host.
-- Task ID duy nhất trong phạm vi plugin.
-- scheduleTask phù hợp với task trực tiếp; createScheduledTaskRunner phù hợp khi truyền lịch vào provider/collator.
-- Scheduler lưu trạng thái điều phối; plugin phải tự lưu checkpoint và dữ liệu nghiệp vụ.
-- Dùng database bền vững khi chạy production nhiều replica.
-- Dùng mockServices.scheduler, REST API và monitoring để kiểm thử, vận hành.
-- Task cần idempotent, xử lý lỗi và phản hồi cancellation.
+- Scheduler Service coordinates background tasks for backend plugins.
+- `frequency` supports durations, cron, and manual triggers.
+- `frequency` is best-effort; long-running tasks can delay subsequent runs.
+- `timeout` defines when an invocation is considered timed out and eligible for retry.
+- Timeout does not replace dedicated API or database timeouts.
+- `initialDelay` is a per-worker delay, not a global pause.
+- `global` scope coordinates tasks across backend hosts and is the default.
+- `local` scope runs tasks on every host without cross-host lock coordination.
+- Task IDs are unique within a plugin.
+- `scheduleTask` fits direct tasks; `createScheduledTaskRunner` fits passing schedules into providers/collators.
+- Scheduler stores coordination state; plugins must store checkpoints and business data themselves.
+- Use a persistent database in multi-replica production.
+- Use `mockServices.scheduler`, the REST API, and monitoring for testing and operations.
+- Tasks must be idempotent, handle errors, and respond to cancellation.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/) — scheduleTask, REST API, task state, trigger, cancel và testing.
-2. [Backstage — SchedulerServiceTaskScheduleDefinition API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html) — frequency, timeout, initialDelay và scope.
-3. [Backstage — SchedulerService API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerService.html) — scheduleTask, createScheduledTaskRunner, triggerTask và cancelTask.
-4. [Backstage — SchedulerServiceTaskInvocationDefinition API](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskInvocationDefinition.html) — task ID, function và AbortSignal.
-5. [Backstage — SchedulerServiceTaskFunction API](https://backstage.io/api/next/types/_backstage_backend-plugin-api.index.SchedulerServiceTaskFunction.html) — xử lý AbortSignal trong task function.
-6. [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/) — coreServices, service dependency injection và plugin/root service scope.
-7. [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/) — đăng ký Scheduler Service trong backend plugin và module.
-8. [Backstage — Database Service](https://backstage.io/docs/backend-system/core-services/database/) — database persistence, in-memory SQLite và cấu hình connection pool.
-9. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — app-config, environment overrides và config merge.
-10. [Backstage — Integrating Search into a Plugin](https://backstage.io/docs/plugins/integrating-search-into-plugins/) — dùng createScheduledTaskRunner để lên lịch Search collator.
-11. [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/) — dùng scheduler cho Catalog Entity Provider.
-12. [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/) — ví dụ frequency, timeout và initialDelay cho Search indexing.
+1. [Backstage — Scheduler Service](https://backstage.io/docs/backend-system/core-services/scheduler/) — `scheduleTask`, REST API, task state, trigger, cancel, and testing.
+2. [Backstage — SchedulerServiceTaskScheduleDefinition API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskScheduleDefinition.html) — `frequency`, `timeout`, `initialDelay`, and `scope`.
+3. [Backstage — SchedulerService API](https://backstage.io/api/stable/interfaces/_backstage_backend-plugin-api.index.SchedulerService.html) — `scheduleTask`, `createScheduledTaskRunner`, `triggerTask`, and `cancelTask`.
+4. [Backstage — SchedulerServiceTaskInvocationDefinition API](https://backstage.io/api/next/interfaces/_backstage_backend-plugin-api.index.SchedulerServiceTaskInvocationDefinition.html) — task ID, function, and `AbortSignal`.
+5. [Backstage — SchedulerServiceTaskFunction API](https://backstage.io/api/next/types/_backstage_backend-plugin-api.index.SchedulerServiceTaskFunction.html) — handling `AbortSignal` in task functions.
+6. [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/) — `coreServices`, service dependency injection, and plugin/root service scope.
+7. [Backstage — Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/) — registering Scheduler Service in backend plugins and modules.
+8. [Backstage — Database Service](https://backstage.io/docs/backend-system/core-services/database/) — database persistence, in-memory SQLite, and connection pool configuration.
+9. [Backstage — Writing Configuration Files](https://backstage.io/docs/conf/writing/) — `app-config`, environment overrides, and config merging.
+10. [Backstage — Integrating Search into a Plugin](https://backstage.io/docs/plugins/integrating-search-into-plugins/) — using `createScheduledTaskRunner` to schedule Search collators.
+11. [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/) — using scheduler for Catalog Entity Providers.
+12. [Backstage — Getting Started with Search](https://backstage.io/docs/features/search/getting-started/) — `frequency`, `timeout`, and `initialDelay` examples for Search indexing.

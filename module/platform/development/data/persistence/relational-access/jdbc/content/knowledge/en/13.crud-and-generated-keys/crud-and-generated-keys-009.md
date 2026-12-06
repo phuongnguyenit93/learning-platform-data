@@ -1,36 +1,36 @@
-# Phân biệt câu lệnh trả khóa và cú pháp RETURNING riêng của hệ quản trị
+# Distinguishing Key-Returning Statements and DBMS-Specific RETURNING Syntax
 
-## 1. Bối cảnh: một thao tác INSERT, hai cách lấy dữ liệu sau khi ghi
+## 1. Context: One INSERT Operation, Two Ways to Retrieve Data After Writing
 
-Trong JDBC, ứng dụng Java thường gọi `PreparedStatement.executeUpdate()` để thực hiện `INSERT`, `UPDATE` hoặc `DELETE`. Phương thức này trả về **số hàng bị tác động**, không phải giá trị khóa mới sinh. Tuy nhiên, khi bảng dùng cột định danh tự sinh (`IDENTITY`, sequence hoặc cơ chế tương tự), ứng dụng thường cần biết khóa của hàng vừa thêm để tạo bản ghi liên quan hoặc trả kết quả cho API.
+In JDBC, Java applications typically call `PreparedStatement.executeUpdate()` to run `INSERT`, `UPDATE`, or `DELETE`. This method returns the **affected row count**, not the newly generated key value. However, when a table uses an auto-generated identifier column (`IDENTITY`, sequence, or equivalent mechanism), the application often needs the newly inserted row's key to create related records or return results from an API.
 
-Có hai cơ chế cần phân biệt:
+Two mechanisms must be distinguished:
 
-1. **Yêu cầu JDBC trả khóa sinh:** tạo `PreparedStatement` với `Statement.RETURN_GENERATED_KEYS` hoặc danh sách tên cột, chạy câu SQL ghi dữ liệu, rồi lấy `ResultSet` từ `getGeneratedKeys()`. Đây là **API JDBC**, còn SQL và mức hỗ trợ thực tế tùy driver và hệ quản trị cơ sở dữ liệu.
-2. **Viết SQL có mệnh đề trả dữ liệu:** sử dụng cú pháp như PostgreSQL `INSERT ... RETURNING ...` hoặc SQL Server `OUTPUT INSERTED...`. Kết quả là các hàng/cột do câu SQL chỉ định. Đây là **tính năng của hệ quản trị**, không phải một mệnh đề SQL chung được mọi cơ sở dữ liệu hay mọi JDBC driver triển khai giống nhau.
+1. **Asking JDBC to return generated keys:** create a `PreparedStatement` with `Statement.RETURN_GENERATED_KEYS` or an array of column names, execute the write SQL, and read the `ResultSet` from `getGeneratedKeys()`. This is the **JDBC API**, while the SQL and actual support level depend on the driver and database management system.
+2. **Writing SQL with a data-returning clause:** use syntax such as PostgreSQL `INSERT ... RETURNING ...` or SQL Server `OUTPUT INSERTED...`. The result consists of the rows/columns specified by the SQL statement. This is a **DBMS feature**, not a universal SQL clause implemented identically by every database or every JDBC driver.
 
-Hai cơ chế có thể cùng giải quyết bài toán “lấy ID mới sinh”, nhưng **không hoàn toàn tương đương** về cú pháp, dữ liệu nhận được, khả năng áp dụng cho `UPDATE`/`DELETE`, cách gọi API, mức độ di động và hành vi batch.
+Both mechanisms can solve the "get the newly generated ID" problem, yet they are **not completely equivalent** in syntax, returned data, applicability to `UPDATE`/`DELETE`, API invocation style, portability, and batching behavior.
 
-Bài học thuộc chương **CRUD và khóa sinh** của module **JDBC**, hướng đến thao tác cơ sở dữ liệu quan hệ bằng driver, `DataSource`, `PreparedStatement`, `ResultSet`, transaction, quản lý kết nối và xử lý lỗi. Sau khi học, bạn cần biết chọn đúng cơ chế và nhận biết những giả định dễ gây lỗi khi triển khai trên driver thực tế.
+This lesson belongs to the **CRUD and Generated Keys** chapter of the **JDBC** module, targeting relational database operations using drivers, `DataSource`, `PreparedStatement`, `ResultSet`, transactions, connection management, and error handling. After studying it, you should know how to choose the right mechanism and recognize common assumptions that cause bugs on real drivers.
 
-## 2. Phân biệt ngay từ tên gọi
+## 2. Immediate Distinction from Naming Alone
 
-| Tiêu chí | `getGeneratedKeys()` của JDBC | `RETURNING` và cú pháp tương tự của DB |
+| Criterion | JDBC `getGeneratedKeys()` | DB-Specific `RETURNING` and Similar Clauses |
 |---|---|---|
-| Cơ chế | API được định nghĩa bởi JDBC để lấy các giá trị khóa tự sinh mà driver hỗ trợ. | Phần **cú pháp SQL** do hệ quản trị hỗ trợ để trả dữ liệu từ thao tác ghi. |
-| Cách yêu cầu | `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` hoặc `prepareStatement(sql, String[] columnNames)`. | Ghi trực tiếp `RETURNING ...` hoặc cú pháp tương ứng vào chuỗi SQL. |
-| Cách lấy kết quả | Sau khi thực thi, gọi `statement.getGeneratedKeys()`. | Đọc tập kết quả do lệnh SQL trả về, ví dụ `executeQuery()` với PostgreSQL `INSERT ... RETURNING`. |
-| Nội dung trả về | Thường là khóa sinh; số cột, nhãn cột và loại khóa phụ thuộc driver/DB. | Do danh sách biểu thức trong SQL quyết định, ví dụ `id, sku, created_at`. |
-| `INSERT` một hàng | Trường hợp sử dụng phổ biến nhất. | Hỗ trợ nếu DB có cú pháp tương ứng. |
-| `UPDATE`/`DELETE` | Không được hiểu là cách truy xuất tùy ý mọi hàng đã cập nhật hoặc xóa. | Một số DB hỗ trợ trả hàng/giá trị từ `UPDATE` hoặc `DELETE`, với ngữ nghĩa riêng. |
-| Tính di động | Code Java theo chuẩn JDBC; driver và DB vẫn cần hỗ trợ. | SQL phải viết theo dialect và khả năng của từng DB, có thể cần đổi cách thực thi. |
-| Batch và nhiều hàng | Cần kiểm tra driver có trả đủ khóa và thứ tự ánh xạ hay không. | Phụ thuộc cú pháp multi-row/batch và ngữ nghĩa kết quả từng DB. |
+| Mechanism | API defined by JDBC to retrieve auto-generated key values supported by the driver. | **SQL syntax** supported by a DBMS to return data from write operations. |
+| How to request | `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` or `prepareStatement(sql, String[] columnNames)`. | Write `RETURNING ...` or equivalent clause directly in the SQL string. |
+| How to read results | After execution, call `statement.getGeneratedKeys()`. | Read the result set returned by the SQL command, e.g. `executeQuery()` with PostgreSQL `INSERT ... RETURNING`. |
+| Returned content | Usually generated keys; column count, column labels, and key types depend on driver/DB. | Determined by the expression list in SQL, e.g., `id, sku, created_at`. |
+| Single-row `INSERT` | Most common use case. | Supported if the DB has corresponding syntax. |
+| `UPDATE`/`DELETE` | Should not be assumed to retrieve arbitrary updated or deleted rows. | Some DBs support returning rows/values from `UPDATE` or `DELETE`, with their own semantics. |
+| Portability | Java code follows standard JDBC; driver and DB still need to support it. | SQL must follow each DB's dialect and capabilities, and execution method may need to change. |
+| Batches and multiple rows | Must verify whether the driver returns all keys and preserves mapping order. | Depends on multi-row/batch syntax and result semantics per DB. |
 
-> `RETURN_GENERATED_KEYS` là **hằng số của `java.sql.Statement`**, không phải mệnh đề `RETURNING` trong SQL. Việc dùng API chuẩn không bảo đảm mọi driver luôn trả được khóa hoặc trả theo cùng cấu trúc.
+> `RETURN_GENERATED_KEYS` is a **constant on `java.sql.Statement`**, not a `RETURNING` clause in SQL. Using the standard API does not guarantee every driver can always return keys or return them with the exact same structure.
 
-## 3. Ví dụ dữ liệu để thực hành
+## 3. Sample Data for Practice
 
-Giả sử ứng dụng bán hàng tạo sản phẩm trong bảng `products`. Cấu trúc dưới đây là **ví dụ PostgreSQL** để minh họa cả hai cách trong cùng một hệ quản trị; kiểu `TIMESTAMPTZ` và một số chi tiết DDL phải thay đổi khi chuyển sang DB khác:
+Suppose a retail application creates products in a `products` table. The structure below is a **PostgreSQL example** illustrating both approaches in the same DBMS; the `TIMESTAMPTZ` type and certain DDL details must be changed when moving to another DB:
 
 ```sql
 CREATE TABLE products (
@@ -41,42 +41,42 @@ CREATE TABLE products (
 );
 ```
 
-Ứng dụng không truyền `id` khi thêm sản phẩm:
+The application does not supply `id` when inserting a product:
 
 ```sql
 INSERT INTO products (sku, price)
 VALUES (?, ?)
 ```
 
-Dấu `?` trong `PreparedStatement` thay thế **giá trị** theo đúng thứ tự. `id` do DB sinh; `created_at` dùng giá trị mặc định của DB. Sau khi ghi, ứng dụng có thể cần một trong hai kết quả:
+`?` placeholders in `PreparedStatement` substitute **values** in exact order. `id` is generated by the DB; `created_at` uses the DB default. After writing, the application may need one of two outcomes:
 
-- Chỉ cần `id` để tham chiếu sản phẩm trong một thao tác tiếp theo.
-- Cần cả `id`, `sku`, `price`, `created_at` như một DTO phản ánh dữ liệu đã lưu.
+- Only `id` to reference the product in a follow-up operation.
+- All of `id`, `sku`, `price`, `created_at` as a DTO reflecting the saved data.
 
-Hai nhu cầu này gợi ý hai cách triển khai khác nhau.
+These two needs point toward two different implementation approaches.
 
-## 4. Cách A: API JDBC `RETURN_GENERATED_KEYS` và `getGeneratedKeys()`
+## 4. Approach A: JDBC API `RETURN_GENERATED_KEYS` and `getGeneratedKeys()`
 
-### 4.1. Luồng xử lý
+### 4.1. Processing Flow
 
 ```mermaid
 flowchart TD
-    A["Lấy Connection từ DataSource"] --> B["prepareStatement(sql, RETURN_GENERATED_KEYS)"]
-    B --> C["Gán tham số bằng setXxx"]
+    A["Get Connection from DataSource"] --> B["prepareStatement(sql, RETURN_GENERATED_KEYS)"]
+    B --> C["Bind parameters with setXxx"]
     C --> D["executeUpdate()"]
-    D --> E{"Số hàng hợp lệ?"}
-    E -->|Có| F["getGeneratedKeys()"]
-    E -->|Không| X["Báo lỗi hoặc xử lý theo hợp đồng"]
-    F --> G{"Có hàng chứa khóa?"}
-    G -->|Có| H["Đọc khóa, kiểm tra SQL NULL"]
-    G -->|Không| Y["Không thể xác nhận khóa được trả về"]
+    D --> E{"Valid row count?"}
+    E -->|Yes| F["getGeneratedKeys()"]
+    E -->|No| X["Report error or handle per contract"]
+    F --> G{"Row containing key exists?"}
+    G -->|Yes| H["Read key, check SQL NULL"]
+    G -->|No| Y["Cannot confirm key was returned"]
 ```
 
-**Thứ tự quan trọng:** yêu cầu trả khóa khi **tạo statement**, sau đó thực thi lệnh, rồi mới gọi `getGeneratedKeys()`. Gọi `executeUpdate()` trên câu SQL `INSERT` thông thường chỉ trả số hàng; nó không tự trả `id` dưới dạng giá trị trả về của phương thức.
+**Important order:** request keys when **creating the statement**, then execute the command, and only then call `getGeneratedKeys()`. Calling `executeUpdate()` on a normal `INSERT` SQL string returns only the row count; it never returns `id` directly as the method's return value.
 
-### 4.2. Code Java hoàn chỉnh: thêm sản phẩm và lấy khóa
+### 4.2. Complete Java Code: Inserting a Product and Retrieving the Key
 
-Ví dụ này dùng Java 17+, `javax.sql.DataSource`, `PreparedStatement` và `try-with-resources`. Kiểu `BigDecimal` dùng cho số tiền để tránh sai số do `double`.
+This example uses Java 17+, `javax.sql.DataSource`, `PreparedStatement`, and `try-with-resources`. `BigDecimal` is used for prices to avoid `double` rounding errors.
 
 ```java
 import javax.sql.DataSource;
@@ -103,7 +103,7 @@ public final class ProductWriter {
             Instant createdAt
     ) {}
 
-    // API JDBC: chỉ yêu cầu khóa mà driver coi là generated key.
+    // JDBC API: requests only the key the driver treats as a generated key.
     public long insertUsingGeneratedKeys(
             String sku,
             BigDecimal price
@@ -122,27 +122,27 @@ public final class ProductWriter {
             int affected = statement.executeUpdate();
             if (affected != 1) {
                 throw new SQLException(
-                        "INSERT phải ảnh hưởng đúng 1 hàng, thực tế: " + affected);
+                        "INSERT must affect exactly 1 row, actual: " + affected);
             }
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
-                    throw new SQLException("Driver không trả khóa sinh");
+                    throw new SQLException("Driver did not return a generated key");
                 }
 
                 long generatedId = keys.getLong(1);
                 if (keys.wasNull()) {
-                    throw new SQLException("Khóa sinh trả về là NULL");
+                    throw new SQLException("Generated key returned NULL");
                 }
                 if (keys.next()) {
-                    throw new SQLException("Có hơn một hàng khóa sinh");
+                    throw new SQLException("More than one generated-key row returned");
                 }
                 return generatedId;
             }
         }
     }
 
-    // SQL PostgreSQL: yêu cầu trả nhiều cột qua RETURNING.
+    // PostgreSQL SQL: requests multiple columns via RETURNING.
     public CreatedProduct insertUsingPostgresReturning(
             String sku,
             BigDecimal price
@@ -161,17 +161,17 @@ public final class ProductWriter {
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new SQLException(
-                            "INSERT ... RETURNING không trả hàng");
+                            "INSERT ... RETURNING returned no rows");
                 }
 
                 long id = rows.getLong("id");
                 if (rows.wasNull()) {
-                    throw new SQLException("id trả về là NULL");
+                    throw new SQLException("Returned id is NULL");
                 }
 
                 Timestamp created = rows.getTimestamp("created_at");
                 if (created == null) {
-                    throw new SQLException("created_at trả về là NULL");
+                    throw new SQLException("Returned created_at is NULL");
                 }
 
                 CreatedProduct product = new CreatedProduct(
@@ -183,7 +183,7 @@ public final class ProductWriter {
 
                 if (rows.next()) {
                     throw new SQLException(
-                            "INSERT một sản phẩm nhưng trả nhiều hàng");
+                            "Single product INSERT returned multiple rows");
                 }
                 return product;
             }
@@ -192,13 +192,13 @@ public final class ProductWriter {
 }
 ```
 
-Hai phương thức được đặt cạnh nhau để minh họa sự khác biệt. Phương thức thứ nhất có chuỗi SQL `INSERT` không kèm `RETURNING`, kích hoạt cơ chế trả khóa qua JDBC và chỉ đọc một giá trị ở cột đầu tiên của kết quả khóa. Phương thức thứ hai gắn `RETURNING` trực tiếp vào SQL PostgreSQL, đọc kết quả do SQL quyết định và không cần gọi `getGeneratedKeys()`.
+Both methods are placed side by side to highlight the difference. The first method uses an `INSERT` string without `RETURNING`, enables JDBC's key-retrieval mechanism, and reads a single value from column 1 of the key result. The second method embeds `RETURNING` directly in PostgreSQL SQL, reads the SQL-defined result set, and does not need to call `getGeneratedKeys()`.
 
-Mỗi phương thức tự lấy/đóng kết nối. Nếu hai thao tác phải cùng một transaction, nên để tầng điều phối truyền **cùng một `Connection`** vào các phương thức nội bộ để quyết định `commit`/`rollback` tập trung; mở một kết nối mới cho mỗi bước có thể phá vỡ ranh giới transaction mong muốn.
+Each method acquires and closes its own connection. If two operations must share a single transaction, let the orchestration layer pass the **same `Connection`** into internal methods to centralize `commit`/`rollback`; opening a new connection per step breaks the desired transaction boundary.
 
-### 4.3. Yêu cầu tên cột cụ thể
+### 4.3. Requesting Specific Column Names
 
-Ngoài `Statement.RETURN_GENERATED_KEYS`, JDBC có overload cho phép đề nghị trả khóa theo **tên cột**:
+Beyond `Statement.RETURN_GENERATED_KEYS`, JDBC has an overload allowing you to request keys by **column name**:
 
 ```java
 String sql = "INSERT INTO products (sku, price) VALUES (?, ?)";
@@ -209,33 +209,33 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.executeUpdate();
 
     try (ResultSet keys = ps.getGeneratedKeys()) {
-        // Đọc và kiểm tra khóa tương tự ví dụ phía trên.
+        // Read and verify the key similarly to the example above.
     }
 }
 ```
 
-Trong đoạn trích, `connection`, `sku`, `price` là các biến đã khai báo và được quản lý ở tầng gọi. Việc cung cấp tên cột giúp nêu rõ khóa mong muốn, nhưng **không bảo đảm mọi driver nhận tên cột, trả đúng cột hay cho phép lấy mọi cột tùy ý**. Phải thử với driver/version/DB mục tiêu, đọc tài liệu và kiểm tra kết quả thực tế.
+In this snippet, `connection`, `sku`, and `price` are declared and managed by the caller. Supplying column names clarifies the desired key, yet **does not guarantee every driver accepts column names, returns the exact column, or permits retrieving arbitrary columns**. Test against your target driver/version/DB, read its documentation, and verify actual output.
 
-Không nên dựa vào tên nhãn của cột trong `getGeneratedKeys()` nếu driver không cam kết nhãn đó. Với trường hợp chỉ có một khóa đơn `BIGINT`, `getLong(1)` phù hợp sau khi đã xác nhận cấu trúc trả về trong môi trường sử dụng.
+Do not rely on column labels in `getGeneratedKeys()` if the driver does not commit to those labels. For a single `BIGINT` key, `getLong(1)` is appropriate once you have confirmed the returned structure in your environment.
 
-### 4.4. Driver có hỗ trợ hay không?
+### 4.4. Does the Driver Support It?
 
-JDBC cung cấp:
+JDBC provides:
 
 ```java
 boolean supported =
         connection.getMetaData().supportsGetGeneratedKeys();
 ```
 
-Giá trị này là dấu hiệu driver báo có hỗ trợ `getGeneratedKeys()`. Tuy nhiên, nó **không chứng minh** rằng mọi dạng `INSERT`, mọi kiểu cột, batch hay cách yêu cầu tên cột đều sẽ hoạt động như mong đợi. Một số môi trường có thể ném `SQLFeatureNotSupportedException` hoặc trả tập khóa rỗng trong tình huống cụ thể.
+This value indicates whether the driver reports supporting `getGeneratedKeys()`. However, it **does not prove** that every `INSERT` form, column type, batch, or column-name request will behave as expected. Some environments may throw `SQLFeatureNotSupportedException` or return an empty key set in specific scenarios.
 
-Khi không có khóa được trả về, không nên mặc định `0` hoặc tự đoán khóa bằng cách truy vấn `MAX(id)`: truy vấn `MAX(id)` có thể nhìn thấy bản ghi của giao dịch khác và không xác định đúng hàng vừa tạo.
+When no key is returned, never default to `0` or guess the key by querying `MAX(id)`: a `MAX(id)` query can observe records from other transactions and does not reliably identify the row just created.
 
-## 5. Cách B: SQL `RETURNING` và các cú pháp theo hệ quản trị
+## 5. Approach B: SQL `RETURNING` and DBMS-Specific Syntax
 
 ### 5.1. PostgreSQL: `INSERT ... RETURNING`
 
-PostgreSQL cho phép chọn các cột/biểu thức trả về từ hàng bị tác động:
+PostgreSQL lets you choose columns/expressions returned from affected rows:
 
 ```sql
 INSERT INTO products (sku, price)
@@ -243,44 +243,44 @@ VALUES (?, ?)
 RETURNING id, sku, price, created_at;
 ```
 
-Với driver PostgreSQL JDBC, câu lệnh trên trả tập kết quả; ví dụ Java dùng `executeQuery()` rồi đọc `ResultSet`. `RETURNING` có thể trả nhiều cột hoặc biểu thức, kể cả giá trị mặc định từ DB, nên tiện khi API cần trả DTO đã lưu.
+With the PostgreSQL JDBC driver, this statement returns a result set; the Java example uses `executeQuery()` and reads the `ResultSet`. `RETURNING` can return multiple columns or expressions, including DB defaults, making it convenient when an API needs to return a saved DTO.
 
-Có thể dùng `RETURNING *` để lấy nhiều cột, nhưng trong ứng dụng thực tế nên liệt kê trường cần dùng để giữ hợp đồng dữ liệu ổn định và tránh vô tình trả các cột nhạy cảm khi schema mở rộng.
+You can use `RETURNING *` to fetch all columns, but in production applications list required fields explicitly to keep data contracts stable and avoid accidentally exposing sensitive columns as the schema grows.
 
-### 5.2. PostgreSQL: `UPDATE` và `DELETE` cũng có thể trả hàng
+### 5.2. PostgreSQL: `UPDATE` and `DELETE` Can Also Return Rows
 
 ```sql
--- Trả thông tin mới của các hàng được cập nhật.
+-- Return updated values of modified rows.
 UPDATE products
 SET price = ?
 WHERE id = ?
 RETURNING id, sku, price;
 
--- Trả thông tin hàng bị xóa.
+-- Return information of deleted rows.
 DELETE FROM products
 WHERE id = ?
 RETURNING id, sku;
 ```
 
-Điểm khác biệt: `RETURNING` không chỉ dành cho khóa vừa sinh. Nó cho phép câu lệnh ghi dữ liệu trả về một tập hàng, vì vậy ứng dụng có thể biết giá trị mới sau cập nhật hoặc định danh của hàng vừa xóa mà không thực hiện thêm một `SELECT` độc lập.
+Key difference: `RETURNING` is not limited to newly generated keys. It allows data-modifying statements to return a row set so the application can obtain updated values or identifiers of deleted rows without executing a separate `SELECT`.
 
-**Trường hợp không khớp hàng:** `UPDATE ... WHERE id = ? RETURNING ...` hoặc `DELETE ... WHERE id = ? RETURNING ...` có thể trả **0 hàng**. Đây thường là kết quả hợp lệ, cần phân biệt với lỗi SQL. Phương thức repository có thể trả `Optional.empty()` cho “không tìm thấy bản ghi”, hoặc kiểm tra và ném lỗi theo hợp đồng API.
+**When no rows match:** `UPDATE ... WHERE id = ? RETURNING ...` or `DELETE ... WHERE id = ? RETURNING ...` can return **0 rows**. This is usually a valid outcome and must be distinguished from SQL errors. Repository methods can return `Optional.empty()` for "record not found," or check and throw according to the API contract.
 
-**`INSERT ... ON CONFLICT DO NOTHING RETURNING id`** của PostgreSQL cũng có thể trả 0 hàng khi xảy ra xung đột và không có bản ghi nào được thêm. Khi dùng `ON CONFLICT DO UPDATE`, kết quả trả về có thể là hàng được thêm **hoặc được cập nhật**; đừng suy ra “có hàng trả về” đồng nghĩa với “chắc chắn mới INSERT”.
+PostgreSQL's **`INSERT ... ON CONFLICT DO NOTHING RETURNING id`** can also return 0 rows when a conflict occurs and no record is inserted. With `ON CONFLICT DO UPDATE`, returned rows may be either newly inserted **or updated**; never infer "a row was returned" means "an `INSERT` definitely occurred."
 
-### 5.3. Các hệ quản trị có cách viết khác
+### 5.3. Other DBMSs Have Different Syntax
 
-| Hệ quản trị | Ví dụ/khả năng | Ghi chú |
+| DBMS | Example / Capability | Notes |
 |---|---|---|
-| **PostgreSQL** | `INSERT ... RETURNING id`; `UPDATE ... RETURNING ...`; `DELETE ... RETURNING ...` | Dữ liệu được trả qua tập kết quả theo cú pháp PostgreSQL. |
-| **Microsoft SQL Server** | `INSERT INTO ... OUTPUT INSERTED.id VALUES (...)` | Sử dụng mệnh đề `OUTPUT`; có `INSERTED`/`DELETED` theo ngữ nghĩa lệnh. Cách xử lý kết quả và trigger cần xem theo driver/SQL Server. |
-| **Oracle Database** | `INSERT ... RETURNING id INTO :bind` | Cú pháp `RETURNING ... INTO` và bind output khác với PostgreSQL; có thể cần API/kiểu statement phù hợp của driver hoặc PL/SQL. |
-| **SQLite** | `INSERT ... RETURNING id` ở các phiên bản SQLite hỗ trợ tính năng | Cần kiểm tra phiên bản engine và khả năng xử lý result set của JDBC driver đang dùng. |
-| **MySQL** | Thường dùng cơ chế khóa sinh của JDBC khi lấy ID `AUTO_INCREMENT` | Không nên sao chép nguyên cú pháp PostgreSQL `RETURNING` sang MySQL rồi giả định dùng được. |
+| **PostgreSQL** | `INSERT ... RETURNING id`; `UPDATE ... RETURNING ...`; `DELETE ... RETURNING ...` | Data is returned as a result set per PostgreSQL syntax. |
+| **Microsoft SQL Server** | `INSERT INTO ... OUTPUT INSERTED.id VALUES (...)` | Uses the `OUTPUT` clause; supports `INSERTED`/`DELETED` per command semantics. Result handling and triggers depend on driver/SQL Server. |
+| **Oracle Database** | `INSERT ... RETURNING id INTO :bind` | `RETURNING ... INTO` syntax and output binds differ from PostgreSQL; may require driver-specific APIs/statements or PL/SQL. |
+| **SQLite** | `INSERT ... RETURNING id` on SQLite versions supporting the feature | Check engine version and how your JDBC driver handles result sets. |
+| **MySQL** | Typically uses JDBC generated keys for `AUTO_INCREMENT` IDs | Do not copy PostgreSQL `RETURNING` syntax directly to MySQL assuming it will work. |
 
-Các hàng trên chỉ là định hướng chọn chiến lược, **không phải cam kết hỗ trợ cho mọi phiên bản DB hoặc driver JDBC**. Ngay cả cùng một chức năng “trả ID”, vị trí đặt mệnh đề, cú pháp `INSERT`, việc xử lý trigger và loại kết quả cũng có thể khác nhau. Hãy xác định chính xác hệ quản trị và phiên bản trong dự án trước khi triển khai.
+These rows are only strategic guidelines, **not a guarantee of support across all DB versions or JDBC drivers**. Even for the same "return ID" goal, clause placement, `INSERT` syntax, trigger interaction, and result shapes can vary. Confirm your exact DBMS and version in the project before implementing.
 
-Ví dụ minh họa cho SQL Server (khác cú pháp PostgreSQL):
+Illustrative SQL Server example (different syntax from PostgreSQL):
 
 ```sql
 INSERT INTO products (sku, price)
@@ -288,70 +288,70 @@ OUTPUT INSERTED.id
 VALUES (?, ?);
 ```
 
-Để tương thích với các câu lệnh có thể trả tập kết quả hoặc số hàng cập nhật theo cách riêng của driver, JDBC còn có `PreparedStatement.execute()`, `getResultSet()`, `getUpdateCount()` và `getMoreResults()`. Không nên mặc định mọi cú pháp “trả dữ liệu” ở mọi DB đều có thể gọi `executeQuery()` giống ví dụ PostgreSQL.
+To handle statements that may return result sets or update counts in driver-specific ways, JDBC also offers `PreparedStatement.execute()`, `getResultSet()`, `getUpdateCount()`, and `getMoreResults()`. Do not assume every "data-returning" syntax in every DB can be invoked with `executeQuery()` like the PostgreSQL example.
 
 ```java
 boolean hasResultSet = statement.execute();
 if (hasResultSet) {
     try (ResultSet rs = statement.getResultSet()) {
         while (rs.next()) {
-            // Đọc những cột mà SQL thực sự trả về.
+            // Read whatever columns SQL actually returned.
         }
     }
 } else {
     int affected = statement.getUpdateCount();
-    // Kiểm tra số hàng bị tác động nếu đó là hợp đồng của lệnh.
+    // Check affected row count if that is the statement's contract.
 }
 ```
 
-Đây là khung minh họa cho việc kiểm tra **kết quả đầu tiên** sau `execute()`; câu lệnh hoặc driver có nhiều kết quả (bao gồm update count và result set) còn cần xử lý tuần tự bằng `getMoreResults()` và `getUpdateCount()`. Trong triển khai cụ thể, chọn API theo tài liệu driver và loại câu lệnh thực thi.
+This is an illustrative skeleton for checking the **first result** after `execute()`; statements or drivers producing multiple results (mixing update counts and result sets) also require iterating sequentially via `getMoreResults()` and `getUpdateCount()`. In real implementations, pick the API matching your driver documentation and statement type.
 
-## 6. Chọn `executeUpdate()`, `executeQuery()` hay `execute()`?
+## 6. Choosing `executeUpdate()`, `executeQuery()`, or `execute()`?
 
-| Cách thực thi | Mục đích sử dụng điển hình | Kết quả trực tiếp |
+| Execution Method | Typical Use Case | Direct Result |
 |---|---|---|
-| `executeUpdate()` với `INSERT` thông thường | CRUD cần biết bao nhiêu hàng được thêm | `int` là số hàng bị tác động; sau đó có thể dùng `getGeneratedKeys()` nếu đã yêu cầu và driver hỗ trợ |
-| `executeQuery()` với PostgreSQL `INSERT ... RETURNING ...` | Lệnh có tập hàng kết quả theo dialect PostgreSQL | `ResultSet` chứa đúng các cột/biểu thức được chọn trong `RETURNING` |
-| `execute()` với cú pháp phức tạp hoặc kết quả không chắc chắn | Câu lệnh có thể sinh một hoặc nhiều loại kết quả | `boolean` cho biết **kết quả đầu tiên** có phải `ResultSet` hay không; cần các getter tiếp theo |
+| `executeUpdate()` with regular `INSERT` | CRUD needing to know how many rows were inserted | `int` affected row count; afterward `getGeneratedKeys()` can be called if requested and supported by driver |
+| `executeQuery()` with PostgreSQL `INSERT ... RETURNING ...` | Statement yielding a result set per PostgreSQL dialect | `ResultSet` containing the exact columns/expressions chosen in `RETURNING` |
+| `execute()` with complex syntax or uncertain results | Statements that can produce one or multiple result types | `boolean` telling whether the **first result** is a `ResultSet`; requires follow-up getters |
 
-Không nên gọi `getGeneratedKeys()` chỉ vì câu SQL có `RETURNING`, cũng không nên kỳ vọng `executeUpdate()` trực tiếp trả `id`. Đây là hai hợp đồng API khác nhau.
+Do not call `getGeneratedKeys()` merely because the SQL uses `RETURNING`, and do not expect `executeUpdate()` to directly return `id`. These are two separate API contracts.
 
-Một lựa chọn hay gặp:
+A common decision pattern:
 
 ```text
-Chỉ cần ID vừa sinh, muốn ít phụ thuộc dialect SQL
+Only need newly generated ID, want minimal SQL dialect coupling
     -> JDBC RETURN_GENERATED_KEYS + getGeneratedKeys
-       (nếu driver/DB hỗ trợ trường hợp đó)
+       (if supported for that case by driver/DB)
 
-Cần nhiều giá trị DB tính ra sau INSERT/UPDATE/DELETE
-    -> SQL RETURNING/OUTPUT/tính năng tương đương
-       theo đúng DB và driver
+Need multiple DB-computed values after INSERT/UPDATE/DELETE
+    -> SQL RETURNING/OUTPUT/equivalent feature
+       matching the exact DB and driver
 
-Cần bảo đảm chạy với nhiều hệ quản trị
-    -> Đóng gói khác biệt vào repository/adapter theo dialect,
-       thử thực tế trên từng tổ hợp DB + driver
+Must support multiple database systems
+    -> Encapsulate SQL differences in dialect-specific repositories/adapters,
+       and test directly on every DB + driver combination
 ```
 
-## 7. Transaction: khóa sinh không thay thế `commit`
+## 7. Transactions: Generated Keys Do Not Replace `commit`
 
-Lấy được khóa hoặc hàng từ `RETURNING` **không có nghĩa giao dịch đã được commit**. Nếu `autoCommit = false`, kết quả có thể đọc ngay trong giao dịch hiện tại nhưng lệnh ghi vẫn có thể bị `rollback`.
+Retrieving a key or row from `RETURNING` **does not mean the transaction has committed**. When `autoCommit = false`, results can be read immediately inside the current transaction, yet the write may still be rolled back with `rollback`.
 
-Ví dụ tình huống tạo sản phẩm và nhập dòng tồn kho cần thực hiện cùng nhau:
+Suppose creating a product and inserting an initial inventory row must happen together:
 
-1. Lấy một `Connection` từ `DataSource`.
-2. Bắt đầu transaction, thường bằng `connection.setAutoCommit(false)` với cấu hình phù hợp.
-3. Chạy `INSERT products` và lấy khóa bằng một trong hai cơ chế.
-4. Dùng khóa đó trong `INSERT inventory` trên **chính connection của transaction**.
-5. Nếu cả hai thành công, `commit`; nếu lỗi, `rollback`, đồng thời giữ nguyên nguyên nhân `SQLException`.
-6. Đóng tài nguyên và khôi phục trạng thái connection theo chính sách quản lý connection/pool.
+1. Obtain a `Connection` from `DataSource`.
+2. Start a transaction, typically with `connection.setAutoCommit(false)` under proper configuration.
+3. Run `INSERT products` and obtain the key using either mechanism.
+4. Use that key in `INSERT inventory` on the **exact same transaction connection**.
+5. If both succeed, `commit`; on failure, `rollback` while preserving the original `SQLException`.
+6. Close resources and restore connection state according to connection/pool policy.
 
-Không nên thực hiện bước 3 và bước 4 trên hai kết nối được lấy độc lập nếu nghiệp vụ cần tính nguyên tử giữa hai thao tác. Các driver hoặc DB dùng sequence/identity có thể **không tái sử dụng** giá trị ID sau rollback; vì vậy khoảng trống trong chuỗi ID thường không chứng tỏ thiếu bản ghi.
+Never run steps 3 and 4 on two independently acquired connections when business rules require atomicity between them. Drivers or DBs using sequences/identities may **not reuse** ID values after rollback; gaps in ID sequences usually do not indicate missing records.
 
-Nếu một ứng dụng thay thế `getGeneratedKeys()` bằng truy vấn riêng như `SELECT MAX(id)`, ranh giới transaction cũng **không làm truy vấn đó trở thành cách xác định khóa an toàn** trong môi trường đồng thời. Lấy khóa từ chính kết quả của lệnh ghi là lựa chọn rõ ràng hơn.
+If an application replaces `getGeneratedKeys()` with a separate query such as `SELECT MAX(id)`, transaction boundaries **still do not make that query a safe way to identify keys** under concurrency. Obtaining the key from the write statement's own result is far clearer and safer.
 
-## 8. Batch, INSERT nhiều hàng và tính đúng đắn của ánh xạ
+## 8. Batches, Multi-Row INSERTs, and Mapping Correctness
 
-Một trường hợp dễ gây nhầm là thêm nhiều hàng:
+An easily misunderstood case is inserting multiple rows:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -366,90 +366,90 @@ for (ProductInput item : items) {
 
 int[] counts = ps.executeBatch();
 try (ResultSet keys = ps.getGeneratedKeys()) {
-    // Số khóa, thứ tự khóa và khả năng liên hệ với từng input
-    // phải được xác minh cho driver/DB và dạng SQL thực tế.
+    // Key count, order, and correlation with each input
+    // must be verified for the actual driver/DB and SQL form.
 }
 ```
 
-Đây là trích đoạn minh họa, trong đó `connection`, `items` và kiểu `ProductInput` do ứng dụng cung cấp. Trong code thật cần đóng `PreparedStatement` bằng `try-with-resources`, kiểm tra `counts` và bắt `BatchUpdateException` nếu cần xử lý lỗi theo từng lệnh.
+This is an illustrative snippet in which `connection`, `items`, and `ProductInput` are supplied by the application. In real code, close `PreparedStatement` with `try-with-resources`, inspect `counts`, and catch `BatchUpdateException` if per-command error handling is required.
 
-**Điểm mấu chốt:** JDBC hỗ trợ batch qua `addBatch()`/`executeBatch()`, nhưng không nên suy luận rằng `getGeneratedKeys()` sẽ **luôn** có đúng N hàng theo đúng thứ tự của N input. Khả năng trả khóa cho batch, số cột, thứ tự, trường hợp một số lệnh lỗi và cách tối ưu hóa/rewrite batch phụ thuộc driver, DB và cấu hình.
+**Key takeaway:** JDBC supports batching via `addBatch()`/`executeBatch()`, yet never infer that `getGeneratedKeys()` will **always** contain N rows in exact order matching N inputs. Batch key retrieval, column count, order, partial-failure behavior, and batch rewrite optimizations depend on driver, DB, and configuration.
 
-Với SQL `INSERT ... RETURNING` nhiều giá trị, một statement có thể trả nhiều hàng, nhưng cũng không nên gắn từng hàng trả về với input chỉ bằng vị trí nếu hợp đồng DB không cam kết thứ tự. Nếu cần ánh xạ chắc chắn từng kết quả với từng input, hãy thiết kế khóa nghiệp vụ duy nhất như `sku` hoặc một mã tương quan được phép xuất hiện trong kết quả, đồng thời kiểm tra tính duy nhất và tính nhất quán.
+With multi-row `INSERT ... RETURNING`, a single statement can return multiple rows, yet you still should not pair returned rows to inputs by position alone unless the DB contract guarantees ordering. When reliable 1-to-1 correlation between results and inputs is required, include a unique business key such as `sku` or a correlation token in the returned columns and verify uniqueness and consistency.
 
-Đối với batch có thể ghi một phần trước khi lỗi, phải đọc `BatchUpdateException.getUpdateCounts()` theo hợp đồng driver và có chiến lược transaction thích hợp. Một danh sách ID được trả ra không thay thế được việc kiểm tra thành công hay thất bại của cả batch.
+For batches that may partially execute before failing, inspect `BatchUpdateException.getUpdateCounts()` per driver contract and apply an appropriate transaction strategy. A returned list of IDs does not replace verifying whether the whole batch succeeded or failed.
 
-## 9. Lỗi thường gặp và cách phòng tránh
+## 9. Common Mistakes and How to Avoid Them
 
-### 9.1. Nhầm số hàng bị tác động với khóa sinh
+### 9.1. Confusing Affected Row Count with the Generated Key
 
 ```java
 int value = statement.executeUpdate();
-// value thường là số hàng bị tác động, không phải product.id.
+// value is usually the affected row count, not product.id.
 ```
 
-Với một câu `INSERT` thêm đúng một hàng, `value` thường là `1`. Nếu ID do DB sinh là `4832`, thì `1` **không** phải khóa sản phẩm. Muốn lấy khóa, phải dùng `getGeneratedKeys()` sau khi yêu cầu, hoặc SQL trả hàng theo dialect.
+For a single-row `INSERT`, `value` is normally `1`. If the DB-generated ID is `4832`, `1` is **not** the product key. To get the key, call `getGeneratedKeys()` after requesting it, or use dialect-specific returning SQL.
 
-### 9.2. Không yêu cầu driver trả khóa từ đầu
+### 9.2. Failing to Request Key Retrieval Upfront
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO products (sku, price) VALUES (?, ?)");
 ```
 
-Đây là `PreparedStatement` hợp lệ để ghi dữ liệu; nhưng với code phụ thuộc `getGeneratedKeys()`, hãy yêu cầu trả khóa ở overload khi tạo statement, rồi kiểm tra trường hợp driver không hỗ trợ hoặc trả dữ liệu không như kỳ vọng.
+This is a valid `PreparedStatement` for writing data; however, for code relying on `getGeneratedKeys()`, request keys via the overload at statement creation time, and handle cases where the driver does not support it or returns unexpected output.
 
-### 9.3. Giả định mọi DB đều hiểu `RETURNING`
+### 9.3. Assuming Every DB Understands `RETURNING`
 
-Nếu ứng dụng xây SQL PostgreSQL nhưng triển khai với MySQL, Oracle hoặc SQL Server, câu SQL có thể bị từ chối hoặc mang ngữ nghĩa khác. Nên tách chiến lược lấy kết quả sau ghi thành các thành phần riêng nếu hệ thống cần chạy nhiều DB, ví dụ `PostgresProductWriter` và một adapter sử dụng generated keys khi phù hợp.
+If an application builds PostgreSQL SQL and deploys against MySQL, Oracle, or SQL Server, the SQL may be rejected or behave differently. Separate result-retrieval strategies into distinct components if the system must run across multiple DBs—for example, `PostgresProductWriter` alongside an adapter using generated keys where appropriate.
 
-### 9.4. Giả định `RETURNING` chỉ sinh một hàng
+### 9.4. Assuming `RETURNING` Always Produces One Row
 
-`UPDATE ... RETURNING` hoặc `DELETE ... RETURNING` có thể trả **nhiều hàng** khi điều kiện `WHERE` khớp nhiều bản ghi. `INSERT ... RETURNING` nhiều giá trị cũng có thể trả nhiều hàng. Do đó, mã đọc `rs.next()` một lần chỉ phù hợp với phương thức có hợp đồng **đúng một hàng**; nếu không phải như vậy, phải xử lý `List<T>`, streaming hoặc giới hạn phạm vi SQL.
+`UPDATE ... RETURNING` or `DELETE ... RETURNING` can return **multiple rows** when `WHERE` matches multiple records. Multi-row `INSERT ... RETURNING` can also return multiple rows. Hence, reading `rs.next()` once fits only methods contracted for **strictly one row**; otherwise handle `List<T>`, streaming, or tighten SQL scope.
 
-### 9.5. Coi giá trị `0` từ `getLong` là “không có khóa”
+### 9.5. Treating `0` from `getLong` as "No Key"
 
-`ResultSet.getLong(1)` trả `0` khi SQL là `NULL`, nhưng `0` có thể cũng là dữ liệu hợp lệ nếu schema cho phép. Kiểm tra `rs.wasNull()` ngay sau khi đọc; với khóa `BIGINT` không cho phép NULL, nên báo lỗi khi driver trả NULL thay vì chấp nhận giá trị mặc định.
+`ResultSet.getLong(1)` returns `0` when SQL returns `NULL`, yet `0` can also be valid data if the schema permits it. Call `rs.wasNull()` immediately after reading; for non-null `BIGINT` keys, fail if the driver returns `NULL` rather than accepting a default value.
 
-### 9.6. Lấy khóa bằng `MAX(id)` hoặc không giữ đúng connection
+### 9.6. Fetching Keys with `MAX(id)` or Losing Connection Affinity
 
-`SELECT MAX(id)` không cho biết khóa của chính câu `INSERT` trong môi trường nhiều người dùng và transaction đồng thời. Các hàm/biến “last inserted id” riêng của DB cũng thường phụ thuộc phiên kết nối, và không có cùng hành vi trên mọi hệ quản trị. Nếu phải dùng phương án dự phòng theo DB, thực hiện trên đúng connection và kiểm thử kỹ dưới tải đồng thời.
+`SELECT MAX(id)` does not identify the key of your `INSERT` under concurrent users and transactions. DB-specific "last inserted id" functions/variables are also session-scoped and behave differently across DBMSs. If you must use a DB-specific fallback, run it on the exact same connection and test thoroughly under concurrent load.
 
-### 9.7. Dùng `RETURNING *` khi API chỉ cần ID
+### 9.7. Using `RETURNING *` When the API Only Needs ID
 
-`RETURNING *` khiến hợp đồng giữa SQL và ứng dụng thay đổi khi bảng có thêm cột, tăng dữ liệu truyền và có thể đưa trường nhạy cảm vào kết quả. Ưu tiên danh sách cột tối thiểu đúng nhu cầu.
+`RETURNING *` breaks the contract between SQL and the application whenever columns are added, increases network payload, and can leak sensitive fields. Prefer the minimal explicit column list needed.
 
-### 9.8. Trộn nối chuỗi SQL với giá trị người dùng
+### 9.8. Mixing SQL String Concatenation with User Values
 
 ```java
-// Sai: không nối dữ liệu người dùng trực tiếp vào SQL.
+// Wrong: never concatenate user data directly into SQL.
 String sql = "INSERT INTO products (sku) VALUES ('" + sku + "')";
 ```
 
-Dùng tham số `?` với `setString`, `setBigDecimal`, v.v. trong **cả hai cách**. `RETURNING` hay `getGeneratedKeys()` đều không thay thế cơ chế tham số hóa. Tên bảng, tên cột và danh sách biểu thức SQL là **cấu trúc SQL**, không thể thay bằng placeholder giá trị; nếu được chọn động, phải giới hạn bằng allowlist đáng tin cậy.
+Use `?` parameters with `setString`, `setBigDecimal`, etc. in **both approaches**. Neither `RETURNING` nor `getGeneratedKeys()` replaces parameterization. Table names, column names, and SQL expression lists are **SQL structure** and cannot use value placeholders; if chosen dynamically, restrict them with a trusted allowlist.
 
-## 10. Bài tập kiểm chứng trên DB và driver thật
+## 10. Verification Exercises on a Real DB and Driver
 
-Có thể viết hai phương thức repository giống phần 4, chuẩn bị dữ liệu và kiểm tra:
+You can write two repository methods like section 4, prepare test data, and verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| `INSERT` một sản phẩm bằng JDBC generated keys | `executeUpdate() == 1`, `getGeneratedKeys()` có khóa phù hợp, tra lại bằng khóa đó ra đúng `sku`. |
-| `INSERT ... RETURNING` trên PostgreSQL | `ResultSet` có `id` và `created_at` do DB sinh, `sku` và `price` phù hợp với dữ liệu đã lưu. |
-| `UPDATE ... RETURNING` với ID không tồn tại | Tập kết quả rỗng; ứng dụng phản ánh “không tìm thấy” đúng hợp đồng. |
-| `DELETE ... RETURNING` với ID tồn tại | Trả dữ liệu của hàng đã xóa; truy vấn sau đó không còn thấy hàng trong transaction phù hợp. |
-| `INSERT ... ON CONFLICT DO NOTHING RETURNING id` | Không có kết quả khi xung đột; phân biệt với lỗi do driver không hỗ trợ. |
-| Thêm nhiều hàng bằng batch | Ghi nhận số khóa, thứ tự, kiểu khóa, update counts và hành vi khi một lệnh lỗi. |
-| Rollback sau khi đã đọc khóa | Không còn bản ghi vừa ghi sau rollback; không giả định ID sẽ được tái sử dụng. |
-| Thử driver/DB khác | Xác nhận hỗ trợ `getGeneratedKeys()` và mức tương thích của dialect `RETURNING`/cơ chế tương đương. |
+| Single product `INSERT` via JDBC generated keys | `executeUpdate() == 1`, `getGeneratedKeys()` has a valid key, querying by that key returns the matching `sku`. |
+| `INSERT ... RETURNING` on PostgreSQL | `ResultSet` has DB-generated `id` and `created_at`, plus `sku` and `price` matching saved data. |
+| `UPDATE ... RETURNING` with nonexistent ID | Empty result set; application reflects "not found" per contract. |
+| `DELETE ... RETURNING` with existing ID | Returns deleted row's data; subsequent query in the appropriate transaction no longer sees the row. |
+| `INSERT ... ON CONFLICT DO NOTHING RETURNING id` | Empty result on conflict; distinguish from unsupported-driver errors. |
+| Multi-row insert via batch | Observe key count, order, key type, update counts, and behavior when one command fails. |
+| Rollback after reading key | Newly written record is gone after rollback; do not assume the ID will be reused. |
+| Testing another driver/DB | Confirm `getGeneratedKeys()` support and compatibility of `RETURNING`/equivalent dialect. |
 
-Khi đánh giá hiệu năng, nên so sánh **độ trễ end-to-end** (số lượt đi/về DB, thời gian thực thi câu lệnh, lượng dữ liệu trả, chi phí xử lý driver), thay vì mặc định cách nào nhanh hơn. `RETURNING` có thể giảm nhu cầu truy vấn `SELECT` tiếp theo khi cần nhiều trường; `getGeneratedKeys()` lại phù hợp với thao tác chỉ cần ID và có khả năng giảm mã SQL phụ thuộc DB. Kết quả đo còn chịu ảnh hưởng của mạng, transaction, database, driver và cách chạy batch.
+When evaluating performance, compare **end-to-end latency** (DB round-trips, statement execution time, returned payload size, driver overhead) rather than assuming which is faster. `RETURNING` can eliminate a subsequent `SELECT` when multiple fields are needed; `getGeneratedKeys()` fits single-ID scenarios and reduces DB-specific SQL. Actual measurements also depend on network, transactions, database, driver, and batching mode.
 
-## 11. Nguyên tắc lựa chọn
+## 11. Selection Principles
 
-- **Chỉ cần khóa sinh từ một câu `INSERT`:** ưu tiên xem xét `Statement.RETURN_GENERATED_KEYS` và `getGeneratedKeys()`, rồi xác nhận hỗ trợ của driver/DB mục tiêu.
-- **Cần hàng đã ghi hoặc nhiều giá trị sau `INSERT`/`UPDATE`/`DELETE`:** dùng `RETURNING`, `OUTPUT` hoặc cơ chế tương đương theo DB, với cách thực thi JDBC phù hợp.
-- **Có nhiều DB mục tiêu:** tập trung khác biệt SQL vào adapter/repository và có kiểm thử tích hợp riêng cho từng DB/driver.
-- **Có batch, nhiều hàng hoặc transaction:** kiểm tra số hàng, khóa và thứ tự kết quả; không coi việc lấy được ID là bằng chứng giao dịch đã commit.
+- **Only need the generated key from an `INSERT`:** consider `Statement.RETURN_GENERATED_KEYS` and `getGeneratedKeys()` first, then verify target driver/DB support.
+- **Need written rows or multiple values after `INSERT`/`UPDATE`/`DELETE`:** use `RETURNING`, `OUTPUT`, or your DB's equivalent mechanism with the matching JDBC execution method.
+- **Targeting multiple DBs:** isolate SQL dialect differences inside adapters/repositories and maintain dedicated integration tests per DB/driver.
+- **Using batches, multi-row writes, or transactions:** check row counts, keys, and result order; never treat obtaining an ID as proof the transaction committed.
 
-Câu hỏi quyết định không chỉ là “lấy ID như thế nào?” mà còn là **cần lấy những cột nào, thao tác đã ảnh hưởng bao nhiêu hàng, driver hỗ trợ gì và dữ liệu có đang ở trong một transaction chưa commit hay không?** Khi tách bạch những yếu tố này, phần CRUD bằng JDBC sẽ an toàn và dễ chuyển đổi giữa các hệ quản trị hơn.
+The deciding question is not merely "how do I get the ID?" but **which columns must be retrieved, how many rows did the operation affect, what does the driver support, and is the data inside an uncommitted transaction?** Separating these factors makes JDBC CRUD safer and easier to migrate across database systems.

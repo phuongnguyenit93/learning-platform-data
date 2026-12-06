@@ -1,14 +1,14 @@
-# Nhận diện phụ thuộc quá rộng làm nhiều giá trị chưa biết trong plan
+# Identifying Overly Broad Dependencies That Cause Unknown Values in Plans
 
-Terraform xây dựng đồ thị phụ thuộc để xác định thứ tự đọc dữ liệu, tạo, cập nhật và xóa tài nguyên. Khi cấu hình thể hiện đúng quan hệ giữa các thành phần, Terraform có thể lập kế hoạch chính xác và thực hiện những nhánh độc lập song song. Nếu khai báo phụ thuộc rộng hơn mức cần thiết, Terraform phải thận trọng hơn: nhiều thao tác bị trì hoãn, data source có thể chỉ được đọc trong apply và nhiều thuộc tính hiển thị là `(known after apply)` dù một số giá trị có thể xác định sớm hơn.
+Terraform builds a dependency graph to determine the order for reading data, creating, updating, and deleting resources. When the configuration accurately expresses relationships between components, Terraform can plan precisely and execute independent branches in parallel. If dependencies are declared more broadly than necessary, Terraform must be more conservative: many operations are deferred, data sources may only be read during apply, and many attributes display as `(known after apply)` even though some values could be determined earlier.
 
-Trong quản lý hạ tầng bằng Terraform và HCL, phụ thuộc là một phần của cách mô tả kiến trúc. Người viết cần biết khi nào tham chiếu trực tiếp đã đủ để Terraform suy ra thứ tự, khi nào cần `depends_on` cho một quan hệ ẩn và vì sao phụ thuộc ở cấp module có thể làm phạm vi ảnh hưởng lớn hơn dự kiến.
+In managing infrastructure with Terraform and HCL, dependencies are part of how architecture is described. Authors need to know when a direct reference is enough for Terraform to infer order, when `depends_on` is needed for a hidden relationship, and why module-level dependencies can produce a broader impact scope than expected.
 
-## 1. Dependency graph điều khiển thứ tự thực thi
+## 1. The Dependency Graph Controls Execution Order
 
-Terraform biểu diễn các thành phần cần đánh giá hoặc thao tác thành những node trong đồ thị. Quan hệ phụ thuộc tạo ra cạnh có hướng: thành phần cần dữ liệu hoặc cần một thao tác khác hoàn tất sẽ được xử lý sau thành phần mà nó phụ thuộc.
+Terraform represents components requiring evaluation or operations as nodes in a graph. Dependency relationships create directed edges: a component that needs data or requires another operation to finish is processed after the component it depends on.
 
-Ví dụ, subnet cần VPC ID:
+For example, a subnet needs a VPC ID:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -22,15 +22,15 @@ resource "aws_subnet" "app" {
 }
 ```
 
-Biểu thức `aws_vpc.main.id` tạo phụ thuộc ngầm (implicit dependency). Terraform biết subnet cần ID của VPC nên phải tạo VPC trước. Khi ID chưa tồn tại, plan có thể hiển thị `vpc_id` là `(known after apply)`. Giá trị unknown ở đây là cần thiết vì AWS chỉ cấp ID khi VPC được tạo; quan hệ phụ thuộc vẫn chính xác và hẹp.
+The expression `aws_vpc.main.id` creates an implicit dependency. Terraform knows the subnet needs the VPC's ID so it must create the VPC first. When the ID does not yet exist, the plan may display `vpc_id` as `(known after apply)`. The unknown value here is necessary because AWS only assigns the ID once the VPC is created; the dependency relationship remains accurate and narrow.
 
-Đồ thị cũng cho phép các node không phụ thuộc nhau được xử lý song song, trong giới hạn song song do Terraform cấu hình. Vì vậy, mỗi cạnh phụ thuộc bổ sung đều có thể làm giảm số thao tác có thể chạy đồng thời hoặc làm một số dữ liệu chỉ được xác định muộn hơn.
+The graph also allows nodes that do not depend on each other to be processed in parallel, within Terraform's configured parallelism limit. Therefore, every added dependency edge can reduce the number of operations that can run concurrently or cause some data to be determined later.
 
-## 2. Phụ thuộc ngầm qua tham chiếu biểu thức
+## 2. Implicit Dependencies via Expression References
 
-Phần lớn quan hệ nên được thể hiện bằng tham chiếu trực tiếp tới output của resource, data source hoặc module. Terraform phân tích biểu thức để suy ra phụ thuộc mà không cần người viết khai báo thêm `depends_on`.
+Most relationships should be expressed by directly referencing outputs of resources, data sources, or modules. Terraform analyzes expressions to infer dependencies without requiring the author to add `depends_on`.
 
-Ví dụ, security group nhận VPC ID trực tiếp:
+For example, a security group receives the VPC ID directly:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -43,13 +43,13 @@ resource "aws_security_group" "app" {
 }
 ```
 
-`aws_security_group.app` phụ thuộc vào `aws_vpc.main` vì biểu thức `vpc_id` đọc thuộc tính ID của VPC. Đây là phụ thuộc chính xác: Terraform chỉ cần bảo đảm VPC sẵn sàng trước khi tạo security group.
+`aws_security_group.app` depends on `aws_vpc.main` because the `vpc_id` expression reads the VPC's ID attribute. This is an accurate dependency: Terraform only needs to ensure the VPC is ready before creating the security group.
 
-Tham chiếu trực tiếp còn làm cấu hình tự mô tả. Người đọc thấy rõ giá trị nào được truyền giữa các thành phần và Terraform có thể tính toán thứ tự dựa trên dữ liệu thực sự được sử dụng.
+Direct references also make configurations self-documenting. Readers clearly see which values are passed between components and Terraform can compute order based on the data actually used.
 
-## 3. Phụ thuộc tường minh bằng `depends_on`
+## 3. Explicit Dependencies with `depends_on`
 
-Đôi khi có quan hệ thứ tự thật nhưng không xuất hiện trong biểu thức HCL. Ví dụ, một resource cần IAM policy được gắn vào role trước khi ứng dụng bắt đầu sử dụng role đó, trong khi resource ứng dụng không tham chiếu thuộc tính của policy. Khi Terraform không thể suy ra quan hệ từ biểu thức, có thể khai báo phụ thuộc tường minh:
+Sometimes there is a real ordering relationship that does not appear in HCL expressions. For example, a resource needs an IAM policy attached to a role before the application starts using that role, while the application resource does not reference any attribute of the policy. When Terraform cannot infer the relationship from expressions, you can declare an explicit dependency:
 
 ```hcl
 resource "aws_iam_role" "app" {
@@ -101,15 +101,15 @@ resource "aws_instance" "app" {
 }
 ```
 
-Trong ví dụ, instance nhận instance profile qua tham chiếu trực tiếp; profile lại tham chiếu role. Những biểu thức đó đã tạo các phụ thuộc cần thiết cho role và profile. Instance còn cần chờ policy attachment hoàn tất trước khi khởi động workload sử dụng quyền của role, nhưng không đọc thuộc tính nào từ attachment. `depends_on` bổ sung quan hệ ẩn cụ thể này.
+In this example, the instance receives the instance profile via a direct reference; the profile in turn references the role. Those expressions already create the necessary dependencies for the role and profile. The instance also needs to wait for the policy attachment to complete before starting a workload that uses the role's permissions, yet reads no attributes from the attachment. `depends_on` adds this specific hidden relationship.
 
-`depends_on` nhận danh sách tham chiếu tới resource hoặc module trong phạm vi hợp lệ. Nó chỉ nên được dùng khi có một phụ thuộc ẩn đã xác định rõ. Nếu quan hệ đã được thể hiện bằng một biểu thức, thêm `depends_on` lặp lại thường không tăng độ chính xác mà có thể làm đồ thị khó hiểu hơn.
+`depends_on` accepts a list of references to resources or modules within a valid scope. It should only be used when there is a clearly identified hidden dependency. If the relationship is already expressed by an expression, adding a duplicate `depends_on` generally does not increase accuracy and can make the graph harder to understand.
 
-## 4. Phụ thuộc quá rộng là gì?
+## 4. What Is an Overly Broad Dependency?
 
-Phụ thuộc quá rộng xuất hiện khi một thành phần được yêu cầu chờ toàn bộ resource hoặc module khác dù nó chỉ cần một giá trị cụ thể hoặc chỉ phụ thuộc vào một phần nhỏ của thành phần đó.
+An overly broad dependency occurs when a component is required to wait for an entire other resource or module even though it only needs one specific value or only depends on a small part of that component.
 
-Một ví dụ thường gặp là đặt `depends_on` ở block gọi module:
+A common example is placing `depends_on` on a module call block:
 
 ```hcl
 module "foundation" {
@@ -123,9 +123,9 @@ module "application" {
 }
 ```
 
-Khai báo này yêu cầu module `application` chờ module `foundation` theo phạm vi phụ thuộc của module. Những resource và data source bên trong module ứng dụng có thể bị trì hoãn dù một số thành phần chỉ cần một output cụ thể từ foundation. Các truy vấn data source có thể chuyển từ plan sang apply; các thuộc tính phụ thuộc vào kết quả đó trở thành unknown trong plan.
+This declaration requires module `application` to wait on module `foundation` at the module dependency scope. Resources and data sources inside the application module may be deferred even if some components only need one specific output from foundation. Data source queries can shift from plan to apply; attributes depending on those results become unknown during plan.
 
-Nếu module ứng dụng chỉ cần VPC ID, cách truyền output cụ thể thường thể hiện quan hệ hẹp hơn:
+If the application module only needs a VPC ID, passing a specific output generally expresses a narrower relationship:
 
 ```hcl
 module "foundation" {
@@ -139,15 +139,15 @@ module "application" {
 }
 ```
 
-Ở đây đầu vào `vpc_id` thể hiện rõ dữ liệu ứng dụng cần từ foundation. Terraform có thể xây dựng quan hệ dựa trên giá trị được tham chiếu thay vì buộc toàn bộ module ứng dụng phụ thuộc vào toàn bộ module foundation. Module con vẫn cần khai báo biến `vpc_id` tương ứng.
+Here, the input `vpc_id` clearly expresses the data application needs from foundation. Terraform can build the relationship based on the referenced value instead of forcing the entire application module to depend on the entire foundation module. The child module still needs to declare the corresponding `vpc_id` variable.
 
-Không phải mọi module-level `depends_on` đều sai. Nó phù hợp khi toàn bộ module thực sự cần chờ một module khác vì một quan hệ ẩn không thể biểu đạt bằng đầu vào/đầu ra. Vấn đề là phạm vi phụ thuộc rộng hơn yêu cầu thực tế.
+Not every module-level `depends_on` is wrong. It is appropriate when an entire module genuinely must wait for another module due to a hidden relationship that cannot be expressed via inputs/outputs. The issue is when the dependency scope is broader than what is actually required.
 
-## 5. Vì sao phụ thuộc rộng làm nhiều giá trị unknown?
+## 5. Why Do Broad Dependencies Make Many Values Unknown?
 
-Terraform phải bảo đảm plan không giả định dữ liệu ổn định khi một dependency có thể thay đổi trước khi thành phần phụ thuộc được xử lý. Khi một data source hoặc resource bị ràng buộc phải chờ một thao tác khác, Terraform có thể không đọc hoặc tính giá trị đó ở giai đoạn plan.
+Terraform must ensure the plan does not assume data is stable when a dependency might change before the dependent component is processed. When a data source or resource is constrained to wait on another operation, Terraform may not read or compute that value during the plan stage.
 
-Giá trị unknown thường lan truyền qua các biểu thức sử dụng nó. Ví dụ:
+Unknown values often propagate through expressions that use them. For example:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -166,9 +166,9 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu tiêu chí truy vấn AMI đã biết và data source không phải chờ một dependency đang thay đổi, Terraform thường có thể đọc data source trong plan. Khi đó AMI ID đã biết và có thể hiển thị rõ trong plan.
+If the AMI query criteria are already known and the data source does not have to wait on a changing dependency, Terraform can usually read the data source during plan. Then the AMI ID is known and can be clearly displayed in the plan.
 
-Nếu thêm một phụ thuộc tường minh không cần thiết:
+If an unnecessary explicit dependency is added:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -184,84 +184,84 @@ data "aws_ami" "approved" {
 }
 ```
 
-Terraform phải chờ module foundation hoàn tất theo phụ thuộc khai báo trước khi đọc data source. Nếu foundation có thay đổi cần apply, việc đọc data source có thể bị trì hoãn tới apply; `data.aws_ami.approved.id` khi đó trở thành unknown trong plan và thuộc tính `ami` của EC2 cũng có thể hiển thị `(known after apply)`.
+Terraform must wait for module foundation to complete according to the declared dependency before reading the data source. If foundation has changes pending apply, reading the data source may be deferred until apply; `data.aws_ami.approved.id` then becomes unknown in the plan and the EC2 `ami` attribute may also display `(known after apply)`.
 
-Data source trong ví dụ không thực sự cần module foundation để tìm AMI. `depends_on` đã tạo một ràng buộc không cần thiết, khiến Terraform mất khả năng xác định AMI sớm và làm plan kém thông tin hơn.
+The data source in the example does not actually need module foundation to look up the AMI. `depends_on` created an unnecessary constraint, preventing Terraform from determining the AMI early and making the plan less informative.
 
-## 6. Data source bị trì hoãn từ plan sang apply
+## 6. Data Sources Deferred from Plan to Apply
 
-Terraform thường đọc data source trong giai đoạn plan nếu các đối số truy vấn đã biết và các dependency cần thiết không có thay đổi đang chờ apply. Nếu đối số truy vấn chưa biết, hoặc data source có dependency cần chờ một thay đổi, việc đọc có thể được lên lịch ở apply.
+Terraform normally reads data sources during the plan stage if query arguments are known and required dependencies have no changes pending apply. If query arguments are unknown, or if the data source has a dependency waiting on a change, reading may be scheduled during apply.
 
-Trong plan, data source bị trì hoãn thường được thể hiện bằng thông báo cho biết nó sẽ được đọc trong apply. Các thuộc tính kết quả của nó trở thành unknown. Khi resource khác sử dụng các thuộc tính đó, unknown có thể lan sang đối số cấu hình hoặc output tương ứng.
+In a plan, a deferred data source is typically indicated by a message stating that it will be read during apply. Its resulting attributes become unknown. When other resources use those attributes, the unknown state can propagate to the corresponding configuration arguments or outputs.
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Data source nhận ID từ một resource mới, ID chỉ có sau khi resource được tạo.
-- Data source có `depends_on` tới resource đang được cập nhật hoặc thay thế.
-- Data source phụ thuộc module-level `depends_on` có phạm vi lớn.
-- Một giá trị truy vấn được tính từ output chưa biết của thành phần khác.
+- The data source receives an ID from a new resource, where the ID is only available after the resource is created.
+- The data source has `depends_on` pointing to a resource being updated or replaced.
+- The data source depends on a broad module-level `depends_on`.
+- A query value is computed from an unknown output of another component.
 
-Không phải mọi dòng `(known after apply)` đều là dấu hiệu lỗi. ID của resource mới thường unknown một cách tự nhiên. Cần xem xét liệu unknown có xuất phát từ dữ liệu thật sự chưa tồn tại hay do một dependency thừa khiến Terraform phải trì hoãn thao tác có thể thực hiện sớm hơn.
+Not every `(known after apply)` line is a sign of an error. A new resource's ID is naturally unknown. You need to examine whether the unknown comes from data that genuinely does not exist yet or from a redundant dependency forcing Terraform to defer an operation that could execute earlier.
 
-## 7. Dấu hiệu nhận biết phụ thuộc quá rộng trong plan
+## 7. Signs of Overly Broad Dependencies in a Plan
 
-Khi review plan, hãy chú ý các dấu hiệu sau:
+When reviewing a plan, watch for the following signs:
 
-| Dấu hiệu | Điều có thể đang xảy ra | Cách kiểm tra |
+| Sign | What May Be Happening | How to Check |
 |---|---|---|
-| Nhiều data source chuyển sang “will be read during apply” | Data source đang chờ dependency thay đổi hoặc chưa biết | Xem `depends_on` trực tiếp và phụ thuộc kế thừa từ module |
-| Nhiều thuộc tính trước đây đã biết chuyển thành `(known after apply)` | Một giá trị upstream hoặc data source bị trì hoãn | Lần theo biểu thức tạo ra giá trị và node đầu tiên bị unknown |
-| Thay đổi một module khiến nhiều module khác có plan rộng | Có module-level dependency hoặc output phụ thuộc quá nhiều | Kiểm tra các block `module` và đầu vào/đầu ra giữa chúng |
-| Plan cập nhật nhiều resource dù cấu hình của chúng không đổi | Một phụ thuộc rộng làm Terraform phải tính toán lại hoặc chờ dữ liệu | So sánh dependency graph trước/sau và xác định cạnh không cần thiết |
-| Plan khó review vì nhiều giá trị chỉ biết sau apply | Quan hệ dữ liệu chưa được thể hiện rõ hoặc bị trì hoãn | Kiểm tra input, output, data source và explicit dependency |
+| Many data sources shift to “will be read during apply” | Data sources are waiting on changing or unknown dependencies | Check direct `depends_on` and dependencies inherited from modules |
+| Many previously known attributes become `(known after apply)` | An upstream value or data source is deferred | Trace the expressions producing the values and the first node that became unknown |
+| Changing one module causes many other modules to have broad plans | There is a module-level dependency or an output depending on too many things | Inspect `module` blocks and inputs/outputs between them |
+| Plan updates many resources even though their configurations did not change | A broad dependency forces Terraform to recompute or wait for data | Compare before/after dependency graphs and identify unnecessary edges |
+| Plan is hard to review because many values are only known after apply | Data relationships are not clearly expressed or are deferred | Check inputs, outputs, data sources, and explicit dependencies |
 
-Một plan có nhiều unknown không tự động chứng minh cấu hình có phụ thuộc quá rộng. Hãy phân loại từng giá trị: giá trị do API cấp sau khi tạo, giá trị phụ thuộc vào thay đổi thực sự, giá trị của data source bị trì hoãn và giá trị bị unknown do cạnh phụ thuộc dư thừa.
+A plan with many unknowns does not automatically prove the configuration has overly broad dependencies. Classify each value: values assigned by the API after creation, values depending on actual changes, deferred data source values, and values unknown due to redundant dependency edges.
 
-## 8. Phân tích dependency graph
+## 8. Analyzing the Dependency Graph
 
-Có thể xuất đồ thị phụ thuộc để xem các quan hệ Terraform đã xây dựng:
+You can export the dependency graph to view the relationships Terraform built:
 
 ```bash
 terraform graph
 ```
 
-Lệnh tạo biểu diễn DOT của dependency graph. Có thể lưu và chuyển qua Graphviz để xem trực quan:
+This command produces a DOT representation of the dependency graph. You can save it and pass it through Graphviz for visual inspection:
 
 ```bash
 terraform graph > dependency-graph.dot
 dot -Tsvg dependency-graph.dot -o dependency-graph.svg
 ```
 
-Đồ thị có thể chứa nhiều node nội bộ như biến, output, provider, resource và module. Khi điều tra, tập trung vào nhánh liên quan tới data source hoặc resource có nhiều giá trị unknown. Tìm các cạnh đi từ module hoặc resource không liên quan tới node đang bị trì hoãn.
+The graph can contain many internal nodes such as variables, outputs, providers, resources, and modules. When investigating, focus on the branch involving the data source or resource with many unknown values. Look for edges pointing from unrelated modules or resources to the deferred node.
 
-Có thể xem plan đã lưu để đối chiếu với đồ thị:
+You can inspect a saved plan to compare against the graph:
 
 ```bash
 terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Plan cho biết hành động và giá trị dự kiến; đồ thị giúp giải thích quan hệ thứ tự. Kết hợp hai nguồn giúp xác định unknown có phải do dependency thật hay do cấu hình `depends_on` quá rộng.
+The plan shows proposed actions and values; the graph helps explain ordering relationships. Combining both sources helps determine whether an unknown is due to a genuine dependency or an overly broad `depends_on` configuration.
 
-## 9. Thiết kế module với đầu vào và đầu ra hẹp
+## 9. Designing Modules with Narrow Inputs and Outputs
 
-Module dễ kết hợp khi nó công bố các output đúng với dữ liệu mà module khác cần và nhận các input rõ ràng. Nếu module ứng dụng cần VPC ID, subnet ID và security group ID, hãy truyền các giá trị đó thay vì đặt toàn bộ module phụ thuộc vào module mạng.
+A module is easy to compose when it exposes outputs matching the exact data other modules need and accepts clear inputs. If the application module needs a VPC ID, subnet IDs, and a security group ID, pass those values instead of making the entire module depend on the network module.
 
-Ví dụ module mạng công bố output:
+Example network module exposing outputs:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC"
+  description = "VPC ID"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Danh sách ID subnet riêng"
+  description = "List of private subnet IDs"
   value       = aws_subnet.private[*].id
 }
 ```
 
-Root module truyền đúng dữ liệu cho module ứng dụng:
+The root module passes the exact data to the application module:
 
 ```hcl
 module "network" {
@@ -276,27 +276,27 @@ module "application" {
 }
 ```
 
-Trong module ứng dụng, khai báo input tương ứng:
+Inside the application module, declare the corresponding inputs:
 
 ```hcl
 variable "vpc_id" {
   type        = string
-  description = "VPC ID để triển khai ứng dụng"
+  description = "VPC ID for deploying the application"
 }
 
 variable "private_subnet_ids" {
   type        = list(string)
-  description = "Các subnet riêng dùng cho ứng dụng"
+  description = "Private subnets used for the application"
 }
 ```
 
-Giao diện này thể hiện quan hệ dữ liệu rõ ràng. Nếu module ứng dụng còn cần chờ một thao tác ẩn khác trong module mạng, hãy xác định đúng resource hoặc module có trách nhiệm cho thao tác đó rồi bổ sung phụ thuộc tường minh ở phạm vi nhỏ nhất có thể.
+This interface expresses a clear data relationship. If the application module also needs to wait on another hidden operation in the network module, identify the exact resource or module responsible for that operation and add an explicit dependency at the narrowest possible scope.
 
-## 10. Thu hẹp `depends_on` đúng cách
+## 10. Narrowing `depends_on` Properly
 
-Khi đã xác định có phụ thuộc ẩn, hãy đặt `depends_on` trên resource hoặc module thực sự cần chờ. Tránh đặt ở cấp module nếu chỉ một resource con cần quan hệ đó.
+Once a hidden dependency is identified, place `depends_on` on the resource or module that actually needs to wait. Avoid placing it at the module level if only one child resource needs that relationship.
 
-Ví dụ phụ thuộc hẹp ở resource:
+Example of a narrow resource-level dependency:
 
 ```hcl
 resource "aws_iam_role_policy_attachment" "app" {
@@ -318,60 +318,60 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu chỉ resource EC2 cần chờ policy attachment, khai báo tại resource đó giúp các resource khác trong module không phải nhận thêm cùng một cạnh phụ thuộc.
+If only the EC2 resource needs to wait for the policy attachment, declaring it on that resource keeps other resources in the module from receiving the same dependency edge.
 
-Trước khi giữ `depends_on`, hãy tự hỏi:
+Before keeping `depends_on`, ask yourself:
 
-1. Có một quan hệ thứ tự thật sự mà tham chiếu biểu thức không thể thể hiện không?
-2. Thành phần nào thực sự phải chờ?
-3. Có thể thay bằng cách truyền output cụ thể hoặc tham chiếu trực tiếp không?
-4. Việc thêm cạnh có khiến data source bị trì hoãn hoặc nhiều giá trị thành unknown không?
+1. Is there a real ordering relationship that expression references cannot express?
+2. Which component actually has to wait?
+3. Can it be replaced by passing a specific output or direct reference?
+4. Does adding the edge cause data sources to be deferred or many values to become unknown?
 
-Nếu không xác định được quan hệ ẩn cụ thể, không nên thêm `depends_on` chỉ để “chắc chắn”. Phụ thuộc thừa có thể làm giảm song song và làm plan khó đọc.
+If you cannot identify a specific hidden relationship, do not add `depends_on` just to "be sure." Redundant dependencies can reduce parallelism and make plans harder to read.
 
-## 11. Phân biệt unknown hợp lý và unknown do thiết kế
+## 11. Distinguishing Valid Unknowns from Design-Induced Unknowns
 
-Khi xem plan, hãy so sánh thời điểm Terraform có thể biết một giá trị với dependency graph của giá trị đó.
+When viewing a plan, compare when Terraform can know a value against that value's dependency graph.
 
-| Loại giá trị | Ví dụ | Unknown có hợp lý không? |
+| Value Type | Example | Is Unknown Reasonable? |
 |---|---|---|
-| ID của resource mới | `aws_vpc.main.id` trước khi tạo VPC | Có, nền tảng chưa cấp ID |
-| Thuộc tính từ API sau khi tạo | Endpoint của dịch vụ mới | Có, provider chưa nhận kết quả |
-| Data source có đối số phụ thuộc resource mới | Truy vấn chi tiết theo ID vừa tạo | Có thể, cần đọc sau khi resource sẵn sàng |
-| Data source có tiêu chí truy vấn đã biết nhưng bị `depends_on` tới module không liên quan | Tra AMI nhưng chờ module logging | Thường là dependency thừa cần xem lại |
-| Output phụ thuộc vào nhiều resource đang thay đổi | Tổng hợp endpoint từ các module đang triển khai | Có thể hợp lý, cần xác định nguồn unknown upstream |
+| ID of a new resource | `aws_vpc.main.id` before creating the VPC | Yes, the platform has not yet assigned an ID |
+| Attribute from API after creation | Endpoint of a new service | Yes, the provider has not yet received the result |
+| Data source with arguments depending on a new resource | Querying details by newly created ID | Possibly, needs to be read after the resource is ready |
+| Data source with known query criteria but `depends_on` an unrelated module | Looking up AMI while waiting on logging module | Usually a redundant dependency to review |
+| Output depending on multiple changing resources | Aggregating endpoints from modules being deployed | Possibly reasonable, trace the upstream unknown source |
 
-Không nên tối ưu bằng cách ép mọi giá trị phải biết trong plan. Mục tiêu là để Terraform biết sớm những gì có thể biết và chỉ trì hoãn những thao tác thực sự phụ thuộc vào kết quả apply.
+Do not optimize by trying to force every value to be known during plan. The goal is for Terraform to know early what can be known and only defer operations that genuinely depend on apply results.
 
-## 12. Quy trình xử lý một plan có nhiều giá trị unknown
+## 12. Workflow for Troubleshooting a Plan with Many Unknown Values
 
-Khi plan đột nhiên có nhiều `(known after apply)`, có thể xử lý theo trình tự:
+When a plan suddenly has many `(known after apply)` values, you can troubleshoot in this sequence:
 
-1. Xác định data source hoặc resource nào bị trì hoãn, tìm thông báo “will be read during apply” trong plan.
-2. Lần theo các thuộc tính unknown tới biểu thức đầu tiên tạo ra chúng.
-3. Kiểm tra đối số truy vấn data source có phụ thuộc ID hoặc output chưa biết hay không.
-4. Kiểm tra `depends_on` ở resource và module, đặc biệt các module-level dependency mới được thêm.
-5. Xác định quan hệ nào đã được thể hiện bằng tham chiếu trực tiếp và quan hệ nào thật sự là phụ thuộc ẩn.
-6. Loại bỏ cạnh không cần thiết hoặc thu hẹp phụ thuộc về đúng resource cần chờ.
-7. Tạo plan mới và so sánh số data source được đọc trong plan, số giá trị unknown và phạm vi resource thay đổi.
+1. Identify which data sources or resources are deferred by searching for “will be read during apply” in the plan.
+2. Trace unknown attributes back to the first expression that produced them.
+3. Check whether data source query arguments depend on unknown IDs or outputs.
+4. Check `depends_on` on resources and modules, especially newly added module-level dependencies.
+5. Identify which relationships are already expressed by direct references and which are genuinely hidden dependencies.
+6. Remove unnecessary edges or narrow dependencies down to the exact resource that needs to wait.
+7. Generate a new plan and compare the number of data sources read during plan, unknown values, and scope of changed resources.
 
-Không thay đổi state hoặc apply chỉ để làm plan ngắn hơn. Trước hết cần sửa cách mô tả dependency, sau đó xem plan mới có còn bảo toàn đúng thứ tự triển khai và hành vi hệ thống hay không.
+Do not alter state or apply just to make a plan shorter. First fix how dependencies are described, then check whether the new plan still preserves proper deployment order and system behavior.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Resolutions
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Situation | Common Cause | Resolution |
 |---|---|---|
-| Thêm `depends_on` vào cả module | Muốn bảo đảm thứ tự nhưng chưa xác định node cần chờ | Thay bằng tham chiếu input/output hoặc đặt phụ thuộc ở resource cụ thể |
-| Data source bị đọc trong apply dù đầu vào đã có | Data source có dependency đang thay đổi hoặc phụ thuộc module-level quá rộng | Kiểm tra `depends_on` trực tiếp và gián tiếp |
-| Nhiều output chuyển thành unknown | Output tổng hợp các giá trị từ resource/data source bị trì hoãn | Lần theo từng output và tìm nguồn unknown đầu tiên |
-| Thêm `depends_on` để sửa lỗi race condition nhưng plan trở nên rộng | Quan hệ ẩn chưa được giới hạn đúng phạm vi | Xác định thao tác thực sự cần chờ, đặt dependency ở resource nhỏ nhất phù hợp |
-| Xóa toàn bộ `depends_on` khiến triển khai sai thứ tự | Một phụ thuộc ẩn là cần thiết | Khôi phục cạnh cần thiết, thay các cạnh còn lại bằng tham chiếu rõ ràng |
-| Đồ thị khó đọc hoặc có nhiều cạnh | Module phụ thuộc lẫn nhau hoặc phụ thuộc bị khai báo dư | Phân tách module, thiết kế output/input rõ và xem lại phụ thuộc vòng |
+| Adding `depends_on` to an entire module | Wanting to guarantee order without identifying the specific node to wait on | Replace with input/output references or place the dependency on the specific resource |
+| Data source read during apply despite having inputs | Data source has a changing dependency or overly broad module-level dependency | Inspect direct and indirect `depends_on` declarations |
+| Many outputs become unknown | Outputs aggregate values from deferred resources/data sources | Trace each output and find the first source of unknown |
+| Adding `depends_on` to fix a race condition makes the plan broad | Hidden relationship is not scoped properly | Identify the operation that actually needs to wait, place the dependency on the smallest suitable resource |
+| Removing all `depends_on` causes out-of-order deployment | A hidden dependency was required | Restore the necessary edge, replace remaining ones with explicit references |
+| Graph is hard to read or has many edges | Modules depend on one another or dependencies are declared redundantly | Split modules, design clear outputs/inputs, and review circular dependencies |
 
-Một số dependency là bắt buộc để bảo đảm thứ tự và an toàn. Không nên xóa phụ thuộc chỉ vì nó làm plan có unknown. Cần giữ lại quan hệ thật, loại bỏ quan hệ thừa và xác minh bằng plan cùng đồ thị sau thay đổi.
+Some dependencies are mandatory to ensure order and safety. Do not remove a dependency just because it produces unknowns in the plan. Keep real relationships, remove redundant ones, and verify with a plan and graph after making changes.
 
-## 14. Thực hành tốt khi thiết kế dependency graph
+## 14. Best Practices When Designing the Dependency Graph
 
-Khi viết Terraform, hãy ưu tiên tham chiếu trực tiếp để Terraform suy ra dependency. Thiết kế module với input/output cụ thể để thể hiện dữ liệu cần trao đổi. Dùng `depends_on` khi có quan hệ ẩn và đặt ở phạm vi hẹp nhất có thể. Khi plan có nhiều giá trị unknown, kiểm tra data source bị trì hoãn và lần theo các cạnh phụ thuộc trước khi thay đổi cấu hình.
+When writing Terraform, prefer direct references so Terraform infers dependencies. Design modules with specific inputs/outputs to express the data that must be exchanged. Use `depends_on` when there is a hidden relationship and place it at the narrowest possible scope. When a plan has many unknown values, inspect deferred data sources and trace dependency edges before modifying configuration.
 
-Một dependency graph tốt không nhất thiết có ít cạnh nhất; nó có đúng những cạnh cần thiết để Terraform thực hiện thay đổi an toàn và chính xác. Phụ thuộc quá rộng làm mất thông tin có thể xác định sớm, giảm khả năng chạy song song và khiến plan khó review. Khi các quan hệ được mô tả rõ và đúng phạm vi, Terraform có thể tạo kế hoạch dễ hiểu hơn, phát hiện thay đổi đáng tin cậy hơn và triển khai hạ tầng với ít trì hoãn không cần thiết.
+A good dependency graph does not necessarily have the fewest edges; it has the exact edges needed for Terraform to perform changes safely and accurately. Overly broad dependencies lose information that could be determined early, reduce parallel execution, and make plans harder to review. When relationships are clearly described and properly scoped, Terraform can produce easier-to-understand plans, detect changes more reliably, and deploy infrastructure with fewer unnecessary delays.

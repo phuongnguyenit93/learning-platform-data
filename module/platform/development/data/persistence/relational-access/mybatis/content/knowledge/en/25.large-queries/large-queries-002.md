@@ -1,12 +1,12 @@
-# Phân trang bằng LIMIT, OFFSET hoặc cú pháp tương ứng
+# Pagination Using LIMIT, OFFSET, or Equivalent Syntax
 
-Phân trang ở mức SQL giúp mỗi lần đọc chỉ trả về một phần kết quả thay vì ánh xạ toàn bộ tập dữ liệu vào bộ nhớ Java. Với MyBatis, lập trình viên viết rõ cú pháp phân trang của cơ sở dữ liệu, còn Mapper bind tham số và ánh xạ những hàng được trả về.
+SQL-level pagination ensures that each read returns only a portion of the results rather than mapping the entire dataset into Java memory. With MyBatis, developers write the database's pagination syntax explicitly, while the Mapper binds parameters and maps the returned rows.
 
-Một câu phân trang đúng cần nhiều hơn `LIMIT`: điều kiện lọc phải rõ, thứ tự phải xác định được, kích thước trang phải được kiểm soát và chi phí của các trang có `OFFSET` lớn cần được đo đạc.
+A correct paginated query requires more than `LIMIT`: filter conditions must be clear, ordering must be deterministic, page sizes must be bounded, and the cost of queries with a large `OFFSET` must be measured.
 
-## 1. LIMIT và OFFSET biểu diễn điều gì?
+## 1. What do LIMIT and OFFSET represent?
 
-Ví dụ theo cú pháp PostgreSQL hoặc MySQL:
+Example using PostgreSQL or MySQL syntax:
 
 ```sql
 SELECT id, order_code, created_at, total_amount
@@ -15,60 +15,60 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 40;
 ```
 
-Ý nghĩa của truy vấn:
+Query semantics:
 
-- Lọc và sắp xếp tập kết quả theo quy tắc đã viết.
-- Bỏ qua 40 hàng đầu trong thứ tự đó.
-- Trả tối đa 20 hàng tiếp theo.
+- Filter and sort the result set according to the specified rules.
+- Skip the first 40 rows in that order.
+- Return at most the next 20 rows.
 
-Nếu ứng dụng đánh số trang bắt đầu từ 1, đây là trang 3 với kích thước 20:
+If the application uses 1-based page numbering, this is page 3 with a page size of 20:
 
 ```text
 offset = (pageNumber - 1) × pageSize
 
-Trang 1: OFFSET 0,  lấy tối đa 20 hàng
-Trang 2: OFFSET 20, lấy tối đa 20 hàng
-Trang 3: OFFSET 40, lấy tối đa 20 hàng
+Page 1: OFFSET 0,  fetch up to 20 rows
+Page 2: OFFSET 20, fetch up to 20 rows
+Page 3: OFFSET 40, fetch up to 20 rows
 ```
 
-`OFFSET` là số hàng bỏ qua, không phải số trang. Truyền `OFFSET 3` khi người dùng chọn trang 3 sẽ cho một cửa sổ dữ liệu khác hoàn toàn.
+`OFFSET` is the number of rows to skip, not the page number. Passing `OFFSET 3` when the user selects page 3 yields an entirely different window of data.
 
-## 2. ORDER BY là một phần của hợp đồng phân trang
+## 2. ORDER BY is part of the pagination contract
 
-Không có `ORDER BY`, cơ sở dữ liệu không bảo đảm thứ tự kết quả theo cách mà ứng dụng có thể dùng để định nghĩa trang 1, trang 2 ổn định.
+Without `ORDER BY`, the database does not guarantee result ordering in a way that the application can use to stably define page 1 and page 2.
 
-Ngay cả khi có thứ tự, cột không duy nhất vẫn có thể để lại sự mơ hồ:
+Even with ordering, a non-unique column can still leave ambiguity:
 
 ```sql
 ORDER BY created_at DESC
 ```
 
-Nhiều đơn hàng có thể có cùng `created_at`. Nếu một nhóm bằng nhau nằm ở ranh giới trang, thứ tự giữa chúng không được xác định chỉ bởi câu trên.
+Multiple orders can share the same `created_at`. If a tied group spans a page boundary, the order among them is undefined by the clause above alone.
 
-Thêm khóa duy nhất để phân xử:
+Add a unique key as a tie-breaker:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Giả sử `id` là khóa duy nhất, thứ tự này xác định được vị trí của từng hàng trong một tập dữ liệu cố định. Nó không ngăn tập dữ liệu thay đổi do giao dịch khác chèn, xóa hoặc cập nhật trong thời gian người dùng chuyển trang.
+Assuming `id` is a unique key, this ordering determines each row's position within a fixed dataset. It does not prevent the dataset from changing due to other transactions inserting, deleting, or updating rows while the user moves between pages.
 
-Nếu cột sắp xếp có thể `NULL`, cần xác định quy tắc null theo hệ quản trị đang dùng. Không mặc định các cơ sở dữ liệu đều đặt null ở cùng một phía của thứ tự.
+If the sort column can be `NULL`, null-handling rules must be determined for the database system in use. Do not assume all databases place nulls at the same end of the ordering.
 
-## 3. Cú pháp tương ứng giữa các cơ sở dữ liệu
+## 3. Equivalent syntax across databases
 
-| Hệ quản trị hoặc nhóm cú pháp | Ví dụ lấy 20 hàng sau 40 hàng đầu |
+| DBMS or syntax family | Example fetching 20 rows after the first 40 rows |
 |---|---|
 | PostgreSQL, MySQL | `LIMIT 20 OFFSET 40` |
-| MySQL dạng hai đối số | `LIMIT 40, 20` |
-| SQL Server hỗ trợ OFFSET/FETCH | `ORDER BY ... OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY` |
-| Oracle có mệnh đề giới hạn hàng tương ứng | `ORDER BY ... OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY` |
+| MySQL two-argument form | `LIMIT 40, 20` |
+| SQL Server with OFFSET/FETCH support | `ORDER BY ... OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY` |
+| Oracle with corresponding row-limiting clause | `ORDER BY ... OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY` |
 
-Ở dạng hai đối số của MySQL, thứ tự là `offset, rowCount`; đây là điểm dễ nhầm với cách người đọc nghĩ “limit trước”.
+In MySQL's two-argument form, the order is `offset, rowCount`; this is a common source of confusion for readers expecting "limit first".
 
-Không giả định một cú pháp chạy trên mọi phiên bản của một hệ quản trị. Những môi trường cũ có thể cần kỹ thuật khác, chẳng hạn đánh số hàng bằng hàm cửa sổ hoặc truy vấn lồng phù hợp.
+Do not assume a single syntax runs on every version of a database system. Older environments may require other techniques, such as row numbering via window functions or suitable nested queries.
 
-Ví dụ dạng `ROW_NUMBER()` khi hệ quản trị hỗ trợ:
+Example using `ROW_NUMBER()` when supported by the database:
 
 ```sql
 SELECT id, order_code, created_at, total_amount
@@ -85,11 +85,11 @@ WHERE row_no > 40
 ORDER BY row_no;
 ```
 
-Cách viết này vẫn cần thứ tự ổn định và vẫn có thể tốn chi phí trên tập dữ liệu lớn. Chuyển cú pháp không tự loại bỏ chi phí tìm và bỏ qua những hàng trước trang cần lấy.
+This style still requires a stable order and can still be expensive on large datasets. Changing syntax does not automatically eliminate the cost of finding and skipping rows before the target page.
 
-## 4. Mapper MyBatis với LIMIT và OFFSET
+## 4. MyBatis Mapper with LIMIT and OFFSET
 
-Giả sử ứng dụng dùng cơ sở dữ liệu hỗ trợ `LIMIT ... OFFSET ...`, có thể viết Mapper:
+Assuming the application uses a database supporting `LIMIT ... OFFSET ...`, the Mapper can be written as:
 
 ```java
 package example.order.mapper;
@@ -106,7 +106,7 @@ public interface OrderMapper {
 }
 ```
 
-`OrderRow` là JavaBean chứa các thuộc tính tương ứng, chẳng hạn `Long id`, `String orderCode`, kiểu thời gian phù hợp cho `createdAt` và `BigDecimal totalAmount`.
+`OrderRow` is a JavaBean containing the corresponding properties, such as `Long id`, `String orderCode`, an appropriate date/time type for `createdAt`, and `BigDecimal totalAmount`.
 
 ```xml
 <mapper namespace="example.order.mapper.OrderMapper">
@@ -142,37 +142,37 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Đây là phần nội dung Mapper minh họa; tài nguyên XML thực tế cần định dạng khai báo MyBatis đầy đủ theo dự án. Namespace và vị trí model phải khớp lớp Java thực tế.
+This shows illustrative Mapper content; actual XML resources require the full MyBatis declaration format per project conventions. The namespace and model location must match the actual Java classes.
 
-Các giá trị `limit`, `offset` và `status` đều được bind bằng `#{...}`. Không cần ghép số trang vào SQL bằng `${...}`. Với cú pháp khác, chỉ thay phần phân trang tương ứng, ví dụ:
+The values `limit`, `offset`, and `status` are all bound with `#{...}`. There is no need to interpolate page numbers into SQL with `${...}`. For other syntaxes, replace only the pagination clause accordingly, for example:
 
 ```xml
 ORDER BY created_at DESC, id DESC
 OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
 ```
 
-SQL Server và Oracle vẫn cần được kiểm chứng theo phiên bản, driver và kiểu dữ liệu thực tế của dự án.
+SQL Server and Oracle still need to be verified against the project's actual database version, driver, and data types.
 
-## 5. Kiểm tra tham số trước khi gọi Mapper
+## 5. Validate parameters before calling the Mapper
 
-Không để người gọi chọn một kích thước trang tùy ý đủ lớn để biến truy vấn phân trang thành truy vấn lấy toàn bộ dữ liệu.
+Do not allow callers to pick an arbitrarily large page size that turns a paginated query into a full data fetch.
 
 ```java
 public static long calculateOffset(int pageNumber, int pageSize) {
     if (pageNumber < 1) {
-        throw new IllegalArgumentException("Số trang phải bắt đầu từ 1");
+        throw new IllegalArgumentException("Page number must start from 1");
     }
     if (pageSize < 1 || pageSize > 100) {
-        throw new IllegalArgumentException("Kích thước trang phải từ 1 đến 100");
+        throw new IllegalArgumentException("Page size must be between 1 and 100");
     }
 
     return Math.multiplyExact((long) pageNumber - 1L, (long) pageSize);
 }
 ```
 
-Giới hạn 100 chỉ là chính sách minh họa, cần chọn theo tải và kích thước mỗi hàng của ứng dụng. Phép tính sử dụng `long` để không làm tràn số nguyên 32 bit khi nhân số trang với kích thước trang.
+The limit of 100 is merely an illustrative policy and should be chosen based on application load and row size. The calculation uses `long` so multiplying page number by page size does not overflow a 32-bit integer.
 
-Ví dụ gọi:
+Example call:
 
 ```java
 long offset = calculateOffset(pageNumber, pageSize);
@@ -180,29 +180,29 @@ List<OrderRow> rows = orderMapper.findPage(status, pageSize, offset);
 long total = orderMapper.countMatching(status);
 ```
 
-Nếu hệ thống không hỗ trợ đi quá sâu, có thể giới hạn offset hoặc phạm vi trang theo chính sách API. Giới hạn kích thước trang không ngăn được chi phí của `OFFSET` cực lớn.
+If the system does not support navigating arbitrarily deep, the offset or page range can be capped by API policy. Capping page size does not prevent the cost of an extremely large `OFFSET`.
 
-Khi trang nằm sau phần dữ liệu cuối cùng, kết quả rỗng là một trạng thái bình thường. Không nhầm nó với lỗi statement hoặc lỗi kết nối.
+When a page falls past the end of the data, an empty result is a normal state. Do not confuse it with a statement or connection error.
 
-## 6. COUNT phải đếm cùng tập dữ liệu
+## 6. COUNT must count the same dataset
 
-`COUNT(*)` phục vụ tổng số phần tử hoặc tổng số trang, không phải điều kiện bắt buộc để lấy một trang.
+`COUNT(*)` serves to provide the total number of items or total pages; it is not mandatory for fetching a single page.
 
-Nếu cần tổng trang với `total >= 0` và `pageSize > 0`, có thể tính tránh phép cộng lớn không cần thiết:
+If total pages are needed with `total >= 0` and `pageSize > 0`, it can be calculated while avoiding unnecessary large additions:
 
 ```java
 long totalPages = total / pageSize + (total % pageSize == 0 ? 0 : 1);
 ```
 
-Khi không có kết quả, công thức cho 0 trang theo quy ước này. API có thể chọn cách trình bày khác nhưng cần nhất quán với giao diện.
+When there are no results, this formula gives 0 pages by convention. The API may choose a different presentation, but it must remain consistent with the UI.
 
-Điều quan trọng hơn công thức là truy vấn count và truy vấn trang phải dùng cùng tiêu chí nghiệp vụ. Nếu trang lọc trạng thái, phạm vi quyền truy cập hoặc điều kiện tìm kiếm nhưng count bỏ sót một điều kiện, giao diện sẽ báo tổng sai.
+More important than the formula is that the count query and the page query must use the same business criteria. If the page filters by status, access scope, or search conditions while the count omits a condition, the UI will report an incorrect total.
 
-Fragment `matchingOrders` ở ví dụ giúp giảm việc sao chép điều kiện lọc. Với truy vấn phức tạp hơn, vẫn cần kiểm tra lại ý nghĩa của count; không phải cứ thay danh sách cột bằng `COUNT(*)` là đếm đúng số đối tượng nghiệp vụ.
+The `matchingOrders` fragment in the example helps reduce duplication of filter conditions. For more complex queries, the meaning of the count still needs verification; simply replacing the column list with `COUNT(*)` does not always count the right number of business objects.
 
-### 6.1. COUNT có thể là phần tốn kém riêng
+### 6.1. COUNT can be an expensive step of its own
 
-Một trang 20 hàng có thể được đọc nhanh nhờ index, trong khi đếm toàn bộ tập phù hợp vẫn đắt. Nếu giao diện chỉ cần biết có trang tiếp theo hay không, có thể lấy thêm một hàng:
+A 20-row page might be read quickly using an index, while counting the entire matching set remains expensive. If the UI only needs to know whether a next page exists, one extra row can be fetched:
 
 ```java
 List<OrderRow> fetched = orderMapper.findPage(status, pageSize + 1, offset);
@@ -213,11 +213,11 @@ List<OrderRow> pageRows = hasNext
         : fetched;
 ```
 
-Cách này cần điều chỉnh giới hạn nội bộ cho phép đọc thêm một hàng và không trả hàng dư cho người dùng. Nó không cung cấp tổng số trang chính xác, nhưng tránh một truy vấn count khi tổng không cần thiết.
+This approach requires adjusting internal limits to allow reading one extra row and ensuring the extra row is not returned to the user. It does not provide an exact total page count, but it avoids a count query when the total is unnecessary.
 
-## 7. Phân trang JOIN một-nhiều cần xác định đơn vị trang
+## 7. Paginating one-to-many JOINs requires defining the page unit
 
-Giả sử một đơn hàng có nhiều dòng hàng. Nếu trực tiếp phân trang kết quả JOIN:
+Suppose an order has multiple line items. If you directly paginate the JOIN result:
 
 ```sql
 SELECT o.id, o.order_code, i.id AS item_id
@@ -227,21 +227,21 @@ ORDER BY o.created_at DESC, o.id DESC, i.id
 LIMIT 20 OFFSET 0;
 ```
 
-Giới hạn 20 áp dụng cho hàng SQL sau JOIN, không phải 20 đơn hàng. Một đơn hàng có thể chiếm nhiều hàng, thậm chí bị cắt giữa hai trang. `resultMap` hợp nhất các hàng thành collection không tự biến giới hạn SQL đó thành phân trang theo đối tượng gốc.
+The limit of 20 applies to SQL rows after the JOIN, not 20 orders. One order can occupy multiple rows, or even be split across two pages. Merging rows into a collection via `resultMap` does not turn that SQL limit into parent-object pagination.
 
-Nếu nghiệp vụ muốn trang gồm 20 đơn hàng, có thể:
+If the business requires a page of 20 orders, you can:
 
-1. Phân trang tập ID đơn hàng theo điều kiện và thứ tự mong muốn.
-2. Tải chi tiết cho tập ID đó bằng truy vấn thích hợp.
-3. Dựng kết quả theo thứ tự của trang ID đã chọn.
+1. Paginate the set of order IDs according to the desired conditions and ordering.
+2. Load details for that set of IDs with an appropriate query.
+3. Assemble the results preserving the order of the selected ID page.
 
-Cần nhớ `WHERE id IN (...)` không tự giữ thứ tự của danh sách ID đầu vào. Nếu tách hai truy vấn, phải phục hồi thứ tự bằng SQL phù hợp hoặc mã Java có chủ đích.
+Keep in mind that `WHERE id IN (...)` does not automatically preserve the order of the input ID list. If splitting into two queries, the order must be restored via appropriate SQL or intentional Java code.
 
-Truy vấn count cũng phải đếm đơn hàng, không phải số dòng hàng JOIN, nếu tổng được trình bày là tổng đơn hàng.
+The count query must also count orders, not JOIN rows, if the presented total is the total number of orders.
 
-## 8. RowBounds không mặc nhiên thay thế phân trang SQL
+## 8. RowBounds does not automatically replace SQL pagination
 
-MyBatis có `RowBounds`, nhưng việc truyền offset và limit qua API này không tự bảo đảm SQL được viết lại thành cú pháp phân trang vật lý của cơ sở dữ liệu.
+MyBatis provides `RowBounds`, but passing offset and limit through this API does not automatically guarantee that the SQL is rewritten into the database's physical pagination syntax.
 
 ```java
 List<OrderRow> rows = session.selectList(
@@ -250,50 +250,50 @@ List<OrderRow> rows = session.selectList(
         new RowBounds(40, 20));
 ```
 
-Trong cơ chế mặc định, MyBatis xử lý giới hạn theo đường đọc kết quả; không nên suy luận rằng cơ sở dữ liệu chỉ trả đúng 20 hàng qua JDBC hoặc chỉ xử lý phần dữ liệu của trang.
+Under the default mechanism, MyBatis applies limits along the result-reading path; one should not infer that the database returns only 20 rows over JDBC or processes only the page's data.
 
-Nếu dự án có plugin phân trang, plugin có thể thay đổi hành vi bằng cách viết lại SQL. Cần xem cấu hình và SQL thực tế, tránh áp dụng thêm `LIMIT/OFFSET` thủ công rồi đồng thời để plugin phân trang lần nữa.
+If the project uses a pagination plugin, the plugin may alter this behavior by rewriting the SQL. Check the configuration and actual SQL to avoid manually adding `LIMIT/OFFSET` while simultaneously letting the plugin paginate a second time.
 
-Tương tự, `fetchSize` là gợi ý về cách JDBC lấy dữ liệu theo đợt, không phải kích thước trang nghiệp vụ. Nó không thay thế mệnh đề giới hạn hàng trong SQL.
+Similarly, `fetchSize` is a hint for how JDBC fetches data in batches, not a business page size. It does not replace a row-limiting clause in SQL.
 
-## 9. Chi phí của OFFSET sâu
+## 9. Cost of deep OFFSET
 
-Trang đầu thường có thể được lấy với lượng công việc nhỏ hơn trang rất sâu. Với truy vấn:
+Early pages can usually be retrieved with less work than very deep pages. With the query:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 500000;
 ```
 
-cơ sở dữ liệu có thể phải tìm hoặc duyệt qua một lượng lớn hàng trước khi trả 20 hàng cuối cùng cần thiết. Số hàng trả về ít không chứng minh lượng dữ liệu xử lý bên trong ít.
+the database may have to locate or scan a large number of rows before returning the final 20 rows needed. A small number of returned rows does not prove that a small amount of internal data was processed.
 
-Index phù hợp với điều kiện lọc và thứ tự có thể giúp giảm công việc sắp xếp hoặc quét, nhưng không làm mọi offset lớn trở nên rẻ.
+An index matching the filter conditions and ordering can help reduce sorting or scanning work, but it does not make every large offset cheap.
 
-Với truy vấn luôn lọc một trạng thái cụ thể, một index theo các cột `status`, `created_at`, `id` có thể là ứng viên cần đánh giá. Truy vấn không lọc trạng thái có thể cần kế hoạch khác. Chọn index dựa trên workload và execution plan, không chỉ chép thứ tự cột từ một ví dụ.
+For a query that always filters on a specific status, an index on `status`, `created_at`, `id` may be a candidate to evaluate. A query without the status filter may need a different plan. Choose indexes based on workload and execution plans rather than copying column order from an example.
 
-Khi đánh giá, hãy đo cả trang đầu, trang trung bình và trang sâu bằng dữ liệu gần với quy mô thật. Xem số hàng đọc, bước sắp xếp, thời gian thực thi và chi phí count nếu có.
+When evaluating, measure the first page, middle pages, and deep pages using data close to production scale. Observe rows read, sort steps, execution time, and count cost if applicable.
 
-## 10. Dữ liệu thay đổi giữa các lần chuyển trang
+## 10. Data changes between page transitions
 
-Giả sử trang 1 được đọc theo thứ tự mới nhất trước. Trước khi người dùng đọc trang 2, có một đơn mới được thêm lên đầu:
+Suppose page 1 is read ordered newest-first. Before the user reads page 2, a new order is inserted at the top:
 
 ```text
-Lần đọc 1: trang 1 lấy các vị trí 1..20
-Sau đó: thêm một hàng mới ở đầu danh sách
-Lần đọc 2: OFFSET 20 lấy vị trí 21..40 của danh sách đã thay đổi
+Read 1: page 1 fetches positions 1..20
+Then: a new row is inserted at the top of the list
+Read 2: OFFSET 20 fetches positions 21..40 of the modified list
 ```
 
-Một hàng từng ở cuối trang 1 có thể xuất hiện lại ở trang 2. Nếu có xóa hoặc thay đổi cột sắp xếp, một số hàng cũng có thể bị bỏ qua khi di chuyển bằng offset.
+A row that was at the bottom of page 1 can reappear on page 2. If rows are deleted or the sort column changes, some rows can also be skipped when navigating by offset.
 
-`ORDER BY` với khóa duy nhất giải quyết sự mơ hồ trong một tập dữ liệu cố định; nó không đóng băng tập dữ liệu giữa hai request.
+`ORDER BY` with a unique key resolves ambiguity within a fixed dataset; it does not freeze the dataset across two requests.
 
-Truy vấn count và truy vấn trang cũng có thể thấy hai trạng thái khác nhau nếu dữ liệu thay đổi ở giữa. Ngay cả khi đặt chúng trong một giao dịch, khả năng cùng nhìn một snapshot còn phụ thuộc mức cô lập và hành vi cơ sở dữ liệu.
+The count query and the page query can also observe different states if data changes in between. Even when placed in the same transaction, whether they see the same snapshot depends on the isolation level and database behavior.
 
-Nếu nghiệp vụ cần một ảnh chụp ổn định để xuất báo cáo, phải thiết kế cách cố định phạm vi hoặc snapshot phù hợp. Không giữ một giao dịch mở qua nhiều thao tác người dùng trên giao diện chỉ để làm phân trang ổn định.
+If the business needs a stable snapshot for reporting exports, an appropriate scope-pinning or snapshot mechanism must be designed. Do not keep a transaction open across multiple user UI actions solely to stabilize pagination.
 
-## 11. Khi nên cân nhắc phân trang theo khóa
+## 11. When to consider keyset pagination
 
-Nếu luồng chủ yếu là “xem tiếp” trên dữ liệu lớn, phân trang theo khóa có thể tránh chi phí bỏ qua một offset lớn. Với thứ tự `created_at DESC, id DESC`, trang tiếp theo có thể bắt đầu sau khóa của hàng cuối trang trước:
+If the flow is primarily "load next" over large data, keyset pagination can avoid the cost of skipping a large offset. With `created_at DESC, id DESC`, the next page can start after the key of the last row from the previous page:
 
 ```sql
 SELECT id, order_code, created_at, total_amount
@@ -304,33 +304,33 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ```
 
-Đây là SQL khái niệm; trong Mapper dùng tham số `#{...}` tương ứng. Ví dụ giả định `created_at` không null, và các điều kiện lọc nghiệp vụ khác được kết hợp với dấu ngoặc đúng.
+This is conceptual SQL; in a Mapper, use the corresponding `#{...}` parameters. The example assumes `created_at` is non-null, and other business filters are combined with proper parentheses.
 
-Cách này đổi hợp đồng điều hướng: người gọi giữ khóa/cursor thay vì tùy ý nhảy đến trang số rất lớn. Nó cũng cần xử lý rõ các thay đổi của cột sắp xếp và yêu cầu nhất quán dữ liệu.
+This approach changes the navigation contract: callers pass a key/cursor instead of arbitrarily jumping to a very high page number. It also requires explicitly handling changes to sort columns and data consistency requirements.
 
-`LIMIT/OFFSET` vẫn hữu ích cho danh sách vừa phải và giao diện cần số trang. Khi offset sâu trở thành vấn đề thực tế, lựa chọn mô hình phân trang khác thường có ý nghĩa hơn việc chỉ tăng timeout.
+`LIMIT/OFFSET` remains useful for moderately sized lists and UIs requiring page numbers. When deep offsets become a practical issue, choosing a different pagination model usually makes more sense than merely increasing timeouts.
 
-## 12. Kiểm chứng một truy vấn phân trang
+## 12. Verifying a paginated query
 
-Một tập dữ liệu kiểm thử nên có nhiều hàng trùng `created_at`, đủ dữ liệu qua vài trang và các trường hợp không có kết quả.
+A test dataset should include multiple rows with identical `created_at`, enough data to span several pages, and empty-result cases.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Trang đầu | Offset bằng 0, đúng thứ tự và không vượt kích thước trang |
-| Hai trang liên tiếp trên dữ liệu cố định | Không lặp hoặc thiếu hàng do thứ tự không xác định |
-| Trang cuối chưa đủ số hàng | Trả phần còn lại đúng, không cần bổ sung dữ liệu giả |
-| Trang sau trang cuối | Trả danh sách rỗng theo hợp đồng |
-| Số trang hoặc kích thước không hợp lệ | Bị chặn trước khi thực thi Mapper |
-| Có bộ lọc | Count và dữ liệu trang áp dụng cùng tiêu chí |
-| JOIN một-nhiều | Đơn vị phân trang là hàng SQL hay đối tượng nghiệp vụ đúng như thiết kế |
-| Trang sâu | Execution plan và thời gian đáp ứng chấp nhận được |
+| First page | Offset equals 0, correct order, and does not exceed page size |
+| Two consecutive pages on static data | No duplicate or missing rows caused by non-deterministic ordering |
+| Last partial page | Returns remaining rows accurately without padding |
+| Page beyond the last page | Returns an empty list per contract |
+| Invalid page number or size | Blocked before executing the Mapper |
+| With filters | Count and page data apply the same criteria |
+| One-to-many JOIN | Pagination unit is SQL rows or business objects as designed |
+| Deep page | Execution plan and response time are acceptable |
 
-Quan sát SQL được gửi thật để xác nhận cú pháp phân trang và tham số. Nếu dùng nhiều hệ quản trị, kiểm tra từng dialect được hỗ trợ; mock Mapper không xác nhận được giới hạn hàng ở cơ sở dữ liệu.
+Inspect the actual SQL sent to confirm pagination syntax and parameters. If multiple database systems are used, test each supported dialect; mocking the Mapper does not verify database-side row limiting.
 
-Trong MyBatis, mỗi bộ tham số offset/limit khác nhau thường tạo truy vấn cache khác nhau. Không dựa vào cache để che một truy vấn trang sâu chưa được tối ưu, đặc biệt khi bộ lọc và số trang tạo rất nhiều tổ hợp.
+In MyBatis, different offset/limit parameter sets generally produce different cache entries. Do not rely on caching to mask an unoptimized deep-page query, especially when filters and page numbers create a vast number of combinations.
 
-## 13. Nguyên tắc triển khai
+## 13. Implementation principles
 
-Viết phân trang ngay trong SQL theo đúng dialect, bind giá trị qua `#{...}`, kiểm soát đầu vào và dùng thứ tự có khóa phân xử duy nhất. Nếu cần tổng số phần tử, bảo đảm count cùng đơn vị dữ liệu và cùng điều kiện lọc.
+Write pagination directly in SQL using the right dialect, bind values via `#{...}`, validate inputs, and use an ordering with a unique tie-breaker key. If a total item count is needed, ensure the count targets the same data unit and filter conditions.
 
-Sau đó đo chi phí trên dữ liệu thực tế, nhất là offset sâu và truy vấn JOIN. Khi mô hình điều hướng hoặc yêu cầu nhất quán vượt khả năng phù hợp của offset, hãy thay đổi chiến lược phân trang theo nhu cầu của luồng dữ liệu.
+Then measure costs on realistic data, especially for deep offsets and JOIN queries. When navigation patterns or consistency requirements exceed what offset pagination suits, change the pagination strategy to fit the data flow.

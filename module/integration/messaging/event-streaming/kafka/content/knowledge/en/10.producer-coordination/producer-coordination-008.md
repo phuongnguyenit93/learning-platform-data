@@ -1,90 +1,90 @@
-# max.in.flight.requests.per.connection và rủi ro đảo thứ tự
+# max.in.flight.requests.per.connection and reordering risks
 
-Kafka producer có thể gửi nhiều Produce request tới cùng một broker trước khi nhận response của các request trước. Cách gửi gối đầu này giúp tận dụng mạng và tăng thông lượng, đặc biệt khi độ trễ giữa producer và broker đáng kể. Cấu hình max.in.flight.requests.per.connection giới hạn số request chưa nhận response trên mỗi kết nối broker của producer.
+A Kafka producer can send multiple Produce requests to the same broker before receiving responses for earlier requests. This overlapping send style utilizes the network well and increases throughput, especially when latency between producer and broker is noticeable. The `max.in.flight.requests.per.connection` setting limits the number of unacknowledged requests per broker connection on the producer.
 
-Giới hạn này ảnh hưởng trực tiếp tới khả năng pipeline request và cách producer xử lý retry. Nếu producer cho phép nhiều request đang bay cùng lúc, một request cũ bị lỗi và phải gửi lại có thể hoàn tất sau request mới hơn. Khi idempotence không được bật, điều đó có thể làm record bị ghi theo thứ tự khác với thứ tự producer gửi. Với idempotent producer được cấu hình đúng, Kafka duy trì thứ tự trong partition khi retry và cho phép tối đa năm request đang bay trên một kết nối.
+This limit directly affects request pipelining and how the producer handles retries. If the producer allows multiple requests in flight simultaneously, an older request that fails and must be retried may finish after a newer request. When idempotence is not enabled, that can cause records to be written in a different order than the producer originally sent them. With a properly configured idempotent producer, Kafka maintains per-partition ordering during retries and allows up to five in-flight requests per connection.
 
-Bài học thuộc phần điều phối gửi của module KAFKA. Bạn sẽ hiểu giới hạn request đang chờ, cách retry tạo ra rủi ro đảo thứ tự, điều kiện bảo đảm của idempotence, đánh đổi hiệu năng và cách cấu hình trong Java/Spring Kafka.
+This lesson belongs to the send coordination section of the KAFKA module. You will learn the in-flight request limit, how retries create reordering risks, idempotence guarantees, performance trade-offs, and how to configure them in Java/Spring Kafka.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích max.in.flight.requests.per.connection giới hạn điều gì và áp dụng ở phạm vi nào.
-- Phân biệt request đang bay, batch record và số partition.
-- Mô tả tình huống retry khiến batch cũ được ghi sau batch mới.
-- Giải thích cách idempotent producer sử dụng producer ID, epoch và sequence number để chống ghi trùng, giữ thứ tự khi retry.
-- Chọn giá trị max in-flight phù hợp với idempotence, độ trễ và thông lượng.
-- Cấu hình producer trong Java và Spring Boot.
-- Phân biệt bảo đảm thứ tự trong một partition với thứ tự toàn topic hoặc thứ tự nghiệp vụ giữa nhiều producer.
-- Xây dựng cách kiểm chứng ordering và chẩn đoán khi producer gặp timeout hoặc retriable error.
+- Explain what max.in.flight.requests.per.connection limits and at what scope it applies.
+- Distinguish in-flight requests, record batches, and partition counts.
+- Describe a scenario where a retry causes an older batch to be written after a newer batch.
+- Explain how the idempotent producer uses producer ID, epoch, and sequence numbers to prevent duplicate writes and preserve ordering on retries.
+- Choose a max in-flight value suited to idempotence, latency, and throughput.
+- Configure the producer in Java and Spring Boot.
+- Distinguish per-partition ordering guarantees from topic-wide ordering or business ordering across multiple producers.
+- Build ways to verify ordering and diagnose when the producer hits timeouts or retriable errors.
 
-## 2. max.in.flight.requests.per.connection là gì?
+## 2. What is max.in.flight.requests.per.connection?
 
-Producer Kafka không nhất thiết phải đợi response của request hiện tại mới gửi request tiếp theo. Nó có thể gửi request tới broker, tiếp tục gửi request khác trên cùng kết nối rồi xử lý các response khi chúng quay về. Cách này được gọi là pipelining.
+The Kafka producer does not have to wait for the current request's response before sending the next request. It can send a request to a broker, continue sending other requests over the same connection, and process responses as they return. This technique is called pipelining.
 
-max.in.flight.requests.per.connection đặt giới hạn số request mà producer đã gửi nhưng chưa nhận response trên một kết nối tới broker. Khi đạt giới hạn, producer phải chờ một request hoàn tất trước khi gửi thêm request trên kết nối đó.
+max.in.flight.requests.per.connection sets the limit on requests the producer has sent without yet receiving responses on a single broker connection. Once the limit is reached, the producer must wait for a request to complete before sending another request on that connection.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Record | Một sự kiện hoặc bản ghi ứng dụng được producer gửi |
-| Batch | Nhóm record của một partition được gom lại để gửi hiệu quả hơn |
-| In-flight request | Một request giao thức đã gửi qua kết nối broker nhưng chưa nhận response |
+| Record | An application event or entry sent by the producer |
+| Batch | Group of records for one partition bundled for more efficient sending |
+| In-flight request | A protocol request sent over a broker connection awaiting a response |
 
-Một Produce request có thể chứa batch của nhiều partition mà broker đó phục vụ. Vì vậy, max.in.flight.requests.per.connection không phải số record tối đa, không phải số batch tối đa cho mỗi partition và cũng không phải số partition mà producer có thể xử lý.
+One Produce request can carry batches for multiple partitions served by that broker. Therefore, max.in.flight.requests.per.connection is not the maximum number of records, not the maximum number of batches per partition, and not the number of partitions the producer can handle.
 
-Cấu hình này có phạm vi **mỗi kết nối tới broker**. Producer thường duy trì kết nối tới nhiều broker, nên tổng số request đang chờ của producer trên toàn cụm có thể lớn hơn giá trị cấu hình. Ví dụ, giới hạn bằng 5 có thể cho phép tối đa năm request chưa hoàn tất trên kết nối tới Broker A và đồng thời tối đa năm request trên kết nối tới Broker B.
+This setting is scoped **per broker connection**. A producer typically maintains connections to multiple brokers, so the producer's total pending requests across the whole cluster can exceed the configured value. For example, a limit of 5 allows up to five uncompleted requests on the connection to Broker A and simultaneously up to five requests on the connection to Broker B.
 
 ~~~mermaid
 flowchart TB
     P["Kafka Producer"]
-    subgraph A["Kết nối tới Broker A"]
-        A1["Request 1<br/>đang chờ"]
-        A2["Request 2<br/>đang chờ"]
-        A3["Request 3<br/>đang chờ"]
-        A4["Request 4<br/>đang chờ"]
-        A5["Request 5<br/>đang chờ"]
+    subgraph A["Connection to Broker A"]
+        A1["Request 1<br/>in flight"]
+        A2["Request 2<br/>in flight"]
+        A3["Request 3<br/>in flight"]
+        A4["Request 4<br/>in flight"]
+        A5["Request 5<br/>in flight"]
     end
-    subgraph B["Kết nối tới Broker B"]
-        B1["Request 1<br/>đang chờ"]
-        B2["Request 2<br/>đang chờ"]
+    subgraph B["Connection to Broker B"]
+        B1["Request 1<br/>in flight"]
+        B2["Request 2<br/>in flight"]
     end
     P --> A
     P --> B
 ~~~
 
-Hình minh họa trường hợp cấu hình cho phép tối đa năm request đang chờ trên mỗi kết nối. Broker A đang sử dụng đủ giới hạn, trong khi Broker B mới có hai request. Producer vẫn có thể tiếp tục công việc trên một kết nối khác nếu kết nối đó còn khả năng gửi.
+The diagram illustrates a configuration allowing up to five pending requests per connection. Broker A is using its full limit, while Broker B currently has two requests. The producer can continue sending on another connection if that connection still has capacity.
 
-### 2.1. Vì sao producer cần gửi nhiều request gối đầu?
+### 2.1. Why does the producer need overlapping requests?
 
-Giả sử một request mất 10 ms để đi tới broker và nhận response. Nếu producer chỉ cho phép một request đang chờ, nó có thể phải đợi gần hết một vòng mạng trước khi gửi request tiếp theo trên kết nối đó. Khi tải lớn và broker xử lý nhanh, thời gian chờ mạng có thể làm giảm mức sử dụng băng thông và throughput.
+Suppose a request takes 10 ms to reach the broker and receive a response. If the producer allowed only one pending request, it might wait nearly a full network round trip before sending the next request on that connection. Under heavy load with a fast broker, network wait time can reduce bandwidth utilization and throughput.
 
-Cho phép nhiều request đang bay giúp producer che giấu một phần round-trip time. Trong lúc request trước đang được broker xử lý hoặc response đang truyền về, producer có thể gửi request kế tiếp.
+Allowing multiple in-flight requests lets the producer hide part of the round-trip time. While an earlier request is being processed by the broker or its response is in transit, the producer can send the next request.
 
-Cơ chế này đặc biệt hữu ích khi:
+This mechanism is especially helpful when:
 
-- Broker ở xa producer hoặc độ trễ mạng cao.
-- Producer có nhiều batch cần gửi liên tục.
-- Broker có khả năng xử lý song song nhiều request.
-- Ứng dụng ưu tiên throughput và vẫn cần giới hạn số request tồn đọng.
+- Brokers are distant from the producer or network latency is high.
+- The producer has a continuous stream of batches to send.
+- The broker can process multiple requests in parallel.
+- The application prioritizes throughput while still bounding outstanding requests.
 
-Tuy nhiên, số request đang bay lớn hơn cũng có nghĩa là có nhiều kết quả chưa được xác nhận cùng lúc. Khi lỗi mạng hoặc lỗi broker xảy ra, producer phải quản lý nhiều request đang chờ, retry và xử lý response. Đây là nơi rủi ro ordering xuất hiện nếu idempotence không được bật.
+However, a higher in-flight limit also means more unacknowledged outcomes at once. When network or broker errors occur, the producer must manage multiple pending requests, retries, and responses. This is where ordering risk arises if idempotence is disabled.
 
-## 3. Rủi ro đảo thứ tự khi retry
+## 3. Reordering risk during retries
 
-Kafka producer gom record theo partition và gửi Produce request tới broker leader của partition. Nếu request đầu tiên gặp lỗi có thể retry, trong khi request sau đã được gửi và thành công, thứ tự ghi trên broker có thể khác thứ tự producer ban đầu gửi.
+The Kafka producer groups records by partition and sends Produce requests to the partition's leader broker. If the first request encounters a retriable error while a subsequent request has already been sent and succeeded, the write order on the broker can differ from the order the producer originally sent.
 
-Giả sử cùng một partition nhận hai batch:
+Suppose the same partition receives two batches:
 
-- Batch A chứa sự kiện sequence=100.
-- Batch B chứa sự kiện sequence=101.
-- Producer gửi A trước, sau đó gửi B.
-- Request chứa A gặp lỗi tạm thời và phải retry.
-- Request chứa B hoàn tất trước khi lần retry của A được broker chấp nhận.
+- Batch A contains event sequence=100.
+- Batch B contains event sequence=101.
+- Producer sends A first, then sends B.
+- The request containing A encounters a transient error and must retry.
+- The request containing B completes before A's retry is accepted by the broker.
 
-Khi đó broker có thể ghi B trước A nếu producer không dùng cơ chế bảo đảm thứ tự phù hợp.
+In that case, the broker can write B before A if the producer does not use a suitable ordering-preservation mechanism.
 
 ~~~mermaid
 sequenceDiagram
@@ -92,139 +92,139 @@ sequenceDiagram
     participant B as Broker leader
     P->>B: Request A (sequence 100)
     P->>B: Request B (sequence 101)
-    B--xP: A gặp lỗi retriable / response lỗi
-    B-->>P: B được xác nhận
+    B--xP: A hits retriable error / failed response
+    B-->>P: B is acknowledged
     P->>B: Retry A
-    B-->>P: A được xác nhận
-    Note over B: Nếu không có idempotence và nhiều request in-flight,<br/>thứ tự append có thể thành B rồi A
+    B-->>P: A is acknowledged
+    Note over B: Without idempotence and with multiple in-flight requests,<br/>append order may become B then A
 ~~~
 
-Đây là một tình huống minh họa rủi ro, không phải điều xảy ra với mọi retry. Khả năng đảo thứ tự phụ thuộc loại lỗi, thời điểm response, cách producer gửi batch và việc broker đã append dữ liệu hay chưa.
+This scenario illustrates the risk, not something that happens on every retry. Whether reordering happens depends on error type, response timing, how the producer sends batches, and whether the broker already appended the data.
 
-### 3.1. Điều gì xảy ra khi max in-flight bằng 1?
+### 3.1. What happens when max in-flight equals 1?
 
-Nếu max.in.flight.requests.per.connection=1, producer chỉ gửi một request rồi chờ request đó hoàn tất trước khi gửi request kế tiếp trên kết nối đó.
+If max.in.flight.requests.per.connection=1, the producer sends one request and waits for it to complete before sending the next request on that connection.
 
-Nếu request A gặp lỗi retryable, producer xử lý retry A trước. Chỉ sau khi A hoàn tất theo kết quả cuối cùng, producer mới tiếp tục gửi request B. Điều này ngăn B vượt qua A trên cùng kết nối trong chuỗi gửi đó.
+If request A hits a retriable error, the producer handles retrying A first. Only after A completes with a final result does the producer proceed to send request B. This prevents B from overtaking A on that connection in that send sequence.
 
-Giới hạn bằng 1 là cách bảo vệ thứ tự đơn giản ngay cả khi idempotence không được bật, nhưng có thể làm giảm throughput do không còn nhiều request gối đầu để che giấu round-trip time.
+A limit of 1 is a simple way to protect order even when idempotence is disabled, but it can reduce throughput because overlapping requests can no longer hide round-trip time.
 
-### 3.2. Vì sao rủi ro liên quan tới thứ tự trong partition?
+### 3.2. Why does this risk relate to per-partition ordering?
 
-Kafka chỉ bảo đảm thứ tự record trong một partition. Nếu hai batch thuộc hai partition khác nhau, không có một thứ tự toàn cục giữa chúng để cấu hình max in-flight duy trì.
+Kafka only guarantees record order within a single partition. If two batches belong to two different partitions, there is no global order between them for max in-flight to preserve.
 
-Rủi ro được thảo luận ở đây là các batch liên tiếp của cùng partition được gửi qua kết nối tới broker phục vụ partition đó. Khi retry làm batch cũ hoàn tất sau batch mới, thứ tự record trong partition có thể bị thay đổi so với thứ tự producer dự định.
+The risk discussed here concerns consecutive batches for the same partition sent over the connection to the broker serving that partition. When a retry causes an older batch to complete after a newer batch, record order in the partition can differ from the producer's intended order.
 
-Nếu nghiệp vụ yêu cầu sự kiện của cùng order, account hoặc device đi theo thứ tự, hãy bảo đảm các sự kiện liên quan cùng đi vào một partition bằng key ổn định. Sau đó cấu hình producer để retry không phá vỡ thứ tự của partition.
+If business logic requires events for the same order, account, or device to stay ordered, ensure related events go to the same partition using a stable key. Then configure the producer so retries do not break partition order.
 
-## 4. Idempotent producer bảo vệ thứ tự như thế nào?
+## 4. How does the idempotent producer protect ordering?
 
-Kafka cung cấp idempotent producer để xử lý retry an toàn hơn. Producer được cấp producer ID; mỗi partition mà producer gửi dữ liệu có sequence number để nhận diện thứ tự batch. Broker theo dõi sequence number và producer epoch nhằm phát hiện batch lặp hoặc batch không đúng trình tự.
+Kafka provides the idempotent producer to handle retries more safely. The producer is assigned a producer ID; each partition the producer sends to has sequence numbers identifying batch order. The broker tracks sequence numbers and producer epoch to detect duplicate or out-of-order batches.
 
-Khi producer gửi batch và không nhận được response, nó có thể gửi lại. Nếu broker đã append batch trước đó, sequence number cho phép broker nhận diện retry là bản gửi trùng và tránh append record lần thứ hai. Nếu batch mới hơn đã được gửi trong khi batch trước retry, broker dùng trạng thái sequence để kiểm tra thứ tự hợp lệ.
+When the producer sends a batch and receives no response, it can resend it. If the broker already appended the batch earlier, the sequence number lets the broker recognize the retry as a duplicate send and avoid appending the records a second time. If a newer batch was sent while an earlier batch retried, the broker uses sequence state to validate proper ordering.
 
-Ở mức khái niệm:
+Conceptually:
 
-- **Producer ID (PID):** định danh producer trong giao thức Kafka.
-- **Producer epoch:** thế hệ producer, giúp broker phân biệt phiên hoạt động và xử lý producer cũ bị fencing trong các tình huống phù hợp.
-- **Sequence number:** số thứ tự batch theo từng topic-partition, giúp broker nhận biết batch mới, batch trùng hoặc batch sai thứ tự.
-- **Idempotence:** bảo đảm retry của producer không tạo bản ghi trùng trong phạm vi cơ chế producer session và giữ thứ tự ghi trong partition theo điều kiện cấu hình.
+- **Producer ID (PID):** identifies the producer in the Kafka protocol.
+- **Producer epoch:** the producer's generation number, helping the broker distinguish active sessions and fence old producers when applicable.
+- **Sequence number:** batch sequence number per topic-partition, helping the broker recognize new batches, duplicates, or out-of-order batches.
+- **Idempotence:** ensures producer retries do not create duplicate writes within the producer session mechanism and preserves per-partition write order under compatible configuration conditions.
 
 ~~~mermaid
 flowchart LR
     P["Idempotent producer<br/>PID + epoch + sequence"]
     R["Produce request<br/>Partition P0, sequence N"]
     B["Broker leader"]
-    C{"Sequence hợp lệ?"}
-    W["Append batch vào log"]
-    D["Nhận diện retry<br/>đã append"]
-    E["Trả ACK / kết quả"]
+    C{"Valid sequence?"}
+    W["Append batch to log"]
+    D["Recognize retry<br/>already appended"]
+    E["Return ACK / result"]
 
     P --> R --> B --> C
-    C -->|Batch mới đúng thứ tự| W --> E
-    C -->|Batch trùng đã xử lý| D --> E
+    C -->|New batch in order| W --> E
+    C -->|Duplicate already processed| D --> E
 ~~~
 
-Sơ đồ đơn giản hóa cách broker xử lý sequence. Chi tiết protocol bao gồm trạng thái producer theo partition, epoch và các quy tắc kiểm tra sequence cụ thể.
+This diagram simplifies how the broker processes sequences. Protocol details include per-partition producer state, epochs, and specific sequence validation rules.
 
-### 4.1. Điều kiện cấu hình idempotence
+### 4.1. Configuration requirements for idempotence
 
-Để bật idempotence, các điều kiện quan trọng của Kafka producer là:
+To enable idempotence, the key requirements for the Kafka producer are:
 
-- acks phải là all.
-- retries phải lớn hơn 0.
-- max.in.flight.requests.per.connection phải nhỏ hơn hoặc bằng 5.
+- acks must be all.
+- retries must be greater than 0.
+- max.in.flight.requests.per.connection must be less than or equal to 5.
 
-Kafka client sẽ kiểm tra các điều kiện tương thích khi khởi tạo producer. Nếu bật idempotence nhưng cấu hình không đáp ứng yêu cầu, producer có thể báo lỗi cấu hình thay vì chạy với một bảo đảm không hợp lệ.
+The Kafka client checks compatibility conditions when initializing the producer. If idempotence is enabled but the configuration does not satisfy the requirements, the producer can reject the configuration instead of running with an invalid guarantee.
 
-Với Kafka producer hiện đại, idempotence được bật mặc định từ Kafka 3.0. Tuy nhiên, không nên dựa vào mặc định nếu ứng dụng cần một hợp đồng ordering rõ ràng qua nhiều phiên bản client. Hãy cấu hình tường minh và kiểm tra đúng phiên bản kafka-clients được ứng dụng sử dụng.
+In modern Kafka producers, idempotence has been enabled by default since Kafka 3.0. However, do not rely solely on defaults if your application needs an explicit ordering contract across multiple client versions. Configure it explicitly and check the exact `kafka-clients` version your application uses.
 
-Giá trị max in-flight bằng 5 là giới hạn được hỗ trợ cùng idempotence. Giá trị lớn hơn 5 không tương thích với cơ chế idempotent producer của Kafka client. Giá trị nhỏ hơn, ví dụ 1 hoặc 2, vẫn có thể sử dụng nhưng làm giảm mức pipelining.
+A max in-flight value of 5 is the maximum supported alongside idempotence. Values greater than 5 are incompatible with the Kafka client's idempotent producer mechanism. Smaller values, such as 1 or 2, remain valid but reduce pipelining.
 
-### 4.2. Idempotence không phải exactly-once cho toàn bộ nghiệp vụ
+### 4.2. Idempotence is not end-to-end exactly-once for the entire business process
 
-Idempotent producer bảo vệ thao tác ghi của producer trong Kafka trước retry trùng lặp theo cơ chế của producer session. Nó không tự động bảo đảm mọi thao tác nghiệp vụ chỉ xảy ra đúng một lần.
+The idempotent producer protects producer writes in Kafka against duplicate retries within the producer session mechanism. It does not automatically guarantee every business operation happens strictly once.
 
-Ví dụ:
+Example:
 
-1. Order Service gửi OrderCreated vào Kafka thành công.
-2. Ứng dụng nhận ACK.
-3. Một lỗi nghiệp vụ khiến ứng dụng gọi lại thao tác gửi với một lệnh gửi mới.
-4. Producer có thể phát một record khác dù payload giống record trước.
+1. Order Service sends OrderCreated to Kafka successfully.
+2. The application receives the ACK.
+3. A business bug causes the application to invoke the send operation again as a new send call.
+4. The producer may emit another record even though the payload matches the earlier record.
 
-Đây là hai lần gửi ở cấp ứng dụng, không phải retry trùng cùng sequence của một batch. Nếu cần loại trùng theo nghiệp vụ, hãy dùng eventId duy nhất và thiết kế consumer idempotent hoặc inbox/deduplication ở database.
+These are two application-level sends, not a duplicate retry with the same batch sequence. If business deduplication is required, use a unique eventId and design an idempotent consumer or database inbox/deduplication.
 
-Tương tự, nếu consumer đọc record, gọi một API thanh toán bên ngoài rồi lỗi trước khi commit offset, Kafka có thể giao lại record. Idempotent producer không làm cho API thanh toán trở nên idempotent.
+Similarly, if a consumer reads a record, calls an external payment API, and fails before committing offsets, Kafka may redeliver the record. An idempotent producer does not make that payment API idempotent.
 
-### 4.3. Giao dịch Kafka bổ sung bảo đảm nào?
+### 4.3. What guarantees do Kafka transactions add?
 
-Producer transaction hỗ trợ ghi nguyên tử nhiều record, có thể trên nhiều partition và topic, trong phạm vi giao dịch Kafka. Consumer dùng isolation.level=read_committed chỉ thấy các record của giao dịch đã commit.
+Producer transactions support atomic writes of multiple records, potentially across multiple partitions and topics, within a Kafka transaction. Consumers using `isolation.level=read_committed` only see records from committed transactions.
 
-Transactional producer cũng sử dụng idempotence. Khi cấu hình transactional.id, Kafka producer tự bật các cơ chế cần thiết và quản lý transaction coordinator. Tuy nhiên, transaction không tạo ra một thứ tự toàn cục giữa partition; thứ tự vẫn được hiểu trong từng partition.
+Transactional producers also use idempotence. When configuring `transactional.id`, the Kafka producer automatically enables the required mechanisms and coordinates with the transaction coordinator. However, transactions do not create a global order across partitions; ordering is still understood per partition.
 
-Nếu quy trình consume-process-produce cần bảo đảm offset đầu vào và record đầu ra được commit nhất quán trong Kafka, có thể dùng transaction theo mô hình phù hợp. Nếu quy trình gọi database hoặc dịch vụ bên ngoài, cần thiết kế outbox, inbox, idempotency hoặc cơ chế phối hợp riêng.
+If a consume-process-produce workflow needs input offsets and output records committed consistently inside Kafka, transactions can be used appropriately. If the workflow calls databases or external services, design outbox, inbox, idempotency, or dedicated coordination mechanisms.
 
-## 5. Chọn max in-flight theo mục tiêu
+## 5. Choosing max in-flight by objective
 
-Trong đa số triển khai hiện đại, lựa chọn ban đầu hợp lý là bật idempotence và để max.in.flight.requests.per.connection ở mức 5, sau đó đo throughput và latency trong tải thực tế.
+In most modern deployments, a sensible starting choice is to enable idempotence and keep max.in.flight.requests.per.connection at 5, then measure throughput and latency under realistic load.
 
-| Cấu hình | Idempotence | Rủi ro đảo thứ tự do retry | Đánh đổi |
+| Configuration | Idempotence | Reordering risk on retry | Trade-off |
 |---|---|---|---|
-| max in-flight = 1 | Tắt hoặc bật | Tránh request sau vượt request trước trên cùng kết nối | Thứ tự đơn giản, nhưng pipelining thấp và có thể giảm throughput |
-| max in-flight từ 2 đến 5 | Bật | Kafka duy trì ordering theo partition trong cơ chế idempotent | Cân bằng throughput và bảo đảm retry |
-| max in-flight từ 2 đến 5 | Tắt | Có thể xảy ra khi request trước retry còn request sau đã thành công | Throughput có thể cao, nhưng cần chấp nhận rủi ro ordering |
-| max in-flight lớn hơn 5 | Bật | Không tương thích với điều kiện idempotence của producer | Producer có thể từ chối cấu hình |
-| max in-flight lớn hơn 5 | Tắt | Rủi ro đảo thứ tự khi retry càng cần được cân nhắc | Có thể tăng pipelining nhưng tăng số request tồn đọng |
+| max in-flight = 1 | Disabled or enabled | Prevents later request from overtaking earlier request on the same connection | Simple ordering, but low pipelining and potentially lower throughput |
+| max in-flight from 2 to 5 | Enabled | Kafka preserves per-partition ordering within the idempotent mechanism | Balances throughput and retry guarantees |
+| max in-flight from 2 to 5 | Disabled | Can occur when an earlier request retries while a later request succeeds | Throughput may be high, but ordering risk must be accepted |
+| max in-flight greater than 5 | Enabled | Incompatible with producer idempotence constraints | Producer may reject the configuration |
+| max in-flight greater than 5 | Disabled | Reordering risk on retry requires even greater consideration | Can increase pipelining but increases outstanding requests |
 
-Bảng này giả định các batch liên quan được gửi tới cùng partition và cùng producer connection. Nó không nói rằng mọi request khác partition đều có thứ tự chung.
+This table assumes related batches are sent to the same partition over the same producer connection. It does not imply that requests to different partitions share a common order.
 
-### 5.1. Khi ưu tiên thứ tự nghiêm ngặt
+### 5.1. When strict ordering is the priority
 
-Nếu ứng dụng cũ chưa thể bật idempotence hoặc có ràng buộc tương thích, đặt max in-flight bằng 1 có thể là lựa chọn bảo thủ. Tuy nhiên, trước tiên hãy kiểm tra có thể bật idempotence hay không vì nó thường cho phép giữ throughput tốt hơn mà vẫn bảo đảm thứ tự khi retry.
+If a legacy application cannot yet enable idempotence or has compatibility constraints, setting max in-flight to 1 can be a conservative choice. However, first check whether idempotence can be enabled, as it typically preserves better throughput while still protecting ordering during retries.
 
-Nếu thứ tự nghiệp vụ quan trọng, ngoài cấu hình producer còn phải kiểm tra:
+When business ordering matters, beyond producer config you must also verify:
 
-- Các sự kiện của cùng thực thể dùng cùng key.
-- Số partition và thuật toán partitioning ổn định.
-- Không có nhiều producer độc lập cùng ghi một thực thể mà không có quy tắc tuần tự hóa nghiệp vụ.
-- Ứng dụng không gửi sự kiện theo thứ tự sai từ trước khi Kafka nhận chúng.
-- Consumer xử lý và commit offset theo cách không phá vỡ thứ tự cần thiết.
+- Events for the same entity share the same key.
+- Partition count and partitioning algorithm remain stable.
+- Multiple independent producers are not concurrently writing for the same entity without business serialization rules.
+- The application is not already emitting events out of order before Kafka receives them.
+- Consumers process and commit offsets in a manner that preserves required ordering.
 
-### 5.2. Khi ưu tiên throughput
+### 5.2. When throughput is the priority
 
-Nếu tải cao và độ trễ mạng đáng kể, nhiều request in-flight giúp producer duy trì đường truyền tốt hơn. Bật idempotence với giới hạn tối đa 5 là một điểm bắt đầu phổ biến.
+Under high load and significant network latency, multiple in-flight requests help the producer keep the network pipe full. Enabling idempotence with the maximum limit of 5 is a common starting point.
 
-Không nên tăng giới hạn vượt 5 để tìm throughput nếu vẫn cần idempotence; client không hỗ trợ tổ hợp đó. Thay vào đó, đo batch size, linger, compression, số partition, số broker, network và consumer capacity.
+Do not raise the limit above 5 in search of throughput if idempotence is still needed; the client does not support that combination. Instead, measure batch size, linger, compression, partition count, broker count, network, and consumer capacity.
 
-### 5.3. Khi hệ thống không cần ordering
+### 5.3. When the system does not need ordering
 
-Nếu các record độc lập và thứ tự không có ý nghĩa nghiệp vụ, ứng dụng có thể cân nhắc idempotence và max in-flight theo yêu cầu throughput, nhưng vẫn nên giữ retry an toàn và khả năng xử lý duplicate. Không cần đánh đổi độ bền dữ liệu chỉ vì thứ tự không quan trọng.
+If records are independent and order has no business meaning, the application can evaluate idempotence and max in-flight based on throughput needs, while still keeping safe retries and duplicate handling. You should not trade away data durability just because ordering is unnecessary.
 
-Việc không cần ordering không có nghĩa record không thể bị trùng hoặc mất theo cách ứng dụng quan sát. Cần phân biệt ordering, delivery semantics và durability.
+Not needing ordering does not mean records cannot be duplicated or lost as observed by the application. Distinguish ordering, delivery semantics, and durability.
 
-## 6. Ví dụ cấu hình Java producer
+## 6. Java producer configuration example
 
-Ví dụ dưới đây bật idempotence, xác nhận ghi từ ISR và cho phép tối đa năm request chưa được xác nhận trên mỗi kết nối broker.
+The example below enables idempotence, ISR write acknowledgement, and up to five unacknowledged requests per broker connection.
 
 ~~~java
 import java.util.Properties;
@@ -257,15 +257,15 @@ public class OrderProducerConfig {
 }
 ~~~
 
-Cấu hình trên thể hiện các ràng buộc cốt lõi. Trong ứng dụng thật, cần quản lý producer lifecycle, đóng producer đúng cách, cấu hình bảo mật, timeout, serializer, metrics và xử lý callback/future. retries là số lần retry được phép, còn delivery.timeout.ms giới hạn tổng thời gian producer cố gắng giao record; không nên xem retries lớn là cho phép retry vô thời hạn.
+The configuration above demonstrates the core constraints. In a real application, manage producer lifecycle, close the producer properly, and configure security, timeouts, serializers, metrics, and callback/future handling. retries is the allowed retry count, while delivery.timeout.ms bounds the total time the producer attempts to deliver a record; do not interpret a huge retries value as unlimited retry duration.
 
-Nếu muốn cấu hình an toàn theo thứ tự đơn giản nhất, có thể đặt max in-flight bằng 1. Khi idempotence đã bật, giá trị 1 vẫn hợp lệ nhưng thường không cần thiết nếu chưa có bằng chứng workload yêu cầu giới hạn pipelining thấp như vậy.
+If you want the simplest conservative ordering setup, you can set max in-flight to 1. With idempotence already enabled, 1 remains valid, though usually unnecessary unless workload evidence requires limiting pipelining that strictly.
 
-## 7. Cấu hình trong Spring Boot và Spring Kafka
+## 7. Configuring in Spring Boot and Spring Kafka
 
-Spring Kafka sử dụng Kafka producer client bên dưới. Cấu hình producer của Spring Boot được chuyển tới Kafka client thông qua ProducerFactory.
+Spring Kafka uses the Kafka producer client underneath. Spring Boot producer configuration is passed to the Kafka client through `ProducerFactory`.
 
-Ví dụ application.yml:
+`application.yml` example:
 
 ~~~yaml
 spring:
@@ -284,9 +284,9 @@ spring:
         "[request.timeout.ms]": 30000
 ~~~
 
-Dấu ngoặc vuông giúp Spring Boot giữ nguyên tên thuộc tính Kafka có dấu chấm trong map properties. Kiểm tra cấu hình đã bind đúng với phiên bản Spring Boot đang dùng và không có cấu hình khác ghi đè ở Java Config.
+Square brackets tell Spring Boot to preserve dotted Kafka property names inside the properties map. Verify that properties bind properly in your Spring Boot version and are not overridden elsewhere in Java Config.
 
-Nếu dùng Java configuration để tạo ProducerFactory, có thể khai báo các property tương ứng trong map:
+If using Java configuration to build a `ProducerFactory`, declare the corresponding properties in the map:
 
 ~~~java
 Map<String, Object> props = new HashMap<>();
@@ -306,11 +306,11 @@ KafkaTemplate<String, String> kafkaTemplate =
     new KafkaTemplate<>(producerFactory);
 ~~~
 
-Trong ứng dụng Spring, không cần tự tạo một KafkaProducer mới cho từng lần gửi. ProducerFactory và KafkaTemplate quản lý việc tạo, tái sử dụng producer theo cấu hình. Tạo quá nhiều producer độc lập có thể làm tăng số kết nối, bộ đệm, producer ID và chi phí tài nguyên.
+In a Spring application, do not manually create a new `KafkaProducer` for every send. `ProducerFactory` and `KafkaTemplate` manage creating and reusing producers per configuration. Creating too many independent producers increases connections, buffers, producer IDs, and resource overhead.
 
-### 7.1. Cấu hình key để giữ thứ tự theo thực thể
+### 7.1. Configuring keys to preserve per-entity ordering
 
-Ví dụ gửi sự kiện theo orderId:
+Example sending events keyed by `orderId`:
 
 ~~~java
 kafkaTemplate.send(
@@ -320,101 +320,101 @@ kafkaTemplate.send(
 );
 ~~~
 
-Khi dùng key orderId, partitioner mặc định ánh xạ cùng key tới cùng partition trong điều kiện số partition và quy tắc partitioning không đổi. Các sự kiện của cùng order có thể giữ thứ tự trong partition.
+When using `orderId` as the key, the default partitioner maps the same key to the same partition as long as partition count and partitioning rules remain unchanged. Events for the same order can preserve ordering within that partition.
 
-Không nên gửi key null nếu cần thứ tự theo orderId. Cũng cần chú ý khi tăng số partition: phép ánh xạ key sang partition có thể thay đổi, khiến sự kiện mới của cùng key đi vào partition khác so với sự kiện cũ. Nếu thứ tự qua toàn bộ vòng đời thực thể là bắt buộc, cần có kế hoạch partitioning và migration phù hợp.
+Do not send a null key if ordering by `orderId` is required. Also be careful when increasing partition count: key-to-partition mapping can change, sending new events for the same key to a different partition than earlier events. If ordering across the entire entity lifecycle is mandatory, plan partitioning and migration carefully.
 
-## 8. Các yếu tố khác ảnh hưởng tới ordering
+## 8. Other factors affecting ordering
 
-max.in.flight chỉ là một phần trong thiết kế ordering. Có những nguyên nhân khác khiến ứng dụng quan sát sự kiện sai thứ tự.
+max.in.flight is only one piece of ordering design. Other causes can make the application observe out-of-order events.
 
-### 8.1. Nhiều producer cùng ghi một partition
+### 8.1. Multiple producers writing to the same partition
 
-Hai producer độc lập không chia sẻ cùng sequence number hoặc một thứ tự gửi chung. Broker ghi theo thứ tự request được xử lý và append. Nếu hai service cùng ghi sự kiện cho một order, Kafka không tự suy ra sự kiện nào phải trước.
+Two independent producers do not share sequence numbers or a common send order. The broker writes in the order requests are processed and appended. If two services concurrently write events for one order, Kafka does not infer which event should come first.
 
-Giải pháp có thể là một producer owner cho thực thể, một luồng command tuần tự hóa, partitioning theo owner hoặc một cơ chế version/sequence nghiệp vụ để consumer phát hiện sự kiện đến muộn.
+Solutions can include a single owner producer for the entity, a serialized command stream, partitioning by owner, or a business version/sequence mechanism so consumers detect late-arriving events.
 
-### 8.2. Producer gọi send đồng thời từ nhiều thread
+### 8.2. Producer calling send concurrently from multiple threads
 
-KafkaProducer thread-safe, nhưng nhiều thread ứng dụng có thể gọi send đồng thời. Thứ tự được xác định bởi cách các record được đưa vào accumulator và gửi đi, không nhất thiết tương ứng với thứ tự thời gian nghiệp vụ mà các thread mong muốn.
+`KafkaProducer` is thread-safe, yet multiple application threads can call `send` concurrently. Order is determined by how records enter the accumulator and are sent, which does not necessarily match the business-time order intended by the threads.
 
-Nếu cần thứ tự nghiệp vụ, hãy tuần tự hóa việc tạo/gửi sự kiện theo key hoặc mang theo version/sequence từ nguồn dữ liệu. Không dựa vào thời điểm hai thread bắt đầu gọi send để suy ra thứ tự mong muốn.
+If business ordering is required, serialize event creation/sending by key or attach a version/sequence from the source data. Do not rely on when two threads start calling `send` to guarantee desired ordering.
 
-### 8.3. Partition count thay đổi
+### 8.3. Partition count changes
 
-Partitioner mặc định thường ánh xạ key dựa trên số partition hiện tại. Khi tăng partition count, cùng một key có thể ánh xạ sang partition khác. Kafka không thể tạo một thứ tự liên partition giữa record cũ ở partition cũ và record mới ở partition mới.
+The default partitioner typically hashes keys against the current partition count. When the partition count increases, the same key may map to a different partition. Kafka cannot establish a cross-partition order between old records in the old partition and new records in the new partition.
 
-Trước khi tăng partition cho topic có yêu cầu ordering theo key, hãy đánh giá ảnh hưởng và kế hoạch chuyển tiếp. Một lựa chọn là dùng partitioner tùy chỉnh hoặc thiết kế topic/version mới để quản lý migration.
+Before increasing partitions on a topic with key-ordering requirements, evaluate the impact and transition plan. One option is a custom partitioner or designing a new topic/version to manage migration.
 
-### 8.4. Consumer xử lý song song hoặc commit không đúng thứ tự
+### 8.4. Consumers processing in parallel or committing out of order
 
-Ngay cả khi broker lưu record đúng thứ tự, consumer có thể phá vỡ thứ tự quan sát ở tầng nghiệp vụ nếu dispatch record tới nhiều worker bất đồng bộ rồi ghi kết quả không tuần tự.
+Even when the broker stores records in exact order, a consumer can break observed business order if it dispatches records to multiple asynchronous workers and persists results out of sequence.
 
-Ví dụ, consumer đọc sequence 10 rồi 11, nhưng worker xử lý 11 hoàn tất trước 10. Nếu hệ thống cập nhật trạng thái ngay khi mỗi worker xong, trạng thái cuối có thể phản ánh sai thứ tự.
+For example, the consumer reads sequence 10 then 11, but the worker handling 11 finishes before 10. If the system updates state immediately as each worker finishes, the final state can reflect the wrong order.
 
-Khi cần thứ tự, consumer cần xử lý tuần tự theo partition hoặc key, hoặc dùng cơ chế kiểm soát sequence/version ở tầng nghiệp vụ. Offset commit cũng phải phản ánh chính xác các record đã hoàn tất theo thứ tự cần thiết.
+When ordering is required, consumers must process sequentially per partition or per key, or enforce sequence/version checks at the business layer. Offset commits must also accurately reflect completed records in the required order.
 
-## 9. Retry, timeout và giới hạn thời gian giao record
+## 9. Retries, timeouts, and record delivery limits
 
-Producer có nhiều cấu hình liên quan tới retry và thời gian giao record:
+The producer has several settings related to retries and delivery duration:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| retries | Số lần producer có thể thử lại request lỗi có thể retry |
-| request.timeout.ms | Thời gian client chờ response cho một request trước khi xem là timeout |
-| delivery.timeout.ms | Tổng thời gian tối đa để producer giao record, gồm chờ batch, request và retry |
-| retry.backoff.ms | Thời gian chờ giữa các lần retry |
-| max.in.flight.requests.per.connection | Số request chưa nhận response tối đa trên một kết nối broker |
+| retries | Number of times the producer can retry a failed request on retriable errors |
+| request.timeout.ms | How long the client waits for a response to one request before timing out |
+| delivery.timeout.ms | Total maximum time for the producer to deliver a record, including batch wait, requests, and retries |
+| retry.backoff.ms | Wait time between retries |
+| max.in.flight.requests.per.connection | Maximum unacknowledged requests per broker connection |
 
-delivery.timeout.ms phải đủ lớn so với request timeout, linger và thời gian retry dự kiến. Trong Kafka client, cấu hình delivery timeout cần tương thích với request timeout và linger. Hãy kiểm tra tài liệu của đúng phiên bản client khi thay đổi các giới hạn này.
+`delivery.timeout.ms` must be sufficiently larger than request timeout, linger, and expected retry time. In the Kafka client, delivery timeout config must satisfy compatibility constraints with request timeout and linger. Check documentation for your exact client version when changing these limits.
 
-Khi một request timeout, producer có thể chưa biết broker đã append record hay chưa. Idempotence giúp retry cùng batch không tạo duplicate trong cơ chế producer session. Nhưng nếu hết delivery timeout, callback/future có thể báo lỗi cho ứng dụng; ứng dụng cần quyết định có phát lại nghiệp vụ bằng event ID mới hay thực hiện đối soát.
+When a request times out, the producer may not know whether the broker already appended the record. Idempotence ensures retrying the same batch does not create duplicates within the producer session mechanism. However, if `delivery.timeout.ms` expires, the callback/future can report an error to the application; the application must decide whether to replay at the business layer with a new event ID or reconcile.
 
-Không nên đặt timeout cực lớn để che giấu broker quá tải. Cần giám sát request latency, retry rate, buffer exhaustion và thời gian record nằm trong accumulator.
+Do not set extremely large timeouts to mask overloaded brokers. Monitor request latency, retry rate, buffer exhaustion, and time records spend in the accumulator.
 
-## 10. Đo lường hiệu năng khi thay đổi max in-flight
+## 10. Measuring performance when changing max in-flight
 
-Để đánh giá tác động của max in-flight, không chỉ so sánh một con số throughput. Cần đo cả hiệu năng và tính đúng đắn.
+To evaluate the impact of max in-flight, do not compare a single throughput number alone. Measure both performance and correctness.
 
-Các chỉ số nên thu thập:
+Metrics to collect:
 
-- Producer record-send rate và byte rate.
-- Record error rate, retry rate và request timeout.
-- Request latency trung bình và percentile cao (p95, p99).
-- Buffer pool wait time và record queue time.
-- Batch size trung bình, compression rate và request size.
-- Broker request handler idle, network processor idle và replication lag.
-- Thứ tự sequence quan sát được trong từng partition.
+- Producer record-send rate and byte rate.
+- Record error rate, retry rate, and request timeouts.
+- Average and high-percentile request latency (p95, p99).
+- Buffer pool wait time and record queue time.
+- Average batch size, compression rate, and request size.
+- Broker request handler idle, network processor idle, and replication lag.
+- Observed sequence order within each partition.
 
-Một kế hoạch thử nghiệm có thể so sánh:
+A test plan can compare:
 
-| Kịch bản | Idempotence | Max in-flight | Mục tiêu |
+| Scenario | Idempotence | Max in-flight | Goal |
 |---|---|---:|---|
-| A | Tắt | 1 | Đường cơ sở với một request chờ |
-| B | Tắt | 5 | Quan sát throughput và rủi ro retry ordering |
-| C | Bật | 5 | Đo pipelining cùng bảo đảm idempotent |
-| D | Bật | 1 | So sánh mức an toàn với giới hạn pipeline |
+| A | Disabled | 1 | Baseline with one pending request |
+| B | Disabled | 5 | Observe throughput and retry reordering risk |
+| C | Enabled | 5 | Measure pipelining alongside idempotent guarantees |
+| D | Enabled | 1 | Compare safety against pipelining limit |
 
-Để kiểm tra ordering, mỗi record nên mang key và sequence nghiệp vụ tăng dần. Consumer kiểm tra sequence trong từng partition, ghi nhận khoảng nhảy hoặc record đến sai thứ tự. Muốn quan sát rủi ro retry, cần tạo lỗi retryable có kiểm soát, ví dụ gián đoạn mạng giữa producer và broker trong môi trường thử nghiệm. Kết quả đảo thứ tự có thể phụ thuộc thời điểm lỗi, nên một lần chạy không đủ để chứng minh cấu hình an toàn.
+To verify ordering, each record should carry a key and monotonically increasing business sequence. The consumer checks sequences per partition, recording gaps or out-of-order arrivals. To observe retry risk, induce controlled retriable errors, such as brief network disruptions between producer and broker in a test environment. Reordering can depend on fault timing, so a single run is insufficient to prove a configuration safe.
 
-Không thực hiện fault injection trên production chỉ để tái hiện tình huống. Dùng môi trường kiểm thử có thể khôi phục và giới hạn phạm vi tác động.
+Do not perform fault injection in production just to reproduce the issue. Use a recoverable test environment with limited blast radius.
 
-## 11. Quy tắc lựa chọn thực tế
+## 11. Practical selection guidelines
 
-Có thể dùng các nguyên tắc sau khi thiết kế producer:
+Use these guidelines when designing a producer:
 
-1. **Mặc định ưu tiên idempotence.** Với producer hiện đại, bật tường minh enable.idempotence=true nếu ứng dụng cần retry an toàn.
-2. **Giữ max in-flight không vượt 5 khi dùng idempotence.** Đây là giới hạn tương thích của cơ chế producer.
-3. **Không hạ xuống 1 theo phản xạ.** Chỉ làm vậy khi cần giới hạn pipelining, tương thích hệ thống cũ hoặc có bằng chứng workload cần điều đó.
-4. **Nếu idempotence tắt và retry bật, cân nhắc max in-flight bằng 1 khi ordering quan trọng.** Nếu để nhiều hơn 1, phải chấp nhận và xử lý nguy cơ đảo thứ tự.
-5. **Chọn key theo phạm vi ordering nghiệp vụ.** Kafka bảo đảm thứ tự trong partition, vì vậy các record liên quan phải cùng partition.
-6. **Đặt timeout theo SLA và khả năng phục hồi.** delivery.timeout.ms, request.timeout.ms và retry backoff cần nhất quán.
-7. **Đo dưới lỗi và tải thực.** So sánh throughput, p99 latency, retry và ordering trong tình huống broker/network không hoàn hảo.
-8. **Thiết kế consumer idempotent.** Producer idempotence không thay thế kiểm soát duplicate ở tầng nghiệp vụ hoặc side effect bên ngoài Kafka.
+1. **Prefer idempotence by default.** With modern producers, explicitly enable `enable.idempotence=true` when the application needs safe retries.
+2. **Keep max in-flight at or below 5 when using idempotence.** This is the compatibility limit of the producer mechanism.
+3. **Do not drop to 1 reflexively.** Only do so when pipelining must be restricted, for legacy compatibility, or when workload evidence demands it.
+4. **If idempotence is disabled and retries are enabled, consider max in-flight = 1 when ordering matters.** If set higher than 1, you must accept and handle reordering risk.
+5. **Choose keys according to business ordering scope.** Kafka guarantees order within a partition, so related records must share a partition.
+6. **Align timeouts with SLAs and recovery needs.** `delivery.timeout.ms`, `request.timeout.ms`, and retry backoff must be consistent.
+7. **Measure under faults and realistic load.** Compare throughput, p99 latency, retries, and ordering under imperfect broker/network conditions.
+8. **Design idempotent consumers.** Producer idempotence does not replace business-layer duplicate control or external side effects outside Kafka.
 
-## 12. Tình huống tổng hợp
+## 12. Comprehensive scenario
 
-Order Service gửi các sự kiện cho cùng orderId=ORD-900:
+Order Service emits events for the same `orderId=ORD-900`:
 
 ~~~text
 sequence 41: OrderCreated
@@ -423,53 +423,52 @@ sequence 43: OrderPacked
 sequence 44: OrderShipped
 ~~~
 
-Topic orders có nhiều partition và producer dùng orderId làm key. Các record của ORD-900 được ánh xạ vào cùng partition P2.
+The `orders` topic has multiple partitions and the producer uses `orderId` as the key. Records for `ORD-900` map to the same partition P2.
 
-### Trường hợp A: Idempotence tắt, max in-flight bằng 5
+### Case A: Idempotence disabled, max in-flight = 5
 
-Producer gửi batch chứa sequence 41 trước và batch chứa sequence 42 sau. Request đầu gặp lỗi retriable. Request sau có thể được broker xử lý thành công trước lần retry của request đầu. Nếu batch sau được append trước, thứ tự trong partition có thể là 42 rồi 41. Consumer nhận dữ liệu theo thứ tự log đã ghi, không tự biết thứ tự nghiệp vụ dự định.
+The producer sends a batch containing sequence 41 first and a batch containing sequence 42 second. The first request hits a retriable error. The second request may be processed successfully by the broker before the first request's retry arrives. If the later batch is appended first, partition order can become 42 then 41. Consumers read data in written log order and cannot automatically know the intended business order.
 
-### Trường hợp B: Idempotence bật, max in-flight bằng 5
+### Case B: Idempotence enabled, max in-flight = 5
 
-Producer dùng PID và sequence number cho batch. Broker kiểm tra sequence theo partition. Khi producer retry batch cũ, broker nhận biết batch đã xử lý hoặc xác định sequence hợp lệ, tránh duplicate và duy trì thứ tự theo cơ chế idempotent. Nhiều request vẫn có thể đang bay, nên producer không cần giảm mặc định xuống một chỉ để giữ thứ tự retry.
+The producer uses PID and sequence numbers per batch. The broker checks sequences per partition. When the producer retries the earlier batch, the broker identifies whether the batch was already processed or validates sequence ordering, avoiding duplicates and maintaining order under the idempotent mechanism. Multiple requests can still be in flight, so the producer does not need to drop down to 1 by default just to protect retry order.
 
-### Trường hợp C: Idempotence tắt, max in-flight bằng 1
+### Case C: Idempotence disabled, max in-flight = 1
 
-Producer chỉ có một request chưa hoàn tất trên kết nối. Nếu batch 41 cần retry, batch 42 chưa được gửi vượt lên trước trên kết nối đó. Cách này giữ thứ tự gửi trong chuỗi request nhưng giảm khả năng pipeline.
+The producer has at most one uncompleted request per connection. If batch 41 needs to retry, batch 42 is not sent ahead of it on that connection. This preserves send order within the request chain at the cost of reduced pipelining.
 
-Dù chọn trường hợp nào, nếu một producer khác cũng gửi sự kiện cho ORD-900, hoặc partition count thay đổi khiến key ánh xạ sang partition khác, các cấu hình trên không tạo ra một thứ tự nghiệp vụ chung. Cần thiết kế ownership, key, version và consumer phù hợp.
+Regardless of which case you pick, if another producer also sends events for `ORD-900`, or if partition count changes and remaps the key to another partition, these settings do not establish a unified business order. Proper ownership, keys, versioning, and consumer design are still required.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Câu 1.** max.in.flight.requests.per.connection giới hạn điều gì?
+**Q1.** What does `max.in.flight.requests.per.connection` limit?
 
-**Đáp án:** Số request đã gửi nhưng chưa nhận response trên mỗi kết nối producer tới một broker. Nó không giới hạn số record hoặc số partition.
+**Answer:** The number of requests sent without a response yet on each producer connection to a broker. It does not limit record count or partition count.
 
-**Câu 2.** Vì sao nhiều request in-flight có thể gây đảo thứ tự khi idempotence tắt?
+**Q2.** Why can multiple in-flight requests cause reordering when idempotence is disabled?
 
-**Đáp án:** Request cũ có thể gặp lỗi và phải retry trong khi request mới hơn đã được gửi và broker xử lý thành công. Retry của request cũ có thể được append sau request mới.
+**Answer:** An earlier request can fail and require a retry while a newer request has already been sent and succeeded on the broker. The retry of the earlier request may then be appended after the newer request.
 
-**Câu 3.** Đặt max in-flight bằng 1 có tác dụng gì?
+**Q3.** What is the effect of setting max in-flight to 1?
 
-**Đáp án:** Producer chờ request hiện tại hoàn tất trước khi gửi request tiếp theo trên kết nối đó, tránh request sau vượt request trước trong chuỗi retry; đổi lại pipelining và throughput có thể giảm.
+**Answer:** The producer waits for the current request to complete before sending the next request on that connection, preventing later requests from overtaking earlier ones during retries; in return, pipelining and throughput can drop.
 
-**Câu 4.** Khi bật idempotence, max in-flight tối đa được hỗ trợ là bao nhiêu?
+**Q4.** When idempotence is enabled, what is the maximum supported max in-flight?
 
-**Đáp án:** 5. Cấu hình idempotence còn yêu cầu acks=all và retries lớn hơn 0.
+**Answer:** 5. Idempotence configuration also requires `acks=all` and `retries` greater than 0.
 
-**Câu 5.** Producer ID và sequence number giúp ích gì?
+**Q5.** How do Producer ID and sequence numbers help?
 
-**Đáp án:** Chúng giúp broker nhận diện producer và thứ tự batch theo partition, phát hiện retry trùng hoặc sequence không hợp lệ, từ đó tránh append duplicate do retry và giữ thứ tự trong phạm vi bảo đảm của idempotence.
+**Answer:** They allow the broker to identify the producer and per-partition batch order, detecting duplicate retries or invalid sequences, thereby preventing duplicate appends on retry and preserving order within idempotence guarantees.
 
-**Câu 6.** Idempotent producer có bảo đảm một sự kiện nghiệp vụ chỉ được gửi đúng một lần trong mọi tình huống không?
+**Q6.** Does an idempotent producer guarantee a business event is sent strictly once in every situation?
 
-**Đáp án:** Không. Nó bảo vệ retry của batch trong producer session. Ứng dụng vẫn cần event ID, idempotent consumer hoặc deduplication khi có lần gửi mới ở tầng nghiệp vụ.
+**Answer:** No. It protects batch retries within a producer session. Applications still need event IDs, idempotent consumers, or deduplication for new sends at the business layer.
 
-**Câu 7.** Nếu producer dùng key orderId, Kafka có bảo đảm thứ tự của order trên toàn topic không?
+**Q7.** If a producer uses `orderId` as the key, does Kafka guarantee order for that order across the entire topic?
 
-**Đáp án:** Không. Thứ tự chỉ được bảo đảm trong partition. Key giúp các record cùng order đi vào cùng partition khi partitioning ổn định, nhưng không tạo thứ tự toàn cục giữa partition hoặc nhiều producer độc lập.
+**Answer:** No. Ordering is only guaranteed within a partition. Keys route records of the same order to the same partition as long as partitioning is stable, but do not create global ordering across partitions or multiple independent producers.
 
 ---
 
-max.in.flight.requests.per.connection là một nút điều chỉnh sự cân bằng giữa pipelining và khả năng giữ thứ tự khi retry. Với Kafka producer hiện đại, idempotence cùng giới hạn tối đa năm request trên mỗi kết nối thường cho phép đạt throughput tốt mà vẫn bảo vệ thứ tự trong partition. Khi thiết kế, hãy kết hợp cấu hình này với key, partitioning, retry, timeout và cách consumer xử lý để bảo đảm thứ tự nghiệp vụ từ đầu tới cuối.
-
+`max.in.flight.requests.per.connection` is a tuning knob balancing pipelining against ordering safety during retries. With modern Kafka producers, idempotence paired with up to five requests per connection typically delivers strong throughput while protecting per-partition ordering. When designing, combine this setting with keys, partitioning, retries, timeouts, and consumer handling to preserve end-to-end business order.

@@ -1,58 +1,58 @@
-# `enable.auto.commit` và những tình huống có thể mất hoặc lặp xử lý
+# `enable.auto.commit` and Scenarios Where Processing Can Be Lost or Duplicated
 
-## Mục tiêu
+## Objectives
 
-Kafka consumer có hai vị trí cần phân biệt: vị trí đọc hiện tại trong bộ nhớ và offset đã commit vào Kafka. Vị trí đọc tiến lên khi `poll()` trả record; committed offset là điểm consumer sẽ tiếp tục đọc sau restart hoặc rebalance. `enable.auto.commit` cho Kafka client tự lưu vị trí theo chu kỳ, nhưng broker không biết ứng dụng đã hoàn tất xử lý nghiệp vụ hay chưa.
+A Kafka consumer has two positions to distinguish: the current in-memory reading position and the offset committed to Kafka. The reading position advances when `poll()` returns records; the committed offset is the point from which the consumer will resume reading after a restart or rebalance. `enable.auto.commit` lets the Kafka client save the position periodically, but the broker does not know whether the application has finished business processing.
 
-Nếu commit tiến quá xa so với công việc đã hoàn thành, ứng dụng có thể bỏ mất record khi restart. Nếu xử lý xong nhưng chưa commit, ứng dụng có thể xử lý lại record sau sự cố. Bài học này giúp bạn hiểu chính xác hai cửa sổ lỗi đó và chọn cách commit phù hợp.
+If commits advance ahead of completed work, the application can lose records upon restart. If processing finishes without committing, the application can reprocess records after a failure. This lesson helps you understand both failure windows accurately and choose the right commit approach.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt consumer position, committed offset và offset tiếp theo cần đọc.
-- Giải thích `enable.auto.commit` và `auto.commit.interval.ms`.
-- Nhận diện tình huống mất xử lý và xử lý lặp do crash, poll tiếp theo hoặc rebalance.
-- Dùng `commitSync()`, `commitAsync()` và commit offset theo partition đúng thời điểm.
-- Chọn at-most-once, at-least-once hoặc cơ chế exactly-once phù hợp với nơi lưu kết quả.
-- Thiết kế poll loop, rebalance handling và Spring Kafka acknowledgement an toàn.
+- Distinguish consumer position, committed offset, and the next offset to read.
+- Explain `enable.auto.commit` and `auto.commit.interval.ms`.
+- Identify scenarios causing lost processing and duplicate processing due to crashes, subsequent polls, or rebalances.
+- Use `commitSync()`, `commitAsync()`, and per-partition offset commits at the right time.
+- Choose at-most-once, at-least-once, or an appropriate exactly-once mechanism based on where results are stored.
+- Design safe poll loops, rebalance handling, and Spring Kafka acknowledgements.
 
-## 1. Consumer position và committed offset
+## 1. Consumer Position and Committed Offset
 
-Kafka consumer duy trì hai khái niệm vị trí:
+A Kafka consumer maintains two position concepts:
 
-| Khái niệm | Ý nghĩa | Khi process restart |
+| Concept | Meaning | On Process Restart |
 |---|---|---|
-| Consumer position | Offset của record tiếp theo mà consumer sẽ trả cho ứng dụng; tự tiến lên khi `poll()` trả record | Không được khôi phục chỉ từ bộ nhớ cũ |
-| Committed offset | Offset tiếp theo đã được lưu bền vững cho consumer group trong Kafka | Consumer dùng làm điểm bắt đầu khi khởi động hoặc nhận partition sau rebalance |
+| Consumer position | Offset of the next record the consumer will return to the application; advances automatically when `poll()` returns records | Not restored solely from old memory |
+| Committed offset | Next offset durably saved for the consumer group in Kafka | Consumer uses it as the starting point on startup or when receiving partitions after rebalance |
 
-Ví dụ, consumer đã đọc record offset `40`. Position của nó có thể là `41`, nghĩa là lần đọc tiếp theo bắt đầu từ offset 41. Nếu committed offset vẫn là `40`, consumer mới sẽ đọc lại record ở offset 40. Nếu committed offset là `41`, consumer mới tiếp tục từ record kế tiếp.
+For example, the consumer has read a record at offset `40`. Its position may be `41`, meaning the next read starts from offset 41. If the committed offset is still `40`, a new consumer will read the record at offset 40 again. If the committed offset is `41`, the new consumer continues from the next record.
 
-Kafka lưu offset tiếp theo cần đọc, không lưu “offset cuối cùng đã xử lý”. Vì vậy, nếu ứng dụng xử lý record offset `40` thành công, offset cần commit là `41`.
+Kafka stores the next offset to read, not "the last processed offset." Therefore, if the application processes record offset `40` successfully, the offset to commit is `41`.
 
-Offset không nhất thiết liên tục. Topic compacted, transaction aborted hoặc các thao tác log có thể tạo khoảng trống. Khi dùng API commit tường minh, ưu tiên `ConsumerRecords.nextOffsets()` hoặc tính đúng vị trí tiếp theo theo partition; không giả định mọi offset đều có record.
+Offsets are not necessarily contiguous. Compacted topics, aborted transactions, or log operations can create gaps. When using explicit commit APIs, prefer `ConsumerRecords.nextOffsets()` or compute the exact next position per partition; do not assume every offset integer contains a record.
 
-## 2. `enable.auto.commit` hoạt động thế nào?
+## 2. How Does `enable.auto.commit` Work?
 
-`enable.auto.commit=true` cho phép Kafka consumer tự commit offset định kỳ. Trong Kafka 4.1:
+`enable.auto.commit=true` allows the Kafka consumer to commit offsets automatically on a schedule. In Kafka 4.1:
 
-- `enable.auto.commit` mặc định là `true`.
-- `auto.commit.interval.ms` mặc định là `5000` ms (5 giây).
+- `enable.auto.commit` defaults to `true`.
+- `auto.commit.interval.ms` defaults to `5000` ms (5 seconds).
 
-Consumer tự quản lý committed position theo chu kỳ. Ứng dụng không phải gọi `commitSync()` hoặc `commitAsync()` để lưu offset trong trường hợp này.
+The consumer manages the committed position periodically on its own. The application does not have to call `commitSync()` or `commitAsync()` to save offsets in this mode.
 
-Ví dụ cấu hình mặc định được viết rõ:
+Explicitly writing the default configuration example:
 
 ```properties
 enable.auto.commit=true
 auto.commit.interval.ms=5000
 ```
 
-Điều quan trọng: Kafka chỉ biết record đã được trả về cho ứng dụng và position của consumer đã tiến lên. Kafka không biết ứng dụng đã ghi database, gọi REST API, gửi email hoặc hoàn tất một side effect bên ngoài hay chưa.
+Crucially, Kafka only knows that records were returned to the application and the consumer's position advanced. Kafka does not know whether the application has written to a database, called a REST API, sent an email, or completed an external side effect.
 
-Tài liệu Kafka nêu rằng auto commit có thể cung cấp at-least-once nếu ứng dụng xử lý hết dữ liệu được trả về trong mỗi lần `poll()` trước khi gọi `poll()` tiếp theo hoặc đóng consumer. Nếu ứng dụng chuyển record sang xử lý bất đồng bộ rồi tiếp tục poll/close trong khi công việc cũ chưa xong, committed offset có thể đi trước kết quả xử lý và dẫn tới mất record.
+Kafka documentation notes that auto commit can provide at-least-once delivery if the application finishes processing all data returned from each `poll()` before calling `poll()` again or closing the consumer. If the application hands records off to asynchronous processing and keeps polling or closes while older work is incomplete, committed offsets can get ahead of processing results and lead to lost records.
 
-### 2.1. Poll loop an toàn với auto commit
+### 2.1. Safe Poll Loop with Auto Commit
 
-Auto commit có thể phù hợp với consumer đơn giản, xử lý đồng bộ, không chuyển record sang queue/thread khác và luôn xử lý hết batch trước poll tiếp theo:
+Auto commit can fit simple consumers that process synchronously, do not hand off records to other queues/threads, and always finish the whole batch before the next poll:
 
 ```java
 Properties props = new Properties();
@@ -72,7 +72,7 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
         ConsumerRecords<String, String> records =
                 consumer.poll(Duration.ofMillis(500));
 
-        // Xử lý đồng bộ toàn bộ batch trước lần poll tiếp theo.
+        // Process the entire batch synchronously before the next poll.
         for (ConsumerRecord<String, String> record : records) {
             processSynchronously(record);
         }
@@ -80,97 +80,97 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Ví dụ này chỉ phù hợp khi `processSynchronously()` hoàn tất side effect trước khi vòng lặp gọi `poll()` lần tiếp theo. Nếu hàm chỉ enqueue công việc sang executor rồi trả về ngay, điều kiện an toàn không còn đúng.
+This example is suitable only when `processSynchronously()` finishes side effects before the loop calls `poll()` again. If the method merely enqueues work to an executor and returns immediately, the safety condition no longer holds.
 
-## 3. Mất xử lý: committed offset đi trước công việc
+## 3. Lost Processing: Committed Offset Moves Ahead of Work
 
-Mất xử lý xảy ra khi offset được commit trước khi ứng dụng hoàn tất side effect. Consumer restart từ offset mới và không nhận lại record chưa xử lý xong.
+Lost processing occurs when an offset is committed before the application finishes side effects. The consumer restarts from the new offset and never receives the unfinished records again.
 
-Ví dụ batch có các record offset `100`, `101`, `102`:
-
-```text
-poll() trả về 100, 101, 102
-        |
-        v
-Consumer position tiến đến 103
-        |
-        v
-Ứng dụng enqueue batch và gọi poll() tiếp theo
-        |
-        v
-Auto commit lưu offset 103
-        |
-        v
-Ứng dụng mới xử lý xong 100
-        |
-        X  Process crash trước khi xử lý 101 và 102
-        |
-        v
-Consumer mới bắt đầu từ 103
-        |
-        v
-101 và 102 không được xử lý lại
-```
-
-Các tình huống thường gặp:
-
-- Consumer poll một batch rồi đẩy từng record vào executor, nhưng tiếp tục poll batch tiếp theo.
-- Consumer chỉ xử lý một phần batch rồi gặp lỗi và thoát.
-- Shutdown hook đóng consumer trong khi các tác vụ xử lý nền vẫn còn chạy.
-- Ứng dụng đánh dấu record hoàn tất trước khi database transaction thực sự commit.
-- Consumer xử lý nhiều partition song song nhưng commit position cao nhất trong khi một record trước đó của cùng partition chưa hoàn tất.
-
-Đây là rủi ro chính khi bật auto commit trong pipeline xử lý bất đồng bộ. Tăng `auto.commit.interval.ms` có thể thay đổi tần suất commit, nhưng không giải quyết được việc commit vượt qua công việc chưa hoàn tất.
-
-## 4. Xử lý lặp: side effect hoàn tất nhưng offset chưa commit
-
-Trường hợp ngược lại là ứng dụng đã xử lý record thành công nhưng process crash trước khi offset được commit. Consumer mới sẽ đọc lại từ committed offset cũ và có thể thực hiện side effect lần thứ hai.
-
-Ví dụ:
+Example batch with record offsets `100`, `101`, `102`:
 
 ```text
-poll() trả về record offset 200
+poll() returns 100, 101, 102
         |
         v
-Ứng dụng ghi đơn hàng vào database thành công
-        |
-        X  Process crash trước khi commit offset 201
+Consumer position advances to 103
         |
         v
-Consumer mới đọc lại offset 200
+Application enqueues batch and calls next poll()
         |
         v
-Side effect ghi đơn hàng có thể bị thực hiện lần hai
+Auto commit saves offset 103
+        |
+        v
+Application only finishes 100
+        |
+        X  Process crashes before processing 101 and 102
+        |
+        v
+New consumer starts from 103
+        |
+        v
+101 and 102 are never reprocessed
 ```
 
-Đây là hành vi thường gặp của at-least-once. Nó không có nghĩa Kafka gửi sai record; consumer chủ động đọc lại vì lần xử lý trước chưa được xác nhận bằng committed offset.
+Common scenarios:
 
-Giải pháp phổ biến là làm cho side effect idempotent:
+- The consumer polls a batch and pushes records into an executor, then continues polling the next batch.
+- The consumer processes only part of a batch, encounters an error, and exits.
+- A shutdown hook closes the consumer while background processing tasks are still running.
+- The application marks a record complete before the database transaction actually commits.
+- The consumer processes multiple partitions in parallel but commits the highest position while an earlier record in the same partition is still unfinished.
 
-- Gắn `eventId` duy nhất cho mỗi event.
-- Database có unique constraint trên `eventId` hoặc bảng inbox/deduplication.
-- Cập nhật trạng thái bằng câu lệnh idempotent hoặc kiểm tra version trước khi ghi.
-- Với API ngoài, truyền idempotency key nếu dịch vụ đích hỗ trợ.
+This is the primary risk when enabling auto commit in asynchronous processing pipelines. Increasing `auto.commit.interval.ms` changes commit frequency, but does not solve committing past unfinished work.
 
-Không thể loại bỏ cửa sổ “side effect đã thành công nhưng commit chưa thành công” chỉ bằng cách tăng commit interval hoặc retry commit.
+## 4. Duplicate Processing: Side Effects Complete Before Offset Commit
 
-## 5. Ba delivery semantics thường gặp
+The opposite case happens when the application finishes processing a record successfully, but the process crashes before the offset is committed. A new consumer will read again from the old committed offset and may execute the side effect a second time.
 
-| Cách làm | Thời điểm commit | Nếu crash giữa commit và xử lý | Nếu crash sau xử lý nhưng trước commit |
+Example:
+
+```text
+poll() returns record offset 200
+        |
+        v
+Application successfully writes order to database
+        |
+        X  Process crashes before committing offset 201
+        |
+        v
+New consumer reads offset 200 again
+        |
+        v
+Order-write side effect may be executed a second time
+```
+
+This is normal at-least-once behavior. It does not mean Kafka sent the wrong record; the consumer intentionally re-reads because the previous execution was never confirmed by a committed offset.
+
+The common solution is to make side effects idempotent:
+
+- Attach a unique `eventId` to each event.
+- Put a unique constraint on `eventId` or an inbox/deduplication table in the database.
+- Update state using idempotent statements or check versions before writing.
+- For external APIs, pass an idempotency key if the target service supports it.
+
+You cannot eliminate the "side effect succeeded, commit not yet persisted" window simply by increasing the commit interval or retrying commits.
+
+## 5. Three Common Delivery Semantics
+
+| Approach | Commit Timing | On Crash Between Commit and Processing | On Crash After Processing Before Commit |
 |---|---|---|---|
-| At-most-once | Trước xử lý | Có thể mất record | Không áp dụng vì đã commit trước |
-| At-least-once | Sau xử lý thành công | Record chưa xử lý vẫn được đọc lại | Record đã xử lý có thể bị xử lý lặp |
-| Exactly-once | Kết quả và tiến độ được lưu nguyên tử trong cùng transaction phù hợp | Không để kết quả và offset lệch nhau trong phạm vi transaction | Không để kết quả và offset lệch nhau trong phạm vi transaction |
+| At-most-once | Before processing | Record can be lost | Not applicable because already committed beforehand |
+| At-least-once | After successful processing | Unprocessed record is still re-read | Processed record can be processed twice |
+| Exactly-once | Results and progress saved atomically within an appropriate transaction | Results and offsets do not diverge within transaction scope | Results and offsets do not diverge within transaction scope |
 
-### 5.1. At-most-once: commit trước xử lý
+### 5.1. At-Most-Once: Commit Before Processing
 
-At-most-once ưu tiên không xử lý trùng. Consumer commit offset trước khi thực hiện side effect:
+At-most-once prioritizes avoiding duplicate processing. The consumer commits offsets before executing side effects:
 
 ```java
 ConsumerRecords<String, String> records =
         consumer.poll(Duration.ofMillis(500));
 
-// Commit position trước khi chạy business logic.
+// Commit position before running business logic.
 consumer.commitSync(records.nextOffsets());
 
 for (ConsumerRecord<String, String> record : records) {
@@ -178,11 +178,11 @@ for (ConsumerRecord<String, String> record : records) {
 }
 ```
 
-Nếu process crash sau commit nhưng trước khi xử lý một record, record đó sẽ bị bỏ qua khi consumer khởi động lại. Chỉ chọn cách này khi bỏ sót dữ liệu có thể chấp nhận được, ví dụ một số luồng telemetry không quan trọng.
+If the process crashes after committing but before processing a record, that record will be skipped when the consumer restarts. Choose this approach only when dropping data is acceptable, such as certain non-critical telemetry streams.
 
-### 5.2. At-least-once: xử lý xong mới commit
+### 5.2. At-Least-Once: Process First, Commit After
 
-Đây là lựa chọn phổ biến cho xử lý nghiệp vụ. Tắt auto commit, xử lý toàn bộ record của batch rồi mới commit:
+This is the common choice for business processing. Disable auto commit, process all records in the batch, and then commit:
 
 ```java
 Properties props = new Properties();
@@ -207,58 +207,58 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
                 processIdempotently(record);
             }
 
-            // Commit offset tiếp theo sau khi toàn bộ batch đã xử lý thành công.
+            // Commit the next offsets after the entire batch succeeds.
             consumer.commitSync(records.nextOffsets());
         } catch (Exception processingError) {
-            // Không commit batch lỗi; khi restart, record chưa được xác nhận sẽ được đọc lại.
+            // Do not commit failed batch; on restart, unconfirmed records are re-read.
             throw processingError;
         }
     }
 }
 ```
 
-`records.nextOffsets()` trả về offset tiếp theo theo từng partition và có thể mang leader epoch metadata. Cách này phù hợp hơn việc tự lấy offset lớn nhất rồi cộng 1, nhất là khi log có offset không liên tục.
+`records.nextOffsets()` returns the next offset per partition and can carry leader epoch metadata. This is safer than manually taking the max offset plus 1, especially when the log has non-contiguous offsets.
 
-Nếu `processIdempotently()` đã ghi database thành công nhưng `commitSync()` lỗi hoặc process crash ngay sau đó, batch có thể được đọc lại. Vì vậy, side effect nên có dedup/idempotency.
+If `processIdempotently()` wrote to the database successfully but `commitSync()` fails or the process crashes right after, the batch may be read again. Therefore, side effects should have deduplication/idempotency.
 
-### 5.3. Exactly-once
+### 5.3. Exactly-Once
 
-Exactly-once phụ thuộc nơi lưu kết quả:
+Exactly-once depends on where the results are stored:
 
-- **Kafka consume → Kafka produce:** dùng Kafka transaction, producer transactional ID và `sendOffsetsToTransaction()` để ghi output record và consumer offsets trong cùng transaction. Consumer downstream dùng `isolation.level=read_committed` để chỉ đọc transaction đã commit.
-- **Kafka consume → database:** ghi business result và offset trong cùng transaction của database nếu có thể. Khi đó dữ liệu và tiến độ được commit/rollback nguyên tử trong một hệ quản trị.
-- **Kafka consume → API hoặc hệ thống ngoài:** thường cần idempotency key, inbox/outbox hoặc cơ chế dedup ở hệ thống đích. Commit Kafka offset riêng lẻ không thể tạo transaction nguyên tử với một API HTTP bất kỳ.
+- **Kafka consume → Kafka produce:** use Kafka transactions, a transactional producer ID, and `sendOffsetsToTransaction()` to write output records and consumer offsets in the same transaction. Downstream consumers use `isolation.level=read_committed` to read only committed transactions.
+- **Kafka consume → database:** write business results and offsets in the same database transaction if possible. Data and progress are then committed/rolled back atomically within a single database system.
+- **Kafka consume → external API or system:** typically requires an idempotency key, inbox/outbox, or deduplication mechanism at the target system. Committing a Kafka offset alone cannot form an atomic transaction with an arbitrary HTTP API.
 
-`enable.auto.commit=false` là điều kiện cần cho nhiều mô hình kiểm soát offset, nhưng tự nó không tạo exactly-once.
+`enable.auto.commit=false` is a prerequisite for many offset-control models, but by itself does not provide exactly-once.
 
-## 6. `commitSync()` và `commitAsync()`
+## 6. `commitSync()` and `commitAsync()`
 
-Khi tắt auto commit, consumer có thể lưu offset thủ công qua hai API chính:
+When auto commit is disabled, the consumer can save offsets manually via two main APIs:
 
-| API | Đặc điểm | Dùng khi |
+| API | Characteristics | When to Use |
 |---|---|---|
-| `commitSync()` | Chờ broker xác nhận commit hoặc ném lỗi/timeout; dễ xác định commit đã hoàn tất trước bước tiếp theo | Cần ranh giới xác nhận rõ, ví dụ sau mỗi batch hoặc khi revoke partition |
-| `commitAsync()` | Gửi commit bất đồng bộ; kết quả lỗi được chuyển qua callback nếu có | Muốn giảm thời gian block ở đường xử lý bình thường và chấp nhận theo dõi lỗi qua callback |
+| `commitSync()` | Waits for broker confirmation or throws error/timeout; easy to know commit completed before continuing | Need clear confirmation boundaries, e.g., after each batch or when partitions are revoked |
+| `commitAsync()` | Sends commit asynchronously; errors are passed to callback if provided | Want to reduce blocking time on the normal path and accept monitoring errors via callback |
 
 ### 6.1. `commitSync()`
 
-Không truyền tham số, `commitSync()` commit offsets được trả về từ lần `poll()` gần nhất cho các partition tương ứng. Có thể truyền map tường minh:
+With no arguments, `commitSync()` commits the offsets returned by the most recent `poll()` for the corresponding partitions. An explicit map can be passed:
 
 ```java
 consumer.commitSync(records.nextOffsets());
 ```
 
-Lệnh sẽ block cho đến khi commit thành công, gặp lỗi không thể phục hồi hoặc timeout. Nếu commit thất bại, không nên giả định offset đã được lưu. Với at-least-once, giữ nguyên kết quả nghiệp vụ đã xử lý và chấp nhận khả năng record được đọc lại; đảm bảo handler idempotent.
+The call blocks until the commit succeeds, encounters an unrecoverable error, or times out. If commit fails, do not assume the offset was saved. With at-least-once, preserve processed business results and accept the possibility of re-reading records; ensure handlers are idempotent.
 
 ### 6.2. `commitAsync()`
 
-Ví dụ commit bất đồng bộ sau khi xử lý xong batch:
+Example of committing asynchronously after finishing a batch:
 
 ```java
 consumer.commitAsync(records.nextOffsets(), (offsets, exception) -> {
     if (exception != null) {
         logger.warn("Offset commit failed: {}", offsets, exception);
-        // Ghi metric/log; không retry mù một offset cũ sau các commit mới hơn.
+        // Log metric/warning; do not blindly retry an old offset after newer commits.
         return;
     }
 
@@ -266,11 +266,11 @@ consumer.commitAsync(records.nextOffsets(), (offsets, exception) -> {
 });
 ```
 
-Các lần `commitAsync()` được gửi theo thứ tự gọi và callback cũng được gọi theo thứ tự tương ứng. Một lệnh `commitSync()` tiếp theo sẽ chờ các commit async trước đó hoàn tất trước khi trả về; bảo đảm callback đã được gọi trước khi `commitSync()` hoàn tất được Kafka nêu rõ khi consumer dùng consumer group protocol. Tuy nhiên, nếu ứng dụng tự retry một offset cũ sau khi một offset mới hơn đã commit, nó có thể ghi lùi tiến độ. Vì vậy, không nên retry mù trong callback; hãy xử lý lỗi dựa trên trạng thái hiện tại và dùng `commitSync()` ở ranh giới cần xác nhận cuối cùng.
+Calls to `commitAsync()` are sent in call order and callbacks are invoked in corresponding order. A subsequent `commitSync()` call waits for prior async commits to complete before returning; Kafka explicitly specifies callback completion before `commitSync()` finishes when using the consumer group protocol. However, if the application manually retries an old offset after a newer offset has already committed, it can roll progress backward. Therefore, do not blindly retry inside the callback; handle errors based on current state and use `commitSync()` at boundaries needing final confirmation.
 
-### 6.3. Commit theo từng partition
+### 6.3. Committing Per Partition
 
-Một `poll()` có thể trả record của nhiều partition. Nếu xử lý theo partition, ứng dụng có thể commit offset hoàn tất riêng cho từng partition:
+A single `poll()` can return records from multiple partitions. If processing per partition, the application can commit completed offsets separately for each partition:
 
 ```java
 for (TopicPartition partition : records.partitions()) {
@@ -286,19 +286,19 @@ for (TopicPartition partition : records.partitions()) {
 }
 ```
 
-Đoạn code này chỉ đúng khi xử lý record trong mỗi partition theo thứ tự và hoàn tất toàn bộ record của partition trước commit. Nếu xử lý song song trong cùng partition, chỉ commit đến offset liên tục cao nhất đã hoàn tất; không commit vượt qua một record còn đang xử lý.
+This snippet is correct only when records in each partition are processed in order and all records of that partition succeed before committing. If processing in parallel within the same partition, commit only up to the highest contiguously completed offset; do not commit past a record still in flight.
 
-## 7. Rebalance và commit offset
+## 7. Rebalances and Committing Offsets
 
-Consumer group rebalance khi consumer tham gia/rời nhóm, mất heartbeat, không gọi `poll()` đúng hạn hoặc partition subscription thay đổi. Khi partition bị thu hồi, consumer nên commit tiến độ đã xử lý xong trước khi nhường partition.
+A consumer group rebalances when consumers join/leave the group, lose heartbeats, fail to call `poll()` on time, or topic subscriptions change. When partitions are revoked, the consumer should commit finished progress before yielding the partitions.
 
-`ConsumerRebalanceListener` cung cấp callback:
+`ConsumerRebalanceListener` provides callbacks:
 
-- `onPartitionsRevoked()`: partition sắp được thu hồi; commit offset an toàn của phần việc đã hoàn tất và giải phóng state liên quan.
-- `onPartitionsAssigned()`: partition mới được giao; khởi tạo state hoặc khôi phục offset cần thiết.
-- `onPartitionsLost()` (ở client hỗ trợ): partition đã bị mất quyền sở hữu; không giả định còn có thể commit thành công.
+- `onPartitionsRevoked()`: partitions are about to be revoked; safely commit offsets for completed work and release related state.
+- `onPartitionsAssigned()`: new partitions are assigned; initialize state or restore needed offsets.
+- `onPartitionsLost()` (on supporting clients): partition ownership has already been lost; do not assume commits can still succeed.
 
-Ví dụ minh họa với xử lý đồng bộ và commit offset của các partition bị revoke:
+Illustrative example with synchronous processing and committing offsets of revoked partitions:
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> completedOffsets = new HashMap<>();
@@ -324,88 +324,88 @@ consumer.subscribe(List.of("commerce.orders.events.v1"),
 
             @Override
             public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-                // Khôi phục state theo partition nếu ứng dụng có state cục bộ.
+                // Restore per-partition state if the application holds local state.
             }
 
             @Override
             public void onPartitionsLost(Collection<TopicPartition> partitions) {
-                // Quyền sở hữu đã mất: dừng công việc còn dang dở và không commit mù.
+                // Ownership lost: stop unfinished work and do not blindly commit.
             }
         });
 ```
 
-Trong poll loop, sau khi xử lý thành công toàn bộ record của batch, cập nhật `completedOffsets` bằng `records.nextOffsets()` cho các partition tương ứng. Không cập nhật map trước khi side effect hoàn tất. Đây là skeleton minh họa; ứng dụng thực tế cần đồng bộ map với logic xử lý và chỉ giữ offset liên tục đã hoàn tất.
+In the poll loop, after successfully processing all records of the batch, update `completedOffsets` using `records.nextOffsets()` for the corresponding partitions. Do not update the map before side effects complete. This is an illustrative skeleton; real applications must synchronize the map with processing logic and hold only contiguously completed offsets.
 
-Nếu commit trong `onPartitionsRevoked()` thất bại, partition mới có thể đọc lại một phần record đã xử lý. Đây là duplicate theo at-least-once; idempotency giúp tránh lặp side effect.
+If committing in `onPartitionsRevoked()` fails, the new owner of the partition may re-read some already processed records. This is an at-least-once duplicate; idempotency prevents repeated side effects.
 
-## 8. `max.poll.interval.ms` và xử lý lâu
+## 8. `max.poll.interval.ms` and Long Processing
 
-Consumer cần tiếp tục gọi `poll()` để duy trì tiến độ và tham gia group coordination. Trong Kafka 4.1, một số mặc định quan trọng:
+The consumer must continue calling `poll()` to maintain progress and participate in group coordination. In Kafka 4.1, some important defaults are:
 
-| Cấu hình | Mặc định | Ý nghĩa |
+| Configuration | Default | Meaning |
 |---|---:|---|
-| `max.poll.interval.ms` | 300.000 ms (5 phút) | Khoảng tối đa giữa hai lần gọi `poll()` trước khi consumer bị xem là không tiến triển và group có thể rebalance |
-| `max.poll.records` | 500 | Số record tối đa trả về trong một lần `poll()` |
-| `enable.auto.commit` | `true` | Bật commit offset tự động |
-| `auto.commit.interval.ms` | 5.000 ms | Chu kỳ auto commit khi auto commit bật |
+| `max.poll.interval.ms` | 300,000 ms (5 minutes) | Maximum time between two `poll()` calls before the consumer is considered not making progress and the group may rebalance |
+| `max.poll.records` | 500 | Maximum number of records returned in a single `poll()` |
+| `enable.auto.commit` | `true` | Enables automatic offset commits |
+| `auto.commit.interval.ms` | 5,000 ms | Auto-commit interval when auto commit is enabled |
 
-Nếu xử lý một batch lâu hơn `max.poll.interval.ms`, consumer có thể bị loại khỏi group và partition được giao cho thành viên khác. `commitSync()` sau đó có thể thất bại vì consumer không còn sở hữu partition.
+If processing a batch takes longer than `max.poll.interval.ms`, the consumer may be removed from the group and partitions assigned to another member. A subsequent `commitSync()` may then fail because the consumer no longer owns the partition.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Giảm `max.poll.records` để giới hạn số record cần xử lý trong một poll.
-- Tăng `max.poll.interval.ms` nếu thời gian xử lý dài nhưng có giới hạn dự đoán được.
-- Nếu xử lý bất đồng bộ, tắt auto commit, theo dõi offset hoàn tất, pause partition khi đã có đủ công việc đang chạy và chỉ commit offset liên tục đã xử lý xong.
-- Giữ mọi lời gọi API `KafkaConsumer` trên một thread sở hữu consumer; `KafkaConsumer` không thread-safe.
+- Reduce `max.poll.records` to bound the number of records processed per poll.
+- Increase `max.poll.interval.ms` if long processing time is predictable and bounded.
+- If processing asynchronously, disable auto commit, track completed offsets, pause partitions when enough work is in flight, and commit only contiguously finished offsets.
+- Keep all `KafkaConsumer` API calls on a single consumer-owning thread; `KafkaConsumer` is not thread-safe.
 
-Không giải quyết poll timeout bằng cách tăng `max.poll.interval.ms` vô hạn. Điều đó có thể làm group chậm phát hiện consumer không còn hoạt động.
+Do not solve poll timeouts by increasing `max.poll.interval.ms` indefinitely. Doing so slows down the group's detection of genuinely dead consumers.
 
-## 9. Xử lý bất đồng bộ mà không commit vượt tiến độ
+## 9. Processing Asynchronously Without Committing Ahead of Progress
 
-Nếu consumer gửi record sang worker pool, cần theo dõi tiến độ theo từng partition. Giả sử partition 0 nhận offset 10, 11, 12; worker xử lý xong 10 và 12 nhưng 11 còn chạy. Offset an toàn để commit vẫn chỉ là 11 (offset tiếp theo sau record 10), không phải 13.
+If a consumer dispatches records to a worker pool, track progress per partition. Suppose partition 0 receives offsets 10, 11, and 12; workers finish 10 and 12 while 11 is still running. The safe offset to commit is still only 11 (the offset immediately after record 10), not 13.
 
 ```text
 Partition 0:  offset 10      offset 11      offset 12
               completed     processing    completed
 
-Commit an toàn: 11
-Không được commit: 13
+Safe to commit: 11
+Must not commit: 13
 ```
 
-Thiết kế thường cần:
+The design typically requires:
 
-1. Consumer thread poll record và chuyển công việc sang worker pool.
-2. Theo dõi số lượng task đang chạy theo partition.
-3. Chỉ đánh dấu offset hoàn tất sau khi side effect đã commit thành công.
-4. Duy trì watermark là offset tiếp theo sau record liên tục cao nhất đã hoàn tất.
-5. Dùng `consumer.pause(partitions)` khi worker pool đầy hoặc partition có quá nhiều record đang xử lý.
-6. Tiếp tục gọi `poll()` định kỳ để giữ group membership; dùng `resume()` khi worker pool có chỗ.
-7. Commit watermark từ consumer thread; không gọi trực tiếp `KafkaConsumer.commit*()` đồng thời từ worker threads.
-8. Khi rebalance, dừng nhận việc mới cho partition bị revoke, chờ/huỷ công việc theo policy và commit phần liên tục đã hoàn tất.
+1. Consumer thread polls records and hands work off to the worker pool.
+2. Track the count of in-flight tasks per partition.
+3. Mark an offset complete only after the side effect has committed successfully.
+4. Maintain a watermark representing the next offset after the highest contiguously completed record.
+5. Call `consumer.pause(partitions)` when the worker pool is full or a partition has too many in-flight records.
+6. Continue calling `poll()` periodically to maintain group membership; call `resume()` when worker pool space frees up.
+7. Commit the watermark from the consumer thread; do not call `KafkaConsumer.commit*()` concurrently from worker threads.
+8. On rebalance, stop accepting new work for revoked partitions, wait/cancel work per policy, and commit the contiguously completed portion.
 
-Nếu không thể bảo đảm thứ tự hoàn tất trong một partition, cân nhắc xử lý tuần tự theo partition hoặc dùng hàng đợi riêng cho từng partition. Không commit offset của một record hoàn tất ở phía sau khi record trước đó vẫn đang chạy.
+If completion order within a partition cannot be guaranteed, consider sequential processing per partition or using a dedicated queue per partition. Never commit the offset of a later completed record while an earlier record is still running.
 
-## 10. `auto.offset.reset` không phải auto commit
+## 10. `auto.offset.reset` Is Not Auto Commit
 
-Hai cấu hình có mục đích khác nhau:
+The two configurations serve different purposes:
 
-| Cấu hình | Chức năng |
+| Configuration | Function |
 |---|---|
-| `enable.auto.commit` | Quyết định consumer tự lưu committed offset định kỳ hay ứng dụng tự commit |
-| `auto.offset.reset` | Quyết định bắt đầu từ đâu khi group chưa có committed offset hoặc offset hiện tại không còn tồn tại trên broker |
+| `enable.auto.commit` | Determines whether the consumer periodically saves committed offsets automatically or the application commits manually |
+| `auto.offset.reset` | Determines where to start when the group has no committed offset or the current offset no longer exists on the broker |
 
-Các lựa chọn phổ biến của `auto.offset.reset`:
+Common `auto.offset.reset` options:
 
-- `earliest`: bắt đầu từ offset sớm nhất còn được giữ.
-- `latest`: bắt đầu từ cuối log hiện tại.
-- `none`: ném lỗi nếu không tìm thấy committed offset hợp lệ.
-- `by_duration:...`: chọn vị trí theo khoảng thời gian trong các phiên bản hỗ trợ.
+- `earliest`: start from the earliest retained offset.
+- `latest`: start from the current end of the log.
+- `none`: throw an error if no valid committed offset is found.
+- `by_duration:...`: choose a position by time duration in supported versions.
 
-Đổi `auto.offset.reset` không sửa được việc auto commit đã đi trước side effect. Nó chỉ áp dụng khi không có offset phù hợp để khôi phục. Chọn `latest` có thể bỏ qua dữ liệu cũ khi group mới bắt đầu hoặc partition mới được thêm; chọn `earliest` có thể khiến ứng dụng đọc lại lượng dữ liệu lớn.
+Changing `auto.offset.reset` does not fix auto commit having advanced ahead of side effects. It applies only when no suitable offset exists to resume from. Choosing `latest` can skip historical data when a new group starts or new partitions are added; choosing `earliest` can cause the application to read a large volume of data.
 
-## 11. Spring Kafka và acknowledgement mode
+## 11. Spring Kafka and Acknowledgement Modes
 
-Khi dùng Spring Kafka listener container, container quản lý poll loop và offset commit theo `AckMode`. Thông thường nên để container quản lý commit và tắt auto commit của Kafka client:
+When using a Spring Kafka listener container, the container manages the poll loop and offset commits per `AckMode`. Normally, let the container manage commits and disable the Kafka client's auto commit:
 
 ```yaml
 spring:
@@ -416,81 +416,81 @@ spring:
       ack-mode: batch
 ```
 
-Một số acknowledgement mode thường dùng:
+Common acknowledgement modes:
 
-| AckMode | Thời điểm container commit |
+| AckMode | When the Container Commits |
 |---|---|
-| `RECORD` | Sau khi listener xử lý xong từng record |
-| `BATCH` | Sau khi listener xử lý xong toàn bộ record của poll batch |
-| `MANUAL` | Ứng dụng gọi acknowledge; container thực hiện commit theo ranh giới batch |
-| `MANUAL_IMMEDIATE` | Commit ngay khi acknowledge trên consumer thread; nếu gọi từ thread khác, hành vi được phối hợp theo container |
+| `RECORD` | After the listener finishes processing each record |
+| `BATCH` | After the listener finishes processing all records in the poll batch |
+| `MANUAL` | Application calls `acknowledge`; container commits at batch boundaries |
+| `MANUAL_IMMEDIATE` | Commits immediately when `acknowledge` is called on the consumer thread; if called from another thread, behavior is coordinated by the container |
 
-Tên và chi tiết cấu hình phụ thuộc phiên bản Spring Kafka. Không trộn lẫn việc container quản lý acknowledgement với việc tự gọi `consumer.commitSync()` trong listener nếu chưa cấu hình đúng chế độ thủ công. Với xử lý bất đồng bộ, cần dùng cơ chế acknowledgement hỗ trợ async của phiên bản Spring Kafka đang dùng và bảo đảm container không commit trước khi tác vụ hoàn tất.
+Exact names and configuration details depend on the Spring Kafka version. Do not mix container-managed acknowledgements with calling `consumer.commitSync()` directly in a listener unless configured properly for manual mode. For asynchronous processing, use the async acknowledgement mechanism supported by your Spring Kafka version and ensure the container does not commit before tasks complete.
 
-## 12. Chọn chiến lược theo loại công việc
+## 12. Choosing a Strategy by Workload Type
 
-| Use case | Gợi ý |
+| Use Case | Recommendation |
 |---|---|
-| Log/metrics không quan trọng, chấp nhận bỏ một ít record | Có thể dùng auto commit nếu xử lý đồng bộ hết mỗi poll batch |
-| Cập nhật database hoặc trạng thái đơn hàng | Tắt auto commit, xử lý xong mới `commitSync`/acknowledge; side effect idempotent |
-| Gửi email hoặc gọi API ngoài | Tắt auto commit, dùng idempotency key ở hệ thống đích; xử lý retry có kiểm soát |
-| Consume rồi produce sang Kafka | Dùng transaction và `sendOffsetsToTransaction()` nếu cần exactly-once trong Kafka |
-| Xử lý song song nhiều record | Tắt auto commit, quản lý watermark liên tục theo partition và commit từ consumer thread |
-| Xử lý mỗi record mất nhiều phút | Giới hạn batch, điều chỉnh poll interval hoặc pause/resume và tách worker có quản lý offset |
+| Non-critical logs/metrics where dropping a few records is acceptable | Auto commit may be used if each poll batch is processed completely synchronously |
+| Updating a database or order state | Disable auto commit, commitSync/acknowledge after processing; idempotent side effects |
+| Sending emails or calling external APIs | Disable auto commit, use idempotency keys at the target system; controlled retry handling |
+| Consume then produce to Kafka | Use transactions and `sendOffsetsToTransaction()` if exactly-once within Kafka is needed |
+| Parallel processing of many records | Disable auto commit, manage contiguous watermarks per partition and commit from consumer thread |
+| Each record takes several minutes to process | Limit batch size, tune poll interval or pause/resume and separate workers with offset management |
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Record đã được poll nhưng không thấy xử lý sau restart | Auto commit đã lưu position trước khi worker hoàn tất | Tắt auto commit; commit offset sau side effect hoặc sau khi worker hoàn tất |
-| Database có bản ghi trùng | Side effect thành công nhưng offset chưa commit | Dùng event ID, unique constraint hoặc inbox/dedup |
-| `CommitFailedException` | Consumer không còn là thành viên hợp lệ hoặc partition đã bị revoke | Kiểm tra poll interval, rebalance và quyền sở hữu partition; chấp nhận replay theo at-least-once |
-| Commit offset nhảy qua record đang xử lý | Commit position poll thay vì offset liên tục đã hoàn tất | Theo dõi completion watermark theo partition |
-| Consumer liên tục rebalance | Xử lý lâu, poll không đúng hạn hoặc heartbeat/network lỗi | Giảm `max.poll.records`, điều chỉnh `max.poll.interval.ms`, kiểm tra processing và network |
-| `auto.offset.reset=latest` làm thiếu dữ liệu ban đầu | Group chưa có offset và consumer bắt đầu ở cuối log | Chọn `earliest` hoặc cấp offset rõ ràng theo yêu cầu nghiệp vụ |
-| `commitAsync` báo lỗi nhưng ứng dụng bỏ qua | Không có callback hoặc không ghi nhận lỗi | Gắn callback, metric và commitSync ở ranh giới cần xác nhận |
+| Record was polled but not processed after restart | Auto commit saved position before worker finished | Disable auto commit; commit offsets after side effects or after worker completion |
+| Duplicate rows in database | Side effect succeeded but offset was not committed | Use event IDs, unique constraints, or inbox/dedup |
+| `CommitFailedException` | Consumer is no longer a valid member or partition was revoked | Check poll interval, rebalances, and partition ownership; accept at-least-once replay |
+| Committed offset jumped past an in-flight record | Committed poll position instead of contiguously completed offsets | Track completion watermark per partition |
+| Consumer rebalances continuously | Long processing, missed polls, or heartbeat/network issues | Reduce `max.poll.records`, tune `max.poll.interval.ms`, inspect processing and network |
+| `auto.offset.reset=latest` misses initial data | Group had no offset and consumer started at end of log | Choose `earliest` or seed offsets explicitly per business needs |
+| `commitAsync` fails silently | No callback or errors ignored | Attach callback, metrics, and use `commitSync` at confirmation boundaries |
 
-## 14. Bài thực hành và tự kiểm tra
+## 14. Practice Exercises and Self-Check
 
-### Thực hành A — Quan sát mất xử lý với auto commit
+### Practice A — Observing Lost Processing with Auto Commit
 
-1. Tạo topic `consumer-commit-lab` và gửi ít nhất 20 record có ID tăng dần.
-2. Tạo consumer group `commit-lab-auto`, bật `enable.auto.commit=true` và đặt `auto.commit.interval.ms=1000`.
-3. Poll một batch, đưa record vào executor xử lý chậm, rồi tiếp tục poll batch tiếp theo.
-4. Dừng process khi một số record vẫn đang xử lý.
-5. Khởi động consumer cùng group và quan sát committed offset.
-6. So sánh các record đã poll, đã xử lý thành công và các record không được xử lý lại.
+1. Create topic `consumer-commit-lab` and send at least 20 records with increasing IDs.
+2. Create consumer group `commit-lab-auto`, enable `enable.auto.commit=true`, and set `auto.commit.interval.ms=1000`.
+3. Poll a batch, submit records to a slow executor, then continue polling the next batch.
+4. Stop the process while some records are still processing.
+5. Start a consumer in the same group and observe the committed offset.
+6. Compare records polled, records successfully processed, and records that were never reprocessed.
 
-### Thực hành B — Quan sát duplicate với manual commit
+### Practice B — Observing Duplicates with Manual Commit
 
-1. Tạo consumer group mới và đặt `enable.auto.commit=false`.
-2. Poll một batch và xử lý từng record vào database.
-3. Dừng process sau khi database ghi thành công nhưng trước `commitSync()`.
-4. Khởi động lại consumer và quan sát record được đọc lại.
-5. Thêm unique constraint theo `eventId` hoặc bảng inbox để biến lần xử lý lại thành no-op an toàn.
+1. Create a new consumer group and set `enable.auto.commit=false`.
+2. Poll a batch and write each record to a database.
+3. Stop the process after the database write succeeds but before `commitSync()`.
+4. Restart the consumer and observe the record being read again.
+5. Add a unique constraint on `eventId` or an inbox table to turn reprocessing into a safe no-op.
 
-Chỉ thực hiện thử nghiệm dừng process trên cluster lab và database dùng riêng cho bài học.
+Run process-termination experiments only on a lab cluster and a database dedicated to this lesson.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Consumer position khác committed offset ở điểm nào?
-2. Vì sao commit offset cần lưu offset tiếp theo thay vì offset của record vừa xử lý?
-3. `enable.auto.commit` và `auto.commit.interval.ms` có giá trị mặc định nào trong Kafka 4.1?
-4. Điều kiện nào giúp auto commit hoạt động theo at-least-once trong poll loop đồng bộ?
-5. Vì sao xử lý bất đồng bộ rồi poll tiếp có thể làm mất record?
-6. Vì sao manual commit sau side effect vẫn có thể tạo duplicate?
-7. Khi nào chọn at-most-once và rủi ro là gì?
-8. `commitSync()` và `commitAsync()` khác nhau ra sao?
-9. Vì sao không được commit offset 13 nếu offset 11 vẫn đang xử lý?
-10. `max.poll.interval.ms` ảnh hưởng thế nào đến rebalance và commit?
-11. `auto.offset.reset` khác `enable.auto.commit` ở mục đích nào?
-12. Cần làm gì để có exactly-once khi kết quả nằm trong database hoặc một topic Kafka khác?
+1. How does consumer position differ from committed offset?
+2. Why must an offset commit save the next offset rather than the offset of the just-processed record?
+3. What are the default values of `enable.auto.commit` and `auto.commit.interval.ms` in Kafka 4.1?
+4. Under what condition can auto commit provide at-least-once in a synchronous poll loop?
+5. Why can asynchronous processing followed by continued polling lose records?
+6. Why can manual commits after side effects still create duplicates?
+7. When is at-most-once chosen and what is its risk?
+8. How do `commitSync()` and `commitAsync()` differ?
+9. Why must offset 13 not be committed if offset 11 is still processing?
+10. How does `max.poll.interval.ms` affect rebalances and commits?
+11. How does `auto.offset.reset` differ in purpose from `enable.auto.commit`?
+12. What is required to achieve exactly-once when results reside in a database or another Kafka topic?
 
-## Kết luận
+## Conclusion
 
-`enable.auto.commit` lưu consumer position định kỳ, nhưng không theo dõi việc xử lý nghiệp vụ đã hoàn tất. Nếu ứng dụng poll tiếp hoặc đóng consumer khi công việc của batch trước còn dang dở, offset có thể đi trước và làm mất xử lý. Nếu side effect đã thành công nhưng commit chưa hoàn tất, record có thể được đọc lại. Với nghiệp vụ quan trọng, thường tắt auto commit, commit sau xử lý, thiết kế side effect idempotent và quản lý offset theo từng partition. Exactly-once cần một transaction nguyên tử bao trùm cả kết quả lẫn tiến độ trong phạm vi hệ thống hỗ trợ.
+`enable.auto.commit` saves consumer position periodically, without tracking whether business processing has completed. If the application polls again or closes the consumer while work from the previous batch is still unfinished, offsets can move ahead and lose processing. If side effects succeed before committing, records may be read again. For critical business logic, usually disable auto commit, commit after processing, design idempotent side effects, and manage offsets per partition. Exactly-once requires an atomic transaction encompassing both results and progress within systems that support it.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — KafkaConsumer API: offsets, automatic commit and manual commit](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 - [Apache Kafka 4.1 — Consumer configuration](https://kafka.apache.org/41/configuration/consumer-configs/)

@@ -1,49 +1,49 @@
-# Whiteout và lý do xóa tệp không loại bỏ dữ liệu khỏi layer trước
+# Whiteouts and Why Deleting Files Does Not Remove Data from Earlier Layers
 
-Trong chương **Cấu trúc image, layers và filesystem của container**, whiteout là cơ chế biểu diễn việc xóa một đường dẫn khỏi filesystem hợp nhất của image. Cơ chế này giải thích vì sao một tệp đã bị xóa khi build image vẫn có thể chiếm dung lượng và còn tồn tại trong dữ liệu của layer trước đó.
+In the **Container Image Structure, Layers, and Filesystems** chapter, a whiteout is the mechanism used to represent deleting a path from an image's merged filesystem. This mechanism explains why a file deleted during an image build can still consume disk space and remain present inside an earlier layer's data.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào cách các layer filesystem kết hợp với nhau, cách whiteout thể hiện thao tác xóa và cách tránh đưa dữ liệu thừa hoặc bí mật vào image.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on how filesystem layers combine, how whiteouts represent deletion operations, and how to avoid introducing excess data or secrets into images.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cách image được ghép từ các layer filesystem.
-- Mô tả whiteout file và opaque whiteout trong định dạng layer OCI.
-- Giải thích vì sao lệnh xóa tệp ở layer mới không xóa byte đã lưu trong layer cũ.
-- Phân biệt xóa tệp ở layer trước với tạo rồi xóa tệp trong cùng một bước build.
-- Nhận biết rủi ro rò rỉ secret và dung lượng image tăng do lịch sử layer.
-- Chọn cách tổ chức Dockerfile, multi-stage build và build secret để tạo image gọn và an toàn.
+- Explain how an image is assembled from filesystem layers.
+- Describe whiteout files and opaque whiteouts in the OCI layer format.
+- Explain why a delete command in a new layer does not erase bytes stored in an old layer.
+- Distinguish deleting a file from an earlier layer versus creating and deleting a file in the same build step.
+- Recognize the risk of leaking secrets and inflating image size due to layer history.
+- Choose Dockerfile structure, multi-stage builds, and build secrets to produce lean and secure images.
 
-## 1. Vì sao image có nhiều layer?
+## 1. Why Do Images Have Multiple Layers?
 
-Container image thường được cấu tạo từ nhiều lớp filesystem bất biến. Mỗi layer chứa phần thay đổi filesystem được tạo ra trong một bước build hoặc được kế thừa từ image nền. Khi runtime sử dụng image, các layer được xếp chồng theo thứ tự để tạo ra một filesystem hợp nhất mà tiến trình container nhìn thấy.
+A container image is typically composed of multiple immutable filesystem layers. Each layer holds the filesystem changes produced in a build step or inherited from a base image. When the runtime uses an image, layers are stacked in order to construct a unified filesystem seen by the container process.
 
-Ví dụ, một image có thể có cấu trúc khái quát:
+For example, an image might have a conceptual structure like:
 
-1. Layer nền cung cấp các thư viện và tiện ích hệ thống.
-2. Layer tiếp theo cài runtime hoặc package cần thiết.
-3. Layer khác sao chép mã ứng dụng vào image.
-4. Layer cuối bổ sung cấu hình hoặc tài nguyên triển khai.
+1. A base layer providing system libraries and utilities.
+2. A subsequent layer installing the required runtime or packages.
+3. Another layer copying application code into the image.
+4. A final layer adding deployment configuration or assets.
 
-Các layer phía dưới được giữ nguyên khi layer mới được thêm vào. Cách tổ chức này giúp tái sử dụng layer giữa các image, tận dụng cache khi build và chỉ phân phối những layer cần thiết khi push hoặc pull image.
+Underlying layers stay unchanged when new layers are added on top. This organization enables reusing layers across images, leveraging build caches, and transferring only needed layers when pushing or pulling images.
 
 ~~~mermaid
 flowchart TB
-    L4["Layer 4: cấu hình ứng dụng"]
-    L3["Layer 3: mã ứng dụng"]
-    L2["Layer 2: thư viện và dependency"]
-    L1["Layer 1: image nền"]
-    FS["Filesystem hợp nhất nhìn thấy khi chạy"]
+    L4["Layer 4: application configuration"]
+    L3["Layer 3: application code"]
+    L2["Layer 2: libraries and dependencies"]
+    L1["Layer 1: base image"]
+    FS["Merged filesystem visible at runtime"]
     L4 --> FS
     L3 --> FS
     L2 --> FS
     L1 --> FS
 ~~~
 
-Filesystem hợp nhất thể hiện kết quả sau khi các layer được áp dụng theo thứ tự. Một tệp xuất hiện trong layer dưới có thể bị layer trên che khuất hoặc xóa khỏi góc nhìn hợp nhất. Điều đó không có nghĩa dữ liệu trong layer dưới bị sửa đổi.
+The merged filesystem reflects the outcome after layers are applied in sequence. A file present in a lower layer can be obscured or removed from the merged view by an upper layer. That does not mean the data in the lower layer was altered.
 
-## 2. Vấn đề khi xóa một tệp ở layer trước
+## 2. The Problem When Deleting a File from an Earlier Layer
 
-Giả sử Dockerfile có hai bước:
+Suppose a Dockerfile has two steps:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -51,40 +51,40 @@ RUN echo "credential=example" > /tmp/build-secret.txt
 RUN rm /tmp/build-secret.txt
 ~~~
 
-Sau bước build đầu tiên, layer mới chứa tệp **/tmp/build-secret.txt**. Bước thứ hai tạo một layer tiếp theo trong đó đường dẫn này đã bị xóa khỏi filesystem đang nhìn thấy.
+After the first build step, the new layer contains **/tmp/build-secret.txt**. The second step produces a subsequent layer in which that path has been deleted from the visible filesystem.
 
-Image được tạo bằng cách ghép layer đầu và layer thứ hai. Layer đầu vẫn là dữ liệu bất biến của image. Layer thứ hai phải ghi nhận rằng đường dẫn ở layer dưới không còn được hiển thị. Khi áp dụng các layer, runtime hoặc công cụ xử lý image sử dụng thông tin xóa để tạo ra filesystem hợp nhất không còn tệp đó.
+The image is built by combining the first and second layers. The first layer remains immutable image data. The second layer must record that the path from the lower layer is no longer visible. When applying the layers, the runtime or image-processing tool uses the deletion metadata to construct a merged filesystem without that file.
 
-Vì vậy, có hai kết quả khác nhau:
+Consequently, there are two distinct outcomes:
 
-- **Filesystem hợp nhất:** tiến trình chạy container không nhìn thấy **/tmp/build-secret.txt**.
-- **Dữ liệu image:** nội dung tệp vẫn có thể tồn tại trong blob của layer đầu và được phân phối cùng image.
+- **Merged filesystem:** the running container process does not see **/tmp/build-secret.txt**.
+- **Image data:** the file's contents can still exist inside the first layer's blob and be distributed along with the image.
 
-Lệnh **rm** thay đổi trạng thái filesystem ở bước hiện tại. Nó không viết lại layer bất biến đã được tạo trước đó. Đây là nguyên nhân khiến image có thể lớn dù các tệp đã bị xóa khỏi filesystem cuối cùng.
+The **rm** command alters the filesystem state of the current step. It does not rewrite an immutable layer created earlier. This is why an image can remain large even after files have been deleted from the final filesystem.
 
-## 3. Whiteout là gì?
+## 3. What Is a Whiteout?
 
-**Whiteout** là dấu hiệu trong một layer dùng để chỉ rằng một đường dẫn ở layer thấp hơn phải bị ẩn hoặc xóa khỏi filesystem hợp nhất. Trong định dạng layer OCI dạng tar, whiteout được biểu diễn bằng một tệp đánh dấu có tên bắt đầu bằng tiền tố **.wh.**.
+A **whiteout** is a marker inside a layer indicating that a path from a lower layer must be hidden or removed from the merged filesystem. In the tar-based OCI layer format, a whiteout is represented by a marker file whose name begins with the **.wh.** prefix.
 
-Nếu layer dưới có tệp:
+If a lower layer contains the file:
 
 ~~~text
 /etc/app/legacy.conf
 ~~~
 
-Layer trên có thể chứa whiteout:
+The upper layer can contain a whiteout:
 
 ~~~text
 /etc/app/.wh.legacy.conf
 ~~~
 
-Khi layer trên được áp dụng, whiteout cho biết mục **legacy.conf** từ layer thấp hơn phải bị loại khỏi góc nhìn filesystem hợp nhất. Bản thân dấu whiteout không xuất hiện như một tệp thông thường trong filesystem cuối cùng của container.
+When the upper layer is applied, the whiteout indicates that the **legacy.conf** entry from the lower layer must be omitted from the merged filesystem view. The whiteout marker itself does not appear as a normal file in the container's final filesystem.
 
-Whiteout thường được biểu diễn như một tệp rỗng trong archive layer OCI. Đây là quy ước của định dạng layer; cơ chế lưu trữ bên dưới của một snapshotter hoặc filesystem driver có thể dùng cách biểu diễn nội bộ khác.
+A whiteout is typically stored as an empty file inside an OCI layer archive. This is a layer-format convention; the underlying storage mechanism of a snapshotter or filesystem driver may use a different internal representation.
 
-### Ví dụ trước và sau khi áp dụng whiteout
+### Example Before and After Applying a Whiteout
 
-Giả sử layer 1 chứa:
+Suppose layer 1 contains:
 
 ~~~text
 etc/
@@ -93,7 +93,7 @@ etc/
     └── legacy.conf
 ~~~
 
-Layer 2 chứa:
+Layer 2 contains:
 
 ~~~text
 etc/
@@ -102,7 +102,7 @@ etc/
     └── override.conf
 ~~~
 
-Sau khi áp dụng layer 2, filesystem hợp nhất nhìn thấy:
+After applying layer 2, the merged filesystem sees:
 
 ~~~text
 etc/
@@ -111,31 +111,31 @@ etc/
     └── override.conf
 ~~~
 
-Tệp **legacy.conf** không còn được nhìn thấy. Tuy nhiên, byte của **legacy.conf** vẫn có thể nằm trong blob layer 1. Whiteout chỉ điều khiển cách hợp nhất layer, không sửa nội dung layer đã được tạo.
+The **legacy.conf** file is no longer visible. However, the bytes of **legacy.conf** can still sit inside layer 1's blob. Whiteouts only govern how layers are merged; they do not modify layers that have already been created.
 
-## 4. Whiteout cho tệp và opaque whiteout cho thư mục
+## 4. File Whiteouts and Directory Opaque Whiteouts
 
-Có hai trường hợp cần phân biệt khi layer trên loại bỏ nội dung từ layer dưới.
+Two cases must be distinguished when an upper layer removes content from lower layers.
 
-### Whiteout cho một đường dẫn
+### Whiteout for a Single Path
 
-Whiteout tên **.wh.<tên-tệp>** nằm trong cùng thư mục với đường dẫn cần ẩn. Ví dụ:
+A whiteout named **.wh.<filename>** sits in the same directory as the path to hide. For example:
 
 ~~~text
-Layer dưới:
+Lower layer:
 opt/app/cache.db
 
-Layer trên:
+Upper layer:
 opt/app/.wh.cache.db
 ~~~
 
-Khi áp dụng layer trên, **cache.db** từ layer dưới bị ẩn trong filesystem hợp nhất. Những tệp khác trong **opt/app** vẫn được giữ lại nếu không có dấu whiteout tương ứng.
+When the upper layer is applied, **cache.db** from the lower layer is hidden in the merged filesystem. Other files in **opt/app** are preserved if they do not have matching whiteout markers.
 
-### Opaque whiteout cho nội dung thư mục
+### Opaque Whiteout for Directory Contents
 
-Một thư mục có thể cần che toàn bộ các mục được kế thừa từ những layer thấp hơn. OCI dùng tên đặc biệt **.wh..wh..opq** bên trong thư mục đó để biểu thị thư mục opaque.
+A directory may need to hide all entries inherited from lower layers. OCI uses the special name **.wh..wh..opq** inside that directory to indicate an opaque directory.
 
-Ví dụ layer dưới có:
+For example, the lower layer has:
 
 ~~~text
 var/cache/
@@ -144,7 +144,7 @@ var/cache/
     └── entry.dat
 ~~~
 
-Layer trên có:
+The upper layer has:
 
 ~~~text
 var/cache/
@@ -152,74 +152,74 @@ var/cache/
 └── fresh.bin
 ~~~
 
-Sau khi áp dụng layer trên, nội dung từ layer thấp hơn trong **var/cache** bị che khuất; filesystem hợp nhất chỉ nhìn thấy **fresh.bin** trong thư mục đó. Các tệp khác ở những thư mục không bị đánh dấu opaque vẫn được hợp nhất bình thường.
+After applying the upper layer, contents from lower layers inside **var/cache** are obscured; the merged filesystem sees only **fresh.bin** inside that directory. Files in other directories not marked opaque continue merging normally.
 
-| Dấu hiệu | Phạm vi tác động | Kết quả trong filesystem hợp nhất |
+| Marker | Scope of impact | Result in merged filesystem |
 |---|---|---|
-| **.wh.filename** | Một đường dẫn có tên filename trong cùng thư mục | Ẩn đường dẫn tương ứng từ layer thấp hơn |
-| **.wh..wh..opq** | Các mục được kế thừa bên trong thư mục chứa dấu hiệu | Không đưa nội dung của thư mục đó từ layer thấp hơn vào kết quả |
+| **.wh.filename** | A single path named `filename` in the same directory | Hides the matching path from lower layers |
+| **.wh..wh..opq** | Inherited entries inside the directory containing the marker | Excludes contents of that directory from lower layers |
 
-Opaque whiteout không có nghĩa là xóa toàn bộ thư mục ở mọi layer. Nó làm cho thư mục ở layer hiện tại trở thành điểm bắt đầu nội dung, không kế thừa các mục từ thư mục cùng đường dẫn ở layer thấp hơn. Các mục mới trong layer hiện tại vẫn xuất hiện.
+An opaque whiteout does not mean deleting the entire directory across every layer. It turns the directory in the current layer into a fresh starting point, inheriting no entries from the same-named directory in lower layers. New entries in the current layer still appear.
 
-## 5. OCI whiteout và cách filesystem driver hiện thực
+## 5. OCI Whiteouts and Filesystem Driver Implementation
 
-Định dạng image OCI mô tả whiteout ở mức layer archive. Khi áp dụng một layer, công cụ giải nén hoặc snapshotter phải nhận biết các dấu whiteout để xử lý thao tác xóa trước khi tạo filesystem hợp nhất.
+The OCI image specification describes whiteouts at the layer archive level. When applying a layer, extraction tools or snapshotters must recognize whiteout markers to process deletions before presenting the merged filesystem.
 
-Trên Linux, OverlayFS là một cơ chế thường được dùng để ghép các thư mục layer:
+On Linux, OverlayFS is a common mechanism for merging layer directories:
 
-- **lowerdir** chứa các lớp chỉ đọc phía dưới.
-- **upperdir** chứa thay đổi của lớp trên cùng.
-- **merged** là góc nhìn filesystem hợp nhất mà tiến trình sử dụng.
-- **workdir** là vùng làm việc mà OverlayFS sử dụng cho các thao tác nội bộ.
+- **lowerdir** holds the read-only underlying layers.
+- **upperdir** holds changes for the topmost layer.
+- **merged** is the unified filesystem view used by processes.
+- **workdir** is the workspace used by OverlayFS for internal operations.
 
-Trong OverlayFS, một whiteout có thể được biểu diễn bằng một character device có major/minor bằng 0/0 trong upper layer. Một thư mục opaque có thể được biểu diễn bằng extended attribute, thường là **trusted.overlay.opaque** hoặc thuộc tính tương ứng theo cấu hình. Công cụ chuyển đổi giữa layer OCI và OverlayFS xử lý khác biệt biểu diễn này.
+In OverlayFS, a whiteout may be represented by a character device with major/minor numbers `0/0` in the upper layer. An opaque directory may be represented by an extended attribute, typically **trusted.overlay.opaque** or a configured equivalent. Conversion tools between OCI layers and OverlayFS handle these representation differences.
 
 ~~~mermaid
 flowchart TB
     subgraph STACK["Overlay filesystem"]
-        U["upperdir: thay đổi mới và whiteout"]
+        U["upperdir: new changes and whiteouts"]
         L2["lowerdir: layer 2"]
         L1["lowerdir: layer 1"]
-        M["merged: filesystem hợp nhất"]
+        M["merged: merged filesystem"]
         U --> M
         L2 --> M
         L1 --> M
     end
-    P["Tiến trình container"] --> M
+    P["Container process"] --> M
 ~~~
 
-Không nên giả định rằng mọi runtime, snapshotter hoặc filesystem driver đều lưu whiteout dưới dạng một tệp **.wh.** nhìn thấy trực tiếp trên host. Tên **.wh.** là quy ước trong layer tar của OCI; cơ chế lưu trữ đang hoạt động có thể chuyển nó thành metadata hoặc một kiểu whiteout khác.
+Do not assume every runtime, snapshotter, or filesystem driver stores whiteouts as visible **.wh.** files on the host. The **.wh.** naming is an OCI tar-layer convention; an active storage backend may translate it into metadata or another whiteout representation.
 
-Điểm nhất quán giữa các cách triển khai là ý nghĩa: một layer mới có thể làm cho đường dẫn ở layer dưới không còn xuất hiện trong filesystem hợp nhất, trong khi nội dung của layer dưới vẫn bất biến.
+What remains consistent across implementations is the semantics: a new layer can cause a lower-layer path to disappear from the merged filesystem while the lower layer's content remains immutable.
 
-## 6. Tạo và xóa trong cùng layer khác với xóa ở layer sau
+## 6. Creating and Deleting in the Same Layer vs. Deleting in a Later Layer
 
-Điều quan trọng khi viết Dockerfile là ranh giới layer. Nếu một tệp được tạo trong một bước build rồi xóa trong một bước build kế tiếp, tệp đã tồn tại trong layer trước. Bước sau cần whiteout để che nó và dữ liệu cũ vẫn nằm trong image.
+Layer boundaries are crucial when writing Dockerfiles. If a file is created in one build step and deleted in a subsequent step, the file already exists in the earlier layer. The later step requires a whiteout to hide it, and the old data stays in the image.
 
-Ngược lại, nếu tệp được tạo rồi xóa trong cùng một bước **RUN**, snapshot cuối cùng của bước đó thường không chứa tệp. Không có tệp ở layer thấp hơn cần che, vì vậy layer kết quả không cần whiteout cho tệp đó.
+Conversely, if the file is created and deleted within the same **RUN** step, the final snapshot of that step usually does not contain the file. There is no lower-layer file to hide, so the resulting layer needs no whiteout for that file.
 
-Hai cách viết:
+Two ways of writing this:
 
 ~~~dockerfile
-# Cách A: tạo và xóa ở hai layer khác nhau
+# Approach A: create and delete in two different layers
 FROM alpine:3.20
 RUN dd if=/dev/urandom of=/payload.bin bs=1M count=16
 RUN rm /payload.bin
 ~~~
 
 ~~~dockerfile
-# Cách B: tạo và xóa trong cùng một layer
+# Approach B: create and delete in the same layer
 FROM alpine:3.20
 RUN dd if=/dev/urandom of=/payload.bin bs=1M count=16 && rm /payload.bin
 ~~~
 
-Ở cách A, layer đầu chứa dữ liệu ngẫu nhiên 16 MiB. Layer thứ hai chứa thay đổi xóa tệp, nhưng layer đầu vẫn được giữ. Ở cách B, tệp không còn tồn tại tại thời điểm snapshot của bước RUN hoàn tất nên dữ liệu đó thường không được đưa vào layer kết quả của image cuối.
+In approach A, the first layer holds 16 MiB of random data. The second layer holds the deletion delta, yet the first layer is retained. In approach B, the file no longer exists when the `RUN` step snapshot completes, so that data is typically omitted from the final image's resulting layer.
 
-Ví dụ trên dùng **/dev/urandom** để tạo dữ liệu khó nén, giúp chênh lệch dung lượng dễ quan sát. Kết quả thực tế phụ thuộc builder, cache, định dạng image và cách báo cáo kích thước; hãy so sánh history và kích thước image thay vì dựa vào một con số cố định.
+The example uses **/dev/urandom** to produce incompressible data so size differences are easy to observe. Actual results depend on the builder, cache, image format, and size reporting; compare history and image sizes rather than relying on a fixed number.
 
-### Thực hành so sánh hai cách build
+### Hands-On Lab Comparing Both Approaches
 
-Trong thư mục thực hành, tạo hai Dockerfile:
+In a practice directory, create two Dockerfiles:
 
 **Dockerfile.split**
 
@@ -236,14 +236,14 @@ FROM alpine:3.20
 RUN dd if=/dev/urandom of=/payload.bin bs=1M count=16 && rm /payload.bin
 ~~~
 
-Build hai image:
+Build both images:
 
 ~~~bash
 docker build -f Dockerfile.split -t whiteout-demo:split .
 docker build -f Dockerfile.single -t whiteout-demo:single .
 ~~~
 
-Kiểm tra history và kích thước:
+Inspect history and size:
 
 ~~~bash
 docker history whiteout-demo:split
@@ -252,18 +252,18 @@ docker image inspect --format '{{.Size}}' whiteout-demo:split
 docker image inspect --format '{{.Size}}' whiteout-demo:single
 ~~~
 
-Kiểm tra filesystem cuối:
+Verify the final filesystem:
 
 ~~~bash
 docker run --rm whiteout-demo:split sh -c 'test ! -e /payload.bin && echo "payload absent"'
 docker run --rm whiteout-demo:single sh -c 'test ! -e /payload.bin && echo "payload absent"'
 ~~~
 
-Cả hai container đều không nhìn thấy **/payload.bin**. Tuy nhiên, image **split** vẫn có layer chứa dữ liệu tệp trước khi xóa; image **single** thường không chứa dữ liệu đó trong layer kết quả. Đây là minh họa trực tiếp cho khác biệt giữa trạng thái filesystem cuối và dữ liệu được lưu trong lịch sử layer.
+Neither container sees **/payload.bin**. However, the **split** image still contains a layer holding the file's data prior to deletion; the **single** image typically excludes that data from its resulting layer. This directly illustrates the difference between the final filesystem state and data stored in layer history.
 
-## 7. Whiteout không phải công cụ xóa an toàn dữ liệu nhạy cảm
+## 7. Whiteouts Are Not a Tool for Securely Erasing Sensitive Data
 
-Một sai lầm nguy hiểm là đưa secret vào image rồi xóa ở bước build sau:
+A dangerous mistake is copying a secret into an image and deleting it in a later build step:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -271,25 +271,25 @@ COPY deploy-token.txt /run/secrets/deploy-token.txt
 RUN rm /run/secrets/deploy-token.txt
 ~~~
 
-Container tạo từ image cuối có thể không nhìn thấy tệp token. Tuy nhiên, layer được tạo từ lệnh COPY vẫn có thể chứa token. Người có image có thể trích xuất layer hoặc đọc blob của image để khôi phục dữ liệu đó.
+Containers created from the final image will not see the token file. However, the layer created by the `COPY` instruction can still contain the token. Anyone with access to the image can extract layers or inspect image blobs to recover that data.
 
-Whiteout chỉ thay đổi góc nhìn filesystem hợp nhất. Nó không ghi đè byte cũ, không mã hóa dữ liệu và không bảo đảm xóa blob khỏi registry hoặc cache build.
+A whiteout only alters the merged filesystem view. It does not overwrite old bytes, encrypt data, or guarantee removing blobs from registries or build caches.
 
-Nếu secret đã bị đưa vào một image được phân phối, cần coi secret đó là đã lộ:
+If a secret was baked into a distributed image, treat that secret as compromised:
 
-1. Thu hồi hoặc xoay vòng credential.
-2. Xác định image tag, digest và các nơi đã nhận image.
-3. Thay thế image bằng bản build không chứa secret.
-4. Xử lý các tag, image và cache cũ theo chính sách lưu giữ của registry và hệ thống build.
-5. Kiểm tra log build, artifact và những nguồn khác có thể đã lưu credential.
+1. Revoke or rotate the credential.
+2. Identify image tags, digests, and every place that received the image.
+3. Replace the image with a build that never contained the secret.
+4. Clean up old tags, images, and caches per registry and build system retention policies.
+5. Audit build logs, artifacts, and other sources that may have recorded the credential.
 
-Việc xóa tag khỏi registry không nhất thiết xóa ngay blob layer. Registry có thể giữ blob để phục vụ tag khác, theo chính sách retention hoặc chờ quá trình garbage collection. Vì vậy, cần phối hợp quy trình xử lý sự cố secret với quản trị registry.
+Removing a tag from a registry does not necessarily delete layer blobs immediately. The registry may retain blobs referenced by other tags, under retention policies, or awaiting garbage collection. Coordinate secret incident response with registry administration.
 
-## 8. Cách tránh layer chứa dữ liệu không cần thiết
+## 8. How to Avoid Layers Containing Unnecessary Data
 
-### Gộp thao tác tạo và dọn dẹp trong cùng bước
+### Combine Creation and Cleanup in the Same Step
 
-Nếu cần tải package hoặc tạo artifact tạm để build, hãy xóa dữ liệu tạm trong cùng bước RUN khi phù hợp:
+When you need to download packages or generate temporary build artifacts, remove temporary data within the same `RUN` step when appropriate:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -298,11 +298,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Các file danh sách package được xóa trong cùng bước cài đặt, tránh để lại dữ liệu không cần thiết trong layer riêng phía dưới. Việc này cũng giúp image gọn hơn.
+Package index lists are deleted within the same installation step, preventing unnecessary data from persisting in a separate lower layer. This also keeps the image smaller.
 
-### Dùng multi-stage build
+### Use Multi-Stage Builds
 
-Multi-stage build tách môi trường biên dịch khỏi image runtime cuối. Các công cụ build và file trung gian có thể nằm trong stage builder, còn stage cuối chỉ nhận artifact cần chạy.
+Multi-stage builds separate compilation environments from the final runtime image. Build tools and intermediate files can stay in the builder stage while the final stage receives only runtime artifacts.
 
 ~~~dockerfile
 FROM golang:1.23 AS builder
@@ -315,11 +315,11 @@ COPY --from=builder /out/service /usr/local/bin/service
 ENTRYPOINT ["/usr/local/bin/service"]
 ~~~
 
-Image cuối được tạo từ stage Alpine và artifact được sao chép từ builder. Các layer chỉ thuộc stage builder không được đưa vào manifest của image cuối, dù chúng có thể vẫn tồn tại trong cache build cục bộ. Cần phân biệt image được publish với dữ liệu cache mà builder lưu giữ.
+The final image starts from the Alpine stage and copies the artifact from the builder. Layers belonging only to the builder stage are excluded from the final image manifest, though they may still reside in local build caches. Distinguish published images from cached data retained by the builder.
 
-### Dùng secret mount khi build
+### Use Secret Mounts During Builds
 
-Với BuildKit, có thể mount secret tạm thời trong một bước RUN để công cụ build sử dụng mà không đưa secret vào layer kết quả:
+With BuildKit, you can temporarily mount a secret during a `RUN` step so build tools can use it without persisting the secret into the resulting layer:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -329,19 +329,19 @@ RUN --mount=type=secret,id=repo_token \
     ./fetch-private-dependency.sh
 ~~~
 
-Build với secret được cấp từ môi trường:
+Build with the secret supplied from the environment:
 
 ~~~bash
 docker build --secret id=repo_token,src=./repo-token.txt -t service:1.0 .
 ~~~
 
-Đường dẫn secret trong ví dụ chỉ dùng cho môi trường thực hành. Không commit file secret vào repository hoặc build context. BuildKit secret mount chỉ cấp secret trong thời gian chạy bước build; script vẫn cần tránh in secret ra log, ghi nó vào artifact hoặc sao chép nó sang đường dẫn khác trong layer.
+The secret path in the example is for practice environments only. Never commit secret files to repositories or build contexts. A BuildKit secret mount supplies the secret only while that build step runs; scripts must still avoid printing the secret to logs, writing it into artifacts, or copying it to another path in the layer.
 
-Không nên dùng ARG hoặc ENV như nơi lưu secret lâu dài trong Dockerfile. Giá trị có thể xuất hiện trong metadata, lịch sử build hoặc môi trường của image tùy cách sử dụng.
+Do not use `ARG` or `ENV` as long-term storage for secrets in a Dockerfile. Values can appear in metadata, build history, or the image environment depending on how they are used.
 
-### Giới hạn build context
+### Restrict the Build Context
 
-Tạo file **.dockerignore** để loại những tệp không cần gửi vào build context:
+Create a **.dockerignore** file to exclude files that should not be sent to the build context:
 
 ~~~text
 .git
@@ -353,19 +353,19 @@ node_modules
 dist
 ~~~
 
-Danh sách cần điều chỉnh theo dự án. Không đưa secret vào context nếu không cần thiết; ignore là một lớp phòng ngừa hữu ích nhưng không thay thế việc quản lý secret đúng cách.
+Tailor this list to your project. Avoid placing secrets in the context whenever unnecessary; ignoring files is a useful safeguard, not a substitute for proper secret management.
 
-## 9. Layer, image size, cache và registry
+## 9. Layers, Image Size, Cache, and Registries
 
-Whiteout có ảnh hưởng đến cách đọc kích thước image và cách image được phân phối:
+Whiteouts affect how image sizes are interpreted and how images are distributed:
 
-- **Filesystem cuối nhỏ không đồng nghĩa image nhỏ.** Tệp bị whiteout vẫn có thể nằm trong layer trước.
-- **Layer bất biến có thể được dùng chung.** Nếu nhiều image tham chiếu cùng layer, registry hoặc máy host có thể tái sử dụng blob đó.
-- **Xóa tệp ở layer mới không thu nhỏ layer cũ.** Muốn loại bỏ dữ liệu khỏi image phát hành, cần build lại image sao cho dữ liệu không có trong các layer được giữ lại.
-- **Tag mới không xóa dữ liệu lịch sử ngay lập tức.** Blob không còn được tham chiếu có thể vẫn tồn tại cho đến khi registry dọn dẹp theo chính sách.
-- **Build cache có vòng đời riêng.** Xóa image không nhất thiết xóa cache của builder; cache có thể chứa đầu vào hoặc intermediate artifact cần được quản lý riêng.
+- **A small final filesystem does not mean a small image.** Whiteout-hidden files can still live in earlier layers.
+- **Immutable layers can be shared.** If multiple images reference the same layer, registries or hosts can reuse that blob.
+- **Deleting files in a new layer does not shrink old layers.** To remove data from a released image, rebuild the image so the data never enters retained layers.
+- **Pushing a new tag does not immediately delete historical data.** Unreferenced blobs may remain until the registry cleans them up according to policy.
+- **Build caches have their own lifecycle.** Removing an image does not necessarily clear builder caches; caches may retain inputs or intermediate artifacts that need separate management.
 
-Khi đánh giá image, nên xem đồng thời:
+When evaluating an image, inspect these together:
 
 ~~~bash
 docker image ls
@@ -373,53 +373,53 @@ docker history --no-trunc service:1.0
 docker image inspect service:1.0
 ~~~
 
-**docker image ls** cho biết kích thước image theo cách Docker hiển thị. **docker history** giúp xác định bước build nào tạo layer lớn. **docker image inspect** cung cấp metadata và tổng kích thước image. Các số liệu có thể chịu ảnh hưởng của layer dùng chung, nén và builder; không nên cộng máy móc kích thước các dòng history để suy ra chính xác dung lượng tải xuống.
+**docker image ls** shows the image size as displayed by Docker. **docker history** helps identify which build steps created large layers. **docker image inspect** provides metadata and total image size. Metrics can be affected by shared layers, compression, and builders; do not mechanically sum history lines to derive exact download volume.
 
-## 10. Quy trình xử lý khi phát hiện tệp bị xóa nhưng image vẫn lớn
+## 10. Troubleshooting Process When Files Are Deleted but the Image Remains Large
 
-Khi image có dung lượng bất thường dù filesystem cuối không còn tệp lớn, có thể điều tra theo trình tự:
+When an image has an unusually large size despite large files missing from the final filesystem, investigate in this order:
 
-1. Xác định đường dẫn và bước Dockerfile đã tạo tệp.
-2. Kiểm tra bước xóa có nằm trong một layer khác hay cùng bước RUN với thao tác tạo tệp.
-3. Dùng **docker history** để tìm layer tạo dữ liệu và layer xóa dữ liệu.
-4. Kiểm tra nội dung image bằng công cụ phân tích layer nếu cần xác định tệp nào còn nằm trong blob.
-5. Sửa Dockerfile để tạo và dọn dẹp dữ liệu tạm trong cùng layer, hoặc chuyển build artifact sang multi-stage build.
-6. Build lại image mới và kiểm tra filesystem cuối, history cùng kích thước.
-7. Nếu image cũ đã được push, xử lý tag, digest, cache và retention theo quy trình của registry.
+1. Identify the path and Dockerfile step that created the file.
+2. Check whether deletion occurred in a separate layer or in the same `RUN` step as creation.
+3. Use **docker history** to locate the layer that created the data and the layer that deleted it.
+4. Inspect image contents with a layer analysis tool if you need to see which files remain inside blobs.
+5. Update the Dockerfile to create and clean up temporary data in the same layer, or move build artifacts to a multi-stage build.
+6. Rebuild the image and verify the final filesystem, history, and size.
+7. If the old image was already pushed, handle tags, digests, caches, and retention per registry procedures.
 
-Không nên cố sửa trực tiếp một layer đã phát hành. Image được thiết kế để bất biến; cách đáng tin cậy là tạo image mới từ Dockerfile và đầu vào đã được điều chỉnh.
+Never attempt to patch a published layer directly. Images are designed to be immutable; the reliable approach is building a new image from a corrected Dockerfile and inputs.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**“Lệnh rm xóa byte khỏi toàn bộ image.”** Lệnh xóa cập nhật filesystem của bước hiện tại. Nếu tệp nằm trong layer trước, layer mới cần whiteout để ẩn đường dẫn; byte cũ vẫn nằm trong layer trước.
+**"The `rm` command removes bytes from the entire image."** A delete command updates the current step's filesystem. If the file exists in an earlier layer, the new layer needs a whiteout to hide the path; old bytes remain in the earlier layer.
 
-**“Whiteout là một tệp rỗng xuất hiện trong container.”** Tên whiteout trong archive OCI là metadata biểu diễn thao tác xóa. Khi áp dụng layer, công cụ xử lý nó và không đưa dấu whiteout thành tệp thông thường trong filesystem hợp nhất.
+**"A whiteout is an empty file that shows up inside the container."** Whiteout names in OCI archives are metadata representing deletion. When applying layers, tools process them and do not expose whiteout markers as ordinary files in the merged filesystem.
 
-**“Xóa cả thư mục luôn giống xóa từng tệp.”** Xóa một đường dẫn và làm thư mục opaque là các thao tác có phạm vi khác nhau. Opaque whiteout che nội dung được kế thừa của thư mục từ layer dưới, trong khi whiteout thông thường nhắm đến một đường dẫn.
+**"Deleting a whole directory is always the same as deleting individual files."** Deleting one path and making a directory opaque have different scopes. An opaque whiteout hides inherited contents of the directory from lower layers, whereas a regular whiteout targets a single path.
 
-**“Tạo rồi xóa ở hai lệnh RUN tương đương một lệnh RUN.”** Mỗi bước RUN thường tạo một layer. Khi xóa ở bước sau, dữ liệu của bước trước vẫn nằm trong image. Tạo và xóa trong cùng bước giúp snapshot cuối của bước không giữ tệp đó.
+**"Creating and deleting across two `RUN` commands equals one `RUN` command."** Each `RUN` step typically creates a layer. Deleting in a later step leaves the earlier step's data in the image. Creating and deleting in the same step ensures the step's final snapshot does not retain that file.
 
-**“Secret đã xóa khỏi container là an toàn.”** Secret có thể vẫn tồn tại trong layer cũ, build cache, registry blob, log hoặc artifact khác. Cần coi credential đã bị đưa vào image là có nguy cơ lộ và xoay vòng nó.
+**"A secret deleted from the container is safe."** The secret may still exist in older layers, build caches, registry blobs, logs, or other artifacts. Treat any credential ever placed into an image as potentially compromised and rotate it.
 
-**“Xóa tag khỏi registry là xóa mọi layer.”** Blob có thể được tag khác tham chiếu hoặc còn được giữ theo chính sách retention. Garbage collection thường là một quy trình riêng.
+**"Deleting a tag from a registry deletes every layer."** Blobs may still be referenced by other tags or retained under retention policies. Garbage collection is usually a separate process.
 
-## 12. Kiểm tra mức độ hiểu bài
+## 12. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Layer A tạo **/opt/app/debug.log**, layer B chạy **rm /opt/app/debug.log**. Vì sao container không nhìn thấy tệp nhưng image vẫn có thể chứa dữ liệu log?
-2. Layer trên có **/etc/app/.wh.old.conf**. Whiteout này có tác dụng gì khi ghép filesystem?
-3. Thư mục **/var/cache** ở layer trên có marker **.wh..wh..opq**. Nội dung nào từ các layer thấp hơn bị ảnh hưởng và tệp mới trong layer trên có xuất hiện không?
-4. Vì sao tạo và xóa tệp trong cùng một lệnh RUN thường tạo image nhỏ hơn so với tạo ở RUN đầu rồi xóa ở RUN tiếp theo?
-5. Một developer sao chép token vào image rồi xóa token trong layer sau. Những nơi nào vẫn có thể lưu token và cần xử lý ra sao?
-6. Vì sao multi-stage build giúp image runtime không chứa các layer builder, nhưng cache build vẫn cần được quản lý?
-7. Hãy dùng **docker history** và **docker image inspect** để so sánh hai image được build từ ví dụ ở mục 6. Giải thích vì sao filesystem cuối có thể giống nhau trong khi kích thước image khác nhau.
+1. Layer A creates **/opt/app/debug.log**, and layer B runs **rm /opt/app/debug.log**. Why does the container not see the file while the image can still hold the log data?
+2. An upper layer contains **/etc/app/.wh.old.conf**. What effect does this whiteout have when merging filesystems?
+3. The **/var/cache** directory in an upper layer contains the **.wh..wh..opq** marker. Which contents from lower layers are affected, and do new files in the upper layer appear?
+4. Why does creating and deleting a file in a single `RUN` instruction typically produce a smaller image than creating it in one `RUN` and deleting it in the next?
+5. A developer copies a token into an image and deletes it in a later layer. Where could the token still exist, and what actions must be taken?
+6. Why do multi-stage builds keep builder layers out of the runtime image while still requiring build cache management?
+7. Use **docker history** and **docker image inspect** to compare the two images built from the Section 6 example. Explain why their final filesystems look identical while their image sizes differ.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Image được ghép từ các layer filesystem bất biến. Layer mới mô tả thay đổi so với những layer trước.
-- Whiteout biểu diễn thao tác xóa đường dẫn ở layer thấp hơn. Trong layer tar OCI, whiteout thông thường dùng tên **.wh.<tên-tệp>**.
-- **.wh..wh..opq** đánh dấu thư mục opaque, khiến nội dung của thư mục đó từ layer thấp hơn không được đưa vào filesystem hợp nhất.
-- Whiteout làm tệp biến mất khỏi filesystem hợp nhất nhưng không xóa byte khỏi layer cũ. Vì vậy, image vẫn có thể lớn dù tệp không còn xuất hiện khi container chạy.
-- Tạo và xóa dữ liệu tạm trong cùng bước build, dùng multi-stage build và BuildKit secret mount giúp giảm layer thừa và tránh đưa secret vào image.
-- Khi secret đã xuất hiện trong image được phân phối, cần xoay vòng credential và xử lý image, cache, tag, blob cùng các artifact liên quan theo quy trình phù hợp.
+- Images are assembled from immutable filesystem layers. New layers describe deltas relative to earlier layers.
+- Whiteouts represent deleting a lower-layer path. In OCI tar layers, regular whiteouts use the name **.wh.<filename>**.
+- **.wh..wh..opq** marks an opaque directory, excluding that directory's contents from lower layers in the merged filesystem.
+- Whiteouts make files disappear from the merged filesystem without erasing bytes from older layers. Consequently, images can remain large even when files no longer appear at runtime.
+- Creating and cleaning up temporary data in the same build step, using multi-stage builds, and using BuildKit secret mounts reduce unnecessary layers and prevent baking secrets into images.
+- When a secret has entered a distributed image, rotate the credential and handle images, caches, tags, blobs, and related artifacts according to proper incident procedures.

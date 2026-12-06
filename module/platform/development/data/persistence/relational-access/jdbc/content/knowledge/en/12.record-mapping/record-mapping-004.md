@@ -1,30 +1,30 @@
-# Xử lý cột nullable và thuộc tính tùy chọn
+# Handling Nullable Columns and Optional Properties
 
-Trong JDBC, ánh xạ một hàng của `ResultSet` thành đối tượng Java tưởng như chỉ là gọi các phương thức `getXxx()`. Tuy nhiên, khi cột SQL cho phép `NULL`, lựa chọn kiểu Java và cách đọc giá trị quyết định liệu ứng dụng còn phân biệt được **không có dữ liệu**, **giá trị 0**, **`false`**, **chuỗi rỗng** và **không tìm thấy bản ghi** hay không.
+In JDBC, mapping a `ResultSet` row into a Java object might seem as simple as calling `getXxx()` methods. However, when SQL columns allow `NULL`, your choice of Java types and reading methods determines whether the application can still distinguish **missing data**, **zero**, **`false`**, **an empty string**, and **record not found**.
 
-Bài học thuộc chủ đề **Ánh xạ bản ghi** của module **JDBC**: sử dụng `DataSource`, `PreparedStatement`, `ResultSet` và các API chuẩn của Java để chuyển dữ liệu quan hệ thành Java record/DTO, ghi lại giá trị nullable, thực hiện CRUD an toàn và kiểm thử tính đúng đắn. Mục tiêu là xây dựng một **hợp đồng null nhất quán giữa schema SQL, mã ánh xạ và logic nghiệp vụ**.
+This lesson belongs to the **Record Mapping** topic in the **JDBC** module: using `DataSource`, `PreparedStatement`, `ResultSet`, and standard Java APIs to turn relational data into Java records/DTOs, persist nullable values, perform safe CRUD, and test correctness. The goal is to establish a **consistent nullability contract across the SQL schema, mapping code, and business logic**.
 
-## 1. Xác định chính xác `NULL` có nghĩa gì
+## 1. Define precisely what `NULL` means
 
-`NULL` trong SQL biểu thị **không có một giá trị được biết/xác định** cho cột tại thời điểm đó. Không nên tự động đồng nhất nó với một giá trị mặc định của Java hoặc với việc không tồn tại hàng.
+`NULL` in SQL denotes **the absence of a known/defined value** for a column at that time. Do not automatically equate it with a Java default value or with the non-existence of a row.
 
-| Trường hợp | Dữ liệu SQL | Ý nghĩa có thể có trong nghiệp vụ | Giá trị Java cần giữ |
+| Case | SQL data | Possible business meaning | Java value to preserve |
 | --- | --- | --- | --- |
-| Tuổi chưa được cung cấp | `age IS NULL` | Chưa biết tuổi | `Integer age = null` |
-| Tuổi bằng không | `age = 0` | Tuổi đã biết và bằng 0 | `Integer.valueOf(0)` |
-| Chưa có lựa chọn đồng ý nhận tin | `marketing_consent IS NULL` | Chưa có quyết định | `Boolean consent = null` |
-| Từ chối nhận tin | `marketing_consent = FALSE` | Đã trả lời không | `Boolean.FALSE` |
-| Chưa có tên hiển thị | `display_name IS NULL` | Chưa nhập | `String displayName = null` |
-| Tên hiển thị là chuỗi rỗng | `display_name = ''` | Đã lưu một chuỗi có độ dài 0 | `String displayName = ""` |
-| Không có hàng với khóa cần tìm | `SELECT` trả 0 hàng | Không tìm thấy thực thể | `Optional.empty()` ở tầng DAO |
+| Age not provided | `age IS NULL` | Age unknown | `Integer age = null` |
+| Age is zero | `age = 0` | Age is known and equals 0 | `Integer.valueOf(0)` |
+| Marketing consent not chosen yet | `marketing_consent IS NULL` | No decision yet | `Boolean consent = null` |
+| Marketing consent declined | `marketing_consent = FALSE` | Answered no | `Boolean.FALSE` |
+| Display name not set | `display_name IS NULL` | Not entered | `String displayName = null` |
+| Display name is empty string | `display_name = ''` | Stored a zero-length string | `String displayName = ""` |
+| No row for requested key | `SELECT` returns 0 rows | Entity not found | `Optional.empty()` at DAO layer |
 
-Một số hệ quản trị có cách xử lý chuỗi rỗng khác nhau; ví dụ Oracle thường coi chuỗi ký tự rỗng là `NULL`. Vì vậy, chính sách `NULL`/chuỗi rỗng phải được kiểm tra theo hệ quản trị thực tế. Tương tự, `NULL` không tự động có nghĩa là “người dùng từ chối”; diễn giải của nó phải nằm trong đặc tả trường dữ liệu.
+Different DBMSs handle empty strings differently; for instance, Oracle often treats an empty character string as `NULL`. Therefore, `NULL`/empty-string policy must be verified against the actual database system. Likewise, `NULL` does not automatically mean "user declined"; its interpretation must be specified by the field's contract.
 
-Khi thiết kế model, hãy hỏi: **trường có thật sự được phép vắng mặt không, và nếu có thì người sử dụng dữ liệu cần phân biệt vắng mặt với giá trị mặc định nào?**
+When designing a model, ask: **can this field genuinely be absent, and if so, what default value must consumers be able to distinguish from absence?**
 
-## 2. Thống nhất nullability ngay trong schema
+## 2. Align nullability directly in the schema
 
-Ví dụ quản lý hồ sơ khách hàng trên PostgreSQL:
+Customer profile management example on PostgreSQL:
 
 ```sql
 CREATE TABLE customer_profiles (
@@ -37,29 +37,29 @@ CREATE TABLE customer_profiles (
 );
 ```
 
-- `id`, `full_name` bắt buộc có giá trị: mapper có thể đặt bất biến tương ứng cho Java record.
-- `display_name`, `age`, `marketing_consent`, `birth_date` được phép `NULL`: mapper cần giữ được trạng thái thiếu dữ liệu.
-- `CHECK (age >= 0)` **không loại bỏ `NULL`** theo logic ba giá trị của SQL; ràng buộc `NOT NULL` mới buộc cột không `NULL`.
-- Khai báo `DEFAULT` không đồng nghĩa với `NOT NULL`. Khi lệnh `INSERT` **bỏ qua cột** hoặc dùng từ khóa `DEFAULT`, DB có thể áp dụng mặc định; ghi **`NULL` tường minh** vào cột nullable vẫn là `NULL`, còn vào cột `NOT NULL` thường gây lỗi.
-- Không tạo `NULL` chỉ vì “để linh hoạt”. Ví dụ `created_at` nếu luôn phải có để truy vết, nên có `NOT NULL` và quy tắc cấp giá trị rõ ràng.
+- `id`, `full_name` must have values: the mapper can enforce corresponding invariants on the Java record.
+- `display_name`, `age`, `marketing_consent`, `birth_date` allow `NULL`: the mapper must preserve missing state.
+- `CHECK (age >= 0)` **does not reject `NULL`** under SQL's three-valued logic; only a `NOT NULL` constraint forbids `NULL`.
+- Declaring `DEFAULT` is not synonymous with `NOT NULL`. When an `INSERT` **omits the column** or uses the `DEFAULT` keyword, the DB may apply the default; writing an **explicit `NULL`** into a nullable column still stores `NULL`, while into a `NOT NULL` column usually fails.
+- Do not make columns `NULL` just "for flexibility". For example, if `created_at` must always exist for auditing, mark it `NOT NULL` with clear assignment rules.
 
-Các ví dụ SQL sau dùng PostgreSQL. Kiểu `DATE`, `INTEGER`, `BOOLEAN` và cách đánh dấu nullable tương đối phổ biến, nhưng cú pháp `IDENTITY`, các kiểu SQL và chuyển đổi JDBC có thể khác giữa các DB/driver.
+The SQL examples below use PostgreSQL. `DATE`, `INTEGER`, `BOOLEAN`, and nullability markers are fairly standard, though `IDENTITY` syntax, SQL types, and JDBC conversions can differ across DBs/drivers.
 
-## 3. Chọn kiểu Java để giữ nguyên khả năng phân biệt
+## 3. Choose Java types that preserve distinctions
 
-| Kiểu cột SQL | Có thể `NULL`? | Java thường chọn | Tránh |
+| SQL column type | Nullable? | Typical Java choice | Avoid |
 | --- | --- | --- | --- |
-| `BIGINT` khóa chính | Không | `long` nếu model bảo đảm khóa tồn tại | Dùng `0` thay cho bản ghi không tồn tại |
-| `INTEGER` | Có | `Integer` | `int` làm mất `NULL` |
-| `BOOLEAN` | Có | `Boolean` | `boolean` làm `NULL` thành `false` |
-| `DECIMAL(p,s)` | Có | `BigDecimal` | `double` cho dữ liệu tiền và giá trị nullable |
-| `VARCHAR` | Có | `String` (có thể `null`) | Tự động thay `NULL` bằng `""` |
-| `DATE` | Có | `LocalDate` (có thể `null`) | Biến ngày thuần túy thành timestamp |
-| `TIMESTAMP` | Có | Kiểu `java.time` tương ứng với ngữ nghĩa và driver | Suy đoán múi giờ từ JVM |
+| `BIGINT` primary key | No | `long` if model guarantees existence | Using `0` to stand for non-existent record |
+| `INTEGER` | Yes | `Integer` | `int`, which loses `NULL` |
+| `BOOLEAN` | Yes | `Boolean` | `boolean`, which turns `NULL` into `false` |
+| `DECIMAL(p,s)` | Yes | `BigDecimal` | `double` for money and nullable values |
+| `VARCHAR` | Yes | `String` (nullable) | Automatically replacing `NULL` with `""` |
+| `DATE` | Yes | `LocalDate` (nullable) | Turning pure dates into timestamps |
+| `TIMESTAMP` | Yes | `java.time` type matching semantics and driver | Guessing JVM timezone |
 
-Các kiểu **primitive** (`int`, `long`, `boolean`...) không thể mang `null`. Các kiểu tham chiếu (`Integer`, `Boolean`, `String`, `LocalDate`...) cho phép `null`, nhưng vẫn cần schema và quy tắc nghiệp vụ quyết định khi nào hợp lệ.
+**Primitive** types (`int`, `long`, `boolean`, etc.) cannot hold `null`. Reference types (`Integer`, `Boolean`, `String`, `LocalDate`, etc.) allow `null`, though schema and business rules still dictate when null is valid.
 
-Java `record` (Java 16+) phù hợp để mô tả một hàng đã ánh xạ:
+A Java `record` (Java 16+) is well-suited for describing a mapped row:
 
 ```java
 import java.time.LocalDate;
@@ -78,24 +78,24 @@ public record CustomerProfile(
         Objects.requireNonNull(fullName, "fullName");
     }
 
-    // Phục vụ mã gọi muốn thao tác theo kiểu Optional.
+    // For callers that prefer working with Optional.
     public Optional<String> optionalDisplayName() {
         return Optional.ofNullable(displayName);
     }
 }
 ```
 
-`record` **không tự động ngăn `null`** ở các thành phần kiểu tham chiếu. Constructor ở đây bảo vệ riêng `fullName`, còn `displayName`, `age`, `marketingConsent` và `birthDate` có thể vắng mặt theo schema. Mọi chỗ sử dụng model phải tôn trọng hợp đồng đó.
+A `record` **does not automatically forbid `null`** on reference-type components. Here the constructor protects `fullName`, while `displayName`, `age`, `marketingConsent`, and `birthDate` may be absent per schema. All code using the model must honor that contract.
 
-Không cần mặc định khai báo mọi thành phần nullable thành `Optional<T>`. `Optional` đặc biệt hữu ích cho **kiểu trả về của phương thức**; với trường dữ liệu lưu trữ, serialization hoặc framework, `T` có thể `null` và một accessor trả `Optional<T>` thường đơn giản hơn. Nếu dự án quy ước record component dùng `Optional`, toàn bộ mapper, serializer và code gọi phải tuân thủ nhất quán: không bao giờ truyền chính `null` làm giá trị cho `Optional`.
+You do not need to declare every nullable component as `Optional<T>` by default. `Optional` is particularly effective as a **method return type**; for stored data fields, serialization, or frameworks, a nullable `T` paired with an accessor returning `Optional<T>` is often simpler. If a project standardizes on `Optional` record components, all mappers, serializers, and callers must strictly follow it: never pass raw `null` as an `Optional` value.
 
-## 4. Đọc cột nullable từ `ResultSet`
+## 4. Reading nullable columns from `ResultSet`
 
-Đây là phần dễ phát sinh lỗi âm thầm nhất.
+This is the easiest place to introduce silent bugs.
 
-### 4.1. Getter trả kiểu primitive cần `wasNull()`
+### 4.1. Primitive getters require `wasNull()`
 
-`ResultSet.getInt(...)` trả `0` khi cột SQL là `NULL`; `getBoolean(...)` trả `false`; `getLong(...)` cũng trả `0`. Hãy gọi `rs.wasNull()` **ngay sau getter của cột cần xét**, trước khi đọc cột khác.
+`ResultSet.getInt(...)` returns `0` when the SQL column is `NULL`; `getBoolean(...)` returns `false`; `getLong(...)` also returns `0`. Call `rs.wasNull()` **immediately after the getter for the column being inspected**, before reading another column.
 
 ```java
 int rawAge = rs.getInt("age");
@@ -105,24 +105,24 @@ boolean rawConsent = rs.getBoolean("marketing_consent");
 Boolean consent = rs.wasNull() ? null : rawConsent;
 ```
 
-Đừng làm như sau:
+Do not write:
 
 ```java
-// SAI: 0 và false có thể là giá trị thực, không chỉ SQL NULL.
+// WRONG: 0 and false can be real values, not just SQL NULL.
 Integer age = rs.getInt("age");
 Boolean consent = rs.getBoolean("marketing_consent");
 
-// SAI: wasNull() chỉ cho biết trạng thái của cột vừa được đọc gần nhất.
+// WRONG: wasNull() only reports the status of the most recently read column.
 int value = rs.getInt("age");
 rs.getString("display_name");
 Integer lateCheck = rs.wasNull() ? null : value;
 ```
 
-`wasNull()` không kiểm tra “một cột có nullable theo schema hay không”; nó chỉ cho biết **lần đọc cột gần nhất** có nhận SQL `NULL` hay không.
+`wasNull()` does not check "whether a column is nullable in the schema"; it only tells you whether **the most recent column read** yielded SQL `NULL`.
 
-### 4.2. Getter trả kiểu tham chiếu
+### 4.2. Reference-returning getters
 
-Với các getter tham chiếu thông dụng:
+With standard reference getters:
 
 ```java
 String name = rs.getString("display_name");         // NULL -> null
@@ -130,9 +130,9 @@ java.math.BigDecimal budget = rs.getBigDecimal("budget"); // NULL -> null
 java.sql.Date sqlDate = rs.getDate("birth_date");   // NULL -> null
 ```
 
-Không cần `wasNull()` để phân biệt SQL `NULL` khi chính getter đã trả `null`. Tuy nhiên, getter **không** thay thế bước kiểm tra tên cột có tồn tại; nếu `SELECT` không trả cột yêu cầu, driver thường ném `SQLException`.
+You do not need `wasNull()` to detect SQL `NULL` when the getter itself returns `null`. However, the getter **does not** replace checking whether the column name exists; if `SELECT` omits the requested column, the driver typically throws `SQLException`.
 
-JDBC 4.2 cũng hỗ trợ `getObject(columnLabel, SomeType.class)` với nhiều kiểu Java; **mức hỗ trợ cụ thể tùy driver**:
+JDBC 4.2 also supports `getObject(columnLabel, SomeType.class)` for many Java types; **exact support depends on the driver**:
 
 ```java
 Integer age = rs.getObject("age", Integer.class);
@@ -140,9 +140,9 @@ Boolean consent = rs.getObject("marketing_consent", Boolean.class);
 LocalDate birthDate = rs.getObject("birth_date", LocalDate.class);
 ```
 
-Với driver hỗ trợ ánh xạ này, SQL `NULL` cho ra `null`. Nếu một driver không hỗ trợ kiểu được yêu cầu, cần dùng cách đọc phù hợp với driver hoặc getter chuẩn, ví dụ đọc `java.sql.Date` rồi gọi `toLocalDate()` khi khác `null`. Tránh ép kiểu bừa `(Integer) rs.getObject(...)` nếu chưa xác nhận DB/driver thực sự trả `Integer`.
+When a driver supports this mapping, SQL `NULL` produces `null`. If a driver does not support a requested target type, use a driver-compatible read or standard getter, such as reading `java.sql.Date` and calling `toLocalDate()` when non-null. Avoid blind casts like `(Integer) rs.getObject(...)` unless you have verified the DB/driver actually returns `Integer`.
 
-### 4.3. Một mapper đầy đủ, phân biệt rõ `NULL`
+### 4.3. A complete mapper that cleanly distinguishes `NULL`
 
 ```java
 import java.sql.ResultSet;
@@ -153,11 +153,11 @@ public final class CustomerProfileMapper {
     private CustomerProfileMapper() {}
 
     public static CustomerProfile map(ResultSet rs) throws SQLException {
-        long id = rs.getLong("id"); // id là PRIMARY KEY, NOT NULL
+        long id = rs.getLong("id"); // id is PRIMARY KEY, NOT NULL
 
         String fullName = rs.getString("full_name");
         if (fullName == null) {
-            throw new SQLException("full_name không được NULL");
+            throw new SQLException("full_name must not be NULL");
         }
 
         String displayName = rs.getString("display_name");
@@ -168,7 +168,7 @@ public final class CustomerProfileMapper {
         boolean rawConsent = rs.getBoolean("marketing_consent");
         Boolean consent = rs.wasNull() ? null : rawConsent;
 
-        // JDBC 4.2: xác nhận driver hỗ trợ LocalDate.
+        // JDBC 4.2: confirm driver supports LocalDate.
         LocalDate birthDate =
                 rs.getObject("birth_date", LocalDate.class);
 
@@ -178,13 +178,13 @@ public final class CustomerProfileMapper {
 }
 ```
 
-Mapper trên nhận một `ResultSet` **đã ở hàng hợp lệ** (`rs.next()` đã trả `true`). Nó không tự gọi `next()` và không đóng `ResultSet`: vòng đời tài nguyên thuộc DAO gọi nó. Đây là cách tránh lỗi mapper nhảy qua hàng hoặc đóng tài nguyên trước khi DAO đọc xong.
+The mapper above receives a `ResultSet` **already positioned on a valid row** (`rs.next()` has returned `true`). It does not call `next()` itself and does not close `ResultSet`: resource lifecycle belongs to the calling DAO. This prevents the mapper from skipping rows or closing resources before the DAO finishes reading.
 
-Cũng nên làm rõ đầu vào của mapper: câu `SELECT` phải trả các nhãn cột `id`, `full_name`, `display_name`, `age`, `marketing_consent` và `birth_date`. Khi có alias, mapper đọc **alias** trong kết quả, không phải tùy tiện tên cột gốc.
+Also make the mapper's input contract explicit: the `SELECT` query must return column labels `id`, `full_name`, `display_name`, `age`, `marketing_consent`, and `birth_date`. When aliases are used, the mapper reads the **alias** in the result, not arbitrarily the underlying column name.
 
-## 5. Không tìm thấy hàng khác với hàng chứa `NULL`
+## 5. Row not found differs from a row containing `NULL`
 
-Ví dụ DAO tìm hồ sơ theo khóa chính:
+DAO example finding a profile by primary key:
 
 ```java
 import java.sql.Connection;
@@ -216,7 +216,7 @@ public final class CustomerProfileDao {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return Optional.empty(); // Không tồn tại hàng.
+                    return Optional.empty(); // Row does not exist.
                 }
                 return Optional.of(CustomerProfileMapper.map(rs));
             }
@@ -225,37 +225,37 @@ public final class CustomerProfileDao {
 }
 ```
 
-Đoạn code dùng Java 17+ (do có text block `"""`). Nếu chưa dùng phiên bản hỗ trợ text block, thay câu SQL bằng chuỗi ghép thông thường. `try-with-resources` đảm bảo đóng `ResultSet`, `PreparedStatement` và `Connection`, kể cả khi mapper ném ngoại lệ.
+The code uses Java 17+ (due to text blocks `"""`). If using an earlier Java version without text blocks, replace the SQL with normal string concatenation. `try-with-resources` ensures `ResultSet`, `PreparedStatement`, and `Connection` are closed even if the mapper throws an exception.
 
-Đọc kết quả ở tầng gọi:
+Consuming the result at the call site:
 
 ```java
 Optional<CustomerProfile> found = dao.findById(42L);
 
 if (found.isEmpty()) {
-    // Không có hồ sơ id = 42.
+    // No profile with id = 42.
 } else {
     CustomerProfile profile = found.orElseThrow();
     String label = profile.optionalDisplayName()
             .orElse(profile.fullName());
-    // label chỉ là giá trị dùng để hiển thị.
-    // profile.displayName() vẫn có thể null và chưa bị thay đổi.
+    // label is strictly a value for display.
+    // profile.displayName() can still be null and has not been altered.
 }
 ```
 
-**Ba trạng thái cần phân biệt:**
+**Three states to distinguish:**
 
-1. `Optional.empty()` từ `findById`: không tìm thấy hàng.
-2. `Optional.of(profile)` với `profile.displayName() == null`: hàng tồn tại nhưng cột là SQL `NULL`.
-3. `Optional.of(profile)` với `profile.displayName().isEmpty()`: hàng tồn tại và cột chứa chuỗi rỗng.
+1. `Optional.empty()` from `findById`: row not found.
+2. `Optional.of(profile)` with `profile.displayName() == null`: row exists, column is SQL `NULL`.
+3. `Optional.of(profile)` with `profile.displayName().isEmpty()`: row exists, column holds an empty string.
 
-Không dùng `Optional.empty()` cho cả “hàng không tồn tại” lẫn “cột nullable trong một hàng tồn tại” nếu người gọi cần biết sự khác biệt. Cũng không dùng `Optional.of(rs.getString("display_name"))`: phương thức `of` ném `NullPointerException` khi nhận `null`; dùng `ofNullable` khi phù hợp.
+Do not use `Optional.empty()` for both "row does not exist" and "nullable column in an existing row" if callers need to tell them apart. Also do not write `Optional.of(rs.getString("display_name"))`: `of` throws `NullPointerException` when given `null`; use `ofNullable` where appropriate.
 
-## 6. Ghi `NULL` đúng kiểu bằng `PreparedStatement`
+## 6. Writing typed `NULL` with `PreparedStatement`
 
-SQL tham số hóa bảo vệ cách gửi giá trị và tránh nối chuỗi thủ công. Khi ghi `NULL`, dùng `setNull(index, sqlType)` để JDBC biết **kiểu SQL của tham số**. Đừng mặc định `setObject(index, null)` luôn suy ra đúng kiểu trên mọi driver.
+Parameterized SQL protects value binding and avoids manual string concatenation. When writing `NULL`, use `setNull(index, sqlType)` so JDBC knows **the parameter's SQL type**. Do not assume `setObject(index, null)` infers the right type on every driver.
 
-Ví dụ **thay thế toàn bộ nhóm thuộc tính tùy chọn** của một hồ sơ; giá trị Java `null` ở đây có nghĩa là chủ động ghi SQL `NULL`:
+Example of **replacing the entire group of optional attributes** on a profile; here Java `null` means intentionally writing SQL `NULL`:
 
 ```java
 import java.sql.Connection;
@@ -295,7 +295,7 @@ public final class CustomerProfileWriter {
             else ps.setBoolean(3, marketingConsent);
 
             if (birthDate == null) ps.setNull(4, Types.DATE);
-            else ps.setObject(4, birthDate); // JDBC 4.2, driver hỗ trợ.
+            else ps.setObject(4, birthDate); // JDBC 4.2, driver-supported.
 
             ps.setLong(5, id);
             return ps.executeUpdate() == 1;
@@ -304,34 +304,34 @@ public final class CustomerProfileWriter {
 }
 ```
 
-- `false` và `0` vẫn được ghi là **giá trị thực** bằng `setBoolean` và `setInt`.
-- `setNull` dùng loại JDBC phù hợp với cột: `Types.VARCHAR`, `INTEGER`, `BOOLEAN`, `DATE`...
-- Các giá trị cho `NOT NULL` nên được kiểm tra trước khi gửi; DB vẫn là lớp bảo vệ cuối cùng.
-- Lệnh trả `false` khi `executeUpdate() != 1` (ví dụ không tồn tại id); trong một hệ thống có trigger/DB đặc biệt cần xác nhận ý nghĩa số hàng bị ảnh hưởng. Trường hợp lỗi ràng buộc sẽ ném `SQLException`.
-- Nếu nhiều cột liên quan phải thay đổi đồng bộ qua **nhiều lệnh SQL**, dùng một transaction với `commit`/`rollback` rõ ràng. Bản cập nhật bốn cột trong một câu `UPDATE` là một thao tác nguyên tử của DB.
+- `false` and `0` are still written as **real values** using `setBoolean` and `setInt`.
+- `setNull` passes the JDBC type matching the column: `Types.VARCHAR`, `INTEGER`, `BOOLEAN`, `DATE`, etc.
+- Values for `NOT NULL` columns should be validated before sending; the DB remains the final line of defense.
+- The method returns `false` when `executeUpdate() != 1` (e.g., id does not exist); in systems with triggers or special DB setups, verify what affected row counts mean. Constraint violations throw `SQLException`.
+- If multiple related columns must update consistently across **multiple SQL statements**, use a single transaction with explicit `commit`/`rollback`. Updating four columns in a single `UPDATE` statement is already atomic in the DB.
 
-Với `INSERT`, phân biệt:
+For `INSERT`, distinguish between:
 
 ```sql
--- Bỏ qua cột: DB áp dụng DEFAULT của cột nếu có.
+-- Column omitted: DB applies the column's DEFAULT if defined.
 INSERT INTO customer_profiles (full_name)
 VALUES ('Lan');
 
--- Ghi NULL tường minh, dù cột có thể có DEFAULT.
+-- Explicit NULL written, even if the column has a DEFAULT.
 INSERT INTO customer_profiles (full_name, display_name)
 VALUES ('Lan', NULL);
 ```
 
-Khi chuyển sang `PreparedStatement`, hãy xác định trường nào được phép bỏ qua và trường nào được gửi giá trị `NULL`, vì hai hành động này có thể khác nhau.
+When translating to `PreparedStatement`, decide which fields may be omitted and which should be sent as `NULL`, since those two behaviors can differ.
 
-## 7. Thuộc tính không gửi lên khác với thuộc tính yêu cầu xóa
+## 7. Omitted property vs. explicitly cleared property
 
-Trong một API cập nhật một phần (`PATCH`), chỉ dùng `String displayName = null` làm đầu vào là **không đủ**. `null` có thể bị hiểu theo hai cách xung đột:
+In a partial update (`PATCH`) API, using only `String displayName = null` as input is **not enough**. `null` can be interpreted in two conflicting ways:
 
-- Client **không gửi** `displayName`: giữ nguyên dữ liệu cũ.
-- Client **gửi** `displayName: null`: xóa tên hiển thị, ghi SQL `NULL`.
+- Client **omitted** `displayName`: keep the existing value.
+- Client **sent** `displayName: null`: clear the display name, write SQL `NULL`.
 
-Nếu client gửi giá trị `"Linh"`, hệ thống cần ghi giá trị đó. Hãy mô tả ba trạng thái bằng một kiểu độc lập:
+If the client sends `"Linh"`, the system should store that value. Represent the three states with a dedicated type:
 
 ```java
 import java.util.Objects;
@@ -340,16 +340,16 @@ public record PatchField<T>(boolean supplied, T value) {
     public PatchField {
         if (!supplied && value != null) {
             throw new IllegalArgumentException(
-                    "Không được có value khi trường không được gửi");
+                    "Cannot have a value when the field was not supplied");
         }
     }
 
     public static <T> PatchField<T> absent() {
-        return new PatchField<>(false, null); // Giữ nguyên.
+        return new PatchField<>(false, null); // Keep existing.
     }
 
     public static <T> PatchField<T> clear() {
-        return new PatchField<>(true, null);  // Ghi NULL.
+        return new PatchField<>(true, null);  // Write NULL.
     }
 
     public static <T> PatchField<T> set(T value) {
@@ -358,7 +358,7 @@ public record PatchField<T>(boolean supplied, T value) {
 }
 ```
 
-Ví dụ dùng `PatchField<String>` khi cập nhật một trường:
+Example using `PatchField<String>` to update a single field:
 
 ```java
 public static void applyDisplayName(
@@ -366,7 +366,7 @@ public static void applyDisplayName(
         throws SQLException {
 
     if (!patch.supplied()) {
-        return; // Không có thay đổi cho cột này.
+        return; // No change for this column.
     }
 
     String sql = "UPDATE customer_profiles " +
@@ -384,53 +384,53 @@ public static void applyDisplayName(
 }
 ```
 
-Đoạn này là ví dụ **cách áp dụng từng cột**: đặt nó trong lớp Java phù hợp, bổ sung các `import` JDBC và `DataSource` như mục 6. Một API sản xuất nên trả trạng thái rõ ràng khi không tìm thấy id, đặc biệt nếu caller cần phân biệt `PATCH` không thay đổi và `UPDATE` tác động 0 hàng.
+This snippet illustrates **how to apply an update per column**: place it in an appropriate Java class and add the JDBC and `DataSource` imports as in section 6. A production API should return a clear status when the id is not found, especially if callers need to distinguish an unchanged `PATCH` from an `UPDATE` affecting 0 rows.
 
-Khi cập nhật nhiều trường một lúc, chỉ đưa các cột có `supplied() == true` vào `SET`; tên cột phải lấy từ **danh sách cho phép cố định trong code**, còn **giá trị** luôn gửi qua `?`. Không bao giờ ghép tên cột tùy ý từ đầu vào client vào SQL. Dùng transaction nếu thao tác còn gồm các lệnh ghi quan hệ khác.
+When updating multiple fields at once, include in `SET` only columns with `supplied() == true`; column names must come from a **fixed allowlist in code**, while **values** are always bound via `?`. Never interpolate arbitrary column names from client input into SQL. Use a transaction if the operation involves additional related write statements.
 
-`Optional<T>` không phải phương tiện tự nhiên để biểu diễn ba trạng thái này: `Optional.empty()` chỉ biểu đạt **một** trạng thái vắng giá trị. Không dùng `Optional<Optional<T>>` như giải pháp mặc định; một kiểu `PatchField` hoặc kiểu biến thể được đặt tên giúp ý nghĩa rõ hơn.
+`Optional<T>` is not a natural fit for expressing these three states: `Optional.empty()` only expresses **one** kind of absence. Avoid `Optional<Optional<T>>` as a default workaround; a `PatchField` or named variant type makes the intent much clearer.
 
-## 8. Truy vấn và bộ lọc với `NULL` trong SQL
+## 8. Querying and filtering with `NULL` in SQL
 
-`NULL` ảnh hưởng cả việc đọc lẫn cách viết điều kiện `WHERE`.
+`NULL` affects both reading and how `WHERE` predicates are written.
 
 ```sql
--- Đúng: tìm hàng chưa khai báo tuổi.
+-- Correct: find rows with age not specified.
 SELECT id, full_name FROM customer_profiles
 WHERE age IS NULL;
 
--- Đúng: tìm hàng đã khai báo tuổi.
+-- Correct: find rows with age specified.
 SELECT id, full_name FROM customer_profiles
 WHERE age IS NOT NULL;
 
--- Đúng: tìm người đã đồng ý; FALSE và NULL đều không được chọn.
+-- Correct: find those who consented; neither FALSE nor NULL is selected.
 SELECT id, full_name FROM customer_profiles
 WHERE marketing_consent = TRUE;
 
--- Sai mục đích: = NULL không tương đương IS NULL.
+-- Wrong intent: = NULL is not equivalent to IS NULL.
 SELECT id, full_name FROM customer_profiles
 WHERE age = NULL;
 ```
 
-SQL vận hành theo logic **TRUE/FALSE/UNKNOWN**; so sánh `x = NULL` cho kết quả `UNKNOWN`, và `WHERE` chỉ giữ các hàng có điều kiện là `TRUE`.
+SQL operates under **TRUE/FALSE/UNKNOWN** three-valued logic; comparing `x = NULL` evaluates to `UNKNOWN`, and `WHERE` retains only rows where the condition evaluates to `TRUE`.
 
-Điều này quan trọng khi xây dựng tìm kiếm tùy chọn:
+This matters when building optional search filters:
 
-| Yêu cầu lọc | SQL phù hợp |
+| Filter requirement | Appropriate SQL |
 | --- | --- |
-| Không lọc theo tên hiển thị | Không thêm điều kiện cho `display_name` |
-| Chỉ lấy tên hiển thị chưa có | `display_name IS NULL` |
-| Chỉ lấy tên hiển thị bằng `"Linh"` | `display_name = ?` và `ps.setString(index, "Linh")` |
+| Do not filter by display name | Omit condition on `display_name` |
+| Only rows missing display name | `display_name IS NULL` |
+| Only rows with display name `"Linh"` | `display_name = ?` with `ps.setString(index, "Linh")` |
 
-Đừng dùng một giá trị `null` duy nhất cho cả “bỏ qua điều kiện” và “tìm các hàng có `NULL`”. Tầng API nên cung cấp lựa chọn lọc có tên rõ ràng, ví dụ `ANY`, `IS_NULL`, `EQUALS`.
+Do not overload a single `null` argument to mean both "skip filter" and "find rows where column is `NULL`". The API layer should offer explicitly named filter modes, such as `ANY`, `IS_NULL`, and `EQUALS`.
 
-`COALESCE(display_name, full_name)` có thể phù hợp khi yêu cầu **hiển thị** tên thay thế, nhưng `COALESCE(age, 0)` dùng tùy tiện sẽ làm mất phân biệt tuổi chưa biết và tuổi bằng 0. Các biểu thức áp hàm lên cột trong `WHERE` còn có thể ảnh hưởng khả năng tận dụng index tùy DB và cấu trúc index. Chỉ dùng mặc định khi đã có quyết định nghiệp vụ rõ ràng.
+`COALESCE(display_name, full_name)` can be appropriate when a fallback name is needed for **display**, whereas `COALESCE(age, 0)` used carelessly blurs unknown age with age zero. Expressions applying functions to columns inside `WHERE` can also affect index usage depending on the DB and index definition. Only apply defaults when backed by an explicit business decision.
 
-## 9. `LEFT JOIN`: hàng bên phải không tồn tại hay cột của nó `NULL`?
+## 9. `LEFT JOIN`: does the right-hand row not exist, or is its column `NULL`?
 
-Một truy vấn `LEFT JOIN` đưa một nguồn `NULL` khác vào kết quả: khi không có hàng khớp bên phải, **tất cả các cột phía bên phải** được trả dưới dạng SQL `NULL`, kể cả cột vốn được khai báo `NOT NULL` trong bảng gốc.
+A `LEFT JOIN` query introduces another source of `NULL`: when there is no matching row on the right side, **every column from the right-hand table** is returned as SQL `NULL`, even columns declared `NOT NULL` in the source table.
 
-Giả sử bảng `orders` tham chiếu tùy chọn đến `customer_profiles`:
+Suppose `orders` optionally references `customer_profiles`:
 
 ```sql
 SELECT o.id AS order_id,
@@ -441,33 +441,33 @@ LEFT JOIN customer_profiles p ON p.id = o.profile_id
 WHERE o.id = ?;
 ```
 
-Đọc `profile_id` để biết **bản ghi bên phải có tồn tại không**, thay vì suy từ `display_name`:
+Read `profile_id` to know **whether the right-hand record exists**, rather than inferring it from `display_name`:
 
 ```java
 long rawProfileId = rs.getLong("profile_id");
 Long profileId = rs.wasNull() ? null : rawProfileId;
 
 if (profileId == null) {
-    // Không có hàng customer_profiles khớp.
+    // No matching customer_profiles row.
 } else {
     String displayName = rs.getString("profile_display_name");
-    // Hồ sơ có tồn tại; displayName vẫn có thể null hợp lệ.
+    // Profile exists; displayName may still legitimately be null.
 }
 ```
 
-Không tạo đối tượng `CustomerProfile` giả với id 0 hoặc `fullName == null` chỉ vì `LEFT JOIN` không khớp. Nếu ánh xạ quan hệ một-nhiều, có thể nhận **nhiều hàng SQL cho một đối tượng cha**; phải nhóm theo khóa cha/con và chỉ tạo đối tượng con khi khóa con không `NULL`. Đây là trách nhiệm của mapper cho quan hệ, khác với mapper một hàng trong mục 4.
+Do not fabricate a fake `CustomerProfile` with id 0 or `fullName == null` simply because a `LEFT JOIN` did not match. When mapping a one-to-many relationship, you may receive **multiple SQL rows per parent object**; group by parent/child keys and create child objects only when the child key is non-`NULL`. That is the responsibility of a relational aggregator mapper, distinct from the single-row mapper in section 4.
 
-## 10. Ranh giới chuyển đổi: giữ nguyên dữ liệu hay tạo giá trị hiển thị?
+## 10. Transformation boundary: preserve raw data or build display values?
 
-Hãy tách ba tầng trách nhiệm:
+Separate three layers of responsibility:
 
-| Tầng | Quy tắc |
+| Layer | Rule |
 | --- | --- |
-| **DB/JDBC mapper** | Giữ đúng giá trị thực tế và `NULL` theo schema, trừ chuyển đổi đã được định nghĩa rõ |
-| **Nghiệp vụ** | Kiểm tra giá trị bắt buộc, quyết định có cho phép thiếu hay không, tính toán dựa trên thông tin đã biết |
-| **Hiển thị/API** | Có thể thay `NULL` bằng nhãn như “Chưa cung cấp” nếu hợp đồng trả dữ liệu cho phép |
+| **DB/JDBC mapper** | Preserve exact stored values and `NULL` per schema, unless an explicit conversion is defined |
+| **Business logic** | Enforce required fields, decide whether absence is allowed, compute based on known facts |
+| **Presentation/API** | May replace `NULL` with labels like "Not provided" if the response contract allows it |
 
-Ví dụ, ưu tiên:
+For instance, prefer:
 
 ```java
 String display = profile.optionalDisplayName()
@@ -475,52 +475,52 @@ String display = profile.optionalDisplayName()
         .orElse(profile.fullName());
 ```
 
-Quy tắc trên có ý nghĩa **chỉ ở ngữ cảnh hiển thị**; nó cố ý coi chuỗi trắng/rỗng như không có tên hiển thị. Không áp dụng ngầm khi ghi hoặc khi cần so sánh dữ liệu gốc.
+That rule makes sense **strictly in a display context**; it intentionally treats blank/empty strings as having no display name. Do not apply it implicitly when writing data or comparing original values.
 
-Đối với `marketingConsent`, `Boolean.TRUE.equals(profile.marketingConsent())` là cách kiểm tra an toàn để thực hiện hành động **chỉ khi đã có đồng ý rõ ràng**. Nhưng phép kiểm tra đó trả `false` cả khi người dùng từ chối và khi chưa trả lời; **không** dùng kết quả boolean này để ghi đè trạng thái lưu trữ hay tạo báo cáo thống kê ba trạng thái.
+For `marketingConsent`, `Boolean.TRUE.equals(profile.marketingConsent())` is a safe check to run an action **only when explicit consent has been given**. Yet that check returns `false` both when the user declined and when the user has not answered; **do not** use that boolean result to overwrite stored state or generate three-state statistics.
 
-Ngoài ra, `Map.of(...)` của Java **không chấp nhận giá trị `null`**. Nếu chuyển record sang `Map` hoặc JSON, hãy lựa chọn rõ ràng: giữ trường với giá trị null, bỏ trường hoàn toàn hay dùng schema riêng; sự khác biệt rất quan trọng cho các API cập nhật một phần.
+Also note that Java's `Map.of(...)` **does not accept `null` values**. When converting a record to a `Map` or JSON, decide explicitly whether to keep null-valued fields, omit those fields entirely, or use a dedicated schema; this distinction is critical for partial-update APIs.
 
-## 11. Những trường hợp biên dễ bị bỏ qua
+## 11. Easy-to-miss edge cases
 
-| Trường hợp | Lỗi thường gặp | Cách xử lý |
+| Case | Common mistake | How to handle |
 | --- | --- | --- |
-| `SUM(amount)` hoặc `AVG(score)` không có hàng phù hợp | Nghĩ kết quả luôn bằng 0 | Các hàm tổng hợp này có thể trả `NULL`; đọc bằng kiểu tham chiếu và quyết định mặc định theo nghiệp vụ |
-| `COUNT(*)` trên tập rỗng | Xử lý như `SUM` | `COUNT` trả 0, không phải SQL `NULL` trong trường hợp thông thường |
-| `getInt` rồi `getString` rồi `wasNull` | Đánh giá trạng thái của cột sai | Gọi `wasNull()` ngay sau getter cần xét |
-| Projection bỏ cột mà mapper đòi hỏi | Hiểu lỗi `SQLException` thành `null` | Khai báo rõ contract của mapper theo danh sách cột/alias |
-| `LEFT JOIN` không có hàng con | Tạo đối tượng con rỗng giả | Kiểm tra khóa chính phía con trước khi khởi tạo |
-| DTO dùng primitive cho cột nullable | `NULL` biến thành `0`/`false` | Dùng wrapper hoặc áp quy tắc chuyển đổi có tài liệu hóa |
-| Không gửi thuộc tính khi `PATCH` | Bị hiểu là chủ động xóa | Kiểu cập nhật có trạng thái absent/clear/set |
-| Ghi `setObject(index, null)` | Driver không suy ra kiểu hoặc không tương thích | Dùng `setNull(index, Types.X)` |
-| Giấu `SQLException` trong mapper | Khó xác định cột/kiểu gây lỗi | Giữ thông tin nguyên nhân, bổ sung ngữ cảnh an toàn |
-| Mỗi lớp tự thay null bằng giá trị mặc định riêng | API và báo cáo không còn cùng cách hiểu | Quy định hợp đồng chung cho trường, chuyển đổi tại ranh giới rõ ràng |
+| `SUM(amount)` or `AVG(score)` with no matching rows | Assuming the result is always 0 | These aggregates can return `NULL`; read with a reference type and apply business defaults intentionally |
+| `COUNT(*)` on an empty set | Treating it like `SUM` | `COUNT` returns 0, not SQL `NULL`, in standard queries |
+| `getInt` then `getString` then `wasNull` | Checking the wrong column's status | Call `wasNull()` immediately after the target getter |
+| Projection omits a column the mapper requires | Confusing `SQLException` with `null` | Document the mapper's column/alias contract clearly |
+| `LEFT JOIN` with no child row | Creating an empty dummy child object | Check the child primary key before instantiating |
+| DTO uses primitives for nullable columns | `NULL` turns into `0`/`false` | Use wrappers or apply documented conversion rules |
+| Field omitted in `PATCH` | Interpreted as an explicit clear | Use a three-state patch type (absent/clear/set) |
+| Writing `setObject(index, null)` | Driver fails to infer type or behaves inconsistently | Use `setNull(index, Types.X)` |
+| Hiding `SQLException` inside the mapper | Makes identifying the failing column/type difficult | Preserve root cause, add safe context |
+| Every class substitutes its own default for null | API and reports diverge on meaning | Define a shared field contract and convert at clear boundaries |
 
-Khi ghi hàng loạt với `PreparedStatement.addBatch()`, vẫn phải gán **mọi tham số của từng hàng** bằng `setXxx` hoặc `setNull` trước mỗi lần `addBatch()`; không để giá trị từ vòng lặp trước tồn tại ngoài ý muốn. Dùng transaction cho batch khi yêu cầu tất cả thành công hoặc rollback cùng nhau, và xử lý `BatchUpdateException` theo chính sách ứng dụng.
+When batch-writing with `PreparedStatement.addBatch()`, still bind **every parameter for each row** via `setXxx` or `setNull` before every `addBatch()` call; do not let values from a previous iteration carry over unintentionally. Wrap batches in a transaction when all-or-nothing commit/rollback semantics are needed, and handle `BatchUpdateException` according to application policy.
 
-## 12. Kiểm thử ánh xạ nullable
+## 12. Testing nullable mapping
 
-Nên có bài test tích hợp trên DB và driver tương ứng với môi trường thật, vì `getObject(..., SomeType.class)`, kiểu boolean/date và cách xử lý chuỗi rỗng có thể khác nhau.
+Write integration tests against a database and driver matching your real environment, because `getObject(..., SomeType.class)`, boolean/date types, and empty-string behavior can differ across vendors.
 
-### Ma trận ca kiểm thử tối thiểu
+### Minimal test matrix
 
-| Dữ liệu trong DB | Kết quả mapper mong muốn |
+| Data in DB | Expected mapper outcome |
 | --- | --- |
 | `age = NULL` | `profile.age() == null` |
 | `age = 0` | `profile.age().equals(0)` |
 | `marketing_consent = NULL` | `profile.marketingConsent() == null` |
 | `marketing_consent = FALSE` | `Boolean.FALSE.equals(profile.marketingConsent())` |
 | `display_name = NULL` | `profile.displayName() == null` |
-| `display_name = ''` | Chuỗi rỗng nếu DB hỗ trợ phân biệt; nếu không, ghi rõ giới hạn |
+| `display_name = ''` | Empty string if DB distinguishes it; otherwise document limitation |
 | `birth_date = NULL` | `profile.birthDate() == null` |
-| Không tồn tại `id` | `findById(id)` trả `Optional.empty()` |
-| `LEFT JOIN` không khớp hàng bên phải | Không tạo đối tượng con giả |
-| Tham số ghi `null` qua `setNull` | Đọc lại nhận `null`, không thành 0/false |
-| `PATCH` absent / clear / set | Lần lượt giữ nguyên / ghi `NULL` / ghi giá trị mới |
+| Non-existent `id` | `findById(id)` returns `Optional.empty()` |
+| `LEFT JOIN` without right-hand match | No dummy child object created |
+| Parameter written as `null` via `setNull` | Reading back yields `null`, not 0/false |
+| `PATCH` absent / clear / set | Respectively keeps existing / writes `NULL` / writes new value |
 
-Các phép thử còn nên kiểm tra: vi phạm `NOT NULL` có `SQLException` và không để lại dữ liệu nửa vời; nhãn cột trong câu SQL đúng với mapper; hai lần cập nhật liên tiếp `false` và `NULL` vẫn phân biệt khi đọc lại; kết nối, statement và result set luôn được đóng.
+Tests should also verify: `NOT NULL` violations throw `SQLException` without leaving partial state; SQL column labels match the mapper; consecutive updates between `false` and `NULL` remain distinguishable when read back; and connections, statements, and result sets are always closed.
 
-Một phép kiểm nhỏ ở tầng Java để thấy sự khác nhau:
+A small Java-side check illustrating the distinction:
 
 ```java
 Integer unknownAge = null;
@@ -537,35 +537,35 @@ assert Boolean.FALSE.equals(declined);
 assert !Boolean.TRUE.equals(unknownConsent);
 ```
 
-`assert` chỉ chạy khi Java được bật assertion (ví dụ `-ea`). Trong bộ kiểm thử thực tế, nên dùng assertion của framework kiểm thử và kiểm tra kết quả từ **JDBC/DB thật** thay vì chỉ kiểm tra những biến Java tự gán.
+`assert` runs only when Java assertions are enabled (e.g. `-ea`). In an actual test suite, use your testing framework's assertions and verify results coming from **real JDBC/DB operations** rather than only checking locally assigned Java variables.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-Cho bảng `customer_profiles` ở mục 2 và ba yêu cầu sau:
+Given the `customer_profiles` table from section 2 and these three requirements:
 
-1. Viết một hàm trả `Optional<CustomerProfile>` theo id; thử với hồ sơ có `age = NULL`, `age = 0` và id không tồn tại. Giải thích vì sao ba kết quả phải khác nhau.
-2. Viết chức năng cập nhật `marketing_consent` để phân biệt **không cập nhật**, **xóa câu trả lời** và **đặt `false`**. Chọn kiểu dữ liệu đầu vào và cách bind `PreparedStatement` phù hợp.
-3. Viết truy vấn lấy danh sách hồ sơ chưa khai báo ngày sinh; sau đó thêm chức năng lấy các hồ sơ có `display_name = 'Linh'` nhưng không làm thay đổi các hàng có `display_name IS NULL`.
+1. Write a method returning `Optional<CustomerProfile>` by id; test with a profile having `age = NULL`, one having `age = 0`, and a non-existent id. Explain why the three outcomes must differ.
+2. Implement updating `marketing_consent` to distinguish **do not update**, **clear answer**, and **set `false`**. Pick an appropriate input type and `PreparedStatement` binding strategy.
+3. Write a query fetching profiles with no birth date specified; then add a feature fetching profiles where `display_name = 'Linh'` without altering rows where `display_name IS NULL`.
 
-Gợi ý hướng giải:
+Suggested approach:
 
-- Bài 1 dùng `rs.next()` để xác định hàng có tồn tại; dùng `getInt` + `wasNull` hoặc `getObject(..., Integer.class)` được driver hỗ trợ để phân biệt SQL `NULL` và `0`.
-- Bài 2 dùng kiểu ba trạng thái như `PatchField<Boolean>`, `setNull(..., Types.BOOLEAN)` khi muốn xóa và `setBoolean(..., false)` khi muốn lưu lời từ chối.
-- Bài 3 dùng `WHERE birth_date IS NULL` cho yêu cầu đầu và `WHERE display_name = ?` với `setString` cho yêu cầu sau. Cần phân biệt tham số tìm kiếm không cung cấp với ý định lọc theo `NULL`.
+- Exercise 1 uses `rs.next()` to check row existence, and `getInt` + `wasNull` (or driver-supported `getObject(..., Integer.class)`) to separate SQL `NULL` from `0`.
+- Exercise 2 uses a three-state type like `PatchField<Boolean>`, `setNull(..., Types.BOOLEAN)` to clear, and `setBoolean(..., false)` to store a refusal.
+- Exercise 3 uses `WHERE birth_date IS NULL` for the first query and `WHERE display_name = ?` with `setString` for the second. Distinguish an omitted search filter from an intent to filter for `NULL`.
 
-## 14. Checklist khi thêm một cột nullable
+## 14. Checklist when adding a nullable column
 
-Trước khi hoàn tất tính năng JDBC, kiểm tra:
+Before wrapping up a JDBC feature, check:
 
-1. Có lý do nghiệp vụ rõ ràng để cột cho phép `NULL`, và ý nghĩa `NULL` đã được ghi nhận?
-2. Schema dùng `NULL`/`NOT NULL`, `DEFAULT` và ràng buộc đúng?
-3. Java DTO/record dùng reference type cho cột nullable và giữ được `0`/`false`/`""`?
-4. Mapper dùng `wasNull()` ngay sau getter primitive hoặc getter tham chiếu phù hợp?
-5. DAO phân biệt `rs.next() == false` với hàng tồn tại có cột `NULL`?
-6. `PreparedStatement` dùng `setNull` đúng loại và giá trị qua bind parameter?
-7. `PATCH` phân biệt **không gửi**, **gửi null**, **gửi giá trị**?
-8. Truy vấn dùng `IS NULL`/`IS NOT NULL` đúng ý nghĩa và test có trường hợp biên?
-9. Nếu có `JOIN`, mapper kiểm tra khóa phía bảng tùy chọn?
-10. Đã xác nhận hành vi driver và DB thật bằng kiểm thử ghi–đọc?
+1. Is there a clear business reason for the column to allow `NULL`, and is the meaning of `NULL` documented?
+2. Does the schema specify `NULL`/`NOT NULL`, `DEFAULT`, and constraints accurately?
+3. Does the Java DTO/record use a reference type for the nullable column and preserve `0`/`false`/`""`?
+4. Does the mapper call `wasNull()` immediately after primitive getters or use an appropriate reference getter?
+5. Does the DAO distinguish `rs.next() == false` from an existing row with a `NULL` column?
+6. Does `PreparedStatement` use typed `setNull` and bind values via parameters?
+7. Does `PATCH` distinguish **omitted**, **null sent**, and **value sent**?
+8. Do queries use `IS NULL`/`IS NOT NULL` accurately, and do tests cover edge cases?
+9. If `JOIN`s are used, does the mapper check the key on the optional table?
+10. Have driver and real DB behaviors been verified with write–read tests?
 
-Một mapper JDBC tốt phải **bảo toàn ý nghĩa dữ liệu**. Nó không nên tự biến `NULL` thành `0`, `false` hay chuỗi rỗng vì “cho tiện”; những chuyển đổi đó chỉ đúng khi có quy tắc nghiệp vụ cụ thể. Khi schema, Java record, `ResultSet`, `PreparedStatement` và hợp đồng API đồng nhất về nullability, ứng dụng sẽ tránh được nhiều lỗi âm thầm trong CRUD, truy vấn, báo cáo và cập nhật một phần.
+A solid JDBC mapper must **preserve data meaning**. It should never silently turn `NULL` into `0`, `false`, or an empty string "for convenience"; such conversions are only right when backed by explicit business rules. When schema, Java records, `ResultSet`, `PreparedStatement`, and API contracts agree on nullability, your application avoids subtle bugs across CRUD, queries, reporting, and partial updates.

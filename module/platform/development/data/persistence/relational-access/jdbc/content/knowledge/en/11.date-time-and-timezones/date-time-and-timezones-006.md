@@ -1,56 +1,56 @@
-# Làm việc với java.sql.Date, Time và Timestamp trong mã cũ
+# Working with java.sql.Date, Time, and Timestamp in Legacy Code
 
-Nhiều ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua **JDBC** đã được viết trước khi API `java.time` ra đời. Trong DAO và repository của các ứng dụng đó, bạn thường gặp `java.sql.Date`, `java.sql.Time`, `java.sql.Timestamp` cùng các phương thức `PreparedStatement#setDate`, `setTime`, `setTimestamp` và `ResultSet#getDate`, `getTime`, `getTimestamp`. Hiểu rõ những lớp này giúp bảo trì hệ thống, sửa lỗi lệch ngày giờ và từng bước nâng cấp sang Java hiện đại mà không làm sai dữ liệu đang lưu.
+Many Java applications accessing relational databases via **JDBC** were written before the `java.time` API existed. In the DAOs and repositories of those applications, you frequently encounter `java.sql.Date`, `java.sql.Time`, and `java.sql.Timestamp` along with `PreparedStatement#setDate`, `setTime`, `setTimestamp` and `ResultSet#getDate`, `getTime`, `getTimestamp`. Understanding these classes thoroughly helps you maintain systems, fix date-time shift bugs, and incrementally upgrade to modern Java without corrupting stored data.
 
-Bài học tập trung vào **API ngày giờ cũ của JDBC**, ý nghĩa của chúng khi ánh xạ với các kiểu SQL, điểm khác biệt so với `java.util.Date` và `java.time`, ảnh hưởng của múi giờ và độ chính xác, cũng như cách cải tiến code cũ an toàn. Các ví dụ dùng `DataSource`, `PreparedStatement` và `ResultSet` để minh họa SQL tham số hóa, CRUD và quản lý kết nối bằng API chuẩn JDBC.
+This lesson focuses on the **legacy JDBC date-time APIs**, their meaning when mapped to SQL types, how they differ from `java.util.Date` and `java.time`, the effects of timezones and precision, and how to refactor legacy code safely. Examples use `DataSource`, `PreparedStatement`, and `ResultSet` to demonstrate parameterized SQL, CRUD, and connection management with standard JDBC APIs.
 
-## 1. Hiểu đúng ngữ nghĩa trước khi đọc mã
+## 1. Understand the Semantics Before Reading Code
 
-| Kiểu cột SQL | Lớp JDBC cũ | Dữ liệu nghiệp vụ | Kiểu Java hiện đại |
+| SQL column type | Legacy JDBC class | Business data | Modern Java type |
 |---|---|---|---|
-| `DATE` | `java.sql.Date` | Ngày trên lịch, như ngày sinh hoặc ngày hiệu lực | `LocalDate` |
-| `TIME` (không múi giờ) | `java.sql.Time` | Giờ trong ngày, như giờ mở cửa | `LocalTime` |
-| `TIMESTAMP` (không múi giờ) | `java.sql.Timestamp` | Ngày và giờ địa phương, như lịch hẹn tại chi nhánh | `LocalDateTime` |
-| Thời điểm tuyệt đối | Thường gặp `java.sql.Timestamp` trong mã cũ | Một sự kiện đã xảy ra tại thời điểm duy nhất | `Instant`; `OffsetDateTime` nếu kiểu SQL thích hợp |
+| `DATE` | `java.sql.Date` | Calendar date, such as birth date or effective date | `LocalDate` |
+| `TIME` (without time zone) | `java.sql.Time` | Time of day, such as opening time | `LocalTime` |
+| `TIMESTAMP` (without time zone) | `java.sql.Timestamp` | Local date and time, such as a branch appointment | `LocalDateTime` |
+| Absolute instant | Commonly `java.sql.Timestamp` in legacy code | An event that occurred at a unique point in time | `Instant`; `OffsetDateTime` if the SQL type is suitable |
 
-Ba lớp `java.sql.Date`, `java.sql.Time`, `java.sql.Timestamp` đều kế thừa từ `java.util.Date`, nhưng không có nghĩa chúng biểu diễn thông tin như nhau:
+All three classes—`java.sql.Date`, `java.sql.Time`, and `java.sql.Timestamp`—extend `java.util.Date`, which does not mean they represent the same information:
 
-- `java.sql.Date` chỉ có ý nghĩa **ngày** khi làm việc với SQL `DATE`. Phần giờ nội bộ không phải giờ nghiệp vụ.
-- `java.sql.Time` chỉ có ý nghĩa **giờ trong ngày** khi làm việc với SQL `TIME`. Phần ngày nội bộ không phải ngày nghiệp vụ.
-- `java.sql.Timestamp` giữ thông tin ngày giờ và phần giây lẻ; bản thân tên `Timestamp` **không khẳng định giá trị SQL có múi giờ**.
+- `java.sql.Date` carries only **date** semantics when working with SQL `DATE`. Its internal time portion is not a business time.
+- `java.sql.Time` carries only **time-of-day** semantics when working with SQL `TIME`. Its internal date portion is not a business date.
+- `java.sql.Timestamp` holds date, time, and fractional seconds; the name `Timestamp` alone **does not assert that the SQL value has a timezone**.
 
-Các lớp cũ sử dụng biểu diễn có liên quan đến mili giây tính từ mốc epoch, nên việc xây dựng hoặc diễn giải giá trị có thể chịu tác động từ múi giờ của JVM hoặc driver. Ngược lại, một cột SQL `DATE` thường không có khái niệm thời điểm, còn cột `TIMESTAMP WITHOUT TIME ZONE` chỉ giữ các trường ngày giờ, không giữ tên vùng giờ.
+The legacy classes use an epoch-millisecond-based internal representation, so constructing or interpreting values can be affected by the JVM or driver timezone. Conversely, a SQL `DATE` column generally has no instant concept, and a `TIMESTAMP WITHOUT TIME ZONE` column holds only date-time fields without a timezone name.
 
-### Phân biệt `java.util.Date` và `java.sql.Date`
+### Distinguishing `java.util.Date` and `java.sql.Date`
 
-Trong dự án cũ, đọc đúng phần `import` là rất quan trọng:
+In legacy projects, reading the `import` section carefully is vital:
 
 ```java
 import java.util.Date;
 
-Date utilDate = new Date(); // Có ý nghĩa mốc thời gian kiểu cũ
+Date utilDate = new Date(); // Legacy point-in-time semantics
 
-// SQL DATE là kiểu khác:
+// SQL DATE is a different type:
 java.sql.Date sqlDate = java.sql.Date.valueOf("2026-11-17");
 ```
 
-`PreparedStatement#setDate` yêu cầu `java.sql.Date`, không nhận trực tiếp `java.util.Date`. Khi cả hai loại xuất hiện trong cùng tệp, nên viết tên lớp đầy đủ để tránh hiểu nhầm. Không chuyển ngày sinh thành một `Instant` chỉ vì `java.sql.Date` có `getTime()`.
+`PreparedStatement#setDate` requires `java.sql.Date`, and does not directly accept `java.util.Date`. When both appear in the same file, write fully qualified class names to avoid confusion. Never convert a birth date into an `Instant` merely because `java.sql.Date` exposes `getTime()`.
 
-## 2. Các phương thức JDBC thường gặp
+## 2. Common JDBC Methods
 
-| Thao tác | API trên JDBC | Kiểu Java |
+| Operation | JDBC API | Java Type |
 |---|---|---|
-| Ghi cột `DATE` | `ps.setDate(index, value)` | `java.sql.Date` |
-| Đọc cột `DATE` | `rs.getDate(column)` | `java.sql.Date` hoặc `null` |
-| Ghi cột `TIME` | `ps.setTime(index, value)` | `java.sql.Time` |
-| Đọc cột `TIME` | `rs.getTime(column)` | `java.sql.Time` hoặc `null` |
-| Ghi cột `TIMESTAMP` | `ps.setTimestamp(index, value)` | `java.sql.Timestamp` |
-| Đọc cột `TIMESTAMP` | `rs.getTimestamp(column)` | `java.sql.Timestamp` hoặc `null` |
-| Chọn múi giờ cho phép chuyển đổi cũ | Các overload có thêm `Calendar` | `Calendar` cung cấp ngữ cảnh vùng giờ |
+| Write `DATE` column | `ps.setDate(index, value)` | `java.sql.Date` |
+| Read `DATE` column | `rs.getDate(column)` | `java.sql.Date` or `null` |
+| Write `TIME` column | `ps.setTime(index, value)` | `java.sql.Time` |
+| Read `TIME` column | `rs.getTime(column)` | `java.sql.Time` or `null` |
+| Write `TIMESTAMP` column | `ps.setTimestamp(index, value)` | `java.sql.Timestamp` |
+| Read `TIMESTAMP` column | `rs.getTimestamp(column)` | `java.sql.Timestamp` or `null` |
+| Select timezone for legacy conversion | Overloads accepting `Calendar` | `Calendar` supplying timezone context |
 
-Chỉ số tham số trong `PreparedStatement` bắt đầu từ **1**. Khi đọc `ResultSet`, có thể dùng tên cột hoặc vị trí cột. Getter trả `null` nếu ô SQL là `NULL`, vì vậy phải kiểm tra trước khi gọi các phương thức chuyển đổi.
+Parameter indices in `PreparedStatement` start at **1**. When reading a `ResultSet`, you can use a column name or column index. Getters return `null` if the SQL cell is `NULL`, so always check before calling conversion methods.
 
-### Tạo đối tượng bằng factory
+### Creating Objects via Factories
 
 ```java
 import java.sql.Date;
@@ -63,14 +63,14 @@ Timestamp appointment = Timestamp.valueOf("2026-11-17 09:15:30.123456");
 
 System.out.println(serviceDay);  // 2026-11-17
 System.out.println(opensAt);     // 08:30:00
-System.out.println(appointment); // Ngày giờ có phần giây lẻ
+System.out.println(appointment); // Date-time with fractional seconds
 ```
 
-Các phương thức `valueOf(String)` nhận định dạng theo quy định API, không phải chuỗi tùy ý như `17/11/2026`. Nếu chuỗi từ giao diện người dùng có định dạng khác, cần parse theo quy tắc nghiệp vụ trước, không nối chuỗi đó trực tiếp vào câu SQL.
+The `valueOf(String)` methods expect API-defined formats, not arbitrary strings like `17/11/2026`. If UI strings arrive in another format, parse them according to business rules first; never concatenate them directly into SQL statements.
 
-## 3. Ví dụ DAO: sử dụng `Date`, `Time`, `Timestamp` để CRUD
+## 3. DAO Example: Using `Date`, `Time`, and `Timestamp` for CRUD
 
-Giả sử cơ sở dữ liệu có bảng lịch phục vụ:
+Suppose a database has a service schedule table:
 
 ```sql
 CREATE TABLE legacy_schedule (
@@ -81,9 +81,9 @@ CREATE TABLE legacy_schedule (
 );
 ```
 
-`service_day` là ngày theo lịch, `opening_time` là giờ trong ngày và `appointment_local` là ngày/giờ địa phương của cơ sở. SQL minh họa kiểu dữ liệu thường gặp; cú pháp và độ chính xác chi tiết cần xác minh trên DBMS đang dùng.
+`service_day` is a calendar date, `opening_time` is a time of day, and `appointment_local` is the facility's local date and time. The SQL illustrates common data types; exact syntax and precision must be verified on your DBMS.
 
-DAO sau nhận đầu vào ở dạng `java.time` nhưng dùng API JDBC legacy tại ranh giới dữ liệu. Đây là phương án chuyển tiếp khi hệ thống chưa thể đổi driver:
+The following DAO accepts `java.time` inputs while using legacy JDBC APIs at the data boundary. This is a transitional approach when a system cannot yet swap out its driver:
 
 ```java
 import javax.sql.DataSource;
@@ -131,7 +131,7 @@ public final class LegacyScheduleDao {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return null; // Không có bản ghi
+                    return null; // No matching row
                 }
                 Timestamp saved = rs.getTimestamp("appointment_local");
                 return saved == null ? null : saved.toLocalDateTime();
@@ -162,19 +162,19 @@ public final class LegacyScheduleDao {
 }
 ```
 
-Ưu điểm của ví dụ:
+Strengths of this example:
 
-- `?` và các phương thức `set...` truyền giá trị tham số theo kiểu, không phải tự định dạng chuỗi SQL.
-- `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection`, giúp trả kết nối về pool nếu `DataSource` có pooling.
-- Chuyển đổi sang kiểu `java.time` gần ranh giới JDBC; tầng nghiệp vụ không phải truyền đối tượng mutable `java.sql.*`.
+- `?` and `set...` methods pass typed parameter values without manually formatting SQL strings.
+- `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection`, returning connections to the pool if `DataSource` uses pooling.
+- Conversions to `java.time` happen near the JDBC boundary; the business layer avoids passing mutable `java.sql.*` objects around.
 
-**Giới hạn của API cũ:** `Time.valueOf(LocalTime)` không phải đường truyền bảo toàn phần giây lẻ có độ chính xác cao. `Timestamp.valueOf(LocalDateTime)` có thể phụ thuộc múi giờ mặc định khi ánh xạ sang biểu diễn cũ. Nếu một nghiệp vụ ghi đồng thời nhiều bảng, cần giữ các lệnh trong cùng một `Connection` và transaction; việc chọn kiểu ngày giờ không thay thế `commit`/`rollback`.
+**Limitations of the legacy API:** `Time.valueOf(LocalTime)` is not a path that preserves high-precision fractional seconds. `Timestamp.valueOf(LocalDateTime)` can depend on the default timezone when mapping to the legacy representation. If a business operation writes to multiple tables simultaneously, keep all statements within the same `Connection` and transaction; choosing date-time types does not replace `commit`/`rollback`.
 
-## 4. Chuyển đổi an toàn sang `java.time`
+## 4. Converting Safely to `java.time`
 
-Nên phân biệt **chuyển đổi theo ngày/giờ địa phương** với **chuyển đổi theo thời điểm tuyệt đối**.
+Distinguish **local date/time conversions** from **absolute instant conversions**.
 
-### 4.1. Ngày, giờ và ngày-giờ địa phương
+### 4.1. Date, Time, and Local Date-Time
 
 ```java
 import java.time.LocalDate;
@@ -194,42 +194,42 @@ java.sql.Timestamp sqlLocal = java.sql.Timestamp.valueOf(local);
 LocalDateTime restoredLocal = sqlLocal.toLocalDateTime();
 ```
 
-`LocalDate`, `LocalTime` và `LocalDateTime` không chứa độ lệch UTC hoặc mã múi giờ. Các chuyển đổi trên phù hợp với cột SQL **không múi giờ** theo ngữ nghĩa tương ứng. Tuy nhiên, vì đối tượng cũ có biểu diễn liên quan epoch, cần kiểm chứng thực tế khi máy chủ hoặc driver thay đổi vùng giờ.
+`LocalDate`, `LocalTime`, and `LocalDateTime` contain no UTC offset or timezone ID. These conversions fit **timezone-less** SQL columns with matching semantics. Still, because the legacy objects have epoch-related representations, test actual behavior when servers or drivers change timezones.
 
-Không dùng `java.sql.Date.toInstant()` hoặc `java.sql.Time.toInstant()`:
+Do not call `java.sql.Date.toInstant()` or `java.sql.Time.toInstant()`:
 
 ```java
 java.sql.Date onlyDate = java.sql.Date.valueOf("2026-11-17");
 java.sql.Time onlyTime = java.sql.Time.valueOf("08:30:00");
 
-// Hai lời gọi dưới đây sẽ ném UnsupportedOperationException:
+// Both calls below throw UnsupportedOperationException:
 // onlyDate.toInstant();
 // onlyTime.toInstant();
 ```
 
-Ngày sinh hoặc giờ mở cửa không xác định một thời điểm trên dòng thời gian, nên cố suy ra `Instant` từ một trong hai giá trị đó là sai ngữ nghĩa.
+A birth date or opening hour does not identify a point on the timeline, so trying to derive an `Instant` from either is semantically invalid.
 
-### 4.2. Cùng lớp `Timestamp`, hai cách chuyển đổi khác nhau
+### 4.2. Same `Timestamp` Class, Two Different Conversions
 
 ```java
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 
-// Trường hợp nghiệp vụ có một thời điểm tuyệt đối:
+// Case where business logic has an absolute instant:
 Instant happened = Instant.parse("2026-11-17T02:15:00Z");
 Timestamp forInstant = Timestamp.from(happened);
 Instant recoveredInstant = forInstant.toInstant();
 
-// Trường hợp nghiệp vụ có ngày/giờ địa phương:
+// Case where business logic has a local date/time:
 LocalDateTime planned = LocalDateTime.of(2026, 11, 17, 9, 15);
 Timestamp forLocal = Timestamp.valueOf(planned);
 LocalDateTime recoveredLocal = forLocal.toLocalDateTime();
 ```
 
-`Timestamp.from(Instant)`/`toInstant()` bảo toàn ý nghĩa một mốc thời gian **trong đối tượng Java**. `Timestamp.valueOf(LocalDateTime)`/`toLocalDateTime()` phục vụ ngày/giờ địa phương. Khi ghi qua JDBC, ý nghĩa thực tế vẫn phụ thuộc kiểu cột SQL và quy tắc chuyển đổi của driver. Không dùng hai cặp trên lẫn lộn để “sửa lệch múi giờ”.
+`Timestamp.from(Instant)`/`toInstant()` preserves point-in-time semantics **within the Java object**. `Timestamp.valueOf(LocalDateTime)`/`toLocalDateTime()` serves local date/time semantics. When writing via JDBC, actual meaning still depends on the SQL column type and driver conversion rules. Do not mix these two pairs to "fix a timezone offset."
 
-Nếu lịch hẹn là 09:15 tại một địa điểm, trước hết phải biết vùng giờ địa điểm mới quy ra thời điểm:
+If an appointment is at 09:15 at a location, you must first know the location's timezone to derive an instant:
 
 ```java
 import java.time.Instant;
@@ -242,27 +242,27 @@ Instant appointmentInstant =
         appointmentLocal.atZone(branchZone).toInstant();
 ```
 
-Với vùng có thay đổi giờ mùa hè (DST), một giờ địa phương có thể bị lặp hoặc không tồn tại. `atZone` có cách xử lý mặc định, nhưng ứng dụng đặt lịch nên xác định chính sách cho các trường hợp này thay vì dựa vào giả định rằng mọi ngày đều có 24 giờ.
+In regions with daylight saving time (DST), a local time may be repeated or nonexistent. `atZone` applies default handling, but scheduling applications should establish an explicit policy for those cases instead of assuming every day has 24 hours.
 
-## 5. Vì sao mã cũ có thể lệch ngày giờ khi đổi server?
+## 5. Why Can Legacy Code Shift Dates or Hours When Moving Servers?
 
-Xét đoạn:
+Consider:
 
 ```java
 Timestamp value = Timestamp.valueOf("2026-11-17 09:15:00");
 ps.setTimestamp(1, value);
 ```
 
-`Timestamp` của Java có biểu diễn theo epoch, còn SQL `TIMESTAMP` **không múi giờ** thường lưu các trường ngày, giờ. Driver phải diễn giải một biểu diễn thành biểu diễn còn lại. Với overload không nhận `Calendar`, trình điều khiển có thể sử dụng múi giờ mặc định của JVM hoặc các thiết lập liên quan. Nếu JVM đổi từ `Asia/Ho_Chi_Minh` sang UTC, hoặc múi giờ phiên CSDL đổi, cùng dữ liệu có thể bị ánh xạ khác khi ghi và đọc.
+Java's `Timestamp` has an epoch-based representation, whereas a **timezone-less** SQL `TIMESTAMP` typically stores date and time fields. The driver must translate between the two representations. With the overload that does not take a `Calendar`, the driver may use the JVM's default timezone or related settings. If the JVM switches from `Asia/Ho_Chi_Minh` to UTC, or the DB session timezone changes, the same data can map differently on write and read.
 
-JDBC cũ cung cấp overload nhận `Calendar` để chỉ định vùng giờ cho phép chuyển đổi:
+Legacy JDBC provides overloads taking `Calendar` to specify the timezone for conversion:
 
 ```java
 import java.sql.Timestamp;
 import java.util.Calendar;
 import java.util.TimeZone;
 
-// Giả định eventInstant là Instant đã xác định:
+// Assuming eventInstant is a known Instant:
 Calendar utcWrite = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 ps.setTimestamp(1, Timestamp.from(eventInstant), utcWrite);
 
@@ -270,27 +270,27 @@ Calendar utcRead = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 Timestamp restored = rs.getTimestamp("occurred_at", utcRead);
 ```
 
-Ví dụ trên chỉ phù hợp nếu hệ thống **chủ động quy ước cột `TIMESTAMP` không múi giờ lưu dạng UTC** cho sự kiện có ý nghĩa thời điểm và kiểm chứng driver dùng `Calendar` như mong đợi. Cần nhất quán cả khi ghi và đọc. `Calendar` không làm cột SQL lưu được `ZoneId` và không biến `Timestamp` thành đối tượng có vùng giờ.
+This example is appropriate only if the system **intentionally conventions the timezone-less `TIMESTAMP` column to store UTC** for instant-valued events and verifies that the driver uses `Calendar` as expected. Both write and read must be consistent. `Calendar` does not make the SQL column store a `ZoneId`, nor does it turn `Timestamp` into a zoned object.
 
-Các overload `setDate(..., Calendar)`, `setTime(..., Calendar)`, `getDate(..., Calendar)` và `getTime(..., Calendar)` cũng tồn tại. Chúng là cơ chế hỗ trợ chuyển đổi của API cũ, **không có nghĩa cột `DATE` hoặc `TIME` không múi giờ tự lưu múi giờ**. Không tự đặt UTC cho ngày sinh hoặc giờ mở cửa chỉ vì UTC thích hợp với log sự kiện.
+`setDate(..., Calendar)`, `setTime(..., Calendar)`, `getDate(..., Calendar)`, and `getTime(..., Calendar)` also exist. They are legacy API conversion helpers and **do not mean a timezone-less `DATE` or `TIME` column stores a timezone**. Do not force UTC onto birth dates or opening times simply because UTC fits event logs.
 
-### Một số khác biệt DBMS cần nhận diện
+### DBMS Differences to Recognize
 
-| Hệ quản trị / cột | Điều quan trọng khi bảo trì JDBC |
+| DBMS / column | Key point when maintaining JDBC |
 |---|---|
-| PostgreSQL `TIMESTAMP WITHOUT TIME ZONE` | Ngày/giờ địa phương; không lưu tên vùng giờ. |
-| PostgreSQL `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Lưu một thời điểm, giá trị hiển thị liên quan múi giờ phiên, không giữ nguyên tên vùng giờ đầu vào. |
-| MySQL `DATETIME` | Thường lưu giá trị ngày/giờ địa phương. |
-| MySQL `TIMESTAMP` | Có chuyển đổi theo múi giờ phiên; không đồng nhất với `TIMESTAMP` không múi giờ trên mọi DBMS. |
-| SQL Server, Oracle và các driver khác | Kiểu cột và ánh xạ khác nhau; tra tài liệu đúng phiên bản driver đang triển khai. |
+| PostgreSQL `TIMESTAMP WITHOUT TIME ZONE` | Local date/time; stores no timezone name. |
+| PostgreSQL `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Stores an instant; display depends on session timezone, and input zone name is not retained. |
+| MySQL `DATETIME` | Typically stores local date/time values. |
+| MySQL `TIMESTAMP` | Converts using the session timezone; not identical to timezone-less `TIMESTAMP` across all DBMSs. |
+| SQL Server, Oracle, and other drivers | Column types and mappings differ; check documentation for the exact deployed driver version. |
 
-Khi gặp lỗi “chạy máy dev đúng nhưng server lệch giờ”, hãy kiểm tra kiểu cột, cách tạo `Timestamp`, múi giờ JVM, múi giờ phiên CSDL và cấu hình driver trước khi sửa code. Không cộng hoặc trừ cứng `7 giờ`: độ lệch UTC của một địa điểm có thể thay đổi theo thời gian.
+When encountering "works on dev laptop, shifts hours on server," check the column type, how `Timestamp` is constructed, JVM timezone, DB session timezone, and driver config before changing code. Never hardcode adding or subtracting `7 hours`: a location's UTC offset can change over time.
 
-## 6. Độ chính xác phần giây và các bẫy kế thừa
+## 6. Fractional-Second Precision and Inheritance Pitfalls
 
-### `Timestamp` có nanosecond riêng
+### `Timestamp` Has Separate Nanoseconds
 
-`java.sql.Timestamp` lưu phần giây lẻ tới nanosecond trong đối tượng Java:
+`java.sql.Timestamp` stores fractional seconds down to nanoseconds inside the Java object:
 
 ```java
 import java.sql.Timestamp;
@@ -302,9 +302,9 @@ ts.setNanos(987654321);
 System.out.println(ts.toLocalDateTime().getNano()); // 987654321
 ```
 
-`getTime()` trả mili giây theo epoch (bao gồm phần mili giây từ `getNanos()`), nên **không thể một mình giữ toàn bộ chín chữ số phần giây**. Độ chính xác thật khi lưu còn phụ thuộc độ chính xác của cột SQL, ví dụ `TIMESTAMP(3)` hoặc `TIMESTAMP(6)`, và cách làm tròn/cắt của DBMS. Giá trị Java có phần lẻ nanosecond không có nghĩa SQL sẽ bảo toàn nó.
+`getTime()` returns epoch milliseconds (including the millisecond portion from `getNanos()`), so **it alone cannot preserve all nine fractional digits**. Actual stored precision also depends on the SQL column definition, such as `TIMESTAMP(3)` or `TIMESTAMP(6)`, and the DBMS's rounding/truncation behavior. A Java value carrying nanoseconds does not mean SQL will preserve them.
 
-### `Timestamp.equals` và mutable objects
+### `Timestamp.equals` and Mutable Objects
 
 ```java
 Timestamp first = Timestamp.valueOf("2026-11-17 09:15:30.123");
@@ -315,15 +315,15 @@ second.setNanos(124000000);
 System.out.println(first.equals(second)); // false
 ```
 
-`Timestamp` kế thừa `java.util.Date` nhưng có quy tắc `equals` riêng; so sánh đối tượng `Timestamp` với `java.util.Date` có thể **không đối xứng**. Cả `java.sql.Date`, `Time`, `Timestamp` đều thuộc nhóm API mutable. Không dùng những đối tượng có thể thay đổi này làm khóa `Map` hoặc phần tử `Set` nếu sau đó còn chỉnh sửa chúng. Với mục đích so sánh rõ ràng, chuyển sang `Instant` (thời điểm) hoặc `LocalDateTime` (giờ địa phương) tùy ngữ nghĩa.
+`Timestamp` extends `java.util.Date` but defines its own `equals` rule; comparing a `Timestamp` against a `java.util.Date` can be **asymmetric**. `java.sql.Date`, `Time`, and `Timestamp` are all mutable legacy types. Do not use these mutable objects as `Map` keys or `Set` elements if they might be modified afterward. For unambiguous comparisons, convert to `Instant` (point in time) or `LocalDateTime` (local time) according to semantics.
 
-### `TIME` và thời lượng không giống nhau
+### `TIME` and Duration Are Not the Same
 
-`TIME '01:30:00'` là **giờ 01:30 trên đồng hồ**, không phải **thời lượng 90 phút**. Với nghiệp vụ tính thời lượng, dùng `Duration` trong Java và chọn cách lưu phù hợp như số giây hoặc số phút; không lưu duration trong cột `TIME` chỉ vì hình thức giống nhau.
+`TIME '01:30:00'` is **01:30 on the clock**, not **a 90-minute duration**. For duration logic, use `Duration` in Java and choose a suitable storage format such as seconds or minutes; do not store durations in a `TIME` column merely because they look alike.
 
-## 7. Dữ liệu `NULL` và truy vấn theo khoảng
+## 7. `NULL` Data and Range Queries
 
-JDBC trả về `null` nếu cột `DATE`, `TIME` hoặc `TIMESTAMP` là SQL `NULL`:
+JDBC returns `null` if a `DATE`, `TIME`, or `TIMESTAMP` column is SQL `NULL`:
 
 ```java
 java.sql.Date dbBirthday = rs.getDate("birthday");
@@ -335,7 +335,7 @@ Instant processedAt =
         dbEvent == null ? null : dbEvent.toInstant();
 ```
 
-Ở ví dụ thứ hai, cột `processed_at` phải được hệ thống định nghĩa rõ là **thời điểm tuyệt đối** với quy tắc chuyển đổi phù hợp; chỉ gọi `toInstant()` không đủ chứng minh dữ liệu đã được lưu đúng. Để ghi `NULL`, dùng:
+In the second example, the `processed_at` column must be explicitly defined by the system as an **absolute instant** with proper conversion rules; calling `toInstant()` alone does not prove the data was stored properly. To write `NULL`, use:
 
 ```java
 import java.sql.Types;
@@ -345,9 +345,9 @@ ps.setNull(2, Types.TIME);
 ps.setNull(3, Types.TIMESTAMP);
 ```
 
-Không tự thay `NULL` bằng ngày `1970-01-01`, giờ `00:00:00` hay giá trị sentinel khác nếu nghiệp vụ không định nghĩa rõ. Sentinel khiến dữ liệu thật và dữ liệu thiếu khó phân biệt.
+Do not substitute `NULL` with `1970-01-01`, `00:00:00`, or another sentinel value unless business rules explicitly define it. Sentinel values blur the line between real data and missing data.
 
-Khi lọc một ngày trên cột `TIMESTAMP` không múi giờ, nên dùng **khoảng nửa mở** `[đầu ngày, đầu ngày kế tiếp)`, tránh tự đoán “cuối ngày” ở độ chính xác 3, 6 hay 9 chữ số:
+When filtering a single day on a timezone-less `TIMESTAMP` column, use a **half-open interval** `[start of day, start of next day)` to avoid guessing "end of day" at 3, 6, or 9 fractional digits:
 
 ```java
 LocalDate queryDay = LocalDate.of(2026, 11, 17);
@@ -369,31 +369,31 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đây là truy vấn trên **ngày/giờ địa phương**. Nếu dữ liệu lưu một thời điểm tuyệt đối nhưng cần báo cáo theo ngày tại một vùng giờ, phải quy đổi cả hai ranh giới ngày của vùng đó sang thời điểm tương ứng trước khi truy vấn; không mặc định ngày có 24 giờ ở vùng áp dụng DST.
+This query operates on **local date/time**. If the data stores an absolute instant and must be reported by day in a specific timezone, convert both day boundaries in that timezone into the corresponding instants before querying; do not assume a day has 24 hours in regions observing DST.
 
-## 8. Cải tiến mã cũ dần sang JDBC 4.2
+## 8. Incrementally Upgrading Legacy Code to JDBC 4.2
 
-Không cần thay toàn bộ ứng dụng một lần. Một lộ trình hợp lý:
+You do not have to rewrite the entire application at once. A practical roadmap:
 
-1. **Kiểm kê ý nghĩa cột**: ngày, giờ, ngày-giờ địa phương hay thời điểm; xác nhận vùng giờ/độ chính xác theo schema và quy ước hiện tại.
-2. **Đổi domain/DTO sang `java.time`**: giữ `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant` là kiểu bất biến; đặt chuyển đổi `java.sql.*` trong DAO cũ.
-3. **Chuyển từng truy vấn** từ `setDate`, `setTime`, `setTimestamp` sang `setObject`, từ getter cũ sang `getObject(column, Class<T>)` nếu driver hỗ trợ JDBC 4.2.
-4. **Kiểm thử dữ liệu đã tồn tại**: đừng thay đổi diễn giải múi giờ cho hàng triệu bản ghi chỉ bằng việc đổi kiểu Java; migration kiểu cột/quy ước UTC cần được thiết kế riêng.
-5. **Kiểm tra INSERT → SELECT** trên DBMS/driver triển khai, đặc biệt với múi giờ JVM khác nhau và phần giây lẻ.
+1. **Audit column meanings**: calendar date, clock time, local date-time, or instant; confirm timezone and precision according to the existing schema and conventions.
+2. **Migrate domain/DTOs to `java.time`**: keep `LocalDate`, `LocalTime`, `LocalDateTime`, and `Instant` as immutable types; isolate `java.sql.*` conversions inside legacy DAOs.
+3. **Migrate query by query** from `setDate`, `setTime`, `setTimestamp` to `setObject`, and from legacy getters to `getObject(column, Class<T>)` if the driver supports JDBC 4.2.
+4. **Test existing data**: do not alter timezone interpretation for millions of existing rows merely by changing Java types; column type or UTC convention migrations must be planned separately.
+5. **Verify INSERT → SELECT** on the deployed DBMS/driver, especially under differing JVM timezones and with fractional seconds.
 
-| Cột | Cách cũ | Cách hiện đại khi driver hỗ trợ |
+| Column | Legacy approach | Modern approach when driver supports it |
 |---|---|---|
-| Ghi `DATE` | `ps.setDate(1, Date.valueOf(day))` | `ps.setObject(1, day)` |
-| Đọc `DATE` | `rs.getDate("day").toLocalDate()` (sau kiểm tra null) | `rs.getObject("day", LocalDate.class)` |
-| Ghi `TIME` | `ps.setTime(1, Time.valueOf(clock))` | `ps.setObject(1, clock)` |
-| Đọc `TIME` | `rs.getTime("clock").toLocalTime()` (sau kiểm tra null) | `rs.getObject("clock", LocalTime.class)` |
-| Ghi `TIMESTAMP` không múi giờ | `ps.setTimestamp(1, Timestamp.valueOf(local))` | `ps.setObject(1, local)` |
-| Đọc `TIMESTAMP` | `rs.getTimestamp("local").toLocalDateTime()` (sau kiểm tra null) | `rs.getObject("local", LocalDateTime.class)` |
+| Write `DATE` | `ps.setDate(1, Date.valueOf(day))` | `ps.setObject(1, day)` |
+| Read `DATE` | `rs.getDate("day").toLocalDate()` (after null check) | `rs.getObject("day", LocalDate.class)` |
+| Write `TIME` | `ps.setTime(1, Time.valueOf(clock))` | `ps.setObject(1, clock)` |
+| Read `TIME` | `rs.getTime("clock").toLocalTime()` (after null check) | `rs.getObject("clock", LocalTime.class)` |
+| Write timezone-less `TIMESTAMP` | `ps.setTimestamp(1, Timestamp.valueOf(local))` | `ps.setObject(1, local)` |
+| Read `TIMESTAMP` | `rs.getTimestamp("local").toLocalDateTime()` (after null check) | `rs.getObject("local", LocalDateTime.class)` |
 
-Ví dụ trực tiếp với `java.time`:
+Direct `java.time` example:
 
 ```java
-// JDBC 4.2+ khi driver hỗ trợ:
+// JDBC 4.2+ when supported by the driver:
 LocalDate day = LocalDate.of(2026, 11, 17);
 LocalTime clock = LocalTime.of(8, 30);
 LocalDateTime local = LocalDateTime.of(2026, 11, 17, 9, 15);
@@ -408,7 +408,7 @@ LocalDateTime localBack =
         rs.getObject("appointment_local", LocalDateTime.class);
 ```
 
-Đây là các lệnh minh họa cách bind và đọc trên `PreparedStatement`/`ResultSet` đã được tạo đúng ngữ cảnh. Nếu cột cần lưu một **instant**, nhiều driver JDBC 4.2 có thể ánh xạ `TIMESTAMP WITH TIME ZONE` với `OffsetDateTime`:
+These lines illustrate binding and reading on a `PreparedStatement`/`ResultSet` already created in context. If a column must store an **instant**, many JDBC 4.2 drivers can map `TIMESTAMP WITH TIME ZONE` with `OffsetDateTime`:
 
 ```java
 import java.time.Instant;
@@ -423,45 +423,45 @@ OffsetDateTime incoming =
 Instant actual = incoming == null ? null : incoming.toInstant();
 ```
 
-Không mặc định `TIMESTAMP WITH TIME ZONE` giữ nguyên *tên vùng giờ* hoặc offset đầu vào; nếu hệ thống cần biết lịch hẹn được đặt theo vùng giờ nào, lưu `ZoneId` (chuỗi như `Asia/Ho_Chi_Minh`) riêng.
+Do not assume `TIMESTAMP WITH TIME ZONE` retains the input *timezone name* or offset; if the system needs to know which timezone an appointment was booked in, store the `ZoneId` (a string such as `Asia/Ho_Chi_Minh`) separately.
 
-## 9. Tình huống bảo trì: lịch hẹn lệch giờ sau khi chuyển máy chủ
+## 9. Maintenance Scenario: Appointment Shifts Hours After Moving Servers
 
-Giả sử hệ thống lưu `2026-11-17 09:15:00` trong cột `TIMESTAMP` không múi giờ, nhưng code cũ làm:
+Suppose a system stores `2026-11-17 09:15:00` in a timezone-less `TIMESTAMP` column, yet legacy code does:
 
 ```java
 Timestamp dbValue = rs.getTimestamp("appointment_local");
 Instant converted = dbValue.toInstant();
 ```
 
-Trên một JVM dùng `Asia/Ho_Chi_Minh` và JVM khác dùng UTC, việc diễn giải các trường ngày giờ SQL thông qua `Timestamp` có thể tạo hai giá trị `Instant` khác nhau. Nếu ứng dụng tiếp tục chuyển `Instant` về múi giờ người dùng để hiển thị, lịch hẹn bị lệch.
+On one JVM using `Asia/Ho_Chi_Minh` and another JVM using UTC, interpreting SQL date-time fields through `Timestamp` can produce two different `Instant` values. If the application then converts `Instant` to the user's timezone for display, the appointment shifts.
 
-Cách sửa phụ thuộc ngữ nghĩa:
+The fix depends on semantics:
 
-- **“09:15 tại chi nhánh”**: giữ `LocalDateTime`; lưu mã vùng giờ của chi nhánh nếu cần tính `Instant` để gửi thông báo.
-- **“Giao dịch xảy ra lúc nào?”**: dùng `Instant`; xác định kiểu cột, quy ước UTC hoặc cách dùng kiểu SQL có offset và kiểm tra driver.
-- **“Ngày sinh / ngày hiệu lực?”**: dùng `LocalDate`; không ép thành `Timestamp` hoặc chuyển qua `Instant`.
+- **"09:15 at the branch"**: keep `LocalDateTime`; store the branch timezone ID if `Instant` must be computed for sending notifications.
+- **"When did the transaction occur?"**: use `Instant`; establish the column type, UTC convention or offset-capable SQL type usage, and verify the driver.
+- **"Birth date / effective date?"**: use `LocalDate`; do not force it into `Timestamp` or convert through `Instant`.
 
-Không có công thức cộng/trừ múi giờ cố định áp dụng đúng cho cả ba.
+No fixed timezone addition/subtraction formula works for all three.
 
-## 10. Bảng kiểm bảo trì và bài thực hành
+## 10. Maintenance Checklist and Practice Exercise
 
-| Câu hỏi cần trả lời | Lý do |
+| Question to answer | Why it matters |
 |---|---|
-| Cột thực tế là `DATE`, `TIME`, `TIMESTAMP`, `DATETIME` hay loại có vùng giờ? | Tên gần giống nhau có thể mang ngữ nghĩa khác nhau. |
-| Cột chứa thời điểm hay giờ địa phương? | Quyết định có nên gọi `toInstant()` hay `toLocalDateTime()`. |
-| Có dùng overload `Calendar` không? | Múi giờ chuyển đổi có thể bị phụ thuộc môi trường. |
-| Getter có thể trả `null` không? | Tránh `NullPointerException`, sentinel sai nghiệp vụ. |
-| Cột lưu bao nhiêu chữ số phần giây? | Tránh mất micro/nanosecond và so sánh nhầm. |
-| Có so sánh `Timestamp` với `java.util.Date`? | `equals` giữa hai lớp có đặc thù do kế thừa. |
-| Có thử trên đúng bản driver, CSDL và cấu hình triển khai? | API giống nhau không bảo đảm hành vi ánh xạ giống nhau. |
+| Is the actual column `DATE`, `TIME`, `TIMESTAMP`, `DATETIME`, or a zoned type? | Similar names can carry different semantics. |
+| Does the column hold an instant or local time? | Determines whether to call `toInstant()` or `toLocalDateTime()`. |
+| Are `Calendar` overloads used? | Conversion timezone can be environment-dependent. |
+| Can getters return `null`? | Prevents `NullPointerException` and invalid business sentinels. |
+| How many fractional-second digits does the column store? | Prevents losing micro/nanoseconds and false comparison failures. |
+| Is `Timestamp` compared against `java.util.Date`? | `equals` between the two classes has inheritance quirks. |
+| Was it tested on the exact driver, DB version, and deployment config? | Identical APIs do not guarantee identical mapping behavior. |
 
-Thực hành trên database thử nghiệm:
+Hands-on practice on a test database:
 
-1. Tạo bảng có cột `birthday DATE`, `opening_time TIME`, `created_at TIMESTAMP`. Viết DAO ghi/đọc bằng ba cặp `setDate/getDate`, `setTime/getTime`, `setTimestamp/getTimestamp`.
-2. Đưa kết quả đọc sang `LocalDate`, `LocalTime`, `LocalDateTime`, kiểm tra `null` và so sánh theo kiểu Java thay vì theo chuỗi.
-3. Ghi `Timestamp.valueOf("2026-11-17 09:15:30.123456789")`, đọc lại và so sánh `getNanos()`; giải thích nếu DBMS chỉ giữ mili giây hoặc micro giây.
-4. Với cột biểu diễn thời điểm theo quy ước UTC, thử overload có `Calendar` UTC ở cả ghi và đọc. Thực hiện với JVM ở hai múi giờ khác nhau để kiểm chứng quy ước.
-5. Nếu driver hỗ trợ JDBC 4.2, thay từng cặp getter/setter bằng `getObject(..., Class<T>)`/`setObject(...)` và kiểm tra kết quả tương đương.
+1. Create a table with `birthday DATE`, `opening_time TIME`, and `created_at TIMESTAMP` columns. Write a DAO reading and writing with `setDate/getDate`, `setTime/getTime`, and `setTimestamp/getTimestamp`.
+2. Convert the read results to `LocalDate`, `LocalTime`, and `LocalDateTime`, check for `null`, and compare as Java types rather than strings.
+3. Write `Timestamp.valueOf("2026-11-17 09:15:30.123456789")`, read it back, and compare `getNanos()`; explain if the DBMS keeps only milliseconds or microseconds.
+4. For a column representing instants under a UTC convention, test the `Calendar` UTC overload on both write and read. Run with the JVM in two different timezones to verify the convention.
+5. If your driver supports JDBC 4.2, replace each getter/setter pair with `getObject(..., Class<T>)`/`setObject(...)` and verify equivalent results.
 
-**Điều cần nhớ:** `java.sql.Date`, `Time` và `Timestamp` là các công cụ tương thích của JDBC, không phải mô hình ngày giờ lý tưởng cho nghiệp vụ. Hãy xác định ngữ nghĩa dữ liệu trước, giữ chuyển đổi trong tầng truy cập dữ liệu, truyền tham số bằng `PreparedStatement` và ưu tiên các kiểu bất biến của `java.time` khi có thể. Nhờ vậy, mã cũ vẫn hoạt động ổn định trong quá trình nâng cấp driver, schema và ứng dụng Java.
+**Remember:** `java.sql.Date`, `Time`, and `Timestamp` are JDBC compatibility tools, not ideal domain date-time models. Identify data semantics first, keep conversions in the data access layer, bind parameters with `PreparedStatement`, and prefer immutable `java.time` types whenever possible. Doing so keeps legacy code stable across driver, schema, and Java application upgrades.

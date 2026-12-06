@@ -1,54 +1,54 @@
-# Quản lý tên, nhãn và danh mục cluster
+# Managing Cluster Names, Labels, and Catalogs
 
-Khi Argo CD quản lý nhiều cluster, tên dễ đọc giúp con người chọn đúng đích; nhãn giúp hệ thống chọn đúng tập cluster; danh mục giúp biết cluster thuộc ai, đang ở vòng đời nào và có được phép nhận ứng dụng hay không. Nếu ba phần này không thống nhất, một thay đổi metadata có thể khiến ApplicationSet thêm hoặc bỏ hàng loạt Application.
+When Argo CD manages multiple clusters, readable names help humans pick the right target; labels help the system select the right set of clusters; a catalog shows who owns a cluster, what lifecycle stage it is in, and whether it is permitted to receive applications. If these three parts are inconsistent, a metadata change can cause an ApplicationSet to add or drop large numbers of Applications.
 
-Trong module **DEVOPS_ARGO_CD**, quản lý danh mục cluster là một phần của phân phối Kubernetes theo GitOps. Git lưu quy ước và trạng thái mong muốn; cluster registration cung cấp kết nối; ApplicationSet chọn cluster theo metadata; AppProject và Kubernetes RBAC tiếp tục giới hạn quyền triển khai. Nhãn không tự thay thế bất kỳ lớp phân quyền nào trong chuỗi đó.
+In the **DEVOPS_ARGO_CD** module, managing a cluster catalog is part of GitOps-based Kubernetes delivery. Git stores conventions and desired state; cluster registration provides connectivity; ApplicationSet selects clusters by metadata; AppProject and Kubernetes RBAC continue to restrict deployment permissions. Labels do not automatically replace any authorization layer in that chain.
 
-Bài học thiết kế danh mục có ID ổn định, quy ước tên, bộ nhãn nhỏ và quy trình thay đổi có thể kiểm chứng. Lab dùng hai cluster đã đăng ký trong Argo CD, chỉ tự sinh Application trước rồi mới sync một ConfigMap nhỏ. Các tên, domain và địa chỉ trong ví dụ đều là dữ liệu minh họa cần thay khi thực hành.
+This lesson designs a catalog with stable IDs, naming conventions, a small label set, and a verifiable change workflow. The lab uses two clusters already registered in Argo CD, first generating Applications only and then syncing a small ConfigMap. The names, domains, and addresses in examples are illustrative data that must be replaced during practice.
 
-## 1. Phân biệt các loại tên trước khi xây danh mục
+## 1. Distinguishing name types before building a catalog
 
-Một cluster có thể đồng thời mang nhiều tên. Chúng không tự đồng bộ với nhau và phục vụ những mục đích khác nhau.
+A single cluster can carry multiple names simultaneously. They do not automatically synchronize with each other and serve different purposes.
 
-| Định danh | Ví dụ | Được dùng ở đâu |
+| Identifier | Example | Where it is used |
 |---|---|---|
-| Tên cluster tại nhà cung cấp/hạ tầng | `eks-payments-dev-01` | Hệ thống tạo cluster, cloud API, inventory hạ tầng |
-| Tên context kubeconfig | `workload-dev-admin` | Máy hoặc pipeline chạy `kubectl` |
-| Tên đăng ký trong Argo CD | `dev-ap-southeast-1-payments-01` | UI, CLI, `destination.name`, tham số `name` của Cluster generator |
-| URL Kubernetes API | `https://api.c-001.example.com:6443` | Kết nối và `destination.server` |
-| Tên Kubernetes Secret đăng ký | `cluster-c-001` | Object lưu cấu hình tại namespace Argo CD |
-| ID do danh mục nền tảng quản lý | `c-001` | Khóa đối chiếu ổn định qua các hệ thống |
+| Cluster name at the provider/infrastructure layer | `eks-payments-dev-01` | Cluster provisioning system, cloud API, infrastructure inventory |
+| Kubeconfig context name | `workload-dev-admin` | Workstation or pipeline running `kubectl` |
+| Registration name in Argo CD | `dev-ap-southeast-1-payments-01` | UI, CLI, `destination.name`, `name` parameter of Cluster generator |
+| Kubernetes API URL | `https://api.c-001.example.com:6443` | Connectivity and `destination.server` |
+| Registration Kubernetes Secret name | `cluster-c-001` | Object storing configuration in the Argo CD namespace |
+| Platform-managed catalog ID | `c-001` | Stable reconciliation key across systems |
 
-Trong Cluster Secret, `metadata.name` là tên object Kubernetes; `data.name` hoặc `stringData.name` là tên đăng ký cluster. Đổi một trường không đồng nghĩa trường kia đổi theo. Tên context trên laptop lại nằm ngoài Secret đó.
+In a Cluster Secret, `metadata.name` is the Kubernetes object name; `data.name` or `stringData.name` is the cluster registration name. Changing one field does not automatically change the other. The context name on a laptop sits outside that Secret altogether.
 
-Không dùng URL API làm khóa con người phải ghi nhớ. Endpoint có thể đổi khi điều chỉnh mạng hoặc thay cluster. Cũng không dùng một tên hiển thị tùy ý làm bằng chứng rằng hai hồ sơ trỏ tới cùng một hạ tầng; cần đối chiếu ID hạ tầng và endpoint thực.
+Do not use the API URL as a human-memorized key. Endpoints can change during network adjustments or cluster replacements. Nor should an arbitrary display name be treated as proof that two records point to the same infrastructure; cross-check the infrastructure ID and actual endpoint.
 
-Một chính sách danh mục nên định nghĩa ID ổn định và khi nào phải cấp ID mới. Ví dụ: `c-001` gắn với một vòng đời cluster; xây cluster thay thế hoàn toàn sẽ nhận `c-017`, dù vẫn phục vụ đội payments. Quy tắc này do nền tảng tổ chức quyết định, không phải một field danh tính toàn cục mà Argo CD tự sinh cho mọi hệ thống.
+A catalog policy should define stable IDs and when a new ID must be issued. For example, `c-001` is bound to one cluster lifecycle; building a full replacement cluster receives `c-017`, even if it still serves the payments team. This rule is decided by the organization's platform team, not a global identity field automatically generated by Argo CD for every system.
 
-## 2. Tách danh mục, đăng ký và trạng thái quan sát
+## 2. Separating the catalog, registration, and observed state
 
-Ba nguồn thông tin cần phối hợp nhưng không nên bị đánh đồng:
+Three sources of information must coordinate without being conflated:
 
 ```mermaid
 flowchart TD
-    C[Danh mục mong muốn: ID, owner, phân loại, vòng đời] --> R[Cluster registration và metadata]
-    R --> S[Cluster generator chọn tập đích]
+    C[Desired catalog: ID, owner, classification, lifecycle] --> R[Cluster registration and metadata]
+    R --> S[Cluster generator selects target set]
     S --> A[Applications]
-    O[Trạng thái quan sát: kết nối, phiên bản, lần kiểm tra] --> D[Đối chiếu với danh mục]
+    O[Observed state: connection, version, last check] --> D[Reconcile against catalog]
     C --> D
     R --> D
-    D --> F[Xử lý thiếu, thừa, sai nhãn hoặc mất kết nối]
+    D --> F[Handle missing, extra, mislabeled, or disconnected clusters]
 ```
 
-**Danh mục mong muốn** trả lời cluster nào cần được quản lý và được phép dùng vào việc gì. **Đăng ký live** trả lời Argo CD hiện biết những cluster nào cùng cấu hình kết nối tương ứng. **Trạng thái quan sát** trả lời lần gần nhất kết nối hoặc đối soát có thành công không.
+The **desired catalog** answers which clusters should be managed and what they are allowed to be used for. The **live registration** answers which clusters Argo CD currently knows about along with their connection configs. The **observed state** answers whether the most recent connection or reconciliation succeeded.
 
-Ví dụ, nhãn `lifecycle=active` là một quyết định quản trị. Nó không chứng minh API server đang reachable. Trạng thái kết nối Successful cũng không chứng minh cluster đã được phê duyệt nhận ứng dụng prod. Tách hai ý nghĩa này giúp không dùng thông tin sai mục đích.
+For example, the label `lifecycle=active` is a governance decision. It does not prove the API server is reachable. A `Successful` connection state also does not prove the cluster is approved to receive prod applications. Separating these two meanings prevents misusing data.
 
-Không lưu token, private key hoặc toàn bộ kubeconfig vào danh mục metadata. Danh mục có thể chứa tham chiếu tới nguồn credential và người chịu trách nhiệm xoay vòng; giá trị credential thật được quản lý bằng cơ chế secret phù hợp. Nhờ vậy người cần tra owner không phải được đọc credential của mọi cluster.
+Do not store tokens, private keys, or full kubeconfigs in the metadata catalog. The catalog can hold references to the credential source and the rotation owner; actual credential values are managed by an appropriate secret mechanism. That way, someone looking up an owner does not need read access to every cluster's credentials.
 
-## 3. Quy ước tên dễ đọc và đủ ổn định
+## 3. Readable and sufficiently stable naming conventions
 
-Một mẫu tên có thể là `<environment>-<region>-<purpose>-<sequence>`, chẳng hạn:
+A naming pattern can be `<environment>-<region>-<purpose>-<sequence>`, for example:
 
 ```text
 dev-ap-southeast-1-payments-01
@@ -56,45 +56,45 @@ staging-ap-southeast-1-shared-01
 prod-ap-southeast-2-payments-02
 ```
 
-Đây là quy ước minh họa, không phải schema bắt buộc của Argo CD. Chọn một thứ tự và từ điển giá trị nhất quán; tránh trộn `production`, `prod`, `prd` nếu chúng có cùng nghĩa. Giữ chữ thường và dấu gạch nối giúp tên được dùng lại thuận tiện trong resource Kubernetes.
+This is an illustrative convention, not a mandatory Argo CD schema. Choose a consistent ordering and vocabulary; avoid mixing `production`, `prod`, and `prd` if they mean the same thing. Keeping lowercase letters and hyphens makes names convenient to reuse in Kubernetes resources.
 
-Đừng nhồi mọi thông tin vào tên. Owner có thể đổi, trạng thái bảo trì thay đổi thường xuyên và một cluster có thể phục vụ nhiều nhóm ứng dụng. Những thuộc tính đó phù hợp với metadata riêng hơn là buộc đổi tên cluster mỗi lần cập nhật.
+Do not cram everything into the name. Owners can change, maintenance status changes frequently, and one cluster can serve multiple application groups. Those attributes belong in separate metadata rather than forcing a cluster rename on every update.
 
-| Nên thể hiện trong tên | Nên để ở metadata riêng |
+| Belongs in the name | Belongs in separate metadata |
 |---|---|
-| Mục đích ổn định, môi trường chính, vùng hoặc mã định danh dễ đọc | Owner hiện tại, lifecycle, được enroll hay chưa |
-| Số thứ tự phân biệt cluster tương tự | URL runbook, ticket, lịch kiểm tra credential |
-| Thành phần thật sự giúp phân biệt đích | Phiên bản Kubernetes thay đổi sau mỗi nâng cấp |
+| Stable purpose, primary environment, region, or readable identifier | Current owner, lifecycle, whether enrolled or not |
+| Sequence number distinguishing similar clusters | Runbook URL, ticket, credential check schedule |
+| Elements that genuinely distinguish the target | Kubernetes version that changes after each upgrade |
 
-Tên dài cũng có thể làm tên Application được ghép từ template vượt giới hạn. Cần kiểm tra **tên kết quả hoàn chỉnh**, không chỉ từng phần. Cách đặt tên Application bằng ID ngắn ở phần lab giúp giảm phụ thuộc vào độ dài tên hiển thị.
+Long names can also push templated Application names past length limits. Check the **complete resulting name**, not just individual parts. Naming Applications with short IDs in the lab section reduces dependence on display-name length.
 
-Nếu dùng Cluster generator, `nameNormalized` chuyển tên về dạng chữ thường, số, `-` hoặc `.`. Nó giúp tên có dấu gạch dưới không làm hỏng resource name, nhưng không bảo đảm duy nhất. Hai tên như `prod_eu` và `prod-eu` có thể cùng chuẩn hóa thành `prod-eu`. Xem [Cluster Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
+When using the Cluster generator, `nameNormalized` converts names to lowercase letters, digits, `-`, or `.`. It prevents underscores from breaking resource names, but does not guarantee uniqueness. Two names like `prod_eu` and `prod-eu` can normalize to the same `prod-eu`. See [Cluster Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/).
 
-## 4. Thiết kế bộ nhãn có từ điển giá trị rõ ràng
+## 4. Designing a label set with a clear value vocabulary
 
-Sử dụng prefix thuộc tổ chức để tránh đụng với controller khác. Trong bài dùng `fleet.example.com/`; khi triển khai thật, thay bằng domain/prefix do tổ chức quản lý.
+Use an organization-owned prefix to avoid collisions with other controllers. This lesson uses `fleet.example.com/`; in real deployments, replace it with a domain/prefix managed by your organization.
 
-| Key | Ví dụ giá trị | Ý nghĩa trong quy ước của bài |
+| Key | Example values | Meaning in this lesson's convention |
 |---|---|---|
-| `fleet.example.com/id` | `c-001` | ID ổn định của hồ sơ cluster |
-| `fleet.example.com/environment` | `dev`, `staging`, `prod` | Phân loại môi trường ở cấp cluster |
-| `fleet.example.com/region` | `ap-southeast-1` | Vùng đặt cluster |
-| `fleet.example.com/owner` | `payments-platform` | Nhóm chịu trách nhiệm |
-| `fleet.example.com/purpose` | `workload`, `management`, `sandbox` | Mục đích chính |
-| `fleet.example.com/lifecycle` | `onboarding`, `active`, `retiring` | Trạng thái quản trị mong muốn |
-| `fleet.example.com/enrolled` | `"true"`, `"false"` | Có tham gia luồng phân phối dùng selector tương ứng hay không |
+| `fleet.example.com/id` | `c-001` | Stable ID of the cluster record |
+| `fleet.example.com/environment` | `dev`, `staging`, `prod` | Cluster-level environment classification |
+| `fleet.example.com/region` | `ap-southeast-1` | Region where the cluster resides |
+| `fleet.example.com/owner` | `payments-platform` | Responsible team |
+| `fleet.example.com/purpose` | `workload`, `management`, `sandbox` | Primary purpose |
+| `fleet.example.com/lifecycle` | `onboarding`, `active`, `retiring` | Desired governance state |
+| `fleet.example.com/enrolled` | `"true"`, `"false"` | Whether it participates in delivery flows using the matching selector |
 
-Các key này là quy ước tự thiết kế, không phải nút điều khiển tích hợp sẵn. `enrolled=false` chỉ có tác dụng với ApplicationSet thực sự kiểm tra nhãn đó. Nó không tự dừng mọi Application đang trỏ tới cluster.
+These keys are self-designed conventions, not built-in control switches. `enrolled=false` only takes effect for ApplicationSets that actually inspect that label. It does not automatically stop every Application already pointing to the cluster.
 
-Kubernetes yêu cầu key/value nhãn theo cú pháp và giới hạn nhất định; phần tên key và value thường tối đa 63 ký tự, prefix có cú pháp DNS riêng. Dùng chuỗi có dấu nháy cho `"true"`, `"false"` trong YAML. Label value là chuỗi, không phải boolean YAML. Tham khảo [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Kubernetes enforces syntax and length limits on label keys and values; key names and values are typically capped at 63 characters, and prefixes have DNS syntax rules. Quote `"true"` and `"false"` as strings in YAML. Label values are strings, not YAML booleans. See [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Một nhãn có một giá trị cho một key. Nếu cluster dùng chung cho nhiều team, `owner` chỉ nên biểu diễn chủ sở hữu vận hành chính, không giả vờ biểu diễn mọi tenant. Quyền và cấu hình theo namespace/project cần được mô hình hóa ở cấp tương ứng.
+One label holds one value per key. If a cluster is shared across multiple teams, `owner` should represent only the primary operational owner, not pretend to represent every tenant. Per-namespace/project permissions and configurations should be modeled at their respective levels.
 
-Không lấy việc ai cũng có thể sửa label làm cơ chế phê duyệt prod. Nếu label tham gia selector của luồng production, quyền sửa metadata đó cũng có ảnh hưởng triển khai và cần được giới hạn theo trách nhiệm thực tế.
+Do not treat unrestricted label editing as a prod approval mechanism. If a label participates in a production flow selector, permission to modify that metadata also carries deployment impact and must be restricted according to actual responsibility.
 
-## 5. Dùng annotation cho thông tin mô tả
+## 5. Using annotations for descriptive information
 
-Annotation phù hợp với URL, văn bản hoặc tham chiếu dài không cần selector:
+Annotations suit URLs, prose, or long references that do not need selectors:
 
 ```yaml
 metadata:
@@ -105,23 +105,23 @@ metadata:
     catalog.example.com/credential-owner: platform-access
 ```
 
-Đoạn trên chỉ là fragment metadata để hợp nhất vào nguồn đang quản lý Cluster Secret. Nó không phải một Secret hoàn chỉnh để ghi đè lên object đăng ký đang chứa cấu hình kết nối.
+The snippet above is only a metadata fragment to merge into the source managing the Cluster Secret. It is not a complete Secret to overwrite the registration object containing connection settings.
 
-| Loại thông tin | Nơi phù hợp |
+| Type of information | Where it belongs |
 |---|---|
-| Chọn dev trong một vùng | Label |
-| Link runbook | Annotation |
-| ID hạ tầng dài hoặc đường dẫn hồ sơ | Annotation hoặc trường danh mục |
-| Danh sách credential và giá trị token | Hệ thống quản lý secret, không phải label/annotation |
-| Lần kiểm tra kết nối và lỗi gần nhất | Trạng thái quan sát/báo cáo vận hành |
+| Selecting dev clusters in a region | Label |
+| Runbook link | Annotation |
+| Long infrastructure ID or record path | Annotation or catalog field |
+| Credential list and token values | Secret management system, not labels/annotations |
+| Latest connection check and error | Observed state / operational report |
 
-Cluster generator có thể đưa nhiều label/annotation thành tham số template. Với key có dấu `.` hoặc `/`, dùng `index` khi truy cập bằng Go template, ví dụ `{{ index .metadata.labels "fleet.example.com/id" }}`. Không dùng một đường truy cập dấu chấm dài như thể cả key là các map lồng nhau.
+The Cluster generator can expose many labels/annotations as template parameters. For keys containing `.` or `/`, use `index` when accessing via Go template, e.g. `{{ index .metadata.labels "fleet.example.com/id" }}`. Do not use a long dot-separated path as though the key were nested maps.
 
-Không dùng annotation do Argo CD hoặc kubectl quản lý làm khóa danh mục. Những annotation phục vụ tracking, refresh hoặc lưu trạng thái công cụ có vòng đời riêng; một số còn không được Cluster generator đưa ra template theo tài liệu hiện hành.
+Do not use annotations managed by Argo CD or `kubectl` as catalog keys. Annotations used for tracking, refresh, or tool state have their own lifecycles; some are also not exposed to templates by the Cluster generator per current documentation.
 
-## 6. Ví dụ một hồ sơ danh mục và metadata tương ứng
+## 6. Example catalog record and corresponding metadata
 
-Một danh mục khai báo có thể lưu hồ sơ không chứa credential như sau:
+A declarative catalog can store credential-free records like this:
 
 ```yaml
 schemaVersion: 1
@@ -142,9 +142,9 @@ clusters:
     runbook: https://ops.example.com/runbooks/c-001
 ```
 
-Đây là **schema danh mục minh họa**, không phải Kubernetes resource hay CustomResource được Argo CD tự hiểu. Không chạy `kubectl apply` trực tiếp lên tài liệu này. Cần quy trình hoặc công cụ chuyển đổi đã được định nghĩa nếu muốn sinh Cluster Secret từ danh mục.
+This is an **illustrative catalog schema**, not a Kubernetes resource or CustomResource understood natively by Argo CD. Do not run `kubectl apply` directly on this document. A defined process or transformation tool is required if generating Cluster Secrets from the catalog.
 
-Một Cluster Secret tương ứng có metadata như sau; phần `stringData` kết nối được mô tả để thấy ánh xạ, còn credential thực phải được cung cấp qua hệ thống đã chọn:
+A corresponding Cluster Secret has metadata as follows; connection `stringData` is shown to illustrate the mapping, while the actual credential must be provided by your chosen system:
 
 ```yaml
 apiVersion: v1
@@ -170,16 +170,16 @@ stringData:
   server: https://api.c-001.example.com:6443
   namespaces: metadata-lab
   clusterResources: "false"
-  config: '<JSON_KET_NOI_HOP_LE_DO_HE_THONG_SECRET_CUNG_CAP>'
+  config: '<VALID_CONNECTION_JSON_SUPPLIED_BY_SECRET_SYSTEM>'
 ```
 
-Không apply placeholder `config`. Với một đăng ký đã hoạt động, chỉnh metadata trong nguồn sở hữu thay vì dựng một Secret mới bằng mẫu này. Nhãn `argocd.argoproj.io/secret-type: cluster` dùng để Argo CD nhận diện object; không thay nó bằng nhãn catalog tự đặt. Cấu trúc đăng ký chính thức được mô tả tại [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
+Do not apply the placeholder `config`. For an already active registration, edit metadata in the owning source rather than building a new Secret from this template. The `argocd.argoproj.io/secret-type: cluster` label lets Argo CD identify the object; do not replace it with a custom catalog label. The official registration structure is documented in [Declarative Setup — Clusters](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
 
-Trong quy ước trên, danh mục là nơi quyết định owner/environment/lifecycle; secret controller sở hữu credential; Argo CD quan sát kết nối. Cần phân định field được từng bên quản lý để một hệ thống không vô tình ghi lại dữ liệu của hệ thống khác.
+In this convention, the catalog decides owner/environment/lifecycle; the secret controller owns credentials; Argo CD observes connectivity. Define which fields each party manages so one system does not accidentally overwrite another system's data.
 
-## 7. Chọn tập cluster theo điều kiện dương và có độ phủ rõ ràng
+## 7. Selecting cluster sets with positive conditions and clear coverage
 
-Một selector như `environment != prod` có thể chọn cả object **không có** nhãn environment. Vì thế không nên dùng nó như bảo đảm rằng chỉ cluster dev được nhận ứng dụng. Với tập đích nhạy cảm, ưu tiên điều kiện dương: environment phải là dev, purpose phải là workload và enrolled phải bằng true.
+A selector like `environment != prod` can also match objects **missing** the `environment` label. Therefore, it should not be used to guarantee only dev clusters receive applications. For sensitive target sets, prefer positive conditions: environment must be `dev`, purpose must be `workload`, and enrolled must be `"true"`.
 
 ```yaml
 clusters:
@@ -194,21 +194,21 @@ clusters:
         operator: Exists
 ```
 
-Các điều kiện trong selector này cùng phải thỏa mãn. `Exists` yêu cầu có key ID nhưng không thay cho kiểm tra giá trị ID hợp lệ, không rỗng và duy nhất. Nếu dùng `In`, các giá trị trong cùng một yêu cầu là những lựa chọn; nhiều yêu cầu vẫn kết hợp theo AND.
+All conditions in this selector must be satisfied together. `Exists` requires the ID key to be present, though it does not substitute for validating that the ID value is valid, non-empty, and unique. When using `In`, values within one requirement are alternatives; multiple requirements still combine with AND.
 
-Cần biết tập kết quả kỳ vọng trước khi tạo hoặc sửa ApplicationSet. Ví dụ danh mục có ba hồ sơ:
+Know the expected result set before creating or modifying an ApplicationSet. Suppose the catalog has three records:
 
-| ID | Environment | Purpose | Lifecycle | Enrolled | Được selector trên chọn? |
+| ID | Environment | Purpose | Lifecycle | Enrolled | Selected by the selector above? |
 |---|---|---|---|---|---|
-| c-001 | dev | workload | active | true | Có |
-| c-002 | dev | workload | onboarding | false | Không |
-| c-003 | prod | workload | active | true | Không |
+| c-001 | dev | workload | active | true | Yes |
+| c-002 | dev | workload | onboarding | false | No |
+| c-003 | prod | workload | active | true | No |
 
-Một cluster đang mất kết nối vẫn có thể nằm trong tập được chọn nếu metadata thỏa điều kiện. Selector không phải phép kiểm tra health động. Tách kiểm tra đăng ký/kết nối khỏi quyết định enroll để vận hành có thể giải thích tại sao cluster được chọn.
+A disconnected cluster can still be included in the selected set if its metadata matches the conditions. A selector is not a dynamic health check. Separate registration/connection checks from enrollment decisions so operations can explain why a cluster was selected.
 
-## 8. Kiểm kê live mà không xuất credential
+## 8. Live inventory without printing credentials
 
-Đầu tiên xem danh sách đăng ký và metadata Secret:
+First list registrations and Secret metadata:
 
 ```bash
 argocd cluster list
@@ -217,14 +217,14 @@ kubectl --context management -n argocd get secrets \
   -L fleet.example.com/id,fleet.example.com/environment,fleet.example.com/owner,fleet.example.com/lifecycle,fleet.example.com/enrolled
 ```
 
-`management` là context của cluster đang cài Argo CD. Thay tên và namespace nếu bản cài thực khác. Lệnh liệt kê Secret ở dạng bảng chỉ đưa ra metadata cần cho inventory; không cần giải mã `config`, token hoặc private key.
+`management` is the context of the cluster running Argo CD. Adjust name and namespace if your installation differs. Listing Secrets in table format only outputs the metadata needed for inventory; there is no need to decode `config`, tokens, or private keys.
 
-Để kết hợp tên đăng ký, server và nhãn thành bảng, có thể đọc API Argo CD qua CLI rồi chỉ chọn field cần thiết. Ví dụ PowerShell:
+To combine registration names, servers, and labels into a table, you can query the Argo CD API via the CLI and select only needed fields. PowerShell example:
 
 ```powershell
 $registeredClusters = argocd cluster list -o json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) {
-  throw 'Không đọc được danh sách cluster'
+  throw 'Failed to read cluster list'
 }
 
 $clusterRows = foreach ($entry in $registeredClusters) {
@@ -243,28 +243,28 @@ $clusterRows = foreach ($entry in $registeredClusters) {
 $clusterRows | Sort-Object ID, Name | Format-Table -AutoSize
 ```
 
-Đối chiếu định dạng JSON của CLI trên phiên bản đang cài trước khi dùng đoạn này làm công cụ vận hành lâu dài. Bảng đã chọn chỉ chứa metadata và trạng thái; không xuất toàn bộ response vào một báo cáo danh mục công khai.
+Verify the CLI JSON format on your installed version before adopting this snippet as a long-term operational tool. The selected table includes only metadata and status; do not dump the entire response into a public catalog report.
 
-Nên ghi thời điểm quan sát và Argo CD instance đi kèm mỗi bản kiểm kê. Tên `c-001` trong một instance không tự chứng minh tương ứng với một bản ghi cùng tên ở instance khác. Với hệ thống nhiều Argo CD, danh mục cần thể hiện quan hệ một cluster hạ tầng được đăng ký ở những instance nào và ai sở hữu từng đăng ký.
+Record the observation timestamp and Argo CD instance with every inventory snapshot. The name `c-001` in one instance does not automatically correspond to a record of the same name in another instance. In multi-Argo CD setups, the catalog should represent which instances each infrastructure cluster is registered on and who owns each registration.
 
-Kết quả kiểm kê thường rơi vào bốn nhóm: có trong cả danh mục và live; có trong danh mục nhưng chưa đăng ký; có live nhưng không có hồ sơ được quản lý; có ở cả hai nhưng metadata/endpoint lệch nhau. Xử lý từng nhóm theo nguyên nhân thay vì tự xóa mọi object “thừa”.
+Inventory results usually fall into four buckets: present in both catalog and live; in catalog but not yet registered; live without a managed record; present in both but with mismatched metadata/endpoint. Handle each bucket by root cause instead of blindly deleting every "extra" object.
 
-## 9. Kiểm tra tính duy nhất và các giá trị bắt buộc
+## 9. Validating uniqueness and required values
 
-Một danh mục dùng cho tự động hóa cần có các ràng buộc rõ ràng, có thể kiểm tra trước khi merge thay đổi:
+A catalog feeding automation needs clear constraints verifiable before merging changes:
 
-| Ràng buộc | Lý do |
+| Constraint | Reason |
 |---|---|
-| ID không rỗng, theo mẫu đã chọn và duy nhất trong phạm vi danh mục | Tránh hai cluster sinh cùng tên Application |
-| Tên đăng ký duy nhất theo quy ước của từng Argo CD instance | Tránh người dùng hoặc destination tham chiếu nhầm |
-| Secret name và namespace đúng nguồn sở hữu | Tránh cập nhật nhầm object chứa credential |
-| Owner thuộc danh sách nhóm có thật | Có người xử lý sự cố và thay đổi vòng đời |
-| Environment/purpose/lifecycle thuộc từ điển | Không bỏ sót do `prod` khác `production` |
-| Enrolled có giá trị rõ ràng | Không coi thiếu nhãn là đồng ý nhận ứng dụng |
-| Endpoint được đối chiếu với ID hạ tầng | Tránh tên đúng nhưng trỏ nhầm cluster |
-| Tên Application render ra không trùng và hợp lệ | Hợp lệ từng tên cluster chưa đủ |
+| ID non-empty, matching chosen pattern, and unique within catalog scope | Avoid two clusters generating the same Application name |
+| Registration name unique per convention of each Argo CD instance | Avoid users or destinations referencing the wrong target |
+| Secret name and namespace match the owning source | Avoid updating the wrong Secret holding credentials |
+| Owner belongs to a real team list | Ensures someone handles incidents and lifecycle changes |
+| Environment/purpose/lifecycle belong to controlled vocabulary | Avoid misses from `prod` vs `production` |
+| Enrolled has an explicit value | Do not treat a missing label as consent to receive applications |
+| Endpoint reconciled with infrastructure ID | Avoid right name pointing to wrong cluster |
+| Rendered Application names are unique and valid | Validating individual cluster names alone is insufficient |
 
-Ví dụ kiểm tra sơ bộ các ID của nhóm workload trong bảng PowerShell vừa đọc:
+Example preliminary check of IDs for the workload group from the PowerShell table just read:
 
 ```powershell
 $managedRows = @($clusterRows | Where-Object { $_.Purpose -eq 'workload' })
@@ -276,34 +276,34 @@ $duplicateIDs = @($managedRows | Group-Object ID | Where-Object { $_.Count -gt 1
 $missingOwners = @($managedRows | Where-Object { -not $_.Owner })
 
 if ($invalidIDs.Count -or $duplicateIDs.Count -or $missingOwners.Count) {
-  throw 'Danh mục live có ID hoặc owner cần xử lý trước khi triển khai'
+  throw 'Live catalog has ID or owner issues to resolve before deployment'
 }
 ```
 
-Mẫu ID tối đa 40 ký tự là quy ước của bài, không phải một giới hạn riêng của Argo CD. Script không thay thế đối chiếu với nguồn danh mục, không kiểm tra quyền truy cập và không chứng minh cluster đang khỏe. Nó cũng chưa kiểm tra các đăng ký không có `purpose=workload`; đó phải là một mục đối chiếu riêng để tránh che mất object chưa được phân loại.
+The 40-character ID pattern is a convention of this lesson, not an Argo CD-specific limit. The script does not replace reconciliation against the catalog source, does not check access permissions, and does not prove clusters are healthy. It also does not check registrations without `purpose=workload`; that must be a separate reconciliation item so unclassified objects are not hidden.
 
-Đừng tự gộp hai hồ sơ chỉ vì endpoint giống nhau. Có thể có đăng ký theo project/phạm vi khác nhau có chủ đích; cũng có thể là cấu hình trùng ngoài ý muốn. Cần xem instance, project, namespace, credential và nguồn sở hữu trước khi kết luận. Trong lab, mỗi cluster chỉ có một đăng ký chuẩn để phép chọn đích dễ kiểm chứng.
+Do not automatically merge two records merely because their endpoints match. There may be intentional registrations per project/scope, or unintended duplicate configs. Inspect the instance, project, namespace, credential, and owning source before concluding. In the lab, each cluster has one standard registration so destination selection is easy to verify.
 
-## 10. Cập nhật tên và metadata bằng đúng nguồn sở hữu
+## 10. Updating names and metadata through the right owning source
 
-Nếu đăng ký được quản lý bằng Git hoặc secret controller, sửa tại nguồn đó. Patch live có thể bị reconcile ghi lại. Nếu đăng ký do quy trình CLI sở hữu, kiểm tra các cờ của phiên bản hiện cài:
+If a registration is managed by Git or a secret controller, edit it at that source. Live patches may be overwritten by reconciliation. If a registration is owned by a CLI workflow, check the flags of the installed version:
 
 ```bash
 argocd cluster set --help
 ```
 
-CLI có cờ `--name`, `--label` và `--annotation`. Một lệnh chỉ đổi tên có dạng:
+The CLI provides `--name`, `--label`, and `--annotation` flags. A rename-only command looks like:
 
 ```bash
 argocd cluster set dev-ap-southeast-1-payments-01 \
   --name dev-ap-southeast-1-payments-02
 ```
 
-Đây là thao tác thay đổi tham chiếu có thể đang được sử dụng; cần thực hiện quy trình đổi tên ở phần 13 trước khi chạy thật. Không thêm cờ namespace chỉ vì ví dụ trong tài liệu có nó: điều đó sẽ thay thêm phạm vi quản lý trong cùng một lần sửa.
+This operation changes a reference that may already be in use; follow the rename workflow in Section 13 before running it for real. Do not add a namespace flag just because documentation examples include it: doing so also changes management scope in the same edit.
 
-Đặc biệt, không giả định `argocd cluster set --label key=value` luôn hợp nhất một key vào toàn bộ map label hiện tại. Mã nguồn nhánh stable được đối chiếu truyền map label và cập nhật field labels; vì vậy phải xem xét khả năng thay map, làm mất các nhãn không có trong yêu cầu. Cần đọc lại metadata sau thao tác trên đúng phiên bản. Tham khảo [cluster set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_set/), [mã CLI](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/cluster.go) và [API cập nhật cluster](https://github.com/argoproj/argo-cd/blob/stable/server/cluster/cluster.go).
+In particular, do not assume `argocd cluster set --label key=value` always merges one key into the existing label map. The referenced `stable` branch source code passes a label map and updates the `labels` field; therefore, consider the possibility of map replacement dropping labels omitted from the request. Re-read metadata after running on your exact version. See [cluster set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_set/), [CLI source](https://github.com/argoproj/argo-cd/blob/stable/cmd/argocd/commands/cluster.go), and [cluster update API](https://github.com/argoproj/argo-cd/blob/stable/server/cluster/cluster.go).
 
-Trong lab có ownership trực tiếp trên metadata Secret, lệnh sau chỉ sửa các key chỉ định và giữ những key còn lại:
+In a lab with direct ownership over Secret metadata, the command below modifies only the specified keys and preserves remaining keys:
 
 ```bash
 kubectl --context management -n argocd label secret cluster-c-002 \
@@ -312,22 +312,22 @@ kubectl --context management -n argocd label secret cluster-c-002 \
   --overwrite
 ```
 
-Chỉ dùng sau khi đã kiểm tra ảnh hưởng selector và xác nhận Secret đúng cluster. Với GitOps, thay cùng các giá trị trong nguồn khai báo rồi để hệ thống triển khai. Dù dùng cách nào, đọc lại cả metadata và tập Application được sinh để chứng minh thay đổi có hiệu lực như dự kiến.
+Use only after checking selector impact and confirming the Secret matches the right cluster. With GitOps, change the same values in the declarative source and let the system deploy them. Either way, inspect both the metadata and the generated Application set to prove the change took effect as expected.
 
-## 11. Lab: dùng danh mục để chọn hai cluster theo từng bước
+## 11. Lab: using a catalog to select two clusters step by step
 
-Chuẩn bị hai cluster dùng thử đã đăng ký, kết nối được và có quyền quản lý ConfigMap trong namespace `metadata-lab`. Namespace này được tạo trước trên cả hai cluster. Không dùng endpoint hoặc credential production trong phép thử.
+Prepare two test clusters already registered, reachable, and permitted to manage ConfigMaps in the `metadata-lab` namespace. This namespace is pre-created on both clusters. Do not use production endpoints or credentials in this exercise.
 
-Thiết lập hồ sơ ban đầu:
+Set initial records:
 
-| ID | Secret | Environment | Purpose | Lifecycle | Enrolled | Nhãn catalog-lab |
+| ID | Secret | Environment | Purpose | Lifecycle | Enrolled | catalog-lab label |
 |---|---|---|---|---|---|---|
 | c-001 | cluster-c-001 | dev | workload | active | true | true |
 | c-002 | cluster-c-002 | dev | workload | onboarding | false | true |
 
-`Nhãn catalog-lab` trong bảng là key `fleet.example.com/catalog-lab`. Nó dành riêng để cô lập tập đích của lab; không gắn nó vào các đăng ký khác. Các key ID, owner, region và tên đã được khai báo như quy ước bên trên.
+`catalog-lab label` in the table refers to key `fleet.example.com/catalog-lab`. It is dedicated to isolating the lab's target set; do not attach it to other registrations. ID, owner, region, and name keys are already declared per the convention above.
 
-Tạo repo lab chứa `catalog/probe/configmap.yaml`:
+Create a lab repository containing `catalog/probe/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -338,7 +338,7 @@ data:
   message: selected-by-cluster-catalog
 ```
 
-Tạo AppProject `catalog-lab` trong namespace `argocd`, cho phép repo và hai destination cụ thể. Thay URL repo và server bằng dữ liệu thật:
+Create AppProject `catalog-lab` in the `argocd` namespace, allowing the repository and two specific destinations. Replace repo URL and servers with real data:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -359,9 +359,9 @@ spec:
       kind: ConfigMap
 ```
 
-AppProject cho phép đích và loại resource, còn Kubernetes RBAC đích phải thực sự cấp quyền cần thiết. Nhãn `owner=payments-platform` không tự cấp quyền cho nhóm người dùng tương ứng.
+AppProject allows the destinations and resource kinds, while target Kubernetes RBAC must actually grant the needed permissions. The `owner=payments-platform` label does not automatically grant permissions to that user group.
 
-ApplicationSet sau chỉ chọn những cluster được enroll rõ ràng. Nó dùng ID ổn định để đặt tên Application và server từ đăng ký làm destination:
+The ApplicationSet below selects only explicitly enrolled clusters. It uses the stable ID to name the Application and the server from registration as destination:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -398,18 +398,18 @@ spec:
       project: catalog-lab
       source:
         repoURL: https://git.example.com/platform/catalog-lab.git
-        targetRevision: '<COMMIT_SHA_THUC_CUA_LAB>'
+        targetRevision: '<ACTUAL_LAB_COMMIT_SHA>'
         path: catalog/probe
       destination:
         server: '{{.server}}'
         namespace: metadata-lab
 ```
 
-Thay commit placeholder trước khi apply. Project là giá trị cố định, không lấy từ nhãn mà người khác có thể sửa để tự chọn project rộng hơn. Template không bật automated sync: bước đầu chỉ kiểm tra Application nào được sinh; việc ghi ConfigMap được thực hiện thủ công sau khi xem diff.
+Replace the commit placeholder before applying. `project` is a fixed value, not read from a label someone else could edit to pick a broader project. The template does not enable automated sync: the first step only verifies which Applications are generated; writing the ConfigMap is done manually after inspecting diff.
 
-Policy `applicationsSync: create-update` nhằm tránh controller tự xóa Application bị mất khỏi đầu ra generator trong phép thử. Phải xác minh policy hiệu lực của controller và việc cho phép override theo bản cài; đừng coi field trong YAML là bằng chứng duy nhất. Policy này không đóng băng workload và không bảo vệ mọi đường xóa, chẳng hạn owner deletion/garbage collection.
+The `applicationsSync: create-update` policy prevents the controller from automatically deleting Applications dropped from generator output during the test. Verify the controller's effective policy and whether overrides are allowed in your installation; do not treat the field in YAML as sole proof. This policy does not freeze workloads and does not protect against every deletion path, such as owner deletion/garbage collection.
 
-Kiểm tra các Application:
+Inspect the Applications:
 
 ```bash
 kubectl --context management -n argocd get applications \
@@ -417,11 +417,11 @@ kubectl --context management -n argocd get applications \
 kubectl --context management -n argocd get applicationset catalog-probe -o yaml
 ```
 
-Ban đầu chỉ kỳ vọng `catalog-probe-c-001`. Chưa được có `catalog-probe-c-002`; nếu xuất hiện, kiểm tra label live và selector trước khi sync. Nếu số lượng lớn hơn dự kiến, dừng ở bước kiểm tra tập đích, không sync hàng loạt.
+Initially only `catalog-probe-c-001` is expected. `catalog-probe-c-002` must not exist yet; if it appears, check live labels and selector before syncing. If the count exceeds expectations, stop at inspecting the target set rather than syncing in bulk.
 
-## 12. Lab: enroll cluster thứ hai và kiểm chứng kết quả
+## 12. Lab: enrolling the second cluster and verifying results
 
-Sau khi `c-001` có Application đúng đích, kiểm tra diff và sync phép thử nhỏ:
+Once `c-001` has an Application targeting the right destination, check diff and sync the small probe:
 
 ```bash
 argocd app get catalog-probe-c-001
@@ -430,17 +430,17 @@ argocd app sync catalog-probe-c-001
 argocd app wait catalog-probe-c-001 --sync --timeout 120
 ```
 
-Đọc ConfigMap bằng context của đúng cluster `c-001` trong môi trường lab:
+Read the ConfigMap using the context of cluster `c-001` in the lab environment:
 
 ```bash
 kubectl --context workload-c-001 -n metadata-lab get configmap catalog-probe
 ```
 
-`workload-c-001` là tên context minh họa; nó không tự tồn tại chỉ vì danh mục có ID đó. Thay bằng context đã đối chiếu với endpoint `c-001`.
+`workload-c-001` is an illustrative context name; it does not automatically exist just because the catalog has that ID. Replace it with the context verified against the `c-001` endpoint.
 
-Tiếp theo, đánh giá `c-002` đã sẵn sàng về đăng ký, quyền và namespace chưa. Khi đạt yêu cầu, cập nhật nguồn metadata để `lifecycle=active`, `enrolled="true"`; nếu ownership trực tiếp trong lab thì có thể dùng lệnh label ở phần 10. Giữ nguyên ID, Secret name và server.
+Next, assess whether `c-002` is ready in terms of registration, permissions, and namespace. When ready, update the metadata source so `lifecycle=active` and `enrolled="true"`; with direct ownership in the lab you can use the label command from Section 10. Keep ID, Secret name, and server unchanged.
 
-Kỳ vọng đầu ra ApplicationSet tăng thêm đúng một Application: `catalog-probe-c-002`. Xem destination trước khi sync:
+Expect the ApplicationSet output to add exactly one Application: `catalog-probe-c-002`. Inspect destination before syncing:
 
 ```bash
 kubectl --context management -n argocd get application catalog-probe-c-002 \
@@ -450,57 +450,57 @@ argocd app sync catalog-probe-c-002
 kubectl --context workload-c-002 -n metadata-lab get configmap catalog-probe
 ```
 
-Các bằng chứng cần ghi lại là tập ID được selector chọn trước/sau, danh sách Application trước/sau, server của từng Application và ConfigMap trên từng cluster. Việc chỉ thấy hai Secret không đủ chứng minh hai Application đã tới đúng hai đích.
+Evidence to record includes the selected ID sets before/after, Application lists before/after, each Application's server, and the ConfigMap on each cluster. Seeing two Secrets alone does not prove two Applications reached their two intended targets.
 
-Không lấy việc gỡ nhãn khỏi `c-001` làm thao tác “pause workload”. Với policy create-update thực sự hiệu lực, Application cũ có thể được giữ lại và vẫn tiếp tục hoạt động theo syncPolicy của chính nó. Với policy cho phép delete, thay đổi selector có thể xóa Application. Hai hành vi này cần được thử có chủ đích sau khi xác định retention và finalizer, không suy từ tên nhãn.
+Do not treat removing labels from `c-001` as a "pause workload" operation. With an effective `create-update` policy, the old Application may be retained and continue operating under its own `syncPolicy`. With a policy allowing deletion, changing the selector can delete the Application. These two behaviors must be tested deliberately after checking retention and finalizers, rather than guessed from label names.
 
-Nếu muốn kiểm tra label thiếu, dùng một cluster lab chưa được enroll hoặc chỉnh một bản thử có dự kiến tác động rõ ràng. `missingkey=error` không thay thế schema kiểm tra mọi cách dùng `index`; key tồn tại mà giá trị rỗng cũng có thể tạo tên Application sai. Kiểm tra danh mục trước khi render vẫn cần thiết.
+To test missing labels, use an unenrolled lab cluster or adjust a test record with clearly expected impact. `missingkey=error` does not replace schema validation for all uses of `index`; a key that exists with an empty value can still produce an invalid Application name. Validating the catalog before rendering remains necessary.
 
-## 13. Đổi tên, thay endpoint và rút cluster khỏi danh mục
+## 13. Renaming, replacing endpoints, and retiring a cluster from the catalog
 
-Trước khi đổi tên đăng ký, kiểm kê những nơi tham chiếu tới tên đó:
+Before renaming a registration, inventory every reference to that name:
 
-- Application dùng `destination.name`.
-- Template ApplicationSet ghép `.name` hoặc `.nameNormalized` vào tên Application, source path hay tham số khác.
-- Pipeline, script, dashboard hoặc runbook chọn cluster theo tên.
-- Danh mục, metadata annotation và hệ thống quản lý đăng ký.
+- Applications using `destination.name`.
+- ApplicationSet templates interpolating `.name` or `.nameNormalized` into Application names, source paths, or other parameters.
+- Pipelines, scripts, dashboards, or runbooks selecting clusters by name.
+- Catalogs, metadata annotations, and registration management systems.
 
-Nếu template dùng `{{.nameNormalized}}-app`, đổi tên cluster có thể sinh một Application tên mới và khiến tên cũ biến mất khỏi đầu ra. Tùy policy, Application cũ có thể bị xóa hoặc bị giữ lại. Khi cả hai cùng trỏ vào resource cũ, có thể xuất hiện quản lý chồng chéo; khi có finalizer, xóa Application còn có thể kéo theo xóa workload.
+If a template uses `{{.nameNormalized}}-app`, renaming the cluster can generate a new Application name and cause the old name to disappear from output. Depending on policy, the old Application may be deleted or retained. When both point to the old resources, overlapping management can occur; with finalizers, deleting the Application can trigger workload deletion.
 
-Trong lab, tên Application lấy từ ID `c-001`, còn tên đăng ký chỉ được ghi vào annotation. Nếu chỉ đổi tên đăng ký, giữ ID và server, template này không yêu cầu tạo tên Application mới. Tuy nhiên, vẫn phải kiểm kê các Application khác dùng `destination.name`; cách thiết kế một template không bảo vệ toàn bộ hệ thống khỏi đổi tên.
+In the lab, the Application name comes from ID `c-001`, while the registration name is only recorded in an annotation. Changing only the registration name while keeping ID and server unchanged does not ask this template to create a new Application name. Even so, you must still inventory other Applications using `destination.name`; the design of one template does not shield the entire system from a rename.
 
-Thay `server` là thay đường kết nối hoặc đích, không phải chỉ sửa nhãn mô tả. Cần kiểm tra endpoint mới thật sự thuộc cluster nào, CA/credential, AppProject destination và workload cũ. Nếu cùng Application được đổi sang cluster thay thế, Argo CD không tự biến thao tác đó thành quy trình di chuyển dữ liệu và dọn sạch mọi resource ở đích cũ.
+Changing `server` changes the connection path or target, not just a descriptive label. Verify which cluster the new endpoint actually belongs to, CA/credentials, AppProject destinations, and old workloads. If the same Application is pointed to a replacement cluster, Argo CD does not automatically turn that edit into a data migration and cleanup procedure on the old target.
 
-Với rút cluster khỏi fleet, nên chia quyết định thành các phần rõ ràng:
+When retiring a cluster from the fleet, break decisions into clear parts:
 
-1. Xác định có ngừng nhận ứng dụng mới, ngừng promotion, giữ workload hay xóa workload.
-2. Kiểm kê mọi ApplicationSet selector và Application trực tiếp liên quan.
-3. Chọn policy giữ/xóa Application và xử lý finalizer trước khi thay tập generator.
-4. Thay metadata hoặc nguồn đăng ký theo kế hoạch, quan sát đầu ra mới.
-5. Chuyển hoặc dọn workload theo quyết định đã chọn.
-6. Thu hồi đăng ký, credential và quyền đích khi không còn cần.
-7. Giữ hồ sơ lịch sử với ID và mốc kết thúc vòng đời phù hợp.
+1. Decide whether to stop accepting new applications, stop promotions, keep workloads, or delete workloads.
+2. Inventory all relevant ApplicationSet selectors and direct Applications.
+3. Choose Application retention/deletion policies and handle finalizers before changing generator sets.
+4. Change metadata or registration sources as planned and observe the new output.
+5. Migrate or clean up workloads per the chosen decision.
+6. Remove registrations, credentials, and target permissions when no longer needed.
+7. Retain historical records with the ID and appropriate lifecycle end milestone.
 
-Không dùng `lifecycle=retiring` như bằng chứng mọi workload đã dừng. Nếu selector chỉ chọn active, nhãn retiring có thể làm mất phần tử; nếu selector không kiểm tra lifecycle, nó không thay đổi tập đích. Ý nghĩa vận hành phải được tạo bởi cấu hình và quy trình thực tế.
+Do not use `lifecycle=retiring` as proof that all workloads have stopped. If selectors only match `active`, a `retiring` label can drop elements; if selectors do not check `lifecycle`, it does not alter the target set. Operational meaning must come from actual configuration and procedures.
 
-## 14. Các ngoại lệ và kiểm tra vận hành thường xuyên
+## 14. Exceptions and routine operational checks
 
-**Local cluster là trường hợp đặc biệt.** Argo CD có local cluster mặc định nơi chính nó chạy. Local cluster mặc định có thể không có Cluster Secret; selector dựa trên nhãn Secret sẽ không chọn nó như một đăng ký đã có nhãn. Nếu muốn local cluster tham gia catalog bằng nhãn, cần tạo/quản lý đăng ký local rõ ràng theo tài liệu, không kết luận nó đã bị xóa chỉ vì không nằm trong bảng Secret. Xem [Deploying to the local cluster](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/#deploying-to-the-local-cluster).
+**The local cluster is a special case.** Argo CD has a default local cluster where it runs. The default local cluster may have no Cluster Secret; selectors based on Secret labels will not select it as a labeled registration. If you want the local cluster to participate in the catalog via labels, create/manage an explicit local registration per documentation rather than concluding it was deleted simply because it is missing from the Secret table. See [Deploying to the local cluster](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Cluster/#deploying-to-the-local-cluster).
 
-**Nhãn phiên bản có thể do controller quản lý.** Tính năng auto-label cluster info có thể cập nhật nhãn phiên bản Kubernetes. Không để pipeline danh mục liên tục ghi lại một phiên bản quan sát cũ. Nếu selector phụ thuộc phiên bản, kiểm tra định dạng ở đúng Argo CD release và nhớ rằng selector nhãn là so khớp giá trị, không phải tự tính khoảng semantic version.
+**Version labels may be managed by the controller.** The cluster info auto-labeling feature can update Kubernetes version labels. Do not let a catalog pipeline repeatedly overwrite an observed version with an old value. If selectors depend on version, verify formatting on your exact Argo CD release and remember that label selectors perform value matching, not semantic version range calculations.
 
-**Một cluster dùng chung không có nghĩa mọi workload cùng môi trường.** Cluster-level environment nên có nghĩa thống nhất. Nếu cluster có cả namespace dev và staging, cần mô hình theo namespace/project hoặc phân loại cluster shared, tránh để một label đơn đại diện sai cho mọi ứng dụng.
+**A shared cluster does not mean all workloads share an environment.** Cluster-level environment should have a consistent meaning. If a cluster hosts both dev and staging namespaces, model by namespace/project or classify the cluster as shared, avoiding a single label misrepresenting every application.
 
-| Vấn đề | Cần kiểm tra | Kết quả xử lý mong muốn |
+| Issue | What to check | Desired resolution |
 |---|---|---|
-| Cluster không được chọn | Secret label live, selector, local cluster, lifecycle/enrolled | Giải thích được vì sao thiếu phần tử |
-| Sinh Application trùng tên | ID trùng, nameNormalized va chạm, nhiều generator | Tên kết quả duy nhất theo quy ước |
-| Nhãn mới liên tục bị mất | Git/secret controller/CLI cùng sửa metadata | Có nguồn sở hữu field rõ ràng |
-| Owner đã đổi nhưng runbook cũ | Danh mục và annotation chưa đồng bộ | Có nhóm xử lý thật và tham chiếu đúng |
-| Cluster active nhưng mất kết nối | Trạng thái quản trị khác trạng thái kết nối | Sửa kết nối hoặc điều chỉnh quyết định enroll phù hợp |
-| Đổi tên gây Application mới | Template và destination phụ thuộc tên | Có kế hoạch chuyển tham chiếu và xử lý Application cũ |
-| Bỏ nhãn nhưng workload vẫn sync | Application được giữ lại, syncPolicy vẫn hoạt động | Không coi nhãn là nút pause toàn hệ thống |
-| Xóa đăng ký dẫn tới xóa workload | Generator mất phần tử, policy delete, finalizer | Xử lý retention trước khi sửa tập đích |
-| Bảng Secret thiếu in-cluster | Local cluster mặc định không có Secret | Inventory thể hiện ngoại lệ đúng bản chất |
+| Cluster not selected | Live Secret labels, selector, local cluster, lifecycle/enrolled | Can explain why the element is missing |
+| Duplicate Application names generated | Duplicate IDs, `nameNormalized` collisions, multiple generators | Resulting names are unique per convention |
+| New labels keep disappearing | Git/secret controller/CLI editing metadata simultaneously | Clear field-level ownership source |
+| Owner changed but runbook is stale | Catalog and annotations out of sync | Real responsible team and accurate reference |
+| Active cluster is disconnected | Governance state differs from connection state | Fix connectivity or adjust enrollment decision |
+| Rename creates a new Application | Templates and destinations depend on name | Plan reference migration and old Application handling |
+| Label removed yet workload still syncs | Application retained, `syncPolicy` remains active | Do not treat labels as a fleet-wide pause switch |
+| Deleting registration triggers workload deletion | Generator drops element, delete policy, finalizers | Handle retention before changing the target set |
+| Secret table missing in-cluster | Default local cluster has no Secret | Inventory accurately reflects this exception |
 
-Một danh mục tốt cho phép trả lời nhanh: cluster này là ai, đăng ký ở đâu, thuộc ai, vì sao được chọn, đang kết nối ra sao và thay đổi metadata sẽ ảnh hưởng những Application nào. Hãy giữ ID ổn định, dùng ít nhãn có định nghĩa rõ, cập nhật đúng nguồn sở hữu và đối chiếu tập đích trước mỗi thay đổi có khả năng mở rộng hoặc thu hẹp fleet.
+A good catalog lets you answer quickly: what cluster is this, where is it registered, who owns it, why is it selected, how is its connectivity, and which Applications will a metadata change affect. Keep IDs stable, use a small set of well-defined labels, update via the right owning source, and cross-check target sets before any change capable of expanding or shrinking the fleet.

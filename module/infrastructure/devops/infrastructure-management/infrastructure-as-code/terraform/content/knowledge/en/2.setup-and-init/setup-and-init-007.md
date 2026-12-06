@@ -1,54 +1,54 @@
-# Thay đổi một thuộc tính rồi so sánh kết quả plan tiếp theo
+# Modifying an Attribute and Comparing the Next Plan Output
 
-## Mục tiêu
+## Objectives
 
-Trong bài này, bạn tạo một resource thử nghiệm bằng Terraform, áp dụng cấu hình ban đầu, thay đổi đúng một thuộc tính rồi chạy `terraform plan` lần nữa để quan sát khác biệt. Bạn sẽ đọc phần thay đổi trong kế hoạch, xác định Terraform dự kiến cập nhật hay thay thế resource, rồi kiểm tra kết quả sau khi áp dụng.
+In this lesson, you create a test resource with Terraform, apply the initial configuration, change exactly one attribute, and run `terraform plan` again to observe the difference. You will read the changes section in the plan, determine whether Terraform intends to update or replace the resource, and verify the result after applying.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn hiểu cách bảo vệ state, dùng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong bài này, bạn tập trung vào việc đọc kế hoạch thay đổi để biết chính xác một chỉnh sửa trong cấu hình sẽ dẫn đến hành động nào.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph; it also helps you understand how to protect state, use backends and locking, detect drift, test changes, and integrate CI/CD to deploy infrastructure in a controlled manner. In this lesson, you focus on reading change plans to know precisely what action a configuration edit will trigger.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-- Phân biệt cấu hình mong muốn, state và trạng thái thực tế của resource.
-- Tạo một resource thử nghiệm và ghi nhận kế hoạch ban đầu.
-- Thay đổi một thuộc tính HCL, sau đó so sánh hai kết quả `terraform plan`.
-- Nhận biết các dấu hiệu tạo mới, cập nhật tại chỗ và thay thế resource.
-- Dùng plan đã lưu để review và áp dụng đúng kế hoạch đã kiểm tra.
-- Xác nhận Terraform không còn đề xuất thay đổi sau khi cấu hình và trạng thái đã đồng bộ.
+- Distinguish desired configuration, state, and actual resource state.
+- Create a test resource and record the initial plan.
+- Change one HCL attribute, then compare the two `terraform plan` outputs.
+- Recognize indicators for creation, in-place update, and resource replacement.
+- Use a saved plan to review and apply the exact verified plan.
+- Confirm Terraform no longer proposes changes once configuration and state are synchronized.
 
-## Vì sao cần so sánh các lần plan?
+## Why compare plan runs?
 
-Terraform quản lý hạ tầng dựa trên cấu hình khai báo. Khi bạn sửa một giá trị trong tệp `.tf`, Terraform cần xác định resource nào bị ảnh hưởng và hành động nào sẽ đưa môi trường về trạng thái mong muốn. `terraform plan` thực hiện phép so sánh đó và trình bày thay đổi dự kiến trước khi có thao tác ghi.
+Terraform manages infrastructure based on declarative configuration. When you edit a value in a `.tf` file, Terraform must determine which resources are affected and what actions will bring the environment to the desired state. `terraform plan` performs that comparison and presents proposed changes before any write operation occurs.
 
-Khi đọc kết quả, hãy phân biệt ba nguồn thông tin:
+When reading results, distinguish three sources of truth:
 
-| Nguồn | Mô tả | Ví dụ trong bài |
+| Source | Description | Example in This Lesson |
 |---|---|---|
-| Cấu hình | Trạng thái mà các tệp HCL mô tả | `content` được đặt là `Báo cáo thử nghiệm - phiên bản 1` |
-| State | Thông tin Terraform lưu về resource đã quản lý | State ghi nhận `local_file.report` và các thuộc tính của nó |
-| Trạng thái thực tế | Đối tượng hiện có trên hệ thống mà provider quan sát được | Tệp `plan-comparison.txt` đang tồn tại trên đĩa |
+| Configuration | The state described by HCL files | `content` is set to `Test report - version 1` |
+| State | Information Terraform stores about managed resources | State records `local_file.report` and its attributes |
+| Actual state | The existing object on the system observed by the provider | The `plan-comparison.txt` file exists on disk |
 
-Trước khi tạo thay đổi, Terraform làm mới thông tin có thể truy vấn từ provider rồi đối chiếu các nguồn này. Vì vậy, kế hoạch có thể phản ánh cả chỉnh sửa HCL lẫn thay đổi ngoài Terraform. Nếu có khác biệt ngoài dự kiến, hãy tìm hiểu nguyên nhân trước khi apply.
+Before generating changes, Terraform refreshes queryable information from the provider and compares these sources. Therefore, a plan may reflect both HCL edits and changes made outside Terraform. If there are unexpected differences, investigate the cause before applying.
 
-## Chuẩn bị thư mục thực hành
+## Preparing the practice directory
 
-Bạn cần Terraform CLI đã được cài đặt và có thể chạy trong terminal. Kiểm tra phiên bản:
+You need Terraform CLI installed and runnable in the terminal. Check the version:
 
 ```shell
 terraform version
 ```
 
-Tạo thư mục riêng để các tệp thử nghiệm không ảnh hưởng đến dự án khác:
+Create a dedicated directory so test files do not affect other projects:
 
 ```shell
 mkdir terraform-plan-comparison
 cd terraform-plan-comparison
 ```
 
-Ví dụ sử dụng provider `local`, vì vậy không cần tài khoản cloud hoặc thông tin xác thực của nhà cung cấp dịch vụ. Provider này tạo và quản lý một tệp trên máy đang chạy Terraform. Tệp chỉ phục vụ thực hành và sẽ được xóa ở cuối bài.
+The example uses the `local` provider, so no cloud account or provider credentials are required. This provider creates and manages a file on the machine running Terraform. The file is solely for practice and will be deleted at the end of the lesson.
 
-## Tạo cấu hình ban đầu
+## Creating the initial configuration
 
-Tạo tệp `main.tf` với nội dung:
+Create `main.tf` with the following content:
 
 ```hcl
 terraform {
@@ -64,29 +64,29 @@ terraform {
 
 resource "local_file" "report" {
   filename = "${path.module}/plan-comparison.txt"
-  content  = "Báo cáo thử nghiệm - phiên bản 1"
+  content  = "Test report - version 1"
 }
 
 output "report_path" {
-  description = "Đường dẫn tệp được Terraform quản lý."
+  description = "Path of the file managed by Terraform."
   value       = local_file.report.filename
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `required_version` giới hạn phiên bản Terraform CLI mà dự án hỗ trợ.
-- `required_providers` khai báo provider `hashicorp/local` và dải phiên bản được chấp nhận.
-- `resource "local_file" "report"` tạo resource có địa chỉ `local_file.report`.
-- `filename` chỉ định tệp nằm trong thư mục module hiện tại. `path.module` giúp đường dẫn không phụ thuộc vào thư mục terminal đang đứng.
-- `content` là thuộc tính sẽ được thay đổi trong bài thực hành.
-- `output` hiển thị đường dẫn resource sau khi áp dụng.
+- `required_version` restricts the Terraform CLI versions supported by the project.
+- `required_providers` declares the `hashicorp/local` provider and accepted version range.
+- `resource "local_file" "report"` creates a resource with the address `local_file.report`.
+- `filename` specifies the file located in the current module directory. `path.module` keeps the path independent of the terminal's working directory.
+- `content` is the attribute that will be modified in the lab.
+- `output` displays the resource path after applying.
 
-Ở lần đầu, giá trị `content` là `Báo cáo thử nghiệm - phiên bản 1`. Hãy ghi nhớ giá trị này để so sánh với cấu hình sau khi chỉnh sửa.
+On the first run, the `content` value is `Test report - version 1`. Keep this value in mind to compare against the configuration after editing.
 
-## Khởi tạo và kiểm tra cấu hình
+## Initializing and validating the configuration
 
-Chạy lần lượt:
+Run sequentially:
 
 ```shell
 terraform init
@@ -94,22 +94,22 @@ terraform fmt
 terraform validate
 ```
 
-`terraform init` tải provider và chuẩn bị thư mục làm việc. `terraform fmt` chuẩn hóa cách trình bày HCL. `terraform validate` kiểm tra tính hợp lệ nội bộ của cấu hình. Sau khi init, Terraform tạo `.terraform.lock.hcl` để ghi nhận phiên bản provider đã chọn. Nên commit lock file này vào Git để những lần chạy sau sử dụng bộ provider nhất quán.
+`terraform init` downloads the provider and prepares the working directory. `terraform fmt` standardizes HCL formatting. `terraform validate` checks the internal validity of the configuration. After init, Terraform creates `.terraform.lock.hcl` to record the selected provider version. Commit this lock file to Git so future runs use a consistent provider set.
 
-## Lập kế hoạch ban đầu
+## Generating the initial plan
 
-Chạy:
+Run:
 
 ```shell
 terraform plan
 ```
 
-Vì đây là thư mục mới, chưa có resource trong state, Terraform dự kiến tạo `local_file.report`. Phần kết quả thường có dạng:
+Because this is a new directory with no resources in state yet, Terraform plans to create `local_file.report`. The output typically looks like:
 
 ```text
 # local_file.report will be created
 + resource "local_file" "report" {
-    + content  = "Báo cáo thử nghiệm - phiên bản 1"
+    + content  = "Test report - version 1"
     + filename = ".../plan-comparison.txt"
     + id       = (known after apply)
   }
@@ -117,190 +117,190 @@ Vì đây là thư mục mới, chưa có resource trong state, Terraform dự k
 Plan: 1 to add, 0 to change, 0 to destroy.
 ```
 
-Đây là ví dụ rút gọn để minh họa hành động. Terraform có thể hiển thị thêm các thuộc tính do provider tính toán và đường dẫn thực tế của máy bạn.
+This is a condensed example to illustrate the action. Terraform may display additional provider-computed attributes and your machine's actual path.
 
-Đọc kế hoạch và xác nhận resource, đường dẫn tệp cùng nội dung sẽ được tạo. Ký hiệu `+` biểu thị resource mới. Dòng tổng kết `1 to add, 0 to change, 0 to destroy` cho biết chưa có resource nào cần cập nhật hoặc xóa.
+Read the plan and confirm the resource, file path, and content to be created. The `+` symbol indicates a new resource. The summary line `1 to add, 0 to change, 0 to destroy` indicates no resources need updating or destroying.
 
-Áp dụng cấu hình ban đầu:
+Apply the initial configuration:
 
 ```shell
 terraform apply
 ```
 
-Terraform hiển thị kế hoạch và chờ bạn xác nhận. Nhập `yes` khi nội dung và đường dẫn đúng như mong muốn. Sau khi apply thành công, kiểm tra tệp:
+Terraform displays the plan and waits for confirmation. Type `yes` when the content and path match your expectations. After apply succeeds, inspect the file:
 
 ```shell
 cat plan-comparison.txt
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-Content .\plan-comparison.txt
 ```
 
-Kết quả phải là `Báo cáo thử nghiệm - phiên bản 1`. Resource đã được tạo và Terraform đã ghi nhận nó trong state.
+The output should be `Test report - version 1`. The resource has been created and Terraform has recorded it in state.
 
-Bạn có thể kiểm tra state bằng:
+You can inspect state with:
 
 ```shell
 terraform state list
 terraform state show local_file.report
 ```
 
-Lệnh đầu tiên liệt kê resource đang được quản lý. Lệnh thứ hai hiển thị các thuộc tính Terraform lưu cho `local_file.report`.
+The first command lists managed resources. The second displays the attributes Terraform stores for `local_file.report`.
 
-## Thay đổi đúng một thuộc tính
+## Changing exactly one attribute
 
-Mở `main.tf` và chỉ sửa giá trị của thuộc tính `content`:
+Open `main.tf` and change only the value of the `content` attribute:
 
 ```hcl
 resource "local_file" "report" {
   filename = "${path.module}/plan-comparison.txt"
-  content  = "Báo cáo thử nghiệm - phiên bản 2"
+  content  = "Test report - version 2"
 }
 ```
 
-Giá trị mới là `Báo cáo thử nghiệm - phiên bản 2`. Giữ nguyên tên resource, `filename`, provider và các thuộc tính khác. Việc chỉ thay đổi một thuộc tính giúp bạn nhận diện nguyên nhân của chênh lệch trong plan.
+The new value is `Test report - version 2`. Keep the resource name, `filename`, provider, and other attributes unchanged. Changing only one attribute helps you pinpoint the cause of the difference in the plan.
 
-Không sửa trực tiếp `terraform.tfstate` để làm cho state khớp với cấu hình. Terraform cần quan sát thay đổi qua cấu hình và provider; chỉnh sửa state thủ công có thể làm mất ánh xạ hoặc khiến lần plan tiếp theo đưa ra kết quả khó dự đoán.
+Do not edit `terraform.tfstate` directly to make state match the configuration. Terraform needs to observe changes through the configuration and provider; manually editing state can break mappings or cause unpredictable results on the next plan.
 
-## Chạy plan lần thứ hai và đọc phần chênh lệch
+## Running the second plan and reading the diff
 
-Chạy lại:
+Run again:
 
 ```shell
 terraform plan
 ```
 
-Với provider `local` và thay đổi thuộc tính `content` trong ví dụ, Terraform dự kiến cập nhật resource tại chỗ. Phần quan trọng của kết quả thường có dạng:
+With the `local` provider and the `content` attribute change in this example, Terraform proposes updating the resource in-place. The key part of the output typically looks like:
 
 ```text
 # local_file.report will be updated in-place
 ~ resource "local_file" "report" {
-    ~ content = "Báo cáo thử nghiệm - phiên bản 1" -> "Báo cáo thử nghiệm - phiên bản 2"
+    ~ content = "Test report - version 1" -> "Test report - version 2"
       filename = ".../plan-comparison.txt"
-    # Một số thuộc tính tính toán có thể được hiển thị lại.
+    # Some computed attributes may be displayed again.
   }
 
 Plan: 0 to add, 1 to change, 0 to destroy.
 ```
 
-Kết quả thực tế có thể có thêm thuộc tính như hash nội dung hoặc `id` tùy phiên bản provider. Hãy tập trung vào hành động Terraform thông báo và thuộc tính `content` có giá trị cũ, giá trị mới.
+Actual output may include extra attributes such as a content hash or `id` depending on the provider version. Focus on the action Terraform announces and the `content` attribute showing its old and new values.
 
-So sánh hai lần plan:
+Compare the two plan runs:
 
-| Nội dung | Plan đầu tiên | Plan sau khi đổi `content` |
+| Item | First Plan | Plan After Changing `content` |
 |---|---|---|
-| Trạng thái trước đó | Chưa có resource trong state | Resource đã tồn tại và được ghi nhận |
-| Thay đổi chính | Tạo `local_file.report` | Đổi nội dung tệp từ phiên bản 1 sang phiên bản 2 |
-| Hành động dự kiến | Create | Update in-place |
-| Tổng kết | `1 add, 0 change, 0 destroy` | `0 add, 1 change, 0 destroy` |
+| Prior state | No resource in state yet | Resource already exists and is recorded |
+| Primary change | Create `local_file.report` | Change file content from version 1 to version 2 |
+| Proposed action | Create | Update in-place |
+| Summary | `1 add, 0 change, 0 destroy` | `0 add, 1 change, 0 destroy` |
 
-Ký hiệu `~` cho biết Terraform cập nhật resource tại chỗ. Trong ví dụ này, đường dẫn tệp không đổi; provider ghi nội dung mới vào resource hiện có. Terraform không cần xóa tệp rồi tạo một resource khác.
+The `~` symbol indicates Terraform updates the resource in-place. In this example, the file path does not change; the provider writes the new content to the existing resource. Terraform does not need to delete the file and create a separate resource.
 
-## Phân biệt cập nhật tại chỗ và thay thế
+## Distinguishing in-place update from replacement
 
-Không phải mọi thay đổi thuộc tính đều dẫn đến cùng một hành động. Provider định nghĩa thuộc tính nào có thể cập nhật tại chỗ và thuộc tính nào buộc Terraform thay thế resource. Hãy đọc phần hành động ở đầu mỗi resource trong plan:
+Not every attribute change leads to the same action. Providers define which attributes can be updated in-place and which attributes force Terraform to replace the resource. Read the action header at the start of each resource in the plan:
 
-| Dấu hiệu | Hành động | Ý nghĩa |
+| Symbol | Action | Meaning |
 |---|---|---|
-| `+` | Create | Tạo resource mới |
-| `~` | Update in-place | Cập nhật resource hiện có |
-| `-` | Destroy | Xóa resource |
-| `-/+` | Replace | Xóa resource cũ rồi tạo resource mới |
-| `+/-` | Create then destroy | Tạo resource mới trước, sau đó mới xóa resource cũ nếu thứ tự này phù hợp với phụ thuộc và lifecycle |
+| `+` | Create | Create a new resource |
+| `~` | Update in-place | Update an existing resource |
+| `-` | Destroy | Delete a resource |
+| `-/+` | Replace | Delete the old resource, then create a new one |
+| `+/-` | Create then destroy | Create the new resource first, then delete the old one if this order aligns with dependencies and lifecycle |
 
-Trong output, Terraform cũng có thể ghi rõ `must be replaced` bên cạnh resource. Nếu thấy dấu hiệu thay thế, hãy kiểm tra thuộc tính gây ra thay đổi, tác động đến dịch vụ và khả năng gián đoạn trước khi apply.
+In the output, Terraform may also explicitly note `must be replaced` next to the resource. If you see a replacement indicator, check which attribute triggered the change, the impact on services, and potential downtime before applying.
 
-Ví dụ, thay đổi `filename` của `local_file` có thể yêu cầu thay thế resource vì đường dẫn định danh tệp thay đổi. Đây là một thay đổi khác với việc chỉnh `content` trong bài thực hành. Không cần thực hiện thay đổi đó để hoàn thành bài; chỉ dùng ví dụ này để hiểu rằng hành động phụ thuộc vào schema và quy tắc của từng provider.
+For example, changing `filename` on `local_file` can require replacing the resource because the file's identifying path changes. That is a different change from editing `content` in this lab. You do not need to perform that change to complete the lesson; simply use this example to understand that the action depends on each provider's schema and rules.
 
-Đừng kết luận hành động chỉ từ tên thuộc tính hoặc ký hiệu riêng lẻ. Phần plan mà Terraform tạo ra cho đúng phiên bản provider và cấu hình hiện tại là căn cứ để review.
+Do not infer the action solely from an attribute name or a single symbol. The plan generated by Terraform for the exact provider version and current configuration is the authoritative basis for review.
 
-## Lưu plan để review và áp dụng chính xác
+## Saving a plan for review and exact application
 
-Trong nhóm hoặc pipeline CI/CD, bạn có thể lưu kế hoạch đã tạo:
+In a team or CI/CD pipeline, you can save the generated plan:
 
 ```shell
 terraform plan -out=content-update.tfplan
 terraform show content-update.tfplan
 ```
 
-`terraform plan -out` lưu kế hoạch thành tệp nhị phân. `terraform show` đọc tệp đó để bạn kiểm tra lại các hành động. Khi đã review và được phép áp dụng, chạy:
+`terraform plan -out` saves the plan as a binary file. `terraform show` reads that file so you can re-verify the actions. Once reviewed and authorized to apply, run:
 
 ```shell
 terraform apply content-update.tfplan
 ```
 
-Terraform thực hiện kế hoạch đã lưu. Nếu cấu hình hoặc môi trường thay đổi khiến kế hoạch không còn áp dụng được, Terraform có thể từ chối thực hiện; khi đó cần lập plan mới và review lại.
+Terraform executes the saved plan. If the configuration or environment changes so the plan can no longer be applied, Terraform may refuse to execute; in that case, generate a new plan and review it again.
 
-Plan file có thể chứa giá trị nhạy cảm được đọc từ cấu hình hoặc provider. Không commit `*.tfplan` vào Git, không đưa lên kho công khai và chỉ chia sẻ qua kênh được phép. Với backend từ xa, hãy tổ chức quyền truy cập và state locking để các tiến trình trong nhóm không ghi state đồng thời.
+Plan files can contain sensitive values read from configuration or providers. Do not commit `*.tfplan` to Git, do not upload them to public repositories, and share them only through authorized channels. With a remote backend, configure access permissions and state locking so team processes cannot write state simultaneously.
 
-## Xác minh sau khi áp dụng
+## Verifying after applying
 
-Sau khi apply kế hoạch thay đổi thành công, kiểm tra nội dung tệp:
+After applying the update plan successfully, inspect the file content:
 
 ```shell
 cat plan-comparison.txt
 terraform state show local_file.report
 ```
 
-Trong PowerShell, dùng `Get-Content .\plan-comparison.txt` để đọc tệp. Nội dung phải là `Báo cáo thử nghiệm - phiên bản 2`. State cũng phải phản ánh nội dung và thuộc tính của resource sau cập nhật.
+In PowerShell, use `Get-Content .\plan-comparison.txt` to read the file. The content should be `Test report - version 2`. State must also reflect the updated resource's content and attributes.
 
-Chạy thêm một lần:
+Run one more time:
 
 ```shell
 terraform plan
 ```
 
-Nếu không có thay đổi nào khác, Terraform sẽ báo:
+If there are no further changes, Terraform reports:
 
 ```text
 No changes. Your infrastructure matches the configuration.
 ```
 
-Kết quả này cho biết cấu hình, state và trạng thái provider quan sát được đang nhất quán tại thời điểm lập kế hoạch. Nó không đảm bảo rằng môi trường sẽ không thay đổi sau đó; một thao tác thủ công hoặc tiến trình khác vẫn có thể tạo drift.
+This output indicates that configuration, state, and the state observed by the provider are consistent at planning time. It does not guarantee the environment will not change afterward; a manual action or another process can still introduce drift.
 
-## Khi kết quả plan không như dự kiến
+## When plan output differs from expectations
 
-Nếu plan lần thứ hai không hiển thị thay đổi, hãy kiểm tra:
+If the second plan shows no changes, check:
 
-- Bạn đã lưu `main.tf` sau khi sửa `content` chưa?
-- Terminal có đang đứng đúng thư mục chứa cấu hình và state của bài thực hành không?
-- Bạn có đang dùng workspace Terraform khác với workspace đã apply lần đầu không?
-- Giá trị `content` có thực sự khác giá trị đang được quản lý không?
-- Có tệp hoặc tiến trình khác thay đổi resource trong lúc bạn thực hành không?
+- Did you save `main.tf` after editing `content`?
+- Is the terminal in the right directory containing the lab's configuration and state?
+- Are you using a different Terraform workspace than the one applied the first time?
+- Is the `content` value actually different from the value currently managed?
+- Did another file or process modify the resource while you were practicing?
 
-Nếu plan đề xuất tạo lại hoặc xóa resource, hãy đọc dòng thông báo nguyên nhân thay thế và thuộc tính có thay đổi. Kiểm tra phiên bản provider trong `.terraform.lock.hcl`, vì schema và hành vi resource được xác định bởi provider đã cài. Không apply khi chưa hiểu vì sao Terraform đề xuất hành động đó.
+If the plan proposes recreating or deleting the resource, read the replacement reason message and the changed attributes. Check the provider version in `.terraform.lock.hcl`, as resource schemas and behavior are determined by the installed provider. Do not apply until you understand why Terraform proposes that action.
 
-Nếu plan báo drift, hãy so sánh trạng thái thực tế với state và cấu hình. Thao tác chỉnh sửa tệp bên ngoài Terraform có thể khiến provider phát hiện nội dung khác với điều Terraform mong muốn. Hãy quyết định rõ nên khôi phục trạng thái theo cấu hình hay cập nhật cấu hình theo thay đổi đã được chấp thuận.
+If the plan reports drift, compare actual state against state and configuration. Editing the file outside Terraform can cause the provider to detect content different from what Terraform expects. Make a clear decision whether to restore state to match the configuration or update the configuration to match an approved change.
 
-## Dọn dẹp tài nguyên thử nghiệm
+## Cleaning up test resources
 
-Khi hoàn thành, xóa resource bằng:
+When finished, delete the resource with:
 
 ```shell
 terraform destroy
 ```
 
-Đọc kế hoạch xóa và nhập `yes` khi xác nhận đúng resource thử nghiệm. Provider `local` sẽ xóa tệp `plan-comparison.txt` do `local_file.report` quản lý. Kiểm tra lại:
+Read the destruction plan and enter `yes` once confirming it targets the test resource. The `local` provider deletes the `plan-comparison.txt` file managed by `local_file.report`. Verify again:
 
 ```shell
 terraform state list
 ```
 
-Danh sách không còn `local_file.report`. Các tệp cấu hình, lock file và state cục bộ có thể vẫn tồn tại trong thư mục dự án; `destroy` xóa resource được quản lý chứ không xóa thư mục làm việc.
+The list no longer contains `local_file.report`. Configuration files, the lock file, and local state may still exist in the project directory; `destroy` removes managed resources rather than deleting the working directory.
 
-## Bài tự kiểm tra
+## Self-check exercises
 
-Trả lời các câu hỏi sau sau khi hoàn thành thực hành:
+Answer the following questions after completing the lab:
 
-1. Vì sao plan đầu tiên đề xuất tạo resource, trong khi plan thứ hai đề xuất cập nhật?
-2. Trong kết quả plan, dấu `~` và `-/+` biểu thị những hành động nào?
-3. Vì sao chỉ thay đổi một thuộc tính giúp việc đọc plan dễ dàng hơn?
-4. Khi plan đề xuất thay thế resource, bạn cần kiểm tra những thông tin nào trước khi apply?
-5. Sau khi apply thành công, vì sao một lần plan tiếp theo thường báo `No changes`?
+1. Why did the first plan propose creating the resource, whereas the second plan proposed updating it?
+2. In plan output, what actions do the `~` and `-/+` symbols denote?
+3. Why does changing only one attribute make reading a plan easier?
+4. When a plan proposes replacing a resource, what details must you check before applying?
+5. After a successful apply, why does a subsequent plan usually report `No changes`?
 
-Bạn hoàn thành bài khi giải thích được mối quan hệ giữa cấu hình, state và trạng thái thực tế; chỉ ra thuộc tính đã thay đổi trong plan; phân biệt cập nhật tại chỗ với thay thế; và xác minh rằng lần plan sau khi apply không còn thay đổi ngoài dự kiến.
+You have completed the lesson when you can explain the relationship between configuration, state, and actual state; identify the changed attribute in a plan; distinguish an in-place update from a replacement; and verify that a plan run after apply shows no unexpected changes.
 
-Trong quy trình làm việc thực tế, hãy đưa bước `plan` vào review trước khi `apply`. Khi triển khai qua CI/CD, lưu và kiểm tra plan theo quyền truy cập phù hợp, quản lý state bằng backend thích hợp, bật locking nếu backend hỗ trợ và yêu cầu phê duyệt cho các thay đổi có ảnh hưởng lớn. Cách làm này giúp nhóm hiểu rõ tác động của mỗi lần chỉnh sửa HCL trước khi thay đổi hạ tầng.
+In real-world workflows, integrate the `plan` step into review before `apply`. When deploying via CI/CD, store and inspect plans under appropriate access permissions, manage state with a suitable backend, enable locking if supported, and require approval for high-impact changes. This practice helps the team understand the impact of every HCL edit before altering infrastructure.

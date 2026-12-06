@@ -1,12 +1,12 @@
-# Cấu hình thực thi bằng @Options
+# Configuring Execution with @Options
 
-`@Select`, `@Insert`, `@Update` và `@Delete` mô tả SQL mà Mapper sẽ chạy. `@Options` bổ sung metadata cho cách MyBatis thực thi statement đó: sử dụng loại JDBC statement nào, đặt timeout hoặc fetch size ra sao, có lấy generated keys không, và áp dụng chính sách cache nào.
+`@Select`, `@Insert`, `@Update`, and `@Delete` describe the SQL a Mapper will run. `@Options` adds metadata for how MyBatis executes that statement: which JDBC statement type to use, how to set timeouts or fetch sizes, whether to retrieve generated keys, and which cache policy to apply.
 
-Một câu SQL đúng vẫn có thể được thực thi không phù hợp nếu cấu hình sai. Ví dụ `fetchSize` không giới hạn số hàng như `LIMIT`; `useCache = false` không tắt mọi cache; còn ID được gán sau INSERT không chứng minh giao dịch đã commit. Hiểu đúng phạm vi của từng tùy chọn giúp tránh các giả định đó.
+Valid SQL can still execute improperly if configured incorrectly. For example, `fetchSize` does not limit row count like `LIMIT`; `useCache = false` does not disable all caches; and an ID assigned after INSERT does not prove the transaction has committed. Understanding the exact scope of each option avoids those assumptions.
 
-Bài học dùng Java 17 và các annotation thuộc `org.apache.ibatis.annotations`. Một số tùy chọn có hành vi phụ thuộc JDBC driver, hệ quản trị hoặc phiên bản MyBatis; ví dụ cần được kiểm thử với cấu hình thực tế của ứng dụng.
+This lesson uses Java 17 and annotations from `org.apache.ibatis.annotations`. Some options exhibit behavior dependent on the JDBC driver, database engine, or MyBatis version; examples should be tested against the application's actual configuration.
 
-## 1. @Options nằm ở đâu trong quá trình thực thi?
+## 1. Where Does @Options Sit in the Execution Flow?
 
 ```java
 @Select("SELECT id, email FROM app_account WHERE id = #{id}")
@@ -14,54 +14,54 @@ Bài học dùng Java 17 và các annotation thuộc `org.apache.ibatis.annotati
 AccountRow findById(@Param("id") Long id);
 ```
 
-Ở đây:
+Here:
 
-- `@Select` cung cấp nội dung SQL.
-- `@Param` đặt tên tham số được bind.
-- `@Options` cấu hình statement gắn với phương thức đó.
-- Kiểu trả về và result mapping quyết định cách chuyển dữ liệu sang Java.
+- `@Select` provides the SQL content.
+- `@Param` names the bound parameter.
+- `@Options` configures the statement attached to that method.
+- Return type and result mapping decide how data converts to Java.
 
 ```mermaid
 flowchart LR
-    A[Mapper method] --> B[SQL và tham số]
-    A --> C[Options của statement]
+    A[Mapper method] --> B[SQL and parameters]
+    A --> C[Statement options]
     B --> D[JDBC Statement]
     C --> D
-    D --> E[JDBC driver và cơ sở dữ liệu]
-    E --> F[Kết quả hoặc số hàng tác động]
+    D --> E[JDBC driver and database]
+    E --> F[Results or affected row count]
 ```
 
-`@Options` không mở giao dịch, không chọn `ExecutorType` của `SqlSession`, không tạo thread và không thay thế cấu hình connection pool.
+`@Options` does not open transactions, does not choose the `ExecutorType` of `SqlSession`, does not spawn threads, and does not replace connection pool configuration.
 
-Ví dụ có thể được khai báo trong một mapper đã đăng ký bằng MyBatis thuần, `@Mapper`, hoặc `@MapperScan` tùy cách tích hợp. Annotation chỉ có tác dụng khi phương thức đi qua mapper proxy do MyBatis quản lý.
+The example can be declared in a mapper registered via plain MyBatis, `@Mapper`, or `@MapperScan`, depending on integration style. The annotation takes effect only when the method runs through a MyBatis-managed mapper proxy.
 
-## 2. Các thuộc tính chính
+## 2. Main Attributes
 
-| Thuộc tính | Vai trò | Giá trị mặc định của annotation |
+| Attribute | Role | Annotation Default Value |
 | --- | --- | --- |
-| `statementType` | Chọn `STATEMENT`, `PREPARED` hoặc `CALLABLE` | `PREPARED` |
-| `resultSetType` | Yêu cầu dạng ResultSet, chẳng hạn chỉ tiến tới | `DEFAULT` |
-| `fetchSize` | Gợi ý số hàng driver lấy mỗi lần | `-1` |
-| `timeout` | Statement timeout, đơn vị giây | `-1` |
-| `useCache` | Cho phép statement đọc sử dụng second-level cache khi có cấu hình phù hợp | `true` |
-| `flushCache` | Quy định có làm mất hiệu lực cache khi chạy statement hay không | `DEFAULT` |
-| `useGeneratedKeys` | Bật lấy generated keys thông qua JDBC | `false` |
-| `keyProperty` | Thuộc tính Java nhận generated key | Chuỗi rỗng |
-| `keyColumn` | Cột khóa phía cơ sở dữ liệu | Chuỗi rỗng |
-| `resultSets` | Đặt tên các result set cho cấu hình nhiều tập kết quả | Chuỗi rỗng |
-| `databaseId` | Chọn cấu hình annotation theo database ID ở phiên bản hỗ trợ | Chuỗi rỗng |
+| `statementType` | Chooses `STATEMENT`, `PREPARED`, or `CALLABLE` | `PREPARED` |
+| `resultSetType` | Requests ResultSet behavior, such as forward-only | `DEFAULT` |
+| `fetchSize` | Hint for how many rows the driver fetches per batch | `-1` |
+| `timeout` | Statement timeout, in seconds | `-1` |
+| `useCache` | Allows read statements to use second-level cache when configured | `true` |
+| `flushCache` | Specifies whether running the statement invalidates cache | `DEFAULT` |
+| `useGeneratedKeys` | Enables retrieving generated keys via JDBC | `false` |
+| `keyProperty` | Java property receiving the generated key | Empty string |
+| `keyColumn` | Key column on the database side | Empty string |
+| `resultSets` | Names result sets for multi-result-set configurations | Empty string |
+| `databaseId` | Selects annotation configuration by database ID in supported versions | Empty string |
 
-Phải phân biệt giá trị mặc định khai báo trong annotation với giá trị cuối cùng khi MyBatis kết hợp nó cùng cấu hình chung và loại statement.
+Distinguish the default value declared on the annotation from the effective value when MyBatis combines it with global settings and the statement type.
 
-Ví dụ `timeout = -1` không có nghĩa statement bị giới hạn âm một giây; thông thường đó là trạng thái không đặt một timeout riêng ở annotation để cấu hình thích hợp ở tầng dưới được áp dụng. `resultSetType = DEFAULT` không phải yêu cầu một kiểu JDBC ResultSet tên DEFAULT.
+For instance, `timeout = -1` does not mean the statement is limited to minus one second; normally it means no custom timeout is set at the annotation level so lower-layer defaults apply. `resultSetType = DEFAULT` does not request a JDBC ResultSet type named DEFAULT.
 
-### Sự hiện diện của @Options có thể thay đổi giá trị mặc định
+### The presence of @Options can change defaults
 
-Không nên nghĩ rằng một thuộc tính không viết ra sẽ luôn kế thừa cấu hình chung. Annotation Java luôn có giá trị cho các thuộc tính có default.
+Do not assume an omitted attribute always inherits global configuration. Java annotations always supply default values for every attribute.
 
-Một trường hợp đáng chú ý là generated keys: khi không có `@Options`, MyBatis có thể dùng cấu hình `useGeneratedKeys` chung cho INSERT. Khi có `@Options`, giá trị `useGeneratedKeys` của annotation là `false` nếu không được chỉ định. Vì thế, thêm `@Options(timeout = 5)` vào INSERT có thể làm thay đổi hành vi lấy khóa so với trước.
+A notable case is generated keys: without `@Options`, MyBatis can apply the global `useGeneratedKeys` setting for INSERTs. Once `@Options` is present, the annotation's `useGeneratedKeys` value is `false` if omitted. Thus, adding `@Options(timeout = 5)` to an INSERT can change key-retrieval behavior compared to before.
 
-Nếu INSERT cần nhận khóa, hãy ghi rõ hợp đồng đó cùng các tùy chọn khác:
+If an INSERT needs generated keys, state that contract explicitly alongside other options:
 
 ```java
 @Options(
@@ -72,9 +72,9 @@ Nếu INSERT cần nhận khóa, hãy ghi rõ hợp đồng đó cùng các tùy
 )
 ```
 
-## 3. statementType: cách tạo JDBC statement
+## 3. statementType: How the JDBC Statement Is Created
 
-### 3.1. PREPARED là lựa chọn thông thường
+### 3.1. PREPARED is the standard choice
 
 ```java
 @Select("SELECT id, email FROM app_account WHERE email = #{email}")
@@ -82,38 +82,38 @@ Nếu INSERT cần nhận khóa, hãy ghi rõ hợp đồng đó cùng các tùy
 AccountRow findByEmail(@Param("email") String email);
 ```
 
-`StatementType` thuộc package `org.apache.ibatis.mapping`.
+`StatementType` belongs to `org.apache.ibatis.mapping`.
 
-Với `PREPARED`, MyBatis sử dụng `PreparedStatement` và bind các giá trị của `#{...}` qua JDBC. Đây là lựa chọn mặc định và phù hợp cho SQL có tham số dữ liệu.
+With `PREPARED`, MyBatis uses `PreparedStatement` and binds `#{...}` values via JDBC. This is the default and fits SQL with data parameters.
 
-Ghi rõ `PREPARED` có thể giúp diễn đạt ý định, nhưng không cần lặp lại ở mọi phương thức nếu dự án đang dùng mặc định đó.
+Writing `PREPARED` explicitly can clarify intent, though it does not need repeating on every method if the project uses that default.
 
-### 3.2. STATEMENT không phải nút tối ưu cho SQL thông thường
+### 3.2. STATEMENT is not an optimization toggle for regular SQL
 
-`STATEMENT` sử dụng JDBC `Statement`. Không chuyển một câu SQL chứa `#{...}` từ `PREPARED` sang `STATEMENT` rồi kỳ vọng việc bind vẫn diễn ra như cũ. Cơ chế statement khác nhau và `Statement` không có hợp đồng bind tham số như `PreparedStatement`.
+`STATEMENT` uses JDBC `Statement`. Do not switch a SQL query containing `#{...}` from `PREPARED` to `STATEMENT` expecting binding to continue working the same way. Statement mechanisms differ, and `Statement` lacks `PreparedStatement`'s parameter-binding contract.
 
-Đặc biệt, không thay placeholder bằng `${...}` để bù lại sự thay đổi đó. `${...}` chèn văn bản vào SQL, còn `#{...}` bind giá trị. Việc chọn statement type phải xuất phát từ yêu cầu kỹ thuật cụ thể, không từ suy đoán rằng `STATEMENT` luôn nhanh hơn.
+In particular, do not swap placeholders to `${...}` to compensate. `${...}` interpolates text into SQL, whereas `#{...}` binds values. Choosing a statement type must stem from concrete technical requirements, not a guess that `STATEMENT` is always faster.
 
-### 3.3. CALLABLE dành cho thủ tục hoặc hàm theo cơ chế JDBC
+### 3.3. CALLABLE is for procedures or functions via JDBC
 
-`CALLABLE` yêu cầu `CallableStatement`, thường dùng khi gọi stored procedure. Khi đó cấu hình tham số có thể cần `mode=IN`, `mode=OUT`, `mode=INOUT`, cùng `jdbcType` phù hợp.
+`CALLABLE` requests `CallableStatement`, typically used when invoking stored procedures. Parameter configuration may then require `mode=IN`, `mode=OUT`, or `mode=INOUT` along with an appropriate `jdbcType`.
 
-Chỉ đặt `statementType = CALLABLE` không tự khai báo các tham số OUT, không tự sửa cú pháp gọi procedure và không tự ánh xạ nhiều result set. Cần thiết kế đầy đủ SQL gọi, parameter mapping và result mapping theo JDBC driver đang sử dụng.
+Setting `statementType = CALLABLE` alone does not declare OUT parameters, fix procedure call syntax, or map multiple result sets. You must design the call SQL, parameter mapping, and result mapping according to the JDBC driver in use.
 
-Với tham số OUT, đối tượng nhận giá trị phải có khả năng được gán phù hợp; một record bất biến không tự trở thành nơi chứa OUT parameter có thể sửa.
+For OUT parameters, the receiving object must allow assignment appropriately; an immutable record does not automatically act as a mutable container for OUT parameters.
 
-## 4. resultSetType: đặc tính duyệt kết quả
+## 4. resultSetType: Result Traversal Characteristics
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General Meaning |
 | --- | --- |
-| `DEFAULT` | Không ấn định một lựa chọn riêng tại annotation; MyBatis áp dụng cách giải quyết mặc định tương ứng |
-| `FORWARD_ONLY` | Duyệt kết quả theo chiều tiến |
-| `SCROLL_INSENSITIVE` | Yêu cầu ResultSet có thể cuộn, thường không nhạy với thay đổi dữ liệu sau khi tạo |
-| `SCROLL_SENSITIVE` | Yêu cầu ResultSet có thể cuộn và có độ nhạy với thay đổi theo hỗ trợ của driver |
+| `DEFAULT` | Imposes no custom setting at the annotation level; MyBatis applies its default resolution |
+| `FORWARD_ONLY` | Traverses results forward only |
+| `SCROLL_INSENSITIVE` | Requests a scrollable ResultSet, typically insensitive to data changes after creation |
+| `SCROLL_SENSITIVE` | Requests a scrollable ResultSet sensitive to changes as supported by the driver |
 
-Ví dụ:
+Example:
 
 ```java
 @Select("SELECT id, email FROM app_account ORDER BY id")
@@ -124,13 +124,13 @@ Ví dụ:
 List<AccountRow> findAllOrdered();
 ```
 
-`ResultSetType` thuộc `org.apache.ibatis.mapping`.
+`ResultSetType` belongs to `org.apache.ibatis.mapping`.
 
-Hỗ trợ thực tế không đồng nhất giữa các driver. Không chọn một kiểu cuộn chỉ để “an toàn hơn”; nó có thể không được hỗ trợ hoặc dẫn tới nhiều dữ liệu được giữ ở phía client.
+Actual support varies across drivers. Do not pick a scrollable type just to be "safer"; it may be unsupported or cause more data to be buffered client-side.
 
-Kiểu ResultSet không thay thế `ORDER BY`. `FORWARD_ONLY` chỉ nói về cách duyệt, không bảo đảm các hàng có thứ tự ổn định.
+ResultSet type does not replace `ORDER BY`. `FORWARD_ONLY` only dictates traversal direction; it does not guarantee rows arrive in a stable order.
 
-## 5. fetchSize là gợi ý cho driver
+## 5. fetchSize Is a Hint to the Driver
 
 ```java
 @Select("""
@@ -143,19 +143,19 @@ Kiểu ResultSet không thay thế `ORDER BY`. `FORWARD_ONLY` chỉ nói về c�
 List<AccountRow> findAfter(@Param("afterId") Long afterId);
 ```
 
-`fetchSize = 500` không có nghĩa phương thức trả tối đa 500 hàng. SQL trên vẫn có thể trả hàng triệu hàng nếu điều kiện phù hợp. Giá trị đó là gợi ý để driver quyết định cách lấy dữ liệu từ cơ sở dữ liệu.
+`fetchSize = 500` does not mean the method returns at most 500 rows. The SQL above can still return millions of rows if conditions match. That value is a hint telling the driver how to fetch data from the database.
 
-Phân biệt ba vấn đề:
+Distinguish three mechanisms:
 
-| Cơ chế | Điều được kiểm soát |
+| Mechanism | What It Controls |
 | --- | --- |
-| `fetchSize` | Cách driver lấy hoặc đệm hàng, nếu driver tôn trọng gợi ý |
-| `LIMIT`, `FETCH FIRST` hoặc cú pháp tương ứng | Số hàng được SQL cho phép trả về |
-| `Cursor` hoặc `ResultHandler` | Cách ứng dụng tiêu thụ kết quả mà không nhất thiết xây toàn bộ một List |
+| `fetchSize` | How the driver fetches or buffers rows, if the driver honors the hint |
+| `LIMIT`, `FETCH FIRST`, or dialect equivalent | How many rows SQL is permitted to return |
+| `Cursor` or `ResultHandler` | How the application consumes results without necessarily materializing a whole List |
 
-Nếu mapper trả `List<AccountRow>`, MyBatis vẫn phải tạo danh sách các object trả về. Tối ưu fetch size có thể tác động bộ đệm JDBC hoặc số lượt lấy dữ liệu, nhưng không làm bộ nhớ của danh sách kết quả trở thành hằng số.
+If a mapper returns `List<AccountRow>`, MyBatis still builds the full list of returned objects. Tuning fetch size can affect JDBC buffering or round-trip fetches, but it does not make the result list's memory constant.
 
-### Kết hợp với Cursor
+### Combining with Cursor
 
 ```java
 @Select("SELECT id, email FROM app_account ORDER BY id")
@@ -166,7 +166,7 @@ Nếu mapper trả `List<AccountRow>`, MyBatis vẫn phải tạo danh sách cá
 Cursor<AccountRow> scanAll();
 ```
 
-`Cursor` thuộc `org.apache.ibatis.cursor`. Với MyBatis thuần:
+`Cursor` belongs to `org.apache.ibatis.cursor`. With plain MyBatis:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -179,13 +179,13 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Phải tiêu thụ cursor khi session và tài nguyên liên quan còn mở. Trả cursor ra khỏi một phạm vi đã đóng session không phải cách streaming hợp lệ.
+You must consume the cursor while the session and related resources remain open. Returning a cursor outside a scope that closes the session is not valid streaming.
 
-Một số driver chỉ thật sự lấy dữ liệu dần khi có thêm điều kiện như cấu hình kết nối, trạng thái giao dịch hoặc chế độ cursor phù hợp. Hãy đo trên driver triển khai thay vì xem một giá trị fetch size dương là bảo đảm streaming.
+Some drivers fetch rows incrementally only under extra conditions such as connection parameters, transaction state, or an appropriate cursor mode. Measure on the deployment driver rather than treating a positive fetch size as a guarantee of streaming.
 
-Các giá trị âm đặc biệt mà một số driver sử dụng là quy ước riêng. Không mang một giá trị như vậy sang hệ quản trị khác mà không kiểm tra tài liệu và hành vi thực tế.
+Special negative values used by certain drivers are vendor-specific conventions. Do not carry such a value over to another database engine without checking documentation and actual behavior.
 
-## 6. timeout tính bằng giây
+## 6. timeout Is Measured in Seconds
 
 ```java
 @Select("""
@@ -198,22 +198,22 @@ Các giá trị âm đặc biệt mà một số driver sử dụng là quy ư�
 List<AccountRow> findEnabled(@Param("enabled") boolean enabled);
 ```
 
-`timeout = 3` yêu cầu statement timeout ở mức JDBC là ba giây, trong phạm vi driver hỗ trợ. Nó không có nghĩa toàn bộ request HTTP bị giới hạn ba giây.
+`timeout = 3` requests a JDBC-level statement timeout of three seconds, as supported by the driver. It does not mean the entire HTTP request is capped at three seconds.
 
-Một lời gọi còn có thể mất thời gian ở các giai đoạn khác:
+A call can also spend time in other phases:
 
-- Chờ lấy connection từ pool.
-- Thực thi SQL, chờ khóa hoặc chờ tài nguyên cơ sở dữ liệu.
-- Truyền và ánh xạ kết quả.
-- Xử lý dữ liệu ở Java sau khi truy vấn.
+- Waiting to acquire a connection from the pool.
+- Executing SQL, waiting on locks, or waiting on database resources.
+- Transferring and mapping results.
+- Processing data in Java after the query.
 
-Các timeout của connection pool, socket, giao dịch và statement có vai trò riêng. Timeout giao dịch còn có thể giới hạn thời gian statement được phép dùng, tùy cơ chế tích hợp.
+Connection pool, socket, transaction, and statement timeouts each have distinct roles. A transaction timeout can also constrain how long a statement is allowed to run, depending on the integration mechanism.
 
-Nếu statement timeout, ứng dụng cần xử lý exception và trạng thái giao dịch theo cơ chế đang dùng. `@Options(timeout = ...)` không phải một cam kết độc lập rằng mọi thay đổi trước đó trong giao dịch đều đã rollback.
+If a statement times out, the application must handle the exception and transaction state according to the active mechanism. `@Options(timeout = ...)` is not a standalone guarantee that prior changes in the transaction rolled back.
 
-Không dùng việc tăng timeout như thay thế cho việc kiểm tra execution plan, index, số hàng đọc và điều kiện lọc. Timeout cho biết một giới hạn vận hành; nó không làm truy vấn hiệu quả hơn.
+Do not use increasing timeout as a substitute for inspecting execution plans, indexes, scanned row counts, and filter predicates. Timeout states an operational limit; it does not make the query more efficient.
 
-## 7. useCache: chỉ một phần của hệ thống cache
+## 7. useCache: Only One Part of the Caching System
 
 ```java
 @Select("SELECT id, email FROM app_account WHERE id = #{id}")
@@ -221,32 +221,32 @@ Không dùng việc tăng timeout như thay thế cho việc kiểm tra executio
 AccountRow findByIdWithoutSecondLevelCache(@Param("id") Long id);
 ```
 
-`useCache = false` không tương đương “bỏ qua mọi cache và chắc chắn đọc lại cơ sở dữ liệu”. MyBatis có ít nhất hai phạm vi cần phân biệt:
+`useCache = false` does not mean "bypass every cache and always re-read from the database". MyBatis has at least two scopes to distinguish:
 
-| Phạm vi | Đặc điểm | Quan hệ với useCache |
+| Scope | Characteristics | Relationship to useCache |
 | --- | --- | --- |
-| Local cache | Gắn với SqlSession, chịu ảnh hưởng `localCacheScope` và các thao tác làm sạch cache | Không bị tắt chỉ bởi `useCache = false` |
-| Second-level cache | Theo namespace hoặc cấu hình tham chiếu cache, cần được bật phù hợp | Statement đọc có thể tham gia khi `useCache = true` |
+| Local cache | Bound to `SqlSession`, affected by `localCacheScope` and cache-clearing actions | Not disabled solely by `useCache = false` |
+| Second-level cache | Scoped by namespace or cache reference configuration; must be enabled properly | Read statements can participate when `useCache = true` |
 
-Muốn second-level cache có tác dụng, namespace phải có cache hoặc tham chiếu cache thích hợp, cơ chế cache chung phải cho phép và giao dịch phải đi tới trạng thái phù hợp. Chỉ đặt `useCache = true` trên một SELECT không tạo ra cache mới.
+For second-level cache to take effect, the namespace must have a cache or cache-ref configured, global caching must allow it, and the transaction must reach an appropriate state. Setting `useCache = true` on a SELECT alone does not create a cache.
 
-Nếu yêu cầu là một lần đọc nhất định phải phản ánh dữ liệu hiện tại, cần đánh giá cả local cache, second-level cache, session đang dùng và mức cô lập giao dịch của cơ sở dữ liệu. Ngay cả truy vấn thực sự gửi đến cơ sở dữ liệu vẫn có thể nhìn thấy snapshot theo transaction isolation.
+If a requirement demands that a read observe current data, evaluate local cache, second-level cache, the active session, and database transaction isolation together. Even a query actually sent to the database still sees a snapshot determined by transaction isolation.
 
-Không tự động kết luận rằng một lần đọc cũ là do result mapping. Hãy xem log SQL để xác định statement có thực thi hay kết quả đến từ một phạm vi cache.
+Do not automatically assume a stale read comes from result mapping. Check SQL logs to see whether the statement executed or whether the result came from a cache scope.
 
-## 8. flushCache điều khiển việc làm mất hiệu lực cache
+## 8. flushCache Controls Cache Invalidation
 
-`flushCache` sử dụng enum `Options.FlushCachePolicy`:
+`flushCache` uses the `Options.FlushCachePolicy` enum:
 
-| Giá trị | Cách diễn giải |
+| Value | Interpretation |
 | --- | --- |
-| `DEFAULT` | Dùng chính sách mặc định theo loại statement |
-| `TRUE` | Yêu cầu flush cache khi statement thực thi theo cơ chế MyBatis |
-| `FALSE` | Không yêu cầu flush từ chính sách statement này |
+| `DEFAULT` | Uses the default policy for the statement type |
+| `TRUE` | Requests flushing cache when the statement executes per MyBatis mechanics |
+| `FALSE` | Does not request a flush from this statement's policy |
 
-Mặc định thường gặp là SELECT không yêu cầu flush, còn INSERT, UPDATE và DELETE yêu cầu flush. Trong môi trường có second-level cache, chính sách này giúp các câu ghi làm mất hiệu lực dữ liệu đọc được cache trong phạm vi liên quan.
+The usual defaults are that SELECT does not request a flush, while INSERT, UPDATE, and DELETE do. Where second-level cache is active, this policy lets write statements invalidate cached reads in the relevant scope.
 
-Một SELECT cần yêu cầu làm sạch cache có thể khai báo:
+A SELECT that needs to force cache clearing can declare:
 
 ```java
 @Select("SELECT id, email FROM app_account WHERE id = #{id}")
@@ -257,9 +257,9 @@ Một SELECT cần yêu cầu làm sạch cache có thể khai báo:
 AccountRow reloadById(@Param("id") Long id);
 ```
 
-Đoạn này thể hiện hai ý định khác nhau: không dùng second-level cache cho statement đọc, và yêu cầu flush cache theo cơ chế statement. Tuy nhiên, việc đọc vẫn tuân theo snapshot của giao dịch và khả năng của cơ sở dữ liệu.
+This snippet expresses two separate intents: skip second-level cache for this read statement, and request cache flushing under statement mechanics. Still, reading obeys transaction snapshots and database capabilities.
 
-### Cẩn thận khi tắt flush trên câu ghi
+### Be careful when disabling flush on write statements
 
 ```java
 @Update("UPDATE app_account SET email = #{email} WHERE id = #{id}")
@@ -269,15 +269,15 @@ int updateEmail(
         @Param("email") String email);
 ```
 
-Nếu các SELECT liên quan dùng second-level cache, việc chủ động tắt flush có thể khiến dữ liệu cũ còn được sử dụng. Chỉ làm vậy khi đã có một thiết kế đồng bộ cache rõ ràng và kiểm thử chứng minh hành vi đúng.
+If related SELECTs use second-level cache, explicitly disabling flush can leave stale data served. Only do so with a clear cache-synchronization design and tests proving correct behavior.
 
-Ngoài ra, các đường cập nhật của MyBatis còn có cơ chế làm sạch local cache của executor. Vì vậy, `flushCache = FALSE` không nên được hiểu là yêu cầu “giữ nguyên tất cả cache ở mọi tầng bất chấp thao tác ghi”.
+Furthermore, MyBatis update paths also clear the executor's local cache. Thus, `flushCache = FALSE` should not be interpreted as a command to "keep all caches intact across every layer despite writes".
 
-Cache của ứng dụng bên ngoài MyBatis, chẳng hạn Redis hoặc bộ nhớ do service tự quản lý, không tự bị xóa chỉ vì `flushCache = TRUE`.
+Application caches external to MyBatis, such as Redis or service-managed memory, are not cleared merely because `flushCache = TRUE`.
 
-## 9. useGeneratedKeys, keyProperty và keyColumn
+## 9. useGeneratedKeys, keyProperty, and keyColumn
 
-Một cách dùng phổ biến của `@Options` là nhận khóa sau INSERT:
+A common use of `@Options` is capturing a key after INSERT:
 
 ```java
 @Insert("""
@@ -292,7 +292,7 @@ Một cách dùng phổ biến của `@Options` là nhận khóa sau INSERT:
 int insert(@Param("account") NewAccountCommand account);
 ```
 
-Đối tượng tham số:
+Parameter object:
 
 ```java
 public class NewAccountCommand {
@@ -323,15 +323,15 @@ public class NewAccountCommand {
 }
 ```
 
-Các thuộc tính mang ba ý nghĩa khác nhau:
+The attributes carry three distinct meanings:
 
-- `useGeneratedKeys` yêu cầu MyBatis dùng cơ chế JDBC generated keys.
-- `keyProperty` là đường dẫn thuộc tính Java cần nhận khóa.
-- `keyColumn` là tên cột khóa ở phía cơ sở dữ liệu.
+- `useGeneratedKeys` asks MyBatis to use JDBC's generated keys mechanism.
+- `keyProperty` is the Java property path receiving the key.
+- `keyColumn` is the key column name on the database side.
 
-Vì tham số được đặt tên `account`, đường dẫn nhận khóa là `account.id`. Nếu phương thức chỉ nhận một JavaBean không có `@Param`, có thể dùng `keyProperty = "id"` cùng các placeholder trực tiếp như `#{email}`.
+Because the parameter is named `account`, the key target path is `account.id`. If a method takes a single JavaBean without `@Param`, `keyProperty = "id"` can be used alongside direct placeholders like `#{email}`.
 
-Sau lời gọi:
+After calling:
 
 ```java
 NewAccountCommand command = new NewAccountCommand("an@example.com", "An");
@@ -339,23 +339,23 @@ int rows = mapper.insert(command);
 Long id = command.getId();
 ```
 
-`rows` là số hàng tác động trong cách thực thi DML thông thường, không phải khóa. Khóa được ghi vào `command.id`.
+`rows` is the affected row count under normal DML execution, not the key. The key is written into `command.id`.
 
-### Các giới hạn cần kiểm tra
+### Limits to verify
 
-1. Cơ sở dữ liệu phải thực sự sinh khóa theo schema đang dùng.
-2. Driver phải hỗ trợ cách lấy khóa của statement đó.
-3. Thuộc tính nhận khóa phải ghi được và có kiểu tương thích.
-4. Với INSERT nhiều hàng hoặc batch, cần xác nhận số lượng và thứ tự khóa trả về.
-5. Object có ID sau INSERT vẫn có thể thuộc một giao dịch chưa commit hoặc sẽ rollback.
+1. The database must actually generate the key under the schema in use.
+2. The driver must support retrieving keys for that statement form.
+3. The target property must be writable and type-compatible.
+4. For multi-row INSERTs or batching, verify the count and order of returned keys.
+5. An object holding an ID after INSERT can still belong to an uncommitted or soon-to-be-rolled-back transaction.
 
-Với khóa ghép hoặc nhiều cột sinh ra, cấu hình có thể cần nhiều tên property và column tương ứng; phải kiểm tra hợp đồng driver thay vì giả định thứ tự cột. Nếu dùng `@SelectKey` làm chiến lược sinh hoặc lấy khóa, hãy chọn một chiến lược rõ ràng thay vì trộn nhiều cơ chế và kỳ vọng chúng cùng chạy theo thứ tự tự suy đoán.
+For composite keys or multiple generated columns, configuration may require comma-separated property and column names; check the driver contract instead of assuming column order. If using `@SelectKey` as a key-generation or retrieval strategy, pick one clear mechanism rather than mixing both and expecting them to run in a guessed order.
 
-Trong batch executor, thời điểm thực thi và gán generated keys có thể gắn với flush batch. Không đọc ID ngay sau mỗi lần gọi mapper rồi mặc định khóa đã được cấp.
+In a batch executor, execution timing and generated-key assignment may be tied to batch flushing. Do not read the ID immediately after each mapper call assuming the key has already been populated.
 
-## 10. resultSets dùng cho nhiều tập kết quả
+## 10. resultSets for Multiple Result Sets
 
-Một stored procedure có thể trả về nhiều ResultSet. `resultSets` cung cấp tên logic cho các tập kết quả đó để cấu hình ánh xạ tham chiếu phù hợp, ví dụ một tập cha và một tập con.
+A stored procedure can return multiple ResultSets. `resultSets` supplies logical names for those result sets so mapping configuration can reference them appropriately, such as a parent set and a child set.
 
 ```java
 @Options(
@@ -364,41 +364,41 @@ Một stored procedure có thể trả về nhiều ResultSet. `resultSets` cung
 )
 ```
 
-Đây chỉ là phần cấu hình thực thi, chưa phải một ví dụ gọi procedure hoàn chỉnh. Muốn sử dụng phải có đồng thời:
+This is only execution configuration, not a complete procedure call example. Using it requires all of the following together:
 
-- SQL gọi đúng procedure.
-- Driver hỗ trợ nhiều tập kết quả theo cách được dùng.
-- Tham số IN, OUT hoặc INOUT đầy đủ.
-- Result map mô tả quan hệ giữa các tập kết quả nếu có.
+- SQL calling the procedure properly.
+- A driver supporting multiple result sets as used.
+- Complete IN, OUT, or INOUT parameters.
+- Result maps describing relationships between result sets if applicable.
 
-`resultSets` không đổi một danh sách phẳng thành hai collection, không tự đoán cột khóa nối và không thay thế `@ResultMap` hoặc định nghĩa result map trong XML.
+`resultSets` does not split one flat list into two collections, does not guess join columns, and does not replace `@ResultMap` or XML result map definitions.
 
-Với quan hệ nhiều tập kết quả phức tạp, XML thường giúp thể hiện các tên result set, cột liên kết và kiểu đích rõ hơn so với một cụm annotation dài.
+For complex multi-result-set relationships, XML usually expresses result set names, linking columns, and target types more clearly than a long cluster of annotations.
 
-## 11. databaseId và cấu hình theo hệ quản trị
+## 11. databaseId and Per-DBMS Configuration
 
-Ở các phiên bản hỗ trợ, thuộc tính `databaseId` cho phép lựa chọn cấu hình annotation tương ứng database ID mà MyBatis đã xác định.
+In supported versions, the `databaseId` attribute selects an annotation configuration matching the database ID identified by MyBatis.
 
-Giá trị này phải khớp với database ID trong cấu hình, thường được cung cấp thông qua `DatabaseIdProvider` hoặc cấu hình tương đương. Nó không phải tên DataSource và không tự chuyển connection đang dùng sang một cơ sở dữ liệu khác.
+This value must match the database ID in configuration, typically provided via `DatabaseIdProvider` or equivalent setup. It is not a DataSource name and does not switch the active connection to another database.
 
-`databaseId` trên `@Options` cũng không tự đổi dialect SQL. Nếu SQL khác nhau giữa các hệ quản trị, cần một chiến lược khai báo SQL tương ứng; options chỉ là phần metadata đi kèm.
+Nor does `databaseId` on `@Options` rewrite SQL dialects automatically. If SQL differs across database engines, a corresponding SQL-declaration strategy is needed; options remain accompanying metadata.
 
-Khi có nhiều biến thể annotation, kiểm tra đúng phiên bản MyBatis, quy tắc chọn biến thể phù hợp và cấu hình mặc định cho các môi trường còn lại. Không thêm database ID theo tên suy đoán như tên sản phẩm hiển thị trong log rồi trông đợi luôn khớp.
+When multiple annotation variants exist, verify the MyBatis version, variant selection rules, and fallback defaults for other environments. Do not guess a database ID from a product name printed in logs and expect it to match.
 
-## 12. Kết hợp tùy chọn theo mục tiêu
+## 12. Combining Options by Goal
 
-Không nên đặt mọi thuộc tính lên mọi phương thức. Hãy chọn những tùy chọn giải quyết một yêu cầu cụ thể.
+Do not put every attribute on every method. Choose options that address a concrete requirement.
 
-| Mục tiêu | Cấu hình khởi đầu cần cân nhắc | Điều vẫn phải giải quyết riêng |
+| Goal | Starting Configuration to Consider | What Still Must Be Solved Separately |
 | --- | --- | --- |
-| Nhận ID sau INSERT | `useGeneratedKeys`, `keyProperty`, `keyColumn` | Schema sinh khóa, driver, commit và khả năng gán thuộc tính |
-| Giới hạn statement chạy lâu | `timeout` | Timeout pool, network, giao dịch và hiệu quả SQL |
-| Đọc tập kết quả lớn | `fetchSize`, `FORWARD_ONLY` | Cursor hoặc handler, vòng đời session, cấu hình driver và phân trang |
-| Không dùng second-level cache cho một SELECT | `useCache = false` | Local cache và snapshot giao dịch |
-| Làm mất hiệu lực cache khi statement chạy | `flushCache` | Phạm vi namespace, cache ngoài MyBatis và kết quả giao dịch |
-| Gọi stored procedure | `CALLABLE`, có thể có `resultSets` | Cú pháp gọi, tham số và result mapping |
+| Receive ID after INSERT | `useGeneratedKeys`, `keyProperty`, `keyColumn` | Schema key generation, driver support, commit, property writability |
+| Cap long-running statement | `timeout` | Pool, network, and transaction timeouts, plus SQL efficiency |
+| Read large result set | `fetchSize`, `FORWARD_ONLY` | Cursor or handler, session lifecycle, driver config, pagination |
+| Skip second-level cache for a SELECT | `useCache = false` | Local cache and transaction snapshot |
+| Invalidate cache when statement runs | `flushCache` | Namespace scope, external caches, transaction outcome |
+| Call stored procedure | `CALLABLE`, possibly `resultSets` | Call syntax, parameters, and result mapping |
 
-Ví dụ một phương thức xuất dữ liệu có thể bắt đầu bằng:
+An export method might start with:
 
 ```java
 @Select("""
@@ -417,47 +417,47 @@ Ví dụ một phương thức xuất dữ liệu có thể bắt đầu bằng:
 Cursor<AccountRow> exportAfter(@Param("afterId") Long afterId);
 ```
 
-Đây là một điểm bắt đầu để đo, không phải cấu hình tối ưu cho mọi hệ quản trị. Cần kiểm tra thời gian giữ connection, lượng dữ liệu, cách tiêu thụ cursor và các yêu cầu nhất quán trong giao dịch.
+This is a starting point to measure, not an optimal configuration for every database engine. Check connection hold time, data volume, cursor consumption, and transactional consistency needs.
 
-Nếu `AccountRow` là JavaBean có thuộc tính `id` và `email` phù hợp, MyBatis có thể ánh xạ các cột cùng tên; nếu là record hoặc có quy tắc khác, bổ sung result mapping phù hợp với kiểu Java và phiên bản đang dùng.
+If `AccountRow` is a JavaBean with matching `id` and `email` properties, MyBatis can map same-named columns automatically; if it is a record or follows different rules, add result mapping suited to the Java type and version in use.
 
-## 13. Kiểm thử theo hiệu ứng cần đạt
+## 13. Testing by Intended Effect
 
-Một annotation có cú pháp hợp lệ chưa chứng minh driver thực hiện đúng mong muốn. Kiểm thử nên quan sát tác dụng cụ thể.
+A syntactically valid annotation does not prove the driver honors it as desired. Tests should observe concrete effects.
 
-| Tùy chọn | Cách kiểm chứng có ý nghĩa |
+| Option | Meaningful Verification |
 | --- | --- |
-| Generated keys | ID được gán đúng object, đọc lại đúng hàng, rollback không bị hiểu nhầm là commit |
-| Timeout | Truy vấn thử nghiệm vượt giới hạn gây lỗi theo cơ chế driver và giao dịch đúng kỳ vọng |
-| Fetch size | Đo bộ nhớ, thời gian và hành vi driver khi đọc lượng dữ liệu đại diện |
-| Cursor | Dữ liệu được tiêu thụ khi session mở; tài nguyên được đóng khi hoàn tất hoặc lỗi |
-| useCache | Có hoặc không có lần gửi SQL trong từng phạm vi cache đã thiết kế |
-| flushCache | Sau ghi, điểm đọc sử dụng cache không nhận dữ liệu cũ ngoài hợp đồng |
-| Callable và resultSets | Đủ tham số OUT, đủ tập kết quả, liên kết cha-con đúng |
-| databaseId | Từng cấu hình môi trường chọn đúng biến thể metadata |
+| Generated keys | ID assigned to object, row re-read accurately, rollback not mistaken for commit |
+| Timeout | Test query exceeding limit fails per driver and transaction expectations |
+| Fetch size | Measure memory, time, and driver behavior on representative data volume |
+| Cursor | Data consumed while session is open; resources closed on completion or error |
+| useCache | SQL executed or skipped within each designed cache scope |
+| flushCache | After write, cache-enabled readers do not observe out-of-contract stale data |
+| Callable and resultSets | OUT parameters populated, all result sets read, parent-child links accurate |
+| databaseId | Each environment config selects the right metadata variant |
 
-Với cache, nên tách kiểm thử cùng session và khác session để biết mình đang quan sát local cache hay second-level cache. Cũng cần kiểm soát ranh giới commit, vì trạng thái giao dịch ảnh hưởng việc công bố hoặc làm mất hiệu lực dữ liệu cache.
+For caching, separate same-session tests from cross-session tests so you know whether you are observing local cache or second-level cache. Also control commit boundaries, because transaction state affects publishing or invalidating cached data.
 
-Với timeout, không tạo một ca kiểm thử chỉ mong phương thức Java kết thúc trong một khoảng thời gian tuyệt đối rất hẹp. Độ chính xác và cách hủy statement phụ thuộc driver; kiểm thử nên xác nhận loại hành vi cần thiết cùng biên thời gian hợp lý của môi trường đó.
+For timeouts, do not write a test expecting a Java method to finish within an ultra-tight absolute window. Cancellation precision depends on the driver; tests should verify the expected failure behavior within reasonable bounds for that environment.
 
-Với batch, kiểm tra kết quả sau flush hoặc commit, không chỉ giá trị trả ngay từ từng phương thức mapper.
+For batching, check results after flush or commit, not just immediate return values from individual mapper calls.
 
-## 14. Các lỗi diễn giải thường gặp
+## 14. Common Misinterpretations
 
-| Diễn giải sai | Cách hiểu đúng |
+| Misinterpretation | Accurate Understanding |
 | --- | --- |
-| `fetchSize = 100` chỉ trả 100 hàng | Đây là gợi ý fetch cho driver; số hàng do SQL và cách đọc quyết định |
-| `useCache = false` luôn đọc mới từ DB | Không tự tắt local cache; còn có transaction isolation |
-| `flushCache = true` xóa mọi cache của ứng dụng | Chỉ tác động theo cơ chế cache của MyBatis trong phạm vi liên quan |
-| `timeout = 5` giới hạn toàn bộ API trong năm giây | Đây là statement timeout ở tầng JDBC, không phải deadline toàn request |
-| `useGeneratedKeys = true` làm insert trả ID | ID được gán qua keyProperty; DML thông thường vẫn trả số hàng tác động |
-| Có ID nghĩa là dữ liệu đã commit | ID có thể được cấp trước commit và còn trên object sau rollback |
-| `FORWARD_ONLY` tự sắp xếp theo khóa chính | Thứ tự dữ liệu phải được thể hiện bằng ORDER BY |
-| `@Options` bật batch | ExecutorType của session hoặc tích hợp quyết định batch |
-| Thêm một options không ảnh hưởng options khác | Giá trị mặc định của annotation cũng có thể tham gia cấu hình statement |
+| `fetchSize = 100` returns only 100 rows | It is a driver fetch hint; row count is governed by SQL and reading method |
+| `useCache = false` always reads fresh from DB | Does not disable local cache; transaction isolation also applies |
+| `flushCache = true` clears all app caches | Affects only MyBatis's cache mechanism within the relevant scope |
+| `timeout = 5` caps the whole API at five seconds | It is a JDBC statement timeout, not an end-to-end request deadline |
+| `useGeneratedKeys = true` makes insert return the ID | ID is assigned via `keyProperty`; regular DML still returns affected row count |
+| Having an ID means data is committed | ID can be assigned before commit and remain on the object after rollback |
+| `FORWARD_ONLY` sorts by primary key | Data ordering must be specified via `ORDER BY` |
+| `@Options` enables batching | Session or integration `ExecutorType` determines batching |
+| Adding one option leaves other defaults untouched | Annotation defaults can still participate in statement configuration |
 
-## 15. Những điểm cần nhớ
+## 15. Key Takeaways
 
-`@Options` cấu hình cách một statement được thực thi, không thay đổi trách nhiệm viết SQL và quản lý giao dịch của ứng dụng. Hãy đọc từng tùy chọn theo đúng tầng tác động: JDBC statement, ResultSet, generated keys hoặc cache MyBatis.
+`@Options` configures how a statement executes without changing the application's responsibility to write SQL and manage transactions. Read each option by the layer it affects: JDBC statement, ResultSet, generated keys, or MyBatis cache.
 
-Với các phương thức thông thường, mặc định `PREPARED` và cấu hình tối thiểu thường đủ. Khi có yêu cầu cụ thể về khóa sinh ra, đọc lượng lớn dữ liệu, giới hạn thời gian hoặc cache, hãy khai báo rõ ý định, rồi kiểm thử trên đúng driver và cách quản lý session mà ứng dụng sử dụng.
+For routine methods, the `PREPARED` default and minimal configuration are usually sufficient. When specific needs arise around generated keys, large result streaming, execution limits, or caching, state intent explicitly and test against the actual driver and session management used by the application.

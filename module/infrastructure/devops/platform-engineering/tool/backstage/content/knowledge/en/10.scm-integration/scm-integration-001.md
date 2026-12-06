@@ -1,34 +1,34 @@
-# Vai trò của integrations trong đọc nguồn và xuất bản nội dung
+# Role of integrations in reading sources and publishing content
 
-> **Chương: Tích hợp SCM.** Trong **DEVOPS_BACKSTAGE**, Backstage kết nối với GitHub, GitLab, Bitbucket và Azure DevOps để đọc descriptor, lấy tài liệu, khám phá repository và xuất bản source code từ Software Templates. SCM integrations cung cấp cấu hình kết nối và cơ chế truy cập dùng chung cho nhiều plugin. Hiểu rõ vai trò của chúng giúp thiết kế luồng đọc/ghi an toàn, phân biệt credentials của backend với đăng nhập người dùng và tránh nhầm integration với plugin thực hiện nghiệp vụ.
+> **Chapter: SCM Integration.** In **DEVOPS_BACKSTAGE**, Backstage connects to GitHub, GitLab, Bitbucket, and Azure DevOps to read descriptors, fetch documentation, discover repositories, and publish source code from Software Templates. SCM integrations provide connection configurations and shared access mechanisms for multiple plugins. Understanding their role helps design secure read/write flows, distinguish backend credentials from user sign-in, and avoid confusing integrations with plugins that perform business logic.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích SCM integration cung cấp những gì cho Backstage và được cấu hình ở đâu.
-2. Phân biệt integration, URL Reader, Catalog location/discovery provider, Scaffolder action và authentication provider.
-3. Mô tả luồng Backstage đọc `catalog-info.yaml` hoặc source tree từ Git.
-4. Sử dụng URL Reader trong backend plugin để đọc file, thư mục hoặc tìm file theo glob.
-5. Giải thích cách Software Templates dùng integration và provider-specific action để tạo repository hoặc pull/merge request.
-6. Mô tả TechDocs lấy source từ SCM và publish output sang storage như thế nào.
-7. Tách quyền đọc và quyền ghi, quản lý token, GitHub App, host allowlist và secret.
-8. Chẩn đoán lỗi credentials, URL, provider, publishing action, TechDocs generator và storage.
+1. Explain what an SCM integration provides to Backstage and where it is configured.
+2. Distinguish between an integration, URL Reader, Catalog location/discovery provider, Scaffolder action, and authentication provider.
+3. Describe the flow of how Backstage reads `catalog-info.yaml` or a source tree from Git.
+4. Use URL Reader in a backend plugin to read files, directories, or search files using globs.
+5. Explain how Software Templates use integrations and provider-specific actions to create repositories or pull/merge requests.
+6. Describe how TechDocs fetches sources from SCM and publishes output to storage.
+7. Separate read and write permissions, and manage tokens, GitHub Apps, host allowlists, and secrets.
+8. Diagnose errors related to credentials, URLs, providers, publishing actions, TechDocs generators, and storage.
 
-## 2. SCM integration giải quyết vấn đề gì?
+## 2. What problem does SCM integration solve?
 
-Backstage thường cần truy cập repository từ nhiều tính năng khác nhau:
+Backstage frequently needs to access repositories across various features:
 
-- **Software Catalog:** đọc `catalog-info.yaml` từ Git repository hoặc lấy metadata từ SCM provider.
-- **Catalog Import:** cho người dùng nhập URL repository/descriptor và xem trước entity trước khi đăng ký.
-- **Software Templates / Scaffolder:** lấy skeleton source, tạo repository mới, push code hoặc mở pull/merge request.
-- **TechDocs:** tải source Markdown, `mkdocs.yml` và thư mục `docs/` để dựng tài liệu.
-- **Backend plugin tùy biến:** đọc file cấu hình, manifest hoặc source tree từ Git provider.
-- **SCM plugin:** hiển thị repository, pull request, commit hoặc thông tin liên quan đến source control.
+- **Software Catalog:** reads `catalog-info.yaml` from Git repositories or retrieves metadata from an SCM provider.
+- **Catalog Import:** allows users to enter a repository/descriptor URL and preview an entity before registering it.
+- **Software Templates / Scaffolder:** fetches skeleton sources, creates new repositories, pushes code, or opens pull/merge requests.
+- **TechDocs:** downloads Markdown sources, `mkdocs.yml`, and the `docs/` directory to build documentation.
+- **Custom backend plugins:** read configuration files, manifests, or source trees from a Git provider.
+- **SCM plugins:** display repositories, pull requests, commits, or source-control-related information.
 
-Mỗi tính năng không nên tự viết một cơ chế xác thực Git riêng. SCM integration cung cấp cấu hình theo host và provider để các phần của Backstage có thể tái sử dụng.
+Each feature should not implement its own Git authentication mechanism. SCM integration provides host- and provider-based configuration so that different parts of Backstage can reuse it.
 
-Ví dụ GitHub integration:
+GitHub integration example:
 
 ```yaml
 integrations:
@@ -37,21 +37,21 @@ integrations:
       token: ${GITHUB_READ_TOKEN}
 ```
 
-Integration nằm ở cấp gốc của `app-config.yaml`, vì nhiều core feature và plugin có thể sử dụng nó. Khóa con như `github`, `gitlab`, `bitbucketCloud`, `bitbucketServer` hoặc `azure` xác định provider; mỗi provider có cấu hình riêng.
+Integrations reside at the root level of `app-config.yaml`, as multiple core features and plugins can use them. Subkeys such as `github`, `gitlab`, `bitbucketCloud`, `bitbucketServer`, or `azure` identify the provider; each provider has its own configuration.
 
-**Integration không tự cài plugin, không tự khám phá mọi repository và không tự tạo repository.** Nó cung cấp thông tin kết nối, host matching, credentials hoặc khả năng đọc/ghi mà plugin/provider/action cụ thể sử dụng.
+**An integration does not automatically install plugins, discover all repositories, or create repositories on its own.** It supplies connection details, host matching, credentials, or read/write capabilities that specific plugins, providers, or actions consume.
 
-## 3. Phân biệt các thành phần trong luồng SCM
+## 3. Distinguishing components in the SCM flow
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| SCM Integration | Khai báo provider/host và cách truy cập | `integrations.github` |
-| URL Reader | Đọc file, cây thư mục hoặc tìm file trong SCM qua URL thân thiện | `urlReader.read(...)`, `readTree(...)`, `search(...)` |
-| Catalog Location | Đăng ký một descriptor hoặc nguồn cụ thể cho Catalog đọc | `catalog.locations` |
-| Discovery / Entity Provider | Tìm repository hoặc đồng bộ tập entity theo quy tắc | GitHub Discovery |
-| Scaffolder Action | Thực hiện thao tác ghi hoặc xuất bản source | `publish:github`, `publish:gitlab` |
-| Authentication Provider | Đăng nhập người dùng vào Backstage | `auth.providers.github` |
-| SCM user auth | Xin quyền truy cập SCM theo danh tính người dùng khi frontend cần | `ScmAuthApi` |
+| SCM Integration | Declares the provider/host and access method | `integrations.github` |
+| URL Reader | Reads files, directory trees, or searches files in SCM via user-friendly URLs | `urlReader.read(...)`, `readTree(...)`, `search(...)` |
+| Catalog Location | Registers a specific descriptor or source for the Catalog to read | `catalog.locations` |
+| Discovery / Entity Provider | Finds repositories or syncs a set of entities according to rules | GitHub Discovery |
+| Scaffolder Action | Executes write or source publishing operations | `publish:github`, `publish:gitlab` |
+| Authentication Provider | Signs users into Backstage | `auth.providers.github` |
+| SCM user auth | Requests SCM access under the user's identity when needed by the frontend | `ScmAuthApi` |
 
 ```mermaid
 flowchart TD
@@ -61,7 +61,7 @@ flowchart TD
   CATALOG["Catalog location / Discovery"]
   SCAFF["Scaffolder action<br/>publish / pull request"]
   DOCS["TechDocs source preparation"]
-  CUSTOM["Backend plugin tùy biến"]
+  CUSTOM["Custom backend plugin"]
   SCM --> CFG
   CFG --> READER
   READER --> CATALOG
@@ -72,13 +72,13 @@ flowchart TD
   SCAFF --> REPO["Repository / Pull Request"]
 ```
 
-Có thể ghi nhớ theo hướng sau: integration là lớp kết nối; URL Reader là một dịch vụ đọc; Catalog provider/location quyết định dữ liệu nào được đưa vào Catalog; Scaffolder action thực hiện thao tác tạo hoặc xuất bản; auth provider xác thực người dùng.
+You can remember it this way: an integration is the connection layer; URL Reader is a reading service; a Catalog provider/location decides what data enters the Catalog; a Scaffolder action executes creation or publishing operations; an auth provider authenticates users.
 
-## 4. Cấu hình SCM integrations
+## 4. Configuring SCM integrations
 
-### 4.1 Cấu hình ở cấp gốc app-config.yaml
+### 4.1 Root-level configuration in app-config.yaml
 
-Ví dụ kết nối một số SCM phổ biến:
+Examples of connecting common SCMs:
 
 ```yaml
 integrations:
@@ -103,73 +103,73 @@ integrations:
       token: ${AZURE_DEVOPS_READ_TOKEN}
 ```
 
-Đây là cấu hình minh họa cho các host phổ biến. Với GitHub Enterprise, GitLab self-managed, Bitbucket Server/Data Center hoặc Azure DevOps Server, cần dùng hostname và phương thức xác thực đúng với hệ thống đang triển khai. Một số provider hỗ trợ nhiều dạng credentials hoặc cấu hình nâng cao; kiểm tra tài liệu provider thay vì sao chép một mẫu duy nhất cho mọi SCM.
+These are illustrative configurations for common hosts. For GitHub Enterprise, self-managed GitLab, Bitbucket Server/Data Center, or Azure DevOps Server, use the hostname and authentication method matching your deployed system. Some providers support multiple credential formats or advanced settings; check the provider documentation instead of copying a single template for every SCM.
 
-Tên cấu hình Bitbucket Cloud và Bitbucket Server tách biệt. Không dùng lại khóa cũ `integrations.bitbucket` nếu phiên bản Backstage hiện tại yêu cầu `bitbucketCloud` hoặc `bitbucketServer`.
+Configuration keys for Bitbucket Cloud and Bitbucket Server are separate. Do not reuse the legacy `integrations.bitbucket` key if your current Backstage version requires `bitbucketCloud` or `bitbucketServer`.
 
-### 4.2 Quản lý credentials
+### 4.2 Credential management
 
-Các placeholder trong ví dụ biểu diễn biến môi trường. Cấp giá trị ở backend runtime thông qua secret manager hoặc cơ chế quản lý secrets của nền tảng triển khai.
+The placeholders in the examples represent environment variables. Supply their values at backend runtime via a secret manager or your deployment platform's secret management mechanism.
 
-Nguyên tắc:
+Principles:
 
-- Không commit token thật, app password, private key hoặc client secret vào Git.
-- Không đặt credential backend trong cấu hình frontend được bundle xuống trình duyệt.
-- Cấp quyền đọc repository cho chức năng đọc; chỉ cấp quyền ghi khi action cần tạo repository, commit hoặc pull/merge request.
-- Tách credentials theo môi trường, tổ chức hoặc mục đích khi cần giới hạn phạm vi.
-- Luân chuyển và thu hồi token khi người sở hữu rời tổ chức hoặc integration không còn được sử dụng.
-- Không ghi header `Authorization`, token hoặc private key vào log.
+- Never commit real tokens, app passwords, private keys, or client secrets to Git.
+- Never place backend credentials in frontend configurations bundled down to the browser.
+- Grant repository read permissions for read features; only grant write permissions when an action needs to create repositories, commit, or open pull/merge requests.
+- Separate credentials by environment, organization, or purpose when scope isolation is needed.
+- Rotate and revoke tokens when owners leave the organization or an integration is no longer in use.
+- Never log `Authorization` headers, tokens, or private keys.
 
-Với GitHub, có thể dùng Personal Access Token hoặc GitHub App tùy mô hình quản trị. GitHub App thường cho phép giới hạn quyền theo organization/repository và tách installation rõ ràng. Với GitLab, Bitbucket và Azure DevOps, chọn token/service credential có scope tối thiểu theo tác vụ.
+For GitHub, you can use a Personal Access Token or a GitHub App depending on your governance model. A GitHub App typically allows scoping permissions by organization/repository with clear installation boundaries. For GitLab, Bitbucket, and Azure DevOps, choose tokens/service credentials with the minimum scope needed for the task.
 
-### 4.3 Một integration có thể phục vụ nhiều tính năng
+### 4.3 One integration can serve multiple features
 
-Cùng một GitHub integration có thể được URL Reader dùng để tải file, Catalog dùng để đọc descriptor và một backend module khác dùng GitHub API. Tuy vậy, việc một tính năng hoạt động không chứng minh mọi tính năng khác đã được cấu hình:
+The same GitHub integration can be used by URL Reader to fetch files, by the Catalog to read descriptors, and by another backend module to call the GitHub API. However, one feature working does not prove that every other feature is configured:
 
-- URL Reader đọc được file không chứng minh Scaffolder đã cài action `publish:github`.
-- Scaffolder tạo được repository không chứng minh Catalog đã được cấu hình discovery.
-- Catalog đọc được entity không chứng minh TechDocs generator và publisher đã hoạt động.
-- Có `integrations.github` không chứng minh người dùng có thể đăng nhập bằng GitHub.
+- URL Reader being able to read a file does not prove Scaffolder has the `publish:github` action installed.
+- Scaffolder being able to create a repository does not prove Catalog discovery is configured.
+- Catalog being able to read an entity does not prove the TechDocs generator and publisher are working.
+- Having `integrations.github` does not prove users can sign in with GitHub.
 
-## 5. Luồng đọc source: URL Reader
+## 5. Source reading flow: URL Reader
 
-### 5.1 URL Reader là gì?
+### 5.1 What is URL Reader?
 
-URL Reader là backend service cung cấp cách đọc file, cây thư mục hoặc tìm file từ những hệ thống SCM mà Backstage hỗ trợ. Nó kết hợp URL thân thiện với trình duyệt và cách gọi API của provider để lấy nội dung, sử dụng integration tương ứng khi cần xác thực.
+URL Reader is a backend service that provides a way to read files, directory trees, or search files from SCM systems supported by Backstage. It combines browser-friendly URLs with provider API calls to fetch content, using the corresponding integration when authentication is required.
 
-Ba thao tác chính:
+Three core operations:
 
-| Phương thức | Mục đích | Ví dụ sử dụng |
+| Method | Purpose | Usage example |
 |---|---|---|
-| `read(url)` | Đọc một file | `catalog-info.yaml`, `README.md` |
-| `readTree(url)` | Tải cây thư mục/repository hoặc thư mục con | Source docs, template skeleton |
-| `search(urlPattern)` | Tìm file theo glob pattern | `**/catalog-info.yaml`, `**/*.md` |
+| `read(url)` | Read a single file | `catalog-info.yaml`, `README.md` |
+| `readTree(url)` | Download a directory/repository tree or subdirectory | Source docs, template skeleton |
+| `search(urlPattern)` | Search files using a glob pattern | `**/catalog-info.yaml`, `**/*.md` |
 
-URL Reader có thể trả về nội dung file và ETag khi provider hỗ trợ. ETag cho phép caller biết dữ liệu đã thay đổi hay chưa, giảm tải khi đọc lặp lại.
+URL Reader can return file contents along with an ETag when supported by the provider. ETags allow callers to check whether data has changed, reducing load during repeated reads.
 
-### 5.2 URL thân thiện thay vì raw URL
+### 5.2 Friendly URLs instead of raw URLs
 
-Với GitHub, URL Reader thường nhận URL có thể copy trực tiếp từ trình duyệt:
+For GitHub, URL Reader typically accepts URLs copied directly from a browser:
 
 ```text
 https://github.com/acme/payments-service/blob/main/catalog-info.yaml
 https://github.com/acme/payments-service/tree/main/docs
 ```
 
-Không tự đổi URL thành `raw.githubusercontent.com` hoặc API URL nếu URL Reader của provider không hỗ trợ định dạng đó. URL Reader chuyển đổi URL thân thiện thành request phù hợp với API provider.
+Do not manually rewrite URLs to `raw.githubusercontent.com` or API URLs if the provider's URL Reader does not support that format. URL Reader translates friendly URLs into appropriate provider API requests.
 
-Các provider khác có cấu trúc URL riêng:
+Other providers have their own URL structures:
 
-- GitLab có thể dùng đường dẫn `/-/blob/` hoặc `/-/tree/`.
-- Bitbucket Cloud dùng cấu trúc `/src/<branch>/...`.
-- Azure DevOps dùng URL repository/file theo organization và project.
-- GitHub Enterprise hoặc SCM self-managed cần hostname đã khai báo trong integration.
+- GitLab may use `/-/blob/` or `/-/tree/` paths.
+- Bitbucket Cloud uses the `/src/<branch>/...` structure.
+- Azure DevOps uses repository/file URLs scoped by organization and project.
+- GitHub Enterprise or self-managed SCMs require the hostname to be declared in the integration.
 
-Luôn dùng URL mà reader/provider tương ứng hỗ trợ.
+Always use URLs supported by the respective reader/provider.
 
-### 5.3 Dùng URL Reader trong backend plugin
+### 5.3 Using URL Reader in a backend plugin
 
-Trong backend system mới, plugin nhận `coreServices.urlReader` qua dependency injection:
+In the new backend system, a plugin receives `coreServices.urlReader` via dependency injection:
 
 ```ts
 import {
@@ -196,26 +196,26 @@ export const sourceInspector = createBackendPlugin({
           'https://github.com/acme/payments-service/tree/main/docs',
         );
 
-        // Xử lý contents và tree trong nghiệp vụ plugin.
+        // Process contents and tree in plugin business logic.
       },
     });
   },
 });
 ```
 
-Đây là ví dụ minh họa điểm tích hợp; trong plugin thực tế, không nên tải repository ngay lúc backend khởi động. Hãy gọi reader theo request/job phù hợp, giới hạn kích thước dữ liệu, timeout và xử lý lỗi upstream.
+This example illustrates the integration point; in a real plugin, you should not download repositories directly during backend startup. Call the reader inside appropriate request/job handlers, enforce data size limits and timeouts, and handle upstream errors.
 
-Một số lưu ý:
+Key considerations:
 
-- Kiểm tra hostname và nguồn URL được phép trước khi đọc.
-- Chỉ đọc file cần thiết, tránh tải toàn bộ repository nếu một file đã đủ.
-- Dùng ETag/cache khi dữ liệu được đọc lặp lại và provider hỗ trợ.
-- Không tin nội dung repository như chỉ thị thực thi; parse và validate dữ liệu trước khi sử dụng.
-- Ghi log URL đã loại bỏ thông tin nhạy cảm, loại lỗi và thời gian xử lý.
+- Validate allowed hostnames and URL sources before reading.
+- Only read the required files; avoid downloading an entire repository when a single file suffices.
+- Use ETags/caching when data is read repeatedly and supported by the provider.
+- Do not trust repository contents as executable instructions; parse and validate data before use.
+- Log sanitized URLs (stripping sensitive info), error types, and processing duration.
 
-### 5.4 URL Reader trong Catalog
+### 5.4 URL Reader in the Catalog
 
-Khi đăng ký một location trỏ tới descriptor trong Git:
+When registering a location pointing to a descriptor in Git:
 
 ```yaml
 catalog:
@@ -226,29 +226,29 @@ catalog:
         - allow: [Component]
 ```
 
-Catalog dùng cơ chế đọc URL/integration để lấy descriptor, sau đó xử lý entity theo pipeline. `catalog.locations` quyết định nguồn descriptor được đăng ký; integration giúp truy cập host/repository; Catalog processor mới validate và chuyển descriptor thành entity.
+The Catalog uses the URL reading/integration mechanism to fetch the descriptor, then processes the entity through its pipeline. `catalog.locations` determines which descriptor sources are registered; the integration enables host/repository access; the Catalog processor validates and transforms descriptors into entities.
 
-Nếu tổ chức có nhiều repository, có thể dùng SCM Discovery provider để tìm các repository phù hợp thay vì liệt kê location thủ công. Discovery provider và integration là hai thành phần riêng: provider quyết định quét đâu và tìm file nào, integration hỗ trợ truy cập SCM.
+If your organization has many repositories, you can use an SCM Discovery provider to locate matching repositories instead of listing locations manually. A Discovery provider and an integration are two distinct components: the provider decides where to scan and which files to look for, while the integration handles SCM access.
 
-## 6. Luồng xuất bản source: Software Templates và Scaffolder
+## 6. Source publishing flow: Software Templates and Scaffolder
 
-### 6.1 Integration không tự tạo repository
+### 6.1 Integrations do not create repositories on their own
 
-Software Template có thể lấy skeleton, thay thế tham số, tạo repository mới và mở pull/merge request. Để thực hiện thao tác ghi, backend cần:
+A Software Template can fetch a skeleton, substitute parameters, create a new repository, and open a pull/merge request. To perform write operations, the backend needs:
 
-1. SCM integration với credentials phù hợp.
-2. Scaffolder backend đã được cài và đăng ký.
-3. Provider-specific action module tương ứng.
-4. Template khai báo action và input hợp lệ.
-5. Quyền của người dùng và service credential được kiểm soát.
+1. An SCM integration with appropriate credentials.
+2. The Scaffolder backend installed and registered.
+3. The corresponding provider-specific action module.
+4. A template declaring valid actions and inputs.
+5. Controlled user and service credential permissions.
 
-Ví dụ, muốn dùng action GitHub, cài module từ thư mục gốc Backstage:
+For example, to use GitHub actions, install the module from the Backstage root directory:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-github
 ```
 
-Đăng ký module trong backend:
+Register the module in the backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -258,11 +258,11 @@ const backend = createBackend();
 backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 
-// Các plugin/module backend khác...
+// Other backend plugins/modules...
 backend.start();
 ```
 
-Các SCM khác có action module riêng, ví dụ:
+Other SCMs have their own action modules, for example:
 
 | SCM | Scaffolder action module |
 |---|---|
@@ -272,11 +272,11 @@ Các SCM khác có action module riêng, ví dụ:
 | Bitbucket Server | `@backstage/plugin-scaffolder-backend-module-bitbucket-server` |
 | Azure DevOps | `@backstage/plugin-scaffolder-backend-module-azure` |
 
-Cài module tương ứng với SCM đang dùng. Có integration config mà thiếu action module thì template vẫn có thể báo `Unknown action ID`.
+Install the module matching the SCM in use. Having an integration config without the action module can still cause templates to fail with `Unknown action ID`.
 
-### 6.2 Ví dụ template xuất bản lên GitHub
+### 6.2 Example template publishing to GitHub
 
-Một template đơn giản có thể fetch skeleton rồi publish repository:
+A simple template can fetch a skeleton and publish a repository:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -288,7 +288,7 @@ spec:
   owner: group:default/platform-team
   type: service
   parameters:
-    - title: Thông tin repository
+    - title: Repository information
       required:
         - name
       properties:
@@ -298,7 +298,7 @@ spec:
           pattern: '^[a-z0-9-]+$'
   steps:
     - id: fetch
-      name: Lấy skeleton
+      name: Fetch skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -306,56 +306,56 @@ spec:
           name: ${{ parameters.name }}
 
     - id: publish
-      name: Tạo GitHub repository
+      name: Create GitHub repository
       action: publish:github
       input:
         repoUrl: github.com?owner=acme&repo=${{ parameters.name }}
         defaultBranch: main
 ```
 
-Đây là khung minh họa. Cấu hình thực tế có thể cần `description`, visibility, collaborators, topics, `sourcePath`, `targetPath`, commit message, Git author hoặc các input khác tùy action/version. Skeleton phải tồn tại trong cấu trúc template và template cần được đăng ký vào Catalog.
+This is an illustrative skeleton. Production configurations may require `description`, visibility, collaborators, topics, `sourcePath`, `targetPath`, commit message, Git author, or other inputs depending on the action/version. The skeleton must exist within the template structure, and the template must be registered in the Catalog.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 sequenceDiagram
-  actor Dev as Lập trình viên
+  actor Dev as Developer
   participant UI as Scaffolder UI
   participant BE as Scaffolder backend
   participant SCM as Git provider
-  Dev->>UI: Điền tham số
+  Dev->>UI: Fill in parameters
   UI->>BE: Submit template task
   BE->>BE: fetch:template
   BE->>SCM: publish:github
   SCM-->>BE: Repository URL
   BE-->>UI: Task output + log
-  UI-->>Dev: Link repository
+  UI-->>Dev: Repository link
 ```
 
-Kết quả publish thường là URL repository và thông tin liên quan được action trả về. Muốn entity xuất hiện trong Catalog, workflow thường cần thêm action đăng ký entity hoặc quy trình discovery phù hợp. Tạo repository không tự đồng nghĩa entity đã được ingest.
+The publish output typically includes the repository URL and related details returned by the action. For the entity to appear in the Catalog, the workflow usually needs an entity registration action or an appropriate discovery process. Creating a repository does not automatically ingest the entity.
 
-### 6.3 Đọc và ghi cần quyền khác nhau
+### 6.3 Reading and writing require different permissions
 
-Một token chỉ đọc có thể đủ để Catalog lấy `catalog-info.yaml`, nhưng không đủ để tạo repository. Một token có quyền ghi rộng không nên được dùng cho tác vụ đọc thông thường.
+A read-only token may be sufficient for the Catalog to fetch `catalog-info.yaml`, but it will not suffice to create repositories. A token with broad write permissions should not be used for routine read operations.
 
-| Tác vụ | Quyền thường cần |
+| Operation | Permissions typically required |
 |---|---|
-| Đọc descriptor/repository | Read contents / repository read |
-| Discovery repository | Read repository metadata và contents theo API provider |
-| Tạo repository | Repository creation/write theo organization policy |
-| Push skeleton/commit | Contents write |
-| Mở pull/merge request | Pull/merge request write |
-| Đọc PR/commit | Pull request/metadata read |
+| Read descriptor/repository | Read contents / repository read |
+| Repository discovery | Read repository metadata and contents per provider API |
+| Create repository | Repository creation/write per organization policy |
+| Push skeleton/commits | Contents write |
+| Open pull/merge request | Pull/merge request write |
+| Read PR/commits | Pull request/metadata read |
 
-Scope chính xác phụ thuộc provider, token type, GitHub App installation, organization policy và action. Chỉ cấp quyền cần thiết cho action được sử dụng. Cân nhắc credentials theo environment hoặc service account riêng.
+Exact scopes depend on the provider, token type, GitHub App installation, organization policy, and action. Grant only the permissions needed for the actions being used. Consider separate credentials per environment or dedicated service accounts.
 
-## 7. TechDocs: đọc source từ SCM và xuất bản nội dung
+## 7. TechDocs: reading source from SCM and publishing content
 
-TechDocs sử dụng triết lý **Docs Like Code**: tài liệu nằm cùng repository với phần mềm, được review bằng pull request và dựng thành site tĩnh.
+TechDocs follows the **Docs Like Code** philosophy: documentation lives in the same repository as the software, is reviewed via pull requests, and is built into a static site.
 
-### 7.1 Source được chỉ ra bằng annotation
+### 7.1 Source specified via annotation
 
-Trong `catalog-info.yaml`:
+In `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -370,9 +370,9 @@ spec:
   owner: group:default/payments-team
 ```
 
-`dir:.` thường có nghĩa tài liệu nằm cùng vị trí với `catalog-info.yaml`, trong đó `mkdocs.yml` là file cùng cấp và thư mục `docs/` chứa nội dung.
+`dir:.` typically means the documentation is co-located with `catalog-info.yaml`, where `mkdocs.yml` is a sibling file and the `docs/` directory holds the content.
 
-Cấu trúc:
+Structure:
 
 ```text
 payments-service/
@@ -383,9 +383,9 @@ payments-service/
     └── runbook.md
 ```
 
-Nếu tài liệu nằm ở thư mục con, có thể dùng dạng `dir:./docs-site` khi thư mục đó chứa `mkdocs.yml` và `docs/`. Nếu tài liệu nằm ở một repository hoặc vị trí khác, annotation có thể dùng `url:` theo định dạng SCM provider mà TechDocs URL Reader hỗ trợ.
+If documentation resides in a subdirectory, you can use `dir:./docs-site` when that directory contains `mkdocs.yml` and `docs/`. If documentation lives in a different repository or location, the annotation can use `url:` following the SCM provider format supported by the TechDocs URL Reader.
 
-### 7.2 Luồng đọc và dựng TechDocs
+### 7.2 TechDocs read and build flow
 
 ```mermaid
 flowchart TD
@@ -399,29 +399,29 @@ flowchart TD
   BE --> FE["TechDocs Reader"]
 ```
 
-SCM integration giúp đọc source từ Git. TechDocs generator dựng Markdown thành file tĩnh. Publisher lưu output ở filesystem hoặc object storage theo cấu hình. TechDocs backend phục vụ nội dung cho frontend.
+SCM integration enables reading sources from Git. The TechDocs generator builds Markdown into static files. The publisher stores outputs on a filesystem or object storage as configured. The TechDocs backend serves content to the frontend.
 
-**SCM integration không phải TechDocs publisher.** Publisher có cấu hình riêng cho nơi lưu output, ví dụ local filesystem, Amazon S3, Google Cloud Storage hoặc Azure Blob Storage. Nếu dùng CI/CD để build tài liệu, pipeline cần quyền ghi vào storage; TechDocs backend thường chỉ cần quyền đọc.
+**An SCM integration is not a TechDocs publisher.** The publisher has its own configuration for where outputs are stored, such as local filesystem, Amazon S3, Google Cloud Storage, or Azure Blob Storage. If using CI/CD to build docs, the pipeline needs write access to storage; the TechDocs backend typically only needs read access.
 
-### 7.3 Cách triển khai
+### 7.3 Deployment approaches
 
-- **Basic/local:** Backstage backend có thể tạo và lưu tài liệu trong môi trường local; phù hợp thử nghiệm hoặc development.
-- **Recommended/CI:** CI trong repository dựng TechDocs, xuất bản site tĩnh lên cloud storage; Backstage chạy ở chế độ đọc output. Cách này phù hợp hơn khi cần mở rộng nhiều instance và nhiều repository.
-- **External source:** nếu TechDocs source tách khỏi repository chứa entity descriptor, dùng annotation `url:` với URL tương ứng SCM provider và bảo đảm backend có quyền đọc.
+- **Basic/local:** The Backstage backend can build and store documentation in a local environment; suitable for testing or development.
+- **Recommended/CI:** CI inside the repository builds TechDocs and publishes the static site to cloud storage; Backstage runs in read-only output mode. This approach scales better across multiple instances and repositories.
+- **External source:** If TechDocs sources are separated from the repository containing the entity descriptor, use the `url:` annotation with a URL matching the SCM provider and ensure the backend has read access.
 
-Khi chuyển sang CI build, `techdocs.builder` được cấu hình theo chế độ external; publisher/storage phải được thiết lập riêng. Không giả định thêm SCM integration là đủ để TechDocs xuất bản tài liệu.
+When switching to CI builds, `techdocs.builder` is configured in external mode; the publisher/storage must be configured separately. Do not assume adding an SCM integration is enough for TechDocs to publish documentation.
 
-## 8. Authentication: đăng nhập người dùng khác với SCM integration
+## 8. Authentication: user login vs. SCM integration
 
-Có ba loại credential dễ bị nhầm:
+Three types of credentials are frequently confused:
 
-| Loại | Mục đích | Vị trí điển hình |
+| Type | Purpose | Typical location |
 |---|---|---|
-| Backstage authentication | Đăng nhập người dùng vào portal | `auth.providers.*` |
-| SCM integration credentials | Backend đọc/ghi SCM theo cấu hình service | `integrations.*` |
-| User-delegated SCM auth | Người dùng cấp quyền SCM khi frontend cần hành động dưới danh tính của họ | `ScmAuthApi` |
+| Backstage authentication | Signing users into the portal | `auth.providers.*` |
+| SCM integration credentials | Backend reading/writing SCM under a service configuration | `integrations.*` |
+| User-delegated SCM auth | Users granting SCM access when the frontend needs to act under their identity | `ScmAuthApi` |
 
-Ví dụ cấu hình GitHub login:
+GitHub login configuration example:
 
 ```yaml
 auth:
@@ -433,7 +433,7 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ```
 
-Ví dụ SCM integration:
+SCM integration example:
 
 ```yaml
 integrations:
@@ -442,134 +442,134 @@ integrations:
       token: ${GITHUB_READ_TOKEN}
 ```
 
-Hai cấu hình có mục đích khác nhau. `auth.providers.github` xác thực người dùng vào Backstage. `integrations.github` cấu hình backend truy cập GitHub cho các tính năng cần đọc/ghi repository. Bật một cấu hình không tự bật cấu hình còn lại.
+The two configurations serve different purposes. `auth.providers.github` authenticates users into Backstage. `integrations.github` configures backend access to GitHub for features that read or write repositories. Enabling one does not automatically enable the other.
 
-Một số luồng frontend như Catalog Import hoặc Scaffolder có thể cần `ScmAuthApi` để xin user token/consent truy cập SCM. Cơ chế này cũng khác service credential dùng ở backend. Tùy frontend system và phiên bản Backstage, API factory mặc định có thể hỗ trợ GitHub, GitLab, Azure DevOps và Bitbucket; kiểm tra tài liệu phiên bản trước khi tùy biến.
+Some frontend flows like Catalog Import or Scaffolder may require `ScmAuthApi` to request a user token/consent for SCM access. This mechanism is also distinct from backend service credentials. Depending on your frontend system and Backstage version, the default API factory may support GitHub, GitLab, Azure DevOps, and Bitbucket; check version documentation before customizing.
 
-## 9. Thiết kế an toàn cho SCM integration
+## 9. Secure design for SCM integration
 
-### 9.1 Giới hạn host và URL
+### 9.1 Restricting hosts and URLs
 
-Backend đọc URL do người dùng hoặc descriptor cung cấp cần kiểm tra nguồn được phép. Nếu URL Reader hoặc custom plugin có thể truy cập host tùy ý, kẻ tấn công có thể lợi dụng backend để truy cập dịch vụ nội bộ (SSRF).
+A backend reading user- or descriptor-supplied URLs must validate allowed sources. If URL Reader or a custom plugin can access arbitrary hosts, an attacker could abuse the backend to reach internal services (SSRF).
 
-- Chỉ cấu hình SCM host cần thiết.
-- Áp dụng allowlist cho host, organization hoặc project khi nghiệp vụ cho phép.
-- Không cho người dùng truyền URL tùy ý tới backend plugin nếu không có kiểm tra.
-- Không follow redirect tới host không tin cậy khi xử lý URL nhạy cảm.
-- Kiểm tra URL reader và provider có hỗ trợ đúng Git host self-managed hay không.
+- Configure only necessary SCM hosts.
+- Apply allowlists for hosts, organizations, or projects when business requirements permit.
+- Do not allow users to pass arbitrary URLs to backend plugins without validation.
+- Do not follow redirects to untrusted hosts when handling sensitive URLs.
+- Verify whether URL Reader and the provider support your self-managed Git host properly.
 
-### 9.2 Phân quyền đọc/ghi
+### 9.2 Read/write permission separation
 
-- Dùng credential read-only cho Catalog và tác vụ đọc source.
-- Dùng credential ghi riêng cho Scaffolder action cần tạo repository/PR.
-- Hạn chế GitHub App installation hoặc token vào đúng organization/repository.
-- Bật branch protection, pull request review và policy repository.
-- Kiểm soát ai được chạy template có hành động publish hoặc thay đổi source.
-- Không dùng token cá nhân có quyền admin làm credential mặc định của portal.
+- Use read-only credentials for the Catalog and source-reading tasks.
+- Use dedicated write credentials for Scaffolder actions that create repositories/PRs.
+- Scope GitHub App installations or tokens to exact organizations/repositories.
+- Enable branch protection, pull request reviews, and repository policies.
+- Control who can run templates that publish or modify sources.
+- Never use a personal token with admin privileges as the portal's default credential.
 
-### 9.3 Bảo vệ dữ liệu và audit
+### 9.3 Data protection and auditing
 
-- Secret chỉ tồn tại ở backend runtime hoặc secret manager.
-- Không đưa token vào template parameter, output, annotation hoặc Catalog metadata.
-- Log provider, host, operation, status, thời gian và request/task ID; che credential.
-- Theo dõi rate limit, số lần đọc, số repository và số lần publish.
-- Có quy trình thu hồi token, rotate secret và kiểm tra quyền định kỳ.
-- Phân biệt người khởi tạo task với service account thực hiện thao tác ghi.
+- Secrets must exist only at backend runtime or in a secret manager.
+- Never place tokens in template parameters, outputs, annotations, or Catalog metadata.
+- Log the provider, host, operation, status, timestamp, and request/task ID; redact credentials.
+- Monitor rate limits, read counts, repository counts, and publish counts.
+- Maintain procedures to revoke tokens, rotate secrets, and periodically audit permissions.
+- Distinguish the task initiator from the service account performing write operations.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Catalog không đọc được descriptor private | Integration thiếu token hoặc token không có quyền đọc | Host, credentials, repo permission và backend log |
-| URL Reader báo unsupported URL | Dùng raw URL hoặc URL sai cấu trúc provider | Dùng URL thân thiện đúng provider |
-| GitHub Enterprise không được nhận diện | Host chưa khai báo hoặc hostname sai | `integrations.github[].host` |
-| GitLab self-managed lỗi xác thực | Sai host/token hoặc thiếu API permission | `integrations.gitlab`, scope và URL |
-| Catalog Import không thể lấy repo của người dùng | Thiếu SCM user auth/consent hoặc frontend API chưa cấu hình | `ScmAuthApi`, OAuth flow và integration |
-| Template báo `Unknown action ID` | Chưa cài/đăng ký action module | Backend action registry và module |
-| Publish repository bị 401/403 | Credential thiếu quyền ghi hoặc sai organization | Scaffolder credentials, App installation, org policy |
-| Publish thành công nhưng Catalog không có entity | Chưa đăng ký entity hoặc discovery chưa chạy | `catalog:register`, location hoặc discovery provider |
-| TechDocs không lấy được source | Annotation sai hoặc backend không đọc SCM | `techdocs-ref`, URL Reader, repository access |
-| TechDocs build thành công nhưng không hiển thị | Publisher/storage hoặc TechDocs backend sai | Bucket/path, storage credentials, entity ref |
-| Rate limit tăng cao | Quét/đọc quá nhiều repository hoặc lịch quá dày | Discovery schedule, caching, token/App quota |
-| Backend timeout khi đọc tree | Repository lớn hoặc provider API chậm | Kích thước archive, timeout, chỉ đọc subdirectory |
+| Catalog cannot read private descriptor | Integration missing token or token lacks read permission | Host, credentials, repo permissions, and backend logs |
+| URL Reader reports unsupported URL | Using raw URL or wrong provider URL structure | Use a friendly URL matching the provider |
+| GitHub Enterprise not recognized | Host undeclared or wrong hostname | `integrations.github[].host` |
+| GitLab self-managed auth failure | Wrong host/token or missing API permission | `integrations.gitlab`, scopes, and URL |
+| Catalog Import cannot fetch user repos | Missing SCM user auth/consent or unconfigured frontend API | `ScmAuthApi`, OAuth flow, and integration |
+| Template reports `Unknown action ID` | Action module not installed/registered | Backend action registry and modules |
+| Repository publish returns 401/403 | Credential lacks write permission or wrong organization | Scaffolder credentials, App installation, org policy |
+| Publish succeeds but Catalog lacks entity | Entity not registered or discovery has not run | `catalog:register`, location, or discovery provider |
+| TechDocs cannot fetch source | Incorrect annotation or backend cannot read SCM | `techdocs-ref`, URL Reader, repository access |
+| TechDocs builds successfully but does not render | Misconfigured publisher/storage or TechDocs backend | Bucket/path, storage credentials, entity ref |
+| High rate limit usage | Scanning/reading too many repositories or overly frequent schedules | Discovery schedule, caching, token/App quota |
+| Backend timeout when reading tree | Large repository or slow provider API | Archive size, timeout, reading subdirectories only |
 
-### 10.1 Quy trình debug theo luồng
+### 10.1 Flow-based debugging procedure
 
-1. **Kiểm tra host:** URL có thuộc host được khai báo trong integration không?
-2. **Kiểm tra credential:** backend có nhận secret và token còn hiệu lực không?
-3. **Kiểm tra quyền:** tác vụ cần read hay write? credential có đúng scope?
-4. **Kiểm tra module:** Catalog provider, Scaffolder action module hoặc TechDocs backend đã được đăng ký chưa?
-5. **Kiểm tra URL:** dùng đúng URL format mà URL Reader/provider hỗ trợ?
-6. **Kiểm tra downstream:** repository có tồn tại, branch/path có đúng và SCM API có sẵn sàng?
-7. **Kiểm tra kết quả:** Catalog processing, Scaffolder task log hoặc TechDocs publisher log có lỗi gì?
+1. **Check host:** Does the URL belong to a host declared in the integration?
+2. **Check credential:** Did the backend receive the secret, and is the token still valid?
+3. **Check permissions:** Does the task need read or write? Does the credential have the right scope?
+4. **Check modules:** Is the Catalog provider, Scaffolder action module, or TechDocs backend registered?
+5. **Check URL:** Are you using the exact URL format supported by URL Reader/the provider?
+6. **Check downstream:** Does the repository exist, are the branch/path accurate, and is the SCM API available?
+7. **Check results:** Are there errors in Catalog processing, Scaffolder task logs, or TechDocs publisher logs?
 
-Không gửi token hoặc header xác thực trong ticket. Khi chia sẻ log, loại bỏ thông tin bí mật và dữ liệu người dùng không cần thiết.
+Never paste tokens or authorization headers into support tickets. When sharing logs, strip secrets and unnecessary user data.
 
-## 11. Bài thực hành: một SCM integration phục vụ đọc và xuất bản
+## 11. Hands-on lab: one SCM integration serving read and publish flows
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE dùng GitHub làm SCM chính. Một Component có descriptor trong repository; người dùng có thể mở Catalog để xem entity và chạy Software Template để tạo service mới. Tài liệu TechDocs được build trong CI và lưu ở object storage.
+DEVOPS_BACKSTAGE uses GitHub as its primary SCM. A Component has its descriptor in a repository; users can open the Catalog to view the entity and run a Software Template to create a new service. TechDocs documentation is built in CI and stored in object storage.
 
-### Phần A — Cấu hình đọc source
+### Part A — Configure source reading
 
-1. Khai báo `integrations.github` với host và credential chỉ đọc trong cấu hình backend.
-2. Cấp secret từ environment/secret manager.
-3. Đăng ký một Catalog location trỏ tới `catalog-info.yaml` hoặc cấu hình Discovery provider.
-4. Xác minh Catalog backend đọc được descriptor và entity xuất hiện.
-5. Nếu dùng backend plugin tùy biến, thử `coreServices.urlReader.read()` với một URL file hợp lệ.
+1. Declare `integrations.github` with the host and a read-only credential in backend configuration.
+2. Supply the secret via environment variables or a secret manager.
+3. Register a Catalog location pointing to `catalog-info.yaml` or configure a Discovery provider.
+4. Verify the Catalog backend reads the descriptor and the entity appears.
+5. If using a custom backend plugin, test `coreServices.urlReader.read()` with a valid file URL.
 
-### Phần B — Cấu hình xuất bản repository
+### Part B — Configure repository publishing
 
-1. Cài `@backstage/plugin-scaffolder-backend-module-github`.
-2. Đăng ký module trong backend.
-3. Cấu hình credential có quyền ghi phù hợp với organization sandbox.
-4. Tạo Template có step `fetch:template` và `publish:github`.
-5. Chạy task với repository name hợp lệ.
-6. Kiểm tra task log, repository URL và quyền truy cập repository mới.
-7. Bổ sung đăng ký Catalog hoặc Discovery để entity mới xuất hiện.
+1. Install `@backstage/plugin-scaffolder-backend-module-github`.
+2. Register the module in the backend.
+3. Configure a credential with write permissions scoped to a sandbox organization.
+4. Create a Template with `fetch:template` and `publish:github` steps.
+5. Run a task with a valid repository name.
+6. Verify task logs, repository URL, and access permissions on the newly created repository.
+7. Add Catalog registration or Discovery so the new entity appears.
 
-### Phần C — Cấu hình TechDocs
+### Part C — Configure TechDocs
 
-1. Đặt `catalog-info.yaml`, `mkdocs.yml` và `docs/` theo cấu trúc docs-like-code.
-2. Thêm annotation `backstage.io/techdocs-ref: dir:.`.
-3. Cấu hình CI dùng TechDocs CLI/container để dựng tài liệu.
-4. Publish output tới object storage theo publisher đã cấu hình.
-5. Cấu hình TechDocs backend đọc storage và mở tab Docs của Component.
-6. Thay đổi một file Markdown, chạy CI lại và xác minh nội dung mới.
+1. Place `catalog-info.yaml`, `mkdocs.yml`, and `docs/` following the docs-like-code structure.
+2. Add the annotation `backstage.io/techdocs-ref: dir:.`.
+3. Configure CI to build documentation using the TechDocs CLI/container.
+4. Publish output to object storage according to the configured publisher.
+5. Configure the TechDocs backend to read from storage and open the Component's Docs tab.
+6. Modify a Markdown file, rerun CI, and verify the updated content.
 
-### Bảng kết quả cần xác minh
+### Verification checklist table
 
-| Luồng | Thành phần chính | Bằng chứng |
+| Flow | Core components | Evidence |
 |---|---|---|
-| Đọc descriptor | SCM integration + URL Reader + Catalog | Entity xuất hiện, source location đúng |
-| Tạo repository | Integration + Scaffolder action module | Task succeeded, repository được tạo |
-| Đăng ký entity mới | Catalog register/discovery | Entity ref mới truy vấn được |
-| Publish TechDocs | SCM source + CI generator + storage publisher | Trang Docs hiển thị bản mới |
+| Read descriptor | SCM integration + URL Reader + Catalog | Entity appears, accurate source location |
+| Create repository | Integration + Scaffolder action module | Task succeeded, repository created |
+| Register new entity | Catalog register/discovery | New entity ref is queryable |
+| Publish TechDocs | SCM source + CI generator + storage publisher | Docs page renders updated version |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Giải thích được vai trò của integration và URL Reader.
-- Phân biệt được integration với Catalog provider, Scaffolder action và auth provider.
-- Đọc được descriptor từ SCM bằng credential phù hợp.
-- Template có thể tạo repository trong sandbox bằng action module đã đăng ký.
-- TechDocs lấy đúng source và đọc được output đã publish.
-- Credentials đọc/ghi được giới hạn và lưu ở backend.
-- Có thể tìm lỗi theo đúng từng chặng của luồng.
+- Can explain the roles of integrations and URL Reader.
+- Can distinguish integrations from Catalog providers, Scaffolder actions, and auth providers.
+- Can read descriptors from SCM using appropriate credentials.
+- Template can create a repository in a sandbox via the registered action module.
+- TechDocs fetches the correct source and reads published output.
+- Read/write credentials are scoped and stored in the backend.
+- Can troubleshoot errors stage by stage along the flow.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `integrations.github` không tự tạo repository mới?
-2. URL Reader khác Catalog Discovery provider như thế nào?
-3. Vì sao URL thân thiện từ Git provider thường được ưu tiên hơn raw URL?
-4. Tại sao template có `publish:github` nhưng backend thiếu action module sẽ thất bại?
-5. `auth.providers.github` khác `integrations.github` ở mục đích nào?
-6. SCM integration có thay thế TechDocs publisher không?
-7. Tại sao nên tách credential đọc descriptor và credential tạo repository?
-8. Nếu repository mới được publish nhưng chưa xuất hiện trong Catalog, cần kiểm tra bước nào?
-9. Vì sao backend URL Reader cần giới hạn host và URL đầu vào?
+1. Why doesn't `integrations.github` create new repositories by itself?
+2. How does URL Reader differ from a Catalog Discovery provider?
+3. Why are friendly URLs from Git providers generally preferred over raw URLs?
+4. Why does a template with `publish:github` fail if the backend lacks the action module?
+5. How does `auth.providers.github` differ in purpose from `integrations.github`?
+6. Does an SCM integration replace a TechDocs publisher?
+7. Why should credentials for reading descriptors and credentials for creating repositories be separated?
+8. If a new repository is published but does not yet appear in the Catalog, which step should be checked?
+9. Why must the backend URL Reader restrict input hosts and URLs?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Backstage — Integrations overview](https://backstage.io/docs/integrations/)
 - [Backstage — URL Reader Service](https://backstage.io/docs/backend-system/core-services/url-reader/)
@@ -583,5 +583,4 @@ DEVOPS_BACKSTAGE dùng GitHub làm SCM chính. Một Component có descriptor tr
 - [Backstage — TechDocs how-to guides](https://backstage.io/docs/features/techdocs/how-to-guides/)
 - [Backstage — Authentication](https://backstage.io/docs/auth/)
 
-> **Lưu ý phiên bản:** integration config, URL Reader, ScmAuthApi, action module và TechDocs deployment có thể khác theo phiên bản Backstage và SCM provider. Ví dụ trong bài minh họa các luồng phổ biến; hãy kiểm tra tài liệu của provider/phiên bản đang triển khai trước khi cấp quyền hoặc triển khai production. Bài này tập trung vào vai trò của integrations trong đọc nguồn và xuất bản nội dung; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** integration configs, URL Reader, ScmAuthApi, action modules, and TechDocs deployments may vary by Backstage version and SCM provider. Examples in this lesson illustrate common flows; verify documentation for your deployed provider/version before granting permissions or deploying to production. This lesson focuses on the role of integrations in reading sources and publishing content; a dedicated technical Content QA pass has not yet been performed.

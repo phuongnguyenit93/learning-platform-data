@@ -1,67 +1,67 @@
-# Phân biệt gửi lô thành công với giao dịch đã commit
+# Distinguishing a Successful Batch Flush from a Committed Transaction
 
-Một lần `flushStatements()` thành công cho biết các lệnh đang chờ đã được đưa tới JDBC và được driver thực thi theo kết quả trả về. Trong một transaction không auto commit, điều đó chưa có nghĩa dữ liệu đã được xác nhận. Các thay đổi vẫn có thể bị rollback hoặc gặp lỗi ở bước commit.
+A successful `flushStatements()` indicates that pending commands were sent to JDBC and executed by the driver according to the returned results. Inside a non-auto-commit transaction, that does not mean data has been finalized. Changes can still roll back or encounter an error at commit.
 
-Vì vậy, ứng dụng cần phân biệt ít nhất ba mốc: đã thêm lệnh vào batch, đã thực thi batch và đã xác nhận transaction. Việc báo tiến độ, phát sự kiện hoặc thử lại sau lỗi phải dựa vào đúng mốc.
+Therefore, an application must distinguish at least three milestones: added to batch, batch executed, and transaction confirmed. Progress reporting, event emission, and post-failure retries must align with the right milestone.
 
-## 1. Các mốc của một lô ghi
+## 1. Milestones of a Write Batch
 
 ```text
 Mapper call
-    -> Bind tham số và addBatch
+    -> Bind parameters and addBatch
     -> flushStatements / executeBatch
-    -> Kiểm tra kết quả thực thi
+    -> Inspect execution results
     -> commit
-    -> Caller nhận xác nhận thành công
+    -> Caller receives confirmation of success
 ```
 
-| Mốc | Có thể kết luận điều gì? | Chưa thể kết luận điều gì? |
+| Milestone | What can be concluded? | What cannot yet be concluded? |
 | --- | --- | --- |
-| Thêm vào batch | Executor đã nhận lệnh theo luồng hiện tại | SQL chắc chắn đã thực thi |
-| Flush thành công | Các lệnh của lần flush đã được thực thi theo thông tin driver | Transaction đã commit |
-| Kiểm tra `BatchResult` | Có thêm bằng chứng số dòng/trạng thái thực thi | Mọi điều kiện còn lại ở commit đều chắc chắn thành công |
-| Commit trả bình thường | Client đã nhận kết quả thành công của bước xác nhận transaction | Mọi cache/replica/caller khác đã ngay lập tức quan sát cùng dữ liệu |
-| Lỗi ở ranh giới commit | Có sự cố cần phân loại | Giao dịch chắc chắn chưa từng commit |
+| Added to batch | Executor accepted the command in current flow | SQL has definitely executed |
+| Flush succeeded | Commands in this flush executed per driver info | Transaction has committed |
+| `BatchResult` checked | Additional evidence of row counts/execution status | All remaining commit conditions are guaranteed to succeed |
+| Commit returned normally | Client received success result for transaction confirmation | All caches/replicas/other callers observe identical data immediately |
+| Error at commit boundary | An incident requires classification | Transaction definitely never committed |
 
-Trong bài, “flush thành công” được dùng theo nghĩa lời gọi thực thi batch đã hoàn tất thành công, không chỉ là ứng dụng đã gửi được một số byte trên mạng.
+In this lesson, "flush succeeded" means the batch execution call completed normally, not merely that the application wrote some bytes to the network.
 
-## 2. Ví dụ: đã flush nhưng vẫn rollback được
+## 2. Example: Flushed Yet Still Rollbackable
 
-Giả sử giá sản phẩm ban đầu là 100000:
+Suppose a product's initial price is 100000:
 
 ```text
-Mở session BATCH, auto-commit false
-    -> Thêm update giá thành 120000
-    -> Flush thành công
-    -> Cùng transaction đọc lại thấy 120000
-    -> Nghiệp vụ tiếp theo thất bại
+Open BATCH session, auto-commit false
+    -> Queue price update to 120000
+    -> Flush succeeds
+    -> Same transaction reads back 120000
+    -> Subsequent business step fails
     -> Rollback
 
-Một transaction mới đọc lại:
-    -> Giá đã lưu vẫn là 100000
+A new transaction reads again:
+    -> Stored price is still 100000
 ```
 
-Không có mâu thuẫn: giao dịch có thể đọc các thay đổi chưa commit của chính nó, nhưng rollback vẫn hủy phần việc đó theo khả năng transaction của cơ sở dữ liệu.
+There is no contradiction: a transaction can read its own uncommitted changes, while rollback still undoes that work per the database's transactionality.
 
-Nếu nhìn log “đã flush 1000 lệnh” rồi thông báo “đã lưu thành công 1000 cập nhật”, ứng dụng đang gộp hai mốc khác nhau. Một lỗi ở cuối transaction có thể làm toàn bộ phần vừa báo thành công bị hủy.
+If code logs "flushed 1,000 commands" and then notifies "successfully saved 1,000 updates", the application is conflating two different milestones. An error at the end of the transaction can undo everything just reported as saved.
 
-Ví dụ giả định bảng và engine hỗ trợ giao dịch, các lệnh thuộc cùng connection/transaction và chưa có commit xen giữa.
+This example assumes transactional tables and engine, commands sharing one connection/transaction, and no intermediate commits.
 
-## 3. Auto-commit thay đổi cách diễn giải
+## 3. Auto-Commit Changes the Interpretation
 
-| Chế độ | Sau flush thành công |
+| Mode | After flush succeeds |
 | --- | --- |
-| Auto-commit false | Các thay đổi đã thực thi vẫn chờ quyết định transaction |
-| Auto-commit true | Statement có thể được xác nhận theo ranh giới tự động của JDBC/driver; không có lời hứa cả batch là một transaction nguyên tử |
-| Giao dịch do framework quản lý | Cần chờ ranh giới transaction manager hoàn tất theo cấu hình |
+| Auto-commit false | Executed changes still await the transaction decision |
+| Auto-commit true | Statements may be confirmed under JDBC/driver auto boundaries; no promise the whole batch is one atomic transaction |
+| Framework-managed transaction | Must wait for the transaction manager boundary to finish per configuration |
 
-Không suy luận rằng auto-commit true là cách đơn giản để làm cả lô nguyên tử. Nếu một phần đã được xác nhận còn phần khác lỗi, rollback về sau không hủy được phần đã commit.
+Do not assume auto-commit true is a simple way to make an entire batch atomic. If one portion is confirmed while another fails, subsequent rollback cannot undo what already committed.
 
-Với MyBatis trực tiếp và một đơn vị công việc cần nguyên tử, thường cần chọn auto-commit false rồi commit có chủ đích. Với Spring, dùng transaction manager và mapper được tích hợp đúng, không tự mở session auto commit riêng cho một phần thao tác.
+With plain MyBatis and a unit of work needing atomicity, typically disable auto-commit and commit intentionally. With Spring, use the transaction manager and properly integrated mappers rather than opening a separate auto-commit session for part of the operations.
 
-## 4. Mapper và mô hình minh họa
+## 4. Illustrative Mapper and Model
 
-Ví dụ dùng Java 17:
+Example using Java 17:
 
 ```java
 package example.model;
@@ -95,9 +95,9 @@ public interface ProductBatchMapper {
 }
 ```
 
-`void` ở method ghi thể hiện rằng caller không nhận số dòng cuối cùng ngay tại lần thêm lệnh vào batch. Nếu dùng `int`, không được coi sentinel của BatchExecutor là số dòng đã cập nhật.
+`void` on the write method makes explicit that callers do not receive a final row count when queuing the command into the batch. If using `int`, never treat `BatchExecutor`'s sentinel as updated rows.
 
-## 5. Tách điểm flush và điểm commit trong mã
+## 5. Separating Flush Points and Commit Points in Code
 
 ```java
 package example.service;
@@ -130,10 +130,10 @@ public final class BatchPriceService {
 
                 List<BatchResult> executed = session.flushStatements();
                 verifyExecution(executed);
-                // Tới đây: đã thực thi, chưa phải xác nhận commit.
+                // Up to here: executed, not yet commit confirmation.
 
                 session.commit();
-                // Chỉ tới đây mới nhận được commit trả bình thường.
+                // Only here has commit returned normally.
             } catch (RuntimeException failure) {
                 try {
                     session.rollback();
@@ -157,176 +157,176 @@ public final class BatchPriceService {
 }
 ```
 
-Ví dụ giả định mapper đã đăng ký, dùng transaction JDBC phù hợp và danh sách có kích thước được ứng dụng kiểm soát. Với dữ liệu lớn, có thể flush nhiều lần theo lô rồi vẫn commit một lần ở cuối.
+This example assumes the mapper is registered, uses an appropriate JDBC transaction, and list size is bounded by the application. For large datasets, you can flush across multiple chunks while still committing once at the end.
 
-`verifyExecution` chỉ kiểm tra trạng thái thực thi và chấp nhận thành công không có số dòng cụ thể. Nó không yêu cầu mọi update tác động đúng một dòng; nếu đó là điều kiện nghiệp vụ, phải bổ sung chính sách xác minh và xử lý giới hạn thông tin của driver.
+`verifyExecution` checks only execution status and accepts success without a specific row count. It does not require every update to affect exactly one row; if business rules mandate that, add a verification policy and handle driver reporting limits.
 
-Helper bảo toàn lỗi rollback bằng `addSuppressed`. Việc thử rollback sau lỗi không phải bằng chứng rằng một commit đã xảy ra trước đó có thể bị hoàn tác; lỗi tại ranh giới commit còn cần được phân loại riêng.
+The handler preserves rollback failures via `addSuppressed`. Attempting rollback on error is not proof that a commit that already occurred can be undone; errors at the commit boundary also need separate classification.
 
-## 6. BatchResult chứng minh việc thực thi, không chứng minh commit
+## 6. BatchResult Proves Execution, Not Commit
 
-`BatchResult` chứa thông tin của các nhóm statement đã được flush, bao gồm SQL, tham số và update counts khi driver cung cấp.
+`BatchResult` contains metadata for flushed statement groups, including SQL, parameters, and update counts when provided by the driver.
 
-| Kết quả JDBC | Cách diễn giải |
+| JDBC result | Interpretation |
 | --- | --- |
-| Số không âm | Số dòng mà driver báo theo quy tắc của nó |
-| `Statement.SUCCESS_NO_INFO` | Lệnh thành công nhưng không có số dòng chính xác |
-| `Statement.EXECUTE_FAILED` | Trạng thái thất bại trong thông tin batch phù hợp |
+| Non-negative number | Row count reported by driver per its rules |
+| `Statement.SUCCESS_NO_INFO` | Command succeeded without an exact row count |
+| `Statement.EXECUTE_FAILED` | Failure status in relevant batch metadata |
 
-Không cộng mọi giá trị trong update counts như số dòng bình thường. Không dùng độ dài mảng như bằng chứng tất cả bản ghi nghiệp vụ đều tồn tại đúng theo yêu cầu.
+Do not sum all values in update counts like ordinary row counts. Do not use array length as proof that all business records exist exactly as requested.
 
-Ngay cả khi mỗi update count là `1`, transaction vẫn có thể chưa commit. Một ràng buộc trì hoãn, xung đột hoặc lỗi tại giai đoạn xác nhận có thể làm kết quả transaction khác với điều ứng dụng suy ra chỉ từ execute batch.
+Even when every update count is `1`, the transaction may not have committed yet. A deferred constraint, conflict, or failure during confirmation can make the transaction outcome differ from what the application inferred from batch execution alone.
 
-Khi driver không cho số dòng chính xác, cần quyết định có chấp nhận mức bằng chứng đó không. Một yêu cầu “mọi mã đầu vào phải khớp một dòng” không tự được đáp ứng chỉ vì driver báo execute thành công.
+When the driver gives no exact row counts, decide whether that level of evidence is acceptable. A requirement that "every input code must match one row" is not satisfied solely because the driver reported successful execution.
 
-## 7. Commit có thể tự flush phần còn chờ
+## 7. Commit Can Automatically Flush Remaining Pending Work
 
-Nếu không gọi flush tường minh, `session.commit()` cần xử lý batch đang chờ trước khi xác nhận transaction.
+If no explicit flush is called, `session.commit()` must process pending batches before confirming the transaction.
 
 ```text
 commit()
-    -> Thực thi batch còn chờ
-    -> Kết thúc transaction
+    -> Execute pending batch
+    -> End transaction
 ```
 
-Vì vậy, lỗi phát sinh tại dòng `commit()` có thể là lỗi statement trong batch, chưa phải lỗi của chính việc gửi COMMIT xuống cơ sở dữ liệu.
+Thus, an exception raised on the `commit()` line may be a statement error inside the batch rather than an error sending COMMIT itself to the database.
 
-Tách một điểm flush tường minh có ích khi cần kiểm tra kết quả và quan sát giai đoạn thất bại. Tuy vậy, nó không làm commit tương lai trở thành chắc chắn thành công.
+Separating an explicit flush point helps when results must be inspected and failure stages observed. Even so, it does not guarantee a future commit will succeed.
 
-Một query thực sự đi xuống BatchExecutor cũng có thể flush trước khi đọc. Kết quả flush ngầm đó không được SELECT trả lại dưới dạng `BatchResult`; nếu cần kiểm tra counts, nên có điểm flush tường minh phù hợp. Query được đáp ứng từ cache cần được xem xét riêng, không phải một cam kết rằng batch đã chạy.
+A query actually reaching `BatchExecutor` can also flush before reading. Results of that implicit flush are not returned by the SELECT as `BatchResult`; when counts must be checked, use an explicit flush point. Queries answered from cache must be evaluated separately and are not a guarantee that the batch ran.
 
-## 8. Nhiều lần flush vẫn có thể cùng rollback
+## 8. Multiple Flushes Can Still Roll Back Together
 
 ```text
-Lô 1 -> Flush thành công
-Lô 2 -> Flush thành công
-Lô 3 -> Lỗi
+Chunk 1 -> Flush succeeded
+Chunk 2 -> Flush succeeded
+Chunk 3 -> Error
 Rollback transaction
 ```
 
-Nếu chưa commit giữa các lô và các thay đổi cùng nằm trong một transaction hỗ trợ rollback, lô 1 và lô 2 cũng bị hủy cùng phần chưa commit.
+If no commit occurred between chunks and changes share a rollback-capable transaction, chunks 1 and 2 are also undone with the uncommitted work.
 
-So sánh với:
-
-```text
-Lô 1 -> Flush -> Commit
-Lô 2 -> Flush -> Commit
-Lô 3 -> Lỗi -> Rollback
-```
-
-Ở luồng thứ hai, rollback lô 3 không hủy hai lô đã commit. Chia commit là một thay đổi hợp đồng hoàn tất từng phần, không chỉ là một kỹ thuật tiết kiệm bộ nhớ batch.
-
-Flush giúp giảm trạng thái đang chờ ở executor, nhưng các khóa hoặc tài nguyên transaction tại database có thể còn được giữ tới commit/rollback. Không dùng số lần flush để suy ra thời gian giữ transaction đã ngắn.
-
-## 9. Dữ liệu đọc lại trước commit không phải bằng chứng lưu bền vững
-
-Sau flush, một SELECT trên cùng transaction có thể thấy giá mới. Một object đã được đọc lại hoặc một generated key đã được gán cũng có thể tồn tại trong bộ nhớ ứng dụng trước commit.
-
-Những điều đó cho biết một bước trong pipeline đã hoàn tất:
+Compare with:
 
 ```text
-Generated key đã có
-    -> Cơ chế thực thi/khóa đã cung cấp giá trị.
-
-Cùng transaction đọc được dòng mới
-    -> Transaction quan sát được thay đổi của mình.
+Chunk 1 -> Flush -> Commit
+Chunk 2 -> Flush -> Commit
+Chunk 3 -> Error -> Rollback
 ```
 
-Chúng không thay xác nhận commit. Nếu sau đó rollback, object trong Java có thể vẫn giữ khóa hoặc giá trị mô tả trạng thái đã bị hủy ở database.
+In the second flow, rolling back chunk 3 does not undo the two committed chunks. Splitting commits changes the contract to partial completion, rather than being merely a batch memory-saving technique.
 
-Khi kiểm tra dữ liệu đã commit, dùng phạm vi đọc phù hợp từ một session/transaction khác. Đồng thời kiểm soát cache, snapshot và nguồn dữ liệu đọc; một replica cũ hoặc một transaction giữ snapshot cũ có thể chưa thấy commit mới dù transaction ghi đã thành công.
+Flushing reduces pending state in the executor, yet database locks or transaction resources can remain held until commit/rollback. Do not infer shortened transaction hold times from the number of flushes.
 
-## 10. Báo tiến độ bằng đúng tên mốc
+## 9. Data Re-Read Before Commit Is Not Proof of Durable Persistence
 
-Với một tác vụ import, nên tách các chỉ số:
+After flush, a SELECT in the same transaction can observe the new price. A re-read object or an assigned generated key may also exist in application memory prior to commit.
 
-| Chỉ số | Ý nghĩa |
+Those facts show a step in the pipeline completed:
+
+```text
+Generated key present
+    -> Execution/key mechanism supplied the value.
+
+Same transaction reads new row
+    -> Transaction observes its own changes.
+```
+
+They do not replace commit confirmation. If rollback follows, Java objects can still hold keys or values describing state that was undone in the database.
+
+When verifying committed data, use an appropriate read scope from another session/transaction. Also account for caches, snapshots, and read sources; a stale replica or a transaction holding an older snapshot may not yet see a new commit even though the write transaction succeeded.
+
+## 10. Report Progress Using Exact Milestone Names
+
+For an import job, separate metrics:
+
+| Metric | Meaning |
 | --- | --- |
-| Đã nhận/chuẩn bị lệnh | Input đã được chấp nhận và chuẩn bị cho xử lý |
-| Đã thêm vào batch | Executor đang giữ các thao tác |
-| Đã flush/thực thi | Lần thực thi batch đã hoàn tất theo thông tin driver |
-| Số dòng biết chính xác | Tổng số dòng từ các count hợp lệ, không trộn với trạng thái không có số cụ thể |
-| Đơn vị đã xác nhận commit | Transaction đã được xác nhận thành công theo bằng chứng có được |
-| Đơn vị chưa rõ kết quả | Có lỗi ranh giới cần đối chiếu |
+| Commands received/prepared | Input accepted and prepared for processing |
+| Added to batch | Executor holds the operations |
+| Flushed/executed | Batch execution completed per driver information |
+| Exact row count | Sum of rows from valid counts, without mixing unspecified statuses |
+| Units confirmed committed | Transaction confirmed successful based on available evidence |
+| Units with indeterminate outcome | Boundary error requiring reconciliation |
 
-Không đổi nhãn “đã flush” thành “đã lưu xong” nếu commit còn ở phía sau. Người dùng hoặc hệ thống giám sát có thể ra quyết định dựa vào nhãn đó.
+Never relabel "flushed" as "saved completely" if commit still lies ahead. Users or monitoring systems may make decisions based on that label.
 
-Nếu cập nhật trạng thái job `COMPLETED` trong cùng transaction với dữ liệu, trạng thái chỉ được commit cùng toàn bộ đơn vị công việc. Nếu ghi tiến độ vào một transaction riêng để quan sát theo thời gian thực, cần giữ tên trạng thái phản ánh đúng rằng dữ liệu nghiệp vụ có thể còn chưa commit.
+If updating job status to `COMPLETED` in the same transaction as the data, that status commits together with the entire unit of work. If writing progress in a separate transaction for real-time visibility, keep status names accurate so they reflect that business data may still be uncommitted.
 
-Một log ở trong bộ nhớ hoặc callback nội bộ không phải marker bền vững để phục hồi sau crash.
+An in-memory log or internal callback is not a durable marker for crash recovery.
 
-## 11. Spring hoàn tất transaction sau thân method
+## 11. Spring Finalizes Transactions After the Method Body
 
-Trong một service `@Transactional`, thân method có thể đã flush và dựng kết quả trả về, nhưng proxy transaction còn phải commit sau đó.
+In a `@Transactional` service, the method body may have already flushed and built a return value while the transaction proxy still has to commit afterward.
 
 ```text
 Service body:
-    Thêm batch
+    Add batch
     Flush
-    Kiểm tra kết quả
+    Check results
     Return
 
 Transaction interceptor:
     Commit
-    Trả kết quả cho caller hoặc ném lỗi
+    Return result to caller or throw error
 ```
 
-Nếu ghi log “nghiệp vụ đã commit” bên trong thân method ngay sau flush, log đang đi trước quyết định của transaction manager.
+Logging "business committed" inside the method body immediately after flush runs ahead of the transaction manager's decision.
 
-Các hành động cần sau commit phải gắn với đúng cơ chế hoàn tất transaction của ứng dụng. Nếu hành động cần bảo đảm được thực hiện dù process gặp sự cố, có thể cần lưu ý định như outbox cùng transaction, thay vì chỉ một callback không bền vững.
+Actions required post-commit must attach to the application's proper transaction-completion mechanism. If an action must be guaranteed even across process crashes, consider recording intent like an outbox in the same transaction instead of relying solely on a non-durable callback.
 
-Không tự gọi commit/rollback trên session do MyBatis–Spring quản lý để “chốt sớm” một batch. Điều đó phá hợp đồng quản lý transaction hoặc không được thành phần tích hợp cho phép.
+Do not manually call commit/rollback on a MyBatis-Spring-managed session to "lock in" a batch early. Doing so breaks the transaction management contract or is disallowed by the integration layer.
 
-## 12. Lỗi lúc commit có thể làm kết quả chưa rõ
+## 12. Errors at Commit Can Leave Outcomes Indeterminate
 
-Nếu mất kết nối đúng lúc commit, hai khả năng đều có thể phù hợp với lỗi phía client:
+If the connection drops right at commit, either possibility fits the client-side error:
 
-- Server chưa commit và transaction không được xác nhận.
-- Server đã commit nhưng phản hồi thành công không tới client.
+- The server did not commit and the transaction was not confirmed.
+- The server committed, but the success response never reached the client.
 
-Ngoài truyền thông, lỗi ở một phần xử lý sau quyết định commit của DB cũng cần được phân loại đúng. Một ngoại lệ trên đường hoàn tất không tự đảo ngược dữ liệu đã commit.
+Beyond network issues, an error in post-commit processing also needs accurate classification. An exception along the completion path does not automatically revert already-committed data.
 
-Do đó, sau lỗi chưa rõ, không tự gọi toàn bộ batch một lần nữa với định danh mới. Cần đối chiếu trên nguồn dữ liệu có thẩm quyền bằng request/job id ổn định và có cơ chế idempotency phù hợp.
+Therefore, after an indeterminate failure, never blindly resubmit the whole batch with new identifiers. Reconcile against the authoritative data source using a stable request/job ID and an appropriate idempotency mechanism.
 
-Nếu có một marker kết quả được ghi cùng transaction và chỉ công bố khi toàn bộ công việc hoàn tất, nó có thể hỗ trợ đối chiếu. Không tìm thấy marker ngay trong một lần đọc chưa chắc là đủ bằng chứng rollback nếu transaction cũ còn đang kết thúc hoặc đường đọc dùng replica/cache cũ.
+If a result marker is written in the same transaction and published only when all work completes, it can assist reconciliation. Not finding the marker in one immediate read is not necessarily proof of rollback if the old transaction is still finishing or the read path hits a stale replica/cache.
 
-## 13. Rollback không phải thao tác xác nhận gửi lô
+## 13. Rollback Is Not an Operation to Flush Pending Batches
 
-Khi lỗi xảy ra:
+When an error occurs:
 
 ```text
-Phần đã flush nhưng chưa commit
-    -> Có thể cần rollback tại DB.
+Flushed-but-uncommitted portion
+    -> May need rollback in the DB.
 
-Phần còn chờ trong executor
-    -> Bỏ, không cần thực thi thêm.
+Pending portion in executor
+    -> Discard; no need to execute further.
 ```
 
-Không flush phần chờ trong catch chỉ vì muốn “gửi hết trước khi đóng”. Nếu nghiệp vụ đã thất bại, thao tác đó có thể chạy thêm SQL không còn được yêu cầu.
+Do not flush pending work inside a catch block thinking "send everything before closing". Once business logic has failed, doing so can run unwanted SQL.
 
-Đóng session cũng không là cách yêu cầu commit. Raw session cần ranh giới kết thúc rõ ràng và đóng tài nguyên kể cả trên đường lỗi. Session/connection hỏng sau lỗi truyền thông không nên được tái sử dụng như thể vẫn là một môi trường giao dịch bình thường.
+Closing a session is not a way to request commit either. Raw sessions require explicit ending boundaries and resource cleanup even on error paths. Sessions/connections broken after communication failures must not be reused as normal transactional environments.
 
-## 14. Kiểm thử từng mốc riêng
+## 14. Testing Each Milestone Separately
 
-Một bộ kiểm thử tích hợp nên có:
+An integration test suite should include:
 
-| Kịch bản | Bằng chứng cần xác nhận |
+| Scenario | Evidence to verify |
 | --- | --- |
-| Thêm lệnh nhưng chưa flush | Không coi kết quả mapper là số dòng cuối cùng |
-| Flush thành công rồi rollback | Dữ liệu chưa commit bị hủy |
-| Flush rồi đọc trong cùng transaction | Đọc được thay đổi của mình nhưng vẫn rollback được |
-| Nhiều lô flush, lô cuối lỗi | Toàn bộ phần chưa commit rollback theo hợp đồng |
-| Flush và commit thành công | Session/transaction khác đọc được trạng thái đã xác nhận với nguồn/caching phù hợp |
-| Lỗi trong flush được kích hoạt từ commit | Phân biệt lỗi thực thi statement với lỗi xác nhận transaction |
-| Mô phỏng DB đã commit nhưng client nhận lỗi | Retry/đối chiếu không lặp tác động nghiệp vụ |
-| Spring service có transaction | Tiến độ và thông báo bám đúng thời điểm proxy hoàn tất |
+| Commands added but not flushed | Do not treat mapper return as final row count |
+| Flush succeeded then rollback | Uncommitted data is undone |
+| Flush then read in same transaction | Reads own changes yet still rolls back |
+| Multiple flushed chunks, last fails | Whole uncommitted work rolls back per contract |
+| Flush and commit succeed | Another session/transaction reads confirmed state under proper source/caching |
+| Error in flush triggered by commit | Distinguish statement execution error from transaction confirmation error |
+| Simulate DB committed while client receives error | Retry/reconciliation does not duplicate business effects |
+| Transactional Spring service | Progress and notifications align with when the proxy completes |
 
-Kiểm thử chỉ mock `flushStatements()` trả một list thành công chưa chứng minh commit hoặc rollback hoạt động. Kiểm thử chỉ xác nhận mapper được gọi đúng số lần cũng chưa chứng minh driver đã thực thi batch.
+A test that only mocks `flushStatements()` returning a success list does not prove commit or rollback works. A test verifying only mapper call counts does not prove the driver executed a batch.
 
-Các test dữ liệu nên quan sát từ phạm vi độc lập khi cần xác minh trạng thái đã lưu. Nếu test dùng một transaction ngoài bao quanh toàn bộ, phải hiểu nó có thể thay đổi phạm vi commit của code đang kiểm tra.
+Data tests should observe from an independent scope when verifying persisted state. If a test wraps everything in an outer test transaction, recognize that it can alter the commit scope of the code under test.
 
-## 15. Cách đọc trạng thái của một tác vụ batch
+## 15. How to Read a Batch Job's Status
 
-Hãy hỏi lần lượt: lệnh đã vào batch chưa, batch đã thực thi chưa, kết quả đã được kiểm tra chưa, transaction đã được xác nhận chưa và caller đã nhận được xác nhận hay còn cần đối chiếu?
+Ask in order: have commands entered the batch, has the batch executed, have results been checked, has the transaction been confirmed, and has the caller received confirmation or does reconciliation remain necessary?
 
-Các câu trả lời có thể khác nhau ở một thời điểm. Giữ chúng tách biệt giúp ứng dụng báo tiến độ đúng, rollback đúng phần chưa commit và phục hồi sau lỗi mà không coi việc gửi lô thành công là bằng chứng toàn bộ nghiệp vụ đã được lưu.
+The answers can differ at any given moment. Keeping them distinct lets the application report progress accurately, roll back uncommitted work properly, and recover from errors without mistaking a successful flush for durable persistence of the entire business operation.

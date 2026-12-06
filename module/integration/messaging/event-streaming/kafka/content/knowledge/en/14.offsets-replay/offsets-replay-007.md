@@ -1,14 +1,14 @@
-# Chọn điểm bắt đầu theo thời gian hoặc mốc nghiệp vụ
+# Choosing a Starting Point by Time or Business Marker
 
-Khi cần phát lại dữ liệu Kafka, câu hỏi đầu tiên thường là: consumer nên bắt đầu đọc từ đâu? Có thể chọn theo một thời điểm, chẳng hạn đọc các sự kiện từ 09:00 sáng, hoặc theo một mốc nghiệp vụ, chẳng hạn bắt đầu từ đơn hàng `ORD-2048`, event ID cụ thể hay sequence number 500. Hai cách chọn này dùng những thông tin khác nhau và không thể thay thế cho nhau.
+When replaying Kafka data, the first question is usually: where should the consumer start reading? You can choose by a point in time, such as reading events from 09:00 AM, or by a business marker, such as starting from order `ORD-2048`, a specific event ID, or sequence number 500. These two approaches use different information and cannot substitute for each other.
 
-Kafka lưu record theo offset trong từng partition. Có thể dùng timestamp index để tìm offset gần với một thời điểm, hoặc dùng offset đã biết để `seek()` trực tiếp. Nhưng Kafka không tự tìm kiếm nội dung JSON hay header theo `orderId`/`eventId`; muốn chọn theo mốc nghiệp vụ, ứng dụng cần có chỉ mục hoặc đọc tới khi gặp mốc đó. Bài viết trình bày cách chọn điểm bắt đầu an toàn bằng CLI, Kafka Java Consumer và Spring Kafka.
+Kafka stores records by offset within each partition. You can use the timestamp index to find offsets near a point in time, or use known offsets to `seek()` directly. However, Kafka does not automatically search inside JSON payloads or headers by `orderId`/`eventId`; to start at a business marker, the application needs an index or must scan until it encounters that marker. This article shows how to choose a starting point safely with the CLI, Kafka Java Consumer, and Spring Kafka.
 
-## 1. Offset là vị trí, timestamp là mốc thời gian
+## 1. Offsets Are Positions; Timestamps Are Time Marks
 
-Mỗi record được ghi vào một partition và có offset riêng trong partition đó. Offset là vị trí trong log, không phải thời gian và cũng không phải số thứ tự toàn topic.
+Each record is written to a partition and has its own offset within that partition. An offset is a position in the log, not a time and not a topic-wide sequence number.
 
-Ví dụ:
+Example:
 
 | Partition | Offset | Timestamp | Event |
 |---:|---:|---|---|
@@ -18,22 +18,22 @@ Ví dụ:
 | 1 | 80 | 09:00:01 | `OrderPlaced` |
 | 1 | 81 | 09:00:09 | `OrderCancelled` |
 
-Muốn đọc từ 09:00:07, consumer phải tìm offset tương ứng riêng cho partition 0 và partition 1. Không có một offset duy nhất đại diện cho thời điểm đó trên toàn topic.
+To read from 09:00:07, the consumer must find the corresponding offset separately for partition 0 and partition 1. There is no single offset representing that time across the whole topic.
 
-Trong Kafka, `offsetsForTimes()` tìm offset đầu tiên có timestamp lớn hơn hoặc bằng timestamp yêu cầu cho từng partition. Kết quả có thể khác nhau giữa các partition. Nếu không có record phù hợp trong partition, API trả về `null` cho partition đó.
+In Kafka, `offsetsForTimes()` finds the first offset whose timestamp is greater than or equal to the requested timestamp for each partition. Results can differ between partitions. If no matching record exists in a partition, the API returns `null` for that partition.
 
-## 2. Timestamp nào được Kafka dùng để tìm offset?
+## 2. Which Timestamp Does Kafka Use to Find Offsets?
 
-Kafka record có timestamp. Cách timestamp được lưu phụ thuộc cấu hình `message.timestamp.type` của topic/broker:
+Every Kafka record has a timestamp. How the timestamp is stored depends on the topic/broker `message.timestamp.type` configuration:
 
-| Timestamp type | Ý nghĩa |
+| Timestamp Type | Meaning |
 |---|---|
-| `CreateTime` | Dùng timestamp do producer cung cấp; nếu producer không truyền, Kafka client thường gắn thời điểm gửi record |
-| `LogAppendTime` | Broker ghi đè timestamp bằng thời điểm record được append vào log |
+| `CreateTime` | Uses the timestamp supplied by the producer; if omitted by the producer, the Kafka client typically sets the send time |
+| `LogAppendTime` | Broker overwrites the timestamp with the time the record is appended to the log |
 
-`offsetsForTimes()` tìm theo timestamp của Kafka record. Nó không đọc trường `occurredAt` trong JSON value, cũng không đọc `eventTime` trong header. Nếu payload chứa thời điểm nghiệp vụ nhưng producer không gắn thời điểm đó vào Kafka record timestamp, tìm kiếm theo timestamp sẽ không dựa trên trường nghiệp vụ đó.
+`offsetsForTimes()` searches by the Kafka record's timestamp. It does not inspect an `occurredAt` field in a JSON value or an `eventTime` header. If the payload contains a business timestamp but the producer did not pass that timestamp as the Kafka record timestamp, timestamp lookup will not be based on that business field.
 
-Ví dụ một event có thể chứa:
+For example, an event might contain:
 
 ```json
 {
@@ -44,13 +44,13 @@ Ví dụ một event có thể chứa:
 }
 ```
 
-Nếu producer gửi record lúc 09:15 nhưng `occurredAt` là 09:00 và không truyền timestamp riêng, `CreateTime` có thể là 09:15. `offsetsForTimes(09:00)` khi đó không nhất thiết tìm đúng record theo thời điểm nghiệp vụ 09:00.
+If the producer sends the record at 09:15 while `occurredAt` is 09:00 without passing a custom timestamp, `CreateTime` may be 09:15. `offsetsForTimes(09:00)` will not necessarily locate the exact record according to the 09:00 business time.
 
-Nếu muốn tra cứu theo event time, có thể truyền `occurredAt` dưới dạng epoch milliseconds làm timestamp của `ProducerRecord`, đồng thời dùng `CreateTime`. Nếu dùng `LogAppendTime`, broker sẽ thay timestamp bằng thời điểm append; lúc đó timestamp index phản ánh thời gian Kafka nhận record, không phải thời gian nghiệp vụ ban đầu.
+To look up by event time, pass `occurredAt` in epoch milliseconds as the `ProducerRecord` timestamp while using `CreateTime`. If `LogAppendTime` is used, the broker replaces the timestamp with append time; the timestamp index then reflects when Kafka received the record, not the original business time.
 
-## 3. Chọn điểm bắt đầu theo thời gian bằng Kafka CLI
+## 3. Choosing a Starting Point by Time with the Kafka CLI
 
-`kafka-consumer-groups` hỗ trợ reset offset theo một thời điểm với tùy chọn `--to-datetime`. Ví dụ muốn đưa group `order-replay` về vị trí tương ứng với 09:00 ngày 20/11/2026:
+`kafka-consumer-groups` supports resetting offsets by timestamp using `--to-datetime`. For example, to move group `order-replay` to the position corresponding to 09:00 on November 20, 2026:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -61,7 +61,7 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --dry-run
 ```
 
-Đọc kết quả `dry-run` để kiểm tra offset dự kiến của từng partition. Nếu đúng, dừng tất cả consumer thuộc group đó rồi thực thi:
+Inspect the `dry-run` output to verify planned offsets for each partition. If correct, stop all consumers in that group and execute:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -72,29 +72,29 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --execute
 ```
 
-Sau đó xác minh tiến độ mới:
+Then verify the new progress:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-replay
 ```
 
-Lệnh reset thay đổi offset đã commit của group. Nó không tự đọc hay phát lại record; consumer cần khởi động lại và tiếp tục từ offset mới. Group phải không có consumer đang hoạt động khi thực hiện reset. Hãy dùng `--dry-run` trước `--execute`, đặc biệt khi thao tác trên group đang phục vụ production.
+The reset command modifies the group's committed offsets. It does not read or replay records itself; consumers must restart and resume from the new offsets. The group must have no active consumers when performing the reset. Always run `--dry-run` before `--execute`, especially when operating on groups serving production.
 
-Định dạng ngày giờ được CLI hỗ trợ phụ thuộc phiên bản Kafka. Hãy dùng định dạng được `kafka-consumer-groups.sh --help` của bản đang triển khai công bố, đồng thời xác nhận timezone mà môi trường chạy CLI đang sử dụng. Nếu timezone không rõ ràng, dùng Java API với epoch milliseconds được chuyển đổi rõ ràng từ UTC để tránh reset lệch giờ.
+Supported date-time formats depend on the Kafka version. Use the format documented by `kafka-consumer-groups.sh --help` for your deployed version and confirm the timezone used by the CLI environment. If the timezone is ambiguous, use the Java API with epoch milliseconds converted explicitly from UTC to avoid off-by-hours resets.
 
-## 4. `offsetsForTimes()` trong Kafka Java Consumer
+## 4. `offsetsForTimes()` in the Kafka Java Consumer
 
-Kafka Java Consumer cung cấp API:
+The Kafka Java Consumer provides the API:
 
 ```java
 Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes(
         Map<TopicPartition, Long> timestampsToSearch)
 ```
 
-Ứng dụng truyền timestamp tính bằng milliseconds cho từng partition. Kết quả chứa `OffsetAndTimestamp` nếu tìm được record phù hợp; nếu không có record có timestamp lớn hơn hoặc bằng mốc tìm kiếm, giá trị cho partition đó là `null`.
+The application passes timestamps in milliseconds per partition. The result contains an `OffsetAndTimestamp` if a matching record is found; if no record has a timestamp greater than or equal to the search mark, the value for that partition is `null`.
 
-Ví dụ dùng manual assignment để minh họa rõ việc tìm offset cho từng partition:
+Example using manual assignment to clearly show finding offsets per partition:
 
 ```java
 import java.time.Instant;
@@ -114,7 +114,7 @@ List<TopicPartition> partitions = List.of(
 long startTimeMs = Instant.parse("2026-11-20T09:00:00Z").toEpochMilli();
 
 try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
-    // Ví dụ này tự gán partition; không dùng group subscription/rebalance.
+    // This example manually assigns partitions; it does not use group subscription/rebalance.
     consumer.assign(partitions);
 
     Map<TopicPartition, Long> timestamps = new HashMap<>();
@@ -132,24 +132,24 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
             System.out.printf("%s -> offset %d at %d%n",
                     partition, match.offset(), match.timestamp());
         } else {
-            // Không có record nào từ timestamp yêu cầu trở đi: chọn cuối log.
+            // No records from the requested timestamp onward: choose end of log.
             consumer.seekToEnd(List.of(partition));
             System.out.printf("%s -> no matching timestamp; seek to end%n",
                     partition);
         }
     }
 
-    // Sau khi seek, bắt đầu poll và xử lý record.
+    // After seeking, start polling and processing records.
     ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
     process(records);
 }
 ```
 
-Đây là ví dụ khung; `props` cần có bootstrap server, deserializer và các cấu hình consumer phù hợp, còn `process` do ứng dụng triển khai. Với partition không tìm thấy timestamp, ví dụ chọn `seekToEnd()` để không đọc dữ liệu trước mốc yêu cầu. Ứng dụng khác có thể chọn bỏ qua partition, báo lỗi hoặc dùng một fallback đã thống nhất. Không mặc định chuyển về `earliest`, vì điều đó có thể phát lại toàn bộ lịch sử ngoài ý muốn.
+This is a skeleton example; `props` needs bootstrap servers, deserializers, and appropriate consumer configurations, while `process` is implemented by the application. For partitions without a timestamp match, the example chooses `seekToEnd()` to avoid reading data prior to the requested mark. Other applications might skip the partition, raise an error, or use an agreed fallback. Do not default to `earliest`, as that could unintentionally replay the entire history.
 
-### Lưu ý về assignment và subscription
+### Notes on Assignment and Subscription
 
-Ví dụ trên dùng `assign()` để chủ động gán partition. Khi dùng `subscribe()` và consumer group tự cân bằng, cần chờ partition được giao trước khi gọi `seek()`:
+The example above uses `assign()` to explicitly assign partitions. When using `subscribe()` with automatic consumer group balancing, wait until partitions are assigned before calling `seek()`:
 
 ```java
 consumer.subscribe(List.of("orders.events"));
@@ -158,24 +158,24 @@ while (consumer.assignment().isEmpty()) {
     consumer.poll(Duration.ofMillis(100));
 }
 
-// Tại đây lấy assignment, gọi offsetsForTimes() rồi seek()
-// trên consumer thread trước khi xử lý records trả về ở các poll tiếp theo.
+// Here, retrieve assignment, call offsetsForTimes(), then seek()
+// on the consumer thread before processing records returned in subsequent polls.
 ```
 
-Trong ứng dụng thực tế, cần tránh xử lý batch trả về trong lần poll dùng để hoàn tất assignment trước khi áp dụng điểm bắt đầu mới. Có thể bỏ qua batch khởi tạo, thực hiện `seek()` ngay trên consumer thread, sau đó mới xử lý dữ liệu từ vị trí đã chọn.
+In real applications, avoid processing a batch returned during the `poll()` used to finish assignment before applying the new starting position. You can discard the initial batch, call `seek()` immediately on the consumer thread, and then process data from the chosen position.
 
-Không gọi `seek()`, `poll()` hoặc `offsetsForTimes()` trên worker thread khác. `KafkaConsumer` không thread-safe và việc điều khiển vị trí đọc phải được thực hiện trên thread sở hữu consumer.
+Never call `seek()`, `poll()`, or `offsetsForTimes()` from another worker thread. `KafkaConsumer` is not thread-safe, and read-position control must execute on the consumer's owning thread.
 
-## 5. Xử lý kết quả `null` và giới hạn dữ liệu còn lưu
+## 5. Handling `null` Results and Retained Data Limits
 
-`offsetsForTimes()` có thể trả về `null` cho một partition nếu không tìm được record có timestamp thỏa điều kiện. Một số nguyên nhân thường gặp:
+`offsetsForTimes()` can return `null` for a partition if no record meets the timestamp condition. Common causes:
 
-- Mốc thời gian nằm sau timestamp của record mới nhất trong partition.
-- Partition rỗng.
-- Dữ liệu phù hợp đã bị xóa do retention.
-- Timestamp của record không phản ánh thời gian nghiệp vụ mà ứng dụng đang tìm.
+- The target time is after the newest record's timestamp in the partition.
+- The partition is empty.
+- Matching data was deleted by retention.
+- Record timestamps do not reflect the business time the application is looking for.
 
-Nên kiểm tra `beginningOffsets()` và `endOffsets()` để hiểu phạm vi offset còn đọc được:
+Check `beginningOffsets()` and `endOffsets()` to understand the readable offset bounds:
 
 ```java
 Map<TopicPartition, Long> beginnings = consumer.beginningOffsets(partitions);
@@ -187,29 +187,29 @@ for (TopicPartition partition : partitions) {
 }
 ```
 
-`beginningOffsets` là offset sớm nhất còn có thể đọc theo trạng thái log hiện tại; `endOffsets` là vị trí cuối log theo nghĩa offset kế tiếp cần ghi/đọc. Các giá trị có thể thay đổi khi producer ghi thêm dữ liệu hoặc retention/compaction chạy. Offset không được đánh lại liên tục sau compaction, vì vậy có thể có khoảng trống giữa các offset còn tồn tại.
+`beginningOffsets` is the earliest readable offset in the current log state; `endOffsets` is the end of the log representing the next offset to write/read. Values can change as producers write more data or retention/compaction runs. Offsets are not renumbered sequentially after compaction, so gaps may exist between remaining offsets.
 
-Nếu mốc thời gian cũ hơn dữ liệu còn lưu, consumer chỉ có thể bắt đầu từ phần log còn tồn tại. Kafka không thể phục hồi record đã bị retention xóa nếu không có bản lưu trữ khác.
+If the target time predates retained data, the consumer can only start from the remaining log. Kafka cannot recover records deleted by retention without another storage source.
 
-## 6. Chọn điểm bắt đầu theo mốc nghiệp vụ
+## 6. Choosing a Starting Point by Business Marker
 
-Mốc nghiệp vụ có thể là:
+A business marker can be:
 
-- `eventId`: định danh duy nhất của một sự kiện.
-- `orderId` hoặc `accountId`: định danh entity cần bắt đầu xử lý.
-- `sequenceNumber` hoặc `aggregateVersion`: số thứ tự nghiệp vụ của một entity.
-- `causationId`: ID của event/command đã gây ra thay đổi hiện tại.
-- Một checkpoint đã được ứng dụng lưu từ lần xử lý trước.
+- `eventId`: unique identifier of an event.
+- `orderId` or `accountId`: entity identifier where processing should begin.
+- `sequenceNumber` or `aggregateVersion`: business sequence number of an entity.
+- `causationId`: ID of the event/command that caused the current change.
+- A checkpoint previously saved by the application.
 
-Kafka không có API tìm kiếm tùy ý trong payload hoặc headers. Broker định vị record bằng partition và offset; nó không thực hiện truy vấn như `WHERE orderId = ...` trên JSON value. Vì vậy, muốn bắt đầu từ một marker, cần biến marker thành một vị trí Kafka có thể `seek()` tới.
+Kafka has no API to search arbitrarily inside payloads or headers. Brokers locate records by partition and offset; they do not execute queries like `WHERE orderId = ...` over JSON values. Therefore, to start from a marker, you must translate the marker into a Kafka position you can `seek()` to.
 
-Có ba cách phổ biến:
+Three common approaches:
 
-1. **Đã biết partition và offset:** dùng trực tiếp `consumer.seek(partition, offset)`.
-2. **Có chỉ mục ngoài:** duy trì mapping `eventId -> topic, partition, offset` hoặc `businessKey -> checkpoint`, rồi tra cứu offset trước khi replay.
-3. **Chỉ biết business key/sequence:** bắt đầu từ checkpoint hoặc offset gần nhất rồi đọc và kiểm tra record cho tới khi gặp marker mong muốn.
+1. **Partition and offset already known:** directly call `consumer.seek(partition, offset)`.
+2. **External index available:** maintain a mapping `eventId -> topic, partition, offset` or `businessKey -> checkpoint`, and look up the offset before replaying.
+3. **Only business key/sequence known:** start from the nearest checkpoint or offset and scan records until encountering the target marker.
 
-Ví dụ khi đã biết marker tương ứng partition 1, offset 8450:
+Example when the marker is known to correspond to partition 1, offset 8450:
 
 ```java
 TopicPartition partition = new TopicPartition("orders.events", 1);
@@ -217,80 +217,80 @@ consumer.assign(List.of(partition));
 consumer.seek(partition, 8450L);
 ```
 
-Nếu marker là `eventId=evt-9001` nhưng chưa biết offset, ứng dụng cần tra index hoặc scan record. Không thể gọi `seek("evt-9001")` vì Kafka không hỗ trợ tìm trực tiếp theo value/header.
+If the marker is `eventId=evt-9001` but the offset is unknown, the application must query an index or scan records. You cannot call `seek("evt-9001")` because Kafka does not support seeking directly by value or header.
 
-## 7. Duy trì chỉ mục event ID hoặc business checkpoint
+## 7. Maintaining an Event ID Index or Business Checkpoint
 
-Với workload cần replay thường xuyên theo event ID, có thể lưu chỉ mục trong database:
+For workloads that frequently replay by event ID, an index can be stored in a database:
 
 | event_id | topic | partition_id | offset | created_at |
 |---|---|---:|---:|---|
 | `evt-9001` | `orders.events` | 1 | 8450 | `2026-11-20T09:00:00Z` |
 | `evt-9002` | `orders.events` | 0 | 1932 | `2026-11-20T09:01:12Z` |
 
-Khi producer nhận metadata từ kết quả gửi thành công, ứng dụng có thể lưu topic, partition và offset cùng event ID vào index. Việc ghi event vào Kafka và ghi index vào database không tự động nguyên tử; nếu index là bắt buộc, cần thiết kế outbox, retry/reconciliation hoặc một pipeline index độc lập để tránh thiếu mapping.
+When the producer receives metadata from a successful send, the application can store the topic, partition, and offset alongside the event ID in the index. Writing an event to Kafka and writing the index to a database are not automatically atomic; if the index is mandatory, design an outbox, retry/reconciliation, or an independent indexing pipeline to avoid missing mappings.
 
-Index phải tuân theo vòng đời dữ liệu Kafka. Offset không thay đổi số sau compaction, nhưng record tại offset đó có thể không còn tồn tại; retention có thể xóa cả segment chứa record. Trước khi replay, xác minh offset vẫn nằm trong phạm vi dữ liệu còn đọc được và xử lý trường hợp record đã bị compact/xóa.
+The index must respect the Kafka data lifecycle. Offsets do not change numbers after compaction, yet the record at that offset may no longer exist; retention can delete entire segments containing records. Before replaying, verify the offset still lies within readable data bounds and handle cases where records were compacted or deleted.
 
-Một lựa chọn khác là phát hành checkpoint định kỳ theo business key hoặc sequence number vào topic compacted riêng. Consumer có thể đọc checkpoint để biết vị trí gần nhất đã xử lý an toàn. Checkpoint phải được cập nhật nhất quán với side effect và offset commit; nếu checkpoint tiến trước dữ liệu nghiệp vụ, replay có thể bỏ sót công việc.
+Another option is publishing periodic checkpoints by business key or sequence number to a separate compacted topic. Consumers can read the checkpoint to locate the latest safely processed position. Checkpoints must be updated consistently with side effects and offset commits; if a checkpoint advances ahead of business processing, replay can skip work.
 
-## 8. Tìm theo sequence number hoặc entity version
+## 8. Finding by Sequence Number or Entity Version
 
-Nếu mỗi entity có sequence tăng dần, consumer có thể dùng sequence để xác định điểm bắt đầu chính xác hơn timestamp. Ví dụ các sự kiện của `account-42` có version 100, 101, 102. Khi cần phát lại từ version 102:
+If each entity has an increasing sequence, consumers can use sequence numbers to determine starting points more accurately than timestamps. For example, events for `account-42` have versions 100, 101, 102. To replay from version 102:
 
-1. Dùng `accountId` làm Kafka key để các sự kiện cùng account đi vào cùng partition.
-2. Lưu checkpoint mapping `accountId + version` tới partition/offset gần nhất.
-3. Tra checkpoint version 102.
-4. `seek()` tới offset tương ứng rồi xác thực `accountId` và version trong payload.
-5. Nếu index chỉ trỏ tới offset gần trước version 102, scan tới khi gặp version đó.
+1. Use `accountId` as the Kafka key so events for the same account land in the same partition.
+2. Save checkpoints mapping `accountId + version` to the nearest partition/offset.
+3. Look up the checkpoint for version 102.
+4. `seek()` to the corresponding offset and validate `accountId` and version in the payload.
+5. If the index only points near or before version 102, scan forward until encountering that version.
 
-Không giả định sequence number của các entity khác nhau có thể so sánh toàn cục. Version 102 của account A không nhất thiết xảy ra trước hoặc sau version 102 của account B. Kafka ordering vẫn nằm trong partition; sequence nghiệp vụ cần có phạm vi rõ ràng.
+Do not assume sequence numbers of different entities can be compared globally. Version 102 of account A did not necessarily occur before or after version 102 of account B. Kafka ordering remains per-partition; business sequences must have an explicit scope.
 
-Nếu dữ liệu có thể đến trễ, timestamp nghiệp vụ không tăng đơn điệu theo offset. Một event được tạo lúc 09:00 có thể đến Kafka sau event 09:05. Khi đó, timestamp search chỉ giúp tìm điểm bắt đầu gần mốc; để tái dựng chính xác theo event time, consumer cần đọc và lọc theo trường nghiệp vụ, hoặc dùng index/changelog được xây dựng theo event time.
+If data can arrive late, business timestamps do not increase monotonically with offset. An event created at 09:00 may reach Kafka after a 09:05 event. In that case, timestamp lookup only locates a starting point near the mark; to reconstruct accurately by event time, the consumer must read and filter by the business field, or use an index/changelog built by event time.
 
-## 9. Tìm theo thời gian không đồng nghĩa lọc chính xác một khoảng thời gian
+## 9. Time Lookup Does Not Mean Exact Time-Window Filtering
 
-`offsetsForTimes()` chọn offset bắt đầu theo timestamp của Kafka record. Nó không tự giới hạn consumer chỉ đọc đến một timestamp kết thúc.
+`offsetsForTimes()` selects starting offsets by Kafka record timestamp. It does not automatically stop the consumer at an ending timestamp.
 
-Muốn replay khoảng `[startTime, endTime)`, cần:
+To replay the interval `[startTime, endTime)`, you must:
 
-1. Tìm offset bắt đầu theo `startTime` cho từng partition.
-2. Ghi nhận `endOffsets` tại thời điểm bắt đầu replay để tạo một snapshot giới hạn dữ liệu cần đọc, nếu mục tiêu là chỉ xử lý dữ liệu đã tồn tại lúc bắt đầu.
-3. Đọc record và kiểm tra timestamp hoặc trường event time theo yêu cầu nghiệp vụ.
-4. Dừng khi đạt end offset snapshot của partition, không chỉ dừng ở record đầu tiên có timestamp lớn hơn `endTime` nếu timestamp có thể đến không theo thứ tự offset.
+1. Find the starting offset for `startTime` on each partition.
+2. Capture `endOffsets` at replay startup to create a snapshot upper bound of data to read, if the goal is processing only data already present at start time.
+3. Read records and inspect the timestamp or business event-time field per business rules.
+4. Stop upon reaching the partition's snapshot end offset, rather than stopping immediately at the first record with timestamp greater than `endTime` if timestamps can arrive out of offset order.
 
-Nếu timestamp là `CreateTime` do producer gửi và có thể out-of-order, một record có timestamp sau `endTime` có thể đứng trước một record đến trễ có timestamp trong khoảng cần replay. Dừng ngay ở record đầu tiên vượt `endTime` sẽ bỏ qua event đến trễ. Cần đọc tới end offset snapshot và lọc từng record, hoặc dựa trên giả định timestamp monotonic đã được bảo đảm bởi hệ thống.
+If the timestamp is producer-assigned `CreateTime` and can be out of order, a record with timestamp after `endTime` might precede a late-arriving record whose timestamp belongs inside the replay window. Stopping at the first record past `endTime` would miss the late event. Read up to the snapshot end offset and filter per record, or rely on a verified monotonic timestamp guarantee.
 
-Nếu timestamp type là `LogAppendTime`, timestamp thường phản ánh thứ tự broker append trong partition tốt hơn, nhưng nó vẫn không đại diện cho thời điểm nghiệp vụ ban đầu. Chọn timestamp theo đúng câu hỏi cần trả lời.
+If the timestamp type is `LogAppendTime`, timestamps usually reflect broker append order within a partition better, yet still do not represent the original business occurrence time. Choose the timestamp aligned with the question being answered.
 
-## 10. `seek()`, `auto.offset.reset` và reset group offsets khác nhau thế nào?
+## 10. How `seek()`, `auto.offset.reset`, and Resetting Group Offsets Differ
 
-Ba cơ chế này thường bị nhầm lẫn:
+These three mechanisms are often confused:
 
-| Cơ chế | Tác động | Khi nào dùng |
+| Mechanism | Effect | When to Use |
 |---|---|---|
-| `consumer.seek(tp, offset)` | Thay đổi vị trí đọc trong consumer hiện tại | Replay có kiểm soát trong một lần chạy |
-| `auto.offset.reset` | Chọn vị trí khi group chưa có committed offset hợp lệ hoặc offset đã commit không còn trong log | Quy định hành vi mặc định khi bắt đầu/offset out of range |
-| `kafka-consumer-groups --reset-offsets` | Thay đổi committed offset của một consumer group | Đặt lại tiến độ group để lần chạy sau tiếp tục từ điểm mới |
+| `consumer.seek(tp, offset)` | Changes read position in the current consumer | Controlled replay within a single run |
+| `auto.offset.reset` | Picks a position when a group has no valid committed offset or committed offset is no longer in log | Defines default behavior at start or when offsets are out of range |
+| `kafka-consumer-groups --reset-offsets` | Changes committed offsets of a consumer group | Resets group progress so future runs resume from a new point |
 
-`auto.offset.reset=earliest` không tự kéo một group đã có committed offset về đầu topic. Nếu group có offset hợp lệ, consumer tiếp tục từ offset đó. Muốn replay group hiện tại, dùng `seek()` hoặc reset committed offsets có chủ đích.
+`auto.offset.reset=earliest` does not pull a group that already has valid committed offsets back to the start of the topic. If the group has valid offsets, the consumer continues from them. To replay an existing group, use `seek()` or intentionally reset committed offsets.
 
-`seek()` không tự commit vị trí mới. Nếu ứng dụng seek tới offset cũ rồi dừng trước khi commit tiến độ mới, lần chạy sau có thể trở lại committed offset trước đó. Nếu cần lưu vị trí replay cho lần khởi động sau, phải commit offset phù hợp sau khi xử lý thành công hoặc dùng CLI reset group offsets.
+`seek()` does not commit the new position automatically. If an application seeks to an old offset and stops before committing new progress, the next run may return to the previous committed offset. To persist the replay position across restarts, commit appropriate offsets after successful processing or use the CLI to reset group offsets.
 
-## 11. Reset theo offset hoặc mốc thời gian bằng CLI
+## 11. Resetting by Offset or Timestamp Using the CLI
 
-Ngoài `--to-datetime`, Kafka CLI còn hỗ trợ các cách chọn vị trí:
+Beyond `--to-datetime`, the Kafka CLI supports other position selectors:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `--to-earliest` | Đặt về offset sớm nhất còn được lưu |
-| `--to-latest` | Đặt về cuối log hiện tại |
-| `--to-offset N` | Đặt tới offset N cho partition được chọn |
-| `--to-datetime ...` | Tìm offset theo timestamp |
-| `--shift-by N` | Dịch committed offset hiện tại thêm/bớt N vị trí |
-| `--by-duration ...` | Chọn vị trí theo khoảng thời gian lùi từ hiện tại, nếu phiên bản CLI hỗ trợ |
+| `--to-earliest` | Set to the earliest retained offset |
+| `--to-latest` | Set to the current end of log |
+| `--to-offset N` | Set to offset N for selected partitions |
+| `--to-datetime ...` | Find offset by timestamp |
+| `--shift-by N` | Shift current committed offset forward/backward by N positions |
+| `--by-duration ...` | Pick position by duration backward from now, if supported by CLI version |
 
-Ví dụ reset riêng partition 1 về offset 8450 (cú pháp chọn partition cần được xác nhận theo phiên bản CLI):
+Example resetting only partition 1 to offset 8450 (verify partition selection syntax for your CLI version):
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -299,13 +299,13 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-offset 8450 --dry-run
 ```
 
-Khi kết quả đã được kiểm tra, chạy lại với `--execute`. Offset được đặt theo từng partition; không dùng một offset duy nhất cho toàn topic nếu partition có tiến độ khác nhau.
+Once output is verified, re-run with `--execute`. Offsets are set per partition; do not apply a single offset across the entire topic if partitions have different progress.
 
-Luôn kiểm tra `--help` của đúng phiên bản Kafka trước khi dùng cú pháp `topic:partition`, `--by-duration` hoặc định dạng datetime. Các tùy chọn có thể khác giữa các phiên bản.
+Always check `--help` for your exact Kafka version before using `topic:partition` syntax, `--by-duration`, or datetime formats. Options can differ across versions.
 
-## 12. Spring Kafka: seek theo timestamp hoặc checkpoint
+## 12. Spring Kafka: Seeking by Timestamp or Checkpoint
 
-Spring Kafka cung cấp `ConsumerSeekAware` để listener có thể yêu cầu seek khi partition được gán. Ví dụ khung:
+Spring Kafka provides `ConsumerSeekAware` so a listener can request seeks when partitions are assigned. Skeleton example:
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "order-replay")
@@ -331,58 +331,58 @@ public class OrderReplayListener implements ConsumerSeekAware {
 }
 ```
 
-Đây là ví dụ minh họa API seek của Spring Kafka; cấu trúc class listener, method annotation và callback có thể cần điều chỉnh theo phiên bản Spring Kafka. `seekToTimestamp` sử dụng timestamp của Kafka record, không tìm trường `occurredAt` trong payload. Nếu cần seek theo business marker, tra index trước rồi dùng callback `seek(topic, partition, offset)`.
+This is an illustrative example of Spring Kafka's seek API; class structure, method annotations, and callbacks may need adjustment depending on your Spring Kafka version. `seekToTimestamp` uses the Kafka record's timestamp and does not search for an `occurredAt` field inside the payload. If seeking by business marker is needed, query an index first and call `callback.seek(topic, partition, offset)`.
 
-Khi dùng listener container, không gọi trực tiếp `KafkaConsumer.seek()` từ thread nghiệp vụ. Dùng `ConsumerSeekCallback` hoặc cơ chế seek của container để thực hiện trên consumer thread đúng vòng đời assignment. Nếu partition rebalance, callback được dùng lại cho assignment mới; logic seek cần xác định rõ khi nào chỉ áp dụng lúc khởi tạo và khi nào áp dụng mỗi lần được giao lại.
+When using a listener container, never call `KafkaConsumer.seek()` directly from a business thread. Use `ConsumerSeekCallback` or container seek hooks so execution occurs on the consumer thread at the right lifecycle point. On partition rebalance, the callback runs again for new assignments; seek logic must distinguish between one-time initialization and every reassignment.
 
-## 13. Quy trình replay an toàn
+## 13. Safe Replay Workflow
 
-Trước khi phát lại dữ liệu, cần xác định phạm vi và tác động:
+Before replaying data, define scope and impact:
 
-1. Xác định replay theo Kafka record time, event time, event ID, entity version hay checkpoint.
-2. Xác định topic, partition và group sẽ bị ảnh hưởng.
-3. Kiểm tra retention, compaction và offset bounds để biết dữ liệu còn tồn tại.
-4. Ưu tiên tạo group replay riêng nếu không muốn thay đổi tiến độ của consumer production.
-5. Chọn offset theo timestamp hoặc tra index business marker.
-6. Với CLI reset, dừng group, chạy `--dry-run`, xác minh từng partition rồi mới `--execute`.
-7. Bảo đảm consumer replay idempotent hoặc ghi sang output riêng để tránh side effect lặp.
-8. Theo dõi lag, tốc độ replay, lỗi và tài nguyên broker/downstream.
-9. Sau replay, lưu checkpoint mới và xác minh kết quả nghiệp vụ.
+1. Determine whether replay targets Kafka record time, event time, event ID, entity version, or checkpoint.
+2. Identify affected topics, partitions, and groups.
+3. Check retention, compaction, and offset bounds to verify data still exists.
+4. Prefer creating a separate replay group if you must avoid changing production consumer progress.
+5. Determine offsets by timestamp or by querying a business marker index.
+6. For CLI resets, stop the group, run `--dry-run`, verify each partition, and only then `--execute`.
+7. Ensure the replay consumer is idempotent or writes to an isolated target to prevent duplicate side effects.
+8. Monitor lag, replay rate, errors, and broker/downstream resources.
+9. After replay, persist new checkpoints and verify business outcomes.
 
-Nếu replay có thể gửi lại email, tạo đơn hàng, trừ tiền hoặc gọi API bên ngoài, cần bật chế độ replay an toàn hoặc chặn side effect không mong muốn. Reset offset chỉ thay đổi điểm đọc; nó không hiểu nghiệp vụ và không tự bảo vệ hệ thống downstream khỏi xử lý trùng.
+If replay could re-send emails, create orders, charge money, or call external APIs, enable safe replay mode or suppress unwanted side effects. Resetting offsets only changes the read position; it understands nothing about business semantics and does not protect downstream systems from duplicate processing.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `offsetsForTimes()` trả `null` | Không có record từ mốc đó trở đi, partition rỗng hoặc timestamp không phù hợp | Kiểm tra beginning/end offsets và quyết định fallback rõ ràng |
-| Replay lệch múi giờ | CLI/JVM timezone không như giả định | Dùng UTC và epoch milliseconds; kiểm tra kết quả dry-run |
-| Replay không đúng thời điểm nghiệp vụ | Kafka timestamp phản ánh thời gian gửi/append thay vì `occurredAt` | Gắn event time vào record timestamp theo CreateTime hoặc lọc theo payload/index |
-| `auto.offset.reset=earliest` nhưng group không đọc từ đầu | Group đã có committed offset hợp lệ | Dùng `seek()` hoặc reset committed offsets |
-| Reset CLI báo group đang hoạt động | Vẫn còn consumer member trong group | Dừng toàn bộ instance dùng group đó rồi chạy lại dry-run/execute |
-| `seek()` xong restart lại đọc vị trí cũ | Vị trí seek chưa được commit | Commit tiến độ mới sau xử lý hoặc reset group offsets |
-| Không tìm được event ID bằng Kafka CLI | Kafka không index payload/header theo event ID | Dùng external index hoặc scan từ checkpoint/offset đã biết |
-| Offset trong index không còn record | Retention/compaction đã loại bỏ dữ liệu tại vị trí đó | Kiểm tra offset bounds và duy trì index đồng bộ với retention |
-| Dừng replay ở timestamp cuối nhưng bỏ sót event đến trễ | Timestamp không tăng đơn điệu theo offset | Đọc tới end offset snapshot và lọc từng record theo event time |
+| `offsetsForTimes()` returns `null` | No record at or after that mark, empty partition, or mismatched timestamp | Check beginning/end offsets and define a clear fallback |
+| Timezone offset mismatch during replay | CLI/JVM timezone differs from assumption | Use UTC and epoch milliseconds; verify dry-run results |
+| Replay misses expected business time | Kafka timestamp reflects send/append time rather than `occurredAt` | Attach event time as record timestamp with `CreateTime` or filter by payload/index |
+| `auto.offset.reset=earliest` does not read from start | Group already has valid committed offsets | Use `seek()` or reset committed offsets |
+| CLI reset reports active group | Consumer members remain in the group | Stop all instances using that group, then re-run dry-run/execute |
+| After `seek()`, restart reads old position | Seek position was never committed | Commit new progress after processing or reset group offsets |
+| Cannot find event ID via Kafka CLI | Kafka does not index payloads/headers by event ID | Use an external index or scan from a known checkpoint/offset |
+| Offset in index has no record | Retention/compaction removed data at that position | Check offset bounds and keep the index synchronized with retention |
+| Stopping at end timestamp misses late events | Timestamps do not increase monotonically with offset | Read to snapshot end offset and filter each record by event time |
 
-## 15. Checklist thiết kế replay theo thời gian và nghiệp vụ
+## 15. Design Checklist for Time- and Business-Marker Replay
 
-- Xác định rõ timestamp cần tìm là CreateTime, LogAppendTime hay trường event time trong payload.
-- Chuẩn hóa timezone và đơn vị milliseconds.
-- Tìm offset riêng cho từng partition.
-- Xử lý `null` từ `offsetsForTimes()` theo chính sách cụ thể.
-- Kiểm tra `beginningOffsets`/`endOffsets` và giới hạn retention.
-- Dùng key ổn định nếu cần thứ tự theo entity.
-- Duy trì mapping event ID/checkpoint tới partition và offset nếu cần replay chính xác theo marker.
-- Kiểm tra index có thể trỏ tới record đã bị compaction/retention xóa hay không.
-- Không nhầm `seek()` với commit offset của group.
-- Dùng group replay riêng nếu cần giữ nguyên tiến độ production.
-- Chạy CLI reset bằng `--dry-run` trước `--execute` và dừng group.
-- Bảo vệ side effect bằng idempotency, deduplication hoặc output riêng.
-- Nếu lọc time window, xử lý khả năng timestamp đến không theo thứ tự offset.
+- Clearly distinguish whether the target timestamp is `CreateTime`, `LogAppendTime`, or a payload event-time field.
+- Standardize timezones and millisecond units.
+- Look up offsets individually per partition.
+- Handle `null` from `offsetsForTimes()` with an explicit policy.
+- Check `beginningOffsets`/`endOffsets` and retention limits.
+- Use stable keys when per-entity ordering is needed.
+- Maintain an event ID/checkpoint mapping to partition and offset when exact marker-based replay is needed.
+- Account for indexes pointing to records already removed by compaction or retention.
+- Do not confuse `seek()` with group offset commits.
+- Use a separate replay group if production progress must remain untouched.
+- Run CLI resets with `--dry-run` before `--execute` and stop the group first.
+- Guard side effects via idempotency, deduplication, or isolated outputs.
+- When filtering a time window, handle timestamps arriving out of offset order.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Chọn điểm bắt đầu theo thời gian dùng timestamp index và `offsetsForTimes()` hoặc `--to-datetime`; kết quả là offset riêng cho từng partition và dựa trên timestamp của Kafka record. Chọn theo mốc nghiệp vụ cần biết partition/offset từ checkpoint hoặc index, hoặc scan record để tìm event ID, business key hay sequence number. Kafka không truy vấn trực tiếp payload/header theo business marker.
+Choosing a starting point by time uses the timestamp index and `offsetsForTimes()` or `--to-datetime`; the result is a per-partition offset based on the Kafka record timestamp. Choosing by business marker requires knowing the partition/offset from a checkpoint or index, or scanning records to find the event ID, business key, or sequence number. Kafka does not query payloads or headers directly by business marker.
 
-`seek()` thay đổi vị trí đọc của consumer hiện tại; `auto.offset.reset` chỉ dùng khi không có committed offset hợp lệ; `--reset-offsets` thay đổi tiến độ đã commit của group. Trước khi replay, kiểm tra timestamp semantics, timezone, retention, compaction, offset bounds và side effect downstream. Một kế hoạch replay tốt phải chọn đúng điểm bắt đầu, giữ nguyên tiến độ group không liên quan và xử lý an toàn các record được đọc lại.
+`seek()` changes the current consumer's read position; `auto.offset.reset` applies only when no valid committed offset exists; `--reset-offsets` alters a group's committed progress. Before replaying, verify timestamp semantics, timezones, retention, compaction, offset bounds, and downstream side effects. A sound replay plan picks the right starting point, preserves unrelated group progress, and safely handles re-read records.

@@ -1,20 +1,20 @@
-# Tránh dùng chuyển đổi như một bảo đảm sao chép sâu hoặc kiểm tra nghiệp vụ
+# Avoid Using Conversion as a Guarantee of Deep Copying or Business Validation
 
-Jackson có thể chuyển một giá trị Java sang kiểu khác bằng ObjectMapper.convertValue. API này rất tiện khi cần biến một request DTO thành một model khác, chuyển POJO thành Map, hoặc ánh xạ một cấu trúc trung gian sang DTO. Vì thao tác thường chỉ cần một dòng code, đôi khi người ta dùng nó như cách sao chép object hoặc như một bước xác nhận dữ liệu hợp lệ.
+Jackson can convert a Java value to another type using ObjectMapper.convertValue. This API is very convenient when turning a request DTO into another model, converting a POJO into a Map, or mapping an intermediate structure to a DTO. Because the operation often takes a single line of code, people sometimes treat it as a way to copy objects or as a step confirming data validity.
 
-Hai giả định đó đều không an toàn. convertValue là thao tác chuyển đổi theo quy tắc serialize/deserialize của Jackson. Nó tạo representation trung gian bằng token và ánh xạ representation đó sang kiểu đích. Nó không hứa hẹn sao chép sâu toàn bộ object graph, giữ nguyên mọi quan hệ tham chiếu, hoặc thực thi đầy đủ quy tắc nghiệp vụ của ứng dụng.
+Both assumptions are unsafe. convertValue is a conversion operation governed by Jackson's serialization/deserialization rules. It builds an intermediate token representation and maps that representation to the target type. It does not promise a deep copy of the entire object graph, preservation of all reference relationships, or full enforcement of application business rules.
 
-Muốn sao chép sâu, hãy định nghĩa rõ object nào cần được sao chép, object nào được chia sẻ và cách xử lý vòng tham chiếu. Muốn xác nhận dữ liệu hợp lệ, hãy dùng validation ở đúng tầng: cấu trúc JSON, DTO constraints, domain invariants và quy tắc nghiệp vụ của use case. Việc chuyển đổi có thể là một bước trong quy trình, nhưng không thay thế những trách nhiệm đó.
+To perform deep copying, define explicitly which objects must be copied, which are shared, and how reference cycles are handled. To confirm data validity, perform validation at the right layers: JSON structure, DTO constraints, domain invariants, and use-case business rules. Conversion can be one step in a pipeline, but it does not replace those responsibilities.
 
-## 1. convertValue làm gì?
+## 1. What does convertValue do?
 
-ObjectMapper.convertValue nhận một giá trị nguồn và chuyển nó thành kiểu đích theo metadata Jackson:
+ObjectMapper.convertValue takes a source value and converts it to a target type using Jackson metadata:
 
 ```java
 UserDto dto = mapper.convertValue(userEntity, UserDto.class);
 ```
 
-Hoặc chuyển thành map:
+Or converts into a map:
 
 ```java
 Map<String, Object> values = mapper.convertValue(
@@ -23,7 +23,7 @@ Map<String, Object> values = mapper.convertValue(
 );
 ```
 
-Và chuyển collection với kiểu phần tử cụ thể:
+And converts a collection with a specific element type:
 
 ```java
 JavaType targetType = mapper.getTypeFactory()
@@ -32,11 +32,11 @@ JavaType targetType = mapper.getTypeFactory()
 List<UserDto> users = mapper.convertValue(sourceUsers, targetType);
 ```
 
-convertValue hữu ích khi cấu trúc nguồn và đích có thể được biểu diễn qua quy tắc Jackson. Nó thường ít tốn chi phí hơn việc tạo JSON string rồi đọc JSON string đó trở lại, vì Jackson dùng một buffer token nội bộ thay vì phải tạo chuỗi JSON văn bản hoàn chỉnh.
+convertValue is useful when source and target structures can be represented through Jackson's rules. It generally incurs less overhead than generating a JSON string and reading that JSON string back, because Jackson uses an internal token buffer instead of producing a full textual JSON string.
 
-### 1.1. Mô hình hoạt động
+### 1.1. Execution model
 
-Về mặt khái niệm, quá trình gần giống:
+Conceptually, the process resembles:
 
 ```text
 Source Java value
@@ -54,11 +54,11 @@ Jackson deserializer for target type
 Target Java value
 ```
 
-Điều này có hệ quả quan trọng: kết quả phụ thuộc vào cách Jackson nhìn thấy object nguồn khi serialize và cách nó tạo object đích khi deserialize. Getter, serializer tùy biến, annotation, mix-in, module, naming strategy và cấu hình mapper đều có thể ảnh hưởng representation trung gian.
+This has an important consequence: the outcome depends on how Jackson sees the source object during serialization and how it instantiates the target object during deserialization. Getters, custom serializers, annotations, mix-ins, modules, naming strategies, and mapper configuration can all affect the intermediate representation.
 
-convertValue không phải một phép gán field trực tiếp giữa hai object. Nó cũng không phải một cơ chế clone tổng quát của Java.
+convertValue is not a direct field-to-field assignment between two objects. Nor is it a general-purpose Java cloning mechanism.
 
-### 1.2. Ví dụ chuyển DTO
+### 1.2. DTO conversion example
 
 ```java
 public record CreateUserRequest(String username, String email) {}
@@ -72,24 +72,24 @@ UserProfile profile =
     mapper.convertValue(request, UserProfile.class);
 ```
 
-Trong ví dụ đơn giản này, tên và kiểu property tương thích nên việc chuyển đổi thuận tiện. Nhưng việc tạo được UserProfile chỉ chứng minh Jackson có thể ánh xạ representation của request sang kiểu đích. Nó chưa chứng minh email thuộc về người dùng hiện tại, username chưa bị người khác sử dụng hoặc người gọi được phép tạo tài khoản.
+In this simple example, property names and types are compatible so conversion is convenient. However, successfully constructing UserProfile only proves Jackson can map the request's representation to the target type. It does not prove the email belongs to the current user, the username is not already taken, or the caller is authorized to create an account.
 
-## 2. Vì sao convertValue không phải bảo đảm deep copy?
+## 2. Why convertValue is not a deep copy guarantee
 
-Sao chép sâu (deep copy) thường có nghĩa là tạo một object graph mới, trong đó các object mutable cần độc lập với graph nguồn. Tuy nhiên, khái niệm này phải được định nghĩa theo domain:
+Deep copying generally means producing a new object graph in which mutable objects are independent of the source graph. However, this concept must be defined by the domain:
 
-- Có cần tạo bản sao cho mọi object con mutable không?
-- Có giữ nguyên quan hệ chia sẻ khi hai property cùng trỏ tới một object không?
-- Có giữ vòng tham chiếu không?
-- Có sao chép các object bất biến hay chỉ chia sẻ chúng?
-- Có sao chép resource như stream, socket, file handle hoặc entity proxy không?
-- Có giữ identity, cache, lazy-loading state và trạng thái nội bộ không?
+- Must copies be made of every mutable child object?
+- Should shared aliasing be preserved when two properties point to the same object?
+- Should reference cycles be preserved?
+- Should immutable objects be copied or shared?
+- Should resources like streams, sockets, file handles, or entity proxies be copied?
+- Should identity, caches, lazy-loading state, and internal state be preserved?
 
-convertValue không đưa ra một hợp đồng tổng quát cho các câu hỏi này. Nó chuyển đổi representation mà Jackson serialize được, sau đó tạo kiểu đích theo deserializer và cấu hình hiện tại.
+convertValue provides no general contract for these questions. It converts the representation Jackson serializes, then constructs the target type per the current deserializer and configuration.
 
-### 2.1. Field bị bỏ qua có thể biến mất
+### 2.1. Ignored fields can disappear
 
-Ví dụ:
+Example:
 
 ```java
 public class User {
@@ -106,23 +106,23 @@ public class User {
 }
 ```
 
-Khi serialize User, property passwordHash bị loại khỏi representation. Nếu chuyển đổi sang một kiểu có field tương ứng, Jackson cũng không thể phục hồi giá trị đã không được ghi vào buffer.
+When serializing User, the passwordHash property is omitted from the representation. When converting to a type with a matching field, Jackson cannot recover a value that was never written into the buffer.
 
-Các cơ chế khác cũng có thể làm mất dữ liệu:
+Other mechanisms can also cause data loss:
 
-- JsonIgnore hoặc JsonIgnoreProperties.
-- JsonInclude loại null hoặc empty value.
-- JsonView khi writer dùng view giới hạn.
-- JsonFilter hoặc custom property filter.
-- Custom serializer chỉ ghi một phần object.
-- Getter không được phát hiện hoặc bị naming strategy đổi tên.
-- Property write-only/read-only hoặc cấu hình access khác nhau.
+- JsonIgnore or JsonIgnoreProperties.
+- JsonInclude excluding null or empty values.
+- JsonView when a writer uses a restricted view.
+- JsonFilter or custom property filters.
+- Custom serializers writing only part of an object.
+- Unrecognized getters or properties renamed by naming strategies.
+- Write-only/read-only properties or asymmetric access configuration.
 
-Do đó, một lần chuyển đổi thành công không chứng minh mọi field nguồn đã được sao chép.
+Therefore, a successful conversion does not prove every source field was copied.
 
-### 2.2. Quan hệ tham chiếu có thể thay đổi
+### 2.2. Reference relationships can change
 
-Giả sử hai property cùng trỏ tới một object:
+Suppose two properties point to the same object:
 
 ```java
 Address shared = new Address("Da Nang");
@@ -132,19 +132,19 @@ customer.setBillingAddress(shared);
 customer.setShippingAddress(shared);
 ```
 
-Trong graph Java nguồn, hai property có cùng reference. Representation JSON thông thường mô tả giá trị của từng property; nó không tự biểu diễn việc hai property đang trỏ tới cùng một địa chỉ trong heap.
+In the source Java graph, both properties share the same reference. A normal JSON representation describes each property's value; it does not automatically express that two properties point to the same heap address.
 
-Khi deserialize, Jackson có thể tạo hai instance Address độc lập. Khi đó:
+During deserialization, Jackson may instantiate two independent Address instances. Then:
 
 ```java
 copy.getBillingAddress() != copy.getShippingAddress()
 ```
 
-dù hai object có cùng dữ liệu. Nếu ứng dụng cần giữ aliasing hoặc object identity, phải cấu hình và kiểm thử cơ chế identity/reference phù hợp, chẳng hạn JsonIdentityInfo trong các graph được hỗ trợ. Không mặc định rằng một phép chuyển đổi thông thường giữ nguyên topology của graph.
+even though both objects contain identical data. If the application needs to preserve aliasing or object identity, configure and test an appropriate identity/reference mechanism, such as JsonIdentityInfo in supported graphs. Do not assume a normal conversion preserves graph topology.
 
-### 2.3. Vòng tham chiếu và graph phức tạp
+### 2.3. Reference cycles and complex graphs
 
-Một graph Java có thể có vòng:
+A Java graph can contain cycles:
 
 ```java
 Department department = new Department();
@@ -154,19 +154,19 @@ department.setManager(employee);
 employee.setDepartment(department);
 ```
 
-JSON dạng cây không thể biểu diễn vòng tham chiếu trực tiếp nếu không có cơ chế identity/reference. Serializer mặc định có thể báo lỗi về self-reference hoặc recursion; cấu hình identity có thể biểu diễn tham chiếu theo ID. Nếu chuyển đổi không được cấu hình cho graph này, không nên coi convertValue là giải pháp clone.
+Tree-shaped JSON cannot directly represent reference cycles without an identity/reference mechanism. Default serializers may fail with self-reference or recursion errors; identity configuration may represent references via IDs. If conversion is not configured for this graph, do not treat convertValue as a cloning solution.
 
-### 2.4. Kiểu bất biến và tài nguyên ngoài
+### 2.4. Immutable types and external resources
 
-String, enum, một số kiểu value bất biến hoặc các giá trị được cache có thể được chia sẻ an toàn giữa nhiều object. Ngược lại, resource như InputStream, Socket, EntityManager, lazy proxy, thread hoặc file handle không thể được sao chép đúng nghĩa chỉ bằng cách chuyển representation JSON.
+Strings, enums, certain immutable value types, or cached values can be safely shared among multiple objects. Conversely, resources like InputStream, Socket, EntityManager, lazy proxies, threads, or file handles cannot meaningfully be cloned simply by converting a JSON representation.
 
-Một custom serializer có thể bỏ qua resource, ghi một ID hoặc ghi metadata thay thế. Target object khi đó không có cùng resource state với nguồn.
+A custom serializer may skip the resource, write an ID, or write replacement metadata. The target object then lacks the same resource state as the source.
 
-## 3. Khi nào convertValue có vẻ giống deep copy?
+## 3. When does convertValue resemble a deep copy?
 
-Với POJO đơn giản chỉ có các field dữ liệu, không có reference phức tạp, serializer mặc định ghi đủ property và target dùng các bean deserializer mặc định, convertValue(source, Source.class) thường tạo một object mới cùng dữ liệu. Các object con thông thường cũng có thể được tạo lại từ token.
+For simple POJOs having only data fields, no complex references, a default serializer writing all properties, and a target using standard bean deserializers, convertValue(source, Source.class) often creates a new object with the same data. Ordinary child objects may also be recreated from tokens.
 
-Ví dụ:
+Example:
 
 ```java
 User source = new User();
@@ -176,18 +176,18 @@ source.setAddress(new Address("Da Nang"));
 User copy = mapper.convertValue(source, User.class);
 ```
 
-Trong một cấu hình thông thường, copy và source có thể là hai instance khác nhau, và Address bên trong cũng có thể là hai instance khác nhau. Điều đó có thể hữu ích cho một số tình huống, nhưng chỉ là kết quả của model và cấu hình cụ thể.
+In a typical configuration, copy and source can be two distinct instances, and the inner Address can also be two distinct instances. This can be helpful in certain scenarios, but it is only an artifact of a specific model and configuration.
 
-Nếu ứng dụng dựa vào hành vi này, hãy viết test kiểm tra chính những thuộc tính và quan hệ tham chiếu cần được bảo toàn. Đừng suy rộng từ một POJO đơn giản sang mọi loại object trong hệ thống.
+If the application relies on this behavior, write tests checking the exact attributes and reference relationships that must be preserved. Do not generalize from one simple POJO to all object types in the system.
 
-### 3.1. Test dữ liệu và test identity là hai việc khác nhau
+### 3.1. Testing data and testing identity are two different things
 
 ```java
 assertEquals(source.getUsername(), copy.getUsername());
 assertNotSame(source, copy);
 ```
 
-Hai assertion này chỉ xác nhận dữ liệu scalar và root reference. Nếu yêu cầu là deep copy, cần kiểm tra cả object con mutable:
+These two assertions only check scalar data and root reference. If deep copying is required, also verify mutable child objects:
 
 ```java
 assertNotSame(source.getAddress(), copy.getAddress());
@@ -196,48 +196,48 @@ source.getAddress().setCity("Hue");
 assertEquals("Da Nang", copy.getAddress().getCity());
 ```
 
-Nếu hai property phải tiếp tục chia sẻ cùng một object bên trong bản sao, test cả quan hệ đó:
+If two properties must continue sharing the same object inside the copy, test that relationship as well:
 
 ```java
 assertSame(copy.getBillingAddress(), copy.getShippingAddress());
 ```
 
-Một test chỉ kiểm tra equals() không chứng minh object độc lập về reference. Một test chỉ kiểm tra assertNotSame ở root cũng không chứng minh các node con đã được sao chép sâu.
+A test that only checks equals() does not prove objects are reference-independent. A test that only checks assertNotSame at the root also does not prove child nodes were deep-copied.
 
-## 4. convertValue không phải kiểm tra nghiệp vụ
+## 4. convertValue is not business validation
 
-Jackson có thể kiểm tra một số điều kiện trong lúc binding:
+Jackson can verify certain conditions during binding:
 
-- JSON có cú pháp hợp lệ.
-- Token có thể chuyển sang kiểu Java đích.
-- Creator property bắt buộc có mặt theo cấu hình.
-- Custom deserializer chấp nhận cấu trúc và giá trị.
-- Constructor hoặc factory được gọi trong quá trình tạo object có thể tự bảo vệ invariant.
+- JSON has valid syntax.
+- Tokens can be converted to the target Java type.
+- Required creator properties are present per configuration.
+- Custom deserializers accept the structure and values.
+- Constructors or factories called during object creation can guard invariants.
 
-Những kiểm tra đó không tương đương với validation nghiệp vụ.
+Those checks are not equivalent to business validation.
 
-Ví dụ, chuyển đổi sau có thể thành công:
+For example, the following conversion may succeed:
 
 ```java
 CreateTransferRequest request =
     mapper.convertValue(input, CreateTransferRequest.class);
 ```
 
-Nhưng nó không xác nhận:
+Yet it does not confirm:
 
-- Tài khoản nguồn thuộc về người dùng hiện tại.
-- Tài khoản đích đang hoạt động.
-- Số dư đủ để thực hiện chuyển tiền.
-- Hạn mức ngày chưa bị vượt.
-- Loại tiền được phép giữa hai tài khoản.
-- Lệnh chưa bị gửi lặp.
-- Người gọi có quyền thực hiện thao tác.
+- The source account belongs to the current user.
+- The destination account is active.
+- Balance is sufficient for the transfer.
+- Daily limits have not been exceeded.
+- Currencies are permitted between the two accounts.
+- The command has not been submitted twice.
+- The caller is authorized to perform the operation.
 
-Đây là các điều kiện phụ thuộc trạng thái hệ thống, người dùng, dữ liệu lưu trữ hoặc use case. Jackson không tự biết các quy tắc đó.
+These are conditions depending on system state, user identity, stored data, or use case context. Jackson has no built-in knowledge of those rules.
 
-### 4.1. Annotation validation không tự chạy chỉ vì convertValue
+### 4.1. Validation annotations do not run automatically just from convertValue
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record CreateAccountRequest(
@@ -250,35 +250,35 @@ public record CreateAccountRequest(
 ) {}
 ```
 
-Các annotation Bean Validation mô tả constraint, nhưng lời gọi mapper.convertValue(...) không tự động gọi Validator.validate(...). Việc tạo record thành công không chứng minh các constraint trên đã được kiểm tra.
+Bean Validation annotations describe constraints, but calling mapper.convertValue(...) does not automatically invoke Validator.validate(...). Successfully creating the record does not prove the constraints above were checked.
 
-Trong Spring MVC, @Valid có thể kích hoạt validation ở request boundary khi method/controller được cấu hình phù hợp. Nếu tự gọi convertValue trong service hoặc một job nền, phải gọi validator rõ ràng nếu cần Bean Validation.
+In Spring MVC, @Valid can trigger validation at the request boundary when methods/controllers are configured properly. If calling convertValue manually in a service or background job, explicitly invoke the validator when Bean Validation is required.
 
-### 4.2. Constructor validation có phạm vi khác
+### 4.2. Constructor validation has a different scope
 
-Nếu constructor kiểm tra accountName không được blank, lỗi có thể xảy ra ngay khi Jackson tạo target. Đây là bảo vệ invariant của object, và có giá trị ở mọi đường tạo object.
+If a constructor checks that accountName is not blank, errors can surface immediately when Jackson constructs the target. This protects object invariants and holds across every object creation path.
 
-Nhưng constructor thường không thể tự xác nhận số dư, quyền truy cập hoặc trạng thái tài khoản từ database mà không đưa dependency và side effect vào model. Những điều kiện đó thuộc application service/domain service và phải được kiểm tra trong use case.
+However, constructors normally cannot verify balances, permissions, or account status from a database without injecting dependencies and side effects into the model. Those conditions belong in application services/domain services and must be checked within the use case.
 
-Không nên đặt truy vấn database, gọi API hoặc thực hiện giao dịch bên ngoài trong constructor chỉ để làm convertValue có vẻ như một bước validation đầy đủ.
+Do not place database queries, API calls, or external transactions inside constructors just to make convertValue appear like a complete validation step.
 
-## 5. Phân biệt các loại validation
+## 5. Distinguishing types of validation
 
-Một pipeline dữ liệu có thể có nhiều lớp kiểm tra:
+A data pipeline may have multiple layers of checks:
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Examples |
 |---|---|---|
-| Parser | JSON có đúng cú pháp và giới hạn tài nguyên không? | Dấu ngoặc, nesting depth, token length |
-| Binding | Token có ánh xạ được sang kiểu Java không? | String, integer, enum, required creator |
-| DTO validation | Request có thỏa constraint đầu vào không? | NotBlank, Size, Email |
-| Domain invariant | Object có thể tồn tại hợp lệ không? | Amount dương, list không rỗng |
-| Use-case/business rule | Hành động có được phép ở thời điểm này không? | Đủ số dư, đúng owner, hạn mức |
+| Parser | Is JSON syntactically valid and within resource limits? | Brackets, nesting depth, token length |
+| Binding | Can tokens map to Java types? | String, integer, enum, required creators |
+| DTO validation | Does the request satisfy input constraints? | NotBlank, Size, Email |
+| Domain invariant | Can the object validly exist? | Positive amount, non-empty list |
+| Use-case/business rule | Is the action permitted at this moment? | Sufficient balance, right owner, limits |
 
-convertValue chủ yếu thực hiện binding/conversion. Nó có thể gọi constructor hoặc custom deserializer, nhưng không thay thế các lớp validation còn lại.
+convertValue primarily performs binding/conversion. It may invoke constructors or custom deserializers, but it does not replace the remaining validation layers.
 
-## 6. Cách dùng convertValue an toàn cho mapping DTO
+## 6. Using convertValue safely for DTO mapping
 
-Nếu hai kiểu có cùng ý nghĩa và cấu trúc tương thích, convertValue có thể giảm code mapping:
+If two types share the same meaning and compatible structures, convertValue can reduce mapping boilerplate:
 
 ```java
 public record CustomerInput(String name, String email) {}
@@ -287,19 +287,19 @@ public record CustomerView(String name, String email) {}
 CustomerView view = mapper.convertValue(input, CustomerView.class);
 ```
 
-Nên dùng khi:
+Use it when:
 
-- Mapping là chuyển đổi cấu trúc đơn giản.
-- Quy tắc tên và kiểu property rõ ràng.
-- Không cần kiểm tra trạng thái bên ngoài.
-- Không cần giữ reference identity.
-- Mất field ngoài representation đích là có chủ đích.
+- Mapping is a straightforward structural transformation.
+- Property naming and type rules are clear.
+- No external state checks are required.
+- Reference identity preservation is unneeded.
+- Dropping fields outside the target representation is intentional.
 
-Không nên dùng nếu việc mapping cần quy tắc nghiệp vụ, chuẩn hóa phức tạp, tra cứu dữ liệu, quyền truy cập hoặc quyết định có điều kiện theo trạng thái hệ thống.
+Avoid it if mapping requires business rules, complex normalization, data lookups, access checks, or conditional decisions based on system state.
 
-### 6.1. Dùng TypeReference hoặc JavaType cho generic
+### 6.1. Using TypeReference or JavaType for generics
 
-Do Java type erasure, nếu target là generic type như Map<String, UserView> hoặc List<UserView>, hãy cung cấp đầy đủ kiểu:
+Because of Java type erasure, if the target is a generic type like Map<String, UserView> or List<UserView>, supply the complete type:
 
 ```java
 Map<String, UserView> result = mapper.convertValue(
@@ -308,7 +308,7 @@ Map<String, UserView> result = mapper.convertValue(
 );
 ```
 
-Hoặc:
+Or:
 
 ```java
 JavaType mapType = mapper.getTypeFactory()
@@ -321,27 +321,27 @@ JavaType mapType = mapper.getTypeFactory()
 Map<String, UserView> result = mapper.convertValue(source, mapType);
 ```
 
-Nếu chỉ truyền Map.class hoặc List.class, Jackson không có đủ thông tin tĩnh về kiểu phần tử và có thể tạo các giá trị dạng map/list/scalar tổng quát thay vì kiểu domain mong muốn.
+If only Map.class or List.class is passed, Jackson lacks static element type information and may produce generic map/list/scalar values instead of the desired domain types.
 
-### 6.2. Xử lý lỗi conversion
+### 6.2. Handling conversion errors
 
-Nếu source không thể ánh xạ sang target, convertValue thường báo lỗi runtime dạng IllegalArgumentException với nguyên nhân mapping ở bên trong. Hãy chuyển lỗi này thành lỗi input phù hợp ở API boundary, đồng thời giữ nguyên cause cho logging nội bộ.
+If source cannot map to target, convertValue typically throws a runtime IllegalArgumentException wrapping the underlying mapping cause. Translate this error into an appropriate input error at the API boundary while preserving the cause for internal logging.
 
-Không bắt mọi exception rồi trả target rỗng hoặc null. Cách đó biến payload không hợp lệ thành trạng thái có vẻ hợp lệ và làm lỗi khó tìm hơn.
+Do not catch all exceptions and return an empty or null target. Doing so turns an invalid payload into a seemingly valid state and makes bugs harder to trace.
 
-## 7. Những yếu tố cấu hình có thể làm thay đổi kết quả
+## 7. Configuration factors that can change the outcome
 
-Vì convertValue đi qua cơ chế serialize và deserialize, kết quả phụ thuộc cấu hình mapper.
+Because convertValue passes through serialization and deserialization machinery, results depend on mapper configuration.
 
-### 7.1. Annotation và visibility
+### 7.1. Annotations and visibility
 
-JsonProperty, JsonIgnore, JsonAlias, JsonInclude, access mode và visibility rules có thể thay đổi property được ghi hoặc đọc. Source có getter được serialize nhưng target không có setter/creator phù hợp có thể làm field bị bỏ qua hoặc gây lỗi tùy cấu hình.
+JsonProperty, JsonIgnore, JsonAlias, JsonInclude, access modes, and visibility rules can change which properties are written or read. A source with a serialized getter while the target lacks a matching setter/creator can cause fields to be ignored or trigger errors depending on configuration.
 
-Không giả định rằng mọi field Java đều được chuyển chỉ vì hai class có field cùng tên. Jackson hoạt động dựa trên property model mà nó phát hiện, không chỉ dựa vào reflection trên field.
+Do not assume every Java field is transferred simply because two classes share identically named fields. Jackson operates on the property model it discovers, not solely on raw field reflection.
 
-### 7.2. Naming strategy
+### 7.2. Naming strategies
 
-Nếu mapper dùng snake case:
+If the mapper uses snake case:
 
 ```java
 mapper.setPropertyNamingStrategy(
@@ -349,30 +349,30 @@ mapper.setPropertyNamingStrategy(
 );
 ```
 
-thì displayName có thể được biểu diễn bằng display_name. Mapping phụ thuộc tên property JSON và metadata của source/target. Nếu hai kiểu dùng tên khác nhau, có thể cần JsonProperty, alias hoặc mapper riêng.
+then displayName may be represented as display_name. Mapping depends on JSON property names and source/target metadata. If two types use different names, JsonProperty, aliases, or a dedicated mapper may be necessary.
 
-### 7.3. Custom serializer và deserializer
+### 7.3. Custom serializers and deserializers
 
-Custom serializer có thể chỉ ghi một phần source; custom deserializer có thể tạo target theo quy tắc riêng. Khi convertValue dùng mapper đã đăng ký các component đó, chúng có thể được gọi trong quá trình chuyển đổi.
+Custom serializers may write only part of the source; custom deserializers may construct targets under custom rules. When convertValue uses a mapper with those components registered, they may be invoked during conversion.
 
-Điều này có thể hữu ích, nhưng cũng khiến conversion có hành vi ngoài dự đoán nếu serializer/deserializer chứa side effect, đọc trạng thái toàn cục hoặc phụ thuộc context của request. Serializer nên tập trung vào representation; deserializer nên chuyển dữ liệu và kiểm tra cấu trúc/invariant phù hợp, không nên thực hiện thao tác nghiệp vụ bên ngoài.
+This can be useful, yet it also leads to unpredictable conversion behavior if serializers/deserializers have side effects, read global state, or rely on request context. Serializers should focus on representation; deserializers should convert data and check appropriate structure/invariants, not execute external business operations.
 
-### 7.4. Filter và view
+### 7.4. Filters and views
 
-Nếu writer/filter/view áp dụng trong đường serialize, một số property có thể không xuất hiện trong representation trung gian. Không dùng mapper có filter public để tạo bản sao nội bộ nếu filter đó cố ý loại field.
+If writers/filters/views apply along the serialization path, some properties may be absent from the intermediate representation. Do not use a mapper configured with public filters to make internal copies if those filters intentionally strip fields.
 
-Khi cần nhiều mục đích, tạo cấu hình mapper/writer tách biệt và đặt tên rõ cho từng use case. Đừng thay đổi cấu hình mapper dùng chung theo từng request.
+When serving multiple purposes, create separate mapper/writer configurations named clearly per use case. Do not mutate a shared mapper's configuration per request.
 
-## 8. Side effect khi chuyển đổi
+## 8. Side effects during conversion
 
-Mặc dù convertValue thường được dùng như một phép chuyển đổi dữ liệu, nó vẫn có thể gọi code của ứng dụng:
+Although convertValue is typically used as a data transformation, it can still execute application code:
 
-- Getter của source có thể tính toán hoặc thực hiện lazy loading.
-- Custom serializer có thể gọi service, ghi log hoặc mutate state nếu được viết không đúng trách nhiệm.
-- Constructor/setter của target có thể thay đổi state hoặc ném lỗi.
-- Custom deserializer có thể truy cập context hoặc gọi logic phụ.
+- Source getters may compute values or trigger lazy loading.
+- Custom serializers may invoke services, log output, or mutate state if written with improper responsibilities.
+- Target constructors/setters may alter state or throw errors.
+- Custom deserializers may access context or invoke auxiliary logic.
 
-Ví dụ getter:
+Getter example:
 
 ```java
 public String getDisplayName() {
@@ -381,30 +381,30 @@ public String getDisplayName() {
 }
 ```
 
-Khi Jackson serialize object, getter có thể được gọi. Nếu conversion được thực hiện nhiều lần trong vòng lặp hoặc trong đường nóng, side effect có thể gây khó hiểu và hiệu năng kém.
+When Jackson serializes the object, the getter may be invoked. If conversion runs repeatedly in a loop or on a hot path, side effects can cause confusion and poor performance.
 
-Giữ getter, serializer và constructor càng ít side effect càng tốt. Các thao tác như ghi audit, gửi message, cập nhật database hoặc kiểm tra quyền nên được thực hiện rõ ràng ở application service.
+Keep getters, serializers, and constructors as side-effect-free as possible. Operations like writing audits, sending messages, updating databases, or checking permissions should happen explicitly in application services.
 
-## 9. convertValue không phải cách cập nhật hoặc merge object
+## 9. convertValue is not a way to update or merge objects
 
-Một số code dùng convertValue để chuyển patch/request thành entity hiện có:
+Some code uses convertValue to turn a patch/request into an existing entity:
 
 ```java
 User updated = mapper.convertValue(request, User.class);
 ```
 
-Đoạn code này tạo target từ representation của request. Nó không tự hiểu rằng field thiếu có nghĩa giữ giá trị cũ, explicit null có nghĩa xóa, còn empty có nghĩa đặt rỗng. Nếu request chỉ chứa một phần field, các field còn lại có thể trở thành null/default hoặc bị bỏ theo constructor/configuration.
+This snippet builds a target from the request's representation. It does not automatically know that missing fields mean keep old values, explicit null means delete, and empty means set empty. If the request only contains a subset of fields, the remaining fields may become null/defaults or fail depending on constructors/configuration.
 
-Để cập nhật một object hiện có, hãy định nghĩa rõ semantics của update:
+To update an existing object, define update semantics explicitly:
 
-- PUT thường biểu diễn một representation hoàn chỉnh theo contract.
-- PATCH thường chỉ biểu diễn các thay đổi được yêu cầu.
-- Missing và explicit null cần được phân biệt nếu chúng có ý nghĩa khác nhau.
-- Nested object và collection cần chính sách replace, merge hoặc append cụ thể.
+- PUT usually represents a complete representation per contract.
+- PATCH usually represents only requested changes.
+- Missing and explicit null must be distinguished if they carry different meanings.
+- Nested objects and collections need explicit replace, merge, or append policies.
 
-Jackson có API update như readerForUpdating/updateValue và annotation JsonMerge cho một số trường hợp merge. Những API đó có semantics riêng theo kiểu property và cấu hình; chúng cũng không tự thực hiện business validation hay bảo đảm deep merge cho mọi object graph. Hãy viết logic update domain tường minh khi hành vi thay đổi dữ liệu quan trọng.
+Jackson provides update APIs like readerForUpdating/updateValue and the JsonMerge annotation for certain merge cases. Those APIs have their own semantics per property type and configuration; they also do not perform business validation or guarantee deep merges across arbitrary object graphs. Write explicit domain update logic whenever data mutation semantics are critical.
 
-Ví dụ patch DTO:
+Patch DTO example:
 
 ```java
 public record UpdateProfileRequest(
@@ -413,9 +413,9 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Một presence wrapper như JsonNullable (từ thư viện OpenAPI/nullable support tương ứng) có thể phân biệt property không được gửi với property được gửi null. Nếu không dùng thư viện, có thể tạo kiểu FieldUpdate<T> riêng với cờ presence.
+A presence wrapper such as JsonNullable (from OpenAPI/nullable support libraries) can distinguish unsent properties from properties sent as null. Without a library, you can create your own FieldUpdate<T> type carrying a presence flag.
 
-Sau đó service áp dụng ý nghĩa:
+Then the service applies the meaning:
 
 ```java
 if (request.displayName().isPresent()) {
@@ -427,24 +427,24 @@ if (request.phone().isPresent()) {
 }
 ```
 
-Ví dụ chỉ minh họa presence semantics; API thực tế phải xác định rõ null được phép hay không và domain method chịu trách nhiệm kiểm tra invariant.
+This example only illustrates presence semantics; the real API must clarify whether null is allowed, and domain methods are responsible for enforcing invariants.
 
-## 10. Khi nào cần deep copy thật sự?
+## 10. When is a real deep copy needed?
 
-Trước khi viết copy logic, xác định mục tiêu:
+Before writing copy logic, clarify the goal:
 
-| Mục tiêu | Cách phù hợp |
+| Goal | Appropriate approach |
 |---|---|
-| Tạo DTO response khác shape | Mapper tường minh hoặc convertValue nếu mapping đơn giản |
-| Tạo snapshot bất biến | Copy constructor/factory và collection immutable |
-| Tách graph mutable khỏi source | Deep-copy logic có chủ đích cho từng kiểu node |
-| Nhân bản entity có identity/persistence state | Thiết kế clone domain riêng; không sao chép tùy tiện ID/version/proxy |
-| Lưu trữ hoặc truyền dữ liệu | Serialization theo contract; không gọi đó là clone |
-| Giữ graph có shared references/cycles | Copy algorithm có identity map hoặc cơ chế reference rõ ràng |
+| Create a response DTO with a different shape | Explicit mapper or convertValue if mapping is simple |
+| Create an immutable snapshot | Copy constructor/factory and immutable collections |
+| Detach mutable graph from source | Intentional deep-copy logic per node type |
+| Clone entities with identity/persistence state | Dedicated domain clone design; do not blindly copy ID/version/proxies |
+| Store or transmit data | Serialization per contract; do not call that cloning |
+| Preserve graphs with shared references/cycles | Copy algorithm with an identity map or explicit reference mechanism |
 
 ### 10.1. Copy constructor
 
-Với model nhỏ, copy constructor dễ đọc và thể hiện rõ chính sách:
+For small models, a copy constructor is readable and clearly expresses policy:
 
 ```java
 public final class ProfileSnapshot {
@@ -462,48 +462,48 @@ public final class ProfileSnapshot {
 }
 ```
 
-Ở đây:
+Here:
 
-- String được chia sẻ vì bất biến.
-- Address được sao chép thành kiểu snapshot riêng.
-- List được tạo mới và không thể sửa.
-- Quy tắc không sao chép entity ID hoặc resource nội bộ có thể được thể hiện rõ trong constructor.
+- String is shared because it is immutable.
+- Address is copied into a dedicated snapshot type.
+- List is newly created and unmodifiable.
+- Rules for not copying entity IDs or internal resources can be expressed explicitly in the constructor.
 
-### 10.2. Deep copy graph có identity map
+### 10.2. Deep-copying graphs with an identity map
 
-Nếu graph có shared reference hoặc cycle, copy algorithm cần map từ object nguồn sang object bản sao:
+If a graph has shared references or cycles, the copy algorithm needs a map from source objects to copied objects:
 
 ```java
 IdentityHashMap<Object, Object> copies = new IdentityHashMap<>();
 ```
 
-Khi gặp một node:
+When visiting a node:
 
-1. Nếu node đã có trong identity map, trả về bản sao đã tạo.
-2. Nếu chưa có, tạo object rỗng/khởi tạo phù hợp.
-3. Đăng ký source → copy trước khi đi sâu vào các node con.
-4. Sao chép các property và collection theo chính sách.
+1. If the node is already in the identity map, return the already-created copy.
+2. If not, allocate/initialize an appropriate empty object.
+3. Register source → copy before recursing into child nodes.
+4. Copy properties and collections per policy.
 
-Đăng ký bản sao trước khi đệ quy giúp xử lý cycle. Dùng IdentityHashMap thay vì HashMap khi việc nhận diện phải dựa trên object identity chứ không dựa trên equals().
+Registering the copy before recursing handles cycles. Use IdentityHashMap rather than HashMap when recognition must rely on object identity instead of equals().
 
-Không có một thuật toán generic an toàn cho mọi class Java. Mỗi loại node có thể cần chính sách riêng cho immutable values, entity identity, resource, proxy và collection.
+There is no single generic algorithm safe for every Java class. Each node type may require its own policy for immutable values, entity identity, resources, proxies, and collections.
 
-### 10.3. Serialization round-trip chỉ phù hợp khi contract cho phép
+### 10.3. Serialization round-trip only fits when the contract allows it
 
-Một số ứng dụng dùng:
+Some applications use:
 
 ```java
 byte[] bytes = mapper.writeValueAsBytes(source);
 Target copy = mapper.readValue(bytes, Target.class);
 ```
 
-Đây là serialize rồi deserialize thực sự. Nó hữu ích khi mục tiêu là tạo representation JSON hoặc kiểm tra tương thích schema. Nhưng nó vẫn chịu các giới hạn của representation: field bị ignore có thể mất, identity có thể thay đổi, vòng tham chiếu cần cấu hình, kiểu resource không thể clone và business validation không tự chạy.
+This is actual serialization followed by deserialization. It is useful when the goal is producing a JSON representation or verifying schema compatibility. Yet it remains bound by representation limits: ignored fields may be lost, identity may change, cycles need configuration, resource types cannot be cloned, and business validation does not run automatically.
 
-Nếu mục tiêu là clone, hãy dùng copy API được định nghĩa cho model đó. Nếu mục tiêu là kiểm tra contract JSON, hãy test serialize/deserialize round-trip như một test riêng và gọi đúng tên nó.
+If the goal is cloning, use a copy API defined for that model. If the goal is verifying the JSON contract, test serialize/deserialize round-trips as a dedicated test and name it accordingly.
 
-## 11. Dùng mapper tường minh cho quy tắc chuyển đổi quan trọng
+## 11. Using explicit mappers for important transformation rules
 
-Khi mapping cần đổi tên, chuẩn hóa hoặc tính toán, mapper tường minh giúp code review được:
+When mapping requires renaming, normalization, or computation, an explicit mapper keeps code reviewable:
 
 ```java
 public final class UserMapper {
@@ -521,19 +521,19 @@ public final class UserMapper {
 }
 ```
 
-MapStruct cũng có thể sinh code mapping tĩnh và giảm boilerplate. Tuy vậy, MapStruct hay mapper thủ công vẫn chỉ là mapping; chúng không tự xác nhận mọi quy tắc nghiệp vụ nếu không được thiết kế để gọi validation/domain method.
+MapStruct can also generate static mapping code and reduce boilerplate. Even so, MapStruct or manual mappers are still just mapping; they do not enforce all business rules unless designed to invoke validation/domain methods.
 
-Đối với mapping quan trọng, nên:
+For critical mappings, you should:
 
-- Viết tên method theo ý nghĩa nghiệp vụ (toPublicProfile, toPaymentCommand).
-- Không dùng một mapper tổng quát cho mọi boundary.
-- Kiểm soát field nhạy cảm và field bị bỏ.
-- Đặt validation ở DTO/domain/use-case layer.
-- Test cả field mapping và các trường hợp không hợp lệ.
+- Name methods after business intent (toPublicProfile, toPaymentCommand).
+- Avoid using a single generic mapper across all boundaries.
+- Control sensitive fields and omitted fields.
+- Place validation in DTO/domain/use-case layers.
+- Test both field mapping and invalid cases.
 
-## 12. Kiểm tra DTO bằng Bean Validation
+## 12. Validating DTOs with Bean Validation
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateTransferRequest(
@@ -552,7 +552,7 @@ public record CreateTransferRequest(
 ) {}
 ```
 
-Gọi validation một cách tường minh nếu code không chạy trong Spring MVC request pipeline:
+Invoke validation explicitly if the code does not run inside a Spring MVC request pipeline:
 
 ```java
 Set<ConstraintViolation<CreateTransferRequest>> violations =
@@ -563,13 +563,13 @@ if (!violations.isEmpty()) {
 }
 ```
 
-Bean Validation phù hợp cho điều kiện trên dữ liệu request như blank, length, range, format và class-level relationship. Nó không tự kiểm tra database hoặc quyền truy cập.
+Bean Validation fits input data conditions such as blank, length, range, format, and class-level relationships. It does not check databases or access permissions automatically.
 
-Đừng nhầm JsonProperty(required = true) với Bean Validation. required chủ yếu có ý nghĩa metadata cho creator properties trong một số đường databinding; nó không thay thế đầy đủ validation trên mọi mutable field. Nếu cần field bắt buộc, hãy dùng constructor/creator phù hợp và/hoặc validator rõ ràng.
+Do not confuse JsonProperty(required = true) with Bean Validation. required primarily serves as metadata for creator properties in certain databinding paths; it does not fully replace validation across all mutable fields. When fields are required, use appropriate constructors/creators and/or explicit validators.
 
-## 13. Kiểm tra quy tắc nghiệp vụ ở use-case layer
+## 13. Checking business rules in the use-case layer
 
-Một chuyển khoản có thể có DTO hợp lệ về mặt cấu trúc nhưng không hợp lệ về nghiệp vụ:
+A transfer may have a structurally valid DTO yet still be invalid under business rules:
 
 ```java
 public TransferReceipt transfer(
@@ -592,30 +592,30 @@ public TransferReceipt transfer(
 }
 ```
 
-Ví dụ này minh họa thứ tự trách nhiệm:
+This example illustrates the order of responsibilities:
 
-1. Validate dữ liệu request.
-2. Tải domain state cần thiết.
-3. Xác thực quyền của actor.
-4. Kiểm tra quy tắc use case.
-5. Thực hiện domain operation và lưu kết quả trong transaction phù hợp.
+1. Validate request data.
+2. Load required domain state.
+3. Verify the actor's permissions.
+4. Check use-case rules.
+5. Execute domain operations and persist results inside an appropriate transaction.
 
-convertValue không thể thay thế các bước này vì chúng phụ thuộc actor, database, thời điểm và trạng thái giao dịch.
+convertValue cannot replace these steps because they depend on the actor, database, timing, and transaction state.
 
-## 14. Cấu hình mapper riêng cho từng boundary
+## 14. Configuring separate mappers per boundary
 
-Một mapper dùng chung có thể chứa:
+A shared mapper may contain:
 
-- Naming strategy.
-- Custom serializer/deserializer.
-- Mix-in.
-- Filter provider/view.
-- Module cho date/time, money hoặc domain types.
-- Coercion và unknown-property policy.
+- Naming strategies.
+- Custom serializers/deserializers.
+- Mix-ins.
+- Filter providers/views.
+- Modules for date/time, money, or domain types.
+- Coercion and unknown-property policies.
 
-Nếu dùng cùng mapper để chuyển entity nội bộ thành DTO public, một serializer/filter được cấu hình cho output public có thể làm mất field khi chuyển đổi nội bộ. Ngược lại, mapper nội bộ có thể đưa field không nên có vào DTO public nếu mapping quá rộng.
+If the same mapper is used to convert internal entities into public DTOs, a serializer/filter configured for public output may drop fields during internal conversions. Conversely, an internal mapper might leak unintended fields into public DTOs if mappings are overly broad.
 
-Hãy tạo cấu hình theo boundary khi cần:
+Create configurations per boundary when needed:
 
 ```java
 ObjectMapper apiMapper = JsonMapper.builder()
@@ -628,42 +628,42 @@ ObjectMapper internalMapper = JsonMapper.builder()
     .build();
 ```
 
-Đây là ví dụ khái niệm. Không nhất thiết phải có nhiều mapper nếu cấu hình giống nhau; mục tiêu là tránh một cấu hình presentation hoặc security-specific vô tình ảnh hưởng một use case khác.
+This is a conceptual example. Multiple mappers are unnecessary if configurations match; the goal is preventing presentation- or security-specific settings from accidentally affecting another use case.
 
-## 15. Hiệu năng và bộ nhớ
+## 15. Performance and memory
 
-convertValue thường tiết kiệm hơn tạo JSON string trung gian, nhưng vẫn có chi phí serialize và deserialize:
+convertValue generally saves overhead compared to creating an intermediate JSON string, yet still incurs serialization and deserialization costs:
 
-- Getter và serializer của source được thực thi.
-- Token được ghi vào buffer.
-- Deserializer tạo target và các object con cần thiết.
-- Collection/map có thể được cấp phát.
-- Custom serializer/deserializer có thể làm tăng CPU hoặc tạo object phụ.
+- Source getters and serializers execute.
+- Tokens are written into a buffer.
+- Deserializers instantiate the target and required child objects.
+- Collections/maps may be allocated.
+- Custom serializers/deserializers can increase CPU usage or allocate auxiliary objects.
 
-Không dùng convertValue trong vòng lặp lớn nếu mapping tường minh đơn giản hơn và đã được chứng minh hiệu năng tốt hơn. Ngược lại, không tự viết mapper thủ công chỉ dựa trên giả định nhanh hơn; đo bằng workload thực tế.
+Do not use convertValue inside large loops if explicit mapping is simpler and proven faster. Conversely, do not write manual mappers solely on the assumption they are faster; measure with realistic workloads.
 
-Với payload hoặc collection rất lớn, ưu tiên streaming hoặc xử lý từng phần tử. Tránh tạo thêm Map<String, Object>/JsonNode toàn bộ chỉ để chuyển đổi nếu đích có thể được đọc trực tiếp.
+For very large payloads or collections, prefer streaming or element-by-element processing. Avoid creating an extra full Map<String, Object>/JsonNode just to convert if the target can be read directly.
 
-## 16. Những lỗi thường gặp
+## 16. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Bản sao thiếu field | Serializer, annotation hoặc filter đã loại property | Kiểm tra representation nguồn trước khi deserialize. |
-| Object con vẫn dùng chung reference | Giả định conversion luôn deep-copy graph | Xác định copy contract và test identity từng node mutable. |
-| Shared reference bị tách thành hai object | JSON tree không giữ aliasing mặc định | Dùng identity/reference metadata hoặc copy algorithm có identity map. |
-| Chuyển đổi thành công nhưng request sai nghiệp vụ | Nhầm binding với business validation | Gọi DTO validator và use-case/domain checks riêng. |
-| NotBlank không được thực thi | Chỉ gọi convertValue | Gọi Bean Validator hoặc dùng validation pipeline của framework. |
-| Field thiếu bị đặt null/default | Dùng conversion cho partial update | Dùng patch DTO có presence semantics và apply update rõ ràng. |
-| Mapper public làm mất dữ liệu nội bộ | Filter/view/serializer dùng chung | Tách mapper/writer theo boundary và mục đích. |
-| Mapping chạy getter hoặc code phụ không mong muốn | Getter/custom serializer có side effect | Giữ mapping code thuần và tách side effect sang service. |
-| Generic collection có phần tử kiểu Map | Chỉ truyền List.class hoặc Map.class | Dùng TypeReference hoặc JavaType đầy đủ. |
-| Lỗi conversion bị che giấu | Catch exception rồi trả object rỗng/null | Chuyển lỗi thành validation/mapping error rõ ràng. |
+| Copy is missing fields | Serializers, annotations, or filters excluded properties | Inspect source representation before deserializing. |
+| Child objects still share references | Assuming conversion always deep-copies graphs | Define a copy contract and test identity on every mutable node. |
+| Shared reference splits into two objects | JSON trees do not preserve aliasing by default | Use identity/reference metadata or a copy algorithm with an identity map. |
+| Conversion succeeds yet request breaks business rules | Confusing binding with business validation | Invoke DTO validators and use-case/domain checks separately. |
+| NotBlank is not enforced | Only calling convertValue | Invoke Bean Validator or use the framework's validation pipeline. |
+| Missing fields become null/defaults | Using conversion for partial updates | Use a patch DTO with presence semantics and apply updates explicitly. |
+| Public mapper drops internal data | Shared filters/views/serializers | Separate mappers/writers by boundary and purpose. |
+| Mapping triggers getters or unwanted side effects | Getters/custom serializers have side effects | Keep mapping code pure and move side effects into services. |
+| Generic collection elements become Maps | Passing only List.class or Map.class | Supply full TypeReference or JavaType. |
+| Conversion errors are hidden | Catching exceptions and returning empty/null objects | Translate errors into clear validation/mapping errors. |
 
-## 17. Kiểm thử conversion đúng mục tiêu
+## 17. Testing conversion for the right goals
 
-Không có một test duy nhất chứng minh convertValue vừa clone sâu vừa validate nghiệp vụ. Hãy tách test theo contract.
+No single test proves convertValue both deep-copies and validates business rules. Separate tests by contract.
 
-### 17.1. Test mapping field
+### 17.1. Testing field mapping
 
 ```java
 @Test
@@ -678,53 +678,53 @@ void convertsUserToProfile() {
 }
 ```
 
-### 17.2. Test field bị loại theo representation
+### 17.2. Testing fields excluded by representation
 
-Tạo source có cả public field và internal field. Chạy conversion bằng đúng mapper/filter được sử dụng trong production và xác nhận field bị loại hoặc được giữ theo contract. Test này phát hiện cấu hình mapper làm mất dữ liệu ngoài dự kiến.
+Create a source with both public fields and internal fields. Run conversion using the exact mapper/filter used in production and verify fields are excluded or preserved per contract. This test catches mapper configurations that unexpectedly drop data.
 
-### 17.3. Test deep-copy requirements
+### 17.3. Testing deep-copy requirements
 
-Nếu use case thật sự cần copy sâu, kiểm tra:
+If a use case genuinely needs deep copying, verify:
 
-- Root object là instance khác.
-- Mỗi nested mutable node cần độc lập là instance khác.
-- Thay đổi source không làm thay đổi copy.
-- Shared reference cần giữ được topology đã định nghĩa.
-- Vòng tham chiếu được giữ hoặc bị từ chối theo policy.
-- Immutable value có thể được chia sẻ.
+- The root object is a distinct instance.
+- Each mutable nested node requiring independence is a distinct instance.
+- Mutating the source does not mutate the copy.
+- Shared references preserve the defined topology.
+- Reference cycles are preserved or rejected per policy.
+- Immutable values may be shared.
 
-### 17.4. Test validation độc lập
+### 17.4. Testing validation independently
 
-Gọi Bean Validator và domain factory với dữ liệu sai. Xác nhận:
+Invoke Bean Validator and domain factories with invalid data. Verify:
 
-- DTO constraint bị phát hiện.
-- Constructor/factory từ chối invariant sai.
-- Use case từ chối quyền hoặc trạng thái không hợp lệ.
-- convertValue thành công không làm test validation tự động pass.
+- DTO constraints catch invalid input.
+- Constructors/factories reject broken invariants.
+- Use cases reject invalid permissions or states.
+- Successful convertValue does not cause validation tests to pass automatically.
 
-### 17.5. Test patch semantics
+### 17.5. Testing patch semantics
 
-Với PATCH DTO, test riêng:
+For PATCH DTOs, separately test:
 
-- Field không được gửi.
-- Field được gửi với null.
-- Field được gửi với empty string.
-- Nested object thiếu một property.
-- Collection rỗng và collection null.
+- Unsent fields.
+- Fields sent as null.
+- Fields sent as empty string.
+- Nested objects missing a property.
+- Empty collections and null collections.
 
-Xác nhận update giữ, xóa, thay thế hoặc merge theo contract; không suy ra semantics từ kết quả mặc định của convertValue.
+Assert that updates keep, delete, replace, or merge according to contract; do not infer semantics from default convertValue behavior.
 
-## 18. Quy trình chọn công cụ
+## 18. Tool selection workflow
 
-1. Nếu cần đổi shape dữ liệu đơn giản giữa hai kiểu Jackson hiểu được, dùng convertValue.
-2. Nếu cần generic target, truyền TypeReference hoặc JavaType đầy đủ.
-3. Nếu cần clone sâu, định nghĩa graph copy contract và dùng copy constructor/factory hoặc copy algorithm có identity map.
-4. Nếu cần tạo snapshot, ưu tiên DTO/value object bất biến và collection immutable.
-5. Nếu cần mapping có quy tắc hoặc tính toán, dùng mapper tường minh/MapStruct và viết test cho từng quy tắc.
-6. Nếu cần validate request, dùng Bean Validation hoặc custom validation ở boundary.
-7. Nếu cần bảo vệ domain invariant, đặt điều kiện trong constructor/factory/domain method.
-8. Nếu cần kiểm tra quyền hoặc trạng thái bên ngoài, thực hiện trong use-case/application service.
-9. Nếu cần update/patch, định nghĩa rõ missing/null/empty và merge semantics; không dùng conversion như phép merge ngầm.
-10. Test mapping, identity, validation, field loss và update behavior như các yêu cầu độc lập.
+1. If you need simple shape conversion between two Jackson-compatible types, use convertValue.
+2. If you need a generic target, pass a full TypeReference or JavaType.
+3. If you need deep cloning, define a graph copy contract and use copy constructors/factories or a copy algorithm with an identity map.
+4. If you need snapshots, prefer immutable DTOs/value objects and immutable collections.
+5. If you need rule-based or computed mapping, use explicit mappers/MapStruct and write tests for each rule.
+6. If you need request validation, use Bean Validation or custom validation at the boundary.
+7. If you need to protect domain invariants, place checks in constructors/factories/domain methods.
+8. If you need authorization or external state checks, perform them in use-case/application services.
+9. If you need update/patch, clearly define missing/null/empty and merge semantics; do not use conversion as an implicit merge.
+10. Test mapping, identity, validation, field loss, and update behavior as independent requirements.
 
-ObjectMapper.convertValue là công cụ chuyển đổi cấu trúc tiện lợi, không phải hợp đồng sao chép sâu và cũng không phải validator nghiệp vụ. Hãy dùng nó khi representation nguồn và đích tương thích, đồng thời hiểu rõ serializer/deserializer đang tham gia. Khi cần object graph độc lập, hãy định nghĩa chính sách copy cụ thể; khi cần dữ liệu hợp lệ, hãy xác nhận constraint và business rule ở đúng tầng trước khi thực hiện use case.
+ObjectMapper.convertValue is a convenient structural conversion tool, not a deep-copy contract and not a business validator. Use it when source and target representations are compatible while understanding the serializers/deserializers involved. When independent object graphs are required, define an explicit copy policy; when valid data is required, enforce constraints and business rules at the appropriate layers before executing the use case.

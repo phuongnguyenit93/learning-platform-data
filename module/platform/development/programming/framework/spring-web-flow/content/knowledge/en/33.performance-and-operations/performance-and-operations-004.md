@@ -1,43 +1,43 @@
-# Theo dõi số lần khởi chạy, hoàn thành, hủy và hết hạn
+# Tracking Launch, Completion, Cancellation, and Expiration Counts
 
-## 1. Vì sao phải đo vòng đời của flow?
+## 1. Why Measure the Flow Lifecycle?
 
-Trong **Spring Web Flow**, một người dùng có thể đi qua nhiều `view-state`, phát `event` để kích hoạt `transition`, gọi `subflow` và cuối cùng hoàn thành hoặc hủy hành trình. Ví dụ quy trình `checkout` gồm **nhập địa chỉ → xem lại → xác nhận**. Nhìn số lượng HTTP 200 hoặc số lượt truy cập URL `/checkout` chưa cho biết có bao nhiêu người **thực sự hoàn thành** đơn hàng.
+In **Spring Web Flow**, a user can pass through multiple `view-state`s, fire `event`s to trigger `transition`s, invoke `subflow`s, and finally complete or cancel the journey. For example, a `checkout` process goes **enter address → review → confirm**. Looking only at HTTP 200 counts or visits to the `/checkout` URL does not tell you how many people **actually completed** an order.
 
-Với chương **Hiệu năng và vận hành**, chúng ta cần đo các sự kiện theo **vòng đời một flow execution**, thay vì chỉ theo từng HTTP request. Bốn số liệu cốt lõi là:
+For the **Performance and Operations** chapter, we need to measure events across **a flow execution's lifecycle**, rather than solely per HTTP request. The four core metrics are:
 
-- **Khởi chạy:** bao nhiêu execution mới đã được tạo thành công.
-- **Hoàn thành:** bao nhiêu execution kết thúc qua outcome nghiệp vụ được định nghĩa là thành công.
-- **Hủy:** bao nhiêu execution kết thúc qua outcome nghiệp vụ được định nghĩa là hủy.
-- **Hết hạn:** bao nhiêu execution mất khả năng tiếp tục vì thời hạn/lưu trữ, hoặc bao nhiêu lần người dùng *gặp* execution key không còn tồn tại.
+- **Started:** how many new executions were successfully created.
+- **Completed:** how many executions ended via a business outcome defined as success.
+- **Cancelled:** how many executions ended via a business outcome defined as cancellation.
+- **Expired:** how many executions lost the ability to continue due to expiration/storage limits, or how many times users *encountered* a flow execution key that no longer exists.
 
-Trong thực tế, số liệu “hết hạn” cần được diễn giải rất cẩn thận: **một execution hết hạn không nhất thiết phát sinh một callback kết thúc flow**. Nếu người dùng đóng tab và không quay lại, Web Flow có thể không nhận thêm request nào để thông báo cho listener. Ngoài ra, lỗi “không tìm thấy execution” không chứng minh chắc chắn nguyên nhân là timeout; key sai, phiên không còn hoặc snapshot bị loại cũng có thể gây ra lỗi tương tự.
+In practice, the "expired" metric must be interpreted very carefully: **an expired execution does not necessarily fire a flow-ended callback**. If the user closes the tab and never returns, Web Flow may receive no further request to notify listeners. Furthermore, an "execution not found" error does not conclusively prove the cause was a timeout; a wrong key, missing session, or evicted snapshot can cause the same error.
 
-**Mục tiêu:** thiết lập cách đo nhất quán, có thể kiểm thử và dùng trong dashboard, đồng thời không làm lộ thông tin người dùng hay tạo chi phí lớn cho ứng dụng.
+**Goal:** establish consistent, testable measurement suitable for dashboards, without leaking user data or imposing heavy overhead on the application.
 
-## 2. Phân biệt định nghĩa flow, execution, session và request
+## 2. Distinguishing Flow Definition, Execution, Session, and Request
 
-Một định nghĩa flow có ID `checkout` có thể được hàng nghìn người khởi chạy. Mỗi lần chạy cụ thể là một **flow execution**; execution có thể chứa nhiều **flow session** khi gọi subflow. Mỗi session có nhiều lượt HTTP request để khởi chạy, hiển thị view, submit form, kiểm tra validation hoặc chuyển state.
+A flow definition with ID `checkout` can be launched by thousands of users. Each specific run is a **flow execution**; an execution can contain multiple **flow sessions** when invoking subflows. Each session spans multiple HTTP requests to launch, render views, submit forms, validate, or transition states.
 
-| Đơn vị | Ví dụ | Có nên dùng làm “một lượt khởi chạy”? |
+| Unit | Example | Should This Count as "One Launch"? |
 | --- | --- | --- |
-| Flow definition | `checkout` trong `FlowDefinitionRegistry` | Không, một definition phục vụ nhiều người |
-| Root flow execution | Một lần bắt đầu checkout | **Có**, một lượt khởi chạy |
-| Flow session của subflow | `verifyAddress` được checkout gọi | Không cộng như một checkout mới |
-| HTTP request | POST `_eventId_review` hoặc GET tài nguyên | Không, một execution có nhiều request |
-| Render view | Màn hình nhập địa chỉ render lại sau validation | Không, có thể render nhiều lần ở cùng state |
-| Flow end-state | `placed` hoặc `cancelled` | Thường là sự kiện kết thúc của root execution |
-| Execution key/snapshot | Khóa do Web Flow sinh để resume | Không, khóa có thể thay đổi theo snapshot |
+| Flow definition | `checkout` in `FlowDefinitionRegistry` | No, one definition serves many users |
+| Root flow execution | One start of checkout | **Yes**, one launch |
+| Subflow's flow session | `verifyAddress` called by checkout | Do not add as a new checkout |
+| HTTP request | POST `_eventId_review` or GET resource | No, one execution has many requests |
+| View render | Address entry screen re-rendered after validation | No, can render multiple times in the same state |
+| Flow end-state | `placed` or `cancelled` | Typically the termination event of the root execution |
+| Execution key/snapshot | Key generated by Web Flow for resume | No, the key can change across snapshots |
 
-### Một ví dụ dễ đếm sai
+### An Easy-to-Miscount Example
 
-Một người dùng đi qua hành trình:
+A user walks through the journey:
 
 ```mermaid
 stateDiagram-v2
     [*] --> cart
     cart --> address: next
-    address --> address: invalid / render lại
+    address --> address: invalid / re-render
     address --> verifyAddress: verify / subflow
     verifyAddress --> review: verified
     review --> address: back
@@ -46,65 +46,65 @@ stateDiagram-v2
     placed --> [*]
 ```
 
-Người dùng có thể tạo **nhiều request, nhiều view render và một subflow**, nhưng khi xét root execution `checkout`, đó vẫn là **1 khởi chạy, 1 hoàn thành, 0 hủy**. Nếu đếm mọi lần vào state `cart` hoặc mọi lần có callback `sessionStarted` mà không lọc subflow, dashboard sẽ phóng đại lưu lượng.
+The user may generate **many requests, multiple view renders, and a subflow**, yet for the root `checkout` execution, it is still **1 launch, 1 completion, 0 cancellations**. Counting every entry into `cart` or every `sessionStarted` callback without filtering subflows will inflate dashboard traffic numbers.
 
-## 3. Định nghĩa chính xác bốn sự kiện cần theo dõi
+## 3. Precisely Defining the Four Tracked Events
 
-Không nên bắt đầu bằng code ghi metric rồi mới đặt tên outcome. Hãy định nghĩa **hợp đồng đo lường** trước.
+Do not start by writing metric code and naming outcomes later. Define the **measurement contract** first.
 
-| Tên logic | Điểm phát sinh đề xuất | Ý nghĩa | Trường hợp không tính |
+| Logical Name | Proposed Emission Point | Meaning | Cases Excluded |
 | --- | --- | --- | --- |
-| `started` | Root flow session bắt đầu thành công | Một root execution mới | Render lại, resume, gọi subflow |
-| `completed` | Root flow kết thúc với outcome được ánh xạ là thành công | Người dùng tới end-state nghiệp vụ thành công | Chỉ bấm nút Confirm nhưng transaction thất bại |
-| `cancelled` | Root flow kết thúc với outcome được ánh xạ là hủy | Người dùng hoặc hệ thống đi đến nhánh hủy có chủ đích | Đóng tab không báo hủy; timeout |
-| `expired_confirmed` | Cơ chế repository/TTL có bằng chứng một root execution hết hạn | Một execution đã bị dọn do chính sách hết hạn | Resume key sai chưa được xác minh |
-| `resume_missing` | Server nhận request resume nhưng không tìm được execution/snapshot | Một **lần gặp lỗi** tiếp tục flow, chỉ là tín hiệu liên quan hết hạn | Không suy ra ngay một execution bị hết hạn |
+| `started` | Root flow session starts successfully | One new root execution | Re-renders, resumes, subflow calls |
+| `completed` | Root flow ends with an outcome mapped as success | User reached a successful business end-state | Clicking Confirm when the transaction fails |
+| `cancelled` | Root flow ends with an outcome mapped as cancellation | User or system reached an intentional cancellation branch | Closing tab without cancelling; timeout |
+| `expired_confirmed` | Repository/TTL mechanism has evidence a root execution expired | One execution removed due to expiration policy | Unverified invalid resume key |
+| `resume_missing` | Server receives a resume request but cannot find the execution/snapshot | One **failed attempt** to continue a flow; only a signal related to expiration | Do not immediately infer one expired execution |
 
-Người học có thể đặt tên ngoài hệ thống theo bốn nhóm nghiệp vụ, nhưng khi vận hành cần **tách số execution hết hạn có bằng chứng khỏi số lượt resume thất bại**. Hai người gửi lại cùng một URL cũ nhiều lần có thể làm `resume_missing` tăng nhiều lần trong khi chỉ liên quan một execution.
+Learners can label things externally in four business groups, but operationally you must **separate confirmed expired executions from failed resume attempts**. Two retries of the same old URL can increment `resume_missing` multiple times while relating to just one execution.
 
-### “Hoàn thành” không thể suy ra từ tên event
+### "Completed" Cannot Be Inferred from an Event Name
 
-Ví dụ event `confirm` chỉ thể hiện người dùng yêu cầu xác nhận. Flow có thể kiểm tra validation, kiểm tra tồn kho và thực hiện transaction trước khi tới `<end-state id="placed"/>`. Vì vậy **chỉ tăng bộ đếm completed khi flow thực sự kết thúc ở outcome `placed`**, không tăng khi nhận `_eventId_confirm`.
+For example, the `confirm` event only indicates the user requested confirmation. The flow may run validation, check inventory, and execute a transaction before reaching `<end-state id="placed"/>`. Therefore **only increment the completed counter when the flow actually terminates at outcome `placed`**, not upon receiving `_eventId_confirm`.
 
-Tương tự, event `back` không phải cancel; và HTTP status `302` không có nghĩa là flow thành công. Outcome phải được ánh xạ dựa trên **flow definition của từng hành trình**.
+Similarly, a `back` event is not a cancellation; and HTTP status `302` does not mean the flow succeeded. Outcomes must be mapped based on **each journey's flow definition**.
 
-## 4. Điểm gắn quan sát: FlowExecutionListener
+## 4. Observation Hook: `FlowExecutionListener`
 
-Spring Web Flow cung cấp `org.springframework.webflow.execution.listener.FlowExecutionListener` và lớp tiện ích `FlowExecutionListenerAdapter` để quan sát vòng đời flow mà không đưa code đo metric vào mỗi `view-state` hay controller.
+Spring Web Flow provides `org.springframework.webflow.execution.listener.FlowExecutionListener` and the convenience class `FlowExecutionListenerAdapter` to observe flow lifecycles without embedding metric code into every `view-state` or controller.
 
-Các callback liên quan:
+Relevant callbacks:
 
-| Callback | Khi nào hữu ích | Cẩn trọng |
+| Callback | When Useful | Caution |
 | --- | --- | --- |
-| `sessionStarted(context, session)` | Đếm lần khởi động của flow session | Subflow cũng có session; lọc root |
-| `sessionEnded(context, session, outcome, output)` | Đếm outcome kết thúc | Chỉ phân loại đúng outcome của root |
-| `eventSignaled(context, event)` | Phân tích event trong hành trình | Event không có nghĩa transition thành công |
-| `stateEntered(context, state, previousState)` | Quan sát state người dùng thật sự tới | Không dùng số lượt vào state làm số lượt launch |
-| `exceptionThrown(context, exception)` | Thu thập loại lỗi runtime | Không giả định exception là timeout |
-| `requestSubmitted(context)` / `requestProcessed(context)` | Theo dõi số request của flow | Một execution có nhiều request |
+| `sessionStarted(context, session)` | Count flow session starts | Subflows also have sessions; filter for root |
+| `sessionEnded(context, session, outcome, output)` | Count termination outcomes | Classify only root outcomes accurately |
+| `eventSignaled(context, event)` | Analyze events within a journey | An event does not guarantee a successful transition |
+| `stateEntered(context, state, previousState)` | Observe states users actually reach | Do not use state entry count as launch count |
+| `exceptionThrown(context, exception)` | Collect runtime error categories | Do not assume every exception is a timeout |
+| `requestSubmitted(context)` / `requestProcessed(context)` | Track flow request counts | One execution spans multiple requests |
 
-`FlowExecutionListenerAdapter` cho phép override các method cần thiết, còn phần còn lại giữ hành vi mặc định. Các callback chạy trong quá trình xử lý flow, vì vậy listener nên **nhẹ, không blocking**: cập nhật counter và trả về, không gọi API quan sát từ xa đồng bộ cho từng event.
+`FlowExecutionListenerAdapter` lets you override only the methods you need while keeping defaults for the rest. Callbacks execute inline during flow processing, so listeners should be **lightweight and non-blocking**: increment counters and return, never making synchronous remote observability calls per event.
 
 ```mermaid
 flowchart TD
     HTTP["Spring MVC / FlowHandlerAdapter"] --> E["FlowExecutor"]
     E --> L["FlowExecutionListener"]
     L --> ROOT{"Root session?"}
-    ROOT -->|Không: subflow| IGN["Không tăng started/ended của root"]
-    ROOT -->|Có: sessionStarted| S["Counter started +1"]
-    ROOT -->|Có: sessionEnded| O{"Outcome"}
+    ROOT -->|No: subflow| IGN["Do not increment root started/ended"]
+    ROOT -->|Yes: sessionStarted| S["Counter started +1"]
+    ROOT -->|Yes: sessionEnded| O{"Outcome"}
     O -->|placed| C["Counter ended, result=completed +1"]
     O -->|cancelled| X["Counter ended, result=cancelled +1"]
-    O -->|Khác| Y["Counter ended, result=other/failed +1"]
+    O -->|Other| Y["Counter ended, result=other/failed +1"]
 ```
 
-**Phân loại root:** `FlowSession` cung cấp mối quan hệ parent; một session không có parent là root, còn subflow có parent. Nếu dự án cần ghi metric riêng cho subflow, tạo một metric **khác** như `webflow.subflow.started` thay vì cộng vào số root execution.
+**Root classification:** `FlowSession` exposes its parent relationship; a session with no parent is the root, whereas a subflow has a parent. If the project needs separate metrics for subflows, create a **separate** metric such as `webflow.subflow.started` instead of adding to root executions.
 
-## 5. Thực hành: ghi metrics với Micrometer
+## 5. Hands-On: Recording Metrics with Micrometer
 
-`Micrometer` cung cấp `MeterRegistry` và `Counter`. Khi dùng Spring Boot Actuator, ứng dụng có thể xuất metrics sang Prometheus hoặc hệ thống quan sát khác; một ứng dụng Spring MVC truyền thống cũng có thể tự cấu hình `MeterRegistry` phù hợp.
+`Micrometer` provides `MeterRegistry` and `Counter`. With Spring Boot Actuator, applications can export metrics to Prometheus or other observability backends; a traditional Spring MVC application can likewise configure an appropriate `MeterRegistry`.
 
-Ví dụ tiếp theo giả định đã có dependency `io.micrometer:micrometer-core` và một bean `MeterRegistry`. Dự án muốn theo dõi flow `checkout` với các end-state:
+The following example assumes `io.micrometer:micrometer-core` is on the classpath and a `MeterRegistry` bean is present. The project wants to monitor the `checkout` flow with end-states:
 
 ```xml
 <end-state id="placed"/>
@@ -112,9 +112,9 @@ Ví dụ tiếp theo giả định đã có dependency `io.micrometer:micrometer
 <end-state id="failed"/>
 ```
 
-Đây là **đoạn trích** bên trong một định nghĩa `<flow>`, không phải file XML đứng độc lập. Tên end-state mang ý nghĩa nghiệp vụ do chính nhóm dự án quyết định.
+This is an **excerpt** inside a `<flow>` definition, not a standalone XML file. End-state names carry business semantics chosen by the project team.
 
-### 5.1. Listener đếm root execution và outcome
+### 5.1. Listener Counting Root Executions and Outcomes
 
 ```java
 package com.example.observability;
@@ -139,12 +139,12 @@ public final class WebFlowMetricsListener
     public void sessionStarted(
             RequestContext context, FlowSession session) {
         if (session.getParent() != null) {
-            return; // Subflow; không đếm một root launch mới.
+            return; // Subflow; do not count as a new root launch.
         }
 
         String flowId = session.getDefinition().getId();
         Counter.builder("webflow.execution.started")
-                .description("Số root flow execution đã khởi chạy")
+                .description("Number of launched root flow executions")
                 .tag("flow", flowId)
                 .register(registry)
                 .increment();
@@ -157,14 +157,14 @@ public final class WebFlowMetricsListener
             String outcome,
             MutableAttributeMap<?> output) {
         if (session.getParent() != null) {
-            return; // Không cộng outcome của subflow vào root.
+            return; // Do not fold subflow outcomes into root.
         }
 
         String flowId = session.getDefinition().getId();
         String result = classifyResult(flowId, outcome);
 
         Counter.builder("webflow.execution.ended")
-                .description("Số root execution kết thúc theo kết quả")
+                .description("Number of ended root executions by result")
                 .tag("flow", flowId)
                 .tag("result", result)
                 .register(registry)
@@ -183,19 +183,19 @@ public final class WebFlowMetricsListener
                 return "failed";
             }
         }
-        // Không tự coi mọi end-state khác là thành công.
+        // Do not assume every other end-state is a success.
         return "other";
     }
 }
 ```
 
-Trong ứng dụng thực tế, `classifyResult` nên dựa trên **bảng ánh xạ outcome của từng flow**, được quản lý cùng định nghĩa flow và có test. Nếu flow `registration` dùng `registered` thay vì `placed`, phải ánh xạ `registered → completed` rõ ràng; không suy đoán mọi ID chứa từ “done” đều thành công.
+In a real application, `classifyResult` should rely on a **per-flow outcome mapping table**, maintained alongside flow definitions and covered by tests. If a `registration` flow uses `registered` instead of `placed`, map `registered → completed` explicitly; never guess that any ID containing "done" means success.
 
-`sessionEnded(...)` ghi nhận các kết thúc mà listener được gọi. Nó **không mặc định nhận callback khi HTTP session bị hết hạn trong lúc người dùng đang đóng trình duyệt**, nên chưa giải quyết số liệu `expired_confirmed`.
+`sessionEnded(...)` records terminations where the listener is invoked. It **does not receive a callback by default when an HTTP session expires after the user closes their browser**, so it does not yet solve `expired_confirmed`.
 
-### 5.2. Đăng ký listener trên FlowExecutor
+### 5.2. Registering the Listener on `FlowExecutor`
 
-Một bean Spring đứng riêng không tự kích hoạt listener; phải nối listener vào `FlowExecutorBuilder`:
+A standalone Spring bean does not activate the listener automatically; you must wire it into `FlowExecutorBuilder`:
 
 ```java
 package com.example.config;
@@ -228,13 +228,13 @@ public class MetricsWebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Ví dụ giả định `flowRegistry` đã được tạo từ các XML definitions, và Spring MVC đã khai báo `FlowHandlerMapping`/`FlowHandlerAdapter`. Nếu ứng dụng đã có `@Bean flowExecutor(...)`, **chỉnh cấu hình bean hiện hữu** để đăng ký listener thay vì tạo thêm executor thứ hai.
+This example assumes `flowRegistry` is already built from XML definitions and Spring MVC declares `FlowHandlerMapping`/`FlowHandlerAdapter`. If the application already defines `@Bean flowExecutor(...)`, **modify the existing bean configuration** to register the listener instead of creating a second executor.
 
-Bạn cũng có thể đăng ký nhiều listener để đo metrics, log điều tra lỗi hoặc quản lý persistence; đảm bảo mọi listener có phụ thuộc đúng và không làm tăng thời gian xử lý request quá mức.
+You can also register multiple listeners for metrics, error investigation logging, or persistence management; ensure every listener has proper dependencies and does not excessively inflate request latency.
 
-## 6. Thời điểm hủy: phải map từ end-state chứ không đếm click
+## 6. Cancellation Timing: Map from End-State, Not Clicks
 
-Một flow có thể có nhiều cách hủy:
+A flow may have multiple ways to cancel:
 
 ```xml
 <view-state id="review" view="checkout/review">
@@ -246,42 +246,42 @@ Một flow có thể có nhiều cách hủy:
 <end-state id="cancelled"/>
 ```
 
-Đây là trích đoạn logic minh họa. Trong code nghiệp vụ, `saveOrder` cần được định nghĩa và thành công mới chuyển đến `placed`.
+This is an illustrative logic snippet. In business code, `saveOrder` must be defined and succeed before transitioning to `placed`.
 
-Với mô hình trên:
+In this model:
 
-- **Click Cancel** chỉ là một event. Nếu transition không tồn tại, validation/chặn quyền khiến event không được xử lý hoặc exception xảy ra, execution có thể chưa kết thúc; lúc đó **không được tăng** `cancelled`.
-- **Vào end-state `cancelled`** là một kết thúc có chủ đích. Listener nhận `sessionEnded(...)` rồi tăng bộ đếm `ended{result="cancelled"}` cho root session.
-- Người dùng **đóng tab**, mất mạng hoặc hết session mà không bấm Cancel **không thuộc nhóm cancelled**. Những execution ấy có thể tồn tại đến khi repository dọn dẹp hoặc bị phát hiện không thể resume.
+- **Clicking Cancel** is only an event. If the transition does not exist, validation/authorization blocks the event, or an exception occurs, the execution may not have ended; in that case **do not increment** `cancelled`.
+- **Entering end-state `cancelled`** is an intentional termination. The listener receives `sessionEnded(...)` and increments `ended{result="cancelled"}` for the root session.
+- Users **closing the tab**, losing connectivity, or letting the session expire without clicking Cancel **do not belong to `cancelled`**. Those executions may remain until repository cleanup or until detected as unresumable.
 
-Đối với flow có các end-state như `userCancelled`, `cancelPayment` và `sessionAborted`, nhóm phát triển phải thống nhất outcome nào nghĩa là hủy **do chủ đích của người dùng**, outcome nào nghĩa là lỗi/hệ thống dừng, tránh ép tất cả vào một nhãn “cancelled” thiếu ý nghĩa.
+For flows with end-states like `userCancelled`, `cancelPayment`, and `sessionAborted`, the development team must agree on which outcomes mean **user-initiated cancellation** versus errors/system aborts, avoiding lumping everything under a meaningless "cancelled" label.
 
-## 7. Theo dõi hết hạn: “execution hết hạn” khác “resume không tìm thấy”
+## 7. Tracking Expiration: "Expired Execution" vs. "Resume Missing"
 
-### 7.1. Vì sao FlowExecutionListener không đủ?
+### 7.1. Why `FlowExecutionListener` Is Not Enough
 
-Một execution có thể không tới end-state trong các tình huống:
+An execution may fail to reach an end-state in these scenarios:
 
-1. Người dùng đóng trình duyệt và không quay lại.
-2. HTTP session bị timeout trên server.
-3. Repository chỉ giữ một số lượng execution hoặc snapshot nhất định và loại bỏ bản cũ.
-4. Ứng dụng restart hoặc node không giữ được session/repository.
-5. Request cố resume với execution key bị sửa, không hợp lệ hoặc không thuộc session hiện tại.
+1. The user closes the browser and never returns.
+2. The HTTP session times out on the server.
+3. The repository keeps only a fixed number of executions or snapshots and evicts older ones.
+4. The application restarts or a node loses session/repository state.
+5. A request tries to resume with a tampered, invalid, or cross-session execution key.
 
-Không nên cho rằng `sessionEnded(...)` được gọi với outcome `expired` trong mọi tình huống trên. Khi phiên hết hạn mà **không có request nào**, Web Flow có thể không có cơ hội chạy callback lifecycle cho execution cũ.
+Do not assume `sessionEnded(...)` is called with an `expired` outcome in all of these scenarios. When a session expires with **no incoming request**, Web Flow may never get a chance to invoke lifecycle callbacks for the stale execution.
 
-Hai câu hỏi vận hành khác nhau:
+Two distinct operational questions:
 
-| Câu hỏi | Metric phù hợp | Cách thu thập |
+| Question | Appropriate Metric | How to Collect |
 | --- | --- | --- |
-| “Có bao nhiêu lần người dùng gặp một execution không thể tiếp tục?” | `webflow.resume.missing` | Quan sát request resume lỗi hoặc hook exception phù hợp |
-| “Có bao nhiêu root execution thực sự hết hạn?” | `webflow.execution.expired.confirmed` | Cần theo dõi lifecycle ở repository/session store hoặc trạng thái vận hành bền vững |
+| "How many times did users encounter an unresumable execution?" | `webflow.resume.missing` | Observe failed resume requests or hook the appropriate exception |
+| "How many root executions actually expired?" | `webflow.execution.expired.confirmed` | Requires lifecycle tracking in repository/session store or durable operational state |
 
-**Nhãn `expired_confirmed` chỉ nên dùng khi có bằng chứng loại bỏ do TTL**, không tự động từ exception `NoSuchFlowExecutionException`. Nếu không có cơ chế đó, dashboard nên ghi rõ “resume missing” hoặc “estimated expired”, không tuyên bố đo chính xác số lần hết hạn.
+**Only use the `expired_confirmed` label when there is evidence of TTL-driven eviction**, never automatically from `NoSuchFlowExecutionException`. Without such a mechanism, dashboards should clearly say "resume missing" or "estimated expired", rather than claiming an exact expiration count.
 
-### 7.2. Ví dụ đếm lần resume thất bại ở ranh giới HTTP
+### 7.2. Example Counting Failed Resumes at the HTTP Boundary
 
-Khi tích hợp Spring MVC, một flow cụ thể có thể dùng `AbstractFlowHandler` để xử lý exception tại ranh giới HTTP. Với dự án Spring Web Flow 3.x sử dụng Jakarta Servlet, ví dụ:
+In Spring MVC integration, a specific flow can use `AbstractFlowHandler` to handle exceptions at the HTTP boundary. For a Spring Web Flow 3.x project using Jakarta Servlet, for example:
 
 ```java
 package com.example.checkout.web;
@@ -318,12 +318,12 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
             return "contextRelative:/checkout/expired";
         }
 
-        return null; // Các lỗi khác để hạ tầng xử lý.
+        return null; // Let infrastructure handle other errors.
     }
 }
 ```
 
-Khai báo bean có tên trùng flow ID:
+Declare the bean with a name matching the flow ID:
 
 ```java
 @Bean(name = "checkout")
@@ -333,131 +333,131 @@ public CheckoutFlowHandler checkoutFlowHandler(
 }
 ```
 
-**Lưu ý triển khai:** Đây là một điểm quan sát **nếu exception đi qua hook custom handler**. Một cấu hình Web Flow khác có thể tự khởi động lại flow, xử lý exception ở adapter, MVC resolver, filter hoặc tầng repository trước khi hook này được gọi. Hãy kiểm tra bằng request có execution key không tồn tại và quan sát metric thực tế trong bản Web Flow đang dùng. Không nhân đôi số đếm nếu cũng ghi cùng lỗi ở `@ControllerAdvice` hoặc filter.
+**Implementation note:** This is an observation point **if the exception reaches the custom handler hook**. Another Web Flow setup may automatically restart the flow or handle the exception in the adapter, MVC resolver, filter, or repository layer before this hook is called. Test with a request bearing a non-existent execution key and verify the actual metric in your running Web Flow version. Do not double-count if the same error is also recorded in `@ControllerAdvice` or a filter.
 
-Ngay cả khi hook được gọi đúng, một người dùng gửi lại URL hết hiệu lực mười lần có thể tăng metric lên mười, **không có nghĩa mười execution đã hết hạn**.
+Even when the hook works as intended, one user resubmitting an expired URL ten times increments the metric by ten, **which does not mean ten executions expired**.
 
-### 7.3. Muốn biết số execution thực sự bị hết hạn?
+### 7.3. Need to Know How Many Executions Actually Expired?
 
-Để báo cáo chính xác hơn, xây dựng một lớp **quan sát trạng thái execution** riêng với mỗi root execution có một ID ổn định do ứng dụng cấp, độc lập với key snapshot của Web Flow:
+For more accurate reporting, build a separate **execution state tracking** layer where each root execution gets an application-issued stable ID independent of Web Flow's snapshot key:
 
 ```text
-run_id            UUID nội bộ, không đưa vào label metrics
+run_id            internal UUID, never put into metric labels
 flow_id           checkout / registration / ...
-started_at        mốc khởi chạy
-last_activity_at  mốc request gần nhất được xử lý
+started_at        launch timestamp
+last_activity_at  timestamp of most recently processed request
 terminal_status   ACTIVE | COMPLETED | CANCELLED | FAILED | EXPIRED
-ended_at          thời điểm kết thúc, nếu có
-expires_at        mốc hết hạn dự kiến theo chính sách thực tế
+ended_at          termination timestamp, if any
+expires_at        expected expiration timestamp per actual policy
 ```
 
-Thuật toán ở mức thiết kế:
+Design-level algorithm:
 
 ```text
-Khi root session bắt đầu:
-    sinh run_id; ghi ACTIVE với started_at
-    tăng started đúng một lần
+When root session starts:
+    generate run_id; record ACTIVE with started_at
+    increment started exactly once
 
-Khi một request của execution được xử lý:
-    cập nhật last_activity_at nếu run vẫn ACTIVE
+When a request for the execution is processed:
+    update last_activity_at if run is still ACTIVE
 
-Khi root session kết thúc bằng outcome:
+When root session ends with an outcome:
     UPDATE run SET terminal_status = COMPLETED/CANCELLED/FAILED
     WHERE run_id = ? AND terminal_status = 'ACTIVE'
-    nếu update được 1 dòng:
-        tăng metric terminal tương ứng
+    if 1 row updated:
+        increment corresponding terminal metric
 
-Khi repository/TTL xác nhận một execution đã bị loại do hết hạn:
+When repository/TTL confirms an execution was evicted due to expiration:
     UPDATE run SET terminal_status = EXPIRED
     WHERE run_id = ? AND terminal_status = 'ACTIVE'
-    nếu update được 1 dòng:
-        tăng expired_confirmed
+    if 1 row updated:
+        increment expired_confirmed
 ```
 
-Đây là **pseudocode kiến trúc**, không phải API repository sẵn có của Spring Web Flow. Điều kiện `WHERE terminal_status = 'ACTIVE'` thể hiện **idempotency**: một execution chỉ được chuyển từ active sang một trạng thái kết thúc, tránh tăng cả `cancelled` và `expired` trong race condition.
+This is **architectural pseudocode**, not a built-in Spring Web Flow repository API. The condition `WHERE terminal_status = 'ACTIVE'` enforces **idempotency**: an execution can transition from active to only one terminal state, preventing incrementing both `cancelled` and `expired` in a race condition.
 
-Các yêu cầu cần xem xét:
+Considerations to review:
 
-- Đừng giả định chính sách HTTP session timeout giống chính sách lưu snapshot của Web Flow; cần xác nhận TTL tại nơi lưu thực tế.
-- Nếu chỉ dựa vào `last_activity_at + timeout`, đây là **ước lượng** cho việc hết hạn. Cơ chế repository/store mới là nơi có bằng chứng eviction; có thể cần job reconciliation để đánh dấu trạng thái không còn tồn tại.
-- Việc ghi trạng thái vào database/queue tạo thêm chi phí và cần chính sách lưu trữ, dọn dẹp, bảo mật thông tin. Với một hệ thống nhỏ, số liệu `resume_missing` cùng retention và session metrics có thể đã đủ.
-- Nếu metric và bảng trạng thái ghi bởi hai hệ thống độc lập, có thể gặp sự cố một bên thành công, bên kia thất bại. Cần idempotency và quy trình đối chiếu/replay, không giả định phép đếm là chính xác tuyệt đối.
+- Do not assume HTTP session timeout policy matches Web Flow snapshot retention policy; verify TTL at the actual storage layer.
+- Relying solely on `last_activity_at + timeout` is an **estimate** of expiration. Only the repository/store mechanism has proof of eviction; a reconciliation job may be needed to mark entries that no longer exist.
+- Persisting state to a database/queue adds cost and requires retention, cleanup, and data-security policies. For smaller systems, `resume_missing` alongside retention and session metrics may already suffice.
+- If metrics and the state table are updated by two independent systems, partial failures (one succeeds, the other fails) can occur. Plan for idempotency and reconciliation/replay rather than assuming counts are exact.
 
-## 8. Đặt tên metric, label và hạn chế cardinality
+## 8. Naming Metrics, Labels, and Bounding Cardinality
 
-Để vận hành ổn định, thống nhất tên metric và các label **hữu hạn**:
+For stable operations, standardize metric names and **bounded** labels:
 
-| Metric Micrometer | Metric Prometheus thường xuất ra | Label được phép | Ý nghĩa |
+| Micrometer Metric | Typical Exported Prometheus Metric | Allowed Labels | Meaning |
 | --- | --- | --- | --- |
-| `webflow.execution.started` | `webflow_execution_started_total` | `flow` | Root execution bắt đầu |
-| `webflow.execution.ended` | `webflow_execution_ended_total` | `flow`, `result` | Root execution kết thúc có callback |
-| `webflow.resume.missing` | `webflow_resume_missing_total` | `flow` | Số lượt resume không tìm thấy execution |
-| `webflow.execution.expired.confirmed` | `webflow_execution_expired_confirmed_total` | `flow` | Số execution có bằng chứng hết hạn, nếu đã triển khai |
+| `webflow.execution.started` | `webflow_execution_started_total` | `flow` | Root execution started |
+| `webflow.execution.ended` | `webflow_execution_ended_total` | `flow`, `result` | Root execution ended with callback |
+| `webflow.resume.missing` | `webflow_resume_missing_total` | `flow` | Resume attempts where execution was not found |
+| `webflow.execution.expired.confirmed` | `webflow_execution_expired_confirmed_total` | `flow` | Executions confirmed expired, if implemented |
 
-Đặt `result` thành một tập nhỏ, ví dụ `completed`, `cancelled`, `failed`, `other`. `flow` nên lấy từ tập ID đã đăng ký, ví dụ `checkout`, `signup`, `onboarding`; không dùng giá trị do request tự gửi một cách tùy ý.
+Keep `result` to a small fixed set, such as `completed`, `cancelled`, `failed`, `other`. `flow` should come from the registered set of IDs, such as `checkout`, `signup`, `onboarding`; never accept arbitrary request-supplied values.
 
-**Không bao giờ thêm các giá trị sau làm label của Counter:** `executionKey`, HTTP session ID, user ID, email, order ID, booking ID, token, trace ID hoặc chuỗi URL chứa query. Những giá trị này có cardinality cao, tiêu tốn bộ nhớ và có thể rò rỉ dữ liệu nhạy cảm. ID tương quan có thể lưu trong log có kiểm soát và thời gian lưu hợp lý, nhưng metric chỉ nên có các chiều tổng hợp có giới hạn.
+**Never add the following as Counter labels:** `executionKey`, HTTP session ID, user ID, email, order ID, booking ID, token, trace ID, or URL strings with query parameters. These create high cardinality, consume memory, and risk leaking sensitive data. Correlation IDs belong in access-controlled logs with bounded retention, while metrics should keep only finite aggregate dimensions.
 
-Với ứng dụng có hàng trăm flow động, ngay cả label `flow` cũng cần giới hạn hoặc gom nhóm theo module. Khi outcome ID chưa được map, dùng `result="other"` để cảnh báo bổ sung cấu hình thay vì gắn outcome tùy ý vào label không kiểm soát.
+For applications with hundreds of dynamic flows, even the `flow` label should be bounded or grouped by module. When an outcome ID is unmapped, emit `result="other"` to alert on missing configuration instead of stuffing arbitrary outcomes into unbounded labels.
 
-## 9. Dashboard: nhìn tỷ lệ chuyển đổi và lỗi theo thời gian
+## 9. Dashboards: Observing Conversion Rates and Errors Over Time
 
-Một dashboard cơ bản cần có:
+A baseline dashboard should display:
 
-1. Tổng số root executions bắt đầu theo flow trong 5 phút, 1 giờ và 24 giờ.
-2. Số kết thúc theo `result`: `completed`, `cancelled`, `failed` và `other`.
-3. Số lượt resume không tìm thấy execution (và số hết hạn xác nhận nếu có).
-4. Số execution còn active nếu hệ thống có dữ liệu run state đáng tin cậy.
-5. Chỉ số HTTP liên quan: số lỗi 4xx/5xx, latency của endpoint flow, session timeout, error của persistence layer và mức dùng bộ nhớ.
+1. Total root executions started per flow over 5 minutes, 1 hour, and 24 hours.
+2. End counts by `result`: `completed`, `cancelled`, `failed`, and `other`.
+3. Missing-execution resume attempts (and confirmed expirations if available).
+4. Active execution count if the system maintains reliable run-state data.
+5. Related HTTP metrics: 4xx/5xx error counts, flow endpoint latency, session timeouts, persistence layer errors, and memory usage.
 
-### 9.1. PromQL minh họa
+### 9.1. Illustrative PromQL
 
-Các truy vấn sau giả định Micrometer xuất metrics theo tên Prometheus thông thường:
+The following queries assume Micrometer exports metrics under standard Prometheus naming:
 
 ```promql
-# Số khởi chạy trong 1 giờ, chia theo flow.
+# Launches in 1 hour, grouped by flow.
 sum by (flow) (
   increase(webflow_execution_started_total[1h])
 )
 ```
 
 ```promql
-# Số kết thúc trong 1 giờ, chia theo flow và result.
+# Completions/endings in 1 hour, grouped by flow and result.
 sum by (flow, result) (
   increase(webflow_execution_ended_total[1h])
 )
 ```
 
 ```promql
-# Tốc độ request resume không tìm thấy execution (mỗi giây).
+# Rate of resume requests missing an execution (per second).
 sum by (flow) (
   rate(webflow_resume_missing_total[5m])
 )
 ```
 
 ```promql
-# Số execution hết hạn có bằng chứng trong 24 giờ.
-# Chỉ xuất hiện khi đã triển khai metric expired.confirmed.
+# Confirmed expired executions in 24 hours.
+# Available only when expired.confirmed metric is implemented.
 sum by (flow) (
   increase(webflow_execution_expired_confirmed_total[24h])
 )
 ```
 
-### 9.2. Có thể tính completion rate bằng completed / started không?
+### 9.2. Can Completion Rate Be Computed as `completed / started`?
 
-**Có thể dùng làm chỉ báo sơ bộ**, nhưng **không nên coi là tỷ lệ chuyển đổi chính xác nếu cùng một cửa sổ thời gian**. Một flow khởi chạy lúc 23:55 có thể hoàn thành sau 00:05; numerator và denominator của cửa sổ giờ/ngày sẽ không cùng nhóm executions.
+It **can serve as a rough indicator**, but **should not be treated as an exact conversion rate over the same time window**. A flow started at 23:55 may finish after 00:05; the numerator and denominator of an hourly/daily window will not correspond to the exact same cohort of executions.
 
-| Cách tính | Phù hợp khi | Hạn chế |
+| Calculation | Appropriate When | Limitation |
 | --- | --- | --- |
-| `completed trong 1h / started trong 1h` | Giám sát xu hướng nhanh khi hành trình ngắn, lưu lượng ổn định | Lệch do hoàn thành ở cửa sổ khác |
-| `completed trong cohort starts ngày D / starts ngày D` | Phân tích conversion chính xác hơn | Cần run ID/cohort và thời gian quan sát đủ dài |
-| `ended trong 1h / started trong 1h` | Quan sát các kết thúc chung trong hệ thống | Không thể giải thích thiếu các execution còn active |
+| `completed in 1h / started in 1h` | Quick trend monitoring for short journeys and steady traffic | Skewed by completions crossing window boundaries |
+| `completed in day-D starts cohort / day-D starts` | More accurate conversion analysis | Requires run ID/cohort tracking and a long enough observation window |
+| `ended in 1h / started in 1h` | Observing overall system terminations | Cannot account for executions still active |
 
-Nếu muốn **tỷ lệ hoàn thành chính xác**, hãy phân nhóm execution theo `started_at` và theo dõi outcome của chính nhóm đó sau một khoảng quan sát xác định. Báo cáo nên công bố rõ cửa sổ cohort, ví dụ “các flow bắt đầu ngày 01/11, quan sát outcome đến hết ngày 08/11”.
+If you want an **exact completion rate**, group executions by `started_at` and observe outcomes for that exact cohort after a defined observation window. Reports should explicitly state the cohort window, e.g., "flows started on Nov 1, outcomes observed through end of Nov 8".
 
-### 9.3. Số execution đang active có tính bằng phép trừ?
+### 9.3. Can Active Executions Be Computed by Subtraction?
 
-Công thức trực giác:
+The intuitive formula:
 
 ```text
 active ≈ started
@@ -465,62 +465,62 @@ active ≈ started
          - cancelled
          - failed
          - expired
-         - các end-state khác
+         - other end-states
 ```
 
-chỉ đúng khi **cùng phạm vi thời gian, cùng root execution**, không bỏ sót callback, không đếm trùng và đã xác định tất cả terminal statuses. Số Counter độc lập có thể bị mất khi process crash hoặc còn những execution bị bỏ dở chưa phát sinh sự kiện hết hạn; vì vậy phép trừ có thể âm hoặc phình theo thời gian.
+holds only under **the exact same time span, same root executions**, zero missed callbacks, zero double-counting, and all terminal statuses captured. Independent counters reset or lose updates on process crashes, and abandoned executions may never emit an expiration event; thus subtraction can drift negative or grow unboundedly over time.
 
-Với dashboard production, nên lấy `active` từ **bảng trạng thái execution** hoặc repository có thể truy vấn/đối chiếu, thay vì suy tuyệt đối từ counters thuần.
+For production dashboards, retrieve `active` from an **execution state table** or queryable/reconcilable repository rather than deriving it purely from raw counters.
 
-## 10. Đo thời gian: tách request latency và thời gian hoàn thành flow
+## 10. Timing Measurements: Separating Request Latency from Flow Completion Time
 
-Đếm số lần không đủ cho bài toán hiệu năng. Hai kiểu thời gian phổ biến:
+Counts alone are not enough for performance engineering. Two common duration metrics:
 
-| Chỉ số | Bắt đầu → kết thúc | Nó đo điều gì? |
+| Metric | Start → End | What It Measures |
 | --- | --- | --- |
-| HTTP latency | Nhận request → trả response | Hiệu năng server, binding, validation, query, rendering |
-| Flow elapsed duration | Root execution launch → terminal outcome | Thời gian người dùng đi hết hành trình, **bao gồm cả lúc họ suy nghĩ** |
+| HTTP latency | Request received → response returned | Server efficiency, binding, validation, queries, rendering |
+| Flow elapsed duration | Root execution launch → terminal outcome | Time for user to finish the journey, **including user think time** |
 
-Nếu flow mất 10 phút vì người dùng đọc thông tin nhưng từng HTTP request chỉ 100 ms, hai chỉ số không mâu thuẫn. `Timer` đo request latency hoặc duration theo yêu cầu; không gộp chúng vào cùng một biểu đồ mà không ghi rõ định nghĩa.
+If a flow takes 10 minutes because the user reads instructions while each HTTP request takes 100 ms, those two metrics do not contradict each other. A `Timer` measures request latency or elapsed duration as configured; never mix them into the same chart without clear definitions.
 
-Đối với duration toàn flow, có thể lưu `startedAt` ổn định trên execution hoặc bảng theo dõi và ghi duration khi outcome kết thúc. Tránh giữ đối tượng `Timer.Sample` không tương thích serialization qua session; giữ timestamp và tính chênh lệch khi cần thường đơn giản hơn. Flow không tới end-state tạo dữ liệu **censored**: đừng âm thầm loại bỏ mà vẫn tuyên bố thống kê “thời gian hoàn thành trung bình của mọi người dùng”.
+For whole-flow duration, store a stable `startedAt` timestamp on the execution or tracking table and record duration when a terminal outcome is reached. Avoid storing non-serializable `Timer.Sample` objects in the session; keeping a timestamp and computing the delta when needed is usually simpler. Flows that never reach an end-state yield **censored data**: do not silently drop them while claiming "average completion time across all users".
 
-Khi phân tích nút thắt, ưu tiên đo **p95/p99 latency** trên action/HTTP request, số lượng session đang hoạt động, memory/snapshot và lỗi kết nối DB trước khi tối ưu các transition XML vốn không tốn nhiều CPU.
+When diagnosing bottlenecks, prioritize measuring **p95/p99 latency** on actions/HTTP requests, active session counts, memory/snapshots, and DB connection errors before optimizing XML transitions that consume negligible CPU.
 
-## 11. Cảnh báo vận hành và cách diễn giải
+## 11. Operational Alerts and Interpretation
 
-Một số tín hiệu đáng theo dõi:
+Signals worth monitoring:
 
-| Tín hiệu | Nguyên nhân khả dĩ | Hành động xác minh |
+| Signal | Possible Cause | Verification Action |
 | --- | --- | --- |
-| `started` giảm bất thường | Không có người vào flow, lỗi routing, deploy hoặc client | So sánh traffic ngoài Web Flow và tỷ lệ 4xx/5xx |
-| `completed` giảm trong khi started ổn định | Validation khó hơn, lỗi dịch vụ nghiệp vụ, đường chuyển hỏng | So sánh `failed`, lỗi service và state-level telemetry |
-| `cancelled` tăng | UI khó hiểu, thay đổi giá/chính sách, bước mới gây bỏ cuộc | Phân tích cohort và vị trí hủy, không mặc định kết luận lỗi kỹ thuật |
-| `resume_missing` tăng | Session timeout, snapshot eviction, URL cũ, load balancer, double submit | Kiểm tra cookie, sticky session/store, repository config và retry |
-| `expired_confirmed` tăng | TTL quá ngắn hoặc người dùng chờ lâu | So sánh duration cohort, TTL và retention thực tế |
-| Số execution active tăng không giảm | Người dùng bỏ dở, cleanup không chạy hoặc đo thiếu | Xác minh TTL, storage, scheduler/reconciliation |
-| Latency request tăng | DB chậm, binding/validation nặng, số entity trong session lớn | Xem tracing, p95/p99 và memory |
-| `ended{result="other"}` tăng | Thay đổi outcome ID mà chưa update ánh xạ | So sánh XML flow và bảng classifyResult |
+| Unusual drop in `started` | No users entering flow, routing bug, deploy, or client issue | Compare non-Web-Flow traffic and 4xx/5xx rates |
+| `completed` drops while `started` is stable | Stricter validation, business service errors, broken transition path | Compare `failed`, service errors, and state-level telemetry |
+| `cancelled` rises | Confusing UI, pricing/policy change, friction in a new step | Analyze cohorts and drop-off points; do not assume a technical bug |
+| `resume_missing` rises | Session timeouts, snapshot eviction, stale URLs, load balancer, double submit | Check cookies, sticky sessions/store, repository config, and retries |
+| `expired_confirmed` rises | TTL too short or users waiting too long | Compare cohort durations, TTL, and actual retention |
+| Active executions grow without dropping | Abandoned flows, cleanup not running, or missing tracking | Verify TTL, storage, and scheduler/reconciliation |
+| Request latency increases | Slow DB, heavy binding/validation, large entities in session | Inspect tracing, p95/p99, and memory |
+| `ended{result="other"}` increases | Outcome ID changed without updating mapping | Compare XML flows against `classifyResult` table |
 
-Không đặt ngưỡng cảnh báo tùy ý cho mọi hệ thống. Cần lấy **baseline** và mô hình lưu lượng theo giờ/ngày, sau đó chọn tiêu chí theo sản phẩm (ví dụ một tỷ lệ hoàn thành giảm mạnh cùng lúc tỷ lệ lỗi service tăng). Với metrics có traffic thấp, dùng cửa sổ dài hơn để tránh nhiễu.
+Do not set arbitrary alert thresholds across all systems. Establish a **baseline** and hourly/daily traffic patterns, then choose product-specific rules (e.g., sharp completion-rate drop coupled with rising service errors). For low-traffic metrics, use longer evaluation windows to avoid noise.
 
-### Điều tra một đợt resume_missing tăng đột biến
+### Investigating a Spike in `resume_missing`
 
-Quy trình đề xuất:
+Suggested runbook:
 
-1. Xác định flow và khoảng thời gian bị ảnh hưởng; so sánh với deploy, restart hoặc thay đổi timeout.
-2. Kiểm tra request URL, cookie và cấu hình `FlowHandlerAdapter`/`FlowExecutor` (không đưa key phiên vào metrics).
-3. Kiểm tra chính sách số execution/snapshot trong repository; yêu cầu Back/Refresh có thể dùng key cũ.
-4. Kiểm tra load balancer, session replication/store hoặc sticky routing khi chạy nhiều node.
-5. Xác minh có pattern retry/double submit từ JavaScript, bookmark execution URL hoặc proxy cache không phù hợp.
-6. Thử kịch bản hết hạn thật và key sai một cách có chủ đích để phân biệt hai nguyên nhân.
-7. Nếu cần đo chính xác số hết hạn, kiểm tra dữ liệu TTL/reconciliation thay vì suy luận từ số lỗi resume.
+1. Identify affected flows and timeframe; correlate with deploys, restarts, or timeout changes.
+2. Check request URLs, cookies, and `FlowHandlerAdapter`/`FlowExecutor` configuration (without putting session keys into metrics).
+3. Check repository execution/snapshot limits; Back/Refresh requests may carry old keys.
+4. Check load balancer, session replication/store, or sticky routing in multi-node setups.
+5. Check for JavaScript retry/double-submit patterns, bookmarked execution URLs, or improper proxy caching.
+6. Deliberately test true expiration and invalid keys separately to distinguish the two causes.
+7. If exact expiration counts are needed, inspect TTL/reconciliation data instead of inferring from resume error counts.
 
-## 12. Kiểm thử instrumentation và tránh đếm trùng
+## 12. Testing Instrumentation and Avoiding Double-Counting
 
-Một bộ đo lường đáng tin phải có **test hành vi** giống như flow. Có thể dùng `SimpleMeterRegistry` của Micrometer để xác nhận counters mà không cần Prometheus thật.
+A reliable measurement suite needs **behavioral tests** just like flows. You can use Micrometer's `SimpleMeterRegistry` to assert counters without needing a live Prometheus server.
 
-Ví dụ JUnit 5 + Mockito cho listener ở mục 5 (cần `spring-webflow`, `micrometer-core`, `junit-jupiter` và `mockito-core` trong test classpath):
+JUnit 5 + Mockito example for the listener in Section 5 (requires `spring-webflow`, `micrometer-core`, `junit-jupiter`, and `mockito-core` on the test classpath):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -566,67 +566,67 @@ class WebFlowMetricsListenerTest {
 }
 ```
 
-Ví dụ test này kiểm tra logic Counter của listener, **không chứng minh executor đã đăng ký listener**. Cần một test tích hợp chạy flow XML thật để khẳng định listener được gọi đúng.
+This test verifies the listener's Counter logic, **not that the executor actually registered the listener**. An integration test executing real flow XML is needed to confirm the listener is invoked properly.
 
-### Kịch bản tích hợp quan trọng
+### Critical Integration Scenarios
 
-| Kịch bản | Kỳ vọng ở metrics |
+| Scenario | Expected Metric Behavior |
 | --- | --- |
-| Mở `GET /checkout` để launch execution mới | `started +1` |
-| Render lại cùng view-state sau validation lỗi | Không tăng `started` |
-| Nút Back rồi Forward trong cùng execution | Không tăng `started` |
-| Subflow `verifyAddress` được tạo và kết thúc | Không tăng `started/ended` của root `checkout` |
-| Flow đến end-state `placed` | `ended{completed} +1` |
-| Flow đến end-state `cancelled` | `ended{cancelled} +1` |
-| Event `confirm` gây lỗi transaction, flow chưa kết thúc | Không tăng `ended{completed}` |
-| Session hết hạn trong lúc trình duyệt đóng | Có thể **không** có `sessionEnded`; xác minh bằng TTL/store |
-| Người dùng gửi 3 lần một URL execution không còn | `resume_missing +3` nếu cả ba request chạm hook; không tự tăng expired 3 lần |
-| Process restart giữa flow | Counter pipeline và trạng thái durable phải được đối chiếu, không mặc định terminal outcome |
+| Open `GET /checkout` to launch a new execution | `started +1` |
+| Re-render the same view-state after a validation error | Does not increment `started` |
+| Back then Forward within the same execution | Does not increment `started` |
+| Subflow `verifyAddress` starts and ends | Does not increment root `checkout` `started/ended` |
+| Flow reaches end-state `placed` | `ended{completed} +1` |
+| Flow reaches end-state `cancelled` | `ended{cancelled} +1` |
+| `confirm` event fails a transaction; flow has not ended | Does not increment `ended{completed}` |
+| Session expires while browser is closed | May **not** emit `sessionEnded`; verify via TTL/store |
+| User submits an expired execution URL 3 times | `resume_missing +3` if all three hit the hook; do not increment expired 3 times |
+| Process restarts mid-flow | Reconcile counter pipeline with durable state; do not assume a terminal outcome |
 
-Nếu hệ thống dùng nhiều node, gửi một flow qua node A rồi resume trên node B để kiểm tra cấu hình lưu execution và số đếm; listener cần đăng ký nhất quán cho tất cả executor.
+In multi-node setups, start a flow on node A and resume it on node B to verify execution storage configuration and counts; listeners must be registered consistently across all executors.
 
-## 13. Logging, tracing và bảo mật dữ liệu
+## 13. Logging, Tracing, and Data Security
 
-Metrics trả lời “bao nhiêu”; **log và trace** giúp trả lời “vì sao”. Bạn có thể gắn correlation ID an toàn cho request hoặc root execution để tìm chuỗi sự kiện launch → resume → end; tuy nhiên cần lưu ý:
+Metrics answer "how many"; **logs and traces** help answer "why". You can attach a safe correlation ID to a request or root execution to trace the sequence launch → resume → end; however, keep in mind:
 
-- **Không đưa flow execution key, session ID, access token hoặc thông tin form vào metrics labels.**
-- Không log toàn bộ `flowScope`/`conversationScope`; chúng có thể chứa email, địa chỉ, dữ liệu tài chính và thông tin xác thực.
-- Nếu cần audit, dùng run ID do ứng dụng sinh, áp dụng retention và quyền truy cập phù hợp.
-- Tránh ghi event `confirm` như bằng chứng giao dịch đã commit: phải đối chiếu outcome, transaction và kết quả dịch vụ.
-- Nếu thực hiện sampling trace, giữ counter độc lập; một số trace bị sample bỏ không đồng nghĩa một số flow không xảy ra.
-- Với hệ thống đa vùng/multi-node, thống nhất timestamp UTC và nguồn dữ liệu khi phân tích cohort; metrics counter cộng dồn cần xử lý restart của process.
+- **Never put flow execution keys, session IDs, access tokens, or form inputs into metric labels.**
+- Do not log entire `flowScope`/`conversationScope` maps; they may contain emails, addresses, financial data, and credentials.
+- If auditing is required, use an application-generated run ID with proper retention and access controls.
+- Avoid logging the `confirm` event as proof of a committed transaction: correlate outcomes, transactions, and service results.
+- If using trace sampling, keep counters independent; dropped sampled traces do not mean those flows did not occur.
+- In multi-region/multi-node setups, standardize UTC timestamps and data sources for cohort analysis; cumulative counters must account for process restarts.
 
-**Quan sát không được làm thay đổi hành vi flow.** Một hệ thống metrics mất kết nối không nên khiến người dùng không thể hoàn thành checkout. Dùng registry in-memory/async export thích hợp và xem xét giới hạn chi phí instrumentation.
+**Observability must never alter flow behavior.** An unreachable metrics backend must not prevent users from completing checkout. Use an appropriate in-memory/async exporting registry and bound instrumentation overhead.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Ứng dụng có hai flow: `signup` với outcomes `registered`, `cancelled` và `checkout` với outcomes `placed`, `cancelled`, `failed`. Yêu cầu:
+An application has two flows: `signup` with outcomes `registered`, `cancelled`, and `checkout` with outcomes `placed`, `cancelled`, `failed`. Requirements:
 
-1. Tạo `WebFlowMetricsListener` gắn vào `FlowExecutor`, đếm root `sessionStarted` và `sessionEnded`.
-2. Viết ánh xạ outcome: `signup.registered → completed`; `checkout.placed → completed`; outcome `cancelled → cancelled`; `checkout.failed → failed`; các outcome khác về `other`.
-3. Xác nhận subflow `verifyEmail` của signup **không** bị đếm như root flow mới.
-4. Đăng ký một cơ chế phát hiện `resume_missing` tại ranh giới MVC và trang hướng dẫn người dùng bắt đầu lại khi execution key không còn.
-5. Thiết kế phương án lưu trạng thái `ACTIVE/COMPLETED/CANCELLED/FAILED/EXPIRED` bằng run ID ổn định nếu bài toán cần số liệu hết hạn chính xác; chống chuyển trạng thái lặp.
-6. Dùng `SimpleMeterRegistry` viết test đếm thành công, hủy và không đếm lại khi render view; thêm test HTTP cho session timeout.
-7. Vẽ dashboard thể hiện started, ended theo result, resume_missing và nếu có, expired_confirmed. Giải thích vì sao tỷ lệ completed/started trong cùng một phút có thể sai lệch.
+1. Create `WebFlowMetricsListener` attached to `FlowExecutor`, counting root `sessionStarted` and `sessionEnded`.
+2. Implement outcome mapping: `signup.registered → completed`; `checkout.placed → completed`; `cancelled → cancelled`; `checkout.failed → failed`; all other outcomes to `other`.
+3. Verify that signup's `verifyEmail` subflow is **not** counted as a new root flow.
+4. Register a `resume_missing` detection mechanism at the MVC boundary and a page guiding users to restart when the execution key is gone.
+5. Design a state tracking approach for `ACTIVE/COMPLETED/CANCELLED/FAILED/EXPIRED` using a stable run ID if exact expiration metrics are required; prevent duplicate state transitions.
+6. Using `SimpleMeterRegistry`, write tests verifying success, cancellation, and no double-counting on view re-renders; add an HTTP test for session timeout.
+7. Build a dashboard showing started, ended by result, `resume_missing`, and if implemented, `expired_confirmed`. Explain why `completed/started` within the same minute can be misleading.
 
-**Tiêu chí đạt:** phân biệt được lần chạy của root flow với request/subflow; completed/cancelled phản ánh **outcome cuối cùng**; dữ liệu hết hạn có định nghĩa rõ ràng; nhãn metric không chứa định danh cá nhân; và việc đo đạc không làm thay đổi transaction, validation hay luồng phục hồi của ứng dụng.
+**Acceptance criteria:** distinguishes root flow runs from requests/subflows; `completed/cancelled` reflect **final outcomes**; expiration metrics have a clear definition; metric labels contain no personal identifiers; and instrumentation does not alter transactions, validation, or recovery flows.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Đếm **root execution**, không đếm số request, view render, event hoặc subflow để suy ra lượt khởi chạy.
-- `FlowExecutionListenerAdapter.sessionStarted(...)` và `sessionEnded(...)` là điểm gắn thích hợp để theo dõi root launch và các **kết thúc có callback**.
-- **Hoàn thành/hủy** phải phân loại từ **outcome của end-state**, không phải từ tên event `confirm` hoặc `cancel` do client gửi.
-- **Timeout hoặc repository eviction không nhất thiết phát `sessionEnded(...)`**; `NoSuchFlowExecutionException` là tín hiệu resume không thành công, **không chứng minh** một execution hết hạn theo TTL.
-- Nếu cần đếm expired chính xác, phải có dữ liệu lifecycle/repository hoặc trạng thái durable và xử lý idempotency; không tăng `expired` mỗi lần người dùng retry một URL cũ.
-- Dùng `Micrometer Counter` với label hữu hạn (`flow`, `result`), giám sát conversion theo cohort, theo dõi latency và đặt ngưỡng cảnh báo dựa trên baseline.
-- Tránh labels có execution key, session/user ID hoặc dữ liệu biểu mẫu; không để metric export làm chậm hay làm hỏng flow.
+- Count **root executions**, not requests, view renders, events, or subflows to infer launches.
+- `FlowExecutionListenerAdapter.sessionStarted(...)` and `sessionEnded(...)` are appropriate hooks for tracking root launches and **terminations with callbacks**.
+- **Completion/cancellation** must be classified from the **end-state outcome**, not from client-submitted `confirm` or `cancel` event names.
+- **Timeouts or repository evictions do not necessarily invoke `sessionEnded(...)`**; `NoSuchFlowExecutionException` signals a failed resume, **not proof** of TTL expiration.
+- If exact expiration counts are needed, use repository/lifecycle data or durable state with idempotency; do not increment `expired` every time a user retries a stale URL.
+- Use `Micrometer Counter` with bounded labels (`flow`, `result`), track conversion by cohort, monitor latency, and base alert thresholds on baselines.
+- Avoid labels containing execution keys, session/user IDs, or form data; never let metric export slow down or break a flow.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow – Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): flow execution, lifecycle, repository, session và Spring MVC integration.
-- [FlowExecutionListenerAdapter Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/listener/FlowExecutionListenerAdapter.html): callback session start/end, event, state và exception.
-- [FlowSession Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowSession.html): flow definition, parent session và scope.
-- [Spring Web Flow – NoSuchFlowExecutionException Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html): lỗi execution không tìm thấy khi resume.
-- [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): cách dùng `Counter` và các lưu ý về rate.
-- [Prometheus – Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate(...)`, `increase(...)` và cách xây dashboard từ counters.
+- [Spring Web Flow – Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/): flow execution, lifecycle, repository, sessions, and Spring MVC integration.
+- [FlowExecutionListenerAdapter Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/listener/FlowExecutionListenerAdapter.html): callbacks for session start/end, events, states, and exceptions.
+- [FlowSession Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowSession.html): flow definition, parent session, and scopes.
+- [Spring Web Flow – NoSuchFlowExecutionException Javadoc](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html): exception when execution is missing on resume.
+- [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): using `Counter` and rate considerations.
+- [Prometheus – Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate(...)`, `increase(...)`, and building dashboards from counters.

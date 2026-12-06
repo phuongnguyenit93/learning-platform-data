@@ -1,22 +1,22 @@
-# Thiết lập chính sách build hoặc pull theo mục đích sử dụng
+# Configuring Build or Pull Policies by Use Case
 
-## 1. Vì sao Docker Compose cần chính sách lấy image?
+## 1. Why Does Docker Compose Need an Image Acquisition Policy?
 
-Trong một ứng dụng Docker Compose nhiều container, các service có thể nhận image theo những cách khác nhau:
+In a multi-container Docker Compose application, services can obtain their images in different ways:
 
-- **Build tại chỗ:** dịch vụ API do nhóm phát triển viết, có Dockerfile và mã nguồn trong repository.
-- **Pull từ registry:** PostgreSQL, Redis, Nginx hoặc image ứng dụng đã được pipeline CI build và phát hành.
-- **Dùng image đã có trong máy:** môi trường không có Internet, image đã tải trước hoặc image đã được kiểm tra và đưa vào kho cục bộ của Docker Engine.
+- **Build locally:** an API service written by your team, with a Dockerfile and source code in the repository.
+- **Pull from a registry:** PostgreSQL, Redis, Nginx, or application images already built and published by a CI pipeline.
+- **Use an existing local image:** air-gapped environments, pre-loaded images, or verified images already placed in the Docker Engine's local store.
 
-Nếu không định nghĩa rõ hành vi, hai người dùng cùng một `compose.yaml` có thể chạy các image khác nhau: một người dùng image cũ trong cache, người khác kéo tag mới từ registry; pipeline CI có thể vô tình phụ thuộc image đã tồn tại trên runner; còn việc thay đổi mã nguồn không bảo đảm image đang chạy đã được build lại.
+Without clearly defining this behavior, two users running the exact same `compose.yaml` may run different images: one uses an older cached image while another pulls a newer tag from the registry; a CI pipeline might accidentally rely on an image already sitting on the runner; and editing source code does not guarantee the running image has been rebuilt.
 
-Bài học thuộc chương **Xây dựng image** trong module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là chọn đúng giữa **build, pull và sử dụng image local**, thiết lập `build`, `image` và `pull_policy`, kết hợp lệnh CLI phù hợp để dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo. Các ví dụ còn minh họa tác động của chính sách image lên service, network, volume, biến môi trường, healthcheck, secrets và xử lý sự cố.
+This lesson belongs to the **Image Builds** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to choose properly between **building, pulling, and using local images**, configure `build`, `image`, and `pull_policy`, and pair them with the right CLI commands to stand up reproducible development or integration testing stacks. The examples also illustrate how image policies interact with services, networks, volumes, environment variables, healthchecks, secrets, and troubleshooting.
 
-> **Nguyên tắc:** image là gói phần mềm; container là bản chạy từ image. Quyết định **build/pull image** khác với quyết định **tạo/chạy lại container**. Muốn chương trình trong container sử dụng image mới, thường phải yêu cầu Compose tạo lại container tương ứng bằng `up`.
+> **Principle:** An image is a software package; a container is a running instance created from an image. Deciding whether to **build/pull an image** differs from deciding to **create/restart a container**. For the program inside a container to run a new image, Compose usually needs to recreate the corresponding container via `up`.
 
-## 2. Đọc đúng ba trường: image, build và pull_policy
+## 2. Reading Three Fields Correctly: `image`, `build`, and `pull_policy`
 
-Ví dụ ba service có ba ý định khác nhau:
+Example of three services with three distinct intents:
 
 ```yaml
 services:
@@ -36,23 +36,23 @@ services:
     pull_policy: never
 ```
 
-| Trường | Ý nghĩa | Không nên nhầm với |
+| Field | Meaning | Do Not Confuse With |
 |---|---|---|
-| `image` | Tham chiếu image cần dùng hoặc tên/tag gán cho image sau khi build | Không phải Dockerfile; không tự chứa mã nguồn. |
-| `build` | Khai báo build context, Dockerfile và tùy chọn build cho service | Không phải thao tác chạy container. |
-| `pull_policy` | Quy tắc khi nào Compose tìm, tải hoặc build image | Không phải chính sách restart của container. |
+| `image` | Reference to the image to use, or name/tag assigned after building | Not a Dockerfile; does not contain source code itself. |
+| `build` | Declares build context, Dockerfile, and build options for the service | Not the act of running a container. |
+| `pull_policy` | Rule governing when Compose looks up, pulls, or builds the image | Not the container's `restart` policy. |
 
-Trong ví dụ:
+In the example:
 
-1. `api` có source trong `./api`; `pull_policy: build` yêu cầu build image khi triển khai theo chính sách đó và tag kết quả là `local-api:dev`.
-2. `db` dùng image có sẵn từ registry; `pull_policy: missing` chỉ yêu cầu tải khi image phù hợp chưa có trong kho image của Engine. Có ngoại lệ với tag `latest` cần chú ý ở phần sau.
-3. `tooling` yêu cầu image `team-tooling:verified` đã tồn tại trong image store của Engine; `pull_policy: never` không lấy từ registry. Nếu image không có, thao tác phụ thuộc image sẽ thất bại.
+1. `api` has source in `./api`; `pull_policy: build` requests building the image under that policy and tagging the result `local-api:dev`.
+2. `db` uses a pre-built registry image; `pull_policy: missing` only pulls if a matching image is not already in the Engine's image store. Note the exception for the `latest` tag covered below.
+3. `tooling` requires `team-tooling:verified` to already exist in the Engine's image store; `pull_policy: never` never fetches from a registry. If the image is absent, operations depending on it will fail.
 
-Khóa `build` và `image` được đặt **bên trong mỗi service**. Khóa `pull_policy` cũng thuộc service, không phải một cấu hình top-level tự động áp dụng cho tất cả service.
+`build` and `image` are placed **inside each service**. `pull_policy` is also a per-service field, not a top-level setting automatically applied across all services.
 
-### Image được lưu ở đâu?
+### Where Are Images Stored?
 
-Docker Engine/daemon và builder dùng kho image mà chúng quản lý. Khi dùng Docker context trỏ đến Engine từ xa, image trên laptop không nhất thiết xuất hiện trong image store của Engine từ xa. Vì vậy:
+The Docker Engine/daemon and builder use the image store they manage. When using a Docker context pointing to a remote Engine, an image on your laptop does not automatically appear in the remote Engine's image store. Therefore:
 
 ```bash
 docker context show
@@ -60,25 +60,25 @@ docker info --format 'Engine={{.Name}}'
 docker image ls
 ```
 
-ba lệnh trên cần được chạy trong **đúng môi trường/context** trước khi kết luận image có hay không. Một image `local-api:dev` tồn tại trên Engine A không tự tồn tại trên Engine B.
+should be run in the **right environment/context** before concluding whether an image exists. An image `local-api:dev` present on Engine A does not automatically exist on Engine B.
 
-## 3. Chính sách pull_policy hoạt động thế nào?
+## 3. How `pull_policy` Works
 
-Compose Specification hỗ trợ nhiều giá trị `pull_policy` cho service. Tên và mức hỗ trợ của các giá trị thời gian phụ thuộc phiên bản Docker Compose; hãy kiểm tra `docker compose version` trên máy thực tế.
+The Compose Specification supports multiple `pull_policy` values on a service. Specific names and time-based policies depend on your Docker Compose version; check `docker compose version` on your actual machine.
 
-| Chính sách | Hành vi chủ yếu | Tình huống phù hợp |
+| Policy | Primary Behavior | Suitable Scenarios |
 |---|---|---|
-| `always` | Yêu cầu pull image từ registry mỗi khi chính sách được áp dụng | Muốn thường xuyên kiểm tra tag trên registry; không nên dựa vào tag biến đổi để bảo đảm reproducibility. |
-| `missing` hoặc `if_not_present` | Dùng image trong kho local nếu đã có, nếu thiếu thì pull | Phát triển/CI với image dependency được quản lý phiên bản; giảm lượt pull lặp lại. |
-| `never` | Không pull; bắt buộc image đã có cục bộ | Môi trường air-gapped hoặc image đã được chuẩn bị/kiểm chứng. |
-| `build` | Build image từ cấu hình `build:`; có thể tận dụng cache build | Service phát triển từ source trong repository. |
-| `daily` | Pull khi lần kiểm tra trước đã quá chu kỳ khoảng một ngày | Môi trường muốn làm mới theo nhịp ngày, nếu phiên bản Compose hỗ trợ. |
-| `weekly` | Pull khi tới chu kỳ khoảng một tuần | Môi trường muốn hạn chế pull theo nhịp tuần. |
-| `every_<duration>` | Pull khi quá khoảng thời gian định sẵn, ví dụ `every_12h` | Muốn kiểm soát chu kỳ kiểm tra registry; cần bản Compose hỗ trợ. |
+| `always` | Always attempts to pull the image from the registry when applied | Regularly checking tags on a registry; do not rely on mutable tags for reproducibility. |
+| `missing` or `if_not_present` | Uses the image in the local store if present, otherwise pulls | Dev/CI with versioned dependency images; reduces repeated pulls. |
+| `never` | Never pulls; requires the image to exist locally | Air-gapped environments or pre-staged/verified images. |
+| `build` | Builds the image from the `build:` configuration; can leverage build cache | Services developed from repository source code. |
+| `daily` | Pulls when the previous check is older than roughly one day | Environments refreshing daily, if supported by your Compose version. |
+| `weekly` | Pulls when roughly one week has elapsed | Environments limiting pulls to a weekly cadence. |
+| `every_<duration>` | Pulls after a specified duration elapses, e.g., `every_12h` | Controlling registry check intervals; requires Compose version support. |
 
-**Chú ý đặc biệt với `latest`:** theo chính sách `missing`, image có tag `latest` là trường hợp ngoại lệ: Compose có thể luôn thử pull dù đã có bản local. Vì vậy, tránh dùng `latest` làm cơ sở để kỳ vọng hoàn toàn không có truy cập registry. Nếu cần reproducibility, dùng tag phiên bản cụ thể hoặc tốt hơn là **digest cố định**.
+**Special caveat for `latest`:** under the `missing` policy, an image tagged `latest` is an exception: Compose may always try to pull even if a local copy exists. Avoid relying on `latest` when expecting zero registry access. For reproducibility, use explicit version tags or better yet, an **immutable digest**.
 
-### 3.1. pull_policy: always
+### 3.1. `pull_policy: always`
 
 ```yaml
 services:
@@ -87,11 +87,11 @@ services:
     pull_policy: always
 ```
 
-Khi triển khai, Compose cố gắng liên hệ registry để lấy image theo tag đã khai báo. Nếu registry không truy cập được hoặc thông tin đăng nhập sai, việc pull có thể thất bại, ngay cả khi trên máy có image phù hợp từ trước.
+On deployment, Compose attempts to contact the registry to fetch the declared tag. If the registry is unreachable or credentials are wrong, pulling can fail even when a local image exists.
 
-`always` có thể giúp cập nhật phiên bản mới được phát hành dưới cùng một tag, nhưng **không chứng minh các lần chạy có cùng nội dung**. Tag như `1.27-alpine` vẫn có thể được nhà phát hành cập nhật. Nếu hệ thống yêu cầu tái tạo chính xác, nên pin image bằng digest và có quy trình nâng cấp rõ ràng.
+`always` helps pick up newly published builds under the same tag, yet **does not guarantee identical content across runs**. A tag like `1.27-alpine` can still be updated upstream. For strict reproducibility, pin images by digest and follow a deliberate upgrade process.
 
-### 3.2. pull_policy: missing / if_not_present
+### 3.2. `pull_policy: missing` / `if_not_present`
 
 ```yaml
 services:
@@ -100,11 +100,11 @@ services:
     pull_policy: missing
 ```
 
-Nếu image tương ứng có trong kho của Engine, Compose thường dùng lại, tránh tải từ mạng. Nếu image chưa có, Compose sẽ thử pull. Điều này tiện cho môi trường phát triển, nhưng **không tự phát hiện image mới trên registry** khi tag đã có trong local cache, ngoại trừ hành vi đặc biệt với `latest`.
+If a matching image is present in the Engine's store, Compose reuses it and avoids downloading over the network. If missing, Compose attempts to pull. This is convenient for development, though it **does not automatically detect newer images on the registry** once the tag is cached locally, aside from the special `latest` behavior.
 
-Chính sách này phù hợp khi bạn biết dependency nào cần nâng cấp bằng thao tác riêng. Với mục tiêu tái tạo chính xác giữa các runner, nên pin digest hoặc quản lý việc preload cùng image.
+This policy fits when you upgrade dependencies explicitly as a separate step. For exact reproducibility across runners, pin digests or pre-load the exact image.
 
-### 3.3. pull_policy: never
+### 3.3. `pull_policy: never`
 
 ```yaml
 services:
@@ -113,11 +113,11 @@ services:
     pull_policy: never
 ```
 
-Khi image chưa hiện diện trong local image store của Engine, Compose **không tự tải** và lệnh khởi tạo container sẽ thất bại. Điều đó có thể là chủ đích: một môi trường offline hoặc hệ thống chỉ chạy image đã vượt qua kiểm định nội bộ.
+If the image is missing from the Engine's local store, Compose **will not fetch it** and container creation will fail. That can be intentional: an offline environment or a system restricted to internally vetted images.
 
-`never` chỉ kiểm soát việc pull, **không xác nhận chữ ký hoặc chất lượng image**, cũng không bảo đảm image local là phiên bản bạn mong đợi nếu tag bị trỏ lại. Cần quy trình chuẩn bị và xác minh image riêng.
+`never` only governs pulling; it **does not verify image signatures or integrity**, nor guarantee the local image matches expectations if a tag was overwritten. Establish separate image staging and verification procedures.
 
-### 3.4. pull_policy: build
+### 3.4. `pull_policy: build`
 
 ```yaml
 services:
@@ -128,11 +128,11 @@ services:
     pull_policy: build
 ```
 
-Compose yêu cầu xây dựng image cho service bằng định nghĩa `build`. Image sau build có thể được tag `company-api:dev`. Chính sách `build` không có nghĩa mọi lớp của Dockerfile được build lại từ đầu: Docker/BuildKit vẫn có thể dùng **build cache** nếu điều kiện cho phép.
+Compose is instructed to build the service image using the `build` definition, tagging the result `company-api:dev`. `pull_policy: build` does not mean every Dockerfile layer rebuilds from scratch: Docker/BuildKit still uses the **build cache** when conditions allow.
 
-Nếu mục tiêu là kiểm tra toàn bộ các bước build mà không dùng cache, sử dụng thêm lệnh `docker compose build --no-cache`. Nếu cần kiểm tra base image mới từ registry, dùng `docker compose build --pull` khi build. Hai tùy chọn này giải quyết hai vấn đề **khác nhau**.
+To verify every build step without cache, run `docker compose build --no-cache`. To check for newer base images from the registry, pass `docker compose build --pull`. These two flags solve **different** problems.
 
-### 3.5. daily, weekly và every_<duration>
+### 3.5. `daily`, `weekly`, and `every_<duration>`
 
 ```yaml
 services:
@@ -141,13 +141,13 @@ services:
     pull_policy: every_12h
 ```
 
-Thời điểm Compose quyết định pull được tính từ thông tin lần pull trước của chính sách. Các giá trị này là chính sách **kiểm tra/tải image khi có lệnh Compose liên quan**, không phải một scheduler tự bật lên và cập nhật container đang chạy sau mỗi 12 giờ.
+Compose determines whether to pull based on the policy's recorded previous pull timestamp. These values govern **image checks/pulls when a relevant Compose command runs**, not a background scheduler that wakes up and updates running containers every 12 hours.
 
-Muốn ứng dụng đang chạy nhận image mới, vẫn cần lệnh triển khai phù hợp, chẳng hạn `docker compose up -d` để Compose đánh giá có cần thay thế container. Nếu môi trường sử dụng Docker Compose chưa hỗ trợ giá trị chính sách này, kiểm tra lại bằng `docker compose config --quiet` và chọn giá trị đơn giản được hỗ trợ.
+For running applications to adopt a newer image, you still need a deployment command such as `docker compose up -d` so Compose evaluates container replacement. If your Docker Compose version does not support a time-based value, verify with `docker compose config --quiet` and choose a simpler supported policy.
 
-## 4. Khi khai báo đồng thời build và image
+## 4. When Declaring Both `build` and `image`
 
-Đây là chỗ dễ suy luận sai nhất trong phần image builds.
+This is the easiest place to make wrong assumptions in image builds.
 
 ```yaml
 services:
@@ -158,11 +158,11 @@ services:
       dockerfile: Dockerfile
 ```
 
-**`build` không tự bảo đảm Compose sẽ luôn build trước; `image` không tự bảo đảm Compose sẽ luôn pull.** Khi cả `build` và `image` cùng xuất hiện, Compose xét `pull_policy` để quyết định hành vi. Nếu **không khai báo `pull_policy`**, theo Compose Build Specification, Compose có thể **thử pull image trước**, rồi build từ source nếu không tìm thấy image phù hợp ở registry hoặc cache nền tảng.
+**Having `build` does not guarantee Compose always builds first; having `image` does not guarantee Compose always pulls.** When both `build` and `image` appear together, Compose checks `pull_policy` to decide. If **`pull_policy` is omitted**, per the Compose Build Specification, Compose may **try pulling the image first**, and build from source only if no matching image is found in the registry or underlying cache.
 
-Vì thế, cách khai báo như trên có thể gây ngạc nhiên: người học sửa code nhưng lần `up` tiếp theo lại dùng image có sẵn. Để ý định rõ ràng, chủ động viết một trong hai dạng sau.
+Thus, the declaration above can surprise you: a developer edits code, yet the next `up` runs an existing image. To state intent clearly, explicitly write one of these two patterns.
 
-**Dùng source local là chính:**
+**Preferring local source:**
 
 ```yaml
 services:
@@ -173,7 +173,7 @@ services:
     pull_policy: build
 ```
 
-**Dùng image đã được pipeline đóng gói và phát hành:**
+**Consuming pipeline-packaged, published images:**
 
 ```yaml
 services:
@@ -182,98 +182,98 @@ services:
     pull_policy: always
 ```
 
-Trong cấu hình thứ hai, không có `build`, nên máy deploy không cần mã nguồn hoặc Dockerfile của API. Đây là mẫu rõ ràng cho một pipeline tách giai đoạn build/push và deploy/pull.
+In the second configuration, `build` is absent, so the deploy host does not need the API source code or Dockerfile. This is a clean pattern for separating build/push from deploy/pull in a pipeline.
 
-### Quyết định build hay pull theo câu hỏi
+### Deciding Between Build and Pull
 
 ```mermaid
 flowchart TD
-    A["Service cần một image để chạy"]
-    B{"Image do chính repo<br/>này build trong môi trường hiện tại?"}
-    C["Khai báo build.context<br/>và pull_policy: build"]
-    D{"Image đã được phát hành<br/>trên registry đáng tin?"}
-    E["Khai báo image: theo tag/digest<br/>và pull_policy phù hợp"]
-    F{"Môi trường chỉ cho phép<br/>image preload/offline?"}
-    G["Khai báo image:<br/>và pull_policy: never"]
-    H["Bổ sung bước build/push<br/>hoặc chuẩn bị image"]
+    A["Service needs an image to run"]
+    B{"Is the image built by this repo<br/>in the current environment?"}
+    C["Declare build.context<br/>and pull_policy: build"]
+    D{"Is the image published<br/>on a trusted registry?"}
+    E["Declare image: with tag/digest<br/>and appropriate pull_policy"]
+    F{"Does the environment allow<br/>preloaded/offline images only?"}
+    G["Declare image:<br/>and pull_policy: never"]
+    H["Add a build/push step<br/>or stage the image"]
     A --> B
-    B -->|"Có"| C
-    B -->|"Không"| D
-    D -->|"Có"| E
-    D -->|"Không"| F
-    F -->|"Có"| G
-    F -->|"Không"| H
+    B -->|"Yes"| C
+    B -->|"No"| D
+    D -->|"Yes"| E
+    D -->|"No"| F
+    F -->|"Yes"| G
+    F -->|"No"| H
 ```
 
-Không nên để cả build và pull xảy ra theo thói quen mà không hiểu tính ưu tiên. Quy tắc cụ thể có thể thay đổi theo phiên bản Compose và tùy chọn CLI; nên kiểm tra cấu hình cuối cùng bằng `docker compose config` và chạy thử ở môi trường phát triển/CI.
+Do not mix build and pull out of habit without understanding precedence. Exact rules can vary by Compose version and CLI flags; verify the resolved configuration with `docker compose config` and test in dev/CI.
 
-## 5. Các lệnh CLI liên quan và khác biệt của chúng
+## 5. Related CLI Commands and Their Differences
 
-Docker Compose có các lệnh riêng để build, pull và triển khai; chúng không tương đương.
+Docker Compose provides dedicated commands for building, pulling, and deploying; they are not interchangeable.
 
-| Lệnh | Tác dụng chính | Khi nào dùng? |
+| Command | Primary Effect | When to Use |
 |---|---|---|
-| `docker compose config --quiet` | Kiểm tra và chuẩn hóa cấu hình Compose, không tạo container | Trước build/pull/up. |
-| `docker compose build api` | Build image cho service `api` có `build:` | Khi source/Dockerfile thay đổi. |
-| `docker compose build --pull api` | Build, đồng thời cố gắng lấy bản mới hơn của base image | Khi cần cập nhật image dùng trong `FROM`. |
-| `docker compose build --no-cache api` | Build mà không tái sử dụng cache build | Khi cần kiểm chứng khả năng build mới từ các bước Dockerfile. |
-| `docker compose pull db` | Pull image cho service `db` từ registry | Khi cần tải/làm mới dependency rõ ràng. |
-| `docker compose pull --ignore-buildable` | Bỏ qua các service có cấu hình build trong thao tác pull | Khi chỉ muốn tải image của các service dùng image có sẵn. |
-| `docker compose up -d` | Tạo/chạy stack từ image theo cấu hình, chính sách và trạng thái hiện tại | Triển khai hoặc đồng bộ ứng dụng. |
-| `docker compose up -d --build` | Yêu cầu build image trước khi tạo/chạy container | Khi muốn chạy phiên bản source đã chỉnh sửa. |
-| `docker compose up -d --no-build` | Không build image trước lúc khởi động | Khi image đã được chuẩn bị qua bước riêng. |
-| `docker compose images` | Xem image đang được container thuộc project sử dụng | Kiểm tra image thực tế sau khi triển khai. |
+| `docker compose config --quiet` | Validates and normalizes Compose config without creating containers | Before build/pull/up. |
+| `docker compose build api` | Builds the image for service `api` having `build:` | When source/Dockerfile changes. |
+| `docker compose build --pull api` | Builds while attempting to fetch newer versions of base images | When refreshing the image in `FROM`. |
+| `docker compose build --no-cache api` | Builds without reusing build cache | When verifying a clean build of Dockerfile steps. |
+| `docker compose pull db` | Pulls the image for service `db` from registry | When explicitly downloading/refreshing dependencies. |
+| `docker compose pull --ignore-buildable` | Skips services that define `build:` during a pull | When pulling only pre-built image services. |
+| `docker compose up -d` | Creates/runs the stack per config, policies, and current state | Deploying or synchronizing the application. |
+| `docker compose up -d --build` | Requests building images before creating/starting containers | When running modified source code. |
+| `docker compose up -d --no-build` | Skips building images before startup | When images were prepared in a prior step. |
+| `docker compose images` | Lists images used by containers in the project | Verifying actual images after deployment. |
 
-Một số khác biệt quan trọng:
+Key differences:
 
-1. **`docker compose build` không tự khởi động container.** Sau build cần dùng `docker compose up -d` để Compose áp dụng image mới cho service.
-2. **`docker compose pull` không build Dockerfile và không tự khởi động lại container.** Sau pull, dùng `up` để áp dụng image mới nếu image được cập nhật.
-3. **`docker compose up --build` không có nghĩa `--no-cache`.** Build vẫn có thể tái sử dụng cache của BuildKit.
-4. **`docker compose build --pull` khác với `pull_policy: always`.** Tùy chọn build hướng tới **base image trong Dockerfile**; chính sách pull của service hướng tới **image của service**.
-5. **`--no-build` không phải giải pháp thay thế cho chuẩn bị image**. Nếu service chỉ có `build` hoặc local image cần thiết chưa có, việc bỏ build có thể khiến `up` thất bại.
+1. **`docker compose build` does not start containers.** Run `docker compose up -d` afterward so Compose applies the new image to the service.
+2. **`docker compose pull` neither builds Dockerfiles nor restarts containers.** Run `up` after pulling to apply any updated image.
+3. **`docker compose up --build` does not mean `--no-cache`.** Builds can still reuse BuildKit cache.
+4. **`docker compose build --pull` differs from `pull_policy: always`.** The build flag targets **base images inside the Dockerfile**; the service pull policy targets the **service's own image**.
+5. **`--no-build` is not a substitute for preparing images.** If a service only has `build` or lacks a local image, skipping the build can cause `up` to fail.
 
-### Lệnh ưu tiên với mục đích rõ ràng
+### Preferred Commands for Clear Intent
 
-**Phát triển từ source local:**
+**Developing from local source:**
 
 ```bash
 docker compose build api
 docker compose up -d api
 ```
 
-Hoặc gọn hơn:
+Or more concisely:
 
 ```bash
 docker compose up -d --build api
 ```
 
-**Tải image database rồi cập nhật stack:**
+**Pulling a database image and updating the stack:**
 
 ```bash
 docker compose pull db
 docker compose up -d db
 ```
 
-**Kiểm tra build sạch và base image mới:**
+**Verifying a clean build with fresh base images:**
 
 ```bash
 docker compose build --pull --no-cache api
 docker compose up -d api
 ```
 
-Dùng build không cache có thể tốn thời gian/tài nguyên. Trong CI, chỉ bật khi yêu cầu kiểm chứng hoặc khắc phục lỗi cache thực sự cần thiết. Muốn build tái tạo được, phải kiểm soát cả phiên bản dependency, file lock, base image và đầu vào ngoài mạng; chỉ thêm `--no-cache` là chưa đủ.
+Building without cache costs extra time and resources. In CI, enable it only when verification or cache troubleshooting genuinely demands it. Reproducible builds require controlling dependency versions, lockfiles, base images, and external network inputs; `--no-cache` alone is not enough.
 
-## 6. Bài thực hành: một service tự build và một service pull từ registry
+## 6. Hands-On Lab: One Self-Built Service and One Registry-Pulled Service
 
-Ví dụ tạo stack phát triển nhỏ gồm:
+This example builds a small dev stack with:
 
-- `api`: web server Python thuần thư viện chuẩn, image **build từ source local**.
-- `db`: PostgreSQL **pull từ registry** khi image chưa có trong Docker Engine.
-- Một named volume cho dữ liệu PostgreSQL, healthcheck cho database và secret file cho mật khẩu local.
+- `api`: Python standard-library web server whose image is **built from local source**.
+- `db`: PostgreSQL **pulled from the registry** if not yet present in Docker Engine.
+- A named volume for PostgreSQL data, a database healthcheck, and a secret file for the local password.
 
-Bài thực hành tập trung vào **chính sách image**. API trong ví dụ chỉ trả nội dung HTTP và **chưa truy vấn PostgreSQL**, để các lệnh build/pull có thể kiểm tra độc lập; khi tích hợp thật cần driver DB và logic retry.
+The lab focuses on **image policies**. The example API simply serves an HTTP response and **does not query PostgreSQL yet**, allowing build/pull commands to be tested independently; real integration requires a DB driver and retry logic.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 image-policy-lab/
@@ -285,11 +285,11 @@ image-policy-lab/
     └── db_password.txt
 ```
 
-Tạo các file trong một thư mục thực hành riêng; không tạo chúng trong thư mục lưu bài học Markdown. File `secrets/db_password.txt` chỉ chứa mật khẩu thử nghiệm và không được commit vào Git.
+Create these files in a dedicated practice directory; do not create them inside the folder storing Markdown lessons. `secrets/db_password.txt` holds a test-only password and must not be committed to Git.
 
-### 6.2. Tạo image API bằng Dockerfile
+### 6.2. Creating the API Image with a Dockerfile
 
-Nội dung `api/Dockerfile`:
+Contents of `api/Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -305,9 +305,9 @@ EXPOSE 8000
 CMD ["python", "app.py"]
 ```
 
-`ARG` là giá trị **build-time**, còn `ENV` được ghi vào image để chương trình đọc lúc runtime. Không đưa mật khẩu, token hoặc khóa bí mật vào `ARG`/`ENV` trong Dockerfile: giá trị có thể bị lộ trong metadata, lịch sử image, logs hoặc cấu hình.
+`ARG` is a **build-time** value, while `ENV` is written into the image for the program to read at runtime. Never place passwords, tokens, or private keys in Dockerfile `ARG`/`ENV`: values can leak via metadata, image history, logs, or configs.
 
-Nội dung `api/app.py`:
+Contents of `api/app.py`:
 
 ```python
 import os
@@ -331,11 +331,11 @@ if __name__ == "__main__":
     HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Image Python trong ví dụ có mã nguồn được COPY vào `/app`, chạy dưới UID/GID không phải root, lắng nghe cổng 8000 trong container. Không cần cài thư viện bên ngoài.
+The example Python image copies source into `/app`, runs under a non-root UID/GID, and listens on container port 8000. No external libraries are needed.
 
-### 6.3. Khai báo Compose cho cả hai chính sách
+### 6.3. Declaring Both Policies in Compose
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: image-policy-lab
@@ -377,33 +377,33 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Bảng đọc nhanh:
+Quick reference:
 
-| Khai báo | Tác dụng |
+| Declaration | Effect |
 |---|---|
-| `services.api.build.context` | Chọn thư mục chứa Dockerfile và source để build API. |
-| `services.api.image` | Tag image sau khi build: `image-policy-api:dev`. |
-| `services.api.pull_policy: build` | Chủ đích dùng image build từ mã nguồn. |
-| `services.db.image` | Chọn image PostgreSQL công khai từ registry mặc định. |
-| `services.db.pull_policy: missing` | Chỉ pull khi image tương ứng chưa sẵn có ở Engine, theo quy tắc của chính sách. |
-| `services.api.ports` | Publish HTTP API trên loopback host ở cổng 18080. |
-| `db_data` | Giữ dữ liệu PostgreSQL khi container bị recreate. |
-| `db.healthcheck` | Kiểm tra database phản hồi cơ bản sau khi startup. |
-| `db_password` | Cấp mật khẩu database qua file secret cho service `db`. |
+| `services.api.build.context` | Selects the directory containing the Dockerfile and source for building the API. |
+| `services.api.image` | Tags the built image as `image-policy-api:dev`. |
+| `services.api.pull_policy: build` | Explicitly opts to build the image from source. |
+| `services.db.image` | Selects the public PostgreSQL image from the default registry. |
+| `services.db.pull_policy: missing` | Pulls only when the matching image is not yet in the Engine, per policy rules. |
+| `services.api.ports` | Publishes the HTTP API on host loopback port 18080. |
+| `db_data` | Persists PostgreSQL data across container recreation. |
+| `db.healthcheck` | Verifies basic database responsiveness after startup. |
+| `db_password` | Supplies the database password as a secret file to the `db` service. |
 
-Tạo `secrets/db_password.txt` với một dòng mật khẩu giả dùng riêng cho lab:
+Create `secrets/db_password.txt` with a single-line dummy password for this lab:
 
 ```text
 change-this-local-lab-password
 ```
 
-Secret dạng file trong Compose **không phải một secret manager có mã hóa**. Hãy tránh commit file lên Git, phân quyền hợp lý và dùng secret manager/giải pháp tương ứng trong triển khai thực tế. Docker image PostgreSQL hỗ trợ biến `POSTGRES_PASSWORD_FILE` ở bước khởi tạo khi dữ liệu mới; thay đổi file này **không tự thay đổi mật khẩu của database đã khởi tạo trong named volume**.
+File-based secrets in Compose are **not an encrypted secrets manager**. Avoid committing the file to Git, set appropriate permissions, and use a secret manager or equivalent solution in production deployments. The PostgreSQL Docker image reads `POSTGRES_PASSWORD_FILE` during initial database creation; modifying this file later **does not automatically change the password of an already-initialized database in the named volume**.
 
-Compose sẽ tự tạo default network cho project. API và DB nằm trong cùng project, nhưng ví dụ HTTP API không cần kết nối DB, vì mục tiêu là quan sát chính sách image.
+Compose automatically creates a default network for the project. Both API and DB belong to the same project, though the HTTP API example does not need to connect to the DB since the goal is observing image policies.
 
-### 6.4. Chạy theo từng bước và quan sát kết quả
+### 6.4. Running Step by Step and Observing Results
 
-Từ thư mục `image-policy-lab`:
+From `image-policy-lab`:
 
 ```bash
 docker compose version
@@ -412,7 +412,7 @@ docker info --format 'Engine={{.Name}}'
 docker compose config --quiet
 ```
 
-Kiểm tra trước khi tác động tới image: Docker Engine đang nhận lệnh là nơi lưu image build và image pull. Sau đó:
+Verify before touching images: the active Docker Engine is where built and pulled images are stored. Then:
 
 ```bash
 docker compose build api
@@ -422,33 +422,33 @@ docker compose ps
 docker compose images
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `build api` đọc `api/Dockerfile`, dùng build context `./api` để tạo image `image-policy-api:dev`.
-- `pull db` tải PostgreSQL theo khai báo của service DB.
-- `up -d` chạy các service. Với `pull_policy: build`, Compose vẫn có thể thực hiện lại bước build API theo chính sách; build cache giúp tránh làm lại các lớp không đổi.
-- `images` giúp quan sát image mà container của project đang sử dụng.
+- `build api` reads `api/Dockerfile` and uses build context `./api` to build `image-policy-api:dev`.
+- `pull db` downloads PostgreSQL as declared on the DB service.
+- `up -d` starts the services. With `pull_policy: build`, Compose may still re-run the API build step per policy; build cache avoids redoing unchanged layers.
+- `images` shows which images the project's containers are currently using.
 
-Kiểm tra HTTP API:
+Test the HTTP API:
 
 ```bash
 curl http://127.0.0.1:18080/
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 Docker Compose image policy lab
 APP_VERSION=dev-1
 ```
 
-Nếu dùng PowerShell có alias `curl`, có thể lấy nội dung phản hồi bằng:
+In PowerShell where `curl` is aliased, retrieve the response content with:
 
 ```powershell
 (Invoke-WebRequest -Uri 'http://127.0.0.1:18080/').Content
 ```
 
-Kiểm tra database:
+Check the database:
 
 ```bash
 docker compose ps
@@ -456,9 +456,9 @@ docker compose logs --tail=50 db
 docker compose exec db psql -U demo -d demo -c "SELECT current_database();"
 ```
 
-### 6.5. Thay source hoặc build args để thấy sự khác biệt
+### 6.5. Changing Source or Build Args to Observe the Difference
 
-Thay trong `compose.yaml`:
+Update in `compose.yaml`:
 
 ```yaml
 services:
@@ -473,20 +473,20 @@ services:
       - "127.0.0.1:18080:8000"
 ```
 
-Đây là **đoạn thay thế riêng cho phần service API**; giữ nguyên service `db`, `volumes` và `secrets` từ cấu hình ban đầu. Sau đó:
+This is a **partial replacement for the API service only**; keep the `db` service, `volumes`, and `secrets` from the initial configuration. Then:
 
 ```bash
 docker compose up -d --build api
 curl http://127.0.0.1:18080/
 ```
 
-Đầu ra API dự kiến đổi thành `APP_VERSION=dev-2`. Compose build lại image cần thiết và cập nhật container của service khi phát hiện khác biệt về image/cấu hình. Khi chỉ sửa `app.py`, cơ chế tương tự áp dụng; với image có Dockerfile, thay code chưa đồng nghĩa container cũ đang chạy tự thay đổi.
+The API output should change to `APP_VERSION=dev-2`. Compose rebuilds the image as needed and updates the service container upon detecting the image/config change. Editing `app.py` works similarly; for Dockerfile-built images, changing source code does not alter already-running containers automatically.
 
-Nếu chỉ chạy `docker compose build api` mà không chạy `up`, container hiện tại có thể vẫn dùng image cũ vì vòng đời container **không tự thay đổi** sau build.
+Running only `docker compose build api` without `up` leaves the existing container running the older image because container lifecycles **do not automatically change** after a build.
 
-### 6.6. Kiểm tra chính sách never một cách có kiểm soát
+### 6.6. Controlled Test of the `never` Policy
 
-Sau khi đã build `image-policy-api:dev` trên đúng Engine, có thể thử một cấu hình override riêng cho bài lab:
+After building `image-policy-api:dev` on the target Engine, you can test with a dedicated override file for this lab:
 
 ```yaml
 services:
@@ -494,15 +494,15 @@ services:
     pull_policy: never
 ```
 
-Dùng tệp override trong thực hành, ví dụ `compose.offline.yaml`, rồi kiểm tra:
+Use an override file such as `compose.offline.yaml`, then validate:
 
 ```bash
 docker compose -f compose.yaml -f compose.offline.yaml config --quiet
 ```
 
-**Chú ý:** service gốc đang có `build:`. Để minh họa chính sách `never` rõ ràng nhất, nên tạo một service **chỉ có `image`, không có `build`**, hoặc dùng tệp Compose độc lập cho bài test offline. Không ghép `pull_policy: never` với `build:` rồi giả định mọi triển khai có cùng hành vi build.
+**Attention:** the base service currently has `build:`. To demonstrate `never` cleanly, create a service **with `image` only and no `build`**, or use a standalone Compose file for the offline test. Do not pair `pull_policy: never` with `build:` assuming every implementation shares the same build behavior.
 
-Ví dụ độc lập minh họa ý định chạy từ image đã có:
+Standalone example illustrating running strictly from a pre-staged image:
 
 ```yaml
 services:
@@ -513,27 +513,27 @@ services:
       - "127.0.0.1:18081:8000"
 ```
 
-Nếu image `image-policy-api:dev` chưa có trong kho image của Engine đích, `up` cho service này sẽ không pull và có thể báo lỗi không tìm thấy image. Khi đã chuẩn bị image từ trước, Compose dùng bản local.
+If `image-policy-api:dev` does not exist in the target Engine's image store, `up` for this service will not pull and will fail with image not found. Once pre-staged, Compose uses the local copy.
 
-### 6.7. Dừng stack và giữ dữ liệu
+### 6.7. Stopping the Stack and Preserving Data
 
 ```bash
 docker compose down
 ```
 
-`down` dừng/xóa container và network của project theo hành vi mặc định, nhưng **không xóa named volume** `db_data` và không dọn image đã build/pull. Muốn xóa dữ liệu database thử nghiệm, chỉ khi đã xác minh đúng Engine/project và chủ ý hủy dữ liệu mới dùng:
+By default, `down` stops and removes project containers and networks while **keeping the named volume** `db_data` and built/pulled images. Only run the following to wipe test database data once you have verified the right Engine/project and intend to destroy data:
 
 ```bash
 docker compose down -v
 ```
 
-Vì `-v` có thể xóa named volume và nội dung PostgreSQL, không dùng tùy tiện trên môi trường giữ dữ liệu.
+Because `-v` removes named volumes and PostgreSQL data, never run it casually in environments holding data you want to keep.
 
-## 7. Chính sách theo tình huống sử dụng
+## 7. Policies by Scenario
 
-### 7.1. Development: ưu tiên build từ source
+### 7.1. Development: Prioritize Building from Source
 
-Trong môi trường dev, mục tiêu là thấy thay đổi source một cách rõ ràng, dễ debug và hạn chế việc vô tình chạy bản image cũ trên registry:
+In development, the goal is seeing source changes clearly, debugging easily, and avoiding accidentally running an old registry image:
 
 ```yaml
 services:
@@ -547,17 +547,17 @@ services:
     pull_policy: missing
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose up -d --build
 ```
 
-Thực hành này phù hợp khi API được build từ source trong repo và dependency DB được lấy theo tag đã lựa chọn. Nếu dùng bind mount/source watch để phát triển nhanh, cơ chế đồng bộ mã nguồn là **một quyết định riêng**; không nên đồng nhất cập nhật file trong container với build image.
+This works well when the API builds from repo source and the DB dependency comes from a selected tag. If using bind mounts/source watch for fast iteration, live file syncing is **a separate decision**; do not equate updating files inside a container with building an image.
 
-### 7.2. CI kiểm thử tích hợp: đầu vào có thể tái tạo
+### 7.2. CI Integration Testing: Reproducible Inputs
 
-Một pipeline có thể chọn build API và dùng image DB đã được pin phiên bản:
+A pipeline can choose to build the API while using a pinned DB image version:
 
 ```yaml
 services:
@@ -571,7 +571,7 @@ services:
     pull_policy: missing
 ```
 
-Luồng thực tế:
+Practical flow:
 
 ```bash
 docker compose config --quiet
@@ -580,19 +580,19 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-Lệnh `up -d --wait` đợi các service ở trạng thái running/healthy khi bản Compose hỗ trợ; service không có healthcheck có thể chỉ được kiểm tra trạng thái running. Nó không bảo đảm mọi phép thử nghiệp vụ sẽ thành công. Sau bước khởi động, cần có service test hoặc bước test thích hợp. Bài này tập trung image nên không dựng đầy đủ pipeline test.
+`up -d --wait` waits for services to become running/healthy where supported by Compose; services lacking a healthcheck may only be checked for running state. It does not guarantee business-logic checks pass. After startup, include a test service or test step. This lesson focuses on images and omits building a full test pipeline.
 
-Để CI tái tạo đúng hơn:
+To make CI more reproducible:
 
-- Ghim base image và dependency bằng phiên bản/digest hoặc lockfile phù hợp.
-- Cân nhắc build image trong một bước riêng, gắn tag không trùng giữa các job hoặc sử dụng digest sau khi xuất bản.
-- Không dùng `latest` làm căn cứ duy nhất để xác định chính xác bản build.
-- Kiểm tra Docker context/Engine của runner; image cache khác nhau giữa các runner có thể tạo ra hành vi khác.
-- Khi nhiều job cùng dùng Engine, đặt project name riêng và tránh xung đột host port, network/volume dùng chung.
+- Pin base images and dependencies via versions/digests or appropriate lockfiles.
+- Consider building images in a dedicated step with non-colliding tags across jobs, or referencing digests after publishing.
+- Do not rely solely on `latest` to identify exact builds.
+- Check the runner's Docker context/Engine; differing image caches across runners can alter behavior.
+- When multiple jobs share an Engine, set distinct project names and avoid host port or shared network/volume collisions.
 
-### 7.3. Staging/production: triển khai image đã phát hành
+### 7.3. Staging/Production: Deploying Published Images
 
-Thông thường pipeline build/test một lần, push image đã được kiểm tra lên registry, sau đó máy chạy dịch vụ **pull image đã phát hành**:
+Normally the pipeline builds/tests once, pushes the verified image to a registry, and then deployment hosts **pull the published image**:
 
 ```yaml
 services:
@@ -601,7 +601,7 @@ services:
     pull_policy: always
 ```
 
-Một quy trình đơn giản:
+A straightforward workflow:
 
 ```bash
 docker compose config --quiet
@@ -610,13 +610,13 @@ docker compose up -d api
 docker compose ps
 ```
 
-`pull_policy: always` là lựa chọn khi muốn luôn kiểm tra registry; vẫn nên **pin digest** (ví dụ định dạng `registry.example.com/team/api@sha256:<digest>` với digest thực) nếu cần biết chính xác nội dung image. Một tag phiên bản có thể bị ghi đè trừ khi registry áp dụng chính sách bất biến.
+`pull_policy: always` works when you always want to query the registry; still **pin digests** (e.g., `registry.example.com/team/api@sha256:<digest>` using a real digest) when exact image contents must be guaranteed. Version tags can be overwritten unless the registry enforces tag immutability.
 
-Nếu image đã được chuẩn bị qua cơ chế phân phối nội bộ và không được phép liên hệ registry lúc chạy, dùng `pull_policy: never` cùng một quy trình xác minh image/digest riêng. Đừng chỉ đổi `always` thành `never` mà bỏ qua khâu chuẩn bị image trên Engine đích.
+If images are distributed internally and runtime hosts must never reach external registries, use `pull_policy: never` paired with a dedicated image/digest verification workflow. Do not simply switch `always` to `never` while skipping image staging on the target Engine.
 
-### 7.4. Offline/air-gapped: image phải có sẵn
+### 7.4. Offline/Air-Gapped: Images Must Already Exist
 
-Trong môi trường không có Internet, có thể tải/truyền image theo quy trình được phê duyệt rồi yêu cầu Compose không pull:
+In environments without Internet access, transfer/load images through an approved process and configure Compose not to pull:
 
 ```yaml
 services:
@@ -625,50 +625,50 @@ services:
     pull_policy: never
 ```
 
-Môi trường đích phải có image tương ứng trong kho của Docker Engine. Có thể kiểm tra:
+The target environment must already hold the image in its Docker Engine store. Check with:
 
 ```bash
 docker image inspect postgres:17-alpine
 ```
 
-Nếu lệnh báo không tìm thấy image, cần chuẩn bị image (qua registry nội bộ, `docker load` hoặc phương thức quản trị phù hợp) **trước khi chạy Compose**. Chính sách `never` không tự mang image từ máy khác sang.
+If that reports image not found, stage the image (via internal registry, `docker load`, or an approved administrative mechanism) **before running Compose**. The `never` policy does not transfer images from another host.
 
-### Bảng chọn nhanh
+### Quick Selection Table
 
-| Môi trường/mục tiêu | Gợi ý chính sách | Cơ sở lựa chọn |
+| Environment / Goal | Suggested Policy | Rationale |
 |---|---|---|
-| API đang phát triển từ source | `build` + `pull_policy: build` | Chủ động build bản mã nguồn hiện tại. |
-| Database phụ thuộc trong môi trường dev | `image` + `pull_policy: missing` | Tái dùng image cache; chủ động nâng cấp khi cần. |
-| Service phải làm mới image theo registry mỗi lần triển khai | `image` + `pull_policy: always` | Kiểm tra registry mỗi lần; tốt nhất kết hợp tag/digest rõ ràng. |
-| Môi trường offline/preload | `image` + `pull_policy: never` | Không truy cập registry, thất bại nếu image chưa được chuẩn bị. |
-| Job kiểm tra base image mới | `docker compose build --pull` | Làm mới base image được dùng bởi Dockerfile khi build. |
-| Job cần build không dùng cache | `docker compose build --no-cache` | Bỏ qua cache các bước build; không thay thế pin dependency. |
-| Deploy image đã qua CI | `image` gắn digest cụ thể | Cùng nội dung image giữa các môi trường. |
+| API actively developed from source | `build` + `pull_policy: build` | Explicitly builds the current source code. |
+| Dependency database in dev | `image` + `pull_policy: missing` | Reuses cached images; upgrades explicitly when needed. |
+| Service must refresh from registry on every deploy | `image` + `pull_policy: always` | Queries registry every time; best paired with clear tags/digests. |
+| Offline/preloaded environment | `image` + `pull_policy: never` | No registry calls; fails fast if image is not staged. |
+| Job checking for new base images | `docker compose build --pull` | Refreshes base images used by the Dockerfile during build. |
+| Job needing uncached build | `docker compose build --no-cache` | Bypasses build step cache; does not replace pinning dependencies. |
+| Deploying a CI-verified image | `image` pinned by specific digest | Guarantees identical image content across environments. |
 
-## 8. Những chi tiết dễ bị bỏ sót
+## 8. Subtle Details Often Overlooked
 
-### 8.1. Tag khác digest
+### 8.1. Tags vs. Digests
 
-Tag như `my-api:1.8.2` là **tên tham chiếu có thể được registry gắn lại** với nội dung khác. Digest `sha256:...` xác định nội dung manifest/image tương ứng và thích hợp khi muốn cố định artifact. Với image đa kiến trúc, digest của manifest list/index có thể dẫn đến các bản cho kiến trúc khác nhau, nên việc tái tạo runtime còn cần kiểm soát platform và môi trường chạy.
+A tag like `my-api:1.8.2` is a **mutable reference that a registry can repoint** to different content. A `sha256:...` digest identifies the exact manifest/image content and is ideal for locking artifacts. For multi-architecture images, a manifest list/index digest resolves to different per-architecture variants, so runtime reproducibility also requires controlling the target platform and runtime environment.
 
-Không đặt một chuỗi digest giả trong cấu hình dùng thật. Lấy digest chính xác từ registry hoặc pipeline phát hành, sau đó kiểm tra image trên Engine đích.
+Never place a dummy digest string in real configurations. Obtain the exact digest from the registry or release pipeline, then verify the image on the target Engine.
 
-### 8.2. Build cache không phải image cache
+### 8.2. Build Cache Is Not Image Cache
 
-| Loại cache | Được dùng ở đâu? | Hệ quả |
+| Cache Type | Where Used | Consequence |
 |---|---|---|
-| **Image store** | Engine lưu image sau pull hoặc build | `pull_policy: missing` có thể dùng image local đã có. |
-| **Build cache** | Builder/BuildKit lưu kết quả các bước build | `pull_policy: build` và `docker compose build` vẫn có thể nhanh khi không đổi Dockerfile/source. |
-| **Container writable layer** | Mỗi container có lớp dữ liệu ghi riêng | Có thể mất khi container bị xóa/tạo lại nếu chưa lưu vào volume/bind mount. |
-| **Named volume** | Docker Engine quản lý dữ liệu ngoài vòng đời container | Dữ liệu có thể tồn tại sau `up` recreate hoặc `down` thông thường. |
+| **Image store** | Engine stores images after pull or build | `pull_policy: missing` reuses existing local images. |
+| **Build cache** | Builder/BuildKit stores intermediate build step results | `pull_policy: build` and `docker compose build` still run quickly when Dockerfiles/sources are unchanged. |
+| **Container writable layer** | Each container has its own writable filesystem layer | Lost when a container is deleted/recreated unless saved to a volume or bind mount. |
+| **Named volume** | Docker Engine manages data beyond container lifecycles | Data survives `up` recreations and normal `down`. |
 
-Thêm `--no-cache` chỉ điều khiển việc dùng build cache trong thao tác build; không tự xóa database volume. `docker compose down -v` là thao tác khác và có rủi ro mất dữ liệu.
+Adding `--no-cache` only controls build cache usage during a build; it does not delete database volumes. `docker compose down -v` is a completely different operation that risks data loss.
 
-### 8.3. Build từ remote Engine có khác build cục bộ?
+### 8.3. Does Building on a Remote Engine Differ from Local Builds?
 
-Docker Compose CLI đọc `compose.yaml` và chuẩn bị build context theo cấu hình; builder/Engine thực hiện việc build tùy Docker context và builder đang chọn. Vì vậy image sau build có thể nằm ở một Engine/builder khác với nơi người dùng đang kiểm tra bằng lệnh khác, nhất là khi dùng remote builder.
+Docker Compose CLI reads `compose.yaml` and prepares the build context per configuration; the builder/Engine runs the build depending on your active Docker context and builder. Consequently, the built image may live on a different Engine/builder than the one checked by other commands, especially with remote builders.
 
-Luôn xác minh:
+Always verify:
 
 ```bash
 docker context show
@@ -677,58 +677,58 @@ docker compose build api
 docker image ls
 ```
 
-Nếu cần kiểm tra image có thật ở nơi container sẽ chạy, thực hiện các lệnh quan sát trên **đúng Engine/context**, đồng thời xem builder hoặc cơ chế xuất image đang sử dụng. Đừng giả định source local đồng nghĩa image local, hoặc image đã build ở một context sẽ tự có ở context khác.
+To verify whether an image exists where containers will run, execute inspection commands against the **target Engine/context** and check which builder or export mode is active. Do not assume local source means a local image, or that an image built in one context automatically exists in another.
 
-### 8.4. Build args không phải secrets
+### 8.4. Build Args Are Not Secrets
 
-Sai ý tưởng: truyền token vào `build.args` rồi dùng `ARG TOKEN` trong Dockerfile. Thông tin nhạy cảm có thể bị lộ trong metadata/layers/logs/caches. Với Docker BuildKit, khi cần secret trong lúc build, nên cân nhắc BuildKit secret mount qua cấu hình `build.secrets` và `RUN --mount=type=secret` theo khả năng công cụ. Với container runtime, dùng `secrets` hoặc secret manager phù hợp; không tự động cho rằng `.env` là nơi lưu mật khẩu an toàn.
+Bad idea: passing tokens via `build.args` and consuming `ARG TOKEN` in the Dockerfile. Sensitive values can leak into metadata, layers, logs, or caches. With Docker BuildKit, when secrets are required during a build, use BuildKit secret mounts via `build.secrets` and `RUN --mount=type=secret` as supported by your tooling. For container runtime, use `secrets` or an appropriate secret manager; never assume `.env` is a secure password store.
 
-### 8.5. Healthcheck và depends_on không thay thế chính sách image
+### 8.5. Healthchecks and `depends_on` Do Not Replace Image Policies
 
-`pull_policy` quyết định nguồn image; `healthcheck` kiểm tra trạng thái container; `depends_on` điều phối phụ thuộc lúc khởi tạo. Một image kéo thành công không bảo đảm database sẵn sàng; một service healthy không chứng minh image là bản mới nhất. Cần thiết kế riêng các lớp đó và cấu hình retry trong ứng dụng.
+`pull_policy` determines the image source; `healthcheck` monitors container health; `depends_on` coordinates startup order. Pulling an image successfully does not mean the database is ready; a healthy service does not prove it runs the latest image. Design each layer properly and implement retry logic in your application.
 
-## 9. Chẩn đoán các tình huống thường gặp
+## 9. Diagnosing Common Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible Cause | How to Check / Fix |
 |---|---|---|
-| Sửa code nhưng API vẫn chạy phiên bản cũ | Chưa build image hoặc chưa recreate container; image từ registry đang được ưu tiên | Xem `build`/`pull_policy`, chạy `docker compose build api` rồi `docker compose up -d api`; đối chiếu image đang chạy. |
-| `pull_policy: always` báo không thể truy cập registry | DNS/proxy/network/đăng nhập hoặc registry lỗi | Kiểm tra network, quyền truy cập registry, thông tin login và Docker context. |
-| `pull_policy: never` báo không tìm thấy image | Image chưa có trên Engine đích | `docker image ls`/`inspect` trong đúng context; chuẩn bị image trước khi chạy. |
-| `pull_policy: build` báo thiếu Dockerfile | `build.context` hoặc `dockerfile` sai đường dẫn | `docker compose config`; kiểm tra Dockerfile và build context đã khai báo. |
-| `docker compose build` xong nhưng app chưa thay đổi | Container cũ còn chạy | `docker compose up -d` và kiểm tra có recreate hay không. |
-| Build nhanh dù dùng `pull_policy: build` | BuildKit tái sử dụng cache | Hành vi bình thường; chỉ dùng `--no-cache` khi thật sự cần. |
-| Base image không được cập nhật dù rebuild | Build dùng base image local/cache | `docker compose build --pull` và quy trình kiểm tra base image/digest. |
-| Hai máy chạy cùng tag nhưng khác phần mềm | Tag thay đổi hoặc cache ở hai Engine khác nhau | Pin digest, quản lý quá trình phát hành và kiểm tra image ID/digest. |
-| `pull` thành công nhưng container vẫn image cũ | Pull không tự khởi động lại service | `docker compose up -d <service>` và xác minh image container. |
-| Image chạy được nhưng DB báo unhealthy | Lỗi runtime/healthcheck/config/volume/secrets, không nhất thiết lỗi pull | `docker compose ps`, `logs db`, kiểm tra quyền volume và secret, cấu hình DB. |
-| Build trong CI gặp lỗi xác thực nguồn | Không có quyền registry/git hoặc secret build chưa được cấp | Phân biệt auth tải base image/source và runtime secret; không ghi token thẳng vào Dockerfile. |
-| Local có image nhưng remote Engine không thấy | Docker context/Engine khác | `docker info`, `docker context show`, kiểm tra image store trên Engine đích. |
+| Edited code, yet API still runs old version | Image wasn't rebuilt or container wasn't recreated; registry image took precedence | Check `build`/`pull_policy`, run `docker compose build api` then `docker compose up -d api`; verify running image. |
+| `pull_policy: always` fails to reach registry | DNS/proxy/network/login or registry failure | Check network, registry permissions, login state, and Docker context. |
+| `pull_policy: never` reports image not found | Image is absent on the target Engine | Run `docker image ls`/`inspect` in the right context; stage the image before running. |
+| `pull_policy: build` reports missing Dockerfile | Wrong `build.context` or `dockerfile` path | Run `docker compose config`; verify the Dockerfile and build context paths. |
+| `docker compose build` finished, yet app unchanged | Old container is still running | Run `docker compose up -d` and check whether the container was recreated. |
+| Build finishes fast despite `pull_policy: build` | BuildKit reused build cache | Normal behavior; only add `--no-cache` when genuinely needed. |
+| Base image not updated despite rebuild | Build used local/cached base image | Run `docker compose build --pull` and follow base image/digest review processes. |
+| Two machines run the same tag with different software | Tag changed or Engine caches differ | Pin digests, manage releases, and compare image IDs/digests. |
+| `pull` succeeded, yet container still uses old image | Pull does not automatically restart services | Run `docker compose up -d <service>` and verify the container's image. |
+| Image runs, yet DB reports unhealthy | Runtime/healthcheck/config/volume/secrets error, not a pull error | Check `docker compose ps`, `logs db`, volume permissions, secrets, and DB config. |
+| CI build fails authentication for sources | Missing registry/Git permissions or build secrets not supplied | Separate base image/source auth from runtime secrets; never hardcode tokens in Dockerfiles. |
+| Image exists locally, missing on remote Engine | Different Docker context/Engine | Run `docker info`, `docker context show`, and check the target Engine's image store. |
 
-### Quy trình điều tra theo lớp
+### Layered Investigation Flow
 
 ```mermaid
 flowchart TD
-    A["Service khởi động sai image hoặc thất bại"]
-    B["Kiểm tra đúng Docker context/Engine"]
+    A["Service runs wrong image or fails"]
+    B["Verify active Docker context/Engine"]
     C["docker compose config:<br/>image, build, pull_policy"]
-    D{"Có build: từ source?"}
-    E["Kiểm tra Dockerfile/context<br/>build cache/base image"]
-    F["Kiểm tra tag/digest, registry,<br/>quyền pull và image local"]
-    G["docker compose up -d<br/>để áp dụng image cần dùng"]
-    H["docker compose ps/logs/images<br/>kiểm tra runtime, healthcheck"]
+    D{"Has build: from source?"}
+    E["Check Dockerfile/context<br/>build cache/base image"]
+    F["Check tag/digest, registry,<br/>pull auth, and local image"]
+    G["docker compose up -d<br/>to apply desired image"]
+    H["docker compose ps/logs/images<br/>check runtime and healthcheck"]
     A --> B --> C --> D
-    D -->|Có| E --> G
-    D -->|Không| F --> G
+    D -->|Yes| E --> G
+    D -->|No| F --> G
     G --> H
 ```
 
-Đừng xóa volume, xóa toàn bộ image hoặc chạy `down -v` chỉ vì thấy source cũ. Trước tiên xác định lỗi nằm ở **chính sách image**, **quá trình build/pull**, **bản image container đang dùng**, hay **ứng dụng runtime**.
+Never delete volumes, wipe all images, or run `down -v` simply because old code appears. First isolate whether the problem lies in the **image policy**, the **build/pull step**, the **container's active image**, or the **application runtime**.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Câu 1 — Có image và build cùng lúc
+### Question 1 — Both `image` and `build` Present
 
-Cấu hình:
+Configuration:
 
 ```yaml
 services:
@@ -737,27 +737,27 @@ services:
     build: ./api
 ```
 
-Người học nghĩ rằng có `build` nên mỗi `up` chắc chắn build lại source local. Điều này có đúng không? Cần thêm gì để thể hiện mục tiêu?
+A student assumes that because `build` is present, every `up` definitely rebuilds local source. Is that true? What should be added to express that intent?
 
-**Đáp án:** Chưa đúng. Khi có cả `image` và `build`, Compose xét `pull_policy`; nếu không đặt, có thể thử pull image trước rồi mới build nếu không có image phù hợp. Nếu muốn source local là nguồn chính, khai báo `pull_policy: build` và chủ động chạy `docker compose up --build` khi cần.
+**Answer:** Not necessarily. When both `image` and `build` exist, Compose evaluates `pull_policy`; if omitted, it may try pulling the image first and only build if no matching image exists. If local source should be the primary source, declare `pull_policy: build` and explicitly run `docker compose up --build` when needed.
 
-### Câu 2 — Không thấy image trên môi trường offline
+### Question 2 — Image Missing in Offline Environment
 
-Cấu hình `image: internal-api:tested` và `pull_policy: never`. Engine đích không có image đó. Khi chạy `docker compose up -d`, Compose có tự pull hoặc build không?
+Configured with `image: internal-api:tested` and `pull_policy: never`. The target Engine lacks that image. When running `docker compose up -d`, will Compose pull or build?
 
-**Đáp án:** Theo chính sách `never`, Compose không tự pull; nếu image không có, việc khởi tạo container thất bại. Cần tải/chuyển image vào Engine đích trước hoặc chọn chính sách khác phù hợp. Nếu muốn build, phải có `build` và quy trình build rõ ràng.
+**Answer:** Under `never`, Compose will not pull; if the image is absent, container creation fails. Either pre-load/transfer the image to the target Engine or choose another appropriate policy. To build, you must configure `build` and an explicit build workflow.
 
-### Câu 3 — Vì sao pull thành công mà server chưa cập nhật?
+### Question 3 — Why Pull Succeeded Yet Server Didn't Update
 
-Bạn chạy `docker compose pull api`, thấy một image mới đã tải nhưng HTTP response của container hiện tại không đổi. Bước nào còn thiếu?
+You run `docker compose pull api`, observe a new image download, yet the running container's HTTP response does not change. What step is missing?
 
-**Đáp án:** `pull` không tự thay container đang chạy. Cần chạy `docker compose up -d api` để Compose áp dụng image mới, rồi quan sát `docker compose ps` và `docker compose images`.
+**Answer:** `pull` does not replace running containers. Run `docker compose up -d api` so Compose applies the new image, then verify with `docker compose ps` and `docker compose images`.
 
-### Câu 4 — Chọn chính sách cho ba service
+### Question 4 — Choosing Policies for Three Services
 
-Một stack gồm API đang code, Redis dùng image có sẵn và công cụ nội bộ bắt buộc đã preload, không được truy cập Internet. Đề xuất `build`/`image`/`pull_policy` cho từng loại.
+A stack consists of an actively developed API, Redis using a pre-built image, and an internal tool that must be preloaded with zero Internet access. Propose `build`/`image`/`pull_policy` for each.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ```yaml
 services:
@@ -775,23 +775,23 @@ services:
     pull_policy: never
 ```
 
-Cần chắc chắn image `company-tool:verified` đã có trên Engine. Nếu toàn bộ môi trường air-gapped, Redis cũng phải được preload và nên đặt chính sách phù hợp, không trông chờ pull khi thiếu.
+Ensure `company-tool:verified` is staged on the Engine. If the entire environment is air-gapped, Redis must also be preloaded with an appropriate policy rather than expecting a pull when missing.
 
-### Câu 5 — Cache và dữ liệu
+### Question 5 — Cache and Data
 
-Kỹ sư chạy `docker compose build --no-cache api`. Điều đó có xóa dữ liệu PostgreSQL trong named volume không? Có tự cập nhật container API đang chạy không?
+An engineer runs `docker compose build --no-cache api`. Does that delete PostgreSQL data in a named volume? Does it automatically update the running API container?
 
-**Đáp án:** Không. `--no-cache` điều khiển build cache. Named volume thuộc vòng đời dữ liệu khác, và build image không tự recreate container. Cần `up` để áp dụng image mới.
+**Answer:** No. `--no-cache` controls the build cache. Named volumes follow a separate data lifecycle, and building an image does not recreate containers. Run `up` to apply the new image.
 
-### Câu 6 — CI dùng tag mới nhưng runner cũ
+### Question 6 — CI Uses a New Tag on an Older Runner
 
-Hai runner CI cùng dùng tag `my-api:latest` với `pull_policy: missing`. Có thể kết luận hai runner luôn chạy cùng image không? Cách nào bảo đảm tốt hơn?
+Two CI runners both use `my-api:latest` with `pull_policy: missing`. Can you guarantee both runners always run the identical image? What is a better guarantee?
 
-**Đáp án:** Không. `latest` có xử lý pull đặc biệt, tag có thể đổi theo thời gian, thời điểm pull khác nhau và registry có thể cập nhật nội dung. Cần phát hành image có digest xác định, giữ nguyên input build và deploy bằng digest đó.
+**Answer:** No. `latest` has special pull handling, tags change over time, pull timing differs, and registries can overwrite tag contents. Publish images with immutable digests, keep build inputs fixed, and deploy by digest.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Compose Specification: pull_policy](https://docs.docker.com/reference/compose-file/services/#pull_policy)
 - [Docker Docs — Compose Build Specification: Using build and image](https://docs.docker.com/reference/compose-file/build/#using-build-and-image)
@@ -800,4 +800,4 @@ Hai runner CI cùng dùng tag `my-api:latest` với `pull_policy: missing`. Có 
 - [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/)
 
-**Ghi nhớ:** `build` mô tả **cách tạo image từ source**, `image` chỉ ra **artifact sẽ chạy**, còn `pull_policy` xác định **cách Compose lựa chọn nguồn image**. Với development, thường chủ động build; với môi trường triển khai, ưu tiên pull image đã được build/test và pin version/digest; với môi trường offline, yêu cầu image có sẵn. Luôn phân biệt build cache với image store, thao tác pull/build với recreate container, và vòng đời container với dữ liệu trong named volume để stack Docker Compose có thể vận hành ổn định, tái tạo và dễ chẩn đoán.
+**Key takeaway:** `build` describes **how to create an image from source**, `image` identifies **the artifact to run**, and `pull_policy` specifies **how Compose chooses the image source**. For development, build explicitly; for deployment environments, prefer pulling built/tested images with pinned versions/digests; for offline environments, require pre-staged images. Always distinguish build cache from image store, pull/build operations from container recreation, and container lifecycles from named volume data so your Docker Compose stack runs reliably, reproducibly, and transparently.

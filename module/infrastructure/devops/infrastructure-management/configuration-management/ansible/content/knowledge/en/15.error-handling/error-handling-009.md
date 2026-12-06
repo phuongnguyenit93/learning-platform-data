@@ -1,86 +1,86 @@
-# Dừng triển khai bằng `any_errors_fatal` hoặc `max_fail_percentage` trong Ansible
+# Halting Deployments with `any_errors_fatal` or `max_fail_percentage` in Ansible
 
-Khi triển khai cấu hình hoặc phiên bản mới lên nhiều máy, lỗi trên một host có thể ảnh hưởng tới toàn bộ đợt phát hành. Mặc định, Ansible thường dừng các task tiếp theo trên host bị lỗi nhưng vẫn tiếp tục với những host còn hoạt động. Hành vi này phù hợp với tác vụ độc lập, nhưng có thể nguy hiểm khi các máy phải cùng đạt trạng thái hợp lệ trước khi quy trình chuyển sang giai đoạn tiếp theo.
+When deploying configurations or new releases across multiple machines, an error on one host can affect the entire release. By default, Ansible stops subsequent tasks on the failing host while continuing on remaining healthy hosts. This behavior suits independent operations, yet it can be dangerous when all machines must reach a valid state together before advancing to the next stage.
 
-Ansible cung cấp hai cơ chế điều khiển ở cấp play: **`any_errors_fatal`** để dừng khi có lỗi nghiêm trọng đầu tiên, và **`max_fail_percentage`** để dừng khi tỷ lệ host thất bại vượt ngưỡng cho phép. Kết hợp với **`serial`**, chúng giúp triển khai theo từng đợt và giới hạn phạm vi ảnh hưởng khi xảy ra sự cố.
+Ansible provides two play-level control mechanisms: **`any_errors_fatal`** to stop upon the first critical error, and **`max_fail_percentage`** to stop when the failed host ratio exceeds an allowed threshold. Combined with **`serial`**, they enable phased rollouts and limit blast radius during incidents.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích hành vi mặc định khi một task thất bại trên một host.
-- Chọn `any_errors_fatal` khi bất kỳ lỗi nào cũng phải ngăn các bước tiếp theo.
-- Cấu hình `max_fail_percentage` theo tỷ lệ lỗi được chấp nhận.
-- Tính ngưỡng đúng và hiểu điều kiện **vượt quá** thay vì bằng ngưỡng.
-- Kết hợp `serial` với ngưỡng lỗi để triển khai rolling update.
-- Phân biệt task failed, host unreachable, task bị ignore và lỗi được rescue.
-- Thiết kế playbook dừng an toàn, kiểm tra kết quả và lập kế hoạch rollback.
+- Explain default behavior when a task fails on a host.
+- Choose `any_errors_fatal` when any failure must block subsequent steps.
+- Configure `max_fail_percentage` according to acceptable failure ratios.
+- Calculate thresholds accurately and understand the **strictly greater than** rule rather than equal to the threshold.
+- Combine `serial` with failure thresholds for rolling updates.
+- Distinguish failed tasks, unreachable hosts, ignored tasks, and rescued errors.
+- Design playbooks that stop safely, inspect outcomes, and plan rollbacks.
 
-## 1. Hành vi mặc định khi task thất bại
+## 1. Default behavior when a task fails
 
-Theo mặc định, khi một task trả về trạng thái failed trên một host, Ansible dừng thực hiện các task tiếp theo trên **host đó**. Các host khác chưa thất bại vẫn có thể tiếp tục play. Vì vậy, một play có thể kết thúc với một số host thành công và một số host thất bại.
+By default, when a task returns `failed` on a host, Ansible stops running subsequent tasks on **that host**. Other hosts that have not failed continue the play. Consequently, a play can finish with some hosts succeeding and others failing.
 
 ```yaml
 ---
-- name: Kiem tra va cap nhat nhieu web server
+- name: Check and update multiple web servers
   hosts: webservers
   gather_facts: false
   tasks:
-    - name: Kiem tra trang thai dich vu
+    - name: Check service status
       ansible.builtin.command:
         argv:
           - /usr/local/bin/check-web
       changed_when: false
 
-    - name: Cap nhat ung dung
+    - name: Update application
       ansible.builtin.command:
         argv:
           - /usr/local/bin/deploy-web
 ```
 
-Nếu `check-web` thất bại trên `web02`, host này thường không chạy task `Cap nhat ung dung`; các host khác có thể tiếp tục. Cơ chế mặc định không tự bảo đảm cả nhóm web server dừng khi một máy báo lỗi.
+If `check-web` fails on `web02`, that host normally skips `Update application`; other hosts can continue. Default behavior does not automatically halt the entire web server group when one machine fails.
 
-Hãy xác định trước: có chấp nhận một host lỗi trong khi các host khác tiếp tục không? Có cần tất cả host hoàn thành một task trước khi chuyển bước không? Với rolling update, tỷ lệ lỗi tối đa trong một batch là bao nhiêu? Khi dừng, hệ thống đang ở trạng thái nào và có thể tiếp tục hoặc rollback bằng cách nào?
+Determine beforehand: is one failing host acceptable while others proceed? Do all hosts need to finish one task before advancing? During rolling updates, what is the maximum failure ratio per batch? When halted, what state is the system in, and how can you resume or roll back?
 
-## 2. Dùng `any_errors_fatal` khi bất kỳ lỗi nào cũng phải dừng
+## 2. Using `any_errors_fatal` when any error must stop
 
-`any_errors_fatal: true` yêu cầu Ansible coi lỗi task đủ điều kiện là lỗi nghiêm trọng cho toàn bộ play. Khi một task trả về lỗi, Ansible hoàn tất task đó trên các host trong **batch hiện tại**, sau đó dừng thực thi play trên tất cả host. Các task tiếp theo và các play tiếp theo trong playbook không được chạy.
+`any_errors_fatal: true` instructs Ansible to treat qualifying task errors as fatal for the entire play. When a task returns an error, Ansible finishes that task on hosts in the **current batch**, then stops play execution across all hosts. Subsequent tasks and subsequent plays in the playbook do not run.
 
 ```yaml
 ---
-- name: Tat load balancer truoc khi bao tri
+- name: Drain load balancers before maintenance
   hosts: load_balancers
   any_errors_fatal: true
   tasks:
-    - name: Dua load balancer vao maintenance
+    - name: Place load balancer into maintenance
       ansible.builtin.command:
         argv:
           - /usr/local/bin/lb-maintenance
           - enable
       changed_when: true
 
-- name: Bao tri frontend khi load balancer da san sang
+- name: Maintain frontends once load balancers are ready
   hosts: frontends
   tasks:
-    - name: Dung frontend de cap nhat
+    - name: Stop frontend for update
       ansible.builtin.service:
         name: frontend
         state: stopped
       become: true
 ```
 
-Nếu một host load balancer gặp lỗi ở task đầu, Ansible hoàn tất task đó trên các host trong batch hiện tại rồi dừng; play bảo trì frontend phía sau không được bắt đầu. Đây là lựa chọn phù hợp khi bước đầu là **điều kiện tiên quyết** cho toàn bộ quy trình.
+If one load balancer host fails on the first task, Ansible finishes that task across hosts in the current batch and stops; the subsequent frontend maintenance play does not start. This fits when the initial step is a **prerequisite** for the entire workflow.
 
-### 2.1. Đặt chính sách ở cấp play hoặc block
+### 2.1. Setting policy at play or block level
 
-Ở cấp play, chính sách áp dụng rộng cho các task của play:
+At the play level, the policy applies broadly across play tasks:
 
 ```yaml
-- name: Deploy ung dung
+- name: Deploy application
   hosts: app
   any_errors_fatal: true
   tasks:
-    - name: Kiem tra dieu kien
+    - name: Check preconditions
       ansible.builtin.command: /usr/local/bin/preflight
       changed_when: false
 
@@ -89,48 +89,48 @@ Nếu một host load balancer gặp lỗi ở task đầu, Ansible hoàn tất 
       changed_when: true
 ```
 
-Ở cấp block, có thể giới hạn chính sách vào một nhóm thao tác có tính chất phụ thuộc:
+At the block level, you can scope the policy to a dependent group of operations:
 
 ```yaml
-- name: Cap nhat thanh phan quan trong
+- name: Update critical component
   hosts: app
   tasks:
-    - name: Cac buoc phai thanh cong dong bo
+    - name: Steps that must succeed synchronously
       block:
-        - name: Kiem tra cau hinh
+        - name: Validate configuration
           ansible.builtin.command:
             argv: [/usr/local/bin/appctl, validate]
           changed_when: false
 
-        - name: Ap dung migration
+        - name: Apply migration
           ansible.builtin.command:
             argv: [/usr/local/bin/appctl, migrate]
           changed_when: true
       any_errors_fatal: true
 ```
 
-Block giúp diễn đạt rằng các bước bên trong có yêu cầu dừng đồng bộ. Khi kết hợp với `rescue`, phải hiểu rõ lỗi nào đã được xử lý và liệu trạng thái đã thực sự được khôi phục hay chưa.
+Blocks express that contained steps require synchronized stopping. When combined with `rescue`, understand clearly which errors were handled and whether state was actually restored.
 
-### 2.2. Task hiện tại trên các host trong batch vẫn hoàn tất
+### 2.2. Current task on hosts in the batch still completes
 
-`any_errors_fatal` không nhất thiết ngắt tức thì mọi tiến trình đang chạy giữa một task. Ansible hoàn tất task gây lỗi trên các host thuộc batch hiện tại; sau đó play dừng cho tất cả host. Với `forks` lớn, một task có thể đã bắt đầu trên nhiều host trước khi controller nhận được lỗi đầu tiên.
+`any_errors_fatal` does not necessarily kill running processes mid-task immediately. Ansible finishes the failing task on hosts belonging to the current batch; then the play stops for all hosts. With high `forks`, a task may already have started on many hosts before the controller receives the first error.
 
-Vì vậy, không xem `any_errors_fatal` là cơ chế hủy tức thì các tiến trình hệ điều hành đã khởi chạy. Nếu task hiện tại thực hiện thao tác không thể đảo ngược, cần thiết kế preflight, thu hẹp `serial` hoặc chia quy trình thành các giai đoạn có điểm xác nhận rõ ràng.
+Therefore, do not view `any_errors_fatal` as an instant kill switch for already-launched OS processes. If the current task performs irreversible actions, design preflight checks, narrow `serial`, or split workflows into stages with explicit verification points.
 
-### 2.3. Khi nào nên dùng?
+### 2.3. When should you use it?
 
-Phù hợp với điều kiện mà chỉ một lỗi cũng khiến bước tiếp theo mất an toàn:
+Suitable when even a single error makes subsequent steps unsafe:
 
-- Không thể bắt đầu nâng cấp frontend nếu load balancer chưa vào maintenance.
-- Không thể tiếp tục cấu hình cụm nếu kiểm tra quorum thất bại.
-- Không thể chuyển traffic nếu xác minh chứng thư hoặc cấu hình proxy thất bại.
-- Không thể chạy migration tiếp theo nếu bước chuẩn bị schema không thành công.
+- Cannot start upgrading frontends if load balancers failed to enter maintenance.
+- Cannot continue cluster configuration if quorum checks fail.
+- Cannot switch traffic if certificate or proxy config verification fails.
+- Cannot run subsequent migrations if schema preparation fails.
 
-Không nên áp dụng cho mọi tác vụ độc lập. Một task thu thập thông tin không quan trọng có thể không cần dừng toàn bộ quy trình chỉ vì một máy thiếu dữ liệu.
+Avoid applying it to unrelated, independent tasks. A non-critical info-gathering task may not need to halt an entire workflow just because one machine lacks data.
 
-## 3. Dùng `max_fail_percentage` để giới hạn tỷ lệ host thất bại
+## 3. Using `max_fail_percentage` to cap failed host ratio
 
-`max_fail_percentage` đặt ngưỡng tỷ lệ host được phép thất bại trong một play. Khi tỷ lệ thất bại **vượt quá** ngưỡng này, Ansible hủy phần còn lại của play.
+`max_fail_percentage` sets the percentage of hosts allowed to fail in a play. When the failure ratio **exceeds** this threshold, Ansible aborts the remainder of the play.
 
 ```yaml
 ---
@@ -139,76 +139,76 @@ Không nên áp dụng cho mọi tác vụ độc lập. Một task thu thập t
   serial: 10
   max_fail_percentage: 30
   tasks:
-    - name: Kiem tra dich vu truoc deploy
+    - name: Check service before deploy
       ansible.builtin.command:
         argv: [/usr/local/bin/check-web]
       changed_when: false
 
-    - name: Cap nhat web server
+    - name: Update web server
       ansible.builtin.command:
         argv: [/usr/local/bin/deploy-web]
       changed_when: true
 ```
 
-Với batch 10 host, nếu hơn 3 host thất bại thì play bị dừng. Nếu đúng 3 host thất bại (30%), ngưỡng chưa bị vượt qua nên play có thể tiếp tục theo quy tắc xử lý lỗi của Ansible.
+With a 10-host batch, if more than 3 hosts fail, the play stops. If exactly 3 hosts fail (30%), the threshold has not been exceeded, so the play can continue per Ansible's error-handling rules.
 
-### 3.1. Ngưỡng phải bị vượt qua, không phải bằng
+### 3.1. The threshold must be exceeded, not equaled
 
-Đây là quy tắc rất quan trọng:
+This is a very important rule:
 
-**Ansible hủy play khi tỷ lệ thất bại lớn hơn `max_fail_percentage`, không phải khi tỷ lệ bằng giá trị cấu hình.**
+**Ansible aborts the play when the failure rate is strictly greater than `max_fail_percentage`, not when it equals the configured value.**
 
 ```text
-Tỷ lệ thất bại (%) = số host failed / số host trong batch x 100
+Failure percentage (%) = failed hosts / hosts in batch x 100
 
-Điều kiện hủy:
-Tỷ lệ thất bại > max_fail_percentage
+Abort condition:
+Failure percentage > max_fail_percentage
 ```
 
-Ví dụ batch có 4 host:
+Example with a 4-host batch:
 
-| Số host failed | Tỷ lệ | `max_fail_percentage: 50` | `max_fail_percentage: 49` |
+| Failed hosts | Rate | `max_fail_percentage: 50` | `max_fail_percentage: 49` |
 | ---: | ---: | --- | --- |
-| 0 | 0% | Tiếp tục | Tiếp tục |
-| 1 | 25% | Tiếp tục | Tiếp tục |
-| 2 | 50% | Tiếp tục vì bằng 50% | Dừng vì 50% lớn hơn 49% |
-| 3 | 75% | Dừng | Dừng |
-| 4 | 100% | Dừng | Dừng |
+| 0 | 0% | Continue | Continue |
+| 1 | 25% | Continue | Continue |
+| 2 | 50% | Continue because equal to 50% | Stop because 50% > 49% |
+| 3 | 75% | Stop | Stop |
+| 4 | 100% | Stop | Stop |
 
-Nếu mục tiêu là dừng ngay khi **2 trong 4 host** thất bại, đặt ngưỡng 49, không phải 50.
+If the goal is to stop as soon as **2 out of 4 hosts** fail, set the threshold to `49`, not `50`.
 
-Với batch 10 host, muốn dừng khi 3 host lỗi (30%), đặt ngưỡng 29. Nếu đặt 30, Ansible chỉ dừng khi số host lỗi vượt 30%, tức ít nhất 4 host.
+With a 10-host batch, to stop when 3 hosts fail (30%), set `29`. If set to `30`, Ansible stops only when failures exceed 30%, meaning at least 4 hosts.
 
-### 3.2. Tính ngưỡng từ số host muốn chấp nhận
+### 3.2. Calculating the threshold from acceptable host count
 
-Giả sử batch có `N` host và muốn dừng khi có ít nhất `F` host thất bại. Do điều kiện là tỷ lệ phải vượt ngưỡng, đặt giá trị ngưỡng ngay dưới tỷ lệ mục tiêu:
+Suppose a batch has `N` hosts and you want to stop when at least `F` hosts fail. Because the condition checks for exceeding the threshold, set the threshold just below the target percentage:
 
 ```text
-Tỷ lệ mục tiêu = F / N x 100
+Target percentage = F / N x 100
 
-Ngưỡng cấu hình < tỷ lệ mục tiêu
+Configured threshold < target percentage
 ```
 
-Ví dụ batch 8 host, muốn dừng khi 2 host lỗi:
+Example with an 8-host batch, stopping when 2 hosts fail:
 
-- Tỷ lệ mục tiêu là 25%.
-- Đặt `max_fail_percentage: 24`.
-- Khi 2/8 host lỗi, tỷ lệ 25% lớn hơn 24%, play bị hủy.
+- Target percentage is 25%.
+- Set `max_fail_percentage: 24`.
+- When 2/8 hosts fail, 25% is greater than 24%, so the play aborts.
 
-Với batch nhỏ, hãy tính và thử các trường hợp biên. Không làm tròn ngưỡng lên nếu mục tiêu nghiệp vụ là dừng tại đúng số lỗi đã chọn.
+For small batches, calculate and test edge cases. Never round thresholds up if the business goal is stopping at a specific failure count.
 
-## 4. Kết hợp `serial` với ngưỡng lỗi trong rolling deployment
+## 4. Combining `serial` with failure thresholds in rolling deployments
 
-`serial` chia host thành các batch; Ansible hoàn tất play trên một batch rồi mới chuyển sang batch tiếp theo. Khi dùng `max_fail_percentage` cùng `serial`, ngưỡng được tính **trên từng batch**, không phải toàn bộ inventory.
+`serial` divides hosts into batches; Ansible finishes the play on one batch before moving to the next. When combining `max_fail_percentage` with `serial`, the percentage is computed **per batch**, not across the entire inventory.
 
 ```yaml
 ---
-- name: Rolling deploy theo tung batch
+- name: Rolling deploy by batch
   hosts: webservers
   serial: 4
   max_fail_percentage: 49
   tasks:
-    - name: Dua host vao maintenance
+    - name: Put host into maintenance
       ansible.builtin.command:
         argv:
           - /usr/local/bin/lbctl
@@ -217,44 +217,44 @@ Với batch nhỏ, hãy tính và thử các trường hợp biên. Không làm 
       delegate_to: localhost
       changed_when: true
 
-    - name: Cap nhat ung dung
+    - name: Update application
       ansible.builtin.command:
         argv: [/usr/local/bin/deploy-web]
       changed_when: true
 
-    - name: Kiem tra dich vu sau deploy
+    - name: Check service after deploy
       ansible.builtin.command:
         argv: [/usr/local/bin/health-check]
       changed_when: false
 ```
 
-Đây là cấu trúc minh họa; các lệnh `lbctl` và `deploy-web` phải được thay bằng công cụ thật có xác nhận tác động, xác thực và khả năng rollback. Không chạy nguyên ví dụ trên hệ thống thật nếu các lệnh đó chưa tồn tại và chưa được kiểm thử.
+This is an illustrative structure; `lbctl` and `deploy-web` must be replaced with real tools featuring impact verification, validation, and rollback capability. Do not run the literal example on real systems unless those tools exist and are tested.
 
-Giả sử inventory có 12 web server và `serial: 4`:
+Suppose the inventory has 12 web servers and `serial: 4`:
 
 ```text
-12 host
+12 hosts
   |
-  +-- Batch 1: 4 host --> hoàn tất trước
+  +-- Batch 1: 4 hosts --> finishes first
   |
-  +-- Batch 2: 4 host --> chỉ bắt đầu nếu batch 1 không vượt ngưỡng
+  +-- Batch 2: 4 hosts --> starts only if batch 1 stayed within threshold
   |
-  +-- Batch 3: 4 host --> chỉ bắt đầu nếu batch 2 không vượt ngưỡng
+  +-- Batch 3: 4 hosts --> starts only if batch 2 stayed within threshold
 ```
 
-Với `max_fail_percentage: 49`, batch 4 host sẽ dừng play khi có ít nhất 2 host failed. Nếu batch 1 chỉ có một host lỗi, tỷ lệ là 25%, chưa vượt 49%; Ansible có thể tiếp tục các host khác và chuyển sang batch tiếp theo. Nếu hai host lỗi, tỷ lệ là 50%, vượt 49%, nên phần còn lại của play bị hủy.
+With `max_fail_percentage: 49`, a 4-host batch halts the play when at least 2 hosts fail. If batch 1 has only one failed host (25%), it has not exceeded 49%; Ansible finishes remaining hosts and advances to the next batch. If two hosts fail (50%), exceeding 49%, the remainder of the play is aborted.
 
-**Phạm vi ngưỡng là batch.** Một lỗi đơn lẻ trong batch nhỏ có tỷ lệ cao hơn nhiều so với cùng một lỗi trong batch lớn. Thay đổi `serial` cũng thay đổi cách diễn giải chính sách lỗi.
+**Threshold scope is the batch.** A single failure in a small batch produces a much higher percentage than the same failure in a large batch. Changing `serial` also alters how the failure policy behaves.
 
-### 4.1. Dùng serial theo tỷ lệ hoặc danh sách
+### 4.1. Using percentage or list values for serial
 
-Ngoài số nguyên cố định, `serial` hỗ trợ tỷ lệ:
+Beyond fixed integers, `serial` supports percentages:
 
 ```yaml
 serial: "25%"
 ```
 
-Hoặc danh sách kích thước batch:
+Or a list of batch sizes:
 
 ```yaml
 serial:
@@ -263,30 +263,30 @@ serial:
   - 10
 ```
 
-Cấu hình danh sách cho phép bắt đầu thận trọng với một host, sau đó tăng kích thước batch ở các lượt tiếp theo. Khi dùng ngưỡng lỗi, cần tính lại theo kích thước từng batch; batch cuối có thể nhỏ hơn batch trước.
+A list lets you start cautiously with one host, then scale up batch sizes on subsequent rounds. When pairing with failure thresholds, recalculate per batch size; the final batch may be smaller than preceding ones.
 
-### 4.2. Chọn giữa hai cơ chế
+### 4.2. Choosing between the two mechanisms
 
-| Nhu cầu | Cơ chế nên cân nhắc |
+| Requirement | Mechanism to consider |
 | --- | --- |
-| Chỉ một lỗi trong task quan trọng cũng phải dừng toàn play | `any_errors_fatal: true` |
-| Chấp nhận một vài lỗi trong mỗi batch nhưng dừng khi vượt tỷ lệ | `max_fail_percentage` kết hợp `serial` |
-| Triển khai từng host, chỉ chuyển batch tiếp theo khi batch hiện tại đạt điều kiện | `serial: 1` hoặc batch phù hợp, cùng chính sách lỗi |
-| Một task trong block bắt buộc thành công trước các bước tiếp theo | `any_errors_fatal` ở cấp block hoặc play |
-| Host độc lập, lỗi một máy không ảnh hưởng máy khác | Có thể giữ hành vi mặc định và xử lý kết quả sau |
+| Even a single error in a critical task must stop the whole play | `any_errors_fatal: true` |
+| Tolerate a few failures per batch but stop above a percentage | `max_fail_percentage` combined with `serial` |
+| Deploy host-by-host, advancing only if the current batch passes | `serial: 1` or small batch with failure policy |
+| A block's tasks must succeed synchronously before proceeding | `any_errors_fatal` at block or play level |
+| Independent hosts where one failure does not affect others | Keep default behavior and handle results afterward |
 
-Không nên kết hợp cả hai từ khóa mà không có lý do rõ ràng. Nếu kết hợp, hãy kiểm thử bằng inventory staging để đội vận hành hiểu chính sách dừng thực tế.
+Do not combine both keywords without a clear reason. If you do combine them, test against a staging inventory so operations teams understand the real stopping behavior.
 
-## 5. Điều gì được tính là host failed?
+## 5. What counts as a failed host?
 
-Hai cơ chế trên dựa vào trạng thái lỗi mà Ansible ghi nhận. Các từ khóa khác có thể thay đổi cách Ansible đánh giá task.
+Both mechanisms rely on the failure state Ansible records. Other keywords can change how Ansible evaluates a task.
 
-### 5.1. `failed_when` định nghĩa lỗi nghiệp vụ
+### 5.1. `failed_when` defines business failures
 
-Một lệnh có thể trả mã khác 0 nhưng đó là kết quả nghiệp vụ được chấp nhận. Ví dụ `grep` trả mã 1 khi không tìm thấy chuỗi:
+A command may return non-zero while representing an acceptable business outcome. For example, `grep` returns 1 when no match is found:
 
 ```yaml
-- name: Tim chuoi READY
+- name: Search for READY string
   ansible.builtin.command:
     argv:
       - grep
@@ -299,60 +299,60 @@ Một lệnh có thể trả mã khác 0 nhưng đó là kết quả nghiệp v�
   failed_when: readiness.rc not in [0, 1]
 ```
 
-Ở đây mã 0 (tìm thấy) và 1 (không tìm thấy) không bị đánh dấu failed; mã lớn hơn 1 mới là lỗi. Khi dùng `failed_when`, ngưỡng dừng chỉ phản ứng với kết quả được Ansible đánh dấu thất bại. Đừng vô tình biến một lỗi thực sự thành trạng thái thành công.
+Here, codes 0 (found) and 1 (not found) are not marked failed; codes above 1 are errors. When using `failed_when`, stop thresholds react only to results Ansible marks as failed. Avoid accidentally turning genuine errors into successes.
 
-Các điều kiện trong danh sách `failed_when` được nối bằng AND; nếu cần OR, viết biểu thức có toán tử `or` rõ ràng.
+Conditions in a `failed_when` list are joined with AND; if OR is needed, write an explicit expression using `or`.
 
-### 5.2. `ignore_errors` có thể làm thay đổi ngưỡng
+### 5.2. `ignore_errors` can alter thresholds
 
 ```yaml
-- name: Chay lenh co the loi nhung bo qua
+- name: Run command that might fail and ignore it
   ansible.builtin.command:
     argv: [/usr/local/bin/optional-check]
   ignore_errors: true
 ```
 
-`ignore_errors: true` cho phép tiếp tục sau lỗi task dạng failed. Không nên kỳ vọng một lỗi đã được bỏ qua sẽ kích hoạt chính sách dừng giống lỗi chưa được xử lý. Nếu cần tiếp tục để thu thập dữ liệu, hãy đăng ký kết quả và xử lý có chủ đích; tránh bỏ qua lỗi vô điều kiện rồi dùng recap như thể mọi host đã thành công.
+`ignore_errors: true` allows continuing past a `failed` task. Do not expect an ignored failure to trigger stop policies like an unhandled failure. If you must continue to gather data, register the result and handle it intentionally; avoid ignoring errors unconditionally and treating the recap as if every host succeeded.
 
-### 5.3. Task được rescue khác task failed chưa xử lý
+### 5.3. Rescued tasks differ from unhandled failed tasks
 
-Một lỗi trong block có thể được xử lý bằng `rescue`:
+A failure inside a block can be handled by `rescue`:
 
 ```yaml
-- name: Deploy co xu ly loi
+- name: Deploy with error handling
   block:
-    - name: Ap dung migration
+    - name: Apply migration
       ansible.builtin.command:
         argv: [/usr/local/bin/appctl, migrate]
   rescue:
-    - name: Ghi nhan va khoi phuc
+    - name: Record and recover
       ansible.builtin.debug:
         msg: "Migration failed; starting recovery procedure"
 ```
 
-Nếu rescue xử lý lỗi thành công, Ansible coi lỗi của block đã được xử lý cho luồng tiếp tục. Tuy nhiên, rescue thành công không tự chứng minh ứng dụng đã trở lại trạng thái ban đầu. Phải xác minh trạng thái khôi phục; nếu recovery không đạt, hãy phát sinh lỗi rõ ràng bằng `ansible.builtin.fail` hoặc `assert` phù hợp.
+If `rescue` handles the failure cleanly, Ansible treats the block error as resolved for continuing execution. Still, a successful rescue does not prove the application returned to its original state. Verify recovery state; if recovery fails, raise a clear failure using `ansible.builtin.fail` or `assert`.
 
-### 5.4. Host unreachable khác task failed thông thường
+### 5.4. Unreachable hosts differ from normal failed tasks
 
-Khi Ansible không thể kết nối tới host, host được đánh dấu **UNREACHABLE** và thường bị loại khỏi danh sách host hoạt động. `ignore_errors` không xử lý thay cho lỗi kết nối; muốn thay đổi hành vi đối với unreachable có từ khóa riêng `ignore_unreachable`.
+When Ansible cannot connect to a host, the host is marked **UNREACHABLE** and normally dropped from active hosts. `ignore_errors` does not handle connection failures; changing behavior for unreachable hosts requires `ignore_unreachable`.
 
-Không nên giả định các cơ chế xử lý task failed thay thế việc khôi phục kết nối. Khi vận hành, theo dõi cả nhóm `failed` và `unreachable`, đồng thời xác định chính sách phù hợp.
+Do not assume task-failure mechanisms replace connectivity recovery. In operations, monitor both `failed` and `unreachable` counts and define explicit policies.
 
-## 6. Thiết kế quy trình dừng triển khai an toàn
+## 6. Designing a safe deployment stop workflow
 
-Một chính sách dừng chỉ hữu ích khi các bước trước và sau lỗi được thiết kế đúng:
+A stop policy is only useful when pre- and post-failure steps are designed properly:
 
-1. **Preflight:** xác minh inventory, phiên bản, quyền, dung lượng, kết nối và điều kiện dịch vụ.
-2. **Chọn phạm vi:** dùng `hosts`, `--limit` và `serial` để xác định batch.
-3. **Đặt chính sách lỗi:** chọn `any_errors_fatal` nếu không chấp nhận lỗi; hoặc `max_fail_percentage` nếu có ngưỡng cụ thể.
-4. **Thay đổi có kiểm soát:** áp dụng cấu hình hoặc phần mềm theo batch.
-5. **Health check:** xác minh ứng dụng sau thay đổi, đánh dấu lỗi đúng bằng `failed_when` hoặc `assert`.
-6. **Quyết định tiếp tục:** chỉ cho batch sau chạy khi batch trước không vượt ngưỡng.
-7. **Hậu xử lý:** ghi nhận host đã cập nhật, host lỗi, host unreachable và quyết định rollback hoặc mở lại traffic.
+1. **Preflight:** verify inventory, versions, permissions, disk capacity, connectivity, and service preconditions.
+2. **Select scope:** use `hosts`, `--limit`, and `serial` to define batches.
+3. **Set error policy:** choose `any_errors_fatal` if zero errors are tolerated, or `max_fail_percentage` if a specific threshold exists.
+4. **Controlled changes:** apply configuration or software per batch.
+5. **Health check:** verify application readiness after changes, marking failures accurately with `failed_when` or `assert`.
+6. **Advance decision:** allow the next batch only when the previous batch stays within threshold.
+7. **Post-processing:** record updated, failed, and unreachable hosts, and decide whether to roll back or restore traffic.
 
-### 6.1. Dùng `serial: 1` cho canary deployment
+### 6.1. Using `serial: 1` for canary deployments
 
-Một cách thận trọng là triển khai một host trước:
+A cautious approach deploys to one host first:
 
 ```yaml
 - name: Canary deploy
@@ -371,170 +371,170 @@ Một cách thận trọng là triển khai một host trước:
       changed_when: false
 ```
 
-Với batch một host, chỉ một host lỗi tạo tỷ lệ 100%, vượt ngưỡng 0 và hủy phần còn lại của play. Nếu canary thành công, Ansible tiếp tục host kế tiếp. Vẫn cần bảo đảm health check đo đúng mức sẵn sàng và task triển khai có thể vận hành lặp lại.
+With a single-host batch, one failure equals 100%, exceeding 0 and aborting the rest of the play. If the canary passes, Ansible moves to the next host. Ensure health checks truly measure readiness and deployment tasks can be re-run safely.
 
-### 6.2. Dừng không tự động rollback
+### 6.2. Stopping does not roll back automatically
 
-Khi play bị hủy, Ansible không tự động hoàn tác các thay đổi đã thực hiện trên host trước đó. Ví dụ batch 1 triển khai thành công, batch 2 vượt ngưỡng lỗi, batch 3 không chạy; batch 1 vẫn ở phiên bản mới.
+When a play aborts, Ansible does not automatically revert changes already applied to prior hosts. For example, batch 1 deployed cleanly, batch 2 exceeded the threshold, batch 3 never ran; batch 1 remains on the new version.
 
-Vì vậy, playbook cần ghi nhận phiên bản thực tế và có quy trình rollback riêng. Có thể chia thành các play hoặc pipeline stage để dừng traffic, triển khai, kiểm tra health, rollback khi vượt ngưỡng và chỉ bật traffic khi điều kiện đạt.
+Therefore, playbooks must track actual deployed versions and have a separate rollback procedure. Split workflows into plays or pipeline stages to drain traffic, deploy, check health, roll back upon threshold breach, and re-enable traffic only when checks pass.
 
-Không đặt một task rollback không điều kiện ở cuối play rồi cho rằng nó luôn chạy sau khi Ansible abort. Khi play dừng do lỗi fatal, task sau đó không chạy; rollback phải là quy trình được điều phối rõ ràng và đã được kiểm thử.
+Never place an unconditional rollback task at the end of a play assuming it always runs after an Ansible abort. When a play stops on a fatal error, subsequent tasks do not execute; rollback must be explicitly orchestrated and tested.
 
-## 7. Thực hành trên localhost: mô phỏng chính sách lỗi
+## 7. Practice on localhost: simulating failure policies
 
-Bài lab dùng `debug` và điều kiện xác định lỗi trên localhost. Nó giúp quan sát cú pháp, nhưng vì chỉ có một host nên **không thể chứng minh phép tính tỷ lệ theo batch nhiều host**. Phần tính toán sẽ được minh họa bằng bảng và bài tập riêng.
+This lab uses `debug` and explicit failure conditions on localhost. It helps demonstrate syntax, yet with a single host it **cannot demonstrate multi-host batch percentage math**. Calculations are illustrated separately via tables and exercises.
 
-### Bước 1 — Quan sát hành vi bỏ qua lỗi
+### Step 1 — Observe error-ignoring behavior
 
 ```bash
 mkdir -p ~/ansible-failure-threshold-lab
 cd ~/ansible-failure-threshold-lab
 ```
 
-Tạo `default.yml`:
+Create `default.yml`:
 
 ```yaml
 ---
-- name: Quan sat loi task theo mac dinh
+- name: Observe default task failure
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Tao mot task that bai co chu dich
+    - name: Trigger an intentional task failure
       ansible.builtin.debug:
-        msg: "Gia lap loi"
+        msg: "Simulate failure"
       failed_when: true
       ignore_errors: true
 
-    - name: Task sau van chay do loi da duoc ignore
+    - name: Subsequent task runs because error was ignored
       ansible.builtin.debug:
-        msg: "Play tiep tuc"
+        msg: "Play continues"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i 'localhost,' default.yml
 ```
 
-Task đầu được đánh dấu failed rồi bỏ qua theo `ignore_errors`; task sau vẫn chạy. Đây là minh họa luồng, không phải mẫu để bỏ qua lỗi production.
+The first task is marked failed then ignored via `ignore_errors`; the second task still runs. This demonstrates flow, not a pattern for ignoring production failures.
 
-### Bước 2 — Quan sát `any_errors_fatal`
+### Step 2 — Observe `any_errors_fatal`
 
-Tạo `fatal.yml`:
+Create `fatal.yml`:
 
 ```yaml
 ---
-- name: Dung play khi task loi
+- name: Stop play on task failure
   hosts: localhost
   connection: local
   gather_facts: false
   any_errors_fatal: true
   tasks:
-    - name: Tao loi chu dich
+    - name: Trigger intentional failure
       ansible.builtin.debug:
-        msg: "Task nay that bai"
+        msg: "This task fails"
       failed_when: true
 
-    - name: Task nay khong duoc chay
+    - name: This task must not run
       ansible.builtin.debug:
-        msg: "Neu thay dong nay thi can xem lai"
+        msg: "If you see this line, investigate"
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i 'localhost,' fatal.yml
 ```
 
-Kỳ vọng: play dừng sau task failed; task thứ hai không chạy. Ansible trả mã thoát khác 0 cho lần chạy thất bại.
+Expectation: the play stops after the failed task; the second task does not run. Ansible returns a non-zero exit code for the failed run.
 
-### Bước 3 — Quan sát `max_fail_percentage`
+### Step 3 — Observe `max_fail_percentage`
 
-Tạo `threshold.yml`:
+Create `threshold.yml`:
 
 ```yaml
 ---
-- name: Minh hoa nguong loi
+- name: Demonstrate failure threshold
   hosts: localhost
   connection: local
   gather_facts: false
   max_fail_percentage: 0
   tasks:
-    - name: Tao loi chu dich
+    - name: Trigger intentional failure
       ansible.builtin.debug:
-        msg: "Host nay se failed"
+        msg: "This host will fail"
       failed_when: true
 ```
 
-Với một host, tỷ lệ lỗi là 100%, lớn hơn 0 nên play bị dừng. Lab localhost không minh họa được trường hợp 1/4 hoặc 2/4 host lỗi; cần inventory nhiều host thử nghiệm để xác minh batch.
+With one host, the failure rate is 100%, which exceeds 0, so the play stops. A localhost lab cannot demonstrate 1/4 or 2/4 host failures; use a multi-host test inventory to verify batch math.
 
-### Bước 4 — Tính ngưỡng cho batch
+### Step 4 — Calculating batch thresholds
 
-Không cần triển khai thật để làm bài tính:
+No live deployment is needed to practice the math:
 
-- Batch 4 host, muốn dừng khi 2 host lỗi: đặt 49.
-- Batch 5 host, muốn dừng khi 2 host lỗi: tỷ lệ mục tiêu 40%, đặt 39.
-- Batch 10 host, dừng khi host thứ ba lỗi: đặt 29.
-- Batch 1 host, dừng ngay khi host đó lỗi: đặt 0.
+- 4-host batch, stop when 2 hosts fail: set `49`.
+- 5-host batch, stop when 2 hosts fail: target rate 40%, set `39`.
+- 10-host batch, stop on the 3rd failing host: set `29`.
+- 1-host batch, stop immediately if that host fails: set `0`.
 
-Kiểm tra lại bằng điều kiện **tỷ lệ thực tế lớn hơn ngưỡng**.
+Verify against the rule **actual rate strictly greater than threshold**.
 
-### Bước 5 — Inventory thử nghiệm nhiều host (tùy chọn)
+### Step 5 — Multi-host test inventory (optional)
 
-Chỉ dùng VM/container thử nghiệm mà bạn có quyền quản lý. Tạo inventory bốn host có thể kết nối, rồi dùng task cố ý thất bại trên đúng hai host bằng điều kiện dựa trên biến nhóm thử nghiệm. Đặt `serial: 4` và so sánh:
+Use only test VMs/containers you manage. Create an inventory of four reachable hosts, and intentionally fail on exactly two hosts using a condition on a test group variable. Set `serial: 4` and compare:
 
-- `max_fail_percentage: 50`: đúng hai trong bốn host thất bại bằng 50%, nên chưa vượt ngưỡng.
-- `max_fail_percentage: 49`: hai trong bốn host thất bại vượt 49%, nên play dừng và không chuyển sang batch tiếp theo.
+- `max_fail_percentage: 50`: exactly two of four hosts failing equals 50%, so the threshold is not exceeded.
+- `max_fail_percentage: 49`: two of four hosts failing exceeds 49%, so the play stops and does not advance to the next batch.
 
-Không thử bằng cách cố ý làm hỏng máy production. Lưu recap để xác nhận số host `failed`, `unreachable` và `skipped` thay vì chỉ dựa vào thông báo cuối.
+Never test by intentionally breaking production servers. Save the recap to inspect `failed`, `unreachable`, and `skipped` counts rather than relying solely on final summary messages.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common pitfalls and resolutions
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Play vẫn chạy khi đúng một nửa host lỗi và ngưỡng là 50 | Tỷ lệ bằng ngưỡng; Ansible yêu cầu vượt ngưỡng. | Giảm ngưỡng, ví dụ 49 cho 2/4. |
-| Đặt ngưỡng 30 nhưng 3/10 host lỗi vẫn tiếp tục | 30% bằng ngưỡng, chưa vượt. | Dùng 29 nếu muốn dừng khi đủ 3 host. |
-| Tỷ lệ lỗi khác mong đợi khi đổi `serial` | Ngưỡng được tính trên từng batch. | Tính lại theo kích thước mỗi batch, kể cả batch cuối. |
-| Một host lỗi nhưng host khác vẫn chạy task tiếp theo | Hành vi mặc định dừng trên host lỗi. | Dùng `any_errors_fatal` nếu lỗi phải dừng cả play. |
-| `any_errors_fatal` không ngắt task ngay tức thì | Task hiện tại được hoàn tất trên host trong batch. | Thiết kế task ngắn, ít side effect và batch phù hợp. |
-| Lỗi không làm dừng do có `ignore_errors: true` | Lỗi đã bị bỏ qua. | Bỏ ignore hoặc xử lý kết quả bằng task kiểm tra tổng hợp. |
-| Lỗi trong block không làm dừng như dự kiến | `rescue` đã xử lý lỗi và luồng được tiếp tục. | Xác minh recovery; phát sinh lỗi mới nếu khôi phục không đạt. |
-| Host UNREACHABLE không được xử lý như failed task | Unreachable là trạng thái kết nối riêng. | Theo dõi unreachable và phục hồi kết nối; xem `ignore_unreachable` khi phù hợp. |
-| Play dừng nhưng host trước đó vẫn ở phiên bản mới | Abort không rollback thay đổi đã áp dụng. | Có play/pipeline rollback riêng và lưu version/state. |
-| Task sau vẫn chạy dù kết quả lệnh không mong muốn | `failed_when` chưa định nghĩa đúng lỗi nghiệp vụ. | Kiểm tra rc/stdout/stderr và đặt điều kiện lỗi chính xác. |
-| Một host lỗi ở batch đầu nhưng batch sau vẫn chạy | Ngưỡng chưa vượt hoặc lỗi đã ignore/rescue. | Kiểm tra recap và tỷ lệ lỗi của batch. |
+| Play keeps running when half the hosts fail with threshold 50 | Ratio equals threshold; Ansible requires strictly exceeding it | Lower threshold, e.g., `49` for 2/4 |
+| Threshold set to 30 yet 3/10 failures continue | 30% equals threshold, not exceeded | Use `29` to stop upon 3 failures |
+| Failure ratio behaves unexpectedly when changing `serial` | Threshold is evaluated per batch | Recalculate per batch size, including the final batch |
+| One host fails yet others continue next tasks | Default behavior stops only the failing host | Use `any_errors_fatal` if one error must stop the whole play |
+| `any_errors_fatal` does not interrupt task instantaneously | Current task completes on hosts in current batch | Keep tasks short with minimal side effects and proper batch sizes |
+| Failure does not halt because of `ignore_errors: true` | Errors were ignored | Remove ignore or inspect results in an aggregate check task |
+| Block failure does not stop as expected | `rescue` handled error and flow continued | Verify recovery; raise a new failure if recovery did not succeed |
+| `UNREACHABLE` host not handled like a failed task | Unreachable is a separate connectivity state | Monitor unreachable and restore connectivity; consider `ignore_unreachable` where appropriate |
+| Play stops yet earlier hosts stay on new version | Aborting does not roll back already-applied changes | Maintain dedicated rollback plays/pipelines and track version/state |
+| Later tasks run despite unexpected command results | `failed_when` does not capture business failures accurately | Check `rc`/`stdout`/`stderr` and write exact failure conditions |
+| A host fails in first batch yet next batch still runs | Threshold not exceeded or failure ignored/rescued | Inspect recap and batch failure ratio |
 
-## 9. Checklist trước khi dùng chính sách dừng
+## 9. Checklist before using stop policies
 
-1. Xác định lỗi nào phải dừng toàn play và lỗi nào có thể xử lý riêng.
-2. Kiểm tra `failed_when` để mã trả về nghiệp vụ không bị phân loại sai.
-3. Rà soát `ignore_errors`, `ignore_unreachable` và `block/rescue` vì chúng ảnh hưởng luồng lỗi.
-4. Chọn `any_errors_fatal` cho điều kiện tiên quyết nghiêm ngặt; chọn `max_fail_percentage` cho ngưỡng lỗi của rollout.
-5. Tính lại ngưỡng theo batch khi dùng `serial`; nhớ điều kiện là **lớn hơn**.
-6. Xác định `forks` và phạm vi batch để hiểu task hiện tại có thể đã bắt đầu trên nhiều host.
-7. Xác minh health check đo đúng mức sẵn sàng trước khi batch sau chạy.
-8. Chuẩn bị rollback vì abort không hoàn tác thay đổi trước đó.
-9. Theo dõi riêng `failed` và `unreachable` trong recap và log.
-10. Thử chính sách bằng inventory staging có kích thước tương ứng trước production.
+1. Determine which errors must stop the entire play and which can be handled individually.
+2. Verify `failed_when` so business exit codes are not misclassified.
+3. Audit `ignore_errors`, `ignore_unreachable`, and `block/rescue` because they alter failure flow.
+4. Pick `any_errors_fatal` for strict prerequisites; pick `max_fail_percentage` for rollout thresholds.
+5. Recalculate thresholds per batch when using `serial`; remember the **greater than** rule.
+6. Check `forks` and batch size to understand that the active task may already be running on multiple hosts.
+7. Verify health checks truly measure readiness before advancing to the next batch.
+8. Prepare rollback because aborting does not undo prior changes.
+9. Track `failed` and `unreachable` separately in recaps and logs.
+10. Test policies with a proportionally sized staging inventory before production.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Theo mặc định, một task thất bại trên một host ảnh hưởng thế nào đến các host còn lại?
-2. `any_errors_fatal: true` dừng playbook vào thời điểm nào đối với batch hiện tại?
-3. `max_fail_percentage` khác `any_errors_fatal` ở mục đích điều khiển nào?
-4. Với batch 4 host, muốn dừng khi 2 host failed thì nên đặt ngưỡng bao nhiêu? Vì sao 50 không đủ?
-5. Khi có `serial: 10`, tỷ lệ lỗi được tính trên toàn inventory hay từng batch?
-6. Nếu batch cuối chỉ còn 2 host, cần lưu ý gì khi áp dụng ngưỡng phần trăm?
-7. `ignore_errors: true` ảnh hưởng như thế nào tới việc dừng theo ngưỡng?
-8. Host unreachable có giống task failed thông thường không?
-9. Vì sao rescue thành công có thể làm thay đổi quyết định tiếp tục play?
-10. Khi Ansible dừng giữa rolling update, các host đã cập nhật trước đó có tự rollback không?
+1. By default, how does a failing task on one host affect remaining hosts?
+2. At what point does `any_errors_fatal: true` stop the playbook with respect to the current batch?
+3. How does `max_fail_percentage` differ from `any_errors_fatal` in control intent?
+4. For a 4-host batch, if you want to stop when 2 hosts fail, what threshold should you set? Why isn't `50` sufficient?
+5. When `serial: 10` is set, is the failure rate calculated over the whole inventory or per batch?
+6. If the final batch only has 2 hosts left, what should you watch out for when applying a percentage threshold?
+7. How does `ignore_errors: true` affect threshold-based stopping?
+8. Is an unreachable host identical to a regular failed task?
+9. Why can a successful `rescue` alter the decision to continue the play?
+10. When Ansible halts mid-rolling-update, do previously updated hosts automatically roll back?
 
-**Gợi ý trả lời:** (1) Host lỗi dừng task tiếp theo trên chính host đó; các host khác có thể tiếp tục. (2) Ansible hoàn tất task fatal trên các host trong batch hiện tại rồi dừng play trên tất cả host. (3) Một cơ chế dừng theo lỗi nghiêm trọng đầu tiên, một cơ chế dừng khi tỷ lệ lỗi vượt ngưỡng. (4) 49, vì 50% chỉ bằng ngưỡng. (5) Từng batch. (6) Cùng số host lỗi tạo tỷ lệ cao hơn. (7) Lỗi được ignore có thể không kích hoạt chính sách dừng giống lỗi chưa xử lý. (8) Không; unreachable là trạng thái kết nối riêng. (9) Lỗi đã được xử lý trong block và luồng có thể tiếp tục; phải xác minh recovery. (10) Không, cần quy trình rollback riêng.
+**Suggested answers:** (1) The failing host stops subsequent tasks on itself; other hosts can continue. (2) Ansible completes the fatal task on hosts in the current batch, then stops the play across all hosts. (3) One stops on the first fatal error; the other stops when the failure rate exceeds a threshold. (4) `49`, because 50% only equals the threshold. (5) Per batch. (6) The same number of failing hosts yields a higher percentage. (7) Ignored failures may not trigger stop policies like unhandled failures. (8) No; unreachable is a distinct connectivity status. (9) The error is treated as handled inside the block so flow may continue; recovery must be verified. (10) No, a separate rollback workflow is required.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Error handling in playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
 - [Ansible — Strategies and execution control](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)

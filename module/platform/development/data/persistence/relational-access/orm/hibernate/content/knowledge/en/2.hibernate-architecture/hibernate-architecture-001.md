@@ -1,86 +1,86 @@
-# SessionFactory, Session và Transaction trong toàn bộ vòng đời truy cập dữ liệu
+# SessionFactory, Session, and Transaction Across the Entire Data Access Lifecycle
 
-## 1. Bức tranh tổng thể: một lần truy cập dữ liệu đi qua những gì?
+## 1. The Big Picture: What Does a Single Data Access Pass Through?
 
-Trong Hibernate ORM, truy cập cơ sở dữ liệu không chỉ là gọi một lệnh `INSERT`, `SELECT` hay `UPDATE`. Ứng dụng cần biết **ai tạo hạ tầng ORM**, **ai quản lý các entity đang được thao tác** và **ai quyết định một nhóm thay đổi được xác nhận hay hủy bỏ**. Ba vai trò cốt lõi lần lượt thuộc về `SessionFactory`, `Session` và `Transaction`.
+In Hibernate ORM, accessing a database is not just issuing an `INSERT`, `SELECT`, or `UPDATE` statement. The application needs to know **who creates the ORM infrastructure**, **who manages the entities being manipulated**, and **who decides whether a group of changes is confirmed or discarded**. These three core roles belong respectively to `SessionFactory`, `Session`, and `Transaction`.
 
-Ví dụ, một nghiệp vụ “mượn sách” thường đi theo trình tự:
+For example, a “borrow book” business operation typically follows this sequence:
 
-1. Ứng dụng đã khởi tạo `SessionFactory` lúc bắt đầu chạy.
-2. Khi nhận yêu cầu mượn sách, tầng nghiệp vụ mở một `Session`.
-3. Trong `Session` đó, ứng dụng bắt đầu `Transaction`.
-4. Hibernate tải sách từ cơ sở dữ liệu thành một entity **managed** (được `Session` quản lý).
-5. Nghiệp vụ sửa trạng thái của entity. Hibernate phát hiện sự thay đổi thông qua cơ chế *dirty checking*.
-6. Khi `flush`, Hibernate đồng bộ các thao tác cần thiết thành SQL; khi `commit`, giao dịch được xác nhận ở cơ sở dữ liệu.
-7. `Session` được đóng và tài nguyên được giải phóng. `SessionFactory` tiếp tục sống để phục vụ yêu cầu khác.
+1. The application has initialized the `SessionFactory` at startup.
+2. When receiving a book-borrowing request, the business layer opens a `Session`.
+3. Within that `Session`, the application begins a `Transaction`.
+4. Hibernate loads the book from the database as a **managed** entity (managed by the `Session`).
+5. The business logic modifies the entity's state. Hibernate detects the change through its *dirty checking* mechanism.
+6. When `flush` runs, Hibernate synchronizes the required operations into SQL; when `commit` runs, the transaction is confirmed in the database.
+7. The `Session` is closed and resources are released. The `SessionFactory` continues to live to serve other requests.
 
 ```text
-KHỞI ĐỘNG ỨNG DỤNG
+APPLICATION STARTUP
     │
-    └── Tạo SessionFactory ─────────────────────────────────────┐
+    └── Create SessionFactory ──────────────────────────────────┐
                                                                 │
-MỘT NGHIỆP VỤ TRUY CẬP DỮ LIỆU                                 │
+ONE DATA ACCESS BUSINESS OPERATION                              │
     │                                                           │
-    ├── Mở Session ◄─────────────────────────────────────────────┘
+    ├── Open Session ◄──────────────────────────────────────────┘
     │      │
-    │      ├── Bắt đầu Transaction
+    │      ├── Begin Transaction
     │      │      ├── get / persist / query / remove ...
-    │      │      ├── Theo dõi entity trong persistence context
-    │      │      ├── flush → phát SQL xuống JDBC
-    │      │      └── commit hoặc rollback
+    │      │      ├── Track entities in persistence context
+    │      │      ├── flush → emit SQL down to JDBC
+    │      │      └── commit or rollback
     │      │
-    │      └── Đóng Session
+    │      └── Close Session
     │
-    └── Trả kết quả nghiệp vụ
+    └── Return business result
 
-DỪNG ỨNG DỤNG
-    └── Đóng SessionFactory
+APPLICATION SHUTDOWN
+    └── Close SessionFactory
 ```
 
-Đây là mô hình thường gặp khi ứng dụng tự quản lý Hibernate theo kiểu *resource-local transaction* (giao dịch JDBC). Trong Spring hoặc môi trường JTA, framework có thể đảm nhiệm phần mở/đóng và ràng buộc transaction; bản chất ba vai trò vẫn như vậy.
+This is the common model when the application manages Hibernate itself using *resource-local transactions* (JDBC transactions). In Spring or a JTA environment, the framework can take over opening/closing and transaction binding; the essence of the three roles remains the same.
 
-## 2. Phân biệt trách nhiệm và vòng đời
+## 2. Distinguishing Responsibilities and Lifecycles
 
-| Thành phần | Nhiệm vụ chính | Phạm vi sống thường gặp | Dùng chung giữa các luồng? |
+| Component | Primary responsibility | Typical lifetime scope | Shared across threads? |
 |---|---|---|---|
-| `SessionFactory` | Giữ metadata mapping, cấu hình ORM, dịch vụ nội bộ; tạo `Session`; tích hợp cache cấp hai nếu được bật | Gần như toàn bộ vòng đời ứng dụng, thường một instance cho mỗi cấu hình/database | **Có**; thiết kế thread-safe |
-| `Session` | Cung cấp API thao tác entity, giữ *persistence context* (cache cấp một), theo dõi thay đổi, sắp xếp thao tác SQL | Một đơn vị công việc hoặc một phạm vi giao dịch được quản lý | **Không**; không thread-safe |
-| `Transaction` | Đại diện ranh giới xác nhận/hủy bỏ công việc; `begin`, `commit`, `rollback` | Một nghiệp vụ có yêu cầu tính nhất quán | Không chia sẻ độc lập giữa các luồng |
-| JDBC `Connection` | Thực thi câu lệnh SQL tới database; thực hiện commit/rollback vật lý khi dùng JDBC transaction | Được cấp và trả theo chính sách connection handling/pool | Không sử dụng đồng thời bừa bãi giữa các luồng |
+| `SessionFactory` | Holds mapping metadata, ORM configuration, internal services; creates `Session`; integrates second-level cache if enabled | Nearly the entire application lifecycle, typically one instance per configuration/database | **Yes**; designed to be thread-safe |
+| `Session` | Provides entity manipulation APIs, holds the *persistence context* (first-level cache), tracks changes, orders SQL operations | One unit of work or one managed transaction scope | **No**; not thread-safe |
+| `Transaction` | Represents the boundary for confirming/canceling work; `begin`, `commit`, `rollback` | One business operation requiring consistency | Not shared independently across threads |
+| JDBC `Connection` | Executes SQL statements against the database; performs physical commit/rollback when using JDBC transactions | Acquired and released according to connection handling/pool policy | Not used concurrently indiscriminately across threads |
 
-### SessionFactory: hạ tầng được xây một lần
+### SessionFactory: Infrastructure Built Once
 
-Việc tạo `SessionFactory` cần đọc mapping của entity, chuẩn bị metadata, dịch vụ Hibernate và các cấu hình liên quan. Vì khá tốn kém, ứng dụng thường tạo một `SessionFactory` khi khởi động rồi tái sử dụng cho nhiều nghiệp vụ. Có thể tạo nhiều factory nếu ứng dụng chủ động dùng nhiều database hoặc tập cấu hình độc lập; đó là quyết định kiến trúc, không phải mỗi request tạo một factory.
+Creating a `SessionFactory` requires reading entity mappings, preparing metadata, Hibernate services, and related configurations. Because this is fairly expensive, an application usually creates one `SessionFactory` at startup and reuses it across many operations. Multiple factories can be created if the application intentionally uses multiple databases or independent configuration sets; that is an architectural decision, not creating a factory per request.
 
-`SessionFactory` **không phải** một phiên làm việc với một người dùng hay một HTTP request. Nó không thay thế cho `Session`, và cũng không đồng nghĩa với một JDBC `Connection` duy nhất. Khi ứng dụng dừng, cần đóng factory để giải phóng các dịch vụ và tài nguyên liên quan.
+`SessionFactory` **is not** a working session for a user or an HTTP request. It does not replace `Session`, nor is it synonymous with a single JDBC `Connection`. When the application stops, the factory must be closed to release associated services and resources.
 
-### Session: không gian quản lý entity
+### Session: The Space for Managing Entities
 
-`Session` đại diện cho một ngữ cảnh thao tác với database. Nó chứa **persistence context**, nơi Hibernate ghi nhớ entity nào đã được nạp/quản lý, khóa định danh của chúng và trạng thái cần theo dõi. Trong cùng một `Session`, tải cùng một entity bằng khóa chính thường trả lại cùng đối tượng Java:
+`Session` represents a context for operating with the database. It contains the **persistence context**, where Hibernate remembers which entities have been loaded/managed, their identifier keys, and the state to track. Within the same `Session`, loading the same entity by primary key usually returns the same Java object:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Book first = session.get(Book.class, bookId);
     Book second = session.get(Book.class, bookId);
-    System.out.println(first == second); // true nếu bản ghi tồn tại
+    System.out.println(first == second); // true if the record exists
 }
 ```
 
-Điều này là **identity map/cache cấp một**, không có nghĩa mọi truy vấn HQL tiếp theo sẽ bỏ qua SQL. `Session` giữ trạng thái của đối tượng; database vẫn có thể được truy vấn để tìm kết quả phù hợp.
+This is the **identity map/first-level cache**, which does not mean every subsequent HQL query skips SQL. `Session` holds object state; the database may still be queried to find matching results.
 
-`Session` không thread-safe. Không lưu nó trong singleton để dùng đồng thời, không truyền chung cho các request độc lập và không giữ vô hạn trong một ứng dụng chạy lâu. Một `Session` giữ quá nhiều entity có thể làm tăng bộ nhớ, chậm dirty checking và tạo dữ liệu cũ so với database.
+`Session` is not thread-safe. Do not store it in a singleton for concurrent use, do not share it across independent requests, and do not keep it indefinitely in a long-running application. A `Session` holding too many entities can increase memory usage, slow down dirty checking, and leave stale data compared to the database.
 
-### Transaction: ranh giới nhất quán
+### Transaction: The Consistency Boundary
 
-Một `Transaction` bao bọc công việc cần được xác nhận hoặc hủy như một đơn vị. Nếu một nghiệp vụ giảm tồn kho và tạo đơn hàng, cả hai thay đổi phải thuộc cùng một ranh giới giao dịch nếu cần tính nguyên tử trong cùng cơ sở dữ liệu.
+A `Transaction` wraps work that must be confirmed or canceled as a single unit. If an operation decreases inventory and creates an order, both changes must belong to the same transaction boundary if atomicity within the same database is required.
 
-`Transaction` của Hibernate là lớp trừu tượng. Với cấu hình JDBC resource-local, nó điều phối JDBC transaction. Với JTA, nó tham gia cơ chế giao dịch do môi trường quản lý. `Transaction` **không phải** persistence context và cũng không tự cung cấp các entity: đó là nhiệm vụ của `Session`.
+Hibernate's `Transaction` is an abstraction layer. With JDBC resource-local configuration, it coordinates the JDBC transaction. With JTA, it participates in the environment-managed transaction mechanism. `Transaction` **is not** the persistence context, nor does it provide entities by itself: that is the responsibility of `Session`.
 
-## 3. Khởi tạo SessionFactory khi ứng dụng bắt đầu
+## 3. Initializing SessionFactory at Application Startup
 
-Một ví dụ Hibernate ORM dùng API native, Jakarta Persistence annotations và PostgreSQL. Các ví dụ phía dưới giả định ứng dụng đã có dependency tương thích cho Hibernate ORM, JDBC driver PostgreSQL và database `demo`. Ví dụ dùng cấu hình programmatic để thể hiện rõ vòng đời, không gắn vào một framework cụ thể.
+An example using Hibernate ORM with the native API, Jakarta Persistence annotations, and PostgreSQL. The examples below assume the application already has compatible dependencies for Hibernate ORM, the PostgreSQL JDBC driver, and a `demo` database. The example uses programmatic configuration to clearly show the lifecycle without tying into a specific framework.
 
-Entity `Book`:
+The `Book` entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -108,7 +108,7 @@ public class Book {
     private Long version;
 
     protected Book() {
-        // Constructor cho Hibernate
+        // Constructor for Hibernate
     }
 
     public Book(String title) {
@@ -142,7 +142,7 @@ public class Book {
 }
 ```
 
-Nếu cấu hình `hibernate.hbm2ddl.auto=validate` thì bảng phải tồn tại từ trước. Ví dụ DDL PostgreSQL tương ứng:
+If configured with `hibernate.hbm2ddl.auto=validate`, the table must already exist beforehand. Corresponding PostgreSQL DDL example:
 
 ```sql
 CREATE TABLE books (
@@ -153,7 +153,7 @@ CREATE TABLE books (
 );
 ```
 
-Khởi tạo:
+Initialization:
 
 ```java
 import java.util.HashMap;
@@ -193,25 +193,25 @@ public final class HibernateBootstrap {
 }
 ```
 
-Sau đó application root giữ factory làm phụ thuộc dùng chung:
+Then the application root holds the factory as a shared dependency:
 
 ```java
 SessionFactory sessionFactory = HibernateBootstrap.createSessionFactory();
 try {
     BookService service = new BookService(sessionFactory);
-    // Xử lý nhiều nghiệp vụ thông qua service ...
+    // Handle multiple business operations through service ...
 } finally {
-    sessionFactory.close();  // Khi ứng dụng thực sự dừng
+    sessionFactory.close();  // When the application actually stops
 }
 ```
 
-Trong ứng dụng triển khai thực tế, thông tin kết nối đến từ cấu hình bảo mật/biến môi trường và database connection pool; không hard-code mật khẩu như giá trị minh họa. Schema thường được tạo, nâng cấp bằng migration, còn `validate` kiểm tra mapping khi khởi động. Không nên tùy tiện dùng `create` hoặc `create-drop` trên dữ liệu cần giữ vì các chế độ ấy có thể xóa/tạo lại schema.
+In a real deployed application, connection details come from secure configuration/environment variables and a database connection pool; do not hard-code passwords like the illustrative values. Schemas are usually created and upgraded via migrations, while `validate` checks mappings at startup. Do not casually use `create` or `create-drop` on data that must be kept, because those modes can drop/recreate the schema.
 
-> **Một khác biệt cần nhớ:** gọi `sessionFactory.openSession()` chưa chắc đã lấy ngay một physical JDBC connection. Hibernate có thể lấy connection khi cần chạy SQL hoặc bắt đầu thao tác giao dịch, rồi trả connection theo chính sách quản lý tài nguyên. Cách cấp connection cụ thể phụ thuộc cấu hình và môi trường.
+> **A distinction to remember:** calling `sessionFactory.openSession()` does not necessarily acquire a physical JDBC connection immediately. Hibernate can acquire a connection when it needs to run SQL or begin a transactional operation, and then release it according to the resource management policy. The exact connection acquisition behavior depends on configuration and environment.
 
-## 4. Một transaction đầy đủ: mở, thao tác, commit hoặc rollback, đóng
+## 4. A Complete Transaction: Open, Operate, Commit or Rollback, Close
 
-Với resource-local transaction, hình dạng an toàn thường là:
+With resource-local transactions, the safe pattern usually looks like this:
 
 ```java
 import org.hibernate.Session;
@@ -225,10 +225,10 @@ public void renameBook(SessionFactory factory, Long id, String newTitle) {
         try {
             Book book = session.get(Book.class, id);
             if (book == null) {
-                throw new IllegalArgumentException("Không tìm thấy sách: " + id);
+                throw new IllegalArgumentException("Book not found: " + id);
             }
 
-            book.rename(newTitle); // Entity đang managed
+            book.rename(newTitle); // Entity is managed
             tx.commit();
         } catch (RuntimeException | Error ex) {
             if (tx.isActive()) {
@@ -240,28 +240,28 @@ public void renameBook(SessionFactory factory, Long id, String newTitle) {
             }
             throw ex;
         }
-    } // Tự đóng Session kể cả khi có ngoại lệ
+    } // Automatically closes Session even when an exception occurs
 }
 ```
 
-**Đọc dòng thời gian từ trên xuống:**
+**Reading the timeline from top to bottom:**
 
-| Thời điểm | Hibernate/JDBC đang làm gì? | Điểm cần chú ý |
+| Point in time | What is Hibernate/JDBC doing? | Key points to note |
 |---|---|---|
-| `openSession()` | Tạo `Session` và persistence context mới | Chưa đồng nghĩa một transaction mới |
-| `beginTransaction()` | Bắt đầu ranh giới transaction theo transaction coordinator | Phạm vi tài nguyên phụ thuộc JDBC/JTA |
-| `get(Book.class, id)` | Kiểm tra persistence context; nếu cần, phát `SELECT` | Entity trả về là managed nếu tồn tại |
-| `book.rename(...)` | Sửa trạng thái đối tượng Java | Không cần gọi `update()` để ghi lại entity đã managed |
-| `flush` (thường khi commit) | Dirty checking; tạo và thực thi `UPDATE` cần thiết | SQL đã chạy **chưa** đồng nghĩa đã commit |
-| `tx.commit()` | Flush theo flush mode áp dụng, rồi xác nhận giao dịch | Thành công mới là mốc ghi nhận thay đổi về mặt giao dịch |
-| `tx.rollback()` khi lỗi | Hủy các thay đổi đã thực hiện trong transaction tại database | Không tự hoàn nguyên giá trị field của các Java object |
-| `session.close()` | Kết thúc persistence context và giải phóng tài nguyên của session | Entity còn tham chiếu trở thành detached |
+| `openSession()` | Creates a new `Session` and persistence context | Not yet synonymous with a new transaction |
+| `beginTransaction()` | Starts the transaction boundary via the transaction coordinator | Resource scope depends on JDBC/JTA |
+| `get(Book.class, id)` | Checks persistence context; if needed, issues `SELECT` | Returned entity is managed if it exists |
+| `book.rename(...)` | Modifies Java object state | No need to call `update()` to save an already managed entity |
+| `flush` (typically on commit) | Dirty checking; generates and executes necessary `UPDATE` | Executed SQL does **not** yet mean committed |
+| `tx.commit()` | Flushes according to active flush mode, then confirms the transaction | Success here is the milestone that commits changes transactionally |
+| `tx.rollback()` on error | Discards changes made inside the transaction at the database | Does not automatically revert field values of Java objects |
+| `session.close()` | Ends the persistence context and releases session resources | Still-referenced entities become detached |
 
-Chỉ `session.close()` không thay thế cho `tx.commit()` hoặc `tx.rollback()`. Ứng dụng phải quản lý dứt điểm transaction; không phó mặc cho việc đóng connection. Sau lỗi Hibernate hoặc lỗi JDBC nghiêm trọng, hãy rollback rồi bỏ `Session` đó, đừng tiếp tục dùng nó cho nghiệp vụ khác.
+Calling only `session.close()` does not replace `tx.commit()` or `tx.rollback()`. The application must manage the transaction explicitly; do not leave it to connection closing. After a Hibernate error or severe JDBC error, roll back and discard that `Session`—do not continue using it for another business operation.
 
-### Mẫu tái sử dụng ranh giới giao dịch
+### Reusable Transaction Boundary Pattern
 
-Có thể đóng gói cùng một vòng đời cho nhiều nghiệp vụ, để từng hàm nghiệp vụ tập trung vào dữ liệu:
+The same lifecycle can be encapsulated for multiple business operations so each business function focuses on data:
 
 ```java
 import java.util.function.Function;
@@ -296,7 +296,7 @@ public final class Transactions {
 }
 ```
 
-Ví dụ một `BookService` thực hiện tạo, đọc, cập nhật và xóa:
+Example of a `BookService` performing create, read, update, and delete:
 
 ```java
 import java.util.List;
@@ -315,7 +315,7 @@ public final class BookService {
             session.persist(book);       // managed
             return book;
         });
-        // Transaction đã commit; session đã đóng; saved giờ là detached.
+        // Transaction committed; session closed; saved is now detached.
         return saved.getId();
     }
 
@@ -331,12 +331,12 @@ public final class BookService {
         Transactions.execute(factory, session -> {
             Book book = session.get(Book.class, id);
             if (book == null) {
-                throw new IllegalArgumentException("Không tìm thấy sách: " + id);
+                throw new IllegalArgumentException("Book not found: " + id);
             }
             if (!book.isAvailable()) {
-                throw new IllegalStateException("Sách đã được mượn");
+                throw new IllegalStateException("Book is already borrowed");
             }
-            book.markBorrowed(); // dirty checking tại flush
+            book.markBorrowed(); // dirty checking at flush
             return null;
         });
     }
@@ -353,94 +353,94 @@ public final class BookService {
 }
 ```
 
-Ở đây mỗi lời gọi của `BookService` là một transaction độc lập. Nếu có nghiệp vụ “tạo phiếu mượn **và** cập nhật sách” cần nguyên tử, hai thao tác đó phải chạy bên trong **cùng một lần** `Transactions.execute(...)` và cùng `Session`, thay vì ghép hai service method vốn đã tự commit riêng.
+Here each call to `BookService` is an independent transaction. If there is a “create loan record **and** update book” business operation that must be atomic, those two operations must run inside **a single** `Transactions.execute(...)` call and the same `Session`, rather than chaining two service methods that each commit separately.
 
-## 5. Vòng đời của entity bên trong Session
+## 5. Entity Lifecycle Inside a Session
 
-Muốn hiểu vì sao Hibernate tự ghi `UPDATE`, cần phân biệt **vòng đời `Session`** với **trạng thái entity**.
+To understand why Hibernate automatically writes `UPDATE`, you need to distinguish the **`Session` lifecycle** from **entity states**.
 
 ```text
 new Book(...)           session.persist(book)
     │                          │
     ▼                          ▼
-TRANSIENT ─────────────────► MANAGED ◄──── session.get(...) từ database
+TRANSIENT ─────────────────► MANAGED ◄──── session.get(...) from database
                               │ │
-      session.remove(book)     │ └── Sửa field → dirty checking → flush
+      session.remove(book)    │ └── Modify field → dirty checking → flush
                  │            │
                  ▼            │ session.close() / session.clear()
               REMOVED         ▼
                             DETACHED
                                │
-              session.merge(detached) → trả về một instance MANAGED
+              session.merge(detached) → returns a MANAGED instance
 ```
 
-| Trạng thái | Ý nghĩa | Thao tác thường gặp |
+| State | Meaning | Common operations |
 |---|---|---|
-| **Transient** | Đối tượng Java mới, chưa được gắn vào persistence context | `new Book(...)` |
-| **Managed/Persistent** | `Session` đang theo dõi entity theo định danh; thay đổi có thể được ghi khi flush | `persist()`, `get()`, kết quả query entity |
-| **Removed** | Entity được đánh dấu cần xóa trong persistence context | `remove(managedEntity)`; SQL `DELETE` khi đồng bộ |
-| **Detached** | Entity có định danh nhưng không còn thuộc persistence context hiện tại | Sau `close()`, `clear()`, `detach()` hoặc `evict()` |
+| **Transient** | New Java object, not yet attached to a persistence context | `new Book(...)` |
+| **Managed/Persistent** | `Session` is tracking the entity by identifier; changes can be written on flush | `persist()`, `get()`, entity query results |
+| **Removed** | Entity is marked for deletion in the persistence context | `remove(managedEntity)`; SQL `DELETE` on synchronization |
+| **Detached** | Entity has an identifier but no longer belongs to the current persistence context | After `close()`, `clear()`, `detach()`, or `evict()` |
 
-**Ví dụ dirty checking:**
+**Dirty checking example:**
 
 ```java
 Transactions.execute(sessionFactory, session -> {
     Book book = session.get(Book.class, 10L); // managed
     if (book != null) {
-        book.rename("Hibernate nâng cao");
-        // Không cần session.update(book)
+        book.rename("Advanced Hibernate");
+        // No need for session.update(book)
     }
     return null;
-}); // commit → Hibernate flush UPDATE nếu thực sự có thay đổi
+}); // commit → Hibernate flushes UPDATE if there are actual changes
 ```
 
-Sửa field của một entity **detached** không tự sinh SQL:
+Modifying a field of a **detached** entity does not automatically generate SQL:
 
 ```java
 Book detached = Transactions.execute(sessionFactory,
         session -> session.get(Book.class, 10L));
 
 if (detached != null) {
-    detached.rename("Tên mới"); // Session cũ đã đóng; không tự UPDATE
+    detached.rename("New Title"); // Old session is closed; no automatic UPDATE
 
     Transactions.execute(sessionFactory, session -> {
         Book managedCopy = session.merge(detached);
-        // managedCopy thuộc session mới; detached vẫn là đối tượng detached.
+        // managedCopy belongs to the new session; detached remains a detached object.
         return null;
     });
 }
 ```
 
-Với `merge()`, Hibernate sao chép trạng thái sang instance managed và **trả về instance managed**; đừng mặc định chính đối tượng truyền vào trở thành managed. Mặt khác, khi đang có transaction, có thể tải lại entity rồi cập nhật các field cho phép từ dữ liệu đầu vào. Cách này giúp kiểm soát giá trị cập nhật và phiên bản entity rõ ràng hơn.
+With `merge()`, Hibernate copies state onto a managed instance and **returns the managed instance**; do not assume the passed-in object itself becomes managed. On the other hand, while inside a transaction, you can reload the entity and update allowed fields from input data. This approach gives clearer control over updated values and entity versions.
 
-`persist()` đưa một entity mới vào persistence context nhưng thời điểm `INSERT` vật lý phụ thuộc chiến lược sinh ID và thao tác đồng bộ. Ví dụ `GenerationType.IDENTITY` thường cần `INSERT` sớm để lấy ID từ database. Đã thực thi `INSERT` trong transaction vẫn có thể `rollback` nếu chưa commit.
+`persist()` places a new entity into the persistence context, but the timing of the physical `INSERT` depends on the ID generation strategy and synchronization operations. For example, `GenerationType.IDENTITY` often needs an early `INSERT` to obtain the ID from the database. An `INSERT` already executed within a transaction can still be rolled back if not yet committed.
 
-### Persistence context không phải transaction
+### Persistence Context Is Not a Transaction
 
-Hai khái niệm liên hệ chặt nhưng không đồng nhất:
+The two concepts are closely related but not identical:
 
-- Persistence context quyết định **đối tượng nào được quản lý**, cache cấp một, dirty checking và chuỗi thao tác ORM cần đồng bộ.
-- Transaction quyết định **những thay đổi nào được xác nhận/hủy bỏ** trên database theo cơ chế transaction đang dùng.
+- The persistence context determines **which objects are managed**, the first-level cache, dirty checking, and the sequence of ORM operations to synchronize.
+- The transaction determines **which changes are confirmed/discarded** in the database according to the active transaction mechanism.
 
-Một `Session` có thể tồn tại qua nhiều transaction nếu chủ động thiết kế, nhưng điều đó làm phức tạp việc xử lý dữ liệu cũ, trạng thái sau rollback và bộ nhớ. Với đa số nghiệp vụ web thông thường, nên xác định một transaction rõ ràng cho mỗi đơn vị công việc và dùng session ngắn, phù hợp với phạm vi ấy.
+A `Session` can span multiple transactions if deliberately designed to do so, but that complicates handling stale data, post-rollback state, and memory. For most typical web business operations, define one clear transaction per unit of work and use a short-lived session matching that scope.
 
-## 6. Flush, commit và rollback: ba hành động thường bị nhầm
+## 6. Flush, Commit, and Rollback: Three Commonly Confused Actions
 
-**Flush** là quá trình đồng bộ các thay đổi trong persistence context thành các lệnh SQL cần thiết. **Commit** là xác nhận giao dịch ở tầng transaction/database. **Rollback** là yêu cầu database hủy các thay đổi chưa commit trong giao dịch đó.
+**Flush** is the process of synchronizing changes in the persistence context into the necessary SQL statements. **Commit** is confirming the transaction at the transaction/database layer. **Rollback** is instructing the database to discard uncommitted changes in that transaction.
 
 ```text
-Java: book.rename("B")    ← Thay đổi trong persistence context
+Java: book.rename("B")    ← Change in persistence context
               │
               ▼
         session.flush()
               │
               └── JDBC UPDATE books SET title = 'B' ...
                       │
-                      ├── tx.rollback() → database hủy UPDATE
-                      └── tx.commit()   → database xác nhận UPDATE
+                      ├── tx.rollback() → database discards UPDATE
+                      └── tx.commit()   → database confirms UPDATE
 ```
 
-Ví dụ flush thủ công:
+Manual flush example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -448,11 +448,11 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Book book = session.get(Book.class, 10L);
         if (book != null) {
-            book.rename("Đang thử nghiệm");
-            session.flush(); // SQL UPDATE có thể đã chạy trong transaction
+            book.rename("Experimental");
+            session.flush(); // SQL UPDATE may already have run in transaction
         }
 
-        tx.rollback();        // Database không giữ thay đổi chưa commit
+        tx.rollback();        // Database does not keep uncommitted changes
     } catch (RuntimeException ex) {
         if (tx.isActive()) {
             tx.rollback();
@@ -462,21 +462,21 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Sau `rollback`, đối tượng `book` trong bộ nhớ Java vẫn có thể mang giá trị "Đang thử nghiệm"; Hibernate không tự dựng lại mọi giá trị Java như trước transaction. Hãy kết thúc session và lấy dữ liệu trong session mới nếu cần trạng thái đã xác nhận ở database.
+After `rollback`, the `book` object in Java memory may still hold the value `"Experimental"`; Hibernate does not automatically restore every Java field value to its pre-transaction state. End the session and fetch the data in a new session if you need the confirmed database state.
 
-Với flush mode thông thường (`AUTO`), Hibernate có thể flush trước commit và trước một số truy vấn để truy vấn nhìn thấy thay đổi cần thiết. `session.flush()` cho phép yêu cầu đồng bộ sớm, ví dụ để phát hiện một lỗi constraint ngay trong transaction. Việc flush không bảo đảm commit cuối cùng thành công: deadlock, constraint, timeout hoặc lỗi kết nối vẫn có thể khiến transaction thất bại.
+With the usual flush mode (`AUTO`), Hibernate may flush before commit and before certain queries so those queries see required changes. `session.flush()` lets you request early synchronization, for instance to detect a constraint violation right inside the transaction. Flushing does not guarantee that the final commit will succeed: deadlocks, constraints, timeouts, or connection errors can still cause the transaction to fail.
 
-Không nên gọi `flush()` sau mọi lần `persist()` hoặc sửa field. Làm vậy có thể tăng round trip và giảm cơ hội Hibernate gom lệnh hiệu quả. Flush mode `MANUAL` hoặc cấu hình read-only có thể đổi hành vi mặc định; khi dùng chúng phải hiểu rõ tác động đến dirty checking và commit.
+Do not call `flush()` after every `persist()` or field edit. Doing so can increase round trips and reduce Hibernate's opportunity to batch statements efficiently. Flush mode `MANUAL` or read-only configurations can change the default behavior; when using them, you must clearly understand their impact on dirty checking and commit.
 
-## 7. Đường đi từ Hibernate xuống JDBC và database
+## 7. The Path from Hibernate Down to JDBC and the Database
 
-Một lát cắt kiến trúc đủ để định vị ba thành phần:
+An architectural slice sufficient to locate the three components:
 
 ```text
 Controller / API
       │
       ▼
-Application Service ─── xác định một đơn vị nghiệp vụ
+Application Service ─── defines a unit of business work
       │
       ▼
 Repository / DAO ────── Session API (get, persist, createQuery...)
@@ -495,16 +495,16 @@ Repository / DAO ────── Session API (get, persist, createQuery...)
                           Database / ACID
 ```
 
-`SessionFactory` đứng phía trên cơ chế tạo `Session`, metadata và dịch vụ Hibernate cho toàn ứng dụng. Khi cần truy cập database, `Session` sử dụng các dịch vụ này để lấy connection thích hợp và thực thi SQL. Nếu có pool, việc `Session` đóng/transaction kết thúc dẫn tới trả connection vào pool theo chiến lược quản lý tài nguyên; không có nghĩa luôn đóng TCP connection vật lý.
+`SessionFactory` sits above `Session` creation, metadata, and Hibernate services for the entire application. When database access is needed, `Session` uses these services to acquire an appropriate connection and execute SQL. When a pool is used, closing the `Session` / ending the transaction leads to returning the connection to the pool according to the resource management strategy; it does not always mean closing the physical TCP connection.
 
-Hai kết luận quan trọng:
+Two important conclusions:
 
-1. **Một request không bắt buộc tương đương một transaction.** Một request có thể chỉ tính toán trong bộ nhớ, hoặc gọi nhiều nghiệp vụ khác nhau; ranh giới transaction được chọn theo tính nhất quán mong muốn. Tuy nhiên, việc gom các thay đổi phải nguyên tử thì cần cùng ranh giới transaction.
-2. **Một transaction ở database không bao trùm mọi side effect.** Nếu cùng nghiệp vụ vừa commit database vừa gửi email hoặc gọi dịch vụ ngoài, `rollback` JDBC không thể “thu hồi” email/API call đó. Khi yêu cầu nhất quán giữa database và message, cần cơ chế phù hợp như transactional outbox, idempotency hoặc saga.
+1. **One request does not have to equal one transaction.** A request may only compute in memory, or invoke multiple distinct business operations; transaction boundaries are chosen based on desired consistency. However, grouping changes that must be atomic requires the same transaction boundary.
+2. **A database transaction does not cover every side effect.** If the same business operation commits to the database and also sends an email or calls an external service, a JDBC `rollback` cannot “recall” that email/API call. When consistency between database and messaging is required, an appropriate mechanism such as transactional outbox, idempotency, or saga is needed.
 
-## 8. Truy vấn, lazy loading và giới hạn của Session
+## 8. Queries, Lazy Loading, and Session Boundaries
 
-Khi truy vấn trả về entity, các entity đó được quản lý bởi `Session` hiện tại:
+When a query returns entities, those entities are managed by the current `Session`:
 
 ```java
 List<Book> books = Transactions.execute(sessionFactory, session ->
@@ -513,27 +513,27 @@ List<Book> books = Transactions.execute(sessionFactory, session ->
                 Book.class)
                 .setParameter("available", true)
                 .getResultList());
-// Ở đây List<Book> vẫn tồn tại, nhưng các Book đã detached.
+// Here List<Book> still exists, but the Book instances are already detached.
 ```
 
-Với `Book` đơn giản, đọc các scalar field đã tải có thể vẫn dùng được sau khi session đóng. Nhưng với một association được lazy load, truy cập dữ liệu chưa khởi tạo sau khi session đóng có thể gây `LazyInitializationException`:
+With a simple `Book`, reading scalar fields that were already loaded may still work after the session closes. However, with a lazy-loaded association, accessing uninitialized data after the session closes can cause `LazyInitializationException`:
 
 ```java
-// Ví dụ giả định Author có collection books được mapping LAZY.
+// Example assuming Author has a LAZY-mapped books collection.
 Author author = Transactions.execute(sessionFactory,
         session -> session.get(Author.class, authorId));
 
-author.getBooks().size(); // Có thể lỗi: collection chưa khởi tạo,
-                          // Session đã đóng.
+author.getBooks().size(); // May fail: collection not initialized,
+                          // Session already closed.
 ```
 
-Các giải pháp chủ động gồm:
+Proactive solutions include:
 
-- Lấy đúng dữ liệu cần dùng **ngay trong transaction**, chuyển sang DTO trước khi đóng `Session`.
-- Dùng `join fetch` hoặc entity graph khi cần lấy quan hệ cụ thể cùng truy vấn.
-- Điều chỉnh query và fetch plan theo use case, không đổi tất cả association thành `EAGER` một cách máy móc.
+- Fetch the exact data needed **inside the transaction**, transforming it into a DTO before closing the `Session`.
+- Use `join fetch` or an entity graph when specific relationships must be retrieved with the query.
+- Tailor queries and fetch plans per use case instead of mechanically changing all associations to `EAGER`.
 
-Ví dụ với entity `Author` và `Book` có quan hệ phù hợp, một câu HQL có thể chủ động tải association:
+For example, with `Author` and `Book` entities having an appropriate relationship, an HQL query can eagerly load the association on purpose:
 
 ```java
 Author author = Transactions.execute(sessionFactory, session ->
@@ -546,29 +546,29 @@ Author author = Transactions.execute(sessionFactory, session ->
                 .getSingleResult());
 ```
 
-Đoạn `Author` là ví dụ mở rộng **giả định mapping đã có**, không thuộc model `Book` tối giản ở mục 3. Khi fetch collection, còn phải cân nhắc tập kết quả lớn, phân trang và truy vấn lặp dạng N+1; `join fetch` không phải lựa chọn tối ưu cho mọi trường hợp.
+The `Author` snippet is an extended example **assuming an existing mapping**; it is not part of the minimal `Book` model in Section 3. When fetching collections, you must also consider large result sets, pagination, and N+1 repeated queries; `join fetch` is not the optimal choice for every case.
 
-### Vì sao không giữ Session mở cho đến khi UI render xong?
+### Why Not Keep the Session Open Until the UI Finishes Rendering?
 
-Kỹ thuật *Open Session in View* có thể làm lazy loading hoạt động ở tầng trình bày, nhưng cũng khiến SQL được phát sinh muộn, khó nhìn ranh giới transaction và khó dự đoán số lượng truy vấn. Với ứng dụng yêu cầu kiểm soát hiệu năng, nên tải dữ liệu phục vụ response trong service/transaction rồi trả DTO. Nếu framework bật OSIV mặc định, phải cân nhắc theo kiến trúc cụ thể.
+The *Open Session in View* technique can make lazy loading work in the presentation layer, but it also causes SQL to be emitted late, obscures transaction boundaries, and makes the number of queries hard to predict. For applications requiring performance control, load response data inside the service/transaction and return DTOs. If a framework enables OSIV by default, evaluate it against your specific architecture.
 
-## 9. Transaction xử lý cạnh tranh như thế nào?
+## 9. How Do Transactions Handle Concurrency?
 
-Transaction tạo ranh giới commit/rollback, nhưng **không tự giải quyết mọi race condition** giữa các request. Mức isolation của database, cơ chế khóa và yêu cầu nghiệp vụ quyết định kết quả.
+Transactions establish commit/rollback boundaries, but **do not automatically solve all race conditions** between requests. Database isolation levels, locking mechanisms, and business requirements determine the outcome.
 
-Ví dụ hai người cùng mượn một cuốn sách:
+For example, two people borrowing the same book simultaneously:
 
 ```text
 Transaction A              Transaction B
       │                          │
-  Đọc available=true        Đọc available=true
+  Read available=true        Read available=true
       │                          │
-  Đặt available=false       Đặt available=false
+  Set available=false        Set available=false
       │                          │
      COMMIT                    COMMIT ?
 ```
 
-Nếu không có kiểm soát cạnh tranh, hai nghiệp vụ có thể cùng kết luận “mượn thành công”. Annotation `@Version` trong `Book` minh họa **optimistic locking**: khi update, Hibernate kiểm tra phiên bản bản ghi; transaction cập nhật trên phiên bản cũ có thể nhận lỗi optimistic locking thay vì im lặng ghi đè. Dạng SQL khái quát:
+Without concurrency control, both operations might conclude “borrowed successfully.” The `@Version` annotation in `Book` illustrates **optimistic locking**: on update, Hibernate checks the record's version; a transaction updating a stale version can receive an optimistic locking error instead of silently overwriting. Conceptual SQL form:
 
 ```sql
 UPDATE books
@@ -576,9 +576,9 @@ SET available = FALSE, version = version + 1
 WHERE id = :id AND version = :old_version;
 ```
 
-Nếu số bản ghi cập nhật không như kỳ vọng, Hibernate có thể phát hiện xung đột. Điều kiện bảo đảm nghiệp vụ còn phụ thuộc thứ tự kiểm tra, cách phản hồi lỗi và cơ chế retry. Không nên retry mù quáng toàn bộ transaction nếu thao tác có side effect bên ngoài.
+If the updated row count is not as expected, Hibernate can detect the conflict. Business guarantees also depend on check order, error handling, and retry mechanisms. Do not blindly retry an entire transaction if the operation has external side effects.
 
-Một lựa chọn khác là **pessimistic locking**, ví dụ khóa hàng khi tải entity:
+Another option is **pessimistic locking**, such as locking the row when loading the entity:
 
 ```java
 import org.hibernate.LockMode;
@@ -592,27 +592,28 @@ Transactions.execute(sessionFactory, session -> {
 });
 ```
 
-Khả năng khóa, thời gian chờ và SQL phát sinh phụ thuộc database/dialect. Lock pessimistic cũng không thay thế việc chọn transaction boundary gọn và xử lý trường hợp deadlock/timeout. Nếu cần ghi nhiều bảng, hãy giữ mọi thay đổi có liên quan trong một transaction và xác định isolation phù hợp theo yêu cầu nhất quán.
+Locking capabilities, wait times, and generated SQL depend on the database/dialect. Pessimistic locking also does not replace choosing tight transaction boundaries and handling deadlocks/timeouts. If multiple tables need to be written, keep all related changes in one transaction and choose an appropriate isolation level for consistency requirements.
 
-## 10. openSession(), getCurrentSession() và @Transactional
+## 10. openSession(), getCurrentSession(), and @Transactional
 
-### openSession(): ứng dụng tự sở hữu vòng đời
+### openSession(): The Application Owns the Lifecycle
 
-`sessionFactory.openSession()` tạo session mới và thường yêu cầu người gọi đóng rõ ràng. Phù hợp với CLI, batch job nhỏ, ứng dụng tự quản lý Hibernate hoặc đoạn code độc lập như ví dụ ở trên. Người gọi cũng cần xác định ranh giới transaction.
+`sessionFactory.openSession()` creates a new session and generally requires the caller to close it explicitly. It fits CLIs, small batch jobs, self-managed Hibernate applications, or standalone code like the examples above. The caller must also define transaction boundaries.
 
-### getCurrentSession(): session theo ngữ cảnh
+### getCurrentSession(): Contextual Session
 
-`sessionFactory.getCurrentSession()` tìm session được gắn vào *current session context* của môi trường. Nó **không tự động đồng nghĩa** “lấy session được mở bởi `openSession()` gần nhất”. Muốn dùng phải có cơ chế context thích hợp, chẳng hạn transaction manager/framework đã cấu hình; thời điểm mở, bind và đóng session do cơ chế đó quyết định. Nếu chưa có context tương ứng, thao tác có thể thất bại.
+`sessionFactory.getCurrentSession()` looks up the session bound to the environment's *current session context*. It **does not automatically mean** “get the most recently opened session from `openSession()`.” Using it requires an appropriate context mechanism, such as a configured transaction manager/framework; when the session is opened, bound, and closed is controlled by that mechanism. Without a matching context, the call can fail.
 
-Không trộn tùy tiện hai cách này trong cùng luồng xử lý: mở một session thủ công rồi gọi `getCurrentSession()` có thể dẫn đến hai session khác nhau hoặc lỗi do thiếu context.
+Do not arbitrarily mix these two approaches in the same execution flow: manually opening a session and then calling `getCurrentSession()` can result in two different sessions or an error due to a missing context.
 
-### Spring: để transaction manager quản lý ranh giới
+### Spring: Letting the Transaction Manager Manage Boundaries
 
-Trong ứng dụng Spring dùng JPA với Hibernate là provider, cách phổ biến là inject `EntityManager` và đặt `@Transactional` tại service:
+In a Spring application using JPA with Hibernate as the provider, the common pattern is injecting `EntityManager` and placing `@Transactional` on the service:
 
 ```java
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import org.hibernate.Session;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -625,37 +626,37 @@ public class SpringBookService {
     public void rename(Long id, String title) {
         Book book = entityManager.find(Book.class, id);
         if (book == null) {
-            throw new IllegalArgumentException("Không tìm thấy sách: " + id);
+            throw new IllegalArgumentException("Book not found: " + id);
         }
-        book.rename(title); // Managed: flush khi transaction hoàn tất
+        book.rename(title); // Managed: flushed when transaction completes
     }
 }
 ```
 
-Nếu thật sự cần API riêng của Hibernate trong transaction Spring, có thể lấy `Session` bằng `entityManager.unwrap(Session.class)` với Hibernate làm provider. Thông thường không tự `close()` entity manager/session do Spring quản lý, cũng không gọi `session.beginTransaction()` song song với `@Transactional`. Transaction manager sẽ chịu trách nhiệm commit/rollback theo cấu hình.
+If Hibernate-specific APIs are truly needed inside a Spring transaction, you can obtain `Session` via `entityManager.unwrap(Session.class)` when Hibernate is the provider. Normally you do not manually `close()` a Spring-managed entity manager/session, nor call `session.beginTransaction()` alongside `@Transactional`. The transaction manager is responsible for commit/rollback according to configuration.
 
-Lưu ý `@Transactional` hoạt động thông qua cơ chế proxy/AOP trong cấu hình Spring thường gặp; một lời gọi trực tiếp từ method này sang method khác trên **cùng đối tượng** có thể không đi qua proxy. Ngoài ra, rollback mặc định của Spring thường áp dụng cho `RuntimeException` và `Error`; checked exception cần cấu hình `rollbackFor` nếu nghiệp vụ yêu cầu.
+Note that `@Transactional` works via proxy/AOP in typical Spring configurations; a direct call from one method to another on the **same object** may bypass the proxy. Additionally, Spring's default rollback typically applies to `RuntimeException` and `Error`; checked exceptions require configuring `rollbackFor` if business rules demand it.
 
-Với JTA hoặc giao dịch được container quản lý, API và trách nhiệm đóng session/connection khác với mẫu resource-local. Cần tuân thủ transaction manager hiện có, không áp nguyên xi đoạn code tự gọi commit/rollback.
+With JTA or container-managed transactions, APIs and session/connection closing responsibilities differ from the resource-local pattern. Follow the active transaction manager rather than copying code that manually calls commit/rollback.
 
-## 11. Các lỗi thiết kế thường gặp và cách xử lý
+## 11. Common Design Mistakes and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý đúng trọng tâm |
+| Symptom | Possible cause | Focused solution |
 |---|---|---|
-| Mỗi request xây lại `SessionFactory` | Nhầm factory với session | Khởi tạo factory một lần ở application startup; đóng ở shutdown |
-| Hai request chia sẻ một `Session` | Lưu session trong singleton/static field | Mỗi đơn vị công việc có session/context phù hợp; không chia session qua thread |
-| Sửa entity nhưng database không đổi | Entity detached; transaction chưa commit; flush mode phù hợp chưa được áp dụng | Xác định entity có managed không, ranh giới transaction và flush mode |
-| Dùng `flush()` nhưng tưởng đã lưu vĩnh viễn | Nhầm SQL execution với transaction commit | Commit giao dịch; xử lý lỗi phát sinh tới lúc commit |
-| Lỗi nghiệp vụ nhưng dữ liệu một phần đã được xác nhận | Nhiều service tự commit riêng | Đặt các thao tác liên quan vào cùng một transaction |
-| `LazyInitializationException` khi render response | Truy cập association chưa tải sau khi session đóng | Chuẩn bị DTO hoặc fetch plan phù hợp trong transaction |
-| Session giữ nhiều entity và chậm dần | Persistence context sống quá lâu, đặc biệt với import khối lượng lớn | Batch theo chunk, flush/clear có kiểm soát và xác định lại transaction boundary |
-| Update bị ghi đè hoặc cả hai request đều “thành công” | Thiếu kiểm soát đồng thời | Dùng `@Version`, locking hoặc lệnh cập nhật có điều kiện theo nghiệp vụ |
-| Sau Hibernate exception vẫn tiếp tục gọi cùng session | Persistence context có thể không còn nhất quán | Rollback, đóng và tạo session mới cho lần xử lý tiếp theo |
-| Kết nối cạn dù request đã xử lý xong | Session/transaction/stream chưa đóng, hoặc pool cấu hình chưa phù hợp | Đóng tài nguyên đúng phạm vi, kiểm tra luồng xử lý và pool |
+| Rebuilding `SessionFactory` on every request | Confusing factory with session | Initialize factory once at application startup; close at shutdown |
+| Two requests sharing one `Session` | Storing session in a singleton/static field | Give each unit of work an appropriate session/context; never share a session across threads |
+| Entity modified but database unchanged | Detached entity; transaction not committed; appropriate flush mode not applied | Verify whether entity is managed, transaction boundaries, and flush mode |
+| Calling `flush()` thinking data is permanently saved | Confusing SQL execution with transaction commit | Commit the transaction; handle errors up through commit |
+| Business error yet partial data was confirmed | Multiple services committing independently | Place related operations inside a single transaction |
+| `LazyInitializationException` when rendering response | Accessing unloaded association after session closed | Prepare DTOs or appropriate fetch plan inside the transaction |
+| Session holds many entities and slows down | Persistence context lives too long, especially during bulk imports | Batch in chunks, controlled flush/clear, and redefine transaction boundaries |
+| Updates overwritten or both requests “succeed” | Lack of concurrency control | Use `@Version`, locking, or conditional updates per business rules |
+| Continuing to use the same session after a Hibernate exception | Persistence context may no longer be consistent | Roll back, close, and create a new session for the next attempt |
+| Connections exhausted even after requests finish | Session/transaction/stream unclosed, or pool misconfigured | Close resources in proper scope, inspect execution flow and pool |
 
-### Batch processing có điều gì khác?
+### What Is Different About Batch Processing?
 
-Khi ghi hàng chục nghìn entity, cache cấp một tăng lên theo số entity managed. Có thể flush và clear theo từng lô nếu thiết kế cho phép:
+When writing tens of thousands of entities, the first-level cache grows with the number of managed entities. You can flush and clear in batches if the design allows:
 
 ```java
 Transactions.execute(sessionFactory, session -> {
@@ -670,53 +671,53 @@ Transactions.execute(sessionFactory, session -> {
 });
 ```
 
-Ví dụ trên giả định `input` là `List<String>` có sẵn và một transaction bao phủ toàn bộ batch; `clear()` khiến các entity trước đó bị detached. Flush theo lô **không** làm các lô đã commit độc lập, nên transaction dài vẫn có thể giữ lock và tốn tài nguyên. Nếu muốn commit theo từng chunk, phải thiết kế transaction theo từng chunk và xác định rõ khả năng thành công một phần. Với `IDENTITY`, khả năng JDBC insert batching có thể bị hạn chế vì Hibernate cần ID từ database.
+The example above assumes `input` is an existing `List<String>` and one transaction covers the entire batch; `clear()` causes prior entities to become detached. Flushing per batch **does not** make batches commit independently, so a long transaction can still hold locks and consume resources. If you want per-chunk commits, design transactions per chunk and explicitly account for partial success. With `IDENTITY`, JDBC insert batching capabilities may be limited because Hibernate needs the ID from the database.
 
-### Nên mở transaction cho SELECT không?
+### Should You Open a Transaction for SELECT?
 
-Đọc dữ liệu cũng cần một chính sách transaction có chủ đích. Với nhiều ứng dụng, một read transaction ngắn giúp việc truy vấn và tải các dữ liệu liên quan diễn ra trong một phạm vi nhất quán và quản lý tài nguyên rõ ràng. Tuy nhiên, mức nhất quán thực tế phụ thuộc isolation của database; chỉ có `@Transactional(readOnly = true)` không có nghĩa transaction luôn lấy snapshot bất biến, cũng không đồng nghĩa database sẽ cấm mọi câu `UPDATE`. Tùy framework và provider, `readOnly` có thể chỉ là gợi ý tối ưu flush.
+Reading data also requires an intentional transaction policy. For many applications, a short read transaction keeps queries and loading of related data within a consistent scope with clear resource management. However, actual consistency depends on database isolation; `@Transactional(readOnly = true)` alone does not guarantee that the transaction always reads an immutable snapshot, nor does it mean the database forbids every `UPDATE` statement. Depending on the framework and provider, `readOnly` may only serve as a flush optimization hint.
 
-## 12. Ghép lại thành vòng đời đầy đủ
+## 12. Putting It Together as a Complete Lifecycle
 
-Xét một request mượn sách, gồm kiểm tra trạng thái và ghi nhận thay đổi:
+Consider a book-borrowing request involving a status check and persisting the change:
 
 ```text
-T0  Ứng dụng khởi động
-    └── Bootstrap metadata, mapping → SessionFactory
+T0  Application starts up
+    └── Bootstrap metadata, mappings → SessionFactory
 
-T1  Request gọi BookService.borrow(id)
-    └── SessionFactory.openSession() → Session mới
+T1  Request calls BookService.borrow(id)
+    └── SessionFactory.openSession() → new Session
 
 T2  Session.beginTransaction()
-    └── Bắt đầu resource-local JDBC transaction
+    └── Begin resource-local JDBC transaction
 
 T3  Session.get(Book.class, id)
-    ├── Tìm trong persistence context
-    └── Nếu cần: JDBC SELECT → Book managed
+    ├── Look up in persistence context
+    └── If needed: JDBC SELECT → managed Book
 
-T4  Nghiệp vụ kiểm tra book.isAvailable()
-    └── book.markBorrowed() → object managed đổi trạng thái
+T4  Business logic checks book.isAvailable()
+    └── book.markBorrowed() → managed object changes state
 
 T5  Transaction.commit()
-    ├── Hibernate flush thay đổi → JDBC UPDATE
-    ├── Kiểm tra version/constraint và xử lý SQL
-    └── Database COMMIT (nếu mọi thứ thành công)
-        HOẶC lỗi → rollback theo đường xử lý ngoại lệ
+    ├── Hibernate flushes changes → JDBC UPDATE
+    ├── Check version/constraints and process SQL
+    └── Database COMMIT (if everything succeeds)
+        OR error → rollback along exception-handling path
 
 T6  Session.close()
-    └── Kết thúc persistence context; trả/giải phóng tài nguyên
+    └── End persistence context; return/release resources
 
-T7  Request tiếp theo
-    └── Dùng lại SessionFactory, mở Session mới
+T7  Next request
+    └── Reuse SessionFactory, open a new Session
 
-T8  Ứng dụng shutdown
+T8  Application shutdown
     └── SessionFactory.close()
 ```
 
-Từ đó có thể phân định ba câu hỏi kiến trúc:
+From this, three architectural questions can be clearly separated:
 
-- **“Hạ tầng Hibernate để tạo các phiên truy cập nằm ở đâu?”** — `SessionFactory`, thường sống cùng ứng dụng.
-- **“Entity nào đang được theo dõi và khi nào phát SQL?”** — `Session`, persistence context, dirty checking và flush.
-- **“Nhóm thay đổi nào được lưu hoặc hủy như một đơn vị?”** — `Transaction` kết hợp cơ chế transaction của database.
+- **“Where does the Hibernate infrastructure for creating access sessions live?”** — `SessionFactory`, typically living alongside the application.
+- **“Which entities are tracked and when is SQL emitted?”** — `Session`, persistence context, dirty checking, and flush.
+- **“Which group of changes is saved or discarded as one unit?”** — `Transaction` combined with the database's transaction mechanism.
 
-Giữ đúng ba ranh giới này giúp code truy cập dữ liệu có hiệu năng dự đoán được, xử lý lỗi rõ ràng, tránh chia sẻ session sai cách và bảo vệ tính nhất quán của nghiệp vụ.
+Keeping these three boundaries intact gives data access code predictable performance, clear error handling, avoids improper session sharing, and protects business consistency.

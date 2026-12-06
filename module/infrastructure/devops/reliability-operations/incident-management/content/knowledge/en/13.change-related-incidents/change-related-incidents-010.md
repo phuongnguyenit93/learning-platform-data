@@ -1,213 +1,213 @@
-# Bổ sung kiểm soát thay đổi từ bài học của sự cố
+# Adding Change Controls Based on Incident Lessons
 
-Sau một incident production, nhóm thường xác định được một số điều kiện góp phần: thay đổi thiếu kiểm thử tương thích, canary không đo business SLI, approval không rõ phạm vi, rollback chưa được diễn tập, alert không phát hiện cohort bị ảnh hưởng hoặc một thao tác khẩn cấp không được hòa giải vào source of truth. Postmortem có thể ghi những phát hiện đó rất rõ, nhưng nếu kết quả chỉ dừng ở một danh sách “cần cẩn thận hơn”, incident tương tự vẫn có thể lặp lại.
+After a production incident, teams often uncover several contributing conditions: missing compatibility tests, canaries not tracking business SLIs, unclear approval scopes, undrilled rollbacks, alerts blind to affected cohorts, or emergency edits left unreconciled with sources of truth. A postmortem can document those findings clearly, yet if the output stops at “be more careful next time,” similar incidents will recur.
 
-**Bổ sung kiểm soát thay đổi từ bài học của sự cố** là quá trình chuyển bằng chứng trong incident thành các rào chắn vận hành và kỹ thuật có owner, điều kiện kích hoạt, tín hiệu hiệu quả và cách kiểm thử. Kiểm soát có thể nằm trong code review, CI/CD, test, policy, feature flag, deployment controller, observability, quyền truy cập, runbook hoặc cách tổ chức phê duyệt.
+**Adding change controls based on incident lessons** is the process of converting incident evidence into operational and technical guardrails with clear owners, activation triggers, effectiveness signals, and tests. Controls can live in code reviews, CI/CD, test suites, policies, feature flags, deployment controllers, observability, access permissions, runbooks, or approval design.
 
-Bài **“Bổ sung kiểm soát thay đổi từ bài học của sự cố”** thuộc chương **Ứng phó thay đổi**, module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung nối postmortem không đổ lỗi với cải tiến change management: xác định failure mode, thiết kế preventive/detective/containment/recovery controls, phân quyền owner, tự động hóa kiểm tra, đo hiệu lực, quản lý ngoại lệ và diễn tập để chứng minh kiểm soát thực sự hoạt động.
+The lesson **“Adding Change Controls Based on Incident Lessons”** belongs to the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It connects blameless postmortems to change-management improvements: defining failure modes, designing preventive/detective/containment/recovery controls, assigning owners, automating checks, measuring effectiveness, managing exceptions, and drilling to prove controls actually work.
 
-> **Nguyên tắc:** Một bài học chỉ trở thành kiểm soát khi nó làm thay đổi một quyết định hoặc hành vi có thể quan sát, có người sở hữu và có phép thử chứng minh. “Nhắc mọi người cẩn thận” không phải một control đủ mạnh.
+> **Principle:** A lesson becomes a real control only when it changes an observable decision or behavior, has an accountable owner, and passes a verification test. “Remind people to be careful” is never a strong control.
 
-Các ví dụ, ngưỡng, vai trò và cấu hình trong bài là minh họa học tập, không thay thế chính sách hoặc kiến trúc của tổ chức. Kiểm soát thực tế phải phù hợp rủi ro, dữ liệu, bảo mật, thẩm quyền và khả năng vận hành của hệ thống.
+Examples, thresholds, roles, and configs here are learning illustrations, not replacements for your organization’s policies or architecture. Real controls must fit your system’s risk, data, security, authority, and operational capacity.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chuyển finding trong postmortem thành **failure scenario, control objective và control** có thể kiểm chứng.
-2. Phân biệt nguyên nhân trực tiếp, điều kiện góp phần, lỗ hổng phòng vệ và tín hiệu phát hiện.
-3. Thiết kế preventive, detective, containment và recovery controls cho thay đổi production.
-4. Chọn kiểm soát tương xứng rủi ro, tránh tạo gate nặng cho mọi thay đổi hoặc để thao tác nguy hiểm không có rào chắn.
-5. Gắn mỗi control với owner, phạm vi, trigger, evidence, failure behavior, expiry và phép thử.
-6. Bổ sung kiểm tra vào code review, CI/CD, canary, feature flags, schema/event compatibility, IAM và runbook.
-7. Đo **hiệu lực của kiểm soát**, không chỉ đếm số ticket hoặc tỷ lệ hoàn thành.
-8. Quản lý ngoại lệ, emergency bypass, control drift và các kiểm soát bị tắt tạm thời.
-9. Đưa control vào vòng đời vận hành, review định kỳ và diễn tập incident.
-10. Xây dựng action items blameless có thứ tự ưu tiên, deadline và tiêu chí đóng dựa trên bằng chứng.
+1. Convert postmortem findings into verifiable **failure scenarios, control objectives, and controls**.
+2. Separate direct mechanisms, contributing conditions, defense gaps, and detection signals.
+3. Design preventive, detective, containment, and recovery controls for production changes.
+4. Size control rigor to risk, avoiding heavy gates on trivial edits or unguarded risky operations.
+5. Attach every control to an owner, scope, trigger, evidence, failure behavior, expiry, and test.
+6. Embed checks into code reviews, CI/CD, canaries, feature flags, schema/event compatibility, IAM, and runbooks.
+7. Measure **control effectiveness**, not merely ticket counts or completion percentages.
+8. Manage exceptions, emergency bypasses, control drift, and temporarily disabled controls.
+9. Integrate controls into operational lifecycles, periodic reviews, and incident drills.
+10. Write prioritized blameless action items with deadlines and evidence-based closure criteria.
 
-## 2. Từ postmortem tới một kiểm soát có thể hoạt động
+## 2. From Postmortem to an Operational Control
 
-Postmortem thường chứa nhiều loại phát hiện. Không phải phát hiện nào cũng cần thêm một approval gate. Một số cần sửa telemetry; một số cần đổi thiết kế dữ liệu; một số cần preauthorization; một số cần giảm blast radius hoặc cải tiến recovery.
+Postmortems surface diverse findings. Not every finding calls for another approval gate. Some need telemetry fixes; some need data-design changes; some need pre-authorization; some need blast-radius reduction or stronger recovery.
 
-Chuỗi chuyển đổi hữu ích:
+A useful conversion chain:
 
 ~~~mermaid
 flowchart TD
-    A["Evidence và timeline của incident"] --> B["Failure scenario / điều kiện góp phần"]
-    B --> C["Control objective: điều gì phải được bảo vệ?"]
-    C --> D["Chọn control: prevent / detect / contain / recover"]
-    D --> E["Owner, scope, trigger, evidence và failure behavior"]
-    E --> F["Triển khai vào code, pipeline, policy hoặc runbook"]
-    F --> G["Test control và diễn tập"]
-    G --> H{"Control hoạt động trong tình huống đại diện?"}
-    H -- "Không" --> I["Sửa thiết kế, scope hoặc telemetry"]
+    A["Incident evidence and timeline"] --> B["Failure scenario / contributing conditions"]
+    B --> C["Control objective: what must be protected?"]
+    C --> D["Select control: prevent / detect / contain / recover"]
+    D --> E["Owner, scope, trigger, evidence, and failure behavior"]
+    E --> F["Implement in code, pipeline, policy, or runbook"]
+    F --> G["Test control and drill"]
+    G --> H{"Control works in representative scenario?"}
+    H -- "No" --> I["Fix design, scope, or telemetry"]
     I --> F
-    H -- "Có" --> J["Theo dõi hiệu lực và review định kỳ"]
-    J --> K["Cập nhật postmortem, runbook và risk register"]
+    H -- "Yes" --> J["Monitor effectiveness and review periodically"]
+    J --> K["Update postmortem, runbooks, and risk register"]
 ~~~
 
-### 2.1. Ví dụ chuyển đổi
+### 2.1. Conversion Example
 
-Finding: “Canary checkout v8.2 gây duplicate payment; alert chỉ theo HTTP 5xx nên không phát hiện business error.”
+Finding: “Checkout canary v8.2 caused duplicate payments while HTTP stayed 200; 5xx-only alerts missed the business error.”
 
-Không nên dừng ở action item: “Thêm cảnh báo tốt hơn.”
+Do not stop at the action item: “Add better monitoring.”
 
-Chuyển thành:
+Convert it into:
 
-| Thành phần | Nội dung |
+| Element | Content |
 |---|---|
-| **Failure scenario** | Canary có thể tạo duplicate transaction nhưng HTTP vẫn trả 200 |
-| **Control objective** | Phát hiện business invariant bị vi phạm trước khi promotion mở rộng |
-| **Control** | Theo dõi duplicate-payment invariant theo version/cohort và chặn promotion khi vượt guardrail |
+| **Failure scenario** | Canary creates duplicate transactions while returning HTTP 200 |
+| **Control objective** | Catch business-invariant breaches before rollout expansion |
+| **Control** | Track duplicate-payment invariants by version/cohort and block promotion when breaching guardrail |
 | **Owner** | Payment Service Owner + Observability Owner |
-| **Trigger** | Mỗi canary stage và sau deploy |
-| **Evidence** | Metric/ledger reconciliation, sample, version label, alert event |
-| **Failure behavior** | Không đủ telemetry thì không promote; duplicate vượt ngưỡng thì pause/abort và mở incident |
-| **Effectiveness test** | Fault injection tạo duplicate giả lập và xác nhận pipeline không promote |
+| **Trigger** | Every canary stage and post-deploy |
+| **Evidence** | Metric/ledger reconciliation, samples, version labels, alert events |
+| **Failure behavior** | Insufficient telemetry blocks promotion; excess duplicates pause/abort and open incident |
+| **Effectiveness test** | Fault injection simulates duplicates and confirms pipeline refuses promotion |
 
-### 2.2. Control phải giải quyết điều kiện, không chỉ triệu chứng
+### 2.2. Controls Must Address Conditions, Not Just Symptoms
 
-Nếu incident xảy ra vì hai nhóm cùng sửa config, thêm một câu “nhớ báo nhau” không xử lý được vấn đề ownership. Có thể cần:
-- Change ledger chung.
-- Lock/lease hoặc ownership cho resource thay đổi.
-- Audit event và cảnh báo khi có writer thứ hai.
-- Quy trình phối hợp parallel actions.
-- Drill về partial apply và concurrent changes.
+If an incident occurred because two teams edited config together, adding “remember to message each other” fails to solve ownership. You may need:
+- A shared change ledger.
+- Resource locks/leases or designated mutation ownership.
+- Audit events and alerts on concurrent writers.
+- Parallel-action coordination workflows.
+- Drills covering partial applies and concurrent changes.
 
-Nếu incident xảy ra vì approval chậm, thêm một tầng phê duyệt có thể làm tình hình tệ hơn. Có thể cần ma trận authority, preapproved runbook và tuyến dự phòng.
+If an incident happened because approvals lagged, adding another approval layer makes things worse. You need an authority map, pre-approved runbooks, and backup escalation.
 
-## 3. Phân biệt fact, cause, contributing condition và control gap
+## 3. Distinguishing Facts, Causes, Contributing Conditions, and Control Gaps
 
-Một postmortem tốt không biến mọi sự kiện trong timeline thành nguyên nhân. Cần phân loại để chọn control đúng.
+A strong postmortem refuses to treat every timeline event as root cause. Classify findings to pick the right controls.
 
-| Loại phát hiện | Câu hỏi | Ví dụ |
+| Finding Type | Question | Example |
 |---|---|---|
-| **Fact** | Điều gì đã quan sát được? | Config revision 47 có retry=5 lúc 09:12 |
-| **Direct mechanism** | Cơ chế nào tạo ra triệu chứng? | Retry tăng làm provider calls/transaction tăng |
-| **Contributing condition** | Điều gì khiến tác động lớn hoặc kéo dài? | Canary không có business SLI |
-| **Control gap** | Rào chắn nào đáng lẽ ngăn/phát hiện/giới hạn? | Promotion vẫn mở rộng khi duplicate rate tăng |
-| **Recovery gap** | Vì sao phục hồi chậm hoặc khó? | Rollback chưa test với schema mới |
-| **Detection gap** | Vì sao phát hiện muộn? | Alert chỉ theo 5xx và không có cohort label |
-| **Coordination gap** | Vì sao các nhóm tạo thay đổi xung đột? | Không có owner/change ledger chung |
+| **Fact** | What was directly observed? | Config revision 47 set `retry=5` at 09:12 |
+| **Direct mechanism** | What mechanism produced the symptom? | More retries multiplied provider calls/transaction |
+| **Contributing condition** | What enlarged or prolonged impact? | Canary lacked business SLIs |
+| **Control gap** | What defense should have prevented/caught/contained it? | Promotion kept expanding while duplicate rate rose |
+| **Recovery gap** | Why was recovery slow or difficult? | Rollback untested against new schema |
+| **Detection gap** | Why was detection late? | Alerts tracked 5xx only and lacked cohort labels |
+| **Coordination gap** | Why did teams collide? | Zero shared change owners or ledger |
 
-### 3.1. Tránh kết luận “con người là nguyên nhân”
+### 3.1. Avoid Concluding “Human Error Was the Cause”
 
-“Người trực bấm deploy sai” mô tả một hành động nhưng chưa giải thích:
-- Giao diện có hiển thị đúng environment/region?
-- Có xác nhận artifact và scope?
-- Quyền có cho phép một người thay đổi toàn fleet?
-- Pipeline có kiểm tra compatibility?
-- Rollback path có sẵn và đã test?
-- Áp lực thời gian hoặc thiếu thông tin có ảnh hưởng quyết định?
+“On-call clicked deploy on the wrong thing” describes an action without explaining:
+- Did the UI clearly distinguish environment/region?
+- Were artifact and scope confirmations required?
+- Did permissions allow one individual to alter the whole fleet?
+- Did the pipeline check compatibility?
+- Was a tested rollback path available?
+- Did time pressure or missing data distort the choice?
 
-Control cần làm cho thao tác đúng dễ thực hiện, thao tác nguy hiểm khó xảy ra hoặc lỗi được phát hiện và giới hạn sớm.
+Controls should make safe actions easy, dangerous actions hard, or errors caught and contained early.
 
-### 3.2. Tách control gap khỏi policy gap
+### 3.2. Separating Control Gaps from Policy Gaps
 
-- **Policy gap:** quy tắc không rõ, mâu thuẫn, thiếu owner hoặc không phù hợp rủi ro.
-- **Implementation gap:** policy có nhưng pipeline/tool không thực thi.
-- **Adoption gap:** công cụ có nhưng người dùng không biết hoặc không thể dùng.
-- **Evidence gap:** không có log/metric chứng minh control đã chạy.
-- **Effectiveness gap:** control chạy nhưng không bắt failure mode.
+- **Policy gap:** rules unclear, conflicting, unowned, or mismatched to risk.
+- **Implementation gap:** policy exists yet pipelines/tools do not enforce it.
+- **Adoption gap:** tools exist yet teams don’t know or cannot use them.
+- **Evidence gap:** no logs/metrics prove the control ran.
+- **Effectiveness gap:** control ran yet failed to catch the failure mode.
 
-Mỗi gap cần một hướng cải tiến khác nhau. Viết thêm policy không sửa được pipeline thiếu enforcement; thêm alert không sửa được schema incompatibility.
+Each gap demands a different fix. Writing more policy docs cannot fix un-enforced pipelines; adding alerts cannot fix incompatible schemas.
 
-## 4. Bốn lớp kiểm soát trong change lifecycle
+## 4. Four Control Layers in the Change Lifecycle
 
-Một hệ thống change an toàn thường dùng nhiều lớp, vì không có một control đơn lẻ nào ngăn được mọi lỗi.
+Safe change systems layer defenses, since no single control catches everything.
 
-| Loại control | Mục tiêu | Ví dụ |
+| Control Type | Goal | Examples |
 |---|---|---|
-| **Preventive** | Ngăn change không an toàn trước khi apply | Required review, schema compatibility test, policy-as-code |
-| **Detective** | Phát hiện sai lệch hoặc regression nhanh | Canary business SLI, config drift alert, audit anomaly |
-| **Containment** | Giới hạn blast radius khi change gây hại | Progressive rollout, rate limit, scoped feature flag, pause promotion |
-| **Recovery** | Khôi phục trạng thái dịch vụ/dữ liệu an toàn | Tested rollback, fix-forward, backup/restore, reconciliation |
+| **Preventive** | Stop unsafe changes pre-apply | Required reviews, schema compatibility tests, policy-as-code |
+| **Detective** | Catch divergence or regressions fast | Canary business SLIs, config drift alerts, audit anomalies |
+| **Containment** | Limit blast radius when harm hits | Progressive rollouts, rate limits, scoped flags, pause promotion |
+| **Recovery** | Restore service/data safely | Tested rollbacks, fix-forward, backups/restores, reconciliation |
 
-### 4.1. Một failure mode nên có nhiều lớp bảo vệ
+### 4.1. One Failure Mode Deserves Multiple Layers
 
-Ví dụ release thay schema không tương thích:
-- Preventive: contract test giữa writer mới và reader cũ.
-- Detective: canary query/error theo schema/version.
-- Containment: rollout theo cohort, giữ old reader compatible.
-- Recovery: expand/contract migration, restore/forward-fix có checkpoint.
+Example: incompatible schema release:
+- Preventive: contract tests between new writer and old reader.
+- Detective: canary query/error monitoring by schema/version.
+- Containment: cohort rollouts preserving old-reader compatibility.
+- Recovery: expand/contract migrations, checkpointed restores/forward-fixes.
 
-Nếu chỉ có preventive test, một trường hợp test bỏ sót có thể lọt production. Nếu chỉ có alert, người dùng đã chịu tác động trước khi phát hiện. Nếu chỉ có rollback, rollback có thể không đọc được dữ liệu mới.
+Preventive tests alone let untested edge cases slip to production. Alerts alone wait until users suffer. Rollback alone fails if it cannot read new data.
 
-### 4.2. Chọn control theo vị trí trong chuỗi sự cố
+### 4.2. Placing Controls Along the Event Chain
 
-- Trước thay đổi: approval, test, compatibility, risk assessment.
-- Khi apply: staged rollout, ownership, audit, stop condition.
-- Sau apply: telemetry, SLI, data invariant, alert.
-- Khi phát hiện lỗi: pause, flag-off, route shift, rate limit.
-- Khi phục hồi: rollback/fix-forward, reconcile, data repair, handoff.
-- Sau incident: review control effectiveness và drill.
+- Pre-change: approvals, tests, compatibility, risk assessment.
+- During apply: staged rollouts, ownership, audits, stop conditions.
+- Post-apply: telemetry, SLIs, data invariants, alerts.
+- On failure: pause, flag-off, route shifts, rate limits.
+- During recovery: rollback/fix-forward, reconciliation, data repairs, handoffs.
+- Post-incident: control effectiveness reviews and drills.
 
-## 5. Thiết kế control objective trước khi chọn công cụ
+## 5. Defining Control Objectives Before Picking Tools
 
-Không bắt đầu bằng “cần mua tool nào” hoặc “thêm bước approval nào”. Hãy xác định điều gì phải đúng.
+Never start with “which tool to buy” or “which approval step to add.” First define what must remain true.
 
-Một control objective nên:
-- Gắn với failure scenario có bằng chứng.
-- Nêu trạng thái cần bảo vệ.
-- Có phạm vi rõ (service, data, environment, tenant, release type).
-- Có tiêu chí đo hoặc điều kiện đạt.
-- Nêu hậu quả nếu không đạt.
-- Có owner và quyền quyết định.
+A control objective should:
+- Tie to an evidence-backed failure scenario.
+- Name the state requiring protection.
+- Define clear scope (service, data, environment, tenant, release type).
+- State measurable criteria or pass conditions.
+- State consequences when unmet.
+- Name an owner and decision authority.
 
-### 5.1. Ví dụ control objectives
+### 5.1. Sample Control Objectives
 
-| Failure scenario | Control objective |
+| Failure Scenario | Control Objective |
 |---|---|
-| Artifact lỗi được promote khi telemetry thiếu | Không promotion nếu guardrail không có đủ dữ liệu đáng tin |
-| Emergency config bị GitOps ghi đè | Desired state và runtime phải được hòa giải trước reconcile |
-| Hai người cùng đổi resource | Một owner điều phối writer và audit mọi mutation |
-| Rollback binary không đọc schema mới | Release phải chứng minh old-reader/new-data compatibility |
-| Flag-off không tắt allowlist | Effective targeting phải được kiểm chứng theo cohort |
-| Pending payment bị replay trùng | Unknown transaction phải được phân loại/idempotency trước retry |
-| Break-glass còn quyền sau incident | Quyền tạm có TTL, revoke và audit xác nhận |
-| Freeze giữ quá lâu | Change hold có scope, expiry, owner và review |
+| Faulty artifact promotes while telemetry missing | Zero promotion unless guardrails hold reliable, fresh data |
+| Emergency config overwritten by GitOps | Desired state and runtime reconcile prior to auto-sync |
+| Two people edit one resource | One coordinating writer owner and full mutation audits |
+| Rollback binary cannot read new schema | Releases prove old-reader/new-data compatibility |
+| Flag-off leaves allowlists enabled | Effective targeting verified per cohort |
+| Pending payments double-replayed | Unknown transactions classified/idempotent prior to retry |
+| Break-glass retains post-incident rights | Temporary access enforces TTL, revocation, and audit |
+| Freeze lingers too long | Change holds define scope, expiry, owner, and review |
 
-### 5.2. Control objective tốt không quy định sớm một cách triển khai duy nhất
+### 5.2. Strong Objectives Don’t Prematurely Lock In One Implementation
 
-“Chỉ cho phép deploy lúc 10:00” có thể không giải quyết failure mode nếu release lúc 10:00 vẫn thiếu test. “Bắt buộc hai approver” có thể không tăng an toàn nếu cả hai không xem evidence. Hãy xác định outcome cần bảo vệ trước, rồi chọn cơ chế phù hợp.
+“Allow deploys only at 10:00” fails if 10:00 releases still lack tests. “Mandate two approvers” adds zero safety if neither inspects evidence. Define the outcome to protect first, then pick the fitting mechanism.
 
-## 6. Chọn độ mạnh của kiểm soát theo rủi ro
+## 6. Scaling Control Rigor to Risk
 
-Không phải mọi thay đổi đều cần cùng số gate. Nếu control nặng áp dụng cho mọi thao tác, người dùng có thể tìm đường vòng hoặc thời gian phục hồi tăng. Nếu control quá nhẹ cho thay đổi khó đảo ngược, tổ chức chấp nhận rủi ro không cần thiết.
+Not every change needs identical gates. Heavy gates on trivial work breed bypasses and slow recovery; light gates on irreversible edits invite unnecessary harm.
 
-### 6.1. Các yếu tố đánh giá
+### 6.1. Risk Evaluation Factors
 
-- **Blast radius:** số người dùng, service, region, tenant, dependency.
-- **Data impact:** có thể mất, ghi trùng, sai trạng thái hoặc không tương thích?
-- **Security impact:** quyền, secret, exposure và audit.
-- **Reversibility:** rollback dễ, cần compensation hay không thể đảo?
-- **Uncertainty:** mức hiểu về cơ chế và chất lượng evidence.
-- **Change velocity:** mức độ tự động, tần suất, nhiều writer.
-- **Detectability:** lỗi có thể nhận ra nhanh không?
-- **Recovery readiness:** có rollback, backup, owner và runbook?
+- **Blast radius:** users, services, regions, tenants, dependencies.
+- **Data impact:** loss, duplication, corruption, or incompatibility risk?
+- **Security impact:** privileges, secrets, exposure, and audits.
+- **Reversibility:** easy rollback, compensation required, or irreversible?
+- **Uncertainty:** mechanism clarity and evidence quality.
+- **Change velocity:** automation level, frequency, concurrent writers.
+- **Detectability:** how fast can errors be spotted?
+- **Recovery readiness:** rollbacks, backups, owners, and runbooks ready?
 
-### 6.2. Ví dụ risk tiers
+### 6.2. Reference Risk Tiers
 
-| Tier tham khảo | Loại change | Kiểm soát phù hợp |
+| Reference Tier | Change Type | Appropriate Controls |
 |---|---|---|
-| **Low** | Docs, dashboard, thay đổi không tác động production runtime | Review nhẹ, CI cơ bản, audit |
-| **Moderate** | Config service nhỏ, dễ đảo, scope hẹp | Owner, automated tests, staged apply, monitoring |
-| **High** | Auth, routing, payment logic, shared dependency | Risk review, approval theo policy, canary, business SLI, rollback plan |
-| **Critical** | Schema/data repair, writer failover, IAM broad, destructive action | Authority chuyên biệt, independent review khi cần, dry-run/checkpoint, audit chặt, reconciliation/restore plan |
+| **Low** | Docs, dashboards, zero runtime mutation | Light review, basic CI, audit |
+| **Moderate** | Small reversible service configs, narrow scope | Owner, automated tests, staged apply, monitoring |
+| **High** | Auth, routing, payment logic, shared dependencies | Risk review, policy approval, canary, business SLIs, rollback plan |
+| **Critical** | Schema/data repairs, writer failovers, broad IAM, destructive actions | Dedicated authority, independent review if needed, dry-runs/checkpoints, strict audits, reconciliation/restore plans |
 
-Tên tier chỉ là ví dụ. Tổ chức cần định nghĩa ngưỡng theo kiến trúc và quy định. **Không đánh giá risk chỉ theo số dòng diff hoặc số phút deploy.**
+Tier names are illustrative. Organizations must define thresholds fitting their architecture and regulations. **Never score risk by diff line count or deploy duration alone.**
 
-### 6.3. Đánh giá rủi ro trước và sau control
+### 6.3. Assessing Inherent vs. Residual Risk
 
-Control làm giảm rủi ro nhưng không loại bỏ hoàn toàn. Ghi:
-- Inherent risk: trước kiểm soát.
-- Control design: kiểm soát dự kiến giảm điều gì.
-- Residual risk: sau khi control vận hành.
-- Evidence confidence: bằng chứng cho thấy control thật sự hoạt động.
+Controls reduce risk without eliminating it. Track:
+- Inherent risk: before controls.
+- Control design: what controls target.
+- Residual risk: remaining risk with controls active.
+- Evidence confidence: proof controls truly operate.
 
-Nếu residual risk vẫn cao, cần giảm scope, thêm control hoặc chấp nhận rủi ro qua authority đúng quyền. Không tự đổi nhãn “high” thành “low” chỉ vì đã tạo ticket control.
+If residual risk remains high, narrow scope, add controls, or get authorized risk sign-off. Never relabel “high” as “low” simply because a control ticket exists.
 
-## 7. Control owner, operator và verifier
+## 7. Control Owner, Operator, and Verifier
 
 ~~~mermaid
 flowchart TD
@@ -215,213 +215,213 @@ flowchart TD
     B --> C["Control objective"]
     C --> D["Prevent / Detect / Contain / Recover"]
     D --> E["Owner + enforcement + evidence"]
-    E --> F["Test normal và failure behavior"]
-    F --> G{"Đạt trong drill?"}
-    G -- "Không" --> H["Sửa control và test lại"]
+    E --> F["Test normal and failure behavior"]
+    F --> G{"Passes drill?"}
+    G -- "No" --> H["Fix control and retest"]
     H --> F
-    G -- "Có" --> I["Monitor effectiveness và review"]
+    G -- "Yes" --> I["Monitor effectiveness and review"]
 ~~~
 
-Mỗi control phải có một người/nhóm chịu trách nhiệm vòng đời, ngay cả khi một tool tự động thực hiện.
+Every control requires a lifecycle owner—even when fully automated.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Control Owner** | Thiết kế objective, scope, policy, risk và review hiệu lực |
-| **Control Operator** | Chạy hoặc duy trì control trong quy trình hàng ngày |
-| **Verifier/Assurance** | Kiểm tra độc lập hoặc theo cơ chế đã định rằng control hoạt động |
-| **Service Owner** | Chấp nhận rủi ro vận hành trong phạm vi được giao |
-| **Change Authority** | Quyết định approval/exception theo thẩm quyền |
-| **Platform/Tool Owner** | Duy trì enforcement, availability, audit và version của tool |
-| **Incident Commander** | Điều phối sử dụng control trong incident và phản hồi gap |
-| **Postmortem Owner** | Theo dõi action item đến khi có bằng chứng hiệu lực |
+| **Control Owner** | Designs objective, scope, policy, risk alignment, and effectiveness reviews |
+| **Control Operator** | Runs or maintains the control day-to-day |
+| **Verifier/Assurance** | Independently or systematically confirms the control works |
+| **Service Owner** | Accepts operational risk within assigned bounds |
+| **Change Authority** | Approves/grants exceptions per jurisdiction |
+| **Platform/Tool Owner** | Maintains enforcement, availability, audits, and tool versions |
+| **Incident Commander** | Coordinates control use mid-incident and feeds back gaps |
+| **Postmortem Owner** | Tracks action items until effectiveness evidence lands |
 
-Trong đội nhỏ, vai trò có thể kiêm nhiệm. Với thay đổi có rủi ro dữ liệu/bảo mật cao, cần xem xét tách người thực hiện khỏi người xác minh nếu chính sách yêu cầu.
+Small teams may combine roles. For high data/security risk, separate executors from verifiers where policy requires.
 
-### 7.1. Một control cần có “hộ chiếu”
+### 7.1. Giving Every Control a “Passport”
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | ID/name | CTRL-DEP-014 — Canary business guardrail |
-| Objective | Chặn promotion khi duplicate payment tăng |
-| Scope | Checkout production canary |
-| Trigger | Mỗi stage và post-deploy |
+| Objective | Block promotion when duplicate payments climb |
+| Scope | Production checkout canaries |
+| Trigger | Every stage and post-deploy |
 | Owner | Payment Service Owner |
 | Mechanism | Analysis job + policy gate |
 | Evidence | Metric query, sample count, pipeline decision |
-| Fail behavior | Hold/pause promotion khi missing hoặc vượt threshold |
-| Exception | Change Authority + Data Owner theo policy |
-| Expiry/review | Review mỗi quý hoặc sau incident liên quan |
-| Test | Inject duplicate signal trong sandbox |
-| Last verified | Timestamp và link evidence |
+| Fail behavior | Hold/pause promotion on missing data or threshold breach |
+| Exception | Change Authority + Data Owner per policy |
+| Expiry/review | Quarterly or after related incidents |
+| Test | Inject simulated duplicates in sandbox |
+| Last verified | Timestamp and evidence link |
 
-## 8. Chuyển postmortem action item thành control thực tế
+## 8. Turning Postmortem Action Items into Real Controls
 
-Một action item tốt cần đi qua các bước để tránh bị đóng chỉ vì đã tạo tài liệu hoặc ticket.
+Good action items follow structured steps instead of closing once docs or tickets exist.
 
-### 8.1. Sáu bước chuyển đổi
+### 8.1. Six Conversion Steps
 
-1. **Viết failure scenario:** tình huống nào đã xảy ra hoặc có thể lặp?
-2. **Xác định control objective:** trạng thái nào phải được bảo vệ?
-3. **Chọn cơ chế:** prevention, detection, containment hay recovery?
-4. **Xác định owner và enforcement point:** control nằm ở đâu, ai duy trì?
-5. **Định nghĩa evidence và failure behavior:** kiểm soát không đạt thì hệ thống làm gì?
-6. **Test và đo hiệu lực:** có thể chứng minh control bắt đúng failure mode không?
+1. **Write the failure scenario:** what happened or could recur?
+2. **Define the control objective:** what state must stay protected?
+3. **Pick the layer:** prevention, detection, containment, or recovery?
+4. **Assign owner and enforcement point:** where does it live, and who maintains it?
+5. **Define evidence and failure behavior:** what happens when the control fails?
+6. **Test and measure effectiveness:** prove it catches the exact failure mode.
 
-### 8.2. Ví dụ chuyển finding thành control
+### 8.2. Examples: Weak Actions vs. Verifiable Controls
 
-| Finding trong incident | Action item còn yếu | Control có thể kiểm chứng |
+| Incident Finding | Weak Action Item | Verifiable Control |
 |---|---|---|
-| Canary không phát hiện lỗi theo tenant | “Cải thiện monitoring” | Business SLI theo tenant/version, missing label chặn promotion |
-| GitOps ghi đè emergency fix | “Cập nhật tài liệu deploy” | Reconcile gate so desired/effective state và yêu cầu review diff |
-| Rollback không tương thích schema | “Test rollback tốt hơn” | Contract test old-reader/new-data trong CI và rollback rehearsal |
-| Hai nhóm cùng sửa config | “Tăng giao tiếp” | Change ledger, resource owner và cảnh báo concurrent writer |
-| Emergency access còn mở | “Nhắc thu hồi quyền” | TTL bắt buộc, expiry alert và audit revoke |
-| Pending transaction bị replay trùng | “Cẩn thận khi retry” | Idempotency invariant, reconciliation gate và controlled replay |
-| Alert bị mute không expiry | “Nhớ bật alert lại” | Silence owner/expiry inventory và alert khi quá hạn |
-| Approval không rõ scope | “Yêu cầu manager duyệt” | Approval record có action, scope, authority, condition và timestamp |
+| Canary missed per-tenant bugs | “Improve monitoring” | Per-tenant/version business SLI; missing labels block promotion |
+| GitOps overwrote emergency fix | “Update deploy docs” | Reconcile gate compares desired/effective state; mandates diff review |
+| Rollback broke on new schema | “Test rollbacks better” | CI runs old-reader/new-data contract tests + rollback rehearsals |
+| Two teams edited config together | “Communicate more” | Shared change ledger, resource owner, concurrent-writer alerts |
+| Emergency access stayed open | “Remind to revoke” | Mandatory TTL, expiry alerts, audited revocations |
+| Pending transactions double-replayed | “Be careful retrying” | Idempotency invariants, reconciliation gates, controlled replay |
+| Alert muted indefinitely | “Remember to re-enable” | Silence owner/expiry inventory and overdue alerts |
+| Approval lacked clear scope | “Require manager sign-off” | Approval records mandate action, scope, authority, conditions, timestamps |
 
-### 8.3. Mẫu action item chất lượng
+### 8.3. Quality Action Item Example
 
-**Chưa đủ:**
+**Insufficient:**
 
-> Tăng cường kiểm thử rollback.
+> Strengthen rollback testing.
 
-**Tốt hơn:**
+**Better:**
 
-> Với các release thay đổi schema payment, CI phải chạy contract suite xác minh binary stable đọc được dữ liệu do candidate version ghi trong trạng thái expand migration. Nếu test fail hoặc không chạy được, pipeline không được promote. Owner: Payment Platform. Hiệu lực được xác minh bằng một test fixture chứa enum mới và một lần rollback rehearsal trong sandbox. Review sau mỗi thay đổi schema lớn.
+> For releases altering payment schemas, CI must run contract suites verifying the stable binary reads data written by the candidate version under expanded migrations. If tests fail or cannot run, pipelines must block promotion. Owner: Payment Platform. Verified via a new-enum fixture and a sandbox rollback rehearsal. Reviewed after every major schema change.
 
-Action item tốt mô tả **điều kiện, enforcement, owner, failure behavior và phép thử**.
+Strong items specify **conditions, enforcement, owner, failure behavior, and verification test**.
 
-### 8.4. Chia nhỏ action items theo lớp
+### 8.4. Split Big Action Items by Layer
 
-Một finding lớn có thể cần nhiều control:
-- Một preventive control trong CI.
-- Một detective control trong production.
-- Một containment control để pause rollout.
-- Một recovery control để rollback/reconcile.
+One major finding may need layered controls:
+- A preventive CI control.
+- A detective production control.
+- A containment pause control.
+- A recovery rollback/reconciliation control.
 
-Không gom tất cả vào ticket “cải thiện release safety” không có tiêu chí đóng rõ.
+Never lump everything into one vague “improve release safety” ticket lacking clear completion checks.
 
-## 9. Đưa kiểm soát vào change lifecycle
+## 9. Embedding Controls Across the Change Lifecycle
 
-Kiểm soát hiệu quả được đặt đúng điểm nơi failure có thể được ngăn, phát hiện hoặc giới hạn.
+Effective controls sit where failures can be stopped, spotted, or contained.
 
-| Điểm trong lifecycle | Câu hỏi kiểm soát | Ví dụ |
+| Lifecycle Point | Control Question | Examples |
 |---|---|---|
-| **Yêu cầu change** | Mục tiêu, risk và scope có rõ? | Risk classification, service/dependency map |
-| **Thiết kế** | Tương thích và failure mode đã được xem xét? | API/schema/event contract, threat model |
-| **Review** | Có người phù hợp kiểm tra rủi ro? | CODEOWNERS, domain/security reviewer |
-| **Build/test** | Có bằng chứng test đáng tin? | Unit/integration/contract/migration tests |
-| **Approval** | Đúng authority và scope? | Policy-based approval, preauthorization |
-| **Deploy** | Blast radius có giới hạn? | Canary, progressive delivery, rate limit |
-| **Observe** | Regression có được phát hiện? | SLI, invariant, cohort telemetry |
-| **Promote** | Có đủ evidence để tăng rollout? | Automated analysis, human gate theo risk |
-| **Recover** | Có thể dừng/rollback/fix-forward? | Tested rollback, feature flag, backup |
-| **Close** | Emergency state và residual work đã xử lý? | Reconcile, access cleanup, handoff |
+| **Change request** | Are goal, risk, and scope clear? | Risk classification, service/dependency maps |
+| **Design** | Were compatibility and failure modes reviewed? | API/schema/event contracts, threat models |
+| **Review** | Did right specialists inspect risks? | `CODEOWNERS`, domain/security reviewers |
+| **Build/test** | Is test evidence trustworthy? | Unit/integration/contract/migration tests |
+| **Approval** | Right authority and scope? | Policy-based approvals, pre-authorization |
+| **Deploy** | Is blast radius bounded? | Canaries, progressive delivery, rate limits |
+| **Observe** | Are regressions spotted? | SLIs, invariants, cohort telemetry |
+| **Promote** | Enough evidence to expand? | Automated analysis, risk-tiered human gates |
+| **Recover** | Can we stop/roll back/fix forward? | Tested rollbacks, feature flags, backups |
+| **Close** | Emergency states and residuals handled? | Reconciliation, access cleanup, handoffs |
 
-### 9.1. Control ở đúng enforcement point
+### 9.1. Put Controls at the Right Enforcement Point
 
-Ví dụ nếu lỗi là thiếu schema compatibility, thêm câu hỏi trong change ticket không đủ. Kiểm soát mạnh hơn là contract test được chạy tự động trên artifact thực tế và chặn promotion khi fail.
+If schema incompatibility caused the incident, adding a question on the change ticket won’t stop it. A stronger control runs automated contract tests on the real artifact and blocks promotion on failure.
 
-Nếu lỗi là không biết ai đang thay đổi route, thêm một mục trong postmortem không đủ. Có thể cần ownership và audit ở routing control plane.
+If colliding route edits caused the outage, a postmortem note isn’t enough—add ownership locks and mutation audits directly in the routing control plane.
 
-### 9.2. Tránh nhiều gate trùng nhau nhưng không tăng an toàn
+### 9.2. Avoid Redundant Gates That Add Friction Without Safety
 
-Ba approval cùng hỏi “đã test chưa?” không tốt bằng một automated test có evidence, một reviewer có chuyên môn cho rủi ro đặc thù và một promotion gate dựa trên tín hiệu production. Mỗi control nên có **mục tiêu riêng**; nếu hai control không tạo thêm khả năng phát hiện/giảm hại, xem xét đơn giản hóa.
+Three sign-offs asking “did tests pass?” lose to one automated test emitting proof, one domain reviewer checking targeted risks, and one production-signal promotion gate. Every control needs a **distinct purpose**; simplify overlaps that add no extra protection.
 
-## 10. Kiểm soát yêu cầu change và phân loại rủi ro
+## 10. Change Request Controls and Risk Classification
 
-Một yêu cầu change nên đủ thông tin để xác định control phù hợp trước khi bắt đầu.
+Requests need enough detail upfront to trigger the right controls.
 
-### 10.1. Trường dữ liệu nên có
+### 10.1. Useful Fields
 
 - Service, environment, region, tenant/cohort.
-- Mục tiêu nghiệp vụ và lý do thay đổi.
-- Artifact/config/schema/route/security resources liên quan.
-- Dependency và owner.
-- Risk category, data/security impact, reversibility.
-- Test evidence và rollout plan.
-- Expected signals, stop condition, fallback.
-- Approval/preauthorization theo policy.
+- Business goal and rationale.
+- Affected artifacts, configs, schemas, routes, security resources.
+- Dependencies and owners.
+- Risk tier, data/security impact, reversibility.
+- Test evidence and rollout plan.
+- Expected signals, stop conditions, fallbacks.
+- Policy-compliant approval/pre-authorization.
 - Monitoring/handover owner.
 
-### 10.2. Tự động phân loại theo tín hiệu
+### 10.2. Auto-Classifying by Signals
 
-Một số điều kiện có thể yêu cầu review nâng cao:
-- Thay đổi database schema hoặc data mutation.
-- Thay đổi authentication/authorization/IAM.
-- Thay đổi writer, failover hoặc replication.
-- Thay đổi payment, order, billing hoặc entitlement logic.
-- Thay đổi shared dependency ảnh hưởng nhiều service.
-- Tắt monitoring, security policy hoặc audit.
-- Không có rollback path rõ.
-- Không có telemetry đủ để đo kết quả.
-- Release trong lúc service đang có incident hoặc change hold.
+Triggers for elevated review include:
+- Database schema edits or data mutations.
+- Auth/authorization/IAM edits.
+- Writer, failover, or replication changes.
+- Payment, ordering, billing, or entitlement logic changes.
+- Shared dependency changes affecting multiple services.
+- Disabling monitoring, security rules, or audits.
+- Missing clear rollback paths.
+- Insufficient telemetry to verify outcomes.
+- Releasing during active incidents or change holds.
 
-Không nên dựa hoàn toàn vào người gửi ticket tự chọn “low risk”. Có thể dùng policy-as-code, metadata ownership và diff analysis để gợi ý hoặc bắt buộc phân loại.
+Do not let requesters freely self-tag everything “low risk.” Use policy-as-code, ownership metadata, and diff inspection to suggest or enforce tiers.
 
-### 10.3. Không tự động hóa việc chấp nhận rủi ro ngoài thẩm quyền
+### 10.3. Never Automate Out-of-Authority Risk Acceptance
 
-Automation có thể xác định change thuộc tier nào, kiểm tra test và chặn điều kiện. **Quyết định chấp nhận residual risk** vẫn phải thuộc người/authority có quyền khi policy yêu cầu. Một bot pass không thể phê duyệt data loss hoặc security exception ngoài scope được giao.
+Automation can classify risk tiers, verify tests, and block unmet gates. **Accepting residual risk** still belongs to authorized humans when policy demands it. A green CI bot never approves data loss or out-of-scope security exceptions.
 
-## 11. Kiểm soát code review và thiết kế
+## 11. Code Review and Design Controls
 
-Incident có thể cho thấy review thiếu góc nhìn về vận hành, compatibility hoặc blast radius.
+Incidents often expose reviews blind to ops, compatibility, or blast radius.
 
-### 11.1. Review checklist theo failure mode
+### 11.1. Failure-Mode Review Checklist
 
-- Change có tác động retry/timeout/concurrency?
-- Có thay đổi schema, enum, event hoặc API contract?
-- Có thay đổi idempotency, transaction boundary hoặc external side effect?
-- Có thay đổi authentication, authorization, secret, certificate hoặc WAF?
-- Có thay đổi default behavior, fallback hoặc feature flag?
-- Có thay đổi logging/metrics labels làm mất khả năng quan sát?
-- Có dependency version hoặc runtime compatibility?
-- Có thể deploy từng phần và rollback/fix-forward?
-- Có thay đổi resource usage hoặc connection limits?
-- Có side effects với queue/cron/background workers?
+- Does the change alter retries, timeouts, or concurrency?
+- Does it change schemas, enums, events, or API contracts?
+- Does it touch idempotency, transaction boundaries, or external side effects?
+- Does it modify auth, authorization, secrets, certificates, or WAFs?
+- Does it alter default behavior, fallbacks, or feature flags?
+- Does it drop or change logging/metric labels needed for visibility?
+- Are dependency versions and runtimes compatible?
+- Can it deploy piecemeal and roll back / fix forward?
+- Does it shift resource usage or connection limits?
+- Are there side effects on queues, crons, or background workers?
 
-### 11.2. CODEOWNERS và domain review
+### 11.2. `CODEOWNERS` and Domain Reviews
 
-Có thể yêu cầu domain owner review khi thay đổi nằm trong vùng rủi ro:
-- Payment ledger và reconciliation.
-- Authentication/session.
+Require domain-owner reviews on sensitive zones:
+- Payment ledgers and reconciliation.
+- Authentication/sessions.
 - Data migrations.
 - Routing/failover.
 - Shared platform/IAM.
-- Observability/alerting critical.
-- Deployment controller và policy.
+- Critical observability/alerting.
+- Deployment controllers and policies.
 
-CODEOWNERS chỉ giúp định tuyến review; không tự chứng minh reviewer đã kiểm tra đúng nội dung. Cần ghi evidence hoặc branch protection phù hợp.
+`CODEOWNERS` routes reviews; it does not prove reviewers inspected the right risks. Pair it with explicit checklists or branch protections.
 
-### 11.3. Review dựa trên diff và runtime impact
+### 11.3. Reviewing Diffs for Runtime Impact
 
-Một diff nhỏ có thể thay đổi default cho toàn bộ fleet. Review nên xem:
-- Diff code/config.
-- Số lượng service/region/cohort chịu tác động.
+A tiny diff can shift defaults fleet-wide. Reviews should inspect:
+- Code/config diffs.
+- Affected services/regions/cohorts.
 - Traffic/transaction semantics.
 - Dependency fan-out.
-- Rollout strategy và rollback compatibility.
-- Test có bao phủ trạng thái hỗn hợp giữa phiên bản cũ/mới.
+- Rollout strategy and rollback compatibility.
+- Tests covering mixed old/new runtime states.
 
-## 12. Kiểm soát CI/CD và policy-as-code
+## 12. CI/CD and Policy-as-Code Controls
 
-Pipeline là một vị trí tốt để biến bài học thành enforcement lặp lại.
+Pipelines excel at turning lessons into repeatable enforcement.
 
-### 12.1. Những guard có thể tự động hóa
+### 12.1. Automatable Guards
 
-- Không deploy artifact chưa có provenance/digest.
-- Bắt buộc test theo risk category.
-- Chặn migration nếu compatibility check fail.
-- Yêu cầu reviewer theo CODEOWNERS cho vùng nhạy cảm.
-- Không promote khi SLI/telemetry thiếu.
-- Kiểm tra change freeze/hold và approval scope.
-- Phát hiện stale approval khi commit/artifact đổi.
-- Chặn promotion của artifact đã quarantine.
-- Kiểm tra rollback/fallback artifact có tồn tại.
-- Yêu cầu canary analysis trước khi mở rộng.
+- Block artifacts lacking provenance/digests.
+- Enforce tests matching risk category.
+- Block migrations failing compatibility gates.
+- Enforce `CODEOWNERS` reviews on sensitive files.
+- Block promotion when SLIs/telemetry are missing.
+- Enforce active change holds and approval scopes.
+- Catch stale approvals when commits/artifacts change.
+- Block quarantined artifacts from promoting.
+- Verify rollback/fallback artifacts exist.
+- Require canary analysis before expanding.
 
-### 12.2. Ví dụ policy-as-code giả định
+### 12.2. Hypothetical Policy-as-Code Example
 
 ~~~yaml
 # Illustrative policy model; not a ready-to-run CI/CD policy.
@@ -446,512 +446,512 @@ release_policy:
       on_guardrail_failure: pause_or_abort
 ~~~
 
-Policy này minh họa cấu trúc. Tên trường và enforcement phải được thiết kế theo công cụ thực tế. Một policy cần test, version control, audit và owner; không deploy policy mới trực tiếp vào production mà chưa kiểm tra tác động.
+This illustrates structure only; adapt fields and enforcement to real tooling. Policies themselves need tests, version control, audits, and owners—never push untested policy changes straight to production.
 
-### 12.3. Kiểm thử policy
+### 12.3. Testing Policies
 
-- Unit test cho từng điều kiện.
-- Negative test: artifact thiếu digest, approval stale, telemetry missing.
-- Boundary test: change nhỏ nhưng risk tier cao.
-- Exception test: người không có quyền không thể bypass.
-- Regression test: release low-risk hợp lệ không bị chặn vô lý.
-- Dry-run/report-only trước khi enforce nếu có thể.
-- Audit test để chứng minh policy đã quyết định ra sao.
+- Unit tests per condition.
+- Negative tests: missing digest, stale approval, missing telemetry.
+- Boundary tests: tiny diff in a high-risk tier.
+- Exception tests: unauthorized users cannot bypass.
+- Regression tests: valid low-risk releases flow freely.
+- Dry-run/report-only mode before enforcing when feasible.
+- Audit tests verifying decisions are traceable.
 
-### 12.4. Fail closed hay fail open?
+### 12.4. Fail Closed or Fail Open?
 
-Không có một lựa chọn chung cho mọi gate:
-- Với data integrity, security và artifact provenance critical, thiếu evidence thường phải **hold/fail closed**.
-- Với một metric phụ trợ không ảnh hưởng safety, có thể dùng nguồn thay thế hoặc manual review được ủy quyền.
-- Nếu policy service bị unavailable, cần đường emergency có scope/audit thay vì mặc định cho mọi release đi qua.
+No single rule suits every gate:
+- For critical data integrity, security, and artifact provenance, missing proof usually must **hold / fail closed**.
+- For auxiliary non-safety metrics, fall back to alternate signals or authorized manual review.
+- If the policy service itself goes down, provide a scoped, audited emergency override rather than letting everything pass silently.
 
-Quyết định fail-open phải được đánh giá và phê duyệt theo risk; không để timeout của policy engine vô tình thành bypass.
+Fail-open rules require risk review and approval—never let policy-engine timeouts become silent bypasses.
 
-## 13. Kiểm soát test và compatibility
+## 13. Testing and Compatibility Controls
 
-Test phải tái hiện failure mode mà incident đã phơi bày, không chỉ tăng coverage percentage.
+Tests must reproduce incident failure modes rather than chasing raw coverage percentages.
 
-### 13.1. Test theo rủi ro
+### 13.1. Risk-Targeted Tests
 
-| Failure mode | Test/control |
+| Failure Mode | Test / Control |
 |---|---|
-| Binary cũ không đọc schema mới | Old-reader/new-data contract test |
-| Producer mới phát event consumer cũ không hiểu | Consumer-driven contract/version compatibility |
-| Retry gây duplicate side effect | Idempotency/concurrency test |
-| Feature flag tắt giữa transaction | State-machine and fallback test |
-| Queue replay tạo side effect lần hai | Deduplication/replay safety test |
-| Config chỉ apply một phần | Multi-instance propagation/consistency test |
-| Route shift làm stable quá tải | Capacity/load test và staged traffic simulation |
-| Failover tạo split-brain | Writer fencing/replication test |
-| IAM policy quá rộng | Least-privilege/policy test |
-| Alert mất label | Telemetry contract/label presence test |
+| Old binary fails reading new schema | Old-reader/new-data contract tests |
+| New producer emits events old consumers break on | Consumer-driven contract/version compatibility |
+| Retries trigger duplicate side effects | Idempotency/concurrency tests |
+| Flag toggles off mid-transaction | State-machine and fallback tests |
+| Queue replay doubles side effects | Deduplication/replay safety tests |
+| Config applies partially | Multi-instance propagation/consistency tests |
+| Route shift overloads stable | Capacity/load and staged-shift simulations |
+| Failover causes split-brain | Writer fencing/replication tests |
+| Over-broad IAM policy | Least-privilege/policy tests |
+| Alerts lose labels | Telemetry contract/label-presence tests |
 
-### 13.2. Test trạng thái mixed-version
+### 13.2. Mixed-Version Tests
 
-Production thường có khoảng thời gian phiên bản cũ và mới cùng tồn tại. Test nên bao gồm:
+Production routinely runs old and new versions side by side. Include:
 - Old writer → new reader.
-- New writer → old reader nếu rollout cho phép.
+- New writer → old reader when rollout permits.
 - Old client → new API.
 - New client → old API.
-- Event version mới → consumer cũ.
-- Config mới → worker cũ.
-- Rollback sau khi dữ liệu mới đã được ghi.
+- New event version → old consumer.
+- New config → old worker.
+- Rollback after new-format data was written.
 
-### 13.3. Test failure behavior, không chỉ happy path
+### 13.3. Test Failure Modes, Not Just Happy Paths
 
-- Telemetry missing.
-- Controller unavailable.
-- Partial deployment.
-- Timeout sau khi side effect đã commit.
-- Provider chậm/đứt.
-- Queue backlog.
-- Approval stale.
-- Rollback artifact thiếu.
-- Feature flag service không truy cập được.
-- Security control chặn nhầm traffic hợp lệ.
+- Missing telemetry.
+- Unavailable controllers.
+- Partial deployments.
+- Timeouts after side-effect commits.
+- Slow/failing providers.
+- Queue backlogs.
+- Stale approvals.
+- Missing rollback artifacts.
+- Unreachable feature flag services.
+- Security rules blocking valid traffic.
 
-Một control chỉ được chứng minh khi đội biết **nó phản ứng thế nào khi điều kiện không đạt**.
+A control is proven only when teams see **how it behaves under failure conditions**.
 
-## 14. Kiểm soát progressive delivery và blast radius
+## 14. Progressive Delivery and Blast-Radius Controls
 
-Incident thường cho thấy một thay đổi được phát hành quá rộng hoặc quá nhanh. Cần kiểm soát cách mở rộng exposure.
+Incidents frequently reveal changes shipped too wide or too fast. Bound how exposure expands.
 
-### 14.1. Progressive delivery
+### 14.1. Progressive Delivery
 
-- Internal/staging trước production.
-- Canary theo cohort đại diện.
-- Tăng theo stage có checkpoint.
-- Dùng business SLI và technical SLI.
-- Giới hạn traffic, tenant, region hoặc feature exposure.
-- Pause/abort tự động khi guardrail fail.
-- Có owner theo dõi và quyền dừng.
-- Không promote khi sample/telemetry không đủ.
+- Internal/staging before production.
+- Canaries across representative cohorts.
+- Checkpointed stage progression.
+- Both business SLIs and technical SLIs.
+- Bounded traffic, tenants, regions, or feature exposure.
+- Automated pause/abort on guardrail failure.
+- Named monitors with stop authority.
+- Never promote on insufficient samples/telemetry.
 
-### 14.2. Cohort không chỉ là phần trăm traffic
+### 14.2. Cohorts Are More Than Traffic Percentages
 
-Một canary 1% có thể gồm tenant lớn, giao dịch rủi ro cao hoặc một region đặc thù. Cần biết:
-- Ai được gán vào cohort?
-- Gán theo request, session, tenant hay transaction?
-- Có sticky assignment?
-- Có user/client offline hoặc cache flag?
-- Cohort có đại diện các luồng nghiệp vụ không?
-- Có cách loại trừ cohort bị ảnh hưởng khi cần?
+A 1% canary may target a huge tenant, high-risk transactions, or a unique region. Verify:
+- Who lands in the cohort?
+- Is assignment per request, session, tenant, or transaction?
+- Is assignment sticky?
+- Are offline/cached clients affected?
+- Does the cohort represent real business paths?
+- Can affected cohorts be excluded if needed?
 
-### 14.3. Giới hạn blast radius nhiều lớp
+### 14.3. Multi-Layer Blast-Radius Bounds
 
-| Lớp | Control |
+| Layer | Control |
 |---|---|
-| Service | Rollout riêng theo service |
-| Region | Staged region rollout, capacity checks |
-| Tenant | Allowlist/denylist có audit và expiry |
-| User cohort | Percentage rollout với effective exposure |
-| Request | Rate limit/circuit breaker |
-| Data | Read/write guard, transaction isolation, checkpoint |
-| Dependency | Bulkhead, timeout/retry budget, quota |
-| Control plane | Scoped permissions và promotion ownership |
+| Service | Independent per-service rollouts |
+| Region | Staged regional rollouts, capacity checks |
+| Tenant | Audited, time-bound allowlists/denylists |
+| User cohort | Percentage rollouts tracking effective exposure |
+| Request | Rate limits/circuit breakers |
+| Data | Read/write guards, transaction isolation, checkpoints |
+| Dependency | Bulkheads, timeout/retry budgets, quotas |
+| Control plane | Scoped permissions and promotion ownership |
 
-### 14.4. Không để canary guardrail chỉ nhìn lỗi HTTP
+### 14.4. Never Let Canary Guardrails Watch HTTP Errors Alone
 
-Nên kết hợp:
+Combine:
 - Business success/failure.
-- Duplicate/missing/invalid transitions.
-- Latency và saturation.
+- Duplicates/missing/invalid state transitions.
+- Latency and saturation.
 - Provider/dependency outcomes.
-- Queue age/retry/DLQ.
-- Sample count và traffic distribution.
+- Queue age/retries/DLQs.
+- Sample counts and traffic distribution.
 - Version/cohort labels.
-- Synthetic end-to-end.
+- End-to-end synthetics.
 
-## 15. Kiểm soát rollback, fix-forward và recovery readiness
+## 15. Rollback, Fix-Forward, and Recovery-Readiness Controls
 
-Postmortem có thể cho thấy rollback không hoạt động, nhưng giải pháp không phải lúc nào cũng “thêm nút rollback”.
+Postmortems may expose broken rollbacks, yet the fix isn’t always “add a rollback button.”
 
-### 15.1. Chọn phương án phục hồi theo loại change
+### 15.1. Matching Recovery Controls to Change Types
 
-| Loại change | Recovery control |
+| Change Type | Recovery Control |
 |---|---|
-| Config | Versioned config, previous known-good, effective-state verification |
-| Feature flag | Kill switch đã test, fallback semantics và cohort verification |
-| Application image | Immutable artifact, digest, rollback compatibility |
-| Schema/data migration | Expand/contract, checkpoint, backup, reconciliation, forward-fix |
-| Queue/consumer | Pause assignment, safe drain, idempotent replay |
-| Routing/failover | Traffic shift plan, capacity, fencing, session handling |
-| IAM/secret | Rotation/overlap plan, scoped revoke, audit |
-| External side effect | Idempotency, compensation/reconciliation, owner |
+| Config | Versioned configs, known-good revisions, effective-state verification |
+| Feature flags | Tested kill switches, fallback semantics, cohort verification |
+| App images | Immutable artifacts, digests, rollback compatibility |
+| Schema/data migrations | Expand/contract, checkpoints, backups, reconciliation, forward-fix |
+| Queues/consumers | Pause assignments, safe draining, idempotent replays |
+| Routing/failover | Traffic shift plans, capacity, fencing, session handling |
+| IAM/secrets | Overlap rotation plans, scoped revocation, audits |
+| External side effects | Idempotency, compensation/reconciliation, owners |
 
-### 15.2. Rollback rehearsal
+### 15.2. Rollback Rehearsals
 
-Một bài rehearsal nên xác minh:
-- Artifact/version đích thực tồn tại và đáng tin.
-- Runtime có thể nhận trạng thái đích.
-- Dữ liệu mới tương thích.
-- Config/flag/routing không bị controller ghi đè.
-- Queue/session/in-flight work có kế hoạch.
-- User journey được kiểm tra sau rollback.
-- Stop condition và người quyết định rõ.
+Rehearsals should verify:
+- Target artifact/version actually exists and is trustworthy.
+- Runtimes can load the target state.
+- New data remains compatible.
+- Controllers will not overwrite configs/flags/routes.
+- Queues/sessions/in-flight work have clear plans.
+- User journeys pass post-rollback.
+- Stop conditions and decision owners are clear.
 
-### 15.3. Fix-forward khi rollback không an toàn
+### 15.3. Fix-Forward When Rollback Is Unsafe
 
-Nếu dữ liệu đã chuyển schema hoặc side effect không thể đảo, fix-forward có thể phù hợp hơn:
-- Giữ trạng thái dữ liệu và viết adapter.
-- Sửa logic đọc/ghi.
-- Disable feature có phạm vi.
-- Reconcile giao dịch theo source of truth.
-- Tách luồng mới khỏi pending work.
-- Kiểm chứng từng bước trước khi mở rộng.
+If schemas moved or side effects cannot reverse, fix-forward fits better:
+- Preserve data state and add adapters.
+- Patch read/write logic.
+- Disable features in narrow scope.
+- Reconcile transactions against sources of truth.
+- Separate new flows from pending work.
+- Verify stepwise before expanding.
 
-Không dùng “rollback” như từ đồng nghĩa với “quay mọi thứ về trước”.
+Never treat “rollback” as synonymous with “rewind everything to before.”
 
-## 16. Đo hiệu lực kiểm soát
+## 16. Measuring Control Effectiveness
 
-Một control có thể tồn tại trên giấy và vẫn không giảm rủi ro. Cần đo **control design, control operation và control outcome**.
+A control can look fine on paper while failing to cut real risk. Measure **control design, control operation, and control outcome**.
 
-### 16.1. Ba câu hỏi đánh giá
+### 16.1. Three Evaluation Questions
 
-1. **Designed:** control có giải quyết đúng failure scenario và đặt đúng enforcement point?
-2. **Operating:** control có chạy đúng, đúng scope, có evidence và không bị bypass ngoài ý muốn?
-3. **Effective:** khi failure mode xuất hiện, control có ngăn, phát hiện hoặc giới hạn tác động như dự kiến?
+1. **Designed:** does the control address the exact failure scenario at the right enforcement point?
+2. **Operating:** does it execute consistently within scope with evidence and zero unintended bypasses?
+3. **Effective:** when the failure mode hits, does it prevent, detect, or contain impact as planned?
 
-### 16.2. Chỉ số tham khảo
+### 16.2. Reference Metrics
 
-| Chỉ số | Điều có thể cho biết | Giới hạn |
+| Metric | What It Indicates | Limitations |
 |---|---|---|
-| % release có required tests | Mức độ thực thi quy trình test | Test có thể không bao phủ failure mode |
-| % canary có business SLI | Độ bao phủ quan sát nghiệp vụ | Metric có thể sai hoặc thiếu sample |
-| Tỷ lệ promotion bị pause bởi guardrail | Control có phát hiện điều kiện bất thường | Tăng/giảm không tự chứng minh tốt/xấu |
-| Thời gian từ regression tới detection | Khả năng phát hiện sớm | Phụ thuộc telemetry và định nghĩa start time |
-| % emergency changes được reconcile | Khả năng đưa trạng thái khẩn về source of truth | Reconcile sai vẫn có thể đạt tỷ lệ cao |
-| % rollback rehearsal pass | Mức sẵn sàng phục hồi được kiểm tra | Sandbox có thể không đại diện production |
-| Số lần policy bypass | Áp lực/điểm yếu trong control | Cần phân loại bypass hợp lệ và không hợp lệ |
-| Control failure rate trong drill | Khả năng kiểm soát khi thử failure mode | Drill cần thực tế và cập nhật |
-| Incident recurrence theo failure mode | Kết quả dài hạn | Có thể chịu tác động từ thay đổi traffic/kiến trúc |
-| % action items có effectiveness evidence | Mức độ hoàn thành theo kết quả | Evidence cần review chất lượng |
+| % releases with required tests | Test-gate compliance | Tests may omit key failure modes |
+| % canaries with business SLIs | Business observability coverage | Metrics may miscount or lack samples |
+| Rate of promotions paused by guardrails | Guardrails catching anomalies | Higher/lower alone proves neither good nor bad |
+| Time from regression to detection | Early-detection capability | Depends on telemetry and start-time precision |
+| % emergency changes reconciled | Closing drift back to sources of truth | Faulty reconciliations can still inflate rate |
+| % rollback rehearsals passing | Tested recovery readiness | Sandboxes may miss production quirks |
+| Policy bypass count | Friction or control weaknesses | Must split valid vs. invalid bypasses |
+| Control failure rate in drills | Behavior under simulated faults | Drills must stay realistic and fresh |
+| Incident recurrence by failure mode | Long-term outcome | Traffic/architecture shifts also influence rates |
+| % action items with effectiveness proof | Outcome-based closure | Evidence requires quality review |
 
-### 16.3. Đừng tối ưu chỉ số dễ đếm
+### 16.3. Avoid Optimizing Easy Vanity Metrics
 
-Nếu đặt mục tiêu “100% change phải có hai approval”, đội có thể thêm người ký mà không tăng kiểm tra. Nếu đặt “không có production incident”, có thể làm mọi người ngại báo cáo. Chỉ số cần kết hợp:
-- Độ bao phủ.
-- Chất lượng evidence.
-- Failure rate của control.
-- Tác động tới người dùng.
-- Khả năng phục hồi.
-- Chi phí/độ trễ mà control tạo ra.
+Mandating “100% changes need two approvals” leads to rubber-stamp signatures without real scrutiny. Chasing “zero production incidents” discourages reporting near misses. Combine metrics across:
+- Coverage.
+- Evidence quality.
+- Control failure rate.
+- User impact.
+- Recovery capability.
+- Friction/latency introduced by the control.
 
-### 16.4. Control effectiveness test
+### 16.4. Control Effectiveness Tests
 
-Một test tốt phải:
-- Kích hoạt failure mode đại diện.
-- Chứng minh control nhận ra điều kiện.
-- Xác nhận hành vi khi fail đúng (hold, alert, pause, block).
-- Kiểm tra owner nhận tín hiệu và biết xử lý.
-- Kiểm tra audit/evidence.
-- Đo false positives và khả năng release hợp lệ vẫn đi qua.
-- Được chạy lại sau thay đổi policy/tool/architecture.
+A solid test must:
+- Trigger a representative failure mode.
+- Prove the control recognizes the signal and scope.
+- Confirm the designed failure behavior fires (hold, alert, pause, block).
+- Verify owners receive alerts and know how to respond.
+- Verify complete audit evidence.
+- Measure false positives ensuring valid releases pass cleanly.
+- Rerun after policy, tooling, or architectural updates.
 
-## 17. Quản lý exception và bypass
+## 17. Managing Exceptions and Bypasses
 
-Không thể tránh mọi ngoại lệ. Một control có thể cần bypass để ứng phó incident hoặc để sửa một lỗi trong chính control. Nhưng exception phải được coi là **một thay đổi có rủi ro**, không phải lối tắt vô hình.
+Not every exception is avoidable. Controls may need bypassing during incidents or to fix bugs in the control itself. Treat every exception as **a risky change**, never an invisible shortcut.
 
-### 17.1. Một exception cần những gì?
+### 17.1. What an Exception Requires
 
-- Control ID và failure reason.
-- Service/resource/environment/cohort trong scope.
-- Lý do không thể đáp ứng control thông thường.
-- Rủi ro nếu bypass và biện pháp bù trừ.
-- Người có thẩm quyền chấp thuận.
-- Người thực hiện và người giám sát.
-- Thời điểm bắt đầu, expiry hoặc review checkpoint.
-- Evidence/audit.
-- Cách khôi phục control và xác minh sau đó.
+- Control ID and failure/bypass reason.
+- Scoped services/resources/environments/cohorts.
+- Why normal control compliance cannot happen now.
+- Bypass risk and compensating controls.
+- Authorized approver.
+- Executor and monitor.
+- Start time, expiry, or review checkpoint.
+- Audit/evidence.
+- Plan to restore control and verify afterward.
 
-### 17.2. Bypass không nên tự trở thành mặc định
+### 17.2. Bypasses Must Never Become Routine
 
-Ví dụ:
-- Test suite chậm nên mọi release bỏ qua test.
-- Approval service lỗi nên mọi người dùng admin.
-- Canary metric thiếu nên promotion cứ tiếp tục.
-- WAF false positive nên tắt toàn bộ WAF.
-- Emergency config được sửa tay rồi không bao giờ đưa vào Git.
+Warning signs:
+- Slow test suites cause every release to skip tests.
+- Flaky approval services drive everyone to admin accounts.
+- Missing canary metrics still let promotions pass.
+- WAF false positives lead to turning off the whole WAF.
+- Manual emergency configs never return to Git.
 
-Những điều này cho thấy control design hoặc availability cần cải tiến. Nếu bypass lặp lại, phải mở một postmortem/control review riêng.
+These reveal broken control design or availability. Frequent bypasses mandate a dedicated postmortem/control review.
 
-### 17.3. Exception register
+### 17.3. Exception Register
 
-| Exception | Owner | Scope | Authority | Expiry/review | Compensating control |
+| Exception | Owner | Scope | Authority | Expiry/Review | Compensating Control |
 |---|---|---|---|---|---|
-| WAF rule hẹp | Security Owner | Một endpoint/region | Security Authority | 18:00 cùng ngày | Alert abuse + rate limit |
-| Canary metric tạm thiếu | SRE Owner | Internal cohort | Change Authority | Sau khi instrumentation fix | Manual verification và không mở customer cohort |
-| Break-glass access | IAM Owner | Một identity/resource | Emergency authority | TTL ngắn theo policy | Session audit và revoke |
-| GitOps pause | Platform Owner | Một service | Release Authority | Sau reconcile | Runtime drift monitoring |
+| Narrow WAF rule | Security Owner | One endpoint/region | Security Authority | 18:00 same day | Abuse alerts + rate limits |
+| Missing canary metric | SRE Owner | Internal cohort | Change Authority | Post-instrumentation fix | Manual check; zero customer cohort |
+| Break-glass access | IAM Owner | One identity/resource | Emergency authority | Short policy TTL | Session audit and revocation |
+| GitOps pause | Platform Owner | One service | Release Authority | Post-reconcile | Runtime drift monitoring |
 
-Không ghi secret/token hoặc PII vào exception register; dùng reference tới audit store được phân quyền.
+Never put secrets/tokens or PII into exception registers; link to permissioned audit stores.
 
-## 18. Control drift và kiểm soát bị suy yếu theo thời gian
+## 18. Control Drift and Decay Over Time
 
-Một control có thể hoạt động khi mới triển khai nhưng dần mất hiệu lực:
-- Threshold được nới sau nhiều alert.
-- Test bị skip vì flaky.
-- Approval rule có ngoại lệ mới.
-- CODEOWNERS không còn đúng owner.
-- Dashboard đổi label nhưng canary query chưa cập nhật.
-- Feature flag kill switch không còn được test.
-- Runbook trỏ tới công cụ cũ.
-- Break-glass TTL bị tăng mà không review.
-- Manual override tồn tại lâu hơn expiry.
+Controls working on launch day degrade gradually:
+- Thresholds loosen after noisy alerts.
+- Flaky tests get skipped.
+- Approval rules accumulate exceptions.
+- `CODEOWNERS` goes stale.
+- Dashboards rename labels while canary queries stay old.
+- Feature kill switches go untested.
+- Runbooks point to retired tools.
+- Break-glass TTLs stretch unreviewed.
+- Manual overrides outlive expiries.
 
-### 18.1. Tín hiệu control drift
+### 18.1. Signs of Control Drift
 
-- Tỷ lệ bypass tăng.
-- Alert thường xuyên bị silence.
-- Test fail được retry cho tới khi pass mà không điều tra.
-- Approval exception không có expiry.
-- Ownership/roster không còn đúng.
-- Control không có lần kiểm chứng gần đây.
-- Policy và runtime behavior khác nhau.
-- Action item đóng nhưng incident cùng failure mode vẫn tái diễn.
+- Rising bypass rates.
+- Frequently silenced alerts.
+- Failed tests retried until green without investigation.
+- Approval exceptions lacking expiries.
+- Outdated ownership/rosters.
+- Controls with zero recent verification.
+- Divergence between written policy and live runtime.
+- Action items marked closed while identical incidents repeat.
 
-### 18.2. Kiểm soát drift
+### 18.2. Controlling Drift
 
-- Inventory control có owner và review date.
-- Version control cho policy, threshold, alert và runbook.
-- Alert khi exception quá hạn hoặc control bị disable.
-- Periodic test/drill theo rủi ro.
-- Review sau architecture/service ownership changes.
-- Audit control execution và bypass.
-- Xóa control trùng/lỗi thời khi có bằng chứng thay thế.
+- Inventory controls with owners and review dates.
+- Version-control policies, thresholds, alerts, and runbooks.
+- Alert on overdue exceptions or disabled controls.
+- Run risk-aligned periodic tests/drills.
+- Review controls after architecture or ownership shifts.
+- Audit control executions and bypasses.
+- Retire duplicate/obsolete controls only when replacements are proven.
 
-### 18.3. Không coi mọi control cũ là cần giữ mãi
+### 18.3. Do Not Keep Every Legacy Control Forever
 
-Control quá chặt hoặc không còn phù hợp có thể gây friction và bypass. Khi kiến trúc thay đổi, review xem objective còn cần, cơ chế còn đúng và control có thể được thay thế bằng cơ chế đơn giản hơn mà vẫn giữ outcome.
+Overly rigid or obsolete controls breed friction and bypasses. As architectures evolve, review whether the objective still applies, the mechanism still fits, or a simpler control preserves the same outcome.
 
-## 19. Governance: biến bài học thành tiêu chuẩn vận hành
+## 19. Governance: Turning Lessons into Operational Standards
 
-Một control cần được duy trì sau khi người viết postmortem chuyển nhóm hoặc incident đã đóng.
+Controls must outlive the postmortem author changing teams or the incident closing.
 
-### 19.1. Vòng đời control
+### 19.1. Control Lifecycle
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required Work |
 |---|---|
-| **Proposed** | Finding và failure scenario có bằng chứng |
-| **Designed** | Objective, mechanism, owner, scope và failure behavior |
-| **Reviewed** | Risk, security, data và operational review |
-| **Implemented** | Code/policy/tool/runbook đã cập nhật |
-| **Verified** | Test/drill chứng minh control hoạt động |
-| **Monitored** | Theo dõi bypass, failure, false positives và drift |
-| **Reviewed/retired** | Cập nhật hoặc gỡ control theo thay đổi hệ thống |
+| **Proposed** | Evidence-backed finding and failure scenario |
+| **Designed** | Objective, mechanism, owner, scope, failure behavior |
+| **Reviewed** | Risk, security, data, and operational review |
+| **Implemented** | Code/policy/tooling/runbooks updated |
+| **Verified** | Tests/drills prove control works |
+| **Monitored** | Watch bypasses, failures, false positives, drift |
+| **Reviewed/retired** | Update or retire as systems evolve |
 
-### 19.2. Ưu tiên action items
+### 19.2. Prioritizing Action Items
 
-Không phải mọi finding đều có cùng mức ưu tiên. Có thể xếp hạng theo:
-- Mức độ nghiêm trọng nếu failure tái diễn.
-- Khả năng tái diễn/tần suất thay đổi.
+Rank items by:
+- Severity if failure recurs.
+- Recurrence likelihood / change frequency.
 - Blast radius.
 - Data/security impact.
-- Khả năng phát hiện.
+- Detectability.
 - Recovery time.
-- Mức độ phụ thuộc vào con người.
-- Chi phí triển khai và rủi ro của chính control.
+- Human-error sensitivity.
+- Implementation cost and risk of the control itself.
 
-Một control ngăn mất dữ liệu hoặc quyền truy cập trái phép có thể ưu tiên cao hơn một cải tiến tài liệu dù cả hai đều được ghi trong postmortem.
+Controls preventing data loss or unauthorized access outrank documentation tweaks even when both appear in the same postmortem.
 
-### 19.3. Definition of Done cho control action
+### 19.3. Definition of Done for Control Actions
 
-Một action item chỉ nên đóng khi:
-- Objective và failure scenario rõ.
-- Control đã được triển khai đúng scope.
-- Owner nhận bàn giao vận hành.
-- Evidence/test được lưu.
-- Failure behavior đã được kiểm tra.
-- Exception/expiry/monitoring có owner.
-- Tài liệu/runbook được cập nhật.
-- Có kế hoạch review hiệu lực.
+Close an item only when:
+- Objective and failure scenario are clear.
+- Control is deployed in target scope.
+- Operational owner accepted handoff.
+- Evidence/tests are saved.
+- Failure behavior was tested.
+- Exceptions/expiries/monitoring hold owners.
+- Docs/runbooks are updated.
+- Effectiveness review cadence is scheduled.
 
-“Code merged” hoặc “ticket Done” chỉ là một mốc, không phải bằng chứng cuối.
+“Code merged” or “ticket Done” is merely an intermediate milestone, not final proof.
 
-### 19.4. Review liên chức năng
+### 19.4. Cross-Functional Reviews
 
-Những control ảnh hưởng nhiều service cần review bởi:
-- Service/domain owner.
+Controls spanning multiple services need review from:
+- Service/domain owners.
 - Platform/release engineering.
 - SRE/observability.
 - Security/IAM.
-- Data governance khi có dữ liệu.
-- Change authority hoặc risk owner.
+- Data governance when data is touched.
+- Change authority or risk owners.
 
-Không tạo hội đồng mới cho mọi thay đổi. Review theo rủi ro và phạm vi; dùng owner hiện hữu nếu phù hợp.
+Avoid inventing new committees for every change. Scale reviews to risk and scope using existing owners.
 
-## 20. Case study A: thêm business guardrail sau duplicate payment
+## 20. Case Study A: Adding Business Guardrails After Duplicate Payments
 
-**Tình huống giả định:** Một canary checkout tạo duplicate payment nhưng HTTP status vẫn 200. Incident chỉ được phát hiện qua reconciliation sau 18 phút.
+**Hypothetical scenario:** A checkout canary caused duplicate payments while returning HTTP 200. Detection happened only via reconciliation 18 minutes later.
 
-### 20.1. Finding
+### 20.1. Findings
 
-- Alert chỉ theo 5xx.
-- Canary analysis không có metric duplicate transaction.
-- Version label không được giữ trong ledger event.
-- Promotion tiếp tục tăng cohort khi business outcome đã xấu.
+- Alerts watched 5xx only.
+- Canary analysis lacked duplicate-transaction metrics.
+- Version labels were omitted from ledger events.
+- Promotion expanded cohorts despite bad business outcomes.
 
-### 20.2. Control design
+### 20.2. Control Design
 
-| Lớp | Control |
+| Layer | Control |
 |---|---|
-| Preventive | Contract/idempotency test cho payment flow |
-| Detective | Duplicate invariant theo release/version/cohort |
-| Containment | Pause promotion nếu duplicate vượt guardrail hoặc telemetry thiếu |
-| Recovery | Reconciliation workflow, payment owner và customer-support process |
+| Preventive | Contract/idempotency tests for payment flows |
+| Detective | Duplicate invariants segmented by release/version/cohort |
+| Containment | Pause promotion on guardrail breach or missing telemetry |
+| Recovery | Reconciliation workflow, payment owner, customer-support process |
 
-### 20.3. Effectiveness test
+### 20.3. Effectiveness Test
 
-1. Trong sandbox, inject duplicate event có kiểm soát.
-2. Xác nhận metric gắn đúng version/cohort.
-3. Xác nhận pipeline hold/pause stage.
-4. Xác nhận IC/on-call nhận alert có runbook.
-5. Kiểm tra reconciliation không tự replay giao dịch unknown.
-6. Chạy một release hợp lệ để bảo đảm guardrail không chặn nhầm.
+1. In sandbox, inject controlled duplicate events.
+2. Confirm metrics carry accurate version/cohort labels.
+3. Confirm pipeline holds/pauses stage.
+4. Confirm IC/on-call receive alerts linked to runbooks.
+5. Confirm reconciliation never auto-replays unknown transactions.
+6. Run a valid release to ensure guardrails do not false-block.
 
-### 20.4. Bài học
+### 20.4. Lesson
 
-Một alert mới chỉ có giá trị khi nó có đúng mẫu số, version attribution, người nhận và hành động. “Có dashboard duplicate” chưa đủ nếu pipeline vẫn promote và không ai chịu trách nhiệm.
+A new alert works only with valid denominators, version attribution, receivers, and automated actions. “We built a duplicate dashboard” fails if pipelines keep promoting unowned.
 
-## 21. Case study B: kiểm soát config drift sau emergency change
+## 21. Case Study B: Controlling Config Drift After Emergency Edits
 
-**Tình huống giả định:** Trong incident, on-call chỉnh retry policy qua console. Service phục hồi. Một ngày sau GitOps reconcile giá trị cũ và lỗi tái diễn.
+**Hypothetical scenario:** Mid-incident, on-call edited retry policy via console. Service recovered. Next day, GitOps reconciled the old Git value and the outage recurred.
 
-### 21.1. Control gap
+### 21.1. Control Gaps
 
-- Không có inventory emergency overrides.
-- Desired/effective state không được so sánh.
-- GitOps resume không yêu cầu review diff.
-- Không có expiry/owner cho manual change.
+- No inventory of emergency overrides.
+- Desired vs. effective states uncompared.
+- GitOps resume did not mandate diff review.
+- Manual edits lacked expiry/owner.
 
-### 21.2. Controls bổ sung
+### 21.2. Added Controls
 
-- Change ledger ghi revision, actor, resource và scope.
-- Emergency override tự tạo reconciliation task.
-- GitOps preflight phát hiện drift và hold apply ở resource có incident marker.
-- Source of truth được cập nhật hoặc override được hoàn tác có kiểm chứng.
-- Alert khi emergency override quá expiry.
-- Drill mô phỏng controller ghi đè fix.
+- Change ledger records revisions, actors, resources, and scope.
+- Emergency overrides auto-spawn reconciliation tasks.
+- GitOps preflight catches drift and holds applies on incident-marked resources.
+- Source of truth updates or overrides revert cleanly with verification.
+- Alerts fire when overrides outlive expiry.
+- Drills simulate controllers overwriting fixes.
 
-### 21.3. Failure behavior
+### 21.3. Failure Behavior
 
-Nếu source of truth không rõ hoặc diff có nguy cơ đưa lỗi trở lại, controller phải hold resource trong phạm vi được thiết kế và thông báo owner; không hold vô thời hạn mọi resource không liên quan.
+If source of truth is unclear or a diff risks restoring the bug, controllers hold targeted resources and page owners—never holding unrelated resources indefinitely.
 
-### 21.4. Bài học
+### 21.4. Lesson
 
-Config drift không chỉ là vấn đề “quản lý file”. Nó là rủi ro vận hành khi desired state có thể làm mất mitigation đã được xác minh.
+Config drift is not mere file housekeeping—it is an operational risk where desired state can erase verified mitigations.
 
-## 22. Case study C: kiểm soát approval và quyền khẩn
+## 22. Case Study C: Approval and Emergency-Privilege Controls
 
-**Tình huống giả định:** Một kỹ sư dùng quyền admin chung để sửa IAM trong SEV1. Incident được giảm tác động nhưng audit không xác định được ai thực hiện; quyền admin vẫn tồn tại sau sự cố.
+**Hypothetical scenario:** An engineer used a shared admin account to edit IAM during a SEV1. Impact dropped, yet audits couldn’t tell who acted and admin rights remained open post-incident.
 
-### 22.1. Controls cần bổ sung
+### 22.1. Added Controls
 
-- Danh tính cá nhân và scoped elevation.
-- Break-glass trigger/authority được định nghĩa.
-- TTL và automatic expiry.
+- Personal identities and scoped privilege elevation.
+- Explicit break-glass triggers/authority.
+- Mandatory TTL and auto-expiry.
 - Session/audit logging.
-- Alert khi quyền cao được kích hoạt.
-- Cleanup/revoke checklist.
-- Diễn tập ngoài giờ và đường approver dự phòng.
+- Alerts when high privileges activate.
+- Cleanup/revocation checklists.
+- Off-hours drills and backup approver paths.
 
-### 22.2. Kiểm chứng
+### 22.2. Verification
 
-- Người không đủ quyền không thể mở elevated access.
-- User được phép chỉ truy cập resource trong scope.
-- Session ghi nhận actor và hành động.
-- Quyền tự hết hạn hoặc được thu hồi có audit.
-- Alert đến đúng Security/On-call.
-- Một emergency action hợp lệ không bị chặn vì không có approver chính, nếu preauthorization/break-glass policy cho phép.
+- Unauthorized users cannot request elevated access.
+- Approved users reach only scoped resources.
+- Sessions record actors and actions.
+- Privileges auto-expire or revoke with audit proof.
+- Alerts hit Security/On-call cleanly.
+- Valid emergency actions aren’t stalled when primary approvers miss if pre-authorization/break-glass policies qualify.
 
-### 22.3. Bài học
+### 22.3. Lesson
 
-Không chỉ hỏi “có approval không?”. Cần biết **ai dùng quyền gì, vào resource nào, trong bao lâu và quyền đã được thu hồi chưa**.
+Never ask merely “was there approval?”. Ask **who used which privileges, on which resources, for how long, and whether they were revoked**.
 
-## 23. Case study D: test gate gây bypass thường xuyên
+## 23. Case Study D: Test Gates Triggering Chronic Bypasses
 
-**Tình huống giả định:** Pipeline yêu cầu integration suite chạy 50 phút. Suite flaky và thường timeout. Team liên tục dùng bypass để deploy hotfix, khiến test gate mất tác dụng.
+**Hypothetical scenario:** Pipelines mandated a 50-minute flaky integration suite that often timed out. Teams routinely bypassed it for hotfixes, rendering the gate useless.
 
-### 23.1. Phân tích
+### 23.1. Analysis
 
-- Control objective có thể đúng: kiểm tra tích hợp trước production.
-- Cơ chế không ổn định: test chậm/flaky.
-- Failure behavior không phù hợp: bypass quá dễ và không có evidence.
-- Control tạo chi phí cao, người dùng có động lực đi vòng.
+- Control objective was sound: pre-production integration checks.
+- Mechanism was broken: slow, flaky tests.
+- Failure behavior backfired: bypassing was easy and unaudited.
+- High friction incentivized workarounds.
 
-### 23.2. Cải tiến
+### 23.2. Improvements
 
-- Phân tích test flaky và tách suite theo risk/critical path.
-- Chạy fast smoke/contract checks trước, full suite theo policy.
-- Parallelize test độc lập.
-- Cache/build reproducibility và test environment ổn định.
-- Exception có owner, scope, expiry và compensating check.
-- Đo false positives, test duration và bypass rate.
-- Review định kỳ để bảo đảm không giảm coverage của failure mode quan trọng.
+- Fix flaky tests and split suites by risk/critical paths.
+- Run fast smoke/contract checks first; full suites per policy.
+- Parallelize independent tests.
+- Stabilize build caches/reproducibility and test environments.
+- Require owner, scope, expiry, and compensating checks on exceptions.
+- Track false positives, durations, and bypass rates.
+- Review periodically to keep critical failure modes covered.
 
-### 23.3. Bài học
+### 23.3. Lesson
 
-Một control chỉ mạnh khi **đủ tin cậy và có thể vận hành**. Nếu control thường xuyên chặn release hợp lệ vì lỗi của chính nó, tổ chức sẽ bình thường hóa bypass.
+Controls stay strong only when **reliable and operable**. Controls that constantly block valid releases over their own flakiness train organizations to normalize bypasses.
 
-## 24. Tạo control library và tái sử dụng bài học
+## 24. Building a Control Library to Reuse Lessons
 
-Một incident có thể xảy ra ở nhiều service vì dùng chung pipeline, config service, database platform hoặc cách phân quyền. Thay vì mỗi nhóm tạo một control riêng, tổ chức có thể xây **control library** để tái sử dụng objective, policy, test và runbook.
+Incidents repeat across services sharing pipelines, config services, DB platforms, or IAM models. Instead of every team reinventing guards, maintain a **control library** sharing objectives, policies, tests, and runbooks.
 
-### 24.1. Control library nên chứa gì?
+### 24.1. What Belongs in a Control Library?
 
-- Control ID, objective và failure scenario.
-- Risk tier và phạm vi áp dụng.
-- Cơ chế enforcement (pipeline, runtime, policy, alert, runbook).
-- Owner/backup và authority.
-- Required evidence và audit reference.
-- Failure behavior và exception path.
-- Test suite, drill scenario và kết quả gần nhất.
-- Version, review date, expiry hoặc retirement criteria.
+- Control ID, objective, and failure scenario.
+- Risk tier and applicability scope.
+- Enforcement mechanism (pipeline, runtime, policy, alert, runbook).
+- Owners/backups and authority.
+- Required evidence and audit links.
+- Failure behavior and exception path.
+- Test suites, drill scenarios, and latest results.
+- Version, review date, expiry, or retirement criteria.
 
-### 24.2. Ví dụ thư viện kiểm soát
+### 24.2. Sample Control Library
 
-| Control | Áp dụng | Bằng chứng |
+| Control | Applies To | Evidence |
 |---|---|---|
-| Artifact provenance gate | Mọi production release | Digest/signature/provenance result |
-| Schema compatibility gate | Service có migration | Contract suite result |
-| Canary business SLI | Luồng payment/order/identity | Cohort SLI + sample + pipeline decision |
-| Emergency change ledger | Incident có production mutation | Change IDs, actor, scope, outcome |
-| Config drift gate | GitOps/IaC managed services | Desired/observed/effective diff |
-| Break-glass expiry | Elevated access | Session/audit/revoke event |
-| Queue replay safety | Consumer/replay operations | Idempotency and range approval |
-| Silence expiry | Critical alerts | Owner/expiry inventory and alert |
-| Rollback rehearsal | High/critical release | Rehearsal evidence and data compatibility |
+| Artifact provenance gate | All prod releases | Digest/signature/provenance check |
+| Schema compatibility gate | Services with migrations | Contract suite output |
+| Canary business SLI | Payment/order/identity flows | Cohort SLIs + samples + pipeline decision |
+| Emergency change ledger | Incidents mutating prod | Change IDs, actors, scope, outcomes |
+| Config drift gate | GitOps/IaC services | Desired/observed/effective diffs |
+| Break-glass expiry | Elevated access | Session/audit/revocation events |
+| Queue replay safety | Consumer/replay jobs | Idempotency and bounded range approval |
+| Silence expiry | Critical alerts | Owner/expiry inventory and alerts |
+| Rollback rehearsal | High/critical releases | Rehearsal evidence and data compatibility |
 
-### 24.3. Tái sử dụng không có nghĩa áp cùng cấu hình ở mọi nơi
+### 24.3. Reuse Does Not Mean Identical Settings Everywhere
 
-Một control library cần **profile theo service/risk**. Payment có data invariants khác search; authentication có security requirements khác static website. Tái sử dụng objective và framework, nhưng threshold, scope, owner và failure behavior cần phù hợp từng hệ thống.
+Control libraries need **per-service/risk profiles**. Payments need data invariants search lacks; auth carries stricter security needs than static sites. Reuse objectives and frameworks while tuning thresholds, scopes, owners, and failure behaviors.
 
-### 24.4. Versioning và retirement
+### 24.4. Versioning and Retirement
 
-- Mỗi thay đổi control có review/test.
-- Lưu lý do và backward compatibility.
-- Xác định service nào đang dùng phiên bản cũ.
-- Có migration/retirement plan.
-- Không xóa control đang được service khác phụ thuộc mà chưa có thay thế.
-- Review sau incident mới và architecture changes.
+- Review/test every control update.
+- Record rationale and backward compatibility.
+- Track which services run older versions.
+- Provide migration/retirement plans.
+- Never delete controls others rely on without replacements.
+- Review post-incidents and architecture shifts.
 
-## 25. Tự động hóa evidence và audit
+## 25. Automating Evidence and Audits
 
-Nhiều incident cho thấy evidence bị thiếu vì phải thu thập thủ công trong lúc căng thẳng. Có thể tự động liên kết dữ liệu từ CI/CD, change system, runtime, observability và audit store.
+Incidents frequently lack evidence because stressed responders collect it manually. Auto-link CI/CD, change systems, runtime, observability, and audit stores.
 
-### 25.1. Các liên kết hữu ích
+### 25.1. Useful Links
 
 - Incident ID ↔ change/decision ID.
 - Commit ↔ build ↔ artifact digest.
-- Artifact ↔ deployment job ↔ environment/region.
+- Artifact ↔ deploy job ↔ environment/region.
 - Change approval ↔ approver identity/authority.
 - Deployment ↔ runtime revision/instance inventory.
-- Canary stage ↔ SLI/traffic/sample/analysis decision.
-- Rollback ↔ artifact/schema compatibility evidence.
+- Canary stage ↔ SLIs/traffic/samples/analysis verdict.
+- Rollback ↔ artifact/schema compatibility proof.
 - Emergency override ↔ source-of-truth reconciliation task.
-- Exception ↔ owner/expiry/revoke event.
+- Exception ↔ owner/expiry/revocation event.
 
-### 25.2. Một change record có thể được sinh tự động
+### 25.2. Auto-Generated Change Evidence Sample
 
 ~~~yaml
 # Illustrative evidence record, not a production schema.
@@ -985,56 +985,56 @@ change_evidence:
     owner: "checkout-service-owner"
 ~~~
 
-Giá trị ví dụ không phải evidence thật. Trong production, record cần được tạo từ nguồn có thẩm quyền, tránh copy thủ công số liệu hoặc secret.
+Sample values are not real evidence. In production, generate records from authoritative systems instead of manually copying metrics or secrets.
 
-### 25.3. Giữ audit có thể truy vết nhưng bảo vệ dữ liệu
+### 25.3. Traceable Audits That Still Protect Data
 
-- Không đưa token, secret, session cookie, payment data hoặc PII vào change record chung.
-- Dùng ID/hash/secure link có quyền truy cập.
-- Bảo toàn timestamp, actor và event source.
-- Phân biệt event time với ingestion time.
-- Không cho phép người thao tác sửa lịch sử audit.
-- Áp dụng retention theo policy và nghĩa vụ liên quan.
+- Never place tokens, secrets, session cookies, payment payloads, or PII in shared records.
+- Use permissioned IDs/hashes/secure links.
+- Preserve timestamps, actors, and sources.
+- Separate event time from ingestion time.
+- Prevent operators from altering audit logs.
+- Apply retention per policy and obligations.
 
-## 26. Bảo đảm control không tạo false confidence
+## 26. Ensuring Controls Do Not Create False Confidence
 
-Một control có thể cho kết quả “pass” trong khi failure mode vẫn còn.
+Controls can report “pass” while the failure mode survives.
 
-### 26.1. Các kiểu false confidence
+### 26.1. Common False-Confidence Patterns
 
-- Test pass nhưng fixture không chứa enum/state mới.
-- Canary pass vì không có traffic ở cohort bị ảnh hưởng.
-- Approval tồn tại nhưng approver không có authority.
-- Rollback button có nhưng binary cũ không đọc schema mới.
-- Alert hoạt động nhưng route tới pager đã lỗi.
-- GitOps diff sạch nhưng process đang dùng environment override.
-- Feature flag off nhưng allowlist rule vẫn bật.
-- Backup job thành công nhưng restore chưa từng được thử.
-- Change ticket đóng nhưng exception vẫn chưa expiry.
+- Tests pass using fixtures lacking new enums/states.
+- Canaries pass due to zero traffic in the affected cohort.
+- Approvals exist from people lacking real authority.
+- Rollback buttons exist while old binaries break on new schemas.
+- Alerts fire yet paging routes hit defunct teams.
+- GitOps diffs look clean while processes run env overrides.
+- Feature flags read off while allowlists stay active.
+- Backups succeed while restores were never tested.
+- Change tickets close while temporary exceptions lack expiry.
 
-### 26.2. Kiểm chứng từ đầu đến cuối
+### 26.2. End-to-End Verification
 
-Một test control nên đi qua chuỗi:
-1. Tạo điều kiện/failure signal giả lập.
-2. Control nhận đúng signal và scope.
-3. Enforcement thực hiện hành vi đã thiết kế.
-4. Người/nhóm chịu trách nhiệm nhận notification.
-5. Audit lưu bằng chứng đầy đủ.
-6. Recovery path hoạt động.
-7. Không chặn nhầm trường hợp hợp lệ.
+Control tests should traverse:
+1. Inject simulated fault/signal.
+2. Control captures right signal and scope.
+3. Enforcement triggers designed behavior.
+4. Responsible owners receive pages.
+5. Audits log complete evidence.
+6. Recovery paths function.
+7. Valid releases pass unhindered.
 
-### 26.3. Độc lập giữa control và bằng chứng
+### 26.3. Independence Between Controls and Evidence
 
-Nếu cùng một code path vừa thực hiện change vừa tự báo “đã an toàn”, cần xem có nguồn xác minh độc lập phù hợp không. Ví dụ:
-- Deployment job success được đối chiếu runtime inventory.
-- Config saved được đối chiếu process effective value.
-- Flag service response được đối chiếu actual exposure.
-- Restore job success được đối chiếu data invariants.
-- Approval record được đối chiếu identity/authority.
+When the same code path executes changes and self-reports “safe,” cross-check with independent verification:
+- Deploy job success verified against runtime inventory.
+- Saved config verified against process effective values.
+- Flag service responses verified against actual exposure.
+- Restore job success verified against data invariants.
+- Approval records verified against identity/authority.
 
-Không phải lúc nào cũng cần người thứ hai; nhưng với rủi ro cao, bằng chứng độc lập hoặc verifier tách vai có thể là kiểm soát quan trọng.
+Dual human sign-off isn’t always needed, yet high risks benefit from independent signals or separated verifiers.
 
-## 27. Runbook: bổ sung kiểm soát từ bài học incident
+## 27. Runbook: Converting Incident Lessons into Controls
 
 ~~~text
 RUNBOOK — Convert incident learning into effective change controls
@@ -1101,7 +1101,7 @@ TRIGGER
    - Communicate remaining risk and ownership.
 ~~~
 
-### 27.1. Mẫu control review
+### 27.1. Control Review Template
 
 ~~~text
 CONTROL EFFECTIVENESS REVIEW
@@ -1125,240 +1125,241 @@ Decision: keep / improve / replace / retire
 Action owner and due date:
 ~~~
 
-## 28. Diễn tập: từ finding đến control có hiệu lực
+## 28. Drilling: From Findings to Effective Controls
 
-### 28.1. Tabletop tám lượt
+### 28.1. Eight-Turn Tabletop
 
-**Lượt 1 — Finding:** postmortem cho biết canary gây duplicate nhưng HTTP 5xx không tăng. Người học viết failure scenario và control objective.
+**Turn 1 — Finding:** postmortem notes canary caused duplicates without raising HTTP 5xx. Learners write failure scenario and control objective.
 
-**Lượt 2 — Đề xuất alert:** nhóm đề xuất dashboard duplicate. Người học xác định sample, version attribution, owner và action khi vượt threshold.
+**Turn 2 — Alert proposed:** team proposes a duplicate dashboard. Learners define samples, version attribution, owners, and threshold breach actions.
 
-**Lượt 3 — Promotion gate:** pipeline vẫn promote khi telemetry missing. Người học định nghĩa fail behavior và policy test.
+**Turn 3 — Promotion gate:** pipeline promotes despite missing telemetry. Learners define fail behavior and policy tests.
 
-**Lượt 4 — False positive:** metric duplicate có noise do event replay hợp lệ. Người học điều chỉnh semantics/mẫu số và test release hợp lệ.
+**Turn 4 — False positive:** duplicate metric fires noisily on valid event replays. Learners tune semantics/denominators and verify valid releases.
 
-**Lượt 5 — Exception:** emergency release cần bypass một gate. Người học xác định authority, scope, expiry và compensating control.
+**Turn 5 — Exception:** an emergency release must bypass a gate. Learners specify authority, scope, expiry, and compensating controls.
 
-**Lượt 6 — Control drift:** CODEOWNER đã chuyển nhóm, approval route không còn người nhận. Người học phát hiện owner drift và cập nhật roster.
+**Turn 6 — Control drift:** `CODEOWNER` switched teams leaving approvals unrouted. Learners catch owner drift and fix rosters.
 
-**Lượt 7 — Incident tái diễn:** một duplicate signal xuất hiện trên canary. Người học kiểm tra control phát hiện, pause promotion, audit và runbook.
+**Turn 7 — Recurring incident:** duplicates spike on a new canary. Learners verify detection, promotion pause, audits, and runbooks.
 
-**Lượt 8 — Effectiveness review:** action item đã triển khai nhưng drill không bắt được failure. Người học không đóng ticket, sửa control và chạy lại test.
+**Turn 8 — Effectiveness review:** action item shipped yet failed a drill. Learners refuse to close the ticket, fix the control, and retest.
 
-### 28.2. Diễn tập kỹ thuật trong sandbox
+### 28.2. Sandbox Technical Drill
 
-- Tạo pipeline có policy gate và metric giả lập.
-- Inject business invariant failure nhưng giữ HTTP 200.
-- Làm telemetry label missing ở một cohort.
-- Giả lập approval stale sau khi artifact digest đổi.
-- Tạo một exception có expiry rồi kiểm tra cảnh báo/revoke.
-- Làm config controller ghi đè emergency value.
-- Kiểm tra audit evidence và control owner notification.
-- Chạy release hợp lệ để đo false positive.
-- Đưa control vào report-only rồi enforce theo scope.
-- Xác minh rollback/disable control không làm mất audit.
+- Build a pipeline with policy gates and simulated metrics.
+- Inject business-invariant failures keeping HTTP 200.
+- Drop telemetry labels on one cohort.
+- Simulate stale approvals after changing artifact digests.
+- Create an expiring exception and verify alerts/revocation.
+- Have a config controller overwrite an emergency value.
+- Check audit proof and owner alerts.
+- Ship a valid release to measure false positives.
+- Roll out in report-only then enforce by scope.
+- Verify rolling back/disabling the control preserves audits.
 
-Không thực hiện destructive changes, dùng secret thật hoặc tạo giao dịch khách hàng trong diễn tập.
+Never use destructive changes, live secrets, or real customer transactions in drills.
 
-### 28.3. Tiêu chí đạt
+### 28.3. Passing Criteria
 
-| Năng lực | Bằng chứng |
+| Capability | Evidence |
 |---|---|
-| **Evidence reasoning** | Phân biệt fact, mechanism, contributing condition và gap |
-| **Objective** | Control objective gắn đúng failure mode |
-| **Design** | Có preventive/detective/containment/recovery phù hợp |
-| **Ownership** | Owner/operator/verifier và authority rõ |
-| **Enforcement** | Control đặt đúng điểm, có failure behavior |
+| **Evidence reasoning** | Separates facts, mechanisms, contributing conditions, and gaps |
+| **Objective** | Control objective targets exact failure mode |
+| **Design** | Combines fitting preventive/detective/containment/recovery layers |
+| **Ownership** | Clear owner/operator/verifier and authority |
+| **Enforcement** | Right enforcement point and failure behavior |
 | **Testing** | Positive/negative/boundary/failure-mode tests |
-| **Exception** | Scope, expiry, compensating control và audit |
-| **Effectiveness** | Drill chứng minh control bắt failure mode |
-| **Governance** | Version, review, drift và retirement |
-| **Learning** | Postmortem action đóng theo evidence |
+| **Exceptions** | Scope, expiry, compensating controls, and audits |
+| **Effectiveness** | Drills prove controls catch the failure mode |
+| **Governance** | Versioning, reviews, drift detection, and retirement |
+| **Learning** | Postmortem actions close solely on evidence |
 
-## 29. Bài tập áp dụng có lời giải
+## 29. Applied Exercises with Solutions
 
-### Bài A — Action item quá chung
+### Exercise A — Overly Generic Action Item
 
-Postmortem ghi “cải thiện monitoring sau canary”. Không có owner hoặc metric cụ thể.
+A postmortem states “improve post-canary monitoring” with zero owner or metric.
 
-**Câu hỏi:** Chuyển thành control như thế nào?
+**Question:** How to convert into a control?
 
-**Gợi ý:** Viết failure scenario, chọn business invariant, version/cohort label, sample/freshness, owner, promotion hold behavior và fault-injection test.
+**Guidance:** Define failure scenario, business invariant, version/cohort labels, sample/freshness gates, owner, promotion-hold behavior, and fault-injection test.
 
-### Bài B — Approval thêm một tầng
+### Exercise B — Adding an Approval Layer
 
-Incident do thiếu schema compatibility test. Nhóm đề xuất yêu cầu ba manager approval cho mọi release.
+An incident stemmed from missing schema compatibility tests. The team proposes requiring three manager approvals per release.
 
-**Câu hỏi:** Control có đúng gap?
+**Question:** Does this control hit the gap?
 
-**Gợi ý:** Không trực tiếp. Cần contract test old-reader/new-data ở CI và chặn promotion khi fail; approval theo risk có thể bổ sung nhưng không thay test.
+**Guidance:** Not directly. Add CI old-reader/new-data contract tests blocking promotion on failure; risk-based approvals can complement, never replace tests.
 
-### Bài C — Dashboard có nhưng không có hành động
+### Exercise C — Dashboard Without Action
 
-Một dashboard duplicate-payment được tạo, nhưng pipeline không đọc metric và on-call không được alert.
+A duplicate-payment dashboard was built, yet pipelines ignore it and on-call receives zero alerts.
 
-**Câu hỏi:** Đây là control nào?
+**Question:** What kind of control is this?
 
-**Gợi ý:** Mới là visibility/observation, chưa phải detective control hoàn chỉnh. Cần threshold, owner, notification, action và kiểm thử end-to-end.
+**Guidance:** Mere visibility/observation, not a complete detective control. Add thresholds, owners, alerts, stop actions, and end-to-end testing.
 
-### Bài D — Telemetry missing
+### Exercise D — Missing Telemetry
 
-Canary analysis không nhận được metric trong 5 phút nhưng pipeline mặc định coi lỗi bằng 0.
+Canary analysis receives zero metrics for 5 minutes yet pipelines default errors to 0.
 
-**Câu hỏi:** Điều chỉnh failure behavior?
+**Question:** How to fix failure behavior?
 
-**Gợi ý:** Với metric critical, thiếu evidence phải hold/pause hoặc chuyển sang manual verification được ủy quyền; không biến missing thành pass.
+**Guidance:** For critical metrics, missing evidence must hold/pause or require authorized manual verification—never treat missing data as a pass.
 
-### Bài E — Control false positive
+### Exercise E — False-Positive Policy
 
-Một policy chặn mọi release có thay đổi database config, kể cả tăng connection pool trong scope nhỏ.
+A policy blocks every release touching DB config, even minor scoped connection pool increases.
 
-**Câu hỏi:** Cải tiến?
+**Question:** Improvement?
 
-**Gợi ý:** Phân loại risk theo scope/capacity/data impact, thêm review/threshold phù hợp và test release hợp lệ; không bỏ gate dữ liệu critical.
+**Guidance:** Classify risk by scope/capacity/data impact, pair with tailored reviews/thresholds, and regression-test valid releases without dropping critical data gates.
 
-### Bài F — Exception vô thời hạn
+### Exercise F — Indefinite Exception
 
-WAF exception được tạo trong incident, không có expiry, người tạo đã chuyển nhóm.
+A WAF exception was added mid-incident without expiry, and its creator changed teams.
 
-**Câu hỏi:** Cần control gì?
+**Question:** What controls are needed?
 
-**Gợi ý:** Exception register có owner/backup/expiry, alert trước/sau expiry, Security review và kiểm tra traffic trước khi gỡ.
+**Guidance:** Exception register tracking owner/backup/expiry, pre/post-expiry alerts, Security reviews, and traffic checks before removal.
 
-### Bài G — Test rollback không đại diện
+### Exercise G — Unrepresentative Rollback Test
 
-Rollback rehearsal chỉ chạy với database rỗng, trong khi production có enum mới và queue message mới.
+Rollback rehearsals run against an empty database, whereas production holds new enums and new queue messages.
 
-**Câu hỏi:** Bằng chứng đã đủ?
+**Question:** Sufficient evidence?
 
-**Gợi ý:** Chưa. Bổ sung fixture old-reader/new-data, event compatibility, pending transactions và side effects; test trên trạng thái hỗn hợp.
+**Guidance:** No. Add old-reader/new-data fixtures, event compatibility, pending transactions, and side effects; test mixed-version states.
 
-### Bài H — CODEOWNERS cũ
+### Exercise H — Stale `CODEOWNERS`
 
-File payment được CODEOWNER là kỹ sư đã nghỉ, branch protection không còn reviewer hợp lệ.
+A departed engineer remains listed as `CODEOWNER` on payment files, leaving branch protection without valid reviewers.
 
-**Câu hỏi:** Control có hoạt động?
+**Question:** Is the control working?
 
-**Gợi ý:** Không. Cần owner mapping có review/expiry, alert ownership drift và test branch protection.
+**Guidance:** No. Add owner-mapping reviews/expiries, ownership-drift alerts, and branch-protection tests.
 
-### Bài I — Approval stale
+### Exercise I — Stale Approval
 
-Artifact digest thay đổi sau approval nhưng pipeline vẫn dùng approval cũ.
+An artifact digest changed post-approval yet the pipeline accepted the old approval.
 
-**Câu hỏi:** Control cần gì?
+**Question:** What control is needed?
 
-**Gợi ý:** Gắn approval với commit/digest/scope; invalidation tự động khi source/artifact/scope đổi; negative test stale approval.
+**Guidance:** Bind approvals to exact commit/digest/scope; auto-invalidate when source/artifact/scope shifts; add negative stale-approval tests.
 
-### Bài J — Canary theo phần trăm
+### Exercise J — Percentage Canary
 
-Canary 1% gồm toàn bộ một tenant enterprise, chiếm 35% giao dịch.
+A 1% canary lands entirely on an enterprise tenant generating 35% of transactions.
 
-**Câu hỏi:** Rủi ro?
+**Question:** Risk?
 
-**Gợi ý:** Phần trăm request không phản ánh blast radius. Cần exposure theo tenant/transaction, cohort guardrail và tenant-aware rollback/flag.
+**Guidance:** Request percentage hides real blast radius. Track exposure by tenant/transaction, add cohort guardrails, and build tenant-aware rollbacks/flags.
 
-### Bài K — Break-glass audit
+### Exercise K — Break-Glass Audit
 
-Break-glass access có TTL nhưng session log không lưu actor/action.
+Break-glass enforces a TTL yet session logs omit actor and commands.
 
-**Câu hỏi:** Đủ control chưa?
+**Question:** Sufficient control?
 
-**Gợi ý:** Chưa. Cần identity-bound session, audit event và verifier/revoke evidence; test cả expiry và hành động trong session.
+**Guidance:** No. Require identity-bound sessions, audited events, and verifier/revocation proof; test both expiry and in-session logging.
 
-### Bài L — GitOps reconcile
+### Exercise L — GitOps Reconcile
 
-Incident fix được sửa tay; GitOps tự ghi đè sau khi controller resume.
+An incident fix was applied manually; GitOps overwrote it after controller resume.
 
-**Câu hỏi:** Control objective?
+**Question:** Control objective?
 
-**Gợi ý:** Không reconcile emergency resource nếu desired/effective state chưa được hòa giải; thêm drift detection, review diff và source-of-truth update gate.
+**Guidance:** Never reconcile emergency-marked resources until desired/effective states reconcile; add drift detection, diff reviews, and source-of-truth update gates.
 
-### Bài M — Control đã merged
+### Exercise M — Merged Control
 
-Ticket ghi “policy code merged”, nhưng chưa chạy negative test.
+A ticket reads “policy code merged” with zero negative tests run.
 
-**Câu hỏi:** Có thể đóng action?
+**Question:** Ready to close?
 
-**Gợi ý:** Chưa. Phải kiểm tra enforcement, failure behavior, audit, exception path và release hợp lệ; cần evidence test/drill.
+**Guidance:** No. Verify live enforcement, failure behavior, audits, exception paths, and valid releases; require test/drill evidence.
 
-### Bài N — Control quá nhiều bypass
+### Exercise N — Chronic Control Bypasses
 
-Integration test thường flaky, đội dùng bypass gần như mỗi ngày.
+Flaky integration tests drive daily bypasses.
 
-**Câu hỏi:** Xử lý ra sao?
+**Question:** How to resolve?
 
-**Gợi ý:** Phân tích flaky root cause, giảm thời gian và cải thiện môi trường, chia suite theo risk; exception có owner/expiry và compensating control; đo bypass rate.
+**Guidance:** Fix flaky root causes, shorten runs, stabilize test envs, split suites by risk; govern exceptions with owners/expiries/compensating checks; measure bypass rates.
 
-### Bài O — Alert không ai nhận
+### Exercise O — Unrouted Alerts
 
-Metric đã alert nhưng pager routing trỏ tới team đã giải thể.
+Metrics alerted properly, yet pager routing pointed to a disbanded team.
 
-**Câu hỏi:** Control gap thuộc loại nào?
+**Question:** Which control gap type?
 
-**Gợi ý:** Implementation/ownership/evidence gap. Cần roster sync, route test, owner review và synthetic alert test.
+**Guidance:** Implementation/ownership/evidence gap. Add roster sync, route tests, owner reviews, and synthetic alert drills.
 
-### Bài P — Hai controls trùng nhau
+### Exercise P — Duplicate Controls
 
-Hai approval gate đều hỏi “test pass?” nhưng không xem loại test hoặc risk.
+Two approval gates both ask “tests passed?” without checking test scope or risk.
 
-**Câu hỏi:** Có nên giữ cả hai?
+**Question:** Keep both?
 
-**Gợi ý:** Review mục tiêu và assurance độc lập. Có thể hợp nhất hoặc thay một gate bằng automated evidence và domain review có chuyên môn.
+**Guidance:** Audit distinct purposes and independent assurance. Consolidate or replace one gate with automated evidence plus domain-expert risk review.
 
-### Bài Q — Action item đóng nhưng incident lặp lại
+### Exercise Q — Closed Action Item, Recurring Incident
 
-Một incident tương tự xảy ra dù action item “thêm alert” đã Done.
+A similar incident recurs despite the “add alert” action item closing as Done.
 
-**Câu hỏi:** Hậu kiểm gì?
+**Question:** What to check next?
 
-**Gợi ý:** Alert có phát hiện không, có label/sample không, ai nhận, có hành động pause không, threshold đúng không, control có bị bypass/drift? Reopen action với effectiveness gap.
+**Guidance:** Did alerts fire, carry labels/samples, reach an owner, trigger pauses, use valid thresholds, or suffer bypasses/drift? Reopen the action citing an effectiveness gap.
 
-### Bài R — Chọn control cho direct data repair
+### Exercise R — Choosing Controls for Direct Data Repair
 
-Một incident yêu cầu sửa 500 payment records. Nhóm đề xuất chỉ thêm approval checkbox.
+An incident requires editing 500 payment records. The team suggests adding just an approval checkbox.
 
-**Câu hỏi:** Cần các lớp control nào?
+**Question:** Which control layers are needed?
 
-**Gợi ý:** Preventive: source-of-truth/invariant, dry-run, exact scope, independent review theo policy. Detective: before/after counts/checksums/reconciliation. Containment: safe stop/checkpoint, giới hạn batch. Recovery: compensation/restore/reconciliation và owner. Approval là một phần, không phải toàn bộ.
-## 30. Checklist: từ finding tới control có hiệu lực
+**Guidance:** Preventive: source-of-truth/invariants, dry-runs, exact scope, policy-mandated independent review. Detective: before/after counts/checksums/reconciliation. Containment: safe stops/checkpoints, batch limits. Recovery: compensation/restores/reconciliation and owners. Approvals are one piece, not the whole defense.
 
-Trước khi đóng action item trong postmortem, kiểm tra:
+## 30. Checklist: From Findings to Effective Controls
 
-- [ ] **Evidence:** Finding dựa trên timeline/log/metric/audit nào? Fact và hypothesis đã tách?
-- [ ] **Failure scenario:** Đã mô tả điều kiện, tác động, blast radius và đối tượng chịu ảnh hưởng?
-- [ ] **Control objective:** Đã nêu trạng thái cần bảo vệ và tiêu chí đạt?
-- [ ] **Control layer:** Đã chọn preventive, detective, containment, recovery hay tổ hợp?
-- [ ] **Risk fit:** Độ mạnh của control phù hợp data/security/reversibility và blast radius?
-- [ ] **Enforcement point:** Control nằm đúng chỗ có thể ngăn/phát hiện failure?
-- [ ] **Owner:** Control Owner, Operator, Verifier và authority được xác định?
-- [ ] **Scope:** Service, environment, region, tenant, release type và dependency rõ?
-- [ ] **Trigger:** Biết lúc nào control phải chạy?
-- [ ] **Evidence:** Có nguồn log/metric/audit, freshness và secure reference?
-- [ ] **Failure behavior:** Không đạt thì hold, alert, pause, abort hay manual review?
-- [ ] **Exception:** Có authority, scope, expiry, compensating control và audit?
-- [ ] **Testing:** Positive, negative, boundary và failure-mode tests đã chạy?
-- [ ] **Operational readiness:** On-call biết nhận tín hiệu và runbook hướng dẫn hành động?
-- [ ] **False positives:** Release hợp lệ có đi qua được mà không tạo bypass thường trực?
-- [ ] **Effectiveness:** Drill chứng minh control bắt đúng scenario?
-- [ ] **Governance:** Version, review date, expiry và drift monitoring có?
-- [ ] **Handover:** Owner nhận duy trì và có thời gian/nguồn lực?
-- [ ] **Residual risk:** Phần rủi ro còn lại được chấp nhận đúng thẩm quyền?
-- [ ] **Postmortem closure:** Action chỉ đóng khi có evidence hiệu lực, không chỉ khi code/ticket merged?
+Before closing postmortem action items, verify:
 
-Năm câu hỏi ngắn khi review control:
+- [ ] **Evidence:** Which timelines/logs/metrics/audits back the finding? Facts separated from hypotheses?
+- [ ] **Failure scenario:** Conditions, impact, blast radius, and victims clearly described?
+- [ ] **Control objective:** Protected state and pass criteria defined?
+- [ ] **Control layer:** Preventive, detective, containment, recovery, or layered mix chosen?
+- [ ] **Risk fit:** Rigor matches data/security/reversibility and blast radius?
+- [ ] **Enforcement point:** Placed where it can genuinely prevent/catch failure?
+- [ ] **Ownership:** Control Owner, Operator, Verifier, and authority named?
+- [ ] **Scope:** Services, environments, regions, tenants, release types, and dependencies clear?
+- [ ] **Trigger:** Clear when the control fires?
+- [ ] **Evidence:** Log/metric/audit sources, freshness, and secure references ready?
+- [ ] **Failure behavior:** Unmet gates hold, alert, pause, abort, or trigger manual review?
+- [ ] **Exceptions:** Authority, scope, expiry, compensating controls, and audits defined?
+- [ ] **Testing:** Positive, negative, boundary, and failure-mode tests executed?
+- [ ] **Operational readiness:** On-call spots signals and runbooks guide action?
+- [ ] **False positives:** Valid releases flow without breeding chronic bypasses?
+- [ ] **Effectiveness:** Drills prove the control catches the scenario?
+- [ ] **Governance:** Versioning, review dates, expiries, and drift monitoring active?
+- [ ] **Handover:** Owner accepts maintenance with capacity and resources?
+- [ ] **Residual risk:** Remaining risk signed off by proper authority?
+- [ ] **Postmortem closure:** Closed solely on effectiveness evidence, never mere code merges/tickets?
 
-> **Failure mode nào được ngăn, phát hiện, giới hạn hoặc phục hồi?**  
-> **Control chạy ở đâu, ai sở hữu và bằng chứng nào chứng minh nó đã chạy?**  
-> **Nếu control không chạy hoặc evidence thiếu, hệ thống sẽ làm gì?**  
-> **Đã thử tình huống thất bại, exception và release hợp lệ chưa?**  
-> **Ai duy trì control, review drift và chịu trách nhiệm khi kiến trúc thay đổi?**
+Five brief questions when reviewing any control:
 
-## 31. Kết luận thực hành
+> **Which failure mode is prevented, detected, contained, or recovered?**  
+> **Where does the control execute, who owns it, and what evidence proves it ran?**  
+> **If the control breaks or evidence is missing, what does the system do?**  
+> **Have failure cases, exceptions, and valid releases all been tested?**  
+> **Who maintains the control, monitors drift, and adapts it when architecture shifts?**
 
-Bổ sung kiểm soát thay đổi từ bài học của sự cố là bước biến kinh nghiệm vận hành thành khả năng phòng vệ lâu dài. Postmortem cung cấp evidence và bối cảnh; control design chuyển chúng thành objective, cơ chế, owner, enforcement, failure behavior và phép thử.
+## 31. Practical Conclusion
 
-Một hệ thống change trưởng thành kết hợp nhiều lớp: review và compatibility test trước thay đổi; risk-based approval và progressive delivery khi apply; business SLI, data invariants và drift detection sau deploy; pause/containment, rollback/fix-forward khi có regression; reconciliation và handoff sau incident. Không có một approval gate hoặc dashboard duy nhất thay thế được toàn bộ chuỗi này.
+Adding change controls from incident lessons turns operational experience into lasting defense. Postmortems supply evidence and context; control design translates them into objectives, mechanisms, owners, enforcement points, failure behaviors, and tests.
 
-Control cũng phải được duy trì. Exception có expiry, owner thay đổi cần được cập nhật, policy được test, alert được xác minh, rollback được diễn tập và action item được đóng bằng evidence. Nếu control tạo quá nhiều false positives hoặc bị bypass thường xuyên, đó là tín hiệu cần cải tiến thiết kế chứ không phải lý do bỏ kiểm soát âm thầm.
+A mature change system layers defenses: reviews and compatibility tests pre-change; risk-based approvals and progressive delivery during apply; business SLIs, data invariants, and drift detection post-deploy; pause/containment and rollback/fix-forward on regression; reconciliation and handoffs post-incident. No single approval gate or dashboard replaces the full chain.
 
-**Một bài học chỉ thật sự được chuyển hóa khi lần thay đổi tiếp theo có xác suất gây cùng failure mode thấp hơn, hoặc tổ chức phát hiện và giới hạn tác động nhanh hơn — và có thể chứng minh điều đó bằng kiểm thử, diễn tập và dữ liệu vận hành.**
+Controls also require upkeep. Exceptions need expiries, changing owners need updates, policies need testing, alerts need verification, rollbacks need drilling, and action items close only on evidence. When controls produce chronic false positives or frequent bypasses, treat that as a design signal to improve—never an excuse to silently drop defenses.
+
+**A lesson is truly learned only when the next change has lower odds of causing the same failure mode—or the organization detects and contains impact faster—and can prove it with tests, drills, and operational data.**

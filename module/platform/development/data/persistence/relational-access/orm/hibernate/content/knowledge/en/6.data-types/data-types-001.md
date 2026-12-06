@@ -1,84 +1,84 @@
-# Ánh xạ kiểu Java, kiểu JDBC và kiểu cột của hệ quản trị
+# Mapping Java Types, JDBC Types, and Database Column Types
 
-## 1. Một thuộc tính Java đi vào database qua những lớp nào?
+## 1. Which Layers Does a Java Attribute Pass Through to Enter the Database?
 
-Trong ứng dụng Java dùng Hibernate ORM, kiểu dữ liệu không chỉ nằm ở một chỗ. Ví dụ, thuộc tính `BigDecimal price` của entity được Java nhìn nhận là `BigDecimal`, JDBC phải truyền giá trị theo một kiểu dữ liệu tương ứng, còn PostgreSQL có thể lưu nó trong cột `numeric(14, 2)`. Hibernate phải phối hợp **ba lớp kiểu dữ liệu**:
+In a Java application using Hibernate ORM, data types do not live in just one place. For example, an entity's `BigDecimal price` attribute is seen by Java as a `BigDecimal`, JDBC must transmit the value according to a corresponding data type, and PostgreSQL may store it in a `numeric(14, 2)` column. Hibernate must coordinate **three type layers**:
 
-1. **Kiểu Java (Java type):** kiểu của field/property trong entity, quy định cách ứng dụng thao tác với giá trị.
-2. **Kiểu JDBC (JDBC type):** cách biểu diễn, bind tham số và đọc kết quả khi giao tiếp với database qua JDBC.
-3. **Kiểu SQL/DDL của hệ quản trị (database column type):** kiểu thực tế của cột trong schema, chịu ảnh hưởng từ database dialect và cách định nghĩa bảng.
+1. **Java type:** the type of the field/property in the entity, governing how the application manipulates the value.
+2. **JDBC type:** how values are represented, bound as parameters, and read as results when communicating with the database via JDBC.
+3. **Database SQL/DDL column type:** the actual type of the column in the schema, influenced by the database dialect and table definition.
 
 ```mermaid
 flowchart LR
-    A["Entity Java<br/>BigDecimal price"] --> B["Hibernate<br/>JavaType"]
+    A["Java Entity<br/>BigDecimal price"] --> B["Hibernate<br/>JavaType"]
     B --> C["Hibernate<br/>JdbcType"]
     C --> D["JDBC PreparedStatement<br/>DECIMAL / NUMERIC"]
     D --> E[("Database<br/>NUMERIC(14,2)")]
     E --> F["JDBC ResultSet"]
     F --> G["Hibernate<br/>JdbcType + JavaType"]
-    G --> H["Entity Java<br/>BigDecimal price"]
+    G --> H["Java Entity<br/>BigDecimal price"]
 ```
 
-Điểm cốt lõi: **kiểu Java, mã kiểu JDBC và tên kiểu SQL của một database không nhất thiết giống nhau**. Hibernate cung cấp mapping giữa chúng, đồng thời dựa vào dialect để diễn giải những khác biệt giữa PostgreSQL, MySQL, Oracle, SQL Server và các hệ quản trị khác.
+The key point: **the Java type, JDBC type code, and SQL type name of a database are not necessarily the same**. Hibernate provides the mapping between them while relying on the dialect to interpret differences among PostgreSQL, MySQL, Oracle, SQL Server, and other database management systems.
 
-## 2. Phân biệt rõ Java type, JDBC type và SQL column type
+## 2. Clearly Distinguishing Java Type, JDBC Type, and SQL Column Type
 
-| Lớp | Ví dụ | Điều nó quyết định | Nguồn thông tin |
+| Layer | Examples | What It Governs | Source of Truth |
 |---|---|---|---|
-| **Java type** | `String`, `Long`, `BigDecimal`, `LocalDate`, `UUID` | Giá trị và hành vi ở phía Java, cách Hibernate so sánh hoặc quản lý giá trị | Khai báo field/property và Java type descriptor |
-| **JDBC type** | `VARCHAR`, `BIGINT`, `DECIMAL`, `DATE`, `TIMESTAMP`, `OTHER` | Cách bind/tháo gói giá trị qua JDBC, cách lấy kết quả | JDBC type descriptor, cấu hình Hibernate và driver |
-| **SQL column type** | `varchar(100)`, `bigint`, `numeric(14,2)`, `uuid`, `jsonb` | Cách database lưu và kiểm soát dữ liệu; cú pháp DDL | Schema thực tế, dialect, migration và khai báo DDL |
+| **Java type** | `String`, `Long`, `BigDecimal`, `LocalDate`, `UUID` | Value and behavior on the Java side; how Hibernate compares or manages values | Field/property declaration and Java type descriptor |
+| **JDBC type** | `VARCHAR`, `BIGINT`, `DECIMAL`, `DATE`, `TIMESTAMP`, `OTHER` | How values are bound/extracted via JDBC; how results are retrieved | JDBC type descriptor, Hibernate configuration, and driver |
+| **SQL column type** | `varchar(100)`, `bigint`, `numeric(14,2)`, `uuid`, `jsonb` | How the database stores and validates data; DDL syntax | Actual schema, dialect, migrations, and DDL declarations |
 
-### Kiểu Java
+### Java Type
 
-Khi khai báo:
+When declaring:
 
 ```java
 @Column(name = "price", nullable = false, precision = 14, scale = 2)
 private BigDecimal price;
 ```
 
-Java biết `price` là một `BigDecimal`. Đây là đối tượng biểu diễn số thập phân có độ chính xác thích hợp cho tiền tệ, giá cả hoặc phép tính cần kiểm soát phần thập phân.
+Java knows `price` is a `BigDecimal`. This is an object representing decimal numbers with precision suitable for currency, prices, or calculations requiring control over fractional digits.
 
-### Kiểu JDBC
+### JDBC Type
 
-Đối với trường `price`, Hibernate thường chọn JDBC `NUMERIC` hoặc `DECIMAL` tùy mapping. Khi lưu, Hibernate phối hợp JDBC driver để truyền giá trị như một tham số của câu SQL:
+For the `price` field, Hibernate typically selects JDBC `NUMERIC` or `DECIMAL` depending on the mapping. On write, Hibernate coordinates with the JDBC driver to pass the value as a parameter in a SQL statement:
 
 ```sql
 INSERT INTO products (price) VALUES (?);
 ```
 
-Dấu `?` được bind bằng giá trị `BigDecimal` phù hợp, thay vì ghép chuỗi SQL. Khi đọc, giá trị JDBC được chuyển lại thành kiểu Java mà entity khai báo.
+The `?` placeholder is bound with the appropriate `BigDecimal` value rather than concatenating SQL strings. On read, the JDBC value is converted back into the Java type declared by the entity.
 
-### Kiểu cột SQL
+### SQL Column Type
 
-Trên PostgreSQL, cột có thể là:
+On PostgreSQL, the column may be:
 
 ```sql
 price NUMERIC(14, 2) NOT NULL
 ```
 
-Trong trường hợp này, `precision = 14` là số chữ số tối đa và `scale = 2` là số chữ số sau dấu thập phân. Định nghĩa thực tế phụ thuộc hệ quản trị. Một số database có quy tắc làm tròn, giới hạn precision/scale hoặc tên kiểu khác nhau.
+In this case, `precision = 14` is the maximum total number of digits and `scale = 2` is the number of digits after the decimal point. The actual definition depends on the database system. Some databases have different rounding rules, precision/scale limits, or type names.
 
-**Quan trọng:** `@Column(precision = ..., scale = ...)` chủ yếu mô tả metadata ánh xạ và DDL; nó không tự thay thế validation ở tầng Java, cũng không bảo đảm schema đang triển khai thực sự trùng với annotation khi schema được quản lý bằng migration.
+**Important:** `@Column(precision = ..., scale = ...)` primarily describes mapping metadata and DDL; it does not replace validation at the Java layer, nor does it guarantee that the deployed schema actually matches the annotation when the schema is managed via migrations.
 
-## 3. Hibernate chọn kiểu như thế nào?
+## 3. How Does Hibernate Select Types?
 
-Với các thuộc tính cơ bản (*basic attributes*), Hibernate ORM 6.x dùng những khái niệm tiêu biểu:
+For *basic attributes*, Hibernate ORM 6.x uses these core concepts:
 
-- **`JavaType`:** mô tả kiểu dữ liệu bên Java, ví dụ `BigDecimal` hoặc `LocalDate`, cách so sánh, hash, chuyển đổi biểu diễn và một số đặc tính khác.
-- **`JdbcType`:** mô tả phương thức tương tác JDBC, ví dụ binder/extractor dùng để đặt tham số và đọc giá trị.
-- **`DdlType`:** biểu diễn tên hoặc mẫu tên kiểu SQL dùng khi Hibernate sinh DDL cho database tương ứng.
-- **`BasicType`:** một biểu diễn mapping cơ bản liên kết một Java type với một JDBC type cùng các thông tin liên quan.
-- **`Dialect`:** điều chỉnh cách Hibernate tạo SQL/DDL và sử dụng những khả năng riêng của database.
+- **`JavaType`:** describes the Java-side data type, such as `BigDecimal` or `LocalDate`, including how to compare, hash, convert representations, and other characteristics.
+- **`JdbcType`:** describes the JDBC interaction mechanism, such as the binder/extractor used to set parameters and read values.
+- **`DdlType`:** represents the SQL type name or pattern used when Hibernate generates DDL for the corresponding database.
+- **`BasicType`:** a basic mapping representation linking a Java type to a JDBC type along with related metadata.
+- **`Dialect`:** adapts how Hibernate generates SQL/DDL and uses database-specific capabilities.
 
-Với một thuộc tính:
+For an attribute:
 
 ```java
 private LocalDate publishedOn;
 ```
 
-Hibernate có thể suy ra:
+Hibernate can infer:
 
 ```text
 Java attribute:  LocalDate
@@ -87,40 +87,40 @@ JDBC mapping:    DATE
 PostgreSQL DDL:  date
 ```
 
-Khi thêm tùy chỉnh, ví dụ `@JdbcTypeCode(...)`, `@Convert(...)` hoặc `@Column(...)`, kết quả có thể thay đổi theo từng thành phần. Vì vậy cần đọc **toàn bộ mapping**, thay vì chỉ nhìn tên kiểu Java.
+When customizations are added—such as `@JdbcTypeCode(...)`, `@Convert(...)`, or `@Column(...)`—the outcome can change component by component. Therefore, you must read **the entire mapping** rather than looking solely at the Java type name.
 
-> Phần mô tả và ví dụ dưới đây hướng đến Hibernate ORM hiện đại với package `jakarta.persistence.*` và các API kiểu dữ liệu Hibernate ORM 6.x. Tên annotation, khả năng của dialect và các mặc định có thể khác ở những phiên bản Hibernate cũ.
+> The descriptions and examples below target modern Hibernate ORM with the `jakarta.persistence.*` package and Hibernate ORM 6.x type APIs. Annotation names, dialect capabilities, and defaults may differ in older Hibernate versions.
 
-## 4. Bảng ánh xạ các kiểu phổ biến
+## 4. Common Type Mapping Reference Table
 
-Những cặp sau là **minh họa thông dụng**, không phải quy tắc bất biến cho mọi dialect, phiên bản, driver và cấu hình:
+The following pairings are **common illustrations**, not immutable rules across every dialect, version, driver, and configuration:
 
-| Java attribute | JDBC type thường gặp | Kiểu cột có thể gặp trong SQL | Ghi chú |
+| Java Attribute | Common JDBC Type | Possible SQL Column Type | Notes |
 |---|---|---|---|
-| `String` | `VARCHAR` | `varchar(255)`, `varchar(n)` | `@Column(length = n)` ảnh hưởng độ dài DDL; hỗ trợ Unicode/collation do DB quyết định |
-| `char` / `Character` | `CHAR` | `char(1)` | Khác `String` về độ dài và biểu diễn |
-| `int` / `Integer` | `INTEGER` | `integer` / `int` | Primitive không nhận `null`; wrapper có thể nhận `null` |
-| `long` / `Long` | `BIGINT` | `bigint` | Thường dùng cho khóa định danh, bộ đếm |
-| `short` / `Short` | `SMALLINT` | `smallint` | Phạm vi nhỏ hơn `Integer` |
-| `boolean` / `Boolean` | `BOOLEAN` hoặc kiểu tương ứng | `boolean`, `bit` hoặc dạng số | Phụ thuộc hỗ trợ boolean của database/dialect |
-| `BigDecimal` | `NUMERIC` / `DECIMAL` | `numeric(p,s)`, `decimal(p,s)` | Nên xác định precision/scale theo nghiệp vụ |
-| `float` / `Float` | `FLOAT` / `REAL` | `real` / `float` | Dấu phẩy động gần đúng, không phù hợp với tiền cần độ chính xác thập phân |
-| `double` / `Double` | `DOUBLE` | `double precision` hoặc tương đương | Có sai số biểu diễn nhị phân |
-| `LocalDate` | `DATE` | `date` | Chỉ có ngày, không có giờ/múi giờ |
-| `LocalTime` | `TIME` | `time` | Chỉ có giờ trong ngày |
-| `LocalDateTime` | `TIMESTAMP` | `timestamp`, `datetime` | Không mang thông tin múi giờ |
-| `Instant` | Ánh xạ timestamp theo chính sách Hibernate | `timestamp` hoặc kiểu timezone phù hợp | Cần xem cấu hình thời gian và dialect |
-| `OffsetDateTime` | Timestamp có/không có timezone theo chiến lược | `timestamp with time zone` hoặc tương đương | Không mặc định database giữ nguyên offset ban đầu |
-| `UUID` | `UUID`, `BINARY`, `VARCHAR` hoặc kiểu khác | `uuid`, `binary(16)`, `char(36)` | Tùy khả năng database và override mapping |
-| `byte[]` | `VARBINARY` | `varbinary`, `bytea`, `blob` | Dữ liệu nhị phân; `@Lob` thay đổi chủ đích mapping |
-| `Enum` | `TINYINT`/`SMALLINT` hoặc chuỗi/enum riêng | `smallint`, `varchar`, native enum | Quyết định bằng `@Enumerated` hoặc mapping tùy chỉnh |
-| `Map<String, Object>` | Mapping JSON chuyên biệt khi khai báo | `jsonb`, `json`, loại khác | Không suy ra JSON chỉ vì Java type là `Map` |
+| `String` | `VARCHAR` | `varchar(255)`, `varchar(n)` | `@Column(length = n)` affects DDL length; Unicode/collation support is determined by the DB |
+| `char` / `Character` | `CHAR` | `char(1)` | Differs from `String` in length and representation |
+| `int` / `Integer` | `INTEGER` | `integer` / `int` | Primitive cannot hold `null`; wrapper can hold `null` |
+| `long` / `Long` | `BIGINT` | `bigint` | Commonly used for identifier keys and counters |
+| `short` / `Short` | `SMALLINT` | `smallint` | Smaller range than `Integer` |
+| `boolean` / `Boolean` | `BOOLEAN` or equivalent type | `boolean`, `bit`, or numeric form | Depends on database/dialect boolean support |
+| `BigDecimal` | `NUMERIC` / `DECIMAL` | `numeric(p,s)`, `decimal(p,s)` | Should define precision/scale according to business requirements |
+| `float` / `Float` | `FLOAT` / `REAL` | `real` / `float` | Approximate floating-point; unsuitable for money requiring decimal accuracy |
+| `double` / `Double` | `DOUBLE` | `double precision` or equivalent | Has binary representation rounding error |
+| `LocalDate` | `DATE` | `date` | Calendar date only, no time or time zone |
+| `LocalTime` | `TIME` | `time` | Time of day only |
+| `LocalDateTime` | `TIMESTAMP` | `timestamp`, `datetime` | Carries no time zone information |
+| `Instant` | Timestamp mapping per Hibernate policy | `timestamp` or appropriate timezone type | Must check time configuration and dialect |
+| `OffsetDateTime` | Timestamp with/without timezone per strategy | `timestamp with time zone` or equivalent | Do not assume the database preserves the original offset |
+| `UUID` | `UUID`, `BINARY`, `VARCHAR`, or other type | `uuid`, `binary(16)`, `char(36)` | Depends on database capabilities and mapping overrides |
+| `byte[]` | `VARBINARY` | `varbinary`, `bytea`, `blob` | Binary data; `@Lob` changes mapping intent |
+| `Enum` | `TINYINT`/`SMALLINT` or string/native enum | `smallint`, `varchar`, native enum | Controlled via `@Enumerated` or custom mapping |
+| `Map<String, Object>` | Specialized JSON mapping when declared | `jsonb`, `json`, or other type | JSON is not inferred merely because the Java type is `Map` |
 
-Những ví dụ như `varchar(255)` hoặc `timestamp with time zone` mô tả **kết quả có thể có**, không có nghĩa Hibernate sẽ tạo đúng chuỗi DDL đó ở mọi cơ sở dữ liệu.
+Examples such as `varchar(255)` or `timestamp with time zone` describe **possible outcomes**, not a guarantee that Hibernate will generate that exact DDL string on every database.
 
-## 5. Ví dụ entity với nhiều kiểu dữ liệu
+## 5. Entity Example with Multiple Data Types
 
-Giả sử hệ thống bán hàng lưu sản phẩm, trạng thái và một tập thuộc tính mở rộng. Entity dưới đây dùng JPA annotation kết hợp một annotation Hibernate riêng để ánh xạ JSON:
+Suppose a sales system stores products, statuses, and a set of extended attributes. The entity below uses JPA annotations combined with a Hibernate-specific annotation for JSON mapping:
 
 ```java
 package com.example.catalog;
@@ -174,10 +174,10 @@ public class Product {
     private Map<String, Object> attributes;
 
     protected Product() {
-        // Constructor cần cho JPA/Hibernate.
+        // Constructor required by JPA/Hibernate.
     }
 
-    // Constructor và getter/setter nghiệp vụ được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 
 enum ProductStatus {
@@ -185,16 +185,16 @@ enum ProductStatus {
 }
 ```
 
-Ví dụ trên cho thấy:
+The example above demonstrates:
 
-- `UUID` ở Java được map đến kiểu SQL phù hợp dialect và chiến lược UUID; `GenerationType.UUID` là lựa chọn sinh định danh thuộc Jakarta Persistence phiên bản hiện đại.
-- `BigDecimal` chỉ định rõ precision/scale để schema thể hiện yêu cầu thập phân.
-- `boolean` thể hiện giá trị bắt buộc ở Java vì primitive không thể là `null`.
-- `LocalDate` biểu diễn ngày lịch, khác với một thời điểm cụ thể như `Instant`.
-- `@Enumerated(EnumType.STRING)` lưu tên hằng enum thay vì chỉ số thứ tự, giúp tránh vấn đề khi đảo thứ tự khai báo.
-- `@JdbcTypeCode(SqlTypes.JSON)` yêu cầu mapping JSON; cách lưu phụ thuộc database và thư viện hỗ trợ JSON hiện diện trên classpath.
+- `UUID` in Java is mapped to a SQL type matching the dialect and UUID strategy; `GenerationType.UUID` is the identifier generation option in modern Jakarta Persistence.
+- `BigDecimal` explicitly specifies precision/scale so the schema reflects decimal requirements.
+- `boolean` represents a required value in Java because a primitive cannot be `null`.
+- `LocalDate` represents a calendar date, distinct from a specific point in time such as `Instant`.
+- `@Enumerated(EnumType.STRING)` stores the enum constant name rather than its ordinal index, avoiding issues when declaration order changes.
+- `@JdbcTypeCode(SqlTypes.JSON)` requests JSON mapping; how it is stored depends on the database and the JSON support library present on the classpath.
 
-Với PostgreSQL, schema **có thể được thiết kế** như sau:
+With PostgreSQL, the schema **can be designed** as follows:
 
 ```sql
 CREATE TABLE products (
@@ -209,38 +209,38 @@ CREATE TABLE products (
 );
 ```
 
-Đây là DDL **minh họa để đọc mô hình**, không phải cam kết Hibernate sẽ xuất đúng từng dòng. Hibernate/dialect có thể chọn kiểu timestamp khác tùy cấu hình lưu thời gian, có thể bổ sung constraint cho enum hoặc sử dụng chi tiết DDL khác. Nếu sử dụng công cụ migration, schema cuối cùng được quyết định bởi các script migration đã áp dụng.
+This DDL is **illustrative for reading the model**, not a guarantee that Hibernate will emit these exact lines. Hibernate/the dialect may choose a different timestamp type depending on time-storage configuration, may add constraints for enums, or may use other DDL details. If migration tools are used, the final schema is determined by the applied migration scripts.
 
-## 6. Điều gì xảy ra khi Hibernate đọc và ghi một thuộc tính?
+## 6. What Happens When Hibernate Reads and Writes an Attribute?
 
-Xét entity có:
+Consider an entity with:
 
 ```java
 @Column(name = "price", precision = 14, scale = 2)
 private BigDecimal price;
 ```
 
-Khi chạy:
+When running:
 
 ```java
 Product product = session.find(Product.class, productId);
 BigDecimal currentPrice = product.getPrice();
 ```
 
-Hibernate phối hợp driver để đọc cột `price` từ JDBC `ResultSet`, dùng mapping chuyển dữ liệu thành `BigDecimal`, rồi đặt vào entity.
+Hibernate coordinates with the driver to read the `price` column from the JDBC `ResultSet`, uses the mapping to convert the data into a `BigDecimal`, and sets it on the entity.
 
-Khi ghi:
+When writing:
 
 ```java
 product.setPrice(new BigDecimal("159.90"));
-// Entity đang managed: khi flush, Hibernate có thể phát UPDATE tương ứng.
+// The entity is managed: upon flush, Hibernate may emit the corresponding UPDATE.
 ```
 
-Hibernate dựa vào Java type descriptor để nhận biết/thao tác giá trị, JDBC type descriptor để bind tham số cho `PreparedStatement`, còn database áp dụng quy tắc của cột `NUMERIC(14,2)`. Việc flush/commit thuộc cơ chế persistence và transaction, không do kiểu dữ liệu quyết định.
+Hibernate relies on the Java type descriptor to recognize/manipulate the value and the JDBC type descriptor to bind the parameter for the `PreparedStatement`, while the database enforces the rules of the `NUMERIC(14,2)` column. Flushing/committing belongs to persistence and transaction mechanics, not the data type itself.
 
-### Tại sao nên dùng tham số JDBC?
+### Why Use JDBC Parameters?
 
-Truy vấn có tham số như:
+A parameterized query such as:
 
 ```java
 List<Product> products = session.createQuery(
@@ -250,11 +250,11 @@ List<Product> products = session.createQuery(
  .getResultList();
 ```
 
-cho phép Hibernate bind đúng kiểu dữ liệu, đồng thời tránh việc ghép chuỗi chứa giá trị người dùng vào cú pháp SQL. Đừng tự đưa `BigDecimal`, ngày giờ hoặc UUID vào SQL bằng định dạng chuỗi thủ công nếu API hỗ trợ parameter binding.
+allows Hibernate to bind the proper data type while avoiding concatenating user-supplied values into SQL syntax. Never manually format `BigDecimal`, date/time, or UUID values into SQL strings when the API supports parameter binding.
 
-## 7. Kiểm soát kiểu cột bằng @Column
+## 7. Controlling Column Types with @Column
 
-`@Column` của Jakarta Persistence cung cấp metadata cột, ví dụ:
+Jakarta Persistence's `@Column` provides column metadata, for example:
 
 ```java
 @Column(name = "display_name", length = 120, nullable = false)
@@ -264,19 +264,19 @@ private String displayName;
 private BigDecimal amount;
 ```
 
-Các thuộc tính thường dùng:
+Commonly used attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên cột thực tế hoặc tên logic tùy naming strategy |
-| `length` | Độ dài áp dụng cho những kiểu dữ liệu có ý nghĩa độ dài, thường là chuỗi |
-| `precision` | Tổng độ chính xác số học của cột phù hợp |
-| `scale` | Số chữ số sau dấu thập phân |
-| `nullable` | Thông tin nullability cho mapping/DDL |
-| `unique` | Khai báo tính duy nhất phục vụ schema generation; không thay thế việc quản lý migration |
-| `columnDefinition` | Mẫu khai báo kiểu/cột SQL tùy chỉnh, phụ thuộc hệ quản trị |
+| `name` | Physical column name or logical name depending on the naming strategy |
+| `length` | Length applied to data types where length is meaningful, typically strings |
+| `precision` | Total numeric precision for applicable columns |
+| `scale` | Number of digits after the decimal point |
+| `nullable` | Nullability information for mapping/DDL |
+| `unique` | Declares uniqueness for schema generation; does not replace migration management |
+| `columnDefinition` | Custom SQL type/column declaration fragment, database-dependent |
 
-Ví dụ ép cú pháp DDL:
+Example forcing DDL syntax:
 
 ```java
 @Column(name = "attributes", columnDefinition = "jsonb")
@@ -284,22 +284,22 @@ Ví dụ ép cú pháp DDL:
 private Map<String, Object> attributes;
 ```
 
-`columnDefinition = "jsonb"` là chi tiết **PostgreSQL**, không portable sang mọi database. Nó tác động cách cột được định nghĩa trong DDL; `@JdbcTypeCode(SqlTypes.JSON)` lại chỉ định mapping JDBC cho dữ liệu JSON. **Một khai báo DDL không tự thay thế cấu hình chuyển đổi/bind dữ liệu.**
+`columnDefinition = "jsonb"` is a **PostgreSQL-specific** detail and is not portable across all databases. It affects how the column is defined in DDL; `@JdbcTypeCode(SqlTypes.JSON)` specifies the JDBC mapping for JSON data. **A DDL declaration does not replace data conversion/binding configuration.**
 
-### Annotation không tự đổi schema đang có
+### Annotations Do Not Automatically Alter an Existing Schema
 
-Nếu migration đã tạo cột `amount DECIMAL(10,2)` nhưng entity đổi sang `@Column(precision = 19, scale = 4)`, Hibernate không tự đảm bảo schema thực tế đã đổi. Điều này phụ thuộc chế độ schema management:
+If a migration created an `amount DECIMAL(10,2)` column and the entity changes to `@Column(precision = 19, scale = 4)`, Hibernate does not guarantee that the actual schema has changed. This depends on the schema management mode:
 
-- `validate`: kiểm tra tương thích schema ở thời điểm khởi tạo theo khả năng công cụ; không sửa bảng.
-- `create` / `create-drop`: tạo lại schema theo cấu hình, có thể gây mất dữ liệu và chỉ phù hợp môi trường được kiểm soát.
-- `update`: cố gắng cập nhật một phần schema; không nên xem như phương án migration đầy đủ.
-- Công cụ như Flyway/Liquibase: quản lý lịch sử thay đổi DDL tường minh trong hệ thống triển khai.
+- `validate`: checks schema compatibility at startup within tool capabilities; does not modify tables.
+- `create` / `create-drop`: recreates the schema per configuration; can cause data loss and is only suitable for controlled environments.
+- `update`: attempts partial schema updates; should not be treated as a full migration solution.
+- Tools like Flyway/Liquibase: explicitly manage DDL change history in deployed systems.
 
-Ngay cả khi `validate` chạy thành công, vẫn cần migration/constraint và kiểm tra tích hợp thực tế cho những yêu cầu dữ liệu quan trọng.
+Even when `validate` succeeds, you still need migrations/constraints and real integration tests for critical data requirements.
 
-## 8. @JdbcTypeCode: lựa chọn kiểu JDBC có chủ đích
+## 8. @JdbcTypeCode: Intentional JDBC Type Selection
 
-Trong Hibernate ORM 6.x, annotation `@JdbcTypeCode` cho phép chọn mã kiểu JDBC/Hibernate `SqlTypes` mà attribute sẽ sử dụng:
+In Hibernate ORM 6.x, the `@JdbcTypeCode` annotation lets you choose the JDBC/Hibernate `SqlTypes` code that an attribute will use:
 
 ```java
 import org.hibernate.annotations.JdbcTypeCode;
@@ -309,26 +309,26 @@ import org.hibernate.type.SqlTypes;
 private Map<String, Object> metadata;
 ```
 
-`SqlTypes` bao gồm các mã tương ứng với `java.sql.Types` và những mã mở rộng của Hibernate cho loại dữ liệu chuyên biệt. Không nên hiểu một mã `SqlTypes` là tên cột SQL cố định: cùng `SqlTypes.JSON`, dialect có thể quyết định cách tạo/bind JSON khác nhau giữa các database.
+`SqlTypes` includes codes matching `java.sql.Types` as well as Hibernate extension codes for specialized data types. Do not treat a `SqlTypes` code as a fixed SQL column name: for the same `SqlTypes.JSON`, dialects may decide how to create/bind JSON differently across databases.
 
-### Khi nào dùng?
+### When to Use It?
 
-- Khi kiểu Java cho phép nhiều cách lưu trữ và bạn cần chọn cách tương ứng với schema.
-- Khi dùng loại dữ liệu riêng như JSON và dialect/driver có hỗ trợ.
-- Khi mapping mặc định không khớp với một schema đã tồn tại.
+- When a Java type allows multiple storage representations and you need to select the one matching the schema.
+- When using specialized types like JSON and the dialect/driver supports them.
+- When the default mapping does not match an existing schema.
 
-### Các giới hạn
+### Limitations
 
-- Database và JDBC driver phải hỗ trợ cách bind và đọc dữ liệu tương ứng.
-- Với JSON, Hibernate có thể cần thư viện JSON mapper thích hợp, ví dụ Jackson hoặc JSON-B tùy cấu hình và phiên bản.
-- Ép kiểu JDBC khác mặc định chưa chắc đã hợp lệ với Java type đã khai báo. Nếu cách chuyển đổi không được hỗ trợ, bạn sẽ cần converter hoặc type mapping tùy chỉnh.
-- DDL, mã kiểu JDBC và dữ liệu Java cần thống nhất. Chỉ chỉnh một trong ba lớp có thể làm xuất hiện lỗi chạy hoặc lỗi schema validation.
+- The database and JDBC driver must support binding and reading that data representation.
+- For JSON, Hibernate may require a suitable JSON mapper library, such as Jackson or JSON-B depending on configuration and version.
+- Forcing a non-default JDBC type may not be valid for the declared Java type. If the conversion is unsupported, you will need a converter or custom type mapping.
+- DDL, JDBC type code, and Java data must agree. Changing only one of the three layers can cause runtime errors or schema validation failures.
 
-## 9. AttributeConverter: chuyển đổi giá trị nghiệp vụ
+## 9. AttributeConverter: Converting Business Values
 
-**`AttributeConverter<X, Y>`** của Jakarta Persistence cho phép chuyển giữa **kiểu ứng dụng `X`** và **kiểu lưu trữ `Y`** mà persistence provider có thể ánh xạ tiếp xuống JDBC.
+Jakarta Persistence's **`AttributeConverter<X, Y>`** converts between an **application type `X`** and a **storage type `Y`** that the persistence provider can further map to JDBC.
 
-Ví dụ ứng dụng muốn giữ kiểu enum ở Java nhưng lưu mã trạng thái ngắn vào cột `VARCHAR(1)`:
+For example, an application wants to keep an enum type in Java while storing a short status code in a `VARCHAR(1)` column:
 
 ```java
 public enum ReviewState {
@@ -373,7 +373,7 @@ public class ReviewStateConverter
 }
 ```
 
-Sử dụng trong entity:
+Usage in an entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -384,64 +384,64 @@ import jakarta.persistence.Convert;
 private ReviewState reviewState;
 ```
 
-Luồng ánh xạ:
+Mapping flow:
 
 ```text
 ReviewState.APPROVED (Java enum)
     ↓ AttributeConverter<ReviewState, String>
-"A" (Java String dùng cho JDBC mapping)
+"A" (Java String used for JDBC mapping)
     ↓ JDBC VARCHAR
-'A' (VARCHAR(1) trong database)
+'A' (VARCHAR(1) in database)
 ```
 
-Không đặt `@Enumerated` trên cùng thuộc tính khi đã chọn converter cho enum: đây là **hai cách biểu diễn khác nhau**. Với converter `autoApply = true`, hãy cân nhắc phạm vi tự áp dụng để tránh chuyển đổi ngoài ý muốn trong các entity khác.
+Do not place `@Enumerated` on the same attribute when you have chosen a converter for the enum: these are **two different ways of representing the value**. With `autoApply = true` converters, carefully consider the auto-apply scope to avoid unintended conversions in other entities.
 
-**Phạm vi của converter:** nó biến đổi giá trị giữa hai kiểu Java; `Y` tiếp tục cần JDBC mapping phù hợp. Converter không phải một phép tạo column DDL tùy ý và không thay thế database constraint.
+**Scope of a converter:** it transforms values between two Java types; `Y` still requires an appropriate JDBC mapping. A converter is not an arbitrary column DDL generator and does not replace database constraints.
 
-## 10. Các trường hợp đặc biệt dễ gây sai lệch
+## 10. Edge Cases That Easily Cause Discrepancies
 
-### 10.1. BigDecimal, precision và scale
+### 10.1. BigDecimal, Precision, and Scale
 
 ```java
 @Column(precision = 12, scale = 2)
 private BigDecimal totalAmount;
 ```
 
-`BigDecimal` ưu tiên cho tiền và số thập phân chính xác, nhưng phải quản lý:
+`BigDecimal` is preferred for money and exact decimals, but you must manage:
 
-- **Precision/scale:** ví dụ `9999999999.99` đã dùng đủ 12 chữ số khi tính 10 chữ số nguyên và 2 chữ số thập phân.
-- **Làm tròn:** nếu phép tính sinh nhiều chữ số phần thập phân, dùng `RoundingMode` có chủ đích, không trông chờ database tự cắt theo cách mong muốn.
-- **So sánh trong Java:** `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` trả về `false` vì khác scale, còn `compareTo(...)` cho kết quả bằng nhau về giá trị số học. Logic nghiệp vụ cần chọn cách so sánh phù hợp.
+- **Precision/scale:** for example, `9999999999.99` already uses all 12 digits when counting 10 integer digits and 2 fractional digits.
+- **Rounding:** if a calculation produces extra fractional digits, apply an explicit `RoundingMode` rather than expecting the database to truncate as desired.
+- **Comparison in Java:** `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` returns `false` because their scales differ, whereas `compareTo(...)` indicates numerical equality. Business logic must choose the appropriate comparison method.
 
-`float` và `double` lưu số nhị phân gần đúng, không thay thế `BigDecimal` cho tổng tiền cần chính xác.
+`float` and `double` store approximate binary numbers and must not replace `BigDecimal` for monetary totals requiring accuracy.
 
-### 10.2. LocalDate, LocalDateTime, Instant và OffsetDateTime
+### 10.2. LocalDate, LocalDateTime, Instant, and OffsetDateTime
 
-Các kiểu thời gian biểu diễn những khái niệm khác nhau:
+Temporal types represent distinct concepts:
 
-| Kiểu Java | Ngữ nghĩa | Một lựa chọn sử dụng |
+| Java Type | Semantics | Example Use Case |
 |---|---|---|
-| `LocalDate` | Ngày theo lịch, không thời gian/múi giờ | Ngày sinh, ngày phát hành |
-| `LocalTime` | Giờ trong ngày, không ngày/múi giờ | Giờ mở cửa định kỳ |
-| `LocalDateTime` | Ngày + giờ địa phương, không định danh múi giờ/offset | Lịch hẹn theo giờ địa phương khi đã có ngữ cảnh vùng |
-| `Instant` | Một thời điểm tuyệt đối trên UTC timeline | Thời gian tạo/sửa bản ghi, audit |
-| `OffsetDateTime` | Ngày giờ kèm offset tại thời điểm biểu diễn | Dữ liệu tích hợp có offset cần xử lý rõ ràng |
-| `ZonedDateTime` | Ngày giờ gắn với `ZoneId` và quy tắc múi giờ | Đặt lịch theo khu vực, xử lý DST |
+| `LocalDate` | Calendar date, no time or time zone | Birth date, release date |
+| `LocalTime` | Time of day, no date or time zone | Recurring opening hours |
+| `LocalDateTime` | Local date + time, no time zone/offset identifier | Appointments in local time when regional context already exists |
+| `Instant` | An absolute point on the UTC timeline | Record creation/update time, audit |
+| `OffsetDateTime` | Date/time with an offset at the represented point | Integration data carrying an offset needing explicit handling |
+| `ZonedDateTime` | Date/time tied to a `ZoneId` and time zone rules | Regional scheduling, DST handling |
 
-Không giả định database lưu được đầy đủ `ZoneId` hoặc giữ nguyên offset người dùng gửi. Nhiều hệ quản trị chuẩn hóa thông tin thời gian khi ghi cột timezone-aware, và cách Hibernate xử lý còn phụ thuộc chiến lược `TimeZoneStorage`/dialect.
+Do not assume the database stores a full `ZoneId` or preserves the exact offset sent by the user. Many database systems normalize temporal information when writing timezone-aware columns, and Hibernate's handling also depends on its `TimeZoneStorage`/dialect strategy.
 
-Ví dụ:
+For example:
 
 ```java
 private LocalDate birthday;
 private Instant createdAt;
 ```
 
-`birthday` là một **ngày lịch** nên không cần chuyển sang `Instant`. `createdAt` đại diện cho một **thời điểm toàn cục**, nên nên có chính sách nhất quán về lưu/đọc mốc thời gian.
+`birthday` is a **calendar date** and does not need to be converted to an `Instant`. `createdAt` represents a **global point in time**, so there should be a consistent policy for storing and reading timestamps.
 
-Khi tích hợp nhiều dịch vụ, quy định rõ time zone của ứng dụng, database session, JDBC driver và JSON serialization. Với stack cũ dùng `java.sql.Timestamp` hoặc `java.util.Date`, cần kiểm tra cách Hibernate ánh xạ và chuẩn hóa thời gian; đừng suy ra từ riêng tên kiểu cột.
+When integrating multiple services, explicitly specify the time zones of the application, database session, JDBC driver, and JSON serialization. For legacy stacks using `java.sql.Timestamp` or `java.util.Date`, inspect how Hibernate maps and normalizes time rather than inferring from the column type name alone.
 
-### 10.3. Enum: tên hay thứ tự?
+### 10.3. Enum: Name or Ordinal?
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -449,38 +449,38 @@ Khi tích hợp nhiều dịch vụ, quy định rõ time zone của ứng dụn
 private OrderStatus status;
 ```
 
-Với `EnumType.STRING`, database thường lưu tên như `"SHIPPED"`. Với `EnumType.ORDINAL`, database lưu vị trí số của hằng trong danh sách enum. **Đổi thứ tự enum sẽ làm ý nghĩa dữ liệu ordinal đã lưu thay đổi**, có thể dẫn đến lỗi nghiêm trọng nhưng khó nhận biết.
+With `EnumType.STRING`, the database typically stores names like `"SHIPPED"`. With `EnumType.ORDINAL`, the database stores the numeric position of the constant in the enum list. **Changing enum declaration order changes the meaning of previously stored ordinal data**, which can lead to severe yet silent bugs.
 
-Vì vậy, khi các hằng enum có thể thay đổi theo thời gian, lưu tên hoặc một mã ổn định qua converter thường dễ bảo trì hơn. Việc đổi tên hằng cũng là thay đổi schema dữ liệu và có thể cần migration.
+Therefore, when enum constants may evolve over time, storing the name or a stable code via a converter is generally more maintainable. Renaming a constant is also a data schema change and may require migration.
 
-Một số dialect/Hibernate version có hỗ trợ native enum SQL; đây là lựa chọn riêng về DDL và binding, không tự suy ra mọi database đều dùng `varchar` cho `EnumType.STRING`.
+Some dialects/Hibernate versions support SQL native enums; that is a separate DDL and binding choice, so do not assume every database uses `varchar` for `EnumType.STRING`.
 
 ### 10.4. UUID
 
-`java.util.UUID` có thể được lưu:
+`java.util.UUID` can be stored:
 
-- Bằng kiểu `UUID` riêng của hệ quản trị, như PostgreSQL.
-- Dưới dạng 16 byte binary khi schema/driver phù hợp.
-- Dưới dạng chuỗi, thường 36 ký tự bao gồm dấu gạch nối.
+- Using the database's native `UUID` type, such as in PostgreSQL.
+- As 16-byte binary when the schema/driver supports it appropriately.
+- As a string, typically 36 characters including hyphens.
 
-Các cách lưu có khác biệt về kích thước, đọc/ghi và tính portable. Khi mapping một schema có sẵn, hãy xác định rõ cột hiện có thay vì mặc định mọi database đều hỗ trợ native `uuid`. Đồng thời phân biệt **cách sinh UUID** với **cách lưu UUID**: `@GeneratedValue(strategy = GenerationType.UUID)` liên quan sinh ID, không tự quy định cú pháp cột mà mọi dialect phải dùng.
+These storage options differ in size, read/write behavior, and portability. When mapping an existing schema, verify the existing column rather than assuming all databases support native `uuid`. Also distinguish **how a UUID is generated** from **how a UUID is stored**: `@GeneratedValue(strategy = GenerationType.UUID)` relates to ID generation and does not dictate a single column syntax for all dialects.
 
-### 10.5. JSON và cấu trúc linh hoạt
+### 10.5. JSON and Flexible Structures
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> attributes;
 ```
 
-Mapping JSON hữu ích khi một số thuộc tính linh hoạt, nhưng vẫn cần chọn schema phù hợp:
+JSON mapping is useful when certain attributes are flexible, but you still need an appropriate schema design:
 
-- Database có thể dùng `json`, `jsonb` hoặc kiểu dữ liệu/biểu diễn khác.
-- JSON mapper và Jackson/JSON-B dependency phải tương thích với cấu hình Hibernate.
-- Các khóa và kiểu dữ liệu bên trong JSON thường không được database kiểm tra giống các cột quan hệ thông thường.
-- Việc query theo trường JSON, lập index JSON và di chuyển giữa các database phụ thuộc vào chức năng riêng của hệ quản trị.
-- Đừng chuyển các dữ liệu cần join, unique constraint hoặc transaction chặt chẽ thành JSON chỉ vì mapping JSON tiện.
+- The database may use `json`, `jsonb`, or another type/representation.
+- The JSON mapper and Jackson/JSON-B dependencies must be compatible with the Hibernate configuration.
+- Keys and data types inside JSON are typically not validated by the database like regular relational columns.
+- Querying by JSON fields, indexing JSON, and migrating between databases depend on database-specific features.
+- Do not turn data that requires joins, unique constraints, or strict transactions into JSON simply because JSON mapping is convenient.
 
-### 10.6. Chuỗi dài, nhị phân và LOB
+### 10.6. Long Strings, Binary Data, and LOBs
 
 ```java
 @Column(length = 2000)
@@ -490,24 +490,24 @@ private String description;
 private byte[] attachment;
 ```
 
-`@Lob` biểu thị loại dữ liệu large object phù hợp, thường liên quan `BLOB` với dữ liệu nhị phân hoặc `CLOB` với dữ liệu ký tự. Cách lưu và truy cập LOB khác nhau giữa database/driver. **`@Lob` không đơn giản là “VARCHAR rất dài”**. Với văn bản dài, nên xem xét mapping kiểu chuỗi dài thích hợp với dialect và schema; với file lớn, cân nhắc yêu cầu streaming, backup, dung lượng và kiến trúc lưu trữ trước khi đặt vào database.
+`@Lob` indicates an appropriate large object data type, typically `BLOB` for binary data or `CLOB` for character data. LOB storage and access vary across databases and drivers. **`@Lob` is not simply a "very long VARCHAR"**. For long text, evaluate a long-string mapping suited to your dialect and schema; for large files, weigh streaming, backup, storage capacity, and architecture requirements before placing them in the database.
 
-### 10.7. Nullable và kiểu primitive/wrapper
+### 10.7. Nullability and Primitive/Wrapper Types
 
 ```java
-private int quantity;      // Luôn có giá trị Java, mặc định 0.
-private Integer discount;  // Có thể null.
+private int quantity;      // Always has a Java value, defaults to 0.
+private Integer discount;  // Can be null.
 ```
 
-Database có thể chứa `NULL` cho `discount` nếu schema cho phép. Ngược lại, `int` không biểu diễn được `NULL` trong Java; không nên chọn primitive cho cột nullable nếu nghiệp vụ cần phân biệt "chưa có giá trị" với số `0`.
+The database can contain `NULL` for `discount` if the schema allows it. Conversely, `int` cannot represent `NULL` in Java; avoid primitives for nullable columns if business logic must distinguish "no value yet" from `0`.
 
-`@Column(nullable = false)`, `@NotNull` của Jakarta Validation, `NOT NULL` trong database và nullability của kiểu Java có **các cơ chế tác động khác nhau**. Để dữ liệu an toàn, chúng nên được thiết kế nhất quán và kiểm tra cả ở tầng ứng dụng lẫn schema thực tế.
+`@Column(nullable = false)`, Jakarta Validation's `@NotNull`, database `NOT NULL`, and Java type nullability operate through **different enforcement mechanisms**. For data safety, they should be designed consistently and verified at both the application layer and the actual schema.
 
-## 11. Dialect quyết định mức độ tương thích
+## 11. Dialect Determines Compatibility
 
-**Hibernate Dialect** nắm những khác biệt giữa các hệ quản trị: kiểu dữ liệu hỗ trợ, cách sinh SQL, cú pháp phân trang, hàm SQL, chiến lược xử lý identity/sequence và các chi tiết schema.
+**Hibernate Dialect** encapsulates differences across database systems: supported data types, SQL generation, pagination syntax, SQL functions, identity/sequence strategies, and schema details.
 
-Ví dụ cùng một mô hình Java:
+For example, the same Java model:
 
 ```java
 private UUID id;
@@ -515,95 +515,95 @@ private boolean enabled;
 private BigDecimal balance;
 ```
 
-có thể được tạo thành các kiểu cột khác nhau tùy database và phiên bản Hibernate:
+may produce different column types depending on the database and Hibernate version:
 
-| Yêu cầu | PostgreSQL | Các database khác |
+| Requirement | PostgreSQL | Other Databases |
 |---|---|---|
-| UUID | Có kiểu `uuid` riêng | Có thể cần `binary(16)`, `char(36)` hoặc hỗ trợ native tùy hệ quản trị |
-| Boolean | `boolean` | Có thể là `bit`, số hoặc kiểu boolean |
-| Decimal | `numeric(p,s)` | `decimal(p,s)` hay cú pháp tương đương |
-| JSON | `json` / `jsonb` | Có thể hỗ trợ JSON native hoặc cách biểu diễn khác |
-| Timestamp và time zone | Các kiểu timestamp riêng | Hỗ trợ và ngữ nghĩa về timezone khác nhau |
+| UUID | Has native `uuid` type | May need `binary(16)`, `char(36)`, or native support depending on DBMS |
+| Boolean | `boolean` | May be `bit`, numeric, or a boolean type |
+| Decimal | `numeric(p,s)` | `decimal(p,s)` or equivalent syntax |
+| JSON | `json` / `jsonb` | May have native JSON support or an alternative representation |
+| Timestamp and time zone | Specific timestamp types | Timezone support and semantics differ |
 
-Không nên đem một `columnDefinition` vốn chỉ hợp lệ trên PostgreSQL sang Oracle hay SQL Server rồi kỳ vọng Hibernate tự chuyển đổi cú pháp đó. Việc dùng annotation JPA không đồng nghĩa mọi chi tiết schema đều portable.
+Never take a `columnDefinition` that is only valid on PostgreSQL to Oracle or SQL Server and expect Hibernate to translate that syntax automatically. Using JPA annotations does not mean every schema detail is portable.
 
-Trong Hibernate 6.x, dialect thường có thể tự suy ra từ JDBC metadata nếu truy cập database thích hợp. Có thể cấu hình rõ `hibernate.dialect` khi hệ thống cần, nhưng phải chọn dialect phù hợp với đúng phiên bản Hibernate và DB đang chạy.
+In Hibernate 6.x, the dialect can usually be inferred automatically from JDBC metadata when the database is accessible. You can explicitly configure `hibernate.dialect` when needed, provided it matches the exact Hibernate version and running database.
 
-## 12. Một lỗi ánh xạ thường xuất hiện ở đâu?
+## 12. Where Do Mapping Errors Commonly Appear?
 
-### Lỗi tại bootstrap/schema validation
+### Errors at Bootstrap/Schema Validation
 
-Ví dụ entity dùng `UUID` nhưng schema là `VARCHAR(36)`, còn Hibernate/dialect suy ra JDBC type khác. Bật chế độ validate có thể phát hiện mismatch ở giai đoạn khởi tạo:
+For example, the entity uses `UUID` while the schema has `VARCHAR(36)`, and Hibernate/the dialect infers a different JDBC type. Enabling validation mode can detect mismatches at startup:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-Thông báo có thể nhắc tới kiểu cột dự kiến và kiểu được metadata JDBC của database báo về. Cách xử lý là xác định:
+The error message may mention the expected column type and the type reported by the database's JDBC metadata. To troubleshoot, identify:
 
-1. Kiểu Java thực tế của field.
-2. Kiểu JDBC Hibernate đang chọn (mặc định hay có override).
-3. Kiểu cột thực tế trong database.
-4. Dialect, driver và phiên bản Hibernate.
-5. Migration cần thay schema hay mapping cần sửa cho tương thích.
+1. The actual Java type of the field.
+2. The JDBC type Hibernate is selecting (default or overridden).
+3. The actual column type in the database.
+4. The dialect, driver, and Hibernate version.
+5. Whether the schema needs a migration or the mapping needs adjustment for compatibility.
 
-Không sửa một cách mù quáng bằng `columnDefinition` nếu vấn đề thật sự là binder JDBC hoặc converter.
+Do not blindly patch with `columnDefinition` when the real issue is the JDBC binder or a converter.
 
-### Lỗi khi bind tham số
+### Errors During Parameter Binding
 
-Một giá trị Java chưa có mapping phù hợp, hoặc JDBC driver không hỗ trợ kiểu được chỉ định, có thể gây lỗi khi Hibernate chuẩn bị/executing SQL. Lỗi này có thể chỉ xuất hiện khi insert, update hoặc filter theo trường đó.
+A Java value without a suitable mapping, or a JDBC driver that does not support the specified type, can fail when Hibernate prepares/executes SQL. This error might surface only during inserts, updates, or filtering on that field.
 
-### Lỗi khi đọc kết quả
+### Errors When Reading Results
 
-Ví dụ database trả chuỗi không hợp lệ cho một enum converter, số vượt phạm vi Java type hoặc timestamp có cách diễn giải khác dự kiến. Trường hợp này xuất hiện khi JDBC/extractor hoặc converter chuyển dữ liệu thành giá trị Java.
+For instance, the database returns an invalid string for an enum converter, a number exceeds the Java type's range, or a timestamp is interpreted differently than expected. This occurs when the JDBC extractor or converter transforms database data into a Java value.
 
-### Dữ liệu không lỗi nhưng sai nghĩa
+### Data Without Exceptions, Yet Semantically Wrong
 
-Đây là nhóm khó phát hiện hơn:
+This category is harder to detect:
 
-- Số tiền bị làm tròn ngoài ý muốn khi scale của cột quá nhỏ.
-- Ngày giờ lệch giờ do chuyển đổi timezone không nhất quán.
-- Enum ordinal trỏ tới trạng thái khác sau khi đổi thứ tự khai báo.
-- Giá trị `NULL` bị hiểu thành `0` trong logic nghiệp vụ.
-- Chuỗi bị cắt/ngăn bởi giới hạn cột hoặc sự khác biệt về collation.
+- Monetary amounts rounded unexpectedly when column scale is too small.
+- Timestamps shifted by hours due to inconsistent timezone conversions.
+- Enum ordinals pointing to different states after reordering declarations.
+- `NULL` values interpreted as `0` in business logic.
+- Strings truncated/rejected due to column limits or collation differences.
 
-Thử nghiệm bằng dữ liệu biên và dữ liệu thực tế thường cần thiết để phát hiện lỗi ngữ nghĩa này.
+Testing with boundary values and realistic data is usually necessary to catch these semantic errors.
 
-## 13. Quy trình thiết kế kiểu dữ liệu cho một thuộc tính mới
+## 13. Workflow for Designing Data Types for a New Attribute
 
-Giả sử cần lưu `subtotal` của đơn hàng.
+Suppose you need to store an order's `subtotal`.
 
-**Bước 1 — Xác định ngữ nghĩa nghiệp vụ.** Đây là số tiền thập phân có tối đa hai chữ số phần lẻ và cần tính chính xác.
+**Step 1 — Define the business semantics.** This is a decimal monetary amount with at most two fractional digits that requires exact calculation.
 
-**Bước 2 — Chọn kiểu Java.** Dùng `BigDecimal` thay vì `double`:
+**Step 2 — Choose the Java type.** Use `BigDecimal` instead of `double`:
 
 ```java
 private BigDecimal subtotal;
 ```
 
-**Bước 3 — Chọn ràng buộc cột và JDBC mapping.** Nếu không có yêu cầu đặc biệt, Hibernate thường suy ra JDBC numeric/decimal. Khai báo precision và scale:
+**Step 3 — Choose column constraints and JDBC mapping.** Without special requirements, Hibernate typically infers JDBC numeric/decimal. Declare precision and scale:
 
 ```java
 @Column(name = "subtotal", nullable = false, precision = 18, scale = 2)
 private BigDecimal subtotal;
 ```
 
-**Bước 4 — Quản lý schema thực tế.** Với PostgreSQL, migration có thể tạo:
+**Step 4 — Manage the physical schema.** With PostgreSQL, a migration may create:
 
 ```sql
 ALTER TABLE orders
     ADD COLUMN subtotal NUMERIC(18, 2) NOT NULL;
 ```
 
-Nếu bảng đã có dữ liệu, migration cần xử lý backfill/default phù hợp trước khi áp `NOT NULL`; câu `ALTER TABLE` ở trên chỉ là ví dụ minh họa cho bảng đáp ứng điều kiện.
+If the table already contains data, the migration must handle backfill/defaults appropriately before applying `NOT NULL`; the `ALTER TABLE` statement above is only an illustrative example for a table meeting that condition.
 
-**Bước 5 — Đảm bảo tính hợp lệ.** Kiểm tra tổng tiền không âm bằng validation/domain logic hoặc database `CHECK` nếu là invariant quan trọng; `precision` và `scale` không tự đảm bảo yêu cầu số tiền không âm.
+**Step 5 — Enforce validity.** Verify non-negative amounts via validation/domain logic or a database `CHECK` constraint if it is a critical invariant; `precision` and `scale` do not enforce non-negativity on their own.
 
-**Bước 6 — Kiểm tra đường đi đọc/ghi.** Lưu, truy vấn và đọc lại các giá trị biên như `0.00`, `9999999999999999.99` trong database test thực tế để xác nhận driver, mapping và schema cùng hiểu giá trị như mong đợi.
+**Step 6 — Verify the read/write path.** Persist, query, and read back boundary values such as `0.00` and `9999999999999999.99` against a real test database to confirm the driver, mapping, and schema interpret the values as expected.
 
-## 14. Bài thực hành ngắn
+## 14. Short Practice Exercise
 
-Giả sử có entity:
+Given the entity:
 
 ```java
 @Entity
@@ -620,15 +620,15 @@ class Shipment {
 }
 ```
 
-Hãy tự thiết kế mapping cho các yêu cầu:
+Design the mapping for these requirements:
 
-1. `id` lưu bằng native UUID trong PostgreSQL.
-2. `shippedDate` là ngày gửi hàng, không phải timestamp.
-3. `shippingFee` được lưu chính xác đến hai chữ số thập phân và có giới hạn đủ cho chi phí lớn.
-4. `status` không bị thay đổi ý nghĩa chỉ vì thứ tự enum đổi.
-5. Database bảo vệ các constraint quan trọng khi dữ liệu được ghi từ ứng dụng khác.
+1. `id` is stored as a native UUID in PostgreSQL.
+2. `shippedDate` is a shipping date, not a timestamp.
+3. `shippingFee` is stored accurately to two decimal places with enough capacity for large fees.
+4. `status` does not change meaning merely because enum order changes.
+5. The database protects critical constraints when data is written from other applications.
 
-Một phương án tham khảo:
+One reference solution:
 
 ```java
 @Entity
@@ -653,23 +653,23 @@ class Shipment {
 }
 ```
 
-Với PostgreSQL, schema cần có các cột tương ứng như `uuid`, `date`, `numeric(16,2)` và một cách lưu enum phù hợp dialect/thiết kế. Nếu muốn bảo vệ tính hợp lệ của `shipping_fee` ở database, có thể thêm `CHECK (shipping_fee >= 0)` trong migration.
+For PostgreSQL, the schema should have corresponding columns such as `uuid`, `date`, `numeric(16,2)`, and an enum storage approach suited to the dialect/design. To protect the validity of `shipping_fee` in the database, you can add `CHECK (shipping_fee >= 0)` in the migration.
 
-Lưu ý: `shippedDate` nullable hay bắt buộc còn phụ thuộc nghiệp vụ, ví dụ đơn hàng chưa gửi thì chưa có ngày gửi.
+Note: whether `shippedDate` is nullable or required depends on business logic—for example, an unshipped order does not yet have a shipped date.
 
-## 15. Những nguyên tắc cần ghi nhớ
+## 15. Key Principles to Remember
 
-1. **Bắt đầu từ ngữ nghĩa dữ liệu.** Ngày lịch, thời điểm tuyệt đối, tiền và chuỗi ký tự có yêu cầu khác nhau.
-2. **Phân biệt ba lớp.** Java type quyết định giá trị trong entity; JDBC type quyết định giao tiếp JDBC; SQL column type quyết định lưu trữ tại database.
-3. **Hiểu mặc định trước khi override.** Hibernate có mapping mặc định cho các kiểu cơ bản, nhưng `@JdbcTypeCode`, converter và mapping tùy chỉnh có thể cần cho schema hoặc kiểu chuyên biệt.
-4. **Không nhầm DDL với runtime binding.** `@Column(columnDefinition = "...")` mô tả cú pháp cột; nó không tự đảm bảo JDBC biết chuyển đổi một object Java bất kỳ.
-5. **Chú ý dialect và driver.** PostgreSQL `uuid/jsonb`, boolean hoặc timezone không có nghĩa tương đương tuyệt đối trên mọi database.
-6. **Đồng bộ mapping với migration.** Entity annotation, JDBC type và schema thực tế phải thống nhất; dùng schema validation và kiểm tra với database mục tiêu.
-7. **Thử dữ liệu biên.** Số thập phân, enum, timestamp và giá trị `null` dễ phát sinh lỗi ngầm nếu chỉ kiểm tra dữ liệu bình thường.
+1. **Start from data semantics.** Calendar dates, absolute instants, money, and character strings have different requirements.
+2. **Distinguish the three layers.** The Java type governs entity values; the JDBC type governs JDBC communication; the SQL column type governs database storage.
+3. **Understand defaults before overriding.** Hibernate has default mappings for basic types, though `@JdbcTypeCode`, converters, and custom mappings may be needed for specific schemas or specialized types.
+4. **Do not confuse DDL with runtime binding.** `@Column(columnDefinition = "...")` describes column syntax; it does not ensure JDBC knows how to convert an arbitrary Java object.
+5. **Pay attention to dialect and driver.** PostgreSQL `uuid/jsonb`, booleans, or time zones do not have identical equivalents across all databases.
+6. **Keep mappings synchronized with migrations.** Entity annotations, JDBC types, and the physical schema must align; use schema validation and test against the target database.
+7. **Test boundary data.** Decimals, enums, timestamps, and `null` values easily produce silent bugs if you only test normal data.
 
-Hiểu được đường đi **Java type → Hibernate JavaType/JdbcType → JDBC → SQL column type** sẽ giúp bạn đọc mapping nhanh hơn, debug lỗi kiểu dữ liệu đúng tầng và thiết kế schema an toàn hơn khi thay đổi database hoặc nâng cấp Hibernate ORM.
+Understanding the path **Java type → Hibernate JavaType/JdbcType → JDBC → SQL column type** helps you read mappings faster, debug type errors at the right layer, and design safer schemas when changing databases or upgrading Hibernate ORM.
 
-### Tài liệu chính thức để tìm hiểu thêm
+### Official Documentation for Further Reading
 
 - [Hibernate ORM — User Guide, Basic Types](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#basic)
 - [Hibernate ORM — Type System](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#basic-type)

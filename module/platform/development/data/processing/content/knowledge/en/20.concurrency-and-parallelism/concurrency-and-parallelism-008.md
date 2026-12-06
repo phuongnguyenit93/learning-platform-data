@@ -1,102 +1,102 @@
-# Tính kết hợp và khả năng phân chia của phép tính
+# Associativity and Decomposability of Computations
 
-> **Đồng thời và song song · DATA_PROCESSING** — Một pipeline dữ liệu có thể chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp trên một luồng Java, nhiều thread trong cùng JVM hoặc hàng trăm partition trong một hệ thống phân tán. Để chia một phép tính cho nhiều worker rồi gộp kết quả mà vẫn đúng, không thể chỉ thêm `parallelStream()` hoặc chia danh sách thành các đoạn bất kỳ. Phải biết **phép gộp có tính kết hợp không**, **đơn vị kết quả trung gian có đủ thông tin không**, **dữ liệu nào có thể phân chia độc lập** và **thứ tự/khóa/việc chống trùng có làm đổi ngữ nghĩa không**. Bài này tập trung vào những điều kiện ấy, dùng Java Collections và Stream API để thực hành, đồng thời chỉ ra các ràng buộc khi áp dụng cho batch, streaming, cửa sổ thời gian và hệ thống phân tán.
+> **Concurrency and Parallelism · DATA_PROCESSING** — A data pipeline can normalize, filter, transform, join, group, and aggregate on a single Java thread, multiple threads in one JVM, or hundreds of partitions in a distributed system. Splitting a computation across workers and merging their results accurately requires more than adding `parallelStream()` or slicing a list arbitrarily. You must know **whether the merge operation is associative**, **whether intermediate state carries enough information**, **which data splits independently**, and **whether order, keys, or deduplication alter semantics**. This lesson examines these conditions, using Java Collections and the Stream API for practice while highlighting constraints for batch, streaming, time windows, and distributed systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu **tính kết hợp** (*associativity*), **phần tử đơn vị** (*identity*) và phân biệt chúng với **tính giao hoán** (*commutativity*).
-2. Giải thích vì sao `SUM`, `COUNT`, `MIN`, `MAX` có thể gộp từng phần trong điều kiện phù hợp, nhưng **trung bình của các trung bình** thường sai.
-3. Thiết kế **trạng thái trung gian đủ thông tin** (*sufficient partial state*) cho average, weighted average, variance, count distinct, top-K và các chỉ số theo nhóm.
-4. Xác định ranh giới **phân vùng dữ liệu, gộp partial result, sắp xếp và khử trùng xuyên partition**.
-5. Dùng Java 17 với `Stream`, `Collectors.toMap`, `BigDecimal`, `record` và `parallelStream()` để so sánh kết quả tuần tự, gộp các shard theo nhiều thứ tự và tính song song.
-6. Nhận biết các phép tính **không kết hợp** (trừ, chia, làm tròn sớm), sai số số thực dấu phẩy động và nguy cơ sửa shared mutable state khi chạy song song.
-7. Hiểu vì sao các bảo đảm về tính đúng trong batch/streaming/phân tán còn phụ thuộc **dedup, join cardinality, event-time window, state, checkpoint, idempotency và backpressure**, không chỉ một công thức cộng.
-8. Đặt ra những phép **đối soát** để kiểm chứng kết quả cuối, kết quả theo khóa và kết quả qua nhiều cách chia dữ liệu.
+1. State **associativity** and **identity**, and distinguish them from **commutativity**.
+2. Explain why `SUM`, `COUNT`, `MIN`, and `MAX` can merge partially under proper conditions, whereas **averaging averages** is usually wrong.
+3. Design **sufficient partial state** for average, weighted average, variance, count distinct, top-K, and grouped metrics.
+4. Define boundaries for **data partitioning, partial result merging, sorting, and cross-partition deduplication**.
+5. Use Java 17 with `Stream`, `Collectors.toMap`, `BigDecimal`, `record`, and `parallelStream()` to compare sequential execution, varied shard merge orders, and parallel execution.
+6. Recognize **non-associative** operations (subtraction, division, premature rounding), floating-point rounding errors, and hazards of mutating shared mutable state in parallel.
+7. Understand why correctness guarantees in batch/streaming/distributed systems also depend on **dedup, join cardinality, event-time windows, state, checkpoints, idempotency, and backpressure**, not just an addition formula.
+8. Establish **reconciliation** checks verifying final results, per-key results, and invariance across data splits.
 
-## 2. Vì sao bài toán phân chia xuất hiện trong xử lý dữ liệu?
+## 2. Why Does Partitioning Appear in Data Processing?
 
-Giả sử có 90 triệu đơn hàng. Một máy có thể lọc và cộng doanh thu tuần tự, nhưng khi dữ liệu lớn cần chia công việc cho nhiều CPU hoặc nhiều worker:
+Suppose there are 90 million orders. A single machine can filter and sum revenue sequentially, yet at large scale work must be split across multiple CPUs or workers:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu đã xác định phạm vi"] --> B["Parse + validate + dedup"]
-    B --> C["Phân vùng / shuffle theo khóa"]
+    A["Scoped input data"] --> B["Parse + validate + dedup"]
+    B --> C["Partition / shuffle by key"]
     C --> P1["Worker A<br/>partial aggregate"]
     C --> P2["Worker B<br/>partial aggregate"]
     C --> P3["Worker C<br/>partial aggregate"]
-    P1 --> M["Merge cùng khóa"]
+    P1 --> M["Merge same keys"]
     P2 --> M
     P3 --> M
-    M --> V["Finalize + đối soát"]
-    V --> O["Kết quả công bố"]
+    M --> V["Finalize + reconcile"]
+    V --> O["Published result"]
 ```
 
-Ý tưởng: thay vì gom toàn bộ dữ liệu vào một worker, mỗi worker tạo **một phần kết quả**, sau đó hợp nhất.
+Idea: instead of funneling all records into one worker, each worker computes **a partial result**, then all partials merge.
 
-Với tổng doanh thu:
+For total revenue:
 
 ```text
 Partition A: 100 + 200 = 300
 Partition B:  50 + 150 = 200
 Partition C:  80 + 120 = 200
 
-Tổng: 300 + 200 + 200 = 700
+Total: 300 + 200 + 200 = 700
 ```
 
-Nhưng nếu mỗi partition trả về **trung bình**:
+Yet if each partition returns its **average**:
 
 ```text
 Partition A: [10, 20]      → AVG = 15
 Partition B: [100]         → AVG = 100
 
-AVG(15, 100) = 57.5           ← SAI
+AVG(15, 100) = 57.5           ← WRONG
 AVG(10, 20, 100) = 130/3
-                 ≈ 43.3333   ← ĐÚNG
+                 ≈ 43.3333   ← RIGHT
 ```
 
-Lý do: một partial average **không thể hiện có bao nhiêu phần tử**. Muốn phân chia phép trung bình, phải lưu **`(sum,count)`**, rồi chia **một lần ở cuối**.
+Reason: a partial average **does not capture how many elements it covers**. To distribute an average, store **`(sum,count)`** and divide **once at the end**.
 
-**Bài toán cốt lõi không phải “chia được input hay không”, mà là “có tạo được state trung gian và phép merge bảo toàn ý nghĩa kết quả không”.**
+**The core question is not "can the input be split?", but "can we define intermediate state and a merge operator that preserve result semantics?"**
 
-## 3. Tính kết hợp (associativity)
+## 3. Associativity
 
-Cho phép toán nhị phân `⊕` trên các trạng thái `a`, `b`, `c` cùng miền giá trị. Phép toán có **tính kết hợp** nếu:
+Given a binary operator `⊕` over states `a`, `b`, `c` from the same domain, the operation is **associative** if:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c)
 \]
 
-Với phép cộng số nguyên trong miền không gây tràn:
+For integer addition within non-overflow bounds:
 
 \[
 (10+20)+30=10+(20+30)=60.
 \]
 
-Nhờ vậy có thể tính:
+Therefore you can compute:
 
 ```text
 ((A merge B) merge C)
-hoặc
+or
 (A merge (B merge C))
 ```
 
-mà không đổi kết quả ngữ nghĩa.
+without changing semantic results.
 
-### 3.1. Phần tử đơn vị (*identity*)
+### 3.1. Identity element
 
-Giá trị `e` là phần tử đơn vị nếu:
+Value `e` is an identity element if:
 
 \[
 e\oplus a=a\oplus e=a.
 \]
 
-Với tổng là `0`; với đếm là `0`; với nối danh sách là danh sách rỗng. Nếu một phép merge có tính kết hợp và phần tử đơn vị thì cấu trúc đó là **monoid**.
+For sum it is `0`; for count it is `0`; for list concatenation it is the empty list. An associative merge paired with an identity element forms a **monoid**.
 
-Monoid hữu ích trong hệ thống dữ liệu vì worker có thể nhận partition **rỗng** và vẫn trả một state hợp lệ để gộp với phần còn lại.
+Monoids are valuable in data systems because a worker receiving an **empty** partition still produces a valid state to merge with the rest.
 
-Ví dụ:
+Example:
 
 ```java
 record Totals(long count, BigDecimal sum) {
@@ -112,51 +112,51 @@ record Totals(long count, BigDecimal sum) {
 }
 ```
 
-State `(count,sum)` có đơn vị `(0,0)`; phép `combine` gộp từng thành phần.
+State `(count,sum)` has identity `(0,0)`; `combine` merges component-wise.
 
-### 3.2. Tính giao hoán (*commutativity*) là thuộc tính khác
+### 3.2. Commutativity is a separate property
 
-Phép toán **giao hoán** nếu:
+An operation is **commutative** if:
 
 \[
 a\oplus b=b\oplus a.
 \]
 
-- Cộng số nguyên là **kết hợp và giao hoán** (trong miền kết quả hợp lệ).
-- Nối chuỗi là **kết hợp nhưng không giao hoán**: `"A"+"B" = "AB"` khác `"BA"`.
-- Trừ không kết hợp: `(10-4)-2=4`, còn `10-(4-2)=8`.
-- Phép chia không kết hợp: `(16/4)/2=2`, còn `16/(4/2)=8`.
+- Integer addition is **associative and commutative** (within valid range).
+- String concatenation is **associative but NOT commutative**: `"A"+"B" = "AB"` differs from `"BA"`.
+- Subtraction is non-associative: `(10-4)-2=4`, while `10-(4-2)=8`.
+- Division is non-associative: `(16/4)/2=2`, while `16/(4/2)=8`.
 
-**Cần phân biệt rõ:**
+**Keep them distinct:**
 
-- *Chỉ thay cách đặt ngoặc/gộp partial* → tính **kết hợp** là điều kiện chính.
-- *Đổi cả thứ tự các partial hoặc các phần tử* → **giao hoán** hoặc cơ chế giữ thứ tự cần được xét thêm.
-- *Chia thành nhóm khác nhau* → còn phải bảo đảm mọi phần tử được tính đúng số lần, cùng một khóa và cùng quy tắc tiền xử lý.
+- *Changing only parenthesization/grouping of partials* → **associativity** is the primary condition.
+- *Reordering partials or elements* → **commutativity** or order-preserving mechanisms must also be checked.
+- *Splitting into different groups* → every element must still count the right number of times, share the exact same key, and follow identical preprocessing rules.
 
-Một phép nối chuỗi có thể được chia để tính song song nhưng phải có quy tắc **giữ đúng thứ tự đầu vào**, không tùy tiện merge theo thứ tự worker hoàn thành.
+String concatenation can be split for parallel computation, yet requires rules **preserving input order** rather than merging arbitrarily by worker completion order.
 
-### 3.3. Tính kết hợp không đồng nghĩa phép toán có phép nghịch đảo
+### 3.3. Associativity does not imply invertibility
 
-Cộng có phép trừ để rút đóng góp cũ. `MIN` có tính kết hợp nhưng không thể khôi phục giá trị nhỏ thứ hai từ **chỉ một số nhỏ nhất** khi số nhỏ nhất bị xóa.
+Addition has subtraction to retract old contributions. `MIN` is associative, yet you cannot recover the second-smallest value from **just the minimum** when the minimum is deleted.
 
-Ví dụ:
+Example:
 
 ```text
 MIN([2,5,8]) = 2
-Xóa phần tử 2 → MIN mới = 5
+Delete element 2 → new MIN = 5
 
-Chỉ biết state MIN=2 không đủ để tìm MIN mới.
+Knowing only state MIN=2 is insufficient to find the new MIN.
 ```
 
-Tương tự, `SUM` dễ gộp nhưng nếu phải xóa/sửa một giao dịch mà không còn giá trị đóng góp cũ, state chỉ có SUM cũng không đủ để xác định khoản cần trừ.
+Similarly, `SUM` merges easily, yet if a transaction must be deleted/updated without knowing its old contribution, a state storing only `SUM` cannot deduce the amount to subtract.
 
-## 4. Khả năng phân chia (*decomposability*) của một phép tính
+## 4. Decomposability of a Computation
 
-Giả sử tập bản ghi `D` được tách thành các tập `D1, D2, ..., Dk`. Một phép tổng hợp phân chia tốt thường có ba hàm:
+Suppose dataset `D` splits into `D1, D2, ..., Dk`. A well-decomposable aggregation typically has three functions:
 
-- `lift(event)`: biến một bản ghi thành **partial state**.
-- `combine(a,b)`: gộp hai partial state **cùng ý nghĩa và cùng khóa**.
-- `finish(state)`: tạo chỉ số cuối từ state đã gộp.
+- `lift(event)`: maps a single record into a **partial state**.
+- `combine(a,b)`: merges two partial states **sharing meaning and key**.
+- `finish(state)`: derives the final metric from the merged state.
 
 \[
 \operatorname{result}(D)
@@ -166,7 +166,7 @@ Giả sử tập bản ghi `D` được tách thành các tập `D1, D2, ..., Dk
 \right).
 \]
 
-Với các partition đã chia đúng và không trùng không thiếu:
+Across disjoint, complete partitions:
 
 \[
 \bigoplus_{x\in D}\operatorname{lift}(x)
@@ -177,9 +177,9 @@ Với các partition đã chia đúng và không trùng không thiếu:
 \right).
 \]
 
-**Điều kiện:** các partition phải thực sự đại diện cho tập `D` theo ngữ nghĩa cần tính. Nếu một event xuất hiện hai lần ở hai partition nhưng hợp đồng chỉ cho đếm một lần, việc hợp nhất các tổng **đã đếm trùng** không làm chúng tự trở nên đúng.
+**Condition:** partitions must genuinely represent `D` under the target semantics. If one event appears in two partitions when the contract requires counting it once, merging **already double-counted** totals will not make them correct.
 
-### 4.1. Ví dụ `SUM` và `COUNT`
+### 4.1. `SUM` and `COUNT` example
 
 ```text
 lift(amount) = (count=1, sum=amount)
@@ -191,7 +191,7 @@ finish((c,s))
   = count=c, sum=s
 ```
 
-Có thể kết hợp mọi partial theo cây:
+Partials can merge in a tree:
 
 ```text
            (count=7, sum=440000)
@@ -201,9 +201,9 @@ Có thể kết hợp mọi partial theo cây:
            A       B       C       D
 ```
 
-Chiều sâu cây gộp có thể nhỏ hơn so với cộng tuần tự, nhưng chi phí shuffle/network/state cần được cân nhắc.
+Tree depth can be shallower than sequential summation, though shuffle/network/state costs must be weighed.
 
-### 4.2. Ví dụ `AVG`
+### 4.2. `AVG` example
 
 ```text
 lift(amount) = (sum=amount, count=1)
@@ -212,10 +212,10 @@ combine((s1,c1),(s2,c2))
   = (s1+s2,c1+c2)
 
 finish((sum,count))
-  = sum / count, chỉ chia và làm tròn cuối cùng
+  = sum / count, dividing and rounding only at the end
 ```
 
-Với `[10,20]` và `[100]`:
+With `[10,20]` and `[100]`:
 
 ```text
 partial A = (30,2)
@@ -225,162 +225,162 @@ merged = (130,3)
 AVG = 130/3 ≈ 43.3333
 ```
 
-**Không lấy AVG của các AVG** nếu trọng số/tổng số bản ghi của từng partial khác nhau.
+**Never take the AVG of AVGs** when partitions hold unequal weights/record counts.
 
 ### 4.3. Weighted average
 
-Trung bình có trọng số:
+Weighted average:
 
 \[
 \bar{x}_w =
 \frac{\sum_i w_i x_i}{\sum_i w_i}.
 \]
 
-State cần gộp là `(weightedSum, weightSum)`. Chỉ lưu partial weighted average rồi lấy trung bình các partial là sai khi tổng trọng số khác nhau. Nếu `weightSum=0` hoặc trọng số âm bị cấm theo nghiệp vụ, phải có chính sách kiểm tra riêng.
+Mergeable state is `(weightedSum, weightSum)`. Storing only partial weighted averages and averaging them is wrong whenever total weights differ. If `weightSum=0` or negative weights are forbidden by business rules, enforce explicit validation policies.
 
-### 4.4. Khi không có partial state kích thước cố định
+### 4.4. When fixed-size partial state does not exist
 
-Một số phép tính chính xác cần lưu nhiều thông tin:
+Some exact computations require large state:
 
-- **COUNT DISTINCT chính xác:** có thể giữ một `Set<key>` rồi hợp nhất bằng **hợp tập**; phép hợp có kết hợp, giao hoán và tính lặp không làm đổi kết quả. Nhưng bộ nhớ có thể tăng theo số key duy nhất.
-- **Median/percentile chính xác của dữ liệu tùy ý:** thường cần đủ thông tin về phân phối (ví dụ danh sách/sắp thứ tự hoặc cấu trúc tương đương); không thể suy ra từ một vài số `sum,count,min,max`.
-- **Top-K chính xác:** có thể giữ K ứng viên tốt nhất trong từng partition rồi gộp/top-K lại nếu có một **thứ tự tổng quát nhất quán**, ràng buộc hòa/tie-break và cùng tập ứng viên; nếu cần đối phó deletion hoặc join sau đó, phải xét lưu thêm.
-- **Approximate distinct/quantiles:** thuật toán sketch có state hữu hạn hơn, nhưng là **xấp xỉ** với sai số/độ tin cậy riêng; để merge được phải tương thích cấu hình hash, seed, precision và phiên bản.
+- **Exact `COUNT DISTINCT`:** maintain a `Set<key>` and merge by **set union**; union is associative, commutative, and idempotent. Memory, however, grows with distinct keys.
+- **Exact median/percentile over arbitrary data:** generally requires full distribution details (e.g., sorted lists or equivalent structures); it cannot be derived from a few scalars like `sum,count,min,max`.
+- **Exact Top-K:** keep the best K candidates per partition and re-select top-K on merge, provided there is a **consistent total order**, tie-breaker, and identical candidate scope; supporting deletions or downstream joins may require retaining more.
+- **Approximate distinct/quantiles:** sketch algorithms have bounded state, yet are **approximate** with error/confidence bounds; merging requires matching hash functions, seeds, precision, and versions.
 
-**Phân chia được** không có nghĩa “luôn giữ được state nhỏ”. Có thể merge đúng nhưng chi phí trung gian vẫn quá lớn.
+**Decomposable** does not mean **"small constant-size state."** An operation may merge cleanly yet incur huge intermediate state costs.
 
-## 5. Bảng lựa chọn partial state
+## 5. Partial State Selection Table
 
-| Chỉ số | Partial state phù hợp | Phép gộp | Có thể chia trực tiếp? | Điều kiện cần chú ý |
+| Metric | Appropriate partial state | Merge op | Directly splittable? | Key caveats |
 |---|---|---|---|---|
-| `SUM(amount)` | Tổng `BigDecimal` hoặc integer đơn vị nhỏ nhất | Cộng | Có | Không làm tròn sớm, không đếm trùng |
-| `COUNT` | Số lượng nguyên | Cộng | Có | Nguy cơ overflow nếu miền quá lớn |
-| `MIN`, `MAX` | Giá trị cực trị hoặc `Optional` | Min/max | Có | Không dễ retract khi phần tử cực trị bị xóa |
-| `AVG` | `(sum,count)` | Cộng từng thành phần | Có, **nếu giữ state đủ** | Chia cuối, xử lý count=0 |
-| Weighted average | `(Σw·x,Σw)` | Cộng từng thành phần | Có, nếu giữ state đủ | Đơn vị, trọng số và miền |
-| `COUNT DISTINCT` chính xác | `Set<ID>` | Hợp tập | Có, nhưng state có thể lớn | Quy tắc chuẩn hóa ID xuyên partition |
-| Median chính xác | Phân phối đủ chi tiết / dữ liệu đã sắp | Merge phân phối | Có điều kiện, state lớn | Không suy ra từ sum/count |
-| Top-K | Tập K ứng viên có thứ tự tổng quát | Merge rồi chọn K | Có điều kiện | Tie-break ổn định, cùng tiêu chí |
-| Variance | `(count,mean,M2)` hoặc thống kê đủ | Công thức merge Welford phù hợp | Có điều kiện | Sai số floating-point, miền giá trị |
-| First/last theo timestamp | Ứng viên có khóa thời gian và tie-break | Chọn min/max theo thứ tự tổng quát | Có điều kiện | Không dùng thứ tự worker hoàn thành |
-| `STRING_AGG` có thứ tự | Chuỗi + metadata vị trí / danh sách | Nối **đúng thứ tự** | Có điều kiện | Không giao hoán; không merge tùy ý |
-| `COUNT DISTINCT` bằng tổng các count từng shard | Một số nguyên mỗi shard | Cộng | **Thường không** | Cùng ID có thể nằm nhiều shard |
-| Median từ `(sum,count)` | Chỉ hai số | Không có phép merge đủ | **Không** | Đã mất phân phối cần thiết |
-| `A - B - C` | Một số sau trừ từng bước | Trừ tùy thứ tự | **Không** | Phép trừ không kết hợp |
+| `SUM(amount)` | Total in `BigDecimal` or integer minor units | Add | Yes | Avoid early rounding and double-counting |
+| `COUNT` | Integer count | Add | Yes | Overflow risk if domain is huge |
+| `MIN`, `MAX` | Extremum or `Optional` | Min/max | Yes | Hard to retract when extremum is deleted |
+| `AVG` | `(sum,count)` | Component-wise add | Yes, **if sufficient state kept** | Divide at end; handle `count=0` |
+| Weighted average | `(Σw·x,Σw)` | Component-wise add | Yes, if sufficient state kept | Units, weights, and domain |
+| Exact `COUNT DISTINCT` | `Set<ID>` | Set union | Yes, though state can grow huge | Consistent ID normalization across partitions |
+| Exact median | Detailed distribution / sorted data | Distribution merge | Conditionally, large state | Cannot derive from `sum/count` |
+| Top-K | K candidates under total ordering | Merge then pick K | Conditionally | Stable tie-breaker, uniform criteria |
+| Variance | `(count,mean,M2)` or sufficient stats | Valid Welford merge formula | Conditionally | Floating-point errors, numeric range |
+| First/last by timestamp | Candidate with time key and tie-breaker | Min/max under total order | Conditionally | Never use worker completion order |
+| Ordered `STRING_AGG` | String + position metadata / list | Concatenate **in order** | Conditionally | Non-commutative; no arbitrary merge |
+| `COUNT DISTINCT` via sum of shard counts | One integer per shard | Add | **Usually no** | Same ID can appear in multiple shards |
+| Median from `(sum,count)` | Just two numbers | No sufficient merge exists | **No** | Distribution information already lost |
+| `A - B - C` | Number after stepwise subtraction | Order-dependent subtraction | **No** | Subtraction is non-associative |
 
-## 6. Những yêu cầu vượt ngoài tính kết hợp
+## 6. Requirements Beyond Associativity
 
-### 6.1. Phân vùng phải đúng đơn vị nghiệp vụ
+### 6.1. Partitioning must match the business grain
 
-Nếu báo cáo tính doanh thu theo `(windowStart, region)`, mỗi event đủ điều kiện phải được định danh, lọc và gán **đúng nhóm** trước khi gộp partial.
+If a report tracks revenue by `(windowStart, region)`, each eligible event must be identified, filtered, and assigned **its exact group** before merging partials.
 
 ```text
-Kết quả cuối theo group key g
-  = merge tất cả đóng góp của g
+Final result for group key g
+  = merge of all contributions for g
 ```
 
-Gộp tổng **Bắc** với tổng **Nam** rồi cố phân lại vùng sau khi đã mất `region` là không thể. Một scalar `sum=440000` không chứa đủ thông tin để tái phân nhóm thành bốn khóa.
+Merging the **North** total with the **South** total and then trying to split regions again after dropping `region` is impossible. A scalar `sum=440000` lacks the information needed to reconstruct four separate keys.
 
-### 6.2. Phép `map/filter` phải cùng hợp đồng ở mọi worker
+### 6.2. `map/filter` must obey the exact same contract on every worker
 
-Hai worker phải thống nhất:
+All workers must agree on:
 
-- Chuẩn hóa ID, kiểu dữ liệu và null policy.
-- Đơn vị số tiền, độ chính xác/scale và quy tắc làm tròn.
-- Trạng thái nghiệp vụ nào được tính (ví dụ `PAID`).
-- `ZoneId`, event time và ranh giới cửa sổ `[start,end)`.
-- Snapshot/phiên bản tham chiếu khi join.
-- Chính sách xử lý bản lỗi, duplicate, update và refund.
+- ID normalization, data types, and null policies.
+- Monetary units, precision/scale, and rounding rules.
+- Which business statuses qualify (e.g., `PAID`).
+- `ZoneId`, event time, and window boundaries `[start,end)`.
+- Reference snapshot/version when joining.
+- Handling of invalid records, duplicates, updates, and refunds.
 
-Nếu worker A nhóm theo UTC còn worker B nhóm theo `Asia/Ho_Chi_Minh`, thì **cả hai có thể cộng tiền chính xác nhưng gộp ra báo cáo sai** vì key ngày khác nghĩa.
+If worker A groups by UTC while worker B groups by `Asia/Ho_Chi_Minh`, **both can add money accurately yet merge into a corrupted report** because the day keys mean different things.
 
-### 6.3. Global dedup không thể thay bằng dedup riêng từng partition
+### 6.3. Global dedup cannot be replaced by per-partition dedup
 
-Giả sử:
+Suppose:
 
 ```text
 Partition A: E01=100000, E02=80000
 Partition B: E02=80000, E03=50000
 ```
 
-Nếu `E02` chỉ là **một sự kiện được gửi lại**, thì:
+If `E02` is simply **one re-sent event**, then:
 
 ```text
-SUM riêng A = 180000
-SUM riêng B = 130000
-SUM partial = 310000        ← Sai, E02 tính hai lần
+Separate SUM A = 180000
+Separate SUM B = 130000
+Partial SUM    = 310000     ← Wrong, E02 counted twice
 
-SUM theo các eventId duy nhất
+SUM over unique eventIds
 = 100000 + 80000 + 50000
-= 230000                  ← Đúng
+= 230000                    ← Right
 ```
 
-Tính kết hợp của phép cộng **không tự loại bản trùng**. Có thể xử lý bằng:
+Associativity of addition **does not remove duplicates**. Handle it by:
 
-1. Repartition/shuffle tất cả bản ghi theo `eventId`, dedup với một chủ sở hữu key, rồi repartition theo `groupKey` để tổng hợp.
-2. Dùng unique constraint/idempotency store có transaction theo `eventId`.
-3. Giữ một cấu trúc đủ thông tin về event (ví dụ `Map<eventId,amount>`) và hợp nhất theo ID với chính sách **xung đột**, rồi mới tính tổng.
+1. Repartitioning/shuffling all records by `eventId`, deduplicating under one key owner, then repartitioning by `groupKey` to aggregate.
+2. Using a unique constraint / transactional idempotency store keyed by `eventId`.
+3. Retaining sufficient event info (e.g., `Map<eventId,amount>`) and merging by ID with a **conflict** policy before summing.
 
-Cách thứ ba có thể làm state rất lớn; cần tính toán trade-off về retention và replay. **Không gộp hai số sum đã loại riêng từng shard rồi kỳ vọng chúng tự sửa duplicate xuyên shard.**
+Option 3 can bloat state; weigh retention and replay trade-offs. **Never merge two per-shard deduplicated sums expecting them to eliminate cross-shard duplicates.**
 
-### 6.4. Join phải giữ đúng cardinality
+### 6.4. Joins must preserve cardinality
 
-Một phép join nhiều–một có thể an toàn cho doanh thu đơn hàng **nếu khóa tham chiếu duy nhất**. Nếu join một đơn với nhiều item rồi lại nhiều promotion, phép nhân dòng có thể khiến một đơn xuất hiện sáu lần.
+A many-to-one join can be safe for order revenue **if the reference key is unique**. Joining an order against multiple items and then multiple promotions multiplies rows, making one order appear six times.
 
 ```text
 Order O1: amount=100
-Items: 2 dòng
-Promotions: 3 dòng
+Items: 2 rows
+Promotions: 3 rows
 
-Join cả hai bảng theo orderId
-→ 2 × 3 = 6 dòng
+Join both tables by orderId
+→ 2 × 3 = 6 rows
 
-SUM(order.amount) trên 6 dòng = 600 ← Sai
+SUM(order.amount) over 6 rows = 600 ← Wrong
 ```
 
-Dù SUM có kết hợp và phân tán tốt đến đâu, **grain đã sai** nên kết quả vẫn sai. Cần chọn phép join phù hợp, tổng hợp trước, dùng semi join/anti join hoặc xác định lại đơn vị đo. Một phép tổng hợp chia được **không sửa được lỗi nhân dòng ở bước join**.
+No matter how associative and distributed `SUM` is, **the grain is broken**, so the result is wrong. Pick the right join, pre-aggregate, use semi/anti joins, or redefine the metric unit. A decomposable aggregation **cannot fix row multiplication from an earlier join**.
 
-### 6.5. Trạng thái hiện hành và sự kiện ledger là hai mô hình khác nhau
+### 6.5. Current state and ledger events are two different models
 
-Nếu nguồn gửi snapshot:
+If the source emits snapshots:
 
 ```text
 O101/v1 PAID 100000
 O101/v2 PAID 120000
 ```
 
-thì chỉ cộng hai bản sẽ ra `220000`, sai nếu KPI là **doanh thu trạng thái hiện hành**. Cần chọn version thắng và **rút đóng góp cũ**:
+adding both yields `220000`, wrong if the KPI is **current-state revenue**. Pick the winning version and **retract the old contribution**:
 
 \[
 \mathrm{newTotal}=\mathrm{oldTotal}-100000+120000.
 \]
 
-Nếu nguồn gửi **bút toán** `PaymentCaptured` và `RefundIssued`, cả hai đều có ý nghĩa riêng; phải áp dụng ledger/delta theo loại sự kiện, không giữ một bản mới nhất theo `orderId`.
+If the source emits **ledger entries** `PaymentCaptured` and `RefundIssued`, both carry distinct meaning; apply ledger/delta rules per event type instead of keeping only the latest record per `orderId`.
 
-**Tính kết hợp được áp dụng sau khi đã quyết định đúng “mỗi record đóng góp gì”.**
+**Associativity applies only after deciding accurately "what each record contributes."**
 
-## 7. Phép tính không kết hợp, sai số và làm tròn
+## 7. Non-Associative Operations, Errors, and Rounding
 
-### 7.1. Trừ, chia và chọn theo thứ tự đến
+### 7.1. Subtraction, division, and arrival-order selection
 
 ```text
 (100 - 30) - 20 = 50
 100 - (30 - 20) = 90
 ```
 
-Không được thay phép tính trừ tuần tự bằng `reduce`/`parallelStream` với một combiner trừ bất kỳ.
+Never replace sequential subtraction with `reduce`/`parallelStream` using an arbitrary subtraction combiner.
 
-Nếu nghiệp vụ yêu cầu `100 - SUM(refunds)`, hãy mô hình hóa:
+If business logic needs `100 - SUM(refunds)`, model it as:
 
 ```text
 SUM(paymentCredits) - SUM(refunds)
 ```
 
-hoặc mỗi bút toán là một đóng góp có dấu được định nghĩa, rồi **cộng** các đóng góp. Việc dùng dấu âm cần kèm kiểm tra domain, ID và quy tắc replay để tránh refund bị trừ hai lần.
+or define each ledger entry as a signed contribution and **sum** those contributions. Signed amounts must come with domain checks, IDs, and replay rules so refunds are never subtracted twice.
 
-### 7.2. Floating-point thường không kết hợp theo toán máy
+### 7.2. Floating-point arithmetic is generally non-associative in hardware
 
-`double` có làm tròn nhị phân. Ví dụ:
+`double` uses binary rounding. Example:
 
 ```java
 double a = 1e16;
@@ -390,87 +390,87 @@ double c = 1.0;
 double left = (a + b) + c;
 double right = a + (b + c);
 
-// left thường là 1.0, right thường là 0.0
+// left is typically 1.0, right is typically 0.0
 ```
 
-Trong toán thực phép cộng kết hợp, nhưng **cộng `double` trên máy không có kết quả bit-for-bit bất biến khi thay thứ tự gộp**. Một parallel reduction có thể dùng cây merge khác và cho sai khác nhỏ.
+In pure math addition is associative, yet **machine `double` addition is not bit-for-bit invariant when merge order changes**. A parallel reduction can pick a different merge tree and produce slight discrepancies.
 
-Biện pháp:
+Mitigations:
 
-- Dùng **integer đơn vị nhỏ nhất** với kiểm tra overflow nếu phù hợp.
-- Dùng **`BigDecimal`** cho tiền, giữ scale/rounding rõ; không chia/làm tròn giữa các partial.
-- Nếu bắt buộc dùng floating-point cho thống kê, đặt tiêu chí sai số/tolerance và chọn thuật toán giảm sai số thích hợp.
-- Không hứa mọi kết quả `double` song song giống bit-by-bit kết quả tuần tự.
+- Use **integer minor units** with overflow checks where appropriate.
+- Use **`BigDecimal`** for money, keeping clear scale/rounding; never divide/round inside partials.
+- If floating-point is unavoidable for statistics, establish error tolerances and use error-reducing summation algorithms.
+- Never promise `double` parallel outputs are bit-by-bit identical to sequential runs.
 
-### 7.3. Làm tròn sớm làm mất thông tin
+### 7.3. Premature rounding loses information
 
-Ví dụ hai shard có trung bình:
+Consider two shards with averages:
 
 ```text
 Shard A: [1, 2] → AVG = 1.5
 Shard B: [100]  → AVG = 100
 ```
 
-Nếu làm tròn từng shard thành số nguyên rồi cộng/trung bình, không còn dữ liệu để tính trung bình toàn cục chính xác. Ngay cả khi trả partial ở dạng decimal, nếu chỉ trả `avg` mà không trả `count`, vẫn không đủ.
+Rounding each shard to an integer before adding/averaging destroys the data needed for an exact global average. Even returning decimal `avg` without `count` is insufficient.
 
-**Giữ `sum,count` và làm tròn ở bước `finish`**, với chính sách `RoundingMode` được ghi rõ.
+**Retain `sum,count` and round only in `finish`**, using an explicitly documented `RoundingMode`.
 
-### 7.4. Tràn số và miền giá trị
+### 7.4. Overflow and value ranges
 
-Phép cộng `long` chỉ đúng theo ý nghĩa số học mong muốn **nếu không tràn**. Trong Java:
+`long` addition matches true arithmetic **only without overflow**. In Java:
 
 ```java
 long count = Math.addExact(partA, partB);
 ```
 
-`Math.addExact` ném ngoại lệ nếu vượt giới hạn `long`. Một số phép cộng theo kiểu số nguyên tràn vòng có thể vẫn có tính kết hợp trên miền bit, nhưng **không còn biểu thị số lượng thực đúng nghĩa**. Khi dữ liệu rất lớn, cần xử lý overflow rõ, không âm thầm trả số âm.
+`Math.addExact` throws an exception if `long` range is exceeded. Two's-complement wraparound addition remains bitwise associative, yet **no longer represents true counts**. At very large scales, handle overflow explicitly rather than silently producing negative numbers.
 
-### 7.5. `BigDecimal` và scale
+### 7.5. `BigDecimal` and scale
 
-`new BigDecimal("10.0")` và `new BigDecimal("10.00")` có `compareTo(...) == 0` nhưng `equals(...)` có thể khác vì scale. Khi so trạng thái/đối soát:
+`new BigDecimal("10.0")` and `new BigDecimal("10.00")` satisfy `compareTo(...) == 0` while `equals(...)` can be false due to differing scales. For comparisons/reconciliation:
 
-- Chốt chuẩn scale/đơn vị trước khi lưu.
-- Hoặc so tiền theo `compareTo` nếu chỉ quan tâm giá trị số học.
-- Không lấy `stripTrailingZeros` hay `setScale` tùy ý nếu nghiệp vụ cần giữ precision nguyên gốc.
+- Standardize canonical scale/units before storing.
+- Or compare amounts with `compareTo` when only numeric equality matters.
+- Never strip trailing zeros or call `setScale` arbitrarily if business rules preserve original precision.
 
-Ví dụ code bên dưới dùng **VND nguyên**, chuẩn hóa `BigDecimal` về scale 0 trước khi tạo state, nên so sánh các `record`/`Map` có thể dùng `equals` nhất quán.
+The code example below uses **integer VND**, normalizing `BigDecimal` to scale 0 before building state so `equals` comparisons across `record`/`Map` stay consistent.
 
-## 8. Java 17: cùng kết quả khi tổng hợp tuần tự, theo partition và song song
+## 8. Java 17: Identical Results Across Sequential, Partitioned, and Parallel Runs
 
-Bài thực hành dùng **ba file/partition mô phỏng** với bản gửi lại xuyên partition. Trước khi chia tính toán theo `(windowStart,region)`, ví dụ sẽ:
+This exercise uses **three simulated files/partitions** containing a cross-partition duplicate delivery. Before splitting calculations by `(windowStart,region)`, the example:
 
-1. Parse/validate từng dòng; dòng lỗi được đếm riêng.
-2. Dedup theo `eventId` trên **toàn bộ phạm vi ba partition mô phỏng**; cùng ID mà payload sau chuẩn hóa khác nhau là xung đột.
-3. Lọc `PAID`; đơn `CANCELLED` hợp lệ nhưng không tính.
-4. Join snapshot `customerId → region` (N:1); bản không match đếm riêng.
-5. Căn cửa sổ tumbling năm phút theo **event time UTC** bằng `Instant`.
-6. Phân **những đóng góp hợp lệ** thành ba shard rồi tạo partial `(count,sum)` cho từng `WindowKey`.
-7. Gộp partial theo thứ tự xuôi, thứ tự ngược và so với `parallelStream()`.
-8. Chỉ **ở cuối** tính giá trị trung bình `sum/count` cho từng nhóm.
+1. Parses/validates each row; invalid rows are counted separately.
+2. Deduplicates by `eventId` across **all three simulated partitions**; matching IDs with differing normalized payloads trigger conflicts.
+3. Filters `PAID`; `CANCELLED` orders are valid but excluded.
+4. Joins an immutable `customerId → region` snapshot (N:1); unmatched rows are counted separately.
+5. Aligns 5-minute tumbling windows by **UTC event time** using `Instant`.
+6. Splits **valid contributions** into three shards and computes `(count,sum)` partials per `WindowKey`.
+7. Merges partials in forward order, reverse order, and compares against `parallelStream()`.
+8. Computes group average `sum/count` **only at the very end**.
 
-Ví dụ được thiết kế để minh họa **tính kết hợp và phân chia tính toán**, không phải một streaming engine có broker, watermark hay checkpoint.
+This example demonstrates **associativity and computation splitting**, not a streaming engine with brokers, watermarks, or checkpoints.
 
-### 8.1. Dữ liệu mẫu
+### 8.1. Sample dataset
 
-| Partition nguồn | Event | Customer | Status | Amount | occurredAt | Quyết định |
+| Source partition | Event | Customer | Status | Amount | occurredAt | Decision |
 |---|---|---|---|---:|---|---|
-| A | E01 | C01 | PAID | 100000 | 09:00:10Z | Bắc / 09:00 |
-| A | E02 | C02 | PAID | 80000 | 09:01:00Z | Nam / 09:00 |
-| A | E03 | C01 | PAID | 50000 | 09:02:00Z | Bắc / 09:00 |
-| A | E05 | C01 | CANCELLED | 60000 | 09:03:00Z | Loại theo nghiệp vụ |
-| B | E02 (lặp) | C02 | PAID | 80000 | 16:01:00+07:00 | Trùng cùng `Instant` |
-| B | E04 | C02 | PAID | 70000 | 09:06:00Z | Nam / 09:05 |
-| B | E06 | C01 | PAID | 30000 | 09:04:59Z | Bắc / 09:00 |
+| A | E01 | C01 | PAID | 100000 | 09:00:10Z | North / 09:00 |
+| A | E02 | C02 | PAID | 80000 | 09:01:00Z | South / 09:00 |
+| A | E03 | C01 | PAID | 50000 | 09:02:00Z | North / 09:00 |
+| A | E05 | C01 | CANCELLED | 60000 | 09:03:00Z | Business-excluded |
+| B | E02 (repeat) | C02 | PAID | 80000 | 16:01:00+07:00 | Duplicate matching `Instant` |
+| B | E04 | C02 | PAID | 70000 | 09:06:00Z | South / 09:05 |
+| B | E06 | C01 | PAID | 30000 | 09:04:59Z | North / 09:00 |
 | B | E08 | C99 | PAID | 40000 | 09:02:30Z | Unmatched |
-| C | E07 | C02 | PAID | 90000 | 09:07:30Z | Nam / 09:05 |
-| C | E09 | C01 | PAID | 20000 | 09:05:15Z | Bắc / 09:05 |
+| C | E07 | C02 | PAID | 90000 | 09:07:30Z | South / 09:05 |
+| C | E09 | C01 | PAID | 20000 | 09:05:15Z | North / 09:05 |
 | C | E10 | C01 | PAID | `"bad"` | 09:01:25Z | Invalid |
 
-Mọi thời điểm chỉ có giờ trong bảng `...Z` đều thuộc ngày **2026-11-01**. E02 lặp ở B dùng `2026-11-01T16:01:00+07:00`, cùng `Instant` với `2026-11-01T09:01:00Z`; dữ liệu chỉ được chống trùng sau khi chuẩn hóa.
+All `...Z` timestamps in the table belong to **2026-11-01**. The repeated E02 in B uses `2026-11-01T16:01:00+07:00`, the same `Instant` as `2026-11-01T09:01:00Z`; deduplication happens only after normalization.
 
-**Kỳ vọng:** 11 dòng nguồn → 1 invalid, 1 duplicate, 9 event duy nhất → 1 CANCELLED, 8 PAID → 1 unmatched, 7 included → **4 nhóm**, tổng **440000 VND**.
+**Expected:** 11 raw rows → 1 invalid, 1 duplicate, 9 unique events → 1 CANCELLED, 8 PAID → 1 unmatched, 7 included → **4 groups**, total **440000 VND**.
 
-### 8.2. Chương trình Java 17 độc lập
+### 8.2. Standalone Java 17 program
 
 ```java
 import java.math.BigDecimal;
@@ -551,7 +551,7 @@ public class AssociativeAggregationDemo {
         if (amount.signum() <= 0) {
             return new Rejected(id, "INVALID_AMOUNT");
         }
-        // Các Amount hợp lệ đều là số VND nguyên, scale = 0.
+        // All valid amounts are whole VND, scale = 0.
         amount = amount.setScale(0, RoundingMode.UNNECESSARY);
 
         if (raw.occurredAtText() == null ||
@@ -590,7 +590,7 @@ public class AssociativeAggregationDemo {
             value.region());
     }
 
-    // Collector không chia sẻ một HashMap mutable giữa các worker.
+    // Collector avoids sharing a mutable HashMap across workers.
     static Map<GroupKey, Totals> aggregate(
         Stream<Enriched> input
     ) {
@@ -601,7 +601,7 @@ public class AssociativeAggregationDemo {
         ));
     }
 
-    // Gộp các partial map theo cùng GroupKey.
+    // Merge partial maps by matching GroupKey.
     static Map<GroupKey, Totals> mergePartials(
         List<Map<GroupKey, Totals>> partials
     ) {
@@ -618,7 +618,7 @@ public class AssociativeAggregationDemo {
     }
 
     public static void main(String[] args) {
-        // Ba partition nguồn, E02 lặp xuyên partition.
+        // Three source partitions, with E02 duplicated across partitions.
         List<List<RawEvent>> inputParts = List.of(
             List.of(
                 row("E01", "C01", "PAID", "100000",
@@ -665,7 +665,7 @@ public class AssociativeAggregationDemo {
             .map(p -> ((Accepted) p).event())
             .toList();
 
-        // Mô phỏng dedup TOÀN CỤC trước khi tạo partial SUM.
+        // Simulate GLOBAL dedup before creating partial SUMs.
         Map<String, Event> unique = new LinkedHashMap<>();
         int duplicates = 0;
         for (Event event : valid) {
@@ -685,7 +685,7 @@ public class AssociativeAggregationDemo {
             .toList();
 
         Map<String, String> regionByCustomer =
-            Map.of("C01", "Bắc", "C02", "Nam");
+            Map.of("C01", "North", "C02", "South");
 
         List<Event> unmatched = paid.stream()
             .filter(e -> !regionByCustomer.containsKey(
@@ -699,7 +699,7 @@ public class AssociativeAggregationDemo {
                 .stream())
             .toList();
 
-        // Chia 7 đóng góp đã dedup thành 3 shard mô phỏng.
+        // Split 7 deduplicated contributions into 3 simulated shards.
         List<List<Enriched>> shards = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
             shards.add(new ArrayList<>());
@@ -784,33 +784,33 @@ public class AssociativeAggregationDemo {
 }
 ```
 
-### 8.3. Kết quả dự kiến
+### 8.3. Expected output
 
 ```text
 raw=11 valid=10 invalid=1 duplicates=1 unique=9 cancelled=1 paid=8 unmatched=1 included=7 shards=3 groups=4
 SEQUENTIAL_EQUALS_PARTITION_MERGE=true
 REVERSE_MERGE_EQUALS=true
 PARALLEL_STREAM_EQUALS=true
-2026-11-01T09:00:00Z | Bắc | count=3 | revenue=180000 | average=60000.00
-2026-11-01T09:00:00Z | Nam | count=1 | revenue=80000 | average=80000.00
-2026-11-01T09:05:00Z | Bắc | count=1 | revenue=20000 | average=20000.00
-2026-11-01T09:05:00Z | Nam | count=2 | revenue=160000 | average=80000.00
+2026-11-01T09:00:00Z | North | count=3 | revenue=180000 | average=60000.00
+2026-11-01T09:00:00Z | South | count=1 | revenue=80000 | average=80000.00
+2026-11-01T09:05:00Z | North | count=1 | revenue=20000 | average=20000.00
+2026-11-01T09:05:00Z | South | count=2 | revenue=160000 | average=80000.00
 reportCount=7 reportRevenue=440000
 REJECT E10 INVALID_AMOUNT
 UNMATCHED E08
 ```
 
-### 8.4. Vì sao ba cách tính cho kết quả giống nhau?
+### 8.4. Why do all three ways produce the exact same result?
 
-- `aggregate(included.stream())` xử lý tuần tự toàn bộ **bảy đóng góp hợp lệ**.
-- `aggregate(shard.stream())` tạo các partial `Map<GroupKey,Totals>`. `mergePartials` gộp hai giá trị **cùng khóa** bằng `Totals.combine`.
-- `mergePartials` với danh sách shard đảo ngược tạo **cây/thứ tự merge khác**, nhưng `(count,sum)` vẫn cho cùng số học nguyên và thập phân chính xác.
-- `aggregate(included.parallelStream())` cho phép Stream API chia công việc và gộp partial do collector quản lý. Không có lambda nào trực tiếp cộng vào một `HashMap` dùng chung ngoài collector.
-- `BigDecimal` của dữ liệu mẫu được chuẩn hóa VND nguyên (scale 0), phép cộng không làm tròn. `Math.addExact` phát hiện overflow của bộ đếm thay vì im lặng quay vòng.
+- `aggregate(included.stream())` processes all **seven valid contributions** sequentially.
+- `aggregate(shard.stream())` creates partial `Map<GroupKey,Totals>`. `mergePartials` combines two values **for the same key** using `Totals.combine`.
+- `mergePartials` over reversed shards creates a **different merge tree/order**, yet `(count,sum)` preserves exact integer and decimal arithmetic.
+- `aggregate(included.parallelStream())` lets the Stream API split work and merge collector-managed partials. No lambda directly adds into a shared external `HashMap`.
+- `BigDecimal` in the sample is normalized to whole VND (scale 0), so addition never rounds. `Math.addExact` detects counter overflow instead of silently wrapping.
 
-**Không nên suy rộng rằng mọi `parallelStream()` đều nhanh hơn hoặc mọi phép `reduce` đều giữ kết quả giống nhau.** Chỉ dữ liệu và phép gộp đã được mô hình hóa phù hợp mới cho phép phân chia như trên.
+**Never generalize that every `parallelStream()` is faster or every `reduce` keeps identical results.** Only properly modeled data and combiners allow splitting like this.
 
-### 8.5. Đối soát đầu vào và kết quả
+### 8.5. Input and output reconciliation
 
 ```text
 raw = invalid + valid
@@ -825,19 +825,19 @@ unique = cancelled + paid
 paid = unmatched + included
      = 1 + 7 = 8
 
-Bắc / 09:00:
+North / 09:00:
   E01 100000 + E03 50000 + E06 30000
   = 180000; count=3
 
-Nam / 09:00:
+South / 09:00:
   E02 80000
   = 80000; count=1
 
-Bắc / 09:05:
+North / 09:05:
   E09 20000
   = 20000; count=1
 
-Nam / 09:05:
+South / 09:05:
   E04 70000 + E07 90000
   = 160000; count=2
 
@@ -846,31 +846,31 @@ reportRevenue = 180000+80000+20000+160000
               = 440000 VND
 ```
 
-Nếu dedup **chỉ trong mỗi partition nguồn**, E02 có thể bị tính hai lần:
+If deduplication ran **only inside each source partition**, E02 would be counted twice:
 
 ```text
-Số lượng included sai = 8
-Doanh thu sai = 440000 + 80000 = 520000 VND
+Wrong included count = 8
+Wrong revenue = 440000 + 80000 = 520000 VND
 ```
 
-Phép cộng vẫn có tính kết hợp: **lỗi xuất phát từ tập đóng góp sai trước phép gộp**. Do đó đối soát phải bao phủ toàn bộ các bước **parse → dedup → filter → join → group → merge**, không chỉ so `SUM`.
+Addition is still associative: **the bug comes from feeding a duplicated contribution set before merging**. Reconciliation must therefore span **parse → dedup → filter → join → group → merge**, not just compare `SUM`.
 
-### 8.6. Ranh giới và giới hạn của mã mẫu
+### 8.6. Boundaries and limitations of the sample code
 
-- `inputParts` là các `List` hữu hạn mô phỏng partition; `parallelStream()` dùng CPU **trong một JVM**, không phải phân tán đa máy.
-- Global dedup được mô phỏng bằng một `LinkedHashMap` tập trung để dễ kiểm chứng; production có thể cần **shuffle theo eventId**, state store hoặc unique constraint ở sink.
-- Ví dụ gộp theo tumbling windows 5 phút UTC từ `event time`. Nó **chưa triển khai watermark**, allowed lateness, late correction hoặc checkpoint.
-- Không dùng `Collectors.groupingByConcurrent` vì bài này muốn chứng minh khả năng dùng **partial state riêng rồi merge**; một collector concurrent không tự bảo đảm mọi downstream accumulator có thể cập nhật đồng thời.
-- Dữ liệu mẫu chỉ có event `PAID` độc lập, không có phiên bản chỉnh sửa cùng `orderId`. Với state snapshot, phải chọn version và rút đóng góp cũ.
-- Với tiền nhiều loại tiền tệ hoặc đơn vị khác, phải **nhóm hoặc quy đổi theo hợp đồng** trước khi cộng; `100 VND + 10 USD` không phải một tổng tiền hợp lệ.
-- Vẫn cần kiểm tra nguồn đã đọc đủ partition, bảng tham chiếu đúng snapshot, output sink idempotent và chính sách retry nếu triển khai thực.
-- Ba so sánh map bằng nhau ở đây là **một phép kiểm tra trên dữ liệu mẫu**, không thay thế QA chuyên môn, compile/test và kiểm thử phân tán khi đưa vào sản xuất.
+- `inputParts` are finite `List`s simulating partitions; `parallelStream()` uses CPUs **within one JVM**, not multi-machine distribution.
+- Global dedup is simulated with a centralized `LinkedHashMap` for easy verification; production may need **shuffling by `eventId`**, a state store, or sink unique constraints.
+- The example groups into 5-minute UTC tumbling windows by `event time`. It **does not implement watermarks**, allowed lateness, late corrections, or checkpoints.
+- `Collectors.groupingByConcurrent` was omitted because the lesson demonstrates **separate partial states followed by merge**; a concurrent collector does not guarantee downstream accumulators can mutate concurrently.
+- Sample rows are independent `PAID` events with no order-level revision updates. With state snapshots, pick the authoritative version and retract old contributions.
+- With multiple currencies or units, **group or convert per contract** before adding; `100 VND + 10 USD` is not a valid sum.
+- Production still requires verifying complete partition reads, consistent reference snapshot versions, idempotent sinks, and retry policies.
+- The three map-equality checks here are **a sanity check on sample data**, not a substitute for dedicated QA, build/test suites, and distributed testing before production release.
 
-## 9. `Stream.reduce`, `collect` và combiner: chọn đúng hợp đồng
+## 9. `Stream.reduce`, `collect`, and Combiners: Picking the Right Contract
 
-Java Stream cung cấp các cơ chế giảm kết quả (*reduction*):
+Java Streams offer two main reduction patterns:
 
-### 9.1. `reduce` bất biến (*immutable reduction*)
+### 9.1. Immutable `reduce`
 
 ```java
 Totals result = values
@@ -878,54 +878,54 @@ Totals result = values
     .reduce(Totals.zero(), Totals::combine);
 ```
 
-Đây là mô hình thuận lợi khi:
+This fits cleanly when:
 
-- `Totals.zero()` là **identity**.
-- `Totals.combine` **kết hợp** và không có side effect.
-- Không có overflow trong miền hợp lệ.
-- `values` đã có đúng những đóng góp cần tính.
+- `Totals.zero()` is the **identity**.
+- `Totals.combine` is **associative** and side-effect-free.
+- No overflow occurs within valid ranges.
+- `values` already contains the exact intended contributions.
 
-Đoạn minh họa giả định `values` là `Stream<Event>` phù hợp với các kiểu đã định nghĩa trong chương trình. Khi dùng `parallel()`, Stream API có quyền thay cách nhóm các phép gộp; do đó tính kết hợp là yêu cầu thực tế.
+This snippet assumes `values` is a `Stream<Event>` matching the program's types. With `parallel()`, the Stream API may regroup merges arbitrarily, making associativity a practical requirement.
 
-### 9.2. `collect` với accumulator mutable
+### 9.2. `collect` with mutable accumulators
 
-`Collectors.toMap` hoặc `groupingBy` quản lý việc tạo và merge container phù hợp với collector. Với custom collector, ba thành phần cần tương thích:
+`Collectors.toMap` and `groupingBy` manage creating and merging containers per collector rules. For custom collectors, three pieces must match:
 
-- **Supplier:** tạo container **mới**, không chia sẻ một instance giữa các phần chưa kết hợp.
-- **Accumulator:** áp dụng một phần tử vào container theo hợp đồng.
-- **Combiner:** hợp nhất hai container mà không làm mất/nhân dữ liệu.
+- **Supplier:** creates a **fresh** container rather than sharing one instance across unmerged branches.
+- **Accumulator:** folds one element into a container per contract.
+- **Combiner:** merges two containers without dropping or duplicating data.
 
-**Không đánh dấu `CONCURRENT`** cho collector nếu accumulator/container không thực sự an toàn khi nhiều thread gọi đồng thời. Đừng tự động suy rằng dùng `ConcurrentHashMap` ở ngoài là đủ nếu các giá trị mutable bên trong vẫn bị cập nhật không đồng bộ.
+**Never tag a collector `CONCURRENT`** if the accumulator/container is not truly safe under concurrent calls from multiple threads. Never assume an outer `ConcurrentHashMap` suffices if mutable values inside are updated unsynchronized.
 
-### 9.3. Phản ví dụ: dùng side effect trên shared state
+### 9.3. Counterexample: side effects on shared state
 
 ```java
-// KHÔNG AN TOÀN cho tính tổng song song:
+// UNSAFE for parallel summation:
 long[] count = {0L};
 orders.parallelStream().forEach(order -> {
     count[0]++;    // race condition / lost update
 });
 ```
 
-Nhiều thread cùng đọc/sửa `count[0]` nên có thể mất lần tăng. Thay bằng reduction:
+Multiple threads read/write `count[0]`, losing increments. Replace with reduction:
 
 ```java
 long count = orders.parallelStream().count();
 ```
 
-hoặc collector phù hợp với logic cần tính. `AtomicLong.incrementAndGet` có thể làm một bộ đếm thread-safe nhưng vẫn có **contention, phụ thuộc thứ tự và tác dụng phụ**, không tự giải quyết dedup, retry hoặc partition-level correctness.
+or an appropriate collector. `AtomicLong.incrementAndGet` makes a counter thread-safe, yet still brings **contention, order dependence, and side effects**, without addressing dedup, retries, or partition-level correctness.
 
-### 9.4. Encounter order và nguồn không có thứ tự
+### 9.4. Encounter order and unordered sources
 
-Nếu thuật toán yêu cầu “lấy 5 bản đầu tiên” hoặc nối chuỗi đúng thứ tự, cần một **thứ tự xác định** từ nghiệp vụ (ví dụ `(eventTime,eventId)`), chứ không lấy “worker nào xong trước”.
+If an algorithm needs "the first 5 records" or ordered string concatenation, define a **deterministic business order** (such as `(eventTime,eventId)`), never "whichever worker finishes first."
 
-Parallel pipeline có thể có nguồn có thứ tự, nhưng không nên dựa vào thứ tự hoàn thành của `forEach` để xác định logic. Nếu cần kết quả bất biến qua nhiều partition, hãy xây comparator/tie-break ổn định hoặc giữ sequence metadata để merge đúng.
+Parallel pipelines can originate from ordered sources, yet never rely on `forEach` completion order for logic. For partition-invariant results, build stable comparators/tie-breakers or carry sequence metadata to merge properly.
 
-## 10. Vì sao không phải mọi phép biến đổi đều chia được tùy ý?
+## 10. Why Not Every Transformation Splits Arbitrarily?
 
-### 10.1. Các phép xử lý thuần túy theo từng dòng
+### 10.1. Pure per-row operations
 
-Những phép như:
+Operations such as:
 
 ```text
 map(event)        → normalizeId
@@ -933,65 +933,65 @@ filter(event)     → status == PAID
 validate(event)   → parse amount/time
 ```
 
-thường dễ phân chia nếu mỗi phép phụ thuộc **chỉ bản ghi hiện tại** và phiên bản cấu hình được cố định.
+split easily when each depends **only on the current record** and a frozen config version.
 
-Nhưng nếu `map` đọc `Instant.now()` để chọn “giao dịch trong 5 phút gần nhất” thì cùng event ở các worker/chạy lại có thể cho kết quả khác. Nếu hàm tra một bảng tham chiếu đang thay đổi, hai shard có thể nhìn thấy snapshot khác nhau.
+Yet if `map` reads `Instant.now()` to filter "transactions in the last 5 minutes," workers or reruns on the same event can disagree. If the function queries a mutating reference table, two shards can see different snapshots.
 
-Vì vậy tính **thuần túy/xác định** của việc tạo đóng góp là điều kiện nền tảng để merge có ý nghĩa.
+Therefore, **purity/determinism** in generating contributions is a prerequisite for meaningful merges.
 
-### 10.2. `distinct`, `sorted` và `limit`
+### 10.2. `distinct`, `sorted`, and `limit`
 
-- `distinct` chính xác cần biết phần tử đã xuất hiện **trên phạm vi toàn bộ tập** theo khóa bằng nhau; distinct riêng shard không đủ khi ID có mặt ở nhiều shard.
-- `sorted` toàn cục cần hợp nhất thứ tự giữa các shard (merge sort hoặc shuffle/sort), không đơn giản nối các kết quả đã sắp cục bộ theo thứ tự worker hoàn thành.
-- `limit(K)` lấy K bản đầu theo một thứ tự cụ thể; nếu shard tự lấy K bản đầu theo thứ tự đến rồi merge, kết quả có thể không tương đương `limit(K)` toàn cục.
-- **Top-K theo comparator nhất quán** lại có thể gộp theo partial top-K với điều kiện tie-break và cùng phạm vi; khác với `limit(K)` theo encounter order tùy ý.
+- Exact `distinct` must know whether an element appeared **across the entire dataset** by equality key; per-shard distinct fails if IDs span shards.
+- Global `sorted` must merge-sort across shards or shuffle/sort, never simply concatenate locally sorted chunks in worker completion order.
+- `limit(K)` takes the first K items in a specific order; letting shards grab K items in arrival order and merging does not match global `limit(K)`.
+- **Top-K by consistent comparator** can merge partial top-Ks given deterministic tie-breakers and uniform scope, unlike `limit(K)` over arbitrary encounter order.
 
-### 10.3. Join và group không có cùng khóa phân vùng
+### 10.3. Joins and groups with mismatched partition keys
 
-Nếu dataset A được partition theo `orderId` nhưng dataset B theo `customerId`, phép join `A.customerId=B.customerId` có thể phải **shuffle/repartition** để các giá trị cùng khóa gặp nhau.
+If dataset A is partitioned by `orderId` while dataset B is partitioned by `customerId`, joining `A.customerId=B.customerId` typically requires **shuffle/repartition** so matching keys co-locate.
 
-Không thể chỉ join cục bộ trong từng shard rồi cộng các kết quả, trừ khi có bảo đảm **co-partition** hoặc bảng nhỏ được broadcast đúng snapshot.
+You cannot join locally inside each shard and add results unless **co-partitioning** is guaranteed or the smaller table is broadcast as an immutable snapshot.
 
-Khi dùng phép xử lý phân tán, một shuffle có thể tốn network và RAM đáng kể; thiết kế partition key ảnh hưởng cả **tính đúng** lẫn hiệu suất.
+In distributed engines, shuffles cost significant network and RAM; partition key choice impacts both **correctness** and performance.
 
-## 11. Kết hợp và phân chia khi có cửa sổ thời gian
+## 11. Associativity and Partitioning with Time Windows
 
-### 11.1. Khóa phải bao gồm cửa sổ đúng nghĩa
+### 11.1. Keys must include the true window
 
-Trong streaming, aggregate thường keyed theo:
+In streaming, aggregations are typically keyed by:
 
 ```text
 (windowStart, windowEnd, region, metricVersion)
 ```
 
-Với tumbling window `[09:00,09:05)`, một event đúng `09:05:00` thuộc cửa sổ kế tiếp. Khi partition theo event time, mọi worker phải dùng **cùng cách căn epoch, time zone và ranh giới**.
+With tumbling window `[09:00,09:05)`, an event at exact `09:05:00` belongs to the next window. When partitioning by event time, every worker must use **identical epoch alignment, timezone, and boundaries**.
 
-Nếu một worker cộng theo UTC còn worker khác theo ngày `Asia/Ho_Chi_Minh`, không thể gộp báo cáo từng ngày chính xác chỉ vì SUM kết hợp.
+If one worker sums by UTC day while another uses `Asia/Ho_Chi_Minh` day, daily reports cannot merge accurately just because `SUM` is associative.
 
-### 11.2. Watermark không phải phép gộp số học
+### 11.2. Watermarks are not arithmetic merges
 
-`SUM`/`COUNT` có thể có partial state kết hợp; nhưng watermark/trigger/allowed lateness quyết định **khi nào công bố hoặc đóng state**. Nhiều partition có thể tiến triển event time khác nhau; việc sử dụng watermark của một partition nhanh để chốt toàn cục có thể loại sự kiện hợp lệ của partition chậm.
+`SUM`/`COUNT` can have associative partial states, yet watermarks/triggers/allowed lateness govern **when state emits or closes**. Partitions can advance event time at different speeds; letting a fast partition's watermark close windows globally drops valid events from slower partitions.
 
-Một hệ thống cần:
+A system needs:
 
-- Quy tắc watermark theo nguồn và hợp nhất partition.
-- Chính sách late events, update/retraction và state TTL.
-- Cơ chế idempotent khi một window được phát nhiều phiên bản.
-- Đối soát theo `(window,region,resultVersion)`, không cộng tất cả bản output như các giao dịch mới.
+- Per-source watermark rules and cross-partition min-watermark merging.
+- Late-event, update/retraction, and state-TTL policies.
+- Idempotency when a window emits multiple versions.
+- Reconciliation by `(window,region,resultVersion)`, never summing multiple emitted versions as new transactions.
 
-**Associativity của accumulator không tự giải quyết sự kiện đến muộn và khôi phục state.**
+**Accumulator associativity does not automatically handle late data or state recovery.**
 
-### 11.3. Session windows và sự kiện sửa/xóa
+### 11.3. Session windows and updates/deletions
 
-Session windows có thể **gộp hai session đã mở** khi một event đến muộn nối chúng lại. Lúc đó không chỉ gộp `SUM` mà còn phải thay key, timer và xử lý những kết quả cũ đã công bố.
+Session windows can **merge two open sessions** when a late event bridges them. Beyond merging `SUM`, you must update keys, timers, and supersede previously emitted session outputs.
 
-Nếu sự kiện bị hủy hoặc đổi cửa sổ, cần rút đóng góp. `SUM` có thể rút nếu biết số tiền cũ; `MIN`/`MAX` không dễ rút từ state chỉ giữ cực trị; `COUNT DISTINCT` cần có reference count hoặc ledger khi xóa một ID có nhiều lần xuất hiện.
+If an event is cancelled or shifts windows, retract its contribution. `SUM` can subtract if the old amount is known; `MIN`/`MAX` cannot easily retract from extremum-only state; `COUNT DISTINCT` needs reference counts or a ledger when deleting one of multiple occurrences of an ID.
 
-## 12. Batch, micro-batch và xử lý phân tán
+## 12. Batch, Micro-Batch, and Distributed Processing
 
-### 12.1. Batch: manifest và phép gộp partial
+### 12.1. Batch: manifests and partial merges
 
-Một batch chuẩn có thể chốt:
+A solid batch run locks down:
 
 ```text
 runId=R1
@@ -1001,13 +1001,13 @@ referenceSnapshot=REF1
 algorithmVersion=V1
 ```
 
-Mỗi partition ghi partial keyed theo `(runId,partitionId,groupKey)`, sau đó coordinator chỉ chọn **một partial hợp lệ trên mỗi partition** trước khi merge. Nếu một partition retry hai lần mà ghi hai partial, không được cộng cả hai chỉ vì `SUM` là phép kết hợp.
+Each partition writes partials keyed by `(runId,partitionId,groupKey)`, then the coordinator picks **exactly one valid partial per partition** before merging. If a partition retries twice and writes two partials, never sum both merely because `SUM` is associative.
 
-Khi chạy lại cùng manifest và contract, kết quả theo nhóm phải tương đương; đổi thứ tự shard không được làm thay đổi kết quả chính xác với dữ liệu BigDecimal/đếm nguyên trong miền hợp lệ.
+Re-running with the same manifest and contract must yield matching per-group results; changing shard order must never alter exact `BigDecimal`/integer-count results within valid bounds.
 
-### 12.2. Micro-batch: state nối tiếp qua các đợt
+### 12.2. Micro-batch: state carried across waves
 
-Mỗi micro-batch là một đoạn hữu hạn, nhưng aggregate có thể được tích lũy xuyên nhiều đợt:
+Each micro-batch is a finite slice, yet aggregations accumulate across waves:
 
 ```text
 Batch 1 → state S1
@@ -1015,47 +1015,47 @@ Batch 2 → merge(S1, partialBatch2)
 Batch 3 → merge(..., partialBatch3)
 ```
 
-Nếu một event ở batch 1 được replay trong batch 3, cần dedup/idempotency. Nếu batch 3 là bản chỉnh sửa của event cũ, cần update/retraction, không được xem là một đóng góp độc lập.
+If an event from batch 1 replays in batch 3, dedup/idempotency is required. If batch 3 updates an older event, apply updates/retractions rather than treating it as a new independent contribution.
 
-### 12.3. Hệ thống phân tán: tính kết hợp giảm shuffle nhưng không xóa hết shuffle
+### 12.3. Distributed systems: associativity cuts shuffle, does not eliminate it
 
-Một combiner có thể giảm dữ liệu chuyển qua mạng:
+A combiner reduces network traffic:
 
 ```text
-Trước shuffle:
-  (Bắc,1), (Bắc,1), (Bắc,1), (Nam,1)
+Before shuffle:
+  (North,1), (North,1), (North,1), (South,1)
 
-Sau local combine:
-  (Bắc,3), (Nam,1)
+After local combine:
+  (North,3), (South,1)
 ```
 
-Nhưng khi cùng khóa ở nhiều worker, vẫn cần đưa partial của cùng khóa đến một chỗ hoặc một giao thức merge nhất quán. Một khóa rất nóng (*skew*) có thể gây nghẽn worker đích dù đã dùng combiner.
+Yet when the same key spans workers, partials sharing that key still must reach one reducer or a consistent merge protocol. A **hot key** (skew) can bottleneck its destination worker even with a combiner.
 
-Dữ liệu join 1:N, top-K theo nhóm, median và distinct có thể cần nhiều state/network hơn SUM/COUNT. Hãy cân đối chi phí shuffle, bộ nhớ state, spill-to-disk, checkpoint và backpressure trước khi tăng số partition.
+1:N joins, grouped top-K, median, and distinct require heavier state/network than `SUM/COUNT`. Weigh shuffle bytes, state RAM, spill-to-disk, checkpoints, and backpressure before raising partition counts.
 
-### 12.4. Mức song song và tốc độ
+### 12.4. Parallelism and speed
 
-Không có công thức “tăng gấp đôi worker thì nhanh gấp đôi”. Có overhead:
+There is no law that "doubling workers doubles speed." Overhead comes from:
 
-- Chia task, lập lịch thread, xây partial map.
-- Shuffle/network, merge và chờ shard chậm nhất.
-- Serialization/state backend, GC và contention.
+- Task splitting, thread scheduling, building partial maps.
+- Shuffle/network, merging, and waiting on the slowest shard.
+- Serialization/state backend, GC, and contention.
 - Join fan-out, partition skew, disk spill.
-- Backpressure từ sink, checkpoint quá lâu hoặc nguồn đọc chậm.
+- Sink backpressure, long checkpoints, or slow source reads.
 
-Với tập dữ liệu nhỏ, `parallelStream()` có thể **chậm hơn** tuần tự vì chi phí điều phối. Chọn song song dựa trên benchmark và đặc điểm dữ liệu, không chỉ dựa trên việc phép toán là kết hợp.
+On small datasets, `parallelStream()` can be **slower** than sequential execution due to coordination costs. Choose parallelism via benchmarks and data profiles, not just because the operation is associative.
 
-## 13. Giao thức an toàn cho partial result và replay
+## 13. Safe Protocols for Partial Results and Replays
 
-Giả sử worker A đã tính partial doanh thu `180000` và ghi vào storage, sau đó crash trước khi ghi tiến độ xử lý. Khi khởi động lại, nó có thể tính và gửi **cùng partial** lần nữa.
+Suppose worker A computed partial revenue `180000`, wrote it to storage, and crashed before saving progress. Upon restart, it recomputes and emits **the same partial** again.
 
-Nếu coordinator:
+If the coordinator computes:
 
 ```text
 SUM(all partial rows received)
 ```
 
-thì cùng một partition có thể bị cộng hai lần. Một thiết kế an toàn có thể là:
+the same partition can be added twice. A safer protocol:
 
 ```text
 Partial identity:
@@ -1065,22 +1065,22 @@ Partial payload:
   count, sumAmount, sourceRange, sourceChecksum, attemptEpoch
 
 Coordinator:
-  kiểm tra inputPartitionId đủ và duy nhất,
-  chỉ chọn một attempt được commit,
-  merge theo groupKey,
-  đối soát toàn bộ phạm vi nguồn,
+  verify inputPartitionId set is complete and unique,
+  select only one committed attempt,
+  merge by groupKey,
+  reconcile full source scope,
   publish generation atomically.
 ```
 
-Với streaming, cần kiểm soát **state checkpoint + source offset + sink commit**. Nếu state đã cộng nhưng offset rollback, replay có thể làm đếm hai lần nếu không có cơ chế đảm bảo. Nếu offset commit nhưng state chưa có đóng góp, có thể bỏ sót bản ghi.
+In streaming, coordinate **state checkpoints + source offsets + sink commits**. If state adds a contribution while the offset rolls back, replays can double-count without protections. If the offset commits before state records the contribution, records can be lost.
 
-**Exactly-once** chỉ có ý nghĩa trong phạm vi nguồn, state và sink mà hệ thống thực sự bảo đảm; một external API không idempotent vẫn có thể bị gọi lặp.
+**Exactly-once** only has meaning over the source, state, and sink scope actually guaranteed; a non-idempotent external API can still be called twice.
 
-## 14. Đối soát tính đúng và tính độc lập với cách chia
+## 14. Reconciling Correctness and Partition Independence
 
-Một pipeline có thể vượt qua kiểm tra `SUM(total)` nhưng vẫn sai theo vùng hoặc cửa sổ. Cần ít nhất ba lớp kiểm chứng.
+A pipeline can pass a `SUM(total)` check yet still be wrong per region or window. At least three verification layers are needed.
 
-### 14.1. Đối soát về số dòng
+### 14.1. Row-count reconciliation
 
 ```text
 raw
@@ -1096,136 +1096,136 @@ businessEligible
  = unmatched + included
 
 SUM(report.count)
- = included            (nếu 1 event → 1 group)
+ = included            (if 1 event → 1 group)
 ```
 
-Các phương trình phải phù hợp **thứ tự phân loại**, join cardinality và định nghĩa nghiệp vụ. Nếu event được phép đóng góp hai sliding windows, `SUM(report.count)` có thể vượt `included` hợp lệ.
+Equations must match **classification order**, join cardinality, and business definitions. If one event validly enters two sliding windows, `SUM(report.count)` can exceed `included`.
 
-### 14.2. Đối soát về phép gộp
+### 14.2. Merge reconciliation
 
-Với cùng đầu vào/contract, so:
+Given identical inputs and contracts, compare:
 
-1. Kết quả tuần tự trên toàn bộ dữ liệu đã chuẩn hóa.
-2. Các partial sau khi chia nhiều cách, merge xuôi.
-3. Cùng partial nhưng merge ngược.
-4. Kết quả của collector trên `parallelStream()`.
-5. Nếu có hệ thống phân tán, kết quả sau re-partition/rescale trong một bài test có snapshot chốt.
+1. Sequential execution over all normalized data.
+2. Forward merge of partials across varied splits.
+3. Reverse merge of the exact same partials.
+4. `parallelStream()` collector output.
+5. For distributed systems, results after repartition/rescale against a frozen snapshot.
 
-Các phép so nên thực hiện **theo từng groupKey**, không chỉ tổng toàn cục.
+Perform comparisons **per `groupKey`**, not just on global totals.
 
-### 14.3. Các thuộc tính nên kiểm thử
+### 14.3. Properties worth testing
 
 - **Identity:** `merge(zero,a)=merge(a,zero)=a`.
-- **Associativity:** `merge(merge(a,b),c)=merge(a,merge(b,c))` với các giá trị hợp lệ.
-- **Commutativity** nếu thuật toán yêu cầu không phụ thuộc thứ tự: `merge(a,b)=merge(b,a)`.
-- **Partition invariance:** cùng input, các cách chia hợp lệ cho cùng output.
-- **Duplicate invariance:** gửi lại sự kiện giống hệt không làm đổi report sau dedup.
-- **Conflict handling:** cùng ID nhưng payload khác không được chọn theo worker hoàn thành trước.
-- **Join cardinality:** không nhân dòng ngoài ngữ nghĩa được định nghĩa.
-- **Window boundary:** event ở cuối `[start,end)` thuộc window kế tiếp.
-- **Update/retraction:** sửa amount/status làm rút đúng đóng góp cũ.
-- **Replay/failure:** retry một shard hoặc một sink mutation không làm cộng lại.
+- **Associativity:** `merge(merge(a,b),c)=merge(a,merge(b,c))` over valid values.
+- **Commutativity** when order-independence is required: `merge(a,b)=merge(b,a)`.
+- **Partition invariance:** identical input yields identical output under any valid split.
+- **Duplicate invariance:** re-delivering an identical event leaves reports unchanged after dedup.
+- **Conflict handling:** same ID with different payload never picks whichever worker finished first.
+- **Join cardinality:** never multiplies rows beyond defined semantics.
+- **Window boundary:** event at the end of `[start,end)` enters the next window.
+- **Update/retraction:** changing amount/status retracts the exact old contribution.
+- **Replay/failure:** retrying a shard or sink mutation never adds twice.
 
-Với kiểu `double`, hãy đặt **ngưỡng sai số** phù hợp thay vì luôn so `==` cho hai thứ tự gộp. Với tiền nguyên `BigDecimal` như demo, có thể so bằng giá trị thập phân chính xác và canonical scale.
+For `double`, assert within **error tolerances** rather than strict `==` across merge orders. For whole-unit `BigDecimal` as in the demo, compare exact decimal values and canonical scale.
 
-## 15. Một số phản ví dụ cần thuộc
+## 15. Counterexamples to Know by Heart
 
-### 15.1. Trung bình của trung bình
+### 15.1. Average of averages
 
 ```text
 Shard A = [10,20,30], avgA=20
 Shard B = [100],      avgB=100
 
-(avgA+avgB)/2 = 60         ← Sai
-SUM([10,20,30,100])/4 = 40 ← Đúng
+(avgA+avgB)/2 = 60         ← Wrong
+SUM([10,20,30,100])/4 = 40 ← Right
 ```
 
-Gộp `(sum,count)` mới chính xác: `(60,3)+(100,1)=(160,4)`.
+Merge `(sum,count)` instead: `(60,3)+(100,1)=(160,4)`.
 
-### 15.2. Group theo partition trước rồi đổi khóa
+### 15.2. Pre-grouping too coarsely then trying to re-key
 
 ```text
-Shard A: tổng Bắc = 100
-Shard B: tổng Bắc = 200
-Shard C: tổng Nam = 300
+Shard A: North total = 100
+Shard B: North total = 200
+Shard C: South total = 300
 ```
 
-Nếu chỉ giữ `sumAll=600` thì không còn đủ dữ liệu để báo cáo Bắc/Nam riêng. Lựa chọn **key state** quyết định khả năng phân chia và chuyển đổi kết quả sau này.
+Retaining only `sumAll=600` loses the information needed to report North and South separately. **Key state choice** governs downstream splittability and transformations.
 
-### 15.3. `MIN` không tự hỗ trợ xóa
+### 15.3. `MIN` does not support deletion automatically
 
 ```text
 MIN([1,5,7]) = 1
-Xóa 1 → MIN mới = 5
+Delete 1 → new MIN = 5
 
-State chỉ chứa 1 không đủ dữ liệu để suy ra 5.
+State holding only 1 cannot deduce 5.
 ```
 
-### 15.4. Kết quả theo thứ tự hoàn thành worker
+### 15.4. Result picked by worker completion order
 
 ```text
-Worker A xử lý sự kiện 09:00 nhưng hoàn thành 09:12
-Worker B xử lý sự kiện 09:05 nhưng hoàn thành 09:07
+Worker A processes 09:00 event, finishes at 09:12
+Worker B processes 09:05 event, finishes at 09:07
 ```
 
-Nếu “first event” được định nghĩa là nhỏ nhất theo event time, kết quả phải lấy **09:00**, không phải worker hoàn thành lúc `09:07`. Cần comparator với tie-break ổn định.
+If "first event" means earliest by event time, output must be **09:00**, not the worker finishing at `09:07`. Use a comparator with a stable tie-breaker.
 
-### 15.5. Chia cùng nguồn nhưng đổi tham chiếu giữa chừng
+### 15.5. Splitting one source while reference shifts mid-run
 
 ```text
-A join C01 → Bắc theo REF1
-B join C01 → Nam theo REF2
+A joins C01 → North per REF1
+B joins C01 → South per REF2
 ```
 
-Cộng partial đúng phép toán vẫn tạo báo cáo khó giải thích vì **cùng khách được gán hai vùng trong một run**. Phải version hóa snapshot tham chiếu hoặc dùng temporal/as-of join với hợp đồng cụ thể.
+Exact partial addition still yields an unexplainable report where **one customer sits in two regions in the same run**. Version reference snapshots or run temporal/as-of joins per contract.
 
-## 16. Checklist thiết kế một phép tính có thể chia và gộp
+## 16. Checklist for Designing Splittable and Mergeable Computations
 
-- **Định nghĩa metric:** đếm gì, loại record nào, đơn vị số tiền/cửa sổ/vùng nào?
-- **Grain đầu vào:** một event, một đơn hiện hành hay một bút toán ledger?
-- **Dedup:** khóa eventId/business version, phạm vi xuyên partition, conflict policy?
-- **Lift:** mỗi record tạo state gì? Có dữ liệu nào cần lưu để sửa/xóa?
-- **Combine:** phép gộp có kết hợp? Có identity? Có yêu cầu giao hoán?
-- **Finish:** có bước chia/làm tròn/chuẩn hóa chỉ nên làm ở cuối?
-- **Key:** groupKey giữ đủ thông tin cho báo cáo? Các worker có cùng zone/contract?
-- **Join:** có thể gây nhân dòng? Snapshot tham chiếu thống nhất không?
-- **Order:** phép tính có phụ thuộc thứ tự? Có sequence và tie-break nhất quán không?
-- **Overflow/precision:** dùng `long`/`BigDecimal`/`double` với tiêu chí đúng nào?
-- **Partial state:** kích thước/retention/serialization có chấp nhận được không?
-- **Parallelism:** có shared mutable state, race condition hoặc collector không an toàn không?
-- **Distributed:** dữ liệu cùng khóa đã được co-partition/shuffle đúng chưa?
-- **Window:** dùng event time hay processing time, ranh giới và watermark ra sao?
-- **Late update:** có thể retraction hoặc backfill khi cửa sổ đã đóng?
-- **Failure:** shard retry, checkpoint/offset và sink idempotency có nhất quán không?
-- **Validation:** đã so tuần tự, nhiều cách chia, đảo thứ tự merge và phân tán chưa?
-- **Performance:** bottleneck là CPU, network, memory, state backend hay sink?
+- **Metric definition:** what is counted, which records qualify, which currency/window/region units apply?
+- **Input grain:** single event, current order, or ledger entry?
+- **Dedup:** `eventId`/business version key, cross-partition scope, conflict policy?
+- **Lift:** what state does each record build? Is extra data needed for edits/deletions?
+- **Combine:** is merge associative? Has identity? Requires commutativity?
+- **Finish:** are division/rounding/formatting deferred strictly to the end?
+- **Key:** does `groupKey` keep all needed reporting attributes? Do all workers share timezone/contracts?
+- **Join:** can it multiply rows? Is the reference snapshot uniform?
+- **Order:** does computation depend on order? Are sequences and tie-breakers consistent?
+- **Overflow/precision:** `long`/`BigDecimal`/`double` with explicit rules?
+- **Partial state:** are size, retention, and serialization acceptable?
+- **Parallelism:** are shared mutable state, races, and unsafe collectors avoided?
+- **Distributed:** is co-partitioning/shuffling aligned by the right key?
+- **Window:** event time vs. processing time, boundaries, and watermarks clear?
+- **Late updates:** can closed windows retract or backfill?
+- **Failures:** are shard retries, checkpoints/offsets, and sink idempotency aligned?
+- **Validation:** tested sequential vs. varied splits, reversed merges, and distributed runs?
+- **Performance:** is the bottleneck CPU, network, memory, state backend, or sink?
 
-## 17. Bài tập và tình huống tự luyện
+## 17. Exercises and Self-Practice Scenarios
 
-1. Chứng minh phép cộng hai tuple `(count,sum)` là kết hợp và có phần tử đơn vị `(0,0)`.
-2. Cho `A=[10,20]`, `B=[100]`. Tính AVG sai nếu lấy trung bình các partial AVG, rồi tính đúng bằng `(sum,count)`.
-3. Với weighted average, hãy xác định state trung gian và công thức merge; điều gì xảy ra nếu tổng trọng số bằng 0?
-4. Giải thích vì sao phép nối chuỗi kết hợp nhưng không giao hoán. Khi nào có thể xử lý song song mà vẫn giữ đúng thứ tự?
-5. Tại sao `(100-30)-20` khác `100-(30-20)`? Viết lại bài toán “doanh thu trừ hoàn tiền” thành tổng các đóng góp có dấu.
-6. Thử đổi `BigDecimal` trong demo thành `double`; tạo ví dụ số lớn/bé và so kết quả theo nhiều thứ tự merge.
-7. Xây một test có partition rỗng; xác minh `Totals.zero()` không làm thay đổi phép gộp.
-8. Trong demo, vì sao `E02` ở A và B không được tính hai lần dù timestamp ở B dùng `+07:00`?
-9. Tính doanh thu sai nếu distinct chỉ trong từng partition rồi merge `SUM`. Tìm nguyên nhân và đề xuất shuffle theo eventId.
-10. Một đơn có hai item và ba promotion. Vì sao `SUM(order.amount)` sau join ra sáu lần số gốc? Đề xuất cách giữ đúng grain.
-11. Với `COUNT DISTINCT` trên 3 shard, dữ liệu ID `[A,B]`, `[B,C]`, `[D]`. So kết quả SUM các count với hợp các set.
-12. Với các phần `[1,5,7]` và `[2,9]`, hãy xác định `MIN` sau merge. Nếu xóa giá trị nhỏ nhất, state cần thêm gì?
-13. Thiết kế Top-3 theo amount có tie-break theo eventId. Điều kiện nào giúp merge local top-3 thành global top-3 đúng?
-14. `parallelStream().forEach(e -> sharedSum[0] += e.amount())` có rủi ro gì? Viết lại bằng collector/reduce.
-15. Cửa sổ event time `[09:00,09:05)` và `[09:05,09:10)`: event đúng `09:05:00` thuộc khóa nào?
-16. Một late event cập nhật cửa sổ đã ON_TIME. Tính kết hợp của SUM có tự bảo đảm sink xử lý correction đúng một lần không? Cần metadata nào?
-17. Một snapshot đơn hàng `O101/v2` thay `O101/v1`. Nếu chỉ cộng cả hai trong partial, KPI current revenue sai thế nào và phải sửa ra sao?
-18. Giả lập worker retry khiến partial của partition A ghi hai lần. Cần khóa/idempotency hoặc chọn attempt như thế nào để tránh nhân tổng?
-19. Nếu stream có 5 partition nhưng một partition idle, việc phát watermark/chốt cửa sổ có thể bị ảnh hưởng ra sao?
-20. Một batch đổi `ZoneId` từ UTC sang `Asia/Ho_Chi_Minh` và chỉ lưu state tổng ngày UTC. Vì sao không thể đổi tên khóa mà phân lại số tiền?
-21. Dùng chương trình demo, thêm một `PAID` trị giá 10000 vào Nam/09:00; dự đoán `count, sum, average` của nhóm và tổng cuối.
-22. Thiết kế bảng đối soát `raw,invalid,duplicate,unique,cancelled,paid,unmatched,included,groups,revenue` cho pipeline phân tán.
-23. Viết property-based test để sinh `Totals` ngẫu nhiên (trong miền không overflow), kiểm tra associativity, identity và commutativity của `combine`.
-24. Một phép trung bình có trọng số dùng `double` ở các partition, rồi làm tròn kết quả mỗi shard. Đề xuất cách giảm sai số và kiểm chứng theo tolerance.
-25. Nếu hệ thống cần median chính xác trên một luồng vô hạn, vì sao partial `(sum,count)` không đủ và cần cân nhắc state/retention/sketch như thế nào?
+1. Prove that component-wise addition on `(count,sum)` tuples is associative with identity `(0,0)`.
+2. Given `A=[10,20]`, `B=[100]`, compute the wrong AVG from averaging partial AVGs, then compute the right AVG via `(sum,count)`.
+3. For weighted average, specify intermediate state and merge formula; what happens when weight sum equals 0?
+4. Explain why string concatenation is associative but not commutative. When can it run in parallel while preserving order?
+5. Why does `(100-30)-20` differ from `100-(30-20)`? Rewrite "revenue minus refunds" as a sum of signed contributions.
+6. Switch `BigDecimal` in the demo to `double`; craft large/small numbers and compare results across merge orders.
+7. Add a test with an empty partition; verify `Totals.zero()` leaves the merge unchanged.
+8. In the demo, why was `E02` across A and B not double-counted despite B using `+07:00`?
+9. Compute the wrong revenue if distinct ran per partition before merging `SUM`. Identify the cause and propose shuffling by `eventId`.
+10. An order has two items and three promotions. Why does `SUM(order.amount)` after joining yield 6× the original amount? Propose fixes preserving grain.
+11. For `COUNT DISTINCT` across 3 shards holding IDs `[A,B]`, `[B,C]`, `[D]`, compare summing shard counts vs. set union.
+12. Given `[1,5,7]` and `[2,9]`, find merged `MIN`. If the minimum is deleted, what extra state is needed?
+13. Design Top-3 by amount with tie-breaking by `eventId`. What condition makes merging local top-3s yield the exact global top-3?
+14. What hazard lies in `parallelStream().forEach(e -> sharedSum[0] += e.amount())`? Rewrite with a collector/reduce.
+15. Given event-time windows `[09:00,09:05)` and `[09:05,09:10)`, which key receives an event at exact `09:05:00`?
+16. A late event updates an already-emitted `ON_TIME` window. Does associativity of `SUM` guarantee the sink processes the correction once? What metadata is needed?
+17. Order snapshot `O101/v2` replaces `O101/v1`. If partials simply add both, how does current-revenue KPI break and how do you fix it?
+18. Simulate a worker retry writing partition A's partial twice. Design keys/idempotency or attempt selection to prevent doubling the total.
+19. If a stream has 5 partitions and one stays idle, how can watermark progression and window closure be affected?
+20. A batch switches `ZoneId` from UTC to `Asia/Ho_Chi_Minh` while holding only UTC daily totals. Why can't you just rename keys to re-allocate money?
+21. Using the demo, add a `PAID` event of 10000 to `South/09:00`; predict its `count, sum, average` and grand totals.
+22. Design a reconciliation table tracking `raw,invalid,duplicate,unique,cancelled,paid,unmatched,included,groups,revenue` for a distributed pipeline.
+23. Write a property-based test generating random `Totals` (without overflow) to check associativity, identity, and commutativity of `combine`.
+24. A weighted average uses `double` per partition and rounds each shard's result. Propose error-reduction techniques and tolerance-based checks.
+25. If exact median is required over an unbounded stream, why is `(sum,count)` partial state insufficient and how must state/retention/sketches be considered?
 
-**Ghi nhớ:** **Tính kết hợp** cho phép gộp các partial theo những cách đặt ngoặc khác nhau; **tính giao hoán** giúp không phụ thuộc thứ tự merge; **phần tử đơn vị** cho phép shard rỗng. Tuy nhiên, **khả năng phân chia của phép tính** còn cần **state trung gian đủ thông tin, phân vùng đúng khóa, dữ liệu không bị đếm trùng/thiếu và hợp đồng xử lý giống nhau**. Trong **DATA_PROCESSING**, từ Java Collections/Stream API đến batch, streaming và phân tán, hãy phân biệt `lift/combine/finish`, giữ `(sum,count)` thay vì average làm tròn, tránh side effects và race condition, đồng thời kiểm chứng qua nhiều cách chia dữ liệu, replay, cửa sổ, checkpoint và đầu ra để phép tính song song vừa hiệu quả vừa đúng nghĩa nghiệp vụ.
+**Takeaway:** **Associativity** lets partials merge under different parenthesizations; **commutativity** eliminates merge-order sensitivity; **identity** supports empty shards. Yet **decomposability of a computation** also demands **sufficient intermediate state, proper key partitioning, non-duplicated/non-missing inputs, and uniform processing contracts**. In **DATA_PROCESSING**, spanning Java Collections/Stream API to batch, streaming, and distributed processing, separate `lift/combine/finish`, preserve `(sum,count)` instead of rounded averages, eliminate side effects and race conditions, and reconcile across splits, replays, windows, checkpoints, and outputs so parallel computations are both fast and semantically right.

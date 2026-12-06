@@ -1,25 +1,25 @@
-# Đánh giá policy as code với Sentinel hoặc công cụ tương đương
+# Evaluating Policy as Code with Sentinel or Equivalent Tools
 
-## Vì sao cần policy as code cho Terraform?
+## Why Does Terraform Need Policy as Code?
 
-Terraform mô tả hạ tầng mong muốn và tạo plan để cho biết những thay đổi sẽ xảy ra. Tuy nhiên, một cấu hình hợp lệ về cú pháp và một plan có thể apply thành công vẫn có thể vi phạm tiêu chuẩn của tổ chức. Ví dụ, một resource có thể thiếu tag owner, một bucket có thể không bật encryption, một instance có thể dùng loại máy quá lớn hoặc một thay đổi production có thể mở cổng quản trị ra Internet.
+Terraform describes desired infrastructure and generates a plan showing what changes will occur. However, a syntactically valid configuration and an applyable plan can still violate organizational standards. For example, a resource may lack an owner tag, a bucket may have encryption disabled, an instance may use an oversized machine type, or a production change may open administrative ports to the Internet.
 
-Policy as code biến các quy tắc quản trị thành mã có thể review, kiểm thử và thực thi tự động. Thay vì chỉ dựa vào checklist thủ công, pipeline có thể đánh giá plan trước khi cho phép apply. Policy có thể kiểm tra bảo mật, tuân thủ, naming, tagging, vùng triển khai, loại tài nguyên, giới hạn chi phí và các điều kiện riêng của nền tảng.
+Policy as code turns governance rules into code that can be reviewed, tested, and enforced automatically. Instead of relying solely on manual checklists, pipelines can evaluate plans before permitting apply. Policies can check security, compliance, naming, tagging, deployment regions, resource types, cost limits, and platform-specific conditions.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, policy as code bổ sung một lớp kiểm soát giữa plan và apply. Sentinel là ngôn ngữ policy tích hợp trong Terraform Enterprise và HCP Terraform theo các tính năng sản phẩm tương ứng. OPA/Rego, Conftest hoặc công cụ tương đương có thể đánh giá dữ liệu cấu hình và plan ở bên ngoài pipeline. Dù chọn công cụ nào, quy trình cần xác định rõ dữ liệu đầu vào, mức độ chặn, ngoại lệ, quyền phê duyệt và bằng chứng đánh giá.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, policy as code adds a control layer between plan and apply. Sentinel is the built-in policy language in Terraform Enterprise and HCP Terraform according to their respective product features. OPA/Rego, Conftest, or equivalent tools can evaluate configuration and plan data externally in pipelines. Regardless of the tool chosen, the workflow must clearly define input data, blocking severity, exceptions, approval authority, and evaluation evidence.
 
-## Policy as code nằm ở đâu trong quy trình Terraform?
+## Where Does Policy as Code Sit in the Terraform Workflow?
 
-Một luồng triển khai phổ biến gồm các bước:
+A common deployment flow consists of these steps:
 
-1. Developer tạo commit chứa HCL, module version và provider lock file.
-2. CI kiểm tra format, validate và các bài test phù hợp.
-3. Terraform tạo saved plan trên đúng backend, workspace và environment.
-4. Công cụ policy đọc cấu hình hoặc plan để đánh giá các quy tắc.
-5. Kết quả policy được lưu cùng commit, run ID và plan artifact.
-6. Nếu policy bắt buộc đều đạt, người có thẩm quyền review và phê duyệt.
-7. Apply job dùng đúng saved plan đã được đánh giá và phê duyệt.
-8. Pipeline lưu kết quả apply, audit event và thông tin hậu kiểm.
+1. Developer creates a commit containing HCL, module versions, and the provider lock file.
+2. CI checks formatting, validation, and appropriate tests.
+3. Terraform generates a saved plan against the correct backend, workspace, and environment.
+4. The policy tool reads the configuration or plan to evaluate the rules.
+5. Policy results are stored alongside the commit, run ID, and plan artifact.
+6. If mandatory policies all pass, an authorized reviewer reviews and approves.
+7. The apply job uses the exact saved plan that was evaluated and approved.
+8. The pipeline records apply results, audit events, and post-check information.
 
 ```mermaid
 flowchart TD
@@ -33,64 +33,64 @@ flowchart TD
   H --> I[Record result and audit trail]
 ```
 
-Policy gate nên đánh giá chính plan sẽ được apply. Nếu đánh giá một plan rồi apply một plan khác, kết quả policy không còn chứng minh được thay đổi thực tế tuân thủ quy tắc. Nếu state thay đổi khiến saved plan bị stale, cần tạo plan mới và chạy policy lại.
+The policy gate should evaluate the exact plan that will be applied. If one plan is evaluated and a different plan is applied, the policy result no longer proves that the actual change complies with rules. If state changes and renders the saved plan stale, a new plan must be generated and policies must be re-run.
 
-## Phân biệt policy với validation và condition trong HCL
+## Distinguishing Policies from In-HCL Validation and Conditions
 
-Terraform có nhiều lớp kiểm tra; mỗi lớp giải quyết một loại vấn đề.
+Terraform has multiple checking layers; each solves a different type of problem.
 
-| Cơ chế | Phạm vi | Ví dụ | Vai trò |
+| Mechanism | Scope | Example | Role |
 |---|---|---|---|
-| Variable validation | Input của module | Port nằm trong khoảng hợp lệ | Bảo vệ hợp đồng đầu vào |
-| Preconditions/postconditions | Điều kiện trước hoặc sau thao tác resource | Subnet thuộc đúng VPC; provider trả về ID | Kiểm tra quan hệ và kết quả của cấu hình |
-| Check assertions | Điều kiện vận hành mang tính cảnh báo | Health endpoint phản hồi | Cảnh báo khi assertion không đạt, không phải policy gate bắt buộc |
-| Policy as code | Quy tắc quản trị trên cấu hình, plan hoặc metadata | Không cho tạo public bucket; giới hạn loại instance production | Chặn hoặc cảnh báo thay đổi vi phạm tiêu chuẩn tổ chức |
+| Variable validation | Module inputs | Port within valid range | Protect input contract |
+| Preconditions/postconditions | Conditions before or after resource operations | Subnet belongs to the right VPC; provider returns an ID | Check configuration relationships and results |
+| Check assertions | Advisory operational conditions | Health endpoint responds | Warn when assertion fails, not a mandatory policy gate |
+| Policy as code | Governance rules over configuration, plan, or metadata | Disallow public buckets; restrict production instance types | Block or warn on changes violating organizational standards |
 
-Validation và lifecycle conditions thường thuộc module vì chúng mô tả điều kiện cần để module hoạt động đúng. Policy as code thường thuộc nhóm nền tảng, bảo mật, compliance hoặc quản trị chi phí vì quy tắc có thể áp dụng cho nhiều module và workspace. Một quy tắc không được triển khai nếu thiếu encryption có thể được kiểm tra cả trong module và ở policy cấp tổ chức: module giúp developer phát hiện sớm, policy gate tạo lớp kiểm soát độc lập trước apply.
+Validation and lifecycle conditions typically belong to modules because they describe conditions needed for a module to function properly. Policy as code typically belongs to platform, security, compliance, or cost governance teams because rules can span multiple modules and workspaces. A rule prohibiting deployment without encryption can be checked both inside the module and in an organization-level policy: the module helps developers catch it early, and the policy gate creates an independent control layer before apply.
 
-## Chọn dữ liệu đầu vào cho policy
+## Choosing Input Data for Policies
 
-Policy chỉ có thể đánh giá những dữ liệu được cung cấp. Cần chọn đúng nguồn cho từng loại quy tắc.
+Policies can only evaluate the data provided to them. Choose the right source for each type of rule.
 
-| Dữ liệu | Có thể kiểm tra | Giới hạn |
+| Data | What Can Be Checked | Limitations |
 |---|---|---|
-| HCL/configuration | Provider/module source, input, naming, cấu trúc resource, một số giá trị khai báo | Không phải mọi giá trị cuối cùng đều biết trước plan; có thể bỏ sót thay đổi phát sinh từ state hoặc provider |
-| Terraform plan JSON | Resource thay đổi, action, thuộc tính before/after, giá trị unknown và sensitive metadata | Chỉ phản ánh plan đã tạo; file JSON có thể chứa dữ liệu nhạy cảm |
-| State | Các resource đang được Terraform quản lý và thuộc tính đã ghi nhận | Không đại diện cho toàn bộ tài nguyên trong account; state có thể cũ nếu chưa refresh |
-| Workspace/run metadata | Environment, workspace, project, actor, VCS commit, pipeline context | Phải được truyền và xác thực đúng; không suy luận environment chỉ từ tên branch |
-| Cost estimate | Chi phí ước tính theo resource, region, usage assumption và thay đổi | Là ước tính phụ thuộc dữ liệu giá/usage; không phải hóa đơn cuối cùng |
+| HCL/configuration | Provider/module sources, inputs, naming, resource structure, some declared values | Not all final values are known before plan; can miss changes arising from state or providers |
+| Terraform plan JSON | Changed resources, actions, before/after attributes, unknown values, and sensitive metadata | Reflects only the generated plan; JSON file may contain sensitive data |
+| State | Resources currently managed by Terraform and recorded attributes | Does not represent all resources in an account; state can be stale if not refreshed |
+| Workspace/run metadata | Environment, workspace, project, actor, VCS commit, pipeline context | Must be passed and verified properly; do not infer environment solely from branch name |
+| Cost estimate | Estimated cost by resource, region, usage assumptions, and delta | An estimate depending on pricing/usage data; not the final invoice |
 
-Với quy tắc kiểm soát thay đổi, plan JSON thường là đầu vào hữu ích vì thể hiện những resource sẽ được tạo, cập nhật, thay thế hoặc xóa. Với quy tắc về module source hoặc cấu trúc repository, có thể cần kiểm tra HCL hoặc metadata build. Với ngân sách, cần kết hợp plan/resource estimate với giả định về thời gian chạy và mức sử dụng.
+For change-control rules, plan JSON is usually a useful input because it shows which resources will be created, updated, replaced, or deleted. For rules on module sources or repository structure, inspecting HCL or build metadata may be required. For budgets, combine plan/resource estimates with assumptions on runtime hours and usage levels.
 
-Không giả định plan JSON chứa mọi giá trị đã biết. Một thuộc tính có thể nằm trong `after_unknown` vì provider chỉ xác định nó sau apply. Nếu policy bắt buộc phải chứng minh một điều kiện trước khi apply, hãy quy định rõ cách xử lý giá trị unknown: từ chối khi không thể chứng minh an toàn, hoặc chuyển sang một bước kiểm tra khác có thể xác minh điều kiện trước khi cho phép triển khai. Không âm thầm coi unknown là đạt.
+Do not assume plan JSON contains only known values. An attribute may appear in `after_unknown` because the provider only determines it after apply. If a policy must prove a condition before apply, specify clearly how unknown values are handled: deny when safety cannot be proven, or route to another verification step before allowing deployment. Never silently treat unknown as passing.
 
-## Sentinel trong Terraform Enterprise và HCP Terraform
+## Sentinel in Terraform Enterprise and HCP Terraform
 
-Sentinel là ngôn ngữ policy as code có thể được dùng để đánh giá các run trong Terraform Enterprise và HCP Terraform. Tổ chức quản lý policy dưới dạng policy set, liên kết policy set với phạm vi áp dụng như workspace hoặc project theo khả năng sản phẩm đang sử dụng. Khi run tạo plan, policy engine đánh giá dữ liệu Terraform được cung cấp và trả kết quả theo enforcement level.
+Sentinel is a policy-as-code language that can be used to evaluate runs in Terraform Enterprise and HCP Terraform. Organizations manage policies as policy sets, associating policy sets with scopes such as workspaces or projects according to the capabilities of the product in use. When a run generates a plan, the policy engine evaluates the supplied Terraform data and returns outcomes according to enforcement levels.
 
-Sentinel có thể import dữ liệu từ các thư viện như `tfplan/v2`, `tfconfig/v2` và `tfstate/v2`. Các import này cung cấp góc nhìn khác nhau:
+Sentinel can import data from libraries such as `tfplan/v2`, `tfconfig/v2`, and `tfstate/v2`. These imports provide different perspectives:
 
-- `tfplan/v2` hỗ trợ kiểm tra thay đổi dự kiến trong plan.
-- `tfconfig/v2` hỗ trợ kiểm tra cấu hình đã khai báo.
-- `tfstate/v2` hỗ trợ kiểm tra thông tin state hiện có.
+- `tfplan/v2` supports checking intended changes in the plan.
+- `tfconfig/v2` supports checking declared configuration.
+- `tfstate/v2` supports checking existing state information.
 
-Chọn import phù hợp với quy tắc. Ví dụ, policy không cho tạo instance ngoài danh sách loại máy được phép nên dựa trên resource changes trong plan; policy kiểm tra cấu trúc module hoặc nguồn provider có thể cần dữ liệu cấu hình.
+Choose the import that fits the rule. For example, a policy prohibiting creating instances outside an allowed machine list should rely on resource changes in the plan; a policy checking module structure or provider sources may need configuration data.
 
-### Enforcement levels
+### Enforcement Levels
 
-Sentinel cung cấp các mức enforcement phổ biến:
+Sentinel provides common enforcement levels:
 
-| Mức | Khi policy không đạt | Khi nên dùng |
+| Level | When Policy Fails | When to Use |
 |---|---|---|
-| `advisory` | Ghi nhận cảnh báo nhưng không chặn run | Giai đoạn thử nghiệm, đo tỷ lệ vi phạm hoặc khuyến nghị chưa bắt buộc |
-| `soft-mandatory` | Chặn theo mặc định; người có quyền override có thể cho phép tiếp tục và cần ghi nhận ngoại lệ | Quy tắc bắt buộc nhưng có quy trình exception được kiểm soát |
-| `hard-mandatory` | Không cho override để tiếp tục run | Quy tắc bảo mật hoặc tuân thủ không được phép bỏ qua trong luồng đó |
+| `advisory` | Logs a warning without blocking the run | Pilot phase, measuring violation rates, or non-mandatory recommendations |
+| `soft-mandatory` | Blocks by default; authorized users can override and must record the exception | Mandatory rules that have a controlled exception process |
+| `hard-mandatory` | Does not allow overriding to continue the run | Security or compliance rules that must never be bypassed in that flow |
 
-Không nên đưa mọi quy tắc vào `hard-mandatory` ngay từ ngày đầu. Bắt đầu bằng advisory cho quy tắc mới giúp quan sát tác động và sửa false positive; sau khi policy ổn định, nâng mức enforcement theo phân loại rủi ro. Tuy nhiên, quy tắc bảo vệ dữ liệu hoặc ngăn hành động nguy hiểm cần được đặt ở mức chặn phù hợp ngay từ đầu, không kéo dài giai đoạn cảnh báo nếu rủi ro đã rõ.
+Do not put every rule into `hard-mandatory` from day one. Starting new rules as advisory helps observe impact and fix false positives; once a policy stabilizes, raise the enforcement level according to risk classification. However, rules protecting data or preventing dangerous actions should be set at an appropriate blocking level from the start rather than prolonging a warning phase when the risk is already clear.
 
-### Ví dụ Sentinel: yêu cầu tag Owner trên resource được tạo hoặc cập nhật
+### Sentinel Example: Requiring an Owner Tag on Created or Updated Resources
 
-Ví dụ sau minh họa cách dùng plan import để kiểm tra resource managed có action create/update. Các thuộc tính và cú pháp cụ thể cần được xác nhận theo phiên bản Sentinel và import library mà tổ chức đang dùng.
+The following example illustrates using the plan import to check managed resources with create/update actions. Exact attributes and syntax must be confirmed against the Sentinel version and import library your organization uses.
 
 ```sentinel
 import "tfplan/v2" as tfplan
@@ -104,9 +104,9 @@ main = rule {
 }
 ```
 
-Policy bỏ qua data resources và các thay đổi không tạo/cập nhật resource. Với resource được tạo hoặc cập nhật, map `tags` phải có khóa `Owner`. Trong thực tế, cần quyết định cách xử lý resource type không hỗ trợ tag, tag có giá trị unknown và trường hợp thay đổi chỉ xóa resource. Có thể thêm allowlist theo resource type hoặc quy tắc riêng cho dịch vụ không hỗ trợ tag; không nên tạo ngoại lệ rộng cho toàn bộ module chỉ vì một loại resource đặc biệt.
+The policy skips data resources and changes that do not create/update resources. For created or updated resources, the `tags` map must contain the `Owner` key. In practice, decide how to handle resource types that do not support tags, tags with unknown values, and changes that only delete resources. You can add a per-resource-type allowlist or dedicated rules for untaggable services; do not create a broad exception for an entire module just because of one special resource type.
 
-### Ví dụ Sentinel: giới hạn loại EC2 instance
+### Sentinel Example: Restricting EC2 Instance Types
 
 ```sentinel
 import "tfplan/v2" as tfplan
@@ -126,13 +126,13 @@ main = rule {
 }
 ```
 
-Quy tắc này giới hạn instance type trong danh sách cho phép đối với các instance được tạo hoặc cập nhật. Danh sách cần được quản lý theo môi trường và chính sách chi phí; một loại máy phù hợp cho dev chưa chắc phù hợp cho production. Nếu instance type là unknown tại plan time, policy cần xử lý theo nguyên tắc fail closed hoặc có bước xác minh được phê duyệt, thay vì coi điều kiện chưa biết là đạt.
+This rule restricts instance types to the allowed list for created or updated instances. The list should be managed by environment and cost policy; a machine type suitable for dev may not be suitable for production. If the instance type is unknown at plan time, the policy should fail closed or require an approved verification step rather than treating an unknown condition as passing.
 
-## OPA và Rego như một lựa chọn tương đương
+## OPA and Rego as an Equivalent Option
 
-Open Policy Agent (OPA) là policy engine tổng quát. Rego là ngôn ngữ policy của OPA. Với Terraform, một cách tích hợp phổ biến là tạo plan, xuất plan JSON rồi dùng Conftest hoặc OPA để đánh giá tài liệu JSON đó trong CI.
+Open Policy Agent (OPA) is a general-purpose policy engine. Rego is OPA's policy language. With Terraform, a common integration is to generate a plan, export plan JSON, and use Conftest or OPA to evaluate that JSON document in CI.
 
-Ví dụ luồng lệnh:
+Example command flow:
 
 ```bash
 terraform plan -out=tfplan
@@ -140,11 +140,11 @@ terraform show -json tfplan > plan.json
 conftest test plan.json --policy policy/
 ```
 
-Lệnh `terraform show -json` chuyển saved plan thành JSON để policy engine đọc. File `plan.json` có thể chứa giá trị nhạy cảm đã được giải mã trong biểu diễn JSON; cần giữ nó trong workspace tạm được bảo vệ, giới hạn quyền đọc và xóa theo chính sách sau khi đánh giá. Không upload plan JSON vào artifact công khai hoặc log CI.
+The `terraform show -json` command converts a saved plan into JSON for the policy engine to read. The `plan.json` file may contain decoded sensitive values in its JSON representation; keep it in a protected temporary workspace, restrict read permissions, and delete it per policy after evaluation. Do not upload plan JSON to public artifacts or CI logs.
 
-### Ví dụ Rego: bắt buộc tag Owner khi tạo resource managed
+### Rego Example: Requiring an Owner Tag When Creating Managed Resources
 
-Ví dụ dùng cú pháp Rego v1:
+Example using Rego v1 syntax:
 
 ```rego
 package terraform.policy
@@ -154,121 +154,121 @@ deny contains message if {
   rc.mode == "managed"
   "create" in rc.change.actions
   not rc.change.after.tags.Owner
-  message := sprintf("%s thiếu tag Owner; bổ sung tags.Owner trong cấu hình resource", [rc.address])
+  message := sprintf("%s is missing the Owner tag; add tags.Owner in the resource configuration", [rc.address])
 }
 ```
 
-Policy tạo một thông điệp từ chối cho mỗi resource managed được tạo mà không có `tags.Owner`. Cần kiểm tra dữ liệu `after` và `tags` có thể unknown hoặc không tồn tại với từng resource type; trong policy production nên phân loại resource không hỗ trợ tag và xử lý unknown rõ ràng. Cú pháp Rego có khác biệt giữa phiên bản OPA; đồng bộ version OPA/Conftest và kiểm tra policy bằng bộ test trước khi đưa vào pipeline.
+The policy produces a deny message for each created managed resource lacking `tags.Owner`. Check that `after` and `tags` data may be unknown or absent depending on the resource type; in production policies, classify untaggable resources and handle unknowns explicitly. Rego syntax differs across OPA versions; align OPA/Conftest versions and validate policies with a test suite before putting them into pipelines.
 
-Chạy policy test và đánh giá fixture:
+Run policy tests and evaluate fixtures:
 
 ```bash
 opa test policy/ -v
 conftest test plan.json --policy policy/
 ```
 
-Conftest quy ước các rule như `deny` để xác định kết quả fail. Khi tổ chức dùng một convention khác, cần thống nhất schema kết quả để pipeline hiểu chính xác policy pass, fail hoặc không thể đánh giá.
+Conftest uses conventions such as `deny` rules to determine failure results. When an organization uses a different convention, standardize the result schema so pipelines accurately understand policy pass, fail, or inability to evaluate.
 
-## Sentinel hay OPA: chọn theo môi trường vận hành
+## Sentinel or OPA: Choosing by Operating Environment
 
-| Tiêu chí | Sentinel | OPA/Rego với Conftest |
+| Criterion | Sentinel | OPA/Rego with Conftest |
 |---|---|---|
-| Tích hợp | Tích hợp policy workflow trong Terraform Enterprise/HCP Terraform theo tính năng được cấp | Có thể chạy độc lập trong CI hoặc hệ thống policy hỗ trợ OPA |
-| Ngôn ngữ | Sentinel | Rego |
-| Dữ liệu | Import libraries cho plan, config và state | JSON hoặc input document do pipeline cung cấp |
-| Enforcement | Advisory, soft-mandatory, hard-mandatory | Pipeline tự quy định warning, blocking và exception flow |
-| Quản lý policy | Policy sets gắn với phạm vi workspace/project | Repository, bundle hoặc policy service do tổ chức quản lý |
-| Phù hợp | Muốn policy gate gắn trực tiếp với run Terraform trong nền tảng hỗ trợ Sentinel | Muốn dùng một policy engine chung cho Terraform và nhiều hệ thống khác |
-| Vận hành | Cần quản lý policy set, enforcement và quyền override | Cần quản lý version engine, input contract, pipeline exit code và artifact |
+| Integration | Integrated policy workflow in Terraform Enterprise/HCP Terraform per licensed features | Can run standalone in CI or policy systems supporting OPA |
+| Language | Sentinel | Rego |
+| Data | Import libraries for plan, config, and state | JSON or input document supplied by the pipeline |
+| Enforcement | Advisory, soft-mandatory, hard-mandatory | Pipeline defines warning, blocking, and exception flows itself |
+| Policy management | Policy sets attached to workspace/project scopes | Repositories, bundles, or organization-managed policy services |
+| Best fit | Want policy gates directly tied to Terraform runs on Sentinel-supporting platforms | Want one shared policy engine across Terraform and many other systems |
+| Operations | Requires managing policy sets, enforcement, and override permissions | Requires managing engine versions, input contracts, pipeline exit codes, and artifacts |
 
-Hãy xác minh khả năng tích hợp, giấy phép, edition và giới hạn hiện tại của nền tảng đang dùng. Sentinel có tích hợp native trong Terraform Enterprise/HCP Terraform theo phạm vi sản phẩm; OPA có thể được gọi từ CI hoặc tích hợp qua cơ chế policy/run task được hỗ trợ. Không giả định mọi workspace hoặc mọi gói dịch vụ đều có cùng tính năng.
+Verify current integration capabilities, licensing, edition, and limits of the platform you are using. Sentinel has native integration in Terraform Enterprise/HCP Terraform within product scope; OPA can be invoked from CI or integrated through supported policy/run task mechanisms. Do not assume all workspaces or service tiers share the same features.
 
-## Thiết kế policy cho bảo mật và tuân thủ
+## Designing Policies for Security and Compliance
 
-Policy bảo mật nên chuyển tiêu chuẩn có thể kiểm chứng thành quy tắc cụ thể. Một số nhóm quy tắc thường gặp:
+Security policies should turn verifiable standards into concrete rules. Common rule categories:
 
-| Nhóm | Ví dụ kiểm soát | Câu hỏi policy cần trả lời |
+| Category | Control Example | Question Policy Must Answer |
 |---|---|---|
-| Network exposure | Không tạo security group mở SSH/RDP ra `0.0.0.0/0` | CIDR và port có vượt phạm vi được phép không? |
-| Storage | Bucket phải bật encryption và block public access | Resource sau plan có cấu hình bảo vệ bắt buộc không? |
-| Identity | Role policy không được cấp quyền wildcard ngoài allowlist | Principal, action và resource có quá rộng không? |
-| Encryption | Database, volume và queue phải dùng encryption theo chuẩn | Key và encryption setting có đáp ứng môi trường không? |
-| Location | Production chỉ triển khai ở region được duyệt | Provider/resource có trỏ tới region hợp lệ không? |
-| Tagging | Resource phải có owner, environment, cost center | Tag bắt buộc có mặt và có giá trị hợp lệ không? |
-| Resource lifecycle | Không xóa database production nếu thiếu approval hoặc backup plan | Plan có action destroy/replacement rủi ro cao không? |
+| Network exposure | Do not create security groups opening SSH/RDP to `0.0.0.0/0` | Do CIDRs and ports exceed allowed scope? |
+| Storage | Buckets must enable encryption and block public access | Does the post-plan resource have required protections? |
+| Identity | Role policies must not grant wildcard permissions outside allowlists | Are principal, action, and resource overly broad? |
+| Encryption | Databases, volumes, and queues must use standard encryption | Do key and encryption settings match the environment? |
+| Location | Production deploys only to approved regions | Does the provider/resource point to a valid region? |
+| Tagging | Resources must have owner, environment, cost center | Are required tags present with valid values? |
+| Resource lifecycle | Do not delete production databases without approval or backup plan | Does the plan contain high-risk destroy/replacement actions? |
 
-Policy nên kiểm tra cả action và giá trị sau thay đổi. Ví dụ, quy tắc chặn public access chỉ xét resource mới tạo có thể bỏ sót một resource hiện hữu được cập nhật để trở nên public. Tương tự, policy chỉ kiểm tra HCL mà không kiểm tra plan có thể bỏ sót giá trị cuối cùng do module, default hoặc provider tính ra.
+Policies should check both the action and the post-change values. For example, a rule blocking public access that checks only newly created resources can miss an existing resource updated to become public. Likewise, a policy checking only HCL without checking the plan can miss final values computed by modules, defaults, or providers.
 
-Không nên viết policy dựa trên một tên resource cụ thể nếu cùng tiêu chuẩn cần áp dụng cho nhiều provider hoặc module. Có thể tạo abstraction hoặc bộ rule theo resource type, nhưng cần kiểm thử từng schema vì thuộc tính encryption, public access và tags không đồng nhất giữa các dịch vụ.
+Do not write policies based on a specific resource name if the same standard must apply across multiple providers or modules. You can build abstractions or rule sets by resource type, but test each schema individually because attributes for encryption, public access, and tags are not uniform across services.
 
-## Đánh giá policy về chi phí
+## Evaluating Cost Policies
 
-Policy chi phí giúp phát hiện thay đổi có khả năng vượt ngân sách trước khi apply. Các quy tắc thường gặp:
+Cost policies help catch changes likely to exceed budgets before apply. Common rules include:
 
-- Giới hạn loại instance hoặc database class theo môi trường.
-- Chặn resource có chi phí cao nếu không có approval hoặc cost center.
-- Cảnh báo khi chi phí tháng ước tính tăng vượt ngưỡng so với baseline.
-- Yêu cầu owner và environment tag để phân bổ chi phí.
-- Phát hiện tài nguyên có thể chạy liên tục hoặc lưu trữ không giới hạn.
-- Yêu cầu xác nhận với thay đổi có chi phí cam kết hoặc retention dài hạn.
+- Restricting instance types or database classes by environment.
+- Blocking high-cost resources without approval or a cost center.
+- Warning when estimated monthly cost increases past a threshold relative to baseline.
+- Requiring owner and environment tags for cost allocation.
+- Detecting resources that can run continuously or store data without bounds.
+- Requiring confirmation for changes with committed spend or long retention.
 
-Terraform plan JSON mô tả resource changes nhưng không tự cung cấp hóa đơn tương lai chính xác. Có thể tích hợp công cụ ước tính chi phí như Infracost hoặc dịch vụ nội bộ để bổ sung cost estimate vào policy input. Khi đánh giá chi phí, ghi rõ giả định về region, usage hours, storage, traffic, discount và thời gian chạy.
+Terraform plan JSON describes resource changes but does not automatically provide an accurate future invoice. Cost estimation tools such as Infracost or internal services can be integrated to add cost estimates to policy inputs. When evaluating costs, document assumptions regarding region, usage hours, storage, traffic, discounts, and runtime duration.
 
-Ví dụ một ngưỡng kiểm soát:
+Example control thresholds:
 
-| Environment | Ngưỡng tăng chi phí ước tính mỗi tháng | Hành động |
+| Environment | Estimated Monthly Cost Increase Threshold | Action |
 |---|---:|---|
-| dev | 100 USD | Cảnh báo và yêu cầu owner xác nhận |
-| staging | 300 USD | Yêu cầu review của nhóm nền tảng |
-| production | 1.000 USD | Yêu cầu approval của người chịu trách nhiệm ngân sách |
+| dev | 100 USD | Warn and require owner confirmation |
+| staging | 300 USD | Require platform team review |
+| production | 1,000 USD | Require budget owner approval |
 
-Các con số chỉ là ví dụ minh họa; tổ chức cần đặt ngưỡng theo ngân sách và mô hình vận hành thật. Không nên hard-code một con số duy nhất cho mọi project nếu mức chi phí hợp lý khác nhau đáng kể. Có thể dùng budget metadata theo workspace/project và policy kiểm tra ngưỡng tương ứng.
+These numbers are illustrative examples only; organizations should set thresholds based on actual budgets and operating models. Do not hard-code a single number across all projects if reasonable cost levels vary significantly. Budget metadata by workspace/project can be used with policies checking the corresponding threshold.
 
-## Policy cần hiểu unknown, sensitive và resource actions
+## Policies Must Understand Unknown, Sensitive, and Resource Actions
 
-Plan JSON có thể chứa các trường `after_unknown` và `after_sensitive`. Policy cần hiểu những trường này để tránh kết luận sai.
+Plan JSON can include `after_unknown` and `after_sensitive` fields. Policies must understand these fields to avoid false conclusions.
 
-- **Known value:** policy có thể kiểm tra giá trị trực tiếp trong `change.after`.
-- **Unknown value:** provider chỉ xác định giá trị sau apply; policy phải đánh dấu không thể chứng minh điều kiện, hoặc dùng một bước kiểm tra khác được quy định.
-- **Sensitive value:** giá trị có thể bị che trong hiển thị thông thường nhưng vẫn có mặt trong dữ liệu nhạy cảm; không ghi giá trị đó vào diagnostic hoặc log.
-- **Delete action:** `change.after` có thể không có giá trị như resource đang tồn tại; policy cần phân biệt delete với create/update.
-- **Replacement:** actions có thể gồm delete và create; cần quyết định policy đánh giá phần cấu hình sau replacement và rủi ro mất dữ liệu như thế nào.
-- **Data resource:** thường không phải resource managed cần áp dụng cùng rule tạo hạ tầng; lọc `mode` phù hợp.
+- **Known value:** the policy can check the value directly in `change.after`.
+- **Unknown value:** the provider determines the value only after apply; the policy must mark that compliance cannot be proven, or use another designated verification step.
+- **Sensitive value:** the value may be masked in normal display while still present in sensitive data; do not write such values into diagnostics or logs.
+- **Delete action:** `change.after` may not have values like an existing resource; the policy must distinguish delete from create/update.
+- **Replacement:** actions may include both delete and create; decide how the policy evaluates the post-replacement configuration and data-loss risk.
+- **Data resource:** typically not a managed resource needing the same infrastructure-creation rules; filter `mode` appropriately.
 
-Không nên dùng điều kiện kiểu “field không tồn tại thì coi như pass” cho một thuộc tính bảo mật bắt buộc. Nếu dữ liệu unknown, policy nên giải thích không thể chứng minh tuân thủ và nêu cách làm rõ, ví dụ khai báo giá trị cụ thể, tách bước tạo dependency hoặc dùng một policy input đã được xác minh.
+Never use a condition like "if the field does not exist, treat it as pass" for a mandatory security attribute. If data is unknown, the policy should explain that compliance cannot be proven and indicate how to clarify it—such as declaring explicit values, separating dependency creation steps, or using a verified policy input.
 
-## Quản lý ngoại lệ policy
+## Managing Policy Exceptions
 
-Một số thay đổi cần ngoại lệ có kiểm soát, ví dụ một workload legacy cần port đặc biệt hoặc một migration tạm thời phải dùng loại instance ngoài danh sách chuẩn. Ngoại lệ không nên là cách tắt policy vĩnh viễn.
+Some changes need controlled exceptions—for example, a legacy workload needing a special port or a temporary migration requiring an instance type outside the standard list. Exceptions should never be a way to permanently turn off policies.
 
-Một request ngoại lệ nên có:
+An exception request should include:
 
-1. Policy ID và resource address bị vi phạm.
-2. Lý do kỹ thuật và tác động nếu không cấp ngoại lệ.
-3. Owner chịu trách nhiệm và người phê duyệt.
-4. Ticket/change request liên quan.
-5. Phạm vi chính xác: workspace, environment, resource type hoặc một lần run.
-6. Thời điểm hết hạn và kế hoạch loại bỏ ngoại lệ.
-7. Bằng chứng bù trừ như network restriction, monitoring hoặc backup.
+1. The violated policy ID and resource address.
+2. Technical justification and impact if the exception is not granted.
+3. Accountable owner and approver.
+4. Related ticket/change request.
+5. Exact scope: workspace, environment, resource type, or single run.
+6. Expiration time and plan for removing the exception.
+7. Compensating evidence such as network restrictions, monitoring, or backups.
 
-Với Sentinel, soft-mandatory có thể cho phép override bởi người có quyền; cần lưu lý do và audit theo quy trình tổ chức. Với OPA chạy trong CI, pipeline phải có cơ chế exception được review, có thời hạn và ghi metadata; không nên thêm một biến `skip_policy=true` mà bất kỳ commit nào cũng có thể bật.
+With Sentinel, soft-mandatory allows overrides by authorized users; record the reason and audit per organizational procedures. With OPA running in CI, pipelines must have a reviewed, time-bound exception mechanism that records metadata; do not add a `skip_policy=true` variable that any commit can enable.
 
-Không dùng ngoại lệ để bỏ qua quy tắc pháp lý hoặc yêu cầu bảo mật không được phép miễn trừ. Policy hard-mandatory hoặc cơ chế tương đương cần bảo vệ các điều kiện đó.
+Do not use exceptions to bypass legal regulations or non-waivable security requirements. Hard-mandatory policies or equivalent mechanisms must protect those conditions.
 
-## Kiểm thử và versioning policy
+## Testing and Versioning Policies
 
-Policy cũng là mã nguồn và có thể sai. Một policy mới có thể chặn nhầm nhiều workspace, bỏ sót một resource type hoặc diễn giải sai trường unknown. Cần quản lý policy theo vòng đời riêng:
+Policies are source code and can contain bugs. A new policy might mistakenly block many workspaces, miss a resource type, or misinterpret unknown fields. Manage policies under their own lifecycle:
 
-- Lưu policy trong repository có version control.
-- Review thay đổi bởi người hiểu tiêu chuẩn và schema Terraform.
-- Pin version của Sentinel libraries, OPA, Conftest và dữ liệu fixture phù hợp.
-- Viết test cho trường hợp pass, fail, delete, update, replacement, unknown và resource không thuộc phạm vi.
-- Chạy policy test trước khi publish policy set hoặc cập nhật pipeline.
-- Thử policy mới ở advisory/report-only trên một phạm vi nhỏ nếu rủi ro cho phép.
-- Theo dõi tỷ lệ vi phạm, false positive và thời gian xử lý ngoại lệ.
-- Có quy trình rollback policy version nếu thay đổi gây ảnh hưởng ngoài dự kiến.
+- Store policies in a version-controlled repository.
+- Require changes to be reviewed by people who understand standards and Terraform schemas.
+- Pin versions of Sentinel libraries, OPA, Conftest, and appropriate fixture data.
+- Write tests for pass, fail, delete, update, replacement, unknown, and out-of-scope resources.
+- Run policy tests before publishing policy sets or updating pipelines.
+- Pilot new policies in advisory/report-only mode on a small scope if risk permits.
+- Track violation rates, false positives, and exception turnaround times.
+- Have a policy version rollback process if a change causes unexpected impact.
 
-Ví dụ cấu trúc test cho OPA:
+Example test structure for OPA:
 
 ```rego
 package terraform.policy_test
@@ -290,34 +290,34 @@ test_created_instance_without_owner_is_denied if {
 }
 ```
 
-Test cung cấp fixture bằng `with input as` cho policy package rồi xác nhận có ít nhất một vi phạm. Trong repository thực tế, cần bổ sung test cho trường hợp có tag hợp lệ và xác nhận tập thông điệp deny; không chỉ kiểm tra số lượng kết quả của một fixture.
+The test supplies a fixture using `with input as` to the policy package and asserts that at least one violation exists. In real repositories, add tests for valid tags and assert the exact set of deny messages rather than checking only the result count of one fixture.
 
-Với Sentinel, dùng test fixture cho các policy và kiểm tra các enforcement outcome trước khi gắn policy set vào workspace quan trọng. Tên lệnh và cách bố trí test phụ thuộc phiên bản Sentinel CLI; thống nhất cách chạy trong repository và CI.
+With Sentinel, use test fixtures for policies and check enforcement outcomes before attaching policy sets to critical workspaces. Command names and test layouts depend on the Sentinel CLI version; standardize how tests are run in repositories and CI.
 
-## Ghi log và truy vết quyết định policy
+## Logging and Tracing Policy Decisions
 
-Mỗi lần đánh giá policy nên tạo bằng chứng có thể liên kết với Terraform run:
+Every policy evaluation should produce evidence that can be linked to the Terraform run:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `policy_set` / `policy_bundle` | Bộ policy được đánh giá |
-| `policy_version` | Commit hoặc release của policy |
-| `policy_id` | Quy tắc cụ thể đã pass/fail |
-| `run_id` | Terraform/CI run tương ứng |
-| `commit_sha` | Commit đã tạo cấu hình và plan |
-| `workspace` / `environment` | Phạm vi state và môi trường |
-| `enforcement_level` | Advisory, soft-mandatory, hard-mandatory hoặc mức tương đương |
-| `result` | Pass, fail, warning hoặc evaluation error |
-| `exception_ref` | Ticket/approval nếu có override |
-| `evaluated_at` | Thời điểm policy được đánh giá |
+| `policy_set` / `policy_bundle` | The evaluated policy bundle |
+| `policy_version` | Commit or release of the policy |
+| `policy_id` | Specific rule that passed/failed |
+| `run_id` | Corresponding Terraform/CI run |
+| `commit_sha` | Commit that generated the configuration and plan |
+| `workspace` / `environment` | State scope and environment |
+| `enforcement_level` | Advisory, soft-mandatory, hard-mandatory, or equivalent |
+| `result` | Pass, fail, warning, or evaluation error |
+| `exception_ref` | Ticket/approval if an override occurred |
+| `evaluated_at` | Timestamp when the policy was evaluated |
 
-Diagnostic nên nêu policy ID, resource address, giá trị không nhạy cảm và hướng khắc phục. Không in toàn bộ plan JSON, state hoặc giá trị secret vào log. Lưu link tới artifact có kiểm soát thay vì sao chép nội dung nhạy cảm.
+Diagnostics should state the policy ID, resource address, non-sensitive values, and remediation guidance. Do not print full plan JSON, state, or secret values into logs. Store links to controlled artifacts rather than copying sensitive contents.
 
-Khi policy evaluation bị lỗi do engine, import library hoặc dữ liệu đầu vào không hợp lệ, cần phân biệt `evaluation_error` với `policy_fail`. Pipeline không nên tự coi lỗi engine là policy pass. Với quy tắc bảo mật quan trọng, xác định rõ hành vi fail-closed khi không thể đánh giá.
+When policy evaluation errors due to the engine, import library, or invalid input data, distinguish `evaluation_error` from `policy_fail`. Pipelines must not treat engine errors as a policy pass. For critical security rules, specify fail-closed behavior when evaluation cannot complete.
 
-## Tích hợp policy vào CI/CD
+## Integrating Policies into CI/CD
 
-Một pipeline ngoài HCP Terraform có thể chạy OPA/Conftest sau khi tạo plan JSON:
+A pipeline outside HCP Terraform can run OPA/Conftest after generating plan JSON:
 
 ```bash
 terraform init -lockfile=readonly
@@ -327,59 +327,59 @@ terraform show -json tfplan > plan.json
 conftest test plan.json --policy policy/
 ```
 
-Đây là chuỗi bước rút gọn. Pipeline thực tế cần xử lý exit code, lưu plan artifact an toàn, ghi commit/run metadata, kiểm tra exception và đảm bảo apply dùng đúng saved plan đã được policy đánh giá. Không chạy `terraform plan` lại ở job apply rồi dùng kết quả policy của plan cũ.
+This is an abbreviated sequence. A real pipeline must handle exit codes, store plan artifacts securely, record commit/run metadata, verify exceptions, and ensure apply uses the exact saved plan evaluated by policies. Do not re-run `terraform plan` in the apply job while relying on policy results from the old plan.
 
-Với HCP Terraform/Terraform Enterprise, policy set có thể được gắn vào workspace hoặc phạm vi hỗ trợ để đánh giá run trong nền tảng. Dù policy được đánh giá trong nền tảng hay bên ngoài CI, cần có một nguồn kết quả đáng tin cậy và một đường apply không thể bỏ qua policy gate bằng cách gọi lệnh khác.
+With HCP Terraform/Terraform Enterprise, policy sets can be attached to workspaces or supported scopes to evaluate runs inside the platform. Whether policies are evaluated inside the platform or externally in CI, there must be a trusted source of results and an apply path that cannot bypass the policy gate by invoking another command.
 
-Kiểm soát quyền pipeline:
+Pipeline permission controls:
 
-- Pull request chỉ chạy plan và policy trong phạm vi credential an toàn; fork không đáng tin cậy không được nhận secret production.
-- Apply production chỉ chạy từ workflow được bảo vệ và danh tính có quyền tối thiểu.
-- Policy source/version được cố định trong mỗi run.
-- Saved plan và plan JSON được lưu trong artifact store có ACL và retention.
-- Apply chỉ dùng artifact có commit, workspace, backend, digest và approval phù hợp.
-- Exception phải được phê duyệt bởi người có thẩm quyền, không chỉ dựa vào biến do author tự đặt.
+- Pull requests run plans and policies only within a safe credential scope; untrusted forks must never receive production secrets.
+- Production applies run only from protected workflows and least-privilege identities.
+- Policy source/version is pinned per run.
+- Saved plans and plan JSON are stored in an artifact store with ACLs and retention.
+- Apply uses only artifacts with matching commit, workspace, backend, digest, and approval.
+- Exceptions must be approved by an authorized person, not controlled solely by a self-set author variable.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Policy đánh giá HCL nhưng bỏ qua plan cuối cùng.** Module và provider có thể tạo ra giá trị hoặc hành động khác với suy đoán từ file nguồn. Với quy tắc về thay đổi resource, đánh giá plan JSON hoặc tfplan import phù hợp.
+**Policies evaluate HCL while ignoring the final plan.** Modules and providers can produce values or actions different from what source files suggest. For rules about resource changes, evaluate plan JSON or the appropriate `tfplan` import.
 
-**Coi exit code của policy engine là cùng ý nghĩa với Terraform plan.** Pipeline cần phân loại riêng exit code Terraform, policy pass/fail và lỗi engine. Không gộp tất cả thành một trạng thái boolean.
+**Treating policy engine exit codes as identical to Terraform plan exit codes.** Pipelines need to separately classify Terraform exit codes, policy pass/fail, and engine errors. Do not collapse everything into one boolean status.
 
-**Policy fail vì field unknown.** Xác định thuộc tính có thể unknown tại plan, rồi quy định fail-closed, defer có kiểm soát hoặc bước xác minh khác. Không mặc định unknown là compliant.
+**Policies fail unexpectedly on unknown fields.** Identify attributes that can be unknown at plan time, then define fail-closed, controlled deferral, or another verification step. Never default unknown to compliant.
 
-**Policy kiểm tra delete như create.** Resource bị xóa có thể không có `change.after`. Lọc theo action và xác định riêng các quy tắc bảo vệ dữ liệu khi destroy/replacement.
+**Policies treat delete like create.** Deleted resources may have no `change.after`. Filter by action and define separate data-protection rules for destroy/replacement.
 
-**Bỏ qua resource type không hỗ trợ tags.** Dùng rule theo loại resource và allowlist hẹp có lý do; không tạo ngoại lệ toàn cục làm mất kiểm soát tagging.
+**Skipping untaggable resource types globally.** Use per-resource-type rules and narrow, justified allowlists; do not create global exceptions that lose tagging control.
 
-**Đưa plan JSON vào log công khai.** Plan JSON có thể chứa dữ liệu nhạy cảm. Lưu file trong vùng tạm được bảo vệ và chỉ ghi metadata cần thiết vào log.
+**Putting plan JSON into public logs.** Plan JSON may contain sensitive data. Store the file in a protected temporary area and write only necessary metadata to logs.
 
-**Dùng advisory cho quy tắc bắt buộc quá lâu.** Cảnh báo không ngăn apply. Sau giai đoạn thử nghiệm, chuyển quy tắc quan trọng sang enforcement chặn phù hợp và giám sát ngoại lệ.
+**Keeping mandatory rules in advisory too long.** Warnings do not stop applies. After the pilot phase, move critical rules to appropriate blocking enforcement and monitor exceptions.
 
-**Override không có thời hạn.** Ngoại lệ cần owner, ticket, phạm vi, approval và expiry; tránh policy skip vĩnh viễn.
+**Unbounded overrides.** Exceptions need an owner, ticket, scope, approval, and expiry; avoid permanent policy skips.
 
-**Apply một plan khác với plan đã được đánh giá.** Policy result không còn áp dụng cho artifact khác. Gắn digest và provenance, rồi apply đúng saved plan.
+**Applying a different plan from the evaluated plan.** Policy results no longer apply to a different artifact. Attach digests and provenance, and apply the exact saved plan.
 
-**Policy engine lỗi nhưng pipeline vẫn tiếp tục.** Evaluation error phải được phân biệt với pass. Xác định fail-closed cho quy tắc quan trọng và có cảnh báo khi engine không chạy được.
+**Pipeline continues when the policy engine errors.** Evaluation errors must be distinguished from passes. Configure fail-closed for critical rules and alert when the engine fails to run.
 
-## Checklist trước khi áp dụng policy gate
+## Pre-Policy-Gate Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 |---|---|
-| Mục tiêu | Mỗi policy có mục đích bảo mật, tuân thủ, chuẩn hóa hoặc chi phí rõ ràng |
-| Input | Chọn đúng config, plan, state, metadata hoặc cost estimate |
-| Scope | Policy set áp dụng đúng workspace/project/environment |
-| Enforcement | Phân loại advisory, soft-mandatory, hard-mandatory hoặc hành vi CI tương đương |
-| Unknown values | Có quy tắc xử lý unknown và sensitive rõ ràng |
-| Actions | Phân biệt create, update, delete, replacement và data resource |
-| Tests | Có fixture pass/fail/unknown/delete và test regression |
-| Versioning | Policy engine, policy bundle và input schema được pin/review |
-| Exceptions | Có ticket, owner, approval, phạm vi và thời hạn |
-| CI/CD | Apply dùng đúng saved plan đã được đánh giá và phê duyệt |
-| Security | Plan JSON, state, log và credential được bảo vệ |
-| Audit | Có policy version, run ID, commit SHA, result và exception reference |
-| Operations | Có cảnh báo khi policy engine lỗi và quy trình rollback policy |
+| Purpose | Each policy has a clear security, compliance, standardization, or cost objective |
+| Input | Correct selection of config, plan, state, metadata, or cost estimate |
+| Scope | Policy set applies to the right workspaces/projects/environments |
+| Enforcement | Classified as advisory, soft-mandatory, hard-mandatory, or equivalent CI behavior |
+| Unknown values | Clear rules for handling unknown and sensitive values |
+| Actions | Distinguishes create, update, delete, replacement, and data resources |
+| Tests | Includes pass/fail/unknown/delete fixtures and regression tests |
+| Versioning | Policy engine, policy bundle, and input schema are pinned/reviewed |
+| Exceptions | Has ticket, owner, approval, scope, and expiration |
+| CI/CD | Apply uses the exact saved plan that was evaluated and approved |
+| Security | Plan JSON, state, logs, and credentials are protected |
+| Audit | Records policy version, run ID, commit SHA, result, and exception reference |
+| Operations | Has alerts when the policy engine errors and a policy rollback procedure |
 
-## Kết luận
+## Conclusion
 
-Policy as code giúp chuyển tiêu chuẩn bảo mật, tuân thủ và chi phí thành các quy tắc có thể kiểm thử và thực thi trước khi apply Terraform. Sentinel phù hợp khi cần policy workflow tích hợp trong Terraform Enterprise/HCP Terraform; OPA/Rego với Conftest phù hợp khi tổ chức muốn đánh giá plan JSON trong CI hoặc dùng chung policy engine cho nhiều nền tảng. Hãy chọn đúng dữ liệu đầu vào, phân biệt cảnh báo với enforcement bắt buộc, xử lý unknown và sensitive values rõ ràng, kiểm thử policy như mã nguồn và quản lý ngoại lệ có thời hạn. Quan trọng nhất, policy phải đánh giá đúng saved plan sẽ được apply; kết quả, version, approval và artifact cần được liên kết để tạo bằng chứng truy vết đáng tin cậy.
+Policy as code turns security, compliance, and cost standards into rules that can be tested and enforced before Terraform apply. Sentinel fits when you want an integrated policy workflow within Terraform Enterprise/HCP Terraform; OPA/Rego with Conftest fits when an organization wants to evaluate plan JSON in CI or share one policy engine across multiple platforms. Choose the right input data, distinguish warnings from mandatory enforcement, handle unknown and sensitive values explicitly, test policies like source code, and manage time-bound exceptions. Most importantly, policies must evaluate the exact saved plan that will be applied; results, versions, approvals, and artifacts must be linked to create reliable traceability evidence.

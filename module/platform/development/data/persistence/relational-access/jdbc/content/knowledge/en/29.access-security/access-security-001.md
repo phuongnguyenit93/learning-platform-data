@@ -1,19 +1,19 @@
-# Ngăn SQL injection bằng tham số hóa giá trị
+# Preventing SQL Injection with Value Parameterization
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng gửi câu lệnh SQL đến cơ sở dữ liệu quan hệ để đọc và sửa dữ liệu. Nếu đưa dữ liệu từ người dùng vào chuỗi SQL bằng phép nối chuỗi, ứng dụng có thể vô tình biến **dữ liệu** thành **một phần cú pháp SQL**. Lỗ hổng này được gọi là **SQL injection**.
+In **JDBC (Java Database Connectivity)**, an application sends SQL statements to a relational database to read and modify data. If user input is placed into a SQL string via string concatenation, the application can accidentally turn **data** into **part of the SQL syntax**. This vulnerability is called **SQL injection**.
 
-Biện pháp cốt lõi là **tham số hóa giá trị** bằng `PreparedStatement`: viết cấu trúc SQL cố định với dấu `?` tại vị trí của giá trị, rồi truyền từng giá trị qua phương thức `setXxx`. Cần hiểu rõ giới hạn của phương pháp này, đặc biệt khi ứng dụng tạo tên bảng, tên cột, danh sách `IN` hoặc `ORDER BY` động.
+The core safeguard is **value parameterization** using `PreparedStatement`: write a fixed SQL structure with `?` at value positions, then pass each value through a `setXxx` method. It is also important to understand the limits of this approach, especially when the application dynamically builds table names, column names, `IN` lists, or `ORDER BY` clauses.
 
-## 1. SQL injection xảy ra như thế nào?
+## 1. How Does SQL Injection Happen?
 
-Giả sử một ứng dụng tra cứu người dùng theo email. Đoạn mã sau **không an toàn**:
+Suppose an application looks up a user by email. The following code is **unsafe**:
 
 ~~~java
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 
-String email = inputFromRequest; // Dữ liệu từ HTTP/API/form
+String email = inputFromRequest; // Data from HTTP/API/form
 
 String sql = "SELECT id, email FROM app_user WHERE email = '"
         + email + "'";
@@ -26,7 +26,7 @@ try (Statement statement = connection.createStatement();
 }
 ~~~
 
-Nếu người dùng nhập địa chỉ bình thường như `alice@example.com`, SQL được tạo ra sẽ gần như:
+If a user enters a normal address such as `alice@example.com`, the generated SQL will look like:
 
 ~~~sql
 SELECT id, email
@@ -34,13 +34,13 @@ FROM app_user
 WHERE email = 'alice@example.com'
 ~~~
 
-Nhưng nếu đầu vào là:
+However, if the input is:
 
 ~~~text
 ' OR '1'='1
 ~~~
 
-câu lệnh có thể trở thành:
+the statement can become:
 
 ~~~sql
 SELECT id, email
@@ -48,13 +48,13 @@ FROM app_user
 WHERE email = '' OR '1'='1'
 ~~~
 
-Điều kiện `'1'='1'` luôn đúng, nên truy vấn có thể trả về nhiều bản ghi hơn dự định. Trong ứng dụng khác, việc ghép đầu vào với câu lệnh `UPDATE`/`DELETE` hoặc kiểm tra quyền còn có thể gây hậu quả nghiêm trọng hơn. Cú pháp khai thác cụ thể và khả năng thực thi phụ thuộc hệ quản trị, driver, quyền tài khoản DB và cấu trúc SQL.
+The condition `'1'='1'` is always true, so the query can return more records than intended. In another application, concatenating input into `UPDATE`/`DELETE` statements or permission checks can cause even more severe consequences. The exact exploit syntax and execution feasibility depend on the DBMS, driver, database account privileges, and SQL structure.
 
-**Nguyên nhân:** dữ liệu đầu vào trở thành một phần văn bản SQL *trước khi* SQL được DB phân tích cú pháp. Vì dấu nháy đơn là ký tự cú pháp chuỗi trong SQL, người dùng có thể thay đổi ý nghĩa câu lệnh nếu ứng dụng ghép trực tiếp.
+**Root cause:** input data becomes part of the SQL text *before* the SQL is parsed by the DB. Because a single quote is a string syntax delimiter in SQL, a user can alter the meaning of the statement if the application concatenates input directly.
 
-## 2. `PreparedStatement` tách cấu trúc SQL và giá trị
+## 2. `PreparedStatement` Separates SQL Structure and Values
 
-Cách viết đúng với JDBC:
+The correct way to write this with JDBC:
 
 ~~~java
 import java.sql.Connection;
@@ -78,47 +78,47 @@ public static Long findUserIdByEmail(
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `SELECT id FROM app_user WHERE email = ?` định nghĩa cấu trúc truy vấn.
-2. `?` là **parameter marker** đại diện cho một **giá trị** cần bind.
-3. `ps.setString(1, email)` gắn giá trị đầu tiên, với chỉ số bắt đầu từ **1**, không phải 0.
-4. `executeQuery()` thực thi câu lệnh với các giá trị đã gắn.
-5. `try-with-resources` đóng `ResultSet` và `PreparedStatement` kể cả khi phát sinh lỗi.
+1. `SELECT id FROM app_user WHERE email = ?` defines the query structure.
+2. `?` is a **parameter marker** representing a **value** to bind.
+3. `ps.setString(1, email)` binds the first value, with indices starting at **1**, not 0.
+4. `executeQuery()` executes the statement with the bound values.
+5. `try-with-resources` closes `ResultSet` and `PreparedStatement` even if an error occurs.
 
-Ngay cả khi `email` chứa dấu nháy, khoảng trắng hoặc văn bản giống SQL, giá trị đó vẫn được xử lý như **một chuỗi dữ liệu** của điều kiện `email = ?`. Ví dụ đầu vào `' OR '1'='1` được so sánh như một địa chỉ email nguyên văn; nó không thêm điều kiện `OR` vào câu lệnh.
+Even if `email` contains quotes, whitespace, or SQL-like text, that value is still treated as **a data string** for the condition `email = ?`. For example, the input `' OR '1'='1` is compared as a literal email address; it does not add an `OR` condition to the statement.
 
-Tùy driver và cấu hình, cơ chế bên dưới có thể sử dụng prepared statement phía máy chủ hoặc binding/escaping phía client. **Cam kết quan trọng ở mức API** là một driver JDBC đúng chuẩn phải xử lý giá trị được bind như dữ liệu, không xem nó như cú pháp truy vấn.
+Depending on the driver and configuration, the underlying mechanism may use server-side prepared statements or client-side binding/escaping. **The key API-level guarantee** is that a compliant JDBC driver must treat bound values as data, never as query syntax.
 
-### Sơ đồ luồng an toàn
+### Safe Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng tạo SQL có ?"] --> B["connection.prepareStatement(sql)"]
-    C["Dữ liệu người dùng"] --> D["ps.setString / setInt / setObject"]
-    B --> E["Driver JDBC"]
+    A["Application creates SQL with ?"] --> B["connection.prepareStatement(sql)"]
+    C["User data"] --> D["ps.setString / setInt / setObject"]
+    B --> E["JDBC Driver"]
     D --> E
-    E --> F["DB xử lý cấu trúc SQL và giá trị tham số"]
-    F --> G["Kết quả đúng điều kiện"]
+    E --> F["DB processes SQL structure and parameter values"]
+    F --> G["Result matching condition"]
 ~~~
 
-Điều then chốt là **SQL đã có sẵn các vị trí tham số trước khi giá trị không tin cậy được gắn vào**.
+The key point is that **the SQL already has parameter placeholders before untrusted values are bound**.
 
-## 3. Gắn tham số đúng kiểu dữ liệu
+## 3. Binding Parameters with the Right Data Type
 
-JDBC cung cấp nhiều phương thức `setXxx` để gắn giá trị. Chọn phương thức dựa trên kiểu cột và ý nghĩa dữ liệu:
+JDBC provides many `setXxx` methods to bind values. Choose the method based on the column type and data semantics:
 
-| Giá trị Java | Cách gắn thường dùng | Ví dụ vị trí SQL |
+| Java value | Common binding method | Example SQL position |
 | --- | --- | --- |
 | `String` | `setString(index, value)` | `WHERE username = ?` |
 | `int` / `long` | `setInt` / `setLong` | `WHERE id = ?` |
-| `boolean` | `setBoolean` | `WHERE enabled = ?` (nếu DB/driver hỗ trợ boolean) |
+| `boolean` | `setBoolean` | `WHERE enabled = ?` (if DB/driver supports boolean) |
 | `BigDecimal` | `setBigDecimal` | `SET balance = ?` |
-| `LocalDate` | `setObject` với driver JDBC 4.2 | Cột `DATE` |
-| `LocalDateTime` | `setObject` với driver JDBC 4.2 | Cột `TIMESTAMP` không có múi giờ |
-| `null` | `setNull(index, Types.<kiểu>)` | `INSERT`/`UPDATE` cột cho phép NULL |
+| `LocalDate` | `setObject` with JDBC 4.2 driver | `DATE` column |
+| `LocalDateTime` | `setObject` with JDBC 4.2 driver | `TIMESTAMP` column without time zone |
+| `null` | `setNull(index, Types.<type>)` | `INSERT`/`UPDATE` nullable column |
 
-Ví dụ cập nhật giá trị từ nhiều kiểu:
+Example updating values of multiple types:
 
 ~~~java
 import java.math.BigDecimal;
@@ -147,24 +147,24 @@ public static int updatePrice(
 }
 ~~~
 
-Ví dụ trên dùng Java text block (Java 15+). Với Java cũ hơn, dùng chuỗi SQL bình thường. `executeUpdate()` trả về số hàng chịu ảnh hưởng; ứng dụng cần kiểm tra giá trị này nếu nghiệp vụ yêu cầu cập nhật đúng một hàng.
+The example above uses a Java text block (Java 15+). For older Java versions, use regular SQL strings. `executeUpdate()` returns the number of affected rows; the application should check this value if business logic requires updating exactly one row.
 
-**Không tự thêm nháy đơn quanh `?`**:
+**Do not add single quotes around `?`**:
 
 ~~~java
-// Sai: dấu ? nằm trong chuỗi literal của SQL, không phải marker.
+// Wrong: ? is inside a SQL string literal, not a marker.
 String wrongSql = "SELECT id FROM app_user WHERE email = '?'";
 
-// Đúng: driver xử lý việc bind/escaping cho giá trị.
+// Right: the driver handles binding/escaping for the value.
 String correctSql = "SELECT id FROM app_user WHERE email = ?";
 ~~~
 
-## 4. Tham số hóa các lệnh `SELECT`, `INSERT`, `UPDATE`, `DELETE`
+## 4. Parameterizing `SELECT`, `INSERT`, `UPDATE`, and `DELETE`
 
-Không chỉ truy vấn đọc; bất kỳ giá trị đầu vào nào tham gia câu lệnh SQL đều cần bind nếu cú pháp cho phép.
+It is not just read queries; any input value participating in a SQL statement must be bound wherever the syntax allows.
 
 ~~~java
-// INSERT: bind tên và email, không ghép chuỗi từ request.
+// INSERT: bind name and email, do not concatenate strings from request.
 String insert = "INSERT INTO app_user (name, email) VALUES (?, ?)";
 try (PreparedStatement ps = connection.prepareStatement(insert)) {
     ps.setString(1, requestedName);
@@ -172,7 +172,7 @@ try (PreparedStatement ps = connection.prepareStatement(insert)) {
     int inserted = ps.executeUpdate();
 }
 
-// DELETE: bind mã bản ghi; cần kiểm tra quyền xóa ở tầng nghiệp vụ.
+// DELETE: bind record ID; delete permission must be checked at the business layer.
 String delete = "DELETE FROM app_user WHERE id = ?";
 try (PreparedStatement ps = connection.prepareStatement(delete)) {
     ps.setLong(1, requestedId);
@@ -180,11 +180,11 @@ try (PreparedStatement ps = connection.prepareStatement(delete)) {
 }
 ~~~
 
-Các phương thức `setXxx` phải được gọi **trước** `executeQuery` hoặc `executeUpdate` và đúng chỉ số, đủ số tham số. Nếu tái sử dụng `PreparedStatement` nhiều lần, cần đảm bảo mọi vị trí có giá trị phù hợp mỗi lần thực thi; không nên dựa vào tham số còn sót từ lần trước.
+`setXxx` methods must be called **before** `executeQuery` or `executeUpdate` with the exact indices and complete parameter count. If reusing a `PreparedStatement` multiple times, ensure every placeholder gets an appropriate value on each execution; do not rely on parameters left over from a previous run.
 
-### Giá trị `NULL`
+### `NULL` Values
 
-Khi ghi `NULL`, dùng `setNull` với kiểu SQL tương ứng:
+When writing `NULL`, use `setNull` with the corresponding SQL type:
 
 ~~~java
 import java.sql.Types;
@@ -197,14 +197,14 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Lưu ý `WHERE nickname = ?` với tham số `NULL` sẽ không khớp các hàng có nickname null theo ngữ nghĩa SQL ba trị. Để tìm giá trị `NULL`, viết `WHERE nickname IS NULL`. Đây là vấn đề **ngữ nghĩa NULL**, không phải lỗi injection.
+Note that `WHERE nickname = ?` with a `NULL` parameter will not match rows with a null nickname under SQL three-valued logic. To find `NULL` values, write `WHERE nickname IS NULL`. This is a **NULL semantics** issue, not an injection flaw.
 
-## 5. `PreparedStatement` vẫn có thể không an toàn nếu ghép chuỗi
+## 5. `PreparedStatement` Can Still Be Unsafe If Strings Are Concatenated
 
-Tên lớp `PreparedStatement` không tự sửa một truy vấn đã bị xây dựng bằng dữ liệu không tin cậy. Ví dụ sau **vẫn có nguy cơ SQL injection**:
+The `PreparedStatement` class name does not automatically fix a query already built with untrusted data. The following example **still carries a SQL injection risk**:
 
 ~~~java
-// Không an toàn: chuỗi email được ghép thành cú pháp SQL trước prepare.
+// Unsafe: email string is concatenated into SQL syntax before prepare.
 String sql = "SELECT id FROM app_user WHERE email = '"
         + requestedEmail + "'";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -214,7 +214,7 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đúng là:
+The correct approach is:
 
 ~~~java
 String sql = "SELECT id FROM app_user WHERE email = ?";
@@ -226,22 +226,22 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Tương tự, những đoạn ghép chuỗi dạng `"... WHERE id = " + requestedId` hoặc `"... LIKE '%" + searchText + "%'"` cũng cần loại bỏ, ngay cả khi ứng dụng đã validate đầu vào ở một bước khác.
+Similarly, string concatenations like `"... WHERE id = " + requestedId` or `"... LIKE '%" + searchText + "%'"` must also be eliminated, even if the application already validated the input in another step.
 
-**Validation là lớp kiểm soát dữ liệu hợp lệ, không phải cơ chế thay thế parameter binding.** Escape HTML, URL encoding hoặc xóa dấu nháy theo cách thủ công cũng không thay thế được tham số hóa SQL.
+**Validation is a layer for checking valid data, not a replacement for parameter binding.** HTML escaping, URL encoding, or manually stripping quotes also cannot replace SQL parameterization.
 
-## 6. Không thể bind tên bảng, tên cột hay cú pháp SQL
+## 6. Table Names, Column Names, and SQL Syntax Cannot Be Bound
 
-`?` đại diện cho một **giá trị**, không đại diện cho một phần ngữ pháp SQL. Những thành phần sau không nên hoặc không thể truyền qua `setString` để mong thay thế cú pháp:
+`?` represents a **value**, not a piece of SQL grammar. The following elements cannot or should not be passed via `setString` expecting them to substitute syntax:
 
-- Tên bảng, tên schema, tên cột.
-- Từ khóa `ASC`/`DESC`, tên hàm SQL, toán tử.
-- Một toàn bộ biểu thức `WHERE` hoặc mệnh đề `ORDER BY`.
-- Danh sách nhiều phần tử viết thành một chuỗi `"1,2,3"` cho `IN (?)`.
+- Table names, schema names, column names.
+- `ASC`/`DESC` keywords, SQL function names, operators.
+- An entire `WHERE` expression or `ORDER BY` clause.
+- A multi-item list written as a single string `"1,2,3"` for `IN (?)`.
 
-Ví dụ `ORDER BY ?` không có nghĩa “sắp xếp theo tên cột do người dùng chọn”; marker được hiểu là giá trị/biểu thức tham số, và cách DB xử lý còn phụ thuộc cú pháp SQL. Giải pháp là **ánh xạ lựa chọn bên ngoài sang danh sách cấu trúc SQL cho phép**.
+For example, `ORDER BY ?` does not mean "sort by the column name chosen by the user"; the marker is interpreted as a parameter value/expression, and how the DB handles it depends on SQL syntax. The solution is to **map external choices to an allowed list of SQL structures**.
 
-### Sắp xếp động bằng danh sách cho phép
+### Dynamic Sorting Using an Allowlist
 
 ~~~java
 import java.sql.Connection;
@@ -267,7 +267,7 @@ public static void listProducts(
             sortColumn = "price";
             break;
         default:
-            throw new IllegalArgumentException("Sort key không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort key");
     }
 
     String direction = descending ? "DESC" : "ASC";
@@ -279,27 +279,27 @@ public static void listProducts(
         ps.setString(1, category);
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                // Xử lý kết quả.
+                // Process results.
             }
         }
     }
 }
 ~~~
 
-Ở đây phần ghép chuỗi chỉ lấy từ **ba tên cột đã định nghĩa sẵn trong chương trình** và từ hai hằng `ASC`, `DESC`. Giá trị `category` từ người dùng vẫn được bind. Cách này áp dụng tương tự cho lựa chọn tên bảng, cột lọc hoặc toán tử: dùng tập phương án được phê duyệt; không đưa nguyên văn input vào vị trí cú pháp.
+Here the concatenated part only comes from **three predefined column names in the program** and two constants `ASC`, `DESC`. The user-supplied `category` value is still bound. This approach applies similarly to choosing table names, filter columns, or operators: use an approved set of options; never put raw input in a syntax position.
 
-Nếu cần chọn giữa nhiều bảng, các bảng đó cũng phải là những tên cố định trong code hoặc metadata đã được kiểm soát. Không lấy tên bảng tùy ý từ HTTP request rồi nối vào SQL.
+If you need to choose among multiple tables, those tables must also be fixed names in code or controlled metadata. Never take an arbitrary table name from an HTTP request and concatenate it into SQL.
 
-## 7. Danh sách `IN` với số phần tử thay đổi
+## 7. `IN` Lists with a Variable Number of Elements
 
-Một marker `?` chỉ đại diện cho **một giá trị**. Vì vậy:
+One `?` marker represents only **one value**. Therefore:
 
 ~~~sql
--- Đây chỉ có một vị trí tham số, không phải ba ID.
+-- This has only one parameter position, not three IDs.
 SELECT id FROM app_user WHERE id IN (?)
 ~~~
 
-Không thể gắn `"10,20,30"` vào `?` rồi mong driver tự tách thành ba giá trị. Với các hệ quản trị SQL phổ biến, cách đơn giản và dễ kiểm soát là tạo **đúng số marker**, sau đó bind riêng từng ID:
+You cannot bind `"10,20,30"` to `?` and expect the driver to split it into three values. For common SQL DBMSs, the simple and controllable way is to generate **the exact number of markers**, then bind each ID individually:
 
 ~~~java
 import java.sql.Connection;
@@ -314,10 +314,10 @@ public static void findUsersByIds(
         List<Long> ids
 ) throws SQLException {
     if (ids.isEmpty()) {
-        return; // Không tạo cú pháp IN () có thể không hợp lệ.
+        return; // Avoid generating IN () syntax which may be invalid.
     }
     if (ids.size() > 100) {
-        throw new IllegalArgumentException("Danh sách ID quá dài");
+        throw new IllegalArgumentException("ID list is too long");
     }
 
     String markers = String.join(", ",
@@ -332,18 +332,18 @@ public static void findUsersByIds(
 
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                // Xử lý kết quả.
+                // Process results.
             }
         }
     }
 }
 ~~~
 
-Số lượng marker được tính từ độ dài danh sách, còn **nội dung từng ID không bao giờ được chèn vào SQL**. Giới hạn kích thước danh sách giúp tránh câu lệnh quá lớn hoặc vượt giới hạn tham số của DB/driver. Một số DB còn hỗ trợ mảng, bảng tạm hoặc tham số dạng bảng; đó là lựa chọn khác cần dùng đúng API riêng của DB.
+The number of markers is calculated from the list length, while **the content of each ID is never inserted into the SQL**. Limiting the list size helps avoid overly large statements or exceeding DB/driver parameter limits. Some DBs also support arrays, temporary tables, or table-valued parameters; those are alternative options that require using the DB-specific API properly.
 
-## 8. `LIKE`: ngăn injection và kiểm soát ký tự đại diện
+## 8. `LIKE`: Preventing Injection and Controlling Wildcard Characters
 
-Truy vấn tìm kiếm thường cần chứa chuỗi con. Cách **an toàn về mặt SQL injection** là bind cả pattern:
+Search queries often need substring matching. The **SQL-injection-safe** way is to bind the entire pattern:
 
 ~~~java
 String sql = "SELECT id FROM product WHERE product_name LIKE ?";
@@ -355,11 +355,11 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Phần trăm ở ví dụ trên là ký tự đại diện `LIKE`. Dữ liệu vẫn được truyền như giá trị, vì vậy dấu nháy hoặc chuỗi SQL trong `searchText` không biến thành cú pháp.
+The percent signs in the example above are `LIKE` wildcards. The data is still passed as a value, so quotes or SQL strings inside `searchText` do not turn into syntax.
 
-Tuy nhiên, nếu người dùng nhập `%` hoặc `_`, kết quả tìm kiếm có thể rộng hơn dự kiến: `%` đại diện chuỗi ký tự bất kỳ và `_` đại diện một ký tự. Đây là vấn đề **kiểm soát ngữ nghĩa tìm kiếm**, khác với SQL injection.
+However, if a user enters `%` or `_`, search results can be broader than expected: `%` matches any sequence of characters and `_` matches a single character. This is a **search semantics control** issue, distinct from SQL injection.
 
-Nếu yêu cầu là *tìm đúng văn bản người dùng gõ*, có thể escape các ký tự đặc biệt của `LIKE`. Ví dụ dùng ký tự escape `!` theo cú pháp SQL `ESCAPE`:
+If the requirement is to *match the exact text typed by the user*, you can escape the special `LIKE` characters. For example, using `!` as the escape character per SQL `ESCAPE` syntax:
 
 ~~~java
 public static String escapeLikeTerm(String term) {
@@ -380,46 +380,46 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Cú pháp `ESCAPE`, kiểu collation, khả năng phân biệt hoa thường và cách xử lý các pattern có thể khác nhau theo hệ quản trị. Cần kiểm chứng trên DB đang dùng. Đừng nhầm việc escape ký tự tìm kiếm của `LIKE` với cơ chế ngăn SQL injection: **marker `?` vẫn là lớp phòng vệ chính**.
+`ESCAPE` syntax, collation, case sensitivity, and pattern handling may differ across DBMSs. Verify on the target DB. Do not confuse escaping `LIKE` search characters with SQL injection prevention: **the `?` marker remains the primary defense layer**.
 
-## 9. Phòng vệ đi kèm việc tham số hóa
+## 9. Defenses Accompanying Parameterization
 
-Tham số hóa bảo vệ ranh giới **dữ liệu → cú pháp SQL**. Để bảo vệ truy cập dữ liệu toàn diện, ứng dụng vẫn cần nhiều kiểm soát khác:
+Parameterization protects the **data → SQL syntax** boundary. To protect data access comprehensively, an application still needs multiple other controls:
 
-| Biện pháp | Mục đích | Ví dụ |
+| Control | Purpose | Example |
 | --- | --- | --- |
-| Kiểm tra quyền truy cập | Ngăn đọc/sửa dữ liệu không thuộc quyền người dùng | `WHERE tenant_id = ? AND id = ?` kết hợp xác thực ở tầng ứng dụng |
-| Quyền DB tối thiểu | Giới hạn hậu quả nếu một đường truy cập gặp lỗi | Tài khoản chỉ đọc không có quyền `DELETE` hoặc `DROP` |
-| Validation dữ liệu | Loại bỏ dữ liệu sai định dạng, giới hạn độ dài, số lượng | ID phải dương, danh sách ID có giới hạn, email đúng giới hạn độ dài |
-| Bảo vệ thông tin kết nối | Không để lộ credential hoặc chuỗi kết nối | Dùng cơ chế lưu secret; tránh ghi password vào log |
-| Xử lý lỗi có kiểm soát | Không tiết lộ schema hoặc SQL nhạy cảm qua API | Log kỹ thuật phù hợp và trả lỗi tổng quát cho client |
-| Kiểm thử đường SQL động | Tìm chỗ nối chuỗi còn sót | Rà soát các thao tác `Statement`, `prepareStatement` và query builder |
+| Access control checks | Prevent reading/modifying data not owned by the user | `WHERE tenant_id = ? AND id = ?` combined with application-layer authentication |
+| Least-privilege DB permissions | Limit impact if one access path has a bug | Read-only account lacks `DELETE` or `DROP` privileges |
+| Data validation | Reject malformed data, limit lengths and counts | ID must be positive, ID list has a cap, email meets length limits |
+| Connection credential protection | Avoid exposing credentials or connection strings | Use secret storage; avoid logging passwords |
+| Controlled error handling | Avoid exposing sensitive schema or SQL via API | Appropriate technical logging and generic client errors |
+| Dynamic SQL path testing | Find leftover string concatenations | Audit `Statement`, `prepareStatement`, and query builder usages |
 
-Ví dụ lọc theo quyền sở hữu bản ghi:
+Example filtering by record ownership:
 
 ~~~java
 String sql = "SELECT id, amount FROM invoice "
         + "WHERE tenant_id = ? AND id = ?";
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    // authenticatedTenantId phải đến từ thông tin xác thực đã được kiểm tra,
-    // không nhận trực tiếp từ trường tenantId do client tự gửi.
+    // authenticatedTenantId must come from verified authentication info,
+    // not directly from a client-supplied tenantId field.
     ps.setLong(1, authenticatedTenantId);
     ps.setLong(2, requestedInvoiceId);
 
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
-            // Chỉ xử lý bản ghi trong tenant đã xác thực.
+            // Only process records within the authenticated tenant.
         }
     }
 }
 ~~~
 
-Truy vấn trên có hai giá trị được bind. Nhưng **chỉ dùng `PreparedStatement` không tự thực hiện phân quyền**: nếu ứng dụng cho người dùng tự chọn `authenticatedTenantId`, họ vẫn có thể truy cập dữ liệu khác dù câu SQL không thể bị injection.
+The query above has two bound values. However, **using `PreparedStatement` alone does not enforce authorization**: if the application lets users choose `authenticatedTenantId` themselves, they can still access other data even though the SQL cannot be injected.
 
-### Stored procedure không phải ngoại lệ
+### Stored Procedures Are No Exception
 
-`CallableStatement` cũng có thể bind tham số:
+`CallableStatement` can also bind parameters:
 
 ~~~java
 import java.sql.CallableStatement;
@@ -431,52 +431,52 @@ try (CallableStatement cs =
 }
 ~~~
 
-Việc bind trong Java giúp truyền đầu vào an toàn đến procedure, nhưng **procedure vẫn có thể tự tạo lỗ hổng** nếu bên trong nó nối các tham số vào SQL động rồi thực thi. Khi đó phải dùng phương thức bind tham số thích hợp *ngay trong procedure* hoặc phương án cú pháp an toàn của DB.
+Binding in Java safely passes input to the procedure, but **the procedure itself can still introduce a vulnerability** if inside it concatenates parameters into dynamic SQL and executes it. In that case, appropriate parameter binding *inside the procedure* or the DB's safe syntax mechanism must be used.
 
-## 10. Kiểm thử và rà soát
+## 10. Testing and Auditing
 
-Khi viết mã JDBC, ngoài các case chức năng bình thường, nên thử các đầu vào có ký tự đặc biệt để xác minh rằng chúng được coi là **dữ liệu nguyên văn**:
+When writing JDBC code, beyond normal functional cases, test inputs with special characters to verify they are treated as **literal data**:
 
-| Đầu vào kiểm thử | Kết quả mong đợi khi đã bind đúng |
+| Test input | Expected result when properly bound |
 | --- | --- |
-| `alice@example.com` | Chỉ tìm đúng bản ghi email tương ứng |
-| `O'Connor` | Giữ dấu nháy trong giá trị, không lỗi cú pháp vì ghép chuỗi |
-| `' OR '1'='1` | Không làm thay đổi cấu trúc `WHERE`; chỉ so sánh như chuỗi |
-| `%` hoặc `_` trong tìm kiếm `LIKE` | Hành vi đúng theo chính sách wildcard/escape đã chọn |
-| Danh sách ID rỗng | Xử lý chủ động, không tạo `IN ()` sai cú pháp |
-| Nhiều ID hoặc chuỗi quá dài | Áp dụng giới hạn tài nguyên và validation |
-| `sortKey` không nằm trong whitelist | Từ chối trước khi tạo SQL |
+| `alice@example.com` | Finds only the matching email record |
+| `O'Connor` | Preserves the quote in the value, no syntax error from concatenation |
+| `' OR '1'='1` | Does not alter the `WHERE` structure; compared strictly as a string |
+| `%` or `_` in `LIKE` search | Behaves according to the chosen wildcard/escape policy |
+| Empty ID list | Handled proactively, does not generate invalid `IN ()` syntax |
+| Many IDs or overly long strings | Enforces resource limits and validation |
+| `sortKey` not in whitelist | Rejected before building SQL |
 
-Khi rà soát code, tìm các biểu hiện như:
+When auditing code, look for patterns such as:
 
 ~~~java
-connection.createStatement();             // Cần rà soát nếu SQL động.
-connection.prepareStatement(sqlText);      // Cần kiểm tra sqlText được dựng thế nào.
-"WHERE id = " + requestId;                // Mẫu ghép giá trị không an toàn.
-"ORDER BY " + requestedColumn;            // Mẫu ghép cú pháp không kiểm soát.
+connection.createStatement();             // Needs review if SQL is dynamic.
+connection.prepareStatement(sqlText);      // Must check how sqlText is constructed.
+"WHERE id = " + requestId;                // Unsafe value concatenation pattern.
+"ORDER BY " + requestedColumn;            // Uncontrolled syntax concatenation pattern.
 ~~~
 
-`Statement` không có lỗi chỉ vì được dùng: chạy một câu SQL **hoàn toàn cố định** bằng `Statement` có thể an toàn về injection. Vấn đề là có hay không **giá trị không tin cậy được chèn vào cấu trúc SQL**. Tương tự, ORM hoặc thư viện query builder vẫn cần được kiểm tra ở những điểm nhận **raw SQL** hoặc nối chuỗi động.
+`Statement` is not inherently wrong simply because it is used: running a **completely fixed** SQL statement with `Statement` can be injection-safe. The issue is whether **untrusted values are inserted into the SQL structure**. Likewise, ORMs or query builder libraries still need inspection wherever **raw SQL** or dynamic string concatenation is accepted.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to Avoid
 
-**“Đã dùng `PreparedStatement` thì mọi vị trí trong truy vấn đều an toàn.”** Sai. Những đoạn SQL được nối trước khi gọi `prepareStatement` vẫn có thể bị injection, đặc biệt ở `ORDER BY`, tên bảng và phần `WHERE` động.
+**"Since I used `PreparedStatement`, every part of the query is safe."** False. SQL segments concatenated before calling `prepareStatement` are still injectable, especially in `ORDER BY`, table names, and dynamic `WHERE` parts.
 
-**“Chỉ cần xóa dấu nháy đơn khỏi input.”** Sai. Cách lọc ký tự bằng blacklist vừa dễ thiếu trường hợp, vừa phá dữ liệu hợp lệ (chẳng hạn họ `O'Connor`). Bind tham số xử lý đúng ranh giới cú pháp và dữ liệu.
+**"Just strip single quotes from the input."** False. Blacklist character filtering both misses edge cases and corrupts valid data (such as the surname `O'Connor`). Parameter binding properly enforces the syntax-data boundary.
 
-**“Chỉ cần xác thực người dùng là đủ.”** Sai. Người dùng đã đăng nhập vẫn có thể gửi đầu vào chứa SQL độc hại. Xác thực, phân quyền và tham số hóa giải quyết những vấn đề khác nhau.
+**"Authenticating the user is enough."** False. Authenticated users can still send inputs containing malicious SQL. Authentication, authorization, and parameterization solve different problems.
 
-**“`IN (?)` có thể nhận chuỗi nhiều ID.”** Sai. Một marker đại diện một giá trị; cần nhiều marker, dùng array/table parameter đặc thù DB hoặc giải pháp tương đương được hỗ trợ.
+**"`IN (?)` can accept a multi-ID string."** False. One marker represents one value; multiple markers, DB-specific array/table parameters, or an equivalent supported approach are needed.
 
-**“Dùng `LIKE ?` thì mọi ký tự đều được tìm chính xác.”** Chưa chắc. `%` và `_` là wildcard theo quy tắc `LIKE`; cần escape chúng nếu chức năng là tìm đúng ký tự.
+**"Using `LIKE ?` searches every character literally."** Not necessarily. `%` and `_` are wildcards under `LIKE` rules; escape them if the feature is meant for literal matching.
 
-## 12. Quy trình áp dụng nhanh trong một tính năng JDBC
+## 12. Quick Adoption Workflow in a JDBC Feature
 
-1. Xác định câu SQL và phân loại mỗi thành phần thành **cú pháp cố định** hoặc **giá trị thay đổi**.
-2. Đặt `?` cho **tất cả giá trị thay đổi** trong SQL; không bọc marker trong nháy đơn.
-3. Tạo `PreparedStatement`, bind giá trị bằng `setXxx`/`setObject` theo **đúng vị trí và kiểu**.
-4. Với tên cột/bảng, hướng sắp xếp hoặc mệnh đề động, ánh xạ các lựa chọn sang **whitelist cú pháp đã biết**, không chèn chuỗi tùy ý.
-5. Dùng `try-with-resources` để đóng tài nguyên JDBC; kiểm tra quyền, giới hạn dữ liệu và xử lý lỗi phù hợp.
-6. Kiểm thử dấu nháy, chuỗi giống SQL, wildcard `LIKE`, danh sách `IN` và mọi nhánh có xây dựng SQL động.
+1. Identify the SQL statement and classify each part as **fixed syntax** or **variable value**.
+2. Place `?` for **all variable values** in the SQL; do not wrap markers in single quotes.
+3. Create a `PreparedStatement` and bind values with `setXxx`/`setObject` in the **correct position and type**.
+4. For column/table names, sort direction, or dynamic clauses, map choices to a **known syntax whitelist**, never inserting arbitrary strings.
+5. Use `try-with-resources` to close JDBC resources; check permissions, data limits, and handle errors appropriately.
+6. Test quotes, SQL-like strings, `LIKE` wildcards, `IN` lists, and every branch that builds dynamic SQL.
 
-**Nguyên tắc thực hành:** **viết SQL như cấu trúc, truyền dữ liệu như tham số**. Khi mọi dữ liệu không tin cậy đều đi qua binding và phần SQL động được kiểm soát bằng các lựa chọn cố định, mã JDBC có thể ngăn SQL injection ngay tại ranh giới truy cập cơ sở dữ liệu.
+**Practical rule:** **write SQL as structure, pass data as parameters**. When all untrusted data goes through binding and dynamic SQL parts are controlled via fixed choices, JDBC code prevents SQL injection right at the database access boundary.

@@ -1,122 +1,122 @@
-# Sao lưu, phục hồi và kiểm chứng tính nhất quán của dữ liệu
+# Backing Up, Restoring, and Verifying Data Consistency
 
-Container có thể được tạo lại từ image, nhưng dữ liệu ứng dụng cần tồn tại qua các lần restart, recreate hoặc nâng cấp. Vì vậy, dữ liệu quan trọng phải được lưu trên named volume, bind mount hoặc hệ thống lưu trữ bền vững và có quy trình sao lưu riêng. Một bản backup chỉ hữu ích khi có thể phục hồi được và dữ liệu sau phục hồi nhất quán với trạng thái ứng dụng tại một thời điểm xác định. Quy trình cần xác định phạm vi dữ liệu, cách ngăn ghi trong lúc sao lưu, phương thức backup phù hợp với từng loại dữ liệu và cách kiểm chứng sau restore.
+Containers can be recreated from images, yet application data must survive restarts, recreations, or upgrades. Therefore, critical data must be stored on named volumes, bind mounts, or persistent storage systems with dedicated backup procedures. A backup is only useful if it can be restored and the restored data is consistent with the application's state at a defined point in time. Procedures must identify data scope, how writes are prevented during backup, backup methods suited to each data type, and post-restore verification.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào vòng đời bảo vệ dữ liệu container: xác định nơi dữ liệu được lưu, tạo bản sao lưu, phục hồi vào môi trường sạch, kiểm tra tính toàn vẹn và nhất quán, đặt mục tiêu RPO/RTO và diễn tập khôi phục.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on the container data protection lifecycle: locating where data is stored, creating backups, restoring into a clean environment, verifying integrity and consistency, setting RPO/RTO targets, and running recovery drills.
 
-## 1. Xác định dữ liệu cần bảo vệ
+## 1. Identifying data that needs protection
 
-Trước khi thiết kế backup, cần biết dữ liệu nằm ở đâu. Container có nhiều lớp lưu trữ với vòng đời khác nhau:
+Before designing backups, you must know where data resides. Containers have multiple storage layers with different lifecycles:
 
-| Nơi lưu dữ liệu | Đặc điểm | Cách bảo vệ |
+| Storage Location | Characteristics | How to Protect |
 |---|---|---|
-| Image layer | Nội dung đóng gói khi build image, thường bất biến khi container chạy | Lưu image trong registry đáng tin cậy; quản lý tag/digest và Dockerfile |
-| Writable layer của container | Dữ liệu phát sinh khi container chạy, gắn với vòng đời container | Không dùng làm nơi lưu dữ liệu quan trọng; chuyển dữ liệu cần giữ sang volume hoặc bind mount |
-| Named volume | Docker quản lý vòng đời volume độc lập với container | Backup nội dung volume hoặc dùng snapshot/backup của storage backend |
-| Bind mount | Dữ liệu nằm ở đường dẫn cụ thể trên host | Backup source path bằng công cụ filesystem hoặc snapshot của host |
-| tmpfs | Lưu trong bộ nhớ, mất khi container dừng hoặc bị xóa | Không xem là nơi lưu dữ liệu bền vững; xuất dữ liệu cần giữ trước khi container kết thúc |
-| Storage bên ngoài | Ví dụ object storage, NFS hoặc dịch vụ database | Dùng cơ chế backup và restore phù hợp với hệ thống đó |
+| Image layers | Contents packaged during image build, generally immutable when container runs | Store images in a trusted registry; manage tags/digests and Dockerfiles |
+| Container writable layer | Data generated while container runs, tied to container lifecycle | Do not use for important data; move data needing retention to volumes or bind mounts |
+| Named volume | Docker manages volume lifecycle independently of the container | Back up volume contents or use storage backend snapshots/backups |
+| Bind mount | Data resides at a specific path on the host | Back up the source path with host filesystem tools or snapshots |
+| tmpfs | Stored in memory, lost when container stops or is removed | Do not treat as persistent storage; export data needing retention before container exits |
+| External storage | E.g., object storage, NFS, or managed database services | Use backup and restore mechanisms appropriate for that system |
 
-Lệnh docker commit tạo image từ filesystem của container nhưng không sao chép dữ liệu trong volume theo cách backup volume. Vì vậy, commit container không thay thế backup dữ liệu.
+The `docker commit` command creates an image from a container's filesystem, yet does not copy data inside volumes in the manner of a volume backup. Therefore, committing a container does not replace data backups.
 
-Kiểm tra các mount của container:
+Inspect container mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' app
 ~~~
 
-Liệt kê volume:
+List volumes:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Xem thông tin một volume:
+Inspect a single volume:
 
 ~~~bash
 docker volume inspect app-data
 ~~~
 
-Không giả định mọi dữ liệu của ứng dụng đều nằm trong một volume. Ví dụ, ứng dụng có thể lưu file upload trong bind mount, dữ liệu giao dịch trong volume database và log trong stdout/stderr. Phải lập danh mục tất cả thành phần cần phục hồi để tránh tình trạng database có bản backup nhưng file đính kèm bị thiếu.
+Do not assume all application data resides in a single volume. For example, an application might store uploaded files in a bind mount, transactional data in a database volume, and logs in stdout/stderr. Inventory all components needing recovery to avoid having a database backup while attachments are missing.
 
-## 2. Backup, restore và tính nhất quán có ý nghĩa gì?
+## 2. What do backup, restore, and consistency mean?
 
-- **Backup:** tạo một bản sao có thể lưu giữ độc lập với hệ thống đang chạy.
-- **Restore:** đưa dữ liệu từ bản backup về một volume, filesystem hoặc hệ thống đích để ứng dụng có thể sử dụng.
-- **Integrity (tính toàn vẹn):** dữ liệu backup không bị hỏng hoặc thay đổi ngoài dự kiến; có thể kiểm tra bằng checksum, định dạng và công cụ xác minh.
-- **Consistency (tính nhất quán):** dữ liệu được phục hồi thỏa mãn các quy tắc của ứng dụng và database, phản ánh một trạng thái hợp lệ.
-- **Recoverability (khả năng phục hồi):** có thể hoàn tất quy trình restore trong điều kiện thực tế và đạt được mục tiêu thời gian/dữ liệu.
+- **Backup:** creating a copy that can be retained independently of the running system.
+- **Restore:** bringing data from a backup back to a target volume, filesystem, or system so the application can use it.
+- **Integrity:** backup data has not been corrupted or altered unexpectedly; verifiable via checksums, format checks, and verification tools.
+- **Consistency:** restored data satisfies application and database rules, reflecting a valid state.
+- **Recoverability:** ability to complete the restore workflow under real conditions and meet time/data objectives.
 
-Một file archive có checksum đúng vẫn có thể chứa dữ liệu không nhất quán nếu bản sao được tạo đúng lúc ứng dụng đang cập nhật nhiều file liên quan. Ngược lại, một database dump hợp lệ vẫn chưa đủ để phục hồi ứng dụng nếu thiếu file upload hoặc cấu hình tương ứng.
+An archive file with a valid checksum can still contain inconsistent data if the copy was taken while the application was updating multiple related files. Conversely, a valid database dump is still insufficient to restore the application if corresponding uploaded files or configurations are missing.
 
-Backup cần bảo đảm cả hai mặt: bản sao không bị hỏng và các thành phần của ứng dụng tương ứng với cùng một điểm phục hồi.
+Backups must ensure both aspects: uncorrupted copies and application components aligned to the same recovery point.
 
-## 3. Phân biệt crash-consistent và application-consistent
+## 3. Distinguishing crash-consistent and application-consistent
 
-Tính nhất quán của bản backup phụ thuộc cách tạo bản sao:
+Backup consistency depends on how the copy is created:
 
-| Kiểu backup | Ý nghĩa | Ví dụ |
+| Backup Type | Meaning | Example |
 |---|---|---|
-| Crash-consistent | Giống trạng thái filesystem sau một sự cố mất điện; dữ liệu đã flush có thể còn, dữ liệu đang ghi có thể chưa hoàn tất | Snapshot volume khi ứng dụng vẫn đang ghi mà không có cơ chế phối hợp |
-| Filesystem-consistent | Filesystem được đóng băng hoặc snapshot theo cơ chế bảo đảm cấu trúc filesystem nhất quán | Snapshot sau khi quiesce filesystem bằng công cụ phù hợp |
-| Application-consistent | Ứng dụng được yêu cầu flush, checkpoint hoặc tạm dừng ghi để snapshot phản ánh trạng thái hợp lệ | Database native backup, checkpoint hoặc quy trình pause/quiesce ứng dụng |
+| Crash-consistent | Resembles filesystem state after a power loss; flushed data may remain, in-flight writes may be incomplete | Snapshotting a volume while the application continues writing without coordination |
+| Filesystem-consistent | Filesystem is frozen or snapshotted via a mechanism ensuring consistent filesystem structure | Snapshot after quiescing the filesystem with an appropriate tool |
+| Application-consistent | Application is asked to flush, checkpoint, or pause writes so the snapshot reflects a valid state | Native database backup, checkpoint, or application pause/quiesce procedure |
 
-Đối với database, sao chép trực tiếp thư mục dữ liệu đang hoạt động bằng tar hoặc copy file thông thường có thể tạo ra bản sao không thể khởi động hoặc không khôi phục được. Database thường có buffer trong RAM, transaction đang mở, WAL/redo log và metadata cần được phối hợp.
+For databases, directly copying an active data directory with `tar` or ordinary file copy can produce a copy that cannot start or cannot be recovered. Databases typically maintain in-memory buffers, open transactions, WAL/redo logs, and metadata that must be coordinated.
 
-Hãy ưu tiên công cụ backup native của database. Nếu sử dụng snapshot ở tầng storage, làm theo quy trình của database và storage backend để flush/checkpoint hoặc freeze dữ liệu phù hợp trước khi chụp snapshot.
+Prefer the database's native backup tool. When using storage-layer snapshots, follow database and storage backend procedures to flush/checkpoint or freeze data properly before taking the snapshot.
 
-Với ứng dụng lưu nhiều file liên quan, ví dụ một file metadata trỏ tới các file upload, cần ngăn thay đổi trong khoảng thời gian tạo backup hoặc dùng snapshot nhất quán cho toàn bộ vùng dữ liệu. Nếu không, metadata có thể tham chiếu đến file chưa được backup hoặc file đã bị xóa sau khi metadata được sao lưu.
+For applications storing multiple related files—such as a metadata file pointing to uploaded files—prevent changes during the backup window or use a consistent snapshot covering the entire data area. Otherwise, metadata may reference files not yet backed up or files already deleted after metadata was backed up.
 
-## 4. Xác định RPO và RTO
+## 4. Defining RPO and RTO
 
-Hai mục tiêu cần được xác định trước khi chọn lịch backup:
+Two objectives must be defined before choosing a backup schedule:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường được diễn đạt thành khoảng thời gian. RPO 15 phút nghĩa là tổ chức muốn khôi phục đến điểm không cũ hơn khoảng 15 phút trước sự cố.
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để đưa dịch vụ trở lại hoạt động sau sự cố.
+- **RPO (Recovery Point Objective):** maximum acceptable amount of data loss, typically expressed as a time interval. A 15-minute RPO means the organization wants to recover to a point no older than roughly 15 minutes before the incident.
+- **RTO (Recovery Time Objective):** target maximum time to bring the service back into operation after an incident.
 
-Ví dụ:
+Example:
 
-| Loại dữ liệu | RPO mục tiêu | RTO mục tiêu | Cách bảo vệ gợi ý |
+| Data Type | Target RPO | Target RTO | Suggested Protection |
 |---|---:|---:|---|
-| File cấu hình ít thay đổi | 24 giờ | 2 giờ | Backup khi thay đổi và bản sao định kỳ |
-| File upload của người dùng | 1 giờ | 4 giờ | Snapshot/backup định kỳ, lưu bản sao ngoài host |
-| Database giao dịch | 5 phút | 1 giờ | Full backup kết hợp WAL/archive log hoặc cơ chế native tương ứng |
-| Cache có thể tạo lại | Không yêu cầu hoặc theo nghiệp vụ | 2 giờ | Tái tạo từ nguồn dữ liệu chính |
+| Infrequently changing config files | 24 hours | 2 hours | Back up on change and periodic copies |
+| User-uploaded files | 1 hour | 4 hours | Periodic snapshots/backups, store copies off-host |
+| Transactional database | 5 minutes | 1 hour | Full backup combined with WAL/archive logs or matching native mechanism |
+| Regenerable cache | None or per business need | 2 hours | Rebuild from primary data source |
 
-Đây chỉ là ví dụ minh họa. RPO/RTO thực tế phải dựa trên yêu cầu nghiệp vụ, dung lượng, tốc độ thay đổi, chi phí lưu trữ và năng lực phục hồi.
+These are illustrative examples only. Real RPO/RTO must be based on business requirements, data volume, rate of change, storage cost, and recovery capability.
 
-Lịch backup cần đáp ứng RPO. Quy trình restore, dung lượng mạng, tốc độ đọc bản backup, thời gian khởi tạo database và kiểm tra ứng dụng quyết định RTO. Chỉ tăng tần suất backup không tự động giúp restore nhanh hơn.
+The backup schedule must meet RPO. The restore procedure, network bandwidth, backup read speed, database startup time, and application verification determine RTO. Simply increasing backup frequency does not automatically make restores faster.
 
-## 5. Xây dựng chiến lược backup
+## 5. Building a backup strategy
 
-Một chiến lược phù hợp thường kết hợp nhiều lớp:
+A sound strategy often combines multiple layers:
 
-1. **Full backup:** tạo bản sao đầy đủ của phạm vi dữ liệu đã chọn.
-2. **Incremental backup:** lưu phần thay đổi kể từ lần backup gần nhất theo cơ chế của công cụ.
-3. **Differential backup:** lưu thay đổi kể từ lần full backup gần nhất.
-4. **Transaction log/WAL archive:** lưu log giao dịch để phục hồi đến một thời điểm cụ thể nếu database hỗ trợ.
-5. **Snapshot:** tạo ảnh chụp trạng thái ở tầng filesystem hoặc storage.
-6. **Logical export:** xuất dữ liệu ở mức bảng, schema hoặc database bằng công cụ native.
+1. **Full backup:** creates a complete copy of the selected data scope.
+2. **Incremental backup:** saves changes since the most recent backup according to tool mechanics.
+3. **Differential backup:** saves changes since the most recent full backup.
+4. **Transaction log/WAL archiving:** saves transaction logs for point-in-time recovery if supported by the database.
+5. **Snapshots:** creates point-in-time captures at the filesystem or storage layer.
+6. **Logical exports:** exports data at the table, schema, or database level using native tools.
 
-Các loại backup có ưu/nhược điểm khác nhau. Incremental tiết kiệm dung lượng nhưng restore có thể phải ghép nhiều chuỗi backup. Full backup dễ phục hồi hơn nhưng tốn thời gian và dung lượng. Point-in-time recovery cần full/base backup cùng chuỗi log liên tục và đúng thứ tự.
+Each backup type has trade-offs. Incremental backups save storage space, yet restores may require assembling a chain of backups. Full backups are simpler to restore, yet consume more time and capacity. Point-in-time recovery requires a full/base backup plus a continuous, ordered chain of logs.
 
-Áp dụng quy tắc 3-2-1 như một nguyên tắc tham khảo:
+Apply the 3-2-1 rule as a reference guideline:
 
-- Giữ ít nhất ba bản sao dữ liệu.
-- Lưu trên ít nhất hai loại phương tiện hoặc hệ thống lưu trữ khác nhau.
-- Có ít nhất một bản sao ngoài host/site chính.
+- Keep at least three copies of data.
+- Store on at least two different types of media or storage systems.
+- Keep at least one copy off-host/off-site from the primary location.
 
-Với dữ liệu quan trọng, cân nhắc thêm bản sao immutable hoặc có cơ chế chống xóa/sửa trong thời hạn lưu giữ. Nếu backup luôn nằm trên cùng Docker host với volume gốc, sự cố mất host hoặc ransomware có thể làm mất cả dữ liệu lẫn backup.
+For critical data, consider adding immutable copies or tamper/deletion protection during the retention period. If backups always reside on the same Docker host as the original volume, a host failure or ransomware attack can destroy both live data and backups.
 
-## 6. Chuẩn bị backup cho named volume
+## 6. Preparing backups for named volumes
 
-Named volume có vòng đời độc lập với container. Có thể tạo volume:
+Named volumes have a lifecycle independent of containers. You can create a volume:
 
 ~~~bash
 docker volume create app-data
 ~~~
 
-Chạy ứng dụng với volume:
+Run the application with the volume:
 
 ~~~bash
 docker run -d --name app \
@@ -124,16 +124,16 @@ docker run -d --name app \
   my-app:1.0
 ~~~
 
-Khi cần backup dữ liệu file trong volume, có thể dùng một container helper gắn volume vào chế độ chỉ đọc và gắn thư mục backup trên host vào vị trí ghi archive.
+When you need to back up file data inside a volume, you can use a helper container mounting the volume read-only and mounting a host backup directory where archives are written.
 
-Tạo thư mục backup trên host:
+Create the backup directory on the host:
 
 ~~~bash
 mkdir -p ./backups
 BACKUP_DIR="$(cd ./backups && pwd)"
 ~~~
 
-Tạo archive:
+Create the archive:
 
 ~~~bash
 docker run --rm \
@@ -143,20 +143,20 @@ docker run --rm \
   sh -c 'tar -czf /backup/app-data.tar.gz -C /source .'
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Volume app-data được gắn tại /source ở chế độ read-only.
-- Thư mục backups trên host được gắn tại /backup.
-- tar đọc nội dung volume và ghi archive ra host.
-- Container helper bị xóa sau khi hoàn tất nhờ --rm; volume gốc vẫn còn.
+- The `app-data` volume is mounted at `/source` in read-only mode.
+- The `backups` directory on the host is mounted at `/backup`.
+- `tar` reads volume contents and writes the archive to the host.
+- The helper container is deleted upon completion thanks to `--rm`; the original volume remains.
 
-Đây là cách sao lưu dữ liệu file tổng quát. Nếu volume đang chứa database hoạt động, không coi archive tar đơn thuần là bản backup application-consistent. Hãy dùng native database backup hoặc dừng/quiesce database theo đúng quy trình trước khi copy filesystem.
+This is a general file-data backup approach. If the volume contains an active database, do not treat a plain `tar` archive as an application-consistent backup. Use native database backups or stop/quiesce the database properly before copying the filesystem.
 
-## 7. Backup bind mount
+## 7. Backing up bind mounts
 
-Với bind mount, dữ liệu gốc nằm ở source path trên host. Có thể dùng công cụ backup của host, snapshot filesystem hoặc container helper tương tự named volume.
+With bind mounts, original data resides at the source path on the host. You can use host backup tools, filesystem snapshots, or helper containers similar to named volumes.
 
-Ví dụ source path:
+Example source path:
 
 ~~~bash
 mkdir -p ./app-data ./backups
@@ -164,7 +164,7 @@ BACKUP_SOURCE="$(cd ./app-data && pwd)"
 BACKUP_DIR="$(cd ./backups && pwd)"
 ~~~
 
-Tạo archive:
+Create the archive:
 
 ~~~bash
 docker run --rm \
@@ -174,45 +174,45 @@ docker run --rm \
   sh -c 'tar -czf /backup/app-files.tar.gz -C /source .'
 ~~~
 
-Đường dẫn source được hiểu trên máy chạy Docker daemon. Với Docker Desktop hoặc remote context, cần xác nhận thư mục đó được chia sẻ hoặc tồn tại trên đúng host. Không giả định thư mục local của máy chạy CLI tự động có mặt trên remote daemon.
+The source path is interpreted on the machine running the Docker daemon. With Docker Desktop or a remote context, confirm the directory is shared or exists on the right host. Do not assume local directories on the machine running the CLI automatically exist on a remote daemon.
 
-Nếu ứng dụng vẫn đang ghi vào source, archive có thể chứa các file ở những thời điểm khác nhau. Đối với dữ liệu cần tính nhất quán, tạm dừng writer, dùng snapshot phối hợp hoặc backup native của ứng dụng.
+If the application is still writing to the source, the archive may contain files captured at different timestamps. For data requiring consistency, pause writers, use coordinated snapshots, or use the application's native backup.
 
-## 8. Kiểm tra archive và checksum
+## 8. Verifying archives and checksums
 
-Sau khi tạo backup, cần xác nhận archive có thể đọc và không bị thay đổi ngoài dự kiến.
+After creating a backup, confirm the archive is readable and has not been altered unexpectedly.
 
-Kiểm tra danh sách file:
+Inspect file listing:
 
 ~~~bash
 tar -tzf ./backups/app-data.tar.gz
 ~~~
 
-Tạo checksum:
+Generate checksum:
 
 ~~~bash
 sha256sum ./backups/app-data.tar.gz > ./backups/app-data.tar.gz.sha256
 ~~~
 
-Kiểm tra checksum:
+Verify checksum:
 
 ~~~bash
 sha256sum -c ./backups/app-data.tar.gz.sha256
 ~~~
 
-Checksum phát hiện hỏng hoặc thay đổi so với giá trị đã ghi nhận. Nó không chứng minh nội dung backup đúng về mặt nghiệp vụ hoặc database có thể khởi động. Cần thêm kiểm tra định dạng và restore thử.
+Checksums detect corruption or changes compared to the recorded value. They do not prove backup contents are valid from a business perspective or that a database can start. Additional format checks and test restores are required.
 
-Lưu checksum ở vị trí độc lập hoặc bảo vệ cùng metadata backup. Nếu kẻ tấn công có thể sửa cả archive và file checksum, checksum đặt cạnh nhau không đủ để chứng minh nguồn gốc; có thể dùng chữ ký hoặc hệ thống lưu trữ immutable.
+Store checksums in an independent location or protect them alongside backup metadata. If an attacker can alter both the archive and the checksum file, a checksum sitting next to the archive is insufficient to prove provenance; consider signatures or immutable storage systems.
 
-## 9. Phục hồi volume vào volume mới
+## 9. Restoring a volume into a new volume
 
-Không nên ghi đè ngay volume production khi chưa kiểm tra backup. Tạo một volume mới để phục hồi thử:
+Do not immediately overwrite a production volume without verifying the backup. Create a new volume for test restoration:
 
 ~~~bash
 docker volume create app-data-restore
 ~~~
 
-Giải nén archive vào volume mới:
+Extract the archive into the new volume:
 
 ~~~bash
 docker run --rm \
@@ -222,7 +222,7 @@ docker run --rm \
   sh -c 'tar -xzf /backup/app-data.tar.gz -C /target'
 ~~~
 
-Kiểm tra dữ liệu đã phục hồi:
+Verify restored data:
 
 ~~~bash
 docker run --rm \
@@ -231,20 +231,20 @@ docker run --rm \
   find /data -maxdepth 2 -type f -print
 ~~~
 
-Phục hồi vào volume mới giúp giữ nguyên dữ liệu hiện tại và dễ so sánh kết quả. Khi đã xác minh đầy đủ, có thể cấu hình container thử nghiệm hoặc môi trường phục hồi dùng volume mới.
+Restoring into a new volume keeps existing data intact and makes comparing results straightforward. Once fully verified, you can configure a test container or recovery environment to use the new volume.
 
-Nếu restore vào volume đã có dữ liệu, file cũ có thể còn sót lại khi archive không chứa chúng. Để tránh trạng thái pha trộn, ưu tiên volume trống hoặc xóa nội dung đích theo một quy trình có xác nhận rõ ràng trước khi giải nén.
+If restoring into a volume that already contains data, old files missing from the archive may be left behind. To avoid a mixed state, prefer an empty volume or clear target contents under an explicitly approved workflow before extracting.
 
-## 10. Phục hồi bind mount
+## 10. Restoring bind mounts
 
-Để phục hồi bind mount, tạo một thư mục đích riêng trên host:
+To restore a bind mount, create a dedicated target directory on the host:
 
 ~~~bash
 mkdir -p ./restore-data
 RESTORE_DIR="$(cd ./restore-data && pwd)"
 ~~~
 
-Giải nén:
+Extract:
 
 ~~~bash
 docker run --rm \
@@ -254,13 +254,13 @@ docker run --rm \
   sh -c 'tar -xzf /backup/app-files.tar.gz -C /target'
 ~~~
 
-Kiểm tra ownership, permission và nội dung trước khi cấu hình ứng dụng dùng thư mục này. UID/GID trong archive có thể khác user chạy ứng dụng ở môi trường phục hồi; điều chỉnh theo chính sách quyền của host và container, không mở quyền 777 một cách tùy tiện.
+Verify ownership, permissions, and contents before configuring the application to use this directory. UID/GIDs in the archive may differ from the application user in the recovery environment; adjust according to host and container permission policies rather than opening `777` permissions indiscriminately.
 
-## 11. Backup database bằng công cụ native
+## 11. Backing up databases with native tools
 
-Database có transaction, buffer, journal hoặc write-ahead log. Copy file trong thư mục dữ liệu khi database đang hoạt động không phải phương pháp backup mặc định an toàn. Dùng công cụ native để tạo bản backup nhất quán theo cơ chế database.
+Databases have transactions, buffers, journals, or write-ahead logs. Copying files inside the data directory while the database is running is not a safe default backup method. Use native tools to produce a consistent backup per database mechanics.
 
-Ví dụ PostgreSQL chạy trong container tên postgres-db. Tạo logical backup định dạng custom:
+Example of PostgreSQL running in a container named `postgres-db`. Create a custom-format logical backup:
 
 ~~~bash
 mkdir -p ./backups
@@ -269,15 +269,15 @@ docker exec -i postgres-db \
   > ./backups/appdb.dump
 ~~~
 
-Không dùng -t khi chuyển dữ liệu nhị phân qua stdout; TTY có thể làm thay đổi stream. Credential database nên được cấp qua cơ chế phù hợp trong container hoặc secret manager, không đặt password trực tiếp trong câu lệnh được lưu vào history.
+Do not pass `-t` when redirecting binary data over stdout; a TTY can alter the stream. Database credentials should be supplied via an appropriate mechanism inside the container or secret manager, not hardcoded directly into commands saved in shell history.
 
-Kiểm tra cấu trúc archive:
+Inspect archive structure:
 
 ~~~bash
 pg_restore --list ./backups/appdb.dump
 ~~~
 
-Phục hồi thử vào database mới:
+Test restoring into a new database:
 
 ~~~bash
 docker exec postgres-db \
@@ -288,131 +288,131 @@ docker exec -i postgres-db \
   < ./backups/appdb.dump
 ~~~
 
-Ví dụ giả định role appuser có quyền tạo database và restore schema/object cần thiết. Trong môi trường thực tế, có thể cần chuẩn bị role, extension, tablespace hoặc quyền sở hữu phù hợp trước khi restore.
+The example assumes the `appuser` role has permissions to create databases and restore required schemas/objects. In real environments, roles, extensions, tablespaces, or ownership may need to be prepared before restoring.
 
-Với database lớn hoặc cần point-in-time recovery, cân nhắc physical/base backup và lưu trữ WAL liên tục theo tài liệu chính thức của database. Logical dump phù hợp với nhiều tình huống di chuyển, kiểm tra và phục hồi ở mức schema/database, nhưng có thể chậm và cần nhiều thời gian restore hơn physical backup.
+For large databases or when point-in-time recovery is needed, consider physical/base backups and continuous WAL archiving per official database documentation. Logical dumps fit many migration, inspection, and schema/database-level recovery scenarios, though they can be slower and take longer to restore than physical backups.
 
-## 12. Tạo backup nhất quán cho ứng dụng nhiều thành phần
+## 12. Creating consistent backups for multi-component applications
 
-Một ứng dụng có thể lưu trạng thái ở nhiều nơi:
+An application may store state across multiple locations:
 
-- Database lưu metadata, trạng thái giao dịch và quan hệ giữa các bản ghi.
-- Volume hoặc bind mount lưu file upload, tài liệu hoặc ảnh.
-- Object storage lưu tệp lớn.
-- Message broker lưu message chưa xử lý.
-- Configuration chứa khóa định danh hoặc tham số ảnh hưởng cách giải mã dữ liệu.
+- A database storing metadata, transaction state, and record relationships.
+- Volumes or bind mounts storing uploaded files, documents, or images.
+- Object storage storing large files.
+- Message brokers storing unprocessed messages.
+- Configuration containing identifying keys or parameters affecting data decryption.
 
-Nếu backup từng thành phần ở các thời điểm khác nhau, trạng thái phục hồi có thể không khớp. Ví dụ database đã ghi bản ghi upload mới nhưng file upload chưa nằm trong backup; hoặc file đã được backup nhưng transaction database tương ứng chưa commit.
+If each component is backed up at different timestamps, the restored state may not align. For example, the database recorded a new upload yet the uploaded file is missing from the backup; or the file was backed up while the corresponding database transaction had not committed.
 
-Một quy trình có thể gồm:
+A procedure may include:
 
-1. Đưa ứng dụng vào maintenance hoặc ngừng nhận thao tác ghi mới.
-2. Chờ các request và transaction đang xử lý hoàn tất theo chính sách.
-3. Tạm dừng worker ghi dữ liệu hoặc đưa queue về trạng thái có thể khôi phục.
-4. Tạo database backup hoặc checkpoint theo công cụ native.
-5. Snapshot/backup file và volume liên quan tại cùng khoảng thời gian nhất quán.
-6. Ghi lại timestamp, database position/LSN hoặc metadata cần thiết để ghép các bản sao.
-7. Khởi động lại writer sau khi xác nhận backup hoàn tất.
-8. Kiểm tra khả năng phục hồi của toàn bộ tập backup.
+1. Putting the application into maintenance or stopping new write operations.
+2. Waiting for in-flight requests and transactions to finish per policy.
+3. Pausing data-writing workers or bringing queues to a recoverable state.
+4. Creating a database backup or checkpoint using native tools.
+5. Snapshotting/backing up related files and volumes within the same consistent window.
+6. Recording timestamps, database positions/LSNs, or metadata needed to correlate copies.
+7. Restarting writers after confirming backup completion.
+8. Verifying recoverability of the entire backup set.
 
-Nếu nền tảng hỗ trợ snapshot nhất quán cho nhiều volume, vẫn cần hiểu snapshot bảo đảm ở mức filesystem hay application. Một snapshot đồng thời ở storage layer có thể chỉ crash-consistent nếu ứng dụng chưa flush dữ liệu.
+If the platform supports consistent snapshots across multiple volumes, still verify whether snapshots guarantee filesystem-level or application-level consistency. A simultaneous storage-layer snapshot may still only be crash-consistent if the application has not flushed data.
 
-## 13. Dừng container hay backup khi ứng dụng đang chạy?
+## 13. Stopping containers vs. backing up while the application is running?
 
-Không có một lựa chọn duy nhất cho mọi loại dữ liệu:
+There is no single choice for every type of data:
 
-| Phương pháp | Phù hợp khi | Điểm cần chú ý |
+| Method | Suitable When | Points to Watch |
 |---|---|---|
-| Dừng ứng dụng rồi copy volume | Dữ liệu file đơn giản, có thể chấp nhận downtime | Đợi tiến trình thoát sạch và xác nhận không còn writer |
-| Backup native khi ứng dụng chạy | Database có công cụ hỗ trợ online backup | Tuân thủ cơ chế snapshot/transaction/log của database |
-| Snapshot storage | Backend hỗ trợ snapshot nhanh | Phối hợp flush/quiesce để đạt consistency cần thiết |
-| Tạm dừng writer trong thời gian ngắn | Ứng dụng có nhiều file liên quan | Cần xác định điểm bắt đầu/kết thúc và kiểm soát worker |
-| Backup không gián đoạn | Hệ thống có cơ chế replication/backup chuyên dụng | Phải kiểm chứng consistency và khả năng phục hồi của giải pháp |
+| Stop application then copy volume | Simple file data, downtime is acceptable | Wait for processes to exit cleanly and confirm no writers remain |
+| Native backup while application runs | Database has tools supporting online backups | Follow database snapshot/transaction/log mechanics |
+| Storage snapshots | Backend supports fast snapshots | Coordinate flush/quiesce to achieve required consistency |
+| Briefly pause writers | Application has multiple related files | Identify start/end boundaries and control workers |
+| Zero-disruption backups | System has dedicated replication/backup mechanisms | Verify consistency and recoverability of the solution |
 
-Nếu chọn dừng container, có thể dùng:
+If choosing to stop the container, you can use:
 
 ~~~bash
 docker stop --time 60 app
 ~~~
 
-Đợi container dừng hoàn toàn trước khi copy dữ liệu. Với database, graceful shutdown thường giúp database flush/checkpoint theo cơ chế của nó. Sau backup, khởi động lại:
+Wait for the container to stop completely before copying data. For databases, graceful shutdown typically allows the database to flush/checkpoint via its own mechanism. After backing up, start again:
 
 ~~~bash
 docker start app
 ~~~
 
-Nếu ứng dụng gồm nhiều container, cần điều phối thứ tự dừng và khởi động để không còn worker tiếp tục ghi vào volume trong lúc backup.
+If the application consists of multiple containers, coordinate stop and start ordering so no worker keeps writing to the volume during backup.
 
-## 14. Kiểm chứng tính toàn vẹn sau backup và restore
+## 14. Verifying integrity after backup and restore
 
-Kiểm chứng nên thực hiện ở nhiều lớp:
+Verification should happen across multiple layers:
 
-**Lớp file/archive**
+**File/archive layer**
 
-- Archive mở được và liệt kê được nội dung.
-- Checksum khớp với giá trị đã ghi nhận.
-- Số lượng file, tổng dung lượng và các file quan trọng phù hợp.
-- Ownership, permission và symlink được giữ đúng theo yêu cầu.
+- Archive opens and lists contents.
+- Checksum matches recorded value.
+- File count, total size, and critical files match expectations.
+- Ownership, permissions, and symlinks are preserved as required.
 
-**Lớp database**
+**Database layer**
 
-- Công cụ restore đọc được backup.
-- Database khởi động và hoàn tất recovery.
-- Schema, index, constraint và extension cần thiết tồn tại.
-- Query kiểm tra nghiệp vụ trả về kết quả hợp lệ.
-- Có thể kiểm tra foreign key, số lượng bản ghi hoặc tổng kiểm soát theo nghiệp vụ.
+- Restore tool reads the backup.
+- Database starts and completes recovery.
+- Required schemas, indexes, constraints, and extensions exist.
+- Business verification queries return valid results.
+- Check foreign keys, record counts, or business control totals.
 
-**Lớp ứng dụng**
+**Application layer**
 
-- Ứng dụng kết nối được database và storage đã phục hồi.
-- Người dùng thử nghiệm có thể đọc các bản ghi và file tương ứng.
-- Các chức năng tạo/đọc/cập nhật quan trọng hoạt động.
-- Log không có lỗi dữ liệu hoặc migration ngoài dự kiến.
-- Health check và giám sát trở lại trạng thái bình thường.
+- Application connects to the restored database and storage.
+- Test users can read corresponding records and files.
+- Critical create/read/update functions work.
+- Logs show no unexpected data or migration errors.
+- Health checks and monitoring return to normal.
 
-Ví dụ kiểm tra một file sau restore:
+Example checking a file after restore:
 
 ~~~bash
 sha256sum ./restore-data/important-file.bin
 ~~~
 
-So sánh với checksum đã ghi nhận tại thời điểm backup hoặc manifest dữ liệu. Không thể so sánh với checksum mới tạo từ chính file vừa phục hồi rồi kết luận dữ liệu đúng; cần một giá trị tham chiếu độc lập.
+Compare against the checksum recorded at backup time or in a data manifest. You cannot compare against a newly generated checksum of the freshly restored file itself and conclude the data is right; an independent reference value is required.
 
-## 15. Kiểm thử restore trong môi trường cô lập
+## 15. Testing restores in an isolated environment
 
-Backup chưa được kiểm chứng bằng restore vẫn là một giả định. Hãy định kỳ phục hồi vào môi trường tách biệt:
+A backup not verified by a restore remains an assumption. Periodically restore into an isolated environment:
 
-1. Chọn một backup theo lịch hoặc một mốc khôi phục.
-2. Xác minh checksum và metadata backup.
-3. Tạo volume/database mới, không dùng production data.
-4. Restore toàn bộ thành phần cần thiết.
-5. Chạy kiểm tra filesystem, database và ứng dụng.
-6. Đo thời gian từ lúc bắt đầu đến khi dịch vụ sẵn sàng.
-7. Ghi lại lỗi, bước thủ công và dung lượng cần thiết.
-8. Cập nhật runbook và khắc phục các bước không đạt RPO/RTO.
+1. Select a scheduled backup or a recovery point.
+2. Verify backup checksums and metadata.
+3. Create new volumes/databases without touching production data.
+4. Restore all required components.
+5. Run filesystem, database, and application checks.
+6. Measure elapsed time from start until the service is ready.
+7. Document errors, manual steps, and required capacity.
+8. Update the runbook and fix steps that miss RPO/RTO.
 
-Không restore thử đè lên volume production. Dùng project Compose, network, database và secret riêng cho môi trường phục hồi để tránh ứng dụng thử nghiệm ghi nhầm vào hệ thống thật.
+Never test-restore on top of production volumes. Use separate Compose projects, networks, databases, and secrets for the recovery environment so test applications do not accidentally write to the live system.
 
-Một cuộc diễn tập chỉ thành công khi đội vận hành có thể thực hiện theo tài liệu và đạt mục tiêu thời gian, không phụ thuộc vào trí nhớ của người đã tạo backup.
+A drill only succeeds when the operations team can execute it from documentation and meet time targets, without relying on the memory of whoever created the backup.
 
-## 16. Lưu trữ, mã hóa và retention
+## 16. Storage, encryption, and retention
 
-Backup thường chứa dữ liệu nhạy cảm tương đương hệ thống gốc. Cần bảo vệ cả lúc truyền và lúc lưu:
+Backups typically contain sensitive data equivalent to the source system. Protect them both in transit and at rest:
 
-- Mã hóa backup trước khi gửi tới object storage hoặc vị trí ngoài host.
-- Dùng TLS cho đường truyền tới kho backup.
-- Giới hạn quyền đọc, ghi, xóa theo vai trò.
-- Tách credential backup khỏi credential ứng dụng.
-- Không lưu secret trong tên file, log hoặc metadata công khai.
-- Có bản sao ngoài host/site và cân nhắc immutable retention.
-- Theo dõi dung lượng, thời hạn lưu và lỗi job.
-- Xóa backup hết hạn theo chính sách được phê duyệt, không xóa nhầm bản cuối cùng có thể phục hồi.
+- Encrypt backups before sending them to object storage or off-host locations.
+- Use TLS for transport to backup repositories.
+- Restrict read, write, and delete permissions by role.
+- Separate backup credentials from application credentials.
+- Do not put secrets in file names, logs, or public metadata.
+- Maintain off-host/off-site copies and consider immutable retention.
+- Monitor capacity, retention periods, and job failures.
+- Delete expired backups per approved policy; avoid accidentally deleting the last recoverable copy.
 
-Đặt quy tắc retention rõ ràng, ví dụ giữ backup hàng ngày trong một khoảng thời gian, hàng tuần lâu hơn và hàng tháng theo yêu cầu tuân thủ. Con số cụ thể phụ thuộc nghiệp vụ, dung lượng và quy định dữ liệu.
+Set explicit retention rules—such as keeping daily backups for a period, weekly backups longer, and monthly backups per compliance requirements. Exact numbers depend on business needs, capacity, and data regulations.
 
-## 17. Quản lý backup trong Docker Compose
+## 17. Managing backups in Docker Compose
 
-Một volume được khai báo trong Compose có thể được backup bằng helper container hoặc công cụ host. Ví dụ:
+A volume declared in Compose can be backed up using a helper container or host tools. Example:
 
 ~~~yaml
 services:
@@ -430,7 +430,7 @@ volumes:
   db-data:
 ~~~
 
-Tên volume thực tế có thể được Compose gắn prefix theo project. Kiểm tra bằng:
+Actual volume names may be prefixed by Compose according to the project. Inspect with:
 
 ~~~bash
 docker compose ps
@@ -438,45 +438,45 @@ docker volume ls
 docker volume inspect <actual-volume-name>
 ~~~
 
-Không suy ra tên volume chỉ từ key trong file Compose khi có project name, external volume hoặc cấu hình name tùy chỉnh. Xác định volume thực tế trước khi backup.
+Do not infer volume names solely from keys in the Compose file when project names, external volumes, or custom `name` settings exist. Verify the actual volume before backing up.
 
-Với database, dùng công cụ native như pg_dump/pg_basebackup theo yêu cầu thay vì chỉ tar thư mục data đang hoạt động. Với app-data chứa file, backup volume theo quy trình nhất quán. Nếu hai volume cần khớp với cùng trạng thái database, phối hợp thời điểm backup hoặc dùng cơ chế snapshot/maintenance chung.
+For databases, use native tools such as `pg_dump`/`pg_basebackup` as required instead of merely tarring an active data directory. For `app-data` holding files, back up the volume consistently. If two volumes must align with the same database state, coordinate backup timing or use a shared snapshot/maintenance mechanism.
 
-## 18. Khôi phục dịch vụ theo trình tự
+## 18. Restoring services in sequence
 
-Một runbook phục hồi tổng quát có thể theo thứ tự:
+A general recovery runbook can follow this order:
 
-1. Xác định sự cố, mốc backup cần dùng và phạm vi dữ liệu bị ảnh hưởng.
-2. Tạo hạ tầng đích: network, volume, secret và cấu hình.
-3. Phục hồi database và transaction log đến điểm mục tiêu nếu có.
-4. Phục hồi file/object storage tương ứng với cùng điểm dữ liệu.
-5. Kiểm tra schema, dữ liệu, checksum và quan hệ giữa metadata với file.
-6. Triển khai ứng dụng với endpoint và credential của môi trường phục hồi.
-7. Chạy smoke test, health check và kiểm tra nghiệp vụ.
-8. Chuyển traffic khi người phụ trách xác nhận dữ liệu hợp lệ.
-9. Theo dõi lỗi và hiệu năng sau cutover.
-10. Lưu biên bản thời gian, backup đã dùng và kết quả kiểm chứng.
+1. Identify the incident, backup point to use, and scope of affected data.
+2. Provision target infrastructure: networks, volumes, secrets, and configuration.
+3. Restore the database and transaction logs to the target point if applicable.
+4. Restore file/object storage corresponding to the same data point.
+5. Verify schemas, data, checksums, and relationships between metadata and files.
+6. Deploy the application with the recovery environment's endpoints and credentials.
+7. Run smoke tests, health checks, and business validations.
+8. Switch traffic once the responsible owner confirms data validity.
+9. Monitor errors and performance after cutover.
+10. Record timestamps, backups used, and verification results.
 
-Nếu cần point-in-time recovery, phải bảo đảm chuỗi WAL/log liên tục đến đúng mốc. Không ghép một database ở thời điểm T với file storage ở thời điểm T+1 nếu nghiệp vụ cần chúng đồng bộ.
+If point-in-time recovery is needed, ensure a continuous WAL/log sequence up to the exact point. Do not pair a database at time T with file storage at time T+1 if the business logic requires them to be synchronized.
 
-## 19. Lỗi thường gặp trong backup và restore
+## 19. Common errors in backup and restore
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Archive có nhưng restore thiếu file | Backup sai source hoặc file đang thay đổi khi copy | Kiểm tra mount, manifest và tạo bản backup nhất quán |
-| Database không khởi động sau khi copy volume | Copy thư mục dữ liệu khi database đang chạy | Dùng native backup hoặc snapshot theo hướng dẫn database |
-| Checksum sai | File bị hỏng hoặc thay đổi sau backup | Lấy bản sao khác, kiểm tra truyền tải và storage |
-| Restore xong ứng dụng báo permission denied | UID/GID hoặc ownership không phù hợp | Điều chỉnh owner/mode theo user runtime |
-| Database có record nhưng thiếu file đính kèm | Backup database và file storage không cùng mốc | Phối hợp writer, snapshot và metadata thời điểm |
-| Restore kéo dài vượt RTO | Dung lượng lớn, nhiều bước thủ công hoặc thiếu tài nguyên | Đo restore, tối ưu chiến lược và diễn tập định kỳ |
-| Backup chỉ nằm trên host bị hỏng | Không có bản sao ngoài host | Sao chép sang hệ thống lưu trữ độc lập |
-| Volume không tìm thấy khi phục hồi | Nhầm tên volume Compose hoặc project | Inspect volume thực tế và đối chiếu metadata |
-| Archive giải nén nhưng database không hợp lệ | Backup file-level không application-consistent | Restore bằng công cụ native và kiểm tra database |
-| Không đủ dung lượng đích | Chưa tính dung lượng giải nén và tăng trưởng | Kiểm tra dung lượng trước restore, chuẩn bị capacity |
+| Archive exists, yet restore misses files | Backed up wrong source or files were changing during copy | Check mounts, manifest, and create a consistent backup |
+| Database fails to start after copying volume | Copied data directory while database was running | Use native backup or snapshot per database instructions |
+| Checksum mismatch | File corrupted or modified after backup | Retrieve another copy; check transport and storage |
+| Application reports permission denied after restore | Mismatched UID/GID or ownership | Adjust owner/mode to match runtime user |
+| Database has records, yet attachments are missing | Database and file storage backed up at different timestamps | Coordinate writers, snapshots, and point-in-time metadata |
+| Restore exceeds RTO | Large data volume, too many manual steps, or insufficient resources | Measure restores, optimize strategy, and run periodic drills |
+| Backups resided only on the failed host | No off-host copy | Replicate to an independent storage system |
+| Volume not found during recovery | Confused Compose volume or project name | Inspect actual volumes and cross-check metadata |
+| Archive extracts, yet database is invalid | File-level backup was not application-consistent | Restore using native tools and verify the database |
+| Insufficient target capacity | Did not account for extraction size and growth | Check capacity before restore; provision headroom |
 
-## 20. Thực hành backup và restore một named volume
+## 20. Practicing backing up and restoring a named volume
 
-### Bước 1: Tạo volume và dữ liệu thử nghiệm
+### Step 1: Create a volume and test data
 
 ~~~bash
 docker volume create lab-data
@@ -487,7 +487,7 @@ docker run --rm \
   sh -c 'mkdir -p /data/reports && printf "report-v1\n" > /data/reports/report.txt'
 ~~~
 
-### Bước 2: Tạo backup
+### Step 2: Create the backup
 
 ~~~bash
 mkdir -p ./backups
@@ -500,7 +500,7 @@ docker run --rm \
   sh -c 'tar -czf /backup/lab-data.tar.gz -C /source .'
 ~~~
 
-### Bước 3: Kiểm tra backup
+### Step 3: Verify the backup
 
 ~~~bash
 tar -tzf ./backups/lab-data.tar.gz
@@ -508,7 +508,7 @@ sha256sum ./backups/lab-data.tar.gz > ./backups/lab-data.tar.gz.sha256
 sha256sum -c ./backups/lab-data.tar.gz.sha256
 ~~~
 
-### Bước 4: Phục hồi vào volume mới
+### Step 4: Restore into a new volume
 
 ~~~bash
 docker volume create lab-data-restore
@@ -520,7 +520,7 @@ docker run --rm \
   sh -c 'tar -xzf /backup/lab-data.tar.gz -C /target'
 ~~~
 
-### Bước 5: Đối chiếu dữ liệu
+### Step 5: Cross-check data
 
 ~~~bash
 docker run --rm \
@@ -529,34 +529,34 @@ docker run --rm \
   cat /data/reports/report.txt
 ~~~
 
-Kết quả mong đợi là nội dung report-v1. Trong bài lab này dữ liệu không được cập nhật đồng thời, nên copy file là phù hợp. Với database hoặc ứng dụng đang ghi nhiều file, cần thêm cơ chế quiesce hoặc backup native.
+Expected output is `report-v1`. In this lab, data is not updated concurrently, so file copying is suitable. For databases or applications actively writing multiple files, add quiesce mechanisms or native backups.
 
-### Bước 6: Dọn tài nguyên lab
+### Step 6: Clean up lab resources
 
 ~~~bash
 docker volume rm lab-data lab-data-restore
 ~~~
 
-Chỉ xóa volume sau khi đã hoàn tất kiểm tra và không còn container sử dụng chúng. Không chạy lệnh prune trên môi trường có dữ liệu thật nếu chưa xác định chính xác phạm vi cần xóa.
+Only remove volumes after completing verification and ensuring no containers are using them. Do not run prune commands in environments with real data without confirming the exact scope to delete.
 
-## 21. Checklist vận hành backup và restore
+## 21. Backup and restore operations checklist
 
-Trước khi coi một quy trình backup là hoàn chỉnh, xác nhận:
+Before considering a backup process complete, confirm:
 
-- Đã lập danh mục writable layer, volume, bind mount, database và storage ngoài.
-- Dữ liệu quan trọng không phụ thuộc writable layer hoặc tmpfs.
-- RPO và RTO được xác định và đo bằng diễn tập.
-- Đã chọn phương thức backup phù hợp: file-level, native database, snapshot hoặc kết hợp.
-- Writer được dừng/quiesce hoặc công cụ backup bảo đảm consistency.
-- Các thành phần liên quan được backup tại cùng một điểm phục hồi.
-- Archive và checksum được kiểm tra.
-- Backup được mã hóa, giới hạn quyền và lưu ngoài host.
-- Có retention, giám sát job và cảnh báo khi backup thất bại.
-- Restore được thử trên volume/database/môi trường cô lập.
-- Ownership, permission, schema, constraint và dữ liệu nghiệp vụ được kiểm tra.
-- Runbook có thứ tự phục hồi, người chịu trách nhiệm và tiêu chí cutover.
-- Có bản sao immutable hoặc cơ chế chống sửa/xóa nếu yêu cầu rủi ro cần.
+- Inventoried writable layers, volumes, bind mounts, databases, and external storage.
+- Critical data does not rely on the writable layer or tmpfs.
+- RPO and RTO are defined and measured through drills.
+- Appropriate backup method chosen: file-level, native database, snapshot, or combined.
+- Writers are stopped/quiesced or backup tools guarantee consistency.
+- Related components are backed up at the same recovery point.
+- Archives and checksums are verified.
+- Backups are encrypted, access-restricted, and stored off-host.
+- Retention, job monitoring, and alerts on backup failures are in place.
+- Restores are tested on isolated volumes/databases/environments.
+- Ownership, permissions, schemas, constraints, and business data are verified.
+- Runbook defines recovery sequence, responsible owners, and cutover criteria.
+- Immutable copies or tamper/deletion protection exist if risk requirements demand it.
 
-## Kết luận
+## Conclusion
 
-Backup dữ liệu container cần bao phủ đúng nơi dữ liệu thực sự tồn tại và tạo ra bản sao có thể phục hồi. Named volume và bind mount có thể được archive hoặc snapshot, nhưng database đang hoạt động cần native backup hoặc cơ chế quiesce phù hợp để bảo đảm tính nhất quán. Sau khi backup, kiểm tra checksum và cấu trúc; sau khi restore, kiểm tra file, database, quan hệ dữ liệu và chức năng ứng dụng trong môi trường cô lập. Xác định RPO/RTO, lưu bản sao ngoài host, mã hóa và diễn tập restore định kỳ giúp biến backup thành khả năng phục hồi thực tế.
+Container data backups must cover wherever data actually resides and produce recoverable copies. Named volumes and bind mounts can be archived or snapshotted, while running databases require native backups or proper quiescing mechanisms to guarantee consistency. After backing up, check checksums and structure; after restoring, verify files, databases, data relationships, and application functionality in an isolated environment. Defining RPO/RTO, storing copies off-host, encrypting, and running periodic restore drills turn backups into genuine recovery capability.

@@ -1,75 +1,75 @@
-# Khởi tạo dữ liệu mẫu và mount riêng cho bài thực hành
+# Initializing Mock Data and Dedicated Mounts for Practice Exercises
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi học **Spring Vault**, một ứng dụng Java có thể dùng **VaultTemplate** để đọc KV secrets, mã hóa dữ liệu với Transit, xin chứng chỉ từ PKI và xác thực bằng token hoặc danh tính workload. Để những ví dụ đó kiểm chứng được, trước tiên cần chuẩn bị **mount**, **dữ liệu giả lập** và **quyền truy cập** có tổ chức trong HashiCorp Vault.
+When learning **Spring Vault**, a Java application can use **VaultTemplate** to read KV secrets, encrypt data with Transit, request certificates from PKI, and authenticate using tokens or workload identities. To verify those examples reliably, you first need organized **mounts**, **mock data**, and **access permissions** in HashiCorp Vault.
 
-Một lỗi phổ biến khi học là sử dụng mọi loại secret dưới cùng một tên đường dẫn, dùng root token cho ứng dụng, hoặc để dữ liệu của các bài tập chồng lên nhau. Bài này xây dựng một phòng lab có thể tạo lại, trong đó mỗi secrets engine được gắn tại một mount riêng, dữ liệu mẫu có tên rõ ràng, và quyền truy cập của ứng dụng được kiểm tra độc lập.
+A common beginner mistake is placing every secret under the same path namespace, using the root token for the application, or letting data from different exercises overlap. This lesson builds a reproducible lab where each secrets engine is enabled on its own mount, sample data has clear naming, and application permissions are tested independently.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **secrets engine**, **mount path**, **secret path**, và **auth mount**.
-2. Tạo các mount riêng cho **KV v2**, **Transit** và **PKI**, kể cả một mount KV thử nghiệm độc lập để tránh ảnh hưởng dữ liệu chính.
-3. Khởi tạo dữ liệu giả, kiểm tra phiên bản KV v2 và quan sát dữ liệu qua Vault CLI/API.
-4. Viết policy đọc có giới hạn, cấp token ngắn hạn và chứng minh ứng dụng không thể truy cập mount khác.
-5. Đọc dữ liệu bằng **VaultTemplate** mà không để lộ giá trị secret trong log.
-6. Lặp lại quá trình bootstrap, nhận biết các lệnh không an toàn khi chạy lại và chuẩn bị dữ liệu cho các bài về AppRole, token/lease, Transit, PKI và kiểm thử tích hợp.
+1. Explain the difference between a **secrets engine**, a **mount path**, a **secret path**, and an **auth mount**.
+2. Create separate mounts for **KV v2**, **Transit**, and **PKI**, including an isolated sandbox KV mount to avoid affecting primary data.
+3. Seed mock data, inspect KV v2 versions, and observe responses through the Vault CLI/API.
+4. Write a restricted read-only policy, issue a short-lived token, and prove that the application cannot access other mounts.
+5. Read data using **VaultTemplate** without exposing secret values in logs.
+6. Repeat the bootstrap process, recognize commands that are unsafe to re-run blindly, and prepare data for lessons on AppRole, tokens/leases, Transit, PKI, and integration testing.
 
-**Nguyên tắc:** Chỉ sử dụng dữ liệu giả; mọi URL, mật khẩu và khóa API dưới đây đều dùng để minh họa. Vault dev mode, HTTP và root token cố định chỉ phù hợp với máy cá nhân và môi trường thử nghiệm tạm thời.
+**Principle:** Only use mock data; every URL, password, and API key below is purely illustrative. Vault dev mode, HTTP, and fixed root tokens are only suitable for personal machines and temporary test environments.
 
-## 2. Thiết kế namespace thực hành
+## 2. Designing the Practice Namespace
 
-### 2.1. Mount không phải thư mục thông thường
+### 2.1. A Mount Is Not an Ordinary Directory
 
-Trong Vault, một **secrets engine** xử lý một loại thao tác hoặc secret; một **mount path** là tiền tố API tại đó engine được kích hoạt. Các secret cụ thể nằm dưới mount. Ví dụ:
+In Vault, a **secrets engine** handles a specific kind of operation or secret; a **mount path** is the API prefix where the engine is enabled. Individual secrets live beneath a mount. For example:
 
 ~~~text
 Vault
-├── lab-kv/                           # KV version 2: dữ liệu mẫu chính
-│   ├── apps/orders/config            # Cấu hình Orders API
-│   ├── apps/orders/database          # Kết nối DB giả lập
-│   └── apps/billing/config           # Cấu hình Billing, tách quyền
-├── lab-kv-sandbox/                   # KV version 2: vùng luyện tập độc lập
-│   └── apps/orders/config            # Cùng tên key, dữ liệu khác
-├── lab-transit/                      # Transit: giữ khóa mã hóa trong Vault
+├── lab-kv/                           # KV version 2: primary sample data
+│   ├── apps/orders/config            # Orders API configuration
+│   ├── apps/orders/database          # Mock DB connection
+│   └── apps/billing/config           # Billing configuration, isolated permissions
+├── lab-kv-sandbox/                   # KV version 2: isolated practice area
+│   └── apps/orders/config            # Same key name, different data
+├── lab-transit/                      # Transit: holds encryption keys inside Vault
 │   └── keys/orders-lab
-└── lab-pki/                          # PKI: CA và role phát hành chứng chỉ lab
+└── lab-pki/                          # PKI: lab CA and certificate-issuing role
     └── roles/lab-server
 
 auth/
-└── lab-approle/                      # Auth method (nếu bật), KHÔNG phải secrets engine
+└── lab-approle/                      # Auth method (if enabled), NOT a secrets engine
 ~~~
 
-| Mount | Loại | Mục đích | Ví dụ đường dẫn API |
+| Mount | Type | Purpose | Example API path |
 | --- | --- | --- | --- |
-| **lab-kv/** | KV v2 | Cấu hình và secret giả của ứng dụng | **lab-kv/data/apps/orders/config** |
-| **lab-kv-sandbox/** | KV v2 | Tự do cập nhật/xóa khi học mà không động vào dữ liệu chính | **lab-kv-sandbox/data/apps/orders/config** |
-| **lab-transit/** | Transit | Tạo khóa và kiểm thử encrypt/decrypt | **lab-transit/encrypt/orders-lab** |
-| **lab-pki/** | PKI | Phát hành chứng chỉ cho tên miền giả lập | **lab-pki/issue/lab-server** |
-| **auth/lab-approle/** | AppRole auth | Đổi role ID và secret ID lấy client token | **auth/lab-approle/login** |
+| **lab-kv/** | KV v2 | Mock application configurations and secrets | **lab-kv/data/apps/orders/config** |
+| **lab-kv-sandbox/** | KV v2 | Freely update/delete while practicing without touching primary data | **lab-kv-sandbox/data/apps/orders/config** |
+| **lab-transit/** | Transit | Create keys and test encrypt/decrypt | **lab-transit/encrypt/orders-lab** |
+| **lab-pki/** | PKI | Issue certificates for mock domains | **lab-pki/issue/lab-server** |
+| **auth/lab-approle/** | AppRole auth | Exchange role ID and secret ID for a client token | **auth/lab-approle/login** |
 
-Hai mount KV có thể cùng chứa key tên **apps/orders/config** nhưng lưu **hai bản dữ liệu độc lập**; không có cơ chế tự đồng bộ giữa chúng. Tương tự, mount **lab-transit/** không phải kho KV để truy cập bằng **kv get**, và đường dẫn **auth/lab-approle/** thuộc nhóm phương thức xác thực.
+Two KV mounts can both contain a key named **apps/orders/config** yet store **two independent copies of data**; there is no automatic synchronization between them. Similarly, the **lab-transit/** mount is not a KV store accessible via **kv get**, and **auth/lab-approle/** belongs to authentication methods.
 
-Một sơ đồ luồng cơ bản:
+A basic flow diagram:
 
 ~~~mermaid
 flowchart LR
-    Admin["Người quản trị lab<br/>root token dev"] -->|"enable mount<br/>seed dữ liệu + policy"| Vault["Vault local"]
-    App["Java / VaultTemplate<br/>token giới hạn"] -->|"KV v2 read"| KV["lab-kv/"]
-    App -. "bị từ chối" .-> Sandbox["lab-kv-sandbox/"]
+    Admin["Lab Administrator<br/>dev root token"] -->|"enable mounts<br/>seed data + policies"| Vault["Vault local"]
+    App["Java / VaultTemplate<br/>restricted token"] -->|"KV v2 read"| KV["lab-kv/"]
+    App -. "denied" .-> Sandbox["lab-kv-sandbox/"]
     Vault --> KV
     Vault --> Sandbox
     Vault --> Transit["lab-transit/"]
     Vault --> PKI["lab-pki/"]
 ~~~
 
-## 3. Chuẩn bị Vault cục bộ
+## 3. Preparing Local Vault
 
-### 3.1. Yêu cầu tối thiểu
+### 3.1. Minimum Requirements
 
-Cần Docker Engine hoặc Docker Desktop, Docker Compose v2 và cổng **8200** chưa được sử dụng. Ví dụ dùng **Vault dev mode** với root token cố định chỉ để thực hiện các lệnh bootstrap. Các lệnh được chạy từ thư mục chứa **compose.yaml**. Nếu đang có Vault lab khác trên cổng 8200, dừng lab đó hoặc chọn cổng khác trước khi tiếp tục.
+You need Docker Engine or Docker Desktop, Docker Compose v2, and an unused port **8200**. This example uses **Vault dev mode** with a fixed root token solely to run bootstrap commands. Commands are executed from the directory containing **compose.yaml**. If another Vault lab is running on port 8200, stop that lab or choose a different port before continuing.
 
-Tạo tệp **compose.yaml** trong một thư mục lab riêng:
+Create **compose.yaml** in a dedicated lab directory:
 
 ~~~yaml
 services:
@@ -87,7 +87,7 @@ services:
     restart: "no"
 ~~~
 
-Khởi động và kiểm tra:
+Start and inspect:
 
 ~~~bash
 docker compose up -d
@@ -97,25 +97,25 @@ docker compose exec -T vault vault secrets list
 docker compose exec -T vault vault auth list
 ~~~
 
-Kỳ vọng: **Initialized = true**, **Sealed = false** và các mount mặc định của dev server có thể xem được. Tên image được cố định để bài thực hành dễ lặp lại; đây không phải khẳng định đó là phiên bản Vault mới nhất.
+Expected: **Initialized = true**, **Sealed = false**, and the default dev server mounts are visible. The image tag is pinned to keep the exercise reproducible; this does not imply it is the latest Vault release.
 
-**Lưu ý về quyền:** Biến **VAULT_TOKEN** trong container đang là root token dev, dùng để tạo mount và policy. Khi mô phỏng ứng dụng, phải ghi đè biến này bằng token hạn chế. Root token sẽ bỏ qua nhiều giới hạn policy, làm sai kết quả kiểm thử phân quyền.
+**Permission note:** The **VAULT_TOKEN** variable inside the container is currently the dev root token, used to create mounts and policies. When simulating the application, you must override this variable with a restricted token. The root token bypasses many policy restrictions, skewing authorization test results.
 
-### 3.2. Quy ước thao tác
+### 3.2. Operational Conventions
 
-Trong bài, lệnh dạng **docker compose exec -T vault vault ...** gọi Vault CLI ngay trong container. Điều này tránh yêu cầu cài Vault CLI trên host và làm các ví dụ độc lập với Windows, macOS hay Linux. Khi phải tạo policy dạng HCL, lưu policy tại máy host rồi dùng **docker compose cp** để chép vào container.
+In this lesson, commands of the form **docker compose exec -T vault vault ...** run the Vault CLI directly inside the container. This avoids requiring a host-installed Vault CLI and keeps examples independent of Windows, macOS, or Linux. When an HCL policy file is needed, save the policy on the host and use **docker compose cp** to copy it into the container.
 
-Không đưa root token, secret ID, private key hoặc giá trị secret thật vào file cấu hình được commit. Các giá trị trong bài chỉ là dữ liệu giả nên có thể quan sát bằng CLI để học cấu trúc phản hồi.
+Do not place root tokens, secret IDs, private keys, or real secret values into committed configuration files. The values in this lesson are mock data so you can inspect them via the CLI to learn response structures.
 
-## 4. Kích hoạt các secrets engine tại mount riêng
+## 4. Enabling Secrets Engines at Separate Mounts
 
-Trước khi tạo mới, luôn liệt kê mount hiện có:
+Before creating new mounts, always list existing mounts:
 
 ~~~bash
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Với Vault dev mới, tạo bốn mount:
+On a fresh dev Vault, create four mounts:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=lab-kv kv-v2
@@ -125,32 +125,32 @@ docker compose exec -T vault vault secrets enable -path=lab-pki pki
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Quan sát cột **Type** và **Options**: hai mount KV phải có phiên bản KV v2 (thường hiện **version:2**), Transit có kiểu **transit** và PKI có kiểu **pki**. Nếu mount cùng tên đã tồn tại, lệnh **secrets enable** sẽ báo lỗi; không bật thêm chồng lên đường dẫn đó.
+Observe the **Type** and **Options** columns: the two KV mounts must have KV version 2 (typically shown as **version:2**), Transit has type **transit**, and PKI has type **pki**. If a mount with the same name already exists, **secrets enable** returns an error; do not attempt to enable over an existing path.
 
-### 4.1. Vì sao tách mount?
+### 4.1. Why Separate Mounts?
 
-- **Tách kiểu xử lý:** KV v2 cung cấp phiên bản dữ liệu; Transit mã hóa bằng khóa do Vault quản lý; PKI cung cấp giao diện cấp chứng chỉ. Chúng không dùng chung API hay policy.
-- **Tách vòng đời và cấu hình:** Mỗi mount có tuning riêng, chẳng hạn TTL tối đa của PKI hay cách lưu phiên bản của KV v2.
-- **Tách phạm vi bài tập:** Mount **lab-kv-sandbox/** có thể bị thay đổi hoặc xóa mà không mất dữ liệu ở **lab-kv/**.
-- **Tách quyền:** Policy chỉ đọc **lab-kv/data/apps/orders/config** không tự cho quyền với **lab-kv-sandbox/**, **lab-transit/** hoặc **lab-pki/**.
+- **Separate processing models:** KV v2 provides versioned data; Transit encrypts with Vault-managed keys; PKI provides a certificate issuance interface. They do not share APIs or policies.
+- **Separate lifecycles and configuration:** Each mount has its own tuning, such as maximum TTL for PKI or version retention for KV v2.
+- **Separate exercise scope:** The **lab-kv-sandbox/** mount can be modified or disabled without losing data in **lab-kv/**.
+- **Separate permissions:** A policy reading **lab-kv/data/apps/orders/config** does not automatically grant access to **lab-kv-sandbox/**, **lab-transit/**, or **lab-pki/**.
 
-**Phân biệt:** Các chuỗi **apps/orders/** và **apps/billing/** trong KV là tiền tố logical key bên trong cùng một mount, không phải hai secrets engine riêng. Nếu cần cấu hình hoặc ranh giới quản trị theo mount độc lập, phải tạo mount khác; nếu chỉ cần policy theo nhóm key, có thể tổ chức dưới nhiều prefix của một mount.
+**Distinction:** Strings like **apps/orders/** and **apps/billing/** inside KV are logical key prefixes within the same mount, not two separate secrets engines. If you need independent mount-level configuration or administrative boundaries, create another mount; if you only need policies per key group, you can organize them under multiple prefixes of one mount.
 
-## 5. Ghi dữ liệu KV v2 mẫu
+## 5. Writing Sample KV v2 Data
 
-### 5.1. Đặt quy tắc tên và dữ liệu
+### 5.1. Defining Naming Rules and Data
 
-Giả sử phòng lab mô phỏng hai ứng dụng: **orders-api** và **billing-api**. Tạo ba secret trong **lab-kv/**:
+Suppose the lab simulates two applications: **orders-api** and **billing-api**. Create three secrets in **lab-kv/**:
 
-| Logical key | Trường dữ liệu mẫu | Quyền dự kiến |
+| Logical key | Sample fields | Intended access |
 | --- | --- | --- |
-| **apps/orders/config** | app_name, base_url, timeout_ms | Orders API được đọc |
-| **apps/orders/database** | jdbc_url, db_user, db_password | Orders API được đọc |
-| **apps/billing/config** | app_name, provider_url, api_token | Billing API mới được đọc |
+| **apps/orders/config** | app_name, base_url, timeout_ms | Orders API can read |
+| **apps/orders/database** | jdbc_url, db_user, db_password | Orders API can read |
+| **apps/billing/config** | app_name, provider_url, api_token | Only Billing API can read |
 
-Tên key có chủ đích ổn định để ví dụ CLI, policy và Java dùng cùng một giá trị. Đây là dữ liệu giả; tên biến **db_password** hoặc **api_token** không làm cho giá trị demo trở thành một credential an toàn để dùng trong ứng dụng thật.
+Key names are intentionally stable so CLI, policy, and Java examples reference the exact same paths. This is mock data; field names like **db_password** or **api_token** do not make demo values safe credentials for use in real applications.
 
-Chạy các lệnh sau bằng root token dev:
+Run the following commands with the dev root token:
 
 ~~~bash
 docker compose exec -T vault vault kv put -mount=lab-kv apps/orders/config app_name=orders-api base_url=https://orders.example.invalid/api timeout_ms=1500
@@ -158,9 +158,9 @@ docker compose exec -T vault vault kv put -mount=lab-kv apps/orders/database jdb
 docker compose exec -T vault vault kv put -mount=lab-kv apps/billing/config app_name=billing-api provider_url=https://payments.example.invalid/api api_token=fake-billing-token
 ~~~
 
-**example.invalid** là miền cố ý không dùng cho dịch vụ thực tế; hai mật khẩu/token giả không cho phép kết nối vào hệ thống nào. Lệnh **kv put** tạo toàn bộ dữ liệu của một phiên bản mới tại logical key được chỉ định.
+**example.invalid** is a domain intentionally reserved never to point to a real service; the two mock passwords/tokens cannot connect to any real system. The **kv put** command writes the full contents of a new version at the specified logical key.
 
-Đọc lại từng secret và liệt kê các key:
+Read back each secret and list keys:
 
 ~~~bash
 docker compose exec -T vault vault kv get -mount=lab-kv apps/orders/config
@@ -169,11 +169,11 @@ docker compose exec -T vault vault kv get -mount=lab-kv apps/billing/config
 docker compose exec -T vault vault kv list -mount=lab-kv apps/orders/
 ~~~
 
-Kỳ vọng: hai tên **config** và **database** xuất hiện khi liệt kê **apps/orders/**; từng lệnh đọc trả các trường đã ghi. Với dữ liệu thật, tránh sử dụng thao tác liệt kê/hiển thị nguyên giá trị secret trên terminal được ghi log hoặc chia sẻ.
+Expected: **config** and **database** appear when listing **apps/orders/**; each read returns the written fields. With real data, avoid listing or printing full secret values in logged or shared terminals.
 
-### 5.2. Tạo một mount sandbox không dùng chung dữ liệu
+### 5.2. Creating a Sandbox Mount Without Shared Data
 
-Ghi một secret có **cùng logical key** vào **lab-kv-sandbox/**:
+Write a secret with the **same logical key** into **lab-kv-sandbox/**:
 
 ~~~bash
 docker compose exec -T vault vault kv put -mount=lab-kv-sandbox apps/orders/config app_name=orders-sandbox base_url=https://sandbox.example.invalid/api timeout_ms=100
@@ -181,11 +181,11 @@ docker compose exec -T vault vault kv get -mount=lab-kv-sandbox apps/orders/conf
 docker compose exec -T vault vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-Hai lệnh đọc cuối phải cho các giá trị **app_name** và **timeout_ms** khác nhau, chứng minh rằng mount là ranh giới độc lập. Khi viết code, chỉ cần dùng nhầm mount name là ứng dụng có thể đọc nhầm dữ liệu ở một không gian khác dù logical key giống hệt.
+The last two read commands must return different **app_name** and **timeout_ms** values, proving that mounts form independent boundaries. In code, simply mistyping a mount name can cause an application to read data from the wrong space even when the logical key is identical.
 
-### 5.3. Phiên bản KV v2 và metadata
+### 5.3. KV v2 Versions and Metadata
 
-Đọc phiên bản ban đầu, chỉnh một trường rồi xem lịch sử:
+Read the initial version, patch one field, and inspect history:
 
 ~~~bash
 docker compose exec -T vault vault kv get -version=1 -mount=lab-kv apps/orders/config
@@ -194,81 +194,81 @@ docker compose exec -T vault vault kv get -version=2 -mount=lab-kv apps/orders/c
 docker compose exec -T vault vault kv metadata get -mount=lab-kv apps/orders/config
 ~~~
 
-Kỳ vọng: **version 1** có **timeout_ms = 1500**, **version 2** có **timeout_ms = 2500**, còn các trường khác vẫn giữ giá trị do dùng **kv patch**. Nếu bạn đã chạy các lệnh ghi nhiều lần, số version có thể cao hơn; không giả định lúc nào version mới nhất cũng là 2.
+Expected: **version 1** has **timeout_ms = 1500**, **version 2** has **timeout_ms = 2500**, and the remaining fields retain their values because **kv patch** was used. If you ran write commands multiple times, the version number may be higher; never assume the latest version is always 2.
 
-Với KV v2:
+With KV v2:
 
-- **vault kv get -mount=lab-kv apps/orders/config** là cú pháp tiện lợi của CLI.
-- API đọc thực tế đi qua **GET /v1/lab-kv/data/apps/orders/config**.
-- API metadata nằm ở **/v1/lab-kv/metadata/apps/orders/config**.
-- Quyền **read** với dữ liệu và quyền **list/read** với metadata là các capability trên **những endpoint khác nhau**.
+- **vault kv get -mount=lab-kv apps/orders/config** is a convenient CLI syntax.
+- The actual read API hits **GET /v1/lab-kv/data/apps/orders/config**.
+- The metadata API lives at **/v1/lab-kv/metadata/apps/orders/config**.
+- The **read** capability on data and **list/read** capabilities on metadata apply to **different endpoints**.
 
-Có thể kiểm tra cấu trúc JSON:
+You can inspect the JSON structure:
 
 ~~~bash
 docker compose exec -T vault vault kv get -format=json -mount=lab-kv apps/orders/config
 ~~~
 
-Trong phản hồi của KV v2, dữ liệu ứng dụng nằm tại **data.data**, còn thông tin version và thời điểm tạo nằm ở **data.metadata**. Không nên nhầm cấp bọc JSON này với bản thân các trường **app_name**, **base_url**, **timeout_ms**.
+In the KV v2 response, application data resides under **data.data**, while version information and creation timestamps reside under **data.metadata**. Do not confuse these JSON wrapper layers with the fields **app_name**, **base_url**, and **timeout_ms** themselves.
 
-**Phân biệt với lease:** Phiên bản của KV v2 không phải token TTL hay lease. KV v2 lưu các secret tĩnh có version; đọc secret từ KV v2 không tự phát hành credential động kèm **lease_id** như một số secrets engine khác. Các bài về vòng đời token/lease cần thử bằng token hoặc engine phát hành secret động phù hợp.
+**Distinction from leases:** KV v2 versions are not token TTLs or leases. KV v2 stores static versioned secrets; reading a secret from KV v2 does not issue dynamic credentials with a **lease_id** as some other secrets engines do. Exercises on token/lease lifecycles should use tokens or an appropriate dynamic-secret engine.
 
-## 6. Chuẩn bị dữ liệu riêng cho Transit
+## 6. Preparing Dedicated Data for Transit
 
-Transit xử lý mã hóa/giải mã mà ứng dụng không phải nhận khóa bí mật để tự quản lý. Đây là một engine riêng; không thể coi khóa Transit như một key trong KV.
+Transit handles encryption and decryption without giving the application secret keys to manage on its own. It is a distinct engine; you cannot treat a Transit key as an entry in KV.
 
-Tạo khóa thử nghiệm **orders-lab**:
+Create the **orders-lab** test key:
 
 ~~~bash
 docker compose exec -T vault vault write -f lab-transit/keys/orders-lab
 docker compose exec -T vault vault read lab-transit/keys/orders-lab
 ~~~
 
-Lệnh **read** trả **metadata của khóa** như phiên bản khóa; nó không xuất vật liệu khóa đối xứng mà Vault dùng để mã hóa. Để thử API encrypt, Vault yêu cầu đầu vào **plaintext được mã hóa Base64**. Chuỗi **cGluZy10ZXN0** là Base64 của văn bản giả **ping-test**:
+The **read** command returns **key metadata** such as the key version; it does not export the symmetric key material Vault uses for encryption. To test the encrypt API, Vault requires **Base64-encoded plaintext**. The string **cGluZy10ZXN0** is Base64 for the mock text **ping-test**:
 
 ~~~bash
 docker compose exec -T vault vault write -field=ciphertext lab-transit/encrypt/orders-lab plaintext=cGluZy10ZXN0
 ~~~
 
-Kết quả là ciphertext dạng **vault:v1:...**. Sao chép giá trị thực tế trả về, rồi thay chuỗi **PASTE_CIPHERTEXT_HERE** trong lệnh:
+The output is a ciphertext of the form **vault:v1:...**. Copy the actual returned value and replace **PASTE_CIPHERTEXT_HERE** in the command below:
 
 ~~~bash
 docker compose exec -T vault vault write -field=plaintext lab-transit/decrypt/orders-lab ciphertext=PASTE_CIPHERTEXT_HERE
 ~~~
 
-Giá trị nhận được là **cGluZy10ZXN0**; sau khi giải mã Base64 sẽ trở lại **ping-test**. Nếu thử bằng ciphertext tự bịa hoặc cắt bớt ký tự, decrypt sẽ thất bại.
+The returned value is **cGluZy10ZXN0**; Base64-decoding it yields **ping-test** again. If you test with an invented or truncated ciphertext, decryption will fail.
 
-Ở cấp quyền, hai endpoint **lab-transit/encrypt/orders-lab** và **lab-transit/decrypt/orders-lab** thường sử dụng capability **update**. Một workload chỉ cần mã hóa nên được cấp quyền encrypt riêng, tránh cấp decrypt theo thói quen.
+At the permission level, **lab-transit/encrypt/orders-lab** and **lab-transit/decrypt/orders-lab** normally require the **update** capability. A workload that only needs to encrypt should be granted encrypt permission alone, avoiding granting decrypt out of habit.
 
-> Transit trả ciphertext qua API và bảo vệ vật liệu khóa ở Vault. Nó không thay thế kiểm soát quyền đọc dữ liệu, TLS trên đường truyền hay bảo mật nơi ứng dụng lưu ciphertext.
+> Transit returns ciphertext via API and protects key material inside Vault. It does not replace read access controls on data, TLS in transit, or security controls where the application stores ciphertext.
 
-## 7. Chuẩn bị PKI giả lập
+## 7. Preparing Mock PKI
 
-Trong mount **lab-pki/**, tạo một CA nội bộ dành cho lab và role phát hành chứng chỉ. Chứng chỉ này **không được trình duyệt/JVM tin cậy mặc định** và chỉ phục vụ kiểm thử. Vì việc tạo root CA hoặc phát hành certificate có thể liên quan private key, hãy tránh in hoặc lưu khóa riêng vào log.
+In the **lab-pki/** mount, create an internal lab CA and a certificate-issuing role. These certificates are **not trusted by browsers/JVMs by default** and are strictly for testing. Because generating a root CA or issuing certificates can involve private keys, avoid printing or saving private keys into logs.
 
-Điều chỉnh TTL tối đa của mount trước khi tạo CA:
+Tune the mount's maximum TTL before generating the CA:
 
 ~~~bash
 docker compose exec -T vault vault secrets tune -max-lease-ttl=8760h lab-pki
 docker compose exec -T vault vault write -field=certificate lab-pki/root/generate/internal common_name=lab.internal ttl=8760h
 ~~~
 
-Tạo role giới hạn tên miền và thử phát hành chứng chỉ một giờ:
+Create a domain-restricted role and issue a one-hour test certificate:
 
 ~~~bash
 docker compose exec -T vault vault write lab-pki/roles/lab-server allowed_domains=lab.internal allow_subdomains=true max_ttl=24h
 docker compose exec -T vault vault write -field=certificate lab-pki/issue/lab-server common_name=orders.lab.internal ttl=1h
 ~~~
 
-Lệnh cấp phát chỉ in **certificate** để tránh vô tình hiển thị private key ra terminal. Khi tích hợp thật, ứng dụng hoặc một agent phải quản lý certificate **và private key** an toàn, triển khai chúng đúng đích và thay chứng chỉ trước khi hết hạn. Mỗi lần gọi endpoint **issue** có thể tạo một chứng chỉ mới; không gọi lặp lại chỉ để đọc một bản ghi cũ.
+The issuance command prints only **certificate** to avoid accidentally displaying the private key in the terminal. In real integrations, the application or an agent must manage both the certificate **and private key** securely, deploy them to the right destination, and rotate them before expiration. Each call to the **issue** endpoint creates a new certificate; do not call it repeatedly just to inspect an older record.
 
-**Vòng đời PKI:** Thời hạn hiệu lực của chứng chỉ do CA ký không đồng nghĩa với khả năng dùng **vault lease renew** để kéo dài một chứng chỉ đã phát hành. Thường cần cấp và triển khai một chứng chỉ mới; việc revoke và phân phối CRL/OCSP là chủ đề vận hành PKI riêng.
+**PKI lifecycle:** The validity period on a CA-signed certificate does not mean you can extend an already issued certificate using **vault lease renew**. Normally, a new certificate must be issued and deployed; revocation and CRL/OCSP distribution are separate PKI operational topics.
 
-## 8. Policy và dữ liệu: kiểm chứng ranh giới mount
+## 8. Policies and Data: Verifying Mount Boundaries
 
-Đã có dữ liệu mẫu, giờ tạo policy để ứng dụng **orders-api** chỉ đọc hai secret của nó trong **lab-kv/**.
+With sample data in place, now create a policy so the **orders-api** application can read only its two secrets in **lab-kv/**.
 
-Tạo thư mục **policies/** tại nơi chứa **compose.yaml**, sau đó tạo tệp **policies/orders-reader.hcl**:
+Create a **policies/** directory next to **compose.yaml**, then create **policies/orders-reader.hcl**:
 
 ~~~hcl
 path "lab-kv/data/apps/orders/config" {
@@ -280,7 +280,7 @@ path "lab-kv/data/apps/orders/database" {
 }
 ~~~
 
-Nạp policy vào Vault:
+Load the policy into Vault:
 
 ~~~bash
 docker compose cp policies/orders-reader.hcl vault:/tmp/orders-reader.hcl
@@ -288,29 +288,29 @@ docker compose exec -T vault vault policy write orders-reader /tmp/orders-reader
 docker compose exec -T vault vault policy read orders-reader
 ~~~
 
-Policy được viết trên **đường dẫn API có data/** của KV v2, không phải chỉ trên logical key **apps/orders/config**. Policy này không có quyền **create**, **update**, **delete**; cũng không có quyền đọc Billing, sandbox, Transit hay PKI. Nó không cấp quyền **list** metadata nên liệt kê bằng **kv list** có thể bị từ chối dù **kv get** một key cụ thể thành công.
+The policy is written against KV v2 **API paths containing `data/`**, not merely the logical keys **apps/orders/config**. This policy grants no **create**, **update**, or **delete** permissions; nor does it grant access to Billing, sandbox, Transit, or PKI. It does not grant **list** on metadata, so listing via **kv list** may be denied even though **kv get** on a specific key succeeds.
 
-### 8.1. Cấp token ứng dụng
+### 8.1. Issuing an Application Token
 
-Tạo token ngắn hạn mang policy:
+Create a short-lived token attached to the policy:
 
 ~~~bash
 docker compose exec -T vault vault token create -policy=orders-reader -ttl=15m -field=token
 ~~~
 
-Lưu token kết quả tạm thời vào biến môi trường của shell thực hành, không lưu cùng mã nguồn:
+Temporarily store the resulting token in your practice shell's environment variable, never alongside source code:
 
 ~~~bash
-# Bash / zsh: thay chuỗi mẫu bằng token vừa tạo
+# Bash / zsh: replace the placeholder with the newly created token
 export LAB_APP_TOKEN="replace-with-issued-token"
 ~~~
 
 ~~~powershell
-# PowerShell: thay chuỗi mẫu bằng token vừa tạo
+# PowerShell: replace the placeholder with the newly created token
 $env:LAB_APP_TOKEN = "replace-with-issued-token"
 ~~~
 
-Vì Compose đang đặt root token trong môi trường container, mỗi câu lệnh thử với quyền ứng dụng phải **ghi đè VAULT_TOKEN**:
+Because Compose sets the root token in the container environment, each command testing application permissions must **override `VAULT_TOKEN`**:
 
 ~~~bash
 docker compose exec -T -e VAULT_TOKEN="$LAB_APP_TOKEN" vault vault kv get -mount=lab-kv apps/orders/config
@@ -320,23 +320,23 @@ docker compose exec -T -e VAULT_TOKEN="$LAB_APP_TOKEN" vault vault kv get -mount
 docker compose exec -T -e VAULT_TOKEN="$LAB_APP_TOKEN" vault vault kv put -mount=lab-kv apps/orders/config timeout_ms=999
 ~~~
 
-Trong **PowerShell**, thay đoạn **"$LAB_APP_TOKEN"** của những lệnh trên bằng **"$env:LAB_APP_TOKEN"**.
+In **PowerShell**, replace **"$LAB_APP_TOKEN"** in the commands above with **"$env:LAB_APP_TOKEN"**.
 
-Kết quả mong đợi:
+Expected results:
 
-| Thử nghiệm bằng token orders-reader | Kết quả mong đợi | Giải thích |
+| Test with orders-reader token | Expected result | Explanation |
 | --- | --- | --- |
-| Đọc **lab-kv/apps/orders/config** | Thành công | Policy có **read** trên API data path tương ứng |
-| Đọc **lab-kv/apps/orders/database** | Thành công | Có quyền đọc chính xác key này |
-| Đọc **lab-kv/apps/billing/config** | **403 permission denied** | Không có policy cho Billing |
-| Đọc **lab-kv-sandbox/apps/orders/config** | **403 permission denied** | Mount khác dù logical key giống |
-| Ghi **lab-kv/apps/orders/config** | **403 permission denied** | Không có capability ghi |
+| Read **lab-kv/apps/orders/config** | Success | Policy grants **read** on the corresponding API data path |
+| Read **lab-kv/apps/orders/database** | Success | Read access granted for this exact key |
+| Read **lab-kv/apps/billing/config** | **403 permission denied** | No policy for Billing |
+| Read **lab-kv-sandbox/apps/orders/config** | **403 permission denied** | Different mount despite identical logical key |
+| Write **lab-kv/apps/orders/config** | **403 permission denied** | No write capability |
 
-Mã lỗi có thể khác trong các tình huống token hết hạn, mount không tồn tại hoặc lệnh sai. Với token hợp lệ, các thao tác bị thiếu quyền nói trên thường trả **403**. Nếu mọi thao tác đều thành công, kiểm tra bạn có đang vô tình dùng **root token** thay vì token giới hạn hay không.
+Error codes may differ if the token has expired, the mount does not exist, or the command is malformed. With a valid token, the unauthorized operations above typically return **403**. If every operation succeeds, check whether you are accidentally using the **root token** instead of the restricted token.
 
-### 8.2. Chuẩn bị lựa chọn AppRole theo workload
+### 8.2. Preparing an AppRole Option for Workloads
 
-Token phát trực tiếp ở trên phù hợp để kiểm chứng policy, nhưng khi thực hành xác thực theo workload có thể bật một **auth mount** AppRole riêng:
+The directly issued token above is handy for verifying policies, but when practicing workload authentication you can enable a dedicated AppRole **auth mount**:
 
 ~~~bash
 docker compose exec -T vault vault auth enable -path=lab-approle approle
@@ -345,13 +345,13 @@ docker compose exec -T vault vault read -field=role_id auth/lab-approle/role/ord
 docker compose exec -T vault vault write -f -field=secret_id auth/lab-approle/role/orders-app/secret-id
 ~~~
 
-**role_id** và **secret_id** là thông tin dùng để đăng nhập tại **auth/lab-approle/login**, lấy token mang policy **orders-reader**. Secret ID trong ví dụ chỉ có một lượt sử dụng; khi cần đăng nhập lại phải cấp secret ID mới. Không commit hoặc ghi các giá trị này vào log. AppRole là một cách đơn giản để học nhận diện ứng dụng; trong Kubernetes/cloud có thể dùng phương thức xác thực dựa trên danh tính workload tương ứng.
+**role_id** and **secret_id** are used to log in at **auth/lab-approle/login** to receive a token carrying the **orders-reader** policy. The secret ID in this example has only one use; when re-authenticating, a fresh secret ID must be issued. Do not commit or log these values. AppRole is a straightforward way to learn application identity; in Kubernetes/cloud environments, corresponding workload-identity auth methods can be used.
 
-**Chú ý:** **vault auth enable** cũng không thể bật hai lần trên cùng mount. Khi chạy lại bootstrap, kiểm tra **vault auth list** trước; không thêm một auth mount trùng đường dẫn.
+**Note:** **vault auth enable** also cannot be run twice on the same mount. When re-running bootstrap, check **vault auth list** first; do not add a duplicate auth mount at the same path.
 
-## 9. Đọc dữ liệu mẫu bằng Spring Vault
+## 9. Reading Sample Data with Spring Vault
 
-Phần dữ liệu đã sẵn sàng để một chương trình Java kết nối đến Vault. Ví dụ bên dưới dùng **VaultTemplate** và token **orders-reader** được đưa từ môi trường chạy. Đối với dự án dùng Maven/Gradle, khai báo **org.springframework.vault:spring-vault-core** với phiên bản được quản lý phù hợp Spring Framework/Spring Boot của dự án.
+The data is ready for a Java program to connect to Vault. The example below uses **VaultTemplate** and the **orders-reader** token passed from the runtime environment. For Maven/Gradle projects, declare **org.springframework.vault:spring-vault-core** with a managed version compatible with your project's Spring Framework/Spring Boot version.
 
 ~~~java
 import java.net.URI;
@@ -389,13 +389,13 @@ public class OrdersSecretCheck {
             throw new IllegalStateException("Unexpected sample secret");
         }
 
-        // Chỉ in tên trường; không in password, token hoặc toàn bộ response.
+        // Print field names only; do not print passwords, tokens, or the entire response.
         System.out.println("Found fields: " + fields.keySet());
     }
 }
 ~~~
 
-Ví dụ đặt biến môi trường trên host:
+Example environment variable setup on the host:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -407,84 +407,84 @@ $env:VAULT_ADDR = "http://127.0.0.1:8200"
 $env:VAULT_TOKEN = $env:LAB_APP_TOKEN
 ~~~
 
-Với thông tin đã khởi tạo, chương trình phải đọc được **lab-kv/apps/orders/config** và in tên các trường. Gọi **opsForVersionedKeyValue("lab-kv")** cho KV v2 để Spring Vault sử dụng endpoint **data/** đúng với policy. Không chỉ thay logical key khi muốn đổi sang mount khác; phải chọn đúng mount name.
+With the initialized data, the program should read **lab-kv/apps/orders/config** and print the field names. Calling **opsForVersionedKeyValue("lab-kv")** for KV v2 ensures Spring Vault uses the **data/** endpoint matching the policy. Do not change only the logical key when switching to another mount; you must select the exact mount name as well.
 
-Khi chuyển sang AppRole, thay cơ chế **TokenAuthentication** trực tiếp bằng cấu hình **AppRoleAuthentication** và quản lý phiên phù hợp (**SessionManager** khi cần tự xử lý token lifecycle). Ví dụ token tĩnh chỉ dùng để smoke test; nó không tự giải quyết việc token hết hạn hay bị revoke.
+When moving to AppRole, replace direct **TokenAuthentication** with **AppRoleAuthentication** configuration and proper session management (**SessionManager** when handling the token lifecycle yourself). The static token example only serves as a smoke test; it does not handle token expiration or revocation on its own.
 
-## 10. Lặp lại bootstrap, khắc phục lỗi và dọn dẹp
+## 10. Repeating Bootstrap, Troubleshooting, and Cleanup
 
-### 10.1. Thứ tự bootstrap an toàn
+### 10.1. Safe Bootstrap Order
 
-Có thể lưu **danh sách lệnh bootstrap không chứa bí mật thật** trong tài liệu lab của riêng bạn. Một lần khởi tạo sạch nên đi theo thứ tự:
+You can keep a **list of bootstrap commands containing no real secrets** in your own lab notes. A clean initialization should follow this order:
 
-1. **Khởi động Vault**, kiểm tra status/health và bảo đảm đang kết nối đúng lab.
-2. **Liệt kê mounts**, tạo KV v2 chính, KV sandbox, Transit và PKI nếu chưa có.
-3. **Ghi dữ liệu giả** vào từng logical key, rồi kiểm tra giá trị/version mong đợi.
-4. **Tạo khóa Transit**, CA/PKI role, tránh lặp lại thao tác tạo CA ngoài ý muốn.
-5. **Viết policy**, tạo token hạn chế hoặc AppRole, sau đó xác nhận quyền được phép và bị từ chối.
-6. **Chạy smoke test VaultTemplate**, ghi nhận kết quả kiểm thử không chứa secret.
+1. **Start Vault**, check status/health, and confirm you are connected to the intended lab.
+2. **List mounts**, creating the primary KV v2, sandbox KV, Transit, and PKI mounts if not already present.
+3. **Write mock data** to each logical key, then verify expected values/versions.
+4. **Create the Transit key** and CA/PKI role, avoiding unintentionally repeating CA generation.
+5. **Write policies**, create restricted tokens or AppRoles, and verify allowed and denied operations.
+6. **Run the VaultTemplate smoke test**, recording test results without secrets.
 
-Những lệnh này **không hoàn toàn idempotent**. Chạy lại **secrets enable** trên cùng path gây lỗi; **kv put** hoặc **kv patch** tạo thêm version; tạo root CA lần nữa có thể làm thay đổi trạng thái PKI; phát hành chứng chỉ thêm lần nữa tạo certificate mới. Vì vậy khi chạy lại, cần kiểm tra trạng thái trước và chỉ lặp lại lệnh có chủ đích.
+These commands are **not fully idempotent**. Re-running **secrets enable** on the same path throws an error; **kv put** or **kv patch** creates extra versions; regenerating a root CA can alter PKI state; issuing another certificate creates a new certificate. Therefore, when re-running, check current state first and only re-run commands intentionally.
 
-### 10.2. Bảng xử lý sự cố
+### 10.2. Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| **connection refused/timeout** | Vault chưa chạy, sai cổng/địa chỉ | **docker compose ps**, **vault status** |
-| **404** khi đọc KV | Sai mount, key chưa tồn tại hoặc dùng nhầm endpoint KV v1/v2 | **vault secrets list -detailed**, **vault kv get -mount=...** |
-| **403** khi đọc KV | Token hết hạn, sai token hoặc thiếu capability **read** trên **data/** | **vault token lookup**, **vault policy read orders-reader** |
-| Đọc được secret của Billing bằng token Orders | Đang dùng root token hoặc policy quá rộng | Kiểm tra biến **VAULT_TOKEN** và policy gắn với token |
-| **kv list** bị từ chối nhưng **kv get** thành công | Policy chỉ có quyền data read, thiếu metadata list | Xem **lab-kv/metadata/...** và capability **list** |
-| Transit decrypt không hợp lệ | Ciphertext không đầy đủ, sai key/mount hoặc không có quyền | Dùng nguyên ciphertext vừa tạo và đúng mount |
-| PKI từ chối cấp chứng chỉ | Common name không khớp role hoặc TTL vượt giới hạn | **vault read lab-pki/roles/lab-server** |
-| Dữ liệu không còn sau restart | Vault dev dùng storage trong bộ nhớ | Tạo lại mount và seed theo thứ tự |
+| **connection refused/timeout** | Vault not running, wrong port/address | **docker compose ps**, **vault status** |
+| **404** when reading KV | Wrong mount, key doesn't exist, or wrong KV v1/v2 endpoint | **vault secrets list -detailed**, **vault kv get -mount=...** |
+| **403** when reading KV | Expired token, wrong token, or missing **read** capability on **data/** | **vault token lookup**, **vault policy read orders-reader** |
+| Reading Billing secret succeeds with Orders token | Using root token or overly broad policy | Inspect **VAULT_TOKEN** and attached token policies |
+| **kv list** denied while **kv get** succeeds | Policy only grants data read, missing metadata list | Check **lab-kv/metadata/...** and the **list** capability |
+| Transit decrypt invalid | Incomplete ciphertext, wrong key/mount, or lacking permission | Use the exact generated ciphertext and correct mount |
+| PKI refuses certificate issuance | Common name violates role or TTL exceeds limit | **vault read lab-pki/roles/lab-server** |
+| Data missing after restart | Dev Vault uses in-memory storage | Recreate mounts and re-seed in order |
 
-**Quy tắc quan sát:** Với ứng dụng Java, log nên ghi operation, logical path, HTTP status và thời gian xử lý. Không log password, raw Vault response, secret ID, private key hay giá trị plaintext/ciphertext nhạy cảm. HTTP **403** thường là lỗi danh tính/quyền nên retry vô hạn không giúp sửa được policy.
+**Observability rule:** In Java applications, logs should record operation, logical path, HTTP status, and duration. Never log passwords, raw Vault responses, secret IDs, private keys, or sensitive plaintext/ciphertext values. HTTP **403** is usually an identity/authorization error, so infinite retries will not fix a policy.
 
-### 10.3. Dọn sạch phòng lab
+### 10.3. Cleaning Up the Lab
 
-Nếu chỉ muốn xóa vùng sandbox, dùng lệnh dưới đây **sau khi chắc chắn** tên mount đang trỏ tới môi trường lab:
+If you only want to remove the sandbox area, run the command below **after confirming** the mount name points to the lab environment:
 
 ~~~bash
 docker compose exec -T vault vault secrets disable lab-kv-sandbox
 ~~~
 
-Lệnh **secrets disable** tháo mount và xóa dữ liệu được quản lý tại mount đó; không dùng để dọn một key riêng lẻ trên Vault có dữ liệu thật. Để tạo lại sandbox:
+The **secrets disable** command unmounts the engine and deletes data managed at that mount; never use it to clean up a single key on a Vault containing real data. To recreate the sandbox:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=lab-kv-sandbox kv-v2
 docker compose exec -T vault vault kv put -mount=lab-kv-sandbox apps/orders/config app_name=orders-sandbox base_url=https://sandbox.example.invalid/api timeout_ms=100
 ~~~
 
-Kết thúc toàn bộ phòng lab dev:
+Shut down the entire dev lab:
 
 ~~~bash
 docker compose down
 ~~~
 
-Khi khởi động lại dev server, các mount, dữ liệu, policy và token đã tạo trong phiên trước có thể mất do storage trong bộ nhớ. Với non-dev có storage bền vững, không được mặc định xem **compose down** hay xóa volume là thao tác vô hại.
+When restarting the dev server, mounts, data, policies, and tokens created in the previous session may be lost due to in-memory storage. For non-dev setups with persistent storage, never assume **compose down** or deleting volumes is harmless.
 
-## 11. Bài tập thực hành và tiêu chí hoàn thành
+## 11. Practice Exercises and Completion Criteria
 
-**Bài tập A — Tách môi trường.** Tạo **lab-kv-team-b/** (KV v2), ghi logical key **apps/orders/config** với **app_name=orders-team-b**, rồi chứng minh cập nhật mount mới không thay đổi **lab-kv/apps/orders/config**.
+**Exercise A — Environment Isolation.** Create **lab-kv-team-b/** (KV v2), write the logical key **apps/orders/config** with **app_name=orders-team-b**, and prove that updating the new mount does not change **lab-kv/apps/orders/config**.
 
-**Bài tập B — Chính sách quyền tối thiểu.** Tạo policy chỉ cho Billing đọc **lab-kv/data/apps/billing/config**, cấp token mới và kiểm chứng: đọc Billing thành công, đọc Orders bị từ chối, ghi Billing bị từ chối.
+**Exercise B — Least-Privilege Policy.** Create a policy allowing Billing to read only **lab-kv/data/apps/billing/config**, issue a new token, and verify: reading Billing succeeds, reading Orders is denied, and writing Billing is denied.
 
-**Bài tập C — Metadata.** Đọc version và lịch sử của **apps/orders/config**, xác định vì sao **kv list** cần quyền **metadata/** khác với quyền đọc **data/**. Bổ sung đúng một quyền **list** cần thiết vào policy dành riêng cho bài tập, rồi thử lại.
+**Exercise C — Metadata.** Read the versions and history of **apps/orders/config**, and identify why **kv list** requires **metadata/** permission distinct from **data/** read permission. Add the single required **list** permission to an exercise-specific policy and re-test.
 
-**Bài tập D — Transit/PKI.** Mã hóa và giải mã **ping-test** bằng khóa **orders-lab**; dùng role **lab-server** để xin chứng chỉ cho **orders.lab.internal**. Thử một common name nằm ngoài **lab.internal** và giải thích vì sao Vault từ chối.
+**Exercise D — Transit/PKI.** Encrypt and decrypt **ping-test** using the **orders-lab** key; use the **lab-server** role to request a certificate for **orders.lab.internal**. Try a common name outside **lab.internal** and explain why Vault rejects it.
 
-**Bài tập E — Ứng dụng Java.** Chạy đoạn **VaultTemplate** bằng token Orders, xác nhận đọc được cấu hình. Thay mount name bằng **lab-kv-sandbox**, sau đó ghi nhận kết quả theo policy hiện tại và giải thích ý nghĩa của **mount isolation**.
+**Exercise E — Java Application.** Run the **VaultTemplate** snippet using the Orders token and verify it reads the configuration. Change the mount name to **lab-kv-sandbox**, record the result under the current policy, and explain the significance of **mount isolation**.
 
-Checklist cuối bài:
+End-of-lesson checklist:
 
-- [ ] Có bốn mount độc lập: **lab-kv**, **lab-kv-sandbox**, **lab-transit**, **lab-pki**.
-- [ ] Các dữ liệu Orders/Billing được ghi bằng giá trị giả và đọc lại đúng qua KV v2.
-- [ ] Key cùng tên ở hai mount KV trả dữ liệu khác nhau.
-- [ ] Có ít nhất hai version của một KV v2 secret, xem được metadata.
-- [ ] Tạo được một khóa Transit và một role PKI cho phòng lab.
-- [ ] Token Orders chỉ đọc được secret được cấp quyền; thao tác trái quyền bị từ chối.
-- [ ] **VaultTemplate** đọc được dữ liệu bằng token hạn chế và không in giá trị secret vào log.
-- [ ] Biết lệnh nào không được chạy lặp lại tùy tiện và cách tái tạo lab sạch.
+- [ ] Four independent mounts exist: **lab-kv**, **lab-kv-sandbox**, **lab-transit**, **lab-pki**.
+- [ ] Orders/Billing data is written with mock values and read back properly via KV v2.
+- [ ] Identical key names across two KV mounts return different data.
+- [ ] At least two versions of a KV v2 secret exist, and metadata is viewable.
+- [ ] A Transit key and a PKI role are created for the lab.
+- [ ] The Orders token can read only its authorized secrets; unauthorized operations are denied.
+- [ ] **VaultTemplate** reads data with the restricted token and does not print secret values to logs.
+- [ ] You know which commands must not be repeated arbitrarily and how to recreate a clean lab.
 
-**Kết luận học tập:** Một phòng lab Spring Vault đáng tin cậy bắt đầu từ cách đặt tên mount và tổ chức dữ liệu mẫu. Khi KV v2, Transit, PKI và auth method có ranh giới rõ ràng, bạn có thể kiểm thử quyền, vòng đời token/lease, lỗi kết nối và thao tác **VaultTemplate** mà không nhầm engine, môi trường hay dữ liệu của workload khác.
+**Learning takeaway:** A reliable Spring Vault lab starts with mount naming and mock data organization. When KV v2, Transit, PKI, and auth methods have clear boundaries, you can test permissions, token/lease lifecycles, connection errors, and **VaultTemplate** operations without confusing engines, environments, or data across workloads.

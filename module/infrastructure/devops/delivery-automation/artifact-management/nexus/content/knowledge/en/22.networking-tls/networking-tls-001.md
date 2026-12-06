@@ -1,171 +1,171 @@
-# Đặt Nexus sau reverse proxy và xác định URL công khai
+# Placing Nexus Behind a Reverse Proxy and Defining the Public URL
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong production, Sonatype Nexus Repository thường chạy ở mạng nội bộ và được công bố ra ngoài qua reverse proxy như NGINX, Apache HTTP Server hoặc load balancer. Reverse proxy nhận HTTPS từ client, áp dụng TLS policy, sau đó chuyển request tới Nexus ở application port nội bộ.
+In production, Sonatype Nexus Repository typically runs on an internal network and is exposed externally through a reverse proxy such as NGINX, Apache HTTP Server, or a load balancer. The reverse proxy accepts HTTPS from clients, enforces TLS policy, and then forwards requests to Nexus on an internal application port.
 
-Bài học thuộc chương **Mạng và TLS**, tập trung **đặt Nexus sau reverse proxy và xác định URL công khai**. Người vận hành cần thiết kế topology, chọn URL canonical, cấu hình Base URL/context path, chuyển tiếp header đúng, xử lý HTTPS termination, Docker routing, SSO callback, giới hạn upload/timeout và xác minh client thực tế.
+This lesson belongs to the **Networking and TLS** chapter and focuses on **placing Nexus behind a reverse proxy and defining the public URL**. Operators need to design the topology, select a canonical URL, configure the Base URL/context path, forward headers accurately, handle HTTPS termination, Docker routing, SSO callbacks, upload/timeout limits, and verify real clients.
 
-Sau bài học, bạn có thể phân biệt URL công khai, URL backend và URL upstream; thiết kế reverse proxy cho root/subpath; cấu hình TLS và forwarded headers; xác định Base URL, application port và nexus-context-path; chọn Docker routing; tránh redirect sai host/HTTP downgrade/SSO callback lỗi; kiểm thử Maven, npm, Docker, REST API, UI và health endpoint.
+After this lesson, you will be able to distinguish between the public URL, backend URL, and upstream URL; design a reverse proxy for root/subpath deployments; configure TLS and forwarded headers; define the Base URL, application port, and `nexus-context-path`; choose Docker routing; prevent incorrect host redirects, HTTP downgrades, and SSO callback failures; and test Maven, npm, Docker, REST API, UI, and health endpoints.
 
-> **Mốc đối chiếu:** 30/11/2026. Nội dung dựa trên tài liệu Sonatype về reverse proxy, runtime environment, Base URL, Docker routing và SSL. Menu/field có thể khác giữa Nexus One UI, Classic UI, edition và deployment; xác minh trên đúng build trước khi triển khai.
+> **Reference date:** 2026-11-30. Content is based on Sonatype documentation regarding reverse proxies, the runtime environment, Base URL, Docker routing, and SSL. Menus/fields may differ across Nexus One UI, Classic UI, editions, and deployments; verify on your exact build before deploying.
 
 ## 2. Topology: client → reverse proxy → Nexus
 
 ~~~mermaid
 flowchart LR
     C["Browser / Maven / npm / Docker / CI"] -->|"HTTPS :443"| RP["Reverse Proxy / Load Balancer"]
-    RP -->|"HTTP nội bộ :8081"| N["Nexus Repository"]
+    RP -->|"Internal HTTP :8081"| N["Nexus Repository"]
     N --> BS["Blob Store"]
     N --> DB["Database"]
-    N -->|"HTTPS outbound"| UP["Remote registries / repositories"]
+    N -->|"Outbound HTTPS"| UP["Remote registries / repositories"]
 ~~~
 
-Reverse proxy có thể terminate TLS ở biên, quản lý chứng chỉ tập trung, giữ Nexus application port không public, giới hạn truy cập qua DNS/firewall/WAF, chuẩn hóa URL qua port 443 hoặc path, cân bằng tải trong deployment HA được cấp phép và áp dụng request size/timeout/rate-limit/access-log policy.
+A reverse proxy can terminate TLS at the edge, centralize certificate management, keep the Nexus application port private, restrict access via DNS/firewall/WAF, standardize URLs over port 443 or path, balance load in licensed HA deployments, and enforce request size/timeout/rate-limit/access-log policies.
 
-Sonatype khuyến nghị đặt Nexus sau proxy trong nhiều môi trường production. Proxy phải giữ đúng thông tin origin của request; nếu không, Nexus có thể sinh URL redirect/link sai scheme hoặc host.
+Sonatype recommends placing Nexus behind a proxy in many production environments. The proxy must preserve accurate request origin information; otherwise, Nexus may generate redirect URLs or links with the wrong scheme or host.
 
-### 2.1. Ba URL cần phân biệt
+### 2.1. Three URLs to Distinguish
 
-| Giá trị | Ví dụ | Được dùng bởi |
+| Value | Example | Used by |
 |---|---|---|
-| **Public Base URL** | https://repo.example.com/ | Browser, Maven/npm/Docker/REST client |
-| **Backend URL** | http://nexus01.internal:8081/ | Reverse proxy gọi Nexus |
-| **Remote Storage URL** | https://repo.maven.apache.org/maven2/ | Nexus Proxy gọi upstream |
+| **Public Base URL** | https://repo.example.com/ | Browser, Maven/npm/Docker/REST clients |
+| **Backend URL** | http://nexus01.internal:8081/ | Reverse proxy calling Nexus |
+| **Remote Storage URL** | https://repo.maven.apache.org/maven2/ | Nexus Proxy calling upstream |
 
-Không đặt backend URL làm public Base URL. Cũng không dùng Base URL thay Remote Storage URL của Proxy repository.
+Do not set the backend URL as the public Base URL. Likewise, do not use the Base URL in place of a Proxy repository's Remote Storage URL.
 
-### 2.2. Chuẩn hóa public hostname
+### 2.2. Standardizing the Public Hostname
 
-Chọn một URL canonical, ví dụ https://repo.example.com/. Quyết định DNS public/private, TLS SAN, split-horizon DNS cho CI runners, context path (root hay /nexus), và topology single node/HA. Đừng tạo nhiều public hostname cùng trỏ một Nexus nếu không có mục đích rõ ràng; mỗi hostname bổ sung kéo theo certificate, callback, token audience, Docker login và troubleshooting riêng.
+Choose a single canonical URL, for example https://repo.example.com/. Decide on public/private DNS, TLS SANs, split-horizon DNS for CI runners, context path (root or /nexus), and single-node/HA topology. Do not create multiple public hostnames pointing to the same Nexus instance without a clear purpose; each additional hostname brings separate certificates, callbacks, token audiences, Docker logins, and troubleshooting overhead.
 
-## 3. URL công khai, Base URL và context path
+## 3. Public URL, Base URL, and Context Path
 
 ### 3.1. Base URL
 
-Base URL là URL Nexus dùng để tạo link ra bên ngoài. Nó quan trọng khi Nexus đứng sau proxy và application server chỉ nhìn thấy request nội bộ như HTTP hoặc hostname backend.
+The Base URL is the URL Nexus uses to generate external links. It matters when Nexus sits behind a proxy and the application server only sees internal requests such as HTTP or backend hostnames.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client -> https://repo.example.com/
 Proxy  -> http://nexus.internal:8081/
 ~~~
 
-Nếu Nexus tạo link từ backend request mà không nhận đúng forwarded headers/Base URL, client có thể nhận redirect tới http://nexus.internal:8081/ thay vì https://repo.example.com/.
+If Nexus constructs links from the backend request without receiving valid forwarded headers or a Base URL, clients may receive redirects to http://nexus.internal:8081/ instead of https://repo.example.com/.
 
-Tài liệu Sonatype mô tả Base URL capability cho trường hợp Nexus đứng sau proxy; với release cũ trước 3.87, cấu hình Base URL được yêu cầu. Từ release mới hơn, Nexus có thể dựa trên forwarded headers khi Base URL không được đặt, nhưng vẫn phải bảo đảm proxy gửi headers đúng và capability không bị disable.
+Sonatype documentation describes the Base URL capability for cases where Nexus is behind a proxy; for releases older than 3.87, configuring the Base URL is required. From newer releases onward, Nexus can rely on forwarded headers when Base URL is not set, but you must still ensure the proxy sends the proper headers and the capability is not disabled.
 
-### 3.2. Cấu hình Base URL
+### 3.2. Configuring the Base URL
 
-Trong Nexus UI, tìm Settings/Administration → System → Base URL theo giao diện của build. Đặt URL public canonical:
+In the Nexus UI, locate Settings/Administration → System → Base URL depending on your build's interface. Set the canonical public URL:
 
 ~~~text
 https://repo.example.com/
 ~~~
 
-Nếu Nexus được expose dưới subpath:
+If Nexus is exposed under a subpath:
 
 ~~~text
 https://repo.example.com/nexus/
 ~~~
 
-Base URL cần phản ánh URL client thực sự sử dụng, gồm scheme, hostname, port nếu không phải 443, và context path nếu có. Sau thay đổi, lưu cấu hình và kiểm tra link/redirect từ browser và REST API.
+The Base URL must reflect the URL clients actually use, including scheme, hostname, port if not 443, and context path if applicable. After making changes, save the configuration and verify links/redirects from a browser and the REST API.
 
-Không đặt Base URL là URL backend, IP node, hostname chỉ tồn tại nội bộ hoặc URL có port không được public.
+Do not set the Base URL to a backend URL, node IP, internal-only hostname, or a URL with a non-public port.
 
-### 3.3. Application context path
+### 3.3. Application Context Path
 
-Mặc định Nexus context path là /. Có thể đổi trong file:
+By default, the Nexus context path is `/`. It can be changed in:
 
 ~~~text
 <data-dir>/etc/nexus.properties
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~properties
 nexus-context-path=/nexus
 application-port=8081
 ~~~
 
-Sau thay đổi context path, restart Nexus theo quy trình. Reverse proxy cũng phải map chính xác /nexus/ tới cùng context path ở backend hoặc rewrite nhất quán theo hướng dẫn Sonatype.
+After changing the context path, restart Nexus according to your standard procedure. The reverse proxy must also map `/nexus/` accurately to the same backend context path or rewrite consistently per Sonatype guidelines.
 
-**Không chỉ sửa proxy location thành /nexus mà để Nexus vẫn chạy context /** nếu không có rewrite/cấu hình được Sonatype hỗ trợ. Sai lệch thường gây redirect loop, 404 ở static assets, sai REST endpoint hoặc SSO callback.
+**Do not simply change the proxy location to `/nexus` while leaving Nexus running at context `/`** without Sonatype-supported rewriting/configuration. Mismatches typically cause redirect loops, 404s on static assets, broken REST endpoints, or failed SSO callbacks.
 
-### 3.4. Root path hay subpath?
+### 3.4. Root Path or Subpath?
 
-| Mô hình | Public URL | Đánh giá |
+| Model | Public URL | Assessment |
 |---|---|---|
-| Root | https://repo.example.com/ | Đơn giản nhất, ít rewrite |
-| Subpath | https://example.com/nexus/ | Có ích khi cùng hostname phục vụ nhiều app; cần đồng bộ context path/proxy |
-| Subdomain | https://nexus.example.com/ | Tách DNS/TLS/app boundary rõ |
+| Root | https://repo.example.com/ | Simplest, minimal rewriting |
+| Subpath | https://example.com/nexus/ | Useful when serving multiple apps on the same hostname; requires context path/proxy alignment |
+| Subdomain | https://nexus.example.com/ | Clear separation of DNS/TLS/app boundaries |
 
-Ưu tiên root hoặc subdomain nếu có thể. Dùng subpath khi có lý do kiến trúc và đã test mọi client/format.
+Prefer root or subdomain whenever possible. Use a subpath only when architecturally justified and after testing all clients and formats.
 
-## 4. Forwarded headers: bảo toàn thông tin origin
+## 4. Forwarded Headers: Preserving Origin Information
 
-Nexus cần biết client gọi vào scheme/host/port nào. Reverse proxy nên chuyển tiếp:
+Nexus needs to know which scheme/host/port the client called. The reverse proxy should forward:
 
-| Header | Ý nghĩa | Ví dụ |
+| Header | Meaning | Example |
 |---|---|---|
-| Host | Host header được giữ theo public hostname | repo.example.com |
-| X-Forwarded-Host | Public host ban đầu | repo.example.com |
-| X-Forwarded-Proto | Scheme client dùng | https |
-| X-Forwarded-Port | Port public | 443 |
-| X-Forwarded-For | Chuỗi client/proxy IP | IP client và proxy chain |
-| X-Real-IP | Client IP proxy quan sát | 203.0.113.10 |
+| Host | Host header preserved as the public hostname | repo.example.com |
+| X-Forwarded-Host | Original public host | repo.example.com |
+| X-Forwarded-Proto | Scheme used by the client | https |
+| X-Forwarded-Port | Public port | 443 |
+| X-Forwarded-For | Client/proxy IP chain | Client IP and proxy chain |
+| X-Real-IP | Client IP observed by the proxy | 203.0.113.10 |
 
-Tài liệu Sonatype gọi capability này là **HTTP Forwarded Headers**. Khi Nexus chạy sau reverse proxy, giữ capability enabled để Nexus sử dụng forwarded headers nhằm xác định request origin. Nếu disable, Nexus không dùng những giá trị proxy gửi để xác định nguồn request.
+Sonatype documentation refers to this capability as **HTTP Forwarded Headers**. When Nexus runs behind a reverse proxy, keep this capability enabled so Nexus uses forwarded headers to determine the request origin. If disabled, Nexus ignores the values sent by the proxy when determining the request source.
 
-### 4.1. Trust boundary
+### 4.1. Trust Boundary
 
-Forwarded headers chỉ đáng tin khi request tới Nexus bắt buộc đi qua proxy được kiểm soát:
+Forwarded headers are trustworthy only when requests to Nexus are forced through a controlled proxy:
 
-- Chặn client truy cập trực tiếp backend port từ mạng không tin cậy.
-- Reverse proxy phải ghi đè hoặc chuẩn hóa forwarded headers nhận từ client; không chuyển nguyên header do Internet gửi vào.
-- Nếu có nhiều proxy/load balancer, xác định proxy nào được tin và cách append/overwrite IP chain.
-- Không dùng X-Forwarded-For chưa kiểm chứng làm định danh duy nhất cho security decision.
+- Block clients from accessing the backend port directly from untrusted networks.
+- The reverse proxy must overwrite or normalize forwarded headers received from clients; never pass through raw headers arriving from the Internet.
+- If there are multiple proxies/load balancers, define which proxies are trusted and how the IP chain is appended/overwritten.
+- Do not use an unverified `X-Forwarded-For` as the sole identifier for security decisions.
 
-Nếu attacker gọi trực tiếp backend và tự gửi X-Forwarded-Proto: https hoặc X-Forwarded-Host, URL được tạo ra có thể bị giả mạo. Firewall và proxy trust boundary là phần bắt buộc của thiết kế.
+If an attacker calls the backend directly and spoofs `X-Forwarded-Proto: https` or `X-Forwarded-Host`, generated URLs can be forged. Firewalls and proxy trust boundaries are mandatory parts of the design.
 
-## 5. HTTPS termination và TLS giữa các hop
+## 5. HTTPS Termination and TLS Across Hops
 
-### 5.1. TLS termination tại reverse proxy
+### 5.1. TLS Termination at the Reverse Proxy
 
 ~~~text
 Browser/CLI --HTTPS--> Reverse Proxy --HTTP--> Nexus:8081
 ~~~
 
-Ưu điểm: chứng chỉ public được quản lý ở proxy/load balancer; tập trung renew certificate và TLS policy; Nexus tập trung xử lý repository traffic; backend có thể chỉ bind/private-network.
+Advantages: public certificates are managed at the proxy/load balancer; certificate renewal and TLS policies are centralized; Nexus focuses on handling repository traffic; the backend can bind solely to a private network.
 
-Rủi ro: đoạn proxy → Nexus là HTTP nên phải nằm trong network segment tin cậy; forwarded headers phải được set chính xác; Nexus không được sinh link HTTP ra client; firewall chỉ cho proxy gọi application port.
+Risks: the proxy → Nexus hop uses HTTP, so it must reside within a trusted network segment; forwarded headers must be set accurately; Nexus must not emit HTTP links to clients; firewalls must only allow the proxy to call the application port.
 
-### 5.2. TLS re-encryption hoặc end-to-end TLS
+### 5.2. TLS Re-encryption or End-to-End TLS
 
 ~~~text
 Browser/CLI --HTTPS--> Reverse Proxy --HTTPS--> Nexus HTTPS connector
 ~~~
 
-Đây là lựa chọn khi policy yêu cầu mã hóa cả đoạn nội bộ. Proxy phải trust certificate backend; Nexus phải có inbound HTTPS connector/certificate hợp lệ theo tài liệu. Không dùng certificate self-signed mà không cấu hình trust tương ứng ở proxy.
+Choose this option when policy requires encrypting the internal hop as well. The proxy must trust the backend certificate; Nexus must have a valid inbound HTTPS connector/certificate per documentation. Do not use a self-signed certificate without configuring corresponding trust on the proxy.
 
-### 5.3. TLS passthrough
+### 5.3. TLS Passthrough
 
-TLS passthrough để proxy/load balancer chuyển TCP TLS tới Nexus mà không terminate. Nexus phải sở hữu HTTPS connector/certificate và proxy chỉ routing theo khả năng hỗ trợ (ví dụ SNI/TCP load balancing).
+TLS passthrough allows the proxy/load balancer to forward TLS TCP traffic directly to Nexus without terminating it. Nexus must own the HTTPS connector/certificate, and the proxy only routes using supported capabilities (such as SNI/TCP load balancing).
 
-Không nhầm TLS passthrough với termination. Với passthrough, proxy không thể chỉnh HTTP headers hoặc inspect HTTP path; forwarded headers không thể được thêm nếu chưa giải mã HTTP.
+Do not confuse TLS passthrough with termination. With passthrough, the proxy cannot modify HTTP headers or inspect HTTP paths; forwarded headers cannot be added unless HTTP is decrypted.
 
-### 5.4. Chọn mô hình
+### 5.4. Choosing a Model
 
-| Mô hình | Khi phù hợp | Kiểm tra chính |
+| Model | When appropriate | Key checks |
 |---|---|---|
-| Termination + HTTP backend | Backend private, network segment tin cậy | Firewall, forwarded headers, Base URL |
-| Termination + HTTPS backend | Policy yêu cầu mã hóa cả hai hop | Backend certificate trust, hostname |
-| TLS passthrough | Muốn giữ TLS tới Nexus | SNI/routing, cert Nexus, không chỉnh HTTP header |
+| Termination + HTTP backend | Private backend, trusted network segment | Firewall, forwarded headers, Base URL |
+| Termination + HTTPS backend | Policy requires encryption on both hops | Backend certificate trust, hostname |
+| TLS passthrough | Want TLS terminated directly at Nexus | SNI/routing, Nexus cert, no HTTP header edits |
 
-## 6. Ví dụ NGINX cho Nexus ở root path
+## 6. NGINX Example for Nexus at the Root Path
 
-Ví dụ tham khảo cho public URL https://repo.example.com/, backend Nexus http://nexus.internal:8081/:
+Reference example for public URL https://repo.example.com/ and Nexus backend http://nexus.internal:8081/:
 
 ~~~nginx
 server {
@@ -196,9 +196,9 @@ server {
 }
 ~~~
 
-Đây là cấu hình tham khảo, không phải file production hoàn chỉnh. Thêm HTTP→HTTPS redirect, TLS protocol/cipher policy, access/error logs, HSTS nếu policy phù hợp, rate limit và security headers theo chuẩn tổ chức. Test NGINX config trước reload.
+This is a reference configuration, not a complete production file. Add HTTP→HTTPS redirects, TLS protocol/cipher policies, access/error logs, HSTS if aligned with policy, rate limits, and security headers according to organizational standards. Test the NGINX config before reloading.
 
-### 6.1. HTTP redirect sang HTTPS
+### 6.1. Redirecting HTTP to HTTPS
 
 ~~~nginx
 server {
@@ -208,11 +208,11 @@ server {
 }
 ~~~
 
-Không redirect Docker/CLI request sang host/path khác ngoài dự kiến. Kiểm tra Location header trong response.
+Do not redirect Docker/CLI requests to an unexpected host/path. Verify the `Location` header in responses.
 
-### 6.2. Subpath mapping
+### 6.2. Subpath Mapping
 
-Nếu public URL dùng /nexus/, cả NGINX và Nexus context path phải đồng bộ. Ví dụ minh họa khi Nexus được cấu hình context path /nexus:
+If the public URL uses `/nexus/`, both NGINX and the Nexus context path must be synchronized. Illustrative example when Nexus is configured with context path `/nexus`:
 
 ~~~nginx
 location /nexus/ {
@@ -229,48 +229,48 @@ location /nexus/ {
 }
 ~~~
 
-Lưu ý dấu slash ở location và proxy_pass; NGINX URI replacement semantics có thể thay đổi path. Trước production, xác minh UI static resources, /service/rest/, repository paths, redirects, SSO ACS/callback và Docker API.
+Pay close attention to trailing slashes in `location` and `proxy_pass`; NGINX URI replacement semantics can alter the path. Before going to production, verify UI static resources, `/service/rest/`, repository paths, redirects, SSO ACS/callbacks, and the Docker API.
 
-## 7. Upload lớn, buffering và timeout
+## 7. Large Uploads, Buffering, and Timeouts
 
-Artifact upload có thể lớn và kéo dài hơn request UI thông thường. Reverse proxy phải hỗ trợ kích thước và thời gian upload phù hợp:
+Artifact uploads can be larger and take longer than typical UI requests. The reverse proxy must support appropriate upload sizes and durations:
 
-- client_max_body_size: giới hạn body NGINX nhận; 0 nghĩa không giới hạn ở directive này, nhưng không thay thế quota/policy ở tầng khác.
-- proxy_request_buffering off: chuyển request body tới upstream khi nhận thay vì phải buffer toàn bộ trước; kiểm thử theo workload/storage.
-- proxy_read_timeout: khoảng chờ đọc response từ upstream.
-- proxy_send_timeout: khoảng chờ gửi request tới upstream.
-- proxy_connect_timeout: thời gian thiết lập kết nối tới Nexus.
+- `client_max_body_size`: limits the request body NGINX accepts; `0` disables checking in this directive, though it does not replace quotas/policies at other layers.
+- `proxy_request_buffering off`: streams the request body to upstream as it arrives instead of buffering the entire payload first; test according to workload/storage.
+- `proxy_read_timeout`: timeout for reading a response from upstream.
+- `proxy_send_timeout`: timeout for transmitting a request to upstream.
+- `proxy_connect_timeout`: time allowed to establish a connection to Nexus.
 
-Sonatype Docker reverse-proxy examples dùng timeout dài hơn request UI cơ bản và tắt request buffering ở một số cấu hình. Không sao chép máy móc giá trị 300 giây; đo upload artifact lớn, tốc độ mạng, backend load và timeout của client/ingress.
+Sonatype Docker reverse-proxy examples use longer timeouts than basic UI requests and disable request buffering in certain configurations. Do not blindly copy 300 seconds; measure large artifact uploads, network throughput, backend load, and client/ingress timeouts.
 
-### 7.1. Vì sao upload bị 413/502/504?
+### 7.1. Why Do Uploads Return 413/502/504?
 
-| HTTP status | Nguyên nhân phổ biến | Kiểm tra |
+| HTTP status | Common cause | Check |
 |---|---|---|
-| 413 Request Entity Too Large | Body vượt giới hạn NGINX/WAF/load balancer | client_max_body_size, ingress body-size, WAF policy |
-| 502 Bad Gateway | Backend đóng kết nối, sai upstream hoặc TLS handshake backend lỗi | proxy error log, backend health, DNS/port/certificate |
-| 504 Gateway Timeout | Backend hoặc upload quá thời gian proxy chờ | timeout từng hop, Nexus task/load, client timeout |
+| 413 Request Entity Too Large | Body exceeds NGINX/WAF/load balancer limit | `client_max_body_size`, ingress body-size, WAF policy |
+| 502 Bad Gateway | Backend closed connection, wrong upstream, or backend TLS handshake failed | Proxy error log, backend health, DNS/port/certificate |
+| 504 Gateway Timeout | Backend or upload exceeded proxy wait time | Per-hop timeouts, Nexus tasks/load, client timeout |
 
-Một request có thể qua nhiều lớp (CDN → WAF → LB → NGINX → Nexus). Kiểm tra giới hạn nhỏ nhất trên toàn tuyến.
+A request may traverse multiple layers (CDN → WAF → LB → NGINX → Nexus). Check the lowest limit across the entire path.
 
-## 8. Docker Registry: routing qua reverse proxy
+## 8. Docker Registry: Routing Through a Reverse Proxy
 
-Docker client yêu cầu registry endpoint theo chuẩn /v2/. Nexus hỗ trợ nhiều routing mode để chọn Docker repository tương ứng.
+Docker clients require registry endpoints following the `/v2/` specification. Nexus supports multiple routing modes to select the corresponding Docker repository.
 
-### 8.1. Các routing mode
+### 8.1. Routing Modes
 
-| Routing mode | Ví dụ client address | Phạm vi |
+| Routing mode | Client address example | Scope |
 |---|---|---|
-| Path-based | repo.example.com/docker-hosted/my-image:1.0 | Từ **3.83**, hỗ trợ self-hosted và Cloud; Cloud chỉ dùng mode này |
-| Subdomain | docker-hosted.repo.example.com/my-image:1.0 | Self-hosted Pro theo entitlement/configuration |
-| Port connector | repo.example.com:18079/my-image:1.0 | Self-hosted; không hỗ trợ Cloud |
-| Reverse-proxy mapping | docker.example.com → /repository/docker-hosted | Map ở proxy; không cần connector port riêng trong Nexus cho use case này |
+| Path-based | repo.example.com/docker-hosted/my-image:1.0 | Since **3.83**, supported on self-hosted and Cloud; Cloud uses only this mode |
+| Subdomain | docker-hosted.repo.example.com/my-image:1.0 | Self-hosted Pro depending on entitlement/configuration |
+| Port connector | repo.example.com:18079/my-image:1.0 | Self-hosted; not supported on Cloud |
+| Reverse-proxy mapping | docker.example.com → /repository/docker-hosted | Mapped at proxy; no separate connector port needed in Nexus for this use case |
 
-**Chỉ dùng một routing method tại một thời điểm** theo tài liệu Docker. Nếu đổi mode, làm theo quy trình migrate routing method, cập nhật client config/DNS/cert và kiểm thử tag/manifest.
+**Use only one routing method at a time** per the Docker documentation. If changing modes, follow the routing method migration procedure, update client configs/DNS/certs, and test tags/manifests.
 
-### 8.2. Path-based routing
+### 8.2. Path-Based Routing
 
-Path-based routing được giới thiệu **New in 3.83.0**. Docker client đưa tên repository vào URL path:
+Path-based routing was introduced **New in 3.83.0**. Docker clients include the repository name in the URL path:
 
 ~~~bash
 docker login repo.example.com
@@ -279,70 +279,70 @@ docker tag app:1.0 repo.example.com/docker-hosted/team-a/app:1.0
 docker push repo.example.com/docker-hosted/team-a/app:1.0
 ~~~
 
-Đường dẫn chính xác phụ thuộc routing setting, repository name và image namespace. Reverse proxy phải giữ /v2/ và các URL path theo Docker Registry API; không strip repository segment ngoài ý muốn.
+The exact path depends on routing settings, repository name, and image namespace. The reverse proxy must preserve `/v2/` and URL paths per the Docker Registry API; do not inadvertently strip repository segments.
 
-### 8.3. Reverse-proxy mapping
+### 8.3. Reverse-Proxy Mapping
 
-Sonatype mô tả cách map hostname/port công khai tới base path của Docker repository, thay cho tạo nhiều connector ports. Ví dụ:
+Sonatype describes mapping a public hostname/port to a Docker repository's base path instead of creating multiple connector ports. Example:
 
 ~~~text
 https://project-push.example.com
     -> http://nexus.internal:8081/repository/docker-hosted-project
 ~~~
 
-Docker repository không cần cấu hình connector trong trường hợp mapping hoàn toàn tại reverse proxy. Host/subdomain hoặc port phải map rõ tới đúng repository base path. Wildcard TLS certificate có thể cần nếu có nhiều subdomain. Mapping ở proxy có thể khó quản lý/debug nếu không có inventory rõ ràng. Forwarded Host/Proto/Port phải tương ứng public endpoint.
+The Docker repository does not need a connector configured when mapping is handled entirely at the reverse proxy. The host/subdomain or port must map clearly to the right repository base path. A wildcard TLS certificate may be needed if using multiple subdomains. Proxy-level mapping can become difficult to manage or debug without a clear inventory. Forwarded Host/Proto/Port headers must match the public endpoint.
 
-### 8.4. Port connectors
+### 8.4. Port Connectors
 
-Nexus khuyến nghị **giới hạn dưới 20 Docker port connectors** trên một instance do mỗi connector giữ tài nguyên để lắng nghe. Dùng reverse-proxy path/host mapping hoặc subdomain connector thay cho tăng connector vô hạn.
+Nexus recommends **limiting to fewer than 20 Docker port connectors** per instance because each connector consumes listening resources. Use reverse-proxy path/host mapping or subdomain connectors instead of adding connectors indefinitely.
 
-Tài liệu Docker có trường **Select Connector Port**, giới thiệu từ **3.94.0**, để gợi ý port còn trống tại thời điểm cấu hình. Port được gợi ý vẫn phải được xác minh network/firewall và không bảo đảm vẫn trống sau thời điểm check.
+The Docker documentation includes a **Select Connector Port** field, introduced in **3.94.0**, to suggest an available port at configuration time. Suggested ports must still be verified against network/firewall rules and are not guaranteed to remain free after the check.
 
 ### 8.5. Docker TLS
 
-Docker yêu cầu registry truy cập qua HTTPS với certificate hợp lệ hoặc được client tin cậy. Tài liệu Sonatype khuyến nghị quản lý SSL qua reverse proxy bên ngoài Nexus; Nexus không mặc định bật HTTPS connector vì cần cấu hình certificate.
+Docker requires accessing registries over HTTPS with a valid or client-trusted certificate. Sonatype documentation recommends managing SSL via a reverse proxy external to Nexus; Nexus does not enable an HTTPS connector by default because certificate configuration is required.
 
-Tránh hướng dẫn client dùng insecure registry trong production. Nếu môi trường lab buộc phải HTTP, giới hạn mạng và ghi rõ đây là cấu hình thử nghiệm.
+Avoid instructing clients to use an insecure registry in production. If a lab environment requires HTTP, restrict the network and clearly mark it as a test configuration.
 
-## 9. SAML/OIDC và reverse proxy
+## 9. SAML/OIDC and Reverse Proxies
 
-SSO phụ thuộc callback URL, scheme, hostname, context path và cookie. Reverse proxy phải chuyển tiếp cùng context path giữa public proxy và Nexus instance. Sonatype cảnh báo nếu context path không nhất quán, SSO host headers có thể bị từ chối.
+SSO depends on callback URLs, scheme, hostname, context path, and cookies. The reverse proxy must forward the same context path between the public proxy and the Nexus instance. Sonatype warns that if context paths are inconsistent, SSO host headers may be rejected.
 
-Kiểm tra SAML Entity ID và ACS URL dùng public hostname/scheme; OIDC Redirect URI trùng chính xác public callback URL; Forwarded Host/Proto phản ánh HTTPS public; cookie Secure/SameSite/Domain/Path phù hợp; reverse proxy không strip Set-Cookie, Cookie, query parameters hoặc POST body; và nếu SAML từ 3.89.0-09, cookie SAML2_AUTH_REQUEST được giữ trong browser flow.
+Verify that the SAML Entity ID and ACS URL use the public hostname/scheme; the OIDC Redirect URI matches the public callback URL exactly; Forwarded Host/Proto reflect public HTTPS; cookie `Secure`/`SameSite`/`Domain`/`Path` attributes are appropriate; the reverse proxy does not strip `Set-Cookie`, `Cookie`, query parameters, or POST bodies; and for SAML from 3.89.0-09 onward, the `SAML2_AUTH_REQUEST` cookie is preserved during the browser flow.
 
-Không đăng ký callback tới backend http://nexus.internal:8081 nếu người dùng truy cập public qua https://repo.example.com.
+Do not register callbacks pointing to the backend http://nexus.internal:8081 when users access the service publicly via https://repo.example.com.
 
-## 10. Reverse proxy cho REST API và health checks
+## 10. Reverse Proxy for REST API and Health Checks
 
-Nexus REST API thường được expose cùng public Base URL, ví dụ:
+The Nexus REST API is typically exposed under the same public Base URL, for example:
 
 ~~~text
 https://repo.example.com/service/rest/v1/status
 ~~~
 
-Health endpoint dùng bởi load balancer phải được chọn theo tài liệu Nexus/build và quyền truy cập. Không expose mọi actuator/admin/debug endpoint ra Internet chỉ để LB health check.
+The health endpoint used by the load balancer must be chosen according to Nexus/build documentation and access permissions. Do not expose all actuator/admin/debug endpoints to the Internet just for LB health checks.
 
-Tách liveness (process có phản hồi), readiness (node đủ điều kiện nhận traffic: database/blob store/repository state) và external synthetic check (từ mạng client kiểm tra TLS, DNS, public URL và một thao tác read-only).
+Separate liveness (whether the process responds), readiness (whether the node is fit to receive traffic: database/blob store/repository state), and external synthetic checks (testing TLS, DNS, public URL, and a read-only operation from the client network).
 
-Không dùng request tải artifact lớn làm health check; điều này tạo tải và false alarm.
+Do not use large artifact downloads as health checks; doing so creates unnecessary load and false alarms.
 
-## 11. DNS, firewall và network segmentation
+## 11. DNS, Firewall, and Network Segmentation
 
-| Source | Destination | Port | Mục đích |
-|---|---|---:|---|
-| Client network/CI | Public proxy/LB | 443 | HTTPS tới Nexus |
-| Proxy/LB | Nexus application | 8081 hoặc port cấu hình | Forward request nội bộ |
-| Nexus | Upstream repositories | 443 (thường) | Proxy fetch |
-| Nexus | LDAP/IdP | 636/443 theo endpoint | Outbound authentication/trust |
-| Admin network | Nexus management path | Theo policy | Quản trị có kiểm soát |
+| Source | Destination | Port | Purpose |
+|---|---|---|---|
+| Client network/CI | Public proxy/LB | 443 | HTTPS to Nexus |
+| Proxy/LB | Nexus application | 8081 or configured port | Internal request forwarding |
+| Nexus | Upstream repositories | 443 (typically) | Proxy fetch |
+| Nexus | LDAP/IdP | 636/443 per endpoint | Outbound authentication/trust |
+| Admin network | Nexus management path | Per policy | Controlled administration |
 
-Không public trực tiếp application port nếu reverse proxy là điểm kiểm soát được thiết kế. Backend Nexus chỉ nhận traffic từ proxy/load balancer và admin network phù hợp.
+Do not expose the application port publicly if the reverse proxy is the designated control point. The Nexus backend should only accept traffic from the proxy/load balancer and authorized admin networks.
 
-Nếu proxy chạy trên host khác, dùng DNS name ổn định; tránh hardcode node IP vào client config. Với HA, public LB phải health-check đúng backend và không route tới node đang maintenance.
+If the proxy runs on a separate host, use a stable DNS name; avoid hardcoding node IPs in client configs. With HA, the public LB must properly health-check backends and avoid routing to nodes under maintenance.
 
-## 12. Kiểm thử URL công khai end-to-end
+## 12. End-to-End Public URL Testing
 
-### 12.1. DNS và TLS
+### 12.1. DNS and TLS
 
 ~~~bash
 nslookup repo.example.com
@@ -350,131 +350,131 @@ curl -I https://repo.example.com/
 openssl s_client -connect repo.example.com:443 -servername repo.example.com
 ~~~
 
-Xác minh DNS trả về endpoint dự kiến, certificate có SAN hợp lệ, chain được trust, expiry còn hạn và response không redirect sang backend URL.
+Verify that DNS returns the expected endpoint, the certificate has a valid SAN, the chain is trusted, the certificate is not expired, and responses do not redirect to a backend URL.
 
-### 12.2. Kiểm tra forwarded headers và Base URL
+### 12.2. Checking Forwarded Headers and Base URL
 
-Thử login UI, mở repository link và gọi REST endpoint. Response Location hoặc URL trong nội dung không được chứa backend hostname, internal IP, application port không public hoặc scheme HTTP khi client dùng HTTPS.
+Try logging into the UI, opening repository links, and calling REST endpoints. Response `Location` headers or URLs in payloads must never contain the backend hostname, internal IP, non-public application port, or HTTP scheme when clients use HTTPS.
 
-Xác minh scheme public vẫn HTTPS và hostname canonical.
+Verify that the public scheme remains HTTPS and the hostname is canonical.
 
-### 12.3. Client format smoke tests
+### 12.3. Client Format Smoke Tests
 
-| Client | Kiểm thử |
+| Client | Test |
 |---|---|
-| Maven | Resolve dependency qua Group, deploy thử vào Hosted test |
-| npm | npm install qua Group, publish package canary vào Hosted |
-| Docker | docker login, pull qua Group, push image test qua Hosted |
-| PyPI | pip install, Twine upload canary |
-| APT/Yum | apt update hoặc dnf makecache qua endpoint dự kiến |
-| REST | GET status/repository endpoint theo quyền read |
+| Maven | Resolve dependencies via Group, test deploy into Hosted test |
+| npm | `npm install` via Group, publish a canary package to Hosted |
+| Docker | `docker login`, pull via Group, push test image to Hosted |
+| PyPI | `pip install`, Twine canary upload |
+| APT/Yum | `apt update` or `dnf makecache` via the expected endpoint |
+| REST | GET status/repository endpoints according to read permissions |
 
-Thực hiện bằng client ở cùng vị trí network với consumer thật. UI login thành công không chứng minh Docker /v2/ hoặc Maven deploy route đúng.
+Run tests using clients located in the same network position as real consumers. Successful UI login does not prove that Docker `/v2/` or Maven deploy routes work properly.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Nexus redirect về hostname nội bộ | Base URL sai hoặc forwarded Host thiếu | Đặt Base URL public, set Host/X-Forwarded-Host |
-| HTTPS public nhưng link HTTP | X-Forwarded-Proto thiếu/sai hoặc capability disabled | Set proto=https, giữ HTTP Forwarded Headers enabled |
-| URL có :8081 | Host/port backend bị dùng làm origin | Sửa forwarded host/port và Base URL |
-| UI load nhưng CSS/JS 404 ở /nexus | Context path và proxy rewrite lệch | Đồng bộ nexus-context-path, location và proxy_pass |
-| SSO callback bị từ chối | ACS/redirect URI dùng backend hoặc sai context path | Dùng public URL canonical; giữ cookie/body |
-| Maven upload 413 | Proxy/WAF body-size limit | Tăng limit theo artifact size policy |
-| Upload lớn 504 | Read/send timeout ngắn hoặc upstream chậm | Đo từng hop, chỉnh timeout; xem Nexus task/load |
-| Docker /v2/ trả 404 | Routing mode, path rewrite hoặc repository connector sai | Kiểm tra routing method và proxy mapping |
-| Docker login được nhưng push fail | Host/port/path mapping, permissions hoặc TLS | Kiểm tra registry URL và repository write privileges |
-| Docker manifest/blob URL sai | Proxy rewrite/forwarded headers không nhất quán | Kiểm tra response headers và Docker reverse proxy rules |
-| Nhiều connector làm Nexus chậm | Quá nhiều Docker connectors | Giảm dưới 20; chuyển sang proxy mapping/path-based |
-| Backend TLS handshake fail | Nexus certificate hoặc proxy trust sai | Kiểm tra certificate chain, SAN, truststore |
-| Client certificate verify failed | Client không trust public CA/chain thiếu | Sửa certificate chain; không tắt verification |
-| Client dùng LAN được nhưng lỗi ngoài LAN | Split DNS, proxy path, firewall/NAT | So DNS, route, header và URL client |
-| Forwarded IP sai | Header client không được proxy overwrite hoặc chain sai | Chuẩn hóa trust boundary và IP chain |
+| Nexus redirects to internal hostname | Wrong Base URL or missing forwarded Host | Set public Base URL, set `Host`/`X-Forwarded-Host` |
+| Public HTTPS but links use HTTP | Missing/wrong `X-Forwarded-Proto` or capability disabled | Set `proto=https`, keep HTTP Forwarded Headers enabled |
+| URLs include `:8081` | Backend host/port used as origin | Fix forwarded host/port and Base URL |
+| UI loads but CSS/JS 404 at `/nexus` | Context path and proxy rewrite mismatch | Align `nexus-context-path`, `location`, and `proxy_pass` |
+| SSO callback rejected | ACS/redirect URI uses backend or wrong context path | Use canonical public URL; preserve cookies/body |
+| Maven upload returns 413 | Proxy/WAF body-size limit | Increase limit per artifact size policy |
+| Large upload returns 504 | Short read/send timeout or slow upstream | Measure per hop, tune timeouts; check Nexus tasks/load |
+| Docker `/v2/` returns 404 | Wrong routing mode, path rewrite, or repository connector | Check routing method and proxy mapping |
+| Docker login succeeds but push fails | Host/port/path mapping, permissions, or TLS | Check registry URL and repository write privileges |
+| Incorrect Docker manifest/blob URLs | Inconsistent proxy rewrite/forwarded headers | Check response headers and Docker reverse proxy rules |
+| Too many connectors slow Nexus down | Excessive Docker connectors | Reduce below 20; switch to proxy mapping/path-based |
+| Backend TLS handshake fails | Wrong Nexus certificate or proxy trust | Check certificate chain, SAN, truststore |
+| Client certificate verify failed | Client does not trust public CA/incomplete chain | Fix certificate chain; do not disable verification |
+| Works on LAN but fails outside LAN | Split DNS, proxy path, firewall/NAT | Compare DNS, route, headers, and client URL |
+| Wrong forwarded IP | Client header not overwritten by proxy or broken chain | Standardize trust boundary and IP chain |
 
-### 13.1. Debug theo từng hop
+### 13.1. Hop-by-Hop Debugging
 
-1. **Client → DNS:** hostname và IP có đúng không?
-2. **Client → TLS endpoint:** certificate, SNI và HTTPS chain có hợp lệ không?
-3. **Proxy → Nexus:** backend reachable, HTTP status và path có đúng không?
-4. **Headers:** Host/Proto/Port có thể hiện public origin không?
-5. **Nexus → repository:** route đúng format/repository và quyền không?
-6. **Response:** Location, download URL, Docker manifest/layer URL có public URL không?
+1. **Client → DNS:** are the hostname and IP correct?
+2. **Client → TLS endpoint:** are the certificate, SNI, and HTTPS chain valid?
+3. **Proxy → Nexus:** is the backend reachable, and are the HTTP status and path correct?
+4. **Headers:** do Host/Proto/Port reflect the public origin?
+5. **Nexus → repository:** is it routing to the right format/repository with valid permissions?
+6. **Response:** do `Location`, download URLs, and Docker manifest/layer URLs use the public URL?
 
-Thu thập timestamp, client version, hostname/path đã loại thông tin nhạy cảm, HTTP status, proxy access/error logs và Nexus request logs. Không gửi bearer token, cookie session hoặc Authorization header vào ticket.
+Collect timestamps, client versions, sanitized hostnames/paths, HTTP statuses, proxy access/error logs, and Nexus request logs. Never include bearer tokens, session cookies, or `Authorization` headers in tickets.
 
-## 14. Bài thực hành: expose Nexus qua HTTPS
+## 14. Lab Exercise: Exposing Nexus Over HTTPS
 
-**Bối cảnh:** Nexus self-hosted chạy ở nexus01.internal:8081. Công ty muốn public một URL https://repo.example.com/ cho browser, Maven, npm và REST API; Docker cần pull/push qua registry path-based.
+**Scenario:** Self-hosted Nexus runs at `nexus01.internal:8081`. The company wants to publish a single URL https://repo.example.com/ for browsers, Maven, npm, and REST API; Docker needs to pull/push via path-based registry routing.
 
-### Nhiệm vụ A — lập topology
+### Task A — Define the Topology
 
-1. DNS repo.example.com trỏ tới reverse proxy/LB.
-2. Proxy terminate TLS trên 443 bằng certificate được client trust.
-3. Proxy forward tới Nexus application port 8081 trong private network.
-4. Firewall chặn client truy cập trực tiếp Nexus backend.
-5. Nexus Base URL đặt đúng public URL; HTTP Forwarded Headers enabled.
-6. Xác định proxy có rewrite context path không; bài thực hành chọn root path.
+1. Point DNS `repo.example.com` to the reverse proxy/LB.
+2. Terminate TLS at the proxy on port 443 using a client-trusted certificate.
+3. Forward proxy traffic to Nexus application port 8081 on the private network.
+4. Configure the firewall to block direct client access to the Nexus backend.
+5. Set the Nexus Base URL to the public URL; keep HTTP Forwarded Headers enabled.
+6. Decide whether the proxy rewrites the context path; this lab selects the root path.
 
-### Nhiệm vụ B — cấu hình proxy
+### Task B — Configure the Proxy
 
-1. Cấu hình NGINX server name repo.example.com và TLS certificate.
-2. Forward Host, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-Port, X-Real-IP và X-Forwarded-For.
-3. Tắt request buffering hoặc điều chỉnh theo upload profile.
-4. Đặt body-size/timeout theo artifact size và SLA.
-5. Reload NGINX sau khi kiểm tra syntax.
+1. Configure NGINX `server_name repo.example.com` and the TLS certificate.
+2. Forward `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Real-IP`, and `X-Forwarded-For`.
+3. Disable request buffering or tune it to the upload profile.
+4. Set body-size/timeouts according to artifact sizes and SLA.
+5. Reload NGINX after validating syntax.
 
-### Nhiệm vụ C — Docker path-based
+### Task C — Docker Path-Based Routing
 
-1. Tạo Docker Hosted và Docker Group test theo routing path-based.
-2. Dùng Docker client login qua public host.
-3. Pull image từ Group và push image canary vào Hosted.
-4. Kiểm tra /v2/ request, manifest và layer URLs.
-5. Không thêm connector port nếu routing path-based đang được dùng.
+1. Create test Docker Hosted and Docker Group repositories using path-based routing.
+2. Log in with the Docker client using the public host.
+3. Pull an image from Group and push a canary image to Hosted.
+4. Inspect `/v2/` requests, manifests, and layer URLs.
+5. Do not add connector ports if path-based routing is active.
 
-### Nhiệm vụ D — kiểm tra lỗi
+### Task D — Error Verification
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Truy cập HTTPS UI | Thành công, certificate hợp lệ |
-| Redirect sau login | Vẫn dùng https://repo.example.com |
-| REST status endpoint | Trả response theo quyền |
-| Maven resolve | Dependency tải qua public URL |
-| Upload artifact lớn | Không bị 413/504 ngoài policy |
-| Docker pull/push | Đúng repository và registry path |
-| Gọi backend trực tiếp từ client | Bị firewall chặn |
-| Giả X-Forwarded-Host từ client | Proxy ghi đè, không ảnh hưởng public origin |
+| Access HTTPS UI | Succeeds, valid certificate |
+| Post-login redirect | Still uses https://repo.example.com |
+| REST status endpoint | Returns response according to permissions |
+| Maven resolve | Dependencies download via public URL |
+| Large artifact upload | No unexpected 413/504 outside policy |
+| Docker pull/push | Correct repository and registry path |
+| Direct backend call from client | Blocked by firewall |
+| Spoofed `X-Forwarded-Host` from client | Overwritten by proxy, does not affect public origin |
 
-**Tiêu chí đạt:** mọi client dùng một URL canonical, Nexus tạo link công khai chính xác, upload/download qua proxy hoạt động, Docker routing đúng, backend không public và logs đủ để trace từng hop.
+**Completion criteria:** all clients use a single canonical URL, Nexus generates accurate public links, uploads/downloads work through the proxy, Docker routing behaves properly, the backend is not publicly exposed, and logs are sufficient to trace every hop.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Đã chốt public canonical URL và DNS.
-- [ ] Public Base URL phản ánh đúng scheme/host/port/context path.
-- [ ] nexus-context-path và reverse proxy path nhất quán.
-- [ ] HTTP Forwarded Headers capability được giữ enabled.
-- [ ] Proxy overwrite forwarded headers từ nguồn không tin cậy.
-- [ ] Backend application port chỉ nhận traffic từ proxy/admin network.
-- [ ] HTTPS certificate, SAN, chain, expiry và renewal được kiểm tra.
-- [ ] TLS termination/re-encryption/passthrough có trust boundary rõ.
-- [ ] Upload body-size, buffering và timeout đáp ứng artifact lớn.
-- [ ] Docker chỉ dùng một routing method; connectors được giới hạn.
-- [ ] Docker /v2/, manifest/layer URLs và auth flow đã test.
-- [ ] SAML ACS/OIDC redirect URI dùng public URL và cookie được giữ.
-- [ ] REST/UI/repository client paths không redirect về backend.
-- [ ] Health check không gây tải hoặc expose admin/debug endpoint.
-- [ ] DNS, firewall, HA health check và split-horizon được ghi rõ.
-- [ ] Có proxy access/error logs và Nexus logs tương quan timestamp.
-- [ ] Có rollback config, certificate renewal và change owner.
+- [ ] Public canonical URL and DNS are finalized.
+- [ ] Public Base URL accurately reflects scheme/host/port/context path.
+- [ ] `nexus-context-path` and reverse proxy path are consistent.
+- [ ] HTTP Forwarded Headers capability remains enabled.
+- [ ] Proxy overwrites forwarded headers from untrusted sources.
+- [ ] Backend application port accepts traffic only from proxy/admin networks.
+- [ ] HTTPS certificate, SAN, chain, expiry, and renewal are verified.
+- [ ] TLS termination/re-encryption/passthrough has clear trust boundaries.
+- [ ] Upload body-size, buffering, and timeouts accommodate large artifacts.
+- [ ] Docker uses only one routing method; connectors are limited.
+- [ ] Docker `/v2/`, manifest/layer URLs, and auth flow have been tested.
+- [ ] SAML ACS/OIDC redirect URI use public URLs and cookies are preserved.
+- [ ] REST/UI/repository client paths do not redirect to the backend.
+- [ ] Health checks do not cause load or expose admin/debug endpoints.
+- [ ] DNS, firewall, HA health checks, and split-horizon setups are documented.
+- [ ] Proxy access/error logs and Nexus logs have correlated timestamps.
+- [ ] Rollback config, certificate renewal process, and change owner are established.
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
-1. [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): TLS termination, forwarding, Base URL, restricted ports, SSO và HA.
-2. [Sonatype — Base URL Capability](https://help.sonatype.com/en/base-url-capability.html): public Base URL và forwarded headers.
-3. [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): application port và nexus-context-path trong nexus.properties.
-4. [Sonatype — Docker Reverse Proxy Strategies](https://help.sonatype.com/en/docker-repository-reverse-proxy-strategies.html): Docker host/port mapping và reverse proxy examples.
-5. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): path-based routing từ 3.83, port/subdomain connectors và SSL.
-6. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html): inbound/outbound TLS và Jetty 12 từ 3.81.
-7. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): outbound proxy/timeouts của Nexus.
-8. [Sonatype — High Availability Deployments](https://help.sonatype.com/en/high-availability-deployments.html): load balancing và HA topology.
+1. [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): TLS termination, forwarding, Base URL, restricted ports, SSO, and HA.
+2. [Sonatype — Base URL Capability](https://help.sonatype.com/en/base-url-capability.html): public Base URL and forwarded headers.
+3. [Sonatype — Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): application port and `nexus-context-path` in `nexus.properties`.
+4. [Sonatype — Docker Reverse Proxy Strategies](https://help.sonatype.com/en/docker-repository-reverse-proxy-strategies.html): Docker host/port mapping and reverse proxy examples.
+5. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html): path-based routing since 3.83, port/subdomain connectors, and SSL.
+6. [Sonatype — Configuring SSL](https://help.sonatype.com/en/configuring-ssl.html): inbound/outbound TLS and Jetty 12 since 3.81.
+7. [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): Nexus outbound proxy and timeouts.
+8. [Sonatype — High Availability Deployments](https://help.sonatype.com/en/high-availability-deployments.html): load balancing and HA topology.
 
-**Ghi nhớ:** reverse proxy là public entry point; Nexus application port nằm trong mạng nội bộ. Chọn một URL canonical, đồng bộ Base URL/context path, giữ HTTP Forwarded Headers enabled và chỉ tin headers do proxy kiểm soát. Docker cần routing mode riêng và chỉ dùng một mode mỗi lần. Luôn kiểm thử HTTPS, redirects, SSO, REST, upload lớn, Docker /v2/ và download URLs từ góc nhìn client thực tế trước khi cutover.
+**Key takeaway:** the reverse proxy is the public entry point; the Nexus application port stays on the internal network. Choose one canonical URL, synchronize Base URL/context path, keep HTTP Forwarded Headers enabled, and trust headers only from controlled proxies. Docker requires its own routing mode and only one mode may be active at a time. Always test HTTPS, redirects, SSO, REST, large uploads, Docker `/v2/`, and download URLs from a real client's perspective before cutover.

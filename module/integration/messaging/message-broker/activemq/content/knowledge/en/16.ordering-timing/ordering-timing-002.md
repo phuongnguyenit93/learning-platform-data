@@ -1,11 +1,11 @@
-# Tác động của nhiều consumer, prefetch, priority, rollback và failover đến thứ tự
+# Impact of Multiple Consumers, Prefetch, Priority, Rollback, and Failover on Ordering
 
-> **Chương:** Thứ tự và thời gian  
-> **Phạm vi:** Phân tích **thứ tự message trên queue** trong Apache ActiveMQ Classic và Artemis khi đồng thời có nhiều consumer, bộ đệm nhận trước (*prefetch/consumer window*), JMS message priority, rollback/redelivery và failover. Mã thực hành sử dụng **ActiveMQ Classic 5.x, Java 17 và `javax.jms`**; những đặc thù Artemis được chỉ rõ thay vì suy diễn rằng hai broker có cùng thuật toán dispatch.
+> **Chapter:** Ordering and Timing  
+> **Scope:** Analyzing **message ordering on a queue** in Apache ActiveMQ Classic and Artemis when multiple consumers, prefetch/consumer window buffers, JMS message priority, rollback/redelivery, and failover occur simultaneously. The hands-on code uses **ActiveMQ Classic 5.x, Java 17, and `javax.jms`**; Artemis specifics are explicitly noted rather than assuming both brokers share the same dispatch algorithm.
 
-## 1. “Đúng thứ tự” là đúng ở thời điểm nào?
+## 1. When Is “In Order” Actually In Order?
 
-Producer gửi ba lệnh cập nhật cùng đơn hàng:
+A producer sends three update commands for the same order:
 
 ```text
 E1: OrderCreated(order-17, version=1)
@@ -13,68 +13,68 @@ E2: OrderAddressChanged(order-17, version=2)
 E3: OrderCancelled(order-17, version=3)
 ```
 
-Ứng dụng cần tránh việc hủy đơn (E3) được áp dụng lên database **trước** khi dữ liệu tạo đơn (E1) được lưu. Nhưng chỉ nhìn “producer gửi E1 → E2 → E3 vào một queue” không đủ: khi hai consumer hoạt động, message có thể bắt đầu xử lý và **commit nghiệp vụ theo thứ tự khác**.
+The application must prevent the cancellation (E3) from being applied to the database **before** the order creation data (E1) is saved. Yet merely seeing “the producer sent E1 → E2 → E3 into one queue” is not enough: when two consumers are active, messages can start processing and **commit to business state in a different order**.
 
-Phải tách ít nhất năm khái niệm:
+At least five concepts must be separated:
 
-| Cấp độ | Nghĩa chính xác | Dữ liệu quan sát |
+| Level | Exact Meaning | Observable Data |
 |---|---|---|
-| **Thứ tự phát sinh nghiệp vụ** | Các sự kiện được tạo theo version/sequence của một aggregate. | `orderId`, `version`, `eventId` do domain đặt. |
-| **Thứ tự gửi/chấp nhận vào broker** | Producer gọi `send()` và broker ghi nhận message theo điều kiện session/transaction. | Producer timestamp, commit của JMS transaction, broker enqueue. |
-| **Thứ tự dispatch** | Broker cấp message cho các consumer/session. | Queue delivering/in-flight, consumer ID, dispatch metric. |
-| **Thứ tự bắt đầu xử lý** | Ứng dụng thực sự chạy handler sau khi nhận message. | Log `START` theo worker và thời gian. |
-| **Thứ tự hoàn tất và commit nghiệp vụ** | Database hoặc hệ thống đích đã chấp nhận thay đổi. | Log `DB COMMIT`, version trong DB, log JMS ACK. |
+| **Business creation order** | Events are generated according to an aggregate's version/sequence. | Domain-assigned `orderId`, `version`, `eventId`. |
+| **Send/broker acceptance order** | Producer calls `send()` and the broker records the message per session/transaction conditions. | Producer timestamp, JMS transaction commit, broker enqueue. |
+| **Dispatch order** | Broker delivers messages to consumers/sessions. | Queue delivering/in-flight count, consumer ID, dispatch metrics. |
+| **Processing start order** | Application actually runs the handler after receiving the message. | `START` log by worker and time. |
+| **Business completion and commit order** | The database or target system has accepted the change. | `DB COMMIT` log, version in DB, JMS ACK log. |
 
-**Không thể lấy thứ tự của một cấp để suy ra chắc chắn thứ tự của cấp khác.** Thậm chí log `JMS ACK` cũng chưa chứng minh rằng transaction database đã commit theo đúng version nếu ứng dụng đặt ACK sai thời điểm.
+**You cannot use the order at one level to reliably infer the order at another level.** Even a `JMS ACK` log does not prove that the database transaction committed in the correct version order if the application placed the ACK at the wrong point.
 
 ```mermaid
 flowchart LR
     P["Producer: E1 → E2 → E3"] --> Q[("Queue")]
-    Q -->|"E1"| A["Consumer A<br/>xử lý 8 giây"]
-    Q -->|"E2"| B["Consumer B<br/>xử lý 100 ms"]
-    Q -->|"E3"| C["Consumer C<br/>xử lý 200 ms"]
-    B --> D[("DB: có thể commit E2 trước")]
+    Q -->|"E1"| A["Consumer A<br/>takes 8 seconds"]
+    Q -->|"E2"| B["Consumer B<br/>takes 100 ms"]
+    Q -->|"E3"| C["Consumer C<br/>takes 200 ms"]
+    B --> D[("DB: may commit E2 first")]
     C --> D
     A --> D
 ```
 
-### Mục tiêu sau bài
+### Objectives After This Lesson
 
-- Giải thích điều kiện mà một queue có thể được quan sát gần FIFO và vì sao **nhiều consumer** phá vỡ giả định thứ tự hoàn tất.
-- Diễn giải khác biệt giữa **prefetch count** của Classic và **consumer window/credit** của Artemis; nhận biết message đang in-flight không còn ở danh sách pending.
-- Phân biệt **JMS message priority** với **consumer priority**, hiểu vì sao priority có thể thay đổi thứ tự dispatch.
-- Phân tích một rollback, redelivery delay, consumer crash hoặc broker failover có thể làm message đến muộn, lặp hoặc thay đổi thứ tự.
-- Thực hiện lab Java/JMS, ghi log có trình tự và thiết kế bảo vệ thứ tự **theo khóa nghiệp vụ** khi FIFO vận chuyển không đủ.
+- Explain the conditions under which a queue can be observed as near-FIFO and why **multiple consumers** break the completion-order assumption.
+- Interpret the difference between Classic's **prefetch count** and Artemis's **consumer window/credit**; recognize that in-flight messages are no longer in the pending list.
+- Distinguish **JMS message priority** from **consumer priority**, and understand why priority can alter dispatch order.
+- Analyze how a rollback, redelivery delay, consumer crash, or broker failover can cause messages to arrive late, duplicate, or change order.
+- Complete the Java/JMS lab, record ordered logs, and design **per-business-key** ordering protection when transport FIFO is insufficient.
 
-## 2. Thứ tự của queue: điều kiện và phạm vi
+## 2. Queue Ordering: Conditions and Scope
 
-Giả định đơn giản nhất là **một producer gửi tuần tự vào một queue, một consumer xử lý tuần tự**, tất cả message cùng priority, không delay/expiry, selector, rollback, reconnect hoặc chuyển qua broker khác. Khi đó có thể thường quan sát thứ tự nhận tương ứng thứ tự gửi.
+The simplest assumption is **one producer sending sequentially to one queue, one consumer processing sequentially**, with all messages sharing the same priority and no delay/expiry, selectors, rollback, reconnect, or forwarding across brokers. Under those conditions, receive order can often be observed matching send order.
 
-Nhưng “queue là FIFO” là một mô hình **có điều kiện**, không phải lời hứa rằng mọi hệ thống sử dụng queue sẽ commit transaction theo đúng thứ tự tạo sự kiện. Một số yếu tố làm giả định không còn đúng:
+However, “a queue is FIFO” is a **conditional** model, not a promise that every system using a queue will commit transactions in the order events were created. Several factors invalidate that assumption:
 
-1. **Nhiều producer:** thứ tự gọi `send()` trong các process khác nhau không định nghĩa một thứ tự nghiệp vụ toàn cục. Thứ tự broker chấp nhận message còn phụ thuộc network và transaction.
-2. **Nhiều consumer:** dispatch có thể chia E1/E2/E3 cho ba worker; worker nhanh hoàn tất trước.
-3. **Prefetch/consumer window:** một số message đã được cấp phát tới bộ đệm client, dù handler chưa gọi `receive()` cho từng message.
-4. **JMSPriority:** message ưu tiên cao có thể được chọn trước message thấp **còn đang pending** khi policy hỗ trợ.
-5. **Rollback/redelivery:** E1 chưa được ACK có thể giao lại muộn hơn E2 đã commit; delay làm khoảng cách lớn hơn.
-6. **Consumer/broker failover:** message chưa ACK được khôi phục/giao lại; session mới, thời gian phát hiện lỗi và bộ đệm khác có thể đổi thứ tự quan sát.
-7. **Delivery delay, expiration và selectors:** message chưa đến thời điểm giao, đã hết hạn hoặc không khớp consumer có thể khiến “khoảng trống” trong chuỗi quan sát.
+1. **Multiple producers:** the order of `send()` calls across separate processes does not define a global business order. The order the broker accepts messages also depends on network and transactions.
+2. **Multiple consumers:** dispatch can split E1/E2/E3 across three workers; the faster worker finishes first.
+3. **Prefetch/consumer window:** several messages have already been allocated to the client buffer, even if the handler has not yet called `receive()` for each one.
+4. **JMSPriority:** a high-priority message can be selected ahead of a lower-priority message **still pending** when policy enables it.
+5. **Rollback/redelivery:** an unACKed E1 can be redelivered later than an already-committed E2; a delay widens the gap.
+6. **Consumer/broker failover:** unACKed messages are recovered/redelivered; a new session, failure-detection latency, and different buffers can change the observed order.
+7. **Delivery delay, expiration, and selectors:** messages not yet due for delivery, expired, or unmatched by a consumer can leave “gaps” in the observed sequence.
 
-### 2.1 Bảo đảm nào có thể xây trên broker?
+### 2.1 What Guarantees Can Be Built on the Broker?
 
-| Nhu cầu | Giả định có thể sử dụng | Thiết kế bổ sung cần có |
+| Need | Usable Assumption | Required Additional Design |
 |---|---|---|
-| Một job độc lập được xử lý bất kỳ lúc nào | Nhiều competing consumers tốt cho throughput. | Idempotency, timeout, retry/DLQ. |
-| Toàn queue xử lý tuần tự | Một consumer/session xử lý đồng bộ giảm khả năng đảo thứ tự. | Chấp nhận nút cổ chai; xét redelivery và state của producer. |
-| Cùng một `orderId` tuần tự, các order khác song song | Message grouping có thể giữ affinity theo key. | Sequence/version validation ở DB và chiến lược failover. |
-| Không bao giờ áp version N+1 trước N | Domain cần tính đơn điệu của version. | Atomic compare-and-set/optimistic lock hoặc buffer/retry có giới hạn. |
-| Toàn hệ thống có một “thứ tự đúng” xuyên nhiều producer/broker | Không có chỉ từ queue name. | Sequencer/partition/transaction log hoặc định nghĩa thứ tự nghiệp vụ rõ ràng. |
+| An independent job processed at any time | Multiple competing consumers are good for throughput. | Idempotency, timeout, retry/DLQ. |
+| Entire queue processed sequentially | A single consumer/session processing synchronously reduces reordering risk. | Accept the bottleneck; account for redelivery and producer state. |
+| Same `orderId` sequential, different orders parallel | Message grouping can maintain per-key affinity. | DB sequence/version validation and failover strategy. |
+| Never apply version N+1 before N | Domain requires monotonic versioning. | Atomic compare-and-set/optimistic lock or bounded buffer/retry. |
+| Entire system has one “true order” across multiple producers/brokers | Not achievable from queue name alone. | Sequencer/partition/transaction log or explicit business ordering definition. |
 
-Hãy viết **yêu cầu nghiệp vụ** trước, ví dụ “với từng `orderId`, version được lưu trong DB phải tăng 1 đơn vị và không giảm”; đừng biến tính chất vận chuyển “queue thường FIFO” thành invariant của domain.
+State the **business requirement** first—for example, “for each `orderId`, the version stored in the DB must increment by 1 and never decrease”; do not turn the transport property “queues are usually FIFO” into a domain invariant.
 
-## 3. Nhiều consumer: dispatch sớm không có nghĩa commit sớm
+## 3. Multiple Consumers: Early Dispatch Does Not Mean Early Commit
 
-Giả sử broker nhận `M1`, `M2`, `M3` theo thứ tự đó, consumer A mất 5 giây/job và B mất 100 ms/job.
+Suppose the broker receives `M1`, `M2`, `M3` in that order, consumer A takes 5 seconds/job, and B takes 100 ms/job.
 
 ```mermaid
 sequenceDiagram
@@ -83,50 +83,50 @@ sequenceDiagram
     participant C as Consumer B
     B->>A: Dispatch M1
     B->>C: Dispatch M2
-    A->>A: Xử lý M1 (chậm)
-    C->>C: Xử lý M2 (nhanh)
+    A->>A: Process M1 (slow)
+    C->>C: Process M2 (fast)
     C-->>B: JMS commit M2
     B->>C: Dispatch M3
     C-->>B: JMS commit M3
     A-->>B: JMS commit M1
 ```
 
-Trong một lần chạy như trên:
+In a run like the one above:
 
 ```text
 Broker enqueue: M1, M2, M3
-Handler START:  M1, M2, M3       (chỉ là một lịch trình khả dĩ)
+Handler START:  M1, M2, M3       (just one possible schedule)
 JMS COMMIT:    M2, M3, M1
 ```
 
-Kết quả không phụ thuộc broker “sai FIFO”: broker có thể đã dispatch lần lượt đúng theo thứ tự, nhưng **nhiều handler có thời gian xử lý khác nhau**. Queue không tự tạo transaction hay lock giữa consumer A/B.
+The outcome does not depend on the broker “violating FIFO”: the broker may have dispatched one by one strictly in order, yet **multiple handlers have different processing times**. A queue does not automatically create a transaction or lock between consumers A and B.
 
-Điểm cần nhớ: với cùng một queue, một lần phân phối bình thường **không nhân bản message để hai consumer cùng nhận**, nhưng **redelivery** sau thất bại có thể làm **cùng một message logic được xử lý nhiều lần**. Nếu producer gửi lặp cùng `eventId`, còn có thể có **hai message vật lý** cùng công việc.
+Key point to remember: on the same queue, a normal delivery **does not duplicate a message to two consumers**, but **redelivery** after a failure can cause **the same logical message to be processed multiple times**. If a producer resends with the same `eventId`, there can also be **two physical messages** for the same work.
 
-### 3.1 Một session, nhiều thread có làm tốt hơn?
+### 3.1 Does One Session with Multiple Threads Help?
 
-Không được chia sẻ tùy tiện cùng một JMS `Session` cho nhiều thread xử lý đồng thời; JMS session có mô hình thực thi tuần tự. Nếu dùng nhiều consumer song song trong một JVM, nên **mỗi worker có session riêng**. Nhưng việc đúng thread-safety **không bảo đảm thứ tự business commit**: số worker càng nhiều, khả năng E2 xử lý trước E1 càng cao.
+Do not arbitrarily share the same JMS `Session` across multiple concurrent processing threads; a JMS session has a sequential execution model. If running multiple parallel consumers within one JVM, **give each worker its own session**. Yet proper thread safety **does not guarantee business commit order**: the more workers there are, the higher the likelihood that E2 is processed before E1.
 
-Nếu một consumer nhận tuần tự rồi tự `submit` các message vào thread pool, handler vẫn có thể hoàn tất đảo thứ tự dù broker chỉ thấy **một JMS consumer**. Do đó khi kiểm thử phải ghi log **cả thread thực thi nghiệp vụ**, không chỉ số consumer broker báo cáo.
+If a single consumer receives sequentially and then `submit`s messages to a thread pool, handlers can still finish out of order even though the broker sees only **one JMS consumer**. Therefore, when testing, you must log the **business-execution thread** as well, not just the consumer count reported by the broker.
 
-## 4. Prefetch và consumer window: message có thể “rời hàng chờ” mà chưa xử lý
+## 4. Prefetch and Consumer Window: Messages Can “Leave the Queue” Before Processing
 
-### 4.1 Classic: prefetch là số message broker cấp trước cho consumer
+### 4.1 Classic: Prefetch Is the Number of Messages the Broker Pre-Dispatches to a Consumer
 
-Trong ActiveMQ Classic, consumer có thể giữ nhiều message trong bộ đệm phía client do **prefetch**. Giả sử có hai worker A/B, mỗi worker xử lý lần lượt:
+In ActiveMQ Classic, a consumer can hold multiple messages in its client-side buffer due to **prefetch**. Suppose two workers A and B each process messages sequentially:
 
 ```text
-Queue nhận: M1 M2 M3 M4 M5 M6
-Consumer A được dispatch/prefetch: [M1 M2 M3 M4]
-Consumer B mới kết nối:         [M5 M6]
+Queue receives: M1 M2 M3 M4 M5 M6
+Consumer A gets dispatched/prefetched: [M1 M2 M3 M4]
+Consumer B connects later:             [M5 M6]
 
-A đang xử lý M1; M2 M3 M4 đã in-flight nhưng handler A chưa xử lý.
-B xử lý M5 và M6 xong trước khi A xử lý M2.
+A is processing M1; M2 M3 M4 are already in-flight though handler A has not processed them yet.
+B finishes processing M5 and M6 before A processes M2.
 ```
 
-Đây là ví dụ **có thể xảy ra** khi prefetch lớn, không mô tả thuật toán phân phối bắt buộc của mọi phiên bản Classic. Message trong buffer A **không phải message còn sẵn để B tự động lấy**, dù A chậm. Khi A chết hoặc kết nối bị broker đóng, những message chưa ACK có thể quay lại để giao tiếp.
+This is an example of **what can happen** when prefetch is large, not a mandatory distribution algorithm across all Classic versions. Messages in A's buffer are **not available for B to take automatically**, even if A is slow. When A dies or its connection is closed by the broker, unACKed messages can return for redelivery.
 
-Đặt prefetch nhỏ khi cần giảm số message in-flight trên mỗi consumer:
+Set a small prefetch when you need to reduce in-flight messages per consumer:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -139,80 +139,80 @@ prefetch.setQueuePrefetch(1);
 factory.setPrefetchPolicy(prefetch);
 ```
 
-Đây là cấu hình **ActiveMQ Classic client**. Prefetch `1` thường hữu ích khi quan sát thứ tự, phân phối giữa worker, hoặc mỗi job tốn nhiều giây, nhưng có thể làm giảm throughput với network latency lớn. Prefetch nhỏ **không biến nhiều consumer thành một consumer** và cũng không hứa FIFO hoàn tất.
+This is an **ActiveMQ Classic client** configuration. A prefetch of `1` is often helpful when observing ordering, distributing work across workers, or when each job takes several seconds, though it can reduce throughput under high network latency. A small prefetch **does not turn multiple consumers into one consumer**, nor does it promise in-order completion.
 
-### 4.2 Artemis: consumer window/credit không phải số lượng message
+### 4.2 Artemis: Consumer Window/Credit Is Not a Message Count
 
-Artemis điều tiết message đến client bằng **consumer credits/window**, trong đó `consumerWindowSize` thường là **ngưỡng byte**, khác với `queuePrefetch` dạng số message của Classic. Cách đặt trên Artemis JMS client, tùy nhánh client:
+Artemis throttles messages to the client via **consumer credits/window**, where `consumerWindowSize` is typically a **byte threshold**, unlike Classic's message-count `queuePrefetch`. How to set it on an Artemis JMS client, depending on the client branch:
 
 ```java
-// Ví dụ riêng cho Artemis JMS/Jakarta client tương thích.
+// Example specific to the compatible Artemis JMS/Jakarta client.
 org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory factory =
         new org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory(
                 "tcp://127.0.0.1:61616");
 factory.setConsumerWindowSize(0);
 ```
 
-Giá trị `0` thường được dùng để hạn chế **client-side buffering/prefetch**, giúp message không nằm đợi hàng loạt ở phía consumer. Không suy luận rằng `0` đồng nghĩa **không thể nhận message**, hoặc `1024` đồng nghĩa 1.024 message. Cần đối chiếu phiên bản Artemis, protocol/Core/JMS, kích thước message và thông số acceptor.
+A value of `0` is commonly used to restrict **client-side buffering/prefetch**, preventing messages from piling up in batches on the consumer side. Do not infer that `0` means **cannot receive messages**, or that `1024` means 1,024 messages. Check the Artemis version, Core/JMS protocol, message sizes, and acceptor parameters.
 
-### 4.3 Đánh đổi: công bằng, độ trễ và throughput
+### 4.3 Trade-offs: Fairness, Latency, and Throughput
 
-| Thiết lập | Lợi ích thường gặp | Đánh đổi/rủi ro |
+| Setting | Typical Benefits | Trade-offs/Risks |
 |---|---|---|
-| Prefetch/window cao | Ít chờ round-trip, throughput tốt với message nhỏ/handler nhanh | Worker chậm giữ nhiều in-flight; failover phải xử lý nhiều message đang cấp phát; thứ tự hoàn tất khó đoán |
-| Prefetch/window thấp | Ít message nằm đệm, dễ chia việc lại, log nhận gần với xử lý thật hơn | Tăng giao tiếp mạng/credit; throughput có thể giảm |
-| Nhiều consumer | Tăng năng lực xử lý job độc lập | Mất thứ tự hoàn tất toàn queue |
-| Một consumer tuần tự | Đơn giản hóa ordering ở consumer | Throughput bị giới hạn bởi một worker; failover/retry vẫn có thể đảo trạng thái |
+| High prefetch/window | Fewer round-trip waits, good throughput for small messages/fast handlers | Slow workers hold many in-flight messages; failover must handle many allocated messages; completion order harder to predict |
+| Low prefetch/window | Fewer buffered messages, easier redistribution, receive logs closer to actual processing | Increases network/credit chatter; throughput may drop |
+| Multiple consumers | Increases capacity for independent jobs | Loses queue-wide completion order |
+| One sequential consumer | Simplifies consumer-side ordering | Throughput limited by a single worker; failover/retry can still invert state |
 
-**Cách đo:** lấy số message pending, delivering/in-flight, số consumer, `START`/`COMMIT` theo từng worker và latency từ enqueue đến commit. Chỉ nhìn queue depth có thể tưởng message “đã biến mất” khi thực ra nó đang in-flight trong client.
+**How to measure:** capture pending count, delivering/in-flight count, consumer count, `START`/`COMMIT` per worker, and latency from enqueue to commit. Looking only at queue depth can make it seem as though messages “disappeared” when they are actually in-flight on the client.
 
-## 5. Priority: message nào được chọn trước?
+## 5. Priority: Which Message Is Chosen First?
 
-### 5.1 JMS message priority là 0–9, không phải consumer priority
+### 5.1 JMS Message Priority Is 0–9, Not Consumer Priority
 
-JMS định nghĩa mức ưu tiên message **0 đến 9**, mặc định thường là `4`. Producer có thể gửi:
+JMS defines message priority levels **0 through 9**, defaulting typically to `4`. A producer can send:
 
 ```java
-// Chữ ký chuẩn JMS 1.1: send(message, deliveryMode, priority, timeToLive).
+// Standard JMS 1.1 signature: send(message, deliveryMode, priority, timeToLive).
 producer.send(normal, DeliveryMode.PERSISTENT, 4, 0L);
 producer.send(urgent, DeliveryMode.PERSISTENT, 9, 0L);
 ```
 
-Nếu cả hai message còn chờ trong broker và cơ chế broker **thực sự ưu tiên message**, urgent có thể được dispatch trước normal **dù được enqueue sau**. Đây là chủ đích khi chọn priority, nên không còn có thể yêu cầu FIFO tuyệt đối cho tất cả message trong queue.
+If both messages are still waiting in the broker and the broker mechanism **actually prioritizes messages**, `urgent` can be dispatched before `normal` **even though it was enqueued later**. This is intentional when using priority, so you can no longer demand strict FIFO for all messages in the queue.
 
-Trong **ActiveMQ Classic**, cần chú ý policy **`prioritizedMessages`** cho destination. Ví dụ thêm đoạn sau vào `policyEntries` đang có trong `activemq.xml`:
+In **ActiveMQ Classic**, pay attention to the **`prioritizedMessages`** destination policy. For example, add the following inside existing `policyEntries` in `activemq.xml`:
 
 ```xml
 <policyEntry queue="lab.ordering.>"
              prioritizedMessages="true"/>
 ```
 
-Đây là **một phần tử**, không phải toàn bộ `activemq.xml`. Phải ghép vào policy hiện có, tránh trùng/mâu thuẫn pattern, restart/reload theo phiên bản và kiểm tra policy match queue thực tế. Chỉ gọi `producer.setPriority(9)` không đủ để suy rằng một broker Classic đang cấu hình mặc định sẽ reorder ngay toàn backlog.
+This is **a single element**, not the entire `activemq.xml`. It must be merged into the existing policy, avoiding duplicate/conflicting patterns, restarted/reloaded per version, and verified to match the actual queue. Merely calling `producer.setPriority(9)` is not enough to assume a default-configured Classic broker will immediately reorder the entire backlog.
 
-Artemis cũng có xử lý **JMS message priority** theo các mức ưu tiên; cơ chế lưu/chọn message và tương tác với paging/scheduled message/consumer credits có thể khác Classic. Hãy kiểm thử trên bản Artemis thật và **không** chép thuộc tính XML `prioritizedMessages` của Classic vào `broker.xml` Artemis.
+Artemis also handles **JMS message priority** across priority levels; its storage/selection mechanism and interaction with paging/scheduled messages/consumer credits may differ from Classic. Test on the actual Artemis version and do **not** copy Classic's `prioritizedMessages` XML attribute into Artemis's `broker.xml`.
 
-### 5.2 Message đã dispatch không bị “rút lại” chỉ vì ưu tiên cao xuất hiện
+### 5.2 Already-Dispatched Messages Are Not “Recalled” Just Because Higher Priority Arrives
 
 ```text
-t0: M1 (priority 4) đã được gửi tới client A và nằm trong prefetch buffer.
-t1: M2 (priority 9) đến broker.
-t2: Broker có thể ưu tiên M2 trong tập pending phù hợp.
-t3: A vẫn có quyền xử lý M1 đã nhận; M2 không thể bắt nó hủy công việc.
+t0: M1 (priority 4) has already been sent to client A and sits in the prefetch buffer.
+t1: M2 (priority 9) arrives at the broker.
+t2: The broker may prioritize M2 among eligible pending messages.
+t3: A still processes the M1 it already received; M2 cannot force it to abort work.
 ```
 
-Priority tác động mạnh tới **chọn message khi broker dispatch**, không tạo khả năng preempt một thao tác nghiệp vụ đang chạy. Message ưu tiên thấp có thể hoàn tất trước ưu tiên cao đã xuất hiện sau; hoặc message cao có thể hoàn tất trước message thấp được enqueue trước nếu còn pending.
+Priority strongly affects **message selection during broker dispatch**, not preempting an already-running business operation. A lower-priority message can finish before a higher-priority message that arrived later; or a higher-priority message can finish before an earlier-enqueued lower-priority message if the latter is still pending.
 
-### 5.3 Đừng nhầm với consumer priority
+### 5.3 Do Not Confuse with Consumer Priority
 
-**Consumer priority** (cơ chế riêng của broker/client, ví dụ Classic `consumer.priority`) ưu tiên **consumer nào** được dispatch; **JMS message priority** ưu tiên **message nào**. Có thể kết hợp, nhưng **không có công thức tổng** mặc định giữa hai loại.
+**Consumer priority** (a broker/client-specific mechanism, e.g., Classic's `consumer.priority`) prioritizes **which consumer** receives dispatches; **JMS message priority** prioritizes **which message** is chosen. They can be combined, but there is **no default combined formula** across the two.
 
-Một rủi ro thực tế là **starvation**: nếu liên tục có nhiều message priority 9, các message priority 4 có thể chờ lâu hơn kỳ vọng. Với công việc có deadline, có thể cần **queue riêng cho SLO riêng**, quota, chính sách tuổi message hoặc scheduler ở tầng ứng dụng, thay vì dùng priority 9 cho mọi thứ.
+A practical risk is **starvation**: if many priority-9 messages arrive continuously, priority-4 messages may wait longer than expected. For work with deadlines, you may need **separate queues per SLO**, quotas, message-age policies, or application-level schedulers instead of setting priority 9 on everything.
 
-## 6. Rollback/redelivery: message cũ có thể quay lại sau message mới
+## 6. Rollback/Redelivery: Older Messages Can Return After Newer Ones
 
-### 6.1 Điểm gãy thứ tự
+### 6.1 Order Breakage Point
 
-Xét consumer A/B:
+Consider consumers A and B:
 
 ```mermaid
 sequenceDiagram
@@ -221,30 +221,30 @@ sequenceDiagram
     participant B as Consumer B
     Q->>A: E1
     Q->>B: E2
-    A->>A: Xử lý E1 thất bại
+    A->>A: Processing E1 fails
     A-->>Q: rollback E1
     B-->>Q: commit E2
-    Note over Q: E1 chờ redelivery (có thể có delay)
+    Note over Q: E1 waits for redelivery (possibly with delay)
     Q->>B: E3
     B-->>Q: commit E3
     Q->>A: Redeliver E1
     A-->>Q: commit E1
 ```
 
-Ở đây **thứ tự hoàn tất = E2, E3, E1** dù thứ tự enqueue ban đầu là E1, E2, E3. Nếu E2 yêu cầu state từ E1, cả hai worker có thể gặp lỗi nghiệp vụ. Khi E1 quay lại sau rollback, không thể coi nó như “sự kiện mới hơn” chỉ vì lần nhận sau.
+Here, **completion order = E2, E3, E1** even though the initial enqueue order was E1, E2, E3. If E2 requires state from E1, both workers can run into business errors. When E1 returns after rollback, it cannot be treated as a “newer event” just because it was received later.
 
-**`JMSRedelivered`** và **`JMSXDeliveryCount`** giúp quan sát redelivery khi provider hỗ trợ, nhưng chúng không thay thế `eventId` và sequence nghiệp vụ. Hai message vật lý cùng `eventId` do producer retry có thể đều báo lần giao đầu tiên.
+**`JMSRedelivered`** and **`JMSXDeliveryCount`** help observe redeliveries when supported by the provider, but they do not replace `eventId` and business sequence. Two physical messages with the same `eventId` caused by a producer retry can both report being on their first delivery.
 
-### 6.2 Rollback khác gì không ACK?
+### 6.2 How Does Rollback Differ from Not ACKing?
 
-- Trong **SESSION_TRANSACTED**, `session.rollback()` hủy các thao tác nhận/gửi chưa commit thuộc JMS transaction đó; message nhận có thể được giao lại theo policy.
-- Nếu consumer **chết/mất kết nối** trước commit, broker phải phát hiện session không còn khả dụng rồi xử lý các delivery chưa ACK.
-- Trong **CLIENT_ACKNOWLEDGE**, `message.acknowledge()` thường mang tính cộng dồn đối với session; nó không tương đương rollback của transacted session.
-- Nếu handler **commit DB trước JMS**, lỗi ở JMS commit có thể gây duplicate business attempt sau redelivery; cần idempotency. Nếu **JMS commit trước DB**, lỗi DB có thể làm message biến mất khỏi queue mà nghiệp vụ chưa xảy ra.
+- In **SESSION_TRANSACTED**, `session.rollback()` cancels uncommitted receives/sends belonging to that JMS transaction; received messages can be redelivered according to policy.
+- If a consumer **crashes/loses connection** before committing, the broker must detect that the session is no longer available and then handle the unACKed deliveries.
+- In **CLIENT_ACKNOWLEDGE**, `message.acknowledge()` is typically cumulative across the session; it is not equivalent to a transacted session's rollback.
+- If the handler **commits the DB before JMS**, a failure on the JMS commit can cause a duplicate business attempt after redelivery; idempotency is required. If **JMS commits before the DB**, a DB failure can make the message vanish from the queue without the business work happening.
 
-### 6.3 Classic: policy redelivery phía client ảnh hưởng thời điểm và thứ tự
+### 6.3 Classic: Client-Side Redelivery Policy Affects Timing and Ordering
 
-Với ActiveMQ Classic JMS client, ví dụ:
+With the ActiveMQ Classic JMS client, for example:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -259,13 +259,13 @@ redelivery.setMaximumRedeliveries(3);
 redelivery.setUseExponentialBackOff(false);
 ```
 
-Các giá trị là ví dụ **lab**: sau lỗi có thể chờ trước khi giao lại, tối đa số lượt redelivery do client policy điều khiển. Hành vi gửi **poison ACK** và DLQ của Classic sau vượt ngưỡng còn phụ thuộc broker/dead-letter strategy. Không nhầm `maximumRedeliveries=3` với “tổng cộng đúng ba lần xử lý” trong mọi hoàn cảnh; lần giao ban đầu và các lần redelivery phải được đếm theo API/metric thực tế.
+These values are **lab** examples: after a failure it can wait before redelivering, with the maximum number of redeliveries controlled by the client policy. Classic's behavior of sending a **poison ACK** and routing to a DLQ after exceeding the threshold also depends on the broker/dead-letter strategy. Do not confuse `maximumRedeliveries=3` with “exactly three total processing attempts” in all circumstances; the initial delivery and redeliveries must be counted according to actual APIs/metrics.
 
-**Không bảo đảm** redelivery được đặt lại chính xác trước mọi message mới, hay giữ vị trí tuyệt đối của nó trong queue. Prefetch, nhiều worker, delay và policy lỗi có thể làm E1 trở lại sau E2.
+**There is no guarantee** that a redelivered message is placed strictly ahead of all newer messages or retains its exact position in the queue. Prefetch, multiple workers, delays, and failure policies can cause E1 to return after E2.
 
-### 6.4 Artemis: cấu hình redelivery ở address settings
+### 6.4 Artemis: Configuring Redelivery in Address Settings
 
-Với Artemis, ví dụ **đoạn con** bên trong phần `<address-settings>` đã tồn tại:
+With Artemis, an example **sub-fragment** inside an existing `<address-settings>` section:
 
 ```xml
 <address-setting match="lab.ordering.#">
@@ -275,53 +275,53 @@ Với Artemis, ví dụ **đoạn con** bên trong phần `<address-settings>` �
 </address-setting>
 ```
 
-Để message thực sự được chuyển DLQ theo policy, **address/queue DLQ phải tồn tại hoặc được cấu hình auto-create phù hợp** và quyền xử lý phải hợp lệ. Đây là syntax của Artemis, **không** áp vào `activemq.xml` Classic. Delay/retry/DLQ bảo vệ vận hành và giúp tránh vòng lỗi quá nhanh, nhưng có thể khiến các event sau vượt event trước về thời điểm hoàn tất.
+For messages to actually move to the DLQ under this policy, **the DLQ address/queue must exist or be configured for appropriate auto-creation** and permissions must be valid. This is Artemis syntax—do **not** apply it to Classic's `activemq.xml`. Delay/retry/DLQ protects operations and avoids tight failure loops, but can allow later events to overtake earlier ones in completion time.
 
-**Poison message và thứ tự:** nếu E1 liên tục rollback, một hệ thống giữ tuyệt đối thứ tự toàn queue có thể bị kẹt; cho E2/E3 đi tiếp giúp throughput nhưng có thể vi phạm phụ thuộc nghiệp vụ. Quyết định này phải thể hiện rõ trong yêu cầu: **block theo key**, chuyển DLQ có đối soát, hay bù trừ/version-check; không để broker tự quyết định correctness của domain.
+**Poison messages and ordering:** if E1 rolls back repeatedly, a system enforcing strict queue-wide order can stall; letting E2/E3 proceed helps throughput but may violate business dependencies. That trade-off must be explicitly captured in requirements: **block per key**, move to DLQ with reconciliation, or compensate/version-check; do not let the broker implicitly decide domain correctness.
 
-## 7. Failover: thứ tự có thể thay đổi dù broker đã lưu persistent
+## 7. Failover: Ordering Can Change Even When the Broker Persists Messages
 
-### 7.1 Consumer failover (một worker chết)
+### 7.1 Consumer Failover (One Worker Dies)
 
 Timeline:
 
 ```text
-t0: Broker dispatch E1, E2 cho A; E3 cho B.
-t1: A xử lý E1 rồi commit DB, nhưng chưa JMS commit.
-t2: A mất kết nối; B xử lý xong E3.
-t3: Broker phát hiện A mất session; E1/E2 chưa ACK có thể được giao lại.
-t4: B nhận lại E1 hoặc E2 theo broker/redelivery policy.
-t5: E1 có thể được thực thi lại; DB phải chống lặp.
+t0: Broker dispatches E1, E2 to A; E3 to B.
+t1: A processes E1 and commits DB, but has not yet JMS-committed.
+t2: A loses connection; B finishes processing E3.
+t3: Broker detects A's lost session; unACKed E1/E2 can be redelivered.
+t4: B receives E1 or E2 again per broker/redelivery policy.
+t5: E1 may be executed again; the DB must prevent duplicate effects.
 ```
 
-Khi worker A biến mất, thông thường message chưa ACK không được coi đã xử lý; broker tìm cách giao lại. **Thời điểm** nhận biết lỗi không cố định. Với TCP half-open hoặc worker bị pause, A có thể tiếp tục thao tác ngoài broker trong khi broker đã xem phiên nhận mất hiệu lực và chọn worker B.
+When worker A disappears, unACKed messages are normally not treated as processed; the broker seeks to redeliver them. **The timing** of failure detection is not fixed. With TCP half-open sockets or a paused worker, A may continue operating outside the broker while the broker has already invalidated A's receiving session and chosen worker B.
 
-Không có một cờ JMS nào tạo **fencing token** cho database. Nếu đòi hỏi chỉ owner còn sống được ghi, cần kiểm tra lease/fencing tại storage, hoặc làm xử lý **idempotent/optimistic versioning** theo nghiệp vụ.
+No JMS flag creates a **fencing token** for the database. If you require that only the live owner can write, you need storage-level lease/fencing checks or business-level **idempotent/optimistic versioning** handling.
 
-### 7.2 Broker failover (node ActiveMQ chết)
+### 7.2 Broker Failover (An ActiveMQ Node Dies)
 
-Đây là vấn đề khác với một consumer chết:
+This is a different issue from a consumer dying:
 
-- **Classic:** client có thể sử dụng failover transport, ví dụ URI `failover:(tcp://host-a:61616,tcp://host-b:61616)?randomize=false`. Nhưng đó chỉ là **cấu hình client thử kết nối lại**; việc hai host có chia sẻ/replicate store và chuyển quyền broker an toàn hay không phải do topology HA đảm bảo.
-- **Artemis:** failover phụ thuộc HA shared-store/replication, live/backup, client reconnect và cấu hình cluster. Không suy rằng hai broker cùng có queue tên giống nhau sẽ giữ cùng tập message hoặc cùng global order.
-- **Cả hai:** session/consumer cũ có thể bị tái lập; message chưa ACK có thể redeliver, in-flight thay đổi, transaction outcome ở thời điểm lỗi có thể không xác định từ phía ứng dụng.
+- **Classic:** clients can use the failover transport, e.g., URI `failover:(tcp://host-a:61616,tcp://host-b:61616)?randomize=false`. However, that is only **a client configuration to attempt reconnection**; whether the two hosts share/replicate their store and transfer broker authority safely must be guaranteed by the HA topology.
+- **Artemis:** failover depends on shared-store/replication HA, live/backup setup, client reconnect, and cluster configuration. Do not assume two brokers with the same queue name preserve the same message set or global order.
+- **Both:** old sessions/consumers may be re-established; unACKed messages may be redelivered, in-flight state changes, and transaction outcomes at the moment of failure may be indeterminate from the application's perspective.
 
-**Persistent ≠ FIFO xuyên failover.** Persistent hỗ trợ khả năng không mất message theo store/HA cấu hình, chứ không cam kết message được xử lý đúng một lần và theo đúng thứ tự nghiệp vụ qua sự cố.
+**Persistent ≠ FIFO across failover.** Persistence supports durability against message loss according to the store/HA configuration; it does not promise that messages are processed exactly once and in strict business order across failures.
 
-### 7.3 Hai nguồn thay đổi thứ tự thường bị bỏ qua
+### 7.3 Two Commonly Overlooked Sources of Reordering
 
-1. **Duplicate sau commit không chắc chắn:** E1 đã commit database rồi nhận lại. Nếu consumer không dedupe, một update cũ có thể **ghi đè** state version mới.
-2. **Producer retry/transaction recovery:** producer thấy timeout dù broker có thể đã commit E1; gửi lại E1 sau khi E2 đã vào queue làm thứ tự vật lý `E1, E2, E1`, khác hoàn toàn sự kiện logic `version=1, version=2`.
+1. **Duplicate after uncertain commit:** E1 committed to the database and is then redelivered. If the consumer does not deduplicate, an old update can **overwrite** a newer versioned state.
+2. **Producer retry/transaction recovery:** the producer observes a timeout even though the broker actually committed E1; resending E1 after E2 has entered the queue creates physical order `E1, E2, E1`, completely different from the logical events `version=1, version=2`.
 
-Do đó **bảo vệ thứ tự ở business storage** phải có cả **sequence/version** và **định danh/idempotency**.
+Therefore, **ordering protection in business storage** must have both **sequence/version** and **identity/idempotency**.
 
-## 8. Lab Java JMS Classic: quan sát các thứ tự khác nhau
+## 8. Java JMS Classic Lab: Observing Different Orders
 
-Lab gồm **một producer** có thể gửi các message cùng priority hoặc xen kẽ priority 4/9, và **hai consumer** chạy ở hai JVM. Mỗi consumer có transaction JMS riêng, thời gian xử lý riêng, prefetch tùy chỉnh và tùy chọn rollback một job ở lần giao đầu tiên.
+The lab consists of **one producer** that can send messages with uniform priority or interleaved priorities 4/9, and **two consumers** running in two JVMs. Each consumer has its own JMS transaction, processing time, configurable prefetch, and an option to roll back one job on its first delivery.
 
-**Điều kiện:** JDK 17, Gradle 8.x, **ActiveMQ Classic 5.x** đang nghe OpenWire tại `tcp://127.0.0.1:61616`. Các thao tác chỉ dùng **queue lab** `lab.ordering.jobs` hoặc tên được chỉ định qua `LAB_QUEUE`, không tác động queue production.
+**Prerequisites:** JDK 17, Gradle 8.x, **ActiveMQ Classic 5.x** listening on OpenWire at `tcp://127.0.0.1:61616`. Operations use only the **lab queue** `lab.ordering.jobs` or the name specified via `LAB_QUEUE`, without touching production queues.
 
-### 8.1 Cấu trúc Gradle
+### 8.1 Gradle Structure
 
 ```text
 ordering-lab/
@@ -364,11 +364,11 @@ application {
 }
 ```
 
-Phiên bản cố định để minh họa API, không khẳng định là phiên bản mới nhất. Trong production cần đánh giá compatibility và bản vá bảo mật tương ứng Classic/client.
+Versions are pinned to illustrate the API, with no claim that they are the latest releases. In production, evaluate compatibility and security patches for the corresponding Classic/client versions.
 
-### 8.2 Mã nguồn Java đầy đủ
+### 8.2 Full Java Source Code
 
-Tạo `src/main/java/lab/OrderingLab.java`:
+Create `src/main/java/lab/OrderingLab.java`:
 
 ```java
 package lab;
@@ -469,7 +469,7 @@ public final class OrderingLab {
                 System.out.printf("SEND job=%s seq=%d priority=%d%n",
                         jobId, i, priority);
             }
-            session.commit(); // Chỉ sau commit message mới được chốt lên broker.
+            session.commit(); // Only after commit are messages finalized on the broker.
             System.out.println("PRODUCER JMS COMMITTED count=" + count);
         } finally {
             producer.close();
@@ -533,20 +533,20 @@ public final class OrderingLab {
 }
 ```
 
-**Cách đọc mẫu:** `sourceSequence` ghi thứ tự producer định gửi; `JMSPriority` cho biết priority broker/client cung cấp; `JMSRedelivered` và `JMSXDeliveryCount` hỗ trợ chẩn đoán retry. Timestamp của `START` và `JMS_COMMIT` là thời điểm log của process; nếu chạy trên nhiều host, đồng hồ có thể lệch. **`JMS_COMMIT` không có nghĩa đã commit database** vì code lab chỉ mô phỏng xử lý bằng `Thread.sleep`.
+**How to read the output:** `sourceSequence` records the order the producer intended to send; `JMSPriority` shows the priority provided by the broker/client; `JMSRedelivered` and `JMSXDeliveryCount` assist in diagnosing retries. The timestamps on `START` and `JMS_COMMIT` are the process's log times; if running across multiple hosts, clocks may drift. **`JMS_COMMIT` does not mean a database commit occurred**, because the lab code merely simulates processing with `Thread.sleep`.
 
-### 8.3 Build và chạy hai consumer
+### 8.3 Build and Run Two Consumers
 
-Tại thư mục dự án, sau khi cài Gradle:
+In the project directory, after installing Gradle:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ./gradlew installDist
 ```
 
-Trên Windows dùng `.\gradlew.bat installDist`. `installDist` tạo script trong `build/install/ordering-lab/bin/` để mở **hai JVM riêng biệt**; các biến môi trường `LAB_QUEUE`, `QUEUE_PREFETCH`, `WORK_MS`, `FAIL_FIRST_JOB` phải đặt riêng trong terminal của worker tương ứng.
+On Windows, use `.\gradlew.bat installDist`. `installDist` generates scripts in `build/install/ordering-lab/bin/` to launch **two separate JVMs**; environment variables `LAB_QUEUE`, `QUEUE_PREFETCH`, `WORK_MS`, and `FAIL_FIRST_JOB` must be set separately in each worker's terminal.
 
-**Linux/macOS — ba terminal:**
+**Linux/macOS — three terminals:**
 
 ```bash
 # Terminal A:
@@ -559,11 +559,11 @@ export WORK_MS=200
 export QUEUE_PREFETCH=1
 ./build/install/ordering-lab/bin/ordering-lab work B
 
-# Terminal C (sau khi hai worker đã sẵn sàng):
+# Terminal C (after both workers are ready):
 ./build/install/ordering-lab/bin/ordering-lab send 12 uniform
 ```
 
-**Windows PowerShell — các terminal tương đương:**
+**Windows PowerShell — equivalent terminals:**
 
 ```powershell
 # Terminal A:
@@ -580,7 +580,7 @@ $env:QUEUE_PREFETCH = "1"
 .\build\install\ordering-lab\bin\ordering-lab.bat send 12 uniform
 ```
 
-Kết quả minh họa, **không phải lịch trình bắt buộc**:
+Illustrative output, **not a mandatory schedule**:
 
 ```text
 SEND job=job-001 seq=1 priority=4
@@ -596,39 +596,39 @@ PRODUCER JMS COMMITTED count=12
 ... JMS_COMMIT worker=A job=job-001
 ```
 
-Quan sát sự khác nhau giữa `sourceSequence` trên dòng `START` và thứ tự `JMS_COMMIT`. Trong phép thử có hai consumer và thời gian xử lý không đều, thứ tự hoàn tất thường khác thứ tự producer gửi.
+Observe the difference between `sourceSequence` on the `START` lines and the order of `JMS_COMMIT`. In a test with two consumers and uneven processing times, completion order typically differs from producer send order.
 
-### 8.4 Thử tác động của prefetch
+### 8.4 Testing the Effect of Prefetch
 
-Lặp lại bài với **queue lab trống mới**, ví dụ đặt `LAB_QUEUE=lab.ordering.prefetch` trong cả ba terminal. Cho A khởi động trước và chờ kết nối, đặt `QUEUE_PREFETCH=20` cho A; B kết nối muộn hơn, rồi gửi một lô `send 30 uniform`. So sánh số message `START`/`JMS_COMMIT` theo worker và metric **delivering/in-flight**.
+Repeat the exercise with a **new empty lab queue**, for example setting `LAB_QUEUE=lab.ordering.prefetch` in all three terminals. Start A first and wait for it to connect, setting `QUEUE_PREFETCH=20` for A; connect B later, then send a batch `send 30 uniform`. Compare the `START`/`JMS_COMMIT` counts per worker and the **delivering/in-flight** metric.
 
-Nếu A được broker dispatch nhiều message từ trước, B có thể phải chờ dù A xử lý chậm. Với prefetch 1, broker thường có cơ hội phân phối message tiếp cho consumer đang sẵn sàng sớm hơn. **Không biến nhận xét này thành bảo đảm 50/50**: hành vi còn phụ thuộc lúc subscribe, transaction, thời gian xử lý và dispatch policy.
+If the broker dispatches many messages to A up front, B may have to wait even though A is slow. With prefetch 1, the broker usually has a chance to distribute the next message to an available consumer sooner. **Do not turn this observation into a 50/50 guarantee**: behavior also depends on subscription timing, transactions, processing duration, and dispatch policy.
 
-### 8.5 Thử message priority
+### 8.5 Testing Message Priority
 
-Đầu tiên bật `prioritizedMessages="true"` ở policy Classic thích hợp như mục 5.1, rồi tạo queue lab **sạch** như `lab.ordering.priority`. **Gửi message khi chưa có consumer**:
+First enable `prioritizedMessages="true"` on the appropriate Classic policy as in Section 5.1, then create a **clean** lab queue such as `lab.ordering.priority`. **Send messages while no consumer is connected**:
 
 ```bash
 ./build/install/ordering-lab/bin/ordering-lab send 12 mixed
 ```
 
-Tiếp theo mới khởi động **một consumer** với `QUEUE_PREFETCH=1` để quan sát thứ tự `START`. Các message số chẵn có priority 9 và số lẻ priority 4. Khi policy priority đã thực sự được áp dụng và toàn bộ message còn pending, một số message được gửi **sau** có priority 9 có thể được dispatch **trước** message priority 4.
+Next, start **one consumer** with `QUEUE_PREFETCH=1` to observe `START` order. Even-numbered messages have priority 9 and odd-numbered messages have priority 4. Once the priority policy is genuinely active and all messages are still pending, some **later-sent** priority-9 messages may be dispatched **before** priority-4 messages.
 
-Vì việc lập chỉ mục/dispatch priority phụ thuộc phiên bản và timing, **không yêu cầu chính xác chuỗi 2,4,6,…,1,3,5,… ở mọi môi trường**. Nếu kết quả không đổi, kiểm tra policy thật sự match queue, thời điểm queue được tạo và các message đã in-flight chưa, trước khi kết luận broker bỏ qua priority.
+Because priority indexing/dispatch depends on version and timing, **do not require the exact sequence 2,4,6,…,1,3,5,… across all environments**. If the outcome does not change, check whether the policy actually matches the queue, when the queue was created, and whether messages were already in-flight before concluding the broker ignores priority.
 
-### 8.6 Thử rollback và failover
+### 8.6 Testing Rollback and Failover
 
-**Rollback:** dùng queue mới `lab.ordering.rollback`, đặt `FAIL_FIRST_JOB=job-003` trong terminal worker và phát `send 8 uniform`. Lần nhận đầu của `job-003` sẽ được rollback; theo dõi lần nhận lại có `redelivered=true` và số lần nhận nếu provider cung cấp. Trong một số tình huống, `job-004` hoặc job sau có thể commit trước `job-003`. Cẩn thận: nếu cả hai worker đặt cùng `FAIL_FIRST_JOB` thì redelivery có thể đi qua worker khác; `JMSRedelivered` là chỉ báo quan sát chứ không phải mã xác định thứ tự.
+**Rollback:** use a new queue `lab.ordering.rollback`, set `FAIL_FIRST_JOB=job-003` in a worker terminal, and run `send 8 uniform`. The first receipt of `job-003` will be rolled back; watch the redelivery with `redelivered=true` and delivery count if the provider supplies it. In some scenarios, `job-004` or a later job may commit before `job-003`. Caution: if both workers set the same `FAIL_FIRST_JOB`, redelivery may go to the other worker; `JMSRedelivered` is an observational indicator, not an ordering identifier.
 
-**Failover consumer:** dùng queue sạch, đặt `WORK_MS=20000` cho worker A, bắt đầu A và B, gửi vài message. Sau khi A in `START` cho một job nhưng chưa commit, **dừng cưỡng bức đúng process A trong lab** rồi quan sát B tiếp tục nhận/re-deliver khi broker phát hiện session A mất. Đừng dùng phép thử trên queue thật; một lần dừng bằng Ctrl+C có thể là shutdown trật tự chứ không mô phỏng hoàn toàn việc process bị kill hoặc mất mạng.
+**Consumer failover:** use a clean queue, set `WORK_MS=20000` for worker A, start A and B, and send a few messages. After A prints `START` for a job but before it commits, **force-stop only process A in the lab** and observe B continue receiving/re-delivering once the broker detects A's session loss. Do not run this test on a real queue; stopping with Ctrl+C may perform a graceful shutdown rather than fully simulating a killed process or network loss.
 
-**Failover broker:** chỉ làm với môi trường đã được cấu hình HA thực sự. Ghi lại log `START`/`JMS_COMMIT`, queue depth, in-flight và version ở DB; so sánh trước/sau failover. Không giả lập HA bằng cách chạy hai broker rời rạc có cùng queue name rồi khẳng định message sẽ được bảo toàn.
+**Broker failover:** run only in an environment with genuine HA configured. Record `START`/`JMS_COMMIT` logs, queue depth, in-flight count, and DB versions; compare before and after failover. Do not fake HA by running two independent brokers with the same queue name and claiming messages will be preserved.
 
-## 9. Thiết kế đúng thứ tự theo khóa nghiệp vụ mà vẫn song song
+## 9. Designing Per-Business-Key Ordering While Keeping Parallelism
 
-### 9.1 Message grouping: giữ affinity theo `orderId`
+### 9.1 Message Grouping: Preserving Affinity by `orderId`
 
-Nếu doanh nghiệp cần **E1/E2/E3 của cùng order** được một worker xử lý tuần tự nhưng các order khác chạy song song, cân nhắc **message groups** với JMS property `JMSXGroupID`:
+If the business requires **E1/E2/E3 of the same order** to be processed sequentially by one worker while other orders run in parallel, consider **message groups** using the JMS property `JMSXGroupID`:
 
 ```java
 TextMessage e2 = session.createTextMessage("OrderAddressChanged");
@@ -639,21 +639,21 @@ e2.setStringProperty("JMSXGroupID", "order-17");
 producer.send(e2);
 ```
 
-Những message cùng group có thể được broker gán affinity về một consumer theo implementation, còn các group khác có thể chạy trên consumer khác. Nhưng:
+Messages in the same group can be given consumer affinity by the broker per its implementation, while other groups can run on other consumers. However:
 
-- Grouping **không tự tạo transaction nghiệp vụ** xuyên nhiều message.
-- Nếu consumer giữ message group rồi crash/rollback, ownership và redelivery có thể chuyển; cần kiểm tra behavior theo broker.
-- Một group có lưu lượng rất lớn có thể làm **một worker quá tải** trong khi worker khác rảnh.
-- Nếu nhiều producer tạo version và gửi sai thứ tự ngay từ đầu, grouping không tự sửa logic domain.
+- Grouping **does not automatically create a business transaction** across multiple messages.
+- If the consumer holding a message group crashes or rolls back, ownership and redelivery can shift; verify behavior per broker.
+- One high-volume group can **overload a single worker** while other workers sit idle.
+- If multiple producers generate versions and send them out of order from the start, grouping does not fix domain logic on its own.
 
-Classic và Artemis đều có hỗ trợ message grouping, nhưng quy tắc quản lý group/consumer và giới hạn riêng cần kiểm thử theo broker/version. **Không đặt toàn bộ message cùng một `JMSXGroupID`** nếu mục tiêu là mở rộng song song.
+Both Classic and Artemis support message grouping, though specific group/consumer management rules and limits must be tested per broker/version. **Do not put all messages into the same `JMSXGroupID`** if the goal is parallel scaling.
 
-### 9.2 Database version check: invariant quan trọng hơn lịch dispatch
+### 9.2 Database Version Check: Invariant Matters More Than Dispatch Schedule
 
-Giả sử có bảng `order_projection(order_id, version, status)`. Consumer nhận event version `v`. Có thể áp cập nhật có điều kiện:
+Suppose there is a table `order_projection(order_id, version, status)`. The consumer receives an event with version `v`. A conditional update can be applied:
 
 ```sql
--- Giả sử row cho order_id đã tồn tại với version >= 0.
+-- Assume a row for order_id already exists with version >= 0.
 UPDATE order_projection
 SET version = :incoming_version,
     status  = :incoming_status
@@ -662,105 +662,105 @@ WHERE order_id = :order_id
 RETURNING version;
 ```
 
-Nếu `UPDATE` trả **1 row**, version kế tiếp được áp hợp lệ trong transaction. Nếu **0 row**, phải phân biệt:
+If `UPDATE` returns **1 row**, the next version was validly applied within the transaction. If **0 rows**, you must distinguish:
 
-1. Version hiện có **≥ incoming_version**: event cũ/trùng, có thể đánh dấu idempotent đã xử lý sau khi xác nhận đúng `eventId` và trạng thái.
-2. Version hiện có **< incoming_version - 1**: đang **thiếu event trước**; chưa nên ACK như đã áp thành công. Cần buffer/pending store, retry có backoff hoặc quy trình đồng bộ snapshot/reconciliation.
-3. Chưa có row: kiểm tra thứ tự tạo aggregate, dữ liệu mất hoặc event đầu tiên chưa được nhận; không tự tạo row từ event giữa chuỗi nếu schema không cho phép.
+1. Existing version **≥ incoming_version**: stale/duplicate event; can be marked idempotently processed after confirming `eventId` and state match.
+2. Existing version **< incoming_version - 1**: **missing a prior event**; should not ACK as successfully applied. Needs a buffer/pending store, retry with backoff, or snapshot sync/reconciliation workflow.
+3. No row exists yet: check aggregate creation order, lost data, or whether the first event has not arrived yet; do not synthesize a row from a mid-sequence event if the schema forbids it.
 
-**Không rollback liên tục mỗi vài mili giây để chờ event thiếu:** nó có thể tạo vòng retry nóng hoặc poison message, đặc biệt nếu E1 đã thất lạc. Cần bộ đệm có giới hạn, timeouts, alert và phương án phục hồi dữ liệu. Nếu nhiều consumer cập nhật cùng key, transaction DB/unique key hoặc optimistic locking là nơi bảo vệ invariant bất chấp thứ tự delivery.
+**Do not roll back continuously every few milliseconds waiting for a missing event:** this can cause a hot retry loop or poison message, especially if E1 was lost. You need bounded buffering, timeouts, alerts, and a data recovery plan. If multiple consumers update the same key, a DB transaction/unique key or optimistic locking is what protects the invariant regardless of delivery order.
 
-### 9.3 Khi thứ tự hoàn tất còn quan trọng hơn thứ tự nhận
+### 9.3 When Completion Order Matters More Than Receive Order
 
-Một số hệ thống chấp nhận xử lý **song song** nhưng cần publish kết quả theo thứ tự. Khi đó có thể:
+Some systems allow **parallel** processing but need to publish results in order. In that case, you can:
 
-- Xử lý ở worker song song rồi đưa kết quả vào một **sequencer** theo `orderId` trước khi công bố.
-- Ghi trạng thái theo `version` với điều kiện atomic; kết quả đến muộn bị loại trừ hoặc chờ.
-- Phân vùng theo key với một worker trên mỗi partition và có cơ chế failover/dedupe.
+- Process on parallel workers and feed results into a **sequencer** per `orderId` before publishing.
+- Write state conditionally by `version` atomically; late arrivals are discarded or held.
+- Partition by key with one worker per partition plus failover/dedupe mechanisms.
 
-Cách nào cũng phải trả lời câu hỏi “event v2 đến nhưng v1 chưa bao giờ xuất hiện thì sao?” và “worker cũ vẫn xử lý sau failover thì làm thế nào?”. Broker FIFO không phải lời giải cho hai trường hợp này.
+Every approach must answer: “what if event v2 arrives and v1 never shows up?” and “what if the old worker keeps processing after failover?”. Broker FIFO is not the answer to those two cases.
 
-## 10. Quan sát thực tế: log nào chứng minh điều gì?
+## 10. Practical Observation: Which Logs Prove What?
 
-Một phép thử ordering tốt cần log cùng các thuộc tính:
+A good ordering test should log these attributes together:
 
 ```text
 eventId, aggregateId/orderId, sourceSequence, JMSMessageID,
-JMSPriority, JMSRedelivered, JMSXDeliveryCount (nếu có),
+JMSPriority, JMSRedelivered, JMSXDeliveryCount (if available),
 workerId, brokerDestination, enqueueSentAt, startAt,
 dbCommitAt, jmsCommitAt, outcome
 ```
 
-Không đưa mật khẩu/PII vào log. Timestamp từ nhiều máy có thể lệch: dùng UTC, đồng bộ clock và khi cần hãy dựa vào **sequence nghiệp vụ** hoặc database commit order để suy luận chắc hơn timestamp log.
+Do not put passwords/PII into logs. Timestamps across multiple hosts can skew: use UTC, synchronize clocks, and when needed rely on **business sequence** or database commit order for stronger inference than log timestamps.
 
-| Metric/dấu hiệu | Diễn giải đúng |
+| Metric/Signal | Proper Interpretation |
 |---|---|
-| **Queue size/pending** tăng | Producer nhanh hơn consumer hoặc có tắc nghẽn; không chứng minh thứ tự nào sai |
-| **Delivering/in-flight** cao | Nhiều message đã dispatch nhưng chưa ACK; prefetch cao hoặc handler chậm có thể góp phần |
-| **JMSRedelivered/JMSXDeliveryCount** | Cho biết lịch sử giao lại của delivery theo provider, không phải duplicate logic toàn nghiệp vụ |
-| **Dequeue/ACK rate** | Cho biết tốc độ broker ghi nhận hoàn tất messaging; chưa phải DB commit rate |
-| **Version conflict / gap count** | Bằng chứng trực tiếp hơn về out-of-order ở tầng domain |
-| **Duplicate event ID** | Phát hiện retry/giao lại có thể tác động nhiều lần nếu không idempotent |
-| **DLQ age/count** | Có event thiếu/lỗi cần phục hồi, quan trọng khi không muốn bỏ lỡ một version |
-| **Failover takeover time** | Thời gian từ mất owner/kết nối đến khi worker mới ACK an toàn |
+| **Queue size/pending** growing | Producers are faster than consumers or there is a bottleneck; does not prove ordering is broken |
+| **Delivering/in-flight** high | Many messages dispatched but unACKed; high prefetch or slow handlers may contribute |
+| **JMSRedelivered/JMSXDeliveryCount** | Indicates delivery retry history per provider, not full business duplicate logic |
+| **Dequeue/ACK rate** | Indicates broker messaging completion rate; not yet DB commit rate |
+| **Version conflict / gap count** | More direct evidence of out-of-order at the domain layer |
+| **Duplicate event ID** | Detects retries/redeliveries that could apply effects multiple times if not idempotent |
+| **DLQ age/count** | Indicates missing/failed events needing recovery, critical when versions cannot be skipped |
+| **Failover takeover time** | Time from owner/connection loss until a new worker safely ACKs |
 
-**Tập trung đo tính đúng của dữ liệu:** queue depth trở về 0 không chứng minh mọi event đã được áp đúng version; có thể một số message đã ACK, hết hạn, bị loại hoặc chuyển DLQ.
+**Focus on measuring data correctness:** queue depth returning to 0 does not prove every event was applied at the right version; some messages may have been ACKed, expired, dropped, or routed to the DLQ.
 
-## 11. Ma trận kiểm thử thứ tự
+## 11. Ordering Test Matrix
 
-| Mã | Thiết lập | Cần quan sát |
+| ID | Setup | What to Observe |
 |---|---|---|
-| O1 | 1 producer, 1 consumer, cùng priority, prefetch 1, không lỗi | So sánh producer sequence với `START`/`JMS_COMMIT` trong điều kiện baseline |
-| O2 | 1 producer, 2 consumer A chậm/B nhanh | Commit order có thể khác enqueue order |
-| O3 | Prefetch cao, A kết nối trước, B đến sau | Nhiều message in-flight phía A; B có thể rảnh |
-| O4 | Prefetch 1, cùng workload với O3 | So sánh công bằng và throughput, không đòi 50/50 |
-| O5 | Classic `prioritizedMessages=true`, gửi mixed priority trước khi consumer kết nối | Message priority cao có thể vượt message thấp còn pending |
-| O6 | Priority cao được publish khi message thấp đã dispatch | Message đã in-flight không bị preempt |
-| O7 | Rollback E1 một lần trong khi E2/E3 đang xử lý | E2/E3 có thể commit trước E1; log redelivery |
-| O8 | Redelivery delay 2 giây, worker khác đang hoạt động | Đo khoảng chờ và sự thay đổi completion order |
-| O9 | Kill consumer trước JMS commit | Đo redelivery/takeover và business duplicate handling |
-| O10 | Broker HA failover đã cấu hình đúng | Đo khôi phục store, in-flight, reconnect, ordering và unknown transaction outcome |
-| O11 | `JMSXGroupID=orderId` + nhiều consumer | Quan sát affinity theo key và takeover khi một worker lỗi |
-| O12 | Event version 3 đến DB trước version 2 | Version check phải từ chối/đợi, không làm DB nhảy sai |
+| O1 | 1 producer, 1 consumer, same priority, prefetch 1, no errors | Compare producer sequence against `START`/`JMS_COMMIT` under baseline conditions |
+| O2 | 1 producer, 2 consumers (slow A / fast B) | Commit order may differ from enqueue order |
+| O3 | High prefetch, A connects first, B arrives later | Many messages in-flight at A; B may sit idle |
+| O4 | Prefetch 1, same workload as O3 | Compare fairness and throughput, without demanding 50/50 |
+| O5 | Classic `prioritizedMessages=true`, send mixed priorities before consumer connects | High-priority messages can overtake pending low-priority ones |
+| O6 | High priority published while low-priority message is already dispatched | In-flight message is not preempted |
+| O7 | Roll back E1 once while E2/E3 are processing | E2/E3 may commit before E1; log redelivery |
+| O8 | Redelivery delay 2 seconds, another worker active | Measure wait interval and completion order shift |
+| O9 | Kill consumer before JMS commit | Measure redelivery/takeover and business duplicate handling |
+| O10 | Properly configured broker HA failover | Measure store recovery, in-flight, reconnect, ordering, and unknown transaction outcome |
+| O11 | `JMSXGroupID=orderId` + multiple consumers | Observe per-key affinity and takeover when one worker fails |
+| O12 | Event version 3 reaches DB before version 2 | Version check must reject/wait, never jump DB state improperly |
 
-Để tránh dữ liệu cũ làm nhiễu phép thử, dùng **queue lab riêng theo từng case** qua `LAB_QUEUE` hoặc xóa đúng queue test khi chắc chắn không cần dữ liệu. Ghi lại broker/client version, policy, số worker, prefetch/window, send mode, priority và thứ tự khởi động. Không suy rộng từ một lần chạy duy nhất.
+To prevent stale data from polluting tests, use a **dedicated lab queue per case** via `LAB_QUEUE` or delete the specific test queue when you are sure the data is unneeded. Record broker/client versions, policies, worker counts, prefetch/window, send mode, priority, and startup order. Do not generalize from a single run.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-| Nhận định sai | Diễn giải đúng |
+| Misconception | Correct Interpretation |
 |---|---|
-| “Queue FIFO nên DB chắc chắn commit FIFO.” | FIFO dispatch có điều kiện; nhiều consumer/async handler có thể commit đảo thứ tự. |
-| “Prefetch chỉ là tối ưu tốc độ, không liên quan thứ tự.” | Prefetch thay đổi message đã cấp phát và in-flight, ảnh hưởng thời điểm nhận, phân phối và failover. |
-| “Đặt prefetch=1 là có global order.” | Vẫn có nhiều consumer, rollback, priority, nhiều producer và DB commit khác nhau. |
-| “Priority 9 chắc chắn hoàn tất trước priority 4.” | Priority tác động chọn message pending; không preempt message đã giao hoặc handler đang chạy. |
-| “JMSPriority và consumer.priority là cùng một loại.” | Một bên chọn **message**, một bên (extension) ưu tiên **consumer**. |
-| “Rollback tự đưa message về vị trí cũ.” | Redelivery policy/delay và các consumer khác có thể thay đổi thứ tự quan sát. |
-| “Persistent đảm bảo order qua broker failover.” | Persistent hỗ trợ độ bền; session recovery/in-flight/duplicate vẫn cần kiểm thử. |
-| “Một consumer là đủ để luôn giữ version đúng.” | Producer có thể gửi sai thứ tự hoặc retry event cũ; cần version/sequence check. |
-| “Message grouping chính là exactly-once.” | Grouping hỗ trợ affinity, không loại duplicate hay bảo vệ transaction DB. |
+| “The queue is FIFO so the DB will definitely commit FIFO.” | FIFO dispatch is conditional; multiple consumers or async handlers can commit out of order. |
+| “Prefetch is just a speed optimization, unrelated to order.” | Prefetch changes allocated and in-flight messages, affecting receive timing, distribution, and failover. |
+| “Setting prefetch=1 gives global order.” | Multiple consumers, rollbacks, priority, multiple producers, and differing DB commits still exist. |
+| “Priority 9 definitely completes before priority 4.” | Priority affects pending message selection; it does not preempt already-dispatched messages or running handlers. |
+| “JMSPriority and consumer.priority are the same thing.” | One selects the **message**, while the other (extension) prioritizes the **consumer**. |
+| “Rollback automatically puts the message back in its old spot.” | Redelivery policy/delay and other consumers can alter the observed order. |
+| “Persistent guarantees order across broker failover.” | Persistence supports durability; session recovery, in-flight messages, and duplicates still require testing. |
+| “One consumer is enough to always keep versions right.” | Producers can send out of order or retry old events; version/sequence checks are required. |
+| “Message grouping equals exactly-once.” | Grouping supports affinity; it does not eliminate duplicates or protect DB transactions. |
 
-## 13. Bài tập áp dụng và checklist thiết kế
+## 13. Applied Exercises and Design Checklist
 
-**Bài tập:**
+**Exercises:**
 
-1. Với E1, E2, E3 đã enqueue theo thứ tự, A mất 10 giây xử lý E1 còn B mất 0,1 giây cho E2/E3. Vẽ riêng **dispatch timeline** và **DB commit timeline**. Nêu điều kiện để E2 không ghi đè trạng thái E1.
-2. Tăng prefetch Classic từ 1 lên 50 khi consumer A kết nối trước B. Dự đoán và đo sự khác biệt ở **in-flight**, không chỉ queue size.
-3. Broker có 10 message priority 4 chờ; sau đó gửi một message priority 9. Khi nào priority 9 có thể được giao trước? Khi nào không?
-4. Rollback E1 rồi để E2 commit. Nếu E2 yêu cầu version 1, tại sao ACK E2 ngay có thể làm mất tính đúng? Thiết kế một pending/retry strategy có giới hạn.
-5. Sau failover, producer gửi lại E1 mặc dù E2 đã commit. Giải thích vì sao `JMSMessageID` không đủ để loại trùng và thiết kế kiểm tra `eventId`/`version`.
-6. Với 1.000 khách hàng, mỗi khách 10 sự kiện có thứ tự và không phụ thuộc khách khác, bạn chọn một exclusive consumer toàn queue hay group theo `customerId`? Đánh giá hotspot và cách đo throughput.
-7. Giả sử message `version=5` đến nhưng DB mới có `version=2`. Liệt kê ít nhất ba khả năng (đến sớm, event 3/4 thất lạc, filter/TTL/DLQ) và cách phát hiện.
+1. With E1, E2, E3 enqueued in order, A takes 10 seconds to process E1 while B takes 0.1 seconds each for E2/E3. Draw separate **dispatch** and **DB commit timelines**. State the conditions so E2 does not overwrite E1's state.
+2. Increase Classic prefetch from 1 to 50 when consumer A connects before B. Predict and measure the difference in **in-flight**, not just queue size.
+3. A broker has 10 priority-4 messages waiting; then a priority-9 message is sent. When can priority 9 be delivered first? When can it not?
+4. Roll back E1 and let E2 commit. If E2 requires version 1, why can ACKing E2 immediately break correctness? Design a bounded pending/retry strategy.
+5. After failover, the producer resends E1 even though E2 has already committed. Explain why `JMSMessageID` is insufficient for deduplication and design an `eventId`/`version` check.
+6. With 1,000 customers, each with 10 ordered events independent of other customers, would you choose a queue-wide exclusive consumer or group by `customerId`? Evaluate hotspots and how to measure throughput.
+7. Suppose message `version=5` arrives while the DB only has `version=2`. List at least three possibilities (early arrival, lost events 3/4, filter/TTL/DLQ) and how to detect them.
 
-**Checklist nghiệm thu:**
+**Acceptance Checklist:**
 
-- [ ] Đã xác định rõ thứ tự cần giữ là **enqueue**, **dispatch** hay **business commit theo key/version**.
-- [ ] Mọi event quan trọng có `eventId`, `aggregateId` và sequence/version nghiệp vụ.
-- [ ] Có phép thử với **hai consumer tốc độ khác nhau** và log start/commit tách biệt.
-- [ ] Đã đo Classic prefetch hoặc Artemis consumer window cùng các metric in-flight/pending.
-- [ ] Nếu dùng message priority, đã bật/kiểm tra broker policy tương ứng và chấp nhận khả năng reordering/starvation.
-- [ ] Đã thử rollback, redelivery delay, consumer crash và HA failover theo topology thực.
-- [ ] DB có idempotency + version check; không mặc định dựa vào queue FIFO để bảo vệ invariant.
-- [ ] Có chiến lược cho event đến trước, thiếu version, retry độc, DLQ và phục hồi.
-- [ ] Không nhầm JMS message priority với consumer priority hoặc message grouping.
+- [ ] Clearly defined whether the required order is **enqueue**, **dispatch**, or **business commit per key/version**.
+- [ ] Every important event carries `eventId`, `aggregateId`, and business sequence/version.
+- [ ] Tested with **two consumers at different speeds** and separate start/commit logs.
+- [ ] Measured Classic prefetch or Artemis consumer window alongside in-flight/pending metrics.
+- [ ] If using message priority, enabled/verified the corresponding broker policy and accepted potential reordering/starvation.
+- [ ] Tested rollback, redelivery delay, consumer crash, and HA failover matching the real topology.
+- [ ] DB has idempotency + version checks; does not rely by default on queue FIFO to protect invariants.
+- [ ] Strategy exists for early-arriving events, missing versions, poison retries, DLQ, and recovery.
+- [ ] Did not confuse JMS message priority with consumer priority or message grouping.
 
-**Kết luận:** Trên ActiveMQ Classic và Artemis, thứ tự **enqueue**, **dispatch**, **bắt đầu xử lý** và **commit nghiệp vụ** không phải một khái niệm. **Nhiều consumer** làm phát sinh song song; **prefetch/window** giữ message in-flight trước khi ứng dụng xử lý; **priority** có thể chọn message đến sau trước message cũ; **rollback/redelivery** và **failover** có thể khiến message cũ xuất hiện lại, chậm hoặc lặp. Nếu nghiệp vụ yêu cầu đúng thứ tự theo thực thể, hãy dùng **sequence/version + idempotency ở database**, kết hợp grouping hoặc phân vùng khi cần — thay vì coi FIFO của broker là một giao dịch bảo đảm thứ tự đầu-cuối.
+**Conclusion:** On ActiveMQ Classic and Artemis, **enqueue**, **dispatch**, **processing start**, and **business commit** order are not the same concept. **Multiple consumers** introduce parallelism; **prefetch/window** holds in-flight messages before the application processes them; **priority** can select later arrivals ahead of older messages; **rollback/redelivery** and **failover** can cause older messages to reappear, arrive late, or duplicate. If the business requires per-entity ordering, use **sequence/version + idempotency in the database**, combined with grouping or partitioning when needed—rather than treating broker FIFO as an end-to-end ordering transaction guarantee.

@@ -1,32 +1,32 @@
-# Kiểm tra quyền đọc URL và nguồn nội dung được phép tải trong Backstage
+# Controlling URL Read Permissions and Allowed Content Sources in Backstage
 
-## 1. Vì sao backend cần giới hạn nguồn được phép đọc?
+## 1. Why Must the Backend Restrict Readable Sources?
 
-Backstage backend thường phải tải nội dung từ những hệ thống bên ngoài để xử lý Catalog entity, tài liệu API, metadata và các tệp được tham chiếu trong descriptor. Ví dụ, một `catalog-info.yaml` có thể nằm trong Git repository; một API entity có thể lấy OpenAPI definition từ URL; một placeholder `$text`, `$json` hoặc `$yaml` có thể yêu cầu backend tải nội dung từ một nguồn khác.
+The Backstage backend frequently fetches content from external systems to process Catalog entities, API documentation, metadata, and files referenced inside descriptors. For example, a `catalog-info.yaml` may reside in a Git repository; an API entity may fetch an OpenAPI definition from a URL; or a `$text`, `$json`, or `$yaml` placeholder may instruct the backend to load content from another source.
 
-Khả năng đọc URL này giúp **Software Catalog** kết nối nhiều nguồn dữ liệu, nhưng cũng tạo ra một ranh giới bảo mật quan trọng: request được thực hiện từ máy chủ Backstage, nơi có thể truy cập mạng nội bộ, dịch vụ cloud, database proxy hoặc các endpoint chứa thông tin nhạy cảm. Nếu người dùng hoặc dữ liệu không tin cậy có thể khiến backend đọc URL tùy ý, hệ thống có nguy cơ bị lạm dụng để truy cập tài nguyên mà người dùng không thể truy cập trực tiếp.
+This URL-reading capability lets the **Software Catalog** connect many data sources, but also creates a critical security boundary: requests originate from the Backstage server, which may have access to internal networks, cloud services, database proxies, or endpoints containing sensitive information. If untrusted users or data can make the backend fetch arbitrary URLs, the system risks being abused to reach resources users cannot access directly.
 
-Trong module **DEVOPS_BACKSTAGE**, Catalog là nền tảng cho metadata sở hữu, Software Templates, TechDocs và các tích hợp DevOps. Backend cần đọc đúng nguồn catalog và tài liệu được tổ chức phê duyệt, đồng thời giới hạn những đích mạng có thể được truy cập bằng credential của backend.
+In the **DEVOPS_BACKSTAGE** module, the Catalog underpins ownership metadata, Software Templates, TechDocs, and DevOps integrations. The backend must read organization-approved catalog and documentation sources while restricting which network destinations can be reached using the backend's credentials.
 
-Backstage cung cấp cấu hình `backend.reading.allow` để khai báo các host và đường dẫn mà URL reader mặc định được phép đọc. Đây là **allowlist nguồn đọc ở backend**, không phải danh sách entity được phép ingest và cũng không phải permission của từng người dùng.
+Backstage provides the `backend.reading.allow` configuration to declare hosts and paths that the default URL reader is allowed to fetch. This is a **backend read source allowlist**, not a list of entities permitted for ingestion and not a per-user permission check.
 
-## 2. Phân biệt ba lớp kiểm soát
+## 2. Distinguishing Three Control Layers
 
-Khi một URL được dùng trong Catalog, cần xác định lớp nào đang kiểm soát nó:
+When a URL is used in the Catalog, identify which layer governs it:
 
-| Cơ chế | Cấu hình | Kiểm soát điều gì? |
+| Mechanism | Configuration | What It Controls |
 | --- | --- | --- |
-| URL reader allowlist | `backend.reading.allow` | Host/path mà backend được phép tải nội dung qua generic URL reader |
-| Catalog entity rules | `catalog.rules` hoặc `catalog.locations[].rules` | Kind entity được phép ingest từ nguồn Catalog |
-| Backstage permission system | Permission policy và permission của plugin | Người dùng nào được thực hiện một hành động Catalog/API cụ thể |
+| URL reader allowlist | `backend.reading.allow` | Hosts/paths the backend may fetch via the generic URL reader |
+| Catalog entity rules | `catalog.rules` or `catalog.locations[].rules` | Entity kinds permitted for ingestion from a Catalog source |
+| Backstage permission system | Permission policies and plugin permissions | Which users may perform a specific Catalog/API action |
 
-Ví dụ: `backend.reading.allow` có thể cho phép backend đọc `catalog.example.com/backstage/org.yaml`. Catalog rules quyết định descriptor trong file đó có thể đưa `Group`, `Component` hay `Template` vào Catalog hay không. Permission policy quyết định người dùng có được gọi một API như location analysis hay thực hiện thao tác Catalog được bảo vệ hay không.
+For example, `backend.reading.allow` may allow the backend to read `catalog.example.com/backstage/org.yaml`. Catalog rules decide whether descriptors inside that file can ingest `Group`, `Component`, or `Template` entities into the Catalog. Permission policies decide whether a user can call an API like location analysis or perform protected Catalog actions.
 
-Ba cơ chế này bổ sung cho nhau. Cho phép một host không có nghĩa mọi entity từ host đó đều hợp lệ; cho phép một kind entity không có nghĩa backend được tải URL bất kỳ; và đăng nhập thành công không tự cấp quyền cho mọi hành động.
+These three mechanisms complement each other. Allowing a host does not mean every entity from that host is valid; allowing an entity kind does not mean the backend may fetch arbitrary URLs; and being signed in does not automatically grant permission for every action.
 
-## 3. Cấu hình `backend.reading.allow`
+## 3. Configuring `backend.reading.allow`
 
-Allowlist được khai báo trong phần `backend.reading` của cấu hình ứng dụng mà backend sử dụng:
+The allowlist is declared in the `backend.reading` section of the application configuration used by the backend:
 
 ```yaml
 backend:
@@ -36,13 +36,13 @@ backend:
       - host: '*.docs.example.org'
 ```
 
-Mỗi phần tử khai báo một host được phép. `host` có thể là hostname cụ thể hoặc wildcard cho subdomain theo cú pháp được hỗ trợ. Ví dụ `*.docs.example.org` là dạng wildcard subdomain; các mẫu wildcard ở giữa hostname như `prod.*.example.org` không hợp lệ.
+Each entry declares an allowed host. `host` can be a specific hostname or a subdomain wildcard in supported syntax. For example, `*.docs.example.org` is a valid subdomain wildcard; mid-hostname wildcards like `prod.*.example.org` are invalid.
 
-Với hostname cụ thể, chỉ thêm host mà backend thực sự cần đọc. Tránh thêm domain quá rộng hoặc wildcard bao phủ nhiều hệ thống không cùng mức độ tin cậy. Allowlist nên phản ánh nguồn nội dung có chủ sở hữu và mục đích rõ ràng, ví dụ kho catalog nội bộ, máy chủ schema hoặc domain tài liệu đã được duyệt.
+For specific hostnames, add only hosts the backend genuinely needs to read. Avoid overly broad domains or wildcards spanning multiple systems with different trust levels. The allowlist should reflect content sources with clear ownership and purpose, such as an internal catalog store, schema server, or approved documentation domain.
 
-### Giới hạn đường dẫn bằng `paths`
+### Restricting Paths with `paths`
 
-Có thể giới hạn thêm các path được phép trên một host:
+You can further restrict allowed paths on a host:
 
 ```yaml
 backend:
@@ -57,24 +57,24 @@ backend:
           - /asyncapi/
 ```
 
-Với cấu hình này, backend chỉ được generic URL reader đọc các đường dẫn thuộc vùng `/backstage/` trên `catalog.example.com`, và `/openapi/` hoặc `/asyncapi/` trên `schemas.example.net`. Path được so khớp theo ranh giới segment: `/openapi/` bao phủ chính path đó và các path con, không nên hiểu nó là chuỗi prefix tùy ý khớp cả `/openapi-malicious/`. Nếu bỏ `paths`, tất cả path trên host đã cho phép có thể được đọc.
+With this configuration, the generic URL reader may only read paths under `/backstage/` on `catalog.example.com`, and `/openapi/` or `/asyncapi/` on `schemas.example.net`. Paths match on segment boundaries: `/openapi/` covers that path and its subpaths, and should not be treated as an arbitrary string prefix matching `/openapi-malicious/`. If `paths` is omitted, any path on the allowed host can be read.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| URL | Kết quả với rule `host: catalog.example.com`, `paths: ['/backstage/']` |
+| URL | Result with `host: catalog.example.com`, `paths: ['/backstage/']` |
 | --- | --- |
-| `https://catalog.example.com/backstage/org.yaml` | Được phép theo host/path |
-| `https://catalog.example.com/backstage/groups/team.yaml` | Được phép theo host/path |
-| `https://catalog.example.com/openapi/schema.yaml` | Bị từ chối vì path không nằm trong allowlist |
-| `https://other.example.com/backstage/org.yaml` | Bị từ chối vì host không khớp |
+| `https://catalog.example.com/backstage/org.yaml` | Allowed by host/path |
+| `https://catalog.example.com/backstage/groups/team.yaml` | Allowed by host/path |
+| `https://catalog.example.com/openapi/schema.yaml` | Rejected because path is outside allowlist |
+| `https://other.example.com/backstage/org.yaml` | Rejected because host does not match |
 
-Quy tắc host/path chỉ quyết định URL có thuộc phạm vi đọc được cấu hình hay không. Kết nối còn có thể thất bại vì DNS, TLS, network egress, authentication, response status hoặc nội dung không hợp lệ.
+Host/path rules only determine whether the URL falls within the configured read scope. Connections can still fail due to DNS, TLS, network egress, authentication, response status, or invalid content.
 
-## 4. Tích hợp nguồn chuẩn và generic URL reader
+## 4. Standard Source Integrations vs. Generic URL Reader
 
-Backstage có các integration reader cho những nền tảng source control quen thuộc, chẳng hạn GitHub, GitLab hoặc Azure DevOps. Khi integration tương ứng được cấu hình, reader có thể hiểu URL của nền tảng đó và sử dụng credential được cấp ở backend để đọc nội dung private repository.
+Backstage includes integration readers for common source control platforms such as GitHub, GitLab, and Azure DevOps. When the corresponding integration is configured, the reader understands URLs for that platform and uses backend-configured credentials to read private repository content.
 
-Ví dụ cấu hình GitHub integration:
+Example GitHub integration configuration:
 
 ```yaml
 integrations:
@@ -83,17 +83,17 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-`GITHUB_TOKEN` cần được cấp từ secret manager hoặc môi trường chạy backend, với quyền đọc tối thiểu đối với repository cần thiết. Không đặt token trong URL, `catalog-info.yaml`, annotations hoặc frontend configuration.
+`GITHUB_TOKEN` must be supplied from a secret manager or backend runtime environment, with least-privilege read access to required repositories. Never place tokens in URLs, `catalog-info.yaml`, annotations, or frontend configuration.
 
-`backend.reading.allow` chủ yếu dùng để cho phép các URL nằm ngoài những integration point mà Backstage đã biết, ví dụ một domain schema nội bộ hoặc một máy chủ tài liệu riêng. Khi dùng generic reader cho nguồn như vậy, cần khai báo host/path tương ứng trong allowlist.
+`backend.reading.allow` is primarily for allowing URLs outside Backstage's known integration points, such as an internal schema domain or private documentation server. When using the generic reader for such sources, declare the corresponding host/path in the allowlist.
 
-Không nên thêm mọi host tích hợp vào `backend.reading.allow` theo thói quen. Hãy dùng integration reader phù hợp cho nguồn có hỗ trợ tích hợp và chỉ mở allowlist cho những nguồn generic thực sự cần thiết. Đồng thời, không giả định một URL chỉ vì nằm trong GitHub/GitLab sẽ tự động được đọc: URL phải thuộc định dạng mà reader tích hợp hỗ trợ, backend phải có quyền truy cập và network phải thông suốt.
+Do not add every integrated host to `backend.reading.allow` out of habit. Use the proper integration reader for supported platforms and open the allowlist only for generic sources that genuinely require it. Also, do not assume a URL will automatically be readable just because it is on GitHub/GitLab: the URL must match formats supported by the integration reader, the backend must have access rights, and network connectivity must allow it.
 
-## 5. Những nơi URL reader được sử dụng
+## 5. Where the URL Reader Is Used
 
-URL reader không chỉ phục vụ `catalog.locations`. Một số chức năng khác của Backstage cũng có thể yêu cầu backend tải nội dung từ URL.
+The URL reader does not only serve `catalog.locations`. Several other Backstage features may ask the backend to load content from URLs.
 
-### Static catalog location
+### Static Catalog Locations
 
 ```yaml
 catalog:
@@ -102,11 +102,11 @@ catalog:
       target: https://catalog.example.com/backstage/org.yaml
 ```
 
-Backend đọc file YAML tại URL để tìm các entity descriptor hoặc một `Location` entity liệt kê các target con. URL phải được reader tương ứng hỗ trợ và thuộc phạm vi nguồn được phép.
+The backend reads the YAML file at the URL to find entity descriptors or a `Location` entity listing child targets. The URL must be supported by the corresponding reader and fall within permitted sources.
 
-### Placeholder trong entity descriptor
+### Placeholders in Entity Descriptors
 
-Descriptor có thể tham chiếu nội dung ngoài bằng `$text`, `$json` hoặc `$yaml`. Ví dụ:
+Descriptors can reference external content via `$text`, `$json`, or `$yaml`. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -121,17 +121,17 @@ spec:
     $text: https://schemas.example.net/openapi/payments.yaml
 ```
 
-Ở đây, Catalog cần tải file OpenAPI để thay thế placeholder trong entity. Nếu URL không thuộc integration reader đã cấu hình hoặc host/path không được allow, bước đọc sẽ thất bại. Quy tắc allowlist cần tính tới cả URL gốc lẫn những URL tham chiếu mà descriptor có thể kéo theo.
+Here, the Catalog must fetch the OpenAPI file to substitute the placeholder in the entity. If the URL does not match a configured integration reader or an allowed host/path, the read step fails. Allowlist rules must account for both root URLs and referenced URLs pulled in by descriptors.
 
-### Những plugin backend khác
+### Other Backend Plugins
 
-TechDocs hoặc plugin nội bộ cũng có thể dùng `UrlReaderService` để tải nội dung nguồn. Khi đánh giá một plugin, cần xác định nó dùng integration reader nào, generic URL reader nào và cấu hình host/path nào đang áp dụng. Không nên giả định giới hạn chỉ được áp dụng cho Catalog.
+TechDocs or internal plugins may also use `UrlReaderService` to fetch source content. When evaluating a plugin, determine which integration reader or generic URL reader it uses and which host/path configs apply. Never assume restrictions apply only to the Catalog.
 
-## 6. Phân biệt URL source và file source
+## 6. Distinguishing URL Sources and File Sources
 
-`backend.reading.allow` kiểm soát các URL được đọc qua generic URL reader. Với `type: file`, backend đọc file từ filesystem; việc cho phép URL không quyết định quyền đọc file local.
+`backend.reading.allow` controls URLs read via the generic URL reader. For `type: file`, the backend reads files from the filesystem; allowing URLs does not govern local file read access.
 
-Ví dụ file location trong môi trường phát triển:
+Example file location in a development environment:
 
 ```yaml
 catalog:
@@ -140,13 +140,13 @@ catalog:
       target: ../../examples/catalog-info.yaml
 ```
 
-Đường dẫn tương đối được phân giải theo working directory/runtime của backend. Vì vậy, một file tồn tại trên máy developer có thể không tồn tại trong container. Cần giới hạn thư mục được mount, quyền đọc của user chạy backend và không để location trỏ tới file cấu hình hoặc secret.
+Relative paths are resolved against the backend's working directory/runtime. Thus, a file present on a developer's machine may not exist in the container. Restrict mounted directories and filesystem read permissions of the backend user, and never let locations point to config files or secrets.
 
-File location phù hợp chủ yếu cho local development, test và dữ liệu ví dụ. Với dữ liệu production, ưu tiên nguồn Git hoặc kho nội dung được quản trị có audit trail, trừ khi kiến trúc triển khai có lý do rõ ràng để dùng filesystem.
+File locations are suited mainly for local development, testing, and sample data. For production data, prefer Git sources or governed content repositories with audit trails, unless the deployment architecture has an explicit reason to use the filesystem.
 
-## 7. Ví dụ allowlist hoàn chỉnh cho portal nội bộ
+## 7. Complete Allowlist Example for an Internal Portal
 
-Giả sử portal cần đọc metadata từ một kho catalog nội bộ và OpenAPI definitions từ một máy chủ schema. Cấu hình có thể như sau:
+Suppose the portal needs to read metadata from an internal catalog store and OpenAPI definitions from a schema server. Configuration could look like:
 
 ```yaml
 backend:
@@ -170,36 +170,36 @@ catalog:
       target: https://catalog.example.com/backstage/org-catalog.yaml
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Generic reader được phép đọc các file trong vùng `/backstage/` của `catalog.example.com`.
-- Generic reader được phép đọc OpenAPI definitions trong vùng `/openapi/` của `schemas.example.net`.
-- GitHub URL được xử lý qua integration reader đã cấu hình; token chỉ tồn tại trong môi trường backend.
-- Catalog location khai báo một nguồn cụ thể để ingest. Allowlist không tự đăng ký location và không tự quét các repository khác.
+- The generic reader is allowed to read files under `/backstage/` on `catalog.example.com`.
+- The generic reader is allowed to read OpenAPI definitions under `/openapi/` on `schemas.example.net`.
+- GitHub URLs are handled via the configured integration reader; the token exists only in the backend environment.
+- The Catalog location declares one specific source to ingest. The allowlist does not register locations automatically or crawl other repositories.
 
-Trong production, nên quản lý allowlist như cấu hình hạ tầng: review thay đổi, kiểm soát người có quyền chỉnh sửa và deploy cùng quy trình backend. Một wildcard rộng có thể vô tình cho phép nhiều host mà đội vận hành không dự định tin cậy.
+In production, manage the allowlist like infrastructure configuration: review changes, restrict who can edit it, and deploy via the backend rollout workflow. A broad wildcard can accidentally expose many hosts that operations never intended to trust.
 
-## 8. Allowlist không phải quyền đọc theo từng người dùng
+## 8. An Allowlist Is Not Per-User Read Authorization
 
-Đây là điểm bảo mật quan trọng nhất của chủ đề. `UrlReaderService` hoạt động trong **service context của backend**. Reader sử dụng khả năng truy cập và credential được cấu hình cho backend, không tự động thay mặt người dùng cuối để kiểm tra quyền đọc ở Git provider hoặc hệ thống nội dung.
+This is the most important security takeaway of this topic. `UrlReaderService` operates in the **backend's service context**. The reader uses the network reachability and credentials configured for the backend; it does not automatically act on behalf of the end user to check read permissions on the Git provider or content system.
 
-Ví dụ: người dùng A không có quyền vào một private repository. Nhưng Backstage backend có GitHub token được phép đọc repository đó. Nếu một chức năng cho phép A kích hoạt quá trình phân giải placeholder từ repository private, backend có thể tải nội dung bằng credential của chính nó. Việc URL thuộc allowlist không chứng minh A được phép xem nội dung đó.
+Example: User A lacks access to a private repository. However, the Backstage backend holds a GitHub token authorized to read that repository. If a feature allows User A to trigger placeholder resolution from that private repository, the backend can fetch the content using its own credentials. A URL being in the allowlist does not prove User A is permitted to view that content.
 
-Do đó:
+Therefore:
 
-- Không coi `backend.reading.allow` là permission policy.
-- Không cho phép người dùng không tin cậy tự do cung cấp descriptor hoặc URL để backend đọc bằng credential có quyền cao.
-- Đánh giá những tính năng dùng placeholder `$text`, `$json`, `$yaml` và các API location analysis; nội dung được đọc có thể vượt quá quyền trực tiếp của người dùng.
-- Nếu không chấp nhận mô hình service-context này, cân nhắc vô hiệu hóa hoặc thay thế resolver/placeholder processor liên quan bằng cơ chế có kiểm tra quyền phù hợp.
-- Cấp credential chỉ đọc và giới hạn repository/organization mà backend cần truy cập.
+- Never treat `backend.reading.allow` as a permission policy.
+- Do not let untrusted users freely supply descriptors or URLs for the backend to read using high-privilege credentials.
+- Evaluate features using `$text`, `$json`, `$yaml` placeholders and location analysis APIs; fetched content may exceed a user's direct access rights.
+- If this service-context model is unacceptable, consider disabling or replacing the relevant resolver/placeholder processor with one enforcing appropriate authorization checks.
+- Issue read-only credentials scoped to only the repositories/organizations the backend must access.
 
-Khi permission system được bật, endpoint Catalog location analysis yêu cầu quyền `catalog.location.analyze`. Chỉ cấp quyền này cho người dùng được phép kiểm tra các nguồn tương ứng. Tuy nhiên, quyền gọi endpoint analysis vẫn không biến `UrlReaderService` thành cơ chế delegated user authorization; cần quản lý cả hai lớp.
+When the permission system is enabled, the Catalog location analysis endpoint requires the `catalog.location.analyze` permission. Grant this permission only to users authorized to inspect those sources. Even then, permission to call the analysis endpoint does not turn `UrlReaderService` into delegated user authorization; both layers must be managed.
 
-## 9. Phân biệt allowlist URL với Catalog rules
+## 9. Distinguishing URL Allowlists from Catalog Rules
 
-Catalog rules giới hạn **kind entity** được ingest. Theo cấu hình mặc định được tài liệu Backstage mô tả, Catalog cho phép các kind `Component`, `API` và `Location`; muốn ingest `Group`, `User`, `System`, `Domain` hoặc `Template` thì cần cấu hình rules phù hợp.
+Catalog rules restrict which **entity kinds** are ingested. According to default settings described in Backstage documentation, the Catalog permits `Component`, `API`, and `Location`; to ingest `Group`, `User`, `System`, `Domain`, or `Template`, appropriate rules must be configured.
 
-Ví dụ:
+Example:
 
 ```yaml
 catalog:
@@ -213,111 +213,111 @@ catalog:
         - allow: [Group, System, Domain]
 ```
 
-Rule toàn cục cho phép các kind phổ biến từ các location; rule riêng của location cho phép thêm các kind tổ chức từ nguồn `org.yaml`. Nếu khai báo `catalog.rules`, cấu hình mới thay thế giá trị mặc định, vì vậy cần giữ lại các kind mặc định mà hệ thống vẫn cần ingest.
+Global rules allow common kinds from locations; location-specific rules additionally allow organizational kinds from `org.yaml`. If `catalog.rules` is declared, the new configuration replaces the defaults, so keep any default kinds the system still needs to ingest.
 
-Hai lớp hoạt động độc lập:
+The two layers operate independently:
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Host bị chặn bởi `backend.reading.allow` | Backend không tải được URL qua generic reader, dù Catalog rules có cho phép `Component` |
-| Host được phép nhưng kind bị Catalog rules từ chối | Nội dung có thể được tải, nhưng entity không được ingest |
-| Host và kind đều được phép | Ingestion vẫn cần qua parse, validation và các processor khác |
-| User không có permission gọi endpoint được bảo vệ | Request bị từ chối ở permission layer, độc lập với host allowlist |
+| Host blocked by `backend.reading.allow` | Backend cannot fetch URL via generic reader, even if Catalog rules allow `Component` |
+| Host allowed but kind rejected by Catalog rules | Content can be fetched, but entity is not ingested |
+| Both host and kind allowed | Ingestion still must pass parsing, validation, and other processors |
+| User lacks permission for protected endpoint | Request is rejected at permission layer, independent of host allowlist |
 
-## 10. Rủi ro SSRF và cách phòng vệ
+## 10. SSRF Risks and Defenses
 
-**Server-Side Request Forgery (SSRF)** xảy ra khi một attacker khiến backend gửi request tới đích mà backend có thể truy cập nhưng attacker không được phép truy cập trực tiếp. URL reader là một bề mặt cần kiểm soát vì backend có thể nằm trong network nội bộ và có credential tới hệ thống bên ngoài.
+**Server-Side Request Forgery (SSRF)** occurs when an attacker causes the backend to send requests to destinations the backend can reach but the attacker cannot reach directly. The URL reader is a surface requiring control because the backend may sit inside an internal network and hold credentials to external systems.
 
-Các biện pháp phòng vệ:
+Defenses:
 
-1. **Allowlist tối thiểu:** chỉ khai báo host thật sự cần thiết; thêm `paths` để thu hẹp vùng URL.
-2. **Không cho phép endpoint nhạy cảm:** không đưa cloud instance metadata endpoints, localhost, địa chỉ nội bộ hoặc management endpoint vào allowlist nếu không có yêu cầu đặc biệt và kiểm soát chặt.
-3. **Kiểm soát redirect:** chỉ tin cậy host không có open redirect; kiểm tra redirect chain phải tuân thủ allowlist theo phiên bản URL reader đang dùng.
-4. **Network egress:** dùng firewall, proxy hoặc network policy để backend không thể kết nối tới các subnet và service nhạy cảm ngoài nhu cầu.
-5. **Nguồn có kiểm soát:** ưu tiên Git host/kho nội dung do tổ chức quản lý, có audit trail và quy trình review.
-6. **Credential tối thiểu:** URL reader không nên được cấp token quản trị toàn tổ chức nếu chỉ cần đọc một vài repository.
-7. **Theo dõi và cập nhật dependency:** giữ `@backstage/backend-defaults` cùng các package Backstage ở phiên bản đã vá bảo mật.
+1. **Minimal allowlist:** declare only genuinely required hosts; add `paths` to narrow URL scopes.
+2. **Disallow sensitive endpoints:** never add cloud instance metadata endpoints, localhost, internal addresses, or management endpoints to the allowlist without explicit need and strict controls.
+3. **Control redirects:** trust only hosts free of open redirects; verify redirect chains comply with the allowlist per your URL reader version.
+4. **Network egress:** use firewalls, proxies, or network policies so the backend cannot reach unnecessary sensitive subnets and services.
+5. **Controlled sources:** prefer organization-managed Git hosts/content stores with audit trails and review workflows.
+6. **Least-privilege credentials:** the URL reader should never hold org-wide admin tokens if it only needs to read a few repositories.
+7. **Monitor and patch dependencies:** keep `@backstage/backend-defaults` and Backstage packages on patched versions.
 
-### Lưu ý về lỗ hổng redirect của URL reader
+### Note on URL Reader Redirect Vulnerability
 
-Ngày 21-01-2026, Backstage công bố advisory GHSA-q2x5-4xjx-c6p9 về khả năng SSRF trong `FetchUrlReader`: một host được allowlist nhưng có open redirect có thể chuyển request tới URL nội bộ hoặc nhạy cảm ngoài allowlist ở các phiên bản bị ảnh hưởng. Các phiên bản vá được công bố gồm `@backstage/backend-defaults` 0.12.2, 0.13.2, 0.14.1 và 0.15.0. Đây là các mức vá tương ứng với những nhánh phiên bản được advisory nêu, không phải một phép so sánh số phiên bản chung cho mọi nhánh; hãy đối chiếu dependency thực tế trong lockfile và nâng cấp lên bản vá phù hợp hoặc mới hơn.
+On 2026-01-21, Backstage published advisory GHSA-q2x5-4xjx-c6p9 regarding potential SSRF in `FetchUrlReader`: an allowlisted host with an open redirect could forward requests to internal or sensitive URLs outside the allowlist in affected versions. Published patched versions include `@backstage/backend-defaults` 0.12.2, 0.13.2, 0.14.1, and 0.15.0. These are patched releases corresponding to the version branches listed in the advisory, not a single version comparison across all branches; check your actual dependencies in the lockfile and upgrade to the matching patched release or newer.
 
-Không chỉ dựa vào allowlist để phòng SSRF. Hãy kết hợp phiên bản đã vá, host tin cậy, path giới hạn và network egress controls. Khi Backstage nâng cấp, kiểm tra release notes về cách xác thực redirect chain và thay đổi của URL reader.
+Do not rely on the allowlist alone to prevent SSRF. Combine patched versions, trusted hosts, path restrictions, and network egress controls. During Backstage upgrades, inspect release notes for redirect-chain validation and URL reader changes.
 
-## 11. Quy trình kiểm tra một URL trước khi cho phép
+## 11. Checklist for Reviewing a URL Before Allowing It
 
-Trước khi thêm một host/path vào `backend.reading.allow`, hãy trả lời:
+Before adding a host/path to `backend.reading.allow`, answer:
 
-1. **Ai sở hữu host?** Có thuộc tổ chức hoặc nhà cung cấp đã được phê duyệt không?
-2. **Backend cần đọc nội dung gì?** Chỉ một thư mục catalog, một schema hay toàn bộ host?
-3. **Có integration reader không?** Nếu có, cấu hình integration và credential đúng cách trước khi mở generic allowlist.
-4. **Có thể giới hạn path không?** Chỉ cho phép `/backstage/` hoặc `/openapi/` thay vì toàn bộ host nếu đủ dùng.
-5. **Host có redirect không?** Kiểm tra open redirect và bảo đảm URL reader phiên bản đang chạy xác thực redirect theo allowlist.
-6. **Backend có thể truy cập mạng nhạy cảm nào?** Đảm bảo network policy chặn metadata endpoint, localhost hoặc subnet nội bộ không cần thiết.
-7. **Nội dung có nhạy cảm không?** Nếu backend đọc bằng credential riêng, người dùng kích hoạt thao tác có thể nhận dữ liệu vượt quyền trực tiếp của họ.
-8. **Ai được thay đổi allowlist?** Giới hạn quyền sửa config, yêu cầu review và lưu audit trail.
+1. **Who owns the host?** Does it belong to the organization or an approved vendor?
+2. **What content does the backend need to read?** Just one catalog directory, one schema, or the entire host?
+3. **Is there an integration reader?** If so, configure the integration and credentials properly before opening the generic allowlist.
+4. **Can paths be restricted?** Allow only `/backstage/` or `/openapi/` instead of the entire host if sufficient.
+5. **Does the host redirect?** Check for open redirects and ensure your running URL reader version validates redirects against the allowlist.
+6. **Which sensitive networks can the backend reach?** Ensure network policies block metadata endpoints, localhost, or unnecessary internal subnets.
+7. **Is the content sensitive?** If the backend reads using its own credentials, users triggering the action might receive data beyond their direct permissions.
+8. **Who can modify the allowlist?** Restrict config edit permissions, require review, and keep an audit trail.
 
-Ví dụ kiểm tra thủ công với URL dự kiến:
+Example manual verification for a candidate URL:
 
-| Câu hỏi | Ví dụ kết quả cần có |
+| Question | Example Expected Outcome |
 | --- | --- |
-| Host | `catalog.example.com` thuộc platform team |
-| Path | `/backstage/` chỉ chứa catalog descriptor đã review |
-| Reader | Generic reader hoặc integration reader đã xác định rõ |
-| Authentication | Credential backend chỉ có quyền đọc nguồn này |
-| Redirect | Không có redirect tới host/path không được duyệt |
-| Network | Egress policy chặn metadata và management endpoints |
-| Owner/review | Platform team chịu trách nhiệm và có reviewer |
+| Host | `catalog.example.com` owned by platform team |
+| Path | `/backstage/` contains only reviewed catalog descriptors |
+| Reader | Generic reader or integration reader clearly identified |
+| Authentication | Backend credential has read-only access to this source |
+| Redirect | No redirects to unapproved hosts/paths |
+| Network | Egress policy blocks metadata and management endpoints |
+| Owner/review | Platform team is accountable and a reviewer exists |
 
-Chỉ sau khi các điều kiện này được làm rõ mới đưa host/path vào cấu hình triển khai.
+Only after clarifying these conditions should the host/path be added to deployment configuration.
 
-## 12. Bài thực hành
+## 12. Hands-On Practice
 
-Thực hành trên môi trường development hoặc staging được phép, không sử dụng endpoint metadata hay tài nguyên production nhạy cảm:
+Practice in an authorized development or staging environment without using sensitive production resources or metadata endpoints:
 
-1. Tạo một host thử nghiệm `catalog.example.com` và đặt một descriptor dưới `/backstage/`.
-2. Cấu hình `backend.reading.allow` với host cụ thể và path `/backstage/`.
-3. Khai báo một static `catalog.locations` trỏ tới file descriptor đó; khởi động backend và xác nhận entity được ingest.
-4. Thử đọc một path khác trên cùng host, chẳng hạn `/private/secret.yaml`, và xác nhận URL reader từ chối theo allowlist.
-5. Thử một host khác chưa được allow và xác nhận bị từ chối.
-6. Nếu có GitHub integration, đăng ký một nguồn GitHub private bằng token thử nghiệm chỉ đọc; kiểm tra backend đọc được nguồn qua integration reader.
-7. Thử descriptor có placeholder `$text` tới một URL ngoài allowlist để quan sát lỗi và xác định lớp URL reader gây ra lỗi.
-8. Kiểm tra Catalog rules bằng một descriptor có kind ngoài allowlist; phân biệt lỗi đọc URL với lỗi policy kind.
-9. Xem log và xác nhận không có token, header Authorization hoặc nội dung secret bị ghi ra.
-10. Ghi lại phiên bản `@backstage/backend-defaults` được triển khai và đối chiếu advisory bảo mật liên quan.
+1. Create a test host `catalog.example.com` and place a descriptor under `/backstage/`.
+2. Configure `backend.reading.allow` with the specific host and path `/backstage/`.
+3. Declare a static `catalog.locations` entry pointing to that descriptor file; start the backend and verify the entity is ingested.
+4. Attempt to read another path on the same host, such as `/private/secret.yaml`, and confirm the URL reader rejects it per the allowlist.
+5. Attempt an unallowed host and confirm it is rejected.
+6. If GitHub integration is available, register a private GitHub source with a read-only test token; verify the backend reads it via the integration reader.
+7. Test a descriptor with a `$text` placeholder pointing to a URL outside the allowlist to observe the error and identify the URL reader layer causing it.
+8. Test Catalog rules with a descriptor whose kind is outside the allowlist; distinguish URL read errors from kind policy errors.
+9. Inspect logs and confirm no tokens, Authorization headers, or secret contents are printed.
+10. Record the deployed `@backstage/backend-defaults` version and check relevant security advisories.
 
-Ma trận kết quả cần ghi nhận:
+Result matrix to record:
 
-| Test case | Kết quả mong đợi | Ghi nhận |
+| Test Case | Expected Result | Notes |
 | --- | --- | --- |
-| Host/path được allow | URL reader đọc được nội dung | ... |
-| Host được allow, path bị chặn | URL reader từ chối | ... |
-| Host không được allow | URL reader từ chối | ... |
-| Integration reader có credential hợp lệ | Đọc được nguồn thuộc integration | ... |
-| Entity kind bị Catalog rules chặn | Nội dung đọc được nhưng entity không được ingest | ... |
-| Credential không đủ quyền | Source control từ chối; log không lộ secret | ... |
+| Allowed host/path | URL reader fetches content | ... |
+| Allowed host, blocked path | URL reader rejects | ... |
+| Unallowed host | URL reader rejects | ... |
+| Integration reader with valid credentials | Reads source belonging to integration | ... |
+| Entity kind blocked by Catalog rules | Content fetched but entity not ingested | ... |
+| Insufficient credential permissions | Source control denies; logs do not leak secrets | ... |
 
-## 13. Checklist và tiêu chí hoàn thành
+## 13. Checklist and Completion Criteria
 
-Trước khi triển khai khả năng đọc URL của Backstage, hãy xác nhận:
+Before enabling Backstage URL reading capabilities, confirm:
 
-- [ ] `backend.reading.allow` chỉ chứa host backend thực sự cần đọc.
-- [ ] `paths` được dùng để thu hẹp URL khi host có nhiều loại nội dung.
-- [ ] Wildcard chỉ dùng theo cú pháp được hỗ trợ và không bao phủ miền không liên quan.
-- [ ] Nguồn Git đã có integration reader và credential backend phù hợp nếu cần.
-- [ ] Generic URL reader chỉ được mở cho nguồn ngoài integration points đã cấu hình.
-- [ ] File source được kiểm soát theo filesystem runtime và không trỏ tới secret.
-- [ ] `catalog.rules` được cấu hình riêng để giới hạn kind entity; không nhầm với URL allowlist.
-- [ ] Người dùng được cấp permission phù hợp cho các endpoint như `catalog.location.analyze`.
-- [ ] Đã đánh giá rủi ro service-context của `UrlReaderService` và placeholder resolver.
-- [ ] Host được allow không có open redirect nguy hiểm; redirect chain được kiểm soát bởi phiên bản đã vá.
-- [ ] Network egress chặn instance metadata và endpoint nội bộ không cần thiết.
-- [ ] Dependency Backstage đã được đối chiếu security advisory và cập nhật bản vá phù hợp.
-- [ ] Có owner, review và audit cho mọi thay đổi allowlist.
+- [ ] `backend.reading.allow` contains only hosts the backend genuinely needs to read.
+- [ ] `paths` is used to narrow URLs when a host serves multiple types of content.
+- [ ] Wildcards follow supported syntax only and do not cover unrelated domains.
+- [ ] Git sources have appropriate integration readers and backend credentials where needed.
+- [ ] Generic URL reader is opened only for sources outside configured integration points.
+- [ ] File sources are governed per runtime filesystem and never point to secrets.
+- [ ] `catalog.rules` is configured separately to restrict entity kinds; not confused with URL allowlists.
+- [ ] Users are granted appropriate permissions for endpoints such as `catalog.location.analyze`.
+- [ ] Service-context risks of `UrlReaderService` and placeholder resolvers have been evaluated.
+- [ ] Allowed hosts have no dangerous open redirects; redirect chains are validated by a patched version.
+- [ ] Network egress blocks instance metadata and unnecessary internal endpoints.
+- [ ] Backstage dependencies are cross-checked against security advisories and updated to patched releases.
+- [ ] Owners, reviews, and audits exist for all allowlist changes.
 
-Người học hoàn thành chủ đề **Nạp dữ liệu — Kiểm tra quyền đọc URL và nguồn nội dung được phép tải** khi có thể cấu hình host/path trong `backend.reading.allow`, phân biệt URL reader với Catalog rules và permission policy, kiểm tra nguồn Git/file/placeholder, và giải thích cách giảm rủi ro SSRF cùng việc backend đọc dữ liệu bằng quyền dịch vụ. Đây là nền tảng bảo mật cần có để **DEVOPS_BACKSTAGE** nạp Catalog metadata, API definitions và nội dung tích hợp từ những nguồn đáng tin cậy.
+Learners complete the topic **Data Ingestion — Controlling URL Read Permissions and Allowed Content Sources** when they can configure hosts/paths in `backend.reading.allow`, distinguish URL readers from Catalog rules and permission policies, test Git/file/placeholder sources, and explain how to mitigate SSRF and service-context credential risks. This is the security foundation required for **DEVOPS_BACKSTAGE** to ingest Catalog metadata, API definitions, and integrated content from trusted sources.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Descriptor Format: Substitutions in the Descriptor Format](https://github.com/backstage/backstage/blob/master/docs/features/software-catalog/descriptor-format.md#substitutions-in-the-descriptor-format)
 - [Backstage — FetchUrlReader API](https://backstage.io/api/next/classes/_backstage_backend-defaults.packages_backend-defaults_src_entrypoints_urlReader.FetchUrlReader.html)

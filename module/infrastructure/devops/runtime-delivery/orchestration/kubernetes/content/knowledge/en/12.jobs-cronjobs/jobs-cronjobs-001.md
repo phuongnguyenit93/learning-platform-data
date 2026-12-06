@@ -1,89 +1,89 @@
-# Job cho tác vụ chạy đến hoàn tất và điều kiện xác định thành công
+# Jobs for Run-to-Completion Workloads and Success Conditions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Không phải ứng dụng Kubernetes nào cũng cần chạy mãi. Một tác vụ nhập dữ liệu, dựng báo cáo, kiểm thử tự động hoặc xử lý một lô bản ghi có điểm kết thúc rõ ràng: **khởi chạy, xử lý, xác nhận kết quả rồi thoát**. Nếu dùng Deployment, tiến trình thoát có thể lại được khởi động bởi cơ chế duy trì dịch vụ. **Job** giải quyết nhu cầu khác: Kubernetes tạo và theo dõi các Pod thực hiện công việc cho tới khi đạt điều kiện hoàn tất, hoặc xác định Job thất bại.
+Not every Kubernetes application needs to run forever. A data import task, report generation, automated testing, or processing a batch of records has a clear endpoint: **start, process, confirm the result, and exit**. If you use a Deployment, an exited process may be restarted by the service-keeping mechanism. **Job** solves a different need: Kubernetes creates and tracks Pods performing the work until the completion criteria are met, or determines that the Job has failed.
 
-Bài thuộc chương **Job và CronJob** của module điều phối Kubernetes, kết nối Pod, container lifecycle, scheduling, networking, lưu trữ, RBAC, autoscaling và vận hành theo trạng thái mong muốn.
+This lesson belongs to the **Jobs and CronJobs** chapter of the Kubernetes orchestration module, connecting Pods, container lifecycle, scheduling, networking, storage, RBAC, autoscaling, and desired-state operations.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Job với Pod độc lập, Deployment và CronJob.
-- Tách biệt **container exit code**, **Pod phase Succeeded/Failed** và **Job condition Complete/Failed**.
-- Thiết kế `completions`, `parallelism`, `completionMode` để xác định số lần hoàn tất và mức song song.
-- Hiểu `restartPolicy: Never`/`OnFailure`, `backoffLimit`, `activeDeadlineSeconds` và nguyên nhân retry.
-- Đọc `status.active`, `succeeded`, `failed`, `conditions` và log những Pod thuộc Job.
-- Phân biệt Job thường và **Indexed Job**, hiểu một số policy nâng cao và giới hạn kỹ thuật.
-- Thiết kế tác vụ an toàn trước khả năng thực thi lặp bằng idempotency, checkpoint và xác nhận output.
-- Thực hành trên một cluster kind riêng, kiểm tra thành công/thất bại và khắc phục lỗi.
+- Distinguish a Job from a standalone Pod, Deployment, and CronJob.
+- Separate **container exit code**, **Pod phase Succeeded/Failed**, and **Job condition Complete/Failed**.
+- Design `completions`, `parallelism`, and `completionMode` to specify the number of completions and concurrency level.
+- Understand `restartPolicy: Never`/`OnFailure`, `backoffLimit`, `activeDeadlineSeconds`, and retry causes.
+- Read `status.active`, `succeeded`, `failed`, `conditions`, and logs of Pods belonging to a Job.
+- Distinguish regular Jobs from **Indexed Jobs**, and understand several advanced policies and technical limits.
+- Design tasks that are safe against repeated execution using idempotency, checkpoints, and output verification.
+- Practice on an isolated kind cluster, verify success/failure, and troubleshoot errors.
 
-**Tiền đề:** đã biết Pod, namespace, `kubectl`, YAML, container exit code. Các lệnh thay đổi chỉ dùng trên cluster/namespace lab thuộc quyền bạn; không chạy lại tác vụ dữ liệu production để thử chức năng Job.
+**Prerequisites:** familiarity with Pods, namespaces, `kubectl`, YAML, and container exit codes. Mutating commands apply only to lab clusters/namespaces you own; do not re-run production data tasks to test Job features.
 
-## 1. Job giải quyết bài toán nào?
+## 1. What Problem Does a Job Solve?
 
-Giả sử hệ thống thương mại điện tử cần nhập file giao dịch:
+Suppose an e-commerce system needs to import a transaction file:
 
-1. Đọc và kiểm tra input.
-2. Xử lý các bản ghi.
-3. Ghi kết quả và xác nhận commit.
-4. Thoát với mã phản ánh thành công hoặc lỗi.
+1. Read and validate the input.
+2. Process the records.
+3. Write the result and confirm the commit.
+4. Exit with a code reflecting success or failure.
 
-Chương trình không cần giữ HTTP server chạy vô hạn sau khi hoàn tất. Job khai báo trạng thái mong muốn **có bao nhiêu lần xử lý thành công**; Job controller tạo Pod để đáp ứng yêu cầu, thử lại trong giới hạn và ghi nhận khi kết thúc.
+The program does not need to keep an HTTP server running indefinitely after finishing. A Job declares the desired state of **how many successful executions are required**; the Job controller creates Pods to fulfill the requirement, retries within limits, and records when it finishes.
 
-| Bài toán | Workload thường phù hợp | Vì sao? |
+| Problem | Typically Suitable Workload | Why? |
 |---|---|---|
-| API phải luôn nhận request | Deployment | Duy trì replica đang chạy và Ready |
-| Một lần nhập file dữ liệu | Job | Tác vụ hữu hạn và cần theo dõi kết quả |
-| Xử lý 20 partition độc lập | Indexed Job hoặc Job với work queue | Chia công việc và theo dõi completions |
-| Báo cáo chạy mỗi đêm | CronJob tạo Job | Lịch chạy và lần thực thi là hai trách nhiệm |
-| Công cụ thu thập log trên mọi Node | DaemonSet | Phân bố theo Node |
-| Script local đơn giản | Có thể không cần Job | Không phải mọi lệnh đều cần controller |
+| An API must always serve requests | Deployment | Maintains running and Ready replicas |
+| One-time data file import | Job | Finite task that requires result tracking |
+| Processing 20 independent partitions | Indexed Job or Job with a work queue | Splits work and tracks completions |
+| Nightly report generation | CronJob creating Jobs | Scheduling and individual execution are two separate responsibilities |
+| Log collector running on every Node | DaemonSet | Distributed per Node |
+| Simple local script | May not need a Job | Not every command needs a controller |
 
-Một Pod độc lập có `restartPolicy: Never` cũng có thể kết thúc thành công, nhưng **không có Job controller** để tạo Pod thay thế khi cần retry hoặc để quản lý tổng số completions. CronJob thì quản lý **lịch**, tạo Job mới vào các thời điểm thích hợp; Job đã `Complete` không tự chạy lại ngày mai.
+A standalone Pod with `restartPolicy: Never` can also finish successfully, but **there is no Job controller** to create a replacement Pod when retries are needed or to manage the total number of completions. CronJob manages the **schedule**, creating new Jobs at appropriate times; a `Complete` Job does not automatically run again tomorrow.
 
-## 2. Kubernetes đối soát Job theo trạng thái mong muốn
+## 2. How Kubernetes Reconciles Jobs Toward Desired State
 
-Job được API server lưu; **Job controller** tạo Pod dựa vào `spec.template`. Scheduler lựa chọn Node, kubelet và runtime chạy container. Khi Pod hoàn tất, controller đánh giá còn cần Pod mới, retry hay đặt điều kiện terminal.
+The Job is stored by the API server; the **Job controller** creates Pods based on `spec.template`. The scheduler selects a Node, and kubelet and the runtime run the container. When a Pod finishes, the controller evaluates whether a new Pod is needed, a retry should happen, or a terminal condition should be set.
 
 ```mermaid
 flowchart TD
-    A["Job spec<br/>completions=3, parallelism=2"] --> B["Job controller tạo Pod"]
-    B --> C["Scheduler gán Node"]
-    C --> D["kubelet chạy container"]
-    D --> E{"Pod có kết quả?"}
-    E -->|Succeeded| F["Ghi nhận completion thành công"]
-    E -->|Failed| G["Xem retry, deadline và policy"]
-    G --> H{"Còn được thử?"}
-    H -->|Có| B
-    H -->|Không| I["Job Failed"]
-    F --> J{"Đủ kết quả thành công?"}
-    J -->|Chưa| B
-    J -->|Đủ và Pod kết thúc| K["Job Complete"]
+    A["Job spec<br/>completions=3, parallelism=2"] --> B["Job controller creates Pod"]
+    B --> C["Scheduler assigns Node"]
+    C --> D["kubelet runs container"]
+    D --> E{"Pod outcome?"}
+    E -->|Succeeded| F["Record successful completion"]
+    E -->|Failed| G["Check retry, deadline, and policy"]
+    G --> H{"Retries remaining?"}
+    H -->|Yes| B
+    H -->|No| I["Job Failed"]
+    F --> J{"Enough successful outcomes?"}
+    J -->|Not yet| B
+    J -->|Enough and Pods terminated| K["Job Complete"]
 ```
 
-Đây là sơ đồ logic. Control plane và Node hoạt động **bất đồng bộ**; Pod có thể Pending vì thiếu tài nguyên, chờ image, volume hoặc policy, và các bộ đếm có thể cập nhật sau khi Pod đã đổi trạng thái.
+This is a logical diagram. The control plane and Nodes operate **asynchronously**; a Pod may be Pending due to insufficient resources, waiting for an image, volume, or policy, and counters may update after the Pod has already changed state.
 
-## 3. Ba tầng “thành công” khác nhau
+## 3. Three Different Layers of "Success"
 
-| Tầng | Dấu hiệu | Nghĩa | Kết luận toàn Job hoàn tất? |
+| Layer | Indicator | Meaning | Does It Mean the Whole Job Is Complete? |
 |---|---|---|---|
-| Process trong container | `exitCode: 0` | Tiến trình trả mã thành công theo quy ước | **Chưa đủ** |
-| Pod | `status.phase: Succeeded` | Các container ứng dụng kết thúc thành công và không được restart | **Chưa chắc** |
-| Job | `status.conditions` có `Complete=True` | Controller xác nhận điều kiện hoàn tất Job | **Có theo nghĩa Kubernetes** |
+| Process inside container | `exitCode: 0` | The process returned a success code by convention | **Not sufficient** |
+| Pod | `status.phase: Succeeded` | Application containers terminated successfully and will not be restarted | **Not necessarily** |
+| Job | `status.conditions` has `Complete=True` | Controller confirmed the Job completion criteria | **Yes in Kubernetes terms** |
 
-Ví dụ Job cần năm lần thành công: ba Pod đã `Succeeded` nhưng còn hai lần chưa hoàn tất. Khi đó **Job chưa Complete**.
+For example, a Job requires five successes: three Pods have `Succeeded`, but two more remain unfinished. In that case, **the Job is not yet Complete**.
 
-### 3.1. Exit code 0 không tự chứng minh nghiệp vụ
+### 3.1. Exit Code 0 Does Not Automatically Prove Business Success
 
-Một script có thể bỏ qua lỗi ghi file rồi `exit 0`; Kubernetes vẫn coi process kết thúc thành công. Ứng dụng phải kiểm tra input, transaction commit, checksum hoặc dữ liệu đầu ra và **chỉ thoát 0 khi đáp ứng điều kiện nghiệp vụ**. Ngược lại, nếu input sai, trả non-zero để controller ghi nhận thất bại.
+A script could ignore a file-write error and still `exit 0`; Kubernetes still considers the process to have finished successfully. The application must validate input, transaction commit, checksum, or output data and **exit 0 only when business conditions are met**. Conversely, if input is invalid, return non-zero so the controller records a failure.
 
-### 3.2. Job có nhiều container
+### 3.2. Jobs with Multiple Containers
 
-Nếu Pod Job có một container xử lý chính và một sidecar **thông thường** chạy vô hạn, Pod có thể không bao giờ `Succeeded` dù container chính đã xong. Native sidecar containers (kiểu init với `restartPolicy: Always`) trên phiên bản Kubernetes hỗ trợ có semantics riêng, nhưng không nên đánh đồng với container phụ chạy vô hạn trong `spec.containers`.
+If a Job Pod has one main processing container and a **regular** sidecar running indefinitely, the Pod may never reach `Succeeded` even after the main container finishes. Native sidecar containers (init-style with `restartPolicy: Always`) in supported Kubernetes versions have distinct semantics, but should not be equated with an endlessly running auxiliary container in `spec.containers`.
 
-### 3.3. Điều kiện Job trong status
+### 3.3. Job Conditions in Status
 
-Ví dụ **trích status**, không phải manifest dùng để tạo:
+Example **status excerpt**, not a manifest for creation:
 
 ```yaml
 status:
@@ -95,7 +95,7 @@ status:
       status: "True"
 ```
 
-Khi thất bại:
+When failed:
 
 ```yaml
 status:
@@ -105,13 +105,13 @@ status:
       reason: BackoffLimitExceeded
 ```
 
-Trong Kubernetes hiện đại, điều kiện `Complete`/`Failed` có thể được ghi **sau khi các Pod liên quan đã kết thúc**. Các điều kiện trung gian như `SuccessCriteriaMet` và `FailureTarget` có thể xuất hiện trước. Đừng kết luận từ một con số `succeeded` trong khi còn Pod đang kết thúc.
+In modern Kubernetes, the `Complete`/`Failed` condition may be recorded **after the associated Pods have terminated**. Intermediate conditions such as `SuccessCriteriaMet` and `FailureTarget` may appear beforehand. Do not draw conclusions from a single `succeeded` count while Pods are still terminating.
 
-**Cột `STATUS` của `kubectl get pods` không đồng nghĩa `status.phase`.** Các chuỗi như `Completed` hoặc `CrashLoopBackOff` là cách hiển thị tình trạng tiện lợi; khi điều tra hãy đọc `state`, `lastState`, `reason`, `exitCode` và Events.
+**The `STATUS` column of `kubectl get pods` is not synonymous with `status.phase`.** Strings such as `Completed` or `CrashLoopBackOff` are convenient display summaries; when investigating, inspect `state`, `lastState`, `reason`, `exitCode`, and Events.
 
-## 4. Manifest Job tối thiểu
+## 4. Minimal Job Manifest
 
-Ví dụ một Job in báo cáo rồi thoát:
+Example of a Job that prints a report and exits:
 
 ```yaml
 apiVersion: batch/v1
@@ -151,37 +151,37 @@ spec:
               memory: 64Mi
 ```
 
-Giải thích:
+Explanation:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `batch/v1` và `kind: Job` | Định nghĩa bộ điều khiển Job |
-| `metadata.name` | Tên Job, khác tên Pod do Job tạo |
-| `completions: 1` | Yêu cầu một lần thành công |
-| `parallelism: 1` | Nhắm tới tối đa một Pod active |
-| `backoffLimit: 2` | Giới hạn lỗi/retry theo cơ chế controller |
-| `template` | Mẫu tạo Pod |
-| `restartPolicy: Never` | Kết thúc container không restart ngay trong Pod; Job có thể tạo Pod thay thế |
-| `automountServiceAccountToken: false` | Không mount token API vì script không cần gọi Kubernetes API |
-| `requests/limits` | Hỗ trợ scheduling và giới hạn tài nguyên |
+| `batch/v1` and `kind: Job` | Defines the Job controller resource |
+| `metadata.name` | Job name, distinct from the names of Pods created by the Job |
+| `completions: 1` | Requires one successful completion |
+| `parallelism: 1` | Targets at most one active Pod |
+| `backoffLimit: 2` | Failure/retry limit enforced by the controller mechanism |
+| `template` | Template for creating Pods |
+| `restartPolicy: Never` | Terminated containers are not restarted in place inside the Pod; the Job may create a replacement Pod |
+| `automountServiceAccountToken: false` | Does not mount the API token since the script does not need to call the Kubernetes API |
+| `requests/limits` | Aids scheduling and constrains resource usage |
 
-Job template thông thường cho phép `restartPolicy: Never` hoặc `OnFailure`, **không phải `Always`**. Với một script batch, process chính phải thoát khi xong; giữ vòng lặp vô hạn sẽ khiến Job khó Complete.
+A standard Job template allows `restartPolicy: Never` or `OnFailure`, **not `Always`**. For a batch script, the main process must exit when finished; keeping an infinite loop prevents the Job from reaching Complete.
 
-## 5. completions khác parallelism
+## 5. `completions` vs. `parallelism`
 
-**`completions`** trả lời “cần bao nhiêu lần thành công?”. **`parallelism`** trả lời “có bao nhiêu Pod được chạy song song theo mục tiêu controller?”.
+**`completions`** answers "how many successes are needed?" **`parallelism`** answers "how many Pods should run in parallel according to the controller's target?"
 
-| Cấu hình | Kỳ vọng |
+| Configuration | Expectation |
 |---|---|
-| `completions: 1`, `parallelism: 1` | Một lần thành công |
-| `completions: 4`, `parallelism: 1` | Bốn lần thành công tuần tự |
-| `completions: 4`, `parallelism: 2` | Bốn lần thành công; khoảng hai Pod active đồng thời |
-| `completions: 10`, `parallelism: 3` | Mười lần hoàn tất, song song theo giới hạn ba Pod |
-| `parallelism: 0` | Tạm ngăn tạo Pod active theo mục tiêu song song |
+| `completions: 1`, `parallelism: 1` | One successful execution |
+| `completions: 4`, `parallelism: 1` | Four sequential successes |
+| `completions: 4`, `parallelism: 2` | Four successes; roughly two active Pods concurrently |
+| `completions: 10`, `parallelism: 3` | Ten completions, running in parallel up to a target of three Pods |
+| `parallelism: 0` | Temporarily pauses creating active Pods under the concurrency target |
 
-Pod có thể đang chấm dứt, controller đối soát bất đồng bộ hoặc tạo Pod thay thế, nên có trường hợp số Pod tạm vượt mục tiêu. **Parallelism không phải distributed lock** bảo đảm giới hạn cứng mọi giao dịch bên ngoài; nếu API cần concurrency tuyệt đối, dùng semaphore/rate limiting ở ứng dụng.
+Pods may be terminating, or the controller may reconcile asynchronously or create replacement Pods, so the Pod count can temporarily exceed the target. **Parallelism is not a distributed lock** guaranteeing a hard limit across all external transactions; if an API requires strict concurrency limits, enforce semaphores/rate limiting in the application.
 
-Ví dụ bốn completions, song song hai:
+Example with four completions, parallelism two:
 
 ```text
 T0: Pod A Running;   Pod B Running
@@ -191,21 +191,21 @@ T3: Pod C Succeeded; Pod D Succeeded
 Job: succeeded=4, active=0, Complete=True
 ```
 
-Nếu một Pod Failed, Job vẫn thiếu kết quả thành công và có thể cần Pod khác. **Không phải tổng số Pod được tạo luôn bằng completions.**
+If a Pod fails, the Job still lacks a successful outcome and may need another Pod. **The total number of Pods created does not always equal `completions`.**
 
-### 5.1. Không khai báo completions
+### 5.1. Omitting `completions`
 
-Job đơn giản không khai báo `completions` thường cần một lần thành công. Nhưng khi `parallelism > 1` và `completions` để trống, mô hình Job có semantics kiểu work queue: có thể chạy nhiều Pod, khi một Pod thành công thì không tiếp tục tạo thêm, còn các Pod đang active phải được xử lý theo quy tắc.
+A simple Job without `completions` specified usually needs a single success. However, when `parallelism > 1` and `completions` is omitted, the Job follows work-queue semantics: multiple Pods can run, and once one Pod succeeds, no additional Pods are created while remaining active Pods are handled according to the rules.
 
-Đừng coi đó là cách tự chia N file. Nếu muốn N lần kết thúc thành công, khai báo `completions: N`. Nếu muốn N partition **có chỉ số riêng**, dùng Indexed Job.
+Do not treat this as an automatic way to split N files. If you want N successful finishes, declare `completions: N`. If you want N **individually indexed** partitions, use an Indexed Job.
 
-### 5.2. NonIndexed không tự phân chia dữ liệu
+### 5.2. NonIndexed Does Not Automatically Partition Data
 
-Nếu mọi Pod chạy `process-all-records`, đặt `completions: 4` có thể làm lặp lại cùng công việc bốn lần. Cần work queue/lease hoặc cơ chế chia input để mỗi lần chạy nhận công việc thích hợp.
+If every Pod runs `process-all-records`, setting `completions: 4` can repeat the exact same work four times. You need a work queue/lease or input-splitting mechanism so each run receives the appropriate slice of work.
 
-## 6. Indexed Job: mỗi completion có chỉ số riêng
+## 6. Indexed Job: Giving Each Completion Its Own Index
 
-Khi dữ liệu có năm partition đánh số 0 đến 4, một **Indexed Job** có thể gắn một completion index vào mỗi đơn vị công việc:
+When data has five partitions numbered 0 through 4, an **Indexed Job** can assign a completion index to each unit of work:
 
 ```yaml
 apiVersion: batch/v1
@@ -232,13 +232,13 @@ spec:
               exit 0
 ```
 
-Kubernetes cung cấp biến môi trường `JOB_COMPLETION_INDEX` trong Pod của Indexed Job. Ứng dụng dùng index để đọc partition tương ứng; việc phân vùng dữ liệu **vẫn do ứng dụng thiết kế**.
+Kubernetes provides the `JOB_COMPLETION_INDEX` environment variable inside the Pods of an Indexed Job. The application uses the index to read the corresponding partition; data partitioning **still has to be designed by the application**.
 
-Với `completions: 5`, các index `0, 1, 2, 3, 4` cần được ghi nhận thành công theo quy tắc. Thứ tự chạy/hoàn thành không bắt buộc là 0 trước 1.
+With `completions: 5`, indexes `0, 1, 2, 3, 4` must be recorded as successful according to the rules. Execution/completion order is not required to be 0 before 1.
 
-### 6.1. Trạng thái index
+### 6.1. Index Status
 
-Một status có thể chứa:
+A status may contain:
 
 ```yaml
 status:
@@ -246,29 +246,29 @@ status:
   completedIndexes: "0,1,3-4"
 ```
 
-Đây là **trích minh họa** trước khi index 2 hoàn tất. Job chưa đạt điều kiện thành công mặc định vì index 2 còn thiếu. Khi cần quan sát, bạn có thể xem `status.completedIndexes` và nhãn/annotation index mà controller gắn cho Pod, ví dụ `batch.kubernetes.io/job-completion-index` trên phiên bản hỗ trợ.
+This is an **illustrative excerpt** before index 2 finishes. The Job has not yet met the default success condition because index 2 is still missing. When inspecting progress, you can check `status.completedIndexes` and the index label/annotation attached to the Pod by the controller, such as `batch.kubernetes.io/job-completion-index` on supported versions.
 
-### 6.2. Index ổn định không bảo đảm exactly-once
+### 6.2. A Stable Index Does Not Guarantee Exactly-Once
 
-Controller có thể tạo lại Pod cho index 2 sau lỗi. Trong những tình huống bất đồng bộ, thậm chí có thể từng có hơn một Pod cùng index đang thực hiện công việc trước khi controller hội tụ.
+The controller may recreate a Pod for index 2 after a failure. In asynchronous situations, there may even briefly be more than one Pod with the same index performing work before the controller converges.
 
-Nếu Pod A đã ghi 80% `partition-2.csv` rồi mất kết nối, Pod B của index 2 có thể được tạo lại. Phải dùng **idempotency key**, transaction, checkpoint và cơ chế publish output an toàn; không coi việc có một index là distributed lock chống trùng.
+If Pod A wrote 80% of `partition-2.csv` and then lost connectivity, Pod B for index 2 may be created again. You must use **idempotency keys**, transactions, checkpoints, and safe output publishing mechanisms; do not treat having an index as a distributed lock against duplicates.
 
-## 7. restartPolicy, backoffLimit và các lần thử
+## 7. `restartPolicy`, `backoffLimit`, and Retries
 
-### 7.1. Thử lại container hay tạo Pod mới?
+### 7.1. Restarting the Container or Creating a New Pod?
 
-| restartPolicy | Khi container exit non-zero | Quan sát điển hình |
+| `restartPolicy` | When Container Exits Non-Zero | Typical Observation |
 |---|---|---|
-| `Never` | Container không restart trong Pod; Job controller có thể tạo Pod khác khi còn retry | Nhiều Pod với UID riêng; Pod lỗi giữ phase Failed |
-| `OnFailure` | Kubelet có thể restart container trong cùng Pod | `restartCount` tăng, `lastState.terminated` có thông tin lần lỗi |
-| `Always` | Không hợp lệ cho Pod template Job thông thường | Không phù hợp batch hữu hạn |
+| `Never` | Container does not restart inside the Pod; Job controller may create another Pod if retries remain | Multiple Pods with distinct UIDs; failed Pods remain in `Failed` phase |
+| `OnFailure` | Kubelet may restart the container inside the same Pod | `restartCount` increases; `lastState.terminated` holds details of the previous failure |
+| `Always` | Invalid for standard Job Pod templates | Unsuitable for finite batch jobs |
 
-Với debug, `Never` thường dễ theo dõi vì mỗi lần chạy là một Pod có exit code và log riêng. Với `OnFailure`, nên đọc cả log lần container trước qua `kubectl logs --previous` khi còn dữ liệu.
+For debugging, `Never` is often easier to trace because each attempt is a separate Pod with its own exit code and logs. With `OnFailure`, inspect previous container logs via `kubectl logs --previous` while data is still available.
 
-### 7.2. Giới hạn backoff
+### 7.2. Backoff Limit
 
-`spec.backoffLimit` quy định mức giới hạn thất bại/retry theo cơ chế Job. Job thông thường có giá trị mặc định phổ biến là **6** nếu không khai báo chính sách đặc biệt.
+`spec.backoffLimit` specifies the failure/retry limit under the Job mechanism. Regular Jobs have a common default of **6** if no special policy is declared.
 
 ```yaml
 spec:
@@ -278,53 +278,53 @@ spec:
       restartPolicy: Never
 ```
 
-Khi giới hạn bị vượt theo cách controller đếm, Job có thể có điều kiện `Failed=True` và `reason: BackoffLimitExceeded`. **Không diễn giải `backoffLimit: 2` thành bảo đảm tuyệt đối chỉ có đúng ba process từng chạy**: status Pod, restart, thay thế bất đồng bộ và các policy theo index có thể ảnh hưởng số lần chạy.
+When the limit is exceeded according to the controller's counting rules, the Job may enter `Failed=True` with `reason: BackoffLimitExceeded`. **Do not interpret `backoffLimit: 2` as an absolute guarantee that exactly three processes ever ran**: Pod status, restarts, asynchronous replacements, and per-index policies can affect the actual number of runs.
 
-### 7.3. Backoff của Job khác retry trong ứng dụng
+### 7.3. Job Backoff vs. Application-Level Retries
 
-Một Job gọi API 10.000 lần có thể gặp lỗi ở request thứ 7.000:
+A Job making 10,000 API calls might encounter an error on request 7,000:
 
-- **Retry tầng ứng dụng:** thử lại riêng request lỗi, với backoff/rate limit.
-- **Retry Job:** có thể khởi chạy lại toàn bộ chương trình ở Pod khác.
+- **Application-layer retry:** retries only the failed request, with backoff/rate limiting.
+- **Job retry:** may relaunch the entire program in another Pod.
 
-Nếu thiếu checkpoint/idempotency, retry Pod có nguy cơ thực hiện lại 6.999 request đã thành công.
+Without checkpoints/idempotency, a Pod retry risks re-executing the 6,999 requests that already succeeded.
 
-### 7.4. Pending và ImagePullBackOff không nhất thiết là lỗi code
+### 7.4. Pending and ImagePullBackOff Are Not Necessarily Code Bugs
 
-Pod có thể chưa chạy vì scheduler không tìm được Node, quota, PVC chưa Bound, image sai, registry không truy cập được hoặc admission policy. Những lỗi đó cần xử lý ở scheduling/storage/registry, không phải chỉ tăng `backoffLimit`.
+A Pod may fail to start because the scheduler cannot find a Node, quota limits, an unbound PVC, an incorrect image, an unreachable registry, or an admission policy. Those errors must be fixed at the scheduling/storage/registry layer, not merely by increasing `backoffLimit`.
 
-## 8. activeDeadlineSeconds và timeout
+## 8. `activeDeadlineSeconds` and Timeouts
 
-Job có thể đặt một ngân sách thời gian:
+A Job can specify a time budget:
 
 ```yaml
 spec:
   activeDeadlineSeconds: 600
 ```
 
-Khi vượt deadline hoạt động, controller có thể kết thúc Job với `Failed=True` và lý do `DeadlineExceeded`; các Pod liên quan được yêu cầu dừng theo cơ chế vòng đời tương ứng.
+When the active deadline is exceeded, the controller can terminate the Job with `Failed=True` and reason `DeadlineExceeded`; associated Pods are instructed to stop according to the corresponding lifecycle mechanism.
 
-| Tham số | Giới hạn |
+| Parameter | Scope of Limit |
 |---|---|
-| `backoffLimit` | Lần lỗi/retry theo cơ chế Job |
-| `activeDeadlineSeconds` | Tổng thời gian hoạt động của **Job** |
-| `terminationGracePeriodSeconds` | Khoảng ân hạn khi Pod/container cần dừng |
-| Timeout giao dịch/HTTP trong ứng dụng | Thời gian của một thao tác nghiệp vụ |
-| `kubectl wait --timeout=120s` | Chỉ **thời gian client chờ**, không phải deadline của Job |
+| `backoffLimit` | Failure/retry attempts under the Job mechanism |
+| `activeDeadlineSeconds` | Total active runtime of the **Job** |
+| `terminationGracePeriodSeconds` | Grace period when a Pod/container needs to terminate |
+| Transaction/HTTP timeout in application | Duration of a single business operation |
+| `kubectl wait --timeout=120s` | Only the **client wait timeout**, not the Job's deadline |
 
-Nếu deadline đến trước khi hết retry, Job vẫn có thể bị dừng. Khi Job bị suspend/resume, việc tính active deadline có semantics đặc biệt, nên không tự lấy wall-clock elapsed time làm bằng chứng duy nhất.
+If the deadline arrives before retries are exhausted, the Job can still be terminated. When a Job is suspended/resumed, active deadline calculation has specific semantics, so do not rely solely on wall-clock elapsed time as proof.
 
-### 8.1. Tín hiệu kết thúc không xóa side effect
+### 8.1. Termination Signals Do Not Undo Side Effects
 
-Với Linux container, kubelet/runtime có thể gửi SIGTERM để tiến trình xử lý graceful shutdown trước khi buộc dừng. Job cần lưu checkpoint hoặc hoàn tác phần việc dang dở phù hợp. Nhưng Pod chết **không đồng nghĩa một request đã gửi sang hệ thống ngoài sẽ được hủy**; API thanh toán có thể vẫn commit sau khi Pod mất kết nối.
+For Linux containers, kubelet/runtime may send SIGTERM so the process can perform a graceful shutdown before forced termination. The Job should save checkpoints or roll back unfinished work appropriately. However, a Pod dying **does not automatically cancel a request already sent to an external system**; a payment API may still commit after the Pod loses connectivity.
 
-## 9. Policy nâng cao cho lỗi và thành công
+## 9. Advanced Policies for Failure and Success
 
-### 9.1. podFailurePolicy: phân biệt lỗi retryable và lỗi dừng ngay
+### 9.1. `podFailurePolicy`: Distinguishing Retryable Errors from Immediate Failures
 
-Không phải lỗi nào cũng nên thử lại. Ví dụ lỗi “server tạm không truy cập được” có thể retry, còn lỗi “schema input không hợp lệ” nên dừng sớm.
+Not every error should be retried. For instance, "server temporarily unreachable" can be retried, whereas "invalid input schema" should stop early.
 
-Kubernetes hỗ trợ `podFailurePolicy` trong các phiên bản/API phù hợp, cho phép chọn hành động theo exit code hoặc Pod condition. Ví dụ:
+Kubernetes supports `podFailurePolicy` in compatible API versions, allowing actions to be selected based on exit codes or Pod conditions. Example:
 
 ```yaml
 apiVersion: batch/v1
@@ -356,13 +356,13 @@ spec:
           args: ["echo 'invalid input' >&2; exit 42"]
 ```
 
-Ở ví dụ này, exit `42` biểu thị lỗi input không retryable theo **quy ước do tác giả định nghĩa**, vì vậy rule `FailJob` có thể đưa Job tới điều kiện Failed; các mã thất bại khác được đếm theo backoff. Chính sách cần `restartPolicy` tương thích (thông thường `Never`). Không dùng `42` như một mã lỗi Kubernetes chính thức.
+In this example, exit `42` represents a non-retryable input error by an **author-defined convention**, so the `FailJob` rule can move the Job to Failed; other failure codes are counted toward backoff. The policy requires a compatible `restartPolicy` (typically `Never`). Do not treat `42` as an official Kubernetes error code.
 
-**Lưu ý:** các trường nâng cao phụ thuộc khả năng API server của phiên bản cluster. Kiểm tra schema, validation và quy trình review trước khi dùng trên production.
+**Note:** advanced fields depend on the cluster API server capabilities. Verify schema, validation, and review procedures before using in production.
 
-### 9.2. backoffLimitPerIndex và maxFailedIndexes
+### 9.2. `backoffLimitPerIndex` and `maxFailedIndexes`
 
-Với Indexed Job, bạn có thể muốn index 3 được retry tối đa một lần, trong khi index 1 đã hoàn tất vẫn giữ kết quả. Trên phiên bản hỗ trợ, có các trường:
+With an Indexed Job, you may want index 3 to retry at most once while index 1, which already succeeded, retains its result. On supported versions, these fields are available:
 
 ```yaml
 spec:
@@ -373,45 +373,45 @@ spec:
   maxFailedIndexes: 1
 ```
 
-Đây là **trích cấu hình minh họa**, chưa phải manifest đầy đủ. Controller có thể ghi những index thất bại vào `status.failedIndexes`, và đánh giá điều kiện thất bại của Job theo giới hạn đã khai báo. Khi dùng retry per-index, giá trị mặc định và quan hệ với `backoffLimit` toàn Job có thể khác Job thông thường; cần đối chiếu tài liệu/schema của cluster đích.
+This is an **illustrative configuration excerpt**, not a complete manifest. The controller can record failed indexes in `status.failedIndexes` and evaluate the Job's failure condition against the declared limits. When using per-index retries, default values and interactions with the Job-wide `backoffLimit` may differ from standard Jobs; check the target cluster's documentation/schema.
 
-### 9.3. successPolicy trên Indexed Job
+### 9.3. `successPolicy` on Indexed Jobs
 
-Một số workload chỉ cần một tập index hoặc số index tối thiểu thành công, ví dụ tổng hợp dữ liệu đủ quorum. Trên Kubernetes hiện đại có hỗ trợ phù hợp, `successPolicy` cho Indexed Job cho phép diễn đạt điều kiện thành công nâng cao.
+Some workloads only require a specific set of indexes or a minimum number of successful indexes, such as quorum-based data aggregation. On modern Kubernetes versions with appropriate support, `successPolicy` for Indexed Jobs allows expressing advanced success criteria.
 
-**Không dùng successPolicy để coi dữ liệu thiếu là hợp lệ** nếu bài toán thực tế đòi đủ mọi partition. Với người mới, nên hiểu quy tắc cơ bản trước: NonIndexed cần đủ completions, Indexed Job thường cần đủ các index theo cấu hình, rồi controller ghi điều kiện terminal.
+**Do not use `successPolicy` to treat missing data as valid** if the actual problem requires every partition. Beginners should master the baseline rules first: NonIndexed requires enough completions, Indexed Jobs typically require all configured indexes, and then the controller writes the terminal condition.
 
-## 10. Vì sao Job không đảm bảo side effect đúng một lần?
+## 10. Why Jobs Do Not Guarantee Single Execution of Side Effects
 
-Một Job `completions: 1` chỉ đặt mục tiêu **một lần được ghi nhận hoàn tất**, không phải lời hứa rằng command sẽ không bao giờ chạy lần thứ hai.
+A Job with `completions: 1` only sets the target of **one recorded completion**, not a promise that the command will never run a second time.
 
-Trên hệ thống phân tán:
+In a distributed system:
 
-- Pod A có thể đã ghi dữ liệu xong nhưng Node mất kết nối trước khi status Succeeded được ghi nhận.
-- Controller có thể tạo Pod B thử lại.
-- Một người có thể tạo Job mới với cùng input sau khi tưởng Job cũ thất bại.
-- Ứng dụng có thể nhận retry tại tầng queue hoặc HTTP.
+- Pod A may finish writing data, but the Node loses connectivity before `Succeeded` status is recorded.
+- The controller may create Pod B to retry.
+- Someone might create a new Job with the same input after mistakenly believing the old Job failed.
+- The application may receive retries at the queue or HTTP layer.
 
 ```text
 Pod A:
-  gửi yêu cầu tạo hóa đơn #123
-  hệ thống ngoài đã ghi hóa đơn
-  Node mất kết nối trước khi Job biết success
+  sends request to create invoice #123
+  external system writes the invoice
+  Node loses connectivity before Job learns of success
 
 Job controller:
-  chưa có bằng chứng hoàn tất
-  có thể cho chạy lại
+  has no proof of completion
+  may schedule a rerun
 
 Pod B:
-  gửi lại tạo hóa đơn #123
-  nếu không idempotent -> tạo hóa đơn trùng
+  resends invoice #123 creation
+  if not idempotent -> creates duplicate invoice
 ```
 
-Vì vậy phải coi **at-least-once execution** và duplicate side effects là nguy cơ cần phòng vệ ngay cả khi Job yêu cầu một completion.
+Therefore, **at-least-once execution** and duplicate side effects must be treated as risks to defend against even when the Job requests a single completion.
 
-### 10.1. Idempotency key
+### 10.1. Idempotency Keys
 
-Thiết kế định danh nghiệp vụ ổn định, ví dụ:
+Design a stable business identifier, for example:
 
 ```text
 business_task_id = report-2026-11-29
@@ -420,97 +420,97 @@ completion_index = 3
 idempotency_key  = report-2026-11-29-v1:3
 ```
 
-Đây là ví dụ chuỗi. Khóa theo **run + đơn vị công việc**, không dùng Pod name làm khóa nghiệp vụ vì Pod mới có tên/UID khác trong retry.
+This is a sample string. Key by **run + unit of work**, not by Pod name, because a new Pod gets a different name/UID during a retry.
 
-### 10.2. Thiết kế idempotent theo loại thao tác
+### 10.2. Designing Idempotency by Operation Type
 
-| Thao tác | Rủi ro nếu retry | Bảo vệ |
+| Operation | Risk on Retry | Protection |
 |---|---|---|
-| Insert không có unique key | Bản ghi trùng | Unique constraint + upsert/transaction |
-| Gửi email | Nhiều email giống nhau | Bảng trạng thái gửi + idempotency key |
-| Tạo giao dịch thanh toán | Thanh toán hai lần | Idempotency key do API thanh toán hỗ trợ |
-| Xử lý CSV | Output trùng/ghi nửa chừng | Checkpoint, ghi tạm và publish atomically |
-| Đưa message vào queue | Message trùng | Deduplication và xử lý consumer idempotent |
-| Xóa dữ liệu | Có thể xóa sai phiên bản/phạm vi | Điều kiện xóa chặt chẽ, audit, backup |
+| Insert without a unique key | Duplicate records | Unique constraint + upsert/transaction |
+| Sending email | Multiple identical emails | Send-status table + idempotency key |
+| Creating a payment transaction | Double charge | Idempotency key supported by the payment API |
+| Processing CSV | Duplicate output / partial write | Checkpoint, temp write, and atomic publish |
+| Publishing message to queue | Duplicate messages | Deduplication and idempotent consumer processing |
+| Deleting data | Deleting wrong version/scope | Strict deletion conditions, audit, backup |
 
-Không có một flag `kubectl` nào tự đảm bảo exactly-once với database hoặc API bên ngoài. Giới hạn retry của Job chỉ giảm một số trường hợp lặp, không giải quyết rủi ro mất kết nối sau commit.
+No `kubectl` flag can automatically guarantee exactly-once behavior with an external database or API. Limiting Job retries reduces some repeat scenarios but does not solve post-commit connection loss.
 
-### 10.3. Checkpoint và xác nhận output
+### 10.3. Checkpoints and Output Verification
 
-Một cách thiết kế an toàn cho tác vụ dài:
+A safe design pattern for long-running tasks:
 
-1. Chia dữ liệu thành các đơn vị có thể retry.
-2. Trước khi xử lý, kiểm tra đơn vị đó đã commit chưa.
-3. Ghi vào vùng tạm/transaction với khóa ổn định.
-4. Xác nhận commit và kiểm tra tính đúng đắn.
-5. Ghi checkpoint rồi trả exit 0 cho đơn vị hoàn tất.
-6. Khi retry, tiếp tục từ checkpoint thay vì thực hiện lại tác động đã commit.
+1. Split data into retryable units.
+2. Before processing, check whether the unit is already committed.
+3. Write to a staging area/transaction with a stable key.
+4. Confirm commit and verify correctness.
+5. Record a checkpoint, then return exit 0 for the completed unit.
+6. On retry, resume from the checkpoint instead of reapplying committed effects.
 
-Điều kiện thành công nghiệp vụ phải nằm trong chương trình và hệ lưu trữ, không chỉ trong `Job.status.conditions`.
+Business success criteria must reside in the application and storage system, not solely in `Job.status.conditions`.
 
-## 11. Vòng đời sau hoàn tất: TTL, cleanup và suspend
+## 11. Post-Completion Lifecycle: TTL, Cleanup, and Suspend
 
-### 11.1. Job Complete thường vẫn được giữ lại
+### 11.1. Completed Jobs Are Normally Retained
 
-Job đã `Complete` thường tiếp tục tồn tại cùng các Pod terminal để kỹ sư đọc status/log. Điều này hữu ích cho debug nhưng nếu hàng nghìn Job được tạo theo lịch, số object có thể tăng mạnh.
+A `Complete` Job typically stays around along with its terminal Pods so engineers can inspect status/logs. This is helpful for debugging, but if thousands of scheduled Jobs are created, object counts can grow rapidly.
 
-### 11.2. ttlSecondsAfterFinished
+### 11.2. `ttlSecondsAfterFinished`
 
 ```yaml
 spec:
   ttlSecondsAfterFinished: 3600
 ```
 
-Khi cluster có TTL-after-finished controller phù hợp, Job đủ điều kiện được dọn sau **3.600 giây kể từ khi kết thúc**. Pod do Job sở hữu thường bị dọn theo cơ chế garbage collection.
+When the cluster has an appropriate TTL-after-finished controller, the Job becomes eligible for cleanup **3,600 seconds after finishing**. Pods owned by the Job are typically cleaned up via garbage collection.
 
-**TTL không xóa database records, output trong object storage, PVC độc lập hoặc tin nhắn đã gửi.** TTL quá ngắn có thể làm mất cơ hội đọc log/status; đối với Job quan trọng cần thu thập log, metric và audit trước khi dọn.
+**TTL does not delete database records, object storage outputs, standalone PVCs, or already-sent messages.** Too short a TTL can eliminate the window to read logs/status; for critical Jobs, collect logs, metrics, and audits before cleanup.
 
-TTL bằng `0` có thể khiến Job được dọn rất sớm ngay sau terminal. Không dùng mặc định cho bài lab hoặc quy trình cần tra cứu sự cố.
+A TTL of `0` may cause the Job to be cleaned up very soon after reaching terminal state. Do not use it by default for labs or workflows requiring incident investigation.
 
 ### 11.3. Suspend
 
-Job có thể được tạm dừng với:
+A Job can be paused with:
 
 ```yaml
 spec:
   suspend: true
 ```
 
-Suspend **không phải** Complete hay Failed. Khi Job bị suspend, các Pod hoạt động có thể bị chấm dứt và resume có thể làm controller tiếp tục tạo Pod theo quy tắc. Với công việc có side effects, cần tính đến checkpoint và retry; không coi suspend là nút “tạm ngừng process mà vẫn giữ nguyên mọi trạng thái”.
+Suspend is **not** Complete or Failed. When a Job is suspended, active Pods may be terminated, and resuming may cause the controller to resume creating Pods according to the rules. For work with side effects, account for checkpoints and retries; do not treat suspend as a "freeze process in memory with all state intact" button.
 
-### 11.4. Xóa Job và tạo lại
+### 11.4. Deleting and Recreating a Job
 
-Job đã Complete không tự chạy lại khi bạn apply manifest cùng tên mà không đổi spec. Pod template có nhiều trường bất biến, nên cập nhật image/command của một Job đã tạo có thể bị từ chối.
+A `Complete` Job does not rerun when you apply a manifest with the same name without changing the spec. Many fields in the Pod template are immutable, so updating the image/command of an existing Job may be rejected.
 
-Nếu muốn chạy lại, cần **Job mới có run ID/tên thích hợp** và quy trình kiểm tra input/output trước đó. Xóa Job thường kéo theo xử lý xóa các Pod phụ thuộc, nhưng không tự xóa dữ liệu ngoài Kubernetes.
+To rerun, you need a **new Job with an appropriate run ID/name** and a procedure to inspect prior inputs/outputs. Deleting a Job usually triggers deletion of dependent Pods, but does not delete data outside Kubernetes.
 
-## 12. Quan sát bằng kubectl đúng tầng
+## 12. Observing with `kubectl` at the Right Layer
 
-### 12.1. Xem Job và điều kiện terminal
+### 12.1. Viewing Jobs and Terminal Conditions
 
 ```bash
-# Luôn bổ sung --context đúng đích trong môi trường nhiều cluster
+# Always add the right --context in multi-cluster environments
 kubectl -n batch-lab get jobs
 kubectl -n batch-lab describe job hello-job
 kubectl -n batch-lab get job hello-job -o yaml
 ```
 
-Khi đọc, đối chiếu `spec.completions`, `parallelism`, `backoffLimit`, `activeDeadlineSeconds` và status:
+When reading, cross-check `spec.completions`, `parallelism`, `backoffLimit`, `activeDeadlineSeconds`, and status:
 
-| Trường | Cách hiểu |
+| Field | How to Interpret |
 |---|---|
-| `status.active` | Số Pod đang active được controller ghi nhận |
-| `status.succeeded` | Số Pod hoàn thành thành công |
-| `status.failed` | Số Pod đã thất bại được ghi nhận |
-| `status.startTime` | Mốc Job bắt đầu theo status |
-| `status.completionTime` | Thời điểm completion khi Job thành công |
-| `status.conditions` | Các condition như `Complete`/`Failed` |
-| `status.completedIndexes` | Tập index hoàn tất cho Indexed Job |
-| `status.failedIndexes` | Index không thể hoàn tất theo chính sách per-index |
+| `status.active` | Number of active Pods recorded by the controller |
+| `status.succeeded` | Number of Pods that finished successfully |
+| `status.failed` | Number of failed Pods recorded |
+| `status.startTime` | Timestamp when the Job started according to status |
+| `status.completionTime` | Completion timestamp when the Job succeeded |
+| `status.conditions` | Conditions such as `Complete`/`Failed` |
+| `status.completedIndexes` | Set of completed indexes for an Indexed Job |
+| `status.failedIndexes` | Indexes that failed permanently under per-index policy |
 
-### 12.2. Tìm mọi Pod thuộc Job
+### 12.2. Finding All Pods Owned by a Job
 
-Job controller thường gắn label `batch.kubernetes.io/job-name` lên Pod:
+The Job controller typically attaches the `batch.kubernetes.io/job-name` label to Pods:
 
 ```bash
 kubectl -n batch-lab get pods \
@@ -520,29 +520,29 @@ kubectl -n batch-lab get pods \
   -l batch.kubernetes.io/job-name=hello-job --show-labels
 ```
 
-Khi cần xác minh quan hệ sở hữu chính xác, đối chiếu `metadata.ownerReferences` với UID Job, vì label có thể bị chỉnh bởi chủ thể có quyền. Một số cluster cũ còn có label `job-name` legacy.
+To verify exact ownership, match `metadata.ownerReferences` against the Job UID, as labels can be modified by authorized subjects. Some older clusters also carry the legacy `job-name` label.
 
-### 12.3. Xem log
+### 12.3. Viewing Logs
 
-Với Job một Pod, có thể thử:
+For a single-Pod Job, you can try:
 
 ```bash
 kubectl -n batch-lab logs job/hello-job
 ```
 
-Với Job có nhiều Pod, **không giả định `logs job/<name>` tổng hợp đủ mọi lần thử**. Liệt kê Pod rồi đọc từng Pod:
+For Jobs with multiple Pods, **do not assume `logs job/<name>` aggregates all attempts**. List Pods and read each Pod individually:
 
 ```bash
 kubectl -n batch-lab get pods \
   -l batch.kubernetes.io/job-name=hello-job -o name
 
-# Thay pod-name bằng tên Pod thật
+# Replace pod-name with the actual Pod name
 kubectl -n batch-lab logs pod/<pod-name> -c task --tail=100
 ```
 
-Nếu container được restart theo `OnFailure`, có thể dùng `--previous` để xem log lần trước nếu còn dữ liệu. Với Job có `restartPolicy: Never`, mỗi Pod thất bại có log của lần chạy riêng. Khi Pod bị xóa/garbage collected, log cục bộ có thể không còn; workload quan trọng cần logging tập trung.
+If a container restarted under `OnFailure`, you can use `--previous` to view the prior attempt's logs if still available. With `restartPolicy: Never`, each failed Pod holds the logs for its own attempt. Once Pods are deleted/garbage-collected, local logs may be gone; important workloads require centralized logging.
 
-### 12.4. Đọc mã thoát của Pod
+### 12.4. Reading Pod Exit Codes
 
 ```bash
 kubectl -n batch-lab get pod <pod-name> \
@@ -551,43 +551,43 @@ kubectl -n batch-lab get pod <pod-name> \
 kubectl -n batch-lab describe pod <pod-name>
 ```
 
-Với container đã restart, `lastState.terminated` có thể chứa thông tin lần lỗi trước. Mã `137` không tự chứng minh OOM; kiểm tra thêm `reason: OOMKilled`, Node pressure và metric memory.
+For restarted containers, `lastState.terminated` may contain details from the previous failure. Exit code `137` does not by itself prove OOM; also check `reason: OOMKilled`, Node pressure, and memory metrics.
 
-### 12.5. Chờ điều kiện Complete/Failed
+### 12.5. Waiting for Complete/Failed Conditions
 
 ```bash
 kubectl -n batch-lab \
   wait --for=condition=complete job/hello-job --timeout=120s
 
-# Dùng khi biết đây là Job cố tình thất bại trong lab:
+# Use when expecting an intentional failure in a lab:
 kubectl -n batch-lab \
   wait --for=condition=failed job/retry-fail --timeout=180s
 ```
 
-**Timeout của kubectl wait chỉ là timeout của client**; nó không tự đặt `activeDeadlineSeconds` và không làm Job Failed. Nếu wait thất bại, đọc `get/describe job` và các Pod để biết công việc còn Running, đã Failed hay có vấn đề kết nối.
+**The timeout on `kubectl wait` is strictly a client timeout**; it does not set `activeDeadlineSeconds` and does not make the Job fail. If wait fails, inspect `get/describe job` and the Pods to see if work is still Running, already Failed, or experiencing connectivity issues.
 
-## 13. Thực hành trên kind: bốn trường hợp Job
+## 13. Hands-On on kind: Four Job Cases
 
-Lab này thực hiện **bốn Job độc lập**, không tạo dữ liệu ngoài cluster:
+This lab runs **four independent Jobs** without creating any external data:
 
-1. `basic-once`: một Pod thành công.
-2. `retry-fail`: tiến trình cố tình exit non-zero để quan sát retry/backoff.
-3. `count-four`: bốn completions, hai Pod song song.
-4. `indexed-five`: năm partition theo completion index.
+1. `basic-once`: one successful Pod.
+2. `retry-fail`: process intentionally exits non-zero to observe retry/backoff.
+3. `count-four`: four completions, two Pods in parallel.
+4. `indexed-five`: five partitions by completion index.
 
-Tất cả dùng BusyBox, không cần Secret, PVC hay quyền gọi Kubernetes API từ container.
+All use BusyBox and require no Secrets, PVCs, or Kubernetes API permissions from inside the container.
 
-### 13.1. Điều kiện lab và xác minh đích
+### 13.1. Lab Prerequisites and Target Verification
 
-Cần `kubectl`, `kind`, container engine phù hợp, Node có đủ CPU/RAM và khả năng kéo image `busybox:1.36`. Chỉ tạo/xóa cluster local của chính bạn. Nếu đang có cluster lab riêng, thay toàn bộ context/namespace trong ví dụ tương ứng.
+Requires `kubectl`, `kind`, a compatible container engine, Nodes with sufficient CPU/RAM, and the ability to pull `busybox:1.36`. Only create/delete your own local cluster. If using an existing dedicated lab cluster, adjust all contexts/namespaces in the examples accordingly.
 
 ```bash
-# Lệnh đọc trạng thái công cụ
+# Read-only tool status commands
 kubectl version --client
 kind version
 kind get clusters
 
-# Chỉ tạo khi tên này chưa được người khác dùng
+# Create only if this name is not already used by someone else
 kind create cluster --name job-lab
 
 kubectl config get-contexts
@@ -595,21 +595,21 @@ kubectl --context kind-job-lab cluster-info
 kubectl --context kind-job-lab get nodes -o wide
 ```
 
-Trước khi tạo namespace:
+Before creating the namespace:
 
 ```bash
 kubectl --context kind-job-lab get namespace batch-lab
 ```
 
-Nếu trả `NotFound` đúng như kỳ vọng, và cluster thuộc quyền bạn:
+If it returns `NotFound` as expected and you own the cluster:
 
 ```bash
 kubectl --context kind-job-lab create namespace batch-lab
 ```
 
-Nếu namespace đã có tài nguyên của người khác, **dừng lại**, chọn tên namespace riêng và đổi tất cả manifest/lệnh. Không ghi đè Job đang chạy để “chạy được lab”.
+If the namespace already holds someone else's resources, **stop**, choose a separate namespace name, and update all manifests/commands. Never overwrite a running Job just to "make the lab work."
 
-### 13.2. File `basic-job.yaml`: thành công một lần
+### 13.2. `basic-job.yaml`: Single Success
 
 ```yaml
 apiVersion: batch/v1
@@ -650,9 +650,9 @@ spec:
               memory: 64Mi
 ```
 
-Khi cluster hoạt động bình thường và có image, Job sẽ có một Pod `Succeeded`, `status.succeeded=1` và condition `Complete=True`.
+When the cluster is healthy and the image is available, the Job will produce one `Succeeded` Pod, `status.succeeded=1`, and condition `Complete=True`.
 
-### 13.3. File `retry-job.yaml`: cố tình lỗi và retry
+### 13.3. `retry-job.yaml`: Intentional Failure and Retry
 
 ```yaml
 apiVersion: batch/v1
@@ -691,9 +691,9 @@ spec:
               memory: 64Mi
 ```
 
-Mã `23` chỉ là mã lỗi do script minh họa chọn, không phải một mã lỗi Kubernetes. Với `restartPolicy: Never`, các lần thử thất bại có thể xuất hiện thành nhiều Pod `Failed`. Job thường đạt `Failed=True` do `BackoffLimitExceeded` khi hết retry; nếu cluster quá chậm và vượt thời hạn thì có thể là `DeadlineExceeded`.
+Code `23` is simply an error code chosen by the demo script, not a Kubernetes error code. With `restartPolicy: Never`, failed attempts can appear as multiple `Failed` Pods. The Job typically reaches `Failed=True` due to `BackoffLimitExceeded` once retries are exhausted; if the cluster is very slow and exceeds the time limit, it may be `DeadlineExceeded`.
 
-### 13.4. File `count-job.yaml`: bốn lần thành công, song song hai
+### 13.4. `count-job.yaml`: Four Completions, Parallelism Two
 
 ```yaml
 apiVersion: batch/v1
@@ -735,9 +735,9 @@ spec:
               memory: 64Mi
 ```
 
-Kết quả: tổng cộng bốn lần Pod thành công; controller nhắm tới hai Pod hoạt động đồng thời. Lệnh `hostname` giúp phân biệt lần chạy, nhưng **không phải partition ID** được Kubernetes gán cho NonIndexed Job.
+Result: four successful Pod completions in total; the controller targets two active Pods simultaneously. `hostname` helps distinguish runs, but **is not a partition ID** assigned by Kubernetes for a NonIndexed Job.
 
-### 13.5. File `indexed-job.yaml`: năm partition
+### 13.5. `indexed-job.yaml`: Five Partitions
 
 ```yaml
 apiVersion: batch/v1
@@ -780,11 +780,11 @@ spec:
               memory: 64Mi
 ```
 
-Các Pod có chỉ số 0–4; thứ tự chạy không nhất thiết bằng thứ tự hoàn thành. Mỗi index chỉ được dùng để **chọn một partition trong ứng dụng thật**; lab đơn giản chỉ in index.
+Pods receive indexes 0–4; execution order does not have to match completion order. Each index should be used to **select a partition in a real application**; the simple lab merely prints the index.
 
-### 13.6. Preflight: dry-run và diff
+### 13.6. Preflight: dry-run and diff
 
-Sau khi lưu đủ bốn file YAML:
+After saving all four YAML files:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -802,11 +802,11 @@ kubectl --context kind-job-lab -n batch-lab \
 kubectl --context kind-job-lab -n batch-lab diff -f basic-job.yaml
 ```
 
-Với `kubectl diff`, exit code **1** thường nghĩa là có khác biệt, không nhất thiết là lỗi; mã lớn hơn 1 thường là lỗi. Nếu server-side dry-run báo `Forbidden`, schema sai hoặc Namespace không tồn tại, **dừng và xử lý**; không bỏ `--context` rồi chạy lại trên cluster mặc định.
+With `kubectl diff`, exit code **1** normally indicates differences exist, not necessarily an error; codes greater than 1 indicate errors. If server-side dry-run reports `Forbidden`, invalid schema, or missing Namespace, **stop and resolve it**; do not drop `--context` and rerun against the default cluster.
 
-### 13.7. Apply và quan sát
+### 13.7. Apply and Observe
 
-Chỉ khi bạn đã xác nhận cluster/namespace và manifest:
+Only once you have confirmed the cluster/namespace and manifests:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab apply -f basic-job.yaml
@@ -817,7 +817,7 @@ kubectl --context kind-job-lab -n batch-lab apply -f indexed-job.yaml
 kubectl --context kind-job-lab -n batch-lab get jobs -w
 ```
 
-Dừng `-w` bằng `Ctrl+C` sau khi quan sát. Ở terminal khác:
+Stop `-w` with `Ctrl+C` after observing. In another terminal:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -828,18 +828,18 @@ kubectl --context kind-job-lab -n batch-lab describe job retry-fail
 kubectl --context kind-job-lab -n batch-lab get job indexed-five -o yaml
 ```
 
-Kết quả kỳ vọng khi môi trường hoạt động bình thường:
+Expected outcomes when the environment operates normally:
 
-| Job | Completion mong muốn | Condition cuối |
+| Job | Desired Completions | Final Condition |
 |---|---:|---|
 | `basic-once` | 1 | `Complete=True` |
-| `retry-fail` | 1 nhưng script luôn lỗi | `Failed=True` |
+| `retry-fail` | 1, but script always errors | `Failed=True` |
 | `count-four` | 4 | `Complete=True` |
-| `indexed-five` | 5 index | `Complete=True` |
+| `indexed-five` | 5 indexes | `Complete=True` |
 
-Nếu image pull lỗi hoặc Pod Pending quá lâu, deadline 180 giây có thể khiến Job thất bại; đó là lỗi thực tế cần chẩn đoán chứ không phải dấu hiệu cơ chế Job luôn hoạt động sai.
+If image pulls fail or Pods remain Pending too long, the 180-second deadline may cause the Jobs to fail; that is a real failure to diagnose rather than a sign that the Job mechanism itself always behaves incorrectly.
 
-### 13.8. Chờ Job Complete hoặc Failed
+### 13.8. Wait for Job Complete or Failed
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -851,12 +851,12 @@ kubectl --context kind-job-lab -n batch-lab \
 kubectl --context kind-job-lab -n batch-lab \
   wait --for=condition=complete job/indexed-five --timeout=180s
 
-# Job cố ý lỗi:
+# Intentionally failing Job:
 kubectl --context kind-job-lab -n batch-lab \
   wait --for=condition=failed job/retry-fail --timeout=180s
 ```
 
-Đọc bộ đếm:
+Read counters:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab get job count-four \
@@ -866,9 +866,9 @@ kubectl --context kind-job-lab -n batch-lab get job indexed-five \
   -o jsonpath='{.status.completedIndexes}{"\n"}'
 ```
 
-Với Job `count-four` đã hoàn tất, `succeeded` thường đạt 4. Với Indexed Job, `completedIndexes` cho biết các index đã thành công. Đừng chỉ nhìn một Pod `Succeeded` rồi kết luận cả Job hoàn tất.
+For a completed `count-four` Job, `succeeded` normally reaches 4. For the Indexed Job, `completedIndexes` indicates which indexes succeeded. Do not look at a single `Succeeded` Pod and conclude the whole Job is done.
 
-### 13.9. Đọc mọi lần thử thất bại
+### 13.9. Inspect Every Failed Attempt
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -878,7 +878,7 @@ kubectl --context kind-job-lab -n batch-lab \
   get pods -l batch.kubernetes.io/job-name=retry-fail -o name
 ```
 
-Với từng tên Pod thực nhận từ kết quả, chạy:
+For each Pod name actually returned, run:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -889,9 +889,9 @@ kubectl --context kind-job-lab -n batch-lab \
   -o jsonpath='{.status.phase}{"\n"}{.status.containerStatuses[0].state.terminated.exitCode}{"\n"}'
 ```
 
-Kỳ vọng Pod lỗi có exit code `23`. Điều này chứng minh có các lần chạy thất bại do **chương trình tự thoát** chứ không phải do liveness probe hoặc Node memory pressure.
+Expect the failed Pods to show exit code `23`. This proves the runs failed due to the **program exiting on its own**, rather than a liveness probe or Node memory pressure.
 
-Với Job Indexed:
+For the Indexed Job:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab \
@@ -902,11 +902,11 @@ kubectl --context kind-job-lab -n batch-lab \
   -o jsonpath='{.status.completedIndexes}{"\n"}'
 ```
 
-Hãy xem log của từng Pod và đối chiếu chỉ số in ra. Thứ tự log thu thập không cần trùng thứ tự index.
+Inspect each Pod's logs and verify the printed index. The order in which logs are collected does not need to match index order.
 
-### 13.10. Dọn dẹp an toàn
+### 13.10. Safe Cleanup
 
-Chỉ dọn khi cluster `job-lab`, namespace và cả bốn Job đều do bạn tạo riêng cho bài:
+Only clean up if the `job-lab` cluster, namespace, and all four Jobs were created solely by you for this lesson:
 
 ```bash
 kubectl --context kind-job-lab cluster-info
@@ -918,60 +918,60 @@ kubectl --context kind-job-lab -n batch-lab delete -f retry-job.yaml
 kubectl --context kind-job-lab -n batch-lab delete -f count-job.yaml
 kubectl --context kind-job-lab -n batch-lab delete -f indexed-job.yaml
 
-# Chỉ xóa namespace nếu không còn tài nguyên người khác
+# Delete namespace only if no one else's resources remain
 kubectl --context kind-job-lab delete namespace batch-lab
 
-# Chỉ xóa cluster local nếu chắc chắn không còn workload/dữ liệu cần giữ
+# Delete local cluster only if certain no workload/data needs to be kept
 kind delete cluster --name job-lab
 ```
 
-Xóa Job có thể dẫn đến xóa các Pod nó sở hữu theo garbage collection, nhưng **không tự xóa** output trong database, object storage, PVC độc lập hoặc message đã gửi. Trên production, cần đối chiếu retention/backup và quyền sở hữu trước khi xóa.
+Deleting a Job may trigger garbage collection of its owned Pods, but **does not delete** outputs in databases, object storage, standalone PVCs, or sent messages. In production, verify retention/backups and ownership before deleting.
 
-## 14. Chẩn đoán khi Job không Complete
+## 14. Troubleshooting When a Job Does Not Complete
 
-### 14.1. Quy trình tìm nguyên nhân theo từng tầng
+### 14.1. Layer-by-Layer Root Cause Flow
 
 ```mermaid
 flowchart TD
-    A["Job chưa Complete"] --> B["Xác minh context/namespace,<br/>spec.completions, conditions"]
-    B --> C{"Có Pod do Job tạo?"}
-    C -->|Không| D["Job Events, suspend,<br/>quota, admission, policy"]
-    C -->|Có| E{"Pod trạng thái gì?"}
+    A["Job not Complete"] --> B["Verify context/namespace,<br/>spec.completions, conditions"]
+    B --> C{"Did Job create Pods?"}
+    C -->|No| D["Job Events, suspend,<br/>quota, admission, policy"]
+    C -->|Yes| E{"What state is Pod in?"}
     E -->|Pending/Waiting| F["Scheduling, image, PVC,<br/>Secret, Node, network"]
-    E -->|Running lâu| G["Process chưa kết thúc,<br/>I/O, timeout, sidecar"]
-    E -->|Failed| H["Exit code/reason,<br/>logs và retry/backoff"]
-    E -->|Succeeded| I["Đủ completions/index?<br/>Pod khác còn active?"]
-    D --> J["Sửa nguyên nhân, kiểm tra lại"]
+    E -->|Running too long| G["Process not exiting,<br/>I/O, timeout, sidecar"]
+    E -->|Failed| H["Exit code/reason,<br/>logs and retry/backoff"]
+    E -->|Succeeded| I["Enough completions/indexes?<br/>Other Pods still active?"]
+    D --> J["Fix root cause, verify again"]
     F --> J
     G --> J
     H --> J
     I --> J
 ```
 
-Không nên restart kubelet, xóa Pod hoặc tăng giới hạn tài nguyên chỉ vì nhìn thấy cột `COMPLETIONS` chưa đạt. Có thể workload đang đúng tiến độ hoặc đang đợi dependency.
+Do not restart kubelet, delete Pods, or raise resource limits merely because the `COMPLETIONS` column has not reached the target yet. The workload may be progressing normally or waiting on a dependency.
 
-### 14.2. Bảng triệu chứng
+### 14.2. Symptom Matrix
 
-| Triệu chứng | Khả năng cần xem | Bước kiểm tra |
+| Symptom | Possibilities to Check | Verification Steps |
 |---|---|---|
-| Job 0/1 và không có Pod | `suspend`, quota, admission, controller không tạo được Pod | `describe job`, Events |
-| Pod Pending | Node thiếu CPU/RAM, affinity/taint, PVC Pending | `describe pod`, Node/PVC |
-| `ImagePullBackOff` | Image sai, registry/DNS, credential pull | Pod Events và image |
-| Pod Running mãi | Code không thoát, I/O kẹt, sidecar vòng lặp | Log, command/args, process/PID 1 |
-| `CrashLoopBackOff` | `OnFailure` restart container lỗi | `lastState.terminated`, `logs --previous` |
-| Job Failed/BackoffLimitExceeded | Nhiều lần thử thất bại | Pod Failed, exit code, log |
-| Job Failed/DeadlineExceeded | Job vượt ngân sách thời gian | activeDeadline, Events, bottleneck |
-| Một Pod Succeeded nhưng Job chưa Complete | Chưa đủ số completions/index hoặc còn Pod đang kết thúc | status counters và conditions |
-| Indexed Job `succeeded=4` trên 5 index | Thiếu index hoặc Job chưa terminal | `completedIndexes`, Pod theo index |
-| Job Complete nhưng output sai | Script trả 0 sai hoặc ghi trùng dữ liệu | Validate output, transaction, idempotency |
-| kubectl wait timeout | Client hết thời gian chờ | `get job`, `describe job` |
-| Apply Job Complete lại không chạy | Tên resource/Job vẫn như cũ | Tạo Job mới với run ID có chủ đích |
-| Job biến mất | TTL, CronJob history hoặc cleanup thủ công | Audit, TTL, logging |
-| Hai Pod cùng ghi một shard | Retry/concurrency hoặc queue không có idempotency | Khóa và checkpoint ứng dụng |
+| Job 0/1 with no Pods | `suspend`, quota, admission, controller unable to create Pods | `describe job`, Events |
+| Pod Pending | Insufficient Node CPU/RAM, affinity/taint, Pending PVC | `describe pod`, Node/PVC |
+| `ImagePullBackOff` | Wrong image, registry/DNS, pull credentials | Pod Events and image |
+| Pod Running forever | Code not exiting, stuck I/O, looping sidecar | Logs, command/args, process/PID 1 |
+| `CrashLoopBackOff` | `OnFailure` restarting failing container | `lastState.terminated`, `logs --previous` |
+| Job Failed/BackoffLimitExceeded | Multiple failed attempts | Failed Pods, exit code, logs |
+| Job Failed/DeadlineExceeded | Job exceeded time budget | activeDeadline, Events, bottleneck |
+| One Pod Succeeded but Job not Complete | Not enough completions/indexes yet or another Pod still terminating | status counters and conditions |
+| Indexed Job `succeeded=4` out of 5 indexes | Missing index or Job not yet terminal | `completedIndexes`, Pods by index |
+| Job Complete but wrong output | Script wrongly returned 0 or wrote duplicate data | Validate output, transaction, idempotency |
+| `kubectl wait` timeout | Client wait timed out | `get job`, `describe job` |
+| Re-applying a Complete Job does not run | Resource/Job name is unchanged | Create a new Job with an intentional run ID |
+| Job disappeared | TTL, CronJob history, or manual cleanup | Audit, TTL, logging |
+| Two Pods wrote the same shard | Retry/concurrency or queue lacking idempotency | Application locking and checkpoints |
 
-### 14.3. Không có Pod: quota, quyền và admission
+### 14.3. No Pods Created: Quota, Permissions, and Admission
 
-Job controller cần tạo Pod thông qua API. ResourceQuota, LimitRange, policy bảo mật hoặc admission có thể ngăn Pod được tạo. Kiểm tra bằng các lệnh chỉ đọc:
+The Job controller must create Pods through the API. ResourceQuota, LimitRange, security policies, or admission webhooks can block Pod creation. Inspect with read-only commands:
 
 ```bash
 kubectl --context kind-job-lab -n batch-lab describe job basic-once
@@ -981,38 +981,38 @@ kubectl --context kind-job-lab -n batch-lab \
   get resourcequota,limitrange
 ```
 
-Các lệnh yêu cầu quyền RBAC tương ứng; nếu không được phép đọc, liên hệ người quản trị chứ không tự tìm kubeconfig cluster-admin.
+These commands require corresponding RBAC permissions; if access is denied, contact your administrator rather than searching for a cluster-admin kubeconfig.
 
-### 14.4. Pod chạy mãi dù script ghi “done”
+### 14.4. Pod Keeps Running Even After Script Prints "done"
 
-Một script có thể in dòng `Done` rồi vẫn giữ vòng lặp hoặc chờ một process khác. Job yêu cầu **tiến trình chính kết thúc** theo quy tắc của Pod, không chỉ một dòng log. Nếu Pod có nhiều container, xem container nào còn Running. Nếu dùng entrypoint shell, kiểm tra lệnh cuối và tín hiệu PID 1.
+A script might print `Done` and then keep a loop running or wait on another process. A Job requires the **main process to terminate** according to Pod rules, not just print a log line. If the Pod has multiple containers, check which container is still Running. If using a shell entrypoint, check the final command and PID 1 signal handling.
 
-### 14.5. OOMKilled và exit code 137
+### 14.5. OOMKilled and Exit Code 137
 
-Nếu container status có `reason: OOMKilled`, kiểm tra memory requests/limits, metric runtime và Node pressure. Nhưng **exit code 137 riêng lẻ không chứng minh OOM**; nó còn có thể liên hệ SIGKILL bởi nguyên nhân khác.
+If container status shows `reason: OOMKilled`, inspect memory requests/limits, runtime metrics, and Node pressure. However, **exit code 137 alone does not prove OOM**; it can also result from SIGKILL due to other causes.
 
-Tăng `backoffLimit` không sửa memory leak; cần profiling, chunking, hạn chế concurrency hoặc cấu hình heap/resource phù hợp.
+Increasing `backoffLimit` does not fix a memory leak; you need profiling, chunking, concurrency limits, or appropriate heap/resource sizing.
 
-## 15. Vận hành Job production an toàn
+## 15. Running Production Jobs Safely
 
-Job có thể tạo side effect vĩnh viễn dù Pod chỉ tồn tại vài giây. Với ETL, migration, cleanup hay giao dịch bên ngoài, cần kế hoạch và bằng chứng hơn là chỉ thấy condition Complete.
+A Job can leave permanent side effects even if its Pod only lived for a few seconds. For ETL, migrations, cleanups, or external transactions, you need stronger planning and evidence than just seeing the Complete condition.
 
-### 15.1. Checklist trước khi chạy
+### 15.1. Pre-Run Checklist
 
-1. **Xác định mục tiêu:** input, phạm vi thời gian, run ID, output, tiêu chí nghiệp vụ thành công.
-2. **Xác minh đích:** kubeconfig/context, namespace, quyền RBAC, Service/Storage dependencies.
-3. **Chọn đúng controller:** Job cho một lần hữu hạn, CronJob nếu cần lịch, Deployment nếu là dịch vụ lâu dài.
-4. **Thiết kế retry:** `restartPolicy`, backoff/deadline, phân loại retryable và non-retryable.
-5. **Bảo vệ dữ liệu:** idempotency key, checkpoint, transaction, backup, rollback/compensation.
-6. **Khai báo tài nguyên:** requests/limits, ephemeral storage, Node placement nếu cần.
-7. **Bảo mật:** ServiceAccount ít quyền, Secret đúng scope, network policy phù hợp.
-8. **Review manifest:** image version/digest, command/args, các biến môi trường, volume và target.
-9. **Preview:** dry-run/diff, đánh giá admission và các cluster-scoped resources nếu có.
-10. **Đối soát:** Job conditions, Pod logs, Events, dữ liệu đầu ra, metric và audit.
+1. **Define objective:** input, time scope, run ID, output, business success criteria.
+2. **Verify target:** kubeconfig/context, namespace, RBAC permissions, Service/Storage dependencies.
+3. **Pick the right controller:** Job for one-time finite work, CronJob if scheduled, Deployment for long-running services.
+4. **Design retries:** `restartPolicy`, backoff/deadline, classification of retryable vs. non-retryable errors.
+5. **Protect data:** idempotency keys, checkpoints, transactions, backups, rollback/compensation.
+6. **Declare resources:** requests/limits, ephemeral storage, Node placement if needed.
+7. **Security:** least-privilege ServiceAccount, scoped Secrets, appropriate network policies.
+8. **Review manifest:** image version/digest, command/args, environment variables, volumes, and target.
+9. **Preview:** dry-run/diff, evaluate admission and any cluster-scoped resources.
+10. **Reconcile:** Job conditions, Pod logs, Events, output data, metrics, and audits.
 
-### 15.2. RBAC và Secret
+### 15.2. RBAC and Secrets
 
-Một Job chỉ cần xử lý dữ liệu qua API bên ngoài **không nhất thiết** phải có token gọi Kubernetes API. Có thể dùng:
+A Job that only processes data via external APIs **does not necessarily need** a token to call the Kubernetes API. You can use:
 
 ```yaml
 spec:
@@ -1021,29 +1021,29 @@ spec:
       automountServiceAccountToken: false
 ```
 
-Nếu Job thực sự cần đọc Kubernetes API, gắn ServiceAccount và Role/RoleBinding đủ quyền tối thiểu. Đừng đưa token/password trong label, annotation hoặc file manifest plain text rồi gửi lên repo; tuân thủ chính sách Secret/secret manager và logging.
+If the Job genuinely needs to read the Kubernetes API, attach a ServiceAccount and Role/RoleBinding with minimal permissions. Never put tokens/passwords in labels, annotations, or plain-text manifest files committed to a repo; follow Secret/secret-manager and logging policies.
 
-### 15.3. Scheduling, autoscaling và throughput
+### 15.3. Scheduling, Autoscaling, and Throughput
 
-`parallelism: 20` không đồng nghĩa 20 Pod sẽ chạy ngay. Nếu Node thiếu capacity hoặc affinity/taint/volume không đáp ứng, nhiều Pod có thể Pending. Cluster Autoscaler nếu được cài và cấu hình có thể thêm Node, nhưng **không bảo đảm mọi Job hoàn tất trước deadline**.
+`parallelism: 20` does not mean 20 Pods will start immediately. If Nodes lack capacity or affinity/taints/volumes are unmet, many Pods may stay Pending. Cluster Autoscaler, if installed and configured, can add Nodes, but **does not guarantee every Job finishes before its deadline**.
 
-HPA không phải công cụ tiêu chuẩn tự scale Job theo số lượng message trong queue. Một số add-on như KEDA có thể hỗ trợ mô hình event-driven batch, nhưng đây là cơ chế bổ sung cần cấu hình và hiểu rõ, không phải chức năng của Job controller mặc định.
+HPA is not a standard tool for autoscaling Jobs based on queue message count. Add-ons like KEDA can support event-driven batch patterns, but those are supplementary mechanisms requiring configuration and understanding, not built-in Job controller features.
 
-### 15.4. Sau Job Complete cần ba loại bằng chứng
+### 15.4. Three Types of Evidence Needed After a Job Completes
 
 ```text
 1. Kubernetes: Job condition Complete=True
-2. Nghiệp vụ: output đúng số lượng, checksum, transaction state
-3. Vận hành: log, metric, cảnh báo, audit và retention
+2. Business: output matches expected counts, checksum, transaction state
+3. Operations: logs, metrics, alerts, audit, and retention
 ```
 
-Nếu đủ (1) nhưng thiếu (2), batch vẫn có thể là **incident nghiệp vụ**. Nếu TTL đã xóa Job/Pod, việc thiếu object cũng không chứng minh task đã thực thi đúng; cần nguồn bằng chứng ngoài đời sống Pod.
+If (1) holds but (2) is missing, the batch can still be a **business incident**. If TTL has already deleted the Job/Pods, missing objects do not prove the task executed properly either; you need evidence outside the Pod lifecycle.
 
-## 16. Tình huống tổng hợp: nhập 12 partition CSV
+## 16. Comprehensive Scenario: Importing 12 CSV Partitions
 
-Nhóm muốn nhập 12 file CSV đánh số 0–11 vào kho dữ liệu. Mỗi file phải được xử lý đủ một lần về **kết quả nghiệp vụ**, nhưng Pod có thể retry.
+A team wants to import 12 CSV files numbered 0–11 into a data warehouse. Each file must be processed effectively once in terms of **business outcome**, even though Pods may retry.
 
-### 16.1. Thiết kế bằng Indexed Job
+### 16.1. Designing with an Indexed Job
 
 ```yaml
 spec:
@@ -1052,47 +1052,47 @@ spec:
   parallelism: 3
 ```
 
-Ứng dụng đọc `JOB_COMPLETION_INDEX` để chọn file. Mỗi file dùng idempotency key như `import-2026-11-29:<index>` cùng transaction/checkpoint phù hợp.
+The application reads `JOB_COMPLETION_INDEX` to pick its file. Each file uses an idempotency key such as `import-2026-11-29:<index>` alongside appropriate transactions/checkpoints.
 
-### 16.2. Index 7 lỗi schema
+### 16.2. Index 7 Fails Schema Validation
 
-Pod index 7 đọc file rồi phát hiện cột bắt buộc không tồn tại. Nó ghi log nguyên nhân, trả mã lỗi riêng và tránh publish output một phần. Nếu dùng podFailurePolicy thích hợp, đây có thể là lỗi **không retryable**.
+The Pod for index 7 reads its file and detects a missing required column. It logs the root cause, returns a dedicated exit code, and avoids publishing partial output. With an appropriate `podFailurePolicy`, this can be treated as a **non-retryable** error.
 
-Không nên tăng `backoffLimit` vô hạn khi input vốn không hợp lệ. Những index khác có thể đã hoàn tất, nhưng **không coi toàn bộ 12 file thành công** khi index 7 còn lỗi.
+Do not raise `backoffLimit` indefinitely when input itself is invalid. Other indexes may have completed, but **do not treat all 12 files as successful** while index 7 remains failed.
 
-### 16.3. Index 5 đã ghi nhưng mất kết nối
+### 16.3. Index 5 Wrote Data Then Lost Connectivity
 
-Pod index 5 commit output thành công nhưng Node biến mất trước khi controller ghi nhận. Pod retry cần:
+The Pod for index 5 commits its output successfully, but the Node disappears before the controller records completion. The retry Pod must:
 
-- Kiểm tra khóa idempotency/index 5 đã commit chưa.
-- Nếu output hợp lệ đã tồn tại, không ghi trùng.
-- Nếu chỉ có dữ liệu tạm, rollback hoặc tiếp tục có kiểm soát.
-- Chỉ exit 0 khi kết quả được xác minh.
+- Check whether the idempotency key/index 5 has already committed.
+- If valid output already exists, avoid writing duplicates.
+- If only staging data exists, roll back or resume in a controlled manner.
+- Exit 0 only after the outcome is verified.
 
-**Job quản lý số hoàn tất; chương trình và hệ lưu trữ quyết định tính toàn vẹn của dữ liệu.**
+**The Job manages completion counts; the application and storage layer determine data integrity.**
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### 17.1. Câu hỏi nền tảng
+### 17.1. Foundational Questions
 
-1. Vì sao HTTP server không kết thúc thường dùng Deployment thay vì Job?
-2. Pod `restartPolicy: Never` chạy độc lập khác gì Pod do Job quản lý?
-3. Một container `exitCode: 0` có đủ kết luận Job Complete không?
-4. Vì sao Job `completions: 4` không mặc định chia dữ liệu thành bốn phần?
-5. `completions` và `parallelism` kiểm soát hai đại lượng nào?
-6. Job có thể dùng `restartPolicy: Always` như Deployment không?
-7. Với `OnFailure`, vì sao cần xem `lastState.terminated` và `logs --previous`?
-8. `BackoffLimitExceeded` khác `DeadlineExceeded` như thế nào?
-9. `kubectl wait --timeout=120s` có làm Job Failed sau 120 giây không?
-10. Indexed Job cung cấp `JOB_COMPLETION_INDEX` để làm gì?
-11. Vì sao cùng index có thể chạy lại và tạo dữ liệu trùng?
-12. Job Complete có tự chạy lại ngày mai không? Đối tượng nào quản lý lịch?
-13. `ttlSecondsAfterFinished` có xóa dữ liệu database không?
-14. Job đã Complete nhưng output sai: cần kiểm tra thêm hợp đồng nghiệp vụ nào?
+1. Why does a non-terminating HTTP server typically use a Deployment instead of a Job?
+2. How does a standalone Pod with `restartPolicy: Never` differ from a Pod managed by a Job?
+3. Is a single container with `exitCode: 0` enough to conclude a Job is Complete?
+4. Why does a Job with `completions: 4` not split data into four parts by default?
+5. What two quantities do `completions` and `parallelism` control?
+6. Can a Job use `restartPolicy: Always` like a Deployment?
+7. With `OnFailure`, why should you inspect `lastState.terminated` and `logs --previous`?
+8. How does `BackoffLimitExceeded` differ from `DeadlineExceeded`?
+9. Does `kubectl wait --timeout=120s` cause a Job to fail after 120 seconds?
+10. What does an Indexed Job provide `JOB_COMPLETION_INDEX` for?
+11. Why can the same index be rerun and produce duplicate data?
+12. Will a Complete Job automatically run again tomorrow? Which object manages scheduling?
+13. Does `ttlSecondsAfterFinished` delete database data?
+14. A Job is Complete, yet its output is wrong: what additional business contracts need checking?
 
-### 17.2. Bài tập tính số lần hoàn tất
+### 17.2. Completion Calculation Exercise
 
-Cho:
+Given:
 
 ```yaml
 spec:
@@ -1101,16 +1101,16 @@ spec:
   backoffLimit: 3
 ```
 
-Tại một thời điểm có `succeeded=4`, `active=2`, `failed=1`. Trả lời:
+At a given point, `succeeded=4`, `active=2`, `failed=1`. Answer:
 
-- Job đã Complete chưa?
-- Còn thiếu bao nhiêu lần thành công nếu chưa có success policy đặc biệt?
-- Tổng số Pod đã tạo có bắt buộc bằng 6 không?
-- Nếu tăng parallelism, có chắc các Pod đang Pending được scheduling ngay không?
+- Is the Job Complete yet?
+- How many more successes are needed if no special success policy is configured?
+- Must the total number of created Pods equal 6?
+- If you increase `parallelism`, are Pending Pods guaranteed to be scheduled immediately?
 
-**Gợi ý:** cần sáu lần thành công; Pod thất bại có thể làm tổng số lần tạo cao hơn số completions.
+**Hint:** six successes are required; failed Pods can push total Pod creations above `completions`.
 
-### 17.3. Bài tập phân tích lỗi
+### 17.3. Failure Analysis Exercise
 
 ```text
 Pod A: Failed, exitCode=23
@@ -1118,41 +1118,41 @@ Pod B: Failed, exitCode=23
 Job: Failed=True, reason=BackoffLimitExceeded
 ```
 
-Trước khi tăng backoffLimit hoặc tạo Job mới, hãy kiểm tra log, input, retryability, trạng thái output đã commit, quyền, image và network. Nếu lỗi schema không thể tự phục hồi, retry thêm có giải quyết được không?
+Before increasing `backoffLimit` or creating a new Job, inspect logs, inputs, retryability, committed output state, permissions, image, and networking. If an unrecoverable schema error occurred, will retrying more solve it?
 
-### 17.4. Bài tập idempotency
+### 17.4. Idempotency Exercise
 
-Một Job gửi email cho 1.000 người. Pod đã gửi 700 email thì Node mất kết nối; Job thử lại từ đầu. Hãy thiết kế:
+A Job sends emails to 1,000 recipients. After sending 700 emails, the Node loses connectivity and the Job restarts from the beginning. Design:
 
-- Idempotency key theo chiến dịch + recipient.
-- Bảng ghi trạng thái gửi.
-- Checkpoint và cách resume.
-- Cách phân biệt “đã gọi API gửi” với “đã được dịch vụ gửi xác nhận”.
+- An idempotency key per campaign + recipient.
+- A table recording send status.
+- Checkpoints and a resume strategy.
+- How to distinguish "called the send API" from "confirmed accepted by the email service."
 
-Nếu nhà cung cấp email không hỗ trợ idempotency, liệu có thể cam kết **exactly-once delivery** tuyệt đối không?
+If the email provider does not support idempotency, can absolute **exactly-once delivery** be guaranteed?
 
-### 17.5. Bài tập Indexed Job
+### 17.5. Indexed Job Exercise
 
-Indexed Job có `completions: 5` và `completedIndexes: "0,1,3-4"`. Index nào còn thiếu? Vì sao `succeeded=4` chưa đủ? Hai Pod cùng index 2 có thể làm trùng side effect ra sao?
+An Indexed Job has `completions: 5` and `completedIndexes: "0,1,3-4"`. Which index is still missing? Why is `succeeded=4` not enough? How could two Pods for index 2 cause duplicate side effects?
 
-### 17.6. Bài tập thực hành lab
+### 17.6. Hands-On Lab Exercises
 
-Trong namespace lab:
+In the lab namespace:
 
-1. Xem `status.succeeded` của `count-four` bằng JSONPath.
-2. Liệt kê mọi Pod của `retry-fail` và đọc exit code từng Pod.
-3. Dùng `kubectl wait` chờ điều kiện Complete của `basic-once`.
-4. Kiểm tra `completedIndexes` của `indexed-five`.
-5. Giải thích vì sao apply lại `basic-job.yaml` không chạy batch lần thứ hai.
-6. Đề xuất định danh lần chạy mới an toàn, tránh ghi trùng output.
-7. Giải thích vì sao phải kiểm tra context/namespace trước khi xóa Job.
+1. Read `status.succeeded` of `count-four` using JSONPath.
+2. List all Pods of `retry-fail` and read each Pod's exit code.
+3. Use `kubectl wait` to wait for the Complete condition of `basic-once`.
+4. Check `completedIndexes` of `indexed-five`.
+5. Explain why re-applying `basic-job.yaml` does not run the batch a second time.
+6. Propose a safe identifier for a new run that avoids writing duplicate outputs.
+7. Explain why you must verify context/namespace before deleting a Job.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Job** là controller Kubernetes cho **tác vụ hữu hạn**. Một tiến trình trả `exitCode: 0` có thể làm Pod `Succeeded`, nhưng **Job chỉ `Complete` khi đạt tiêu chí thành công ở cấp Job**. Với nhiều completions có thể có nhiều Pod; với Indexed Job cần theo dõi các index riêng theo cấu hình.
+**Job** is the Kubernetes controller for **finite tasks**. A process returning `exitCode: 0` may make a Pod `Succeeded`, but **a Job only becomes `Complete` when Job-level success criteria are met**. With multiple completions there may be multiple Pods; with Indexed Jobs individual indexes must be tracked according to configuration.
 
-`completions` xác định **số lần thành công**, `parallelism` xác định **mức song song mục tiêu**, còn `restartPolicy`, `backoffLimit` và `activeDeadlineSeconds` quyết định hành vi khi lỗi hoặc quá thời gian. Dùng `Job.status.conditions`, Pod status, exit code, Events và log để phân biệt thực thi thành công, retry và thất bại.
+`completions` defines the **number of successes**, `parallelism` defines the **target concurrency**, while `restartPolicy`, `backoffLimit`, and `activeDeadlineSeconds` govern behavior on errors or timeouts. Use `Job.status.conditions`, Pod status, exit codes, Events, and logs to distinguish successful execution, retries, and failures.
 
-Điểm quan trọng nhất: **Job không bảo đảm side effect xảy ra đúng một lần**. Mất kết nối, retry và thay thế Pod có thể khiến một thao tác bị lặp. Vì vậy, ứng dụng batch cần **idempotency, checkpoint, transaction/atomic publish và xác nhận kết quả**, cùng tài nguyên, RBAC, Secret và observability phù hợp.
+Most importantly: **Jobs do not guarantee side effects happen exactly once**. Connection drops, retries, and Pod replacements can cause an operation to repeat. Therefore, batch applications require **idempotency, checkpoints, transactions/atomic publishing, and output verification**, alongside appropriate resources, RBAC, Secrets, and observability.
 
-Hiểu rõ ba cấp trạng thái **process – Pod – Job** giúp triển khai, quan sát và khắc phục sự cố batch workload Kubernetes có bằng chứng, có điều kiện hoàn tất rõ ràng và an toàn theo nguyên tắc trạng thái mong muốn.
+Understanding the three status layers—**process – Pod – Job**—helps you deploy, observe, and troubleshoot Kubernetes batch workloads with solid evidence, clear completion criteria, and safety aligned with desired-state principles.

@@ -1,365 +1,365 @@
-# Xác định thời điểm bắt đầu và phạm vi bị ảnh hưởng
+# Determining Onset Time and Affected Scope
 
-Khi một cảnh báo kích hoạt lúc 09:12, điều đó **không chứng minh sự cố bắt đầu lúc 09:12**. Người dùng có thể đã gặp lỗi từ 09:03; một batch chạy mỗi giờ có thể đã ghi dữ liệu sai từ đêm trước; một dashboard tổng hợp có thể chỉ phát hiện vấn đề khi đủ mẫu; hoặc telemetry bị trễ khiến sự kiện cũ xuất hiện trong log sau khi hệ thống đã phục hồi. Cùng lúc, câu “toàn bộ dịch vụ bị ảnh hưởng” có thể quá rộng: chỉ một region, một phiên bản client, một nhóm tenant hay một hành trình cụ thể mới thực sự gặp vấn đề.
+When an alert triggers at 09:12, that **does not prove the incident started at 09:12**. Users may have been seeing errors since 09:03; an hourly batch job may have been writing bad data since the night before; an aggregated dashboard may only detect the issue once enough samples accumulate; or delayed telemetry may cause old events to appear in logs after the system has already recovered. At the same time, saying "the entire service is affected" may be overly broad: only one region, one client version, one tenant group, or one specific journey may actually be impacted.
 
-**Xác định thời điểm bắt đầu và phạm vi bị ảnh hưởng** là kỹ năng dựng lại hai ranh giới quan trọng của incident: **khi nào tác động tới người dùng bắt đầu, và tác động bao phủ những ai, thao tác nào, vùng nào, trong khoảng nào**. Kết quả phải đủ chính xác để hỗ trợ triage, phân cấp SEV, chọn biện pháp giảm thiểu, truyền thông và đo thời gian ảnh hưởng; đồng thời phải thể hiện rõ sai số và những phần chưa quan sát được.
+**Determining onset time and affected scope** is the skill of reconstructing two critical boundaries of an incident: **when user impact began, and whom, which operations, which regions, and over what intervals the impact covers**. Results must be accurate enough to support triage, SEV classification, mitigation selection, communications, and duration measurement, while explicitly reflecting uncertainty and unobserved areas.
 
-Bài học thuộc chương **Tiếp nhận và đánh giá** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung này tập trung vào **impact onset và impact scope trong intake/triage**; đây là một đánh giá có thể cập nhật theo bằng chứng mới, không phải lời khẳng định rằng nguyên nhân gốc đã được xác định.
+This lesson belongs to the **Intake and Triage** chapter of module `DEVOPS_INCIDENT_MANAGEMENT`. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This content focuses on **impact onset and impact scope during intake/triage**; it is an assessment that evolves with new evidence, not a claim that root cause has been established.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **impact onset, detection time, declaration time, event time, ingestion time, mitigation time và recovery time**.
-2. Ước lượng onset bằng khoảng thời gian có căn cứ thay vì tạo timestamp chính xác giả.
-3. Xử lý clock skew, sampling, telemetry delay, missing data, batch workload và nguồn quan sát không đầy đủ.
-4. Xác định phạm vi theo user journey, operation, tenant, region, client version, dependency và dữ liệu.
-5. Phân loại **confirmed affected, likely affected, checked unaffected và unknown/unobserved**.
-6. Tạo timeline và impact snapshot có nguồn, time range, query, confidence, giới hạn và owner.
-7. Dùng onset/scope để cung cấp đầu vào cho IC, SEV, communications và các quyết định ứng cứu.
+1. Distinguish between **impact onset, detection time, declaration time, event time, ingestion time, mitigation time, and recovery time**.
+2. Estimate onset using a well-grounded interval instead of fabricating false precision.
+3. Handle clock skew, sampling, telemetry delay, missing data, batch workloads, and incomplete observation sources.
+4. Define scope by user journey, operation, tenant, region, client version, dependency, and data.
+5. Classify **confirmed affected, likely affected, checked unaffected, and unknown/unobserved**.
+6. Build timelines and impact snapshots with sources, time ranges, queries, confidence, limitations, and owners.
+7. Use onset and scope as inputs to IC decisions, SEV classification, communications, and response actions.
 
-## 1. Hai câu hỏi phải trả lời riêng
+## 1. Two Questions That Must Be Answered Separately
 
-**Thời điểm bắt đầu** và **phạm vi bị ảnh hưởng** liên hệ chặt chẽ nhưng không thể thay thế nhau.
+**Onset time** and **affected scope** are closely linked, yet cannot substitute for one another.
 
-- *Onset:* tác động đầu tiên tới người dùng hoặc nghiệp vụ có bằng chứng xuất hiện khi nào? Đây thường là một mốc ước tính hoặc một khoảng.
-- *Scope:* nhóm người dùng, hành trình, operations, vùng, phiên bản, dependency hoặc dữ liệu nào bị tác động? Phần nào đã kiểm tra mà chưa thấy ảnh hưởng? Phần nào chưa thể quan sát?
+- *Onset:* when is the earliest evidence of impact on users or business operations? This is usually an estimate or an interval.
+- *Scope:* which user groups, journeys, operations, regions, versions, dependencies, or data are affected? Which have been checked with no impact seen? Which cannot be observed yet?
 
-Ví dụ:
+Example:
 
-> Từ khoảng 09:02–09:05 UTC, một phần logical checkout operations trên production tại region A bị timeout sau khi đi qua Inventory. Đã xác nhận ảnh hưởng trên web client v5.8 và tenant thuộc cohort X; mobile và region B chưa có bằng chứng ảnh hưởng, nhưng chưa được kiểm tra đầy đủ. Một số payment operations ở trạng thái pending/unknown và đang được đối soát.
+> From approximately 09:02–09:05 UTC, a subset of production logical checkout operations in region A timed out after traversing Inventory. Impact is confirmed on web client v5.8 and tenants in cohort X; mobile and region B show no evidence of impact yet, though they have not been fully checked. Some payment operations are in a pending/unknown state and are being reconciled.
 
-Mô tả này tốt hơn:
+This description is far better than:
 
-> Checkout lỗi từ 09:04, ảnh hưởng toàn bộ người dùng.
+> Checkout broken since 09:04, affecting all users.
 
-Vì mô tả thứ nhất tách **khoảng onset**, **phạm vi xác nhận**, **phần chưa biết** và **hậu quả nghiệp vụ**. Nó cũng không khẳng định nguyên nhân chỉ từ việc Inventory xuất hiện trên đường đi.
+Because the first separates the **onset interval**, **confirmed scope**, **unknowns**, and **business consequences**. It also avoids asserting causation merely because Inventory sits on the request path.
 
-### 1.1. Không đồng nhất các mốc thời gian
+### 1.1. Do Not Conflate Timeline Milestones
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 |---|---|---|
-| **Impact onset** | Tác động người dùng/nghiệp vụ bắt đầu | Logical checkout operation đầu tiên thất bại hoặc dữ liệu bắt đầu sai |
-| **Event time** | Thời điểm sự kiện xảy ra tại nguồn | Request timeout tại service |
-| **Detection time** | Hệ thống hoặc con người nhận ra tín hiệu | Alert firing hoặc Support nhận phản ánh |
-| **Ingestion time** | Collector/stream nhận sự kiện | Log tới hệ phân tích trễ 90 giây |
-| **Declaration time** | Incident được declare/phân cấp theo policy | IC mở incident lúc 09:18 |
-| **Mitigation applied** | Controller/lệnh nhận thay đổi | Rollback command được chấp nhận |
-| **Mitigation effective** | Hành vi hệ thống thực sự thay đổi | Traffic mới rời revision lỗi |
-| **Recovery verified** | User/business outcome đạt tiêu chí | Checkout completion ổn định qua cửa sổ phù hợp |
+| **Impact onset** | User/business impact begins | First logical checkout operation fails or data starts being written wrong |
+| **Event time** | Time event occurred at source | Request times out at the service |
+| **Detection time** | System or human recognizes signal | Alert fires or Support receives a report |
+| **Ingestion time** | Collector/stream receives event | Logs arrive in analytics 90 seconds late |
+| **Declaration time** | Incident declared/classified per policy | IC opens incident at 09:18 |
+| **Mitigation applied** | Controller/command accepts change | Rollback command accepted |
+| **Mitigation effective** | System behavior actually changes | New traffic leaves the faulty revision |
+| **Recovery verified** | User/business outcome meets criteria | Checkout completion stabilizes across a valid window |
 
-Alert có thể phát hiện muộn; event có thể được ingest muộn; lệnh mitigation có thể được chấp nhận trước khi traffic đổi. Nếu dùng nhầm một mốc làm onset, báo cáo thời lượng và mức độ ảnh hưởng sẽ sai.
+Alerts can detect late; events can be ingested late; mitigation commands can be accepted before traffic shifts. Using the wrong milestone as onset skews both duration and impact reporting.
 
-## 2. Định nghĩa onset theo tác động, không theo lúc phát hiện
+## 2. Define Onset by Impact, Not by Detection
 
-Impact onset là **thời điểm sớm nhất có thể bảo vệ bằng bằng chứng** mà người dùng hoặc nghiệp vụ bắt đầu chịu ảnh hưởng trong phạm vi đang xét. Tùy loại dịch vụ, onset có thể là:
+Impact onset is the **earliest evidence-defensible time** at which users or business operations began experiencing impact within the scope under review. Depending on the service, onset may be:
 
-- Request đầu tiên thất bại trong một journey quan trọng.
-- Tỷ lệ hoàn tất bắt đầu suy giảm vượt ngưỡng đã định.
-- Dữ liệu được ghi sai hoặc stale vượt cam kết freshness.
-- Batch đầu tiên bỏ lỡ deadline.
-- Giao dịch bắt đầu ở trạng thái pending/unknown bất thường.
-- Một nhóm tenant/client không còn truy cập được chức năng.
-- Quyền truy cập sai bắt đầu có hiệu lực.
+- The first failed request in a critical journey.
+- Completion rate beginning to drop beyond a defined threshold.
+- Data being written incorrectly or becoming stale past its freshness commitment.
+- The first batch missing its deadline.
+- Transactions abnormally entering a pending/unknown state.
+- A tenant/client cohort losing access to a feature.
+- Incorrect access permissions taking effect.
 
-Không nhất thiết onset là thời điểm CPU tăng, deployment hoàn tất hay alert firing. Những mốc đó có thể là **dấu hiệu liên quan**; cần liên kết với tác động thực tế.
+Onset is not necessarily when CPU rose, a deployment finished, or an alert fired. Those milestones may be **related indicators**; link them back to actual impact.
 
-### 2.1. Onset có thể là khoảng, không phải một giây
+### 2.1. Onset Can Be an Interval, Not a Single Second
 
-Giả sử:
+Suppose:
 
-- 09:00–09:05: business completion bình thường.
-- 09:05–09:10: không có dữ liệu đủ tin cậy do collector gián đoạn.
-- 09:10–09:15: 5% logical operations thất bại.
-- 09:17: alert firing.
+- 09:00–09:05: business completion is normal.
+- 09:05–09:10: no reliable data due to collector outage.
+- 09:10–09:15: 5% of logical operations fail.
+- 09:17: alert fires.
 
-Không thể kết luận onset đúng 09:10. Có thể ghi:
+You cannot conclude onset was exactly 09:10. You can record:
 
-> Impact onset nằm trong khoảng **sau 09:05 và không muộn hơn 09:15 UTC**, với độ tin cậy trung bình; telemetry bị thiếu trong cửa sổ 09:05–09:10.
+> Impact onset occurred **after 09:05 and no later than 09:15 UTC**, with medium confidence; telemetry is missing for the 09:05–09:10 window.
 
-Nếu nguồn có request cụ thể lúc 09:08:32 cho thấy tác động đã xảy ra, khoảng onset có thể được thu hẹp. Nếu không, giữ khoảng sai số.
+If another source shows a specific failed request at 09:08:32, the interval can be narrowed. If not, keep the uncertainty bounds.
 
-### 2.2. Ba khái niệm onset hữu ích
+### 2.2. Three Useful Onset Concepts
 
-- **Earliest plausible onset:** mốc sớm nhất có thể đã bắt đầu dựa trên bằng chứng và giới hạn quan sát.
-- **Latest confirmed onset bound:** mốc muộn nhất mà tại đó tác động chắc chắn đã xuất hiện.
-- **Best estimate:** ước lượng trung tâm nếu phương pháp và dữ liệu hỗ trợ; phải giữ khoảng và confidence bên cạnh.
+- **Earliest plausible onset:** the earliest time impact could have started given evidence and observation limits.
+- **Latest confirmed onset bound:** the latest time by which impact was definitely already occurring.
+- **Best estimate:** a central estimate if methodology and data support it; always keep the interval and confidence alongside it.
 
-Ví dụ, metric 5 phút cho thấy bucket 09:10–09:15 đã xấu, bucket trước 09:05–09:10 tốt nhưng có khoảng mất telemetry. Có thể ghi:
+For example, 5-minute metrics show the 09:10–09:15 bucket is bad, the 09:00–09:05 bucket was good, and 09:05–09:10 has a telemetry gap. You can record:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
-| Earliest plausible | Sau 09:05 UTC |
-| Latest confirmed bound | Không muộn hơn 09:15 UTC |
-| Best estimate | Chưa đủ dữ liệu để đưa ra |
-| Confidence | Medium/low tùy độ tin cậy của nguồn |
+| Earliest plausible | After 09:05 UTC |
+| Latest confirmed bound | No later than 09:15 UTC |
+| Best estimate | Insufficient data to provide |
+| Confidence | Medium/low depending on source reliability |
 | Limitation | Missing telemetry 09:05–09:10 |
 
-Không lấy trung điểm 09:10 rồi ghi như fact. Nếu tổ chức yêu cầu một con số cho dashboard, phải lưu **phương pháp ước lượng và khoảng gốc**.
+Do not pick the midpoint 09:10 and record it as fact. If the organization requires a single timestamp for a dashboard, store the **estimation method and original bounds**.
 
-## 3. Xây timeline bằng nguồn dữ liệu có ngữ nghĩa rõ
+## 3. Building a Timeline from Sources with Clear Time Semantics
 
-### 3.1. Xác định mỗi nguồn ghi thời gian nào
+### 3.1. Identify Which Timestamp Each Source Records
 
-| Nguồn | Mốc thường có | Câu hỏi kiểm tra |
+| Source | Typical Timestamps | Verification Questions |
 |---|---|---|
-| Edge gateway | Request arrival/response | Timestamp theo clock nào? Có request bị chặn trước service không? |
-| Application logs | Event/exception time | App clock có đồng bộ? Log được buffer hay flush trễ? |
-| Distributed traces | Span start/end và collector time | Sampling có bỏ request lỗi hoặc request thành công không? |
-| Metrics | Bucket/window evaluation | Bucket là thời gian sự kiện hay lúc scrape/ingest? |
-| Business ledger | Commit/recorded time | Commit time khác request time và provider event time ra sao? |
-| Queue | Enqueue, delivery, ACK, completion | Timestamp producer, broker và worker có cùng clock không? |
-| Deployment audit | Requested/accepted/started/completed | Mốc nào phản ánh actual serving behavior? |
-| Client/RUM | Client event time | Device clock, offline buffer, timezone và consent ảnh hưởng thế nào? |
-| Support case | Customer observed/reported time | Khách hàng nhớ mốc chính xác hay chỉ khoảng? |
-| Vendor status | Provider event/update time | Đây là lúc provider gặp lỗi hay lúc họ công bố? |
+| Edge gateway | Request arrival/response | Which clock? Were requests blocked before reaching the service? |
+| Application logs | Event/exception time | Are app clocks synced? Are logs buffered or flushed late? |
+| Distributed traces | Span start/end and collector time | Does sampling drop failing or passing requests? |
+| Metrics | Bucket/window evaluation | Does the bucket reflect event time or scrape/ingest time? |
+| Business ledger | Commit/recorded time | How does commit time differ from request time and provider event time? |
+| Queue | Enqueue, delivery, ACK, completion | Do producer, broker, and worker share synchronized clocks? |
+| Deployment audit | Requested/accepted/started/completed | Which milestone reflects actual serving behavior? |
+| Client/RUM | Client event time | How do device clocks, offline buffering, timezones, and consent affect it? |
+| Support case | Customer observed/reported time | Does the customer know an exact time or only a range? |
+| Vendor status | Provider event/update time | Is this when the provider failed or when they published the notice? |
 
-**Không trộn event time và ingestion time trong một timeline mà không gắn nhãn.** Một log đến sau có thể mô tả sự kiện đã xảy ra trước đó.
+**Do not mix event time and ingestion time in a single timeline without labeling them.** A late-arriving log can describe an event that occurred earlier.
 
-### 3.2. Timestamp chuẩn
+### 3.2. Standardized Timestamps
 
-Trong incident record, ưu tiên ISO 8601 có timezone, ví dụ `2026-11-20T09:12:30Z`. Nếu có timestamp địa phương, giữ offset:
+In incident records, prefer ISO 8601 with timezone, e.g., `2026-11-20T09:12:30Z`. If local timestamps appear, keep the offset:
 
 - `2026-11-20T16:12:30+07:00`
 - `2026-11-20T09:12:30Z`
 
-Hai mốc trên biểu diễn cùng thời điểm. Không lưu chỉ “9:12” hoặc “16:12” mà không ghi timezone. Với các hệ thống chạy ở nhiều khu vực, dùng UTC làm mốc đối chiếu chung; lịch vận hành vẫn có thể hiển thị giờ địa phương.
+Both represent the exact same instant. Never store just "9:12" or "16:12" without a timezone. For multi-region systems, use UTC as the common reference; operational schedules may still display local time.
 
-### 3.3. Clock skew và timestamp không đáng tin
+### 3.3. Clock Skew and Unreliable Timestamps
 
-Clock skew xảy ra khi đồng hồ giữa host, container, client, database, broker hoặc vendor lệch nhau. Nếu app server chậm 45 giây so với edge, log app có thể trông như xuất hiện sau một event downstream dù thực tế xảy ra trước.
+Clock skew occurs when clocks drift across hosts, containers, clients, databases, brokers, or vendors. If an app server lags 45 seconds behind the edge, app logs can appear to happen after a downstream event even though they happened before it.
 
-Kiểm tra:
+Check:
 
-- NTP/time synchronization và trạng thái đồng hồ ở các host liên quan.
-- Timestamp tạo ở client hay server; có thể bị người dùng chỉnh giờ không?
-- Timestamp là wall clock hay monotonic clock?
-- Event được buffer, retry hoặc replay không?
-- Correlation ID/trace ID có cho phép ghép cùng một thao tác qua các nguồn không?
-- Có sequence number, queue offset hoặc audit ordering đáng tin hơn timestamp không?
+- NTP/time synchronization and clock health on involved hosts.
+- Whether timestamps are generated on client or server; could users alter their clock?
+- Whether timestamps use wall clock or monotonic clock.
+- Whether events are buffered, retried, or replayed.
+- Whether correlation IDs/trace IDs allow stitching the same operation across sources.
+- Whether sequence numbers, queue offsets, or audit ordering are more reliable than timestamps.
 
-Khi clock skew chưa được giải quyết, **không sắp thứ tự sự kiện chỉ theo timestamp**. Ghi sai số ước tính và dùng quan hệ nhân quả/sequence để dựng timeline. Nếu cần, nêu rằng thứ tự giữa hai event chưa xác định được.
+When clock skew is unresolved, **do not order events solely by timestamp**. Record the estimated uncertainty and use causal relationships or sequence ordering to reconstruct the timeline. Where needed, state that the ordering between two events is undetermined.
 
-## 4. Khoanh onset bằng cách so sánh trước và sau
+## 4. Bracketing Onset by Comparing Before and After
 
-Một phương pháp thực tế là tìm **ranh giới giữa cửa sổ cuối cùng được xác nhận bình thường và cửa sổ đầu tiên được xác nhận có tác động**.
+A practical method is finding the **boundary between the last confirmed normal window and the first confirmed impacted window**.
 
-### 4.1. Temporal bracketing
+### 4.1. Temporal Bracketing
 
-1. Chọn business SLI/telemetry đại diện cho hành trình.
-2. Xác định cửa sổ gần nhất trước sự cố đã đạt baseline/guardrail.
-3. Xác định cửa sổ đầu tiên có bằng chứng impact.
-4. Thu hẹp khoảng bằng dữ liệu có độ phân giải cao hơn nếu sẵn có.
-5. Ghi khoảng onset, nguồn, độ phân giải và giới hạn.
+1. Select a business SLI/telemetry signal representative of the journey.
+2. Identify the nearest pre-incident window that met baseline/guardrails.
+3. Identify the first window with evidence of impact.
+4. Narrow the interval using higher-resolution data if available.
+5. Record the onset interval, sources, resolution, and limitations.
 
-Ví dụ:
+Example:
 
-| Cửa sổ UTC | Logical completion | Đánh giá |
+| Window (UTC) | Logical Completion | Assessment |
 |---|---:|---|
-| 09:00–09:05 | 99,7% | Bình thường theo baseline |
-| 09:05–09:10 | Không có dữ liệu đầy đủ | Unknown |
-| 09:10–09:15 | 91,2% | Impact đã xác nhận |
-| 09:15–09:20 | 83,4% | Tác động nặng hơn |
+| 09:00–09:05 | 99.7% | Normal per baseline |
+| 09:05–09:10 | Incomplete data | Unknown |
+| 09:10–09:15 | 91.2% | Impact confirmed |
+| 09:15–09:20 | 83.4% | Impact worsening |
 
-Kết luận phù hợp: onset sau 09:05 và không muộn hơn 09:15 trong phạm vi metric; chưa thể thu hẹp hơn nếu không có nguồn khác.
+Appropriate conclusion: onset occurred after 09:05 and no later than 09:15 within this metric's scope; cannot narrow further without another source.
 
-### 4.2. Tìm kiếm theo độ phân giải
+### 4.2. Searching Across Resolutions
 
-Nếu metric có bucket 5 phút, log có timestamp từng event và ledger có commit time, hãy kết hợp chúng. Nhưng đừng giả định log chi tiết bao phủ toàn bộ traffic. Có thể dùng:
+If metrics use 5-minute buckets, logs have per-event timestamps, and the ledger records commit times, combine them. However, never assume detailed logs cover 100% of traffic. You can use:
 
-- Business ledger để xác nhận side effect.
-- Edge request records để tìm request gốc.
-- Traces để hiểu đường đi của một mẫu.
-- Deployment/change audit để kiểm tra tương quan.
-- Support/RUM để tìm thời điểm người dùng đầu tiên báo lỗi.
+- Business ledgers to confirm side effects.
+- Edge request records to locate initial requests.
+- Traces to understand the path of a sample.
+- Deployment/change audits to check correlation.
+- Support/RUM to find when users first reported errors.
 
-Một event đầu tiên trong log chỉ chứng minh **đã có ít nhất một event quan sát được tại thời điểm đó**, không nhất thiết là event đầu tiên thật sự.
+The first event visible in logs only proves **at least one observable event occurred at that time**, not necessarily the true first event.
 
-### 4.3. Binary search trên khoảng thời gian
+### 4.3. Binary Search Over Time Ranges
 
-Nếu truy vấn lịch sử có thể chạy lại theo time range, có thể chia đôi khoảng để tìm bucket đầu tiên vượt ngưỡng. Phương pháp này chỉ hữu ích khi:
+If historical queries can be rerun by time range, you can bisect the window to locate the first bucket crossing a threshold. This method is useful only when:
 
-- Dữ liệu còn đầy đủ và query semantics ổn định.
-- Metric có tính so sánh qua các bucket.
-- Không có thay đổi lớn về sampling hoặc traffic.
-- Ngưỡng được định nghĩa trước, không chọn sau để tạo kết quả mong muốn.
+- Data is complete and query semantics are stable.
+- Metrics are comparable across buckets.
+- There are no major shifts in sampling or traffic.
+- The threshold was predefined rather than chosen after the fact to fit a desired outcome.
 
-Nếu dữ liệu bị thiếu ở một nửa khoảng, binary search không thể lấp chỗ trống. Ghi giới hạn và dùng nguồn độc lập.
+If data is missing in half the interval, binary search cannot fill the gap. Document the limitation and consult independent sources.
 
-## 5. Phân biệt onset của triệu chứng, onset của business impact và trigger kỹ thuật
+## 5. Distinguishing Symptom Onset, Business Impact Onset, and Technical Triggers
 
-Một incident có thể có nhiều mốc “bắt đầu” hợp lệ, tùy câu hỏi:
+An incident can have multiple valid "start" timestamps depending on the question:
 
-| Loại onset | Ví dụ | Dùng để trả lời |
+| Onset Type | Example | Answers |
 |---|---|---|
-| **Change onset** | Release được rollout lúc 09:00 | Khi nào thay đổi có thể bắt đầu tác động? |
-| **Technical symptom onset** | Inventory latency bắt đầu tăng lúc 09:03 | Khi nào tín hiệu kỹ thuật xuất hiện? |
-| **User impact onset** | Checkout completion giảm từ 09:05 | Khi nào người dùng bắt đầu chịu ảnh hưởng? |
-| **Data impact onset** | Ledger bắt đầu có duplicate từ 09:07 | Khi nào correctness bị ảnh hưởng? |
-| **Detection onset** | Alert firing lúc 09:12 | Khi nào hệ thống/đội phát hiện? |
+| **Change onset** | Release rolled out at 09:00 | When could a change have begun having effect? |
+| **Technical symptom onset** | Inventory latency rose at 09:03 | When did a technical signal appear? |
+| **User impact onset** | Checkout completion dropped at 09:05 | When did users start feeling impact? |
+| **Data impact onset** | Ledger began receiving duplicates at 09:07 | When was correctness affected? |
+| **Detection onset** | Alert fired at 09:12 | When did systems/team notice? |
 
-Đừng dùng change onset thay cho user impact onset trong báo cáo khách hàng. Tuy nhiên, cả hai đều có giá trị cho điều tra và postmortem.
+Do not substitute change onset for user impact onset in customer communications. However, both are valuable for investigation and postmortems.
 
-### 5.1. Tác động có thể bắt đầu trước khi service phát lỗi
+### 5.1. Impact Can Begin Before Services Emit Errors
 
-Một job batch ghi dữ liệu sai nhưng API vẫn trả 200; người dùng chỉ nhìn thấy báo cáo sai vào sáng hôm sau. Có thể:
+A batch job writes incorrect data while the API continues returning 200; users only see the wrong report the next morning. You may have:
 
-- Data impact onset: thời điểm job ghi sai.
-- User-visible impact onset: thời điểm báo cáo sai được phát hành/được xem.
-- Detection: lúc người dùng hoặc kiểm tra chất lượng phát hiện.
+- Data impact onset: when the job wrote incorrect data.
+- User-visible impact onset: when the bad report was published/viewed.
+- Detection: when users or quality checks caught it.
 
-Hồ sơ nên giữ cả các mốc theo loại tác động, không ép mọi thứ thành một timestamp.
+The record should preserve timestamps by impact type rather than forcing everything into a single timestamp.
 
-### 5.2. Tác động có thể xuất hiện trước deployment gần nhất
+### 5.2. Impact Can Precede the Latest Deployment
 
-Một release mới có thể chỉ làm lộ một cấu hình cũ hoặc dữ liệu đã sai từ trước. Nếu user impact bắt đầu trước release, không được kết luận release là nguyên nhân duy nhất. Ghi các mốc riêng và tiếp tục điều tra.
+A new release might merely expose an older misconfiguration or pre-existing bad data. If user impact started before the release, do not conclude the release was the sole cause. Record the timestamps separately and keep investigating.
 
-## 6. Xác định phạm vi theo nhiều chiều
+## 6. Defining Scope Across Multiple Dimensions
 
-Impact scope không chỉ là “bao nhiêu phần trăm traffic”. Hãy xác định **đối tượng, chức năng, địa lý, phiên bản, thời gian và loại kết quả**.
+Impact scope is never just "what percentage of traffic." Identify **who, which functions, where, which versions, when, and what kind of outcome**.
 
-| Chiều | Phân đoạn ví dụ | Vì sao quan trọng |
+| Dimension | Example Segments | Why It Matters |
 |---|---|---|
-| User/account | Anonymous, authenticated, account class | Một nhóm có thể bị khóa trong khi nhóm khác hoạt động |
-| Tenant/customer | Tenant ID/cohort/gói dịch vụ | B2B impact thường tập trung theo tenant |
-| Region/zone | Region A/B, zone 1/2 | Traffic routing và failover không đồng đều |
-| Client | Web, iOS, Android, SDK, app version | Bug có thể chỉ xảy ra trên phiên bản cụ thể |
-| Journey | Login, search, checkout, reporting | Một service có nhiều hành trình với mức impact khác nhau |
-| Operation | Create, read, update, refund, callback | Side effect và mức độ đúng sai khác nhau |
-| Dependency | Identity, payment, DNS, queue, database | Lỗi lan qua service và tạo tác động downstream |
-| Data class | Transaction, personal data, report, event | Quyền, retention và hậu quả khác nhau |
-| Time | Peak, batch, business cutoff | Impact có thể chỉ xuất hiện ở một chu kỳ |
-| Release/config | Revision, feature flag, routing policy | Giúp xác định cohort kỹ thuật bị tác động |
+| User/account | Anonymous, authenticated, account class | One group may be locked out while another works |
+| Tenant/customer | Tenant ID/cohort/service plan | B2B impact often concentrates by tenant |
+| Region/zone | Region A/B, zone 1/2 | Traffic routing and failovers are uneven |
+| Client | Web, iOS, Android, SDK, app version | Bugs can affect a specific version only |
+| Journey | Login, search, checkout, reporting | One service supports multiple journeys with different impact |
+| Operation | Create, read, update, refund, callback | Side effects and correctness risks vary |
+| Dependency | Identity, payment, DNS, queue, database | Faults propagate across services and downstream paths |
+| Data class | Transaction, personal data, report, event | Permissions, retention, and consequences differ |
+| Time | Peak, batch, business cutoff | Impact may only surface during certain cycles |
+| Release/config | Revision, feature flag, routing policy | Identifies the affected technical cohort |
 
-### 6.1. Bắt đầu bằng scope theo hành trình
+### 6.1. Start with Scope by Journey
 
-Ví dụ với Checkout:
+For Checkout, for example:
 
-- Tạo đơn mới.
-- Cập nhật giỏ hàng.
-- Xác nhận payment.
-- Xem trạng thái đơn.
-- Hủy/hoàn tiền.
-- Callback từ provider.
+- Create new order.
+- Update cart.
+- Confirm payment.
+- View order status.
+- Cancel/refund.
+- Provider callbacks.
 
-Không nói “Checkout bị ảnh hưởng toàn bộ” nếu chỉ payment confirmation và order creation bị ảnh hưởng, còn xem trạng thái đơn vẫn hoạt động.
+Do not say "all of Checkout is affected" if only payment confirmation and order creation are failing while viewing order status still works.
 
-### 6.2. Phân biệt phạm vi kỹ thuật và phạm vi người dùng
+### 6.2. Separate Technical Scope from User/Business Scope
 
 **Technical scope:** revision, pod, cluster, endpoint, queue partition, database shard.
 
-**User/business scope:** account, tenant, user journey, operation, order, payment, report hoặc quyền lợi.
+**User/business scope:** account, tenant, user journey, operation, order, payment, report, or entitlement.
 
-Liên kết hai lớp bằng request ID, trace, tenant routing hoặc audit khi được phép. Đừng giả định một pod lỗi đồng nghĩa mọi request qua service đều lỗi; cũng đừng bỏ qua một tenant bị route cố định tới pod đó.
+Link the two layers via request IDs, traces, tenant routing, or audits where authorized. Do not assume one failing pod means all requests to the service fail; equally, do not overlook a tenant pinned to that specific pod.
 
-## 7. Xác định nhóm affected, unaffected và unknown
+## 7. Classifying Affected, Unaffected, and Unknown Groups
 
-Một trong những lỗi phổ biến nhất là diễn đạt phần chưa đo thành “không bị ảnh hưởng”.
+One of the most common mistakes is wording unmeasured segments as "unaffected."
 
-### 7.1. Bốn nhãn scope
+### 7.1. Four Scope Labels
 
-- **Confirmed affected:** có bằng chứng trực tiếp cho thấy nhóm/hành trình bị tác động trong time range.
-- **Likely affected:** có tín hiệu mạnh hoặc phụ thuộc chung, nhưng chưa có xác nhận trực tiếp đầy đủ.
-- **Checked unaffected:** đã kiểm tra bằng nguồn phù hợp trong cửa sổ xác định và chưa thấy impact.
-- **Unknown/unobserved:** chưa có dữ liệu, telemetry không bao phủ, quyền truy cập thiếu hoặc mẫu quá nhỏ.
+- **Confirmed affected:** direct evidence shows the group/journey was impacted within the time range.
+- **Likely affected:** strong signals or shared dependency exist, though full direct confirmation is pending.
+- **Checked unaffected:** verified via an appropriate source over a defined window with no impact observed.
+- **Unknown/unobserved:** no data yet, telemetry lacks coverage, access is missing, or sample size is too small.
 
-Không dùng “unaffected” nếu chỉ không có alert. **Không quan sát thấy lỗi không đồng nghĩa đã chứng minh không có lỗi.**
+Never use "unaffected" solely because no alert fired. **Observing no errors does not prove no errors exist.**
 
-### 7.2. Scope matrix
+### 7.2. Scope Matrix
 
-| Nhóm | Journey | Trạng thái | Cơ sở | Giới hạn |
+| Cohort | Journey | Status | Basis | Limitations |
 |---|---|---|---|---|
-| Tenant cohort X / region A / web v5.8 | Checkout create | Confirmed affected | Business SLI và Support case | Số user duy nhất chưa xác định |
-| Tenant cohort X / region A / web v5.8 | Payment status | Likely affected | Pending tăng cùng cửa sổ | Cần ledger/provider reconciliation |
-| Region B / mobile | Checkout create | Checked unaffected trong cửa sổ | Synthetic và business SLI | Chưa bao phủ app version cũ |
-| Tenant khác / region A | Checkout create | Unknown | Chưa có phân đoạn đủ | Cần query theo tenant |
-| Reporting worker | Report freshness | Confirmed degraded | Oldest age tăng vượt baseline | Chưa xác nhận job nào hết TTL |
+| Tenant cohort X / region A / web v5.8 | Checkout create | Confirmed affected | Business SLI and Support cases | Unique user count undetermined |
+| Tenant cohort X / region A / web v5.8 | Payment status | Likely affected | Pending count rose in same window | Needs ledger/provider reconciliation |
+| Region B / mobile | Checkout create | Checked unaffected in window | Synthetics and business SLI | Older app versions not covered |
+| Other tenants / region A | Checkout create | Unknown | Insufficient segmentation | Need per-tenant query |
+| Reporting worker | Report freshness | Confirmed degraded | Oldest age exceeded baseline | Unknown whether any job hit TTL |
 
-### 7.3. Không dùng sample nhỏ để khẳng định phạm vi rộng
+### 7.3. Do Not Use Small Samples to Assert Broad Scope
 
-Ba Support ticket cùng mô tả một lỗi có thể đến từ một khách hàng liên hệ nhiều lần. Một synthetic check thành công không chứng minh mọi tenant hoạt động. Ghi số mẫu, cách khử trùng lặp, sampling và độ bao phủ.
+Three Support tickets describing the same error could come from one customer reaching out multiple times. One passing synthetic check does not prove all tenants work. Record sample size, deduplication method, sampling, and coverage.
 
-## 8. Xác định số lượng bị ảnh hưởng đúng đơn vị
+## 8. Quantifying Affected Counts with the Right Units
 
-Các đơn vị thường bị nhầm:
+Commonly confused units:
 
-- **Request attempts:** số lần gọi, có thể gồm retry.
-- **Logical operations:** thao tác nghiệp vụ gốc.
-- **Sessions:** phiên sử dụng, không phải user duy nhất.
-- **Unique users/accounts:** định danh theo nguồn identity được phép.
-- **Tenants/customers:** tổ chức hoặc khách hàng.
-- **Transactions/orders/jobs:** đối tượng nghiệp vụ.
-- **Records/events:** dòng dữ liệu hoặc sự kiện bị tác động.
+- **Request attempts:** call counts, potentially including retries.
+- **Logical operations:** underlying business actions.
+- **Sessions:** usage sessions, not unique users.
+- **Unique users/accounts:** identities per an authorized identity source.
+- **Tenants/customers:** organizations or customers.
+- **Transactions/orders/jobs:** business entities.
+- **Records/events:** affected data rows or events.
 
-Ví dụ, 2.400 HTTP attempts có thể đến từ 800 logical operations do mỗi operation có ba lần retry. Nếu 120 operations thất bại cuối cùng và 50 pending, báo:
+For example, 2,400 HTTP attempts might represent 800 logical operations if each retried three times. If 120 operations definitively failed and 50 are pending, report:
 
-> 120/800 logical operations thất bại cuối cùng; 50/800 pending/unknown tại snapshot. Không có đủ dữ liệu để suy ra số người dùng duy nhất.
+> 120/800 logical operations failed definitively; 50/800 pending/unknown at snapshot. Insufficient data to infer unique user count.
 
-Không báo 120/2.400 và không gọi 2.400 là số user.
+Do not report 120/2,400 and do not call 2,400 the user count.
 
-### 8.1. Chọn mẫu số đúng với câu hỏi
+### 8.1. Match the Denominator to the Question
 
-| Câu hỏi | Mẫu số phù hợp |
+| Question | Appropriate Denominator |
 |---|---|
-| Tỷ lệ thao tác checkout thất bại? | Logical checkout operations đã bắt đầu |
-| Tỷ lệ request bị gateway từ chối? | Original requests nhận tại edge |
-| Bao nhiêu tenant bị ảnh hưởng? | Tenant duy nhất trong phạm vi xác minh |
-| Bao nhiêu giao dịch payment pending? | Logical payment transactions chưa có trạng thái cuối |
-| Tỷ lệ report jobs trễ? | Jobs đến hạn trong cửa sổ |
-| Bao nhiêu user không đăng nhập được? | Unique accounts/users theo identity source, nếu được phép |
+| Failure rate of checkout operations? | Logical checkout operations initiated |
+| Rate of requests rejected by gateway? | Original requests received at edge |
+| How many tenants are affected? | Unique tenants within the verified scope |
+| How many payment transactions are pending? | Logical payment transactions without final state |
+| Late report job rate? | Jobs due within the window |
+| How many users cannot log in? | Unique accounts/users per identity source, if authorized |
 
-Nếu nguồn không hỗ trợ đúng mẫu số, nêu giới hạn và dùng chỉ số thay thế có tên chính xác.
+If the data source does not support the exact denominator, note the limitation and use a proxy metric named accurately.
 
-## 9. Xác định ranh giới thời gian của từng nhóm
+## 9. Defining Time Boundaries Per Cohort
 
-Không phải mọi nhóm bắt đầu bị ảnh hưởng cùng lúc. Ví dụ:
+Not every cohort starts experiencing impact at the same moment. For example:
 
-- Region A lỗi lúc 09:02.
-- Region B lỗi lúc 09:17 sau khi failover traffic.
-- Web client bị ảnh hưởng từ 09:02; mobile cũ chỉ bắt đầu lỗi khi token refresh lúc 09:30.
-- Batch report không sai ngay, nhưng dữ liệu stale sau kỳ chạy lúc 10:00.
+- Region A fails at 09:02.
+- Region B fails at 09:17 after traffic failover.
+- Web clients are affected from 09:02; older mobile clients only start failing on token refresh at 09:30.
+- Batch reports do not fail immediately, yet data becomes stale after the 10:00 run.
 
-Vì vậy, scope matrix có thể cần **onset và recovery riêng theo cohort/journey**.
+Therefore, the scope matrix may require **separate onset and recovery timestamps per cohort/journey**.
 
-| Cohort | Impact onset | Recovery verified | Impact type |
+| Cohort | Impact Onset | Recovery Verified | Impact Type |
 |---|---|---|---|
-| Region A / web v5.8 / checkout | 09:02–09:05 UTC | 09:24–09:27 UTC | Timeout, pending |
-| Region B / traffic failover | 09:17–09:19 UTC | 09:40–09:45 UTC | Latency, reject |
-| Mobile v5.4 / token refresh | 09:28–09:32 UTC | Chưa xác nhận | Authentication |
-| Reporting jobs due 10:00 | 10:00 UTC hoặc trước đó theo freshness contract | Chưa xác nhận | Stale data |
+| Region A / web v5.8 / checkout | 09:02–09:05 UTC | 09:24–09:27 UTC | Timeouts, pending |
+| Region B / traffic failover | 09:17–09:19 UTC | 09:40–09:45 UTC | Latency, rejections |
+| Mobile v5.4 / token refresh | 09:28–09:32 UTC | Not yet confirmed | Authentication |
+| Reporting jobs due 10:00 | 10:00 UTC or earlier per freshness contract | Not yet confirmed | Stale data |
 
-Các mốc trong bảng là ví dụ. Đừng gộp tất cả thành một khoảng chung nếu các cohort có onset khác nhau. Một incident có thể có một ID nhưng nhiều **impact intervals**.
+Timestamps in this table are examples. Do not collapse cohorts with distinct onsets into one shared interval. One incident can have a single ID yet multiple **impact intervals**.
 
-## 10. Xác định phạm vi theo change và cohort kỹ thuật
+## 10. Defining Scope by Change and Technical Cohort
 
-Deployment, feature flag, routing, schema hoặc policy có thể tạo cohort kỹ thuật:
+Deployments, feature flags, routing, schemas, or policies can create technical cohorts:
 
-- Một phần traffic được route tới revision mới.
-- Chỉ tenant có feature flag bật mới dùng code path lỗi.
-- Một số app version gửi request theo schema cũ.
-- Một shard/database region có dữ liệu hoặc connection khác.
-- Một partition queue bị backlog.
+- A subset of traffic is routed to a new revision.
+- Only tenants with a feature flag enabled hit the faulty code path.
+- Certain app versions send requests with an older schema.
+- One shard/database region has different data or connections.
+- One queue partition is backlogged.
 
-### 10.1. Tạo ma trận change × cohort
+### 10.1. Creating a Change × Cohort Matrix
 
-| Cohort | Revision/config | Journey | Impact evidence | Kết luận |
+| Cohort | Revision/Config | Journey | Impact Evidence | Conclusion |
 |---|---|---|---|---|
-| Region A / web v5.8 | Checkout v2, flag ON | Create order | Timeout và completion giảm | Confirmed affected |
-| Region A / mobile v5.4 | Checkout v1, flag OFF | Create order | SLI ổn trong mẫu quan sát | Checked unaffected trong cửa sổ |
-| Region B / web v5.8 | Checkout v2, flag ON nhưng traffic thấp | Create order | Mẫu nhỏ | Unknown |
-| Region A / report worker | Concurrency giảm | Report freshness | Oldest age tăng | Confirmed degraded |
+| Region A / web v5.8 | Checkout v2, flag ON | Create order | Timeouts and completion drop | Confirmed affected |
+| Region A / mobile v5.4 | Checkout v1, flag OFF | Create order | SLI stable in observed sample | Checked unaffected in window |
+| Region B / web v5.8 | Checkout v2, flag ON but low traffic | Create order | Small sample | Unknown |
+| Region A / report worker | Concurrency reduced | Report freshness | Oldest age increased | Confirmed degraded |
 
-### 10.2. Tương quan không phải nguyên nhân
+### 10.2. Correlation Is Not Causation
 
-Nếu impact xuất hiện sau deployment, có thể ghi **temporally associated with change**. Để ghi caused-by cần thêm bằng chứng: code path, trace, reproduction, rollback/canary comparison, audit và các giả thuyết đối lập. Bài này xác định onset/scope, không kết luận root cause chỉ từ timeline.
+If impact appears after a deployment, you may record **temporally associated with change**. Writing caused-by requires additional evidence: code path, traces, reproduction, rollback/canary comparison, audits, and ruling out competing hypotheses. This lesson defines onset and scope, rather than concluding root cause solely from timelines.
 
-## 11. Scope theo dependency và blast radius
+## 11. Scope by Dependency and Blast Radius
 
-Một dependency có thể tác động nhiều hành trình; một service lỗi có thể chỉ làm một nhánh downstream suy giảm.
+One dependency can affect multiple journeys; one failing service may degrade only a single downstream branch.
 
 ```mermaid
 flowchart LR
-    U["Client / người dùng"] --> E["Edge"]
+    U["Client / user"] --> E["Edge"]
     E --> A["Authentication"]
     E --> C["Checkout"]
     C --> I["Inventory"]
@@ -370,223 +370,223 @@ flowchart LR
     Q --> N["Notification"]
 ```
 
-Khi Inventory chậm:
+When Inventory is slow:
 
-- Checkout có thể timeout nếu dependency nằm trên critical path.
-- Recommendation có thể suy giảm nhưng có fallback.
-- Reporting có thể chưa bị ảnh hưởng trực tiếp.
-- Payment có thể đã commit nhưng response bị timeout ở tầng gọi.
+- Checkout may time out if the dependency sits on its critical path.
+- Recommendations may degrade yet have a fallback.
+- Reporting might not be affected directly.
+- Payment might have committed while the response timed out at the caller layer.
 
-Hãy đánh giá **từng hành trình và side effect**, không tuyên bố toàn bộ downstream bị ảnh hưởng chỉ vì dependency đỏ.
+Assess **each journey and side effect individually**, rather than declaring all downstream systems affected just because a dependency is red.
 
-### 11.1. Dependency map cần thêm chiều dữ liệu
+### 11.1. Dependency Maps Need Data-Flow Dimensions
 
-Ngoài đường request, hãy xem:
+Beyond synchronous request paths, inspect:
 
-- Event/queue flow.
-- Replication và CDC.
+- Event/queue flows.
+- Replication and CDC.
 - Cache invalidation.
 - Scheduled jobs.
-- Webhook/callback.
-- Shared database/connection pool.
-- Identity, secrets, certificates và DNS.
+- Webhooks/callbacks.
+- Shared databases/connection pools.
+- Identity, secrets, certificates, and DNS.
 
-Một lỗi có thể không đi theo đường request đồng bộ mà xuất hiện ở dữ liệu hoặc job nhiều giờ sau đó.
+A fault may not travel along the synchronous request path and instead surface in data or jobs hours later.
 
-### 11.2. Kiểm tra tác động gián tiếp
+### 11.2. Checking Indirect Impact
 
-Ví dụ API phục hồi sau rollback nhưng worker bị pause:
+For example, the API recovers after rollback, yet workers remain paused:
 
-- Request mới hoàn tất.
-- Event đã enqueue trước đó chưa xử lý.
-- Queue oldest age tăng.
-- Một số message sắp hết TTL.
-- Report hoặc notification bị trễ.
+- New requests complete.
+- Previously enqueued events remain unprocessed.
+- Queue oldest age rises.
+- Some messages approach TTL expiry.
+- Reports or notifications are delayed.
 
-Scope của incident cần ghi **tác động trực tiếp và tác động hậu trường** riêng; không kết luận toàn hệ thống đã phục hồi chỉ vì endpoint xanh.
+Incident scope must record **direct impact and background impact** separately; do not declare the whole system recovered simply because endpoints are green.
 
-## 12. Độ tin cậy, missing data và giới hạn quan sát
+## 12. Confidence, Missing Data, and Observation Limits
 
-### 12.1. Những nguyên nhân làm scope bị thiếu
+### 12.1. Reasons Scope Coverage Can Be Incomplete
 
-- Client offline hoặc không gửi telemetry.
-- Collector mất kết nối, buffer đầy hoặc drop.
-- Log sampling bỏ qua request.
-- Trace chỉ giữ một phần traffic.
-- Metric label không có tenant/client dimension.
-- Privacy/consent không cho phép thu một số dữ liệu.
-- Vendor chỉ báo cáo tổng hợp.
-- Data source đến muộn hoặc bị replay.
-- Dashboard filter mặc định loại region/tenant.
-- Query thay đổi giữa các snapshot.
+- Clients are offline or do not send telemetry.
+- Collectors lost connectivity, filled buffers, or dropped data.
+- Log sampling omits requests.
+- Traces retain only a fraction of traffic.
+- Metric labels lack tenant/client dimensions.
+- Privacy/consent restricts collecting certain fields.
+- Vendors report only aggregate summaries.
+- Data sources arrive late or are replayed.
+- Default dashboard filters exclude regions/tenants.
+- Queries changed between snapshots.
 
-### 12.2. Ghi giới hạn một cách cụ thể
+### 12.2. State Limitations Specifically
 
-Không ghi chung chung “data may be incomplete”. Hãy viết:
+Do not write vaguely "data may be incomplete." Write:
 
-> Client telemetry không bao phủ offline sessions và app version dưới 5.2. Scope mobile cũ hiện là UNKNOWN. Edge metrics chỉ đo request đã tới gateway, không đo thao tác bị chặn ở client. Payment ledger snapshot được chụp lúc 09:40 UTC; callback đến muộn có thể làm số pending thay đổi.
+> Client telemetry does not cover offline sessions or app versions below 5.2. Legacy mobile scope is currently UNKNOWN. Edge metrics measure only requests reaching the gateway, not actions blocked client-side. The payment ledger snapshot was captured at 09:40 UTC; late callbacks may change pending counts.
 
-### 12.3. Confidence không thay thế nguồn
+### 12.3. Confidence Does Not Replace Sources
 
-Nhãn High/Medium/Low hữu ích cho người đọc, nhưng phải đi kèm:
+High/Medium/Low labels help readers, yet must be accompanied by:
 
-- Nguồn nào hỗ trợ?
-- Time range và sampling ra sao?
-- Có nguồn độc lập xác minh không?
-- Những nhóm nào chưa quan sát?
-- Điều gì sẽ làm thay đổi kết luận?
+- Which sources support it?
+- What were the time range and sampling?
+- Is there independent verification?
+- Which cohorts remain unobserved?
+- What would change the conclusion?
 
-Không dùng “High confidence” để che việc mẫu số chưa biết.
+Do not use "High confidence" to mask an unknown denominator.
 
-## 13. Tạo impact timeline và scope snapshot
+## 13. Building an Impact Timeline and Scope Snapshot
 
-### 13.1. Timeline sự kiện
+### 13.1. Event Timeline
 
-| Time (UTC) | Event | Source | Confidence | Ý nghĩa |
+| Time (UTC) | Event | Source | Confidence | Meaning |
 |---|---|---|---|---|
-| 09:00:00 | Revision v2 rollout bắt đầu | Deployment audit | Confirmed | Change start, chưa phải impact |
-| 09:02–09:05 | Checkout completion bắt đầu giảm | Business SLI | Estimated interval | Impact onset |
-| 09:07:12 | Trace đầu tiên có Inventory timeout | Trace store | Confirmed observation | Có ít nhất một request bị lỗi |
-| 09:12:00 | Alert firing | Alert event | Confirmed | Detection |
-| 09:18:00 | IC declare incident | Incident record | Confirmed | Declaration |
-| 09:24:00 | Rollback controller accepted | Change audit | Confirmed | Applied request |
-| 09:27–09:30 | Traffic về revision v1 | Routing metrics | Confirmed window | Mitigation effective |
-| 09:36–09:41 | Business completion phục hồi | Business SLI | Confirmed window | Recovery evidence |
+| 09:00:00 | Revision v2 rollout began | Deployment audit | Confirmed | Change start, not yet impact |
+| 09:02–09:05 | Checkout completion began dropping | Business SLI | Estimated interval | Impact onset |
+| 09:07:12 | First trace showing Inventory timeout | Trace store | Confirmed observation | At least one failing request observed |
+| 09:12:00 | Alert fired | Alert event | Confirmed | Detection |
+| 09:18:00 | IC declared incident | Incident record | Confirmed | Declaration |
+| 09:24:00 | Rollback accepted by controller | Change audit | Confirmed | Applied request |
+| 09:27–09:30 | Traffic returned to revision v1 | Routing metrics | Confirmed window | Mitigation effective |
+| 09:36–09:41 | Business completion recovered | Business SLI | Confirmed window | Recovery evidence |
 
-### 13.2. Impact scope snapshot
+### 13.2. Impact Scope Snapshot
 
-| Scope dimension | Confirmed affected | Checked unaffected | Unknown |
+| Scope Dimension | Confirmed Affected | Checked Unaffected | Unknown |
 |---|---|---|---|
-| Region | A | — | B có mẫu thấp |
-| Client | Web v5.8 | Mobile v5.4 trong cửa sổ kiểm tra | Mobile cũ/offline |
-| Tenant | Cohort X | Cohort Y trong phạm vi đo | Các tenant chưa query |
+| Region | A | — | B has low sample volume |
+| Client | Web v5.8 | Mobile v5.4 in checked window | Legacy/offline mobile |
+| Tenant | Cohort X | Cohort Y within measured scope | Unqueried tenants |
 | Journey | Create order, payment status | Order history read | Refund/cancel |
-| Data | 70 operations pending tại snapshot | Chưa có kết luận đầy đủ | Callback đến muộn |
+| Data | 70 operations pending at snapshot | No complete conclusion yet | Late callbacks |
 
-### 13.3. Snapshot phải có as-of
+### 13.3. Every Snapshot Needs an As-Of Timestamp
 
-Mỗi snapshot cần:
+Each snapshot requires:
 
-- Incident ID và version.
-- Timestamp chụp và timezone.
-- Time range được phân tích.
-- Nguồn, query/version, sampling.
-- Định nghĩa operation và mẫu số.
-- Scope confirmed/likely/unaffected/unknown.
-- Onset interval và confidence.
-- Người chuẩn bị và người xác minh.
-- Lần cập nhật tiếp theo và trigger.
+- Incident ID and version.
+- Capture timestamp and timezone.
+- Analyzed time range.
+- Sources, query/version, sampling.
+- Operation definition and denominator.
+- Confirmed/likely/unaffected/unknown scope.
+- Onset interval and confidence.
+- Preparer and verifier.
+- Next update time and trigger.
 
-Không sửa snapshot v1 thành v2 khi có callback mới. Tạo version mới để người đọc hiểu số liệu đã thay đổi như thế nào.
+Do not edit v1 into v2 when new callbacks arrive. Create a new version so readers can see how figures evolved.
 
-## 14. Quy trình thực hành xác định onset và scope
+## 14. Practical Workflow for Determining Onset and Scope
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu incident"] --> B["Chốt service, journey và impact cần kiểm tra"]
-    B --> C["Xác định nguồn có event time và ingestion time"]
-    C --> D["Tìm cửa sổ cuối bình thường và cửa sổ đầu có impact"]
-    D --> E["Ước lượng onset interval và clock uncertainty"]
-    E --> F["Phân đoạn theo region, tenant, client, operation"]
-    F --> G["Đánh nhãn affected / likely / checked unaffected / unknown"]
-    G --> H["Đối chiếu dependency, business data và side effects"]
-    H --> I["Tạo timeline + scope snapshot có provenance"]
-    I --> J["Cung cấp impact/SEV inputs cho IC"]
-    J --> K["Giao owner cho unknowns và next update"]
-    K --> L["Cập nhật version khi có bằng chứng mới"]
+    A["Receive incident signal"] --> B["Lock in service, journey, and impact to verify"]
+    B --> C["Identify sources with event time and ingestion time"]
+    C --> D["Find last normal window and first impacted window"]
+    D --> E["Estimate onset interval and clock uncertainty"]
+    E --> F["Segment by region, tenant, client, operation"]
+    F --> G["Label affected / likely / checked unaffected / unknown"]
+    G --> H["Cross-check dependencies, business data, and side effects"]
+    H --> I["Create timeline + scope snapshot with provenance"]
+    I --> J["Provide impact/SEV inputs to IC"]
+    J --> K["Assign owners for unknowns and next update"]
+    K --> L["Create new version as new evidence arrives"]
 ```
 
-### Bước 1 — Chốt câu hỏi đo
+### Step 1 — Lock In the Measurement Question
 
-Đừng truy vấn “tất cả log” ngay. Xác định journey, operation, loại impact và quyết định cần hỗ trợ. Ví dụ: cần biết login mới có lỗi ở region A hay chỉ refresh token.
+Do not start by querying "all logs." Define the journey, operation, impact type, and decision to support. For example: determine whether new logins are failing in region A or only token refreshes.
 
-### Bước 2 — Chọn nguồn và hiểu timestamp
+### Step 2 — Choose Sources and Understand Timestamps
 
-Ghi nguồn nào có event time, ingestion time, bucket size, clock sync và sampling. Chọn business SLI làm nguồn impact chính nếu nó đo đúng kết quả người dùng.
+Note which sources provide event time, ingestion time, bucket size, clock sync, and sampling. Choose business SLIs as the primary impact source when they accurately reflect user outcomes.
 
-### Bước 3 — Khoanh khoảng onset
+### Step 3 — Bracket the Onset Interval
 
-Tìm cửa sổ cuối được xác nhận bình thường và cửa sổ đầu có impact. Nếu có missing data, giữ khoảng rộng; tìm nguồn độc lập để thu hẹp.
+Find the last confirmed normal window and the first impacted window. When data is missing, keep the bounds wide; use independent sources to narrow them.
 
-### Bước 4 — Phân đoạn scope
+### Step 4 — Segment Scope
 
-Query theo dimension có thể thay đổi ưu tiên/mitigation: region, tenant, client version, operation, dependency. Ghi confirmed/unknown thay vì giả định.
+Query along dimensions that could shift priorities or mitigations: region, tenant, client version, operation, dependency. Record confirmed/unknown rather than assuming.
 
-### Bước 5 — Xác minh nghiệp vụ và dữ liệu
+### Step 5 — Verify Business Outcomes and Data
 
-Đối chiếu ledger, order, payment, queue, report freshness và các side effects. Tách completed/failed/pending/duplicate.
+Cross-check ledgers, orders, payments, queues, report freshness, and side effects. Separate completed/failed/pending/duplicate.
 
-### Bước 6 — Ghi confidence và limitation
+### Step 6 — Record Confidence and Limitations
 
-Nêu sampling, telemetry gaps, clock skew, query version và phạm vi chưa quan sát. Không đưa một con số duy nhất nếu dữ liệu chỉ hỗ trợ một khoảng.
+State sampling, telemetry gaps, clock skew, query version, and unobserved scope. Never give a single number when data only supports an interval.
 
-### Bước 7 — Chuyển thông tin cho IC
+### Step 7 — Hand Off Information to the IC
 
-Tóm tắt onset interval, scope, user/business consequence, rủi ro đặc biệt, unknowns, owner và thời điểm cập nhật tiếp theo.
+Summarize onset interval, scope, user/business consequences, special risks, unknowns, owners, and next update time.
 
-## 15. Phối hợp với Incident Command và các owner
+## 15. Coordinating with Incident Command and Owners
 
-| Vai trò | Trách nhiệm về onset/scope |
+| Role | Responsibility for Onset/Scope |
 |---|---|
-| **Incident Commander** | Dùng assessment để phân cấp SEV, đặt ưu tiên và huy động người |
-| **Scribe/Incident Recorder** | Ghi timeline, nguồn, timestamp, confidence và version |
-| **SRE/Observability** | Giải thích metric, query, sampling, scrape/ingest và telemetry gaps |
-| **Service Technical Lead** | Xác định route, revision, dependency và cohort kỹ thuật |
-| **Product/Business Owner** | Xác định journey, tenant, business outcome và deadline |
-| **Data/Payment Owner** | Xác minh transaction, ledger, event, queue và data correctness |
-| **Support/Comms** | Thu phản ánh, nhóm khách hàng, thời điểm quan sát và thông báo |
-| **Security/Privacy** | Xác định phạm vi nhạy cảm, quyền truy cập và quy trình chuyên biệt |
+| **Incident Commander** | Uses assessment to classify SEV, set priorities, and mobilize responders |
+| **Scribe/Incident Recorder** | Records timeline, sources, timestamps, confidence, and versions |
+| **SRE/Observability** | Explains metrics, queries, sampling, scrape/ingest, and telemetry gaps |
+| **Service Technical Lead** | Identifies routes, revisions, dependencies, and technical cohorts |
+| **Product/Business Owner** | Identifies journeys, tenants, business outcomes, and deadlines |
+| **Data/Payment Owner** | Verifies transactions, ledgers, events, queues, and data correctness |
+| **Support/Comms** | Collects reports, customer cohorts, observed times, and communications |
+| **Security/Privacy** | Identifies sensitive scope, access exposure, and specialized processes |
 
-### 15.1. Một owner cho mỗi câu hỏi chưa biết
+### 15.1. One Owner per Unknown Question
 
-Ví dụ:
+Example:
 
-| Unknown | Owner | Evidence cần có | Mốc cập nhật |
+| Unknown | Owner | Evidence Required | Update Milestone |
 |---|---|---|---|
-| Tenant nào ở region A bị ảnh hưởng? | Service/Data analyst | Query theo tenant, logical operation | Theo cadence IC |
-| Mobile v5.2 có lỗi không? | Mobile owner | RUM và synthetic theo version | Sau khi query đủ mẫu |
-| Payment pending đã commit chưa? | Payment owner | Ledger/provider reconciliation | Theo mức rủi ro |
-| Batch report có mất job không? | Reporting owner | Accepted/completed/DLQ/TTL | Trước khi queue gần hết retention |
+| Which tenants in region A are affected? | Service/Data analyst | Per-tenant logical operation query | Per IC cadence |
+| Is Mobile v5.2 failing? | Mobile owner | RUM and synthetics by version | Once sufficient sample queried |
+| Did pending payments commit? | Payment owner | Ledger/provider reconciliation | Based on risk level |
+| Did batch reports lose jobs? | Reporting owner | Accepted/completed/DLQ/TTL | Before queue nears retention limit |
 
-Không để dòng “scope TBD” không có người xử lý. Nếu chưa thể xác minh, ghi lý do và tác động của việc chưa biết.
+Never leave "scope TBD" unowned. If something cannot be verified yet, record why and the impact of not knowing.
 
-### 15.2. Impact update cho IC
+### 15.2. Impact Update for the IC
 
-Một bản cập nhật ngắn có thể gồm:
+A brief update can include:
 
-> **As of:** [timestamp/timezone]. **Onset:** [khoảng và confidence]. **Confirmed scope:** [journey/cohort/region]. **Likely/unknown:** [nhóm chưa xác minh]. **Magnitude:** [numerator/denominator/unit/time window]. **Business consequence:** [transaction/data/deadline]. **Evidence:** [IDs/query]. **Current mitigation:** [applied/effective]. **Owners:** [unknowns]. **Next update:** [time/trigger].
+> **As of:** [timestamp/timezone]. **Onset:** [interval and confidence]. **Confirmed scope:** [journey/cohort/region]. **Likely/unknown:** [unverified groups]. **Magnitude:** [numerator/denominator/unit/time window]. **Business consequence:** [transactions/data/deadlines]. **Evidence:** [IDs/queries]. **Current mitigation:** [applied/effective]. **Owners:** [unknowns]. **Next update:** [time/trigger].
 
-## 16. Truyền thông phạm vi có trách nhiệm
+## 16. Responsible Scope Communications
 
-Thông báo phải phản ánh điều đã xác minh và tránh mở rộng phạm vi quá mức.
+Communications must reflect verified facts and avoid overstating scope.
 
-### 16.1. Thông báo nội bộ
+### 16.1. Internal Notification
 
-> “Từ khoảng [onset interval] UTC, [journey] bị suy giảm trên [confirmed scope]. Hiện đã xác nhận [số logical operations/tenant/region] trong cửa sổ [time range]. [Nhóm] chưa được quan sát đầy đủ. [Business consequence] đang được [owner] xác minh. Nguồn chính: [evidence IDs]. Cập nhật tiếp theo: [time/trigger].”
+> "Since approximately [onset interval] UTC, [journey] has been degraded across [confirmed scope]. Confirmed [count of logical operations/tenants/regions] within [time range]. [Groups] are not yet fully observed. [Business consequence] is being verified by [owner]. Primary sources: [evidence IDs]. Next update: [time/trigger]."
 
-### 16.2. Thông báo khách hàng
+### 16.2. Customer-Facing Notification
 
-> “Một phần người dùng tại [phạm vi đã xác minh, nếu được phép công bố] có thể gặp khó khăn khi [hành trình] từ khoảng [mốc]. Chúng tôi đang kiểm tra phạm vi và khôi phục dịch vụ. Nếu trạng thái [đơn/giao dịch] chưa rõ, vui lòng kiểm tra qua [kênh chính thức] trước khi thử lại. Chúng tôi sẽ cập nhật khi có thông tin đã xác minh.”
+> "A subset of users in [verified scope, if authorized to disclose] may experience difficulty with [journey] starting around [time]. We are verifying scope and restoring service. If your [order/transaction] status is unclear, please check via [official channel] before retrying. We will update once verified information is available."
 
-### 16.3. Không nói quá phạm vi
+### 16.3. Avoid Overstating Scope
 
-| Cách nói không tốt | Vì sao sai | Cách nói tốt hơn |
+| Poor Phrasing | Why It Is Wrong | Better Phrasing |
 |---|---|---|
-| “Toàn bộ khách hàng bị ảnh hưởng.” | Chưa kiểm tra mọi cohort | “Đã xác nhận ảnh hưởng tại region A; phạm vi còn lại đang được xác minh.” |
-| “Chỉ web bị ảnh hưởng.” | Mobile chưa có telemetry | “Đã xác nhận web; mobile hiện chưa đủ dữ liệu để kết luận.” |
-| “Lỗi bắt đầu lúc 09:12.” | Đó là detection time | “Alert kích hoạt 09:12; impact onset ước tính trong khoảng 09:02–09:05.” |
-| “Không có giao dịch bị mất.” | Ledger chưa đối soát | “Một số giao dịch đang pending/unknown và được kiểm tra.” |
-| “Region B an toàn.” | Chỉ chưa có alert | “Chưa ghi nhận tín hiệu trong nguồn hiện có; region B chưa được xác minh đầy đủ.” |
+| "All customers are affected." | Not all cohorts checked | "Impact confirmed in region A; remaining scope is being verified." |
+| "Only web is affected." | Mobile lacks telemetry | "Web confirmed; mobile currently lacks sufficient data to conclude." |
+| "Fault started at 09:12." | That is detection time | "Alert fired at 09:12; impact onset estimated between 09:02–09:05." |
+| "No transactions were lost." | Ledger not yet reconciled | "Some transactions are pending/unknown and are being checked." |
+| "Region B is safe." | Only no alerts seen | "No signals observed in current sources; region B not yet fully verified." |
 
-## 17. Ví dụ truy vấn để xác định onset và scope
+## 17. Example Queries for Determining Onset and Scope
 
-Các ví dụ sau **mang tính minh họa**. Tên metric, label, schema và semantics phải được thay bằng dữ liệu thật đã được xác minh. Không chạy truy vấn chỉ vì tên ví dụ trông hợp lý.
+The following examples are **illustrative**. Metric names, labels, schemas, and semantics must be replaced with verified real values. Never run queries simply because example names look plausible.
 
-### 17.1. PromQL: tỷ lệ lỗi theo region và revision
+### 17.1. PromQL: Error Rate by Region and Revision
 
 ```promql
-# Ví dụ minh họa: rate lỗi trên tổng request đã tới service.
-# Không đo client requests bị chặn trước edge và không tự suy ra unique users.
+# Illustrative example: error rate across total requests reaching the service.
+# Does not measure client requests blocked before edge and does not infer unique users.
 sum by (region, revision) (
   rate(http_requests_total{
     environment="production",
@@ -603,19 +603,19 @@ sum by (region, revision) (
 )
 ```
 
-Khi dùng truy vấn này:
+When using this query:
 
-- Kiểm tra label outcome có định nghĩa nhất quán không.
-- Xem traffic quá thấp có làm tỷ lệ dao động lớn không.
-- Phân biệt request attempts với logical operations.
-- Đối chiếu business completion và edge rejects.
-- Giữ time range tuyệt đối và query revision trong evidence manifest.
+- Verify whether the `outcome` label has a consistent definition.
+- Check whether very low traffic causes sharp ratio swings.
+- Distinguish request attempts from logical operations.
+- Cross-check business completion and edge rejections.
+- Keep the absolute time range and query revision in the evidence manifest.
 
-### 17.2. SQL: scope theo tenant và cửa sổ thời gian
+### 17.2. SQL: Scope by Tenant and Time Window
 
 ```sql
--- Pseudocode: logical operations đã được chuẩn hóa và khử retry.
--- Thay table, columns, timezone và trạng thái bằng schema thực tế.
+-- Pseudocode: normalized and deduplicated logical operations.
+-- Replace table, columns, timezone, and states with actual schema.
 SELECT
     region,
     tenant_cohort,
@@ -633,12 +633,12 @@ GROUP BY region, tenant_cohort, client_version, journey
 ORDER BY failed DESC;
 ```
 
-**Không dùng bảng raw attempts thay cho normalized operations** nếu một thao tác có nhiều retry. Nếu event_time là client clock, phải kiểm tra clock skew; nếu là ingestion time, truy vấn có thể xếp sai onset.
+**Do not use a raw attempts table instead of normalized operations** if one operation generates multiple retries. If `event_time` uses client clocks, check for clock skew; if it uses ingestion time, the query may misplace onset.
 
-### 17.3. Tìm cửa sổ cuối bình thường và đầu tiên bất thường
+### 17.3. Finding the Last Normal Window and First Abnormal Window
 
 ```sql
--- Pseudocode: bucket đã được tổng hợp từ business SLI.
+-- Pseudocode: pre-aggregated buckets from business SLI.
 SELECT
     bucket_start_utc,
     region,
@@ -657,11 +657,11 @@ WHERE bucket_start_utc >= TIMESTAMP '2026-11-20 08:30:00 UTC'
 ORDER BY bucket_start_utc, region, tenant_cohort;
 ```
 
-Query này hỗ trợ temporal bracketing nếu bucket đầy đủ, định nghĩa ổn định và baseline phù hợp. Một bucket không có dữ liệu phải được phân biệt với bucket có 0 operations.
+This query supports temporal bracketing if buckets are complete, definitions are stable, and baselines are appropriate. A bucket with missing data must be distinguished from a bucket with 0 operations.
 
-## 18. Mã giả tạo onset interval từ các quan sát
+## 18. Pseudocode for Building an Onset Interval from Observations
 
-Python sau minh họa cách ghi **khoảng** giữa quan sát bình thường cuối cùng và impact đầu tiên được xác nhận. Đây không phải thuật toán thống kê hoặc quyết định tự động.
+The Python below illustrates recording an **interval** between the last normal observation and the first confirmed impact. It is neither a statistical algorithm nor an automated decision-maker.
 
 ```python
 from dataclasses import dataclass
@@ -711,7 +711,7 @@ def estimate_onset_interval(observations):
     }
 
 
-# Tất cả timestamp trong ví dụ phải có timezone.
+# All timestamps in the example must include timezone.
 observations = [
     Observation(datetime.fromisoformat("2026-11-20T09:00:00+00:00"),
                 "normal", "business-sli", "high"),
@@ -723,32 +723,32 @@ observations = [
 print(estimate_onset_interval(observations))
 ```
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-- Mã chỉ tìm quan sát cuối normal và đầu impacted trong danh sách đã nhập; nó không biết có nguồn bị thiếu trước/sau.
-- Một quan sát normal không đại diện mọi tenant/region.
-- Nếu thứ tự timestamp bị clock skew, sắp xếp có thể sai.
-- Nếu trạng thái impacted chỉ là alert kỹ thuật, không chứng minh user impact.
-- Không có impact observation không có nghĩa chắc chắn không có incident.
+- The code only finds the last normal and first impacted observation in the supplied list; it does not know about missing sources before or after.
+- One normal observation does not represent all tenants/regions.
+- If timestamps suffer from clock skew, sorting can be wrong.
+- If the impacted state is merely a technical alert, it does not prove user impact.
+- Having no impact observation does not guarantee there is no incident.
 
-## 19. Mẫu impact onset và scope snapshot YAML
+## 19. Impact Onset and Scope Snapshot YAML Template
 
-Mẫu dưới đây là **khung ghi nhận minh họa**, không phải schema production. Các trường và enum phải được ánh xạ vào công cụ thật; số liệu chỉ là ví dụ.
+The template below is an **illustrative recording framework**, not a production schema. Fields and enums must map to real tools; numbers are examples only.
 
 ```yaml
 incident:
   id: "INC-EXAMPLE-TRIAGE-004"
   service: "checkout-platform"
   module: "DEVOPS_INCIDENT_MANAGEMENT"
-  chapter: "Tiếp nhận và đánh giá"
+  chapter: "Intake and Triage"
   assessment_version: 1
   assessed_at: "2026-11-20T09:40:00Z"
   prepared_by: "Impact/Scribe Owner"
-  reviewed_by: "Incident Commander theo policy"
+  reviewed_by: "Incident Commander per policy"
 
 impact_definition:
   primary_journey: "Checkout / create order"
-  business_outcome: "Logical order và payment state đúng, có thể đối soát"
+  business_outcome: "Accurate, reconcilable logical order and payment state"
   impact_type:
     - "AVAILABILITY"
     - "LATENCY"
@@ -867,148 +867,148 @@ audit:
   approval_at: "PENDING"
 ```
 
-Không điền best_estimate nếu không có phương pháp đủ cơ sở. checked_unaffected phải kèm time window và nguồn; không chỉ dựa vào việc chưa có alert.
+Do not populate `best_estimate` without a well-founded method. `checked_unaffected` must include a time window and source, never relying solely on the absence of alerts.
 
-## 20. Khi nào cần cập nhật onset/scope?
+## 20. When Should Onset and Scope Be Updated?
 
-Impact assessment là bản ghi sống có version, nhưng lịch sử phải giữ nguyên.
+An impact assessment is a living, versioned record, yet history must be preserved.
 
-### Các trigger cập nhật
+### Update Triggers
 
-- Có business ledger/callback đến muộn làm thay đổi trạng thái operation.
-- Một tenant/region/client mới được xác nhận bị ảnh hưởng.
-- Query mới phát hiện cohort trước đó bị bỏ sót.
-- Phát hiện clock skew hoặc timestamp semantics sai.
-- Thấy một nhóm đã phục hồi sớm hơn hoặc muộn hơn phạm vi chung.
-- Dependency/downstream bắt đầu chịu tác động sau thời gian trễ.
-- Security/Data owner xác nhận phạm vi khác với giả định ban đầu.
-- Mitigation thay đổi đường traffic khiến mẫu số hoặc scope quan sát đổi.
+- Late business ledger/callback records change operation states.
+- A new tenant/region/client is confirmed affected.
+- A new query discovers a previously missed cohort.
+- Clock skew or wrong timestamp semantics are discovered.
+- One cohort recovers earlier or later than the broader scope.
+- A dependency/downstream system begins showing delayed impact.
+- Security/Data owners confirm a scope different from initial assumptions.
+- Mitigation shifts traffic paths, altering denominators or observed scope.
 
 ### Versioning
 
-Ví dụ:
+Example:
 
-| Version | Thời điểm snapshot | Thay đổi | Lý do |
+| Version | Snapshot Time | Change | Reason |
 |---|---|---|---|
 | v1 | 09:15 UTC | Region A/web confirmed; payment pending | Initial triage |
-| v2 | 09:40 UTC | Thêm tenant cohort X; onset interval thu hẹp | Tenant query và ledger |
-| v3 | 10:20 UTC | Payment pending được phân loại, mobile cũ vẫn unknown | Provider reconciliation |
+| v2 | 09:40 UTC | Added tenant cohort X; onset interval narrowed | Tenant query and ledger |
+| v3 | 10:20 UTC | Payment pending classified; legacy mobile still unknown | Provider reconciliation |
 
-Mỗi version ghi người tạo, người review, evidence, query và phần thay đổi. Không sửa v1 thành v3 như thể đội đã biết mọi thứ ngay từ đầu.
+Each version records author, reviewer, evidence, queries, and what changed. Never rewrite v1 into v3 as if the team knew everything from the start.
 
-## 21. Tình huống thực hành tổng hợp
+## 21. Comprehensive Practice Scenarios
 
-### Tình huống A — Alert muộn hơn impact
+### Scenario A — Alert Fires Later Than Impact
 
-Business completion giảm từ 09:04 nhưng alert chỉ firing lúc 09:16. Log app đầu tiên có timestamp 09:09; ingestion tới 09:14.
+Business completion dropped at 09:04, yet the alert only fired at 09:16. The first app log has timestamp 09:09; ingestion arrived at 09:14.
 
-*Gợi ý:* Onset không phải 09:16. Dùng business SLI làm bằng chứng impact; ghi event time và ingestion time riêng; xác định khoảng dựa trên bucket cuối bình thường và bucket đầu bất thường.
+*Suggestion:* Onset is not 09:16. Use business SLI as impact evidence; record event time and ingestion time separately; bracket the interval using the last normal bucket and first abnormal bucket.
 
-### Tình huống B — Client clock sai
+### Scenario B — Skewed Client Clock
 
-Một mobile device gửi report lỗi với timestamp 08:30, trong khi server nhận lúc 09:20 và device có clock lệch gần một giờ.
+A mobile device submits an error report timestamped 08:30, while the server receives it at 09:20 and the device clock is off by nearly an hour.
 
-*Gợi ý:* Không dùng client wall clock làm onset chính xác. Ghi observed/received time và giới hạn clock; tìm server request/trace correlation hoặc event sequence.
+*Suggestion:* Do not use client wall clock as an exact onset. Record observed/received time and clock limitations; look for server request/trace correlation or event sequences.
 
-### Tình huống C — Một tenant bị ảnh hưởng, global metric xanh
+### Scenario C — One Tenant Affected, Global Metrics Green
 
-Một tenant có 95% thao tác thất bại, nhưng tenant đó chỉ chiếm 0,2% traffic toàn hệ thống.
+One tenant suffers 95% failed operations, yet accounts for only 0.2% of total system traffic.
 
-*Gợi ý:* Segment theo tenant và critical journey; global average không đại diện. Ghi tenant scope và business criticality.
+*Suggestion:* Segment by tenant and critical journey; global averages are unrepresentative. Record tenant scope and business criticality.
 
-### Tình huống D — Một phần region chưa có telemetry
+### Scenario D — Partial Region Lacks Telemetry
 
-Region B không có alert do collector mất kết nối. Region A có impact xác nhận.
+Region B has no alerts because collectors lost connectivity. Region A has confirmed impact.
 
-*Gợi ý:* Region B là UNKNOWN, không phải unaffected. Gọi owner vùng và kiểm tra nguồn độc lập/synthetic/business data.
+*Suggestion:* Region B is UNKNOWN, not unaffected. Engage the regional owner and check independent sources/synthetics/business data.
 
-### Tình huống E — Retry làm phình số
+### Scenario E — Retries Inflate Counts
 
-2.400 attempts tương ứng 800 logical operations. Có 120 failed definitive và 50 pending.
+2,400 attempts correspond to 800 logical operations. There are 120 definitively failed and 50 pending.
 
-*Gợi ý:* Báo theo logical operations; giữ pending riêng, không gọi attempts là users.
+*Suggestion:* Report in logical operations; keep pending separate, and never call attempts users.
 
-### Tình huống F — Batch impact xuất hiện muộn
+### Scenario F — Batch Impact Surfaces Late
 
-Job ghi sai lúc 23:00; báo cáo sai được tạo lúc 00:30 và khách hàng mở lúc 08:00.
+A job wrote bad data at 23:00; an erroneous report was generated at 00:30 and opened by customers at 08:00.
 
-*Gợi ý:* Ghi data impact onset, publication/user-visible onset và detection riêng. Scope theo batch, report, tenant và người đã nhận dữ liệu.
+*Suggestion:* Record data impact onset, publication/user-visible onset, and detection separately. Scope by batch, report, tenant, and recipients.
 
-### Tình huống G — Traffic shift tạo false green
+### Scenario G — Traffic Shift Creates a False Green
 
-Sau khi chuyển traffic khỏi region A, error rate của region A giảm về 0 nhưng người dùng region A bị từ chối.
+After draining traffic away from region A, region A's error rate drops to 0, yet region A users are being rejected.
 
-*Gợi ý:* Đo original demand và edge rejects, không chỉ request tới application. Ghi degraded/blocked scope.
+*Suggestion:* Measure original demand and edge rejections, not only requests reaching the application. Record degraded/blocked scope.
 
-### Tình huống H — Sampling bỏ sót lỗi hiếm
+### Scenario H — Sampling Misses Rare Errors
 
-Trace sampling 1% không có lỗi trong 100 trace được giữ, nhưng ledger cho thấy duplicate transaction.
+1% trace sampling shows zero errors across 100 retained traces, yet the ledger reveals duplicate transactions.
 
-*Gợi ý:* Trace sample không đủ phủ side effect hiếm. Business ledger/audit là nguồn quan trọng hơn; ghi sampling và không kết luận unaffected.
+*Suggestion:* Trace sampling cannot cover rare side effects. Business ledgers/audits take precedence; note sampling and do not conclude unaffected.
 
-### Tình huống I — Recovery khác nhau theo cohort
+### Scenario I — Recovery Varies by Cohort
 
-Web đã phục hồi lúc 09:30; mobile cũ chỉ phục hồi sau token refresh lúc 10:15.
+Web recovered at 09:30; legacy mobile recovered only after token refresh at 10:15.
 
-*Gợi ý:* Ghi impact interval và recovery riêng theo client version. Không lấy mốc web làm recovery toàn dịch vụ.
+*Suggestion:* Record impact intervals and recovery separately per client version. Do not use web's milestone as full-service recovery.
 
-### Tình huống J — Dependency trễ tác động downstream
+### Scenario J — Delayed Dependency Impact Downstream
 
-Payment provider đã ổn định nhưng queue callback vẫn backlog và order status chưa cập nhật.
+The payment provider stabilized, yet the callback queue remains backlogged and order statuses have not updated.
 
-*Gợi ý:* Scope gồm tác động hậu trường sau khi provider hồi phục; kiểm tra accepted/delivered/processed, oldest age và user-visible status.
+*Suggestion:* Scope includes background impact after provider recovery; check accepted/delivered/processed counts, oldest age, and user-visible state.
 
-### Tình huống K — Hai nguồn mâu thuẫn
+### Scenario K — Two Sources Conflict
 
-Edge ghi request timeout lúc 09:12:10, app log ghi handler start lúc 09:11:40; clocks có thể lệch.
+Edge logs request timeout at 09:12:10, while app logs handler start at 09:11:40; clocks may be skewed.
 
-*Gợi ý:* Ghi clock uncertainty, correlation IDs và quan hệ event; không tự chọn một timestamp theo cảm giác.
+*Suggestion:* Record clock uncertainty, correlation IDs, and event ordering; do not pick a timestamp by gut feel.
 
-### Tình huống L — Onset chỉ biết là trước alert
+### Scenario L — Onset Only Known to Precede Alert
 
-Alert 09:15, dashboard chỉ lưu retention từ 09:00, dữ liệu 09:00–09:10 đã aggregate mất.
+Alert at 09:15, dashboard retention starts only at 09:00, and 09:00–09:10 data was rolled up and lost.
 
-*Gợi ý:* Onset có thể là “không muộn hơn 09:15; earliest plausible trước 09:00 chưa loại trừ được”. Ghi giới hạn retention và tìm nguồn khác.
+*Suggestion:* Onset may be "no later than 09:15; earliest plausible before 09:00 cannot be ruled out." Document retention limits and check other sources.
 
-## 22. Checklist xác định onset và impact scope
+## 22. Checklist for Determining Onset and Impact Scope
 
-**Onset và timeline**
+**Onset and Timeline**
 
-- [ ] Đã phân biệt impact onset, event, detection, ingestion, declaration, mitigation và recovery.
-- [ ] Onset được gắn với business/user impact, không chỉ CPU, deployment hoặc alert.
-- [ ] Có cửa sổ cuối bình thường và đầu tiên có impact khi nguồn cho phép.
-- [ ] Onset interval, best estimate và confidence được tách rõ.
-- [ ] Timestamp có timezone; clock skew, buffering, replay và ingestion delay đã được xem xét.
-- [ ] Các loại impact khác nhau (user-visible, data, batch, security) có mốc riêng nếu cần.
+- [ ] Impact onset, event, detection, ingestion, declaration, mitigation, and recovery are distinguished.
+- [ ] Onset is tied to business/user impact, not merely CPU, deployment, or alert firing.
+- [ ] Last normal and first impacted windows are identified where sources allow.
+- [ ] Onset interval, best estimate, and confidence are separated clearly.
+- [ ] Timestamps include timezones; clock skew, buffering, replay, and ingestion delay are accounted for.
+- [ ] Distinct impact types (user-visible, data, batch, security) have separate timestamps where needed.
 
 **Scope**
 
-- [ ] Đã xác định journey, operation, service và môi trường.
-- [ ] Đã phân đoạn region, tenant, client/version, dependency và thời gian theo nhu cầu.
-- [ ] Phân biệt technical scope và user/business scope.
-- [ ] Có nhãn confirmed affected, likely affected, checked unaffected và unknown.
-- [ ] Không suy số user từ request attempts; mẫu số và đơn vị được ghi rõ.
-- [ ] Các cohort có onset/recovery khác nhau được thể hiện riêng.
-- [ ] Tác động gián tiếp, queue, callback, batch và data side effects được xem xét.
+- [ ] Journey, operation, service, and environment are identified.
+- [ ] Region, tenant, client/version, dependency, and time are segmented as needed.
+- [ ] Technical scope and user/business scope are separated.
+- [ ] Labels distinguish confirmed affected, likely affected, checked unaffected, and unknown.
+- [ ] User counts are never inferred from request attempts; denominators and units are explicit.
+- [ ] Cohorts with differing onset/recovery times are tracked separately.
+- [ ] Indirect impact, queues, callbacks, batches, and data side effects are examined.
 
-**Bằng chứng và độ tin cậy**
+**Evidence and Confidence**
 
-- [ ] Nguồn, query/version, time range, event-time/ingestion-time và sampling được ghi.
-- [ ] Có business evidence hoặc nguồn độc lập phù hợp.
-- [ ] Missing telemetry, clock uncertainty, retention và scope chưa quan sát được được nêu cụ thể.
-- [ ] Impact snapshot có as-of, version, người chuẩn bị/review và next update.
-- [ ] Không dùng “không có alert” làm bằng chứng nhóm không bị ảnh hưởng.
+- [ ] Sources, query/version, time ranges, event-time/ingestion-time, and sampling are recorded.
+- [ ] Appropriate business evidence or independent sources are included.
+- [ ] Missing telemetry, clock uncertainty, retention, and unobserved scope are stated specifically.
+- [ ] Impact snapshot includes as-of, version, preparer/reviewer, and next update.
+- [ ] "No alerts" is never used as proof that a cohort is unaffected.
 
-**Điều phối và truyền thông**
+**Coordination and Communications**
 
-- [ ] IC nhận được onset interval, scope, business consequence, confidence và unknowns.
-- [ ] Mỗi unknown quan trọng có owner và mốc cập nhật.
-- [ ] SEV được quyết định theo policy, không tự suy từ một điểm số tùy ý.
-- [ ] Thông báo không nói quá phạm vi hoặc khẳng định root cause chưa được chứng minh.
-- [ ] Snapshot mới được tạo khi evidence thay đổi; lịch sử cũ được giữ.
+- [ ] IC receives onset interval, scope, business consequences, confidence, and unknowns.
+- [ ] Each critical unknown has an owner and update milestone.
+- [ ] SEV is decided per policy, not derived from an arbitrary score.
+- [ ] Communications do not overstate scope or assert unproven root causes.
+- [ ] New snapshots are created as evidence evolves; old history is preserved.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Onset không phải lúc alert reo; scope không phải toàn bộ hệ thống chỉ vì một service phát lỗi.** Hãy xác định tác động người dùng/nghiệp vụ trước, phân biệt event time với ingestion/detection time, khoanh onset thành một khoảng có căn cứ và chia scope theo journey, tenant, region, client, operation cùng các phụ thuộc.
+**Onset is not when the alert rings; scope is not the entire system simply because one service emits errors.** Identify user/business impact first, separate event time from ingestion/detection time, bracket onset into a grounded interval, and break scope down across journeys, tenants, regions, clients, operations, and dependencies.
 
-Một impact assessment tốt cho thấy rõ **đã xác nhận điều gì, có khả năng điều gì, đã kiểm tra mà chưa thấy gì và điều gì vẫn chưa biết**. Ghi nguồn, mẫu số, timezone, sampling, clock uncertainty và người chịu trách nhiệm xác minh phần còn thiếu. Khi bằng chứng mới xuất hiện, cập nhật snapshot có version thay vì viết lại lịch sử. Nhờ vậy Incident Commander có thể phân cấp và điều phối đúng, đội kỹ thuật giảm thiểu đúng nhóm bị ảnh hưởng, truyền thông trung thực và tạo dữ liệu đáng tin cho postmortem sau này.
+A strong impact assessment clearly shows **what is confirmed, what is likely, what was checked with nothing seen, and what remains unknown**. Record sources, denominators, timezones, sampling, clock uncertainty, and who owns verifying the remaining gaps. As new evidence emerges, update versioned snapshots rather than rewriting history. That enables the Incident Commander to classify and coordinate effectively, engineering to mitigate the right cohorts, communications to stay truthful, and postmortems to rely on trustworthy data.

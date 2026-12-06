@@ -1,33 +1,33 @@
-# Phân biệt máy chủ HTTP với mã nghiệp vụ phía sau
+# Distinguishing the HTTP Server from the Business Logic Behind It
 
-Khi client gửi `GET /v1/products/42`, thường ta nghe câu “server đọc sản phẩm và trả JSON”. Cách nói này tiện lợi, nhưng dễ làm lẫn hai phần khác nhau:
+When a client sends `GET /v1/products/42`, we often hear "the server reads the product and returns JSON." That phrasing is convenient, yet easily blurs two different parts:
 
-- **Máy chủ HTTP (HTTP server)** chịu trách nhiệm tiếp nhận giao tiếp HTTP, hiểu request, chuyển request đến thành phần xử lý thích hợp và tạo/gửi response hợp lệ.
-- **Mã nghiệp vụ (business logic)** quyết định một thao tác có được thực hiện hay không, dữ liệu nào là đúng, tài nguyên có tồn tại không, trạng thái có thể chuyển đổi thế nào và cần gọi các hệ thống phụ thuộc nào.
+- **The HTTP server** is responsible for accepting HTTP communication, understanding the request, routing it to an appropriate handler, and building/sending a valid response.
+- **Business logic** decides whether an operation is permitted, which data is correct, whether a resource exists, how state can transition, and which dependent systems must be called.
 
-Hai phần phối hợp trong cùng một lượt request–response, đôi khi cùng một tiến trình, nhưng **không có cùng trách nhiệm**. Nếu biết tách chúng khi đọc log, thiết kế API và chẩn đoán sự cố, ta sẽ phân biệt được lỗi URL/method/header/body với lỗi quy tắc nghiệp vụ, hiểu đúng ý nghĩa status code và biết đâu là tầng kiểm soát cache, redirect, content negotiation hay kết nối.
+Both collaborate within a single request–response exchange, sometimes in the same process, yet they **do not share the same responsibilities**. Separating them when reading logs, designing APIs, and diagnosing incidents helps distinguish URL/method/header/body errors from business-rule errors, understand status codes properly, and know which layer controls caching, redirects, content negotiation, and connections.
 
-## 1. “HTTP server” có thể chỉ nhiều cấp thành phần
+## 1. "HTTP Server" Can Refer to Multiple Component Levels
 
-Trước hết cần làm rõ cách dùng từ **server** trong thực tế.
+First, clarify how the word **server** is used in practice.
 
-| Cách gọi | Nghĩa chính | Ví dụ |
+| Usage | Primary meaning | Examples |
 | --- | --- | --- |
-| **Máy vật lý/máy ảo** | Nơi tiến trình chạy; một máy có thể chạy nhiều tiến trình | VM, máy trong datacenter |
-| **HTTP server software/runtime** | Phần mềm nhận kết nối, phân tích HTTP và gửi response | Nginx, Apache HTTP Server, Tomcat, Jetty, Undertow, Netty khi được cấu hình phục vụ HTTP |
-| **Ứng dụng web/API** | Phần mềm thực hiện các endpoint và nghiệp vụ, thường chạy trong/qua HTTP runtime | Spring Boot application |
-| **Origin server** | Vai trò có thẩm quyền tạo response cho tài nguyên đích | Product API chịu trách nhiệm `/v1/products/**` |
-| **Reverse proxy/API gateway** | Thành phần đứng trước origin, chuyển tiếp hoặc tự xử lý request theo chính sách | CDN edge, gateway, proxy L7 |
+| **Physical/virtual machine** | Where processes run; one machine can run many processes | VM, datacenter host |
+| **HTTP server software/runtime** | Software that accepts connections, parses HTTP, and sends responses | Nginx, Apache HTTP Server, Tomcat, Jetty, Undertow, Netty when configured to serve HTTP |
+| **Web/API application** | Software implementing endpoints and business logic, usually running inside/via an HTTP runtime | Spring Boot application |
+| **Origin server** | The role authoritative for generating responses for a target resource | Product API responsible for `/v1/products/**` |
+| **Reverse proxy/API gateway** | Component sitting before the origin, forwarding or handling requests per policy | CDN edge, gateway, L7 proxy |
 
-Trong một Spring Boot API dùng Spring MVC, HTTP server có thể là **Tomcat được nhúng vào ứng dụng**. Tomcat nhận và xử lý giao thức/kết nối, sau đó giao request cho chuỗi Servlet/filter và `DispatcherServlet` của Spring MVC. Controller và các service của lập trình viên quyết định dữ liệu, quy tắc và phần lớn nội dung response.
+In a Spring Boot API using Spring MVC, the HTTP server may be **Tomcat embedded inside the application**. Tomcat receives and handles the protocol/connections, then passes requests to the Servlet/filter chain and Spring MVC's `DispatcherServlet`. Developer-written controllers and services decide data, rules, and most response content.
 
-Nếu ứng dụng dùng Spring WebFlux với Netty, chi tiết runtime và mô hình đồng thời sẽ khác, nhưng ranh giới ý nghĩa vẫn tồn tại: **tầng HTTP vận hành giao tiếp; tầng nghiệp vụ quyết định kết quả nghiệp vụ**.
+If the application uses Spring WebFlux with Netty, runtime details and concurrency models differ, yet the semantic boundary remains: **the HTTP layer operates communication; the business layer decides business outcomes**.
 
-> **Không đồng nhất:** một tiến trình có thể chứa cả HTTP server và business code. “Có hai vai trò” không có nghĩa phải triển khai thành hai microservice, hai máy hoặc hai tiến trình.
+> **Not identical:** a single process can contain both an HTTP server and business code. "Having two roles" does not require deploying two microservices, two machines, or two processes.
 
-## 2. Từ client đến nghiệp vụ: một request đi qua những tầng nào?
+## 2. From Client to Business Logic: Which Layers Does a Request Traverse?
 
-Giả sử client yêu cầu thông tin sản phẩm:
+Suppose a client requests product information:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -37,17 +37,17 @@ X-Request-ID: req-42
 
 ```
 
-Một hành trình có thể như sau:
+One possible journey looks like this:
 
 ```mermaid
 flowchart TD
-    C["Client\nHTTP request"] --> E["Reverse proxy / Gateway\n(có thể có hoặc không)"]
-    E --> H["HTTP server runtime\nTLS nếu terminate ở đây;\nHTTP parser, connection, I/O"]
+    C["Client\nHTTP request"] --> E["Reverse proxy / Gateway\n(may or may not exist)"]
+    E --> H["HTTP server runtime\nTLS if terminated here;\nHTTP parser, connection, I/O"]
     H --> F["Framework pipeline\nfilters / interceptors / router"]
-    F --> A["Controller / HTTP adapter\nđọc path/query/body, tạo response"]
-    A --> S["Application / Domain service\nquy tắc nghiệp vụ"]
+    F --> A["Controller / HTTP adapter\nreads path/query/body, builds response"]
+    A --> S["Application / Domain service\nbusiness rules"]
     S --> R["Repository / integration clients"]
-    R --> D[("Database / dịch vụ khác")]
+    R --> D[("Database / other services")]
     D --> R
     R --> S
     S --> A
@@ -57,77 +57,77 @@ flowchart TD
     E --> C
 ```
 
-Sơ đồ là **một khả năng triển khai**, không phải đường đi cố định của mọi framework. Tầng proxy có thể trả response sớm, tầng filter có thể chặn request trước controller, service có thể trả dữ liệu từ cache và một endpoint đơn giản có thể không gọi database.
+The diagram shows **one deployment possibility**, not a fixed path for every framework. A proxy layer may return a response early, a filter layer may block the request before the controller, a service may return cached data, and a simple endpoint may not call a database.
 
-Ta có thể đọc theo bốn câu hỏi:
+You can trace it via four questions:
 
-1. **Request đã tới HTTP runtime chưa?** Nếu DNS/TCP/TLS thất bại ở client, chưa chắc có HTTP request nào tới ứng dụng.
-2. **Runtime/framework đã định tuyến tới handler nào?** Nếu không có route hoặc method sai, có thể trả lỗi trước khi chạy nghiệp vụ.
-3. **Nghiệp vụ đã thực hiện đến đâu?** Service có thể thành công, từ chối theo quy tắc, chờ database hoặc gọi dịch vụ khác.
-4. **Response đã được gửi đầy đủ về client chưa?** Server đã tạo dữ liệu không đồng nghĩa client đã nhận đủ status/header/body.
+1. **Did the request reach the HTTP runtime?** If DNS/TCP/TLS failed at the client, an HTTP request might not even have reached the application.
+2. **Which handler did the runtime/framework route to?** If no route matches or the method is wrong, an error may be returned before running business logic.
+3. **How far did business logic execute?** The service may succeed, reject per rules, wait on a database, or call another service.
+4. **Was the full response sent back to the client?** The server generating data does not guarantee the client received the complete status/headers/body.
 
-## 3. Trách nhiệm của HTTP runtime so với nghiệp vụ
+## 3. Responsibilities of the HTTP Runtime vs. Business Logic
 
-### 3.1. Máy chủ HTTP và framework HTTP làm gì?
+### 3.1. What Do the HTTP Server and HTTP Framework Do?
 
-Một HTTP runtime thường phối hợp với framework để:
+An HTTP runtime typically works with the framework to:
 
-- **Nhận kết nối:** lắng nghe port, quản lý socket, TLS khi kết thúc HTTPS tại đây, timeout, giới hạn và tái sử dụng kết nối.
-- **Hiểu framing/giao thức:** phân tích HTTP/1.1 start line, field headers và body framing; hoặc xử lý frame/stream HTTP/2, HTTP/3 nếu runtime/chặng hỗ trợ.
-- **Kiểm tra thông điệp:** phát hiện cú pháp HTTP không hợp lệ, header vượt giới hạn, body truyền không đúng framing hoặc các tình huống không hỗ trợ.
-- **Điều phối request:** đưa yêu cầu tới router, filter, middleware, servlet/controller/handler được cấu hình.
-- **Hỗ trợ đọc/ghi body:** nhận body streaming hoặc buffered; cung cấp API cho ứng dụng parse JSON/XML/form; mã hóa response theo giao thức chặng hiện tại.
-- **Gửi response:** phát status code, header và body với các quy tắc về loại response, body length, connection và HTTP version.
-- **Vận hành đồng thời:** quản lý thread/event loop, queue, backpressure hoặc cơ chế I/O phù hợp; xử lý client disconnect ở mức giao thức.
+- **Accept connections:** listen on ports, manage sockets, TLS when HTTPS terminates here, timeouts, limits, and connection reuse.
+- **Handle framing/protocol:** parse HTTP/1.1 start lines, header fields, and body framing; or handle HTTP/2, HTTP/3 frames/streams if supported by the runtime/hop.
+- **Validate messages:** detect malformed HTTP syntax, oversized headers, improper body framing, or unsupported cases.
+- **Dispatch requests:** hand requests to configured routers, filters, middleware, servlets/controllers/handlers.
+- **Assist reading/writing bodies:** receive streaming or buffered bodies; expose APIs for the app to parse JSON/XML/forms; encode responses per the current hop's protocol.
+- **Send responses:** emit status codes, headers, and bodies complying with rules on response types, body length, connections, and HTTP versions.
+- **Manage concurrency:** manage threads/event loops, queues, backpressure, or appropriate I/O mechanisms; handle client disconnects at the protocol level.
 
-Những khả năng này phụ thuộc sản phẩm và các middleware được lắp vào. Chẳng hạn, **Tomcat** không tự biết “đơn hàng đủ tồn kho hay chưa”; **Spring MVC** không tự biết “người dùng được sửa đơn này hay không” nếu ứng dụng chưa viết hoặc cấu hình quy tắc tương ứng.
+These capabilities depend on the product and installed middleware. For instance, **Tomcat** does not intrinsically know "whether an order has enough inventory"; **Spring MVC** does not inherently know "whether this user may edit this order" unless the application writes or configures the corresponding rule.
 
-### 3.2. Mã nghiệp vụ làm gì?
+### 3.2. What Does Business Logic Do?
 
-Mã nghiệp vụ thường chịu trách nhiệm:
+Business logic is typically responsible for:
 
-- **Quy tắc dữ liệu:** sản phẩm có tồn tại không, đơn hàng được tạo ở trạng thái nào, số lượng có hợp lệ không.
-- **Ràng buộc nghiệp vụ:** không bán quá tồn kho; thanh toán đã hoàn tất không được thanh toán lại.
-- **Quyền đối với tài nguyên:** user/tenant nào được xem, sửa hoặc xóa bản ghi.
-- **Giao dịch và tính nhất quán:** cập nhật dữ liệu đúng điều kiện, quản lý transaction, concurrency và idempotency theo nghiệp vụ.
-- **Phối hợp phụ thuộc:** truy vấn repository, gửi request tới service khác, phát sự kiện hoặc đồng bộ cache.
-- **Kết quả nghiệp vụ:** trả một giá trị thành công hoặc báo lỗi nghiệp vụ có ý nghĩa, chẳng hạn `ProductNotFound` hoặc `InsufficientStock`.
+- **Data rules:** does the product exist, what state is an order created in, is the quantity valid.
+- **Business constraints:** do not oversell inventory; completed payments cannot be paid again.
+- **Resource permissions:** which user/tenant may view, edit, or delete a record.
+- **Transactions and consistency:** update data under proper conditions, manage transactions, concurrency, and business idempotency.
+- **Coordinating dependencies:** query repositories, send requests to other services, publish events, or sync caches.
+- **Business outcomes:** return a meaningful success value or raise a meaningful business error, such as `ProductNotFound` or `InsufficientStock`.
 
-Phần **chuyển đổi** giữa lỗi nghiệp vụ và HTTP status/header/body thường nằm ở **controller, exception handler hoặc HTTP adapter**, chứ không cần cài trực tiếp mã status HTTP vào lõi domain.
+**Translating** between business errors and HTTP statuses/headers/bodies usually belongs in the **controller, exception handler, or HTTP adapter**, rather than hardcoding HTTP status codes directly inside the domain core.
 
-### 3.3. Bảng phân công theo một API đọc đơn hàng
+### 3.3. Responsibility Matrix for an Order-Reading API
 
-| Tình huống | Thành phần thường xử lý | Lý do |
+| Scenario | Typically handled by | Reason |
 | --- | --- | --- |
-| Không thiết lập được TCP/TLS | Client, mạng, proxy hoặc HTTP server endpoint | Chưa tới xử lý nghiệp vụ |
-| HTTP header sai cú pháp | HTTP parser/runtime | Thông điệp không hợp lệ ở tầng giao thức |
-| `GET /v1/orders/123` chọn route | Router/framework | Liên hệ URL/method với handler |
-| Bearer token thiếu/không hợp lệ | Security middleware/gateway theo cấu hình | Xác thực ở điểm được giao trách nhiệm |
-| User A không được đọc đơn của user B | Logic phân quyền ở domain/application hoặc chính sách tương đương | Quyền theo tài nguyên cụ thể |
-| Đơn `123` không tồn tại | Service/repository xác định; HTTP adapter ánh xạ `404` | Nghiệp vụ biết dữ liệu |
-| Database chậm | Repository/downstream; controller/runtime quản lý timeout | Phụ thuộc nghiệp vụ ảnh hưởng thời gian HTTP |
-| Trả `200` + JSON | Handler/framework tạo HTTP representation và runtime gửi đi | Kết hợp kết quả nghiệp vụ với giao thức |
-| Client ngắt kết nối khi server đang ghi response | HTTP runtime/transport, có thể lan tín hiệu hủy về ứng dụng | Lỗi truyền tải sau hoặc trong xử lý |
+| Cannot establish TCP/TLS | Client, network, proxy, or HTTP server endpoint | Has not reached business processing |
+| Malformed HTTP header syntax | HTTP parser/runtime | Invalid message at the protocol layer |
+| `GET /v1/orders/123` selects route | Router/framework | Maps URL/method to handler |
+| Missing/invalid bearer token | Security middleware/gateway per config | Authentication at the assigned checkpoint |
+| User A cannot read User B's order | Authorization logic in domain/application or equivalent policy | Resource-specific permission |
+| Order `123` does not exist | Service/repository determines; HTTP adapter maps `404` | Business logic knows the data |
+| Slow database | Repository/downstream; controller/runtime manages timeouts | Business dependency affects HTTP timing |
+| Return `200` + JSON | Handler/framework builds HTTP representation and runtime sends it | Combines business outcome with protocol |
+| Client disconnects while server writes response | HTTP runtime/transport, may propagate cancellation signal to app | Transport failure during or after processing |
 
-Không có quy tắc “mọi việc trước controller đều do máy chủ HTTP thuần xử lý”. Security filter, CORS, routing và serialization là **khả năng do framework/middleware/ứng dụng cấu hình** chạy trên HTTP runtime, không nhất thiết là tính năng cốt lõi của TCP/HTTP parser.
+There is no rule stating "everything before the controller is handled by a pure HTTP server." Security filters, CORS, routing, and serialization are **framework/middleware/application-configured capabilities** running atop the HTTP runtime, not necessarily core features of a TCP/HTTP parser.
 
-## 4. Một máy chủ có thể trả HTTP response mà không chạy nghiệp vụ
+## 4. A Server Can Return an HTTP Response Without Running Business Logic
 
-Có ít nhất ba tình huống phổ biến:
+There are at least three common cases:
 
-### 4.1. Message không hợp lệ
+### 4.1. Invalid Message
 
-Ví dụ client gửi request HTTP/1.1 thiếu thông tin bắt buộc, header vượt giới hạn hoặc framing không thể phân tích. HTTP runtime có thể chặn yêu cầu và trả `400 Bad Request`, `431 Request Header Fields Too Large` hoặc một lỗi phù hợp **trước khi controller được gọi**. Với request không thể phân tích hoặc kết nối đã hỏng nghiêm trọng, runtime cũng có thể đóng kết nối mà không gửi được response hoàn chỉnh.
+For example, a client sends an HTTP/1.1 request missing required info, with headers exceeding limits, or with unparseable framing. The HTTP runtime can reject the request and return `400 Bad Request`, `431 Request Header Fields Too Large`, or an appropriate error **before any controller is called**. For unparseable requests or severely broken connections, the runtime can also close the connection without sending a complete response.
 
-### 4.2. Không có route hoặc method không được hỗ trợ
+### 4.2. No Route or Unsupported Method
 
-Giả sử ứng dụng đăng ký `GET /v1/products/{id}` nhưng không đăng ký `DELETE` tương ứng. Framework/router có thể trả `404 Not Found` hoặc `405 Method Not Allowed` tùy trạng thái match route; `405` phải kèm header `Allow` thể hiện những method được hỗ trợ cho tài nguyên đích theo quy tắc HTTP.
+Suppose an application registers `GET /v1/products/{id}` without registering a matching `DELETE`. The framework/router can return `404 Not Found` or `405 Method Not Allowed` depending on route-matching state; `405` must include an `Allow` header listing the methods supported by the target resource per HTTP rules.
 
-Kết quả này có thể phát sinh ở **API gateway, router hoặc application framework**, không nhất thiết tại service đọc database.
+This result can originate at an **API gateway, router, or application framework**, not necessarily at a database-reading service.
 
-### 4.3. Middleware trả trước
+### 4.3. Middleware Replies Early
 
-Security middleware có thể trả `401 Unauthorized` hoặc `403 Forbidden`; rate limiter có thể trả `429 Too Many Requests`; CORS preflight `OPTIONS` có thể được xử lý tại gateway hoặc middleware. Các trường hợp này **không tự động gọi mã nghiệp vụ**.
+Security middleware can return `401 Unauthorized` or `403 Forbidden`; a rate limiter can return `429 Too Many Requests`; CORS preflight `OPTIONS` can be handled at the gateway or middleware. None of these cases **automatically invoke business code**.
 
 ```mermaid
 sequenceDiagram
@@ -137,33 +137,33 @@ sequenceDiagram
     participant S as Business service
 
     C->>H: GET /v1/orders/123
-    H->>M: Chạy kiểm tra policy
-    alt Thiếu credential hợp lệ
+    H->>M: Run policy checks
+    alt Missing valid credentials
         M-->>H: 401 + WWW-Authenticate
         H-->>C: HTTP 401
-        Note over S: Không được gọi
-    else Cho phép tiếp tục
-        M->>S: Đọc đơn hàng với identity đã kiểm tra
+        Note over S: Not invoked
+    else Allowed to proceed
+        M->>S: Read order with verified identity
         S-->>M: Order object
         M-->>H: 200 + JSON
         H-->>C: HTTP 200
     end
 ```
 
-Hình trên đơn giản hóa bước controller/adapter để tập trung vào việc middleware có thể dừng request sớm.
+The diagram simplifies the controller/adapter step to focus on how middleware can short-circuit a request early.
 
-## 5. Một service có thể thực thi nghiệp vụ mà không biết HTTP
+## 5. A Service Can Execute Business Logic Without Knowing About HTTP
 
-Một nguyên tắc thiết kế hữu ích là **lõi nghiệp vụ không phụ thuộc vào cách yêu cầu đến từ HTTP, CLI, message consumer hay job định kỳ**.
+A helpful design principle is that **the business core does not depend on whether requests arrive via HTTP, CLI, message consumers, or scheduled jobs**.
 
-Ví dụ, cùng thao tác “kiểm tra tồn kho” có thể được kích hoạt bởi:
+For example, the same "check inventory" operation can be triggered by:
 
 - Endpoint `GET /v1/stock/42`.
-- Một sự kiện `OrderRequested` từ message broker.
-- Một batch job báo cáo tồn kho.
-- Một lệnh CLI phục vụ vận hành.
+- An `OrderRequested` event from a message broker.
+- An inventory reporting batch job.
+- An operational CLI command.
 
-Nếu mã nghiệp vụ chỉ nhận input nghiệp vụ và trả output/lỗi có nghĩa, các adapter khác nhau có thể sử dụng lại.
+If business code only accepts business inputs and returns meaningful outputs/errors, different adapters can reuse it.
 
 ```mermaid
 flowchart LR
@@ -173,13 +173,13 @@ flowchart LR
     S --> DB[("Inventory repository")]
 ```
 
-Ngược lại, nếu service nhận trực tiếp `HttpServletRequest` và gọi `response.sendError(404)` ở mọi nhánh, nó bị gắn chặt vào HTTP; viết unit test, chạy batch hoặc tiêu thụ message thường phức tạp hơn. Có trường hợp xử lý ở controller vẫn đủ đơn giản, nhưng **khi nghiệp vụ lớn lên**, tách HTTP adapter khỏi nghiệp vụ giúp tái sử dụng và kiểm thử rõ ràng.
+Conversely, if a service accepts `HttpServletRequest` directly and calls `response.sendError(404)` in every branch, it becomes tightly coupled to HTTP; writing unit tests, running batches, or consuming messages becomes much harder. Keeping handling in a controller can still be fine when simple, yet **as business logic grows**, separating HTTP adapters from business logic clarifies reuse and testing.
 
-## 6. Ví dụ Java Spring Boot: HTTP adapter và business service
+## 6. Java Spring Boot Example: HTTP Adapter and Business Service
 
-Giả sử ứng dụng Spring Boot 3 dùng Java 17 trở lên và đã có **Spring Web** cùng JSON message converter (thông thường được cung cấp qua Spring Boot web starter). Ta tạo API lấy sản phẩm theo ID.
+Suppose a Spring Boot 3 app uses Java 17 or newer and already includes **Spring Web** along with a JSON message converter (usually provided by the Spring Boot web starter). We build an API to fetch a product by ID.
 
-### 6.1. Lõi nghiệp vụ: ProductService.java
+### 6.1. Business Core: ProductService.java
 
 ```java
 package example.products;
@@ -192,7 +192,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ProductService {
-    // Dữ liệu giả để minh họa; ứng dụng thật dùng repository/database.
+    // Mock data for illustration; real apps use a repository/database.
     private final Map<Long, Product> products =
         new ConcurrentHashMap<>(Map.of(
             42L, new Product(42L, "Bình giữ nhiệt", 250_000L)
@@ -206,9 +206,9 @@ public class ProductService {
 record Product(long id, String name, long priceVnd) {}
 ```
 
-Ở đây `findById` **không biết** request dùng `GET` hay `POST`, không tạo status code và không phát HTTP header. Nó diễn đạt thao tác *tìm sản phẩm theo ID* và trả một giá trị nghiệp vụ (`Optional<Product>`). Để minh họa rõ tầng, dữ liệu được giữ trong `Map`; cache/database thật đòi chiến lược giao dịch, thay đổi dữ liệu và đồng bộ phù hợp.
+Here `findById` **does not know** whether the request used `GET` or `POST`, generates no status codes, and emits no HTTP headers. It expresses the operation *find product by ID* and returns a business value (`Optional<Product>`). To keep layers clear, data is held in a `Map`; real caches/databases require proper transaction, mutation, and synchronization strategies.
 
-### 6.2. HTTP adapter: ProductController.java
+### 6.2. HTTP Adapter: ProductController.java
 
 ```java
 package example.products;
@@ -245,112 +245,112 @@ public class ProductController {
 }
 ```
 
-Đọc theo trách nhiệm:
+Reading by responsibility:
 
-| Dòng/chức năng | Thuộc tầng nào? |
+| Line / Function | Which layer? |
 | --- | --- |
-| `@GetMapping("/{id}")` | Framework ánh xạ HTTP method/path vào controller |
-| `@PathVariable long id` | HTTP adapter nhận/thích nghi tham số URI thành kiểu Java |
-| `products.findById(id)` | Gọi mã nghiệp vụ |
-| `Optional.empty()` | Thông tin nghiệp vụ: không tìm thấy sản phẩm |
-| `ResponseEntity.notFound()` | Adapter ánh xạ việc thiếu tài nguyên thành HTTP `404` |
-| `ResponseEntity.ok().body(product)` | Adapter tạo HTTP `200` và biểu diễn JSON thông qua serializer |
-| `Cache-Control` | HTTP metadata điều khiển caching response, phù hợp vì dữ liệu ví dụ là công khai |
-| Tạo socket, gửi frame/body | HTTP runtime/web server và framework serialization |
+| `@GetMapping("/{id}")` | Framework maps HTTP method/path to controller |
+| `@PathVariable long id` | HTTP adapter reads/adapts URI parameter into a Java type |
+| `products.findById(id)` | Invokes business logic |
+| `Optional.empty()` | Business information: product not found |
+| `ResponseEntity.notFound()` | Adapter maps missing resource to HTTP `404` |
+| `ResponseEntity.ok().body(product)` | Adapter creates HTTP `200` and JSON representation via serializer |
+| `Cache-Control` | HTTP metadata controlling response caching, suitable since the example data is public |
+| Creating sockets, sending frames/bodies | HTTP runtime/web server and framework serialization |
 
-Trong ứng dụng thực tế, chỉ thêm `cachePublic()` khi representation **thực sự công khai và không phụ thuộc người dùng**. `Product` ở ví dụ không chứa dữ liệu riêng; API thực tế có thể cần `private` hoặc `no-store`.
+In real applications, only add `cachePublic()` when the representation is **truly public and user-independent**. `Product` in the example contains no private data; real APIs may need `private` or `no-store`.
 
-### 6.3. Ai thực sự lắng nghe port?
+### 6.3. Who Actually Listens on the Port?
 
-`ProductController` không tự gọi `ServerSocket.bind(...)` hay giải mã TLS. Khi ứng dụng Spring Boot chạy với web server phù hợp, runtime có thể mở port `8080` (giá trị mặc định thường gặp, có thể cấu hình). Framework phát hiện controller, đăng ký handler mapping và gọi nó khi request hợp lệ tới.
+`ProductController` does not call `ServerSocket.bind(...)` or decrypt TLS itself. When the Spring Boot app runs with an appropriate web server, the runtime can open port `8080` (a common configurable default). The framework discovers controllers, registers handler mappings, and invokes them when valid requests arrive.
 
 ```text
 Client
-  -> TCP/TLS endpoint của HTTP server (Tomcat/Jetty/Netty...)
+  -> HTTP server TCP/TLS endpoint (Tomcat/Jetty/Netty...)
   -> HTTP parser + framework dispatcher
   -> ProductController.getById(id)
   -> ProductService.findById(id)
-  -> ProductController tạo ResponseEntity
-  -> JSON converter + HTTP runtime ghi response
+  -> ProductController creates ResponseEntity
+  -> JSON converter + HTTP runtime writes response
   -> Client
 ```
 
-**Chú ý:** trong mô hình có reverse proxy, HTTPS có thể terminate tại Nginx/API gateway rồi proxy dùng HTTP/1.1 nội bộ tới Spring Boot. Khi đó process Spring Boot **không nhất thiết nhận trực tiếp kết nối TLS từ browser**, nhưng vẫn xử lý HTTP request tại chặng gateway → origin.
+**Note:** in a setup with a reverse proxy, HTTPS may terminate at Nginx/API gateway and the proxy may use internal HTTP/1.1 to Spring Boot. In that case, the Spring Boot process **does not necessarily accept TLS connections directly from the browser**, yet still processes HTTP requests on the gateway → origin hop.
 
-### 6.4. Quan sát bằng curl
+### 6.4. Observing with curl
 
-Giả sử đã khởi chạy ứng dụng này trên `localhost:8080`:
+Assuming this application is running on `localhost:8080`:
 
 ```bash
-# Sản phẩm có tồn tại: handler trả kết quả, framework serialize JSON
+# Product exists: handler returns result, framework serializes JSON
 curl --include \
   -H 'Accept: application/json' \
   http://localhost:8080/v1/products/42
 
-# Sản phẩm không tồn tại: adapter ánh xạ thành HTTP 404
+# Product does not exist: adapter maps to HTTP 404
 curl --include \
   http://localhost:8080/v1/products/999
 
-# Method không có mapping: thông thường framework xử lý 405
+# Method has no mapping: framework typically handles 405
 curl --include \
   -X DELETE http://localhost:8080/v1/products/42
 ```
 
-Quan sát dự kiến trong điều kiện cấu hình như ví dụ:
+Expected observations under the example's configuration:
 
-- `GET /v1/products/42` → `200 OK`, `Content-Type: application/json`, `Cache-Control` và body chứa `id`, `name`, `priceVnd`.
-- `GET /v1/products/999` → `404 Not Found`; business service không tự tạo status.
-- `DELETE /v1/products/42` → thường `405 Method Not Allowed` do routing/mapping; behavior thực tế còn phụ thuộc các route và security filter khác của ứng dụng.
+- `GET /v1/products/42` → `200 OK`, `Content-Type: application/json`, `Cache-Control`, and body containing `id`, `name`, `priceVnd`.
+- `GET /v1/products/999` → `404 Not Found`; the business service does not construct status codes itself.
+- `DELETE /v1/products/42` → usually `405 Method Not Allowed` from routing/mapping; actual behavior also depends on other routes and security filters in the app.
 
-Đây là **request thật được gửi đến endpoint local khi có ứng dụng đang chạy**; các snippet chỉ là ví dụ code, không phải bằng chứng đã chạy một server trong môi trường bài học.
+These are **real requests sent to a local endpoint when a running app is available**; the snippets are code examples, not proof that a server was executed in this lesson environment.
 
-## 7. Phân biệt lỗi giao thức, lỗi dữ liệu đầu vào và lỗi nghiệp vụ
+## 7. Distinguishing Protocol Errors, Input Data Errors, and Business Errors
 
-Một request có thể thất bại ở các tầng khác nhau:
+A request can fail at different layers:
 
-| Dấu hiệu | Nguyên nhân điển hình | Tầng thường quyết định |
+| Symptom | Typical cause | Layer usually deciding |
 | --- | --- | --- |
-| Không có HTTP status vì DNS/TCP/TLS thất bại | Không liên lạc được endpoint | Client/transport/network |
-| `400 Bad Request` | HTTP request sai cú pháp hoặc input không hợp lệ theo quy ước API | Runtime/parser, validator hoặc adapter |
-| `405 Method Not Allowed` | Method không được cho phép đối với tài nguyên có route phù hợp | Router/framework |
-| `413 Content Too Large` | Request body vượt giới hạn | Runtime, gateway hoặc middleware |
-| `415 Unsupported Media Type` | Endpoint không hỗ trợ media type của request body | Framework/controller/policy |
-| `422 Unprocessable Content` | Hiểu cú pháp/media type nhưng nội dung không xử lý được | Validation/domain và HTTP adapter |
-| `401 Unauthorized` | Yêu cầu xác thực hợp lệ chưa được thỏa mãn | Gateway/security middleware |
-| `403 Forbidden` | Hiểu request nhưng từ chối thực hiện | Security policy/domain authorization |
-| `404 Not Found` | Tài nguyên không có hoặc chính sách muốn ẩn sự tồn tại | Router hoặc nghiệp vụ + adapter |
-| `409 Conflict` | Thao tác xung đột trạng thái hiện tại của tài nguyên, ví dụ version conflict | Domain/application và adapter |
-| `500 Internal Server Error` | Lỗi xử lý không dự kiến, chưa được ánh xạ phù hợp | Application/framework xử lý exception |
-| `502 Bad Gateway` / `504 Gateway Timeout` | Gateway gặp lỗi phản hồi hoặc đợi upstream quá lâu | Proxy/gateway |
-| Client timeout khi đọc response | Có thể chưa nhận đủ response, dù nghiệp vụ đã chạy | Transport/client và đường đi |
+| No HTTP status because DNS/TCP/TLS failed | Cannot reach endpoint | Client/transport/network |
+| `400 Bad Request` | Malformed HTTP syntax or invalid input per API conventions | Runtime/parser, validator, or adapter |
+| `405 Method Not Allowed` | Method not allowed for a resource with a matching route | Router/framework |
+| `413 Content Too Large` | Request body exceeds size limit | Runtime, gateway, or middleware |
+| `415 Unsupported Media Type` | Endpoint does not support the request body's media type | Framework/controller/policy |
+| `422 Unprocessable Content` | Syntax/media type understood, yet content cannot be processed | Validation/domain and HTTP adapter |
+| `401 Unauthorized` | Valid authentication requirement not satisfied | Gateway/security middleware |
+| `403 Forbidden` | Request understood yet refused | Security policy/domain authorization |
+| `404 Not Found` | Resource missing or policy hides existence | Router or business logic + adapter |
+| `409 Conflict` | Operation conflicts with resource's current state, e.g. version conflict | Domain/application and adapter |
+| `500 Internal Server Error` | Unexpected processing failure not explicitly mapped | Application/framework exception handling |
+| `502 Bad Gateway` / `504 Gateway Timeout` | Gateway encountered bad upstream response or timed out waiting | Proxy/gateway |
+| Client times out reading response | May not have received full response even if business logic ran | Transport/client and path |
 
-**Status code chỉ diễn đạt kết quả HTTP, không phải bằng chứng tuyệt đối về vị trí gây ra lỗi.** `404` có thể do gateway không có route hoặc service không tìm thấy bản ghi; `500` có thể được phát bởi chính gateway hoặc ứng dụng; `502` có thể do lỗi TCP, TLS hoặc response upstream không hợp lệ.
+**A status code only expresses an HTTP outcome, not absolute proof of where the error occurred.** `404` can come from a gateway having no route or a service finding no record; `500` can be emitted by the gateway itself or the app; `502` can stem from TCP, TLS, or an invalid upstream response.
 
-### Ánh xạ domain error sang HTTP
+### Mapping Domain Errors to HTTP
 
-Giả sử nghiệp vụ tạo đơn hàng có các kết quả:
+Suppose order creation business logic has these outcomes:
 
-- `OrderCreated(orderId)`: tạo thành công.
-- `ProductNotFound(productId)`: sản phẩm không có.
-- `InsufficientStock(productId)`: không đủ tồn kho.
-- `OrderVersionConflict(orderId)`: cập nhật xung đột phiên bản.
+- `OrderCreated(orderId)`: created successfully.
+- `ProductNotFound(productId)`: product does not exist.
+- `InsufficientStock(productId)`: insufficient inventory.
+- `OrderVersionConflict(orderId)`: version conflict on update.
 
-Tầng domain có thể trả một kiểu kết quả rõ nghĩa hoặc ném exception nghiệp vụ đã định nghĩa. Controller/exception mapper lựa chọn status và error body phù hợp với **hợp đồng API**. Ví dụ:
+The domain layer can return an explicit result type or throw defined business exceptions. The controller/exception mapper chooses status and error body aligning with the **API contract**. Example:
 
-| Kết quả nghiệp vụ | Phương án HTTP thường dùng | Lưu ý |
+| Business outcome | Common HTTP mapping | Note |
 | --- | --- | --- |
-| Tạo đơn thành công | `201 Created` + `Location` | Trả thông tin tài nguyên mới khi phù hợp |
-| Sản phẩm không tồn tại | `404 Not Found` | Không phải mọi lỗi input đều là `404` |
-| Không đủ tồn kho | `409 Conflict` hoặc `422 Unprocessable Content` tùy ngữ nghĩa và hợp đồng | Phải nhất quán để client biết cách xử lý |
-| Không có quyền tạo đơn thay user khác | `403 Forbidden` | Phân quyền có thể phải kiểm tra trong nghiệp vụ |
-| Xung đột khi cập nhật | `409 Conflict` hoặc `412 Precondition Failed` nếu dùng HTTP precondition | `412` gắn với điều kiện HTTP như `If-Match` |
-| Lỗi nội bộ không đoán trước | `500 Internal Server Error` | Ghi log nội bộ; không lộ stack trace hoặc secret cho client |
+| Order created successfully | `201 Created` + `Location` | Return info on new resource when appropriate |
+| Product does not exist | `404 Not Found` | Not every input error is a `404` |
+| Insufficient stock | `409 Conflict` or `422 Unprocessable Content` depending on semantics and contract | Must be consistent so clients know how to handle |
+| Not permitted to create order for another user | `403 Forbidden` | Permission checks may have to run in business logic |
+| Update conflict | `409 Conflict` or `412 Precondition Failed` if using HTTP preconditions | `412` ties to HTTP conditions like `If-Match` |
+| Unexpected internal error | `500 Internal Server Error` | Log internally; do not expose stack traces or secrets to clients |
 
-**HTTP không quy định “hết hàng bắt buộc là `409`”**. Hợp đồng API cần chọn một cách biểu diễn nhất quán. Lõi domain không cần biết `409` hay `422`; HTTP adapter mới quyết định.
+**HTTP does not dictate "out of stock must be `409`."** The API contract must pick a consistent representation. The domain core does not need to know `409` or `422`; the HTTP adapter decides.
 
-### Định dạng response lỗi
+### Error Response Format
 
-Một API có thể dùng JSON thống nhất cho error response, ví dụ:
+An API can use consistent JSON for error responses, for example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -364,40 +364,40 @@ Content-Type: application/problem+json
 }
 ```
 
-`application/problem+json` là media type dùng cho mô tả vấn đề theo chuẩn Problem Details. URL `docs.example.test` chỉ để minh họa. Không đưa exception stack, mật khẩu, token hay thông tin nội bộ không cần thiết vào body trả cho client. Response status thực tế vẫn là thứ client cần kiểm tra; body lỗi cung cấp thông tin để hiển thị và xử lý.
+`application/problem+json` is a media type used for describing issues under the Problem Details standard. The `docs.example.test` URL is illustrative only. Do not include exception stacks, passwords, tokens, or unnecessary internal info in bodies returned to clients. The actual response status remains what clients must check; the error body provides info for display and handling.
 
-## 8. URL, method, header, body: tầng nào nên hiểu thông tin gì?
+## 8. URL, Method, Headers, Body: Which Layer Should Understand What?
 
-Có thể phân chia theo mức độ trừu tượng:
+We can split by abstraction level:
 
-| Thành phần HTTP | Tầng HTTP/adapter quan tâm | Tầng nghiệp vụ thường quan tâm |
+| HTTP component | What the HTTP/adapter layer cares about | What the business layer typically cares about |
 | --- | --- | --- |
-| **URL** | Scheme/host, path/query, phân giải route và path parameter | ID hoặc bộ lọc đã được kiểm tra và chuyển thành input nghiệp vụ |
-| **Method** | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`; routing và semantics | Mục đích nghiệp vụ: đọc, tạo, sửa, hủy; không nhất thiết biết method |
-| **Request headers** | `Authorization`, `Accept`, `Content-Type`, conditional headers, tracing | Identity đã xác minh, context nghiệp vụ cần thiết; tránh phụ thuộc trực tiếp toàn bộ header |
-| **Request body** | Content framing, media type, parse JSON/XML, giới hạn kích thước | Dữ liệu đầu vào đã được validate về kiểu và ràng buộc |
-| **Status code** | Quyết định `200`/`201`/`404`/`409`... trong adapter hoặc middleware | Thành công, thiếu dữ liệu, xung đột, từ chối, lỗi phụ thuộc dưới dạng kết quả nghiệp vụ |
-| **Response headers** | `Content-Type`, `Location`, `Cache-Control`, `ETag`, CORS | Dữ liệu/phiên bản để xây metadata khi cần |
-| **Response body** | Serialization và truyền byte theo HTTP | Dữ liệu nghiệp vụ do service tạo/cung cấp |
+| **URL** | Scheme/host, path/query, route resolution, and path parameters | Validated IDs or filters converted into business inputs |
+| **Method** | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`; routing and semantics | Business intent: read, create, edit, cancel; does not necessarily need to know the HTTP method |
+| **Request headers** | `Authorization`, `Accept`, `Content-Type`, conditional headers, tracing | Verified identity and necessary business context; avoid coupling directly to all headers |
+| **Request body** | Content framing, media type, JSON/XML parsing, size limits | Input data validated for types and constraints |
+| **Status code** | Deciding `200`/`201`/`404`/`409`... in adapter or middleware | Success, missing data, conflict, denial, dependency error as business outcomes |
+| **Response headers** | `Content-Type`, `Location`, `Cache-Control`, `ETag`, CORS | Data/version for building metadata when needed |
+| **Response body** | Serialization and byte transmission over HTTP | Business data produced/provided by the service |
 
-Ví dụ, `Content-Type: application/json` trong request cho adapter biết **body hiện có** là JSON; `Accept: application/json` cho biết client **muốn nhận** JSON. Nếu JSON cú pháp sai, adapter có thể trả `400` trước khi gọi service. Nếu JSON hợp lệ nhưng yêu cầu mua 100 sản phẩm trong khi chỉ còn 5, đây là vấn đề **nghiệp vụ** và HTTP adapter phải chọn status phù hợp theo hợp đồng.
+For example, `Content-Type: application/json` in a request tells the adapter **the incoming body** is JSON; `Accept: application/json` tells it the client **wants JSON back**. If JSON syntax is invalid, the adapter can return `400` before calling the service. If the JSON is valid yet asks to buy 100 units when only 5 remain, that is a **business** issue and the HTTP adapter must pick an appropriate status per contract.
 
-### Vì sao không nhận thẳng toàn bộ HttpServletRequest ở mọi service?
+### Why Not Accept the Whole HttpServletRequest in Every Service?
 
-Phần lớn business service không cần biết các field `Host`, `User-Agent`, `Connection` hay chi tiết body framing. Nếu bắt mọi service xử lý trực tiếp HTTP request:
+Most business services do not need `Host`, `User-Agent`, `Connection`, or body framing details. Forcing every service to handle raw HTTP requests directly:
 
-- Nghiệp vụ bị phụ thuộc framework và transport.
-- Dễ kiểm tra dữ liệu không nhất quán khi nhiều endpoint gọi cùng service.
-- Unit test phải dựng nhiều đối tượng HTTP không cần thiết.
-- Khó dùng lại logic từ message consumer, CLI hoặc scheduled job.
+- Couples business logic to the framework and transport.
+- Makes input validation inconsistent when multiple endpoints call the same service.
+- Forces unit tests to construct unnecessary HTTP objects.
+- Makes reusing logic from message consumers, CLIs, or scheduled jobs difficult.
 
-Tách input DTO/command/domain object cho business service giúp code rõ và kiểm thử dễ hơn, nhưng **không bắt buộc phải tạo nhiều lớp rỗng cho endpoint nhỏ**. Mục tiêu là ranh giới trách nhiệm hợp lý.
+Separating input DTOs/commands/domain objects for business services makes code clearer and easier to test, though **you do not have to create empty pass-through layers for trivial endpoints**. The goal is sensible responsibility boundaries.
 
-## 9. Cache và conditional request: tầng HTTP hợp tác với nghiệp vụ
+## 9. Caching and Conditional Requests: The HTTP Layer Collaborates with Business Logic
 
-Giả sử origin phục vụ tài nguyên sản phẩm công khai. Nghiệp vụ biết **phiên bản dữ liệu**, còn HTTP adapter có thể tạo `ETag` từ phiên bản representation phù hợp và thực hiện conditional GET.
+Suppose an origin serves a public product resource. Business logic knows the **data version**, while the HTTP adapter can derive an `ETag` from the corresponding representation version and handle conditional GET.
 
-Lượt đầu:
+First pass:
 
 ```http
 HTTP/1.1 200 OK
@@ -408,7 +408,7 @@ ETag: "product-42-json-v7"
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Lượt sau, client hoặc cache gửi:
+Next pass, client or cache sends:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -417,7 +417,7 @@ If-None-Match: "product-42-json-v7"
 
 ```
 
-Nếu representation có validator tương ứng vẫn không thay đổi, server có thể trả:
+If the representation matching the validator is unchanged, the server can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -426,24 +426,24 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` **không có response body**. Cache có thể dùng body đã lưu. Trách nhiệm có thể được chia như sau:
+`304` **has no response body**. The cache can use its stored body. Responsibilities can be split as follows:
 
-- Domain/repository xác định dữ liệu hoặc version hiện tại.
-- HTTP adapter/framework xác định có thể dùng `304` không, dựa trên điều kiện request và representation.
-- HTTP runtime phát response với status/header hợp lệ.
-- Browser/CDN cache tuân theo `Cache-Control`, `Vary`, `ETag` và quy tắc tuổi dữ liệu.
+- Domain/repository determines the current data or version.
+- HTTP adapter/framework determines whether `304` applies based on request conditions and representation.
+- HTTP runtime emits the response with valid status/headers.
+- Browser/CDN caches follow `Cache-Control`, `Vary`, `ETag`, and age rules.
 
-Một **shared HTTP cache** ở CDN có thể trả response ngay cả trước khi request chạm vào origin; đó là cache ở một thành phần khác. **Application cache** trong service (RAM/Redis) chỉ giúp lấy dữ liệu nhanh hơn sau khi origin nhận request, trừ khi kiến trúc còn có cache tầng ngoài.
+A **shared HTTP cache** at a CDN can return a response before the request ever reaches the origin; that cache lives in a separate component. An **application cache** inside the service (RAM/Redis) only speeds up data retrieval after the origin receives a request, unless the architecture also includes outer cache tiers.
 
-### Cache metadata là trách nhiệm phối hợp
+### Cache Metadata Is a Shared Responsibility
 
-Không dùng `public` cho dữ liệu riêng theo người dùng/tenant nếu shared cache có thể gây lộ dữ liệu. Domain có thể cung cấp thông tin về tính công khai hoặc version; tầng HTTP quyết định `private`, `no-store`, `Vary` và các header tương ứng. Không thể kết luận dữ liệu chắc chắn fresh theo database chỉ vì response còn `max-age`.
+Do not use `public` for user/tenant-specific data if a shared cache could leak data. The domain can provide visibility or version info; the HTTP layer decides `private`, `no-store`, `Vary`, and corresponding headers. You cannot conclude data is definitely fresh against the database simply because a response still has remaining `max-age`.
 
-## 10. Redirect và content negotiation: ai quyết định?
+## 10. Redirects and Content Negotiation: Who Decides?
 
-### Redirect
+### Redirects
 
-Redirect là HTTP response `3xx` kèm `Location` hướng client tới một URL khác; proxy, framework hoặc nghiệp vụ có thể quyết định tạo redirect.
+A redirect is an HTTP `3xx` response with `Location` directing the client to another URL; proxies, frameworks, or business logic may decide to issue one.
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -451,16 +451,16 @@ Location: https://api.example.test/v2/products/42
 
 ```
 
-Ví dụ:
-- Reverse proxy chuyển hostname cũ sang hostname mới trước khi request tới origin.
-- Controller trả `303 See Other` để client truy xuất kết quả của một thao tác qua URL khác.
-- Domain quyết định một tài nguyên đã chuyển nơi, adapter tạo response redirect theo hợp đồng.
+Examples:
+- A reverse proxy redirects an old hostname to a new hostname before the request reaches the origin.
+- A controller returns `303 See Other` so the client retrieves an operation's result at another URL.
+- The domain determines a resource moved, and the adapter produces a redirect response per contract.
 
-**Redirect không phải forwarding nội bộ**: proxy chuyển tiếp request đến upstream thường không yêu cầu client phát request mới; redirect trả một response để client quyết định gửi tiếp. Với `307`/`308`, client tự theo redirect phải giữ method/body; `303` thường dẫn đến `GET` (trừ `HEAD`).
+**A redirect is not internal forwarding**: a proxy forwarding a request to an upstream usually does not require the client to issue a new request; a redirect returns a response for the client to decide on sending a follow-up. With `307`/`308`, clients automatically following redirects must preserve method/body; `303` typically leads to `GET` (except `HEAD`).
 
-### Content negotiation
+### Content Negotiation
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/reports/7 HTTP/1.1
@@ -470,32 +470,32 @@ Accept-Language: vi
 
 ```
 
-Framework/adapter có thể chọn representation PDF tiếng Việt nếu hỗ trợ, hoặc báo `406 Not Acceptable` theo điều kiện phù hợp. Domain có thể cung cấp dữ liệu báo cáo trung lập với format; adapter hoặc service chuyên trách trình bày tạo PDF/JSON. Nếu client gửi `POST` body ở định dạng server không hỗ trợ, `415 Unsupported Media Type` thường phù hợp hơn `406`.
+The framework/adapter can select a Vietnamese PDF representation if supported, or return `406 Not Acceptable` under appropriate conditions. The domain can supply format-neutral report data; an adapter or presentation service creates PDF/JSON. If a client sends a `POST` body in a format the server does not support, `415 Unsupported Media Type` is generally more appropriate than `406`.
 
-Nếu response được nén, cần phân biệt:
-- `Accept-Encoding`: client sẵn sàng nhận encoding nào.
-- `Content-Encoding`: encoding của representation/body thực tế.
-- TLS: bảo vệ kết nối giữa các đầu mút TLS, không phải một giá trị `Content-Encoding`.
-- `Vary`: cho cache biết các request header nào ảnh hưởng đến representation cần phân biệt.
+If a response is compressed, distinguish:
+- `Accept-Encoding`: which encodings the client is willing to accept.
+- `Content-Encoding`: the actual encoding of the representation/body.
+- TLS: protects the connection between TLS endpoints, not a `Content-Encoding` value.
+- `Vary`: informs caches which request headers affect which representation must be distinguished.
 
-Cơ chế thương lượng thường thuộc HTTP adapter/framework; business service chỉ cần biết nghiệp vụ phải tạo dữ liệu gì, trừ khi định dạng là một phần thiết yếu của yêu cầu nghiệp vụ.
+Negotiation mechanics usually live in the HTTP adapter/framework; the business service only needs to know what business data to produce, unless format is an essential part of the business request.
 
-## 11. Kết nối và phiên bản HTTP thuộc trách nhiệm tầng nào?
+## 11. Connections and HTTP Versions Belong to Which Layer?
 
-Máy chủ HTTP hoặc thành phần biên chịu trách nhiệm vận hành kết nối và giao thức của chặng mà nó phục vụ.
+The HTTP server or edge component is responsible for operating connections and protocols for the hop it serves.
 
-| Khái niệm | Tầng HTTP/runtime/infra | Domain/service |
+| Concept | HTTP/runtime/infra layer | Domain/service |
 | --- | --- | --- |
-| TCP handshake, TLS handshake | Endpoint TCP/TLS, reverse proxy/web server | Không trực tiếp thao tác trong business code thông thường |
-| HTTP/1.1 parsing | Start line, `Host`, headers và message framing | Không cần đọc raw bytes |
-| HTTP/2 | Frame/stream, multiplexing, flow control | Nhận request đã được framework diễn giải |
-| HTTP/3 | HTTP trên QUIC, stream và connection behavior | Ngữ nghĩa nghiệp vụ cơ bản không đổi |
-| Keep-alive/connection pool | Giảm mở kết nối lặp, quản lý timeout | Có thể ảnh hưởng độ trễ nhưng thường không quyết định quy tắc đơn hàng |
-| Request body streaming | Cơ chế đọc byte bất đồng bộ hoặc tuần tự | Chọn cách xử lý nội dung nghiệp vụ khi stream đến |
-| Backpressure/cancellation | Runtime/reactive framework điều phối luồng | Cần hợp tác hủy tác vụ nếu phù hợp, nhất là xử lý dài |
-| Response framing | Chọn cách phát body và kết thúc message | Trả dữ liệu/kết quả có nghĩa |
+| TCP handshake, TLS handshake | TCP/TLS endpoint, reverse proxy/web server | Not directly manipulated in typical business code |
+| HTTP/1.1 parsing | Start line, `Host`, headers, and message framing | Does not need to read raw bytes |
+| HTTP/2 | Frames/streams, multiplexing, flow control | Receives requests already decoded by the framework |
+| HTTP/3 | HTTP over QUIC, stream and connection behavior | Core business semantics remain unchanged |
+| Keep-alive/connection pool | Reduces repeated connection setup, manages timeouts | May affect latency, yet usually does not decide order rules |
+| Request body streaming | Mechanism to read bytes asynchronously or sequentially | Chooses how to process business content as the stream arrives |
+| Backpressure/cancellation | Runtime/reactive framework coordinates flow | Should cooperate with task cancellation where appropriate, especially for long work |
+| Response framing | Chooses how to emit body and terminate message | Returns meaningful data/outcomes |
 
-Một request logic có thể đi qua nhiều kết nối và phiên bản HTTP:
+One logical request can traverse multiple connections and HTTP versions:
 
 ```text
 Browser --HTTP/3, QUIC--> CDN/Gateway
@@ -503,29 +503,29 @@ Browser --HTTP/3, QUIC--> CDN/Gateway
         --HTTP/1.1--------> Spring Boot origin
 ```
 
-Chặng khác nhau có thể terminate và thiết lập lại TLS. Vì vậy khi client dùng HTTP/3, **không có nghĩa business service hoặc origin process đang trực tiếp xử lý HTTP/3**. Ứng dụng nhận ngữ nghĩa request qua framework ở chặng nội bộ.
+Different hops can terminate and re-establish TLS. Thus when a client uses HTTP/3, **that does not mean the business service or origin process directly handles HTTP/3**. The app receives request semantics through the framework on the internal hop.
 
-### Đọc body streaming không giống đọc một JSON nhỏ
+### Reading Streaming Bodies Differs from Reading Small JSON
 
-Với JSON vài KB, framework thường parse body thành DTO. Với upload hàng GB hoặc streaming response:
+For a few KB of JSON, the framework typically parses the body into a DTO. For multi-GB uploads or streaming responses:
 
-- HTTP runtime cần xử lý framing, giới hạn kích thước, flow control và client disconnect.
-- Application code có thể xử lý dữ liệu theo luồng để tránh giữ toàn bộ body trong RAM.
-- Mã nghiệp vụ phải xác định file có được phép tải lên, thuộc ai, lưu ở đâu và kiểm tra các ràng buộc.
-- Response có thể bắt đầu gửi trước khi toàn bộ nghiệp vụ hoàn tất; lỗi xảy ra sau khi header đã gửi **không nhất thiết còn đổi được status code**.
+- The HTTP runtime must handle framing, size limits, flow control, and client disconnects.
+- Application code can process data incrementally to avoid holding the entire body in RAM.
+- Business code must determine whether the file is allowed to be uploaded, who owns it, where to store it, and validate constraints.
+- The response may start sending before all business processing completes; errors occurring after headers are sent **may no longer be able to change the status code**.
 
-Ví dụ khi server đã gửi status `200` và một phần response stream rồi gặp lỗi đọc dữ liệu, không thể đơn giản thay response đã gửi thành `500` như thể client chưa nhận byte nào. Ứng dụng và client phải thiết kế giao thức/định dạng stream và cách nhận biết stream thiếu dữ liệu.
+For example, once a server has sent status `200` and part of a response stream and then hits a data-read failure, it cannot simply change the already-sent response to `500` as if the client had received zero bytes. Both application and client must design the stream protocol/format and how to detect truncated streams.
 
-## 12. Thread, event loop, timeout và trách nhiệm hủy tác vụ
+## 12. Threads, Event Loops, Timeouts, and Cancellation Responsibility
 
-Cách ứng dụng chạy dưới HTTP runtime ảnh hưởng tới độ trễ và khả năng chịu tải:
+How an app runs atop its HTTP runtime affects latency and throughput capacity:
 
-- **Servlet/MVC đồng bộ** thường xử lý request trên thread do container quản lý, trừ khi dùng các cơ chế async cụ thể. Lệnh gọi database hoặc HTTP blocking có thể chiếm thread trong lúc chờ.
-- **Reactive/event-loop** như mô hình Netty thường cần tránh chặn event-loop bằng I/O blocking; mã nghiệp vụ phải phối hợp cơ chế async/non-blocking của framework.
-- **Timeout** có thể tồn tại ở client, gateway, HTTP runtime, database và HTTP client đi downstream. Chúng không bắt buộc giống nhau.
-- **Client disconnect** không đảm bảo transaction nghiệp vụ được tự động rollback hoặc tác vụ backend tự ngừng; điều đó tùy runtime và application code.
+- **Synchronous Servlet/MVC** typically processes requests on container-managed threads unless specific async mechanisms are used. Blocking database or HTTP calls can tie up threads while waiting.
+- **Reactive/event-loop** models like Netty typically require avoiding blocking I/O on the event loop; business code must integrate with the framework's async/non-blocking mechanisms.
+- **Timeouts** can exist at the client, gateway, HTTP runtime, database, and downstream HTTP clients. They do not have to match.
+- **Client disconnect** does not guarantee business transactions automatically roll back or backend tasks automatically stop; that depends on the runtime and application code.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -536,44 +536,44 @@ sequenceDiagram
     participant D as Database
 
     C->>G: POST /v1/orders
-    G->>H: Chuyển request
+    G->>H: Forward request
     H->>S: createOrder
-    S->>D: COMMIT tạo đơn
-    D-->>S: Đã ghi thành công
-    Note over C,G: Client hết timeout trước khi nhận response
+    S->>D: COMMIT create order
+    D-->>S: Write succeeded
+    Note over C,G: Client times out before receiving response
     S-->>H: OrderCreated(123)
     H-->>G: 201 Created
-    Note over G,C: Response có thể không đến client
+    Note over G,C: Response may not reach client
 ```
 
-Client không nhận `201` **không chứng minh đơn hàng chưa được tạo**. Khi retry `POST`, cần cơ chế idempotency key hoặc truy vấn đối soát trạng thái theo API. HTTP runtime có thể thấy kết nối bị hủy; nghiệp vụ vẫn có thể đã commit trước thời điểm hủy.
+The client not receiving `201` **does not prove the order was not created**. When retrying `POST`, you need an idempotency key or status-reconciliation query per API. The HTTP runtime may detect a cancelled connection; business logic may still have committed before cancellation.
 
-**Điều chỉnh đúng tầng:** tăng connect timeout để chữa lỗi tồn kho không đủ không có ý nghĩa. Ngược lại, sửa rule tồn kho không giải quyết lỗi TCP/TLS. Chẩn đoán phải bắt đầu từ tầng có bằng chứng.
+**Tune the right layer:** raising connect timeout to fix insufficient inventory makes no sense. Conversely, changing inventory rules will not fix TCP/TLS errors. Diagnosis must start at the layer where evidence points.
 
-## 13. Quan sát và xác định lỗi thuộc tầng nào
+## 13. Observing and Pinpointing Which Layer Failed
 
-### 13.1. Dùng status, log và trace một cách có ngữ cảnh
+### 13.1. Using Status, Logs, and Traces in Context
 
-Giả sử client nhận `504 Gateway Timeout`. Có thể là gateway không nhận response từ origin đủ kịp, do:
-- Kết nối gateway → origin chậm hoặc lỗi.
-- Origin đang chờ connection pool, thread pool, database hoặc downstream.
-- Timeout ở gateway ngắn hơn thời gian xử lý thực tế.
+Suppose the client receives `504 Gateway Timeout`. The gateway may not have received an origin response in time due to:
+- Slow or failing gateway → origin connectivity.
+- Origin waiting on a connection pool, thread pool, database, or downstream.
+- Gateway timeout shorter than actual processing time.
 
-`504` là HTTP response từ gateway; **origin không nhất thiết đã gửi status `504`**. Nếu client báo `java.net.ConnectException` hoặc `fetch()` reject do lỗi mạng, có thể **không có response HTTP** để đọc. Đừng ghi “status = 0” như thể 0 là HTTP status hợp lệ; 0 trong một số API công cụ chỉ là quy ước giao diện báo không có status HTTP.
+`504` is an HTTP response from the gateway; **the origin did not necessarily send `504`**. If the client reports `java.net.ConnectException` or `fetch()` rejects due to a network error, there may be **no HTTP response** to inspect. Never treat "status = 0" as a valid HTTP status; 0 in some tool APIs is merely a UI convention meaning no HTTP status exists.
 
-Để tìm tầng gây lỗi, nên kết hợp:
+To locate the failing layer, combine checks across:
 
-1. **Client:** URL, method, request headers quan trọng, thời điểm, lỗi transport hay status HTTP.
-2. **Edge/proxy:** request có tới không, route/cache HIT/MISS, upstream status, timeout/connection failures.
-3. **HTTP server:** request có được parser nhận hợp lệ và đưa vào handler không, có bị từ chối vì kích thước, timeout hoặc method không?
-4. **Framework/controller:** route đã match, auth/filter/validation kết quả gì, đã tạo response nào?
-5. **Business service:** quy tắc nào được chạy, dữ liệu/transaction nào đã thay đổi?
-6. **Dependencies:** database/query, cache, downstream HTTP call, response và timeout.
-7. **Response path:** response đã được phát đầy đủ qua proxy về client hay bị ngắt giữa chừng?
+1. **Client:** URL, method, relevant request headers, timestamp, transport error vs. HTTP status.
+2. **Edge/proxy:** did the request arrive, route/cache HIT/MISS, upstream status, timeout/connection failures.
+3. **HTTP server:** was the request validly parsed and dispatched to a handler, or rejected for size, timeout, or method?
+4. **Framework/controller:** did the route match, what were auth/filter/validation outcomes, what response was built?
+5. **Business service:** which rules executed, which data/transactions changed?
+6. **Dependencies:** database/queries, caches, downstream HTTP calls, responses, and timeouts.
+7. **Response path:** was the full response emitted through proxies to the client or cut off mid-flight?
 
-### 13.2. Request ID giúp nối các lớp
+### 13.2. Request IDs Connect the Layers
 
-Khi có gateway, có thể truyền **request ID/trace context** theo kiến trúc:
+With a gateway present, you can propagate a **request ID/trace context** per architecture:
 
 ```http
 GET /v1/orders/123 HTTP/1.1
@@ -582,103 +582,103 @@ X-Request-ID: req-2026-042
 
 ```
 
-Gateway và ứng dụng có thể tạo hoặc kiểm tra ID, rồi ghi vào log cùng route và thời gian. Tuy nhiên, **ID do client tự gửi không chứng minh danh tính**; hệ thống phải có ranh giới tin cậy và chính sách chuẩn hóa để tránh giả mạo và log injection. Tránh ghi `Authorization`, cookie hay dữ liệu bí mật.
+The gateway and application can generate or validate the ID, then log it alongside route and timing. However, **client-supplied IDs do not prove identity**; systems must enforce trust boundaries and normalization policies to prevent spoofing and log injection. Avoid logging `Authorization`, cookies, or secret data.
 
-Bảng log giả định:
+Hypothetical log table:
 
-| Thành phần | ID | Kết quả | Ý nghĩa |
+| Component | ID | Outcome | Meaning |
 | --- | --- | --- | --- |
-| Gateway | `req-2026-042` | Upstream response `404` | Đã chuyển đến ứng dụng |
-| HTTP runtime | `req-2026-042` | Request accepted | Thông điệp hợp lệ, route được xử lý |
-| ProductController | `req-2026-042` | `findById(999)` | Đã gọi nghiệp vụ |
-| ProductService | `req-2026-042` | `Optional.empty()` | Không tìm thấy dữ liệu |
-| HTTP adapter | `req-2026-042` | `404 Not Found` | Đã ánh xạ dữ liệu thiếu sang HTTP |
+| Gateway | `req-2026-042` | Upstream response `404` | Forwarded to application |
+| HTTP runtime | `req-2026-042` | Request accepted | Valid message, route handled |
+| ProductController | `req-2026-042` | `findById(999)` | Invoked business logic |
+| ProductService | `req-2026-042` | `Optional.empty()` | Data not found |
+| HTTP adapter | `req-2026-042` | `404 Not Found` | Mapped missing data to HTTP |
 
-Các dòng này là **minh họa khái niệm**. Phần mềm thật có thể log ở chặng khác hoặc chỉ một phần chuỗi xử lý. Đừng giả định chỉ dựa trên status mà biết chính xác nguồn trả lời.
+These lines are **conceptual illustrations**. Real software may log at different hops or only part of the chain. Do not assume you know the exact response source from status alone.
 
-### 13.3. Quan sát bằng curl
+### 13.3. Observing with curl
 
-Khi có ứng dụng local trên `localhost:8080`:
+When running a local app on `localhost:8080`:
 
 ```bash
-# Đọc cả status, header và body
+# Read status, headers, and body
 curl --include http://localhost:8080/v1/products/42
 
-# Xem chặng kết nối, HTTP request và response mà curl quan sát được
+# Inspect connection hop, HTTP request, and response seen by curl
 curl --verbose http://localhost:8080/v1/products/42
 
-# Thử URL không có dữ liệu nghiệp vụ
+# Try a URL with no matching business record
 curl --include http://localhost:8080/v1/products/999
 
-# Thử method không được đăng ký trong ví dụ
+# Try a method not registered in the example
 curl --include -X DELETE http://localhost:8080/v1/products/42
 ```
 
-`curl --verbose` có thể in thông tin nhạy cảm trong môi trường thật; cần che/redact token, cookie hoặc nội dung cá nhân trước khi chia sẻ log. Trên hệ thống có proxy, curl thường chỉ quan sát **chặng public/client**; để thấy downstream và controller cần log/trace nội bộ.
+`curl --verbose` can print sensitive info in real environments; redact tokens, cookies, or personal data before sharing logs. In systems with proxies, curl usually observes only the **public/client hop**; seeing downstream and controller execution requires internal logs/traces.
 
-## 14. Khi nào nên đưa logic vào máy chủ/gateway, khi nào vào service?
+## 14. When to Put Logic in the Server/Gateway vs. the Service?
 
-Không có quy tắc rằng toàn bộ logic phải đặt vào controller hay service. Phân theo **phạm vi trách nhiệm**:
+There is no rule forcing all logic into either controllers or services. Divide by **scope of responsibility**:
 
-| Việc cần làm | Vị trí thường hợp lý | Cần cân nhắc |
+| Task | Usually appropriate location | Things to consider |
 | --- | --- | --- |
-| TLS termination, port/socket, HTTP version | HTTP server/reverse proxy | Tầng nào terminate TLS? Có mã hóa lại tới origin? |
-| Giới hạn kích thước request/timeout | Gateway/runtime | Có phù hợp nhu cầu upload/stream? |
-| Route method/path tới handler | HTTP framework/gateway | Có xung đột version, host/path rewrite? |
-| Parse JSON và validate kiểu/cú pháp | Controller/adapter, framework | Lỗi input được trả status/body nhất quán? |
-| Xác thực token chung | Gateway/security middleware theo thiết kế | Origin có chặn đường đi vòng gateway? |
-| Phân quyền theo chủ sở hữu tài nguyên | Application/domain service hoặc policy engine được tin cậy | Có đủ dữ liệu nghiệp vụ để xác định quyền? |
-| Tính giá, kiểm tra tồn kho, tạo đơn | Domain/application service | Transaction, race, idempotency được xử lý thế nào? |
-| Đọc database hoặc gọi HTTP service khác | Repository/integration layer | Timeout, retry, cache và lỗi phụ thuộc |
-| Chọn `201`/`404`/`409`, dựng error response | HTTP adapter/exception mapping | API contract có nhất quán không? |
-| Cache-Control, ETag, Vary | HTTP adapter/framework/proxy có phối hợp với version/visibility từ domain | Có rò rỉ dữ liệu riêng tư qua shared cache? |
-| Structured logging, trace/metrics | Cả gateway/runtime/framework/service | ID thống nhất, ẩn dữ liệu nhạy cảm |
+| TLS termination, port/socket, HTTP version | HTTP server/reverse proxy | Which layer terminates TLS? Is traffic re-encrypted to the origin? |
+| Request size limits / timeouts | Gateway/runtime | Do they fit upload/streaming needs? |
+| Routing method/path to handler | HTTP framework/gateway | Any version conflicts or host/path rewrites? |
+| JSON parsing and type/syntax validation | Controller/adapter, framework | Do input errors return consistent status/body? |
+| General token authentication | Gateway/security middleware per design | Does the origin block paths bypassing the gateway? |
+| Resource-owner authorization | Application/domain service or trusted policy engine | Is enough business data available to determine permissions? |
+| Pricing, inventory check, order creation | Domain/application service | How are transactions, races, and idempotency handled? |
+| Database reads or calling other HTTP services | Repository/integration layer | Timeouts, retries, caching, and dependency errors |
+| Choosing `201`/`404`/`409`, building error responses | HTTP adapter/exception mapping | Is the API contract consistent? |
+| `Cache-Control`, `ETag`, `Vary` | HTTP adapter/framework/proxy coordinating with domain version/visibility | Any risk of private data leaking via shared cache? |
+| Structured logging, traces/metrics | Gateway/runtime/framework/service together | Consistent IDs, sensitive data masked |
 
-Ở hệ thống đơn giản, controller có thể gọi repository trực tiếp. Khi quy tắc nghiệp vụ phức tạp, nên có service rõ ràng; nhưng tránh tạo tầng chỉ để chuyển tiếp lời gọi mà không mang ý nghĩa.
+In simple systems, a controller can call a repository directly. When business rules grow complex, introduce a clear service layer, while avoiding pointless pass-through layers that add no meaning.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **“HTTP server chính là business service.”** Chúng có thể chạy chung tiến trình nhưng là hai trách nhiệm khác nhau: tiếp nhận/gửi HTTP so với xác định quy tắc nghiệp vụ.
-- **“Mọi request tới port ứng dụng đều chạy controller.”** HTTP parser, router hoặc filter có thể từ chối trước khi controller được gọi.
-- **“Status `404` luôn do database trả.”** Database không trả HTTP status cho client; `404` có thể do router hoặc adapter ánh xạ kết quả không có dữ liệu.
-- **“`500` nghĩa là server HTTP không hoạt động.”** Runtime có thể vẫn nhận/đáp ứng HTTP bình thường nhưng mã ứng dụng gây exception; ngược lại một số lỗi transport không có HTTP response.
-- **“`502` và `504` là lỗi do business method ném ra.”** Thường chúng biểu thị vấn đề gateway/upstream; cần trace để tìm nguyên nhân gốc.
-- **“Controller trả object là đã gửi xong response.”** Framework/runtime còn phải serialize và truyền byte; client có thể mất kết nối trong quá trình đó.
-- **“`ResponseEntity.ok()` chứng minh dữ liệu đúng.”** `200` chỉ thể hiện kết quả HTTP theo chương trình; dữ liệu vẫn cần đúng quy tắc nghiệp vụ và API contract.
-- **“Cứ nhận `Content-Type: application/json` thì business service phải hiểu JSON.”** Adapter thường parse JSON thành input nghiệp vụ trước; service không bắt buộc biết media type.
-- **“HTTP/3 nghĩa là business code xử lý QUIC.”** Protocol có thể terminate tại edge hoặc runtime; business code thường nhận dữ liệu đã được framework giải mã.
-- **“Client timeout thì thao tác ghi chắc chắn rollback.”** Không. Tác dụng phụ có thể đã commit; cần idempotency/đối soát.
-- **“CORS là nghiệp vụ bảo mật đủ cho API.”** CORS do browser thực thi trong ngữ cảnh web, không thay thế xác thực/phân quyền của backend.
+- **"The HTTP server is the business service."** They can run in the same process yet have distinct responsibilities: receiving/sending HTTP vs. enforcing business rules.
+- **"Every request arriving at the app's port runs the controller."** HTTP parsers, routers, or filters can reject requests before the controller is invoked.
+- **"Status `404` is always returned by the database."** Databases do not return HTTP statuses to clients; `404` can come from routing or an adapter mapping missing data.
+- **"`500` means the HTTP server is down."** The runtime may still accept/answer HTTP normally while application code threw an exception; conversely, some transport errors have no HTTP response.
+- **"`502` and `504` are errors thrown by a business method."** Usually they indicate gateway/upstream issues; tracing is needed to find the root cause.
+- **"When a controller returns an object, sending the response is finished."** The framework/runtime still has to serialize and transmit bytes; the client can disconnect in the meantime.
+- **"`ResponseEntity.ok()` proves the data is right."** `200` only denotes the programmatic HTTP outcome; data must still satisfy business rules and the API contract.
+- **"Receiving `Content-Type: application/json` means the business service must understand JSON."** Adapters usually parse JSON into business inputs beforehand; the service does not have to know media types.
+- **"HTTP/3 means business code handles QUIC."** The protocol can terminate at the edge or runtime; business code usually receives data already decoded by the framework.
+- **"Client timeout guarantees writes rolled back."** No. Side effects may already have committed; idempotency/reconciliation is required.
+- **"CORS provides enough security for an API."** CORS is enforced by browsers in web contexts and does not replace backend authentication/authorization.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Tình huống A.** Client gửi một request HTTP/1.1 có header sai cú pháp và runtime từ chối trước khi vào controller. Business service có cần biết mã status HTTP không? Tầng nào nên xử lý?
+**Scenario A.** A client sends an HTTP/1.1 request with syntactically invalid headers and the runtime rejects it before reaching the controller. Does the business service need to know the HTTP status code? Which layer should handle it?
 
-**Tình huống B.** Controller gọi `ProductService.findById(999)` và nhận `Optional.empty()`. Ai quyết định trả `404 Not Found`? Vì sao không nên ghi `HttpServletResponse` vào lõi service?
+**Scenario B.** A controller calls `ProductService.findById(999)` and receives `Optional.empty()`. Who decides to return `404 Not Found`? Why should `HttpServletResponse` not be embedded into the service core?
 
-**Tình huống C.** Gateway trả `401 Unauthorized` vì thiếu access token. Origin service không có log của request. Đây có nhất thiết là lỗi mất log không?
+**Scenario C.** A gateway returns `401 Unauthorized` due to a missing access token. The origin service has no log of the request. Is this definitely lost logging?
 
-**Tình huống D.** Business service vừa commit đơn hàng, nhưng client timeout trước khi nhận `201`. Vì sao gửi lại `POST` có thể nguy hiểm? Cần cơ chế gì?
+**Scenario D.** A business service just committed an order, yet the client timed out before receiving `201`. Why can resending `POST` be dangerous? What mechanism is needed?
 
-**Tình huống E.** Server trả `304 Not Modified` sau conditional GET. Vai trò của business data/version, HTTP adapter và cache trong trường hợp này là gì?
+**Scenario E.** The server returns `304 Not Modified` after a conditional GET. What are the roles of business data/version, the HTTP adapter, and the cache in this case?
 
-**Tình huống F.** Trình duyệt dùng HTTP/3 đến CDN; Spring Boot origin nhận HTTP/1.1. Có mâu thuẫn không? Business service có cần phân biệt hai phiên bản này không?
+**Scenario F.** The browser uses HTTP/3 to the CDN; the Spring Boot origin receives HTTP/1.1. Is there a contradiction? Does the business service need to distinguish these two versions?
 
-**Tình huống G.** Ứng dụng cần cả HTTP endpoint và tác vụ xử lý message để kiểm tra tồn kho. Nên đặt quy tắc kiểm tra tồn kho ở đâu để dùng lại được?
+**Scenario G.** An app needs both an HTTP endpoint and a message handler to check inventory. Where should the inventory-checking rule live so it can be reused?
 
-**Tình huống H.** Client nhận `504`. Làm sao xác định nguyên nhân nằm ở gateway timeout, HTTP server origin hay database downstream?
+**Scenario H.** The client receives `504`. How do you determine whether the cause lies in the gateway timeout, the origin HTTP server, or a downstream database?
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-1. A: Runtime/parser kiểm tra cú pháp HTTP và tạo lỗi thích hợp nếu có thể; business service không cần xử lý raw HTTP.
-2. B: Controller/HTTP adapter ánh xạ “không có sản phẩm” thành `404`. Service nên trả kết quả nghiệp vụ để còn dùng được từ message/job/CLI.
-3. C: Không. Gateway có thể trả `401` trước khi forward, nên origin không nhận request.
-4. D: Commit có thể đã xảy ra. Cần **idempotency key**, truy vấn kết quả hoặc cơ chế đối soát và chính sách retry phù hợp.
-5. E: Domain cung cấp trạng thái/version; HTTP adapter kiểm tra validator và có thể chọn `304` không body; cache tái sử dụng representation đã lưu.
-6. F: Không mâu thuẫn. Mỗi chặng thương lượng HTTP version riêng; business logic có thể giữ nguyên.
-7. G: Tạo service nghiệp vụ dùng chung; HTTP controller và message consumer là các adapter gọi tới service đó.
-8. H: Dùng request ID/trace, log gateway và origin, thời gian kết nối/đợi upstream, số liệu thread/connection pool, log truy vấn và downstream; status `504` một mình chưa chứng minh tầng nào là nguyên nhân gốc.
+1. A: The runtime/parser validates HTTP syntax and builds an appropriate error if possible; the business service does not need to process raw HTTP.
+2. B: The controller/HTTP adapter maps "missing product" to `404`. The service should return a business outcome so it stays reusable from message handlers/jobs/CLIs.
+3. C: No. The gateway can return `401` before forwarding, so the origin never receives the request.
+4. D: The commit may already have occurred. You need an **idempotency key**, result lookup or reconciliation mechanism, and an appropriate retry policy.
+5. E: The domain provides state/version; the HTTP adapter checks the validator and can pick bodyless `304`; the cache reuses the stored representation.
+6. F: No contradiction. Each hop negotiates its own HTTP version; business logic can remain unchanged.
+7. G: Create a shared business service; the HTTP controller and message consumer act as adapters calling into that service.
+8. H: Use request IDs/traces, gateway and origin logs, upstream connect/wait times, thread/connection pool metrics, query logs, and downstream data; `504` alone does not prove which layer is the root cause.
 
 ---
 
-**Ghi nhớ:** **HTTP server/runtime** chịu trách nhiệm nhận kết nối, đọc/gửi thông điệp theo phiên bản HTTP, quản lý I/O và chuyển request vào framework; **HTTP adapter/controller** chuyển URL, method, header, body thành đầu vào nghiệp vụ rồi ánh xạ kết quả thành status/header/body; **business service** quyết định quy tắc dữ liệu và thao tác thực tế. Chúng có thể cùng chạy trong một ứng dụng, nhưng có thể thất bại ở các tầng khác nhau. Đọc đúng ranh giới này giúp giải thích cache, redirect, content negotiation, HTTP error và network failure mà không nhầm “server đã xử lý” với “client đã nhận response”.
+**Remember:** The **HTTP server/runtime** accepts connections, reads/writes messages per HTTP version, manages I/O, and dispatches requests into the framework; the **HTTP adapter/controller** converts URL, method, headers, and body into business inputs and maps outcomes into status/headers/body; the **business service** decides data rules and actual operations. They can run inside the same application yet fail at different layers. Reading this boundary accurately explains caching, redirects, content negotiation, HTTP errors, and network failures without confusing "server processed" with "client received response."

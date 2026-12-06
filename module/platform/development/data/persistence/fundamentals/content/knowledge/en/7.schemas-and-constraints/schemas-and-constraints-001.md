@@ -1,44 +1,44 @@
-# Lược đồ dữ liệu và hợp đồng giữa ứng dụng với kho lưu trữ
+# Data Schemas and Contracts Between Applications and Storage
 
-> **Chương:** Lược đồ và ràng buộc  
+> **Chapter:** Schemas and Constraints  
 > **Module:** DATA_PERSISTENCE_FUNDAMENTALS  
-> **Bối cảnh:** Thiết kế ranh giới persistence cho ứng dụng Java từ cấu trúc dữ liệu, truy vấn và chỉ mục tới giao dịch, cô lập, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+> **Context:** Designing the persistence boundary for Java applications from data structures, queries, and indexes to transactions, isolation, connection errors, schema evolution, security, backup, and performance.
 
-## 1. Vì sao schema là một hợp đồng, không chỉ là bản vẽ bảng?
+## 1. Why Is a Schema a Contract, Not Just a Table Blueprint?
 
-Giả sử dịch vụ đặt hàng Java ghi một đơn mới xuống cơ sở dữ liệu. Lúc đầu, bảng `orders` có ba trường: `id`, `customer_id` và `total`. Một lập trình viên hiểu `total` là **số tiền VND**, người khác lại hiểu là **số xu USD**. Khi một yêu cầu gửi `total = 100000`, cả hai chương trình đều có thể ghi thành công nhưng diễn giải số tiền hoàn toàn khác nhau.
+Suppose a Java ordering service writes a new order to the database. Initially, the `orders` table has three fields: `id`, `customer_id`, and `total`. One developer interprets `total` as **an amount in VND**, while another interprets it as **an amount in USD cents**. When a request sends `total = 100000`, both programs can write successfully, yet they interpret the monetary amount completely differently.
 
-Tương tự, nếu API coi `status = "PAID"` là một trạng thái hợp lệ nhưng database cho phép mọi chuỗi, một đoạn script có thể ghi `status = "DONE"`; ứng dụng mới không biết phải xử lý nó ra sao. Đây là ví dụ **hợp đồng dữ liệu bị thiếu hoặc không đồng nhất**.
+Similarly, if the API treats `status = "PAID"` as a valid status but the database allows any string, a script might write `status = "DONE"`; the new application has no idea how to handle it. This is an example of **a missing or inconsistent data contract**.
 
-**Schema (lược đồ dữ liệu)** mô tả những thực thể, thuộc tính, kiểu dữ liệu, quan hệ và ràng buộc mà hệ thống lưu trữ chấp nhận. **Hợp đồng persistence** mở rộng ý nghĩa đó thành những cam kết giữa mã ứng dụng với kho dữ liệu: trường có nghĩa gì, cách đọc/ghi thế nào, điều kiện nào được bảo vệ, khi nào giao dịch thành công, dữ liệu cũ được đọc ra sao.
+A **schema (data schema)** describes the entities, attributes, data types, relationships, and constraints that the storage system accepts. A **persistence contract** extends that meaning into commitments between application code and the data store: what fields mean, how reads/writes work, which conditions are enforced, when a transaction succeeds, and how legacy data is read.
 
-Một thiết kế đủ tốt cần giúp trả lời:
+A sufficiently sound design should help answer:
 
-1. **Dữ liệu có dạng gì?** Bảng, document, bản ghi, trường, kiểu, khóa, quan hệ.
-2. **Dữ liệu có nghĩa gì?** Tiền tệ, thời điểm, trạng thái, đơn vị đo, người sở hữu.
-3. **Điều gì không được phép sai?** Bất biến, khóa duy nhất, tham chiếu hợp lệ, miền giá trị.
-4. **Ai được phép đọc/ghi?** Quyền, phạm vi tenant, kiểm toán và dữ liệu nhạy cảm.
-5. **Thao tác nào phải xảy ra cùng nhau?** Transaction, kiểm soát đồng thời, ranh giới nhất quán.
-6. **Ứng dụng nào phụ thuộc schema?** Repository, job nền, báo cáo, CDC, tích hợp ngoài.
-7. **Thay đổi theo thời gian thế nào?** Migration, phiên bản, dữ liệu lịch sử và khôi phục.
+1. **What shape does the data take?** Tables, documents, records, fields, types, keys, relationships.
+2. **What does the data mean?** Currency, timestamps, statuses, units of measure, ownership.
+3. **What must never be wrong?** Invariants, unique keys, valid references, value domains.
+4. **Who is allowed to read/write?** Permissions, tenant scope, auditing, and sensitive data.
+5. **Which operations must happen together?** Transactions, concurrency control, consistency boundaries.
+6. **Which applications depend on the schema?** Repositories, background jobs, reports, CDC, external integrations.
+7. **How does it change over time?** Migrations, versioning, historical data, and recovery.
 
-Mục tiêu bài học: sau khi học, người đọc có thể **đề xuất một hợp đồng dữ liệu cho ứng dụng Java, hiện thực một phần bằng SQL và JDBC, phân biệt trách nhiệm giữa các tầng và lên kế hoạch thay đổi schema an toàn**.
+Lesson objective: after studying this, readers can **propose a data contract for a Java application, implement part of it using SQL and JDBC, distinguish responsibilities across layers, and plan safe schema changes**.
 
-## 2. Ba góc nhìn về lược đồ
+## 2. Three Perspectives on Schemas
 
-Để tránh biến chi tiết lưu trữ thành logic nghiệp vụ, nên phân biệt ba lớp thiết kế:
+To avoid turning storage details into business logic, it helps to distinguish three design layers:
 
-| Góc nhìn | Câu hỏi chính | Ví dụ với đơn hàng |
+| Perspective | Primary Question | Example with Orders |
 | --- | --- | --- |
-| **Khái niệm (conceptual)** | Thực thể nào tồn tại và có quan hệ nghiệp vụ gì? | Khách có nhiều đơn; đơn có các dòng hàng |
-| **Logic (logical)** | Dữ liệu được mô hình hóa và ràng buộc ra sao, độc lập tối đa với vendor? | `Order(id, customerId, status, total, lines)`, khóa, tính duy nhất |
-| **Vật lý (physical)** | Công nghệ lưu cụ thể thực hiện thế nào? | PostgreSQL `UUID`, `BIGINT`, `CHECK`, index B-tree, partition |
+| **Conceptual** | Which entities exist and what business relationships do they have? | A customer has many orders; an order has order lines |
+| **Logical** | How is the data modeled and constrained, as vendor-independently as possible? | `Order(id, customerId, status, total, lines)`, keys, uniqueness |
+| **Physical** | How does the specific storage technology implement it? | PostgreSQL `UUID`, `BIGINT`, `CHECK`, B-tree index, partition |
 
-Trong một hệ document, lớp logic có thể xác định đơn hàng và các dòng hàng là **một aggregate document**; lớp vật lý chọn collection, partition key, index và hạn mức kích thước document. Trong hệ quan hệ, lớp vật lý chọn bảng, ràng buộc khóa ngoại và kiểu cột.
+In a document system, the logical layer might define an order and its lines as **one aggregate document**; the physical layer selects the collection, partition key, indexes, and document size limits. In a relational system, the physical layer chooses tables, foreign key constraints, and column types.
 
-**Không bắt buộc một lớp Java phải tương đương một bảng** và cũng không bắt buộc một JSON object phải tương đương một document lưu trữ. Domain model ưu tiên hành vi và bất biến nghiệp vụ; schema vật lý ưu tiên khả năng ghi, đọc, kiểm soát nhất quán và vận hành.
+**A Java class does not have to map one-to-one to a table**, nor does a JSON object have to map one-to-one to a stored document. The domain model prioritizes behavior and business invariants; the physical schema prioritizes write/read capability, consistency control, and operations.
 
-### 2.1. Ví dụ mô hình khái niệm
+### 2.1. Conceptual Model Example
 
 ~~~mermaid
 erDiagram
@@ -62,64 +62,64 @@ erDiagram
     }
 ~~~
 
-Đây là mô hình khái niệm giản lược. Để hỗ trợ **lưu nháp chưa có dòng hàng**, quan hệ “một hoặc nhiều dòng” chỉ bắt buộc khi đơn được nộp; nếu cần cho phép nháp rỗng, hợp đồng phải diễn đạt điều kiện phụ thuộc trạng thái, không được rập khuôn theo ký hiệu trên sơ đồ.
+This is a simplified conceptual model. To support **saving drafts with no order lines yet**, the "one or more lines" relationship is only mandatory when the order is submitted; if empty drafts need to be allowed, the contract must express state-dependent conditions rather than blindly following diagram notation.
 
-## 3. Hợp đồng giữa ứng dụng và kho lưu trữ gồm những phần nào?
+## 3. What Parts Make Up the Contract Between Application and Storage?
 
-Hợp đồng không chỉ là câu `CREATE TABLE`. Nó có thể được ghi trong tài liệu, schema, repository interface, test và quy ước vận hành:
+A contract is not just a `CREATE TABLE` statement. It can be captured in documentation, schemas, repository interfaces, tests, and operational conventions:
 
-| Thành phần hợp đồng | Nội dung cần xác định |
+| Contract Component | Content to Specify |
 | --- | --- |
-| **Định danh** | Khóa chính ổn định, key nghiệp vụ, cách chống trùng |
-| **Trường và kiểu** | Tên, loại giá trị, độ dài, precision/scale, nullability |
-| **Ngữ nghĩa** | Đơn vị tiền, múi giờ, ý nghĩa trạng thái, quy tắc canonicalization |
-| **Quan hệ** | Cardinality, khóa ngoại, quy tắc xóa/cập nhật tham chiếu |
-| **Bất biến** | Số lượng dương, tổng tiền không âm, trạng thái được phép |
-| **Đọc** | Query/filter/sort, phân trang, mức độ mới của dữ liệu, giới hạn kết quả |
-| **Ghi** | Atomicity, transaction boundary, điều kiện chuyển trạng thái, idempotency |
-| **Xung đột** | Version, khóa, isolation, mã lỗi và cách retry |
-| **Vòng đời** | Migration, retention, audit, backup/restore, schema version |
-| **Bảo mật** | Quyền theo bảng/hàng/tenant, dữ liệu nhạy cảm, truy vết |
+| **Identity** | Stable primary key, business keys, deduplication strategy |
+| **Fields and types** | Name, value category, length, precision/scale, nullability |
+| **Semantics** | Currency units, time zone, status meanings, canonicalization rules |
+| **Relationships** | Cardinality, foreign keys, referential delete/update rules |
+| **Invariants** | Positive quantities, non-negative totals, allowed statuses |
+| **Reads** | Queries/filters/sorts, pagination, data freshness, result limits |
+| **Writes** | Atomicity, transaction boundaries, state transition conditions, idempotency |
+| **Conflicts** | Versions, locks, isolation, error codes, and retry strategy |
+| **Lifecycle** | Migrations, retention, auditing, backup/restore, schema version |
+| **Security** | Table/row/tenant permissions, sensitive data, traceability |
 
-Một số phần do **database** bảo vệ; một số do **domain/service** bảo vệ; một số cần phối hợp cả hai. Ví dụ “quantity phải dương” có thể đặt `CHECK (quantity > 0)` ở DB, trong khi “đơn đã giao không được đổi địa chỉ” là điều kiện chuyển trạng thái phức tạp hơn.
+Some parts are enforced by the **database**; some by the **domain/service**; some require coordination between both. For example, "quantity must be positive" can be enforced with `CHECK (quantity > 0)` in the DB, whereas "a shipped order cannot change its address" is a more complex state-transition condition.
 
-### 3.1. Nguồn sự thật và bản sao dẫn xuất
+### 3.1. Source of Truth and Derived Copies
 
-Nếu dữ liệu đơn được lưu chính thức ở database giao dịch, còn search index hay cache giữ bản sao, hợp đồng phải nói rõ **nơi nào là nguồn sự thật**. Việc search index chậm cập nhật không nên khiến hệ thống xác nhận thanh toán dựa trên trạng thái cũ.
+If order data is authoritatively stored in a transactional database while a search index or cache holds a copy, the contract must clearly state **where the source of truth lives**. A slow-updating search index must not cause the system to confirm payment based on a stale status.
 
-Với nhiều dịch vụ sử dụng chung database, cần xác định **ai được quyền thay đổi schema** và cách các consumer nhận biết thay đổi. Kể cả khi mỗi dịch vụ có database riêng, contract vẫn tồn tại tại API/event schema và qua quy tắc đồng bộ dữ liệu.
+When multiple services share a database, it is necessary to define **who is allowed to change the schema** and how consumers detect changes. Even when each service owns its own database, contracts still exist in API/event schemas and data synchronization rules.
 
-## 4. Thiết kế kiểu dữ liệu có ý nghĩa, không chỉ “chứa vừa số”
+## 4. Designing Meaningful Data Types, Not Just "Big Enough for Numbers"
 
-Mỗi cột phải được lựa chọn theo **miền giá trị** và **cách sử dụng**:
+Each column must be chosen based on its **value domain** and **usage**:
 
-| Dữ liệu nghiệp vụ | Ví dụ kiểu PostgreSQL | Lưu ý |
+| Business Data | Example PostgreSQL Type | Notes |
 | --- | --- | --- |
-| Định danh đơn | `UUID` | Không dùng vị trí dòng hoặc địa chỉ object Java |
-| Số lượng món | `INTEGER` với `CHECK > 0` | Nếu đo theo kg thì cần decimal/unit thay vì giả định nguyên |
-| Tiền theo minor units | `BIGINT` và `currency_code` | Quy định minor unit theo currency; kiểm tra overflow |
-| Tiền tính toán thập phân | `NUMERIC(p,s)` | Quy định scale, rounding; không dùng `double` cho tiền cần chính xác |
-| Thời điểm sự kiện | `TIMESTAMPTZ` | Lưu instant; timezone hiển thị thuộc nhu cầu khác |
-| Trạng thái | `TEXT` + `CHECK` hoặc type phù hợp | Có quy tắc chuyển và phiên bản thay đổi |
-| Nội dung mô tả | `TEXT` | Charset/collation, bảo mật, index tìm kiếm khi cần |
-| Cờ được/không | `BOOLEAN` | Tránh dùng ba trạng thái ngầm nếu NULL chưa được định nghĩa |
-| Version kiểm soát ghi | `BIGINT` | Tăng nguyên tử mỗi lần thay đổi aggregate |
+| Order identifier | `UUID` | Do not use row position or Java object address |
+| Item quantity | `INTEGER` with `CHECK > 0` | If measured in kg, use decimal/unit instead of assuming integer |
+| Money in minor units | `BIGINT` and `currency_code` | Define minor unit per currency; check for overflow |
+| Decimal monetary calculations | `NUMERIC(p,s)` | Specify scale and rounding; do not use `double` for exact money |
+| Event timestamp | `TIMESTAMPTZ` | Store an instant; display time zone is a separate concern |
+| Status | `TEXT` + `CHECK` or appropriate type | Has transition rules and evolution versioning |
+| Descriptive text | `TEXT` | Charset/collation, security, search index when needed |
+| Yes/no flag | `BOOLEAN` | Avoid implicit three-state semantics if NULL is undefined |
+| Write-control version | `BIGINT` | Atomically incremented on each aggregate modification |
 
-### 4.1. Quyết định precision và scale dựa trên yêu cầu
+### 4.1. Deciding Precision and Scale from Requirements
 
-`NUMERIC(18, 2)` cho phép tối đa 18 chữ số, trong đó 2 chữ số sau dấu thập phân. Nó **không tự nói rõ currency** hoặc lúc nào cần làm tròn. Một thay đổi từ `NUMERIC(12,2)` sang `NUMERIC(18,4)` còn có thể tác động API, đối soát và dữ liệu cũ.
+`NUMERIC(18, 2)` allows up to 18 digits total, with 2 digits after the decimal point. It **does not specify the currency** or when rounding should occur. Changing from `NUMERIC(12,2)` to `NUMERIC(18,4)` can also impact APIs, reconciliation, and historical data.
 
-Nếu dùng số tiền nguyên theo minor units, `long` của Java thường ánh xạ tốt với `BIGINT` của PostgreSQL; nhưng phải xác định **minor unit của từng loại tiền**, tránh mặc định mọi loại tiền có hai chữ số thập phân.
+If storing integer amounts in minor units, Java's `long` typically maps well to PostgreSQL's `BIGINT`; however, you must define the **minor unit for each currency**, avoiding the assumption that every currency has two decimal places.
 
-### 4.2. Tên cột phải tránh gây hiểu lầm
+### 4.2. Column Names Must Avoid Ambiguity
 
-Cột `temperature` không nêu đơn vị; `temperature_celsius` hoặc cặp `temperature_value`, `temperature_unit` rõ nghĩa hơn. Cột `created_at` phải được định nghĩa là **thời điểm tạo trong hệ thống** hay **thời điểm khách thực hiện sự kiện**.
+A column named `temperature` does not state its unit; `temperature_celsius` or the pair `temperature_value`, `temperature_unit` is clearer. A `created_at` column must be defined as either **the creation time in the system** or **the time the customer performed the event**.
 
-Tên trường tốt làm giảm rủi ro, nhưng **không thay thế constraint hoặc hợp đồng**. Chẳng hạn, cột `quantity_positive` vẫn có thể bị ghi số âm nếu không kiểm tra.
+Good field names reduce risk, but **they do not replace constraints or contracts**. For instance, a column named `quantity_positive` can still be written with a negative number if not validated.
 
-## 5. Ví dụ schema quan hệ cho đơn hàng
+## 5. Relational Schema Example for Orders
 
-Ví dụ sau dùng PostgreSQL, tập trung vào các quy tắc dữ liệu lõi. Đây là một **mẫu học tập**, chưa phải toàn bộ schema cho hệ thống thương mại điện tử.
+The following example uses PostgreSQL and focuses on core data rules. This is a **learning sample**, not a complete e-commerce schema.
 
 ~~~sql
 CREATE TABLE customers (
@@ -171,68 +171,68 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-### 5.1. Những gì schema trên bảo vệ
+### 5.1. What the Schema Above Protects
 
-- Không có hai dòng `orders` cùng `id`.
-- Một đơn phải tham chiếu khách đang tồn tại.
-- Giá trị trạng thái phải nằm trong một tập hữu hạn.
-- Tổng tiền, version, số lượng và đơn giá không âm theo quy tắc hiện tại.
-- Các dòng thuộc đơn được định danh bằng cặp `(order_id, line_no)`.
-- Nếu trạng thái khác nháp, phải có `submitted_at`.
+- No two `orders` rows share the same `id`.
+- An order must reference an existing customer.
+- The status value must belong to a finite set.
+- Total amount, version, quantity, and unit price are non-negative under current rules.
+- Lines belonging to an order are identified by the pair `(order_id, line_no)`.
+- If the status is other than draft, `submitted_at` must be present.
 
-### 5.2. Những gì schema trên **chưa** bảo vệ
+### 5.2. What the Schema Above Does **Not** Yet Protect
 
-- Cột `currency_code` mới được kiểm tra **định dạng ba chữ cái**, chưa kiểm tra mã tiền có được hỗ trợ trong nghiệp vụ hay không.
-- Ràng buộc `UNIQUE(email)` so sánh theo hành vi của kiểu/collation đang áp dụng. Nếu đăng nhập không phân biệt hoa/thường, cần thiết kế canonical key hoặc cách so sánh tương ứng; không mặc nhiên coi `A@example.com` bằng `a@example.com`.
-- Không có constraint đơn giản đảm bảo `orders.total_minor` luôn bằng tổng `quantity × unit_price_minor` của tất cả dòng hàng, vì phép tính trải qua nhiều dòng/bảng.
-- Không biết người gửi lệnh đã có quyền hay chưa.
-- Không ngăn một lệnh trực tiếp chuyển `DRAFT → PAID` nếu ứng dụng bỏ qua state machine.
-- Không thay thế giao dịch khi vừa tạo đơn vừa trừ tồn kho.
+- The `currency_code` column is only checked for a **three-letter format**, not whether the currency code is supported by the business.
+- The `UNIQUE(email)` constraint compares values according to the active type/collation behavior. If login is case-insensitive, you must design a canonical key or matching comparison strategy; do not assume `A@example.com` equals `a@example.com` by default.
+- There is no simple constraint ensuring `orders.total_minor` always equals the sum of `quantity × unit_price_minor` across all order lines, because the calculation spans multiple rows/tables.
+- It does not know whether the caller issuing the command is authorized.
+- It does not prevent a command from jumping directly from `DRAFT → PAID` if the application bypasses the state machine.
+- It does not replace a transaction when both creating an order and deducting inventory.
 
-**Bài học:** constraint ở DB bảo vệ một tập bất biến được biểu diễn cụ thể; domain/service phải bảo vệ phần còn lại, và những bất biến xuyên nhiều bản ghi cần ranh giới transaction/khóa thích hợp.
+**Lesson:** DB constraints protect a set of explicitly expressible invariants; the domain/service must protect the rest, and invariants spanning multiple records require appropriate transaction/locking boundaries.
 
-## 6. Primary key, unique key và định danh nghiệp vụ
+## 6. Primary Keys, Unique Keys, and Business Identifiers
 
-**Primary key** định danh duy nhất một bản ghi. Một **business key** có thể là mã SKU, mã đơn công khai hoặc mã yêu cầu thanh toán.
+A **primary key** uniquely identifies a record. A **business key** might be a SKU code, a public order code, or a payment request key.
 
-| Loại khóa | Ví dụ | Lưu ý |
+| Key Type | Example | Notes |
 | --- | --- | --- |
-| Primary key | `orders.id` (UUID) | Dùng để liên kết ổn định, không nên thay vì đổi tên hiển thị |
-| Unique business key | `products.sku` | Cần xác định phạm vi duy nhất và quy tắc chuẩn hóa |
-| Composite key | `(order_id, line_no)` | Một số bản ghi được định danh trong ngữ cảnh bản ghi cha |
-| Idempotency key | `(tenant_id, request_key)` | Chống tạo tác động lặp khi client retry |
-| Foreign key | `order_lines.order_id` | Bảo vệ tham chiếu giữa các bảng |
+| Primary key | `orders.id` (UUID) | Used for stable linking; should not change when display names change |
+| Unique business key | `products.sku` | Requires defining uniqueness scope and normalization rules |
+| Composite key | `(order_id, line_no)` | Some records are identified within the context of a parent record |
+| Idempotency key | `(tenant_id, request_key)` | Prevents duplicate side effects when clients retry |
+| Foreign key | `order_lines.order_id` | Protects references between tables |
 
-Một mã hiển thị như `ORD-2026-00123` có thể đổi quy tắc sinh theo năm hoặc kênh bán; dùng một ID nội bộ ổn định giúp tránh nối dữ liệu vào định dạng hiển thị.
+A display code like `ORD-2026-00123` may change its generation rules by year or sales channel; using a stable internal ID avoids coupling data to display formatting.
 
-### 6.1. Unique constraint và nhiều request đồng thời
+### 6.1. Unique Constraints and Concurrent Requests
 
-Hai request có thể cùng kiểm tra “email chưa tồn tại” rồi cùng tạo tài khoản. Kiểm tra trước ở ứng dụng là hữu ích cho thông báo lỗi, nhưng **không chống được cuộc đua** nếu không có ràng buộc duy nhất hoặc thao tác ghi nguyên tử.
+Two requests can simultaneously check "email does not exist yet" and then both create an account. Checking upfront in the application is useful for error messages, but **does not prevent race conditions** without a unique constraint or atomic write operation.
 
-Một unique constraint tại DB là chốt kiểm soát cuối cùng cho phạm vi duy nhất mà nó mô tả. Ứng dụng phải xử lý lỗi vi phạm, nhưng không được coi mọi lỗi unique là “email đã tồn tại”: cần biết **constraint nào** bị vi phạm.
+A unique constraint in the DB is the final safeguard for the uniqueness scope it describes. The application must handle violation errors, but must not treat every unique error as "email already exists": it must know **which constraint** was violated.
 
-### 6.2. UNIQUE và NULL
+### 6.2. UNIQUE and NULL
 
-Hành vi nhiều giá trị `NULL` dưới ràng buộc `UNIQUE` phụ thuộc sản phẩm và cấu hình. Trong PostgreSQL theo mặc định, nhiều hàng với `NULL` ở cột unique có thể cùng tồn tại vì `NULL` không được xem là bằng nhau theo cơ chế đó.
+The behavior of multiple `NULL` values under a `UNIQUE` constraint depends on the database product and configuration. In PostgreSQL by default, multiple rows with `NULL` in a unique column can coexist because `NULL` values are not treated as equal under that mechanism.
 
-Vì vậy, nếu một trường **bắt buộc có giá trị và duy nhất**, thường cần cả `NOT NULL` và `UNIQUE`. Nếu nghiệp vụ chỉ yêu cầu duy nhất khi trường có giá trị, cần diễn giải và thử đúng hành vi mong đợi.
+Therefore, if a field **must have a value and be unique**, you generally need both `NOT NULL` and `UNIQUE`. If the business only requires uniqueness when the field has a value, clarify and test the expected behavior.
 
-## 7. NULL là “chưa biết”, “không áp dụng” hay “chưa nhập”?
+## 7. Is NULL "Unknown", "Not Applicable", or "Not Entered"?
 
-Trong SQL, `NULL` biểu thị **không có một giá trị xác định**, chứ không phải số 0, chuỗi rỗng hay `false`. Ứng dụng phải có quy ước nghiệp vụ cụ thể.
+In SQL, `NULL` represents **the absence of a defined value**, not the number 0, an empty string, or `false`. The application must have concrete business conventions.
 
-Ví dụ:
+For example:
 
-| Trường | `NULL` có thể mang nghĩa gì? | Thiết kế phù hợp |
+| Field | What Could `NULL` Mean? | Appropriate Design |
 | --- | --- | --- |
-| `submitted_at` | Đơn chưa nộp | Nullable khi `status = DRAFT` |
-| `delivered_at` | Chưa giao hoặc chưa biết thời điểm | Có thể cần status riêng để phân biệt |
-| `weight_grams` | Chưa cân | Không dùng 0 thay thế nếu 0 là một phép đo có nghĩa |
-| `discount_minor` | Chưa áp dụng quy tắc chiết khấu | Có thể cần 0 hoặc NULL tùy hợp đồng |
+| `submitted_at` | Order not yet submitted | Nullable when `status = DRAFT` |
+| `delivered_at` | Not yet delivered or timestamp unknown | May need a separate status to distinguish |
+| `weight_grams` | Not yet weighed | Do not substitute 0 if 0 is a meaningful measurement |
+| `discount_minor` | Discount rule not yet applied | May require 0 or NULL depending on the contract |
 
-### 7.1. Logic ba giá trị và CHECK
+### 7.1. Three-Valued Logic and CHECK
 
-Trong SQL, điều kiện có thể là `TRUE`, `FALSE` hoặc `UNKNOWN`. So sánh `column = NULL` không phải cách tìm giá trị NULL; phải dùng `IS NULL`.
+In SQL, conditions can evaluate to `TRUE`, `FALSE`, or `UNKNOWN`. Comparing `column = NULL` is not the way to find NULL values; you must use `IS NULL`.
 
 ~~~sql
 SELECT id
@@ -240,54 +240,54 @@ FROM orders
 WHERE submitted_at IS NULL;
 ~~~
 
-Đặc biệt, một `CHECK (price > 0)` trong PostgreSQL **không từ chối NULL** chỉ vì biểu thức thành UNKNOWN; muốn cấm NULL phải đặt thêm `NOT NULL`. Hiểu đúng điều này giúp tránh lược đồ nhìn có vẻ bảo vệ miền giá trị nhưng vẫn chấp nhận “thiếu dữ liệu”.
+In particular, a `CHECK (price > 0)` in PostgreSQL **does not reject NULL** simply because the expression evaluates to UNKNOWN; to forbid NULL, you must also add `NOT NULL`. Understanding this prevents schemas that look like they protect a value domain while still accepting "missing data".
 
-### 7.2. Có nên đặt default?
+### 7.2. Should You Set a Default?
 
-`DEFAULT 0` phù hợp khi 0 thực sự là giá trị khởi tạo đúng, ví dụ tổng tiền của một đơn nháp trống theo quy tắc đã chọn. Nó không phù hợp nếu 0 sẽ khiến một phép đo chưa có trở thành kết quả đo được.
+`DEFAULT 0` is appropriate when 0 is genuinely the right initial value—for example, the total amount of an empty draft order under chosen rules. It is inappropriate if 0 would turn an unmeasured quantity into a recorded measurement.
 
-Không nên gán mặc định `status = 'PAID'` hoặc thời điểm thanh toán chỉ để tránh NULL. **Giá trị mặc định cũng là quy tắc nghiệp vụ** và phải được kiểm tra.
+Do not set a default like `status = 'PAID'` or a payment timestamp merely to avoid NULL. **A default value is also a business rule** and must be tested.
 
-## 8. CHECK, foreign key và ranh giới của constraint
+## 8. CHECK, Foreign Keys, and Constraint Boundaries
 
-Cơ sở dữ liệu có thể bảo vệ nhiều bất biến trực tiếp:
+The database can enforce many invariants directly:
 
 ~~~sql
--- PostgreSQL: minh họa constraint theo hàng.
+-- PostgreSQL: illustrating a row-level constraint.
 ALTER TABLE products
 ADD CONSTRAINT chk_product_stock
 CHECK (available_qty >= 0);
 ~~~
 
-Trong ví dụ schema ở mục 5, `products.available_qty` đã có `CHECK (available_qty >= 0)`; câu lệnh trên **chỉ minh họa cú pháp ALTER TABLE**, không được chạy nối tiếp trên schema mẫu với cùng quy tắc mà không xem xét constraint trùng.
+In the schema example in section 5, `products.available_qty` already has `CHECK (available_qty >= 0)`; the statement above **only illustrates ALTER TABLE syntax** and must not be run sequentially on the sample schema with the same rule without checking for duplicate constraints.
 
-### 8.1. Quy tắc có liên quan nhiều hàng
+### 8.1. Rules Involving Multiple Rows
 
-“Một đơn đã nộp phải có ít nhất một dòng hàng” là ràng buộc trải qua bảng `orders` và `order_lines`. `CHECK` thông thường của PostgreSQL không được thiết kế để kiểm tra truy vấn tổng hợp qua các hàng/bảng khác.
+"A submitted order must have at least one order line" is a constraint spanning the `orders` and `order_lines` tables. Standard PostgreSQL `CHECK` constraints are not designed to evaluate aggregate queries across other rows or tables.
 
-Một quy trình an toàn có thể:
+A safe workflow could be:
 
-1. Bắt đầu transaction.
-2. Khóa hoặc kiểm soát version của hàng `orders` đang được nộp.
-3. Đọc và xác minh danh sách dòng hàng, giá, số lượng.
-4. Chỉ chuyển trạng thái khi tập dòng hàng hợp lệ.
-5. Commit tất cả thay đổi liên quan; rollback khi điều kiện thất bại.
+1. Begin a transaction.
+2. Lock or version-check the `orders` row being submitted.
+3. Read and verify the list of order lines, prices, and quantities.
+4. Transition the status only when the set of order lines is valid.
+5. Commit all related changes; roll back if any condition fails.
 
-Nếu luồng khác có thể sửa `order_lines` mà không tuân theo quy tắc khóa/kiểm soát cùng aggregate, bước 3 vẫn có rủi ro race. **Phải yêu cầu tất cả đường ghi dùng cùng quy ước đồng thời**.
+If another flow can modify `order_lines` without following the locking/concurrency rules on the same aggregate, step 3 still carries race risks. **All write paths must be required to follow the same concurrency convention**.
 
-### 8.2. ON DELETE: đừng chọn CASCADE theo thói quen
+### 8.2. ON DELETE: Do Not Choose CASCADE Out of Habit
 
-Các lựa chọn như `RESTRICT`, `NO ACTION`, `CASCADE` hoặc `SET NULL` có ảnh hưởng lớn:
+Options like `RESTRICT`, `NO ACTION`, `CASCADE`, or `SET NULL` have major consequences:
 
-- Xóa một khách có nên xóa lịch sử đơn hàng của họ không?
-- Xóa một sản phẩm có làm mất dòng hàng đã mua không?
-- Khi một record bị soft delete, khóa ngoại có cần giữ nguyên không?
+- Should deleting a customer erase their order history?
+- Should deleting a product remove purchased order lines?
+- When a record is soft-deleted, should foreign keys remain intact?
 
-Với dữ liệu giao dịch và kiểm toán, nhiều trường hợp **không nên xóa dây chuyền lịch sử**. Bảo vệ quyền riêng tư và chính sách lưu giữ có thể cần các cơ chế ẩn danh hóa/xóa theo quy trình được xác định riêng.
+For transactional and audit data, in many cases **history must not be cascade-deleted**. Privacy protection and retention policies may require dedicated anonymization/deletion workflows.
 
-## 9. Mã hóa và làm rõ trạng thái nghiệp vụ
+## 9. Encoding and Clarifying Business State
 
-Một schema có cột `status TEXT` và `CHECK status IN (...)` giúp không nhận giá trị ngoài tập, nhưng chưa diễn đạt đầy đủ **đồ thị chuyển trạng thái**.
+A schema with a `status TEXT` column and `CHECK status IN (...)` prevents out-of-set values, but does not fully express the **state transition graph**.
 
 ~~~mermaid
 stateDiagram-v2
@@ -301,9 +301,9 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Trong mô hình minh họa này, `DRAFT → PAID` bị cấm dù `PAID` là một giá trị status hợp lệ. Domain/service phải kiểm tra nguồn, lệnh và guard. Tầng persistence cần chống trường hợp **kiểm tra trạng thái cũ trước, dữ liệu đã thay đổi ngay trước lúc ghi**.
+In this illustrative model, `DRAFT → PAID` is forbidden even though `PAID` is a valid status value. The domain/service must check the source state, command, and guards. The persistence layer must protect against **checking an old status first when the data changes right before the write**.
 
-Một câu `UPDATE` có điều kiện minh họa:
+An illustrative conditional `UPDATE`:
 
 ~~~sql
 UPDATE orders
@@ -316,13 +316,13 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ~~~
 
-Các tham số dạng `:orderId` là ký hiệu ở tầng repository/framework, không phải cú pháp trực tiếp của mọi SQL console. Nếu câu lệnh cập nhật **0 hàng**, có thể do không có bản ghi, không có quyền, trạng thái khác hoặc version đã thay đổi. Nếu **1 hàng**, cập nhật đã áp dụng ở mức statement; nếu vẫn đang trong transaction thì chưa thể coi là thành công cho tới khi commit theo hợp đồng.
+Parameters like `:orderId` are repository/framework notation, not direct syntax in every SQL console. If the statement updates **0 rows**, it may be due to a missing record, lack of permission, a different status, or a changed version. If **1 row**, the update has been applied at the statement level; if still inside a transaction, it cannot be considered successful until committed per the contract.
 
-**Version** có thể dùng để thực hiện *optimistic locking*. Nó không thay thế transaction cho những bất biến liên quan nhiều bảng nếu các đường ghi khác bỏ qua version hoặc không khóa cùng aggregate.
+**Version** can be used to implement *optimistic locking*. It does not replace transactions for invariants spanning multiple tables if other write paths ignore the version or fail to lock the same aggregate.
 
-## 10. Index là một phần của thiết kế truy vấn, không thay thế constraint
+## 10. Indexes Are Part of Query Design, Not a Replacement for Constraints
 
-Schema logic phải hỗ trợ các **mẫu đọc và ghi thực tế**. Giả sử API thường lấy 20 đơn mới nhất của một khách:
+The logical schema must support **actual read and write patterns**. Suppose the API frequently fetches a customer's 20 most recent orders:
 
 ~~~sql
 SELECT id, status, total_minor, currency_code, created_at
@@ -332,44 +332,44 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Với PostgreSQL, một index ghép có thể là:
+In PostgreSQL, a composite index could be:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_recent
 ON orders (customer_id, created_at DESC, id DESC);
 ~~~
 
-Index này phục vụ bộ lọc khách hàng và thứ tự thời gian; cần đo với `EXPLAIN` và dữ liệu đại diện trước khi kết luận hiệu quả. Mỗi index làm tăng chi phí bảo trì khi ghi và dùng thêm dung lượng.
+This index serves the customer filter and chronological ordering; you must measure with `EXPLAIN` and representative data before concluding effectiveness. Every index increases write maintenance overhead and consumes storage.
 
-### 10.1. Constraint và index có quan hệ nhưng không đồng nghĩa
+### 10.1. Constraints and Indexes Are Related, Not Synonymous
 
-- `PRIMARY KEY` và `UNIQUE` trên PostgreSQL thường có index được tạo để hỗ trợ thực thi ràng buộc.
-- Khóa ngoại bảo đảm tính tham chiếu nhưng **PostgreSQL không tự động tạo index trên mọi cột phía tham chiếu**; nhiều workload cần tự tạo index cho cột FK.
-- Index không unique giúp tăng tốc truy vấn nhưng **không bảo đảm tính duy nhất**.
-- Một partial/functional index có thể hữu ích cho query hoặc ràng buộc chuyên biệt, nhưng cần biết sản phẩm hỗ trợ gì và triển khai migration ra sao.
+- `PRIMARY KEY` and `UNIQUE` in PostgreSQL typically have indexes created to support constraint enforcement.
+- Foreign keys guarantee referential integrity, but **PostgreSQL does not automatically create indexes on every referencing column**; many workloads need explicit indexes on FK columns.
+- A non-unique index speeds up queries but **does not guarantee uniqueness**.
+- A partial or functional index can be useful for specialized queries or constraints, but you must know what the database product supports and how to roll out the migration.
 
-Chọn index dựa trên **câu truy vấn**, độ chọn lọc, dữ liệu, kế hoạch thực thi và tỷ lệ đọc/ghi; không nên tạo index cho mọi cột vì “đó là cột quan trọng”.
+Choose indexes based on **queries**, selectivity, data distribution, execution plans, and read/write ratios; do not index every column just because "it is an important column".
 
-## 11. Ranh giới Java: domain model, DTO và persistence model
+## 11. The Java Boundary: Domain Model, DTO, and Persistence Model
 
-Ba mô hình thường có mục đích khác nhau:
+These three models typically serve different purposes:
 
-| Mô hình | Trách nhiệm chính | Ví dụ |
+| Model | Primary Responsibility | Examples |
 | --- | --- | --- |
-| **API DTO** | Nhận/trả dữ liệu qua HTTP hoặc event | `CreateOrderRequest`, `OrderResponse` |
-| **Domain model** | Biểu diễn hành vi, bất biến và trạng thái | `Order.submit()`, `Money`, `OrderLine` |
-| **Persistence model** | Ánh xạ dữ liệu với bảng/document và metadata lưu trữ | `OrderRow`, JPA entity, JDBC mapping |
+| **API DTO** | Receive/return data over HTTP or events | `CreateOrderRequest`, `OrderResponse` |
+| **Domain model** | Represent behavior, invariants, and state | `Order.submit()`, `Money`, `OrderLine` |
+| **Persistence model** | Map data to tables/documents and storage metadata | `OrderRow`, JPA entity, JDBC mapping |
 
-Trong ứng dụng nhỏ, các mô hình này có thể trùng một phần. Tuy nhiên, việc đưa trực tiếp JPA entity ra API thường tăng nguy cơ:
+In small applications, these models may partially overlap. However, exposing JPA entities directly to an API often increases risks:
 
-- Client tự ghi các trường không được phép (*mass assignment*), ví dụ `status`, `version` hay `customer_id`.
-- Làm lộ dữ liệu nội bộ hoặc thông tin nhạy cảm.
-- Serialization vô tình kích hoạt lazy loading, N+1 query hoặc vòng lặp quan hệ.
-- Một migration schema buộc thay đổi hợp đồng API dù ý nghĩa nghiệp vụ không đổi.
+- Clients writing disallowed fields (*mass assignment*), such as `status`, `version`, or `customer_id`.
+- Exposing internal data or sensitive information.
+- Serialization accidentally triggering lazy loading, N+1 queries, or circular references.
+- A schema migration forcing API contract changes even when business meaning has not changed.
 
-**Ranh giới persistence** nên cho phép service phát biểu ý định nghiệp vụ mà không cần tự xử lý tên cột hoặc kết nối.
+The **persistence boundary** should allow services to express business intent without manually handling column names or connections.
 
-### 11.1. Repository port: thể hiện hành vi, không chỉ CRUD
+### 11.1. Repository Port: Expressing Behavior, Not Just CRUD
 
 ~~~java
 import java.util.Optional;
@@ -394,11 +394,11 @@ interface OrderRepository {
 }
 ~~~
 
-`submitIfDraft` nói rõ đây là **chuyển trạng thái có điều kiện**, tránh hiểu nhầm rằng service có thể gọi `save(Order)` để ghi đè toàn bộ bản ghi tùy ý. Interface vẫn cần tài liệu về transaction: phương thức trả về `true` lúc nào, có thể ném lỗi gì, có retry nội bộ không, và caller xử lý kết quả không rõ như thế nào.
+`submitIfDraft` makes clear that this is a **conditional state transition**, avoiding the misconception that a service can call `save(Order)` to arbitrarily overwrite an entire record. The interface still needs documentation on transactions: when the method returns `true`, what errors it can throw, whether it retries internally, and how callers handle ambiguous outcomes.
 
-## 12. JDBC: đọc/ghi đúng kiểu, đúng scope và đúng hợp đồng
+## 12. JDBC: Reading and Writing with Proper Types, Scope, and Contract
 
-Ví dụ Java 17+ dưới đây ánh xạ dữ liệu đọc từ PostgreSQL thành một record bất biến và cập nhật trạng thái có điều kiện. Đây là **ví dụ một repository đơn giản**, không thay thế framework giao dịch, kiểm soát quyền toàn ứng dụng hoặc thiết kế domain đầy đủ.
+The Java 17+ example below maps data read from PostgreSQL into an immutable record and performs a conditional status update. This is a **simple repository example**, not a replacement for a transaction framework, application-wide authorization, or full domain design.
 
 ~~~java
 import java.sql.Connection;
@@ -445,7 +445,7 @@ final class JdbcOrderRepository implements OrderRepository {
                         rows.getLong("version")));
             }
         } catch (SQLException error) {
-            throw new IllegalStateException("Khong the doc don", error);
+            throw new IllegalStateException("Unable to read order", error);
         }
     }
 
@@ -470,50 +470,50 @@ final class JdbcOrderRepository implements OrderRepository {
             statement.setLong(3, expectedVersion);
             return statement.executeUpdate() == 1;
         } catch (SQLException error) {
-            throw new IllegalStateException("Khong the nop don", error);
+            throw new IllegalStateException("Unable to submit order", error);
         }
     }
 }
 ~~~
 
-Chú ý:
+Notes:
 
-1. `PreparedStatement` truyền tham số đúng cách, tránh nối chuỗi SQL bằng input người dùng.
-2. Query có thêm `customer_id = ?` để giới hạn phạm vi dữ liệu ở repository; **thẩm quyền caller vẫn cần được xác minh từ nguồn đáng tin cậy**, không nhận tùy ý `customerId` từ client.
-3. Phương thức cập nhật dùng một statement và connection mặc định autocommit. Nếu cần ghi cả `order_lines` và trừ tồn kho, hãy chuyển transaction boundary lên lớp điều phối phù hợp thay vì mở một connection riêng cho mỗi thao tác.
-4. `SQLException` đang được bọc để ngắn gọn. Trong production cần phân loại lỗi database/timeout có thể retry, lỗi constraint và lỗi hạ tầng thay vì đánh đồng mọi trường hợp.
-5. Chuyển thành `SUBMITTED` chưa xác minh “đơn có dòng hàng” trong câu `UPDATE`. Guard nghiệp vụ đó phải được bảo vệ trong cùng transaction/điều kiện cập nhật phù hợp.
+1. `PreparedStatement` binds parameters properly, avoiding SQL string concatenation with user input.
+2. The query adds `customer_id = ?` to scope data at the repository level; **caller authority must still be verified from a trusted source**, never accepting an arbitrary `customerId` from the client.
+3. The update method runs a single statement on a connection with default autocommit. If you need to write `order_lines` and deduct inventory together, move the transaction boundary up to an appropriate orchestration layer rather than opening a separate connection per operation.
+4. `SQLException` is wrapped here for brevity. In production, classify retryable database/timeout errors, constraint errors, and infrastructure errors rather than treating all cases identically.
+5. Transitioning to `SUBMITTED` does not yet verify "order has lines" in that `UPDATE` statement. That business guard must be protected within the same transaction or appropriate update condition.
 
-### 12.1. Tại sao không tự gán giá trị default?
+### 12.1. Why Not Always Assign Default Values Yourself?
 
-Nếu schema định nghĩa `created_at DEFAULT CURRENT_TIMESTAMP`, thao tác `INSERT` có thể bỏ trường đó để database tạo. Nhưng nếu service cần ghi **thời điểm nghiệp vụ do hệ thống quyết định** khác thời điểm ghi, phải có trường riêng; không dùng một cột cho nhiều nghĩa thời gian.
+If the schema defines `created_at DEFAULT CURRENT_TIMESTAMP`, an `INSERT` can omit that field and let the database generate it. However, if a service needs to record a **system-determined business timestamp** distinct from the write timestamp, use a separate field; do not overload one column with multiple time meanings.
 
-Trong Java, ánh xạ `TIMESTAMPTZ` qua `OffsetDateTime` hoặc `Instant` theo driver/ORM hỗ trợ và kiểm thử round trip. Không coi `LocalDateTime` không có zone là timestamp tuyệt đối nếu nghiệp vụ yêu cầu xác định một thời điểm trên trục thời gian.
+In Java, map `TIMESTAMPTZ` using `OffsetDateTime` or `Instant` as supported by the driver/ORM and test round-trips. Do not treat a zone-less `LocalDateTime` as an absolute timestamp if the business requires pinpointing an instant on the timeline.
 
-## 13. Đúng schema vẫn cần transaction và isolation
+## 13. A Valid Schema Still Requires Transactions and Isolation
 
-Các câu lệnh riêng lẻ có thể đều hợp lệ nhưng **tổng thể nghiệp vụ vẫn sai** nếu một phần thành công còn phần kia thất bại.
+Individual statements can all be valid while **the overall business operation is still wrong** if one part succeeds and another fails.
 
-Ví dụ quy trình tạo đơn:
+Example order-creation flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận CreateOrder command"] --> B["Kiểm tra quyền, sản phẩm, giá"]
-    B --> C["Bắt đầu transaction"]
-    C --> D["Giảm tồn kho có điều kiện"]
-    D --> E{"Đủ tồn và không xung đột?"}
-    E -- Không --> R["Rollback + phản hồi phù hợp"]
-    E -- Có --> F["Insert orders + order_lines"]
-    F --> G["Ghi outbox nếu cần"]
-    G --> H{"Commit thành công?"}
-    H -- Có --> I["Trả kết quả đơn đã tạo"]
-    H -- Không rõ --> J["Tra cứu theo idempotency key"]
-    H -- Thất bại rõ --> R
+    A["Receive CreateOrder command"] --> B["Check permissions, products, prices"]
+    B --> C["Begin transaction"]
+    C --> D["Conditionally decrement inventory"]
+    D --> E{"Sufficient stock and no conflict?"}
+    E -- No --> R["Rollback + appropriate response"]
+    E -- Yes --> F["Insert orders + order_lines"]
+    F --> G["Write outbox if needed"]
+    G --> H{"Commit succeeded?"}
+    H -- Yes --> I["Return created order result"]
+    H -- Unknown --> J["Look up by idempotency key"]
+    H -- Clear failure --> R
 ~~~
 
-Ghi nhận doanh thu, số lượng tồn và sự kiện gửi ra hệ thống khác cần **ranh giới nhất quán** được thiết kế rõ. Nếu gửi message qua mạng ngay giữa transaction, database có thể rollback sau khi message đã đến bên nhận. Một cách xử lý là **transactional outbox**: ghi outbox cùng transaction với thay đổi nghiệp vụ, worker phát message sau đó và consumer xử lý lặp an toàn.
+Recording revenue, inventory counts, and outgoing events to other systems requires clearly designed **consistency boundaries**. If a network message is sent mid-transaction, the database may roll back after the message has already reached the recipient. One way to handle this is the **transactional outbox**: write the outbox record in the same transaction as the business change, have a worker publish the message afterward, and ensure consumers handle duplicate deliveries safely.
 
-### 13.1. Trừ tồn kho bằng cập nhật có điều kiện
+### 13.1. Deducting Inventory with a Conditional Update
 
 ~~~sql
 UPDATE products
@@ -522,35 +522,35 @@ WHERE id = :productId
   AND available_qty >= :quantity;
 ~~~
 
-Ứng dụng kiểm tra số hàng cập nhật, yêu cầu `quantity > 0` đã được xác thực, và bảo vệ thao tác trừ kho cùng thao tác tạo đơn trong transaction phù hợp. Nếu 0 hàng, có thể do không có sản phẩm hoặc không đủ tồn — không mặc nhiên thông báo thành công.
+The application checks the updated row count, requires `quantity > 0` to be validated, and protects the stock deduction alongside order creation in an appropriate transaction. If 0 rows are affected, the product may not exist or stock may be insufficient—never assume success.
 
-### 13.2. Isolation không phải một lựa chọn mặc định bất biến
+### 13.2. Isolation Is Not an Unchanging Default Choice
 
-`READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE` có hành vi khác nhau tùy database. Trước khi chọn isolation, cần xác định bất thường nào phải ngăn: lost update, write skew, đọc không nhất quán, các quyết định dựa trên tổng hợp hay danh sách nhiều hàng.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` behave differently across databases. Before choosing an isolation level, determine which anomalies must be prevented: lost updates, write skew, inconsistent reads, or decisions based on aggregates or multi-row lists.
 
-Không được suy rằng **có transaction tức là mọi concurrent request đều xử lý đúng**. Phải kiểm thử cạnh tranh trên dữ liệu thật, và tuân thủ quy tắc lock/conditional update trên **mọi đường ghi**.
+Do not assume that **having a transaction automatically makes all concurrent requests behave correctly**. You must test concurrency on real data and enforce locking/conditional update rules across **every write path**.
 
-## 14. Khác biệt giữa lỗi dữ liệu và lỗi hạ tầng
+## 14. Difference Between Data Errors and Infrastructure Errors
 
-Hợp đồng repository cần nói rõ điều gì xảy ra khi ghi thất bại:
+The repository contract must specify what happens when a write fails:
 
-| Loại lỗi | Nguyên nhân điển hình | Cách phản hồi |
+| Error Type | Typical Cause | Response Strategy |
 | --- | --- | --- |
-| Vi phạm NOT NULL/CHECK | Input hoặc trạng thái nghiệp vụ không hợp lệ | Không retry mù quáng; sửa input/logic |
-| Vi phạm UNIQUE | Mã nghiệp vụ trùng, request lặp | Xác minh khóa/constraint; xử lý idempotency nếu phù hợp |
-| Vi phạm FK | Tham chiếu không tồn tại hoặc cạnh tranh xóa | Kiểm tra dữ liệu liên quan, ranh giới transaction |
-| Optimistic lock thất bại | Version thay đổi | Đọc lại trạng thái; trả xung đột hoặc retry an toàn |
-| Deadlock/serialization failure | Giao dịch đồng thời tranh chấp | Rollback và thử lại toàn transaction có giới hạn |
-| Connection timeout | Network/pool/database quá tải | Phân loại trạng thái; chỉ retry khi an toàn |
-| Kết quả commit không rõ | Mất kết nối sát thời điểm xác nhận | Tra cứu bằng khóa ổn định trước khi gửi lại |
+| NOT NULL / CHECK violation | Invalid input or business state | Do not retry blindly; fix input/logic |
+| UNIQUE violation | Duplicate business code, repeated request | Verify key/constraint; handle idempotency if appropriate |
+| FK violation | Missing reference or delete contention | Check related data, transaction boundaries |
+| Optimistic lock failure | Version changed | Re-read state; return conflict or safely retry |
+| Deadlock / serialization failure | Concurrent transactions contending | Roll back and perform bounded retry of the whole transaction |
+| Connection timeout | Overloaded network/pool/database | Classify state; retry only when safe |
+| Unknown commit outcome | Connection lost near confirmation time | Look up by stable key before resending |
 
-Với PostgreSQL, driver có thể trả SQLSTATE giúp phân loại, chẳng hạn `23505` cho unique violation, `23503` cho foreign-key violation, `23514` cho check violation. **Đây là mã đặc thù của PostgreSQL**, không nên mã hóa cứng chúng thành hợp đồng domain chung cho mọi vendor.
+With PostgreSQL, the driver can return an SQLSTATE for classification, such as `23505` for unique violation, `23503` for foreign-key violation, and `23514` for check violation. **These are PostgreSQL-specific codes** and should not be hardcoded as a generic cross-vendor domain contract.
 
-### 14.1. Không retry thao tác không idempotent bằng cách tạo ID mới
+### 14.1. Do Not Retry Non-Idempotent Operations by Generating a New ID
 
-Một client gửi `CreateOrder` rồi nhận timeout. Nếu server có thể đã commit, gửi lại bằng ID mới có thể tạo **hai đơn**. Nên thiết kế mã yêu cầu (*idempotency key*) lưu bền cùng kết quả nghiệp vụ hoặc dùng khóa duy nhất do client/server thống nhất từ đầu.
+A client sends `CreateOrder` and gets a timeout. Because the server may have committed, retrying with a new ID can create **two orders**. Instead, design a request identifier (*idempotency key*) persisted alongside the business outcome or use a unique key agreed upon upfront by client and server.
 
-**Schema hỗ trợ sự an toàn này**, ví dụ:
+**The schema supports this safety**, for example:
 
 ~~~sql
 CREATE TABLE processed_requests (
@@ -560,60 +560,60 @@ CREATE TABLE processed_requests (
 );
 ~~~
 
-Việc ghi `processed_requests` và tạo đơn phải có **cùng transaction boundary**; chỉ tạo bảng thôi chưa đủ đảm bảo chống lặp. Cũng cần xác thực rằng một request key không được tái sử dụng với payload mang nội dung khác.
+Writing `processed_requests` and creating the order must share the **same transaction boundary**; creating the table alone does not guarantee deduplication. You must also verify that a request key is not reused with a payload carrying different content.
 
-## 15. Schema migration: hợp đồng phải tiến hóa qua nhiều phiên bản
+## 15. Schema Migration: Contracts Must Evolve Across Versions
 
-Database lưu dữ liệu lâu hơn một bản phát hành ứng dụng. Một bản deploy mới có thể chạy đồng thời với các instance cũ. Vì thế, đổi schema là **thay đổi hợp đồng với nhiều consumer**.
+Databases store data longer than a single application release. A new deployment can run alongside older instances. Therefore, changing a schema is **changing a contract with multiple consumers**.
 
-### 15.1. Kỹ thuật expand → migrate → contract
+### 15.1. The Expand → Migrate → Contract Technique
 
-Giả sử cần thêm `shipping_method`, bắt buộc khi đơn chuyển sang `SHIPPED`.
+Suppose we need to add `shipping_method`, which becomes mandatory when an order transitions to `SHIPPED`.
 
-**Giai đoạn Expand**
+**Expand Phase**
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN shipping_method TEXT;
 ~~~
 
-Cột ban đầu cho phép `NULL`, để ứng dụng cũ vẫn có thể ghi. Reader mới phải chịu được NULL, writer mới ghi trường khi có thông tin. Chưa nên siết `NOT NULL` nếu dữ liệu lịch sử/ứng dụng cũ chưa đáp ứng.
+Initially the column allows `NULL`, so old application instances can still write. New readers must tolerate NULL, and new writers populate the field when available. Do not enforce `NOT NULL` before historical data and old applications comply.
 
-**Giai đoạn Migrate**
+**Migrate Phase**
 
-1. Phát hành ứng dụng có thể **đọc cả record cũ và mới**.
-2. Chuyển các writer sang quy tắc mới, có đo lường lỗi.
-3. Backfill dữ liệu cũ **chỉ khi có nguồn thông tin đáng tin cậy**, không tự điền phương thức vận chuyển giả.
-4. Kiểm tra các consumer ngoài API: report, batch, export, CDC và read replica.
-5. Nếu cần, bổ sung constraint phù hợp với trạng thái, ví dụ yêu cầu phương thức vận chuyển khi status là `SHIPPED`.
+1. Release application code that can **read both old and new records**.
+2. Switch writers to the new rule with error monitoring.
+3. Backfill old data **only when a trustworthy data source exists**; do not fabricate fake shipping methods.
+4. Check consumers outside the API: reports, batch jobs, exports, CDC, and read replicas.
+5. If needed, add state-appropriate constraints, such as requiring shipping method when status is `SHIPPED`.
 
-**Giai đoạn Contract**
+**Contract Phase**
 
-Khi tất cả writer/reader đã tương thích và dữ liệu đáp ứng, siết constraint, bỏ đường ghi cũ và sau đó bỏ cột cũ không dùng. Với bảng lớn, chọn chiến lược triển khai/validation có kiểm soát nhằm tránh khóa dài hoặc giảm sẵn sàng.
+Once all writers and readers are compatible and the data satisfies the rule, tighten constraints, remove legacy write paths, and later drop unused old columns. For large tables, choose a controlled rollout/validation strategy to avoid long locks or reduced availability.
 
-### 15.2. Không phải mọi thay đổi đều tương thích
+### 15.2. Not Every Change Is Backwards-Compatible
 
-| Thay đổi | Rủi ro | Hướng giảm rủi ro |
+| Change | Risk | Risk Mitigation |
 | --- | --- | --- |
-| Thêm cột nullable | Reader cũ thường bỏ qua, writer cũ vẫn chạy | Kiểm tra ORM, serializer và code dùng `SELECT *` |
-| Thêm cột NOT NULL không có giá trị cho dữ liệu cũ | Writer cũ lỗi, migration khó | Expand trước rồi backfill và siết sau |
-| Đổi tên/xóa cột | Consumer cũ lỗi ngay | Triển khai cột mới, chuyển consumer, bỏ cột cũ cuối cùng |
-| Đổi nghĩa dữ liệu | Dữ liệu lịch sử bị diễn giải sai | Phiên bản quy tắc, backfill có nguồn, đối soát |
-| Đổi type/scale/currency | Có thể mất chính xác hoặc tràn kiểu | Đo phạm vi thực, thử migration, kiểm tra round trip |
-| Thêm UNIQUE | Dữ liệu cũ có thể đã trùng | Tìm và xử lý collision trước khi siết |
-| Thay collation | Kết quả sort/equality/index có thể đổi | Kiểm thử khóa và query, lên kế hoạch index |
+| Add nullable column | Old readers usually ignore it, old writers keep working | Check ORMs, serializers, and code using `SELECT *` |
+| Add NOT NULL column with no value for old data | Old writers fail, migration is difficult | Expand first, then backfill and tighten later |
+| Rename/drop column | Old consumers fail immediately | Deploy new column, migrate consumers, drop old column last |
+| Change data meaning | Historical data is misinterpreted | Version rules, backfill from trusted sources, reconcile |
+| Change type/scale/currency | Possible precision loss or overflow | Measure actual range, test migration, check round-trips |
+| Add UNIQUE | Existing data may already have duplicates | Find and resolve collisions before enforcing |
+| Change collation | Sort/equality/index results may change | Test keys and queries, plan index rebuilds |
 
-Các công cụ như Flyway/Liquibase có thể quản lý phiên bản migration, nhưng **không tự quyết định chiến lược tương thích dữ liệu và hành vi nghiệp vụ**.
+Tools like Flyway/Liquibase can manage migration versions, but **they do not automatically decide data compatibility or business behavior strategies**.
 
-### 15.3. Không thay schema trực tiếp từ startup của mọi instance
+### 15.3. Do Not Mutate Schemas Directly at Startup from Every Instance
 
-Nếu nhiều instance Java đồng thời chạy schema migration khi boot, có thể gây tranh chấp hoặc sự cố khi rollback triển khai. Cần một quy trình triển khai migration có chủ sở hữu, kiểm tra phiên bản, backup/rollback plan và trạng thái sẵn sàng theo hợp đồng.
+If multiple Java instances simultaneously run schema migrations on boot, they can cause contention or break deployment rollbacks. You need a migration process with clear ownership, version checks, a backup/rollback plan, and readiness checks aligned with the contract.
 
-Không nên mặc định để ORM tự “update schema” của production mà thiếu review và kiểm soát thay đổi.
+Do not leave ORM auto-"schema update" enabled in production without review and change control.
 
-## 16. Schema ở hệ document và NoSQL vẫn là hợp đồng
+## 16. Schemas in Document and NoSQL Systems Are Still Contracts
 
-Một kho document có thể chấp nhận document khác cấu trúc, nhưng **schema dữ liệu vẫn tồn tại ở mức logic**:
+A document store may accept documents with varying structures, yet a **data schema still exists at the logical level**:
 
 ~~~json
 {
@@ -632,23 +632,23 @@ Một kho document có thể chấp nhận document khác cấu trúc, nhưng **
 }
 ~~~
 
-Document trên lưu một đơn và các dòng hàng cùng nhau. Tính đúng đắn vẫn cần:
+This document stores an order and its lines together. Correctness still requires:
 
-- `orderId` duy nhất trong phạm vi đúng.
-- `quantity > 0`, tiền và currency có ngữ nghĩa nhất quán.
-- `total.amountMinor` khớp cách tính từ các dòng hàng theo chính sách được định nghĩa.
-- Chuyển trạng thái có guard, quyền và kiểm soát đồng thời.
-- Reader biết xử lý `schemaVersion = 1` và `2` trong thời gian migration.
+- `orderId` unique within the right scope.
+- `quantity > 0`, with consistent monetary and currency semantics.
+- `total.amountMinor` matching the line-item calculation under the defined policy.
+- State transitions with guards, authorization, and concurrency control.
+- Readers capable of handling both `schemaVersion = 1` and `2` during migration.
 
-Nếu một hệ cung cấp schema validation/conditional write/transaction, có thể tận dụng. Nếu không, phần lớn trách nhiệm đặt ở ứng dụng và quy trình ghi. **“Schema-less” không có nghĩa “không cần hợp đồng”**; điều đó chỉ có thể làm hợp đồng khó được thực thi tập trung hơn.
+If a system provides schema validation, conditional writes, or transactions, leverage them. If not, most of the responsibility falls on the application and write workflows. **"Schema-less" does not mean "no contract needed"**; it simply can make the contract harder to enforce centrally.
 
-## 17. Bảo mật dữ liệu là một phần của hợp đồng
+## 17. Data Security Is Part of the Contract
 
-Một schema có thể đúng về kiểu và FK nhưng vẫn tạo lỗ hổng nếu ứng dụng trả về đơn của người khác.
+A schema can be completely valid in types and FKs while still creating a vulnerability if the application returns another user's orders.
 
-### 17.1. Quyền theo tenant và chủ sở hữu
+### 17.1. Tenant and Owner Scoping
 
-Trong schema minh họa, mỗi đơn gắn với một khách qua `customer_id`. Một câu đọc theo quyền sở hữu có thể giới hạn bản ghi ở ngay điều kiện truy vấn:
+In the illustrative schema, each order is tied to a customer via `customer_id`. An ownership-scoped read can restrict records directly in the query predicate:
 
 ~~~sql
 SELECT id, status, total_minor, currency_code
@@ -657,100 +657,100 @@ WHERE id = :orderId
   AND customer_id = :authorizedCustomerId;
 ~~~
 
-Giá trị `:authorizedCustomerId` phải được suy ra từ thông tin định danh đã xác thực, không lấy tùy ý từ client. Nếu cần cách ly theo **tenant** thật sự, phải thiết kế `tenant_id`, khóa/unique key theo phạm vi tenant và điều kiện truy cập tương ứng; không giả định `customer_id` chính là tenant. Truy vấn đúng điều kiện là một lớp bảo vệ, không thay thế phân quyền ở tầng service hoặc chính sách của database.
+`:authorizedCustomerId` must be derived from authenticated identity context, never taken blindly from client input. If true **tenant** isolation is required, design `tenant_id`, tenant-scoped keys/unique constraints, and corresponding access checks; do not assume `customer_id` is the tenant. Well-scoped queries are one layer of defense—they do not replace service-layer authorization or database policies.
 
-Các lớp bảo vệ:
+Defense layers:
 
-- Xác thực danh tính và quyền trong service.
-- Ràng buộc query bằng customer/tenant ID tin cậy.
-- Phân quyền database, tài khoản ứng dụng tối thiểu quyền.
-- Row-level security nếu công nghệ hỗ trợ và đã kiểm chứng phạm vi áp dụng.
-- Kiểm toán thao tác nhạy cảm, đặc biệt đổi trạng thái hoặc thay tiền.
+- Authenticate identity and verify permissions in the service.
+- Constrain queries with trusted customer/tenant IDs.
+- Enforce database privileges and least-privilege application accounts.
+- Use row-level security if supported by the technology and verified for scope.
+- Audit sensitive operations, especially status changes or monetary updates.
 
-### 17.2. Dữ liệu nhạy cảm và lưu giữ
+### 17.2. Sensitive Data and Retention
 
-Email, địa chỉ, token, số điện thoại và hồ sơ khách có thể được sao chép vào log, backup, search index hoặc analytics. Cần có quy định về mã hóa lúc truyền/lưu, quyền truy cập, retention, ẩn danh hóa/xóa và các bản sao dẫn xuất.
+Emails, addresses, tokens, phone numbers, and customer profiles can be copied into logs, backups, search indexes, or analytics. You need policies for encryption in transit/at rest, access control, retention, anonymization/deletion, and derived copies.
 
-Không log nguyên văn toàn bộ payload hoặc thông tin bí mật chỉ để gỡ lỗi constraint. Các lỗi có thể ghi mã request, tên constraint và loại trường nếu không làm lộ dữ liệu người dùng.
+Do not log full payloads or secret values verbatim just to debug a constraint error. Error logs can record the request ID, constraint name, and field category without exposing user data.
 
-## 18. Backup và restore cần phục hồi cả dữ liệu lẫn schema
+## 18. Backup and Restore Must Recover Both Data and Schema
 
-Backup tạo từ một schema chỉ có giá trị khi có thể **khôi phục đúng phiên bản và ngữ nghĩa dữ liệu**.
+A backup created from a schema is only valuable if it can **restore the exact schema version and data semantics**.
 
-Kiểm tra:
+Verify:
 
-1. Các bản sao lưu có giữ được cấu trúc bảng, ràng buộc, index và dữ liệu cần thiết?
-2. Restore ở môi trường mới có đúng encoding, timezone/locale, extension và phiên bản database tương thích?
-3. Các migration sẽ chạy lại thế nào nếu bản backup thuộc phiên bản schema cũ?
-4. Sau restore, các khóa ngoại, unique constraint, tổng tiền và dòng hàng có còn nhất quán?
-5. RPO/RTO thực tế đo được khi diễn tập là bao nhiêu?
+1. Do backups preserve the required table structures, constraints, indexes, and data?
+2. Does restoring into a new environment have compatible encoding, time zone/locale, extensions, and database version?
+3. How will migrations re-run if a backup belongs to an older schema version?
+4. After restore, are foreign keys, unique constraints, totals, and order lines still consistent?
+5. What are the actual measured RPO/RTO during drills?
 
-**Replication không thay thế backup**: một thao tác xóa nhầm hoặc migration phá dữ liệu có thể được đồng bộ sang replica. Một bản dump thành công cũng chưa chứng minh hệ thống có thể restore và chạy ứng dụng với dữ liệu đã khôi phục.
+**Replication does not replace backups**: an accidental delete or destructive migration replicates to replicas as well. A successful dump alone does not prove the system can restore and run the application against the recovered data.
 
-## 19. Contract tests: kiểm tra hợp đồng thay vì chỉ test mapper giả
+## 19. Contract Tests: Testing the Contract Instead of Only Mocking Mappers
 
-Unit test Java có thể kiểm tra quy tắc domain, nhưng **không đủ** để chứng minh schema và driver thực sự hoạt động như mong đợi.
+Java unit tests can verify domain rules, but they are **not enough** to prove the schema and driver actually behave as expected.
 
-### 19.1. Những lớp kiểm thử cần có
+### 19.1. Test Layers Needed
 
-| Loại kiểm thử | Ví dụ |
+| Test Type | Examples |
 | --- | --- |
-| **Domain unit test** | Không cho số lượng âm, không cho chuyển `DRAFT → PAID` |
-| **Mapper test** | Đọc/ghi UUID, tiền, thời điểm, NULL đúng quy ước |
-| **Repository integration test** | Insert rồi đọc lại trên DB thật; kiểm tra query và index |
-| **Constraint test** | Chèn số lượng âm/FK sai/trùng unique và xác minh bị từ chối |
-| **Concurrency test** | Hai request cùng version: chỉ một cập nhật thành công |
-| **Transaction test** | Lỗi ghi dòng hàng khiến toàn transaction rollback |
-| **Migration test** | Data từ schema cũ được reader mới xử lý; rollback kế hoạch hoạt động |
-| **Failure/recovery test** | Timeout, restart, mất kết nối sau commit, restore bản backup |
-| **Security test** | Một customer/tenant không thể đọc hoặc sửa dữ liệu của người khác |
+| **Domain unit test** | Disallow negative quantity, disallow `DRAFT → PAID` |
+| **Mapper test** | Read/write UUIDs, money, timestamps, and NULLs per convention |
+| **Repository integration test** | Insert then read back on a real DB; verify queries and indexes |
+| **Constraint test** | Insert negative quantity / bad FK / duplicate unique key and verify rejection |
+| **Concurrency test** | Two requests with the same version: only one update succeeds |
+| **Transaction test** | Failure writing an order line rolls back the entire transaction |
+| **Migration test** | Data from an old schema is handled by new readers; rollback plan works |
+| **Failure/recovery test** | Timeouts, restarts, connection loss after commit, backup restore |
+| **Security test** | One customer/tenant cannot read or modify another's data |
 
-### 19.2. Tập dữ liệu thử nghiệm cần có trường hợp biên
+### 19.2. Test Datasets Must Include Edge Cases
 
-Không chỉ dùng một đơn hợp lệ. Hãy đưa vào:
+Do not test only a single valid order. Include:
 
-- Đơn nháp rỗng; đơn nộp có nhiều dòng hàng.
-- Dòng hàng có số lượng 0, âm hoặc vượt giới hạn.
-- Hai đơn khác ID nhưng cùng mã yêu cầu chống trùng.
-- Giá trị tiền rất lớn và mã currency ngoài danh sách hỗ trợ.
-- Khách bị xóa/không tồn tại, dữ liệu bị soft delete.
-- Tên tiếng Việt, Unicode dạng tổ hợp và timezone khác nhau.
-- Nhiều request cùng cập nhật tồn kho/đơn hàng.
-- Record phiên bản cũ khi đang migrate.
+- Empty draft orders; submitted orders with multiple lines.
+- Lines with zero, negative, or out-of-bounds quantities.
+- Two orders with different IDs but the same deduplication request key.
+- Very large monetary amounts and unsupported currency codes.
+- Deleted/non-existent customers and soft-deleted data.
+- Vietnamese names, combining Unicode forms, and different time zones.
+- Concurrent requests updating inventory/orders simultaneously.
+- Old-version records during an active migration.
 
-Khi so sánh, cần phân biệt **độ đúng nghiệp vụ** và **cách triển khai cụ thể**. Một test chỉ “có đúng 5 cột trong bảng” chưa chứng minh ứng dụng bảo vệ được bất biến chuyển trạng thái.
+When asserting, distinguish **business correctness** from **specific implementation details**. A test checking only "the table has 5 columns" does not prove the application protects state transition invariants.
 
-## 20. Dấu hiệu hợp đồng ứng dụng–kho lưu trữ đang yếu
+## 20. Signs of a Weak Application–Storage Contract
 
-| Dấu hiệu | Rủi ro | Hướng xử lý |
+| Sign | Risk | Mitigation |
 | --- | --- | --- |
-| Tên trường chung chung như `value`, `data`, `amount` | Dễ diễn giải sai | Ghi rõ đơn vị, ngữ cảnh và kiểu domain |
-| Không có FK/unique/check khi nghiệp vụ yêu cầu | Dữ liệu bẩn tích lũy qua nhiều đường ghi | Thiết kế constraint và backfill trước khi siết |
-| API nhận nguyên entity ORM | Lộ trường nội bộ, mass assignment, N+1 | Tách DTO/domain/persistence model |
-| Service kiểm tra tồn kho rồi ghi ở hai transaction khác nhau | Oversell hoặc lost update | Cập nhật có điều kiện và transaction |
-| Script vận hành ghi trạng thái tùy ý | Bỏ qua domain invariant | Quy định đường ghi được phép, ràng buộc/kiểm toán |
-| Không xử lý NULL hoặc timezone nhất quán | Sai báo cáo, exception khi đọc | Quy ước nullable và time semantics |
-| Deploy bản mới xóa cột ngay | Instance cũ ngừng hoạt động | Expand–migrate–contract |
-| Test chỉ mock repository | Không phát hiện sai lệch JDBC/schema | Integration và migration tests trên DB thật |
-| Retry sau timeout không có khóa ổn định | Ghi trùng đơn/thanh toán | Idempotency và điều tra kết quả commit |
-| Restore chưa từng diễn tập | Không biết khả năng phục hồi thực tế | Kiểm thử backup/restore định kỳ |
+| Generic field names like `value`, `data`, `amount` | Easy to misinterpret | Specify units, context, and domain types |
+| Missing FK/unique/check where business requires them | Dirty data accumulates across write paths | Design constraints and backfill before tightening |
+| API accepts raw ORM entities | Internal field exposure, mass assignment, N+1 | Separate DTO / domain / persistence models |
+| Service checks inventory then writes in two separate transactions | Overselling or lost updates | Conditional updates and transactions |
+| Operational scripts write statuses arbitrarily | Bypasses domain invariants | Define allowed write paths, constraints/auditing |
+| Inconsistent NULL or time zone handling | Broken reports, read exceptions | Standardize nullability and time semantics |
+| New deployment immediately drops columns | Old instances crash | Expand–migrate–contract |
+| Tests only mock repositories | Fails to catch JDBC/schema mismatches | Integration and migration tests on a real DB |
+| Retries after timeout without a stable key | Duplicate orders/payments | Idempotency and commit-outcome lookup |
+| Restore has never been rehearsed | Unknown actual recovery capability | Periodic backup/restore testing |
 
-## 21. Bài tập vận dụng
+## 21. Exercises
 
-### Bài tập 1: Viết hợp đồng dữ liệu cho một đơn hàng
+### Exercise 1: Write a Data Contract for an Order
 
-Đề bài: Một đơn gồm ID, người mua, trạng thái, tổng tiền và nhiều dòng hàng. Người học hãy:
+Prompt: An order has an ID, buyer, status, total amount, and multiple lines. Determine:
 
-1. Phân biệt những trường có thể NULL với những trường bắt buộc.
-2. Đề xuất khóa chính, khóa ngoại, ràng buộc unique và check.
-3. Định nghĩa ngữ nghĩa tiền và thời điểm.
-4. Cho biết bất biến nào không thể chỉ bảo vệ bằng `CHECK` đơn giản.
+1. Which fields can be NULL versus required.
+2. Proposed primary keys, foreign keys, unique constraints, and check constraints.
+3. Money and timestamp semantics.
+4. Which invariants cannot be protected by simple `CHECK` constraints alone.
 
-**Gợi ý:** `order_id` duy nhất; `customer_id` tham chiếu khách tồn tại; `quantity > 0`; tổng tiền và currency có hợp đồng rõ; một đơn đã nộp phải có dòng hàng và các quy tắc trạng thái cần transaction/domain logic.
+**Hint:** Unique `order_id`; `customer_id` referencing an existing customer; `quantity > 0`; explicit contract for total and currency; submitted orders requiring lines and state rules requiring transaction/domain logic.
 
-### Bài tập 2: Phát hiện vấn đề NULL
+### Exercise 2: Spot the NULL Issue
 
-Một bảng có:
+A table has:
 
 ~~~sql
 CREATE TABLE packages (
@@ -759,58 +759,58 @@ CREATE TABLE packages (
 );
 ~~~
 
-Câu hỏi: Có thể lưu `NULL` vào `weight_grams` không? Nếu yêu cầu “mọi kiện đã cân phải có trọng lượng không âm, kiện chưa cân được phép thiếu giá trị”, bạn sẽ mô hình hóa thế nào?
+Question: Can `NULL` be stored in `weight_grams`? If the requirement is "every weighed package must have a non-negative weight, while unweighed packages may omit the value," how would you model it?
 
-**Gợi ý:** `CHECK` không loại bỏ `NULL` theo mặc định ở PostgreSQL. Có thể giữ nullable và thêm trạng thái đo; đảm bảo trạng thái `MEASURED` có trọng lượng không NULL bằng quy tắc thích hợp.
+**Hint:** `CHECK` does not reject `NULL` by default in PostgreSQL. You can keep it nullable and add a measurement status; ensure `MEASURED` status requires a non-NULL weight using an appropriate rule.
 
-### Bài tập 3: Hai request cùng chuyển trạng thái
+### Exercise 3: Two Concurrent State Transitions
 
-Hai request đọc đơn `DRAFT` với `version = 7`. Cả hai thử chuyển thành `SUBMITTED`. Vì sao cần điều kiện `WHERE status = 'DRAFT' AND version = 7` trong câu cập nhật?
+Two requests read a `DRAFT` order with `version = 7`. Both attempt to transition it to `SUBMITTED`. Why is `WHERE status = 'DRAFT' AND version = 7` needed in the update statement?
 
-**Gợi ý:** Khi request thứ nhất cập nhật version lên 8, request thứ hai tác động 0 hàng. Điều này giúp phát hiện xung đột thay vì ghi đè trạng thái âm thầm.
+**Hint:** When the first request increments version to 8, the second request affects 0 rows. This detects the conflict rather than silently overwriting the state.
 
-### Bài tập 4: Migration không làm gián đoạn hệ thống
+### Exercise 4: Zero-Downtime Migration
 
-Phiên bản mới thêm `shipping_method` bắt buộc khi đơn đã gửi. Hãy vạch ra thứ tự:
+A new version adds `shipping_method`, required once an order is shipped. Outline the order of steps:
 
-- Thêm trường, giữ tương thích ứng dụng cũ.
-- Triển khai reader/writer mới.
-- Backfill dữ liệu nếu có nguồn đáng tin cậy.
-- Siết ràng buộc.
-- Loại đường cũ.
+- Add the field while staying compatible with old application instances.
+- Deploy new readers/writers.
+- Backfill data if a trustworthy source exists.
+- Tighten constraints.
+- Remove legacy paths.
 
-**Gợi ý:** Không thêm `NOT NULL` cứng ngay khi dữ liệu cũ chưa có giá trị; thay đổi theo giai đoạn và thử trên dữ liệu đại diện.
+**Hint:** Do not immediately add a hard `NOT NULL` when old data lacks values; roll out in phases and test on representative data.
 
-### Bài tập 5: Kiểm chứng hợp đồng repository
+### Exercise 5: Verify a Repository Contract
 
-Viết kế hoạch kiểm thử cho `submitIfDraft(orderId, customerId, expectedVersion)`:
+Write a test plan for `submitIfDraft(orderId, customerId, expectedVersion)`:
 
-1. Đơn hợp lệ ở `DRAFT` và version đúng.
-2. Version không khớp.
-3. Khách khác gửi yêu cầu.
-4. Đơn ở `PAID`.
-5. Mất kết nối gần thời điểm commit.
+1. Valid order in `DRAFT` with matching version.
+2. Mismatched version.
+3. Another customer sends the request.
+4. Order is in `PAID`.
+5. Connection drops near commit time.
 
-**Gợi ý:** Kiểm tra số hàng cập nhật, tính bất biến trạng thái, không tiết lộ đơn của khách khác, và cách xử lý kết quả ghi không rõ.
+**Hint:** Verify affected row counts, state invariants, non-disclosure of other customers' orders, and handling of unknown write outcomes.
 
-## 22. Checklist thiết kế schema và hợp đồng persistence
+## 22. Schema Design and Persistence Contract Checklist
 
-- [ ] Đã phân biệt domain model, API DTO và persistence model ở mức cần thiết.
-- [ ] Các trường có kiểu, đơn vị, múi giờ, scale/precision và ý nghĩa được ghi rõ.
-- [ ] Có primary key, business key, FK, UNIQUE, NOT NULL và CHECK thích hợp.
-- [ ] Hiểu rõ ngữ nghĩa NULL, mặc định và phạm vi dữ liệu thiếu.
-- [ ] Đã xác định bất biến nào bảo vệ ở DB, domain/service và transaction.
-- [ ] Đã mô tả trạng thái nghiệp vụ, điều kiện chuyển và kiểm soát concurrent update.
-- [ ] Repository contract nói rõ lúc nào ghi được coi là thành công và lỗi được phân loại thế nào.
-- [ ] Query/index đáp ứng các mẫu đọc thật, không tạo index tùy tiện.
-- [ ] Phạm vi truy cập tenant/customer được bảo vệ và kiểm chứng.
-- [ ] Đã thiết kế idempotency, retry và xử lý commit không rõ kết quả.
-- [ ] Có chiến lược schema migration tương thích với phiên bản ứng dụng cũ.
-- [ ] Backup và restore được thử cùng schema, dữ liệu tham chiếu và quyền truy cập.
-- [ ] Integration/contract tests chạy trên kho dữ liệu đại diện, gồm cả lỗi, cạnh tranh và migration.
+- [ ] Domain model, API DTO, and persistence model are separated as needed.
+- [ ] Fields have documented types, units, time zones, scale/precision, and meanings.
+- [ ] Appropriate primary keys, business keys, FKs, UNIQUE, NOT NULL, and CHECK constraints exist.
+- [ ] Semantics of NULL, defaults, and missing data boundaries are clear.
+- [ ] Invariants are assigned to DB, domain/service, and transaction layers.
+- [ ] Business states, transition conditions, and concurrent update controls are defined.
+- [ ] Repository contract specifies when a write is considered successful and how errors are classified.
+- [ ] Queries/indexes match real read patterns without arbitrary index creation.
+- [ ] Tenant/customer access scope is enforced and verified.
+- [ ] Idempotency, retries, and unknown commit outcomes are designed.
+- [ ] Schema migration strategy is compatible with older application versions.
+- [ ] Backup and restore are tested with schema, referential data, and access controls.
+- [ ] Integration/contract tests run against a representative data store, covering errors, concurrency, and migrations.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-**Lược đồ dữ liệu là một phần của hợp đồng giữa ứng dụng và kho lưu trữ**, không chỉ là danh sách tên bảng hay cấu trúc JSON. Hợp đồng cần bảo vệ **ý nghĩa**, **tính hợp lệ**, **quan hệ**, **cách truy cập**, **điểm xác nhận ghi** và **khả năng tiến hóa** của dữ liệu.
+**A data schema is part of the contract between an application and storage**, not just a list of table names or JSON structures. The contract must protect the **meaning**, **validity**, **relationships**, **access paths**, **write confirmation boundaries**, and **evolvability** of data.
 
-Trong ứng dụng Java, domain quyết định những thay đổi nào hợp lệ, repository ánh xạ yêu cầu thành thao tác lưu trữ, còn database bảo vệ những ràng buộc có thể và nên được thực thi tại nguồn sự thật. Giao dịch, kiểm soát đồng thời và kiểm thử thực tế nối các lớp này thành một hệ thống đáng tin cậy. **Schema tốt là schema mà những bản phát hành tương lai vẫn có thể hiểu, mở rộng và khôi phục dữ liệu đã ghi hôm nay mà không phá vỡ các bất biến nghiệp vụ.**
+In a Java application, the domain decides which changes are valid, repositories map requests into storage operations, and the database protects the constraints that can and should be enforced at the source of truth. Transactions, concurrency control, and realistic testing tie these layers into a reliable system. **A good schema is one whose data written today can still be understood, extended, and recovered by future releases without breaking business invariants.**

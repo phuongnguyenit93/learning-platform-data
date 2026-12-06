@@ -1,95 +1,95 @@
-# Dữ liệu tạm thời, dữ liệu nghiệp vụ và dữ liệu dẫn xuất
+# Temporary Data, Business Data, and Derived Data
 
-Trong một ứng dụng Java, không phải mọi dữ liệu được tạo ra đều cần lưu lâu dài, và cũng không phải mọi dữ liệu nằm trong cơ sở dữ liệu đều là nguồn thông tin gốc. Phân biệt **dữ liệu tạm thời**, **dữ liệu nghiệp vụ** và **dữ liệu dẫn xuất** giúp lựa chọn nơi lưu trữ, thiết kế giao dịch, xử lý lỗi và kiểm soát chi phí vận hành đúng với vai trò của từng loại dữ liệu.
+In a Java application, not all generated data needs to be stored long-term, and not all data stored in a database is the original source of information. Distinguishing between **temporary data**, **business data**, and **derived data** helps you choose where to store data, design transactions, handle errors, and control operational costs appropriately for each kind of data.
 
-Bài học thuộc chương **Vòng đời dữ liệu**, trong phạm vi **DATA_PERSISTENCE_FUNDAMENTALS**: tìm hiểu cách dữ liệu đi từ lúc phát sinh đến khi được lưu bền vững, truy vấn, cập nhật, tái tạo, sao lưu và loại bỏ. Trọng tâm là xác định **thứ gì phải bảo toàn**, **thứ gì có thể tính lại** và **thứ gì chỉ phục vụ một bước xử lý**.
+This lesson belongs to the **Data Lifecycle** chapter within the scope of **DATA_PERSISTENCE_FUNDAMENTALS**: understanding how data travels from creation to durable persistence, querying, updating, regeneration, backup, and removal. The focus is on determining **what must be preserved**, **what can be recomputed**, and **what merely serves a single processing step**.
 
-## 1. Ba vai trò dữ liệu
+## 1. Three Data Roles
 
-| Nhóm | Định nghĩa theo vai trò | Ví dụ trong hệ thống đặt hàng | Câu hỏi khi thiết kế |
+| Category | Role-Based Definition | Examples in an Ordering System | Design Questions |
 | --- | --- | --- | --- |
-| **Dữ liệu tạm thời** (*temporary / transient*) | Phục vụ một yêu cầu, phiên, tác vụ hoặc giai đoạn trung gian; có thể hết hiệu lực khi công việc kết thúc hoặc hết hạn. | Dữ liệu biểu mẫu đang xác thực, đối tượng DTO trong bộ nhớ, tệp tải lên chờ quét virus. | Cần giữ bao lâu, khi nào dọn và việc mất dữ liệu có cản trở một tác vụ chưa hoàn tất không? |
-| **Dữ liệu nghiệp vụ** (*business / authoritative*) | Ghi nhận các sự kiện, trạng thái hoặc cam kết có ý nghĩa với nghiệp vụ; là căn cứ để khôi phục sự thật của hệ thống. | Đơn hàng đã xác nhận, các dòng hàng và giá chốt lúc mua, thanh toán, biến động kho. | Nếu mất hoặc sửa sai dữ liệu này, hệ thống có còn giải thích đúng điều đã xảy ra không? |
-| **Dữ liệu dẫn xuất** (*derived / projection*) | Được tính, biến đổi hoặc lập chỉ mục từ dữ liệu nguồn theo một quy tắc xác định. | Tổng bán hàng theo ngày, chỉ mục tìm kiếm, trang tổng hợp đơn hàng, cache sản phẩm. | Nguồn và quy tắc tính có đủ để tái tạo nó không; chấp nhận trễ bao lâu? |
+| **Temporary / transient data** | Serves a single request, session, job, or intermediate step; can expire once the work finishes or times out. | Form data under validation, in-memory DTOs, uploaded file awaiting virus scan. | How long must it be kept, when is it cleaned up, and would losing it block an incomplete task? |
+| **Business / authoritative data** | Records events, states, or commitments meaningful to the business; serves as the basis for reconstructing system truth. | Confirmed orders, line items and prices locked at purchase, payments, inventory movements. | If this data is lost or corrupted, can the system still accurately explain what happened? |
+| **Derived / projection data** | Computed, transformed, or indexed from source data according to a deterministic rule. | Daily sales totals, search indexes, order summary pages, product caches. | Do the source and computation rules suffice to rebuild it; how much lag is acceptable? |
 
-Ba khái niệm mô tả **vai trò**, không phải ba loại phương tiện lưu trữ. Một đối tượng Java nằm trong RAM có thể chứa dữ liệu nghiệp vụ chưa được commit; một bảng SQL có thể chỉ chứa cache; một tệp trong object storage có thể là dữ liệu tạm thời đang chờ xử lý.
+These three concepts describe **roles**, not three types of storage media. A Java object in RAM might hold uncommitted business data; a SQL table might only hold a cache; a file in object storage might be temporary data awaiting processing.
 
-### Vai trò khác với thời gian sống và độ bền
+### Role Differs from Lifetime and Durability
 
-Cần xét ba trục riêng biệt:
+Three separate axes must be evaluated:
 
-1. **Ý nghĩa:** dữ liệu là nguồn ghi nhận sự thật, kết quả suy ra, hay trạng thái trung gian?
-2. **Thời gian sống:** tồn tại trong một request, vài phút, qua nhiều phiên, hay nhiều năm?
-3. **Độ bền cần thiết:** mất khi tiến trình khởi động lại có được không, hay phải phục hồi sau sự cố máy chủ?
+1. **Meaning:** is the data the authoritative record of truth, a derived result, or an intermediate state?
+2. **Lifetime:** does it live for one request, a few minutes, across multiple sessions, or for years?
+3. **Required durability:** is it acceptable to lose it on process restart, or must it survive a server failure?
 
-Ví dụ, một bản nháp đơn hàng có thể được lưu trong cơ sở dữ liệu để người dùng quay lại ngày hôm sau. Nó vẫn là trạng thái **chưa chốt**, nhưng nếu sản phẩm cam kết lưu nháp thì bản nháp đã trở thành dữ liệu cần bảo toàn theo yêu cầu nghiệp vụ. Ngược lại, bảng báo cáo doanh thu có thể tồn tại nhiều năm và được sao lưu để giảm thời gian khôi phục, dù về logic nó vẫn là dữ liệu dẫn xuất.
+For example, an order draft may be saved in a database so the user can return the next day. It is still an **unfinalized** state, yet if the product promises draft persistence, the draft becomes data that must be preserved per business requirements. Conversely, a revenue summary table may exist for years and be backed up to reduce recovery time, even though logically it remains derived data.
 
-> **Quy tắc cốt lõi:** Quyết định chính sách persistence theo hậu quả khi mất dữ liệu và khả năng tái tạo dữ liệu, không chỉ theo tên biến, tên bảng hay công nghệ đang sử dụng.
+> **Core Rule:** Decide persistence policies based on the consequences of data loss and the ability to reconstruct the data—not merely by variable names, table names, or the technology in use.
 
-## 2. Theo dấu một đơn hàng từ lúc nhập đến lúc hiển thị
+## 2. Tracing an Order from Input to Display
 
-Giả sử khách hàng đặt hai sản phẩm qua ứng dụng thương mại điện tử.
+Suppose a customer orders two products through an e-commerce application.
 
-1. Trình duyệt gửi mã sản phẩm và số lượng. DTO nhận request, kết quả kiểm tra cú pháp và dữ liệu trung gian là **tạm thời**.
-2. Server kiểm tra quyền mua, giá, khuyến mãi và tồn kho. Các kết quả tính toán chưa chốt là trạng thái trung gian; giá do trình duyệt gửi không thể được xem là giá đáng tin cậy.
-3. Khi giao dịch đặt hàng thành công, server lưu mã đơn, các dòng hàng, **đơn giá tại thời điểm mua**, thuế/chiết khấu được chốt, số tiền phải trả và trạng thái đơn. Đây là **dữ liệu nghiệp vụ**.
-4. Hệ thống lập bản tổng hợp doanh thu theo ngày, cache trang lịch sử đơn và chỉ mục tìm kiếm từ nguồn đơn hàng. Chúng là **dữ liệu dẫn xuất**.
-5. Khi đơn hàng được hoàn tiền hoặc hủy, sự kiện nghiệp vụ mới phải được ghi nhận; các bản tổng hợp liên quan cần cập nhật hoặc tái tạo.
+1. The browser sends product IDs and quantities. Request DTOs, syntax validation results, and intermediate data are **temporary**.
+2. The server verifies purchase permissions, prices, promotions, and stock. Uncommitted calculation results are intermediate state; prices sent by the browser cannot be treated as authoritative.
+3. When the order placement transaction succeeds, the server persists the order ID, line items, **unit prices at purchase time**, finalized taxes/discounts, payable total, and order status. This is **business data**.
+4. The system builds daily revenue summaries, order history page caches, and search indexes from the order source. These are **derived data**.
+5. When an order is refunded or cancelled, a new business event must be recorded; related summaries must be updated or regenerated.
 
 ```mermaid
 flowchart LR
-    A["Request đặt hàng"] --> B["DTO và kết quả kiểm tra<br/>Tạm thời"]
-    B --> C["Xác nhận giao dịch"]
-    C --> D[("Đơn hàng, dòng hàng,<br/>giá đã chốt<br/>Nghiệp vụ")]
-    C --> E[("Outbox event<br/>Bền vững")]
+    A["Order placement request"] --> B["DTO and validation results<br/>Temporary"]
+    B --> C["Confirm transaction"]
+    C --> D[("Order, line items,<br/>locked prices<br/>Business")]
+    C --> E[("Outbox event<br/>Durable")]
     E --> F["Consumer / worker"]
-    F --> G[("Báo cáo, chỉ mục, cache<br/>Dẫn xuất")]
-    D -. "Đối soát / tái tạo" .-> G
+    F --> G[("Reports, indexes, caches<br/>Derived")]
+    D -. "Reconcile / rebuild" .-> G
 ```
 
-**Điểm dễ nhầm:** `subtotal = số lượng × đơn giá` có vẻ là một giá trị dẫn xuất. Tuy nhiên, **số tiền thanh toán đã được hai bên chấp nhận tại thời điểm đặt hàng** có thể phải lưu như một bản ghi nghiệp vụ bất biến. Lý do là giá niêm yết, chính sách thuế, chiết khấu và quy tắc làm tròn có thể đổi theo thời gian. Không được tính lại nghĩa vụ thanh toán lịch sử chỉ từ bảng giá hiện tại.
+**Common pitfall:** `subtotal = quantity × unit price` looks like a derived value. However, **the payable amount agreed upon by both parties at order placement** may need to be persisted as an immutable business record. The reason is that catalog prices, tax policies, discounts, and rounding rules can change over time. Historical payment obligations must not be recalculated purely from current price tables.
 
-Tương tự, thông tin giao hàng lấy từ hồ sơ người dùng là dữ liệu có thể sao chép, nhưng **địa chỉ giao hàng được chốt cho một đơn cụ thể** phải được giữ dưới dạng snapshot phù hợp. Khi người dùng đổi địa chỉ mặc định, lịch sử giao hàng của đơn cũ không được âm thầm đổi theo.
+Similarly, shipping details copied from a user profile are copyable data, whereas **the shipping address locked for a specific order** must be preserved as a proper snapshot. When a user changes their default address, the shipping history of past orders must not silently change with it.
 
-## 3. Cách quyết định dữ liệu thuộc nhóm nào
+## 3. How to Decide Which Category Data Belongs To
 
-Trước khi thiết kế cột, bảng hay cache, hãy trả lời tuần tự:
+Before designing columns, tables, or caches, answer in order:
 
-1. **Nếu dữ liệu biến mất ngay bây giờ, điều gì xảy ra?** Nếu chỉ cần tính lại một gợi ý giao diện, nhiều khả năng đó là dữ liệu dẫn xuất. Nếu mất bằng chứng về thanh toán hay số lượng hàng đã xuất, đó là dữ liệu nghiệp vụ.
-2. **Nguồn chân lý (*source of truth*) ở đâu?** Nêu rõ bảng, log sự kiện hoặc hệ thống bên ngoài giữ bản ghi có thẩm quyền. Không để hai nơi cùng tự nhận là nguồn gốc mà thiếu quy tắc đối soát.
-3. **Có tái tạo được một cách đúng đắn không?** Phải có cả dữ liệu nguồn lẫn quy tắc, phiên bản thuật toán, dữ liệu tham chiếu lịch sử và quyền truy cập cần thiết. “Có thể chạy lại” chưa chắc đồng nghĩa “ra đúng kết quả cũ”.
-4. **Khi nào dữ liệu hết hiệu lực?** Request kết thúc, job hoàn thành, token hết hạn, đơn đóng, hay thời hạn lưu giữ pháp lý kết thúc?
-5. **Độ trễ và tính nhất quán nào được chấp nhận?** Số tiền phải trả cần nhất quán ở thời điểm chốt; biểu đồ thống kê có thể chậm một khoảng thời gian được công bố.
-6. **Ai chịu trách nhiệm cập nhật và xóa?** Định nghĩa chủ sở hữu, ràng buộc giao dịch, sự kiện làm mới, TTL, lưu trữ và xóa dữ liệu cá nhân.
+1. **If this data vanished right now, what happens?** If you only need to recompute a UI suggestion, it is likely derived data. If you lose proof of payment or shipped quantities, it is business data.
+2. **Where is the source of truth?** Explicitly state the table, event log, or external system holding the authoritative record. Do not let two places claim to be the origin without reconciliation rules.
+3. **Can it be accurately reconstructed?** You must have both the source data and the rules, algorithm versions, historical reference data, and required access permissions. "Able to re-run" does not automatically mean "produces the exact old result."
+4. **When does the data expire?** Request completion, job completion, token expiration, order closure, or expiration of legal retention periods?
+5. **What lag and consistency are acceptable?** Payable amounts must be consistent at checkout confirmation; analytics charts can lag within a published window.
+6. **Who is responsible for updating and deleting?** Define the owner, transaction constraints, refresh events, TTL, archival, and personal data deletion.
 
-Bảng sau minh họa các trường hợp thực tế:
+The table below illustrates real-world cases:
 
-| Dữ liệu | Vai trò thường gặp | Cách lưu và xử lý hợp lý |
+| Data | Typical Role | Sound Storage and Handling Approach |
 | --- | --- | --- |
-| Tham số lọc trên trang tìm kiếm | Tạm thời | URL hoặc bộ nhớ của request; không cần ghi DB cho mỗi thao tác. |
-| Tệp import đang được xác thực | Tạm thời, nhưng có thể cần lưu bền vững | Vùng staging riêng; gắn mã job, trạng thái và hạn xóa; chỉ công bố dữ liệu chính thức sau kiểm tra. |
-| Giỏ hàng chưa thanh toán | Tùy cam kết sản phẩm | Có thể tạm thời theo phiên; nếu hứa lưu qua thiết bị/phiên thì phải có cơ chế lưu bền vững và xử lý xung đột. |
-| Đơn hàng và các lần thay đổi trạng thái | Nghiệp vụ | Giao dịch, ràng buộc dữ liệu, phân quyền, audit và sao lưu. |
-| Bản ghi bút toán hoặc hoàn tiền | Nghiệp vụ | Không thay thế bằng số dư cache; cần khả năng đối soát và ghi nhận điều chỉnh. |
-| Số dư tồn kho hiển thị trên trang | Có thể dẫn xuất | Có thể tổng hợp từ biến động và giữ chỗ; thao tác trừ kho phải dựa vào dữ liệu có thẩm quyền với kiểm soát đồng thời. |
-| Chỉ mục tìm kiếm sản phẩm | Dẫn xuất | Đồng bộ qua sự kiện hoặc job; có quy trình rebuild khi lệch. |
-| Báo cáo doanh thu theo ngày | Dẫn xuất | Projection hoặc materialized view; công bố độ trễ, xử lý hủy/hoàn và tái lập theo kỳ. |
-| Mã OTP còn hiệu lực | Tạm thời, nhạy cảm | Lưu tối thiểu, giới hạn thử, TTL ngắn, không ghi nội dung vào log; yêu cầu bảo mật vẫn áp dụng. |
-| Khóa chống gửi trùng yêu cầu thanh toán | Trạng thái vận hành cần bền vững trong một khoảng thời gian | Ghi trạng thái xử lý/kết quả với khóa duy nhất và hạn giữ đủ dài để retry an toàn. |
+| Search page filter parameters | Temporary | URL or request memory; no need to write to DB per action. |
+| Import file under validation | Temporary, yet may need durable storage | Dedicated staging area; attach job ID, status, and cleanup deadline; publish official data only after validation. |
+| Unpaid shopping cart | Depends on product commitment | Can be session-temporary; if promised across devices/sessions, use durable storage and conflict handling. |
+| Order and its state transitions | Business | Transactions, data constraints, access control, auditing, and backups. |
+| Ledger entry or refund record | Business | Do not replace with a cached balance; require reconciliation and adjustment entries. |
+| Stock balance displayed on page | Can be derived | Can aggregate movements and reservations; stock deduction must rely on authoritative data with concurrency control. |
+| Product search index | Derived | Synchronize via events or jobs; have a rebuild procedure when out of sync. |
+| Daily revenue report | Derived | Projection or materialized view; publish lag, handle cancellations/refunds, and rebuild per period. |
+| Active OTP code | Temporary, sensitive | Store minimally, limit attempts, short TTL, never write contents to logs; security requirements still apply. |
+| Payment duplicate-submission key | Operational state needing durability for a window | Store processing state/result with unique key and retention long enough for safe retries. |
 
-**Lưu ý:** một dữ liệu có thể thay đổi vai trò trong vòng đời của nó. Giá dự kiến hiển thị trong giỏ là tạm thời; giá được chốt trong đơn là dữ liệu nghiệp vụ. Bản tổng hợp được tính từ dữ liệu nguồn là dẫn xuất, nhưng nếu chính bản tổng hợp đã được phê duyệt làm chứng từ hoặc căn cứ quyết toán thì phải quản lý nó như hồ sơ nghiệp vụ theo yêu cầu cụ thể.
+**Note:** data can change roles over its lifecycle. Estimated prices shown in a cart are temporary; prices locked in an order are business data. Summaries computed from source data are derived, yet if a summary itself is approved as an accounting voucher or settlement basis, it must be managed as a business record per specific requirements.
 
-## 4. Ranh giới persistence trong Java
+## 4. Persistence Boundaries in Java
 
-### 4.1. Phân biệt đối tượng đang xử lý và trạng thái đã commit
+### 4.1. Distinguishing In-Flight Objects from Committed State
 
-Trong Java, đặt tên và thiết kế kiểu dữ liệu để phản ánh mục đích:
+In Java, name and design types to reflect their purpose:
 
-- `CheckoutCommand` / `ValidatedCheckout`: đầu vào và kết quả kiểm tra đang tồn tại trong request.
-- `Order` / `OrderLine` / `PaymentRecord`: bản ghi nghiệp vụ cần lưu đúng và nhất quán.
-- `DailySalesProjection` / `ProductSearchDocument`: hình chiếu có thể xây dựng từ dữ liệu nguồn.
+- `CheckoutCommand` / `ValidatedCheckout`: input and validation results existing during a request.
+- `Order` / `OrderLine` / `PaymentRecord`: business records requiring accurate and consistent persistence.
+- `DailySalesProjection` / `ProductSearchDocument`: projections buildable from source data.
 
-Đoạn mã sau cho thấy một phép tính **dẫn xuất** từ các dòng hàng mang **giá lịch sử đã chốt**:
+The snippet below shows a **derived** calculation from line items holding **locked historical prices**:
 
 ```java
 import java.math.BigDecimal;
@@ -122,14 +122,14 @@ public final class OrderMath {
 }
 ```
 
-`subtotal` có thể được tính lại **nếu** các dòng hàng và giá tại thời điểm mua vẫn còn nguyên. Nhưng đây chưa phải toàn bộ số tiền thanh toán: vận chuyển, thuế, giảm giá và quy tắc làm tròn có thể khiến `payableTotal` khác `subtotal`. Khi xác nhận đơn, ứng dụng cần chốt và lưu các thành phần giá quan trọng cùng tổng tiền cuối cùng, theo hợp đồng nghiệp vụ.
+`subtotal` can be recomputed **if** the line items and prices at purchase time remain intact. Yet this is not the entire payable amount: shipping, taxes, discounts, and rounding rules can make `payableTotal` differ from `subtotal`. When confirming an order, the application must lock and persist key pricing components alongside the final total per the business contract.
 
-### 4.2. Lược đồ lưu nguồn và hình chiếu
+### 4.2. Schema Storing Source and Projection
 
-Ví dụ dùng cú pháp PostgreSQL. Mục đích là chỉ ra sự khác nhau giữa bảng nguồn và bảng dẫn xuất; hệ thống thật cần thêm các ràng buộc phù hợp với yêu cầu cụ thể.
+The example uses PostgreSQL syntax. Its purpose is to highlight the difference between source tables and derived tables; production systems must add constraints tailored to specific requirements.
 
 ```sql
--- Nguồn nghiệp vụ: các giá trị đã chốt cho đơn hàng.
+-- Business source: finalized values for the order.
 CREATE TABLE orders (
     order_id        UUID PRIMARY KEY,
     customer_id     UUID NOT NULL,
@@ -150,7 +150,7 @@ CREATE TABLE order_lines (
     PRIMARY KEY (order_id, line_no)
 );
 
--- Hình chiếu: có quy trình xây lại từ dữ liệu nghiệp vụ.
+-- Projection: has a rebuild procedure from business data.
 CREATE TABLE daily_order_summary (
     report_date          DATE NOT NULL,
     currency             CHAR(3) NOT NULL,
@@ -161,164 +161,164 @@ CREATE TABLE daily_order_summary (
 );
 ```
 
-Bảng `daily_order_summary` **không được mặc định là nơi quyết định** một khách hàng đã trả bao nhiêu. Dữ liệu nguồn phải được đối soát theo trạng thái đơn, hoàn tiền, hủy và múi giờ báo cáo. Chọn chỉ mục cho truy vấn thực tế: ví dụ truy vấn báo cáo theo ngày có thể cần chỉ mục phù hợp trên trạng thái và thời điểm, nhưng không nên thêm chỉ mục chỉ vì bảng là “nghiệp vụ” hay “dẫn xuất”.
+The `daily_order_summary` table **must not be assumed to be the deciding record** for how much a customer paid. Source data must be reconciled by order status, refunds, cancellations, and reporting time zone. Choose indexes for real queries: for example, daily reporting queries may need appropriate indexes on status and timestamp, but do not add indexes merely because a table is "business" or "derived."
 
-Với dữ liệu nghiệp vụ, dùng khóa chính/ngoại, `UNIQUE`, `CHECK` và giao dịch để ngăn các trạng thái không hợp lệ. Với projection, ưu tiên khóa định danh đúng đơn vị tổng hợp và cơ chế cập nhật có thể chạy lặp an toàn.
+For business data, use primary/foreign keys, `UNIQUE`, `CHECK`, and transactions to prevent invalid states. For projections, favor identifiers matching the aggregation unit and safely repeatable update mechanisms.
 
-### 4.3. Giao dịch và outbox
+### 4.3. Transactions and Outbox
 
-Khi xác nhận đơn hàng, việc lưu đơn và thông điệp yêu cầu cập nhật hệ thống khác phải có quan hệ nhất quán. Nếu ghi DB thành công nhưng tiến trình chết trước khi gửi sự kiện, báo cáo hoặc hệ thống xử lý sau đó có thể bỏ sót đơn. Mô hình **transactional outbox** xử lý vấn đề bằng cách lưu sự kiện dự kiến phát đi trong **cùng giao dịch** với dữ liệu nghiệp vụ:
+When confirming an order, persisting the order and the message requesting updates to other systems must have a consistent relationship. If the DB write succeeds yet the process dies before emitting the event, reports or downstream systems may miss the order. The **transactional outbox** pattern solves this by storing the intended outgoing event in the **same transaction** as the business data:
 
 ```text
 BEGIN TRANSACTION
-    Kiểm tra và khóa/đối chiếu điều kiện cần thiết
-    Ghi orders và order_lines
-    Ghi outbox_events với event_id duy nhất
+    Check and lock/reconcile required conditions
+    Write orders and order_lines
+    Write outbox_events with unique event_id
 COMMIT
 
-Worker đọc outbox_events và gửi sự kiện
-Consumer cập nhật projection theo cách idempotent
-Đánh dấu sự kiện đã xử lý / lưu trạng thái gửi
+Worker reads outbox_events and dispatches events
+Consumer updates projections idempotently
+Mark event processed / save delivery status
 ```
 
-Cần chấp nhận rằng worker có thể gửi cùng một sự kiện hơn một lần khi retry. Consumer nên nhận diện `event_id` đã xử lý, hoặc áp dụng thao tác cập nhật có khóa/phiên bản thích hợp. Chỉ gửi sự kiện sau khi dữ liệu nguồn đã commit; không coi cache hay projection cập nhật thành công là điều kiện để công nhận đơn đã tạo.
+You must accept that a worker can deliver the same event more than once upon retry. Consumers should track processed `event_id` values or apply appropriately keyed/versioned updates. Emit events only after source data commits; do not treat successful cache or projection updates as a precondition for acknowledging order creation.
 
-Ví dụ cấu trúc một service theo Spring (mã minh họa; các interface phụ thuộc ứng dụng):
+Example Spring-style service structure (illustrative code; interfaces depend on the application):
 
 ```java
 @Transactional
 public CheckoutResult placeOrder(CheckoutCommand command) {
-    ValidatedCheckout input = validator.validate(command); // Tạm thời
+    ValidatedCheckout input = validator.validate(command); // Temporary
 
     Order order = checkoutPolicy.createConfirmedOrder(input);
-    // Phải đối chiếu tồn kho/giá và kiểm soát tranh chấp trong giao dịch.
-    orderRepository.save(order);                          // Nghiệp vụ
+    // Must reconcile inventory/pricing and control contention within the transaction.
+    orderRepository.save(order);                          // Business
 
-    outboxRepository.save(OrderConfirmed.from(order));    // Cùng transaction
+    outboxRepository.save(OrderConfirmed.from(order));    // Same transaction
     return new CheckoutResult(order.id(), order.payableTotal());
 }
 ```
 
-`@Transactional` giúp nhóm các thao tác database do transaction manager quản lý; nó **không tự động** biến API gọi hệ thống ngoài thành một phần của giao dịch. Đặt logic mạng ngoài giao dịch, phối hợp bằng outbox hoặc quy trình bù trừ. Với thao tác thanh toán hay đặt đơn có retry, dùng thêm **idempotency key** và ràng buộc duy nhất để tránh tạo hai đơn do request bị gửi lại.
+`@Transactional` groups database operations managed by the transaction manager; it **does not automatically** make external API calls part of the transaction. Keep network logic outside the transaction, coordinating via outbox or compensating workflows. For retryable payment or order-placement operations, also use an **idempotency key** and unique constraint to avoid creating duplicate orders on re-sent requests.
 
-## 5. Quản lý vòng đời cho từng nhóm
+## 5. Lifecycle Management for Each Category
 
-Một vòng đời thường có các giai đoạn: **tiếp nhận → xác thực → ghi nhận → sử dụng → cập nhật/tái tạo → lưu trữ → xóa**. Không phải dữ liệu nào cũng đi qua tất cả giai đoạn.
+A lifecycle commonly includes stages: **intake → validation → recording → usage → update/regeneration → archival → deletion**. Not every piece of data goes through every stage.
 
-| Hoạt động | Dữ liệu tạm thời | Dữ liệu nghiệp vụ | Dữ liệu dẫn xuất |
+| Activity | Temporary Data | Business Data | Derived Data |
 | --- | --- | --- | --- |
-| Tạo | Khi bắt đầu request/job/phiên. | Khi một hành động hoặc sự kiện có ý nghĩa nghiệp vụ được chấp nhận. | Khi nguồn được tổng hợp, lập chỉ mục hoặc cache. |
-| Cập nhật | Theo tiến độ tác vụ; thường có hạn hiệu lực. | Theo quy tắc trạng thái, giao dịch và kiểm soát đồng thời. | Theo sự kiện, lịch chạy hoặc khi đọc. |
-| Xử lý lỗi | Thử lại, tiếp tục job từ checkpoint hoặc xóa staging an toàn. | Rollback khi chưa commit; khi đã commit phải đối soát, bù trừ, phục hồi. | Xây lại từ nguồn, đồng bộ lại phần bị lệch. |
-| Lưu giữ | TTL hoặc chính sách dọn theo trạng thái job. | Theo yêu cầu nghiệp vụ, kiểm toán, pháp lý và quyền riêng tư. | Theo giá trị sử dụng, chi phí tái tạo và độ mới cần thiết. |
-| Khôi phục | Chỉ cần nếu quy trình đòi hỏi tiếp tục sau sự cố. | Bắt buộc có chiến lược backup/restore, RPO/RTO phù hợp. | Có thể rebuild, nhưng đôi khi vẫn sao lưu để giảm thời gian phục hồi. |
+| Creation | At start of request/job/session. | When a meaningful business action or event is accepted. | When source data is aggregated, indexed, or cached. |
+| Update | Per task progress; usually has an expiration. | Per state rules, transactions, and concurrency control. | Per events, schedules, or on read. |
+| Error handling | Retry, resume job from checkpoint, or safely clean staging. | Rollback before commit; after commit, reconcile, compensate, and recover. | Rebuild from source; resynchronize drifted portions. |
+| Retention | TTL or cleanup policy tied to job state. | Per business, audit, legal, and privacy requirements. | Per usage value, rebuild cost, and required freshness. |
+| Recovery | Needed only if the process requires resuming after incidents. | Requires backup/restore strategy and suitable RPO/RTO. | Can rebuild, though sometimes still backed up to reduce recovery time. |
 
-### Tạm thời không đồng nghĩa với không cần thiết
+### Temporary Does Not Mean Unnecessary
 
-Một job xử lý tệp lớn có thể lưu **checkpoint** và tệp staging trong ổ đĩa hoặc object storage. Dữ liệu này vẫn mang tính tạm thời vì phục vụ một lần nhập liệu; tuy nhiên, nếu tác vụ cần tiếp tục sau mất điện thì nó phải đủ bền vững trong thời gian job chạy.
+A job processing large files may save **checkpoints** and staging files on disk or object storage. This data remains temporary in nature because it serves a single import run; however, if the task must resume after a power loss, it must be durable enough for the job's duration.
 
-Hãy quy định rõ:
+Explicitly specify:
 
-- Định danh tác vụ và chủ sở hữu của dữ liệu staging.
-- Thời điểm hết hạn hoặc điều kiện dọn sau khi job thành công, thất bại hay bị hủy.
-- Chính sách retry, checkpoint và xử lý tệp dở dang.
-- Cách không để dữ liệu chưa được xác thực xuất hiện trong bảng nghiệp vụ chính thức.
+- Task identifier and owner of the staging data.
+- Expiration time or cleanup conditions after the job succeeds, fails, or is cancelled.
+- Retry, checkpoint, and partial-file handling policies.
+- How unvalidated data is prevented from appearing in official business tables.
 
-TTL chỉ là cơ chế dọn dẹp; nếu dữ liệu quan trọng bị gắn TTL sai, nó vẫn có thể bị xóa khi còn cần thiết.
+TTL is only a cleanup mechanism; if important data gets an incorrect TTL, it can still be deleted while still needed.
 
-### Dữ liệu nghiệp vụ cần lịch sử và kiểm soát thay đổi
+### Business Data Needs History and Change Control
 
-Đối với đơn hàng, chuyển trạng thái từ `CREATED` sang `PAID` có thể yêu cầu điều kiện tiên quyết, version hoặc khóa dòng. Hai tác vụ song song không được cùng xác nhận hết hàng cuối cùng nếu điều đó vi phạm quy tắc tồn kho.
+For orders, transitioning from `CREATED` to `PAID` may require preconditions, versions, or row locks. Two concurrent tasks must not both confirm the last unit of stock if doing so violates inventory rules.
 
-Các kỹ thuật thường sử dụng:
+Commonly used techniques:
 
-- **Transaction** để commit nhiều thay đổi liên quan như một đơn vị.
-- **Optimistic locking** với cột `version` hoặc khóa thích hợp để xử lý ghi đồng thời.
-- **Ràng buộc DB** để không phụ thuộc hoàn toàn vào kiểm tra ở tầng Java.
-- **Nhật ký sự kiện/audit** đối với thay đổi cần truy vết; một bản ghi audit có thể là dữ liệu nghiệp vụ quan trọng, không phải cache.
-- **Sao lưu và thử khôi phục** theo mục tiêu RPO (mức mất dữ liệu chấp nhận được) và RTO (thời gian phục hồi).
+- **Transactions** to commit related changes as a unit.
+- **Optimistic locking** with a `version` column or suitable locks to handle concurrent writes.
+- **DB constraints** so correctness does not rely solely on Java-layer checks.
+- **Event/audit logs** for traceable changes; an audit record can itself be critical business data, not a cache.
+- **Backups and restore tests** aligned with RPO (acceptable data loss) and RTO (recovery time) targets.
 
-Tránh sửa đè lịch sử nếu nghiệp vụ đòi hỏi dấu vết: hoàn tiền thường được ghi nhận bằng giao dịch hoàn hoặc bút toán điều chỉnh, không bằng việc xóa thanh toán ban đầu.
+Avoid overwriting history when business rules require an audit trail: refunds are typically recorded via refund transactions or adjustment entries rather than deleting the original payment.
 
-### Dữ liệu dẫn xuất cần hợp đồng đồng bộ
+### Derived Data Needs a Synchronization Contract
 
-Ba chiến lược phổ biến:
+Three common strategies:
 
-| Cách tạo/làm mới | Phù hợp với | Đánh đổi |
+| Creation/Refresh Approach | Best Suited For | Trade-offs |
 | --- | --- | --- |
-| **Tính khi đọc** | Tổng hợp nhỏ, ít request, cần rất mới. | Chi phí truy vấn lặp lại; dễ chậm khi dữ liệu tăng. |
-| **Cập nhật khi nguồn thay đổi** (sự kiện/outbox) | Chỉ mục tìm kiếm, dashboard có yêu cầu cập nhật thường xuyên. | Có độ trễ và xử lý sự kiện trùng/lệch thứ tự. |
-| **Tái tạo định kỳ hoặc theo yêu cầu** | Báo cáo theo kỳ, sửa dữ liệu lịch sử, phục hồi khi projection lệch. | Dùng tài nguyên nền; có khoảng trễ giữa các lần rebuild. |
+| **Compute on read** | Small aggregations, low request volume, very high freshness needed. | Repeated query cost; degrades easily as data grows. |
+| **Update on source change** (events/outbox) | Search indexes, dashboards needing frequent updates. | Introduces lag and handling for duplicate/out-of-order events. |
+| **Periodic or on-demand rebuild** | Periodic reports, fixing historical data, recovering drifted projections. | Uses background resources; lag exists between rebuild runs. |
 
-Bất kỳ chiến lược nào cũng nên định nghĩa:
+Any strategy should define:
 
-- **Độ mới:** hiển thị `refreshed_at` và mức trễ được chấp nhận; khi không đạt, giao diện có thể cảnh báo dữ liệu chưa cập nhật.
-- **Tính idempotent:** chạy lại cùng sự kiện không được đếm doanh thu hai lần.
-- **Thứ tự sự kiện:** thay đổi trạng thái cũ không được ghi đè phiên bản mới; lưu offset/sequence/version khi cần.
-- **Đường tái tạo:** có thể xóa và xây lại projection từ nguồn hoặc từ log sự kiện đáng tin cậy.
-- **Đối soát:** định kỳ so tổng hợp với nguồn nghiệp vụ, đặc biệt sau sự cố hoặc đổi quy tắc tính.
+- **Freshness:** display `refreshed_at` and acceptable lag; when exceeded, the UI can warn that data may be stale.
+- **Idempotency:** re-processing the same event must not count revenue twice.
+- **Event ordering:** older state changes must not overwrite newer versions; store offset/sequence/version as needed.
+- **Rebuild path:** ability to drop and rebuild the projection from the source or a reliable event log.
+- **Reconciliation:** periodically compare summaries against the business source, especially after incidents or calculation rule changes.
 
-Không phải lúc nào projection cũng tái tạo được y hệt: nguồn đã bị xóa, sự kiện thiếu, dữ liệu tham chiếu đổi hoặc thuật toán lịch sử không còn có thể khiến kết quả khác. Vì thế phải kiểm tra **khả năng tái tạo thực tế**, thay vì chỉ gắn nhãn “dẫn xuất”.
+Projections cannot always be reconstructed identically: deleted sources, missing events, changed reference data, or retired historical algorithms can yield different results. You must therefore verify **actual reconstructibility**, rather than merely labeling data as "derived."
 
-## 6. Điều gì xảy ra khi có sự cố?
+## 6. What Happens When Things Go Wrong?
 
-| Tình huống | Hành vi đúng cần thiết |
+| Scenario | Correct Required Behavior |
 | --- | --- |
-| Tiến trình Java chết trước khi commit đơn | Rollback giao dịch; dữ liệu request trong RAM có thể mất. Client có thể gửi lại bằng mã idempotency. |
-| DB commit thành công nhưng response HTTP bị mất | Client retry không được tạo thêm đơn thứ hai; tra cứu theo idempotency key hoặc định danh yêu cầu. |
-| Đơn đã lưu nhưng worker báo cáo tạm ngừng | Đơn vẫn là nguồn chân lý; outbox tồn đọng được xử lý sau, projection thể hiện độ trễ. |
-| Cache hiển thị số lượng tồn kho cũ | Không dựa vào cache để chấp nhận một giao dịch có tranh chấp; xác thực tồn kho tại nguồn trước commit. |
-| Bảng tổng hợp ngày bị sai do xử lý sự kiện trùng | Xây lại từ nguồn và sửa consumer để khử trùng/kiểm soát thứ tự; đối soát trước khi công bố. |
-| Mất dữ liệu nghiệp vụ vì lỗi ổ đĩa hoặc thao tác sai | Phục hồi từ backup/WAL theo quy trình đã diễn tập; đánh giá mức mất dữ liệu và thời gian phục hồi. |
-| Job import chết giữa chừng | Tiếp tục từ checkpoint hoặc rollback phần chưa công bố; dọn staging theo chính sách, không để dữ liệu nhập dở thành bản ghi chính thức. |
+| Java process dies before order commit | Roll back transaction; in-RAM request data may be lost. Client can resubmit using idempotency key. |
+| DB commit succeeds but HTTP response is lost | Client retry must not create a second order; look up by idempotency key or request identifier. |
+| Order saved but reporting worker temporarily down | Order remains the source of truth; outbox backlog drains later, projection reflects lag. |
+| Cache shows stale inventory count | Never rely on cache to accept a contested transaction; verify stock at source before commit. |
+| Daily summary table wrong due to duplicate event processing | Rebuild from source and fix consumer deduplication/ordering; reconcile before publishing. |
+| Business data lost due to disk failure or operator error | Restore from backup/WAL per drilled procedure; assess data loss and recovery time. |
+| Import job dies mid-run | Resume from checkpoint or roll back unpublished portion; clean staging per policy without promoting partial import data to official records. |
 
-Một hệ thống chỉ backup cơ sở dữ liệu nhưng chưa từng **thử restore** chưa chứng minh được khả năng phục hồi. Tương tự, câu “có thể tính lại báo cáo” chỉ có giá trị khi đã kiểm tra nguồn, phiên bản quy tắc và thời gian rebuild đáp ứng yêu cầu.
+A system that merely backs up its database without ever **testing restore** has not proven recoverability. Similarly, saying "we can recompute reports" is only valid once you verify that sources, rule versions, and rebuild times meet requirements.
 
-## 7. Bảo mật, lưu giữ và xóa dữ liệu
+## 7. Security, Retention, and Data Deletion
 
-Phân nhóm theo vai trò **không thay thế** phân loại bảo mật. Mật khẩu, token, địa chỉ giao hàng, thông tin cá nhân hoặc dữ liệu thanh toán vẫn phải được bảo vệ khi nằm trong request, log, cache, tệp staging hay bảng chính thức.
+Role-based classification **does not replace** security classification. Passwords, tokens, shipping addresses, personal information, or payment data must still be protected whether in requests, logs, caches, staging files, or official tables.
 
-- **Dữ liệu tạm thời:** thu thập tối thiểu, giới hạn quyền đọc, xóa đúng hạn; tránh ghi request nhạy cảm ra log để một bản sao “tạm thời” trở thành dữ liệu lưu lâu không kiểm soát.
-- **Dữ liệu nghiệp vụ:** phân quyền theo vai trò, mã hóa khi thích hợp, audit truy cập/chỉnh sửa, chính sách retention và archive; việc xóa phải phù hợp nghĩa vụ lưu hồ sơ và yêu cầu quyền riêng tư.
-- **Dữ liệu dẫn xuất:** thực thi quyền truy cập tương đương dữ liệu nguồn; lan truyền cập nhật và xóa đến cache, index, bản xuất và báo cáo liên quan. Projection không được trở thành lối đi vòng qua chính sách bảo mật của nguồn.
+- **Temporary data:** minimize collection, restrict read permissions, delete on time; avoid logging sensitive requests so a "temporary" copy does not turn into uncontrolled long-lived storage.
+- **Business data:** role-based access control, appropriate encryption, access/modification auditing, retention and archival policies; deletion must align with recordkeeping obligations and privacy requirements.
+- **Derived data:** enforce access rights equivalent to source data; propagate updates and deletions to related caches, indexes, exports, and reports. Projections must not become a bypass around source security policies.
 
-Đặt chính sách xóa theo *vòng đời*, ví dụ: xóa tệp import sau khi hoàn tất và hết thời gian hỗ trợ; ẩn hoặc lưu trữ đơn đã đóng theo chính sách; làm mới chỉ mục khi thông tin khách hàng được chỉnh sửa. Đừng quên backup, bản xuất và hệ thống downstream: cần quy trình riêng để đáp ứng thời hạn lưu giữ và yêu cầu xóa phù hợp.
+Set deletion policies by *lifecycle*, for example: delete import files after completion and expiration of the support window; hide or archive closed orders per policy; refresh indexes when customer details are updated. Do not forget backups, exports, and downstream systems: separate procedures are needed to meet retention limits and valid deletion requests.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**1. Đồng nhất “đang ở trong RAM” với “tạm thời”.** Một thay đổi tồn kho có ý nghĩa nghiệp vụ có thể đang ở trong RAM trước commit. Nếu yêu cầu đã được xác nhận thành công mà chưa lưu bền vững, đó là lỗi thiết kế giao dịch.
+**1. Equating "in RAM" with "temporary."** A business-significant inventory change may sit in RAM before commit. If a request is confirmed as successful before durable persistence, that is a transaction design bug.
 
-**2. Đồng nhất “có trong database” với “dữ liệu nghiệp vụ”.** Cache, bảng tổng hợp hay staging vẫn có thể nằm trong database, với retention và quy trình phục hồi khác nhau.
+**2. Equating "in the database" with "business data."** Caches, summary tables, or staging data can also live in a database, with different retention and recovery procedures.
 
-**3. Chỉ giữ dữ liệu đã tính tổng, bỏ mất thành phần lịch sử.** Số tiền cuối không đủ để giải thích chi tiết từng dòng, thuế và chiết khấu. Lưu đủ snapshot nghiệp vụ cần thiết để đối soát.
+**3. Keeping only totals and discarding historical components.** A final total cannot explain individual lines, taxes, and discounts. Persist enough business snapshot data for reconciliation.
 
-**4. Dùng dữ liệu hiện tại để viết lại quá khứ.** Cập nhật giá sản phẩm hôm nay không được làm hóa đơn cũ thay đổi. Bất cứ dữ liệu tham chiếu nào phải được chốt tại thời điểm cam kết đều cần snapshot hoặc phiên bản lịch sử.
+**4. Using current data to rewrite the past.** Updating a product price today must not alter old invoices. Any reference data that must be frozen at commitment time requires a snapshot or historical version.
 
-**5. Coi dữ liệu dẫn xuất luôn mới và luôn đúng.** Eventual consistency, lỗi consumer và sự kiện gửi trùng có thể tạo sai lệch. Cần giới hạn độ trễ, đối soát và khả năng rebuild.
+**5. Assuming derived data is always fresh and always accurate.** Eventual consistency, consumer bugs, and duplicate events can introduce drift. You need bounded lag, reconciliation, and rebuild capability.
 
-**6. Xem dữ liệu tạm thời là vô hại.** Tệp import, session và log có thể chứa thông tin nhạy cảm, hoặc gây quá tải lưu trữ nếu không có chính sách dọn.
+**6. Treating temporary data as harmless.** Import files, sessions, and logs can hold sensitive data or cause storage bloat without a cleanup policy.
 
-**7. Để nhiều nơi cùng ghi nguồn nghiệp vụ.** Nếu bảng đơn hàng, cache và dịch vụ báo cáo đều có quyền tự quyết trạng thái thanh toán, xung đột rất khó xử lý. Phải xác định nơi được phép ghi, quy tắc lan truyền và cơ chế sửa sai.
+**7. Letting multiple places write to the business source.** If the orders table, cache, and reporting service all independently decide payment status, conflicts become very hard to resolve. Establish write ownership, propagation rules, and remediation mechanisms.
 
-## 9. Áp dụng vào thiết kế một tính năng
+## 9. Applying This to Feature Design
 
-Với yêu cầu “khách có thể lưu giỏ hàng, đặt hàng, xem lịch sử và xem số liệu bán hàng”, có thể thiết kế như sau:
+For a requirement that "customers can save carts, place orders, view order history, and view sales figures," you can design as follows:
 
-| Nhu cầu | Dữ liệu cần giữ | Quyết định persistence |
+| Need | Data to Keep | Persistence Decision |
 | --- | --- | --- |
-| Lưu giỏ hàng giữa các phiên | Các dòng giỏ và phiên bản chỉnh sửa, đến khi hết hạn/được chuyển thành đơn. | Lưu bền vững theo tài khoản; xác thực lại giá và tồn kho lúc checkout. |
-| Đặt hàng thành công | Order ID, snapshot dòng hàng, giá/tax/chiết khấu đã chốt, trạng thái và lịch sử thay đổi cần truy vết. | Transaction, constraints, concurrency control, backup và idempotency. |
-| Hiển thị lịch sử đơn | Truy vấn từ nguồn nghiệp vụ hoặc read model. | Nếu dùng read model, có độ trễ/đường sửa sai; nguồn nghiệp vụ quyết định khi tranh chấp. |
-| Thống kê theo ngày | Tổng hợp theo kỳ, đơn vị tiền và điều kiện trạng thái/hoàn tiền. | Projection có `refreshed_at`, đối soát và có thể rebuild. |
-| Nhập sản phẩm hàng loạt | Tệp upload, kết quả kiểm tra, checkpoint. | Staging có kiểm soát quyền, trạng thái job và hạn xóa. |
+| Save cart across sessions | Cart lines and edit version until expired/converted to an order. | Persist durably per account; re-validate prices and stock at checkout. |
+| Successful order placement | Order ID, line-item snapshots, locked prices/tax/discounts, status, and traceable change history. | Transactions, constraints, concurrency control, backups, and idempotency. |
+| Display order history | Query from business source or read model. | If using a read model, account for lag/repair path; business source is authoritative in disputes. |
+| Daily statistics | Aggregations by period, currency, and status/refund rules. | Projection with `refreshed_at`, reconciliation, and rebuildability. |
+| Bulk product import | Uploaded file, validation results, checkpoints. | Access-controlled staging, job state, and cleanup deadline. |
 
-Một thiết kế đủ rõ cần trả lời được các câu hỏi kiểm tra sau:
+A sufficiently clear design must answer these verification questions:
 
-- Nếu xóa toàn bộ cache và bảng báo cáo, dữ liệu nào dùng để xây lại? Việc xây lại mất bao lâu?
-- Nếu HTTP timeout ngay sau commit, lần retry có tạo đơn trùng không?
-- Khi thay đổi giá hoặc địa chỉ mặc định, thông tin nào của đơn cũ phải giữ nguyên?
-- Khi hai người cùng mua món hàng cuối, ràng buộc nào quyết định giao dịch hợp lệ?
-- Khi khách yêu cầu xóa thông tin cá nhân theo chính sách áp dụng, những bản sao nào phải được xử lý?
-- Sau mất máy chủ, mục tiêu mất dữ liệu tối đa và thời gian phục hồi được chứng minh bằng cách nào?
+- If all caches and reporting tables are wiped, what data is used to rebuild them? How long does rebuilding take?
+- If HTTP times out right after commit, will a retry create a duplicate order?
+- When product prices or default addresses change, which details of old orders must remain untouched?
+- When two people buy the last item simultaneously, which constraint decides the valid transaction?
+- When a customer requests deletion of personal data under applicable policy, which copies must be processed?
+- After losing a server, how are maximum data loss and recovery time proven?
 
-Phân biệt đúng ba vai trò dữ liệu giúp kiến trúc persistence của Java vừa **bảo toàn sự thật nghiệp vụ**, vừa **linh hoạt tái tạo kết quả tính toán**, đồng thời **dọn được trạng thái trung gian** khi không còn giá trị. Từ đó mới có cơ sở lựa chọn mô hình dữ liệu, giao dịch, cô lập, chỉ mục, cache, sao lưu và chiến lược phát triển schema phù hợp.
+Properly distinguishing the three data roles keeps Java persistence architectures able to **preserve business truth**, **flexibly recompute derived results**, and **clean up intermediate state** when it loses value. From there, you have a sound basis for choosing data models, transactions, isolation, indexes, caches, backups, and schema evolution strategies.

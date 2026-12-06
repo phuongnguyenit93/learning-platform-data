@@ -1,31 +1,31 @@
-# Từ chối cấu trúc lặp bất thường và tài liệu gây tiêu tốn tài nguyên
+# Rejecting Abnormal Repeated Structures and Resource-Exhausting Documents
 
-JSON là định dạng văn bản linh hoạt, nhưng một request JSON hợp lệ về cú pháp vẫn có thể gây hại cho ứng dụng nếu nó quá lớn, lồng quá sâu hoặc chứa quá nhiều phần tử lặp lại. Một payload có thể buộc server cấp phát bộ nhớ lớn, tạo object graph khổng lồ, tiêu tốn CPU khi parse/validate hoặc làm cạn thread và tài nguyên I/O.
+JSON is a flexible text format, yet a syntactically valid JSON request can still harm an application if it is too large, nested too deeply, or contains excessive repeated elements. A payload can force the server to allocate massive memory, build huge object graphs, burn CPU during parsing/validation, or exhaust threads and I/O resources.
 
-Trong Jackson, có thể giảm rủi ro bằng cách kết hợp các lớp bảo vệ:
+In Jackson, you can mitigate these risks by combining layers of protection:
 
-- Bật kiểm tra duplicate field nếu hợp đồng không cho phép tên property lặp.
-- Đặt giới hạn parser cho độ sâu nesting, độ dài string và number bằng `StreamReadConstraints`.
-- Giới hạn kích thước request ở gateway/server và đếm byte thực nhận, kể cả khi body được truyền theo chunk.
-- Giới hạn số phần tử array, số property và tổng lượng dữ liệu ở tầng ứng dụng khi parser constraint không bao phủ trực tiếp.
-- Dùng Streaming API để xử lý dữ liệu lớn theo từng phần tử thay vì materialize toàn bộ document thành cây hoặc collection.
-- Đặt timeout, giới hạn tốc độ và giới hạn sau giải nén để chống request chậm hoặc payload nén phình lớn.
+- Enable duplicate field detection if the contract forbids repeated property names.
+- Configure parser limits for nesting depth, string length, and number length via `StreamReadConstraints`.
+- Limit request size at the gateway/server and count actual bytes received, even with chunked transfer bodies.
+- Limit array element counts, property counts, and total data volume at the application layer where parser constraints do not apply directly.
+- Use the Streaming API to process large datasets element by element instead of materializing the whole document into a tree or collection.
+- Apply timeouts, rate limits, and post-decompression limits to defend against slow requests or compressed payloads that expand dramatically.
 
-Không có một feature đơn lẻ nào biến mọi JSON đầu vào thành an toàn. Cần xác định giới hạn theo hợp đồng API, cấu hình parser trước khi dùng mapper và kiểm soát tài nguyên ở cả tầng HTTP lẫn tầng xử lý nghiệp vụ.
+No single feature makes every JSON input safe. Define limits according to your API contract, configure parsers before using mappers, and govern resources across both the HTTP layer and business processing layer.
 
-## 1. JSON hợp lệ vẫn có thể là input nguy hiểm
+## 1. Valid JSON Can Still Be Dangerous Input
 
-Jackson kiểm tra cú pháp JSON và chuyển đổi dữ liệu. Nhưng cú pháp hợp lệ không đồng nghĩa với payload có kích thước hoặc cấu trúc phù hợp để xử lý.
+Jackson checks JSON syntax and converts data. However, valid syntax does not mean a payload has a safe size or structure to process.
 
-Ví dụ một object lồng sâu:
+Example of a deeply nested object:
 
 ```json
 {"a":{"a":{"a":{"a":{"a":{"a":{}}}}}}}
 ```
 
-Một cấu trúc như vậy có thể tiếp tục lồng hàng nghìn tầng. Nếu ứng dụng dùng recursive deserializer, validation đệ quy hoặc tạo object graph tương ứng, stack và CPU có thể bị tiêu tốn đáng kể.
+Such a structure can keep nesting thousands of levels deep. If the application uses recursive deserializers, recursive validation, or builds an equivalent object graph, stack and CPU consumption can spike substantially.
 
-Một array rất lớn cũng có thể gây áp lực bộ nhớ:
+A huge array can also create memory pressure:
 
 ```json
 {
@@ -37,27 +37,27 @@ Một array rất lớn cũng có thể gây áp lực bộ nhớ:
 }
 ```
 
-Đoạn ví dụ chỉ có ba phần tử, nhưng một request có thể chứa hàng triệu phần tử tương tự. Nếu DTO khai báo `List<Item>` hoặc ứng dụng đọc toàn bộ thành `JsonNode`, Jackson sẽ tạo và giữ nhiều object/node cho đến khi xử lý xong.
+The snippet shows only three elements, yet a request can carry millions of similar elements. If the DTO declares `List<Item>` or the application reads everything into `JsonNode`, Jackson allocates and holds huge numbers of objects/nodes until processing finishes.
 
-Các dạng payload cần giới hạn gồm:
+Payload shapes requiring limits include:
 
-| Dạng input | Rủi ro |
-| --- | --- |
-| Object/array lồng rất sâu | Stack overflow, chi phí traversal và validation cao |
-| Array có quá nhiều phần tử | Tạo collection lớn, tăng heap và thời gian xử lý |
-| Object có quá nhiều property | Tăng số token, map entry và chi phí binding |
-| String hoặc tên field rất dài | Cấp phát buffer lớn, tăng CPU và bộ nhớ |
-| Number token cực dài | Tốn thời gian parse và tạo số lớn |
-| Duplicate field | Các consumer có thể hiểu giá trị khác nhau; có thể bị khai thác để vượt kiểm tra |
-| Document tổng thể quá lớn | Tốn băng thông, bộ nhớ, thời gian parse và log |
-| Body nén phình rất lớn sau giải nén | Vượt giới hạn bộ nhớ dù kích thước truyền tải nhỏ |
-| Request gửi rất chậm | Giữ kết nối và tài nguyên server trong thời gian dài |
+| Input Pattern | Risk |
+|---|---|
+| Very deeply nested objects/arrays | Stack overflow, high traversal and validation cost |
+| Arrays with excessive elements | Large collection allocation, high heap usage and processing time |
+| Objects with excessive properties | Increased token counts, map entries, and binding cost |
+| Very long strings or field names | Large buffer allocations, increased CPU and memory |
+| Extremely long number tokens | High parsing cost and expensive large-number creation |
+| Duplicate fields | Consumers may interpret different values; exploitable to bypass checks |
+| Oversized overall document | Consumes bandwidth, memory, parse time, and log capacity |
+| Compressed body expanding dramatically | Exceeds memory limits despite small wire size |
+| Very slow request delivery | Holds connections and server resources open for long durations |
 
-JSON chuẩn biểu diễn dữ liệu dạng cây, không có tham chiếu object hay vòng lặp như Java object graph. “Cấu trúc lặp bất thường” trong JSON thường thể hiện qua duplicate property names, nhiều container lồng nhau hoặc rất nhiều phần tử giống nhau; không phải một reference cycle được mã hóa trực tiếp trong JSON.
+Standard JSON represents tree-structured data without object references or cycles like Java object graphs. "Abnormal repeated structures" in JSON typically manifest as duplicate property names, deeply nested containers, or vast numbers of identical elements—not reference cycles encoded directly in JSON.
 
-## 2. Từ chối tên property trùng lặp
+## 2. Reject Duplicate Property Names
 
-Một JSON object có thể xuất hiện cùng tên property nhiều lần:
+A JSON object can list the same property name multiple times:
 
 ```json
 {
@@ -66,9 +66,9 @@ Một JSON object có thể xuất hiện cùng tên property nhiều lần:
 }
 ```
 
-Đây là input nguy hiểm vì các parser hoặc hệ thống trung gian có thể xử lý khác nhau. Một consumer có thể giữ giá trị đầu, consumer khác giữ giá trị cuối, hoặc một hệ thống có thể từ chối. Nếu gateway kiểm tra `role` theo giá trị đầu nhưng service phía sau dùng giá trị cuối, hai tầng có thể đưa ra quyết định khác nhau.
+This input is dangerous because different parsers or intermediary systems may handle it differently. One consumer might keep the first value, another the last value, or another might reject it. If a gateway checks `role` using the first value while the backend service uses the last value, the two layers can reach different decisions.
 
-Khi hợp đồng API yêu cầu mỗi object chỉ có một property cho mỗi tên, hãy bật strict duplicate detection ở parser:
+When the API contract requires each object to have at most one property per name, enable strict duplicate detection in the parser:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -79,7 +79,7 @@ JsonFactory factory = JsonFactory.builder()
         .build();
 ```
 
-Tạo mapper dùng factory đó:
+Create the mapper with that factory:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -87,7 +87,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Khi parser gặp một tên field đã xuất hiện trong cùng object, nó báo lỗi thay vì tiếp tục âm thầm. Kiểm tra được thực hiện riêng trong từng object; cùng tên `id` ở hai object khác nhau là bình thường:
+When the parser encounters a field name already seen in the same object, it fails instead of silently continuing. Tracking is scoped per object; reusing the name `id` across two distinct objects is normal:
 
 ```json
 {
@@ -96,33 +96,33 @@ Khi parser gặp một tên field đã xuất hiện trong cùng object, nó bá
 }
 ```
 
-### 2.1. Strict duplicate detection và Tree Model
+### 2.1. Strict Duplicate Detection and the Tree Model
 
-Nếu ứng dụng đọc JSON thành `JsonNode`, Jackson còn có feature:
+If the application reads JSON into `JsonNode`, Jackson also provides:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
 ```
 
-Feature này dành cho việc phát hiện duplicate key khi xây dựng tree model. `StreamReadFeature.STRICT_DUPLICATE_DETECTION` là kiểm tra ở tầng parser và có thể áp dụng rộng hơn cho các đường đọc JSON sử dụng factory đó.
+This feature checks for duplicate keys while constructing the tree model. `StreamReadFeature.STRICT_DUPLICATE_DETECTION` operates at the parser level and applies more broadly across all JSON reading paths using that factory.
 
-Nếu yêu cầu là từ chối duplicate field ở mọi endpoint, ưu tiên cấu hình parser/factory chung thay vì chỉ bật feature dành riêng cho tree. Có thể dùng cả hai khi ứng dụng có nhiều đường xử lý khác nhau, nhưng hãy hiểu phạm vi của từng feature.
+If the requirement is to reject duplicate fields on every endpoint, prefer configuring the shared parser/factory rather than relying solely on the tree-specific feature. Both can be enabled if multiple processing paths require explicit defense, provided you understand each feature's scope.
 
-### 2.2. Chi phí của duplicate detection
+### 2.2. Cost of Duplicate Detection
 
-Để phát hiện tên lặp, parser phải theo dõi các tên đã gặp trong object hiện tại. Điều này sử dụng thêm bộ nhớ và CPU, đặc biệt với object có rất nhiều property. Với API nhận input không tin cậy, chi phí này thường đáng cân nhắc để tránh cách diễn giải mơ hồ. Tuy nhiên, vẫn cần giới hạn tổng số property và kích thước document.
+To detect repeated names, the parser must track names seen inside the current object. This incurs extra memory and CPU, especially for objects with many properties. For APIs receiving untrusted input, this cost is usually well worth paying to avoid ambiguous interpretation. Still, also bound total property count and document size.
 
-Duplicate detection chỉ phát hiện tên JSON giống nhau trong cùng object. Nó không tự phát hiện hai tên alias khác nhau cùng ánh xạ vào một property Java. Ví dụ `email` và `email_address` có thể là hai tên JSON khác nhau nhưng cùng được khai báo qua `@JsonAlias`; nếu cả hai xuất hiện, ứng dụng cần có quy tắc riêng hoặc kiểm tra ở tầng mapping/validation.
+Duplicate detection only catches identical JSON names within the same object. It does not automatically catch two distinct alias names mapping to the same Java property. For example, `email` and `email_address` are distinct JSON names that might both be mapped via `@JsonAlias`; if both appear, the application needs separate rules or checks at the mapping/validation layer.
 
-## 3. Dùng StreamReadConstraints để giới hạn cấu trúc và token
+## 3. Use StreamReadConstraints to Bound Structures and Tokens
 
-Jackson Core cung cấp `StreamReadConstraints` để đặt giới hạn cho parser. Các giới hạn quan trọng trong nhiều phiên bản Jackson 2.x gồm:
+Jackson Core provides `StreamReadConstraints` to set parser bounds. Key limits in modern Jackson 2.x releases include:
 
-- `maxNestingDepth`: độ sâu tối đa của object/array lồng nhau.
-- `maxStringLength`: độ dài tối đa của string value.
-- `maxNumberLength`: độ dài tối đa của token number.
+- `maxNestingDepth`: maximum depth of nested objects/arrays.
+- `maxStringLength`: maximum length of string values.
+- `maxNumberLength`: maximum length of numeric tokens.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -142,47 +142,47 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các con số chỉ là ví dụ minh họa. API nhận metadata nhỏ có thể cần giới hạn thấp hơn; API upload nội dung văn bản lớn có thể cần chính sách khác. Hãy chọn giới hạn theo kích thước request, kiểu dữ liệu và mục đích endpoint.
+The numbers are illustrative examples only. An API accepting small metadata may need tighter limits; an API uploading large text content may need a different policy. Choose limits based on request sizes, data types, and endpoint purpose.
 
-Khi parser vượt giới hạn, Jackson ném lỗi đọc/constraint thay vì tiếp tục xử lý không giới hạn. Tùy phiên bản, loại exception cụ thể và thông điệp có thể khác nhau; ứng dụng nên phân loại đây là lỗi input vượt giới hạn, không phải lỗi nghiệp vụ.
+When the parser exceeds a limit, Jackson throws a read/constraint error instead of processing without bounds. Exact exception types and messages can differ by version; the application should classify these as out-of-limits input errors rather than business errors.
 
-### 3.1. Độ sâu nesting
+### 3.1. Nesting Depth
 
-`maxNestingDepth` hạn chế số tầng object/array lồng nhau. Giới hạn này hữu ích với payload có cấu trúc đệ quy hoặc JSON được tạo tự động.
+`maxNestingDepth` caps nested object/array levels. This limit helps defend against recursive payloads or machine-generated JSON.
 
-Ví dụ một cấu trúc có độ sâu tăng dần:
+Example of increasing nesting depth:
 
 ```json
 {"node":{"node":{"node":{"node":{"value":"x"}}}}}
 ```
 
-Nếu hợp đồng chỉ cho phép vài tầng, không có lý do để chấp nhận hàng trăm hoặc hàng nghìn tầng. Đặt giới hạn thấp hơn giúp giảm rủi ro cho parser, custom deserializer và các bước xử lý sau đó.
+If the contract permits only a few levels, there is no reason to accept hundreds or thousands of levels. Lower limits reduce risk to parsers, custom deserializers, and downstream processing.
 
-Độ sâu parser không phải giới hạn độ sâu của mọi object graph Java sau khi deserialize. Custom deserializer có thể tạo thêm object hoặc đệ quy theo cách riêng; vẫn cần giới hạn ở tầng ứng dụng nếu code có traversal đệ quy.
+Parser depth does not bound the depth of every Java object graph after deserialization. Custom deserializers may allocate extra objects or recurse on their own; keep application-level bounds if code traverses recursively.
 
-### 3.2. Độ dài string và tên field
+### 3.2. String and Field Name Lengths
 
-String value có thể chứa dữ liệu lớn như mô tả, nội dung văn bản hoặc Base64. Tên field cũng có thể bị gửi với độ dài bất thường. `maxStringLength` giới hạn string value; hỗ trợ giới hạn tên field riêng phụ thuộc phiên bản Jackson Core đang dùng.
+String values can carry large data like descriptions, text bodies, or Base64. Field names can also arrive with unusual lengths. `maxStringLength` bounds string values; separate field name length limits depend on your Jackson Core version.
 
-Nếu phiên bản dự án có API giới hạn độ dài property name, có thể cấu hình thêm theo tài liệu của phiên bản đó. Nếu chưa có, vẫn phải giới hạn kích thước document/request tổng thể và tránh chấp nhận object có hàng nghìn tên field dài.
+If your project's version provides a property-name length API, configure it per that version's docs. If not, still bound total document/request size and avoid accepting objects with thousands of long field names.
 
-Đừng đặt `maxStringLength` chỉ dựa vào độ dài ký tự nhìn thấy trong JSON mà quên encoding. Với parser đọc UTF-8, một ký tự có thể chiếm nhiều byte; giới hạn parser và giới hạn byte HTTP là hai lớp khác nhau.
+Do not pick `maxStringLength` solely from visible character counts while overlooking encoding. When parsers read UTF-8, a single character can take multiple bytes; parser limits and HTTP byte limits are two separate layers.
 
-### 3.3. Độ dài number
+### 3.3. Number Length
 
-Number token có thể chứa rất nhiều chữ số hoặc exponent dài:
+Number tokens can carry massive digit strings or long exponents:
 
 ```json
 {"amount": 999999999999999999999999999999999999999999999999999999999999999999}
 ```
 
-Một number rất dài có thể làm tăng thời gian parse và chi phí tạo `BigInteger`/`BigDecimal`. `maxNumberLength` giới hạn số ký tự trong token number trước khi Jackson xử lý sâu hơn.
+A huge number increases parse time and the cost of instantiating `BigInteger`/`BigDecimal`. `maxNumberLength` bounds character count in a numeric token before Jackson processes it further.
 
-Ngoài giới hạn parser, domain vẫn cần giới hạn giá trị thực tế. Ví dụ, một số tiền có thể có token ngắn nhưng giá trị vượt giới hạn kinh doanh; đây là vấn đề validation/domain chứ không chỉ parser constraint.
+Beyond parser limits, domain logic still needs actual value bounds. For example, a monetary amount might have a short token yet exceed business limits; that is a validation/domain concern rather than purely a parser constraint.
 
-## 4. Cấu hình giới hạn cho toàn ứng dụng
+## 4. Configuring Limits Application-Wide
 
-`JsonFactory` giữ cấu hình parser và được `ObjectMapper` sử dụng khi tạo parser. Hãy tạo factory với constraint cần thiết rồi tạo mapper từ factory đó:
+`JsonFactory` holds parser settings and is used by `ObjectMapper` when constructing parsers. Create a factory with the desired constraints, then construct the mapper from that factory:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -199,39 +199,39 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các endpoint dùng mapper này sẽ nhận parser từ factory đã cấu hình. Trong Spring Boot, hãy cấu hình đúng `ObjectMapper` được HTTP message converter sử dụng; tạo một mapper riêng trong controller sẽ không giúp bảo vệ mapper của converter.
+Endpoints using this mapper receive parsers from the configured factory. In Spring Boot, ensure you configure the actual `ObjectMapper` used by HTTP message converters; constructing a separate mapper inside a controller will not protect the converter's mapper.
 
-### 4.1. Phiên bản Jackson
+### 4.1. Jackson Versions
 
-`StreamReadConstraints` được bổ sung trong các phiên bản Jackson 2.x mới hơn (từ dòng 2.15). Các method và giới hạn có thể được mở rộng qua từng bản phát hành. Hãy:
+`StreamReadConstraints` was introduced in newer Jackson 2.x versions (starting in the 2.15 line). Available methods and defaults can expand across releases. Always:
 
-- Kiểm tra phiên bản `jackson-core` thực tế trong dependency tree.
-- Dùng Jackson BOM hoặc dependency management để các module Jackson đồng bộ phiên bản.
-- Chỉ gọi method có trong phiên bản đang dùng.
-- Đọc tài liệu của đúng minor version thay vì sao chép cấu hình từ một bản mới hơn.
-- Kiểm thử rằng mapper production thực sự dùng factory có constraint.
+- Verify the actual `jackson-core` version in the dependency tree.
+- Use the Jackson BOM or dependency management to keep Jackson modules aligned.
+- Call only methods present in your version.
+- Read docs for the exact minor version rather than copying configuration from newer releases.
+- Test that the production mapper actually uses the constrained factory.
 
-Không nên chỉ nâng riêng `jackson-core` trong khi `jackson-databind` và các module Jackson khác lệch phiên bản. Hãy nâng theo một bộ phiên bản tương thích.
+Do not upgrade `jackson-core` alone while leaving `jackson-databind` and other Jackson modules out of sync. Upgrade as a compatible release set.
 
-## 5. Parser constraints không thay thế giới hạn kích thước request
+## 5. Parser Constraints Do Not Replace Request Size Limits
 
-`StreamReadConstraints` giới hạn một số đặc điểm của cú pháp/token. Nó không phải giới hạn tổng byte HTTP cho mọi trường hợp và không thay thế giới hạn request body ở server hoặc API gateway.
+`StreamReadConstraints` bounds specific syntax/token properties. It is not an HTTP total-byte cap for all scenarios and does not replace request body limits on servers or API gateways.
 
-Ví dụ, một JSON array có thể chứa hàng triệu object nhỏ. Mỗi string và number đều nằm trong giới hạn, nesting depth thấp, nhưng tổng document vẫn rất lớn. Parser constraints không tự đặt giới hạn số phần tử array hoặc tổng số property cho mọi kiểu binding.
+For instance, a JSON array can hold millions of tiny objects. Every string and number fits within limits and nesting depth is low, yet the overall document is massive. Parser constraints do not automatically enforce array element counts or total property counts across all binding modes.
 
-Vì vậy cần giới hạn body ở tầng nhận dữ liệu:
+Therefore, bound bodies at the ingestion layer:
 
-- Đặt maximum request size ở reverse proxy/API gateway.
-- Đặt giới hạn ở HTTP server hoặc framework.
-- Kiểm tra `Content-Length` nếu có, nhưng không chỉ dựa vào header này.
-- Đếm byte thực tế khi đọc body, đặc biệt với chunked transfer hoặc request không có content length đáng tin cậy.
-- Dừng đọc và trả lỗi phù hợp khi vượt giới hạn.
+- Set maximum request size on the reverse proxy/API gateway.
+- Set limits on the HTTP server or framework.
+- Check `Content-Length` if present, without relying solely on that header.
+- Count actual bytes as the body is read, especially with chunked transfers or requests lacking trustworthy content lengths.
+- Abort reading and return an appropriate error when limits are exceeded.
 
-Header `Content-Length` do client gửi không phải bằng chứng duy nhất về kích thước thực tế. Server phải áp dụng giới hạn cho byte thực nhận để tránh bypass bằng transfer encoding hoặc request framing khác.
+A client-sent `Content-Length` header is never conclusive proof of actual size. The server must enforce bounds on actual received bytes to prevent bypass via transfer encoding or alternative request framing.
 
-## 6. Giới hạn array và số property ở tầng ứng dụng
+## 6. Bounding Arrays and Property Counts at the Application Layer
 
-Một payload có thể có nesting nông nhưng chứa rất nhiều phần tử:
+A payload can have shallow nesting yet carry huge element counts:
 
 ```json
 {
@@ -239,11 +239,11 @@ Một payload có thể có nesting nông nhưng chứa rất nhiều phần t�
 }
 ```
 
-Nếu hợp đồng cho phép tối đa 500 id, cần từ chối array có phần tử thứ 501. `StreamReadConstraints` không thay thế quy tắc nghiệp vụ này; hãy kiểm tra số phần tử trong DTO validation hoặc khi streaming.
+If the contract permits at most 500 IDs, reject arrays on the 501st element. `StreamReadConstraints` does not replace this business rule; check element counts in DTO validation or during streaming.
 
-### 6.1. Giới hạn collection sau khi deserialize
+### 6.1. Bounding Collections After Deserialization
 
-Với collection nhỏ và DTO rõ ràng, có thể dùng Bean Validation:
+For small collections and concrete DTOs, use Bean Validation:
 
 ```java
 public class BatchRequest {
@@ -253,37 +253,37 @@ public class BatchRequest {
 }
 ```
 
-Ràng buộc `@Size(max = 500)` kiểm tra collection sau khi Jackson đã tạo danh sách. Nó giúp bảo đảm dữ liệu nghiệp vụ không vượt số phần tử, nhưng không ngăn Jackson phải deserialize toàn bộ danh sách trước khi validation chạy.
+`@Size(max = 500)` checks the collection after Jackson constructs the list. It ensures business data does not exceed element counts, though it does not prevent Jackson from deserializing the whole list before validation runs.
 
-Nếu mục tiêu là bảo vệ tài nguyên ngay trong quá trình parse, hãy dùng streaming hoặc custom deserializer đếm phần tử trước khi tạo collection lớn.
+If the goal is protecting resources during parsing, use streaming or a custom deserializer that counts elements before allocating large collections.
 
-### 6.2. Đếm phần tử khi đọc array bằng Streaming API
+### 6.2. Counting Elements When Reading Arrays with the Streaming API
 
-Ví dụ đọc array ở root và bind từng item:
+Example reading a root array and binding one item at a time:
 
 ```java
 private static final int MAX_ITEMS = 500;
 
 try (JsonParser parser = factory.createParser(input)) {
     if (parser.nextToken() != JsonToken.START_ARRAY) {
-        throw JsonMappingException.from(parser, "Root phải là array");
+        throw JsonMappingException.from(parser, "Root must be an array");
     }
 
     int count = 0;
     while (parser.nextToken() != JsonToken.END_ARRAY) {
         if (parser.currentToken() == null) {
-            throw JsonMappingException.from(parser, "Array kết thúc bất thường");
+            throw JsonMappingException.from(parser, "Unexpected end of array");
         }
 
         if (++count > MAX_ITEMS) {
             throw JsonMappingException.from(
                     parser,
-                    "Array vượt quá " + MAX_ITEMS + " phần tử"
+                    "Array exceeds " + MAX_ITEMS + " elements"
             );
         }
 
         if (parser.currentToken() != JsonToken.START_OBJECT) {
-            throw JsonMappingException.from(parser, "Mỗi item phải là object");
+            throw JsonMappingException.from(parser, "Every item must be an object");
         }
 
         ItemRequest item = mapper.readValue(parser, ItemRequest.class);
@@ -292,13 +292,13 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ```
 
-`mapper.readValue(parser, ItemRequest.class)` tiêu thụ object hiện tại. Vòng lặp tiếp tục ở phần tử kế tiếp. Ứng dụng không cần giữ toàn bộ array trong một `List`; có thể xử lý từng item rồi giải phóng tham chiếu.
+`mapper.readValue(parser, ItemRequest.class)` consumes the current object. The loop advances to the next element. The application avoids keeping the entire array in a `List`; each item can be processed and released.
 
-Nếu array nằm trong một property lồng nhau, áp dụng cùng nguyên tắc trong custom deserializer của property hoặc một parser chuyên trách. Cần quy định rõ ai gọi `nextToken()` và ai tiêu thụ token đóng array.
+If the array resides inside a nested property, apply the same principle inside a property custom deserializer or dedicated parser. Define clearly which code calls `nextToken()` and which consumes the closing array token.
 
-### 6.3. Giới hạn số field trong object
+### 6.3. Limiting Field Counts in Objects
 
-Với object có schema động, có thể cần giới hạn số property. Khi tự đọc object bằng Streaming API, đếm mỗi `FIELD_NAME`:
+For objects with dynamic schemas, you may need to limit property counts. When reading objects manually via the Streaming API, count each `FIELD_NAME`:
 
 ```java
 private static final int MAX_FIELDS = 200;
@@ -314,65 +314,65 @@ while (parser.nextToken() != JsonToken.END_OBJECT) {
     }
 
     if (++fieldCount > MAX_FIELDS) {
-        throw JsonMappingException.from(parser, "Object có quá nhiều property");
+        throw JsonMappingException.from(parser, "Object has too many properties");
     }
 
     String name = parser.currentName();
     JsonToken valueToken = parser.nextToken();
     if (valueToken == null) {
-        throw JsonMappingException.from(parser, "Thiếu value cho " + name);
+        throw JsonMappingException.from(parser, "Missing value for " + name);
     }
 
-    // Xử lý value hoặc bỏ qua subtree nếu không cần.
+    // Process value or skip subtree if not needed.
     parser.skipChildren();
 }
 ```
 
-Đoạn code minh họa cách đếm property trong một object hiện tại. Với object lồng nhau, nếu cần giới hạn tổng số field trên toàn document, phải duy trì bộ đếm dùng chung qua các cấp hoặc dùng một parser delegate/validation layer có trạng thái toàn cục cho document.
+This snippet demonstrates counting properties inside the current object. For nested objects, if total fields across the entire document must be bounded, maintain a shared counter across nesting levels or use a parser delegate/validation layer tracking document-wide state.
 
-Đừng dùng `@Size` trên một map như biện pháp duy nhất nếu mục tiêu là chặn trước khi map khổng lồ được tạo; validation sau binding có thể đến quá muộn để bảo vệ heap.
+Do not rely on `@Size` on a map as your only defense if the goal is stopping before a huge map is built; post-binding validation can arrive too late to protect the heap.
 
-## 7. Giới hạn tổng số token và tổng công việc
+## 7. Limiting Total Tokens and Total Work
 
-Ngay cả khi mỗi string ngắn và mỗi array không quá lớn riêng lẻ, document có thể có nhiều nhánh lồng nhau tạo ra tổng số token rất cao. Trong trường hợp đó, cần giới hạn tổng lượng công việc.
+Even when every string is short and every array is modest on its own, a document can combine many nested branches to generate a huge total token count. In that case, bound total work.
 
-Các lựa chọn:
+Options include:
 
-- Giới hạn byte request ở tầng HTTP.
-- Đếm tổng token trong custom streaming pipeline.
-- Giới hạn số phần tử và số field ở từng container.
-- Giới hạn số object được tạo trong một batch.
-- Dùng deadline hoặc timeout cho toàn bộ request.
-- Hủy xử lý nếu request đã vượt ngân sách tài nguyên.
+- Limit request bytes at the HTTP layer.
+- Count total tokens in a custom streaming pipeline.
+- Limit element counts and field counts per container.
+- Limit total objects constructed in a batch.
+- Enforce deadlines or timeouts for the entire request.
+- Abort processing if the request exceeds its resource budget.
 
-Một giới hạn token tổng quát có thể được thực hiện bằng wrapper `JsonParserDelegate` hoặc parser layer riêng đếm mỗi lần `nextToken()` trả token dữ liệu. Khi vượt ngưỡng, wrapper ném `JsonParseException`/mapping exception phù hợp. Đây là cơ chế nâng cao; phải bảo đảm wrapper vẫn chuyển tiếp đúng các API khác của parser và không đếm `NOT_AVAILABLE` như token dữ liệu trong non-blocking flow.
+A general token limit can be built with a `JsonParserDelegate` wrapper or custom parser layer counting each time `nextToken()` returns a data token. Upon crossing the threshold, the wrapper throws an appropriate `JsonParseException`/mapping exception. This is an advanced mechanism; ensure the wrapper delegates all other parser APIs properly and does not count `NOT_AVAILABLE` as a data token in non-blocking flows.
 
-Không nên chỉ dựa vào giới hạn số byte: một document nhỏ nhưng lồng sâu có thể gây chi phí traversal lớn; ngược lại một document lớn gồm chuỗi dài có thể tiêu tốn bộ nhớ ngay cả khi số token thấp.
+Do not rely on byte limits alone: a small yet deeply nested document can incur heavy traversal cost, whereas a large document of long strings can consume memory even at low token counts.
 
-## 8. Dùng Streaming API thay vì tạo toàn bộ cây cho document lớn
+## 8. Use the Streaming API Instead of Building Whole Trees for Large Documents
 
-`ObjectMapper.readTree()` tạo cây node cho toàn bộ document. `readValue()` vào DTO có collection lớn cũng thường tạo toàn bộ object graph. Với batch lớn, streaming giúp xử lý từng phần tử:
+`ObjectMapper.readTree()` creates a node tree for the entire document. `readValue()` into a DTO with large collections also materializes the full object graph. For large batches, streaming processes one element at a time:
 
 ```text
-JSON array lớn
+Large JSON array
       │
       ▼
 JsonParser
-      │ đọc START_ARRAY
+      │ reads START_ARRAY
       ▼
-đọc một item
+read one item
       │
       ▼
-bind một DTO
+bind one DTO
       │
       ▼
 validate + process + persist
       │
       ▼
-giải phóng item rồi đọc item kế tiếp
+release item then read next item
 ```
 
-Ví dụ:
+Example:
 
 ```java
 try (JsonParser parser = factory.createParser(input)) {
@@ -397,54 +397,54 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ```
 
-Đây là ví dụ xử lý tuần tự. Nếu cần transaction cho cả batch, hãy cân nhắc transaction boundary, rollback và cách báo lỗi phần tử cụ thể. Streaming giảm nhu cầu giữ toàn bộ danh sách trong heap nhưng không tự giới hạn thời gian xử lý hoặc số lần ghi database.
+This is a sequential processing example. If whole-batch transactions are required, consider transaction boundaries, rollbacks, and how specific item errors are reported. Streaming reduces heap retention for the full list, though it does not automatically cap processing time or database write counts.
 
-## 9. Giới hạn dữ liệu nén và payload phình lớn
+## 9. Limiting Compressed Data and Expansion Bombs
 
-Một request có thể được gửi ở dạng gzip hoặc encoding nén khác. Kích thước truyền tải có thể nhỏ nhưng dữ liệu sau giải nén lớn hơn nhiều. Nếu chỉ giới hạn số byte nén, server vẫn có thể bị buộc giải nén một payload rất lớn.
+Requests can be sent using gzip or other compressed encodings. Wire transfer size may be small while decompressed data is orders of magnitude larger. If you only cap compressed bytes, the server can still be forced to decompress a massive payload.
 
-Nên có hai giới hạn:
+Enforce two limits:
 
-- **Compressed size:** số byte nhận từ mạng trước giải nén.
-- **Decompressed size:** số byte thực tế được đưa vào JSON parser sau giải nén.
+- **Compressed size:** bytes received from the network before decompression.
+- **Decompressed size:** actual bytes fed into the JSON parser after decompression.
 
-Giới hạn sau giải nén cần được áp dụng tại lớp giải nén hoặc stream wrapper đếm byte. Parser chỉ nhìn thấy dữ liệu sau giải nén, nên body-size limit ở HTTP server cần hiểu rõ vị trí của compression middleware.
+Decompressed limits must be enforced at the decompression layer or via a byte-counting stream wrapper. The parser sees only decompressed data, so HTTP server body-size limits must account for where compression middleware runs.
 
-Ngoài ra, đặt timeout giải nén và giới hạn tỷ lệ phình nếu hạ tầng hỗ trợ. Không chấp nhận một request nén chỉ vì header `Content-Encoding` hợp lệ.
+In addition, apply decompression timeouts and expansion ratio caps if supported by infrastructure. Never accept a compressed request simply because its `Content-Encoding` header looks valid.
 
-## 10. Timeout và tốc độ nhận dữ liệu
+## 10. Timeouts and Data Ingestion Rates
 
-Một JSON document nhỏ vẫn có thể giữ kết nối lâu nếu client gửi từng byte với khoảng nghỉ dài. Đây là dạng slow request/slowloris ở tầng vận chuyển, không phải vấn đề parser token.
+Even a tiny JSON document can tie up a connection for a long time if the client drips one byte at a time with long pauses. This is a slow-request/slowloris issue at transport, not a parser token issue.
 
-Các biện pháp ở tầng HTTP/network:
+Controls at the HTTP/network layer:
 
-- Read timeout hoặc request deadline.
-- Giới hạn thời gian tối đa để nhận toàn bộ body.
-- Giới hạn số kết nối đồng thời và số request đang parse.
-- Giới hạn tốc độ gửi hoặc dùng cơ chế rate limiting theo client.
-- Hủy parser và giải phóng tài nguyên khi client ngắt kết nối hoặc deadline hết hạn.
+- Read timeouts or request deadlines.
+- Maximum duration allowed to receive the entire body.
+- Limits on concurrent connections and concurrent parsing requests.
+- Upload rate caps or per-client rate limiting.
+- Canceling parsers and releasing resources on client disconnect or deadline expiry.
 
-Non-blocking parser không tự giải quyết slowloris. Nó giúp không giữ thread chờ byte trong lúc parser cần thêm input, nhưng kết nối và trạng thái parser vẫn tiêu tốn tài nguyên. Event loop vẫn cần timeout, backpressure và giới hạn số kết nối.
+Non-blocking parsers do not solve slowloris on their own. They avoid blocking a thread waiting for bytes when the parser needs more input, yet connections and parser state still consume resources. Event loops still require timeouts, backpressure, and connection caps.
 
-## 11. Backpressure khi xử lý array lớn
+## 11. Backpressure When Processing Large Arrays
 
-Nếu parser đọc nhanh hơn tầng nghiệp vụ có thể lưu dữ liệu, ứng dụng có thể tạo hàng đợi không giới hạn. Khi đó, dù parser không giữ toàn bộ JSON, queue vẫn có thể làm heap tăng mạnh.
+If the parser reads faster than the business layer can persist data, the application can accumulate an unbounded queue. Even if the parser does not hold the full JSON, the queue can still blow up the heap.
 
-Hãy giữ pipeline có giới hạn:
+Keep the pipeline bounded:
 
-1. Parse một phần tử.
-2. Validate và chuyển phần tử vào worker/database.
-3. Chỉ đọc tiếp khi downstream còn khả năng xử lý hoặc queue còn chỗ.
-4. Tạm dừng đọc khi downstream bị nghẽn.
-5. Hủy request khi vượt deadline hoặc giới hạn tài nguyên.
+1. Parse one element.
+2. Validate and forward the element to the worker/database.
+3. Read further only when downstream has capacity or the queue has room.
+4. Pause reading when downstream is congested.
+5. Abort the request on deadline or resource budget exhaustion.
 
-Với reactive pipeline, dùng cơ chế demand/backpressure của thư viện. Với vòng lặp blocking, xử lý tuần tự hoặc dùng queue bounded thay vì queue vô hạn.
+In reactive pipelines, use the library's demand/backpressure mechanism. In blocking loops, process sequentially or use bounded queues rather than unbounded queues.
 
-## 12. Giới hạn cho custom deserializer và Tree Model
+## 12. Limits for Custom Deserializers and the Tree Model
 
-Custom deserializer có thể tự tạo rủi ro nếu đọc toàn bộ subtree vào `JsonNode`, rồi chuyển thành nhiều DTO hoặc copy nhiều lần.
+Custom deserializers can create self-inflicted risk if they read an entire subtree into `JsonNode`, convert it into multiple DTOs, or copy it repeatedly.
 
-Ví dụ:
+Example:
 
 ```java
 JsonNode root = parser.getCodec().readTree(parser);
@@ -452,35 +452,35 @@ JsonNode copy = root.deepCopy();
 List<Item> items = mapper.convertValue(copy.get("items"), new TypeReference<>() {});
 ```
 
-Đoạn code có thể đồng thời giữ:
+This snippet can hold in memory simultaneously:
 
-- Cây `root` ban đầu.
-- Bản sao `copy`.
-- Collection `items` và object graph tương ứng.
+- The original `root` tree.
+- The `copy` clone.
+- The `items` collection and its object graph.
 
-Với subtree lớn, lượng heap có thể tăng nhiều lần so với kích thước JSON đầu vào. Hãy tránh `deepCopy()` nếu không cần bản sao độc lập; tránh serialize node thành string rồi parse lại; dùng `treeToValue()` khi cần chuyển một node; và dùng streaming trực tiếp nếu payload lớn.
+For large subtrees, heap usage can multiply many times over the input JSON size. Avoid `deepCopy()` unless an independent copy is truly needed; avoid serializing nodes back to strings and re-parsing; use `treeToValue()` when converting a node; and use direct streaming when payloads are large.
 
-Nếu custom deserializer nhận dữ liệu động, hãy giới hạn số field, độ sâu và kích thước payload trước khi tạo các cấu trúc phụ lớn. Parser constraints chỉ bảo vệ các khía cạnh mà nó hỗ trợ; code tùy biến phải tự giữ ngân sách tài nguyên.
+If a custom deserializer handles dynamic data, cap field counts, depth, and payload size before building large auxiliary structures. Parser constraints protect only the dimensions they support; custom code must enforce its own resource budgets.
 
-## 13. Giới hạn parser không thay thế validation nghiệp vụ
+## 13. Parser Limits Do Not Replace Business Validation
 
-Các giới hạn tài nguyên và validation có mục đích khác nhau:
+Resource limits and validation serve different purposes:
 
-| Lớp kiểm soát | Ví dụ | Mục tiêu |
-| --- | --- | --- |
-| HTTP/gateway | Body tối đa 2 MB, timeout 10 giây | Bảo vệ mạng, kết nối và request buffer |
-| Jackson parser | Nesting tối đa 80, string tối đa 512 KB | Bảo vệ parser khỏi cấu trúc/token cực đoan |
-| Streaming/application | Array tối đa 500 item, object tối đa 200 field | Bảo vệ collection và công việc xử lý |
-| Bean Validation | `@Size(max = 80)`, `@Positive` | Kiểm tra dữ liệu Java theo hợp đồng |
-| Domain/service | Batch chỉ chứa một tenant, trạng thái cho phép | Bảo đảm quy tắc nghiệp vụ và quyền hạn |
+| Control Layer | Examples | Objective |
+|---|---|---|
+| HTTP/gateway | Max 2 MB body, 10-second timeout | Protect network, connections, and request buffers |
+| Jackson parser | Max nesting 80, max string 512 KB | Protect parser from extreme structures/tokens |
+| Streaming/application | Max 500 array items, max 200 object fields | Bound collections and processing work |
+| Bean Validation | `@Size(max = 80)`, `@Positive` | Check Java data against contract |
+| Domain/service | Batch belongs to single tenant, permitted state | Enforce business rules and permissions |
 
-Ví dụ `@Size(max = 500)` trên `List<Item>` kiểm tra số phần tử sau khi list được tạo. Nó không ngăn parser phải tạo 100.000 phần tử trước khi validation báo lỗi. Nếu cần bảo vệ tài nguyên, giới hạn phải được áp dụng sớm hơn ở parser/streaming hoặc tầng HTTP.
+For example, `@Size(max = 500)` on `List<Item>` validates element counts after the list is built. It does not prevent the parser from instantiating 100,000 items before validation throws. To protect resources, limits must trigger earlier at the parser/streaming or HTTP layer.
 
-## 14. Cấu hình với Spring Boot
+## 14. Configuring with Spring Boot
 
-Trong Spring Boot, HTTP request body thường được đọc bởi `HttpMessageConverter` sử dụng `ObjectMapper` do ứng dụng/framework cấu hình. Cần bảo đảm mapper được converter dùng đã được tạo với `JsonFactory` có constraints.
+In Spring Boot, HTTP request bodies are typically read by `HttpMessageConverter` using an `ObjectMapper` configured by the application/framework. Ensure the mapper used by the converter is built with a constrained `JsonFactory`.
 
-Một hướng cấu hình là cung cấp mapper/factory qua cơ chế builder/customizer của phiên bản Spring Boot đang dùng. Ví dụ khái quát:
+One approach is supplying the mapper/factory through the builder/customizer mechanism of your Spring Boot version. Conceptual example:
 
 ```java
 @Configuration
@@ -503,108 +503,108 @@ public class JacksonConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình mapper độc lập. Trong ứng dụng Spring Boot thực tế, không nên tạo bean `ObjectMapper` mới mà bỏ mất module Java Time, parameter names, Kotlin, naming strategy hoặc customizer mà framework đã đăng ký. Hãy ưu tiên tùy chỉnh builder/mapper hiện có theo cơ chế của phiên bản Spring Boot, hoặc đăng ký factory/mapper được quản lý thống nhất.
+This is a standalone mapper configuration example. In real Spring Boot applications, avoid defining a brand-new `ObjectMapper` bean that discards Java Time modules, parameter names, Kotlin support, naming strategies, or customizers registered by the framework. Prefer customizing existing builders/mappers via your Spring Boot version's mechanism, or registering a centrally managed factory/mapper.
 
-Ngoài parser, cấu hình giới hạn request body ở server/proxy. Một endpoint upload lớn có thể cần giới hạn khác endpoint tạo tài khoản; nếu cần ngân sách khác nhau, cân nhắc converter/mapper riêng được cấu hình trước cho endpoint đó thay vì thay đổi mapper dùng chung trong lúc request đang chạy.
+Beyond the parser, configure request body limits at the server/proxy. A large upload endpoint may need different bounds from an account-creation endpoint; when different budgets are needed, consider dedicated pre-configured converters/mappers per endpoint rather than mutating a shared mapper while requests are in flight.
 
-## 15. Bật kiểm tra trailing token khi chỉ chấp nhận một document
+## 15. Enable Trailing-Token Detection When Accepting Only One Document
 
-Một body có thể chứa một JSON value hợp lệ rồi thêm một JSON value khác:
+A body can hold one valid JSON value followed by another JSON value:
 
 ```text
 {"id":"A"} {"id":"B"}
 ```
 
-Nếu API chỉ chấp nhận một document, hãy bật:
+If an API expects strictly one document, enable:
 
 ```java
 mapper.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Feature này yêu cầu Databind kiểm tra token còn lại sau root value. Nó giúp từ chối dữ liệu thừa khi hợp đồng chỉ cho phép một JSON document.
+This feature instructs Databind to inspect for remaining tokens after the root value. It rejects trailing data when the contract allows only one JSON document.
 
-Nếu giao thức thực sự cho phép nhiều record nối tiếp, hãy dùng framing rõ ràng như NDJSON hoặc length-prefix và xử lý từng record riêng. Đừng bật hoặc tắt feature này mà không xác định hợp đồng document.
+If the protocol truly permits sequential records, use explicit framing such as NDJSON or length-prefixing and process each record separately. Never toggle this feature without verifying the document contract.
 
-## 16. Không dùng default typing rộng cho input không tin cậy
+## 16. Never Use Broad Default Typing for Untrusted Input
 
-Polymorphic deserialization có thể làm Jackson tạo subtype theo type metadata trong JSON. Nếu ứng dụng bật default typing rộng hoặc cho phép type id dựa trên tên class mà không có allowlist chặt, input có thể yêu cầu tạo những kiểu Java ngoài dự kiến.
+Polymorphic deserialization allows Jackson to construct subtypes from type metadata in JSON. If an application enables broad default typing or accepts class-name-based type IDs without a tight allowlist, inputs can request unexpected Java types.
 
-Với API nhận dữ liệu không tin cậy:
+For APIs receiving untrusted data:
 
-- Ưu tiên `JsonTypeInfo.Id.NAME` với danh sách subtype được đăng ký rõ ràng.
-- Chỉ cho phép các subtype cần thiết cho hợp đồng.
-- Tránh bật default typing toàn cục một cách tùy tiện.
-- Không để client cung cấp tên class/package Java tùy ý làm type id.
-- Validate dữ liệu sau khi tạo subtype và kiểm tra quyền nghiệp vụ riêng.
+- Prefer `JsonTypeInfo.Id.NAME` with an explicitly registered subtype list.
+- Permit only subtypes needed by the contract.
+- Avoid enabling global default typing indiscriminately.
+- Never allow clients to supply arbitrary Java class/package names as type IDs.
+- Validate data after subtype creation and enforce business authorization separately.
 
-Đây là lớp bảo vệ bổ sung bên cạnh giới hạn tài nguyên. Một payload nhỏ vẫn có thể nguy hiểm nếu quá trình deserialize cho phép kiểu không an toàn.
+This provides an additional layer of defense alongside resource limits. Even a tiny payload can be dangerous if deserialization allows unsafe types.
 
-## 17. Log và phản hồi khi từ chối payload
+## 17. Logging and Responding When Rejecting Payloads
 
-Khi từ chối input do duplicate field hoặc vượt giới hạn, log nên ghi thông tin đủ để chẩn đoán:
+When rejecting inputs for duplicate fields or exceeded limits, logs should capture enough context for diagnostics:
 
 - Request/correlation id.
-- Endpoint và content type.
-- Loại constraint bị vượt, ví dụ nesting depth hoặc string length.
-- Vị trí parser nếu có.
-- Kích thước body thực nhận nếu hệ thống đo được.
-- Client hoặc nguồn gửi theo chính sách log của hệ thống.
+- Endpoint and content type.
+- Violated constraint type, such as nesting depth or string length.
+- Parser location if available.
+- Actual received body size if measured by the system.
+- Client or origin per system logging policy.
 
-Không log toàn bộ raw JSON nếu payload có thông tin cá nhân, token, dữ liệu thanh toán hoặc bí mật. Một document rất lớn còn có thể làm log pipeline bị quá tải nếu ghi nguyên body vào log.
+Never log entire raw JSON bodies when payloads may contain personal data, tokens, payment details, or secrets. Huge documents can also overload logging pipelines if logged verbatim.
 
-Phản hồi client nên dùng mã lỗi ổn định, ví dụ `REQUEST_TOO_LARGE`, `JSON_LIMIT_EXCEEDED` hoặc `DUPLICATE_PROPERTY`, theo hợp đồng API. Không trả stack trace hoặc thông tin cấu hình nội bộ của Jackson.
+Client responses should return stable error codes, such as `REQUEST_TOO_LARGE`, `JSON_LIMIT_EXCEEDED`, or `DUPLICATE_PROPERTY`, per the API contract. Never return stack traces or internal Jackson configuration details.
 
-## 18. Kiểm thử giới hạn bảo vệ
+## 18. Testing Protective Limits
 
-Không chỉ test một JSON hợp lệ. Hãy tạo test xác nhận các giới hạn thực sự được áp dụng trên mapper/factory production:
+Do not test only valid JSON. Write tests confirming limits are actively enforced by the production mapper/factory:
 
-| Trường hợp | Kết quả mong đợi |
-| --- | --- |
-| Object lồng dưới giới hạn | Parse thành công |
-| Object lồng vượt `maxNestingDepth` | Bị từ chối bởi parser constraint |
-| String nằm trong giới hạn | Parse thành công |
-| String vượt giới hạn | Bị từ chối |
-| Number token quá dài | Bị từ chối |
-| Cùng field xuất hiện hai lần trong object | Bị từ chối nếu strict duplicate detection bật |
-| Cùng field ở hai object khác nhau | Được chấp nhận |
-| Array vượt số phần tử endpoint cho phép | Bị từ chối ở tầng application/streaming |
-| Body vượt maximum request size | Bị từ chối ở gateway/server trước hoặc trong khi đọc |
-| Body nén nhỏ nhưng giải nén vượt giới hạn | Bị dừng ở giới hạn decompressed size |
-| Request gửi chậm quá deadline | Kết nối/request bị hủy theo chính sách server |
-| Có root token thừa | Bị từ chối nếu bật `FAIL_ON_TRAILING_TOKENS` |
+| Case | Expected Outcome |
+|---|---|
+| Object nested below limit | Parses successfully |
+| Object nested past `maxNestingDepth` | Rejected by parser constraint |
+| String within limit | Parses successfully |
+| String exceeding limit | Rejected |
+| Overly long number token | Rejected |
+| Same field appears twice in one object | Rejected if strict duplicate detection is enabled |
+| Same field in two distinct objects | Accepted |
+| Array exceeding endpoint element limit | Rejected at application/streaming layer |
+| Body exceeding max request size | Rejected at gateway/server before or during read |
+| Small compressed body expanding past limit | Stopped at decompressed size limit |
+| Slow request exceeding deadline | Connection/request aborted per server policy |
+| Trailing root token present | Rejected if `FAIL_ON_TRAILING_TOKENS` is enabled |
 
-Nên test cả mapper được tạo trong unit test lẫn mapper thực sự được framework dùng. Nếu hai mapper khác nhau, test đơn lẻ có thể tạo cảm giác đã bật giới hạn trong khi HTTP converter vẫn dùng cấu hình khác.
+Test both unit-level mappers and the actual mapper wired by the framework. If they differ, isolated tests can give false confidence while HTTP converters still run with different settings.
 
-## 19. Checklist thiết kế ngân sách tài nguyên
+## 19. Resource Budget Design Checklist
 
-Trước khi mở một endpoint nhận JSON, hãy xác định các ngân sách cụ thể:
+Before opening a JSON-receiving endpoint, define concrete budgets:
 
-1. **Maximum body bytes:** tổng số byte được phép nhận sau khi tính đến compression middleware.
-2. **Maximum nesting depth:** số tầng object/array hợp lý với schema.
-3. **Maximum string length:** giới hạn cho field văn bản và payload text.
-4. **Maximum number length:** giới hạn cho token số.
-5. **Maximum array elements:** số phần tử tối đa cho mỗi collection hoặc batch.
-6. **Maximum object fields:** số property tối đa cho object mở/dynamic.
-7. **Maximum processing time:** deadline cho parse, validation và xử lý nghiệp vụ.
-8. **Maximum concurrency:** số request nặng được xử lý đồng thời.
-9. **Maximum decompressed bytes:** giới hạn dữ liệu sau giải nén.
-10. **Duplicate policy:** từ chối hay chấp nhận tên field trùng; nếu chấp nhận thì consumer nào quyết định giá trị.
+1. **Maximum body bytes:** total bytes allowed after accounting for compression middleware.
+2. **Maximum nesting depth:** reasonable object/array levels for the schema.
+3. **Maximum string length:** bounds for text fields and string payloads.
+4. **Maximum number length:** bounds for numeric tokens.
+5. **Maximum array elements:** max items per collection or batch.
+6. **Maximum object fields:** max properties for open/dynamic objects.
+7. **Maximum processing time:** deadline across parsing, validation, and business execution.
+8. **Maximum concurrency:** concurrent heavy requests permitted.
+9. **Maximum decompressed bytes:** cap on data after decompression.
+10. **Duplicate policy:** reject or accept repeated field names; if accepted, which consumer decides the value.
 
-Không có một bộ số mặc định phù hợp với mọi API. Một endpoint metadata có thể chỉ cần vài kilobyte và một array nhỏ; endpoint nhập dữ liệu hàng loạt có thể cần body lớn hơn nhưng phải xử lý streaming và giới hạn số record rõ ràng.
+No single default set fits every API. A metadata endpoint might need only a few kilobytes and a small array; a bulk import endpoint may need larger bodies yet stream records and cap record counts explicitly.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- JSON hợp lệ vẫn có thể tiêu tốn quá nhiều CPU, heap, stack, băng thông hoặc thời gian kết nối.
-- `StreamReadFeature.STRICT_DUPLICATE_DETECTION` giúp từ chối tên field trùng trong cùng object; `FAIL_ON_READING_DUP_TREE_KEY` là kiểm tra dành cho Tree Model.
-- Duplicate detection không phát hiện hai alias khác tên cùng ánh xạ vào một property Java.
-- `StreamReadConstraints` có thể giới hạn `maxNestingDepth`, `maxStringLength` và `maxNumberLength`; method và giới hạn cụ thể phụ thuộc phiên bản Jackson.
-- Parser constraints không tự giới hạn tổng byte request, số phần tử array hoặc tổng số property trong mọi trường hợp.
-- Đặt body-size limit ở gateway/server và đếm byte thực nhận; không chỉ tin `Content-Length`.
-- Với collection lớn, dùng Streaming API để đếm và xử lý từng phần tử; `@Size` sau binding có thể đến quá muộn để bảo vệ heap.
-- Giới hạn cả kích thước nén lẫn kích thước sau giải nén.
-- Dùng timeout, rate limit, concurrency limit và backpressure để bảo vệ tầng mạng và downstream.
-- Tránh tạo nhiều bản sao `JsonNode` hoặc chuyển cây lớn thành chuỗi rồi parse lại.
-- Dùng allowlist subtype cho polymorphic deserialization; tránh default typing rộng với input không tin cậy.
-- Test các payload vượt giới hạn bằng đúng `ObjectMapper`/`JsonFactory` mà ứng dụng production sử dụng.
+- Valid JSON can still exhaust CPU, heap, stack, bandwidth, or connection time.
+- `StreamReadFeature.STRICT_DUPLICATE_DETECTION` rejects repeated field names within the same object; `FAIL_ON_READING_DUP_TREE_KEY` targets the Tree Model.
+- Duplicate detection does not catch two differently named aliases mapping to the same Java property.
+- `StreamReadConstraints` can bound `maxNestingDepth`, `maxStringLength`, and `maxNumberLength`; exact methods and limits depend on Jackson version.
+- Parser constraints do not automatically bound total request bytes, array element counts, or total property counts across all cases.
+- Enforce body-size limits at gateways/servers and count actual received bytes; never rely solely on `Content-Length`.
+- For large collections, use the Streaming API to count and process elements individually; post-binding `@Size` can run too late to protect the heap.
+- Limit both compressed and decompressed sizes.
+- Use timeouts, rate limits, concurrency caps, and backpressure to protect network and downstream layers.
+- Avoid cloning `JsonNode` trees or serializing large trees back to strings for re-parsing.
+- Use subtype allowlists for polymorphic deserialization; avoid broad default typing on untrusted input.
+- Test out-of-bounds payloads against the exact `ObjectMapper`/`JsonFactory` used in production.
 
-Để từ chối JSON bất thường một cách hiệu quả, hãy kết hợp giới hạn parser, giới hạn body, giới hạn cấu trúc ở tầng ứng dụng và cơ chế timeout/backpressure. Jackson bảo vệ cú pháp và token trong phạm vi cấu hình của nó; server và ứng dụng phải bảo vệ tổng tài nguyên mà một request có thể tiêu thụ.
+To reject abnormal JSON effectively, combine parser limits, body limits, application-layer structural limits, and timeout/backpressure mechanisms. Jackson protects syntax and tokens within its configured scope; the server and application must protect total resources consumed by a request.

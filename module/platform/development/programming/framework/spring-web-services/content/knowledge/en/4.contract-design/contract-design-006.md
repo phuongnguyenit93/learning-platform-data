@@ -1,10 +1,10 @@
-# Đặt tên namespace, phần tử và thao tác có tính ổn định
+# Naming Namespaces, Elements, and Operations for Stability
 
-## 1. Vì sao tên trong hợp đồng SOAP là quyết định kiến trúc?
+## 1. Why Are Names in a SOAP Contract an Architectural Decision?
 
-Trong Spring Web Services (Spring-WS), một dịch vụ SOAP không được nhận diện chỉ bằng tên method Java. Hệ thống bên ngoài đọc **WSDL/XSD**, gửi XML chứa những **tên có namespace (QName)**, rồi chờ response hoặc SOAP Fault đúng cấu trúc hợp đồng. Nếu đổi tên một phần tử, thay URI namespace hoặc đổi tên thao tác WSDL, client đã sinh mã từ hợp đồng trước đó có thể ngừng hoạt động, ngay cả khi nghiệp vụ phía server không đổi.
+In Spring Web Services (Spring-WS), a SOAP service is not identified solely by a Java method name. External systems read **WSDL/XSD**, send XML containing **namespaced names (QNames)**, and expect responses or SOAP Faults matching the contract structure. If you rename an element, change a namespace URI, or rename a WSDL operation, clients generated from the earlier contract may break even if server business logic did not change.
 
-Ví dụ một đối tác đang gửi:
+For example, a partner currently sends:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:types:v1">
@@ -12,55 +12,55 @@ Ví dụ một đối tác đang gửi:
 </ord:GetOrderRequest>
 ~~~
 
-Nếu phía server tự đổi `GetOrderRequest` thành `FindOrderRequest` hoặc đổi namespace thành `urn:example:orders:types:v2`, hai XML không còn cùng QName. Với endpoint Spring-WS định tuyến bằng `@PayloadRoot`, request cũ có thể không còn khớp endpoint. Với client JAXB, metadata sinh ra từ XSD cũng có thể không chấp nhận payload mới.
+If the server unilaterally renames `GetOrderRequest` to `FindOrderRequest` or changes the namespace to `urn:example:orders:types:v2`, the two XMLs no longer share a QName. For a Spring-WS endpoint routing via `@PayloadRoot`, older requests may stop matching any endpoint. For a JAXB client, metadata generated from XSD may also reject the new payload.
 
-Vì vậy, **tên trong hợp đồng công khai là một phần của giao diện tích hợp**, cần được thiết kế, quản trị phiên bản và kiểm thử tương thích như một API.
+Therefore, **names in a public contract are part of the integration interface** and must be designed, versioned, and compatibility-tested just like an API.
 
-Bài học này thuộc chương **Thiết kế hợp đồng** của module **SPRING_WEB_SERVICES**. Trọng tâm là thiết kế SOAP **contract-first**: chọn namespace, đặt tên element/type/operation trong XSD/WSDL, kết nối với JAXB và endpoint Spring-WS, và duy trì tính ổn định khi hệ thống doanh nghiệp phát triển.
+This lesson belongs to the **Contract Design** chapter of the **SPRING_WEB_SERVICES** module. The focus is **contract-first** SOAP design: choosing namespaces, naming elements/types/operations in XSD/WSDL, connecting them to JAXB and Spring-WS endpoints, and maintaining stability as enterprise systems evolve.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên prefix, local name, QName, `targetNamespace`, tên operation và `SOAPAction`.
-- Đặt tên nhất quán cho request, response, kiểu XSD, WSDL `message`, `portType`, `binding` và `service`.
-- Thiết kế namespace có chủ sở hữu, có quy tắc versioning và độc lập với địa chỉ triển khai.
-- Phân tích thay đổi nào sẽ ảnh hưởng đến SOAP client/JAXB, định tuyến endpoint hoặc validation.
-- Đề xuất quy trình thay đổi hợp đồng có kiểm thử tương thích với các đối tác hiện có.
+- Distinguish prefixes, local names, QNames, `targetNamespace`, operation names, and `SOAPAction`.
+- Name requests, responses, XSD types, WSDL `message`, `portType`, `binding`, and `service` consistently.
+- Design namespaces with clear ownership, versioning rules, and independence from deployment addresses.
+- Analyze which changes affect SOAP clients/JAXB, endpoint routing, or validation.
+- Propose a contract change workflow with compatibility testing against existing partners.
 
-## 2. Nền tảng: QName khác tên chuỗi thông thường
+## 2. Foundations: QNames Differ from Plain String Names
 
-### 2.1. QName gồm namespace URI và local name
+### 2.1. A QName Consists of a Namespace URI and a Local Name
 
-QName (qualified name) có thể hiểu là cặp:
+A QName (qualified name) can be thought of as the pair:
 
 ~~~text
 QName = {namespace URI}localName
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 {urn:example:orders:types:v1}GetOrderRequest
 {urn:example:payments:types:v1}GetOrderRequest
 ~~~
 
-Hai QName này **khác nhau**, dù cùng có local name `GetOrderRequest`.
+These two QNames are **different**, even though both share the local name `GetOrderRequest`.
 
-Trong XML, prefix chỉ là bí danh giúp viết ngắn:
+In XML, a prefix is just a shorthand alias:
 
 ~~~xml
 <a:GetOrderRequest xmlns:a="urn:example:orders:types:v1"/>
 <b:GetOrderRequest xmlns:b="urn:example:orders:types:v1"/>
 ~~~
 
-Hai phần tử trên có **cùng QName** vì prefix `a` và `b` cùng trỏ về URI namespace. Đổi prefix không làm đổi hợp đồng; đổi namespace URI hoặc local name thì có.
+The two elements above have the **same QName** because prefixes `a` and `b` point to the same namespace URI. Changing a prefix does not change the contract; changing the namespace URI or local name does.
 
-Một ví dụ với default namespace cũng có cùng ý nghĩa:
+An example using a default namespace carries the exact same meaning:
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:types:v1"/>
 ~~~
 
-Ngược lại, hai namespace URI chỉ khác dấu `/`, chữ hoa hoặc ký tự cuối vẫn được coi là khác nhau:
+Conversely, two namespace URIs differing only by a trailing `/`, casing, or final character are still treated as distinct:
 
 ~~~text
 urn:example:orders:types:v1
@@ -68,37 +68,37 @@ urn:example:orders:types:v1/
 URN:example:orders:types:v1
 ~~~
 
-**Không được chuẩn hóa, thêm dấu gạch chéo hay đổi chữ hoa/thường URI namespace theo cảm tính.** Các hệ thống XML so khớp tên theo namespace name và local name, không dựa trên việc hai URI trông có vẻ cùng ý nghĩa.
+**Do not casually normalize, append slashes to, or alter the casing of namespace URIs.** XML processors match names by exact namespace name and local name, not by whether two URIs look semantically similar.
 
-### 2.2. Namespace URI không phải endpoint URL
+### 2.2. A Namespace URI Is Not an Endpoint URL
 
-Một namespace có thể là URI dạng HTTP:
+A namespace can be an HTTP-form URI:
 
 ~~~text
 https://schemas.example.com/orders/v1
 ~~~
 
-hoặc URN:
+or a URN:
 
 ~~~text
 urn:example:orders:types:v1
 ~~~
 
-Với XML namespace, URI được dùng làm **định danh**; parser XML không cần truy cập mạng tới URI đó để xác định QName. Một tổ chức có thể chọn URI HTTP ổn định do mình kiểm soát và, nếu muốn, cung cấp tài liệu/schema ở địa chỉ đó. Đây là tiện ích quản trị, **không phải yêu cầu rằng mọi namespace URI phải tải được qua HTTP**.
+For XML namespaces, the URI acts as an **identifier**; XML parsers do not need to make network calls to that URI to resolve QNames. An organization may pick a stable HTTP URI it controls and, if desired, host documentation/schemas at that address. That is a governance convenience, **not a requirement that every namespace URI be downloadable over HTTP**.
 
-Phân biệt ba loại địa chỉ:
+Distinguish these three kinds of addresses:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Namespace URI | `urn:example:orders:types:v1` | Định danh tên element/type XML |
-| Vị trí công bố WSDL | `https://docs.example.test/wsdl/orders-v1.wsdl` | Nơi đối tác tải hợp đồng |
-| SOAP endpoint address | `https://api.example.test/soap/orders` | URL mà client gửi request HTTP |
+| Namespace URI | `urn:example:orders:types:v1` | Identifies XML element/type names |
+| WSDL publication location | `https://docs.example.test/wsdl/orders-v1.wsdl` | Where partners download the contract |
+| SOAP endpoint address | `https://api.example.test/soap/orders` | URL where clients send HTTP requests |
 
-Endpoint có thể chuyển từ máy chủ này sang máy chủ khác mà **không cần đổi namespace**. Ngược lại, một namespace được thay đổi là thay đổi nhận dạng XML dù URL SOAP endpoint không đổi.
+An endpoint can move from one server to another **without changing the namespace**. Conversely, changing a namespace changes XML identity even if the SOAP endpoint URL remains untouched.
 
-### 2.3. Default namespace ảnh hưởng element, không tự áp dụng cho attribute
+### 2.3. Default Namespaces Affect Elements, Not Unprefixed Attributes
 
-Ví dụ:
+Example:
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:types:v1" trackingId="T-123">
@@ -106,42 +106,42 @@ Ví dụ:
 </GetOrderRequest>
 ~~~
 
-Ở đây:
+Here:
 
-- `GetOrderRequest` thuộc `urn:example:orders:types:v1`.
-- `orderId` cũng thuộc namespace mặc định.
-- Attribute `trackingId` **không có namespace** vì attribute không có prefix không chịu tác động của default namespace.
+- `GetOrderRequest` belongs to `urn:example:orders:types:v1`.
+- `orderId` also belongs to the default namespace.
+- Attribute `trackingId` **has no namespace** because unprefixed attributes are not affected by the default namespace.
 
-Điều này quan trọng khi bạn thay đổi `elementFormDefault`, `attributeFormDefault` hoặc annotation JAXB. Tên trong Java có thể giống nhau nhưng XML được phát ra lại không hợp XSD.
+This matters whenever you change `elementFormDefault`, `attributeFormDefault`, or JAXB annotations. Java names may look unchanged while the emitted XML fails XSD validation.
 
-## 3. Những loại tên cần thiết kế trong SOAP contract
+## 3. Types of Names to Design in a SOAP Contract
 
-Một hệ thống contract-first có nhiều loại tên; chúng phục vụ những vai trò riêng:
+A contract-first system involves multiple kinds of names serving distinct roles:
 
-| Thành phần | Ví dụ | Vai trò chính |
+| Component | Example | Primary Role |
 |---|---|---|
-| XSD `targetNamespace` | `urn:example:orders:types:v1` | Không gian tên của element/type toàn cục |
-| Global request element | `GetOrderRequest` | Root element trong SOAP Body của lời gọi |
-| Global response element | `GetOrderResponse` | Root element trong SOAP Body phản hồi |
-| XSD complex type | `GetOrderRequestType` | Định nghĩa cấu trúc dữ liệu, có thể tái sử dụng |
-| Local child element | `orderId` | Field XML trong request/response |
-| WSDL `operation` | `GetOrder` | Hành động logic của dịch vụ |
-| WSDL `message` | `GetOrderInput`, `GetOrderOutput` | Khai báo các phần thông điệp |
-| WSDL `portType` | `OrderPortType` | Giao diện gồm các operation |
-| WSDL `binding` | `OrderSoap11Binding` | Quy tắc truyền, SOAP style và transport |
-| WSDL `service` / `port` | `OrderService` / `OrderSoap11Port` | Điểm công bố dịch vụ và địa chỉ |
-| HTTP `SOAPAction` | `urn:example:orders:actions:GetOrder` | Giá trị action của binding SOAP 1.1 qua HTTP |
-| Spring `@PayloadRoot` | namespace + `GetOrderRequest` | Chọn endpoint theo QName payload |
+| XSD `targetNamespace` | `urn:example:orders:types:v1` | Namespace for global elements/types |
+| Global request element | `GetOrderRequest` | Root element in the request SOAP Body |
+| Global response element | `GetOrderResponse` | Root element in the response SOAP Body |
+| XSD complex type | `GetOrderRequestType` | Reusable data structure definition |
+| Local child element | `orderId` | XML field inside request/response |
+| WSDL `operation` | `GetOrder` | Logical action of the service |
+| WSDL `message` | `GetOrderInput`, `GetOrderOutput` | Declares message parts |
+| WSDL `portType` | `OrderPortType` | Interface grouping operations |
+| WSDL `binding` | `OrderSoap11Binding` | Transmission rules, SOAP style, and transport |
+| WSDL `service` / `port` | `OrderService` / `OrderSoap11Port` | Service publication point and address |
+| HTTP `SOAPAction` | `urn:example:orders:actions:GetOrder` | Action value for SOAP 1.1 over HTTP binding |
+| Spring `@PayloadRoot` | namespace + `GetOrderRequest` | Selects endpoint by payload QName |
 
-Điểm cần nhớ: `GetOrder` (operation) và `GetOrderRequest` (root element) là **hai tên khác nhau** dù thường được thiết kế có liên hệ rõ ràng. HTTP `SOAPAction` cũng không tự động là tên operation, local name của root element hoặc URI namespace.
+Key reminder: `GetOrder` (operation) and `GetOrderRequest` (root element) are **two distinct names**, even when designed with a clear relationship. Nor is HTTP `SOAPAction` automatically equal to the operation name, root element local name, or namespace URI.
 
-Trong kiến trúc ổn định, nhóm phát triển nên quản lý tất cả những tên này như **tài sản của hợp đồng** chứ không phụ thuộc vào tên package, class, method hoặc đường dẫn API nội bộ.
+In a stable architecture, teams should manage all of these names as **contract assets**, independent of Java package names, class names, method names, or internal API routes.
 
-## 4. Đặt tên namespace bền vững
+## 4. Designing Sustainable Namespaces
 
-### 4.1. Gán namespace theo miền nghiệp vụ và chủ sở hữu
+### 4.1. Assign Namespaces by Business Domain and Owner
 
-Ví dụ tổ chức vận hành ba miền nghiệp vụ:
+Suppose an organization operates three business domains:
 
 ~~~text
 urn:example:orders:types:v1
@@ -149,18 +149,18 @@ urn:example:billing:types:v1
 urn:example:customers:types:v1
 ~~~
 
-Các miền được tách ra vì chúng có trách nhiệm sở hữu và chu kỳ thay đổi riêng. Điều này giúp hạn chế xung đột tên `id`, `status`, `Customer` giữa các nhóm.
+The domains are separated because they have separate ownership and change cycles. This reduces naming collisions for `id`, `status`, and `Customer` across teams.
 
-Một cách khác là dùng miền DNS do tổ chức kiểm soát:
+Another approach uses a DNS domain controlled by the organization:
 
 ~~~text
 https://schemas.example.com/orders/v1
 https://schemas.example.com/billing/v1
 ~~~
 
-Cả hai cách đều có thể hợp lý. Quan trọng là có **quy tắc được thống nhất**, duy trì được quyền kiểm soát tên và không vô tình tái sử dụng định danh cho những ý nghĩa khác nhau.
+Both approaches are valid. What matters is having an **agreed convention**, maintaining authority over the names, and never accidentally reusing an identifier for different meanings.
 
-Không nên dùng namespace tạm bợ như:
+Avoid ad-hoc namespaces such as:
 
 ~~~text
 http://localhost:8080/orders
@@ -168,86 +168,86 @@ http://dev-machine/orders
 http://com.mycompany.impl.service
 ~~~
 
-Địa chỉ máy phát triển hoặc cấu trúc package Java là chi tiết triển khai dễ đổi. Khi được nhúng vào QName của XML công khai, chúng trở thành chi phí chuyển đổi cho tất cả client.
+Development machine hostnames or Java package structures are volatile implementation details. Once embedded into public XML QNames, they become migration costs for every client.
 
-### 4.2. Chọn một chiến lược versioning minh bạch
+### 4.2. Choose a Transparent Versioning Strategy
 
-Hai lựa chọn thường gặp:
+Two common options:
 
-**A. Namespace có phiên bản lớn**
+**A. Namespaces with a major version**
 
 ~~~text
 urn:example:orders:types:v1
 urn:example:orders:types:v2
 ~~~
 
-Cách này làm ranh giới giữa các phiên bản hợp đồng rõ ràng. Đối với thay đổi phá vỡ tương thích, v2 dùng QName riêng, cho phép server/client hỗ trợ v1 và v2 song song.
+This draws crisp boundaries between contract versions. For breaking changes, v2 uses distinct QNames, allowing server and clients to run v1 and v2 in parallel.
 
-**B. Namespace ổn định không ghi số phiên bản**
+**B. Stable unversioned namespace**
 
 ~~~text
 urn:example:orders:types
 ~~~
 
-Một số tổ chức cố định namespace trong nhiều lần phát hành và dùng chính sách thay đổi tương thích, phiên bản tài liệu hoặc WSDL để quản trị. Điều đó giảm số lượng QName nhưng đòi hỏi kiểm soát cực chặt: không được thay cấu trúc theo cách làm các client cũ bị lỗi mà vẫn giữ danh tính cũ.
+Some organizations keep a single namespace across releases and govern compatibility via backward-compatible change rules, documentation versions, or WSDL versions. That reduces QName proliferation, yet demands strict discipline: you cannot make structural changes that break older clients under the same identity.
 
-Không có chiến lược nào đúng cho mọi hệ thống. Với SOAP tích hợp nhiều đối tác và XSD validation chặt, **tách namespace v1/v2 khi có thay đổi phá vỡ tương thích** là một lựa chọn dễ kiểm soát. Nhưng cũng không nên tăng số phiên bản namespace cho từng thay đổi nhỏ nếu nó buộc toàn bộ client đổi QName không cần thiết.
+No single strategy fits every system. For multi-partner SOAP integrations with strict XSD validation, **separating v1/v2 namespaces on breaking changes** is easy to control. Still, avoid bumping namespace versions for minor changes if it forces every client to switch QNames unnecessarily.
 
-### 4.3. Namespace của kiểu dữ liệu và namespace của dịch vụ
+### 4.3. Data Type Namespaces vs. Service Namespaces
 
-Có thể dùng cùng một namespace cho XSD và WSDL để đơn giản hóa. Nếu nhiều dịch vụ chia sẻ kiểu nghiệp vụ hoặc có nhóm sở hữu khác nhau, có thể tách rõ:
+You can share one namespace across XSD and WSDL for simplicity. When multiple services share business types or have different owners, separate them cleanly:
 
 ~~~text
 urn:example:orders:types:v1
 urn:example:orders:service:v1
 ~~~
 
-Khi tách, cần khai báo prefix rõ ràng:
+When separated, declare prefixes explicitly:
 
 ~~~xml
 xmlns:ord="urn:example:orders:types:v1"
 xmlns:tns="urn:example:orders:service:v1"
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `ord:GetOrderRequest` là element thuộc XSD nghiệp vụ.
-- `tns:OrderPortType` là thành phần WSDL của dịch vụ.
+- `ord:GetOrderRequest` is an element from the business XSD.
+- `tns:OrderPortType` is a WSDL component of the service.
 
-Cách tách chỉ có lợi nếu có nhu cầu thực sự, vì nó tăng số namespace mà client, WSDL, schema import và tài liệu phải quản lý. Nếu dùng một namespace, cần đảm bảo các nhóm không vô tình định nghĩa trùng QName.
+Splitting namespaces only pays off when genuinely needed, since it increases the number of namespaces clients, WSDLs, schema imports, and docs must track. If using a single namespace, ensure teams do not accidentally define colliding QNames.
 
-### 4.4. Quy tắc đặt tên namespace cần được ghi lại
+### 4.4. Namespace Naming Rules Must Be Documented
 
-Một chính sách thực tế nên xác định:
+A practical policy should specify:
 
-- Ai có quyền tạo và thay đổi namespace cho từng miền.
-- Cấu trúc URI chuẩn, ví dụ `urn:<organization>:<domain>:types:v<major>`.
-- Khi nào phải tạo namespace phiên bản mới.
-- Cách khai báo namespace cho type dùng chung và fault detail.
-- Quy tắc deprecation, thời gian duy trì endpoint v1 và nơi lưu bản WSDL/XSD đã phát hành.
+- Who has authority to create and modify namespaces per domain.
+- Standard URI structure, e.g., `urn:<organization>:<domain>:types:v<major>`.
+- When a new versioned namespace is required.
+- How namespaces are assigned for shared types and fault details.
+- Deprecation rules, v1 endpoint support windows, and where released WSDLs/XSDs are stored.
 
-Tránh để mỗi nhóm tự tạo một namespace mới chỉ vì đổi deployment, repo hoặc tên package.
+Prevent teams from inventing new namespaces simply because a deployment, repository, or package name changed.
 
-## 5. Đặt tên element và type XSD theo ý nghĩa ổn định
+## 5. Naming XSD Elements and Types for Stable Meaning
 
-### 5.1. Request/response là thông điệp nghiệp vụ, không phải method Java
+### 5.1. Request/Response Are Business Messages, Not Java Methods
 
-Một quy ước dễ đọc cho dịch vụ order:
+A readable convention for an order service:
 
-| Chức năng | Operation | Root request element | Root response element |
+| Function | Operation | Root Request Element | Root Response Element |
 |---|---|---|---|
-| Tra cứu đơn | `GetOrder` | `GetOrderRequest` | `GetOrderResponse` |
-| Gửi đơn mới | `SubmitOrder` | `SubmitOrderRequest` | `SubmitOrderResponse` |
-| Hủy đơn | `CancelOrder` | `CancelOrderRequest` | `CancelOrderResponse` |
-| Liệt kê đơn | `ListOrders` | `ListOrdersRequest` | `ListOrdersResponse` |
+| Look up order | `GetOrder` | `GetOrderRequest` | `GetOrderResponse` |
+| Submit new order | `SubmitOrder` | `SubmitOrderRequest` | `SubmitOrderResponse` |
+| Cancel order | `CancelOrder` | `CancelOrderRequest` | `CancelOrderResponse` |
+| List orders | `ListOrders` | `ListOrdersRequest` | `ListOrdersResponse` |
 
-Quy ước động từ + đối tượng giúp dễ kết nối WSDL operation với payload, nhưng không phải luật bắt buộc của SOAP. Hợp đồng hiện hữu có thể dùng tên khác; khi đã công bố, **đừng đổi chỉ vì muốn chỉnh lại cách viết**.
+The verb + noun convention makes it easy to connect WSDL operations with payloads, though it is not a mandatory SOAP rule. Existing contracts may use other names; once published, **do not rename them merely for stylistic preference**.
 
-Nên dùng từ ngữ nghiệp vụ nhất quán. Ví dụ, nếu “đơn hàng” trong toàn hệ thống là `Order`, tránh cùng lúc dùng `Purchase`, `Transaction` và `Order` cho cùng khái niệm mà không có khác biệt ý nghĩa.
+Use consistent business vocabulary. For instance, if "order" across the system is `Order`, avoid mixing `Purchase`, `Transaction`, and `Order` interchangeably for the same concept without semantic distinction.
 
-### 5.2. Dùng global element cho thông điệp công khai
+### 5.2. Use Global Elements for Public Messages
 
-Ví dụ XSD cho tra cứu đơn hàng:
+XSD example for order lookup:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -275,18 +275,18 @@ Ví dụ XSD cho tra cứu đơn hàng:
 </xs:schema>
 ~~~
 
-Đặc điểm của thiết kế này:
+Characteristics of this design:
 
-1. `GetOrderRequest` và `GetOrderResponse` là **global elements**, thích hợp để WSDL tham chiếu bằng QName.
-2. `GetOrderRequestType` và `GetOrderResponseType` là **complex types** định nghĩa hình dạng dữ liệu. Tên type không nhất thiết trùng tên element.
-3. `elementFormDefault="qualified"` yêu cầu các local element như `orderId` và `status` thuộc target namespace của schema (trừ khi có khai báo `form` riêng).
-4. Client biết chính xác QName của root request: `{urn:example:orders:types:v1}GetOrderRequest`.
+1. `GetOrderRequest` and `GetOrderResponse` are **global elements**, suitable for WSDL references by QName.
+2. `GetOrderRequestType` and `GetOrderResponseType` are **complex types** defining data shape. Type names do not have to match element names.
+3. `elementFormDefault="qualified"` requires local elements such as `orderId` and `status` to belong to the schema's target namespace (unless overridden with `form`).
+4. Clients know the exact root request QName: `{urn:example:orders:types:v1}GetOrderRequest`.
 
-Bài toán contract-first không kết thúc ở việc chọn những tên dễ đọc. Phải bảo đảm mỗi tên biểu diễn một khái niệm ổn định và có thể dùng trong vòng đời hợp đồng.
+Contract-first design does not end at picking readable names. You must ensure every name represents a stable concept usable throughout the contract lifecycle.
 
-### 5.3. Đặt tên field theo dữ liệu, không theo cột database
+### 5.3. Name Fields After Data Meaning, Not Database Columns
 
-Ví dụ trong payload:
+In a payload:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:types:v1">
@@ -294,31 +294,31 @@ Ví dụ trong payload:
 </ord:GetOrderRequest>
 ~~~
 
-`orderId` là ý nghĩa nghiệp vụ. Nếu hệ thống đổi cột từ `order_no` sang `order_external_ref`, tên element XML vẫn có thể giữ nguyên; mapper trong Java chịu trách nhiệm chuyển đổi.
+`orderId` is the business meaning. If the backend renames column `order_no` to `order_external_ref`, the XML element name can remain intact; the Java mapper handles the translation.
 
-Các nguyên tắc thực dụng:
+Pragmatic guidelines:
 
-- Dùng `PascalCase` cho global message element, complex type và operation nếu nhóm đã chọn quy ước đó; dùng `camelCase` cho field con.
-- Tên rõ nghĩa hơn tên viết tắt như `id1`, `a`, `data`, `param`.
-- Gắn hậu tố `Request`, `Response`, `Type` nhất quán khi có giá trị phân biệt; không dùng hậu tố chỉ để che đi một mô hình rối.
-- Không đưa thông tin chi tiết của class Java (`OrderEntity`, `JpaOrder`, `GetOrderDtoImpl`) vào tên hợp đồng công khai.
-- Khi đã phát hành, giữ nguyên chính tả, số ít/số nhiều và chữ hoa/thường của element.
-- Tránh những tên gắn với quy trình tạm thời như `NewGetOrderRequest` hoặc `GetOrderV2Fix`; nếu thực sự có một thay đổi phá vỡ tương thích, hãy xử lý qua versioning có chủ đích.
+- Use `PascalCase` for global message elements, complex types, and operations if the team adopted that convention; use `camelCase` for child fields.
+- Prefer descriptive names over abbreviations like `id1`, `a`, `data`, `param`.
+- Apply `Request`, `Response`, `Type` suffixes consistently when they add clarity; do not use suffixes merely to mask a tangled model.
+- Keep Java implementation class details (`OrderEntity`, `JpaOrder`, `GetOrderDtoImpl`) out of public contract names.
+- Once released, preserve spelling, singular/plural forms, and casing of elements.
+- Avoid temporary workflow names like `NewGetOrderRequest` or `GetOrderV2Fix`; if a breaking change is truly needed, handle it through deliberate versioning.
 
-### 5.4. Element QName và type QName không giống nhau
+### 5.4. Element QNames and Type QNames Are Not the Same
 
-Với XSD trên, hai định danh khác nhau là:
+In the XSD above, there are two distinct identifiers:
 
 ~~~text
 Element: {urn:example:orders:types:v1}GetOrderRequest
 Type:    {urn:example:orders:types:v1}GetOrderRequestType
 ~~~
 
-Element có thể được gán một type tái sử dụng; type không nhất thiết là phần tử xuất hiện trực tiếp trong SOAP Body. Khi viết WSDL document/literal, `wsdl:part` thường tham chiếu **global element** của request/response. Do đó, thiết kế phần tử gốc ổn định quan trọng không kém thiết kế các kiểu dữ liệu bên trong.
+An element can be assigned a reusable type; a type is not necessarily an element appearing directly in the SOAP Body. When writing document/literal WSDL, `wsdl:part` normally references the **global element** of the request/response. Thus, designing stable root elements is just as important as designing internal data types.
 
-## 6. Đặt tên operation trong WSDL và nối với XSD
+## 6. Naming Operations in WSDL and Wiring to XSD
 
-WSDL 1.1 định nghĩa một thao tác logic trong `wsdl:portType` và cách truyền thực tế trong `wsdl:binding`. Ví dụ hoàn chỉnh tối giản cho một operation SOAP 1.1:
+WSDL 1.1 defines a logical operation in `wsdl:portType` and physical transmission in `wsdl:binding`. Minimal complete example for one SOAP 1.1 operation:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -396,9 +396,9 @@ WSDL 1.1 định nghĩa một thao tác logic trong `wsdl:portType` và cách tr
 </wsdl:definitions>
 ~~~
 
-Ví dụ nhúng schema trực tiếp trong `wsdl:types` để có thể đọc độc lập. Khi dự án lưu XSD ở một file riêng, WSDL thường khai báo `xs:import` với `namespace` và `schemaLocation` thích hợp; cần kiểm tra đường dẫn import có thể được công cụ sinh client phân giải ở môi trường phân phối hợp đồng.
+The example embeds schemas directly inside `wsdl:types` so it is self-contained. When a project stores XSDs in separate files, the WSDL typically uses `xs:import` with an appropriate `namespace` and `schemaLocation`; verify that import paths resolve cleanly in the contract distribution environment.
 
-### 6.1. Mối quan hệ giữa các tên trong ví dụ
+### 6.1. Relationships Among Names in the Example
 
 ~~~mermaid
 flowchart TD
@@ -414,21 +414,21 @@ flowchart TD
     B --> K["Endpoint URL: /soap/orders"]
 ~~~
 
-Giải thích:
+Explanation:
 
-- `wsdl:operation name="GetOrder"` đặt tên thao tác trong giao diện WSDL.
-- `wsdl:message` nối input/output với global element được mô tả trong XSD.
-- `soap:operation soapAction="..."` khai báo action của binding SOAP 1.1; giá trị là URI do contract lựa chọn.
-- `soap:address location="..."` là địa chỉ gửi request, có thể khác giữa môi trường kiểm thử và sản xuất.
-- `wsdl:binding` mô tả kiểu truyền SOAP và có thể có biến thể SOAP 1.2 riêng nếu nhà cung cấp và client hỗ trợ.
+- `wsdl:operation name="GetOrder"` names the operation in the WSDL interface.
+- `wsdl:message` links inputs/outputs to global elements described in XSD.
+- `soap:operation soapAction="..."` declares the SOAP 1.1 binding action; its value is a contract-chosen URI.
+- `soap:address location="..."` is the request destination URL, which can differ between test and production environments.
+- `wsdl:binding` describes SOAP transmission rules and may have a separate SOAP 1.2 variant if provider and clients support it.
 
-**Không đồng nhất bốn giá trị** `GetOrder`, `GetOrderRequest`, `urn:example:orders:actions:GetOrder` và `https://api.example.test/soap/orders`. Chúng có liên hệ nhưng thuộc bốn lớp tên khác nhau.
+**Do not equate these four values:** `GetOrder`, `GetOrderRequest`, `urn:example:orders:actions:GetOrder`, and `https://api.example.test/soap/orders`. They are related, yet belong to four different naming layers.
 
-### 6.2. SOAPAction có cần trùng tên operation?
+### 6.2. Must `SOAPAction` Match the Operation Name?
 
-Không. Với SOAP 1.1 HTTP binding, `SOAPAction` là giá trị action được công bố trong WSDL/binding, không phải quy tắc XML bắt buộc phải bằng operation name hoặc QName của payload. Một gateway hay phía server có thể dựa vào action để định tuyến, vì vậy đổi action có thể phá vỡ client dù request element giữ nguyên.
+No. With the SOAP 1.1 HTTP binding, `SOAPAction` is the action string published in the WSDL/binding, not an XML rule requiring equality with the operation name or payload QName. Gateways or servers may route based on this action, so changing it can break clients even when the request element is unchanged.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /soap/orders HTTP/1.1
@@ -437,27 +437,27 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:actions:GetOrder"
 ~~~
 
-Với SOAP 1.2 qua HTTP, thông tin hành động có thể xuất hiện trong tham số `action` của media type `application/soap+xml` theo binding tương ứng. Cần kiểm tra riêng binding SOAP 1.2; không bê nguyên quy tắc header `SOAPAction` của SOAP 1.1.
+In SOAP 1.2 over HTTP, action metadata may appear in the `action` parameter of the `application/soap+xml` media type per the corresponding binding. Inspect SOAP 1.2 bindings separately; do not blindly carry over SOAP 1.1 `SOAPAction` header rules.
 
-### 6.3. Đặt tên operation theo năng lực nghiệp vụ
+### 6.3. Name Operations After Business Capabilities
 
-Tên tốt nên trả lời câu hỏi “hành động này thực hiện điều gì?” mà không tiết lộ workflow nội bộ. Ví dụ:
+A good name answers "what does this action accomplish?" without leaking internal workflows. For example:
 
-| Tên dễ thay đổi/khó hiểu | Tên gợi ý nếu đang thiết kế mới | Lý do |
+| Brittle / Unclear Name | Suggested Name for New Design | Reason |
 |---|---|---|
-| `ExecuteOrder2` | `SubmitOrder` | Động từ phản ánh hành động nghiệp vụ |
-| `ProcessSomething` | `CancelOrder` | Xác định đối tượng và ý định |
-| `GetData` | `GetOrder` | Cho biết dữ liệu được truy xuất |
-| `UpdateOrderDb` | `UpdateOrder` | Không gắn hợp đồng với thao tác cơ sở dữ liệu |
-| `GetOrdersByStatusPageNew` | `ListOrders` với tiêu chí lọc rõ trong XSD | Giữ operation ổn định khi bổ sung bộ lọc phù hợp |
+| `ExecuteOrder2` | `SubmitOrder` | Verb reflects business action |
+| `ProcessSomething` | `CancelOrder` | Identifies target entity and intent |
+| `GetData` | `GetOrder` | Indicates which data is retrieved |
+| `UpdateOrderDb` | `UpdateOrder` | Avoids coupling contract to database operations |
+| `GetOrdersByStatusPageNew` | `ListOrders` with clear filters in XSD | Keeps operation stable as suitable filters are added |
 
-Đây là gợi ý **khi tạo contract mới**. Nếu đối tác đang gọi `ExecuteOrder2` trong sản xuất, tự động đổi sang `SubmitOrder` chỉ vì tên đẹp hơn có thể là một thay đổi phá vỡ tương thích. Cần có kế hoạch migration.
+These suggestions apply **when creating a new contract**. If partners already call `ExecuteOrder2` in production, renaming it to `SubmitOrder` purely for aesthetics is a breaking change requiring a migration plan.
 
-## 7. Tên trong Spring-WS và JAXB: code có thể đổi, contract phải được kiểm soát
+## 7. Names in Spring-WS and JAXB: Code Can Change, Contracts Must Be Governed
 
-### 7.1. Spring-WS định tuyến bằng QName payload
+### 7.1. Spring-WS Routes by Payload QName
 
-Giả sử request trong SOAP Body là:
+Suppose the request in the SOAP Body is:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:types:v1">
@@ -465,7 +465,7 @@ Giả sử request trong SOAP Body là:
 </ord:GetOrderRequest>
 ~~~
 
-Endpoint có thể khai báo:
+The endpoint can declare:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -498,13 +498,13 @@ public class OrderEndpoint {
 }
 ~~~
 
-Ví dụ này giả định JAXB binding đã tạo được kiểu root request/response tương ứng và ứng dụng có cơ chế marshalling thích hợp. **Cách sinh lớp từ XSD quyết định chữ ký Java thực tế.** Với một schema dùng global element tham chiếu đến named complex type, XJC có thể sinh `JAXBElement<GetOrderRequestType>` thông qua `ObjectFactory` thay vì lớp root tên `GetOrderRequest` có `@XmlRootElement`. Khi đó, tham số/giá trị trả về cần được điều chỉnh theo binding đã sinh.
+This example assumes JAXB binding generated matching root request/response types and the application configures marshalling properly. **How classes are generated from XSD determines exact Java signatures.** For schemas where global elements reference named complex types, XJC may generate `JAXBElement<GetOrderRequestType>` via `ObjectFactory` rather than a root class named `GetOrderRequest` with `@XmlRootElement`. In that case, parameter and return types must match the generated binding.
 
-Điểm chính: Spring-WS dùng **namespace + localPart của request payload** để chọn endpoint. Đổi tên Java method từ `getOrder` sang `loadOrder` thường không đổi hợp đồng nếu giữ nguyên QName, output và các quy tắc công bố. Nhưng đổi `@PayloadRoot(localPart="GetOrderRequest")` sang `localPart="FindOrderRequest"` sẽ ảnh hưởng định tuyến với client cũ.
+Key takeaway: Spring-WS uses **namespace + localPart of the request payload** to choose the endpoint. Renaming the Java method from `getOrder` to `loadOrder` normally leaves the contract intact if QName, output, and published rules remain unchanged. However, changing `@PayloadRoot(localPart="GetOrderRequest")` to `localPart="FindOrderRequest"` breaks routing for existing clients.
 
-### 7.2. JAXB package/class không phải XML namespace
+### 7.2. JAXB Packages/Classes Are Not XML Namespaces
 
-Một namespace XML có thể được ánh xạ đến package Java thông qua cấu hình JAXB. Ví dụ lớp `package-info.java`:
+An XML namespace can map to a Java package through JAXB configuration. For example, `package-info.java`:
 
 ~~~java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -514,9 +514,9 @@ Một namespace XML có thể được ánh xạ đến package Java thông qua 
 package com.example.integration.orders.v1;
 ~~~
 
-Package `com.example.integration.orders.v1` là lựa chọn bên Java. Hợp đồng bên XML vẫn dùng `urn:example:orders:types:v1`. Bạn có thể tổ chức lại package hoặc tầng service trong Java mà vẫn giữ QName XML nếu binding được cấu hình chính xác.
+The package `com.example.integration.orders.v1` is a Java-side choice. The XML contract still uses `urn:example:orders:types:v1`. You can reorganize Java packages or service layers while keeping XML QNames identical if binding is configured correctly.
 
-Ví dụ một global element dùng `@XmlRootElement`:
+Example of a global element using `@XmlRootElement`:
 
 ~~~java
 import jakarta.xml.bind.annotation.XmlRootElement;
@@ -534,20 +534,20 @@ public class GetOrderRequest {
 
     private String orderId;
 
-    // Getter/setter hoặc access strategy JAXB tương ứng.
+    // Matching JAXB getters/setters or access strategy.
 }
 ~~~
 
-Mã này chỉ minh họa metadata liên quan đến QName; muốn marshal/unmarshal chuẩn còn cần cấu hình accessor, constructor và mapping của thuộc tính theo JAXB. Với dự án thực tế, ưu tiên sinh binding từ XSD rồi ánh xạ sang domain model riêng.
+This code only illustrates QName-related metadata; proper marshalling/unmarshalling also requires JAXB accessors, constructors, and field mappings. In real projects, prefer generating bindings from XSD and mapping them to separate domain models.
 
-Lưu ý về phiên bản thư viện: Spring-WS hiện đại trong hệ Jakarta có thể dùng `jakarta.xml.bind.*`; các dự án cũ có thể vẫn dùng `javax.xml.bind.*`. Chọn đúng bộ dependency theo version framework đang triển khai, không trộn hai API.
+Library version note: modern Jakarta-based Spring-WS uses `jakarta.xml.bind.*`, whereas legacy projects may still use `javax.xml.bind.*`. Match dependencies to your framework version and never mix the two APIs.
 
-### 7.3. Giữ tên SOAP ổn định dù domain Java thay đổi
+### 7.3. Keep SOAP Names Stable Even as Java Domains Evolve
 
-Ví dụ domain chuyển từ `OrderEntity` sang `PurchaseOrder`, hoặc từ một service đơn thành nhiều microservice. Ranh giới chuyển đổi có thể giữ:
+Suppose the domain migrates from `OrderEntity` to `PurchaseOrder`, or from a monolith to multiple microservices. A translation boundary preserves stability:
 
 ~~~text
-SOAP request GetOrderRequest (QName ổn định)
+SOAP request GetOrderRequest (stable QName)
                 |
        Spring-WS @Endpoint
                 |
@@ -555,42 +555,42 @@ SOAP request GetOrderRequest (QName ổn định)
                 |
           Application service
                 |
-       Domain model mới
+       New domain model
                 |
      domain -> JAXB mapper
                 |
-SOAP response GetOrderResponse (QName ổn định)
+SOAP response GetOrderResponse (stable QName)
 ~~~
 
-Kiến trúc này tránh để việc tái cấu trúc bên trong làm đối tác phải sinh lại client. Tuy nhiên, nếu **ngữ nghĩa nghiệp vụ** thay đổi đến mức contract cũ không còn diễn tả đúng, không nên cố giữ tên cũ và âm thầm đổi ý nghĩa. Khi đó cần định nghĩa phiên bản contract mới.
+This architecture avoids forcing partners to regenerate clients during internal refactoring. However, if **business semantics** change so much that the old contract no longer accurately describes behavior, do not cling to old names while silently shifting meaning. Define a new contract version instead.
 
-## 8. Những thay đổi tên nào phá vỡ tương thích?
+## 8. Which Name Changes Break Compatibility?
 
-Với SOAP, tương thích không chỉ có nghĩa là XML parse được. Một thay đổi có thể phá vỡ mã JAXB, validation theo XSD, WSDL-generated client, định tuyến theo QName hoặc ý nghĩa nghiệp vụ.
+In SOAP, compatibility means more than "XML still parses." A change can break JAXB code, XSD validation, WSDL-generated clients, QName routing, or business semantics.
 
-| Thay đổi | Rủi ro tương thích | Vì sao? |
+| Change | Compatibility Risk | Why? |
 |---|---|---|
-| Đổi prefix `ord` thành `o`, giữ URI | Thường không phá vỡ về QName | QName không phụ thuộc prefix; ngoại lệ có thể nằm ở xử lý sai chuẩn hoặc chữ ký/chuỗi XML phụ thuộc cách biểu diễn |
-| Đổi `targetNamespace` | **Phá vỡ QName** | Global element/type nhận định danh mới |
-| Đổi local name `GetOrderRequest` | **Phá vỡ QName** | Endpoint và client tìm tên cũ |
-| Đổi `orderId` thành `id` | **Phá vỡ cấu trúc XSD** | Client/server cũ chờ child element khác |
-| Đổi tên `wsdl:operation` | Thường phá vỡ WSDL-based client | Stub/API và metadata operation thay đổi |
-| Đổi `SOAPAction` của SOAP 1.1 | Có thể phá vỡ request | Gateway/server có thể kiểm tra action |
-| Đổi namespace/version SOAP Envelope | Phá vỡ nếu client/server không hỗ trợ phiên bản mới | Đây là đổi giao thức/binding |
-| Đổi `wsdl:service`, `port`, `binding` | Có thể phá vỡ client sinh từ WSDL | Tên và binding là một phần contract mà công cụ có thể dựa vào |
-| Đổi địa chỉ `soap:address` | Ảnh hưởng kết nối/triển khai | Client dùng URL cũ có thể không tới server |
-| Đổi package hay tên method Java nội bộ | Thường không ảnh hưởng XML nếu binding giữ nguyên | Tên nội bộ không quyết định QName công khai |
-| Thêm request field `minOccurs="0"` ở cuối `xs:sequence` | **Tương thích có điều kiện** | Client cũ gửi request cũ thường được server mới chấp nhận; client mới gửi field mới có thể bị server cũ reject |
-| Thêm response field mới | **Tương thích có điều kiện** | Client cũ có schema validator chặt có thể reject response chứa element lạ |
-| Đổi kiểu field, ví dụ `xs:string` sang `xs:integer` | Có thể phá vỡ | Giá trị và generated binding/type validation thay đổi |
-| Xóa một enum value hoặc đổi nghĩa value | Có thể phá vỡ cả nghiệp vụ lẫn validation | Client cũ có thể tiếp tục dùng giá trị đã hợp lệ trước đó |
+| Changing prefix `ord` to `o`, keeping URI | Usually QName-compatible | QNames do not depend on prefixes; exceptions occur in non-compliant handlers or representation-sensitive signatures/strings |
+| Changing `targetNamespace` | **Breaks QName** | Global elements/types receive new identities |
+| Renaming `GetOrderRequest` local name | **Breaks QName** | Endpoints and clients look for the old name |
+| Renaming `orderId` to `id` | **Breaks XSD structure** | Old clients/servers expect the prior child element |
+| Renaming `wsdl:operation` | Usually breaks WSDL-based clients | Stubs/APIs and operation metadata change |
+| Changing SOAP 1.1 `SOAPAction` | Can break requests | Gateways/servers may dispatch or filter by action |
+| Changing SOAP Envelope namespace/version | Breaks if client/server lack new version support | Protocol/binding change |
+| Renaming `wsdl:service`, `port`, `binding` | Can break WSDL-generated clients | Names and bindings are contract identifiers tools may depend on |
+| Changing `soap:address` URL | Affects connectivity/deployment | Clients pointing to old URLs cannot reach the server |
+| Changing internal Java package or method names | Usually does not affect XML if binding holds | Internal names do not determine public QNames |
+| Adding optional request field `minOccurs="0"` at end of `xs:sequence` | **Conditionally compatible** | Old clients sending old requests usually work on new servers; new clients sending new fields may be rejected by old servers |
+| Adding a new response field | **Conditionally compatible** | Old clients with strict schema validators may reject responses with unknown elements |
+| Changing field type, e.g., `xs:string` to `xs:integer` | Likely breaking | Valid values and generated binding/type checks change |
+| Removing an enum value or altering its meaning | Likely breaking for both logic and validation | Existing clients may still send or expect the previous value |
 
-Hai kết luận quan trọng:
+Two key conclusions:
 
-1. **Cùng namespace không đảm bảo tương thích.** Nếu thay đổi cấu trúc hoặc ý nghĩa dữ liệu dưới cùng QName, client vẫn có thể lỗi.
-2. **Thêm element optional không bảo đảm tương thích hai chiều.** Cần xét client cũ gọi server mới, client mới gọi server cũ, và chiều response từ server đến client.
+1. **Same namespace does not guarantee compatibility.** Changing structure or data meaning under the same QName can still break clients.
+2. **Adding an optional element does not guarantee two-way compatibility.** You must evaluate old client → new server, new client → old server, and server → client response flows.
 
-### 8.1. Trường hợp bổ sung field optional
+### 8.1. Case Study: Adding an Optional Field
 
 XSD v1:
 
@@ -602,7 +602,7 @@ XSD v1:
 </xs:complexType>
 ~~~
 
-XSD sau khi bổ sung:
+XSD after adding a field:
 
 ~~~xml
 <xs:complexType name="GetOrderRequestType">
@@ -615,18 +615,18 @@ XSD sau khi bổ sung:
 </xs:complexType>
 ~~~
 
-Nếu server mới xử lý trường vắng mặt như `false`, request cũ có thể vẫn hợp lệ. Tuy nhiên:
+If the new server treats an omitted field as `false`, old requests may remain valid. However:
 
-- Client mới gửi `includeHistory` cho server cũ có thể bị từ chối khi server validate theo XSD cũ.
-- Client cũ sẽ không biết field mới.
-- Nếu cách xử lý trường mặc định làm kết quả khác trước, ngay cả request cũ cũng có thể bị ảnh hưởng nghiệp vụ.
-- Nếu đổi thứ tự hoặc thêm vào `xs:sequence` không đúng vị trí, tác động tương thích có thể lớn hơn.
+- New clients sending `includeHistory` to an old server may be rejected when the server validates against the old XSD.
+- Old clients will remain unaware of the new field.
+- If the default behavior alters results compared to before, even old requests can experience behavioral changes.
+- Inserting into the wrong position in `xs:sequence` or reordering fields causes broader breakage.
 
-Bởi vậy, muốn công bố một thay đổi là compatible phải **kiểm thử cả các hướng giao tiếp thật**, thay vì chỉ nhìn thấy `minOccurs="0"`.
+Therefore, declare a change compatible only after **testing every real communication direction**, not merely because you see `minOccurs="0"`.
 
-### 8.2. Đổi tên nhưng giữ nội dung tương đương vẫn là thay đổi contract
+### 8.2. Renaming with Equivalent Meaning Is Still a Contract Change
 
-Giả sử nhóm muốn đổi `GetOrderRequest` thành `LookupOrderRequest` để chuẩn hóa thuật ngữ. Một SOAP client đã sinh ra có thể đang gửi:
+Suppose a team wants to rename `GetOrderRequest` to `LookupOrderRequest` to standardize terminology. Already-generated SOAP clients may be sending:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:types:v1">
@@ -634,7 +634,7 @@ Giả sử nhóm muốn đổi `GetOrderRequest` thành `LookupOrderRequest` đ�
 </ord:GetOrderRequest>
 ~~~
 
-Server mới chỉ đăng ký:
+If the new server only registers:
 
 ~~~java
 @PayloadRoot(
@@ -643,67 +643,67 @@ Server mới chỉ đăng ký:
 )
 ~~~
 
-Request cũ không khớp. Cách migration an toàn hơn là tiếp tục hỗ trợ QName cũ trong thời gian chuyển đổi, hoặc công bố version mới và cấu hình đầu mối thích hợp cho đối tác.
+Old requests fail to match. A safer migration keeps supporting the old QName during a transition window, or publishes a new version and configures partner endpoints appropriately.
 
-Không được “âm thầm rename” vì hai tên diễn đạt cùng ý nghĩa đối với con người.
+Never perform a "silent rename" merely because two names mean the same thing to humans.
 
-## 9. Một chiến lược tiến hóa contract theo phiên bản
+## 9. A Version-Based Contract Evolution Strategy
 
-Giả sử OrderService v1 đang phục vụ nhiều đối tác. Yêu cầu mới buộc dữ liệu tra cứu phải bao gồm `tenantId` bắt buộc và response thay đổi đáng kể. Đây có thể là thay đổi phá vỡ tương thích vì client cũ không gửi trường mới.
+Suppose OrderService v1 serves multiple partners. New requirements mandate adding a required `tenantId` to lookup requests and substantially changing the response. This is a breaking change because older clients omit the new required field.
 
-Một chiến lược:
+A strategy:
 
 ~~~mermaid
 flowchart TD
-    A["Contract Order v1 đang dùng"] --> B{"Thay đổi có phá vỡ client hiện có?"}
-    B -- "Không rõ" --> C["Chạy contract/interoperability test"]
+    A["Active Order v1 contract"] --> B{"Does the change break existing clients?"}
+    B -- "Unclear" --> C["Run contract/interoperability tests"]
     C --> B
-    B -- "Không" --> D["Cân nhắc cập nhật cùng namespace<br/>theo chính sách tương thích"]
-    B -- "Có" --> E["Định nghĩa contract v2"]
-    E --> F["XSD namespace v2 + WSDL binding/port rõ ràng"]
-    F --> G["Spring-WS endpoint/adapter hỗ trợ v2"]
-    G --> H["Chạy song song v1 và v2 trong giai đoạn migration"]
-    H --> I["Di chuyển đối tác và quản lý deprecation"]
+    B -- "No" --> D["Consider updating same namespace<br/>per compatibility policy"]
+    B -- "Yes" --> E["Define v2 contract"]
+    E --> F["v2 XSD namespace + explicit WSDL binding/port"]
+    F --> G["Spring-WS endpoint/adapter supporting v2"]
+    G --> H["Run v1 and v2 side-by-side during migration"]
+    H --> I["Migrate partners and manage deprecation"]
 ~~~
 
-Ví dụ định danh:
+Example identifiers:
 
 ~~~text
 v1: {urn:example:orders:types:v1}GetOrderRequest
 v2: {urn:example:orders:types:v2}GetOrderRequest
 ~~~
 
-Có thể giữ local name `GetOrderRequest` vì hành động nghiệp vụ về bản chất vẫn là “tra cứu đơn”; namespace khác phân biệt contract. Nếu ngữ nghĩa hành động thay đổi rõ rệt, có thể chọn operation mới phù hợp.
+You can keep the local name `GetOrderRequest` because the business action is still "look up order"; the different namespace separates the contracts. If the action's semantics change sharply, pick an appropriate new operation name.
 
-Dịch vụ có thể công bố hai WSDL hoặc hai binding/port và định tuyến qua các endpoint tương ứng. Trong Spring-WS, mỗi handler phải nhận QName đúng version. Không nên hy vọng một endpoint có namespace v2 tự nhận được payload v1; việc chuyển đổi cần được thiết kế tường minh.
+The service can publish two WSDLs or two bindings/ports and route to matching endpoints. In Spring-WS, each handler must match the exact QName for its version. Do not expect a v2-namespaced endpoint to automatically accept v1 payloads; any cross-version translation must be designed explicitly.
 
-### 9.1. Có cần đổi tên Java class theo version?
+### 9.1. Do Java Class Names Need Version Suffixes?
 
-Không có một quy tắc bắt buộc, nhưng hai version XSD có cùng local type name nên được phân cách rõ trong Java binding, thường qua package khác nhau:
+There is no single mandatory rule, yet two XSD versions sharing the same local type names should be cleanly separated in Java bindings, typically via distinct packages:
 
 ~~~text
 com.example.integration.orders.v1.GetOrderRequestType
 com.example.integration.orders.v2.GetOrderRequestType
 ~~~
 
-Cách này tránh class collision và giúp migration có kiểm soát. Domain service bên trong có thể dùng chung model nghiệp vụ nếu adapter v1/v2 ánh xạ đúng semantics.
+This avoids class collisions and supports controlled migration. The internal domain service can share a common business model as long as v1/v2 adapters map semantics accurately.
 
-### 9.2. Những thứ nên bất biến trong một major contract
+### 9.2. Things That Should Stay Immutable Within a Major Contract
 
-Sau khi công bố một phiên bản, cần đặc biệt thận trọng với:
+Once a version is published, exercise strict caution with:
 
-- Namespace URI và QName của global elements/types được đối tác tham chiếu.
-- Tên, input/output và thông điệp Fault của WSDL operation.
-- Schema constraints có thể làm XML trước đây hợp lệ trở nên không hợp lệ.
-- Giá trị SOAPAction/action mà bên gọi hoặc hạ tầng phụ thuộc.
-- Quy ước về optional/nil, giá trị enum, tiền tệ, timezone và semantics.
-- SOAP version và yêu cầu bảo mật liên quan Header/WS-Security.
+- Namespace URIs and QNames of global elements/types referenced by partners.
+- WSDL operation names, inputs/outputs, and Fault messages.
+- Schema constraints that could turn previously valid XML invalid.
+- `SOAPAction`/action values that callers or infrastructure depend on.
+- Conventions for optional/nil fields, enum values, currencies, timezones, and semantics.
+- SOAP version and security requirements covering Headers/WS-Security.
 
-Khả năng tương thích cần đánh giá từ góc nhìn **client tồn tại trong thực tế**, không chỉ dựa trên hướng “server hiện tại vẫn build được”.
+Compatibility must be evaluated from the viewpoint of **clients running in production**, not solely from "does the server still build?"
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-### Lỗi 1: Namespace thay đổi theo môi trường
+### Mistake 1: Environment-Specific Namespaces
 
 ~~~text
 DEV:  http://dev.example.test/orders
@@ -711,9 +711,9 @@ TEST: http://test.example.test/orders
 PROD: http://api.example.test/orders
 ~~~
 
-Nếu mỗi môi trường phát hành một QName khác nhau, client có thể phải sinh code riêng hoặc cấu hình rắc rối. Nên dùng namespace nghiệp vụ ổn định cho cùng một version contract và chỉ thay SOAP endpoint URL theo môi trường.
+If every environment emits a different QName, clients face separate codegen builds or messy configuration. Use one stable business namespace per contract version and vary only the SOAP endpoint URL by environment.
 
-### Lỗi 2: Tên contract phụ thuộc refactor Java
+### Mistake 2: Contract Names Tied to Java Refactoring
 
 ~~~text
 OrderControllerImplV2
@@ -721,21 +721,21 @@ OrderJpaEntity
 GetOrderHandlerNew
 ~~~
 
-Những tên này thường thuộc code nội bộ, không có lợi ích khi xuất hiện trong XSD/WSDL công khai. Khi refactor class/service, đối tác không nên chịu thay đổi QName.
+These belong to internal code and bring no benefit to public XSD/WSDL files. Partners should not suffer QName changes whenever classes or services are refactored.
 
-### Lỗi 3: Đổi namespace nhưng không đồng bộ XSD và WSDL
+### Mistake 3: Updating a Namespace Without Syncing XSD and WSDL
 
-Ví dụ XSD đổi target namespace sang `urn:example:orders:types:v2` nhưng WSDL vẫn viết:
+Suppose the XSD changes its target namespace to `urn:example:orders:types:v2`, while the WSDL still reads:
 
 ~~~xml
 <wsdl:part name="parameters" element="ord:GetOrderRequest"/>
 ~~~
 
-với `ord` trỏ tới namespace v1. WSDL lúc đó có thể tham chiếu sai phần tử hoặc tạo hợp đồng không nhất quán. Cần cập nhật các QName được tham chiếu trong `wsdl:types`, `message`, `portType`, `binding` và kiểm tra XSD import phù hợp.
+with `ord` bound to the v1 namespace. The WSDL now references the wrong element or produces an inconsistent contract. Update all QNames referenced in `wsdl:types`, `message`, `portType`, and `binding`, and verify matching XSD imports.
 
-### Lỗi 4: Cho rằng operation name tự quyết định định tuyến Spring-WS
+### Mistake 4: Assuming Operation Name Alone Controls Spring-WS Routing
 
-WSDL nói operation `GetOrder`, nhưng endpoint Spring-WS dùng:
+WSDL declares operation `GetOrder`, while the Spring-WS endpoint uses:
 
 ~~~java
 @PayloadRoot(
@@ -744,28 +744,28 @@ WSDL nói operation `GetOrder`, nhưng endpoint Spring-WS dùng:
 )
 ~~~
 
-Nếu chỉ đổi WSDL operation thành `FindOrder`, runtime @PayloadRoot có thể vẫn nhận cùng QName XML, nhưng client sinh từ WSDL có thể thay method/API; metadata tích hợp không còn thống nhất. **Khả năng định tuyến server** và **tính ổn định hợp đồng WSDL** là hai phép kiểm tra riêng.
+If you only rename the WSDL operation to `FindOrder`, `@PayloadRoot` at runtime may still accept the same XML QName, yet WSDL-generated clients change their method/API names and integration metadata falls out of sync. **Server routing** and **WSDL contract stability** are two separate checks.
 
-### Lỗi 5: Coi prefix XML là một phần version
+### Mistake 5: Treating XML Prefixes as Part of the Version
 
 ~~~xml
 <v1:GetOrderRequest xmlns:v1="urn:example:orders:types:v1"/>
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:types:v1"/>
 ~~~
 
-Hai phần tử này cùng QName. Nếu hệ thống kiểm tra string `<v1:GetOrderRequest>` thay vì QName, đó là logic phụ thuộc cách viết XML, dễ gây lỗi interoperability.
+These two elements share the same QName. If a system checks the literal string `<v1:GetOrderRequest>` instead of the QName, that logic depends on serialization formatting and easily breaks interoperability.
 
-### Lỗi 6: Tái sử dụng một tên cho ý nghĩa mới
+### Mistake 6: Reusing an Existing Name for a New Meaning
 
-Nếu `CancelOrder` trước đây nghĩa là hủy đơn chưa thanh toán, nhưng sau refactor được dùng cho cả yêu cầu hoàn tiền của đơn đã hoàn thành, bên gọi có thể hiểu sai tác động. Dù QName không đổi, **semantics đã thay đổi**. Cần xác định có thể bổ sung option an toàn hay nên tạo operation/use case mới.
+If `CancelOrder` originally meant canceling an unpaid order, and after refactoring it is also used to request refunds on completed orders, callers can misunderstand its impact. Even though the QName is unchanged, **semantics changed**. Evaluate whether a safe option can be added or whether a new operation/use case is warranted.
 
-## 11. Kiểm thử và quản trị tên hợp đồng
+## 11. Testing and Governing Contract Names
 
-Đặt tên tốt chỉ có giá trị nếu được thực thi trong quy trình phát hành. Một bộ kiểm tra contract-first nên bao phủ những điểm sau.
+Good naming only pays off when enforced during release pipelines. A contract-first test suite should cover the following.
 
-### 11.1. So sánh bản XSD/WSDL trước và sau thay đổi
+### 11.1. Comparing XSD/WSDL Before and After Changes
 
-Trước khi phát hành, thu thập danh sách:
+Before releasing, extract this inventory:
 
 ~~~text
 XSD targetNamespace
@@ -777,14 +777,14 @@ Input/output message references
 Binding names, SOAP version
 SOAPAction/action values
 Service/port names
-Endpoint location (ở từng môi trường)
+Endpoint location (per environment)
 ~~~
 
-So sánh với phiên bản đã công bố. **Xem mỗi khác biệt là một quyết định cần giải thích**, đặc biệt với QName, SOAPAction và operation name.
+Diff against the released version. **Treat every difference as a decision requiring justification**, especially for QNames, `SOAPAction`, and operation names.
 
-### 11.2. Kiểm thử QName đúng cả khi đổi prefix
+### 11.2. Testing QName Equivalence Across Prefix Changes
 
-Hai request sau phải được SOAP/XML stack hiểu cùng một element theo XSD:
+Both requests below must be treated by the SOAP/XML stack as the exact same element per XSD:
 
 ~~~xml
 <x:GetOrderRequest xmlns:x="urn:example:orders:types:v1">
@@ -798,13 +798,13 @@ Hai request sau phải được SOAP/XML stack hiểu cùng một element theo X
 </GetOrderRequest>
 ~~~
 
-Trường hợp kiểm thử này phát hiện phần code nào vô tình so sánh chuỗi prefix hay XPath không có namespace context.
+This test catches code that accidentally compares literal prefix strings or evaluates XPath without a namespace context.
 
-Ngược lại, request thuộc `urn:example:orders:types:v2` phải được đối xử đúng với chính sách version v2. Nếu endpoint chỉ công bố v1, không nên giả định request v2 có thể được nhận mà không có cấu hình/adapter.
+Conversely, requests in `urn:example:orders:types:v2` must follow v2 version policy. If an endpoint only publishes v1, never assume v2 requests will be accepted without explicit adapter configuration.
 
-### 11.3. Dùng request/response mẫu để khóa hợp đồng
+### 11.3. Locking Contracts with Golden Request/Response Samples
 
-Lưu các SOAP message mẫu theo từng phiên bản như fixture kiểm thử; ví dụ SOAP 1.1:
+Store sample SOAP messages per version as test fixtures; SOAP 1.1 example:
 
 ~~~xml
 <soap:Envelope
@@ -818,78 +818,77 @@ Lưu các SOAP message mẫu theo từng phiên bản như fixture kiểm thử;
 </soap:Envelope>
 ~~~
 
-Các kiểm thử tích hợp cần xác nhận:
+Integration tests should verify:
 
-- Root payload thực sự có QName `{urn:example:orders:types:v1}GetOrderRequest`.
-- SOAP version và `Content-Type` hợp binding.
-- Operation/action được định tuyến đúng theo WSDL và cấu hình.
-- Request/response hợp XSD, bao gồm order của child elements.
-- SOAP Fault, chi tiết lỗi nghiệp vụ và policy bảo mật vẫn nhất quán.
-- Client sinh từ WSDL đã phát hành vẫn gửi được request và đọc được response hợp lệ.
+- The root payload actually carries QName `{urn:example:orders:types:v1}GetOrderRequest`.
+- SOAP version and `Content-Type` match the binding.
+- Operation/action routes accurately per WSDL and configuration.
+- Request/response conform to XSD, including child element order.
+- SOAP Faults, business error details, and security policies remain consistent.
+- Clients generated from the published WSDL can send requests and parse responses cleanly.
 
-### 11.4. Kiểm thử interoperability thay vì chỉ test hai phía cùng Java
+### 11.4. Interoperability Testing Instead of Java-to-Java Only
 
-Nếu client và server đều dùng chung thư viện JAXB được cập nhật cùng lúc, một lỗi đổi QName có thể khó phát hiện vì cả hai phía đã cùng “chấp nhận” tên mới. Hãy giữ fixture của **phiên bản đã phát hành** và chạy ít nhất một client sinh từ WSDL cũ hoặc công cụ SOAP độc lập.
+If both client and server update and share the same JAXB library simultaneously, a QName change bug can slip past because both sides "agreed" on the new name. Keep fixtures from the **released version** and run at least one client generated from the old WSDL or an independent SOAP tool.
 
-Nếu có WS-Security, cần kiểm tra thêm Header namespace, chữ ký XML, tham chiếu phần tử được ký và certificate trust. Thay namespace hoặc cấu trúc element có thể ảnh hưởng dữ liệu được ký, dù nghiệp vụ không đổi. Không sửa thủ công XML sau khi ký để “đổi tên” message.
+If WS-Security is enabled, also test Header namespaces, XML signatures, signed element references, and certificate trust. Changing namespaces or element structure can alter signed data even if business logic did not change. Never manually edit XML after signing to "rename" a message.
 
-## 12. Tình huống thực tế: hợp nhất hai hệ thống đơn hàng
+## 12. Real-World Scenario: Merging Two Order Systems
 
-Một doanh nghiệp có hệ thống bán hàng nội bộ A dùng `FindOrder` và đối tác B đang gọi `GetOrder` qua SOAP. Nhóm phát triển quyết định thay database, hợp nhất domain model và đổi service backend thành `PurchaseService`.
+An enterprise has an internal sales system A using `FindOrder` and partner B calling `GetOrder` over SOAP. The team decides to replace the database, unify domain models, and rename the backend service to `PurchaseService`.
 
-Yêu cầu là không làm đứt tích hợp với B.
+The requirement is not to break integration with B.
 
-**Thiết kế phù hợp:**
+**Appropriate design:**
 
-1. Giữ `urn:example:orders:types:v1` và các QName `GetOrderRequest`, `GetOrderResponse` nếu ngữ nghĩa hợp đồng B đang dùng không thay đổi.
-2. Giữ WSDL operation `GetOrder` và `SOAPAction` đã công bố nếu binding vẫn cần giá trị đó.
-3. Thay lớp ánh xạ từ JAXB binding sang domain mới; có thể đổi Java class, method hay service nội bộ.
-4. Kiểm thử bằng request mẫu và WSDL client hiện có của B.
-5. Nếu yêu cầu mới bắt buộc thay cấu trúc, công bố `urn:example:orders:types:v2` với kế hoạch hỗ trợ song song v1/v2.
+1. Keep `urn:example:orders:types:v1` and QNames `GetOrderRequest`, `GetOrderResponse` if the contract semantics B uses have not changed.
+2. Keep the published WSDL operation `GetOrder` and `SOAPAction` if the binding still requires them.
+3. Swap the mapping layer from JAXB bindings to the new domain; internal Java classes, methods, and services are free to change.
+4. Test with sample requests and B's existing WSDL client.
+5. If new requirements demand structural changes, publish `urn:example:orders:types:v2` with a parallel v1/v2 support plan.
 
-**Thiết kế dễ gây lỗi:** Đổi tất cả tên SOAP theo tên `PurchaseService` vừa refactor, rồi yêu cầu đối tác B “generate lại client” trong khi không có thỏa thuận thay phiên bản. Đây là một thay đổi contract có tác động triển khai thật, không phải refactor vô hại.
+**Error-prone design:** renaming every SOAP symbol to match the refactored `PurchaseService` and telling partner B to "just regenerate their client" without a versioning agreement. That is a breaking contract change with real deployment impact, not a harmless refactor.
 
-## 13. Bài thực hành thiết kế
+## 13. Design Practice
 
-Cho yêu cầu: “Dịch vụ đối tác phải tra cứu trạng thái vận đơn theo mã vận đơn; trong tương lai có thể bổ sung lọc theo kênh giao hàng.”
+Requirement: "The partner service must look up shipment status by shipment ID; in the future it may add filtering by delivery channel."
 
-Hãy đề xuất:
+Propose:
 
-| Hạng mục | Gợi ý thiết kế |
+| Item | Suggested Design |
 |---|---|
 | Namespace | `urn:example:shipping:types:v1` |
 | Operation | `GetShipmentStatus` |
 | Request element | `GetShipmentStatusRequest` |
 | Response element | `GetShipmentStatusResponse` |
-| Request fields | `shipmentId` bắt buộc; `channel` optional nếu được hỗ trợ ngay từ đầu |
-| Response fields | `shipmentId`, `status`, `updatedAt` với kiểu và timezone được quy định rõ |
+| Request fields | `shipmentId` required; `channel` optional if supported from day one |
+| Response fields | `shipmentId`, `status`, `updatedAt` with clearly specified types and timezone |
 | WSDL portType | `ShippingPortType` |
-| WSDL binding | `ShippingSoap11Binding` hoặc binding SOAP 1.2 được lựa chọn nhất quán |
-| Test bắt buộc | QName, schema validation, client sinh từ WSDL, lỗi không tìm thấy vận đơn |
+| WSDL binding | `ShippingSoap11Binding` or a consistently chosen SOAP 1.2 binding |
+| Mandatory tests | QName, schema validation, client generated from WSDL, shipment-not-found fault |
 
-Nếu chưa biết `channel` sẽ hoạt động thế nào, không nên đưa vào contract như một trường tùy tiện chỉ để “phòng tương lai”. Hãy xác định rõ ý nghĩa và khả năng tương thích khi bổ sung sau. Nếu sau này thay đổi bắt buộc `shipmentId` thành một ID phức hợp hoàn toàn khác, cần đánh giá breaking change và chiến lược v2.
+If how `channel` will behave is still unknown, do not put it into the contract as an arbitrary field just "for the future." Define its meaning and compatibility cleanly when it is actually added later. If future requirements force `shipmentId` to become a completely different composite ID, evaluate a breaking change and v2 strategy.
 
-## 14. Checklist trước khi công bố WSDL/XSD
+## 14. Pre-Release Checklist for WSDL/XSD
 
-- [ ] Namespace có chủ sở hữu, không phụ thuộc máy chủ hoặc đường dẫn source code.
-- [ ] `targetNamespace` của XSD/WSDL và các prefix được khai báo nhất quán.
-- [ ] Mỗi global element/type có tên rõ nghĩa và QName không xung đột.
-- [ ] Root request/response dùng tên ổn định, gắn với use case nghiệp vụ.
-- [ ] `wsdl:operation`, `message`, `portType`, `binding`, `service`, `port` tuân thủ quy ước đặt tên thống nhất.
-- [ ] `wsdl:part` tham chiếu đúng XSD element; SOAPAction/action và binding phù hợp SOAP version.
-- [ ] Java/JAXB được sinh hoặc cấu hình theo contract, không để tên class nội bộ quyết định QName công khai.
-- [ ] Thay đổi XSD/WSDL được so sánh với bản đã phát hành và phân loại tác động tương thích.
-- [ ] Có test bằng XML/QName và client độc lập, bao gồm message mẫu của đối tác cũ.
-- [ ] Có chính sách phát hành v2, hỗ trợ song song, deprecation và hướng dẫn migration khi bắt buộc đổi hợp đồng.
+- [ ] Namespaces have clear ownership and do not depend on servers or source-code paths.
+- [ ] XSD/WSDL `targetNamespace` and prefixes are declared consistently.
+- [ ] Every global element/type has a clear name and collision-free QName.
+- [ ] Root request/response elements use stable names tied to business use cases.
+- [ ] `wsdl:operation`, `message`, `portType`, `binding`, `service`, and `port` follow uniform naming conventions.
+- [ ] `wsdl:part` references the right XSD element; `SOAPAction`/action and binding match the SOAP version.
+- [ ] Java/JAXB classes are generated or configured from the contract; internal class names never dictate public QNames.
+- [ ] XSD/WSDL changes are diffed against released versions and classified for compatibility impact.
+- [ ] Tests cover XML/QNames and independent clients, including legacy partner sample messages.
+- [ ] Policies exist for v2 releases, parallel support, deprecation, and migration guidance when contract changes are unavoidable.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **QName = namespace URI + local name**. Prefix chỉ là ký hiệu trong tài liệu XML.
-- **Namespace URI không phải SOAP endpoint URL**; không nên thay namespace chỉ vì đổi môi trường hoặc cách triển khai.
-- **Element/type XSD, operation WSDL, SOAPAction và Java method** là những tên có mục đích khác nhau; không tự động đồng nghĩa.
-- Trong Spring-WS, `@PayloadRoot` thường dựa vào **QName của phần tử payload trong SOAP Body**; tên method Java có thể thay đổi mà không ảnh hưởng hợp đồng nếu mapping và hành vi giữ nguyên.
-- **Tên đã công bố là cam kết tương thích với đối tác.** Đổi namespace, root element, operation name hoặc ý nghĩa dữ liệu cần được đánh giá như thay đổi API.
-- Khi có breaking change, dùng chiến lược versioning và kiểm thử interoperability; khi refactor nội bộ, giữ XML contract ổn định thông qua tầng JAXB/mapper.
+- **QName = namespace URI + local name**. Prefixes are merely aliases inside an XML document.
+- **A namespace URI is not a SOAP endpoint URL**; never change namespaces just because environments or implementations change.
+- **XSD elements/types, WSDL operations, `SOAPAction`, and Java methods** serve different purposes; never treat them as interchangeable.
+- In Spring-WS, `@PayloadRoot` typically routes by the **QName of the payload element in the SOAP Body**; Java method names can change without affecting the contract if mappings and behavior stay intact.
+- **Published names are compatibility commitments to partners.** Renaming namespaces, root elements, operation names, or data meanings must be evaluated like an API change.
+- For breaking changes, use versioning and interoperability tests; for internal refactoring, keep XML contracts stable behind the JAXB/mapper boundary.
 
-**Câu hỏi tự kiểm tra:** Một nhóm đổi package Java, đổi tên method `getOrder()` thành `lookupOrder()`, chuyển endpoint URL sang máy chủ mới và đổi XSD namespace từ `urn:example:orders:types:v1` sang `urn:example:orders:types:v2`. Thay đổi nào bắt buộc phía client SOAP phải điều chỉnh, và thay đổi nào có thể giữ nguyên giao diện XML? Hãy giải thích dựa trên QName, WSDL binding và địa chỉ kết nối.
-
+**Self-check question:** A team renames a Java package, renames method `getOrder()` to `lookupOrder()`, moves the endpoint URL to a new server, and changes the XSD namespace from `urn:example:orders:types:v1` to `urn:example:orders:types:v2`. Which changes require SOAP clients to adjust, and which can preserve the existing XML interface? Explain in terms of QNames, WSDL bindings, and connection addresses.

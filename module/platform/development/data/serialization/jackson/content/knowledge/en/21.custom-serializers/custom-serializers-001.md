@@ -1,34 +1,34 @@
-# Khi nào cần serializer riêng thay vì annotation
+# When You Need a Custom Serializer Instead of Annotations
 
-Jackson cung cấp nhiều annotation để điều khiển cách một kiểu Java được biểu diễn thành JSON. Có thể đổi tên field, bỏ thuộc tính, định dạng ngày giờ, chọn một giá trị đại diện hoặc điều khiển null mà không cần viết thêm code serialize. Tuy nhiên, annotation chỉ mô tả được những quy tắc mà Jackson đã hỗ trợ hoặc những tùy chọn mà annotation cung cấp.
+Jackson provides many annotations to control how a Java type is represented as JSON. You can rename fields, ignore properties, format dates and times, choose a representative value, or control null handling without writing extra serialization code. However, annotations can only describe rules that Jackson already supports or options that those annotations provide.
 
-Khi logic biểu diễn phức tạp hơn, cần tạo một cấu trúc JSON đặc biệt, phải tính toán từ nhiều thuộc tính, hoặc cần tái sử dụng cùng một quy tắc cho một kiểu dữ liệu ở nhiều nơi, custom serializer có thể phù hợp hơn.
+When the representation logic is more complex, requires creating a special JSON structure, must be computed from multiple properties, or needs to reuse the same rule for a data type in many places, a custom serializer may be more appropriate.
 
-Quyết định nên bắt đầu từ hình dạng JSON mà hợp đồng yêu cầu:
+The decision should start from the JSON shape required by the contract:
 
-- Nếu chỉ cần đổi tên, bỏ field hoặc chọn định dạng có sẵn, hãy ưu tiên annotation.
-- Nếu một kiểu cần được chuyển thành một JSON shape riêng hoặc cần logic ghi token tùy chỉnh, hãy cân nhắc serializer.
-- Nếu quy tắc chỉ áp dụng cho một property, có thể gắn serializer ngay tại property.
-- Nếu mọi lần serialize một kiểu đều cần cùng quy tắc, đăng ký serializer theo kiểu trong module.
-- Nếu cần đọc JSON ngược lại, hãy thiết kế deserializer hoặc creator tương ứng; serializer chỉ giải quyết chiều ghi.
+- If you only need to rename, omit fields, or choose a built-in format, prefer annotations.
+- If a type needs to be converted into a custom JSON shape or requires custom token-writing logic, consider a serializer.
+- If a rule applies only to a single property, you can attach the serializer directly to that property.
+- If every serialization of a type needs the same rule, register the serializer by type in a module.
+- If you also need to read the JSON back, design a corresponding deserializer or creator; a serializer only handles writing.
 
-## 1. Annotation phù hợp với những quy tắc biểu diễn phổ biến
+## 1. Annotations are suitable for common representation rules
 
-Jackson có nhiều annotation để mô tả cách property được phát ra JSON:
+Jackson has many annotations to describe how properties are emitted as JSON:
 
-| Nhu cầu | Annotation thường dùng |
+| Need | Commonly used annotation |
 |---|---|
-| Đổi tên thuộc tính | @JsonProperty |
-| Bỏ thuộc tính | @JsonIgnore |
-| Bỏ một nhóm thuộc tính | @JsonIgnoreProperties |
-| Chỉ đọc hoặc chỉ ghi | @JsonProperty(access = ...) |
-| Định dạng ngày giờ hoặc số | @JsonFormat |
-| Biểu diễn object bằng một giá trị duy nhất | @JsonValue |
-| Bỏ qua null hoặc giá trị rỗng | @JsonInclude |
-| Sắp xếp thứ tự property | @JsonPropertyOrder |
-| Thêm thông tin subtype | @JsonTypeInfo và các annotation liên quan |
+| Rename a property | @JsonProperty |
+| Ignore a property | @JsonIgnore |
+| Ignore a group of properties | @JsonIgnoreProperties |
+| Read-only or write-only | @JsonProperty(access = ...) |
+| Format dates/times or numbers | @JsonFormat |
+| Represent an object by a single value | @JsonValue |
+| Skip null or empty values | @JsonInclude |
+| Order properties | @JsonPropertyOrder |
+| Add subtype information | @JsonTypeInfo and related annotations |
 
-Ví dụ, nếu chỉ cần đổi tên field từ camelCase sang tên wire đã thống nhất, annotation là đủ:
+For example, if you only need to rename fields from camelCase to agreed-upon wire names, annotations are sufficient:
 
 ~~~java
 public record UserResponse(
@@ -37,7 +37,7 @@ public record UserResponse(
 ) {}
 ~~~
 
-Nếu cần định dạng một ngày:
+If you need to format a date:
 
 ~~~java
 public record EventResponse(
@@ -46,7 +46,7 @@ public record EventResponse(
 ) {}
 ~~~
 
-Nếu một value object chỉ cần được ghi thành chuỗi:
+If a value object only needs to be written as a string:
 
 ~~~java
 public record CustomerCode(String value) {
@@ -57,31 +57,31 @@ public record CustomerCode(String value) {
 }
 ~~~
 
-Các trường hợp này không cần serializer riêng. Annotation thể hiện trực tiếp ý định và giữ code đơn giản.
+These cases do not need a separate serializer. Annotations express intent directly and keep the code simple.
 
-Không nên viết custom serializer chỉ để đổi tên property, bỏ một field hoặc tạo định dạng mà @JsonFormat đã hỗ trợ. Serializer tự viết tạo thêm mã cần bảo trì và có thể vô tình thay đổi hành vi null, kiểu dữ liệu hoặc metadata mà Jackson vốn xử lý đúng.
+Do not write a custom serializer just to rename a property, ignore a field, or produce a format that `@JsonFormat` already supports. A custom-written serializer adds code that must be maintained and can accidentally change null behavior, data types, or metadata that Jackson already handles properly.
 
-## 2. Khi annotation không còn diễn tả đủ quy tắc
+## 2. When annotations are no longer enough to express the rule
 
-Custom serializer trở nên hữu ích khi cách biểu diễn không còn là một tùy chọn đơn lẻ.
+A custom serializer becomes useful when the representation is no longer a single option.
 
-Một số dấu hiệu:
+Some signs include:
 
-- Một object Java cần được chuyển thành cấu trúc JSON khác đáng kể so với các property mặc định.
-- Output được tính từ nhiều field hoặc cần kết hợp, chuẩn hóa dữ liệu trước khi ghi.
-- Quy tắc serialize có điều kiện theo giá trị, trạng thái hoặc ngữ cảnh.
-- Một kiểu dùng trong nhiều module cần một cách biểu diễn thống nhất.
-- Cần ghi token theo thứ tự hoặc cấu trúc cụ thể bằng JsonGenerator.
-- Cần hỗ trợ một kiểu thư viện bên ngoài mà không thể sửa class để thêm annotation.
-- Cần kiểm soát chính xác cách ghi một kiểu đặc biệt hoặc định dạng wire riêng.
+- A Java object needs to be converted into a JSON structure significantly different from its default properties.
+- Output is computed from multiple fields or needs to combine and normalize data before writing.
+- Serialization rules are conditional on values, state, or context.
+- A type used across multiple modules needs a consistent representation.
+- Tokens need to be written in a specific order or structure using `JsonGenerator`.
+- You need to support a third-party library type whose class cannot be modified to add annotations.
+- You need precise control over how a special type or custom wire format is written.
 
-Ví dụ, một Money object có amount và currency:
+For example, a `Money` object with `amount` and `currency`:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {}
 ~~~
 
-Nếu JSON cần có cấu trúc:
+If the JSON needs this structure:
 
 ~~~json
 {
@@ -91,32 +91,32 @@ Nếu JSON cần có cấu trúc:
 }
 ~~~
 
-thì annotation thông thường không thể tự tính display từ amount và currency theo quy tắc locale cụ thể. Một serializer có thể thực hiện phép định dạng đó.
+then standard annotations cannot automatically compute `display` from `amount` and `currency` according to a specific locale rule. A serializer can perform that formatting.
 
-Tuy nhiên, nếu JSON chỉ cần amount và currency dưới dạng hai field thông thường, Jackson đã có thể serialize record mà không cần custom serializer. Hãy viết serializer vì có yêu cầu biểu diễn thực sự, không chỉ vì muốn kiểm soát mọi field.
+However, if the JSON only needs `amount` and `currency` as two ordinary fields, Jackson can already serialize the record without a custom serializer. Write a serializer because there is a real representation requirement, not simply out of a desire to control every field manually.
 
-## 3. So sánh annotation và custom serializer
+## 3. Comparing annotations and custom serializers
 
-| Tiêu chí | Annotation | Custom serializer |
+| Criterion | Annotations | Custom serializer |
 |---|---|---|
-| Đổi tên hoặc bỏ field | Rất phù hợp | Thường quá phức tạp cho nhu cầu này |
-| Định dạng chuẩn có sẵn | Ưu tiên @JsonFormat và annotation tương ứng | Dùng khi quy tắc vượt khả năng cấu hình có sẵn |
-| Tạo JSON shape tùy chỉnh | Bị giới hạn bởi annotation | Có thể ghi object, array hoặc scalar theo ý muốn |
-| Tính toán từ nhiều field | Không linh hoạt | Phù hợp |
-| Tái sử dụng cho kiểu thư viện bên ngoài | Có thể qua mix-in trong một số trường hợp | Đăng ký qua module |
-| Quy tắc phụ thuộc property | Annotation tại property thường dễ hiểu | Có thể dùng serializer theo property hoặc ContextualSerializer |
-| Khả năng bảo trì | Ít code, ý định rõ | Cần test và duy trì logic riêng |
-| Deserialize ngược | Annotation có thể hỗ trợ cả hai chiều tùy loại | Serializer không tự cung cấp deserializer |
+| Rename or ignore fields | Very suitable | Usually overly complex for this need |
+| Standard built-in formatting | Prefer `@JsonFormat` and corresponding annotations | Use when rules exceed built-in configuration capabilities |
+| Create a custom JSON shape | Limited by annotations | Can write objects, arrays, or scalars as desired |
+| Compute from multiple fields | Inflexible | Suitable |
+| Reuse for third-party library types | Possible via mix-ins in some cases | Register via module |
+| Property-dependent rules | Property-level annotations are usually easy to understand | Can use a per-property serializer or `ContextualSerializer` |
+| Maintainability | Less code, clear intent | Requires testing and maintaining custom logic |
+| Reverse deserialization | Annotations can support both directions depending on the type | A serializer does not automatically provide a deserializer |
 
-Một quy tắc thực tế: dùng annotation để cấu hình hành vi Jackson đã biết; dùng serializer khi phải lập trình cách tạo JSON output.
+A practical rule: use annotations to configure behavior Jackson already knows; use a serializer when you must programmatically construct the JSON output.
 
-## 4. Custom serializer là gì?
+## 4. What is a custom serializer?
 
-Serializer là thành phần nhận một giá trị Java và ghi biểu diễn JSON của giá trị đó vào JsonGenerator.
+A serializer is a component that takes a Java value and writes its JSON representation to a `JsonGenerator`.
 
-Trong Jackson Databind, có thể mở rộng StdSerializer<T>. Kiểu T là kiểu Java mà serializer xử lý.
+In Jackson Databind, you can extend `StdSerializer<T>`. The type `T` is the Java type handled by the serializer.
 
-Ví dụ serializer cho Money:
+Example serializer for `Money`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -146,21 +146,21 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ~~~
 
-Serializer này ghi Money thành JSON object với hai field. amount được ghi thành chuỗi decimal bằng toPlainString(), vì hợp đồng ví dụ muốn giữ cách biểu diễn decimal dưới dạng string.
+This serializer writes `Money` as a JSON object with two fields. `amount` is written as a decimal string using `toPlainString()`, because the example contract wants to preserve the decimal representation as a string.
 
-Nếu hợp đồng yêu cầu JSON number, dùng writeNumberField hoặc writeNumber với BigDecimal thay vì writeStringField:
+If the contract requires a JSON number, use `writeNumberField` or `writeNumber` with `BigDecimal` instead of `writeStringField`:
 
 ~~~java
 generator.writeNumberField("amount", value.amount());
 ~~~
 
-Không được tùy tiện đổi number thành string hoặc ngược lại. Kiểu JSON là một phần của hợp đồng và consumer có thể dựa vào nó.
+Do not arbitrarily turn a number into a string or vice versa. The JSON type is part of the contract, and consumers may rely on it.
 
-JsonGenerator chịu trách nhiệm ghi dấu ngoặc, dấu phân cách, escape chuỗi và token JSON. Không nên tự ghép chuỗi JSON bằng StringBuilder trong serializer.
+`JsonGenerator` is responsible for writing braces, separators, string escaping, and JSON tokens. Do not concatenate JSON strings manually with `StringBuilder` inside a serializer.
 
-## 5. Gắn serializer bằng @JsonSerialize
+## 5. Attaching a serializer with @JsonSerialize
 
-Nếu custom serializer chỉ dành cho một kiểu hoặc một điểm sử dụng cụ thể, có thể gắn trực tiếp bằng @JsonSerialize.
+If a custom serializer is dedicated to a specific type or usage site, you can attach it directly with `@JsonSerialize`.
 
 ~~~java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -172,7 +172,7 @@ public record Money(
 ) {}
 ~~~
 
-Sau đó dùng ObjectMapper bình thường:
+Then use `ObjectMapper` normally:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -182,11 +182,11 @@ Money money = new Money(new BigDecimal("1250.50"), "VND");
 String json = mapper.writeValueAsString(money);
 ~~~
 
-Jackson chọn MoneySerializer khi serialize Money.
+Jackson selects `MoneySerializer` when serializing `Money`.
 
-Cách gắn ở cấp kiểu có nghĩa là mọi nơi dùng kiểu Money qua mapper đó đều nhận biểu diễn đã định nghĩa trên class, trừ khi có cấu hình cục bộ khác được áp dụng.
+Attaching at the type level means that everywhere `Money` is used through that mapper receives the representation defined on the class, unless another local configuration is applied.
 
-Có thể gắn serializer ở cấp property khi chỉ một field cần cách biểu diễn riêng:
+You can attach a serializer at the property level when only one field needs a custom representation:
 
 ~~~java
 public record InvoiceResponse(
@@ -197,11 +197,11 @@ public record InvoiceResponse(
 ) {}
 ~~~
 
-Ví dụ này phù hợp nếu cùng kiểu String nhưng chỉ customerPhone cần được che bớt. Không nên đăng ký một serializer cho String toàn mapper chỉ để che số điện thoại, vì điều đó sẽ ảnh hưởng mọi chuỗi trong ứng dụng.
+This example is appropriate when the type is `String` but only `customerPhone` needs to be masked. Do not register a serializer for `String` across the entire mapper just to mask phone numbers, because that would affect every string in the application.
 
-## 6. Đăng ký serializer bằng SimpleModule
+## 6. Registering a serializer with SimpleModule
 
-Nếu không thể sửa class nguồn, chẳng hạn kiểu thuộc thư viện bên ngoài, hoặc muốn tập trung cấu hình ở tầng ứng dụng, hãy đăng ký serializer qua module.
+If you cannot modify the source class—such as a type from a third-party library—or want to centralize configuration at the application layer, register the serializer through a module.
 
 ~~~java
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -215,29 +215,29 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi mapper serialize Money, module cung cấp serializer cho kiểu đó.
+When the mapper serializes `Money`, the module provides the serializer for that type.
 
-Cách đăng ký qua module hữu ích khi:
+Module registration is useful when:
 
-- Kiểu Java thuộc thư viện không thể thêm annotation.
-- Không muốn đặt annotation Jackson vào domain model.
-- Ứng dụng cần chọn cách serialize riêng theo integration.
-- Nhiều DTO hoặc service dùng chung một kiểu wire representation.
-- Cần đóng gói các serializer liên quan thành một module cấu hình.
+- The Java type belongs to a library and annotations cannot be added.
+- You do not want to place Jackson annotations on domain models.
+- The application needs to choose serialization behavior per integration.
+- Multiple DTOs or services share a wire representation.
+- You need to package related serializers into a configuration module.
 
-Module nên được đăng ký khi xây dựng ObjectMapper, trước khi mapper được chia sẻ và sử dụng. Không nên thay đổi danh sách module trên mapper đang được dùng đồng thời.
+Modules should be registered when building the `ObjectMapper`, before the mapper is shared and used. Do not mutate the module list on a mapper that is being used concurrently.
 
-Có thể tạo nhiều mapper hoặc writer với cấu hình khác nhau nếu hai integration có hợp đồng wire khác nhau. Hãy đặt tên và phạm vi rõ ràng để tránh một serializer toàn cục vô tình làm thay đổi API khác.
+You can create multiple mappers or writers with different configurations if two integrations have different wire contracts. Name and scope them clearly so a global serializer does not accidentally alter another API.
 
-## 7. Serializer toàn kiểu và serializer riêng cho property
+## 7. Type-wide serializers and property-specific serializers
 
-Có hai phạm vi thường gặp:
+There are two common scopes:
 
-**Serializer toàn kiểu** áp dụng cho mọi giá trị của kiểu Java đó trong mapper. Có thể gắn @JsonSerialize trên class hoặc đăng ký qua module.
+A **type-wide serializer** applies to every value of that Java type in the mapper. It can be attached with `@JsonSerialize` on the class or registered through a module.
 
-**Serializer theo property** chỉ áp dụng cho một property cụ thể. Ví dụ một trường String được che, trong khi các String khác vẫn được ghi nguyên bản.
+A **property-level serializer** applies only to a specific property. For example, one `String` field is masked while other `String` fields are still written verbatim.
 
-Một serializer theo property:
+A property-level serializer:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -267,7 +267,7 @@ public final class MaskedPhoneSerializer extends StdSerializer<String> {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 public record CustomerResponse(
@@ -280,15 +280,15 @@ public record CustomerResponse(
 ) {}
 ~~~
 
-Kết quả chỉ phone bị che. name và note vẫn dùng String serializer mặc định.
+As a result, only `phone` is masked. `name` and `note` still use the default `String` serializer.
 
-Đây là một ví dụ về logic riêng theo property. Trong hệ thống thực tế, hãy xác định cách xử lý chuỗi null, chuỗi rỗng, ký tự Unicode và số điện thoại ngắn hơn quy tắc che. Không nên dùng cùng một thuật toán masking cho mọi định dạng định danh nếu hợp đồng có nhiều loại dữ liệu.
+This is an example of property-specific logic. In a real system, define how to handle null strings, empty strings, Unicode characters, and phone numbers shorter than the masking rule. Do not use the same masking algorithm for every identifier format if the contract includes multiple kinds of data.
 
-## 8. Dùng ContextualSerializer khi quy tắc phụ thuộc property
+## 8. Using ContextualSerializer when rules depend on the property
 
-Đôi khi serializer cần biết metadata của property đang được serialize. Ví dụ, cùng một kiểu Money nhưng một field cần hiển thị hai chữ số thập phân, field khác cần không có phần thập phân.
+Sometimes a serializer needs metadata about the property being serialized. For example, the same `Money` type may need to display two decimal places on one field and no decimal places on another.
 
-Có thể dùng ContextualSerializer để Jackson cung cấp BeanProperty tương ứng:
+You can use `ContextualSerializer` so Jackson provides the corresponding `BeanProperty`:
 
 ~~~java
 public final class MoneySerializer
@@ -342,7 +342,7 @@ public final class MoneySerializer
 }
 ~~~
 
-MoneyScale là annotation do ứng dụng định nghĩa, ví dụ:
+`MoneyScale` is an application-defined annotation, for example:
 
 ~~~java
 @Target({ElementType.FIELD, ElementType.RECORD_COMPONENT, ElementType.METHOD})
@@ -352,7 +352,7 @@ public @interface MoneyScale {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 public record InvoiceResponse(
@@ -361,15 +361,15 @@ public record InvoiceResponse(
 ) {}
 ~~~
 
-Ví dụ này minh họa cách serializer nhận metadata theo property. Khi triển khai, cần import các kiểu reflection, Jackson và BigDecimal/RoundingMode tương ứng. Cũng cần quyết định rõ rounding là quy tắc hiển thị hay thay đổi giá trị nghiệp vụ; serializer chỉ nên định dạng output, không làm thay đổi object nguồn.
+This example illustrates how a serializer receives per-property metadata. When implementing it, import the corresponding reflection, Jackson, and `BigDecimal`/`RoundingMode` types. You also need to decide clearly whether rounding is a display rule or alters a business value; a serializer should only format output, not mutate the source object.
 
-ContextualSerializer phù hợp khi serializer có một lõi xử lý chung nhưng cách trình bày phụ thuộc metadata của từng property. Nếu mỗi property có logic hoàn toàn khác nhau, serializer riêng theo property có thể dễ hiểu hơn.
+`ContextualSerializer` fits when a serializer has a shared processing core whose presentation depends on metadata on each property. If each property has completely different logic, separate per-property serializers may be easier to understand.
 
-## 9. Serializer có thể tạo object, array hoặc scalar
+## 9. Serializers can produce objects, arrays, or scalars
 
-Custom serializer không bị giới hạn ở việc ghi các field giống class Java.
+A custom serializer is not limited to writing fields that mirror a Java class.
 
-Ví dụ Money có thể được ghi thành scalar string:
+For example, `Money` can be written as a scalar string:
 
 ~~~java
 @Override
@@ -390,7 +390,7 @@ Output:
 "1250.50 VND"
 ~~~
 
-Hoặc ghi thành array nếu wire contract yêu cầu tuple:
+Or written as an array if the wire contract requires a tuple:
 
 ~~~java
 @Override
@@ -412,46 +412,46 @@ Output:
 [1250.50, "VND"]
 ~~~
 
-Ba dạng object, string và array đều có thể đại diện cho Money, nhưng chúng là ba hợp đồng JSON khác nhau. Hãy chọn dạng mà consumer cần và ghi rõ trong tài liệu API.
+Object, string, and array forms can all represent `Money`, but they are three different JSON contracts. Choose the form consumers need and document it clearly in the API documentation.
 
-Nếu chỉ cần biểu diễn một object bằng một scalar ổn định, @JsonValue có thể đơn giản hơn custom serializer. Serializer phù hợp hơn khi cần nhiều bước, tính toán hoặc cấu trúc phức tạp.
+If you only need to represent an object by a single stable scalar, `@JsonValue` can be simpler than a custom serializer. A serializer is more appropriate when multiple steps, calculations, or complex structures are needed.
 
-## 10. Serializer cho Map key là một trường hợp riêng
+## 10. Map key serializers are a separate case
 
-Map được serialize thành JSON object, trong đó key Java trở thành tên property JSON. Serializer cho value thông thường không xử lý key.
+A `Map` is serialized as a JSON object in which Java keys become JSON property names. A regular value serializer does not handle keys.
 
-Ví dụ:
+For example:
 
 ~~~java
 Map<Currency, BigDecimal> balances;
 ~~~
 
-Nếu Currency là kiểu tùy chỉnh, cần định nghĩa cách chuyển key thành tên field. Jackson có key serializer:
+If `Currency` is a custom type, you must define how to convert the key into a field name. Jackson provides key serializers:
 
 ~~~java
 module.addKeySerializer(Currency.class, new CurrencyKeySerializer());
 ~~~
 
-Hoặc dùng annotation keyUsing ở property:
+Or use `keyUsing` on the property annotation:
 
 ~~~java
 @JsonSerialize(keyUsing = CurrencyKeySerializer.class)
 Map<Currency, BigDecimal> balances;
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- using: serializer cho giá trị property.
-- contentUsing: serializer cho phần tử bên trong collection hoặc value của container.
-- keyUsing: serializer cho key của Map.
+- `using`: serializer for the property value.
+- `contentUsing`: serializer for elements inside a collection or values of a container.
+- `keyUsing`: serializer for `Map` keys.
 
-Nếu chỉ viết serializer cho value Currency mà Map đang dùng Currency làm key, serializer đó không tự quyết định tên field JSON. Đây là một trường hợp cần serializer chuyên biệt theo vai trò.
+If you only write a value serializer for `Currency` while a `Map` uses `Currency` as its key, that serializer will not automatically determine the JSON field names. This is a case that requires a role-specific serializer.
 
-## 11. Serializer không thay thế deserializer
+## 11. A serializer does not replace a deserializer
 
-Custom serializer chỉ định cách ghi Java object thành JSON. Nó không tự định nghĩa cách đọc JSON trở lại thành object Java.
+A custom serializer only specifies how to write a Java object as JSON. It does not automatically define how to read JSON back into a Java object.
 
-Ví dụ serializer Money ghi:
+For example, the `Money` serializer writes:
 
 ~~~json
 {
@@ -460,7 +460,7 @@ Ví dụ serializer Money ghi:
 }
 ~~~
 
-Để đọc lại, Jackson cần biết cách tạo Money từ object này. Có thể dùng constructor creator:
+To read it back, Jackson needs to know how to construct `Money` from this object. You can use a creator constructor:
 
 ~~~java
 public record Money(
@@ -477,26 +477,26 @@ public record Money(
 }
 ~~~
 
-Hoặc viết JsonDeserializer<Money> nếu định dạng đầu vào phức tạp, cần hỗ trợ nhiều dạng cũ hoặc có quy tắc kiểm tra đặc biệt.
+Or write a `JsonDeserializer<Money>` if the input format is complex, needs to support multiple legacy forms, or has special validation rules.
 
-Khi serializer đổi shape từ object sang string hoặc array, deserializer mặc định có thể không đọc được dạng đó. Nếu ứng dụng cần round-trip, hãy thiết kế cả hai chiều và test bằng payload thật.
+When a serializer changes the shape from an object to a string or array, the default deserializer may not be able to read that form. If the application requires round-tripping, design both directions and test with real payloads.
 
-Nếu output chỉ dành cho export một chiều, không nhất thiết phải có deserializer. Nhưng điều đó cần được hiểu là một hợp đồng chỉ xuất dữ liệu, không phải một biểu diễn có thể đọc ngược tự động.
+If the output is only for one-way export, a deserializer is not strictly required. However, that should be understood as an export-only contract rather than a representation that can be automatically read back.
 
-## 12. Xử lý null và empty value
+## 12. Handling null and empty values
 
-Serializer thông thường xử lý giá trị khác null. Jackson thường quản lý null thông qua null serializer riêng, vì vậy không nên giả định phương thức serialize() của custom serializer sẽ được gọi với value bằng null.
+Regular serializers handle non-null values. Jackson usually manages null through a separate null serializer, so you should not assume a custom serializer's `serialize()` method will be called with a `null` value.
 
-Nếu cần quy tắc null đặc biệt, hãy xem xét:
+If special null rules are needed, consider:
 
-- @JsonInclude để bỏ qua null hoặc empty khi serialize.
-- @JsonSerialize(nullsUsing = ...) để chỉ định serializer cho null ở property phù hợp.
-- Cấu hình null serializer ở cấp mapper/provider khi chính sách áp dụng rộng.
-- @JsonSetter hoặc deserializer khi quy tắc liên quan đến chiều đọc.
+- `@JsonInclude` to omit null or empty values during serialization.
+- `@JsonSerialize(nullsUsing = ...)` to specify a serializer for null on the appropriate property.
+- Configuring a null serializer at the mapper/provider level when the policy applies broadly.
+- `@JsonSetter` or a deserializer when the rule relates to reading.
 
-Nếu serializer cần ảnh hưởng đến việc xác định một giá trị có được xem là empty cho NON_EMPTY hay không, có thể override isEmpty(SerializerProvider, T) trong serializer.
+If a serializer needs to influence whether a value is considered empty for `NON_EMPTY`, you can override `isEmpty(SerializerProvider, T)` in the serializer.
 
-Ví dụ, một mã rỗng có thể được xem là empty:
+For example, a blank code can be considered empty:
 
 ~~~java
 @Override
@@ -505,15 +505,15 @@ public boolean isEmpty(SerializerProvider provider, CustomerCode value) {
 }
 ~~~
 
-Việc xem một giá trị là empty chỉ ảnh hưởng các chính sách inclusion tương ứng; nó không tự chuyển chuỗi rỗng thành null hoặc thay đổi giá trị Java.
+Treating a value as empty only affects the corresponding inclusion policies; it does not automatically convert empty strings to null or mutate Java values.
 
-Hãy test null, empty string, empty collection và object rỗng riêng biệt. Đây là những trạng thái khác nhau trong JSON và có thể mang ý nghĩa khác nhau trong hợp đồng.
+Test null, empty string, empty collection, and empty object separately. These are distinct states in JSON and can carry different meanings in the contract.
 
-## 13. Tránh gọi lại ObjectMapper một cách đệ quy trong serializer
+## 13. Avoid calling ObjectMapper recursively inside a serializer
 
-Trong custom serializer, nên ghi token trực tiếp bằng JsonGenerator. Không nên gọi lại mapper.writeValueAsString(value) với chính kiểu đang được serializer xử lý, vì điều đó có thể gọi lại serializer và tạo đệ quy.
+Inside a custom serializer, write tokens directly using `JsonGenerator`. Do not call `mapper.writeValueAsString(value)` on the very type being handled by the serializer, because that can invoke the serializer again and cause recursion.
 
-Không nên:
+Avoid:
 
 ~~~java
 @Override
@@ -527,9 +527,9 @@ public void serialize(
 }
 ~~~
 
-Nếu mapper dùng serializer này cho Money, writeValueAsString(value) lại gọi MoneySerializer, rồi lặp tiếp.
+If the mapper uses this serializer for `Money`, `writeValueAsString(value)` calls `MoneySerializer` again, repeating endlessly.
 
-Hãy ghi trực tiếp:
+Write directly instead:
 
 ~~~java
 generator.writeStartObject();
@@ -538,31 +538,31 @@ generator.writeStringField("currency", value.currency());
 generator.writeEndObject();
 ~~~
 
-Nếu muốn ủy quyền cho serializer mặc định của một kiểu con hoặc một thuộc tính khác, có thể dùng provider.findValueSerializer(...) hoặc provider.defaultSerializeValue(...) với kiểu/giá trị phù hợp. Cần tránh gọi lại chính serializer đang chạy cho cùng giá trị.
+If you want to delegate to the default serializer of a nested type or another property, use `provider.findValueSerializer(...)` or `provider.defaultSerializeValue(...)` with the appropriate type/value. Avoid calling back into the currently executing serializer for the same value.
 
-Việc ghi trực tiếp token cũng giúp serializer kiểm soát rõ kiểu JSON, cấu trúc lồng nhau và thứ tự ghi.
+Writing tokens directly also gives the serializer clear control over JSON types, nested structure, and write order.
 
-## 14. Đăng ký serializer ở đúng phạm vi
+## 14. Registering serializers at the right scope
 
-Có ba cách tổ chức thường gặp:
+There are three common ways to organize registration:
 
-| Cách đăng ký | Phạm vi |
+| Registration approach | Scope |
 |---|---|
-| @JsonSerialize trên class | Kiểu đó khi được serialize bởi mapper hỗ trợ annotation. |
-| @JsonSerialize trên property | Chỉ property được đánh dấu. |
-| SimpleModule.addSerializer(...) | Kiểu được đăng ký trong mapper sử dụng module. |
+| `@JsonSerialize` on class | That type when serialized by an annotation-enabled mapper. |
+| `@JsonSerialize` on property | Only the annotated property. |
+| `SimpleModule.addSerializer(...)` | The registered type in mappers using the module. |
 
-Nếu domain model không nên phụ thuộc Jackson, đăng ký qua module có thể giữ ranh giới tốt hơn. Nếu một DTO công khai có một property đặc biệt, annotation tại property có thể dễ đọc và tự mô tả hơn.
+If domain models should not depend on Jackson, module registration can maintain cleaner boundaries. If a public DTO has one special property, a property-level annotation can be more readable and self-documenting.
 
-Với kiểu thư viện bên ngoài, module là lựa chọn thường dùng vì không thể sửa class nguồn. Mix-in có thể bổ sung annotation mà không sửa class gốc, nhưng custom serializer vẫn cần được triển khai nếu hành vi vượt quá annotation có sẵn.
+For third-party library types, a module is the usual choice because the source class cannot be modified. Mix-ins can add annotations without modifying the original class, though a custom serializer still needs to be implemented if behavior goes beyond built-in annotations.
 
-Không nên đăng ký serializer toàn cục cho kiểu phổ biến như String, Integer hoặc BigDecimal trừ khi toàn bộ ứng dụng thực sự muốn thay đổi cách biểu diễn kiểu đó. Một serializer quá rộng có thể âm thầm ảnh hưởng nhiều API.
+Do not register a global serializer for common types like `String`, `Integer`, or `BigDecimal` unless the entire application truly wants to change how that type is represented. An overly broad serializer can silently affect many APIs.
 
-## 15. Khi nào nên dùng converter thay vì serializer?
+## 15. When should you use a converter instead of a serializer?
 
-Jackson có JsonSerializer và JsonDeserializer, nhưng cũng có khái niệm converter. Converter chuyển một kiểu Java sang kiểu khác, sau đó Jackson serialize kiểu kết quả theo cơ chế thông thường.
+Jackson has `JsonSerializer` and `JsonDeserializer`, but also has the concept of a converter. A converter transforms one Java type into another, and then Jackson serializes the resulting type through its normal mechanism.
 
-Ví dụ, một value object có thể chuyển thành String:
+For example, a value object can be converted to a `String`:
 
 ~~~java
 public final class CustomerCodeConverter
@@ -575,28 +575,28 @@ public final class CustomerCodeConverter
 }
 ~~~
 
-Gắn converter:
+Attach the converter:
 
 ~~~java
 @JsonSerialize(converter = CustomerCodeConverter.class)
 private CustomerCode customerCode;
 ~~~
 
-Converter phù hợp khi logic chủ yếu là ánh xạ từ kiểu nguồn sang một kiểu đích đã được Jackson hỗ trợ. Serializer phù hợp khi cần trực tiếp điều khiển quá trình ghi token, cấu trúc object/array hoặc metadata output.
+A converter is suitable when the logic is mainly mapping from a source type to a target type already supported by Jackson. A serializer is suitable when you need direct control over token writing, object/array structure, or output metadata.
 
-Một số quy tắc đơn giản:
+Some simple rules:
 
-- Chuyển value object thành String: cân nhắc @JsonValue hoặc converter.
-- Định dạng ngày giờ chuẩn: cân nhắc @JsonFormat.
-- Ghi một object tùy biến gồm nhiều field được tính toán: custom serializer.
-- Ghi Map key: key serializer.
-- Ghi phần tử collection theo quy tắc riêng: content serializer.
+- Convert a value object to a `String`: consider `@JsonValue` or a converter.
+- Format standard dates/times: consider `@JsonFormat`.
+- Write a customized object composed of multiple computed fields: custom serializer.
+- Write `Map` keys: key serializer.
+- Write collection elements with custom rules: content serializer.
 
-## 16. Kiểm thử custom serializer
+## 16. Testing custom serializers
 
-Một custom serializer nên được kiểm tra bằng output JSON thực tế. Chỉ kiểm tra phương thức serialize không ném exception là chưa đủ.
+A custom serializer should be tested against actual JSON output. Merely checking that `serialize` does not throw an exception is not enough.
 
-Ví dụ:
+For example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -633,42 +633,41 @@ class MoneySerializerTest {
 }
 ~~~
 
-Nếu serializer ghi amount thành JSON number, hãy kiểm tra isNumber() và decimalValue() thay vì asText() để bảo đảm đúng kiểu wire.
+If the serializer writes `amount` as a JSON number, check `isNumber()` and `decimalValue()` instead of `asText()` to ensure the correct wire type.
 
-Nên có test cho:
+Include tests for:
 
-- Giá trị bình thường và biên.
-- Null và empty.
-- Số decimal, scale và rounding.
-- Locale/timezone nếu serializer có định dạng phụ thuộc môi trường.
-- Property-level serializer và type-level serializer.
-- Collection/map chứa kiểu được serialize.
-- Map key nếu có key serializer.
-- Deserializer tương ứng nếu cần round-trip.
-- JSON output không có field ngoài hợp đồng.
+- Normal and boundary values.
+- Null and empty values.
+- Decimal numbers, scale, and rounding.
+- Locale/timezone if the serializer performs environment-dependent formatting.
+- Property-level serializers and type-level serializers.
+- Collections/maps containing the serialized type.
+- Map keys if a key serializer exists.
+- The corresponding deserializer if round-trip is needed.
+- Ensuring JSON output contains no out-of-contract fields.
 
-Không nên dùng test chỉ so sánh chuỗi khi thứ tự object property không phải một phần hợp đồng. Có thể parse JSON thành JsonNode rồi kiểm tra cấu trúc và kiểu giá trị. Nếu thứ tự hoặc canonical bytes thực sự là yêu cầu, test riêng chính sách đó.
+Avoid tests that only compare raw strings when object property ordering is not part of the contract. You can parse the JSON into a `JsonNode` and verify structure and value types. If ordering or canonical bytes are genuinely required, test that policy separately.
 
-## 17. Quy trình quyết định trước khi viết serializer
+## 17. Decision checklist before writing a serializer
 
-Trước khi tạo class serializer mới, hãy trả lời:
+Before creating a new serializer class, answer:
 
-1. Yêu cầu chỉ là đổi tên, bỏ field, định dạng ngày giờ hoặc chọn scalar value không?
-2. Jackson đã có annotation hoặc feature cho chính xác nhu cầu đó chưa?
-3. Output có cần tính toán từ nhiều property hoặc thay đổi cấu trúc JSON không?
-4. Quy tắc áp dụng cho toàn kiểu hay chỉ một property?
-5. Kiểu Java có thể được sửa annotation hay thuộc thư viện bên ngoài?
-6. Có cần đọc JSON trở lại không?
-7. Null, empty và lỗi định dạng được xử lý ra sao?
-8. Có cần serializer cho Map key hoặc collection content riêng không?
-9. Có thể dùng converter thay vì điều khiển JsonGenerator trực tiếp không?
-10. Có test chứng minh output khớp wire contract không?
+1. Is the requirement merely renaming, ignoring fields, formatting dates/times, or choosing a scalar value?
+2. Does Jackson already have an annotation or feature for that exact need?
+3. Does the output need to be computed from multiple properties or change the JSON structure?
+4. Does the rule apply to the entire type or just a single property?
+5. Can the Java type be annotated, or does it belong to an external library?
+6. Do you need to read the JSON back?
+7. How are null, empty values, and formatting errors handled?
+8. Do you need a separate serializer for `Map` keys or collection contents?
+9. Can you use a converter instead of controlling `JsonGenerator` directly?
+10. Are there tests proving the output matches the wire contract?
 
-Một custom serializer tốt có phạm vi rõ ràng, ghi đúng kiểu JSON và có test cho các trường hợp biên. Nếu chỉ thay thế một annotation bằng nhiều dòng code, hãy xem lại liệu serializer có thực sự cần thiết.
+A good custom serializer has a clear scope, writes the right JSON types, and has tests for edge cases. If it only replaces one annotation with many lines of code, reconsider whether a serializer is actually needed.
 
-## Kết luận
+## Conclusion
 
-Annotation là lựa chọn đầu tiên cho những quy tắc biểu diễn Jackson đã hỗ trợ như đổi tên, bỏ field, định dạng ngày giờ, chọn giá trị scalar hoặc điều khiển inclusion. Custom serializer phù hợp khi cần tạo JSON shape riêng, tính toán từ nhiều dữ liệu, điều kiện ghi phức tạp hoặc tái sử dụng một quy tắc wire đặc biệt.
+Annotations are the first choice for representation rules that Jackson already supports, such as renaming, ignoring fields, formatting dates/times, choosing a scalar value, or controlling inclusion. Custom serializers are suitable when you need a custom JSON shape, computation from multiple inputs, complex conditional writing, or reuse of a special wire rule.
 
-Dùng @JsonSerialize để gắn serializer tại class hoặc property, hoặc đăng ký qua SimpleModule khi cần áp dụng cho kiểu không thể sửa hay cho một mapper cụ thể. Ghi token bằng JsonGenerator, xử lý null theo cơ chế riêng, phân biệt value serializer với key/content serializer và thiết kế deserializer nếu cần đọc ngược. Kiểm thử JSON đầu ra theo hợp đồng sẽ giúp tránh việc custom code vô tình thay đổi kiểu dữ liệu hoặc làm mất thông tin.
-
+Use `@JsonSerialize` to attach a serializer on a class or property, or register via `SimpleModule` when applying it to types you cannot modify or to a specific mapper. Write tokens with `JsonGenerator`, handle null through its dedicated mechanism, distinguish value serializers from key/content serializers, and design a deserializer if reverse reading is needed. Testing the output JSON against the contract helps prevent custom code from accidentally changing data types or losing information.

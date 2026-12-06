@@ -1,150 +1,150 @@
-# Thiết lập locale, múi giờ và encoding theo yêu cầu ứng dụng
+# Configuring Locale, Timezone, and Encoding According to Application Requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Ứng dụng chạy trong container vẫn phải xử lý văn bản, ngày giờ và dữ liệu theo quy tắc xác định. Một tiến trình có thể chạy thành công nhưng hiển thị tiếng Việt sai dấu, sắp xếp chuỗi không đúng, ghi log lệch múi giờ hoặc đọc tệp với encoding không như mong đợi nếu môi trường runtime thiếu cấu hình phù hợp.
+Applications running inside containers must still process text, dates, times, and data according to deterministic rules. A process can start successfully yet display Vietnamese diacritics incorrectly, sort strings improperly, write logs with skewed timezones, or read files with an unexpected encoding if the runtime environment lacks proper configuration.
 
-Ba khái niệm thường bị gộp chung là **locale**, **timezone** và **encoding**. Chúng có liên quan nhưng giải quyết những vấn đề khác nhau:
+Three concepts frequently conflated are **locale**, **timezone**, and **encoding**. They are related, yet solve different problems:
 
-- **Locale** quy định các quy tắc theo ngôn ngữ và vùng như định dạng ngày, số, tiền tệ, cách sắp xếp và một số hành vi phân loại ký tự.
-- **Timezone** quy định cách chuyển thời điểm tuyệt đối thành giờ địa phương, bao gồm độ lệch UTC và quy tắc thay đổi theo lịch sử.
-- **Encoding** quy định cách biểu diễn ký tự thành byte, ví dụ UTF-8.
+- **Locale** governs language- and region-specific rules such as date, number, and currency formatting, collation order, and certain character classification behaviors.
+- **Timezone** governs how an absolute point in time is converted into local time, including UTC offsets and historical rule changes.
+- **Encoding** governs how characters are represented as bytes, such as UTF-8.
 
-Thiết lập các giá trị này cần xét cả base image, thư viện hệ thống và runtime của ứng dụng. Chỉ đặt biến môi trường không bảo đảm locale đã được cài, timezone database đã có hoặc dữ liệu cũ đã được chuyển sang UTF-8.
+Configuring these values requires considering the base image, system libraries, and the application runtime. Setting environment variables alone does not guarantee that a locale is installed, a timezone database is present, or legacy data has been converted to UTF-8.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Việc chuẩn bị locale, timezone và encoding là một phần của cấu hình ứng dụng để image hoạt động nhất quán giữa máy phát triển, CI và môi trường triển khai.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, focusing on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Preparing locale, timezone, and encoding is part of application configuration so images behave consistently across development machines, CI, and deployment environments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt locale, timezone và encoding.
-- Chọn giá trị mặc định phù hợp cho ứng dụng chạy trong container.
-- Cài và cấu hình locale, tzdata trên Debian, Alpine và image tối giản.
-- Thiết lập biến môi trường cho Docker, Compose và Kubernetes.
-- Nhận diện khác biệt giữa hành vi của hệ điều hành và runtime Java, Node.js, Python, .NET hoặc Go.
-- Kiểm tra lỗi ký tự, định dạng và thời gian trong chính image runtime cuối cùng.
+- Distinguish locale, timezone, and encoding.
+- Choose suitable defaults for containerized applications.
+- Install and configure locales and tzdata on Debian, Alpine, and minimal images.
+- Set environment variables for Docker, Compose, and Kubernetes.
+- Recognize differences between OS behavior and Java, Node.js, Python, .NET, or Go runtimes.
+- Verify character, formatting, and time bugs inside the final runtime image itself.
 
-## 2. Phân biệt locale, timezone và encoding
+## 2. Distinguishing Locale, Timezone, and Encoding
 
-### 2.1. Locale là quy tắc ngôn ngữ và vùng
+### 2.1. Locale Defines Language and Regional Rules
 
-Locale có thể ảnh hưởng đến nhiều hành vi của chương trình:
+Locale can affect many program behaviors:
 
-| Thành phần locale | Ảnh hưởng |
+| Locale Component | Impact |
 |---|---|
-| LC_CTYPE | Phân loại ký tự, xử lý ký tự và quy ước encoding trong môi trường locale |
-| LC_TIME | Định dạng ngày, tháng, tên thứ và thời gian |
-| LC_NUMERIC | Dấu thập phân và dấu phân nhóm số |
-| LC_MONETARY | Định dạng số tiền và ký hiệu tiền tệ |
-| LC_COLLATE | Quy tắc so sánh và sắp xếp chuỗi |
-| LC_MESSAGES | Ngôn ngữ thông báo của một số chương trình |
-| LANG | Locale mặc định cho các category chưa được đặt riêng |
-| LC_ALL | Ghi đè tất cả category locale |
+| LC_CTYPE | Character classification, character handling, and encoding conventions within the locale environment |
+| LC_TIME | Date, month, weekday name, and time formatting |
+| LC_NUMERIC | Decimal separator and digit grouping separator |
+| LC_MONETARY | Monetary formatting and currency symbols |
+| LC_COLLATE | String comparison and sorting rules |
+| LC_MESSAGES | Message language for certain programs |
+| LANG | Default locale for categories not explicitly set |
+| LC_ALL | Overrides all locale categories |
 
-Ví dụ, cùng một giá trị số có thể được định dạng theo dấu thập phân khác nhau giữa các locale. Ngày 1 tháng 12 cũng có thể được hiển thị theo thứ tự ngày/tháng/năm hoặc tháng/ngày/năm. Các quy tắc này hữu ích ở giao diện và báo cáo dành cho người dùng.
+For instance, the same numeric value may be formatted with different decimal separators across locales. December 1 can also be rendered in day/month/year or month/day/year order. These rules are useful in user-facing interfaces and reports.
 
-Đối với dữ liệu máy đọc, nên dùng định dạng có quy tắc rõ ràng như ISO 8601, số thập phân với dấu chấm theo giao thức hoặc định dạng được schema quy định. Không nên để kết quả xử lý dữ liệu nghiệp vụ phụ thuộc ngầm vào locale của máy chạy.
+For machine-readable data, use unambiguous formats such as ISO 8601, protocol-specified dot decimals, or schema-defined formats. Never let business data processing outcomes implicitly depend on the host machine's locale.
 
-### 2.2. Timezone là quy tắc giờ địa phương
+### 2.2. Timezone Defines Local Time Rules
 
-Timezone ánh xạ một thời điểm UTC sang giờ địa phương. Một timezone có thể có độ lệch UTC và quy tắc thay đổi theo thời gian. Các quy tắc này được lưu trong cơ sở dữ liệu timezone, thường gọi là tzdata hoặc zoneinfo.
+A timezone maps a UTC instant to local time. A timezone can have both a UTC offset and rules that change over time. These rules are stored in a timezone database, commonly called tzdata or zoneinfo.
 
-Ví dụ:
+Examples:
 
-- Etc/UTC biểu diễn múi giờ UTC.
-- Asia/Ho_Chi_Minh là tên timezone IANA dùng cho giờ Việt Nam.
-- America/New_York có quy tắc daylight saving time thay đổi theo lịch sử và quy định địa phương.
+- Etc/UTC represents Coordinated Universal Time (UTC).
+- Asia/Ho_Chi_Minh is the IANA timezone name for Vietnam time.
+- America/New_York has daylight saving time rules that change across history and local regulations.
 
-Timezone không thay đổi đồng hồ hệ thống của kernel. Container thông thường dùng chung clock của host; biến TZ hoặc file /etc/localtime chỉ ảnh hưởng cách thư viện và ứng dụng diễn giải hoặc hiển thị giờ địa phương.
+Timezone does not change the kernel system clock. Containers normally share the host clock; the TZ variable or /etc/localtime file only affects how libraries and applications interpret or display local time.
 
-Không nên thay timezone bằng một độ lệch cố định như UTC+7 khi ứng dụng cần xử lý quy tắc vùng theo thời gian. Tên IANA cho phép thư viện tra cứu quy tắc lịch sử và các thay đổi được cập nhật trong tzdata.
+Avoid replacing a timezone with a fixed offset such as UTC+7 when the application must handle regional rules over time. IANA names allow libraries to look up historical rules and updates shipped in tzdata.
 
-### 2.3. Encoding là cách biến ký tự thành byte
+### 2.3. Encoding Defines How Characters Become Bytes
 
-Encoding xác định cách biểu diễn ký tự trong dữ liệu. UTF-8 là lựa chọn phổ biến cho ứng dụng web và hệ thống phân tán vì tương thích tốt với ASCII, hỗ trợ Unicode và được nhiều giao thức sử dụng.
+Encoding specifies how characters are represented in data. UTF-8 is the standard choice for web applications and distributed systems because it maintains ASCII compatibility, supports Unicode, and is used across modern protocols.
 
-Một ký tự tiếng Việt có dấu có thể được biểu diễn bằng nhiều byte UTF-8. Nếu chương trình đọc các byte UTF-8 như một encoding khác, kết quả thường là chuỗi ký tự sai (mojibake). Đặt LANG không tự chuyển đổi byte của tệp đã tồn tại; việc chuyển đổi cần được thực hiện rõ ràng bằng công cụ hoặc logic ứng dụng.
+A Vietnamese accented character may be represented by multiple UTF-8 bytes. If a program reads UTF-8 bytes as a different encoding, the result is typically garbled characters (mojibake). Setting LANG does not automatically convert bytes of existing files; conversion must be performed explicitly using tools or application logic.
 
-Cần phân biệt:
+Distinguish among:
 
-- Encoding của source file, cấu hình, CSV, log hoặc dữ liệu đầu vào.
-- Encoding mặc định mà runtime dùng khi đọc/ghi.
-- Encoding khai báo trong giao thức, ví dụ Content-Type của HTTP.
-- Encoding và collation của database.
-- Locale mà ứng dụng dùng để định dạng hoặc sắp xếp.
+- Encoding of source files, configs, CSVs, logs, or input data.
+- Default encoding used by the runtime when reading/writing.
+- Encoding declared in protocols, such as HTTP Content-Type.
+- Database encoding and collation.
+- Locale used by the application for formatting or sorting.
 
-Các lớp này phải nhất quán theo hợp đồng dữ liệu. Ví dụ, API có thể trao đổi JSON UTF-8 trong khi giao diện người dùng định dạng ngày và số theo locale vi-VN.
+These layers must align with the data contract. For example, an API may exchange UTF-8 JSON while a user interface formats dates and numbers using the vi-VN locale.
 
-## 3. Chọn mặc định cho ứng dụng container
+## 3. Choosing Defaults for Containerized Applications
 
-### 3.1. Dùng UTC cho dịch vụ và log
+### 3.1. Use UTC for Services and Logs
 
-Với backend service, worker và job nền, UTC thường là lựa chọn mặc định dễ vận hành:
+For backend services, workers, and background jobs, UTC is usually the easiest operational default:
 
-- Log từ nhiều node có thể đối chiếu theo cùng một trục thời gian.
-- Timestamp lưu trữ không phụ thuộc timezone của container hoặc host.
-- Tránh nhầm lẫn khi triển khai ở nhiều khu vực.
-- Không phải xử lý thay đổi giờ mùa hè khi lưu thời điểm tuyệt đối.
+- Logs from multiple nodes can be correlated along a single timeline.
+- Stored timestamps do not depend on container or host timezones.
+- Avoids confusion when deploying across multiple regions.
+- Eliminates daylight saving time edge cases when storing absolute timestamps.
 
-Có thể đặt:
+You can set:
 
 ~~~dockerfile
 ENV TZ=Etc/UTC
 ~~~
 
-Ứng dụng nên lưu timestamp theo UTC hoặc kiểu dữ liệu biểu diễn thời điểm tuyệt đối. Khi hiển thị cho người dùng, chuyển sang timezone phù hợp ở lớp giao diện hoặc nghiệp vụ.
+Applications should store timestamps in UTC or types representing absolute instants. When displaying to users, convert to the appropriate timezone in the presentation or business layer.
 
-Nếu nghiệp vụ yêu cầu lịch theo giờ địa phương, ví dụ lịch làm việc tại Việt Nam, hãy lưu timezone IANA cùng quy tắc hoặc dữ liệu lịch cần thiết. Một thời điểm và một giờ địa phương không phải cùng một loại dữ liệu: giờ địa phương có thể mơ hồ khi timezone đổi độ lệch.
+If business logic requires schedules in local time, such as working hours in Vietnam, store the IANA timezone alongside the required schedule rules or data. An instant in time and a wall-clock local time are not the same data type: local time can be ambiguous when timezone offsets shift.
 
-### 3.2. Chọn locale riêng cho nhu cầu người dùng
+### 3.2. Choose Regional Locales Only for User-Facing Needs
 
-Không phải backend nào cũng cần locale vi-VN. Có thể chia nhu cầu thành:
+Not every backend needs the vi-VN locale. Needs can be categorized into:
 
-- **Dịch vụ xử lý dữ liệu máy:** ưu tiên định dạng bất biến, thường dùng UTC và UTF-8; dùng Locale.ROOT hoặc quy tắc của giao thức cho thao tác kỹ thuật.
-- **Dịch vụ tạo nội dung tiếng Việt:** có thể cần locale vi-VN cho định dạng ngày, số hoặc thông báo.
-- **Dịch vụ đa ngôn ngữ:** nhận locale từ yêu cầu hoặc hồ sơ người dùng và định dạng ở tầng ứng dụng; không nên thay đổi locale toàn tiến trình theo từng request nếu thư viện có trạng thái toàn cục.
-- **Worker xử lý file:** cần xác định encoding đầu vào theo hợp đồng file, không đoán từ locale của container.
+- **Machine-data services:** prefer invariant formats, typically UTC and UTF-8; use Locale.ROOT or protocol rules for technical operations.
+- **Vietnamese content-generating services:** may need the vi-VN locale for date, number, or message formatting.
+- **Multilingual services:** read the locale from the request or user profile and format at the application layer; avoid mutating process-wide global locale per request if libraries use global state.
+- **File-processing workers:** determine input encoding from the file contract rather than guessing from the container's locale.
 
-### 3.3. Thiết lập encoding nhất quán
+### 3.3. Configure Consistent Encoding
 
-Đối với hệ thống mới, nên thống nhất UTF-8 ở các ranh giới dữ liệu:
+For new systems, standardize on UTF-8 across data boundaries:
 
-- Source code và file cấu hình được lưu dưới UTF-8.
-- JSON và nội dung HTTP dùng UTF-8 theo chuẩn giao thức.
-- Database, connection và driver được cấu hình phù hợp với Unicode.
-- CSV hoặc file trao đổi ghi rõ encoding và quy ước BOM nếu có.
-- Log được ghi bằng UTF-8 và thu thập theo định dạng nhất quán.
+- Source code and configuration files are saved in UTF-8.
+- JSON and HTTP payloads use UTF-8 per protocol standards.
+- Databases, connections, and drivers are configured for Unicode support.
+- CSV or exchange files specify encoding and BOM conventions if any.
+- Logs are written in UTF-8 and collected in a consistent format.
 
-Biến LANG hoặc LC_CTYPE có thể ảnh hưởng đến chương trình dựa vào locale hệ điều hành, nhưng không thay thế việc khai báo encoding ở API, database hoặc định dạng file.
+LANG or LC_CTYPE variables can affect programs relying on OS locale, but they do not replace encoding declarations at the API, database, or file-format layers.
 
-## 4. Các biến môi trường locale thường gặp
+## 4. Common Locale Environment Variables
 
 ### 4.1. LANG
 
-LANG đặt locale mặc định. Ví dụ:
+LANG sets the default locale. Example:
 
 ~~~dockerfile
 ENV LANG=C.UTF-8
 ~~~
 
-C.UTF-8 thường được dùng khi cần môi trường UTF-8 mà không yêu cầu đầy đủ quy tắc vùng của một locale ngôn ngữ cụ thể. Khả năng có sẵn và cách triển khai phụ thuộc base image/libc, vì vậy phải xác minh trên image đang dùng.
+C.UTF-8 is commonly used when a UTF-8 environment is needed without requiring full regional rules of a specific language locale. Availability and implementation depend on the base image/libc, so verify on the image being used.
 
-Nếu ứng dụng cần định dạng theo tiếng Việt, có thể dùng locale cụ thể như vi_VN.UTF-8 trên hệ thống có locale đó được cài và sinh dữ liệu.
+If the application needs Vietnamese regional formatting, a specific locale such as vi_VN.UTF-8 can be used on systems where that locale is installed and generated.
 
 ### 4.2. LC_ALL
 
-LC_ALL ghi đè mọi category locale. Ví dụ:
+LC_ALL overrides all locale categories. Example:
 
 ~~~dockerfile
 ENV LC_ALL=C.UTF-8
 ~~~
 
-Khi đặt LC_ALL, các giá trị LC_TIME, LC_NUMERIC hoặc LC_COLLATE riêng lẻ không còn được ưu tiên. Vì vậy, không nên đặt LC_ALL một cách máy móc nếu ứng dụng cần các category khác nhau. Một cấu hình thường linh hoạt hơn là đặt LANG làm mặc định và chỉ đặt riêng category thực sự cần.
+When LC_ALL is set, individual LC_TIME, LC_NUMERIC, or LC_COLLATE settings no longer take precedence. Therefore, do not set LC_ALL mechanically if the application requires distinct categories. A more flexible configuration sets LANG as the default and overrides only the specific categories actually needed.
 
-### 4.3. LC_CTYPE và LANGUAGE
+### 4.3. LC_CTYPE and LANGUAGE
 
-LC_CTYPE liên quan đến phân loại ký tự và encoding theo locale. LANGUAGE là biến mở rộng thường được GNU gettext dùng để chọn ngôn ngữ thông báo; nó không thay thế LANG và không điều khiển toàn bộ định dạng ngày/số.
+LC_CTYPE relates to character classification and locale-based encoding. LANGUAGE is an extension variable often used by GNU gettext to select message languages; it does not replace LANG and does not control all date/number formatting.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~dockerfile
 ENV LANG=vi_VN.UTF-8
@@ -154,13 +154,13 @@ ENV LC_NUMERIC=vi_VN.UTF-8
 ENV LANGUAGE=vi:en
 ~~~
 
-Các giá trị trên chỉ có hiệu lực đúng như mong muốn nếu locale vi_VN.UTF-8 có trong hệ thống và ứng dụng dùng các category tương ứng. Nếu locale chưa được cài, một số chương trình glibc có thể cảnh báo hoặc quay về locale khác.
+These values only take the intended effect if the vi_VN.UTF-8 locale exists in the system and the application uses the corresponding categories. If the locale is not installed, some glibc programs may emit warnings or fall back to another locale.
 
-## 5. Cài locale và timezone trên Debian/Ubuntu
+## 5. Installing Locales and Timezones on Debian/Ubuntu
 
-### 5.1. Cài locale tiếng Việt và tzdata
+### 5.1. Installing Vietnamese Locale and tzdata
 
-Các image Debian/Ubuntu dùng glibc. Để sinh locale vi_VN.UTF-8, có thể cài package locales và bật locale tương ứng. Đồng thời cài tzdata nếu ứng dụng cần cơ sở dữ liệu timezone của hệ điều hành.
+Debian/Ubuntu images use glibc. To generate the vi_VN.UTF-8 locale, install the locales package and enable that locale. Also install tzdata if the application requires the OS timezone database.
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -182,30 +182,30 @@ COPY app /app/app
 ENTRYPOINT ["/app/app"]
 ~~~
 
-Lệnh locale-gen sinh dữ liệu locale từ cấu hình /etc/locale.gen. Nếu không cần định dạng vùng tiếng Việt mà chỉ cần UTF-8, có thể chọn C.UTF-8 nếu base image cung cấp sẵn và kiểm tra được bằng locale -a.
+The locale-gen command compiles locale data from `/etc/locale.gen`. If Vietnamese regional formatting is unnecessary and only UTF-8 is needed, C.UTF-8 can be chosen if provided by the base image and verified via `locale -a`.
 
-DEBIAN_FRONTEND=noninteractive được đặt cho lệnh cài package để tránh prompt tương tác trong lúc build. Không cần lưu biến này thành ENV lâu dài trong image runtime.
+DEBIAN_FRONTEND=noninteractive is set for the package installation command to avoid interactive prompts during build. There is no need to persist this variable as a permanent ENV in the runtime image.
 
-### 5.2. Thiết lập timezone file
+### 5.2. Setting Timezone Files
 
-Biến TZ thường đủ cho nhiều runtime và thư viện, nhưng một số chương trình đọc /etc/localtime hoặc cần file zoneinfo. Khi cần thiết lập rõ timezone hệ điều hành, có thể tạo liên kết:
+The TZ variable is usually sufficient for many runtimes and libraries, but some programs read /etc/localtime or require zoneinfo files. When explicitly setting the OS timezone, you can create a symlink:
 
 ~~~dockerfile
 RUN ln -snf /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime \
     && echo "Asia/Ho_Chi_Minh" > /etc/timezone
 ~~~
 
-Lệnh này cần được thực hiện sau khi tzdata đã được cài. /etc/timezone chủ yếu là metadata được một số công cụ sử dụng; /etc/localtime là file hoặc liên kết mà nhiều thư viện libc đọc để xác định timezone mặc định.
+This command must run after tzdata has been installed. /etc/timezone is mainly metadata used by certain tools; /etc/localtime is the file or symlink read by many libc implementations to determine the default timezone.
 
-Không nên thay đổi timezone trong container đang chạy bằng cách sửa file hệ thống thủ công nếu có thể tạo image mới với cấu hình rõ ràng. Cấu hình có thể kiểm tra và tái lập tốt hơn khi được khai báo trong Dockerfile hoặc deployment.
+Avoid changing the timezone inside a running container by manually editing system files when you can build a new image with explicit configuration. Configuration is far easier to test and reproduce when declared in a Dockerfile or deployment manifest.
 
-## 6. Cấu hình trên Alpine và musl
+## 6. Configuring on Alpine and musl
 
-Alpine dùng musl libc và BusyBox, nên mô hình locale khác với glibc. Không thể mặc định rằng các hướng dẫn locale-gen hoặc bộ locale archive của Debian sẽ áp dụng nguyên vẹn trên Alpine.
+Alpine uses musl libc and BusyBox, so its locale model differs from glibc. You cannot assume Debian's locale-gen instructions or locale archives apply intact on Alpine.
 
-musl có hỗ trợ UTF-8 trong mô hình locale của nó, nhưng các quy tắc locale vùng như collation, định dạng ngày/số và dữ liệu locale không tương đương đầy đủ với mọi locale glibc. Nếu ứng dụng cần xử lý vùng/ngôn ngữ phức tạp, phải kiểm tra thư viện ứng dụng và gói bổ sung có sẵn cho đúng phiên bản Alpine.
+musl supports UTF-8 in its locale model, but regional locale rules such as collation, date/number formatting, and locale data are not fully equivalent to all glibc locales. If an application requires complex regional/language processing, verify the application libraries and supplemental packages available for that exact Alpine version.
 
-Ví dụ cài tzdata trên Alpine:
+Example installing tzdata on Alpine:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -222,15 +222,15 @@ COPY app /app/app
 ENTRYPOINT ["/app/app"]
 ~~~
 
-Với Alpine, hãy kiểm tra locale thực tế mà ứng dụng nhìn thấy, không suy ra từ việc biến LANG đã được đặt. Nếu yêu cầu chỉ là UTF-8, xác minh bằng một chương trình thực tế đọc/ghi ký tự tiếng Việt. Nếu yêu cầu định dạng vùng phức tạp, cân nhắc base image glibc hoặc dùng thư viện locale/ICU ở tầng ứng dụng.
+With Alpine, test the actual locale observed by the application rather than inferring from LANG being set. If the requirement is simply UTF-8, verify with a real program reading/writing Vietnamese characters. If complex regional formatting is needed, consider a glibc base image or application-layer locale/ICU libraries.
 
-## 7. Distroless và scratch
+## 7. Distroless and Scratch
 
 ### 7.1. Distroless
 
-Distroless thường không có shell hoặc package manager. Vì vậy, không thể vào container rồi chạy apt/apk để cài locale hoặc tzdata. Cần chọn đúng biến thể runtime và kiểm tra thành phần có sẵn, hoặc copy dữ liệu cần thiết từ build stage.
+Distroless images usually lack a shell or package manager. Consequently, you cannot enter the container and run apt/apk to install locales or tzdata. Choose the right runtime variant and verify included components, or copy required data from a build stage.
 
-Ví dụ khái quát dùng multi-stage build để copy timezone data:
+General example using multi-stage builds to copy timezone data:
 
 ~~~dockerfile
 FROM debian:bookworm-slim AS assets
@@ -247,20 +247,20 @@ COPY --chown=65532:65532 app /app
 ENTRYPOINT ["/app"]
 ~~~
 
-Đây là ví dụ minh họa; phải xác nhận đường dẫn, user, runtime và các file khác của biến thể distroless cụ thể. Nếu ứng dụng dùng locale glibc cụ thể, việc copy riêng một file timezone không tạo ra locale đó. Cần dùng biến thể có dữ liệu phù hợp hoặc đóng gói các thành phần locale cần thiết theo cách được hỗ trợ.
+This is an illustrative example; confirm paths, user, runtime, and other files for the specific distroless variant. If an application uses a specific glibc locale, copying only a timezone file does not create that locale. Use a variant containing appropriate data or package required locale components in a supported way.
 
-Distroless có thể đã bao gồm một số dữ liệu timezone hoặc trust store tùy biến thể. Hãy kiểm tra nội dung image và phiên bản thực tế trước khi copy trùng lặp hoặc giả định file tồn tại.
+Distroless may already include certain timezone data or trust stores depending on the variant. Inspect actual image contents and versions before duplicating copies or assuming files exist.
 
 ### 7.2. Scratch
 
-Scratch không có filesystem hệ thống mặc định. Khi dùng scratch, mọi file cần thiết phải được copy hoặc tạo ra trong Dockerfile, chẳng hạn:
+Scratch has no default OS filesystem. When using scratch, every required file must be copied or generated in the Dockerfile, such as:
 
-- Binary ứng dụng.
-- CA bundle nếu gọi HTTPS.
-- Zoneinfo hoặc file timezone cần thiết nếu runtime dựa vào dữ liệu đó.
-- File cấu hình hoặc thư mục ghi mà ứng dụng yêu cầu.
+- Application binary.
+- CA bundle if making HTTPS calls.
+- Zoneinfo or required timezone files if the runtime relies on that data.
+- Config files or writable directories required by the application.
 
-Ví dụ với ứng dụng Go:
+Example with a Go application:
 
 ~~~dockerfile
 FROM golang:1.24-alpine AS build
@@ -276,44 +276,44 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Trong Go, nếu ứng dụng dùng time.LoadLocation với tên timezone và runtime image không có zoneinfo, có thể nhúng dữ liệu timezone bằng package time/tzdata:
+In Go, if the application calls time.LoadLocation with a timezone name and the runtime image lacks zoneinfo, timezone data can be embedded using the time/tzdata package:
 
 ~~~go
 import _ "time/tzdata"
 ~~~
 
-Cách này làm tăng kích thước binary nhưng giúp ứng dụng có dữ liệu timezone dự phòng mà không cần copy toàn bộ thư mục zoneinfo. Cần kiểm tra ứng dụng thực sự dùng API timezone nào và dữ liệu tzdata được cập nhật khi nào.
+This increases binary size but gives the application fallback timezone data without copying the entire zoneinfo directory. Check which timezone APIs the application actually uses and when tzdata updates occur.
 
-Scratch không cung cấp locale hệ điều hành. Go cũng không tự động áp dụng đầy đủ quy tắc locale từ LANG như một số chương trình dựa trên libc. Nếu cần định dạng theo vùng/ngôn ngữ, ứng dụng phải dùng thư viện phù hợp hoặc tự quản lý quy tắc đó.
+Scratch does not provide OS locales. Nor does Go automatically apply full locale rules from LANG like some libc-based programs. If regional/language formatting is needed, the application must use appropriate libraries or manage those rules itself.
 
-## 8. Thiết lập timezone và locale theo runtime
+## 8. Setting Timezone and Locale by Runtime
 
-Các runtime có thể dùng dữ liệu hệ điều hành hoặc dữ liệu riêng. Vì vậy, cùng một biến TZ hay LANG có thể không tạo ra hành vi giống nhau ở mọi ứng dụng.
+Runtimes may use OS data or their own bundled data. Thus, the same TZ or LANG variable may not produce identical behavior across every application.
 
 ### 8.1. Java
 
-Java sử dụng timezone database và locale data của runtime. Phiên bản JDK hiện đại có dữ liệu locale và timezone tích hợp, nhưng cấu hình hệ thống và thư viện native vẫn có thể ảnh hưởng đến một số hành vi. Java 18 trở lên dùng UTF-8 làm charset mặc định theo JEP 400 trong phần lớn môi trường; ứng dụng cũ hoặc runtime đặc thù cần xác minh.
+Java uses the runtime's timezone database and locale data. Modern JDK versions include built-in locale and timezone data, though system configuration and native libraries can still influence certain behaviors. Java 18 and later use UTF-8 as the default charset per JEP 400 in most environments; older applications or specialized runtimes require verification.
 
-Có thể cấu hình JVM rõ ràng:
+The JVM can be configured explicitly:
 
 ~~~dockerfile
 ENV TZ=Etc/UTC
 ENTRYPOINT ["java", "-Duser.timezone=Etc/UTC", "-Dfile.encoding=UTF-8", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu cần locale mặc định tiếng Việt, có thể đặt thuộc tính:
+If a Vietnamese default locale is needed, properties can be set:
 
 ~~~bash
 -Duser.language=vi -Duser.country=VN
 ~~~
 
-Locale mặc định không nên được dùng thay cho Locale.ROOT trong thao tác kỹ thuật như parse định danh, protocol hoặc số theo định dạng cố định. Với dữ liệu hiển thị, dùng API formatter có locale tường minh để tránh phụ thuộc cấu hình toàn tiến trình.
+The default locale should not replace Locale.ROOT in technical operations like parsing identifiers, protocols, or fixed-format numbers. For display data, use formatter APIs with explicit locales to avoid process-wide configuration dependencies.
 
 ### 8.2. Node.js
 
-Node.js hỗ trợ biến TZ trên các nền tảng được hỗ trợ và dùng ICU cho nhiều chức năng quốc tế hóa qua Intl. Khả năng định dạng theo locale phụ thuộc dữ liệu ICU được cung cấp cùng bản build Node.js.
+Node.js supports the TZ variable on supported platforms and uses ICU for many internationalization features via Intl. Locale-based formatting capabilities depend on the ICU data shipped with the Node.js build.
 
-Có thể kiểm tra:
+You can check:
 
 ~~~bash
 node -p "process.env.TZ"
@@ -321,13 +321,13 @@ node -p "process.versions.icu"
 node -e "console.log(new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'full' }).format(new Date()))"
 ~~~
 
-Nên truyền locale và timezone rõ ràng vào Intl.DateTimeFormat khi định dạng theo người dùng, thay vì dựa vào default locale của container. Khi đọc file, API fs trả Buffer nếu không chỉ định encoding; truyền 'utf8' khi muốn giải mã thành chuỗi UTF-8.
+Pass explicit locale and timezone to Intl.DateTimeFormat when formatting for users, rather than relying on the container's default locale. When reading files, fs APIs return a Buffer if no encoding is specified; pass 'utf8' when decoding into a UTF-8 string.
 
 ### 8.3. Python
 
-Python có thể dùng locale của hệ điều hành cho một số API và dùng zoneinfo cho timezone. Trên Linux, zoneinfo thường đọc dữ liệu từ hệ thống; nếu không có, có thể dùng package tzdata của Python làm nguồn dự phòng.
+Python can use the OS locale for some APIs and uses zoneinfo for timezones. On Linux, zoneinfo typically reads system data; if absent, Python's tzdata package can serve as a fallback source.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENV LANG=C.UTF-8
@@ -336,7 +336,7 @@ ENV PYTHONUTF8=1
 ENV PYTHONIOENCODING=utf-8
 ~~~
 
-Kiểm tra trong ứng dụng:
+Verify inside the application:
 
 ~~~python
 import locale
@@ -350,27 +350,27 @@ print("default encoding:", __import__("sys").getdefaultencoding())
 print("local time:", datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")))
 ~~~
 
-PYTHONUTF8 bật UTF-8 mode trong các phiên bản Python hỗ trợ; PYTHONIOENCODING kiểm soát encoding của standard input/output. Chúng không tự chuyển đổi file dữ liệu đã có encoding khác. Với Python zoneinfo, cài tzdata khi image không có zoneinfo hệ thống và ứng dụng cần tên timezone.
+PYTHONUTF8 enables UTF-8 mode in supported Python versions; PYTHONIOENCODING controls encoding for standard input/output. They do not automatically convert data files that already have another encoding. With Python zoneinfo, install tzdata when the image lacks system zoneinfo and the application uses timezone names.
 
 ### 8.4. .NET
 
-Ứng dụng .NET trên Linux có thể cần ICU cho các thao tác globalization như so sánh chuỗi, định dạng ngày/số và xử lý culture. Nếu dùng image rất tối giản, cần kiểm tra ICU và timezone data có trong runtime image hay không.
+.NET applications on Linux may require ICU for globalization operations such as string comparison, date/number formatting, and culture handling. If using a very minimal image, verify whether ICU and timezone data exist in the runtime image.
 
-Biến DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 bật chế độ invariant globalization trong một số cấu hình .NET. Chế độ này có thể giảm dependency nhưng làm hạn chế các hành vi theo culture; không bật nếu ứng dụng cần định dạng tiếng Việt, collation hoặc dữ liệu globalization đầy đủ.
+Setting DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 enables invariant globalization mode in certain .NET setups. This mode can reduce dependencies but restricts culture-specific behaviors; do not enable it if the application needs Vietnamese formatting, collation, or full globalization data.
 
-Ứng dụng cần timezone địa phương cũng phải có dữ liệu timezone phù hợp. Hãy kiểm thử DateTime, DateTimeOffset và TimeZoneInfo trên image cuối cùng; ưu tiên lưu thời điểm theo UTC và dùng timezone IANA khi chuyển đổi cho người dùng.
+Applications needing local timezones must also have appropriate timezone data. Test DateTime, DateTimeOffset, and TimeZoneInfo on the final image; prefer storing timestamps in UTC and using IANA timezones when converting for users.
 
 ### 8.5. Go
 
-Go không dựa vào locale hệ điều hành để tự động định dạng ngày, số và sắp xếp theo mọi ngôn ngữ. Ứng dụng thường dùng layout rõ ràng cho time.Format và thư viện bổ sung như golang.org/x/text cho xử lý locale, Unicode hoặc collation.
+Go does not rely on OS locales to automatically format dates, numbers, and sorting across languages. Applications usually use explicit layouts for time.Format and supplemental libraries such as golang.org/x/text for locale, Unicode, or collation handling.
 
-Timezone có thể lấy từ biến TZ và dữ liệu zoneinfo. Khi dùng scratch, có thể copy zoneinfo hoặc nhúng package time/tzdata. Không nên giả định đặt LANG=vi_VN.UTF-8 sẽ khiến mọi formatter trong Go tự động đổi sang định dạng tiếng Việt.
+Timezones can come from TZ and zoneinfo data. With scratch, you can copy zoneinfo or embed the time/tzdata package. Do not assume setting LANG=vi_VN.UTF-8 causes all Go formatters to automatically switch to Vietnamese formatting.
 
-## 9. Thiết lập trong Dockerfile, Compose và Kubernetes
+## 9. Configuration in Dockerfile, Compose, and Kubernetes
 
 ### 9.1. Dockerfile
 
-Có thể đặt cấu hình mặc định trong image:
+Defaults can be set in the image:
 
 ~~~dockerfile
 FROM debian:bookworm-slim
@@ -390,11 +390,11 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong ví dụ này, locale mặc định là tiếng Việt nhưng timezone vận hành là UTC. Hai lựa chọn độc lập và có thể được kết hợp theo nhu cầu ứng dụng.
+In this example, the default locale is Vietnamese while the operational timezone is UTC. These two choices are independent and can be combined as needed by the application.
 
 ### 9.2. Docker Compose
 
-Compose có thể ghi đè biến môi trường theo từng service:
+Compose can override environment variables per service:
 
 ~~~yaml
 services:
@@ -412,13 +412,13 @@ services:
       TZ: Asia/Ho_Chi_Minh
 ~~~
 
-Service report-worker dùng timezone địa phương cho nghiệp vụ báo cáo. Nếu image không có locale vi_VN.UTF-8 hoặc tzdata tương ứng, chỉ đặt biến môi trường sẽ không bổ sung dữ liệu còn thiếu.
+The report-worker service uses local timezones for reporting logic. If the image lacks the vi_VN.UTF-8 locale or corresponding tzdata, setting environment variables alone will not supply the missing data.
 
-Không nên dùng environment variable để truyền secret. Locale và timezone không phải secret, nhưng các cấu hình nhạy cảm nên được quản lý bằng cơ chế secret/config phù hợp.
+Do not use environment variables to pass secrets. Locales and timezones are not secrets, while sensitive configs should be managed using appropriate secret/config mechanisms.
 
 ### 9.3. Kubernetes
 
-Pod có thể đặt các biến môi trường cho container:
+A Pod can set environment variables for containers:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -445,15 +445,15 @@ spec:
               value: "Etc/UTC"
 ~~~
 
-Kubernetes truyền environment variable vào container. Nó không tự cài locale archive, tzdata hoặc ICU vào image. Các dependency phải có trong image hoặc được cung cấp bằng cách phù hợp với nền tảng và chính sách vận hành.
+Kubernetes passes environment variables into the container. It does not automatically install locale archives, tzdata, or ICU into the image. Dependencies must exist inside the image or be supplied appropriately per platform and operational policy.
 
-Nếu cần timezone data được quản lý ngoài image, có thể mount dữ liệu cấu hình đã được chuẩn bị, nhưng cần kiểm soát phiên bản tzdata và quyền truy cập. Với đa số dịch vụ, đóng gói dependency cần thiết trong image giúp triển khai nhất quán hơn.
+If timezone data must be managed outside the image, prepared config data can be mounted, while controlling tzdata versions and access permissions. For most services, packaging required dependencies in the image produces more consistent deployments.
 
-## 10. Kiểm tra locale, timezone và encoding
+## 10. Verifying Locale, Timezone, and Encoding
 
-### 10.1. Kiểm tra biến môi trường và locale hệ điều hành
+### 10.1. Checking Environment Variables and OS Locales
 
-Trong image có shell và tiện ích locale:
+In an image with a shell and locale utilities:
 
 ~~~bash
 printenv | grep -E '^(LANG|LC_|LANGUAGE|TZ)='
@@ -461,13 +461,13 @@ locale
 locale -a
 ~~~
 
-- printenv cho biết biến môi trường thực tế của tiến trình.
-- locale hiển thị locale đang được áp dụng cho từng category.
-- locale -a liệt kê các locale mà libc nhận diện được.
+- printenv shows the process's actual environment variables.
+- locale displays the active locale applied to each category.
+- locale -a lists locales recognized by libc.
 
-Nếu LANG được đặt nhưng locale -a không có locale tương ứng, có thể cấu hình chưa hoàn chỉnh. Trên Alpine/musl, kết quả và khả năng locale khác glibc; hãy diễn giải theo libc của image.
+If LANG is set but locale -a lacks that locale, configuration may be incomplete. On Alpine/musl, output and locale capabilities differ from glibc; interpret results according to the image's libc.
 
-### 10.2. Kiểm tra timezone
+### 10.2. Checking Timezone
 
 ~~~bash
 date
@@ -476,92 +476,92 @@ date '+%Y-%m-%dT%H:%M:%S%z'
 readlink /etc/localtime
 ~~~
 
-So sánh date với date -u để xem độ lệch hiển thị. Kiểm tra /etc/localtime nếu ứng dụng hoặc libc dựa vào file này. Nếu image không có lệnh date hoặc readlink, dùng một chương trình kiểm tra trong build/test stage hoặc quan sát từ công cụ phù hợp.
+Compare date with date -u to inspect the displayed offset. Check /etc/localtime if the application or libc relies on it. If the image lacks date or readlink, run a test program in the build/test stage or inspect with appropriate tools.
 
-Đối với ứng dụng, hãy kiểm tra cả chuyển đổi giữa UTC và timezone nghiệp vụ, đặc biệt tại các mốc lịch sử có thay đổi timezone hoặc daylight saving time.
+For applications, also verify conversions between UTC and business timezones, especially across historical timezone transitions or daylight saving time boundaries.
 
-### 10.3. Kiểm tra encoding của file
+### 10.3. Checking File Encoding
 
-Có thể dùng:
+You can run:
 
 ~~~bash
 file -bi input.csv
 iconv -f ISO-8859-1 -t UTF-8 input.csv > output.csv
 ~~~
 
-Lệnh iconv chỉ là ví dụ chuyển đổi khi đã biết encoding nguồn. Không nên đoán encoding rồi chuyển hàng loạt file vì có thể làm hỏng dữ liệu. Trước khi chuyển đổi, xác định encoding từ hợp đồng nguồn, metadata hoặc kiểm tra mẫu có kiểm soát; giữ bản gốc và xác minh nội dung sau chuyển đổi.
+The iconv command only illustrates converting when the source encoding is known. Never guess encodings and batch-convert files, as that can corrupt data. Before converting, determine encoding from source contracts, metadata, or controlled sampling; retain originals and verify contents after conversion.
 
-Nếu file đã là UTF-8, không cần chuyển đổi chỉ vì locale container khác. Nếu một ứng dụng nhận UTF-8 qua HTTP, hãy xác nhận header và cách driver/runtime giải mã payload.
+If a file is already UTF-8, no conversion is needed just because the container's locale differs. If an application receives UTF-8 over HTTP, confirm headers and how the driver/runtime decodes the payload.
 
-### 10.4. Kiểm tra trong runtime cuối cùng
+### 10.4. Testing in the Final Runtime
 
-Các image distroless hoặc scratch thường không có shell, locale, date, file hoặc iconv. Không thể coi việc lệnh debug không tồn tại là lỗi ứng dụng. Hãy tạo bài kiểm thử trong CI hoặc một binary kiểm tra nhỏ được build riêng, sau đó chạy đúng image runtime để xác nhận:
+Distroless or scratch images normally lack shell, locale, date, file, or iconv. The absence of debug commands cannot be treated as an application error. Create CI tests or a small separately built verification binary, then run the exact runtime image to confirm:
 
-- Ký tự tiếng Việt được đọc/ghi nguyên vẹn.
-- API trả Content-Type và dữ liệu Unicode đúng.
-- Timestamp được chuyển đổi theo timezone mong muốn.
-- Sắp xếp hoặc định dạng số dùng locale phù hợp.
-- Ứng dụng không phụ thuộc tiện ích chỉ có trong build image.
+- Vietnamese characters are read and written intact.
+- APIs return accurate Content-Type and Unicode payloads.
+- Timestamps convert according to expected timezones.
+- Sorting or number formatting uses the appropriate locale.
+- The application does not depend on utilities present only in the build image.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| Tiếng Việt hiển thị thành ký tự lỗi | Encoding nguồn và encoding đọc không khớp | Xác định encoding thật, chuẩn hóa UTF-8 và kiểm tra ranh giới dữ liệu |
-| LANG đã đặt nhưng locale vẫn là C | Locale chưa được sinh hoặc libc không hỗ trợ locale đó | Kiểm tra locale -a, cài/generate đúng locale hoặc chọn base phù hợp |
-| Định dạng số/ngày khác mong đợi | Locale mặc định hoặc category không đúng | Đặt locale tường minh ở ứng dụng hoặc category cần thiết |
-| Log lệch giờ so với hệ thống khác | Container dùng timezone khác hoặc ứng dụng tự đặt timezone | Dùng UTC cho log và kiểm tra timezone trong ứng dụng |
-| TZ đã đặt nhưng timezone tên vùng không hoạt động | Thiếu tzdata/zoneinfo hoặc runtime không đọc TZ như dự kiến | Cài/copy tzdata và kiểm thử bằng runtime thực tế |
-| Python zoneinfo báo không tìm thấy timezone | Thiếu zoneinfo hệ thống và package tzdata | Cài tzdata hệ điều hành hoặc package tzdata Python |
-| Java hiển thị ngày theo locale không mong muốn | Default locale JVM khác mong đợi | Đặt locale trong ứng dụng hoặc thuộc tính JVM, kiểm thử formatter |
-| .NET thiếu culture hoặc format khác | Thiếu ICU hoặc đang bật invariant globalization | Cung cấp ICU phù hợp và tắt invariant mode nếu cần |
-| Alpine khác kết quả Debian | Khác biệt musl và glibc hoặc dữ liệu locale | Kiểm thử riêng trên Alpine, cân nhắc base glibc hoặc ICU ứng dụng |
-| Scratch không tìm được timezone | Không có zoneinfo | Copy dữ liệu cần thiết hoặc nhúng tzdata trong ứng dụng |
-| Chỉ một số node hiển thị giờ khác | Image, tzdata hoặc runtime giữa các node không đồng nhất | Pin image digest, đồng bộ rollout và theo dõi phiên bản tzdata |
+| Vietnamese text renders with corrupted characters | Source encoding and reading encoding mismatch | Identify actual encoding, standardize on UTF-8, and check data boundaries |
+| LANG is set yet locale remains C | Locale was not generated or libc does not support it | Check locale -a, install/generate right locale, or choose compatible base |
+| Number/date formatting differs from expected | Wrong default locale or category | Set explicit locale in application or needed category |
+| Logs show skewed hours vs. other systems | Container uses a different timezone or app overrides timezone | Use UTC for logs and check timezone settings in application |
+| TZ is set yet regional timezone fails | Missing tzdata/zoneinfo or runtime does not read TZ as expected | Install/copy tzdata and test with actual runtime |
+| Python zoneinfo reports timezone not found | Missing system zoneinfo and tzdata package | Install OS tzdata or Python tzdata package |
+| Java displays dates in unexpected locale | JVM default locale differs from expectations | Set locale in application or JVM properties; test formatters |
+| .NET lacks cultures or formats differently | Missing ICU or invariant globalization is enabled | Supply appropriate ICU and disable invariant mode if needed |
+| Alpine gives different results than Debian | Differences between musl and glibc or locale data | Test separately on Alpine; consider glibc base or app-level ICU |
+| Scratch cannot locate timezone | No zoneinfo | Copy required data or embed tzdata in application |
+| Only certain nodes display different times | Image, tzdata, or runtime out of sync across nodes | Pin image digests, synchronize rollouts, and track tzdata versions |
 
-### Tình huống 1: log tiếng Việt bị lỗi dấu
+### Scenario 1: Corrupted Vietnamese Diacritics in Logs
 
-Ứng dụng đọc CSV từ hệ thống cũ, dữ liệu nguồn dùng encoding Windows-1258 nhưng worker mặc định đọc UTF-8. Đặt LANG=vi_VN.UTF-8 không tự sửa byte đầu vào. Cách xử lý là xác định encoding theo hợp đồng nguồn, chuyển đổi có kiểm soát sang UTF-8 hoặc cấu hình parser đọc đúng encoding gốc, rồi ghi dữ liệu ra UTF-8.
+An application reads a CSV from a legacy system whose source data uses Windows-1258 encoding, while the worker reads UTF-8 by default. Setting LANG=vi_VN.UTF-8 does not fix the input bytes. The solution is determining encoding from the source contract, converting cleanly to UTF-8 or configuring the parser to read the original encoding, and writing output as UTF-8.
 
-### Tình huống 2: báo cáo lệch một ngày
+### Scenario 2: Reports Off by One Day
 
-Một worker chạy ở UTC nhưng code nghiệp vụ lấy ngày hiện tại theo UTC trong khi báo cáo cần ngày địa phương Việt Nam. Các bản ghi gần nửa đêm UTC có thể thuộc ngày khác theo giờ Việt Nam. Cần chuyển timestamp sang Asia/Ho_Chi_Minh trước khi xác định ngày báo cáo, đồng thời lưu thời điểm gốc theo UTC.
+A worker runs in UTC, yet business logic computes the current date in UTC while the report requires Vietnam local dates. Records near UTC midnight fall on a different calendar date in Vietnam time. Convert timestamps to Asia/Ho_Chi_Minh before determining the report date, while still storing the original instant in UTC.
 
-### Tình huống 3: image tối giản không có timezone data
+### Scenario 3: Minimal Image Lacks Timezone Data
 
-Binary chạy trong scratch và hiển thị UTC đúng, nhưng time.LoadLocation không tìm thấy Asia/Ho_Chi_Minh. Image không có zoneinfo. Có thể copy dữ liệu timezone từ build stage hoặc nhúng package time/tzdata trong binary Go, rồi kiểm thử lại trên image cuối.
+A binary runs in scratch and displays UTC properly, yet time.LoadLocation cannot find Asia/Ho_Chi_Minh. The image lacks zoneinfo. Copy timezone data from the build stage or embed the time/tzdata package in the Go binary, then retest on the final image.
 
-## 12. Thực hành tốt khi triển khai
+## 12. Deployment Best Practices
 
-1. **Chuẩn hóa encoding:** dùng UTF-8 cho source, cấu hình, API và file trao đổi mới; ghi rõ encoding cho nguồn dữ liệu cũ.
-2. **Dùng UTC cho thời điểm lưu trữ và log:** chuyển sang timezone người dùng tại lớp hiển thị hoặc nghiệp vụ.
-3. **Dùng tên timezone IANA:** tránh tự cộng/trừ một offset cố định cho các quy tắc vùng.
-4. **Đặt locale theo nhu cầu:** dùng C.UTF-8 khi chỉ cần UTF-8 nếu base hỗ trợ; dùng locale vùng khi ứng dụng thật sự cần quy tắc định dạng tương ứng.
-5. **Không nhầm biến môi trường với dependency:** LANG không sinh locale, TZ không cài tzdata, và UTF-8 mode không chuyển đổi file.
-6. **Kiểm tra libc:** Debian/glibc và Alpine/musl có mô hình locale khác nhau.
-7. **Đóng gói đúng dữ liệu cho image tối giản:** distroless và scratch có thể cần copy timezone, CA hoặc thư viện mà ứng dụng phụ thuộc.
-8. **Cấu hình runtime rõ ràng:** dùng API formatter với locale/timezone tường minh cho dữ liệu người dùng.
-9. **Giữ các dịch vụ nhất quán:** pin image digest và cập nhật tzdata/base image theo quy trình.
-10. **Kiểm thử image cuối:** kiểm tra Unicode, TLS, timezone, locale và hành vi ứng dụng sau khi đã chuyển sang runtime image tối giản.
+1. **Standardize encoding:** use UTF-8 for source files, configs, APIs, and new exchange files; explicitly document encoding for legacy data sources.
+2. **Use UTC for stored instants and logs:** convert to user timezones in the display or business layer.
+3. **Use IANA timezone names:** avoid manually adding/subtracting fixed offsets for regional rules.
+4. **Set locales according to need:** use C.UTF-8 when only UTF-8 is needed if supported by the base; use regional locales when the application genuinely needs regional formatting rules.
+5. **Do not confuse environment variables with dependencies:** LANG does not generate locales, TZ does not install tzdata, and UTF-8 mode does not convert files.
+6. **Check libc:** Debian/glibc and Alpine/musl have different locale models.
+7. **Package required data for minimal images:** distroless and scratch may require copying timezone, CA, or library dependencies.
+8. **Configure runtimes explicitly:** use formatter APIs with explicit locale/timezone for user-facing data.
+9. **Keep services consistent:** pin image digests and update tzdata/base images systematically.
+10. **Test the final image:** verify Unicode, TLS, timezone, locale, and application behavior after moving to a minimal runtime image.
 
-## 13. Checklist trước khi phát hành image
+## 13. Pre-Release Image Checklist
 
-- Source code, Dockerfile và file cấu hình có encoding đã xác định.
-- Dữ liệu đầu vào có hợp đồng encoding; không dựa vào LANG để đoán byte.
-- Locale được chọn có sẵn trong libc hoặc runtime cần dùng.
-- LC_ALL không vô tình ghi đè các category locale riêng.
-- Timezone dùng tên IANA phù hợp với nghiệp vụ.
-- tzdata hoặc zoneinfo có trong runtime image nếu thư viện cần.
-- Java, Node.js, Python, .NET hoặc Go đã được kiểm tra theo hành vi riêng.
-- Log và timestamp lưu trữ dùng quy ước thống nhất.
-- Image distroless/scratch đã được kiểm thử mà không dựa vào shell.
-- Các bài test chạy trên chính digest image dự kiến triển khai.
-- Base image và tzdata có quy trình cập nhật, quét và truy vết.
+- Source code, Dockerfile, and configuration files have defined encodings.
+- Input data has an explicit encoding contract; do not rely on LANG to guess bytes.
+- Selected locale is available in the libc or runtime in use.
+- LC_ALL does not unintentionally override specific locale categories.
+- Timezones use IANA names matching business requirements.
+- tzdata or zoneinfo is present in the runtime image if needed by libraries.
+- Java, Node.js, Python, .NET, or Go have been verified for runtime-specific behavior.
+- Logs and stored timestamps follow a unified convention.
+- Distroless/scratch images have been tested without relying on a shell.
+- Tests ran against the exact image digest intended for deployment.
+- Base images and tzdata have update, scanning, and traceability procedures.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Locale, timezone và encoding là ba cấu hình khác nhau. Locale quyết định quy tắc ngôn ngữ và vùng; timezone chuyển đổi thời điểm sang giờ địa phương theo dữ liệu quy tắc; encoding xác định cách ký tự được biểu diễn thành byte. Việc đặt LANG, TZ hoặc biến encoding chỉ có tác dụng khi libc, runtime và dữ liệu cần thiết đã sẵn sàng.
+Locale, timezone, and encoding are three distinct settings. Locale determines language and regional rules; timezone converts instants into local time using rule databases; encoding specifies how characters map to bytes. Setting LANG, TZ, or encoding variables only works when libc, the runtime, and required data are already in place.
 
-Với dịch vụ backend, UTC và UTF-8 là mặc định dễ phối hợp; locale vùng nên được chọn khi nghiệp vụ hoặc nội dung hiển thị cần đến nó. Debian/glibc, Alpine/musl, distroless và scratch có mức hỗ trợ khác nhau, vì vậy cần kiểm tra dependency thực tế và đóng gói locale/tzdata phù hợp. Java, Node.js, Python, .NET và Go cũng có cách sử dụng locale và timezone riêng.
+For backend services, UTC and UTF-8 are straightforward defaults to coordinate; regional locales should be selected when business logic or display output requires them. Debian/glibc, Alpine/musl, distroless, and scratch offer different levels of support, so inspect actual dependencies and package locales/tzdata appropriately. Java, Node.js, Python, .NET, and Go also handle locales and timezones in their own ways.
 
-Một image được chuẩn bị tốt phải xử lý đúng Unicode, định dạng dữ liệu và thời gian trong chính môi trường runtime cuối cùng. Hãy kiểm thử các trường hợp tiếng Việt có dấu, chuyển đổi timezone, dữ liệu ngày giờ và hành vi của runtime trước khi phát hành để tránh lỗi chỉ xuất hiện khi container chạy trên môi trường production.
+A well-prepared image must handle Unicode, data formatting, and time accurately in the final runtime environment itself. Test accented Vietnamese text, timezone conversions, date/time data, and runtime behavior prior to release to avoid bugs that surface only once containers run in production.

@@ -1,67 +1,67 @@
-# Quản lý state từ xa và lựa chọn nơi thực thi Terraform
+# Managing Remote State and Choosing Where Terraform Executes
 
-Khi nhiều người và pipeline cùng quản lý hạ tầng, state cần được lưu ở nơi có kiểm soát truy cập, versioning và locking; quá trình plan/apply cũng cần chạy trong môi trường có credential và network phù hợp. HCP Terraform và Terraform Enterprise cung cấp một control plane tập trung để quản lý workspace, state, run, quyền truy cập và quy trình triển khai. Người vận hành có thể chọn chạy Terraform trên nền tảng từ xa, trên máy/runner của mình hoặc qua agent nằm trong mạng riêng.
+When multiple people and pipelines manage infrastructure together, state needs to be stored somewhere with access control, versioning, and locking; plan/apply must also run in an environment with suitable credentials and network connectivity. HCP Terraform and Terraform Enterprise provide a centralized control plane to manage workspaces, state, runs, access permissions, and deployment workflows. Operators can choose to run Terraform on the remote platform, on their own machines/runners, or via agents inside a private network.
 
-Hai quyết định cần được tách rõ: **state được lưu ở đâu** và **Terraform được thực thi ở đâu**. Dùng remote state không bắt buộc phải dùng remote execution. Một workspace có thể lưu state trên HCP Terraform nhưng chạy Terraform CLI ở máy local hoặc CI runner. Ngược lại, remote execution có thể chạy trên HCP Terraform-managed worker hoặc agent do tổ chức vận hành, trong khi state vẫn thuộc workspace tập trung.
+Two decisions must be separated clearly: **where state is stored** and **where Terraform executes**. Using remote state does not require using remote execution. A workspace can store state on HCP Terraform while running Terraform CLI on a local machine or CI runner. Conversely, remote execution can run on an HCP Terraform-managed worker or an organization-operated agent while state remains in the centralized workspace.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài thuộc chương **HCP Terraform và Enterprise**, tập trung vào cách tổ chức workspace, quản lý state từ xa, locking và state versions, chọn remote/local/agent execution, cấu hình CLI và VCS workflow, phân quyền, migration và vận hành an toàn.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson belongs to the **HCP Terraform and Enterprise** chapter and focuses on organizing workspaces, managing remote state, locking and state versions, choosing remote/local/agent execution, configuring CLI and VCS workflows, access permissions, migration, and safe operations.
 
-## 1. Phân biệt remote state và execution mode
+## 1. Distinguishing remote state from execution mode
 
-Terraform có hai phần độc lập:
+Terraform has two independent parts:
 
-- **State location:** nơi lưu state snapshot và quản lý lịch sử, locking, quyền truy cập.
-- **Execution location:** nơi chạy Terraform CLI, tải provider/module, gọi API của cloud và tạo plan/apply.
+- **State location:** where state snapshots are stored and where history, locking, and access controls are managed.
+- **Execution location:** where Terraform CLI runs, downloads providers/modules, calls cloud APIs, and produces plan/apply.
 
-HCP Terraform có thể đảm nhiệm cả hai, nhưng không bắt buộc. Việc chọn một nơi lưu state không tự quyết định nơi chạy lệnh Terraform.
+HCP Terraform can handle both, though it is not mandatory. Choosing where to store state does not automatically dictate where Terraform commands run.
 
-| Mô hình | State được lưu ở đâu? | Terraform chạy ở đâu? | Trường hợp thường dùng |
+| Model | Where is state stored? | Where does Terraform run? | Common use case |
 |---|---|---|---|
-| Local state + local execution | File state trên máy/runner | Máy local hoặc CI runner | Lab cá nhân, thử nghiệm nhỏ |
-| HCP/TFE remote state + remote execution | Workspace trên HCP Terraform/TFE | Worker do nền tảng quản lý | Team muốn tập trung run, state và governance |
-| HCP/TFE remote state + local execution | Workspace trên HCP Terraform/TFE | Máy local hoặc CI runner | Cần giữ state tập trung nhưng muốn kiểm soát runner |
-| HCP/TFE remote state + agent execution | Workspace trên HCP Terraform/TFE | Agent do tổ chức vận hành | Resource nằm trong private network hoặc cần egress riêng |
+| Local state + local execution | State file on machine/runner | Local machine or CI runner | Personal labs, small experiments |
+| HCP/TFE remote state + remote execution | Workspace on HCP Terraform/TFE | Platform-managed worker | Teams wanting centralized runs, state, and governance |
+| HCP/TFE remote state + local execution | Workspace on HCP Terraform/TFE | Local machine or CI runner | Need centralized state while controlling the runner |
+| HCP/TFE remote state + agent execution | Workspace on HCP Terraform/TFE | Organization-operated agent | Resources live in a private network or need dedicated egress |
 
-Remote state giúp các thành viên dùng chung một nguồn state có kiểm soát. Execution mode quyết định máy nào cần có Terraform CLI, provider binaries, credential và kết nối tới API đích.
+Remote state lets team members share a controlled state source. Execution mode determines which machine needs Terraform CLI, provider binaries, credentials, and connectivity to target APIs.
 
-### 1.1. HCP Terraform và Terraform Enterprise
+### 1.1. HCP Terraform and Terraform Enterprise
 
-**HCP Terraform** là dịch vụ Terraform do HashiCorp vận hành trên nền tảng SaaS. Tổ chức sử dụng control plane được quản lý, tạo organization/project/workspace, cấu hình VCS, biến, quyền và run.
+**HCP Terraform** is the Terraform service operated by HashiCorp as a SaaS platform. Organizations use the managed control plane, create organizations/projects/workspaces, and configure VCS, variables, permissions, and runs.
 
-**Terraform Enterprise (TFE)** là phiên bản self-managed dành cho tổ chức triển khai và vận hành nền tảng trong hạ tầng của mình. Tổ chức chịu trách nhiệm nhiều hơn về triển khai, nâng cấp, backup, availability, network và vận hành hệ thống.
+**Terraform Enterprise (TFE)** is the self-managed edition for organizations that deploy and operate the platform in their own infrastructure. The organization takes more responsibility for deployment, upgrades, backups, availability, networking, and system operations.
 
-Hai sản phẩm chia sẻ nhiều khái niệm về workspace, remote state và run workflow, nhưng tính năng cụ thể, giới hạn và cách tích hợp có thể khác theo phiên bản và gói dịch vụ. Khi thiết kế, kiểm tra tài liệu và entitlement của đúng môi trường HCP Terraform hoặc TFE đang sử dụng.
+Both products share many concepts around workspaces, remote state, and run workflows, though specific features, limits, and integration options may differ by version and service tier. When designing, check documentation and entitlements for the exact HCP Terraform or TFE environment in use.
 
-### 1.2. Control plane và execution environment
+### 1.2. Control plane and execution environment
 
-Control plane quản lý organization, project, workspace, run queue, policy, quyền và metadata. Execution environment là nơi Terraform CLI thực sự chạy và gọi provider.
+The control plane manages organizations, projects, workspaces, run queues, policies, permissions, and metadata. The execution environment is where Terraform CLI actually runs and calls providers.
 
-Tách hai khái niệm giúp xác định đúng ranh giới mạng và bảo mật:
+Separating these two concepts helps establish proper network and security boundaries:
 
-- Control plane cần được truy cập để tạo run, tải cấu hình và gửi kết quả.
-- Execution environment cần truy cập registry/provider source, module source, backend và API của cloud.
-- Với agent mode, agent thường khởi tạo kết nối outbound tới control plane; không mặc định mở inbound từ HCP Terraform vào mạng nội bộ.
-- Credential phải được cấp cho execution environment theo cơ chế phù hợp và giới hạn theo workspace/run.
+- The control plane must be reachable to create runs, upload configurations, and submit results.
+- The execution environment needs access to registry/provider sources, module sources, backends, and cloud APIs.
+- With agent mode, the agent typically initiates outbound connections to the control plane; do not open inbound access from HCP Terraform into internal networks by default.
+- Credentials must be provided to the execution environment through an appropriate mechanism and scoped per workspace/run.
 
-## 2. Workspace là ranh giới quản lý state
+## 2. Workspaces as state management boundaries
 
-Trong HCP Terraform và TFE, workspace là đơn vị trung tâm cho một cấu hình Terraform được thực thi. Workspace giữ state hiện tại và lịch sử state, run history, variables, settings và quyền liên quan.
+In HCP Terraform and TFE, a workspace is the central unit for an executed Terraform configuration. A workspace holds current state and state history, run history, variables, settings, and associated permissions.
 
-Một workspace thường đại diện cho một stack và một lifecycle quản lý. Ví dụ:
+A workspace usually represents a single stack and management lifecycle. For example:
 
-- Network production.
-- Network staging.
-- Database production.
-- Cluster development.
-- Một ứng dụng trong một môi trường.
+- Production networking.
+- Staging networking.
+- Production database.
+- Development cluster.
+- One application in one environment.
 
-Không nên tạo workspace cho mọi branch tạm thời nếu không có quy trình dọn dẹp và cách ly rõ ràng. Cũng không nên gộp các stack có vòng đời, quyền hoặc nhịp triển khai khác nhau vào cùng một state chỉ để giảm số workspace.
+Avoid creating workspaces for every temporary branch without a cleanup and isolation process. Also avoid merging stacks with different lifecycles, permissions, or deployment cadences into one state merely to reduce workspace count.
 
-### 2.1. Workspace và project
+### 2.1. Workspace and project
 
-Project giúp nhóm workspace theo ứng dụng, nhóm sở hữu hoặc môi trường. Workspace vẫn là ranh giới state và run cụ thể.
+Projects group workspaces by application, owning team, or environment. The workspace remains the concrete state and run boundary.
 
-Một cách tổ chức có thể là:
+One possible structure:
 
 ```text
 Organization: acme-platform
@@ -75,26 +75,26 @@ Organization: acme-platform
     └── Workspace: payments-prod
 ```
 
-Cấu trúc thực tế cần phản ánh quyền sở hữu và ranh giới thay đổi. Nếu hai stack cần triển khai độc lập, state riêng giúp giảm xung đột và giới hạn tác động của một run.
+The actual structure should reflect ownership and change boundaries. If two stacks need independent deployments, separate states reduce contention and limit a run's blast radius.
 
-### 2.2. Một workspace tương ứng một state lifecycle
+### 2.2. One workspace corresponds to one state lifecycle
 
-Workspace không chỉ là một thư mục mã nguồn. Nó chứa state và lịch sử run của stack. Khi chọn workspace, cần xác nhận:
+A workspace is not just a source code folder. It contains the stack's state and run history. When selecting a workspace, verify:
 
-- Workspace thuộc organization và project nào.
-- Workspace được gắn với repository, branch hoặc working directory nào.
-- State có đúng stack và môi trường không.
-- Ai có quyền plan, apply, đọc state và thay đổi variables.
-- Workspace dùng execution mode nào.
-- Workspace có đang tham gia run queue hoặc run đang chờ approval không.
+- Which organization and project the workspace belongs to.
+- Which repository, branch, or working directory it is linked to.
+- Whether the state matches the intended stack and environment.
+- Who has permission to plan, apply, read state, and change variables.
+- Which execution mode the workspace uses.
+- Whether the workspace has queued runs or runs awaiting approval.
 
-Tên workspace dễ hiểu giúp người vận hành nhận biết môi trường, nhưng tên không phải cơ chế bảo mật. Quyền truy cập cần được cấu hình bằng team/project/workspace permissions.
+Clear workspace names help operators recognize environments, but names are not a security mechanism. Access control must be configured with team/project/workspace permissions.
 
-## 3. Cấu hình HCP Terraform trong Terraform CLI
+## 3. Configuring HCP Terraform in Terraform CLI
 
-Với cấu hình mới, có thể dùng khối `cloud` trong khối `terraform` để kết nối CLI với HCP Terraform hoặc TFE.
+For newer configurations, use the `cloud` block inside the `terraform` block to connect the CLI to HCP Terraform or TFE.
 
-Ví dụ cấu hình workspace cụ thể:
+Example configuring a specific workspace:
 
 ```hcl
 terraform {
@@ -110,15 +110,15 @@ terraform {
 }
 ```
 
-Khi chạy `terraform init`, Terraform xác định organization và workspace được cấu hình. Credential đăng nhập được cung cấp theo cơ chế CLI credentials hoặc quy trình xác thực của nền tảng.
+When running `terraform init`, Terraform identifies the configured organization and workspace. Login credentials are supplied via CLI credentials or the platform's authentication flow.
 
-Khối `cloud` và khối `backend` không được khai báo đồng thời trong cùng cấu hình root module. Với repository cũ đang dùng remote backend, cần đọc cấu hình hiện có và lập kế hoạch chuyển đổi trước khi thay block.
+The `cloud` block and `backend` block cannot both be declared in the same root module configuration. For older repositories using a remote backend, read the existing configuration and plan the transition before changing blocks.
 
-### 3.1. Ánh xạ workspace bằng tags
+### 3.1. Mapping workspaces with tags
 
-Khi một root configuration phục vụ nhiều workspace có cùng pattern, có thể dùng tags thay vì chỉ định một tên workspace duy nhất, nếu mô hình workspace của tổ chức hỗ trợ.
+When one root configuration serves multiple workspaces following the same pattern, you can use tags instead of specifying a single workspace name, if your organization's workspace model supports it.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -132,11 +132,11 @@ terraform {
 }
 ```
 
-Workspace matching phải được thiết kế sao cho chỉ chọn đúng workspace mong muốn. Không dùng tags chung chung có thể khớp nhiều workspace ngoài dự kiến. Kiểm tra lựa chọn workspace trước khi plan/apply.
+Workspace matching must be designed so that it selects only the intended workspace. Avoid broad tags that could match multiple unexpected workspaces. Check workspace selection before plan/apply.
 
-### 3.2. Remote backend block trong cấu hình cũ
+### 3.2. Remote backend block in legacy configurations
 
-Một số cấu hình dùng remote backend:
+Some configurations use the remote backend:
 
 ```hcl
 terraform {
@@ -150,225 +150,225 @@ terraform {
 }
 ```
 
-Remote backend là cách tích hợp lịch sử với Terraform Cloud/HCP Terraform. Với cấu hình mới, khối cloud thường là lựa chọn trực tiếp hơn. Khi duy trì hệ thống cũ, không đổi backend chỉ vì cú pháp khác; hãy cân nhắc phiên bản CLI, workflow hiện tại và hướng dẫn migration.
+The remote backend is the historical way to integrate with Terraform Cloud/HCP Terraform. For new configurations, the `cloud` block is generally the more direct choice. When maintaining legacy systems, do not change backends solely for syntax differences; consider CLI version, current workflows, and migration guides.
 
-### 3.3. Xác thực CLI
+### 3.3. CLI authentication
 
-Terraform CLI cần xác thực để truy cập organization/workspace. Người dùng có thể đăng nhập tương tác bằng CLI theo hướng dẫn của nền tảng; CI nên sử dụng token hoặc dynamic credentials phù hợp.
+Terraform CLI must authenticate to access the organization/workspace. Users can log in interactively with the CLI per platform guidance; CI should use tokens or dynamic credentials as appropriate.
 
-Không commit token vào repository, HCL hoặc file variables. Giới hạn quyền token theo nhu cầu, lưu trong secret store của CI nếu cần, và ưu tiên workload identity/OIDC khi nền tảng hỗ trợ.
+Never commit tokens into repositories, HCL, or variable files. Scope token permissions to what is needed, store in a CI secret store if required, and prefer workload identity/OIDC when supported by the platform.
 
-## 4. Quản lý state từ xa, locking và state versions
+## 4. Remote state management, locking, and state versions
 
-State ánh xạ resource address trong cấu hình với remote object và lưu các thuộc tính mà provider đã quan sát. Nếu nhiều người cùng thay đổi một state mà không có locking, một lần ghi có thể ghi đè kết quả của lần khác.
+State maps resource addresses in configuration to remote objects and stores attributes observed by providers. If multiple people modify one state without locking, one write can overwrite another's results.
 
-HCP Terraform và TFE lưu state tập trung theo workspace và quản lý lịch sử state versions. Nền tảng cũng điều phối run để giảm nguy cơ nhiều thao tác thay đổi cùng workspace đồng thời.
+HCP Terraform and TFE store state centrally per workspace and manage state version history. The platform also coordinates runs to reduce the risk of concurrent operations modifying the same workspace.
 
-### 4.1. State locking và run queue
+### 4.1. State locking and run queue
 
-Locking ngăn nhiều tiến trình Terraform đồng thời ghi vào cùng state khi backend hỗ trợ. Run queue của workspace điều phối các run được gửi tới nền tảng.
+Locking prevents multiple Terraform processes from writing to the same state concurrently when supported by the backend. The workspace run queue serializes runs sent to the platform.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **State lock:** bảo vệ thao tác state trong một khoảng thời gian.
-- **Run queue:** sắp xếp thứ tự run trên workspace.
-- **CI concurrency:** giới hạn số job pipeline chạy đồng thời.
-- **Cloud API control:** quyền và cơ chế đồng bộ của chính nền tảng cloud.
+- **State lock:** protects state operations over a given period.
+- **Run queue:** orders runs within a workspace.
+- **CI concurrency:** limits how many pipeline jobs run concurrently.
+- **Cloud API control:** permissions and synchronization mechanisms of the cloud platform itself.
 
-State lock không ngăn người dùng sửa resource trực tiếp trên cloud console hoặc controller bên ngoài Terraform. CI concurrency cũng không thay thế backend locking. Nên dùng các lớp phù hợp cho từng phạm vi.
+State locking does not prevent users from modifying resources directly in the cloud console or via controllers outside Terraform. CI concurrency also does not replace backend locking. Use appropriate layers for each scope.
 
-### 4.2. State versions và khả năng truy nguyên
+### 4.2. State versions and traceability
 
-State version giúp xem lịch sử state sau các lần apply hoặc thao tác được nền tảng ghi nhận. Nó hỗ trợ điều tra khi cần xác định state đã thay đổi lúc nào và run nào tạo ra phiên bản đó.
+State versions let you inspect state history after applies or recorded platform operations. They help investigate when state changed and which run produced a given version.
 
-Quy trình vận hành nên:
+Operational procedures should:
 
-- Xác định ai có quyền xem và tải state.
-- Giữ state version history theo retention phù hợp.
-- Ghi nhận run ID, commit, workspace và người khởi chạy.
-- Bảo vệ state download và backup như dữ liệu nhạy cảm.
-- Kiểm tra state version trước khi thực hiện thao tác phục hồi.
-- Không sửa state trực tiếp nếu chưa có kế hoạch và review.
+- Define who has permission to view and download state.
+- Retain state version history according to an appropriate retention policy.
+- Record run ID, commit, workspace, and initiator.
+- Protect state downloads and backups as sensitive data.
+- Inspect state versions before performing recovery actions.
+- Avoid editing state directly without a plan and review.
 
-State version không thay thế backup và recovery plan của toàn bộ nền tảng, đặc biệt với Terraform Enterprise self-managed.
+State versions do not replace platform-wide backup and recovery plans, especially for self-managed Terraform Enterprise.
 
-### 4.3. State chứa dữ liệu nhạy cảm
+### 4.3. State contains sensitive data
 
-State có thể chứa password, token hoặc giá trị provider đọc được, ngay cả khi HCL đánh dấu biến là `sensitive`. Vì vậy:
+State can contain passwords, tokens, or values read by providers, even when HCL marks variables as `sensitive`. Therefore:
 
-- Hạn chế quyền đọc state ở cấp organization/project/workspace.
-- Không chia sẻ state file qua chat, ticket hoặc repository.
-- Không coi sensitive là mã hóa hoặc cơ chế loại bỏ dữ liệu khỏi state.
-- Bật encryption, TLS và backup theo khả năng nền tảng.
-- Xem xét output và data source có thể làm lộ dữ liệu.
-- Dùng secret manager và runtime identity để tránh đưa secret value qua Terraform khi có thể.
+- Restrict state read permissions at the organization/project/workspace level.
+- Never share state files via chat, tickets, or repositories.
+- Do not treat `sensitive` as encryption or a mechanism that strips data from state.
+- Enable encryption, TLS, and backups per platform capabilities.
+- Review outputs and data sources that could expose data.
+- Use a secret manager and runtime identity to avoid passing secret values through Terraform when possible.
 
-## 5. Chọn nơi thực thi Terraform
+## 5. Choosing where Terraform executes
 
-HCP Terraform và TFE hỗ trợ các mô hình execution khác nhau. Lựa chọn cần xét network, quyền, dependency, kiểm soát runner và nhu cầu vận hành.
+HCP Terraform and TFE support different execution models. The choice should consider networking, permissions, dependencies, runner control, and operational needs.
 
 ### 5.1. Remote execution
 
-Trong remote execution, Terraform CLI chạy trên worker do HCP Terraform/TFE cung cấp. Người dùng hoặc CI gửi run tới workspace; nền tảng chuẩn bị cấu hình, provider, biến và thực thi plan/apply.
+In remote execution, Terraform CLI runs on workers provided by HCP Terraform/TFE. Users or CI submit runs to the workspace; the platform prepares configuration, providers, variables, and executes plan/apply.
 
-Phù hợp khi:
+Suitable when:
 
-- Runner không cần truy cập trực tiếp mạng private của tổ chức.
-- Muốn tập trung run history, logs, approval và state.
-- Có thể dùng dynamic credentials hoặc variables được quản lý trên nền tảng.
-- Provider và module source có thể được tải từ registry hoặc nguồn được phép truy cập.
-- Tổ chức muốn giảm vận hành runner riêng.
+- Runners do not need direct access to the organization's private networks.
+- You want centralized run history, logs, approvals, and state.
+- Dynamic credentials or platform-managed variables can be used.
+- Providers and module sources can be downloaded from registries or permitted sources.
+- The organization wants to reduce operating dedicated runners.
 
-Điểm cần kiểm tra:
+Items to verify:
 
-- Worker có thể truy cập API endpoint của cloud hay không.
-- Provider/module source có thể tải được hay cần private registry/mirror.
-- Credential có được cấp đúng workspace và thời hạn không.
-- Provider version và Terraform CLI version được pin phù hợp.
-- Chính sách outbound network có đáp ứng yêu cầu không.
+- Whether workers can reach cloud API endpoints.
+- Whether provider/module sources are reachable or require a private registry/mirror.
+- Whether credentials are issued to the right workspace with appropriate lifetimes.
+- Whether provider versions and Terraform CLI versions are pinned properly.
+- Whether outbound network policies meet requirements.
 
-### 5.2. Local execution với remote state
+### 5.2. Local execution with remote state
 
-Trong local execution, Terraform CLI chạy trên máy developer hoặc CI runner, nhưng state vẫn được lưu trên HCP Terraform/TFE.
+In local execution, Terraform CLI runs on a developer machine or CI runner while state continues to be stored on HCP Terraform/TFE.
 
-Mô hình này phù hợp khi:
+This model fits when:
 
-- Tổ chức đã có CI runner được quản lý.
-- Runner cần dùng toolchain hoặc network đặc thù.
-- Muốn kiểm soát hệ điều hành, binaries hoặc bước pre/post processing.
-- Chưa thể chuyển toàn bộ thực thi sang remote worker.
+- The organization already has managed CI runners.
+- Runners need specialized toolchains or networking.
+- You want control over the OS, binaries, or pre/post-processing steps.
+- Full execution cannot yet move to remote workers.
 
-Local execution có nghĩa execution environment chịu trách nhiệm về Terraform CLI, provider cache, module download, credential và network. Cần đảm bảo runner dùng đúng workspace và không tạo local state ngoài dự kiến.
+Local execution means the execution environment is responsible for Terraform CLI, provider cache, module downloads, credentials, and networking. Ensure runners target the right workspace and do not create unexpected local state.
 
-Remote state vẫn tập trung, nhưng người có quyền truy cập runner có thể có khả năng thao tác với state hoặc artifact tùy credential. Hãy bảo vệ runner và log như một phần của trust boundary.
+Remote state remains centralized, yet anyone with access to the runner may be able to interact with state or artifacts depending on credentials. Protect runners and logs as part of the trust boundary.
 
 ### 5.3. Agent execution
 
-Agent execution chạy Terraform trên agent do tổ chức vận hành, được liên kết với agent pool. Agent thường nằm trong private network và kết nối outbound tới HCP Terraform/TFE để nhận công việc và gửi kết quả.
+Agent execution runs Terraform on an organization-operated agent associated with an agent pool. Agents usually reside inside a private network and connect outbound to HCP Terraform/TFE to pick up jobs and return results.
 
-Phù hợp khi:
+Suitable when:
 
-- Resource nằm trong private subnet hoặc private endpoint.
-- API đích không thể truy cập từ worker SaaS.
-- Cần truy cập private module/provider mirror.
-- Cần egress IP hoặc network route được kiểm soát.
-- Có yêu cầu kết nối tới hệ thống nội bộ.
+- Resources live in private subnets or behind private endpoints.
+- Target APIs are unreachable from SaaS workers.
+- Access to a private module/provider mirror is required.
+- Controlled egress IPs or network routes are needed.
+- Connectivity to internal systems is required.
 
-Cần vận hành agent như một execution runner có quyền cao:
+Operate agents as high-privilege execution runners:
 
-- Chạy agent trong môi trường cô lập.
-- Cập nhật agent và hệ điều hành.
-- Giới hạn outbound network.
-- Không chạy workload không tin cậy trên cùng host.
-- Cấp credential ngắn hạn theo job/workspace.
-- Bảo vệ agent token và không chia sẻ giữa môi trường.
-- Theo dõi agent health, capacity và job logs.
-- Tránh lưu secret hoặc state lâu dài trên filesystem agent.
+- Run agents in an isolated environment.
+- Keep the agent and operating system patched.
+- Restrict outbound networking.
+- Do not run untrusted workloads on the same host.
+- Issue short-lived credentials per job/workspace.
+- Protect the agent token and do not share it across environments.
+- Monitor agent health, capacity, and job logs.
+- Avoid leaving secrets or state persistently on the agent filesystem.
 
-Agent pool là tài nguyên dùng chung cần được quản trị. Chỉ gắn workspace vào pool phù hợp và giới hạn ai có quyền thay đổi cấu hình pool.
+An agent pool is a shared resource requiring governance. Attach workspaces only to appropriate pools and limit who can modify pool settings.
 
-## 6. So sánh remote, local và agent execution
+## 6. Comparing remote, local, and agent execution
 
-| Tiêu chí | Remote | Local | Agent |
+| Criterion | Remote | Local | Agent |
 |---|---|---|---|
-| Nơi chạy Terraform | Worker do HCP/TFE quản lý | Máy local hoặc CI runner | Agent do tổ chức quản lý |
-| State | Workspace remote | Workspace remote | Workspace remote |
-| Truy cập private network | Cần cấu hình kết nối phù hợp; worker SaaS không tự vào mạng riêng | Runner phải có route | Agent đặt trong mạng có route |
-| Vận hành runner | Nền tảng quản lý | Tổ chức quản lý runner | Tổ chức quản lý agent |
-| Toolchain | Theo môi trường execution của nền tảng | Kiểm soát trực tiếp | Kiểm soát trên agent |
-| Credential | Dynamic credentials/variables của run | Credential của runner | Credential cấp cho agent/run |
-| Trường hợp phù hợp | Hạ tầng có endpoint truy cập được từ worker | CI runner hiện hữu hoặc toolchain đặc thù | Private API, private network hoặc egress riêng |
+| Where Terraform runs | Worker managed by HCP/TFE | Local machine or CI runner | Organization-managed agent |
+| State | Remote workspace | Remote workspace | Remote workspace |
+| Private network access | Requires suitable connectivity setup; SaaS workers cannot enter private networks directly | Runner must have route | Agent placed in a network with routes |
+| Runner operations | Platform-managed | Organization manages runners | Organization manages agents |
+| Toolchain | Per platform execution environment | Directly controlled | Controlled on the agent |
+| Credentials | Dynamic credentials/run variables | Runner credentials | Credentials issued to agent/run |
+| Suitable use case | Infrastructure with endpoints reachable by workers | Existing CI runners or specialized toolchains | Private APIs, private networks, or dedicated egress |
 
-Không có một execution mode tốt nhất cho mọi workspace. Một tổ chức có thể dùng remote execution cho stack cloud công khai, agent execution cho stack nội bộ và local execution cho một số workflow chuyên biệt.
+There is no single best execution mode for every workspace. An organization might use remote execution for public cloud stacks, agent execution for internal stacks, and local execution for specific specialized workflows.
 
-## 7. VCS-driven và CLI-driven workflow
+## 7. VCS-driven and CLI-driven workflows
 
-HCP Terraform/TFE có thể nhận cấu hình từ VCS hoặc từ Terraform CLI/API.
+HCP Terraform/TFE can receive configurations from VCS or via Terraform CLI/API.
 
 ### 7.1. VCS-driven workflow
 
-Workspace kết nối với repository và branch. Khi có commit hoặc pull request, nền tảng có thể khởi tạo run theo cấu hình VCS.
+The workspace connects to a repository and branch. On commits or pull requests, the platform can trigger runs according to VCS settings.
 
-Một luồng phổ biến:
+A common flow:
 
-1. Developer mở pull request.
-2. HCP Terraform/TFE tạo speculative plan để review.
-3. Reviewer xem plan và kết quả policy.
-4. Pull request được merge theo quy trình.
-5. Workspace tạo run chính thức.
-6. Apply được thực hiện sau khi các điều kiện approval phù hợp được đáp ứng.
+1. Developer opens a pull request.
+2. HCP Terraform/TFE creates a speculative plan for review.
+3. Reviewers inspect the plan and policy results.
+4. The pull request is merged according to process.
+5. The workspace creates a confirmed run.
+6. Apply proceeds once approval conditions are satisfied.
 
-VCS-driven workflow giúp liên kết thay đổi hạ tầng với commit và pull request. Cần bảo vệ branch, review quyền thay đổi workspace settings và hạn chế ai có thể kích hoạt apply.
+A VCS-driven workflow ties infrastructure changes to commits and pull requests. Protect branches, review permissions to alter workspace settings, and restrict who can trigger applies.
 
 ### 7.2. CLI-driven workflow
 
-Trong CLI-driven workflow, người dùng hoặc pipeline chạy Terraform CLI để gửi cấu hình/run tới workspace.
+In a CLI-driven workflow, a user or pipeline runs Terraform CLI to send configuration/runs to a workspace.
 
-Mô hình này phù hợp với repository có pipeline riêng hoặc khi cần tích hợp công cụ orchestration. Cần gắn run với commit, workspace và artifact đúng; tránh chạy từ working tree không sạch hoặc nguồn không được review.
+This model fits repositories with custom pipelines or when integrating external orchestration tools. Bind runs to the right commit, workspace, and artifacts; avoid running from dirty working trees or unreviewed sources.
 
-### 7.3. Speculative plan và apply run
+### 7.3. Speculative plans and apply runs
 
-Speculative plan thường phục vụ review và không phải lệnh apply. Apply run là lần thực thi có thể thay đổi hạ tầng theo chính sách workspace.
+A speculative plan is usually for review and is not an apply command. An apply run is an execution that can modify infrastructure under workspace policies.
 
-Không dùng kết quả speculative plan như một cam kết rằng apply sau đó sẽ có cùng nội dung. State hoặc remote infrastructure có thể thay đổi trong thời gian chờ. Hãy để nền tảng tạo plan chính thức và yêu cầu review lại nếu hành động khác đáng kể.
+Do not treat speculative plan results as a guarantee that a subsequent apply will have identical contents. State or remote infrastructure can change while waiting. Let the platform generate a fresh confirmed plan and require re-review if actions differ significantly.
 
-## 8. Variables, variable sets và dynamic credentials
+## 8. Variables, variable sets, and dynamic credentials
 
-Workspace có thể chứa Terraform variables và environment variables. Variable set giúp chia sẻ cấu hình cho nhiều workspace, chẳng hạn region, naming convention hoặc credential configuration phù hợp.
+Workspaces can contain Terraform variables and environment variables. Variable sets help share configuration across multiple workspaces—such as region, naming conventions, or appropriate credential configurations.
 
-### 8.1. Phân biệt Terraform variables và environment variables
+### 8.1. Distinguishing Terraform variables and environment variables
 
-- Terraform variables cung cấp input cho HCL, ví dụ CIDR, instance size hoặc feature flag.
-- Environment variables ảnh hưởng tới Terraform CLI, provider SDK hoặc quy trình thực thi, ví dụ biến cấu hình xác thực được provider hỗ trợ.
-- Sensitive variables được nền tảng che trong một số giao diện, nhưng giá trị vẫn có thể được ghi vào state hoặc plan nếu được truyền vào resource argument lưu trữ.
+- Terraform variables supply inputs to HCL, such as CIDR, instance size, or feature flags.
+- Environment variables influence Terraform CLI, provider SDKs, or runtime execution, such as provider-supported authentication variables.
+- Sensitive variables are masked by the platform in some UI views, though values can still be written into state or plans if passed into stored resource arguments.
 
-Không đưa secret vào variable set rộng cho toàn organization nếu chỉ một workspace cần nó. Hạn chế ai có quyền đọc, sửa hoặc gán variable set.
+Do not place secrets in an organization-wide variable set if only one workspace needs them. Restrict who can read, edit, or assign variable sets.
 
 ### 8.2. Dynamic provider credentials
 
-Nếu nền tảng và provider hỗ trợ dynamic credentials, có thể cấp credential tạm thời cho run thay vì lưu access key dài hạn.
+If supported by the platform and provider, temporary credentials can be issued per run instead of storing long-lived access keys.
 
-Thiết kế cần:
+Design requirements:
 
-- Liên kết đúng workspace/project với identity role.
-- Giới hạn audience, subject và trust claims.
-- Cấp quyền plan và apply theo nhu cầu.
-- Giới hạn thời gian sống credential.
-- Không in token trong run log.
-- Thu hồi quyền khi workspace hoặc role không còn dùng.
+- Bind the right workspace/project to the identity role.
+- Restrict audience, subject, and trust claims.
+- Grant plan and apply permissions according to need.
+- Limit credential lifetime.
+- Never print tokens in run logs.
+- Revoke access when a workspace or role is no longer used.
 
-Dynamic credentials giúp giảm số secret tĩnh cần lưu, nhưng trust policy và IAM permissions vẫn phải được thiết kế chặt chẽ.
+Dynamic credentials reduce the number of stored static secrets, yet trust policies and IAM permissions must still be tightly designed.
 
-## 9. RBAC và quản lý quyền truy cập
+## 9. RBAC and access control
 
-HCP Terraform/TFE cung cấp các cấp quyền ở organization, project và workspace. Tổ chức nên cấp quyền theo trách nhiệm thay vì thêm mọi người vào nhóm có quyền quản trị.
+HCP Terraform/TFE provides permission levels across organization, project, and workspace. Organizations should grant permissions by responsibility rather than adding everyone to administrative groups.
 
-Ví dụ phân vai:
+Example role breakdown:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Organization admin | Quản lý organization, authentication và cấu hình cấp cao |
-| Project admin | Quản lý workspace và quyền trong project |
-| Workspace admin | Quản lý cấu hình, variables, execution mode và quyền workspace |
-| Operator | Khởi chạy/review run và apply theo quyền được cấp |
-| Reviewer | Đọc plan, policy result và run output theo phạm vi |
-| Read-only user | Theo dõi trạng thái, run và output được phép |
+| Organization admin | Manage organization, authentication, and top-level settings |
+| Project admin | Manage workspaces and permissions within the project |
+| Workspace admin | Manage configuration, variables, execution mode, and workspace permissions |
+| Operator | Trigger/review runs and apply per granted permissions |
+| Reviewer | Read plans, policy results, and run outputs within scope |
+| Read-only user | Monitor status, runs, and allowed outputs |
 
-Tên và mức quyền cụ thể có thể khác theo phiên bản/gói dịch vụ. Dùng team permissions và project/workspace scope để giới hạn quyền; kiểm tra ai có quyền đọc state, sửa variable, thay VCS connection hoặc đổi execution mode.
+Exact names and permission levels may vary by version/service tier. Use team permissions and project/workspace scopes to restrict access; check who can read state, edit variables, change VCS connections, or switch execution modes.
 
-### 9.1. API token và service identity
+### 9.1. API tokens and service identities
 
-Token người dùng, team hoặc workspace có phạm vi khác nhau tùy loại token và nền tảng. Dùng token phù hợp với automation, giới hạn scope, lưu trong secret store và rotation theo chính sách.
+User, team, or workspace tokens have different scopes depending on token type and platform. Use an appropriate automation token, restrict scope, store in a secret store, and rotate per policy.
 
-Không dùng token cá nhân của quản trị viên cho CI lâu dài nếu có cơ chế team/workspace token hoặc OIDC phù hợp. Khi nhân sự rời nhóm hoặc pipeline thay đổi, phải thu hồi token không còn cần thiết.
+Avoid using an administrator's personal token for long-term CI if team/workspace tokens or OIDC are available. When personnel leave the team or pipelines change, revoke unnecessary tokens.
 
-## 10. Chia sẻ dữ liệu giữa các workspace
+## 10. Sharing data across workspaces
 
-Một stack có thể cần output từ workspace khác, ví dụ module compute cần subnet IDs do workspace network quản lý.
+One stack may need outputs from another workspace—for example, a compute module needing subnet IDs managed by a network workspace.
 
-Có thể sử dụng data source `terraform_remote_state` khi backend và quyền truy cập cho phép. Tuy nhiên, cần hiểu rủi ro bảo mật: người dùng hoặc danh tính có thể đọc remote state để lấy output thường cũng cần quyền truy cập state snapshot, trong đó có thể chứa nhiều thuộc tính nhạy cảm hơn các output được công bố.
+The `terraform_remote_state` data source can be used when backend and access permissions allow. However, understand the security risk: users or identities allowed to read remote state for outputs often gain access to the state snapshot itself, which may hold far more sensitive attributes than the published outputs.
 
-Ví dụ:
+Example:
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -388,158 +388,158 @@ locals {
 }
 ```
 
-Chỉ dùng khi consumer thực sự được phép truy cập state của producer. Nếu consumer chỉ cần một vài giá trị, cân nhắc cơ chế công bố output/service discovery có phạm vi hẹp hơn như Parameter Store, Secret Manager, DNS, registry hoặc API nội bộ.
+Use this only when the consumer is genuinely authorized to access the producer's state. If the consumer only needs a few values, consider narrower output/service discovery mechanisms such as Parameter Store, Secret Manager, DNS, a registry, or an internal API.
 
-Không dùng remote state để chuyển secret value giữa workspace. Secret nên được lưu trong secret manager và workload lấy bằng identity phù hợp.
+Do not use remote state to pass secret values across workspaces. Secrets should live in a secret manager retrieved by workloads with appropriate identities.
 
-### 10.1. Quản lý dependency giữa workspace
+### 10.1. Managing cross-workspace dependencies
 
-Workspace riêng tạo ranh giới state, nhưng dependency giữa chúng vẫn cần được điều phối. Ví dụ network phải sẵn sàng trước compute.
+Separate workspaces create state boundaries, yet dependencies between them still require orchestration. For example, networking must be ready before compute.
 
-Có thể:
+You can:
 
-- Dùng pipeline orchestration để triển khai theo thứ tự.
-- Công bố output contract có version và owner.
-- Dùng data source/service discovery cho consumer.
-- Xác định quy trình khi producer đổi output hoặc bị destroy.
-- Tránh chuỗi workspace phụ thuộc vòng tròn.
+- Use pipeline orchestration to deploy in sequence.
+- Publish versioned, owned output contracts.
+- Use data sources/service discovery for consumers.
+- Define procedures when a producer changes outputs or is destroyed.
+- Avoid circular workspace dependency chains.
 
-Workspace dependency không tự thay thế dependency graph bên trong một root module.
+Cross-workspace dependencies do not replace the dependency graph inside a single root module.
 
-## 11. Migration state từ local sang HCP Terraform/TFE
+## 11. Migrating state from local to HCP Terraform/TFE
 
-Chuyển state là thao tác quan trọng vì state chứa mapping resource và dữ liệu nhạy cảm. Trước khi migration, xác định đúng workspace đích và bảo đảm không có pipeline hoặc operator khác đang apply.
+Moving state is a critical operation because state contains resource mappings and sensitive data. Before migrating, verify the exact target workspace and ensure no other pipeline or operator is applying.
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. Chọn organization, project và workspace đích.
-2. Kiểm tra workspace đích chưa có state của stack khác.
-3. Tạm dừng các pipeline và thao tác Terraform trên state nguồn.
-4. Sao lưu state hiện tại ở nơi an toàn.
-5. Thêm cấu hình `cloud` hoặc backend remote phù hợp.
-6. Chạy `terraform init -migrate-state` theo hướng dẫn CLI.
-7. Xem kỹ xác nhận migration và workspace được chọn.
-8. Xác nhận state mới có đúng resource addresses và lineage.
-9. Chạy plan để kiểm tra Terraform không đề xuất recreate hoặc destroy ngoài dự kiến.
-10. Chỉ mở lại pipeline sau khi migration được xác nhận.
+1. Select the target organization, project, and workspace.
+2. Verify the target workspace does not already contain another stack's state.
+3. Pause pipelines and Terraform operations on the source state.
+4. Back up the current state in a secure location.
+5. Add the appropriate `cloud` or remote backend configuration.
+6. Run `terraform init -migrate-state` following CLI prompts.
+7. Carefully inspect the migration confirmation and selected workspace.
+8. Verify the new state has the right resource addresses and lineage.
+9. Run `plan` to confirm Terraform does not propose unexpected recreations or deletions.
+10. Re-enable pipelines only after the migration is verified.
 
-Không dùng workspace đang chứa state của stack khác làm đích migration. Không xóa file state nguồn hoặc backup ngay sau khi migrate; giữ theo chính sách recovery và retention.
+Never use a workspace already holding another stack's state as a migration target. Do not delete the source state file or backup immediately after migrating; retain them per recovery and retention policies.
 
-### 11.1. Thay đổi execution mode sau migration
+### 11.1. Changing execution mode after migration
 
-Sau khi state đã ở HCP Terraform/TFE, có thể đổi execution mode theo yêu cầu mà không nhất thiết phải di chuyển state lần nữa. Tuy vậy, cần xác minh:
+Once state is in HCP Terraform/TFE, execution mode can be switched as needed without necessarily moving state again. Still, verify:
 
-- Provider credentials có sẵn ở execution environment mới.
-- Network path tới cloud API và private endpoints.
-- Provider/module versions và lock file.
-- Environment variables và Terraform variables.
-- Agent pool hoặc runner capacity.
-- Quyền backend và quyền apply.
-- Các run đang chờ hoặc đang thực thi.
+- Provider credentials are available in the new execution environment.
+- Network paths reach cloud APIs and private endpoints.
+- Provider/module versions and the lock file.
+- Environment variables and Terraform variables.
+- Agent pool or runner capacity.
+- Backend permissions and apply rights.
+- Pending or active runs.
 
-Chạy plan kiểm tra sau thay đổi execution mode và review output trước khi apply.
+Run a verification plan after changing execution mode and review output before applying.
 
-## 12. Chọn HCP Terraform hay Terraform Enterprise
+## 12. Choosing HCP Terraform or Terraform Enterprise
 
-Quyết định phụ thuộc vào yêu cầu vận hành, network, tuân thủ và năng lực quản trị nền tảng.
+The decision depends on operational, networking, compliance, and platform-administration capabilities.
 
-| Tiêu chí | HCP Terraform | Terraform Enterprise |
+| Criterion | HCP Terraform | Terraform Enterprise |
 |---|---|---|
-| Mô hình triển khai | SaaS do HashiCorp vận hành | Self-managed |
-| Vận hành control plane | Nhà cung cấp quản lý phần lớn nền tảng | Tổ chức quản lý triển khai và nâng cấp |
-| Kết nối private network | Có thể dùng agent hoặc tích hợp được hỗ trợ | Có thể đặt nền tảng và execution trong network riêng |
-| Backup/availability | Theo dịch vụ và gói sử dụng | Tổ chức thiết kế và vận hành theo kiến trúc |
-| Kiểm soát môi trường | Theo khả năng dịch vụ và cấu hình | Kiểm soát hạ tầng triển khai sâu hơn |
-| Trách nhiệm vận hành | Quản trị organization/workspace/policy | Thêm trách nhiệm ứng dụng, database, storage, backup và capacity |
+| Deployment model | SaaS operated by HashiCorp | Self-managed |
+| Control plane operations | Vendor manages most of the platform | Organization manages deployment and upgrades |
+| Private network connectivity | Can use agents or supported integrations | Can place platform and execution inside private networks |
+| Backup/availability | Per service and plan | Organization designs and operates per architecture |
+| Environment control | Per service capabilities and configuration | Deeper control over deployment infrastructure |
+| Operational responsibility | Administer org/workspaces/policies | Adds application, database, storage, backup, and capacity duties |
 
-Không chọn TFE chỉ vì cần agent; HCP Terraform cũng hỗ trợ agent execution theo khả năng dịch vụ. Ngược lại, yêu cầu data residency, network isolation hoặc vận hành self-managed có thể khiến TFE phù hợp hơn. Cần xác minh tính năng và điều khoản của phiên bản/gói hiện tại.
+Do not choose TFE solely because you need agents; HCP Terraform also supports agent execution according to service capabilities. Conversely, data residency, network isolation, or self-managed operational requirements may make TFE a better fit. Verify features and terms for the current version/tier.
 
-## 13. Vận hành, giám sát và xử lý sự cố
+## 13. Operations, monitoring, and troubleshooting
 
-Một nền tảng quản lý Terraform tập trung vẫn cần quy trình vận hành rõ.
+A centralized Terraform management platform still needs clear operational procedures.
 
-Theo dõi:
+Monitor:
 
-- Workspace nào có run đang queued, planning, policy checking, awaiting approval hoặc applying.
-- Run nào thất bại do credential, provider, quota, network hoặc state lock.
-- State version gần nhất và run đã tạo ra version đó.
-- Agent pool có đủ capacity và agent đang healthy.
-- Workspace có liên kết đúng VCS branch, directory và execution mode.
-- Variable set hoặc credential có bị hết hạn hoặc thay đổi.
-- Quyền truy cập state và workspace có đúng team.
-- API token và dynamic credentials có được rotation/thu hồi đúng hạn.
+- Which workspaces have runs queued, planning, policy checking, awaiting approval, or applying.
+- Which runs failed due to credentials, providers, quotas, networking, or state locks.
+- Latest state version and the run that created it.
+- Whether agent pools have sufficient capacity and healthy agents.
+- Whether workspaces point to the right VCS branch, directory, and execution mode.
+- Whether variable sets or credentials have expired or changed.
+- Whether state and workspace access permissions belong to the right teams.
+- Whether API tokens and dynamic credentials are rotated/revoked on schedule.
 
-### 13.1. Lỗi thường gặp
+### 13.1. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| CLI không tìm thấy workspace | Sai organization, tên workspace hoặc mapping tags | Kiểm tra cloud/backend block và workspace |
-| Không thể khởi tạo HCP Terraform | CLI credential thiếu hoặc hết hạn | Xác thực lại theo cơ chế được phép |
-| Run bị queued lâu | Workspace đang có run khác hoặc queue bị chặn | Kiểm tra run đang hoạt động và quyền apply |
-| Remote worker không truy cập được API | Network endpoint, egress hoặc provider endpoint bị chặn | Kiểm tra network và credential của execution environment |
-| Agent không nhận run | Agent offline, token sai hoặc pool không gắn workspace | Kiểm tra agent health, token và pool assignment |
-| Local execution dùng sai state | CLI chọn sai workspace hoặc cấu hình cloud | Kiểm tra workspace hiện tại trước plan/apply |
-| Apply không ghi được state | Backend permission hoặc run bị gián đoạn | Kiểm tra run logs, state version và backend health |
-| Consumer không đọc được remote state | Chưa chia sẻ workspace hoặc thiếu quyền state | Kiểm tra state sharing và IAM/RBAC |
-| Remote state data source lộ quá nhiều dữ liệu | Consumer được cấp quyền đọc state snapshot | Giảm quyền, dùng output channel hẹp hơn |
-| Plan thay đổi sau khi chờ approval | State hoặc remote infrastructure đã đổi | Tạo plan mới và review lại |
-| Migration đề xuất recreate resource | Chọn sai workspace/state hoặc mapping không khớp | Dừng apply, kiểm tra backup, lineage và resource addresses |
-| Agent host còn dữ liệu tạm | Cleanup hoặc isolation chưa phù hợp | Xem xét filesystem, logs, cache và quy trình cleanup |
+| CLI cannot find workspace | Wrong organization, workspace name, or tag mapping | Check `cloud`/backend block and workspace |
+| Cannot initialize HCP Terraform | Missing or expired CLI credential | Re-authenticate using an approved mechanism |
+| Run queued for a long time | Another run active or queue blocked | Inspect active runs and apply permissions |
+| Remote worker cannot reach API | Network endpoint, egress, or provider endpoint blocked | Inspect networking and execution environment credentials |
+| Agent does not receive runs | Agent offline, wrong token, or pool not linked to workspace | Check agent health, token, and pool assignment |
+| Local execution uses wrong state | CLI selected wrong workspace or cloud configuration | Verify current workspace before plan/apply |
+| Apply fails to write state | Backend permission or interrupted run | Inspect run logs, state version, and backend health |
+| Consumer cannot read remote state | Workspace state sharing not enabled or lacks permissions | Check state sharing and IAM/RBAC |
+| Remote state data source exposes too much data | Consumer granted read access to full state snapshot | Reduce permissions; use a narrower output channel |
+| Plan changes while awaiting approval | State or remote infrastructure changed | Create a new plan and re-review |
+| Migration proposes recreating resources | Wrong workspace/state selected or mismatched mapping | Stop apply; inspect backups, lineage, and resource addresses |
+| Agent host retains temporary data | Insufficient cleanup or isolation | Review filesystem, logs, caches, and cleanup procedures |
 
-### 13.2. Quy trình phản ứng khi nghi ngờ sai state
+### 13.2. Incident response when state mismatch is suspected
 
-Nếu workspace hiển thị resource không đúng hoặc plan bất thường:
+If a workspace displays wrong resources or an abnormal plan:
 
-1. Dừng apply và ngăn pipeline mới chạy vào workspace.
-2. Xác nhận organization, project, workspace và execution mode.
-3. Kiểm tra run gần nhất và state version tương ứng.
-4. Xác nhận backend mapping và cấu hình root module.
-5. Kiểm tra resource addresses và provider account/project.
-6. Tải state chỉ khi người điều tra được phép và lưu trong vùng an toàn.
-7. Xác định nguyên nhân trước khi dùng state push, force unlock hoặc migration lại.
-8. Tạo plan mới sau khi state và cấu hình được xác nhận.
+1. Stop applies and prevent new pipelines from running against the workspace.
+2. Confirm organization, project, workspace, and execution mode.
+3. Inspect the most recent run and corresponding state version.
+4. Confirm backend mapping and root module configuration.
+5. Check resource addresses and provider account/project.
+6. Download state only if the investigator is authorized and store it in a secure location.
+7. Identify root cause before using state push, force unlock, or re-migrating.
+8. Generate a fresh plan after state and configuration are confirmed.
 
-Không dùng thao tác ghi state thủ công để làm cho plan biến mất. Mọi state repair cần backup, người review và audit.
+Never use manual state writes just to make a plan diff disappear. Every state repair requires backups, a reviewer, and an audit record.
 
-## 14. Quy trình thiết kế state và execution model
+## 14. Process for designing state and execution models
 
-Có thể thực hiện theo thứ tự:
+You can proceed in this order:
 
-1. **Phân rã stack:** xác định resource nào có lifecycle và owner riêng.
-2. **Chọn workspace boundary:** một state cho mỗi stack/environment có vòng đời rõ.
-3. **Chọn nơi lưu state:** HCP Terraform/TFE remote workspace hay backend khác được hỗ trợ.
-4. **Thiết kế quyền:** team/project/workspace RBAC, state access và token scope.
-5. **Chọn execution mode:** remote, local hoặc agent theo network, toolchain và vận hành.
-6. **Cấp credential:** dùng dynamic credentials hoặc token ngắn hạn theo workspace/run.
-7. **Cấu hình workflow:** VCS-driven hoặc CLI-driven; xác định speculative plan, approval và apply.
-8. **Thiết kế state sharing:** chỉ công bố output cần thiết và kiểm soát quyền consumer.
-9. **Migration có backup:** chuyển local state vào workspace đúng và kiểm tra plan.
-10. **Thiết lập giám sát:** run queue, state versions, agent health, token và audit.
-11. **Diễn tập recovery:** xử lý plan stale, state version bất thường, agent offline và credential hết hạn.
-12. **Rà soát định kỳ:** workspace ownership, RBAC, execution mode, state retention và dependency.
+1. **Decompose stacks:** identify which resources have distinct lifecycles and owners.
+2. **Choose workspace boundaries:** one state per stack/environment with a clear lifecycle.
+3. **Choose state location:** HCP Terraform/TFE remote workspace or another supported backend.
+4. **Design permissions:** team/project/workspace RBAC, state access, and token scopes.
+5. **Select execution mode:** remote, local, or agent based on networking, toolchain, and operations.
+6. **Provision credentials:** use dynamic credentials or short-lived tokens per workspace/run.
+7. **Configure workflow:** VCS-driven or CLI-driven; define speculative plans, approvals, and applies.
+8. **Design state sharing:** publish only needed outputs and control consumer permissions.
+9. **Migrate with backup:** move local state to the right workspace and verify the plan.
+10. **Set up monitoring:** run queues, state versions, agent health, tokens, and auditing.
+11. **Practice recovery:** handle stale plans, abnormal state versions, offline agents, and expired credentials.
+12. **Review periodically:** workspace ownership, RBAC, execution mode, state retention, and dependencies.
 
 ## Checklist
 
-- [ ] Đã phân biệt state location và execution location.
-- [ ] Đã xác định HCP Terraform hay Terraform Enterprise phù hợp với yêu cầu vận hành.
-- [ ] Workspace được chia theo stack, lifecycle và môi trường.
-- [ ] Đã xác nhận organization, project, workspace và repository mapping.
-- [ ] Dùng cloud block hoặc remote backend theo đúng cấu hình và phiên bản.
-- [ ] Không khai báo cloud block và backend block đồng thời.
-- [ ] State được lưu tập trung, có locking và state version history.
-- [ ] Quyền đọc state được giới hạn và state được xem là dữ liệu nhạy cảm.
-- [ ] Execution mode remote/local/agent được chọn theo network và toolchain.
-- [ ] Agent pool được cô lập, cập nhật và giám sát nếu sử dụng.
-- [ ] Provider credentials ngắn hạn và gắn với workspace/run phù hợp.
-- [ ] VCS/CLI workflow có review, approval và apply rõ ràng.
-- [ ] Saved plan và run metadata được bảo vệ.
-- [ ] Remote state sharing chỉ cấp cho consumer thực sự cần.
-- [ ] Migration có backup, dừng concurrent apply và kiểm tra plan sau chuyển đổi.
-- [ ] Có quy trình xử lý plan stale, run queue, agent failure và state recovery.
-- [ ] RBAC, API token và variable sets được rà soát định kỳ.
-- [ ] Không chạy apply khi workspace, state hoặc provider account chưa được xác minh.
+- [ ] Distinguished state location from execution location.
+- [ ] Determined whether HCP Terraform or Terraform Enterprise fits operational needs.
+- [ ] Workspaces split by stack, lifecycle, and environment.
+- [ ] Verified organization, project, workspace, and repository mappings.
+- [ ] Used `cloud` block or remote backend per configuration and version.
+- [ ] Did not declare both `cloud` block and `backend` block simultaneously.
+- [ ] State stored centrally with locking and state version history.
+- [ ] State read access restricted and state treated as sensitive data.
+- [ ] Remote/local/agent execution mode selected according to network and toolchain.
+- [ ] Agent pool isolated, patched, and monitored if used.
+- [ ] Provider credentials short-lived and bound to the right workspace/run.
+- [ ] VCS/CLI workflow has clear review, approval, and apply rules.
+- [ ] Saved plans and run metadata protected.
+- [ ] Remote state sharing granted only to consumers that truly need it.
+- [ ] Migration backed up, concurrent applies halted, and post-migration plan verified.
+- [ ] Procedures in place for stale plans, run queue, agent failures, and state recovery.
+- [ ] RBAC, API tokens, and variable sets reviewed periodically.
+- [ ] Never apply before workspace, state, and provider account are verified.
 
-## Tài liệu tham khảo
+## References
 
 - [HCP Terraform: Workspaces](https://developer.hashicorp.com/terraform/cloud-docs/workspaces)
 - [HCP Terraform: Remote Operations](https://developer.hashicorp.com/terraform/cloud-docs/run/remote-operations)

@@ -1,10 +1,10 @@
-# Xử lý null và kiểu JDBC phù hợp với driver
+# Handling Null and Driver-Compatible JDBC Types
 
-## 1. Vì sao null cần được thiết kế rõ ràng?
+## 1. Why Must Null Be Designed Explicitly?
 
-Trong module MYBATIS, ứng dụng chủ động viết SQL, còn MyBatis ràng buộc tham số và ánh xạ kết quả về đối tượng Java. Một câu lệnh có thể chạy bình thường khi tham số có giá trị nhưng lỗi ngay khi cùng tham số đó là `null`. Nguyên nhân có thể nằm ở cách JDBC nhận kiểu dữ liệu, ngữ nghĩa SQL hoặc hợp đồng nghiệp vụ, không nhất thiết do tên tham số sai.
+In the MYBATIS module, applications write SQL directly while MyBatis binds parameters and maps results back to Java objects. A statement may work fine when a parameter has a value and fail immediately when that same parameter is `null`. The cause can lie in how JDBC accepts data types, SQL semantics, or the business contract—not necessarily a misspelled parameter name.
 
-Ví dụ:
+For example:
 
 ```xml
 UPDATE customer_profile
@@ -12,94 +12,94 @@ SET nickname = #{nickname}
 WHERE id = #{id}
 ```
 
-Khi `nickname` là một String, handler có thể gọi API JDBC dành cho chuỗi. Khi nó là `null`, không còn một giá trị thực tế để dùng như căn cứ suy luận kiểu; đường xử lý null cần kiểu JDBC phù hợp với driver.
+When `nickname` is a `String`, the handler can invoke the string-oriented JDBC API. When it is `null`, there is no runtime value to infer a type from; the `null`-handling path needs a JDBC type compatible with the driver.
 
-Một khai báo rõ hơn cho cột chuỗi là:
+A clearer declaration for a string column is:
 
 ```xml
 SET nickname = #{nickname,jdbcType=VARCHAR}
 ```
 
-Điều này giúp mô tả kiểu khi ràng buộc. Nó không quyết định `null` có được phép về nghiệp vụ, không tự biến phép bằng thành `IS NULL` và không tự chọn giá trị mặc định của cột.
+This specifies the type during binding. It does not decide whether `null` is allowed by business rules, does not turn equality into `IS NULL`, and does not trigger a column's default value.
 
-Bài học thuộc chương **Tham số**, tập trung vào mối quan hệ giữa Java null, SQL NULL, `jdbcType`, `jdbcTypeForNull`, TypeHandler và JDBC driver. Mục tiêu là viết hợp đồng tham số nhất quán thay vì xử lý lỗi null bằng cách đổi giá trị hoặc cấu hình toàn cục một cách tùy ý.
+This lesson belongs to the **Parameters** chapter and focuses on the relationship between Java `null`, SQL `NULL`, `jdbcType`, `jdbcTypeForNull`, `TypeHandler`, and the JDBC driver. The goal is writing consistent parameter contracts rather than fixing `null` errors by altering values or global settings haphazardly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thiếu giá trị, gán SQL NULL và bỏ qua một điều kiện.
-- Khai báo kiểu JDBC cho tham số có thể null.
-- Giải thích vai trò và giới hạn của `jdbcTypeForNull`.
-- Nhận ra lỗi binding, lỗi kiểu driver và lỗi ràng buộc dữ liệu.
-- Thiết kế kiểm tra có cả đầu vào null và không null trên driver mục tiêu.
+- Distinguish a missing value, assigning SQL `NULL`, and omitting a filter condition.
+- Declare JDBC types for nullable parameters.
+- Explain the role and limits of `jdbcTypeForNull`.
+- Recognize binding errors, driver type errors, and data-constraint errors.
+- Design tests covering both `null` and non-null inputs on the target driver.
 
-## 2. Ba lớp ý nghĩa cần phân biệt
+## 2. Three Layers of Meaning to Distinguish
 
-| Lớp | Null có ý nghĩa gì? | Câu hỏi cần trả lời |
+| Layer | What Does `null` Mean? | Question to Answer |
 | --- | --- | --- |
-| Java | Tham chiếu không trỏ đến đối tượng | Đầu vào là tùy chọn hay không hợp lệ? |
-| JDBC | Giá trị null được gửi đến một vị trí tham số | Driver cần mã kiểu JDBC nào để ràng buộc? |
-| SQL/nghiệp vụ | Giá trị NULL, bỏ qua bộ lọc hoặc một ý định cập nhật | Có phải tìm NULL, lưu NULL hay giữ nguyên dữ liệu? |
+| Java | Reference pointing to no object | Is the input optional or invalid? |
+| JDBC | `null` value sent to a parameter slot | Which JDBC type code does the driver need for binding? |
+| SQL / Business | `NULL` value, omitting a filter, or an update intent | Should we search `NULL`, store `NULL`, or leave existing data untouched? |
 
-Một biến Java null không tự mang đầy đủ những ý định ở hàng cuối. Ứng dụng và SQL phải định nghĩa chúng.
+A Java `null` variable does not carry all the intents in the bottom row by itself. Application code and SQL must define them.
 
-### 2.1. Null không phải chuỗi rỗng hay số zero
+### 2.1. Null Is Neither an Empty String Nor Zero
 
-Không đổi null thành `""`, `0`, `false` hoặc một ngày giả chỉ để tránh lỗi JDBC, trừ khi đó thật sự là quy ước dữ liệu đã thiết kế. Những giá trị này có thể mang nghĩa khác và làm mất thông tin.
+Do not turn `null` into `""`, `0`, `false`, or a dummy date just to dodge a JDBC error, unless that is genuinely the designed data convention. Those values carry different meanings and discard information.
 
-Trong ví dụ PostgreSQL của bài học, chuỗi rỗng và SQL NULL là hai giá trị khác nhau. Không suy rộng quy tắc chuỗi rỗng đó cho mọi hệ quản trị; cần kiểm tra ngữ nghĩa của database mục tiêu.
+In this lesson's PostgreSQL examples, an empty string and SQL `NULL` are two distinct values. Do not generalize empty-string behavior across all database engines; check the semantics of your target database.
 
-### 2.2. Kiểu nguyên thủy không biểu diễn null
+### 2.2. Primitives Cannot Represent Null
 
-`int`, `long`, `boolean` không thể chứa Java null. Nếu dữ liệu có thể vắng mặt, dùng wrapper phù hợp như `Integer`, `Long`, `Boolean`.
+`int`, `long`, and `boolean` cannot hold Java `null`. If data can be absent, use an appropriate wrapper such as `Integer`, `Long`, or `Boolean`.
 
-Ví dụ `Boolean active` có thể biểu diễn ba trạng thái: không cung cấp bộ lọc, lọc true, lọc false. Một trường `boolean` chỉ có true/false không thể tự biểu diễn trạng thái bỏ qua điều kiện.
+For example, `Boolean active` can represent three states: no filter provided, filter `true`, and filter `false`. A primitive `boolean` only has `true`/`false` and cannot represent skipping the filter on its own.
 
-Khi unbox một wrapper null thành primitive, lỗi có thể xuất hiện ngay trong Java trước khi JDBC được gọi. Thay `jdbcType` không sửa được lỗi unboxing đó.
+Unboxing a `null` wrapper to a primitive fails in Java before JDBC is even reached. Changing `jdbcType` cannot fix an unboxing error.
 
-## 3. MyBatis đi đến setNull như thế nào?
+## 3. How Does MyBatis Reach setNull?
 
-Với đường xử lý tham số JDBC thông thường, có thể hiểu theo mô hình:
+On the standard JDBC parameter-handling path, the flow works conceptually as follows:
 
-1. MyBatis có SQL và danh sách parameter mappings của lần gọi.
-2. Mỗi mapping chỉ ra đường dẫn giá trị, handler và kiểu JDBC nếu được khai báo.
-3. `ParameterHandler` giải quyết giá trị từ parameter object hoặc tham số bổ sung của SQL động.
-4. Nếu giá trị là null và mapping chưa có `jdbcType`, cấu hình `jdbcTypeForNull` được dùng làm kiểu dự phòng.
-5. TypeHandler nhận giá trị và kiểu, rồi dùng API JDBC phù hợp.
+1. MyBatis has the SQL and the invocation's list of parameter mappings.
+2. Each mapping specifies the value path, handler, and `jdbcType` if declared.
+3. `ParameterHandler` resolves the value from the parameter object or dynamic SQL additional parameters.
+4. If the value is `null` and the mapping lacks a `jdbcType`, the `jdbcTypeForNull` setting is used as the fallback type.
+5. The `TypeHandler` receives the value and type, then invokes the corresponding JDBC API.
 
 ```mermaid
 flowchart TD
-    A[Giá trị tham số và ParameterMapping] --> B{Giá trị có null không?}
-    B -->|Không| C[TypeHandler xử lý giá trị thực tế]
-    B -->|Có| D{Mapping có jdbcType không?}
-    D -->|Có| E[Dùng kiểu đã khai báo]
-    D -->|Không| F[Dùng jdbcTypeForNull]
-    E --> G[TypeHandler và API JDBC setNull phù hợp]
+    A[Parameter value and ParameterMapping] --> B{Is value null?}
+    B -->|No| C[TypeHandler handles actual value]
+    B -->|Yes| D{Does mapping have jdbcType?}
+    D -->|Yes| E[Use declared type]
+    D -->|No| F[Use jdbcTypeForNull]
+    E --> G[TypeHandler and appropriate JDBC setNull API]
     F --> G
     C --> H[PreparedStatement]
     G --> H
 ```
 
-Trong cơ chế `BaseTypeHandler` thông thường, giá trị null đi theo nhánh gọi `PreparedStatement.setNull(index, sqlType)`. Giá trị không null đi vào `setNonNullParameter(...)` của handler.
+In the standard `BaseTypeHandler` mechanism, a `null` value takes the path that calls `PreparedStatement.setNull(index, sqlType)`. A non-null value goes into the handler's `setNonNullParameter(...)`.
 
-Ở mức JDBC, đối chiếu khái niệm:
+At the JDBC level, compare conceptually:
 
 ```java
-// Giá trị chuỗi có dữ liệu.
+// String value with data.
 preparedStatement.setString(1, "An");
 
-// Giá trị null cho vị trí mang kiểu chuỗi.
+// Null value for a string-typed position.
 preparedStatement.setNull(1, java.sql.Types.VARCHAR);
 ```
 
-Đây là minh họa API JDBC, không phải mã cần chèn thủ công vào Mapper. MyBatis và handler thực hiện việc ràng buộc theo metadata.
+This illustrates the JDBC API, not code you write manually inside a Mapper. MyBatis and the handler perform binding from metadata.
 
-### Vì sao non-null chạy được mà null lại lỗi?
+### Why Do Non-Null Calls Succeed While Null Calls Fail?
 
-Handler có thể dùng `setString`, `setBigDecimal` hoặc một setter tương ứng khi có giá trị. Với null, một mã kiểu tổng quát có thể không được driver chấp nhận trong ngữ cảnh đó. Hai lần gọi đi qua những nhánh JDBC khác nhau dù cùng statement.
+When a value is present, the handler can call `setString`, `setBigDecimal`, or a matching setter. When `null`, a generic type code might be rejected by the driver in that context. Both calls take different JDBC branches despite using the same statement.
 
-Không kết luận rằng driver hỗ trợ mọi null chỉ vì đã kiểm tra một bộ tham số toàn giá trị khác null.
+Never conclude a driver accepts every `null` just because you tested a parameter set filled entirely with non-null values.
 
-## 4. Khai báo jdbcType tại placeholder
+## 4. Declaring jdbcType on the Placeholder
 
 ```xml
 INSERT INTO customer_profile (id, display_name, nickname, birth_date, credit_limit)
@@ -112,47 +112,47 @@ VALUES (
 )
 ```
 
-`jdbcType` dùng tên enum kiểu JDBC mà MyBatis hiểu. Nó không phải tên lớp Java hoặc mọi tên kiểu đặc thù trong DDL.
+`jdbcType` uses the JDBC type enum names understood by MyBatis. It is not a Java class name or an arbitrary DDL-specific type name.
 
-| Kiểu Java thường gặp | Kiểu JDBC thường dùng | Lưu ý |
+| Common Java Type | Typical JDBC Type | Notes |
 | --- | --- | --- |
-| `String` | `VARCHAR` | Chọn theo loại cột và API driver |
-| `Integer` | `INTEGER` | Null khác số zero |
-| `Long` | `BIGINT` | Cần phù hợp miền giá trị cột |
-| `BigDecimal` | `DECIMAL` hoặc `NUMERIC` | Precision/scale thuộc thiết kế dữ liệu |
-| `Boolean` | `BOOLEAN` hoặc kiểu tương ứng database hỗ trợ | Không mặc định mọi database lưu Boolean giống nhau |
-| `LocalDate` | `DATE` | Cần handler/driver hỗ trợ ánh xạ ngày |
-| `LocalDateTime` | `TIMESTAMP` | Không tự mang thông tin múi giờ |
-| `OffsetDateTime` | `TIMESTAMP_WITH_TIMEZONE` khi được hỗ trợ phù hợp | Xem cả semantics cột, handler và driver |
-| `byte[]` | `VARBINARY` hoặc `BLOB` theo thiết kế | Không xem hai cơ chế lưu nhị phân là tương đương ở mọi driver |
+| `String` | `VARCHAR` | Choose per column type and driver API |
+| `Integer` | `INTEGER` | `null` differs from zero |
+| `Long` | `BIGINT` | Must fit column value range |
+| `BigDecimal` | `DECIMAL` or `NUMERIC` | Precision/scale belong to data design |
+| `Boolean` | `BOOLEAN` or database-supported equivalent | Do not assume all databases store `Boolean` identically |
+| `LocalDate` | `DATE` | Requires handler/driver support for date mapping |
+| `LocalDateTime` | `TIMESTAMP` | Carries no time-zone metadata |
+| `OffsetDateTime` | `TIMESTAMP_WITH_TIMEZONE` when suitably supported | Check column semantics, handler, and driver |
+| `byte[]` | `VARBINARY` or `BLOB` per design | Do not treat both binary storage mechanisms as identical on every driver |
 
-Bảng là điểm bắt đầu để đối chiếu, không phải quy tắc đủ cho mọi database. Với kiểu riêng như JSON, UUID, array hoặc kiểu do người dùng định nghĩa, cần xem cách driver và TypeHandler biểu diễn chúng.
+This table is a starting reference, not a sufficient rule for all databases. For specialized types like JSON, UUID, arrays, or user-defined types, verify how the driver and `TypeHandler` represent them.
 
-### 4.1. javaType và jdbcType giải quyết việc khác nhau
+### 4.1. javaType and jdbcType Solve Different Problems
 
-Có thể khai báo thêm kiểu Java khi thật sự cần, chẳng hạn đầu vào map không cung cấp đủ metadata:
+You can also declare the Java type when genuinely needed—for example, when a `Map` input lacks static type metadata:
 
 ```xml
 #{nickname,javaType=java.lang.String,jdbcType=VARCHAR}
 ```
 
-`javaType` hỗ trợ chọn hoặc mô tả kiểu Java. `jdbcType` mô tả kiểu JDBC dùng trong cơ chế binding. Chỉ thêm `javaType` không bảo đảm thay thế được nhu cầu kiểu JDBC cho null ở driver đang dùng.
+`javaType` assists in choosing or describing the Java type. `jdbcType` describes the JDBC type used during binding. Adding only `javaType` does not guarantee satisfying the driver's JDBC type requirement for `null`.
 
-Với JavaBean có getter rõ kiểu, MyBatis thường đã có thông tin kiểu Java. Không cần thêm mọi thuộc tính vào mọi placeholder chỉ để làm XML dài hơn.
+With a JavaBean having typed getters, MyBatis already knows the Java type. Do not clutter every placeholder with redundant attributes just to make XML verbose.
 
-### 4.2. jdbcType không thay đổi DDL hay validation
+### 4.2. jdbcType Does Not Change DDL or Validation
 
-`jdbcType=VARCHAR` không làm cột `NOT NULL` cho phép null. Nếu null được ràng buộc đúng mà database từ chối vì ràng buộc dữ liệu, đó là một lớp lỗi khác với mã kiểu JDBC không hợp lệ.
+`jdbcType=VARCHAR` does not make a `NOT NULL` column accept `null`. If `null` is bound cleanly yet the database rejects it for violating a constraint, that is a different class of error from an invalid JDBC type code.
 
-Tương tự, `jdbcType=DECIMAL` không tự kiểm tra số tiền không âm hay làm tròn theo nghiệp vụ. Handler và database có thể chuyển đổi hoặc báo lỗi, nhưng ứng dụng vẫn cần hợp đồng dữ liệu phù hợp.
+Likewise, `jdbcType=DECIMAL` does not verify non-negative amounts or perform business rounding. The handler and database may convert or fail, but the application still needs an explicit data contract.
 
-### 4.3. Kiểu chuỗi và Unicode
+### 4.3. String Types and Unicode
 
-Không mặc định mọi String phải dùng `NVARCHAR`, hoặc mọi `VARCHAR` đều làm mất tiếng Việt. Khả năng lưu văn bản phụ thuộc database, encoding, loại cột và driver.
+Do not assume every `String` must use `NVARCHAR`, or that `VARCHAR` always corrupts Vietnamese diacritics. Text storage depends on database, encoding, column type, and driver.
 
-Chọn loại cột và kiểu JDBC theo nền tảng thực tế. Kiểm tra dữ liệu có dấu cùng đầu vào null khi xác minh một ánh xạ văn bản.
+Choose column types and JDBC types matching your actual platform. Test both accented characters and `null` inputs when verifying a text mapping.
 
-## 5. jdbcTypeForNull: kiểu dự phòng toàn cục
+## 5. jdbcTypeForNull: The Global Fallback Type
 
 ```xml
 <settings>
@@ -160,19 +160,19 @@ Chọn loại cột và kiểu JDBC theo nền tảng thực tế. Kiểm tra d�
 </settings>
 ```
 
-`OTHER` là giá trị mặc định thường dùng của cấu hình MyBatis cho thuộc tính này. Nó tương ứng `java.sql.Types.OTHER`, có mã số `1111`.
+`OTHER` is the standard default value in MyBatis for this setting. It corresponds to `java.sql.Types.OTHER`, whose numeric code is `1111`.
 
-Setting được dùng trên đường chuẩn khi giá trị null và parameter mapping không có kiểu JDBC cụ thể. Nếu placeholder đã khai báo `jdbcType=VARCHAR`, kiểu tại mapping được ưu tiên cho tham số đó.
+The setting is used on the standard path when a value is `null` and the parameter mapping has no specific `jdbcType`. If the placeholder declares `jdbcType=VARCHAR`, the mapping's local type takes precedence for that parameter.
 
-### 5.1. OTHER không phải kiểu null phổ quát
+### 5.1. OTHER Is Not a Universal Null Type
 
-Một số driver chấp nhận `OTHER` trong nhiều tình huống, những driver hoặc kiểu cột khác có thể từ chối. Nếu lỗi chỉ xuất hiện với tham số null và thông báo có kiểu `1111`, hãy kiểm tra xem đường xử lý có đang dùng `Types.OTHER` hay không.
+Some drivers accept `OTHER` in many scenarios, while other drivers or column types reject it. If an error occurs only on `null` parameters and mentions type code `1111`, check whether the execution path is using `Types.OTHER`.
 
-Không suy ra rằng `OTHER` lúc nào cũng sai: nó còn có ý nghĩa trong các ánh xạ đặc thù của một số database. Vấn đề là sự phù hợp với tham số và driver cụ thể.
+Do not conclude `OTHER` is always wrong: it also has legitimate uses in database-specific mappings. The question is compatibility with the specific parameter and driver.
 
-### 5.2. Đổi toàn cục cần xét toàn bộ cấu hình
+### 5.2. Changing It Globally Requires Checking the Entire Configuration
 
-Một cấu hình thay thế có thể là:
+An alternative configuration could be:
 
 ```xml
 <settings>
@@ -180,21 +180,21 @@ Một cấu hình thay thế có thể là:
 </settings>
 ```
 
-Đây là một lựa chọn cần xác minh với driver mục tiêu, không phải bản sửa đúng cho mọi ứng dụng. `NULL` là mã kiểu JDBC tổng quát; không thay thế đầy đủ việc biết cột là chuỗi, ngày, số hay kiểu riêng.
+This is an option to verify against the target driver, not a universal fix for every application. `NULL` is a generic JDBC type code; it is not a full substitute for knowing whether a column is a string, date, number, or custom type.
 
-Đặt toàn cục thành `VARCHAR` có thể giúp một câu lệnh chuỗi nhưng tạo rủi ro ở tham số số, ngày hoặc kiểu đặc thù. Khi một placeholder biết rõ cột và kiểu tương ứng, khai báo cục bộ thường thể hiện hợp đồng rõ hơn.
+Setting it globally to `VARCHAR` might help one string statement while breaking numeric, date, or specialized parameters elsewhere. When a placeholder knows its column and type, declaring it locally expresses the contract more clearly.
 
-| Lựa chọn | Phạm vi tác động | Nên dùng khi |
+| Option | Scope of Impact | When to Use |
 | --- | --- | --- |
-| `jdbcType` tại placeholder | Một tham số của một statement | Biết rõ kiểu cần ràng buộc |
-| `jdbcTypeForNull` | Mọi tham số null chưa có kiểu cụ thể trong Configuration đó | Có chính sách đã được xác minh cho driver/cấu hình |
-| TypeHandler tùy biến | Nhóm kiểu hoặc mapping đã đăng ký | API chuyển đổi tiêu chuẩn chưa đủ |
+| `jdbcType` on placeholder | One parameter of one statement | When the required bind type is known |
+| `jdbcTypeForNull` | All `null` parameters lacking a specific type in that `Configuration` | When a verified policy exists for that driver/configuration |
+| Custom `TypeHandler` | Registered type group or mapping | When standard conversion APIs are insufficient |
 
-Setting thuộc `Configuration` của factory. Với nhiều nguồn dữ liệu và driver khác nhau, không giả định một thay đổi trên factory A tự phù hợp hoặc tự áp dụng cho factory B.
+The setting belongs to a factory's `Configuration`. With multiple data sources and different drivers, do not assume a change on factory A fits or applies automatically to factory B.
 
-## 6. Ba thiết kế khác nhau cho bộ lọc null
+## 6. Three Different Designs for a Null Filter
 
-### 6.1. Null nghĩa là bỏ qua bộ lọc
+### 6.1. Null Means Omit the Filter
 
 ```xml
 <select id="search" resultMap="profileMap">
@@ -208,9 +208,9 @@ Setting thuộc `Configuration` của factory. Với nhiều nguồn dữ liệu
 </select>
 ```
 
-Đây là fragment minh họa giả định đã có result map phù hợp. Truyền nickname null nghĩa là không có điều kiện nickname, không phải chỉ tìm những dòng có nickname NULL. Với truy vấn thực tế, vẫn phải giữ điều kiện phạm vi bắt buộc và giới hạn kết quả theo hợp đồng ứng dụng.
+This illustrative fragment assumes an appropriate result map exists. Passing a `null` nickname means no nickname condition is applied, not searching for rows with a `NULL` nickname. In real queries, still retain required scope conditions and result limits per application contract.
 
-### 6.2. Null nghĩa là tìm các dòng có SQL NULL
+### 6.2. Null Means Search for Rows with SQL NULL
 
 ```xml
 <choose>
@@ -223,19 +223,19 @@ Setting thuộc `Configuration` của factory. Với nhiều nguồn dữ liệu
 </choose>
 ```
 
-Đây là hai hình dạng SQL khác nhau. Nhánh null không có placeholder nickname, nên ở vị trí đó không còn vấn đề ràng buộc một giá trị null.
+These are two different SQL shapes. The `null` branch contains no `nickname` placeholder, so binding a `null` value does not occur at that slot.
 
-### 6.3. Null là đầu vào không hợp lệ
+### 6.3. Null Is an Invalid Input
 
-Nếu tìm theo khóa hoặc một định danh bắt buộc, có thể từ chối null trước khi gọi Mapper. Không âm thầm bỏ điều kiện ID để biến truy vấn một bản ghi thành truy vấn rộng.
+When looking up by a key or required identifier, reject `null` before calling the Mapper. Do not silently drop the ID condition and turn a single-record lookup into a broad query.
 
-Ba thiết kế trên đều có thể đúng ở những API khác nhau. Chọn một ý nghĩa và thể hiện trong hợp đồng; không mong một `jdbcType` tự quyết định ý định nghiệp vụ.
+All three designs can be right in different APIs. Pick one meaning and reflect it in the contract; do not expect `jdbcType` to decide business intent on its own.
 
-## 7. Ví dụ đầy đủ về tham số nullable
+## 7. Complete Example of Nullable Parameters
 
-Ví dụ sử dụng PostgreSQL và Java có API `java.time`. Để thực thi trong ứng dụng riêng, cần MyBatis có handler tương ứng, JDBC driver và factory/DataSource phù hợp.
+This example uses PostgreSQL and Java's `java.time` API. To run it in a standalone application, you need MyBatis with matching handlers, a JDBC driver, and an appropriate factory/`DataSource`.
 
-### 7.1. Schema minh họa
+### 7.1. Sample Schema
 
 ```sql
 CREATE TABLE customer_profile (
@@ -244,7 +244,7 @@ CREATE TABLE customer_profile (
     nickname VARCHAR(100),
     birth_date DATE,
     credit_limit NUMERIC(18, 2) CHECK (credit_limit >= 0),
-    note VARCHAR(200) DEFAULT 'Chưa có ghi chú'
+    note VARCHAR(200) DEFAULT 'No note'
 );
 
 INSERT INTO customer_profile
@@ -254,7 +254,7 @@ VALUES
     (2, 'Trần Thu Hà', NULL, NULL, NULL);
 ```
 
-`display_name` bắt buộc, còn nickname, ngày sinh và hạn mức có thể NULL. Cột `note` có mặc định, được dùng để phân biệt bỏ cột với truyền NULL ở phần sau.
+`display_name` is required, whereas `nickname`, `birth_date`, and `credit_limit` are nullable. The `note` column has a default value, used later to distinguish omitting a column from passing `NULL`.
 
 ### 7.2. JavaBean
 
@@ -313,9 +313,9 @@ public class CustomerProfile {
 }
 ```
 
-Các kiểu tham chiếu cho phép biểu diễn dữ liệu không có giá trị. `creditLimit=null` và `creditLimit=BigDecimal.ZERO` là hai trạng thái khác nhau.
+Reference types allow representing missing data. `creditLimit=null` and `creditLimit=BigDecimal.ZERO` are two distinct states.
 
-### 7.3. Mapper interface
+### 7.3. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -340,13 +340,13 @@ public interface CustomerProfileMapper {
 }
 ```
 
-Hợp đồng `updateOptionalFields` là **thay cả ba giá trị**, trong đó null nghĩa là gán SQL NULL. Đây không phải phương thức PATCH mà null tự mang nghĩa giữ nguyên.
+The contract of `updateOptionalFields` is **replace all three values**, where `null` means setting SQL `NULL`. This is not a `PATCH` method where `null` means keep unchanged.
 
-Hợp đồng `findByNickname(null)` là tìm những dòng nickname NULL. Một API muốn bỏ qua bộ lọc khi null cần statement khác hoặc một hợp đồng điều kiện rõ ràng hơn.
+The contract of `findByNickname(null)` is finding rows where `nickname` is `NULL`. An API wanting to omit the filter on `null` needs a separate statement or a clearer conditional contract.
 
 ### 7.4. Mapper XML
 
-Đặt tài nguyên tại `mapper/CustomerProfileMapper.xml`:
+Place the resource at `mapper/CustomerProfileMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -407,7 +407,7 @@ Hợp đồng `findByNickname(null)` là tìm những dòng nickname NULL. Một
 </mapper>
 ```
 
-Trong cấu hình core đã có environment/DataSource, đăng ký:
+In a core configuration already containing an environment/`DataSource`, register:
 
 ```xml
 <mappers>
@@ -415,9 +415,9 @@ Trong cấu hình core đã có environment/DataSource, đăng ký:
 </mappers>
 ```
 
-Các tham số nullable quan trọng đã có kiểu cục bộ. Không cần đổi toàn cục `jdbcTypeForNull` chỉ để ví dụ này dựa vào một mã kiểu chung cho mọi cột.
+Key nullable parameters already specify local types. There is no need to change `jdbcTypeForNull` globally just so this example relies on one shared fallback type for every column.
 
-### 7.5. Insert có null và đọc lại
+### 7.5. Inserting with Null and Reading Back
 
 ```java
 CustomerProfile profile = new CustomerProfile();
@@ -434,14 +434,14 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession(
                 session.getMapper(CustomerProfileMapper.class);
         int inserted = mapper.insert(profile);
         if (inserted != 1) {
-            throw new IllegalStateException("Không insert đúng một hồ sơ");
+            throw new IllegalStateException("Failed to insert exactly one profile");
         }
 
         CustomerProfile stored = mapper.findById(1001L);
         if (stored == null || stored.getNickname() != null
                 || stored.getBirthDate() != null
                 || stored.getCreditLimit() != null) {
-            throw new IllegalStateException("Kết quả null không đúng hợp đồng");
+            throw new IllegalStateException("Null result does not match contract");
         }
 
         session.commit();
@@ -452,11 +452,11 @@ try (org.apache.ibatis.session.SqlSession session = factory.openSession(
 }
 ```
 
-`factory` là factory đã được ứng dụng tạo. ID `1001` cần chưa tồn tại trong lần thử. Ví dụ đọc trong cùng giao dịch để kiểm tra dữ liệu đã được ghi; khi cần xác minh dữ liệu sau commit từ một kết nối khác, thiết kế thêm bước đọc bằng session mới.
+`factory` is a factory constructed by the application. ID `1001` must not already exist during the test. The example reads within the same transaction to inspect written data; when verifying committed data from another connection, add a separate read step with a new session.
 
-Ví dụ chọn executor SIMPLE để số dòng cập nhật có ý nghĩa ngay tại lời gọi. Với BATCH, cần xác minh ở thời điểm flush/commit thích hợp.
+The example picks the `SIMPLE` executor so the affected row count is immediately meaningful upon invocation. With `BATCH`, inspect counts at the appropriate flush/commit point.
 
-### 7.6. Xóa giá trị tùy chọn bằng null
+### 7.6. Clearing Optional Values with Null
 
 ```java
 int changed = mapper.updateOptionalFields(
@@ -466,43 +466,43 @@ int changed = mapper.updateOptionalFields(
         null);
 ```
 
-Theo hợp đồng, nickname và credit limit được gán NULL; ngày sinh giữ giá trị được truyền vào. Nếu ý định là chỉ đổi nickname mà giữ nguyên các trường khác, dùng một API chuyên biệt hoặc mô hình PATCH, không truyền null đại diện cho giữ nguyên vào phương thức này.
+Per the contract, `nickname` and `credit_limit` are set to `NULL`, while `birth_date` takes the supplied value. If the intent is to change only `nickname` while leaving other fields intact, use a dedicated API or a `PATCH` model rather than passing `null` to mean "unchanged" into this method.
 
-Lời gọi thay đổi dữ liệu vẫn cần ranh giới giao dịch phù hợp. Binding đúng không đồng nghĩa đã commit hoặc bỏ qua được ràng buộc của database.
+Write calls still require an appropriate transaction boundary. Proper binding does not commit automatically or bypass database constraints.
 
-## 8. Phân biệt gán NULL, giữ nguyên và giá trị mặc định
+## 8. Distinguishing Assigning NULL, Leaving Unchanged, and Default Values
 
-### 8.1. Bỏ cột khỏi INSERT khác truyền NULL
+### 8.1. Omitting a Column from INSERT Differs from Passing NULL
 
-Với cột `note` có mặc định ở schema ví dụ:
+For the `note` column with a default in the example schema:
 
 ```sql
--- Không chỉ định note: database có thể áp dụng mặc định đã khai báo.
+-- Omit note: database can apply the declared default.
 INSERT INTO customer_profile (id, display_name)
-VALUES (2001, 'Hồ sơ A');
+VALUES (2001, 'Profile A');
 
--- Chỉ định rõ SQL NULL: đây là một giá trị được gửi cho cột.
+-- Explicitly pass SQL NULL: this is a value sent for the column.
 INSERT INTO customer_profile (id, display_name, note)
-VALUES (2002, 'Hồ sơ B', NULL);
+VALUES (2002, 'Profile B', NULL);
 ```
 
-Trong PostgreSQL của ví dụ, hồ sơ A nhận mặc định, hồ sơ B có note NULL. Không kỳ vọng `jdbcType=VARCHAR` hoặc `jdbcTypeForNull=NULL` tự kích hoạt default thay cho giá trị NULL được gửi.
+In this PostgreSQL example, Profile A receives the default, while Profile B gets `note = NULL`. Do not expect `jdbcType=VARCHAR` or `jdbcTypeForNull=NULL` to activate the default instead of sending `NULL`.
 
-Từ khóa SQL `DEFAULT` cũng không phải một String để truyền qua `#{note}`. Ràng buộc chuỗi `"DEFAULT"` là gửi dữ liệu chuỗi; muốn dùng từ khóa phải thiết kế câu SQL tương ứng.
+Nor is the SQL keyword `DEFAULT` a `String` to pass via `#{note}`. Binding the string `"DEFAULT"` sends string data; using the keyword requires writing the corresponding SQL syntax.
 
-### 8.2. PATCH cần trạng thái hiện diện
+### 8.2. PATCH Needs Presence State
 
-Một trường nullable đơn không biểu diễn đầy đủ ba ý định:
+A single nullable field cannot fully express three intents:
 
-| Đầu vào có trường không? | Giá trị | Ý định |
+| Field Present in Input? | Value | Intent |
 | --- | --- | --- |
-| Không | Không áp dụng | Giữ nguyên dữ liệu |
-| Có | null | Gán SQL NULL |
-| Có | Khác null | Gán giá trị mới |
+| No | N/A | Keep existing data |
+| Yes | `null` | Assign SQL `NULL` |
+| Yes | Non-null | Assign new value |
 
-Có thể dùng DTO chứa cờ như `nicknameSpecified`, `birthDateSpecified`, kèm các giá trị nullable. Lớp đọc request cần giữ được thông tin hiện diện khi chuyển sang DTO.
+You can use a DTO with flags such as `nicknameSpecified` and `birthDateSpecified` alongside nullable values. The request-parsing layer must preserve presence information when populating the DTO.
 
-Một fragment XML thay thế có thể là:
+An alternative XML fragment could be:
 
 ```xml
 <update id="patchOptionalFields">
@@ -519,141 +519,141 @@ Một fragment XML thay thế có thể là:
 </update>
 ```
 
-Đoạn này giả định có hợp đồng Mapper với tham số `id`, `patch` và DTO có các getter tương ứng. Trước khi gọi, service phải bảo đảm patch tồn tại và có ít nhất một cờ cập nhật; nếu không, `<set>` không tạo được mệnh đề SET hữu dụng. Có thể từ chối hoặc xử lý no-op ở service theo hợp đồng ứng dụng.
+This snippet assumes a Mapper contract with parameters `id` and `patch` and a DTO with matching getters. Before calling, the service must ensure `patch` exists and at least one update flag is set; otherwise `<set>` produces no usable `SET` clause. The service can reject empty patches or treat them as a no-op per application contract.
 
-Không dùng điều kiện `patch.nickname != null` nếu API cần khả năng xóa nickname. Điều kiện đó chỉ chọn giá trị khác null và làm mất ý định gán NULL.
+Do not use `patch.nickname != null` if the API needs the ability to clear `nickname`. That condition only selects non-null values and loses the intent to assign `NULL`.
 
-### 8.3. COALESCE là quyết định ngữ nghĩa
+### 8.3. COALESCE Is a Semantic Decision
 
 ```sql
 SET nickname = COALESCE(?, nickname)
 ```
 
-Cách viết này mang nghĩa giá trị null thì giữ nickname cũ. Nó phù hợp nếu đó là hợp đồng mong muốn, nhưng không còn biểu diễn thao tác xóa nickname bằng null.
+This means a `null` value retains the old `nickname`. That fits if it is the desired contract, but it can no longer express clearing `nickname` to `NULL`.
 
-Tương tự, thay NULL bằng một chuỗi giả trong cả hai vế so sánh có thể làm hai trạng thái khác nhau trở thành như nhau. Không dùng `COALESCE` chỉ để che việc chưa quyết định ý nghĩa của null.
+Similarly, substituting `NULL` with a dummy string on both sides of a comparison can make two distinct states appear identical. Do not use `COALESCE` just to mask an undecided `null` contract.
 
-## 9. TypeHandler tùy biến và kiểu riêng của database
+## 9. Custom TypeHandlers and Database-Specific Types
 
-### 9.1. Null không đi qua setNonNullParameter
+### 9.1. Null Does Not Pass Through setNonNullParameter
 
-Nếu handler kế thừa `BaseTypeHandler`, phần triển khai `setNonNullParameter(...)` chỉ xử lý giá trị khác null theo đường chuẩn. Viết thêm kiểm tra null bên trong phương thức đó không tự sửa nhánh null mà lớp cơ sở đã xử lý trước.
+If a handler extends `BaseTypeHandler`, `setNonNullParameter(...)` only runs for non-null values on the standard path. Adding a `null` check inside that method will not fix the `null` path that the base class already handles beforehand.
 
-Nếu driver hoặc kiểu dữ liệu cần thao tác đặc biệt khi null, cần xem metadata `jdbcType` và đường xử lý null của handler ở API phù hợp. Không chỉ sửa đoạn chuyển đổi giá trị khác null rồi kết luận đã hỗ trợ cả hai trường hợp.
+If a driver or type requires special handling on `null`, check `jdbcType` metadata and the handler's `null` path in the appropriate API. Do not fix only the non-null conversion branch and assume both cases are covered.
 
-### 9.2. OTHER không tự mô tả mọi kiểu riêng
+### 9.2. OTHER Does Not Automatically Describe Every Custom Type
 
-Kiểu UUID, JSON, array hoặc kiểu người dùng định nghĩa có thể cần object mang thông tin loại riêng, API JDBC cụ thể hoặc handler do ứng dụng cung cấp.
+Types like UUID, JSON, arrays, or user-defined types may require specialized typed objects, specific JDBC APIs, or application-provided handlers.
 
-Chỉ đặt `jdbcType=OTHER` không bảo đảm mọi kiểu đó đều được gửi đúng. Tên kiểu trong DDL, kiểu Java, handler, mã JDBC và hành vi driver phải khớp với nhau.
+Merely specifying `jdbcType=OTHER` does not guarantee all of them are transmitted properly. DDL type, Java type, handler, JDBC type code, and driver behavior must all align.
 
-Với một kiểu đặc thù, xác định rõ cả hai đường:
+For a specialized type, define both paths clearly:
 
-- Giá trị có dữ liệu được gửi bằng API và biểu diễn nào.
-- Giá trị null được gửi bằng kiểu hoặc cơ chế nào mà driver chấp nhận.
+- Which API and representation send a populated value.
+- Which type or mechanism sends `null` in a way the driver accepts.
 
-Đăng ký handler ở đúng Configuration trước khi sử dụng. Nếu nhiều factory dùng driver khác nhau, đánh giá tính phù hợp cho từng nguồn dữ liệu thay vì coi một handler là giải pháp toàn cục mặc định.
+Register the handler on the right `Configuration` before use. When multiple factories use different drivers, evaluate suitability per data source rather than treating one handler as a universal global default.
 
-## 10. Đọc SQL NULL về Java
+## 10. Reading SQL NULL Back into Java
 
-Bài học tập trung vào tham số, nhưng chiều đọc cũng cần hợp đồng nhất quán. Với JDBC, getter kiểu nguyên thủy như `getInt` cần xét `wasNull()` để phân biệt SQL NULL với giá trị zero:
+This lesson focuses on parameters, but the read direction also needs a consistent contract. In JDBC, primitive getters like `getInt` require checking `wasNull()` to distinguish SQL `NULL` from zero:
 
 ```java
 int raw = resultSet.getInt("optional_count");
 Integer value = resultSet.wasNull() ? null : raw;
 ```
 
-Các handler dựng sẵn thích hợp của MyBatis xử lý việc đọc null theo kiểu tương ứng. Khi viết handler riêng, cần kiểm tra chiều đọc bên cạnh chiều ghi.
+MyBatis's built-in handlers handle reading `null` properly for their respective types. When writing a custom handler, test the read direction alongside the write direction.
 
-Chọn wrapper hoặc kiểu tham chiếu cho thuộc tính nullable. Nếu đặt một cột nullable vào primitive, dữ liệu không có giá trị có thể bị che bởi giá trị khởi tạo mặc định hoặc gây vấn đề tùy đường ánh xạ; đó không phải một mô hình giữ nguyên thông tin null.
+Choose wrapper or reference types for nullable properties. Mapping a nullable column into a primitive can hide missing values behind default initial values or cause issues depending on the mapping path; it is not a model that preserves `null` fidelity.
 
-`callSettersOnNulls` là setting liên quan việc gọi setter/ghi giá trị null khi ánh xạ kết quả. Nó không điều khiển `PreparedStatement.setNull` của tham số đầu vào và không thay thế `jdbcTypeForNull`.
+`callSettersOnNulls` controls invoking setters / setting `null` entries when mapping results. It does not control `PreparedStatement.setNull` for input parameters and does not replace `jdbcTypeForNull`.
 
-Một kết quả truy vấn không có dòng cũng khác với một dòng tồn tại nhưng một cột là NULL. Trong ví dụ, `findById` có thể trả đối tượng với nickname null; nếu không có ID thì không có hồ sơ để đọc. Đừng gộp hai tình huống đó vào cùng một ý nghĩa nghiệp vụ.
+A query returning zero rows also differs from a row that exists with a `NULL` column. In the example, `findById` may return an object whose `nickname` is `null`; if no matching ID exists, there is no profile to read. Do not conflate those two business meanings.
 
-## 11. Chẩn đoán lỗi theo đúng tầng
+## 11. Diagnosing Errors at the Right Layer
 
-### 11.1. Bắt đầu từ statement và vị trí tham số
+### 11.1. Start from the Statement and Parameter Position
 
-Ghi nhận statement ID, vị trí tham số được báo lỗi, đường dẫn property, kiểu Java đã biết và jdbcType được khai báo. Đối chiếu SQL đã xử lý động vì thứ tự placeholder có thể thay đổi theo đầu vào.
+Record the statement ID, failing parameter index, property path, known Java type, and declared `jdbcType`. Inspect the dynamically generated SQL because placeholder order can shift depending on input.
 
-Đừng chỉ nhìn cột thứ ba trong danh sách INSERT rồi mặc định nó luôn tương ứng tham số thứ ba trong mọi statement khác. Một giá trị có thể được dùng nhiều lần; nhánh SQL động cũng có thể thêm/bớt placeholder.
+Do not simply look at the third column in an `INSERT` list and assume it always corresponds to parameter 3 across other statements. One value can be reused multiple times, and dynamic branches can add or remove placeholders.
 
-### 11.2. Phân biệt null thật với không tìm được giá trị
+### 11.2. Distinguish True Null from an Unresolved Value
 
-Một khóa có tồn tại và mang giá trị null khác với một tên tham số không tồn tại. Ví dụ XML viết `#{profile.nickname}` nhưng đối tượng gốc không có lớp bọc `profile` là lỗi binding.
+A key that exists with a `null` value differs from a parameter name that does not exist. For example, XML writing `#{profile.nickname}` when the root object has no `profile` wrapper is a binding error.
 
-Đổi `jdbcTypeForNull` không sửa tên `@Param`, getter thiếu hoặc đường dẫn tham số sai. Cần giải quyết được đúng giá trị trước khi chọn kiểu để gửi null.
+Changing `jdbcTypeForNull` will not fix a `@Param` name, a missing getter, or a wrong parameter path. You must resolve the right value before choosing the type used to bind `null`.
 
-### 11.3. Bảng khoanh vùng
+### 11.3. Isolation Table
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| Chỉ lỗi khi giá trị null | jdbcType tại mapping và kiểu dự phòng | Khai báo kiểu cụ thể, xác minh với driver |
-| Thông báo có mã kiểu 1111 | Có đang dùng `Types.OTHER` không | Đối chiếu nhu cầu kiểu cột và handler |
-| Parameter hoặc getter không tồn tại | Hình dạng đầu vào, @Param, đường dẫn | Sửa hợp đồng binding |
-| Ràng buộc NOT NULL bị vi phạm | Null có được phép ở cột và nghiệp vụ không | Sửa validation hoặc thiết kế dữ liệu |
-| Không có kết quả khi truyền null vào dấu bằng | Ngữ nghĩa SQL NULL | Chọn `IS NULL`, bỏ điều kiện hoặc từ chối đầu vào |
-| Nhập null nhưng dữ liệu cũ vẫn còn | SQL dùng COALESCE hoặc bỏ trường khi null | Xem hợp đồng cập nhật/PATCH |
-| Mong default nhưng nhận NULL | INSERT đã gửi rõ NULL cho cột | Bỏ cột hoặc dùng SQL default theo thiết kế |
-| Null số/ngày lỗi sau khi đặt global VARCHAR | Kiểu dự phòng không phù hợp mọi cột | Khai báo kiểu tại từng mapping cần thiết |
-| Non-null của kiểu riêng chạy nhưng null lỗi | Handler chỉ xử lý đường non-null | Kiểm tra riêng nhánh null và API driver |
-| Đọc null thành zero/false ngoài dự kiến | Thuộc tính primitive hoặc handler đọc | Giữ kiểu nullable và xử lý wasNull phù hợp |
+| Fails only when value is `null` | `jdbcType` on mapping and fallback type | Declare explicit type and verify with driver |
+| Error mentions type code `1111` | Is `Types.OTHER` being used? | Compare column type requirements and handler |
+| Parameter or getter not found | Input shape, `@Param`, paths | Fix the binding contract |
+| `NOT NULL` constraint violated | Is `null` allowed by column and business rules? | Fix validation or data design |
+| No results when passing `null` to equality | SQL `NULL` semantics | Use `IS NULL`, omit filter, or reject input |
+| Passed `null`, yet old data remains | SQL uses `COALESCE` or omits field on `null` | Review update/`PATCH` contract |
+| Expected default, got `NULL` | `INSERT` explicitly sent `NULL` for the column | Omit the column or use SQL `DEFAULT` per design |
+| Number/date `null`s fail after setting global `VARCHAR` | Global fallback does not fit every column | Declare types per mapping as needed |
+| Custom type works non-null, fails on `null` | Handler only handles non-null path | Inspect `null` branch and driver API separately |
+| Reads `NULL` as zero/`false` unexpectedly | Primitive property or read handler | Keep nullable type and handle `wasNull` properly |
 
-Đọc cả chuỗi nguyên nhân của ngoại lệ. MyBatis có thể bọc lỗi JDBC hoặc lỗi ánh xạ bằng ngoại lệ ở lớp ngoài; thông báo đầu tiên chưa đủ để xác định root cause.
+Read the full exception cause chain. MyBatis may wrap a JDBC or mapping error in an outer exception; the top-level message alone is rarely enough to pinpoint the root cause.
 
-Không ghi thông tin xác thực hoặc toàn bộ hồ sơ vào log để tìm lỗi kiểu null. Metadata statement, tên tham số, kiểu và trạng thái có/không có giá trị thường đủ cho bước khoanh vùng đầu tiên.
+Do not log credentials or full user profiles just to debug a `null` type error. Statement metadata, parameter names, types, and presence/absence flags are usually enough for initial isolation.
 
-## 12. Cấu hình trong Spring Boot và nhiều driver
+## 12. Configuration in Spring Boot and Multiple Drivers
 
-Với MyBatis starter phù hợp, một thuộc tính tương ứng có thể được biểu diễn như sau:
+With a compatible MyBatis starter, the corresponding property can be expressed as:
 
 ```properties
 mybatis.configuration.jdbc-type-for-null=OTHER
 ```
 
-Giá trị trên minh họa vị trí cấu hình, không phải đề xuất rằng mọi driver nên dùng OTHER. Khi sử dụng `config-location`, đặt setting trong nguồn cấu hình đã chọn và tránh cấu hình chồng lấn tùy ý với `mybatis.configuration.*`.
+That value illustrates the configuration key, not a recommendation that every driver should use `OTHER`. When using `config-location`, place settings in your chosen configuration source and avoid conflicting overlaps with `mybatis.configuration.*`.
 
-Spring quản lý DataSource và giao dịch không xóa yêu cầu về kiểu tham số JDBC. Mapper bean vẫn đi qua handler và driver thực tế.
+Spring managing the `DataSource` and transactions does not remove JDBC parameter-type requirements. Mapper beans still execute through actual handlers and drivers.
 
-Với nhiều factory tự cấu hình, cần xác nhận setting cuối cùng trên đúng factory:
+With multiple manually configured factories, verify the effective setting on the exact factory:
 
 ```java
 System.out.println(factory.getConfiguration().getJdbcTypeForNull());
 ```
 
-Giá trị này chỉ là kiểu dự phòng. Muốn biết một tham số cụ thể sẽ dùng kiểu nào, còn phải xem parameter mapping của statement và handler tương ứng.
+This value is only the fallback. To see which type a specific parameter uses, inspect the statement's parameter mapping and corresponding handler.
 
-Nếu môi trường kiểm thử dùng một database/driver khác production, việc null chạy được ở kiểm thử chưa chứng minh production cũng chấp nhận cùng kiểu JDBC. Chọn các trường hợp kiểm tra với driver mục tiêu cho những đường dữ liệu quan trọng.
+If your test environment uses a different database or driver than production, `null` succeeding in tests does not prove production accepts the same JDBC type. Run test cases against the target driver for critical data paths.
 
-## 13. Ma trận kiểm tra hành vi
+## 13. Behavior Test Matrix
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Chuỗi có dữ liệu, có dấu tiếng Việt | Ghi/đọc đúng nội dung |
-| Chuỗi null ở cột nullable | Driver chấp nhận và dữ liệu lưu là NULL |
-| Chuỗi rỗng | Có hành vi đúng theo database và hợp đồng |
-| Ngày có dữ liệu và ngày null | Handler cùng kiểu DATE xử lý cả hai đường |
-| Số thập phân có dữ liệu và null | Giữ đúng giá trị, scale mong muốn và thông tin thiếu giá trị |
-| Null ở cột NOT NULL | Được từ chối tại lớp phù hợp, không che thành dữ liệu giả |
-| Bộ lọc null | Tìm NULL, bỏ qua hoặc báo lỗi đúng hợp đồng |
-| PATCH thiếu trường so với trường null | Giữ nguyên và xóa dữ liệu được phân biệt |
-| Insert bỏ cột so với truyền NULL | Default và NULL đúng thiết kế |
-| Batch có phần tử null xen kẽ | Flush/commit và từng binding hoạt động đúng |
-| Kiểu đặc thù | Handler xử lý cả null lẫn non-null trên driver thật |
+| Populated string with Vietnamese diacritics | Written and read intact |
+| `null` string in nullable column | Driver accepts it and stores `NULL` |
+| Empty string | Behaves according to target database and contract |
+| Populated date and `null` date | Handler with `DATE` type handles both paths |
+| Populated decimal and `null` decimal | Preserves value, desired scale, and absence info |
+| `null` in `NOT NULL` column | Rejected at the right layer, not masked with dummy data |
+| `null` filter | Searches `NULL`, omits filter, or raises error per contract |
+| `PATCH` missing field vs. `null` field | Preserving and clearing data are clearly distinguished |
+| `INSERT` omitting column vs. passing `NULL` | Default value and `NULL` match design |
+| Batch with interleaved `null` elements | Flush/commit and every binding succeed |
+| Custom type | Handler handles both `null` and non-null on real driver |
 
-Với batch, có thể thử cả thứ tự phần tử đầu null và phần tử đầu khác null. Mục tiêu là xác minh handler và đường chuẩn bị statement trong cấu hình thực tế, không suy luận rằng một lần chạy thành công đại diện cho mọi thứ tự dữ liệu.
+For batches, test both cases where the first element is `null` and where the first element is non-null. The goal is verifying handler and statement-preparation paths under real configuration, rather than assuming one successful ordering covers all orderings.
 
-Mock Mapper có thể xác nhận service truyền null đúng ý định, nhưng không chứng minh JDBC driver nhận mã kiểu đã chọn. Ngược lại, một bài kiểm tra JDBC chỉ chứng minh binding chưa đủ để xác nhận hợp đồng PATCH hay validation của service.
+Mocking the Mapper confirms the service passes `null` as intended, but does not prove the JDBC driver accepts the chosen type code. Conversely, a JDBC-only test proving binding works is insufficient to verify a `PATCH` contract or service validation.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Áp dụng ví dụ trên database thử nghiệm. Insert một hồ sơ có nickname, birth date, credit limit đều null rồi đọc lại để xác nhận ba giá trị được giữ là null.
-2. Thực hiện cùng statement với giá trị khác null, sau đó thay từng trường về null. Giải thích vì sao hai đường handler/JDBC cần được kiểm tra riêng.
-3. So sánh `findByNickname(null)` với một truy vấn thiết kế null là bỏ qua bộ lọc. Viết rõ hai SQL và hai tập kết quả mong đợi.
-4. Đối chiếu INSERT bỏ cột note với INSERT truyền note NULL. Giải thích vì sao đổi jdbcType không thay đổi quy tắc default.
-5. Thiết kế DTO PATCH có trạng thái hiện diện và giá trị nullable. Bảo đảm yêu cầu không có trường cập nhật được xử lý trước khi tạo SET rỗng.
-6. Chọn một tham số nullable chưa khai báo jdbcType, xem kiểu dự phòng của factory và xác minh với driver mục tiêu. Sau đó khai báo cục bộ kiểu phù hợp và đối chiếu hành vi.
-7. Với handler tùy biến, chỉ ra đường xử lý null nằm ở đâu và vì sao thêm if-null trong `setNonNullParameter` chưa phải giải pháp đầy đủ.
+1. Apply the example on a test database. Insert a profile where `nickname`, `birth_date`, and `credit_limit` are all `null`, then read it back to confirm all three stay `null`.
+2. Run the same statement with non-null values, then change each field to `null` one by one. Explain why both handler/JDBC paths must be tested separately.
+3. Compare `findByNickname(null)` with a query designed so `null` omits the filter. Write out both SQL statements and both expected result sets.
+4. Contrast an `INSERT` omitting the `note` column with an `INSERT` passing `note = NULL`. Explain why changing `jdbcType` does not change default-value rules.
+5. Design a `PATCH` DTO with presence flags and nullable values. Ensure requests with no fields to update are handled before generating an empty `SET`.
+6. Pick a nullable parameter without `jdbcType`, check the factory's fallback type, and verify with the target driver. Then declare an appropriate local type and compare behavior.
+7. For a custom handler, identify where `null` handling lives and explain why adding an `if (parameter == null)` inside `setNonNullParameter` is not a complete solution.
 
-Bài làm đạt yêu cầu khi bạn mô tả được ý nghĩa nghiệp vụ của null, parameter mapping dùng kiểu JDBC nào, driver nhận lệnh ràng buộc gì và dữ liệu được đọc lại ra sao. Bốn điểm đó giúp xử lý null nhất quán khi tiếp tục học SQL động, TypeHandler, giao dịch và batch.
+Your work is solid when you can state the business meaning of `null`, which JDBC type the parameter mapping uses, what bind call the driver receives, and how the data reads back. Those four points keep `null` handling consistent as you move into dynamic SQL, `TypeHandler`s, transactions, and batching.

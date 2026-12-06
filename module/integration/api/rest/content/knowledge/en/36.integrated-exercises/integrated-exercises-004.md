@@ -1,21 +1,21 @@
-# Triển khai POST, PUT, PATCH, DELETE đúng ngữ nghĩa đã chọn
+# Implementing POST, PUT, PATCH, and DELETE According to Chosen Semantics
 
-Một REST API có thể trả đúng mã `200` nhưng vẫn làm người dùng mất dữ liệu nếu xem `PUT` là “chỉnh vài trường”, dùng `PATCH` để thay toàn bộ resource, tạo bản ghi trùng khi retry `POST` hoặc xóa dữ liệu mà không kiểm tra phiên bản. Bài thực hành này yêu cầu người học **chọn và thực thi nhất quán ngữ nghĩa của từng phương thức**, từ hợp đồng URI, request/response đến concurrency, idempotency và kiểm thử.
+A REST API can return `200` and still cause data loss if `PUT` is treated as "edit a few fields," `PATCH` replaces the whole resource, `POST` retries create duplicate records, or resources are deleted without version checks. This exercise requires learners to **choose and consistently enforce the semantics of each method**, covering URI contracts, requests/responses, concurrency, idempotency, and testing.
 
-Đây là bài thuộc chương **Thực hành tổng hợp** của module `INTEGRATION_API_REST`. Ta áp dụng thiết kế resource, URI, phương thức và mã trạng thái HTTP, hợp đồng JSON, ETag, idempotency, xử lý lỗi theo Problem Details và kiểm thử với Java/Spring Boot. Các quyết định đều được viết rõ để có thể kiểm tra bằng `curl` và chuyển sang OpenAPI. Nếu triển khai bằng framework khác, hãy giữ nguyên các cam kết về hành vi HTTP.
+This exercise belongs to the **Integrated Exercises** chapter of module `INTEGRATION_API_REST`. We apply resource design, URIs, HTTP methods and status codes, JSON contracts, ETags, idempotency, Problem Details error handling, and testing with Java/Spring Boot. All decisions are explicitly stated so they can be verified with `curl` and translated into OpenAPI. If implementing in another framework, preserve the same HTTP behavioral commitments.
 
-## 1. Đề bài và kết quả cần đạt
+## 1. Problem Statement and Expected Outcomes
 
-Xây dựng API quản lý công việc trong một dự án. Resource được chọn là `task`; collection của dự án mẫu có URI:
+Build a task management API within a project. The chosen resource is `task`; the sample project's collection URIs are:
 
 ```text
 /v1/projects/p-1/tasks
 /v1/projects/p-1/tasks/{taskId}
 ```
 
-Để tập trung vào HTTP, server demo chỉ có dự án `p-1`, lưu dữ liệu trong bộ nhớ, chạy một JVM và không bật xác thực. Trong production, mỗi dự án phải được kiểm tra quyền truy cập; ID, trạng thái và idempotency phải được lưu bền vững.
+To focus on HTTP, the demo server only has project `p-1`, stores data in memory, runs in a single JVM, and has authentication disabled. In production, every project must enforce access control; IDs, states, and idempotency records must be durably persisted.
 
-Một task có representation:
+A task has the following representation:
 
 ```json
 {
@@ -26,46 +26,46 @@ Một task có representation:
 }
 ```
 
-`id` do server cấp và **không cho phép thay qua PUT/PATCH**. `title` là chuỗi không rỗng sau khi trim, tối đa 120 ký tự; `done` là boolean bắt buộc trong create/replace; `description` là chuỗi tùy chọn, có thể vắng mặt. Nếu không có `description`, response cũng bỏ trường này.
+`id` is server-assigned and **cannot be changed via PUT/PATCH**. `title` is a non-empty string after trimming, up to 120 characters; `done` is a required boolean in create/replace; `description` is an optional string that may be omitted. When `description` is absent, the response omits the field as well.
 
-Người học cần triển khai và xác minh:
+Learners must implement and verify:
 
-- `POST` để **tạo mới trong collection**, server sinh ID; yêu cầu `Idempotency-Key` và trả `201 Created`, `Location` cùng representation.
-- `PUT` lên URI task **đã tồn tại** để **thay toàn bộ những trường có thể sửa**; không cho tạo mới qua PUT theo hợp đồng của bài. Trường tùy chọn không gửi sẽ được xóa khỏi representation. Kết quả là `200 OK` với representation mới.
-- `PATCH` với `Content-Type: application/merge-patch+json` theo một tập field được hỗ trợ để **chỉnh một phần**. Giá trị `null` ở `description` nghĩa là xóa trường đó. Kết quả là `200 OK` với representation mới.
-- `DELETE` để **xóa task chưa hoàn thành**; task đã hoàn thành bị từ chối với `409 Conflict` theo quy tắc nghiệp vụ của bài. Xóa thành công trả `204 No Content`.
-- `PUT`, `PATCH`, `DELETE` bắt buộc gửi strong `ETag` bằng `If-Match`. Thiếu điều kiện trả `428 Precondition Required`, điều kiện cũ trả `412 Precondition Failed`.
+- `POST` to **create a new item in the collection**, with server-generated ID; requires `Idempotency-Key` and returns `201 Created`, `Location`, and the representation.
+- `PUT` on an **existing** task URI to **replace all writable fields**; creating via PUT is disallowed by this exercise's contract. Omitted optional fields are removed from the representation. Returns `200 OK` with the new representation.
+- `PATCH` with `Content-Type: application/merge-patch+json` on supported fields for **partial updates**. A `null` value for `description` deletes that field. Returns `200 OK` with the new representation.
+- `DELETE` to **delete incomplete tasks**; completed tasks are rejected with `409 Conflict` per this exercise's business rule. Successful deletion returns `204 No Content`.
+- `PUT`, `PATCH`, and `DELETE` require a strong `ETag` via `If-Match`. A missing precondition returns `428 Precondition Required`, and a stale precondition returns `412 Precondition Failed`.
 
-Bài có chủ đích dùng **cập nhật có điều kiện** để tránh ghi đè thay đổi của client khác. Tất cả ví dụ HTTP và mã Java dưới đây là một hợp đồng thống nhất; trong hệ thống thực cần bổ sung auth, database và các bảo vệ vận hành.
+This exercise intentionally uses **conditional updates** to prevent overwriting another client's changes. All HTTP examples and Java code below form one unified contract; a real system needs authentication, a database, and operational safeguards.
 
-## 2. Chốt hợp đồng trước khi viết controller
+## 2. Finalizing the Contract Before Writing the Controller
 
-| Operation | Request và URI | Thành công | Không thành công đáng chú ý |
+| Operation | Request and URI | Success | Notable failures |
 | --- | --- | --- | --- |
-| Đọc task | `GET /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `404` nếu không tồn tại |
-| Tạo task | `POST /v1/projects/p-1/tasks` | `201`, `Location`, ETag + JSON | `400` đầu vào/key thiếu; `409` key cũ nhưng payload khác |
-| Thay thế | `PUT /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `400` JSON sai; `404` không tồn tại; `428` thiếu `If-Match`; `412` ETag cũ |
-| Chỉnh một phần | `PATCH /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `400` patch sai; `415` media type sai; `428`/`412` điều kiện |
-| Xóa task | `DELETE /v1/projects/p-1/tasks/{id}` | `204`, body rỗng | `404` không tồn tại; `409` task đã `done`; `428`/`412` điều kiện |
+| Read task | `GET /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `404` if not found |
+| Create task | `POST /v1/projects/p-1/tasks` | `201`, `Location`, ETag + JSON | `400` invalid input/missing key; `409` same key with different payload |
+| Replace | `PUT /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `400` invalid JSON; `404` not found; `428` missing `If-Match`; `412` stale ETag |
+| Partial update | `PATCH /v1/projects/p-1/tasks/{id}` | `200`, JSON + ETag | `400` invalid patch; `415` wrong media type; `428`/`412` precondition |
+| Delete task | `DELETE /v1/projects/p-1/tasks/{id}` | `204`, empty body | `404` not found; `409` task already `done`; `428`/`412` precondition |
 
-**Quyết định về PUT:** HTTP cho phép PUT tạo resource tại URI xác định trong một số hợp đồng, nhưng **bài này chọn cập nhật resource đã tồn tại**. Nếu URI chưa có, server trả `404`. Không suy ra mọi API đều buộc PUT phải upsert.
+**Decision on PUT:** HTTP permits PUT to create a resource at a client-specified URI under some contracts, but **this exercise chooses to update existing resources only**. If the URI does not exist, the server returns `404`. Do not assume every API must make PUT an upsert.
 
-**Quyết định về DELETE:** phương thức DELETE là *idempotent về hiệu ứng dự kiến*; gọi lần đầu xóa task trả `204`, gọi tiếp khi task đã biến mất trả `404`. Response status có thể khác giữa các lần gọi mà DELETE vẫn idempotent về trạng thái cuối cùng của resource.
+**Decision on DELETE:** `DELETE` is *idempotent with respect to intended effect*; the first call deletes the task and returns `204`, while a subsequent call when the task is already gone returns `404`. Response status codes may differ across calls while `DELETE` remains idempotent in terms of final resource state.
 
-**Quyết định về PATCH:** body dùng JSON Merge Patch (`application/merge-patch+json`, RFC 7396) trên các thuộc tính có thể sửa. Vì `id` là read-only, một patch chứa `id` hoặc field không biết sẽ nhận `400`. `description: null` xóa trường khỏi representation. `title: null` và `done: null` bị từ chối vì làm hỏng invariant.
+**Decision on PATCH:** The body uses JSON Merge Patch (`application/merge-patch+json`, RFC 7396) over editable properties. Because `id` is read-only, a patch containing `id` or unknown fields returns `400`. `description: null` removes the field from the representation. `title: null` and `done: null` are rejected because they violate invariants.
 
-**Quyết định về idempotency:** `POST` dùng header do hợp đồng API quy định. Cùng key + cùng payload trả lại kết quả tạo lần đầu (trong demo là `201`, body và `Location` cũ); cùng key + payload khác trả `409`. Demo chỉ đảm bảo điều này trong **một tiến trình còn đang chạy**.
+**Decision on idempotency:** `POST` uses the header defined by the API contract. Same key + same payload returns the first creation result (in the demo: `201`, original body, and `Location`); same key + different payload returns `409`. The demo guarantees this only within **a single running process**.
 
-### Idempotency không đồng nghĩa “trả cùng status trong mọi trường hợp”
+### Idempotency Does Not Mean "Always Returning the Same Status"
 
-- `POST` không idempotent theo mặc định; muốn retry an toàn khi tạo resource có thể bổ sung cơ chế idempotency key.
-- `PUT` thay thế resource nên là phương thức idempotent về hiệu ứng dự kiến. Trong demo, gửi lại cùng body trên cùng version sẽ không tăng version; tuy nhiên nếu dùng `If-Match` cũ **sau khi resource đã thay đổi**, server trả `412`.
-- `PATCH` không bắt buộc idempotent theo ngữ nghĩa phương thức; *merge patch với giá trị cố định* thường cho cùng trạng thái cuối nếu không có thay đổi xen kẽ, nhưng client không được suy ra mọi kiểu PATCH đều an toàn để retry.
-- `DELETE` idempotent về hiệu ứng dự kiến, nhưng không bảo đảm lần retry luôn có cùng HTTP status.
+- `POST` is not idempotent by default; to make creation retries safe, an idempotency key mechanism can be added.
+- `PUT` replaces a resource and is therefore idempotent in intended effect. In the demo, resending the same body on the same version does not increment the version; however, using an old `If-Match` **after the resource has changed** causes the server to return `412`.
+- `PATCH` is not guaranteed idempotent by method semantics; *merge patches with fixed values* generally yield the same final state absent intervening changes, but clients must not assume all PATCHes are safe to retry.
+- `DELETE` is idempotent in intended effect, though retries are not guaranteed to return the exact same HTTP status.
 
-## 3. HTTP contract cụ thể cho từng phương thức
+## 3. Specific HTTP Contract per Method
 
-### 3.1. POST tạo task trong collection
+### 3.1. POST to Create a Task in the Collection
 
 ```http
 POST /v1/projects/p-1/tasks HTTP/1.1
@@ -79,7 +79,7 @@ Idempotency-Key: create-task-a1
 }
 ```
 
-Response tạo task đầu tiên trong server mới khởi động:
+Response creating the first task on a freshly started server:
 
 ```http
 HTTP/1.1 201 Created
@@ -95,9 +95,9 @@ Content-Type: application/json
 }
 ```
 
-Client có thể theo `Location` để đọc resource. Không lấy `id` từ body để ghép URI theo quy tắc tự phát nếu server đã công bố `Location`.
+Clients can follow `Location` to read the resource. Do not extract `id` from the body to construct URIs ad hoc when the server publishes `Location`.
 
-### 3.2. PUT thay thế toàn bộ các thuộc tính có thể ghi
+### 3.2. PUT to Replace All Writable Properties
 
 ```http
 PUT /v1/projects/p-1/tasks/t-001 HTTP/1.1
@@ -124,9 +124,9 @@ Content-Type: application/json
 }
 ```
 
-Chú ý `description` đã **biến mất** vì PUT thay thế các thuộc tính có thể ghi, không giữ nguyên những field bỏ qua. Nếu client chỉ muốn đổi `title` mà giữ `description`, nó phải gửi đầy đủ giá trị cũ trong PUT **hoặc** dùng PATCH.
+Notice `description` has **disappeared** because PUT replaces all writable attributes rather than retaining omitted fields. If a client only wants to change `title` while keeping `description`, it must send the full existing value in PUT **or** use PATCH.
 
-### 3.3. PATCH thay đổi đúng trường đã chọn
+### 3.3. PATCH to Update Only Selected Fields
 
 ```http
 PATCH /v1/projects/p-1/tasks/t-001 HTTP/1.1
@@ -150,18 +150,18 @@ Content-Type: application/json
 }
 ```
 
-Một patch như `{"description":"Đã duyệt"}` chỉ bổ sung `description`, giữ nguyên `title` và `done`; `{"description":null}` xóa trường `description`. Empty patch `{}` là no-op, không làm tăng ETag trong demo.
+A patch like `{"description":"Đã duyệt"}` adds `description` while preserving `title` and `done`; `{"description":null}` removes the `description` field. An empty patch `{}` is a no-op and does not increment ETag in the demo.
 
-### 3.4. DELETE và xung đột nghiệp vụ
+### 3.4. DELETE and Business Conflict
 
-Trong bài, task đã hoàn thành không thể xóa. Nếu gửi:
+In this exercise, completed tasks cannot be deleted. Sending:
 
 ```http
 DELETE /v1/projects/p-1/tasks/t-001 HTTP/1.1
 If-Match: "task-t-001-v3"
 ```
 
-Server trả:
+The server returns:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -175,11 +175,11 @@ Content-Type: application/problem+json
 }
 ```
 
-Để minh họa xóa thành công, tạo task khác chưa hoàn thành, lấy ETag của nó rồi DELETE. Response thành công là `204 No Content` **không có body**; yêu cầu DELETE lặp lại sẽ trả `404` vì resource đã không còn.
+To demonstrate successful deletion, create another incomplete task, obtain its ETag, and DELETE it. A successful response is `204 No Content` **with no body**; a repeated DELETE returns `404` because the resource no longer exists.
 
-## 4. Chuẩn bị dự án Spring Boot
+## 4. Setting Up the Spring Boot Project
 
-Dùng Java 21, Maven 3.9+, `curl` và môi trường có thể tải dependency Maven. Tạo hai file:
+Use Java 21, Maven 3.9+, `curl`, and an environment able to download Maven dependencies. Create two files:
 
 ```text
 rest-methods-lab/
@@ -187,7 +187,7 @@ rest-methods-lab/
 └── src/main/java/dev/example/lab/RestMethodsApplication.java
 ```
 
-`pom.xml` dùng Spring Boot 3.5.6 và web starter:
+`pom.xml` uses Spring Boot 3.5.6 and the web starter:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,7 +224,7 @@ rest-methods-lab/
 </project>
 ```
 
-Đặt mã dưới đây vào `src/main/java/dev/example/lab/RestMethodsApplication.java`. Một file chứa ứng dụng và controller để giảm thao tác tạo project. `ConcurrentHashMap` và `synchronized` phục vụ minh họa **chỉ trong một JVM**; tuyệt đối không coi đây là cơ chế bảo đảm transaction hoặc idempotency trong hệ thống phân tán.
+Place the following code in `src/main/java/dev/example/lab/RestMethodsApplication.java`. A single file holds the application and controller to reduce setup steps. `ConcurrentHashMap` and `synchronized` are for illustration **within a single JVM only**; never treat them as transaction or idempotency guarantees in a distributed system.
 
 ```java
 package dev.example.lab;
@@ -469,7 +469,7 @@ class TaskController {
                            "If-Match required",
                            "GET the task and send its strong ETag in If-Match");
         }
-        // Demo chỉ chấp nhận đúng một strong ETag, không phân tích list/*.
+        // Demo accepts only a single exact strong ETag, not lists or *.
         if (!etag(task).equals(ifMatch)) {
             return problem(HttpStatus.PRECONDITION_FAILED, "Stale ETag",
                            "The task changed; fetch it and review the changes");
@@ -513,27 +513,27 @@ class TaskController {
 }
 ```
 
-Mã mẫu xử lý dữ liệu bằng `synchronized` nên chỉ bảo đảm chuỗi thao tác kiểm tra ETag rồi ghi trong **một instance**. Khi dùng DB, cần transaction, `@Version` hoặc cập nhật có điều kiện trong SQL. `If-Match` theo RFC 9110 còn có danh sách entity-tag và ký tự `*`; demo **cố tình chỉ chấp nhận một strong ETag**. Không triển khai so sánh ETag như chuỗi đơn giản này cho toàn bộ giao thức trong production.
+The sample code uses `synchronized`, which only protects the read-ETag-then-write sequence within **one instance**. With a DB, use transactions, `@Version`, or conditional SQL updates. Per RFC 9110, `If-Match` also supports lists of entity-tags and `*`; the demo **deliberately accepts only a single strong ETag**. Do not implement naive string equality for full protocol compliance in production.
 
-`TaskInput` cho phép bỏ `description`. Đối với PUT, bỏ trường này nghĩa là thay thế representation bằng phiên bản không có `description`; đối với PATCH, không gửi `description` nghĩa là giữ nguyên. Annotation `@JsonInclude(NON_NULL)` làm field description vắng mặt khi null để phản ánh lựa chọn này trong response.
+`TaskInput` allows omitting `description`. For PUT, omitting this field replaces the representation with a version that lacks `description`; for PATCH, omitting `description` leaves it unchanged. `@JsonInclude(NON_NULL)` omits `description` when null so the response reflects this choice.
 
-Khởi động ứng dụng trong thư mục project:
+Start the application in the project directory:
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 ```
 
-Kiểm tra log cho biết Tomcat đang lắng nghe tại `127.0.0.1:8080`. Giữ tiến trình chạy khi thực hành. Trong production cần TLS, auth, rate limit, phân quyền theo project và kiểm soát dữ liệu đầu vào. Ứng dụng demo chỉ chạy loopback vì không có bảo vệ truy cập.
+Check the logs to confirm Tomcat is listening on `127.0.0.1:8080`. Keep the process running while practicing. Production requires TLS, auth, rate limiting, per-project authorization, and input controls. The demo app binds to loopback only because it has no access protection.
 
-## 5. Chạy lần lượt POST, PUT, PATCH, DELETE bằng curl
+## 5. Running POST, PUT, PATCH, and DELETE Sequentially with curl
 
-Các lệnh sử dụng bash (Linux/macOS, WSL, Git Bash). Trên Windows PowerShell, dùng `curl.exe` và chuyển cách trích dẫn JSON cho shell, hoặc ghi JSON vào file rồi dùng `--data-binary @body.json`. **Điều kiện đầu:** restart server demo để bộ đếm ID bắt đầu từ 1 và các idempotency key chưa được sử dụng.
+The commands use Bash (Linux/macOS, WSL, Git Bash). On Windows PowerShell, use `curl.exe` and adjust JSON quoting for your shell, or write JSON to a file and pass `--data-binary @body.json`. **Prerequisite:** restart the demo server so the ID counter starts at 1 and idempotency keys are unused.
 
 ```bash
 BASE_URL=http://127.0.0.1:8080/v1/projects/p-1/tasks
 ```
 
-### Bước 1 — POST tạo task
+### Step 1 — POST to Create a Task
 
 ```bash
 curl -i -sS -X POST "$BASE_URL" \
@@ -546,9 +546,9 @@ curl -i -sS -X POST "$BASE_URL" \
   }'
 ```
 
-Kỳ vọng `201 Created`, `Location: /v1/projects/p-1/tasks/t-001`, `ETag: "task-t-001-v1"`, body chứa task mới. Khi thay môi trường hoặc chạy sau lần tạo trước đó, **không hardcode ID**: lấy URI trong `Location` trả về.
+Expect `201 Created`, `Location: /v1/projects/p-1/tasks/t-001`, `ETag: "task-t-001-v1"`, and a body containing the new task. In other environments or after previous creations, **do not hardcode the ID**: use the URI returned in `Location`.
 
-### Bước 2 — Replay POST
+### Step 2 — Replay POST
 
 ```bash
 curl -i -sS -X POST "$BASE_URL" \
@@ -557,17 +557,17 @@ curl -i -sS -X POST "$BASE_URL" \
   --data-raw '{"title":"Viết hợp đồng API","description":"Tài liệu hóa request và response","done":false}'
 ```
 
-Kỳ vọng vẫn `201`, cùng `Location` và snapshot ban đầu của task t-001, **không sinh t-002**. Cùng key nhưng body khác phải trả `409 Conflict`. Trong demo, response của idempotency replay là bản đã lưu lúc tạo, ngay cả nếu task được sửa sau này; đây là một quyết định của hợp đồng. Hệ thống production cần lưu key và kết quả an toàn xuyên instance/restart.
+Expect `201` again, the same `Location` and initial snapshot of task `t-001`, **without generating `t-002`**. Reusing the key with a different body must return `409 Conflict`. In the demo, an idempotency replay returns the snapshot saved at creation time, even if the task was later modified; this is a contract decision. Production systems must persist keys and results safely across instances/restarts.
 
-### Bước 3 — GET task và lấy ETag
+### Step 3 — GET the Task and Obtain Its ETag
 
 ```bash
 curl -i -sS "$BASE_URL/t-001"
 ```
 
-Kỳ vọng `200 OK`, ETag v1 và representation gồm `description`. Header `Cache-Control: no-store` không ngăn API phát ETag để phục vụ kiểm tra phiên bản khi cập nhật; không đồng nghĩa cho phép cache nội dung nhạy cảm.
+Expect `200 OK`, ETag v1, and a representation including `description`. `Cache-Control: no-store` does not prevent the API from emitting an ETag for update version checks; it does not mean caching sensitive content is allowed.
 
-### Bước 4 — PUT thay toàn bộ dữ liệu có thể ghi
+### Step 4 — PUT to Replace All Writable Data
 
 ```bash
 curl -i -sS -X PUT "$BASE_URL/t-001" \
@@ -576,9 +576,9 @@ curl -i -sS -X PUT "$BASE_URL/t-001" \
   --data-raw '{"title":"Hoàn thiện hợp đồng API","done":false}'
 ```
 
-Kỳ vọng `200`, ETag v2, `description` **không còn trong JSON**. Khi PUT, field không gửi được xem là không còn trong representation mới theo hợp đồng bài tập.
+Expect `200`, ETag v2, and `description` **no longer in the JSON**. With PUT, omitted fields are absent from the new representation per the exercise contract.
 
-Gửi lại cùng body với **ETag v2**:
+Resend the same body with **ETag v2**:
 
 ```bash
 curl -i -sS -X PUT "$BASE_URL/t-001" \
@@ -587,9 +587,9 @@ curl -i -sS -X PUT "$BASE_URL/t-001" \
   --data-raw '{"title":"Hoàn thiện hợp đồng API","done":false}'
 ```
 
-Kỳ vọng `200` và ETag **vẫn v2** vì trạng thái không đổi. Nếu giữ `If-Match: "task-t-001-v1"`, server sẽ trả `412`: phương thức PUT vẫn idempotent về hiệu ứng dự kiến, nhưng HTTP precondition cũ không còn thỏa.
+Expect `200` and ETag **still v2** because the state did not change. If you keep `If-Match: "task-t-001-v1"`, the server returns `412`: PUT remains idempotent with respect to intended effect, but the stale HTTP precondition is no longer satisfied.
 
-### Bước 5 — PATCH chỉ cập nhật một trường
+### Step 5 — PATCH to Update a Single Field
 
 ```bash
 curl -i -sS -X PATCH "$BASE_URL/t-001" \
@@ -598,18 +598,18 @@ curl -i -sS -X PATCH "$BASE_URL/t-001" \
   --data-raw '{"done":true}'
 ```
 
-Kỳ vọng `200`, ETag v3, `done:true`, title vẫn là “Hoàn thiện hợp đồng API”. Với PATCH, field không gửi giữ nguyên giá trị. `{"description":null}` dùng để xóa description; `{}` là no-op và không tăng version trong demo.
+Expect `200`, ETag v3, `done:true`, and `title` still "Hoàn thiện hợp đồng API". With PATCH, omitted fields retain their values. `{"description":null}` removes description; `{}` is a no-op and does not increment version in the demo.
 
-### Bước 6 — DELETE bị cấm bởi nghiệp vụ
+### Step 6 — DELETE Blocked by Business Rule
 
 ```bash
 curl -i -sS -X DELETE "$BASE_URL/t-001" \
   -H 'If-Match: "task-t-001-v3"'
 ```
 
-Kỳ vọng `409 Conflict` cùng Problem Details có `title: "Completed task cannot be deleted"`. ETag v3 **đúng**, nhưng trạng thái `done:true` không cho phép xóa. Đây là xung đột nghiệp vụ, khác với `412` do ETag cũ.
+Expect `409 Conflict` with Problem Details containing `title: "Completed task cannot be deleted"`. ETag v3 is **valid**, but `done:true` disallows deletion. This is a business conflict, distinct from `412` caused by a stale ETag.
 
-### Bước 7 — Xóa task chưa hoàn thành
+### Step 7 — Delete an Incomplete Task
 
 ```bash
 curl -i -sS -X POST "$BASE_URL" \
@@ -618,7 +618,7 @@ curl -i -sS -X POST "$BASE_URL" \
   --data-raw '{"title":"Dọn dữ liệu mẫu","done":false}'
 ```
 
-Với môi trường vừa khởi động, task mới là `t-002`, ETag `"task-t-002-v1"`. Tiếp tục:
+On a freshly started instance, the new task is `t-002` with ETag `"task-t-002-v1"`. Next:
 
 ```bash
 curl -i -sS -X DELETE "$BASE_URL/t-002" \
@@ -626,44 +626,44 @@ curl -i -sS -X DELETE "$BASE_URL/t-002" \
 curl -i -sS "$BASE_URL/t-002"
 ```
 
-Kỳ vọng DELETE trả `204 No Content` và body rỗng; GET sau đó `404 Not Found`. Gửi DELETE lần nữa lên URI cũ sẽ nhận `404`: hiệu ứng dự kiến vẫn là “resource không còn”, nên không vi phạm tính idempotent của DELETE.
+Expect DELETE to return `204 No Content` with an empty body; the subsequent GET returns `404 Not Found`. Sending DELETE again to the same URI returns `404`: the intended effect remains "resource no longer exists," so it does not violate DELETE idempotency.
 
-## 6. Nhận diện các lỗi và cách khắc phục
+## 6. Recognizing Errors and How to Fix Them
 
-| Tình huống | Mã kỳ vọng | Phân tích |
+| Case | Expected code | Analysis |
 | --- | --- | --- |
-| POST thiếu `Idempotency-Key` | `400` | API yêu cầu khóa để retry tạo mới an toàn |
-| POST lại cùng key nhưng body khác | `409` | Một key chỉ đại diện một ý định tạo mới |
-| PUT/PATCH/DELETE thiếu `If-Match` | `428` | API bắt buộc precondition trước khi ghi |
-| PUT/PATCH/DELETE có ETag cũ | `412` | Bản resource hiện tại đã thay đổi |
-| PUT đến task chưa tồn tại | `404` | Bài chọn PUT chỉ thay thế resource hiện có |
-| PATCH dùng `Content-Type: application/json` | `415` | Endpoint chọn `application/merge-patch+json` |
-| PATCH có `id` hoặc field không biết | `400` | Từ chối field read-only/không được hỗ trợ |
-| PATCH gửi `{"done":null}` | `400` | Field done bắt buộc là boolean |
-| DELETE task hoàn thành với ETag đúng | `409` | Quy tắc nghiệp vụ không cho xóa |
-| DELETE lặp sau xóa thành công | `404` | Trạng thái cuối không đổi, không xóa thêm |
-| Dự án khác `p-1` hoặc task không nhìn thấy | `404` | Demo chỉ có một project, production cần kiểm tra quyền |
+| POST missing `Idempotency-Key` | `400` | API requires a key for safe creation retries |
+| POST retried with same key, different body | `409` | One key represents one creation intent |
+| PUT/PATCH/DELETE missing `If-Match` | `428` | API requires precondition before writing |
+| PUT/PATCH/DELETE with stale ETag | `412` | Current resource version has changed |
+| PUT to non-existent task | `404` | Exercise chooses PUT to replace existing resources only |
+| PATCH using `Content-Type: application/json` | `415` | Endpoint requires `application/merge-patch+json` |
+| PATCH containing `id` or unknown field | `400` | Rejects read-only/unsupported fields |
+| PATCH sending `{"done":null}` | `400` | `done` field is required boolean |
+| DELETE completed task with valid ETag | `409` | Business rule prohibits deletion |
+| Repeated DELETE after successful deletion | `404` | Final state unchanged; nothing else deleted |
+| Project other than `p-1` or invisible task | `404` | Demo has one project; production must enforce authorization |
 
-Hai request lỗi có thể thử khi task t-001 đang ở v3:
+Two error requests you can try while task `t-001` is at v3:
 
 ```bash
-# Thiếu If-Match -> 428
+# Missing If-Match -> 428
 curl -i -sS -X PUT "$BASE_URL/t-001" \
   -H 'Content-Type: application/json' \
   --data-raw '{"title":"Thử thiếu điều kiện","done":false}'
 
-# ETag đúng nhưng patch payload không hợp lệ -> 400
+# Valid ETag but invalid patch payload -> 400
 curl -i -sS -X PATCH "$BASE_URL/t-001" \
   -H 'Content-Type: application/merge-patch+json' \
   -H 'If-Match: "task-t-001-v3"' \
   --data-raw '{"done":null}'
 ```
 
-Đối với JSON sai cú pháp, Spring có thể tạo `400` **trước khi controller chạy**. Body lỗi do Spring phát sinh mặc định có thể khác Problem Details thủ công; API production cần `@RestControllerAdvice` và hợp đồng lỗi chung nếu muốn thống nhất. Với media type sai, Spring thường tự trả `415`. Không dựa vào một thứ tự ưu tiên cứng giữa các lỗi đầu vào, precondition và resource nếu chưa định nghĩa trong hợp đồng.
+For malformed JSON, Spring may produce `400` **before the controller runs**. Default error bodies generated by Spring may differ from manual Problem Details; a production API needs `@RestControllerAdvice` and a shared error contract for consistency. For wrong media types, Spring usually returns `415` automatically. Do not rely on a rigid evaluation order among input errors, preconditions, and resource lookup unless specified in the contract.
 
-## 7. Kiểm thử hai client sửa cùng resource
+## 7. Testing Two Clients Editing the Same Resource
 
-Đây là tình huống chứng minh giá trị của ETag. A và B cùng GET task tại ETag v1. A thay title bằng PUT và nhận ETag v2; B dùng bản v1 để PATCH done. Nếu server kiểm tra điều kiện đúng, B bị từ chối:
+This scenario proves the value of ETags. A and B both GET the task at ETag v1. A replaces title via PUT and receives ETag v2; B uses v1 to PATCH done. If the server checks preconditions properly, B is rejected:
 
 ```mermaid
 sequenceDiagram
@@ -682,7 +682,7 @@ sequenceDiagram
     API-->>B: 200, ETag v2
 ```
 
-Trong demo, `synchronized` bảo vệ đoạn đọc ETag, kiểm tra rồi cập nhật **trong một JVM**. Trong ứng dụng có nhiều instance, cần transaction và optimistic locking (`@Version` trong JPA) hoặc SQL compare-and-swap:
+In the demo, `synchronized` protects the read-ETag-check-then-update sequence **within a single JVM**. In multi-instance applications, use transactions and optimistic locking (`@Version` in JPA) or SQL compare-and-swap:
 
 ```sql
 UPDATE tasks
@@ -695,11 +695,11 @@ UPDATE tasks
    AND version = :expected_version;
 ```
 
-Chỉ một request có thể cập nhật một row cùng version. `affected_rows = 0` cần phân biệt không tồn tại, stale version hoặc quy tắc nghiệp vụ; ánh xạ `412` khi HTTP `If-Match` đã hết hiệu lực. Đừng tách `SELECT version` và `UPDATE` không điều kiện vì có nguy cơ lost update. ETag là token opaque; client không tự tăng version, xóa dấu nháy hoặc dùng weak ETag `W/"..."` với `If-Match`.
+Only one request can update a row with the same version. `affected_rows = 0` must distinguish non-existence, stale version, or business rules; map to `412` when the HTTP `If-Match` precondition is no longer valid. Never separate `SELECT version` and an unconditional `UPDATE`, as that risks lost updates. ETag is an opaque token; clients must never increment versions themselves, strip quotes, or send weak ETags `W/"..."` in `If-Match`.
 
-## 8. Hợp đồng OpenAPI và lỗi có cấu trúc
+## 8. OpenAPI Contract and Structured Errors
 
-Nên công bố các operation đã chọn bằng OpenAPI 3.1, ghi rõ media type của PATCH, `If-Match`, `Idempotency-Key`, response code, Location và ETag. Trích đoạn minh họa:
+Publish the chosen operations with OpenAPI 3.1, specifying PATCH media type, `If-Match`, `Idempotency-Key`, response codes, Location, and ETag. Illustrative excerpt:
 
 ```yaml
 openapi: 3.1.0
@@ -711,7 +711,7 @@ servers:
 paths:
   /v1/projects/{projectId}/tasks:
     post:
-      summary: Tạo task
+      summary: Create task
       parameters:
         - name: Idempotency-Key
           in: header
@@ -725,17 +725,17 @@ paths:
               $ref: '#/components/schemas/TaskInput'
       responses:
         '201':
-          description: Đã tạo hoặc replay kết quả tạo trước
+          description: Created or replayed previous creation result
           headers:
             Location:
               schema: { type: string }
             ETag:
               schema: { type: string }
-        '400': { description: Request không hợp lệ }
-        '409': { description: Idempotency key xung đột }
+        '400': { description: Invalid request }
+        '409': { description: Idempotency key conflict }
   /v1/projects/{projectId}/tasks/{taskId}:
     put:
-      summary: Thay thế hoàn toàn các trường có thể sửa
+      summary: Replace all editable fields
       parameters:
         - in: header
           name: If-Match
@@ -748,12 +748,12 @@ paths:
             schema:
               $ref: '#/components/schemas/TaskInput'
       responses:
-        '200': { description: Đã thay thế; có ETag mới }
-        '404': { description: Task không tồn tại }
-        '412': { description: ETag cũ }
-        '428': { description: Thiếu If-Match }
+        '200': { description: Replaced; new ETag returned }
+        '404': { description: Task not found }
+        '412': { description: Stale ETag }
+        '428': { description: Missing If-Match }
     patch:
-      summary: JSON Merge Patch các trường cho phép
+      summary: JSON Merge Patch allowed fields
       parameters:
         - in: header
           name: If-Match
@@ -771,24 +771,24 @@ paths:
                 description: { type: [string, 'null'] }
                 done: { type: boolean }
       responses:
-        '200': { description: Đã patch; có ETag mới }
-        '400': { description: Dữ liệu patch sai }
-        '412': { description: ETag cũ }
-        '415': { description: Media type không hỗ trợ }
-        '428': { description: Thiếu If-Match }
+        '200': { description: Patched; new ETag returned }
+        '400': { description: Invalid patch data }
+        '412': { description: Stale ETag }
+        '415': { description: Unsupported media type }
+        '428': { description: Missing If-Match }
     delete:
-      summary: Xóa task chưa hoàn thành
+      summary: Delete incomplete task
       parameters:
         - in: header
           name: If-Match
           required: true
           schema: { type: string }
       responses:
-        '204': { description: Đã xóa }
-        '404': { description: Không tồn tại }
-        '409': { description: Đã hoàn thành, không thể xóa }
-        '412': { description: ETag cũ }
-        '428': { description: Thiếu If-Match }
+        '204': { description: Deleted }
+        '404': { description: Not found }
+        '409': { description: Completed, cannot be deleted }
+        '412': { description: Stale ETag }
+        '428': { description: Missing If-Match }
 components:
   schemas:
     TaskInput:
@@ -800,9 +800,9 @@ components:
         done: { type: boolean }
 ```
 
-Đoạn này là **khung đặc tả**, chưa thay thế OpenAPI đầy đủ: cần bổ sung `GET`, hai path parameter bắt buộc, schema response `Task`, Problem Details, header ETag/Location ở từng response, ví dụ và auth. Trước khi phát hành, phải chạy validator OpenAPI và contract test. Hợp đồng trong code phải thống nhất: Spring/Jackson mặc định có thể bỏ qua field lạ trong DTO của POST/PUT, trong khi PATCH chủ động từ chối field lạ; nếu yêu cầu `additionalProperties: false` thì cần cấu hình hoặc validation để thực sự thực thi chính sách đó.
+This snippet is a **specification skeleton**, not a replacement for a complete OpenAPI spec: add `GET`, the two required path parameters, the `Task` response schema, Problem Details, ETag/Location headers on each response, examples, and auth. Before release, run an OpenAPI validator and contract tests. Code contracts must be consistent: Spring/Jackson by default may ignore unknown fields in POST/PUT DTOs while PATCH explicitly rejects unknown fields; if requiring `additionalProperties: false`, configure or validate so that policy is actually enforced.
 
-Với lỗi, có thể chuẩn hóa `application/problem+json` (RFC 9457):
+For errors, standardize `application/problem+json` (RFC 9457):
 
 ```json
 {
@@ -813,71 +813,70 @@ Với lỗi, có thể chuẩn hóa `application/problem+json` (RFC 9457):
 }
 ```
 
-Trong demo `ProblemDetail` mặc định có thể dùng `type: "about:blank"`; ví dụ URI ở trên là gợi ý mở rộng production. UI nên xử lý theo status + `type` ổn định thay vì parse text của `detail`. Không trả stack trace, token, thông tin project của người dùng khác hoặc lỗi database ra công khai.
+In the demo, default `ProblemDetail` uses `type: "about:blank"`; the URI example above is a production extension suggestion. UIs should branch on status + stable `type` rather than parsing `detail` text. Never expose stack traces, tokens, other users' project info, or database errors publicly.
 
-## 9. Ma trận kiểm thử nghiệm thu
+## 9. Acceptance Test Matrix
 
-Một bộ test có ý nghĩa cần kiểm tra **hiệu ứng cuối cùng, ETag và status**, không chỉ kiểm tra HTTP 2xx.
+A meaningful test suite must verify **final effects, ETags, and statuses**, not just HTTP 2xx codes.
 
-| Case | Tiền điều kiện | Hành động | Kỳ vọng |
+| Case | Precondition | Action | Expected |
 | --- | --- | --- | --- |
-| Create | Chưa dùng key A | POST body X, key A | `201`, Location, ETag v1, GET thấy task |
-| Replay | Đã POST key A/body X | POST key A/body X | Vẫn một task; trả snapshot cũ |
-| Key conflict | Đã POST key A/body X | POST key A/body Y | `409`, không tạo thêm task |
-| PUT replaces | Task có description, ETag v1 | PUT không description, ETag v1 | `200`, description bị xóa, ETag v2 |
-| PUT replay | Task có body như mới, ETag v2 | PUT body giống hệt, ETag v2 | `200`, ETag không đổi |
-| PUT stale | Task hiện v2 | PUT với ETag v1 | `412`, resource không đổi |
-| PUT missing | URI không tồn tại | PUT payload hợp lệ | `404`, không upsert |
-| PATCH partial | Task v2 | PATCH done=true, ETag v2 | `200`, ETag v3, title giữ nguyên |
-| PATCH remove | Có description | PATCH description=null | Trường description biến mất |
-| PATCH empty | Task có ETag v3 | PATCH `{}` với v3 | `200`, ETag v3 |
-| PATCH bad type | Task có ETag hiện tại | PATCH Content-Type application/json | `415` |
-| Missing precondition | Task tồn tại | PUT/PATCH/DELETE không If-Match | `428` |
-| Delete allowed | Task done=false | DELETE If-Match đúng | `204`, GET `404` |
-| Delete blocked | Task done=true | DELETE If-Match đúng | `409`, vẫn GET được |
-| Two writers | Cùng đọc ETag v1 | Hai cập nhật đồng thời | Một thành công; một `412`; không lost update |
+| Create | Key A unused | POST body X, key A | `201`, Location, ETag v1, GET shows task |
+| Replay | Key A/body X already POSTed | POST key A/body X | Still one task; returns original snapshot |
+| Key conflict | Key A/body X already POSTed | POST key A/body Y | `409`, no extra task created |
+| PUT replaces | Task has description, ETag v1 | PUT without description, ETag v1 | `200`, description removed, ETag v2 |
+| PUT replay | Task has new body, ETag v2 | PUT identical body, ETag v2 | `200`, ETag unchanged |
+| PUT stale | Task currently at v2 | PUT with ETag v1 | `412`, resource unchanged |
+| PUT missing | URI does not exist | PUT valid payload | `404`, no upsert |
+| PATCH partial | Task at v2 | PATCH done=true, ETag v2 | `200`, ETag v3, title preserved |
+| PATCH remove | Has description | PATCH description=null | description field removed |
+| PATCH empty | Task at ETag v3 | PATCH `{}` with v3 | `200`, ETag v3 |
+| PATCH bad type | Task at current ETag | PATCH Content-Type application/json | `415` |
+| Missing precondition | Task exists | PUT/PATCH/DELETE without If-Match | `428` |
+| Delete allowed | Task done=false | DELETE with matching If-Match | `204`, GET `404` |
+| Delete blocked | Task done=true | DELETE with matching If-Match | `409`, still retrievable via GET |
+| Two writers | Both read ETag v1 | Two concurrent updates | One succeeds; one `412`; no lost update |
 
-Trong Spring, có thể dùng `MockMvc` hoặc `WebTestClient` tùy stack để kiểm tra status/header/body. Với cạnh tranh, test cần tạo **hai request thực sự giao nhau** và xác minh version/trạng thái cuối; hai request tuần tự chỉ thử stale update, chưa đủ chứng minh atomicity.
+In Spring, `MockMvc` or `WebTestClient` can be used depending on stack to assert statuses/headers/bodies. For concurrency, tests must issue **two genuinely overlapping requests** and verify final version/state; two sequential requests only test stale updates, not atomicity.
 
-Kiểm thử production cũng nên bao gồm: request không có auth (`401`), user không có quyền (`403` hoặc `404` theo chính sách), body vượt kích thước (`413`), rate limit (`429`), dữ liệu chứa ký tự Unicode, unknown field, malformed JSON, cache validator và rollback khi DB bị lỗi. Nếu cùng request bị sai nhiều điều kiện, tránh giả định một thứ tự trả lỗi cố định nếu hợp đồng chưa cam kết.
+Production testing should also cover: unauthenticated requests (`401`), unauthorized users (`403` or `404` per policy), oversized bodies (`413`), rate limiting (`429`), Unicode inputs, unknown fields, malformed JSON, cache validators, and DB failure rollbacks. If a single request violates multiple conditions, do not assume a fixed error precedence unless guaranteed by the contract.
 
-## 10. Chuyển bài thực hành thành API có thể vận hành
+## 10. Turning the Practice Lab into an Operable API
 
-| Hạn chế trong demo | Việc cần làm ở hệ thống thực |
+| Limitation in demo | Required in a real system |
 | --- | --- |
-| `ConcurrentHashMap` cho tasks/idempotency | Database bền vững; unique constraint cho idempotency key theo actor/operation; TTL và fingerprint |
-| `synchronized` bảo vệ một JVM | Transaction, optimistic lock `@Version` hoặc SQL conditional UPDATE |
-| Không có xác thực | Xác thực, phân quyền resource/tenant cho GET/POST/PUT/PATCH/DELETE |
-| PUT/POST dùng Java record đơn giản | Bean Validation, DTO/schema đầy đủ, kiểm soát unknown field/read-only fields |
-| Merge patch hỗ trợ các field cấp một | Định nghĩa rõ tập hỗ trợ; nếu hứa hỗ trợ toàn RFC 7396 thì xử lý thêm cấu trúc lồng nhau, array và null đúng chuẩn |
-| DELETE xóa ngay khỏi Map | Chọn hard delete, soft delete hoặc `202` cho workflow xóa dài; cập nhật hợp đồng |
-| ETag dựa trên version đơn giản | Strong validator đúng với representation và biến thể nội dung được trả |
-| Lỗi framework và lỗi controller khác nhau | `@RestControllerAdvice`, Problem Details `type` ổn định và correlation ID |
-| Không có rate limit/timeout | Rate limit, body size, timeout, retry policy, quan sát 4xx/5xx và latency |
+| `ConcurrentHashMap` for tasks/idempotency | Persistent database; unique constraint for idempotency keys per actor/operation; TTL and fingerprint |
+| `synchronized` protects a single JVM | Transactions, `@Version` optimistic locking, or SQL conditional UPDATE |
+| No authentication | Authentication, resource/tenant authorization on GET/POST/PUT/PATCH/DELETE |
+| PUT/POST use plain Java records | Bean Validation, full DTO/schemas, unknown/read-only field enforcement |
+| Merge patch supports top-level fields | Clearly define supported set; if promising full RFC 7396, properly handle nested structures, arrays, and nulls |
+| DELETE immediately removes from Map | Choose hard delete, soft delete, or `202` for long-running deletion workflows; update contract |
+| Simple version-based ETag | Strong validator matching the representation and content variants returned |
+| Framework errors differ from controller errors | `@RestControllerAdvice`, stable Problem Details `type`, and correlation ID |
+| No rate limiting/timeouts | Rate limiting, body size caps, timeouts, retry policies, 4xx/5xx and latency observability |
 
-Đối với multi-instance, idempotency key phải có phạm vi theo user/tenant + endpoint và kiểm tra payload; hai request cùng key đến đồng thời không được tạo hai task. Một `POST` bị timeout vẫn có thể đã commit: chỉ retry an toàn khi server có cơ chế chống tạo trùng bền vững. Với PUT/PATCH/DELETE, nếu client nhận `412`, phải GET bản mới rồi hòa giải, không tự động thay ETag mới để ghi đè yêu cầu cũ.
+For multi-instance setups, idempotency keys must be scoped by user/tenant + endpoint and verified against payload; two concurrent requests with the same key must not create two tasks. A timed-out `POST` may still have committed: retries are safe only when the server has durable deduplication. For PUT/PATCH/DELETE, if a client receives `412`, it must GET the latest representation and reconcile—never automatically swap in the new ETag to overwrite blindly.
 
-Khi thực hiện DELETE trên dữ liệu cần giữ lịch sử, một hệ thống có thể dùng soft delete hoặc trạng thái nghiệp vụ thay vì xóa vật lý. Chọn cách nào phải ghi rõ `GET` sau DELETE trả gì, quyền khôi phục ra sao và side effect có thể được retry như thế nào.
+When executing `DELETE` on data requiring history retention, a system may use soft deletion or a business status instead of physical removal. Whichever is chosen, document what `GET` returns after `DELETE`, restoration rules, and how side effects behave on retry.
 
-## 11. Bài tập mở rộng và sản phẩm bàn giao
+## 11. Extension Exercises and Deliverables
 
-**Bài tập A — Đối chiếu PUT với PATCH.** Tạo một task có `description`. Gửi PUT chỉ có title/done; xem description bị xóa. Tạo task mới, PATCH title và so representation. Giải thích nguyên nhân khác nhau.
+**Exercise A — Contrast PUT and PATCH.** Create a task with `description`. Send a PUT with only title/done; observe `description` removed. Create a new task, PATCH title, and compare representations. Explain the cause of the difference.
 
-**Bài tập B — Kiểm tra idempotency thật.** Hai client gửi POST cùng key/cùng payload đồng thời; thêm một request cùng key/khác payload. Chuyển storage sang DB và thử sau restart để bảo đảm không tạo task trùng.
+**Exercise B — Verify real idempotency.** Have two clients send POST with the same key/same payload concurrently; add a request with the same key/different payload. Move storage to a DB and test across restarts to ensure no duplicate tasks are created.
 
-**Bài tập C — Atomic update.** Thêm `@Version` vào entity, triển khai PUT/PATCH/DELETE trong transaction. Viết integration test hai writer cùng ETag và xác nhận chỉ một writer thành công.
+**Exercise C — Atomic update.** Add `@Version` to the entity and execute PUT/PATCH/DELETE inside transactions. Write an integration test with two writers sharing an ETag and confirm only one succeeds.
 
-**Bài tập D — Media type.** So sánh `application/merge-patch+json` với `application/json-patch+json` (RFC 6902). Giải thích vì sao hai cú pháp và ngữ nghĩa patch khác nhau; chọn một loại và kiểm thử đúng cách.
+**Exercise D — Media types.** Compare `application/merge-patch+json` with `application/json-patch+json` (RFC 6902). Explain why their syntax and patch semantics differ; choose one and test it properly.
 
-**Bài tập E — Tài liệu và bảo mật.** Viết OpenAPI đầy đủ và thêm phân quyền: chỉ thành viên dự án mới được sửa task; chỉ admin mới được xóa task hoàn thành. Phân biệt xung đột nghiệp vụ `409` với thiếu quyền `403`.
+**Exercise E — Documentation and security.** Write a complete OpenAPI spec and add authorization: only project members can edit tasks; only admins can delete completed tasks. Distinguish business conflict `409` from missing permission `403`.
 
-### Thang chấm gợi ý
+### Suggested Grading Rubric
 
-- **25%:** đúng lựa chọn URI, method, status và response header.
-- **25%:** PUT thay thế, PATCH sửa một phần, DELETE đúng nghiệp vụ.
-- **20%:** idempotency, ETag/`If-Match`, không lost update.
-- **20%:** kiểm thử happy path, lỗi, retry và race condition.
-- **10%:** tài liệu chạy lại được, OpenAPI và yêu cầu bảo mật.
+- **25%:** proper choice of URIs, methods, statuses, and response headers.
+- **25%:** PUT replacement, PATCH partial update, and business-correct DELETE.
+- **20%:** idempotency, ETag/`If-Match`, zero lost updates.
+- **20%:** tests for happy paths, errors, retries, and race conditions.
+- **10%:** reproducible documentation, OpenAPI, and security requirements.
 
-**Sản phẩm bàn giao:** mã API, đặc tả OpenAPI, test tích hợp với fixture độc lập và script HTTP tái hiện được chuỗi POST → PUT → PATCH → DELETE. Người học đạt yêu cầu khi chứng minh bằng request, response và trạng thái cuối rằng **mỗi phương thức tạo đúng hiệu ứng theo hợp đồng đã chọn**, kể cả khi gửi lại request, dùng ETag cũ hoặc gặp xung đột nghiệp vụ.
-
+**Deliverables:** API source code, OpenAPI specification, integration tests with isolated fixtures, and an HTTP script reproducing the POST → PUT → PATCH → DELETE sequence. Learners pass when they demonstrate via requests, responses, and final state that **each method produces the exact effect defined by the chosen contract**, even under retries, stale ETags, and business conflicts.

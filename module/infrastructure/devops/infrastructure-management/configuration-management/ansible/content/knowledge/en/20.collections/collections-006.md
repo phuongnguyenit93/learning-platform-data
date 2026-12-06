@@ -1,36 +1,36 @@
-# Phân biệt phụ thuộc collection với thư viện Python hoặc gói hệ thống
+# Distinguishing Collection Dependencies from Python Libraries and System Packages
 
-Khi xây dựng playbook Ansible để cấu hình nhiều máy, một lỗi rất thường gặp là **đã cài collection nhưng task vẫn không chạy được**. Nguyên nhân có thể là thiếu thư viện Python, thiếu lệnh hoặc dịch vụ của hệ điều hành, hay đã cài đúng gói nhưng ở **sai nơi thực thi**. Ba loại phụ thuộc này có vai trò riêng, cách cài đặt riêng và phải được quản lý riêng.
+When building Ansible playbooks to configure multiple hosts, a very common error is **installing a collection and still having tasks fail**. The cause may be a missing Python library, a missing operating system command or service, or having the right package installed in the **wrong execution location**. These three dependency layers have distinct roles, distinct installation methods, and must be managed separately.
 
-Trong chương **Collections**, bài học này giúp bạn xác định chính xác một thành phần Ansible cần gì, cần cài ở đâu và nên khai báo phụ thuộc thế nào để playbook, role, inventory, Vault, các module và plugin Jinja2 hoạt động nhất quán từ máy phát triển đến môi trường vận hành.
+Within the **Collections** chapter, this lesson helps you determine exactly what an Ansible component requires, where it must be installed, and how to declare dependencies so playbooks, roles, inventory, Vault, modules, and Jinja2 plugins operate consistently from developer machines to production environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Ansible collection**, **thư viện Python** và **gói hệ thống** bằng chức năng và công cụ quản lý của chúng.
-- Xác định phụ thuộc cần nằm trên **control node**, trong **Execution Environment (EE)** hay trên **managed node**.
-- Đọc thông báo lỗi để tìm đúng lớp phụ thuộc bị thiếu, tránh cài nhầm bằng `ansible-galaxy`, `pip` hoặc `apt/dnf`.
-- Tổ chức `requirements.yml` cho collection, `requirements.txt` cho Python và `bindep.txt` cho gói hệ thống của EE.
-- Viết quy trình chuẩn bị hạ tầng có thể kiểm tra lại, giảm khác biệt giữa các máy và các lần triển khai.
+- Distinguish **Ansible collections**, **Python libraries**, and **system packages** by their function and management tools.
+- Determine whether a dependency belongs on the **control node**, inside the **Execution Environment (EE)**, or on the **managed node**.
+- Read error messages to pinpoint the missing dependency layer, avoiding misguided installs with `ansible-galaxy`, `pip`, or `apt/dnf`.
+- Organize `requirements.yml` for collections, `requirements.txt` for Python, and `bindep.txt` for EE system packages.
+- Write verifiable infrastructure preparation workflows that reduce drift across hosts and deployments.
 
-## 2. Ba loại phụ thuộc: khác nhau ở đâu?
+## 2. Three Dependency Types: Where Do They Differ?
 
-| Loại phụ thuộc | Cung cấp gì? | Ví dụ | Công cụ phổ biến |
+| Dependency Type | What Does It Provide? | Examples | Common Tools |
 | --- | --- | --- | --- |
-| **Ansible collection** | Module, role, lookup plugin, filter plugin, inventory plugin, tài liệu… cho Ansible | `ansible.posix`, `community.general`, `kubernetes.core` | `ansible-galaxy collection install` |
-| **Thư viện Python** | Mã Python mà module/plugin sử dụng để gọi API, xử lý dữ liệu hoặc giao tiếp dịch vụ | `kubernetes`, `hvac`, `requests`, `boto3` | `python -m pip install`, trình quản lý gói Python của OS, EE |
-| **Gói hệ thống** | Lệnh thực thi, thư viện native, daemon, service, công cụ quản trị và các thành phần từ kho phần mềm OS | `firewalld`, `git`, `openssh-client`, các gói Python bindings do distro đóng gói | `apt`, `dnf`, `yum`, `ansible.builtin.package`, EE |
+| **Ansible collection** | Modules, roles, lookup plugins, filter plugins, inventory plugins, docs, etc. for Ansible | `ansible.posix`, `community.general`, `kubernetes.core` | `ansible-galaxy collection install` |
+| **Python library** | Python code imported by modules/plugins to call APIs, process data, or talk to services | `kubernetes`, `hvac`, `requests`, `boto3` | `python -m pip install`, OS Python package managers, EE |
+| **System package** | Executables, native libraries, daemons, services, admin tools, and distro-packaged components | `firewalld`, `git`, `openssh-client`, distro-packaged Python bindings | `apt`, `dnf`, `yum`, `ansible.builtin.package`, EE |
 
-**Collection không phải gói Python.** Việc cài `kubernetes.core` bằng `ansible-galaxy` giúp Ansible tìm thấy các module của collection, nhưng không đồng nghĩa môi trường Python đã có thư viện `kubernetes`. Ngược lại, `pip install kubernetes` không cung cấp các module Ansible trong `kubernetes.core`.
+**A collection is not a Python package.** Installing `kubernetes.core` via `ansible-galaxy` lets Ansible locate the collection's modules, but does not mean the Python environment has the `kubernetes` library. Conversely, `pip install kubernetes` does not provide the Ansible modules inside `kubernetes.core`.
 
-**Thư viện Python không phải gói hệ thống.** Một gói hệ thống có thể chứa Python bindings (ví dụ `python3-firewall`) nhưng chúng được quản lý theo distro và được cài vào một môi trường Python cụ thể. Một gói Python cài qua `pip` không tự tạo hoặc khởi động dịch vụ hệ thống như `firewalld`.
+**A Python library is not a system package.** A system package may contain Python bindings (such as `python3-firewall`), but those are managed by the distro and installed into a specific Python environment. A Python package installed via `pip` does not create or start system services like `firewalld`.
 
-> Quy tắc kiểm tra nhanh: «**Ansible có tìm thấy plugin không?**» là câu hỏi về collection; «**plugin có import được thư viện không?**» là câu hỏi về Python; «**máy có lệnh, thư viện native hoặc dịch vụ cần thiết không?**» là câu hỏi về hệ điều hành.
+> Quick diagnostic rule: "**Can Ansible find the plugin?**" is a question about collections; "**Can the plugin import the library?**" is a question about Python; "**Does the host have the required command, native library, or service?**" is a question about the operating system.
 
-## 3. Quan trọng nhất: phụ thuộc phải có ở đúng nơi chạy
+## 3. Most Important: Dependencies Must Exist in the Right Execution Location
 
-Hãy phân biệt **máy điều khiển** (*control node*) và **máy được quản lý** (*managed node*):
+Distinguish the **control node** and the **managed node**:
 
 ~~~text
                   CONTROL NODE
@@ -38,47 +38,47 @@ Hãy phân biệt **máy điều khiển** (*control node*) và **máy được 
         | ansible-playbook / EE          |
         | - ansible-core                 |
         | - collections (module/plugin)  |
-        | - Python của controller        |
-        | - lookup/filter/action plugin  |
+        | - controller Python            |
+        | - lookup/filter/action plugins |
         +---------------+---------------+
                         |
           SSH/WinRM/connection plugin
                         |
           +-------------v-------------+
           |        MANAGED NODE       |
-          | - interpreter đích        |
-          | - Python dùng cho module  |
-          | - package, binary, daemon |
+          | - target interpreter      |
+          | - Python used by modules  |
+          | - packages, binaries, daemons |
           +---------------------------+
 ~~~
 
-Một task Ansible không nhất thiết thực thi toàn bộ trên cùng một máy:
+An Ansible task does not necessarily run entirely on a single machine:
 
-1. **Ansible đọc playbook và tìm module/plugin** từ các collection trong môi trường điều khiển.
-2. **Lookup, filter và nhiều action plugin** xử lý phía controller; thư viện Python mà chúng nhập thường phải có trong Python của controller hoặc trong EE đang chạy Ansible.
-3. **Đa số module Python điều khiển Linux qua SSH** được chuyển sang managed node để thực thi; các thư viện Python mà module cần thường phải tồn tại trong môi trường Python trên **managed node**.
-4. **Lệnh hệ điều hành và dịch vụ** phải hiện diện tại máy thực sự sử dụng chúng. Một task dùng `become: true` vẫn chạy ở managed node, chỉ thay đổi quyền thực thi.
-5. Với `delegate_to: localhost`, task được ủy quyền sang localhost; khi chạy trong EE, «localhost» thường là môi trường thực thi Ansible, không nhất thiết là máy vật lý bên ngoài container.
+1. **Ansible parses the playbook and locates modules/plugins** from collections in the control environment.
+2. **Lookup, filter, and many action plugins** execute on the controller side; the Python libraries they import generally need to exist in the controller's Python or inside the EE running Ansible.
+3. **Most Python modules managing Linux over SSH** are transferred to the managed node to execute; the Python libraries those modules import generally must exist in the Python environment on the **managed node**.
+4. **OS commands and services** must be present on the host actually invoking them. A task using `become: true` still runs on the managed node—it only changes execution privileges.
+5. With `delegate_to: localhost`, the task is delegated to localhost; when running inside an EE, "localhost" is usually the Ansible execution container, not necessarily the physical host outside the container.
 
-### Bảng xác định vị trí phụ thuộc
+### Dependency Placement Table
 
-| Thành phần đang dùng | Phụ thuộc đặt ở đâu? | Vì sao? |
+| Component in Use | Where Should Dependencies Live? | Why? |
 | --- | --- | --- |
-| `ansible.posix.firewalld` (module) | Collection có trong môi trường Ansible của controller/EE | Ansible phải tìm được module qua tên FQCN |
-| Python bindings cho `firewalld` | Python trên managed node nơi module thực thi | Module cần giao tiếp với firewalld ở máy đích |
-| Gói và dịch vụ `firewalld` | Managed node | Tường lửa được cấu hình trên máy đích |
-| `community.hashi_vault.hashi_vault` (lookup plugin) | Collection và thư viện Python cần thiết ở controller/EE | Lookup xử lý dữ liệu phía điều khiển |
-| `kubernetes.core.k8s` với `delegate_to: localhost` | Collection ở controller/EE; Python Kubernetes client ở môi trường localhost thực thi module | Module gọi Kubernetes API từ máy được ủy quyền |
-| Một module dùng lệnh `git` tại managed node | Binary `git` trên managed node, nếu module/tác vụ yêu cầu | Command chạy trên máy đích |
+| `ansible.posix.firewalld` (module) | Collection present in controller/EE Ansible environment | Ansible must resolve the module via its FQCN |
+| Python bindings for `firewalld` | Python on the managed node where the module executes | The module interacts with `firewalld` on the target host |
+| `firewalld` package and service | Managed node | The firewall is configured on the target host |
+| `community.hashi_vault.hashi_vault` (lookup plugin) | Collection and required Python library on controller/EE | Lookups process data on the control side |
+| `kubernetes.core.k8s` with `delegate_to: localhost` | Collection on controller/EE; Python Kubernetes client in the localhost Python executing the module | The module calls the Kubernetes API from the delegated host |
+| A module running `git` on the managed node | `git` binary on the managed node, if required by module/task | The command executes on the target host |
 
-**Ngoại lệ cần nhớ:** mô hình module chạy trên managed node là nguyên tắc phổ biến với Linux qua SSH, không phải quy luật cho mọi plugin hoặc connection type. Luôn xem mục **Requirements** của đúng module/plugin và xác định task có `delegate_to`, `connection: local` hoặc chạy trong EE không.
+**Exception to keep in mind:** modules executing on managed nodes is the common pattern for Linux over SSH, not a universal rule for every plugin or connection type. Always check the **Requirements** section of the specific module/plugin and check whether the task uses `delegate_to`, `connection: local`, or runs in an EE.
 
-## 4. Phụ thuộc collection: những gì `ansible-galaxy` quản lý
+## 4. Collection Dependencies: What `ansible-galaxy` Manages
 
-Collection là đơn vị phân phối nội dung Ansible theo **namespace.collection**. Một module nên được gọi với tên đầy đủ (*Fully Qualified Collection Name* – FQCN):
+A collection is an Ansible content distribution unit named `namespace.collection`. Modules should be called by their Fully Qualified Collection Name (FQCN):
 
 ~~~yaml
-- name: Bật cổng 8080 trong firewalld
+- name: Open port 8080 in firewalld
   ansible.posix.firewalld:
     port: 8080/tcp
     permanent: true
@@ -86,13 +86,13 @@ Collection là đơn vị phân phối nội dung Ansible theo **namespace.colle
     state: enabled
 ~~~
 
-Ở đây:
+Here:
 
-- `ansible` là namespace, `posix` là collection, `firewalld` là module.
-- `ansible.builtin.package` là module có sẵn trong `ansible-core`, không cần tải một collection bên ngoài chỉ để dùng module đó.
-- Những collection có trong bản phân phối cộng đồng `ansible` không nhất thiết đã có nếu bạn chỉ cài `ansible-core`. Hãy khai báo và kiểm tra collection thực sự cần cho dự án.
+- `ansible` is the namespace, `posix` is the collection, and `firewalld` is the module.
+- `ansible.builtin.package` is built into `ansible-core`, requiring no external collection download just to use that module.
+- Collections included in the community `ansible` package are not automatically present if you install only `ansible-core`. Declare and verify the collections your project actually needs.
 
-Tạo `requirements.yml` cho collection:
+Create `requirements.yml` for collections:
 
 ~~~yaml
 ---
@@ -103,66 +103,66 @@ collections:
   - name: kubernetes.core
 ~~~
 
-Cài collection vào môi trường Ansible:
+Install collections into the Ansible environment:
 
 ~~~bash
 ansible-galaxy collection install -r requirements.yml
 
-# Xem collection Ansible tìm thấy
+# View collections discovered by Ansible
 ansible-galaxy collection list
 
-# Xem tài liệu module/plugin cụ thể
+# View documentation for a specific module/plugin
 ansible-doc -t module ansible.posix.firewalld
 ansible-doc -t lookup community.hashi_vault.hashi_vault
 ~~~
 
-Giới hạn phiên bản như `>=1.0.0` chỉ mang tính minh họa cú pháp; dự án thật cần chọn dải tương thích và khóa phiên bản cụ thể theo quy trình phát hành. Nếu Ansible được chạy trong container/EE, phải bảo đảm collection cũng nằm trong môi trường đó hoặc đường dẫn collection mà nó sử dụng.
+Version bounds such as `>=1.0.0` only illustrate syntax; real projects should select compatibility ranges and pin exact versions per release policy. If Ansible runs inside a container/EE, ensure the collections are also included inside that environment or its configured collection paths.
 
-### 4.1. Phụ thuộc giữa các collection
+### 4.1. Dependencies Between Collections
 
-Collection có thể khai báo **collection khác** trong metadata khi phát hành (ví dụ khóa `dependencies` của `galaxy.yml`). Khi cài collection qua công cụ hỗ trợ phân giải phụ thuộc, Ansible Galaxy có thể cài thêm các collection liên quan.
+A collection can declare **other collections** in its release metadata (such as the `dependencies` key in `galaxy.yml`). When installing via tools that resolve dependencies, Ansible Galaxy can install those related collections automatically.
 
-Tuy nhiên, điều đó **không** có nghĩa `ansible-galaxy` tự chạy `pip install` để cài SDK Python hay `dnf install` để cài daemon của hệ điều hành. Ba hệ sinh thái có công cụ giải phụ thuộc khác nhau.
+However, this **does not** mean `ansible-galaxy` runs `pip install` for Python SDKs or `dnf install` for OS daemons. The three ecosystems use separate dependency resolvers.
 
-### 4.2. Khi nào nghi ngờ thiếu collection?
+### 4.2. When to Suspect a Missing Collection
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-- Lỗi dạng «couldn't resolve module/action» khi Ansible phân tích task.
-- `ansible-doc -t module namespace.collection.module` không tìm thấy module.
-- Một playbook chạy tốt trên máy cá nhân nhưng trong CI báo không tìm thấy plugin.
+- Errors like "couldn't resolve module/action" when Ansible parses a task.
+- `ansible-doc -t module namespace.collection.module` cannot find the module.
+- A playbook works on a developer workstation but reports missing plugins in CI.
 
-Hướng xử lý: xác minh **FQCN**, phiên bản collection, cấu hình `collections_paths` / môi trường Ansible, sau đó cài collection đúng trong controller/EE. Không giải quyết lỗi «không tìm thấy module» bằng cách tự động cài Python package có tên tương tự.
+Resolution: verify the **FQCN**, collection version, `collections_paths` / Ansible environment settings, and then install the collection in the controller/EE. Never try to fix a "module not found" error by installing a similarly named Python package.
 
-## 5. Phụ thuộc thư viện Python: xét plugin và interpreter
+## 5. Python Library Dependencies: Considering Plugins and Interpreters
 
-Thư viện Python là mã mà một module/plugin import khi chạy. Việc nó cần nằm ở đâu phụ thuộc **địa điểm code Python được thực thi**.
+Python libraries are code imported by a module or plugin at runtime. Where they need to exist depends on **where the Python code executes**.
 
-### 5.1. Plugin chạy ở controller
+### 5.1. Plugins Running on the Controller
 
-Ví dụ, lookup plugin tích hợp HashiCorp Vault thông qua `community.hashi_vault` có thể cần thư viện Python `hvac` trong **Python của controller/EE**:
+For example, the HashiCorp Vault lookup plugin in `community.hashi_vault` may require the Python library `hvac` in the **controller/EE Python**:
 
 ~~~bash
-# Hai lớp phụ thuộc riêng
+# Two separate dependency layers
 ansible-galaxy collection install community.hashi_vault
 python -m pip install hvac
 
-# Kiểm tra Python environment mà lệnh này đang dùng
+# Check the Python environment used by this command
 python -m pip show hvac
 
-# Xem yêu cầu cụ thể của lookup plugin
+# View specific requirements of the lookup plugin
 ansible-doc -t lookup community.hashi_vault.hashi_vault
 ~~~
 
-Nếu `hvac` nằm trong một virtual environment khác môi trường Ansible đang chạy, plugin vẫn có thể báo thiếu thư viện. Không nên ép cài trực tiếp vào Python hệ thống được OS quản lý; ưu tiên virtual environment, EE hoặc cơ chế cài package do bản phân phối hỗ trợ.
+If `hvac` is installed in a different virtual environment from the one running Ansible, the plugin will still report a missing library. Avoid forcing direct installs into OS-managed system Python; prefer virtual environments, EEs, or distro-supported packages.
 
-**Lưu ý bảo mật:** ví dụ chỉ minh họa lớp phụ thuộc. Token truy cập Vault không nên ghi thẳng vào mã nguồn, `requirements.yml` hay lệnh shell được lưu trong lịch sử; hãy dùng Ansible Vault hoặc cơ chế cấp bí mật phù hợp và bảo vệ log.
+**Security note:** this example only illustrates dependency layers. Never hardcode Vault access tokens in source code, `requirements.yml`, or shell commands saved in history; use Ansible Vault or a proper secrets provider and protect logs.
 
-### 5.2. Module chạy trên managed node
+### 5.2. Modules Running on Managed Nodes
 
-Một module có thể import thư viện Python trên **managed node**. Khi đó `pip install` trên controller không giúp được. Thậm chí nếu máy đích có thư viện, Ansible vẫn lỗi khi dùng **interpreter khác**.
+A module may import Python libraries on the **managed node**. In that case, `pip install` on the controller does not help. Even when the target host has the library, Ansible still fails if it invokes a **different interpreter**.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 # inventory.yml
@@ -174,69 +174,69 @@ all:
           ansible_python_interpreter: /usr/bin/python3
 ~~~
 
-Nếu module chạy với `/usr/bin/python3`, thư viện mà module cần phải import được từ interpreter đó. Một package chỉ tồn tại trong `/opt/app/.venv/bin/python` không tự động sẵn có trong `/usr/bin/python3`.
+If the module executes with `/usr/bin/python3`, required libraries must be importable from that interpreter. A package installed only inside `/opt/app/.venv/bin/python` is not automatically available to `/usr/bin/python3`.
 
-Kiểm tra từ máy được quản lý theo đúng interpreter đã chọn:
+Verify on the managed node using the exact selected interpreter:
 
 ~~~bash
-/usr/bin/python3 -m pip show <ten-goi>
-/usr/bin/python3 -c "import <ten_module>; print(<ten_module>.__file__)"
+/usr/bin/python3 -m pip show <package-name>
+/usr/bin/python3 -c "import <module_name>; print(<module_name>.__file__)"
 ~~~
 
-Các placeholder trong lệnh trên cần được thay bằng tên package và module import thực tế. `pip show` dùng tên package phân phối; tên `import` đôi khi khác tên package. Nếu môi trường Python hệ thống bị distro khóa quản lý gói (ví dụ cơ chế *externally managed environment*), hãy dùng package của OS hoặc thiết kế interpreter/virtual environment phù hợp thay vì ép `pip` ghi vào hệ thống.
+Replace the placeholders above with the actual distribution package and import module names. `pip show` uses the distribution package name; the Python `import` name sometimes differs from the package name. If the system Python is locked against pip modifications by the distro (such as an *externally managed environment*), use OS packages or configure a dedicated interpreter/virtual environment rather than forcing `pip` to overwrite system files.
 
-### 5.3. `ansible.builtin.pip` cũng phải chạy đúng host
+### 5.3. `ansible.builtin.pip` Must Also Run on the Right Host
 
-Ví dụ minh họa việc cài package Python ở managed node:
+Example showing installing a Python package on managed nodes:
 
 ~~~yaml
-- name: Cài thư viện Python phục vụ module trên máy đích
+- name: Install Python library needed by modules on target hosts
   hosts: app_servers
   become: true
   tasks:
-    - name: Cài Python dependency trong virtual environment đã được chuẩn bị
+    - name: Install Python dependency inside a prepared virtual environment
       ansible.builtin.pip:
         name: requests
         virtualenv: /opt/automation/venv
         state: present
 ~~~
 
-Điều kiện: virtual environment và các công cụ cần để tạo/quản lý nó phải khả dụng theo môi trường OS. Package nằm trong `/opt/automation/venv` chỉ hỗ trợ module sử dụng interpreter tương ứng; **không tự thay đổi** `ansible_python_interpreter`. Khi thiết kế triển khai thật, kiểm tra khả năng tương thích giữa interpreter, package và module trước khi chọn cách cài.
+Prerequisite: the virtual environment and tools required to create/manage it must be available for that OS environment. A package inside `/opt/automation/venv` supports only modules using that corresponding interpreter; **it does not automatically change** `ansible_python_interpreter`. When designing real deployments, verify compatibility among the interpreter, package, and module before choosing the installation method.
 
-## 6. Phụ thuộc gói hệ thống: công cụ, bindings và dịch vụ
+## 6. System Package Dependencies: Tools, Bindings, and Services
 
-Phụ thuộc ở lớp OS có thể là:
+OS-layer dependencies can include:
 
-- **Chương trình:** `git`, `rsync`, `tar` hoặc một CLI được task gọi.
-- **Daemon/dịch vụ:** `firewalld`, `nginx`, `postgresql`…
-- **Thư viện native hoặc Python bindings do distro cung cấp:** ví dụ `python3-firewall` trên một số hệ điều hành họ RHEL.
-- **Thành phần hạ tầng:** chứng chỉ CA, tiện ích mạng, dịch vụ D-Bus hoặc thư viện hệ thống tương ứng với module.
+- **Programs:** `git`, `rsync`, `tar`, or a CLI called by a task.
+- **Daemons/services:** `firewalld`, `nginx`, `postgresql`, etc.
+- **Native libraries or distro-provided Python bindings:** such as `python3-firewall` on some RHEL-family operating systems.
+- **Infrastructure components:** CA certificates, network utilities, D-Bus services, or system libraries tied to a module.
 
-Trong playbook, ưu tiên module package độc lập distro khi có thể:
+In playbooks, prefer distro-agnostic package modules when possible:
 
 ~~~yaml
-- name: Cài gói hệ điều hành cho các máy Linux được quản lý
+- name: Install OS packages on managed Linux hosts
   hosts: linux_servers
   become: true
   tasks:
-    - name: Bảo đảm git đã có trên managed node
+    - name: Ensure git is present on managed nodes
       ansible.builtin.package:
         name: git
         state: present
 ~~~
 
-`ansible.builtin.package` gọi trình quản lý gói thích hợp ở máy đích. Tên gói có thể khác nhau giữa Debian, Ubuntu, RHEL, Fedora và các phiên bản OS; một số gói cần repository bổ sung. Khi đó hãy dùng biến theo OS family hoặc module package manager tương ứng thay vì giả định một danh sách tên gói chạy được ở mọi nơi.
+`ansible.builtin.package` invokes the appropriate package manager on the target host. Package names can vary across Debian, Ubuntu, RHEL, Fedora, and OS versions; some packages require extra repositories. In those cases, use OS-family variables or dedicated package manager modules rather than assuming one package name list works everywhere.
 
-**Không thể thay thế** một daemon OS bằng việc cài Python SDK có tên gần giống nó. Chẳng hạn, có Python bindings để điều khiển tường lửa vẫn chưa bảo đảm dịch vụ `firewalld` đang cài và chạy trên managed node.
+**You cannot substitute** an OS daemon by installing a similarly named Python SDK. For instance, having Python bindings to control a firewall does not ensure the `firewalld` service is installed and running on the managed node.
 
-## 7. Ví dụ end-to-end: mở cổng bằng `ansible.posix.firewalld`
+## 7. End-to-End Example: Opening a Port with `ansible.posix.firewalld`
 
-Giả sử đội vận hành cấu hình nhiều máy **Rocky Linux / RHEL tương thích**, có kho phần mềm chứa `firewalld` và bindings Python tương ứng. Bài toán cần **hai lớp phụ thuộc trên hai phía**:
+Suppose an operations team configures several **Rocky Linux / RHEL-compatible** hosts whose repositories contain `firewalld` and its Python bindings. The task requires **two dependency layers on two sides**:
 
-1. Controller/EE cần collection `ansible.posix` để Ansible tìm được module `ansible.posix.firewalld`.
-2. Managed node cần service `firewalld` hoạt động và Python bindings mà module sử dụng (thường được distro cung cấp qua `python3-firewall`).
+1. Controller/EE needs the `ansible.posix` collection so Ansible can resolve the `ansible.posix.firewalld` module.
+2. Managed nodes need the `firewalld` service active and the Python bindings used by the module (typically distro-packaged as `python3-firewall`).
 
-### 7.1. Khai báo và cài collection tại controller
+### 7.1. Declare and Install the Collection on the Controller
 
 ~~~yaml
 # requirements.yml
@@ -248,30 +248,30 @@ collections:
 ansible-galaxy collection install -r requirements.yml
 ~~~
 
-### 7.2. Chuẩn bị gói và dịch vụ tại managed node
+### 7.2. Prepare Packages and Service on the Managed Node
 
 ~~~yaml
-# firewall.yml - Ví dụ cho distro có hai gói dưới đây
-- name: Chuẩn bị và cấu hình tường lửa trên máy Linux phù hợp
+# firewall.yml - Example for distros providing these two packages
+- name: Prepare and configure firewall on compatible Linux hosts
   hosts: firewalls
   become: true
   gather_facts: true
 
   tasks:
-    - name: Cài firewalld và Python bindings cho firewalld
+    - name: Install firewalld and Python bindings for firewalld
       ansible.builtin.package:
         name:
           - firewalld
           - python3-firewall
         state: present
 
-    - name: Bật và khởi động firewalld
+    - name: Enable and start firewalld
       ansible.builtin.service:
         name: firewalld
         enabled: true
         state: started
 
-    - name: Cho phép TCP 8080
+    - name: Allow TCP 8080
       ansible.posix.firewalld:
         port: 8080/tcp
         permanent: true
@@ -279,51 +279,51 @@ ansible-galaxy collection install -r requirements.yml
         state: enabled
 ~~~
 
-Lệnh chạy thử sau khi đã có inventory kết nối hợp lệ:
+Test commands once a valid inventory connection is configured:
 
 ~~~bash
 ansible-playbook -i inventory.yml firewall.yml --syntax-check
 ansible-playbook -i inventory.yml firewall.yml --check --diff
 ~~~
 
-**Giải thích theo thứ tự task:**
+**Task-by-task explanation:**
 
-- `ansible-galaxy` chuẩn bị **collection** trước khi Ansible phân tích playbook.
-- `ansible.builtin.package` cài **OS packages** trên từng máy đích.
-- `ansible.builtin.service` đảm bảo **dịch vụ OS** đã chạy.
-- `ansible.posix.firewalld` dùng code Ansible của collection và khả năng firewalld trên máy đích để cập nhật cấu hình tường lửa.
+- `ansible-galaxy` prepares the **collection** before Ansible parses the playbook.
+- `ansible.builtin.package` installs **OS packages** on each target host.
+- `ansible.builtin.service` ensures the **OS service** is running.
+- `ansible.posix.firewalld` uses the collection's Ansible code and the target host's firewalld capabilities to update firewall configuration.
 
-Đây là minh họa dành cho distro tương thích; tên gói bindings, đường dẫn interpreter và dịch vụ cần đối chiếu với OS thực tế. Không nên suy luận từ việc `--check` chạy được rằng mọi bước cài package/khởi động service sẽ thành công khi áp dụng thật: check mode của từng module có giới hạn, và task sau có thể phụ thuộc trạng thái mà check mode chưa thay đổi.
+This illustrates compatible distros; actual binding package names, interpreter paths, and service names must be checked against your target OS. Do not conclude from a passing `--check` run that all package installs and service starts will succeed when applied live: check mode has module-specific limits, and later tasks may depend on state that check mode did not alter.
 
-## 8. Trường hợp ngược lại: Kubernetes module chạy trên controller
+## 8. Reverse Case: Kubernetes Module Running on the Controller
 
-Khi quản trị Kubernetes từ máy điều khiển, có thể thực thi module `kubernetes.core.k8s` ở localhost và gọi Kubernetes API từ đó:
+When managing Kubernetes from the control node, you can execute `kubernetes.core.k8s` on localhost and call the Kubernetes API from there:
 
 ~~~yaml
-- name: Kiểm tra quyền truy cập Kubernetes từ môi trường điều khiển
+- name: Check Kubernetes access from the control environment
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Đọc thông tin namespace default
+    - name: Read default namespace info
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Namespace
         name: default
       register: namespace_result
 
-    - name: Hiển thị số namespace trả về
+    - name: Display number of namespaces returned
       ansible.builtin.debug:
         msg: "{{ namespace_result.resources | length }}"
 ~~~
 
-Với cách chạy này, cần phân biệt:
+With this execution pattern, distinguish:
 
-- **Collection:** `kubernetes.core` có trong môi trường Ansible đang chạy.
-- **Python SDK:** gói Python `kubernetes` và các thư viện Python khác mà **đúng phiên bản module** yêu cầu phải có ở **Python thực thi module tại localhost/EE**.
-- **Hạ tầng ngoài:** Kubernetes API endpoint truy cập được, có thông tin xác thực và quyền phù hợp. Không suy ra rằng cứ có SDK là đã có quyền truy cập cluster.
+- **Collection:** `kubernetes.core` present in the active Ansible environment.
+- **Python SDK:** the Python `kubernetes` package and any other Python libraries required by **that exact module version** must exist in the **Python running the module on localhost/EE**.
+- **External infrastructure:** reachable Kubernetes API endpoint with valid credentials and permissions. Do not assume having the SDK grants cluster access.
 
-Thử kiểm tra các lớp:
+Inspecting the layers:
 
 ~~~bash
 ansible-galaxy collection list
@@ -332,23 +332,23 @@ python -m pip show kubernetes
 ansible-playbook -i localhost, kubernetes-info.yml --check
 ~~~
 
-Nếu đổi task sang thực thi trực tiếp trên một remote host, vị trí Python SDK cần thay đổi theo **nơi module thực sự chạy**. Cùng một FQCN không bảo đảm phụ thuộc Python luôn phải cài ở controller hoặc luôn ở managed node.
+If you move the task to execute directly on a remote host, the Python SDK location must move to **wherever the module actually runs**. The same FQCN does not guarantee Python dependencies always belong on the controller or always on the managed node.
 
-## 9. Quản lý ba lớp phụ thuộc có thể lặp lại
+## 9. Managing All Three Dependency Layers Reproducibly
 
-Một dự án Ansible có thể dùng cấu trúc rõ ràng như sau:
+An Ansible project can use a clean layout like this:
 
 ~~~text
 ansible-project/
 ├── inventory.yml
 ├── site.yml
-├── requirements.yml          # Collections/roles của Ansible
-├── requirements.txt          # Python packages của controller/EE
-├── bindep.txt                # OS packages của controller/EE
-└── execution-environment.yml # Công thức build EE (nếu sử dụng)
+├── requirements.yml          # Ansible collections/roles
+├── requirements.txt          # Controller/EE Python packages
+├── bindep.txt                # Controller/EE OS packages
+└── execution-environment.yml # EE build definition (if used)
 ~~~
 
-### 9.1. `requirements.yml` cho nội dung Ansible
+### 9.1. `requirements.yml` for Ansible Content
 
 ~~~yaml
 ---
@@ -358,30 +358,30 @@ collections:
   - name: community.hashi_vault
 ~~~
 
-Nếu dự án còn tiêu thụ role độc lập trên Ansible Galaxy, file này cũng có thể có phần `roles`. Việc khai báo role/collection ở đây không thay thế khai báo phụ thuộc Python hoặc OS.
+If the project also consumes standalone roles from Ansible Galaxy, this file can include a `roles` section. Declaring roles/collections here does not replace Python or OS dependency declarations.
 
-### 9.2. `requirements.txt` cho Python của controller/EE
+### 9.2. `requirements.txt` for Controller/EE Python
 
 ~~~text
-# Ví dụ: chỉ đưa các package thực sự cần bởi plugin/module ở EE
+# Example: include only packages actually needed by plugins/modules in the EE
 hvac
 kubernetes
 ~~~
 
-Tên và phiên bản package phải được chọn theo tài liệu của **phiên bản collection/module thực sự đang dùng**. Trong dự án sản xuất, dùng cơ chế khóa/constraints và quy trình cập nhật tương thích thay vì để tất cả package tự động lên bản mới nhất.
+Package names and versions must follow the documentation of the **exact collection/module version in use**. In production projects, use version pinning/constraints and a compatibility update process rather than letting all packages float to latest automatically.
 
-### 9.3. `bindep.txt` cho gói hệ thống của controller/EE
+### 9.3. `bindep.txt` for Controller/EE System Packages
 
 ~~~text
-# Ví dụ công cụ cần trong image điều khiển
+# Example tool needed inside the control image
 git
 ~~~
 
-`bindep` mô tả system packages cho môi trường build/EE. Nó **không tự cài `git` hoặc `firewalld` trên các managed node**. Hãy viết role hoặc playbook chuẩn bị host nếu máy đích cần các gói đó.
+`bindep` describes system packages for the build/EE environment. It **does not automatically install `git` or `firewalld` on managed nodes**. Write host-preparation roles or playbooks when target hosts require those packages.
 
-### 9.4. Gom phụ thuộc controller vào Execution Environment
+### 9.4. Combining Controller Dependencies into an Execution Environment
 
-Nếu dùng Ansible Builder phiên bản hỗ trợ định dạng cấu hình **version 3**, bạn có thể khai báo:
+If using an Ansible Builder version supporting configuration format **version 3**, you can declare:
 
 ~~~yaml
 # execution-environment.yml
@@ -392,34 +392,34 @@ dependencies:
   system: bindep.txt
 ~~~
 
-Và xây dựng image trong môi trường đã cài Ansible Builder cùng container runtime phù hợp:
+And build the image in an environment with Ansible Builder and a compatible container runtime installed:
 
 ~~~bash
 ansible-builder build --tag infrastructure-ee:dev
 ~~~
 
-Image kết quả giúp cố định bộ collection, thư viện Python và công cụ hệ thống **trong môi trường điều khiển**. Nó không bao gồm và không tự cài các gói phải có **bên trong managed node**; các gói của máy đích vẫn cần được quản lý bởi playbook/role hoặc công cụ cung cấp máy.
+The resulting image locks down the set of collections, Python libraries, and system tools **inside the control environment**. It does not contain and does not install packages required **inside managed nodes**; target host packages must still be managed by playbooks/roles or machine provisioning tools.
 
-## 10. Quy trình chẩn đoán lỗi phụ thuộc
+## 10. Dependency Troubleshooting Workflow
 
-Khi playbook thất bại, đừng cài ngẫu nhiên nhiều loại package. Trước tiên xác định **thành phần lỗi** và **máy/interpreter thực thi**.
+When a playbook fails, do not install random packages across categories. First identify the **failing component** and **execution host/interpreter**.
 
-| Triệu chứng | Nghi ngờ đầu tiên | Cách kiểm tra/hướng sửa |
+| Symptom | First Suspect | How to Check / Fix |
 | --- | --- | --- |
-| «couldn't resolve module/action» | Thiếu hoặc sai collection/FQCN | Kiểm tra `ansible-galaxy collection list`, `ansible-doc`, collection path của controller/EE |
-| «No module named …» trong lookup/filter | Python package ở controller/EE | Xác định Python chạy Ansible; kiểm tra import bằng đúng interpreter |
-| «Failed to import the required Python library … on … Python» ở module remote | Python package ở managed node hoặc sai interpreter | Kiểm tra `ansible_python_interpreter` và package trong chính interpreter đó |
-| «command not found» hoặc thiếu executable | Binary hệ điều hành | Cài OS package trên máy gọi lệnh; kiểm tra `PATH` và quyền |
-| «service not found», «could not connect to daemon» | Thiếu hoặc chưa chạy dịch vụ | Kiểm tra package, service manager, trạng thái service trên máy đích |
-| Trên laptop chạy được nhưng CI/EE lỗi | Môi trường đóng gói khác nhau | So sánh collection, Python requirements, OS deps và phiên bản EE |
-| Task được `delegate_to: localhost` rồi báo thiếu SDK | SDK không có tại host được delegate | Cài SDK trong môi trường thực thi của localhost/EE, kiểm tra connection/interpreter |
-| Lỗi chỉ xảy ra ở một nhóm máy | OS family, phiên bản Python hoặc package repository khác | Phân nhóm host, xác minh facts, phiên bản và nguồn gói |
+| "couldn't resolve module/action" | Missing or wrong collection/FQCN | Check `ansible-galaxy collection list`, `ansible-doc`, controller/EE collection path |
+| "No module named ..." in lookup/filter | Python package on controller/EE | Identify Python running Ansible; test import with that exact interpreter |
+| "Failed to import the required Python library ... on ... Python" in remote module | Python package on managed node or wrong interpreter | Check `ansible_python_interpreter` and packages in that exact interpreter |
+| "command not found" or missing executable | OS binary | Install OS package on the host running the command; check `PATH` and permissions |
+| "service not found", "could not connect to daemon" | Missing or stopped service | Check package, service manager, and service status on target host |
+| Works on laptop but fails in CI/EE | Different packaged environments | Compare collections, Python requirements, OS deps, and EE image versions |
+| Task with `delegate_to: localhost` reports missing SDK | SDK absent on delegated host | Install SDK in localhost/EE execution environment; check connection/interpreter |
+| Failure occurs only on one group of hosts | Different OS family, Python version, or package repository | Group hosts, verify facts, versions, and package sources |
 
-### Các bước kiểm tra thực tế
+### Practical Diagnostic Steps
 
-**Bước 1 – Xác định FQCN và loại plugin.** Đọc task bị lỗi, xem đó là module, lookup, filter, action hay inventory plugin. Module/phần mở rộng khác nhau có vị trí thực thi khác nhau.
+**Step 1 – Identify the FQCN and plugin type.** Read the failing task to see whether it is a module, lookup, filter, action, or inventory plugin. Different plugin types execute in different locations.
 
-**Bước 2 – Kiểm tra collection phía Ansible.**
+**Step 2 – Check collections on the Ansible side.**
 
 ~~~bash
 ansible --version
@@ -427,66 +427,66 @@ ansible-galaxy collection list
 ansible-doc -t module ansible.posix.firewalld
 ~~~
 
-`ansible --version` cho biết thông tin phiên bản và một số đường dẫn cấu hình của môi trường hiện tại; hãy chạy **bên trong cùng EE/venv** với pipeline bị lỗi.
+`ansible --version` shows version information and several configured paths of the current environment; run it **inside the same EE/venv** as the failing pipeline.
 
-**Bước 3 – Đọc mục Requirements của module/plugin đúng phiên bản.** Xác nhận thư viện Python và OS packages nào bắt buộc, các ràng buộc phiên bản và nơi cài. Không đoán bằng cách so tên package với tên collection.
+**Step 3 – Read the Requirements section for the exact module/plugin version.** Confirm which Python libraries and OS packages are mandatory, version constraints, and installation locations. Do not guess by matching package names to collection names.
 
-**Bước 4 – Xác định nơi chạy và interpreter.** Xem `hosts`, `connection`, `delegate_to` và `ansible_python_interpreter`. Với execution environment, kiểm tra image thực sự được pipeline sử dụng.
+**Step 4 – Determine execution host and interpreter.** Check `hosts`, `connection`, `delegate_to`, and `ansible_python_interpreter`. With execution environments, inspect the actual image used by the pipeline.
 
-**Bước 5 – Cài đúng lớp phụ thuộc tại đúng nơi.** Dùng `ansible-galaxy` cho collection; `pip`, virtual environment hoặc package do OS cung cấp cho Python; `package` và `service` cho các thành phần của managed node. Cập nhật file requirements/configuration để lần chạy sau tái lập được kết quả.
+**Step 5 – Install the right dependency layer in the right place.** Use `ansible-galaxy` for collections; `pip`, virtual environments, or OS-provided packages for Python; `package` and `service` for managed node components. Update requirements/configuration files so subsequent runs are reproducible.
 
-**Bước 6 – Chạy lại kiểm tra theo tầng.** `--syntax-check` giúp phát hiện nhiều lỗi phân tích playbook/module; `--check --diff` mô phỏng các thay đổi mà module hỗ trợ; thực hiện triển khai thử trên inventory kiểm soát trước khi vận hành rộng.
+**Step 6 – Re-run layered checks.** `--syntax-check` catches many playbook/module parsing errors; `--check --diff` simulates changes where supported; run a pilot deployment on a controlled inventory before broad rollout.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to Avoid
 
-**Hiểu nhầm 1: «Cài collection sẽ tự cài mọi thứ liên quan».** Metadata của collection có thể giải quyết phụ thuộc **collection khác**, nhưng không có nghĩa tự cài Python SDK, CLI hay daemon. Hãy đọc tài liệu của từng module/plugin.
+**Misconception 1: "Installing a collection automatically installs everything related."** Collection metadata can resolve **other collection** dependencies, but does not automatically install Python SDKs, CLIs, or daemons. Read the documentation for each module/plugin.
 
-**Hiểu nhầm 2: «Chạy `pip install` trên laptop là mọi host đều dùng được».** Python package trên laptop không tự xuất hiện trên managed node. Ngoài ra, container EE và Python virtual environment có filesystem riêng.
+**Misconception 2: "Running `pip install` on my laptop makes it available to all hosts."** Python packages on a laptop do not appear on managed nodes. Furthermore, EE containers and Python virtual environments have isolated filesystems.
 
-**Hiểu nhầm 3: «Đặt `ansible_python_interpreter` sẽ tự cài Python package vào đó».** Biến này chọn interpreter cho các module liên quan; nó không cài dependencies.
+**Misconception 3: "Setting `ansible_python_interpreter` installs Python packages into it."** This variable selects the interpreter for relevant modules; it does not install dependencies.
 
-**Hiểu nhầm 4: «Một file `requirements.yml` đủ cho mọi phụ thuộc».** File dành cho Ansible Galaxy không phải file `requirements.txt` của pip và cũng không phải danh sách OS packages. Cần quản lý từng lớp bằng công cụ tương ứng.
+**Misconception 4: "One `requirements.yml` file covers all dependencies."** The Ansible Galaxy file is neither pip's `requirements.txt` nor an OS package list. Each layer must be managed with its proper tool.
 
-**Hiểu nhầm 5: «Có SDK là đủ để dùng dịch vụ».** SDK giúp tương tác, nhưng service/API có thể chưa chạy, không truy cập được, hoặc thiếu quyền. Phải kiểm tra cả network, credential, dịch vụ và trạng thái máy.
+**Misconception 5: "Having the SDK is enough to use the service."** An SDK enables interaction, yet the service/API may be stopped, unreachable, or lack permissions. Check networking, credentials, services, and host state as well.
 
-**Hiểu nhầm 6: «`--syntax-check` qua là phụ thuộc runtime đầy đủ».** Kiểm tra cú pháp không chạy mọi nhánh module và không xác thực được tất cả thư viện, binary, daemon hay quyền truy cập ngoài môi trường.
+**Misconception 6: "Passing `--syntax-check` means runtime dependencies are complete."** Syntax checking does not execute every module branch and cannot validate all libraries, binaries, daemons, or external permissions.
 
-## 12. Áp dụng trong môi trường DevOps nhiều máy
+## 12. Applying in Multi-Host DevOps Environments
 
-Giả sử một nhóm vận hành dùng chung một dự án Ansible để cấu hình Linux servers, truy xuất bí mật từ Vault và quản trị Kubernetes:
+Suppose an operations team shares an Ansible project to configure Linux servers, fetch secrets from Vault, and manage Kubernetes:
 
-1. Nhóm khai báo `ansible.posix`, `community.hashi_vault` và `kubernetes.core` trong file Galaxy requirements.
-2. Nhóm đưa các SDK Python cần cho lookup Vault và task Kubernetes chạy ở controller vào Python requirements của EE.
-3. Nhóm đưa công cụ OS dành cho controller vào `bindep.txt` và build EE có phiên bản được quản lý.
-4. Với các máy cần firewalld, playbook cài service và Python bindings tương thích trên **từng managed node**, rồi mới chạy module firewalld.
-5. Pipeline chạy linter/syntax check, kiểm tra môi trường thử và `--check --diff` ở nơi phù hợp trước khi áp dụng thật. Credentials được quản lý bằng Vault/cơ chế bí mật, không đóng gói cứng trong image hoặc file requirements.
+1. The team declares `ansible.posix`, `community.hashi_vault`, and `kubernetes.core` in the Galaxy requirements file.
+2. The team adds the Python SDKs needed for Vault lookups and controller-side Kubernetes tasks into the EE's Python requirements.
+3. The team lists controller OS tools in `bindep.txt` and builds a versioned EE.
+4. For hosts needing `firewalld`, the playbook installs the service and compatible Python bindings on **each managed node** before running the `firewalld` module.
+5. The pipeline runs linters/syntax checks, tests on staging, and uses `--check --diff` where appropriate before live application. Credentials are managed with Vault/secrets providers rather than baked into images or requirements files.
 
-Khi một máy fail, người vận hành có thể phân biệt đó là lỗi **nội dung Ansible**, **môi trường Python** hay **hệ điều hành**, từ đó sửa đúng nguồn cấu hình và tái sử dụng kết quả ở mọi host. Đây là một phần quan trọng để cấu hình hạ tầng nhất quán, thay vì khắc phục thủ công từng máy.
+When a host fails, operators can isolate whether it is an **Ansible content**, **Python environment**, or **operating system** error, fix the configuration at the right source, and reuse the result across all hosts. This is vital for consistent infrastructure configuration rather than manual host-by-host troubleshooting.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. **Phân loại:** Với `ansible.posix`, `hvac`, `python3-firewall`, `firewalld`, `kubernetes.core`, `kubernetes` và `git`, hãy ghi chúng thuộc lớp collection, Python hay OS package và cần đặt ở máy nào trong một playbook cụ thể.
-2. **Thiếu collection:** Trong một EE mới, giả lập tình huống có Python package `kubernetes` nhưng chưa có `kubernetes.core`; dự đoán lỗi khi Ansible đọc `kubernetes.core.k8s_info`.
-3. **Sai Python environment:** Máy đích có `requests` trong virtual environment nhưng Ansible sử dụng `/usr/bin/python3`. Hãy đề xuất hai phương án sửa và giải thích rủi ro khi thay đổi interpreter.
-4. **Tạo cấu hình EE:** Viết `requirements.yml`, `requirements.txt`, `bindep.txt` và `execution-environment.yml` cho dự án chạy lookup Vault và Kubernetes task ở controller. Giải thích vì sao các file này chưa xử lý package cần trên managed node.
-5. **Điều tra lỗi:** Một playbook gọi `ansible.posix.firewalld` được Ansible tìm thấy nhưng báo thiếu Python bindings trên một số host. Hãy liệt kê cách xác định OS, interpreter, gói và dịch vụ để sửa lỗi theo hướng có thể lặp lại.
+1. **Classify:** For `ansible.posix`, `hvac`, `python3-firewall`, `firewalld`, `kubernetes.core`, `kubernetes`, and `git`, label each as a collection, Python, or OS package layer and specify which host requires it in a concrete playbook.
+2. **Missing collection:** In a fresh EE, simulate having the Python `kubernetes` package installed without `kubernetes.core`; predict the error when Ansible parses `kubernetes.core.k8s_info`.
+3. **Wrong Python environment:** A target host has `requests` inside a virtual environment while Ansible uses `/usr/bin/python3`. Propose two ways to fix this and explain the risks of changing the interpreter.
+4. **Create EE configuration:** Write `requirements.yml`, `requirements.txt`, `bindep.txt`, and `execution-environment.yml` for a project running Vault lookups and Kubernetes tasks on the controller. Explain why these files do not handle packages needed on managed nodes.
+5. **Investigate a failure:** A playbook calling `ansible.posix.firewalld` is resolved by Ansible, but reports missing Python bindings on some hosts. List how to determine the OS, interpreter, packages, and services to fix the issue reproducibly.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Hỏi:** `ansible-galaxy collection install kubernetes.core` có thay thế `python -m pip install kubernetes` không?
+**Q:** Does `ansible-galaxy collection install kubernetes.core` replace `python -m pip install kubernetes`?
 
-**Đáp:** Không. Lệnh đầu cài nội dung Ansible, lệnh sau cài Python SDK. SDK cần có ở Python môi trường **thực sự thực thi** module tương ứng.
+**A:** No. The first command installs Ansible content, while the second installs the Python SDK. The SDK must exist in the Python environment **actually executing** the corresponding module.
 
-**Hỏi:** `requirements.txt` trong EE có cài Python package lên máy được quản lý không?
+**Q:** Does `requirements.txt` in an EE install Python packages onto managed nodes?
 
-**Đáp:** Không. Nó cung cấp thư viện cho môi trường điều khiển được build. Muốn cài ở máy đích, phải quản lý ở máy đích hoặc có quy trình chuẩn bị host riêng.
+**A:** No. It provides libraries for the built control environment. To install on target hosts, manage them on target hosts or via separate host preparation workflows.
 
-**Hỏi:** Tại sao đã cài đúng Python package mà module vẫn báo thiếu?
+**Q:** Why might a module report a missing Python package even after the right package was installed?
 
-**Đáp:** Vì package có thể nằm ở môi trường Python khác, trên máy khác, hoặc phiên bản không tương thích với module. Hãy xác định chính xác nơi thực thi và đường dẫn interpreter.
+**A:** Because the package may be in a different Python environment, on a different host, or at a version incompatible with the module. Identify the exact execution location and interpreter path.
 
-**Hỏi:** Gói `firewalld` khác `ansible.posix.firewalld` ở điểm nào?
+**Q:** How does the `firewalld` package differ from `ansible.posix.firewalld`?
 
-**Đáp:** `firewalld` là dịch vụ/gói OS quản lý tường lửa; `ansible.posix.firewalld` là module Ansible trong collection giúp gửi yêu cầu cấu hình đến dịch vụ đó. Hai thành phần phục vụ các lớp khác nhau và thường phải cùng hiện diện ở đúng nơi.
+**A:** `firewalld` is the OS service/package managing the firewall; `ansible.posix.firewalld` is the Ansible module inside a collection that sends configuration requests to that service. The two serve different layers and usually both must be present in their proper places.
 
-**Ghi nhớ:** Với mỗi task Ansible, hãy hỏi theo thứ tự **«Module/plugin thuộc collection nào?»**, **«Code của nó chạy ở đâu và cần thư viện Python nào?»**, **«Máy đó cần binary, package hoặc dịch vụ hệ thống nào?»**. Trả lời đủ ba câu hỏi và ghi thành cấu hình có thể lặp lại sẽ giúp tự động hóa Ansible ổn định trên nhiều môi trường.
+**Key takeaway:** For every Ansible task, ask in order: **"Which collection provides this module/plugin?"**, **"Where does its code run and which Python libraries does it need?"**, and **"Which system binaries, packages, or services does that host need?"**. Answering all three questions and capturing them in reproducible configurations keeps Ansible automation stable across environments.

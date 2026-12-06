@@ -1,45 +1,45 @@
-# Kéo hoặc triển khai image bằng digest để cố định nội dung
+# Pulling or Deploying Images by Digest to Pin Content
 
-Trong chương **Registry và phân phối image có kiểm soát**, module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi một image được lưu trong registry, tag giúp con người gọi tên phiên bản nhưng có thể được cập nhật để trỏ tới nội dung khác. Digest nhận diện nội dung cụ thể của manifest hoặc image index, vì vậy phù hợp để cố định image được kéo và triển khai.
+In the **Controlled Image Registries and Distribution** chapter, the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. When an image is stored in a registry, tags give humans readable version names, yet tags can be updated to point to different content. A digest identifies the exact content of a manifest or image index, making it suitable for pinning pulled and deployed images.
 
-Triển khai bằng digest giúp các môi trường kiểm thử và production sử dụng cùng tham chiếu nội dung đã được phê duyệt. Cách làm này giảm rủi ro tag bị ghi đè giữa hai lần pull, hỗ trợ truy vết release và làm cho cấu hình triển khai có thể kiểm tra được. Tuy nhiên, digest chỉ xác định nội dung; nó không tự chứng minh image an toàn hoặc do nhà phát hành đáng tin cậy tạo ra.
+Deploying by digest ensures test and production environments use the exact same approved content reference. This reduces the risk of a tag being overwritten between pulls, aids release traceability, and makes deployment configurations auditable. However, a digest only identifies content; it does not on its own prove the image is safe or created by a trusted publisher.
 
-## 1. Tag và digest trong image reference
+## 1. Tags and Digests in Image References
 
-Một image reference thường có dạng:
+An image reference typically looks like:
 
 ```text
 registry.example.com/team/orders-api:1.4.2
 ```
 
-Trong đó registry, namespace và repository xác định vị trí image; `1.4.2` là tag. Registry có thể cho phép cập nhật tag để trỏ tới manifest khác. Vì vậy, hai lần pull cùng tag ở hai thời điểm khác nhau có thể nhận nội dung khác nhau.
+Here, registry, namespace, and repository specify image location; `1.4.2` is the tag. A registry may allow updating a tag to point to a different manifest. Therefore, two pulls of the same tag at different times may receive different content.
 
-Digest là mã nhận diện được tính từ byte của một đối tượng image trong registry, thường có dạng SHA-256:
-
-```text
-registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
-```
-
-Phần sau `@` là digest đầy đủ. Với SHA-256, chuỗi hex có 64 ký tự. Placeholder trong ví dụ cần được thay bằng giá trị thực lấy từ registry hoặc kết quả push; digest rút gọn không phải tham chiếu hợp lệ.
-
-Có thể kết hợp tag và digest trong một reference:
+A digest is an identifier computed from the bytes of an image object in the registry, usually formatted as SHA-256:
 
 ```text
-registry.example.com/team/orders-api:1.4.2@sha256:<64-ky-tu-hex>
+registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Tag giúp nhận biết release; digest xác định nội dung mà client yêu cầu. Khi reference có digest, digest là phần định danh nội dung có tính quyết định. Nếu tag được chuyển sang manifest khác sau đó, reference chứa digest vẫn trỏ tới đối tượng nội dung đã xác định.
+The portion after `@` is the full digest. For SHA-256, the hex string is 64 characters long. Placeholders in examples must be replaced with actual values obtained from the registry or push output; truncated digests are not valid references.
 
-| Đặc điểm | Tag | Digest |
+Tag and digest can be combined in a single reference:
+
+```text
+registry.example.com/team/orders-api:1.4.2@sha256:<64-hex-characters>
+```
+
+The tag identifies the release for humans; the digest specifies the content requested by the client. When a reference includes a digest, the digest is authoritative for content resolution. Even if the tag is later moved to another manifest, a reference containing the digest still points to the specified content object.
+
+| Characteristic | Tag | Digest |
 | --- | --- | --- |
-| Dễ đọc | Có, thường dùng phiên bản hoặc kênh release | Ít thân thiện hơn, là chuỗi hash dài |
-| Có thể thay đổi nội dung được tham chiếu | Có, nếu registry cho phép cập nhật tag | Không đổi nếu nội dung đối tượng không đổi |
-| Phù hợp cho | Tìm kiếm, phân loại và chọn release | Pin image, triển khai tái lập và truy vết |
-| Bảo đảm nguồn gốc đáng tin cậy | Không | Không |
+| Human-readable | Yes, typically uses version or release channel | Less friendly, long hash string |
+| Can change referenced content | Yes, if registry allows tag updates | No, unless object content changes |
+| Best suited for | Searching, categorizing, and choosing releases | Pinning images, reproducible deployments, traceability |
+| Guarantees trusted origin | No | No |
 
-## 2. Digest nhận diện manifest hay image index?
+## 2. Does a Digest Identify a Manifest or an Image Index?
 
-Image OCI trong registry có thể được đại diện bởi một image manifest hoặc một image index. Manifest tham chiếu tới config và các layer của một image cụ thể. Image index (tương tự manifest list) chứa các descriptor trỏ tới manifest theo nền tảng, chẳng hạn `linux/amd64` và `linux/arm64`.
+An OCI image in a registry can be represented by an image manifest or an image index. A manifest references the config and layers of one specific image. An image index (similar to a manifest list) contains descriptors pointing to per-platform manifests, such as `linux/amd64` and `linux/arm64`.
 
 ```mermaid
 flowchart TD
@@ -49,20 +49,20 @@ flowchart TD
     C --> E[Config ARM64 + layers]
 ```
 
-Nếu pin digest của image index đa kiến trúc, reference cố định danh sách manifest và runtime chọn biến thể phù hợp với nền tảng node. Cách này hữu ích khi cùng một cấu hình triển khai chạy trên cụm có cả máy AMD64 và ARM64.
+If you pin the digest of a multi-architecture image index, the reference pins the list of manifests, and the runtime selects the variant matching the node platform. This is useful when a single deployment configuration runs across clusters containing both AMD64 and ARM64 nodes.
 
-Nếu pin digest của một manifest con, reference chỉ tới biến thể nền tảng cụ thể. Nó phù hợp khi muốn triển khai chính xác một platform, nhưng sẽ không tự chọn biến thể khác cho node có kiến trúc khác.
+If you pin the digest of a child manifest, the reference points strictly to that specific platform variant. It fits when deploying explicitly for one platform, but will not automatically select a different variant for nodes of another architecture.
 
-| Digest được pin | Ý nghĩa | Khi phù hợp |
+| Pinned digest | Meaning | When appropriate |
 | --- | --- | --- |
-| Digest của image index | Cố định tập manifest đa nền tảng | Cụm có nhiều kiến trúc hoặc cần một reference chung |
-| Digest của manifest platform | Cố định image cho một OS/architecture cụ thể | Môi trường đồng nhất hoặc triển khai platform đã xác định |
+| Image index digest | Pins the set of multi-platform manifests | Multi-architecture clusters or shared deployment references |
+| Platform manifest digest | Pins the image for one specific OS/architecture | Homogeneous environments or explicitly targeted platform deployments |
 
-Khi kiểm tra digest, cần biết công cụ đang hiển thị digest của index hay manifest con. Không nên nhầm digest manifest với image ID mà Docker hiển thị cho config object hoặc digest của từng layer.
+When checking a digest, know whether the tool is displaying the index digest or a child manifest digest. Do not confuse a manifest digest with the image ID Docker displays for the config object or individual layer digests.
 
-## 3. Lấy digest từ registry sau khi build hoặc push
+## 3. Retrieving the Digest from a Registry After Building or Pushing
 
-Sau khi build và push image, hãy ghi lại digest mà registry xác nhận. Với Docker Buildx:
+After building and pushing an image, record the digest confirmed by the registry. With Docker Buildx:
 
 ```bash
 docker buildx build \
@@ -71,17 +71,17 @@ docker buildx build \
   --push .
 ```
 
-Buildx hiển thị digest của kết quả được push trong output. Lưu digest này cùng release metadata, commit, build number và thông tin kiểm thử. Không chỉ lưu tag rồi tra lại tag sau đó, vì tag có thể đã được cập nhật.
+Buildx prints the pushed result digest in its output. Store this digest along with release metadata, commit, build number, and test results. Do not save only the tag and look it up later, because the tag might have moved in the meantime.
 
-Để xem image metadata từ registry:
+To inspect image metadata from the registry:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/orders-api:1.4.2
 ```
 
-Kết quả thường hiển thị digest của đối tượng registry và các manifest con theo platform. Với image đơn kiến trúc, registry có thể trả về manifest trực tiếp thay vì index.
+Output usually displays the registry object's digest and child manifests by platform. For single-architecture images, the registry may return a manifest directly rather than an index.
 
-Sau khi pull image, có thể kiểm tra các repository digest được Docker ghi nhận:
+After pulling an image, check the repository digests recorded by Docker:
 
 ```bash
 docker pull registry.example.com/team/orders-api:1.4.2
@@ -90,19 +90,19 @@ docker image inspect registry.example.com/team/orders-api:1.4.2 \
   --format '{{json .RepoDigests}}'
 ```
 
-`RepoDigests` có thể chứa reference repository theo digest. Trường này có thể rỗng với image được build cục bộ hoặc chưa có liên kết repository tương ứng. Trường `.Id` của `docker image inspect` thường là image config digest, không nhất thiết là digest manifest/index dùng để pull từ registry.
+`RepoDigests` can hold repository references by digest. This field may be empty for locally built images or images lacking corresponding repository bindings. The `.Id` field from `docker image inspect` is typically the image config digest, not necessarily the manifest/index digest used to pull from the registry.
 
-## 4. Kéo image bằng digest
+## 4. Pulling Images by Digest
 
-Khi đã có digest đầy đủ, dùng repository kèm `@sha256:` để pull:
+Once you have the full digest, use the repository paired with `@sha256:` to pull:
 
 ```bash
-docker pull registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+docker pull registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Docker yêu cầu registry trả về đúng đối tượng nội dung có digest được chỉ định. Nếu digest không tồn tại trong repository, bị nhập sai hoặc registry không còn lưu đối tượng đó, thao tác pull sẽ thất bại.
+Docker asks the registry to return the exact content object matching the specified digest. If the digest does not exist in the repository, was mistyped, or is no longer retained by the registry, the pull fails.
 
-Với image đa kiến trúc, engine thường chọn manifest con phù hợp với nền tảng máy đích khi reference là digest của image index. Có thể chỉ định platform khi cần kiểm tra rõ ràng:
+For multi-architecture images, the engine typically selects the matching child manifest for the host platform when the reference is an image index digest. You can specify a platform explicitly when needed:
 
 ```bash
 docker pull \
@@ -110,57 +110,57 @@ docker pull \
   registry.example.com/team/orders-api@sha256:<index-digest>
 ```
 
-Nếu digest là manifest chỉ dành cho `linux/amd64`, yêu cầu `linux/arm64` sẽ không thể biến manifest đó thành image ARM64. Hãy kiểm tra platform được index cung cấp trước khi triển khai.
+If the digest belongs to a manifest meant solely for `linux/amd64`, requesting `linux/arm64` cannot convert that manifest into an ARM64 image. Verify the platforms provided by the index before deploying.
 
-### Xác thực khi pull từ private registry
+### Authenticating When Pulling from a Private Registry
 
-Với registry riêng, client cần thông tin xác thực phù hợp:
+For private registries, the client needs appropriate credentials:
 
 ```bash
 docker login registry.example.com
-docker pull registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+docker pull registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Không ghi mật khẩu hoặc access token trực tiếp vào script, Dockerfile hay lệnh được lưu trong lịch sử dùng chung. Dùng credential helper hoặc cơ chế secret phù hợp với môi trường CI/CD. Đảm bảo node hoặc runtime triển khai có quyền đọc repository trước khi phát hành.
+Never hardcode passwords or access tokens inside scripts, Dockerfiles, or commands saved in shared history. Use a credential helper or CI/CD secret mechanism. Ensure deployment nodes or runtimes have read permission on the repository before releasing.
 
-## 5. Chạy đúng image đã pin
+## 5. Running the Exact Pinned Image
 
-Sau khi pull, chạy container bằng cùng digest:
+After pulling, run the container using the same digest:
 
 ```bash
 docker run -d \
   --name orders-api \
   -p 127.0.0.1:8080:8080 \
-  registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+  registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Không pull bằng digest rồi chuyển sang chạy bằng tag mutable nếu mục tiêu là cố định nội dung. Nếu tag được cập nhật, lệnh chạy theo tag có thể chọn image khác.
+Do not pull by digest and then run by a mutable tag if the goal is pinning content. If the tag has moved, running by tag could select a different image.
 
-Để xác nhận container được tạo từ reference nào, có thể xem cấu hình container và image ID:
+To confirm which reference a container was created from, inspect container config and image ID:
 
 ```bash
 docker inspect orders-api --format '{{.Config.Image}}'
 docker inspect orders-api --format '{{.Image}}'
-docker image inspect registry.example.com/team/orders-api@sha256:<64-ky-tu-hex> \
+docker image inspect registry.example.com/team/orders-api@sha256:<64-hex-characters> \
   --format '{{.Id}} {{json .RepoDigests}}'
 ```
 
-`.Config.Image` cho biết image reference được dùng khi tạo container; `.Image` là image ID mà container đang sử dụng. Đối chiếu reference digest với metadata local và release record giúp truy vết nội dung đã chạy. Không dùng image ID thay cho registry digest trong cấu hình deploy nếu mục tiêu là pull image trên node khác.
+`.Config.Image` shows the image reference used when creating the container; `.Image` is the image ID the container currently uses. Comparing the digest reference with local metadata and release records enables traceability of running content. Never substitute image ID for registry digest in deployment configs if other nodes must pull the image.
 
-## 6. Triển khai bằng digest trong Docker Compose
+## 6. Deploying by Digest in Docker Compose
 
-Trong Compose, đặt trường `image` thành repository reference theo digest:
+In Compose, set the `image` field to a digest-based repository reference:
 
 ```yaml
 services:
   api:
-    image: registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+    image: registry.example.com/team/orders-api@sha256:<64-hex-characters>
     ports:
       - "127.0.0.1:8080:8080"
     restart: unless-stopped
 ```
 
-Trước khi khởi chạy, kiểm tra cấu hình đã được phân giải:
+Before starting, verify the resolved configuration:
 
 ```bash
 docker compose config
@@ -169,13 +169,13 @@ docker compose up -d api
 docker compose ps
 ```
 
-`docker compose pull` tải image được khai báo. `docker compose up -d` tạo hoặc thay container theo cấu hình. Vì digest cố định nội dung, các lần chạy với cùng file Compose sẽ yêu cầu cùng đối tượng image, miễn là registry còn lưu image và node có thể truy cập registry.
+`docker compose pull` downloads the declared image. `docker compose up -d` creates or recreates containers according to the configuration. Because the digest pins content, repeated runs with the same Compose file request the exact same image object, provided the registry still retains the image and nodes can reach the registry.
 
-Khi phát hành phiên bản mới, cập nhật digest trong file Compose bằng digest mới đã được kiểm thử. Không cần đổi tên tag để thay nội dung production; release metadata nên lưu cả tag phiên bản dễ đọc và digest thực tế.
+When releasing a new version, update the digest in the Compose file with the newly tested digest. You do not have to rename tags to swap production content; release metadata should retain both the human-readable version tag and the actual digest.
 
-### Quản lý digest qua biến môi trường
+### Managing Digests via Environment Variables
 
-Có thể đưa reference vào biến môi trường để dễ thay release:
+You can pass the reference through an environment variable to simplify release updates:
 
 ```yaml
 services:
@@ -183,17 +183,17 @@ services:
     image: ${ORDERS_API_IMAGE}
 ```
 
-File `.env` của môi trường triển khai:
+Deployment environment `.env` file:
 
 ```dotenv
-ORDERS_API_IMAGE=registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+ORDERS_API_IMAGE=registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Giá trị phải chứa digest đầy đủ. Hãy kiểm tra đầu ra `docker compose config` và bảo vệ file chứa cấu hình nhạy cảm nếu có. Không dùng biến môi trường làm lý do để bỏ qua việc ghi lại digest đã triển khai.
+The value must include the full digest. Inspect `docker compose config` output and protect files containing sensitive settings if any exist. Never use environment variables as an excuse to skip recording the deployed digest.
 
-## 7. Triển khai bằng digest trong Kubernetes
+## 7. Deploying by Digest in Kubernetes
 
-Trong Kubernetes, trường `image` của container spec có thể tham chiếu image bằng digest:
+In Kubernetes, the container spec's `image` field can reference an image by digest:
 
 ```yaml
 apiVersion: apps/v1
@@ -212,15 +212,15 @@ spec:
     spec:
       containers:
         - name: api
-          image: registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+          image: registry.example.com/team/orders-api@sha256:<64-hex-characters>
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
 ```
 
-Khi manifest thay đổi digest, Pod template thay đổi và Deployment có thể tạo ReplicaSet mới để rollout. `imagePullPolicy: IfNotPresent` cho phép node dùng image có sẵn nếu đúng reference đã được cache; nếu chưa có, kubelet sẽ pull từ registry. Với digest, nội dung của reference vẫn cố định ngay cả khi node có cache.
+When the manifest changes its digest, the Pod template changes and the Deployment creates a new ReplicaSet to roll out. `imagePullPolicy: IfNotPresent` allows nodes to use a locally cached image if that exact reference is already cached; otherwise, kubelet pulls from the registry. With digests, the content of the reference remains fixed even when nodes rely on cache.
 
-Áp dụng manifest và theo dõi rollout:
+Apply the manifest and monitor rollout:
 
 ```bash
 kubectl apply -f deployment.yaml
@@ -229,18 +229,18 @@ kubectl get pods -l app=orders-api -o wide
 kubectl describe deployment orders-api
 ```
 
-Kiểm tra image reference trong Pod:
+Verify the image reference inside Pods:
 
 ```bash
 kubectl get pods -l app=orders-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[0].image}{"\n"}{end}'
 ```
 
-Trường `.spec.containers[].image` hiển thị reference được khai báo. Để xem image ID/digest mà runtime báo cáo sau khi pull, kiểm tra `.status.containerStatuses[].imageID` hoặc dùng `kubectl describe pod`. Cách hiển thị `imageID` có thể khác giữa container runtime; cần đối chiếu với digest của manifest/index và platform tương ứng.
+The `.spec.containers[].image` field displays the declared reference. To inspect the image ID/digest reported by the runtime after pulling, check `.status.containerStatuses[].imageID` or run `kubectl describe pod`. How `imageID` is formatted can vary across container runtimes; cross-check against the manifest/index digest and corresponding platform.
 
-### Private registry trong Kubernetes
+### Private Registries in Kubernetes
 
-Nếu registry yêu cầu xác thực, tạo image pull secret theo chính sách cluster và tham chiếu trong Pod spec:
+If the registry requires authentication, create an image pull secret per cluster policy and reference it in the Pod spec:
 
 ```yaml
 spec:
@@ -248,14 +248,14 @@ spec:
     - name: registry-credentials
   containers:
     - name: api
-      image: registry.example.com/team/orders-api@sha256:<64-ky-tu-hex>
+      image: registry.example.com/team/orders-api@sha256:<64-hex-characters>
 ```
 
-Secret phải tồn tại trong cùng namespace với Pod. Quyền truy cập secret cần được giới hạn và xoay vòng theo chính sách bảo mật. Digest pinning không thay thế xác thực registry; node vẫn cần quyền pull image khi cache không có đối tượng tương ứng.
+The secret must exist in the same namespace as the Pod. Secret access must be restricted and rotated according to security policy. Digest pinning does not replace registry authentication; nodes still need pull access whenever the object is absent from cache.
 
-## 8. Image index đa kiến trúc và lựa chọn platform
+## 8. Multi-Architecture Image Indexes and Platform Selection
 
-Một digest của image index có thể bao gồm các manifest cho nhiều platform. Khi triển khai cùng reference lên node AMD64 và ARM64, runtime chọn manifest phù hợp nếu index có biến thể tương ứng.
+An image index digest can encompass manifests for multiple platforms. When deploying the same reference across AMD64 and ARM64 nodes, the runtime picks the matching manifest if the index contains the corresponding variant.
 
 ```text
 orders-api@sha256:<index-digest>
@@ -265,48 +265,48 @@ orders-api@sha256:<index-digest>
         +-- linux/arm64 -> manifest digest B
 ```
 
-Đây là cách thuận tiện để một Deployment hoặc Compose file sử dụng cùng reference trên nhiều kiến trúc. Tuy nhiên, cùng digest index không có nghĩa mọi node tải cùng byte layer: mỗi platform có thể chọn manifest và layer khác nhau. Digest index cố định tập lựa chọn; manifest digest cố định một biến thể cụ thể.
+This makes it convenient for one Deployment or Compose file to use a single reference across architectures. However, sharing an index digest does not mean every node downloads identical layer bytes: each platform selects a different manifest and layers. The index digest pins the set of choices; a manifest digest pins one specific variant.
 
-Kiểm tra các platform:
+Verify platforms:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/orders-api@sha256:<index-digest>
 ```
 
-Nếu image không có manifest phù hợp với node, Pod hoặc container có thể thất bại khi pull với lỗi không tìm thấy manifest/platform tương thích. Cần build và publish đủ platform hoặc điều phối workload lên node có kiến trúc phù hợp.
+If an image lacks a manifest matching the node, Pods or containers may fail during pull with a missing manifest/platform error. Build and publish all required platforms or schedule workloads onto nodes with matching architectures.
 
-## 9. Quy trình promote cùng digest qua các môi trường
+## 9. Promoting the Same Digest Across Environments
 
-Một quy trình release có kiểm soát thường build image một lần, sau đó kiểm thử và promote chính digest đó qua các môi trường:
+A controlled release workflow typically builds an image once, then tests and promotes that exact digest across environments:
 
 ```mermaid
 flowchart TD
     A[Commit source] --> B[CI build image]
-    B --> C[Push tag phiên bản]
-    C --> D[Thu nhận digest từ registry]
-    D --> E[Scan và xác minh image]
-    E --> F[Deploy staging bằng digest]
-    F --> G[Kiểm thử và phê duyệt]
-    G --> H[Deploy production cùng digest]
-    H --> I[Lưu release record và trạng thái rollout]
+    B --> C[Push version tag]
+    C --> D[Capture digest from registry]
+    D --> E[Scan and verify image]
+    E --> F[Deploy staging by digest]
+    F --> G[Test and approve]
+    G --> H[Deploy production with same digest]
+    H --> I[Save release record and rollout status]
 ```
 
-Các bước gợi ý:
+Recommended steps:
 
-1. CI build image từ một commit cụ thể và push lên registry.
-2. Ghi lại tag phiên bản, digest, commit, builder và thời điểm phát hành.
-3. Quét lỗ hổng, tạo SBOM và xác minh chữ ký/provenance theo chính sách.
-4. Deploy staging bằng digest; chạy smoke test và kiểm thử tích hợp.
-5. Sau phê duyệt, dùng chính digest đó trong production.
-6. Ghi nhận digest, platform, rollout status và cấu hình liên quan.
+1. CI builds the image from a specific commit and pushes it to the registry.
+2. Record version tag, digest, commit, builder, and release timestamp.
+3. Run vulnerability scans, generate SBOMs, and verify signatures/provenance per policy.
+4. Deploy staging by digest; execute smoke and integration tests.
+5. After approval, deploy the exact same digest to production.
+6. Record digest, platform, rollout status, and related configuration.
 
-Promote cùng digest giúp tránh trường hợp staging kiểm thử nội dung A nhưng production pull tag đã chuyển sang nội dung B. Nếu copy image giữa hai registry, hãy xác minh digest ở registry đích; một số thao tác chuyển đổi media type hoặc tái tạo manifest có thể tạo digest khác. Khi digest thay đổi, cần coi đó là một đối tượng reference mới và kiểm tra lại nội dung/metadata trước khi promote.
+Promoting the same digest prevents cases where staging tested content A while production pulled a tag that had moved to content B. If copying images across registries, verify the digest in the target registry; certain media type conversions or manifest rewrites can alter the digest. Whenever a digest changes, treat it as a new reference object and re-verify content/metadata before promoting.
 
-## 10. Cập nhật image và rollback
+## 10. Updating Images and Rollback
 
-Digest pinning không có nghĩa là cố định image mãi mãi. Khi phát hành bản vá hoặc phiên bản mới, CI tạo digest mới. Quy trình triển khai cập nhật reference từ digest cũ sang digest mới, kiểm thử và theo dõi rollout.
+Digest pinning does not mean freezing an image forever. When releasing patches or new versions, CI produces a new digest. The deployment workflow updates the reference from the old digest to the new digest, tests, and monitors rollout.
 
-Ví dụ trong Kubernetes, thay image reference:
+For example, in Kubernetes, update the image reference:
 
 ```bash
 kubectl set image deployment/orders-api \
@@ -315,96 +315,96 @@ kubectl set image deployment/orders-api \
 kubectl rollout status deployment/orders-api
 ```
 
-Nếu rollout có vấn đề, có thể rollback về revision trước:
+If the rollout encounters problems, roll back to the previous revision:
 
 ```bash
 kubectl rollout undo deployment/orders-api
 kubectl rollout status deployment/orders-api
 ```
 
-Rollback chỉ thành công nếu image digest cũ còn được registry lưu trữ hoặc node còn cache image phù hợp, đồng thời cấu hình và dữ liệu vẫn tương thích. Registry retention policy cần giữ các digest còn được release hoặc rollback policy tham chiếu. Không xóa image cũ ngay sau khi phát hành bản mới nếu hệ thống còn cần rollback hoặc điều tra.
+Rollback only succeeds if the old image digest is still retained in the registry or cached appropriately on nodes, and if configurations and data remain compatible. Registry retention policies must preserve digests still referenced by active releases or rollback windows. Do not delete old images immediately after shipping a new version if the system still requires rollback or incident investigation.
 
-Với Docker Compose, rollback thường là đưa file cấu hình về digest release trước rồi chạy lại `docker compose up -d`. Nên lưu các file cấu hình hoặc release artifact bất biến cho từng lần phát hành.
+With Docker Compose, rolling back usually means reverting the configuration file to the previous release digest and re-running `docker compose up -d`. Maintain immutable config files or release artifacts for every release.
 
-## 11. Pull policy, cache và khả năng truy cập registry
+## 11. Pull Policy, Cache, and Registry Availability
 
-Digest giúp reference nội dung bất biến nhưng không loại bỏ yêu cầu vận hành registry. Node cần có quyền truy cập registry khi image chưa có trong local cache. Nếu registry bị gián đoạn hoặc credential hết hạn, Pod mới có thể không khởi động dù digest là chính xác.
+Digests make content references immutable, yet they do not eliminate registry operational requirements. Nodes still need registry access whenever an image is absent from local cache. If the registry goes down or credentials expire, new Pods may fail to start despite having the exact digest.
 
-Trong Kubernetes:
+In Kubernetes:
 
-- `IfNotPresent` dùng image đã có trên node nếu runtime nhận diện đúng reference; nếu chưa có thì pull.
-- `Always` yêu cầu kubelet hỏi registry để phân giải reference khi khởi chạy container, nhưng các layer đã có vẫn có thể được tái sử dụng theo digest.
-- `Never` không pull; container chỉ chạy nếu image tương ứng đã có sẵn trên node.
+- `IfNotPresent` uses an image already present on the node if the runtime recognizes the exact reference; otherwise, it pulls.
+- `Always` makes kubelet query the registry to resolve the reference at container startup, though existing layers can still be reused by digest.
+- `Never` never pulls; containers only run if the matching image already exists on the node.
 
-Với image được pin digest, `IfNotPresent` thường là lựa chọn hợp lý cho cluster có registry access ổn định và cache được quản lý. `Always` có thể phù hợp với chính sách yêu cầu kiểm tra registry mỗi lần khởi chạy. `Never` chỉ dùng khi có quy trình preload image được kiểm soát.
+For digest-pinned images, `IfNotPresent` is usually a sound choice for clusters with reliable registry access and managed caches. `Always` may fit policies requiring registry verification on every launch. `Never` is used only when a controlled image preloading process exists.
 
-Đảm bảo registry có tính sẵn sàng, TLS hợp lệ, DNS/network ổn định, credential hợp lệ và retention đủ dài. Digest không thể tải image nếu đối tượng đã bị xóa khỏi registry và không còn bản sao nào có thể truy cập.
+Ensure the registry has high availability, valid TLS, stable DNS/networking, valid credentials, and adequate retention. A digest cannot fetch an image if the object has been deleted from the registry and no accessible copy remains.
 
-## 12. Digest không thay thế xác minh bảo mật
+## 12. Digests Do Not Replace Security Verification
 
-Digest xác nhận định danh nội dung, không xác nhận người tạo, quy trình build hoặc mức an toàn của image. Một image có lỗ hổng hoặc chứa mã độc vẫn có digest hợp lệ.
+A digest confirms content identity, not the creator, build process, or safety of an image. An image with vulnerabilities or malware still has a valid digest.
 
-Trước khi triển khai digest, có thể kết hợp các kiểm soát:
+Before deploying a digest, combine these controls:
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| Image signature | Xác minh image được ký bởi danh tính được tin cậy |
-| Provenance/attestation | Kiểm tra source, workflow và builder tạo ra image |
-| SBOM | Biết package và thành phần có trong image |
-| Vulnerability scanning | Phát hiện lỗ hổng đã biết trong package và base image |
-| Admission policy | Chặn workload không đáp ứng chính sách trước khi chạy |
-| Registry access control | Giới hạn ai có thể push, pull hoặc xóa image |
+| Image signature | Verify the image was signed by a trusted identity |
+| Provenance/attestation | Inspect source, workflow, and builder that produced the image |
+| SBOM | Know which packages and components reside inside the image |
+| Vulnerability scanning | Detect known vulnerabilities in packages and base images |
+| Admission policy | Block non-compliant workloads before execution |
+| Registry access control | Restrict who can push, pull, or delete images |
 
-Ví dụ, một quy trình có thể yêu cầu image phải có chữ ký hợp lệ và provenance từ CI được phê duyệt trước khi admission controller cho phép Pod sử dụng digest. Công cụ xác minh cụ thể tùy nền tảng; hãy tuân theo trust root và policy của tổ chức.
+For example, a workflow can require an image to hold a valid signature and provenance from an approved CI pipeline before an admission controller allows Pods to run that digest. Exact verification tools depend on the platform; follow your organization's trust roots and policies.
 
-## 13. Lỗi thường gặp khi pull hoặc deploy bằng digest
+## 13. Common Errors When Pulling or Deploying by Digest
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `manifest unknown` hoặc không tìm thấy digest | Sai digest/repository hoặc registry đã xóa đối tượng | Lấy lại digest từ release record và kiểm tra retention |
-| `no matching manifest` | Digest trỏ tới manifest không hỗ trợ platform node | Kiểm tra index và platform; build/publish đúng kiến trúc |
-| Pull bị `unauthorized` | Thiếu quyền hoặc credential registry hết hạn | Kiểm tra `docker login`, imagePullSecret và quyền repository |
-| Staging và production chạy khác nội dung | Một môi trường dùng tag mutable thay vì digest hoặc dùng digest khác | Đối chiếu release record, image reference và runtime imageID |
-| Rollback không pull được image cũ | Registry đã garbage collect hoặc xóa digest cũ | Điều chỉnh retention và lưu release artifact cần thiết |
-| Digest sau khi copy registry khác | Manifest/media type bị chuyển đổi hoặc tạo lại | Xác minh digest tại registry đích và cập nhật release record |
-| `docker image inspect .Id` không khớp registry digest | `.Id` là config digest, không phải manifest/index digest | Kiểm tra `RepoDigests` và `imagetools inspect` |
-| Pod không khởi động dù digest đúng | Node không truy cập registry, thiếu disk hoặc lỗi runtime | Kiểm tra Pod events, kubelet/runtime log và image cache |
+| `manifest unknown` or digest not found | Wrong digest/repository or registry deleted the object | Retrieve digest from release record and check retention |
+| `no matching manifest` | Digest points to a manifest unsupported by the node platform | Check index and platforms; build/publish target architectures |
+| Pull fails with `unauthorized` | Missing permissions or expired registry credentials | Check `docker login`, `imagePullSecret`, and repository permissions |
+| Staging and production run different content | One environment uses a mutable tag or a different digest | Compare release records, image references, and runtime `imageID` |
+| Rollback fails to pull old image | Registry garbage collected or deleted the old digest | Adjust retention and preserve needed release artifacts |
+| Digest changes after cross-registry copy | Manifest/media type converted or regenerated | Verify digest at the target registry and update release records |
+| `docker image inspect .Id` mismatches registry digest | `.Id` is the config digest, not manifest/index digest | Check `RepoDigests` and `imagetools inspect` |
+| Pod fails to start despite right digest | Node lacks registry reachability, disk space, or runtime fails | Check Pod events, kubelet/runtime logs, and image cache |
 
-Khi điều tra, ghi nhận đầy đủ repository, digest, platform, node, image reference trong spec và imageID runtime báo cáo. Tránh thay tag hoặc xóa cache trước khi lưu lại thông tin để truy vết.
+When investigating, record full repository, digest, platform, node, spec image reference, and runtime-reported `imageID`. Avoid altering tags or clearing caches before capturing evidence for troubleshooting.
 
-## 14. Checklist triển khai image bằng digest
+## 14. Digest Deployment Checklist
 
-| Hạng mục | Cần xác nhận |
+| Item | What to confirm |
 | --- | --- |
-| Nguồn digest | Lấy từ kết quả push hoặc registry đáng tin cậy |
-| Digest đầy đủ | Dùng chuỗi SHA-256 đầy đủ, không dùng giá trị rút gọn |
-| Loại đối tượng | Biết digest là image index hay manifest platform |
-| Platform | Image có biến thể phù hợp với kiến trúc node |
-| Registry access | Node/engine có TLS, DNS, network và credential hợp lệ |
-| Cấu hình deploy | Compose/Kubernetes dùng reference `repository@sha256:...` |
-| Release record | Lưu tag, digest, commit, platform và kết quả kiểm thử |
-| Supply chain | Xác minh chữ ký, provenance, SBOM và scan theo policy |
-| Rollback | Digest cũ còn được giữ và dữ liệu tương thích |
-| Retention | Registry không xóa digest còn được triển khai hoặc cần rollback |
+| Digest source | Obtained from push output or a trusted registry |
+| Full digest | Full SHA-256 string used, never truncated |
+| Object type | Known whether digest is an image index or platform manifest |
+| Platform | Image has a variant matching target node architecture |
+| Registry access | Nodes/engines have valid TLS, DNS, networking, and credentials |
+| Deployment config | Compose/Kubernetes uses `repository@sha256:...` reference |
+| Release record | Records tag, digest, commit, platform, and test results |
+| Supply chain | Signature, provenance, SBOM, and scans verified per policy |
+| Rollback | Previous digest retained and data remains compatible |
+| Retention | Registry does not delete digests still deployed or needed for rollback |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Tag phiên bản như `1.4.2` luôn bất biến.”** Registry có thể cho phép ghi đè tag. Nếu cần cố định nội dung, dùng digest và cân nhắc immutable tag policy.
+**"Version tags like `1.4.2` are always immutable."** Registries can allow overwriting tags. When content must be pinned, use digests and consider immutable tag policies.
 
-**“Digest của index và manifest con giống nhau.”** Index và mỗi manifest con là các đối tượng khác nhau, có digest riêng. Index digest phù hợp cho reference đa kiến trúc; manifest digest cố định một platform.
+**"Index and child manifest digests are identical."** The index and each child manifest are distinct objects with separate digests. An index digest fits multi-architecture references; a manifest digest pins a single platform.
 
-**“Dùng digest là bảo đảm image an toàn.”** Digest chỉ nhận diện nội dung. Cần xác minh chữ ký, provenance, SBOM và lỗ hổng theo chính sách.
+**"Using a digest guarantees an image is safe."** A digest only identifies content. Signatures, provenance, SBOMs, and vulnerability scans must still be verified per policy.
 
-**“Pull bằng digest rồi chạy bằng tag vẫn giữ nguyên nội dung.”** Tag có thể đã chuyển sang image khác. Hãy dùng cùng digest trong lệnh chạy và cấu hình triển khai.
+**"Pulling by digest and running by tag keeps the same content."** The tag may have moved to another image. Use the exact same digest in run commands and deployment configurations.
 
-**“Pin digest khiến registry không còn cần thiết.”** Node vẫn cần pull nếu image chưa có cache. Registry phải giữ đối tượng và cấp quyền truy cập cho runtime.
+**"Pinning a digest makes the registry unnecessary."** Nodes still need to pull when the image is uncached. The registry must retain the object and grant runtime pull access.
 
-**“Một digest index có nghĩa mọi node chạy cùng một manifest.”** Node AMD64 và ARM64 có thể chọn manifest con khác nhau từ cùng index digest. Index cố định tập lựa chọn đa kiến trúc.
+**"One index digest means every node runs the exact same manifest."** AMD64 and ARM64 nodes can select different child manifests from the same index digest. The index pins the multi-architecture set of options.
 
-**“Rollback luôn dùng được digest cũ.”** Registry có thể đã xóa đối tượng cũ. Cần retention và release record đủ lâu cho nhu cầu rollback.
+**"Rollback can always use the old digest."** The registry might have deleted older objects. Retention policies and release records must span the required rollback window.
 
-## Kết luận
+## Conclusion
 
-Kéo và triển khai image bằng digest giúp cố định nội dung được tham chiếu, tránh phụ thuộc vào tag có thể thay đổi và hỗ trợ promote cùng một release qua staging, production. Hãy lấy digest từ kết quả push hoặc registry, xác định đó là digest của image index hay manifest cụ thể, rồi dùng reference `registry/repository@sha256:...` nhất quán trong Docker, Compose hoặc Kubernetes.
+Pulling and deploying images by digest pins the referenced content, eliminates reliance on mutable tags, and supports promoting the exact same release across staging and production. Capture the digest from push output or the registry, clarify whether it identifies an image index or a specific manifest, and use `registry/repository@sha256:...` consistently across Docker, Compose, and Kubernetes.
 
-Để triển khai đáng tin cậy, cần kiểm tra platform, registry access, credential, retention và trạng thái rollout; đồng thời xác minh chữ ký, provenance và thành phần image theo chính sách bảo mật. Digest cũ phải được giữ nếu còn cần rollback. Khi kết hợp pin digest với release metadata và quy trình cập nhật có kiểm soát, nhóm vận hành có thể biết chính xác image nào đã được kiểm thử và đang chạy trong từng môi trường.
+For reliable deployments, verify platform compatibility, registry access, credentials, retention, and rollout health—while also checking signatures, provenance, and image contents per security policy. Previous digests must be retained as long as rollback remains possible. Combining digest pinning with release metadata and controlled update workflows lets operations teams know precisely which image was tested and is running in every environment.

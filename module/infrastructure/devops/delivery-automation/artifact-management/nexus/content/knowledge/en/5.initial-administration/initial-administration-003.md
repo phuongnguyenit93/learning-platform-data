@@ -1,130 +1,130 @@
-# Xác định thông tin phiên bản, giấy phép và trạng thái hệ thống
+# Determining Version, License, and System Status Information
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sonatype Nexus Repository là điểm lưu trữ và phân phối artifact của nhiều pipeline Maven, npm, Docker/OCI và các công cụ CI/CD. Sau khi cài đặt, người quản trị cần xác minh **đúng phiên bản đang chạy, quyền sử dụng thực tế và khả năng phục vụ của hệ thống** trước khi cấp endpoint cho developer hoặc runner.
+Sonatype Nexus Repository stores and distributes artifacts across Maven, npm, Docker/OCI, and CI/CD pipelines. After installation, administrators must verify **the exact running version, actual license entitlements, and system service readiness** before handing endpoints to developers or runners.
 
-Trong chương **Quản trị ban đầu**, bài học này hướng dẫn:
+In the **Initial Administration** chapter, this lesson covers:
 
-- Xác định version/build của Nexus Repository, edition, mô hình triển khai (self-hosted/cloud), Java/runtime, database và các node đang phục vụ.
-- Đọc thông tin giấy phép: loại quyền, thời hạn hiệu lực, giới hạn sử dụng, tính năng được cấp và khác biệt giữa Community Edition (CE), Pro, Pro+.
-- Kiểm tra trạng thái hệ thống qua giao diện quản trị và REST API, phân biệt **trả lời HTTP**, **sẵn sàng đọc**, **sẵn sàng ghi** và **hoạt động đúng với CI/CD**.
-- Lập biên bản kiểm kê ban đầu, thiết lập cảnh báo cơ bản và chẩn đoán các lỗi thường gặp mà không làm gián đoạn kho artifact.
+- Identifying the Nexus Repository version/build, edition, deployment model (self-hosted/cloud), Java/runtime, database, and active serving nodes.
+- Reading license information: entitlement type, validity dates, usage limits, granted features, and differences between Community Edition (CE), Pro, and Pro+.
+- Checking system status via the admin UI and REST API, distinguishing **HTTP responsiveness**, **read readiness**, **write readiness**, and **end-to-end CI/CD functionality**.
+- Producing an initial inventory record, setting up baseline alerts, and diagnosing common issues without disrupting artifact repositories.
 
-> **Bối cảnh phiên bản:** Các ví dụ hướng đến Sonatype Nexus Repository 3.x, đối chiếu tài liệu Sonatype tại thời điểm 30/11/2026. Từ 3.98, giao diện Nexus One là giao diện mặc định; nơi đặt menu có thể khác ở Classic UI hoặc phiên bản cũ. Hãy ưu tiên tên chức năng (System Information, Licensing, Status/Metric Health, Usage Center) rồi kiểm tra đúng đường dẫn trên bản đang chạy.
+> **Version Context:** Examples target Sonatype Nexus Repository 3.x, cross-referenced with Sonatype documentation as of 2026-11-30. Starting in 3.98, the Nexus One UI is the default; menu placement may differ in Classic UI or older releases. Focus on feature names (System Information, Licensing, Status/Metric Health, Usage Center) and verify the exact path in your running version.
 
-## 1. Vì sao phải kiểm kê ngay sau khi cài đặt?
+## 1. Why Inventory Immediately After Installation?
 
-Nexus có thể hiển thị trang đăng nhập nhưng vẫn chưa phù hợp để đưa vào sử dụng. Ví dụ:
+Nexus may render a sign-in page while still not being ready for use. For example:
 
-- Dịch vụ trả HTTP 200 nhưng đang ở **read-only**, nên Maven tải thư viện được còn `mvn deploy` thất bại.
-- Nexus khởi động bằng image khác với image được ghi trong manifest triển khai, khiến người vận hành tưởng đã nâng cấp nhưng version thực tế vẫn cũ.
-- License Pro gần hết hạn; khả năng sử dụng sau khi hết hạn sẽ bị ảnh hưởng nghiêm trọng và cần xử lý trước ngày hết hạn.
-- Repository proxy hiển thị Online nhưng DNS/TLS đến upstream bị lỗi, khiến dependency chưa cache không tải được.
-- Cụm HA có nhiều node nhưng cấu hình/runtime của các node không đồng nhất.
-- CE gần chạm giới hạn component hoặc request/ngày, làm rủi ro phát hành tăng lên khi lưu lượng CI tăng đột biến.
+- The service returns HTTP 200 but is in **read-only** mode, so Maven downloads work while `mvn deploy` fails.
+- Nexus booted from a different image than declared in the deployment manifest, leading operators to think an upgrade succeeded while the running version is still old.
+- A Pro license is close to expiration; usability after expiration is severely impacted and must be addressed before the expiration date.
+- A proxy repository shows Online, yet DNS/TLS to upstream is broken, blocking uncached dependency downloads.
+- An HA cluster has multiple nodes whose configs/runtimes are out of sync.
+- CE is nearing component or daily request limits, increasing release risk during CI traffic spikes.
 
-Cần thu thập ít nhất **ba lớp thông tin**:
+Collect at least **three layers of information**:
 
-| Lớp | Câu hỏi phải trả lời | Nguồn dữ liệu chính |
+| Layer | Questions to Answer | Primary Sources |
 |---|---|---|
-| **Danh tính hệ thống** | Đang chạy Nexus bản nào, ở đâu, trên node nào, dùng runtime/database nào? | System Information, deployment manifest, release notes |
-| **Quyền và hạn mức** | CE hay thương mại? License còn hiệu lực không? Được phép sử dụng chức năng và mức tải nào? | Licensing, Usage Center, hợp đồng/entitlement |
-| **Sức khỏe thực tế** | Đọc/ghi có hoạt động, node/repository có ổn, CI có lấy và publish gói được không? | Status/Metric Health, REST API, log, giám sát hạ tầng và smoke test |
+| **System Identity** | Which Nexus version is running, where, on which nodes, and on what runtime/database? | System Information, deployment manifests, release notes |
+| **Entitlements & Limits** | CE or commercial? Is the license valid? Which features and load levels are permitted? | Licensing, Usage Center, contract/entitlement |
+| **Actual Health** | Do reads/writes work, are nodes/repos healthy, and can CI fetch and publish packages? | Status/Metric Health, REST API, logs, infra monitoring, smoke tests |
 
-Một hệ thống chỉ được xem là sẵn sàng cho production khi cả ba lớp phù hợp với yêu cầu của tổ chức và bài kiểm tra vận hành đã được thực hiện.
+A system is only production-ready when all three layers match organizational requirements and operational checks have passed.
 
-## 2. Chuẩn bị quyền và phạm vi kiểm tra
+## 2. Preparing Permissions and Inspection Scope
 
-### 2.1. Đăng nhập đúng instance
+### 2.1. Sign In to the Right Instance
 
-1. Xác định **URL chính thức** của Nexus, môi trường (dev/staging/prod) và ai sở hữu DNS/TLS/load balancer.
-2. Dùng tài khoản được cấp quyền quản trị hoặc quyền xem trạng thái theo nguyên tắc tối thiểu. Để xem **System Information**, Sonatype yêu cầu quyền `nx-atlas`.
-3. Nếu đây là bản cài mới, xử lý mật khẩu quản trị khởi tạo trong file `admin.password` nằm tại data directory theo wizard, đổi mật khẩu ngay và quyết định chính sách anonymous access. Không đưa mật khẩu khởi tạo vào ticket, ảnh chụp hoặc repository Git.
-4. Ghi thời điểm kiểm tra và danh tính/môi trường đã dùng; cùng một tên miền có thể chuyển hướng tới một instance khác qua load balancer hoặc reverse proxy.
+1. Confirm Nexus's **official URL**, environment (dev/staging/prod), and who owns DNS/TLS/load balancing.
+2. Use an account granted administrative or status-viewing privileges under least-privilege rules. Viewing **System Information** in Sonatype Nexus requires the `nx-atlas` privilege.
+3. On a fresh install, retrieve the initial admin password from `admin.password` in the data directory per the wizard, change it immediately, and decide the anonymous access policy. Never put initial passwords in tickets, screenshots, or Git repositories.
+4. Record the inspection timestamp and the identity/environment used; a single domain name can route to different instances via a load balancer or reverse proxy.
 
-**Lưu ý bảo mật:** System Information có thể hiển thị environment variables, JVM properties, host/port và đường dẫn máy chủ. File xuất JSON, support zip, ảnh chụp màn hình và API licensing có thể chứa thông tin nội bộ hoặc liên hệ doanh nghiệp. Chỉ chia sẻ trong phạm vi hỗ trợ được phê duyệt và che thông tin nhạy cảm.
+**Security note:** System Information can expose environment variables, JVM properties, hosts/ports, and server paths. Exported JSON files, support zips, screenshots, and licensing API responses may contain internal details or corporate contact info. Share only through approved support channels with sensitive fields redacted.
 
-### 2.2. Xác định loại triển khai
+### 2.2. Identify Deployment Type
 
-| Loại triển khai | Ai quản lý runtime? | Kiểm tra giấy phép |
+| Deployment Type | Who Manages Runtime? | License Inspection |
 |---|---|---|
-| **Self-hosted** (VM, container, Kubernetes) | Đội vận hành của tổ chức; có thể gồm nhiều node | Xem tại `Settings → Licensing` (có thể nằm trong `System`) và REST API licensing |
-| **Nexus Repository Cloud (SaaS)** | Sonatype vận hành dịch vụ theo gói đã đăng ký | Subscription/entitlement do Sonatype quản lý; UI cloud **không hiển thị license file** như self-hosted |
+| **Self-hosted** (VM, container, Kubernetes) | Organization's ops team; may span multiple nodes | Check `Settings → Licensing` (may sit under `System`) and the licensing REST API |
+| **Nexus Repository Cloud (SaaS)** | Sonatype operates the service per subscription tier | Subscription/entitlement managed by Sonatype; Cloud UI **does not show a license file** like self-hosted |
 
-Đừng suy edition chỉ từ tên image Docker, hostname hoặc việc có SSO; hãy đọc trạng thái/entitlement thực tế. Với nhiều node, kiểm tra cấu hình từng node và trạng thái toàn cụm.
+Do not infer the edition solely from a Docker image name, hostname, or SSO availability; read the actual status/entitlement. In multi-node setups, inspect every node's configuration and cluster-wide status.
 
-## 3. Xác định phiên bản và cấu hình nền tảng
+## 3. Identifying Version and Platform Configuration
 
-### 3.1. Tìm version qua giao diện
+### 3.1. Check Version via UI
 
-Trong UI, mở **Settings → Support → System Information**. Ở giao diện Classic, chức năng này có thể xuất hiện dưới khu vực **Administration → Support**. Màn hình System Information cung cấp thông tin về:
+In the UI, open **Settings → Support → System Information**. In Classic UI, this may appear under **Administration → Support**. System Information reports:
 
-- **Nexus Repository version**: số phiên bản/build đang thực sự chạy, ví dụ `3.98.3` chỉ là **ví dụ cách ghi**, không phải giả định phiên bản của hệ thống đang kiểm tra.
-- **Installed plugins**: plugin và khả năng tích hợp đã có trên instance.
-- **Install directory và work/data directory**: giúp đối chiếu nơi lưu cấu hình, dữ liệu, log và backup.
-- **Application host/port, OS, JVM/runtime**: phục vụ kiểm tra yêu cầu hệ thống và chẩn đoán.
-- **System properties và environment variables**: dùng để phát hiện khác biệt cấu hình giữa các môi trường.
+- **Nexus Repository version**: the actual running version/build—for example, `3.98.3` is purely a **formatting example**, not an assumption about your system.
+- **Installed plugins**: plugins and integrations active on the instance.
+- **Install directory and work/data directory**: helps verify where configuration, data, logs, and backups reside.
+- **Application host/port, OS, JVM/runtime**: supports system requirement checks and troubleshooting.
+- **System properties and environment variables**: helps spot configuration drift across environments.
 
-Nếu hệ thống chạy **HA/cluster**, dùng bộ chọn node trên màn hình để lấy thông tin **từng node**, không chỉ node đầu tiên. Có thể chọn **Download as JSON** cho kiểm kê nội bộ, nhưng cần kiểm soát quyền truy cập và rà soát dữ liệu nhạy cảm trước khi lưu/chia sẻ.
+In **HA/cluster** deployments, use the node selector on screen to inspect **each node**, not just the first one. You can use **Download as JSON** for internal inventory, but control access and scrub sensitive data before saving or sharing.
 
-### 3.2. Đối chiếu version với nguồn triển khai
+### 3.2. Cross-Check Version Against Deployment Source
 
-Version trên UI là bằng chứng về ứng dụng đang phục vụ. Để biết tại sao version đó chạy, đối chiếu thêm:
+The UI version is evidence of what is serving traffic. To verify why that version is running, cross-check:
 
-- Kubernetes: image tag **và digest** của pod đang chạy, Deployment/StatefulSet, Helm release và rollout history.
-- VM/system service: binary/installation directory, cấu hình service, quy trình nâng cấp và kết quả khởi động.
-- Load balancer: backend pool đang phục vụ traffic, các node bị drain hoặc vẫn còn cấu hình cũ.
-- Runbook/CMDB: version kỳ vọng, ngày triển khai, người thay đổi, commit cấu hình, backup trước nâng cấp.
+- Kubernetes: running Pod image tag **and digest**, Deployment/StatefulSet, Helm release, and rollout history.
+- VM/system service: binary/installation directory, service config, upgrade steps, and startup logs.
+- Load balancer: active backend pool serving traffic, drained nodes, or stale nodes still carrying old config.
+- Runbook/CMDB: expected version, deployment date, change owner, config commit, and pre-upgrade backup.
 
-**Ví dụ:** file Helm values đã đổi từ `3.97.x` sang `3.98.x`, nhưng System Information vẫn báo `3.97.x`. Có thể pod chưa rollout thành công, traffic vẫn đi vào backend cũ hoặc thao tác cập nhật nhầm môi trường. Dữ liệu ở UI phải được so với trạng thái runtime thực, thay vì kết luận từ file cấu hình.
+**Example:** Helm values changed from `3.97.x` to `3.98.x`, yet System Information still reports `3.97.x`. A Pod rollout may have stalled, traffic may still hit an older backend, or the update ran against the wrong environment. Always verify UI runtime state against deployment manifests rather than assuming manifests reflect reality.
 
-### 3.3. Đánh giá vòng đời hỗ trợ
+### 3.3. Evaluate Support Lifecycle
 
-Ghi đủ **major.minor.patch** (nếu có) và đối chiếu [bảng vòng đời Nexus Repository 3](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html). Theo chính sách công bố, một dòng phiên bản được hỗ trợ chung trong khoảng **12 tháng** tính từ đợt phát hành đầu tiên, sau đó có **6 tháng extended maintenance** trước khi sunset; ngày cụ thể luôn tra từ bảng chính thức.
+Record full **major.minor.patch** (where applicable) and compare against the [Nexus Repository 3 Versions Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html) table. Under published policy, a release line generally receives standard support for about **12 months** from initial release, followed by **6 months of extended maintenance** before sunset; always verify exact dates on the official table.
 
-Trước khi đề xuất nâng cấp, đọc **release notes, known issues, upgrade guidance, database/JVM requirements**. Ví dụ chuyển từ dòng cũ dùng OrientDB sang các bản Nexus 3 hiện đại yêu cầu kế hoạch chuyển đổi dữ liệu tương ứng; không chỉ thay binary/image rồi khởi động. Sau nâng cấp cần so version, health check, trạng thái repository và kiểm thử thật các client Maven/npm/Docker.
+Before proposing an upgrade, read **release notes, known issues, upgrade guidance, and database/JVM requirements**. For instance, moving from legacy OrientDB-backed lines to modern Nexus 3 releases requires a corresponding data migration plan rather than merely swapping binaries/images and restarting. After upgrading, verify version, health checks, repository status, and real Maven/npm/Docker client tests.
 
-Không nên dùng câu “đã chạy bản mới nhất” như một kết luận lâu dài. Biên bản nên ghi **version quan sát + thời điểm + nguồn kiểm chứng** để dễ audit.
+Never treat "running the latest version" as a permanent conclusion. Record **observed version + timestamp + verification source** for auditability.
 
-## 4. Xác định edition và tình trạng giấy phép
+## 4. Identifying Edition and License Status
 
-### 4.1. Phân biệt các khái niệm
+### 4.1. Distinguish Key Concepts
 
-| Khái niệm | Ý nghĩa vận hành |
+| Concept | Operational Meaning |
 |---|---|
-| **Version** | Mã phiên bản phần mềm đang chạy, ví dụ Nexus Repository `3.x.y` |
-| **Edition/tier** | Gói sản phẩm CE, Pro, Pro+ hoặc một tier thương mại khác theo thời điểm |
-| **License/entitlement** | Quyền sử dụng, thời hạn, tính năng và hạn mức mà tổ chức được cấp |
-| **Subscription/billing** | Điều khoản thanh toán và mức sử dụng theo hợp đồng; có thể không hiện đầy đủ trên UI |
-| **Feature configured** | Tính năng đã được cấu hình và hoạt động thật; khác với việc license chỉ cấp **quyền** dùng tính năng |
+| **Version** | Running software version string, e.g., Nexus Repository `3.x.y` |
+| **Edition/tier** | Product tier: CE, Pro, Pro+, or another commercial tier as applicable |
+| **License/entitlement** | Granted usage rights, term, features, and quotas |
+| **Subscription/billing** | Commercial contract terms and usage; may not be fully visible in the UI |
+| **Feature configured** | Feature actively configured and working; distinct from a license merely granting **entitlement** to use it |
 
-**Ví dụ:** Một instance có license Pro+ chưa chắc Repository Firewall đã bảo vệ mọi proxy. Với self-hosted, chức năng Firewall còn cần thành phần/tích hợp phù hợp và cấu hình repository/policy; entitlement không thay thế nghiệm thu thực tế.
+**Example:** Having a Pro+ license does not guarantee Repository Firewall protects every proxy. On self-hosted instances, Firewall also requires compatible integration/components and repository/policy configuration; entitlement does not replace functional acceptance testing.
 
-### 4.2. Xem license trong UI self-hosted
+### 4.2. View License in Self-Hosted UI
 
-Đăng nhập bằng tài khoản có quyền phù hợp rồi mở **Settings → Licensing** (ở một số bố cục là **Settings → System → Licensing**). Theo tài liệu Sonatype, màn hình cung cấp tóm tắt:
+Sign in with an authorized account and open **Settings → Licensing** (in some layouts, **Settings → System → Licensing**). Per Sonatype documentation, the screen summarizes:
 
-- Điều khoản giấy phép và solution/tier được cấp.
-- Thông tin liên hệ của chủ tài khoản license.
-- Các thông tin thời điểm hiệu lực/hết hạn và khả năng sử dụng/usage theo loại license.
-- Tab/khung liên quan đến **Historical Usage** hoặc định mức usage-based, nếu edition và phiên bản hỗ trợ.
+- License terms and granted solution/tier.
+- Contact information for the license owner.
+- Effective/expiration dates and usage metrics according to license type.
+- **Historical Usage** or usage-based quota tabs/panels, where supported by edition and version.
 
-**Điều phải xác minh:** license hiện tại còn hiệu lực ở ngày kiểm tra hay không; tier và features có khớp nhu cầu HA/SSO/Firewall không; mức usage có phù hợp hợp đồng không; và ngày nào cần chủ động gia hạn.
+**What to verify:** whether the license is active on the inspection date; whether tier and features satisfy HA/SSO/Firewall needs; whether usage aligns with the contract; and when proactive renewal is due.
 
-Với self-hosted Pro/Pro+/Enterprise, Sonatype yêu cầu license file `.lic` để kích hoạt tính năng thương mại. Cài đặt self-hosted **chưa có license thương mại** sẽ vận hành theo Community Edition. Cloud được quản lý qua gói dịch vụ và **không có cùng UI quản lý license file**.
+For self-hosted Pro/Pro+/Enterprise, Sonatype requires a `.lic` license file to activate commercial features. A self-hosted install **without a commercial license** runs as Community Edition. Cloud is managed via service subscriptions and **does not use the same license file management UI**.
 
-**Không chỉnh license để “thử” khi chỉ cần kiểm kê.** Các thao tác upload/uninstall thuộc change có tác động đến hệ thống. Tài liệu Sonatype hướng dẫn sau khi upload license qua UI cần khởi động lại để có hiệu lực; phải thực hiện theo lịch thay đổi và thử nghiệm tương ứng.
+**Do not modify licenses just to "test" during an inventory check.** Upload/uninstall actions are impactful system changes. Sonatype documentation notes that uploading a license via UI requires a restart to take effect; perform it within a scheduled change window with verification tests.
 
-### 4.3. Kiểm tra license qua API (self-hosted)
+### 4.3. Check License via API (Self-Hosted)
 
-Nexus cung cấp endpoint **đọc** thông tin license:
+Nexus exposes a **read** endpoint for license details:
 
 ~~~http
 GET /service/rest/v1/system/license
 ~~~
 
-Ví dụ với `curl`, dùng tài khoản có quyền đọc license; `-u ops-license-reader` có thể yêu cầu nhập mật khẩu tương tác thay vì ghi thẳng password vào câu lệnh:
+Example with `curl`, using an account with license-read permission; `-u ops-license-reader` prompts interactively for the password instead of embedding it in the command:
 
 ~~~bash
 NEXUS_URL="https://nexus.example.org"
@@ -135,7 +135,7 @@ curl -fsS \
   "$NEXUS_URL/service/rest/v1/system/license"
 ~~~
 
-Theo [Licensing API](https://help.sonatype.com/en/licensing-api.html), bản trả về có thể có các trường như:
+Per the [Licensing API](https://help.sonatype.com/en/licensing-api.html), the response may include fields such as:
 
 ~~~json
 {
@@ -148,85 +148,85 @@ Theo [Licensing API](https://help.sonatype.com/en/licensing-api.html), bản tr�
 }
 ~~~
 
-JSON trên **chỉ là minh họa hình dạng các trường**, không mô tả license hợp lệ và **không có nghĩa 0 là không giới hạn**. Kết quả thật còn tùy phiên bản và hợp đồng, có thêm thông tin liên hệ, fingerprint và các trường khác; cần hiểu hạn mức bằng tài liệu license/hợp đồng và UI. Lưu bản ghi kiểm kê đã **ẩn thông tin liên hệ/fingerprint** nếu không cần thiết.
+The JSON above **only illustrates field shapes**—it does not represent a valid license, and **`0` does not mean unlimited**. Actual responses depend on version and contract and contain additional contact, fingerprint, and entitlement fields; interpret limits using contract/license docs and the UI. Store inventory records with **contact/fingerprint fields redacted** unless required.
 
-Nếu CE không có license thương mại hoặc tài khoản không có quyền đọc, endpoint có thể trả kết quả khác với ví dụ. Không coi một HTTP 404/401 ở API license là chứng cứ Nexus bị lỗi toàn hệ thống. Phân biệt **không được phép truy cập**, **không có license thương mại** và **đường dẫn API không khả dụng ở phiên bản/edition hiện tại** bằng UI và tài liệu chính thức.
+If CE has no commercial license or the account lacks read rights, the endpoint may respond differently. Do not interpret an HTTP 404/401 on the license API as a system-wide Nexus outage. Distinguish **unauthorized access**, **no commercial license installed**, and **API path unavailable in the current version/edition** using the UI and official documentation.
 
-### 4.4. Kiểm tra thời hạn và hậu quả
+### 4.4. Monitor Expiration and Consequences
 
-Với license thương mại, cần theo dõi `expirationDate` và cảnh báo trước ngày hết hạn theo lịch của tổ chức (ví dụ **60, 30 và 7 ngày**). Sonatype cảnh báo license đã hết hạn có thể làm Nexus Repository **bị vô hiệu hóa ngoại trừ thao tác cài license mới hoặc tạo support zip**; đây là rủi ro đối với toàn bộ luồng dependency và phát hành.
+For commercial licenses, track `expirationDate` and configure reminders ahead of expiration on your organization's schedule (e.g., **60, 30, and 7 days**). Sonatype warns that an expired license can cause Nexus Repository to become **disabled except for installing a new license or generating a support zip**, putting all dependency and release flows at risk.
 
-Khi cảnh báo gần hết hạn:
+When an expiration warning triggers:
 
-1. Xác nhận ngày hết hạn thực tế trên UI/API và hợp đồng.
-2. Liên hệ người quản lý subscription/license để chuẩn bị gia hạn.
-3. Lập kế hoạch thay license phù hợp mô hình self-hosted, HA/container và yêu cầu restart.
-4. Sau thay đổi, kiểm chứng license mới, health status, khả năng đọc/ghi và pipeline.
+1. Confirm the actual expiration date in the UI/API and contract.
+2. Contact the subscription/license owner to prepare renewal.
+3. Plan the license replacement according to self-hosted, HA/container, and restart requirements.
+4. Afterward, verify the new license, health status, read/write capabilities, and pipelines.
 
-Với môi trường container/Kubernetes, license persistence có thể phụ thuộc volume chứa dữ liệu và Java preferences; cần theo [hướng dẫn cài đặt self-hosted](https://help.sonatype.com/en/install-nexus-repository.html) khi phát hiện license bị mất sau restart. Trong HA, phải xác minh cả cluster và cấu hình node mới tham gia.
+In container/Kubernetes environments, license persistence can depend on data volumes and Java preferences; consult the [self-hosted installation guide](https://help.sonatype.com/en/install-nexus-repository.html) if a license disappears after a restart. In HA, verify the entire cluster as well as newly joined nodes.
 
-### 4.5. Community Edition và Usage Center
+### 4.5. Community Edition and Usage Center
 
-Community Edition không cần license thương mại, nhưng phải xử lý **EULA/onboarding** theo hướng dẫn. Sonatype công bố CE hỗ trợ đến **40.000 components tổng cộng** và **100.000 requests/ngày**. Khi vượt các ngưỡng, việc **thêm component mới bị tạm dừng** cho đến khi mức sử dụng trở về dưới cả hai ngưỡng.
+Community Edition does not require a commercial license, though **EULA/onboarding** must be completed per instructions. Sonatype documents CE support up to **40,000 total components** and **100,000 requests/day**. Exceeding either limit **pauses adding new components** until usage drops back below both thresholds.
 
-Các chỉ số này không giống số build:
+These metrics differ from build counts:
 
-- Một lần `npm ci` hoặc `docker pull` có thể tạo **nhiều HTTP requests**, gồm metadata, manifest và layer.
-- Component là bản ghi component mà Nexus đếm trên instance, không chỉ số dự án hay số tag image.
-- Metrics trên **Usage Center** không hoàn toàn real-time: nhiều chỉ số có thể chậm đến một giờ, chỉ số theo tháng thường cập nhật mỗi ngày.
-- Pro hoặc license usage-based có dạng hiển thị/định mức khác CE. Với bản 3.80+ có thể xem **Historical Usage** dưới phần Licensing khi được hỗ trợ.
+- A single `npm ci` or `docker pull` can generate **many HTTP requests** across metadata, manifests, and layers.
+- A component is a component record tracked by Nexus on the instance, not simply project count or image tag count.
+- **Usage Center** metrics are not strictly real-time: many indicators lag by up to an hour, and monthly metrics typically update daily.
+- Pro or usage-based licenses display quotas differently from CE. In 3.80+, **Historical Usage** can be viewed under Licensing when supported.
 
-Đối với CE đang sử dụng cho CI/CD, ghi tối thiểu **total components, requests/day, peak 30 ngày nếu có, tốc độ tăng trưởng** và ngưỡng cảnh báo trước khi chạm hạn mức. Không xóa bừa artifact chỉ để giảm count: phải rà retention và nhu cầu rollback.
+For CE serving CI/CD, record at least **total components, requests/day, 30-day peak if available, growth rate**, and alert thresholds ahead of limits. Never delete artifacts blindly just to lower counts: review retention policies and rollback requirements first.
 
-## 5. Kiểm tra sức khỏe từ UI
+## 5. Checking Health from the UI
 
-### 5.1. Status Checks và cảnh báo
+### 5.1. Status Checks and Alerts
 
-Trong Nexus UI mới, mở **Settings → Status** hoặc bấm biểu tượng **System Health Check** trên thanh tiêu đề. Một số màn hình/tài liệu Classic mô tả đường dẫn **Settings → Support → Status** hoặc **Metric Health**. Ý nghĩa các chỉ báo:
+In the new Nexus UI, open **Settings → Status** or click the **System Health Check** icon in the header bar. Some Classic UI screens/docs refer to **Settings → Support → Status** or **Metric Health**. Indicator meanings:
 
-- **Biểu tượng xanh:** các kiểm tra nội bộ hiện tại không phát hiện lỗi trong phạm vi chúng kiểm tra.
-- **Biểu tượng đỏ hoặc lỗi ở một dòng check:** có ít nhất một vấn đề cần xem chi tiết.
-- Sau khi khắc phục hoặc khởi động node, trạng thái hiển thị có thể **cập nhật chậm vài phút**.
+- **Green icon:** internal checks currently detect no failures within their scope.
+- **Red icon or failing check row:** at least one issue requires inspection.
+- After fixing a problem or starting a node, displayed status may **take a few minutes to update**.
 
-Nếu dùng HA, bảng **Node Status** có thể liệt kê tên node và lỗi; chọn từng node để điều tra. Không chỉ nhìn màu tổng thể khi một node có vấn đề.
+In HA, the **Node Status** table can list node names and failures; inspect each node individually rather than relying solely on an aggregate color while one node is unhealthy.
 
-Một số kiểm tra được Sonatype công bố:
+Published Sonatype checks include:
 
-| Check | Phát hiện điều gì? | Hành động tiếp theo |
+| Check | What It Detects | Next Action |
 |---|---|---|
-| **Licensing / License Check** | License không hợp lệ, hết hạn hoặc sắp hết hạn | Kiểm tra Licensing, ngày hết hạn, liên hệ owner license |
-| **Read-Only Detector** | Instance đang ở chế độ chỉ đọc | Xác định ai chuyển read-only và lý do trước khi bật ghi |
-| **Blob Stores Quota** | Chạm giới hạn mềm về blob storage | Kiểm tra dung lượng thật, quota, cleanup và ngưỡng cảnh báo |
-| **Default Admin Credentials** | Mật khẩu admin khởi tạo chưa đổi | Thay mật khẩu/quy trình bảo vệ admin theo hướng dẫn |
-| **File Descriptors / Available CPUs** | Tài nguyên OS dưới yêu cầu | Đối chiếu yêu cầu hệ thống và cấu hình host/container |
-| **Scheduler** | Nhiệm vụ lịch trình chưa được cấu hình hợp lệ | Kiểm tra task và ảnh hưởng đến cleanup, metadata, bảo trì |
-| **Recent Version** | Thông báo cần xem xét cập nhật bản Nexus | Đối chiếu release notes, trạng thái hỗ trợ và change window |
-| **Thread Deadlock / Transactions** | Dấu hiệu lỗi hoặc tải bất thường ở runtime/cluster | Thu log, metrics node/DB và xử lý sự cố theo runbook |
+| **Licensing / License Check** | Invalid, expired, or soon-to-expire license | Check Licensing, expiration date, contact license owner |
+| **Read-Only Detector** | Instance is in read-only mode | Identify who enabled read-only and why before re-enabling writes |
+| **Blob Stores Quota** | Soft quota limit reached on blob storage | Check actual disk capacity, quotas, cleanup, and alert thresholds |
+| **Default Admin Credentials** | Bootstrap admin password still unchanged | Change password and secure admin access per guide |
+| **File Descriptors / Available CPUs** | OS resources below recommended minimums | Check system requirements and host/container limits |
+| **Scheduler** | Scheduled task configuration invalid | Inspect tasks and impact on cleanup, metadata, and maintenance |
+| **Recent Version** | Notice to review newer Nexus releases | Check release notes, support status, and change windows |
+| **Thread Deadlock / Transactions** | Signs of runtime/cluster errors or abnormal load | Gather logs, node/DB metrics, and follow incident runbooks |
 
-Danh sách check có thể thay đổi theo bản/edition. **Không cố sửa mọi cảnh báo bằng restart ngay**; cần đọc nội dung từng check vì một số vấn đề như quota, license và hạ tầng tồn tại sau restart.
+Available checks vary by version and edition. **Do not try to clear every alert by restarting immediately**; read each check's message because issues like quotas, licenses, and infrastructure limits persist across restarts.
 
-### 5.2. Kiểm tra repository riêng
+### 5.2. Inspect Individual Repositories
 
-Mở **Administration/Settings → Repository → Repositories** và xem trạng thái của các repository quan trọng:
+Open **Administration/Settings → Repository → Repositories** and review key repositories:
 
-- **Hosted Maven/npm/Docker**: có online, đúng URL, đúng blob store và các quyền đọc/ghi không?
-- **Proxy**: upstream URL, trạng thái remote, DNS/TLS, cache và việc tải gói chưa cache có hoạt động không?
-- **Group**: có member phù hợp, đúng thứ tự và endpoint của client đang trỏ tới nhóm này không?
+- **Hosted Maven/npm/Docker**: online, right URL, right blob store, and proper read/write permissions?
+- **Proxy**: upstream URL, remote status, DNS/TLS, caching, and uncached package fetches working?
+- **Group**: expected members, correct order, and client endpoints pointing to this group?
 
-Trạng thái Online ở bảng repository **không chứng minh hoàn toàn** mọi thao tác download/publish của CI đều thành công. Phải thử đúng client, đúng tài khoản, đúng đường đọc/ghi và định dạng. Ví dụ Maven resolve qua group và publish vào hosted là hai thao tác khác nhau.
+An Online status in the repository table **does not fully prove** all CI download/publish operations will succeed. Test with the exact clients, accounts, read/write paths, and formats. For example, Maven resolution through a group and publishing to a hosted repo are separate paths.
 
-## 6. Kiểm tra trạng thái bằng API
+## 6. Checking Status via API
 
-Sonatype có những endpoint phục vụ mục đích **health/readiness**. Có thể dùng từ một máy giám sát được phép truy cập URL thật của Nexus, qua proxy/ingress đúng như client CI sử dụng.
+Sonatype provides endpoints for **health/readiness**. Call them from an authorized monitoring host hitting Nexus's real URL through the same proxy/ingress used by CI clients.
 
-### 6.1. Endpoint đọc và ghi
+### 6.1. Read and Write Endpoints
 
-| API | Mục đích | HTTP 200 | HTTP 503 |
+| API | Purpose | HTTP 200 | HTTP 503 |
 |---|---|---|---|
-| `GET /service/rest/v1/status` | Kiểm tra Nexus có thể trả lời **read requests** | Có thể phục vụ đọc | Không thể phục vụ đọc |
-| `GET /service/rest/v1/status/writable` | Kiểm tra có thể phục vụ **đọc và ghi** | Có thể phục vụ đọc/ghi theo trạng thái nội bộ | Không thể phục vụ đọc/ghi, ví dụ read-only |
+| `GET /service/rest/v1/status` | Checks if Nexus can serve **read requests** | Ready to serve reads | Cannot serve reads |
+| `GET /service/rest/v1/status/writable` | Checks if Nexus can serve **reads and writes** | Ready for reads/writes per internal state | Cannot serve reads/writes, e.g., read-only |
 
-Ví dụ kiểm tra không thay đổi dữ liệu:
+Read-only check example:
 
 ~~~bash
 NEXUS_URL="https://nexus.example.org"
@@ -238,35 +238,35 @@ curl -sS -o /dev/null -w 'write_http=%{http_code}\n' \
   "$NEXUS_URL/service/rest/v1/status/writable"
 ~~~
 
-Phân tích các kết quả ví dụ:
+Interpreting example results:
 
-| Kết quả | Diễn giải | Việc làm |
+| Result | Interpretation | Action |
 |---|---|---|
-| `read=200`, `write=200` | Theo app, Nexus sẵn sàng nhận request đọc và ghi | Tiếp tục health checks, kiểm tra DB/blob và smoke test |
-| `read=200`, `write=503` | Có thể đang read-only hoặc gặp trạng thái hạn chế ghi | Kiểm tra Read-Only Detector, log, trạng thái cluster |
-| `read=503`, `write=503` | Nexus không sẵn sàng phục vụ trong thời điểm kiểm tra | Kiểm tra startup, log, DB, node và ingress |
-| `401/403/302` | Auth hoặc proxy/SSO có thể chặn/chuyển hướng | Xác minh chính sách endpoint, URL và quyền trước khi kết luận sức khỏe |
-| `502/504` từ gateway | Proxy/load balancer không kết nối backend kịp | Kiểm tra backend pool, service, network/TLS |
+| `read=200`, `write=200` | According to the app, Nexus is ready for reads and writes | Continue health checks, verify DB/blob, and run smoke tests |
+| `read=200`, `write=503` | Likely read-only or write-restricted state | Check Read-Only Detector, logs, cluster state |
+| `read=503`, `write=503` | Nexus not ready to serve traffic at check time | Check startup, logs, DB, nodes, and ingress |
+| `401/403/302` | Auth or proxy/SSO blocking or redirecting | Verify endpoint policy, URL, and permissions before judging health |
+| `502/504` from gateway | Proxy/load balancer cannot reach backend in time | Check backend pool, service, network/TLS |
 
-HTTP 200 **không phải phép thử database hoặc disk toàn diện**. Tài liệu Sonatype nêu rõ Status API chỉ phản ánh trạng thái nội bộ Nexus, **không xác minh đầy đủ kết nối database ngoài hoặc khả năng truy cập disk**. Thậm chí check đọc/ghi tốt vẫn cần thử một thao tác repository thật và quan sát monitoring độc lập.
+HTTP 200 **is not a comprehensive database or disk test**. Sonatype explicitly documents that the Status API reflects Nexus internal state and **does not fully verify external database connectivity or disk writability**. Even when both read and write checks pass, still test a real repository transaction and monitor infrastructure independently.
 
-Với kịch bản liveness/readiness Kubernetes, đừng lạm dụng một endpoint duy nhất để quyết định **tự động restart** cả cluster khi DB ngoài hoặc upstream lỗi. Thiết kế probe riêng theo khả năng chịu lỗi, ngưỡng timeout và cách failover để tránh restart loop.
+For Kubernetes liveness/readiness probes, avoid relying on one endpoint to **automatically restart** the whole cluster when an external DB or upstream fails. Design probes carefully around fault tolerance, timeouts, and failover to avoid restart loops.
 
-### 6.2. API kiểm tra thành phần nội bộ
+### 6.2. Internal Component Health Check API
 
-Từ Nexus Repository **3.81 trở lên**:
+In Nexus Repository **3.81 and newer**:
 
 ~~~http
 GET /service/rest/v1/status/check
 ~~~
 
-Ở bản **trước 3.81**, tài liệu chỉ đường cũ:
+In versions **prior to 3.81**, documentation specifies the older path:
 
 ~~~http
 GET /service/metrics/healthcheck
 ~~~
 
-Ví dụ bản mới, dùng tài khoản giám sát có quyền `nexus:metrics:read`:
+Modern example using a monitoring account with `nexus:metrics:read` privilege:
 
 ~~~bash
 curl -fsS \
@@ -275,7 +275,7 @@ curl -fsS \
   "$NEXUS_URL/service/rest/v1/status/check"
 ~~~
 
-Kết quả JSON chứa các đối tượng health check; mỗi check có các trường như `healthy`, `message` và thông tin lỗi khi có. Tên trường/chi tiết được bổ sung theo phiên bản và plugin. Ví dụ minh họa rút gọn:
+The JSON payload contains health check objects, each with fields such as `healthy`, `message`, and error details if present. Check names and details vary by version and plugins. Abbreviated illustrative example:
 
 ~~~json
 {
@@ -290,186 +290,186 @@ Kết quả JSON chứa các đối tượng health check; mỗi check có các 
 }
 ~~~
 
-Tên check và thông điệp thật phải lấy từ server; ví dụ trên **không** được coi là JSON chuẩn bất biến. Với cảnh báo thực tế, ghi check bị lỗi và message, đối chiếu log/node, không in cả payload dài chứa stack trace vào hệ thống giám sát công khai.
+Actual check names and messages must come from the live server; the example above is **not** an immutable schema. For real alerts, capture the failing check and message, correlate logs/nodes, and avoid printing full stack traces to public monitoring channels.
 
-### 6.3. API metrics phục vụ giám sát
+### 6.3. Metrics API for Monitoring
 
-Theo tài liệu Sonatype, đường dẫn metrics có thay đổi từ bản 3.81:
+Per Sonatype documentation, the metrics path changed in 3.81:
 
-- **Trước 3.81:** `GET /service/metrics/data`.
-- **Từ 3.81:** `GET /service/rest/metrics/data`.
+- **Before 3.81:** `GET /service/metrics/data`.
+- **3.81 and newer:** `GET /service/rest/metrics/data`.
 
-Cả hai cần quyền `nexus:metrics:read` khi được dùng. Các chỉ số thường hữu ích gồm:
+Both require `nexus:metrics:read` when enabled. Commonly useful metrics include:
 
-- `nexus.analytics.component_total_count`: tổng component ở thời điểm lấy mẫu.
-- `nexus.analytics.content_request_count`: thông tin số request của repository theo cửa sổ thời gian phù hợp.
-- Metrics nội bộ khác tùy phiên bản/plugin; giám sát hệ thống cần bổ sung số liệu từ host/container, database và storage.
+- `nexus.analytics.component_total_count`: total components at sample time.
+- `nexus.analytics.content_request_count`: repository request counts over the relevant window.
+- Additional internal metrics by version/plugin; complement application metrics with host/container, database, and storage telemetry.
 
-Có thể kiểm tra read-only qua CLI:
+You can inspect read-only via CLI:
 
 ~~~bash
-# Với Nexus 3.81 trở lên; lệnh sẽ yêu cầu credential theo cấu hình client
+# For Nexus 3.81+; prompts for credentials per client configuration
 curl -fsS -u ops-monitor \
   "$NEXUS_URL/service/rest/metrics/data"
 ~~~
 
-Kết quả thường dài; hãy dùng một trình phân tích JSON nội bộ để lấy đúng đường dẫn trường cần giám sát. **Không dùng chỉ một mẫu metrics để kết luận tổng request trong tháng**: cần đối chiếu cách Sonatype định nghĩa cửa sổ thời gian, độ trễ cập nhật, HA và cách thống kê trên Usage Center.
+Responses are typically large; parse the exact metric paths using an internal JSON processor. **Never rely on a single metrics sample to calculate total monthly requests**: align with how Sonatype defines measurement windows, update lag, HA aggregation, and Usage Center reporting.
 
-## 7. Kiểm tra end-to-end theo chuỗi build và phát hành
+## 7. End-to-End Verification Across Build and Release Paths
 
-Health của Nexus cần được nhìn theo hai hướng: **read path** và **write path**.
+Nexus health must be evaluated along both paths: the **read path** and the **write path**.
 
 ~~~mermaid
 flowchart LR
     CI["CI runner"] -->|"Resolve Maven/npm, pull Docker"| NRead["Nexus group/proxy/hosted"]
-    CI -->|"Publish artifact thử nghiệm"| NWrite["Nexus hosted cho kiểm thử"]
-    NRead --> Upstream["Cache hoặc registry upstream"]
-    NWrite --> Verify["Kiểm tra version/checksum"]
-    Verify --> Download["Tải lại bằng read-only account"]
-    Download --> Done["Xác nhận CI có thể tiêu thụ artifact"]
+    CI -->|"Publish test artifact"| NWrite["Nexus hosted for testing"]
+    NRead --> Upstream["Cache or upstream registry"]
+    NWrite --> Verify["Verify version/checksum"]
+    Verify --> Download["Re-download with read-only account"]
+    Download --> Done["Confirm CI can consume artifact"]
 ~~~
 
-### 7.1. Smoke test đọc (an toàn, có thể chạy định kỳ)
+### 7.1. Read Smoke Test (Safe, Suitable for Periodic Checks)
 
-Chọn dependency đã biết và có quyền đọc. Ví dụ dự án Maven đã cấu hình mirror/group về Nexus:
+Pick a known permitted dependency. For instance, a Maven project configured to mirror/group through Nexus:
 
 ~~~bash
 mvn -B -ntp -s settings.xml dependency:resolve
 ~~~
 
-Khi kiểm tra đường đọc, chọn runner sạch hoặc kiểm soát cache local Maven để tránh trường hợp toàn bộ dependency được lấy từ máy runner mà không gửi request về Nexus. Quan sát URL thực tế, các response quan trọng và log nếu có lỗi.
+When testing the read path, run on a clean runner or control the local Maven cache so dependencies are not served purely from runner cache without hitting Nexus. Observe actual URLs, key responses, and logs on error.
 
-Tương tự, có thể dùng `npm ci` trên dự án có lockfile trỏ đúng npm group, hoặc `docker pull` một image test có registry endpoint được cấu hình qua Nexus. Mỗi format có protocol và endpoint riêng.
+Similarly, use `npm ci` on a project with a lockfile pointing to the npm group, or `docker pull` a test image through the Nexus-configured Docker registry endpoint. Each format has its own protocol and endpoint.
 
-### 7.2. Smoke test ghi (chỉ trong repository kiểm thử)
+### 7.2. Write Smoke Test (Only in a Dedicated Test Repository)
 
-Tạo một hosted repository dành riêng cho test hoặc một namespace/version kiểm thử được phép, dùng **service account ghi hạn chế** và một artifact nhỏ có mã định danh duy nhất. Các bước:
+Create a dedicated test hosted repository or an approved test namespace/version using a **restricted write service account** and a small uniquely tagged artifact:
 
-1. CI chạy test build và publish artifact test vào đúng hosted repository.
-2. Đọc metadata/version đã publish, checksum/digest và xác nhận kết quả response.
-3. Dùng tài khoản chỉ đọc tải lại artifact và kiểm tra checksum/digest khớp.
-4. Dọn artifact kiểm thử theo retention của repository test; **không xóa nhầm bản release**.
-5. Lưu latency, lỗi, job ID và timestamp để so sánh sau khi upgrade.
+1. CI runs a test build and publishes the test artifact to the target hosted repository.
+2. Read the published metadata/version and checksum/digest and confirm response status.
+3. Use a read-only account to download the artifact back and verify checksum/digest match.
+4. Clean up test artifacts per the test repository's retention rules; **never delete real releases by mistake**.
+5. Record latency, errors, job ID, and timestamp as a baseline for post-upgrade comparisons.
 
-Bài thử này phát hiện lỗi quyền publish, blob storage, database, routing group và đường đọc mà hai endpoint status có thể không phản ánh đầy đủ. Không dùng credential admin để “cho chắc”: nếu admin upload thành công còn release job 403, hệ thống vẫn chưa đạt điều kiện nghiệm thu.
+This test catches publish permission issues, blob storage errors, database failures, group routing problems, and read-path issues that the two status endpoints might not reveal. Never fall back to `admin` credentials "just to make it pass": if admin uploads succeed while the release job receives 403, the system has not passed acceptance.
 
-### 7.3. Các tín hiệu giám sát bên ngoài Nexus
+### 7.3. External Monitoring Signals Outside Nexus
 
-Theo dõi **độc lập** với app:
+Monitor **independently** of the application:
 
-- Disk free, inode, I/O latency, blob storage quota và tăng trưởng; với object storage xem tính sẵn sàng và lỗi request.
-- PostgreSQL/H2 theo kiến trúc được hỗ trợ: kết nối, dung lượng, latency, lỗi transaction, backup.
-- CPU, RAM, thread, file descriptors, container restart count, pod readiness, JVM heap/GC.
-- HTTP 4xx/5xx, request duration, traffic Maven/npm/Docker, upstream rate limits, DNS/TLS.
-- Backup mới nhất **và** kết quả **diễn tập khôi phục**; HA không thay thế backup.
+- Free disk space, inodes, I/O latency, blob storage quota, and growth; for object storage, monitor availability and request errors.
+- PostgreSQL/H2 per supported architecture: connections, storage usage, latency, transaction errors, and backups.
+- CPU, RAM, threads, file descriptors, container restart counts, Pod readiness, JVM heap/GC.
+- HTTP 4xx/5xx rates, request duration, Maven/npm/Docker traffic, upstream rate limits, DNS/TLS.
+- Latest backup **and** **restore drill** results; HA does not replace backups.
 
-## 8. Mẫu biên bản kiểm kê ban đầu
+## 8. Initial Inventory Record Template
 
-Dưới đây là mẫu để điền ngay sau cài đặt. Các giá trị ví dụ chỉ minh họa, **không phải kết quả đo một hệ thống thật**.
+Below is a template to complete right after installation. Example values are illustrative only, **not measurements from a real system**.
 
-| Trường | Ví dụ ghi nhận | Bằng chứng |
+| Field | Sample Entry | Evidence |
 |---|---|---|
-| Thời điểm và môi trường | `2026-11-30 09:00 +07 / staging` | Nhật ký thực hiện |
-| Endpoint chính | `https://nexus.example.org` | DNS/ingress được xác nhận |
-| Hình thức triển khai | `Self-hosted Kubernetes, 1 node` | Deployment/Pod hiện hành |
-| Nexus version quan sát | `3.98.3` (ví dụ) | System Information |
-| Edition / license | `Pro / licensed` (ví dụ) | Settings → Licensing |
-| License hết hạn | `2027-03-31` (ví dụ) | Licensing/API |
-| Runtime, database | `JVM theo runtime bundle; PostgreSQL` (ví dụ) | System Information + hạ tầng |
-| Data/blob storage | `Persistent volume / object storage` (ví dụ) | Config/monitoring |
-| Status API | `read=200; writable=200` (ví dụ) | Kết quả gọi tại thời điểm xác minh |
-| Status checks | `0 check lỗi` (ví dụ) | Status/Metric Health |
-| Repository critical | `maven-public, npm-all, docker-hosted` | Repository list + smoke test |
-| Usage và giới hạn | `component_count, requests/day, trend` | Usage Center |
-| Smoke test | `read PASS, publish/re-download PASS` | Log CI + checksum |
-| Backup/restore | `backup có lịch; lần restore đã thử` | Hệ thống backup/runbook |
-| Người chịu trách nhiệm | `Platform owner + license owner` | Danh bạ nội bộ |
+| Timestamp and environment | `2026-11-30 09:00 +07 / staging` | Execution log |
+| Primary endpoint | `https://nexus.example.org` | Verified DNS/ingress |
+| Deployment model | `Self-hosted Kubernetes, 1 node` | Active Deployment/Pod |
+| Observed Nexus version | `3.98.3` (example) | System Information |
+| Edition / license | `Pro / licensed` (example) | Settings → Licensing |
+| License expiration | `2027-03-31` (example) | Licensing/API |
+| Runtime, database | `Bundled JVM runtime; PostgreSQL` (example) | System Information + infra |
+| Data/blob storage | `Persistent volume / object storage` (example) | Config/monitoring |
+| Status API | `read=200; writable=200` (example) | Live call result at verification time |
+| Status checks | `0 failing checks` (example) | Status/Metric Health |
+| Critical repositories | `maven-public, npm-all, docker-hosted` | Repository list + smoke test |
+| Usage and limits | `component_count, requests/day, trend` | Usage Center |
+| Smoke test | `read PASS, publish/re-download PASS` | CI logs + checksums |
+| Backup/restore | `scheduled backup active; restore tested` | Backup system/runbook |
+| Accountable owners | `Platform owner + license owner` | Internal directory |
 
-Nên lưu riêng **người xác minh, hành động tồn đọng, mức ưu tiên và ngày cần xử lý**. Khi báo cáo sang team khác, gửi bảng đã lược bỏ username bí mật, thông tin license nhạy cảm, biến môi trường và đường dẫn nội bộ không cần thiết.
+Track **verifier, open action items, priority, and due date** separately. When sharing with other teams, omit secret usernames, sensitive license details, environment variables, and unnecessary internal paths.
 
-## 9. Cách đọc những kết quả bất thường
+## 9. Interpreting Anomalous Results
 
-| Dấu hiệu | Khả năng cần xem xét | Hướng kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| Login UI được, `status/writable=503` | Read-only, node không sẵn sàng ghi | Status Checks, cấu hình read-only, log và trạng thái node |
-| `status=200`, Maven/npm resolve lỗi 404 | Tọa độ gói sai, group thiếu member, proxy cache/upstream | URL client, repository list, upstream, quyền truy cập |
-| `status=200`, CI publish 403 | Token/role thiếu write, sai hosted URL | Xác thực bằng đúng service account của CI, privilege của repo |
-| System Information khác version mong đợi | Rollout chưa hoàn tất hoặc traffic vào node cũ | Node selector, pod image/digest, ingress/load balancer |
-| API licensing báo hết hạn hoặc UI có warning | License sắp hoặc đã hết hạn | Chủ license, hồ sơ renewal, kế hoạch áp license |
-| CE usage gần ngưỡng | Tăng request hoặc cache/component vượt tải dự kiến | Usage Center, trend, cleanup an toàn, đánh giá gói phù hợp |
-| Cả hai status 200 nhưng đọc dữ liệu mới thất bại | DB/blob/permission/upstream/metadata chưa ổn | Smoke test, log, storage/DB metrics độc lập |
-| Cluster chỉ báo node đỏ | Một node bất thường, có thể chưa rời pool | Node Status, System Information của node, logs |
-| Mất license sau restart container | Dữ liệu hoặc Java preferences không được persist | Volume, cấu hình java.userPrefs, license persistence guide |
-| Dung lượng đầy dù cleanup task báo hoàn tất | Dữ liệu soft delete, tác vụ compaction hoặc retention | Blob metrics, task history, tài liệu cleanup/compact phù hợp |
+| UI login works, `status/writable=503` | Read-only mode, node not writable | Status Checks, read-only config, logs, and node status |
+| `status=200`, Maven/npm resolve returns 404 | Wrong package coordinates, group missing member, proxy cache/upstream | Client URL, repository list, upstream, access permissions |
+| `status=200`, CI publish returns 403 | Token/role lacks write permission, wrong hosted URL | Authenticate with the exact CI service account, check repo privileges |
+| System Information shows unexpected version | Rollout incomplete or traffic hitting old node | Node selector, Pod image/digest, ingress/load balancer |
+| Licensing API shows expired or UI warns | License expiring or expired | License owner, renewal record, license replacement plan |
+| CE usage near threshold | Traffic spike or higher cache/component growth than expected | Usage Center, trends, safe cleanup, tier assessment |
+| Both status checks return 200, yet reading new data fails | DB/blob/permission/upstream/metadata instability | Smoke test, logs, independent storage/DB metrics |
+| Cluster flags a single red node | Unhealthy node still in pool or degraded | Node Status, that node's System Information, logs |
+| License lost after container restart | Data or Java preferences not persisted | Volume mounts, `java.userPrefs` config, license persistence guide |
+| Disk stays full after cleanup task completes | Soft-deleted blobs, compaction task, or retention settings | Blob metrics, task history, cleanup/compaction docs |
 
-**Tình huống A — CI chỉ đọc được:** `/status` trả 200, `/status/writable` trả 503. Trong lúc kiểm tra, không ép service ra khỏi read-only khi chưa biết nguyên nhân; hãy xem cảnh báo, lịch backup/maintenance và người vận hành vừa thay đổi trạng thái. Nếu deployment có kiểm soát nâng cấp, việc read-only có thể đang được dùng có chủ đích.
+**Scenario A — CI can only read:** `/status` returns 200, `/status/writable` returns 503. While investigating, do not force the service out of read-only before knowing why; check alerts, backup/maintenance schedules, and operators who may have toggled state intentionally during a controlled upgrade.
 
-**Tình huống B — license còn hạn nhưng tính năng không hoạt động:** Licensing hiển thị gói thương mại; trang tích hợp Firewall hoặc một chức năng Pro/Pro+ không có kết quả mong đợi. Hãy kiểm tra **phiên bản cần thiết, entitlement và thành phần kết nối/cấu hình**. Có quyền dùng tính năng không bảo đảm nó đã được bật đúng ở mọi repository.
+**Scenario B — Valid license, yet feature does not work:** Licensing shows a commercial tier, yet Firewall integration or another Pro/Pro+ feature lacks expected behavior. Check **required version, entitlement, and integration/repository configuration**. Holding an entitlement does not guarantee a feature is enabled on every repository.
 
-**Tình huống C — hệ thống xanh nhưng pipeline thất bại:** Status Checks xanh, nhưng Docker pull image ngoài lần đầu thất bại. Điều tra Docker proxy endpoint, authentication, TLS, upstream, manifest/layer và access log. Độ khả dụng nội bộ Nexus không chứng minh upstream registry luôn hoạt động.
+**Scenario C — System checks green, yet pipeline fails:** Status Checks are green, yet a first-time external `docker pull` fails. Inspect the Docker proxy endpoint, authentication, TLS, upstream connectivity, manifests/layers, and access logs. Nexus internal availability does not guarantee upstream registry availability.
 
-## 10. Quy trình nghiệm thu cuối cùng
+## 10. Final Acceptance Procedure
 
-Một đợt kiểm tra ban đầu có thể theo thứ tự sau:
+An initial verification pass can follow this sequence:
 
-1. **Xác nhận danh tính:** đúng URL, môi trường và danh sách node đang phục vụ.
-2. **Ghi version:** System Information, plugin/runtime, loại database/blob store; đối chiếu với deployment manifest và vòng đời hỗ trợ.
-3. **Kiểm tra license:** edition, hiệu lực, ngày hết hạn, hạn mức/usage; với Cloud kiểm tra subscription qua kênh quản trị phù hợp.
-4. **Kiểm tra UI Status:** các check quan trọng, node health và lỗi chưa giải quyết.
-5. **Kiểm tra API:** HTTP read, writable và check endpoint đúng phiên bản; phân biệt response từ app với proxy/SSO.
-6. **Xác minh repository:** hosted/proxy/group online, đúng format/member và quyền đọc/ghi.
-7. **Smoke test:** Maven/npm/Docker resolve; publish vào repository test và tải lại đúng checksum/digest.
-8. **Vận hành:** xem usage, disk, database, log, các task thiết yếu; xác minh backup và kế hoạch restore.
-9. **Lưu biên bản:** ghi bằng chứng theo thời điểm, các vấn đề, owner và hạn xử lý. Nếu có lỗi ảnh hưởng production thì không đánh dấu nghiệm thu đạt.
+1. **Confirm identity:** exact URL, environment, and active serving nodes.
+2. **Record version:** System Information, plugins/runtime, database/blob store type; reconcile with deployment manifests and support lifecycle.
+3. **Check license:** edition, validity, expiration date, quotas/usage; for Cloud, verify subscription via appropriate admin channels.
+4. **Check UI Status:** critical checks, node health, and unresolved warnings.
+5. **Check APIs:** version-appropriate HTTP read, writable, and check endpoints; distinguish app responses from proxy/SSO responses.
+6. **Verify repositories:** hosted/proxy/group online, right format/members, and read/write permissions.
+7. **Run smoke tests:** Maven/npm/Docker resolve; publish to a test repository and re-download verifying checksum/digest.
+8. **Verify operations:** review usage, disk, database, logs, and essential tasks; verify backups and restore plan.
+9. **Archive record:** save timestamped evidence, open issues, owners, and due dates. Do not mark acceptance as passed if production-impacting errors remain.
 
-### Các lỗi tư duy cần tránh
+### Common Pitfalls to Avoid
 
-- **“Trang web mở được là hệ thống khỏe.”** Ứng dụng có thể đang read-only hoặc có lỗi đường đọc/ghi artifact.
-- **“Version trong manifest là version đang chạy.”** Phải xem runtime thật và từng node.
-- **“Pro/Pro+ đã mua là mọi tính năng đã được kích hoạt.”** Cần kiểm tra entitlement, cấu hình và thử nghiệm cụ thể.
-- **“Status API 200 nghĩa database và disk tốt.”** Dùng thêm giám sát hạ tầng và giao dịch repository thực tế.
-- **“CE không có license là lỗi.”** CE không cần license thương mại; cần hoàn thành EULA/onboarding và theo dõi usage limits.
-- **“HA đồng nghĩa không cần backup.”** HA không phục hồi được mọi trường hợp xóa nhầm hoặc dữ liệu hỏng.
+- **"The web page opens, so the system is healthy."** The app may be read-only or failing artifact reads/writes.
+- **"The manifest version is the running version."** Always verify live runtime state and every node.
+- **"Buying Pro/Pro+ means all features are active."** Verify entitlements, configuration, and real functional tests.
+- **"Status API 200 means database and disk are healthy."** Combine with infrastructure monitoring and actual repository transactions.
+- **"CE having no license is an error."** CE needs no commercial license; complete EULA/onboarding and track usage limits.
+- **"HA means no backup is needed."** HA does not recover from every accidental deletion or data corruption scenario.
 
-## 11. Bài tập thực hành và câu hỏi ôn tập
+## 11. Practice Exercise and Review Questions
 
-### Bài tập
+### Exercise
 
-Bạn được bàn giao Nexus self-hosted phục vụ Maven và Docker. Team cho biết đã nâng cấp thành công và CI sẵn sàng phát hành, nhưng chưa có biên bản nghiệm thu.
+You are handed a self-hosted Nexus instance serving Maven and Docker. The team reports an upgrade succeeded and CI is ready to release, though no acceptance record exists yet.
 
-Hãy hoàn thành bảng kiểm gồm:
+Complete the verification sheet:
 
-1. Thu thập số **version thực chạy** và node đang phục vụ, ghi đường dẫn tra cứu thông tin này.
-2. Xác định edition, license còn hiệu lực không và nếu thương mại thì còn bao nhiêu ngày đến hạn gia hạn.
-3. Gọi endpoint đọc và ghi; giả sử `read=200`, `write=503`, giải thích tại sao chưa thể thông qua bước publish.
-4. Kiểm tra `maven-public` có member `maven-releases` và `maven-central-proxy` phù hợp; thử resolve dependency bằng tài khoản của CI.
-5. Lập phương án publish/re-download một artifact thử nghiệm ở hosted riêng, không chạm release thật.
-6. Đề xuất ít nhất ba cảnh báo cần theo dõi và một tình huống phải chuyển cho Platform/License owner.
+1. Gather the **actual running version** and serving nodes, noting where you looked this up.
+2. Determine the edition, whether the license is active, and—if commercial—how many days remain until renewal.
+3. Call the read and write endpoints; assuming `read=200` and `write=503`, explain why publishing cannot pass yet.
+4. Check that `maven-public` includes appropriate `maven-releases` and `maven-central-proxy` members; test dependency resolution with the CI account.
+5. Plan a publish/re-download test of a dummy artifact in a dedicated test hosted repo without touching real releases.
+6. Propose at least three alerts to monitor and one escalation scenario for the Platform/License owner.
 
-**Gợi ý đánh giá:** Có được version/edition với bằng chứng; phân biệt sức khỏe app và khả năng ghi; nhận biết cần xác minh cấu hình group và quyền; cảnh báo license expiry, giới hạn usage, dung lượng disk/blob hoặc lỗi writable; có kết quả smoke test và owner xử lý.
+**Evaluation cues:** verified version/edition with evidence; distinguishes app health from writability; checks group membership and permissions; monitors license expiry, usage limits, disk/blob capacity, and writability; includes smoke test results and escalation ownership.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-**1. Vì sao phải lấy System Information trên từng node trong cluster?** Vì các node có thể khác phiên bản/plugin/cấu hình hoặc một node còn phục vụ phiên bản cũ dù kế hoạch upgrade đã cập nhật.
+**1. Why must System Information be collected from each node in a cluster?** Because nodes can differ in version/plugins/configuration, or a single node may still serve an older version despite an updated upgrade plan.
 
-**2. `GET /service/rest/v1/status` trả 200 có đủ xác nhận pipeline Docker push chạy không?** Chưa. Cần kiểm tra writable, token, Docker endpoint, blob/DB và publish test.
+**2. Is `GET /service/rest/v1/status` returning 200 enough to confirm a Docker push pipeline will succeed?** No. You must also check writability, tokens, Docker endpoints, blob/DB health, and a publish test.
 
-**3. Điểm khác của CE và license thương mại self-hosted khi kiểm kê là gì?** CE không cần file license thương mại nhưng có EULA/hạn mức; license thương mại cấp quyền tính năng, thời hạn và có thể có hạn mức/usage theo hợp đồng.
+**3. What is the difference between CE and a commercial self-hosted license during inventory?** CE needs no commercial license file but has EULA/usage limits; commercial licenses grant feature entitlements, validity dates, and contract usage limits.
 
-**4. Khi nào dùng `/service/rest/v1/status/check` thay cho `/service/metrics/healthcheck`?** Từ Nexus 3.81 trở lên theo tài liệu Status API.
+**4. When should you use `/service/rest/v1/status/check` instead of `/service/metrics/healthcheck`?** Starting from Nexus 3.81 and newer per Status API documentation.
 
-**5. Tại sao một license còn hạn vẫn không bảo đảm Firewall hoạt động?** Vì cần edition/phiên bản phù hợp, tích hợp thành phần yêu cầu và chính sách đã được áp vào đúng repository.
+**5. Why does a valid unexpired license still not guarantee Firewall is protecting repositories?** Because you also need the appropriate edition/version, required component integration, and policies configured on the target repositories.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype — System Information](https://help.sonatype.com/en/system-information.html): vị trí và nội dung bản kiểm kê hệ thống, privilege `nx-atlas`.
-- [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): endpoint read, writable, check và phạm vi giới hạn của kết quả.
-- [Sonatype — Status Checks](https://help.sonatype.com/en/status-checks.html): UI health, trạng thái node và danh sách cảnh báo.
-- [Sonatype — License Management](https://help.sonatype.com/en/license-management.html): license self-hosted/cloud, tải license và hệ quả hết hạn.
-- [Sonatype — Licensing API](https://help.sonatype.com/en/licensing-api.html): endpoint `GET /service/rest/v1/system/license` và trường dữ liệu.
-- [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): giám sát mức sử dụng CE/Pro.
-- [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): phương pháp tính request/component và độ trễ số liệu.
-- [Sonatype — Service Metrics Data API](https://help.sonatype.com/en/service-metrics-data-api.html): quyền truy cập và đường dẫn metrics theo phiên bản.
-- [Sonatype — Nexus Repository 3 Versions Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html): vòng đời hỗ trợ phiên bản.
-- [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): bước xác minh sau nâng cấp.
-- [Sonatype — Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html): onboarding, mật khẩu khởi tạo và license persistence.
+- [Sonatype — System Information](https://help.sonatype.com/en/system-information.html): location and contents of system inventory, `nx-atlas` privilege.
+- [Sonatype — Status API](https://help.sonatype.com/en/status-api.html): read, writable, check endpoints, and scope limitations.
+- [Sonatype — Status Checks](https://help.sonatype.com/en/status-checks.html): UI health, node status, and alert checks.
+- [Sonatype — License Management](https://help.sonatype.com/en/license-management.html): self-hosted/cloud licensing, installing licenses, and expiration impact.
+- [Sonatype — Licensing API](https://help.sonatype.com/en/licensing-api.html): `GET /service/rest/v1/system/license` endpoint and payload fields.
+- [Sonatype — Usage Center](https://help.sonatype.com/en/usage-center.html): monitoring CE/Pro usage.
+- [Sonatype — Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): request/component counting methodology and metric latency.
+- [Sonatype — Service Metrics Data API](https://help.sonatype.com/en/service-metrics-data-api.html): access permissions and versioned metrics paths.
+- [Sonatype — Nexus Repository 3 Versions Status](https://help.sonatype.com/en/sonatype-nexus-repository-3-versions-status.html): version support lifecycle.
+- [Sonatype — Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html): post-upgrade verification steps.
+- [Sonatype — Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html): onboarding, initial password, and license persistence.

@@ -1,25 +1,25 @@
-# Bỏ qua thuộc tính bằng JsonIgnore và JsonIgnoreProperties
+# Ignoring Properties with JsonIgnore and JsonIgnoreProperties
 
-Khi Jackson ánh xạ Java object sang JSON hoặc đọc JSON thành Java object, nó tìm các property phù hợp theo quy tắc nhận diện field, getter, setter, constructor và record component. Trong một số hợp đồng dữ liệu, ứng dụng cần loại một số property khỏi quá trình mapping. Ví dụ: không xuất `passwordHash` trong response, không nhận một trường do client gửi lên, hoặc bỏ qua field mới mà một hệ thống bên ngoài vừa bổ sung.
+When Jackson maps a Java object to JSON or reads JSON into a Java object, it looks for eligible properties according to recognition rules for fields, getters, setters, constructors, and record components. In some data contracts, the application needs to exclude certain properties from mapping. For example: omitting `passwordHash` from responses, refusing a field sent by clients, or ignoring a new field just added by an external system.
 
-Jackson cung cấp hai annotation thường dùng cho việc này:
+Jackson provides two commonly used annotations for this:
 
-- **`@JsonIgnore`**: đánh dấu một property cụ thể cần bị bỏ qua.
-- **`@JsonIgnoreProperties`**: khai báo danh sách property cần bỏ qua hoặc quy tắc bỏ qua property không được nhận diện trên một kiểu.
+- **`@JsonIgnore`**: marks a specific property to be ignored.
+- **`@JsonIgnoreProperties`**: declares a list of properties to ignore or a rule to ignore unrecognized properties on a type.
 
-Hai annotation có mục đích gần nhau nhưng phạm vi và cách cấu hình khác nhau. Chọn đúng annotation giúp hợp đồng JSON rõ ràng, tránh vô tình làm lộ dữ liệu và tránh khiến ứng dụng từ chối payload chỉ vì có field mở rộng.
+Both annotations have related goals, yet differ in scope and configuration. Choosing the right annotation keeps the JSON contract clear, prevents accidental data leaks, and prevents the application from rejecting payloads merely due to extension fields.
 
-## 1. Jackson nhận diện property như thế nào?
+## 1. How does Jackson recognize properties?
 
-Trước khi bỏ qua property, cần hiểu Jackson nhìn thấy dữ liệu Java theo một **logical property**. Một property có thể được nhận diện qua:
+Before ignoring a property, you need to understand that Jackson views Java data in terms of **logical properties**. A property can be recognized through:
 
-- Field, kể cả field không public nếu annotation và visibility cho phép.
-- Getter, ví dụ `getUsername()`.
-- Setter, ví dụ `setUsername(...)`.
-- Constructor parameter hoặc factory method được Jackson nhận diện.
-- Record component và accessor tương ứng.
+- Fields, including non-public fields if annotations and visibility allow.
+- Getters, such as `getUsername()`.
+- Setters, such as `setUsername(...)`.
+- Constructor parameters or factory methods recognized by Jackson.
+- Record components and their corresponding accessors.
 
-Ví dụ một JavaBean:
+Example of a JavaBean:
 
 ```java
 public class UserDto {
@@ -53,15 +53,15 @@ public class UserDto {
 }
 ```
 
-Jackson thường xem `passwordHash` là một property logic dù nó xuất hiện ở field, getter và setter. Khi annotation được đặt trên một thành phần của property, Jackson có thể hợp nhất metadata từ những thành phần còn lại theo quy tắc introspection.
+Jackson normally treats `passwordHash` as one logical property even though it appears as a field, getter, and setter. When an annotation is placed on one member of the property, Jackson can merge metadata from the remaining members under introspection rules.
 
-Vì vậy, khi bỏ qua một property, hãy nghĩ đến toàn bộ property logic thay vì chỉ nghĩ đến một dòng field. Nếu đặt annotation không đúng vị trí hoặc khai báo annotation xung đột trên getter/setter/field, kết quả có thể khó hiểu.
+Therefore, when ignoring a property, think of the entire logical property rather than just a single field line. Placing an annotation in the wrong place or declaring conflicting annotations on getter/setter/field can yield confusing results.
 
-## 2. Bỏ qua một property bằng @JsonIgnore
+## 2. Ignoring a property with @JsonIgnore
 
-`@JsonIgnore` là annotation đơn giản nhất khi muốn loại một property khỏi quá trình Jackson mapping.
+`@JsonIgnore` is the simplest annotation when you want to exclude one property from Jackson mapping.
 
-Ví dụ:
+Example:
 
 ```java
 public class UserDto {
@@ -75,11 +75,11 @@ public class UserDto {
 }
 ```
 
-Khi serialize một `UserDto`, property `passwordHash` không được ghi vào JSON. Khi deserialize, Jackson cũng bỏ qua property này theo hành vi mặc định của annotation.
+When serializing a `UserDto`, the `passwordHash` property is not written to JSON. When deserializing, Jackson also ignores this property under the annotation's default behavior.
 
-### 2.1. Bỏ qua khi serialize
+### 2.1. Ignoring during serialization
 
-Giả sử object có dữ liệu:
+Suppose the object contains data:
 
 ```java
 UserDto user = new UserDto();
@@ -90,7 +90,7 @@ user.setPasswordHash("hashed-secret");
 String json = mapper.writeValueAsString(user);
 ```
 
-JSON được ghi ra có dạng:
+The emitted JSON looks like:
 
 ```json
 {
@@ -99,13 +99,13 @@ JSON được ghi ra có dạng:
 }
 ```
 
-`passwordHash` vẫn tồn tại trong object Java, nhưng không xuất hiện trong JSON do Jackson tạo ra.
+`passwordHash` still exists in the Java object, but does not appear in the JSON produced by Jackson.
 
-Điều này hữu ích với dữ liệu nội bộ không nên được gửi trong response, chẳng hạn hash mật khẩu, ghi chú quản trị hoặc thông tin triển khai riêng.
+This is useful for internal data that should not be sent in responses, such as password hashes, admin notes, or private implementation details.
 
-### 2.2. Bỏ qua khi deserialize
+### 2.2. Ignoring during deserialization
 
-`@JsonIgnore` cũng khiến Jackson bỏ qua property tương ứng khi đọc JSON:
+`@JsonIgnore` also makes Jackson ignore the corresponding property when reading JSON:
 
 ```json
 {
@@ -115,13 +115,13 @@ JSON được ghi ra có dạng:
 }
 ```
 
-Nếu `passwordHash` được đánh dấu `@JsonIgnore`, giá trị do client gửi lên không được gán vào property đó thông qua Jackson. Với JavaBean được khởi tạo thông thường, property sẽ giữ giá trị ban đầu của nó.
+If `passwordHash` is annotated with `@JsonIgnore`, the client-supplied value is not assigned to that property via Jackson. For a normally instantiated JavaBean, the property retains its initial value.
 
-Điều này có thể ngăn client tự gán một trường nội bộ qua request binding. Tuy nhiên, không nên xem annotation là cơ chế phân quyền hoặc validation tổng quát. Logic nghiệp vụ vẫn phải kiểm tra dữ liệu và quyền của người dùng.
+This can prevent clients from directly setting an internal field through request binding. However, do not treat annotations as a general authorization or validation mechanism. Business logic must still validate data and user permissions.
 
-### 2.3. Đặt @JsonIgnore trên field, getter hoặc accessor
+### 2.3. Placing @JsonIgnore on field, getter, or accessor
 
-Có thể đặt annotation trên thành phần mà Jackson nhận diện:
+The annotation can be placed on a member that Jackson recognizes:
 
 ```java
 public class AccountDto {
@@ -147,13 +147,13 @@ public class AccountDto {
 }
 ```
 
-Ở đây, getter `getSecret()` là một phần của property `secret`. Khi Jackson hợp nhất property metadata, `secret` được xem là property cần bỏ qua. Đừng giả định setter còn lại sẽ tự động khiến property được deserialize; `@JsonIgnore` thông thường bỏ qua property theo cả hai chiều.
+Here, the getter `getSecret()` is part of the `secret` property. When Jackson merges property metadata, `secret` is treated as an ignored property. Do not assume the remaining setter will automatically cause the property to be deserialized; `@JsonIgnore` normally ignores the property in both directions.
 
-Để code dễ đọc và tránh annotation phân tán, nên đặt annotation ở một vị trí nhất quán theo convention của dự án. Khi một property có field, getter và setter, hãy kiểm thử cả serialize lẫn deserialize.
+To keep code readable and avoid scattered annotations, place annotations consistently according to project conventions. When a property has a field, getter, and setter, test both serialization and deserialization.
 
-### 2.4. Dùng với record
+### 2.4. Using with records
 
-Record cũng có thể khai báo annotation trên component:
+Records can also declare the annotation on a component:
 
 ```java
 public record UserResponse(
@@ -163,15 +163,15 @@ public record UserResponse(
 ) {}
 ```
 
-Khi serialize, Jackson bỏ qua component `passwordHash`. Khi deserialize, property JSON cùng tên cũng bị bỏ qua theo quy tắc ignore. Vì record được tạo qua canonical constructor, component bị bỏ qua không được lấy giá trị từ property JSON đó; kết quả cụ thể còn chịu ảnh hưởng của kiểu component và các feature xử lý giá trị thiếu/null.
+When serializing, Jackson skips the `passwordHash` component. When deserializing, the JSON property of the same name is also ignored under ignore rules. Because a record is instantiated via its canonical constructor, the ignored component does not receive a value from that JSON property; the exact outcome also depends on the component type and features handling missing/null values.
 
-Nếu component là dữ liệu bắt buộc để tạo một record hợp lệ, đừng bỏ qua nó một cách tùy tiện. Hãy xác định rõ dữ liệu đó có thực sự thuộc hợp đồng JSON hay không.
+If a component is required data to construct a valid record, do not ignore it casually. Clarify whether that data genuinely belongs in the JSON contract.
 
-## 3. Bỏ qua nhiều property bằng @JsonIgnoreProperties
+## 3. Ignoring multiple properties with @JsonIgnoreProperties
 
-Khi cần bỏ qua một danh sách property trên một kiểu, dùng `@JsonIgnoreProperties`.
+When you need to ignore a list of properties on a type, use `@JsonIgnoreProperties`.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonIgnoreProperties({
@@ -190,9 +190,9 @@ public class UserResponse {
 }
 ```
 
-Các tên trong danh sách `value` là tên property Jackson nhận diện, thường là tên JSON sau khi áp dụng naming strategy và annotation liên quan. Khi serialize, các property này không được ghi. Khi deserialize, chúng bị bỏ qua.
+The names in the `value` list are the property names Jackson recognizes, typically the JSON names after applying naming strategies and related annotations. When serializing, these properties are not written. When deserializing, they are ignored.
 
-Dạng khai báo tường minh tương đương:
+Equivalent explicit declaration form:
 
 ```java
 @JsonIgnoreProperties(
@@ -203,11 +203,11 @@ public class UserResponse {
 }
 ```
 
-Dùng `@JsonIgnoreProperties` khi một kiểu có một nhóm property luôn cần loại khỏi JSON. Với chỉ một property, `@JsonIgnore` thường dễ đọc hơn.
+Use `@JsonIgnoreProperties` when a type has a group of properties that must always be excluded from JSON. For just a single property, `@JsonIgnore` is usually easier to read.
 
-### 3.1. Bỏ qua property đã biết và không muốn xuất hiện
+### 3.1. Ignoring known properties that should not appear
 
-Giả sử response nội bộ có thêm thông tin:
+Suppose an internal response contains extra details:
 
 ```java
 @JsonIgnoreProperties({"passwordHash", "adminComment"})
@@ -221,15 +221,15 @@ public class AccountResponse {
 }
 ```
 
-Khi ghi JSON, client chỉ nhận các property được phép xuất hiện theo cấu hình còn lại. Khi đọc JSON, hai property được liệt kê cũng không được Jackson gán từ input.
+When writing JSON, clients receive only the properties permitted by the remaining configuration. When reading JSON, the two listed properties are likewise not assigned by Jackson from the input.
 
-Đây là quy tắc ở cấp kiểu. Mọi thao tác mapping kiểu đó đều chịu ảnh hưởng của annotation, trừ khi có cấu hình hoặc mix-in khác điều chỉnh metadata.
+This is a type-level rule. All mapping operations on that type are affected by the annotation, unless other settings or mix-ins adjust the metadata.
 
-### 3.2. Bỏ qua các property không được nhận diện với ignoreUnknown
+### 3.2. Ignoring unrecognized properties with ignoreUnknown
 
-Một nhu cầu khác là đọc payload từ hệ thống bên ngoài. Hệ thống đó có thể bổ sung field mới mà ứng dụng hiện tại chưa sử dụng.
+Another requirement is reading payloads from an external system. That system may add new fields that the current application does not yet use.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -242,7 +242,7 @@ Ví dụ payload:
 }
 ```
 
-Ứng dụng chỉ cần `eventId` và `eventType`:
+The application only needs `eventId` and `eventType`:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -254,17 +254,17 @@ public class IncomingEvent {
 }
 ```
 
-Với `ignoreUnknown = true`, Jackson bỏ qua property không có trong mô hình Java khi deserialize `IncomingEvent`. Ví dụ trên có thể được đọc dù DTO không khai báo `source` và `traceContext`.
+With `ignoreUnknown = true`, Jackson ignores properties absent from the Java model when deserializing `IncomingEvent`. The example above can be read even though the DTO does not declare `source` and `traceContext`.
 
-Điều này hữu ích cho tích hợp cần khả năng tương thích tiến: producer thêm field mới nhưng consumer cũ vẫn đọc được phần dữ liệu mà nó hiểu.
+This is useful for integrations requiring forward compatibility: producers add new fields while older consumers continue reading the parts of the data they understand.
 
-`ignoreUnknown = true` không có nghĩa là bỏ qua tất cả property. Các property đã biết vẫn được ánh xạ bình thường; chỉ tên property không được nhận diện mới bị bỏ qua trong quá trình đọc.
+`ignoreUnknown = true` does not mean ignoring all properties. Known properties are still mapped normally; only unrecognized property names are skipped during reading.
 
-Nó cũng không sửa được JSON sai cú pháp, không biến object thành array, không bỏ qua lỗi kiểu dữ liệu của một property đã biết và không thay thế validation nghiệp vụ.
+It also cannot fix malformed JSON syntax, turn an object into an array, skip type errors on a known property, or replace business validation.
 
-### 3.3. Kết hợp danh sách ignore và ignoreUnknown
+### 3.3. Combining an ignore list and ignoreUnknown
 
-Hai mục đích có thể được khai báo cùng lúc:
+Both goals can be declared together:
 
 ```java
 @JsonIgnoreProperties(
@@ -279,35 +279,35 @@ public class PartnerEvent {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `internalToken` và `debugInfo` là property đã biết nhưng được yêu cầu bỏ qua.
-- Những property khác mà class không nhận diện cũng được bỏ qua khi deserialize.
-- Các property đã biết còn lại vẫn được đọc/ghi theo quy tắc mapping bình thường.
+- `internalToken` and `debugInfo` are known properties explicitly requested to be ignored.
+- Other properties that the class does not recognize are also ignored during deserialization.
+- Remaining known properties continue to be read/written under normal mapping rules.
 
-Hãy cân nhắc kỹ khi bật `ignoreUnknown`. Với một API nội bộ có schema chặt, việc từ chối field lạ có thể giúp phát hiện producer gửi sai tên hoặc sai hợp đồng. Với consumer cần chịu được field mở rộng từ bên ngoài, bỏ qua unknown property có thể phù hợp hơn.
+Think carefully before enabling `ignoreUnknown`. For an internal API with a strict schema, rejecting unknown fields can help catch producers sending wrong names or breaking contracts. For consumers that must tolerate extension fields from external sources, ignoring unknown properties can be more appropriate.
 
-## 4. Điều khiển riêng chiều đọc và chiều ghi
+## 4. Controlling read and write directions separately
 
-Mặc định, các property nằm trong `@JsonIgnore` hoặc danh sách `value` của `@JsonIgnoreProperties` bị bỏ qua ở cả hai chiều. Tuy nhiên, một số API cần hành vi một chiều.
+By default, properties listed in `@JsonIgnore` or `@JsonIgnoreProperties`'s `value` are ignored in both directions. However, some APIs need one-way behavior.
 
-`@JsonIgnoreProperties` cung cấp hai tùy chọn:
+`@JsonIgnoreProperties` provides two options:
 
-- `allowGetters = true`: cho phép getter của các property được liệt kê tham gia serialize; các property đó vẫn bị bỏ qua khi deserialize.
-- `allowSetters = true`: cho phép setter của các property được liệt kê tham gia deserialize; các property đó vẫn bị bỏ qua khi serialize.
+- `allowGetters = true`: allows getters of the listed properties to participate in serialization; those properties remain ignored during deserialization.
+- `allowSetters = true`: allows setters of the listed properties to participate in deserialization; those properties remain ignored during serialization.
 
-Bảng ghi nhớ:
+Reference table:
 
-| Cấu hình | Serialize Java → JSON | Deserialize JSON → Java |
+| Configuration | Serialize Java → JSON | Deserialize JSON → Java |
 | --- | --- | --- |
-| `value = {"secret"}` | Bỏ qua `secret` | Bỏ qua `secret` |
-| `value = {"secret"}, allowGetters = true` | Cho phép ghi `secret` qua getter | Bỏ qua `secret` |
-| `value = {"secret"}, allowSetters = true` | Bỏ qua `secret` | Cho phép gán `secret` qua setter |
-| `ignoreUnknown = true` | Không quyết định việc ghi property đã biết | Bỏ qua tên property không được nhận diện |
+| `value = {"secret"}` | Ignores `secret` | Ignores `secret` |
+| `value = {"secret"}, allowGetters = true` | Allows writing `secret` via getter | Ignores `secret` |
+| `value = {"secret"}, allowSetters = true` | Ignores `secret` | Allows assigning `secret` via setter |
+| `ignoreUnknown = true` | Does not govern writing known properties | Ignores unrecognized property names |
 
-### 4.1. allowGetters: chỉ đọc ra JSON
+### 4.1. allowGetters: read-out to JSON only
 
-Một trường hợp là server muốn trả về một property nhưng không muốn nhận giá trị do client gửi:
+One scenario is when the server wants to return a property yet does not want to accept values sent by the client:
 
 ```java
 @JsonIgnoreProperties(
@@ -336,16 +336,16 @@ public class AccountResponse {
 }
 ```
 
-Với cấu hình trên:
+With the configuration above:
 
-- Khi serialize, getter `getStatus()` được phép cung cấp giá trị ra JSON.
-- Khi deserialize, `status` vẫn bị bỏ qua; input không thể gán property này qua Jackson.
+- When serializing, the getter `getStatus()` is allowed to supply the value to JSON.
+- When deserializing, `status` remains ignored; input cannot assign this property via Jackson.
 
-Đây là cách biểu diễn một property theo hướng server cung cấp. Tuy nhiên, nếu đây là API response, DTO response riêng thường thể hiện ý định rõ ràng hơn.
+This expresses a server-supplied property. However, if this is an API response, a separate response DTO usually expresses intent more clearly.
 
-### 4.2. allowSetters: chỉ nhận từ JSON
+### 4.2. allowSetters: accept from JSON only
 
-Một trường hợp khác là ứng dụng nhận một giá trị từ client nhưng không muốn gửi ngược giá trị đó trong response:
+Another scenario is when the application receives a value from the client yet does not want to send that value back in responses:
 
 ```java
 @JsonIgnoreProperties(
@@ -374,41 +374,41 @@ public class RegistrationRequest {
 }
 ```
 
-Với cấu hình này, `password` được nhận khi deserialize qua setter nhưng không được serialize ra JSON qua getter.
+With this configuration, `password` is accepted during deserialization via the setter, yet is not serialized to JSON via the getter.
 
-Đối với trường hợp chỉ cần kiểm soát một chiều, `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` hoặc `READ_ONLY` thường diễn đạt trực tiếp ý nghĩa truy cập của property. Hãy chọn một quy ước nhất quán trong dự án và test cả hai chiều.
+For cases needing only one-way control, `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` or `READ_ONLY` usually expresses the property's access semantics more directly. Pick a consistent convention in the project and test both directions.
 
-### 4.3. Phân biệt với @JsonIgnore
+### 4.3. Distinguishing from @JsonIgnore
 
-Không nên đặt `@JsonIgnore` lên property rồi kỳ vọng `allowGetters` hoặc `allowSetters` của một annotation khác luôn khôi phục được chiều mapping. Các annotation trên cùng logical property có thể tương tác theo quy tắc hợp nhất metadata của Jackson.
+Do not place `@JsonIgnore` on a property and expect `allowGetters` or `allowSetters` from another annotation to always restore one mapping direction. Annotations on the same logical property can interact according to Jackson's metadata merging rules.
 
-Nếu cần read-only hoặc write-only, ưu tiên cấu hình tường minh cho chính property, chẳng hạn `@JsonProperty(access = ...)`, hoặc dùng `@JsonIgnoreProperties` với danh sách property và tùy chọn tương ứng. Sau đó viết test để xác nhận hành vi thực tế.
+If read-only or write-only is needed, prefer explicit configuration on the property itself, such as `@JsonProperty(access = ...)`, or use `@JsonIgnoreProperties` with the property list and corresponding option. Then write tests to confirm actual behavior.
 
-## 5. So sánh hai annotation
+## 5. Comparing the two annotations
 
-| Tiêu chí | `@JsonIgnore` | `@JsonIgnoreProperties` |
+| Criterion | `@JsonIgnore` | `@JsonIgnoreProperties` |
 | --- | --- | --- |
-| Phạm vi điển hình | Một property cụ thể | Một hoặc nhiều property trên kiểu |
-| Khai báo danh sách | Không | Có `value` |
-| Bỏ qua unknown property | Không phải mục đích của annotation này | Có `ignoreUnknown = true` |
-| Điều khiển getter/setter theo danh sách | Không có thuộc tính tương ứng | Có `allowGetters`, `allowSetters` |
-| Vị trí thường dùng | Field, getter, setter, record component | Class/type, property hoặc mix-in tùy mục đích |
-| Trường hợp phù hợp | Một giá trị nhạy cảm hoặc nội bộ | Một nhóm property hoặc payload mở rộng |
+| Typical scope | One specific property | One or more properties on a type |
+| List declaration | No | Has `value` |
+| Ignoring unknown properties | Not the purpose of this annotation | Has `ignoreUnknown = true` |
+| Controlling getters/setters by list | No corresponding attribute | Has `allowGetters`, `allowSetters` |
+| Common placement | Field, getter, setter, record component | Class/type, property, or mix-in depending on purpose |
+| Suitable use case | One sensitive or internal value | A group of properties or extensible payloads |
 
-Quy tắc chọn nhanh:
+Quick selection rules:
 
-- Một property luôn bị bỏ qua: dùng `@JsonIgnore`.
-- Nhiều property đã biết cần bị bỏ qua: dùng `@JsonIgnoreProperties(value = {...})`.
-- Consumer cần bỏ qua field mới chưa biết: dùng `@JsonIgnoreProperties(ignoreUnknown = true)` ở kiểu phù hợp.
-- Cần chỉ đọc hoặc chỉ ghi: cân nhắc `allowGetters`, `allowSetters` hoặc `@JsonProperty(access = ...)`.
+- One property always ignored: use `@JsonIgnore`.
+- Multiple known properties to ignore: use `@JsonIgnoreProperties(value = {...})`.
+- Consumer needs to ignore new unknown fields: use `@JsonIgnoreProperties(ignoreUnknown = true)` on the appropriate type.
+- Need read-only or write-only: consider `allowGetters`, `allowSetters`, or `@JsonProperty(access = ...)`.
 
-Không nên gắn `ignoreUnknown = true` lên mọi DTO chỉ để làm các test hiện tại chạy qua. Field lạ có thể là dấu hiệu client gửi sai tên property hoặc producer thay đổi hợp đồng ngoài dự kiến.
+Do not attach `ignoreUnknown = true` to every DTO just to make current tests pass. Unknown fields can be a sign that a client sent a misspelled property name or a producer unexpectedly changed the contract.
 
-## 6. Bỏ qua property của class bên thứ ba bằng Mix-in
+## 6. Ignoring properties on third-party classes using Mix-ins
 
-Có lúc không thể sửa class nguồn, ví dụ class đến từ thư viện hoặc generated model. Jackson Mix-in cho phép bổ sung annotation từ bên ngoài.
+Sometimes you cannot modify the source class—for example, a class from a library or a generated model. Jackson Mix-ins let you supply annotations externally.
 
-Giả sử class thư viện:
+Suppose a library class is:
 
 ```java
 public class ExternalAccount {
@@ -424,7 +424,7 @@ public class ExternalAccount {
 }
 ```
 
-Tạo Mix-in có method tương ứng và đánh dấu property cần bỏ qua:
+Create a Mix-in with the matching method and mark the property to ignore:
 
 ```java
 abstract class ExternalAccountMixin {
@@ -434,41 +434,41 @@ abstract class ExternalAccountMixin {
 }
 ```
 
-Đăng ký Mix-in với mapper:
+Register the Mix-in with the mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalAccount.class, ExternalAccountMixin.class);
 ```
 
-Jackson áp dụng annotation từ Mix-in khi introspect `ExternalAccount`, dù source class không bị sửa. Đây là cách hữu ích để tùy chỉnh serialization của kiểu bên ngoài.
+Jackson applies annotations from the Mix-in when introspecting `ExternalAccount`, even though the source class is untouched. This is a useful way to customize serialization of external types.
 
-Mix-in cần khớp đúng member cần cấu hình: tên method, kiểu trả về và chữ ký tham số. Hãy kiểm thử mapper đã đăng ký Mix-in; Mix-in chỉ áp dụng cho mapper có cấu hình đó, không tự động tác động tới mọi `ObjectMapper` trong ứng dụng.
+A Mix-in must match the target member accurately: method name, return type, and parameter signature. Test the mapper that has the Mix-in registered; a Mix-in applies only to the mapper configured with it, and does not automatically affect every `ObjectMapper` in the application.
 
-Nếu đang dùng Spring Boot, hãy đăng ký Mix-in trên mapper bean thông qua cơ chế cấu hình phù hợp thay vì tạo mapper mới ở một nơi rồi mong mapper HTTP tự nhận cấu hình đó.
+If using Spring Boot, register the Mix-in on the mapper bean via the appropriate configuration mechanism rather than creating a new mapper in one spot and expecting the HTTP mapper to pick it up.
 
-## 7. Ảnh hưởng tới dữ liệu đầu vào và bảo mật
+## 7. Impact on input data and security
 
-Bỏ qua property có thể giúp kiểm soát payload, nhưng cần hiểu đúng giới hạn:
+Ignoring properties helps control payloads, but you must understand its limits:
 
-### 7.1. Không xuất dữ liệu nhạy cảm
+### 7.1. Preventing exposure of sensitive data
 
-`@JsonIgnore` hoặc `@JsonIgnoreProperties` có thể ngăn Jackson đưa property vào JSON được serialize. Tuy nhiên, dữ liệu vẫn có thể xuất hiện ở nơi khác như:
+`@JsonIgnore` or `@JsonIgnoreProperties` can stop Jackson from writing a property into serialized JSON. However, data can still appear elsewhere, such as:
 
-- Log do ứng dụng tự ghi.
-- Exception message hoặc debug output.
-- DTO khác hoặc endpoint khác.
-- Mapping thủ công sang Map.
-- Serialization bởi thư viện khác.
-- Database, message queue hoặc event payload riêng.
+- Logs written by the application itself.
+- Exception messages or debug output.
+- Other DTOs or other endpoints.
+- Manual mapping into a Map.
+- Serialization by another library.
+- Databases, message queues, or separate event payloads.
 
-Vì vậy, với dữ liệu nhạy cảm như password, access token, secret key hoặc thông tin riêng tư, hãy thiết kế DTO response chỉ chứa những trường được phép công khai. Annotation ignore là lớp kiểm soát bổ sung, không phải chính sách bảo mật toàn hệ thống.
+Therefore, for sensitive data such as passwords, access tokens, secret keys, or private information, design response DTOs containing only fields permitted to be public. Ignore annotations are an additional layer of control, not a system-wide security policy.
 
-### 7.2. Không cho client tự gán trường nội bộ
+### 7.2. Preventing clients from assigning internal fields
 
-Nếu một request DTO chứa `role`, `isAdmin`, `balance` hoặc `status` do server quản lý, việc bỏ qua property có thể ngăn Jackson bind giá trị từ input. Nhưng an toàn hơn thường là không đưa các trường đó vào request DTO ngay từ đầu.
+If a request DTO contains server-managed fields like `role`, `isAdmin`, `balance`, or `status`, ignoring the property can prevent Jackson from binding values from input. Even safer, however, is not including those fields in the request DTO in the first place.
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateUserRequest(
@@ -477,44 +477,44 @@ public record CreateUserRequest(
 ) {}
 ```
 
-Server tự quyết định role mặc định, trạng thái và các trường quản trị. Cách này giảm nguy cơ mass assignment và làm hợp đồng API dễ hiểu hơn.
+The server determines the default role, status, and administrative fields itself. This approach reduces the risk of mass assignment and makes the API contract easier to understand.
 
-### 7.3. ignoreUnknown không phải validation
+### 7.3. ignoreUnknown is not validation
 
-Khi bật `ignoreUnknown = true`, một payload có thể chứa field lạ mà ứng dụng bỏ qua. Điều này không chứng minh payload hợp lệ về nghiệp vụ. Các field đã biết vẫn cần kiểm tra:
+When `ignoreUnknown = true` is enabled, a payload can contain extra fields that the application skips. This does not prove the payload is valid in terms of business rules. Known fields still need checks:
 
-- Có bắt buộc không?
-- Có null được không?
-- Có đúng kiểu không?
-- Có nằm trong miền giá trị cho phép không?
-- Người gửi có quyền cung cấp giá trị đó không?
+- Is it required?
+- Can it be null?
+- Is it the right type?
+- Is it within the allowed range of values?
+- Does the sender have permission to supply that value?
 
-Jackson giải quyết parsing và binding; validation và authorization thuộc các lớp xử lý tiếp theo.
+Jackson handles parsing and binding; validation and authorization belong to subsequent processing layers.
 
-## 8. Những khác biệt cần phân biệt
+## 8. Key distinctions to make
 
-### 8.1. Ignored property và unknown property
+### 8.1. Ignored properties vs. unknown properties
 
-Hai khái niệm này không giống nhau:
+These two concepts are not the same:
 
-| Khái niệm | Ví dụ | Cách xử lý |
+| Concept | Example | Handling |
 | --- | --- | --- |
-| Ignored property | DTO có `passwordHash`, nhưng được đánh dấu ignore | Jackson biết property đó và bỏ qua theo annotation |
-| Unknown property | JSON có `futureField`, DTO không có property tương ứng | Có thể báo lỗi hoặc bỏ qua theo cấu hình/`ignoreUnknown` |
-| Missing property | DTO có `username`, JSON không gửi field này | Jackson xử lý như property không có giá trị đầu vào; kết quả tùy kiểu và cấu hình |
-| Explicit null | JSON có `"username": null` | Jackson nhận diện property và giá trị null; xử lý tùy kiểu/cấu hình |
+| Ignored property | DTO has `passwordHash`, marked as ignored | Jackson knows the property and skips it per the annotation |
+| Unknown property | JSON has `futureField`, DTO has no matching property | Can fail or be ignored depending on configuration/`ignoreUnknown` |
+| Missing property | DTO has `username`, JSON omits the field | Jackson treats it as a property with no input value; result depends on type and configuration |
+| Explicit null | JSON has `"username": null` | Jackson recognizes the property and the null value; handled per type/configuration |
 
-Đặc biệt, `@JsonIgnoreProperties(value = {"passwordHash"})` và `@JsonIgnoreProperties(ignoreUnknown = true)` giải quyết hai tình huống khác nhau. Có thể kết hợp chúng nhưng không nên dùng thay thế cho nhau.
+In particular, `@JsonIgnoreProperties(value = {"passwordHash"})` and `@JsonIgnoreProperties(ignoreUnknown = true)` address two different situations. They can be combined, but should not be used interchangeably.
 
-### 8.2. Ignore property và bỏ qua cả kiểu
+### 8.2. Ignoring a property vs. ignoring an entire type
 
-`@JsonIgnore` và `@JsonIgnoreProperties` điều khiển property. Chúng không có nghĩa là bỏ qua toàn bộ class hoặc mọi object lồng nhau cùng kiểu.
+`@JsonIgnore` and `@JsonIgnoreProperties` control properties. They do not mean ignoring an entire class or all nested objects of that type.
 
-Nếu cần bỏ qua một kiểu hoàn toàn, Jackson có cơ chế khác như `@JsonIgnoreType`. Đây là một annotation riêng và không nên nhầm lẫn với bài học hiện tại.
+If an entire type needs to be ignored completely, Jackson provides another mechanism such as `@JsonIgnoreType`. That is a separate annotation and should not be confused with the focus of this lesson.
 
-### 8.3. Ignore property và bỏ qua lỗi parse
+### 8.3. Ignoring a property vs. ignoring parse errors
 
-Một JSON không hợp lệ vẫn có thể thất bại trước khi Jackson xác định property nào cần ignore. Ví dụ:
+Invalid JSON can still fail before Jackson determines which properties to ignore. For example:
 
 ```json
 {
@@ -523,17 +523,17 @@ Một JSON không hợp lệ vẫn có thể thất bại trước khi Jackson x
 }
 ```
 
-Payload trên sai cú pháp vì thiếu giá trị sau dấu hai chấm. Dù `passwordHash` được ignore, parser vẫn không thể đọc một JSON document hợp lệ.
+The payload above has invalid syntax because the value after the colon is missing. Even though `passwordHash` is ignored, the parser still cannot read a valid JSON document.
 
-Tương tự, nếu một property đã biết có kiểu không tương thích, `ignoreUnknown = true` không tự động bỏ qua lỗi đó. Nó chỉ xử lý property không được nhận diện.
+Similarly, if a known property has an incompatible type, `ignoreUnknown = true` does not automatically skip that error. It only handles unrecognized properties.
 
-## 9. Kiểm thử hành vi của annotation
+## 9. Testing annotation behavior
 
-Đừng chỉ kiểm tra JSON output có thiếu field. Cần test cả chiều deserialize, unknown property và cấu hình một chiều.
+Do not just check that JSON output lacks a field. Test deserialization, unknown properties, and one-way configurations as well.
 
-### 9.1. Test @JsonIgnore ở cả hai chiều
+### 9.1. Testing @JsonIgnore in both directions
 
-Với DTO có `passwordHash` được đánh dấu `@JsonIgnore`:
+For a DTO with `passwordHash` annotated with `@JsonIgnore`:
 
 ```java
 @Test
@@ -550,7 +550,7 @@ void ignoredPropertyIsNotWritten() throws Exception {
 }
 ```
 
-Kiểm tra chiều đọc:
+Testing the read direction:
 
 ```java
 @Test
@@ -571,11 +571,11 @@ void ignoredPropertyIsNotRead() throws Exception {
 }
 ```
 
-Test này xác nhận property không được gán qua Jackson. Nếu object có constructor hoặc giá trị khởi tạo khác null, hãy assert đúng trạng thái mặc định theo thiết kế class.
+This test confirms the property is not assigned through Jackson. If the object has a constructor or non-null initial value, assert the intended default state per the class design.
 
-### 9.2. Test bỏ qua unknown property
+### 9.2. Testing ignoring unknown properties
 
-Với class được đánh dấu `@JsonIgnoreProperties(ignoreUnknown = true)`:
+For a class annotated with `@JsonIgnoreProperties(ignoreUnknown = true)`:
 
 ```java
 @Test
@@ -595,31 +595,31 @@ void ignoresUnknownProperties() throws Exception {
 }
 ```
 
-Nếu muốn kiểm tra sự khác biệt, tạo một DTO không có `ignoreUnknown` và dùng mapper bật `FAIL_ON_UNKNOWN_PROPERTIES`. Khi payload có field lạ, Jackson sẽ báo lỗi tương ứng. Hãy cấu hình test rõ ràng để kết quả không phụ thuộc cấu hình mặc định của framework.
+To verify the contrast, create a DTO without `ignoreUnknown` and use a mapper with `FAIL_ON_UNKNOWN_PROPERTIES` enabled. When the payload includes an unknown field, Jackson throws the corresponding error. Configure the test explicitly so results do not depend on framework defaults.
 
-### 9.3. Test chiều getter/setter
+### 9.3. Testing getter/setter direction
 
-Với `allowGetters` hoặc `allowSetters`, kiểm tra hai hướng độc lập:
+With `allowGetters` or `allowSetters`, test both directions independently:
 
-- Serialize object có giá trị property và xác nhận JSON có hoặc không có field theo ý định.
-- Deserialize JSON có field đó và xác nhận property Java được hoặc không được gán.
+- Serialize an object that has a property value and verify JSON includes or excludes the field as intended.
+- Deserialize JSON containing that field and verify the Java property is or is not assigned.
 
-Không chỉ dựa vào tên tùy chọn để suy luận hành vi; một test nhỏ sẽ xác nhận cấu hình đang chạy trên phiên bản Jackson thực tế.
+Do not infer behavior from the option names alone; a small test verifies the configuration running on your actual Jackson version.
 
-## 10. Lưu ý khi dùng trong Spring Boot
+## 10. Notes when using in Spring Boot
 
-Spring Boot thường cấu hình `ObjectMapper` và `MappingJackson2HttpMessageConverter` cho request/response JSON. Annotation trên DTO được áp dụng khi converter sử dụng mapper đó.
+Spring Boot typically configures `ObjectMapper` and `MappingJackson2HttpMessageConverter` for JSON requests/responses. Annotations on DTOs apply when the converter uses that mapper.
 
-Một số lưu ý:
+Some notes:
 
-1. Dùng DTO request và response riêng khi hai chiều có chính sách field khác nhau.
-2. Kiểm tra mapper bean thực tế nếu dự án có customizer, mix-in hoặc module riêng.
-3. Không tạo một `ObjectMapper` mới trong test rồi kết luận endpoint HTTP sẽ có cùng hành vi.
-4. Test request có field bị ignore và response không được chứa field nhạy cảm.
-5. Kiểm tra Content-Type và body thực tế khi endpoint trả scalar hoặc collection.
-6. Với payload từ đối tác, quyết định rõ có bật `ignoreUnknown` theo từng DTO hay không.
+1. Use separate request and response DTOs when the two directions have different field policies.
+2. Check the actual mapper bean if the project has customizers, mix-ins, or custom modules.
+3. Do not instantiate a fresh `ObjectMapper` in a test and assume HTTP endpoints share the exact same behavior.
+4. Test requests with ignored fields and ensure responses do not contain sensitive fields.
+5. Check `Content-Type` and the actual body when endpoints return scalars or collections.
+6. For partner payloads, decide explicitly whether to enable `ignoreUnknown` per DTO.
 
-Ví dụ, request có thể cần nhận `password` để đăng ký, nhưng response tuyệt đối không trả lại password. Dùng DTO riêng cho hai mục đích:
+For example, a request might need to receive `password` for registration, whereas the response must never return the password. Use separate DTOs for the two purposes:
 
 ```java
 public record RegisterUserRequest(
@@ -633,55 +633,55 @@ public record UserResponse(
 ) {}
 ```
 
-Cách này rõ ràng hơn việc dùng chung một class rồi cố gắng điều khiển nhiều hướng bằng các annotation ignore phức tạp.
+This approach is clearer than sharing one class and trying to control multiple directions with complex ignore annotations.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Field vẫn xuất hiện trong JSON | Annotation đặt sai member, mapper không dùng metadata mong đợi hoặc có cấu hình khác | Kiểm tra logical property, getter/field và mapper thực tế |
-| Field vẫn được gán khi đọc JSON | Property chưa thực sự bị ignore hoặc annotation xung đột | Viết test deserialize và xem metadata của property |
-| ignoreUnknown = true không bỏ qua lỗi | Field đã biết nhưng sai kiểu, JSON sai cú pháp hoặc lỗi không phải unknown property | Đọc exception và token/path gây lỗi |
-| Bật allowGetters nhưng field không xuất hiện | Không có getter/visibility phù hợp hoặc property name không khớp | Kiểm tra getter và tên property sau naming strategy |
-| Bật allowSetters nhưng field không được gán | Không có setter/creator phù hợp hoặc kiểu dữ liệu không hợp lệ | Kiểm tra setter, constructor và payload |
-| Test unit chạy nhưng endpoint vẫn lộ field | Test dùng mapper khác mapper của Spring | Test qua HTTP với Spring context |
-| Property bị mất sau deserialize record | Component bị ignore hoặc thiếu giá trị đầu vào | Kiểm tra canonical constructor và kiểu component |
+| Field still appears in JSON | Annotation placed on wrong member, mapper does not use expected metadata, or another setting applies | Inspect logical property, getter/field, and actual mapper |
+| Field still gets assigned when reading JSON | Property is not actually ignored or annotations conflict | Write a deserialization test and inspect property metadata |
+| ignoreUnknown = true fails to skip error | Known field with wrong type, invalid JSON syntax, or error is not an unknown property | Read exception and error token/path |
+| allowGetters enabled but field missing | No matching getter/visibility or property name mismatch | Check getter and property name after naming strategy |
+| allowSetters enabled but field not assigned | No matching setter/creator or invalid data type | Check setter, constructor, and payload |
+| Unit test passes yet endpoint still leaks field | Test uses a different mapper from Spring's | Test via HTTP with Spring context |
+| Property lost after deserializing record | Ignored component or missing input value | Check canonical constructor and component types |
 
-Khi debug, xác định đúng chiều xảy ra vấn đề: serialize hay deserialize. Sau đó kiểm tra tên property logic, annotation trên field/getter/setter/record component, mapper đang dùng và cấu hình feature liên quan.
+When debugging, identify the exact direction where the issue occurs: serialization or deserialization. Then inspect the logical property name, annotations on field/getter/setter/record component, the active mapper, and relevant feature settings.
 
-## 12. Bài thực hành tổng hợp
+## 12. Hands-on exercise
 
-Xây dựng hai DTO cho chức năng quản lý tài khoản:
+Build two DTOs for an account management feature:
 
-- Request nhận `username`, `password` và một số thông tin đăng ký.
-- Response chỉ trả `id`, `username` và `status`.
+- Request accepts `username`, `password`, and registration details.
+- Response returns only `id`, `username`, and `status`.
 
-Thực hiện:
+Steps:
 
-1. Tạo class JavaBean có property `passwordHash`; đặt `@JsonIgnore` và kiểm tra JSON output.
-2. Gửi JSON có `passwordHash` vào class đó và xác nhận Jackson không gán giá trị.
-3. Tạo một class sự kiện có `@JsonIgnoreProperties(ignoreUnknown = true)` và đọc payload có field mới.
-4. Tạo một class khác có danh sách property trong `value` để bỏ qua các field nội bộ.
-5. Thử `allowGetters = true` để property được ghi ra JSON nhưng không được đọc từ input.
-6. Thử `allowSetters = true` để property được đọc từ input nhưng không được ghi ra JSON.
-7. Đăng ký Mix-in để ignore một getter của class bên thứ ba.
-8. Viết test cho cả serialize và deserialize, bao gồm unknown field và field sai kiểu.
-9. Tạo request/response DTO riêng và so sánh độ rõ ràng với cách dùng một DTO chung.
-10. Ghi lại những field nào được phép client gửi, field nào server sở hữu và field nào được phép xuất hiện trong response.
+1. Create a JavaBean class with a `passwordHash` property; add `@JsonIgnore` and check the JSON output.
+2. Send JSON containing `passwordHash` into that class and confirm Jackson does not assign the value.
+3. Create an event class with `@JsonIgnoreProperties(ignoreUnknown = true)` and read a payload with new fields.
+4. Create another class with a property list in `value` to ignore internal fields.
+5. Try `allowGetters = true` so a property is written to JSON yet not read from input.
+6. Try `allowSetters = true` so a property is read from input yet not written to JSON.
+7. Register a Mix-in to ignore a getter on a third-party class.
+8. Write tests for both serialization and deserialization, including unknown fields and mistyped fields.
+9. Create separate request/response DTOs and compare clarity against using one shared DTO.
+10. Document which fields clients are allowed to send, which fields the server owns, and which fields are allowed to appear in responses.
 
-Bài thực hành hoàn thành khi có thể giải thích chính xác mỗi annotation tác động lên property nào, ở chiều nào và trong phạm vi mapper/kiểu dữ liệu nào.
+The exercise is complete when you can explain accurately which property each annotation affects, in which direction, and within which mapper/type scope.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Principles to remember
 
-- `@JsonIgnore` bỏ qua một property theo mặc định ở cả serialize và deserialize.
-- `@JsonIgnoreProperties(value = {...})` bỏ qua một danh sách property đã biết.
-- `@JsonIgnoreProperties(ignoreUnknown = true)` cho phép bỏ qua property không được nhận diện khi deserialize.
-- `allowGetters = true` cho phép serialize property nằm trong danh sách ignore.
-- `allowSetters = true` cho phép deserialize property nằm trong danh sách ignore.
-- Ignored property khác unknown property, missing property và explicit null.
-- Annotation ignore không sửa JSON sai cú pháp và không thay thế validation/authorization.
-- Dùng Mix-in khi không thể sửa class nguồn.
-- Không xem ignore annotation là chính sách bảo mật toàn hệ thống; ưu tiên DTO có field được phép công khai.
-- Kiểm thử cả hai chiều trên `ObjectMapper` thực tế, đặc biệt khi chạy trong Spring Boot.
+- `@JsonIgnore` ignores one property by default during both serialization and deserialization.
+- `@JsonIgnoreProperties(value = {...})` ignores a list of known properties.
+- `@JsonIgnoreProperties(ignoreUnknown = true)` allows skipping unrecognized properties during deserialization.
+- `allowGetters = true` allows serializing properties in the ignore list.
+- `allowSetters = true` allows deserializing properties in the ignore list.
+- Ignored properties differ from unknown properties, missing properties, and explicit nulls.
+- Ignore annotations do not fix malformed JSON and do not replace validation/authorization.
+- Use Mix-ins when you cannot edit the source class.
+- Do not treat ignore annotations as a system-wide security policy; prefer DTOs containing only fields permitted to be public.
+- Test both directions on the actual `ObjectMapper`, especially when running in Spring Boot.
 
-Khi quyết định bỏ qua property, hãy xác định property đó cần bị loại ở chiều nào, là property đã biết hay field mở rộng chưa biết, rồi chọn annotation có phạm vi hẹp và dễ kiểm thử nhất.
+When deciding to ignore a property, determine which direction it needs to be excluded from, whether it is a known property or an unknown extension field, and then choose the annotation with the narrowest, most testable scope.

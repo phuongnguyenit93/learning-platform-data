@@ -1,60 +1,60 @@
-# Đánh giá lưu dữ liệu trong cơ sở dữ liệu hoặc lưu ngoài và giữ tham chiếu
+# Evaluating Storing Data in the Database vs. Storing Externally with References
 
-## 1. Bài toán lưu dữ liệu lớn trong ứng dụng JDBC
+## 1. The Large Data Storage Decision in JDBC Applications
 
-Ứng dụng Java sử dụng **JDBC** có thể lưu dữ liệu có cấu trúc vào cơ sở dữ liệu quan hệ qua `DataSource`, `Connection` và `PreparedStatement`, sau đó đọc bằng `ResultSet`. Với dữ liệu lớn như ảnh, PDF, tệp video, bản sao tài liệu hoặc nội dung văn bản dài, kiến trúc sư còn phải quyết định **lưu chính nội dung trong database** hay **lưu nội dung ở hệ thống lưu trữ bên ngoài và chỉ giữ tham chiếu trong database**.
+Java applications using **JDBC** can store structured data in a relational database via `DataSource`, `Connection`, and `PreparedStatement`, then read it with `ResultSet`. For large data such as images, PDFs, video files, document copies, or long text content, architects must also decide whether to **store the content itself inside the database** or **store the content in an external storage system and keep only a reference in the database**.
 
-Hai phương án đều hợp lý trong những tình huống khác nhau:
+Both approaches are valid in different scenarios:
 
-1. **Lưu trong DB:** nội dung nhị phân nằm ở cột `BLOB`/`VARBINARY` (hoặc kiểu tương ứng); nội dung văn bản dài có thể dùng `CLOB`/`TEXT`. JDBC đọc/ghi qua `setBinaryStream()`, `getBinaryStream()`, `setCharacterStream()` hoặc `getCharacterStream()`.
-2. **Lưu ngoài DB:** nội dung được tải lên object storage hoặc hệ thống tệp do ứng dụng quản lý; bảng quan hệ giữ `document_id`, `storage_key`, phiên bản đối tượng, kích thước, checksum, trạng thái và metadata cần thiết. JDBC chỉ quản lý hàng metadata và tham chiếu.
+1. **Store in DB:** binary content lives in a `BLOB`/`VARBINARY` column (or equivalent type); long text can use `CLOB`/`TEXT`. JDBC reads/writes via `setBinaryStream()`, `getBinaryStream()`, `setCharacterStream()`, or `getCharacterStream()`.
+2. **Store externally:** content is uploaded to object storage or an application-managed filesystem; the relational table keeps `document_id`, `storage_key`, object version, size, checksum, state, and required metadata. JDBC manages only the metadata row and reference.
 
-Ví dụ nghiệp vụ: một hệ thống lưu chứng từ hợp đồng. Dữ liệu giao dịch (khách hàng, hợp đồng, trạng thái phê duyệt) cần truy vấn bằng SQL; tệp đính kèm có thể lớn vài MB hoặc hơn. Khi quy mô tăng, nếu mọi lần sao lưu, nhân bản và truy vấn đều phải đi qua một database chứa toàn bộ nội dung nhị phân, chi phí vận hành có thể khác đáng kể so với lưu tệp trên object storage.
+Business example: a contract document system. Transactional data (customers, contracts, approval states) requires SQL querying; attachments may be several megabytes or larger. As scale grows, routing every backup, replica, and query through a database holding all binary payloads can carry vastly different operational costs compared to storing files in object storage.
 
-**Mục tiêu học tập:** biết các tiêu chí quyết định giữa hai phương án; sử dụng JDBC streaming để thao tác BLOB; thiết kế tham chiếu an toàn khi lưu ngoài DB; xử lý nhất quán giữa hai hệ thống không dùng chung transaction; và đánh giá hiệu năng, bảo mật, sao lưu, khôi phục, xóa dữ liệu.
+**Learning objectives:** understand the decision criteria between both options; use JDBC streaming to handle BLOBs; design safe references when storing externally; handle consistency across two systems that do not share a transaction; and evaluate performance, security, backup, recovery, and deletion.
 
-## 2. Phân biệt dữ liệu nghiệp vụ, metadata và nội dung lớn
+## 2. Distinguishing Business Data, Metadata, and Large Payloads
 
-Hãy tách ba loại thông tin:
+Separate three categories of information:
 
-- **Dữ liệu nghiệp vụ:** tài liệu thuộc hợp đồng nào, người sở hữu, quyền đọc, trạng thái duyệt, thời hạn lưu giữ.
-- **Metadata của tệp:** kích thước byte, kiểu nội dung đã kiểm tra, checksum, thời điểm tạo, trạng thái sẵn sàng, phiên bản lưu trữ.
-- **Nội dung (payload):** các byte thực tế của PDF, ảnh, video hoặc nội dung văn bản lớn.
+- **Business data:** which contract the document belongs to, owner, read permissions, approval status, retention period.
+- **File metadata:** byte size, verified content type, checksum, creation timestamp, readiness state, storage version.
+- **Content (payload):** the actual bytes of a PDF, image, video, or large text body.
 
-Nếu lưu payload trong DB, cả ba có thể được quản lý trong cùng một hệ quản trị. Nếu lưu ngoài, bảng vẫn cần các thuộc tính giúp liên kết tệp với nghiệp vụ; **không chỉ lưu một URL tùy ý**.
+If storing payloads in the DB, all three can be managed inside one DBMS. If storing externally, the table still needs attributes linking the file cleanly to business entities; **never store just an arbitrary URL**.
 
 ```mermaid
 flowchart LR
-    App["Ứng dụng Java"] --> Jdbc["JDBC / DataSource"]
-    Jdbc --> Db["Database quan hệ"]
+    App["Java Application"] --> Jdbc["JDBC / DataSource"]
+    Jdbc --> Db["Relational Database"]
     App --> Store["Object storage"]
     Db --> Meta["Metadata: id, storage_key, version, size, checksum, status"]
-    Store --> Payload["Payload: PDF, ảnh, video, tệp lớn"]
-    Meta -. "Tham chiếu bằng key/version" .-> Payload
+    Store --> Payload["Payload: PDF, image, video, large file"]
+    Meta -. "Referenced by key/version" .-> Payload
 ```
 
-Kiến trúc này đặt trách nhiệm truy vấn và quan hệ vào DB; nơi lưu payload chịu trách nhiệm lưu byte, độ bền, sao chép và truyền tải. Kết nối giữa hai bên là **tham chiếu có kiểm soát**, thường là một khóa đối tượng bất biến do ứng dụng sinh.
+This architecture assigns querying and relational integrity to the DB; the payload store handles byte storage, durability, replication, and delivery. The link between them is a **controlled reference**, usually an immutable application-generated object key.
 
-## 3. Bảng so sánh hai phương án
+## 3. Comparison Table of the Two Approaches
 
-| Tiêu chí | Payload trong DB | Payload ngoài DB, giữ tham chiếu |
+| Criterion | Payload in DB | Payload outside DB, keeping reference |
 |---|---|---|
-| Transaction cùng dữ liệu nghiệp vụ | Có thể dùng một transaction DB cho metadata và payload khi storage engine hỗ trợ. | Không có transaction JDBC bao trùm object storage; phải thiết kế trạng thái và phục hồi. |
-| Truy vấn SQL | Metadata và một số kiểu dữ liệu có thể truy vấn tại DB. | SQL chỉ truy vấn metadata; không trực tiếp tìm kiếm byte trong object storage. |
-| Dung lượng DB, bản sao và backup | Payload làm tăng kích thước DB, log, bản sao và thời gian sao lưu/khôi phục. | DB nhỏ hơn; payload cần chiến lược backup/retention và phục hồi riêng. |
-| Truy cập nội dung | Có thể đọc stream qua JDBC. | Có thể tải qua SDK, gateway hoặc URL ký có thời hạn. |
-| Khả năng mở rộng tải tệp | Tăng tải I/O và mạng qua DB/connection pool. | Có thể tách tải nội dung khỏi DB, tận dụng object storage/CDN khi phù hợp. |
-| Chi phí vận hành | Đơn giản hóa nhất quán nhưng có thể đắt khi dung lượng lớn. | Có thêm metadata, vòng đời đối tượng, quyền truy cập và đối soát hai hệ thống. |
-| Khả năng chia sẻ qua API | Backend thường đọc từ DB rồi truyền về client. | Có thể cho client tải trực tiếp bằng URL ký ngắn hạn sau khi kiểm tra quyền. |
-| Xóa và khôi phục | Có thể rollback thay đổi DB chưa commit; backup phục hồi theo một hệ thống. | Xóa DB và xóa đối tượng là hai bước; cần xử lý tệp mồ côi hoặc tham chiếu hỏng. |
-| Độ trễ | Phù hợp với nội dung nhỏ/vừa và số lần truy cập hạn chế, tùy tải DB. | Hiệu quả với nội dung lớn hoặc phân phối tệp, nhưng có thêm lượt truy cập qua hệ thống ngoài. |
-| Bảo mật | Tận dụng quyền DB, mã hóa và kiểm soát truy cập ứng dụng. | Cần thêm chính sách bucket/container, object key, URL ký, mã hóa và quyền truy cập storage. |
+| Transactions alongside business data | Can share one DB transaction for metadata and payload when storage engine supports it. | No JDBC transaction spans object storage; requires state machines and recovery. |
+| SQL querying | Metadata and some data types can be queried in the DB. | SQL queries metadata only; cannot directly search bytes in object storage. |
+| DB size, replicas, and backups | Payloads enlarge DB size, logs, replicas, and backup/restore times. | DB stays smaller; payloads require separate backup/retention and recovery policies. |
+| Content access | Can stream through JDBC. | Can download via SDK, gateway, or time-limited signed URLs. |
+| File transfer scalability | Increases I/O and network load through DB/connection pool. | Offloads content traffic from DB, leveraging object storage/CDN where appropriate. |
+| Operational overhead | Simplifies consistency, though potentially costly at large volumes. | Adds metadata, object lifecycle, access policies, and two-system reconciliation. |
+| API sharing | Backend usually reads from DB and streams to clients. | Can allow clients to download directly via short-lived signed URLs after authorization. |
+| Deletion and recovery | Can roll back uncommitted DB changes; backups restore as one system. | Deleting DB and deleting object are two steps; must handle orphan files or broken references. |
+| Latency | Suits small/medium payloads and moderate access rates, depending on DB load. | Efficient for large payloads or high distribution, though adds a hop through external storage. |
+| Security | Leverages DB permissions, encryption, and application access checks. | Requires additional bucket/container policies, object keys, signed URLs, encryption, and storage IAM. |
 
-**Không có ngưỡng MB phổ quát.** Một ứng dụng chỉ lưu vài tệp 20 MB và đòi hỏi transaction đơn giản có thể chọn DB; hệ thống lưu hàng triệu video hoặc phân phối tệp cho người dùng thường nghiêng về lưu ngoài. Quyết định dựa trên dung lượng tổng, tần suất đọc/ghi, yêu cầu nhất quán, backup, giới hạn DB và chi phí đo được.
+**There is no universal megabyte threshold.** An application storing only a handful of 20 MB files needing simple transactions may choose the DB; a system storing millions of videos or serving downloads at scale leans toward external storage. Base the decision on total volume, read/write frequency, consistency needs, backup constraints, DB limits, and measured costs.
 
-## 4. Phương án A: lưu BLOB/CLOB ngay trong database
+## 4. Option A: Storing BLOB/CLOB Directly in the Database
 
-Với dữ liệu nhị phân, có thể lưu cả thông tin tệp và payload vào một bảng. Ví dụ dưới đây dùng cú pháp `BLOB` tương thích với một số hệ quản trị như MySQL; PostgreSQL thường dùng `BYTEA` cho byte nhị phân lưu trực tiếp, còn giới hạn kích thước/cơ chế LOB của mỗi DB khác nhau.
+For binary data, file metadata and payload can reside in one table. The example below uses `BLOB` syntax compatible with systems like MySQL; PostgreSQL typically uses `BYTEA` for inline binary bytes, and size limits/LOB mechanisms vary across DBs.
 
 ```sql
 CREATE TABLE document_blobs (
@@ -67,9 +67,9 @@ CREATE TABLE document_blobs (
 );
 ```
 
-Riêng MySQL, kiểu `BLOB` thông thường có giới hạn dung lượng tương đối nhỏ (khoảng 64 KiB); dữ liệu lớn hơn cần xem xét `MEDIUMBLOB` hoặc `LONGBLOB`, cũng như giới hạn cấu hình/driver. PostgreSQL dùng kiểu `BYTEA` với giới hạn và cơ chế lưu trữ riêng. Vì vậy, **không lấy lược đồ minh họa này làm bằng chứng mọi file lớn đều vừa một cột `BLOB`**.
+In MySQL specifically, standard `BLOB` has a relatively small capacity limit (roughly 64 KiB); larger payloads require `MEDIUMBLOB` or `LONGBLOB`, along with configuration/driver limits. PostgreSQL uses `BYTEA` with its own limits and storage mechanics. Therefore, **do not take this illustrative schema as proof that any large file fits into a `BLOB` column**.
 
-Khi lưu nội dung trong bảng, dữ liệu nghiệp vụ và payload có thể được cập nhật cùng transaction JDBC, ví dụ:
+When storing content in the table, business data and payload can be updated in the same JDBC transaction, for example:
 
 ```text
 BEGIN TRANSACTION
@@ -79,11 +79,11 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Nếu các bảng và lệnh đều tuân theo cơ chế transaction của DB, `rollback()` hoàn tác phần chưa commit của cả metadata và payload. Đây là ưu điểm lớn khi tính nhất quán là yêu cầu quan trọng và dung lượng tệp còn phù hợp khả năng DB.
+When all involved tables and statements obey DB transaction semantics, `rollback()` reverts uncommitted changes to both metadata and payload. This is a major advantage when strict consistency matters and file sizes remain within DB capabilities.
 
-Tuy nhiên, bảng chứa payload lớn có thể khiến transaction log, sao lưu, nhân bản, I/O và việc di chuyển dữ liệu nặng hơn. Mức ảnh hưởng phụ thuộc storage engine, cấu hình, kiểu dữ liệu và cách driver xử lý stream.
+However, tables holding large payloads can make transaction logs, backups, replication, I/O, and data migrations heavier. Actual impact depends on the storage engine, configuration, data types, and how the driver handles streams.
 
-### 4.1. Ghi dữ liệu bằng `PreparedStatement.setBinaryStream()`
+### 4.1. Writing data via `PreparedStatement.setBinaryStream()`
 
 ```java
 import java.io.InputStream;
@@ -128,20 +128,20 @@ public final class BlobDocumentRepository {
                         "Expected exactly one inserted document");
             }
         }
-        // InputStream do phía gọi sở hữu; phương thức không tự đóng source.
+        // InputStream is owned by caller; method does not close source.
     }
 }
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-1. `setBinaryStream(5, source, byteSize)` cho driver luồng đọc byte và kích thước đã biết. Driver có thể thực sự truyền theo luồng, dùng bộ đệm hoặc tệp tạm tùy cách triển khai; tên API không bảo đảm mức sử dụng RAM luôn cố định.
-2. `executeUpdate() == 1` kiểm tra đúng một hàng chèn. Nếu `autoCommit = false`, phải chờ transaction owner `commit()` rồi mới coi dữ liệu được lưu bền vững.
-3. Không đọc toàn bộ tệp bằng `Files.readAllBytes()` hoặc `InputStream.readAllBytes()` khi mục tiêu là tiết kiệm bộ nhớ với payload lớn.
-4. Kiểm tra giới hạn kích thước, định dạng tệp, quyền ghi và kích thước thực tế. `byteSize` phải phản ánh số byte mà stream cung cấp; lỗi thiếu hoặc thừa byte cần được phát hiện theo hợp đồng ứng dụng/driver.
-5. Ví dụ giả định tầng gọi đã xác thực và chuẩn hóa `filename`, `contentType`. Không tin MIME type chỉ từ khai báo của trình duyệt và không dùng tên gốc của tệp làm đường dẫn hệ thống.
+1. `setBinaryStream(5, source, byteSize)` supplies the driver with the byte stream and its known size. Depending on implementation, the driver may truly stream, buffer, or spill to temp files; the API name alone does not guarantee constant RAM usage.
+2. `executeUpdate() == 1` verifies exactly one row was inserted. When `autoCommit = false`, wait for the transaction owner to call `commit()` before considering the data durably saved.
+3. Never load the whole file via `Files.readAllBytes()` or `InputStream.readAllBytes()` when the goal is saving memory on large payloads.
+4. Enforce size limits, file formats, write permissions, and actual size checks. `byteSize` must match the exact byte count emitted by the stream; missing or excess bytes must be caught per application/driver contract.
+5. This example assumes the caller has validated and sanitized `filename` and `contentType`. Never trust browser-declared MIME types blindly and never use the original filename as a filesystem path.
 
-### 4.2. Đọc BLOB qua `ResultSet.getBinaryStream()`
+### 4.2. Reading a BLOB via `ResultSet.getBinaryStream()`
 
 ```java
 import java.io.IOException;
@@ -152,7 +152,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// Phương thức thêm trong BlobDocumentRepository.
+// Additional method inside BlobDocumentRepository.
 public boolean streamTo(long id, OutputStream destination)
         throws SQLException, IOException {
     String sql = "SELECT payload FROM document_blobs WHERE id = ?";
@@ -177,29 +177,29 @@ public boolean streamTo(long id, OutputStream destination)
 }
 ```
 
-`getBinaryStream()` cho phép lấy dữ liệu theo luồng. **Phải đọc hết stream khi `ResultSet`, `PreparedStatement` và `Connection` còn mở**; không trả một `InputStream` phụ thuộc connection đã đóng ra ngoài repository. `destination` do phía gọi sở hữu nên ví dụ không đóng nó.
+`getBinaryStream()` allows streaming retrieval. **You must finish reading the stream while `ResultSet`, `PreparedStatement`, and `Connection` remain open**; never return a connection-dependent `InputStream` out of the repository after closing the connection. `destination` is owned by the caller, so the example does not close it.
 
-Đoạn này minh họa đường đọc; ứng dụng thật phải kiểm tra quyền truy cập tài liệu trước khi truyền byte và xử lý trường hợp kết nối client ngắt giữa chừng. Với `BLOB`/`CLOB` qua `getBlob()` hoặc `getClob()`, còn cần quan tâm vòng đời tài nguyên LOB và phương thức `free()` theo JDBC/driver.
+This snippet illustrates the read path; production applications must verify document access permissions before streaming bytes and handle mid-transfer client disconnects. When using `BLOB`/`CLOB` via `getBlob()` or `getClob()`, also manage LOB resource lifecycles and `free()` per JDBC/driver rules.
 
-### 4.3. Nội dung văn bản dài: `CLOB` và stream ký tự
+### 4.3. Long text content: `CLOB` and character streams
 
-Nếu dữ liệu là văn bản lớn cần giữ **ký tự**, không phải tệp nhị phân cần lưu nguyên byte, JDBC có các API:
+When data is large text needing **character** semantics rather than raw-byte preservation, JDBC offers these APIs:
 
 ```java
-// Nếu cột long_text là CLOB hoặc kiểu văn bản tương ứng.
+// When column long_text is CLOB or an equivalent text type.
 ps.setCharacterStream(2, reader, characterCount);
 
-// Sau khi SELECT:
+// After SELECT:
 try (java.io.Reader reader = rs.getCharacterStream("long_text")) {
-    // Đọc ký tự thành từng phần; không bắt buộc nạp toàn bộ vào String.
+    // Read characters incrementally; no need to load everything into String.
 }
 ```
 
-Lưu ý `characterCount` là số **ký tự**, không phải số byte UTF-8. Với PDF, ảnh, video hoặc tệp cần giữ chính xác từng byte, dùng đường nhị phân, không chuyển qua `Reader`/`Writer`.
+Note that `characterCount` is the **character** count, not UTF-8 byte count. For PDFs, images, videos, or files requiring exact byte fidelity, use the binary path rather than passing through `Reader`/`Writer`.
 
-## 5. Phương án B: chỉ giữ tham chiếu trong DB
+## 5. Option B: Keeping Only a Reference in the DB
 
-Với object storage, payload không nằm trong hàng SQL. Thay vào đó, bảng cần mô tả đủ thông tin để tìm, xác nhận, kiểm soát quyền và quản lý vòng đời đối tượng.
+With object storage, payloads do not reside in SQL rows. Instead, the table must describe enough information to locate, verify, authorize, and manage object lifecycles.
 
 ```sql
 CREATE TABLE document_objects (
@@ -215,89 +215,89 @@ CREATE TABLE document_objects (
 );
 ```
 
-Bảng trên chỉ là lược đồ minh họa; với hệ thống thực có thể bổ sung owner/tenant, ID hợp đồng, thông tin kiểm tra malware, retention, phân loại dữ liệu và ràng buộc `CHECK` cho trạng thái.
+This table is only an illustrative schema; production systems can add owner/tenant, contract ID, malware scan status, retention, data classification, and `CHECK` constraints on state.
 
-| Thuộc tính | Công dụng |
+| Attribute | Purpose |
 |---|---|
-| `id` | Định danh tài liệu để các bảng nghiệp vụ và API tham chiếu. |
-| `storage_key` | Khóa nội bộ dùng để tìm object; không nhất thiết là URL công khai. |
-| `storage_version` | Phiên bản/định danh phiên bản nếu storage cung cấp versioning. |
-| `byte_size` | Kiểm tra giới hạn, đối soát và hiển thị dung lượng. |
-| `sha256_hex` | Kiểm tra toàn vẹn nội dung nếu được tính và xác minh từ byte thực tế. |
-| `content_type` | Gợi ý định dạng phục vụ tải xuống; không phải chứng cứ đủ để tin nội dung an toàn. |
-| `state` | Điều khiển vòng đời `PENDING`, `READY`, `FAILED`, `DELETING`, ... |
-| `created_at`, `updated_at` | Phục vụ truy vết, dọn dữ liệu lỗi hoặc chính sách lưu giữ. |
+| `id` | Document identifier referenced by business tables and APIs. |
+| `storage_key` | Internal key used to locate the object; not necessarily a public URL. |
+| `storage_version` | Version/version ID if storage provides versioning. |
+| `byte_size` | Limit checks, reconciliation, and size display. |
+| `sha256_hex` | Content integrity verification when computed and checked over actual bytes. |
+| `content_type` | Format hint for serving downloads; not proof that the content is safe. |
+| `state` | Drives lifecycle: `PENDING`, `READY`, `FAILED`, `DELETING`, ... |
+| `created_at`, `updated_at` | Supports auditing, cleanup of failed records, and retention policies. |
 
-Nên tạo `storage_key` **ngẫu nhiên, khó đoán và ổn định theo nội dung** (ví dụ `documents/<uuid>`), không dùng đường dẫn từ filename do người dùng nhập. Đối tượng nên được coi là **bất biến**; khi thay nội dung, tạo key hoặc phiên bản mới thay vì âm thầm ghi đè byte mà hàng DB chưa được cập nhật.
+Generate `storage_key` to be **random, unpredictable, and content-stable** (e.g., `documents/<uuid>`), never building paths from user-supplied filenames. Objects should be treated as **immutable**: when replacing content, allocate a new key or version instead of silently overwriting bytes while the DB row still points to old metadata.
 
-**Không lưu URL truy cập có chữ ký (signed URL) dài hạn** làm tham chiếu DB. URL ký có thể hết hạn hoặc chứa quyền truy cập tạm thời; hãy giữ key nội bộ và sinh URL ngắn hạn sau khi kiểm tra quyền nếu kiến trúc cho phép.
+**Do not store long-lived signed URLs** as DB references. Signed URLs can expire or embed temporary access credentials; keep internal keys and mint short-lived URLs after authorization checks if your architecture permits direct downloads.
 
-## 6. Vấn đề nhất quán: transaction JDBC không bao gồm object storage
+## 6. Consistency Challenge: JDBC Transactions Do Not Cover Object Storage
 
-Đây là khác biệt khó nhất giữa hai phương án.
+This is the hardest difference between the two approaches.
 
-Nếu thao tác theo trình tự:
-
-```text
-1. Upload file lên object storage.
-2. INSERT metadata tham chiếu file vào database.
-```
-
-và bước 2 thất bại, file đã tồn tại trong object storage nhưng **không có hàng DB tham chiếu**: đó là **orphan object** (đối tượng mồ côi).
-
-Nếu làm ngược:
+If you execute in this order:
 
 ```text
-1. INSERT metadata vào database.
-2. Upload file lên object storage.
+1. Upload file to object storage.
+2. INSERT metadata referencing the file into the database.
 ```
 
-và bước 2 thất bại, database có một **dangling reference** (tham chiếu không dẫn đến payload khả dụng).
+and step 2 fails, the file exists in object storage with **no DB row referencing it**: that is an **orphan object**.
 
-`Connection.rollback()` chỉ hoàn tác công việc trong transaction JDBC, **không xóa nội dung đã upload**. Tương tự, `commit()` không khiến object storage tự động xác nhận theo cơ chế ACID của database.
+If you reverse the order:
 
-### 6.1. Dùng trạng thái trung gian để không công bố tài liệu chưa sẵn sàng
+```text
+1. INSERT metadata into the database.
+2. Upload file to object storage.
+```
 
-Một cách làm thực dụng:
+and step 2 fails, the database holds a **dangling reference** (a reference pointing to no usable payload).
+
+`Connection.rollback()` only undoes work inside the JDBC transaction; **it does not delete already-uploaded content**. Likewise, `commit()` does not cause object storage to participate in the database's ACID guarantees.
+
+### 6.1. Using intermediate states to avoid publishing unready documents
+
+A pragmatic approach:
 
 ```mermaid
 flowchart TD
-    Start["Nhận yêu cầu lưu tài liệu"] --> Validate["Kiểm tra quyền, loại tệp, giới hạn kích thước"]
+    Start["Receive save document request"] --> Validate["Check permissions, file type, size limits"]
     Validate --> Pending["DB: INSERT metadata state=PENDING"]
-    Pending --> Upload["Upload payload vào object storage"]
-    Upload --> Check{"Upload xác nhận thành công?"}
-    Check -->|Không| Retry["Giữ PENDING để retry/cleanup, báo chưa hoàn tất"]
-    Check -->|Có| Ready["DB: UPDATE metadata state=READY, version/checksum"]
-    Ready --> DbOk{"UPDATE metadata thành công?"}
-    DbOk -->|Không/chưa rõ| Reconcile["Đối soát; không tự kết luận object cần xóa"]
-    DbOk -->|Có| Publish["Cho phép tải tài liệu READY"]
+    Pending --> Upload["Upload payload to object storage"]
+    Upload --> Check{"Upload confirmed successful?"}
+    Check -->|No| Retry["Keep PENDING for retry/cleanup, report incomplete"]
+    Check -->|Yes| Ready["DB: UPDATE metadata state=READY, version/checksum"]
+    Ready --> DbOk{"UPDATE metadata succeeded?"}
+    DbOk -->|No/uncertain| Reconcile["Reconcile; do not blindly assume object must be deleted"]
+    DbOk -->|Yes| Publish["Allow downloading READY document"]
 ```
 
-Ý nghĩa của từng trạng thái:
+Meaning of each state:
 
-- **`PENDING`:** bản ghi đã tồn tại nhưng payload chưa được xác nhận là khả dụng cho người dùng. Truy vấn phục vụ tải xuống **không trả các hàng này**.
-- **`READY`:** ứng dụng đã nhận biên nhận upload, lưu metadata hoàn chỉnh và xác nhận DB ghi nhận trạng thái sẵn sàng.
-- **`FAILED` hoặc trạng thái chờ dọn:** tùy thiết kế, thể hiện upload không thể hoàn tất sau retry. Không tự động xóa tham chiếu cần phục hồi khi trạng thái ở DB còn chưa rõ.
-- **`DELETING`:** đánh dấu đối tượng sẽ bị xóa; job nền thử xóa tệp thật rồi hoàn tất xóa metadata. Để tránh xóa nhầm dữ liệu còn sử dụng, cần xét số tham chiếu, versioning và chính sách retention.
+- **`PENDING`:** record exists, yet payload is not yet confirmed available to users. Download queries **exclude these rows**.
+- **`READY`:** application received the upload receipt, saved complete metadata, and confirmed the DB persisted the ready state.
+- **`FAILED` or pending-cleanup states:** depending on design, indicate an upload could not finish after retries. Never automatically delete a reference needing recovery while DB state remains uncertain.
+- **`DELETING`:** marks an object for deletion; a background job deletes the actual file (with proper authorization) and then finishes removing/updating metadata. To avoid deleting data still in use, factor in reference counts, versioning, and retention policies.
 
-### 6.2. Những sự cố cần tính trước
+### 6.2. Failure modes to plan for
 
-| Sự cố | Trạng thái có thể có | Hướng xử lý |
+| Failure mode | Possible state | Handling approach |
 |---|---|---|
-| `INSERT PENDING` thất bại | Không có metadata và chưa upload | Trả lỗi; không gọi upload. |
-| Upload thất bại sau khi PENDING đã commit | Hàng `PENDING`, tệp có thể chưa có hoặc chỉ upload một phần | Retry có kiểm soát hoặc dọn tệp tạm bằng tác vụ đối soát. |
-| Upload thành công, `UPDATE READY` thất bại | Có tệp nhưng DB còn `PENDING` | Đối soát bằng key, checksum/size và trạng thái DB; không mở tải xuống. |
-| Mất kết nối lúc cập nhật `READY` | Không rõ DB đã commit READY hay chưa | Đọc lại trạng thái qua kết nối mới trước khi quyết định retry/xóa. |
-| DB đã `READY` nhưng storage không truy cập được | Tham chiếu tạm thời bị hỏng hoặc storage lỗi | Retry đọc, cảnh báo vận hành và phục hồi; không trả nội dung giả. |
-| Yêu cầu xóa giữa lúc upload đang chạy | Có thể tranh chấp giữa trạng thái và tệp mới | Dùng khóa trạng thái, phiên bản, điều kiện `WHERE` và dọn theo vòng đời. |
+| `INSERT PENDING` fails | No metadata and no upload | Return error; do not invoke upload. |
+| Upload fails after `PENDING` committed | `PENDING` row exists; file may be absent or partial | Controlled retry or temp-object cleanup via reconciliation task. |
+| Upload succeeds, `UPDATE READY` fails | Object exists, DB still `PENDING` | Reconcile by key, checksum/size, and DB state; keep downloads disabled. |
+| Connection drops while updating `READY` | Uncertain whether DB committed `READY` | Re-read state over a fresh connection before deciding to retry/delete. |
+| DB is `READY`, yet storage is unreachable | Temporary broken access or storage outage | Retry reads, raise operational alerts, and recover; never serve bogus content. |
+| Delete requested while upload is in flight | Race between state and new file | Use state locks, versions, `WHERE` guards, and lifecycle cleanup. |
 
-Phương án này **không tạo transaction phân tán** giữa DB và object storage. Nó quản lý nhất quán theo quy trình nhiều bước và có thể phục hồi. Hệ thống lớn thường thêm hàng đợi công việc, outbox, job dọn orphan, đối soát định kỳ và kiểm tra idempotency để hoàn thiện.
+This approach **does not create a distributed transaction** across DB and object storage. It manages consistency as a multi-step, recoverable workflow. Larger systems often add job queues, outboxes, orphan-cleanup jobs, periodic reconciliation, and idempotency checks.
 
-## 7. Ví dụ Java: metadata JDBC và adapter object storage
+## 7. Java Example: JDBC Metadata and Object Storage Adapter
 
-JDBC không định nghĩa API object storage. Ứng dụng phải dùng SDK hoặc giao diện chuyên biệt cho dịch vụ lưu tệp, sau đó kết hợp với JDBC quản lý metadata.
+JDBC defines no object storage API. Applications must use a dedicated SDK or interface for the file store, then pair it with JDBC to manage metadata.
 
-Để ví dụ không phụ thuộc nhà cung cấp, ta định nghĩa hợp đồng adapter. Bản triển khai `ObjectStorage` chịu trách nhiệm truyền dữ liệu, xác thực kết quả, xác minh số byte/checksum, và xử lý khóa/phiên bản theo hệ thống lưu trữ đã chọn.
+To keep the example vendor-neutral, we define an adapter contract. The `ObjectStorage` implementation handles transferring data, verifying completion, checking byte counts/checksums, and managing keys/versions for the chosen storage backend.
 
 ```java
 import java.io.IOException;
@@ -317,9 +317,9 @@ interface ObjectStorage {
 record UploadReceipt(String version, long bytesWritten, String sha256Hex) {}
 ```
 
-Đây là **giao diện minh họa**, không phải API JDBC có sẵn. `sha256Hex` phải là digest SHA-256 của byte dữ liệu đã gửi và được adapter tính/xác minh đúng; **không mặc định dùng ETag của storage thay SHA-256**, vì ETag có thể phụ thuộc multipart upload hoặc cơ chế nhà cung cấp.
+This is an **illustrative interface**, not a built-in JDBC API. `sha256Hex` must be the SHA-256 digest of the transferred bytes, computed and verified accurately by the adapter; **never blindly substitute storage ETags for SHA-256**, because ETags can vary with multipart uploads or provider rules.
 
-### 7.1. Ghi PENDING, upload, rồi chuyển READY
+### 7.1. Write `PENDING`, upload, then transition to `READY`
 
 ```java
 import java.io.IOException;
@@ -350,13 +350,13 @@ public final class ExternalDocumentService {
             throw new IllegalArgumentException("Invalid upload input");
         }
 
-        // Trên thực tế: kiểm tra quyền, MIME, giới hạn size,
-        // quét an toàn và ràng buộc nghiệp vụ trước khi công bố.
+        // In production: check permissions, MIME, size limits,
+        // security scans, and business constraints before publishing.
         String id = UUID.randomUUID().toString();
         String key = "documents/" + id;
 
-        // Bước 1: tạo metadata PENDING.
-        // Ví dụ giả định DataSource cấp kết nối ở auto-commit.
+        // Step 1: create PENDING metadata.
+        // Example assumes DataSource provides auto-commit connections.
         String insert = """
                 INSERT INTO document_objects
                     (id, storage_key, storage_version,
@@ -379,8 +379,8 @@ public final class ExternalDocumentService {
             }
         }
 
-        // Bước 2: upload dữ liệu. JDBC không thể rollback bước này.
-        // Khi lỗi, bản ghi PENDING được giữ để đối soát/cleanup.
+        // Step 2: upload data. JDBC cannot roll back this step.
+        // On failure, the PENDING record remains for reconciliation/cleanup.
         UploadReceipt receipt = storage.put(key, source, size);
         if (receipt == null || receipt.bytesWritten() != size
                 || receipt.sha256Hex() == null
@@ -388,7 +388,7 @@ public final class ExternalDocumentService {
             throw new IOException("Upload verification failed");
         }
 
-        // Bước 3: chỉ chuyển READY sau khi adapter xác nhận upload.
+        // Step 3: transition to READY only after adapter confirms upload.
         String update = """
                 UPDATE document_objects
                 SET storage_version = ?,
@@ -422,18 +422,18 @@ public final class ExternalDocumentService {
 }
 ```
 
-Các giới hạn cần hiểu trước khi dùng ví dụ vào sản phẩm:
+Limitations to understand before adapting this example to production:
 
-1. Cả hai câu SQL chạy trên connection riêng ở chế độ auto-commit, nên `PENDING` được lưu trước khi bắt đầu upload. **Không có transaction duy nhất** bao trùm DB và object storage.
-2. Trường `contentType` được truyền vào chỉ để minh họa hợp đồng. Trước khi công bố nội dung, hệ thống phải kiểm tra loại nội dung thật, giới hạn byte, chính sách tải lên và quyền người dùng.
-3. `ObjectStorage.put(...)` phải xác thực dữ liệu truyền và byte count. Nếu service chỉ tin kích thước do client báo mà không đếm byte thực, thông tin `byte_size` không đủ đáng tin.
-4. Khi upload bị gián đoạn, `PENDING` có thể tồn tại lâu; job nền dùng thời gian cập nhật và trạng thái để retry, đánh dấu lỗi hoặc dọn object tạm. Không cần xóa tệp ngay trong `catch`, vì có thể không biết lệnh `UPDATE READY` đã commit hay chưa.
-5. Nếu storage không hỗ trợ versioning, `storage_version` có thể null, nhưng key phải tránh bị ghi đè bởi người dùng hoặc một lần tải lại không mong đợi. Adapter nên hỗ trợ điều kiện tạo mới hoặc kiểm tra tính bất biến.
-6. Chỉ công bố tài liệu khi metadata `READY`. Ví dụ chưa triển khai phần xác thực người dùng, quét malware, outbox, job đối soát hoặc chính sách idempotency; những thành phần đó cần thiết tùy yêu cầu vận hành.
+1. Both SQL statements run on separate auto-commit connections so `PENDING` is persisted before starting the upload. **No single transaction** spans both the DB and object storage.
+2. `contentType` is passed in purely to illustrate the contract. Before publishing content, the system must verify actual content type, byte limits, upload policies, and user permissions.
+3. `ObjectStorage.put(...)` must verify transferred data and byte count. If the service blindly trusts client-reported size without counting actual bytes, `byte_size` cannot be trusted.
+4. When an upload is interrupted, `PENDING` may linger; background jobs inspect update timestamps and state to retry, mark failed, or clean up temporary objects. Do not delete the file immediately inside `catch`, since you may not know whether `UPDATE READY` committed.
+5. If storage does not support versioning, `storage_version` may be null, yet keys must be protected from overwrites by users or unexpected re-uploads. The adapter should support create-only preconditions or immutability checks.
+6. Publish documents only when metadata is `READY`. This example omits user authentication, malware scanning, outboxes, reconciliation jobs, and idempotency policies; those components are needed depending on operational requirements.
 
-### 7.2. Đọc tài liệu đã READY
+### 7.2. Reading a `READY` document
 
-Để tìm tệp, truy vấn metadata qua JDBC rồi dùng adapter mở object. Hai thao tác xảy ra ở hai hệ thống khác nhau:
+To retrieve a file, query metadata via JDBC and then open the object via the adapter. The two operations happen on two separate systems:
 
 ```java
 import java.io.IOException;
@@ -444,7 +444,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 
-// Phương thức bổ sung cho ExternalDocumentService.
+// Additional method for ExternalDocumentService.
 public boolean download(String id, OutputStream destination)
         throws SQLException, IOException {
     String sql = """
@@ -467,8 +467,8 @@ public boolean download(String id, OutputStream destination)
         }
     }
 
-    // Trước khi trả byte phải kiểm tra quyền truy cập tài liệu.
-    // Giao diện này giả định tầng gọi đã kiểm tra quyền.
+    // Check document access permissions before returning bytes.
+    // This interface assumes the calling layer already verified access.
     try (InputStream source = storage.open(key, version)) {
         source.transferTo(destination);
     }
@@ -476,98 +476,98 @@ public boolean download(String id, OutputStream destination)
 }
 ```
 
-Không dùng key do client tự cung cấp để gọi `storage.open()`. API nên nhận một **document ID** và tra cứu metadata có kiểm tra quyền/tenant. Hệ thống thật có thể phải xác minh checksum khi tải, xử lý lỗi storage và ngắt truyền dữ liệu theo chính sách.
+Never pass a client-supplied key straight to `storage.open()`. APIs should take a **document ID** and look up metadata with permission/tenant checks. Production systems may also verify checksums on download, handle storage failures, and abort transfers per policy.
 
-`destination` do phía gọi sở hữu và không bị đóng trong ví dụ. Không lưu URL signed vào DB; nếu muốn tải trực tiếp từ storage, backend cần xác thực quyền, phát URL ký có thời hạn ngắn và hạn chế chia sẻ ngoài ý muốn.
+`destination` is owned by the caller and is not closed in this example. Never store signed URLs in the DB; to support direct downloads from storage, the backend should authorize the user, mint a short-lived signed URL, and restrict unintended sharing.
 
-## 8. Cách xóa và cập nhật nội dung khi lưu ngoài
+## 8. Deleting and Updating Content When Stored Externally
 
-### 8.1. Xóa là quy trình nhiều bước
+### 8.1. Deletion is a multi-step workflow
 
-Giả sử người dùng yêu cầu xóa tài liệu. Nếu làm:
+Suppose a user requests deleting a document. If you do:
 
 ```text
 DELETE FROM document_objects WHERE id = ?;
 storage.delete(key);
 ```
 
-và việc xóa object thất bại, DB đã mất tham chiếu; payload có thể còn tồn tại vô thời hạn. Làm ngược lại cũng có nguy cơ DB giữ tham chiếu tới object đã bị xóa.
+and deleting the object fails, the DB has lost the reference; the payload can remain indefinitely. Reversing the order risks leaving the DB pointing to an already-deleted object.
 
-Một quy trình thường dễ phục hồi hơn:
+A more recoverable workflow:
 
-1. Trong DB, đánh dấu tài liệu `DELETING`; API ngừng cung cấp cho người dùng.
-2. Job nền nhận key/version đã được cấp quyền dọn, gọi storage để xóa hoặc áp dụng chính sách retention.
-3. Khi xác nhận dọn xong, cập nhật `DELETED` hoặc xóa metadata theo chính sách kiểm toán.
-4. Nếu storage tạm lỗi, retry theo idempotency; không xóa nhầm phiên bản đang được tài liệu khác tham chiếu.
+1. In the DB, mark the document `DELETING`; APIs stop serving it to users.
+2. A background job receives the authorized key/version to purge, calls storage to delete or applies retention policies.
+3. Once purge is confirmed, update to `DELETED` or remove metadata per audit policy.
+4. On transient storage errors, retry idempotently; never delete a version still referenced by another document.
 
-Nếu có **nhiều tài liệu tham chiếu chung một object** theo content-addressable storage, không được xóa payload khi vẫn còn tham chiếu hợp lệ. Dùng tham chiếu đếm hoặc quy trình garbage collection có bảo vệ tranh chấp; không chỉ kiểm tra `COUNT(*)` không khóa rồi xóa một cách tùy tiện.
+If **multiple documents reference the same object** via content-addressable storage, never delete a payload while valid references remain. Use reference counting or concurrency-safe garbage collection; never run an unlocked `COUNT(*)` check and delete arbitrarily.
 
-### 8.2. Thay nội dung nên tạo phiên bản hoặc key mới
+### 8.2. Replacing content should create a new version or key
 
-Khi một tài liệu được thay nội dung:
+When a document's content is replaced:
 
 ```text
-Upload object mới với key/version mới
-  -> xác minh byte/size/checksum
-  -> UPDATE metadata sang key/version mới bằng điều kiện trạng thái/phiên bản
-  -> công bố phiên bản mới
-  -> chỉ dọn object cũ sau khi chắc chắn không còn tham chiếu
+Upload new object with new key/version
+  -> verify bytes/size/checksum
+  -> UPDATE metadata to new key/version guarded by state/version predicate
+  -> publish new version
+  -> clean up old object only after confirming no references remain
 ```
 
-Đừng ghi đè object cũ trước khi DB đổi tham chiếu; nếu metadata chưa commit, người đọc có thể gặp nội dung mới nhưng bản ghi còn mô tả phiên bản cũ. Với ứng dụng có concurrent updates, thêm cột version vào metadata và dùng `UPDATE ... WHERE version = ?` để phát hiện xung đột.
+Never overwrite the old object before the DB updates the reference; if metadata has not committed, readers could see new content while the record still describes the old version. For applications with concurrent updates, add a version column to metadata and use `UPDATE ... WHERE version = ?` to detect conflicts.
 
-## 9. Bảo mật, toàn vẹn và quản trị dữ liệu
+## 9. Security, Integrity, and Data Governance
 
-### 9.1. Quyền truy cập
+### 9.1. Access control
 
-Lưu ngoài không có nghĩa object phải công khai. Hãy:
+Storing externally does not mean objects must be public. You should:
 
-- Giữ bucket/container ở chế độ riêng tư mặc định và cấp quyền tối thiểu cho dịch vụ.
-- Luôn xác minh người gọi có quyền với **document ID và tenant/owner** trước khi mở object hoặc phát URL ký.
-- Không tin đường dẫn, storage key hay URL gửi lên từ client làm nguồn sự thật; tham chiếu nằm trong DB và được kiểm tra.
-- Tránh chấp nhận URL tùy ý do người dùng cung cấp rồi để backend tải từ đó; đây có thể tạo nguy cơ SSRF và truy cập tài nguyên nội bộ.
-- Dùng khóa mã hóa, chính sách truy cập và audit phù hợp với yêu cầu dữ liệu. Không ghi signed URL, token, thông tin kết nối hoặc dữ liệu tệp nhạy cảm vào log chung.
+- Keep buckets/containers private by default with least-privilege permissions for the service.
+- Always verify the caller's authorization for the **document ID and tenant/owner** before opening an object or issuing a signed URL.
+- Never trust client-sent paths, storage keys, or URLs as sources of truth; authoritative references live in the DB and are validated.
+- Avoid accepting arbitrary user-supplied URLs for the backend to fetch from; this creates SSRF risks and internal resource exposure.
+- Apply encryption keys, access policies, and auditing suited to data sensitivity. Never write signed URLs, tokens, connection strings, or sensitive file data into general logs.
 
-### 9.2. Kiểm tra nội dung và checksum
+### 9.2. Content validation and checksums
 
-`content_type` và đuôi filename do client cung cấp chỉ là đầu vào; kiểm tra MIME thực tế hoặc định dạng phù hợp, giới hạn kích thước và quét malware nếu nghiệp vụ yêu cầu. Tránh thực thi hoặc render trực tiếp tệp chưa được kiểm tra.
+Client-supplied `content_type` and filename extensions are just inputs; validate actual MIME types or formats, cap sizes, and scan for malware when required by business rules. Avoid executing or rendering unverified files directly.
 
-`SHA-256` giúp phát hiện thay đổi nội dung khi bạn có digest được tính từ byte thực và có thể xác minh lại với dữ liệu đọc. Nó không thay thế xác thực người dùng, chữ ký số hoặc ràng buộc tính toàn vẹn ở DB.
+`SHA-256` detects content tampering when you have a digest computed from real bytes and can re-verify against read data. It does not replace user authentication, digital signatures, or DB integrity constraints.
 
-Khi tài liệu quan trọng cần chống sửa trái phép, có thể sử dụng checksum, phiên bản bất biến, encryption, audit và chính sách retention phù hợp. Với nội dung thay đổi, cập nhật checksum và version trong metadata theo quy trình bảo vệ nhất quán.
+When critical documents need tamper resistance, combine checksums, immutable object versions, encryption, auditing, and retention policies. Whenever content changes, update checksum and version in metadata consistently.
 
-### 9.3. Backup và khôi phục
+### 9.3. Backup and recovery
 
-Lưu trong DB thuận tiện cho việc sao lưu metadata và payload cùng một nguồn, nhưng backup có thể lớn. Lưu ngoài giúp tách tải backup DB khỏi payload, nhưng phục hồi cần **phối hợp hai hệ thống**:
+Storing in the DB simplifies backing up metadata and payloads together from one source, though backups can grow huge. External storage offloads DB backups from payloads, yet recovery requires **coordinating two systems**:
 
-- Bản DB khôi phục phải tham chiếu đến các object/version còn tồn tại.
-- Nếu object storage được dọn theo retention trước ngày phục hồi DB, bản DB cũ có thể trỏ đến tệp đã bị xóa.
-- Nếu storage rollback về thời điểm khác DB, cần đối soát tham chiếu và phiên bản.
-- Kiểm thử phục hồi thực tế, không chỉ xem sao lưu của từng hệ thống có trạng thái “thành công”.
+- A restored DB backup must point to objects/versions that still exist.
+- If object storage purged objects per retention before the DB restore point, the restored DB can point to deleted files.
+- If storage is rolled back to a different timestamp than the DB, reconcile references and versions.
+- Test actual end-to-end restores rather than merely checking that each system's backup reported "success."
 
-Với yêu cầu tuân thủ xóa dữ liệu, phải xác định chính sách trên bản sao, phiên bản object, cache, CDN và nhật ký; xóa hàng DB không bảo đảm mọi byte ở storage/bản sao đã biến mất ngay.
+For data-deletion compliance, define policies across replicas, object versions, caches, CDNs, and logs; deleting a DB row does not guarantee all bytes in storage or backups vanish immediately.
 
-## 10. Hiệu năng: streaming, pool và phân trang metadata
+## 10. Performance: Streaming, Pools, and Metadata Pagination
 
-### 10.1. Streaming không đồng nghĩa miễn phí bộ nhớ
+### 10.1. Streaming does not mean zero memory cost
 
-`setBinaryStream()`/`getBinaryStream()` cho phép ứng dụng viết theo hướng streaming, nhưng driver có thể buffer dữ liệu hoặc yêu cầu chế độ cursor/connection cụ thể. Với object storage, SDK có thể đệm một phần hoặc dùng multipart upload. Cần đo trên môi trường thật:
+`setBinaryStream()`/`getBinaryStream()` let applications use a streaming model, yet drivers can still buffer data or require specific cursor/connection modes. With object storage, SDKs may buffer parts or use multipart uploads. Measure in a realistic environment:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Significance |
 |---|---|
-| Kích thước payload trung bình/tối đa | Ảnh hưởng RAM, storage, thời gian upload và giới hạn API |
-| Throughput đọc/ghi | Dung lượng byte/s truyền qua DB hoặc object storage |
-| Thời gian p95/p99 | Độ trễ người dùng khi tải tệp lớn |
-| Thời gian chiếm connection | Streaming từ DB lâu có thể chiếm connection pool, tăng thời gian chờ CRUD khác |
-| Kích thước transaction log | Payload lớn có thể tăng chi phí log, replication và recovery |
-| Chi phí lưu trữ và egress | DB thường có mô hình chi phí khác object storage/CDN |
-| Tỷ lệ retry, pending và orphan | Chỉ số đặc biệt quan trọng khi lưu ngoài DB |
+| Average/maximum payload size | Impacts RAM, storage, upload duration, and API limits |
+| Read/write throughput | Bytes/sec transferred through DB or object storage |
+| p95/p99 latency | User-perceived latency on large transfers |
+| Connection hold time | Long DB streaming occupies the pool, increasing wait times for regular CRUD |
+| Transaction log size | Large payloads increase log volume, replication traffic, and recovery time |
+| Storage and egress cost | DB storage typically has a different cost model from object storage/CDN |
+| Retry, pending, and orphan rates | Especially critical metrics when storing outside the DB |
 
-Khi dùng DB lưu BLOB, tránh giữ transaction mở xuyên suốt thời gian người dùng tải một tệp rất lớn nếu không cần; nhưng cũng phải giữ các tài nguyên JDBC cần thiết cho đến khi đọc stream xong. Nếu nhiều người tải đồng thời, có thể gây áp lực lên DB pool. Với lưu ngoài, backend có thể truy vấn metadata qua JDBC rồi để storage/gateway truyền payload nhằm giải phóng connection DB sớm hơn.
+When storing BLOBs in the DB, avoid keeping transactions open throughout slow user transfers when unnecessary; yet still retain required JDBC resources until stream reading completes. High concurrent downloads can strain the DB pool. With external storage, the backend can query metadata via JDBC and let storage/gateways serve payloads to free DB connections sooner.
 
-### 10.2. Không trộn payload vào truy vấn danh sách
+### 10.2. Do not mix payloads into list queries
 
-Truy vấn hiển thị danh sách tài liệu chỉ nên lấy metadata:
+Queries displaying document lists should fetch only metadata:
 
 ```sql
 SELECT id, filename, content_type, byte_size, created_at
@@ -576,53 +576,53 @@ WHERE created_at >= ?
 ORDER BY created_at DESC, id DESC;
 ```
 
-Tránh `SELECT *` khiến các cột BLOB bị trả về dù màn hình chỉ cần tên và kích thước. Thêm phân trang và chỉ mục trên các cột dùng để lọc/sắp xếp nếu phù hợp. Với hệ thống lưu ngoài, bảng metadata thường nhỏ hơn nội dung rất nhiều, giúp truy vấn danh sách dễ tối ưu hơn.
+Avoid `SELECT *` which pulls BLOB columns even when the screen only needs names and sizes. Add pagination and indexes on filter/sort columns where appropriate. With external storage, metadata tables are far smaller than payloads, making list queries much easier to tune.
 
-**Batch không phải giải pháp cho mọi tệp lớn:** `PreparedStatement.addBatch()` có thể có ích với nhiều dòng metadata hoặc nhiều lệnh nhỏ, nhưng batch rất lớn chứa BLOB có thể làm tăng bộ nhớ và áp lực lên driver. Khi upload tệp, cần xem xét song song có giới hạn, retry, timeout và quota thay vì chỉ tăng batch size.
+**Batching is not a silver bullet for large files:** `PreparedStatement.addBatch()` helps with many metadata rows or small statements, yet huge batches containing BLOBs increase memory and driver pressure. For file uploads, consider bounded concurrency, retries, timeouts, and quotas instead of simply increasing batch size.
 
-## 11. Ma trận quyết định theo tình huống
+## 11. Scenario-Based Decision Matrix
 
-| Tình huống | Xu hướng lựa chọn | Lý do |
+| Scenario | Recommended leaning | Rationale |
 |---|---|---|
-| Tệp nhỏ/vừa, cần commit nguyên tử với một nghiệp vụ SQL | Lưu trong DB | Transaction và backup cùng DB đơn giản hơn nếu dung lượng phù hợp |
-| Tệp video/ảnh lớn, lượng truy cập hoặc phân phối cao | Lưu ngoài | Tách băng thông và lưu trữ payload khỏi DB; hỗ trợ phân phối qua storage/CDN |
-| Rất nhiều tệp không thường được truy vấn nội dung | Lưu ngoài | DB giữ metadata và quan hệ, storage tối ưu hóa byte |
-| Nội dung văn bản dài cần tìm kiếm bằng SQL | Cân nhắc DB hoặc công cụ tìm kiếm chuyên dụng | Cần đánh giá kiểu CLOB/TEXT, indexing và mức truy vấn thực tế |
-| Yêu cầu xóa/khôi phục nhất quán đơn giản, ít hệ thống | DB có thể thuận lợi | Không phát sinh bài toán dọn object mồ côi ở hệ thống thứ hai |
-| Đã có object storage, CDN, lifecycle và pipeline bảo mật | Lưu ngoài thường thuận lợi | Tận dụng hạ tầng sẵn có nhưng vẫn cần quản lý trạng thái và tham chiếu |
-| Chứng từ nhạy cảm, audit và retention nghiêm ngặt | Phụ thuộc kiến trúc kiểm soát | Cả hai đều có thể an toàn nếu thiết kế quyền, mã hóa, backup và quy trình xóa đúng |
+| Small/medium files needing atomic commit with a SQL operation | Store in DB | Shared transactions and backups are simpler if total volume fits comfortably |
+| Large videos/images, high read traffic or distribution | Store externally | Offloads payload bandwidth and storage from DB; supports storage/CDN delivery |
+| Very large volume of files rarely queried by content | Store externally | DB holds metadata and relations; storage optimizes raw bytes |
+| Long text requiring SQL search | Consider DB or dedicated search engine | Evaluate `CLOB`/`TEXT`, indexing, and real query needs |
+| Simple consistent deletion/recovery with minimal moving parts | DB may be favorable | Avoids two-system orphan cleanup |
+| Existing object storage, CDN, lifecycle, and security pipelines | External storage is usually favorable | Reuses existing infrastructure, though still requires state and reference management |
+| Sensitive records with strict audit and retention | Depends on control architecture | Either can be secure with proper authorization, encryption, backups, and deletion workflows |
 
-**Cách chọn thực tế:** thống kê quy mô byte, tần suất đọc/ghi, nhu cầu tìm kiếm, transaction, độ trễ mục tiêu, chi phí lưu trữ/truyền tải và yêu cầu phục hồi. Sau đó triển khai thử hai đường với dữ liệu đại diện và đo. Đừng quyết định chỉ dựa trên nhận định “BLOB luôn chậm” hoặc “object storage luôn rẻ hơn”.
+**Practical selection process:** quantify byte scale, read/write frequency, search needs, transaction scope, latency targets, storage/transfer costs, and recovery requirements. Then prototype both paths with representative data and measure. Never decide solely on myths like "BLOBs are always slow" or "object storage is always cheaper."
 
-## 12. Bài thực hành tự kiểm chứng
+## 12. Hands-On Self-Verification Exercises
 
-### Thực hành A — Lưu BLOB trực tiếp
+### Exercise A — Storing BLOBs directly
 
-1. Tạo `document_blobs` trong database thử nghiệm bằng kiểu cột nhị phân phù hợp với DB của bạn.
-2. Dùng `setBinaryStream()` chèn một tệp thử, ghi nhận số dòng từ `executeUpdate()`; kiểm tra tên, MIME và dung lượng qua các cột metadata.
-3. Dùng `getBinaryStream()` tải lại tệp thành file thử; so sánh byte hoặc checksum với nguồn.
-4. Lặp lại trong transaction có `setAutoCommit(false)` rồi `rollback()`; xác nhận hàng và payload chưa commit đều bị hoàn tác.
-5. Tăng kích thước thử nghiệm theo từng mức; quan sát thời gian upload, thời gian giữ connection và bộ nhớ khi driver dùng streaming.
+1. Create `document_blobs` in a test database using the binary column type suited to your DB.
+2. Insert a test file via `setBinaryStream()`, check the count from `executeUpdate()`, and inspect name, MIME, and size via metadata columns.
+3. Download the file to a test output via `getBinaryStream()`; compare bytes or checksums with the source.
+4. Repeat inside a transaction with `setAutoCommit(false)` followed by `rollback()`; confirm both row and uncommitted payload are reverted.
+5. Scale up test sizes incrementally; observe upload duration, connection hold time, and memory while the driver streams.
 
-### Thực hành B — Lưu ngoài DB với tham chiếu
+### Exercise B — Storing externally with DB references
 
-1. Tạo bảng `document_objects`. Thay `ObjectStorage` bằng adapter test lưu tệp trên thư mục tạm an toàn (hoặc một object store thử nghiệm) với key do ứng dụng sinh.
-2. Thử upload thành công: `PENDING` → ghi payload → `READY`; chỉ tải những hàng có trạng thái `READY`.
-3. Giả lập lỗi storage ngay sau `INSERT PENDING`; xác nhận metadata chưa `READY` và không có API nào công bố payload.
-4. Giả lập upload thành công nhưng `UPDATE READY` lỗi. Xác nhận object có thể tồn tại; viết quy trình đối soát dựa trên `storage_key`, checksum, kích thước và trạng thái DB.
-5. Thử xóa bằng `DELETING` và job dọn. Kiểm tra retry an toàn khi storage trả lỗi tạm thời.
-6. Thử hai yêu cầu thay cùng một tài liệu; bảo đảm mỗi phiên bản dùng key riêng hoặc kiểm tra `version` ở metadata để tránh ghi đè.
+1. Create `document_objects`. Replace `ObjectStorage` with a test adapter storing files in a safe temporary directory (or a test object store) using application-generated keys.
+2. Test a successful upload: `PENDING` → write payload → `READY`; ensure downloads query only `READY` rows.
+3. Simulate a storage failure right after `INSERT PENDING`; verify metadata is not `READY` and no API serves the payload.
+4. Simulate a successful upload followed by a failed `UPDATE READY`. Confirm the object may exist; write a reconciliation routine using `storage_key`, checksum, size, and DB state.
+5. Test deletion via `DELETING` and a cleanup job. Verify safe retries when storage returns transient errors.
+6. Test two concurrent updates to the same document; ensure each version uses its own key or checks `version` in metadata to avoid overwrites.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Ưu điểm lớn nhất của lưu BLOB trong DB khi cập nhật cùng metadata nghiệp vụ là gì?
-- Vì sao `Connection.rollback()` không thể thu hồi một object đã upload lên hệ thống ngoài?
-- Vì sao nên có trạng thái `PENDING` và chỉ công bố `READY`?
-- Tại sao `storage_key` nên do hệ thống sinh thay vì dùng filename gốc hoặc URL do client gửi?
-- Trong trường hợp DB mất kết nối khi cập nhật `READY`, tại sao không nên xóa ngay object?
-- Những chỉ số nào cần đo trước khi khẳng định hai phương án có hiệu năng hoặc chi phí khác nhau?
-- Vì sao phục hồi DB và object storage từ hai mốc thời gian khác nhau có thể tạo tham chiếu hỏng?
+- What is the main advantage of storing BLOBs in the DB when updating alongside business metadata?
+- Why cannot `Connection.rollback()` undo an object already uploaded to external storage?
+- Why should you use a `PENDING` state and expose only `READY` records?
+- Why should `storage_key` be system-generated rather than using the original filename or a client-sent URL?
+- When the DB loses connection while updating to `READY`, why should you not delete the object immediately?
+- Which metrics should be measured before claiming the two options differ in performance or cost?
+- Why can restoring a DB backup and an object storage backup from different timestamps create broken references?
 
-### Ghi nhớ
+### Remember
 
-Khi làm việc với **dữ liệu lớn trong JDBC**, hãy quyết định rõ nơi lưu byte và nơi lưu quan hệ nghiệp vụ. **Lưu BLOB/CLOB trong database** giúp quản lý nội dung và metadata cùng transaction, nhưng có thể gia tăng tải và chi phí database. **Lưu payload ngoài database và giữ tham chiếu** giúp tách dung lượng/truyền tải khỏi SQL, nhưng phát sinh bài toán nhất quán giữa hai hệ thống. Dùng JDBC để quản lý metadata và trạng thái, dùng adapter/SDK chuyên biệt để lưu byte, chỉ công bố dữ liệu đã xác nhận `READY` và có quy trình retry/đối soát/dọn dữ liệu mồ côi. Kết hợp kiểm soát quyền, checksum, versioning, retention và đo hiệu năng để chọn kiến trúc phù hợp thay vì áp dụng một quy tắc tuyệt đối.
+When working with **large data in JDBC**, decide explicitly where bytes live and where business relationships live. **Storing BLOBs/CLOBs in the database** keeps content and metadata under one transaction, yet can increase database load and cost. **Storing payloads externally and keeping references** decouples storage/delivery from SQL, yet introduces cross-system consistency challenges. Use JDBC to manage metadata and state, use specialized adapters/SDKs to store bytes, publish only verified `READY` records, and maintain retry/reconciliation/orphan-cleanup workflows. Combine access control, checksums, versioning, retention, and real performance measurements to choose the right architecture rather than following a rigid rule.

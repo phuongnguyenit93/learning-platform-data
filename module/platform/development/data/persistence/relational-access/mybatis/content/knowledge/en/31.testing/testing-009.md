@@ -1,78 +1,78 @@
-# Kiểm thử số truy vấn để phát hiện N+1 và tải lười ngoài ý muốn
+# Testing Query Counts to Detect N+1 and Unintended Lazy Loading
 
-Một mapper trả đúng dữ liệu chưa chắc truy cập database theo cách mong muốn. Danh sách 20 đơn hàng có thể cần một truy vấn, hai truy vấn có kiểm soát hoặc một truy vấn danh sách rồi thêm 20 truy vấn lấy khách hàng. Khi chỉ assert nội dung kết quả, các cách thực hiện đó có thể đều làm test thành công.
+A mapper returning the right data does not necessarily access the database in the intended way. A list of 20 orders might run one query, two controlled queries, or one list query followed by 20 customer queries. When assertions check only result contents, all three implementations can pass.
 
-Kiểm thử số truy vấn bổ sung một hợp đồng về hành vi truy cập dữ liệu: thao tác nào được phép tải quan hệ, ở thời điểm nào và số truy vấn tăng ra sao khi dữ liệu tăng. Mục tiêu là phát hiện N+1 và tải lười ngoài ý muốn, không phải giảm số truy vấn bằng mọi giá mà bỏ qua tính đúng đắn của kết quả.
+Query-count testing adds a contract on data-access behavior: which operations may load relationships, when they may do so, and how query count scales as data grows. The goal is catching N+1 and unintended lazy loading—not minimizing queries at all costs while ignoring result correctness.
 
-## 1. N+1 biểu hiện như thế nào trong MyBatis?
+## 1. How does N+1 manifest in MyBatis?
 
-Giả sử một truy vấn lấy N đơn hàng. Mỗi đơn hàng lại dùng một nested select để lấy khách hàng:
+Suppose one query fetches N orders, and each order uses a nested select to fetch its customer:
 
 ```text
-SELECT danh sách đơn hàng             -> 1 truy vấn
-SELECT khách hàng của đơn hàng 1      -> 1 truy vấn
-SELECT khách hàng của đơn hàng 2      -> 1 truy vấn
+SELECT order list                     -> 1 query
+SELECT customer for order 1           -> 1 query
+SELECT customer for order 2           -> 1 query
 ...
-SELECT khách hàng của đơn hàng N      -> 1 truy vấn
+SELECT customer for order N           -> 1 query
 ```
 
-Nếu mọi đơn hàng trỏ đến khách hàng khác nhau và không có cache hit:
+If every order points to a distinct customer with no cache hits:
 
 ```text
 Q(N) = 1 + N
 ```
 
-Nếu nhiều đơn hàng cùng dùng một khách hàng, cache hoặc cơ chế tái sử dụng kết quả có thể làm số truy vấn phụ gần với số khóa khách hàng khác nhau chưa có trong cache. Vì vậy, dataset chỉ có một khách hàng dùng chung có thể che giấu vấn đề.
+If multiple orders share a customer, caching or result reuse can bring secondary queries closer to the number of distinct uncached customer keys. Hence, a dataset with only one shared customer can hide the issue.
 
-Lazy loading không loại bỏ truy vấn phụ. Nó có thể chỉ chuyển thời điểm truy vấn từ lúc mapper trả danh sách sang lúc code gọi getter, serializer duyệt object hoặc một thao tác khác kích hoạt tải.
+Lazy loading does not eliminate secondary queries. It may only shift when they run—from when the mapper returns the list to when code calls a getter, a serializer walks the object, or another step triggers loading.
 
-## 2. Cần định nghĩa “một truy vấn” trước khi đếm
+## 2. Define "one query" before counting
 
-Các tầng quan sát cho kết quả khác nhau:
+Different observation layers report different numbers:
 
-| Điểm đếm | Điều được quan sát | Giới hạn cần nhớ |
+| Counting point | What is observed | Limitations to remember |
 |---|---|---|
-| Gọi phương thức mapper | Lời gọi API Java | Không thấy đầy đủ nested select nội bộ |
-| `Executor.query` | Hoạt động ở tầng executor | Có thể gồm cache hit; overload và lời gọi nội bộ ảnh hưởng số lần thấy |
-| `StatementHandler.prepare` | Chuẩn bị statement | Reuse có thể làm số prepare khác số thực thi |
-| `StatementHandler.query`/`queryCursor` | Lời gọi truy vấn ở tầng handler | Phù hợp với luồng MyBatis thông thường, vẫn cần hiểu plugin khác |
-| JDBC statement execution | Lệnh qua lớp JDBC được instrument | Cần bọc đúng phương thức và phạm vi datasource |
-| Quan sát phía database | Hoạt động database nhìn thấy | Có thể có nhiễu từ connection, health check hoặc client khác |
+| Mapper method call | Java API invocation | Hides internal nested selects |
+| `Executor.query` | Executor-level activity | Can include cache hits; overloads and internal calls affect observed counts |
+| `StatementHandler.prepare` | Statement preparation | Reuse can make prepare counts differ from execution counts |
+| `StatementHandler.query`/`queryCursor` | Handler-level query invocation | Fits standard MyBatis flows, still requires awareness of other plugins |
+| JDBC statement execution | Calls through instrumented JDBC layer | Requires wrapping the right methods and datasource scope |
+| Database-side observation | Activity seen by database | Can include noise from connections, health checks, or other clients |
 
-Bài này dùng bộ đếm tại `StatementHandler` cho kiểm thử MyBatis. Với truy vấn SELECT thông thường và chuỗi plugin không tự bỏ qua hay lặp thực thi, nó phản ánh số lần đi tới đường thực thi truy vấn sau cache.
+This article uses a counter at `StatementHandler` for MyBatis tests. For normal SELECT queries where the plugin chain neither skips nor repeats execution, it reflects query execution path invocations after cache checks.
 
-Nếu cần khẳng định chính xác ở tầng JDBC, dùng một recorder của datasource/JDBC đã được kiểm chứng. Lưu ý MyBatis có thể gọi `PreparedStatement.execute()`, không chỉ `executeQuery()`. Một recorder chỉ đếm phương thức có tên `executeQuery` có thể bỏ sót truy vấn thực tế.
+When exact JDBC-level proof is needed, use a verified datasource/JDBC recorder. Note that MyBatis may invoke `PreparedStatement.execute()`, not only `executeQuery()`. A recorder counting only `executeQuery` can miss real queries.
 
-## 3. Đặt cửa sổ đo quanh đúng hành động
+## 3. Place the measurement window around the exact action
 
-Không tính migration, seed fixture hoặc truy vấn dọn dữ liệu vào ngân sách của use case:
+Exclude migrations, fixture seeding, and cleanup statements from the use case's budget:
 
 ```text
-Khởi tạo database
-Seed dữ liệu
-Tạo session và chuẩn bị kiểm thử
+Initialize database
+Seed data
+Create session and prepare test
         |
         v
-    Bắt đầu đo
+   Start measuring
         |
         v
-Lời gọi và truy cập dữ liệu cần kiểm tra
+Calls and data access under test
         |
         v
-    Kết thúc đo
+   Stop measuring
         |
         v
-Assert số truy vấn và kết quả
-Dọn fixture
+Assert query count and results
+Clean up fixture
 ```
 
-Cửa sổ đo cũng phải bao gồm thao tác mà bạn muốn bảo vệ. Nếu mục tiêu là “serialize response không được query thêm”, chỉ đo lời gọi mapper là chưa đủ.
+The measurement window must also enclose whatever operation you want to guard. If the goal is "serializing the response must trigger zero extra queries", measuring only the mapper call is not enough.
 
-Không dùng một bộ đếm static toàn cục rồi chạy nhiều test song song. Query của test khác có thể làm số đo nhiễu hoặc khiến một test reset bộ đếm khi test khác đang sử dụng.
+Never use a global static counter across parallel tests. Queries from other tests can pollute measurements or reset the counter mid-use.
 
-## 4. Một interceptor đếm phục vụ kiểm thử
+## 4. A counting interceptor for testing
 
-Ví dụ dưới đây dùng Java 17 để biểu diễn kết quả đo bằng record. Bộ đếm thuộc phạm vi một thread, từ chối đo lồng nhau và luôn dọn trạng thái khi có exception.
+The example below uses Java 17 to represent measurements with a record. The counter is thread-scoped, rejects nested measurement windows, and always cleans up on exceptions.
 
 ```java
 package com.example.mybatis.testing;
@@ -152,20 +152,20 @@ public final class QueryCounterInterceptor implements Interceptor {
 }
 ```
 
-Đăng ký đúng instance này trong configuration của factory dùng để test, trước khi tạo session/executor liên quan:
+Register this exact instance on the configuration of the factory under test before creating relevant sessions/executors:
 
 ```java
 QueryCounterInterceptor counter = new QueryCounterInterceptor();
 configuration.addInterceptor(counter);
 ```
 
-Bộ đếm ghi nhận lượt gọi được thử ở tầng handler, kể cả khi truy vấn phát sinh lỗi sau đó. Nó không đếm insert/update/delete và không đo số bản tin trên đường truyền của driver.
+The counter records attempted handler-level queries even if execution later errors. It does not count inserts/updates/deletes and does not measure driver network round-trips.
 
-Không dùng ví dụ này để đếm tác vụ chạy sang thread khác: `ThreadLocal` không tự đi theo executor bất đồng bộ. Với use case nhiều thread, cần một thiết kế correlation và recorder thread-safe phù hợp, không dùng một số đếm chia sẻ không phân biệt request.
+Do not use this example to count work dispatched to another thread: `ThreadLocal` does not follow async executors automatically. Multi-threaded use cases require proper correlation and a thread-safe recorder, not an unattributed shared counter.
 
-## 5. Dataset phải đủ để làm lộ truy vấn phụ
+## 5. Datasets must be rich enough to expose extra queries
 
-Tạo ít nhất ba đơn hàng và ba khách hàng khác nhau trong cùng tenant:
+Create at least three orders pointing to three distinct customers in the same tenant:
 
 ```text
 Order 101 -> Customer 201
@@ -173,9 +173,9 @@ Order 102 -> Customer 202
 Order 103 -> Customer 203
 ```
 
-Mỗi khách hàng có tên riêng để test xác nhận dữ liệu quan hệ đã thực sự được đọc. Dữ liệu fixture do test sở hữu và được seed trước cửa sổ đo.
+Give each customer a distinct name so the test confirms related data was actually read. Fixtures are test-owned and seeded prior to the measurement window.
 
-Không dùng:
+Do not use:
 
 ```text
 Order 101 -> Customer 201
@@ -183,13 +183,13 @@ Order 102 -> Customer 201
 Order 103 -> Customer 201
 ```
 
-làm dataset duy nhất cho N+1, vì các khóa lặp có thể được cache. Dataset khóa lặp vẫn hữu ích như một tình huống bổ sung về cache, nhưng không thay thế tập khóa khác nhau.
+as the only dataset for N+1, because repeated keys can be cached. A repeated-key dataset is still helpful as a supplementary caching test, not a substitute for distinct keys.
 
-Luôn assert số đơn hàng và danh tính dự kiến. Một test trả danh sách rỗng có thể đạt ngân sách query rất thấp nhưng không thực hiện đúng use case.
+Always assert order counts and expected identities. A test returning an empty list can achieve a very low query count while failing to execute the use case.
 
-## 6. Ví dụ nested select tải lười
+## 6. Example of a lazy-loaded nested select
 
-Giả sử `OrderRow` có các property `id`, `tenantId`, `orderCode` và `customer`; `CustomerRow` có `id`, `displayName`. Các lớp có getter/setter hoặc cấu hình ánh xạ phù hợp.
+Assume `OrderRow` has properties `id`, `tenantId`, `orderCode`, and `customer`; `CustomerRow` has `id`, `displayName`. Both classes have matching getters/setters or mapping setup.
 
 ```xml
 <resultMap id="customerMap"
@@ -229,13 +229,13 @@ Giả sử `OrderRow` có các property `id`, `tenantId`, `orderCode` và `custo
 </select>
 ```
 
-Composite column truyền cả tenant và ID cho nested select. Các statement nằm trong namespace mapper phù hợp; phương thức `findOrders` nhận tên tham số `@Param("tenantId")`.
+The composite column passes both tenant and ID to the nested select. Statements sit in the matching mapper namespace; method `findOrders` declares `@Param("tenantId")`.
 
-Fixture cần dùng cấu hình lazy loading và proxy backend của dự án. Khi đo hành vi tải từng thuộc tính, cấu hình `aggressiveLazyLoading` cùng danh sách `lazyLoadTriggerMethods` phải được xác định rõ. Không giả định mọi getter hoặc `toString()` có cùng tác động ở mọi cấu hình.
+The fixture must use the project's lazy-loading settings and proxy factory. When testing per-property loading, explicitly pin `aggressiveLazyLoading` and `lazyLoadTriggerMethods`. Never assume every getter or `toString()` has identical effects under every configuration.
 
-## 7. Đo riêng lúc đọc danh sách và lúc truy cập quan hệ
+## 7. Measure list loading separately from relationship access
 
-Với cấu hình tải lười như mục tiêu của ví dụ, session mới và ba khách hàng khác nhau:
+With lazy loading configured as intended, a fresh session, and three distinct customers:
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
@@ -265,15 +265,15 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Ví dụ dùng JUnit assertion, `SqlSession` của MyBatis và `List` của Java. Tên theo thứ tự dựa trên fixture cùng `ORDER BY id` đã xác định.
+The example uses JUnit assertions, MyBatis `SqlSession`, and Java `List`. Ordered names follow the fixture and explicit `ORDER BY id`.
 
-Kết quả cho thấy một truy vấn gốc và ba truy vấn tải quan hệ. Lần truy cập lặp lại không phát sinh query trong tình huống đã tải đó. Không dùng kết quả 0 của lần truy cập lặp để kết luận kiến trúc không có N+1.
+Results show one root query and three relationship-loading queries. Repeated access triggers zero queries once loaded. Never use the 0 count from repeated access to claim the design has no N+1.
 
-Nếu `fetchType="eager"`, các truy vấn phụ có thể xảy ra ngay trong cửa sổ đầu tiên. Đổi tải lười sang eager không tự đổi chiến lược thành một truy vấn join.
+With `fetchType="eager"`, extra queries may execute inside the first window. Switching from lazy to eager does not turn the strategy into a single join query.
 
-## 8. Kiểm tra serializer và truy cập ngoài tầng lưu trữ
+## 8. Test serializers and access outside the persistence layer
 
-Một use case có thể chỉ trả object từ mapper rồi serializer mới gọi `getCustomer()`. Để bảo vệ ranh giới đó, đo đúng hành động serialize bằng serializer đã cấu hình cho ứng dụng:
+A use case may return objects from a mapper and only hit `getCustomer()` during serialization. To guard that boundary, measure the exact serialization step using the application's configured serializer:
 
 ```java
 var serialized = counter.measure(
@@ -283,15 +283,15 @@ var serialized = counter.measure(
 assertEquals(0, serialized.queryCount());
 ```
 
-Kỳ vọng bằng 0 chỉ hợp lý nếu thiết kế yêu cầu dữ liệu đã được tải hoặc đã chuyển sang DTO đầy đủ trước đó. Nếu đang kiểm tra để làm lộ lỗi của object còn lazy, test có thể thấy số lớn hơn 0 và cần sửa cách chuẩn bị response.
+Expecting 0 makes sense only when the design requires data to be preloaded or already mapped to a complete DTO. If testing to expose uninitialized lazy objects, the count can exceed 0 and indicates response preparation needs fixing.
 
-Với MyBatis, không nên giả định đóng session luôn làm mọi getter lazy ném lỗi giống một cơ chế ORM khác. Tùy cấu hình và trạng thái loader, MyBatis có thể tìm cách tạo executor để tải sau đó. Vì vậy, test cần quan sát số truy vấn, dữ liệu và vòng đời kết nối thực tế thay vì chỉ chờ một loại exception.
+With MyBatis, do not assume closing a session always causes every lazy getter to throw an exception like some other ORMs. Depending on settings and loader state, MyBatis may attempt to obtain an executor to load later. Therefore, observe query counts, data, and actual connection lifecycles rather than expecting one exception type.
 
-DTO được tạo tường minh trong service giúp quyết định dữ liệu nào cần tải trước khi ra ngoài. Sau đó serialize DTO trong cửa sổ đo để chứng minh không còn truy vấn phụ.
+Building an explicit DTO in the service decides what data must load before leaving the boundary. Then serializing that DTO inside the measurement window proves zero extra queries occur.
 
-## 9. Join là một hướng sửa, cần assert cả dữ liệu
+## 9. Joining is one fix; assert both counts and data
 
-Có thể thay nested select bằng join:
+You can replace the nested select with a join:
 
 ```sql
 SELECT o.id AS order_id,
@@ -307,7 +307,7 @@ WHERE o.tenant_id = ?
 ORDER BY o.id
 ```
 
-Mapping quan hệ dùng lại `customerMap` theo prefix:
+The association reuses `customerMap` via a prefix:
 
 ```xml
 <resultMap id="orderWithCustomerJoinMap"
@@ -321,9 +321,9 @@ Mapping quan hệ dùng lại `customerMap` theo prefix:
 </resultMap>
 ```
 
-`customerMap` dùng các cột gốc `id`, `display_name`; prefix khiến nó tìm `customer_id`, `customer_display_name` trong kết quả join.
+`customerMap` uses base columns `id`, `display_name`; the prefix maps them to `customer_id`, `customer_display_name` in the join result.
 
-Test nên đo toàn bộ đọc và duyệt quan hệ:
+Tests should measure both reading and traversing the relationship:
 
 ```java
 var measured = counter.measure(() -> {
@@ -340,161 +340,161 @@ assertEquals(
 );
 ```
 
-Không chỉ giảm assertion query xuống 1 mà bỏ assertion dữ liệu. Một mapping thiếu quan hệ cũng có thể làm số query thấp hơn nhưng kết quả sai.
+Do not reduce the query assertion to 1 while dropping data assertions. A missing relationship mapping also lowers query count while returning wrong results.
 
-Với collection một-nhiều, join có thể nhân dòng và ảnh hưởng phân trang hoặc độ rộng dữ liệu. Khi đó cần một chiến lược phù hợp hơn với use case, không coi join là lời giải duy nhất.
+For one-to-many collections, joins can multiply rows and affect pagination or row width. Pick a strategy suited to the use case rather than treating joins as the only solution.
 
-## 10. Tải theo tập là một hướng sửa khác
+## 10. Batch/set loading is another fix
 
-Một chiến lược thường dùng:
+A common pattern:
 
-1. Đọc trang đơn hàng.
-2. Thu thập tập ID khách hàng khác nhau trong trang.
-3. Đọc toàn bộ khách hàng bằng một truy vấn theo tập, có điều kiện tenant.
-4. Ghép trong bộ nhớ và tạo DTO.
+1. Read a page of orders.
+2. Collect distinct customer IDs from the page.
+3. Load all customers in one set query scoped by tenant.
+4. Stitch them together in memory and build DTOs.
 
-Với tập không rỗng nằm trong giới hạn một statement:
+For a non-empty set fitting within one statement limit:
 
 ```text
 Q(N) = 2
 ```
 
-Nếu tập cần chia lô, ngân sách là một truy vấn gốc cộng số lô thực sự cần thiết. Phải tính giới hạn collection và tham số, không chuyển N+1 thành một SQL vô hạn.
+If the set requires chunking, the budget is one root query plus the number of chunks actually needed. Account for collection and parameter limits rather than turning N+1 into unbounded SQL.
 
-Test cần xác nhận:
+Tests should verify:
 
-- ID được loại trùng theo thiết kế.
-- Trường hợp danh sách gốc rỗng không thực hiện truy vấn phụ vô ích.
-- Mọi đơn hàng nhận đúng khách hàng.
-- Dữ liệu tenant khác không bị ghép vào.
-- Thứ tự kết quả gốc được giữ theo hợp đồng.
+- IDs are deduplicated as designed.
+- An empty root list executes no useless secondary query.
+- Every order receives the right customer.
+- Other-tenant data is never stitched in.
+- Original root ordering is preserved per contract.
 
-Một ngân sách hai truy vấn có thể hợp lý hơn một join rất rộng. Số truy vấn là một chỉ báo hành vi, không phải thước đo duy nhất của hiệu năng.
+A two-query budget can be cleaner than a very wide join. Query count is a behavioral indicator, not the sole metric of performance.
 
-## 11. Kiểm tra sự tăng trưởng theo kích thước dữ liệu
+## 11. Test scaling across data sizes
 
-Một fixture chỉ có một đơn hàng khó phân biệt một thiết kế tốt với N+1. Có thể chạy các kích thước nhỏ nhưng đủ khác nhau, chẳng hạn N bằng 1, 3 và 10, với các khóa quan hệ khác nhau.
+A fixture with a single order cannot easily tell a good design apart from N+1. Run small but distinct sizes, such as N equals 1, 3, and 10, with distinct foreign keys.
 
-| Chiến lược trong phạm vi ví dụ | Dạng số truy vấn dự kiến |
+| Strategy within example scope | Expected query-count formula |
 |---|---|
-| Nested select cho từng khách hàng khác nhau | `1 + N` |
-| Join một lần | `1` |
-| Tải gốc rồi tải một tập khách hàng | `2` khi tập không rỗng và chưa cần chia lô |
-| Tải theo tập có chia lô | `1 + số lô` |
+| Nested select per distinct customer | `1 + N` |
+| Single join | `1` |
+| Load roots then load one customer set | `2` when non-empty and unchunked |
+| Chunked set loading | `1 + chunks` |
 
-Không cần tạo hàng chục nghìn dòng chỉ để phát hiện một xu hướng tuyến tính. Chọn dữ liệu nhỏ, có ý nghĩa và các trường hợp biên theo hợp đồng.
+You do not need tens of thousands of rows to spot linear growth. Pick small, meaningful data and contract edge cases.
 
-Exact count phù hợp khi chiến lược query là một phần rõ của thiết kế. Một giới hạn trên cũng có thể hữu ích cho use case có một số nhánh hợp lệ, nhưng không nên đặt trần rất cao chỉ để test luôn thành công.
+Exact counts fit when query strategy is an explicit design contract. An upper bound can also help for use cases with valid branches, but never set a huge ceiling just so tests always pass.
 
-## 12. Cache có thể che hoặc thay đổi kết quả
+## 12. Caching can mask or alter measurements
 
-Trước cửa sổ đo cần xác định trạng thái cache:
+Before the measurement window, determine cache state:
 
-- Session có mới không?
-- Query đã từng được chạy trong session chưa?
-- Mapper có cache cấp hai không?
-- Fixture seed và các test trước có thể làm nóng cache không?
-- Cấu hình local cache có giống phạm vi cần kiểm chứng không?
+- Is the session fresh?
+- Has the query already run in this session?
+- Does the mapper enable second-level cache?
+- Could fixture seeding or prior tests have warmed the cache?
+- Does local-cache scope match the scope under verification?
 
-Một test N+1 đầu tiên thường nên dùng dữ liệu và trạng thái cache xác định để làm lộ các truy vấn phụ. Sau đó có thể bổ sung test riêng cho hành vi cache nếu đó là một phần hợp đồng.
+An initial N+1 test should usually run with deterministic data and cache state so secondary queries show up clearly. You can then add separate caching tests if caching is part of the contract.
 
-Không tắt cache tùy tiện rồi gọi kết quả là hành vi đầy đủ của ứng dụng. Ngược lại, không để cache nóng ngẫu nhiên khiến một thiết kế tải từng dòng trông như không cần truy vấn.
+Do not disable caching arbitrarily and claim the result represents full application behavior. Conversely, never let an accidentally warm cache make a row-by-row loading design appear query-free.
 
-Clear cache cục bộ không tự đồng nghĩa xóa mọi cache cấp hai. Chọn đúng cơ chế hoặc cấu hình fixture theo phạm vi, rồi ghi rõ giả định của số đo.
+Clearing local cache does not automatically clear second-level caches. Pick the right mechanism or fixture setup for your scope and document measurement assumptions.
 
-## 13. Những thao tác nhỏ có thể kích hoạt tải
+## 13. Small operations can trigger loading
 
-Khi cấu hình lazy loading cho phép, các thao tác sau có thể truy cập hoặc kích hoạt dữ liệu chưa tải:
+When lazy loading is enabled, the following can access or trigger unloaded data:
 
-- Getter quan hệ.
-- Serializer JSON duyệt property.
-- `toString()` hoặc log cả object.
-- `equals()`/`hashCode()` theo cách proxy và trigger method được cấu hình.
-- Debugger tự hiển thị property.
-- Assertion hoặc thư viện so sánh sâu duyệt toàn bộ object graph.
+- Relationship getters.
+- JSON serializers traversing properties.
+- `toString()` or logging whole objects.
+- `equals()`/`hashCode()` depending on proxy and trigger-method settings.
+- Debuggers inspecting properties.
+- Assertions or deep-comparison libraries walking the full object graph.
 
-Vì vậy, code của recorder không nên gọi `toString()` trên kết quả hay serialize object để ghi sự kiện. Assertion số lượng nên tách khỏi những assertion duyệt quan hệ ngoài ý muốn.
+Accordingly, recorder code must never call `toString()` on results or serialize objects for logging events. Keep count assertions separate from assertions that accidentally traverse relationships.
 
-Khi cần kiểm tra serializer, đưa nó chủ động vào cửa sổ đo. Khi chỉ kiểm tra mapper trả root object, đừng vô tình dùng một assertion deep comparison khiến test tự tải toàn bộ quan hệ trước khi đo giai đoạn tiếp theo.
+When testing a serializer, include it explicitly inside the measurement window. When testing only that a mapper returns root objects, avoid deep-comparison assertions that load all relationships before the next measurement phase.
 
-## 14. Cursor và stream phải được tiêu thụ trong phạm vi cần đo
+## 14. Cursors and streams must be consumed inside the measured scope
 
-Một phương thức trả cursor có thể chưa đọc toàn bộ dữ liệu tại thời điểm trả về. Nếu use case duyệt cursor rồi truy cập quan hệ, cửa sổ đo cần bao gồm quá trình tiêu thụ và giữ session/connection theo vòng đời phù hợp.
+A method returning a cursor may not have read all rows when it returns. If a use case iterates the cursor and touches relationships, the measurement window must cover consumption and keep the session/connection open through the proper lifecycle.
 
 ```text
-Mở session
+Open session
     |
-Bắt đầu đo
+Start measuring
     |
-Tạo cursor -> duyệt các dòng cần kiểm tra -> truy cập dữ liệu liên quan
+Open cursor -> iterate rows under test -> access related data
     |
-Kết thúc đo
+Stop measuring
     |
-Đóng cursor và session
+Close cursor and session
 ```
 
-Không trả cursor hoặc stream ra khỏi block đã đóng session rồi coi mọi truy vấn sau đó là ngoài phạm vi trách nhiệm của test. Nếu API thực tế làm như vậy, chính vòng đời đó cần được kiểm thử và thiết kế lại khi không phù hợp.
+Do not return a cursor or stream outside a block that already closed the session and treat later queries as out of test scope. If production code actually does that, that lifecycle itself needs testing and redesign when broken.
 
-Bộ đếm trong bài có signature `queryCursor`, nhưng vẫn không thay thế kiểm tra tài nguyên được đóng đúng.
+The counter in this article includes `queryCursor`, yet still does not replace verifying proper resource closing.
 
-## 15. Tích hợp Spring Boot và nhiều datasource
+## 15. Spring Boot integration and multiple datasources
 
-Nếu mapper được inject từ Spring, interceptor phải thuộc chính `SqlSessionFactory` mà mapper đó sử dụng. Với nhiều datasource/factory, thêm một recorder vào factory khác sẽ tạo số 0 không có ý nghĩa.
+When mappers are injected by Spring, the interceptor must belong to the exact `SqlSessionFactory` used by that mapper. With multiple datasources/factories, adding a recorder to the wrong factory yields meaningless zeros.
 
-Cũng cần xác định transaction của test có làm session hoặc cache được tái sử dụng lâu hơn use case thật không. Một outer transaction của framework có thể thay đổi phạm vi quan sát.
+Also check whether test transactions keep sessions or caches alive longer than the real use case. An outer framework transaction can alter the observation boundary.
 
-Với bất đồng bộ hoặc nhiều thread, mẫu `ThreadLocal` đơn giản không ghi nhận công việc chạy ngoài thread đo. Cần một recorder có correlation rõ theo use case hoặc test các luồng trong phạm vi mà bộ đếm chứng minh được. Không đổi sang bộ đếm toàn cục rồi chấp nhận nhiễu từ các test khác.
+For async or multi-threaded flows, a simple `ThreadLocal` pattern misses work running off the measured thread. Use a recorder with explicit use-case correlation or test threads within scopes the counter covers. Never switch to a global counter and tolerate cross-test noise.
 
-## 16. Ma trận kiểm thử có thể áp dụng
+## 16. Practical test matrix
 
-| Tình huống | Assertion chính |
+| Scenario | Key assertions |
 |---|---|
-| Root query chưa duyệt quan hệ | Đúng số truy vấn gốc và số root |
-| Duyệt quan hệ lần đầu | Query phụ theo chiến lược đã chọn |
-| Duyệt lại dữ liệu đã tải | Không query lại ngoài hợp đồng |
-| Serialize DTO hoàn chỉnh | Không phát sinh query |
-| Serialize object còn lazy | Phát hiện query ngoài ý muốn theo thiết kế test |
-| Nhiều khóa quan hệ khác nhau | Không bị cache khóa lặp che N+1 |
-| Một khóa quan hệ dùng chung | Hành vi tái sử dụng/cache đúng phạm vi |
-| Danh sách gốc rỗng | Không thực hiện bước tải tập vô ích |
-| N tăng | Số query không tăng tuyến tính nếu thiết kế yêu cầu số cố định |
-| Cursor/stream | Đo cả tiêu thụ và đóng tài nguyên đúng |
-| Nhiều factory | Recorder gắn đúng đường truy cập |
+| Root query before traversing relationships | Exact root query count and root count |
+| First traversal of relationships | Secondary queries match chosen strategy |
+| Re-reading already loaded data | No unexpected re-querying |
+| Serializing complete DTO | Zero queries triggered |
+| Serializing uninitialized lazy object | Exposes unintended queries per test design |
+| Multiple distinct relation keys | Repeated-key cache cannot mask N+1 |
+| One shared relation key | Reuse/caching behaves within scope |
+| Empty root list | No wasted set-loading query runs |
+| Increasing N | Query count does not grow linearly when constant count is designed |
+| Cursor/stream | Measures full consumption and proper resource close |
+| Multiple factories | Recorder attached to the right access path |
 
-## 17. Những cách đo dễ làm test xanh giả
+## 17. Measurement mistakes that produce false greens
 
-- Đếm số lần gọi mapper gốc và bỏ qua nested select.
-- Chỉ đếm `prepare`, bỏ sót statement được reuse.
-- Chỉ đếm JDBC `executeQuery` dù đường thực thi dùng `execute`.
-- Để fixture rỗng rồi assert query count thấp.
-- Dùng một khách hàng chung cho toàn bộ dữ liệu và không kiểm tra tập khóa khác nhau.
-- Bắt đầu đo sau khi assertion đã kích hoạt lazy loading.
-- Đóng cửa sổ đo trước khi serializer hoặc cursor làm việc.
-- Để cache từ test trước quyết định ngẫu nhiên kết quả.
-- Dùng bộ đếm của factory khác với mapper.
-- Dùng `ThreadLocal` nhưng bỏ qua công việc chạy ở thread khác.
+- Counting only root mapper calls while ignoring nested selects.
+- Counting only `prepare`, missing reused statements.
+- Counting only JDBC `executeQuery` when execution uses `execute`.
+- Using an empty fixture and asserting a low query count.
+- Assigning one customer to all orders and skipping distinct keys.
+- Starting measurement after an assertion already triggered lazy loading.
+- Closing the measurement window before serialization or cursor consumption runs.
+- Letting warm cache from a prior test skew results randomly.
+- Attaching the counter to a different factory from the mapper's.
+- Using `ThreadLocal` while ignoring work executed on another thread.
 
-Khi số đếm bất thường, trước hết kiểm tra tầng đo và cửa sổ đo. Không tăng ngân sách query để bỏ qua một sự khác biệt chưa được giải thích.
+When counts look odd, inspect the measurement layer and window first. Never raise the query budget just to ignore an unexplained discrepancy.
 
-## 18. Chọn hợp đồng truy vấn cho use case
+## 18. Define a query contract for the use case
 
-Một hợp đồng hữu ích có thể là:
+A useful contract looks like:
 
 ```text
-Use case: đọc một trang đơn hàng cùng tên khách hàng
+Use case: read one page of orders with customer names
 
-Dữ liệu đúng:
-- Đủ đơn hàng của tenant theo thứ tự đã xác định.
-- Mỗi đơn hàng có đúng tên khách hàng.
+Correctness:
+- All tenant orders in defined order.
+- Each order carries the exact customer name.
 
-Hành vi truy vấn:
-- Tối đa hai truy vấn khi tập khách hàng nằm trong một lô.
-- Không query khi serialize DTO.
-- Trường hợp danh sách rỗng chỉ cần truy vấn gốc.
+Query behavior:
+- At most two queries when customer set fits in one chunk.
+- Zero queries during DTO serialization.
+- Empty list case runs only the root query.
 
-Giả định đo:
-- Session/cache ở trạng thái xác định.
-- Toàn bộ use case chạy trên thread được recorder quan sát.
+Measurement assumptions:
+- Deterministic session/cache state.
+- Entire use case executes on threads observed by the recorder.
 ```
 
-Kiểm thử số truy vấn có giá trị khi đi cùng assertion dữ liệu và ranh giới thực thi rõ. Với MyBatis, hãy quan sát cả lúc mapper chạy lẫn lúc quan hệ được sử dụng; đó là cách phân biệt một chiến lược tải có chủ đích với N+1 hoặc tải lười bị đẩy sang thời điểm ứng dụng không mong muốn.
+Query-count testing is valuable when paired with data assertions and clear execution boundaries. With MyBatis, observe both when the mapper runs and when relationships are consumed—that is how you distinguish an intentional loading strategy from N+1 or lazy loading pushed into an unintended point in the application.

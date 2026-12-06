@@ -1,23 +1,23 @@
-# Quản lý dispose, onClose và đóng ứng dụng đúng cách
+# Managing dispose, onClose, and Proper Application Shutdown
 
-Một ứng dụng RSocket không chỉ cần mở kết nối và gửi request; nó còn phải quản lý vòng đời của socket, server listener và các tài nguyên liên quan. Nếu không dispose đúng lúc, kết nối có thể tiếp tục giữ event loop, buffer, subscription hoặc socket transport sau khi phần nghiệp vụ đã dừng. Ngược lại, đóng socket quá sớm có thể làm request đang xử lý bị hủy và khiến client không biết kết quả cuối cùng.
+An RSocket application must not only open connections and send requests; it must also manage the lifecycles of sockets, server listeners, and related resources. Without disposing at the right time, connections may continue holding event loops, buffers, subscriptions, or transport sockets after business components have stopped. Conversely, closing sockets too early can cancel in-flight requests and leave clients uncertain of final outcomes.
 
-Trong RSocket Java, `dispose()` dùng để chủ động đóng một RSocket hoặc tài nguyên transport có hỗ trợ lifecycle; `onClose()` cung cấp tín hiệu reactive khi tài nguyên đã đóng. Hai API này bổ sung cho nhau: một API khởi tạo hành động đóng, API kia cho phép quan sát thời điểm kết thúc. Chúng không thay thế việc quản lý vòng đời request/stream và cũng không tự triển khai quy trình graceful shutdown cho toàn bộ nghiệp vụ.
+In RSocket Java, `dispose()` actively closes an RSocket or lifecycle-aware transport resource; `onClose()` provides a reactive signal when the resource has closed. These two APIs complement each other: one initiates closing, while the other lets you observe when termination happens. They do not replace request/stream lifecycle management, nor do they automatically implement graceful shutdown for the entire business application.
 
-## 1. Các lớp vòng đời trong một ứng dụng RSocket
+## 1. Lifecycle Layers in an RSocket Application
 
-Một ứng dụng realtime có nhiều tài nguyên với vòng đời khác nhau:
+A realtime application has multiple resources with distinct lifecycles:
 
-| Tài nguyên | Phạm vi | Cách kết thúc thường gặp |
+| Resource | Scope | Typical termination |
 |---|---|---|
-| Application context | Toàn bộ tiến trình Spring Boot | Context shutdown hoặc JVM shutdown |
-| Server listener | Cổng TCP/WebSocket nhận kết nối mới | Dispose/close server binding |
-| RSocket connection | Một phiên giữa client và server | `RSocket.dispose()` hoặc transport đóng |
-| Interaction stream | Một request-response, stream hoặc channel | Complete, error hoặc cancel |
-| Publisher/subscription | Một pipeline reactive | Complete, error hoặc cancel subscription |
-| Tài nguyên phụ | Buffer, file, timer, connection pool, scheduler | Release/close/dispose theo owner |
+| Application context | Entire Spring Boot process | Context shutdown or JVM shutdown |
+| Server listener | TCP/WebSocket port accepting new connections | Dispose/close server binding |
+| RSocket connection | One session between client and server | `RSocket.dispose()` or transport closed |
+| Interaction stream | One request-response, stream, or channel | Complete, error, or cancel |
+| Publisher/subscription | One reactive pipeline | Complete, error, or cancel subscription |
+| Auxiliary resources | Buffers, files, timers, connection pools, schedulers | Release/close/dispose by owner |
 
-Không nên xem các lớp này là một đối tượng duy nhất. Một request có thể hoàn tất trong khi connection vẫn được giữ để phục vụ request tiếp theo. Một connection có thể đóng trong khi application context vẫn tiếp tục chạy. Khi server listener ngừng nhận kết nối mới, các session hiện tại có thể cần thêm thời gian để hoàn tất hoặc được đóng theo chính sách của transport.
+Do not treat these layers as a single object. A request can complete while the connection remains open to serve subsequent requests. A connection can close while the application context keeps running. When the server listener stops accepting new connections, existing sessions may need extra time to finish or be closed according to transport policy.
 
 ```mermaid
 flowchart TD
@@ -31,19 +31,19 @@ flowchart TD
     G --> I[Reactive subscriptions]
 ```
 
-Thiết kế tốt phải xác định ai sở hữu mỗi tài nguyên, ai có trách nhiệm đóng nó và tài nguyên nào cần kết thúc trước tài nguyên nào.
+Good design clearly identifies who owns each resource, who is responsible for closing it, and which resources must terminate before others.
 
-## 2. `dispose()` và `onClose()` khác nhau thế nào?
+## 2. How Do `dispose()` and `onClose()` Differ?
 
-Trong RSocket Java, hai thao tác có ý nghĩa khác nhau:
+In RSocket Java, these two operations have distinct meanings:
 
-- **`dispose()`** yêu cầu tài nguyên được đóng. Với một RSocket connection, thao tác này chủ động kết thúc socket và các tương tác gắn với connection đó theo hành vi của implementation.
-- **`onClose()`** trả về `Mono<Void>` đại diện cho tín hiệu đóng của tài nguyên. Có thể subscribe hoặc chờ tín hiệu này để thực hiện cleanup tiếp theo hay ghi nhận trạng thái.
-- **`isDisposed()`** cho biết tài nguyên đã ở trạng thái disposed hay chưa, nếu đối tượng cụ thể cung cấp API này qua contract `Disposable`.
+- **`dispose()`** requests that the resource be closed. For an RSocket connection, this actively terminates the socket and interactions bound to that connection according to implementation behavior.
+- **`onClose()`** returns a `Mono<Void>` representing the resource's close signal. You can subscribe to or await this signal to perform follow-up cleanup or record state.
+- **`isDisposed()`** indicates whether the resource is already in a disposed state, if the specific object exposes this API via the `Disposable` contract.
 
-`onClose()` không phải là callback cho từng request. Nó theo dõi vòng đời của socket hoặc server binding. Muốn theo dõi một request, hãy quan sát `Mono`/`Flux` của request đó bằng `doOnSuccess`, `doOnError`, `doFinally` hoặc cơ chế tracing tương ứng.
+`onClose()` is not a per-request callback. It tracks the lifecycle of a socket or server binding. To track an individual request, observe that request's `Mono`/`Flux` with `doOnSuccess`, `doOnError`, `doFinally`, or corresponding tracing mechanisms.
 
-Ví dụ với một RSocket client đã kết nối:
+Example with a connected RSocket client:
 
 ```java
 import io.rsocket.RSocket;
@@ -58,21 +58,21 @@ socket.onClose()
     .doFinally(signal -> log.info("RSocket connection closed: {}", signal))
     .subscribe();
 
-// Khi component sở hữu socket cần dừng:
+// When the component owning the socket needs to stop:
 socket.dispose();
 ```
 
-Ví dụ trên dùng `.block()` tại ranh giới khởi tạo của chương trình minh họa. Trong đường xử lý request reactive, không gọi `block()` để đợi connection đóng. Hãy giữ `onClose()` như một publisher và kết hợp nó với lifecycle của ứng dụng.
+The example above uses `.block()` at the startup boundary of an illustrative program. Inside reactive request paths, never call `block()` to wait for a connection to close. Keep `onClose()` as a publisher and compose it into the application lifecycle.
 
-`dispose()` là hành động đóng do owner chủ động gọi. `onClose()` là tín hiệu để biết quá trình đóng đã xảy ra. Chỉ gọi `onClose()` mà không có cơ chế nào đóng tài nguyên sẽ không tự giải phóng socket.
+`dispose()` is an active close action invoked by the owner. `onClose()` is the signal notifying that closing has occurred. Calling `onClose()` alone without any mechanism closing the resource will not free the socket by itself.
 
-## 3. Quản lý vòng đời RSocket client
+## 3. Managing the RSocket Client Lifecycle
 
-Khi client kết nối đến server, đối tượng `RSocket` đại diện cho connection logic và được dùng để gọi `requestResponse`, `requestStream`, `requestChannel`, `fireAndForget` hoặc `metadataPush`. Component tạo connection nên giữ quyền sở hữu đối tượng đó và dispose khi component không còn cần nó.
+When a client connects to a server, the `RSocket` object represents the logical connection and is used to invoke `requestResponse`, `requestStream`, `requestChannel`, `fireAndForget`, or `metadataPush`. The component that creates the connection should retain ownership of that object and dispose it when no longer needed.
 
-Một nguyên tắc quan trọng là không tạo một RSocket connection mới cho từng request nếu ứng dụng có thể tái sử dụng connection. Tạo và đóng connection liên tục gây thêm handshake, cấp phát transport và tải cho server. Thay vào đó, quản lý connection ở phạm vi phù hợp, theo dõi `onClose()` để phát hiện connection kết thúc và thực hiện reconnect theo chính sách.
+An important principle is not creating a new RSocket connection per request when the application can reuse connections. Repeatedly creating and closing connections adds handshakes, transport allocations, and server load. Instead, manage connections at an appropriate scope, observe `onClose()` to detect connection termination, and perform reconnects per policy.
 
-Ví dụ component quản lý một client socket:
+Example component managing a client socket:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -100,13 +100,13 @@ public class RemoteRSocketClient {
 }
 ```
 
-Đây là ví dụ về ownership; factory tạo `RSocket` phải cung cấp cùng instance cho component và bảo đảm chỉ một lifecycle owner chịu trách nhiệm dispose. Nếu nhiều service dùng chung socket, không để từng service tự đóng connection khi bản thân service dừng. Đặt quyền đóng ở bean quản lý connection hoặc một owner cấp cao hơn.
+This is an ownership example; the factory creating `RSocket` must supply the same instance to the component and ensure only one lifecycle owner is responsible for disposing it. If multiple services share a socket, do not let each service close the connection when that individual service stops. Place close ownership in the connection-managing bean or a higher-level owner.
 
-Trong ứng dụng reactive, method `getStatus` trả về `Mono` và không block. Việc dispose socket chỉ diễn ra khi application context kết thúc hoặc owner quyết định đóng connection. Nếu cần reconnect, component phải thay thế connection theo một cơ chế đồng bộ trạng thái rõ ràng, tránh nhiều thread cùng tạo socket mới và rò rỉ instance cũ.
+In reactive applications, the `getStatus` method returns a `Mono` and does not block. Disposing the socket occurs only when the application context shuts down or the owner decides to close the connection. If reconnection is needed, the component must swap connections using a clear state-synchronization mechanism, avoiding multiple threads creating new sockets simultaneously and leaking old instances.
 
-## 4. Theo dõi `onClose()` để biết connection đã kết thúc
+## 4. Observing `onClose()` to Know When a Connection Has Ended
 
-Có thể đăng ký một observer cho `onClose()` ngay sau khi connection được tạo:
+You can register an observer on `onClose()` right after a connection is created:
 
 ```java
 socket.onClose()
@@ -116,17 +116,17 @@ socket.onClose()
     .subscribe();
 ```
 
-Observer này có thể cập nhật registry, metric hoặc trạng thái reconnect. Tuy nhiên, không nên chỉ dựa vào `onClose()` để biết nguyên nhân mạng bị gián đoạn. Hãy kết hợp lỗi transport, keepalive timeout, trạng thái application và metric của transport để phân loại nguyên nhân.
+This observer can update registries, metrics, or reconnect state. However, do not rely solely on `onClose()` to diagnose why the network dropped. Combine transport errors, keepalive timeouts, application status, and transport metrics to categorize causes.
 
-`onClose()` cũng không đồng nghĩa mọi request trước đó đã được xử lý thành công. Khi connection kết thúc đột ngột, request đang chờ có thể có kết quả chưa xác định. Với command có tác dụng phụ, dùng operation ID/idempotency key để tra cứu hoặc gửi lại an toàn theo contract nghiệp vụ.
+`onClose()` also does not imply all prior requests succeeded. When a connection drops abruptly, pending requests may have indeterminate outcomes. For commands with side effects, use operation IDs/idempotency keys to query or safely resend per the business contract.
 
-Không đăng ký observer lặp lại mỗi lần gọi request. Mỗi connection chỉ cần một observer lifecycle; các request riêng có observer riêng nếu cần đo thời gian hoặc xử lý lỗi.
+Do not register repeated observers on every request call. Each connection needs only one lifecycle observer; individual requests can have their own observers if timing or error handling is needed.
 
-## 5. Quản lý vòng đời server binding
+## 5. Managing the Server Binding Lifecycle
 
-RSocket server thường được bind vào một transport như TCP hoặc WebSocket. Lệnh bind trả về một publisher tạo server binding; sau khi bind thành công, binding giữ listener hoạt động và cung cấp lifecycle handle để đóng server.
+An RSocket server is typically bound to a transport such as TCP or WebSocket. The bind call returns a publisher producing a server binding; once bound, the binding keeps the listener active and provides a lifecycle handle to shut down the server.
 
-Ví dụ server độc lập dùng RSocket Java với TCP:
+Example standalone server using RSocket Java over TCP:
 
 ```java
 import io.rsocket.core.RSocketServer;
@@ -148,23 +148,23 @@ try {
 }
 ```
 
-Đoạn mã phù hợp cho chương trình standalone cần giữ tiến trình sống trong khi server binding hoạt động. `bind(...)` chỉ tạo listener khi publisher được subscribe; `.block()` ở đây là ranh giới bootstrap imperative. `onClose().block()` giữ main thread chờ server kết thúc. Khi ứng dụng có tín hiệu dừng, binding được dispose và `finally` bảo đảm cleanup.
+This snippet fits standalone programs that must keep the process alive while the server binding is active. `bind(...)` creates the listener only when the publisher is subscribed; `.block()` here sits at the imperative bootstrap boundary. `onClose().block()` keeps the main thread waiting until the server finishes. When the application receives a shutdown signal, the binding is disposed and `finally` ensures cleanup.
 
-Trong ứng dụng Spring Boot, thông thường không cần tự viết vòng lặp chờ như trên. Hãy để auto-configuration và `ApplicationContext` quản lý server listener. Nếu tự tạo server binding trong một bean, bean đó phải có lifecycle callback đóng binding khi context dừng. Không tạo thêm một server thủ công trên cùng cổng với server mà Spring Boot đã cấu hình.
+In Spring Boot applications, you normally do not write such a wait loop manually. Let auto-configuration and `ApplicationContext` manage the server listener. If you manually create a server binding inside a bean, that bean must have a lifecycle callback closing the binding when the context stops. Do not manually spin up another server on the same port already configured by Spring Boot.
 
-Server listener và các connection đã được chấp nhận có thể có chính sách shutdown khác nhau tùy transport implementation. Hãy kiểm tra contract của binding đang dùng và kiểm thử xem dispose listener có đóng các connection con ngay hay chỉ ngừng nhận kết nối mới. Nếu cần drain request, thực hiện ở tầng ứng dụng trước khi dispose binding.
+The server listener and already-accepted connections may have different shutdown behaviors depending on the transport implementation. Check the contract of your binding and test whether disposing the listener closes child connections immediately or only stops accepting new connections. If request draining is needed, perform it at the application layer before disposing the binding.
 
-## 6. Đóng ứng dụng theo thứ tự
+## 6. Shutting Down the Application in Order
 
-Một quy trình shutdown có kiểm soát thường có các giai đoạn:
+A controlled shutdown process typically has these phases:
 
-1. **Ngừng nhận việc mới:** đánh dấu instance không còn sẵn sàng, ngừng nhận kết nối hoặc request mới theo cơ chế deployment và server.
-2. **Ngừng tạo request mới:** client nội bộ dừng phát sinh request, job scheduler ngừng kích hoạt công việc mới.
-3. **Drain công việc đang chạy:** cho request/stream có thời gian hoàn tất trong một khoảng giới hạn.
-4. **Hủy phần còn lại:** khi hết thời hạn drain, cancel các tác vụ còn lại theo chính sách.
-5. **Dispose connection và server binding:** đóng các socket do ứng dụng sở hữu.
-6. **Đóng tài nguyên phụ:** scheduler, timer, pool, file và executor do ứng dụng tự tạo.
-7. **Kết thúc application context:** để framework hoàn tất các callback shutdown.
+1. **Stop accepting new work:** mark the instance as not ready and stop accepting new connections or requests according to deployment and server mechanisms.
+2. **Stop creating new requests:** internal clients stop issuing requests; job schedulers stop triggering new work.
+3. **Drain in-flight work:** give active requests/streams a bounded window to complete.
+4. **Cancel the remainder:** once the drain deadline expires, cancel remaining tasks per policy.
+5. **Dispose connections and server bindings:** close sockets owned by the application.
+6. **Close auxiliary resources:** application-created schedulers, timers, pools, files, and executors.
+7. **Close the application context:** let the framework complete remaining shutdown callbacks.
 
 ```mermaid
 flowchart TD
@@ -180,27 +180,27 @@ flowchart TD
     I --> J[Close application context]
 ```
 
-Đây là trình tự logic; thứ tự callback cụ thể trong Spring phụ thuộc dependency graph và lifecycle phase. Tài nguyên được tạo bởi bean nào nên được bean đó đóng, hoặc được quản lý bởi một lifecycle owner cấp cao có thứ tự rõ ràng.
+This is a logical sequence; the exact callback order in Spring depends on the dependency graph and lifecycle phases. Resources created by a bean should be closed by that bean, or managed by a higher-level lifecycle owner with explicit ordering.
 
-## 7. Graceful shutdown không đồng nghĩa với dispose
+## 7. Graceful Shutdown Is Not Equivalent to dispose
 
-`dispose()` là thao tác đóng tài nguyên. Nó không tự đảm bảo mọi request đang xử lý được hoàn tất, mọi response đã đến client hay mọi tác dụng phụ đã commit. Nếu dispose ngay khi còn request đang chạy, stream có thể kết thúc bằng lỗi transport hoặc cancellation.
+`dispose()` is a resource-closing action. It does not by itself guarantee that all in-flight requests complete, all responses reach clients, or all side effects commit. Disposing immediately while requests are still running can terminate streams with transport errors or cancellations.
 
-Graceful shutdown là quy trình ở tầng ứng dụng: ngừng nhận việc mới, chờ công việc đang chạy hoàn tất trong giới hạn, rồi mới đóng transport. Với hệ thống realtime, cần xác định riêng chính sách cho từng loại interaction:
+Graceful shutdown is an application-layer process: stop accepting new work, wait for in-flight work to finish within a bounded timeout, and only then close transports. For realtime systems, define policies separately for each interaction type:
 
-| Interaction | Chính sách shutdown có thể áp dụng |
+| Interaction | Applicable shutdown policy |
 |---|---|
-| Request-response đang chạy | Cho hoàn tất trong deadline; nếu quá hạn, client cần xử lý kết quả chưa xác định |
-| Fire-and-forget đã được nhận | Xác định thời điểm server coi việc tiếp nhận là hoàn tất và bảo đảm công việc nền được lưu bền vững nếu cần |
-| Request-stream | Ngừng phát dữ liệu mới, phát complete nếu có thể hoặc hủy theo deadline |
-| Request-channel | Dừng cả hai chiều theo contract, thông báo hoàn tất/lỗi và giải phóng producer/consumer |
-| Background job | Lưu checkpoint hoặc operation state để tiếp tục sau restart |
+| In-flight request-response | Allow completion within deadline; if exceeded, clients must handle indeterminate outcomes |
+| Received fire-and-forget | Define when the server considers intake complete and ensure background work is durably persisted if required |
+| Request-stream | Stop emitting new items, emit complete if possible, or cancel at deadline |
+| Request-channel | Stop both directions per contract, signal completion/error, and release producers/consumers |
+| Background jobs | Save checkpoints or operation state to resume after restart |
 
-Đừng giữ tiến trình sống vô thời hạn chỉ vì một stream không bao giờ hoàn tất. Mỗi stream dài hạn cần có chính sách timeout, cancellation hoặc cách chuyển giao công việc sang một session khác.
+Do not keep a process alive indefinitely just because a stream never completes. Every long-lived stream must have a timeout, cancellation policy, or a way to hand work off to another session.
 
-## 8. Dùng `@PreDestroy` và lifecycle của Spring
+## 8. Using `@PreDestroy` and Spring Lifecycles
 
-Với một resource đồng bộ như `RSocket.dispose()`, `@PreDestroy` là cách đơn giản để đóng khi bean bị hủy:
+For a synchronous resource like `RSocket.dispose()`, `@PreDestroy` is a simple way to close when the bean is destroyed:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -222,82 +222,82 @@ public class RSocketConnectionOwner {
 }
 ```
 
-Nếu shutdown cần nhiều bước bất đồng bộ hoặc phải đợi drain, có thể dùng `SmartLifecycle`, `Lifecycle` hoặc cơ chế graceful shutdown được Spring Boot hỗ trợ. Chọn một nơi quản lý lifecycle duy nhất; không vừa dispose trong `@PreDestroy`, vừa dispose độc lập trong một shutdown hook khác mà không có đồng bộ trạng thái.
+If shutdown requires multiple asynchronous steps or waiting for drain, use `SmartLifecycle`, `Lifecycle`, or Spring Boot's supported graceful shutdown mechanism. Pick a single lifecycle management location; do not dispose in `@PreDestroy` while also independently disposing in a separate shutdown hook without state synchronization.
 
-Một lưu ý về `@PreDestroy`: callback thường là điểm đóng tài nguyên, không phải nơi thực hiện công việc kéo dài không giới hạn. Nếu cần đợi publisher hoàn tất, hãy thiết kế timeout shutdown rõ ràng và bảo đảm nền tảng triển khai cho phép đủ thời gian trước khi gửi SIGKILL hoặc kết thúc process.
+A note on `@PreDestroy`: callbacks are typically resource-closing points, not places for unbounded long-running work. If you must await publisher completion, design an explicit shutdown timeout and ensure the deployment platform grants enough time before sending SIGKILL or terminating the process.
 
-Với server do Spring Boot auto-configure, ưu tiên lifecycle của `ApplicationContext` và cấu hình graceful shutdown mà transport thực sự hỗ trợ. Không mặc định cơ chế graceful shutdown của HTTP server cũng áp dụng cho RSocket TCP/WebSocket server. Kiểm tra đúng transport đang dùng và không tự đóng một binding mà framework sở hữu nếu không có lý do và không nắm rõ quyền sở hữu bean.
+For Spring Boot auto-configured servers, prefer `ApplicationContext` lifecycle and graceful shutdown settings actually supported by the transport. Do not assume HTTP server graceful shutdown settings automatically apply to an RSocket TCP/WebSocket server. Verify the exact transport in use and do not manually close a framework-owned binding without good reason and clear understanding of bean ownership.
 
-## 9. Phân biệt đóng connection với đóng stream
+## 9. Distinguishing Closing a Connection from Closing a Stream
 
-Một connection có thể mang nhiều stream độc lập. Đóng một stream không nên đóng toàn bộ connection nếu protocol và implementation không yêu cầu điều đó.
+A single connection can carry many independent streams. Closing one stream should not close the entire connection unless the protocol and implementation require it.
 
-| Sự kiện | Phạm vi | Ý nghĩa |
+| Event | Scope | Meaning |
 |---|---|---|
-| `COMPLETE` | Stream | Publisher kết thúc bình thường |
-| `ERROR` | Stream hoặc connection tùy stream ID | Kết thúc tương tác với lỗi trong phạm vi tương ứng |
-| `CANCEL` | Stream | Consumer không cần tiếp tục nhận dữ liệu của stream đó |
-| `RSocket.dispose()` | Connection | Đóng socket logic và các stream gắn với connection |
-| Server binding dispose | Listener/transport binding | Dừng server theo contract của transport |
-| Application context close | Toàn ứng dụng | Kích hoạt lifecycle shutdown của các bean |
+| `COMPLETE` | Stream | Publisher finished normally |
+| `ERROR` | Stream or connection depending on stream ID | Interaction terminated with an error in the corresponding scope |
+| `CANCEL` | Stream | Consumer no longer needs data from that stream |
+| `RSocket.dispose()` | Connection | Closes the logical socket and streams bound to that connection |
+| Server binding dispose | Listener/transport binding | Stops the server according to the transport contract |
+| Application context close | Entire application | Triggers bean shutdown lifecycles |
 
-Không gọi `socket.dispose()` chỉ vì một request phát lỗi. Xử lý lỗi ở `Mono`/`Flux` của request đó và giữ connection nếu nó vẫn hoạt động. Ngược lại, khi connection đã disposed, không tiếp tục gửi request qua cùng instance; hãy tạo connection mới theo chính sách reconnect.
+Do not call `socket.dispose()` merely because a single request emits an error. Handle the error on that request's `Mono`/`Flux` and keep the connection if it remains healthy. Conversely, once a connection is disposed, do not continue sending requests through the same instance; create a new connection according to your reconnect policy.
 
-## 10. Tránh rò rỉ tài nguyên
+## 10. Avoiding Resource Leaks
 
-Các lỗi lifecycle phổ biến gồm:
+Common lifecycle mistakes include:
 
-- Tạo RSocket connection mới cho mỗi request rồi quên dispose.
-- Subscribe `onClose()` nhiều lần ở mỗi request và giữ callback không cần thiết.
-- Tạo scheduler hoặc executor riêng nhưng không dispose khi application dừng.
-- Giữ `Payload`, `ByteBuf` hoặc `DataBuffer` sau khi xử lý mà không release theo contract của API.
-- Dùng `subscribe()` fire-and-forget cho tác vụ nền mà không giữ handle để hủy hoặc quan sát lỗi.
-- Không timeout stream dài hạn hoặc không xử lý cancellation khi client rời đi.
-- Đóng connection dùng chung từ một service không phải owner.
+- Creating a new RSocket connection for every request and forgetting to dispose it.
+- Subscribing to `onClose()` repeatedly on every request and retaining unnecessary callbacks.
+- Creating custom schedulers or executors without disposing them when the application stops.
+- Holding `Payload`, `ByteBuf`, or `DataBuffer` after processing without releasing per the API contract.
+- Using fire-and-forget `subscribe()` for background tasks without keeping a handle to cancel or observe errors.
+- Failing to timeout long-lived streams or handle cancellation when clients leave.
+- Closing a shared connection from a service that does not own it.
 
-Khi dùng `Payload` hoặc buffer tham chiếu đếm của Netty, tuân thủ quy tắc ownership của phiên bản thư viện. Không giữ buffer vượt quá vòng đời được phép; nếu API yêu cầu retain/release, phải ghép cặp đúng. Nếu dùng operator reactive, ưu tiên API tích hợp với lifecycle buffer thay vì tự sao chép hoặc giữ reference tùy tiện.
+When using `Payload` or Netty reference-counted buffers, follow the ownership rules of your library version. Do not retain buffers beyond their permitted lifetime; if the API requires retain/release, pair them accurately. When using reactive operators, prefer APIs integrated with buffer lifecycles rather than copying or holding references arbitrarily.
 
-## 11. Quan sát trạng thái đóng và lỗi shutdown
+## 11. Observing Close State and Shutdown Errors
 
-Nên ghi nhận các metric sau:
+Record the following metrics:
 
-- Số server binding đang hoạt động và thời điểm bind/dispose.
-- Số RSocket connection đang mở, thời gian sống và lý do đóng.
-- Số request/stream đang chạy khi shutdown bắt đầu.
-- Thời gian drain và số request phải cancel khi hết deadline.
-- Số lần dispose, reconnect, resume và lỗi transport.
-- Số subscription, scheduler hoặc buffer còn tồn tại sau khi context đã đóng.
+- Active server bindings and bind/dispose timestamps.
+- Open RSocket connections, lifetimes, and close reasons.
+- In-flight requests/streams when shutdown begins.
+- Drain duration and requests cancelled when the deadline expires.
+- Counts of dispose, reconnect, resume, and transport errors.
+- Subscriptions, schedulers, or buffers still alive after the context has closed.
 
-Log nên có connection ID hoặc correlation ID, remote endpoint đã được phép ghi log, lifecycle event và nguyên nhân kết thúc. Không ghi token hoặc payload nhạy cảm. `onClose()` có thể là tín hiệu để cập nhật metric đóng; nguyên nhân chi tiết nên lấy từ lỗi transport hoặc trạng thái đóng mà implementation cung cấp.
+Logs should include connection ID or correlation ID, allowed remote endpoint info, lifecycle events, and termination reasons. Do not log tokens or sensitive payloads. `onClose()` can serve as the signal to update close metrics; detailed causes should come from transport errors or close statuses exposed by the implementation.
 
-## 12. Kiểm thử dispose, onClose và shutdown
+## 12. Testing dispose, onClose, and Shutdown
 
-Kiểm thử lifecycle nên xác minh hành vi thực tế, không chỉ kiểm tra method đã được gọi:
+Lifecycle tests should verify actual behavior, not merely that a method was called:
 
-1. Kết nối client thành công, gọi `dispose()` và xác minh `onClose()` phát tín hiệu hoàn tất.
-2. Server binding được dispose và không còn nhận kết nối mới.
-3. Connection bị đóng bởi peer hoặc transport; observer `onClose()` được kích hoạt theo contract.
-4. Một request lỗi không làm dispose connection dùng chung.
-5. Application context đóng thì các client socket do bean sở hữu được dispose.
-6. Server ngừng nhận việc mới và drain request đang chạy trong deadline.
-7. Request vượt deadline shutdown được cancel hoặc đánh dấu kết quả chưa xác định theo contract.
-8. Scheduler, executor và buffer do ứng dụng tạo được giải phóng.
-9. Nhiều lần gọi shutdown không tạo lỗi hoặc cleanup lặp gây hại.
-10. Reconnect sau shutdown tạo instance mới; instance cũ không còn được sử dụng.
+1. Client connects successfully, calls `dispose()`, and verifies `onClose()` emits a completion signal.
+2. Server binding is disposed and stops accepting new connections.
+3. Connection is closed by peer or transport; the `onClose()` observer is triggered per contract.
+4. A failing request does not dispose a shared connection.
+5. Closing the application context disposes client sockets owned by beans.
+6. Server stops accepting new work and drains in-flight requests within the deadline.
+7. Requests exceeding the shutdown deadline are cancelled or marked indeterminate per contract.
+8. Application-created schedulers, executors, and buffers are released.
+9. Calling shutdown multiple times does not raise errors or cause harmful duplicate cleanup.
+10. Reconnecting after shutdown creates a new instance; the old instance is no longer used.
 
-Có thể dùng `StepVerifier` để kiểm tra publisher `onClose()` hoặc lifecycle signal, và kiểm thử tích hợp với TCP/WebSocket transport để xác minh socket thực sự đóng. Với Spring, tạo và đóng `ApplicationContext` trong test để kiểm tra callback của bean. Với graceful shutdown, đo thời gian drain và xác minh request đang chạy có kết quả phù hợp.
+You can use `StepVerifier` to verify `onClose()` publishers or lifecycle signals, and integration tests with TCP/WebSocket transports to verify sockets actually close. With Spring, create and close an `ApplicationContext` in tests to verify bean callbacks. For graceful shutdown, measure drain time and verify in-flight requests produce expected outcomes.
 
-## 13. Quy tắc thiết kế
+## 13. Design Rules
 
-1. Xác định rõ owner của mỗi RSocket connection và server binding.
-2. Dùng `dispose()` để chủ động đóng resource; dùng `onClose()` để quan sát tín hiệu đóng.
-3. Theo dõi `onClose()` một lần cho mỗi connection, không nhầm nó với lifecycle của từng request.
-4. Tái sử dụng connection trong phạm vi phù hợp; không tạo connection cho từng request nếu không cần.
-5. Trong Spring Boot, để ApplicationContext quản lý resource do framework tạo; resource tự tạo phải có callback shutdown rõ ràng.
-6. Thực hiện drain ở tầng ứng dụng trước khi dispose nếu cần hoàn tất request đang chạy.
-7. Đặt deadline shutdown; không chờ stream vô hạn.
-8. Phân biệt stream complete/error/cancel với connection dispose và application shutdown.
-9. Giải phóng scheduler, buffer và tài nguyên phụ theo đúng ownership.
-10. Kiểm thử đóng bình thường, đóng đột ngột, timeout drain và reconnect sau shutdown.
+1. Clearly define the owner of every RSocket connection and server binding.
+2. Use `dispose()` to actively close resources; use `onClose()` to observe close signals.
+3. Observe `onClose()` once per connection; do not confuse it with per-request lifecycles.
+4. Reuse connections within an appropriate scope; avoid creating connections per request unless necessary.
+5. In Spring Boot, let `ApplicationContext` manage framework-created resources; self-created resources must have explicit shutdown callbacks.
+6. Drain at the application layer before disposing if in-flight requests must finish.
+7. Set a shutdown deadline; never wait on streams forever.
+8. Distinguish stream complete/error/cancel from connection dispose and application shutdown.
+9. Release schedulers, buffers, and auxiliary resources according to ownership.
+10. Test normal shutdown, abrupt closure, drain timeouts, and post-shutdown reconnection.
 
-Quản lý lifecycle đúng giúp RSocket client/server giải phóng tài nguyên có kiểm soát và tránh request bị cắt giữa chừng ngoài dự kiến. `dispose()` thực hiện hành động đóng, `onClose()` cung cấp tín hiệu kết thúc, còn graceful shutdown cần được thiết kế ở cấp ứng dụng để ngừng nhận việc mới, drain công việc đang chạy và đóng transport đúng thời điểm.
+Proper lifecycle management helps RSocket clients and servers release resources cleanly and prevents in-flight requests from being cut off unexpectedly. `dispose()` executes the close action, `onClose()` provides the termination signal, and graceful shutdown must be designed at the application level to stop accepting new work, drain active work, and close transports at the right moment.

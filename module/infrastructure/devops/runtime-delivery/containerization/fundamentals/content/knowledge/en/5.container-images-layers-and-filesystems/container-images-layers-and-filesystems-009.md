@@ -1,19 +1,19 @@
-# Chia sẻ layer giữa nhiều image và cách đọc dung lượng sử dụng
+# Layer Sharing Across Multiple Images and Interpreting Disk Usage
 
-Nhiều container image có thể tham chiếu cùng một filesystem layer. Engine và registry tận dụng định danh nội dung của layer để lưu trữ và truyền dữ liệu dùng chung một lần trong phạm vi kho tương ứng. Vì vậy, tổng dung lượng hiển thị khi cộng kích thước từng image thường lớn hơn dung lượng thực tế mà các image đó chiếm riêng trên đĩa.
+Multiple container images can reference the same filesystem layer. Engines and registries leverage content addressing for layers to store and transfer shared data only once within their respective stores. Consequently, the total size obtained by summing each image's displayed size is often larger than the actual disk space those images uniquely occupy on disk.
 
-Để đọc đúng dung lượng, cần phân biệt kích thước logic của một image, phần layer được chia sẻ, phần layer chỉ thuộc image đó, lớp ghi của container, build cache, volume và dữ liệu log. Các con số này mô tả những vùng lưu trữ khác nhau; không nên cộng hoặc so sánh chúng mà chưa hiểu phạm vi đo.
+To interpret disk usage accurately, distinguish an image's logical size, shared layers, layers unique to that image, container writable layers, build caches, volumes, and log data. These numbers describe different storage areas; do not sum or compare them without understanding the scope of measurement.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers và runtime, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Hiểu cơ chế chia sẻ layer giúp tối ưu dung lượng tải, tốc độ triển khai và chi phí lưu trữ khi vận hành nhiều dịch vụ.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, and runtimes, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Understanding layer sharing helps optimize download volume, deployment speed, and storage costs when operating multiple services.
 
-## 1. Vì sao nhiều image có thể dùng chung layer?
+## 1. Why Can Multiple Images Share Layers?
 
-Một image thường được xây dựng từ image nền và các thay đổi filesystem được thêm qua các bước build. Manifest của image tham chiếu đến danh sách layer theo thứ tự. Mỗi layer có digest xác định nội dung byte của nó. Nếu hai image tham chiếu đến cùng một blob layer có cùng digest và media type tương thích, registry hoặc engine có thể nhận diện rằng đó là cùng một nội dung.
+An image is typically built from a base image plus filesystem changes added across build steps. The image manifest references an ordered list of layers. Each layer has a digest identifying its byte content. When two images reference the same layer blob with a matching digest and compatible media type, a registry or engine can recognize that they represent identical content.
 
-Ví dụ, hai dịch vụ Java dùng chung image nền Java runtime:
+For example, two Java services sharing the same Java runtime base image:
 
 ~~~dockerfile
-# Dockerfile của service-orders
+# Dockerfile for service-orders
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY orders.jar app.jar
@@ -21,16 +21,16 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
 ~~~dockerfile
-# Dockerfile của service-billing
+# Dockerfile for service-billing
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY billing.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Hai image có thể cùng tham chiếu các layer của image nền, trong khi mỗi image có layer ứng dụng riêng. Khi pull cả hai image về cùng một Docker Engine, các layer nền đã có có thể được tái sử dụng; engine chỉ cần tải các layer còn thiếu.
+Both images can reference the base image's layers while each having its own application layer. When pulling both images onto the same Docker Engine, existing base layers can be reused; the engine only needs to download missing layers.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TB
@@ -49,253 +49,253 @@ flowchart TB
     O1 --- B1
 ~~~
 
-Trong sơ đồ, hai image có thể dùng chung nội dung layer Java runtime. Các layer chứa artifact riêng vẫn được lưu độc lập. Hình vẽ chỉ minh họa quan hệ tham chiếu; số lượng layer thực tế phụ thuộc Dockerfile, image nền, builder và định dạng image.
+In the diagram, both images can share the Java runtime layer content. Layers containing service-specific artifacts remain stored independently. The illustration shows reference relationships only; actual layer counts depend on the Dockerfile, base image, builder, and image format.
 
-### 1.1. Digest và kho lưu trữ theo nội dung
+### 1.1. Digests and Content-Addressed Storage
 
-Digest được tính từ nội dung của đối tượng. Khi hai manifest tham chiếu đến layer có cùng digest, client có thể xác định chúng cần cùng một blob. Registry thường lưu blob theo digest trong phạm vi kho lưu trữ của nó, còn engine có thể dùng content store hoặc cơ chế snapshot để tránh lưu trùng nội dung đã có.
+Digests are computed from object content. When two manifests reference a layer with the same digest, clients can determine they need the same blob. Registries typically store blobs by digest within their repository/storage scope, while engines can use a content store or snapshot mechanism to avoid storing duplicate copies of existing content.
 
-Việc chia sẻ có thể diễn ra ở nhiều nơi:
+Sharing can occur in several places:
 
-- **Registry:** nhiều tag hoặc image manifest có thể tham chiếu cùng blob layer. Registry có thể lưu blob một lần và phục vụ nhiều lần tải.
-- **Docker Engine trên một host:** nhiều image cục bộ có thể dùng chung layer đã tải hoặc đã tạo.
-- **Build cache:** builder có thể tái sử dụng kết quả của các bước build nếu đầu vào và khóa cache phù hợp. Đây là cơ chế cache có quan hệ với layer nhưng không đồng nhất với việc image cùng tham chiếu một layer.
+- **Registry:** multiple tags or image manifests can reference the same layer blob. The registry can store the blob once and serve many downloads.
+- **Docker Engine on a single host:** multiple local images can share downloaded or built layers.
+- **Build cache:** builders can reuse outputs of build steps when inputs and cache keys match. This is a caching mechanism related to layers, though not identical to two images referencing the same layer.
 
-Chia sẻ layer không có nghĩa mọi máy trong cụm tự động dùng chung một bản lưu vật lý. Mỗi host có content store và vùng lưu trữ riêng, trừ khi kiến trúc lưu trữ cụ thể cung cấp cơ chế dùng chung. Việc hai image ở hai host cùng digest không làm dung lượng trên host thứ nhất tự giảm vì host thứ hai đã có layer đó.
+Layer sharing does not mean every machine in a cluster automatically shares a single physical copy. Each host maintains its own content store and storage area unless a specific storage architecture provides shared storage. Having the same digest on two hosts does not reduce disk usage on the first host merely because the second host also has that layer.
 
-### 1.2. Khi nào layer không được chia sẻ?
+### 1.2. When Are Layers Not Shared?
 
-Hai layer chỉ có thể được tái sử dụng như cùng một blob khi nội dung được định danh khớp. Nếu một layer bị thay đổi dù chỉ một byte, digest sẽ thay đổi và nó trở thành nội dung khác. Các tình huống thường khiến layer khác nhau:
+Two layers can only be reused as the same blob when their content identifiers match. If a layer changes by even a single byte, its digest changes and it becomes distinct content. Common situations causing layers to differ:
 
-- Hai image dùng phiên bản image nền khác nhau.
-- Một Dockerfile thêm hoặc cập nhật file trong layer.
-- Build tạo ra nội dung không xác định hoặc có timestamp/metadata thay đổi.
-- Công cụ tạo layer với nội dung nén hoặc media type khác nhau, khiến blob được phân phối có digest khác.
-- Image được build trên những đầu vào, dependency hoặc nền tảng khác nhau.
+- Two images use different versions of a base image.
+- A Dockerfile adds or updates files in a layer.
+- A build produces non-deterministic output or varying timestamps/metadata.
+- Tools produce layers with different compression or media types, causing distributed blobs to have different digests.
+- Images are built from different inputs, dependencies, or target platforms.
 
-Một image mới không nhất thiết phải tải lại tất cả layer. Nếu phần nền không đổi, các layer có digest giống nhau vẫn có thể được tái sử dụng; chỉ phần thay đổi cần tải hoặc lưu thêm.
+A new image does not necessarily require re-downloading every layer. If the base stays unchanged, layers with matching digests can still be reused; only changed portions need downloading or storing.
 
-## 2. Quan hệ giữa image layer, container writable layer và volume
+## 2. Relationship Among Image Layers, Container Writable Layers, and Volumes
 
-Image layer thường được quản lý như nội dung chỉ đọc. Khi tạo container, engine kết hợp các layer image với một lớp ghi riêng cho container. Trên các storage driver kiểu copy-on-write như OverlayFS, lớp ghi lưu thay đổi của container; các layer image ở dưới được dùng làm nền.
+Image layers are generally managed as read-only content. When creating a container, the engine combines image layers with a dedicated writable layer for the container. On copy-on-write storage drivers like OverlayFS, the writable layer records container changes while underlying image layers act as the base.
 
-| Thành phần | Vai trò | Vòng đời điển hình |
+| Component | Role | Typical lifecycle |
 |---|---|---|
-| Image layers | Filesystem nền của image | Tồn tại khi image hoặc nội dung liên quan còn được tham chiếu |
-| Container writable layer | Ghi các thay đổi phát sinh khi container chạy | Gắn với container; thường mất khi xóa container |
-| Volume | Lưu dữ liệu cần tồn tại độc lập với container | Có vòng đời riêng; cần được quản lý và xóa riêng |
-| Bind mount | Gắn đường dẫn từ host vào container | Dữ liệu thuộc filesystem host |
-| Build cache | Lưu kết quả trung gian để tăng tốc build | Được builder quản lý, có thể dọn theo chính sách cache |
-| Container logs | Lưu log theo logging driver và cấu hình | Phụ thuộc logging driver, chính sách rotation và nơi lưu log |
+| Image layers | Base filesystem of the image | Persist while the image or related content remains referenced |
+| Container writable layer | Stores changes generated while the container runs | Tied to container; usually lost when container is removed |
+| Volume | Stores data needing to persist independently of containers | Independent lifecycle; must be managed and removed separately |
+| Bind mount | Mounts a host path into the container | Data belongs to the host filesystem |
+| Build cache | Stores intermediate results to speed up builds | Managed by builder; can be pruned by cache policies |
+| Container logs | Stores logs per logging driver and configuration | Depends on logging driver, rotation policy, and log destination |
 
-Sự phân biệt này rất quan trọng khi điều tra dung lượng. Image size không bao gồm toàn bộ dữ liệu mà ứng dụng ghi vào volume, bind mount hoặc hệ thống log bên ngoài. Tương tự, xóa một image không đồng nghĩa volume được xóa.
+This distinction is critical when investigating disk usage. Image size does not include data an application writes to volumes, bind mounts, or external logging systems. Likewise, removing an image does not delete volumes.
 
-### 2.1. Copy-on-write và lớp ghi của container
+### 2.1. Copy-on-Write and Container Writable Layers
 
-Với OverlayFS, các thư mục layer chỉ đọc có thể được ghép thành các lower directories; mỗi container có một upper directory để ghi thay đổi. Khi tiến trình sửa file có sẵn từ layer chỉ đọc, storage driver có thể phải copy file đó lên lớp ghi trước khi cập nhật. Khi xóa file từ layer dưới, cơ chế whiteout có thể được dùng để che file khỏi filesystem hợp nhất.
+With OverlayFS, read-only layer directories can be stacked as lower directories; each container has an upper directory for writing changes. When a process modifies an existing file from a read-only layer, the storage driver may need to copy that file up to the writable layer before updating it. When deleting a lower-layer file, whiteout mechanisms hide the file from the merged filesystem.
 
-Điều này có một hệ quả: kích thước writable layer không chỉ là tổng byte mà ứng dụng chủ động thêm. Việc sửa một file lớn có thể làm phát sinh copy-up; metadata và các thao tác filesystem cũng có thể ảnh hưởng đến dung lượng. Vì vậy, container size là chỉ số hữu ích nhưng không phải phép đo hoàn hảo về lượng dữ liệu nghiệp vụ mới tạo.
+This has an important consequence: writable layer size is not solely the total bytes actively added by the application. Editing a large file can trigger copy-up; metadata and filesystem operations also affect usage. Consequently, container size is a helpful indicator, not a flawless measurement of newly generated business data.
 
-Nếu ứng dụng ghi dữ liệu cần giữ lại lâu dài, nên dùng volume hoặc dịch vụ lưu trữ phù hợp. Không nên dựa vào writable layer làm nơi lưu dữ liệu bền vững vì lớp này gắn với vòng đời container.
+If an application writes data that must be retained long-term, use a volume or suitable storage service. Do not rely on the writable layer for durable data because it is bound to the container's lifecycle.
 
-### 2.2. Layer image không phải build cache
+### 2.2. Image Layers Are Not Build Cache
 
-Build cache lưu kết quả các bước build để có thể tái sử dụng khi build lại. Image layer là thành phần của image đã được đóng gói và tham chiếu trong manifest. Hai cơ chế có thể chia sẻ nội dung hoặc dựa trên cùng dữ liệu, nhưng vòng đời và cách tính dung lượng khác nhau.
+Build cache stores outputs of build steps to reuse during rebuilds. Image layers are components of a packaged image referenced in its manifest. Both mechanisms can share content or rely on the same data, yet their lifecycles and size accounting differ.
 
-Ví dụ, một bước build tải dependency có thể nằm trong build cache nhưng không xuất hiện trong image cuối cùng nếu multi-stage build loại bỏ các file trung gian. Ngược lại, layer runtime có trong image đã phát hành có thể được nhiều image khác dùng chung dù không còn phụ thuộc vào cache của bước build tạo ra nó.
+For instance, a build step downloading dependencies may reside in build cache without appearing in the final image if a multi-stage build discards intermediate files. Conversely, a runtime layer present in a published image can be shared across many other images even if the build cache step that created it is gone.
 
-Khi phân tích dung lượng, hãy xem build cache riêng với image và container. Dọn build cache có thể làm build sau chậm hơn; dọn image không nhất thiết dọn hết cache.
+When analyzing disk usage, examine build cache separately from images and containers. Clearing build cache can slow down subsequent builds; removing images does not necessarily clear all build cache.
 
-## 3. Dung lượng hiển thị của image có thể gây hiểu nhầm
+## 3. Displayed Image Sizes Can Be Misleading
 
-Một image được mô tả bởi nhiều layer. Khi công cụ hiển thị kích thước image, con số thường phản ánh tổng kích thước logic của các layer trong image đó. Nếu một layer được nhiều image dùng chung, kích thước layer vẫn có thể xuất hiện trong tổng của từng image khi hiển thị riêng.
+An image is composed of multiple layers. When a tool displays an image's size, the number typically reflects the sum of logical sizes of the layers in that image. If a layer is shared by multiple images, that layer's size still appears in each image's individual total when listed separately.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Image | Layer nền dùng chung | Layer riêng | Kích thước logic hiển thị |
+| Image | Shared base layer | Unique layer | Displayed logical size |
 |---|---:|---:|---:|
-| orders:1.0 | 300 MB | 80 MB | 380 MB |
-| billing:1.0 | 300 MB | 60 MB | 360 MB |
-| catalog:1.0 | 300 MB | 100 MB | 400 MB |
+| `orders:1.0` | 300 MB | 80 MB | 380 MB |
+| `billing:1.0` | 300 MB | 60 MB | 360 MB |
+| `catalog:1.0` | 300 MB | 100 MB | 400 MB |
 
-Nếu cộng kích thước logic của ba image, ta nhận được 1.140 MB. Nhưng nếu layer nền 300 MB chỉ được lưu một lần trên host, phần image content duy nhất có thể gần 540 MB (300 MB nền + 80 MB + 60 MB + 100 MB), chưa tính metadata, filesystem overhead và các thành phần lưu trữ khác.
+Summing the logical sizes of all three images yields 1,140 MB. Yet if the 300 MB base layer is stored only once on the host, the unique image content totals roughly 540 MB (300 MB base + 80 MB + 60 MB + 100 MB), excluding metadata, filesystem overhead, and other storage components.
 
-Các số liệu trong bảng chỉ để minh họa cách tính. Kích thước thực tế phụ thuộc cách layer được nén, storage driver, filesystem và cách công cụ báo cáo.
+The figures in the table only illustrate the calculation. Actual sizes depend on layer compression, the storage driver, the filesystem, and tool reporting.
 
-### 3.1. Kích thước logic, kích thước dùng chung và kích thước duy nhất
+### 3.1. Logical Size, Shared Size, and Unique Size
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Kích thước logic của image:** tổng kích thước các layer mà image tham chiếu theo cách công cụ báo cáo.
-- **Kích thước dùng chung (shared size):** phần nội dung layer mà image chia sẻ với image khác trong phạm vi engine hoặc công cụ đang thống kê.
-- **Kích thước duy nhất (unique size):** phần nội dung chỉ thuộc image đó, không tính phần dùng chung theo cách thống kê.
+- **Image logical size:** sum of the sizes of layers referenced by the image as reported by the tool.
+- **Shared size:** portion of layer content the image shares with other images within the scope of the engine or reporting tool.
+- **Unique size:** portion of content belonging exclusively to that image, excluding shared portions as accounted by the tool.
 
-Khi tính dung lượng thực tế của tập image, không cộng lặp phần shared size. Tuy nhiên, số liệu shared/unique là cách engine phân loại các layer mà nó quản lý; chúng không nhất thiết bằng chính xác số block vật lý trên thiết bị lưu trữ.
+When calculating total usage for a set of images, do not double-count shared size. However, shared/unique metrics represent how the engine classifies layers it manages; they do not necessarily equal exact physical blocks allocated on the storage device.
 
-### 3.2. Dung lượng logic không luôn bằng block vật lý
+### 3.2. Logical Size Does Not Always Equal Physical Blocks
 
-Engine có thể báo kích thước layer theo byte logic hoặc kích thước blob. Filesystem và storage backend lại quản lý block, inode, metadata, sparse file, compression, reflink hoặc copy-on-write theo cách riêng. Vì vậy:
+An engine may report layer sizes in logical bytes or blob sizes. Meanwhile, the filesystem and storage backend manage blocks, inodes, metadata, sparse files, compression, reflinks, or copy-on-write in their own ways. Therefore:
 
-- Kích thước logic có thể lớn hơn hoặc nhỏ hơn dung lượng block được cấp phát.
-- Nhiều layer dùng chung nội dung không nhất thiết tương ứng với cách tính đơn giản khi dùng công cụ du.
-- OverlayFS có thể giữ nhiều thư mục layer và metadata khiến cách đo trực tiếp khác số liệu CLI.
-- Dữ liệu log, volume, cache và file tạm có thể nằm ở các vị trí khác nhau.
+- Logical size may be larger or smaller than allocated block usage.
+- Multiple layers sharing content do not necessarily align with naive `du` tool calculations.
+- OverlayFS can maintain multiple layer directories and metadata that cause direct disk measurements to differ from CLI numbers.
+- Logs, volumes, caches, and temp files can reside in different locations.
 
-Để hiểu mức sử dụng đĩa, hãy kết hợp số liệu Docker với dung lượng filesystem trên host và xác định Docker data root cùng logging/storage driver đang dùng.
+To understand actual disk consumption, combine Docker metrics with host filesystem usage and identify the active Docker data root and logging/storage drivers.
 
-## 4. Đọc dung lượng bằng các lệnh Docker
+## 4. Reading Disk Usage with Docker Commands
 
-### 4.1. Xem danh sách image và kích thước logic
+### 4.1. Listing Images and Logical Sizes
 
 ~~~bash
 docker image ls
 ~~~
 
-Lệnh liệt kê repository, tag, image ID, thời điểm tạo và kích thước. Kích thước hiển thị cho mỗi image thường là tổng kích thước logic của các layer thuộc image đó. Nếu nhiều image chia sẻ layer, cộng cột SIZE của tất cả image sẽ đếm lặp phần layer dùng chung.
+This command lists repository, tag, image ID, creation time, and size. The displayed size per image is usually the total logical size of its layers. When multiple images share layers, summing the `SIZE` column across all rows double-counts shared layers.
 
-Có thể lọc theo repository hoặc tag để so sánh các phiên bản:
+You can filter by repository or tag to compare versions:
 
 ~~~bash
 docker image ls registry.example.com/team/orders
 docker image ls --digests
 ~~~
 
-Tag và digest giúp xác định image; kích thước trong danh sách giúp nhận diện image lớn bất thường. Không dùng riêng cột SIZE để kết luận tổng dung lượng image đang chiếm trên host.
+Tags and digests identify images; listed sizes help spot abnormally large images. Never use the `SIZE` column alone to conclude total disk space occupied by images on a host.
 
-### 4.2. Xem tổng quan và chi tiết bằng docker system df
+### 4.2. Viewing Overview and Details with `docker system df`
 
-Lệnh nên dùng đầu tiên khi muốn biết Docker Engine đang sử dụng bao nhiêu dung lượng:
+The first command to run when checking how much space Docker Engine uses:
 
 ~~~bash
 docker system df
 ~~~
 
-Kết quả tổng hợp dung lượng theo các nhóm như images, containers, local volumes và build cache. Cột reclaimable cho biết phần được Docker đánh giá là có thể thu hồi theo điều kiện hiện tại; đây là ước lượng theo đối tượng Docker quản lý, không phải lời khuyên tự động xóa.
+Output summarizes usage across categories such as images, containers, local volumes, and build cache. The `RECLAIMABLE` column indicates what Docker estimates can be freed under current conditions; this is an estimate over Docker-managed objects, not an automatic recommendation to delete.
 
-Để xem chi tiết hơn:
+For more detail:
 
 ~~~bash
 docker system df -v
 ~~~
 
-Ở chế độ verbose, Docker có thể trình bày các cột như SIZE, SHARED SIZE, UNIQUE SIZE và số container đang tham chiếu image. Các cột này giúp nhận biết layer dùng chung và phần riêng của image. Cấu trúc đầu ra có thể khác theo phiên bản Docker Engine/CLI và loại image store; hãy đọc header thực tế của môi trường đang kiểm tra.
+In verbose mode, Docker can display columns like `SIZE`, `SHARED SIZE`, `UNIQUE SIZE`, and the number of containers referencing each image. These columns help distinguish shared layers from image-specific content. Exact output columns may vary by Docker Engine/CLI version and image store type; read the actual headers in your environment.
 
-Ví dụ minh họa cách diễn giải:
+Illustrative interpretation:
 
-| Image | SIZE | SHARED SIZE | UNIQUE SIZE | Cách hiểu |
+| Image | SIZE | SHARED SIZE | UNIQUE SIZE | Interpretation |
 |---|---:|---:|---:|---|
-| orders:1.0 | 380 MB | 300 MB | 80 MB | 300 MB dùng chung, 80 MB riêng |
-| billing:1.0 | 360 MB | 300 MB | 60 MB | 300 MB dùng chung, 60 MB riêng |
+| `orders:1.0` | 380 MB | 300 MB | 80 MB | 300 MB shared, 80 MB unique |
+| `billing:1.0` | 360 MB | 300 MB | 60 MB | 300 MB shared, 60 MB unique |
 
-Các giá trị chỉ mang tính minh họa. Nếu engine cho biết image đang được container sử dụng, phần đó thường không thể thu hồi bằng thao tác xóa image trong khi tham chiếu còn tồn tại.
+Values are illustrative only. If the engine reports an image is in use by a container, that portion generally cannot be reclaimed by removing the image while the reference remains.
 
-### 4.3. Xem writable layer của container
+### 4.3. Inspecting Container Writable Layers
 
-Để xem kích thước writable layer của container:
+To inspect container writable layer sizes:
 
 ~~~bash
 docker ps --size
 ~~~
 
-Lệnh này hiển thị container đang chạy và kích thước lớp ghi. Tùy phiên bản CLI, thông tin có thể được trình bày thêm dưới dạng virtual size. Writable layer phản ánh thay đổi trong filesystem container theo cách storage driver báo cáo; nó không bao gồm dữ liệu nằm trong volume hoặc bind mount.
+This lists running containers and their writable layer sizes. Depending on CLI version, virtual size may also be displayed. The writable layer reflects changes in the container filesystem as reported by the storage driver; it excludes data in volumes or bind mounts.
 
-Với một container cụ thể, có thể yêu cầu engine trả về số liệu kích thước:
+For a specific container, request size metrics from the engine:
 
 ~~~bash
-docker inspect --size ten-container
+docker inspect --size container-name
 ~~~
 
-Trong kết quả inspect, các trường SizeRw và SizeRootFs có thể xuất hiện:
+In the inspect output, `SizeRw` and `SizeRootFs` fields may appear:
 
-- **SizeRw:** kích thước lớp ghi của container.
-- **SizeRootFs:** kích thước root filesystem mà engine báo cáo, thường bao gồm image layers và writable layer.
+- **SizeRw:** size of the container's writable layer.
+- **SizeRootFs:** root filesystem size reported by the engine, generally encompassing image layers plus the writable layer.
 
-Đây là số liệu do engine/storage backend cung cấp; không nên coi SizeRootFs là lượng block độc lập mà container chiếm trên đĩa khi có layer dùng chung.
+These are metrics provided by the engine/storage backend; do not treat `SizeRootFs` as exclusive disk blocks consumed by the container when layers are shared.
 
-### 4.4. Xem storage driver và Docker data root
+### 4.4. Checking Storage Driver and Docker Data Root
 
-Khi số liệu Docker khác với số liệu host, hãy xác định cách engine lưu trữ:
+When Docker numbers differ from host filesystem numbers, inspect how the engine stores data:
 
 ~~~bash
 docker info
 ~~~
 
-Trong kết quả, chú ý các trường Storage Driver và Docker Root Dir. Storage driver hoặc image store đang dùng ảnh hưởng đến cách layer và snapshot được lưu. Trên Linux, thư mục dữ liệu mặc định thường nằm dưới /var/lib/docker, nhưng có thể được đổi cấu hình; không nên giả định đường dẫn mặc định luôn đúng.
+In the output, examine `Storage Driver` and `Docker Root Dir`. The active storage driver or image store affects how layers and snapshots are stored. On Linux, the default data directory typically lives under `/var/lib/docker`, though it can be reconfigured; do not assume the default path is always in use.
 
-Để xem dung lượng filesystem chứa Docker data root:
+To check filesystem capacity containing the Docker data root:
 
 ~~~bash
 df -h
 ~~~
 
-Quản trị viên có thể dùng công cụ hệ thống như du để điều tra thư mục dữ liệu sau khi xác định đúng Docker Root Dir. Tuy nhiên, các thư mục nội bộ của engine có cấu trúc và vòng đời riêng. Không xóa, di chuyển hoặc sửa trực tiếp file trong data root để giải phóng dung lượng; hãy dùng lệnh Docker hoặc công cụ quản lý storage được hỗ trợ.
+Administrators can use system tools like `du` to inspect data directories after confirming the exact `Docker Root Dir`. However, engine internal directories follow their own structure and lifecycle. Never delete, move, or manually edit files inside the data root to free space; use Docker commands or supported storage management tools.
 
-## 5. Các nguồn sử dụng dung lượng khác cần tính đến
+## 5. Other Sources of Disk Usage to Account For
 
-Image không phải nguồn duy nhất làm đầy đĩa trên host. Một container nhỏ có thể tạo ra nhiều dữ liệu log; volume có thể chứa database lớn; build cache có thể tăng theo số lần build.
+Images are not the only source filling a host disk. A small container can generate massive log data; volumes can hold large databases; build caches grow with repeated builds.
 
-| Nguồn | Cách quan sát | Lưu ý |
+| Source | How to inspect | Notes |
 |---|---|---|
-| Image layers | docker image ls, docker system df -v | Có thể dùng chung giữa nhiều image |
-| Container writable layer | docker ps --size, docker inspect --size | Không đại diện cho dữ liệu volume |
-| Volume | docker volume ls, docker system df -v | Dữ liệu có vòng đời riêng, cần backup |
-| Build cache | docker system df -v, công cụ builder tương ứng | Dọn cache có thể làm build sau chậm hơn |
-| Container logs | Logging driver, cấu hình log rotation và vị trí log | Có thể tăng nhanh nếu không giới hạn |
-| Bind mount | df, du trên filesystem host | Dữ liệu thuộc đường dẫn host |
+| Image layers | `docker image ls`, `docker system df -v` | Can be shared across multiple images |
+| Container writable layer | `docker ps --size`, `docker inspect --size` | Does not represent volume data |
+| Volumes | `docker volume ls`, `docker system df -v` | Data has an independent lifecycle; requires backups |
+| Build cache | `docker system df -v`, corresponding builder tools | Clearing cache can slow subsequent builds |
+| Container logs | Logging driver, log rotation settings, log location | Can grow rapidly if unbounded |
+| Bind mounts | `df`, `du` on host filesystem | Data resides on host paths |
 
-Một số logging driver gửi log ra hệ thống bên ngoài; một số lưu cục bộ. Dung lượng log và khả năng xoay vòng phụ thuộc driver cùng cấu hình. Tương tự, dữ liệu volume có thể nằm trên filesystem, plugin storage hoặc hệ thống lưu trữ từ xa.
+Some logging drivers ship logs externally; others store them locally. Log volume and rotation depend on the driver and configuration. Similarly, volume data may live on local filesystems, storage plugins, or remote storage systems.
 
-### 5.1. Volume và bind mount
+### 5.1. Volumes and Bind Mounts
 
-Volume được Docker quản lý và có thể được gắn vào nhiều container. Xóa container không đồng nghĩa xóa volume. Điều này giúp dữ liệu bền vững qua việc thay container, nhưng cũng có nghĩa volume không được tính vào kích thước image.
+Docker-managed volumes can be attached to multiple containers. Removing a container does not delete a volume. This keeps data persistent across container replacements, while also meaning volume usage is excluded from image size.
 
 ~~~bash
 docker volume ls
-docker volume inspect ten-volume
+docker volume inspect volume-name
 ~~~
 
-Bind mount trỏ trực tiếp đến đường dẫn trên host. Dung lượng của nó được tính vào filesystem chứa đường dẫn đó, không nằm trong writable layer của container. Khi ứng dụng ghi nhiều file vào bind mount, số liệu docker ps --size có thể vẫn nhỏ dù đĩa host tăng đáng kể.
+Bind mounts point directly to host paths. Their usage counts against the filesystem holding that host path rather than the container's writable layer. When an application writes large files to a bind mount, `docker ps --size` may stay tiny even as the host disk fills rapidly.
 
-### 5.2. Build cache
+### 5.2. Build Cache
 
-Build cache lưu các kết quả trung gian nhằm tăng tốc build. BuildKit và Buildx có thể quản lý cache riêng theo builder. Với Buildx, có thể xem mức sử dụng cache bằng:
+Build cache stores intermediate outputs to speed up builds. BuildKit and Buildx can manage separate caches per builder. With Buildx, inspect cache usage via:
 
 ~~~bash
 docker buildx du
 ~~~
 
-Kết quả phụ thuộc builder đang chọn và loại cache. Cache có thể bao gồm dữ liệu không nằm trong image cuối cùng. Khi cần giải phóng dung lượng, hãy cân nhắc thời gian build lại và chính sách giữ cache của nhóm.
+Results depend on the active builder and cache backend. Caches may hold data absent from the final image. When freeing disk space, weigh rebuild times against the team's cache retention policy.
 
-## 6. Tối ưu chia sẻ layer và giảm dung lượng
+## 6. Optimizing Layer Sharing and Reducing Disk Usage
 
-### 6.1. Dùng image nền thống nhất và có kiểm soát
+### 6.1. Use Standardized, Controlled Base Images
 
-Nếu nhiều dịch vụ dùng cùng runtime và nền tảng, dùng một image nền đã được chuẩn hóa có thể tăng khả năng chia sẻ layer. Nên chọn phiên bản có chủ đích, cập nhật theo lịch và pin digest khi cần tính tái lập. Không nên dùng tag trôi nổi như latest làm cơ sở duy nhất để bảo đảm các nhóm đang build cùng một nội dung.
+When multiple services use the same runtime and platform, standardizing on a shared base image increases layer reuse. Choose explicit versions, update on schedule, and pin digests when reproducibility matters. Avoid relying solely on floating tags like `latest` to ensure teams build on identical base content.
 
-Khi cập nhật image nền, nhiều image con có thể cần build lại. Nếu nội dung nền mới khác digest, engine sẽ lưu thêm layer mới; layer cũ có thể vẫn cần thiết cho các image cũ còn được giữ lại.
+When updating a base image, dependent child images may need rebuilding. If the new base content has a different digest, the engine stores new layers; old layers may still be needed by older retained images.
 
-### 6.2. Sắp xếp Dockerfile để tận dụng cache
+### 6.2. Order Dockerfiles to Maximize Cache Hits
 
-Các bước ít thay đổi nên được thực hiện trước các bước thường xuyên thay đổi. Ví dụ, copy file khai báo dependency và cài dependency trước khi copy toàn bộ source code. Khi source code thay đổi, builder có thể tái sử dụng kết quả cài dependency nếu đầu vào của bước đó không đổi.
+Place steps that change infrequently before steps that change often. For example, copy dependency manifests and install dependencies before copying full application source code. When source code changes, the builder can reuse the dependency installation step if its inputs did not change.
 
 ~~~dockerfile
 FROM node:22-alpine
 WORKDIR /app
 
-# Các file khai báo dependency thường thay đổi ít hơn source
+# Dependency manifests typically change less often than source code
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-# Source thay đổi thường xuyên được copy sau
+# Frequently changing source code is copied later
 COPY src ./src
 CMD ["node", "src/server.js"]
 ~~~
 
-Ví dụ này minh họa thứ tự cache. Tính đúng đắn vẫn cần phụ thuộc ứng dụng và cách build thực tế; nếu dependency thay đổi, bước cài dependency phải chạy lại.
+This example illustrates cache ordering. Correctness still depends on the application and actual build steps; if dependencies change, the installation step must re-run.
 
-### 6.3. Dùng multi-stage build
+### 6.3. Use Multi-Stage Builds
 
-Multi-stage build tách môi trường biên dịch khỏi image chạy cuối cùng. Các compiler, SDK, package build và file trung gian có thể chỉ tồn tại ở stage build, không cần đưa vào image runtime.
+Multi-stage builds separate the compilation environment from the final runtime image. Compilers, SDKs, build packages, and intermediate files stay in build stages and never enter the runtime image.
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -311,11 +311,11 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Stage build và stage runtime có thể có các layer khác nhau. Image cuối cùng chỉ chứa những gì được copy vào stage cuối, nên thường nhỏ hơn image chứa cả SDK và công cụ build. Build cache của stage đầu vẫn có thể tồn tại riêng dù không nằm trong image phát hành.
+Build stages and runtime stages can use completely different layers. The final image contains only what is copied into the final stage, making it substantially smaller than an image carrying full SDKs and build tools. Build cache for earlier stages can still persist separately without entering the published image.
 
-### 6.4. Tránh tạo layer không cần thiết
+### 6.4. Avoid Creating Unnecessary Layers
 
-Mỗi lệnh tạo layer có thể làm tăng số đối tượng và metadata. Quan trọng hơn, file tạm được tạo trong một layer rồi xóa ở layer sau vẫn có thể còn trong layer cũ của image. Nếu cần tải và giải nén package, hãy thực hiện cài đặt và dọn cache trong cùng bước build khi phù hợp.
+Each layer-creating instruction adds objects and metadata. More importantly, temporary files created in one layer and deleted in a later layer can still remain in the earlier image layer. When downloading and extracting packages, install and clean caches in the same build step where appropriate.
 
 ~~~dockerfile
 RUN apt-get update \
@@ -323,21 +323,21 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Ví dụ này dành cho image nền Debian/Ubuntu. Với Alpine hoặc hệ điều hành khác, dùng trình quản lý package tương ứng. Không gộp lệnh một cách máy móc nếu điều đó làm giảm khả năng đọc, kiểm thử hoặc bảo trì Dockerfile.
+This example targets Debian/Ubuntu base images. For Alpine or other operating systems, use the matching package manager. Do not blindly chain commands if doing so hurts Dockerfile readability, testing, or maintainability.
 
-### 6.5. Phân biệt tối ưu image và tối ưu dữ liệu runtime
+### 6.5. Distinguish Image Optimization from Runtime Data Optimization
 
-Giảm kích thước image không tự giải quyết dung lượng volume, log hoặc writable layer. Hãy tối ưu từng nguồn:
+Shrinking an image does not solve volume, log, or writable layer growth. Optimize each source separately:
 
-- Image: chọn runtime tối thiểu phù hợp, multi-stage build, loại bỏ công cụ và file tạm không cần thiết.
-- Writable layer: tránh ghi dữ liệu bền vững vào container; quản lý file tạm và cache của ứng dụng.
-- Volume: đặt retention, backup, quota và quy trình dọn dữ liệu.
-- Logs: đặt rotation, giới hạn kích thước và retention; chuyển log đến hệ thống tập trung nếu phù hợp.
-- Build cache: đặt chính sách giữ cache theo tần suất build và dung lượng đĩa.
+- Image: select an appropriate minimal runtime, use multi-stage builds, and strip unnecessary tools and temp files.
+- Writable layer: avoid writing durable data inside containers; manage application temp files and caches.
+- Volumes: define retention, backups, quotas, and data cleanup workflows.
+- Logs: configure rotation, size limits, and retention; ship logs to a centralized system if appropriate.
+- Build cache: set cache retention policies aligned with build frequency and disk capacity.
 
-## 7. Dọn dẹp dung lượng có kiểm soát
+## 7. Controlled Disk Cleanup
 
-Trước khi dọn dẹp, hãy xem số liệu tổng thể và xác định nguồn đang tăng:
+Before cleaning up, review overall metrics and identify what is growing:
 
 ~~~bash
 docker system df
@@ -348,72 +348,72 @@ docker volume ls
 docker buildx du
 ~~~
 
-Sau khi xác định đối tượng không còn được sử dụng và đáp ứng chính sách lưu giữ, có thể cân nhắc các lệnh prune phù hợp. Các lệnh prune có thể xóa dữ liệu mà nhóm vẫn cần cho rollback hoặc build nhanh; cần hiểu chính xác phạm vi của từng lệnh trước khi chạy.
+After identifying unused objects that satisfy retention policies, consider appropriate prune commands. Prune commands can remove data teams still need for rollbacks or fast builds; verify the exact scope of each command before running it.
 
-Ví dụ các lệnh có phạm vi khác nhau:
+Examples of commands with different scopes:
 
 ~~~bash
-# Xóa image dangling theo định nghĩa của Docker
+# Remove dangling images as defined by Docker
 docker image prune
 
-# Xóa các image không được container nào tham chiếu
+# Remove images not referenced by any container
 docker image prune -a
 
-# Dọn build cache không còn được giữ theo chính sách mặc định
+# Clean build cache beyond default retention policies
 docker builder prune
 ~~~
 
-Lệnh docker system prune có phạm vi rộng hơn, có thể dọn container đã dừng, network không dùng, image dangling và build cache; tùy tùy chọn, nó có thể bao gồm thêm image hoặc volume. Không chạy prune hàng loạt chỉ vì thấy một con số lớn. Hãy kiểm tra tham chiếu, chính sách backup, nhu cầu rollback và tác động đến pipeline trước khi xác nhận xóa.
+`docker system prune` has a broader scope, removing stopped containers, unused networks, dangling images, and build cache; depending on flags, it can also include all unused images or volumes. Never prune indiscriminately simply because a number looks big. Verify references, backup policies, rollback needs, and CI/CD pipeline impact before confirming deletion.
 
-Không xóa thủ công nội dung trong Docker data root hoặc thư mục layer. Engine quản lý metadata và tham chiếu giữa các đối tượng; xóa file trực tiếp có thể làm hỏng image store hoặc khiến engine mất đồng bộ.
+Never manually delete files inside the Docker data root or layer directories. The engine manages metadata and cross-object references; direct file deletion can corrupt the image store or desynchronize the engine.
 
-## 8. Ví dụ phân tích một host nhiều image
+## 8. Example Analysis of a Multi-Image Host
 
-Giả sử một host chạy ba dịch vụ orders, billing và catalog. Cả ba image dùng chung một nền Java runtime nhưng có artifact riêng. Kết quả docker image ls cho thấy tổng kích thước logic của từng image là 380 MB, 360 MB và 400 MB. Nếu cộng trực tiếp, tổng là 1.140 MB.
+Suppose a host runs three services: `orders`, `billing`, and `catalog`. All three images share a Java runtime base while carrying unique artifacts. `docker image ls` shows individual logical sizes of 380 MB, 360 MB, and 400 MB. Simply adding them gives 1,140 MB.
 
-Khi chạy docker system df -v, engine báo 300 MB layer được chia sẻ và các phần riêng lần lượt là 80 MB, 60 MB và 100 MB. Phần image content được tính theo cách phân loại đó là 540 MB. Nếu host vẫn còn image cũ, build cache, writable layer, volume và log, dung lượng Docker sử dụng thực tế sẽ lớn hơn 540 MB.
+Running `docker system df -v` reports 300 MB of shared layers and unique portions of 80 MB, 60 MB, and 100 MB respectively. The image content counted under that breakdown totals 540 MB. If the host also holds older images, build caches, writable layers, volumes, and logs, total Docker disk usage will exceed 540 MB.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Chạy docker system df để xác định nhóm image, container, volume hoặc cache đang chiếm dung lượng.
-2. Chạy docker system df -v để xác định image nào dùng chung layer và phần nào là unique.
-3. Chạy docker ps --size để kiểm tra container có writable layer tăng bất thường.
-4. Kiểm tra volume và bind mount nếu filesystem host tăng nhưng writable layer nhỏ.
-5. Kiểm tra logging driver, log rotation và build cache nếu các nguồn khác chưa giải thích được mức tăng.
-6. Đối chiếu với df -h trên filesystem chứa Docker data root và các đường dẫn mount.
-7. Chỉ dọn những đối tượng đã xác định là không còn cần thiết, sau khi kiểm tra ảnh hưởng đến rollback, backup và build.
+1. Run `docker system df` to determine whether images, containers, volumes, or caches consume the most space.
+2. Run `docker system df -v` to see which images share layers and what is unique.
+3. Run `docker ps --size` to spot containers with unexpectedly growing writable layers.
+4. Check volumes and bind mounts if host disk usage rises while writable layers stay small.
+5. Inspect logging drivers, log rotation, and build caches if other sources do not explain the growth.
+6. Cross-check with `df -h` on the filesystems holding the Docker data root and mount paths.
+7. Prune only objects confirmed to be unneeded after evaluating rollback, backup, and build impacts.
 
-Ví dụ trên giúp tránh kết luận sai rằng tổng dung lượng image là tổng của các dòng SIZE trong docker image ls. Cũng tránh nhầm rằng image content là toàn bộ dung lượng mà Docker Engine đang dùng.
+This workflow avoids falsely assuming total image disk usage equals the sum of `SIZE` lines in `docker image ls`, as well as assuming image content accounts for all disk space used by Docker Engine.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-**“Cộng SIZE của mọi image sẽ ra dung lượng image trên đĩa.”** Kích thước từng image có thể tính cả layer được chia sẻ. Dùng docker system df -v để xem shared và unique size.
+**"Summing `SIZE` across all images gives total image disk usage."** Individual image sizes include shared layers. Use `docker system df -v` to see shared and unique sizes.
 
-**“Xóa một image sẽ xóa layer mà nó tham chiếu.”** Layer có thể còn được image khác tham chiếu hoặc được engine giữ vì đối tượng liên quan. Engine quản lý việc thu hồi khi không còn tham chiếu phù hợp.
+**"Removing an image deletes all layers it references."** Layers may still be referenced by other images or retained by the engine for related objects. The engine reclaims them only when appropriate references disappear.
 
-**“Writable layer là toàn bộ dữ liệu container.”** Writable layer không bao gồm dữ liệu volume và bind mount; log cũng có thể được lưu ở nơi khác tùy logging driver.
+**"The writable layer contains all container data."** Writable layers exclude volume and bind mount data; logs may also be stored elsewhere depending on the logging driver.
 
-**“Build cache và image layer là một.”** Build cache lưu kết quả trung gian cho các lần build. Image layer là thành phần được manifest image tham chiếu. Chúng có quan hệ nhưng vòng đời và phép đo khác nhau.
+**"Build cache and image layers are the same thing."** Build cache stores intermediate results for builds. Image layers are components referenced by an image manifest. They are related, yet their lifecycles and accounting differ.
 
-**“Kích thước Docker báo cáo luôn bằng số block filesystem đã cấp.”** Số liệu engine có thể là kích thước logic hoặc phân loại nội dung; filesystem còn có metadata, block allocation, sparse file và cơ chế lưu trữ riêng.
+**"Docker-reported size always equals allocated filesystem blocks."** Engine metrics reflect logical sizes or content classification; filesystems handle metadata, block allocation, sparse files, and storage mechanisms separately.
 
-**“Có thể xóa file trong /var/lib/docker để giải phóng đĩa.”** Thư mục này do engine quản lý. Xóa thủ công có thể làm hỏng kho image hoặc metadata; dùng lệnh quản lý Docker được hỗ trợ.
+**"You can delete files in `/var/lib/docker` to free disk space."** That directory is engine-managed. Manual deletion can corrupt the image store or metadata; use supported Docker management commands.
 
-**“Layer dùng chung trên một host sẽ tự được chia sẻ giữa mọi host.”** Chia sẻ local chỉ áp dụng trong kho nội dung của engine tương ứng. Host khác vẫn cần tải hoặc có cơ chế phân phối/lưu trữ riêng.
+**"Layers shared on one host are automatically shared across all hosts."** Local sharing applies only within that engine's content store. Other hosts must pull layers or use a dedicated shared storage/distribution mechanism.
 
-## 10. Checklist vận hành dung lượng
+## 10. Disk Capacity Operations Checklist
 
-Khi theo dõi dung lượng container engine, nên duy trì các thực hành sau:
+When monitoring container engine disk capacity, maintain these practices:
 
-- Định kỳ xem docker system df và theo dõi xu hướng theo thời gian.
-- Dùng chế độ verbose để phân biệt shared size và unique size khi so sánh image.
-- Theo dõi writable layer để phát hiện ứng dụng ghi dữ liệu ngoài dự kiến.
-- Đo riêng volume, bind mount, log và build cache.
-- Chuẩn hóa image nền và phiên bản dependency để tăng cơ hội tái sử dụng layer.
-- Thiết kế Dockerfile tận dụng cache, dùng multi-stage build và loại bỏ file không cần trong image cuối.
-- Quản lý retention cho image cũ để vẫn đáp ứng yêu cầu rollback mà không giữ vô hạn.
-- Đặt chính sách backup, retention và quota cho volume cùng log.
-- Dùng lệnh prune có chủ đích sau khi xác định đối tượng và kiểm tra tham chiếu.
-- Không sửa hoặc xóa trực tiếp dữ liệu nội bộ trong Docker data root.
+- Regularly review `docker system df` and track trends over time.
+- Use verbose mode to separate shared size from unique size when comparing images.
+- Monitor writable layers to catch applications writing unexpected data.
+- Measure volumes, bind mounts, logs, and build caches separately.
+- Standardize base images and dependency versions to maximize layer reuse.
+- Structure Dockerfiles for cache efficiency, use multi-stage builds, and strip unnecessary files from final images.
+- Manage retention for older images to support rollbacks without unbounded growth.
+- Set backup, retention, and quota policies for volumes and logs.
+- Run prune commands deliberately after identifying targets and verifying references.
+- Never manually edit or delete internal data inside the Docker data root.
 
-Chia sẻ layer giúp giảm lượng nội dung phải lưu và truyền khi nhiều image có chung nền tảng. Để quản lý dung lượng chính xác, cần tách kích thước logic của image khỏi shared/unique size, writable layer, volume, log và build cache. Khi kết hợp các phép đo Docker với số liệu filesystem host, người vận hành có thể tìm đúng nguồn tăng dung lượng, tối ưu image và dọn dẹp mà vẫn giữ được dữ liệu cùng các bản phát hành cần thiết.
+Layer sharing reduces storage and transfer volume when multiple images share a common foundation. To manage disk capacity accurately, separate logical image size from shared/unique size, writable layers, volumes, logs, and build caches. Combining Docker metrics with host filesystem measurements lets operators pinpoint real disk consumers, optimize images, and reclaim space safely without losing critical data or needed releases.

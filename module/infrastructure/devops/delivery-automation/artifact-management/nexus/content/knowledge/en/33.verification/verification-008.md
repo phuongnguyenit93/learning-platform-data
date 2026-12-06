@@ -1,147 +1,147 @@
-# Kiểm tra cleanup với dữ liệu đại diện trước khi dùng thực tế
+# Testing Cleanup Policies with Representative Data Before Production Use
 
-Cleanup policy trong Sonatype Nexus Repository giúp loại bỏ component và asset không còn cần thiết khỏi repository, kiểm soát tốc độ tăng dung lượng và giảm lượng dữ liệu phải quản lý. Tuy nhiên, một policy có thể xóa nhầm dependency đang dùng, phiên bản cần rollback hoặc Docker image vẫn được triển khai ở một môi trường khác. Việc tạo policy và thấy cấu hình hợp lệ trong giao diện chưa chứng minh rằng kết quả xóa phù hợp với nhu cầu của tổ chức.
+Cleanup policies in Sonatype Nexus Repository remove unneeded components and assets from repositories, curb storage growth, and reduce the volume of data to manage. However, a misconfigured policy can accidentally delete an active dependency, a rollback version, or a Docker image still running in another environment. Creating a policy and seeing it validate in the UI does not prove the deletion scope aligns with organizational needs.
 
-Trước khi áp dụng cleanup vào repository đang phục vụ build và phát hành, cần thử nghiệm bằng tập dữ liệu đại diện cho cách nhóm thực sự publish, download, giữ phiên bản và triển khai artifact. Bài này trình bày cách tạo dữ liệu thử, xác định trước mục tiêu giữ/xóa, chạy cleanup có kiểm soát, đo tác động lên metadata và blob storage, rồi xác minh bằng chính các client Maven, npm và Docker.
+Before applying cleanup to repositories serving live builds and releases, test with a dataset representing how teams actually publish, download, retain versions, and deploy artifacts. This article explains how to construct test data, predefine keep/delete expectations, execute controlled cleanup, measure impacts on metadata and blob storage, and verify outcomes using real Maven, npm, and Docker clients.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển yêu cầu lưu giữ artifact thành bộ tiêu chí cleanup có thể kiểm chứng.
-- Tạo dữ liệu đại diện với nhiều tuổi đời, lịch sử download, loại phiên bản và kích thước.
-- Ghi nhận inventory trước và sau cleanup bằng giao diện và REST API.
-- Kiểm tra policy trên repository thử nghiệm, phân tích kết quả và phát hiện xóa nhầm.
-- Phân biệt xóa component với thu hồi dung lượng vật lý trong blob store.
-- Đặt tiêu chí go/no-go và triển khai policy theo từng repository trong production.
+- Translate artifact retention requirements into testable cleanup criteria.
+- Generate representative test data spanning ages, download histories, version types, and sizes.
+- Capture pre- and post-cleanup inventories via UI and REST API.
+- Test policies against pilot repositories, analyze outcomes, and detect unintended deletions.
+- Distinguish component deletion from physical space reclamation in blob stores.
+- Establish go/no-go criteria and roll out policies per repository in production.
 
-## 1. Cleanup cần được kiểm chứng ở những lớp nào?
+## 1. At what layers must cleanup be verified?
 
-Một lần cleanup có ít nhất ba kết quả khác nhau cần xác nhận:
+A cleanup run has at least three distinct outcomes to verify:
 
-1. **Kết quả policy:** component nào được chọn để xóa theo tiêu chí và repository được gắn policy.
-2. **Kết quả repository:** component/asset nào còn truy vấn được sau khi task chạy; client có còn tải được artifact cần giữ không.
-3. **Kết quả lưu trữ:** dung lượng blob store thực tế có được thu hồi hay không sau bước compaction phù hợp.
+1. **Policy outcome:** which components are selected for deletion based on criteria and the attached repository.
+2. **Repository outcome:** which components/assets remain queryable after the task runs; whether clients can still download retained artifacts.
+3. **Storage outcome:** whether physical blob store capacity is actually reclaimed after an appropriate compaction step.
 
-Cleanup policy áp dụng lên repository có nội dung, chẳng hạn hosted hoặc proxy repository tùy định dạng và phiên bản. Group repository là điểm truy cập tổng hợp; nó không phải nơi lưu bản sao nội dung độc lập để cleanup. Nếu client lấy artifact qua group, phải xác định thành viên hosted/proxy nào thực sự chứa component và kiểm tra kết quả ở cả repository thành viên lẫn group endpoint.
+Cleanup policies apply to repositories holding content, such as hosted or proxy repositories depending on format and version. Group repositories are aggregated access points; they do not hold independent content copies to clean up. When clients consume artifacts via a group, identify which hosted/proxy members actually hold the components and check results on both member repositories and the group endpoint.
 
 ```mermaid
 flowchart TD
-  A[Chốt yêu cầu lưu giữ] --> B[Tạo repository pilot và dữ liệu đại diện]
-  B --> C[Ghi inventory và checksum trước cleanup]
-  C --> D[Tạo policy và gắn vào repository pilot]
-  D --> E[Chạy task Cleanup repositories]
-  E --> F{Kết quả giữ/xóa đúng kỳ vọng?}
-  F -->|Không| G[Dừng rollout, phân tích policy và dữ liệu]
-  F -->|Có| H[Kiểm tra client và build/deploy]
-  H --> I[Chạy Compact blob store nếu được hỗ trợ]
-  I --> J[Đo dung lượng, lưu bằng chứng và phê duyệt]
+  A[Finalize retention requirements] --> B[Create pilot repositories and representative data]
+  B --> C[Capture pre-cleanup inventory and checksums]
+  C --> D[Create policy and attach to pilot repository]
+  D --> E[Run Cleanup repositories task]
+  E --> F{Keep/delete results match expectations?}
+  F -->|No| G[Halt rollout, analyze policy and data]
+  F -->|Yes| H[Test clients and builds/deploys]
+  H --> I[Run Compact blob store if supported]
+  I --> J[Measure storage, save evidence, and approve]
 ```
 
-Không nên dùng riêng số lượng component hoặc dung lượng đĩa làm bằng chứng thành công. Policy có thể xóa đúng component nhưng chưa giải phóng dung lượng vật lý; ngược lại, dung lượng đĩa giảm không chứng minh các artifact quan trọng vẫn còn nguyên.
+Do not rely solely on component counts or disk usage as proof of success. A policy might delete the right components without reclaiming physical space yet; conversely, shrinking disk usage does not prove critical artifacts survived intact.
 
-## 2. Xác định yêu cầu lưu giữ trước khi tạo policy
+## 2. Define retention requirements before creating policies
 
-Trước khi cấu hình, hỏi chủ sở hữu repository những artifact nào cần tồn tại và vì sao. Một số câu hỏi cần có câu trả lời rõ:
+Before configuring anything, ask repository owners which artifacts must remain and why. Key questions requiring clear answers include:
 
-- Artifact nào đang được build, deploy hoặc chạy trong production?
-- Cần giữ bao nhiêu ngày lịch sử để rollback hoặc tái tạo build?
-- Release đã phát hành có thời hạn lưu giữ khác snapshot, prerelease hoặc build thử nghiệm không?
-- Artifact nào phải được giữ theo yêu cầu audit, hợp đồng hoặc chính sách bảo mật?
-- Có dependency nào cần sẵn sàng trong thời gian upstream ngừng hoạt động hoặc khi build ngoại tuyến không?
-- Những repository nào là nguồn có thẩm quyền (hosted), repository nào chỉ cache upstream (proxy)?
-- Ai chịu trách nhiệm xác nhận ngoại lệ và xử lý yêu cầu phục hồi?
+- Which artifacts are currently built, deployed, or running in production?
+- How many days of history must be retained for rollbacks or build reproduction?
+- Do released versions have different retention lifetimes than snapshots, prereleases, or test builds?
+- Which artifacts must be retained for audit, contractual, or security policy requirements?
+- Are any dependencies required offline or during upstream outages?
+- Which repositories are authoritative sources (hosted), and which merely cache upstreams (proxy)?
+- Who owns approving exceptions and handling recovery requests?
 
-Hãy chuyển câu trả lời thành ma trận lưu giữ thay vì chỉ ghi một con số TTL chung cho toàn Nexus.
+Turn those answers into a retention matrix rather than applying a single global TTL across Nexus.
 
-| Nhóm dữ liệu | Ví dụ | Quy tắc lưu giữ cần chốt |
+| Data category | Examples | Retention rule to finalize |
 |---|---|---|
-| Release production | Maven release, package npm đã phát hành, image Docker đang chạy | Giữ theo thời hạn rollback, hỗ trợ và audit; xác định rõ các version được bảo vệ |
-| Release cũ | Version đã thay thế nhưng còn có thể cần rollback | Giữ tối thiểu số ngày hoặc số phiên bản đã được chủ dịch vụ phê duyệt |
-| Snapshot/prerelease | Maven SNAPSHOT, package preview, image build từ nhánh feature | Có thể cleanup nhanh hơn khi đã xác định không còn pipeline phụ thuộc |
-| Build tạm thời | Artifact từ pull request, branch thử nghiệm, CI job ngắn hạn | Gắn quy ước tên/version và thời hạn ngắn; xác minh không trùng namespace release |
-| Dependency proxy cache | Package public đã tải qua proxy | Cho phép tái tải nếu upstream sẵn sàng; giữ lâu hơn nếu cần phục vụ build khi upstream gián đoạn |
-| Artifact có yêu cầu đặc biệt | Bản phát hành cần điều tra sự cố, audit hoặc hỗ trợ khách hàng | Quản lý trong repository hoặc quy trình lưu trữ có chủ sở hữu và ngoại lệ rõ ràng |
+| Production releases | Maven releases, published npm packages, running Docker images | Retain per rollback, support, and audit windows; explicitly list protected versions |
+| Older releases | Superseded versions still eligible for rollback | Retain minimum days or version counts approved by service owners |
+| Snapshots/prereleases | Maven SNAPSHOTs, preview packages, feature-branch images | Eligible for faster cleanup once confirmed no active pipeline depends on them |
+| Ephemeral builds | Pull request artifacts, test branches, short-lived CI jobs | Enforce naming/version conventions and short TTLs; confirm no overlap with release namespaces |
+| Proxy dependency caches | Public packages fetched through proxies | Allow re-download if upstream is available; retain longer if builds must survive upstream outages |
+| Special-requirement artifacts | Releases tied to incident investigation, audits, or customer support | Manage in dedicated repositories or archival processes with explicit owners and exceptions |
 
-Cleanup policy là công cụ tự động hóa quyết định đã thống nhất. Nó không tự hiểu artifact nào đang được triển khai trong production, artifact nào là bản rollback cuối cùng hoặc artifact nào bị ràng buộc bởi hợp đồng. Nếu có ngoại lệ, hãy biểu diễn bằng repository riêng, quy ước đặt tên/phiên bản hoặc policy được kiểm thử riêng; không dựa vào một giả định chưa được chứng minh về cách regex hay điều kiện policy kết hợp.
+A cleanup policy automates agreed decisions. It does not inherently know which artifacts are live in production, which serve as the last-known-good rollback, or which are contractually bound. Represent exceptions through dedicated repositories, naming/versioning conventions, or separately tested policies; never rely on unproven assumptions about how regex patterns or combined policy criteria behave.
 
-## 3. Chuẩn bị môi trường pilot an toàn
+## 3. Prepare a safe pilot environment
 
-### 3.1. Dùng repository thử nghiệm độc lập
+### 3.1. Use independent test repositories
 
-Tạo repository pilot trong một Nexus staging hoặc môi trường kiểm thử có cùng phiên bản, định dạng repository, loại blob store và cấu hình gần production. Dùng blob store riêng nếu có thể để số liệu dung lượng không bị lẫn với dữ liệu thật. Đặt tên dễ nhận biết, ví dụ:
+Create pilot repositories in a Nexus staging or test environment matching production in version, repository format, blob store type, and configuration. Use a dedicated blob store if possible so capacity metrics do not mix with live data. Use clear names, such as:
 
 - `cleanup-pilot-maven-hosted`
 - `cleanup-pilot-npm-hosted`
 - `cleanup-pilot-docker-hosted`
 - `cleanup-pilot-maven-proxy`
 
-Không gắn policy thử nghiệm vào repository production để “xem thử nó xóa gì”. Cleanup là thao tác thay đổi dữ liệu; sau khi component bị xóa và blob store được compact, khả năng phục hồi có thể phụ thuộc backup hoặc khả năng publish/tải lại artifact.
+Never attach an experimental policy to a production repository "to see what it deletes." Cleanup mutates data; once components are deleted and the blob store is compacted, recovery may depend on backups or re-publishing/re-fetching artifacts.
 
-Nếu phải dùng staging được khôi phục từ production, trước tiên xác nhận staging có database và blob store tách biệt. Không để staging vô tình dùng chung blob store hoặc database với production. Kiểm tra hostname, credential, outbound network và quyền ghi để pipeline thử nghiệm không thể publish vào repository thật.
+If using a staging instance restored from production, first confirm staging has an isolated database and blob store. Never allow staging to accidentally share a blob store or database with production. Check hostnames, credentials, outbound network access, and write permissions so test pipelines cannot publish to real repositories.
 
-### 3.2. Chọn dữ liệu có tính đại diện
+### 3.2. Select representative data
 
-Tập dữ liệu pilot cần đại diện cho cả quy mô và hình dạng dữ liệu production. Chỉ tạo vài component nhỏ không đủ để phát hiện tác động đến metadata Maven, Docker layer dùng chung hoặc thời gian chạy task.
+The pilot dataset must reflect both the scale and shape of production data. Creating a handful of tiny components is insufficient to surface impacts on Maven metadata, shared Docker layers, or task runtime.
 
-Với từng format, tạo các nhóm dữ liệu:
+For each format, populate:
 
-- Component mới tạo, component cũ nhưng vừa được download, component cũ không được download trong thời gian dài.
-- Nhiều version của cùng component/package/image, gồm version được giữ, version đủ điều kiện xóa và version nằm sát ngưỡng tuổi.
-- Artifact có nhiều asset, classifier hoặc metadata đi kèm.
-- Artifact lớn và nhỏ, dữ liệu trùng layer/blob hoặc nhiều tag tham chiếu đến nội dung Docker có thể dùng chung.
-- Tên component/asset có ký tự đặc biệt, scope, namespace hoặc tag theo quy ước thực tế.
-- Artifact được client truy cập qua group repository cũng như truy cập trực tiếp repository thành viên.
+- Newly created components, older components recently downloaded, and older components untouched for a long time.
+- Multiple versions of the same component/package/image, spanning retained versions, eligible deletions, and boundary versions near the age threshold.
+- Artifacts with multiple assets, classifiers, or accompanying metadata.
+- Large and small artifacts, duplicate layers/blobs, or multiple tags referencing shared Docker content.
+- Component/asset names containing special characters, scopes, namespaces, or tags matching production conventions.
+- Artifacts accessed via group repositories as well as directly from member repositories.
 
-Tạo dữ liệu bằng chính quy trình publish mà nhóm sử dụng: Maven deploy, npm publish và Docker push. Điều này giúp giữ đúng cấu trúc metadata và quan hệ giữa component với asset. Có thể bổ sung dữ liệu tổng hợp để tăng quy mô, nhưng không nên tự tạo file trong blob store hoặc sửa database trực tiếp.
+Generate data using the exact publishing workflows teams use: Maven deploy, npm publish, and Docker push. This preserves accurate metadata structures and component-to-asset relationships. Synthetic data can be added to increase scale, but never create files directly inside blob stores or edit the database manually.
 
-### 3.3. Ma trận dữ liệu thử
+### 3.3. Test data matrix
 
-Trước khi upload, lập bảng dự kiến từng trường hợp. Ví dụ:
+Before uploading, tabulate expected outcomes per test case. For example:
 
-| ID kiểm thử | Artifact | Tuổi dữ liệu | Lịch sử truy cập | Kỳ vọng |
-|---|---|---:|---|---|
-| M-01 | Maven `org.example:service-api:4.2.0` | Mới | Download hôm nay | Giữ |
-| M-02 | Maven `org.example:service-api:3.8.0` | Cũ | Download gần đây | Giữ theo ngoại lệ rollback |
-| M-03 | Maven `org.example:service-api:2.1.0-SNAPSHOT` | Cũ | Không download trong thời gian thử | Xóa nếu policy snapshot cho phép |
-| M-04 | Maven component thử nghiệm đã quá ngưỡng tuổi | Rất cũ | Không download | Xóa |
-| N-01 | npm `@example/ui-kit@5.1.0` | Mới | Download hôm nay | Giữ |
-| N-02 | npm `@example/ui-kit@2.0.0` | Cũ | Không download | Xóa nếu không nằm trong release được bảo vệ |
-| D-01 | Docker `payments:stable` | Mới | Pull hôm nay | Giữ |
-| D-02 | Docker `payments:rollback-2025` | Cũ | Không pull gần đây | Giữ theo ngoại lệ rollback |
-| D-03 | Docker tag build thử nghiệm hết hạn | Cũ | Không pull | Xóa theo policy đã xác nhận |
-| P-01 | Dependency public qua proxy | Đã cache | Download gần đây | Giữ theo cache policy |
-| P-02 | Dependency public qua proxy | Đã cache lâu | Không download | Có thể xóa và tải lại nếu upstream còn sẵn sàng |
+| Test ID | Artifact | Data age | Access history | Expectation |
+|---|---|---|---|---|
+| M-01 | Maven `org.example:service-api:4.2.0` | New | Downloaded today | Keep |
+| M-02 | Maven `org.example:service-api:3.8.0` | Old | Recently downloaded | Keep per rollback exception |
+| M-03 | Maven `org.example:service-api:2.1.0-SNAPSHOT` | Old | Not downloaded in test window | Delete if snapshot policy permits |
+| M-04 | Maven test component past age threshold | Very old | Not downloaded | Delete |
+| N-01 | npm `@example/ui-kit@5.1.0` | New | Downloaded today | Keep |
+| N-02 | npm `@example/ui-kit@2.0.0` | Old | Not downloaded | Delete unless under protected release |
+| D-01 | Docker `payments:stable` | New | Pulled today | Keep |
+| D-02 | Docker `payments:rollback-2025` | Old | Not pulled recently | Keep per rollback exception |
+| D-03 | Docker expired temporary build tag | Old | Not pulled | Delete per confirmed policy |
+| P-01 | Public dependency via proxy | Cached | Recently downloaded | Keep per cache policy |
+| P-02 | Public dependency via proxy | Cached long ago | Not downloaded | Eligible for deletion and re-fetch if upstream available |
 
-Các tuổi dữ liệu trong bảng chỉ là nhãn để thiết kế test. Khi thực hiện, dùng timestamp và ngưỡng thực tế theo policy; tạo dữ liệu ở hai phía của ngưỡng và ít nhất một trường hợp sát ngưỡng để phát hiện sai lệch về đơn vị ngày, múi giờ hoặc thời điểm task chạy.
+Age labels in the table are design placeholders. During execution, use real timestamps and thresholds matching your policy; place test items on both sides of each threshold plus at least one boundary item near the cutoff to catch off-by-one day, timezone, or task scheduling discrepancies.
 
-## 4. Tạo dữ liệu đại diện cho Maven, npm và Docker
+## 4. Generate representative data for Maven, npm, and Docker
 
 ### 4.1. Maven
 
-Publish nhiều version của cùng một tọa độ Maven vào hosted repository pilot. Cần có POM, JAR và nếu hệ thống dùng thì cả classifier như `sources`/`javadoc`. Tạo cả release và snapshot theo version policy được hỗ trợ. Tải một số version qua group/proxy endpoint để Nexus ghi nhận lịch sử sử dụng, sau đó để một số version không được truy cập.
+Publish multiple versions of the same Maven coordinates to the pilot hosted repository. Include POM, JAR, and classifiers like `sources`/`javadoc` if used in your environment. Create both releases and snapshots according to supported version policies. Download select versions through the group/proxy endpoint so Nexus records usage history, leaving others unaccessed.
 
-Ví dụ lệnh publish bằng Maven:
+Example Maven publish command:
 
 ```bash
 mvn deploy \
   -DaltDeploymentRepository=cleanup-pilot::default::https://nexus.example.net/repository/cleanup-pilot-maven-hosted/
 ```
 
-Lệnh trên chỉ minh họa endpoint; cấu hình thực tế cần có `distributionManagement` hoặc `altDeploymentRepository` phù hợp với phiên bản Maven và credential được lưu an toàn trong `settings.xml`. Không truyền password trực tiếp trên command line hoặc commit credential vào source control.
+This command only illustrates the endpoint; real setups require `distributionManagement` or `altDeploymentRepository` compatible with your Maven version and credentials stored securely in `settings.xml`. Never pass passwords directly on the command line or commit credentials to source control.
 
-Kiểm tra sau khi publish:
+Verify after publishing:
 
-- POM và binary có cùng tọa độ và version.
-- Metadata Maven phản ánh các version được publish.
-- Download một số version qua endpoint mà client production sẽ dùng.
-- Ghi nhận version được giữ do rollback dù không có lượt download gần đây.
+- POM and binary share identical coordinates and version.
+- Maven metadata reflects published versions.
+- Download select versions via the endpoint production clients will use.
+- Mark versions retained for rollback even without recent downloads.
 
-Không chỉ kiểm tra một JAR. Cleanup một component có thể ảnh hưởng nhiều asset thuộc component đó; xác nhận policy tác động đúng component và không để lại metadata tham chiếu đến asset đã xóa.
+Do not inspect only a single JAR. Cleaning up a component can affect multiple assets under that component; confirm policies act on the right component without leaving metadata pointing to deleted assets.
 
 ### 4.2. npm
 
-Publish package thử nghiệm với nhiều version, gồm package có scope và package không scope nếu production sử dụng cả hai. Tải một số version qua registry group để tạo lịch sử truy cập. Kiểm tra cả metadata package và tarball.
+Publish test packages across multiple versions, including both scoped and unscoped packages if production uses both. Download select versions via the group registry to build access history. Inspect both package metadata and tarballs.
 
-Ví dụ:
+Example:
 
 ```bash
 npm publish --registry=https://nexus.example.net/repository/cleanup-pilot-npm-hosted/
@@ -149,15 +149,15 @@ npm view @example/ui-kit versions --registry=https://nexus.example.net/repositor
 npm pack @example/ui-kit@5.1.0 --registry=https://nexus.example.net/repository/npm-pilot-group/
 ```
 
-Các lệnh cần chạy trong thư mục package có `package.json` hợp lệ và credential npm được cấu hình trong `.npmrc` hoặc secret store. `npm view` và `npm pack` giúp kiểm tra metadata và tải tarball theo đường client sẽ sử dụng.
+Run commands inside a package directory containing a valid `package.json` with npm credentials configured in `.npmrc` or a secret store. `npm view` and `npm pack` test metadata and tarball downloads along the client path.
 
-Đưa vào bộ test một version cũ nhưng cần giữ để rollback, một version cũ đủ điều kiện cleanup và một version mới. Xác nhận metadata sau cleanup không còn quảng bá version đã xóa và các version được giữ vẫn tải được. Với package scope, kiểm tra path encoded slash qua reverse proxy nếu kiến trúc production có sử dụng lớp này.
+Include in the test set an older version needed for rollback, an older version eligible for cleanup, and a current version. Confirm post-cleanup metadata no longer advertises deleted versions while retained versions remain downloadable. For scoped packages, test URL-encoded slash paths through any reverse proxy layer used in production.
 
 ### 4.3. Docker
 
-Push image có nhiều tag và nhiều layer, gồm tag hiện hành, tag rollback và tag build tạm. Nếu có thể, tạo hai tag cùng trỏ đến một image digest để kiểm tra quan hệ tag/manifest; cũng tạo một image khác có layer riêng. Pull một số tag qua registry endpoint của Nexus và ghi nhận digest.
+Push images with multiple tags and layers, covering current tags, rollback tags, and ephemeral build tags. If possible, push two tags pointing to the same image digest to test tag/manifest relationships, plus another image with distinct layers. Pull select tags through the Nexus registry endpoint and record digests.
 
-Ví dụ:
+Example:
 
 ```bash
 docker tag payments:4.2.0 nexus.example.net:18444/cleanup-pilot/payments:stable
@@ -169,134 +169,134 @@ docker push nexus.example.net:18444/cleanup-pilot/payments:rollback-2025
 docker pull nexus.example.net:18444/cleanup-pilot/payments:stable
 ```
 
-Thay hostname, port và đường dẫn theo chiến lược Docker connector/reverse proxy thực tế. Ghi lại digest trước cleanup bằng `docker inspect` hoặc `docker manifest inspect` tùy loại image và client. Kiểm tra mọi kiến trúc nếu dùng multi-platform image.
+Substitute hostnames, ports, and paths matching your actual Docker connector or reverse proxy strategy. Record digests pre-cleanup using `docker inspect` or `docker manifest inspect` depending on image type and client. Check all architectures for multi-platform images.
 
-Docker cần được kiểm thử riêng vì tag, manifest và layer có quan hệ tham chiếu. Xóa một tag không có nghĩa mọi layer riêng của image lập tức được thu hồi; một layer có thể còn được tag hoặc manifest khác tham chiếu. Xác minh bằng digest và pull thực tế, không chỉ dựa vào số tag hiển thị trong giao diện.
+Docker requires dedicated testing because tags, manifests, and layers share references. Deleting one tag does not immediately reclaim every layer of that image; another tag or manifest may still reference a layer. Verify via digests and live pulls rather than relying solely on tag counts shown in the UI.
 
-## 5. Ghi inventory trước khi chạy cleanup
+## 5. Capture inventory before running cleanup
 
-Tạo baseline đủ để so sánh trước/sau. Lưu thời điểm, repository name, policy dự kiến, số component, số asset, dung lượng theo báo cáo của Nexus/blob store, và danh sách artifact được giữ hoặc dự kiến xóa.
+Establish a clear baseline for before/after comparison. Record timestamp, repository name, intended policy, component count, asset count, storage usage reported by Nexus/blob store, and lists of artifacts expected to stay or be deleted.
 
-Nexus Repository REST API có thể hỗ trợ inventory. Ví dụ liệt kê component trong repository:
+The Nexus Repository REST API helps automate inventories. Example listing components in a repository:
 
 ```bash
 curl -sS -u "$NEXUS_USER:$NEXUS_TOKEN" \
   "https://nexus.example.net/service/rest/v1/components?repository=cleanup-pilot-maven-hosted"
 ```
 
-Response có thể được phân trang bằng `continuationToken`; phải lấy hết các trang trước khi kết luận số lượng hoặc danh sách đầy đủ. Dùng API reference của phiên bản đang chạy để xác nhận schema và tham số. Tránh in credential hoặc response có thông tin nội bộ nhạy cảm ra log dùng chung.
+Responses may paginate via `continuationToken`; fetch all pages before concluding counts or full lists. Consult your running version's API reference to confirm schemas and parameters. Avoid printing credentials or sensitive internal data into shared logs.
 
-Với inventory lớn, lưu các trường cần thiết như repository, component id, group/name/version, asset path, checksum, last modified và kích thước nếu API cung cấp. REST API có thể trả dữ liệu component/asset khác nhau theo định dạng; không giả định mọi trường có mặt cho tất cả repository.
+For large inventories, store key fields such as repository, component ID, group/name/version, asset path, checksum, last modified, and size if returned by the API. REST API payloads can vary across formats; do not assume every field is populated for every repository.
 
-Ví dụ lấy danh sách asset:
+Example listing assets:
 
 ```bash
 curl -sS -u "$NEXUS_USER:$NEXUS_TOKEN" \
   "https://nexus.example.net/service/rest/v1/assets?repository=cleanup-pilot-maven-hosted"
 ```
 
-Ghi nhận checksum cho các artifact quan trọng. Sau cleanup, so sánh checksum và thực hiện download lại từ Nexus. Nếu artifact còn hiện trong component search nhưng asset không tải được, đó là lỗi cần dừng rollout và điều tra.
+Record checksums for critical artifacts. After cleanup, compare checksums and re-download from Nexus. If an artifact still appears in component search yet its asset cannot be downloaded, halt rollout and investigate.
 
-Đối với Docker, bổ sung digest của manifest và các layer cần thiết. Đối với Maven, lưu cả POM, JAR và metadata; đối với npm, lưu metadata version và tarball. Baseline phải thể hiện cả các artifact cố ý không tải gần đây nhưng được giữ theo yêu cầu rollback/audit.
+For Docker, include manifest digests and key layer digests. For Maven, capture POM, JAR, and metadata; for npm, capture version metadata and tarballs. The baseline must explicitly include artifacts intentionally not downloaded recently that must survive for rollback or audit needs.
 
-## 6. Tạo policy và dự đoán kết quả
+## 6. Create the policy and predict outcomes
 
-Trong Nexus Repository, mở phần **Administration → Repository → Cleanup Policies** (tên/đường dẫn menu có thể khác theo phiên bản), tạo policy theo repository format và chọn tiêu chí được phiên bản đó hỗ trợ. Sau đó gắn policy vào đúng repository pilot.
+In Nexus Repository, open **Administration → Repository → Cleanup Policies** (menu paths/names may vary by version), create a policy matching the repository format, and choose criteria supported by that version. Then attach the policy to the pilot repository.
 
-Các tiêu chí thường gặp gồm tuổi component, thời điểm download gần nhất, tên component hoặc asset theo regex, và tiêu chí đặc thù cho một số định dạng như Docker. Tên trường, đơn vị, điều kiện hỗ trợ và cách kết hợp nhiều tiêu chí có thể thay đổi theo định dạng và phiên bản Nexus; hãy kiểm tra giao diện/API reference của chính môi trường đang chạy.
+Common criteria include component age, last downloaded date, regex matching component or asset names, and format-specific criteria such as Docker rules. Field names, units, supported operators, and criteria combination logic can vary by format and Nexus version; verify against the UI/API reference of your running environment.
 
-Trước khi chạy task, viết bảng dự đoán từng component:
+Before running the task, write a per-component prediction table:
 
-| Component | Tiêu chí policy có thể khớp | Kỳ vọng | Lý do |
+| Component | Policy criteria potentially matched | Expectation | Reason |
 |---|---|---|---|
-| `service-api:4.2.0` | Mới hoặc vừa download | Giữ | Đang dùng trong release hiện hành |
-| `service-api:3.8.0` | Cũ, không download gần đây | Giữ | Version rollback được bảo vệ |
-| `service-api:2.1.0-SNAPSHOT` | Cũ và không download | Xóa | Snapshot thử nghiệm hết hạn |
-| `ui-kit@5.1.0` | Mới, có download | Giữ | Version npm đang dùng |
-| `ui-kit@2.0.0` | Cũ, không download | Xóa | Không còn pipeline phụ thuộc |
-| `payments:stable` | Tag hiện hành | Giữ | Image production |
-| `payments:rollback-2025` | Cũ, ít download | Giữ | Bản rollback được chủ dịch vụ xác nhận |
-| `payments:pr-1842` | Tag build tạm, quá hạn | Xóa | Build tạm đã hết vòng đời |
+| `service-api:4.2.0` | Recent or recently downloaded | Keep | Active current release |
+| `service-api:3.8.0` | Old, not recently downloaded | Keep | Protected rollback version |
+| `service-api:2.1.0-SNAPSHOT` | Old and not downloaded | Delete | Expired test snapshot |
+| `ui-kit@5.1.0` | Recent, downloaded | Keep | Active npm version |
+| `ui-kit@2.0.0` | Old, not downloaded | Delete | No pipeline depends on it |
+| `payments:stable` | Current tag | Keep | Production image |
+| `payments:rollback-2025` | Old, rarely downloaded | Keep | Service-owner-confirmed rollback |
+| `payments:pr-1842` | Ephemeral build tag, expired | Delete | Ephemeral build past lifecycle |
 
-Nếu giao diện của phiên bản đang dùng có chức năng preview/policy evaluation, dùng chức năng đó để kiểm tra trước và lưu kết quả. Nếu không có preview được hỗ trợ, không tự suy diễn từ tên policy; hãy dùng staging pilot và baseline inventory làm bằng chứng thực thi. Đừng dùng thử policy bằng cách gắn vào repository production rồi quan sát kết quả sau khi xóa.
+If your version's UI includes a preview/policy evaluation feature, run it first and save the output. If preview is unsupported, do not guess from policy names; rely on the staging pilot and baseline inventory as execution evidence. Never test a policy by attaching it to a production repository and inspecting what was deleted afterward.
 
-### 6.1. Kiểm tra logic kết hợp tiêu chí
+### 6.1. Verify criteria combination logic
 
-Khi policy có nhiều tiêu chí, xác định điều kiện được kết hợp theo logic của Nexus version/format hiện hành. Đừng mặc định rằng “component cũ VÀ chưa download gần đây” hay “component cũ HOẶC chưa download gần đây” nếu chưa kiểm chứng. Tạo dữ liệu chỉ khớp tiêu chí A, chỉ khớp tiêu chí B, khớp cả A và B, và không khớp tiêu chí nào. Chạy pilot rồi đối chiếu kết quả với ma trận dự đoán.
+When a policy defines multiple criteria, verify how conditions combine in your Nexus version and format. Never assume "old AND not recently downloaded" versus "old OR not recently downloaded" without verifying. Seed test items matching only criterion A, only criterion B, both A and B, and neither. Run the pilot and compare against your prediction matrix.
 
-Với regex, kiểm tra:
+For regex criteria, verify:
 
-- Regex áp dụng lên tên component hay asset path.
-- Chuỗi được so khớp toàn phần hay một phần.
-- Quy tắc escape, chữ hoa/thường và ký tự đặc biệt.
-- Namespace/scope/group path có bị bỏ sót không.
-- Một pattern có vô tình khớp release được bảo vệ không.
+- Whether regex matches component names or asset paths.
+- Whether matching is full-string or partial/substring.
+- Escaping rules, case sensitivity, and special characters.
+- Whether namespaces, scopes, or group paths are included or missed.
+- Whether a pattern accidentally matches protected releases.
 
-Không dùng một regex rộng để cleanup mọi định dạng trước khi đã thử với tên đại diện. Nếu cần bảo vệ artifact quan trọng, nên thiết kế repository riêng hoặc cơ chế giữ ngoại lệ dễ kiểm tra, thay vì dựa vào negative lookahead hay cú pháp regex chưa được xác nhận trong UI.
+Do not deploy a broad regex across all formats without testing representative names first. To protect critical artifacts, prefer separate repositories or explicit, easily verifiable retention mechanisms rather than relying on negative lookaheads or unverified regex syntax in the UI.
 
-### 6.2. Kiểm tra thời gian và lịch sử download
+### 6.2. Verify age and download history behavior
 
-Tạo component nằm trước, sau và đúng sát ngưỡng tuổi. Download một số component ngay trước lần chạy cleanup để xác nhận tiêu chí last downloaded hoạt động theo dữ liệu của repository. Không chỉ dựa vào timestamp của máy build hoặc thời gian publish trong CI; policy dùng dữ liệu Nexus ghi nhận.
+Create components before, past, and right at the age threshold. Download select components immediately prior to cleanup to confirm last-downloaded criteria track repository data accurately. Do not rely on build machine timestamps or CI publish timestamps; policies evaluate Nexus-recorded metadata.
 
-Nếu định dùng tiêu chí last downloaded, kiểm tra xem mọi client/format có tạo lịch sử download như kỳ vọng hay không. Artifact có thể được sử dụng qua một proxy khác, cache trung gian hoặc mirror ngoài Nexus, nên số liệu Nexus không nhất thiết phản ánh toàn bộ nhu cầu của tổ chức. Với dữ liệu chưa có lịch sử download, xác nhận cách phiên bản Nexus xử lý trường hợp đó bằng một test riêng.
+If using last-downloaded criteria, verify whether every client/format updates download history as expected. Artifacts might be served through another proxy, intermediate cache, or external mirror, meaning Nexus counters may not reflect total organizational demand. For items with no download history at all, test explicitly how your Nexus version handles null last-downloaded timestamps.
 
-## 7. Chạy cleanup task có kiểm soát
+## 7. Execute the cleanup task under control
 
-Cleanup policy không tự chạy chỉ vì đã được tạo và gắn vào repository. Cần thực thi task cleanup tương ứng hoặc lịch đã được cấu hình. Task phổ biến trong Nexus Repository 3 là **Admin - Cleanup repositories using their associated policies**. Tên task có thể thay đổi theo phiên bản.
+Creating a cleanup policy and attaching it to a repository does not run it automatically. You must run the corresponding cleanup task or configured schedule. In Nexus Repository 3, the standard task is **Admin - Cleanup repositories using their associated policies**. Task names may vary by version.
 
-Quy trình pilot:
+Pilot procedure:
 
-1. Kiểm tra repository pilot chỉ chứa dữ liệu thử nghiệm và policy được gắn đúng repository.
-2. Chụp baseline inventory và xác nhận backup/khả năng dựng lại dữ liệu thử.
-3. Kiểm tra task không chạy đồng thời với thao tác bảo trì khác có thể làm sai kết quả đo.
-4. Chạy cleanup task thủ công trên staging/pilot hoặc lịch thử nghiệm đã kiểm soát.
-5. Theo dõi trạng thái task, thời gian chạy, log và lỗi theo repository.
-6. Sau khi task kết thúc, lấy inventory mới và so sánh với bảng dự đoán.
-7. Chỉ tiếp tục nếu component giữ/xóa đúng kỳ vọng và client kiểm tra đạt yêu cầu.
+1. Confirm the pilot repository contains only test data and has the intended policy attached.
+2. Capture the baseline inventory and verify backups or ability to rebuild test data.
+3. Ensure no concurrent maintenance tasks run that could skew measurements.
+4. Trigger the cleanup task manually in staging/pilot or via a controlled test schedule.
+5. Monitor task status, runtime, logs, and per-repository errors.
+6. After completion, capture a fresh inventory and compare it against predictions.
+7. Proceed only if keep/delete results match expectations and client tests pass.
 
-Không đánh giá task chỉ bằng trạng thái “Success”. Task có thể hoàn thành nhưng policy đã chọn sai dữ liệu. Ngược lại, một số component có thể không bị xóa do tiêu chí chưa đạt, dữ liệu đang được tham chiếu hoặc lỗi theo định dạng; hãy kiểm tra log và inventory để giải thích từng trường hợp.
+Do not judge a task solely by a "Success" status. A task can finish cleanly even when a policy targeted the wrong data. Conversely, some components may survive because criteria were not met, data remains referenced, or format errors occurred; read logs and inventories to explain every discrepancy.
 
-### 7.1. Đối chiếu sau cleanup
+### 7.1. Post-cleanup reconciliation
 
-Với từng ID kiểm thử, ghi lại:
+For each test ID, record:
 
-- Component có còn xuất hiện trong component search không?
-- Các asset con có còn tải được không?
-- Metadata theo định dạng có phản ánh đúng các version còn lại không?
-- Artifact giữ lại có checksum giống baseline không?
-- Artifact dự kiến xóa có còn truy cập được qua group endpoint hoặc cache client không?
-- Có lỗi trong log task, log Nexus hoặc log client không?
+- Does the component still appear in component search?
+- Are child assets still downloadable?
+- Does format metadata accurately reflect remaining versions?
+- Do retained artifacts match baseline checksums?
+- Are deleted artifacts still reachable via group endpoints or client caches?
+- Are there any errors in task logs, Nexus logs, or client logs?
 
-Một artifact đã bị xóa khỏi repository có thể vẫn còn trong cache phía client, local Maven repository, npm cache hoặc Docker daemon. Vì vậy, phép thử cần dùng một client sạch hoặc xóa cache client trong môi trường pilot có kiểm soát trước khi kiểm tra tải qua Nexus. Nếu chỉ chạy build trên máy đã cache dependency, build có thể thành công dù Nexus đã xóa artifact cần thiết.
+An artifact deleted from the repository may still linger in client caches, local Maven repositories, npm caches, or the Docker daemon. Therefore, verify downloads using a clean client or cleared client caches in the controlled pilot environment. Running a build on a machine with cached dependencies can falsely succeed even after Nexus deleted the artifact.
 
-## 8. Kiểm tra thu hồi dung lượng blob store
+## 8. Verify blob store space reclamation
 
-Sau khi cleanup xóa component, dung lượng vật lý có thể chưa giảm ngay. Nexus tách việc loại bỏ component/asset khỏi repository với việc thu hồi blob không còn được tham chiếu. Trong các blob store có hỗ trợ, task **Admin - Compact blob store** được dùng để thu hồi phần dung lượng đã trở thành không còn sử dụng sau cleanup.
+After cleanup deletes components, physical disk usage may not drop immediately. Nexus separates removing components/assets from repositories from reclaiming unreferenced blobs. On supported blob stores, the **Admin - Compact blob store** task reclaims capacity freed by cleanup.
 
-Trình tự cần giữ:
+Follow this sequence:
 
-1. Chờ cleanup task hoàn tất và kiểm tra inventory repository.
-2. Chọn đúng blob store liên quan đến repository pilot.
-3. Xác nhận loại blob store và phiên bản hỗ trợ compaction theo tài liệu Sonatype.
-4. Chạy Compact blob store theo cửa sổ bảo trì phù hợp; theo dõi log, thời gian và lỗi.
-5. Đo lại dung lượng theo cả số liệu Nexus và hệ thống lưu trữ bên dưới.
+1. Wait for the cleanup task to finish and verify repository inventory.
+2. Select the exact blob store backing the pilot repository.
+3. Confirm the blob store type and Nexus version support compaction per Sonatype documentation.
+4. Run Compact blob store within an appropriate maintenance window; monitor logs, duration, and errors.
+5. Re-measure capacity using both Nexus metrics and underlying storage metrics.
 
-Không phải mọi backend lưu trữ đều có cách reclaim giống nhau. Với object storage hoặc dịch vụ cloud, cần kiểm tra khả năng hỗ trợ của Nexus version, delete marker, lifecycle, versioning và chi phí lưu trữ của nhà cung cấp. Không xóa thủ công object hoặc file trong blob store để “dọn nhanh”; thao tác ngoài Nexus có thể làm database và blob store mất nhất quán.
+Not all storage backends reclaim space the same way. For object storage or cloud services, check Nexus version support, delete markers, lifecycle rules, object versioning, and provider storage costs. Never manually delete objects or files inside a blob store to "clean up quickly"; out-of-band modifications can desynchronize the database and blob store.
 
-Nếu số component giảm nhưng dung lượng không giảm, kiểm tra task compaction, blob store được chọn, blob còn được component khác tham chiếu, layer Docker dùng chung, bản lưu trữ/versioning ở backend và độ trễ cập nhật metric. Không chạy lặp compaction liên tục mà chưa xác định nguyên nhân.
+If component counts drop while storage usage stays flat, inspect the compaction task, selected blob store, blobs still referenced by other components, shared Docker layers, backend versioning/retention, and metric refresh delays. Do not loop compaction repeatedly without identifying the cause.
 
-## 9. Kiểm thử chức năng sau cleanup bằng client thật
+## 9. Functional testing post-cleanup with real clients
 
-Chạy test qua endpoint mà developer và CI/CD thực sự sử dụng, thường là group repository hoặc Docker registry endpoint. Kiểm tra cả artifact được giữ và artifact dự kiến xóa.
+Run tests through the exact endpoints developers and CI/CD use, typically group repositories or Docker registry endpoints. Test both retained artifacts and artifacts targeted for cleanup.
 
-| Client | Kiểm tra artifact giữ lại | Kiểm tra artifact đã cleanup |
+| Client | Verify retained artifacts | Verify cleaned-up artifacts |
 |---|---|---|
-| Maven | Resolve POM/JAR, classifier và version được giữ; xác minh checksum | Từ local repository sạch, thử resolve version đã xóa và xác nhận không còn được Nexus phục vụ |
-| npm | `npm view`, `npm pack` hoặc `npm install` version được giữ | Từ cache sạch, truy vấn/tải version đã xóa; kiểm tra packument không còn quảng bá version đó |
-| Docker | Pull tag/digest được giữ trên daemon sạch; xác minh digest | Pull tag đã xóa và kiểm tra manifest/layer không còn được phục vụ như trước |
-| REST API | Tìm component/asset và xác nhận metadata còn đúng | Kiểm tra component/asset đã chọn xóa không còn trong inventory của repository |
+| Maven | Resolve retained POM/JAR, classifiers, and versions; verify checksums | From a clean local repository, attempt resolving deleted versions and confirm Nexus no longer serves them |
+| npm | `npm view`, `npm pack`, or `npm install` retained versions | From a clean cache, query/download deleted versions; confirm packument no longer advertises them |
+| Docker | Pull retained tags/digests on a clean daemon; verify digests | Pull deleted tags and confirm manifests/layers are no longer served as before |
+| REST API | Search components/assets and confirm metadata accuracy | Confirm deleted components/assets are absent from repository inventory |
 
-Ví dụ test Maven:
+Example Maven test:
 
 ```bash
 mvn -U dependency:get \
@@ -304,7 +304,7 @@ mvn -U dependency:get \
   -DremoteRepositories=https://nexus.example.net/repository/maven-pilot-group/
 ```
 
-Ví dụ test npm:
+Example npm test:
 
 ```bash
 npm view @example/ui-kit@5.1.0 version \
@@ -313,95 +313,95 @@ npm pack @example/ui-kit@5.1.0 \
   --registry=https://nexus.example.net/repository/npm-pilot-group/
 ```
 
-Ví dụ test Docker:
+Example Docker test:
 
 ```bash
 docker pull nexus.example.net:18444/cleanup-pilot/payments:stable
 docker image inspect nexus.example.net:18444/cleanup-pilot/payments:stable
 ```
 
-Các lệnh trên chỉ là ví dụ. Dùng tọa độ, registry, credential và endpoint đúng của môi trường pilot. Khi kiểm tra artifact dự kiến xóa, kết quả có thể là 404 hoặc “not found” tùy định dạng; điều quan trọng là artifact không còn được phân phối từ repository đã cleanup và không ảnh hưởng version được giữ.
+These commands are illustrative. Use the exact coordinates, registry, credentials, and endpoints of your pilot environment. When testing deleted artifacts, responses may be 404 or "not found" depending on format; what matters is that the artifact is no longer distributed from the cleaned-up repository while retained versions remain unaffected.
 
-## 10. Tiêu chí go/no-go
+## 10. Go/no-go criteria
 
-Chỉ xem policy đạt yêu cầu khi mọi điều kiện bắt buộc sau được chứng minh:
+Consider a policy ready only when every mandatory condition is demonstrated:
 
-| Tiêu chí | GO khi | NO-GO khi |
+| Criterion | GO when | NO-GO when |
 |---|---|---|
-| Đúng phạm vi | Policy chỉ gắn vào repository dự kiến; không ảnh hưởng repository khác | Sai repository, group member hoặc format |
-| Đúng component | Tất cả artifact dự kiến xóa đã được chọn; tất cả artifact được bảo vệ còn tồn tại | Có artifact production/rollback/audit bị xóa hoặc artifact hết hạn vẫn còn do policy không hoạt động |
-| Metadata | Maven/npm/Docker metadata nhất quán với component/asset còn lại | Version list, tag hoặc metadata trỏ đến nội dung không còn khả dụng |
-| Client | Build, publish và deploy đại diện chạy đúng qua endpoint thực tế | Build phụ thuộc artifact bị xóa; client cache che giấu lỗi; publish bị ảnh hưởng |
-| Blob store | Compaction hoàn tất nếu backend hỗ trợ; số liệu dung lượng có thể giải thích | Blob store lỗi, dung lượng không rõ nguyên nhân hoặc có thao tác xóa thủ công ngoài Nexus |
-| Vận hành | Task log, thời gian chạy, người sở hữu và lịch chạy đã được ghi lại | Task lỗi, thời gian chạy vượt cửa sổ hoặc không có cảnh báo/owner |
-| Phục hồi | Có backup/restore hoặc nguồn republish được kiểm thử và đạt RPO/RTO | Không thể khôi phục artifact quan trọng sau khi cleanup/compaction |
+| Accurate scope | Policy attaches only to intended repositories; no impact on others | Wrong repository, group member, or format |
+| Accurate selection | All targeted artifacts deleted; all protected artifacts intact | Any production/rollback/audit artifact deleted, or expired items remain due to broken policy |
+| Metadata | Maven/npm/Docker metadata aligns with remaining components/assets | Version lists, tags, or metadata reference unavailable content |
+| Clients | Representative builds, publishes, and deploys succeed via real endpoints | Builds fail on deleted artifacts; client caches mask failures; publishing disrupted |
+| Blob store | Compaction completes if backend supports it; storage metrics are explainable | Blob store errors, unexplained storage usage, or manual out-of-band deletions |
+| Operations | Task logs, runtime, owner, and schedule documented | Task errors, runtime exceeds maintenance window, or missing alerts/owner |
+| Recovery | Backup/restore or republish source tested and meets RPO/RTO | Unable to restore critical artifacts after cleanup/compaction |
 
-Một lần pilot thành công chưa đủ nếu bộ dữ liệu quá nhỏ hoặc không đại diện. Nếu production có hàng triệu component, nhiều Docker layer lớn hoặc lịch sử download phân bố không đồng đều, phải thử với quy mô và phân bố gần thực tế để đo thời gian task, tải database, I/O và tác động lên client.
+A single small pilot pass is not enough if the dataset is too small or unrepresentative. If production holds millions of components, large Docker layers, or skewed download distributions, test at realistic scale and distribution to measure task duration, database load, I/O, and client impact.
 
-## 11. Triển khai production theo từng bước
+## 11. Phased production rollout
 
-Sau khi pilot đạt GO, rollout từng repository thay vì bật một policy tổng quát trên toàn hệ thống:
+After passing pilot GO criteria, roll out repository by repository instead of enabling one global policy system-wide:
 
-1. Chọn repository ít rủi ro và có owner xác nhận trước.
-2. Sao lưu database và blob store theo quy trình nhất quán của phiên bản Nexus; xác nhận có thể restore hoặc republish.
-3. Ghi inventory và dung lượng baseline của repository/blob store.
-4. Tạo policy có tên thể hiện format, mục tiêu và ngưỡng lưu giữ; ghi lại lý do từng tiêu chí.
-5. Gắn policy vào một repository, chạy task thủ công trong cửa sổ ít tải và theo dõi.
-6. Đối chiếu inventory, kiểm tra client và chạy compaction nếu phù hợp.
-7. Đánh giá kết quả với owner rồi mới chuyển repository tiếp theo.
-8. Chỉ lập lịch tự động sau khi có vài chu kỳ chạy thành công và có cảnh báo khi task lỗi hoặc thời gian chạy bất thường.
+1. Start with low-risk repositories that have explicit owner sign-off.
+2. Back up both database and blob stores consistently per your Nexus version; verify restore or republish capability.
+3. Record baseline inventory and storage metrics for the repository/blob store.
+4. Name policies clearly to indicate format, target, and retention threshold; document the rationale for each criterion.
+5. Attach the policy to one repository, run the task manually during low-traffic windows, and monitor closely.
+6. Reconcile inventory, verify clients, and run compaction if applicable.
+7. Review results with the owner before proceeding to the next repository.
+8. Enable automated schedules only after several clean runs with alerting configured for task failures or abnormal durations.
 
-Không triển khai cleanup đồng thời với đợt release lớn, di chuyển blob store hoặc nâng cấp Nexus nếu chưa đánh giá tương tác. Khi task cleanup đang chạy, theo dõi CPU, heap, database connection, I/O và thời gian phản hồi repository. Nếu ảnh hưởng đến build, dừng lịch chạy tiếp theo và điều tra trước khi mở rộng.
+Avoid rolling out cleanup simultaneously with major releases, blob store migrations, or Nexus upgrades unless interactions have been assessed. While cleanup runs, monitor CPU, heap, database connections, I/O, and repository response latency. If builds degrade, pause future scheduled runs and investigate before expanding scope.
 
-### 11.1. Rollback và phục hồi
+### 11.1. Rollback and recovery
 
-Tắt lịch cleanup hoặc bỏ gắn policy sẽ ngăn những lần cleanup tiếp theo; thao tác này không tự khôi phục component đã xóa. Nếu cleanup chọn nhầm dữ liệu:
+Disabling the cleanup schedule or detaching the policy halts future cleanups; it does not restore already-deleted components. If cleanup deleted the wrong data:
 
-- Dừng các lần chạy tiếp theo và giữ log/task history.
-- Xác định component/asset bị ảnh hưởng từ baseline inventory.
-- Nếu blob chưa bị thu hồi và có quy trình phục hồi được Sonatype hỗ trợ, làm theo hướng dẫn đúng phiên bản.
-- Nếu đã compact hoặc dữ liệu không còn, restore database và blob store theo một điểm khôi phục nhất quán, hoặc republish/refetch từ nguồn có thẩm quyền.
-- Kiểm tra checksum, metadata và các client trước khi mở lại pipeline.
-- Sửa policy, tái tạo bộ test gây lỗi và chỉ triển khai lại sau khi pilot đạt GO.
+- Stop subsequent runs and preserve logs/task history.
+- Identify affected components/assets from the baseline inventory.
+- If blobs have not been compacted and a Sonatype-supported recovery procedure exists, follow instructions for your exact version.
+- If compacted or data is gone, restore database and blob stores from a consistent recovery point, or republish/re-fetch from authoritative sources.
+- Verify checksums, metadata, and clients before reopening pipelines.
+- Fix the policy, reproduce the failing test case, and redeploy only after passing pilot GO criteria.
 
-Không restore riêng database hoặc riêng blob store theo cách tùy ý; hai phần có tham chiếu lẫn nhau. Với proxy repository, artifact có thể tải lại từ upstream nếu remote còn sẵn sàng và quyền truy cập cho phép. Với hosted repository, cần nguồn publish/backup khác nếu artifact đã bị xóa vật lý.
+Never restore the database or blob store independently in an ad hoc manner; both reference each other. For proxy repositories, artifacts can be re-fetched from upstream if the remote remains reachable and accessible. For hosted repositories, an external publish source or backup is needed once blobs are physically deleted.
 
-## 12. Những lỗi kiểm thử thường gặp
+## 12. Common testing mistakes
 
-1. **Dùng quá ít dữ liệu.** Bộ test không có version cũ, component sát ngưỡng, artifact lớn hoặc nhiều asset nên không phản ánh production.
-2. **Không tạo lịch sử download.** Policy dựa vào last downloaded nhưng toàn bộ dữ liệu test chưa từng được tải, khiến kết quả không đại diện.
-3. **Chỉ kiểm tra giao diện.** Component còn hiển thị không chứng minh asset có thể tải; component biến mất cũng chưa cho biết blob store đã thu hồi dung lượng.
-4. **Bỏ qua group repository.** Cleanup chạy trên repository thành viên nhưng client truy cập group; metadata tổng hợp có thể cần kiểm tra riêng.
-5. **Không kiểm tra client cache.** Build vẫn thành công từ cache cục bộ dù Nexus đã xóa artifact.
-6. **Hiểu sai regex hoặc cách kết hợp tiêu chí.** Policy chọn quá rộng hoặc không chọn component dự kiến.
-7. **Coi tag Docker là một blob độc lập.** Layer có thể dùng chung giữa nhiều manifest/tag; cần kiểm tra digest và tham chiếu thực tế.
-8. **Kỳ vọng dung lượng giảm ngay sau cleanup.** Có thể cần task compaction hoặc backend storage xử lý thêm.
-9. **Chạy cleanup trên production để xem kết quả.** Không có phép preview an toàn nếu phiên bản không hỗ trợ; staging pilot mới là nơi xác minh.
-10. **Không thử restore.** Có backup nhưng chưa từng restore không chứng minh khả năng phục hồi.
+1. **Using too little data.** Test sets lack old versions, boundary items, large artifacts, or multi-asset components, failing to mirror production.
+2. **Omitting download history.** Policies rely on last-downloaded timestamps, yet no test data was ever downloaded, skewing results.
+3. **Checking only the UI.** A visible component does not prove assets are downloadable; a vanished component does not prove blob space was reclaimed.
+4. **Ignoring group repositories.** Cleanup runs on member repositories while clients hit groups; aggregated metadata may need separate checks.
+5. **Overlooking client caches.** Builds still pass from local caches even after Nexus deleted required artifacts.
+6. **Misreading regex or criteria combinations.** Policies select too broadly or miss intended components.
+7. **Treating Docker tags as isolated blobs.** Layers can be shared across manifests/tags; verify digests and actual references.
+8. **Expecting immediate disk shrinkage after cleanup.** Compaction tasks or storage backend reclamation may still be required.
+9. **Testing cleanup in production to observe results.** Safe preview is unavailable if unsupported by your version; staging pilots are where verification belongs.
+10. **Skipping restore tests.** Having backups without ever testing restore does not prove recoverability.
 
-## 13. Checklist thực hành
+## 13. Practical checklist
 
-- [ ] Có chủ sở hữu repository và yêu cầu lưu giữ được phê duyệt.
-- [ ] Đã xác định artifact production, rollback, audit và dependency cần giữ.
-- [ ] Staging/pilot dùng database và blob store tách biệt production.
-- [ ] Dữ liệu thử bao phủ format, tuổi, download history, version, asset, tag, digest và kích thước thực tế.
-- [ ] Đã tạo ma trận dự kiến giữ/xóa cho từng component.
-- [ ] Đã xác nhận logic kết hợp tiêu chí, regex, đơn vị ngày và hành vi dữ liệu chưa có lịch sử download.
-- [ ] Đã ghi baseline component, asset, checksum và dung lượng.
-- [ ] Đã chạy cleanup task trên repository pilot và đọc log.
-- [ ] Đã so sánh inventory sau cleanup với ma trận dự đoán.
-- [ ] Đã thử Maven, npm và Docker qua endpoint thực tế bằng client sạch.
-- [ ] Đã chạy compact blob store nếu backend/phiên bản hỗ trợ và đo lại dung lượng.
-- [ ] Đã thử quy trình restore/republish và xác định người chịu trách nhiệm.
-- [ ] Đã có tiêu chí GO/NO-GO, lịch chạy, cảnh báo và kế hoạch rollout từng repository.
+- [ ] Repository owners and retention requirements are approved.
+- [ ] Production, rollback, audit, and required dependency artifacts are identified.
+- [ ] Staging/pilot uses database and blob stores isolated from production.
+- [ ] Test data spans real formats, ages, download histories, versions, assets, tags, digests, and sizes.
+- [ ] Keep/delete prediction matrix created for every component.
+- [ ] Criteria combination logic, regex behavior, day units, and null download-history handling verified.
+- [ ] Baseline components, assets, checksums, and capacity recorded.
+- [ ] Cleanup task executed on pilot repositories and logs reviewed.
+- [ ] Post-cleanup inventory compared against prediction matrix.
+- [ ] Maven, npm, and Docker verified through real endpoints using clean clients.
+- [ ] Blob store compacted if supported by backend/version and capacity re-measured.
+- [ ] Restore/republish workflow tested and owners assigned.
+- [ ] GO/NO-GO criteria, schedules, alerts, and per-repository rollout plan documented.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype - Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): tạo policy, tiêu chí và cách áp dụng cho repository.
-- [Sonatype - Cleanup Policies: Managing Storage](https://help.sonatype.com/en/cleanup-policies---managing-storage.html): quan hệ giữa cleanup policy, cleanup task và dung lượng lưu trữ.
-- [Sonatype - Tasks](https://help.sonatype.com/en/tasks.html): tạo, lập lịch, theo dõi và kiểm tra task trong Nexus Repository.
-- [Sonatype - Blob Stores](https://help.sonatype.com/en/blob-stores.html): các loại blob store và lưu trữ nội dung artifact.
-- [Sonatype - Compact Blob Store Task](https://help.sonatype.com/en/compact-blob-store-task.html): thu hồi dung lượng blob không còn được tham chiếu trên các backend được hỗ trợ.
-- [Sonatype - Components REST API](https://help.sonatype.com/en/components-rest-api.html): liệt kê component và phân trang inventory.
-- [Sonatype - Assets REST API](https://help.sonatype.com/en/assets-rest-api.html): liệt kê asset trong repository.
-- [Sonatype - Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): schema và endpoint REST API theo phiên bản.
+- [Sonatype - Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): creating policies, criteria, and applying them to repositories.
+- [Sonatype - Cleanup Policies: Managing Storage](https://help.sonatype.com/en/cleanup-policies---managing-storage.html): relationship between cleanup policies, cleanup tasks, and storage capacity.
+- [Sonatype - Tasks](https://help.sonatype.com/en/tasks.html): creating, scheduling, monitoring, and inspecting tasks in Nexus Repository.
+- [Sonatype - Blob Stores](https://help.sonatype.com/en/blob-stores.html): blob store types and artifact content storage.
+- [Sonatype - Compact Blob Store Task](https://help.sonatype.com/en/compact-blob-store-task.html): reclaiming unreferenced blob capacity on supported backends.
+- [Sonatype - Components REST API](https://help.sonatype.com/en/components-rest-api.html): listing components and paginating inventories.
+- [Sonatype - Assets REST API](https://help.sonatype.com/en/assets-rest-api.html): listing assets in repositories.
+- [Sonatype - Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html): REST API schemas and endpoints by version.

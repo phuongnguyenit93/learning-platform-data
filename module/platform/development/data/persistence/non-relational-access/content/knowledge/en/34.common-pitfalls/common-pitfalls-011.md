@@ -1,175 +1,175 @@
-# Kiểm thử một nút rồi suy ra đầy đủ hành vi khi chạy phân tán
+# Testing on a Single Node and Assuming Full Distributed Behavior
 
-Một kiểm thử chạy thành công với một tiến trình cơ sở dữ liệu chỉ chứng minh hành vi trong cấu hình đó. Nó chưa chứng minh ứng dụng Java sẽ xử lý đúng khi dữ liệu được sao chép, chia phân vùng, chuyển nút giữ vai trò ghi hoặc mất kết nối ở giữa một thao tác.
+A passing test against a single database process only proves behavior in that configuration. It does not prove a Java application behaves correctly when data is replicated, partitioned, primary write roles move, or connections drop mid-operation.
 
-Trong truy cập NoSQL, khác biệt này xuất hiện ở cả bốn mô hình: document với MongoDB, key-value với Redis, wide-column với Cassandra và graph với Neo4j. Driver có thể tìm topology, chọn nút, định tuyến yêu cầu và thử lại một số thao tác, nhưng ứng dụng vẫn phải xác định điều kiện thành công, cách xử lý kết quả chưa rõ và giới hạn nhất quán chấp nhận được.
+In NoSQL data access, this gap appears across all four models: document with MongoDB, key-value with Redis, wide-column with Cassandra, and graph with Neo4j. Drivers can discover topology, select nodes, route requests, and retry certain operations, yet the application must still define success criteria, handle unknown outcomes, and enforce acceptable consistency bounds.
 
-Sau bài học, bạn cần phân biệt được điều một kiểm thử một nút đã chứng minh với điều còn thiếu; chọn topology và lỗi thử nghiệm phù hợp; đồng thời viết tiêu chí đạt dựa trên trạng thái nghiệp vụ và cam kết nhất quán cụ thể.
+After this lesson, you should be able to distinguish what a single-node test proves from what it misses, select suitable topologies and fault scenarios, and write pass criteria grounded in business state and explicit consistency guarantees.
 
-## 1. Sai lầm thường bắt đầu từ một kết luận quá rộng
+## 1. The Mistake Usually Begins With an Overly Broad Conclusion
 
-Một nhóm phát triển chức năng cộng điểm thưởng. Khi chạy cục bộ, ứng dụng Java kết nối trực tiếp một nút, tăng điểm rồi đọc lại và luôn thấy kết quả đúng. Nhóm kết luận rằng driver đã xử lý độ tin cậy của tầng lưu trữ.
+A team builds a loyalty-points feature. Running locally, the Java app connects directly to one node, increments points, reads them back, and always observes the expected value. The team concludes the driver already handles storage-layer reliability.
 
-Khi chạy phân tán, có thể xuất hiện chuỗi sự kiện khác:
+In distributed execution, a different sequence can occur:
 
-1. Nút nhận ghi áp dụng thao tác tăng điểm.
-2. Phản hồi về ứng dụng bị mất hoặc hết thời gian chờ.
-3. Ứng dụng coi thao tác là thất bại và thử lại.
-4. Điểm thưởng bị cộng hai lần.
+1. The write node applies the point increment.
+2. The response to the app is lost or times out.
+3. The app treats the operation as failed and retries.
+4. Loyalty points are credited twice.
 
-Một kịch bản khác là ứng dụng đã nhận xác nhận ghi, nhưng dữ liệu chưa được sao chép tới nút sẽ tiếp quản. Sau chuyển vai trò, một lần đọc có thể không thấy giá trị vừa ghi. Khả năng này có xảy ra hay không phụ thuộc hệ quản trị, cấu hình xác nhận, độ bền lưu trữ và loại lỗi; không thể suy ra từ một lượt CRUD trên một nút.
+Another scenario: the app receives a write acknowledgment, yet data has not yet replicated to the node that takes over. After failover, a subsequent read may miss the write. Whether this happens depends on the DBMS, acknowledgment config, storage durability, and failure mode—never something a single-node CRUD pass can settle.
 
-Sai lầm không nằm ở việc dùng môi trường một nút. Sai lầm là dùng bằng chứng từ môi trường đó để kết luận về những cơ chế chưa hề tham gia kiểm thử.
+The mistake is not using a single-node test environment. The mistake is extrapolating evidence from that environment to mechanisms that were never exercised.
 
-## 2. Một nút kiểm thử được gì và bỏ sót gì?
+## 2. What Does a Single Node Test vs. Miss?
 
-| Phạm vi | Một nút thường giúp kiểm tra | Điều cần thêm topology hoặc lỗi thực tế |
+| Area | What a Single Node Typically Verifies | What Requires Real Topology or Fault Injection |
 |---|---|---|
-| Biểu diễn dữ liệu | Ánh xạ Java, BSON/JSON, kiểu giá trị, bảng hoặc đồ thị | Tác động của vị trí dữ liệu và sao chép tới kết quả quan sát |
-| Truy vấn | Cú pháp, bộ lọc, tham số, kết quả mẫu | Định tuyến theo shard, coordinator, vai trò ghi/đọc |
-| Chỉ mục | Có chỉ mục, ràng buộc áp dụng, kế hoạch truy vấn cục bộ | Phân bố dữ liệu, điểm nóng, truy vấn qua nhiều phân vùng |
-| Giao dịch | Logic giao dịch trong cấu hình hỗ trợ | Chuyển leader/primary, retry, kết quả commit chưa rõ |
-| Kết nối | Thông tin xác thực, kết nối ban đầu | Tìm lại topology, địa chỉ quảng bá, nhiều pool và nút không tới được |
-| Nhất quán | Đọc sau ghi trên đường đi đơn giản | Đọc qua bản sao khác, quorum, phiên nhân quả, độ trễ sao chép |
-| Hiệu năng | Đường cơ sở và lỗi truy vấn rõ ràng | Chi phí mạng, sao chép, phân tán tải, phục hồi và thay đổi topology |
+| Data representation | Java mapping, BSON/JSON, data types, tables, or graphs | Effects of data placement and replication on observed reads |
+| Queries | Syntax, filters, parameters, sample outputs | Shard routing, coordinators, read/write node roles |
+| Indexes | Index existence, constraint enforcement, local query plans | Data skew, hot spots, cross-partition queries |
+| Transactions | Transaction logic in a supported configuration | Leader/primary handoff, retries, ambiguous commit outcomes |
+| Connectivity | Credentials, initial connection | Topology rediscovery, advertised addresses, multi-pool behavior, unreachable nodes |
+| Consistency | Read-after-write on a single path | Replica reads, quorums, causal sessions, replication lag |
+| Performance | Baseline timing and obvious query bugs | Network cost, replication, load distribution, recovery, topology shifts |
 
-Ngay cả một tiến trình được cấu hình thành replica set hoặc thành viên cluster cũng chưa tương đương một cụm nhiều nút. Nó có thể mở được một API hoặc tính năng vốn không có ở chế độ standalone, nhưng không tạo ra tình huống một bản sao mất liên lạc với bản sao khác.
+Even a single process configured as a one-node replica set or cluster member does not equal a multi-node cluster. It may unlock APIs unavailable in standalone mode, yet it creates zero scenarios where one replica loses contact with another.
 
-Ngược lại, ba container trên cùng máy vẫn có ích để kiểm thử bầu chọn và định tuyến. Chúng chỉ chưa mô phỏng được đầy đủ lỗi nguồn điện, vùng khả dụng, độ trễ liên vùng hoặc tranh chấp tài nguyên của các máy độc lập. Giá trị của môi trường kiểm thử phải được mô tả theo giới hạn đó.
+Conversely, three containers on one host remain valuable for testing elections and routing. They simply do not fully simulate power faults, availability zones, cross-region latency, or independent hardware contention. Document test-environment value honestly within those bounds.
 
-## 3. Bắt đầu bằng hợp đồng, không bắt đầu bằng số nút
+## 3. Start From the Contract, Not the Node Count
 
-Trước khi dựng cụm, hãy mô tả yêu cầu của một luồng nghiệp vụ bằng những câu kiểm chứng được:
+Before spinning up clusters, specify a business flow's requirements in verifiable statements:
 
-- Một yêu cầu cộng điểm có `operationId` ổn định; gửi lại cùng yêu cầu không làm cộng thêm điểm.
-- Sau khi ứng dụng trả về thành công, dữ liệu cần tồn tại qua những lỗi nào đã được xác định: mất một tiến trình, mất một máy hay mất cả một vùng?
-- Người dùng có được phép nhìn thấy dữ liệu cũ trong bao lâu và trong những màn hình nào?
-- Khi không thể đạt mức nhất quán yêu cầu, hệ thống trả lỗi, trả trạng thái đang xử lý hay dùng kết quả cũ?
-- Thời gian phục hồi tối đa được tính từ lúc nào, với tải và điều kiện mạng nào?
+- A point-credit request carries a stable `operationId`; resending the same request never credits extra points.
+- Once the app returns success, which defined faults must data survive: single-process crash, host loss, or full-zone loss?
+- How stale may data appear to users, and on which screens?
+- When required consistency cannot be met, does the system return an error, an in-progress status, or stale data?
+- From what point is maximum recovery time measured, under what load and network conditions?
 
-Không nên viết một tiêu chí chung như “mọi ghi được xác nhận đều phải còn sau mọi lỗi”. Một phản hồi ghi thành công chỉ mang ý nghĩa mà cấu hình thực tế cung cấp. Nếu nghiệp vụ đòi hỏi mạnh hơn, cần đổi cấu hình, mô hình dữ liệu, quy trình xác nhận hoặc lựa chọn công nghệ.
+Avoid blanket criteria like “all acknowledged writes must survive every fault”. A successful write ack only means what the actual configuration provides. If business demands exceed it, adjust configuration, data model, ack policy, or technology choice.
 
-Ví dụ, một hệ thống dùng Redis với sao chép bất đồng bộ không thể mặc nhiên coi xác nhận từ primary là bằng chứng dữ liệu đã có mặt an toàn trên mọi nút có thể tiếp quản. Kiểm thử cần phát hiện khoảng cách giữa yêu cầu nghiệp vụ và cơ chế đang dùng, thay vì sửa kỳ vọng để mọi lượt chạy đều xanh.
+For instance, a Redis setup using asynchronous replication cannot treat a primary ack as proof data safely reached every failover candidate. Tests should expose gaps between business expectations and actual mechanisms rather than relaxing assertions until every run passes.
 
-### 3.1. Mô hình lỗi phải nói rõ điều gì bị hỏng
+### 3.1. Fault Models Must Specify What Broke
 
-“Tắt database” quá mơ hồ. Một kế hoạch nên phân biệt ít nhất:
+“Shut down the database” is too vague. A plan should distinguish at least:
 
-| Loại lỗi | Ví dụ | Câu hỏi cần trả lời |
+| Fault Class | Example | Question to Answer |
 |---|---|---|
-| Tiến trình | Dừng nút đang nhận ghi | Driver tìm được nút thay thế và ứng dụng phục hồi đúng không? |
-| Đường truyền ứng dụng–database | Chặn phản hồi về client | Ứng dụng xử lý kết quả ghi chưa rõ thế nào? |
-| Đường truyền giữa các nút | Cách ly một phần cụm | Phía nào còn phục vụ và cam kết nào còn giữ được? |
-| Chậm thay vì chết | Tăng độ trễ, giới hạn băng thông | Timeout, pool và hàng đợi có tăng mất kiểm soát không? |
-| Thay đổi topology | Thêm nút, chuyển shard, đổi vai trò | Client cập nhật định tuyến và truy cập được địa chỉ mới không? |
-| Khởi động lại | Nút rời cụm rồi quay lại | Đồng bộ, phục hồi và tải nền ảnh hưởng thế nào? |
+| Process | Stop the node accepting writes | Does the driver locate a replacement and does the app recover properly? |
+| App–DB network path | Drop responses back to client | How does the app handle ambiguous write outcomes? |
+| Inter-node network path | Partition part of the cluster | Which side stays writable/readable and which guarantees hold? |
+| Slowness rather than crash | Inject latency, throttle bandwidth | Do timeouts, pools, and queues grow uncontrollably? |
+| Topology change | Add node, move shard, swap roles | Do clients update routing and reach newly advertised addresses? |
+| Restart | Node leaves cluster and rejoins | How do sync, catch-up, and background load affect live traffic? |
 
-Lỗi mạng có thể không đối xứng. Ứng dụng vẫn tới được một nút trong khi nút đó không tới được các bản sao khác; hoặc yêu cầu đi được nhưng phản hồi bị mất. Chỉ dừng container không bao phủ hết những trường hợp này.
+Network faults can be asymmetric: the app can reach a node while that node cannot reach its peers, or requests arrive while replies vanish. Stopping containers alone misses these cases.
 
-## 4. Chọn topology phù hợp từng hệ NoSQL
+## 4. Choosing Topologies Matched to Each NoSQL System
 
-### 4.1. MongoDB: phân biệt standalone, replica set và sharded cluster
+### 4.1. MongoDB: Distinguish Standalone, Replica Set, and Sharded Cluster
 
-Một MongoDB standalone phù hợp với nhiều kiểm thử ánh xạ document và truy vấn. Nó không chứng minh hành vi replica set, và không hỗ trợ đầy đủ các khả năng giao dịch nhiều document như một deployment hỗ trợ giao dịch.
+A standalone MongoDB works well for document mapping and query tests. It does not demonstrate replica-set behavior and lacks full multi-document transaction capabilities present in transaction-capable deployments.
 
-Một replica set một thành viên có thể giúp kiểm thử API giao dịch trong cấu hình hỗ trợ, nhưng vẫn thiếu bầu chọn giữa nhiều nút và độ trễ sao chép giữa các bản sao. Muốn kiểm thử chuyển primary, cần nhiều thành viên với vai trò và phiếu bầu phù hợp; cần phân biệt thành viên có dữ liệu với thành viên chỉ tham gia phân xử nếu có dùng.
+A single-member replica set lets you test transaction APIs in a supported mode, yet lacks multi-node elections and replication lag across peers. To test primary failover, use multiple voting/data-bearing members, distinguishing data-bearing nodes from arbiters if used.
 
-Các tình huống quan trọng gồm:
+Key scenarios:
 
-- Primary thay đổi giữa các yêu cầu hoặc khi thao tác đang diễn ra.
-- Write concern hoặc read concern không đáp ứng được dưới lỗi đã tạo.
-- Đọc được định tuyến sang secondary trong lúc bản sao này đang trễ.
-- Ứng dụng nhận lỗi hoặc timeout ở thời điểm không biết ghi hay commit đã hoàn tất.
-- Mỗi địa chỉ thành viên mà driver khám phá đều phải truy cập được từ mạng của ứng dụng.
+- Primary changes between requests or mid-operation.
+- Write concern or read concern cannot be satisfied under injected faults.
+- Reads route to a lagging secondary.
+- App receives errors or timeouts without knowing whether the write/commit finished.
+- Every member address advertised by the cluster is reachable from the app's network.
 
-Nếu hệ thống triển khai có sharding, replica set đơn thuần chưa chứng minh định tuyến qua router, tác động shard key, truy vấn qua nhiều shard hoặc giao dịch liên shard. Chỉ cần đưa những yếu tố này vào bộ kiểm thử khi chúng nằm trong kiến trúc thực tế hoặc là rủi ro cần đánh giá.
+If production uses sharding, a replica set alone proves nothing about router routing, shard-key skew, scatter-gather queries, or cross-shard transactions. Include sharding tests whenever sharding is in your real architecture or an evaluated risk.
 
-### 4.2. Redis: standalone, Sentinel và Cluster giải các bài toán khác nhau
+### 4.2. Redis: Standalone, Sentinel, and Cluster Solve Different Problems
 
-Redis standalone giúp kiểm tra lệnh, kiểu dữ liệu, TTL và tính nguyên tử trong phạm vi mà lệnh hoặc script thực sự bảo đảm. Nó không có quá trình failover tự động của một deployment được điều phối bên ngoài, cũng không có chia slot của Redis Cluster.
+Standalone Redis validates commands, types, TTLs, and atomicity within single-instance command/script limits. It has neither Sentinel-orchestrated automatic failover nor Redis Cluster slot sharding.
 
-Sentinel và Cluster không phải hai tên gọi của cùng một cơ chế:
+Sentinel and Cluster are not two names for the same thing:
 
-- Với Sentinel, client cần tìm đúng primary sau chuyển vai trò trong mô hình primary–replica.
-- Với Cluster, client cần theo dõi ánh xạ slot, xử lý chuyển hướng `MOVED`/`ASK` và việc một số thao tác nhiều key đòi hỏi các key nằm cùng slot.
+- With Sentinel, clients must resolve the newly promoted primary after primary–replica failover.
+- With Cluster, clients track slot mappings, handle `MOVED`/`ASK` redirects, and obey same-slot constraints for certain multi-key commands.
 
-Một bài kiểm thử chỉ dùng một key sẽ không phát hiện thiết kế nhiều key bị lỗi `CROSSSLOT`. Một bài kiểm thử kết nối trực tiếp một địa chỉ cũng không chứng minh client tìm lại primary qua Sentinel.
+Single-key tests never catch `CROSSSLOT` errors in multi-key designs. Direct-endpoint tests never prove Sentinel primary rediscovery works.
 
-Cần kiểm tra cả sao chép và độ bền theo cấu hình. `WAIT` tăng mức xác nhận sao chép mà client có thể quan sát, nhưng không biến deployment thành một hệ có tính nhất quán mạnh cho mọi lỗi. Xác nhận sao chép, dữ liệu đã được ghi bền xuống đĩa và an toàn qua failover là những điều cần phân biệt.
+Also test replication and durability per config. `WAIT` strengthens client-observable replication acks, yet does not make Redis strongly consistent across every failure. Distinguish replication acks, disk fsync durability, and failover survival.
 
-### 4.3. Cassandra: hệ số sao chép và consistency level phải cùng có ý nghĩa
+### 4.3. Cassandra: Replication Factor and Consistency Level Work Together
 
-Một Cassandra một nút với replication factor bằng một không tạo ra xung đột giữa các bản sao hoặc lựa chọn quorum thực tế. Đổi tên consistency level trong mã không tự tạo những bản sao còn thiếu.
+Single-node Cassandra with replication factor 1 never produces replica conflicts or real quorum behavior. Changing consistency-level names in code does not conjure missing replicas.
 
-Ví dụ, với replication factor bằng ba trong một datacenter, `LOCAL_QUORUM` cần phản hồi theo quorum của các bản sao trong datacenter cục bộ. Kiểm thử nên cho một bản sao không khả dụng, sau đó mở rộng lỗi đến mức không còn đạt quorum và quan sát sự khác biệt.
+For example, with replication factor 3 in one datacenter, `LOCAL_QUORUM` requires quorum responses within the local DC. Take one replica down, then take a second down so quorum breaks, and observe the contrast.
 
-Những điều cần chú ý:
+Key details:
 
-- Nút ứng dụng kết nối ban đầu có thể đóng vai trò coordinator; dữ liệu của một partition thuộc tập replica do phân vùng xác định.
-- Driver khám phá topology, datacenter và các địa chỉ khác. Mọi nút được chọn phải có khả năng truy cập đúng từ môi trường ứng dụng.
-- Thay đổi consistency level có thể đổi cả tính sẵn sàng, độ trễ và dữ liệu đọc được.
-- Quy tắc giao nhau của tập đọc/ghi là một phần của lập luận về nhất quán; nó không tự chứng minh mọi thao tác đều tuyến tính hóa được, đặc biệt với ghi đồng thời và cơ chế timestamp.
-- Lightweight transaction có ngữ nghĩa và cấu hình serial consistency riêng; không suy ngữ nghĩa đó từ kiểm thử ghi thông thường.
+- The initial contact node may act as coordinator; partition data lives on replicas chosen by partitioning.
+- The driver discovers topology, datacenters, and peer addresses—every discovered node must be reachable from the app environment.
+- Changing consistency levels shifts availability, latency, and visible data simultaneously.
+- Read/write quorum overlap enters consistency reasoning, yet does not make every operation linearizable—especially under concurrent writes and timestamps.
+- Lightweight transactions carry separate semantics and serial consistency settings; never infer LWT behavior from ordinary write tests.
 
-Nếu vận hành nhiều datacenter, môi trường một datacenter chưa bao phủ sự cố liên vùng hoặc hành vi của chính sách định tuyến theo datacenter. Chỉ nên tuyên bố đã kiểm thử những topology thực sự chạy.
+For multi-DC deployments, single-DC tests omit cross-region faults and DC-aware routing policies. Claim test coverage strictly for topologies actually executed.
 
-### 4.4. Neo4j: định tuyến và quan hệ nhân quả cần được thử qua nhiều máy chủ
+### 4.4. Neo4j: Routing and Causality Need Multiple Servers
 
-Với Neo4j, một máy chủ có thể kiểm tra Cypher, ánh xạ kết quả và ràng buộc đồ thị. Kiểm thử cluster cần xác nhận driver tìm được máy chủ phù hợp cho tác vụ ghi hoặc đọc và cập nhật khi vai trò thay đổi.
+In Neo4j, one server suffices for Cypher syntax, result mapping, and graph constraints. Cluster testing must verify the driver routes reads and writes to appropriate roles and refreshes when leadership shifts.
 
-Trong deployment hỗ trợ định tuyến, URI dạng `neo4j://` được dùng để khám phá thông tin định tuyến; kết nối trực tiếp dạng `bolt://` hướng vào một máy chủ cụ thể. Các biến thể có TLS cần tuân theo cấu hình bảo mật thực tế. Một kết nối trực tiếp thành công không chứng minh toàn bộ địa chỉ trong bảng định tuyến đều tới được.
+In routing-enabled deployments, `neo4j://` URIs discover routing tables, whereas direct `bolt://` URIs target one server. TLS variants must match actual security setups. A passing direct connection does not guarantee every address in the routing table is reachable.
 
-Nếu một phiên ghi tạo dữ liệu rồi phiên khác cần đọc theo quan hệ nhân quả, phải kiểm thử việc truyền và sử dụng bookmark phù hợp. Bookmark không có nghĩa phiên đọc luôn nhìn thấy mọi ghi đồng thời của tất cả người dùng.
+When a write session commits and a subsequent session needs causal reads, test passing and using bookmarks. Bookmarks do not make reads see arbitrary concurrent writes from unrelated users.
 
-Một số API giao dịch do driver quản lý có thể chạy lại hàm callback khi gặp lỗi có thể retry. Vì vậy, gửi email hoặc gọi thanh toán ngay trong callback có thể gây hiệu ứng ngoài database lặp lại. Kiểm thử lỗi phải quan sát cả hiệu ứng đó, không chỉ số node hoặc relationship cuối cùng. Topology cluster cụ thể còn phụ thuộc phiên bản và khả năng được cấp phép của deployment đang dùng.
+Driver-managed transaction APIs may re-invoke callbacks on retryable errors. Putting emails or payment calls inside callbacks risks duplicating external side effects. Fault tests must observe external side effects, not just final node/relationship counts. Specific cluster topologies also depend on Neo4j version and licensed capabilities.
 
-## 5. Thiết kế nhiều tầng kiểm thử có mục đích rõ ràng
+## 5. Designing Multi-Layered Tests With Clear Purpose
 
-Không cần chạy mọi kiểm thử qua một cụm lớn. Một cách tổ chức hữu ích là:
+Not every test needs a huge cluster. A practical test pyramid:
 
-1. **Kiểm thử logic trong tiến trình:** chuẩn hóa `operationId`, phân loại kết quả, quy tắc nghiệp vụ và xử lý lỗi tại ranh giới repository.
-2. **Kiểm thử tích hợp một nút:** ánh xạ dữ liệu, cú pháp truy vấn, chỉ mục, TTL, quyền truy cập và các ràng buộc được hỗ trợ trong cấu hình đó.
-3. **Kiểm thử topology nhiều nút:** khám phá cụm, định tuyến, failover, sao chép, quorum và điều kiện nhiều shard/slot khi có dùng.
-4. **Kiểm thử phục hồi dưới tải:** ảnh hưởng tới độ trễ, hàng đợi, pool, số lần retry và thời gian trở lại mức phục vụ mục tiêu.
+1. **In-process logic tests:** `operationId` normalization, outcome classification, business rules, and repository-boundary error handling.
+2. **Single-node integration tests:** data mapping, query syntax, indexes, TTLs, authorization, and single-config constraints.
+3. **Multi-node topology tests:** cluster discovery, routing, failover, replication, quorums, and shards/slots where used.
+4. **Recovery-under-load tests:** impacts on latency, queues, pools, retry counts, and time to return to target service levels.
 
-Các container dùng cho kiểm thử tích hợp, kể cả khi được khởi tạo tự động bằng thư viện hỗ trợ, không mặc nhiên tạo topology tương đương triển khai thật. Cần kiểm tra cấu hình bên trong, số tiến trình, vai trò và mức sao chép thay vì suy từ tên image hoặc tên fixture.
+Test containers spun up by helper libraries do not automatically replicate production topology. Inspect internal settings, process counts, roles, and replication settings instead of assuming from image or fixture names.
 
-Mỗi tầng nên ghi rõ phạm vi bằng chứng. Ví dụ: “đã kiểm thử chuyển primary trong replica set ba thành viên có dữ liệu, cùng một máy chủ chạy container” là thông tin hữu ích hơn “đã kiểm thử high availability”.
+Record the exact scope of evidence per layer. For instance: “verified primary step-down in a 3-data-node replica set running on one container host” informs far better than “verified high availability”.
 
-## 6. Một ma trận kịch bản thực dụng
+## 6. A Practical Scenario Matrix
 
-| Kịch bản | Cách tạo điều kiện | Điều cần quan sát |
+| Scenario | How to Induce | What to Observe |
 |---|---|---|
-| Mất nút nhận ghi trước thao tác | Dừng hoặc cách ly trước khi gửi | Lỗi được phân loại, thời gian chờ hữu hạn, định tuyến phục hồi |
-| Mất phản hồi sau khi ghi | Gây lỗi tại đường phản hồi, có dấu mốc thực thi | Không biến kết quả chưa rõ thành thất bại chắc chắn; retry không lặp nghiệp vụ |
-| Chuyển vai trò khi có tải | Dùng cơ chế chuyển vai trò hoặc lỗi phù hợp hệ quản trị | Lượt ghi nào thành công, thất bại chắc chắn hoặc chưa xác định |
-| Bản sao đọc bị trễ | Giảm tốc hoặc gián đoạn sao chép trong môi trường thử nghiệm | Độ cũ của dữ liệu có nằm trong hợp đồng không |
-| Không còn đủ phản hồi | Cách ly đủ số replica | Lỗi/timeout phù hợp; không tự hạ mức nhất quán ngoài chính sách |
-| Client còn địa chỉ cũ | Thay đổi vai trò hoặc topology | Driver làm mới thông tin và tới được địa chỉ mới |
-| Giao dịch được thử lại | Chèn lỗi có thể retry tại thời điểm được kiểm soát | Callback và tác dụng ngoài database không gây trùng nghiệp vụ |
-| Thao tác qua nhiều vị trí dữ liệu | Dùng key/partition/shard khác nhau có chủ đích | Giới hạn nguyên tử, định tuyến và độ trễ thể hiện đúng |
-| Nút trở lại cụm | Khôi phục kết nối hoặc tiến trình | Hội tụ dữ liệu theo cam kết, tải phục hồi, hàng đợi giảm về bình thường |
+| Write node lost before operation | Stop or isolate node prior to send | Errors classified, finite waits, routing recovers |
+| Response lost after write | Drop reply path with execution marker | Uncertain results not mislabeled failed; retries do not duplicate effects |
+| Role transition under load | Trigger step-down or engine-appropriate fault | Which writes succeeded, definitely failed, or stayed unknown |
+| Lagging read replica | Throttle or pause replication in test | Whether data staleness stays within contract |
+| Insufficient replica responses | Isolate enough replicas | Proper errors/timeouts; no silent policy downgrade |
+| Stale client routing | Shift roles or topology | Driver refreshes endpoints and reaches new addresses |
+| Transaction retried | Inject retryable error at controlled point | Callbacks and external side effects do not duplicate |
+| Multi-location operations | Intentionally hit distinct keys/partitions/shards | Atomicity boundaries, routing, and latency behave accurately |
+| Node rejoins cluster | Restore network or process | Convergence per contract, catch-up load, draining queues |
 
-Không phải mọi hệ quản trị đều có cùng kiểu lỗi hoặc cùng cơ chế chèn lỗi. Nếu không điều khiển được thời điểm mất phản hồi, hãy mô tả đó là thử nghiệm xác suất và ghi mức bao phủ; đừng khẳng định đã kiểm tra chính xác cửa sổ “áp dụng xong nhưng phản hồi bị mất”.
+Not every DBMS exposes identical failure modes or fault-injection hooks. If exact lost-reply timing cannot be controlled, describe it as probabilistic testing with coverage notes rather than claiming deterministic proof of the “applied yet lost ACK” window.
 
-## 7. Timeout không phải bằng chứng thao tác chưa xảy ra
+## 7. Timeout Is Not Proof Nothing Happened
 
-Một luồng ghi có ít nhất ba kết quả ở góc nhìn ứng dụng:
+A write flow has at least three client-visible outcomes:
 
 ```text
-SUCCESS   Đã nhận được xác nhận theo hợp đồng của thao tác.
-REJECTED  Có bằng chứng thao tác bị từ chối hoặc chưa được áp dụng
-          theo ngữ nghĩa lỗi cụ thể.
-UNKNOWN   Không đủ bằng chứng để xác định thao tác đã được áp dụng hay chưa.
+SUCCESS   Acknowledgment received per operation contract.
+REJECTED  Positive evidence the operation was rejected or never applied
+          per concrete error semantics.
+UNKNOWN   Insufficient evidence to tell whether the operation applied.
 ```
 
-Không thể ánh xạ mọi ngoại lệ kết nối thành `REJECTED`. Thời điểm lỗi, loại thao tác và thông tin do driver cung cấp quyết định cách diễn giải. Timeout tìm máy chủ trước khi gửi có thể khác timeout chờ kết quả của một ghi đã được gửi; lỗi giao dịch cũng có thể phân biệt giữa cần chạy lại giao dịch và cần xác minh kết quả commit.
+Never map every connection exception to `REJECTED`. Timing, operation type, and driver metadata dictate interpretation. Pre-send server-selection timeouts differ from timeouts waiting on a sent write; transaction errors also separate retrying the whole transaction from verifying commit outcomes.
 
-### 7.1. Retry cần một định danh nghiệp vụ ổn định
+### 7.1. Retries Require a Stable Business Identifier
 
-Giả sử cộng điểm dựa trên một đơn hàng. `operationId` phải được tạo trước lần thử đầu tiên và dùng lại qua các lần retry. Nếu tạo mã mới trong mỗi lần retry, cơ chế chống trùng không còn nhận ra cùng một yêu cầu.
+Suppose points are awarded for an order. `operationId` must be generated before the first attempt and reused across retries. Generating a fresh ID per retry blinds deduplication to repeated attempts.
 
-Đoạn Java sau mô tả ranh giới thiết kế, không phải một API dùng chung có sẵn cho bốn cơ sở dữ liệu:
+This Java snippet illustrates a design boundary, not a turnkey cross-DB library API:
 
 ```java
 record AddPoints(String operationId, String accountId, long amount) {}
@@ -186,114 +186,114 @@ interface PointsRepository {
 }
 ```
 
-`applyOnce` là một cam kết phải được hiện thực bằng cơ chế phù hợp với hệ lưu trữ. Nó cần bảo đảm việc ghi nhận mã thao tác và cập nhật điểm không bị tách thành hai bước độc lập có thể hỏng ở giữa. Cách thực hiện có thể dùng cập nhật nguyên tử trong phạm vi dữ liệu phù hợp, ràng buộc duy nhất kết hợp giao dịch hoặc một quy trình nghiệp vụ có đối soát; không thể lấy tên phương thức làm bằng chứng.
+`applyOnce` is a contract that must be implemented using store-appropriate mechanics. Recording the operation ID and updating points must not split into two independent steps that can fail mid-way. Implementations may use scoped atomic updates, unique constraints inside transactions, or reconciled workflows; method names alone prove nothing.
 
-Cần lưu cả thông tin đủ để nhận ra trường hợp cùng `operationId` nhưng khác payload. Hai yêu cầu có cùng mã mà khác tài khoản hoặc số điểm phải bị phát hiện, thay vì coi mù quáng yêu cầu thứ hai là đã xử lý đúng.
+Also store enough context to catch identical `operationId` paired with altered payloads. Two requests sharing an ID yet targeting different accounts or point amounts must be flagged rather than blindly returning success.
 
-Các kiểm thử quan trọng là:
+Essential tests:
 
-- Gửi cùng lệnh nhiều lần, kể cả đồng thời, chỉ có một hiệu ứng nghiệp vụ.
-- Mất phản hồi rồi gửi lại cùng lệnh vẫn cho kết quả có thể đối soát.
-- Tiến trình ứng dụng dừng giữa luồng xử lý không để lại trạng thái mà hệ thống không thể khôi phục.
-- Nếu lưu mã chống trùng có TTL, thời hạn đó phải bao phủ cửa sổ retry hoặc phát lại mà hợp đồng cho phép.
+- Sending the same command repeatedly—including concurrently—produces one business effect.
+- Lost reply followed by retry reconciles cleanly.
+- App process crash mid-flow leaves no unrecoverable state.
+- If dedupe keys carry TTLs, retention covers the contract's full retry/replay window.
 
-Driver retry và chống trùng nghiệp vụ giải quyết những phạm vi khác nhau. Một driver có thể retry an toàn một số thao tác theo giao thức, nhưng không mặc nhiên chống được việc hàng đợi phát lại một sự kiện sau vài giờ hay người dùng gửi lại một HTTP request.
+Driver retries and business deduplication cover different scopes. A driver may safely retry protocol-level calls, yet cannot deduplicate an event replayed hours later from a queue or a user resubmitting an HTTP request.
 
-### 7.2. Thử lại có giới hạn và có ngân sách
+### 7.2. Bounded, Budgeted Retries
 
-Driver, lớp repository, dịch vụ và hàng đợi đều có thể retry. Nếu mỗi lớp tự lặp nhiều lần, một sự cố nhỏ sẽ nhân số yêu cầu lên rất nhanh.
+Drivers, repositories, services, and queues can all retry. If each layer multiplies attempts independently, a minor blip snowballs request load.
 
-Kiểm thử nên ghi nhận số lần thử thực tế, tổng thời gian từ đầu đến cuối và số thao tác đang chờ. Dùng thời hạn tổng cho yêu cầu và giới hạn retry phù hợp với phân loại lỗi. Đánh dấu một câu lệnh là idempotent chỉ khi ngữ nghĩa của chính câu lệnh, dữ liệu và hệ quản trị cho phép; không bật cờ này đồng loạt để giảm số lỗi quan sát được.
+Tests should record actual attempt counts, end-to-end elapsed time, and in-flight operations. Apply an end-to-end request deadline and error-classified retry caps. Mark statements idempotent only when query, data, and engine semantics truly guarantee it—never toggle it globally just to suppress visible errors.
 
-## 8. Kiểm thử nhất quán cần lịch sử thao tác
+## 8. Consistency Testing Requires an Operation History
 
-Một câu lệnh “ghi xong, ngủ hai giây, đọc lại” thường chỉ cho biết kết quả cuối cùng trong một lần chạy. Nó có thể bỏ qua giai đoạn người dùng thấy dữ liệu cũ hoặc kết quả đảo chiều trong lúc failover.
+“Write, sleep two seconds, read back” only checks quiescent convergence on one run. It misses users seeing stale reads or flipped outcomes during failover.
 
-Nên ghi lịch sử tối thiểu cho từng thao tác:
+Log a minimal history per operation:
 
 ```text
 operationId, clientId, key/partition
-thời điểm bắt đầu, thời điểm kết thúc
-loại thao tác, giá trị yêu cầu, giá trị trả về
-kết quả: SUCCESS / REJECTED / UNKNOWN
-cấu hình đọc/ghi, thông tin nút nếu driver cung cấp
+start timestamp, end timestamp
+operation type, requested value, returned value
+outcome: SUCCESS / REJECTED / UNKNOWN
+read/write settings, node info if exposed by driver
 ```
 
-Từ lịch sử đó, kiểm tra đúng thuộc tính đã yêu cầu:
+From that history, verify required properties:
 
-- **Đọc sau ghi trong một luồng:** một lần đọc sau ghi đã được xác nhận có thấy dữ liệu theo ngữ nghĩa phiên, bookmark hoặc cấu hình đã chọn không?
-- **Đọc không lùi trong phạm vi hợp đồng:** cùng một luồng có quan sát trạng thái cũ hơn sau khi đã thấy trạng thái mới không?
-- **Hội tụ:** khi lỗi đã được gỡ, hệ thống có đạt trạng thái mong đợi trong điều kiện và thời hạn đã định không?
-- **Không lặp hiệu ứng:** các lần thực thi cùng mã nghiệp vụ có tạo ra đúng số hiệu ứng được phép không?
-- **Tính nguyên tử theo phạm vi:** có xuất hiện trạng thái trung gian mà hợp đồng giao dịch hoặc thao tác nguyên tử không cho phép không?
+- **Read-your-writes in a stream:** did reads following an acknowledged write see it per session, bookmark, or consistency config?
+- **Monotonic reads within contract:** did one stream regress from a newer observed state back to an older one?
+- **Convergence:** once faults clear, did the system reach expected state within documented conditions and bounds?
+- **No duplicate effects:** did repeated executions of a business ID produce only the allowed effect count?
+- **Scoped atomicity:** did any intermediate state appear that violates transaction or atomic-op contracts?
 
-Đừng dùng đồng hồ trên các máy khác nhau để tự suy ra một thứ tự tuyệt đối khi chưa tính sai lệch đồng hồ. Bộ ghi nhận tập trung, thời gian đơn điệu tại client và quan hệ bắt đầu–kết thúc giúp lập luận chính xác hơn. Muốn đánh giá một thuộc tính mạnh như linearizability, cần mô hình trạng thái và bộ kiểm tra lịch sử phù hợp; vài phép so sánh giá trị cuối không đủ chứng minh.
+Never rely on wall-clock timestamps across machines without accounting for clock skew to establish global order. Centralized recorders, client monotonic clocks, and invocation-return intervals support sounder reasoning. Checking strong properties like linearizability requires formal state models and history checkers; comparing final values alone does not suffice.
 
-Kết quả `UNKNOWN` cũng không được tùy tiện bỏ khỏi lịch sử. Một thao tác chưa rõ có thể đã thay đổi trạng thái; bộ kiểm tra và quy trình đối soát cần xét khả năng đó.
+Never discard `UNKNOWN` outcomes from the history. An unknown operation may have mutated state; checkers and reconciliation must allow for that possibility.
 
-## 9. Kiểm tra cấu hình của chính ứng dụng Java
+## 9. Verifying the Java Application's Own Configuration
 
-Một cụm khỏe không bảo đảm ứng dụng truy cập đúng. Nhiều lỗi chỉ xuất hiện khi client khám phá địa chỉ hoặc đổi đường đi.
+A healthy cluster does not guarantee the app reaches it properly. Many bugs only surface when clients discover peer addresses or shift routes.
 
-### 9.1. Địa chỉ khởi tạo không phải toàn bộ topology
+### 9.1. Contact Points Are Not the Full Topology
 
-Ứng dụng có thể kết nối được seed node nhưng không kết nối được địa chỉ các thành viên mà server quảng bá. Điều này hay xảy ra khi container dùng tên DNS nội bộ, còn ứng dụng chạy ngoài mạng container; hoặc khi tên máy, chứng chỉ TLS và cổng khác với đường truy cập thực tế.
+An app may connect to a seed node while failing to reach member addresses advertised by the server. This commonly happens when containers advertise internal DNS names to apps outside the container network, or when hostnames, TLS certs, and ports differ from actual client routes.
 
-Kiểm thử cần chạy client từ vị trí mạng tương ứng với triển khai dự kiến và xác nhận các địa chỉ được khám phá đều hợp lệ. Một health check chỉ mở TCP tới seed node không đủ.
+Run clients from network positions matching target deployments and verify all discovered peer addresses connect cleanly. A health check opening TCP solely to a seed node is insufficient.
 
-### 9.2. Connection pool và vòng đời client
+### 9.2. Connection Pools and Client Lifecycles
 
-Nhiều driver duy trì pool theo máy chủ hoặc theo kết nối định tuyến; số kết nối thực tế không nhất thiết bằng một con số pool duy nhất nhân tùy ý. Tạo client mới cho từng request có thể làm bùng nổ kết nối khi failover, nhất là khi đồng thời có retry.
+Many drivers keep pools per host or per routed endpoint; actual socket counts need not equal one pool limit multiplied naively. Opening a new client per request causes connection explosions during failover—especially alongside retries.
 
-Quan sát ít nhất thời gian chờ lấy kết nối, số yêu cầu đang xử lý, số kết nối và giới hạn tài nguyên phía server. Kiểm thử tải phải dùng cùng chiến lược vòng đời client như ứng dụng thật, thường là tái sử dụng đối tượng client/driver được thiết kế cho mục đích đó.
+Monitor at least pool acquisition waits, in-flight requests, open connections, and server resource limits. Load tests must use the same client lifecycle as production, typically reusing long-lived client/driver objects built for sharing.
 
-### 9.3. Timeout phải tạo thành một chính sách nhất quán
+### 9.3. Timeouts Must Form a Cohesive Policy
 
-Timeout kết nối, lựa chọn máy chủ, lấy kết nối từ pool, thực thi thao tác và thời hạn request ở tầng dịch vụ có mục đích khác nhau. Không đặt tất cả thành một giá trị rồi suy rằng request sẽ kết thúc đúng bằng giá trị đó.
+Connect timeouts, server-selection timeouts, pool-borrow timeouts, operation timeouts, and service-level request deadlines serve distinct purposes. Do not set them all to one number assuming requests always finish within that number.
 
-Hãy đo thời gian đầu cuối và kiểm tra việc hủy tác vụ nếu có. Request phía ứng dụng đã hết hạn không tự chứng minh thao tác phía database bị hủy hoặc rollback. Đây tiếp tục là lý do cần phân loại `UNKNOWN` và thiết kế đối soát.
+Measure end-to-end durations and check cancellation handling where supported. An expired application request deadline does not prove the database cancelled or rolled back the server-side operation—another reason for `UNKNOWN` classification and reconciliation.
 
-## 10. Tạo lỗi và khôi phục có kiểm soát
+## 10. Controlled Fault Injection and Recovery
 
-Một lượt thử nghiệm nên có bốn giai đoạn rõ ràng:
+Each test run should follow four explicit phases:
 
-1. **Đường cơ sở:** xác nhận cụm khỏe, dữ liệu và cấu hình đúng, tải ổn định.
-2. **Trong lỗi:** chèn một lỗi đã mô tả, chạy hoặc duy trì tải, lưu lịch sử và số đo.
-3. **Gỡ lỗi:** khôi phục tiến trình hoặc mạng bằng thao tác có thể kiểm tra được.
-4. **Sau phục hồi:** xác minh trạng thái nghiệp vụ, dữ liệu, topology và tài nguyên trở về điều kiện mong đợi.
+1. **Baseline:** verify healthy cluster, seeded data, right config, and steady load.
+2. **During fault:** inject the defined fault, maintain or drive load, and record histories and metrics.
+3. **Fault removal:** restore processes or network with verifiable actions.
+4. **Post-recovery:** confirm business state, data parity, topology, and resource pools return to target bounds.
 
-Không kết thúc kiểm thử ngay khi một thao tác đầu tiên thành công trở lại. Quá trình đồng bộ bản sao, khôi phục dữ liệu hoặc chuyển tải có thể vẫn gây độ trễ cao và backlog. Ngược lại, cũng không chờ vô hạn để một hệ thống có lỗi thiết kế “cuối cùng” tự ổn định.
+Do not end a test the instant the first operation succeeds again. Replica catch-up, repair, or backlog draining can sustain elevated latency and queues. Conversely, do not wait indefinitely hoping a flawed system “eventually” heals.
 
-Dùng polling có điều kiện với thời hạn và thông báo chẩn đoán thay cho `Thread.sleep` dài cố định. Ví dụ, điều kiện chờ có thể là “driver quan sát được nút có vai trò ghi mới và một thao tác thăm dò thỏa hợp đồng thành công”; không chỉ là “container đã ở trạng thái running”.
+Use bounded conditional polling with diagnostics rather than long fixed `Thread.sleep` calls. For example, wait until “driver observes the new writable node and a contract probe succeeds”—not merely “container status is running”.
 
-Trong báo cáo, ghi cả cấu hình và dữ kiện tái hiện: phiên bản server/driver, topology, mức xác nhận, chính sách đọc, hệ số sao chép, quy mô dữ liệu, tải, lỗi được tạo và điểm quan sát. Chạy lặp với lịch thời gian khác nhau có thể phát hiện thêm cửa sổ lỗi, nhưng số lần chạy nhiều không thay thế một kịch bản có mô hình đúng.
+In reports, include reproducible facts: server/driver versions, topology, write ack settings, read policies, replication factor, dataset scale, load, injected faults, and observation points. Repeating runs with varied timing exposes more failure windows, yet repetition never replaces properly modeled scenarios.
 
-## 11. Đánh giá kết quả mà không tạo cảm giác an toàn giả
+## 11. Evaluating Results Without False Confidence
 
-Một báo cáo đạt nên có dạng cụ thể:
+A solid report states concrete specifics:
 
-> Với topology và cấu hình đã nêu, khi một nút nhận ghi bị dừng dưới tải thử nghiệm, ứng dụng tìm được đường ghi mới trong ngưỡng đã định; không phát hiện cộng điểm trùng theo `operationId`; các thao tác chưa rõ kết quả được đối soát. Kết quả này chưa bao phủ sự cố mất cả vùng và mạng không đối xứng.
+> Under the stated topology and config, stopping one writable node under test load caused the app to locate a new write route within the target bound; zero duplicate point credits occurred per `operationId`; unknown-outcome writes reconciled cleanly. Results do not cover full-zone loss or asymmetric partitions.
 
-Các kết luận sau cần tránh:
+Avoid these conclusions:
 
-- “CRUD một nút đã chạy xanh nên hệ thống chịu được lỗi phân tán.”
-- “Có ba container nên tương đương ba vùng khả dụng.”
-- “Driver tự retry nên mọi thao tác đều an toàn.”
-- “Timeout nghĩa là chưa ghi, cứ chạy lại.”
-- “Sau phục hồi dữ liệu cuối đúng nên chưa từng trả kết quả sai.”
-- “Một bài stress test không lỗi nên đã chứng minh nhất quán mạnh.”
+- “Single-node CRUD passed, so the system is fault-tolerant.”
+- “Three containers equal three availability zones.”
+- “The driver retries automatically, so every write is safe.”
+- “Timeout means not written, just retry.”
+- “Final post-recovery state matched, so zero stale reads occurred.”
+- “A zero-error stress test proved strong consistency.”
 
-Tiêu chí thành công cần bao gồm cả cách thất bại. Khi không đạt quorum hoặc không tìm được máy chủ phù hợp trong thời hạn, trả lỗi có kiểm soát có thể là hành vi đúng. Một hệ thống tự hạ mức nhất quán, cộng lặp tiền hoặc giữ vô hạn request để tránh trả lỗi có thể gây hại hơn.
+Pass criteria must cover failure modes too. When quorum is unreachable or no eligible host responds before deadline, failing cleanly with an error may be the right behavior. Silently downgrading consistency, double-crediting money, or hanging requests indefinitely to avoid returning errors causes worse harm.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Chọn một luồng nghiệp vụ Java và một trong bốn hệ lưu trữ của module, chẳng hạn ghi nhận đơn hàng với MongoDB, cộng điểm với Redis, cập nhật trạng thái thiết bị với Cassandra hoặc tạo quan hệ theo dõi với Neo4j.
+Pick one Java business flow and one of the module's four stores—for example, order placement with MongoDB, loyalty points with Redis, device state updates with Cassandra, or follow relationships with Neo4j.
 
-1. Viết hợp đồng về xác nhận ghi, dữ liệu đọc được, retry và trạng thái chưa rõ kết quả.
-2. Chạy một kiểm thử một nút, ghi lại chính xác những thuộc tính nó đã bao phủ.
-3. Dựng topology có những vai trò mà kiến trúc triển khai cần; xác minh client khám phá được toàn bộ địa chỉ cần dùng.
-4. Chọn hai lỗi: một lỗi làm đổi đường phục vụ và một lỗi có thể tạo kết quả thao tác chưa rõ.
-5. Ghi lịch sử thao tác, kiểm tra một bất biến nghiệp vụ và đo thời gian phục hồi theo điều kiện cụ thể.
-6. Khôi phục môi trường, đối soát dữ liệu và mô tả các lỗi chưa được bao phủ.
+1. Write a contract specifying write acks, read visibility, retries, and unknown outcomes.
+2. Run a single-node test and document precisely which properties it covered.
+3. Stand up a topology matching the roles your target deployment needs; verify the client discovers and reaches all required addresses.
+4. Choose two faults: one forcing a serving-route change and one capable of creating unknown operation outcomes.
+5. Record operation histories, check a business invariant, and measure recovery time under explicit criteria.
+6. Restore the environment, reconcile data, and document uncovered failure modes.
 
-Sản phẩm cần có là một kịch bản có thể chạy lại, một hợp đồng có thể kiểm tra và một báo cáo giới hạn bằng chứng. Kỹ năng cốt lõi là biết kiểm thử hiện tại cho phép kết luận đến đâu, rồi bổ sung đúng topology và lỗi để kiểm tra những cam kết còn thiếu.
+Deliverables are a repeatable test script, a verifiable contract, and a report scoping evidence bounds. The core skill is knowing exactly how far current tests justify conclusions—then adding the right topology and faults to test remaining promises.

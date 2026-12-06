@@ -1,40 +1,40 @@
-# Giả lập khởi động chậm, lỗi readiness và lỗi chỉ xuất hiện dưới tải
+# Simulating Slow Startups, Readiness Failures, and Load-Dependent Bugs
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, kiểm thử chiến lược triển khai cần chứng minh hệ thống xử lý đúng cả khi phiên bản mới khởi động chậm, Pod không đạt readiness hoặc lỗi chỉ xuất hiện khi concurrency và lưu lượng tăng. Một rollout thành công về mặt controller chưa chắc đồng nghĩa ứng dụng phục vụ tốt: Pod có thể Ready nhưng trả lỗi khi tải cao; ngược lại, Pod khởi động chậm có thể làm rollout đứng lại dù code không có lỗi.
+Within module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, deployment strategy testing must prove the system behaves properly even when a new version starts slowly, Pods fail readiness, or bugs surface only under elevated concurrency and traffic. A controller-level rollout success does not guarantee healthy application serving: a Pod may report Ready yet return errors under high load; conversely, a slow-starting Pod can stall a rollout even when the code contains no bugs.
 
-Bài học này hướng dẫn tạo các tình huống lỗi có chủ đích trong môi trường kiểm thử, quan sát cách Kubernetes và tầng routing phản ứng, so sánh Recreate, Rolling Update, Blue-Green và Canary, rồi xác định tiêu chí Go/Hold/Abort. Người học thực hành phân biệt startup probe, readiness probe và liveness probe; giả lập readiness flapping; tạo lỗi theo ngưỡng concurrency; chạy tải theo nhiều giai đoạn; và kiểm tra khả năng giữ traffic, chuyển traffic hoặc rollback.
+This lesson guides you through injecting intentional fault scenarios in a test environment, observing how Kubernetes and routing layers react, comparing Recreate, Rolling Update, Blue-Green, and Canary, and defining Go/Hold/Abort criteria. Learners practice distinguishing startup, readiness, and liveness probes; simulating readiness flapping; triggering concurrency-threshold errors; running multi-stage load profiles; and validating traffic retention, shifting, and rollback.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Objectives and Testing Scope
 
-Một bài kiểm thử chiến lược triển khai nên trả lời được:
+A deployment strategy test suite should answer:
 
-1. Phiên bản mới mất bao lâu từ lúc Pod được tạo đến khi có thể nhận traffic?
-2. Nếu startup chậm hơn dự kiến, workload cũ có tiếp tục phục vụ không?
-3. Readiness thất bại liên tục hoặc chập chờn có khiến Pod bị loại khỏi endpoints đúng cách không?
-4. Deployment có dừng mở rộng khi Pod mới chưa Available không?
-5. Khi lỗi chỉ xuất hiện trên một mức concurrency hoặc một nhóm request, telemetry có phát hiện theo version không?
-6. Mỗi chiến lược có giới hạn blast radius và hành vi phục hồi phù hợp không?
-7. Quyết định promote, hold, abort hoặc rollback có dựa trên dữ liệu đủ mới và đủ mẫu không?
+1. How long does the new version take from Pod creation until it can serve traffic?
+2. If startup takes longer than expected, does the old workload continue serving?
+3. Do continuous or intermittent readiness failures properly remove the Pod from Service endpoints?
+4. Does the Deployment halt scaling out when new Pods are not yet Available?
+5. When errors occur only above a concurrency threshold or within a request cohort, does telemetry isolate them by version?
+6. Does each strategy provide appropriate blast-radius containment and recovery behavior?
+7. Are promote, hold, abort, and rollback decisions backed by sufficiently fresh data and adequate sample counts?
 
-Phạm vi bài học tập trung vào kiểm thử hành vi rollout và quan sát runtime. Kiểm thử cần chạy trên namespace/cluster cô lập hoặc môi trường staging có tải và dữ liệu thử nghiệm. Các lỗi được tiêm vào phải có nút tắt, giới hạn thời gian và giới hạn tài nguyên để không ảnh hưởng workload ngoài phạm vi.
+This lesson focuses on testing rollout behavior and runtime observability. Tests must run in an isolated namespace/cluster or staging environment using test loads and synthetic data. Injected faults must include kill switches, time limits, and resource caps so out-of-scope workloads remain unaffected.
 
-## 2. Ba loại probe và vai trò khác nhau
+## 2. The Three Probe Types and Their Distinct Roles
 
-Kubernetes có ba loại probe thường dùng để đánh giá vòng đời container:
+Kubernetes provides three primary probes for container lifecycle evaluation:
 
-| Probe | Câu hỏi | Khi thất bại | Dùng để kiểm thử |
+| Probe | Question Answered | On Failure | Used to Test |
 |---|---|---|---|
-| `startupProbe` | Ứng dụng đã hoàn tất khởi tạo chưa? | Sau đủ lần thất bại liên tiếp, container bị restart | Startup chậm, init code, tải model/cache hoặc warm-up |
-| `readinessProbe` | Pod hiện có thể nhận request mới không? | Pod chuyển NotReady và không được đưa vào Service endpoints sẵn sàng | Dependency tạm lỗi, connection pool chưa sẵn sàng, readiness flapping |
-| `livenessProbe` | Process có còn hoạt động và có thể tự phục hồi không? | Container bị restart sau đủ lần thất bại | Deadlock hoặc process bị kẹt không tự hồi phục |
+| `startupProbe` | Has the application finished initializing? | After consecutive failures reach threshold, container is restarted | Slow startup, init routines, loading models/caches, or warm-up |
+| `readinessProbe` | Can the Pod currently accept new requests? | Pod transitions to NotReady and is removed from ready Service endpoints | Transient dependency failures, unready connection pools, readiness flapping |
+| `livenessProbe` | Is the process still alive and able to recover? | Container is restarted after reaching failure threshold | Deadlocks or wedged processes unable to self-recover |
 
-Readiness failure không tự restart container. Đây là điểm quan trọng khi giả lập lỗi: Pod có thể vẫn chạy nhưng tạm thời không nhận traffic. Liveness failure mới là cơ chế khiến kubelet restart container. Nếu dùng liveness để kiểm tra mọi dependency bên ngoài, một outage database có thể làm tất cả Pod restart đồng loạt và tạo thêm áp lực cho hệ thống.
+Readiness failure does not restart the container on its own. This is crucial during fault simulation: a Pod can stay running while temporarily barred from receiving traffic. Only liveness (or startup) failure triggers kubelet container restarts. Using liveness to check all external dependencies means a database outage could restart every Pod simultaneously and amplify system strain.
 
-Khi một container có `startupProbe`, kubelet chưa chạy readiness và liveness probe cho container đó cho đến khi startup probe thành công. Vì vậy startup probe giúp ứng dụng có đủ thời gian khởi tạo mà không bị liveness restart quá sớm.
+When a container defines a `startupProbe`, kubelet holds off running readiness and liveness probes for that container until the startup probe succeeds. Thus, a startup probe grants sufficient initialization time without premature liveness restarts.
 
-## 3. Thiết kế probe phù hợp trước khi tiêm lỗi
+## 3. Designing Appropriate Probes Before Injecting Faults
 
-Một cấu hình minh họa cho API có startup chậm tối đa khoảng hai phút:
+An illustrative manifest for an API with a slow startup of up to roughly two minutes:
 
 ```yaml
 apiVersion: apps/v1
@@ -96,36 +96,36 @@ spec:
               memory: 512Mi
 ```
 
-Với `periodSeconds: 5` và `failureThreshold: 30`, startup probe cho phép xấp xỉ 150 giây thất bại liên tiếp trước khi container bị restart; thời gian thực tế còn phụ thuộc timeout và thời điểm probe bắt đầu. `progressDeadlineSeconds` là khoảng không có tiến triển của Deployment, không phải thời hạn tổng của release và không tự rollback. Giá trị trong ví dụ cần được điều chỉnh theo startup p95/p99, thời gian schedule/image pull và `minReadySeconds`.
+With `periodSeconds: 5` and `failureThreshold: 30`, the startup probe tolerates roughly 150 seconds of consecutive failures before restarting the container; exact duration also depends on timeouts and initial probe timing. `progressDeadlineSeconds` tracks how long a Deployment goes without making progress—not the total release deadline—and it does not trigger automatic rollback. Example values must be tuned for p95/p99 startup times, scheduling/image-pull durations, and `minReadySeconds`.
 
-`minReadySeconds: 10` yêu cầu Pod duy trì Ready liên tục 10 giây trước khi Deployment tính là Available. Điều này giúp phát hiện Pod vừa Ready rồi lập tức flapping, nhưng cũng làm rollout chậm hơn.
+`minReadySeconds: 10` requires a Pod to stay continuously Ready for 10 seconds before the Deployment counts it as Available. This catches Pods that go Ready and immediately flap, though it slows rollout progression.
 
-### 3.1. Endpoint health nên có semantics rõ ràng
+### 3.1. Health Endpoints Should Have Clear Semantics
 
-- `/startupz`: chỉ trả thành công khi phần khởi tạo bắt buộc đã hoàn tất.
-- `/readyz`: trả thành công khi instance có thể nhận loại request mà Service đang route đến nó.
-- `/livez`: kiểm tra process còn hoạt động và không bị deadlock; tránh phụ thuộc vào mọi dịch vụ bên ngoài.
+- `/startupz`: succeeds only once mandatory initialization completes.
+- `/readyz`: succeeds when the instance can serve the request types routed to it by the Service.
+- `/livez`: checks that the process is responsive and not deadlocked; avoid depending on every external service.
 
-Không nên để cả ba endpoint trả cùng một trạng thái tổng hợp. Nếu database tạm gián đoạn, readiness có thể cần trả fail để ngừng nhận request ghi; liveness vẫn nên pass nếu process có thể phục hồi khi database hoạt động lại.
+Do not return an identical aggregate status from all three endpoints. If the database experiences a brief outage, readiness may need to fail so write requests pause; liveness should keep passing if the process will recover once the database returns.
 
-## 4. Tạo fault có thể điều khiển trong môi trường kiểm thử
+## 4. Creating Controllable Faults in the Test Environment
 
-Để kiểm thử lặp lại được, fault nên được điều khiển qua biến môi trường hoặc cấu hình test riêng:
+For repeatable tests, control faults via environment variables or dedicated test configurations:
 
-| Tham số kiểm thử | Hành vi | Điều cần quan sát |
+| Test Parameter | Behavior | What to Observe |
 |---|---|---|
-| `STARTUP_DELAY_MS` | Trì hoãn trạng thái startup thành công | Thời gian Pod đến Ready và rollout progress |
-| `READINESS_FAIL_AFTER_MS` | Sau một khoảng thời gian, readiness trả lỗi | Pod bị loại khỏi endpoints, rollout giữ hay dừng |
-| `READINESS_FAIL_EVERY_N` | Cứ mỗi N lần probe thì readiness fail | Pod Ready/NotReady flapping và `minReadySeconds` |
-| `LOAD_ERROR_THRESHOLD` | Khi concurrency vượt ngưỡng, request trả lỗi | Error rate theo version và concurrency |
-| `WORK_DELAY_MS` | Kéo dài thời gian xử lý mỗi request | In-flight requests, latency và saturation |
-| `RESPONSE_ERROR_RATE` | Tạo tỷ lệ lỗi xác định trong test | Độ nhạy của alert và quality gate |
+| `STARTUP_DELAY_MS` | Delays successful startup state | Time from Pod creation to Ready and rollout progress |
+| `READINESS_FAIL_AFTER_MS` | Causes readiness to fail after a set duration | Pod removed from endpoints; rollout stalls or halts |
+| `READINESS_FAIL_EVERY_N` | Fails readiness every Nth probe | Pod Ready/NotReady flapping and `minReadySeconds` |
+| `LOAD_ERROR_THRESHOLD` | Returns errors when concurrency exceeds threshold | Error rate by version and concurrency |
+| `WORK_DELAY_MS` | Extends per-request processing time | In-flight requests, latency, and saturation |
+| `RESPONSE_ERROR_RATE` | Produces a deterministic test error rate | Alert and quality gate sensitivity |
 
-Chỉ bật các tham số này trong test build hoặc namespace kiểm thử. Không đưa fault switch vào cấu hình production có thể bị kích hoạt tùy tiện. Nếu cần kiểm thử trên production-like environment, dùng cơ chế fault injection được phê duyệt, scope hẹp, TTL và kill switch.
+Enable these flags only in test builds or testing namespaces. Never ship arbitrary fault switches in production configs. When testing in production-like environments is required, use approved fault-injection mechanisms with narrow scopes, TTLs, and kill switches.
 
-### 4.1. Ví dụ test server nhỏ
+### 4.1. Small Test Server Example
 
-Đoạn Node.js sau minh họa ba tình huống: startup chậm, readiness thất bại theo chu kỳ và lỗi request khi concurrency vượt ngưỡng. Đây là test harness đơn giản để chạy trong môi trường cô lập, không phải server production.
+The following Node.js snippet illustrates three scenarios: slow startup, periodic readiness failure, and request errors above a concurrency threshold. It is a simple test harness for isolated environments, not a production server.
 
 ```javascript
 const http = require("node:http");
@@ -187,111 +187,111 @@ const server = http.createServer(async (req, res) => {
 server.listen(8080, "0.0.0.0");
 ```
 
-Ví dụ: đặt `STARTUP_DELAY_MS=90000` để mô phỏng khởi động 90 giây; đặt `READINESS_FAIL_EVERY_N=4` để hai probe đầu của mỗi chu kỳ bốn lần thất bại liên tiếp rồi hai lần tiếp theo thành công, qua đó kiểm tra readiness flapping với `failureThreshold: 2`; đặt `LOAD_ERROR_THRESHOLD=20` và tăng tải vượt 20 request đồng thời để tạo lỗi 503. Trong test thật, ghi thêm version/build ID và caller group vào response/log để phân tích đúng phiên bản.
+Examples: set `STARTUP_DELAY_MS=90000` to simulate a 90-second startup; set `READINESS_FAIL_EVERY_N=4` so the first two probes of every four-probe cycle fail consecutively while the next two succeed, testing readiness flapping against `failureThreshold: 2`; set `LOAD_ERROR_THRESHOLD=20` and drive concurrency above 20 to induce 503 errors. In real tests, emit version/build ID and caller group in responses/logs for accurate per-version analysis.
 
-## 5. Kịch bản A: giả lập startup chậm
+## 5. Scenario A: Simulating Slow Startup
 
-### 5.1. Cách tạo tình huống
+### 5.1. Setting Up the Condition
 
-Tạo candidate version có startup delay tăng dần, ví dụ 30, 60, 90 và 150 giây. Có thể mô phỏng bằng init code, tải dữ liệu thử nghiệm hoặc biến `STARTUP_DELAY_MS` của test harness.
+Create candidate versions with escalating startup delays—for instance, 30, 60, 90, and 150 seconds. Simulate via init routines, test fixture loading, or `STARTUP_DELAY_MS` in the test harness.
 
-Chạy thử với nhiều mức:
+Test across multiple levels:
 
-1. Startup nhanh hơn ngân sách probe.
-2. Startup gần bằng ngân sách probe.
-3. Startup vượt startup probe budget.
-4. Startup thay đổi giữa các Pod để kiểm tra trường hợp cold cache hoặc node mới.
+1. Startup faster than the probe budget.
+2. Startup near the probe budget.
+3. Startup exceeding the startup probe budget.
+4. Variable startup across Pods to model cold caches or fresh nodes.
 
-### 5.2. Tín hiệu cần thu thập
+### 5.2. Signals to Collect
 
-- Thời điểm Pod được tạo, schedule, image pull xong và container start.
-- Thời gian startup probe thành công lần đầu.
-- Thời gian readiness thành công lần đầu.
-- Thời điểm Pod được tính Available sau `minReadySeconds`.
-- `updatedReplicas`, `readyReplicas`, `availableReplicas` và condition Progressing.
-- Số Pod cũ còn phục vụ và request success rate trong thời gian chờ.
+- Timestamps for Pod creation, scheduling, image pull completion, and container start.
+- Time of first passing startup probe.
+- Time of first passing readiness probe.
+- Time the Pod counts as Available after `minReadySeconds`.
+- `updatedReplicas`, `readyReplicas`, `availableReplicas`, and the `Progressing` condition.
+- Count of old Pods continuing to serve and request success rate while waiting.
 
-### 5.3. Kết quả mong đợi
+### 5.3. Expected Results
 
-Nếu startup nằm trong budget, startup probe tiếp tục kiểm tra và container không bị restart chỉ vì ứng dụng cần thời gian khởi tạo. Khi startup probe pass, readiness/liveness mới bắt đầu.
+When startup stays within budget, the startup probe continues polling without restarting the container just for needing initialization time. Once the startup probe passes, readiness and liveness probes begin.
 
-Nếu startup vượt budget, startup probe có thể thất bại đủ ngưỡng và kubelet restart container. Deployment có thể không có tiến triển và cuối cùng báo `ProgressDeadlineExceeded`. Điều này không tự động rollback; pipeline cần ghi nhận trạng thái và quyết định Hold/Abort theo policy.
+When startup exceeds budget, the startup probe hits `failureThreshold` and kubelet restarts the container. The Deployment stalls and eventually reports `ProgressDeadlineExceeded`. This does not roll back automatically; pipelines must observe the condition and execute Hold/Abort per policy.
 
-## 6. Kịch bản B: giả lập readiness failure và flapping
+## 6. Scenario B: Simulating Readiness Failures and Flapping
 
-### 6.1. Readiness fail liên tục
+### 6.1. Continuous Readiness Failure
 
-Cho `/readyz` trả 503 sau khi startup hoàn tất. Container vẫn chạy và `/livez` vẫn trả 200.
+Configure `/readyz` to return 503 after startup completes while the container stays alive and `/livez` returns 200.
 
-Quan sát:
+Observe:
 
-- Pod chuyển NotReady.
-- EndpointSlice/Service không còn xem Pod là endpoint sẵn sàng cho traffic mới.
-- Deployment không tính Pod đó là Available.
-- Rolling Update không nên tiếp tục giảm Pod cũ nếu giới hạn `maxUnavailable` yêu cầu giữ đủ availability.
-- Nếu không có Pod candidate Available trong thời gian dài, rollout có thể stalled.
+- The Pod enters NotReady.
+- EndpointSlice/Service removes the Pod from ready endpoints for new traffic.
+- Deployment does not count the Pod as Available.
+- Rolling Update stops scaling down old Pods if `maxUnavailable` protects availability.
+- If no candidate Pods become Available within the deadline, the rollout stalls.
 
-### 6.2. Readiness flapping
+### 6.2. Readiness Flapping
 
-Cho readiness pass/fail luân phiên, ví dụ mỗi lần probe thứ tư fail. Đây là cách kiểm tra một Pod có lúc nhận traffic rồi lại bị rút khỏi endpoints.
+Alternate readiness pass/fail—such as failing every fourth probe—to test a Pod receiving traffic intermittently before being pulled from endpoints.
 
-Quan sát:
+Observe:
 
-- Số lần chuyển Ready/NotReady.
-- Thời gian Pod duy trì Ready liên tục.
-- Ảnh hưởng của `minReadySeconds` đến Available replicas.
-- Request đang xử lý có bị gián đoạn khi endpoint bị loại không.
-- Traffic có bị dồn sang Pod khác và gây tăng concurrency không.
+- Number of Ready/NotReady transitions.
+- Longest continuous Ready duration.
+- Effect of `minReadySeconds` on Available replicas.
+- Whether in-flight requests are disrupted when endpoints are removed.
+- Whether traffic concentrates onto remaining Pods and spikes concurrency.
 
-Readiness probe có `failureThreshold` và `periodSeconds` giúp tránh phản ứng với một lần lỗi đơn lẻ. Tuy nhiên, tăng threshold quá cao có thể khiến Pod lỗi vẫn tiếp tục nhận traffic trong thời gian dài; giảm quá thấp có thể làm Pod flapping do một spike ngắn.
+Readiness `failureThreshold` and `periodSeconds` prevent overreacting to single transient errors. Raising the threshold too high keeps faulty Pods in rotation longer; lowering it too far causes flapping on brief spikes.
 
-### 6.3. Kiểm tra liveness độc lập
+### 6.3. Testing Liveness Independently
 
-Trong kịch bản readiness fail, `/livez` vẫn pass để chứng minh container không cần restart. Sau đó tạo một kịch bản deadlock riêng để xác minh liveness restart đúng lúc.
+During the readiness failure test, keep `/livez` passing to prove the container should not restart. Afterward, run a separate deadlock test to verify liveness restarts the container on schedule.
 
-Không dùng cùng một endpoint readiness phụ thuộc database làm liveness. Nếu database outage kéo dài, liveness sẽ restart mọi Pod và có thể làm recovery chậm hơn.
+Never point liveness at the same database-dependent readiness endpoint. During a prolonged database outage, liveness will restart all Pods and hamper recovery.
 
-## 7. Kịch bản C: lỗi chỉ xuất hiện dưới tải
+## 7. Scenario C: Failures That Appear Only Under Load
 
-Một phiên bản có thể vượt qua smoke test và readiness probe nhưng thất bại khi concurrency tăng. Các nguyên nhân thường gặp:
+A release can pass smoke tests and readiness probes yet fail when concurrency climbs. Common causes include:
 
-- Race condition hoặc shared mutable state.
-- Connection pool cạn hoặc mở connection quá nhanh.
-- CPU throttling, memory pressure hoặc OOM.
-- Lock contention, thread/worker pool cạn.
-- Queue backlog và timeout ở downstream.
-- Rate limit của API bên ngoài.
-- Payload lớn hoặc một caller group có workload khác biệt.
-- Retry storm, duplicate side effect hoặc idempotency lỗi.
+- Race conditions or shared mutable state.
+- Connection pool exhaustion or opening connections too aggressively.
+- CPU throttling, memory pressure, or OOMs.
+- Lock contention or exhausted thread/worker pools.
+- Downstream queue backlogs and timeouts.
+- External API rate limits.
+- Large payloads or specific caller-group workloads.
+- Retry storms, duplicate side effects, or broken idempotency.
 
-### 7.1. Các profile tải
+### 7.1. Load Profiles
 
-| Profile | Cách chạy | Điều muốn phát hiện |
+| Profile | Execution | What It Uncovers |
 |---|---|---|
-| Baseline | Tải bình thường trong một cửa sổ ổn định | Mốc error rate/latency và resource usage |
-| Ramp-up | Tăng concurrency từng bậc | Ngưỡng bắt đầu tăng lỗi/latency |
-| Spike | Tăng tải nhanh lên nhiều lần baseline | Khả năng chịu burst và autoscaling delay |
-| Sustained | Giữ tải cao đủ lâu | Leak, pool exhaustion, queue accumulation và throttling |
-| Soak | Giữ tải trung bình trong thời gian dài | Memory leak, connection leak, latency drift |
-| Mixed workload | Trộn request nhẹ/nặng và nhiều caller group | Regression chỉ xuất hiện ở payload/route cụ thể |
-| Recovery | Giảm tải sau spike | Khả năng drain queue và phục hồi latency/error rate |
+| Baseline | Normal load over a steady window | Baseline error rates, latency, and resource consumption |
+| Ramp-up | Stepwise concurrency increase | Concurrency point where errors/latency start rising |
+| Spike | Rapid surge several times baseline | Burst tolerance and autoscaling delay |
+| Sustained | Hold high load long enough | Leaks, pool exhaustion, queue buildup, and throttling |
+| Soak | Hold moderate load for extended duration | Memory leaks, connection leaks, latency drift |
+| Mixed workload | Mix light/heavy requests and caller groups | Regressions limited to specific payloads or routes |
+| Recovery | Drop load after a spike | Queue draining and latency/error recovery |
 
-### 7.2. Định nghĩa ngưỡng lỗi có chủ đích
+### 7.2. Defining Intentional Load Thresholds
 
-Với test harness, đặt `LOAD_ERROR_THRESHOLD=20` và `WORK_DELAY_MS=500`. Khi số request đang xử lý vượt 20, request mới có thể nhận 503. Chạy tải lần lượt ở concurrency 5, 10, 20, 25 và 40 để xác định:
+In the test harness, set `LOAD_ERROR_THRESHOLD=20` and `WORK_DELAY_MS=500`. When concurrent requests exceed 20, new requests receive 503. Run load sequentially at concurrency 5, 10, 20, 25, and 40 to measure:
 
-- Mức concurrency bắt đầu có lỗi.
-- Error rate theo version.
+- Concurrency level where errors begin.
+- Error rate by version.
 - p50/p95/p99 duration.
-- In-flight request và queue depth.
-- CPU/memory, throttling và connection pool.
-- Thời gian hệ thống trở lại baseline sau khi giảm tải.
+- In-flight requests and queue depth.
+- CPU/memory, throttling, and connection pools.
+- Time to return to baseline after load drops.
 
-Không chỉ kiểm tra tỷ lệ lỗi. Một workload có thể trả 200 nhưng latency tăng lên vài giây, hoặc trả lỗi ít nhưng làm backlog tăng liên tục.
+Do not inspect error rates alone. A workload may return 200s while latency balloons to seconds, or show few errors while backlogs grow continuously.
 
-### 7.3. K6 smoke/load test minh họa
+### 7.3. Illustrative k6 Smoke/Load Test
 
-Ví dụ script k6 đơn giản để tăng VU và gắn tag caller group:
+Simple k6 script stepping up VUs and tagging caller groups:
 
 ```javascript
 import http from "k6/http";
@@ -331,110 +331,110 @@ export default function () {
 }
 ```
 
-Đây là script minh họa; `BASE_URL` phải trỏ đến endpoint kiểm thử và ngưỡng cần điều chỉnh theo SLO. Với bài load test so sánh stable/candidate, hãy chạy hai nhóm trong cùng thời gian và giữ workload mix tương đương. Tag `test_version` của load generator chỉ là nhãn kịch bản; version thực thi phải được xác minh từ response header/log/telemetry của server.
+This is an illustrative script; `BASE_URL` must point to the test endpoint and thresholds must match your SLO. For comparative stable/candidate load tests, run both groups concurrently with matching workload mixes. The load generator's `test_version` tag is only a scenario label; executed versions must be verified via server response headers, logs, or telemetry.
 
-## 8. Ma trận kiểm thử theo chiến lược triển khai
+## 8. Strategy Testing Matrix
 
-| Tình huống | Recreate | Rolling Update | Blue-Green | Canary |
+| Scenario | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| Startup chậm | Workload cũ đã dừng; có thể tạo downtime đến khi bản mới Ready | Pod cũ tiếp tục phục vụ nếu `maxUnavailable` và capacity được cấu hình phù hợp; rollout chờ Pod mới | Green khởi động chậm nhưng Blue vẫn phục vụ trước cutover | Candidate chưa Ready thì chưa nên nhận traffic; stable tiếp tục phục vụ |
-| Readiness fail | Service có thể không có endpoint cho đến khi bản mới Ready | Pod candidate không Available; controller giữ rollout ở checkpoint | Không chuyển route sang Green khi readiness chưa đạt | Không tăng weight; giữ candidate ở 0% hoặc mức an toàn theo thiết kế |
-| Readiness flapping | Có thể kéo dài downtime/khởi động lại quy trình phục vụ | `minReadySeconds` và probe threshold có thể ngăn promote sớm; rollout có thể stalled | Chặn cutover nếu Green không ổn định đủ lâu | Phân tích theo candidate; giữ hoặc abort nếu endpoints flapping |
-| Lỗi chỉ dưới tải | Chỉ phát hiện sau khi mở traffic; blast radius có thể lớn | Mixed version nhận tải; phải tách metric theo version | Có thể test Green bằng synthetic/pre-cutover traffic; sau switch cần route back nếu tương thích | Giới hạn blast radius bằng weight nhỏ và tăng dần |
-| Rollback | Phải khởi động lại revision cũ; có thể kéo dài downtime | Đưa Deployment về revision trước nếu dữ liệu tương thích | Chuyển route về Blue nếu Blue vẫn tương thích với trạng thái hiện tại | Đưa candidate weight về 0 nếu side effect/dữ liệu cho phép |
+| Slow startup | Old workload already stopped; causes downtime until new version is Ready | Old Pods keep serving if `maxUnavailable` and capacity are configured properly; rollout waits | Green starts slowly while Blue serves before cutover | Unready candidate must receive no traffic; stable keeps serving |
+| Readiness fail | Service may have zero endpoints until new version is Ready | Candidate Pods stay Not Available; controller holds at checkpoint | Do not switch route to Green until readiness passes | Do not increase weight; keep candidate at 0% or safe baseline |
+| Readiness flapping | Can prolong downtime or restart serving startup | `minReadySeconds` and probe thresholds block early promotion; rollout may stall | Block cutover if Green is not stable long enough | Analyze candidate specifically; hold or abort if endpoints flap |
+| Load-dependent bugs | Detected only after traffic opens; large blast radius | Mixed versions take load; metrics must split by version | Test Green with synthetic/pre-cutover traffic; post-switch route back if compatible | Limit blast radius with small weights and gradual increments |
+| Rollback | Must restart old revision; can extend downtime | Revert Deployment to prior revision if data is compatible | Route back to Blue if Blue remains compatible with current state | Set candidate weight to 0 if side effects/data allow |
 
-Không chiến lược nào tự phát hiện mọi lỗi. Probe đánh giá khả năng của Pod; load test và telemetry đánh giá hành vi ứng dụng; traffic controller quyết định exposure. Cần kết hợp cả ba.
+No single strategy detects all errors automatically. Probes evaluate Pod capability; load tests and telemetry evaluate application behavior; traffic controllers govern exposure. All three must work together.
 
-## 9. Kiểm thử Recreate
+## 9. Testing Recreate
 
-Recreate scale workload cũ xuống trước khi đưa phiên bản mới lên. Đây là chiến lược dễ quan sát nhưng có khoảng gián đoạn dịch vụ.
+Recreate scales down the old workload before bringing up the new version. It is easy to observe but introduces a service interruption window.
 
-Thực hành:
+Practice:
 
-1. Ghi baseline request rate, error rate, latency và số endpoint Ready.
-2. Bắt đầu rollout Recreate với candidate có startup delay 60–90 giây.
-3. Ghi thời điểm Pod cũ kết thúc, endpoint cuối cùng bị gỡ và Pod mới Ready.
-4. Gửi synthetic traffic liên tục trong toàn bộ cửa sổ để đo downtime thực tế.
-5. Lặp lại với readiness fail và lỗi dưới tải.
-6. Kiểm tra rollback có phải khởi động lại bản cũ và mất thêm thời gian hay không.
+1. Record baseline request rate, error rate, latency, and Ready endpoint count.
+2. Start a Recreate rollout with a candidate having a 60–90 second startup delay.
+3. Log timestamps when old Pods terminate, the last endpoint is removed, and new Pods become Ready.
+4. Send continuous synthetic traffic throughout the window to measure true downtime.
+5. Repeat with readiness failures and load-dependent bugs.
+6. Verify whether rollback requires restarting the old version and adds extra downtime.
 
-Kết quả mong đợi: downtime quan sát được phản ánh thời gian không có endpoint phục vụ, không chỉ thời gian container startup. Nếu yêu cầu không downtime, Recreate cần có maintenance window hoặc cơ chế chuyển traffic ngoài Deployment.
+Expected outcome: observed downtime reflects the entire window lacking serving endpoints, not just container startup time. If zero downtime is required, Recreate needs a maintenance window or external traffic failover.
 
-## 10. Kiểm thử Rolling Update
+## 10. Testing Rolling Update
 
-Rolling Update thay Pod theo batch. Nó phù hợp khi old/new version có thể chạy đồng thời và capacity đủ cho surge.
+Rolling Update replaces Pods in batches. It fits when old and new versions can coexist and capacity covers surge.
 
-Thực hành:
+Practice:
 
-1. Đặt `maxUnavailable: 0`, `maxSurge: 1` để ưu tiên giữ Pod cũ Available.
-2. Tạo candidate khởi động chậm; quan sát Pod cũ vẫn phục vụ trong lúc Pod mới startup.
-3. Tạo readiness failure; xác minh Pod mới không được tính Available và rollout không giảm Pod cũ ngoài giới hạn.
-4. Bật readiness flapping; kiểm tra `minReadySeconds` và condition Progressing.
-5. Chạy load test khi old/new cùng tồn tại; so sánh lỗi theo label version.
-6. Thử lỗi candidate chỉ ở concurrency cao; xác minh rollout dừng hoặc rollback theo policy.
+1. Set `maxUnavailable: 0` and `maxSurge: 1` to prioritize keeping old Pods Available.
+2. Deploy a slow-starting candidate; observe old Pods serving while new Pods initialize.
+3. Inject a readiness failure; confirm new Pods never become Available and old Pods are not scaled down past limits.
+4. Enable readiness flapping; inspect `minReadySeconds` and the `Progressing` condition.
+5. Run load tests during mixed-version coexistence; compare errors by version label.
+6. Trigger candidate errors at high concurrency; confirm the rollout halts or rolls back per policy.
 
-Chú ý: `maxUnavailable: 0` có thể khiến rollout không tiến triển nếu không đủ capacity cho Pod surge. Đây là kết quả hữu ích của bài test: nó cho thấy cần capacity headroom hoặc điều chỉnh batch, không phải lý do để xóa readiness check.
+Note: `maxUnavailable: 0` can prevent rollout progress if the cluster lacks capacity for surge Pods. That is a valuable test finding indicating a need for headroom or batch adjustments—not a reason to remove readiness checks.
 
-## 11. Kiểm thử Blue-Green
+## 11. Testing Blue-Green
 
-Blue là môi trường đang phục vụ; Green là môi trường chứa phiên bản mới. Hai môi trường thường cần chạy song song nên tiêu thụ thêm tài nguyên.
+Blue is the active environment; Green holds the new version. Running both in parallel requires extra compute capacity.
 
-Thực hành:
+Practice:
 
-1. Giữ Blue nhận 100% traffic.
-2. Khởi động Green với startup delay và readiness probe tương tự production.
-3. Khi Green Ready, chạy smoke test và synthetic load trực tiếp vào Green qua route nội bộ.
-4. Tiêm lỗi readiness; xác minh router không chuyển traffic sang Green.
-5. Chạy tải tăng dần vào Green để tìm concurrency threshold và lỗi downstream.
-6. Chỉ cutover khi Green đạt gate; ghi desired route và observed traffic.
-7. Nếu lỗi xuất hiện sau cutover, thử chuyển về Blue và xác minh schema/session/data compatibility.
+1. Keep Blue serving 100% of traffic.
+2. Start Green with production-like startup delays and readiness probes.
+3. Once Green is Ready, run smoke tests and synthetic load directly against Green via an internal route.
+4. Inject readiness failures; confirm the router does not switch traffic to Green.
+5. Ramp load against Green to locate concurrency thresholds and downstream errors.
+6. Cut over only when Green passes gates; record desired routes and observed traffic.
+7. If post-cutover errors appear, test routing back to Blue and verify schema/session/data compatibility.
 
-Blue-Green chỉ giúp switch traffic nhanh khi Blue vẫn có thể xử lý trạng thái dữ liệu hiện tại. Nếu Green đã ghi schema hoặc event mà Blue không hiểu, route back có thể gây lỗi dù Blue vẫn chạy.
+Blue-Green provides fast traffic switching only as long as Blue can handle current data state. If Green wrote schemas or events Blue cannot parse, routing back fails even though Blue is running.
 
-## 12. Kiểm thử Canary
+## 12. Testing Canary
 
-Canary đưa một phần traffic đến candidate trước khi mở rộng. Đây là chiến lược hữu ích để phát hiện lỗi chỉ xuất hiện ở một version hoặc caller group, miễn là telemetry có thể phân biệt stable/candidate.
+Canary directs a small share of traffic to the candidate before widening exposure. It excels at isolating version- or cohort-specific regressions, provided telemetry distinguishes stable from candidate.
 
-Thực hành:
+Practice:
 
-1. Bắt đầu candidate ở 1–5% traffic hoặc một cohort kiểm thử.
-2. Xác minh executed version và observed traffic share thực tế.
-3. Chạy đủ request để candidate có sample đại diện, gồm caller group và payload class quan trọng.
-4. Theo dõi readiness, error rate, p95/p99, throttling, saturation và business metric.
-5. Tăng weight theo checkpoint chỉ khi freshness và sample adequacy đạt.
-6. Khi lỗi chỉ xuất hiện dưới tải, giữ weight hoặc abort theo hard guardrail.
-7. Khi readiness flapping, không promote chỉ vì một cửa sổ ngắn có nhiều request thành công.
+1. Start candidate at 1–5% traffic or a test cohort.
+2. Verify the actual executed version and observed traffic share.
+3. Drive enough requests for representative samples across key caller groups and payload classes.
+4. Monitor readiness, error rates, p95/p99, throttling, saturation, and business metrics.
+5. Increase weight at checkpoints only when freshness and sample adequacy pass.
+6. When load-dependent errors surface, hold weight or abort per hard guardrails.
+7. Under readiness flapping, never promote based on a brief window of successful requests.
 
-Ví dụ lịch tăng weight: 1% → 5% → 10% → 25% → 50% → 100%. Mỗi bước cần cửa sổ quan sát riêng; thời gian cửa sổ phụ thuộc traffic và mức rủi ro, không dùng một con số cố định cho mọi service.
+Example weight schedule: 1% → 5% → 10% → 25% → 50% → 100%. Each step requires its own observation window whose duration depends on traffic volume and risk rather than a fixed timer across all services.
 
-## 13. Thiết kế phép đo và tiêu chí Go/Hold/Abort
+## 13. Designing Measurements and Go/Hold/Abort Criteria
 
-Trước khi chạy test, xác định baseline và ngưỡng:
+Define baselines and thresholds before running tests:
 
-| Nhóm đo | Metric | Ví dụ tiêu chí |
+| Measurement Group | Metrics | Example Criteria |
 |---|---|---|
-| Startup | Time to container started, startup probe success, time to Ready | p95 startup nằm trong budget; không restart loop |
-| Availability | Ready/Available replicas, endpoint count, request success | Không thấp hơn availability floor đã đặt |
-| Errors | 5xx, timeout, application exception, throttle | Candidate không vượt error delta hard threshold |
-| Latency | p50/p95/p99, end-to-end duration | p95 regression trong giới hạn SLO; p99 không có tail spike nghiêm trọng |
-| Capacity | CPU/memory, throttling, OOM, concurrency, connection pool | Không chạm saturation kéo dài hoặc tạo OOM |
-| Dependency | DB errors, queue age, downstream latency | Không làm downstream vượt guardrail |
-| Data quality | Version/caller labels, ingestion lag, sample count | Đủ mới, đủ nhãn và đủ mẫu để so sánh |
-| Business | Payment success, order completion, duplicate, reconciliation | Không vi phạm hard business invariant |
+| Startup | Time to container started, startup probe pass, time to Ready | p95 startup within budget; zero restart loops |
+| Availability | Ready/Available replicas, endpoint count, request success | Above configured availability floor |
+| Errors | 5xx, timeouts, application exceptions, throttles | Candidate stays below hard error-delta threshold |
+| Latency | p50/p95/p99, end-to-end duration | p95 regression within SLO; no severe p99 tail spikes |
+| Capacity | CPU/memory, throttling, OOMs, concurrency, connection pools | No sustained saturation or OOMs |
+| Dependency | DB errors, queue age, downstream latency | Downstream stays within guardrails |
+| Data quality | Version/caller labels, ingestion lag, sample counts | Sufficiently fresh, labeled, and sampled for comparison |
+| Business | Payment success, order completion, duplicates, reconciliation | Zero hard business invariant violations |
 
-Quyết định:
+Decisions:
 
-- **GO/PROMOTE:** startup/readiness ổn định, đủ capacity, error/latency/business guardrail đạt và dữ liệu phân tích đủ tin cậy.
-- **HOLD:** Pod chưa Ready, metric đến chậm, sample chưa đủ hoặc cần thêm thời gian quan sát; giữ exposure hiện tại.
-- **ABORT:** hard guardrail bị vi phạm, data corruption, authorization/payment failure nghiêm trọng hoặc candidate gây outage.
-- **ROLLBACK:** chỉ khi phiên bản cũ tương thích với schema, message, session và side effect đã phát sinh.
-- **ROLL-FORWARD:** nếu quay lui không an toàn, giới hạn blast radius và phát hành bản sửa tương thích với trạng thái hiện tại.
+- **GO/PROMOTE:** startup/readiness stable, sufficient capacity, error/latency/business guardrails satisfied, and reliable analytics data.
+- **HOLD:** Pods not Ready, delayed metrics, insufficient samples, or longer observation needed; maintain current exposure.
+- **ABORT:** hard guardrails breached, data corruption, severe auth/payment failures, or candidate causing an outage.
+- **ROLLBACK:** only when the older version is compatible with schemas, messages, sessions, and side effects already produced.
+- **ROLL-FORWARD:** when reverting is unsafe, contain blast radius and ship a fix compatible with current state.
 
-Không dùng `no data` như `0% error`. Khi không có request, không có version label hoặc telemetry stale, kết quả phải là Insufficient Data.
+Never treat `no data` as `0% error`. When requests are absent, version labels are missing, or telemetry is stale, the outcome must be Insufficient Data.
 
-## 14. Quan sát và truy vấn trong Kubernetes
+## 14. Observing and Querying in Kubernetes
 
-Các lệnh sau giúp kiểm tra trạng thái rollout và probe:
+The following commands help inspect rollout and probe state:
 
 ```bash
 kubectl rollout status deployment/strategy-test-api --timeout=8m
@@ -449,82 +449,82 @@ kubectl get endpointslices -l kubernetes.io/service-name=strategy-test-api
 kubectl get events --sort-by=.lastTimestamp
 ```
 
-Khi kiểm tra readiness, xem cả Pod condition và EndpointSlice. Pod NotReady cần được phản ánh trong danh sách endpoint sẵn sàng của Service. EndpointSlice có thể chứa endpoint với condition `ready`/`serving`/`terminating`; cách hiển thị tùy phiên bản Kubernetes và trạng thái Pod.
+When checking readiness, inspect both Pod conditions and EndpointSlices. A NotReady Pod must be reflected in the Service's ready endpoints. EndpointSlices expose `ready`/`serving`/`terminating` conditions depending on Kubernetes version and Pod state.
 
-Khi `kubectl rollout status --timeout` hết hạn, đó là timeout của client đang chờ; Deployment vẫn có thể tiếp tục. Đọc `Progressing` condition và `ProgressDeadlineExceeded` để phân biệt rollout stalled với lệnh CLI dừng chờ.
+When `kubectl rollout status --timeout` expires, that is only the client wait timeout; the Deployment may still be progressing. Inspect `Progressing` conditions and `ProgressDeadlineExceeded` to distinguish a stalled rollout from a CLI wait timeout.
 
-## 15. Những lỗi thiết kế test thường gặp
+## 15. Common Test Design Mistakes
 
-- **Chỉ kiểm tra Pod Ready:** bỏ sót lỗi chỉ xuất hiện dưới tải hoặc ở một route.
-- **Dùng readiness làm liveness:** dependency chậm khiến container restart hàng loạt.
-- **Startup budget quá ngắn:** ứng dụng khởi động hợp lệ nhưng bị restart trước khi sẵn sàng.
-- **Startup budget quá dài:** lỗi khởi động thực sự mất nhiều thời gian mới bị phát hiện.
-- **Không gắn version vào telemetry:** không biết lỗi thuộc stable hay candidate.
-- **Chỉ xem error rate tổng:** lỗi của caller group nhỏ bị traffic lớn che khuất.
-- **Chỉ chạy load test một mức:** không tìm được ngưỡng concurrency bắt đầu lỗi.
-- **Không kiểm tra recovery:** giảm tải rồi nhưng queue/backlog hoặc connection pool không hồi phục.
-- **Promote khi sample chưa đủ:** một cửa sổ ít request không chứng minh candidate an toàn.
-- **Rollback không kiểm tra tương thích:** binary cũ có thể không đọc được dữ liệu hoặc side effect mới.
-- **Tiêm lỗi không có TTL/kill switch:** fault còn bật sau khi test kết thúc.
+- **Checking only Pod Ready:** misses bugs triggered only under load or on specific routes.
+- **Using readiness logic as liveness:** slow dependencies trigger mass container restarts.
+- **Startup budget too short:** healthy slow-starting apps get restarted before initializing.
+- **Startup budget too long:** genuine startup failures take too long to detect.
+- **Omitting version tags in telemetry:** impossible to attribute errors to stable vs. candidate.
+- **Watching only aggregate error rates:** high-volume traffic masks failures in small caller groups.
+- **Testing at only one load level:** fails to locate concurrency error thresholds.
+- **Skipping recovery checks:** load drops yet queues or connection pools stay wedged.
+- **Promoting with insufficient samples:** a tiny request window proves nothing about safety.
+- **Rolling back without compatibility checks:** old binaries may fail to read new data or side effects.
+- **Injecting faults without TTLs/kill switches:** faults linger after the test finishes.
 
-## 16. Ví dụ thực hành tổng hợp: readiness flapping và lỗi concurrency ở candidate
+## 16. Integrated Lab Walkthrough: Readiness Flapping and Concurrency Errors in Candidate
 
-Giả sử service `checkout-api` có stable version `1.8.4` và candidate `1.9.0`. Candidate có startup delay 60 giây, readiness fail mỗi lần probe thứ năm và trả 503 khi concurrency vượt 30 request. Bài test dùng 4 Pod stable, `maxSurge: 1`, `maxUnavailable: 0`.
+Suppose `checkout-api` has stable version `1.8.4` and candidate `1.9.0`. Candidate exhibits a 60-second startup delay, fails readiness on every fifth probe, and returns 503 above 30 concurrent requests. The test runs 4 stable Pods with `maxSurge: 1` and `maxUnavailable: 0`.
 
-**Bước 1 — Baseline.** Chạy tải 10 VU trong 5 phút, lưu request rate, error rate, p95/p99, CPU/memory và EndpointSlice. Xác minh mọi request được gắn version.
+**Step 1 — Baseline.** Run 10 VUs for 5 minutes; record request rate, error rate, p95/p99, CPU/memory, and EndpointSlices. Verify every request carries a version tag.
 
-**Bước 2 — Startup chậm.** Bắt đầu rollout candidate. Ghi thời gian từ Pod creation đến startup probe pass, readiness pass và Available. Stable tiếp tục nhận traffic trong khi candidate khởi động.
+**Step 2 — Slow startup.** Begin candidate rollout. Record times from Pod creation to startup probe pass, readiness pass, and Available. Confirm stable handles traffic while candidate initializes.
 
-**Bước 3 — Readiness flapping.** Khi candidate bắt đầu fail readiness theo chu kỳ, quan sát Pod NotReady và endpoint bị rút khỏi Service. Deployment không nên giảm stable replicas khi chưa có candidate Available đủ điều kiện.
+**Step 3 — Readiness flapping.** When candidate begins failing readiness periodically, watch Pod NotReady transitions and endpoint removal from the Service. Confirm the Deployment does not reduce stable replicas without a qualified Available candidate.
 
-**Bước 4 — Giữ rollout.** Nếu candidate không duy trì Ready đủ `minReadySeconds`, không promote batch tiếp theo. Đọc probe events, readiness transition và condition Progressing.
+**Step 4 — Hold rollout.** While candidate fails to hold Ready for `minReadySeconds`, do not advance the next batch. Inspect probe events, readiness transitions, and the `Progressing` condition.
 
-**Bước 5 — Tải tăng.** Khi readiness ổn định, route 5% traffic đến candidate rồi tăng concurrency từ 10 lên 20, 30 và 40. Tại mức trên 30, candidate bắt đầu trả 503. Dashboard phải cho thấy lỗi theo version `1.9.0`, không chỉ error rate toàn service.
+**Step 5 — Rising load.** Once readiness stabilizes, route 5% traffic to candidate and ramp concurrency from 10 to 20, 30, and 40. Above 30, candidate starts returning 503. Dashboards must isolate errors to version `1.9.0` rather than only service-wide averages.
 
-**Bước 6 — Quyết định.** Giữ hoặc đưa candidate weight về 0 theo policy; thu thập trace, concurrency và error class. Không tăng traffic để cố đạt sample size sau khi hard error threshold đã bị vi phạm.
+**Step 6 — Decision.** Hold or drop candidate weight to 0 per policy; capture traces, concurrency, and error classes. Never push more traffic just to reach sample targets once a hard error threshold is breached.
 
-**Bước 7 — Sửa và chạy lại.** Điều chỉnh connection pool/concurrency handling hoặc code path gây lỗi, tạo candidate mới và lặp lại test startup, readiness, ramp-up, sustained và recovery.
+**Step 7 — Fix and re-run.** Adjust connection pools, concurrency handling, or faulty code paths, build a new candidate, and repeat startup, readiness, ramp-up, sustained, and recovery tests.
 
-**Bước 8 — Xác minh cuối.** Chỉ promote khi candidate giữ Ready ổn định, error/latency đạt guardrail ở các mức tải mục tiêu, không gây downstream saturation và có đủ dữ liệu theo route/caller group quan trọng.
+**Step 8 — Final verification.** Promote only when the candidate holds Ready stably, errors/latencies meet guardrails at target loads, downstream saturation is absent, and coverage exists across critical routes and caller groups.
 
-## 17. Checklist kiểm thử chiến lược triển khai
+## 17. Deployment Strategy Testing Checklist
 
-### Chuẩn bị
+### Preparation
 
-- [ ] Chạy trong namespace/cluster và dataset kiểm thử có giới hạn.
-- [ ] Xác định stable/candidate bằng version hoặc artifact digest bất biến.
-- [ ] Có baseline request rate, error rate, latency và resource usage.
-- [ ] Probe startup/readiness/liveness có semantics riêng và ngưỡng được giải thích.
-- [ ] Fault injection có cấu hình, TTL và kill switch.
-- [ ] Có traffic generator và caller group/payload class đại diện.
+- [ ] Execute within bounded test namespaces/clusters and test datasets.
+- [ ] Identify stable/candidate using immutable versions or artifact digests.
+- [ ] Capture baseline request rate, error rate, latency, and resource usage.
+- [ ] Define distinct semantics and justified thresholds for startup/readiness/liveness probes.
+- [ ] Configure fault injection with TTLs and kill switches.
+- [ ] Prepare traffic generators with representative caller groups and payload classes.
 
-### Startup và readiness
+### Startup and Readiness
 
-- [ ] Đo thời gian startup đến lần đầu startup probe pass.
-- [ ] Đo thời gian từ startup đến Ready và Available.
-- [ ] Kiểm tra startup chậm dưới budget và vượt budget.
-- [ ] Kiểm tra readiness fail liên tục và readiness flapping.
-- [ ] Xác minh Pod NotReady bị loại khỏi endpoints nhận traffic mới.
-- [ ] Xác minh readiness fail không restart container.
-- [ ] Kiểm tra liveness failure riêng và xác minh restart đúng dự kiến.
-- [ ] Kiểm tra `minReadySeconds` và progress deadline.
+- [ ] Measure startup duration until first startup probe pass.
+- [ ] Measure duration from startup to Ready and Available.
+- [ ] Test slow startups both under and over the probe budget.
+- [ ] Test continuous readiness failure and readiness flapping.
+- [ ] Verify NotReady Pods are removed from ready traffic endpoints.
+- [ ] Verify readiness failures do not restart containers.
+- [ ] Test liveness failures separately and confirm expected restarts.
+- [ ] Verify `minReadySeconds` and progress deadlines.
 
-### Load và rollout
+### Load and Rollout
 
-- [ ] Chạy baseline, ramp-up, spike, sustained, soak, mixed workload và recovery.
-- [ ] Tìm concurrency threshold bắt đầu phát sinh lỗi.
-- [ ] Theo dõi p50/p95/p99, 5xx, timeout, throttle, CPU/memory và downstream.
-- [ ] Phân tích metric theo version, route, region và caller group.
-- [ ] Thử Recreate, Rolling Update, Blue-Green và Canary với cùng fault profile.
-- [ ] Ghi desired traffic và observed traffic share.
-- [ ] Xác minh hold/abort/rollback hoặc roll-forward theo guardrail.
+- [ ] Run baseline, ramp-up, spike, sustained, soak, mixed workload, and recovery profiles.
+- [ ] Identify the concurrency threshold where errors start.
+- [ ] Track p50/p95/p99, 5xx, timeouts, throttling, CPU/memory, and downstream health.
+- [ ] Segment metrics by version, route, region, and caller group.
+- [ ] Test Recreate, Rolling Update, Blue-Green, and Canary under the same fault profile.
+- [ ] Record desired traffic vs. observed traffic share.
+- [ ] Verify hold/abort/rollback or roll-forward behavior against guardrails.
 
-### Kết thúc
+### Closure
 
-- [ ] Tắt fault injection và xác minh cấu hình test đã được gỡ.
-- [ ] Xác minh queue, connection pool và resource usage trở về baseline.
-- [ ] Lưu timeline, artifact, test profile, metric window và decision record.
-- [ ] Ghi rõ giới hạn test, sample count và các trường hợp chưa được kiểm tra.
-- [ ] Chỉ kết luận chiến lược đạt khi cả controller state, traffic behavior và business metrics đều phù hợp.
+- [ ] Disable fault injection and verify test configs are removed.
+- [ ] Verify queues, connection pools, and resource usage return to baseline.
+- [ ] Archive timelines, artifacts, test profiles, metric windows, and decision records.
+- [ ] Document test limitations, sample counts, and untested scenarios.
+- [ ] Declare a strategy compliant only when controller states, traffic behavior, and business metrics align.
 
-Giả lập startup chậm, readiness failure và lỗi chỉ xuất hiện dưới tải giúp kiểm chứng những khoảng trống mà smoke test thông thường không phát hiện. Hãy tạo fault có thể điều khiển, tách biệt startup/readiness/liveness, tăng tải theo từng bậc và gắn mọi kết quả với version thực thi. So sánh cách Recreate, Rolling Update, Blue-Green và Canary giới hạn ảnh hưởng; chỉ promote khi Pod ổn định, traffic thực tế đúng kế hoạch, dữ liệu quan sát đủ tin cậy và các guardrail kỹ thuật lẫn nghiệp vụ đều đạt.
+Simulating slow startups, readiness failures, and load-dependent bugs exposes gaps that standard smoke tests miss. Inject controllable faults, decouple startup/readiness/liveness checks, ramp load stepwise, and tag all results by executed version. Compare how Recreate, Rolling Update, Blue-Green, and Canary contain impact; promote only when Pods are stable, observed traffic matches plan, telemetry is reliable, and both technical and business guardrails pass.

@@ -1,38 +1,38 @@
-# Tạo group làm endpoint tải phụ thuộc dùng chung trong Sonatype Nexus Repository
+# Creating a Group as a Shared Dependency Download Endpoint in Sonatype Nexus Repository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một hệ thống DevOps có nhiều dự án Java, các Maven build thường sử dụng đồng thời thư viện **nội bộ**, thư viện **bên ngoài** và đôi khi cả bản **SNAPSHOT** đang phát triển. Nếu mỗi dự án tự cấu hình hàng loạt repository URL, việc quản trị nguồn dependency, phân quyền, cache và thay đổi hạ tầng sẽ dễ sai lệch.
+In a DevOps environment with multiple Java projects, Maven builds routinely consume **internal** libraries, **external** libraries, and occasionally active **SNAPSHOT** builds at the same time. If every project configures a long list of repository URLs individually, managing dependency sources, access permissions, caching, and infrastructure changes quickly drifts out of sync.
 
-Bài học thuộc chương **Kho Maven** hướng dẫn tạo **Maven group repository** trên **Sonatype Nexus Repository** làm điểm truy cập đọc phụ thuộc dùng chung, từ cấu trúc hosted/proxy/group, cách cấu hình `settings.xml`, đến kiểm thử từ CI/CD và xử lý sự cố.
+This lesson in the **Maven Repositories** chapter guides you through creating a **Maven group repository** in **Sonatype Nexus Repository** as a shared dependency read endpoint—covering hosted/proxy/group structure, `settings.xml` configuration, CI/CD testing, and troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Maven group giúp chuẩn hóa endpoint tải dependency và Maven plugin cho nhiều pipeline.
-2. Thiết kế nhóm repository **release**, **snapshot**, **proxy Maven Central** và **group** phù hợp môi trường development/production.
-3. Tạo Maven group bằng giao diện Nexus, chọn member và kiểm tra thứ tự phân giải.
-4. Chuyển Maven client sang endpoint group bằng `settings.xml` mà không làm sai đường publish artifact.
-5. Phân biệt vấn đề do Maven mirror, snapshot policy, local cache, proxy/upstream, quyền hoặc repository member.
-6. Viết kịch bản kiểm thử khả năng tải dependency Maven từ một endpoint chung, kể cả khi upstream lỗi hoặc có tọa độ trùng nhau.
+1. Explain why a Maven group standardizes the dependency and Maven plugin download endpoint across multiple pipelines.
+2. Design a repository layout combining **release**, **snapshot**, **Maven Central proxy**, and **group** repositories suited for development/production environments.
+3. Create a Maven group through the Nexus UI, select members, and verify resolution order.
+4. Point Maven clients to the group endpoint via `settings.xml` without breaking artifact publishing paths.
+5. Distinguish issues caused by Maven mirrors, snapshot policies, local caches, proxy/upstream, permissions, or member repositories.
+6. Write test scenarios verifying Maven dependency downloads from a shared endpoint, including upstream outages or overlapping coordinates.
 
-> **Phạm vi phiên bản:** Ví dụ mô tả mô hình **Maven 2 repository** của Nexus Repository 3. Tên màn hình, các thuộc tính repository, tác vụ cache và cách triển khai authentication có thể thay đổi theo phiên bản/edition. Hãy kiểm tra giao diện hoặc tài liệu của phiên bản đang vận hành trước khi dùng trong production.
+> **Version scope:** Examples illustrate the **Maven 2 repository** model in Nexus Repository 3. Screen names, repository attributes, cache operations, and authentication mechanisms may vary by version/edition. Check the UI or documentation of your running version before applying in production.
 
-## 1. Bài toán: nhiều nguồn Maven, một nơi đọc
+## 1. The Problem: Multiple Maven Sources, One Read Endpoint
 
-Giả sử công ty xây ba ứng dụng Java:
+Suppose a company builds three Java applications:
 
-- Ứng dụng A dùng JAR `vn.example.platform:common-utils:2.3.0` do nhóm platform phát hành.
-- Ứng dụng B cần `org.apache.commons:commons-lang3:3.14.0` từ Maven Central.
-- Ứng dụng C ở môi trường dev dùng `vn.example.platform:common-utils:2.4.0-SNAPSHOT`.
+- Application A uses the JAR `vn.example.platform:common-utils:2.3.0` published by the platform team.
+- Application B requires `org.apache.commons:commons-lang3:3.14.0` from Maven Central.
+- Application C in the dev environment uses `vn.example.platform:common-utils:2.4.0-SNAPSHOT`.
 
-Nếu cấu hình riêng từng URL hosted/proxy trong mỗi `pom.xml`, sau này thay hostname Nexus hoặc cấm truy cập trực tiếp ra Internet sẽ phải sửa hàng loạt dự án. Không có một endpoint thống nhất cũng khiến khó xác nhận build đang lấy dependency từ nguồn nào.
+If each hosted/proxy URL is configured separately in every `pom.xml`, changing the Nexus hostname or restricting direct Internet access later requires editing dozens of projects. Lacking a unified endpoint also makes it difficult to confirm where builds are actually resolving dependencies from.
 
-**Giải pháp:** tạo group repository đọc, chẳng hạn `maven-public`, chứa Maven hosted release và Maven proxy; tạo thêm `maven-dev` khi cần đưa hosted snapshot vào đường đọc của các build phát triển.
+**Solution:** create a read group repository such as `maven-public` containing the Maven hosted release repository and Maven proxy; create an additional `maven-dev` group when development builds need to resolve hosted snapshots.
 
 ```mermaid
 flowchart LR
     D["Maven developer/CI production"]
-    T["Maven build development"]
+    T["Maven development build"]
     P["Group: maven-public"]
     G["Group: maven-dev"]
     HR["Hosted: maven-releases"]
@@ -47,65 +47,65 @@ flowchart LR
     G --> HS
     G --> HR
     G --> PX
-    PX -->|"cache miss / refresh theo chính sách"| UP
+    PX -->|"cache miss / refresh per policy"| UP
 ```
 
-Một build chỉ cần biết **URL group dùng để đọc**; Nexus tìm nội dung qua member phù hợp. Dữ liệu nhị phân vẫn nằm ở hosted hoặc proxy cache, và metadata/component/asset được Nexus quản lý theo định dạng Maven. Group không tạo bản sao độc lập chứa mọi JAR của các member.
+A build only needs to know the **read group URL**; Nexus locates content across the appropriate members. Binary payloads remain in the hosted repository or proxy cache, while metadata/components/assets are managed by Nexus under the Maven format. A group does not maintain a separate duplicate copy of every JAR across its members.
 
-### 1.1. Hosted, proxy và group có vai trò khác nhau
+### 1.1. Hosted, proxy, and group have distinct roles
 
-| Kiểu repository | Vai trò | Ví dụ trong bài | Client thường làm gì? |
+| Repository type | Role | Examples in this lesson | What do clients normally do? |
 | --- | --- | --- | --- |
-| **Hosted** | Lưu JAR/POM do tổ chức publish | `maven-releases`, `maven-snapshots` | CI **deploy** artifact vào hosted; các build khác **download** |
-| **Proxy** | Truy cập/cache repository bên ngoài | `maven-central-proxy` | Maven đọc dependency qua Nexus; proxy tải từ upstream khi cần |
-| **Group** | Tổng hợp đường **đọc** của nhiều Maven repository thành viên | `maven-public`, `maven-dev` | Maven dùng **một URL** để phân giải dependency và plugin |
+| **Hosted** | Stores JARs/POMs published by the organization | `maven-releases`, `maven-snapshots` | CI **deploys** artifacts to hosted; other builds **download** |
+| **Proxy** | Accesses/caches external repositories | `maven-central-proxy` | Maven reads dependencies via Nexus; proxy fetches from upstream when needed |
+| **Group** | Aggregates the **read** path across multiple member Maven repositories | `maven-public`, `maven-dev` | Maven uses **one URL** to resolve dependencies and plugins |
 
-Một cấu hình thực tế thường là **publish vào hosted, đọc qua group**. Cấu hình group làm endpoint `mvn deploy` không phải mặc định khuyến nghị; nếu một tính năng ghi qua group được phiên bản cụ thể hỗ trợ thì phải xác minh điều kiện và member ghi đích, không suy diễn từ khả năng đọc.
+A standard configuration is **publish to hosted, read via group**. Using a group as the `mvn deploy` endpoint is not a recommended default; if writing through a group is supported in a specific version, verify the conditions and target write member rather than inferring it from read capability.
 
-### 1.2. Lợi ích và giới hạn
+### 1.2. Benefits and limitations
 
-Lợi ích thường thấy:
+Common benefits:
 
-- Giảm URL phải cấu hình trong `settings.xml` và CI.
-- Dễ chuyển upstream mà không đổi mọi `pom.xml`.
-- Chuẩn hóa nơi các build kéo thư viện Maven và plugin.
-- Dùng được proxy cache để hạn chế tải lặp từ Maven Central.
-- Có thể xây nhóm đọc theo chính sách development/production.
-- Dễ gắn quyền truy cập, mạng, monitoring và quy tắc bảo vệ artifact vào dịch vụ chung.
+- Reduces URLs that must be configured in `settings.xml` and CI.
+- Simplifies swapping upstreams without modifying every `pom.xml`.
+- Standardizes where builds pull Maven libraries and plugins.
+- Leverages the proxy cache to cut down repeated downloads from Maven Central.
+- Supports building read groups aligned with development/production policies.
+- Centralizes access control, networking, monitoring, and artifact protection rules on a shared service.
 
-Giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Group **không tự bảo đảm** dependency đáng tin cậy, không quét lỗ hổng thay công cụ bảo mật tương ứng.
-- Group không tự khóa phiên bản dependency hay đảm bảo một bản release không bị ghi đè.
-- Proxy không chứa toàn bộ Maven Central; artifact chưa cache có thể cần Internet.
-- Khi các member chứa cùng tọa độ/path nhưng byte khác nhau, cần kiểm tra thứ tự phân giải và checksum để tránh dùng nhầm.
-- Khi Nexus/group ngừng phục vụ, nhiều build dùng endpoint chung có thể cùng bị ảnh hưởng.
+- A group **does not guarantee** dependencies are trustworthy and does not replace vulnerability scanning tools.
+- A group does not automatically pin dependency versions or prevent a release from being overwritten.
+- A proxy does not mirror all of Maven Central; uncached artifacts may still require Internet access.
+- When members hold the same coordinate/path with differing bytes, verify resolution order and checksums to avoid pulling the wrong file.
+- If Nexus or the group goes down, all builds sharing that endpoint can be affected together.
 
-## 2. Thiết kế trước khi tạo repository
+## 2. Designing Before Creating Repositories
 
-Đối với tổ chức có cả release và snapshot, một bố cục đề xuất:
+For an organization using both releases and snapshots, a recommended layout:
 
-| Tên repository | Loại Maven 2 | Chính sách version | Mục đích |
+| Repository name | Maven 2 type | Version policy | Purpose |
 | --- | --- | --- | --- |
-| `maven-releases` | hosted | **Release** | Đích publish bản phát hành ổn định của doanh nghiệp |
-| `maven-snapshots` | hosted | **Snapshot** | Đích publish bản thử nghiệm đang phát triển |
-| `maven-central-proxy` | proxy | **Release** hoặc cấu hình tương ứng upstream | Tải/cache dependency công khai đã cho phép |
-| `maven-public` | group | Đọc release | Group cho CI build chính thức: releases + proxy |
-| `maven-dev` | group | **Mixed** khi cần cả snapshot và release | Group dev: snapshots + releases + proxy |
+| `maven-releases` | hosted | **Release** | Publish target for stable enterprise releases |
+| `maven-snapshots` | hosted | **Snapshot** | Publish target for active development builds |
+| `maven-central-proxy` | proxy | **Release** or matching upstream config | Fetches/caches approved public dependencies |
+| `maven-public` | group | Read releases | Group for official CI builds: releases + proxy |
+| `maven-dev` | group | **Mixed** when both snapshots and releases are needed | Dev group: snapshots + releases + proxy |
 
-Tên là ví dụ, có thể đổi theo quy tắc nội bộ. Phiên bản Nexus sẽ quyết định các lựa chọn **Version policy** (Release/Snapshot/Mixed), **Layout policy** và **Deployment policy** thực tế. Đối với nhóm chỉ đọc release, tránh thêm nguồn snapshot để giảm nguy cơ phụ thuộc vào bản chưa ổn định.
+Names are examples and can follow internal conventions. Your Nexus version determines the exact available **Version policy** (Release/Snapshot/Mixed), **Layout policy**, and **Deployment policy** options. For release-only read groups, avoid adding snapshot sources to prevent accidental dependence on unstable builds.
 
-### 2.1. Nguyên tắc phân tách luồng đọc và ghi
+### 2.1. Principle of separating read and write flows
 
 ```mermaid
 flowchart TB
-    APP["CI xây dựng ứng dụng"]
-    REL["Job phát hành JAR/POM nội bộ"]
-    SNAP["Job phát hành SNAPSHOT"]
-    GROUP["Group Maven dùng chung (đọc)"]
+    APP["Application build CI"]
+    REL["Internal JAR/POM release job"]
+    SNAP["SNAPSHOT publish job"]
+    GROUP["Shared Maven group (read)"]
     HOSTR["Hosted releases"]
     HOSTS["Hosted snapshots"]
-    PROXY["Proxy Maven Central"]
+    PROXY["Maven Central proxy"]
 
     APP -->|"Maven dependency/plugin resolution"| GROUP
     GROUP --> HOSTR
@@ -115,43 +115,43 @@ flowchart TB
     SNAP -->|"mvn deploy snapshot"| HOSTS
 ```
 
-Trong sơ đồ, `GROUP` có thể là `maven-public` hoặc `maven-dev`; `maven-public` **không** chứa snapshot. Sơ đồ chỉ biểu diễn các vai trò logic.
+In the diagram, `GROUP` can represent `maven-public` or `maven-dev`; `maven-public` **does not** contain snapshots. The diagram shows logical roles only.
 
-### 2.2. Tránh xung đột tên và phiên bản
+### 2.2. Avoiding name and version collisions
 
-Một artifact Maven được nhận diện chủ yếu bằng:
+A Maven artifact is primarily identified by:
 
 ```text
 groupId:artifactId:version[:packaging[:classifier]]
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 vn.example.platform:common-utils:2.3.0
 org.apache.commons:commons-lang3:3.14.0
 ```
 
-Khi các member có cùng đường dẫn `groupId/artifactId/version` nhưng chứa nội dung khác nhau, group có thể phục vụ một nguồn không như dự định tùy cơ chế phân giải, thứ tự member, cache và phiên bản Nexus. Vì vậy:
+When members share the same `groupId/artifactId/version` path with differing contents, the group can serve an unintended source depending on resolution behavior, member order, caching, and Nexus version. Therefore:
 
-- Dùng `groupId` nội bộ do tổ chức quản lý, không đặt tên trùng vô ý với namespace công khai.
-- Quy định bản release không được bị thay thế tùy tiện; phân biệt SNAPSHOT.
-- Cố định version dependency khi cần tính tái lập, kiểm soát BOM/lock strategy và lưu checksum.
-- Kiểm thử một artifact có khả năng trùng trước khi thay đổi thứ tự group.
-- Đánh giá nguy cơ **dependency confusion** khi kết hợp hosted và proxy public; group không tự xác thực uy tín package.
+- Use an internal `groupId` controlled by the organization, avoiding accidental collisions with public namespaces.
+- Enforce rules preventing arbitrary replacement of published releases; distinguish SNAPSHOTs.
+- Pin dependency versions for reproducibility, enforce BOM/lock strategies, and record checksums.
+- Test potentially overlapping artifacts before changing group ordering.
+- Assess **dependency confusion** risks when combining hosted and public proxy repos; a group does not verify package trustworthiness on its own.
 
-## 3. Điều kiện cần trước khi cấu hình
+## 3. Prerequisites Before Configuration
 
-Môi trường thực hành cần:
+The practice environment requires:
 
-1. Một Nexus Repository đã khởi động và có quyền quản trị repository.
-2. Endpoint HTTP cục bộ cho lab hoặc HTTPS có DNS/chứng chỉ hợp lệ cho môi trường dùng chung.
-3. Quyền truy cập đến Maven Central hoặc upstream khác theo chính sách tổ chức, nếu muốn thử proxy cache.
-4. Một Maven client tương thích đã cài đặt; có thể kiểm tra bằng `mvn -version`.
-5. Một project Maven mẫu có `pom.xml` và một dependency release công khai để thử download.
-6. Ít nhất hai tài khoản hoặc vai trò: **người đọc** dependency và **CI publisher** đối với hosted nếu bài thực hành có publish.
+1. A running Nexus Repository instance with repository administration privileges.
+2. A local HTTP endpoint for lab use or HTTPS with valid DNS/certificates for shared environments.
+3. Network access to Maven Central or another upstream per organizational policy, if testing proxy caching.
+4. A compatible Maven client installed; verify with `mvn -version`.
+5. A sample Maven project with a `pom.xml` and a public release dependency to test downloading.
+6. At least two accounts or roles: a dependency **reader** and a **CI publisher** for hosted repos if publishing is tested.
 
-Trong ví dụ dùng:
+Examples in this lesson use:
 
 ```text
 Nexus HTTPS: https://nexus.example.internal
@@ -165,102 +165,102 @@ https://nexus.example.internal/repository/maven-snapshots/
 Proxy Maven Central URL:
 https://nexus.example.internal/repository/maven-central-proxy/
 
-Group đọc release URL:
+Release read group URL:
 https://nexus.example.internal/repository/maven-public/
 
-Group đọc development URL:
+Development read group URL:
 https://nexus.example.internal/repository/maven-dev/
 ```
 
-Đây là hostname minh họa. Thay bằng endpoint thật được Nexus công bố; không mặc định DNS này tồn tại.
+These hostnames are illustrative. Replace them with the actual endpoints exposed by your Nexus instance; do not assume this DNS name exists.
 
-### 3.1. Lưu ý môi trường lab và production
+### 3.1. Notes on lab vs. production environments
 
-Trong lab có thể dùng localhost và các artifact có thể xóa; production cần TLS, chứng chỉ được runner tin cậy, backup metadata/blob, storage đủ dung lượng, phân quyền tối thiểu, log và monitoring. Đừng dùng token quản trị để cấu hình các build hằng ngày. Một đường URL group hoạt động trên laptop không chứng minh CI runner ở subnet khác có DNS, TLS và route hợp lệ.
+Labs may use localhost and disposable artifacts; production requires TLS, runner-trusted certificates, metadata/blob backups, adequate storage, least-privilege access control, logging, and monitoring. Never use admin tokens for daily builds. A group URL working on a laptop does not prove CI runners in another subnet have valid DNS, TLS, and routing.
 
-## 4. Bước 1 — Tạo Maven hosted cho release và snapshot
+## 4. Step 1 — Create Maven Hosted Repositories for Releases and Snapshots
 
-Trong Nexus Repository 3, vào khu vực quản trị **Repositories**, chọn tạo repository có định dạng **Maven 2 (hosted)**. Tên menu chính xác phụ thuộc phiên bản.
+In Nexus Repository 3, open the **Repositories** administration area and choose to create a **Maven 2 (hosted)** repository. Exact menu labels depend on your version.
 
 ### 4.1. Hosted release
 
-Thiết lập các trường tương ứng với:
+Configure fields matching:
 
-| Thuộc tính | Giá trị minh họa | Ý nghĩa |
+| Attribute | Illustrative value | Meaning |
 | --- | --- | --- |
-| Name | `maven-releases` | Điểm upload bản release nội bộ |
-| Maven version policy | Release | Không dùng cho phiên bản snapshot |
-| Layout policy | Strict, nếu đáp ứng quy tắc công ty | Phát hiện path không đúng layout Maven thông thường |
-| Deployment policy | Disable redeploy, khi phù hợp | Ngăn ghi đè release đã xuất bản |
-| Blob store | Backend được hỗ trợ đã chọn | Lưu nội dung JAR/POM |
-| Cleanup policy | Theo retention release được duyệt | Tránh xóa bản vẫn cần rollback |
+| Name | `maven-releases` | Upload target for internal releases |
+| Maven version policy | Release | Rejects snapshot versions |
+| Layout policy | Strict, if aligned with org rules | Catches paths violating standard Maven layout |
+| Deployment policy | Disable redeploy, when appropriate | Prevents overwriting published releases |
+| Blob store | Selected supported backend | Stores JAR/POM contents |
+| Cleanup policy | Per approved release retention | Prevents deleting versions still needed for rollback |
 
-Chính sách **Disable redeploy** hữu ích cho bản release cần bất biến. Cần xác minh điều kiện và nhãn trường trên phiên bản Nexus đang chạy; không coi đây là giải pháp duy nhất cho toàn vẹn artifact. Quyền CI vẫn phải giới hạn theo từng repository.
+**Disable redeploy** helps enforce release immutability. Verify exact conditions and field labels in your running Nexus version; do not treat this setting as the sole integrity control. CI permissions must still be scoped per repository.
 
 ### 4.2. Hosted snapshot
 
-Tạo `maven-snapshots` dạng **Maven 2 (hosted)** với Version policy phù hợp **Snapshot**. Snapshot thường có thể được cập nhật qua mỗi lần build và Maven có cơ chế snapshot metadata/timestamp. Chính sách deploy và retention nên khác release:
+Create `maven-snapshots` as **Maven 2 (hosted)** with Version policy set to **Snapshot**. Snapshots are typically updated on each build using Maven snapshot metadata/timestamps. Deployment and retention policies should differ from releases:
 
-- Job build phát triển publish snapshot theo quyền được cấp.
-- Group production không chứa hosted snapshot.
-- Chọn thời gian giữ đủ cho debug và kiểm thử, đồng thời có cleanup tránh tích lũy không giới hạn.
-- Không sử dụng snapshot như định danh phát hành production cần tái triển khai chính xác trong thời gian dài.
+- Development build jobs publish snapshots using scoped permissions.
+- Production groups do not include hosted snapshots.
+- Retain snapshots long enough for debugging and testing while cleaning up to avoid unbounded growth.
+- Never use snapshots as production release identifiers requiring exact long-term redeployment.
 
-**Phân biệt:** một dependency có version kết thúc bằng `-SNAPSHOT` không được Maven tự động tải chỉ vì group chứa snapshot. Còn phụ thuộc vào cấu hình repository và chính sách snapshots của Maven client; phần 8 sẽ hướng dẫn kiểm tra.
+**Important distinction:** a dependency whose version ends in `-SNAPSHOT` is not automatically downloaded by Maven just because the group contains a snapshot repo. It also depends on the Maven client's repository configuration and snapshot policies; Section 8 shows how to verify this.
 
-## 5. Bước 2 — Tạo proxy đến Maven Central
+## 5. Step 2 — Create a Proxy to Maven Central
 
-Chọn **Maven 2 (proxy)** trong danh sách loại repository.
+Select **Maven 2 (proxy)** from the repository type list.
 
-| Thuộc tính | Giá trị ví dụ |
+| Attribute | Example value |
 | --- | --- |
 | Name | `maven-central-proxy` |
 | Remote storage | `https://repo.maven.apache.org/maven2/` |
-| Version policy | Release hoặc cấu hình tương ứng upstream |
-| Blob store | Blob store hợp lệ, đã có dự toán dung lượng |
-| Cache/metadata age | Theo phiên bản và kỳ vọng cập nhật |
-| HTTP/HTTPS connectivity | Theo DNS, proxy outbound, firewall và chứng chỉ tổ chức |
+| Version policy | Release or matching upstream config |
+| Blob store | Valid blob store with planned capacity |
+| Cache/metadata age | Per version and freshness expectations |
+| HTTP/HTTPS connectivity | Aligned with DNS, outbound proxy, firewall, and org certificates |
 
-**Ý nghĩa proxy:** khi Maven cần `org.apache.commons:commons-lang3:3.14.0`, Nexus kiểm tra nội dung và metadata cache. Nếu chưa có hoặc cần làm mới, proxy có thể yêu cầu upstream, sau đó phân phối cho client và cache theo chính sách.
+**How proxy works:** when Maven requests `org.apache.commons:commons-lang3:3.14.0`, Nexus checks cached content and metadata. If absent or stale, the proxy requests upstream, serves the client, and caches per policy.
 
-Một số nhầm lẫn cần tránh:
+Common misconceptions to avoid:
 
-- Tạo proxy không có nghĩa Nexus đã tải sẵn Maven Central.
-- File JAR được cache không chứng minh metadata của mọi version luôn đầy đủ.
-- Khi upstream lỗi, artifact chưa có trong cache có thể không tải được.
-- Cache âm tính/metadata chưa hết hạn có thể khiến artifact mới chưa xuất hiện ngay; thay đổi TTL cần có lý do và kiểm chứng.
-- Không tự đổi cấu hình proxy thành HTTP hoặc bỏ xác minh TLS để chữa lỗi kết nối.
-- Cần kiểm tra điều khoản sử dụng và chính sách nguồn dependency được tổ chức cho phép.
+- Creating a proxy does not pre-download Maven Central into Nexus.
+- A cached JAR does not guarantee metadata for every version is up to date.
+- When upstream fails, uncached artifacts cannot be downloaded.
+- Negative caching/unexpired metadata can delay visibility of newly published upstream artifacts; adjust TTLs only with justification and verification.
+- Never downgrade proxy URLs to HTTP or disable TLS verification to bypass connection errors.
+- Review terms of use and approved dependency source policies for your organization.
 
-**Kiểm tra nhanh:** dùng URL proxy để yêu cầu một JAR công khai đã biết (từ mạng có quyền truy cập). Sau đó thử lại qua group ở phần kế tiếp. Nếu URL proxy hoạt động nhưng group không hoạt động, kiểm tra membership, quyền và định dạng.
+**Quick check:** use the proxy URL to request a known public JAR (from an authorized network). Then repeat through the group in the next section. If the proxy URL works while the group fails, inspect membership, permissions, and formats.
 
-## 6. Bước 3 — Tạo Maven group làm endpoint đọc chung
+## 6. Step 3 — Create a Maven Group as the Shared Read Endpoint
 
-Đây là bước trung tâm của bài học.
+This is the core step of the lesson.
 
-### 6.1. Tạo group cho build release
+### 6.1. Creating the group for release builds
 
-Trong giao diện quản trị Nexus:
+In the Nexus administration UI:
 
-1. Mở khu vực **Repositories** và chọn **Create repository**.
-2. Chọn **Maven 2 (group)**.
-3. Đặt tên `maven-public`.
-4. Chọn **Maven version policy** phù hợp luồng release, và các thuộc tính khác theo bản Nexus.
-5. Trong danh sách **Member repositories**, thêm `maven-releases` và `maven-central-proxy` (theo thứ tự đã được phê duyệt).
-6. Lưu cấu hình, ghi nhận URL group do Nexus hiển thị.
-7. Dùng tài khoản đọc để thử tải **một thư viện nội bộ** và **một thư viện công khai** qua chính URL group.
+1. Open **Repositories** and click **Create repository**.
+2. Select **Maven 2 (group)**.
+3. Name it `maven-public`.
+4. Choose a **Maven version policy** suitable for release flows and other attributes per your Nexus version.
+5. In **Member repositories**, add `maven-releases` and `maven-central-proxy` (in the approved order).
+6. Save the configuration and note the group URL displayed by Nexus.
+7. Using a read account, test downloading **an internal library** and **a public library** through that group URL.
 
-Ví dụ URL:
+Example URL:
 
 ```text
 https://nexus.example.internal/repository/maven-public/
 ```
 
-Cơ chế group phân giải request qua các member, không lưu bản sao độc lập của mọi JAR. Nếu ngắt member `maven-releases`, artifact chỉ nằm trong member đó sẽ không còn được tìm qua group, dù blob của hosted chưa bị xóa.
+The group resolves requests across members without storing duplicate copies of every JAR. If you remove `maven-releases` from members, artifacts residing only in that hosted repo become unreachable through the group even though the hosted blobs remain intact.
 
-### 6.2. Tạo group cho development cần snapshot
+### 6.2. Creating a group for development needing snapshots
 
-Lặp lại với group `maven-dev`, thêm các member:
+Repeat for group `maven-dev`, adding members:
 
 ```text
 maven-snapshots       (hosted)
@@ -268,29 +268,29 @@ maven-releases        (hosted)
 maven-central-proxy   (proxy)
 ```
 
-Chọn Version policy phù hợp trường hợp đọc cả release và snapshot (thường là **Mixed** nếu được phiên bản Nexus cung cấp). Sắp thứ tự các member dựa trên nhu cầu thật và thử xung đột path/version.
+Select a Version policy appropriate for reading both releases and snapshots (typically **Mixed** if offered by your Nexus version). Order members according to real needs and test for path/version collisions.
 
-**Điểm kiểm soát:** không thêm `maven-snapshots` vào `maven-public` chỉ vì một project production đang fail dependency snapshot. Nếu production cần bản này, nên phát hành release thích hợp sau kiểm thử hoặc xử lý quy trình package thay vì âm thầm nới rộng group.
+**Checkpoint:** never add `maven-snapshots` to `maven-public` just because a production project is failing on a snapshot dependency. If production needs that code, cut a proper tested release or fix the packaging workflow rather than silently widening the group.
 
-### 6.3. Group member có thể ảnh hưởng kết quả build
+### 6.3. Group membership can alter build outcomes
 
-Nếu hai member có cùng:
+If two members share:
 
 ```text
 com/example/shared/1.0.0/shared-1.0.0.jar
 ```
 
-nhưng checksum khác nhau, request qua group không có đủ ngữ cảnh để nhận biết bản nào “đúng”. Thứ tự member và quy tắc phân giải/caching của format là yếu tố phải kiểm tra. Đối với metadata Maven (đặc biệt danh sách version/snapshot), hành vi có thể phức tạp hơn việc chỉ đọc một file.
+with different checksums, requests through the group lack context to know which copy is "right." Member ordering and format-specific resolution/caching rules must be audited. For Maven metadata (especially version/snapshot listings), merging behavior can be more complex than serving a single static file.
 
-Không thay thứ tự group trong production mà bỏ qua regression test về dependency và checksum. Đối với nội bộ/public, ưu tiên tránh trùng tọa độ ngay từ thiết kế.
+Never reorder group members in production without running dependency and checksum regression tests. For internal vs. public packages, avoid coordinate collisions by design.
 
-## 7. Bước 4 — Cấu hình Maven `settings.xml` trỏ vào group
+## 7. Step 4 — Configure Maven `settings.xml` to Point to the Group
 
-Một ứng dụng Maven thường đã có repository mặc định (Central) trong Maven Super POM. Cách tập trung đường truy cập cho nhiều dự án là cấu hình **mirror** trong `settings.xml` của developer/CI.
+A Maven project already inherits default repositories (Central) from the Maven Super POM. To centralize resolution across many projects, configure a **mirror** in developer/CI `settings.xml`.
 
-### 7.1. Ví dụ mirror cho build release
+### 7.1. Mirror example for release builds
 
-Tạo một file `settings.xml` dùng cho các pipeline release hoặc thiết lập tại `~/.m2/settings.xml` trên máy thử. Nội dung tối giản:
+Create a `settings.xml` for release pipelines or configure `~/.m2/settings.xml` on a test machine. Minimal contents:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -306,20 +306,20 @@ Tạo một file `settings.xml` dùng cho các pipeline release hoặc thiết l
 </settings>
 ```
 
-Giải thích:
+Explanation:
 
-- **`id`** là định danh mirror. Nếu mirror cần xác thực, `<server>` tương ứng trong settings phải có **`id` trùng chính xác**.
-- **`mirrorOf=external:*`** định tuyến những repository bên ngoài phù hợp đến Nexus group, thường bao gồm Central và plugin repositories dùng đường bên ngoài. Không tự ý dùng cùng cấu hình cho repository file/localhost hoặc những ngoại lệ đặc biệt khi chưa kiểm tra.
-- **`url`** trỏ vào **group đọc**; CI build và developer nhất quán một endpoint.
-- File này không định nghĩa nơi deploy release. Việc publish có cấu hình khác.
+- **`id`** is the mirror identifier. If the mirror requires authentication, the matching `<server>` in settings must have the **exact same `id`**.
+- **`mirrorOf=external:*`** routes applicable external repositories—typically including Central and remote plugin repositories—to the Nexus group. Do not blindly apply the same rule to file/localhost repositories or special exceptions without checking.
+- **`url`** points to the **read group**; CI builds and developers share one consistent endpoint.
+- This file does not define where releases are deployed. Publishing uses separate configuration.
 
-**Cần hiểu chính xác:** mirror chỉ **thay URL được Maven chọn cho một repository đã được biết đến**. Nó không tự khai báo repository snapshots, không tự bật quyền dùng SNAPSHOT và không tự giải quyết mọi repository được định nghĩa ngoài Maven (ví dụ Gradle có hệ thống cấu hình riêng).
+**Understand precisely:** a mirror only **rewrites the URL Maven chooses for an already known repository**. It does not declare snapshot repositories, enable SNAPSHOT resolution, or cover non-Maven tools (such as Gradle, which uses its own repository config).
 
-Nếu bạn muốn mirror tất cả repository được Maven biết đến, `mirrorOf=*` có phạm vi rộng hơn. Hãy cân nhắc các repository đặc biệt và chính sách nguồn tin cậy trước khi thay đổi; `external:*` thường là ví dụ an toàn hơn cho việc bắt đầu gom các nguồn bên ngoài.
+If you want to mirror every repository known to Maven, `mirrorOf=*` has broader scope. Consider special repositories and trust policies before switching; `external:*` is usually a safer starting point for consolidating external sources.
 
-### 7.2. Nếu group yêu cầu đăng nhập
+### 7.2. When the group requires authentication
 
-Maven lưu cấu hình xác thực bằng một mục `<server>` có `id` khớp **ID mirror**. Có thể dùng biến môi trường được CI nạp tại runtime:
+Maven stores credentials in a `<server>` entry whose `id` matches the **mirror ID**. Environment variables supplied by CI at runtime can be used:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -341,29 +341,29 @@ Maven lưu cấu hình xác thực bằng một mục `<server>` có `id` khớp
 </settings>
 ```
 
-`NEXUS_READ_USERNAME` và `NEXUS_READ_TOKEN` chỉ là tên biến minh họa. CI phải cấp biến bí mật trước khi chạy Maven; không commit giá trị thật vào Git, tránh in toàn bộ `settings.xml` hoặc môi trường CI vào log. Nếu dùng Maven password encryption hoặc secret management của pipeline, tuân theo phương án được tổ chức hỗ trợ. Token/realm cụ thể cần kiểm tra với cơ chế xác thực của Nexus hiện tại.
+`NEXUS_READ_USERNAME` and `NEXUS_READ_TOKEN` are illustrative variable names. CI must populate secrets before running Maven; never commit real values to Git and avoid dumping `settings.xml` or CI environment variables to logs. If using Maven password encryption or pipeline secret injection, follow your organization's supported standard. Specific token/realm behavior should be verified against your Nexus authentication setup.
 
-**Lỗi hay gặp:** `<server><id>maven-releases</id></server>` trong khi mirror có `id=nexus-maven-public`. Maven sẽ không chọn credential đó cho URL mirror chỉ vì chúng cùng máy chủ.
+**Common mistake:** setting `<server><id>maven-releases</id></server>` while the mirror has `id=nexus-maven-public`. Maven will not match that credential to the mirror URL merely because both sit on the same server.
 
-### 7.3. Maven `settings.xml` áp dụng ở đâu?
+### 7.3. Where is Maven `settings.xml` applied?
 
-Maven có settings global và user settings. Với CI, có thể chỉ định file cụ thể:
+Maven supports global and user settings. In CI, pass an explicit file:
 
 ```bash
 mvn --settings ci-settings.xml --batch-mode verify
 ```
 
-Đây là lệnh minh họa, cần có `pom.xml` của project và file settings thật. Dùng một file settings được quản lý bởi CI giúp các runner nhất quán, không phụ thuộc cấu hình `~/.m2/settings.xml` nằm trong image hoặc máy chủ build.
+This is an illustrative command requiring a real project `pom.xml` and settings file. Using a CI-managed settings file keeps runners consistent rather than depending on `~/.m2/settings.xml` baked into runner images or hosts.
 
-Đối với Maven chạy trong container, phải bảo đảm file settings và credential được đưa vào **container chạy Maven**, không chỉ lưu ở host hoặc máy quản trị Nexus.
+When Maven runs inside a container, ensure the settings file and credentials are mounted/injected into the **container executing Maven**, not left only on the host or Nexus server.
 
-## 8. Bước 5 — Xử lý snapshot đúng cách
+## 8. Step 5 — Handling Snapshots Correctly
 
-Maven **không chỉ nhìn tên group** để quyết định được tải snapshot hay không. Maven còn dựa trên repository configuration và chính sách `<snapshots><enabled>...` cùng metadata.
+Maven **does not look solely at the group name** to decide whether to fetch snapshots. Maven also relies on repository declarations, `<snapshots><enabled>...` policies, and metadata.
 
-### 8.1. Vì sao đã thêm snapshot member nhưng build vẫn báo thiếu?
+### 8.1. Why does a build still report missing snapshots after adding the snapshot member?
 
-Một project khai báo:
+A project declares:
 
 ```xml
 <dependency>
@@ -373,9 +373,9 @@ Một project khai báo:
 </dependency>
 ```
 
-Nexus `maven-dev` có chứa `maven-snapshots`, nhưng client Maven đang chỉ biết Central mặc định, vốn không bật snapshot. Việc mirror Central sang group **không tự bật snapshot policy** cho repository gốc. Build vẫn có thể không thực hiện yêu cầu snapshot.
+Nexus `maven-dev` includes `maven-snapshots`, yet the Maven client only knows about default Central, which has snapshots disabled. Mirroring Central to the group **does not turn on snapshot policy** on the underlying repository definition. The build may still skip requesting snapshots.
 
-Một profile Maven dành riêng cho development có thể khai báo repository bật snapshots:
+A dedicated Maven development profile can declare repositories with snapshots enabled:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -409,31 +409,31 @@ Một profile Maven dành riêng cho development có thể khai báo repository 
 </settings>
 ```
 
-Đây là **một cấu hình development độc lập**, không phải phần cần dán thêm nguyên xi vào settings có mirror production trỏ `maven-public`. Nếu vừa khai báo snapshot repository vừa dùng mirror `external:*` trỏ tới group **không có snapshots**, mirror có thể chuyển cả yêu cầu này đến nhóm production và build vẫn thất bại.
+This is an **independent development configuration**, not a block to paste verbatim into a settings file whose production mirror points to `maven-public`. If you declare a snapshot repository while also keeping an `external:*` mirror pointing to a **snapshot-free** group, the mirror can redirect snapshot requests to the production group and fail the build.
 
-Cách áp dụng nhất quán: với pipeline dev, sử dụng một settings profile **có snapshot enabled và endpoint group đúng**; nếu dùng mirror, mirror đó phải hướng đến group dev. Với pipeline production, duy trì policy release-only và không kích hoạt profile snapshot.
+Consistent approach: for dev pipelines, use a settings profile **with snapshots enabled and the right group endpoint**; if using a mirror, that mirror must point to the dev group. For production pipelines, maintain a release-only policy and keep snapshot profiles inactive.
 
-**Thận trọng với `updatePolicy=always`:** lựa chọn này là ví dụ để minh họa kiểm thử snapshot mới; tải/kiểm tra metadata thường xuyên có thể tăng request và phụ thuộc upstream. Chọn chính sách cập nhật theo vòng đời dự án.
+**Use `updatePolicy=always` carefully:** this option illustrates checking for fresh snapshots; frequent metadata checks increase traffic and upstream reliance. Pick an update policy suited to your project lifecycle.
 
-### 8.2. Snapshot có metadata và timestamp
+### 8.2. Snapshots have metadata and timestamps
 
-Một version như `2.4.0-SNAPSHOT` có thể được xuất bản thành các artifact timestamped và metadata phiên bản. Maven client cần cả POM, JAR và `maven-metadata.xml` phù hợp. Khi snapshot tải không được:
+A version such as `2.4.0-SNAPSHOT` can be published as timestamped artifacts and version metadata. Maven clients need the POM, JAR, and matching `maven-metadata.xml`. When a snapshot fails to resolve:
 
-1. Xác nhận artifact đã publish vào **hosted snapshot**, không chỉ tồn tại trong workspace CI.
-2. Xác nhận group dev chứa hosted snapshot.
-3. Xem Maven repository snapshots có được bật.
-4. Kiểm tra metadata và local Maven cache cùng quyền.
-5. Chỉ dùng `-U` để yêu cầu Maven kiểm tra cập nhật theo cơ chế của Maven; không coi đó là cách sửa mọi lỗi Nexus.
+1. Confirm the artifact was published to the **snapshot hosted** repo, not merely sitting in a CI workspace.
+2. Confirm the dev group includes the snapshot hosted repo.
+3. Verify Maven repository snapshot resolution is enabled.
+4. Check metadata, local Maven cache, and permissions.
+5. Only use `-U` to ask Maven to check updates per Maven rules; do not treat it as a cure-all for Nexus errors.
 
-### 8.3. Không nhập snapshot vào production tùy tiện
+### 8.3. Do not pull snapshots into production lightly
 
-Release pipeline cần một bộ dependency có thể truy xuất và tái tạo. Nếu production đọc snapshot thay đổi theo thời gian, dù source commit giữ nguyên, byte dependency có thể khác qua các lần build. Vì vậy cần xây quy trình phát hành phiên bản release, kiểm thử và giữ artifact đủ lâu cho rollback.
+Release pipelines need traceable, reproducible dependencies. If production reads mutable snapshots over time, dependency bytes can change across builds even when the source commit stays identical. Maintain a release versioning workflow, run tests, and retain artifacts long enough for rollbacks.
 
-## 9. Bước 6 — Cấu hình đường publish riêng cho CI release
+## 9. Step 6 — Configuring a Separate Publish Path for CI Releases
 
-Một điểm dễ nhầm là **Maven group cho download** còn **Maven hosted cho publish**. Khi xuất bản thư viện nội bộ, `mvn deploy` dùng đích từ `distributionManagement` hoặc tùy chọn tương đương.
+A common point of confusion is **Maven group for downloads** versus **Maven hosted for publishing**. When releasing internal libraries, `mvn deploy` uses the target defined in `distributionManagement` (or equivalent plugin configuration).
 
-Ví dụ trong `pom.xml` của dự án thư viện:
+Example in a library project's `pom.xml`:
 
 ```xml
 <distributionManagement>
@@ -448,9 +448,9 @@ Ví dụ trong `pom.xml` của dự án thư viện:
 </distributionManagement>
 ```
 
-Maven chọn `repository` cho version release và `snapshotRepository` cho version SNAPSHOT theo cơ chế của Maven. Các phần tử này thuộc `<project>` của POM; đoạn mã trên không phải một POM hoàn chỉnh.
+Maven selects `repository` for release versions and `snapshotRepository` for SNAPSHOT versions per Maven rules. These elements belong inside `<project>` in the POM; the snippet above is not a complete POM.
 
-Credential publish được khai báo trong settings có **server ID khớp với `distributionManagement.repository.id`**, ví dụ:
+Publish credentials are declared in settings using **server IDs matching `distributionManagement.repository.id`**, for example:
 
 ```xml
 <servers>
@@ -467,26 +467,26 @@ Credential publish được khai báo trong settings có **server ID khớp vớ
 </servers>
 ```
 
-Đoạn này là thành phần của `settings.xml` thực sự, cần ghép vào cấu hình settings hiện có. Không cấp quyền admin Nexus cho publisher; chỉ cho publish vào hosted đúng phạm vi, và dùng credential khác với tài khoản chỉ đọc.
+This snippet is part of an actual `settings.xml` and must be merged into your existing settings file. Never grant Nexus admin privileges to publishers; restrict publishing to the target hosted repository and separate publish credentials from read-only accounts.
 
-### 9.1. Kiểm chứng phát hành thành công
+### 9.1. Verifying a successful publish
 
-Sau khi chạy pipeline publish:
+After running the publish pipeline:
 
-- Dùng UI/API/đường GET được hỗ trợ để xác nhận version mới tồn tại trong hosted.
-- Dùng tài khoản **chỉ đọc**, tải từ **group** tương ứng trên một máy/runner khác.
-- Đối chiếu `sha256` hoặc checksum hỗ trợ với artifact được CI build, bảo đảm đúng byte.
-- Ghi nhận liên kết `commit → CI run → Maven coordinates → artifact checksum → deployment`.
+- Use UI/API/supported GET endpoints to confirm the new version exists in the hosted repo.
+- Using a **read-only** account, download from the corresponding **group** on another machine/runner.
+- Compare `sha256` (or a supported checksum) against the artifact built by CI to confirm identical bytes.
+- Record the traceability chain `commit → CI run → Maven coordinates → artifact checksum → deployment`.
 
-Dùng chính file ở `target/` của publisher để chứng minh download thành công là kiểm thử yếu; nó không kiểm tra permission, group membership hoặc blob read từ runner tiêu thụ.
+Using the local file in the publisher's `target/` directory as proof of download success is a weak test; it fails to verify permissions, group membership, or blob retrieval from a consuming runner.
 
-## 10. Bước 7 — Kiểm thử endpoint group từ Maven client
+## 10. Step 7 — Testing the Group Endpoint from a Maven Client
 
-Mỗi group cần được kiểm tra với package đại diện từ **hosted** và **proxy**. Có thể bắt đầu bằng request HTTP rồi dùng Maven client thực để xác nhận toàn bộ dependency resolution.
+Each group should be tested with representative packages from both **hosted** and **proxy** members. You can start with HTTP requests and then run a real Maven client to verify full dependency resolution.
 
-### 10.1. Xác minh URL đọc public dependency
+### 10.1. Verifying a public dependency read URL
 
-Lệnh thử với artifact công khai đã biết:
+Test command using a known public artifact:
 
 ```bash
 curl --fail --location \
@@ -494,17 +494,17 @@ curl --fail --location \
   "https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar"
 ```
 
-Tiếp theo tính checksum:
+Next, compute the checksum:
 
 ```bash
 sha256sum commons-lang3-3.14.0.jar
 ```
 
-`curl` chỉ xác nhận một asset có thể tải qua group; nó **không chứng minh Maven đã tải đầy đủ POM/transitive dependencies/plugin metadata**. Nếu endpoint có auth, dùng một cơ chế nạp credential an toàn thay vì đặt token trực tiếp trong tham số lệnh bị shell history và log ghi lại.
+`curl` only confirms a single asset downloads through the group; it **does not prove Maven resolved all POMs, transitive dependencies, and plugin metadata**. If the endpoint requires auth, inject credentials securely rather than passing tokens directly on command lines captured by shell history and logs.
 
-### 10.2. Dùng Maven với local repository riêng cho bài thử
+### 10.2. Using Maven with a separate local repository for testing
 
-Chọn `ci-settings.xml` ở phần 7 và một thư mục cache thử riêng:
+Select `ci-settings.xml` from Section 7 and an isolated test cache directory:
 
 ```bash
 mvn --batch-mode --update-snapshots \
@@ -515,21 +515,21 @@ mvn --batch-mode --update-snapshots \
   -Dtransitive=false
 ```
 
-Phiên bản plugin và dependency là ví dụ kiểm thử, nên pin rõ version để dễ đối chiếu. Lệnh dùng cú pháp shell Bash; trên PowerShell có thể đặt trên một dòng hoặc dùng ký tự nối dòng của PowerShell.
+Plugin and dependency versions are illustrative test targets and should be pinned for clear comparison. The command uses Bash syntax; on PowerShell, put it on one line or use PowerShell's line continuation character.
 
-Kiểm tra:
+Verify:
 
-1. Maven thực sự tải plugin và JAR qua mirror group, không âm thầm dùng một cache cũ.
-2. Nếu proxy chưa cache, Nexus liên lạc upstream theo cấu hình và lưu nội dung khi phù hợp.
-3. Chạy lại lệnh và quan sát số request/latency để đánh giá cache hoặc local Maven repository.
-4. Download một artifact **nội bộ** chỉ có ở `maven-releases` để xác minh hosted member.
-5. Với `maven-dev`, thử một snapshot đã publish và đối chiếu version/timestamp.
+1. Maven actually downloads the plugin and JAR via the group mirror rather than silently using a stale cache.
+2. When uncached on the proxy, Nexus contacts upstream per config and caches the content appropriately.
+3. Re-run the command and observe request counts/latency to evaluate proxy or local Maven caching.
+4. Download an **internal** artifact present only in `maven-releases` to verify the hosted member.
+5. For `maven-dev`, test a published snapshot and verify its version/timestamp.
 
-**Quan trọng:** chạy lại mà không xóa local Maven cache có thể khiến Maven phục vụ nội dung từ `.m2` trên runner, không chạm tới Nexus. Muốn đo cache proxy, dùng môi trường cache Maven cô lập hoặc ghi nhận request thật ở Nexus; đừng xóa cache của hệ thống production chỉ để đo.
+**Important:** re-running without clearing the local Maven cache may let Maven serve from `.m2` on the runner without touching Nexus. To measure proxy caching, use an isolated Maven cache directory or inspect live requests in Nexus—never clear production caches just to measure.
 
-### 10.3. Build dự án thật
+### 10.3. Building a real project
 
-Bài kiểm thử cuối phải chạy project đã được pin dependency:
+The final verification should run a project with pinned dependencies:
 
 ```bash
 mvn --batch-mode --settings ci-settings.xml \
@@ -537,49 +537,49 @@ mvn --batch-mode --settings ci-settings.xml \
   clean verify
 ```
 
-`clean verify` cần dự án có POM và plugin phù hợp; đây là lệnh mẫu, không cam kết mọi dự án đều có test giống nhau. Xem log để biết Maven có sử dụng mirror Nexus, đồng thời kiểm tra pipeline không lộ secret.
+`clean verify` assumes a project with valid POM and plugins; this is a sample command, and not every project runs identical tests. Inspect logs to confirm Maven uses the Nexus mirror while verifying no secrets leak in pipeline logs.
 
-Đừng xem việc `curl` tới group thành công là đủ để nghiệm thu Maven integration; Maven còn tải POM, plugins, metadata và transitive dependencies.
+Do not treat a passing `curl` against the group as sufficient sign-off for Maven integration; Maven also downloads POMs, plugins, metadata, and transitive dependencies.
 
-## 11. Phân quyền đối với group và hosted
+## 11. Access Control for Groups and Hosted Repositories
 
-Một URL group chung vẫn cần kiểm soát ai được truy cập và làm gì.
+A shared group URL still requires controlling who can access what.
 
-| Chủ thể | Nơi truy cập | Mức quyền cần kiểm chứng |
+| Principal | Where accessed | Permissions to verify |
 | --- | --- | --- |
-| Developer | `maven-public` hoặc `maven-dev` | Đọc các dependency được cho phép |
-| CI build | Group theo môi trường | Chỉ đọc; không có quyền upload/xóa |
-| CI publish release | `maven-releases` | Publish đúng repository release, không được quản trị |
-| CI publish snapshot | `maven-snapshots` | Publish snapshot, giới hạn phạm vi |
-| Deployment process | Group hoặc hosted phù hợp | Đọc release theo version và checksum |
-| Nexus admin | Quản trị repository/role/policy | Quyền thay đổi có kiểm soát và audit |
+| Developer | `maven-public` or `maven-dev` | Read approved dependencies |
+| CI build | Environment-specific group | Read-only; no upload/delete rights |
+| CI release publisher | `maven-releases` | Publish to the release repository only, no admin rights |
+| CI snapshot publisher | `maven-snapshots` | Publish snapshots within scoped repository |
+| Deployment process | Approved group or hosted repo | Read releases by version and checksum |
+| Nexus admin | Repository/role/policy administration | Controlled, audited change privileges |
 
-Trong Nexus, cách đánh giá privilege khi client truy cập **group** so với **member trực tiếp** có thể phụ thuộc phiên bản, cách định nghĩa role, content selector và endpoint. Vì vậy:
+In Nexus, how privileges are evaluated when accessing a **group** versus a **direct member** can depend on version, role definitions, content selectors, and endpoints. Therefore:
 
-- Thử **GET group URL** bằng tài khoản đọc.
-- Thử **GET hosted URL** bằng cùng tài khoản nếu chính sách yêu cầu tách biệt.
-- Thử **PUT/publish** bằng tài khoản chỉ đọc để xác nhận bị từ chối.
-- Thử publish vào hosted bằng credential CI publisher.
-- Xác nhận tài khoản publisher không có quyền sửa member group, thêm user, thay role hoặc xóa blob ngoài phạm vi.
+- Test **GET on the group URL** with a read account.
+- Test **GET on the hosted URL** with the same account if policies require separation.
+- Test **PUT/publish** with the read-only account to confirm rejection.
+- Test publishing to hosted with the CI publisher credentials.
+- Confirm the publisher account cannot modify group members, add users, alter roles, or delete blobs outside scope.
 
-Không dựa vào tên group để suy ra đã có bảo mật. TLS, tài khoản dịch vụ riêng và secret rotation thuộc trách nhiệm cấu hình/vận hành.
+Do not assume a group name implies security. TLS, dedicated service accounts, and secret rotation remain configuration and operational responsibilities.
 
-## 12. Thứ tự member, cache và tính tái lập
+## 12. Member Order, Caching, and Reproducibility
 
-### 12.1. Group có thể trả nội dung khác khi membership thay đổi
+### 12.1. A group can return different contents when membership changes
 
-Giả sử cùng tọa độ Maven `com.example:utils:1.0.0` xuất hiện ở hosted và proxy, với hai JAR khác checksum. Nếu đổi thứ tự hoặc thay member, artifact mà client thấy có thể thay đổi.
+Suppose the same Maven coordinate `com.example:utils:1.0.0` exists in both hosted and proxy with two JARs having different checksums. Reordering or changing members can change which artifact clients receive.
 
-Khi triển khai thay đổi:
+When applying changes:
 
-1. Ghi lại danh sách member, thứ tự và cấu hình cũ.
-2. Kiểm kê các package/version có nguy cơ trùng.
-3. Kiểm thử trên staging bằng Maven client, checksum và metadata.
-4. Đối chiếu **dependency tree**, version và byte thực tế, không chỉ xem HTTP 200.
-5. Áp dụng thay đổi theo cửa sổ bảo trì nếu cần và theo dõi CI failures.
-6. Có bản cấu hình để rollback, lưu ý local/proxy cache có thể cần thời gian cập nhật.
+1. Record the current member list, order, and prior configuration.
+2. Inventory packages/versions at risk of collision.
+3. Test in staging with a Maven client, checking checksums and metadata.
+4. Compare the **dependency tree**, versions, and actual bytes—not just HTTP 200.
+5. Apply changes during a maintenance window if needed and monitor CI failures.
+6. Keep a rollback configuration ready, noting that local/proxy caches may take time to refresh.
 
-### 12.2. Maven local cache và proxy cache là hai nơi khác nhau
+### 12.2. Maven local cache and proxy cache are separate layers
 
 ```mermaid
 flowchart LR
@@ -588,113 +588,113 @@ flowchart LR
     GR["Nexus Maven group"]
     PX["Nexus proxy cache"]
     UP["Maven Central"]
-    MV -->|"kiểm tra artifact trước"| LOC
-    MV -->|"nếu cần tải/check metadata"| GR
+    MV -->|"check artifacts first"| LOC
+    MV -->|"if download/metadata check needed"| GR
     GR --> PX
     PX -->|"cache miss/refresh"| UP
 ```
 
-Hành vi thực tế phụ thuộc `updatePolicy`, trạng thái cache và tọa độ Maven. Vì vậy:
+Actual behavior depends on `updatePolicy`, cache state, and Maven coordinates. Therefore:
 
-- Maven thấy JAR trong local cache có thể không gửi request đến Nexus.
-- Nexus proxy cache có thể có JAR nhưng metadata cần refresh theo policy.
-- Nexus group không loại bỏ nhu cầu quản lý cache ở CI runner.
-- `mvn -U` giúp Maven kiểm tra cập nhật theo quy tắc của Maven, nhưng không chứng minh upstream hay permission đã được sửa.
-- Maven cũng có thể nhớ lần tải thất bại qua `.lastUpdated` hoặc repository metadata; cần xem log chính xác và thử cache cách ly khi chẩn đoán.
+- Maven finding a JAR in local cache may send zero requests to Nexus.
+- Nexus proxy cache may hold the JAR while metadata awaits refresh per policy.
+- A Nexus group does not eliminate the need to manage CI runner caches.
+- `mvn -U` prompts Maven to check updates per Maven rules, yet does not prove upstream or permissions are fixed.
+- Maven also caches failed downloads via `.lastUpdated` or repository metadata; inspect exact logs and test with an isolated cache when diagnosing.
 
-### 12.3. Group hỗ trợ nhưng không tự tạo build reproducible
+### 12.3. A group supports—but does not guarantee—reproducible builds
 
-Muốn cùng commit cho ra cùng artifact, cần kiểm soát:
+Ensuring the same commit produces the same artifact requires controlling:
 
-- Version dependency và plugin, tránh các version range/độ bất định không cần thiết.
-- BOM/parent POM, toolchain JDK, cấu hình profile và repository.
-- Version release bất biến; snapshot được dùng có chủ đích và được khóa khi cần tái triển khai.
-- Checksum hoặc artifact provenance khi phát hành.
-- Pipeline build và trạng thái nguồn dependency theo phiên bản.
+- Dependency and plugin versions, avoiding unnecessary version ranges or indeterminism.
+- BOM/parent POMs, JDK toolchain, profile configuration, and repository settings.
+- Immutable release versions; deliberate snapshot usage locked down prior to redeployments.
+- Checksums or artifact provenance at release time.
+- Build pipeline definitions and versioned dependency state.
 
-Sử dụng group giúp tập trung nguồn, nhưng không thay thế các yếu tố trên.
+Using a group centralizes sources, but does not replace the controls above.
 
-## 13. Quan sát vận hành và tiêu chí nghiệm thu
+## 13. Operational Observability and Acceptance Criteria
 
-Sau khi group đi vào sử dụng, nên theo dõi:
+Once a group enters service, monitor:
 
-| Chỉ số / kiểm tra | Mục đích |
+| Metric / check | Purpose |
 | --- | --- |
-| Success rate và HTTP `4xx/5xx` theo endpoint | Phát hiện lỗi quyền, tên/path, backend hoặc upstream |
-| p50/p95 thời gian tải Maven dependencies | Đo hiệu năng từ runner đại diện |
-| Thời gian resolve plugin và POM | Phát hiện vấn đề không thấy khi chỉ tải JAR |
-| Truy cập upstream / proxy cache | Biết mức độ phụ thuộc Maven Central và khả năng cache |
-| Dung lượng proxy blob và hosted | Dự báo storage, retention và cleanup |
-| Xung đột tên/path hoặc phiên bản | Ngăn tải nhầm nội dung giữa các member |
-| Lỗi chứng chỉ/TLS, DNS, reverse proxy | Đảm bảo runner có thể dùng endpoint chung |
-| Backup/restore thử nghiệm | Xác minh khả năng phục hồi hosted release và metadata |
-| Kết quả negative permission tests | Tránh publisher hoặc reader có quyền ngoài phạm vi |
+| Success rate and HTTP `4xx/5xx` by endpoint | Detect permission, path/name, backend, or upstream errors |
+| p50/p95 Maven dependency download latency | Measure performance from representative runners |
+| Plugin and POM resolution time | Catch issues missed when testing only JAR downloads |
+| Upstream fetches / proxy cache hit behavior | Track reliance on Maven Central and cache effectiveness |
+| Proxy blob and hosted storage growth | Forecast capacity, retention, and cleanup needs |
+| Name/path or version collisions | Prevent pulling unintended artifacts across members |
+| TLS/certificate, DNS, reverse proxy errors | Ensure runners can reliably reach the shared endpoint |
+| Restore drill verification | Confirm recovery of hosted releases and metadata |
+| Negative permission test results | Prevent readers or publishers from gaining excess access |
 
-**Ví dụ tiêu chí chấp nhận:** “Từ CI runner production, chạy `mvn verify` với settings dùng `maven-public`; tải được một dependency hosted và một dependency public đã pin version, checksum trùng bản chuẩn; job chỉ đọc không publish được; group không cung cấp bản snapshot bị cấm.”
+**Example acceptance criterion:** "From a production CI runner, running `mvn verify` with settings pointing to `maven-public` downloads a pinned hosted dependency and a pinned public dependency with matching baseline checksums; read-only jobs cannot publish; and the group does not serve prohibited snapshots."
 
-Một tiêu chí như vậy có bằng chứng kỹ thuật rõ hơn việc chỉ thấy group xuất hiện trong UI.
+Such a criterion yields concrete technical evidence beyond simply seeing the group listed in the UI.
 
-## 14. Xử lý sự cố thường gặp
+## 14. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân cần xem xét | Cách kiểm tra phù hợp |
+| Symptom | Causes to inspect | Appropriate check |
 | --- | --- | --- |
-| Maven vẫn truy cập Central trực tiếp | Settings không được Maven sử dụng, mirrorOf không khớp, build chạy trong container khác | Kiểm tra `--settings`, effective settings, log repository URL và đường mạng |
-| `401 Unauthorized` / `403 Forbidden` | Sai credential, `server.id` không trùng mirror id, role/privilege không đủ | Kiểm tra identity thực và quyền đọc group; không thay bằng admin |
-| `404 Not Found` qua group | Sai GAV/path, member chưa được thêm, policy version hoặc artifact chưa publish | Đối chiếu URL hosted/proxy và group, metadata Maven |
-| Release nội bộ không tìm thấy | Đã deploy sai hosted hoặc group thiếu hosted release | Kiểm tra tọa độ Maven, `distributionManagement`, member và checksum |
-| SNAPSHOT không resolve được | Maven chưa bật snapshots; group production không chứa snapshot; metadata chưa cập nhật | Kiểm tra profile repository, group dev, snapshot metadata, `-U` phù hợp |
-| Plugin Maven tải lỗi nhưng dependency vẫn được | Plugin repository/mirror hoặc quyền khác với kỳ vọng | Kiểm tra `pluginRepositories`, mirror, log tải plugin POM/JAR |
-| Lần đầu tải chậm, lần sau nhanh | Proxy cache miss/upstream hoặc Maven local cache | Đo lại trên local cache riêng và xem request ở Nexus |
-| Bản JAR khác mong đợi | Trùng GAV giữa hosted/proxy, release bị ghi đè, cache khác nhau | So checksum, member order, log nguồn, chính sách immutable |
-| Lỗi TLS hoặc `PKIX path building failed` | Java truststore không tin CA/cert chain, hostname sai | Kiểm tra CA/cert, runner JDK, reverse proxy và chain hợp lệ |
-| Upstream lỗi nhưng một số build vẫn chạy | Một phần dependency đã có cache, phần khác chưa | Đối chiếu cache hit/miss, timeout, network egress |
-| UI search thấy package nhưng Maven không tải | Chỉ mục search, path, quyền, metadata hoặc blob | Kiểm tra GET/POM/JAR thật, response code và logs |
+| Maven still hits Central directly | Settings file not picked up, `mirrorOf` mismatch, running inside another container | Check `--settings`, effective settings, repository URL logs, and network path |
+| `401 Unauthorized` / `403 Forbidden` | Wrong credentials, `server.id` doesn't match mirror id, insufficient role/privilege | Verify real identity and group read permission; never swap in admin |
+| `404 Not Found` via group | Wrong GAV/path, missing member, version policy, or unpublished artifact | Compare hosted/proxy and group URLs, Maven metadata |
+| Internal release not found | Deployed to wrong hosted repo or group missing release hosted member | Check Maven coordinates, `distributionManagement`, members, and checksum |
+| SNAPSHOT fails to resolve | Snapshots disabled in Maven; production group excludes snapshots; stale metadata | Inspect repository profile, dev group, snapshot metadata, `-U` as needed |
+| Maven plugin fails while dependencies succeed | Different plugin repository/mirror or permission expectation | Check `pluginRepositories`, mirrors, plugin POM/JAR download logs |
+| First download slow, subsequent fast | Proxy cache miss/upstream fetch or Maven local cache | Measure on an isolated local cache and check Nexus request logs |
+| Wrong JAR returned | Overlapping GAV between hosted/proxy, overwritten release, differing caches | Compare checksums, member order, source logs, immutability policies |
+| TLS error or `PKIX path building failed` | Java truststore doesn't trust CA/cert chain, hostname mismatch | Verify CA/certs, runner JDK, reverse proxy, and valid chain |
+| Upstream down yet some builds pass | Some dependencies cached, others uncached | Inspect cache hits/misses, timeouts, network egress |
+| UI search shows package yet Maven fails | Search index, path, permissions, metadata, or blob issue | Test actual GET on POM/JAR, inspect status codes and logs |
 
-### 14.1. Runbook: pipeline không resolve được dependency
+### 14.1. Runbook: pipeline cannot resolve a dependency
 
-Giả sử CI báo:
+Suppose CI reports:
 
 ```text
 Could not find artifact
 vn.example.platform:common-utils:jar:2.3.0
 ```
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. **Tọa độ:** version, packaging, classifier, groupId/artifactId có khớp bản publish?
-2. **Client:** CI có dùng đúng `settings.xml` và group không? Maven log đang gọi URL nào?
-3. **Repository:** hosted release có JAR/POM thật không? Có đúng asset path không?
-4. **Group:** hosted tương ứng có nằm trong member list? Policy có cho release?
-5. **Quyền:** tài khoản đọc có được đọc group và asset đó không?
-6. **Cache:** local cache có ghi lần tải thất bại? Metadata/negative cache có còn cũ?
-7. **Storage:** nếu metadata có nhưng download lỗi, kiểm tra backend blob và log Nexus theo quy trình được hỗ trợ.
-8. **Kết quả:** sau khắc phục, tải lại bằng Maven từ cache cô lập và so checksum.
+1. **Coordinates:** do version, packaging, classifier, and groupId/artifactId match the published artifact?
+2. **Client:** is CI using the right `settings.xml` and group? What URL do Maven logs show?
+3. **Repository:** does the release hosted repo actually contain the JAR/POM at the exact asset path?
+4. **Group:** is that hosted repo in the member list? Does policy allow releases?
+5. **Permissions:** can the read account access the group and that asset?
+6. **Cache:** did the local cache record a failed download? Is metadata/negative cache stale?
+7. **Storage:** if metadata exists yet download fails, inspect the blob backend and Nexus logs via supported procedures.
+8. **Outcome:** after fixing, re-download with Maven using an isolated cache and verify the checksum.
 
-Không xóa thủ công các file trong blob store hoặc sửa database để “đưa JAR vào group”. Phải quản lý artifact qua hosted repository và cơ chế publish được hỗ trợ.
+Never manually delete files inside the blob store or edit the database to "put a JAR into the group." Always manage artifacts via hosted repositories and supported publish workflows.
 
-### 14.2. Runbook: Nexus group hoạt động nhưng upstream ngừng
+### 14.2. Runbook: Nexus group works while upstream is down
 
-Nếu Maven Central tạm mất kết nối:
+If Maven Central temporarily loses connectivity:
 
-- Dependency **đã nằm trong proxy cache** có thể vẫn được cung cấp tùy chính sách cache/metadata.
-- Dependency hoặc metadata **chưa có** có thể tải lỗi.
-- Group không có bản sao đầy đủ của upstream để đảm bảo mọi build offline.
-- Thu thập log proxy, HTTP status, timeout, network/TLS; đánh giá retry/backoff của CI và kế hoạch phát hành.
-- Không tự thêm upstream công khai khác chưa qua phê duyệt để chữa lỗi mà không kiểm tra supply-chain policy.
+- Dependencies **already in the proxy cache** can still be served depending on cache/metadata policies.
+- Uncached dependencies or metadata will fail to download.
+- A group does not hold a full replica of upstream to guarantee all offline builds.
+- Collect proxy logs, HTTP statuses, timeouts, and network/TLS traces; review CI retry/backoff and release plans.
+- Never add unapproved public upstreams as a quick fix without reviewing supply-chain policies.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập 1 — Thiết kế group cho hai môi trường
+### Exercise 1 — Designing groups for two environments
 
-Một nhóm có `maven-releases`, `maven-snapshots` và `maven-central-proxy`. Development cần snapshot, còn production không được dùng snapshot.
+A team has `maven-releases`, `maven-snapshots`, and `maven-central-proxy`. Development needs snapshots, while production must not use snapshots.
 
-**Yêu cầu:** nêu group và member của từng môi trường; chỉ ra URL upload của CI.
+**Task:** specify the groups and members for each environment, and identify CI's upload URLs.
 
-**Gợi ý đáp án:** `maven-public` gồm releases + central proxy; `maven-dev` gồm snapshots + releases + central proxy. Maven release deploy vào hosted `maven-releases`; snapshot deploy vào `maven-snapshots`. Client tải từ group tương ứng, dev bật Maven snapshot policy.
+**Suggested answer:** `maven-public` includes releases + central proxy; `maven-dev` includes snapshots + releases + central proxy. Maven releases deploy to hosted `maven-releases`; snapshots deploy to `maven-snapshots`. Clients read from their respective group, with dev enabling Maven snapshot policy.
 
-### Bài tập 2 — Mirror có nhưng không tải được SNAPSHOT
+### Exercise 2 — Mirror configured yet SNAPSHOT fails to download
 
-Maven `settings.xml` có:
+Maven `settings.xml` contains:
 
 ```xml
 <mirror>
@@ -704,69 +704,69 @@ Maven `settings.xml` có:
 </mirror>
 ```
 
-Build cần `common-utils:2.4.0-SNAPSHOT` nhưng Maven không tìm. Group đã có member `maven-snapshots`.
+The build needs `common-utils:2.4.0-SNAPSHOT` and Maven cannot find it. The group already includes `maven-snapshots`.
 
-**Câu hỏi:** vì sao vẫn có thể lỗi, và sửa ở đâu?
+**Question:** why can it still fail, and where do you fix it?
 
-**Gợi ý đáp án:** Maven client phải có repository/policy cho phép snapshots; mirror chỉ thay endpoint đã được Maven biết đến, không tự bật snapshots. Kiểm tra profile `repositories`/`pluginRepositories`, snapshot metadata, credential và local cache. Cấu hình build dev bật snapshots và dùng group dev, không đưa snapshot vào group production chỉ để hết lỗi.
+**Suggested answer:** the Maven client must declare a repository/policy permitting snapshots; a mirror only redirects endpoints already known to Maven and does not enable snapshots automatically. Check `repositories`/`pluginRepositories` profiles, snapshot metadata, credentials, and local cache. Configure dev builds to enable snapshots and target the dev group rather than adding snapshots to the production group just to silence the error.
 
-### Bài tập 3 — Kiểm tra quyền đọc/ghi
+### Exercise 3 — Checking read/write permissions
 
-Một CI runner có tài khoản `ci-reader` chỉ để build, nhưng có thể dùng tài khoản này `mvn deploy` vào `maven-releases`.
+A CI runner uses a build-only `ci-reader` account, yet discovers it can run `mvn deploy` into `maven-releases`.
 
-**Câu hỏi:** có vấn đề gì? Cần thay đổi thế nào?
+**Question:** what is wrong, and what changes are required?
 
-**Gợi ý đáp án:** Tài khoản chỉ đọc đang có quyền ghi vượt phạm vi. Tách role/credential `ci-reader` và `ci-publisher`, thu hẹp quyền trên repository, dùng secret riêng, kiểm tra publish bằng reader phải bị từ chối và publisher không có quyền quản trị Nexus.
+**Suggested answer:** the read-only account has excessive write privileges. Separate `ci-reader` and `ci-publisher` roles/credentials, narrow repository privileges, use dedicated secrets, and verify publishing with the reader is rejected while the publisher lacks Nexus admin rights.
 
-### Bài tập 4 — Trùng tọa độ giữa hosted và proxy
+### Exercise 4 — Overlapping coordinates between hosted and proxy
 
-Hosted có `com.example:shared:1.0.0` với checksum A; proxy cache có cùng tọa độ với checksum B. Hai repository cùng nằm trong group.
+Hosted has `com.example:shared:1.0.0` with checksum A; the proxy cache holds the same coordinates with checksum B. Both repositories belong to the same group.
 
-**Câu hỏi:** nên làm gì trước khi group được dùng cho release?
+**Question:** what must be done before the group is used for releases?
 
-**Gợi ý đáp án:** Xác định nguồn được phê duyệt, kiểm thử hành vi phân giải theo version và member order, tránh trùng namespace, khóa version release và đối chiếu checksum. Không kết luận group luôn lấy bản hosted hoặc bản mới hơn nếu chưa xác minh.
+**Suggested answer:** determine the approved source, test resolution behavior by version and member order, eliminate namespace overlap, lock release immutability, and verify checksums. Never assume the group always picks hosted or whichever is newer without verifying.
 
-### Bài tập 5 — Đo hiệu quả proxy khi chạy nhiều pipeline
+### Exercise 5 — Measuring proxy effectiveness across pipelines
 
-Nhóm nhận định “chỉ cần tạo `maven-public` thì thời gian build sẽ giảm 50%”.
+A team claims "simply creating `maven-public` will cut build times by 50%."
 
-**Yêu cầu:** lập phép thử định lượng.
+**Task:** design a quantitative benchmark.
 
-**Gợi ý đáp án:** Chọn Maven project đại diện, chạy từ runner tương tự, đo build/dependency download trên local cache riêng; quan sát proxy cache lạnh/ấm, số request/upstream bytes, p50/p95 latency, tỷ lệ lỗi. So sánh kết quả trong điều kiện tương đương. Group giúp đơn giản hóa endpoint; hiệu năng chịu tác động của proxy cache, network, storage, local Maven cache và tải concurrent.
+**Suggested answer:** pick a representative Maven project, run it on comparable runners, measure build/dependency download times with an isolated local cache; observe cold vs. warm proxy caches, upstream request counts/bytes, p50/p95 latency, and error rates. Compare results under equivalent conditions. A group simplifies endpoints; performance depends on proxy caching, network, storage, local Maven caches, and concurrent load.
 
-### Bài tập 6 — Khôi phục dịch vụ sau sự cố
+### Exercise 6 — Service recovery after an incident
 
-Backup đã giữ cấu hình `maven-public`, nhưng mất blob store của `maven-releases`. UI group vẫn hiển thị đầy đủ member.
+Backups preserved the `maven-public` configuration, yet the `maven-releases` blob store was lost. The group UI still displays all members.
 
-**Câu hỏi:** CI có thể tải lại toàn bộ release nội bộ không? Kế hoạch backup đúng phải bảo vệ gì?
+**Question:** can CI still download all internal releases? What must a proper backup plan protect?
 
-**Gợi ý đáp án:** Không thể bảo đảm; cấu hình group không chứa byte của các JAR/POM. Cần backup/restore nhất quán blob, metadata/datastore và cấu hình Nexus theo phương án được hỗ trợ, sau đó chạy Maven từ runner thử nghiệm và kiểm checksum bản release quan trọng.
+**Suggested answer:** no guarantee; group configuration does not store JAR/POM bytes. Consistently back up and restore blobs, metadata/datastore, and Nexus configuration per supported procedures, then test with Maven from a clean runner and verify checksums on critical releases.
 
-## 16. Checklist trước khi dùng Maven group trong CI/CD
+## 16. Pre-Adoption Checklist for Maven Groups in CI/CD
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to confirm |
 | --- | --- |
-| Repository types | Hosted releases/snapshots, proxy và Maven group đúng format được hỗ trợ |
-| Upstream | Maven Central/proxy URL hợp lệ, DNS/TLS/egress và cache policy phù hợp |
-| Member list | `maven-public` gồm release + proxy; `maven-dev` bổ sung snapshot nếu cần |
-| Version policy | Release-only production, snapshot được bật có chủ đích cho development |
-| Member order | Được xem xét theo khả năng trùng GAV và quy tắc phân giải |
-| Client mirror | `settings.xml` đúng endpoint group, Maven thực sự đọc file này |
-| Plugins | Plugin dependencies cũng tải qua nguồn được phê duyệt |
-| Credentials | `server.id` khớp mirror/deploy target; secret nằm trong CI, không trong Git |
-| Publish | `distributionManagement` trỏ hosted thay vì group |
-| Least privilege | Reader không publish; publisher chỉ có quyền vào hosted đích |
-| Integrity | Có version/checksum và test tải lại release từ runner khác |
-| Cache | Đã phân biệt Maven local cache, Nexus proxy cache và upstream |
-| Failure paths | Đã thử snapshot missing, 401/403, 404, TLS, upstream downtime |
-| Lifecycle | Release retention/backup đủ cho rollback; cleanup không xóa dữ liệu đang dùng |
-| Recovery | Có restore test và xác nhận JAR/POM thực sự download lại được |
-| Ownership | Có chủ sở hữu nhóm Maven repository, monitoring và runbook |
+| Repository types | Hosted releases/snapshots, proxy, and Maven group use supported formats |
+| Upstream | Valid Maven Central/proxy URL, DNS/TLS/egress, and matching cache policies |
+| Member list | `maven-public` contains release + proxy; `maven-dev` adds snapshot if needed |
+| Version policy | Release-only for production; snapshots intentionally enabled for development |
+| Member order | Reviewed for GAV collisions and resolution rules |
+| Client mirror | `settings.xml` points to the right group endpoint and Maven actually reads it |
+| Plugins | Plugin dependencies also resolve through approved sources |
+| Credentials | `server.id` matches mirror/deploy targets; secrets live in CI, not Git |
+| Publish | `distributionManagement` points to hosted instead of group |
+| Least privilege | Readers cannot publish; publishers only have rights on target hosted repos |
+| Integrity | Versions/checksums recorded and releases tested from a different runner |
+| Cache | Distinguished Maven local cache, Nexus proxy cache, and upstream |
+| Failure paths | Tested missing snapshots, 401/403, 404, TLS errors, and upstream downtime |
+| Lifecycle | Release retention/backups cover rollback needs; cleanup spares active data |
+| Recovery | Restore drill executed confirming JARs/POMs download intact |
+| Ownership | Assigned owner for the Maven repository suite, monitoring, and runbooks |
 
-## 17. Tổng kết
+## 17. Summary
 
-**Maven group của Sonatype Nexus Repository là endpoint đọc dùng chung cho các dependency và plugin được phục vụ từ nhiều repository Maven thành viên.** Mô hình thực hành phổ biến gồm **hosted releases**, **hosted snapshots**, **proxy Maven Central** và ít nhất một **group** cho client.
+**A Maven group in Sonatype Nexus Repository serves as a shared read endpoint for dependencies and plugins served across multiple member Maven repositories.** A common topology combines **hosted releases**, **hosted snapshots**, a **Maven Central proxy**, and at least one **group** for clients.
 
-Để triển khai đúng, cần cấu hình group member theo môi trường, dùng `settings.xml`/mirror để Maven tải qua group, bật snapshot policy khi thực sự cần, và giữ `distributionManagement` của `mvn deploy` trỏ vào hosted. Sau khi tạo group, phải kiểm thử từ CI bằng Maven client thật, kiểm tra POM/JAR/plugin và checksum, đồng thời đánh giá quyền truy cập, cache và khả năng khôi phục.
+To implement it properly, align group membership by environment, configure `settings.xml`/mirrors so Maven downloads through the group, enable snapshot policies only where actually required, and keep `mvn deploy`'s `distributionManagement` pointed to hosted repositories. After creating the group, test from CI using a real Maven client, verify POMs/JARs/plugins and checksums, and validate permissions, caching, and recoverability.
 
-Một endpoint chung giúp giảm công vận hành khi nhiều nhóm phát triển cùng dùng Nexus; tính tin cậy của nó phụ thuộc vào **thành viên đúng, phiên bản nhất quán, chính sách phát hành, bảo mật và vận hành**.
+A shared endpoint reduces operational overhead when multiple development teams use Nexus; its reliability depends on **proper membership, consistent versioning, release policies, security controls, and disciplined operations**.

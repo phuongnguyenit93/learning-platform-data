@@ -1,73 +1,73 @@
-# Quyền sở hữu tệp khi sao chép giữa các giai đoạn
+# File ownership when copying between stages
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Trong chương **Build đa giai đoạn** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, chúng ta dùng Dockerfile và BuildKit để tạo artifact ở một giai đoạn build rồi chỉ đưa các tệp cần thiết sang image runtime. Cách này giúp loại compiler, package manager và công cụ kiểm thử khỏi image triển khai. Tuy nhiên, **nội dung tệp** không phải thuộc tính duy nhất cần quan tâm: file trong Linux còn có **UID, GID, permission bits và vị trí trong cây thư mục**.
+In the **Multi-stage builds** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, we use Dockerfiles and BuildKit to create artifacts in a build stage and transfer only the necessary files to a runtime image. This keeps compilers, package managers, and test tools out of the deployment image. However, **file content** is not the only attribute that matters: files in Linux also carry **UID, GID, permission bits, and their path in the directory tree**.
 
-Một lỗi thường gặp là stage builder tạo `app.jar`, binary Go hoặc thư mục static dưới quyền của user riêng, nhưng stage cuối chạy bằng `USER` khác và gặp `Permission denied`. Một nhóm khác chạy image thành công nhưng nhận ra file cấu hình hoặc artifact bị để dưới quyền root; họ cố chữa bằng `chmod 777`, làm mất tính bảo mật. Để build có thể tái lập và vận hành an toàn, cần quyết định **ai sở hữu artifact khi đi vào stage cuối**, **ai chỉ được đọc/thực thi** và **đường dẫn nào được phép ghi**.
+A common pitfall occurs when the builder stage produces `app.jar`, a Go binary, or static files under a separate user, while the final stage runs as a different `USER` and fails with `Permission denied`. Another common mistake is running an image successfully while leaving config files or artifacts root-owned, then trying to fix it with `chmod 777`, breaking security. For reproducible builds and safe operations, you must decide **who owns artifacts entering the final stage**, **who only needs read/execute access**, and **which paths are writable**.
 
-Kiến thức này gắn trực tiếp với kiến trúc Docker Engine, image layers, Dockerfile, BuildKit/Buildx, Compose, giới hạn tài nguyên và bảo mật chuỗi cung ứng. Nội dung tập trung vào **Linux containers**; một số cờ như `COPY --chown` và `COPY --chmod` không được hỗ trợ theo cùng cách khi build Windows containers.
+This knowledge ties directly to Docker Engine architecture, image layers, Dockerfiles, BuildKit/Buildx, Compose, resource limits, and supply chain security. The content focuses on **Linux containers**; flags such as `COPY --chown` and `COPY --chmod` are not supported identically when building Windows containers.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt tên người dùng, **UID/GID số**, ownership, file mode và `USER` runtime của image.
-2. Giải thích `COPY --from=builder` lấy **nội dung từ stage nguồn** nhưng mặc định tạo tệp ở stage đích với **UID/GID `0:0`** khi không có `--chown`.
-3. Dùng `COPY --chown=<uid>:<gid>`, `COPY --chmod=<mode>` để đặt ownership/mode ngay lúc sao chép, thay vì thêm `RUN chown -R` không cần thiết.
-4. Hiểu việc tra cứu tên trong `/etc/passwd` và `/etc/group` của **root filesystem stage đích**, và chọn UID/GID số cho `scratch`, distroless hoặc image tối giản.
-5. Nhận diện trường hợp root-owned binary vẫn **chạy được** bằng non-root user nhưng root-owned data directory **không ghi được**.
-6. Phân biệt ownership trong image với quyền ở bind mount, named volume, rootless Docker và user namespaces.
-7. Kiểm chứng bằng `stat`, `id`, `docker image inspect`, kiểm thử runtime, rồi giải quyết lỗi quyền mà không cần chạy production container bằng root.
+1. Distinguish usernames, **numeric UID/GID**, ownership, file modes, and the image's runtime `USER`.
+2. Explain that `COPY --from=builder` copies **content from the source stage** yet defaults to creating files in the target stage with **UID/GID `0:0`** when `--chown` is omitted.
+3. Use `COPY --chown=<uid>:<gid>` and `COPY --chmod=<mode>` to set ownership/mode at copy time instead of adding unnecessary `RUN chown -R` layers.
+4. Understand name resolution in `/etc/passwd` and `/etc/group` of the **target stage's root filesystem**, and pick numeric UID/GID for `scratch`, distroless, or minimal images.
+5. Recognize why a root-owned binary can still **execute** as a non-root user while a root-owned data directory **cannot be written to**.
+6. Distinguish ownership inside an image from permissions on bind mounts, named volumes, rootless Docker, and user namespaces.
+7. Verify with `stat`, `id`, `docker image inspect`, and runtime testing, then resolve permission errors without running production containers as root.
 
-> **Điểm cốt lõi:** `COPY --from` chọn *tệp từ đâu*; `--chown` đặt *ai sở hữu bản sao trong image đích*; `--chmod` đặt *quyền truy cập của bản sao*; còn `USER` chọn *UID/GID dùng cho các lệnh và tiến trình*. Bốn điều này có liên quan nhưng **không thay thế nhau**.
+> **Core takeaway:** `COPY --from` chooses *where files come from*; `--chown` sets *who owns the copy in the target image*; `--chmod` sets *access permissions on the copy*; and `USER` selects *the UID/GID used for subsequent commands and processes*. These four are related, yet **do not substitute for one another**.
 
-## 1. Hệ thống quyền trong Linux container
+## 1. Permissions in Linux containers
 
-Một tệp trong Linux filesystem có những thuộc tính quan trọng:
+A file in a Linux filesystem carries several key attributes:
 
-- **UID (user ID):** số định danh chủ sở hữu, ví dụ `0` hoặc `10001`.
-- **GID (group ID):** số định danh nhóm sở hữu.
-- **Mode bits:** các quyền đọc `r`, ghi `w`, thực thi/truy cập `x` dành cho owner, group và others; có thể kèm setuid/setgid/sticky.
-- **Đường dẫn và thư mục cha:** để mở `/opt/app/bin/run`, tiến trình thường cần quyền **search/execute (`x`) trên từng thư mục cha**, và quyền phù hợp trên file đích.
-- **Process credentials:** effective UID/GID, supplementary groups, Linux capabilities, user namespace và các chính sách bảo mật có thể ảnh hưởng quyền cuối cùng.
+- **UID (user ID):** numeric owner identifier, e.g., `0` or `10001`.
+- **GID (group ID):** numeric group owner identifier.
+- **Mode bits:** read `r`, write `w`, and execute/traverse `x` permissions for owner, group, and others; potentially including setuid/setgid/sticky bits.
+- **Path and parent directories:** to open `/opt/app/bin/run`, a process usually needs **search/execute (`x`) permission on every parent directory**, plus matching permissions on the target file.
+- **Process credentials:** effective UID/GID, supplementary groups, Linux capabilities, user namespaces, and security policies can all affect effective access.
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 $ stat -c '%u:%g %a %n' /opt/app/run
 0:0 755 /opt/app/run
 ```
 
-Nghĩa là file thuộc UID `0`/GID `0`, mode `0755`: owner được đọc/ghi/thực thi, group và others được đọc/thực thi. File **không cần** thuộc UID `10001` để người dùng `10001` chạy nó; mode và quyền truy cập đường dẫn vẫn có thể cho phép.
+This means the file belongs to UID `0`/GID `0`, mode `0755`: the owner can read/write/execute, while group and others can read/execute. A file **does not need** to belong to UID `10001` for user `10001` to run it; mode and directory traversal permissions can still allow execution.
 
-### 1.1. Quyền sở hữu khác quyền truy cập
+### 1.1. Ownership vs. access permissions
 
-| Tệp / thư mục | UID:GID | Mode | Người dùng `10001:10001` (không thuộc nhóm khác) |
+| File / directory | UID:GID | Mode | User `10001:10001` (not in other groups) |
 | --- | --- | --- | --- |
-| `/usr/local/bin/app` | `0:0` | `0755` | Có thể đọc và thực thi, thường không ghi |
-| `/usr/local/bin/app` | `0:0` | `0700` | Thường không đọc/thực thi được |
-| `/app/config.yaml` | `0:0` | `0644` | Có thể đọc, không ghi |
-| `/app/config.yaml` | `0:0` | `0600` | Thường không đọc được |
-| `/var/lib/app` | `0:0` | `0755` | Có thể đi vào và đọc danh sách theo quyền, nhưng không tạo file |
-| `/var/lib/app` | `10001:10001` | `0750` | Owner có thể tạo file, đọc, đi vào |
+| `/usr/local/bin/app` | `0:0` | `0755` | Can read and execute, normally cannot write |
+| `/usr/local/bin/app` | `0:0` | `0700` | Normally cannot read or execute |
+| `/app/config.yaml` | `0:0` | `0644` | Can read, cannot write |
+| `/app/config.yaml` | `0:0` | `0600` | Normally cannot read |
+| `/var/lib/app` | `0:0` | `0755` | Can enter and list per permissions, cannot create files |
+| `/var/lib/app` | `10001:10001` | `0750` | Owner can create files, read, and enter |
 
-Bảng giả định không có ACL, capabilities hay security policy đặc biệt. Khi `chmod` một file, ta thay **mode**, không đổi UID/GID. Khi `chown`, ta thay **ownership**, không tự bảo đảm tệp có mode phù hợp.
+This table assumes no ACLs, extra capabilities, or special security policies. Running `chmod` on a file alters its **mode**, not its UID/GID. Running `chown` alters **ownership**, without automatically ensuring an appropriate mode.
 
-### 1.2. Tên account không phải định danh duy nhất
+### 1.2. Account names are not universal identifiers
 
-Trong Linux, kernel áp dụng quyền qua **số UID/GID**; tên như `app`, `node`, `nobody` chỉ được ánh xạ từ `/etc/passwd` và `/etc/group` của môi trường. Hai stage khác base image có thể định nghĩa cùng tên `app` nhưng UID khác, hoặc cùng UID nhưng tên khác.
+In Linux, the kernel enforces permissions via **numeric UID/GID**; names like `app`, `node`, or `nobody` are mapped from the environment's `/etc/passwd` and `/etc/group`. Two stages with different base images can define the same name `app` with different UIDs, or the same UID under different names.
 
 ```text
-Stage build:    app  -> UID 1000, GID 1000
-Stage runtime:  app  -> UID 10001, GID 10001
+Build stage:    app  -> UID 1000, GID 1000
+Runtime stage:  app  -> UID 10001, GID 10001
 ```
 
-Không nên dự đoán ownership sau copy chỉ dựa vào tên account ở builder. Khi dùng `COPY --chown=app:app`, việc tra tên diễn ra trong **stage đích**, không phải một phép “mang tên người dùng từ stage nguồn sang”.
+Do not predict post-copy ownership solely from an account name in the builder. When using `COPY --chown=app:app`, name resolution happens inside the **target stage**, not by "transferring the username from the source stage."
 
-## 2. `COPY --from` sao chép tệp, không sao chép user của builder
+## 2. `COPY --from` copies files, not the builder's user
 
-Mỗi `FROM ... AS <stage>` bắt đầu một stage với image nền, filesystem và metadata riêng. Dockerfile có thể chọn tệp từ stage trước:
+Each `FROM ... AS <stage>` opens a stage with its own base image, filesystem, and metadata. A Dockerfile can select files from an earlier stage:
 
 ```dockerfile
 FROM alpine:3.22 AS build
@@ -82,21 +82,21 @@ USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 ```
 
-Stage `build` đã đổi owner của `/out/start.sh` thành `2345:2345`. Dù vậy, theo semantics của `COPY --chown` trong Dockerfile dành cho Linux, **nếu không truyền `--chown`, tệp sao chép được tạo với UID/GID `0:0`** ở đích. Metadata `USER 10001:10001` của stage cuối không tự đổi owner tệp đã `COPY`.
+The `build` stage set `/out/start.sh`'s owner to `2345:2345`. Even so, under Dockerfile `COPY --chown` semantics for Linux, **if `--chown` is omitted, copied files are created with UID/GID `0:0`** at the destination. The final stage's `USER 10001:10001` metadata does not automatically alter the owner of `COPY`-ed files.
 
-Với mode `0755`, tiến trình non-root `10001:10001` vẫn có thể thực thi script. Ngược lại, nếu đó là tệp dữ liệu `0600` hoặc thư mục chỉ root được ghi, tiến trình có thể không sử dụng được. Đây là lý do phải xác định **quyền nào ứng dụng thật sự cần**, thay vì chown toàn bộ image một cách máy móc.
+With mode `0755`, the non-root process `10001:10001` can still run the script. Conversely, if it were a `0600` data file or a root-writable-only directory, the process might fail to use it. That is why you must determine **which permissions the application actually needs**, instead of blindly running `chown` across the whole image.
 
 ```mermaid
 flowchart LR
-    B["Stage build<br/>/out/start.sh<br/>2345:2345, 0755"] --> C["COPY --from=build<br/>không --chown"]
-    C --> R["Stage runtime<br/>/usr/local/bin/start.sh<br/>0:0, 0755"]
+    B["Build stage<br/>/out/start.sh<br/>2345:2345, 0755"] --> C["COPY --from=build<br/>without --chown"]
+    C --> R["Runtime stage<br/>/usr/local/bin/start.sh<br/>0:0, 0755"]
     B --> C2["COPY --from=build<br/>--chown=10001:10001"]
-    C2 --> R2["Stage runtime<br/>/usr/local/bin/start.sh<br/>10001:10001, 0755"]
-    U["USER 10001:10001"] -. "Chọn process credentials;<br/>không chown file" .-> R
-    U -. "Chọn process credentials" .-> R2
+    C2 --> R2["Runtime stage<br/>/usr/local/bin/start.sh<br/>10001:10001, 0755"]
+    U["USER 10001:10001"] -. "Selects process credentials;<br/>does not chown files" .-> R
+    U -. "Selects process credentials" .-> R2
 ```
 
-### 2.1. `COPY --from` lấy đường dẫn từ đâu?
+### 2.1. Where does `COPY --from` resolve paths from?
 
 ```dockerfile
 FROM alpine:3.22 AS build
@@ -108,56 +108,56 @@ WORKDIR /opt/app
 COPY --from=build /src/result.txt ./result.txt
 ```
 
-Khi dùng `--from`, **đường dẫn nguồn** được giải quyết từ root filesystem của stage nguồn, không phải relative với `WORKDIR /src` trong builder. **Đường dẫn đích** có thể tương đối với `WORKDIR` của stage đích; ở đây nó trở thành `/opt/app/result.txt`.
+When using `--from`, the **source path** resolves from the root filesystem of the source stage, not relative to `WORKDIR /src` in the builder. The **destination path** can be relative to `WORKDIR` in the target stage; here it becomes `/opt/app/result.txt`.
 
-Nên dùng tên stage (`AS build`) thay vì chỉ số stage (`--from=0`) để hạn chế lỗi khi thêm hoặc sắp xếp lại các stage. `COPY --from` cũng có thể lấy từ một image hoặc named build context, nên luôn kiểm tra nguồn được chỉ định.
+Prefer stage names (`AS build`) over stage indices (`--from=0`) to avoid errors when adding or reordering stages. `COPY --from` can also pull from an external image or named build context, so always verify the specified source.
 
-### 2.2. `USER` có tác dụng trong phạm vi nào?
+### 2.2. Scope of `USER`
 
-| Chỉ thị | Ảnh hưởng |
+| Instruction | Effect |
 | --- | --- |
-| `USER builder` trước `RUN` trong stage build | Các bước `RUN` sau đó chạy bằng identity ấy nếu không override |
-| `RUN chown ... /out` trong stage build | Đổi owner **trong filesystem stage build** |
-| `FROM ... AS runtime` | Tạo stage mới có base image/user/config riêng |
-| `COPY --from=build /out/file /app/file` | Copy file tới stage đích, mặc định root-owned nếu không `--chown` |
-| `COPY --chown=10001:10001 --from=build ...` | Đặt owner của **bản sao** trong stage đích |
-| `USER 10001:10001` ở stage runtime | Đặt identity mặc định cho các bước `RUN` sau đó và tiến trình container runtime |
-| `docker run --user 20002:20002 ...` | Override identity chạy trong container, **không đổi owner file image** |
+| `USER builder` before `RUN` in build stage | Subsequent `RUN` steps execute under that identity unless overridden |
+| `RUN chown ... /out` in build stage | Changes owner **inside the build stage filesystem** |
+| `FROM ... AS runtime` | Creates a new stage with its own base image/user/config |
+| `COPY --from=build /out/file /app/file` | Copies file to target stage, root-owned by default without `--chown` |
+| `COPY --chown=10001:10001 --from=build ...` | Sets owner of the **copy** in the target stage |
+| `USER 10001:10001` in runtime stage | Sets default identity for subsequent `RUN` steps and runtime container processes |
+| `docker run --user 20002:20002 ...` | Overrides running container process identity, **does not alter image file owners** |
 
-Tương tự, `WORKDIR` có thể tạo thư mục và thay nơi lệnh chạy/copy tương đối, nhưng không có nghĩa mọi file bên dưới tự được chown cho `USER`. Khi thư mục đích cần ghi, tạo nó với owner/mode chủ đích.
+Similarly, `WORKDIR` may create a directory and shift relative command/copy paths, yet it does not mean every file beneath it is automatically owned by `USER`. When a target directory needs write access, create it with explicit owner/mode.
 
-## 3. `COPY --chown`: đặt UID và GID ở thời điểm copy
+## 3. `COPY --chown`: setting UID and GID at copy time
 
-### 3.1. Cú pháp chuẩn
+### 3.1. Standard syntax
 
 ```dockerfile
-# Đặt UID:GID bằng số — không cần tra tên.
+# Set numeric UID:GID — no name lookup required.
 COPY --from=build --chown=10001:10001 /out/app /usr/local/bin/app
 
-# Nếu stage runtime có account/group tên app:
+# If the runtime stage has an account/group named app:
 COPY --from=build --chown=app:app /out/app /usr/local/bin/app
 
-# Chỉ định một UID dạng số:
+# Specify a single numeric UID:
 COPY --from=build --chown=10001 /out/app /usr/local/bin/app
 ```
 
-`--chown` áp dụng cho file/thư mục được sao chép, kể cả nội dung khi copy directory. Không dùng `USER` thay thế `--chown`. Với UID số đơn lẻ (`--chown=10001` hoặc `--chown=10001:`), GID cũng được đặt thành **cùng số** `10001`, không tự tra primary GID từ `/etc/passwd`.
+`--chown` applies to copied files/directories, including contents when copying a directory. Do not use `USER` as a substitute for `--chown`. With a single numeric UID (`--chown=10001` or `--chown=10001:`), the GID is set to the **same number** `10001`, rather than looking up a primary GID from `/etc/passwd`.
 
-Một số dạng hợp lệ:
+Valid forms:
 
-| Flag | Cách xác định UID/GID |
+| Flag | How UID/GID is determined |
 | --- | --- |
-| `--chown=10001:10001` | Cả hai là số, không cần account name |
-| `--chown=10001` | UID/GID đều là số `10001` |
-| `--chown=app:app` | Tra tên user và group ở stage đích |
-| `--chown=app` | Tra UID và primary GID của user trong stage đích |
-| `--chown=10001:staff` | UID số và group name từ stage đích |
+| `--chown=10001:10001` | Both numeric, no account name needed |
+| `--chown=10001` | Both UID and GID are numeric `10001` |
+| `--chown=app:app` | Looks up user and group names in the target stage |
+| `--chown=app` | Looks up UID and primary GID of user in the target stage |
+| `--chown=10001:staff` | Numeric UID and group name from the target stage |
 
-Lệnh sẽ **fail build** nếu dùng tên không thể tra được trong filesystem của stage đích. Dùng UID/GID số giúp phù hợp image `scratch`/distroless, nhưng vẫn phải quyết định số ID tương ứng với runtime user và storage bên ngoài.
+The build **fails** if a name cannot be resolved in the target stage's filesystem. Using numeric UID/GID works well for `scratch`/distroless images, while still requiring alignment with the runtime user and external storage.
 
-### 3.2. Tên được giải quyết trong `/etc/passwd` và `/etc/group` của **đích**
+### 3.2. Names resolve in `/etc/passwd` and `/etc/group` of the **destination**
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.22 AS builder
@@ -170,13 +170,13 @@ COPY --from=builder --chown=app:appgroup /out/output.txt /app/output.txt
 USER app
 ```
 
-Ở image runtime Alpine, tên `app`/`appgroup` được tạo trước bước `COPY`, nên BuildKit có thể tra UID/GID qua `/etc/passwd` và `/etc/group` của **stage runtime**. Cần bảo đảm cú pháp tạo user phù hợp base image: `adduser` của Alpine/BusyBox, `useradd` của Debian và image distroless có thể khác nhau.
+In the Alpine runtime image, `app`/`appgroup` are created before `COPY`, allowing BuildKit to look up UID/GID via `/etc/passwd` and `/etc/group` in the **runtime stage**. Ensure user-creation syntax matches the base image: Alpine/BusyBox `adduser`, Debian `useradd`, and distroless images differ.
 
-Nếu dùng `FROM scratch` hoặc base image không có entry tương ứng, `COPY --chown=app:appgroup` **không được kỳ vọng hoạt động**. Không có account name cũng không nhất thiết ngăn chạy bằng **UID/GID số**; Linux vẫn chấp nhận process credentials dạng số trong các cấu hình phù hợp.
+With `FROM scratch` or a base lacking matching entries, `COPY --chown=app:appgroup` **cannot be expected to work**. Lacking account names does not necessarily prevent running under **numeric UID/GID**; Linux accepts numeric process credentials in compatible setups.
 
-### 3.3. Trường hợp `COPY --link` cần chú ý
+### 3.3. Watching out for `COPY --link`
 
-BuildKit hỗ trợ `COPY --link` để tách layer copy cho mục đích tái sử dụng cache/rebase trong những trường hợp phù hợp. Khi kết hợp `--link` với `--chown`, Dockerfile frontend xử lý copy trong filesystem đích rỗng; do vậy **không thể dựa vào `/etc/passwd` để giải tên** tại bước đó. Dùng **UID/GID số**:
+BuildKit supports `COPY --link` to isolate copy layers for cache reuse/rebasing when appropriate. When combining `--link` with `--chown`, the Dockerfile frontend performs the copy against an empty target filesystem; therefore **it cannot rely on `/etc/passwd` for name lookup** in that step. Use **numeric UID/GID**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -187,11 +187,11 @@ FROM alpine:3.22 AS runtime
 COPY --link --from=build --chown=10001:10001 /out/data.txt /app/data.txt
 ```
 
-`COPY --link` còn có hạn chế riêng về đường dẫn đích và symlink; hãy dùng khi cần lợi ích cache và đã xác minh hành vi thực tế, không xem nó là một cờ tăng tốc luôn đúng. Việc đặt owner bằng số vẫn cần được kiểm tra bằng `stat` sau build.
+`COPY --link` also has its own constraints regarding destination paths and symlinks; use it when you want its caching benefits and have verified actual behavior, not as an unconditional speed flag. Numeric ownership should still be checked with `stat` after building.
 
-## 4. `COPY --chmod`: quyền truy cập không được giải quyết bằng `--chown`
+## 4. `COPY --chmod`: permissions that `--chown` does not solve
 
-`--chown` đổi UID/GID, còn `--chmod` đặt **permission mode**. Chúng có thể dùng cùng `COPY --from`:
+`--chown` changes UID/GID, whereas `--chmod` sets the **permission mode**. Both can be combined with `COPY --from`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -202,52 +202,52 @@ COPY --from=build --chown=10001:10001 --chmod=0640 \
     /out/config.yaml /etc/myapp/config.yaml
 ```
 
-Ví dụ đầu dành cho executable mà runtime user cần thực thi. Ví dụ sau dành cho file cấu hình chỉ owner có quyền ghi, group được đọc. Không dùng mode `0777` để “chữa” lỗi quyền: nó cho mọi user trong container khả năng ghi và có thể mở rộng bề mặt tấn công.
+The first example is for an executable the runtime user must invoke. The second is for a config file writable only by owner and readable by group. Never use `0777` to "fix" permission errors: it grants write access to every user in the container and widens the attack surface.
 
-### 4.1. Octal mode thường gặp
+### 4.1. Common octal modes
 
-| Mode | Tác dụng phổ biến | Trường hợp phù hợp |
+| Mode | Typical effect | Suitable use case |
 | --- | --- | --- |
-| `0644` | Owner đọc/ghi; group/others đọc | Artifact/static config không nhạy cảm |
-| `0600` | Chỉ owner đọc/ghi | File nhạy cảm, nhưng secret **không nên đóng gói vào image** |
-| `0755` | Owner đọc/ghi/thực thi; others đọc/thực thi | Binary/script được runtime user gọi |
-| `0750` | Owner đầy đủ; group đọc/thực thi; others không | Binary/thư mục chỉ dành cho nhóm ứng dụng |
-| `0700` | Chỉ owner có quyền vào/chạy | Thư mục dữ liệu riêng của runtime user |
+| `0644` | Owner read/write; group/others read | Non-sensitive artifacts/static configs |
+| `0600` | Owner read/write only | Sensitive files, though secrets **should not be baked into images** |
+| `0755` | Owner read/write/execute; others read/execute | Binaries/scripts invoked by runtime user |
+| `0750` | Full owner; group read/execute; others none | Binaries/directories restricted to the application group |
+| `0700` | Owner enter/execute only | Private data directories of the runtime user |
 
-Chế độ `x` trên **thư mục** cho phép đi qua/search đường dẫn, khác với chạy file executable. Để mở `/opt/app/config/settings.yaml`, runtime user có thể cần `x` trên `/`, `/opt`, `/opt/app`, `/opt/app/config` và quyền đọc trên file. Vì thế chỉ xem mode của file đích đôi khi chưa đủ giải thích `Permission denied`.
+The `x` bit on a **directory** allows traversing/searching the path, distinct from executing a file. To open `/opt/app/config/settings.yaml`, the runtime user may need `x` on `/`, `/opt`, `/opt/app`, `/opt/app/config`, plus read access on the file. Thus inspecting only the target file's mode sometimes fails to explain `Permission denied`.
 
-### 4.2. `--chmod` có thể thay thế một số lệnh `RUN chmod`
+### 4.2. `--chmod` can replace some `RUN chmod` commands
 
-Thay vì:
+Instead of:
 
 ```dockerfile
 COPY --from=build /out/start.sh /usr/local/bin/start.sh
 RUN chmod 0755 /usr/local/bin/start.sh && chown 10001:10001 /usr/local/bin/start.sh
 ```
 
-có thể viết:
+you can write:
 
 ```dockerfile
 COPY --from=build --chown=10001:10001 --chmod=0755 \
     /out/start.sh /usr/local/bin/start.sh
 ```
 
-Đặt metadata ngay lúc copy giúp Dockerfile dễ đọc, thường tránh một bước/layer sửa ownership sau đó và giúp cache rõ ràng hơn. Tuy nhiên, **không phải mọi nhu cầu permission đều giải quyết bằng `COPY`**: thư mục cần tạo riêng, dữ liệu trên mounted volume, ACL hoặc quyền do runtime platform áp đặt có thể cần cơ chế khác.
+Setting metadata at copy time makes Dockerfiles cleaner, often avoids an extra step/layer fixing ownership later, and keeps caching clearer. However, **not every permission need is solved by `COPY`**: separately created directories, data on mounted volumes, ACLs, or permissions imposed by the runtime platform may require other mechanisms.
 
-Tùy Dockerfile frontend version, `--chmod` hỗ trợ dạng octal và dạng symbolic (`+x`, `u=rwX,go=rX`); cú pháp symbolic yêu cầu frontend phù hợp. Để tài liệu/CI tương thích rộng, các ví dụ bài này chủ yếu dùng octal, đồng thời khuyến nghị pin/kiểm tra Dockerfile frontend theo chính sách.
+Depending on the Dockerfile frontend version, `--chmod` supports octal and symbolic forms (`+x`, `u=rwX,go=rX`); symbolic syntax requires a supporting frontend. For broad compatibility across docs/CI, this lesson mainly uses octal notation, while recommending pinning/verifying the Dockerfile frontend per policy.
 
-## 5. Bài thực hành: một file, hai cách sao chép giữa các stage
+## 5. Hands-on lab: one file, two ways of copying across stages
 
-**Môi trường:** Docker Engine chạy Linux containers, Buildx/BuildKit hoặc Docker builder hỗ trợ Dockerfile hiện hành, có thể pull `alpine:3.22`. Các lệnh dành cho terminal Linux/Bash và daemon thử nghiệm. Bài tạo hai image local, không sửa volume hoặc ứng dụng production. Không chạy Docker CLI vào remote context ngoài dự định.
+**Environment:** Docker Engine running Linux containers, Buildx/BuildKit or a Docker builder supporting current Dockerfiles, able to pull `alpine:3.22`. Commands target a Linux/Bash terminal and a test daemon. The lab creates two local images without altering production volumes or apps. Do not point Docker CLI at an unintended remote context.
 
-### 5.1. Chuẩn bị một Dockerfile có ba stage
+### 5.1. Prepare a three-stage Dockerfile
 
-Tạo thư mục `ms07-lab/`, trong đó tạo một file `Dockerfile` với nội dung:
+Create directory `ms07-lab/`, and inside it create a `Dockerfile` with:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: tạo hai artifact, chủ sở hữu builder = 2345:2345.
+# Stage 1: produce two artifacts, builder owner = 2345:2345.
 FROM alpine:3.22 AS build
 RUN mkdir -p /out \
     && printf '#!/bin/sh\nprintf "uid=%%s gid=%%s\\n" "$(id -u)" "$(id -g)"\ncat /opt/demo/settings.txt\n' > /out/start.sh \
@@ -257,7 +257,7 @@ RUN mkdir -p /out \
     && chown 2345:2345 /out/start.sh /out/settings.txt
 RUN stat -c '%u:%g %a %n' /out/start.sh /out/settings.txt
 
-# Stage 2: copy mặc định, KHÔNG đặt --chown.
+# Stage 2: default copy, WITHOUT --chown.
 FROM alpine:3.22 AS defaultowner
 COPY --from=build /out/ /opt/demo/
 RUN stat -c '%u:%g %a %n' \
@@ -265,7 +265,7 @@ RUN stat -c '%u:%g %a %n' \
 USER 10001:10001
 ENTRYPOINT ["/opt/demo/start.sh"]
 
-# Stage 3: chỉ sao chép những artifact cần và đặt owner/mode.
+# Stage 3: copy only needed artifacts and assign owner/mode.
 FROM alpine:3.22 AS fixedowner
 COPY --from=build --chown=10001:10001 --chmod=0755 \
     /out/start.sh /opt/demo/start.sh
@@ -277,13 +277,13 @@ USER 10001:10001
 ENTRYPOINT ["/opt/demo/start.sh"]
 ```
 
-Các lệnh `stat`, `id` và `cat` có sẵn trong image Alpine được dùng ở đây. Dấu xuống dòng trong `printf` tạo script shell và file cấu hình minh họa, không chứa secret. Ba stage dùng tên rõ ràng để có thể build từng `--target`.
+`stat`, `id`, and `cat` are included in the Alpine image used here. Escaped newlines in `printf` create an illustrative shell script and config file without secrets. Three clearly named stages allow building each `--target`.
 
-**Lưu ý về cuối Dockerfile:** stage cuối mặc định là `fixedowner`. Để so sánh chính xác, bài sẽ dùng `--target defaultowner` và `--target fixedowner`, chứ không phụ thuộc vị trí stage cuối.
+**Note on end of Dockerfile:** the default last stage is `fixedowner`. To compare accurately, this lab uses `--target defaultowner` and `--target fixedowner` rather than relying on final-stage placement.
 
-### 5.2. Build hai image để so sánh
+### 5.2. Build two images to compare
 
-Từ thư mục cha của `ms07-lab`:
+From the parent directory of `ms07-lab`:
 
 ```bash
 docker context show
@@ -296,11 +296,11 @@ docker buildx build --load --target fixedowner \
   -t local/ms07-fixed:1.0 ./ms07-lab
 ```
 
-`--load` dành cho build một nền tảng ở bài thực hành, nhằm đảm bảo image xuất hiện trong image store của Docker Engine để `docker run` dùng ngay. Nếu builder đang chọn là backend ở xa hoặc không hỗ trợ load image theo cách này, hãy chọn builder Docker thích hợp hoặc kiểm tra exporter; không được suy ra build thành công đồng nghĩa đã có image local.
+`--load` is for single-platform lab builds so the images appear in Docker Engine's image store for immediate `docker run`. If your active builder is a remote backend or does not support loading this way, switch to an appropriate Docker builder or inspect the exporter; never assume a successful build automatically produced a local image.
 
-Khi các bước `RUN stat` in ra output, kỳ vọng:
+When the `RUN stat` steps print output, expect:
 
-| Stage | Tệp | Owner sau `COPY` | Mode |
+| Stage | File | Owner after `COPY` | Mode |
 | --- | --- | --- | --- |
 | `build` | `/out/start.sh` | `2345:2345` | `755` |
 | `build` | `/out/settings.txt` | `2345:2345` | `600` |
@@ -309,9 +309,9 @@ Khi các bước `RUN stat` in ra output, kỳ vọng:
 | `fixedowner` | `/opt/demo/start.sh` | `10001:10001` | `755` |
 | `fixedowner` | `/opt/demo/settings.txt` | `10001:10001` | `600` |
 
-Nhận xét: mode của file nguồn vẫn có thể được giữ khi copy nếu không đặt `--chmod`; **owner mặc định** thì là root. Stage `fixedowner` đặt cả hai thuộc tính chủ động nên kết quả dễ kiểm chứng.
+Observation: source file modes can still carry over during copy when `--chmod` is omitted; the **default owner**, however, becomes root. Stage `fixedowner` sets both attributes explicitly so the outcome is easy to verify.
 
-### 5.3. Kiểm tra image metadata và runtime
+### 5.3. Inspect image metadata and runtime behavior
 
 ```bash
 docker image inspect local/ms07-default:1.0 \
@@ -323,17 +323,17 @@ docker run --rm local/ms07-default:1.0
 docker run --rm local/ms07-fixed:1.0
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
-- Cả hai image đều có `Config.User` là `10001:10001`.
-- `local/ms07-default:1.0`: script có thể thực thi nhờ mode `0755`, in `uid=10001 gid=10001`, nhưng `cat /opt/demo/settings.txt` bị **Permission denied** vì file `0600` thuộc UID 0; lệnh cuối trả exit status khác 0.
-- `local/ms07-fixed:1.0`: cũng chạy bằng `10001:10001`, nhưng đọc được file cấu hình `stage=build` nhờ file thuộc chính UID đó.
+- Both images have `Config.User` set to `10001:10001`.
+- `local/ms07-default:1.0`: the script executes thanks to mode `0755`, printing `uid=10001 gid=10001`, yet `cat /opt/demo/settings.txt` fails with **Permission denied** because the `0600` file belongs to UID 0; the final command exits non-zero.
+- `local/ms07-fixed:1.0`: also runs as `10001:10001`, yet succeeds in reading `stage=build` because the file belongs to that same UID.
 
-Đây là ví dụ cho thấy **`USER` không bảo đảm đọc được mọi file** và **root-owned executable không luôn là lỗi**. Kết quả thực tế có thể khác nếu host dùng cấu hình runtime đặc biệt; hãy kiểm tra bằng các lệnh dưới đây.
+This example shows that **`USER` does not guarantee reading every file** and **a root-owned executable is not always an error**. Actual results may differ if the host applies special runtime configurations; verify using the commands below.
 
-### 5.4. Kiểm chứng quyền mà không sửa image
+### 5.4. Verify permissions without altering the image
 
-Tùy chính sách trên daemon thử nghiệm, có thể override user bằng UID 0 **chỉ để quan sát**:
+Subject to test daemon policy, you can override the user with UID 0 **solely for observation**:
 
 ```bash
 docker run --rm --user 0:0 --entrypoint stat \
@@ -344,42 +344,42 @@ docker run --rm --user 0:0 --entrypoint stat \
   local/ms07-fixed:1.0 \
   -c '%u:%g %a %n' /opt/demo/start.sh /opt/demo/settings.txt
 
-# Đọc lại identity thật từ image có shell/id, không thay file.
+# Read back actual identity from an image with shell/id without changing files.
 docker run --rm --entrypoint id local/ms07-fixed:1.0
 ```
 
-`--user 0:0` thay identity của **tiến trình kiểm tra**, không làm thay đổi owner của file trong image, và không dùng để bypass quyền trên production. Việc dùng user 0 trong image minimal cũng cần cân nhắc security policy.
+`--user 0:0` changes the **inspection process's** identity without modifying file owners in the image, and must never be used to bypass permissions in production. Running as UID 0 even in minimal inspection also warrants checking security policy.
 
-### 5.5. Dọn tài nguyên chỉ thuộc bài lab
+### 5.5. Clean up only lab-owned resources
 
 ```bash
 docker image rm local/ms07-default:1.0 local/ms07-fixed:1.0
 ```
 
-Lệnh dọn chỉ dùng khi các image được tạo trong lab này, không còn container nào dùng chúng và không cần giữ bằng chứng. Không dùng `docker system prune -a` để dọn toàn daemon. Nếu cần lặp lại thí nghiệm, giữ `Dockerfile` trong thư mục học của người dùng và build lại thay vì sửa file trong container đang chạy.
+Run cleanup only when these lab images are no longer used by any container and evidence is no longer needed. Never run `docker system prune -a` to wipe the whole daemon. To repeat the experiment, keep the `Dockerfile` in your own study directory and rebuild rather than editing files inside a running container.
 
-## 6. Phân biệt artifact chỉ đọc với dữ liệu cần ghi
+## 6. Distinguishing read-only artifacts from writable data
 
-Mục tiêu của stage runtime không phải mọi file đều có owner `app`. **Nguyên tắc ít đặc quyền** có thể đạt được khi mã thực thi được sở hữu bởi root và chỉ cho runtime user **đọc/thực thi**, còn các thư mục cần ghi được cấp quyền riêng.
+The goal of the runtime stage is not making every file owned by `app`. The **principle of least privilege** can be achieved when executables are owned by root and granted only **read/execute** to the runtime user, while directories needing writes receive dedicated ownership.
 
 ```mermaid
 flowchart TB
-    R["Runtime process UID=10001"] --> B["/usr/local/bin/app<br/>0:0, 0755<br/>Đọc/thực thi"]
-    R --> C["/etc/app/config.yaml<br/>0:0, 0644<br/>Đọc"]
-    R --> D["/var/lib/app<br/>10001:10001, 0700<br/>Ghi dữ liệu"]
-    R --> E["/tmp<br/>tmpfs theo policy<br/>File tạm"]
+    R["Runtime process UID=10001"] --> B["/usr/local/bin/app<br/>0:0, 0755<br/>Read/execute"]
+    R --> C["/etc/app/config.yaml<br/>0:0, 0644<br/>Read"]
+    R --> D["/var/lib/app<br/>10001:10001, 0700<br/>Write data"]
+    R --> E["/tmp<br/>tmpfs per policy<br/>Temp files"]
     V["Volume/storage backend"] --> D
 ```
 
-### 6.1. Khi giữ binary root-owned là lựa chọn đúng
+### 6.1. When keeping binaries root-owned is the right choice
 
-Nếu binary không tự ghi lại chính nó, root ownership kết hợp mode `0755` có thể là cấu hình tốt: runtime user không được phép sửa nội dung executable. Trong môi trường tấn công, điều này hạn chế khả năng ghi đè binary trong image root filesystem khi thiếu đặc quyền.
+If a binary never rewrites itself, root ownership paired with mode `0755` can be ideal: the runtime user cannot modify executable contents. In a compromise scenario, this limits an attacker's ability to overwrite binaries in the image root filesystem without elevated privileges.
 
-Tương tự, config không nhạy cảm chỉ cần đọc có thể thuộc `0:0` mode `0644`. Với config chứa bí mật, **không nên bake secret vào image** chỉ để đặt mode `0600`; nên dùng cơ chế cấp secret runtime và quyền truy cập thích hợp.
+Likewise, non-sensitive read-only configs can belong to `0:0` with mode `0644`. For configs containing secrets, **do not bake secrets into the image** just to apply `0600`; use runtime secret delivery with appropriate access controls.
 
-### 6.2. Khi runtime user phải sở hữu thư mục
+### 6.2. When the runtime user must own a directory
 
-Ứng dụng cần ghi upload, cache hoặc state. Có thể tạo thư mục trước khi chuyển sang non-root:
+Applications need to write uploads, caches, or state. You can create the directory before switching to non-root:
 
 ```dockerfile
 FROM alpine:3.22 AS runtime
@@ -389,38 +389,38 @@ RUN mkdir -p /var/lib/myapp \
 USER 10001:10001
 ```
 
-Đây là quyền trên **thư mục có trong image**. Nếu sau đó mount named volume hoặc bind mount vào `/var/lib/myapp`, nội dung và quyền của storage được mount có thể che metadata vừa đặt. Không coi `RUN chown` trong Dockerfile là cách bảo đảm quyền trên mọi volume đang tồn tại ở production.
+This sets permissions on **the directory inside the image**. If a named volume or bind mount is later mounted at `/var/lib/myapp`, the mounted storage's contents and permissions can mask the metadata you just configured. Never treat `RUN chown` in a Dockerfile as a guarantee for permissions on pre-existing production volumes.
 
-### 6.3. Quyền thư mục cha có thể chặn file đúng owner
+### 6.3. Parent directory permissions can block properly owned files
 
-Giả sử `/opt/app/config.yml` có `10001:10001, 0600`, nhưng `/opt/app` là thư mục `root:root, 0700`. Runtime UID 10001 vẫn không mở được config vì không có quyền đi qua `/opt/app`.
+Suppose `/opt/app/config.yml` is `10001:10001, 0600`, while `/opt/app` is `root:root, 0700`. Runtime UID 10001 still cannot open the config because it lacks traversal permission through `/opt/app`.
 
-Khi điều tra, kiểm tra từng thành phần đường dẫn:
+When investigating, inspect every path component:
 
 ```bash
 stat -c '%u:%g %a %n' /opt /opt/app /opt/app/config.yml
 id
 ```
 
-Lệnh trên dành cho môi trường có `stat`/`id` sẵn và người chạy có quyền quan sát phù hợp. Khi image `scratch`/distroless không có shell, đọc metadata bằng một stage kiểm thử có công cụ hoặc một image debug riêng được cho phép, không cố cài package trực tiếp vào image runtime.
+The commands above assume an environment with `stat`/`id` available and appropriate inspection permissions. When `scratch`/distroless images lack a shell, inspect metadata via a tool-equipped test stage or an approved debug image rather than installing packages directly into the runtime image.
 
-### 6.4. Sao chép cả thư mục: `--chmod=0755` có thể quá rộng
+### 6.4. Copying whole directories: `--chmod=0755` can be overly broad
 
-Nếu dùng:
+If you write:
 
 ```dockerfile
 COPY --from=build --chown=10001:10001 --chmod=0755 /out/ /app/
 ```
 
-thì cờ mode có thể được áp dụng cho nhiều entry được copy, kể cả những file dữ liệu vốn không cần thực thi. Tương tự, `--chmod=0644` cho cả cây thư mục có thể làm thư mục thiếu bit `x`, khiến runtime user không duyệt vào được. Hãy **phân loại file/directory** và copy riêng nhóm executable, config và static assets; hoặc dùng cơ chế frontend phù hợp với symbolic mode được kiểm thử kỹ.
+the mode flag can apply to many copied entries, including data files that should never be executable. Conversely, `--chmod=0644` over an entire directory tree can strip the `x` bit from subdirectories, preventing the runtime user from entering them. **Group files and directories** and copy executables, configs, and static assets separately—or use a supporting frontend's symbolic modes carefully tested.
 
-Việc `chown -R` mọi file sang runtime user có thể khiến ứng dụng **sửa được chính binary/logic của mình**, trong khi thực tế chỉ cần quyền trên `/var/lib/app`. Giảm khả năng tự ghi đè mã là một lớp phòng vệ hữu ích.
+Running `chown -R` on all files to the runtime user can allow an app to **modify its own binary/logic**, when in truth it only needs write access to `/var/lib/app`. Limiting code self-modification is a valuable defense-in-depth layer.
 
-## 7. Stage `scratch`, distroless và account name
+## 7. `scratch`, distroless, and account names
 
-### 7.1. `scratch` thường không có `/etc/passwd`
+### 7.1. `scratch` normally has no `/etc/passwd`
 
-Stage `FROM scratch` bắt đầu từ filesystem trống, không có shell, `chown`, `stat`, user database hay thư viện dùng chung mặc định. Vì vậy, nếu sao chép binary đã biên dịch tĩnh, nên dùng numeric ownership:
+A `FROM scratch` stage begins from an empty filesystem, with no shell, `chown`, `stat`, user database, or default shared libraries. Therefore, when copying a statically compiled binary, use numeric ownership:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -441,27 +441,27 @@ USER 10001:10001
 ENTRYPOINT ["/server"]
 ```
 
-Ví dụ yêu cầu **dự án Go có thật** (`go.mod`, `go.sum`, `./cmd/server`), compiler hỗ trợ target và binary không cần file runtime ngoài những thứ được copy. Khi chương trình gọi HTTPS hoặc thao tác thời gian múi giờ, bạn có thể phải cấp CA certificates/timezone data hoặc dùng runtime base phù hợp. `CGO_ENABLED=0` không bảo đảm mọi dự án đều build/run đúng nếu sử dụng native dependencies.
+This example requires a **real Go project** (`go.mod`, `go.sum`, `./cmd/server`), target compiler support, and a binary needing no runtime files beyond those copied. When the program makes HTTPS calls or uses named timezones, you may need to add CA certificates/timezone data or pick a compatible runtime base. `CGO_ENABLED=0` does not guarantee every project builds/runs properly if native dependencies are used.
 
-**Điều cần nhớ:** `COPY --chown=10001:10001` không yêu cầu account `10001` có tên trong `/etc/passwd`. Nhưng `COPY --chown=app:app` sẽ lỗi nếu stage đích không có user/group tương ứng.
+**Remember:** `COPY --chown=10001:10001` does not require account `10001` to have a name in `/etc/passwd`. However, `COPY --chown=app:app` will fail if the target stage lacks the matching user/group entries.
 
-### 7.2. Distroless có thể có user nhưng không có shell
+### 7.2. Distroless may have users without a shell
 
-Một số distroless images có identity `nonroot` hoặc UID cố định, nhưng tên và con số phụ thuộc biến thể/base image. Không suy đoán `nonroot` luôn là `10001`; hãy đọc tài liệu của image và metadata rồi kiểm tra. Nếu cần định danh chắc chắn khi copy, đặt numeric UID/GID khớp runtime user thực tế.
+Some distroless images include a `nonroot` identity or fixed UID, yet names and IDs vary across variants and base images. Never guess that `nonroot` is always `10001`; read the image's documentation and metadata and verify. When deterministic ownership is needed on copy, specify numeric UID/GID matching the real runtime user.
 
-Đừng thêm `RUN chown -R` **sau `FROM scratch`**: không có shell hoặc tiện ích `chown` để chạy. Phải tạo/copy đúng ownership từ trước hoặc qua `COPY --chown`. Muốn debug, xây một `--target debug` riêng có công cụ Linux phù hợp, thay vì đưa shell và package manager vào image final chỉ để kiểm tra.
+Never add `RUN chown -R` **after `FROM scratch`**: there is no shell or `chown` utility to run. Set or copy proper ownership beforehand or via `COPY --chown`. To debug, build a separate `--target debug` with appropriate Linux tools instead of putting a shell and package manager into the final image just to inspect it.
 
-### 7.3. Multi-platform build và quyền
+### 7.3. Multi-platform builds and permissions
 
-Khi dùng Buildx phát hành `linux/amd64` và `linux/arm64`, hãy kiểm tra binary **đúng kiến trúc** và ownership/mode trong từng artifact. Numeric UID/GID vẫn là metadata Linux filesystem; chúng không tự đổi theo CPU architecture. Lỗi `exec format error` thường liên quan binary sai architecture/OS hoặc thiếu runtime tương ứng, khác với `Permission denied` do mode/path/user.
+When using Buildx to ship `linux/amd64` and `linux/arm64`, verify binaries match **each architecture** along with ownership/mode in each artifact. Numeric UID/GID remain Linux filesystem metadata; they do not change across CPU architectures. An `exec format error` typically points to wrong CPU/OS binary or missing runtime support, distinct from `Permission denied` caused by mode/path/user.
 
-Ví dụ Dockerfile cross-compilation dùng `BUILDPLATFORM`, `TARGETOS`, `TARGETARCH` chỉ là một phương án. Các dự án Java, Node.js, Python có native extensions hoặc Go CGO cần quy trình riêng để tạo runtime artifact phù hợp target. Ownership đúng **không cứu** được một binary sai kiến trúc.
+The cross-compilation Dockerfile using `BUILDPLATFORM`, `TARGETOS`, and `TARGETARCH` is only one approach. Java, Node.js, Python apps with native extensions, or Go CGO need tailored processes to produce target-compatible runtime artifacts. Proper ownership **cannot rescue** a wrong-architecture binary.
 
-## 8. Khi runtime mount volume hoặc bind mount
+## 8. When runtime mounts a volume or bind mount
 
-Các bước `COPY --chown` và `RUN chown` thao tác lên **filesystem thuộc image**. Khi Docker Engine tạo container và gắn volume hoặc bind mount vào một đường dẫn, nội dung từ nguồn mount có thể **che** cả file lẫn ownership đã cấu hình ở image tại đường dẫn đó.
+`COPY --chown` and `RUN chown` operate on **the image's filesystem**. When Docker Engine creates a container and attaches a volume or bind mount at a path, contents from the mount source can **mask** both files and ownership configured in the image at that path.
 
-Ví dụ một image định nghĩa:
+Suppose an image defines:
 
 ```dockerfile
 RUN mkdir -p /var/lib/myapp \
@@ -470,7 +470,7 @@ RUN mkdir -p /var/lib/myapp \
 USER 10001:10001
 ```
 
-Khi triển khai bằng Compose:
+When deployed via Compose:
 
 ```yaml
 services:
@@ -487,56 +487,56 @@ volumes:
   appdata: {}
 ```
 
-`example/myapp:1.0` là image **giả định** để minh họa quyền, chưa phải ứng dụng có thể chạy ngay. `user` ở Compose chỉ định process credentials khi chạy, không tự `chown` `appdata`. `read_only: true` đặt root filesystem ở chế độ read-only, nhưng mounted volume vẫn có thể ghi được theo policy của riêng nó. `tmpfs` cung cấp scratch storage có giới hạn theo cấu hình.
+`example/myapp:1.0` is a **hypothetical image** illustrating permissions, not a runnable app out of the box. `user` in Compose sets runtime process credentials without automatically running `chown` on `appdata`. `read_only: true` mounts the root filesystem read-only, while mounted volumes remain writable according to their own policy. `tmpfs` provides bounded scratch storage as configured.
 
-### 8.1. Named volume rỗng và đã có dữ liệu có hành vi khác nhau
+### 8.1. Empty vs. pre-populated named volumes behave differently
 
-Khi gắn **named volume rỗng** lên đường dẫn có sẵn nội dung trong image, Docker thường copy dữ liệu khởi tạo từ image vào volume theo quy tắc volume population (trừ khi chọn `volume-nocopy`). Metadata/ownership được khởi tạo có thể ảnh hưởng quyền ban đầu trên volume.
+When mounting an **empty named volume** over a path that already has content in the image, Docker typically copies initial data from the image into the volume per volume-population rules (unless `volume-nocopy` is chosen). Initialized metadata/ownership can influence starting permissions on that volume.
 
-Nhưng với **volume đã có dữ liệu**, Docker không tự ghi đè/chown toàn bộ nội dung chỉ vì image mới chứa `COPY --chown` hoặc `RUN chown`. Nếu UID/GID trong runtime stage thay đổi từ `1000` sang `10001`, ứng dụng mới có thể không ghi được dữ liệu cũ.
+With a **pre-populated volume**, however, Docker does not overwrite or recursively chown existing contents simply because a new image contains `COPY --chown` or `RUN chown`. If the runtime stage's UID/GID changes from `1000` to `10001`, the updated app may fail to write existing data.
 
-Vì vậy:
+Therefore:
 
-- Đừng dùng `COPY --chown` để “sửa” ownership của một volume đã tồn tại ngoài image.
-- Thiết kế thủ tục migration quyền nếu thay UID/GID runtime, sau khi backup và kiểm tra tác động tới các service cùng dùng volume.
-- Tách thay đổi file code/image khỏi thay đổi dữ liệu ứng dụng; image rollback không tự rollback UID/GID trên storage.
-- Đừng đặt niềm tin vào tên volume: trên nhiều host, volume local cùng tên có thể là storage khác nhau.
+- Never expect `COPY --chown` to "fix" ownership on an existing external volume.
+- Design a permission migration procedure when changing runtime UID/GID, after backing up and checking impacts on other services sharing the volume.
+- Separate code/image updates from application data updates; rolling back an image does not roll back UID/GID changes on storage.
+- Never rely purely on volume names: across different hosts, local volumes with the same name can represent distinct storage.
 
-### 8.2. Bind mount: số UID/GID phải được hiểu qua host
+### 8.2. Bind mounts: numeric UID/GID must be understood relative to the host
 
-Một bind mount trỏ tới file/thư mục cụ thể trên host. Process trong container ghi theo credentials và quyền thực tế được ánh xạ bởi kernel. Nếu host path thuộc UID/GID không phù hợp với process UID `10001`, `COPY --chown=10001:10001` trong image **không thay đổi** ownership của host path.
+A bind mount points to a specific host file/directory. The container process writes using kernel-mapped credentials and effective permissions. If the host path has ownership incompatible with process UID `10001`, `COPY --chown=10001:10001` in the image **does not change** host path ownership.
 
-Khi gặp lỗi, cần kiểm tra:
+When troubleshooting, inspect both sides:
 
 ```bash
-# Kiểm tra từ phía container, nếu có shell/tiện ích phù hợp.
+# Check from inside the container, if shell/utilities are available.
 id
 stat -c '%u:%g %a %n' /var/lib/myapp
 
-# Từ host Linux (chỉ với đường dẫn bạn được phép quản trị).
+# From the Linux host (only on paths you are authorized to administer).
 stat -c '%u:%g %a %n' /path/to/mounted/directory
 ```
 
-Nếu Docker chạy ở **rootless mode** hoặc dùng `userns-remap`, UID/GID nhìn thấy bên trong container có thể được ánh xạ sang những số khác trên host. Đừng mặc định UID `10001` trong container luôn là UID `10001` trên host. Docker Desktop còn dùng VM/file-sharing abstraction, nên phải kiểm tra môi trường thật thay vì dựa vào một ví dụ Linux thuần.
+If Docker runs in **rootless mode** or uses `userns-remap`, UID/GID visible inside the container may map to different IDs on the host. Never assume container UID `10001` always equals host UID `10001`. Docker Desktop also introduces VM/file-sharing abstractions, so verify against your real environment rather than relying solely on a pure-Linux example.
 
-Không chữa lỗi bằng cách chạy `chown -R` trên toàn thư mục bind mount của production nếu chưa xác định ai đang dùng nó; lệnh có thể sửa quyền của dữ liệu nghiệp vụ ngoài phạm vi container.
+Do not resolve errors by running `chown -R` across an entire production bind-mounted directory without checking who else uses it; you risk altering permissions on business data outside the container's scope.
 
-### 8.3. Quyền `:ro` / `readonly` không tương đương ownership
+### 8.3. `:ro` / `readonly` does not equal ownership
 
-Mount read-only ngăn ghi qua mount dù UID/GID trùng nhau. Ngược lại, mount read-write **chỉ cho phép thao tác ghi xét ở cấp mount**; tiến trình vẫn có thể không ghi được do mode/ACL/SELinux/AppArmor.
+A read-only mount blocks writes across the mount even when UID/GID match. Conversely, a read-write mount **only permits write operations at the mount level**; processes can still be denied by file mode, ACLs, SELinux, or AppArmor.
 
-Phân biệt hai lỗi:
+Distinguish the two errors:
 
-| Thông báo điển hình | Khả năng chính |
+| Typical message | Primary cause |
 | --- | --- |
-| `Read-only file system` | Root filesystem hoặc mount bị đặt read-only |
-| `Permission denied` | UID/GID, mode, ACL, user namespace hoặc policy bảo mật không cho phép |
+| `Read-only file system` | Root filesystem or mount is mounted read-only |
+| `Permission denied` | UID/GID, mode, ACL, user namespace, or security policy forbids access |
 
-Không chuyển `:ro` thành `:rw` chỉ để che giấu lỗi không liên quan; xem lại yêu cầu nghiệp vụ của đường dẫn đó.
+Never flip `:ro` to `:rw` just to mask an unrelated error; revisit the path's business requirements.
 
-## 9. Xây dựng image runtime an toàn mà không `chown -R` mọi thứ
+## 9. Building secure runtime images without `chown -R` everywhere
 
-Một Dockerfile tốt phân biệt **artifact bất biến** với **state cần ghi**:
+A well-designed Dockerfile separates **immutable artifacts** from **writable state**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -546,10 +546,10 @@ RUN mkdir -p /out \
     && chmod 0755 /out/app
 
 FROM alpine:3.22 AS runtime
-# Binary được giữ root-owned, nhưng ai cũng có thể thực thi.
+# Keep the binary root-owned while allowing execution.
 COPY --from=build --chown=0:0 --chmod=0755 /out/app /usr/local/bin/app
 
-# Chỉ thư mục thực sự cần ghi mới thuộc runtime user.
+# Only directories genuinely requiring writes belong to the runtime user.
 RUN mkdir -p /var/lib/app \
     && chown 10001:10001 /var/lib/app \
     && chmod 0700 /var/lib/app
@@ -558,32 +558,32 @@ USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-File `/usr/local/bin/app` không cần ownership `10001` vì ứng dụng chỉ **thực thi** nó; trong khi `/var/lib/app` cần ownership phù hợp nếu tiến trình sẽ ghi. Nếu sau này gắn volume vào `/var/lib/app`, quyền trên volume phải được xử lý theo mục 8.
+`/usr/local/bin/app` does not need `10001` ownership because the application only **executes** it, whereas `/var/lib/app` needs matching ownership if the process writes there. If a volume is later mounted at `/var/lib/app`, manage volume permissions per section 8.
 
-### 9.1. Vì sao hạn chế `RUN chown -R /app` ở cuối?
+### 9.1. Why avoid `RUN chown -R /app` at the end?
 
-Giả sử một image đã copy hàng nghìn file và dependency. Lệnh:
+Suppose an image copied thousands of files and dependencies. Running:
 
 ```dockerfile
 RUN chown -R 10001:10001 /app
 ```
 
-có thể làm tăng thời gian build, tạo thay đổi metadata lớn trong một layer sau và làm runtime user sở hữu cả file không cần sửa. Với OverlayFS/cơ chế layer, việc thay đổi metadata có thể gây copy-up hoặc sinh thêm dữ liệu trong layer tùy driver. Cách tốt hơn là:
+can slow builds, generate large metadata changes in a later layer, and make the runtime user own files it never needs to modify. With OverlayFS/layering, metadata updates can trigger copy-up or add extra layer data depending on the storage driver. A better approach:
 
-1. Sắp xếp artifact theo nhóm runtime chỉ đọc và writable.
-2. Dùng `COPY --chown=...` cho các tệp **cần** owner cụ thể.
-3. Giữ binary/config bất biến root-owned nếu quyền đọc/thực thi đã đủ.
-4. Chỉ `chown`/`chmod` những thư mục dữ liệu cần ghi.
-5. Đặt `USER` non-root và test quyền ở runtime sau khi build.
+1. Group artifacts into runtime read-only vs. writable paths.
+2. Use `COPY --chown=...` on files that **require** specific ownership.
+3. Keep immutable binaries/configs root-owned when read/execute is enough.
+4. Run `chown`/`chmod` only on data directories requiring writes.
+5. Set a non-root `USER` and test runtime permissions after building.
 
-Không khẳng định `COPY --chown` luôn làm image nhỏ hơn trong mọi trường hợp; cần đo theo image layers và storage driver. Nhưng nó làm **ý định ownership hiển thị ngay nơi sao chép**, giúp code review và xử lý lỗi dễ hơn.
+Do not claim `COPY --chown` always yields a smaller image in every scenario; measure across image layers and storage drivers. Even so, it keeps **ownership intent visible right where copying occurs**, making code reviews and debugging easier.
 
-### 9.2. Mẫu Java: quyền của JAR và dữ liệu
+### 9.2. Java pattern: permissions on JARs and data
 
-Với ứng dụng Java đã được Maven/Gradle build trong stage builder, stage runtime có thể:
+For a Java application built by Maven/Gradle in a builder stage, the runtime stage can do:
 
 ```dockerfile
-# Ví dụ phần runtime stage; cần stage build đã tạo /out/service.jar.
+# Runtime stage example; requires a build stage producing /out/service.jar.
 FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
 COPY --from=build --chown=0:0 --chmod=0644 \
@@ -594,14 +594,14 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-JAR thường chỉ cần **quyền đọc**, không phải executable bit; tiến trình chạy `java` để mở JAR. Dữ liệu upload/cache của ứng dụng nếu ghi ở `/var/lib/service` thì cần quyền riêng. Ví dụ chỉ thể hiện stage runtime, phải có stage `build` thật và lựa chọn JVM tương thích.
+A JAR normally needs only **read permission**, not an executable bit; the `java` process opens the JAR. Application uploads/caches written to `/var/lib/service` receive dedicated permissions. This snippet shows only the runtime stage; pair it with a real `build` stage and compatible JVM selection.
 
-### 9.3. Mẫu Node.js: tên user có sẵn trong base image
+### 9.3. Node.js pattern: built-in user in base image
 
-Một số official Node images có sẵn tài khoản `node` trong stage runtime. Khi đã kiểm tra base image thực tế, có thể dùng:
+Some official Node images pre-create a `node` account in the runtime stage. Once verified in the actual base image, you can use:
 
 ```dockerfile
-# Phần runtime minh họa, yêu cầu stage build có /workspace/dist.
+# Illustrative runtime stage; requires build stage producing /workspace/dist.
 FROM node:24-alpine AS runtime
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/dist ./dist
@@ -609,13 +609,13 @@ USER node
 CMD ["node", "dist/server.js"]
 ```
 
-Nếu code chỉ cần đọc và thực thi, để root-owned cũng có thể phù hợp; ví dụ `--chown=node:node` không phải lựa chọn mặc định bắt buộc. Đảm bảo stage final có những dependency thật sự cần chạy, không copy tất cả công cụ build. Không dựa vào user `node` nếu đổi base image sang distroless/scratch hoặc một image không có account này.
+If code only needs to be read and executed, leaving it root-owned can also work; `--chown=node:node` is not a mandatory default. Ensure the final stage includes genuinely required runtime dependencies without copying build tools. Do not rely on user `node` if switching bases to distroless/scratch or an image lacking that account.
 
-### 9.4. BuildKit secret mounts và quyền secret
+### 9.4. BuildKit secret mounts and secret permissions
 
-Nếu builder cần token để lấy dependency, đừng `COPY credentials.json` vào image rồi `rm` ở stage sau. Dù file không xuất hiện trong runtime stage, việc quản lý secrets trong build cần quy trình riêng: tránh lưu vào image layers, cache/log và đừng chia sẻ builder với code không tin cậy.
+When a builder needs a token to fetch dependencies, never `COPY credentials.json` into the image and `rm` it in a later step. Even if absent in the runtime stage, build secrets require dedicated handling: keep them out of image layers, caches/logs, and never share builders with untrusted code.
 
-BuildKit secret mount có tùy chọn `uid`, `gid`, `mode` khi cấp secret cho một bước `RUN`, khác hoàn toàn `COPY --chown`:
+BuildKit secret mounts accept `uid`, `gid`, and `mode` when exposing a secret to a `RUN` step, completely distinct from `COPY --chown`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -624,71 +624,71 @@ RUN --mount=type=secret,id=repo_token,uid=10001,gid=10001,mode=0400 \
     sh -c 'test -r /run/secrets/repo_token && echo secret-present'
 ```
 
-Ví dụ chỉ kiểm tra file tồn tại để giải thích mount, **không** in nội dung secret và không tạo artifact. Phải cấp secret trong câu lệnh build phù hợp; nếu không, `test -r` sẽ thất bại. Các tùy chọn của secret mount điều khiển ownership/mode của **file tạm ở bước build**, không phải owner của artifact runtime. Và nếu chính Dockerfile thực thi mã không tin cậy, mã đó vẫn có thể cố tình đọc/xuất secret đã được cấp.
+This example only checks file existence to explain the mount; it does **not** print secret contents or produce artifacts. Supply the secret in the matching build command; otherwise `test -r` fails. Secret mount options govern ownership/mode of the **temporary file during the build step**, not ownership of runtime artifacts. Moreover, if the Dockerfile executes untrusted code, that code can intentionally read or exfiltrate provided secrets.
 
-## 10. Checklist rà soát ownership khi phát hành image
+## 10. Ownership review checklist at image release
 
-| Câu hỏi | Bằng chứng hoặc quyết định |
+| Question | Evidence or decision |
 | --- | --- |
-| Source artifact từ stage nào? | `COPY --from=build` trỏ đúng stage, dùng tên ổn định |
-| Runtime process chạy UID/GID nào? | `USER` trong Dockerfile, `docker image inspect .Config.User`, Compose `user` |
-| Có cần `--chown` không? | Xác định artifact chỉ đọc hay file cần ghi; tránh chown máy móc |
-| Nếu có `--chown=name`, tên ở đâu? | `/etc/passwd`/`/etc/group` của **stage đích** |
-| Nếu image tối giản không có user DB? | Dùng numeric UID:GID, kiểm tra khả năng runtime |
-| Binary có executable bit không? | `COPY --chmod=0755` hoặc mode nguồn, test `ENTRYPOINT` |
-| JAR/static/config có cần exec không? | Thường chỉ đọc, dùng mode phù hợp |
-| Thư mục cha có quyền `x` không? | `stat` thư mục cha tới file |
-| Thư mục ghi có nằm trên volume? | Kiểm tra `.Mounts`, quyền storage thực, không chỉ metadata image |
-| Rootless/userns có mapping khác? | Kiểm tra runtime và host IDs |
-| Build nhiều kiến trúc? | Đọc platform/digest, thử binary ở runtime phù hợp |
-| Có secret bị bake trong image? | Dùng runtime secret hoặc BuildKit secret mount; kiểm tra artifact |
-| Có phép kiểm tự động? | Build target và thử chạy bằng UID/GID thật với dữ liệu đại diện |
+| Which stage provides the source artifact? | `COPY --from=build` points to the right stage using stable names |
+| Under which UID/GID does the runtime process run? | `USER` in Dockerfile, `docker image inspect .Config.User`, Compose `user` |
+| Is `--chown` needed? | Distinguish read-only artifacts from writable files; avoid blanket chown |
+| If `--chown=name` is used, where do names live? | `/etc/passwd`/`/etc/group` of the **destination stage** |
+| What if the minimal image lacks a user DB? | Use numeric UID:GID and verify runtime behavior |
+| Does the binary have its executable bit? | `COPY --chmod=0755` or source mode, test `ENTRYPOINT` |
+| Do JARs/static/configs need exec? | Usually read-only; set appropriate mode |
+| Do parent directories have `x` permission? | `stat` parent directories down to the file |
+| Is the writable directory on a volume? | Inspect `.Mounts` and real storage permissions, not just image metadata |
+| Do rootless/userns remap IDs? | Check runtime and host IDs |
+| Building for multiple architectures? | Inspect platform/digest, test binaries on matching runtimes |
+| Are any secrets baked into the image? | Use runtime secrets or BuildKit secret mounts; inspect artifacts |
+| Are automated checks in place? | Build target and run as real UID/GID against representative data |
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common errors and troubleshooting
 
-| Hiện tượng | Giả thuyết phù hợp | Cách kiểm chứng và xử lý |
+| Symptom | Likely hypothesis | How to verify and resolve |
 | --- | --- | --- |
-| Builder dùng `USER app` nhưng runtime file là root-owned | `COPY --from` không có `--chown` | `stat` trong stage đích; thêm `--chown` nếu cần |
-| `COPY --chown=app:app` báo không tìm được user/group | Stage **đích** thiếu entry trong passwd/group | Tạo account trước COPY hoặc dùng numeric ID |
-| Dùng `COPY --link --chown=app:app` thất bại | Không có name lookup trong filesystem copy rỗng | Dùng numeric `--chown=10001:10001` |
-| `FROM scratch` không chạy được `RUN chown` | Không có shell hoặc công cụ `chown` | Đặt metadata bằng `COPY --chown`, không dùng `RUN` trong scratch |
-| File có owner đúng nhưng không thực thi | Mode thiếu `x`, thiếu quyền trên thư mục cha, script interpreter không tồn tại | `stat`, kiểm tra `ENTRYPOINT`, interpreter và platform |
-| File executable `755` nhưng vẫn `exec format error` | Binary sai CPU/OS hoặc interpreter không tương thích | `docker image inspect .Os/.Architecture`, build flags và binary thật |
-| Script chạy báo `no such file` dù file tồn tại | Shebang trỏ interpreter không có; CRLF trong script hoặc loader thiếu | Kiểm tra shebang và base image, line endings |
-| `Permission denied` khi đọc config `0600` | File thuộc UID 0 còn runtime user là UID khác | `stat` file, quyết định `--chown`/mode thích hợp |
-| File có `10001:10001, 0600` nhưng vẫn không mở được | Thư mục cha thiếu quyền search (`x`) | `stat` từng thư mục từ root tới file |
-| Sau `USER 10001`, `RUN chown` báo Operation not permitted | Bước build đang chạy non-root | Chuyển bước tạo/chown thư mục trước `USER`, hạn chế thay đổi quyền không cần |
-| `COPY --chmod=0644` cả directory làm path không truy cập được | Mode directory thiếu bit `x` | Đặt mode cho file/dir riêng, kiểm tra sau build |
-| `COPY --chown` đúng nhưng container không ghi được `/data` | `/data` là volume/bind mount che metadata từ image | Xem `.Mounts`, `RW`, quyền source trên storage |
-| Trên host thấy UID lạ, container thấy `10001` | Rootless/userns UID mapping | Xác minh user namespace và quyền host, không `chown -R` bừa bãi |
-| Lỗi `Read-only file system` | Rootfs hoặc mount read-only | `ReadonlyRootfs` và `.Mounts`, xác nhận vùng ghi dự kiến |
-| Build đúng mà production lỗi | Compose `user:`, `group_add`, volume hoặc security policy khác test | So sánh metadata runtime, mount, policy, test như production |
-| Binary sửa được bởi user ứng dụng | Quá nhiều file được chown cho runtime user | Giữ code root-owned với mode đọc/chạy; chỉ cấp quyền ghi cho state |
+| Builder uses `USER app`, yet runtime files are root-owned | `COPY --from` omitted `--chown` | `stat` in destination stage; add `--chown` if needed |
+| `COPY --chown=app:app` reports user/group not found | **Target** stage lacks entries in passwd/group | Create account before COPY or use numeric IDs |
+| `COPY --link --chown=app:app` fails | No name lookup against empty copy filesystem | Use numeric `--chown=10001:10001` |
+| `FROM scratch` cannot run `RUN chown` | No shell or `chown` binary | Set metadata via `COPY --chown`, never `RUN` in scratch |
+| File has right owner yet fails to execute | Missing `x` bit, missing parent dir traversal, missing script interpreter | `stat`, check `ENTRYPOINT`, interpreter, and platform |
+| Executable is `755` yet fails with `exec format error` | Binary built for wrong CPU/OS or incompatible interpreter | `docker image inspect .Os/.Architecture`, build flags, and real binary |
+| Script fails with `no such file` despite existing | Shebang points to missing interpreter; CRLF line endings or missing loader | Inspect shebang, base image, and line endings |
+| `Permission denied` reading `0600` config | File owned by UID 0 while runtime user is another UID | `stat` file, pick appropriate `--chown`/mode |
+| File is `10001:10001, 0600` yet still unreadable | Parent directory lacks search (`x`) permission | `stat` every directory from root to file |
+| `RUN chown` after `USER 10001` fails with Operation not permitted | Build step running non-root | Move directory creation/chown before `USER`, minimize unneeded permission edits |
+| `COPY --chmod=0644` over directory makes path inaccessible | Directory mode missing `x` bit | Set modes separately for files/dirs, verify after build |
+| `COPY --chown` is right yet container cannot write `/data` | `/data` is a volume/bind mount masking image metadata | Check `.Mounts`, `RW`, and source permissions on storage |
+| Host sees strange UID while container sees `10001` | Rootless/userns UID mapping | Verify user namespace and host permissions; never `chown -R` carelessly |
+| `Read-only file system` error | Rootfs or mount is read-only | Check `ReadonlyRootfs` and `.Mounts`, verify expected writable paths |
+| Build works locally yet fails in production | Compose `user:`, `group_add`, volumes, or security policies differ | Compare runtime metadata, mounts, policies; test production-like setups |
+| Binary can be modified by application user | Too many files chowned to runtime user | Keep code root-owned read/exec; grant writes strictly to state paths |
 
-### 11.1. Chuỗi kiểm tra tối thiểu
+### 11.1. Minimal inspection sequence
 
-Khi một container không chạy hoặc báo lỗi quyền:
+When a container fails to start or hits permission errors:
 
 ```bash
-# 1. Xác nhận Docker context/daemon.
+# 1. Confirm Docker context/daemon.
 docker context show
 docker ps -a
 
-# 2. Xem process identity cấu hình và trạng thái gần nhất.
+# 2. Inspect configured process identity and latest state.
 docker image inspect <image:tag> --format 'User={{.Config.User}}'
 docker inspect <container-id> \
   --format 'User={{.Config.User}} OOM={{.State.OOMKilled}}'
 
-# 3. Kiểm tra các mount thực tế, không dựa vào Dockerfile.
+# 3. Inspect real mounts rather than assuming from Dockerfile.
 docker inspect <container-id> --format '{{json .Mounts}}'
 
-# 4. Kiểm tra log thực tế.
+# 4. Inspect real logs.
 docker logs --tail 100 <container-id>
 ```
 
-`docker image inspect` cho biết cấu hình image; `docker inspect` cho biết cấu hình container, có thể khác do `--user`/Compose. `docker logs` có thể cho thấy `Permission denied`, nhưng **không tự chỉ ra** mode và owner của file gây lỗi.
+`docker image inspect` reports image configuration; `docker inspect` reports container configuration, which can differ due to `--user`/Compose. `docker logs` may reveal `Permission denied`, yet **does not by itself disclose** the mode and owner of the offending file.
 
-Nếu image có tiện ích `stat`/`id` và container có thể chạy lệnh kiểm tra, dùng một container thử riêng:
+If the image includes `stat`/`id` and can run diagnostic commands, use a separate test container:
 
 ```bash
 docker run --rm --entrypoint id <image:tag>
@@ -696,31 +696,31 @@ docker run --rm --entrypoint stat <image:tag> \
   -c '%u:%g %a %n' /opt/app /opt/app/bin/service
 ```
 
-Các đường dẫn là placeholder, phải thay bằng file thật. Với image `scratch` hoặc distroless không có tiện ích này, nên kiểm thử ownership trong **stage có công cụ trước khi phát hành** hoặc bằng công cụ inspect artifact được cấp phép. Tránh sửa trực tiếp filesystem runtime container để cài thêm `stat` rồi lấy trạng thái đó làm nguồn sự thật.
+These paths are placeholders; substitute real files. For `scratch` or distroless images lacking these tools, test ownership in a **tool-equipped stage before release** or with approved artifact inspection tools. Avoid modifying a runtime container's filesystem to install `stat` and treating that state as the source of truth.
 
-### 11.2. Chọn đúng vị trí sửa
+### 11.2. Choosing the right place to fix
 
 ```mermaid
 flowchart TD
-    A["Lỗi quyền khi chạy image multi-stage"] --> B{"Đường dẫn có mount không?"}
-    B -- "Có" --> C["Kiểm tra source volume/bind,<br/>mount RW/ro, UID mapping"]
-    B -- "Không" --> D{"File hay thư mục?<br/>Need read/execute/write?"}
-    D --> E{"Owner/mode của bản sao<br/>trong image final đúng?"}
-    E -- "Không" --> F["Sửa COPY --chown/--chmod,<br/>thư mục cha hoặc step build"]
-    E -- "Có" --> G["Kiểm tra USER, supplementary groups,<br/>ACL/policy, interpreter"]
-    C --> H["Thử lại trong môi trường đại diện"]
+    A["Permission error running multi-stage image"] --> B{"Is the path mounted?"}
+    B -- "Yes" --> C["Check volume/bind source,<br/>RW/ro mount, UID mapping"]
+    B -- "No" --> D{"File or directory?<br/>Need read/execute/write?"}
+    D --> E{"Are owner/mode of copy<br/>in final image right?"}
+    E -- "No" --> F["Fix COPY --chown/--chmod,<br/>parent directories, or build step"]
+    E -- "Yes" --> G["Check USER, supplementary groups,<br/>ACLs/policies, interpreter"]
+    C --> H["Retry in a representative environment"]
     F --> H
     G --> H
-    H --> I["Review, test, build lại,<br/>rollout image mới"]
+    H --> I["Review, test, rebuild,<br/>roll out new image"]
 ```
 
-Nếu lỗi chỉ có trên host A mà không xuất hiện trên host B, so sánh **image digest, Compose config, user namespace, mount source và quyền storage**, không chỉ so sánh image tag. Cùng tag không bảo đảm các host đang chạy cùng image bytes.
+If an error occurs only on host A and not on host B, compare **image digests, Compose configs, user namespaces, mount sources, and storage permissions**, not just image tags. Sharing a tag does not guarantee hosts run identical image bytes.
 
-## 12. Bài tập vận dụng và tiêu chí kiểm chứng
+## 12. Applied exercises and verification criteria
 
-### Bài tập A — Dự đoán ownership
+### Exercise A — Predicting ownership
 
-Xét Dockerfile:
+Consider this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.22 AS build
@@ -735,80 +735,80 @@ USER 10001:10001
 CMD ["cat", "/app/report.txt"]
 ```
 
-Hãy trả lời:
+Answer:
 
-1. File `/app/report.txt` thuộc UID/GID nào trong image final nếu không có `--chown`?
-2. Mode file là bao nhiêu nếu không có `--chmod`?
-3. Lệnh `cat` ở runtime có đọc được file không?
-4. Thêm cờ `COPY` nào để UID `10001` đọc file trong khi giữ mode `0600`?
-5. Nếu file chỉ là tài liệu công khai cần đọc, có cần đổi owner hay chỉ cần mode `0644`?
+1. Which UID/GID owns `/app/report.txt` in the final image without `--chown`?
+2. What is the file mode without `--chmod`?
+3. Can `cat` at runtime read the file?
+4. Which `COPY` flag lets UID `10001` read the file while keeping mode `0600`?
+5. If the file is just public documentation needing read access, must you change owner or is mode `0644` enough?
 
-**Gợi ý đáp án:** owner mặc định `0:0`, mode `0600`, non-root thường không đọc được; dùng `--chown=10001:10001` là một hướng, hoặc đặt mode đọc cho nhóm/others nếu phù hợp mức độ nhạy cảm và yêu cầu bảo mật.
+**Hint:** default owner `0:0`, mode `0600`, non-root normally cannot read; `--chown=10001:10001` is one option, or granting group/others read mode if appropriate for sensitivity and security requirements.
 
-### Bài tập B — Tên giống nhau, UID khác nhau
+### Exercise B — Same name, different UID
 
-Stage builder có user `app` UID 1000, stage runtime có user `app` UID 10001. Dockerfile final dùng:
+The builder stage has user `app` at UID 1000; the runtime stage has user `app` at UID 10001. The final Dockerfile uses:
 
 ```dockerfile
 COPY --from=builder --chown=app:app /out/server /usr/local/bin/server
 ```
 
-Hãy giải thích vì sao kết quả ownership phụ thuộc **user/group database stage runtime**, không phải UID 1000 của builder. Nếu stage runtime là `scratch`, thay `--chown` bằng cách nào? Nêu lý do nên dùng UID/GID số khi triển khai trên nhiều runtime images.
+Explain why resulting ownership depends on the **runtime stage's user/group database**, not UID 1000 from the builder. If the runtime stage were `scratch`, how would you update `--chown`? Explain why numeric UID/GID should be used across multiple runtime images.
 
-### Bài tập C — Phân biệt lỗi mode với lỗi ownership
+### Exercise C — Distinguishing mode errors from ownership errors
 
-Cho các trường hợp:
+Given these scenarios:
 
-- `app` thuộc `0:0, 0755`; runtime UID `10001`.
-- `config.yml` thuộc `10001:10001, 0600`; thư mục cha `/opt/app` thuộc `0:0, 0700`.
-- `run.sh` thuộc `10001:10001, 0644`.
-- `/data` trong image thuộc `10001:10001`, nhưng một host bind mount `0:0, 0700` lên đó.
+- `app` is `0:0, 0755`; runtime UID `10001`.
+- `config.yml` is `10001:10001, 0600`; parent directory `/opt/app` is `0:0, 0700`.
+- `run.sh` is `10001:10001, 0644`.
+- `/data` in image is `10001:10001`, yet a host bind mount mounts `0:0, 0700` there.
 
-Hãy xác định trường hợp nào sẽ có thể hoạt động, trường hợp nào bị lỗi và phải sửa **mode, owner hay mount** ở đâu. Không đề xuất `chmod 777` như giải pháp chung.
+Identify which case can work, which ones fail, and whether to fix **mode, owner, or mount** and where. Do not suggest `chmod 777` as a blanket solution.
 
-### Bài tập D — Thiết kế stage runtime an toàn
+### Exercise D — Designing a secure runtime stage
 
-Một dịch vụ xử lý tài liệu có:
+A document processing service has:
 
-- Binary được tạo bởi stage build.
-- Cấu hình chỉ đọc được cung cấp qua image hoặc Compose.
-- Upload tồn tại trên named volume.
-- File tạm trong `/tmp`.
-- Process chạy UID/GID `10001:10001`.
+- A binary produced by the build stage.
+- Read-only config supplied via the image or Compose.
+- Uploads stored on a named volume.
+- Temp files in `/tmp`.
+- Process running as UID/GID `10001:10001`.
 
-Hãy đề xuất đoạn Dockerfile runtime và cấu hình Compose phù hợp. Xác định binary có cần chown không, đường nào nên read-only, đường nào cần volume/tmpfs, ownership và backup của volume do ai quản lý. Thêm bước test `docker run --user` để chắc chắn runtime không cần đặc quyền root.
+Propose an appropriate runtime Dockerfile snippet and Compose config. Identify whether the binary needs chown, which paths should be read-only, which need volumes/tmpfs, and who manages volume ownership and backups. Include a `docker run --user` test step confirming runtime needs no root privileges.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Evidence of completion |
 | --- | --- |
-| Phân biệt source và dest | Giải thích `COPY --from` lấy nội dung nhưng ownership mặc định ở stage đích |
-| Dùng đúng `--chown` | Build với UID/GID số, có kết quả `stat` như mong đợi |
-| Dùng đúng `--chmod` | File executable và config có mode đúng mục đích |
-| Hiểu `USER` | Runtime non-root chạy và chỉ truy cập được những file được cấp quyền |
-| Hiểu name lookup | Biết `/etc/passwd`/`/etc/group` ở stage đích, `scratch` dùng numeric |
-| Tách code và state | Binary/root-owned, data writable theo UID/GID cần thiết |
-| Hiểu mount | Phân biệt quyền image với storage được gắn khi chạy |
-| Khả năng khôi phục | Build lại image và chạy được không cần sửa/chown container bằng tay |
-| Bảo mật | Không cấp write permission toàn bộ code hoặc bake secrets vào image |
+| Distinguish source and dest | Explain `COPY --from` pulls content while ownership defaults to the target stage |
+| Use `--chown` properly | Build with numeric UID/GID and observe expected `stat` output |
+| Use `--chmod` properly | Executables and configs carry purpose-fit modes |
+| Understand `USER` | Non-root runtime runs and accesses only authorized files |
+| Understand name lookup | Know `/etc/passwd`/`/etc/group` belong to target stage; `scratch` uses numeric IDs |
+| Separate code and state | Code/binary root-owned; writable data matches required UID/GID |
+| Understand mounts | Distinguish image permissions from runtime-attached storage |
+| Reproducibility | Rebuild and run images without manual container edits/chown |
+| Security | Never grant write access across all code or bake secrets into images |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Sao chép artifact giữa các stage là cơ sở của multi-stage builds, nhưng việc **file nằm đúng chỗ** chưa đủ. Với Linux Dockerfile, `COPY --from` không có `--chown` tạo bản sao root-owned theo mặc định; `--chown` cho phép đặt UID/GID, còn `--chmod` điều khiển mode. `USER` quyết định process credentials của stage/runtime, không tự chuyển owner những file đã có.
+Copying artifacts between stages is fundamental to multi-stage builds, yet **putting files in the right path** is not enough. In Linux Dockerfiles, `COPY --from` without `--chown` creates root-owned copies by default; `--chown` sets UID/GID, while `--chmod` controls mode. `USER` determines stage/runtime process credentials without changing owners of existing files.
 
-Khi vận hành, chỉ định đúng owner cho **những gì cần ghi**; file code/binary chỉ cần đọc/thực thi có thể giữ root-owned để giảm quyền sửa đổi. Đối với `scratch`/distroless và `COPY --link`, numeric UID/GID rõ ràng thường dễ tương thích hơn name lookup. Và khi một đường dẫn được mount, phải kiểm tra **quyền trên storage thật**, không chỉ Dockerfile.
+In operations, assign explicit ownership to **what must be written**; read/execute-only code and binaries can stay root-owned to limit tampering. For `scratch`/distroless and `COPY --link`, explicit numeric UID/GID are usually more compatible than name lookups. And whenever a path is mounted, inspect **permissions on the real storage**, not just the Dockerfile.
 
-Quy trình đáng tin cậy là xác định process UID/GID → chọn ownership/mode của artifact → build và đo bằng `stat` → chạy thử container non-root với cấu hình storage đại diện → triển khai artifact đã kiểm chứng. Nhờ đó, image có thể tái tạo, giảm lỗi quyền khi lên production và giữ nguyên tắc đặc quyền tối thiểu.
+A dependable workflow is: decide process UID/GID → set artifact ownership/mode → build and verify with `stat` → test non-root container runs against representative storage → deploy verified artifacts. That produces reproducible images, prevents production permission failures, and upholds least privilege.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Dockerfile reference: `COPY`, `--from`, `--chown`, `--chmod`, `--link`](https://docs.docker.com/reference/dockerfile/#copy): quy tắc owner mặc định, tra tên user/group, numeric IDs và chmod.
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): stage, `AS`, `COPY --from`, `--target` và tách artifact build/runtime.
-- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): chọn base image, cache, giảm image runtime và user non-root.
-- [Docker Docs — `USER` Dockerfile instruction](https://docs.docker.com/reference/dockerfile/#user): identity dùng cho các bước build sau `USER` và tiến trình runtime.
-- [Docker Docs — BuildKit secrets](https://docs.docker.com/build/building/secrets/): secret mounts có owner/mode riêng, không để secret trong image.
-- [Docker Docs — Resource constraints and storage](https://docs.docker.com/engine/storage/): phân biệt writable layer, volumes và mounts.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): dữ liệu host, source path, read-only và quyền truy cập.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): volume population, lifecycle và quyền storage độc lập.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): ranh giới quyền Docker daemon và user mapping.
-- [Docker Docs — Isolate containers with user namespaces](https://docs.docker.com/engine/security/userns-remap/): UID/GID container và cách ánh xạ tới host.
+- [Docker Docs — Dockerfile reference: `COPY`, `--from`, `--chown`, `--chmod`, `--link`](https://docs.docker.com/reference/dockerfile/#copy): default owner rules, user/group name lookup, numeric IDs, and chmod.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): stages, `AS`, `COPY --from`, `--target`, and separating build/runtime artifacts.
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): choosing base images, caching, shrinking runtime images, and non-root users.
+- [Docker Docs — `USER` Dockerfile instruction](https://docs.docker.com/reference/dockerfile/#user): identity used for subsequent build steps and runtime processes.
+- [Docker Docs — BuildKit secrets](https://docs.docker.com/build/building/secrets/): secret mounts with dedicated owner/mode, keeping secrets out of images.
+- [Docker Docs — Resource constraints and storage](https://docs.docker.com/engine/storage/): distinguishing writable layers, volumes, and mounts.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host data, source paths, read-only flags, and access permissions.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): volume population, lifecycle, and independent storage permissions.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): Docker daemon privilege boundaries and user mapping.
+- [Docker Docs — Isolate containers with user namespaces](https://docs.docker.com/engine/security/userns-remap/): container UID/GID and host mapping.

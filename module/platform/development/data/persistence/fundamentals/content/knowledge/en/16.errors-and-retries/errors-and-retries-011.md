@@ -1,120 +1,120 @@
-# Cô lập lỗi và tránh khuếch đại tải khi kho dữ liệu chậm
+# Fault Isolation and Avoiding Load Amplification When Storage Slows Down
 
-Khi cơ sở dữ liệu trả lời chậm, ứng dụng Java thường phải giữ kết nối lâu hơn, request HTTP xếp hàng nhiều hơn và số lần timeout tăng. Nếu các tầng tự động thử lại, một đợt chậm ngắn có thể biến thành sự cố rộng: kho dữ liệu càng bận vì phải xử lý nhiều lượt truy vấn giống nhau. **Cô lập lỗi** nhằm giới hạn vùng bị ảnh hưởng và giữ các chức năng quan trọng hoạt động trong khả năng thực tế.
+When a database responds slowly, Java applications typically hold connections longer, queue more HTTP requests, and experience rising timeouts. If layers automatically retry, a brief slowdown can escalate into a widespread outage: the data store grows even busier handling repeated identical queries. **Fault isolation** limits the blast radius and keeps critical functions operating within real capacity.
 
-Bài thuộc chương **Lỗi và thử lại** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, tập trung vào tầng persistence trong Java: kiểm soát đồng thời, hạn mức tài nguyên, timeout, retry, kết quả commit chưa rõ, giám sát và phục hồi. Các ví dụ JDBC sử dụng PostgreSQL khi cần mã SQLSTATE cụ thể; các DBMS và thư viện khác có thể có hành vi khác nhau.
+This lesson belongs to the **Errors and Retries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, focusing on Java persistence: concurrency control, resource limits, timeouts, retries, unknown commit outcomes, monitoring, and recovery. JDBC examples use PostgreSQL where specific SQLSTATE codes are shown; other DBMSs and libraries may behave differently.
 
-## 1. Khi độ trễ tăng, vì sao tải có thể khuếch đại?
+## 1. When Latency Rises, Why Can Load Amplify?
 
-Giả sử một service xử lý ổn định **100 yêu cầu/giây**. Một truy vấn thường mất **50 ms**, nên số công việc trung bình đang xử lý khoảng:
+Suppose a service steadily processes **100 requests/second**. A query normally takes **50 ms**, so average in-flight work is roughly:
 
 \[
-L = \lambda \times W = 100 \times 0{,}05 = 5
+L = \lambda \times W = 100 \times 0.05 = 5
 \]
 
-Đây là trực giác từ **định luật Little** trong một hệ thống ổn định: \(L\) là số công việc đang có, \(\lambda\) là thông lượng hoàn tất và \(W\) là thời gian trung bình của công việc. Khi thời gian tăng lên **500 ms**, cùng thông lượng đó có thể cần khoảng **50 lượt đồng thời**. Phép tính không phải dự báo chính xác khi hệ thống đã bão hòa, bỏ request hoặc mất ổn định.
+This is the intuition from **Little's Law** in a stable system: \(L\) is average concurrent work, \(\lambda\) is completion throughput, and \(W\) is average task duration. When duration climbs to **500 ms**, sustaining the same throughput requires around **50 concurrent operations**. The formula is not an exact predictor once a system saturates, drops requests, or becomes unstable.
 
 ~~~text
-Database chậm
+Database slows down
     |
     v
-Connection bị giữ lâu -> pool ít connection rảnh
+Connections held longer -> fewer idle connections in pool
     |
     v
-Request chờ -> timeout -> client và service thử lại
+Requests wait -> time out -> clients and services retry
     |
     v
-SQL/connection tăng, khóa và I/O tranh chấp nhiều hơn
+SQL/connections climb, locks and I/O contend more heavily
     |
-    +----------------------------> Database càng chậm
+    +----------------------------> Database slows down further
 ~~~
 
-Nếu pool của một instance chỉ chứa 12 connection, các request dư phải chờ. Khi nhiều service instance cùng retry, lượng truy vấn và số kết nối tổng có thể lớn hơn nhiều so với nhu cầu nghiệp vụ ban đầu.
+If an instance's pool holds only 12 connections, excess requests wait. When multiple service instances retry simultaneously, total queries and connections can far exceed original business demand.
 
-**Nguyên tắc:** lúc phụ thuộc suy yếu, phải giới hạn lượng việc mới gửi tới nó; chỉ retry khi vừa **đúng về nghiệp vụ** vừa **có ngân sách tài nguyên**.
+**Principle:** when a dependency degrades, cap new work sent to it; retry only when both **business-correct** and **within resource budgets**.
 
-## 2. Nhận diện đúng dạng lỗi
+## 2. Identifying Failure Modes Correctly
 
-| Hiện tượng | Có thể do | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution Direction |
 |---|---|---|
-| Query chậm | SQL thiếu chỉ mục, I/O, khóa, tranh chấp CPU | Phân tích kế hoạch truy vấn, giới hạn thời gian và đồng thời |
-| Pool acquisition timeout | Hết connection rảnh, leak, transaction dài | Quan sát active/idle/pending, giảm tải và sửa gốc |
-| Connection failure | DB restart, failover, socket stale, sự cố mạng | Loại connection hỏng; đánh giá an toàn trước retry |
-| Deadlock | Các transaction lấy khóa theo thứ tự xung đột | Rollback, có thể retry toàn transaction; thống nhất thứ tự khóa |
-| Serialization failure | Lịch giao dịch đồng thời không được DB chấp nhận | Retry toàn transaction trên dữ liệu mới |
-| Lỗi kiểm tra ràng buộc | UNIQUE, CHECK hoặc FOREIGN KEY | Thường báo lỗi nghiệp vụ, không retry nguyên xi |
-| COMMIT timeout/mất mạng | Phản hồi bị mất dù server có thể đã commit | Đối soát idempotency key, không ghi lại vô điều kiện |
+| Slow queries | Missing indexes, I/O, locks, CPU contention | Analyze query execution plans, cap duration and concurrency |
+| Pool acquisition timeout | Exhausted idle connections, leaks, long transactions | Monitor active/idle/pending, shed load, fix root cause |
+| Connection failure | DB restart, failover, stale sockets, network issues | Evict broken connections; evaluate safety before retrying |
+| Deadlock | Transactions acquiring locks in conflicting orders | Roll back, can retry entire transaction; standardize lock order |
+| Serialization failure | Concurrent schedule rejected by DB | Retry entire transaction on fresh data |
+| Constraint violation | UNIQUE, CHECK, or FOREIGN KEY | Usually return business error, do not retry verbatim |
+| COMMIT timeout/network drop | Response lost though server may have committed | Reconcile idempotency key, never rewrite unconditionally |
 
-Với PostgreSQL, **40001** thường là serialization failure, **40P01** là deadlock và nhóm **08xxx** phản ánh vấn đề kết nối. Đặc biệt, **08xxx không chứng minh COMMIT đã thất bại**. Cần phân loại thêm **giai đoạn xảy ra lỗi**: lúc mượn connection, chạy SQL, hay gửi COMMIT.
+In PostgreSQL, **40001** usually indicates serialization failure, **40P01** deadlock, and **08xxx** connection issues. Specifically, **08xxx does not prove COMMIT failed**. Also classify the **phase of failure**: borrowing a connection, executing SQL, or sending COMMIT.
 
-## 3. Cô lập lỗi là giới hạn những tài nguyên nào?
+## 3. Which Resources Does Fault Isolation Constrain?
 
-Cô lập lỗi (*fault isolation*) ngăn một nhóm công việc quá chậm tiêu thụ tất cả tài nguyên dùng chung. Những ngân sách cần xác định gồm:
+*Fault isolation* prevents a slow workload from consuming all shared resources. Budgets to define include:
 
-1. **Số thao tác DB đồng thời:** hạn mức riêng cho API đọc thường, API ghi quan trọng và báo cáo nền.
-2. **Số connection:** pool tối đa của mỗi instance và tổng ngân sách session toàn cụm.
-3. **Hàng đợi:** lượng request được phép chờ và thời gian chờ tối đa.
-4. **Thời gian:** deadline đầu cuối và timeout từng chặng.
-5. **Retry:** số lần thử lại, tổng thời gian và tỷ lệ lượt thử thêm so với request gốc.
-6. **Tác động nghiệp vụ:** thao tác tài chính cần tính đúng và idempotency, trong khi một số truy vấn danh mục có thể dùng cache trễ.
+1. **Concurrent DB operations:** separate quotas for routine read APIs, critical write APIs, and background reports.
+2. **Connection counts:** max pool per instance plus total cluster-wide session budget.
+3. **Queues:** maximum queued requests and maximum queue wait times.
+4. **Time:** end-to-end deadlines and per-hop timeouts.
+5. **Retries:** max attempts, total retry duration, and ratio of extra retries to original requests.
+6. **Business impact:** financial mutations require accuracy and idempotency, whereas catalog reads may fall back to stale caches.
 
-Một cơ chế không thay thế tất cả cơ chế còn lại. **Bulkhead** giới hạn từ đầu, **deadline** hạn chế thời gian, **circuit breaker** hạn chế gọi khi đã quan sát lỗi, còn **load shedding** chủ động từ chối phần việc vượt sức chứa.
+No single mechanism replaces the others. **Bulkheads** limit upfront, **deadlines** bound time, **circuit breakers** stop calling after observed errors, and **load shedding** proactively rejects excess work beyond capacity.
 
-## 4. Bulkhead: ngăn báo cáo nặng làm nghẽn đặt hàng
+## 4. Bulkheads: Stopping Heavy Reports from Starving Orders
 
-Giả sử cùng database nhận hai loại công việc: đặt hàng (ngắn, ưu tiên cao) và báo cáo (đọc nhiều, đôi khi chạy lâu). Nếu 20 báo cáo chiếm hết pool 20 connection, API đặt hàng cũng không thể mượn connection.
+Suppose one database serves two workloads: order placement (short, high-priority) and reporting (read-heavy, sometimes slow). If 20 reports occupy an entire 20-connection pool, the order API cannot borrow a connection either.
 
 ~~~text
                     Service
                        |
             +----------+----------+
             |                     |
-        Đặt hàng              Báo cáo
-    giới hạn 8 lượt        giới hạn 3 lượt
+         Orders                Reports
+       cap 8 concurrent      cap 3 concurrent
             |                     |
       Quota/pool A           Quota/pool B
             \                     /
              +--- PostgreSQL ----+
 ~~~
 
-**Bulkhead** là giới hạn đồng thời riêng cho nhóm công việc, chẳng hạn semaphore của Java hoặc tính năng bulkhead trong thư viện resilience. Khi hết quota, request mới bị từ chối nhanh hoặc chờ trong hàng đợi rất ngắn có giới hạn.
+A **bulkhead** is an isolated concurrency limit per workload—such as a Java semaphore or bulkhead feature in a resilience library. When quota is exhausted, new requests fail fast or wait in a tiny bounded queue.
 
-Hai pool riêng có thể cô lập **khả năng mượn connection**, nhưng **không tách CPU, I/O hay khóa** trên cùng database. Nếu cần tách tài nguyên sâu hơn, có thể cân nhắc replica chuyên đọc hoặc database/workload riêng, sau khi kiểm tra yêu cầu nhất quán.
+Separate pools isolate **connection borrowing**, yet **do not isolate CPU, I/O, or locks** on the same database. For deeper resource separation, consider dedicated read replicas or separate databases/workloads after verifying consistency needs.
 
-Với **N instance** và giới hạn mỗi instance **K**, tổng số request đồng thời có thể lên tới **N × K**. Không được coi semaphore trong một JVM là giới hạn toàn cụm.
+With **N instances** and per-instance limit **K**, total concurrency can reach **N × K**. Never mistake an in-JVM semaphore for a cluster-wide limit.
 
-## 5. Deadline, timeout và ngân sách end-to-end
+## 5. Deadlines, Timeouts, and End-to-End Budgets
 
-**Deadline** là thời điểm muộn nhất còn chấp nhận kết quả. **Timeout** là ngân sách dành cho một bước. Ví dụ API có deadline 1.500 ms:
+A **deadline** is the latest timestamp a result is still acceptable. A **timeout** is the budget for one step. Example API with a 1,500 ms deadline:
 
 ~~~text
-Tiếp nhận / xác thực           khoảng 100 ms
-Mượn connection                tối đa 300 ms
-Thực thi SQL                   tối đa 800 ms
-Xử lý kết quả / phản hồi       khoảng 100 ms
-Dự phòng + retry               phần thời gian còn lại
+Accept / authenticate          ~100 ms
+Borrow connection              max 300 ms
+Execute SQL                    max 800 ms
+Process result / respond       ~100 ms
+Reserve + retries              remaining time
 ~~~
 
-Đây là ngân sách minh họa, không phải các khoản luôn tiêu hết hay bảo đảm phối hợp tự động. Nếu bước đầu chạy lâu hơn dự kiến, bước sau phải căn cứ **thời gian còn lại**.
+This budget is illustrative, not a guarantee that steps use all of it or coordinate automatically. If an earlier step takes longer than expected, later steps must budget against **remaining time**.
 
-| Giới hạn | Vai trò | Điểm dễ nhầm |
+| Limit | Role | Common Misconception |
 |---|---|---|
-| HTTP/gRPC deadline | Toàn bộ vòng đời request và retries | Không tự động hủy mọi SQL đang chạy |
-| Pool connection timeout | Thời gian chờ mượn connection | Khác thời gian thực thi SQL |
-| Connect/login timeout | Thời gian mở phiên mới | Khác thời gian kết thúc transaction |
-| JDBC query timeout | Giới hạn cho Statement theo driver | Không bảo đảm cắt mọi đợi socket chính xác |
-| DB statement/lock timeout | Giới hạn công việc/chờ khóa phía DB | Có thể hủy transaction hoặc statement tùy DBMS |
-| Socket read timeout | Thời gian chờ phản hồi mạng | Có thể tạo kết quả ghi chưa rõ phía client |
+| HTTP/gRPC deadline | Full request lifecycle and retries | Does not automatically cancel all running SQL |
+| Pool connection timeout | Time spent waiting to borrow a connection | Distinct from SQL execution time |
+| Connect/login timeout | Time to establish a new session | Distinct from transaction completion time |
+| JDBC query timeout | Statement limit per driver | Does not guarantee cutting every socket wait cleanly |
+| DB statement/lock timeout | Server-side work/lock-wait limit | May abort transaction or statement depending on DBMS |
+| Socket read timeout | Time waiting for network response | Can leave write outcomes ambiguous on the client |
 
-**Timeout phía client không chứng minh database đã ngừng xử lý câu lệnh.** Với SELECT thuần đọc, có thể bỏ kết quả cũ và chạy lại nếu còn ngân sách. Với thao tác ghi hoặc COMMIT, phải biết chính sách idempotency và trạng thái nghiệp vụ.
+**Client-side timeouts do not prove the database stopped executing the statement.** For pure read `SELECT`s, you can discard old results and rerun if budget remains. For writes or `COMMIT`, follow idempotency policies and business state.
 
-Không **sleep** để backoff khi còn giữ connection hoặc transaction. Sau một lỗi an toàn để retry, trước hết phải dọn transaction, đóng tài nguyên rồi mới chờ.
+Never **sleep** for backoff while holding a connection or transaction. After a retry-eligible failure, clean up the transaction and close resources first before waiting.
 
-## 6. Connection pool có giới hạn, không phải bộ tăng tốc vô hạn
+## 6. Connection Pools Are Bounded, Not Infinite Accelerators
 
-Các tham số quan trọng của HikariCP thường gồm **maximumPoolSize**, **connectionTimeout**, **validationTimeout**, **maxLifetime**, **keepaliveTime** và **leakDetectionThreshold**.
+Key HikariCP parameters commonly include **maximumPoolSize**, **connectionTimeout**, **validationTimeout**, **maxLifetime**, **keepaliveTime**, and **leakDetectionThreshold**.
 
-Ví dụ tham khảo với Spring Boot/HikariCP:
+Reference Spring Boot/HikariCP example:
 
 ~~~properties
 spring.datasource.hikari.maximum-pool-size=12
@@ -123,109 +123,109 @@ spring.datasource.hikari.validation-timeout=250
 spring.datasource.hikari.max-lifetime=1500000
 ~~~
 
-Các giá trị thời gian HikariCP trên tính bằng **mili giây**. Những giá trị này chỉ minh họa cách đặt hạn mức; cấu hình thật phụ thuộc lượng request, thời gian giữ connection, số instance, DBMS và timeout mạng. Cần tuân thủ các giá trị tối thiểu/quan hệ ràng buộc trong phiên bản pool đang sử dụng.
+These HikariCP durations are in **milliseconds**. Values illustrate setting bounds; real settings depend on request volume, connection hold times, instance count, DBMS, and network timeouts. Observe minimum values and constraints in your pool version.
 
-Nếu có **20 instance**, mỗi pool tối đa **30 connection**, riêng ứng dụng có khả năng tạo **600 session** tới DB, chưa kể job, công cụ quản trị và replication. Khi DB thiếu CPU hoặc I/O, tăng pool có thể làm tải nặng hơn.
+If you run **20 instances**, each with a max pool of **30 connections**, the application alone can open **600 sessions** to the DB, excluding jobs, admin tools, and replication. When a DB lacks CPU or I/O, enlarging pools often increases load.
 
-Mượn và trả connection bằng **try-with-resources**. Giao dịch dài, quên close ResultSet/Connection hoặc gọi dịch vụ HTTP trong transaction có thể làm pool cạn, ngay cả khi database vẫn khỏe.
+Acquire and return connections via **try-with-resources**. Long transactions, forgotten `ResultSet`/`Connection` closes, or HTTP calls inside transactions can exhaust pools even when the database is healthy.
 
-## 7. Backpressure, queue hữu hạn và từ chối sớm
+## 7. Backpressure, Bounded Queues, and Fail Fast
 
-Khi database giảm năng lực, không thể nhận mọi request và cho xếp hàng vô hạn mà vẫn có độ trễ hữu hạn.
+When database capacity drops, you cannot accept every request into unbounded queues and maintain bounded latency.
 
-- **Backpressure:** upstream giảm tốc độ gửi việc khi downstream không theo kịp.
-- **Bounded queue:** hàng đợi có sức chứa và thời gian chờ tối đa.
-- **Admission control:** chỉ nhận công việc khi còn quota và đủ thời gian để hoàn thành.
-- **Load shedding:** từ chối bớt request ít ưu tiên hoặc không còn khả năng phục vụ đúng hạn.
+- **Backpressure:** upstream slows its dispatch rate when downstream cannot keep up.
+- **Bounded queue:** a queue with explicit capacity and wait-time limits.
+- **Admission control:** accept work only when quota and remaining time allow completion.
+- **Load shedding:** reject lower-priority requests or work that can no longer finish on time.
 
 ~~~text
-Request tới
+Incoming request
    |
-   +--> Đã quá deadline? --------> Từ chối/timeout
+   +--> Deadline already expired? ----> Reject/timeout
    |
-   +--> Hết quota bulkhead? -----> Từ chối nhanh
+   +--> Bulkhead quota exhausted? ----> Fail fast
    |
-   +--> Còn quota? -> Mượn connection trong timeout
-                          |
-                          v
-                    Thực thi SQL
-                          |
-                          v
-                 Đóng tài nguyên + trả quota
+   +--> Quota available? -> Borrow connection within timeout
+                                |
+                                v
+                           Execute SQL
+                                |
+                                v
+                      Close resources + release quota
 ~~~
 
-Nếu một request chỉ còn **200 ms** nhưng dự kiến chờ pool **800 ms**, việc cho nó thực thi sau khi hết hạn chỉ thêm tải vô ích. Trả **503 Service Unavailable** có thể phù hợp khi dependency đang quá tải; **429 Too Many Requests** thường dùng khi client vượt quota công bố. Nếu có **Retry-After**, giá trị cần có cơ sở; tránh khiến tất cả client retry đồng loạt.
+If a request has only **200 ms** left while expected pool wait is **800 ms**, letting it run after expiring adds useless load. Returning **503 Service Unavailable** can fit overloaded dependencies; **429 Too Many Requests** fits clients exceeding published quotas. When returning **Retry-After**, ground values carefully to avoid synchronized client retry waves.
 
-Hàng đợi bền vững cho job nền cần có dung lượng, retention, chính sách xử lý trùng và khả năng tăng/giảm tốc worker. Không dùng một queue trong RAM vô hạn làm nơi chứa việc khi DB chậm.
+Durable queues for background jobs also need capacity limits, retention, deduplication policies, and worker throttling. Never use an unbounded in-RAM queue to absorb work when the DB slows down.
 
-## 8. Circuit breaker: để phụ thuộc có cơ hội hồi phục
+## 8. Circuit Breakers: Giving Dependencies Room to Recover
 
-**Circuit breaker** quan sát lỗi/độ chậm và tạm thời từ chối gọi khi phụ thuộc không còn đáp ứng.
+A **circuit breaker** observes errors/slowness and temporarily rejects calls when a dependency stops responding properly.
 
 ~~~mermaid
 flowchart LR
-    A["CLOSED: gọi bình thường"] -->|"Lỗi/chậm vượt ngưỡng"| B["OPEN: từ chối nhanh"]
-    B -->|"Hết thời gian chờ"| C["HALF-OPEN: thăm dò ít lượt"]
-    C -->|"Kết quả tốt"| A
-    C -->|"Vẫn không ổn"| B
+    A["CLOSED: normal calls"] -->|"Errors/latency exceed threshold"| B["OPEN: fail fast"]
+    B -->|"Wait interval elapsed"| C["HALF-OPEN: limited probe calls"]
+    C -->|"Healthy results"| A
+    C -->|"Still unhealthy"| B
 ~~~
 
-- **Closed:** chấp nhận request và thu thập kết quả.
-- **Open:** fail fast, hạn chế tạo tải lên DB đang lỗi.
-- **Half-open:** cho một lượng nhỏ request thử xem DB đã phục hồi hay chưa.
+- **Closed:** admits requests and collects outcome stats.
+- **Open:** fails fast, reducing load on the impaired DB.
+- **Half-open:** lets a small sample through to check whether the DB recovered.
 
-Breaker không sửa query chậm, thiếu index hay thiếu connection. Nó cần cấu hình hợp lý về **cửa sổ thống kê**, số mẫu tối thiểu, lỗi/độ chậm được tính, khoảng open và số probe half-open.
+Breakers do not fix slow queries, missing indexes, or insufficient connections. Configure **measurement windows**, minimum sample counts, which errors/latencies count, open duration, and half-open probe counts sensibly.
 
-Đừng tính mọi lỗi nghiệp vụ như **UNIQUE violation** thành tín hiệu database hỏng. Lỗi serialization do workload tranh chấp cũng khác outage của network. Breaker nên đi cùng **bulkhead**: bulkhead chặn quá tải từ sớm, còn breaker phản ứng theo tín hiệu lỗi/độ chậm đã quan sát.
+Never count business errors like **UNIQUE violations** as signals of a broken database. Contention serialization errors also differ from network outages. Pair breakers with **bulkheads**: bulkheads stop overload upfront, while breakers react to observed failures/slowdowns.
 
-## 9. Retry vô tình nhân số truy vấn như thế nào?
+## 9. How Retries Accidentally Multiply Query Load
 
-Nếu ba tầng **HTTP client**, **application service** và **repository** đều tự thực hiện tối đa **3 attempts** (tính cả lần đầu), một request gốc có thể sinh tối đa:
+If **HTTP client**, **application service**, and **repository** each allow up to **3 attempts** (including initial attempt), one original request can generate up to:
 
 \[
 3 \times 3 \times 3 = 27
 \]
 
-lượt thao tác ở tầng thấp, chưa kể retry nội bộ của driver hoặc proxy. Khi database chậm, 27 lượt nỗ lực đó có thể chỉ làm mọi thứ chậm hơn.
+low-level attempts, excluding internal driver or proxy retries. When a database is slow, 27 attempts only make everything slower.
 
-Chính sách retry cần rõ:
+A retry policy must define clearly:
 
-1. **Một retry owner hoặc ngân sách chung:** tránh các tầng nhân chồng attempts.
-2. **Allowlist lỗi:** chỉ thử lại những lỗi có thể khôi phục và an toàn với nghiệp vụ.
-3. **Max attempts:** ví dụ tối đa 3 lượt, gồm cả lượt đầu.
-4. **Deadline tổng:** không bắt đầu lượt mới khi không còn thời gian hữu ích.
-5. **Backoff + jitter:** giảm các đợt retry đồng thời.
-6. **Retry budget:** giới hạn tổng số lượt thử thêm theo cửa sổ thời gian hoặc token, không để retry lấn át request mới.
-7. **Tôn trọng overload:** nếu bulkhead đã đầy hoặc circuit breaker open, thường nên từ chối thay vì retry ngay trong cùng tầng.
+1. **Single retry owner or shared budget:** prevent layers from multiplying attempts.
+2. **Error allowlist:** retry only errors that are recoverable and business-safe.
+3. **Max attempts:** e.g., at most 3 tries including the initial one.
+4. **Overall deadline:** never start a new attempt without useful time left.
+5. **Backoff + jitter:** dampen synchronized retry waves.
+6. **Retry budget:** cap total extra attempts per window or token bucket so retries do not starve new requests.
+7. **Respect overload signals:** if bulkheads are full or circuit breakers are open, generally reject rather than retrying at that same layer.
 
-Ví dụ backoff minh họa:
+Illustrative backoff example:
 
 ~~~text
-Attempt 1: thực thi ngay
-Nếu lỗi transient và còn ngân sách: ngẫu nhiên 0..50 ms
-Attempt 2: mở transaction mới / chạy lại công việc thích hợp
-Nếu vẫn lỗi và còn ngân sách: ngẫu nhiên 0..100 ms
-Attempt 3: lượt cuối, thất bại thì trả lỗi có ngữ cảnh
+Attempt 1: execute immediately
+If transient error and budget remains: random 0..50 ms
+Attempt 2: open fresh transaction / rerun appropriate work
+If still failing and budget remains: random 0..100 ms
+Attempt 3: final try; if failed, return contextual error
 ~~~
 
-**Backoff phải chạy ngoài transaction**, sau khi đã đóng connection/statement/result set của attempt trước. Retry budget cần dựa vào năng lực thực của kho dữ liệu; không có tỷ lệ “đúng với mọi ứng dụng”.
+**Backoff must execute outside transactions**, after closing the prior attempt's connection, statement, and result set. Retry budgets must align with actual data store capacity; no fixed ratio fits every application.
 
-### 9.1. Khi nào được retry?
+### 9.1. When Is Retrying Allowed?
 
-| Công việc | Hướng xử lý |
+| Workload | Handling |
 |---|---|
-| SELECT thuần đọc, chưa gửi kết quả một phần cho client | Có thể chạy lại truy vấn trên connection mới, trong deadline |
-| Transaction đã bị DB từ chối bằng **40001** | Retry **toàn bộ transaction**, kể cả các lần đọc và quyết định |
-| Deadlock đã được xác định (**40P01**) | Có thể retry toàn transaction; đồng thời sửa thứ tự khóa |
-| Query chậm do DB đang quá tải | Ưu tiên giới hạn concurrency, giảm tải và sửa truy vấn |
-| Vi phạm CHECK/UNIQUE ổn định | Thường trả lỗi nghiệp vụ |
-| INSERT/UPDATE hoặc COMMIT có kết quả chưa rõ | Đối soát idempotency key trước khi quyết định thực hiện lại |
+| Pure read SELECT, no partial result streamed to client yet | Can rerun query on fresh connection within deadline |
+| Transaction rejected by DB with **40001** | Retry **entire transaction**, including reads and decisions |
+| Confirmed deadlock (**40P01**) | Can retry entire transaction; also fix lock ordering |
+| Query slow due to overloaded DB | Prioritize concurrency limits, load shedding, and query tuning |
+| Deterministic CHECK/UNIQUE violation | Usually return business error |
+| INSERT/UPDATE or COMMIT with unknown outcome | Reconcile idempotency key before deciding to re-execute |
 
-Một SELECT gọi stored function có side effect hoặc API đã streaming ra một phần dữ liệu không thể coi là thao tác đọc thuần dễ retry.
+A SELECT calling a side-effecting stored function or an API that already streamed partial data cannot be treated as a trivially retryable pure read.
 
-## 10. Java JDBC: giới hạn truy vấn đồng thời bằng Semaphore
+## 10. Java JDBC: Limiting Concurrent Queries With a Semaphore
 
-Giả sử bảng **customers** có cột **id BIGINT PRIMARY KEY** và **name**. Đoạn Java 17 sau dùng **Semaphore** để cho tối đa tám thao tác đọc khách hàng đồng thời trên một instance. Lượt thứ chín bị từ chối trước khi mượn connection.
+Suppose table **customers** has **id BIGINT PRIMARY KEY** and **name**. The Java 17 snippet below uses a **Semaphore** to allow at most eight concurrent customer reads per instance. The ninth attempt is rejected before borrowing a connection.
 
 ~~~java
 import java.sql.Connection;
@@ -247,11 +247,11 @@ public final class CustomerReadGateway {
     public Optional<CustomerView> findById(long customerId)
             throws SQLException {
         if (customerId <= 0) {
-            throw new IllegalArgumentException("customerId phải dương");
+            throw new IllegalArgumentException("customerId must be positive");
         }
         if (!permits.tryAcquire()) {
             throw new DatabaseBusyException(
-                    "Không còn quota truy vấn khách hàng");
+                    "Customer query quota exhausted");
         }
 
         try {
@@ -260,7 +260,7 @@ public final class CustomerReadGateway {
                  PreparedStatement stmt =
                          connection.prepareStatement(sql)) {
                 stmt.setLong(1, customerId);
-                stmt.setQueryTimeout(1); // giây; hành vi tùy driver
+                stmt.setQueryTimeout(1); // seconds; driver-dependent behavior
 
                 try (ResultSet rows = stmt.executeQuery()) {
                     if (!rows.next()) {
@@ -271,7 +271,7 @@ public final class CustomerReadGateway {
                 }
             }
         } finally {
-            // JDBC đã đóng hoặc đã ném exception trước khi trả permit.
+            // JDBC closed or threw before releasing the permit.
             permits.release();
         }
     }
@@ -287,36 +287,36 @@ public final class CustomerReadGateway {
 }
 ~~~
 
-Điểm cần hiểu:
+Points to understand:
 
-- **tryAcquire()** không chờ lâu và giúp từ chối sớm khi hết quota.
-- Connection, PreparedStatement và ResultSet được đóng trong try-with-resources; **finally** luôn trả permit.
-- **PreparedStatement** bind tham số an toàn; không ghép chuỗi SQL với dữ liệu người dùng.
-- **setQueryTimeout(1)** không thay thế pool timeout, socket timeout hoặc deadline HTTP.
-- Giới hạn tám lượt chỉ có hiệu lực **trong một JVM**. Mười instance vẫn có thể tạo tối đa 80 lượt đọc thuộc nhóm này, ngoài workload khác.
-- Nếu dùng cùng pool cho cả đọc và ghi, semaphore không tự dành slot DB cố định cho ghi; các quota và pool phải được thiết kế chung.
+- **tryAcquire()** avoids long waits and fails fast when quota is exhausted.
+- Connection, PreparedStatement, and ResultSet close inside try-with-resources; **finally** always releases the permit.
+- **PreparedStatement** binds parameters safely without concatenating user data into SQL.
+- **setQueryTimeout(1)** does not replace pool timeouts, socket timeouts, or HTTP deadlines.
+- The eight-permit cap applies **within one JVM**. Ten instances can still issue up to 80 concurrent reads in this group, plus other workloads.
+- If sharing one pool for reads and writes, a semaphore alone does not reserve fixed DB slots for writes; design quotas and pools together.
 
-Gateway chỉ minh họa **một attempt**. Vòng retry nếu cần nên đặt ở lớp sở hữu chính sách retry, với phân loại lỗi, deadline và ngân sách tổng. **DatabaseBusyException** do bulkhead đầy thường nên được ánh xạ thành lỗi quá tải ngay, tránh retry tức thời khiến quá tải nặng hơn.
+The gateway illustrates **one attempt**. Any retry loop should sit in the layer owning the retry policy, with error classification, deadlines, and overall budgets. **DatabaseBusyException** from a full bulkhead should usually map to an overload error promptly rather than triggering immediate retries that worsen congestion.
 
-## 11. Lỗi SQL và lỗi nghiệp vụ cần biên xử lý khác nhau
+## 11. SQL Errors and Business Errors Need Different Handling Boundaries
 
-Một adapter persistence có thể chuẩn hóa lỗi thành nhóm do ứng dụng định nghĩa:
+A persistence adapter can normalize errors into application-defined categories:
 
-| Nhóm ứng dụng | Ý nghĩa | Tầng phía trên xử lý |
+| Application Group | Meaning | Upper Layer Handling |
 |---|---|---|
-| **DEPENDENCY_OVERLOADED** | Bulkhead/pool hết ngân sách | Trả lỗi tạm thời hoặc giảm cấp |
-| **DEPENDENCY_UNAVAILABLE** | Connection/database chưa sẵn sàng | Circuit breaker, chờ phục hồi có giới hạn |
-| **TRANSACTION_CONFLICT** | DBMS đã hủy transaction có thể retry | Retry toàn transaction khi an toàn |
-| **BUSINESS_CONSTRAINT** | Dữ liệu/ràng buộc nghiệp vụ không hợp lệ | Trả lỗi 4xx phù hợp, không retry mù quáng |
-| **UNKNOWN_COMMIT_OUTCOME** | Không biết giao dịch ghi đã commit chưa | Đối soát operation ID |
+| **DEPENDENCY_OVERLOADED** | Bulkhead/pool budget exhausted | Return transient error or degrade |
+| **DEPENDENCY_UNAVAILABLE** | Connection/database unavailable | Circuit breaker, bounded wait for recovery |
+| **TRANSACTION_CONFLICT** | DBMS aborted transaction and may be retryable | Retry entire transaction if safe |
+| **BUSINESS_CONSTRAINT** | Invalid business data/constraint | Return appropriate 4xx, do not retry blindly |
+| **UNKNOWN_COMMIT_OUTCOME** | Unsure whether write transaction committed | Reconcile operation ID |
 
-Các tên nhóm là **quy ước minh họa**, không phải mã SQLSTATE chuẩn. Việc ánh xạ phải dựa trên SQLSTATE, mã vendor, loại transaction và **vị trí xảy ra lỗi**. Không nên bắt mọi **SQLException** rồi coi đó là lỗi có thể retry.
+Group names are **illustrative conventions**, not standard SQLSTATE codes. Mapping must examine SQLSTATE, vendor codes, transaction type, and **failure stage**. Never catch all **SQLException**s and treat them as retryable.
 
-Một API bị giới hạn quota client thường trả **429**. Khi dependency tạm thời quá tải, **503** có thể phù hợp. **504** thường do gateway/proxy đợi upstream quá hạn; mã cụ thể phụ thuộc hợp đồng của hệ thống. Với COMMIT chưa rõ, không trả “giao dịch thất bại” khi chưa có chứng cứ, mà cung cấp **operation_id** để đối soát.
+An API hitting client quota limits typically returns **429**. When a dependency is temporarily overloaded, **503** may fit. **504** usually indicates a gateway/proxy timing out waiting on upstream; exact status codes depend on system contracts. For unknown COMMIT, never return "transaction failed" without evidence; provide the **operation_id** for reconciliation.
 
-## 12. COMMIT chưa rõ: trường hợp không được thử lại ghi vô điều kiện
+## 12. Unknown COMMIT: Never Retry Writes Unconditionally
 
-Giả sử Java chuyển 100.000 đồng giữa hai tài khoản trong một transaction:
+Suppose Java transfers 100,000 VND between two accounts in one transaction:
 
 ~~~text
 BEGIN
@@ -326,56 +326,56 @@ INSERT INTO transfers(operation_id, ...) VALUES ('PAY-001', ...);
 COMMIT
 ~~~
 
-Database có thể **đã commit**, sau đó kết nối bị mất trước khi Java nhận phản hồi. Nếu client thấy timeout rồi gửi lại bằng **operation_id mới**, người dùng có thể bị trừ tiền hai lần.
+The database may have **committed**, and then the connection dropped before Java received the response. If the client sees a timeout and resends with a **new operation_id**, the user can be debited twice.
 
-Quy trình an toàn cần:
+Safe handling requires:
 
-1. **operation_id/idempotency key ổn định** cho cùng một nghiệp vụ.
-2. Ràng buộc **UNIQUE** và lưu operation_id **trong cùng transaction** với thay đổi dữ liệu.
-3. Sau lỗi COMMIT không rõ, đối soát trên nguồn dữ liệu có thẩm quyền, kiểm tra kết quả và dữ liệu khớp.
-4. Nếu operation_id tồn tại với dữ liệu đúng, trả kết quả trước đó; nếu khác dữ liệu, báo xung đột.
-5. Nếu chưa thấy bản ghi nhưng transaction cũ có thể còn chạy hoặc replica trễ, không kết luận ngay chưa commit; cần giao thức đồng bộ/đối soát phù hợp.
+1. **Stable operation_id/idempotency key** for the same business action.
+2. **UNIQUE** constraint and saving `operation_id` **in the same transaction** as data mutations.
+3. After an unknown COMMIT error, reconcile against an authoritative source, checking outcome and matching data.
+4. If `operation_id` exists with matching data, return the prior result; if data differs, report conflict.
+5. If no row appears yet while the old transaction might still be running or a replica lags, do not immediately assume non-commit; use proper synchronization/reconciliation protocols.
 
-**Rollback sau lỗi kết nối không thể hoàn tác một COMMIT đã thật sự hoàn tất.** Chạy lại toàn transaction chỉ phù hợp khi DBMS xác nhận lần trước bị hủy, ví dụ serialization failure, và nghiệp vụ được thiết kế idempotent.
+**Rollback after a connection error cannot undo an already-completed COMMIT.** Re-running an entire transaction applies only when the DBMS confirms the prior attempt aborted (e.g., serialization failure) and the workflow is idempotent.
 
-Gửi email, gọi cổng thanh toán hay publish message trong một attempt có thể retry sẽ tạo side effect trùng. Có thể dùng **transactional outbox**: lưu ý định gửi trong cùng giao dịch, một worker sau commit xử lý, phía nhận vẫn cần khả năng idempotent.
+Sending emails, calling payment gateways, or publishing messages inside a retryable attempt creates duplicate side effects. Use a **transactional outbox**: persist the intent to send inside the same transaction, let a post-commit worker dispatch, and keep receivers idempotent.
 
-## 13. Graceful degradation và tránh cache stampede
+## 13. Graceful Degradation and Avoiding Cache Stampedes
 
-Khi database chậm, một số chức năng **đọc** có thể giảm cấp mà vẫn đáp ứng hợp đồng dữ liệu:
+When the database is slow, certain **read** features can degrade while respecting data contracts:
 
-| Chức năng | Có thể giảm cấp thế nào? | Giới hạn cần công bố |
+| Feature | How to Degrade | Limit to Disclose |
 |---|---|---|
-| Danh mục sản phẩm | Trả cache hợp lệ hoặc dữ liệu stale có kiểm soát | Thời gian tối đa được phép trễ |
-| Dashboard thống kê | Trả snapshot gần nhất | Hiển thị thời điểm dữ liệu |
-| Báo cáo nền | Hoãn tác vụ qua queue bền vững có giới hạn | Chỉ báo “đang xử lý”, không báo hoàn tất |
-| Kiểm tra số dư để chuyển tiền | Không dùng cache cũ để quyết định cho phép ghi | Cần nguồn có thẩm quyền và transaction |
-| Tạo đơn hàng | Từ chối có kiểm soát hoặc nhận xử lý bất đồng bộ nếu giao thức hỗ trợ | Không nói đã tạo đơn khi chưa commit |
+| Product catalog | Return valid cache or controlled stale data | Maximum allowed staleness |
+| Analytics dashboard | Return latest snapshot | Display data timestamp |
+| Background report | Defer via bounded durable queue | Report "processing" only, never completed |
+| Balance check for transfers | Never use stale cache to authorize writes | Require authoritative source and transaction |
+| Order creation | Controlled rejection or async acceptance if protocol supports | Never claim order created before commit |
 
-**Fallback không được bịa dữ liệu thành công.** Trả danh sách rỗng thay cho lỗi DB timeout có thể khiến ứng dụng tưởng rằng thật sự không có bản ghi và đưa ra quyết định sai.
+**Fallbacks must never fabricate successful data.** Returning an empty list instead of a DB timeout error can trick the app into thinking no records exist and making wrong decisions.
 
-Cache cũng có thể gây **cache stampede**: khi nhiều khóa đồng loạt hết hạn, hàng nghìn request quay về DB. Có thể kết hợp TTL có jitter, single-flight per key, giới hạn số lượt refresh và stale-while-revalidate khi hợp đồng cho phép.
+Caches can also cause a **cache stampede**: when many keys expire together, thousands of requests hit the DB at once. Combine jittered TTLs, per-key single-flight, bounded refresh concurrency, and stale-while-revalidate when contracts allow.
 
-## 14. Quan sát để phát hiện khuếch đại tải sớm
+## 14. Observability to Detect Load Amplification Early
 
-Các metric cần theo dõi không chỉ là số HTTP 5xx:
+Metrics to track go beyond HTTP 5xx counts:
 
-| Metric gợi ý | Tín hiệu |
+| Suggested Metric | Signal |
 |---|---|
-| **db_query_duration_p95/p99** | Tail latency truy vấn tăng |
-| **db_pool_active / idle / pending** | Pool gần cạn và hàng đợi lớn |
-| **db_pool_acquire_duration** | Thời gian mượn connection tăng |
-| **bulkhead_rejected_total** | Số lượt bị từ chối sớm |
+| **db_query_duration_p95/p99** | Rising query tail latency |
+| **db_pool_active / idle / pending** | Pool nearing exhaustion and growing wait queue |
+| **db_pool_acquire_duration** | Rising connection acquisition times |
+| **bulkhead_rejected_total** | Early rejections |
 | **circuit_breaker_state** | Breaker open/half-open/closed |
-| **db_retry_attempts_total** | Số nỗ lực SQL, gồm lượt thử thêm |
-| **db_retry_exhausted_total** | Request hết ngân sách retry |
-| **db_timeout_total{stage}** | Phân loại pool, query, lock, socket, request |
-| **transaction_duration** | Transaction giữ connection/khóa quá lâu |
-| **commit_outcome_unknown_total** | Các nghiệp vụ cần đối soát |
+| **db_retry_attempts_total** | SQL attempts, including retries |
+| **db_retry_exhausted_total** | Requests exhausting retry budget |
+| **db_timeout_total{stage}** | Breakdown by pool, query, lock, socket, request |
+| **transaction_duration** | Transactions holding connections/locks too long |
+| **commit_outcome_unknown_total** | Operations requiring reconciliation |
 
-Đây là **tên metric gợi ý**, không phải mặc định của mọi thư viện. Không đưa mỗi customer_id hay SQL có tham số nhạy cảm vào metric label vì vừa tạo cardinality lớn vừa có thể làm lộ dữ liệu.
+These are **suggested metric names**, not universal library defaults. Never put per-customer IDs or SQL containing sensitive parameters into metric labels, as that creates high cardinality and leaks data.
 
-PostgreSQL có các truy vấn chẩn đoán hữu ích:
+PostgreSQL provides helpful diagnostic queries:
 
 ~~~sql
 SELECT state, COUNT(*) AS sessions
@@ -396,80 +396,80 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ~~~
 
-**xact_rollback** không chỉ đếm serialization failure. Để đo đúng retry storm, cần ghi lỗi SQLSTATE và số lần retry tại ứng dụng. Quyền xem các session và mức chi tiết thống kê phụ thuộc quyền truy cập/phiên bản PostgreSQL.
+**xact_rollback** does not count only serialization failures. To measure retry storms accurately, record SQLSTATEs and retry counts in the application. Visibility of sessions and statistic granularity depend on PostgreSQL privileges and version.
 
-### Khi điều tra sự cố
+### During Incident Investigation
 
-Xem thời điểm nào tăng trước: query p99, lock wait, I/O, pool pending hay retry attempts. Kiểm tra xem job nền, báo cáo dài hoặc connection leak có chiếm pool không. Nếu chỉ tăng timeout và maximumPoolSize mà không xác định nút thắt, hệ thống có thể cho **nhiều request hơn nằm chờ lâu hơn** rồi mới thất bại.
+Check which rose first: query p99, lock waits, I/O, pool pending, or retry attempts. Check whether background jobs, long reports, or connection leaks are monopolizing the pool. Simply raising timeouts and `maximumPoolSize` without finding the bottleneck can make **more requests wait longer** before failing anyway.
 
-## 15. Kiểm thử tình huống xuống cấp
+## 15. Testing Degraded Scenarios
 
-Thử các kịch bản sau trong **staging tách biệt, dữ liệu giả**, với tải đại diện:
+Run these scenarios in **isolated staging with synthetic data** under representative load:
 
-1. Tăng độ trễ SQL từ 50 ms lên 500 ms; xác nhận số công việc in-flight và độ dài hàng đợi vẫn bị giới hạn.
-2. Chạy báo cáo dài cùng API ghi; xác nhận báo cáo không chiếm hết tài nguyên của chức năng ưu tiên.
-3. Cho database tạm thời từ chối connection mới; xác nhận breaker/load shedding không tạo cơn bão kết nối khi DB phục hồi.
-4. Gây tranh chấp tạo 40001/40P01; kiểm tra chỉ retry **toàn transaction**, hữu hạn, với backoff.
-5. Mô phỏng mất phản hồi COMMIT ở môi trường test; xác nhận operation_id ngăn ghi nghiệp vụ trùng.
-6. Làm nhiều cache key hết hạn; kiểm tra không có stampede gây đột biến request tới DB.
-7. Giữ connection lâu có kiểm soát; kiểm tra pool acquire timeout, metric và cách hệ thống từ chối sớm.
+1. Increase SQL latency from 50 ms to 500 ms; verify in-flight work and queue lengths remain bounded.
+2. Run heavy reports alongside write APIs; verify reports cannot starve priority functionality.
+3. Have the database temporarily refuse new connections; verify breakers/load shedding prevent connection storms on recovery.
+4. Trigger contention producing 40001/40P01; verify bounded **full-transaction** retries with backoff only.
+5. Simulate lost COMMIT responses in test; verify `operation_id` prevents duplicate business writes.
+6. Expire many cache keys together; verify no stampede spikes DB requests.
+7. Hold connections open under controlled conditions; verify pool acquire timeouts, metrics, and fast rejection.
 
-**Tiêu chí đạt:** không sai bất biến nghiệp vụ, không có queue vô hạn, số lượt retry trong ngân sách, latency p95/p99 và lượng request bị từ chối được quan sát, dịch vụ phục hồi sau khi DB trở lại bình thường. Không cần ép tất cả request đều thành công nếu điều đó gây sập hệ thống.
+**Pass criteria:** no business invariant broken, no unbounded queues, retries within budget, p95/p99 latency and rejections observable, and service recovers once the DB normalizes. Do not force every request to succeed if doing so crashes the system.
 
-## 16. Sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Retry mọi SQLException | Lặp lỗi nghiệp vụ và tăng tải | Phân loại theo DBMS, nghiệp vụ và giai đoạn lỗi |
-| Nhiều tầng retry độc lập | Số attempts nhân lên | Một retry owner/ngân sách chung |
-| Tăng pool vô hạn | Thêm session và tranh chấp DB | Giới hạn theo tổng workload toàn cụm |
-| Hàng đợi không giới hạn | Memory/thread bị giữ, nhiều request quá deadline | Bounded queue và load shedding |
-| Sleep trong transaction | Giữ connection/khóa không cần thiết | Dọn connection trước backoff |
-| Chỉ tăng timeout | Request chờ lâu, pool cạn nặng hơn | Phân tích nút thắt và đặt deadline |
-| Tính UNIQUE violation vào circuit breaker | Từ chối sai khi DB vẫn khỏe | Chọn tín hiệu đúng phản ánh phụ thuộc |
-| Semaphore per-instance được coi là quota toàn cụm | Tổng tải vẫn vượt năng lực DB | Tính theo số instance và các workload |
-| Trả cache cũ để quyết định chuyển tiền | Vi phạm tính đúng | Dùng transaction/nguồn có thẩm quyền |
-| Retry sau COMMIT timeout | Có thể thực hiện nghiệp vụ hai lần | Idempotency và đối soát |
-| Không đo retry attempts | Che giấu tải nhân đôi | Theo dõi attempts/request và retry budget |
+| Retrying every SQLException | Loops business errors and amplifies load | Classify by DBMS, business semantics, and failure stage |
+| Multiple independent retry layers | Attempts multiply exponentially | Single retry owner / shared budget |
+| Increasing pool size unboundedly | Adds DB sessions and contention | Size against total cluster-wide DB workload |
+| Unbounded queues | Memory/threads pinned, expired requests pile up | Bounded queues and load shedding |
+| Sleeping inside transactions | Holds connections/locks needlessly | Clean up connections before backoff |
+| Only increasing timeouts | Requests wait longer, pools exhaust faster | Diagnose bottlenecks and set deadlines |
+| Counting UNIQUE violations in circuit breakers | Falsely trips when DB is healthy | Choose signals genuinely reflecting dependency health |
+| Treating per-instance semaphore as global quota | Aggregate load still exceeds DB capacity | Account for instance count and all workloads |
+| Using stale cache for transfer decisions | Breaks correctness | Use transactions/authoritative sources |
+| Retrying after COMMIT timeout | Can execute business logic twice | Idempotency and reconciliation |
+| Not measuring retry attempts | Hides doubled load | Track attempts/request and retry budgets |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1.** API nhận ổn định 80 request/giây, thời gian trung bình tăng từ 0,05 s lên 0,4 s. Số công việc in-flight xấp xỉ thay đổi ra sao?
+**Exercise 1.** An API receives a steady 80 requests/second while average duration increases from 0.05 s to 0.4 s. Roughly how does in-flight concurrency change?
 
-*Gợi ý:* từ khoảng \(80 \times 0{,}05 = 4\) lên \(80 \times 0{,}4 = 32\), trong giả định hệ thống ổn định.
+*Hint:* from about \(80 \times 0.05 = 4\) to \(80 \times 0.4 = 32\), assuming system stability.
 
-**Bài 2.** Ba tầng cùng retry tối đa ba attempts. Một request có thể gây bao nhiêu lượt ở tầng cuối?
+**Exercise 2.** Three layers each retry up to three attempts. How many calls can one request generate at the bottom layer?
 
-*Gợi ý:* \(3^3=27\). Cần chọn retry owner/ngân sách tổng.
+*Hint:* \(3^3=27\). Designate one retry owner and overall budget.
 
-**Bài 3.** Pool có 20 connection, 20 báo cáo dài chiếm hết. API thanh toán không mượn được connection. Nêu hai phương án cô lập.
+**Exercise 3.** A pool has 20 connections and 20 long reports consume all of them. The payment API cannot borrow a connection. Name two isolation strategies.
 
-*Gợi ý:* bulkhead/quota riêng cho report và pool/workload phân tách có tổng ngân sách DB hợp lý; đồng thời tối ưu/timeout báo cáo.
+*Hint:* separate bulkheads/quotas for reports and separate pools/workloads within a sane total DB session budget; also optimize and timeout reports.
 
-**Bài 4.** Circuit breaker mở vì ứng dụng nhận nhiều lỗi UNIQUE do input trùng. Có hợp lý không?
+**Exercise 4.** A circuit breaker opens because the app receives many UNIQUE errors from duplicate inputs. Is this reasonable?
 
-*Gợi ý:* không nên xem lỗi ràng buộc nghiệp vụ là bằng chứng DB hỏng.
+*Hint:* no, business constraint violations should not be treated as proof of DB failure.
 
-**Bài 5.** SQLSTATE 40001 xuất hiện ở COMMIT. Có thể retry riêng INSERT cuối cùng không?
+**Exercise 5.** SQLSTATE 40001 occurs at COMMIT. Can you retry only the final INSERT?
 
-*Gợi ý:* phải retry từ đầu transaction, gồm những lần đọc/kiểm tra tạo quyết định.
+*Hint:* you must retry from the start of the transaction, including the reads and checks behind the decision.
 
-**Bài 6.** Mạng ngắt sau khi gửi COMMIT chuyển tiền. Client định thử lại với operation_id mới. Vấn đề gì?
+**Exercise 6.** Network drops after sending transfer COMMIT. The client plans to retry with a new `operation_id`. What is the issue?
 
-*Gợi ý:* commit cũ có thể đã thành công; cần đối soát bằng operation_id cũ.
+*Hint:* the old commit may have succeeded; reconcile using the original `operation_id`.
 
-**Bài 7.** Có cache danh mục sản phẩm trễ hai phút và cache số dư trễ hai phút. Trường hợp nào có thể dùng để giảm tải?
+**Exercise 7.** You have a two-minute-stale product catalog cache and a two-minute-stale balance cache. Which can be used to shed load?
 
-*Gợi ý:* danh mục nếu hợp đồng cho phép stale; không dùng số dư cũ làm căn cứ cho phép chuyển tiền.
+*Hint:* catalog if the contract permits stale reads; never use stale balances to authorize funds transfers.
 
-**Bài 8.** HTTP 200 vẫn gần 100%, nhưng số attempts/request tăng lên 2,5 và p99 tăng mạnh. Có thể xem hệ thống vẫn khỏe không?
+**Exercise 8.** HTTP 200 stays near 100%, yet attempts/request rose to 2.5 and p99 jumped sharply. Can the system be considered healthy?
 
-*Gợi ý:* không; đây là dấu hiệu khuếch đại tải và tài nguyên đang tiến gần giới hạn, cần tìm nguyên nhân và giảm retry.
+*Hint:* no; this signals load amplification and resources nearing limits—find the root cause and curb retries.
 
-## 18. Ghi nhớ và áp dụng
+## 18. Remember and Apply
 
-Khi kho dữ liệu chậm, hãy **giới hạn công việc mới**, giữ hàng đợi hữu hạn và bảo vệ tài nguyên bằng **bulkhead, deadline, load shedding và circuit breaker**. Retry có ích cho lỗi thật sự tạm thời nhưng phải có **ngân sách, backoff, jitter và một ranh giới retry rõ ràng**. Ngay cả những request cuối cùng thành công cũng có thể gây tải nhân lên nếu phía dưới phải chạy SQL nhiều lần.
+When a data store slows down, **throttle new work**, keep queues bounded, and protect resources with **bulkheads, deadlines, load shedding, and circuit breakers**. Retries help genuinely transient failures, yet require **budgets, backoff, jitter, and one clear retry boundary**. Even requests that eventually succeed can multiply load if lower layers execute SQL repeatedly.
 
-Trong tầng persistence Java, đóng tài nguyên đúng cách, giữ transaction ngắn và phân loại lỗi theo DBMS. Với transaction đã bị hủy, retry **toàn bộ nghiệp vụ** khi an toàn; với kết quả COMMIT chưa rõ, **đối soát idempotency key** trước khi quyết định thực hiện lại. Dùng cache hoặc kết quả stale chỉ khi hợp đồng dữ liệu cho phép.
+In the Java persistence layer, close resources properly, keep transactions short, and classify errors by DBMS. For aborted transactions, retry the **entire business unit** when safe; for unknown COMMIT outcomes, **reconcile the idempotency key** before deciding to re-run. Use caches or stale results only when data contracts allow.
 
-Một hệ thống biết từ chối sớm những công việc không thể hoàn tất và tự giảm tải khi DB yếu thường phục hồi ổn định hơn hệ thống cố nhận mọi request rồi retry liên tục.
+A system that sheds unfinishable work early and throttles itself when the DB weakens recovers far more steadily than one that accepts everything and retries relentlessly.

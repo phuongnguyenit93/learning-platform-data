@@ -1,125 +1,125 @@
-# Chọn dữ liệu kiểm thử và dọn trạng thái sau mỗi ca
+# Choosing Test Data and Cleaning Up State After Each Case
 
-Một ca kiểm thử tích hợp Spring Web Flow có thể vượt qua khi chạy riêng nhưng thất bại trong cả bộ test. Nguyên nhân thường nằm ở trạng thái dùng chung: bản nháp còn trong database, flow execution còn trong session, cookie đăng nhập được tái sử dụng hoặc stub dịch vụ vẫn giữ cấu hình lỗi của ca trước.
+A Spring Web Flow integration test case can pass in isolation yet fail when run as part of the full suite. The cause usually lies in shared state: leftover drafts in the database, lingering flow executions in the session, reused login cookies, or service stubs holding failure settings from a prior case.
 
-Trong chương **Kiểm thử tích hợp** của module **SPRING_WEB_FLOW**, bài này trình bày cách chọn dữ liệu có ý nghĩa và quản lý toàn bộ vòng đời của nó. Mục tiêu là kiểm tra hành trình qua state, event, transition và subflow với form binding, validation, scope và phiên thực tế, đồng thời giữ cho mỗi ca độc lập và có thể chạy lại.
+Within the **Integration Testing** chapter of the **SPRING_WEB_FLOW** module, this lesson presents how to select meaningful data and manage its entire lifecycle. The goal is to test journeys across states, events, transitions, and subflows with realistic form binding, validation, scopes, and sessions while keeping every test case independent and repeatable.
 
-## 1. Bắt đầu bằng phạm vi trạng thái, không chỉ bằng một bản ghi
+## 1. Start with State Scope, Not Just a Single Record
 
-Một hành trình nhập và xác nhận đơn có thể chạm tới nhiều nơi lưu trạng thái:
+An order entry and confirmation journey can touch many stateful stores:
 
-| Nơi giữ trạng thái | Ví dụ | Hướng cô lập và dọn |
+| State Store | Example | Isolation and Cleanup Approach |
 | --- | --- | --- |
-| Database | Tài khoản, bản nháp, đơn, chi tiết đơn | Tạo dữ liệu thuộc riêng ca test; xóa theo quan hệ sở hữu |
-| HTTP session | Đăng nhập và repository flow theo cấu hình | Session mới cho mỗi ca; vô hiệu hóa session khi kết thúc |
-| Flow execution | Flow scope, view scope, snapshot | Không dùng lại execution key giữa các ca |
-| Conversation/subflow | Dữ liệu chia sẻ qua hành trình cha/con | Tạo execution mới, kiểm tra output và vòng đời tương ứng |
-| Client | Cookie, local storage, URL execution cũ | Client hoặc browser context mới; bỏ dữ liệu phiên cũ |
-| Cache hoặc singleton có trạng thái | Kết quả tồn kho, giá, bộ đếm | Dùng khóa riêng hoặc reset đúng vùng mà test sở hữu |
-| Stub/mock dịch vụ ngoài | Kịch bản timeout, lịch sử request | Xóa kịch bản và lịch sử theo phạm vi riêng của ca |
-| Tác vụ nền, message, tệp | Outbox, email giả, file upload | Định danh riêng; chờ kết thúc hoặc hủy có kiểm soát rồi dọn |
+| Database | Accounts, drafts, orders, order lines | Create per-case owned data; delete along ownership relations |
+| HTTP session | Login and configured flow repository | Fresh session per case; invalidate session when finished |
+| Flow execution | Flow scope, view scope, snapshots | Never reuse execution keys across cases |
+| Conversation/subflow | Shared data across parent/child journeys | Create new executions; check outputs and corresponding lifecycles |
+| Client | Cookies, local storage, old execution URLs | Fresh client or browser context; discard stale session data |
+| Stateful cache or singleton | Inventory, pricing, counters | Use distinct keys or reset only the test's own slice |
+| External service stub/mock | Timeout scripts, request history | Clear scripts and history scoped to the case |
+| Background jobs, messages, files | Outbox, fake emails, file uploads | Distinct IDs; wait for completion or controlled cancel then clean up |
 
-Xóa bản nháp trong database không làm biến mất DTO đang được giữ trong `flowScope`. Ngược lại, kết thúc flow không xóa đơn hàng đã được commit. Hai loại trạng thái cần được quản lý riêng.
+Deleting a draft in the database does not make the DTO held in `flowScope` vanish. Conversely, ending a flow does not delete a committed order. Both kinds of state must be managed separately.
 
-Với cấu hình repository dựa trên phiên thông thường, execution được gắn với phiên người dùng; các giới hạn execution và snapshot cũng có thể ảnh hưởng đến test tạo nhiều flow. Cần đối chiếu cấu hình thật thay vì giả định mọi repository có cùng cơ chế lưu trữ. Xem phần Flow Execution Repository trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+With typical session-based repository configs, executions attach to the user session; execution and snapshot limits can also affect tests spawning multiple flows. Check your real config instead of assuming every repository shares the same storage mechanics. See the Flow Execution Repository section in [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-## 2. Chọn dữ liệu tối thiểu nhưng đủ chứng minh hành vi
+## 2. Choose Minimal Data Sufficient to Prove Behavior
 
-Một fixture tốt chứa đúng những dữ liệu cần để đi qua nhánh đang kiểm tra. Không cần nạp cả một bản sao lớn của dữ liệu vận hành chỉ để kiểm tra nút xác nhận.
+A good fixture contains just enough data to walk the branch under test. You do not need to load a giant copy of production data merely to test a confirm button.
 
-Ví dụ, với flow đặt hàng, dữ liệu có thể gồm:
+For instance, for an ordering flow, data might include:
 
-- Một tài khoản sở hữu bản nháp.
-- Một bản nháp có số lượng và trạng thái xác định.
-- Một sản phẩm hoặc bảng giá nền đã được tạo bằng migration/seed ổn định.
-- Phản hồi dịch vụ tồn kho hoặc thanh toán tương ứng với kịch bản.
+- One account owning the draft.
+- One draft with deterministic quantity and status.
+- One product or base price list created by stable migrations/seeds.
+- An inventory or payment service response matching the scenario.
 
-Dữ liệu dùng chung chỉ nên là dữ liệu nền ít thay đổi và không bị test sửa, chẳng hạn mã quốc gia. Bản nháp, đơn và tồn kho mà test thay đổi nên thuộc riêng từng ca hoặc một môi trường được cô lập rõ ràng.
+Shared data should consist only of rarely changing reference data that tests never mutate, such as country codes. Drafts, orders, and inventory mutated by tests should belong exclusively to each case or a clearly isolated environment.
 
-### Ma trận dữ liệu theo loại kịch bản
+### Data Matrix by Scenario Type
 
-| Kịch bản | Dữ liệu được chọn | Điều cần quan sát |
+| Scenario | Selected Data | What to Observe |
 | --- | --- | --- |
-| Thành công | Bản nháp hợp lệ, sản phẩm có thể đặt | Flow hoàn tất; có đúng đơn cần tạo |
-| Validation | Số lượng bằng 0 hoặc trường bắt buộc trống | Chưa tạo đơn; form và thông báo phù hợp |
-| Binding | Chuỗi không chuyển được sang số | Giá trị nhập bị từ chối vẫn hiển thị để sửa |
-| Quay lại | Bản nháp đã nhập, sau đó sửa một thuộc tính | Lần xác nhận dùng giá trị mới |
-| Hủy | Bản nháp đang ở màn hình cho phép hủy | Không phát sinh tác dụng phụ ngoài hợp đồng hủy |
-| Từ chối nghiệp vụ | Điều kiện tồn kho/giá không còn thỏa | Không báo thành công; còn dữ liệu cần sửa |
-| Chưa rõ kết quả | Khóa yêu cầu ổn định, dịch vụ trả timeout phù hợp | Giữ mã đối chiếu; không tự gửi trùng |
-| Khác chủ sở hữu | Hai tài khoản và hai bản nháp riêng | Không truy cập hoặc cập nhật nhầm bản nháp |
-| Hết phiên | Bản nháp và session cũ đã được tạo | Không tiếp tục âm thầm bằng execution cũ |
+| Success | Valid draft, orderable product | Flow completes; exact expected order created |
+| Validation | Quantity 0 or empty required field | No order created; form and messages match |
+| Binding | String unconvertible to number | Rejected input remains displayed for editing |
+| Go back | Entered draft, then modify one attribute | Confirmation uses the updated value |
+| Cancel | Draft on a cancellable screen | No side effects outside cancel contract |
+| Business rejection | Inventory/price rule no longer satisfied | Does not report success; editable data retained |
+| Unknown outcome | Stable request key, service returns timeout | Correlation key preserved; no automatic duplicate send |
+| Cross-owner | Two accounts and two distinct drafts | Neither accesses nor updates the other's draft |
+| Expired session | Existing draft and old session | Does not silently continue using stale execution |
 
-Đối với binding, phải đưa giá trị thô vào request hoặc thao tác trên form. Gán trực tiếp một số nguyên vào DTO rồi gửi event chỉ kiểm tra hành vi với model đã được chuyển đổi, không kiểm tra bộ chuyển đổi dữ liệu.
+For binding, pass raw values into the request or interact with the form. Assigning an integer directly onto a DTO and firing an event only tests behavior with an already converted model, not the data converter.
 
-Với `LANG=vi`, nên có trường hợp giao diện dùng thông báo tiếng Việt và định dạng theo locale đã cấu hình. Không mặc định dấu phân cách số hoặc định dạng ngày chỉ vì nội dung bài học là tiếng Việt; đó là hợp đồng của formatter và locale trong ứng dụng.
+With `LANG=vi`, include cases where the UI displays Vietnamese messages and formatting per configured locale. Do not assume decimal separators or date formats just because the lesson is written in Vietnamese; that contract belongs to the application's formatters and locale settings.
 
-## 3. Giữ dữ liệu xác định, chỉ ngẫu nhiên hóa định danh
+## 3. Keep Data Deterministic; Randomize Only Identifiers
 
-Có thể tạo UUID riêng cho tài khoản và bản nháp của mỗi ca. Nội dung có ý nghĩa nghiệp vụ nên cố định để thất bại có thể giải thích được.
+You can generate a unique UUID for each case's account and draft. Business-meaningful values should stay fixed so failures are easy to explain.
 
 ```text
-customerId: UUID riêng của ca
- draftId: UUID riêng của ca
- email: it-<customerId>@example.invalid
- quantity: 2
- status: EDITING
- thời điểm nghiệp vụ: 2026-11-01T03:00:00Z, nếu kịch bản cần kiểm tra thời gian
+customerId: per-case unique UUID
+   draftId: per-case unique UUID
+     email: it-<customerId>@example.invalid
+  quantity: 2
+    status: EDITING
+business time: 2026-11-01T03:00:00Z, if the scenario tests time rules
 ```
 
-Số lượng ngẫu nhiên, ngày hết hạn lấy trực tiếp từ đồng hồ thật hoặc tên bản ghi được chọn tùy ý dễ làm test chập chờn. Với logic phụ thuộc thời gian, ưu tiên đưa `Clock` có thể điều khiển vào dịch vụ và cố định nó trong test phù hợp.
+Random quantities, expiration dates read directly from the wall clock, or arbitrary record names easily make tests flaky. For time-dependent logic, prefer injecting a controllable `Clock` into services and pinning it in relevant tests.
 
-Nếu kiểm tra báo giá hết hạn, chọn dữ liệu thể hiện rõ hai phía của ranh giới. Chẳng hạn, với quy tắc hết hạn tại `expiresAt`, kiểm tra thời điểm trước hạn và đúng thời điểm hết hạn theo hợp đồng, thay vì chờ test ngủ đến lúc giá hết hạn.
+When testing expired quotes, choose data clearly straddling both sides of the boundary. For example, with an expiration rule at `expiresAt`, test just before expiration and right at expiration per contract, rather than sleeping until a live price expires.
 
-### Khóa chống gửi trùng phải có vòng đời riêng
+### Anti-Duplicate Keys Must Have Their Own Lifecycle
 
-Định danh ca test và idempotency key không nhất thiết là một giá trị. Một ca có thể mô phỏng hai ý định đặt hàng, mỗi ý định có khóa riêng. Ngược lại, các lần thử lại cùng một ý định phải dùng cùng khóa để kiểm tra chống gửi trùng.
+A test case ID and an idempotency key do not have to be the same value. One case may simulate two ordering intents, each with its own key. Conversely, retries of the same intent must reuse the exact same key to test duplicate prevention.
 
-Không tạo khóa mới cho mọi lần submit trong test phục hồi rồi kết luận cơ chế idempotency đã đúng. Dữ liệu của test phải bảo toàn đúng quan hệ giữa yêu cầu ban đầu và yêu cầu gửi lại.
+Never generate a fresh key on every submit in a recovery test and then claim idempotency works. Test data must preserve the true relationship between the initial request and retried requests.
 
-### Không phụ thuộc vào ID sinh tuần tự cụ thể
+### Never Depend on Specific Sequential Generated IDs
 
-Đừng kỳ vọng đơn mới luôn có ID bằng 1 hoặc reset sequence chỉ để assertion đó qua. Hãy lấy ID do fixture hoặc dịch vụ trả về và truy vấn theo chủ sở hữu/khóa nghiệp vụ của ca.
+Do not expect a new order to always get ID `1` or reset sequences just to pass that assertion. Capture the ID returned by the fixture or service and query by the case's owner or business key.
 
-Tương tự, tránh `select count(*) from purchase_order` trên database dùng chung cho nhiều ca. Câu hỏi đúng thường là “có bao nhiêu đơn thuộc tài khoản hoặc yêu cầu của ca này?”.
+Likewise, avoid `select count(*) from purchase_order` on a database shared by multiple cases. The right question is usually "how many orders belong to this case's account or request?".
 
-## 4. Chọn chiến lược transaction theo cách test gọi ứng dụng
+## 4. Choose Transaction Strategy Based on How Tests Call the App
 
-Test tích hợp có thể chạy trong nhiều kiểu môi trường, với ranh giới transaction khác nhau.
+Integration tests can run in several environment styles, with different transaction boundaries.
 
-| Kiểu test | Giả định có thể dùng | Điểm cần kiểm chứng |
+| Test Style | Usable Assumption | What Must Be Verified |
 | --- | --- | --- |
-| Gọi dịch vụ đồng bộ trong test-managed transaction | Thao tác tham gia transaction có thể rollback cuối ca | Đúng transaction manager, thread và propagation |
-| MockMvc đồng bộ | Request thường được xử lý trong luồng gọi test | Có async dispatch, transaction độc lập hoặc nhiều datasource không? |
-| HTTP tới server chạy thật | Client và server có thread/transaction riêng | Cần seed đã commit và cleanup dữ liệu server đã commit |
-| Tác vụ nền hoặc message consumer | Công việc có thể tiếp tục ngoài lời gọi test | Phải quản lý cả hoàn tất công việc và dữ liệu phát sinh |
+| Synchronous service call in test-managed transaction | Operations join a transaction rollable at case end | Right transaction manager, thread, and propagation |
+| Synchronous MockMvc | Request usually executes on the test calling thread | Are there async dispatches, independent transactions, or multiple datasources? |
+| HTTP against a live running server | Client and server have separate threads/transactions | Needs committed seeds and cleanup of server-committed data |
+| Background jobs or message consumers | Work can continue outside the test call | Must manage both job completion and generated data |
 
-Spring gắn test-managed transaction vào thread. Việc chuyển thread hoặc dùng propagation độc lập có thể khiến thao tác không thuộc transaction mà test sẽ rollback. Đặc biệt, timeout kiểu chạy test ở thread khác có thể làm sai giả định này. Xem [Transaction Management trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+Spring binds test-managed transactions to the current thread. Switching threads or using independent propagation can put operations outside the transaction the test rolls back. In particular, test-runner timeouts executing tests on another thread can break this assumption. See [Transaction Management in Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc `DEFINED_PORT`, request HTTP được server xử lý ở thread khác; transaction phía server không tự rollback theo transaction của phương thức test. Đây là giới hạn được nêu trong [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html).
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)` or `DEFINED_PORT`, HTTP requests run on server threads; server-side transactions do not automatically roll back with the test method's transaction. This boundary is noted in [Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html).
 
-### Hai lỗi đối xứng thường gặp
+### Two Symmetric Common Pitfalls
 
-**Seed chưa commit:** test chèn bản nháp trong transaction của nó, rồi gọi server thật. Request phía server có thể không thấy bản nháp vì transaction seed chưa commit.
+**Uncommitted seed:** the test inserts a draft inside its own transaction, then calls the live server. Server requests may not see the draft because the seed transaction never committed.
 
-**Cleanup tưởng đã xong nhưng bị rollback:** teardown xóa đơn trong transaction của test, rồi framework rollback transaction đó. Dữ liệu server đã commit có thể còn lại vì thao tác xóa chưa được commit độc lập.
+**Cleanup thought complete yet rolled back:** teardown deletes orders inside the test's transaction, and then the framework rolls that transaction back. Server-committed data stays behind because the delete never committed independently.
 
-Đối với ca cần quan sát dữ liệu đã commit, một chiến lược dễ hiểu là: seed bằng transaction riêng đã commit, chạy hành trình, assert dữ liệu và dọn bằng transaction riêng đã commit. Không trộn chiến lược này với kỳ vọng “mọi thứ sẽ tự rollback” trong cùng một ca.
+For cases observing committed data, a clear strategy is: seed in a separate committed transaction, run the journey, assert data, and clean up in a separate committed transaction. Never mix this strategy with expecting "everything rolls back automatically" in the same case.
 
-## 5. Ví dụ fixture có quyền sở hữu rõ ràng
+## 5. Example Fixture with Explicit Ownership
 
-Ví dụ sau minh họa một schema PostgreSQL của ứng dụng kiểm thử:
+The example below illustrates a PostgreSQL schema of a test application:
 
-| Bảng | Các cột liên quan |
+| Table | Relevant Columns |
 | --- | --- |
 | `customer_account` | `id` UUID, `email` |
 | `order_draft` | `id` UUID, `customer_id`, `quantity`, `status` |
 | `purchase_order` | `id`, `customer_id` |
 | `purchase_order_line` | `id`, `order_id` |
 
-Tên bảng và quan hệ là ví dụ, không phải schema do Spring Web Flow cung cấp. Mọi đơn phát sinh trong ca được giả định gắn với `customerId` của fixture; nếu hệ thống tạo thêm bảng, phải đưa chúng vào hợp đồng cleanup.
+Table names and relationships are examples, not a schema provided by Spring Web Flow. Every order created during a case is assumed linked to the fixture's `customerId`; if the system writes additional tables, include them in the cleanup contract.
 
-Đoạn Java dùng text block, phù hợp với Java 17 trở lên. `JdbcTemplate` và `PlatformTransactionManager` phải cùng quản lý datasource kiểm thử cần seed/dọn. Với nhiều datasource, cần chọn bean bằng qualifier thích hợp.
+The Java snippet uses text blocks, suitable for Java 17 and newer. `JdbcTemplate` and `PlatformTransactionManager` must manage the same test datasource being seeded/cleaned. With multiple datasources, select beans with appropriate qualifiers.
 
 ```java
 import java.util.UUID;
@@ -193,27 +193,27 @@ public final class CheckoutFixture implements AutoCloseable {
 }
 ```
 
-`TransactionTemplate` quản lý vòng đời transaction của callback và cho phép cấu hình propagation; xem [API TransactionTemplate](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionTemplate.html). Ở đây seed thành công được commit trước khi trả về; cleanup cũng được commit độc lập khi callback hoàn tất.
+`TransactionTemplate` manages the callback's transaction lifecycle and lets you configure propagation; see [TransactionTemplate API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionTemplate.html). Here, a successful seed commits before returning; cleanup also commits independently once the callback completes.
 
-Không đặt một transaction bao quanh cả hành trình HTTP rồi dùng `REQUIRES_NEW` như cách chữa mọi vấn đề. Transaction dài có thể giữ khóa và làm thao tác độc lập bị chặn. Fixture mẫu được thiết kế cho test không có outer transaction bao toàn bộ phương thức.
+Never wrap an entire HTTP journey in an outer transaction and then use `REQUIRES_NEW` as a cure-all. Long transactions hold locks and block independent operations. This sample fixture is designed for tests without an outer transaction spanning the whole test method.
 
-### Các thuộc tính quan trọng của cleanup
+### Key Properties of Cleanup
 
-- Xóa bảng con trước bảng cha theo quan hệ khóa ngoại.
-- Chỉ xóa dữ liệu thuộc tài khoản riêng của ca.
-- Có thể gọi lại `close()` sau khi dữ liệu đã mất; câu lệnh `DELETE` khớp 0 dòng vẫn hợp lệ.
-- Không nuốt exception SQL: cleanup thất bại phải xuất hiện trong kết quả test.
-- Seed các dòng trong một transaction, nên lỗi giữa chừng làm rollback phần seed của callback.
+- Delete child tables before parent tables along foreign-key relationships.
+- Delete only data owned by the case's dedicated account.
+- Calling `close()` again after data is already gone remains valid; a `DELETE` matching 0 rows succeeds cleanly.
+- Never swallow SQL exceptions: cleanup failures must surface in test results.
+- Seed rows inside a single transaction so a mid-seed error rolls back the callback's seed work.
 
-`countOrders()` chỉ có ý nghĩa khi đọc được trạng thái cần quan sát. Nếu bên ngoài đang giữ một transaction với snapshot cũ hoặc chưa flush ORM, hãy chọn ranh giới đọc phù hợp; đừng mặc định mọi truy vấn đều nhìn thấy kết quả commit mới nhất.
+`countOrders()` is meaningful only when it reads the state under observation. If an outer holder keeps a transaction with an older snapshot or unflushed ORM state, pick an appropriate read boundary; never assume every query sees the latest committed results automatically.
 
-Fixture này chưa quản lý cache, message, outbox hoặc job nền. Không dùng nó để kết luận rằng mọi trạng thái của ứng dụng đã được dọn.
+This fixture does not yet manage caches, messages, outboxes, or background jobs. Do not use it to conclude all application state has been cleaned.
 
-## 6. Ghép fixture với vòng đời session trong test tích hợp MVC
+## 6. Pairing Fixtures with Session Lifecycles in MVC Integration Tests
 
-Một test Web Flow cần cấu hình thật của handler mapping, handler adapter, flow registry, executor và view infrastructure tương ứng. MockMvc dựng từ `WebApplicationContext` phù hợp để kiểm tra cấu hình MVC đã nạp; chỉ dựng một controller đơn lẻ không tự mang theo cấu hình Web Flow. Xem [Configuring MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/setup.html).
+A Web Flow test requires real wiring for handler mappings, handler adapters, flow registries, executors, and corresponding view infrastructure. MockMvc built from `WebApplicationContext` is well suited to testing the loaded MVC configuration; setting up a single standalone controller does not bring Web Flow configuration along automatically. See [Configuring MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/hamcrest/setup.html).
 
-Khung ví dụ dưới dùng JUnit Jupiter. `CheckoutIntegrationTestConfig` là cấu hình do ứng dụng cung cấp, gồm MVC/Web Flow và datasource test; nó không phải một lớp có sẵn trong Spring.
+The skeleton below uses JUnit Jupiter. `CheckoutIntegrationTestConfig` is an application-provided configuration containing MVC/Web Flow and the test datasource; it is not a built-in Spring class.
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -257,8 +257,8 @@ class CheckoutIntegrationTests {
 
     @Test
     void startsCheckoutFromOwnDraft() throws Exception {
-        // Giả định hợp đồng của ứng dụng: khởi động flow trả redirect
-        // tới execution URL và việc xác thực đã được cấu hình phù hợp.
+        // Assumes application contract: launching flow returns redirect
+        // to execution URL and authentication is configured appropriately.
         MvcResult result = mvc.perform(get("/orders/checkout")
                         .session(session)
                         .param("draftId", fixture.draftId().toString()))
@@ -286,102 +286,102 @@ class CheckoutIntegrationTests {
 }
 ```
 
-Đây là khung minh họa cho ứng dụng có đường dẫn và quy ước redirect nêu trong comment. Nếu ứng dụng render trực tiếp, dùng URL rewrite khác hoặc yêu cầu đăng nhập, phải thay phần request/assert theo hợp đồng thật. Không coi chuỗi `execution=` là assertion đủ mạnh cho toàn bộ màn hình.
+This is an illustrative skeleton for an app following the path and redirect conventions noted in the comment. If the app renders directly, uses different URL rewriting, or requires login, adapt requests and assertions to the real contract. Never treat checking the substring `execution=` as a strong enough assertion for the entire screen.
 
-Trong các bước tiếp theo, lấy URL/key từ response thực tế và giữ cùng session trong phạm vi ca; không viết cứng `e1s1`. Nếu xác thực làm thay session hoặc response tạo session mới, test cần theo dõi session đang được sử dụng để teardown dọn đúng đối tượng.
+In follow-up steps, extract the URL/key from the real response and keep the same session within the test case; never hardcode `e1s1`. If authentication rotates the session or a response creates a new session, track the active session so teardown invalidates the right instance.
 
-MockMvc cần được gắn filter và tích hợp bảo mật tương ứng nếu phạm vi test bao gồm Spring Security. Không bỏ qua CSRF hoặc đăng nhập rồi coi đây là kiểm thử đầy đủ của hành trình được bảo vệ.
+MockMvc must attach the corresponding security filters and integration if test scope includes Spring Security. Never skip CSRF or login and call that a complete test of a protected journey.
 
-### Vì sao dọn session trước database trong ví dụ?
+### Why Clean Up Session Before Database in the Example?
 
-Ví dụ giả định request đồng bộ đã hoàn tất và không có công việc nền đang chạy. Vô hiệu hóa session giúp chấm dứt việc tái sử dụng trạng thái phiên trước khi xóa dữ liệu sở hữu của ca. `finally` bảo đảm cleanup database vẫn được thử nếu bước vô hiệu hóa session phát sinh lỗi.
+The example assumes synchronous requests finished and no background jobs are running. Invalidating the session stops reuse of session state before deleting the case's owned database records. `finally` guarantees database cleanup still attempts to run even if session invalidation throws an error.
 
-`MockHttpSession.invalidate()` vô hiệu hóa session; API và các phương thức kiểm tra trạng thái được mô tả tại [MockHttpSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/mock/web/MockHttpSession.html). Nếu repository flow hoặc session store của ứng dụng dùng kho ngoài, cần kiểm tra cơ chế hết hạn/xóa tại kho đó; một mock session không chứng minh hành vi của Redis hay servlet container thật.
+`MockHttpSession.invalidate()` invalidates the session; its API and state-checking methods are documented in [MockHttpSession](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/mock/web/MockHttpSession.html). If the app's flow repository or session store uses an external store, verify expiration/eviction behavior in that store; a mock session does not prove how Redis or a real servlet container behaves.
 
-Với listener khi hủy session hoặc dữ liệu phiên lưu ngoài, thứ tự dọn có thể phải điều chỉnh theo hợp đồng của ứng dụng. Nguyên tắc là không để công việc còn hoạt động tiếp tục ghi vào dữ liệu vừa được xóa.
+With session destruction listeners or externally stored session data, cleanup order may need adjustment per application contract. The principle is preventing active work from writing back into data that was just deleted.
 
-## 7. Với HTTP thật và trình duyệt, tạo phạm vi client riêng
+## 7. With Real HTTP and Browsers, Create Isolated Client Scopes
 
-Khi chạy server thật, client không có quyền gọi trực tiếp `invalidate()` trên session server như với `MockHttpSession`. Cần phân biệt:
+Against a real server, the client cannot directly call `invalidate()` on a server session like `MockHttpSession`. Distinguish:
 
-- Xóa cookie phía client ngăn ca sau dùng lại cookie đó, nhưng không tự xóa ngay session phía server.
-- Logout chỉ hủy session nếu ứng dụng được cấu hình theo hợp đồng đó; cần xác minh hiệu lực thật.
-- Kết thúc flow dọn trạng thái execution theo cấu hình, nhưng có thể vẫn giữ phiên đăng nhập và dữ liệu nghiệp vụ.
+- Clearing cookies client-side stops the next step from sending that cookie, yet does not immediately destroy the server session.
+- Logout only destroys the session if the application is configured per that contract; verify real effect.
+- Ending a flow cleans up execution state per config, yet may still leave the login session and business data intact.
 
-Dùng client/cookie jar hoặc browser context riêng cho mỗi ca. Nếu dùng một browser context để kiểm tra nhiều tab trong cùng session, đó phải là chủ đích của ca, không phải hệ quả của fixture dùng chung.
+Use a dedicated client/cookie jar or browser context per case. If you use one browser context to test multiple tabs in one session, make that an intentional scenario rather than an accident of shared fixtures.
 
-Đối với server test cô lập, có thể quản lý vòng đời session bằng cơ chế test đã thiết kế, timeout hoặc đóng môi trường theo phạm vi. Không chỉ bỏ cookie rồi kết luận repository phía server đã sạch.
+Against an isolated test server, manage session lifecycles via designed test hooks, timeouts, or scoped environment teardown. Never merely drop cookies and conclude the server-side repository is clean.
 
-Một execution key là định danh của lần thực thi, không phải một dữ liệu mẫu tái sử dụng cho mọi test. Khi kiểm tra execution hết hiệu lực, hãy tạo key trong chính ca đó, làm hết hiệu lực theo kịch bản rồi kiểm tra phản hồi.
+An execution key identifies a single execution instance, not reusable sample data across tests. When testing an expired execution, generate the key inside that exact case, expire it per scenario, and inspect the response.
 
-## 8. Chọn giữa rollback, SQL script và môi trường dùng một lần
+## 8. Choosing Among Rollback, SQL Scripts, and Ephemeral Environments
 
-Không có một kỹ thuật dọn phù hợp với mọi cấp kiểm thử.
+No single cleanup technique fits every test level.
 
-| Kỹ thuật | Phù hợp khi | Giới hạn cần nhớ |
+| Technique | Best When | Limitations to Remember |
 | --- | --- | --- |
-| Rollback test-managed transaction | Kiểm tra đồng bộ có cùng ranh giới transaction | Không bao phủ tự động server thread, job hoặc transaction độc lập |
-| Fixture có ID riêng và cleanup có điều kiện | HTTP/server commit thật, có chạy song song | Phải biết đầy đủ dữ liệu phát sinh và quan hệ sở hữu |
-| `@Sql` trước/sau ca | Seed cố định, dễ mô tả bằng SQL | Cần chọn đúng transaction mode và thứ tự listener |
-| Schema/database riêng theo worker | Nhiều ca thay đổi dữ liệu lớn | Cần quản lý migration, chi phí tạo và vòng đời worker |
-| Database/container dùng một lần | Cần môi trường cô lập rõ ràng | Dùng chung một instance qua nhiều ca vẫn cần cô lập giữa các ca |
+| Test-managed transaction rollback | Synchronous tests sharing one transaction boundary | Does not automatically cover server threads, jobs, or independent transactions |
+| Per-ID fixtures with conditional cleanup | Real HTTP/server commits, parallel execution | Must track all generated rows and ownership relations |
+| `@Sql` before/after case | Fixed seeds easily expressed in SQL | Must pick the right transaction mode and listener ordering |
+| Per-worker schema/database | Many cases mutating large datasets | Must manage migrations, creation cost, and worker lifecycle |
+| Ephemeral database/container | Strict environment isolation needed | Sharing one instance across cases still requires per-case isolation |
 
-Có thể dùng `@Sql` với script setup trước phương thức test và script cleanup sau phương thức test. Khi cần script chạy trong transaction riêng, xem `@SqlConfig(transactionMode = ISOLATED)` và cấu hình transaction manager/datasource. Không coi việc có `AFTER_TEST_METHOD` là đủ bảo đảm mọi thay đổi của cleanup đã commit theo đúng ý muốn. Xem [Executing SQL Scripts trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html).
+You can use `@Sql` with setup scripts before test methods and cleanup scripts after test methods. When scripts need their own transaction, review `@SqlConfig(transactionMode = ISOLATED)` and transaction manager/datasource wiring. Never assume `AFTER_TEST_METHOD` alone guarantees every cleanup change committed as intended. See [Executing SQL Scripts in Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html).
 
-Script tĩnh xóa toàn bộ bảng chỉ phù hợp khi database/schema thực sự thuộc riêng phạm vi đang dọn và không có ca khác truy cập. Với database dùng chung, ưu tiên điều kiện theo ID sở hữu hoặc tách schema, tránh cleanup toàn cục gây lỗi cho ca chạy song song.
+Static scripts truncating whole tables are safe only when the database/schema exclusively belongs to the scope being cleaned and no other case accesses it. With shared databases, prefer owned-ID predicates or separate schemas to avoid breaking parallel cases.
 
-### `@DirtiesContext` không phải lệnh xóa dữ liệu
+### `@DirtiesContext` Is Not a Data-Deletion Command
 
-`@DirtiesContext` loại `ApplicationContext` bị thay đổi khỏi cache và đóng nó để lần sau dựng lại. Nó không có nghĩa tự xóa database ngoài, session store ngoài hoặc message queue. Nên dùng khi test đã làm bẩn trạng thái context/singleton mà không có cách reset phù hợp, theo [tài liệu @DirtiesContext](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html).
+`@DirtiesContext` evicts the modified `ApplicationContext` from cache and closes it for rebuild next time. It does not automatically wipe external databases, external session stores, or message queues. Use it when a test dirtied context/singleton state without another clean reset hook, per [@DirtiesContext docs](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dirtiescontext.html).
 
-Không đóng rồi tạo lại toàn bộ Spring context cho mỗi ca chỉ để bù cho fixture thiếu quyền sở hữu. Cách đó vừa tốn thời gian vừa có thể để nguyên dữ liệu đã commit ở kho ngoài.
+Never tear down and rebuild the entire Spring context on every test just to compensate for fixtures lacking clear ownership. That wastes time and still leaves committed rows sitting in external stores.
 
-## 9. Dọn trạng thái bất đồng bộ và xử lý ca thất bại
+## 9. Cleaning Asynchronous State and Handling Failing Cases
 
-Thứ tự phổ biến cho một ca có tác vụ nền là:
+A typical order for a case involving background work is:
 
-1. Ghi nhận bằng chứng cần thiết của ca: response, mã đối chiếu và dữ liệu liên quan.
-2. Chờ công việc thuộc ca đạt trạng thái hoàn tất, hoặc hủy theo cơ chế hỗ trợ của ứng dụng.
-3. Chấm dứt quyền tái sử dụng session/execution theo cấu hình.
-4. Dọn tài nguyên ngoài, cache và dữ liệu theo quan hệ phụ thuộc.
-5. Kiểm tra điều kiện sạch phù hợp với phạm vi của ca.
+1. Capture necessary case evidence: responses, correlation keys, and relevant records.
+2. Wait for the case's background jobs to reach completion, or cancel via application-supported hooks.
+3. End session/execution reusability per configuration.
+4. Clean up external resources, caches, and records along dependency order.
+5. Verify clean state appropriate to the case's scope.
 
-Không dùng `Thread.sleep(5000)` làm bằng chứng rằng tất cả công việc đã kết thúc. Hãy chờ một điều kiện quan sát được với timeout hữu hạn, chẳng hạn trạng thái job, số message đã xử lý hoặc sự kiện hoàn tất.
+Never use `Thread.sleep(5000)` as proof all work finished. Wait for an observable condition with a bounded timeout, such as job status, processed message count, or completion event.
 
-Nếu job vẫn có thể chạy sau cleanup, nó có thể tạo lại dữ liệu vừa xóa hoặc gặp lỗi vì bản ghi cha đã mất. Đó là lỗi quản lý vòng đời công việc, không chỉ là câu SQL xóa sai.
+If a job keeps running after cleanup, it might recreate deleted rows or crash because parent rows vanished. That is a job lifecycle management bug, not merely a bad SQL delete.
 
-### Assertion thất bại vẫn phải được dọn
+### Failed Assertions Must Still Clean Up
 
-Teardown cần chạy khi assertion thất bại. Chỉ in log rồi bỏ qua lỗi cleanup sẽ làm ca sau khó chẩn đoán. Framework kiểm thử phải báo được lỗi gốc và lỗi teardown; khi tự viết wrapper, giữ lỗi cleanup như thông tin bổ sung thay vì làm mất lỗi ban đầu.
+Teardown must run even when assertions fail. Logging and ignoring cleanup errors makes subsequent cases hard to diagnose. The test framework should report both the original failure and cleanup errors; when writing custom wrappers, preserve cleanup errors as supplementary info rather than masking the primary failure.
 
-Nếu cần giữ bằng chứng, chụp response, ảnh màn hình hoặc trích xuất dữ liệu đã lọc trước khi dọn. Không để database bẩn như một cách lưu bằng chứng mặc định.
+When preserving evidence, capture responses, screenshots, or filtered data extracts before cleaning up. Never leave a dirty database behind as a default debugging strategy.
 
-`@AfterEach` không thể bảo đảm chạy khi process bị kill hoặc máy mất điện. Với môi trường dùng lâu, cần cách nhận diện tài nguyên test đã bỏ lại và dọn theo phạm vi/tuổi tài nguyên được quy định. UUID riêng giúp tránh va chạm; nó không tự giải phóng dữ liệu tồn dư.
+`@AfterEach` cannot guarantee execution if the process is killed or power fails. In long-lived environments, provide a way to identify orphaned test resources and sweep them by defined scope/age. Unique UUIDs prevent collisions; they do not reclaim leaked storage on their own.
 
-## 10. Kiểm tra xem fixture đã đủ độc lập chưa
+## 10. Checking Whether Fixtures Are Sufficiently Independent
 
-Các dấu hiệu sau cho thấy cần xem lại thiết kế dữ liệu hoặc cleanup:
+These symptoms indicate data or cleanup design needs review:
 
-| Dấu hiệu | Nguyên nhân cần điều tra |
+| Symptom | Cause to Investigate |
 | --- | --- |
-| Test chỉ qua khi chạy sau một ca khác | Đang phụ thuộc seed hoặc đăng nhập của ca trước |
-| Chạy riêng qua, chạy cả bộ lỗi unique key | ID/email dùng chung hoặc dữ liệu cũ chưa được dọn |
-| Request không thấy bản nháp vừa seed | Chưa commit, sai datasource hoặc sai tenant |
-| Cleanup báo vi phạm khóa ngoại | Thiếu bảng con hoặc còn công việc đang tạo dữ liệu |
-| Test nhìn thấy model cũ | Session/execution/client đã được tái sử dụng |
-| Tổng số đơn thay đổi bất thường | Query đếm toàn cục hoặc có tác vụ nền chưa hoàn tất |
-| Lỗi khi chạy song song | Reset toàn cục, cache key chung hoặc stub dùng chung |
-| Hủy flow nhưng vẫn còn đơn | Nhầm vòng đời execution với dữ liệu nghiệp vụ đã commit |
+| Test passes only after another case runs | Depends on previous case's seed or login |
+| Passes alone, fails unique key in suite | Shared ID/email or uncleaned old records |
+| Request cannot see freshly seeded draft | Uncommitted seed, wrong datasource, or wrong tenant |
+| Cleanup hits foreign-key violation | Missing child table or background job still writing rows |
+| Test observes stale model | Reused session, execution, or client |
+| Unexpected fluctuations in order counts | Global count query or unfinished background work |
+| Fails when run in parallel | Global resets, shared cache keys, or shared stubs |
+| Flow cancelled yet order still exists | Confusing execution lifecycle with committed business records |
 
-Khi triển khai bộ test, nên xác minh các tính chất sau trong phạm vi phù hợp: chạy riêng được, chạy lại được, không phụ thuộc thứ tự và không xóa dữ liệu của ca khác. Chạy song song chỉ có ý nghĩa khi datasource, session, cache và test double đã có chiến lược cô lập tương ứng.
+When building the suite, verify these properties within scope: runs standalone, rerunnable, order-independent, and never deletes another case's data. Parallel execution is meaningful only when datasources, sessions, caches, and test doubles each have an isolation strategy.
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-Thiết kế fixture cho hai ca của cùng flow đặt hàng:
+Design fixtures for two cases of the same ordering flow:
 
-1. Ca thứ nhất đi đến xác nhận thành công, kiểm tra đúng một đơn thuộc tài khoản của ca, rồi dọn session và các bản ghi phát sinh.
-2. Ca thứ hai sửa số lượng, quay lại màn hình nhập rồi hủy; kiểm tra không có đơn được tạo và dữ liệu của ca thứ nhất không được dùng lại.
+1. The first case completes confirmation, verifies exactly one order belonging to the case's account, and cleans up the session and generated records.
+2. The second case edits quantity, returns to the input screen, and cancels; verifies zero orders are created and none of the first case's data was reused.
 
-Sau đó mở rộng bằng một ca hai người dùng: người A khởi động flow với bản nháp của người B. Dữ liệu cần gồm hai chủ sở hữu và hai phạm vi session rõ ràng; teardown phải quản lý cả hai, kể cả khi ứng dụng từ chối request ngay từ đầu.
+Then extend with a two-user case: user A launches the flow using user B's draft. Data must include two clear owners and two clear session scopes; teardown must clean up both, even if the application rejects the request right away.
 
-Khi đánh giá thiết kế, hãy viết ra ba câu trả lời: **ai sở hữu từng dữ liệu, nó phải tồn tại đến lúc nào và thành phần nào có trách nhiệm dọn nó**. Ba câu trả lời này giúp dữ liệu kiểm thử phục vụ đúng hành vi cần kiểm tra, đồng thời giữ các ca tích hợp Spring Web Flow độc lập và có thể tái lập.
+When reviewing your design, write down three answers: **who owns each piece of data, how long must it exist, and which component is responsible for cleaning it up**. These three answers keep test data serving the exact behavior under test while keeping Spring Web Flow integration cases independent and reproducible.

@@ -1,73 +1,73 @@
-# Thứ tự BEFORE và AFTER của selectKey
+# Execution Order: BEFORE and AFTER in selectKey
 
-Trong MYBATIS, lập trình viên chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về đối tượng Java. Khi khóa chính được lấy bằng một câu SQL riêng, MyBatis cần biết phải chạy câu lấy khóa trước hay sau câu lệnh ghi. Thuộc tính `order` của `<selectKey>` thể hiện quyết định này bằng hai giá trị `BEFORE` và `AFTER`.
+In MYBATIS, developers explicitly write SQL and declare how parameters and results map to Java objects. When a primary key is retrieved via a separate SQL statement, MyBatis needs to know whether to run the key-retrieval statement before or after the write statement. The `order` attribute of `<selectKey>` expresses this decision using two values: `BEFORE` and `AFTER`.
 
-Bài học thuộc chương **Khóa sinh**, tập trung vào thứ tự thực thi của `selectKey`, thời điểm thuộc tính Java nhận khóa và mối quan hệ với giao dịch. Hiểu đúng phần này giúp viết Mapper nhất quán, sử dụng SqlSession an toàn về mặt hợp đồng dữ liệu và tránh nhầm lẫn khi chuyển sang batch hoặc tích hợp Spring Boot.
+This lesson belongs to the **Key Generation** chapter and focuses on `selectKey` execution order, when the Java property receives the key, and the relationship with transactions. Understanding this properly helps you write consistent Mappers, use SqlSession safely with respect to data contracts, and avoid confusion when moving to batching or Spring Boot integration.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đúng luồng `selectKey → INSERT` và `INSERT → selectKey`.
-- Chọn `BEFORE` khi khóa phải có trước để truyền vào SQL ghi.
-- Chọn `AFTER` khi khóa chỉ có sau khi cơ sở dữ liệu thực hiện thao tác ghi.
-- Phân biệt thời điểm statement hoàn tất với thời điểm giao dịch commit.
-- Giải thích trạng thái đối tượng Java khi một bước trong luồng sinh khóa thất bại.
-- Nhận biết giới hạn của một lần `selectKey` với lệnh nhiều dòng và batch.
+- Accurately describe the `selectKey → INSERT` and `INSERT → selectKey` flows.
+- Choose `BEFORE` when the key must be available upfront to pass into the write SQL.
+- Choose `AFTER` when the key is only available after the database performs the write operation.
+- Distinguish statement completion time from transaction commit time.
+- Explain the state of the Java object when a step in the key-generation flow fails.
+- Recognize the limitations of a single `selectKey` with multi-row statements and batching.
 
-## 2. selectKey là một bước SQL có thứ tự rõ ràng
+## 2. selectKey Is an Ordered SQL Step
 
-Một khai báo khái quát:
+A general declaration:
 
 ```xml
 <insert id="insert">
     <selectKey keyProperty="id"
                resultType="java.lang.Long"
                order="BEFORE">
-        <!-- SQL lấy khóa phù hợp với cơ sở dữ liệu -->
+        <!-- Key-retrieval SQL appropriate for the database -->
     </selectKey>
 
-    <!-- SQL ghi dữ liệu -->
+    <!-- Data-writing SQL -->
 </insert>
 ```
 
-Các thành phần chính:
+Key elements:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| SQL bên trong `selectKey` | Lấy giá trị khóa theo cơ chế của cơ sở dữ liệu |
-| `keyProperty` | Thuộc tính của đối tượng tham số nhận giá trị khóa |
-| `resultType` | Kiểu kết quả mà câu lấy khóa trả về |
-| `order="BEFORE"` | Chạy câu lấy khóa và gán kết quả trước câu ghi |
-| `order="AFTER"` | Chạy câu lấy khóa và gán kết quả sau câu ghi |
+| SQL inside `selectKey` | Retrieves the key value according to the database mechanism |
+| `keyProperty` | Property on the parameter object that receives the key value |
+| `resultType` | Result type returned by the key-retrieval statement |
+| `order="BEFORE"` | Runs the key query and assigns the result before the write statement |
+| `order="AFTER"` | Runs the key query and assigns the result after the write statement |
 
-`order` chỉ điều khiển thứ tự của hai bước trong việc thực thi mapped statement. Nó không quyết định chiến lược sinh khóa của cơ sở dữ liệu, không tự thêm cột `id` vào SQL và không tự mở hay commit một giao dịch nghiệp vụ.
+`order` only controls the execution sequence of the two steps within the mapped statement. It does not determine the database's key-generation strategy, does not automatically add the `id` column to SQL, and does not open or commit a business transaction.
 
-Vị trí bạn nhìn thấy `<selectKey>` trong XML không thay thế ý nghĩa của `order`. Hãy đọc thuộc tính này để hiểu thời điểm thực thi.
+Where `<selectKey>` visually sits in XML does not override the meaning of `order`. Read this attribute directly to understand execution timing.
 
-### 2.1. So sánh hai luồng
+### 2.1. Comparing the Two Flows
 
 ```text
 BEFORE
 ------
-1. Chạy SQL lấy khóa
-2. Gán khóa vào đối tượng tham số
-3. Chạy INSERT, có thể dùng khóa vừa được gán
-4. Trả kết quả thao tác ghi về phía gọi
+1. Run key-retrieval SQL
+2. Assign key onto parameter object
+3. Run INSERT, optionally using the newly assigned key
+4. Return write operation result to the caller
 
 AFTER
 -----
-1. Chạy INSERT
-2. Chạy SQL lấy khóa của thao tác vừa thực hiện
-3. Gán khóa vào đối tượng tham số
-4. Trả kết quả thao tác ghi về phía gọi
+1. Run INSERT
+2. Run key-retrieval SQL for the operation just executed
+3. Assign key onto parameter object
+4. Return write operation result to the caller
 ```
 
-Trong cả hai luồng, giao dịch có thể còn đang mở sau bước cuối. Không có bước nào trong sơ đồ mặc nhiên tương đương với commit.
+In both flows, the transaction may still remain open after the final step. None of the steps in the diagram inherently equals a commit.
 
-## 3. Đối tượng và Mapper dùng trong ví dụ
+## 3. Object and Mapper Used in Examples
 
-Giả sử cần thêm một tài khoản với thuộc tính `id`, `email`, `displayName`:
+Suppose we need to insert an account with `id`, `email`, and `displayName` properties:
 
 ```java
 package com.example.account;
@@ -111,21 +111,21 @@ public interface UserAccountMapper {
 }
 ```
 
-`Long id` có thể mang `null` để biểu diễn đối tượng chưa được cấp khóa. Đối tượng có setter giúp đích gán của `keyProperty` rõ ràng.
+`Long id` can hold `null` to represent an object that has not been issued a key yet. Having a setter makes the `keyProperty` assignment target clear.
 
-Hai phần tiếp theo là hai phương án theo hai hệ quản trị khác nhau. Chọn đúng phương án cho môi trường thực tế; không đặt cả hai statement `insert` vào cùng một namespace.
+The next two sections present two approaches for two different DBMSs. Choose the appropriate approach for your actual environment; do not put both `insert` statements in the same namespace.
 
-## 4. BEFORE: lấy khóa trước, rồi truyền khóa vào INSERT
+## 4. BEFORE: Fetch Key First, Then Pass Key into INSERT
 
-### 4.1. Tình huống phù hợp
+### 4.1. When It Fits
 
-`BEFORE` phù hợp khi ứng dụng cần có khóa trước khi chạy SQL ghi. Một ví dụ điển hình là lấy giá trị mới từ sequence, gán vào đối tượng rồi dùng chính giá trị đó làm tham số `INSERT`.
+`BEFORE` fits when the application needs the key before running the write SQL. A classic example is fetching a new value from a sequence, assigning it to the object, and using that exact value as an `INSERT` parameter.
 
-Trong trường hợp này, `selectKey` không tìm “khóa của một dòng đã thêm”. Nó cấp một giá trị để dòng sắp được thêm sử dụng.
+In this case, `selectKey` does not look up "the key of an already-inserted row." It allocates a value for the row about to be inserted to use.
 
-### 4.2. Ví dụ với Oracle sequence
+### 4.2. Example with an Oracle Sequence
 
-Schema minh họa cho Oracle:
+Illustrative schema for Oracle:
 
 ```sql
 CREATE SEQUENCE user_account_seq
@@ -172,65 +172,65 @@ Mapper XML:
 </mapper>
 ```
 
-Điểm cần nhìn thấy là `#{id}` trong câu `INSERT`. Biểu thức này đọc thuộc tính vừa được `selectKey` gán trước đó.
+The key thing to notice is `#{id}` in the `INSERT` statement. This expression reads the property previously assigned by `selectKey`.
 
-Nếu sequence cấp `427`, luồng dữ liệu là:
+If the sequence issues `427`, the data flow is:
 
 ```text
-Trước khi gọi Mapper:
+Before calling Mapper:
     account.id = null
 
-Sau SELECT user_account_seq.NEXTVAL:
-    kết quả = 427
+After SELECT user_account_seq.NEXTVAL:
+    result = 427
 
-Sau bước gán keyProperty:
+After keyProperty assignment step:
     account.id = 427
 
-Tham số gửi cho INSERT:
+Parameters sent to INSERT:
     id = 427
-    email = giá trị từ account.email
-    display_name = giá trị từ account.displayName
+    email = value from account.email
+    display_name = value from account.displayName
 ```
 
-### 4.3. Cột khóa có trong danh sách ghi
+### 4.3. Key Column Must Be in the Insert Column List
 
-Vì ứng dụng đã lấy khóa trước, SQL cần ghi khóa đó vào dòng mới. Nếu bỏ cột `id` khỏi `INSERT` nhưng schema không có một cơ chế khác để sinh hoặc gán giá trị cho cột này, thao tác ghi sẽ không có định danh như mong muốn.
+Because the application fetched the key beforehand, the SQL must write that key into the new row. If `id` is omitted from `INSERT` and the schema has no other mechanism to generate or assign a value for this column, the write operation will lack the intended identifier.
 
-Cũng không nên vừa lấy một giá trị sequence vào Java, vừa để một cơ chế độc lập khác cấp giá trị khác cho cột `id`. Khi đó, thuộc tính Java có thể không còn đại diện cho khóa thật của dòng dữ liệu.
+Likewise, do not both fetch a sequence value into Java and let another independent mechanism issue a different value for the `id` column. Otherwise, the Java property may no longer represent the actual key of the persisted row.
 
-Hợp đồng cần thống nhất:
+The contract must be consistent:
 
 ```text
-Giá trị selectKey trả về
+Value returned by selectKey
           =
-Giá trị được gán vào account.id
+Value assigned to account.id
           =
-Giá trị truyền vào cột user_account.id
+Value passed into user_account.id column
 ```
 
-### 4.4. BEFORE không bảo đảm lần thêm sẽ thành công
+### 4.4. BEFORE Does Not Guarantee the Insert Will Succeed
 
-Sau khi sequence đã cấp khóa, `INSERT` vẫn có thể thất bại vì dữ liệu không hợp lệ, ràng buộc duy nhất, khóa ngoại hoặc lỗi kết nối.
+After the sequence issues a key, `INSERT` can still fail due to invalid data, unique constraints, foreign keys, or connection errors.
 
-Trong tình huống đó:
+In that situation:
 
-- Đối tượng Java có thể đã có `id`.
-- Dòng tương ứng có thể chưa được tạo.
-- Giá trị sequence đã lấy không nên được xem là một số sẽ tự trả lại khi rollback.
+- The Java object may already have an `id`.
+- The corresponding row may not have been created.
+- The fetched sequence value should not be treated as a number that will automatically be returned upon rollback.
 
-Không dùng `account.getId() != null` làm bằng chứng rằng dòng đã được thêm thành công. Với `BEFORE`, khóa có thể được gán trước cả khi cơ sở dữ liệu thử ghi dòng.
+Do not use `account.getId() != null` as proof that the row was inserted successfully. With `BEFORE`, the key can be assigned before the database even attempts to write the row.
 
-## 5. AFTER: ghi trước, rồi lấy khóa của lần ghi
+## 5. AFTER: Write First, Then Retrieve the Key of That Write
 
-### 5.1. Tình huống phù hợp
+### 5.1. When It Fits
 
-`AFTER` phù hợp khi cơ sở dữ liệu sinh khóa trong quá trình thực hiện `INSERT`, sau đó cung cấp một cách lấy khóa của thao tác vừa chạy.
+`AFTER` fits when the database generates the key while executing `INSERT`, and then provides a way to retrieve the key of the operation just run.
 
-Câu lấy khóa phải được chọn theo đúng hệ quản trị và ngữ cảnh kết nối. Không có một câu SQL lấy “id cuối cùng” dùng đúng cho tất cả cơ sở dữ liệu.
+The key-retrieval query must be chosen to match the exact DBMS and connection context. There is no single "get last id" SQL query that works universally across all databases.
 
-### 5.2. Ví dụ với MySQL AUTO_INCREMENT
+### 5.2. Example with MySQL AUTO_INCREMENT
 
-Schema minh họa cho MySQL:
+Illustrative schema for MySQL:
 
 ```sql
 CREATE TABLE user_account (
@@ -270,20 +270,20 @@ Mapper XML:
 </mapper>
 ```
 
-Cột `id` không có trong danh sách ghi vì ở phương án này MySQL cấp giá trị khi `INSERT` chạy.
+The `id` column is omitted from the insert column list because in this approach MySQL assigns the value when `INSERT` runs.
 
-Đây là ví dụ cho một lần thêm một dòng thông thường. Không mở rộng nguyên giả định này sang `INSERT IGNORE`, upsert hoặc statement thêm nhiều dòng mà chưa xem lại cách MySQL báo kết quả và cung cấp khóa.
+This example is for a single-row standard insert. Do not carry this assumption directly over to `INSERT IGNORE`, upserts, or multi-row insert statements without reviewing how MySQL reports results and supplies keys.
 
-### 5.3. Ý nghĩa của cùng kết nối
+### 5.3. What Same Connection Means
 
-`LAST_INSERT_ID()` trong MySQL gắn với ngữ cảnh kết nối. Một kết nối khác không có nghĩa vụ biết khóa của lần ghi trên kết nối trước đó.
+`LAST_INSERT_ID()` in MySQL is scoped to the connection context. Another connection has no obligation to know the key of a write performed on the previous connection.
 
-Khi `selectKey` nằm trong mapped statement, MyBatis thực hiện bước lấy khóa theo ngữ cảnh giao dịch của thao tác đó. Đừng tự tách câu lấy khóa sang một SqlSession mới hoặc một lời gọi chạy trên kết nối độc lập rồi kỳ vọng vẫn nhận đúng giá trị.
+When `selectKey` sits inside the mapped statement, MyBatis executes the key-retrieval step within that operation's transaction context. Do not manually split the key query into a new SqlSession or a call on an independent connection and expect to receive the right value.
 
-Luồng đúng về mặt ngữ cảnh:
+Context-safe flow:
 
 ```text
-Cùng ngữ cảnh kết nối của thao tác
+Same connection context for the operation
 
 INSERT user_account ...
           |
@@ -291,14 +291,14 @@ INSERT user_account ...
 SELECT LAST_INSERT_ID()
           |
           v
-Gán account.id
+Assign account.id
 ```
 
-Không chia sẻ một `SqlSession` cho nhiều luồng đồng thời để cố tận dụng cùng kết nối. SqlSession cần được sử dụng theo vòng đời và quy tắc luồng phù hợp của ứng dụng.
+Do not share a single `SqlSession` across concurrent threads to try reusing the same connection. `SqlSession` must be used according to proper lifecycle and threading rules in the application.
 
-### 5.4. Vì sao không chạy câu này với BEFORE?
+### 5.4. Why Not Run This Query with BEFORE?
 
-Nếu dùng:
+If you use:
 
 ```xml
 <selectKey keyProperty="id"
@@ -308,37 +308,37 @@ Nếu dùng:
 </selectKey>
 ```
 
-thì câu lấy khóa chạy trước lần `INSERT` hiện tại. Giá trị đọc được có thể phản ánh trạng thái trước đó của kết nối, không phải định danh mà dòng sắp được thêm sẽ nhận.
+then the key query runs before the current `INSERT`. The value read may reflect prior state on the connection, not the identifier the about-to-be-inserted row will receive.
 
-Đổi riêng `order` không biến hàm lấy khóa sau ghi thành một cơ chế cấp khóa trước ghi. Phải chọn SQL và thứ tự như một cặp thống nhất.
+Changing `order` alone does not turn a post-write key-retrieval function into a pre-write key-allocation mechanism. SQL and order must be chosen as a matched pair.
 
-## 6. So sánh quyết định BEFORE và AFTER
+## 6. Comparing BEFORE and AFTER Decisions
 
-| Câu hỏi | BEFORE | AFTER |
+| Question | BEFORE | AFTER |
 | --- | --- | --- |
-| SQL lấy khóa chạy khi nào? | Trước SQL ghi | Sau SQL ghi |
-| Khóa có sẵn cho tham số của `INSERT` không? | Có, nếu câu lấy khóa thành công | Không từ lần `selectKey` này |
-| Cột id thường được ghi thế nào trong ví dụ? | Truyền `#{id}` tường minh | Để cơ sở dữ liệu tự sinh |
-| Cơ chế minh họa | Oracle sequence `NEXTVAL` | MySQL `LAST_INSERT_ID()` |
-| Nếu bước lấy khóa đầu tiên thất bại? | `INSERT` chưa được thực hiện | `INSERT` có thể đã thực hiện trước lỗi lấy khóa |
-| Có tự commit không? | Không | Không |
-| Có thể còn id trong Java sau lỗi/rollback không? | Có | Có, nếu đã gán trước khi rollback |
+| When does the key-retrieval SQL run? | Before write SQL | After write SQL |
+| Is the key available for `INSERT` parameters? | Yes, if the key query succeeds | Not from this `selectKey` execution |
+| How is the id column usually written in examples? | Passed explicitly as `#{id}` | Left for the database to auto-generate |
+| Illustrative mechanism | Oracle sequence `NEXTVAL` | MySQL `LAST_INSERT_ID()` |
+| What if the first key-retrieval step fails? | `INSERT` has not executed yet | `INSERT` may have already executed before the key-retrieval error |
+| Does it auto-commit? | No | No |
+| Can id remain in Java after error/rollback? | Yes | Yes, if already assigned before rollback |
 
-Quy tắc lựa chọn thực dụng:
+Pragmatic selection rules:
 
-1. Xác định ai cấp giá trị khóa: ứng dụng lấy trước hay cơ sở dữ liệu cấp khi ghi.
-2. Xác định SQL lấy giá trị có ý nghĩa trước hay sau thao tác ghi.
-3. Chọn `order` tương ứng.
-4. Viết danh sách cột và tham số của `INSERT` phù hợp với quyết định đó.
-5. Kiểm thử quan hệ giữa khóa trong đối tượng và dòng thực tế.
+1. Determine who issues the key value: fetched upfront by the application or issued by the database during write.
+2. Determine whether the retrieval SQL makes sense before or after the write operation.
+3. Choose `order` accordingly.
+4. Write the `INSERT` column list and parameters consistently with that decision.
+5. Test the relationship between the key in the object and the actual row.
 
-Không chọn `BEFORE` chỉ vì muốn có id sớm nếu cơ chế đang dùng không cấp được id trước. Cũng không chọn `AFTER` chỉ vì câu lấy khóa được đặt ở cuối XML.
+Do not pick `BEFORE` merely to get an ID early if the mechanism in use cannot issue an ID beforehand. Likewise, do not pick `AFTER` merely because the key query was placed at the bottom of the XML.
 
-## 7. keyProperty phải khớp hình dạng tham số
+## 7. keyProperty Must Match Parameter Shape
 
-Các ví dụ trước dùng một JavaBean không có `@Param`, nên `keyProperty="id"` truy cập trực tiếp thuộc tính của đối tượng.
+The earlier examples used a single JavaBean without `@Param`, so `keyProperty="id"` accessed the object's property directly.
 
-Nếu Mapper được đổi thành:
+If the Mapper is changed to:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -346,7 +346,7 @@ import org.apache.ibatis.annotations.Param;
 int insert(@Param("account") UserAccount account);
 ```
 
-thì nên thể hiện đường dẫn có tên tham số một cách nhất quán:
+then express the named parameter path consistently:
 
 ```xml
 <insert id="insert">
@@ -370,20 +370,20 @@ thì nên thể hiện đường dẫn có tên tham số một cách nhất qu�
 </insert>
 ```
 
-Đây vẫn là phương án Oracle sequence. Nếu chọn phương án MySQL `AFTER`, đường dẫn đích cũng là `account.id`, còn câu ghi tiếp tục bỏ cột identity như đã trình bày.
+This is still the Oracle sequence approach. If choosing the MySQL `AFTER` approach, the target path is also `account.id`, while the write statement continues omitting the identity column as shown earlier.
 
-`order` đúng nhưng `keyProperty` sai vẫn làm hợp đồng nhận khóa thất bại. Hai cấu hình giải quyết hai vấn đề khác nhau:
+A correct `order` with a wrong `keyProperty` still breaks the key-retrieval contract. The two attributes solve different problems:
 
 ```text
-order       → thời điểm gán
-keyProperty → vị trí gán
+order       → assignment timing
+keyProperty → assignment target
 ```
 
-Nếu có nhiều tham số, hãy chỉ rõ đối tượng nào nhận khóa, chẳng hạn `account.id`, thay vì để một thuộc tính `id` không thể hiện chủ sở hữu.
+When there are multiple parameters, explicitly indicate which object receives the key, such as `account.id`, rather than leaving an `id` property without an owner.
 
-## 8. resultType và số lượng kết quả
+## 8. resultType and Result Cardinality
 
-Câu lấy một khóa thường nên trả về một dòng, một giá trị với kiểu phù hợp:
+A single-key query should typically return one row and one value of a compatible type:
 
 ```xml
 <selectKey keyProperty="id"
@@ -394,51 +394,51 @@ Câu lấy một khóa thường nên trả về một dòng, một giá trị v
 </selectKey>
 ```
 
-Không đưa vào một truy vấn có thể trả tùy ý nhiều dòng:
+Do not plug in a query that can return arbitrarily many rows:
 
 ```sql
 SELECT id FROM user_account;
 ```
 
-MyBatis kỳ vọng kết quả phục vụ phép gán khóa theo hợp đồng của `selectKey`; truy vấn không có dòng hoặc trả nhiều dòng sẽ không đáp ứng cách dùng lấy một khóa trong ví dụ. Một truy vấn trả về đúng một dòng cũng chưa chắc đúng nếu dòng đó không liên quan tới thao tác hiện tại.
+MyBatis expects results suited for key assignment under `selectKey`'s contract; queries returning zero rows or multiple rows do not satisfy the single-key usage in these examples. A query returning exactly one row is also not automatically correct if that row is unrelated to the current operation.
 
-Kiểu Java cần phù hợp với miền giá trị khóa. Với khóa số lớn, dùng `Long` thay vì chọn `Integer` chỉ vì dữ liệu thử nghiệm đang nhỏ. Khi khóa là UUID hoặc một kiểu khác, `resultType`, thuộc tính Java và SQL phải cùng biểu diễn được kiểu đó.
+The Java type must fit the key's value range. For large numeric keys, use `Long` instead of choosing `Integer` merely because test data is currently small. When the key is a UUID or another type, `resultType`, the Java property, and SQL must all represent that type consistently.
 
-## 9. Thứ tự statement khác với giao dịch
+## 9. Statement Order Differs from Transactions
 
-### 9.1. Luồng nhận khóa chưa kết thúc giao dịch
+### 9.1. Key-Retrieval Flow Does Not End the Transaction
 
-Ở thực thi thông thường, phía gọi có thể nhận lại quyền điều khiển sau khi cả câu ghi lẫn bước lấy khóa hoàn tất. Giao dịch vẫn có thể tiếp tục:
+In standard execution, the caller regains control after both the write statement and the key-retrieval step finish. The transaction can still continue:
 
 ```text
-Mapper insert hoàn tất
+Mapper insert completes
         |
         v
-account.id đã được gán
+account.id has been assigned
         |
         v
-thêm địa chỉ hoặc dữ liệu liên quan
+insert address or related data
         |
-        +--- thành công ---> commit
+        +--- success ---> commit
         |
-        +--- thất bại ----> rollback
+        +--- failure ---> rollback
 ```
 
-Không hiểu `AFTER` là “sau commit”. Nó có nghĩa sau câu SQL ghi trong quá trình xử lý mapped statement.
+Do not interpret `AFTER` as "after commit." It means after the write SQL statement during mapped statement execution.
 
-### 9.2. Nếu AFTER lấy khóa thất bại
+### 9.2. What If AFTER Key Retrieval Fails?
 
-Một tình huống có thể xảy ra:
+A possible scenario:
 
-1. `INSERT` đã được cơ sở dữ liệu thực hiện.
-2. SQL trong `selectKey AFTER` bị lỗi, hoặc kết quả không phù hợp.
-3. Mapper ném lỗi về phía gọi.
+1. `INSERT` has already been executed by the database.
+2. The SQL in `selectKey AFTER` fails, or its result is invalid.
+3. The Mapper throws an error back to the caller.
 
-Ứng dụng cần xử lý lỗi theo ranh giới giao dịch đã thiết kế. Với giao dịch còn mở và cơ sở dữ liệu hỗ trợ rollback cho thao tác đó, rollback có thể hủy lần ghi. Nếu thao tác đã ở chế độ auto-commit, không được mặc định rằng chỉ vì Mapper báo lỗi mà dòng chắc chắn không tồn tại.
+The application must handle errors according to its designed transaction boundary. With an open transaction and a database supporting rollback for that operation, rollback can undo the write. If the operation ran in auto-commit mode, do not assume the row definitely does not exist just because the Mapper threw an error.
 
-Vì vậy, lỗi nhận khóa cần được xem là lỗi của cả thao tác nghiệp vụ, đồng thời trạng thái dữ liệu phải được đánh giá theo cơ chế giao dịch thực tế.
+Therefore, a key-retrieval error must be treated as a failure of the entire business operation, and data state must be evaluated according to actual transaction mechanics.
 
-### 9.3. Ví dụ SqlSession quản lý giao dịch tường minh
+### 9.3. Example of Explicit Transaction Management with SqlSession
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -462,7 +462,7 @@ public Long createAccount(
 
             if (affectedRows != 1 || account.getId() == null) {
                 throw new IllegalStateException(
-                    "Không ghi được tài khoản hoặc chưa nhận được khóa"
+                    "Failed to write account or retrieve key"
                 );
             }
 
@@ -476,15 +476,15 @@ public Long createAccount(
 }
 ```
 
-Ví dụ dùng executor thông thường và một lần thêm một dòng; Mapper XML chọn phương án phù hợp với cơ sở dữ liệu. Khi tích hợp Spring Boot và giao dịch do Spring quản lý, hãy đặt ranh giới giao dịch bằng cơ chế Spring tương ứng thay vì tự commit hoặc rollback SqlSession được quản lý.
+The example uses the standard executor and single-row inserts; Mapper XML chooses the approach matching the database. When integrating with Spring Boot and Spring-managed transactions, define transaction boundaries with Spring's corresponding mechanism rather than manually committing or rolling back a managed SqlSession.
 
-### 9.4. Đối tượng Java không tự hoàn nguyên khi rollback
+### 9.4. Java Objects Do Not Automatically Revert on Rollback
 
-Giả sử id đã được gán là `427`, sau đó tạo dữ liệu liên quan thất bại và giao dịch rollback. Thuộc tính Java vẫn có thể là `427`.
+Suppose `id` was assigned `427`, then inserting related data fails and the transaction rolls back. The Java property may still remain `427`.
 
-Đó là trạng thái của đối tượng trong bộ nhớ, không phải bằng chứng rằng dòng đã được lưu bền vững. Nếu tái sử dụng đối tượng để thử lại, cần xem lại chiến lược id và hợp đồng thao tác; không dùng nguyên đối tượng như thể nó chắc chắn đại diện cho một dòng đã tồn tại.
+That is the object's in-memory state, not proof that the row was durably saved. If reusing the object for a retry, review the ID strategy and operation contract; do not reuse the object directly as if it definitely represents an existing row.
 
-## 10. Những cách lấy khóa sai không được sửa bằng order
+## 10. Flawed Key-Retrieval Queries Are Not Fixed by order
 
 ### 10.1. SELECT MAX(id)
 
@@ -497,59 +497,59 @@ Giả sử id đã được gán là `427`, sau đó tạo dữ liệu liên qua
 </selectKey>
 ```
 
-`MAX(id)` tìm giá trị lớn nhất mà truy vấn nhìn thấy, không định danh riêng dòng do statement hiện tại thêm. Một giao dịch khác có thể thêm dòng xen vào; mô hình cô lập hoặc cách cấp khóa cũng có thể khác với giả định của người viết.
+`MAX(id)` finds the largest value visible to the query, not uniquely identifying the row inserted by the current statement. Another transaction may insert a row concurrently; isolation levels or key-allocation rules may also differ from the author's assumptions.
 
-Không dùng cách này để thay thế cơ chế lấy khóa được cơ sở dữ liệu cung cấp. Việc viết `AFTER` chỉ bảo đảm câu truy vấn chạy sau, không tạo ra quan hệ đúng giữa kết quả và lần ghi.
+Do not use this to replace database-provided key-retrieval mechanisms. Writing `AFTER` only ensures the query runs afterward; it does not establish a valid link between the result and the write.
 
-### 10.2. Lấy khóa kế tiếp bằng MAX(id) + 1
+### 10.2. Getting the Next Key with MAX(id) + 1
 
-Hai yêu cầu đồng thời có thể cùng tính một giá trị “kế tiếp”. Đây không phải cơ chế cấp khóa an toàn chỉ nhờ đặt trong `BEFORE`.
+Two concurrent requests can compute the same "next" value. This is not a safe key-allocation mechanism merely by placing it in `BEFORE`.
 
-Sequence, identity hoặc chiến lược định danh của ứng dụng cần có hợp đồng cấp phát thích hợp với tính đồng thời.
+Sequences, identity columns, or application identifier strategies must have an allocation contract suited for concurrency.
 
-### 10.3. Đổi order nhưng giữ sai hình dạng INSERT
+### 10.3. Changing order While Keeping the Wrong INSERT Shape
 
-Ví dụ lấy sequence với `BEFORE`, gán `account.id`, nhưng câu ghi lại để một identity khác sinh khóa. Giá trị trong Java và giá trị cột có thể khác nhau.
+For example, fetching a sequence with `BEFORE`, setting `account.id`, yet letting an identity column generate a separate key in the write statement. The value in Java and the column value may diverge.
 
-Ngược lại, chọn `AFTER` trong khi câu ghi vẫn bắt buộc `#{id}` đã có sẵn có thể khiến SQL nhận `NULL` trước khi bước lấy khóa được chạy.
+Conversely, choosing `AFTER` while the write statement still requires `#{id}` to be populated beforehand can cause SQL to receive `NULL` before the key-retrieval step runs.
 
-Cần đọc cả cụm gồm `selectKey`, `keyProperty`, danh sách cột và các tham số ghi.
+Inspect the entire unit together: `selectKey`, `keyProperty`, column list, and write parameters.
 
-### 10.4. Trông chờ giá trị trả về là id
+### 10.4. Expecting the Return Value to Be the id
 
-Với phương thức:
+For the method:
 
 ```java
 int insert(UserAccount account);
 ```
 
-giá trị trả về là thông tin số dòng tác động trong chế độ thực thi thông thường. Khóa được gán vào `account.id`. `order` không đổi ý nghĩa giá trị trả về thành định danh.
+the return value is the affected row count in standard execution mode. The key is assigned to `account.id`. `order` does not turn the return value into the identifier.
 
-## 11. Một statement nhiều dòng và batch
+## 11. Multi-Row Statements and Batching
 
-### 11.1. Một lần selectKey không tự lặp theo từng phần tử
+### 11.1. A Single selectKey Does Not Loop Per Element
 
-Nếu một câu `INSERT` dùng `<foreach>` để thêm nhiều dòng, không được mặc định rằng một `<selectKey>` đơn lẻ sẽ cấp hoặc trả về một khóa cho từng phần tử trong danh sách.
+If an `INSERT` statement uses `<foreach>` to insert multiple rows, do not assume a single `<selectKey>` will issue or return one key for each element in the list.
 
-Một câu lấy sequence duy nhất chỉ lấy giá trị theo SQL của nó. Một hàm “khóa của lần insert” cũng không tự tạo thành danh sách khóa đã ánh xạ đúng thứ tự cho mọi đối tượng.
+A single sequence query only fetches a value according to its SQL. Nor does a "key of the insert" function automatically produce an ordered list of keys mapped across all objects.
 
-Với nhiều dòng, cần chọn chiến lược riêng, chẳng hạn cấp khóa cho từng đối tượng trước, dùng cơ chế generated keys được môi trường hỗ trợ hoặc thực thi từng thao tác theo cách đáp ứng yêu cầu. Không suy ra các khóa còn lại bằng phép cộng từ một khóa đầu tiên.
+For multiple rows, pick an explicit strategy, such as pre-assigning keys per object, using an environment-supported generated-keys mechanism, or executing individual operations in a way that meets requirements. Do not deduce remaining keys by adding offsets to a single first key.
 
-### 11.2. Batch executor thay đổi thời điểm statement thực sự chạy
+### 11.2. Batch Executor Changes When Statements Actually Run
 
-Trong `ExecutorType.BATCH`, câu ghi có thể được xếp hàng thay vì gửi thực thi ngay tại từng lần gọi Mapper. Vì vậy:
+In `ExecutorType.BATCH`, write statements may be queued rather than sent immediately on each Mapper call. Therefore:
 
-- Với `BEFORE`, bước lấy khóa trước có thể đã chạy khi MyBatis chuẩn bị thao tác, trong khi câu ghi vẫn đang chờ batch thực thi.
-- Với `AFTER`, bước xử lý khóa sau ghi gắn với lúc batch được thực thi, không thể mặc định khóa đã sẵn sàng ngay sau lời gọi xếp hàng.
-- Cần quan sát dữ liệu sau `flushStatements()` theo cơ chế thực thi đang sử dụng.
+- With `BEFORE`, the pre-write key step may already run as MyBatis prepares the operation, while the write statement still waits for batch execution.
+- With `AFTER`, post-write key processing is tied to when the batch executes, so keys cannot be assumed ready right after the queueing call.
+- Inspect data after `flushStatements()` according to the execution mode used.
 
-Đặc biệt, một truy vấn lấy “khóa cuối cùng” theo kết nối như `LAST_INSERT_ID()` không tự phân biệt từng phần tử của một batch đã thực thi. Không xem ví dụ MySQL `AFTER` một dòng phía trên là một giải pháp tổng quát để nhận khóa cho mọi phần tử batch.
+In particular, a connection-scoped "last key" query like `LAST_INSERT_ID()` does not distinguish individual elements of an executed batch. Do not treat the single-row MySQL `AFTER` example above as a general solution for retrieving keys across all batch items.
 
-Nếu nghiệp vụ cần khóa dòng cha để tạo dòng con, hãy chọn chiến lược khóa và thứ tự thực thi có thể đáp ứng nhu cầu đó. Với sequence lấy trước, có thể có id trước khi flush nhưng vẫn chưa có dòng cha trong cơ sở dữ liệu; với khóa sinh khi ghi, phải chờ bước thực thi cần thiết.
+If business logic needs the parent row's key to create child rows, choose a key strategy and execution order that satisfy that requirement. With a pre-fetched sequence, you may have an ID before flushing while the parent row is not in the database yet; with write-time generated keys, you must wait for the necessary execution step.
 
-## 12. So với useGeneratedKeys
+## 12. Comparison with useGeneratedKeys
 
-`selectKey` không phải cách duy nhất nhận khóa trong MyBatis. Khi JDBC driver hỗ trợ generated keys phù hợp, có thể dùng:
+`selectKey` is not the only way to retrieve keys in MyBatis. When the JDBC driver supports generated keys appropriately, you can use:
 
 ```xml
 <insert id="insert"
@@ -567,55 +567,55 @@ Nếu nghiệp vụ cần khóa dòng cha để tạo dòng con, hãy chọn chi
 </insert>
 ```
 
-Đây là phương án thay thế cho chiến lược MySQL `selectKey AFTER` trong ví dụ, tùy khả năng driver và cấu hình cơ sở dữ liệu. Không đặt thêm `selectKey` vào chỉ để hy vọng hai cơ chế cùng bù lỗi cho nhau.
+This is an alternative to the MySQL `selectKey AFTER` strategy in the example, depending on driver capabilities and database configuration. Do not add `selectKey` alongside it hoping both mechanisms compensate for each other's errors.
 
-Khác biệt cốt lõi:
+Core difference:
 
-| Cách nhận khóa | Nơi khai báo cách lấy |
+| Key-Retrieval Approach | Where the Retrieval Method Is Declared |
 | --- | --- |
-| `selectKey` | Người viết Mapper cung cấp SQL lấy khóa và `order` |
-| `useGeneratedKeys` | MyBatis sử dụng khả năng generated keys của JDBC |
+| `selectKey` | Mapper author provides the key-retrieval SQL and `order` |
+| `useGeneratedKeys` | MyBatis uses JDBC's generated-keys capability |
 
-Cả hai vẫn cần một đích gán khóa đúng, chẳng hạn `keyProperty="id"` hoặc `keyProperty="account.id"`. Chọn cơ chế rõ ràng theo schema và môi trường thay vì phối hợp các cấu hình một cách ngẫu nhiên.
+Both still require an accurate key assignment target, such as `keyProperty="id"` or `keyProperty="account.id"`. Pick one clear mechanism based on schema and environment instead of combining settings arbitrarily.
 
-## 13. Cách kiểm tra một Mapper có selectKey
+## 13. How to Inspect a Mapper Using selectKey
 
-Khi đọc Mapper, hãy lần theo thứ tự sau:
+When reading a Mapper, follow this sequence:
 
-1. Xác định hệ quản trị và cơ chế cấp khóa của bảng.
-2. Đọc SQL bên trong `selectKey` và hỏi giá trị đó có ý nghĩa trước hay sau lần ghi hiện tại.
-3. Đọc `order` để xác nhận thứ tự.
-4. Kiểm tra `keyProperty` trỏ đúng đối tượng có thuộc tính ghi được.
-5. Kiểm tra kiểu `resultType` phù hợp với thuộc tính và miền giá trị khóa.
-6. Đối chiếu việc có hoặc không có cột id trong `INSERT`.
-7. Xác định executor đang dùng và ranh giới commit/rollback.
+1. Identify the DBMS and the table's key-allocation mechanism.
+2. Read the SQL inside `selectKey` and ask whether that value makes sense before or after the current write.
+3. Read `order` to confirm the sequence.
+4. Verify `keyProperty` points to the right object with a writable property.
+5. Verify `resultType` matches the property and key value range.
+6. Cross-check whether the `id` column is present or omitted in `INSERT`.
+7. Identify the executor in use and commit/rollback boundaries.
 
-Một bảng trạng thái giúp tìm lỗi nhanh hơn chỉ quan sát `id` cuối cùng:
+A state table helps isolate bugs faster than inspecting the final `id` alone:
 
-| Tình huống | Đã có id trong Java? | Có thể kết luận dòng đã commit? |
+| Situation | Is id Present in Java? | Can You Conclude the Row Committed? |
 | --- | --- | --- |
-| BEFORE lấy khóa thành công, chưa chạy INSERT | Có thể có | Không |
-| BEFORE lấy khóa thành công, INSERT thất bại | Có thể còn | Không |
-| AFTER INSERT thành công, câu lấy khóa chưa xong | Có thể chưa | Không |
-| AFTER đã gán khóa, giao dịch chưa commit | Có | Không |
-| Đã gán khóa rồi giao dịch rollback | Có thể còn | Không |
-| Toàn bộ giao dịch commit thành công | Theo kết quả ánh xạ | Cần dựa vào thành công của giao dịch, không chỉ giá trị id |
+| BEFORE key query succeeds, INSERT has not run | Possibly yes | No |
+| BEFORE key query succeeds, INSERT fails | Possibly still present | No |
+| AFTER INSERT succeeds, key query not finished | Possibly not yet | No |
+| AFTER key assigned, transaction uncommitted | Yes | No |
+| Key assigned, then transaction rolls back | Possibly still present | No |
+| Entire transaction commits successfully | Per mapping result | Must rely on transaction success, not just the id value |
 
-Đây là các trạng thái để suy luận, không phải một cơ chế tự đồng bộ lại đối tượng Java với cơ sở dữ liệu.
+These are states for reasoning, not a mechanism that automatically syncs Java objects back with the database.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1: chọn đúng thứ tự
+### Exercise 1: Choosing the Right Order
 
-Với từng cơ chế dưới đây, chọn `BEFORE` hoặc `AFTER` và giải thích:
+For each mechanism below, choose `BEFORE` or `AFTER` and explain:
 
-1. Oracle sequence cấp một giá trị `NEXTVAL`, ứng dụng phải truyền vào cột `id`.
-2. MySQL sinh `AUTO_INCREMENT` trong lần `INSERT`, sau đó đọc bằng `LAST_INSERT_ID()`.
-3. Ứng dụng đã tạo UUID trước khi gọi Mapper và truyền sẵn vào đối tượng.
+1. An Oracle sequence issues a `NEXTVAL`, and the application must pass it into the `id` column.
+2. MySQL generates `AUTO_INCREMENT` during `INSERT`, then reads it via `LAST_INSERT_ID()`.
+3. The application generated a UUID before calling the Mapper and already populated it on the object.
 
-Với tình huống thứ ba, hãy xét xem có cần `selectKey` nữa hay không; không phải mọi id có trước khi ghi đều cần đi qua một câu SQL lấy khóa.
+For the third case, examine whether `selectKey` is needed at all; not every ID known before writing needs to go through a key-retrieval SQL statement.
 
-### Bài tập 2: phát hiện lỗi
+### Exercise 2: Spotting the Bug
 
 ```xml
 <insert id="insert">
@@ -631,30 +631,30 @@ Với tình huống thứ ba, hãy xét xem có cần `selectKey` nữa hay khô
 </insert>
 ```
 
-Giả sử đối tượng đầu vào có `id = null`, schema Oracle yêu cầu ứng dụng truyền id và không có trigger/default cấp id. Hãy chỉ ra vì sao thứ tự này không đáp ứng hợp đồng, rồi sửa thành phương án phù hợp.
+Assume the input object has `id = null`, and the Oracle schema requires the application to pass `id` with no trigger/default issuing it. Explain why this order violates the contract, then fix it into an appropriate solution.
 
-### Bài tập 3: phân biệt khóa và giao dịch
+### Exercise 3: Separating Keys from Transactions
 
-Một thao tác `BEFORE` cấp id `900`, thêm tài khoản thành công, nhưng thêm địa chỉ thất bại và giao dịch rollback. Trả lời:
+A `BEFORE` operation issues id `900`, inserts the account successfully, but inserting the address fails and the transaction rolls back. Answer:
 
-1. `account.getId()` có bắt buộc trở lại `null` không?
-2. Có thể trả thành công cho người dùng chỉ vì id đã khác `null` không?
-3. Có nên kỳ vọng lần tạo tiếp theo được cấp lại `900` không?
+1. Must `account.getId()` revert to `null`?
+2. Can you return success to the user just because id is non-`null`?
+3. Should you expect the next creation to be re-issued `900`?
 
-### Bài tập 4: kiểm thử hợp đồng với cơ sở dữ liệu thực tế
+### Exercise 4: Testing the Contract Against a Real Database
 
-Trong môi trường thực hành của bạn:
+In your practice environment:
 
-1. Chọn đúng một cơ chế sinh khóa và Mapper tương ứng.
-2. Thêm một đối tượng có email dễ nhận biết.
-3. Đọc lại dòng theo id được gán và đối chiếu email.
-4. Thử một lỗi ràng buộc để quan sát trạng thái đối tượng và giao dịch.
-5. Nếu dùng batch, quan sát trước và sau flush thay vì áp dụng giả định của executor thông thường.
+1. Choose one key-generation mechanism and its matching Mapper.
+2. Insert an object with an easily identifiable email.
+3. Read back the row by its assigned id and verify the email.
+4. Trigger a constraint error to observe object state and transaction state.
+5. If using batching, observe before and after flush rather than applying standard-executor assumptions.
 
-Kiểm thử chỉ xác nhận `id != null` chưa đủ: một giá trị lấy từ trạng thái kết nối cũ cũng có thể khác `null`. Cần xác nhận id đó trỏ đến đúng dữ liệu của thao tác hiện tại.
+A test that only checks `id != null` is not enough: a value read from stale connection state can also be non-`null`. You must verify that the id points to the exact data of the current operation.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-`BEFORE` lấy và gán khóa trước câu ghi; `AFTER` lấy và gán khóa sau câu ghi. Thứ tự phải phù hợp với ý nghĩa của SQL lấy khóa và cách cột id được ghi vào bảng.
+`BEFORE` retrieves and assigns the key before the write statement; `AFTER` retrieves and assigns the key after the write statement. The order must align with the semantics of the key-retrieval SQL and how the `id` column is written to the table.
 
-Hãy đọc `order`, `keyProperty`, câu lấy khóa và câu `INSERT` như một hợp đồng thống nhất. Khóa trong đối tượng cho biết kết quả gán ở một thời điểm; trạng thái thành công của nghiệp vụ còn phụ thuộc kết quả thực thi và giao dịch.
+Read `order`, `keyProperty`, the key query, and `INSERT` as a unified contract. The key in the object indicates the assignment result at a point in time; business success still depends on execution and transaction outcomes.

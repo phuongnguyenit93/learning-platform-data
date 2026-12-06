@@ -1,66 +1,66 @@
-# Rủi ro lộ thông tin nhạy cảm qua inspect, log và lịch sử lệnh
+# Risks of Exposing Sensitive Information via Inspect, Logs, and Command History
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Container thường nhận cấu hình khi khởi chạy: URL dịch vụ, tên database, feature flag, token truy cập, mật khẩu, khóa API và chứng thư. Một số giá trị chỉ là cấu hình thông thường; một số khác là thông tin nhạy cảm có thể cho phép người khác truy cập hệ thống hoặc dữ liệu. Nếu đưa secret vào sai vị trí, chúng có thể xuất hiện trong metadata container, log ứng dụng, đầu ra lệnh, lịch sử shell, image layer hoặc hệ thống CI/CD.
+Containers commonly receive configuration at startup: service URLs, database names, feature flags, access tokens, passwords, API keys, and certificates. Some values are ordinary configuration; others are sensitive information that could allow someone to access systems or data. Putting secrets in the wrong places can expose them in container metadata, application logs, command output, shell history, image layers, or CI/CD systems.
 
-Rủi ro không chỉ nằm ở việc ứng dụng in mật khẩu ra màn hình. Một giá trị được truyền qua tham số dòng lệnh có thể xuất hiện trong process list; một biến môi trường có thể được hiển thị qua inspect; một lệnh build có thể được lưu trong image history; một file secret bị xóa ở layer sau vẫn có thể tồn tại trong layer trước. Những bản sao này có thể tiếp tục tồn tại trong log tập trung, cache, artifact, bản sao lưu và lịch sử pipeline.
+The risk is not limited to an application printing a password to the screen. A value passed via command-line arguments can appear in the process list; an environment variable can be displayed via inspect; a build command can be saved in image history; a secret file deleted in a later layer can still remain in an earlier layer. These copies can persist in centralized logs, caches, artifacts, backups, and pipeline histories.
 
-Bài học thuộc chương **Cấu hình runtime và quản lý thông tin nhạy cảm** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quản lý secret đúng cách là một phần của bảo vệ cấu hình và chuỗi cung ứng container.
+This lesson belongs to the **Runtime Configuration and Sensitive Information Management** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Proper secret management is part of securing container configuration and supply chains.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các vị trí secret có thể xuất hiện qua inspect, log, process arguments, shell history và image history.
-- Phân biệt rủi ro của ARG, ENV, CLI arguments, file cấu hình và secret mount.
-- Thiết kế cách truyền secret phù hợp với Docker, Compose, BuildKit và Kubernetes.
-- Hạn chế quyền đọc metadata, log, registry và hệ thống CI/CD.
-- Phát hiện dấu hiệu secret bị lộ và thực hiện thu hồi, xoay vòng, điều tra.
-- Thiết lập quy tắc logging, redaction và lưu trữ artifact an toàn.
+- Identify places where secrets can appear via inspect, logs, process arguments, shell history, and image history.
+- Distinguish the risks of `ARG`, `ENV`, CLI arguments, configuration files, and secret mounts.
+- Design secret-passing approaches appropriate for Docker, Compose, BuildKit, and Kubernetes.
+- Restrict read permissions on metadata, logs, registries, and CI/CD systems.
+- Spot indicators of exposed secrets and perform revocation, rotation, and investigation.
+- Establish safe logging, redaction, and artifact storage rules.
 
-## 2. Secret và cấu hình nhạy cảm
+## 2. Secrets and Sensitive Configuration
 
-### 2.1. Những dữ liệu cần bảo vệ
+### 2.1. Data Requiring Protection
 
-Secret là dữ liệu mà người có được nó có thể xác thực, giải mã, ký hoặc thực hiện hành động được bảo vệ. Ví dụ:
+A secret is data that allows anyone possessing it to authenticate, decrypt, sign, or perform protected actions. Examples:
 
-- Mật khẩu database, tài khoản dịch vụ và thông tin đăng nhập registry.
-- API key, access token, refresh token và session cookie.
-- Private key TLS, SSH key, signing key và khóa mã hóa.
-- Credential của cloud, message broker, object storage hoặc hệ thống thanh toán.
-- Chuỗi kết nối có nhúng username/password.
-- File cấu hình chứa credential hoặc đường dẫn đến kho secret.
+- Database passwords, service accounts, and registry login credentials.
+- API keys, access tokens, refresh tokens, and session cookies.
+- TLS private keys, SSH keys, signing keys, and encryption keys.
+- Credentials for cloud providers, message brokers, object storage, or payment systems.
+- Connection strings with embedded usernames/passwords.
+- Configuration files containing credentials or paths to secret stores.
 
-Một số dữ liệu không phải secret theo nghĩa xác thực nhưng vẫn cần kiểm soát, ví dụ địa chỉ nội bộ, tên tenant, thông tin cá nhân, dữ liệu khách hàng, cấu hình topology và thông tin lỗi có thể tiết lộ kiến trúc hệ thống.
+Some data is not an authentication secret per se yet still requires control, such as internal addresses, tenant names, personal information, customer data, topology configurations, and error details that could reveal system architecture.
 
-### 2.2. Phân loại trước khi truyền vào container
+### 2.2. Classifying Before Passing into Containers
 
-| Loại dữ liệu | Ví dụ | Cách xử lý điển hình |
+| Data Type | Examples | Typical Handling |
 |---|---|---|
-| Cấu hình không nhạy cảm | PORT, LOG_LEVEL, tên feature | Environment variable hoặc config file |
-| Tham số định tuyến | SERVICE_HOST, REGION | Config hoặc service discovery |
-| Secret ngắn hạn | Access token, credential tạm | Secret manager hoặc secret mount có thời hạn |
-| Secret dài hạn | Private key, credential tích hợp | Secret manager, rotation và quyền tối thiểu |
-| Dữ liệu nhạy cảm | PII, payload nghiệp vụ | Hạn chế log, mã hóa và chính sách retention |
+| Non-sensitive configuration | PORT, LOG_LEVEL, feature names | Environment variable or config file |
+| Routing parameters | SERVICE_HOST, REGION | Config or service discovery |
+| Short-lived secrets | Access tokens, temporary credentials | Secret manager or time-limited secret mount |
+| Long-lived secrets | Private keys, integration credentials | Secret manager, rotation, and least privilege |
+| Sensitive data | PII, business payloads | Restrict logging, encrypt, and apply retention policies |
 
-Không nên coi mọi biến môi trường đều là secret. Nhưng nếu biến có chứa credential, cần áp dụng chính sách bảo vệ như với secret. Ngược lại, không nên đưa toàn bộ cấu hình không nhạy cảm vào secret store nếu điều đó làm tăng độ phức tạp không cần thiết.
+Do not treat every environment variable as a secret. However, if a variable contains credentials, apply secret protection policies to it. Conversely, do not put all non-sensitive configuration into a secret store if doing so adds unnecessary complexity.
 
-### 2.3. Nguyên tắc bảo vệ
+### 2.3. Core Protection Principles
 
-Một số nguyên tắc xuyên suốt:
+Overarching principles:
 
-1. **Không đưa secret vào image:** image là artifact có thể được pull, cache, inspect, scan và phân phối đến nhiều nơi.
-2. **Hạn chế secret trong command line:** tham số có thể xuất hiện trong process list, inspect hoặc lịch sử shell.
-3. **Không ghi secret vào log:** cả log ứng dụng, log khởi động, debug output và CI log đều cần kiểm soát.
-4. **Giảm quyền truy cập:** người có quyền đọc Docker daemon, Pod spec, log hoặc host có thể tiếp cận nhiều thông tin hơn người dùng ứng dụng.
-5. **Dùng secret store hoặc secret mount:** cấp secret đúng workload, đúng thời điểm và theo quyền tối thiểu.
-6. **Có thể xoay vòng:** credential phải có chủ sở hữu, thời hạn và quy trình thu hồi.
-7. **Giả định dữ liệu có thể bị sao chép:** một khi secret xuất hiện trong log hoặc artifact, xóa bản gốc không bảo đảm mọi bản sao biến mất.
+1. **Keep secrets out of images:** images are artifacts that can be pulled, cached, inspected, scanned, and distributed widely.
+2. **Limit secrets on command lines:** arguments can appear in process lists, inspect output, or shell history.
+3. **Never write secrets to logs:** application logs, startup logs, debug output, and CI logs all require control.
+4. **Minimize access permissions:** anyone authorized to read the Docker daemon, Pod specs, logs, or hosts may reach far more information than application users.
+5. **Use a secret store or secret mount:** supply secrets to the right workload at the right time with least privilege.
+6. **Ensure rotatability:** credentials must have an owner, lifetime, and revocation workflow.
+7. **Assume data can be copied:** once a secret appears in logs or artifacts, deleting the original does not guarantee all copies vanish.
 
-## 3. Secret có thể lộ qua docker inspect
+## 3. How Secrets Can Leak via docker inspect
 
-### 3.1. Environment variable trong container config
+### 3.1. Environment Variables in Container Config
 
-Khi chạy container bằng tùy chọn -e hoặc --env, giá trị được đưa vào cấu hình môi trường của container:
+When running a container with `-e` or `--env`, values are placed into the container's environment configuration:
 
 ~~~bash
 docker run -d \
@@ -70,68 +70,68 @@ docker run -d \
   registry.example.com/team/orders-api:1.0
 ~~~
 
-Có thể xem cấu hình container bằng:
+Container configuration can be viewed with:
 
 ~~~bash
 docker inspect orders-api
 ~~~
 
-Trong kết quả inspect, trường Config.Env có thể chứa các biến môi trường và giá trị của chúng. Người có quyền truy cập Docker daemon hoặc quyền inspect container có thể đọc được giá trị được truyền theo cách này.
+In the inspect output, the `Config.Env` field can contain environment variables and their values. Anyone with access to the Docker daemon or permission to inspect containers can read values passed this way.
 
-Không nên đưa output inspect chưa lọc vào ticket, chat, log CI hoặc tài liệu hỗ trợ. Những nơi đó có thể có đối tượng đọc rộng hơn quyền truy cập runtime.
+Do not put unfiltered inspect output into tickets, chat, CI logs, or support documentation. Those locations often have a broader audience than runtime access permissions.
 
-### 3.2. Inspect không chỉ hiển thị biến môi trường
+### 3.2. Inspect Shows More Than Environment Variables
 
-Metadata container có thể bao gồm:
+Container metadata can include:
 
-- Image reference, image ID, command và arguments.
-- Environment variables trong cấu hình.
-- Labels và annotations do hệ thống triển khai gắn vào.
-- Mounts, đường dẫn host và cấu hình network.
-- User, working directory, capability và security options.
-- Thông tin trạng thái, thời điểm chạy và cấu hình runtime.
+- Image reference, image ID, command, and arguments.
+- Environment variables in the configuration.
+- Labels and annotations attached by the deployment system.
+- Mounts, host paths, and network configuration.
+- User, working directory, capabilities, and security options.
+- Status information, runtime timestamps, and runtime configuration.
 
-Các trường này có thể tiết lộ hostname nội bộ, tên tài khoản, đường dẫn dữ liệu, cấu trúc hệ thống hoặc tên secret. Ngay cả khi giá trị secret không xuất hiện, metadata vẫn có thể giúp kẻ tấn công lập bản đồ hệ thống.
+These fields can expose internal hostnames, account names, data paths, system layout, or secret names. Even when secret values do not appear, metadata can help an attacker map the system.
 
-### 3.3. Hạn chế cách xem inspect
+### 3.3. Restricting Inspect Usage
 
-Nếu chỉ cần một trường không nhạy cảm, hãy truy vấn đúng trường thay vì in toàn bộ JSON:
+If you only need a single non-sensitive field, query that exact field rather than printing the entire JSON:
 
 ~~~bash
 docker inspect --format '{{.State.Status}}' orders-api
 docker inspect --format '{{.Config.Image}}' orders-api
 ~~~
 
-Nếu cần mount hoặc network, chỉ xuất phần cần thiết và kiểm tra trước khi chia sẻ. Tuyệt đối không dùng lệnh format để in Config.Env vào log công khai hoặc pipeline output.
+If you need mounts or network details, output only the required part and review before sharing. Never use `--format` to print `Config.Env` into public logs or pipeline output.
 
-Có thể tạo bản báo cáo đã lọc trường nhạy cảm trong công cụ quản trị, nhưng cần bảo đảm redaction áp dụng cả nested field, label, error và giá trị được mã hóa trong chuỗi kết nối. Redaction không thay thế việc giới hạn quyền inspect.
+Administrative tools can generate reports with sensitive fields filtered out, but ensure redaction covers nested fields, labels, errors, and values encoded inside connection strings. Redaction does not replace restricting inspect access permissions.
 
-### 3.4. Quyền Docker daemon là ranh giới quan trọng
+### 3.4. Docker Daemon Permissions Are a Critical Boundary
 
-Quyền truy cập Docker daemon có thể cho phép người dùng inspect container, tạo container mới, mount filesystem host hoặc chạy tiến trình với quyền cao tùy cấu hình. Vì vậy:
+Access to the Docker daemon can allow users to inspect containers, create new containers, mount the host filesystem, or run processes with elevated privileges depending on configuration. Therefore:
 
-- Không cấp quyền truy cập Docker socket cho mọi ứng dụng hoặc user.
-- Không mount /var/run/docker.sock vào container nếu không có nhu cầu và kiểm soát rõ.
-- Hạn chế thành viên nhóm docker và tài khoản CI có quyền điều khiển daemon.
-- Bảo vệ API endpoint của Docker daemon bằng xác thực và network policy.
-- Dùng rootless mode hoặc môi trường build/runtime cô lập khi phù hợp.
+- Do not grant Docker socket access to arbitrary applications or users.
+- Do not mount `/var/run/docker.sock` into containers without clear need and strict controls.
+- Limit members of the `docker` group and CI accounts allowed to control the daemon.
+- Protect Docker daemon API endpoints with authentication and network policies.
+- Use rootless mode or isolated build/runtime environments when appropriate.
 
-Việc che output inspect không có ý nghĩa nếu bất kỳ người dùng nào cũng có quyền điều khiển Docker daemon.
+Redacting inspect output is meaningless if any user has permission to control the Docker daemon.
 
-## 4. Secret có thể lộ qua log
+## 4. How Secrets Can Leak via Logs
 
-### 4.1. Log ứng dụng
+### 4.1. Application Logs
 
-Ứng dụng có thể vô tình ghi secret khi:
+Applications can accidentally log secrets when:
 
-- In toàn bộ environment trong lúc khởi động.
-- Log chuỗi kết nối database hoặc cấu hình đã resolve.
-- Ghi header Authorization, cookie hoặc query string chứa token.
-- Ghi request/response body có dữ liệu nhạy cảm.
-- Log exception chứa URL có username/password.
-- Bật debug mode làm lộ biến, object hoặc payload.
+- Printing the entire environment at startup.
+- Logging database connection strings or resolved configuration.
+- Recording `Authorization` headers, cookies, or query strings containing tokens.
+- Logging request/response bodies containing sensitive data.
+- Logging exceptions containing URLs with usernames/passwords.
+- Enabling debug mode that exposes variables, objects, or payloads.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~python
 import os
@@ -139,7 +139,7 @@ print("Application environment:", dict(os.environ))
 print("Database URL:", os.environ["DATABASE_URL"])
 ~~~
 
-Ví dụ an toàn hơn là chỉ ghi trạng thái đã kiểm tra, không ghi giá trị:
+A safer example logs only the verified status without logging the value:
 
 ~~~python
 import os
@@ -148,86 +148,86 @@ configured = bool(os.environ.get("DATABASE_URL"))
 print("Database configuration present:", configured)
 ~~~
 
-Ngay cả log dạng trạng thái cũng cần tránh tiết lộ tên hệ thống hoặc thông tin nhạy cảm không cần thiết. Hãy log mã lỗi, correlation ID và tên dependency ở mức phù hợp.
+Even status-style logs should avoid exposing unnecessary system names or sensitive details. Log error codes, correlation IDs, and dependency names at an appropriate level.
 
-### 4.2. docker logs và logging driver
+### 4.2. docker logs and Logging Drivers
 
-Lệnh:
+The command:
 
 ~~~bash
 docker logs orders-api
 ~~~
 
-đọc stdout/stderr mà container đã phát ra. Nếu ứng dụng ghi secret vào stdout/stderr, docker logs có thể hiển thị nó. Logging driver có thể chuyển nội dung đến journald, syslog, fluentd, cloud logging hoặc hệ thống tập trung khác.
+reads stdout/stderr emitted by the container. If the application writes secrets to stdout/stderr, `docker logs` can display them. Logging drivers can forward content to journald, syslog, fluentd, cloud logging, or other centralized systems.
 
-Vì vậy, cần bảo vệ toàn bộ đường đi của log:
+Consequently, protect the entire path of logs:
 
-- Quyền đọc log trên host và nền tảng.
-- Quyền truy cập hệ thống log tập trung.
-- Retention, export và backup.
-- Kênh tải log về máy cá nhân.
-- Ticket, chat hoặc file đính kèm dùng để điều tra.
+- Log read permissions on hosts and platforms.
+- Access permissions to centralized logging systems.
+- Retention, export, and backups.
+- Channels for downloading logs to personal machines.
+- Tickets, chats, or attachments used during investigations.
 
-Xóa log khỏi giao diện không đồng nghĩa dữ liệu đã biến mất khỏi backend, bản sao lưu hoặc hệ thống export.
+Deleting logs from a UI does not mean data has vanished from the backend, backups, or export systems.
 
-### 4.3. Log khởi động và debug
+### 4.3. Startup and Debug Logs
 
-Một số framework tự in cấu hình lúc startup, ví dụ datasource URL, proxy settings hoặc toàn bộ environment khi bật debug. Thư viện HTTP có thể ghi request headers; SDK cloud có thể in thông tin credential khi bật trace quá chi tiết.
+Some frameworks automatically print configuration at startup, such as datasource URLs, proxy settings, or the entire environment when debug is enabled. HTTP libraries may log request headers; cloud SDKs may print credential details when overly verbose tracing is turned on.
 
-Cần kiểm tra log ở các chế độ:
+Review logs across modes:
 
-- Khởi động bình thường.
-- Khởi động khi thiếu secret.
-- Kết nối dependency thất bại.
-- Debug hoặc trace.
-- Xử lý request lỗi.
-- Shutdown và xử lý exception.
+- Normal startup.
+- Startup when a secret is missing.
+- Failed dependency connections.
+- Debug or trace mode.
+- Error request handling.
+- Shutdown and exception handling.
 
-Không bật debug production chỉ để chẩn đoán nếu chưa đánh giá nội dung log và quyền đọc. Nếu cần bật tạm, đặt thời hạn, phạm vi và người chịu trách nhiệm, sau đó tắt lại.
+Do not enable production debug logging just to diagnose issues without evaluating log contents and read permissions. If temporarily needed, set a time limit, scope, and owner, then disable it afterward.
 
-### 4.4. Redaction cần được thiết kế ở nhiều lớp
+### 4.4. Designing Multi-Layer Redaction
 
-Có thể áp dụng redaction tại ứng dụng, agent thu thập log và nền tảng lưu trữ. Ví dụ:
+Redaction can be applied at the application, log collection agent, and storage platform. Examples:
 
-- Không log header xác thực hoặc cookie.
-- Mask một phần định danh khi cần đối chiếu.
-- Loại bỏ query parameter có token.
-- Không serialize object cấu hình có trường secret.
-- Chuẩn hóa exception để loại credential khỏi URL.
-- Dùng allowlist trường log thay vì ghi toàn bộ request.
+- Do not log authentication headers or cookies.
+- Partially mask identifiers when needed for correlation.
+- Strip query parameters containing tokens.
+- Do not serialize configuration objects containing secret fields.
+- Sanitize exceptions to strip credentials from URLs.
+- Use an allowlist of log fields instead of logging entire requests.
 
-Không nên chỉ thay chuỗi theo regex đơn giản rồi coi mọi secret đã được che. Secret có thể được encode, viết hoa/thường, chia nhỏ, nhúng trong URL hoặc xuất hiện trong stack trace. Cách tốt nhất là tránh đưa secret vào dữ liệu log ngay từ đầu.
+Do not rely solely on simple regex string replacement and assume all secrets are masked. Secrets can be encoded, cased differently, split apart, embedded in URLs, or appear inside stack traces. The best approach is keeping secrets out of logged data from the start.
 
-## 5. Secret có thể lộ qua process arguments
+## 5. How Secrets Can Leak via Process Arguments
 
-### 5.1. Tham số dòng lệnh có thể bị quan sát
+### 5.1. Command-Line Arguments Are Observable
 
-Một số chương trình nhận credential qua tham số:
+Some programs accept credentials via arguments:
 
 ~~~bash
 docker run --rm registry.example.com/team/tool:1.0 \
   --password='example-placeholder'
 ~~~
 
-Giá trị được truyền như command argument có thể xuất hiện trong:
+Values passed as command arguments can appear in:
 
-- docker inspect qua cấu hình command/path/args.
-- Process listing trên host hoặc trong PID namespace.
-- Công cụ giám sát tiến trình và crash diagnostic.
-- Shell history hoặc terminal transcript.
-- CI log nếu command được echo hoặc in khi lỗi.
+- `docker inspect` via command/path/args configuration.
+- Process listings on the host or within the PID namespace.
+- Process monitoring tools and crash diagnostics.
+- Shell history or terminal transcripts.
+- CI logs if commands are echoed or printed on error.
 
-Không nên truyền mật khẩu, token hoặc private key trực tiếp qua command-line option. Dùng file secret, stdin hoặc secret manager theo khả năng của ứng dụng.
+Do not pass passwords, tokens, or private keys directly via command-line options. Use secret files, stdin, or a secret manager as supported by the application.
 
-### 5.2. Tránh lệnh có secret trong đối số
+### 5.2. Avoiding Commands with Secrets in Arguments
 
-Ví dụ đăng nhập registry không nên viết:
+For example, logging into a registry should not be written as:
 
 ~~~bash
 docker login registry.example.com --username user --password 'example-placeholder'
 ~~~
 
-Dùng --password-stdin:
+Use `--password-stdin`:
 
 ~~~bash
 printf '%s' "$REGISTRY_PASSWORD" | docker login registry.example.com \
@@ -235,44 +235,44 @@ printf '%s' "$REGISTRY_PASSWORD" | docker login registry.example.com \
   --password-stdin
 ~~~
 
-Lệnh này tránh đặt mật khẩu trực tiếp trong đối số của docker login. Tuy nhiên, nguồn cung cấp biến REGISTRY_PASSWORD vẫn cần được bảo vệ; không echo biến, không bật shell trace và không ghi giá trị ra file log.
+This command avoids placing the password directly in `docker login` arguments. However, the source supplying `REGISTRY_PASSWORD` still must be protected; do not echo the variable, enable shell tracing, or write the value to log files.
 
-Nếu dùng CI, hãy lấy credential từ secret store của CI và truyền qua stdin theo cơ chế được nền tảng hỗ trợ. Hạn chế quyền của token và đặt thời hạn phù hợp.
+In CI, retrieve credentials from the CI secret store and pass them via stdin using platform-supported mechanisms. Restrict token permissions and set appropriate lifetimes.
 
-### 5.3. Process environment cũng có rủi ro
+### 5.3. Process Environment Also Carries Risks
 
-Truyền secret qua environment tránh xuất hiện trực tiếp trong command argument, nhưng không làm secret trở nên vô hình. Giá trị có thể xuất hiện trong container config, inspect, diagnostic dump hoặc môi trường tiến trình. Người có quyền đủ cao trên host hoặc runtime có thể đọc được.
+Passing secrets via environment variables avoids showing them directly in command arguments, but does not make secrets invisible. Values can appear in container config, inspect output, diagnostic dumps, or process environments. Users with sufficient privileges on the host or runtime can read them.
 
-Do đó, environment variable phù hợp với cấu hình không nhạy cảm và một số tình huống secret có kiểm soát, nhưng cần cân nhắc secret file hoặc secret manager khi yêu cầu bảo vệ cao hơn. Không có phương thức nào an toàn nếu host, daemon hoặc tiến trình ứng dụng đã bị kiểm soát.
+Thus, environment variables suit non-sensitive configuration and certain controlled secret scenarios, yet you should consider secret files or a secret manager when stronger protection is needed. No method is secure if the host, daemon, or application process itself is compromised.
 
-## 6. Shell history, terminal và lịch sử CI
+## 6. Shell History, Terminals, and CI History
 
-### 6.1. Lịch sử shell
+### 6.1. Shell History
 
-Lệnh nhập trực tiếp vào shell có thể được lưu trong history file như .bash_history hoặc lịch sử của PowerShell. Ví dụ:
+Commands entered directly in a shell can be recorded in history files such as `.bash_history` or PowerShell history. Example:
 
 ~~~bash
 docker run -e API_TOKEN='example-placeholder' app:1.0
 ~~~
 
-Ngay cả khi shell không lưu history trong một số phiên, command vẫn có thể nằm trong terminal scrollback, recording, audit log hoặc công cụ quản trị phiên.
+Even if a shell skips saving history in certain sessions, commands can still remain in terminal scrollback, recordings, audit logs, or session management tools.
 
-Không nên dựa vào việc xóa history sau khi đã nhập secret. Bản sao có thể đã được tạo trước đó và shell history có thể được đồng bộ hoặc backup.
+Do not rely on clearing history after typing a secret. Copies may already have been made, and shell history can be synchronized or backed up.
 
-### 6.2. Script và pipeline
+### 6.2. Scripts and Pipelines
 
-Secret có thể bị lộ trong CI/CD khi:
+Secrets can leak in CI/CD when:
 
-- Script được chạy với chế độ trace như set -x.
-- Pipeline in toàn bộ command sau khi nội suy biến.
-- Job dump environment để debug.
-- Lỗi command hiển thị tham số hoặc file tạm.
-- Artifact lưu file cấu hình hoặc log chứa credential.
-- Build step ghi secret vào cache hoặc image layer.
+- Scripts run with tracing enabled, such as `set -x`.
+- Pipelines print the full command after variable interpolation.
+- Jobs dump the environment for debugging.
+- Command failures display arguments or temporary files.
+- Artifacts store configuration files or logs containing credentials.
+- Build steps write secrets into caches or image layers.
 
-Dùng secret variable được masking của CI chỉ là một lớp bảo vệ. Masking có thể không nhận diện được giá trị đã encode, cắt nhỏ hoặc biến đổi. Không echo secret và không đưa nó vào artifact.
+CI secret variable masking is only one layer of defense. Masking may fail to recognize encoded, split, or transformed values. Never echo secrets and never put them in artifacts.
 
-Ví dụ shell script nên tắt trace ở vùng xử lý secret:
+For example, shell scripts should disable tracing around secret handling:
 
 ~~~bash
 set +x
@@ -281,27 +281,27 @@ printf '%s' "$REGISTRY_PASSWORD" | docker login registry.example.com \
   --password-stdin
 ~~~
 
-Cấu hình masking và protected variable của CI cần được bật, nhưng không thay thế nguyên tắc không ghi secret ra output.
+CI masking and protected variables should be enabled, but do not replace the rule against writing secrets to output.
 
-### 6.3. File tạm và workspace
+### 6.3. Temporary Files and Workspaces
 
-Nếu pipeline ghi secret vào file để mount vào container, hãy:
+If a pipeline writes a secret to a file to mount into a container:
 
-- Tạo file trong workspace tạm được bảo vệ.
-- Đặt quyền đọc tối thiểu.
-- Không đưa file vào build context.
-- Thêm đường dẫn phù hợp vào .dockerignore.
-- Không upload file đó như artifact.
-- Xóa file trong bước cleanup, kể cả khi job thất bại.
-- Ưu tiên secret file hoặc cơ chế mount tạm của CI thay vì ghi file vào workspace dùng chung.
+- Create the file inside a protected temporary workspace.
+- Set minimal read permissions.
+- Keep the file out of the build context.
+- Add matching paths to `.dockerignore`.
+- Do not upload that file as an artifact.
+- Delete the file in a cleanup step, even if the job fails.
+- Prefer CI secret files or temporary mount mechanisms over writing files into shared workspaces.
 
-Xóa file sau khi sử dụng là biện pháp giảm tồn tại, không bảo đảm xóa an toàn khỏi SSD, snapshot, backup hoặc filesystem copy-on-write.
+Deleting a file after use reduces persistence, but does not guarantee secure erasure from SSDs, snapshots, backups, or copy-on-write filesystems.
 
-## 7. Secret trong Dockerfile, image history và layers
+## 7. Secrets in Dockerfiles, Image History, and Layers
 
-### 7.1. Không dùng ARG hoặc ENV để đóng gói secret
+### 7.1. Do Not Use ARG or ENV to Package Secrets
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~dockerfile
 ARG NPM_TOKEN
@@ -309,13 +309,13 @@ ENV API_SECRET=example-placeholder
 RUN npm config set //registry.example.com/:_authToken=$NPM_TOKEN
 ~~~
 
-ARG được thiết kế cho tham số build; ENV đặt biến môi trường trong image config và container runtime. Cả hai không phải secret store. Giá trị có thể bị lưu trong metadata, build history, provenance hoặc layer tùy cách sử dụng và builder.
+`ARG` is designed for build parameters; `ENV` sets environment variables in image config and container runtime. Neither is a secret store. Values can be stored in metadata, build history, provenance, or layers depending on usage and builder.
 
-Không nên giả định rằng ARG luôn an toàn chỉ vì nó không được khai báo thành ENV. Nếu lệnh RUN mở rộng ARG thành command string, giá trị có thể xuất hiện trong lịch sử build hoặc các bản ghi khác.
+Do not assume `ARG` is safe merely because it is not declared as `ENV`. If a `RUN` instruction expands `ARG` into a command string, the value can appear in build history or other records.
 
-### 7.2. Xóa file ở layer sau không xóa secret ở layer trước
+### 7.2. Deleting Files in a Later Layer Does Not Remove Secrets from Earlier Layers
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~dockerfile
 COPY credentials.json /root/credentials.json
@@ -323,13 +323,13 @@ RUN tool --use-credentials /root/credentials.json
 RUN rm -f /root/credentials.json
 ~~~
 
-Mỗi bước có thể tạo filesystem layer riêng. Lệnh xóa ở layer sau che file trong filesystem cuối nhưng không xóa nội dung khỏi layer trước. Người có thể truy cập image layers hoặc registry có thể trích xuất dữ liệu cũ.
+Each step can create its own filesystem layer. Deletion in a later layer hides the file in the final filesystem without removing content from the earlier layer. Anyone with access to image layers or the registry can extract the old data.
 
-Cách đúng là không đưa credential vào build context hoặc image layer. Dùng BuildKit secret mount để cung cấp secret tạm thời cho đúng bước build.
+The proper approach is keeping credentials out of the build context and image layers. Use BuildKit secret mounts to provide temporary secrets only to the exact build step.
 
-### 7.3. Dùng BuildKit secret mount
+### 7.3. Using BuildKit Secret Mounts
 
-Ví dụ dùng file secret trong bước build:
+Example using a secret file during a build step:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -344,7 +344,7 @@ COPY . .
 RUN npm run build
 ~~~
 
-Build secret được cung cấp khi build:
+The build secret is provided at build time:
 
 ~~~bash
 docker build \
@@ -352,27 +352,27 @@ docker build \
   -t web-app:1.0 .
 ~~~
 
-BuildKit mount secret vào filesystem tạm của đúng lệnh RUN và không đưa nội dung secret vào layer image theo cơ chế mount này. Tuy vậy, lệnh được chạy vẫn có thể đọc và làm lộ secret nếu in nội dung, copy nó sang vị trí khác, đưa vào output hoặc gửi đến hệ thống ngoài.
+BuildKit mounts the secret into a temporary filesystem for that specific `RUN` command and does not place the secret content into the image layer via this mount mechanism. Even so, the executed command can still read and expose the secret if it prints contents, copies them elsewhere, puts them in output, or sends them to external systems.
 
-Hãy kiểm tra .dockerignore để file secret không vô tình được gửi trong build context. Secret mount chỉ giải quyết việc cấp secret cho bước build; nó không thay thế kiểm soát quyền builder, log hoặc nguồn secret.
+Check `.dockerignore` so secret files are not accidentally sent in the build context. Secret mounts solve delivering secrets to the build step; they do not replace access controls on builders, logs, or secret sources.
 
-### 7.4. Kiểm tra image history và filesystem
+### 7.4. Inspecting Image History and Filesystems
 
-Có thể xem lịch sử layer:
+You can view layer history:
 
 ~~~bash
 docker history --no-trunc web-app:1.0
 ~~~
 
-Lệnh này hữu ích để tìm command build hoặc dấu vết cấu hình, nhưng không phải công cụ chứng minh image không có secret. Có thể kiểm tra filesystem của image bằng container chẩn đoán hoặc công cụ scan image. Cần lưu ý rằng việc kiểm tra filesystem cuối không nhất thiết phát hiện file đã bị xóa ở layer sau; phân tích layer đầy đủ có thể cần công cụ chuyên dụng.
+This command is useful for finding build commands or configuration traces, though it is not a tool that proves an image contains no secrets. You can inspect an image's filesystem with a diagnostic container or image scanning tools. Note that inspecting the final filesystem does not necessarily detect files deleted in later layers; full layer analysis may require specialized tools.
 
-Nếu phát hiện secret trong image đã push, cần coi secret đã bị lộ cho mọi đối tượng có quyền pull image hoặc truy cập cache/artifact liên quan. Xóa tag không làm mất mọi bản sao của layer.
+If a secret is found in a pushed image, treat the secret as exposed to anyone authorized to pull the image or access related caches/artifacts. Deleting a tag does not remove every copy of a layer.
 
-## 8. Docker Compose và file cấu hình
+## 8. Docker Compose and Configuration Files
 
-### 8.1. Environment trong Compose
+### 8.1. Environment in Compose
 
-Compose cho phép khai báo biến môi trường:
+Compose lets you declare environment variables:
 
 ~~~yaml
 services:
@@ -383,20 +383,20 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
 ~~~
 
-Giá trị DB_PASSWORD có thể được nội suy từ môi trường hoặc file .env. File .env tiện cho cấu hình local nhưng không tự trở thành kho secret an toàn. Nếu file chứa credential, cần giới hạn quyền, tránh commit vào Git, loại khỏi artifact và quản lý backup.
+`DB_PASSWORD` can be interpolated from the environment or a `.env` file. `.env` files are convenient for local configuration, but do not automatically become secure secret stores. If a file contains credentials, restrict permissions, avoid committing to Git, exclude from artifacts, and manage backups.
 
-Các lệnh sau có thể hiển thị cấu hình đã nội suy:
+The following commands can display interpolated configuration:
 
 ~~~bash
 docker compose config
 docker compose config --environment
 ~~~
 
-Không gửi output chưa lọc vào log CI hoặc ticket nếu có biến nhạy cảm. Cần hiểu phiên bản Compose và cơ chế hiển thị/ẩn giá trị của nó; đừng dựa vào masking tự động như lớp bảo vệ duy nhất.
+Do not send unfiltered output to CI logs or tickets if sensitive variables exist. Understand your Compose version and how it displays/masks values; do not rely on automatic masking as your sole protection layer.
 
-### 8.2. Compose secrets
+### 8.2. Compose Secrets
 
-Compose hỗ trợ khai báo secret và mount vào service dưới dạng file:
+Compose supports declaring secrets and mounting them into services as files:
 
 ~~~yaml
 services:
@@ -410,27 +410,27 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Trong container, secret thường được cung cấp dưới /run/secrets/db_password theo cơ chế Compose. Ứng dụng cần hỗ trợ đọc secret từ file hoặc wrapper phải chuyển file vào cấu hình ứng dụng mà không in giá trị.
+Inside the container, the secret is typically provided under `/run/secrets/db_password` via Compose's mechanism. The application must support reading secrets from files, or a wrapper must pass the file into application configuration without printing the value.
 
-Cần phân biệt Docker Compose chạy độc lập với Docker Swarm. Compose secrets trong môi trường local thường là cơ chế mount file và không tự cung cấp toàn bộ tính năng quản lý secret được mã hóa, phân phối và rotation của Swarm. Bảo vệ file nguồn, quyền host, workspace và quyền truy cập daemon vẫn là trách nhiệm của người vận hành.
+Distinguish standalone Docker Compose from Docker Swarm. Compose secrets in local environments are typically a file-mount mechanism and do not automatically provide Swarm's full encrypted secret management, distribution, and rotation capabilities. Protecting source files, host permissions, workspaces, and daemon access remains the operator's responsibility.
 
-### 8.3. Không commit file secret
+### 8.3. Do Not Commit Secret Files
 
-Một số quy tắc thực tế:
+Practical rules:
 
-- Đưa file secret local vào .gitignore và kiểm tra .dockerignore.
-- Cung cấp file mẫu chỉ chứa tên biến hoặc placeholder.
-- Không ghi credential thật trong Compose YAML, Dockerfile hoặc README.
-- Dùng secret manager hoặc cơ chế CI protected file cho môi trường triển khai.
-- Kiểm tra diff và artifact trước khi commit hoặc publish.
+- Add local secret files to `.gitignore` and check `.dockerignore`.
+- Provide template files containing only variable names or placeholders.
+- Never write real credentials in Compose YAML, Dockerfiles, or READMEs.
+- Use a secret manager or CI protected files for deployment environments.
+- Review diffs and artifacts before committing or publishing.
 
-Nếu secret từng được commit, xóa file khỏi commit mới không làm secret biến mất khỏi Git history, fork, clone hoặc cache. Hãy thu hồi/rotate credential trước, sau đó xử lý lịch sử và bản sao theo quy trình của tổ chức.
+If a secret was ever committed, deleting the file in a new commit does not remove the secret from Git history, forks, clones, or caches. Revoke/rotate the credential first, then handle history and copies per organizational policy.
 
-## 9. Kubernetes và hệ thống điều phối
+## 9. Kubernetes and Orchestration Systems
 
-### 9.1. Không đặt giá trị secret trực tiếp trong Pod spec
+### 9.1. Do Not Put Secret Values Directly in Pod Specs
 
-Không nên khai báo password trực tiếp:
+Do not declare passwords directly:
 
 ~~~yaml
 env:
@@ -438,7 +438,7 @@ env:
     value: "example-placeholder"
 ~~~
 
-Pod spec có thể được đọc qua API bởi người có quyền phù hợp, hiển thị trong kubectl get -o yaml, audit log hoặc hệ thống quản lý cấu hình. Hãy tham chiếu Kubernetes Secret:
+Pod specs can be read via the API by anyone with appropriate permissions, and appear in `kubectl get -o yaml`, audit logs, or configuration management systems. Reference a Kubernetes Secret instead:
 
 ~~~yaml
 env:
@@ -449,11 +449,11 @@ env:
         key: password
 ~~~
 
-Trong trường hợp này, Pod spec chứa tên Secret và key, không chứa trực tiếp giá trị secret. Tuy nhiên, người có quyền đọc Secret hoặc quyền exec vào container vẫn có thể tiếp cận giá trị tùy cách ứng dụng nhận secret.
+In this case, the Pod spec contains the Secret name and key, not the secret value directly. However, anyone with permission to read Secrets or exec into the container may still reach the value depending on how the application receives the secret.
 
-### 9.2. Mount Secret thành file
+### 9.2. Mounting Secrets as Files
 
-Với ứng dụng hỗ trợ đọc file, có thể mount secret:
+For applications that support reading files, you can mount the secret:
 
 ~~~yaml
 volumes:
@@ -471,79 +471,79 @@ containers:
         readOnly: true
 ~~~
 
-Ứng dụng có thể đọc /var/run/secrets/orders/password. Cần bảo đảm UID/GID và quyền file cho phép tiến trình đọc nhưng không mở rộng quyền không cần thiết. Việc mount file tránh đưa giá trị vào Pod spec, nhưng tiến trình và người có quyền truy cập container/host vẫn có thể đọc file.
+The application can read `/var/run/secrets/orders/password`. Ensure UID/GID and file permissions allow the process to read without granting overly broad access. Mounting files keeps values out of Pod specs, though processes and users with container/host access can still read the file.
 
-### 9.3. Kubernetes Secret không tự động là kho mã hóa hoàn chỉnh
+### 9.3. Kubernetes Secrets Are Not Automatically Full Encryption Stores
 
-Kubernetes Secret thường được biểu diễn bằng dữ liệu mã hóa Base64 trong API object. Base64 là encoding, không phải encryption. Tùy cấu hình cluster, dữ liệu trong etcd có thể chưa được mã hóa at rest nếu chưa bật encryption provider phù hợp.
+Kubernetes Secrets are typically represented using Base64-encoded data in API objects. Base64 is encoding, not encryption. Depending on cluster configuration, data in etcd may not be encrypted at rest unless an appropriate encryption provider is enabled.
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-- Bật encryption at rest cho dữ liệu Secret trong etcd.
-- Giới hạn RBAC quyền get, list, watch Secret theo namespace và workload.
-- Hạn chế quyền đọc Pod spec, exec và ephemeral container.
-- Dùng external secret manager hoặc CSI driver nếu phù hợp.
-- Theo dõi audit log cho truy cập Secret.
-- Xây dựng quy trình rotation và cập nhật workload.
+- Enable encryption at rest for Secret data in etcd.
+- Restrict RBAC permissions for `get`, `list`, and `watch` on Secrets by namespace and workload.
+- Restrict permissions to read Pod specs, `exec`, and ephemeral containers.
+- Use an external secret manager or CSI driver when appropriate.
+- Monitor audit logs for Secret access.
+- Establish rotation and workload update workflows.
 
-Không nên cấp quyền list secrets rộng cho service account chỉ để một ứng dụng đọc một credential. Hãy cấp đúng phạm vi cần thiết.
+Do not grant broad `list secrets` permissions to a service account just so one application can read one credential. Grant only the exact scope needed.
 
-### 9.4. kubectl describe và log điều phối
+### 9.4. kubectl describe and Orchestration Logs
 
-kubectl describe pod thường hiển thị trạng thái, event, image, volume, environment reference và thông tin cấu hình khác. Giá trị Secret được tham chiếu không nhất thiết hiển thị trực tiếp, nhưng output vẫn có thể tiết lộ tên resource, đường dẫn mount, image, node và cấu trúc triển khai.
+`kubectl describe pod` often displays status, events, images, volumes, environment references, and other configuration metadata. Referenced Secret values are not necessarily shown directly, yet the output can still reveal resource names, mount paths, images, nodes, and deployment topology.
 
-Không chia sẻ output kubectl get -o yaml, describe, audit log hoặc event ra ngoài mà chưa xem xét dữ liệu nhạy cảm. Nếu cần điều tra, trích đúng trường và redact metadata không cần thiết.
+Do not share `kubectl get -o yaml`, `describe`, audit logs, or events externally without reviewing for sensitive data. When investigating, extract only the needed fields and redact unnecessary metadata.
 
-## 10. Ma trận bề mặt lộ secret
+## 10. Secret Exposure Surface Matrix
 
-| Bề mặt | Cách secret xuất hiện | Biện pháp chính |
+| Surface | How Secrets Appear | Primary Safeguard |
 |---|---|---|
-| docker inspect | Config.Env, command, labels hoặc metadata | Hạn chế quyền daemon; không truyền secret qua ENV/args khi tránh được |
-| Process list | Command-line arguments hoặc environment | Không đặt secret trong CLI; giảm quyền đọc process |
-| docker logs | Ứng dụng in cấu hình, header, token hoặc exception | Không log secret; redact và giới hạn quyền đọc log |
-| Logging backend | Log được chuyển tiếp, export hoặc backup | RBAC, retention, encryption và kiểm soát export |
-| Shell history | Lệnh có giá trị secret được nhập trực tiếp | Không gõ secret literal; dùng stdin/secret manager |
-| CI/CD logs | Trace command, echo biến, debug dump | Protected secret, tắt trace, không echo |
-| Dockerfile/history | ARG/ENV hoặc RUN chứa secret | Không dùng ARG/ENV làm secret; dùng BuildKit secret mount |
-| Image layers | File credential được COPY rồi xóa ở layer sau | Không đưa secret vào build context/image |
-| Compose config | Giá trị đã nội suy hoặc file .env | Không dump config nhạy cảm; bảo vệ file nguồn |
-| Kubernetes API | Secret object, Pod spec, audit log | RBAC, encryption at rest, external secret manager |
-| Artifact/cache | File tạm, log, image hoặc build cache | Phân quyền, retention, scan và cleanup có kiểm soát |
+| `docker inspect` | `Config.Env`, command, labels, or metadata | Restrict daemon permissions; avoid passing secrets via ENV/args when avoidable |
+| Process list | Command-line arguments or environment | Do not put secrets in CLI; restrict process read permissions |
+| `docker logs` | App printing config, headers, tokens, or exceptions | Never log secrets; redact and restrict log read permissions |
+| Logging backend | Forwarded, exported, or backed-up logs | RBAC, retention, encryption, and export controls |
+| Shell history | Commands with literal secret values typed directly | Do not type literal secrets; use stdin/secret manager |
+| CI/CD logs | Command tracing, variable echoing, debug dumps | Protected secrets, disable trace, never echo |
+| Dockerfile/history | `ARG`/`ENV` or `RUN` containing secrets | Do not use `ARG`/`ENV` for secrets; use BuildKit secret mounts |
+| Image layers | Credential file COPYed then deleted in a later layer | Keep secrets out of build context/images |
+| Compose config | Interpolated values or `.env` files | Do not dump sensitive config; protect source files |
+| Kubernetes API | Secret objects, Pod specs, audit logs | RBAC, encryption at rest, external secret manager |
+| Artifacts/caches | Temp files, logs, images, or build caches | Access controls, retention, scanning, and controlled cleanup |
 
-Một secret có thể xuất hiện đồng thời ở nhiều bề mặt. Khi điều tra, hãy tìm theo nguồn gốc và đường đi của dữ liệu, không chỉ tìm trong một file cấu hình.
+A single secret can appear across multiple surfaces simultaneously. When investigating, trace the data's origin and path rather than checking only a single configuration file.
 
-## 11. Thiết kế luồng truyền secret an toàn
+## 11. Designing a Secure Secret Delivery Flow
 
-### 11.1. Phân biệt cấu hình và secret
+### 11.1. Separating Configuration and Secrets
 
-Đưa cấu hình thông thường vào environment variable hoặc config file nếu phù hợp. Đưa credential vào secret manager hoặc secret mount. Ứng dụng nên hỗ trợ đọc secret từ file, ví dụ qua biến chỉ chứa đường dẫn:
+Place regular configuration in environment variables or config files as appropriate. Put credentials in a secret manager or secret mount. Applications should support reading secrets from files, for instance via a variable containing only the path:
 
 ~~~text
 DB_PASSWORD_FILE=/run/secrets/db_password
 ~~~
 
-Biến DB_PASSWORD_FILE không chứa mật khẩu; nó chỉ chỉ ra vị trí file. Ứng dụng đọc file với quyền tối thiểu và không ghi nội dung ra log.
+`DB_PASSWORD_FILE` does not contain the password; it only indicates the file location. The application reads the file with least privilege and never writes its content to logs.
 
-### 11.2. Dùng secret manager
+### 11.2. Using a Secret Manager
 
-Secret manager có thể cung cấp credential theo danh tính workload, policy và thời hạn. Luồng điển hình:
+A secret manager can issue credentials based on workload identity, policies, and lifetimes. Typical flow:
 
 ~~~mermaid
 flowchart TD
-    A["Workload khởi chạy"] --> B["Xác thực bằng workload identity"]
-    B --> C["Secret manager kiểm tra policy"]
-    C --> D["Cấp secret hoặc file mount"]
-    D --> E["Ứng dụng đọc secret trong bộ nhớ"]
-    E --> F["Ứng dụng kết nối dependency"]
+    A["Workload starts"] --> B["Authenticate with workload identity"]
+    B --> C["Secret manager checks policy"]
+    C --> D["Issue secret or file mount"]
+    D --> E["Application reads secret into memory"]
+    E --> F["Application connects to dependency"]
     G["Rotation policy"] --> C
     H["Audit log"] --> C
 ~~~
 
-Cần ưu tiên credential ngắn hạn, quyền tối thiểu và rotation tự động nếu nền tảng hỗ trợ. Secret manager cũng cần bảo vệ bằng RBAC, audit, encryption và quy trình phục hồi.
+Prefer short-lived credentials, least privilege, and automated rotation when the platform supports them. The secret manager itself must also be protected with RBAC, auditing, encryption, and recovery procedures.
 
-### 11.3. Không in secret trong quá trình khởi động
+### 11.3. Never Printing Secrets During Startup
 
-Thay vì log toàn bộ cấu hình:
+Instead of logging the full configuration:
 
 ~~~text
 DB_PASSWORD=...
@@ -551,7 +551,7 @@ API_TOKEN=...
 DATABASE_URL=...
 ~~~
 
-hãy log trạng thái:
+log status:
 
 ~~~text
 Database configuration loaded
@@ -559,64 +559,64 @@ Database connection established
 External API credential present
 ~~~
 
-Nếu kết nối thất bại, log mã lỗi, hostname hoặc correlation ID cần thiết; loại bỏ password, token và phần URL chứa credential. Tránh đưa toàn bộ exception hoặc request headers vào log nếu thư viện có thể chứa secret.
+If a connection fails, log only necessary error codes, hostnames, or correlation IDs; strip passwords, tokens, and credential-bearing URL portions. Avoid logging entire exceptions or request headers if libraries might include secrets.
 
-### 11.4. Secret trong bộ nhớ và file
+### 11.4. Secrets in Memory and Files
 
-Secret mount dạng file thường giúp tránh đưa giá trị vào image config và command arguments. Nhưng khi ứng dụng đọc file, giá trị vẫn xuất hiện trong bộ nhớ tiến trình. Có thể tồn tại trong core dump, heap dump, debug dump hoặc swap tùy hệ thống.
+File-based secret mounts usually avoid putting values into image config and command arguments. Still, once the application reads the file, the value resides in process memory. Depending on the system, it may exist in core dumps, heap dumps, debug dumps, or swap.
 
-Do đó:
+Therefore:
 
-- Hạn chế quyền đọc file secret và thư mục cha.
-- Không bật core dump/heap dump không kiểm soát ở production.
-- Bảo vệ host và quyền exec/debug.
-- Xóa bản sao tạm khi không cần; tránh ghi secret vào thư mục world-readable.
-- Không giả định secret file tự được mã hóa chỉ vì nó được mount read-only.
+- Restrict read permissions on secret files and parent directories.
+- Do not enable uncontrolled core dumps/heap dumps in production.
+- Protect hosts and `exec`/debug permissions.
+- Delete temporary copies when no longer needed; avoid writing secrets to world-readable directories.
+- Do not assume a secret file is encrypted simply because it is mounted read-only.
 
-## 12. Quy trình kiểm tra và phòng ngừa
+## 12. Verification and Prevention Workflow
 
-Có thể đưa các bước sau vào quy trình phát triển và vận hành:
+You can incorporate these steps into development and operations workflows:
 
-1. **Phân loại dữ liệu:** xác định trường nào là secret, dữ liệu cá nhân hoặc cấu hình nội bộ.
-2. **Kiểm tra nguồn cấp:** secret đến từ CI secret store, orchestrator secret, external manager hay file được bảo vệ?
-3. **Kiểm tra command:** không có password/token literal trong Dockerfile, script, command line hoặc lệnh được ghi vào history.
-4. **Kiểm tra image:** không có secret trong build context, image config, history hoặc layer.
-5. **Kiểm tra inspect:** xác định ai có thể inspect container và liệu environment/metadata có chứa giá trị nhạy cảm.
-6. **Kiểm tra log:** xem startup, debug, error, access log, trace và log tập trung.
-7. **Kiểm tra artifact:** không lưu file secret, dump, cache hoặc log nhạy cảm trong artifact pipeline.
-8. **Kiểm tra quyền:** giới hạn Docker daemon, registry, CI, Kubernetes API, log backend và secret manager.
-9. **Kiểm tra rotation:** xác nhận credential có thể thu hồi và thay thế mà không phải rebuild image.
-10. **Diễn tập sự cố:** thử quy trình xử lý khi một token test bị lộ và xác minh mọi bản sao được đánh giá.
+1. **Data classification:** identify which fields are secrets, personal data, or internal configuration.
+2. **Source verification:** do secrets come from a CI secret store, orchestrator secret, external manager, or protected file?
+3. **Command review:** ensure no literal passwords/tokens exist in Dockerfiles, scripts, command lines, or commands recorded in history.
+4. **Image review:** ensure no secrets exist in the build context, image config, history, or layers.
+5. **Inspect review:** identify who can inspect containers and whether environment/metadata hold sensitive values.
+6. **Log review:** check startup, debug, error, access logs, traces, and centralized logs.
+7. **Artifact review:** do not store secret files, dumps, caches, or sensitive logs in pipeline artifacts.
+8. **Permission review:** restrict Docker daemon, registry, CI, Kubernetes API, log backend, and secret manager access.
+9. **Rotation testing:** confirm credentials can be revoked and replaced without rebuilding images.
+10. **Incident drills:** rehearse the response workflow using a dummy test token and verify all copies are accounted for.
 
-## 13. Xử lý khi phát hiện secret bị lộ
+## 13. Handling an Exposed Secret
 
-Khi secret đã xuất hiện trong inspect output, log, history, image layer hoặc artifact, hãy coi credential đó đã bị lộ cho mọi đối tượng có thể đọc bề mặt tương ứng.
+Once a secret has appeared in inspect output, logs, history, image layers, or artifacts, treat that credential as compromised for everyone able to read that surface.
 
-Thứ tự xử lý gợi ý:
+Recommended response order:
 
-1. **Thu hồi hoặc vô hiệu hóa credential:** ưu tiên ngăn sử dụng tiếp secret đã lộ.
-2. **Tạo credential thay thế:** dùng quyền tối thiểu và thời hạn phù hợp.
-3. **Cập nhật workload:** cấp secret mới qua secret manager hoặc secret mount, triển khai lại theo quy trình.
-4. **Kiểm tra dấu hiệu sử dụng trái phép:** xem audit log, access log, registry access, CI run và hệ thống đích.
-5. **Xác định phạm vi bản sao:** log tập trung, terminal transcript, shell history, artifact, image registry, cache, backup và ticket.
-6. **Loại bỏ hoặc hạn chế bản sao theo chính sách:** phối hợp chủ sở hữu hệ thống để xử lý log, artifact và image cũ.
-7. **Xác minh rotation:** kiểm tra workload mới dùng credential mới và credential cũ không còn hiệu lực.
-8. **Ghi nhận nguyên nhân và biện pháp phòng ngừa:** sửa nguồn tạo log hoặc cách truyền secret để tránh lặp lại.
+1. **Revoke or disable the credential:** prioritize preventing continued use of the exposed secret.
+2. **Generate a replacement credential:** apply least privilege and an appropriate lifetime.
+3. **Update workloads:** supply the new secret via a secret manager or secret mount and redeploy per workflow.
+4. **Check for unauthorized use:** inspect audit logs, access logs, registry access, CI runs, and target systems.
+5. **Scope all copies:** centralized logs, terminal transcripts, shell history, artifacts, image registries, caches, backups, and tickets.
+6. **Remove or restrict copies per policy:** coordinate with system owners to handle old logs, artifacts, and images.
+7. **Verify rotation:** check that new workloads use the new credential and the old credential is no longer valid.
+8. **Record root cause and prevention:** fix the log generator or secret-passing method to prevent recurrence.
 
-Xóa một dòng log hoặc tag image không đủ để kết luận secret đã biến mất. Secret có thể đã được sao chép sang hệ thống khác hoặc được tải về. Rotation là bước quan trọng nhất để làm credential cũ mất giá trị.
+Deleting a log line or image tag is not enough to conclude the secret is gone. The secret may have been copied to other systems or downloaded. Rotation is the most critical step to render old credentials invalid.
 
-## 14. Ví dụ thiết kế trước và sau
+## 14. Before-and-After Design Examples
 
-### 14.1. Truyền mật khẩu qua command line
+### 14.1. Passing a Password via Command Line
 
-Không nên:
+Avoid:
 
 ~~~bash
 docker run --rm app:1.0 \
   --db-password='example-placeholder'
 ~~~
 
-Nên cấp secret dưới dạng file:
+Prefer supplying the secret as a file:
 
 ~~~bash
 docker run --rm \
@@ -625,11 +625,11 @@ docker run --rm \
   app:1.0
 ~~~
 
-Đường dẫn /secure/runtime/db_password là ví dụ; cần bảo vệ file trên host, giới hạn quyền đọc và tránh đưa file vào source/build context. Nếu dùng nền tảng có secret manager tích hợp, ưu tiên cơ chế cấp secret của nền tảng.
+`/secure/runtime/db_password` is an example path; protect the file on the host, restrict read permissions, and keep it out of source/build contexts. If using a platform with a built-in secret manager, prefer the platform's secret-delivery mechanism.
 
-### 14.2. Ghi secret vào Dockerfile
+### 14.2. Writing Secrets in Dockerfile
 
-Không nên:
+Avoid:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -637,7 +637,7 @@ ARG API_TOKEN
 RUN echo "$API_TOKEN" > /app/token.txt
 ~~~
 
-Nên dùng BuildKit secret mount khi secret chỉ phục vụ một bước build:
+Use a BuildKit secret mount when the secret serves only a build step:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -646,17 +646,17 @@ RUN --mount=type=secret,id=api_token \
     tool-that-needs-token
 ~~~
 
-Giá trị secret được cung cấp cho builder bằng cơ chế --secret; không truyền nó qua ARG hoặc ENV. Công cụ được gọi vẫn phải được cấu hình để không in token ra output hoặc lưu nó vào artifact.
+The secret value is supplied to the builder via `--secret`; do not pass it via `ARG` or `ENV`. The invoked tool must still be configured not to print the token to output or save it into artifacts.
 
-### 14.3. Log toàn bộ request
+### 14.3. Logging Entire Requests
 
-Không nên:
+Avoid:
 
 ~~~python
 logger.debug("request headers=%s body=%s", headers, body)
 ~~~
 
-Nên chọn trường allowlist và loại bỏ header nhạy cảm:
+Prefer selecting an allowlist of fields and stripping sensitive headers:
 
 ~~~python
 safe_headers = {
@@ -666,30 +666,30 @@ safe_headers = {
 logger.debug("request metadata=%s", safe_headers)
 ~~~
 
-Ví dụ chỉ minh họa nguyên tắc. Payload vẫn có thể chứa dữ liệu cá nhân hoặc token trong body; cần xác định schema và chính sách log của ứng dụng.
+This example only illustrates the principle. Payloads may still contain personal data or tokens in the body; define schemas and logging policies for your application.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- Secret không được hard-code trong Dockerfile, Compose YAML, source hoặc script.
-- Không truyền password/token/private key dưới dạng CLI argument.
-- Không dùng ARG hoặc ENV để lưu secret trong image build.
-- Secret không nằm trong build context hoặc image layer.
-- BuildKit secret mount được dùng cho bước build cần credential.
-- docker inspect không tiết lộ secret qua Config.Env hoặc metadata không cần thiết.
-- Ứng dụng không log environment, credential, auth header hoặc URL chứa password.
-- CI không echo secret, không bật shell trace trong vùng xử lý secret.
-- Shell history, terminal recording và artifact được bảo vệ.
-- Log backend có RBAC, retention và kiểm soát export.
-- Docker daemon/socket và quyền inspect được giới hạn.
-- Kubernetes Secret có RBAC và encryption at rest phù hợp.
-- Secret mount chỉ đọc được bởi workload cần dùng.
-- Credential có thời hạn, chủ sở hữu và quy trình rotation.
-- Đã biết cách thu hồi và điều tra nếu secret bị lộ.
+- Secrets are not hardcoded in Dockerfiles, Compose YAML, source code, or scripts.
+- Passwords/tokens/private keys are not passed as CLI arguments.
+- `ARG` or `ENV` are not used to store secrets in image builds.
+- Secrets are absent from build contexts and image layers.
+- BuildKit secret mounts are used for build steps needing credentials.
+- `docker inspect` does not expose secrets via `Config.Env` or unnecessary metadata.
+- Applications do not log environments, credentials, auth headers, or URLs containing passwords.
+- CI does not echo secrets and disables shell tracing around secret handling.
+- Shell history, terminal recordings, and artifacts are protected.
+- Logging backends have RBAC, retention, and export controls.
+- Docker daemon/socket access and inspect permissions are restricted.
+- Kubernetes Secrets have appropriate RBAC and encryption at rest.
+- Secret mounts are readable only by workloads that need them.
+- Credentials have lifetimes, owners, and rotation workflows.
+- Team knows how to revoke and investigate if a secret is exposed.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Thông tin nhạy cảm có thể lộ qua nhiều bề mặt của vòng đời container. docker inspect có thể hiển thị environment và metadata; log có thể chứa cấu hình hoặc request; process arguments và shell history có thể lưu tham số; Dockerfile, image history và layer có thể giữ dữ liệu build; CI và hệ thống điều phối có thể lưu bản sao cấu hình.
+Sensitive information can leak across many surfaces of the container lifecycle. `docker inspect` can display environments and metadata; logs can contain configuration or requests; process arguments and shell history can record parameters; Dockerfiles, image history, and layers can retain build data; CI and orchestration systems can store copies of configuration.
 
-Không nên truyền secret trực tiếp qua command line, ghi vào log hoặc đóng gói trong image bằng ARG, ENV hay file bị xóa ở layer sau. Hãy dùng secret manager, secret mount, BuildKit secret và cơ chế stdin phù hợp; đồng thời giới hạn quyền truy cập daemon, log, registry, CI và Kubernetes API. Mọi hệ thống vẫn cần kiểm soát quyền host và tiến trình vì secret phải được ứng dụng sử dụng ở một thời điểm nào đó.
+Never pass secrets directly via the command line, write them to logs, or package them in images using `ARG`, `ENV`, or files deleted in later layers. Use secret managers, secret mounts, BuildKit secrets, and stdin mechanisms appropriately, while restricting access to daemons, logs, registries, CI, and the Kubernetes API. Every system still requires controlling host and process permissions because applications must use secrets at some point.
 
-Nếu phát hiện secret đã lộ, hãy thu hồi và xoay vòng credential trước, sau đó điều tra các bản sao trong log, history, artifact, registry và backup. Xóa dấu vết không làm credential cũ mất hiệu lực; rotation, audit và sửa nguồn phát sinh mới giúp giảm nguy cơ tái diễn.
+If a secret exposure is detected, revoke and rotate the credential first, then investigate copies in logs, history, artifacts, registries, and backups. Erasing traces does not invalidate old credentials; rotation, auditing, and fixing the root source of leaks reduce the risk of recurrence.

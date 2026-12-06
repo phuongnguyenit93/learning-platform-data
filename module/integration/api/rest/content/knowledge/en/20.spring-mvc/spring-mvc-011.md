@@ -1,8 +1,8 @@
-# Ánh xạ phân trang, sắp xếp và giới hạn truy vấn
+# Mapping Pagination, Sorting, and Query Limits
 
-## 1. Từ query string đến truy vấn có kiểm soát
+## 1. From Query String to Controlled Queries
 
-Client gọi REST API:
+A client calls a REST API:
 
 ~~~http
 GET /api/orders?page=0&size=20&sort=createdAt,desc&sort=id,desc&status=PAID HTTP/1.1
@@ -10,25 +10,25 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Client muốn **20 đơn PAID**, mới nhất trước và `id` làm tie-breaker. Nếu server đưa thẳng `size=1000000`, `page=999999` hoặc `sort=customer.password` xuống ORM, truy vấn có thể rất tốn kém hoặc lộ thông tin.
+The client wants **20 PAID orders**, newest first with `id` as a tie-breaker. If the server passes `size=1000000`, `page=999999`, or `sort=customer.password` straight down to the ORM, the query can become prohibitively expensive or leak information.
 
-Bài **“Ánh xạ phân trang, sắp xếp và giới hạn truy vấn”** thuộc chương **Spring MVC** của module **INTEGRATION_API_REST**, liên hệ resource/URI, HTTP, OpenAPI, cache, phân quyền và kiểm thử Java/Spring.
+This lesson **"Mapping Pagination, Sorting, and Query Limits"** belongs to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module, connecting resources/URIs, HTTP, OpenAPI, caching, authorization, and Java/Spring testing.
 
-Mục tiêu: bind `page/size/sort` đúng, kiểm soát giới hạn và field được phép, chọn `Page`/`Slice`/cursor theo chi phí, lọc tenant **trước phân trang** và kiểm thử hợp đồng.
+Objectives: bind `page/size/sort` accurately, enforce bounds and allowlisted fields, pick `Page`/`Slice`/cursor based on cost, filter by tenant **before pagination**, and contract-test the endpoint.
 
-> **Query parameters là dữ liệu không tin cậy.** Spring xử lý binding; validation, quyền và giới hạn tải là trách nhiệm của API.
+> **Query parameters are untrusted input.** Spring handles binding; validation, permissions, and load bounds are the API's responsibility.
 
-## 2. Hợp đồng HTTP cho collection
+## 2. HTTP Contract for Collections
 
-| Tham số | Mặc định và giới hạn ví dụ |
+| Parameter | Illustrative Default and Bounds |
 |---|---|
-| `page` | **0-based**, mặc định 0, số nguyên không âm |
-| `size` | Mặc định 20, cho phép **1..100** |
-| `sort` | Lặp được: `field,asc` hoặc `field,desc`; field `createdAt/totalMinor/id`, tối đa 3 field |
-| `status` | Enum `PAID/PENDING/CANCELLED`, có thể bỏ qua |
-| `page×size` | **Không quá 10.000** (ví dụ giới hạn offset) |
+| `page` | **0-based**, default 0, non-negative integer |
+| `size` | Default 20, allowed **1..100** |
+| `sort` | Repeatable: `field,asc` or `field,desc`; fields `createdAt/totalMinor/id`, max 3 fields |
+| `status` | Enum `PAID/PENDING/CANCELLED`, optional |
+| `page×size` | **No more than 10,000** (illustrative offset cap) |
 
-Đây là policy của API minh họa, **không phải mặc định REST/Spring**. `GET /api/orders` trả **200 với items rỗng** nếu trang hợp lệ nhưng không còn dữ liệu; query sai policy trả **400**.
+This is the illustrative API's policy, **not a universal REST/Spring default**. `GET /api/orders` returns **200 with empty items** when the page is valid yet has no remaining rows; queries violating policy return **400**.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -40,27 +40,27 @@ Cache-Control: private, no-store
  "page":0,"size":20,"totalElements":52,"totalPages":3,"hasNext":true}
 ~~~
 
-`totalElements` thường dựa trên **COUNT query** và phản ánh thời điểm quan sát, không cố định giữa các request khi dữ liệu thay đổi. `no-store` là chính sách bảo thủ cho đơn riêng tư, không bắt buộc với collection công khai.
+`totalElements` usually relies on a **COUNT query** and reflects the point of observation, not a guarantee across requests when data changes. `no-store` is a conservative policy for private orders, not mandatory for public collections.
 
-Đa cấp sort dùng **query parameter lặp theo thứ tự**: `sort=createdAt,desc&sort=id,asc`. Hợp đồng phải nêu cách xử lý duplicate field, direction sai và default tie-breaker.
+Multi-level sorting uses **ordered repeated query parameters**: `sort=createdAt,desc&sort=id,asc`. The contract must state how duplicate fields, invalid directions, and default tie-breakers are handled.
 
-## 3. Binding: `@RequestParam` và Spring Data Web `Pageable`
+## 3. Binding: `@RequestParam` and Spring Data Web `Pageable`
 
-**Spring MVC** hỗ trợ ánh xạ kiểu:
+**Spring MVC** supports typed binding:
 
 ~~~java
 @GetMapping("/api/orders")
 ResponseEntity<?> list(
     @RequestParam(defaultValue = "0") int page,
     @RequestParam(defaultValue = "20") int size) {
-    // Validate page/size trước khi truy vấn.
+    // Validate page/size before querying.
     return ResponseEntity.ok().build();
 }
 ~~~
 
-`page=abc` không chuyển được sang `int` nên thường nhận **400** qua handler lỗi conversion. Nhưng `page=-1` hoặc `size=1000000` vẫn là số hợp lệ về **kiểu**, phải được kiểm soát bởi validation. Có thể dùng Bean Validation `@Min/@Max` và method validation phù hợp phiên bản Spring/config, hoặc code kiểm tra tường minh.
+`page=abc` cannot convert to `int` and usually yields **400** via the conversion error handler. However, `page=-1` or `size=1000000` is **type-valid** and must be caught by validation. You can use Bean Validation `@Min/@Max` with method validation matching your Spring version/config, or explicit validation code.
 
-Với **Spring Data Web support**, `PageableHandlerMethodArgumentResolver` bind `page,size,sort` thành `Pageable`:
+With **Spring Data Web support**, `PageableHandlerMethodArgumentResolver` binds `page,size,sort` into `Pageable`:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -77,7 +77,7 @@ ResponseEntity<?> list(
 }
 ~~~
 
-Có thể cấu hình trong Spring Boot:
+Configurable in Spring Boot:
 
 ~~~yaml
 spring:
@@ -89,11 +89,11 @@ spring:
         one-indexed-parameters: false
 ~~~
 
-`Pageable` **thuộc Spring Data, không phải Spring MVC core**. Resolver có thể **cap size** thay vì trả 400; `@PageableDefault` không bảo đảm whitelist sort. Nếu hợp đồng yêu cầu **strict 400**, phải tự validate trước khi tạo request repository. Dùng `@RequestParam` khi cần kiểm soát chặt input; dùng `Pageable` khi chấp nhận conventions và đã bổ sung guardrails.
+`Pageable` **belongs to Spring Data, not Spring MVC core**. The resolver may **silently cap `size`** instead of returning 400; `@PageableDefault` does not enforce a sort allowlist. If the contract requires **strict 400**, validate explicitly before creating the repository request. Use `@RequestParam` when strict input control is needed; use `Pageable` when its conventions fit and guardrails are added.
 
-## 4. Giới hạn truy vấn trước database
+## 4. Limiting Queries Before the Database
 
-`page=25000&size=50` tạo offset **1.250.000**: DB có thể phải duyệt nhiều row dù chỉ trả 50. Quy trình an toàn: parse số → validate `page/size/offset` → whitelist sort/filter → xác định tenant từ security context → tạo `PageRequest` → truy vấn với index/timeout.
+`page=25000&size=50` creates an offset of **1,250,000**: the DB may scan many rows just to return 50. Safe pipeline: parse numbers → validate `page/size/offset` → allowlist sort/filters → derive tenant from security context → construct `PageRequest` → query with indexes/timeouts.
 
 ~~~java
 final class PageLimits {
@@ -103,48 +103,48 @@ final class PageLimits {
     static void validate(int page, int size) {
         if (page < 0 || size < 1 || size > MAX_SIZE)
             throw new InvalidCollectionQuery(
-                "page >= 0 và size phải trong 1..100");
+                "page >= 0 and size must be in 1..100");
         if ((long) page * size > MAX_OFFSET)
             throw new InvalidCollectionQuery(
-                "Offset quá sâu; hãy dùng cursor pagination");
+                "Offset too deep; use cursor pagination");
     }
 }
 ~~~
 
-Phép nhân trên `long` tránh overflow `int`. `InvalidCollectionQuery` là exception ứng dụng, ánh xạ 400 ở mục 11.
+Multiplying as `long` avoids `int` overflow. `InvalidCollectionQuery` is an application exception mapped to 400 in Section 11.
 
-**Strict vs lenient:** có thể reject `size=5000` bằng 400 hoặc cap về 100; nếu cap phải **trả size hiệu lực** cho client. Chọn một chính sách và test. Max size/offset **không thay** index, query timeout, rate limit, giới hạn joins/filters và giám sát DB.
+**Strict vs. lenient:** you can reject `size=5000` with 400 or cap it to 100; if capping, **return the effective `size`** to the client. Pick one policy and test it. Max size/offset **does not replace** indexes, query timeouts, rate limits, join/filter caps, and DB monitoring.
 
-## 5. Sắp xếp ổn định: whitelist field, direction và tie-breaker
+## 5. Stable Sorting: Field Allowlists, Direction, and Tie-Breakers
 
-Giả sử hai đơn có cùng `createdAt`. Chỉ `ORDER BY created_at DESC` chưa đủ để xác định thứ tự **giữa các bản ghi bằng nhau**. Nếu DB đổi execution plan giữa hai page requests, client có thể thấy item lặp hoặc bỏ sót dù dữ liệu không đổi.
+Suppose two orders share the same `createdAt`. `ORDER BY created_at DESC` alone does not define an order **among tied rows**. If the DB changes execution plans between two page requests, clients may see duplicated or skipped items even when data did not change.
 
-Hợp đồng mặc định:
+Default contract:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 0;
 ~~~
 
-`id` là **tie-breaker duy nhất**. Nếu client yêu cầu `sort=totalMinor,asc`, backend sử dụng `ORDER BY total_minor ASC, id DESC` khi `id` chưa được chỉ định, để luôn có thứ tự toàn phần.
+`id` acts as the **unique tie-breaker**. If a client requests `sort=totalMinor,asc`, the backend applies `ORDER BY total_minor ASC, id DESC` when `id` was not already specified, guaranteeing a total order.
 
-**Chú ý:** Tie-breaker giải quyết trường hợp **các sort keys bằng nhau tại một snapshot**; nó **không thể chặn** item bị dịch trang khi có insert/delete hoặc trường sort bị cập nhật giữa hai request. Với dataset biến động nhanh, dùng cursor/keyset hoặc snapshot thích hợp.
+**Note:** tie-breakers resolve **equal sort keys within a snapshot**; they **cannot prevent** items shifting across pages when inserts/deletes or updates to sorted fields happen between requests. For fast-changing datasets, use cursor/keyset or snapshot semantics.
 
-### Không tin property name từ client
+### Never Trust Property Names from Clients
 
-Đầu vào `sort=customer.password,asc` hoặc `sort=items.someLargeJoin,desc` không được chuyển thẳng thành `Sort.by(...)`. Ngay cả khi ORM tránh SQL injection bằng API của nó, **sort property không được phép** vẫn gây lỗi, lộ cấu trúc entity hoặc làm truy vấn cực đắt. Tương tự không dùng `JpaSort.unsafe` với chuỗi chưa kiểm chứng.
+Inputs like `sort=customer.password,asc` or `sort=items.someLargeJoin,desc` must never pass straight into `Sort.by(...)`. Even when an ORM prevents raw SQL injection, **disallowed sort properties** still cause errors, leak entity structure, or trigger expensive joins. Likewise, never pass unchecked strings to `JpaSort.unsafe`.
 
-**Whitelist** ví dụ:
+Example **allowlist**:
 
-| Field công khai | Property entity nội bộ | Có cho phép? |
+| Public Field | Internal Entity Property | Allowed? |
 |---|---|---|
-| `createdAt` | `createdAt` | Có |
-| `totalMinor` | `totalMinor` | Có, nếu user có quyền xem giá |
-| `id` | `id` | Có, làm tie-breaker |
-| `customer.password` | Không ánh xạ | Không |
-| `computedRiskScore` | Dữ liệu đặc quyền | Không trên API công khai |
+| `createdAt` | `createdAt` | Yes |
+| `totalMinor` | `totalMinor` | Yes, if user may view prices |
+| `id` | `id` | Yes, as tie-breaker |
+| `customer.password` | Not mapped | No |
+| `computedRiskScore` | Privileged data | No on public API |
 
-### Parser `sort` có thể tái sử dụng trong application layer
+### Reusable `sort` Parser in the Application Layer
 
 ~~~java
 import java.util.*;
@@ -163,7 +163,7 @@ final class OrderSortPolicy {
                 new Sort.Order(Sort.Direction.DESC, "id"));
         }
         if (values.size() > 3) {
-            throw new InvalidCollectionQuery("Tối đa ba sort fields");
+            throw new InvalidCollectionQuery("At most three sort fields");
         }
 
         List<Sort.Order> orders = new ArrayList<>();
@@ -172,20 +172,20 @@ final class OrderSortPolicy {
             String[] parts = value.split(",", -1);
             if (parts.length != 2) {
                 throw new InvalidCollectionQuery(
-                    "sort phải có dạng field,asc hoặc field,desc");
+                    "sort must follow field,asc or field,desc");
             }
             String field = parts[0].trim();
             String property = FIELDS.get(field);
             if (property == null || !seen.add(field)) {
                 throw new InvalidCollectionQuery(
-                    "Trường sort không được phép hoặc bị lặp");
+                    "Sort field disallowed or duplicated");
             }
             Sort.Direction direction;
             switch (parts[1].trim().toLowerCase(Locale.ROOT)) {
                 case "asc" -> direction = Sort.Direction.ASC;
                 case "desc" -> direction = Sort.Direction.DESC;
                 default -> throw new InvalidCollectionQuery(
-                    "Direction phải là asc hoặc desc");
+                    "Direction must be asc or desc");
             }
             orders.add(new Sort.Order(direction, property));
         }
@@ -197,11 +197,11 @@ final class OrderSortPolicy {
 }
 ~~~
 
-Ở đây `sort=createdAt,desc&sort=id,asc` là hai phần tử `List<String>`. Nếu `sort=createdAt,desc` được gửi lặp với cùng field, parser **trả 400**, không âm thầm lấy giá trị đầu/cuối. Có thể mở rộng cho `nullsFirst/nullsLast` hoặc case-insensitive sorting nhưng phải xác nhận **database collation, index và hiệu năng**; không tùy tiện chấp nhận function name từ input.
+Here `sort=createdAt,desc&sort=id,asc` arrives as two elements in `List<String>`. If `sort=createdAt,desc` repeats the same field, the parser **returns 400** instead of silently picking the first/last value. You can extend this for `nullsFirst`/`nullsLast` or case-insensitive sorting, provided you verify **database collation, indexes, and performance**; never accept arbitrary function names from input.
 
-## 6. Controller Spring MVC hoàn chỉnh theo hợp đồng strict
+## 6. Complete Spring MVC Controller Following a Strict Contract
 
-Để giữ chính xác **các giá trị `sort` lặp theo thứ tự HTTP**, ta đọc chúng bằng `MultiValueMap`. `page/size` vẫn dùng `@RequestParam` có conversion; phần logic truy vấn nằm ở service.
+To preserve **repeated `sort` values in HTTP order**, read them with `MultiValueMap`. `page`/`size` still use converted `@RequestParam`; query logic lives in the service.
 
 ~~~java
 import java.util.List;
@@ -224,7 +224,7 @@ class InvalidCollectionQuery extends RuntimeException {
 }
 
 interface OrderSearchService {
-    // Service bắt buộc ràng buộc tenant và quyền trong query.
+    // Service must enforce tenant and permissions inside the query.
     Page<OrderView> findVisible(
         Authentication principal, String status, PageRequest pageable);
 }
@@ -247,7 +247,7 @@ class OrderListController {
 
         PageLimits.validate(page, size);
         Sort sort = OrderSortPolicy.parse(params.get("sort"));
-        // Validate status theo enum/whitelist trong service.
+        // Validate status against enum/allowlist in service.
         PageRequest pageable = PageRequest.of(page, size, sort);
         Page<OrderView> result =
             service.findVisible(principal, status, pageable);
@@ -266,17 +266,17 @@ class OrderListController {
 }
 ~~~
 
-**Cần phân biệt rõ phạm vi:** Đây là skeleton ở cấp MVC/service, không phải project hoàn chỉnh có sẵn repository, authentication và fixture. `MultiValueMap` nhận `sort` đúng các lần xuất hiện trong query string; `PageRequest.of` chỉ được gọi **sau validation**.
+**Keep scope clear:** this is an MVC/service-level skeleton, not a complete runnable project with repositories, authentication, and fixtures. `MultiValueMap` captures exact `sort` occurrences from the query string; `PageRequest.of` is called **only after validation**.
 
-Với `status`, ứng dụng nên sử dụng một enum/whitelist rõ, ví dụ `PAID/PENDING/CANCELLED`, và từ chối giá trị không hợp lệ bằng 400. Nếu `status` xuất hiện nhiều lần mà hợp đồng chỉ cho một giá trị, phải **phát hiện và từ chối duplicate**, thay vì để cách binding ngầm quyết định lấy phần tử nào. Với dữ liệu riêng tư, `no-store` là lựa chọn bảo thủ; không thay cho authorization.
+For `status`, use an explicit enum/allowlist like `PAID/PENDING/CANCELLED` and reject invalid values with 400. If `status` appears multiple times when the contract allows only one value, **detect and reject duplicates** rather than letting binding silently pick one. For private data, `no-store` is a conservative choice; it does not replace authorization.
 
-### Tại sao không trả thẳng `Page<OrderEntity>`?
+### Why Not Return `Page<OrderEntity>` Directly?
 
-`Page`/entity là **mô hình thư viện/lưu trữ**, không nhất thiết là HTTP contract ổn định. Trả entity trực tiếp có thể tiết lộ nội bộ (`tenantId`, quan hệ ORM lazy, trường bảo mật) hoặc phụ thuộc vào cách serializer thể hiện `Page` của từng version. Dùng **DTO/envelope do API sở hữu** và mô tả cụ thể trong OpenAPI.
+`Page`/entities are **library/storage models**, not necessarily stable HTTP contracts. Returning entities directly risks exposing internal fields (`tenantId`, lazy ORM relations, security fields) or coupling to how a particular Jackson/Spring version serializes `Page`. Use an **API-owned DTO/envelope** documented explicitly in OpenAPI.
 
-## 7. Service/Repository: lọc quyền trước LIMIT, OFFSET và COUNT
+## 7. Service/Repository: Filtering Permissions Before LIMIT, OFFSET, and COUNT
 
-Một repository Spring Data JPA minh họa:
+An illustrative Spring Data JPA repository:
 
 ~~~java
 import java.util.UUID;
@@ -290,7 +290,7 @@ interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Trong service: lấy tenant từ **Authentication đã xác thực**, validate `status`, đưa predicate **`tenant_id = :tenant`** vào SQL **trước paging/count**, map entity thành `OrderView` chỉ có các field được phép. Nếu status optional, xây query phù hợp; không coi `status = NULL` là bỏ lọc. Không dùng `findAll(pageable)` rồi lọc tenant trong Java: vừa làm sai tổng vừa gây BOLA.
+In the service: derive tenant from **verified `Authentication`**, validate `status`, push the **`tenant_id = :tenant`** predicate into SQL **before paging/counting**, and map entities to `OrderView` with only permitted fields. When `status` is optional, build the query appropriately; never treat `status = NULL` as skipping filtering carelessly. Never call `findAll(pageable)` and filter tenants in Java: that skews totals and introduces BOLA.
 
 ~~~sql
 SELECT id, status, total_minor, created_at
@@ -300,16 +300,16 @@ ORDER BY created_at DESC, id DESC
 LIMIT :size OFFSET :offset;
 ~~~
 
-Index ví dụ `(tenant_id, status, created_at DESC, id DESC)` **có thể** hỗ trợ pattern này, cần kiểm tra execution plan thực tế. Dùng DTO projection để tránh tải thừa/N+1; áp statement timeout/DB budgets. Phân quyền có thể còn phụ thuộc owner/role, không chỉ tenant.
+An index like `(tenant_id, status, created_at DESC, id DESC)` **may** support this access pattern; verify actual execution plans. Use DTO projections to avoid extra loading/N+1; apply statement timeouts and DB resource budgets. Authorization may also depend on owner/role, not just tenant.
 
-## 8. `Page` hay `Slice`: tổng số item có thật sự cần?
+## 8. `Page` or `Slice`: Is Total Item Count Really Needed?
 
-| Kiểu | Trả lời | Chi phí/đặc điểm |
+| Type | Returns | Cost / Characteristics |
 |---|---|---|
-| `Page<T>` | Content, page/size, totalElements/totalPages | Thường cần **COUNT**, có thể đắt |
-| `Slice<T>` | Content và **hasNext** | Thường lấy **size+1**, không cần tổng |
-| `List<T>` | Content | Caller phải giới hạn số lượng |
-| Cursor/keyset | Content sau vị trí cuối | Phù hợp trang sâu, cần token và index |
+| `Page<T>` | Content, page/size, `totalElements`/`totalPages` | Usually runs **COUNT**, which can be expensive |
+| `Slice<T>` | Content and **`hasNext`** | Usually fetches **`size+1`**, no total count needed |
+| `List<T>` | Content | Caller must enforce item bounds |
+| Cursor/keyset | Content after last position | Suited to deep pages; needs token and index |
 
 ~~~java
 import org.springframework.data.domain.Slice;
@@ -321,13 +321,13 @@ interface OrderSliceRepository {
 }
 ~~~
 
-Interface minh họa một truy vấn slice theo convention Spring Data; cách khai báo repository/implementation thực tùy ứng dụng. Nếu UI chỉ có “Xem thêm”, có thể trả `items, size, hasNext` thay vì tính tổng. Nếu dùng `Page`, `COUNT(*)` trên join/filter nhiều bảng có thể tốn kém.
+This interface illustrates a slice query following Spring Data conventions; actual repository declarations depend on the app. If the UI only needs "Load more," returning `items, size, hasNext` avoids computing totals. With `Page`, `COUNT(*)` across multi-table joins/filters can be costly.
 
-**Offset không phải snapshot:** khi trang 0 có A,B,C và X mới được thêm ở đầu, trang 1 có thể lặp C. Tie-breaker bảo đảm thứ tự khi sort keys bằng nhau, không ngăn dữ liệu đổi giữa hai request.
+**Offset is not a snapshot:** if page 0 holds A, B, C and X is newly inserted at the top, page 1 can repeat C. Tie-breakers guarantee ordering when sort keys tie, not immunity to concurrent mutations between requests.
 
-## 9. Cursor/keyset: giới hạn chi phí và giải quyết trang sâu
+## 9. Cursor/Keyset: Bounding Cost and Solving Deep Pages
 
-Với các trường `created_at DESC, id DESC`, thay vì truyền `page=9000`, client lấy `nextCursor` từ response trước:
+For `created_at DESC, id DESC`, instead of passing `page=9000`, the client sends `nextCursor` from the prior response:
 
 ~~~http
 GET /api/orders?limit=20&after=eyJ2IjoxLC4uLn0 HTTP/1.1
@@ -335,7 +335,7 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Backend giải mã cursor đã xác minh chứa **createdAt cuối và id cuối**, rồi áp điều kiện lexicographic:
+The backend decodes a verified cursor containing **the last `createdAt` and last `id`**, then applies a lexicographic predicate:
 
 ~~~sql
 SELECT id, status, total_minor, created_at
@@ -350,20 +350,20 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limitPlusOne;
 ~~~
 
-`limitPlusOne = limit + 1` dùng để biết còn trang tiếp không. Query này dựa trên giả định **sort DESC cho cả hai trường**, cursor chứa giá trị cuối trang trước và có index phù hợp. Nếu đổi direction, null ordering hoặc sort field, điều kiện keyset cũng phải thay cho đúng; không sao chép điều kiện trên cho mọi sort.
+`limitPlusOne = limit + 1` checks whether another page exists. This query assumes **DESC sort on both columns**, a cursor holding the previous page's final values, and a matching index. If direction, null ordering, or sort fields change, the keyset condition must change accordingly; never copy this predicate blindly across arbitrary sorts.
 
-**Cursor không phải chuỗi Base64 đáng tin chỉ vì nhìn khó đọc.** Một thiết kế an toàn thường có:
+**A cursor is not trustworthy Base64 merely because it looks opaque.** A safe design typically includes:
 
-- Version, sort keys/values, filter hash, scope tenant và expiry.
-- Mã hóa dạng opaque cho client; **HMAC/signature** hoặc cơ chế tương đương để chống sửa nội dung.
-- Kiểm tra token có **khớp filter, sort, principal/tenant** của lần đọc hiện tại.
-- Giới hạn `limit` độc lập với `size` và tránh cho client kết hợp `page` với `after` một cách nhập nhằng.
+- Version, sort keys/values, filter hash, tenant scope, and expiry.
+- Opaque encoding to clients; **HMAC/signature** or equivalent tamper protection.
+- Validation that the token **matches the current request's filters, sort, and principal/tenant**.
+- Independent `limit` bounds relative to `size`, rejecting ambiguous combinations of `page` and `after`.
 
-Cursor **không thay authorization** và không bảo đảm snapshot nếu trường sắp xếp bị cập nhật. Nếu khách hàng cần truy vấn trạng thái tại cùng một thời điểm, phải thêm mô hình snapshot/version token hoặc xuất báo cáo từ một nguồn cố định.
+Cursors **do not replace authorization** and do not provide snapshot isolation if sorted fields are mutated. If clients require point-in-time consistency, add a snapshot/version token model or export from a fixed source.
 
-## 10. Link điều hướng, cache và HTTP semantics
+## 10. Navigation Links, Caching, and HTTP Semantics
 
-API có thể gửi **RFC 8288 Link**:
+An API can emit an **RFC 8288 Link**:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -376,20 +376,20 @@ Cache-Control: private, no-store
  "page":0,"size":20,"hasNext":true}
 ~~~
 
-Next link phải giữ **filter/sort/size đã validate**, mã hóa query đúng và chỉ xuất hiện nếu thực sự còn trang. Tránh tạo absolute URL dựa vào `Host/X-Forwarded-Host` chưa được tin cậy; không gắn token vào link.
+The `next` link must preserve **validated filters/sort/size**, encode query values cleanly, and appear only when another page actually exists. Avoid building absolute URLs from untrusted `Host`/`X-Forwarded-Host`; never embed tokens in links.
 
-HTTP cache phân biệt **URI/query và các headers trong `Vary`**. Với response theo tenant/user, dùng `private/no-store` hoặc shared-cache controls đúng, tránh trộn trang và rò dữ liệu. Mutation có thể khiến các trang/filter cũ; `ETag`/304 không tự sửa offset shift khi dữ liệu thay đổi.
+HTTP caches key by **URI/query and `Vary` headers**. For tenant/user responses, use `private`/`no-store` or proper shared-cache controls to prevent mixing pages and leaking data. Mutations can leave cached pages/filters stale; `ETag`/304 does not fix offset shifts when underlying data changes.
 
-## 11. Lỗi API và Problem Details cho query không hợp lệ
+## 11. API Errors and Problem Details for Invalid Queries
 
-Một request cố ý vượt giới hạn:
+An intentionally out-of-bounds request:
 
 ~~~http
 GET /api/orders?page=5&size=5000&sort=customer.password,asc HTTP/1.1
 Host: api.example.test
 ~~~
 
-Backend phải từ chối trước database. Với policy strict ở bài này:
+The backend must reject before touching the database. Under this lesson's strict policy:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -401,13 +401,13 @@ Cache-Control: no-store
   "title": "Invalid collection query",
   "status": 400,
   "code": "INVALID_QUERY",
-  "detail": "size phải trong khoảng 1..100."
+  "detail": "size must be between 1 and 100."
 }
 ~~~
 
-**Không tiết lộ** danh sách cột nội bộ, SQL text hoặc stack trace cho client khi từ chối sort. Có thể công bố các field sort hợp lệ trong tài liệu API. Nếu quota request bị vượt thì **429 Too Many Requests**, khác với **400 do tham số không hợp lệ**. Nếu database tạm quá tải có thể trả **503**, nhưng không dùng nó để che giấu một truy vấn vượt policy đã biết ngay ở input.
+**Never expose** internal column lists, SQL text, or stack traces when rejecting sorts. Valid sort fields can be published in API docs. Exceeding request quotas yields **429 Too Many Requests**, distinct from **400 for invalid parameters**. Transient DB overload can yield **503**, but never mask an input-policy violation known upfront as 503.
 
-Một `@RestControllerAdvice` minh họa:
+Illustrative `@RestControllerAdvice`:
 
 ~~~java
 import java.net.URI;
@@ -433,9 +433,9 @@ class CollectionQueryErrors {
 }
 ~~~
 
-Spring MVC lỗi chuyển kiểu `page=abc` có thể đi qua handler khác với exception ứng dụng; cần thống nhất **error format** cho cả conversion, validation và business query policy bằng cấu hình `@ControllerAdvice`/exception handling phù hợp Spring version.
+Spring MVC type conversion failures like `page=abc` may route through a different handler than application exceptions; unify the **error format** across conversion, validation, and business query policy via `@ControllerAdvice`/exception handling matched to your Spring version.
 
-## 12. OpenAPI 3.1: diễn đạt đúng query parameters lặp và constraints
+## 12. OpenAPI 3.1: Modeling Repeated Query Parameters and Constraints
 
 ~~~yaml
 openapi: 3.1.0
@@ -443,14 +443,14 @@ info: {title: Orders API, version: 1.0.0}
 paths:
   /api/orders:
     get:
-      summary: Danh sách đơn hàng theo trang và thứ tự
+      summary: Paginated and sorted order list
       security:
         - BearerAuth: []
       parameters:
         - name: page
           in: query
           schema: {type: integer, minimum: 0, default: 0}
-          description: Page index 0-based; offset=page*size <= 10000
+          description: 0-based page index; offset=page*size <= 10000
         - name: size
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
@@ -459,9 +459,9 @@ paths:
           style: form
           explode: true
           description: >
-            Có thể lặp sort=field,direction theo thứ tự ưu tiên.
-            Field: createdAt, totalMinor, id. Direction: asc hoặc desc.
-            Tối đa ba field, không được lặp cùng field.
+            Repeatable sort=field,direction in priority order.
+            Fields: createdAt, totalMinor, id. Direction: asc or desc.
+            Max three fields, no duplicate fields.
           schema:
             type: array
             maxItems: 3
@@ -475,19 +475,19 @@ paths:
             enum: [PAID, PENDING, CANCELLED]
       responses:
         '200':
-          description: Trang đơn hàng (có thể rỗng)
+          description: Order page (may be empty)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderPage'
         '400':
-          description: Query không hợp lệ
+          description: Invalid query
           content:
             application/problem+json:
               schema: {type: object}
-        '401': {description: Chưa xác thực}
-        '403': {description: Không có quyền xem đơn}
-        '429': {description: Vượt hạn mức}
+        '401': {description: Unauthenticated}
+        '403': {description: Not permitted to view orders}
+        '429': {description: Rate limit exceeded}
 components:
   securitySchemes:
     BearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
@@ -514,13 +514,13 @@ components:
         createdAt: {type: string, format: date-time}
 ~~~
 
-OpenAPI diễn tả `sort` dưới dạng **array, style=form, explode=true**, tương ứng các query parameters lặp. `page×size<=10000` là **ràng buộc giữa hai tham số**, không thể diễn đạt bằng hai `minimum/maximum` độc lập; nó cần mô tả, server validation và tests.
+OpenAPI models `sort` as an **array with `style=form, explode=true`**, matching repeated query parameters. `page×size<=10000` is a **cross-parameter constraint** that two independent `minimum`/`maximum` rules cannot express; it needs documentation, server validation, and tests.
 
-Nếu implementation có **cả cursor API**, hãy tách operation/query contract hoặc dùng tài liệu nêu rõ **`after` và `page` loại trừ nhau**. `securitySchemes` không thay object-level permission; token hợp lệ vẫn không có nghĩa caller được xem mọi đơn.
+If the implementation supports **cursor APIs too**, separate the operations/query contracts or explicitly document **`after` and `page` as mutually exclusive**. `securitySchemes` do not replace object-level permissions; a valid token still does not mean the caller can view every order.
 
-## 13. Kiểm thử binding, sorting, security và chi phí truy vấn
+## 13. Testing Binding, Sorting, Security, and Query Cost
 
-### MockMvc: input vượt policy bị từ chối
+### MockMvc: Out-of-Policy Input Rejected
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -563,22 +563,22 @@ class OrderPaginationContractTest {
 }
 ~~~
 
-Đây là **khung test** cần fixture, principal tenant hợp lệ, controller/service và `spring-security-test`; chưa chạy thực tế. Các test 400 chứng minh **binding/validation**, chưa chứng minh quyền tenant hoặc SQL đúng.
+This is a **test skeleton** requiring fixtures, valid tenant principals, controller/service, and `spring-security-test`; not executed here. The 400 tests verify **binding/validation**, not tenant permissions or SQL correctness.
 
-| Integration/contract test | Điều cần assert |
+| Integration/Contract Test | What to Assert |
 |---|---|
-| Default không tham số | Page 0/size 20, sort createdAt DESC/id DESC |
-| `page=abc`, size 0/101, deep offset | 400 trước query |
-| Sort đa cấp/duplicate/sai direction | Thứ tự đúng hoặc 400 |
-| Rows cùng timestamp, trang cuối | Stable tie-breaker; trang rỗng 200 |
-| Hai tenant/role khác nhau | Không leak item, count hoặc field sort nhạy cảm |
-| Insert giữa các trang/cursor sửa token | Giới hạn offset; cursor có kiểm tra scope/chữ ký |
-| COUNT/filter tốn kém | Query plan, timeout, indexes và giới hạn tài nguyên |
-| Cache/auth | Không trộn page/filter/tenant |
+| Default with no params | Page 0 / size 20, sort `createdAt DESC, id DESC` |
+| `page=abc`, size 0/101, deep offset | 400 before querying |
+| Multi-level/duplicate/bad direction sort | Exact ordering or 400 |
+| Tied timestamps, final page | Stable tie-breaker; empty page returns 200 |
+| Two tenants / different roles | No leaked items, counts, or sensitive sort fields |
+| Insert between pages / tampered cursor | Offset bounds enforced; cursor checks scope/signature |
+| Expensive COUNT/filters | Query plans, timeouts, indexes, and resource limits |
+| Cache/auth | Never mixes pages, filters, or tenants |
 
-**DB integration tests** (ví dụ Testcontainers/PostgreSQL) nên seed các trường hợp tie, tenant khác, trang sâu; MockMvc một mình không phát hiện execution plan sai. Metrics quan trọng: page size/offset distribution, 400/429/503, query p95/p99, scanned rows/COUNT cost, sort phổ biến và timeouts; không đưa raw query/token vào high-cardinality labels.
+**DB integration tests** (e.g., Testcontainers/PostgreSQL) should seed tied rows, multiple tenants, and deep pages; MockMvc alone will not catch bad execution plans. Key metrics: page size/offset distributions, 400/429/503 rates, query p95/p99, scanned rows/COUNT cost, common sorts, and timeouts; keep raw queries/tokens out of high-cardinality labels.
 
-## 14. Bài tập: danh sách khóa học có dữ liệu liên tục thay đổi
+## 14. Exercise: Course Catalog with Continuously Changing Data
 
 API:
 
@@ -586,14 +586,14 @@ API:
 GET /api/courses?page=0&size=25&sort=publishedAt,desc&status=PUBLISHED
 ~~~
 
-Dữ liệu có `id,publishedAt,priceMinor,status,ownerId,tenantId`; nhiều bản ghi cùng timestamp và admin thêm liên tục. Team định inject `Pageable` rồi dùng `findAll(pageable)`. Client thử `size=20000` hoặc `sort=owner.passwordHash,asc`.
+Rows have `id,publishedAt,priceMinor,status,ownerId,tenantId`; many records share timestamps and admins insert continuously. The team plans to inject `Pageable` and call `findAll(pageable)`. Clients test `size=20000` or `sort=owner.passwordHash,asc`.
 
-**Yêu cầu:** (1) Nêu bốn rủi ro; (2) đưa default/max size và whitelist sort; (3) viết SQL tenant filter với tie-breaker; (4) chọn Page/Slice/cursor; (5) chọn status HTTP cho size quá lớn, sort sai, không có quyền và trang rỗng; (6) thiết kế sáu tests.
+**Requirements:** (1) list four risks; (2) propose default/max size and sort allowlist; (3) write tenant-filtered SQL with tie-breaker; (4) choose among `Page`/`Slice`/cursor; (5) pick HTTP statuses for oversized page, invalid sort, unauthorized access, and empty page; (6) design six tests.
 
-### Đáp án gợi ý
+### Suggested Answer
 
-1. **Không giới hạn tải**, sort không whitelist, thiếu tenant predicate (BOLA), thiếu tie-breaker, count đắt, serialize entity lộ field.
-2. Ví dụ page 0, size 25/tối đa 100, offset<=10000; sort chỉ `publishedAt/priceMinor/id`, direction asc/desc.
+1. **Unbounded load**, un-allowlisted sort, missing tenant predicate (BOLA), missing tie-breaker, expensive count, serializing entities leaking fields.
+2. E.g., page 0, size 25 / max 100, offset <= 10000; sort allowlist `publishedAt/priceMinor/id`, direction `asc/desc`.
 3. SQL:
 
    ~~~sql
@@ -604,30 +604,28 @@ Dữ liệu có `id,publishedAt,priceMinor,status,ownerId,tenantId`; nhiều b�
    LIMIT 25 OFFSET 0;
    ~~~
 
-4. `Slice` cho “Xem thêm”, cursor/keyset nếu cuộn sâu và nhiều inserts; cần stable keys, token scope/expiry, không thay quyền.
-5. Size/sort sai: **400**; không có quyền: **403/404** theo policy; trang hợp lệ rỗng: **200 + items=[]**.
-6. Test defaults, invalid size/page, unsafe sort, tie-breaker, tenant/role isolation, cursor tamper, concurrent insert và COUNT performance.
+4. `Slice` for "Load more," cursor/keyset for deep scrolling and frequent inserts; requires stable keys, scoped/expiring tokens, never replaces permissions.
+5. Invalid size/sort: **400**; unauthorized: **403/404** per policy; valid empty page: **200 + `items=[]`**.
+6. Test defaults, invalid size/page, unsafe sort, tie-breaker, tenant/role isolation, cursor tampering, concurrent inserts, and COUNT performance.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- [ ] Quy ước **page 0-based**, default, size/offset tối đa và chính sách reject/cap rõ.
-- [ ] Biết `@RequestParam` thuộc Spring MVC, `Pageable` resolver thuộc Spring Data Web; không coi binding là authorization/validation đầy đủ.
-- [ ] Sort params lặp đúng thứ tự; whitelist field/direction, reject duplicate; thêm **id tie-breaker**.
-- [ ] Query tenant/role predicates **trước page/count**; không truyền raw SQL/entity path hay serialize entity nhạy cảm.
-- [ ] Chọn `Page` nếu cần total, `Slice` nếu chỉ cần hasNext, cursor cho duyệt sâu và thay đổi thường xuyên.
-- [ ] Kiểm tra index, DB timeout, QPS/quota và query latency/COUNT cost.
-- [ ] Next link giữ filters/sort được validate; không tin Host/forwarded headers chưa xác minh.
-- [ ] Cache/Vary/Auth không trộn tenant hoặc trang; mutations có chiến lược invalidation.
-- [ ] HTTP 400/401/403/429/503 và Problem Details đúng; trang rỗng vẫn có thể 200.
-- [ ] OpenAPI mô tả `sort` lặp, page size, response DTO; MockMvc và DB integration tests bao phủ boundaries, ties, tenant, concurrent updates.
+- [ ] Document **0-based page**, defaults, max size/offset, and explicit reject vs. cap policy.
+- [ ] Recognize `@RequestParam` belongs to Spring MVC and `Pageable` resolver to Spring Data Web; never treat binding as full authorization/validation.
+- [ ] Preserve ordered repeated sort params; allowlist fields/directions, reject duplicates; append **`id` tie-breaker**.
+- [ ] Apply tenant/role predicates **before paging/counting**; never pass raw SQL/entity paths or serialize sensitive entities.
+- [ ] Choose `Page` when totals are needed, `Slice` for `hasNext` only, and cursor for deep scrolling and high churn.
+- [ ] Verify indexes, DB timeouts, QPS/quotas, and query latency/COUNT cost.
+- [ ] `next` links preserve validated filters/sorts; never trust unverified `Host`/forwarded headers.
+- [ ] Cache/`Vary`/Auth never mix tenants or pages; mutations have an invalidation strategy.
+- [ ] HTTP 400/401/403/429/503 and Problem Details are accurate; empty valid pages still return 200.
+- [ ] OpenAPI models repeated `sort`, page size, and response DTO; MockMvc and DB integration tests cover bounds, ties, tenants, and concurrent updates.
 
-**Kết luận:** Spring MVC chuyển query parameters thành đối số; **hợp đồng, giới hạn tải, whitelist sort, tenant authorization và kiểm thử** mới quyết định endpoint phân trang có đúng và an toàn. `Pageable` giúp viết nhanh nhưng không thay thế những bảo đảm này.
+**Conclusion:** Spring MVC turns query parameters into method arguments; **contracts, load bounds, sort allowlists, tenant authorization, and testing** determine whether a pagination endpoint is correct and safe. `Pageable` accelerates wiring without replacing any of these guarantees.
 
-### Tài liệu nền
+### Foundational References
 
-- **Spring Framework — Spring MVC:** `@RequestParam`, conversion, ProblemDetail.
-- **Spring Data Commons/JPA:** Pageable, Page/Slice, Web Support, sorting, count queries.
+- **Spring Framework — Spring MVC:** `@RequestParam`, conversion, `ProblemDetail`.
+- **Spring Data Commons/JPA:** `Pageable`, `Page`/`Slice`, Web Support, sorting, count queries.
 - **RFC 9110, RFC 8288, RFC 9457:** HTTP, Link, Problem Details.
-- **OpenAPI 3.1:** query params `style=form`/`explode=true`, schema và security.
-
-
+- **OpenAPI 3.1:** query params `style=form`/`explode=true`, schemas, and security.

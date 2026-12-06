@@ -1,16 +1,16 @@
-# Đối chiếu policy với các endpoint client mới gọi thêm khi nâng cấp Spring Vault
+# Reconciling Policies with Additional Endpoints Called by Upgraded Clients
 
-## 1. Bối cảnh: code chạy được trước nâng cấp, sau nâng cấp lại nhận 403
+## 1. Context: Code Worked Before the Upgrade, Now Returns 403
 
-Trong **SPRING_VAULT**, một ứng dụng Java kết nối HashiCorp Vault qua `VaultTemplate`, `ReactiveVaultTemplate` hoặc API chuyên biệt để đọc KV secrets, xác thực theo workload, quản lý token/lease, gọi Transit encryption và PKI. Khi nâng cấp Spring Vault, Spring Cloud Vault, Spring Boot hoặc thay đổi luồng nghiệp vụ, **tập endpoint mà client gọi thực tế có thể thay đổi**. Một policy trước đây đủ quyền chưa chắc còn phù hợp với thao tác mới.
+In **SPRING_VAULT**, a Java application connects to HashiCorp Vault via `VaultTemplate`, `ReactiveVaultTemplate`, or specialized APIs to read KV secrets, authenticate workloads, manage tokens/leases, and call Transit encryption and PKI. When upgrading Spring Vault, Spring Cloud Vault, Spring Boot, or refactoring business flows, **the actual set of endpoints called by the client can change**. A policy that sufficed earlier may no longer cover the new operations.
 
-Ví dụ ứng dụng đã hoạt động ổn định với:
+For example, an application previously ran smoothly with:
 
 ```text
 GET /v1/kv/data/orders/config
 ```
 
-Policy của workload:
+Workload policy:
 
 ```hcl
 path "kv/data/orders/config" {
@@ -18,85 +18,85 @@ path "kv/data/orders/config" {
 }
 ```
 
-Sau nâng cấp hoặc refactor, một tính năng mới gọi thêm thao tác **liệt kê key** trong KV v2:
+After an upgrade or refactor, a new feature adds **key listing** in KV v2:
 
 ```text
 LIST /v1/kv/metadata/orders
 ```
 
-Request GET secret vẫn có thể thành công, nhưng LIST trả 403 vì `read` trên `kv/data/orders/config` **không cấp** `list` trên `kv/metadata/orders`.
+The secret GET request still succeeds, yet LIST returns 403 because `read` on `kv/data/orders/config` **does not grant** `list` on `kv/metadata/orders`.
 
-**Điểm cốt lõi:** không suy luận rằng “nâng cấp làm Vault sai quyền” hoặc “chỉ cần thêm `sys/*`”. Cần xác định *request mới nào thực sự xuất hiện*, *đường dẫn Vault nào được ACL kiểm tra*, *capability nào endpoint yêu cầu* và *policy đang gắn với token nào*.
+**Core point:** do not assume “the upgrade broke Vault permissions” or “just add `sys/*`”. Identify *which new requests actually appear*, *which Vault paths ACL checks*, *which capabilities the endpoint requires*, and *which policies bind to the token*.
 
-Bài này thuộc chương **Nâng cấp và tương thích**. Mục tiêu là xây một quy trình có thể lặp lại để đối chiếu **hợp đồng gọi API của client trước/sau nâng cấp** với ACL theo nguyên tắc đặc quyền tối thiểu, kèm kiểm thử âm tính, quan sát vận hành và phương án rollback.
+This lesson belongs to the **Upgrade and Compatibility** chapter. Its goal is to establish a repeatable workflow to reconcile **pre- and post-upgrade client API call contracts** against least-privilege ACLs, backed by negative testing, operational observability, and a rollback plan.
 
-## 2. Những thay đổi nào có thể làm phát sinh endpoint mới?
+## 2. What Changes Can Introduce New Endpoints?
 
-Không phải mọi lần nâng cấp thư viện đều tự động sinh thêm HTTP request. Nguồn phát sinh có thể nằm ở **hành vi được cấu hình**, **API được đổi cách sử dụng**, hoặc **version server/client**:
+Not every library upgrade automatically sends extra HTTP requests. New calls can originate from **configured behaviors**, **changed API usage**, or **server/client versions**:
 
-| Nguồn thay đổi | Ví dụ | Tác động cần xác minh |
+| Source of Change | Example | Impact to Verify |
 | --- | --- | --- |
-| Đổi API KV thô sang KV chuyên biệt | Từ `VaultTemplate.read(...)` sang `opsForKeyValue(...)` | Path KV v1/v2, metadata, dữ liệu, khả năng dò mount |
-| Thêm nghiệp vụ | Từ đọc một secret sang LIST keys hoặc lấy metadata phiên bản | Cần capability `list` hoặc `read` trên nhánh khác |
-| Thêm cơ chế phiên | Bật quản lý token/lease, renew hoặc lookup khi được cấu hình | Có thể gọi thêm endpoint token/lease |
-| Đổi auth method hoặc mount auth | Từ token tĩnh sang Kubernetes/AppRole | Xuất hiện request `auth/<mount>/login` và ràng buộc role |
-| Nâng cấp hoặc thay đổi cấu hình Spring Cloud Vault | Thay cách nạp property sources hoặc context profiles | Có thể đọc thêm những secret path lúc bootstrap |
-| Thêm Transit/PKI | Encrypt, decrypt, sign, issue, revoke | Endpoint riêng, thường có tác dụng phụ |
-| Thêm health/diagnostics | Kiểm tra Vault, mount, token metadata | Có thể phát sinh request hệ thống không có trong nghiệp vụ cũ |
-| Đổi Vault namespace hoặc tên mount | Chuyển môi trường hoặc phân vùng Enterprise | Cùng path tương đối nhưng khác phạm vi ACL và dữ liệu |
+| Switching raw KV API to specialized KV API | `VaultTemplate.read(...)` → `opsForKeyValue(...)` | KV v1/v2 paths, metadata, data, potential mount discovery |
+| New business behavior | From reading one secret to listing keys or reading version metadata | Requires `list` or `read` on a different branch |
+| Adding session mechanisms | Enabling token/lease management, renew, or lookup via config | May call additional token/lease endpoints |
+| Changing auth method or auth mount | From static token to Kubernetes/AppRole | Introduces `auth/<mount>/login` requests and role constraints |
+| Upgrading or reconfiguring Spring Cloud Vault | Changing property-source loading or context profiles | May read extra secret paths during bootstrap |
+| Adding Transit/PKI | Encrypt, decrypt, sign, issue, revoke | Dedicated endpoints, often with side effects |
+| Adding health/diagnostics | Checking Vault, mounts, or token metadata | Can emit system requests absent in legacy flows |
+| Changing Vault namespace or mount name | Environment switch or Enterprise partitioning | Same relative path yet different ACL and data scope |
 
-**Không giả định endpoint từ tên method hay số phiên bản**. Spring Vault và Vault CLI có thể dùng chiến lược gọi API khác nhau; ứng dụng thực tế còn có custom client, actuator, property-source loader hoặc plugin. Vì vậy cần ghi lại **tập request quan sát được** ở cả bản cũ và bản mới, với cùng kịch bản nghiệp vụ.
+**Do not guess endpoints from method names or version numbers.** Spring Vault and the Vault CLI may call APIs differently; real applications also include custom clients, actuators, property-source loaders, or plugins. Capture the **observed request set** in both old and new versions under the same business scenario.
 
-### 2.1. Tách ba loại tương thích
+### 2.1. Separate Three Compatibility Layers
 
-1. **Tương thích API Java:** chữ ký method, kiểu dữ liệu, reactive/imperative, thay đổi dependency.
-2. **Tương thích HTTP/API Vault:** endpoint, method, body/response, KV version, khả năng server hỗ trợ.
-3. **Tương thích bảo mật:** auth role, token TTL, namespace và Vault ACL trên *logical path* thực gọi.
+1. **Java API compatibility:** method signatures, data types, reactive/imperative models, dependency changes.
+2. **Vault HTTP/API compatibility:** endpoints, methods, bodies/responses, KV version, server feature support.
+3. **Security compatibility:** auth roles, token TTLs, namespaces, and Vault ACLs on the *logical paths* actually called.
 
-Unit test compile được chỉ xác nhận một phần loại (1). Request mới có thể bị 403 dù code đã compile và server Vault vẫn chạy bình thường. Muốn chắc chắn cần kiểm thử (2) và (3).
+Compiling unit tests only partially verifies layer (1). New requests can still hit 403 even when code compiles and the Vault server runs normally. To be sure, test (2) and (3).
 
-## 3. Hiểu đúng cách Vault đánh giá quyền
+## 3. Understanding How Vault Evaluates Permissions
 
-Vault áp dụng **ACL capabilities theo logical path**, không dựa trên tên class Java. Trong REST URL `/v1/kv/data/orders/config`, đường dẫn để viết policy là `kv/data/orders/config` — **không có `/v1/`**.
+Vault enforces **ACL capabilities by logical path**, not Java class names. In the REST URL `/v1/kv/data/orders/config`, the policy path is `kv/data/orders/config` — **without `/v1/`**.
 
-| Capability | Ý nghĩa cơ bản | Cần lưu ý |
+| Capability | Basic Meaning | Important Notes |
 | --- | --- | --- |
-| `read` | Đọc giá trị/cấu hình | Thường gắn với GET |
-| `list` | Liệt kê tên key/tài nguyên | LIST là thao tác riêng, không tự có từ `read` |
-| `create` | Tạo mới | Xác nhận với contract endpoint |
-| `update` | Ghi/thực hiện hành động | Một số POST ký chứng thư, mã hóa, renew cần `update` |
-| `patch` | Cập nhật một phần khi endpoint hỗ trợ | Không phải mọi version hỗ trợ PATCH |
-| `delete` | Xóa tài nguyên theo hợp đồng API | Không suy rằng mọi hành vi “xóa” đều dùng HTTP DELETE |
-| `sudo` | Bổ sung cho endpoint root-protected | Không thay thế capability hành động tương ứng |
-| `deny` | Từ chối tường minh | Có thể phủ quyết quyền cho phép |
+| `read` | Read values/configs | Usually associated with GET |
+| `list` | List key/resource names | `LIST` is a distinct operation, not implied by `read` |
+| `create` | Create new entries | Confirm against endpoint contract |
+| `update` | Write/perform actions | Certain POST calls (signing certs, encrypting, renewing) require `update` |
+| `patch` | Partial update where supported | Not supported on every endpoint/version |
+| `delete` | Delete resources per API contract | Do not assume every “delete” action uses HTTP DELETE |
+| `sudo` | Additional gate on root-protected endpoints | Does not replace the action capability itself |
+| `deny` | Explicit denial | Overrides allow rules |
 
-**HTTP method chỉ là dấu hiệu ban đầu**: cùng HTTP POST có thể yêu cầu `create` hoặc `update`, tùy endpoint. Một thao tác xóa phiên bản KV v2 có thể là POST vào `kv/delete/...` và cần `update`, không phải `delete` trên `kv/data/...`. Hãy tra phần **Capabilities** của đúng HTTP API endpoint và phiên bản Vault đang chạy.
+**The HTTP method is only an initial hint**: an HTTP POST can require `create` or `update` depending on the endpoint. Deleting a KV v2 version can be a POST to `kv/delete/...` requiring `update`, not `delete` on `kv/data/...`. Check the **Capabilities** section of the exact HTTP API endpoint for your running Vault version.
 
-### 3.1. Mount, namespace và wildcard
+### 3.1. Mounts, Namespaces, and Wildcards
 
-- Mount `kv/` khác mount `secret/`. Nếu đổi mount mà không đổi policy tương ứng, token sẽ thiếu quyền trên path mới.
-- KV v2 dùng nhánh `data/`, `metadata/`, `delete/`, `undelete/`, `destroy/` tùy thao tác; KV v1 không sử dụng cấu trúc tương tự.
-- Namespace Vault Enterprise ảnh hưởng phạm vi token/policy. Cùng path `kv/data/orders/config` ở hai namespace không đồng nghĩa cùng secret hoặc cùng quyền.
-- ACL wildcard `*` không tự được hiểu là mọi đường dẫn cha. Ví dụ policy chỉ cho `kv/metadata/orders/*` cần được kiểm tra xem có khớp chính request LIST tại `kv/metadata/orders` hoặc `kv/metadata/orders/` hay không.
-- Không lấy `GET /v1/sys/health` làm bằng chứng token có quyền đọc KV: endpoint health có ngữ nghĩa và cơ chế truy cập riêng.
+- Mount `kv/` differs from mount `secret/`. Changing mounts without updating policies leaves tokens without permissions on the new path.
+- KV v2 uses `data/`, `metadata/`, `delete/`, `undelete/`, and `destroy/` branches depending on operation; KV v1 lacks that layout.
+- Vault Enterprise namespaces scope tokens and policies. The same `kv/data/orders/config` path in two namespaces does not mean the same secret or same access.
+- An ACL wildcard `*` does not automatically cover parent paths. For example, a policy granting `kv/metadata/orders/*` must be tested to confirm whether it matches a LIST request at `kv/metadata/orders` or `kv/metadata/orders/`.
+- Never treat `GET /v1/sys/health` as proof that a token can read KV: the health endpoint has separate semantics and access rules.
 
-Khi gặp 403, xác định token có **thực sự hợp lệ** rồi mới kết luận thiếu ACL. Vault có thể trả 403 cho cả token hết hạn/bị thu hồi và token còn hợp lệ nhưng thiếu capability.
+When seeing 403, confirm the token is **actually valid** before concluding an ACL is missing. Vault returns 403 both for expired/revoked tokens and for valid tokens lacking a capability.
 
-## 4. Lập bảng đối chiếu endpoint trước và sau nâng cấp
+## 4. Building a Pre- and Post-Upgrade Endpoint Comparison Table
 
-Một **endpoint inventory** có thể là bảng trong hồ sơ nâng cấp, không nhất thiết phải ghi thêm thông tin bí mật. Thu thập theo từng luồng: bootstrap, login, đọc secret, refresh token, renew lease, mã hóa, PKI, health.
+An **endpoint inventory** belongs in the upgrade dossier without storing secret values. Collect across every phase: bootstrap, login, secret reads, token refreshes, lease renewals, encryption, PKI, and health checks.
 
-| Giai đoạn | Client trước nâng cấp | Client sau nâng cấp | Kết luận |
+| Phase | Pre-Upgrade Client | Post-Upgrade Client | Conclusion |
 | --- | --- | --- | --- |
-| Bootstrap | GET `kv/data/orders/config` | Giữ nguyên GET | Policy `read` hiện tại có thể đủ |
-| Tải danh sách cấu hình | Không gọi | LIST `kv/metadata/orders` | **Cần xem capability `list` trên path metadata** |
-| Đọc metadata phiên bản | Không gọi | GET `kv/metadata/orders/config` | Có thể cần `read` tại path metadata |
-| Token | Dùng token được cấp từ workload | Có thêm renew/lookup theo cấu hình | Kiểm tra endpoint/token role/ACL thực dùng |
-| Monitoring | Không gọi Vault trực tiếp | Có health hoặc status probe | Phân biệt endpoint công khai với endpoint đặc quyền |
+| Bootstrap | GET `kv/data/orders/config` | Same GET | Existing `read` policy may remain sufficient |
+| Load config list | Not called | LIST `kv/metadata/orders` | **Check `list` capability on metadata path** |
+| Read version metadata | Not called | GET `kv/metadata/orders/config` | May require `read` on metadata path |
+| Token | Uses workload-issued token | Adds renew/lookup per configuration | Verify endpoint, token role, and effective ACLs |
+| Monitoring | Does not call Vault directly | Adds health or status probe | Separate public endpoints from privileged ones |
 
-Bảng này là **tình huống minh họa**, không phải cam kết Spring Vault luôn phát sinh những request đó khi nâng một phiên bản cụ thể. Endpoint thật cần được xác minh bằng test và quan sát lưu lượng.
+This table is an **illustrative scenario**, not a claim that Spring Vault always emits these exact requests on a given version bump. Actual endpoints must be verified through tests and traffic observation.
 
-Với mỗi request quan sát, giữ tối thiểu các trường:
+For each observed request, keep at minimum these fields:
 
 ```text
 flow                : config-bootstrap
@@ -107,55 +107,55 @@ caller_identity     : orders-service
 vault_namespace     : app-team
 required_capability : list
 policy_decision     : denied
-evidence            : test+Vault audit đã được lọc
+evidence            : filtered test + Vault audit
 ```
 
-Các giá trị trên đều giả định. Không đưa Vault token, Secret ID, dữ liệu KV, body PKI/Transit hay lease ID thật vào bảng. Đường dẫn có ID khách hàng/tenant cần được **chuẩn hóa** để tránh lộ thông tin.
+All values above are synthetic. Never insert real Vault tokens, Secret IDs, KV values, PKI/Transit bodies, or lease IDs into the table. Paths containing customer/tenant IDs should be **normalized** to avoid leaking information.
 
-### 4.1. Lấy bằng chứng ở đâu?
+### 4.1. Where to Gather Evidence
 
-1. **Danh sách API đã dùng trong source:** rà những lời gọi `VaultTemplate.read/write`, `VaultKeyValueOperations`, Transit/PKI, reactive clients và cấu hình Spring Cloud Vault. Đây chỉ là dự đoán; còn cần đo request.
-2. **HTTP client observations:** lấy method, path nhóm, status và phiên bản client nhưng **không log header `X-Vault-Token` hoặc body**. Đặc biệt chú ý bootstrapping trước khi ứng dụng mở HTTP.
-3. **Vault audit devices:** operator được ủy quyền kiểm tra request path, operation, namespace, error và caller trong audit log theo chính sách. Trường nào nhạy cảm phải được bảo vệ theo cơ chế audit và hạn chế truy cập.
-4. **Integration test:** chạy cùng bộ use case ở release cũ và candidate trên Vault test giống nhau để so sánh. Thêm phép thử quyền bị từ chối, không chỉ phép thử thành công.
+1. **Source API inventory:** scan calls to `VaultTemplate.read/write`, `VaultKeyValueOperations`, Transit/PKI, reactive clients, and Spring Cloud Vault config. This only predicts candidates; actual requests still need measurement.
+2. **HTTP client observations:** record method, grouped path, status, and client version while **never logging `X-Vault-Token` headers or bodies**. Pay special attention to bootstrap calls before HTTP endpoints open.
+3. **Vault audit devices:** authorized operators inspect request paths, operations, namespaces, errors, and callers in audit logs per policy. Sensitive fields must remain protected by audit hashing and access controls.
+4. **Integration tests:** run the same use-case suite for legacy and candidate releases against identical test Vaults to compare. Include negative permission tests, not just happy paths.
 
-**Không kích hoạt raw wire logging hoặc TRACE body** chỉ để tìm endpoint mới; nó có thể ghi cả credential và secret. Nếu chỉ có log mức thấp, thiết lập biện pháp che dữ liệu, kiểm soát thời gian bật, quyền đọc và xóa sau khi hoàn thành điều tra.
+**Never enable raw wire logging or TRACE body dumps** solely to discover new endpoints; that can log credentials and secrets. If low-level logging is unavoidable in a lab, apply masking, limit duration, restrict read access, and purge logs right after investigation.
 
-## 5. Ma trận thường gặp: từ API ứng dụng sang policy Vault
+## 5. Common Mapping Matrix: Application Actions to Vault Policies
 
-Các ví dụ giả định mount tương ứng tồn tại và caller đã được xác thực. Tên mount, path và phiên bản engine phải được thay theo triển khai.
+Examples assume the corresponding mount exists and the caller is authenticated. Replace mount names, paths, and engine versions to match your deployment.
 
-| Thao tác nghiệp vụ | Logical path ví dụ | Capability cần đối chiếu |
+| Business Action | Example Logical Path | Capability to Check |
 | --- | --- | --- |
-| Đọc KV v1 | `secret/orders/config` | `read` |
-| Đọc giá trị KV v2 | `kv/data/orders/config` | `read` |
-| LIST key KV v2 | `kv/metadata/orders` | `list` |
-| Đọc metadata/version KV v2 | `kv/metadata/orders/config` | `read` |
-| Ghi KV v2 | `kv/data/orders/config` | `create`/`update` theo thao tác |
-| Xóa mềm phiên bản KV v2 qua version API | `kv/delete/orders/config` | Thường `update` |
-| Hủy vĩnh viễn version KV v2 | `kv/destroy/orders/config` | Thường `update`; tác động không khôi phục được |
-| Lấy dynamic DB credentials | `database/creds/reporting` | `read` |
-| Transit encrypt | `transit/encrypt/orders-key` | Thường `update` |
-| Transit decrypt | `transit/decrypt/orders-key` | Thường `update`, cấp riêng với encrypt |
-| Transit rotate key | `transit/keys/orders-key/rotate` | Thường `update`; quyền quản trị khóa |
-| PKI sign CSR | `pki/sign/web-server` | Thường `update` |
-| PKI issue certificate | `pki/issue/web-server` | Thường `update`, cân nhắc xử lý private key |
-| PKI revoke certificate | `pki/revoke` | Thường `update`; quyền nhạy cảm |
-| Lookup token hiện tại | `auth/token/lookup-self` | Theo contract token API |
-| Renew token hiện tại | `auth/token/renew-self` | Theo contract token API và khả năng renewable |
-| Renew dynamic lease | `sys/leases/renew` | Theo contract lease API và lease được phép |
-| Revoke dynamic lease | `sys/leases/revoke` | Theo contract lease API, cần kiểm tra tác động |
-| Liệt kê System mounts | `sys/mounts` | `read` và có thể `sudo` khi endpoint root-protected |
+| Read KV v1 | `secret/orders/config` | `read` |
+| Read KV v2 value | `kv/data/orders/config` | `read` |
+| LIST KV v2 keys | `kv/metadata/orders` | `list` |
+| Read KV v2 metadata/version | `kv/metadata/orders/config` | `read` |
+| Write KV v2 | `kv/data/orders/config` | `create`/`update` depending on action |
+| Soft-delete KV v2 version via version API | `kv/delete/orders/config` | Typically `update` |
+| Permanently destroy KV v2 version | `kv/destroy/orders/config` | Typically `update`; irreversible impact |
+| Fetch dynamic DB credentials | `database/creds/reporting` | `read` |
+| Transit encrypt | `transit/encrypt/orders-key` | Typically `update` |
+| Transit decrypt | `transit/decrypt/orders-key` | Typically `update`, granted separately from encrypt |
+| Transit rotate key | `transit/keys/orders-key/rotate` | Typically `update`; key-admin privilege |
+| PKI sign CSR | `pki/sign/web-server` | Typically `update` |
+| PKI issue certificate | `pki/issue/web-server` | Typically `update`; evaluate private key handling |
+| PKI revoke certificate | `pki/revoke` | Typically `update`; sensitive privilege |
+| Lookup current token | `auth/token/lookup-self` | Per token API contract |
+| Renew current token | `auth/token/renew-self` | Per token API contract and renewability |
+| Renew dynamic lease | `sys/leases/renew` | Per lease API contract and allowed lease |
+| Revoke dynamic lease | `sys/leases/revoke` | Per lease API contract; check side effects |
+| List system mounts | `sys/mounts` | `read` and possibly `sudo` on root-protected endpoints |
 
-**Đừng tự cấp toàn bộ ma trận cho một token.** Mỗi workload chỉ cần những hàng tương ứng với hành vi thực tế. Đặc biệt, `Transit encrypt` không mặc nhiên phải có `decrypt`; ứng dụng chỉ ký CSR không cần `pki/issue` hoặc `pki/revoke`; ứng dụng đọc secret không cần `sys/mounts`.
+**Never grant this entire matrix to a single token.** Each workload needs only the rows matching its actual behavior. Specifically, `Transit encrypt` does not imply `decrypt`; an app that only signs CSRs does not need `pki/issue` or `pki/revoke`; a secret-reading app does not need `sys/mounts`.
 
-Với **token/lease endpoints**, yêu cầu quyền và hành vi còn chịu tác động của loại token, quyền của caller, session lifecycle và phiên bản Vault. Phải xác nhận qua tài liệu endpoint và test với token do role thực cấp. Không mở quyền `sys/leases/*` rộng để làm một phép renew riêng lẻ hoạt động.
+For **token/lease endpoints**, permission rules and behavior also depend on token type, caller privileges, session lifecycle, and Vault version. Verify against endpoint docs and test with a role-issued token. Never grant broad `sys/leases/*` just to make a single renewal call work.
 
-## 6. Tình huống chuyên sâu: thêm chức năng LIST KV v2 sau refactor
+## 6. Deep-Dive Scenario: Adding KV v2 LIST After Refactoring
 
-### 6.1. Bản cũ chỉ đọc một key
+### 6.1. Legacy Version Reading a Single Key
 
-Trong ứng dụng hiện tại:
+In the existing application:
 
 ```java
 import org.springframework.vault.core.VaultTemplate;
@@ -174,7 +174,7 @@ public class OrdersSecretsV1 {
 }
 ```
 
-Policy vừa đủ:
+Minimal sufficient policy:
 
 ```hcl
 path "kv/data/orders/config" {
@@ -182,9 +182,9 @@ path "kv/data/orders/config" {
 }
 ```
 
-### 6.2. Bản mới dùng API KV chuyên biệt và bổ sung LIST
+### 6.2. New Version Using Specialized KV API and Adding LIST
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.util.List;
@@ -202,60 +202,60 @@ public class OrdersSecretsV2 {
     }
 
     public VaultResponse readConfig() {
-        // Spring Vault chọn endpoint dữ liệu KV v2.
+        // Spring Vault selects the KV v2 data endpoint.
         return kv.get("orders/config");
     }
 
     public List<String> listKeys() {
-        // Đây là thao tác LIST, không phải GET secret.
+        // This is a LIST operation, not a secret GET.
         return kv.list("orders");
     }
 }
 ```
 
-Ở đây `get("orders/config")` và `list("orders")` là **hai hành vi khác nhau**. Phương thức `list` có thể yêu cầu LIST ở `kv/metadata/orders`, trong khi `get` dùng đường dẫn dữ liệu. Không giả định thư viện sẽ tạo đúng một HTTP request cho mọi method/version/config; xác minh bằng trace đã lọc và audit khi cần.
+Here `get("orders/config")` and `list("orders")` are **two distinct operations**. `list` can issue a LIST against `kv/metadata/orders`, whereas `get` uses the data path. Never assume a library issues the exact same single HTTP request across all methods, versions, and configs; verify via filtered traces and audits when needed.
 
-Policy đề xuất theo đúng use case:
+Recommended policy scoped to this use case:
 
 ```hcl
-# Giữ quyền đọc duy nhất secret cấu hình cần thiết.
+# Keep read access scoped strictly to the required config secret.
 path "kv/data/orders/config" {
   capabilities = ["read"]
 }
 
-# Cấp thêm LIST ngay tại prefix mà client dùng.
+# Grant LIST only on the prefix the client actually calls.
 path "kv/metadata/orders" {
   capabilities = ["list"]
 }
 
-# Nếu app có nhu cầu liệt kê tiếp những thư mục con:
+# If the app also lists nested subfolders:
 # path "kv/metadata/orders/*" {
 #   capabilities = ["list"]
 # }
 ```
 
-**Lưu ý dấu `/` cuối path:** nếu audit chỉ ra endpoint thật là `kv/metadata/orders/` thay vì `kv/metadata/orders`, kiểm tra cách Vault chuẩn hóa route và ACL matching trong phiên bản đang chạy. Test với đúng path; không suy luận từ tên thư mục. Hạn chế wildcard hơn nữa nếu business chỉ cần một thư mục cụ thể.
+**Watch trailing slashes `/`:** if audit logs show the actual endpoint is `kv/metadata/orders/` rather than `kv/metadata/orders`, check how your Vault version normalizes routes and ACL matching. Test with the exact path rather than guessing from folder names, and keep wildcards narrow if business logic only lists one specific folder.
 
-Nếu ứng dụng cũng gọi GET `kv/metadata/orders/config` để xem phiên bản, nó cần **quyền đọc metadata** phù hợp; quyền LIST ở thư mục không tự cấp READ metadata của một key.
+If the app also calls GET `kv/metadata/orders/config` to inspect versions, it needs **metadata read permission**; granting `list` on the folder does not automatically grant `read` on a key's metadata.
 
-### 6.3. Vì sao không nên sửa bằng wildcard rộng?
+### 6.3. Why Not Fix It with a Broad Wildcard?
 
-Một cách xử lý dễ dãi:
+A lazy workaround:
 
 ```hcl
-# KHÔNG NÊN: mở rộng quá mức chỉ để xử lý một lỗi LIST.
+# DO NOT DO THIS: overly broad access just to fix one LIST error.
 path "kv/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ```
 
-Policy này có thể cho phép đọc/ghi/xóa các secret ngoài nhánh orders, thao tác metadata và các đường dẫn có tác dụng phụ. Nó không phải giải pháp tương thích, mà là **mở rộng bề mặt tấn công**.
+This policy permits reading, writing, and deleting secrets outside `orders`, mutating metadata, and calling side-effecting paths. That is not compatibility—it is **expanding the attack surface**.
 
-Trong review, ghi rõ: “Bản mới cần LIST dưới `orders` để tìm key; cấp `list` đúng prefix, không tăng `read` hoặc `update` trên secret khác”.
+In reviews, state explicitly: “The new version needs LIST under `orders` to discover keys; grant `list` on that exact prefix without expanding `read` or `update` to other secrets.”
 
-## 7. Đối chiếu quyền khi client gọi thêm auth, token và lease endpoints
+## 7. Reconciling Permissions When Clients Call Extra Auth, Token, and Lease Endpoints
 
-Nâng cấp hoặc thay đổi cấu hình xác thực theo workload có thể khiến bạn nhìn thấy những request không xuất hiện trước đó:
+Upgrading or changing workload authentication configuration can surface requests that did not appear before:
 
 ```text
 POST /v1/auth/kubernetes/login
@@ -264,51 +264,51 @@ POST /v1/auth/token/renew-self
 POST /v1/sys/leases/renew
 ```
 
-**Đây là ví dụ về các endpoint liên quan**, không phải chuỗi request bắt buộc mà Spring Vault luôn gọi. Tập request phụ thuộc auth method, lifecycle manager, Vault server và hoạt động có lease.
+**These are examples of related endpoints**, not a fixed sequence Spring Vault calls in every setup. Actual calls depend on the auth method, lifecycle manager, Vault server, and leased operations.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Login vào auth method:** Vault xét credential workload (JWT, Role ID/Secret ID, bound claims, role configuration). Không thể sửa login bị từ chối chỉ bằng cách thêm quyền `read` ở secrets engine.
-- **Token lookup/renew:** thường liên quan token hiện tại và khả năng renew. Token có TTL, renewable và policy riêng; không phải mọi token đều được gia hạn.
-- **Secret lease renew/revoke:** dùng các endpoint lease theo hợp đồng, liên quan `lease_id` được Vault phát hành khi dùng dynamic secret. Gia hạn token không tự động gia hạn mọi secret lease.
-- **KV v2 secret tĩnh:** không đồng nghĩa một dynamic secret lease cần gia hạn.
+- **Auth method login:** Vault evaluates workload credentials (JWT, Role ID/Secret ID, bound claims, role config). A denied login cannot be fixed by adding `read` permissions on a secrets engine.
+- **Token lookup/renew:** applies to the active token and its renewability. Tokens carry their own TTL, `renewable` flag, and policies; not every token is renewable.
+- **Secret lease renew/revoke:** uses lease endpoints per contract, acting on a `lease_id` issued for a dynamic secret. Renewing an auth token does not automatically renew every secret lease.
+- **Static KV v2 secrets:** do not imply a dynamic secret lease requiring renewal.
 
-Không sửa policy đoán mò khi thấy một POST vào `sys/leases/renew` trả 403. Trước tiên kiểm tra **token còn hợp lệ**, request lease thuộc workload nào, role có được phép renew không và API client đang dùng có đúng contract.
+Never guess at policy edits when a POST to `sys/leases/renew` returns 403. First verify **the token is still valid**, which workload owns the lease, whether the role permits renewal, and whether the client API matches the contract.
 
-### 7.1. Đăng nhập thành công không đảm bảo các request mới được phép
+### 7.1. Successful Login Does Not Guarantee New Requests Are Authorized
 
-Ví dụ role Kubernetes `orders-service` vẫn cấp token hợp lệ sau nâng cấp. Nếu startup mới đọc thêm `kv/data/orders/feature-flags`, Vault ACL vẫn kiểm tra đường dẫn này. Login thành công chỉ chứng minh auth method đã chấp nhận workload; nó không cấp mọi quyền nghiệp vụ.
+Suppose the Kubernetes role `orders-service` still mints a valid token after upgrading. If the new startup flow also reads `kv/data/orders/feature-flags`, Vault ACLs still check that path. A successful login only proves the auth method accepted the workload; it does not grant every business permission.
 
-Ngược lại, 403 ở `auth/kubernetes/login` do role hoặc JWT sai không phải bằng chứng `kv/data/orders/*` thiếu `read`. Phải tách hai lớp authn/authz khi ghi nhận kết quả kiểm thử.
+Conversely, a 403 on `auth/kubernetes/login` from a bad role or JWT is not evidence that `kv/data/orders/*` lacks `read`. Separate authentication from authorization when recording test outcomes.
 
-## 8. Khi nào cần thay đổi chính sách cho Transit, PKI và System API?
+## 8. When Must Policies Change for Transit, PKI, and System APIs?
 
-Một lần nâng cấp thường đi kèm thay đổi logic nghiệp vụ hơn là riêng thư viện. Chẳng hạn:
+An upgrade often ships alongside business logic changes rather than library bumps alone. For example:
 
-| Trước | Sau | Cần cân nhắc |
+| Before | After | What to Evaluate |
 | --- | --- | --- |
-| Chỉ `transit/encrypt/orders-key` | Thêm `transit/decrypt/orders-key` | Có nên cho workload giải mã không? Tách danh tính nếu cần |
-| Chỉ ký CSR qua `pki/sign/web-server` | Chuyển sang `pki/issue/web-server` | API issue có thể trả private key; xem lại threat model và nơi lưu khóa |
-| Chỉ đọc credential DB | Thêm lease renewal | Đối chiếu quyền/TTL, không tự cấp revoke-prefix |
-| Chỉ đọc KV | Thêm `sys/mounts` để “health check” | Có thực sự cần System API đặc quyền không? |
-| Chỉ đọc cấu hình | Thêm ghi KV v2 có CAS | Phải xét `create/update`, logic version/CAS và quyền ghi tối thiểu |
+| Only `transit/encrypt/orders-key` | Adds `transit/decrypt/orders-key` | Should this workload decrypt? Split identities if needed |
+| Only CSR signing via `pki/sign/web-server` | Switches to `pki/issue/web-server` | `issue` can return private keys; review threat model and key storage |
+| Only reading DB credentials | Adds lease renewal | Check permissions/TTL without granting `revoke-prefix` |
+| Only reading KV | Adds `sys/mounts` as a “health check” | Does business code truly need privileged System APIs? |
+| Only reading config | Adds KV v2 writes with CAS | Review `create`/`update`, version/CAS logic, and minimal write scope |
 
-Không phải mọi thay đổi đều nên giải quyết bằng **cấp thêm quyền**. Có khi đúng hơn là:
+Not every change should be solved by **granting more permissions**. Often the right move is to:
 
-1. Loại bỏ request quản trị không cần thiết khỏi ứng dụng nghiệp vụ.
-2. Chuyển thao tác nhạy cảm sang một service quản trị riêng, với token/role riêng.
-3. Dùng API chuyên biệt của Spring Vault để tránh tự gọi nhầm endpoint.
-4. Tách workload encrypt khỏi workload decrypt hoặc phân chia role PKI theo trách nhiệm.
-5. Giữ endpoint health chỉ trả trạng thái tối thiểu, không gọi Vault để phát hành secret/lease mới.
+1. Remove unnecessary administrative requests from business applications.
+2. Move sensitive operations to a dedicated admin service with its own token and role.
+3. Use specialized Spring Vault APIs to avoid accidentally calling wrong endpoints.
+4. Separate encrypt workloads from decrypt workloads, or split PKI roles by responsibility.
+5. Keep health endpoints minimal without calling Vault to mint new secrets or leases.
 
-**Đối chiếu policy là kiểm tra ranh giới tin cậy, không chỉ sửa lỗi 403.**
+**Policy reconciliation is verifying trust boundaries, not silencing 403s.**
 
-## 9. Kiểm tra quyền hiệu lực bằng Vault CLI
+## 9. Checking Effective Permissions with Vault CLI
 
-Trong Vault test hoặc môi trường chẩn đoán có phân quyền, sử dụng **token của workload cần kiểm tra**, không thay bằng root/admin token:
+In a test Vault or authorized diagnostic environment, use the **token of the workload under test**, never swapping in a root/admin token:
 
 ```bash
-# Những lệnh này đọc quyền của token caller hiện hành.
+# These commands inspect the permissions of the current caller token.
 vault token lookup -self
 
 vault token capabilities -self kv/data/orders/config
@@ -317,13 +317,13 @@ vault token capabilities -self kv/metadata/orders/config
 vault token capabilities -self transit/encrypt/orders-key
 vault token capabilities -self transit/decrypt/orders-key
 
-# Đối chứng: path ngoài phạm vi orders phải không có quyền tùy tiện.
+# Negative control: out-of-scope paths must lack arbitrary access.
 vault token capabilities -self kv/data/payments/config
 ```
 
-Nếu token đã hết hạn, các lệnh `lookup -self` hoặc `capabilities -self` có thể không chạy được. Khi đó lỗi có thể nằm ở **token/session**, không nhất thiết là policy đã thiếu. Với Vault Enterprise, kiểm tra namespace và token scope trước khi so sánh.
+If the token has already expired, `lookup -self` or `capabilities -self` may fail. In that case the root cause may lie in **token/session lifecycle** rather than missing policy rules. In Vault Enterprise, verify namespace and token scope before comparing.
 
-Có thể dùng System API `sys/capabilities-self` để hỏi về quyền hiệu lực trên một hoặc nhiều path:
+You can also query the System API `sys/capabilities-self` for effective capabilities on one or more paths:
 
 ```http
 POST /v1/sys/capabilities-self
@@ -339,7 +339,7 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ phản hồi **minh họa**, không phải dữ liệu quan sát:
+**Illustrative** example response, not live observed data:
 
 ```json
 {
@@ -351,180 +351,180 @@ Ví dụ phản hồi **minh họa**, không phải dữ liệu quan sát:
 }
 ```
 
-Trong production, tránh truyền token thật qua chat, ticket, terminal history hoặc script debug tự ghi log. Dùng session xác thực phù hợp và lưu bằng chứng đã **ẩn ID/token/secret**.
+In production, avoid passing real tokens through chat, tickets, shell history, or debug scripts that log output. Use an authorized auth session and store evidence with **IDs, tokens, and secrets redacted**.
 
-### 9.1. Không nhầm capability-self với một lần gọi nghiệp vụ thành công
+### 9.1. Do Not Confuse `capabilities-self` with a Successful Business Call
 
-`capabilities-self` trả về quyền ACL trên path tại thời điểm kiểm tra. Nó không đảm bảo request mới thành công nếu mount không tồn tại, KV version sai, role chưa cấu hình, request body không hợp lệ, token hết hạn sau phép kiểm hoặc server không hỗ trợ API. Vì vậy cần **cả phép kiểm capability và test gọi endpoint thật**.
+`capabilities-self` reports ACL capabilities on paths at check time. It does not guarantee a new request succeeds if the mount is missing, KV version mismatches, a role is unconfigured, the request body is invalid, the token expires afterward, or the server lacks the API. Run **both capability checks and real endpoint calls**.
 
-### 9.2. Quản lý policy được gắn vào token
+### 9.2. Managing Policies Bound to Tokens
 
-Hãy kiểm tra từ role thực:
+Inspect from the actual role:
 
-- Kubernetes auth: service account, namespace, audience và tên role được chọn khi login.
-- AppRole: Role ID/Secret ID, auth mount, token policies và các ràng buộc khác.
-- Token auth: token do đâu phát hành, có gắn policy và TTL nào.
-- Identity policies: entity/group có thể bổ sung policy ngoài token policies; cần xem **quyền hiệu lực**.
+- Kubernetes auth: service account, namespace, audience, and role name used at login.
+- AppRole: Role ID/Secret ID, auth mount, token policies, and constraints.
+- Token auth: who issued the token, attached policies, and TTL.
+- Identity policies: entities/groups can attach extra policies beyond token policies; check **effective permissions**.
 
-Sửa một policy HCL **không đồng nghĩa** mọi token cũ ngay lập tức có cùng quyền mong muốn trong mọi cấu hình, nhất là khi thay **role-to-policy mapping** hoặc phát hành token mới. Kiểm tra bằng token thực của workload sau quy trình thay đổi.
+Editing an HCL policy **does not automatically mean** every existing token immediately reflects the intended change in every scenario, especially when changing **role-to-policy mappings** or issuing new tokens. Verify using the workload's real token after the change workflow.
 
-## 10. Kiểm thử hồi quy bằng policy tối thiểu
+## 10. Regression Testing Under Least-Privilege Policies
 
-### 10.1. Ma trận test dương tính và âm tính
+### 10.1. Positive and Negative Test Matrix
 
-| Tình huống | Token/role | Kết quả mong đợi |
+| Scenario | Token / Role | Expected Outcome |
 | --- | --- | --- |
-| Đọc `kv/data/orders/config` | Workload orders | Thành công nếu secret tồn tại |
-| LIST `kv/metadata/orders` sau nâng cấp | Workload orders đã cấp `list` | Thành công |
-| Đọc `kv/data/payments/config` | Workload orders | Bị từ chối |
-| Ghi `kv/data/orders/config` | Workload chỉ đọc | Bị từ chối |
-| Transit decrypt | Workload chỉ có encrypt | Bị từ chối |
-| Gọi `sys/mounts/:path/tune` | Workload nghiệp vụ | Bị từ chối |
-| Login bằng service account không phù hợp | Role Kubernetes orders | Bị từ chối ở auth method |
-| Token hết hạn/bị revoke | Workload cũ | Session xử lý đúng, không vòng lặp retry |
+| Read `kv/data/orders/config` | Orders workload | Succeeds when secret exists |
+| LIST `kv/metadata/orders` post-upgrade | Orders workload granted `list` | Succeeds |
+| Read `kv/data/payments/config` | Orders workload | Denied |
+| Write `kv/data/orders/config` | Read-only workload | Denied |
+| Transit decrypt | Encrypt-only workload | Denied |
+| Call `sys/mounts/:path/tune` | Business workload | Denied |
+| Login with wrong service account | Orders Kubernetes role | Denied at auth method |
+| Expired/revoked token | Legacy workload | Session handles cleanly with no retry loop |
 
-**Âm tính là bắt buộc:** nếu test chỉ khẳng định thao tác LIST mới thành công, developer có thể vô tình cấp wildcard lớn mà không biết. Cần đồng thời assert workload vẫn **không** đọc, ghi hoặc quản trị tài nguyên ngoài phạm vi.
+**Negative tests are mandatory:** if tests only verify the new LIST call succeeds, a developer could accidentally grant a broad wildcard without noticing. Assert simultaneously that the workload still **cannot** read, write, or administer out-of-scope resources.
 
-### 10.2. Kịch bản integration test
+### 10.2. Integration Test Scenario
 
-Trên Vault test cô lập (có thể dùng Testcontainers):
+On an isolated test Vault (e.g., via Testcontainers):
 
-1. **Pin phiên bản** Vault image và bộ dependency Spring Vault tương ứng với ma trận cần hỗ trợ. Không lấy bản latest không kiểm soát cho CI.
-2. Enable KV v2 tại `kv/`, tạo `orders/config` và một secret `payments/config` đối chứng.
-3. Tạo role/policy chỉ đọc bản cũ, đăng nhập bằng credential test **không phải root token**.
-4. Chạy code client cũ: xác nhận GET một secret thành công và không phát sinh request quản trị không mong muốn.
-5. Chạy candidate client: bật tính năng LIST, ghi nhận request `kv/metadata/orders` bị từ chối khi chưa có quyền.
-6. Cập nhật **chỉ** capability `list` trên prefix đã đo; chạy lại và xác nhận LIST thành công.
-7. Chạy negative tests: không được đọc payments, ghi secrets hoặc gọi `sys/mounts`.
-8. Nếu candidate có auth/session mới, thử token hết TTL, auth method fail, lease renew/revoke với **credential và lease test riêng**.
-9. Với Transit/PKI, thử encrypt/decrypt, sign/issue đúng role và kiểm tra tác dụng phụ/cleanup.
-10. Đọc audit và kiểm tra CI logs không chứa JWT, Vault token, mật khẩu, plaintext DEK hoặc private key.
+1. **Pin versions** of the Vault image and Spring Vault dependency set matching your target matrix. Never pull unpinned `latest` in CI.
+2. Enable KV v2 at `kv/`, creating `orders/config` plus a control secret `payments/config`.
+3. Create the legacy read-only role/policy and log in using test credentials—**never a root token**.
+4. Run the legacy client: verify secret GET succeeds and no unwanted admin requests fire.
+5. Run the candidate client: enable LIST and observe `kv/metadata/orders` failing while unauthorized.
+6. Add **only** the `list` capability on the observed prefix; re-run and confirm LIST succeeds.
+7. Run negative tests: verify reads on payments, secret writes, and `sys/mounts` calls fail.
+8. If the candidate changes auth/session handling, test token TTL expiry, auth failures, and lease renew/revoke using **dedicated test credentials and leases**.
+9. For Transit/PKI, test encrypt/decrypt and sign/issue with proper roles and verify side effects/cleanup.
+10. Inspect audit and CI logs to confirm zero JWTs, Vault tokens, passwords, plaintext DEKs, or private keys appear.
 
-Mỗi test cần biết **identity và namespace thực**. Kiểm thử bằng token root vô hiệu hóa mục tiêu kiểm chứng policy vì root token có quyền vượt xa workload.
+Every test must know its **actual identity and namespace**. Running tests with a root token defeats policy verification because root tokens bypass workload boundaries.
 
-### 10.3. Unit test và contract test vẫn hữu ích, nhưng chưa đủ
+### 10.3. Unit and Contract Tests Are Useful, Not Sufficient
 
-Mock `VaultOperations` / `ReactiveVaultOperations` giúp kiểm thử mapping response, xử lý lỗi và retry mà không tạo tài nguyên thật. Một HTTP stub có thể xác minh client gọi GET thay vì LIST hoặc path `data` thay vì `metadata`. Tuy nhiên **chỉ Vault thật với token/policy test** mới xác thực được ACL matching và kết quả 403 thực.
+Mocking `VaultOperations` / `ReactiveVaultOperations` tests response mapping, error handling, and retries without spinning up real infrastructure. HTTP stubs confirm the client sends GET vs. LIST or hits `data` vs. `metadata`. Yet **only a real Vault with test tokens and policies** validates ACL matching and genuine 403 behavior.
 
-Với ứng dụng reactive, dùng `StepVerifier` để kiểm tra publisher trả kết quả hoặc lỗi; 403 hợp lệ phải dẫn tới xử lý fail-closed thay vì bị chuyển thành `Mono.empty()`. Với ứng dụng imperative, assert exception/status phù hợp và không retry vô hạn.
+In reactive apps, use `StepVerifier` to assert emitted items or error signals; a legitimate 403 must fail closed rather than turning into `Mono.empty()`. In imperative apps, assert expected exception types/statuses with bounded retries.
 
-## 11. Triaging khi candidate nhận 403, 404 hoặc lỗi khác
+## 11. Triaging When Candidates Receive 403, 404, or Other Errors
 
-| Quan sát | Kiểm tra đầu tiên | Không nên làm |
+| Observation | Check First | What Not to Do |
 | --- | --- | --- |
-| Login auth method bị từ chối | Role/JWT/Secret ID, mount auth và bound claims | Mở quyền `kv/*` để “sửa login” |
-| GET KV cũ thành công, LIST mới 403 | ACL `list` trên `kv/metadata/...`, path thực | Cấp `create/update/delete` cho toàn mount |
-| GET metadata 403 | `read` trên chính metadata key; token hiệu lực | Suy rằng LIST đã đủ cho mọi GET metadata |
-| Vault token hiện tại không được chấp nhận | TTL, revoke, renew/relogin, namespace | Kết luận ngay policy thiếu quyền |
-| 404 sau chuyển API KV | KV version/mount/path, data/metadata, secret tồn tại | Thay 404 bằng giá trị mặc định không kiểm soát |
-| 403 tại `sys/mounts` | Nhu cầu thực sự của endpoint, ACL/sudo, identity operator | Cấp `sudo` cho tất cả microservice |
-| 429/5xx hoặc timeout | Vault availability, rate limit, HTTP client | Retry không giới hạn hay bật TRACE body |
-| Hành vi cũ vẫn lỗi sau rollback | Policy/role/namespace đã thay đổi bên ngoài client | Chỉ rollback jar mà không đối chiếu cấu hình |
+| Auth method login denied | Role/JWT/Secret ID, auth mount, and bound claims | Grant `kv/*` to “fix login” |
+| Legacy KV GET succeeds, new LIST gets 403 | `list` ACL on `kv/metadata/...` and exact path | Grant `create/update/delete` across the whole mount |
+| Metadata GET gets 403 | `read` on that metadata key and token validity | Assume `list` implies `read` on metadata |
+| Current Vault token rejected | TTL, revocation, renew/re-login, namespace | Jump straight to assuming missing policy |
+| 404 after switching KV API | KV version/mount/path, `data`/`metadata`, secret existence | Replace 404 with unchecked defaults |
+| 403 on `sys/mounts` | Whether endpoint is really needed, ACL/`sudo`, operator identity | Grant `sudo` to every microservice |
+| 429/5xx or timeout | Vault availability, rate limits, HTTP client | Retry indefinitely or turn on TRACE body logging |
+| Old behavior still fails after rollback | Policies/roles/namespaces modified outside the client | Roll back JARs alone without checking Vault config |
 
-Điều quan trọng là tách **lỗi authentication** khỏi **authorization**, và cả hai khỏi lỗi schema/configuration. HTTP 403 có thể biểu thị token invalid/expired hoặc ACL deny. Bằng chứng cần có là endpoint, token hợp lệ, capability trên path và trạng thái service.
+Always separate **authentication failures** from **authorization failures**, and both from schema/config bugs. HTTP 403 can reflect an invalid/expired token or an ACL denial. Gather evidence of the endpoint, token validity, path capabilities, and service state.
 
-## 12. Thiết kế rollback và triển khai an toàn
+## 12. Rollback Design and Safe Deployment
 
-Một kế hoạch nâng cấp có thể theo thứ tự:
+An upgrade plan can follow this sequence:
 
 ```mermaid
 flowchart TD
-    A[Chốt baseline client cũ] --> B[Thu danh mục endpoint và policy]
-    B --> C[Chạy candidate trên Vault test]
-    C --> D[So sánh endpoint old vs new]
-    D --> E{Có endpoint mới?}
-    E -->|Không| F[Kiểm tra hồi quy auth, lease và error]
-    E -->|Có| G[Đối chiếu capability và rủi ro]
-    G --> H[Thay đổi policy hẹp, review]
-    H --> I[Test dương tính và âm tính]
+    A[Lock legacy client baseline] --> B[Collect endpoint and policy inventory]
+    B --> C[Run candidate on test Vault]
+    C --> D[Diff old vs. new endpoints]
+    D --> E{Any new endpoints?}
+    E -->|No| F[Run auth, lease, and error regression checks]
+    E -->|Yes| G[Audit capabilities and risks]
+    G --> H[Apply narrow policy change and review]
+    H --> I[Run positive and negative tests]
     F --> I
     I --> J{Pass?}
-    J -->|Không| K[Sửa client/policy hoặc dừng nâng cấp]
-    J -->|Có| L[Canary theo workload identity]
-    L --> M[Theo dõi 403, latency, renew, 5xx]
-    M --> N{Ổn định?}
-    N -->|Không| O[Rollback app/config theo runbook]
-    N -->|Có| P[Hoàn tất và lưu hồ sơ đối chiếu]
+    J -->|No| K[Fix client/policy or halt upgrade]
+    J -->|Yes| L[Canary with workload identity]
+    L --> M[Monitor 403, latency, renew, 5xx]
+    M --> N{Stable?}
+    N -->|No| O[Roll back app/config per runbook]
+    N -->|Yes| P[Complete and archive reconciliation record]
 ```
 
-### 12.1. Checklist trước khi canary
+### 12.1. Pre-Canary Checklist
 
-- [ ] Có danh sách phiên bản **Spring Vault, Spring Boot/Spring Cloud Vault nếu dùng, Java và Vault server** đã thử nghiệm; tra release notes và compatibility matrix của phiên bản mục tiêu.
-- [ ] Đã ghi lại mount path, auth mount, namespace, KV version và token policies thực gắn với role.
-- [ ] Đã chạy cùng kịch bản khởi động và nghiệp vụ trên client cũ/candidate; so sánh logical paths và operation.
-- [ ] Endpoint mới có lý do nghiệp vụ rõ ràng; nếu không cần, loại bỏ thay vì mở ACL.
-- [ ] Policy mới chỉ cấp capability tối thiểu ở prefix chính xác; không mở rộng `sys/*` hoặc `kv/*`.
-- [ ] Có test **negative authorization** và test token hết hạn/auth fail, không chỉ happy path.
-- [ ] Đã xét retry/idempotency cho dynamic credentials, Transit, PKI và lease; timeout không tạo tài nguyên trùng.
-- [ ] Audit/metrics đã được làm sạch dữ liệu nhạy cảm; có thể phân biệt login failure, 403 ACL, 404 path và 5xx.
-- [ ] Có owner phê duyệt policy, quy trình rollback và kiểm tra lại sau triển khai.
+- [ ] Recorded tested versions of **Spring Vault, Spring Boot/Spring Cloud Vault (if used), Java, and Vault server**; reviewed target release notes and compatibility matrix.
+- [ ] Documented mount paths, auth mounts, namespaces, KV versions, and effective token policies per role.
+- [ ] Executed identical startup and business flows on legacy and candidate clients, comparing logical paths and operations.
+- [ ] Every new endpoint has a clear business justification; unnecessary calls are removed instead of loosening ACLs.
+- [ ] New policies grant only minimal capabilities on exact prefixes—never broadening to `sys/*` or `kv/*`.
+- [ ] Includes **negative authorization** and expired-token/auth-failure tests, not just happy paths.
+- [ ] Evaluated retry/idempotency for dynamic credentials, Transit, PKI, and leases so timeouts never mint duplicate resources.
+- [ ] Audits/metrics sanitize sensitive data and distinguish login failures, 403 ACL denials, 404 path errors, and 5xx errors.
+- [ ] Policy approver, rollback runbook, and post-deploy verification steps are assigned.
 
-### 12.2. Rollback phải bao gồm policy và cấu hình
+### 12.2. Rollback Must Cover Policies and Configuration
 
-Rollback code **không luôn** rollback được các thay đổi ở Vault: policy, role, mount, TTL và secret schema có thể đã được sửa độc lập. Tương tự, rollback policy ngay lập tức khi còn pod candidate đang gọi endpoint mới có thể gây hàng loạt 403.
+Rolling back code **does not automatically** roll back changes inside Vault: policies, roles, mounts, TTLs, and secret schemas may have changed independently. Likewise, revoking a new policy immediately while candidate Pods still call the new endpoint can trigger a wave of 403s.
 
-Cách tiếp cận an toàn:
+Safe approach:
 
-1. Dừng phát hành, xác định số workload candidate còn hoạt động.
-2. Trở về client/config cũ và xác minh request cũ hoạt động.
-3. Chỉ thu hồi capability mới sau khi không còn consumer cần endpoint đó.
-4. Theo dõi 403, lỗi token renewal, 5xx và tác động tới lease/PKI/Transit.
-5. Ghi lại thay đổi cho lần nâng cấp tiếp theo.
+1. Halt the rollout and count remaining active candidate workloads.
+2. Revert to the prior client/config and verify legacy requests succeed.
+3. Revoke newly added capabilities only after no active consumer calls that endpoint.
+4. Monitor 403s, token renewal errors, 5xxs, and impacts on leases/PKI/Transit.
+5. Document findings for the next upgrade attempt.
 
-Thay đổi quyền không thay thế phương án rollback server hoặc khôi phục dữ liệu khi migration engine có tác động phá hủy.
+Permission edits never replace server rollback or data-recovery plans when an engine migration has destructive effects.
 
-## 13. Những sai lầm điển hình
+## 13. Classic Mistakes
 
-**Sai lầm 1: “Đã dùng được VaultTemplate trước đây nên tất cả method mới phải hoạt động.”**  
-Sai. `VaultTemplate` tái sử dụng kết nối và token, không tự nâng ACL. LIST metadata là operation và path khác với GET dữ liệu.
+**Mistake 1: “`VaultTemplate` worked before, so every new method should work too.”**  
+Wrong. `VaultTemplate` reuses connections and tokens; it does not elevate ACLs. Metadata LIST uses a different operation and path than data GET.
 
-**Sai lầm 2: “Thấy 403 thì thêm quyền trên mount rộng nhất.”**  
-Sai. Có thể token hết hạn, role sai, path khác hoặc chỉ thiếu `list`. Phải có bằng chứng từ token và request.
+**Mistake 2: “On 403, grant permissions across the broadest mount.”**  
+Wrong. The token may be expired, the role wrong, the path wrong, or only `list` missing. Gather token and request evidence first.
 
-**Sai lầm 3: “Chỉ đọc source hoặc release notes là đủ biết request mới.”**  
-Chưa đủ. Client có thể gọi thêm endpoint do cấu hình, profile, health probe hoặc session management. Cần đo request thực và test.
+**Mistake 3: “Reading source code or release notes tells me all new requests.”**  
+Insufficient. Clients can emit extra requests from configuration, profiles, health probes, or session management. Measure real traffic and test.
 
-**Sai lầm 4: “Thêm `read` trên `kv/data/*` cũng cho phép LIST KV v2.”**  
-Sai. LIST hoạt động trên `kv/metadata/...` với capability riêng. Hãy kiểm tra chính prefix được gọi.
+**Mistake 4: “`read` on `kv/data/*` also covers KV v2 LIST.”**  
+Wrong. LIST hits `kv/metadata/...` with its own capability. Verify the exact prefix called.
 
-**Sai lầm 5: “Gán quyền `sys/mounts` cho workload để API KV hoạt động.”**  
-Không mặc nhiên đúng. Việc quản trị mount thường thuộc operator. Kiểm tra có request System API thật sự cần thiết hay không.
+**Mistake 5: “Grant `sys/mounts` to workloads so KV APIs work.”**  
+Not automatically true. Mount administration normally belongs to operators. Check whether a System API request is genuinely required.
 
-**Sai lầm 6: “Mock trả 200 là policy đúng.”**  
-Sai. Mock xác minh logic ứng dụng nhưng không thực thi ACL của Vault.
+**Mistake 6: “Mocks return 200, so the policy is valid.”**  
+Wrong. Mocks validate app logic, not Vault ACL enforcement.
 
-**Sai lầm 7: “Rollback jar sẽ hoàn nguyên mọi thứ.”**  
-Sai. Policy, auth role, cấu hình Vault và secret schema có thể vẫn ở trạng thái mới.
+**Mistake 7: “Rolling back the JAR restores everything.”**  
+Wrong. Policies, auth roles, Vault settings, and secret schemas may remain in the new state.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-**Câu 1:** Bản cũ đọc `kv/data/orders/config`; bản mới bổ sung `list("orders")` và bị 403. Capability nào cần xét, ở đâu?
+**Q1:** The old version reads `kv/data/orders/config`; the new version adds `list("orders")` and gets 403. Which capability must be checked, and where?
 
-**Đáp án:** Kiểm tra `list` trên endpoint metadata KV v2 mà client thật sự gọi, chẳng hạn `kv/metadata/orders`. Xác nhận token hợp lệ và không mở quyền trên toàn mount.
+**Answer:** Check `list` on the KV v2 metadata endpoint actually called by the client, such as `kv/metadata/orders`. Confirm the token is valid and avoid opening permissions on the entire mount.
 
-**Câu 2:** Sau nâng cấp, client gửi `POST auth/kubernetes/login` nhưng bị từ chối. Thêm `read` ở `kv/data/orders/*` có khắc phục không?
+**Q2:** After upgrading, the client sends `POST auth/kubernetes/login` and gets rejected. Will adding `read` on `kv/data/orders/*` fix it?
 
-**Đáp án:** Không. Đây là giai đoạn xác thực workload; cần kiểm tra role, JWT, service account, namespace, audience hoặc auth mount. ACL KV áp dụng sau khi nhận token hợp lệ.
+**Answer:** No. That occurs during workload authentication; inspect the role, JWT, service account, namespace, audience, or auth mount. KV ACLs apply only after a valid token is issued.
 
-**Câu 3:** Candidate chuyển từ Transit encrypt sang decrypt rồi nhận 403. Có nên cho cả hai capability trên một token không?
+**Q3:** A candidate switches from Transit encrypt to decrypt and receives 403. Should both capabilities always sit on one token?
 
-**Đáp án:** Chỉ khi nghiệp vụ thực sự cần decrypt và threat model cho phép. Nên cân nhắc tách token/role, và cấp đúng endpoint `transit/decrypt/:key` thay vì wildcard.
+**Answer:** Only when business logic genuinely needs decryption and the threat model allows it. Consider separating tokens/roles, and grant only the exact `transit/decrypt/:key` endpoint rather than wildcards.
 
-**Câu 4:** Test với root token cho thấy toàn bộ candidate chạy ổn định. Điều này chứng minh policy của service account đủ chưa?
+**Q4:** Testing with a root token shows the candidate works completely. Does that prove the service account's policy is sufficient?
 
-**Đáp án:** Chưa. Root token không đại diện workload. Cần test với token/role thực cùng namespace và negative tests.
+**Answer:** No. A root token does not represent the workload. Test with the real workload token/role in the target namespace alongside negative tests.
 
-**Câu 5:** Sau rollback client, một số pod vẫn nhận 403. Nên kiểm tra gì?
+**Q5:** After rolling back the client, some Pods still get 403. What should you inspect?
 
-**Đáp án:** Pod còn chạy candidate hay không, auth role/policy có thay đổi, namespace/mount có lệch, token mới/cũ có còn hiệu lực, và đường dẫn thực trong audit. Rollback code chưa chắc hoàn nguyên Vault.
+**Answer:** Whether candidate Pods are still running, whether auth roles/policies changed, namespace/mount mismatches, token validity, and actual paths in audit logs. Rolling back code does not necessarily revert Vault state.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Đối chiếu policy sau nâng cấp là so sánh các endpoint thực gọi với quyền hiệu lực của đúng workload.** Bắt đầu bằng baseline cũ, đo request candidate, chuẩn hóa logical path/operation, đối chiếu capability từ tài liệu API, xác minh bằng `capabilities-self` và **integration test dùng token hạn chế**, rồi mới thay policy trong phạm vi nhỏ.
+**Reconciling policies after an upgrade means matching the endpoints actually called against the effective privileges of the right workload.** Start from the legacy baseline, measure candidate requests, normalize logical paths/operations, check capabilities in API docs, verify with `capabilities-self` and **integration tests using restricted tokens**, and only then make narrow policy updates.
 
-Những endpoint thường bị bỏ sót gồm `kv/metadata/...` khi từ READ chuyển sang LIST, các request token/lease khi đổi lifecycle manager, endpoint decrypt/sign/issue/revoke khi bổ sung Transit/PKI, cùng System API phục vụ quản trị. Mọi thay đổi cần có test âm tính, giám sát 403/5xx và kế hoạch rollback cả ứng dụng lẫn cấu hình quyền — không dùng wildcard hoặc root token để làm nhanh.
+Commonly overlooked endpoints include `kv/metadata/...` when moving from READ to LIST, token/lease requests when switching lifecycle managers, decrypt/sign/issue/revoke endpoints when adding Transit/PKI, and administrative System APIs. Every change requires negative tests, 403/5xx monitoring, and a rollback plan covering both application and permission configs—never shortcuts with wildcards or root tokens.
 
-### Tài liệu đối chiếu
+### Reference Materials
 
 - [Spring Vault — Reference Documentation](https://docs.spring.io/spring-vault/reference/)
 - [Spring Vault — Key-Value Operations](https://docs.spring.io/spring-vault/reference/vault/vault-key-value.html)

@@ -1,56 +1,56 @@
-# VerticalPodAutoscaler và yêu cầu cài đặt cùng cách áp dụng khuyến nghị
+# VerticalPodAutoscaler: Installation Requirements and Applying Recommendations
 
-Một Deployment chạy hai replica của ứng dụng Java. Ban đầu nhóm phát triển khai báo mỗi container cần `cpu: 100m` và `memory: 128Mi`. Khi tải tăng, heap, direct buffers và các thư viện native khiến container có nguy cơ `OOMKilled`; ở một môi trường khác, ứng dụng chỉ dùng rất ít CPU nhưng request tới `1000m`, làm scheduler khó đặt Pod và lãng phí năng lực cluster. Có nên tự động tăng số replica? Hay phải điều chỉnh **tài nguyên của từng Pod/container**?
+A Deployment runs two replicas of a Java application. Initially, the team declares `cpu: 100m` and `memory: 128Mi` for each container. As load climbs, the heap, direct buffers, and native libraries put containers at risk of `OOMKilled`; in another environment, the app uses very little CPU yet requests `1000m`, making it hard for the scheduler to place Pods and wasting cluster capacity. Should you automatically scale out replicas, or adjust the **resources of each Pod/container**?
 
-Hai bài toán không giống nhau. **Horizontal Pod Autoscaler (HPA)** chủ yếu thay đổi **số replica**. **Vertical Pod Autoscaler (VPA)** phân tích việc sử dụng tài nguyên và đề xuất, hoặc trong các chế độ được hỗ trợ có thể áp dụng, **CPU/memory requests** cho các container của workload. VPA không phải tính năng “cứ tạo YAML là Kubernetes tự biết kích thước Pod”: cần **các thành phần VPA được cài đặt**, nguồn metrics/historical usage, quyền Kubernetes API, admission integration và một chiến lược thay đổi Pod an toàn.
+The two problems are different. **Horizontal Pod Autoscaler (HPA)** primarily changes **replica counts**. **Vertical Pod Autoscaler (VPA)** analyzes resource utilization and recommends—or in supported modes, applies—**CPU/memory requests** for workload containers. VPA is not a "drop in a YAML file and Kubernetes magically sizes Pods" feature: it requires **installed VPA components**, a metrics/historical usage source, Kubernetes API permissions, admission integration, and a safe Pod update strategy.
 
-Trong bài này, tên đối tượng là **VerticalPodAutoscaler**, thuộc API group `autoscaling.k8s.io`, không phải `HorizontalPodAutoscaler` của API `autoscaling/v2`. Một VPA có thể được cấu hình để **chỉ quan sát và xuất khuyến nghị** trước khi cho phép updater can thiệp. Đây thường là điểm khởi đầu phù hợp khi đưa VPA vào môi trường Kubernetes chưa hiểu đầy đủ tải và độ nhạy downtime của ứng dụng.
+In this lesson, the resource object is **VerticalPodAutoscaler** in API group `autoscaling.k8s.io`, rather than `HorizontalPodAutoscaler` in `autoscaling/v2`. A VPA can be configured to **only observe and publish recommendations** before allowing the updater to intervene. That is usually the right starting point when introducing VPA into a Kubernetes environment whose load patterns and downtime sensitivity are not yet fully understood.
 
-Bài thuộc chương **Tự động mở rộng** của mô-đun Kubernetes, liên hệ kiến thức về Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu là nắm cơ chế trạng thái mong muốn, triển khai/cập nhật/giám sát workload an toàn và khắc phục sự cố dựa trên bằng chứng thay vì tăng requests hoặc xóa Pod tùy ý.
+This lesson belongs to the **Autoscaling** chapter of the Kubernetes module, connecting Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. The goal is to master desired-state mechanics, safe workload deployment/updating/monitoring, and evidence-based troubleshooting instead of guessing requests or deleting Pods arbitrarily.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt thay đổi **số Pod** qua HPA với thay đổi **CPU/memory requests của container** qua VPA.
-- Liệt kê điều kiện cài đặt: VPA **CRDs**, recommender, updater, admission controller, metrics source, RBAC, TLS/webhook và khả năng tương thích phiên bản.
-- Giải thích vai trò của `spec.targetRef`, `updatePolicy.updateMode` và `resourcePolicy.containerPolicies`.
-- Đọc khuyến nghị `target`, `lowerBound`, `upperBound`, `uncappedTarget` và xác định giới hạn của dữ liệu đo.
-- Phân biệt chế độ `Off`, `Initial`, `Recreate`, `Auto` và `InPlaceOrRecreate` khi implementation/version có hỗ trợ.
-- Giải thích vì sao **khuyến nghị không tự đồng nghĩa tài nguyên đang chạy đã được đổi**, đặc biệt với Pod cũ.
-- Hiểu tác động tới rolling update, PodDisruptionBudget, QoS, LimitRange, ResourceQuota, scheduling, Cluster Autoscaler, JVM memory và HPA.
-- Thực hành VPA chế độ `Off` trên Deployment dùng dữ liệu giả, sau đó quan sát khuyến nghị và tùy chọn thử `Initial` khi được phép.
-- Xây dựng quy trình production có giám sát, rollout, rollback và giới hạn an toàn.
+- Distinguish changing **Pod counts** via HPA from changing **container CPU/memory requests** via VPA.
+- List installation prerequisites: VPA **CRDs**, recommender, updater, admission controller, metrics source, RBAC, TLS/webhooks, and version compatibility.
+- Explain the roles of `spec.targetRef`, `updatePolicy.updateMode`, and `resourcePolicy.containerPolicies`.
+- Read `target`, `lowerBound`, `upperBound`, and `uncappedTarget` recommendations and identify the limits of measured data.
+- Distinguish `Off`, `Initial`, `Recreate`, `Auto`, and `InPlaceOrRecreate` modes where supported by the implementation/version.
+- Explain why a **recommendation does not automatically mean running resources changed**, especially for existing Pods.
+- Understand impacts on rolling updates, PodDisruptionBudgets, QoS, LimitRanges, ResourceQuotas, scheduling, Cluster Autoscaler, JVM memory, and HPA.
+- Practice VPA in `Off` mode on a Deployment using dummy data, observe recommendations, and optionally try `Initial` when permitted.
+- Build a production workflow with monitoring, rollout, rollback, and safety bounds.
 
-## 1. Cần mở rộng cái gì: số replica hay kích thước Pod?
+## 1. What Needs to Scale: Replica Count or Pod Size?
 
-Trước khi chọn autoscaler, hãy hỏi **nút thắt nằm ở thông lượng, độ trễ, hay CPU/memory của một instance**.
+Before picking an autoscaler, ask **whether the bottleneck lies in throughput, latency, or the CPU/memory of an individual instance**.
 
-| Công cụ | Điều chỉnh chính | Phù hợp khi | Không tự giải quyết |
+| Tool | Primary Adjustment | Suitable When | Does Not Solve on Its Own |
 | --- | --- | --- | --- |
-| **HPA** | Số replica của workload (thường Deployment/StatefulSet) | Request rate tăng, service có thể chạy nhiều replica, có metrics phù hợp | Chọn memory/CPU request tối ưu cho từng container |
-| **VPA** | Khuyến nghị và có thể cập nhật CPU/memory requests của container | Workload bị under-request/over-request, mức tiêu thụ thay đổi theo thời gian, cần rightsizing | Tăng throughput tuyến tính nếu app không scale theo tài nguyên; tự sửa lỗi memory leak |
-| **Cluster Autoscaler hoặc node autoscaler tương đương** | Số/lớp node cung cấp capacity | Scheduler không đủ node capacity cho Pod hợp lệ | Tự xác định memory request phù hợp với ứng dụng |
-| **Giải pháp event-driven như KEDA** | Thường mở rộng replicas theo sự kiện/external metrics | Queue backlog, stream hoặc trigger ứng dụng | Quyết định sizing CPU/memory nếu không phối hợp công cụ khác |
+| **HPA** | Workload replica count (usually Deployment/StatefulSet) | Request rate rises, service can run multiple replicas, suitable metrics exist | Choosing optimal CPU/memory requests per container |
+| **VPA** | Recommends and can update container CPU/memory requests | Workloads are under-/over-requested, usage shifts over time, rightsizing is needed | Linearly boosting throughput if app does not scale with resources; fixing memory leaks |
+| **Cluster Autoscaler or equivalent node autoscaler** | Count/class of nodes supplying capacity | Scheduler lacks node capacity for valid Pods | Determining right memory requests for an app |
+| **Event-driven tools like KEDA** | Usually scales replicas from events/external metrics | Queue backlogs, streams, or app triggers | Sizing CPU/memory unless paired with another tool |
 
-### 1.1. Ví dụ ba giới hạn khác nhau
+### 1.1. Three Distinct Limit Scenarios
 
 ~~~text
-Tình huống A: mỗi Pod ổn, request HTTP tăng gấp 4
-  → cân nhắc HPA để tăng replicas nếu app stateless/scale-out.
+Case A: each Pod is healthy, HTTP requests jump 4x
+  → consider HPA to add replicas if app is stateless/scalable horizontally.
 
-Tình huống B: Pod bị memory pressure khi tải không đổi,
-              nhưng request=64Mi còn quan sát sử dụng 300Mi
-  → VPA có thể khuyến nghị memory request phù hợp hơn;
-    vẫn phải điều tra memory limit, OOM và tính chất workload.
+Case B: Pods face memory pressure under steady load,
+        request=64Mi while observed usage hits 300Mi
+  → VPA can recommend a more accurate memory request;
+    still inspect memory limits, OOMs, and workload behavior.
 
-Tình huống C: VPA khuyến nghị memory request 2Gi
-              nhưng node chỉ còn 500Mi allocatable
-  → scheduler có thể để Pod Pending;
-    cần node capacity/node autoscaling hoặc điều chỉnh giới hạn.
+Case C: VPA recommends memory request 2Gi
+        yet nodes only have 500Mi allocatable left
+  → scheduler leaves Pods Pending;
+    need node capacity/node autoscaling or adjusted bounds.
 ~~~
 
-**VPA không cung cấp CPU hay RAM vật lý.** Nó giúp khai báo yêu cầu tài nguyên tốt hơn để scheduler và các thành phần khác quyết định chính xác hơn. Nếu node thiếu năng lực hoặc JVM memory leak, VPA không “tự chữa” hai vấn đề ấy.
+**VPA does not supply physical CPU or RAM.** It helps declare more accurate resource requests so the scheduler and other components make better decisions. If nodes lack capacity or a JVM leaks memory, VPA does not "heal" either issue.
 
-### 1.2. Requests và limits là hai điều khác nhau
+### 1.2. Requests and Limits Are Two Different Things
 
 ~~~yaml
 resources:
@@ -62,70 +62,70 @@ resources:
     memory: 512Mi
 ~~~
 
-- `requests.cpu: 100m`: lượng CPU được scheduler dùng cho quyết định placement và dùng cho các cơ chế resource accounting/QoS; không phải lượng CPU container bắt buộc tiêu thụ.
-- `requests.memory: 256Mi`: phần memory mà scheduler tính khi đặt Pod; container vẫn có thể dùng nhiều hơn request nếu limit/node cho phép.
-- `limits.cpu: 500m`: giới hạn CPU execution tùy cgroup/runtime, có thể gây throttling.
-- `limits.memory: 512Mi`: memory limit; có thể dẫn đến OOM kill nếu usage vượt mức theo cgroup.
+- `requests.cpu: 100m`: CPU amount used by the scheduler for placement and by resource accounting/QoS; not a mandatory floor that the container must burn.
+- `requests.memory: 256Mi`: memory reserved by the scheduler when placing the Pod; the container may consume more if limits and the node allow.
+- `limits.cpu: 500m`: CPU execution ceiling enforced via cgroup/runtime, potentially causing throttling.
+- `limits.memory: 512Mi`: memory cap; exceeding it can trigger a cgroup OOM kill.
 
-**Khuyến nghị tăng memory request không tự bảo đảm hết `OOMKilled` khi memory limit vẫn thấp hơn nhu cầu**, và VPA không thể tạo thêm RAM nếu node không đủ. Khi dùng chế độ tự áp dụng, cần biết VPA sẽ chỉ đổi requests hay đổi cả limits theo policy/version.
+**Recommending a higher memory request does not automatically stop `OOMKilled` if the memory limit stays below actual need**, and VPA cannot invent RAM if nodes lack space. When using auto-apply modes, verify whether VPA alters requests only or limits as well per policy/version.
 
-### 1.3. Một request không phải biểu đồ tiêu thụ
+### 1.3. A Request Is Not a Usage Chart
 
-CPU `100m` nghĩa là **0,1 CPU core** về đơn vị request; `1000m` tương đương 1 core. Memory `256Mi` nghĩa là 256 mebibytes theo đơn vị Kubernetes. Việc app có lúc dùng 2 cores trong burst không có nghĩa tất cả Pod phải request 2 cores; phải xét latency, burst duration, fairness, SLO và contention.
+CPU `100m` means **0.1 CPU core** in request units; `1000m` equals 1 core. Memory `256Mi` means 256 mebibytes in Kubernetes units. Just because an app occasionally bursts to 2 cores does not mean every Pod must request 2 cores; weigh latency, burst duration, fairness, SLOs, and contention.
 
-VPA sử dụng **dữ liệu usage theo thời gian** và cơ chế khuyến nghị của recommender, không chỉ lấy giá trị tức thời của `kubectl top` rồi đặt làm request.
+VPA relies on **time-series usage data** and its recommender algorithm rather than taking an instantaneous `kubectl top` reading and copying it directly into requests.
 
-## 2. VPA là gì trong kiến trúc Kubernetes?
+## 2. Where Does VPA Fit in Kubernetes Architecture?
 
-VPA thường được phân phối như một **tập thành phần bổ sung** cho cluster. Trên nhiều cluster, nó **không được cài sẵn** mặc dù Kubernetes có sẵn API HPA. Resource `VerticalPodAutoscaler` là **Custom Resource** chỉ hoạt động khi CRD liên quan đã được cài, các controller VPA đang hoạt động và permission/admission tương ứng được cấu hình.
+VPA is typically distributed as an **add-on set of components** for a cluster. On many clusters, it is **not pre-installed** even though the HPA API comes built in. A `VerticalPodAutoscaler` resource is a **Custom Resource** that functions only when its CRDs are installed, VPA controllers are running, and required permissions/admission integrations are configured.
 
 ~~~mermaid
 flowchart TB
     HIST["Usage samples:<br/>metrics pipeline / history"] --> REC["VPA Recommender"]
     API["Kubernetes API:<br/>Pods/Controllers/VPA objects"] --> REC
-    REC -->|"ghi status.recommendation"| VPA["VerticalPodAutoscaler CR"]
-    VPA --> UP["VPA Updater<br/>đánh giá Pod đang chạy"]
-    UP -->|"Eviction/Pod replacement<br/>nếu update mode cho phép"| POD["Pod workload hiện hành"]
+    REC -->|"writes status.recommendation"| VPA["VerticalPodAutoscaler CR"]
+    VPA --> UP["VPA Updater<br/>evaluates running Pods"]
+    UP -->|"Eviction/Pod replacement<br/>if update mode permits"| POD["Current workload Pods"]
     VPA --> ADM["VPA Admission Controller"]
-    NEW["Pod mới được tạo"] --> ADM
-    ADM -->|"điều chỉnh resources tại admission<br/>nếu mode/policy cho phép"| NEW2["Pod được chấp nhận với requests mới"]
+    NEW["New Pod created"] --> ADM
+    ADM -->|"adjusts resources at admission<br/>if mode/policy permits"| NEW2["Pod admitted with new requests"]
     NEW2 --> SCH["Scheduler"]
-    SCH --> RUN["Node có capacity"]
-    POD -.->|"ReplicaSet/StatefulSet tạo Pod mới"| NEW
+    SCH --> RUN["Node with capacity"]
+    POD -.->|"ReplicaSet/StatefulSet creates new Pod"| NEW
 ~~~
 
-Sơ đồ mô tả mô hình **VPA có recommender, updater và admission controller** phổ biến. Việc cập nhật *in-place* trên những phiên bản có hỗ trợ thay đổi đường tác động của updater; không phải lúc nào cũng đi qua eviction. Vị trí lưu lịch sử usage và chi tiết cập nhật do version/implementation quyết định.
+This diagram shows the common **recommender, updater, and admission controller VPA architecture**. *In-place* resizing on supported versions alters the updater's execution path rather than always evicting Pods. Where usage history lives and exact update details depend on version and implementation.
 
-### 2.1. Ba thành phần chính
+### 2.1. The Three Core Components
 
-| Thành phần | Nhiệm vụ | Nếu thiếu/lỗi |
+| Component | Responsibility | If Missing or Failing |
 | --- | --- | --- |
-| **Recommender** | Thu thập/phân tích usage của Pod/container mục tiêu; tính và ghi `status.recommendation` trên VPA | Không có hoặc khuyến nghị cũ/thiếu; updater không có dữ liệu mới đáng tin |
-| **Updater** | Đánh giá Pod đang chạy và chính sách update; trong chế độ hỗ trợ có thể kích hoạt eviction/recreate hoặc resize | Pod cũ có thể tiếp tục chạy với resources cũ |
-| **Admission Controller** | Tham gia quá trình admission Pod mới và điều chỉnh resources theo khuyến nghị/policy khi phù hợp | Pod tạo mới có thể không nhận requests đề xuất; không nên kỳ vọng tự động mutate |
+| **Recommender** | Collects/analyzes target Pod/container usage; computes and writes `status.recommendation` on VPA | No or stale/incomplete recommendations; updater lacks reliable fresh data |
+| **Updater** | Evaluates running Pods against update policies; in supported modes triggers eviction/recreation or resizing | Existing Pods keep running with old resources |
+| **Admission Controller** | Intercepts new Pod admission and mutates resources to recommended values when policy permits | Newly created Pods do not get recommended requests; do not expect automatic mutation |
 
-**Không nhầm “admission controller” với bộ lập lịch.** Admission có thể thay đổi trường resources **trước khi Pod được lưu/đưa vào scheduler**; scheduler sau đó đánh giá tài nguyên mới để chọn node. Admission controller không tự chọn node hay đảm bảo capacity.
+**Do not confuse the "admission controller" with the scheduler.** Admission mutates resource fields **before the Pod is persisted/handed to the scheduler**; the scheduler then evaluates the updated requests when picking a node. The admission controller does not choose nodes or guarantee capacity.
 
-### 2.2. CRD và controller là các điều kiện độc lập
+### 2.2. CRDs and Controllers Are Independent Prerequisites
 
 ~~~text
-Chỉ có CRD:
-  kubectl apply VerticalPodAutoscaler → API server có thể nhận object
-  Nhưng không có recommender → status.recommendation không được tạo.
-  Không có admission/updater → workload không được tự thay requests.
+CRDs only:
+  kubectl apply VerticalPodAutoscaler → API server may accept the object
+  Without recommender → status.recommendation is never populated.
+  Without admission/updater → workload requests are never updated automatically.
 
-Chỉ có Pod recommender/updater nhưng thiếu CRD:
-  Không thể tạo tài nguyên VPA hợp lệ qua API.
+Recommender/updater Pods without CRDs:
+  Cannot create valid VPA resources through the API.
 
-Có đủ CRD và components nhưng thiếu metrics/RBAC/TLS:
-  Có thể có object VPA nhưng recommendation/mutation/update không hoạt động.
+CRDs and components present without metrics/RBAC/TLS:
+  VPA objects exist, yet recommendations/mutation/updates stall.
 ~~~
 
-Điều này tương tự Ingress/Gateway API: object khai báo **ý định**, nhưng cần controller/dataplane hoặc integration thực tế để điều khiển hệ thống.
+Much like Ingress or Gateway API, the object declares **intent**, whereas controllers and admission integrations drive actual behavior.
 
-### 2.3. VPA API và target workload
+### 2.3. VPA API and Target Workload
 
-Ví dụ VPA cấu trúc cơ bản:
+Basic VPA structure example:
 
 ~~~yaml
 apiVersion: autoscaling.k8s.io/v1
@@ -142,32 +142,32 @@ spec:
     updateMode: "Off"
 ~~~
 
-Đây là manifest **minh họa**, không dùng để apply trong production khi chưa kiểm tra target thật. `spec.targetRef` phải trỏ tới workload có thể được recommender xác định theo API version/kind/name và namespace. Một target không tồn tại hoặc controller không hỗ trợ có thể khiến VPA không có Pod để phân tích.
+This manifest is **illustrative**—never apply it in production without verifying a real target. `spec.targetRef` must point to a workload the recommender can resolve by API version, kind, name, and namespace. Missing targets or unsupported controllers leave VPA with no Pods to analyze.
 
-`updateMode: "Off"` có ý nghĩa **quan sát và cung cấp khuyến nghị, không chủ động áp resource sizing vào Pod**. Đây là chế độ được khuyến nghị để bắt đầu thử nghiệm VPA vì không gây eviction/resize bởi VPA.
+`updateMode: "Off"` means **observe and generate recommendations without actively applying resource sizing to Pods**. This is the recommended mode for initial VPA trials because VPA triggers neither evictions nor resizes.
 
-## 3. Điều kiện cài đặt: không chỉ một lệnh kubectl apply
+## 3. Installation Requirements: More Than One `kubectl apply`
 
-### 3.1. Yêu cầu về quyền và hạ tầng
+### 3.1. Permission and Infrastructure Prerequisites
 
-Trước khi cài VPA trên cluster, đội platform nên xác minh:
+Before installing VPA on a cluster, the platform team should verify:
 
-1. **Phiên bản Kubernetes** và **phiên bản VPA** được implementation/nhà cung cấp hỗ trợ.
-2. Bộ **CRD** `verticalpodautoscalers.autoscaling.k8s.io` và các API liên quan đã có hoặc có kế hoạch cài.
-3. **Recommender, updater, admission controller** đã được cài và đang Ready, cùng cơ chế cập nhật/rollback phiên bản.
-4. **Metrics source/history** mà recommender sử dụng có dữ liệu cho workload (ví dụ metrics-server và/hoặc integration lịch sử theo deployment cụ thể).
-5. **RBAC** đủ để các thành phần đọc Pod/workload/metrics, ghi VPA status và thực hiện eviction/mutation khi cần.
-6. **Mutating admission webhook**, Service, TLS certificate, trust/CA bundle và `failurePolicy` được cấu hình đúng.
-7. **ResourceQuota, LimitRange, Pod Security Admission** và policies của tổ chức không mâu thuẫn với resources VPA định áp.
-8. **Node capacity**, scheduler, PodDisruptionBudget và autoscaling khác đủ bảo đảm thay đổi không phá availability.
-9. Monitoring, logs, metrics pipeline, audit trail, SLO và runbook phục hồi sẵn sàng.
-10. Tính năng bổ sung như **in-place Pod resize** chỉ được sử dụng nếu *cả* Kubernetes và VPA/controller/runtime hỗ trợ đúng tổ hợp phiên bản.
+1. Compatible **Kubernetes version** and **VPA release** supported by the implementation/vendor.
+2. Installed (or planned) `verticalpodautoscalers.autoscaling.k8s.io` **CRD** and related APIs.
+3. Installed and Ready **recommender, updater, and admission controller**, with upgrade/rollback plans.
+4. Working **metrics/history source** consumed by the recommender (e.g., metrics-server and/or deployment-specific historical backend).
+5. Sufficient **RBAC** for components to read Pods/workloads/metrics, write VPA status, and perform evictions/mutations where allowed.
+6. Properly configured **MutatingWebhookConfiguration**, Service, TLS certificates, CA bundle trust, and `failurePolicy`.
+7. Alignment with organizational **ResourceQuotas, LimitRanges, Pod Security Admission**, and policies against intended VPA changes.
+8. **Node capacity**, scheduler, PodDisruptionBudgets, and other autoscalers capable of absorbing updates without breaking availability.
+9. Monitoring, logs, metrics pipelines, audit trails, SLOs, and recovery runbooks in place.
+10. Features like **in-place Pod resize** enabled only when *both* Kubernetes and VPA/controllers/runtimes support that exact version combination.
 
-**Không cài VPA bằng script/Helm chart lấy ngẫu nhiên từ Internet vào cluster dùng chung.** Dùng bản phát hành được pin version, chart/manifests đã được đội nền tảng review, CRD migration plan và quyền theo nguyên tắc tối thiểu.
+**Never install VPA from random scripts or unvetted Helm charts off the Internet onto shared clusters.** Use version-pinned releases, platform-reviewed charts/manifests, CRD migration plans, and least-privilege RBAC.
 
-### 3.2. Kiểm tra CRD/API có sẵn
+### 3.2. Checking Available CRDs and APIs
 
-Các lệnh **chỉ đọc**:
+**Read-only** commands:
 
 ~~~bash
 kubectl config current-context
@@ -176,20 +176,20 @@ kubectl get crd verticalpodautoscalers.autoscaling.k8s.io
 kubectl get verticalpodautoscalers.autoscaling.k8s.io -A
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Nếu server báo **không có resource type** hoặc CRD `NotFound`, VPA CRD có thể chưa được cài, hoặc discovery/API có vấn đề.
-- Nếu báo **Forbidden**, có thể VPA đã có nhưng principal hiện tại thiếu quyền đọc; không kết luận CRD vắng mặt.
-- Nếu CRD tồn tại, **chưa chứng minh recommender/updater/admission controller đã hoạt động**.
-- Nếu `No resources found` khi lệnh list VPA thành công, API có nhưng chưa có VPA objects trong phạm vi đọc được.
+- If the server says **no resource type** or CRD `NotFound`, VPA CRDs may not be installed, or API discovery has issues.
+- If it returns **Forbidden**, VPA may exist while your principal lacks read permissions; do not assume the CRD is missing.
+- CRD existence **does not prove recommender, updater, or admission controller are running**.
+- `No resources found` on a successful list means the API exists, with no VPA objects in readable scope yet.
 
-Lệnh `-A` (all namespaces) cần RBAC cluster-wide. Nếu không có quyền, chỉ kiểm tra namespace được cấp:
+`-A` (all namespaces) requires cluster-wide RBAC. Without it, check only your assigned namespace:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get verticalpodautoscalers.autoscaling.k8s.io
 ~~~
 
-### 3.3. Đọc served versions trước khi dùng apiVersion
+### 3.3. Inspect Served Versions Before Picking `apiVersion`
 
 ~~~bash
 kubectl get crd verticalpodautoscalers.autoscaling.k8s.io -o yaml
@@ -197,13 +197,13 @@ kubectl explain verticalpodautoscaler.spec --api-version=autoscaling.k8s.io/v1
 kubectl explain verticalpodautoscaler.status --api-version=autoscaling.k8s.io/v1
 ~~~
 
-VPA API version phổ biến là `autoscaling.k8s.io/v1`, nhưng **served versions và schema chính xác phụ thuộc CRD đã được cài**. Trước khi dùng update mode hoặc field mới, xem `spec.versions[].served` và `kubectl explain` trên cluster thực.
+`autoscaling.k8s.io/v1` is common, yet **exact served versions and schemas depend on the installed CRD**. Before using new update modes or fields, inspect `spec.versions[].served` and `kubectl explain` on the real cluster.
 
-Nếu `kubectl explain` không hoạt động do CRD/discovery hoặc RBAC, dùng tài liệu version cài đặt và nhờ đội platform xác nhận. **Không tự thay bằng apiVersion khác theo cảm tính**.
+If `kubectl explain` fails due to CRD/discovery or RBAC limits, consult documentation for the installed version and verify with the platform team. **Never guess another apiVersion blindly.**
 
-### 3.4. Kiểm tra components đang chạy
+### 3.4. Checking Running Components
 
-Không có một namespace chuẩn bắt buộc cho mọi cách cài VPA. Tùy cluster, components có thể nằm ở `kube-system` hoặc namespace platform khác.
+There is no single mandatory namespace across all VPA installations. Depending on the cluster, components may run in `kube-system` or a dedicated platform namespace.
 
 ~~~bash
 kubectl -n TEN_VPA_SYSTEM_NAMESPACE get deployments
@@ -211,36 +211,36 @@ kubectl -n TEN_VPA_SYSTEM_NAMESPACE get pods -o wide
 kubectl -n TEN_VPA_SYSTEM_NAMESPACE get services
 ~~~
 
-Xác nhận tên thực tế của recommender, updater và admission controller theo installation manifests của đội platform. Tránh tự giả định tên Deployment là `vpa-recommender` hoặc namespace mặc định là `kube-system` cho mọi cluster.
+Confirm actual names of recommender, updater, and admission controller from platform manifests. Avoid assuming Deployment names like `vpa-recommender` or namespace `kube-system` everywhere.
 
-Một số cluster dùng addon/managed implementation. Nếu chỉ có recommender được triển khai, **chế độ Off có thể vẫn cho recommendations**, nhưng các chế độ cập nhật tự động có thể không thực thi.
+Some clusters use managed add-ons. If only the recommender runs, **`Off` mode can still emit recommendations**, while automatic update modes will not execute.
 
-### 3.5. Metrics-server có bắt buộc không?
+### 3.5. Is Metrics-Server Required?
 
-VPA recommender **cần dữ liệu sử dụng tài nguyên**. Trong nhiều triển khai tiêu chuẩn, pipeline usage lấy từ Kubernetes resource metrics/metrics-server và cơ chế lưu lịch sử được cài theo VPA; một số hệ thống dùng adapter/history provider khác. Không nên tuyên bố “cứ cài metrics-server là đủ” hoặc “metrics-server là phụ thuộc duy nhất trong mọi kiến trúc”.
+The VPA recommender **needs resource usage telemetry**. In many standard setups, usage pipelines read from Kubernetes resource metrics/metrics-server alongside VPA history storage; some setups use other adapters/history providers. Never claim "just installing metrics-server is enough" or "metrics-server is the only dependency in every architecture."
 
-Lệnh kiểm tra thường hữu ích:
+Helpful check commands:
 
 ~~~bash
 kubectl top pods -n TEN_NAMESPACE
 kubectl top nodes
 ~~~
 
-Nếu `kubectl top` thất bại, cần điều tra resource metrics pipeline. Nhưng `kubectl top` thành công **cũng không chứng minh recommender có đủ history** hoặc quyền để ghi VPA status. Đọc logs và conditions của VPA/recommender khi thiếu recommendation.
+If `kubectl top` fails, investigate the resource metrics pipeline. Yet `kubectl top` succeeding **does not prove the recommender has sufficient history** or permissions to update VPA status. Read recommender logs and VPA conditions when recommendations are missing.
 
-### 3.6. Admission webhook, TLS và failurePolicy
+### 3.6. Admission Webhooks, TLS, and `failurePolicy`
 
-Admission controller muốn điều chỉnh Pod mới phải có **webhook** tương ứng được API server gọi qua HTTPS. Đội platform phải quản lý:
+To mutate newly created Pods, the admission controller relies on an HTTPS **webhook** called by the API server. The platform team must manage:
 
-- MutatingWebhookConfiguration đúng target/resource rules.
-- Service endpoint reachable và Pod controller Ready.
-- TLS server certificate, SAN phù hợp, CA bundle và rotation.
-- RBAC cho controller đọc VPA/recommendation và đối tượng liên quan.
-- Timeouts, `failurePolicy` và chính sách an toàn khi webhook không reachable.
+- Accurate `MutatingWebhookConfiguration` targets and rules.
+- Reachable Service endpoints and Ready controller Pods.
+- TLS server certificates, matching SANs, CA bundles, and certificate rotation.
+- Controller RBAC to read VPA recommendations and related objects.
+- Timeouts, `failurePolicy`, and safe fallbacks when webhooks become unreachable.
 
-**`failurePolicy: Fail`** có thể khiến Pod creation bị chặn khi webhook lỗi; **`Ignore`** có thể cho phép Pod tạo nhưng không được VPA mutate. Quyết định này là **trade-off availability vs guarantee of mutation**, cần phù hợp yêu cầu cluster, không tự sửa trên production để qua lab.
+**`failurePolicy: Fail`** can block Pod creation when the webhook breaks; **`Ignore`** allows Pods to be created without VPA mutation. That trade-off balances **availability vs. mutation guarantees** at cluster level—never tweak it in production just to pass a lab.
 
-## 4. Chu trình recommendation → admission → cập nhật Pod
+## 4. The Recommendation → Admission → Pod Update Cycle
 
 ~~~mermaid
 sequenceDiagram
@@ -253,33 +253,33 @@ sequenceDiagram
     participant S as Scheduler
     U->>R: CPU/memory samples + history
     R->>V: Update status.recommendation
-    Note over V: updateMode Off chỉ đọc khuyến nghị
+    Note over V: updateMode Off is read-only recommendations
     V-->>UP: VPA spec + recommendations
-    UP-->>D: Nếu mode cho phép: xem xét thay Pod/resize
-    D->>A: Tạo Pod mới khi cần
-    A->>A: Chọn requests theo VPA policy nếu hợp lệ
-    A->>S: Pod được chấp nhận vào API
-    S->>S: Kiểm tra node allocatable và ràng buộc khác
+    UP-->>D: If mode permits: consider Pod replacement/resize
+    D->>A: Create new Pod when needed
+    A->>A: Apply requests per VPA policy if eligible
+    A->>S: Pod admitted to API
+    S->>S: Check node allocatable & constraints
 ~~~
 
-**Không hiểu mũi tên “Updater → Deployment” là updater trực tiếp sửa Deployment template.** Trong mô hình recreate thường gặp, updater xử lý **Pod hiện tại** (ví dụ eviction) và controller workload như Deployment/ReplicaSet/StatefulSet tạo Pod thay thế. Admission controller có thể mutate **Pod mới** lúc tạo. Deployment template có thể vẫn ghi requests cũ, gây khác biệt giữa desired template và live Pod resources.
+**Do not read "Updater → Deployment" as the updater directly editing the Deployment template.** In common recreate workflows, the updater acts on **existing Pods** (e.g., via eviction), and the workload controller (Deployment/ReplicaSet/StatefulSet) spawns replacement Pods. The admission controller then mutates **new Pods** at creation. The Deployment template may continue showing the original requests, leaving a difference between template and live Pod specs.
 
-### 4.1. VPA recommendation không tự chỉnh Deployment manifest
+### 4.1. VPA Recommendations Do Not Edit Deployment Manifests
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Deployment template gốc
+# Original Deployment template
 resources:
   requests:
     cpu: 100m
     memory: 128Mi
 ~~~
 
-VPA có thể khuyến nghị:
+VPA might recommend:
 
 ~~~yaml
-# Ví dụ trích status VPA — dữ liệu MINH HỌA, không phải output thật
+# Illustrative VPA status excerpt — NOT live cluster output
 status:
   recommendation:
     containerRecommendations:
@@ -289,9 +289,9 @@ status:
           memory: 384Mi
 ~~~
 
-Sau admission mutation, một **Pod mới** có thể có requests 250m/384Mi trong khi **Deployment.spec.template** vẫn giữ 100m/128Mi. Đây không nhất thiết là lỗi drift ngẫu nhiên; có thể là cách VPA điều chỉnh Pod.
+After admission mutation, a **new Pod** can carry requests of 250m/384Mi while **`Deployment.spec.template`** still lists 100m/128Mi. This is not necessarily random drift; it may simply be how VPA adjusts Pods.
 
-Nhưng có ảnh hưởng GitOps, audit và capacity planning: cần so:
+However, it affects GitOps, audits, and capacity planning, so compare:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT -o yaml
@@ -299,25 +299,25 @@ kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
 kubectl -n TEN_NAMESPACE get verticalpodautoscaler TEN_VPA -o yaml
 ~~~
 
-Không tự sửa Deployment template để “khớp Pod” nếu đó là tài nguyên được GitOps quản lý, chưa biết chủ sở hữu recommendation và policy của đội platform.
+Never edit a GitOps-managed Deployment template to "match live Pods" without checking recommendation ownership and platform policy.
 
-### 4.2. Recommendation là một vòng điều khiển, không phải thao tác một lần
+### 4.2. Recommendation Is a Control Loop, Not a One-Time Action
 
-Khi usage thay đổi, recommender có thể cập nhật recommendation. Admission và updater hoạt động theo policy/mode nên **không phải mọi thay đổi target đều gây Pod restart ngay**. Thực thi còn có thresholds, confidence, eviction budgets, PDB và khoảng thời gian quan sát tùy release.
+As usage shifts, the recommender updates recommendations. Admission and the updater act according to policies and modes, so **not every target change immediately restarts Pods**. Execution also involves thresholds, confidence windows, eviction budgets, PDBs, and release-specific intervals.
 
-Do đó phải phân biệt:
+Distinguish clearly:
 
-1. VPA object tồn tại.
-2. Recommendation được cung cấp.
-3. Admission/updater thực sự được phép hành động.
-4. Requests của Pod hiện hành thay đổi.
-5. Pod được scheduler đặt và ứng dụng đáp ứng SLO.
+1. VPA object exists.
+2. Recommendation is populated.
+3. Admission/updater is authorized to act.
+4. Running Pod requests actually changed.
+5. Pods schedule cleanly and the app meets SLOs.
 
-Mỗi bước cần **bằng chứng riêng**.
+Each stage demands **separate evidence**.
 
-## 5. Một VPA manifest đầy đủ để chỉ thu thập khuyến nghị
+## 5. A Complete VPA Manifest Strictly for Collecting Recommendations
 
-Đây là mẫu học thuật cho Deployment có container tên `app` trong cùng namespace.
+This is an instructional template for a Deployment whose container is named `app` in the same namespace.
 
 ~~~yaml
 apiVersion: autoscaling.k8s.io/v1
@@ -346,40 +346,40 @@ spec:
         controlledValues: RequestsOnly
 ~~~
 
-**Giải thích field:**
+**Field explanation:**
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `apiVersion: autoscaling.k8s.io/v1` | VPA Custom Resource API phổ biến; phải có served CRD |
-| `spec.targetRef` | Workload/scale target cần phân tích theo kind/name/API |
-| `updatePolicy.updateMode: "Off"` | Chỉ khuyến nghị, không tự can thiệp Pod do VPA |
-| `resourcePolicy.containerPolicies[]` | Chính sách sizing cho container tên cụ thể hoặc wildcard khi hỗ trợ |
-| `minAllowed` | Giới hạn dưới của recommendation được áp dụng theo resource |
-| `maxAllowed` | Giới hạn trên của recommendation được áp dụng theo resource |
-| `controlledResources` | Tài nguyên mà VPA được phép điều khiển, thường CPU/memory |
-| `controlledValues: RequestsOnly` | Điều khiển requests, không chủ động scale limits theo policy này |
+| `apiVersion: autoscaling.k8s.io/v1` | Standard VPA Custom Resource API; requires served CRD |
+| `spec.targetRef` | Workload/scale target to analyze by kind/name/API |
+| `updatePolicy.updateMode: "Off"` | Recommend only; VPA does not automatically modify Pods |
+| `resourcePolicy.containerPolicies[]` | Sizing policies per named container or wildcard where supported |
+| `minAllowed` | Lower bound on applied recommendations per resource |
+| `maxAllowed` | Upper bound on applied recommendations per resource |
+| `controlledResources` | Resources VPA is permitted to manage, usually CPU/memory |
+| `controlledValues: RequestsOnly` | Adjust requests only without actively scaling limits under this policy |
 
-**VPA có thể không dùng đúng mọi field mới nếu CRD/version chưa hỗ trợ.** Hãy xem `kubectl explain` và schema cluster; không dựa vào ví dụ này để áp dụng tới cluster chưa cài hoặc không tương thích.
+**VPA may reject or ignore newer fields if your CRD/version lacks support.** Inspect `kubectl explain` and cluster schemas; do not blindly apply this example to incompatible or unconfigured clusters.
 
-### 5.1. Vì sao minAllowed/maxAllowed quan trọng?
+### 5.1. Why Are `minAllowed`/`maxAllowed` Important?
 
-Giả sử recommender thấy memory usage tăng do memory leak và liên tục tăng target. Nếu không có governance, VPA có thể đòi Pod lớn hơn node capacity hoặc ngân sách tài nguyên cho phép.
+Suppose the recommender observes climbing memory due to a leak and keeps raising the target. Without guardrails, VPA could demand Pods larger than node capacity or budget limits permit.
 
 ~~~text
-Usage bất thường: memory liên tục tăng
+Abnormal usage: memory climbs continuously
 Recommender uncapped target: 4Gi
 Policy maxAllowed: memory 1Gi
-Target chịu policy: có thể bị giới hạn theo maxAllowed
+Policy-capped target: constrained by maxAllowed
 
-Đây KHÔNG phải lời hứa app hoạt động tốt với 1Gi.
-Đây là giới hạn điều khiển, còn memory leak phải được sửa.
+This is NOT a promise the app runs fine at 1Gi.
+It is a control guardrail; the memory leak itself still must be fixed.
 ~~~
 
-`minAllowed`/`maxAllowed` là **hàng rào resource policy**, không thay SLO hay giới hạn tài nguyên của container. Một khuyến nghị bị cap là tín hiệu cần xem workload thực, node size và ứng dụng.
+`minAllowed`/`maxAllowed` act as **resource policy guardrails**, not SLOs or container hard limits. A capped recommendation is a prompt to inspect real workload behavior, node sizes, and application health.
 
-### 5.2. controlledValues và vấn đề limits
+### 5.2. `controlledValues` and the Limits Catch
 
-Nếu VPA được cấu hình `RequestsOnly`, khi khuyến nghị tăng request, giới hạn cũ có thể trở nên quá thấp:
+If VPA uses `RequestsOnly`, raising requests can collide with static existing limits:
 
 ~~~text
 App template:
@@ -389,20 +389,20 @@ App template:
 VPA recommendation:
   memory request: 384Mi
 
-Vấn đề:
-  request 384Mi > limit 256Mi là resources spec không hợp lệ.
+Problem:
+  request 384Mi > limit 256Mi produces an invalid resource spec.
 ~~~
 
-Hệ thống VPA/admission và policies có thể không thể áp resource changes như mong muốn hoặc cần giới hạn recommendation. **Đừng cấu hình `RequestsOnly` với limits thấp cố định rồi kỳ vọng VPA sẽ tự làm vượt giới hạn hợp lệ.**
+VPA/admission and policies may fail to apply changes or cap recommendations accordingly. **Never configure `RequestsOnly` alongside low static limits and expect VPA to push safely past them.**
 
-Một lựa chọn khác là `RequestsAndLimits` nếu version/implementation hỗ trợ và policy tổ chức cho phép, nhưng thay limits có thể tác động tới CPU throttling, memory OOM risk và resource quota. Hãy kiểm tra behavior chính xác của bản VPA sử dụng và đặt `minAllowed`/`maxAllowed` hợp lý. Bài lab chỉ để VPA `Off`, không tự sửa requests/limits.
+Another option is `RequestsAndLimits` where supported by version/implementation and allowed by policy, though altering limits affects CPU throttling, OOM behavior, and resource quotas. Verify exact behavior of your VPA release and set sensible `minAllowed`/`maxAllowed`. Our lab uses `Off` and makes no automatic changes.
 
-### 5.3. Container nào được quyền nhận khuyến nghị?
+### 5.3. Which Containers Receive Recommendations?
 
-VPA thường tính recommendations theo **từng container**. Với app có `app` và `log-sidecar`, một policy chỉ cho container `app` là cách tránh can thiệp sidecar nếu chưa có đủ số liệu/canary.
+VPA typically evaluates recommendations **per container**. For Pods containing `app` and `log-sidecar`, scoping policies to `app` avoids modifying sidecars before sufficient telemetry or canary testing exists.
 
 ~~~yaml
-# Đoạn spec.resourcePolicy minh họa
+# Illustrative spec.resourcePolicy snippet
 resourcePolicy:
   containerPolicies:
     - containerName: app
@@ -417,14 +417,14 @@ resourcePolicy:
       mode: "Off"
 ~~~
 
-`mode: "Off"` tại **container policy** khác với `updateMode: "Off"` của **toàn VPA**. Một cái bỏ can thiệp/recommendation cho container đó theo schema/implementation, một cái đặt VPA ở chế độ không áp tự động đối với workload. Đọc schema version và mục tiêu rõ ràng để tránh nhầm.
+`mode: "Off"` inside a **container policy** differs from `updateMode: "Off"` on the **entire VPA**. The former disables recommendations/intervention for that container per schema/implementation, while the latter keeps the whole VPA in recommendation-only mode. Check your API schema carefully to avoid mixing them up.
 
-## 6. Đọc VPA status: target, lowerBound, upperBound và uncappedTarget
+## 6. Reading VPA Status: `target`, `lowerBound`, `upperBound`, and `uncappedTarget`
 
-Sau khi recommender thu thập đủ usage data, VPA có thể có status ví dụ:
+Once the recommender collects enough usage history, VPA status may look like:
 
 ~~~yaml
-# Ví dụ STATUS giả định để học cách đọc; KHÔNG apply
+# Hypothetical STATUS example for reading practice; DO NOT apply
 status:
   recommendation:
     containerRecommendations:
@@ -443,31 +443,31 @@ status:
           memory: 480Mi
 ~~~
 
-### 6.1. Ý nghĩa thực tế
+### 6.1. Practical Meaning
 
-| Trường | Cách đọc | Không nên hiểu là |
+| Field | How to Read It | Do Not Misread As |
 | --- | --- | --- |
-| `containerName` | Container được recommender tính resource | Toàn bộ Pod hoặc tất cả sidecar luôn giống nhau |
-| `target` | Khuyến nghị sizing mục tiêu theo policy/giới hạn áp dụng | Request **đã thực sự chạy** trên mọi Pod |
-| `lowerBound` | Biên thấp tham khảo của range khuyến nghị | Giới hạn an toàn tuyệt đối cho mọi workload |
-| `upperBound` | Biên cao tham khảo của range khuyến nghị | Container memory limit hoặc ngưỡng được chứng minh 100% |
-| `uncappedTarget` | Mục tiêu trước khi áp một số giới hạn như min/max policy | Giá trị bắt buộc phải apply hoặc request hiện tại |
+| `containerName` | Container evaluated by recommender | Whole Pod or identical across all sidecars |
+| `target` | Recommended target sizing after policies/bounds | Requests **actually running** on every Pod |
+| `lowerBound` | Lower reference bound of recommended range | Universal safe floor for every workload |
+| `upperBound` | Upper reference bound of recommended range | Container memory limit or 100%-proven cap |
+| `uncappedTarget` | Target prior to applying min/max policy caps | Mandatory value to apply or current live request |
 
-Các bound phản ánh mô hình recommender và mức tin cậy dữ liệu, **không phải SLO**, không phải percentile được định nghĩa cố định như p95 request latency, không phải memory quota của node.
+These bounds reflect the recommender's statistical model and confidence—**not SLOs**, fixed request latency percentiles like p95, or node memory quotas.
 
-### 6.2. Cách hiểu khi target khác uncappedTarget
+### 6.2. Why `target` Can Differ from `uncappedTarget`
 
-Trong ví dụ, `uncappedTarget.memory: 480Mi` nhưng `target.memory: 300Mi`. Sự khác biệt có thể liên quan policy cap, quy tắc khuyến nghị hoặc trạng thái dữ liệu theo implementation; muốn biết lý do cụ thể, cần đọc `resourcePolicy` và logs/metrics của recommender.
+In the example, `uncappedTarget.memory: 480Mi` whereas `target.memory: 300Mi`. Differences stem from policy caps, recommender rules, or data confidence states per implementation; check `resourcePolicy` and recommender logs/metrics to pinpoint why.
 
-**Không kết luận cứ hai số khác nhau là bug.** Nếu target chạm `maxAllowed`, có thể là tín hiệu bạn đã giới hạn mức VPA muốn tăng. Đánh giá dữ liệu usage, memory limit, node capacity, OOM và SLO trước khi nới cap.
+**Do not treat any difference between the two as a bug.** If `target` hits `maxAllowed`, that signals your policy capped VPA's growth. Review usage patterns, memory limits, node capacity, OOMs, and SLOs before raising caps.
 
-### 6.3. Recommendation cần thời gian học
+### 6.3. Recommendations Need Time to Learn
 
-Recommender có thể cần **nhiều mẫu usage theo thời gian** để có khuyến nghị đáng tin cậy. Một Pod vừa tạo, chỉ ngủ và dùng ít CPU có thể không xuất hiện recommendation ngay, hoặc recommendation phản ánh default/min policy thay vì tải thật.
+The recommender often needs **multiple usage samples over time** before producing reliable recommendations. A newly started idle Pod may show no recommendation yet, or show baseline/min policy defaults instead of real peak load.
 
-Không hứa “sau 30 giây nhất định sẽ có target”. Thời gian phụ thuộc metrics pipeline, recommender sync, lịch sử, số Pod, vòng đời container và config version. Trong lab, nếu recommendation vẫn thiếu, ghi **PENDING METRICS** và điều tra; không tạo tải stress nguy hiểm chỉ để ép số liệu.
+Never promise "a target will appear in 30 seconds." Timing depends on the metrics pipeline, recommender sync cycles, history retention, Pod count, container lifecycles, and version settings. In the lab, if recommendations are absent after waiting appropriately, record **PENDING METRICS** and investigate—never generate dangerous stress loads just to force telemetry.
 
-### 6.4. Đọc bằng kubectl
+### 6.4. Inspecting with `kubectl`
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get verticalpodautoscalers.autoscaling.k8s.io
@@ -477,36 +477,36 @@ kubectl -n TEN_NAMESPACE get verticalpodautoscaler TEN_VPA \
   -o jsonpath='{.status.recommendation.containerRecommendations}{"\n"}'
 ~~~
 
-Nếu trường recommendation rỗng, phải xác minh đúng targetRef, Pod labels/controller, metrics, recommender health và thời gian học. Nếu bị `Forbidden`, đó là vấn đề quyền đọc, không phải bằng chứng recommender thiếu dữ liệu.
+If recommendations are blank, verify `targetRef`, Pod labels/controllers, metrics, recommender health, and observation time. `Forbidden` indicates missing RBAC permissions rather than lack of recommender data.
 
-### 6.5. Vì sao status khác `kubectl top`?
+### 6.5. Why Status Differs from `kubectl top`
 
-`kubectl top pods` thường hiển thị một snapshot resource metrics gần hiện tại. VPA recommender có thể dùng lịch sử dài hơn, phân phối các mẫu, tín hiệu memory peak/OOM và chính sách về confidence/caps. Vì vậy:
+`kubectl top pods` shows a near-current snapshot of resource metrics. The VPA recommender weighs longer historical distributions, memory peaks/OOM signals, confidence intervals, and policy caps. Therefore:
 
 ~~~text
-kubectl top:            app đang dùng CPU 12m vào lúc rất nhàn
-VPA target.cpu:         200m từ history workload cao điểm
-Deployment request.cpu: 100m được khai báo ban đầu
-Live Pod request.cpu:   100m vì VPA updateMode Off
+kubectl top:            app is currently burning 12m CPU while quiet
+VPA target.cpu:         200m derived from historical peak workload
+Deployment request.cpu: 100m originally declared
+Live Pod request.cpu:   100m because VPA updateMode is Off
 ~~~
 
-Bốn con số này có thể đồng thời đúng. **Phải xác định đang đọc “usage”, “recommendation”, “template request” hay “live Pod request”.**
+All four numbers can be true simultaneously. **Always clarify whether you are reading usage, recommendation, template request, or live Pod request.**
 
-## 7. updateMode: Off, Initial, Recreate, Auto, InPlaceOrRecreate
+## 7. `updateMode`: Off, Initial, Recreate, Auto, InPlaceOrRecreate
 
-Trường `spec.updatePolicy.updateMode` quyết định **VPA được phép tác động tới Pod đang chạy hoặc Pod mới ở mức nào**. Tập giá trị/behavior chính xác phụ thuộc **phiên bản VPA CRD và các controller đang cài**.
+`spec.updatePolicy.updateMode` determines **how aggressively VPA may modify running or new Pods**. Exact supported modes and behavior depend on the **installed VPA CRD and controllers**.
 
-| Chế độ | Tạo recommendation | Pod mới có thể nhận resource recommendation qua admission | Pod đang chạy có thể bị VPA chủ động can thiệp? | Khi nào cân nhắc |
+| Mode | Generates Recommendations? | New Pods Can Receive Sizing at Admission? | Can VPA Proactively Intervene on Running Pods? | When to Consider |
 | --- | --- | --- | --- | --- |
-| **`Off`** | Có khi metrics đủ | **Không** vì VPA ở chế độ chỉ khuyến nghị | **Không** | Audit/sizing, rollout an toàn, so với SLO |
-| **`Initial`** | Có | **Có** khi Pod được tạo và recommendation hợp lệ | **Không** chủ động eviction chỉ để áp sizing | Muốn áp lúc tạo Pod; quản lý thay đổi qua rollout riêng |
-| **`Recreate`** | Có | Có | **Có**, updater có thể dùng eviction để Pod mới được tạo | Chấp nhận Pod replacement được kiểm soát |
-| **`Auto`** | Có | Có | Thường tương đương behavior recreate trong nhiều release; tùy version | Legacy/default behavior trong một số bản; cần kiểm tra |
-| **`InPlaceOrRecreate`** | Có | Có | Có thể thử **resize in-place** khi được hỗ trợ, fallback **recreate** khi cần | Chỉ khi Kubernetes/VPA/runtime phù hợp và đã test |
+| **`Off`** | Yes when metrics suffice | **No**, VPA is recommendation-only | **No** | Auditing/sizing, safe rollouts, SLO comparison |
+| **`Initial`** | Yes | **Yes**, at Pod creation with valid recommendations | **No** proactive eviction just for sizing | Applying sizing to new Pods while teams control rollouts |
+| **`Recreate`** | Yes | Yes | **Yes**, updater may evict Pods for replacement | Controlled Pod replacement is acceptable |
+| **`Auto`** | Yes | Yes | Usually behaves like recreate in many releases; version-dependent | Legacy/default behavior in some versions; verify behavior |
+| **`InPlaceOrRecreate`** | Yes | Yes | May attempt **in-place resize** where supported, falling back to **recreate** | Only when Kubernetes/VPA/runtime explicitly support and are tested |
 
-**Không coi bảng là cam kết hỗ trợ mọi updateMode trong mọi cluster.** `Auto` có thể mang semantics/deprecation riêng của bản VPA; `InPlaceOrRecreate` đòi tương thích với khả năng Pod vertical resizing của Kubernetes/node/runtime, và có thể không nằm trong CRD đang cài. Đọc API schema và release notes của **chính implementation**.
+**Do not treat this table as a promise every mode works on every cluster.** `Auto` carries release-specific semantics/deprecations; `InPlaceOrRecreate` requires Kubernetes/node/runtime vertical Pod resize support and may not exist in older CRDs. Check your actual API schema and release notes.
 
-### 7.1. Off: chủ động quan sát, không mutate
+### 7.1. `Off`: Observe Actively, Mutate Nothing
 
 ~~~yaml
 spec:
@@ -514,16 +514,16 @@ spec:
     updateMode: "Off"
 ~~~
 
-- Recommender vẫn có thể tính `status.recommendation`.
-- Admission controller không áp sizing mới **do VPA Off** khi Pod được tạo.
-- Updater không evict/resize Pod do VPA này để áp khuyến nghị.
-- Pod vẫn có thể bị Kubernetes/controller khác restart hoặc replace do rollout, HPA, node failure, liveness probe, eviction và các sự kiện độc lập.
+- Recommender continues populating `status.recommendation`.
+- Admission controller skips applying VPA sizing when Pods are created.
+- Updater neither evicts nor resizes Pods for this VPA.
+- Pods can still restart or be replaced independently due to rollouts, HPA, node failures, liveness probes, or cluster evictions.
 
-**Off không phải trạng thái “freeze workload”.** Nó chỉ giới hạn hành vi thay đổi của VPA.
+**`Off` does not mean "freeze the workload."** It restricts only VPA's mutations.
 
-Với production, Off là cách lập **đường cơ sở**: thu usage history, so target/min/max với tình trạng OOM, latency, scheduling, quota và chi phí; rồi người vận hành quyết định liệu có apply thủ công vào Deployment template hay không.
+In production, `Off` builds your **baseline**: gather usage history, check target/min/max against OOMs, latency, scheduling, quotas, and cost, then decide whether to update the Deployment template manually.
 
-### 7.2. Initial: sizing vào thời điểm Pod được tạo
+### 7.2. `Initial`: Sizing at Pod Creation
 
 ~~~yaml
 spec:
@@ -531,26 +531,26 @@ spec:
     updateMode: "Initial"
 ~~~
 
-Ở chế độ này, khi **một Pod mới được tạo**, admission webhook của VPA có thể áp recommendation phù hợp vào resources của container. **Các Pod hiện có không bị VPA tự evict chỉ vì recommendation mới**.
+In this mode, when a **new Pod is created**, the VPA admission webhook can inject eligible recommended container requests. **Running Pods are never evicted by VPA merely because recommendations changed.**
 
 ~~~text
-Deployment đang chạy: Pod A, Pod B (requests cũ)
+Running Deployment: Pod A, Pod B (old requests)
            |
-VPA recommendation đổi trong lúc app vẫn chạy
+VPA recommendation changes while app runs
            |
-Pod A, B chưa bị Initial mode tự restart
+Pods A & B are NOT restarted by Initial mode
            |
-Người vận hành rollout restart sau change review
+Operator triggers controlled rollout restart after review
            |
-Pod C, D được tạo qua admission:
-  có thể nhận requests theo recommendation
+Pods C & D pass through admission:
+  may receive updated requests per recommendation
 ~~~
 
-Từ “có thể” quan trọng: cần CRD/controller/admission/metrics đúng, targetRef match, resourcePolicy cho phép và resource values hợp lệ. Nếu recommendation chưa có, webhook không phù hợp hoặc webhook bị bỏ qua, Pod mới có thể giữ requests từ template.
+The qualifier "may" matters: CRDs, controllers, admission, metrics, `targetRef`, `resourcePolicy`, and valid resource bounds must all align. If no recommendation is ready or admission skips it, new Pods keep template requests.
 
-**Initial mode không tự tạo rolling update** và không cập nhật Pod hiện hữu nếu không có nguyên nhân tạo lại Pod.
+**`Initial` never triggers a rolling update on its own** and leaves existing Pods untouched until another event replaces them.
 
-### 7.3. Recreate: updater có thể yêu cầu thay Pod
+### 7.3. `Recreate`: Updater May Evict Pods
 
 ~~~yaml
 spec:
@@ -558,52 +558,52 @@ spec:
     updateMode: "Recreate"
 ~~~
 
-Trong mô hình recreate, updater quyết định khi nào tài nguyên của Pod cần thay đổi đáng kể. Nó có thể yêu cầu **evict Pod**, để Deployment/ReplicaSet/StatefulSet tạo Pod mới; admission controller áp sizing mới tại thời điểm tạo.
+Under `Recreate`, when the updater judges a Pod's live requests deviate significantly from recommendations, it may request **Pod eviction** so the Deployment/ReplicaSet/StatefulSet creates a replacement Pod whose admission webhook applies updated sizing.
 
 ~~~mermaid
 flowchart TD
-    A["Pod đang chạy với request cũ"] --> B["Recommender cập nhật target/bounds"]
-    B --> C["Updater đánh giá policy và eviction budget"]
-    C --> D{"Recreate được phép,<br/>cần thiết và an toàn?"}
-    D -->|Chưa| E["Giữ Pod cũ, theo dõi tiếp"]
-    D -->|Có| F["Yêu cầu eviction theo API phù hợp"]
-    F --> G["Workload controller tạo Pod thay thế"]
-    G --> H["VPA admission có thể thay requests"]
-    H --> I["Scheduler tìm node đủ tài nguyên"]
-    I --> J["Readiness và Service/EndpointSlice cập nhật"]
+    A["Pod running with old requests"] --> B["Recommender updates target/bounds"]
+    B --> C["Updater evaluates policy and eviction budget"]
+    C --> D{"Is Recreate allowed,<br/>needed, and safe?"}
+    D -->|Not yet| E["Keep current Pod, keep watching"]
+    D -->|Yes| F["Request eviction via appropriate API"]
+    F --> G["Workload controller creates replacement Pod"]
+    G --> H["VPA admission may mutate requests"]
+    H --> I["Scheduler finds node with capacity"]
+    I --> J["Readiness & Service/EndpointSlice update"]
 ~~~
 
-Không khẳng định updater luôn evict ngay khi `target` thay đổi. Release cụ thể có thể áp thresholds, confidence interval, minReplicas, event constraints và các kiểm tra availability riêng.
+Do not expect the updater to evict the instant `target` shifts. Releases enforce minimum change thresholds, confidence bands, minimum replica protections, and availability checks.
 
-**Tác động tới dữ liệu:** Pod bị thay thế thường mất writable container layer và `emptyDir` của Pod cũ. Nếu workload giữ session/cache/job state chỉ trong Pod, chế độ Recreate có thể gây mất dữ liệu tạm, retry hoặc gián đoạn. StatefulSet dùng PVC có thể giữ data theo PVC lifecycle, nhưng vẫn cần shutdown/detach và kiểm soát leader/quorum.
+**Data impact:** Replaced Pods lose writable container layers and `emptyDir` contents. Workloads storing session, cache, or job state solely inside Pods face transient state loss, retries, or disruption under `Recreate`. StatefulSets using PVCs retain volume data per PVC lifecycle, yet still need clean shutdown/detach and leader/quorum coordination.
 
-### 7.4. Auto: không suy từ tên “tự động hoàn hảo”
+### 7.4. `Auto`: Do Not Read the Name as "Zero-Downtime Perfection"
 
-Nhiều tài liệu/release VPA có `updateMode: "Auto"` như mode mặc định hoặc tên lịch sử cho behavior áp cập nhật, thường tương ứng recreate. Nhưng policy và tính năng thay đổi theo phiên bản.
+Many VPA docs/releases show `updateMode: "Auto"` as a default or legacy mode name, commonly equating to recreate behavior—though exact semantics change across versions.
 
-Để tránh ngộ nhận:
+Avoid surprises by:
 
-- Đọc served CRD schema và release notes.
-- Khai báo mode **tường minh**.
-- Xác minh updater thực tế làm gì trên staging.
-- Không suy rằng `Auto` tự chọn chiến lược zero-downtime tối ưu hoặc tự điều chỉnh node capacity.
+- Inspecting the served CRD schema and release notes.
+- Setting `updateMode` **explicitly**.
+- Observing what the updater actually does in staging.
+- Never assuming `Auto` automatically chooses zero-downtime resizing or provisions node capacity.
 
-### 7.5. InPlaceOrRecreate: phụ thuộc hỗ trợ resize Pod tại chỗ
+### 7.5. `InPlaceOrRecreate`: Depends on In-Place Pod Resize Support
 
-Ở một số bản VPA/Kubernetes mới, chế độ `InPlaceOrRecreate` cho phép VPA thử điều chỉnh resources của **Pod đang chạy** bằng cơ chế in-place Pod vertical resizing và dùng recreate nếu không thể.
+In newer VPA/Kubernetes combinations, `InPlaceOrRecreate` lets VPA attempt adjusting resources on **running Pods** via in-place Pod vertical resizing, falling back to recreation if infeasible.
 
-Điều kiện có thể bao gồm:
+Prerequisites often include:
 
-1. Kubernetes version/feature support Pod resize.
-2. Runtime/kubelet/cgroup hỗ trợ loại tài nguyên được đổi.
-3. VPA controller và CRD hỗ trợ đúng updateMode.
-4. Container/Pod resize policies và hạn chế tài nguyên cho phép.
-5. Node có capacity và cgroup có thể thực thi mức resource mới.
-6. Application chịu được CPU/memory resource changes mà không cần restart.
+1. Kubernetes version/feature support for Pod resize.
+2. Container runtime/kubelet/cgroup support for the targeted resource type.
+3. Compatible VPA controller and CRD supporting the mode.
+4. Eligible container/Pod resize policies and resource constraints.
+5. Node allocatable capacity and cgroup enforcement for updated values.
+6. Application tolerance for dynamic CPU/memory changes without restarts.
 
-**Không coi chữ “InPlace” là bảo đảm không có eviction hoặc không gián đoạn.** Mode có fallback Recreate, và các request thay đổi có thể deferred/infeasible tùy node/Pod. Cần đọc Pod resize conditions, VPA logs/events và thực nghiệm trên workload đại diện.
+**Do not assume "InPlace" guarantees zero evictions or zero disruption.** The mode explicitly retains Recreate fallback, and resize requests can become deferred or infeasible on constrained nodes/Pods. Inspect Pod resize conditions, VPA logs/events, and test on representative workloads.
 
-Ví dụ **chỉ minh họa cú pháp**, không áp nếu schema thiếu:
+Syntax illustration **only** (never apply if unsupported by schema):
 
 ~~~yaml
 spec:
@@ -611,27 +611,27 @@ spec:
     updateMode: "InPlaceOrRecreate"
 ~~~
 
-### 7.6. Cách chọn mode theo mức độ rủi ro
+### 7.6. Choosing a Mode by Risk Profile
 
-| Hoàn cảnh | Bước thường hợp lý |
+| Situation | Sensible Step |
 | --- | --- |
-| Chưa biết app dùng bao nhiêu memory | Bắt đầu **Off**, thu metrics và đặt bounds |
-| Muốn pod mới đúng sizing nhưng rollout do app team kiểm soát | **Initial**, test admission, rollout riêng |
-| Workload stateless có replica dự phòng và PDB phù hợp | Cân nhắc **Recreate** sau canary |
-| Stateful database có quorum/leader/data quan trọng | **Off/Initial** thường an toàn hơn tự evict; runbook riêng nếu dùng Recreate |
-| Cluster đã xác nhận full in-place resize support | Xem **InPlaceOrRecreate** trong staging, có fallback plan |
-| Một replica, không có khả năng ngừng request | Không bật recreate tự động chỉ vì có VPA recommendation |
+| Unknown app memory profile | Start with **`Off`**, collect metrics, establish bounds |
+| Want new Pods sized accurately while app team controls rollouts | **`Initial`**, test admission, roll out deliberately |
+| Stateless workload with spare replicas and suitable PDBs | Consider **`Recreate`** after canary testing |
+| Stateful database with strict quorum/leader/data | Prefer **`Off`/`Initial`** over auto-eviction; dedicated runbook if `Recreate` is ever used |
+| Cluster verified for full in-place resize support | Evaluate **`InPlaceOrRecreate`** in staging with fallback plans |
+| Single replica unable to pause requests | Do not turn on automatic recreation merely because a recommendation exists |
 
-Không có mode nào tự đảm bảo mục tiêu SLO/latency, khả năng phục hồi hoặc không mất dữ liệu.
+No mode automatically guarantees SLOs, latency targets, resilience, or data durability.
 
-## 8. PodDisruptionBudget, readiness và downtime khi áp khuyến nghị
+## 8. PodDisruptionBudgets, Readiness, and Downtime During Updates
 
-### 8.1. Eviction có thể bị PDB kiểm soát
+### 8.1. Evictions May Be Governed by PDBs
 
-Kubernetes **PodDisruptionBudget (PDB)** giúp hạn chế số Pod không khả dụng khi thực hiện những loại **voluntary disruption** dùng Eviction API. VPA updater dùng eviction trong những luồng Recreate thường gặp, vì vậy PDB có thể giúp giữ mức sẵn sàng tối thiểu. Nhưng hành vi chính xác phụ thuộc VPA version và controller.
+Kubernetes **PodDisruptionBudgets (PDBs)** limit how many Pods become unavailable simultaneously during eligible **voluntary disruptions** submitted via the Eviction API. Because the VPA updater normally uses evictions in `Recreate` flows, PDBs help guard minimum availability—though exact mechanics depend on VPA version and controller logic.
 
 ~~~yaml
-# Ví dụ PDB cho deployment stateless 3 replica
+# Example PDB for a 3-replica stateless Deployment
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -643,109 +643,109 @@ spec:
       app: web
 ~~~
 
-Đây là **một manifest minh họa**, không áp cho workload nếu chưa biết replicas/selector. Với chỉ một replica và `minAvailable: 1`, các voluntary evictions thường không được phép khi đang đủ một Pod khỏe; updater có thể không tiến hành.
+This is an **illustrative manifest**—never apply without checking replica counts and selectors. With only one replica and `minAvailable: 1`, voluntary evictions are generally blocked while one healthy Pod exists, halting the updater.
 
-**PDB không bảo vệ khỏi mọi kiểu downtime:** node mất đột ngột, Pod OOM/crash, một số controller delete, network partition hoặc shutdown sai vẫn có thể làm app gián đoạn.
+**PDBs do not protect against every downtime source:** sudden node loss, Pod OOMs/crashes, direct controller deletes, network partitions, or broken shutdown handlers still disrupt service.
 
-### 8.2. Sự phối hợp với Deployment rollout
+### 8.2. Interaction with Deployment Rollouts
 
-Deployment có `rollingUpdate.maxSurge` và `maxUnavailable`; chúng chi phối rollout do Deployment tiến hành. VPA updater có quy trình tính disruption riêng, không được giả định việc đặt `maxUnavailable: 0` trong Deployment đồng nghĩa mọi eviction của VPA sẽ bị cấm.
+Deployments configure `rollingUpdate.maxSurge` and `maxUnavailable` for rollout updates. The VPA updater uses its own disruption checks—never assume setting `maxUnavailable: 0` on a Deployment blocks all VPA evictions.
 
-Khi cấu hình Recreate:
+Before enabling `Recreate`:
 
-- Đảm bảo có đủ replica và capacity dự phòng.
-- Readiness probe phải phản ánh app đã nhận request an toàn.
-- `terminationGracePeriodSeconds`, preStop/SIGTERM và connection draining phải phù hợp.
-- Service/EndpointSlice cần loại backend không Ready hoặc terminating đúng kỳ vọng.
-- Kiểm tra PDB và sự tương tác với deploy rollout/cluster maintenance.
-- Tính đến trường hợp Pod mới không schedule vì request tăng.
+- Ensure sufficient replicas and headroom capacity exist.
+- Ensure readiness probes reflect genuine serving readiness.
+- Align `terminationGracePeriodSeconds`, preStop/SIGTERM handlers, and connection draining.
+- Confirm Service/EndpointSlices drop unready or terminating backends cleanly.
+- Review PDB interactions with deployment rollouts and cluster maintenance.
+- Account for higher requests leaving replacement Pods Pending.
 
-### 8.3. Autoscaler có thể làm ứng dụng rơi vào vòng lặp sức chứa
+### 8.3. How Autoscaling Can Trap an App in a Capacity Loop
 
 ~~~text
-1. App đang chạy Pod A, B với memory request 256Mi.
-2. VPA khuyến nghị 2Gi sau tải đột biến.
-3. Updater evict Pod A; Pod A' được tạo với request 2Gi.
-4. Không node nào đủ 2Gi allocatable.
-5. A' Pending; app còn ít replica hơn trước.
-6. Nếu chưa có node autoscaler/capacity, SLO giảm.
+1. App runs Pods A & B with 256Mi memory request.
+2. VPA recommends 2Gi after a sudden memory spike.
+3. Updater evicts Pod A; replacement A' is created requesting 2Gi.
+4. No node has 2Gi allocatable free.
+5. A' sits Pending; app now has fewer running replicas than before.
+6. Without node autoscaling/capacity, SLOs degrade.
 ~~~
 
-Đây là lý do cần `maxAllowed`, headroom, node autoscaling được kiểm chứng và PDB/availability plan. “VPA tìm đúng request theo usage” không đồng nghĩa node placement có thể thực hiện.
+This underscores why `maxAllowed`, headroom, verified node autoscaling, and PDB/availability planning are vital. "VPA found accurate requests from usage" does not mean nodes can schedule the result.
 
-## 9. VPA và HPA: tránh hai vòng điều khiển tương tác bất lợi
+## 9. VPA and HPA: Avoiding Adverse Feedback Between Control Loops
 
-### 9.1. Vì sao HPA theo CPU utilization dễ xung đột với VPA CPU requests?
+### 9.1. Why CPU-Utilization HPA Conflicts Easily with VPA CPU Requests
 
-HPA dạng CPU utilization thường tính usage theo **tỷ lệ trên CPU requests**. VPA có thể thay **CPU requests**, tức mẫu số của tỷ lệ. Khi cả hai cùng điều chỉnh một workload, chúng có thể tạo vòng phản hồi:
+Resource-utilization HPA divides usage by **CPU requests**. Because VPA modifies **CPU requests**, it alters the HPA denominator directly. Running both on the same metric creates feedback oscillation:
 
 ~~~text
-CPU usage thực: 200m / Pod
-CPU request trước VPA: 200m
-CPU utilization: khoảng 100%
+Actual CPU usage: 200m / Pod
+Pre-VPA CPU request: 200m
+CPU utilization: ~100%
 HPA target: 70%
-    → HPA muốn tăng replica.
+    → HPA wants to add replicas.
 
-VPA nâng CPU request: 400m / Pod
-CPU usage vẫn ~200m
-CPU utilization: khoảng 50%
-    → HPA có thể muốn giảm replica.
+VPA raises CPU request: 400m / Pod
+CPU usage remains ~200m
+CPU utilization drops to ~50%
+    → HPA may try to remove replicas.
 
-HPA giảm replica → tải/Pod tăng
-    → VPA recommender lại quan sát usage khác.
+Fewer replicas → higher load per Pod
+    → VPA recommender sees shifting usage again.
 ~~~
 
-Các con số chỉ mô tả mối quan hệ, không phải đầy đủ công thức/tolerance/cooldown của HPA. **Nếu HPA scale theo CPU hoặc memory utilization đồng thời VPA chỉnh request cùng resource, phải tránh cấu hình chồng lấn không có thiết kế kiểm soát.**
+Numbers merely illustrate the feedback relationship, omitting full HPA tolerance/cooldown rules. **If HPA scales on CPU or memory utilization while VPA adjusts requests on that same resource, avoid uncoordinated simultaneous operation.**
 
-### 9.2. Cách phối hợp có thể xem xét
+### 9.2. Practical Coordination Patterns
 
-| Tình huống | Mức độ tương tác | Hướng thiết kế |
+| Combination | Interaction Level | Design Direction |
 | --- | --- | --- |
-| HPA theo CPU utilization; VPA điều chỉnh CPU requests trên cùng workload | **Có thể gây feedback** | Không bật đồng thời tự động nếu chưa thiết kế/tách resource |
-| HPA theo memory utilization; VPA điều chỉnh memory requests | **Có thể gây feedback** | Cần tránh tương tự |
-| HPA theo external/custom metric (ví dụ queue backlog, RPS) và VPA sizing CPU/memory | Có thể phối hợp | Kiểm tra metrics/SLO, cadence, capacity, PDB |
-| HPA theo CPU, VPA chỉ điều chỉnh memory | Ít trực tiếp hơn nhưng vẫn có tác động gián tiếp | Giới hạn `controlledResources` và test |
-| VPA Off chỉ khuyến nghị, HPA tự điều chỉnh replicas | Không có resource mutation do VPA | Tốt cho audit trước rollout |
+| CPU-utilization HPA + VPA modifying CPU requests on same workload | **High risk of feedback** | Do not auto-apply both on the same resource without specialized design |
+| Memory-utilization HPA + VPA modifying memory requests | **High risk of feedback** | Avoid similarly |
+| External/custom-metric HPA (e.g., queue lag, RPS) + VPA sizing CPU/memory | Compatible | Verify metrics/SLOs, cadence, capacity, and PDBs |
+| CPU HPA + VPA controlling memory only | Lower direct conflict, still indirect effects | Constrain `controlledResources` and test thoroughly |
+| `VPA Off` recommendations + active HPA | Zero VPA Pod mutation | Ideal for auditing before rollouts |
 
-**Không nói HPA và VPA “không bao giờ cùng tồn tại”.** Vấn đề là **nhiều controller cùng tác động lên các biến có liên hệ**, đặc biệt HPA utilization và VPA requests cùng resource. Có thể kết hợp nếu tách biến/metrics và đo ổn định trong staging.
+**Never say "HPA and VPA can never coexist."** The hazard arises when **two controllers manipulate coupled variables**, especially utilization-based HPA and VPA sizing the same resource. They can work together cleanly when signals are decoupled and stability is tested in staging.
 
-### 9.3. HPA không thay bằng VPA trong mọi workload
+### 9.3. VPA Cannot Replace HPA Everywhere
 
-HPA tăng số replica giúp phân phối request qua nhiều instance, còn VPA tăng CPU/memory requests có thể giúp mỗi Pod chạy ổn định hơn. Một ứng dụng CPU-bound có khả năng scale-out thường cần HPA. Một daemon/worker không thể scale replicas theo nghiệp vụ nhưng cần sizing đúng có thể hưởng lợi từ VPA. Database stateful thường cần xem cả storage IOPS, quorum và replication thay vì cứ tăng memory request.
+HPA spreads load across more instances; VPA stabilizes per-Pod CPU/memory reservations. Horizontally scalable CPU-bound APIs usually benefit from HPA. Singletons or workers unable to split work across replicas benefit from VPA rightsizing. Stateful databases require attention to storage IOPS, quorum, and replication rather than endlessly bumping memory requests.
 
-## 10. VPA, scheduler, Cluster Autoscaler và ResourceQuota
+## 10. VPA, Scheduler, Cluster Autoscaler, and ResourceQuota
 
-### 10.1. Scheduler xét requests đã được admission lưu trên Pod
+### 10.1. Scheduler Evaluates Admitted Pod Requests
 
-Scheduler không dựa trên `target` của VPA như một “ý tưởng”, mà xem Pod spec thực sự được API chấp nhận:
+The scheduler does not read VPA's `status.target` conceptually; it schedules the actual Pod spec persisted after admission:
 
 ~~~text
 Deployment template request: CPU 100m, memory 128Mi
-VPA admission đề xuất:      CPU 400m, memory 768Mi
-Live new Pod spec:          CPU 400m, memory 768Mi
-Scheduler:                  tìm node đáp ứng request mới
+VPA admission injects:       CPU 400m, memory 768Mi
+Live new Pod spec:           CPU 400m, memory 768Mi
+Scheduler:                   searches for a node fitting the new requests
 ~~~
 
-Nếu không có node phù hợp, Pod có thể `Pending` với Events như `Insufficient cpu` hoặc `Insufficient memory`; VPA recommendation không tự cấp node.
+If no node fits, Pods sit `Pending` with `Insufficient cpu` or `Insufficient memory`; VPA recommendations do not create nodes.
 
-### 10.2. Node autoscaling là một vòng điều khiển độc lập
+### 10.2. Node Autoscaling Is an Independent Control Loop
 
-Nếu cluster chạy Cluster Autoscaler hoặc node autoscaler khác, Pod Pending do request cao **có thể** kích hoạt mở rộng nodes, nếu:
+With Cluster Autoscaler or another node autoscaler active, Pods Pending from higher VPA requests **can** trigger new nodes—provided:
 
-- Workload phù hợp node groups/node pools có khả năng scale.
-- Quota/budget/max-size cho phép.
-- Taints/tolerations, affinities, architecture, topology và storage binding không ngăn scheduling.
-- Node image/instance type có memory/CPU đủ cho Pod mới.
-- Autoscaler thực sự theo dõi và có quyền làm việc với hạ tầng.
+- Matching scalable node groups/pools exist.
+- Quotas, budgets, and max-size bounds permit expansion.
+- Taints/tolerations, affinities, architecture, topology, and storage bindings allow scheduling.
+- Target machine types have enough memory/CPU for the larger Pods.
+- The autoscaler actually watches and manages that infrastructure.
 
-Nếu VPA đề xuất requests lớn hơn **bất kỳ loại node nào có thể tạo**, node autoscaling không giải quyết được. Cần điều chỉnh policy, node flavor hoặc thiết kế workload.
+If VPA recommends requests exceeding **any node shape the cluster can provision**, node autoscaling cannot rescue it. Adjust VPA caps, node shapes, or application architecture.
 
-### 10.3. ResourceQuota và LimitRange
+### 10.3. `ResourceQuota` and `LimitRange`
 
-Namespace có thể khai báo:
+Namespaces may enforce:
 
 ~~~yaml
-# Ví dụ ResourceQuota — KHÔNG apply bừa vào namespace dùng chung
+# Example ResourceQuota — DO NOT apply blindly to shared namespaces
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -757,124 +757,124 @@ spec:
     limits.memory: 16Gi
 ~~~
 
-LimitRange cũng có thể yêu cầu min/max CPU/memory, default request/limit hoặc tỷ lệ request-to-limit. Nếu recommendation mới vượt namespace quota hoặc vi phạm LimitRange, **Pod creation/mutation có thể bị từ chối**. Điều này đặc biệt đáng chú ý khi VPA updater vừa evict Pod cũ rồi Pod mới không được tạo/schedule.
+`LimitRange` rules may also enforce min/max CPU/memory, default requests/limits, or request-to-limit ratios. If an updated recommendation breaks namespace quotas or LimitRange constraints, **Pod creation/mutation may be rejected**—a nasty failure mode if the VPA updater just evicted an old Pod and the replacement cannot be created.
 
-**Không thay namespace ResourceQuota/LimitRange để làm VPA lab chạy** nếu tài nguyên do đội platform quản lý. Cần phối hợp budgets và chọn `minAllowed`/`maxAllowed` tương thích.
+**Never alter namespace ResourceQuotas or LimitRanges just to make a VPA lab pass** in platform-managed environments. Align `minAllowed`/`maxAllowed` with namespace budgets.
 
-### 10.4. QoS class có thể thay đổi
+### 10.4. QoS Class Can Change
 
-Kubernetes QoS class như `Guaranteed`, `Burstable` và `BestEffort` phụ thuộc quan hệ CPU/memory requests/limits của container trong Pod. Khi VPA đổi requests hoặc limits, Pod mới có thể nhận **QoS khác**; điều này có thể ảnh hưởng eviction priority khi node pressure và khả năng scheduling.
+Kubernetes QoS classes (`Guaranteed`, `Burstable`, `BestEffort`) depend on relationships between container CPU/memory requests and limits. Changing requests or limits via VPA can shift a Pod's **QoS class**, altering eviction priority under node pressure and scheduling behavior.
 
-Ví dụ Pod `Guaranteed` thường yêu cầu requests/limits CPU/memory hợp lệ và bằng nhau cho các container tương ứng. Nếu VPA chỉ đổi requests mà không đổi limits, QoS có thể chuyển sang `Burstable` hoặc request có thể không hợp lệ nếu vượt limit.
+For example, `Guaranteed` requires matching valid requests and limits on all containers for both CPU and memory. Updating requests alone without matching limits downgrades QoS to `Burstable` or creates invalid specs if requests exceed limits.
 
-Không dùng VPA như một cách tự động “tối ưu chi phí” mà bỏ qua QoS, OOM, Pod priority và node pressure.
+Never treat VPA as an automatic "cost cutter" while ignoring QoS, OOM risk, Pod priority, and node pressure.
 
-## 11. Với ứng dụng Java: request memory không phải JVM heap limit
+## 11. For Java Apps: Memory Request Is Not the JVM Heap Limit
 
-Ứng dụng Java trong container có nhiều thành phần memory:
+Java containers consume memory across multiple regions:
 
 ~~~text
-RSS/cgroup memory (khái niệm)
+Container RSS/cgroup memory (conceptual)
   ├── Java heap (Xmx)
   ├── Metaspace, code cache
-  ├── DirectByteBuffer/native allocators
+  ├── DirectByteBuffers / native allocators
   ├── Thread stacks
-  ├── JVM/GC/runtime overhead
+  ├── JVM / GC / runtime overhead
   ├── Page cache
-  └── tmpfs/memory-backed emptyDir nếu dùng
+  └── tmpfs / memory-backed emptyDir if used
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~text
-Heap tối đa:             512Mi
+Max heap:                512Mi
 Native/threads/caches:   180Mi
 tmpfs files:             120Mi
 ------------------------------
-Tổng minh họa:           812Mi
+Illustrative total:      812Mi
 
 Memory request:          256Mi
 Memory limit:            768Mi
 ~~~
 
-Pod có thể **OOMKilled** vì memory limit 768Mi, dù VPA khuyến nghị tăng `memory request` lên 768Mi hoặc 900Mi. VPA không tự sửa memory leak, cũng không đảm bảo luôn đồng bộ với các tùy chọn `-Xmx`/`-XX:MaxRAMPercentage` của JVM.
+The Pod can still be **OOMKilled** by the 768Mi memory limit even if VPA recommends raising `memory request` toward 768Mi or 900Mi. VPA fixes neither memory leaks nor misaligned `-Xmx` / `-XX:MaxRAMPercentage` JVM flags.
 
-### 11.1. Cách dùng VPA cho Java workload an toàn hơn
+### 11.1. Safer VPA Practices for Java Workloads
 
-1. Thu usage memory **đủ thời gian** bao gồm peak, GC, scheduled jobs và restart.
-2. Kiểm tra OOMKilled, heap metrics, native memory, direct buffers, thread count và tmpfs.
-3. Đặt `minAllowed`/`maxAllowed` dựa trên node capacity, LimitRange/Quota và SLO, không chỉ usage trung bình.
-4. Nếu dùng `RequestsOnly`, đảm bảo limits không thấp hơn request dự kiến và app memory headroom đủ.
-5. Nếu VPA có thể tăng memory limit, kiểm tra JVM container awareness và chính sách heap/GC.
-6. Thử rollout với readiness, SIGTERM/termination grace, PDB, Pod count và thời gian warm-up.
-7. Đo latency p95/p99, GC pause, throughput, CPU throttling, OOM, scheduling và chi phí.
+1. Collect memory telemetry **long enough** to span peaks, GC cycles, scheduled jobs, and restarts.
+2. Inspect OOMKilled events, heap metrics, native memory, direct buffers, thread counts, and tmpfs usage.
+3. Derive `minAllowed`/`maxAllowed` from node capacity, LimitRange/Quotas, and SLOs rather than averages alone.
+4. With `RequestsOnly`, ensure limits stay above maximum expected requests with sufficient memory headroom.
+5. If VPA adjusts memory limits too, verify JVM container awareness and heap/GC flags.
+6. Test rollouts covering readiness, SIGTERM/grace periods, PDBs, replica counts, and warm-up duration.
+7. Measure p95/p99 latency, GC pauses, throughput, CPU throttling, OOMs, scheduling, and cost.
 
-### 11.2. VPA không thay performance profiling
+### 11.2. VPA Does Not Replace Performance Profiling
 
-Nếu VPA đề xuất CPU cao vì busy-loop, query không có index hoặc retry storm, tăng request có thể che triệu chứng nhưng không giải quyết nguyên nhân. Tương tự, memory recommendation tăng theo memory leak không phải chứng minh app “cần” lượng memory đó một cách lành mạnh.
+If VPA recommends high CPU due to a busy loop, unindexed queries, or retry storms, raising requests merely masks symptoms without fixing root causes. Likewise, rising memory recommendations caused by a leak do not prove the app "healthily needs" that memory.
 
-**Recommendation là tín hiệu sizing cần được giải thích với performance và nghiệp vụ**, không phải chỉ tiêu duy nhất.
+**Recommendations are sizing signals to interpret alongside profiling and business logic**, never blind commands.
 
-## 12. Thiết kế policy trước khi bật auto-apply
+## 12. Designing Policies Before Enabling Auto-Apply
 
-Một bộ quy tắc production nên định nghĩa tối thiểu:
+A production policy framework should define at least:
 
-| Nhóm kiểm soát | Câu hỏi |
+| Control Area | Key Question |
 | --- | --- |
-| **Ownership** | Ai sở hữu VPA object, target Deployment/StatefulSet và admission controller? |
-| **Resource scope** | VPA chỉ CPU, chỉ memory hay cả hai? Container nào được exclude? |
-| **Bounds** | min/max có hợp node, quota, SLO và memory limit không? |
-| **UpdateMode** | Off, Initial, Recreate hay in-place phù hợp downtime budget? |
-| **Readiness/drain** | Pod mới sẵn sàng trước khi Pod cũ ngừng nhận traffic không? |
-| **PDB/replicas** | Có đủ Pod dự phòng và eviction budget không? |
-| **Metrics** | Recommender có dữ liệu đại diện ngày thường/cao điểm không? |
-| **HPA interaction** | Có HPA CPU/memory utilization trên cùng resource không? |
-| **Persistent/ephemeral state** | Pod restart/replacement có làm mất session/temp/output không? |
-| **Node capacity** | Pod lớn hơn có schedule được và autoscaler node có hỗ trợ không? |
-| **Quota/LimitRange** | Resource changes có bị admission khác từ chối không? |
-| **Rollback** | Biết chuyển VPA về Off, khôi phục template/Pod và giới hạn tác động không? |
+| **Ownership** | Who owns the VPA object, target Deployment/StatefulSet, and admission controller? |
+| **Resource scope** | Does VPA manage CPU only, memory only, or both? Which containers are excluded? |
+| **Bounds** | Do min/max fit nodes, quotas, SLOs, and memory limits? |
+| **UpdateMode** | Which of Off, Initial, Recreate, or in-place fits the downtime budget? |
+| **Readiness/draining** | Do new Pods serve traffic cleanly before old Pods stop? |
+| **PDB/replicas** | Are enough spare replicas and eviction budgets configured? |
+| **Metrics** | Does the recommender observe representative weekday/peak cycles? |
+| **HPA interaction** | Is any CPU/memory-utilization HPA operating on the same resource? |
+| **Persistent/ephemeral state** | Will Pod restarts lose sessions, temp files, or outputs? |
+| **Node capacity** | Can larger Pods schedule, and do node autoscalers support them? |
+| **Quota/LimitRange** | Will other admission controllers reject the proposed resource values? |
+| **Rollback** | Can operators revert VPA to Off, restore templates/Pods, and contain blast radius? |
 
-### 12.1. Khi nào nên dùng recommendation để sửa manifest thủ công?
+### 12.1. When Should Recommendations Drive Manual Manifest Updates?
 
-Không phải tổ chức nào cũng cần VPA tự động áp. Một lộ trình:
+Not every team needs VPA mutating live Pods automatically. An alternative workflow:
 
 ~~~text
-VPA Off → thu dữ liệu usage đủ đại diện
-        → review target/lower/upper với SLO và app owner
-        → cập nhật requests/limits trong GitOps Deployment template
-        → canary/rollout có kiểm soát
-        → quan sát metrics, rollback nếu cần
+VPA Off → gather representative usage history
+        → review target/lower/upper with SLOs and app owner
+        → update requests/limits in GitOps Deployment template
+        → controlled canary/rollout
+        → monitor metrics, roll back if needed
 ~~~
 
-Cách này cho phép review tài nguyên theo change request, giữ manifests làm nguồn trạng thái mong muốn và tránh Pod disruption do updater. Đổi lại, chu kỳ rightsizing chậm hơn việc áp tự động.
+This keeps resource adjustments under PR change review, preserves manifests as the single source of truth, and avoids unexpected updater disruptions—at the trade-off of slower manual rightsizing cycles.
 
-### 12.2. Không có một recommendation “đúng” cho mọi thời điểm
+### 12.2. No Single Recommendation Is "Right" Forever
 
-Giả sử workload chỉ có tải lớn vào cuối tháng. Nếu lấy mẫu một buổi sáng vắng traffic, recommendation có thể chưa bao phủ peak. Một workload khác có memory spike do bug chứ không phải nhu cầu bình thường.
+Suppose a workload peaks only at month-end. Sampling a quiet Tuesday morning misses the peak entirely. Another app might spike memory due to a transient bug rather than steady demand.
 
-Để đánh giá, cần:
+Evaluate recommendations against:
 
-- Chu kỳ theo giờ/ngày/tuần hoặc lịch nghiệp vụ.
-- Metrics trước và sau rollout gần nhất.
-- Lượng request, queue backlog, cache warming và GC.
-- Resource use tại replica count khác nhau.
-- SLO latency/error budget và khả năng rollback.
+- Hourly, daily, weekly, and business calendars.
+- Before/after telemetry around recent deployments.
+- Request volume, queue backlog, cache warming, and GC patterns.
+- Per-Pod usage across varying replica counts.
+- Latency/error SLO budgets and rollback readiness.
 
-**Dữ liệu metrics là đầu vào, không thay quyết định kiến trúc.**
+**Metric history is input for engineering judgment, not a replacement for architectural decisions.**
 
-## 13. Bài lab cơ sở: VPA Off khuyến nghị cho một Deployment thử nghiệm
+## 13. Baseline Lab: VPA `Off` Recommendations for a Test Deployment
 
-Mục tiêu bài lab:
+Lab goals:
 
-1. Tạo một Deployment HTTP **hai replica** và Service backend nhỏ trong namespace `vpa-lab`.
-2. Xác nhận Pod Ready, requests/limits và khả năng truy cập Service qua Pod client.
-3. Tạo VPA **`updateMode: "Off"`** nhắm đúng Deployment.
-4. Đọc `status.recommendation` khi metrics đủ và phân biệt recommendation với requests trên **Pod đang chạy**.
-5. Kiểm chứng chỉ tạo VPA Off **không phải lệnh restart Pod hoặc chỉnh Deployment template**.
+1. Create a **two-replica** HTTP Deployment and small ClusterIP Service in namespace `vpa-lab`.
+2. Verify Pod readiness, resource requests/limits, and Service reachability from a client Pod.
+3. Create a VPA with **`updateMode: "Off"`** targeting that Deployment.
+4. Read `status.recommendation` once metrics suffice and distinguish recommendations from **running Pod** requests.
+5. Confirm that creating an `Off` VPA **neither restarts Pods nor edits Deployment templates**.
 
-**Không thực hiện áp dụng sizing tự động trong lab cơ sở**. Không cài CRDs/controllers trên cluster; chỉ chạy nếu đội platform đã cung cấp VPA được hỗ trợ, metrics source và quyền trong namespace lab.
+**Do not enable automated sizing in the baseline lab.** Never install CRDs or controllers yourself; run this lab only if the platform team has already provided supported VPA components, a metrics pipeline, and permissions inside the lab namespace.
 
-### 13.1. Preflight: context, API và môi trường được cấp
+### 13.1. Preflight: Context, APIs, and Approved Environment
 
 ~~~bash
 kubectl config current-context
@@ -884,15 +884,15 @@ kubectl get crd verticalpodautoscalers.autoscaling.k8s.io
 kubectl get namespace vpa-lab
 ~~~
 
-Kết quả cần xử lý:
+How to handle results:
 
-- CRD vắng mặt: **BLOCKED: VPA CRD/controller not installed**; dừng, không tự cài vào cluster chung.
-- CRD có nhưng `Forbidden` ở lệnh đọc namespace: nhờ cấp RBAC phù hợp, không tự tạo quyền cluster-admin.
-- Namespace `vpa-lab` đã tồn tại nhưng không do bạn quản lý: **không tái sử dụng hoặc xóa**; chọn namespace lab khác và đổi nhất quán toàn bộ YAML/lệnh.
-- Cluster có HPA/VPA/policy khác targeting workload cùng tên: điều tra xung đột trước; bài lab cần Deployment hoàn toàn mới thuộc bạn.
-- VPA recommender không hoạt động: có thể chỉ làm phần Deployment/Service, ghi `BLOCKED: recommender unavailable`.
+- Missing CRD: **BLOCKED: VPA CRD/controller not installed**; stop rather than installing onto a shared cluster.
+- CRD exists yet namespace commands return `Forbidden`: request proper RBAC without creating `cluster-admin` bindings.
+- Namespace `vpa-lab` already exists and is owned by someone else: **do not reuse or delete it**; pick another lab namespace and update all YAML/commands consistently.
+- Cluster already has another HPA/VPA/policy targeting that name: resolve conflicts first; the lab requires a fresh Deployment you own.
+- VPA recommender is down: complete only the Deployment/Service steps and record `BLOCKED: recommender unavailable`.
 
-Chỉ tạo namespace sau khi xác nhận đây là cluster thử nghiệm và bạn được phép:
+Create the namespace only after confirming an isolated practice cluster and authorization:
 
 ~~~bash
 kubectl create namespace vpa-lab
@@ -905,11 +905,11 @@ kubectl auth can-i get verticalpodautoscalers.autoscaling.k8s.io -n vpa-lab
 kubectl -n vpa-lab get resourcequota,limitrange
 ~~~
 
-Nếu cluster không cho tạo namespace, dùng một namespace **được cấp riêng** và sửa đồng nhất tên. Lệnh `kubectl get resourcequota,limitrange` có thể trả danh sách rỗng; nếu có Quota/LimitRange phải bảo đảm manifest không vượt policy.
+If namespace creation is disallowed, use your assigned dedicated namespace and adjust names consistently. `kubectl get resourcequota,limitrange` may return empty; if Quotas or LimitRanges exist, ensure manifests stay within policy.
 
-### 13.2. Manifest Deployment + ClusterIP Service
+### 13.2. Deployment + ClusterIP Service Manifest
 
-Lưu `vpa-demo-app.yaml`:
+Save as `vpa-demo-app.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -998,18 +998,18 @@ spec:
       targetPort: http
 ~~~
 
-**Giải thích an toàn:**
+**Safety notes:**
 
-- HTTP server dùng BusyBox và đường ghi nhỏ `/work` trên `emptyDir`, không cần dữ liệu thật.
-- `readOnlyRootFilesystem`, UID non-root, capabilities drop và không mount ServiceAccount token.
-- `fsGroup` giúp ghi volume nếu kubelet/volume xử lý quyền theo cơ chế thường gặp.
-- CPU/memory requests **nhỏ và tường minh** để VPA có baseline; limits lớn hơn maxAllowed của policy VPA sẽ dùng trong lab.
-- Readiness probe giúp kiểm tra Pod hoạt động; `maxUnavailable: 0` và `maxSurge: 1` chỉ áp cho rolling update của Deployment, cần đủ capacity tạo replica mới.
-- Dữ liệu `emptyDir` là ephemeral: Pod mới sau rollout nhận workspace mới, hoàn toàn phù hợp với ứng dụng web giả.
+- Uses a lightweight BusyBox HTTP server writing a tiny `/work` index on `emptyDir`, needing no real data.
+- Enforces `readOnlyRootFilesystem`, non-root UID, dropped capabilities, and no mounted ServiceAccount token.
+- `fsGroup` grants write access to the mounted volume under standard kubelet volume permissions.
+- Explicit **small** CPU/memory requests establish a baseline for VPA; limits stay comfortably above the VPA policy `maxAllowed` used next.
+- Readiness probes verify Pod health; `maxUnavailable: 0` and `maxSurge: 1` govern Deployment rollouts and assume room for 1 surge Pod.
+- `emptyDir` storage is ephemeral: replacement Pods get clean scratch directories, fitting a dummy web app cleanly.
 
-Nếu image registry bị cấm hoặc Pod Security Admission từ chối, thay bằng image thử nghiệm được hạ tầng phê duyệt; không đổi sang privileged container để vượt policy.
+If registry rules or Pod Security Admission block `busybox:1.36`, swap in an approved internal test image—never switch to privileged containers to bypass security policies.
 
-Áp dụng và kiểm tra:
+Apply and inspect:
 
 ~~~bash
 kubectl -n vpa-lab apply -f vpa-demo-app.yaml
@@ -1019,11 +1019,11 @@ kubectl -n vpa-lab get pods -l app=vpa-demo-web \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,IP:.status.podIP
 ~~~
 
-Kỳ vọng **hai Pod Ready** và Service `ClusterIP`. Nếu Pod không Ready do lỗi image/probe/scheduling, sửa nền tảng trước; không dùng VPA để che lỗi triển khai ban đầu.
+Expect **two Ready Pods** and a `ClusterIP` Service. If Pods stay unready due to image, probe, or scheduling errors, resolve those fundamentals first rather than leaning on VPA.
 
-### 13.3. Pod client kiểm tra Service nội bộ
+### 13.3. Client Pod to Test the Internal Service
 
-Lưu `vpa-demo-client.yaml`:
+Save as `vpa-demo-client.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1064,9 +1064,9 @@ kubectl -n vpa-lab exec vpa-demo-client -- nslookup vpa-demo-web
 kubectl -n vpa-lab exec vpa-demo-client -- wget -T 3 -qO- http://vpa-demo-web/
 ~~~
 
-Kỳ vọng HTTP response chứa `vpa-demo=<pod-hostname>`. Kết quả không cần cân bằng đều giữa hai replica vì Service dataplane có thể điều phối theo connection/flow. Nếu DNS hoặc HTTP lỗi, kiểm tra Service selector, EndpointSlice, app readiness và NetworkPolicy trong lab trước khi tạo VPA.
+Expect HTTP output containing `vpa-demo=<pod-hostname>`. Responses do not need to alternate evenly across replicas, as Service dataplanes often balance by connection/flow. If DNS or HTTP fails, fix Service selectors, EndpointSlices, probes, or NetworkPolicies before creating VPA.
 
-### 13.4. Lưu baseline requests và UID trước khi tạo VPA
+### 13.4. Record Baseline Requests and Pod UIDs Before Creating VPA
 
 ~~~bash
 kubectl -n vpa-lab get deployment vpa-demo-web \
@@ -1077,11 +1077,11 @@ kubectl -n vpa-lab get pods -l app=vpa-demo-web \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[?(@.name=="http")].resources.requests}{"\n"}{end}'
 ~~~
 
-Ghi lại **requests thực tế của mỗi live Pod** và UID. Không suy rằng mọi Pod đã thay request nếu chỉ thấy VPA recommendation về sau.
+Log the **actual requests on each live Pod** and their UIDs. Never infer live Pod requests changed later just by seeing a VPA recommendation.
 
-### 13.5. Tạo VerticalPodAutoscaler ở chế độ Off
+### 13.5. Create VerticalPodAutoscaler in `Off` Mode
 
-Lưu `vpa-demo-off.yaml`:
+Save as `vpa-demo-off.yaml`:
 
 ~~~yaml
 apiVersion: autoscaling.k8s.io/v1
@@ -1111,7 +1111,7 @@ spec:
         controlledValues: RequestsOnly
 ~~~
 
-**Không thay `updateMode` bằng `Auto` hoặc `Recreate` trong lab cơ sở.** `maxAllowed` được giữ thấp để minh họa phạm vi resource và dưới limits gốc của Deployment. Điều này **không có nghĩa min/max phù hợp mọi ứng dụng production**.
+**Do not change `updateMode` to `Auto` or `Recreate` during the baseline lab.** `maxAllowed` stays low here to illustrate bounding within the Deployment's original limits; it is **not a universal recommendation for production apps**.
 
 ~~~bash
 kubectl -n vpa-lab apply -f vpa-demo-off.yaml
@@ -1119,9 +1119,9 @@ kubectl -n vpa-lab get verticalpodautoscaler vpa-demo-web -o yaml
 kubectl -n vpa-lab describe verticalpodautoscaler vpa-demo-web
 ~~~
 
-Nếu nhận `no matches for kind "VerticalPodAutoscaler"`, dừng lại: cluster chưa có served CRD/API version phù hợp. Nếu lỗi admission/syntax, kiểm tra `kubectl explain` và chính VPA CRD đã cài; không tự cài release khác.
+If you get `no matches for kind "VerticalPodAutoscaler"`, stop: the cluster lacks the served CRD/API version. For schema or admission errors, check `kubectl explain` against the cluster's installed CRD rather than installing another release.
 
-### 13.6. Chờ dữ liệu metrics và đọc khuyến nghị
+### 13.6. Wait for Metrics and Inspect Recommendations
 
 ~~~bash
 kubectl -n vpa-lab top pods
@@ -1130,17 +1130,17 @@ kubectl -n vpa-lab get verticalpodautoscaler vpa-demo-web \
 kubectl -n vpa-lab describe verticalpodautoscaler vpa-demo-web
 ~~~
 
-**Thời gian chờ không được xác định cứng trong bài.** Recommender có thể cần nhiều vòng lấy mẫu; app HTTP đơn giản và tải nhẹ có thể có khuyến nghị rất nhỏ hoặc mất nhiều thời gian để có confidence. Trường hợp không có recommendation sau thời gian quan sát phù hợp:
+**No hard wait time is guaranteed here.** The recommender may need several sampling windows; a quiet dummy HTTP app may show minimal recommendations or take longer to build confidence. If recommendations remain empty after reasonable observation:
 
-- Kiểm tra targetRef trỏ tới Deployment và container `http`.
-- Xem metrics pipeline mà recommender thực sự dùng.
-- Đọc `status.conditions` nếu implementation cung cấp.
-- Nhờ đội platform xem recommender logs/RBAC; không tự truy cập namespace hệ thống ngoài quyền được cấp.
-- Ghi `PENDING_METRICS` thay vì bịa số `target`.
+- Verify `targetRef` matches the Deployment and container `http`.
+- Check the metrics pipeline actually feeding the recommender.
+- Read `status.conditions` if populated by your implementation.
+- Ask platform admins to inspect recommender logs/RBAC rather than accessing restricted system namespaces yourself.
+- Log `PENDING_METRICS` instead of fabricating `target` values.
 
-### 13.7. Kiểm tra VPA Off chưa làm đổi live resources
+### 13.7. Confirm `Off` Mode Left Live Resources Untouched
 
-Sau khi tạo VPA, đọc lại:
+After creating VPA, re-read:
 
 ~~~bash
 kubectl -n vpa-lab get pods -l app=vpa-demo-web \
@@ -1151,20 +1151,20 @@ kubectl -n vpa-lab get deployment vpa-demo-web \
   -o jsonpath='{.spec.template.spec.containers[?(@.name=="http")].resources.requests}{"\n"}'
 ~~~
 
-**Kỳ vọng:** requests gốc của Pod vẫn là `cpu: 25m` và `memory: 32Mi`, trừ khi có sự thay đổi độc lập do người khác/controller khác. Pod UID có thể không đổi; một Pod bất ngờ bị restart vì node/probe/rollout cũng không nên tự quy cho VPA Off.
+**Expected:** live Pod requests stay `cpu: 25m` and `memory: 32Mi` unless another actor/controller intervened independently. Pod UIDs should stay unchanged; if a Pod happens to restart due to node pressure, probes, or rollouts, do not blame `VPA Off`.
 
-**PASS lab cơ sở** khi:
+**Baseline lab PASS criteria:**
 
-1. Deployment/Service/client hoạt động với data giả.
-2. VPA object ở `Off` đúng targetRef và resourcePolicy.
-3. Recommendation có thể được đọc **nếu metrics đủ**; nếu chưa, ghi PENDING có bằng chứng thay vì ghi PASS phần khuyến nghị.
-4. Không có bằng chứng VPA Off tự sửa Pod requests hoặc evict Pod để apply.
+1. Deployment/Service/client operate properly with dummy data.
+2. VPA exists in `Off` mode with exact `targetRef` and `resourcePolicy`.
+3. Recommendations are read **when metrics are available**; if metrics are unavailable, record `PENDING` with evidence rather than claiming a recommendation PASS.
+4. No evidence exists of `VPA Off` modifying Pod requests or evicting Pods.
 
-## 14. Nhánh tùy chọn: áp recommendation qua Initial khi tạo Pod mới
+## 14. Optional Track: Applying Recommendations via `Initial` on New Pods
 
-**Chỉ thực hiện khi** lab cơ sở đã ổn định, VPA có recommendation hợp lệ, admission controller thực tế hoạt động, bạn có quyền thay VPA và Deployment **của chính namespace lab**, cùng với quyền chấp thuận một rolling restart. Nhánh này không cài controller hoặc thay quota/global webhook.
+**Proceed only if** the baseline lab is healthy, VPA shows valid recommendations, the admission controller actually works, you hold patch rights for **only your lab namespace's VPA and Deployment**, and a rolling restart is approved. This track neither installs controllers nor edits quotas/global webhooks.
 
-### 14.1. Xác minh không có autoscaler khác xung đột
+### 14.1. Verify No Competing Autoscalers Exist
 
 ~~~bash
 kubectl -n vpa-lab get hpa
@@ -1175,7 +1175,7 @@ kubectl auth can-i patch verticalpodautoscalers.autoscaling.k8s.io -n vpa-lab
 kubectl auth can-i patch deployments.apps -n vpa-lab
 ~~~
 
-Đảm bảo chỉ VPA lab chọn target, không có HPA CPU/memory utilization cùng thao tác trên Deployment, và Pod mới vẫn có resources **hợp lệ**:
+Confirm only your lab VPA targets the Deployment, no CPU/memory-utilization HPA also targets it, and resulting Pod resources stay **valid**:
 
 ~~~text
 Deployment original limits:
@@ -1184,14 +1184,14 @@ VPA resourcePolicy.maxAllowed:
   cpu: 250m, memory: 256Mi
 ControlledValues: RequestsOnly
 
-Ở đây requests đề xuất trong bounds vẫn thấp hơn limits gốc.
-Tuy nhiên namespace LimitRange/Quota và scheduling vẫn cần kiểm tra.
+Here bounded recommended requests stay safely under original limits.
+Namespace LimitRanges/Quotas and scheduling still require checking.
 ~~~
 
-### 14.2. Đổi VPA sang Initial (chỉ lab được phép)
+### 14.2. Switch VPA to `Initial` (Approved Lab Only)
 
 ~~~bash
-# CHỈ DÙNG TRÊN VPA DO BẠN TẠO TRONG NAMESPACE LAB
+# USE ONLY ON THE VPA YOU CREATED IN THE LAB NAMESPACE
 kubectl -n vpa-lab patch verticalpodautoscaler vpa-demo-web \
   --type=merge \
   -p '{"spec":{"updatePolicy":{"updateMode":"Initial"}}}'
@@ -1199,9 +1199,9 @@ kubectl -n vpa-lab get verticalpodautoscaler vpa-demo-web \
   -o jsonpath='{.spec.updatePolicy.updateMode}{"\n"}'
 ~~~
 
-**Sau bước này, VPA Initial không tự evict các Pod cũ**. Nếu không có recommendation/admission controller, việc tạo Pod mới có thể giữ resource requests cũ.
+**After this patch, `Initial` mode does not evict existing Pods.** Without valid recommendations and a working admission controller, new Pods will keep original template requests.
 
-### 14.3. Chủ động rollout Deployment lab để tạo Pod mới
+### 14.3. Deliberately Roll Out the Lab Deployment to Spawn New Pods
 
 ~~~bash
 kubectl -n vpa-lab get pods -l app=vpa-demo-web \
@@ -1214,14 +1214,14 @@ kubectl -n vpa-lab get pods -l app=vpa-demo-web \
   -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[?(@.name=="http")].resources.requests}{"\n"}{end}'
 ~~~
 
-Từ các kết quả:
+Interpreting results:
 
-- **UID mới** chứng minh rollout đã tạo Pod mới, không chứng minh VPA tự thực hiện.
-- Request của Pod mới **có thể khác** 25m/32Mi nếu VPA admission đã áp recommendation; nếu vẫn như cũ, cần kiểm tra targetRef, status recommendation, webhook, policy, Event và controllers.
-- Deployment template vẫn có thể ghi **25m/32Mi**; đó không tự là lỗi. So Pod spec với Deployment template và VPA status.
-- Nếu Pod Pending sau rollout, kiểm tra node capacity, quota/LimitRange, requests và webhook; không tự tăng node quota.
+- **New UIDs** prove the rollout created new Pods, not that VPA forced it.
+- New Pod requests **may differ** from 25m/32Mi if VPA admission mutated them; if unchanged, inspect `targetRef`, `status.recommendation`, webhook, policy, Events, and controllers.
+- The Deployment template can still say **25m/32Mi**—that is normal here. Compare live Pod specs against the template and VPA status.
+- If new Pods sit Pending after rollout, inspect node capacity, quotas/LimitRanges, requests, and webhook state without raising node quotas yourself.
 
-### 14.4. Đưa VPA trở lại Off sau khi quan sát
+### 14.4. Return VPA to `Off` After Observing
 
 ~~~bash
 kubectl -n vpa-lab patch verticalpodautoscaler vpa-demo-web \
@@ -1231,86 +1231,86 @@ kubectl -n vpa-lab get verticalpodautoscaler vpa-demo-web \
   -o jsonpath='{.spec.updatePolicy.updateMode}{"\n"}'
 ~~~
 
-**Đổi về Off không tự hạ requests của những Pod đã nhận sizing mới.** Off chỉ ngừng việc áp tự động do VPA trong tương lai. Muốn quay lại requests từ Deployment template, cần quyết định tạo lại Pod theo rollout có kiểm soát (và kiểm tra policy/admission sau khi Off), không xóa Pod vô tội vạ.
+**Switching back to `Off` does not shrink requests on Pods already running with the new sizing.** `Off` stops only future automatic VPA changes. Returning Pods to Deployment template requests requires a controlled rollout restart (verifying policies/admission stay clean afterward)—never randomly delete Pods.
 
-### 14.5. Khi nào không chạy nhánh Initial?
+### 14.5. When Should You Skip the `Initial` Track?
 
-- Recommendation chưa có hoặc thiếu metrics history.
-- Admission webhook bị lỗi, chưa kiểm tra TLS hoặc cluster chưa hỗ trợ mode.
-- Namespace có policy hạn chế Pod creation mà không rõ nguyên nhân.
-- Chỉ có một replica ứng dụng thật, không có downtime budget.
-- Pod có dữ liệu duy nhất trong `emptyDir`/writable layer.
-- Có HPA hoặc operator khác đồng thời thay sizing mà chưa có thiết kế.
-- Chưa có quyền tạo/rollout workload hoặc cluster là production dùng chung.
+- Recommendations are missing or lack usage history.
+- The admission webhook has errors, unverified TLS, or the cluster lacks support for the mode.
+- Namespace policies restrict Pod creation for unclear reasons.
+- Only one production replica exists with zero downtime budget.
+- Pods store irreplaceable state in `emptyDir` or writable container layers.
+- An HPA or another operator manages sizing concurrently without coordination.
+- You lack workload rollout permissions, or the cluster is shared production.
 
-**Trong các trường hợp đó, dừng ở Off và báo bằng chứng** là kết quả hợp lệ của bài học.
+**In any of these cases, stopping at `Off` and reporting evidence is a completely valid lab outcome.**
 
-## 15. Recreate và InPlaceOrRecreate: học quy trình mà không tự gây eviction
+## 15. `Recreate` and `InPlaceOrRecreate`: Learning the Flow Without Causing Evictions
 
-Nhánh này là **diễn tập thiết kế/quan sát**, không bật updater tự động trong lab cơ sở. Mục tiêu là hiểu **khi nào mới được áp** VPA recommendation lên các Pod đang chạy.
+This section is a **design/observation walkthrough**—do not turn on automated updaters in the baseline lab. The point is understanding **when applying VPA recommendations to live Pods is actually safe**.
 
-### 15.1. Checklist cho Recreate
+### 15.1. Checklist for `Recreate`
 
-| Kiểm tra | Vì sao cần |
+| Check | Why It Matters |
 | --- | --- |
-| Workload có đủ replica Ready | Eviction có thể làm giảm serving capacity |
-| Readiness phản ánh khả năng phục vụ | Không định tuyến tới Pod chưa warm-up |
-| PodDisruptionBudget phù hợp | Giới hạn voluntary eviction qua luồng hỗ trợ |
-| `terminationGracePeriodSeconds` và SIGTERM đúng | Graceful shutdown/drain, tránh reset |
-| Có đủ node capacity cho requests mới | Tránh Pod mới Pending sau eviction |
-| Chỉ có dữ liệu tạm có thể mất trên Pod | Recreate xóa writable layer/emptyDir Pod cũ |
-| Có backup/PVC quy trình riêng nếu stateful | Không làm mất transaction/state |
-| Recommendation/limits/LimitRange/Quota tương thích | Tránh Pod không được admission/schedule |
-| Không xung đột HPA cùng resource | Tránh oscillation |
-| Có alerts và rollback | Phát hiện SLO giảm và trả VPA về Off kịp thời |
+| Enough Ready replicas | Eviction temporarily trims serving capacity |
+| Readiness reflects real serving health | Avoids routing to unwarmed Pods |
+| Suitable PodDisruptionBudget | Bounds voluntary evictions across eligible flows |
+| Proper `terminationGracePeriodSeconds` & SIGTERM | Clean shutdown/drain without dropped requests |
+| Sufficient node capacity for new requests | Prevents Pending replacement Pods after eviction |
+| Only expendable ephemeral state on Pods | `Recreate` wipes old Pod writable layers and `emptyDir` |
+| Dedicated backup/PVC process if stateful | Avoids losing transactions/state |
+| Recommendations/limits/LimitRange/Quota align | Stops admission or scheduler rejection |
+| No competing HPA on same resource | Avoids oscillation |
+| Alerts and rollback ready | Detects SLO drops so VPA returns to `Off` promptly |
 
-### 15.2. Một ví dụ mô phỏng tác động
+### 15.2. Impact Walkthrough Example
 
 ~~~text
-Deployment: 3 replicas, readiness OK, no node pressure.
+Deployment: 3 replicas, healthy readiness, no node pressure.
 VPA: Recreate, target CPU 300m / memory 768Mi.
 Pod A: requests CPU 50m / memory 128Mi.
 
-Updater có thể đánh giá A cần sizing mới:
-  → nếu policy/availability cho phép, yêu cầu eviction.
-  → ReplicaSet tạo Pod A' qua admission controller.
-  → A' có thể nhận request 300m/768Mi.
-  → scheduler cần node đủ resource.
-  → app readiness mới xác nhận có thể nhận traffic.
+Updater evaluates that Pod A needs rescaling:
+  → if policy/availability permit, submits eviction.
+  → ReplicaSet spawns replacement Pod A' through admission controller.
+  → A' may receive requests 300m/768Mi.
+  → scheduler requires a node with enough capacity.
+  → new readiness confirms traffic eligibility.
 
-Rủi ro:
-  → A' Pending nếu không node đủ;
-  → app cold-start/GC trước khi Ready;
-  → dữ liệu emptyDir A mất;
-  → các disruption khác có thể trùng thời điểm.
+Risks:
+  → A' stalls Pending if nodes lack room;
+  → app cold-start/GC latency before Ready;
+  → emptyDir contents on A vanish;
+  → unrelated disruptions could overlap simultaneously.
 ~~~
 
-Không có bước nào đòi người học **áp `updateMode: Recreate` lên cluster thật**. Nếu tổ chức muốn thử, cần canary workload riêng, metrics, PDB và quyền platform.
+No lab step asks you to **apply `updateMode: Recreate` on a real cluster**. Any organization evaluating it should use a dedicated canary workload with telemetry, PDBs, and platform sign-off.
 
-### 15.3. Với InPlaceOrRecreate cần kiểm tra thêm
+### 15.3. Additional Checks for `InPlaceOrRecreate`
 
-Nếu VPA release có mode in-place:
+If your VPA release offers in-place resizing:
 
-- Xác minh API `InPlaceOrRecreate` được CRD nhận.
-- Xác minh Kubernetes Pod resize và runtime/kubelet/node support.
-- Xác minh resource type nào được resize và các Pod/container resize policies liên quan.
-- Đọc trạng thái Pod resize, trường resources được cập nhật và metrics thật.
-- Kiểm tra fallback recreate có thể xảy ra khi resize không làm được.
-- Đánh giá memory shrink/grow trong JVM; heap/GC không nhất thiết thích nghi ngay như mong đợi.
-- Có phương án rollback và không diễn tập trên Pod giữ dữ liệu duy nhất.
+- Verify `InPlaceOrRecreate` exists in the cluster's served CRD.
+- Confirm Kubernetes Pod resize and runtime/kubelet/node support.
+- Confirm which resource types resize in place and related Pod/container resize policies.
+- Read live Pod resize conditions, actual updated resource fields, and metrics.
+- Test Recreate fallback behavior when in-place resize is infeasible.
+- Evaluate JVM memory grow/shrink behavior—heap/GC does not necessarily adapt automatically without restarts.
+- Maintain rollback paths and never practice on single-copy stateful Pods.
 
-**Sự hỗ trợ của mode in-place không tự làm mọi update không gián đoạn.** Một ứng dụng JVM có thể cần restart cấu hình để thấy hiệu lực memory sizing phù hợp; một số resource changes có thể bị defer hoặc cần tạo Pod mới.
+**Having in-place mode available does not guarantee zero-disruption updates everywhere.** A JVM app may still need a restart for heap settings to track new memory limits, and infeasible resizes can stay deferred or trigger Pod recreation.
 
-## 16. Quan sát VPA bằng bốn nguồn bằng chứng
+## 16. Observing VPA Across Four Evidence Sources
 
-Khi đánh giá một rollout VPA, cần thu:
+When auditing a VPA rollout, collect:
 
-1. **VPA spec/status:** targetRef, mode, resourcePolicy, target/lower/upper, conditions.
-2. **Deployment/StatefulSet template:** requests/limits gốc và rollout strategy.
-3. **Live Pod spec/status:** requests/limits thật, Pod UID, restartCount, readiness, Pending reasons.
-4. **Metrics/sự kiện/controller logs:** usage CPU/memory, HPA status nếu có, eviction, admission webhook, scheduler, PDB và CSI nếu stateful.
+1. **VPA spec/status:** `targetRef`, `updateMode`, `resourcePolicy`, `target`/`lower`/`upper`, `conditions`.
+2. **Deployment/StatefulSet template:** baseline requests/limits and rollout strategy.
+3. **Live Pod spec/status:** live requests/limits, Pod UID, `restartCount`, readiness, Pending reasons.
+4. **Metrics/events/controller logs:** CPU/memory usage, HPA status (if any), eviction events, admission webhook, scheduler, PDB, and CSI (if stateful).
 
-### 16.1. Truy vấn read-only nhất quán
+### 16.1. Consistent Read-Only Queries
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get verticalpodautoscaler TEN_VPA -o yaml
@@ -1322,58 +1322,58 @@ kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
 kubectl -n TEN_NAMESPACE top pods
 ~~~
 
-Trong cluster có nhiều Pod, `-o yaml` có thể in lượng dữ liệu lớn; dùng `jsonpath` để chọn fields cần xem, tránh đưa Secret, token hoặc annotations nội bộ vào báo cáo không được phép.
+In busy clusters, `-o yaml` outputs huge dumps; filter fields with `jsonpath` and keep Secrets, tokens, or private internal annotations out of shared reports.
 
-### 16.2. Một bảng so sánh đúng đối tượng
+### 16.2. Comparing the Right Fields
 
-| Quan sát | Nguồn | Ý nghĩa |
+| Observation | Source | Meaning |
 | --- | --- | --- |
-| `status.recommendation.containerRecommendations[].target` | VPA | Khuyến nghị sizing |
-| `spec.updatePolicy.updateMode` | VPA | Quyền tự áp của VPA |
-| `spec.resourcePolicy.containerPolicies` | VPA | CPU/memory scope, min/max, requests/limits behavior |
-| `spec.template.spec.containers[].resources` | Deployment | Requests/limits trong desired Pod template |
-| `spec.containers[].resources` | Pod | Resources **thật được Pod khai báo** |
-| `metadata.uid` | Pod | Nhận biết Pod mới sau recreate/rollout |
-| `status.containerStatuses[].restartCount` | Pod | Restart **container trong Pod**, khác Pod replacement |
-| `kubectl top`/observability | Metrics | Usage thực, không phải request |
-| `get hpa -o yaml` | HPA | Replica scaling, metric target và status |
-| `Events`/controller logs | Hệ thống | Lý do eviction/Pending/admission failure |
+| `status.recommendation.containerRecommendations[].target` | VPA | Sizing recommendation |
+| `spec.updatePolicy.updateMode` | VPA | VPA auto-apply permission |
+| `spec.resourcePolicy.containerPolicies` | VPA | CPU/memory scope, min/max, requests/limits policy |
+| `spec.template.spec.containers[].resources` | Deployment | Requests/limits in desired Pod template |
+| `spec.containers[].resources` | Pod | Resources **actually declared on the live Pod** |
+| `metadata.uid` | Pod | Confirms Pod replacement after recreate/rollout |
+| `status.containerStatuses[].restartCount` | Pod | **In-Pod container** restarts, distinct from Pod replacement |
+| `kubectl top`/observability | Metrics | Actual consumption, not requests |
+| `get hpa -o yaml` | HPA | Replica scaling, metric targets, status |
+| `Events`/controller logs | System | Reasons for evictions, Pending states, or admission rejections |
 
-Nếu VPA `target` đã tăng nhưng live Pod requests chưa đổi, trước hết xem `updateMode`, đã có Pod mới chưa, admission/updater health và chính sách bounds; không vội kết luận lỗi.
+If VPA `target` increases while live Pod requests stay unchanged, first inspect `updateMode`, whether new Pods were created, admission/updater health, and policy bounds before assuming a bug.
 
-## 17. Chẩn đoán VPA không tạo khuyến nghị hoặc không áp dụng được
+## 17. Diagnosing Missing Recommendations or Unapplied Sizing
 
-Một câu “VPA không hoạt động” có thể là **CRD vắng mặt**, **recommender không có usage**, **updater không được phép evict**, **webhook không mutate**, **Pod mới không schedule** hoặc **recommendation không tốt cho ứng dụng**.
+Saying "VPA isn't working" could point to **missing CRDs**, **recommender lacking usage data**, **updater blocked from evicting**, **webhook not mutating**, **new Pods unschedulable**, or **recommendations unsuitable for the app**.
 
 ~~~mermaid
 flowchart TD
-    A["VPA không có tác động như mong đợi"] --> B{"CRD/API có không?"}
-    B -->|Không| C["Kiểm tra phiên bản, cài đặt VPA và RBAC"]
-    B -->|Có| D{"status.recommendation có không?"}
-    D -->|Không| E["targetRef, Pod metrics,<br/>recommender và thời gian học"]
-    D -->|Có| F{"updateMode là gì?"}
-    F -->|Off| G["Đúng kỳ vọng: chỉ recommendation"]
-    F -->|Initial| H{"Có Pod mới qua webhook không?"}
-    H -->|Không| I["Pod cũ không tự thay đổi;<br/>xem rollout/Pod creation"]
-    F -->|Recreate / Auto| J["Updater, PDB, replica budget,<br/>eviction và Pod lifecycle"]
-    F -->|InPlaceOrRecreate| K["API/runtime Pod resize<br/>và fallback recreate"]
-    H -->|Có| L{"New Pod requests có đổi?"}
+    A["VPA not having expected effect"] --> B{"CRD/API available?"}
+    B -->|No| C["Check Kubernetes/VPA install version & RBAC"]
+    B -->|Yes| D{"status.recommendation populated?"}
+    D -->|No| E["targetRef, Pod metrics,<br/>recommender & learning time"]
+    D -->|Yes| F{"What is updateMode?"}
+    F -->|Off| G["Working as expected: recommendations only"]
+    F -->|Initial| H{"Did new Pods pass through webhook?"}
+    H -->|No| I["Old Pods never mutate;<br/>check rollouts/Pod creation"]
+    F -->|Recreate / Auto| J["Updater, PDB, replica budget,<br/>evictions & Pod lifecycle"]
+    F -->|InPlaceOrRecreate| K["API/runtime Pod resize<br/>& recreate fallback"]
+    H -->|Yes| L{"Did new Pod requests change?"}
     J --> L
     K --> L
-    L -->|Không| M["Admission, CRD, targetRef,<br/>resourcePolicy, webhook/TLS"]
-    L -->|Có| N{"Pod mới Ready?"}
-    N -->|Không| O["Node capacity, Quota, LimitRange,<br/>OOM, probes và application"]
-    N -->|Có| P["Đo SLO, CPU, memory, cost;<br/>xác minh lợi ích"]
+    L -->|No| M["Admission, CRD, targetRef,<br/>resourcePolicy, webhook/TLS"]
+    L -->|Yes| N{"Are new Pods Ready?"}
+    N -->|No| O["Node capacity, Quota, LimitRange,<br/>OOMs, probes & app health"]
+    N -->|Yes| P["Measure SLO, CPU, memory, cost;<br/>verify net benefit"]
 ~~~
 
-### 17.1. Tình huống: API server không nhận VerticalPodAutoscaler
+### 17.1. Scenario: API Server Rejects `VerticalPodAutoscaler`
 
 ~~~text
 error: no matches for kind "VerticalPodAutoscaler"
 in version "autoscaling.k8s.io/v1"
 ~~~
 
-Hướng kiểm tra:
+Checks:
 
 ~~~bash
 kubectl api-resources --api-group=autoscaling.k8s.io
@@ -1381,21 +1381,21 @@ kubectl get crd verticalpodautoscalers.autoscaling.k8s.io
 kubectl get crd verticalpodautoscalers.autoscaling.k8s.io -o yaml
 ~~~
 
-Nếu CRD thiếu, nhờ đội platform cài release VPA được phê duyệt. Nếu CRD có nhưng served versions không khớp manifest, điều chỉnh theo API version của bản cài. Nếu bị `Forbidden`, giải quyết RBAC; không tự tạo CRD/cấp quyền cluster-wide.
+If the CRD is absent, ask the platform team to install an approved VPA release. If the CRD exists with different served versions, align your manifest's `apiVersion`. For `Forbidden`, fix RBAC rather than creating CRDs or cluster-wide roles yourself.
 
-### 17.2. Tình huống: VPA tồn tại nhưng `status.recommendation` rỗng
+### 17.2. Scenario: VPA Exists Yet `status.recommendation` Is Empty
 
-Các nguyên nhân có thể gồm:
+Possible causes:
 
-- `spec.targetRef` không đúng API group/kind/name hoặc workload không có Pod.
-- Recommender không chạy hoặc không có quyền đọc Pods/metrics/ghi status.
-- Metrics pipeline chưa có usage samples hoặc đã bị gián đoạn.
-- Pod vừa tạo, history/confidence chưa đủ.
-- Workload có Pod thường xuyên chết trước khi có sample.
-- Container name khác `resourcePolicy.containerPolicies[].containerName` mong đợi.
-- VPA target xung đột hoặc cấu hình resource policy không hợp lệ theo version.
+- `spec.targetRef` has wrong API group/kind/name, or the workload has zero Pods.
+- Recommender is not running or lacks RBAC to read Pods/metrics or write status.
+- Metrics pipeline lacks samples or suffered an outage.
+- Pods just started and lack sufficient history/confidence.
+- Pods crash repeatedly before samples accumulate.
+- Container name mismatches `resourcePolicy.containerPolicies[].containerName`.
+- Conflicting VPA targets or invalid resourcePolicy fields for your version.
 
-Kiểm tra lần lượt:
+Inspect sequentially:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get verticalpodautoscaler TEN_VPA -o yaml
@@ -1404,39 +1404,39 @@ kubectl -n TEN_NAMESPACE get pods -o wide
 kubectl -n TEN_NAMESPACE top pods
 ~~~
 
-Nếu logs hệ thống cần thiết, đội platform xem đúng namespace/Deployment của **recommender**. Không lấy `kubectl top` thành công làm kết luận đủ history.
+When system logs are needed, platform engineers inspect the **recommender** Deployment in its namespace. Never cite `kubectl top` output as proof that sufficient VPA history exists.
 
-### 17.3. Tình huống: Initial mode nhưng Pod không đổi requests
+### 17.3. Scenario: `Initial` Mode Yet Pod Requests Stay Unchanged
 
-Các câu hỏi:
+Check:
 
-1. Bạn đang xem **Pod cũ hay Pod mới**? `Initial` chỉ có cơ hội mutate khi tạo Pod.
-2. Admission webhook của VPA có được gọi trong cluster không?
-3. VPA có targetRef match Deployment/Pod chính xác không?
-4. Recommender có recommendation hợp lệ lúc Pod được tạo không?
-5. `resourcePolicy` có exclude container hoặc resource không?
-6. Requests được đề xuất có nằm trong LimitRange/Quota/limits hợp lệ không?
-7. Có MutatingWebhookConfiguration khác tác động và vấn đề admission ordering/failurePolicy không?
+1. Are you looking at an **old Pod or a newly created Pod**? `Initial` mutates only at creation.
+2. Was the VPA admission webhook invoked in the cluster?
+3. Does `targetRef` match the Deployment/Pod cleanly?
+4. Did the recommender already hold a valid recommendation when the Pod was created?
+5. Did `resourcePolicy` exclude that container or resource?
+6. Did proposed requests stay inside valid LimitRanges, Quotas, and limits?
+7. Did another `MutatingWebhookConfiguration`, ordering rule, or `failurePolicy` interfere?
 
-Nếu VPA Off được chuyển sang Initial **sau khi Pod được tạo**, Pod cũ vẫn mang requests cũ là bình thường.
+Switching a VPA from `Off` to `Initial` **after Pods already started** leaves existing Pods at their original requests—that is expected behavior.
 
-### 17.4. Tình huống: Recreate mode mà Pod không bị thay
+### 17.4. Scenario: `Recreate` Mode Yet Pods Are Not Replaced
 
-Không phải cứ target khác request là phải eviction tức thì. Có thể:
+A mismatch between target and current requests does not force instant eviction. Possible reasons:
 
-- Difference chưa đủ lớn/không vượt ngưỡng thay đổi của updater.
-- PDB không cho voluntary eviction.
-- Workload ít replica, updater có chính sách bảo vệ min replicas.
-- Pod đang Pending/terminating hoặc controller không thể tạo thay thế.
-- Updater không có quyền gọi Eviction API hoặc logs báo lỗi.
-- VPA resourcePolicy đã giới hạn sizing và updater thấy không cần can thiệp.
-- Cluster thiếu node capacity, controller chọn không tiến hành hoặc Pod mới không schedule.
+- Delta falls below the updater's minimum change threshold.
+- A PDB blocks voluntary eviction.
+- Too few replicas exist under the updater's minimum replica safeguard.
+- Pods are already Pending/terminating, or replacements cannot spin up.
+- Updater lacks Eviction API RBAC or logs errors.
+- `resourcePolicy` caps the change so the updater sees no action needed.
+- Cluster lacks node capacity, causing the updater to hold off or replacements to stall.
 
-**Không tự xóa Pod để “bắt VPA chạy”.** Xóa Pod thủ công làm mất khả năng quan sát nguyên nhân updater không hành động và có thể phá availability/data.
+**Do not delete Pods manually to "force VPA to work."** Manual deletion hides why the updater held back and risks service outages or data loss.
 
-### 17.5. Tình huống: admission webhook lỗi TLS
+### 17.5. Scenario: Admission Webhook TLS Errors
 
-Mẫu vấn đề:
+Typical error patterns:
 
 ~~~text
 failed calling webhook ...
@@ -1445,17 +1445,17 @@ no endpoints available for service ...
 context deadline exceeded
 ~~~
 
-Hướng điều tra dành cho platform:
+Platform troubleshooting checklist:
 
-- Kiểm tra Service/endpoints của admission controller, Pod logs/readiness.
-- Kiểm tra certificate SAN, CA bundle và rotation.
-- Kiểm tra network path API server → webhook Service.
-- Xem đúng MutatingWebhookConfiguration, selector và timeout/failurePolicy.
-- Không tự chuyển `failurePolicy` hoặc tắt webhook toàn cluster để giúp một namespace lab.
+- Check admission controller Service endpoints, Pod logs, and readiness.
+- Check TLS certificate SANs, CA bundle, and certificate rotation.
+- Check API server → webhook Service network connectivity.
+- Review `MutatingWebhookConfiguration` selectors, timeouts, and `failurePolicy`.
+- Never flip `failurePolicy` or disable cluster-wide webhooks just to unblock one lab namespace.
 
-Nếu webhook lỗi ở chế độ fail-closed, workload Pod creation có thể bị chặn; cần incident response và rollback của đội chịu trách nhiệm controller.
+If a fail-closed webhook breaks, workload Pod creation across namespaces can stall—requiring prompt platform incident response and rollback.
 
-### 17.6. Tình huống: Pod mới Pending hoặc admission từ chối
+### 17.6. Scenario: Replacement Pods Stay Pending or Admission Rejects Creation
 
 ~~~bash
 kubectl -n TEN_NAMESPACE describe pod TEN_POD
@@ -1464,287 +1464,287 @@ kubectl -n TEN_NAMESPACE get resourcequota,limitrange
 kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
 ~~~
 
-Kiểm tra:
+Inspect:
 
-- Requests mới có lớn hơn node allocatable không?
-- Pod có node affinity, taint/toleration, topology spread hoặc storage topology constraints?
-- Namespace requests/quota có bị vượt bởi số replica+surge?
-- Request mới có vượt limit cũ nếu VPA chỉ điều khiển RequestsOnly?
-- Admission có giới hạn min/max request, request-to-limit ratio?
-- Node autoscaler có thể tăng capacity hay đã chạm quota/giới hạn pool?
+- Do new requests exceed node allocatable capacity?
+- Are node affinity, taints/tolerations, topology spread, or storage topology constraints blocking placement?
+- Did `replicas + surge` with larger requests breach namespace ResourceQuotas?
+- Did updated requests exceed old limits under `RequestsOnly`?
+- Do LimitRanges reject min/max sizes or request-to-limit ratios?
+- Can the node autoscaler add capacity, or did it hit quotas/pool caps?
 
-Không kết luận “khuyến nghị VPA sai” chỉ từ `Pending`; có thể recommendation hợp lý nhưng cluster capacity chưa phù hợp. Ngược lại, nếu recommendation đòi Pod lớn bất thường, cần review VPA bounds và application usage.
+Never declare "the VPA recommendation is wrong" purely from `Pending`; the sizing might accurately match app usage while cluster capacity falls short. Conversely, if recommendations balloon abnormally, tighten VPA bounds and profile the app.
 
-### 17.7. Tình huống: tài nguyên được áp nhưng SLO xấu hơn
+### 17.7. Scenario: New Sizing Applied Yet SLOs Worsen
 
-Khi memory request tăng, Pod có thể được scheduler đặt trên node khác hoặc làm giảm density; startup có thể kéo dài. Khi CPU limit bị thay, throttling có thể thay. Khi updater Recreate, request đang chạy có thể bị cắt nếu app không graceful.
+Higher memory requests can push Pods onto different nodes, lower packing density, or lengthen startup. Changed CPU limits change throttling behavior. Under `Recreate`, in-flight requests may break if termination is abrupt.
 
-Đánh giá:
+Evaluate:
 
 - p95/p99 latency, error rate, retry rate.
-- CPU throttling, RSS/cgroup memory, OOMKilled, GC pauses.
-- Pod readiness, rollout/event timeline, container restarts.
-- Node capacity, autoscaler actions, quota pressure và cost.
-- Scheduler Pending, PDB constraints, number of available replicas.
+- CPU throttling, RSS/cgroup memory, `OOMKilled`, GC pauses.
+- Pod readiness, rollout timelines, container restarts.
+- Node capacity, autoscaler activity, quota pressure, cost.
+- Scheduler Pending events, PDB blocks, available replica counts.
 
-**VPA đạt target không tương đương đạt mục tiêu hiệu năng.** Nếu SLO xấu hơn, đổi VPA về Off theo runbook, ngừng auto-update, điều tra và rollback Pod/template nếu cần.
+**VPA matching its target is not the same as meeting performance goals.** If SLOs regress, flip VPA back to `Off` per runbook, stop auto-updates, investigate, and roll back Pod templates if warranted.
 
-## 18. Ma trận triệu chứng và hướng xử lý
+## 18. Symptom and Remediation Matrix
 
-| Triệu chứng | Lớp cần kiểm tra trước | Bằng chứng |
+| Symptom | First Layer to Inspect | Evidence |
 | --- | --- | --- |
-| `kubectl get vpa` không nhận resource type | VPA CRD/served versions | `api-resources`, `get crd` |
-| `Forbidden` khi đọc/tạo VPA | RBAC namespace/cluster | `kubectl auth can-i`, audit |
-| VPA object có nhưng không có recommendation | Recommender/metrics/targetRef | VPA status, workload Pod list, metrics logs |
-| Recommendation chỉ có cho một container | `containerPolicies`, Pod container names | VPA status, Deployment spec |
-| `uncappedTarget` cao hơn `target` | Policy bounds hoặc recommendation logic | `minAllowed`/`maxAllowed`, recommender |
-| `kubectl top` hiện số rất thấp, VPA target cao | Khác snapshot vs history/peaks | History window, usage metrics |
-| Off mode nhưng Pod requests không thay | **Đúng kỳ vọng** | `spec.updateMode: Off` |
-| Initial mode nhưng Pod cũ không đổi | **Đúng kỳ vọng** | Pod UID/creationTimestamp |
-| Initial mode, Pod mới không được mutate | Webhook/target/policy/metrics | Pod spec vs VPA recommendation, admission logs |
-| Recreate mode không evict | PDB, updater, thresholds, minReplicas, RBAC | Updater logs/events, PDB status |
-| Pod bị replace liên tục | VPA update cadence, workload instability | Eviction events, request history, app crashes |
-| VPA webhook lỗi x509 | Certificate/CA/configuration | Webhook errors, TLS rotation |
-| Pod Pending sau recommendation lớn | Scheduler, quota, node capacity | `describe pod`, `Insufficient cpu/memory` |
-| Admission từ chối resource values | LimitRange, ResourceQuota, req > limit | Pod creation events/rejection |
-| HPA replica dao động khi VPA tăng CPU request | HPA utilization feedback | HPA status/metrics + VPA requests |
-| JVM vẫn OOMKilled sau sizing | Limit/native memory/tmpfs/memory leak | Container lastState, heap/native telemetry |
-| CPU throttling cao dù request tăng | CPU limit quá thấp hoặc CPU saturation | CPU throttled metrics, limits |
-| Node autoscaler không thêm node | Quota/pool/topology/affinity | Autoscaler logs, Pod scheduling Events |
-| Stateful workload mất local temp khi VPA Recreate | Pod replacement/emptyDir | Pod UID, volume spec, app recovery logs |
-| In-place mode không hoạt động | Version/runtime/feature support | CRD schema, resize conditions, controller logs |
-| VPA target hợp lý nhưng app downtime | Eviction/readiness/draining/cold-start | Request logs, Pod UID/conditions |
-| GitOps Deployment template khác Pod spec | Admission mutation | Compare Deployment template vs Pod requests |
-| VPA status cũ sau metrics outage | Recommender/metrics availability | status timestamps/logs/metrics pipeline |
+| `kubectl get vpa` says resource type not found | VPA CRD / served versions | `api-resources`, `get crd` |
+| `Forbidden` reading/creating VPA | Namespace/cluster RBAC | `kubectl auth can-i`, audit logs |
+| VPA exists without recommendations | Recommender / metrics / `targetRef` | VPA status, workload Pods, metrics logs |
+| Recommendations appear for only one container | `containerPolicies`, Pod container names | VPA status, Deployment spec |
+| `uncappedTarget` higher than `target` | Policy bounds or recommendation caps | `minAllowed`/`maxAllowed`, recommender |
+| `kubectl top` shows tiny numbers while VPA target is high | Instant snapshot vs. historical peaks | History windows, usage series |
+| `Off` mode yet Pod requests stay fixed | **Working as expected** | `spec.updateMode: Off` |
+| `Initial` mode yet old Pods stay unchanged | **Working as expected** | Pod UID / `creationTimestamp` |
+| `Initial` mode yet new Pods stay unmutated | Webhook / target / policy / metrics | Pod spec vs. VPA recommendation, admission logs |
+| `Recreate` mode does not evict | PDB, updater, thresholds, `minReplicas`, RBAC | Updater logs/events, PDB status |
+| Pods replaced repeatedly | VPA update cadence, unstable workload | Eviction events, request history, crashes |
+| VPA webhook throws `x509` errors | Certs / CA bundle / config | Webhook errors, TLS rotation |
+| Pods Pending after larger recommendations | Scheduler, quotas, node capacity | `describe pod`, `Insufficient cpu/memory` |
+| Admission rejects resource values | LimitRange, ResourceQuota, req > limit | Pod creation events / rejection messages |
+| HPA replicas oscillate after VPA bumps CPU request | HPA utilization denominator feedback | HPA status/metrics + VPA requests |
+| JVM still OOMKilled after resizing | Memory limit, native memory, tmpfs, leaks | Container `lastState`, heap/native telemetry |
+| Heavy CPU throttling despite higher request | Low CPU limit or true CPU saturation | CPU throttled metrics, limits |
+| Node autoscaler stops adding nodes | Quotas / pool caps / topology / affinity | Autoscaler logs, Pod scheduling Events |
+| Stateful app loses local temp files under `Recreate` | Pod replacement / `emptyDir` | Pod UID, volume spec, recovery logs |
+| In-place mode fails to apply | Version / runtime / feature gate support | CRD schema, resize conditions, controller logs |
+| Reasonable VPA target yet app downtime | Evictions / readiness / draining / cold start | Request logs, Pod UID / conditions |
+| GitOps Deployment template differs from Pod spec | Admission mutation | Compare Deployment template vs. live Pod requests |
+| Stale VPA status after metrics outage | Recommender / metrics pipeline health | Status timestamps, controller/metrics logs |
 
-## 19. Quy trình triển khai VPA vào production
+## 19. Production VPA Adoption Workflow
 
-Một phương án giảm rủi ro chia thành **các pha kiểm soát độc lập**, thay vì chuyển thẳng từ “chưa có VPA” sang “tự evict production Pods”.
+A lower-risk rollout splits into **independent gated phases**, rather than jumping straight from "no VPA" to "auto-evicting production Pods."
 
-### 19.1. Pha 0 — Inventory và chọn workload phù hợp
+### 19.1. Phase 0 — Inventory and Workload Selection
 
-1. Lập danh sách Deployment/StatefulSet có CPU/memory requests quá thấp hoặc quá cao.
-2. Xác định HPA, node autoscaler, KEDA, operator và các controller đang dùng.
-3. Phân loại stateful/stateless, số replicas, PodDisruptionBudget và dữ liệu tạm.
-4. Xác định readiness/startup/termination behavior và nguy cơ bị evict.
-5. Thu số liệu usage, latency, OOM, CPU throttling, node capacity và costs đủ dài.
+1. List Deployments/StatefulSets with visibly under- or over-sized CPU/memory requests.
+2. Map existing HPAs, node autoscalers, KEDA, operators, and controllers.
+3. Classify stateful vs. stateless workloads, replica counts, PDBs, and ephemeral state.
+4. Document readiness, startup, termination behavior, and eviction tolerance.
+5. Gather long-term usage, latency, OOMs, CPU throttling, node capacity, and cost baselines.
 
-### 19.2. Pha 1 — Cài đặt VPA qua quy trình platform
+### 19.2. Phase 1 — Platform-Managed VPA Installation
 
-1. Pin version tương thích và review manifests/Helm chart/CRDs/RBAC.
-2. Xác minh metrics history/recommender integration.
-3. Quản lý admission webhook TLS/CA rotation và failurePolicy.
-4. Kiểm tra controller readiness, logs và observability.
-5. Test upgrade/rollback trên cluster staging trước.
+1. Pin compatible versions and review manifests/Helm charts/CRDs/RBAC.
+2. Verify metrics history / recommender integration.
+3. Configure admission webhook TLS/CA rotation and `failurePolicy`.
+4. Verify controller readiness, logging, and observability.
+5. Test upgrades and rollbacks in staging first.
 
-Không yêu cầu app team tự cài controller cluster-scoped nếu họ chỉ có nhiệm vụ chọn sizing cho namespace ứng dụng.
+Never ask app teams to deploy cluster-scoped controllers when they only need namespace-level sizing.
 
-### 19.3. Pha 2 — Bắt đầu ở Off và review recommendation
+### 19.3. Phase 2 — Start in `Off` and Review Recommendations
 
-- Tạo VPA `Off` chỉ target đúng workload.
-- Chọn container(s) và bounds theo LimitRange/Quota/node capacity.
-- Quan sát qua nhiều chu kỳ tải, bao gồm peak và background tasks.
-- Đối chiếu recommendation với Pod live requests, limits và SLO.
-- Ghi những tình huống `uncappedTarget` vượt policy.
+- Deploy `Off`-mode VPAs targeting chosen workloads.
+- Scope containers and bounds against LimitRanges, Quotas, and node shapes.
+- Observe across full load cycles including peaks and batch jobs.
+- Compare recommendations against live Pod requests, limits, and SLOs.
+- Log instances where `uncappedTarget` hits policy caps.
 
-Nếu application profile không ổn định hoặc metrics không đủ, **tiếp tục Off**, không “bật Auto để VPA tự học nhanh hơn”.
+If load patterns are erratic or metrics are incomplete, **stay in `Off`**—never flip on `Auto` hoping VPA "learns faster."
 
-### 19.4. Pha 3 — Thử Initial hoặc canary sizing thủ công
+### 19.4. Phase 3 — Trial `Initial` or Manual Canary Updates
 
-Nhóm app chọn:
+App teams pick either:
 
-- **Initial mode:** Pod mới nhận sizing khi được tạo, rollout do app/platform quản lý.
-- **Thủ công:** sửa resource requests/limits trong GitOps template theo recommendation đã review.
+- **`Initial` mode:** new Pods receive sizing at admission while app/platform teams manage rollouts.
+- **Manual updates:** adjust requests/limits in GitOps templates using reviewed recommendations.
 
-Test 1–2 workload ít rủi ro trước. Đo scheduling, HPA interactions, JVM memory, cost và rollback. Nếu Pod mới không Ready, chuyển VPA về Off và rollback manifests theo quy trình.
+Pilot 1–2 low-risk workloads first. Measure scheduling, HPA behavior, JVM memory, cost, and rollback speed. If new Pods stall unready, flip VPA back to `Off` and revert manifests cleanly.
 
-### 19.5. Pha 4 — Chỉ cân nhắc Recreate/in-place sau khi có SLO và capacity
+### 19.5. Phase 4 — Consider `Recreate`/In-Place Only When SLOs and Capacity Allow
 
-Điều kiện tối thiểu:
+Minimum prerequisites:
 
-- Controller version hỗ trợ mode.
-- Replica readiness và PDB phù hợp.
-- Không có local state không thể mất.
-- Requests/limits/bounds không xung đột Quota/LimitRange.
-- Node capacity có thể chứa Pod sau update.
-- Có alert cho eviction rate, Pending, OOM, latency và availability.
-- Có rollback rõ, ownership và maintenance schedule.
+- Controller version supports the chosen mode reliably.
+- Replica counts, readiness, and PDBs tolerate disruptions.
+- No irreplaceable local Pod state exists.
+- Requests/limits/bounds fit Quotas and LimitRanges cleanly.
+- Node capacity accommodates resized Pods safely.
+- Alerts monitor eviction rates, Pending Pods, OOMs, latency, and availability.
+- Clear rollback procedures, ownership, and maintenance windows exist.
 
-**Đừng biến Recreate thành mặc định cho mọi Pod trong cluster**. Các Pod stateful, singleton, batch chạy dài và có startup/termination tốn kém cần đánh giá riêng.
+**Never make `Recreate` the cluster-wide default for every Pod.** Stateful workloads, singletons, long-running jobs, and slow-starting apps require dedicated evaluation.
 
-### 19.6. Pha 5 — Vận hành thường xuyên
+### 19.6. Phase 5 — Ongoing Operations
 
-Định kỳ đối chiếu:
+Periodically audit:
 
-- Usage thực vs requests/limits.
-- VPA recommendation target/bounds/uncappedTarget.
-- Tần suất Pod replacement/resize.
-- HPA replicas và metrics; node autoscaler actions.
-- PDB status và error budget.
-- Cost/efficiency, cold-start, OOM/GC và request SLO.
+- Actual usage vs. declared requests/limits.
+- VPA `target`, bounds, and `uncappedTarget`.
+- Pod replacement/resize frequency.
+- HPA replicas/metrics and node autoscaler activity.
+- PDB compliance and SLO error budgets.
+- Cost efficiency, cold starts, OOM/GC health, and user-facing SLOs.
 
-Mục tiêu là **quyền điều khiển có thể giải thích, đo được và rollback được**, không phải luôn giảm CPU/memory request bằng mọi giá.
+Aim for **explainable, measurable, and reversible control**, not blindly driving CPU/memory requests as low as possible.
 
-## 20. Những hiểu lầm thường gặp về VPA
+## 20. Common Misconceptions About VPA
 
-**“VPA là tính năng mặc định trong Kubernetes như HPA.”** Không nên mặc định; phải kiểm tra CRDs và các controller VPA đã được cài.
+**"VPA is built into Kubernetes out of the box just like HPA."** Do not assume so; check that CRDs and VPA controllers are installed.
 
-**“Tạo CustomResource VPA là có recommendation.”** Không. Recommender và metrics source phải hoạt động.
+**"Creating a VPA CustomResource guarantees recommendations."** False. Recommender and metrics sources must be running and fed properly.
 
-**“Có metrics-server thì chắc chắn VPA hoạt động.”** Không. Còn recommender RBAC/history, webhook, updater và targetRef.
+**"Having metrics-server proves VPA works."** False. Recommender RBAC/history, webhooks, updaters, and accurate `targetRef` also matter.
 
-**“VPA và HPA đều chỉ tăng số replica.”** Không. VPA sizing requests, HPA replica count.
+**"Both VPA and HPA just scale Pod counts."** False. VPA sizes container requests; HPA adjusts replica counts.
 
-**“VPA target.cpu chính là CPU usage hiện tại.”** Không. Nó là recommendation từ history/logic/policy.
+**"VPA `target.cpu` equals current CPU usage."** False. It is a historical/statistical recommendation shaped by policy.
 
-**“target.memory nghĩa là container đã request giá trị đó.”** Không. Phải đọc live Pod resources riêng.
+**"`target.memory` means containers already request that amount."** False. Inspect live Pod specs separately.
 
-**“Off mode khiến recommender ngừng chạy.”** Không. Off cho phép khuyến nghị nhưng không tự áp vào Pod.
+**"`Off` mode stops the recommender from running."** False. `Off` still generates recommendations without mutating Pods automatically.
 
-**“Off mode ngăn mọi Pod restart.”** Không. Nó chỉ ngăn VPA tự can thiệp theo mode này.
+**"`Off` mode prevents all Pod restarts."** False. It only disables VPA's own interventions.
 
-**“Initial mode tự chỉnh Pod đang chạy ngay khi target đổi.”** Không. Nó áp khi Pod **được tạo mới** qua admission phù hợp.
+**"`Initial` mode resizes running Pods immediately when targets change."** False. It applies only when Pods are **newly created** via eligible admission.
 
-**“Recreate chỉ sửa một field, không cần thay Pod.”** Không. Updater có thể yêu cầu eviction/replacement để áp requests mới.
+**"`Recreate` edits one field in place without replacing Pods."** False. The updater can evict/replace Pods to apply updated requests.
 
-**“Auto luôn là kiểu resize không gián đoạn tốt nhất.”** Không. Behavior phụ thuộc release và thường cần xem recreate semantics.
+**"`Auto` is always the smoothest zero-downtime resize method."** False. Behavior varies by release and often implies recreate semantics.
 
-**“InPlaceOrRecreate bảo đảm không bao giờ evict.”** Không. Có thể fallback recreate và phụ thuộc runtime/version.
+**"`InPlaceOrRecreate` guarantees zero evictions."** False. It includes Recreate fallback and requires runtime/version support.
 
-**“Nếu recommendation tăng memory thì OOM chắc chắn hết.”** Không. Memory limits, JVM native/heap, leaks và node pressure vẫn quan trọng.
+**"Higher memory recommendations eliminate all OOM kills."** False. Memory limits, JVM native/heap allocations, leaks, and node pressure still apply.
 
-**“CPU request là CPU limit.”** Không. Requests và limits có ý nghĩa khác.
+**"CPU request equals CPU limit."** False. Requests and limits govern separate scheduling vs. runtime enforcement semantics.
 
-**“RequestsOnly luôn hợp lệ dù target cao hơn limits.”** Không. Resource specs có thể không hợp lệ hoặc mutation phải bị ràng buộc.
+**"`RequestsOnly` always works even when targets exceed limits."** False. Invalid specs can block mutations or Pod creation.
 
-**“minAllowed/maxAllowed bảo đảm application đạt SLO.”** Không. Chúng là chính sách giới hạn VPA, không phải performance guarantee.
+**"`minAllowed`/`maxAllowed` guarantee application SLOs."** False. They are VPA policy guardrails, not performance guarantees.
 
-**“Mỗi lần target thay đổi sẽ evict ngay Pod.”** Không. Updater có các điều kiện quyết định theo version/policy.
+**"Every target update triggers immediate Pod eviction."** False. Updaters apply thresholds and availability checks per version/policy.
 
-**“Bật VPA Recreate sẽ không mất dữ liệu trong emptyDir.”** Không. Pod replacement tạo emptyDir mới.
+**"Turning on `Recreate` preserves `emptyDir` contents."** False. Pod replacement initializes fresh `emptyDir` storage.
 
-**“PodDisruptionBudget bảo đảm app không downtime dưới mọi trường hợp.”** Không. Chỉ bảo vệ những voluntary disruptions phù hợp, không thay readiness/HA.
+**"PodDisruptionBudgets guarantee zero downtime under all conditions."** False. They regulate eligible voluntary disruptions only, never replacing HA or readiness.
 
-**“Deployment maxUnavailable=0 đủ chặn mọi eviction của VPA.”** Không thể suy như vậy; eviction/PDB được xử lý riêng.
+**"Deployment `maxUnavailable=0` blocks all VPA evictions."** Do not assume so; updater eviction logic and PDBs operate distinctly.
 
-**“VPA sẽ tự cấp RAM nếu node đã đầy.”** Không. Cần node autoscaling/capacity.
+**"VPA creates extra RAM when nodes run out."** False. Node autoscaling or node capacity is required.
 
-**“VPA với HPA theo CPU utilization luôn ổn định.”** Không. VPA thay CPU requests làm đổi mẫu số HPA.
+**"Combining VPA with CPU-utilization HPA is always stable."** False. Changing CPU requests shifts HPA's denominator directly.
 
-**“VPA không thể kết hợp HPA dưới bất kỳ hình thức nào.”** Quá tuyệt đối. Có thể phối hợp theo external/custom metrics hoặc tài nguyên khác nhau khi đã thiết kế và kiểm thử.
+**"VPA and HPA can never be combined in any way."** Too extreme. They can work together using external/custom metrics or separate resources once designed and tested.
 
-**“Pod Pending sau VPA chứng minh recommender sai.”** Không nhất thiết; kiểm tra quota/affinity/node capacity.
+**"Pods going Pending after VPA proves the recommender is wrong."** Not necessarily; check quotas, affinity, and node capacity first.
 
-**“Admission controller sửa Deployment template.”** Thường nó mutate Pod lúc admission; template có thể giữ requests gốc.
+**"The admission controller modifies the Deployment template."** Usually it mutates new Pods at admission while templates retain original requests.
 
-**“Thêm VPA là cách chữa memory leak.”** Không. VPA có thể đưa ra số cao hơn, nhưng leak cần sửa.
+**"Adding VPA cures memory leaks."** False. VPA merely recommends higher numbers while the leak itself remains unfixed.
 
-**“Chỉ nhìn kubectl top là đủ chọn VPA bounds.”** Không. Cần history, SLO, peak, node capacity và workload behavior.
+**"Checking `kubectl top` alone suffices to choose VPA bounds."** False. Include history, SLOs, peaks, node shapes, and app profiles.
 
-**“VPA Off không cần kiểm tra lộ trình metrics.”** Nếu muốn recommendation có ý nghĩa, recommender/metrics vẫn phải hoạt động.
+**"`VPA Off` needs no working metrics path."** If you want meaningful recommendations, the recommender/metrics pipeline still needs data.
 
-**“Quay VPA về Off sẽ ngay lập tức hoàn nguyên resource của Pod.”** Không. Pod đã nhận sizing cần lifecycle/rollout riêng.
+**"Switching VPA back to `Off` immediately reverts live Pod resources."** False. Existing resized Pods retain their specs until replaced cleanly.
 
-**“Có VPA recommendation là có thể bật Recreate trên StatefulSet một replica.”** Không. Downtime, PVC, quorum, termination và storage cần đánh giá.
+**"Seeing a VPA recommendation makes `Recreate` safe for single-replica StatefulSets."** False. Evaluate downtime, PVCs, quorum, termination, and storage carefully.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-1. HPA thay đổi đại lượng gì, còn VPA đưa ra khuyến nghị/điều chỉnh đại lượng gì? Nêu ví dụ lựa chọn đúng.
-2. Một cluster chạy Kubernetes nhưng lệnh `kubectl get verticalpodautoscaler` báo “resource type not found”. Các khả năng liên quan CRD và VPA installation là gì?
-3. VPA CRD đã tồn tại, nhưng `status.recommendation` trống. Nêu ít nhất năm thành phần/thông tin cần kiểm tra.
-4. Recommender, updater và admission controller có trách nhiệm riêng như thế nào?
-5. Vì sao admission controller có thể thay CPU/memory resources ở Pod mới nhưng Deployment template vẫn giữ giá trị cũ?
-6. `spec.targetRef` phải trỏ tới đối tượng nào khi VPA muốn phân tích Deployment `orders-api`?
-7. Trong VPA `Off`, có thể đọc `status.recommendation` không? Nó có tự evict Pod để áp sizing mới không?
-8. Trong VPA `Initial`, khi recommendation mới xuất hiện, Pod đã chạy từ trước có tự đổi requests ngay không?
-9. Với `Recreate`, VPA updater có thể tác động tới Pod bằng cơ chế nào và vì sao cần readiness/PDB?
-10. Có thể cam kết `InPlaceOrRecreate` hoạt động trên mọi cluster Kubernetes không? Vì sao?
-11. Vì sao `Auto` không nên được giải thích là “VPA luôn tự chọn cách cập nhật zero-downtime”?
-12. `target`, `lowerBound`, `upperBound` và `uncappedTarget` khác nhau thế nào trong VPA status?
-13. VPA target là CPU 300m/memory 600Mi, nhưng live Pod request vẫn 100m/128Mi. Nêu ít nhất ba lý do hợp lệ.
-14. `maxAllowed.memory: 1Gi` có bảo đảm Pod không OOM không? Điều kiện nào khác phải kiểm tra?
-15. `RequestsOnly` với memory request recommendation 512Mi và memory limit cũ 256Mi có rủi ro gì?
-16. VPA có quyền điều chỉnh CPU/memory theo `controlledResources`. Làm thế nào để loại trừ container sidecar không muốn thay sizing?
-17. HPA theo CPU utilization có thể dao động ra sao khi VPA điều chỉnh CPU requests của cùng workload?
-18. Một cách phối hợp HPA/VPA ít xung đột trực tiếp hơn là gì?
-19. Nếu VPA tăng request một Pod từ 256Mi lên 4Gi nhưng mọi node phù hợp chỉ còn 1Gi, điều gì có thể xảy ra?
-20. Node autoscaler có luôn giải quyết Pod Pending do VPA tăng requests không? Nêu hai ngoại lệ.
-21. ResourceQuota và LimitRange có thể ngăn VPA admission áp resource values như thế nào?
-22. PodDisruptionBudget có bảo đảm không downtime khi Recreate không? Vì sao?
-23. Pod có `emptyDir` chứa cache/session. Tại sao việc VPA updater evict Pod có thể gây tác động không mong muốn?
-24. Đối với JVM, tại sao tăng memory request không đồng nghĩa hết OOM khi heap, direct buffer, native memory và tmpfs đều tiêu thụ RAM?
-25. `kubectl top` hiển thị CPU 10m còn VPA target 200m. Vì sao không được kết luận hai giá trị mâu thuẫn?
-26. Khi `VPA Off` được bật trên Deployment lab, dữ liệu nào nên ghi trước/sau để chứng minh không có resource mutation do VPA?
-27. Vì sao khi test `Initial` nên ghi UID Pod trước rồi chủ động rollout restart **chỉ Deployment lab**?
-28. Nếu VPA webhook trả lỗi `x509: certificate signed by unknown authority`, nên sửa ở lớp nào và ai nên chịu trách nhiệm?
-29. Một VPA `Recreate` không evict Pod dù target khác requests. Vì sao không nên xóa Pod bằng tay để “buộc nó cập nhật”?
-30. Nêu ít nhất tám bước của quy trình production từ VPA Off tới auto-update được phê duyệt.
+1. What does HPA modify, and what does VPA recommend or adjust? Give one fitting example for each.
+2. Running `kubectl get verticalpodautoscaler` on a Kubernetes cluster returns "resource type not found." What CRD and VPA installation possibilities explain this?
+3. The VPA CRD exists, yet `status.recommendation` stays empty. Name at least five components or details to inspect.
+4. How do the responsibilities of recommender, updater, and admission controller differ?
+5. Why can an admission controller update CPU/memory requests on new Pods while the Deployment template keeps old values?
+6. What should `spec.targetRef` target if VPA needs to evaluate Deployment `orders-api`?
+7. Under VPA `Off`, can `status.recommendation` be read? Does VPA evict Pods automatically to apply sizing?
+8. Under VPA `Initial`, when a new recommendation arrives, do already-running Pods update requests immediately?
+9. Under `Recreate`, how does the VPA updater modify Pods, and why do readiness probes and PDBs matter?
+10. Can you assume `InPlaceOrRecreate` works on every Kubernetes cluster? Why or why not?
+11. Why should `Auto` never be interpreted as "VPA always picks zero-downtime resizing automatically"?
+12. How do `target`, `lowerBound`, `upperBound`, and `uncappedTarget` differ inside VPA status?
+13. VPA targets CPU 300m / memory 600Mi, yet live Pod requests remain 100m / 128Mi. Give at least three valid explanations.
+14. Does `maxAllowed.memory: 1Gi` guarantee Pods never OOM? What else must be checked?
+15. What risk arises when `RequestsOnly` recommends a 512Mi memory request while the template has a 256Mi memory limit?
+16. VPA manages CPU/memory via `controlledResources`. How do you exclude a sidecar container from VPA sizing?
+17. How can a CPU-utilization HPA oscillate when VPA modifies CPU requests on the same workload?
+18. What HPA/VPA pairing strategy avoids direct denominator conflict?
+19. If VPA bumps a Pod's memory request from 256Mi to 4Gi while eligible nodes have only 1Gi free, what happens?
+20. Does a node autoscaler always fix Pods Pending due to VPA request increases? Give two exceptions.
+21. How can `ResourceQuota` and `LimitRange` block VPA admission from applying updated resource values?
+22. Does a PodDisruptionBudget guarantee zero downtime during `Recreate`? Why or why not?
+23. A Pod keeps caches/sessions in an `emptyDir` volume. Why can VPA updater evictions cause undesirable side effects?
+24. For JVM apps, why does bumping memory requests not stop OOMs when heap, direct buffers, native memory, and tmpfs share RAM?
+25. `kubectl top` shows 10m CPU while VPA targets 200m. Why shouldn't you conclude these values contradict?
+26. When enabling `VPA Off` on a lab Deployment, what before/after evidence confirms VPA performed no mutations?
+27. When testing `Initial`, why record Pod UIDs beforehand and trigger a rollout restart on **only the lab Deployment**?
+28. If the VPA webhook returns `x509: certificate signed by unknown authority`, at which layer and by whom should it be fixed?
+29. A `Recreate` VPA does not evict Pods despite mismatched requests. Why shouldn't you manually delete Pods to "force it"?
+30. Outline at least eight steps in a production rollout from `VPA Off` through approved automatic updates.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **Câu 1:** HPA đổi replicas; VPA khuyến nghị/điều chỉnh CPU/memory requests theo container. HPA hợp khi service scale-out; VPA hợp khi need rightsizing.
-- **Câu 2:** CRD chưa cài/không serve API version hoặc discovery/RBAC gặp vấn đề; cần kiểm tra `api-resources`/CRD và platform installation.
-- **Câu 3:** targetRef, tồn tại Pod, container name, metrics/recommender source, recommender health/RBAC, thời gian học/history, VPA CRD schema/status conditions.
-- **Câu 4:** recommender phân tích usage và ghi recommendation; updater đánh giá thay Pod/resize khi mode cho phép; admission controller điều chỉnh resources Pod mới theo policy.
-- **Câu 5:** Pod admission mutation diễn ra trên Pod object, không phải nhất thiết sửa `Deployment.spec.template`.
-- **Câu 6:** `apiVersion: apps/v1`, `kind: Deployment`, `name: orders-api`, cùng namespace với VPA.
-- **Câu 7:** có nếu metrics đủ; Off không tự evict/resize hoặc áp recommendation qua VPA.
-- **Câu 8:** không; Initial áp vào Pod được tạo mới qua admission phù hợp.
-- **Câu 9:** có thể dùng Eviction API để controller tạo Pod mới và admission áp sizing; cần giữ replica Ready, graceful shutdown và PDB phù hợp.
-- **Câu 10:** không; phải có VPA version/CRD, Kubernetes Pod resize, kubelet/runtime/feature support và khả năng fallback.
-- **Câu 11:** `Auto` có behavior lịch sử/phiên bản; không cam kết zero-downtime hay tự chọn chiến lược tối ưu.
-- **Câu 12:** target là mục tiêu khuyến nghị; lower/upper là biên tham khảo; uncappedTarget phản ánh mục tiêu trước một số giới hạn policy.
-- **Câu 13:** Off/Initial chưa có Pod mới, updater chưa hành động do PDB/thresholds, admission chưa mutate, metrics chưa sẵn sàng hoặc Pod cũ.
-- **Câu 14:** không; memory limit, memory leak/native memory, node pressure và app SLO vẫn cần kiểm tra.
-- **Câu 15:** request > limit không hợp lệ, admission/resource policy có thể không áp như kỳ vọng hoặc Pod creation thất bại.
-- **Câu 16:** đặt `containerPolicies` theo tên app, và `mode: "Off"` cho sidecar theo schema/implementation tương ứng.
-- **Câu 17:** CPU request tăng làm tỷ lệ usage/request giảm dù usage chưa đổi; HPA có thể scale down, làm tải/Pod tăng rồi dao động.
-- **Câu 18:** HPA scale theo external/custom metric tách request denominator; VPA chỉ đổi resource không được HPA dùng; phải test tính ổn định.
-- **Câu 19:** Pod mới có thể Pending do Insufficient memory, làm giảm available replicas nếu Pod cũ bị evict trước.
-- **Câu 20:** không; pool không có node đủ lớn, quota/max nodes/topology/taints không phù hợp hoặc autoscaler không được cài.
-- **Câu 21:** requests/limits mới vượt hard quota, min/max hoặc ratio của LimitRange, dẫn tới admission rejection.
-- **Câu 22:** không; PDB hạn chế một số voluntary evictions, không thay readiness, chống node failure hay app bugs.
-- **Câu 23:** Pod replacement mất emptyDir/writable layer, có thể mất session, uncommitted output hoặc cache warm-up.
-- **Câu 24:** request chỉ ảnh hưởng scheduling/accounting; OOM gắn memory limit/cgroup, còn heap/native/tmpfs có thể vượt limit.
-- **Câu 25:** `top` là snapshot usage, recommendation dùng history/peak/policy; còn request là đại lượng thứ ba.
-- **Câu 26:** VPA mode/status, Deployment template, live Pod requests, Pod UID, readiness/events và metrics.
-- **Câu 27:** UID chứng minh Pod thay thế; `Initial` không tự mutate Pod cũ, và chỉ rollout lab tránh downtime production.
-- **Câu 28:** admission webhook TLS/CA bundle/certificate rotation thuộc trách nhiệm platform/controller owner, không bypass TLS toàn cluster.
-- **Câu 29:** che nguyên nhân updater không hành động (PDB/thresholds/RBAC/capacity) và có thể phá availability hoặc local data.
-- **Câu 30:** inventory workload; xác minh CRD/controllers/metrics/RBAC/TLS; thu history; tạo Off; review bounds/limits/SLO; canary Initial/thủ công; kiểm tra HPA/PDB/capacity/quota; rollout có monitor; chỉ bật Recreate/in-place khi hỗ trợ; có rollback và audit.
+- **Q1:** HPA adjusts replica counts; VPA recommends/adjusts container CPU/memory requests. HPA fits horizontal stateless scaling; VPA fits container rightsizing.
+- **Q2:** Missing CRD / unserved API version, or API discovery/RBAC issues; inspect `api-resources`/CRDs and platform VPA installation.
+- **Q3:** `targetRef`, Pod existence, container names, metrics/recommender sources, recommender health/RBAC, learning history duration, and VPA CRD schema/conditions.
+- **Q4:** Recommender analyzes usage and writes recommendations; updater evaluates Pod replacement/resizing when allowed; admission controller mutates new Pods per policy.
+- **Q5:** Admission mutation modifies new Pod objects directly rather than rewriting `Deployment.spec.template`.
+- **Q6:** `apiVersion: apps/v1`, `kind: Deployment`, `name: orders-api`, in the same namespace as the VPA.
+- **Q7:** Yes if metrics suffice; `Off` performs neither automatic evictions/resizes nor automatic admission updates.
+- **Q8:** No; `Initial` applies only when new Pods pass through eligible admission.
+- **Q9:** It submits Eviction API requests so the controller spawns replacement Pods and admission injects sizing; healthy replicas, graceful shutdown, and suitable PDBs protect availability.
+- **Q10:** No; requires compatible VPA version/CRD, Kubernetes Pod resize support, kubelet/runtime support, and fallback handling.
+- **Q11:** `Auto` carries legacy/release-specific semantics and promises neither zero downtime nor optimal strategies.
+- **Q12:** `target` is the policy-bounded recommendation; `lower`/`upper` show reference confidence bounds; `uncappedTarget` shows the pre-cap target.
+- **Q13:** `Off`/`Initial` waiting for new Pods, updater holding back on PDB/thresholds, admission not mutating, metrics incomplete, or pre-existing Pods.
+- **Q14:** No; memory limits, leaks/native memory, node pressure, and SLOs still need inspection.
+- **Q15:** Request > limit creates invalid specs, causing policy caps, skipped mutations, or rejected Pod creation.
+- **Q16:** Specify `containerPolicies` explicitly for the app container and set `mode: "Off"` for the sidecar per schema/implementation.
+- **Q17:** Raising CPU requests shrinks usage/request percentage at steady load, prompting HPA to scale down, raising per-Pod load and restarting oscillation.
+- **Q18:** Scale HPA on external/custom metrics decoupled from request denominators, or let VPA manage only resources HPA ignores—testing stability carefully.
+- **Q19:** Replacement Pods can sit Pending with `Insufficient memory`, shrinking available replicas if old Pods were evicted first.
+- **Q20:** No; node pools may lack large enough shapes, or quotas/max nodes/topology/taints block scaling, or no node autoscaler exists.
+- **Q21:** Updated requests/limits breach namespace hard quotas or LimitRange min/max/ratio rules, triggering admission rejection.
+- **Q22:** No; PDBs bound only certain voluntary evictions and neither replace readiness nor prevent node failures/app crashes.
+- **Q23:** Pod replacement clears `emptyDir` and writable layers, losing sessions, uncommitted work, or warm caches.
+- **Q24:** Requests govern scheduling/accounting only; cgroup OOM kills depend on memory limits and combined heap/native/tmpfs usage.
+- **Q25:** `top` captures an instant snapshot while VPA aggregates history/peaks/policies; declared requests are a third distinct figure.
+- **Q26:** Record VPA mode/status, Deployment template, live Pod requests, Pod UIDs, readiness/events, and metrics.
+- **Q27:** UIDs confirm fresh Pod creation since `Initial` skips existing Pods, while limiting rollouts to the lab avoids production disruption.
+- **Q28:** Platform/controller owners fix admission webhook TLS/CA bundles/certificate rotation—never bypass TLS cluster-wide.
+- **Q29:** Hides real updater blockers (PDBs, thresholds, RBAC, capacity) and jeopardizes availability or local Pod state.
+- **Q30:** Inventory workloads; verify CRDs/controllers/metrics/RBAC/TLS; gather history; start in `Off`; review bounds/limits/SLOs; pilot `Initial` or manual PR updates; check HPA/PDB/capacity/quotas; monitor rollouts; consider `Recreate`/in-place only when verified; maintain rollback and audit trails.
 
-## 22. Checklist trước khi áp dụng recommendation
+## 22. Pre-Apply Verification Checklist
 
-| Hạng mục | Phép kiểm chứng hoặc quyết định |
+| Item | Verification or Decision |
 | --- | --- |
-| Đúng cluster/namespace | `kubectl config current-context`, owner namespace |
-| VPA CRD/API được cài | `kubectl api-resources --api-group=autoscaling.k8s.io` |
-| Phiên bản tương thích | VPA release/CRD/Kubernetes/runtime/CSI theo hạ tầng |
-| Recommender hoạt động | Recommendation có nguồn metrics/history và đủ samples |
-| Updater hoạt động nếu cần | Logs/Events/eviction behavior/permissions |
-| Admission controller hoạt động nếu cần | Webhook Service/TLS/CA/failurePolicy đúng |
-| TargetRef chính xác | API version/kind/name/namespace của workload |
-| Không có VPA conflict target | Xác định một nguồn quyền sizing cho workload |
-| UpdateMode được khai báo tường minh | Off/Initial/Recreate/Auto/InPlaceOrRecreate theo hỗ trợ |
-| ResourcePolicy đúng container | Container name/wildcard/mode, controlledResources |
-| Bounds theo SLO và node | `minAllowed`/`maxAllowed` không quá rộng/hẹp |
-| Requests và limits tương thích | Không có request > limit, CPU throttling/OOM được xét |
-| Quota/LimitRange hợp lệ | Resource requests mới trong namespace budget |
-| HPA interaction được kiểm soát | Không feedback xấu của HPA utilization trên cùng requests |
-| Node capacity đủ | Scheduler, allocatable, CA/node pool/quota/topology |
-| Readiness/termination đúng | Startup, SIGTERM, drain, graceful shutdown |
-| PDB/replica budget phù hợp | Tránh disruption ngoài mục tiêu |
-| Dữ liệu tạm có thể mất | emptyDir/writable layer không lưu output duy nhất |
-| Stateful workload có recovery path | PVC, replication/quorum/fencing, backup/restore |
-| Java memory profile đã hiểu | Heap, metaspace, direct buffers, stacks, tmpfs |
-| Metrics/SLO đo được | Latency, errors, OOM, throttling, Pending, cost |
-| Change ownership rõ | Platform vs application, review và audit trail |
-| Có rollback | VPA Off, GitOps template revert, rollout có kiểm soát |
-| Đã thử trên staging | Không kích hoạt eviction production làm phép kiểm đầu |
+| Right cluster & namespace | `kubectl config current-context`, namespace ownership |
+| VPA CRD & API installed | `kubectl api-resources --api-group=autoscaling.k8s.io` |
+| Compatible versions | VPA release/CRD/Kubernetes/runtime/CSI alignment |
+| Recommender healthy | Recommendations receive valid metrics/history and samples |
+| Updater healthy (if needed) | Logs/Events/eviction permissions checked |
+| Admission controller healthy (if needed) | Webhook Service/TLS/CA/`failurePolicy` verified |
+| Accurate `targetRef` | Exact API version/kind/name/namespace of workload |
+| No conflicting VPA targets | Single sizing owner per workload |
+| Explicit `updateMode` | Supported Off/Initial/Recreate/Auto/InPlaceOrRecreate selected |
+| Accurate `containerPolicies` | Container names/wildcards/mode and `controlledResources` |
+| Bounds fit SLOs & nodes | `minAllowed`/`maxAllowed` neither too narrow nor too wide |
+| Compatible requests & limits | No request > limit; CPU throttling & OOM considered |
+| Quotas/LimitRanges satisfied | New requests stay within namespace budgets |
+| HPA interactions controlled | No utilization-denominator feedback on shared resources |
+| Node capacity available | Scheduler, allocatable, node pools, quotas, topology |
+| Readiness & termination ready | Startup, SIGTERM, connection draining, graceful shutdown |
+| PDBs & replica budgets aligned | Prevents unintended capacity drops |
+| Expendable ephemeral data | `emptyDir`/writable layers hold no irreplaceable outputs |
+| Stateful recovery tested | PVCs, replication/quorum/fencing, backups/restores |
+| Java memory profile understood | Heap, metaspace, direct buffers, thread stacks, tmpfs |
+| Telemetry & SLOs tracked | Latency, errors, OOMs, throttling, Pending, cost |
+| Clear change ownership | Platform vs. app team boundaries, PR reviews, audit trail |
+| Rollback ready | Revert VPA to `Off`, GitOps template rollback, clean rollouts |
+| Tested in staging | Never use production auto-eviction as your first test |
 
-## 23. Dọn dẹp lab an toàn
+## 23. Safe Lab Cleanup
 
-**Chỉ dọn những đối tượng bạn tạo trong namespace `vpa-lab`.** Trước tiên kiểm tra:
+**Clean up only objects you created inside `vpa-lab`.** First inspect:
 
 ~~~bash
 kubectl config current-context
@@ -1754,7 +1754,7 @@ kubectl -n vpa-lab get pvc
 kubectl -n vpa-lab get secrets,configmaps
 ~~~
 
-Nếu namespace lab là **namespace dùng chung**, không xóa namespace. Chỉ xóa VPA và resources đúng tên:
+If using a **shared** lab namespace, never delete the namespace. Delete only your named VPA and lab resources:
 
 ~~~bash
 kubectl -n vpa-lab delete verticalpodautoscaler vpa-demo-web --ignore-not-found
@@ -1763,20 +1763,20 @@ kubectl -n vpa-lab delete pod vpa-demo-client --ignore-not-found
 kubectl -n vpa-lab delete service vpa-demo-web --ignore-not-found
 ~~~
 
-Nếu VPA CRD **không có**, dòng xóa VerticalPodAutoscaler có thể trả lỗi nhận diện resource type dù có `--ignore-not-found`; bỏ qua dòng đó khi chưa cài API, không tạo CRD chỉ để dọn.
+If VPA CRDs **do not exist**, deleting the `VerticalPodAutoscaler` type may fail even with `--ignore-not-found`; simply skip that line without creating CRDs just to delete one.
 
-Nếu `vpa-lab` **do bạn tạo riêng**, không còn đối tượng khác cần giữ và được phép xóa, có thể dọn namespace:
+Only if you created `vpa-lab` yourself, verified no other workloads/data exist inside, and have deletion permission:
 
 ~~~bash
 kubectl delete namespace vpa-lab
 ~~~
 
-**Không xóa namespace dùng chung.** Xóa namespace có thể dọn nhiều resources không được liệt kê bởi `kubectl get all`, bao gồm PVC/Secret/CustomResources. Bài lab không yêu cầu chỉnh/xóa CRDs, ClusterRoles, ClusterRoleBindings, MutatingWebhookConfigurations, metrics-server, VPA controller Deployments hay namespace platform — chúng là **hạ tầng cluster-wide** thuộc đội platform.
+**Never delete shared namespaces.** Namespace deletion wipes resources omitted by `kubectl get all`, including PVCs, Secrets, and CustomResources. This lab never asks you to edit or delete CRDs, ClusterRoles, ClusterRoleBindings, MutatingWebhookConfigurations, `metrics-server`, VPA controller Deployments, or platform namespaces—those are **cluster-wide infrastructure** owned by the platform team.
 
-### 23.1. Mẫu báo cáo kết quả lab
+### 23.1. Lab Report Template
 
 ~~~text
-CONTEXT:                    <cluster thử nghiệm được phép>
+CONTEXT:                    <approved practice cluster>
 NAMESPACE:                  vpa-lab
 VPA_CRD_SERVED:             yes / no / unknown
 RECOMMENDER_AVAILABLE:      yes / no / unknown
@@ -1784,22 +1784,22 @@ ADMISSION_AVAILABLE:        yes / no / unknown
 TARGET_DEPLOYMENT:          vpa-demo-web
 VPA_MODE_BASELINE:          Off
 DEPLOYMENT_TEMPLATE_REQUEST: cpu 25m, memory 32Mi
-LIVE_POD_REQUEST_BEFORE:    <giá trị thực>
-RECOMMENDATION:             <target thực / pending metrics>
-LIVE_POD_REQUEST_AFTER_OFF: <giá trị thực>
-POD_UIDS_BEFORE/AFTER:      <UID thực nếu đã thu>
-INITIAL_OPTIONAL:           pass / skipped / blocked + lý do
+LIVE_POD_REQUEST_BEFORE:    <observed value>
+RECOMMENDATION:             <observed target / pending metrics>
+LIVE_POD_REQUEST_AFTER_OFF: <observed value>
+POD_UIDS_BEFORE/AFTER:      <observed UIDs if collected>
+INITIAL_OPTIONAL:           pass / skipped / blocked + reason
 EXTERNAL_EFFECTS:           none expected from VPA Off
 CLEANUP:                    completed / owner follow-up
 RESULT:                     pass / pending metrics / blocked / failed
 ~~~
 
-Không điền recommendation/Pod UID giả. Nếu chưa có metrics, ghi `PENDING_METRICS` thay vì báo VPA đã tính target. Với STEP 4, đây là **tài liệu thực hành**; chưa thực thi các lệnh trên cluster thật và chưa kết luận một cài đặt VPA cụ thể đã hoạt động.
+Never fabricate recommendations or Pod UIDs. If metrics never arrived, log `PENDING_METRICS` rather than claiming VPA computed a target. For STEP 4, this is a **hands-on exercise guide**—without executing commands against a live cluster, do not claim a specific VPA installation is confirmed healthy.
 
-## 24. Ghi nhớ và quy tắc vận hành
+## 24. Key Takeaways and Operating Rules
 
-**VerticalPodAutoscaler (VPA) là một hệ thống autoscaling bổ sung cho Kubernetes**, dùng **CRD `autoscaling.k8s.io` và các thành phần recommender, updater, admission controller** để phân tích CPU/memory usage và khuyến nghị hoặc áp dụng sizing requests theo chính sách. Cluster phải có CRD/version, nguồn metrics/history, RBAC, webhook TLS và controllers phù hợp; **tạo VPA object không tự làm requests thay đổi**.
+**VerticalPodAutoscaler (VPA) is an add-on Kubernetes autoscaling system** pairing **`autoscaling.k8s.io` CRDs with recommender, updater, and admission controller components** to analyze CPU/memory usage and recommend or apply container request sizing per policy. Clusters require matching CRDs/versions, metrics/history pipelines, RBAC, webhook TLS, and controllers; **creating a VPA object alone does not change Pod requests**.
 
-**`Off` là chế độ quan sát**, `Initial` áp sizing khi Pod **mới được tạo**, `Recreate` có thể dùng eviction để áp thay đổi lên Pod hiện có, còn `Auto`/`InPlaceOrRecreate` có hành vi và khả năng hỗ trợ phụ thuộc VPA/Kubernetes/runtime version. `target`/`lowerBound`/`upperBound`/`uncappedTarget` là **recommendations**, không phải usage hiện tại hay live requests. Quy tắc `controlledResources`, `controlledValues` và `minAllowed`/`maxAllowed` phải tương thích với limits, LimitRange, ResourceQuota, node capacity và SLO. VPA không thay HPA/Cluster Autoscaler; phối hợp VPA với HPA theo CPU/memory utilization cùng requests có thể sinh feedback không ổn định.
+**`Off` is observation-only**, `Initial` sizes Pods **at creation**, `Recreate` can evict existing Pods to apply updates, and `Auto`/`InPlaceOrRecreate` behave according to VPA/Kubernetes/runtime versions. `target`, `lowerBound`, `upperBound`, and `uncappedTarget` are **recommendations**, not live consumption or running requests. `controlledResources`, `controlledValues`, and `minAllowed`/`maxAllowed` must stay compatible with limits, LimitRanges, ResourceQuotas, node capacity, and SLOs. VPA neither replaces HPA/Cluster Autoscaler nor pairs safely with CPU/memory-utilization HPA on the same resource without careful decoupling.
 
-**Áp khuyến nghị có thể gây Pod replacement, Pending hoặc gián đoạn dịch vụ**, đặc biệt với singleton/stateful workload và dữ liệu chỉ nằm trong `emptyDir`. Cách triển khai an toàn là **quan sát bằng Off → kiểm chứng metrics và bounds → áp thủ công hoặc Initial trên staging → đo SLO/capacity → chỉ cân nhắc Recreate/in-place khi workload, controller và recovery plan thật sự sẵn sàng**. Luôn phân biệt VPA recommendation, Deployment template, live Pod resources và usage metrics; có PDB, readiness, graceful shutdown, backup và rollback. **VPA là công cụ hỗ trợ quyết định sizing dựa trên dữ liệu — không phải phép màu sửa memory leak, cấp thêm node hay bảo đảm zero-downtime.**
+**Applying recommendations can trigger Pod replacement, Pending states, or outages**, particularly for singletons, stateful apps, and Pods relying on `emptyDir`. Safe adoption follows **observe in `Off` → validate metrics and bounds → apply manually or via `Initial` in staging → measure SLOs/capacity → consider `Recreate`/in-place only when workload, controller, and recovery plans are ready**. Always distinguish VPA recommendations, Deployment templates, live Pod specs, and actual usage; pair changes with PDBs, readiness probes, graceful shutdowns, backups, and rollback plans. **VPA is a data-driven sizing assistant—not a cure for memory leaks, missing nodes, or zero-downtime guarantees.**

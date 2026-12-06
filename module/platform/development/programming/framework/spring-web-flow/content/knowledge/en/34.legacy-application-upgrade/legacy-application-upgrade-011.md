@@ -1,182 +1,182 @@
-# Xử lý session cùng snapshot đang tồn tại trong lúc nâng cấp
+# Handling Active Sessions and Snapshots During an Upgrade
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Objectives and Problem Statement
 
-Một ứng dụng Spring Web Flow không chỉ có request đang chạy tại thời điểm triển khai. Người dùng có thể đang dừng ở bước nhập liệu, giữ một tab xem lại hồ sơ hoặc chuẩn bị gửi event vào một subflow. Session và snapshot của những execution đó có thể được tạo bằng phiên bản ứng dụng cũ, rồi được phiên bản mới đọc ở request tiếp theo.
+A Spring Web Flow application does not consist solely of requests executing at deployment time. Users may be paused at an input step, holding a tab on a review screen, or about to dispatch an event into a subflow. Sessions and snapshots for those executions may have been created by the old application version, then read by the new version on the next request.
 
-Thay file JAR và khởi động thành công chưa chứng minh các hành trình đang dang dở vẫn tiếp tục đúng. Phiên bản mới có thể deserialize model được nhưng không còn state cũ; có thể tìm được state nhưng thiếu dữ liệu validation mới; hoặc có thể khởi động lại flow âm thầm khiến tác vụ đã thực hiện bị lặp.
+Swapping JARs and starting up cleanly does not prove in-flight journeys continue properly. The new version may deserialize the model yet lack an old state; it may find the state yet lack newly required validation data; or it may silently restart the flow, duplicating an action already performed.
 
-Trong **SPRING_WEB_FLOW**, bài này tập trung vào việc quyết định và kiểm chứng số phận của session, conversation và snapshot đã tồn tại khi nâng cấp ứng dụng cũ. Mục tiêu là giữ đúng điều hướng, dữ liệu và tác dụng phụ nghiệp vụ trong giai đoạn chuyển phiên bản.
+In **SPRING_WEB_FLOW**, this lesson focuses on deciding and verifying the fate of existing sessions, conversations, and snapshots when upgrading a legacy application. The goal is preserving navigation, data, and business side effects across version cutover.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập bản đồ những trạng thái đang tồn tại và phần nào chịu ảnh hưởng bởi bản nâng cấp.
-- Phân biệt tương thích serialization với tương thích state, validation và hợp đồng nghiệp vụ.
-- Chọn chiến lược tiếp tục execution, duy trì phiên bản cũ, chuyển draft hoặc kết thúc có kiểm soát.
-- Định tuyến request mới và request resume trong thời gian hai phiên bản cùng tồn tại.
-- Kiểm thử snapshot lịch sử, subflow, nhiều tab, postback và rollback.
-- Lập quy trình ngừng phiên bản cũ và thu hồi trạng thái đúng phạm vi.
+- Map live state types and identify which parts are affected by an upgrade.
+- Distinguish serialization compatibility from state, validation, and business contract compatibility.
+- Choose strategies for resuming executions, keeping the old version running, migrating drafts, or terminating cleanly.
+- Route new requests and resume requests while two versions coexist.
+- Test historical snapshots, subflows, multiple tabs, postbacks, and rollbacks.
+- Establish procedures for retiring the old version and cleaning up scoped state.
 
-Ví dụ API lấy Spring Web Flow 3.0.0 làm mốc. Ký hiệu `v1`, `v2` trong các tình huống là phiên bản **ứng dụng**, không mặc định là major version của framework. Bài không thực hiện triển khai, migration dữ liệu hoặc xóa session thật.
+API examples reference Spring Web Flow 3.0.0. The labels `v1` and `v2` in scenarios denote **application** versions, not automatically framework major versions. This lesson does not execute deployments, data migrations, or live session purges.
 
-## 2. Phân biệt các loại trạng thái đang tồn tại
+## 2. Distinguish Existing State Types
 
-| Loại trạng thái | Nội dung điển hình | Khi nâng cấp cần quyết định |
+| State Type | Typical Contents | Upgrade Decision Needed |
 |---|---|---|
-| HTTP session | Danh tính, CSRF context, tùy chọn và thuộc tính ứng dụng | Có tiếp tục đọc bằng runtime mới được không? |
-| Conversation | Nhóm dữ liệu dùng cho một hành trình, liên hệ với repository | Ai được tiếp tục quản lý cuộc hội thoại này? |
-| Execution hiện hành | Active state, flow scope, stack flow cha/con | Chạy tiếp bằng định nghĩa và dịch vụ nào? |
-| Snapshot lịch sử | Trạng thái ở những checkpoint trước | Browser back hoặc tab cũ sẽ xử lý ra sao? |
-| Trạng thái view | Dữ liệu component, view scope, Faces ViewState nếu có | Postback từ trang đã mở trước nâng cấp có còn hợp lệ? |
-| Draft nghiệp vụ bền vững | Hồ sơ chưa hoàn tất trong database | Có thể chuyển sang mô hình mới bằng dữ liệu này không? |
-| Tác vụ đã commit | Hồ sơ đã gửi, thanh toán, email, thông điệp | Làm sao ngăn phát lại khi retry hoặc rollback? |
+| HTTP session | Identity, CSRF context, preferences, and app attributes | Can the new runtime still read it? |
+| Conversation | Data group for one journey, linked to the repository | Who continues managing this conversation? |
+| Current execution | Active state, flow scope, parent/child flow stack | Under which definition and services does it continue? |
+| Historical snapshots | State at earlier checkpoints | How are browser Back or older tabs handled? |
+| View state | Component data, view scope, Faces ViewState if any | Is a postback from a page opened pre-upgrade still valid? |
+| Persistent business draft | Unfinished record in the database | Can this data seed a new flow model? |
+| Committed side effects | Submitted applications, payments, emails, messages | How are replays prevented on retry or rollback? |
 
-Một session có thể chứa nhiều execution độc lập. Xóa cả session để xử lý một flow không tương thích có thể đồng thời làm người dùng mất đăng nhập và các hành trình khác. Ngược lại, giữ session không bảo đảm mọi snapshot trong session đều tương thích với phiên bản mới.
+A single session can contain multiple independent executions. Wiping the entire session to deal with one incompatible flow can log the user out and destroy unrelated journeys. Conversely, keeping the session does not guarantee every snapshot inside it is compatible with the new version.
 
-`SessionBindingConversationManager` lưu conversation trong session attribute map. Khi có nhiều manager cho các executor độc lập trong cùng ứng dụng, tài liệu yêu cầu session key của chúng khác nhau. Xem [Javadoc SessionBindingConversationManager](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
+`SessionBindingConversationManager` stores conversations in a session attribute map. When multiple managers serve independent executors in the same app, documentation requires distinct session keys for each. See [SessionBindingConversationManager Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html).
 
-Điều này cho thấy cần phân biệt session chung với không gian lưu conversation của từng executor. Chỉ đổi tên bean Spring không tự tạo sự cô lập dữ liệu giữa hai manager.
+This shows why shared session storage must be distinguished from each executor's conversation storage space. Merely renaming a Spring bean does not isolate data between two managers.
 
-## 3. Vì sao snapshot cũ có thể không chạy được với bản mới?
+## 3. Why Can Old Snapshots Fail Under a New Version?
 
-### 3.1. Snapshot cần định nghĩa flow tương thích
+### 3.1. Snapshots Need Compatible Flow Definitions
 
-Execution được khôi phục phải được nối lại với định nghĩa flow và các thành phần runtime. `FlowExecutionImplFactory.restoreFlowExecution()` nhận định nghĩa root flow, key, conversation scope và bộ định vị subflow; những phần đó không thể được thay bằng giả định “snapshot đã mang sẵn toàn bộ ứng dụng cũ”. Xem [Javadoc FlowExecutionImplFactory](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
+A restored execution must reconnect to a flow definition and runtime components. `FlowExecutionImplFactory.restoreFlowExecution()` expects the root flow definition, key, conversation scope, and subflow definition locator; those cannot be skipped by assuming "the snapshot carries the entire old app inside it." See [FlowExecutionImplFactory Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.html).
 
-Nếu v1 có state `reviewApplication` nhưng v2 đổi thành `reviewAndConsent`, một execution cũ vẫn đang trỏ tới state v1 có thể không khôi phục được theo định nghĩa mới. Giữ nguyên file model chưa giải quyết vấn đề này.
+If v1 had state `reviewApplication` and v2 renamed it to `reviewAndConsent`, an old execution still pointing to v1's state may fail to restore under the new definition. Keeping model files intact does not resolve this.
 
-### 3.2. Cùng tên state vẫn có thể khác ý nghĩa
+### 3.2. Identical State Names Can Still Differ in Meaning
 
-Giả sử cả hai bản đều có state `reviewApplication`, nhưng:
+Suppose both versions define a `reviewApplication` state, yet:
 
 ```text
-v1: người dùng đã nhập tên và địa chỉ.
-v2: trước bước này phải có email liên hệ đã xác minh.
+v1: user entered name and address.
+v2: a verified contact email is required prior to this step.
 ```
 
-Khôi phục snapshot v1 trực tiếp vào state cùng tên của v2 có thể bỏ qua yêu cầu mới. Đây là lỗi hợp đồng nghiệp vụ dù không có exception kỹ thuật.
+Restoring a v1 snapshot directly into v2's identically named state could bypass the new requirement. That is a business-contract bug even with zero technical exceptions.
 
-Cần kiểm tra thêm event, transition, validator, input/output của subflow, giá trị model và các quyền được đánh giá ở những bước liên quan. Không coi việc giữ nguyên state ID là đủ để bảo đảm tương thích.
+Also inspect events, transitions, validators, subflow inputs/outputs, model values, and permissions checked at related steps. Never treat keeping identical state IDs as sufficient proof of compatibility.
 
-### 3.3. Tương thích Java serialization chỉ là một lớp
+### 3.3. Java Serialization Compatibility Is Only One Layer
 
-Theo đặc tả Java serialization, thêm field có thể được xử lý bằng giá trị mặc định khi đọc stream cũ; đổi kiểu field không được tự động chuyển đổi tùy ý. Xem [Java 17: Versioning of Serializable Objects](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/version.html).
+Per the Java serialization specification, added fields may receive default values when reading an older stream; changing a field's type is not arbitrarily converted automatically. See [Java 17: Versioning of Serializable Objects](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/version.html).
 
-Ví dụ một field email mới có thể là `null` khi đọc dữ liệu cũ. Việc đặt initializer trong mã nguồn không phải bằng chứng rằng dữ liệu v1 sau deserialize sẽ có đúng giá trị nghiệp vụ mới. Một `serialVersionUID` không đổi cũng không tự tạo email, chấp nhận điều khoản hoặc cập nhật ý nghĩa của state.
+For example, a new email field may deserialize as `null` from old data. Adding a field initializer in source code does not guarantee deserialized v1 data holds the new business value. Keeping an unchanged `serialVersionUID` also does not fabricate an email, accept terms, or update state semantics.
 
-| Thay đổi | Rủi ro cần kiểm tra |
+| Change | Risk to Verify |
 |---|---|
-| Thêm field bắt buộc | Snapshot cũ không có giá trị |
-| Đổi tên/package class | Không tìm được class cũ hoặc không còn dạng dữ liệu tương ứng |
-| Đổi kiểu dữ liệu | Stream cũ không khớp định nghĩa mới |
-| Xóa state hoặc subflow ID | Execution cũ không tìm được điểm tiếp tục |
-| Đổi validator | Snapshot cũ có thể chưa đáp ứng invariant mới |
-| Đổi action/service | Event cũ có thể gây tác dụng phụ khác |
-| Đổi Faces/component library | ViewState hoặc component tree cũ có thể không dùng được |
-| Đổi serializer/session store | Phiên cũ có thể không đọc được ngay ở lớp session |
+| Added required field | Old snapshot lacks a value |
+| Renamed/repackaged class | Old class missing or data structure mismatch |
+| Changed field type | Old stream mismatches new definition |
+| Removed state or subflow ID | Old execution cannot find resume target |
+| Changed validator | Old snapshot may violate new invariants |
+| Changed action/service | Old events may trigger different side effects |
+| Changed Faces/component library | Old ViewState or component tree may be unusable |
+| Changed serializer/session store | Old sessions may fail to read at the session layer |
 
-Không giữ nguyên UID bằng mọi giá chỉ để bỏ qua lỗi không tương thích. Cần chứng minh cả dạng dữ liệu lẫn ý nghĩa hành vi.
+Do not preserve a `serialVersionUID` at all costs just to silence incompatibility errors. Both data shape and behavioral semantics must be proven.
 
-## 4. Kiểm kê trước khi chọn chiến lược
+## 4. Inventory Before Choosing a Strategy
 
-Với từng nhóm flow quan trọng, lập bảng:
+For each major flow group, prepare a record:
 
 ```text
-Flow nghiệp vụ: application
-Bản ứng dụng tạo execution: v1
-Các checkpoint tồn tại: enterDetails, reviewApplication, verify-address
-Nơi lưu: session/repository của môi trường hiện tại
-Dữ liệu model: class và schema version liên quan
-Tác vụ không được lặp: confirmApplication
-Snapshot lịch sử: có sử dụng cho browser back
-Thời gian hành trình: có thể dài hơn một request nhiều lần
-Bản nâng cấp: thêm bước contactDetails và thay model
-Chiến lược dự kiến: duy trì v1 cho execution cũ; v2 cho hành trình mới
+Business flow: application
+App version creating executions: v1
+Existing checkpoints: enterDetails, reviewApplication, verify-address
+Storage location: current environment's session/repository
+Model data: involved classes and schema version
+Non-repeatable operation: confirmApplication
+Historical snapshots: used for browser back
+Journey duration: may span far longer than one request
+Upgrade change: adds contactDetails step and updates model
+Planned strategy: retain v1 for old executions; v2 for new journeys
 ```
 
-Đây là mẫu kiểm kê, không phải cấu hình tự động của framework. Có thể thu thập bằng metrics/log metadata và cấu hình deployment; không cần deserialize mọi session production chỉ để đếm flow.
+This is an inventory template, not automatic framework configuration. Gather counts via metrics/log metadata and deployment configs; you do not need to deserialize every production session just to count flows.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Có bao nhiêu execution đang hoạt động theo phiên bản và flow?
-- Có người dùng đang pause trong subflow không?
-- Có thay đổi package `javax`/`jakarta`, framework hoặc implementation Faces không?
-- Snapshot có chứa model, proxy hoặc đối tượng của thư viện bên thứ ba không?
-- Cần rollback về runtime cũ sau khi runtime mới đã ghi lại session không?
-- Draft có được lưu bền vững đủ để bắt đầu một flow mới hay chỉ còn trong session?
-- Thời hạn duy trì v1 và chính sách khi quá hạn là gì?
+- How many active executions exist by version and flow?
+- Are users currently paused inside subflows?
+- Did `javax`/`jakarta` packages, frameworks, or Faces implementations change?
+- Do snapshots contain models, proxies, or third-party library objects?
+- Will rolling back to the old runtime after the new runtime wrote to a session be required?
+- Are durable drafts persisted enough to launch a fresh flow, or do they exist only in session?
+- What is the v1 retention deadline and expiration policy?
 
-Session timeout theo thời gian không hoạt động không bảo đảm cụm v1 sẽ tự hết người dùng trong một thời hạn cố định: mỗi lần tương tác có thể kéo dài phiên. Nếu cần một hạn chót tuyệt đối cho hội thoại cũ, phải thiết kế cơ chế và thông báo tương ứng.
+Inactivity-based session timeouts do not guarantee a v1 cluster drains users within a fixed deadline: every interaction resets the timer. If a hard cutoff is needed for legacy conversations, build explicit enforcement and messaging.
 
-## 5. Bốn chiến lược xử lý
+## 5. Four Handling Strategies
 
-| Chiến lược | Thích hợp khi | Điều phải chứng minh |
+| Strategy | Best When | What Must Be Proven |
 |---|---|---|
-| Tiếp tục snapshot cũ trên v2 | Thay đổi được kiểm soát và có tương thích đã thử nghiệm | Đọc, resume, ghi mới và rollback theo phạm vi |
-| Duy trì runtime v1 cho execution cũ | Không muốn hoặc không thể bảo đảm tương thích trực tiếp | Routing, năng lực vận hành v1 và tiêu chí ngừng |
-| Chuyển draft sang flow mới | Có dữ liệu nghiệp vụ chuẩn hóa và quy tắc chuyển rõ | Không bỏ bước mới, không tạo trùng, không mất dữ liệu |
-| Kết thúc có kiểm soát | Hành trình có thể làm lại hoặc không có đường chuyển an toàn | Thông báo, lưu draft nếu có và giới hạn ảnh hưởng |
+| Resume old snapshots on v2 | Changes are controlled and compatibility is tested | Reading, resuming, subsequent writes, and scoped rollback |
+| Keep v1 runtime for old executions | Cannot or choose not to guarantee direct compatibility | Routing, v1 operational capacity, and retirement criteria |
+| Migrate drafts to a new flow | Normalized business data and clear migration rules exist | No skipped new steps, no duplicates, no lost data |
+| Controlled termination | Journey can restart safely or has no safe migration path | Clear messaging, saving drafts if available, bounded blast radius |
 
-Có thể chọn chiến lược khác nhau cho từng flow. Một bước tìm kiếm ngắn và một hành trình xác nhận hồ sơ dài không nhất thiết cần cùng chính sách.
+Different flows can use different strategies. A short search flow and a long application-submission journey do not require the same policy.
 
-Không chọn chiến lược dựa vào việc bản build mới khởi động thành công. Cần dựa vào trạng thái đang tồn tại và cam kết đối với người dùng.
+Never pick a strategy simply because the new build starts cleanly. Base it on live state and user commitments.
 
-## 6. Tiếp tục execution cũ trên phiên bản mới
+## 6. Resuming Old Executions on the New Version
 
-### 6.1. Hợp đồng cần kiểm thử theo cả chiều đọc và ghi
+### 6.1. Test the Contract in Both Read and Write Directions
 
-Phép thử tối thiểu:
+Minimum test sequence:
 
 ```text
-1. Chạy v1, bắt đầu flow và pause tại checkpoint đại diện.
-2. Lưu session/snapshot qua cơ chế thật.
-3. Chạy v2 trong tiến trình độc lập và gửi request resume bằng phiên hiện có.
-4. Xác nhận cùng cuộc hội thoại, dữ liệu và state hợp lệ.
-5. Thực hiện một event để v2 ghi checkpoint mới.
-6. Nếu kế hoạch có rollback, cho v1 đọc trạng thái vừa được v2 ghi.
+1. Run v1, start the flow, and pause at a representative checkpoint.
+2. Persist session/snapshot through the real storage mechanism.
+3. Start v2 in an isolated process and send a resume request using the existing session.
+4. Verify the same conversation, data, and valid state.
+5. Trigger an event so v2 writes a new checkpoint.
+6. If rollback is planned, have v1 read the state just written by v2.
 ```
 
-Bước 5–6 thường phát hiện vấn đề bị bỏ sót: v2 đọc được v1, nhưng sau một lần tương tác v2 ghi dạng mới mà v1 không còn đọc được. “Tương thích ngược” và “quay lại bản cũ sau khi đã ghi” phải được kiểm tra thành hai yêu cầu cụ thể.
+Steps 5–6 frequently catch missed bugs: v2 can read v1, yet after one interaction v2 writes a new format that v1 can no longer read. "Backward compatibility" and "reverting to old code after writes" must be tested as two distinct requirements.
 
-Một runtime cũ cũng có thể đọc rồi ghi lại dữ liệu mà bỏ mất field mới nó không hiểu. Vì vậy, kiểm tra round-trip cần đối chiếu dữ liệu quan trọng sau chuỗi v1 → v2 → v1 → v2, nếu chuỗi đó nằm trong mô hình triển khai.
+An older runtime might also read and rewrite data while silently dropping new fields it does not understand. Therefore, round-trip testing should inspect critical fields across `v1 → v2 → v1 → v2` if that sequence exists in your deployment model.
 
-### 6.2. Bao phủ snapshot lịch sử
+### 6.2. Cover Historical Snapshots
 
-Đừng chỉ kiểm tra snapshot mới nhất. Người dùng có thể dùng Back, tab đã mở từ trước hoặc gửi form từ một checkpoint cũ hơn.
+Do not test only the latest snapshot. Users may hit Back, use an older open tab, or submit a form from an earlier checkpoint.
 
-`DefaultFlowExecutionRepository` quản lý các snapshot của execution và hỗ trợ vô hiệu hóa execution khi hoàn tất. Xem [Javadoc DefaultFlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
+`DefaultFlowExecutionRepository` manages execution snapshots and invalidates executions upon completion. See [DefaultFlowExecutionRepository Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.html).
 
-Với bản nâng cấp, cần xác định:
+For an upgrade, determine:
 
-- Snapshot lịch sử còn được phép tiếp tục theo định nghĩa cũ hay mới?
-- Một bước mới bắt buộc có thể bị bỏ qua khi trở về snapshot cũ không?
-- Sau khi execution kết thúc, key cũ có được xử lý như kết quả hết hiệu lực không?
-- Có cơ chế nào vô tình đưa snapshot đã kết thúc trở lại sau khi phục hồi từ bản sao không?
+- Should historical snapshots resume under the old or new definition?
+- Could a newly mandatory step be skipped by returning to an old snapshot?
+- Once an execution completes, are stale keys rejected as expired?
+- Could any backup restoration accidentally resurrect a completed snapshot?
 
-Không chỉnh byte snapshot hoặc thay chuỗi state ID trong dữ liệu opaque. Nếu phải chuyển trạng thái, hãy xây dựng cơ chế chuyển có hợp đồng và kiểm thử riêng.
+Never patch snapshot bytes or rewrite state ID strings inside opaque serialized blobs. If state migration is required, build an explicit, contracted migration mechanism and test it separately.
 
-## 7. Duy trì v1 và v2 song song
+## 7. Running v1 and v2 Side by Side
 
-### 7.1. Phân biệt khởi tạo với resume
+### 7.1. Distinguish Initialization From Resumption
 
 ```mermaid
 flowchart TD
-    A[Request vào ứng dụng] --> B{Bắt đầu flow mới hay resume?}
-    B -->|Flow mới| C[Chính sách nhận hành trình mới]
-    C --> D[Runtime hoặc định nghĩa v2]
-    B -->|Resume| E[Tra cứu phiên bản sở hữu hội thoại]
-    E -->|v1 còn được phục vụ| F[Runtime hoặc định nghĩa v1]
+    A[Incoming request] --> B{New flow or resume?}
+    B -->|New flow| C[New-journey routing policy]
+    C --> D[v2 runtime or definition]
+    B -->|Resume| E[Look up conversation-owning version]
+    E -->|v1 still served| F[v1 runtime or definition]
     E -->|v2| D
-    E -->|Không còn hợp lệ| G[Đường phục hồi đã quy định]
+    E -->|No longer valid| G[Defined recovery path]
 ```
 
-Thông tin định tuyến phải có sẵn **trước** khi đi vào lớp cần deserialize dữ liệu không tương thích. Đặt `applicationVersion` bên trong một object session mà v2 không thể đọc sẽ không giúp router chọn runtime đúng.
+Routing metadata must be readable **before** entering a layer that deserializes incompatible data. Storing `applicationVersion` inside a session object that v2 fails to deserialize will not help a router pick the right runtime.
 
-Metadata định tuyến có thể thuộc tầng gateway hoặc một kho ánh xạ do hệ thống quản lý. Không tin một tham số `version=v1` do client tự gửi như bằng chứng quyền truy cập, và không suy phiên bản bằng cách tự cắt execution key.
+Routing metadata can live at the gateway tier or in a system-managed mapping store. Never trust a client-supplied `version=v1` parameter as proof of access, and never infer versions by slicing execution keys.
 
-### 7.2. Có thể phân phiên bản flow trong cùng runtime khi nào?
+### 7.2. When Can Flows Be Versioned Within the Same Runtime?
 
-Nếu hai định nghĩa và model có thể cùng tồn tại trong một runtime tương thích, có thể đăng ký hai flow ID riêng:
+If two definitions and models can coexist in a single compatible runtime, you can register two distinct flow IDs:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -188,41 +188,41 @@ Nếu hai định nghĩa và model có thể cùng tồn tại trong một runti
 </webflow:flow-registry>
 ```
 
-Đoạn này giả định namespace `webflow` và builder services đã được khai báo trong cấu hình ứng dụng. Đăng ký hai ID không tự tạo chính sách chọn phiên bản, định tuyến request hoặc chuyển execution cũ.
+This snippet assumes the `webflow` namespace and builder services are configured in the app. Registering two IDs does not automatically establish version selection, request routing, or old-execution migration.
 
-Những điều cần giữ nhất quán gồm ID root flow, ID subflow, bean phụ thuộc, view/template và hợp đồng input/output. Nếu flow v1 vẫn gọi một subflow chung đã bị thay bằng logic v2 không tương thích, việc giữ file root v1 chưa đủ.
+Items to keep consistent include root flow IDs, subflow IDs, supporting beans, views/templates, and input/output contracts. If flow v1 still invokes a shared subflow already rewritten with incompatible v2 logic, keeping a separate v1 root file is insufficient.
 
-### 7.3. Khi cần tách runtime và session
+### 7.3. When Runtime and Session Isolation Are Required
 
-Hai phiên bản class không tương thích có cùng tên đầy đủ không tự cùng tồn tại trong một classloader chỉ vì flow ID khác nhau. Nâng cấp lớn của framework hoặc Faces có thể cần hai nhóm tiến trình độc lập.
+Two incompatible classes sharing the same fully qualified name cannot coexist in one classloader simply because flow IDs differ. Major framework or Faces upgrades often require two independent process pools.
 
-Ngay cả khi dữ liệu flow được tách vào hai attribute, một session repository có thể deserialize các attribute không tương thích trước khi handler chọn flow. Do đó, cần kiểm tra cả mức cô lập session/runtime, không chỉ registry.
+Even when flow data sits in separate attributes, a session repository may deserialize incompatible attributes before the handler selects a flow. Therefore, verify session/runtime isolation, not just the registry.
 
-Với một người dùng mở nhiều tab, hai tab có thể dùng chung cookie. Nếu một tab gắn v1 và một tab cần v2, phải có chính sách rõ: định tuyến theo cohort phiên, dùng một runtime hiểu cả hai, hoặc tạo phiên/phạm vi cookie tách biệt theo thiết kế. Đổi một cookie chung qua lại giữa các tab có thể làm tab còn lại mất đường resume.
+When one user opens multiple tabs, both tabs typically share one cookie. If one tab holds v1 and another needs v2, define an explicit policy: route by session cohort, use a runtime understanding both, or isolate sessions/cookie scopes by design. Flipping a shared cookie back and forth between tabs can break resumption in the other tab.
 
-Không mặc định mọi phiên cũ vừa được giữ ở v1 vừa có thể bắt đầu v2 trên cùng cookie mà không có cơ chế hỗ trợ. Chính sách nhận flow mới cần xét trường hợp này.
+Never assume every old session can stay on v1 while also starting v2 flows under the same cookie without supporting infrastructure. New-flow admission policies must account for this case.
 
-### 7.4. Namespace và khóa conversation
+### 7.4. Namespaces and Conversation Keys
 
-Session namespace, session key của conversation manager, flow ID và deployment cohort là các khái niệm khác nhau. Tách một lớp không tự tách các lớp còn lại.
+Session namespaces, conversation manager session keys, flow IDs, and deployment cohorts are distinct concepts. Isolating one layer does not automatically isolate the others.
 
-Nếu dùng Spring Session Redis, serializer và namespace là cấu hình của lớp session; xem [Spring Session 3.2: Redis Configurations](https://docs.spring.io/spring-session/reference/3.2/configuration/redis.html). Đổi namespace có thể giúp cô lập dữ liệu nhưng cũng làm phiên hiện tại không còn được tìm thấy ở runtime khác nếu routing chưa tương ứng.
+If using Spring Session Redis, serializers and namespaces live at the session layer; see [Spring Session 3.2: Redis Configurations](https://docs.spring.io/spring-session/reference/3.2/configuration/redis.html). Changing namespaces isolates data, yet also hides active sessions from another runtime unless routing aligns.
 
-Nếu chủ động dùng nhiều `SessionBindingConversationManager` trong cùng ứng dụng, cấu hình `sessionKey` riêng cần được nối thật vào repository/executor tương ứng. Tạo thêm bean manager mà executor không dùng không làm thay đổi nơi lưu dữ liệu.
+When intentionally running multiple `SessionBindingConversationManager` instances in one application, wire distinct `sessionKey` values into the matching repository/executor. Creating an extra manager bean unused by the executor does not alter storage locations.
 
-## 8. Chuyển draft sang flow mới
+## 8. Migrating Drafts Into a New Flow
 
-### 8.1. Đây là chuyển nghiệp vụ, không phải sửa snapshot tại chỗ
+### 8.1. This Is a Business Migration, Not In-Place Snapshot Editing
 
-Nếu không muốn giữ cấu trúc execution v1, có thể trích dữ liệu nghiệp vụ đã chuẩn hóa và bắt đầu execution v2. Người dùng tiếp tục công việc bằng một flow mới, có thể phải bổ sung những thông tin mới bắt buộc.
+If you prefer not to keep v1 execution structures, extract normalized business data and start a v2 execution. The user resumes work in a fresh flow and may supply newly required fields.
 
-Nguồn dữ liệu có thể là draft trong database hoặc dữ liệu được runtime v1 xuất qua một đường chuyển có kiểm soát. Runtime v2 không nên tự thử đọc object graph v1 bằng một cơ chế không tương thích rồi bỏ qua lỗi.
+The data source can be a database draft or data exported by the v1 runtime through a controlled transition endpoint. The v2 runtime should not attempt to deserialize an incompatible v1 object graph and swallow errors.
 
-Cần kiểm tra quyền sở hữu draft, trạng thái hiện tại và version ở dịch vụ. Một `draftId` hợp lệ về cú pháp không chứng minh người dùng được quyền tiếp tục draft đó.
+Verify draft ownership, current business state, and revision in the service layer. A syntactically valid `draftId` does not prove the user is authorized to resume that draft.
 
-### 8.2. Ví dụ chuyển dữ liệu tường minh
+### 8.2. Explicit Data Migration Example
 
-Ví dụ Java 17 sau chỉ lập kế hoạch từ dữ liệu nghiệp vụ. Các record là DTO trao đổi do ví dụ định nghĩa, không phải dạng serialized snapshot của Web Flow.
+The Java 17 example below plans only from business data. Records are exchange DTOs defined by the example, not Web Flow's serialized snapshots.
 
 ```java
 package example.upgrade;
@@ -267,205 +267,205 @@ public final class DraftUpgradePlanner {
 }
 ```
 
-V1 chưa có email, nên kế hoạch yêu cầu bước `contactDetails`. Không tự gán một email giả hoặc đánh dấu người dùng đã hoàn thành bước mới chỉ để đưa họ thẳng tới xác nhận.
+V1 lacked an email, so the plan directs to `contactDetails`. Never invent a fake email or mark the new step complete just to push the user straight to confirmation.
 
-`requiredStep` là giá trị nội bộ do planner kiểm soát. Khi bắt đầu flow v2, flow nên nhận input nghiệp vụ đã được kiểm tra rồi tự điều phối tới bước hợp lệ; không cho request tùy ý chỉ định state để vượt qua validation.
+`requiredStep` is an internal value controlled by the planner. When launching the v2 flow, the flow should accept validated business input and route itself to the valid step—never let requests arbitrarily specify a target state to bypass validation.
 
-Planner chưa thực hiện authorization, lưu database, chống chuyển lặp hay khởi tạo execution. Những trách nhiệm đó thuộc dịch vụ điều phối chuyển đổi, cần được triển khai và kiểm thử riêng.
+The planner does not yet handle authorization, database persistence, duplicate-migration guards, or execution startup. Those belong to the migration orchestration service, which must be implemented and tested separately.
 
-### 8.3. Chuyển đổi phải chịu được retry
+### 8.3. Migration Must Be Retry-Safe
 
-Một lần chuyển có thể đi qua hai kho: database và session/repository. Không mặc định có transaction nguyên tử bao trùm cả hai.
+A migration may span two stores: database and session/repository. Do not assume an atomic transaction covers both.
 
-Mô hình xử lý có thể gồm:
+A resilient workflow may include:
 
 ```text
-1. Kiểm tra người dùng, source draft, revision và trạng thái nghiệp vụ.
-2. Ghi nhận yêu cầu chuyển theo khóa ổn định, ví dụ source draft + target schema.
-3. Chuẩn hóa dữ liệu và lưu draft đích hoặc kế hoạch chuyển.
-4. Khởi tạo execution v2 với dữ liệu đã kiểm tra.
-5. Ghi nhận execution đích đã được công bố cho người dùng.
-6. Đóng đường tiếp tục v1 theo chính sách và dọn dữ liệu đúng phạm vi.
+1. Verify user, source draft, revision, and business state.
+2. Record the migration request under a stable key, e.g., source draft + target schema.
+3. Normalize data and persist the target draft or migration plan.
+4. Initialize the v2 execution with validated data.
+5. Record that the target execution was handed back to the user.
+6. Close v1 continuation per policy and clean up scoped data.
 ```
 
-Đây là mô hình nghiệp vụ tham khảo, không phải trình tự API có sẵn của Web Flow. Nếu lỗi xảy ra giữa các bước, lần thử lại cần tìm được kết quả đã tạo thay vì tạo thêm draft hoặc execution có tác dụng phụ trùng.
+This is an illustrative business workflow, not a built-in Web Flow API sequence. If a failure occurs mid-way, a retry must locate the already-created result rather than spawning duplicate drafts or executions with repeated side effects.
 
-Cần kiểm thử những điểm lỗi: lưu draft đích xong nhưng chưa tạo execution; execution đã tạo nhưng response bị mất; tab cũ gửi confirm trong lúc chuyển; tiến trình cleanup chết trước khi kết thúc. Với nhiều kho, dùng trạng thái chuyển và quy tắc bù/tiếp tục phù hợp thay vì giả định mọi thứ cùng rollback.
+Test failure points: target draft saved before execution created; execution created but response lost; old tab submits confirm mid-migration; cleanup job dies before completion. Across multiple stores, use transition states and compensation/continuation rules instead of assuming everything rolls back together.
 
-Không xóa nguồn ngay khi vừa tạo object đích trong bộ nhớ. Cũng không để cả hai execution tiếp tục thực hiện cùng thao tác cuối mà thiếu quy tắc chủ sở hữu và chống trùng tại tầng nghiệp vụ.
+Never delete the source as soon as the target object exists in memory. Nor should both executions remain free to execute the final action without ownership and idempotency guards at the business layer.
 
-## 9. Kết thúc có kiểm soát và thu hồi trạng thái
+## 9. Controlled Termination and State Cleanup
 
-Nếu không có đường duy trì hay chuyển an toàn, có thể buộc một nhóm hành trình bắt đầu lại theo chính sách đã chấp nhận. Cần thông báo rõ công việc nào được giữ, công việc nào phải nhập lại và đường tiếp tục là gì.
+If no safe retention or migration path exists, you may require a cohort of journeys to restart under an approved policy. Clearly communicate what work was saved, what must be re-entered, and how to continue.
 
-Phân biệt phạm vi thu hồi:
+Distinguish cleanup scopes:
 
-| Phạm vi | Ảnh hưởng có thể có |
+| Scope | Potential Impact |
 |---|---|
-| Một execution | Một hành trình không còn tiếp tục được |
-| Toàn bộ snapshot của execution | Mất lịch sử quay lại của hành trình đó |
-| Conversation container của một executor | Có thể ảnh hưởng nhiều hành trình trong cùng session |
-| HTTP session | Có thể mất đăng nhập và toàn bộ thuộc tính phiên |
-| Namespace/kho chung | Có thể ảnh hưởng nhiều người dùng hoặc ứng dụng |
+| Single execution | One journey can no longer resume |
+| All snapshots of an execution | Loses back-button history for that journey |
+| Conversation container of an executor | May affect multiple journeys in the same session |
+| HTTP session | May log the user out and drop all session attributes |
+| Shared namespace/store | May impact multiple users or applications |
 
-Dọn trạng thái phải thông qua cơ chế hiểu repository, chủ sở hữu và khóa tương ứng. Không xóa tùy ý một vài key backend rồi giả định mọi node đã nhận ra execution không còn hợp lệ.
+Cleanup must operate through mechanisms aware of the repository, owner, and matching keys. Never delete arbitrary backend keys and assume all nodes immediately treat the execution as invalid.
 
-Một request v1 đang xử lý có thể ghi lại trạng thái sau khi cleanup chạy. Vì vậy, trước hoặc trong thu hồi cần có cơ chế chặn writer cũ và kiểm soát cạnh tranh. Chỉ có job xóa mà không có quy tắc từ chối request cũ có thể làm trạng thái bị xuất hiện lại.
+An in-flight v1 request may rewrite state after cleanup runs. Therefore, block old writers and guard against races before or during cleanup. Running a purge job without rules rejecting old requests can resurrect stale state.
 
-Không phục hồi snapshot đã hoàn tất từ bản sao để “giúp người dùng tiếp tục” nếu tác vụ nghiệp vụ đã commit. Phải đối chiếu trạng thái nghiệp vụ và operation ID, rồi đưa tới kết quả hoàn tất hoặc đường xử lý phù hợp.
+Never restore a completed snapshot from a backup to "help the user continue" if the business operation already committed. Check business status and operation IDs, then route to the completion view or proper resolution path.
 
-## 10. Kiểm thử bằng dữ liệu thực sự do v1 tạo
+## 10. Testing With Data Actually Created by v1
 
-### 10.1. Không thay snapshot cũ bằng object mới mang tên cũ
+### 10.1. Do Not Substitute Old Snapshots With New Objects Carrying Old Names
 
-Bộ fixture tương thích cần được tạo bởi runtime v1 với cấu hình đại diện: model thực tế, subflow, serializer, session/repository và view technology đang dùng. Một object được tạo bằng class v2 rồi gán `schemaVersion = 1` chưa đại diện cho serialized state v1.
+Compatibility fixtures must be generated by the real v1 runtime with representative configuration: actual models, subflows, serializers, session/repository stores, and view technologies. Creating an object with a v2 class and setting `schemaVersion = 1` does not represent v1 serialized state.
 
-Chạy v1 và v2 trong các tiến trình riêng để tránh việc cùng classloader hoặc bean cache che lỗi. Dữ liệu dùng trong kiểm thử phải là dữ liệu thử đã kiểm soát, không phải bản sao production tùy ý chứa thông tin người dùng.
+Run v1 and v2 in separate processes so shared classloaders or bean caches do not mask issues. Test data must be controlled synthetic fixtures, not arbitrary production dumps containing user PII.
 
-### 10.2. Ma trận cần bao phủ
+### 10.2. Matrix to Cover
 
-| Điểm tồn tại trước nâng cấp | Thao tác sau nâng cấp | Điều phải khẳng định |
+| Pre-Upgrade State | Post-Upgrade Action | What Must Be Confirmed |
 |---|---|---|
-| Đang nhập form v1 | Submit bằng trang cũ | Binding, validation và routing theo chính sách |
-| Đang review v1 | Confirm | Không bỏ yêu cầu mới hoặc chạy nhầm action |
-| Đang pause trong subflow v1 | Hoàn tất flow con | Stack, outcome và output mapping đúng |
-| Snapshot lịch sử v1 | Back hoặc submit từ tab cũ | Tiếp tục đúng hoặc từ chối theo chính sách |
-| Execution v2 đã ghi mới | Rollback runtime | Đọc/ghi được hoặc được định tuyến tách rõ |
-| Draft đã chuyển sang v2 | Lặp yêu cầu chuyển | Không tạo draft/tác vụ trùng |
-| Execution cũ đã hết hiệu lực | Gửi lại key cũ | Không phục hồi nhầm hoặc khởi tạo âm thầm |
-| Cùng session có hai flow | Thu hồi một flow | Không làm mất hành trình còn lại ngoài phạm vi |
-| Faces/Ajax nếu có | Postback sau nâng cấp | ViewState và giao thức phản hồi được xử lý đúng |
-| Hai runtime cùng xử lý | Cập nhật hoặc confirm đồng thời | Không ghi đè trạng thái hay tạo trùng nghiệp vụ |
+| Entering v1 form | Submit from old page | Binding, validation, and routing follow policy |
+| Reviewing in v1 | Confirm | Does not skip new requirements or run wrong actions |
+| Paused in v1 subflow | Complete child flow | Stack, outcomes, and output mappings remain accurate |
+| Historical v1 snapshot | Back or submit from old tab | Resumes accurately or rejects per policy |
+| New write by v2 execution | Runtime rollback | Readable/writable or cleanly routed separately |
+| Draft migrated to v2 | Repeat migration request | No duplicate draft or side effects |
+| Expired old execution | Resubmit old key | No accidental restoration or silent restart |
+| Two flows in same session | Clean up one flow | Remaining unrelated journey stays intact |
+| Faces/Ajax if used | Post-upgrade postback | ViewState and response protocol handled properly |
+| Both runtimes active | Concurrent updates or confirms | No overwritten state or duplicate business writes |
 
-Nếu chiến lược là giữ v1, test phải chứng minh request resume vẫn tới v1. Nếu chiến lược là migrate draft, test phải chứng minh đã tạo execution mới và người dùng được đưa tới bước bắt buộc phù hợp. Không dùng cùng nhãn “restore thành công” cho mọi kết quả.
+If the strategy is keeping v1, tests must prove resume requests still hit v1. If the strategy is draft migration, tests must prove a new execution is created and the user lands on the required step. Never apply a blanket "restore succeeded" label to every outcome.
 
-### 10.3. Ví dụ đặc tả cho trường hợp thêm trường bắt buộc
+### 10.3. Example Specification for Adding a Required Field
 
 ```text
 Given:
-  V1 đã lưu draft D, revision 7, đang ở reviewApplication.
-  Snapshot không có contactEmail.
-  V2 yêu cầu email trước xác nhận.
+  V1 saved draft D, revision 7, currently at reviewApplication.
+  Snapshot lacks contactEmail.
+  V2 requires email before confirmation.
 When:
-  Người dùng tiếp tục theo chiến lược chuyển draft.
+  User continues via the draft migration strategy.
 Then:
-  Draft D vẫn được gắn đúng người dùng.
-  Dữ liệu title và source revision được bảo toàn.
-  Flow v2 yêu cầu nhập contactEmail.
-  Không gọi confirmApplication trước khi hoàn tất bước bắt buộc.
+  Draft D remains bound to the rightful user.
+  Title and source revision data are preserved.
+  Flow v2 prompts for contactEmail.
+  confirmApplication is never invoked before the required step completes.
 When:
-  Người dùng gửi lại yêu cầu chuyển do mất phản hồi.
+  User retries the migration request after a dropped response.
 Then:
-  Kết quả chuyển được nhận diện theo khóa ổn định.
-  Không tạo thêm một hồ sơ nghiệp vụ khác.
+  The prior migration outcome is returned via stable idempotency key.
+  No duplicate business record is created.
 ```
 
-## 11. Tránh ghi đè session khi hai phiên bản cùng chạy
+## 11. Preventing Session Overwrites While Two Versions Run Together
 
-Một session dùng chung không tự giải quyết xung đột cập nhật. Hai request có thể đọc hai bản trạng thái rồi ghi lại theo thứ tự khác dự kiến.
+A shared session does not automatically resolve concurrent update conflicts. Two requests can read two snapshots of state and overwrite one another out of order.
 
-Cần kiểm tra cơ chế theo dõi thay đổi attribute, thời điểm flush và mức hạt của dữ liệu được ghi. Tài liệu Spring Session mô tả việc lưu delta để giảm rủi ro ghi đè khi request đồng thời; xem [Spring Session: Customizing SessionRepository](https://docs.spring.io/spring-session/reference/api.html).
+Inspect attribute change tracking, flush timing, and serialization granularity. Spring Session docs describe delta updates to lower concurrent overwrite risks; see [Spring Session: Customizing SessionRepository](https://docs.spring.io/spring-session/reference/api.html).
 
-Nếu nhiều execution nằm bên trong cùng một session attribute chứa conversation container, thay đổi ở mức thuộc tính ngoài chưa chắc tách biệt được mọi thay đổi bên trong. Phải thử đúng object graph và integration đang dùng.
+If multiple executions reside inside a single session attribute holding a conversation container, outer-attribute tracking may not isolate inner mutations. Test against your actual object graph and integration.
 
-Không đổi chế độ lưu mọi thuộc tính như một cách chữa chung. `SaveMode.ALWAYS` có thể tăng nguy cơ ghi đè giữa request đồng thời; xem [Javadoc SaveMode](https://docs.spring.io/spring-session/reference/3.5/api/java/org/springframework/session/SaveMode.html). Tài liệu này được dùng để đối chiếu ngữ nghĩa enum; cấu hình cụ thể vẫn phải khớp phiên bản thư viện đang triển khai.
+Never switch to saving every attribute unconditionally as a blanket fix. `SaveMode.ALWAYS` can increase concurrent overwrite risks; see [SaveMode Javadoc](https://docs.spring.io/spring-session/reference/3.5/api/java/org/springframework/session/SaveMode.html). This reference clarifies enum semantics; exact configuration must match your deployed library version.
 
-Khóa trong một JVM cũng không mặc nhiên bảo vệ hai nhóm runtime. Với thao tác cuối cùng, kiểm tra ràng buộc version hoặc operation ID ở tầng dữ liệu/dịch vụ ngoài việc khóa flow.
+In-JVM locks also do not protect across two runtime pools. For final operations, enforce version checks or operation IDs at the data/service layer in addition to flow locks.
 
-## 12. Rollback là một luồng vận hành riêng
+## 12. Rollback Is a Dedicated Operational Path
 
-Một kế hoạch rollback cần trả lời:
+A rollback plan must answer:
 
-- V1 có đọc được session do v2 đã ghi không?
-- Snapshot của flow v2 sẽ tiếp tục ở đâu sau rollback?
-- Database hoặc draft đã chuyển schema có còn dùng được với v1 không?
-- Writer v2 còn đang xử lý request sẽ được ngăn hoặc hoàn tất thế nào?
-- Người dùng ở bước mới của v2 sẽ được hướng dẫn ra sao?
-- Những tác vụ đã commit được nhận diện bằng khóa nào để không phát lại?
+- Can v1 read sessions already written by v2?
+- Where do v2 flow snapshots resume after a rollback?
+- Do databases or drafts with updated schemas still work with v1?
+- How are in-flight v2 writers drained or blocked?
+- How are users currently on new v2 steps guided?
+- Which keys identify committed operations so they never replay?
 
-Đổi image về v1 không hoàn tác session store hoặc database. Phục hồi bản sao session cũ một cách độc lập có thể đưa người dùng về trước một tác vụ đã commit, tạo nguy cơ gửi lại.
+Rolling back an image to v1 does not revert the session store or database. Independently restoring an old session backup can rewind a user behind an already-committed action, risking duplicate submissions.
 
-Nếu v2 đã tạo trạng thái không tương thích v1, một phương án rollback có thể chỉ ngừng nhận flow v2 mới, vẫn giữ một nhóm v2 để hoàn tất execution đã tồn tại, đồng thời chuyển phần lưu lượng phù hợp về v1. Đây là lựa chọn kiến trúc cần chuẩn bị, không phải khả năng tự có khi đổi phiên bản deployment.
+If v2 already wrote state incompatible with v1, one rollback option is halting new v2 flows while retaining a small v2 pool to finish existing executions, routing eligible traffic back to v1. This is an architectural option requiring preparation, not something that happens automatically on image revert.
 
-Kiểm thử rollback sau ít nhất một lần v2 thực sự ghi snapshot/session. Rollback ngay sau startup nhưng trước mọi request người dùng chỉ kiểm tra một trường hợp hẹp.
+Test rollback after v2 has written snapshots/sessions at least once. Rolling back right after startup before any user requests only tests a narrow case.
 
-## 13. Quy trình nâng cấp và điều kiện ngừng v1
+## 13. Upgrade Workflow and v1 Retirement Criteria
 
-### 13.1. Trước triển khai
+### 13.1. Pre-Deployment
 
-- Chốt chiến lược theo từng flow và liệt kê thay đổi không tương thích.
-- Tạo fixture v1 tại các checkpoint quan trọng, bao gồm lịch sử và subflow.
-- Kiểm thử các chiều đọc/ghi và rollback thực sự cần hỗ trợ.
-- Chuẩn bị routing/cohort, nguồn metadata và đường phục hồi khi không thể resume.
-- Đặt tiêu chí về lỗi, mất dữ liệu, tác vụ trùng và thời hạn duy trì phiên cũ.
+- Lock strategies per flow and list incompatible changes.
+- Generate v1 fixtures at critical checkpoints, including history and subflows.
+- Test all read/write and rollback paths genuinely needed.
+- Prepare routing/cohorts, metadata sources, and recovery paths when resumption fails.
+- Set thresholds for errors, data loss, duplicate actions, and legacy session retention windows.
 
-### 13.2. Trong giai đoạn chuyển tiếp
+### 13.2. During Transition
 
-Ngừng nhận flow v1 mới theo chính sách đã chọn, nhưng vẫn phục vụ request của execution v1 còn hợp lệ. Phân biệt số session của v1 với số conversation v1 đang hoạt động; không phải mọi session còn tồn tại đều có việc chưa xong.
+Stop admitting new v1 flows per policy while continuing to serve requests for valid in-flight v1 executions. Distinguish total v1 sessions from active v1 conversations; not every surviving session has unfinished flow work.
 
-Quan sát lỗi deserialize/restore, lỗi state/subflow, fallback restart, kết quả migration và số request bị routing sai. Nếu vượt ngưỡng đã đặt, dừng mở rộng triển khai hoặc áp dụng kế hoạch rollback tương ứng; không tự xóa session để làm tỷ lệ lỗi giảm.
+Monitor deserialization/restore failures, state/subflow errors, fallback restarts, migration outcomes, and misrouted requests. If thresholds are exceeded, pause rollout or execute the matching rollback plan—never wipe sessions just to drive error metrics down.
 
-### 13.3. Khi nào có thể tắt v1?
+### 13.3. When Can v1 Be Turned Off?
 
-Tiêu chí có thể gồm:
+Exit criteria may include:
 
-1. Không còn nhận execution v1 mới.
-2. Không còn execution v1 cần phục vụ, hoặc đã hết hạn theo chính sách và được xử lý đúng.
-3. Không còn request v1 đang chạy hoặc writer có thể ghi lại dữ liệu cũ.
-4. Đường xử lý tab cũ, URL cũ và key không hợp lệ đã được kiểm thử.
-5. Kế hoạch rollback còn lại không phụ thuộc việc giữ runtime v1 đang hoạt động, hoặc đã có quyết định kết thúc cửa sổ rollback đó.
-6. Việc cleanup được giới hạn theo phiên bản, chủ sở hữu và chính sách lưu dữ liệu.
+1. No new v1 executions are admitted.
+2. No active v1 executions remain to serve, or remaining ones expired per policy and were handled properly.
+3. No in-flight v1 requests or writers remain that could rewrite legacy state.
+4. Old tabs, old URLs, and invalid keys have verified handling paths.
+5. Remaining rollback plans no longer depend on keeping v1 alive, or the rollback window has formally closed.
+6. Cleanup is strictly scoped by version, owner, and data retention policy.
 
-Một khoảng thời gian bằng idle timeout không thay cho các tiêu chí này nếu người dùng vẫn đang hoạt động. Cũng không cần giữ vô hạn mọi snapshot chỉ vì có thể còn một tab cũ; chính sách hết hiệu lực phải rõ ràng và được phản ánh ở giao diện.
+Waiting one idle-timeout period does not satisfy these criteria if users remain active. Nor must you retain every snapshot indefinitely just because an old tab might exist; expiration policies should be explicit and reflected in the UI.
 
-## 14. Quan sát và báo cáo kết quả
+## 14. Observability and Outcome Reporting
 
-Báo cáo triển khai nên tách các nhóm kết quả:
+Deployment reports should categorize outcomes separately:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Continued on v1 | Execution cũ tiếp tục trên runtime/định nghĩa v1 |
-| Restored on v2 | Execution cũ được v2 khôi phục và tiếp tục đúng |
-| Draft migrated | Công việc được chuyển sang execution mới bằng dữ liệu nghiệp vụ |
-| Restart required | Người dùng phải bắt đầu lại theo chính sách |
-| Expired/rejected | Trạng thái không còn hợp lệ hoặc bị từ chối có chủ đích |
-| Unexpected failure | Lỗi ngoài hợp đồng cần điều tra |
+| Continued on v1 | Old execution continued on v1 runtime/definition |
+| Restored on v2 | Old execution restored by v2 and continued accurately |
+| Draft migrated | Work moved to a new execution using business data |
+| Restart required | User directed to restart per policy |
+| Expired/rejected | State no longer valid or intentionally declined |
+| Unexpected failure | Out-of-contract failure requiring investigation |
 
-Những nhãn trên là cách tổ chức báo cáo của bài, không phải enum có sẵn trong Spring Web Flow.
+These labels organize lesson reporting; they are not built-in Spring Web Flow enums.
 
-Metrics phù hợp gồm số execution theo phiên bản, tỷ lệ restore lỗi, số fallback restart, số migration thành công/lặp/xung đột và số tác vụ nghiệp vụ trùng. Tránh dùng session ID hoặc execution key làm nhãn metrics có số lượng giá trị không giới hạn.
+Useful metrics include executions by version, restore failure rates, fallback restarts, successful/retried/conflicting migrations, and duplicate business operations. Avoid using unbounded session IDs or execution keys as metric labels.
 
-Log chẩn đoán có thể ghi bản build, flow ID, state, loại nguồn snapshot và mã tương quan được bảo vệ. Không cần ghi toàn bộ session hoặc form để biết bản nâng cấp có tương thích không.
+Diagnostic logs can record build version, flow ID, state, snapshot source type, and protected correlation IDs. You do not need to log entire sessions or forms to determine upgrade compatibility.
 
-## 15. Bài thực hành và tiêu chí hoàn thành
+## 15. Hands-On Exercise and Completion Criteria
 
-Tạo hai bản ứng dụng thử nghiệm:
+Build two test application versions:
 
 ```text
 v1: enterDetails → reviewApplication → done
 v2: enterDetails → contactDetails → reviewApplication → done
 ```
 
-V2 thêm email bắt buộc và quy tắc kiểm tra trước khi confirm. Sau đó:
+V2 adds a required email and validation rules prior to confirmation. Then:
 
-1. Tạo session và snapshot bằng v1 ở bước nhập liệu, review và một subflow.
-2. Thử đọc/resume bằng v2; ghi rõ điểm nào tương thích kỹ thuật nhưng chưa đủ điều kiện nghiệp vụ.
-3. Chọn và triển khai một chiến lược cho execution cũ trong môi trường thử nghiệm.
-4. Kiểm tra tab cũ, browser back và request gửi lại sau mất phản hồi.
-5. Kiểm tra v2 đã ghi snapshot rồi mới rollback theo kế hoạch.
-6. Thu hồi một execution thử và chứng minh execution khác trong cùng session không bị ảnh hưởng ngoài phạm vi.
-7. Mô phỏng một request cũ đang chạy khi cleanup để kiểm tra không làm trạng thái cũ xuất hiện lại.
+1. Create sessions and snapshots using v1 at input entry, review, and inside a subflow.
+2. Attempt to read/resume them with v2; record where technical deserialization succeeds yet business rules are unmet.
+3. Choose and implement a strategy for legacy executions in a test environment.
+4. Test old tabs, browser Back, and retried requests after dropped responses.
+5. Verify v2 has written snapshots before testing the planned rollback.
+6. Clean up one test execution and prove another execution in the same session stays untouched.
+7. Simulate an in-flight legacy request during cleanup to verify old state does not reappear.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Session, conversation, snapshot và draft được phân biệt rõ trong thiết kế.
-- Mỗi flow có chính sách cụ thể cho execution đã tồn tại.
-- Fixture tương thích do runtime v1 thực sự tạo.
-- Kiểm thử bao phủ resume, lần ghi tiếp theo và rollback nếu được cam kết.
-- Dữ liệu mới bắt buộc không bị tự giả định là đã có trong snapshot cũ.
-- Chuyển draft có kiểm tra quyền, version, retry và chống tạo trùng.
-- Routing hoạt động trước ranh giới deserialize không tương thích.
-- Có điều kiện ngừng v1 và cleanup đúng phạm vi, gồm cả request đang chạy.
-- Kết quả restore, migration và restart được báo cáo đúng bản chất.
+- Sessions, conversations, snapshots, and drafts are cleanly separated in the design.
+- Every flow has an explicit policy for existing executions.
+- Compatibility fixtures are generated by the real v1 runtime.
+- Tests cover resumption, subsequent writes, and rollback if committed to.
+- Newly required data is never assumed already present in old snapshots.
+- Draft migration checks authorization, revisions, retries, and duplicate prevention.
+- Routing occurs prior to incompatible deserialization boundaries.
+- Explicit v1 retirement criteria and scoped cleanup exist, covering in-flight requests.
+- Restore, migration, and restart outcomes are reported accurately.
 
-Nâng cấp một ứng dụng Web Flow hoàn tất khi số phận của những hành trình đã bắt đầu được xử lý theo một hợp đồng rõ ràng. Bản chạy mới, dữ liệu cũ, routing và quy tắc nghiệp vụ phải phối hợp để người dùng tiếp tục đúng việc đang làm hoặc được hướng dẫn phục hồi đúng cách.
+Upgrading a Web Flow application is complete when the fate of every in-flight journey is governed by a clear contract. The new runtime, old data, routing, and business rules must work together so users either seamlessly finish what they started or follow a safe recovery path.

@@ -1,26 +1,26 @@
-# Theo dõi reconnect, resume, lease và lỗi thiết lập phiên
+# Monitoring Reconnects, Resumes, Leases, and Session Setup Errors
 
-Một kết nối RSocket không chỉ có trạng thái đang mở hoặc đã đóng. Trong suốt vòng đời, client và server có thể thương lượng tham số phiên, gửi KEEPALIVE, cấp và tiêu thụ lease, mất transport rồi thử resume, hoặc phải thiết lập một phiên mới. Nếu chỉ theo dõi số socket đang mở, đội vận hành khó xác định vì sao client liên tục kết nối lại, vì sao request bị chặn trước khi tới handler, hay vì sao một phiên không thể phục hồi sau sự cố mạng.
+An RSocket connection is more than just open or closed. Throughout its lifecycle, client and server can negotiate session parameters, exchange KEEPALIVE frames, grant and consume leases, lose transport and attempt to resume, or establish a brand-new session. If operations teams only track open sockets, it is difficult to determine why clients keep reconnecting, why requests are blocked before reaching handlers, or why a session cannot recover after a network glitch.
 
-Cần quan sát riêng ba lớp: **transport**, **RSocket connection/session** và **interaction/stream**. TCP hoặc WebSocket có thể thất bại trước khi RSocket bắt đầu; SETUP có thể bị server từ chối sau khi transport đã mở; một stream có thể lỗi trong khi connection vẫn hoạt động. Các sự kiện reconnect, RESUME, LEASE và SETUP vì thế cần metric, log và trace riêng.
+Three layers must be observed separately: **transport**, **RSocket connection/session**, and **interaction/stream**. TCP or WebSocket may fail before RSocket starts; SETUP may be rejected by the server after transport opens; a single stream may fail while the connection remains healthy. Reconnect, RESUME, LEASE, and SETUP events therefore require dedicated metrics, logs, and traces.
 
-Bài học này hướng dẫn phân biệt reconnect với RSocket resumption, hiểu vai trò của KEEPALIVE và LEASE, đọc các mã ERROR liên quan đến thiết lập phiên, thiết kế telemetry và kiểm thử tình huống lỗi. Nội dung áp dụng cho client/server Java, Spring Boot và các ứng dụng realtime dùng TCP hoặc WebSocket.
+This lesson explains how to distinguish reconnects from RSocket resumption, understand the roles of KEEPALIVE and LEASE, interpret session-setup ERROR codes, design telemetry, and test failure scenarios. The material applies to Java, Spring Boot, and realtime applications running over TCP or WebSocket.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt transport reconnect, tạo RSocket session mới và RESUME một session cũ.
-- Giải thích điều kiện để RSocket resumption thành công và những trường hợp phải fallback.
-- Đọc ý nghĩa của RESUME, RESUME_OK và REJECTED_RESUME.
-- Theo dõi LEASE, TTL và số request được cấp.
-- Phân biệt lease-based admission control với backpressure REQUEST_N.
-- Phân loại lỗi TCP, TLS, WebSocket, SETUP và lỗi từng stream.
-- Theo dõi các mã INVALID_SETUP, UNSUPPORTED_SETUP, REJECTED_SETUP, CONNECTION_ERROR và CONNECTION_CLOSE.
-- Thiết kế metric, log, trace và alert cho lifecycle của connection.
-- Kiểm thử reconnect storm, resume rejection, lease exhaustion và setup failure.
+- Distinguish transport reconnects, creating a new RSocket session, and resuming an old session via RESUME.
+- Explain the conditions required for RSocket resumption to succeed and cases requiring fallback.
+- Interpret RESUME, RESUME_OK, and REJECTED_RESUME.
+- Track LEASE, TTL, and granted request budgets.
+- Distinguish lease-based admission control from REQUEST_N backpressure.
+- Classify TCP, TLS, WebSocket, SETUP, and per-stream errors.
+- Monitor INVALID_SETUP, UNSUPPORTED_SETUP, REJECTED_SETUP, CONNECTION_ERROR, and CONNECTION_CLOSE codes.
+- Design metrics, logs, traces, and alerts for connection lifecycles.
+- Test reconnect storms, resume rejections, lease exhaustion, and setup failures.
 
-## 1. Quan sát theo từng lớp của kết nối
+## 1. Layered Observation of a Connection
 
-Một interaction RSocket đi qua nhiều giai đoạn. Transport có thể kết nối thành công nhưng SETUP chưa được chấp nhận; connection có thể ổn định nhưng một stream riêng lẻ vẫn lỗi.
+An RSocket interaction passes through several stages. Transport can connect successfully while SETUP is not yet accepted; a connection can be stable while an individual stream still errors.
 
 ~~~mermaid
 flowchart TD
@@ -41,43 +41,43 @@ flowchart TD
     J --> C
 ~~~
 
-Nên tách ít nhất các khái niệm sau:
+Separate at least the following concepts:
 
-| Khái niệm | Ý nghĩa | Phạm vi quan sát |
+| Concept | Meaning | Observation Scope |
 |---|---|---|
-| Transport connection | TCP hoặc WebSocket đã mở | Socket, TLS, handshake, close |
-| RSocket SETUP | Hai peer thống nhất tham số ban đầu | Connection-level protocol |
-| RSocket session | Ngữ cảnh protocol gắn với connection và có thể hỗ trợ resume | Session/resume state |
-| Interaction | Request-response, FNF, stream hoặc channel | Stream ID và route |
-| Lease | Quyền gửi một số request trong thời hạn | Admission control theo peer |
-| Application workflow | Công việc nghiệp vụ có thể tồn tại qua nhiều session | Request ID, cursor, idempotency |
+| Transport connection | Open TCP or WebSocket | Socket, TLS, handshake, close |
+| RSocket SETUP | Peers agree on initial parameters | Connection-level protocol |
+| RSocket session | Protocol context tied to a connection, optionally supporting resume | Session/resume state |
+| Interaction | Request-response, FNF, stream, or channel | Stream ID and route |
+| Lease | Permission to send a number of requests within a duration | Per-peer admission control |
+| Application workflow | Business work that may span multiple sessions | Request ID, cursor, idempotency |
 
-Không gộp mọi lỗi vào một metric tên connection_error. Nếu WebSocket handshake thất bại, RSocket SETUP chưa chạy. Nếu SETUP bị từ chối, TCP có thể đã hoạt động bình thường. Nếu một stream nhận APPLICATION_ERROR, connection có thể vẫn phục vụ các stream khác.
+Do not lump all errors into a single metric named connection_error. If a WebSocket handshake fails, RSocket SETUP never ran. If SETUP is rejected, TCP may have worked fine. If a stream receives APPLICATION_ERROR, the connection can still serve other streams.
 
-## 2. Phân biệt reconnect, RESUME và application retry
+## 2. Distinguishing Reconnect, RESUME, and Application Retry
 
-Ba hành động thường bị gọi chung là reconnect nhưng có ngữ nghĩa khác nhau.
+Three actions are frequently grouped under "reconnect" despite having distinct semantics.
 
-| Cơ chế | Điều xảy ra | Trạng thái interaction cũ |
+| Mechanism | What Happens | Previous Interaction State |
 |---|---|---|
-| Transport reconnect | Mở lại TCP/WebSocket | Chưa khôi phục session hay stream |
-| RSocket RESUME | Dùng token và vị trí frame để tiếp tục session cũ | Có thể tiếp tục nếu hai phía còn đủ state |
-| Application retry/recovery | Tạo interaction mới theo logic nghiệp vụ | Cần request ID, cursor hoặc idempotency để tránh trùng |
+| Transport reconnect | Reopens TCP/WebSocket | Does not restore sessions or streams |
+| RSocket RESUME | Uses a token and frame positions to continue an old session | Can continue if both sides retain sufficient state |
+| Application retry/recovery | Creates new interactions via business logic | Requires request ID, cursor, or idempotency to avoid duplicates |
 
-### Transport reconnect
+### Transport Reconnect
 
-Client mở một transport connection mới sau khi socket cũ bị đóng hoặc timeout. Nếu client gửi SETUP mới, đó là quá trình thiết lập một RSocket connection/session mới. Các interaction cũ không tự động sống lại chỉ vì transport mới đã mở.
+The client opens a new transport connection after the old socket closes or times out. If the client sends a new SETUP, it is establishing a new RSocket connection/session. Old interactions do not automatically revive merely because a new transport opened.
 
-Ứng dụng phải quyết định cách phục hồi:
+The application must decide how to recover:
 
-- Request-response: gọi lại bằng idempotency key hoặc truy vấn kết quả theo request ID.
-- Request-stream: mở stream mới từ cursor hoặc sequence đã lưu.
-- Request-channel: thiết lập channel mới và khôi phục trạng thái ứng dụng theo giao thức riêng.
-- Fire-and-forget: nếu cần biết đã xử lý hay chưa, phải có ACK hoặc cơ chế truy vấn/deduplication ở tầng ứng dụng.
+- Request-response: re-invoke using an idempotency key or query the outcome by request ID.
+- Request-stream: open a new stream from a saved cursor or sequence number.
+- Request-channel: establish a new channel and restore application state per a dedicated protocol.
+- Fire-and-forget: if processing confirmation is required, use an application-layer ACK or lookup/deduplication mechanism.
 
 ### RSocket RESUME
 
-RESUME là khả năng tùy chọn của protocol để khôi phục hoạt động trên một transport mới trong khi giữ session state. Mặc định không nên giả định peer hỗ trợ resume nếu chưa cấu hình/xác nhận rõ. Client dùng resume identification token từ SETUP ban đầu và vị trí frame đã nhận/đã giữ. Server chỉ chấp nhận nếu nhận diện được session và còn đủ frame/state để tiếp tục.
+RESUME is an optional protocol capability to restore operations over a new transport while preserving session state. By default, do not assume a peer supports resume unless explicitly configured and confirmed. The client uses the resume identification token from the initial SETUP and the frame positions received/retained. The server accepts only if it recognizes the session and still holds enough frames/state to continue.
 
 ~~~mermaid
 sequenceDiagram
@@ -86,37 +86,37 @@ sequenceDiagram
     C->>S: SETUP (resume enabled, token)
     S-->>C: Session active
     C->>S: REQUEST / PAYLOAD frames
-    Note over C,S: Transport connection bị mất
+    Note over C,S: Transport connection lost
     C->>S: New TCP/WebSocket connection
     C->>S: RESUME (token, positions)
-    alt Session state còn đủ
+    alt Session state sufficient
         S-->>C: RESUME_OK
-        Note over C,S: Tiếp tục frame sequence và stream state
-    else Không thể phục hồi
+        Note over C,S: Continue frame sequence and stream state
+    else Cannot recover
         S-->>C: ERROR[REJECTED_RESUME]
-        Note over C,S: Client chuyển sang application recovery
+        Note over C,S: Client switches to application recovery
     end
 ~~~
 
-Resumption không phải cơ chế đảm bảo luôn thành công. Nó được thiết kế cho mất kết nối tạm thời trong khi cả hai phía vẫn giữ state cần thiết. Nếu server restart và mất resume state, token hết thời hạn, buffer không còn các frame cần phát lại hoặc peer không hỗ trợ resume, client không thể khôi phục session cũ.
+Resumption is not guaranteed to always succeed. It is designed for temporary disconnects while both sides still hold the required state. If the server restarts and loses resume state, the token expires, the buffer no longer contains frames needing replay, or the peer does not support resume, the client cannot restore the old session.
 
-### Application retry/recovery
+### Application Retry/Recovery
 
-Khi RESUME không được hỗ trợ hoặc bị từ chối, ứng dụng có thể mở một session mới rồi phục hồi nghiệp vụ. Đây là một quy trình riêng:
+When RESUME is unsupported or rejected, the application can open a new session and perform business recovery. This is a separate workflow:
 
-- Dùng request ID ổn định cho command.
-- Dùng idempotency key cho thao tác có side effect.
-- Dùng cursor/sequence cho event stream.
-- Truy vấn trạng thái nếu kết quả trước timeout chưa xác định.
-- Không tự gửi lại một command ghi dữ liệu với ID mới.
+- Use a stable request ID for commands.
+- Use an idempotency key for operations with side effects.
+- Use a cursor/sequence for event streams.
+- Query state if a prior timeout outcome is uncertain.
+- Do not automatically re-send a write command with a new ID.
 
-Không ghi nhận application retry như một lần RESUME thành công. Hai sự kiện cần metric và log riêng.
+Do not record an application retry as a successful RESUME. The two events require separate metrics and logs.
 
-## 3. KEEPALIVE và phát hiện kết nối mất
+## 3. KEEPALIVE and Detecting Lost Connections
 
-SETUP mang các tham số KEEPALIVE: khoảng thời gian requester dự kiến gửi KEEPALIVE và thời gian tối đa nó chờ phản hồi trước khi coi peer không còn hoạt động. KEEPALIVE giúp phát hiện connection chết khi không có traffic nghiệp vụ.
+SETUP carries KEEPALIVE parameters: the interval at which the requester expects to send KEEPALIVE frames and the maximum time it waits for a response before treating the peer as dead. KEEPALIVE detects dead connections when no business traffic is flowing.
 
-Một kết nối có thể mất mà không nhận được FIN/RST rõ ràng, ví dụ thiết bị di động đổi mạng, NAT hết hạn mapping hoặc proxy đóng tunnel. KEEPALIVE giúp phát hiện tình trạng đó sau một khoảng thời gian.
+A connection can drop without an explicit FIN/RST, such as when a mobile device switches networks, a NAT mapping expires, or a proxy closes a tunnel. KEEPALIVE detects that condition after a bounded delay.
 
 ~~~mermaid
 sequenceDiagram
@@ -125,96 +125,96 @@ sequenceDiagram
     C->>S: KEEPALIVE (periodic)
     S-->>C: KEEPALIVE response
     C->>S: KEEPALIVE (next interval)
-    Note over C,S: Response không đến trong max lifetime
+    Note over C,S: Response does not arrive within max lifetime
     C->>C: Mark transport/session unavailable
     C->>S: Reconnect or RESUME
 ~~~
 
-Cần phân biệt:
+Distinguish among:
 
-- KEEPALIVE là frame của RSocket protocol.
-- TCP keepalive là cơ chế ở tầng TCP và có cấu hình riêng.
-- WebSocket ping/pong là control frame của WebSocket.
-- Timeout của reverse proxy hoặc NAT có thể đóng connection độc lập với các cơ chế trên.
+- KEEPALIVE, which is an RSocket protocol frame.
+- TCP keepalive, which operates at the TCP layer with separate settings.
+- WebSocket ping/pong, which are WebSocket control frames.
+- Reverse proxy or NAT timeouts, which can close connections independently of the mechanisms above.
 
-Không nên đặt KEEPALIVE interval lớn hơn idle timeout của proxy nếu hệ thống cần giữ connection qua proxy. Cũng không nên đặt quá thấp một cách tùy tiện: hàng nghìn client có thể tạo nhiều frame kiểm tra và reconnect cùng lúc khi mạng chập chờn.
+Do not set the KEEPALIVE interval longer than a proxy's idle timeout if connections must remain open through that proxy. Nor should it be arbitrarily tiny: thousands of clients could generate excessive probe frames and simultaneous reconnects on flaky networks.
 
-Theo dõi:
+Track:
 
-- Số KEEPALIVE gửi và nhận.
-- Số lần max lifetime bị vượt.
-- Thời gian từ KEEPALIVE cuối tới lúc phát hiện connection chết.
-- Close reason từ transport/proxy nếu có.
-- Tỷ lệ reconnect sau KEEPALIVE timeout.
+- KEEPALIVE frames sent and received.
+- Number of times max lifetime was exceeded.
+- Elapsed time from the last KEEPALIVE to dead-connection detection.
+- Close reason from the transport/proxy when available.
+- Reconnect rate following KEEPALIVE timeouts.
 
-Protocol KEEPALIVE không chứng minh service nghiệp vụ khỏe. Một process có thể trả KEEPALIVE trong khi database hoặc dependency nghiệp vụ đang lỗi. Cần health check và business telemetry riêng.
+Protocol KEEPALIVE does not prove the business service is healthy. A process can answer KEEPALIVE while its database or business dependency is down. Separate health checks and business telemetry are required.
 
-## 4. RSocket RESUME hoạt động thế nào?
+## 4. How RSocket RESUME Works
 
-Resumption phải được bật và hỗ trợ ở cả hai phía. Trong SETUP, requester đặt cờ resume enable và gửi resume identification token. Khi transport mất, client tạo transport mới và gửi RESUME thay cho SETUP.
+Resumption must be enabled and supported on both sides. In SETUP, the requester sets the resume-enable flag and sends a resume identification token. When transport is lost, the client creates a new transport and sends RESUME instead of SETUP.
 
-RESUME chứa thông tin nhận diện session cùng vị trí frame theo hai chiều. Protocol theo dõi vị trí của các REQUEST, CANCEL, ERROR và PAYLOAD frame; RESUME/RESUME_OK dùng các vị trí này để hai phía xác định phần nào cần tiếp tục hoặc phát lại.
+RESUME carries the session identifier along with frame positions in both directions. The protocol tracks positions of REQUEST, CANCEL, ERROR, and PAYLOAD frames; RESUME/RESUME_OK use these positions so both sides determine what to continue or replay.
 
-Các bước chính:
+Main steps:
 
-1. Client và server thiết lập session ban đầu với resume được bật.
-2. Hai phía duy trì resume state và các frame cần thiết.
-3. Transport cũ bị mất.
-4. Client mở transport mới.
-5. Client gửi RESUME với token của SETUP ban đầu và vị trí frame.
-6. Server xác định session và kiểm tra dữ liệu còn đủ để tiếp tục.
-7. Nếu chấp nhận, server gửi RESUME_OK.
-8. Hai phía tiếp tục theo vị trí frame đã thống nhất.
+1. Client and server establish the initial session with resume enabled.
+2. Both sides maintain resume state and required frames.
+3. The old transport is lost.
+4. Client opens a new transport.
+5. Client sends RESUME with the initial SETUP token and frame positions.
+6. Server locates the session and checks whether sufficient data remains to resume.
+7. If accepted, the server sends RESUME_OK.
+8. Both sides continue from the agreed frame positions.
 
-### Điều kiện để resume thành công
+### Conditions for Successful Resume
 
-- Cả requester và responder hỗ trợ resumption.
-- Resume token hợp lệ và ánh xạ tới session còn tồn tại.
-- Server giữ session state trong thời gian client có thể thử resume.
-- Các frame cần thiết vẫn nằm trong buffer/resume store.
-- Vị trí frame client gửi phù hợp với vùng dữ liệu server còn giữ.
-- Transport mới có thể kết nối tới peer đang giữ session state hoặc tới nơi state được chia sẻ/phục hồi.
+- Both requester and responder support resumption.
+- The resume token is valid and maps to an existing session.
+- The server retains session state long enough for the client to attempt resume.
+- Required frames still reside in the buffer/resume store.
+- The client's reported frame positions align with the data range the server still holds.
+- The new transport connects to the peer holding the session state or where state is shared/restored.
 
-Nếu client kết nối tới một instance khác mà instance đó không có resume state, RESUME có thể bị từ chối. Sticky routing hoặc chia sẻ resume state có thể giúp, nhưng cần được triển khai rõ ràng.
+If a client connects to a different instance that lacks the resume state, RESUME may be rejected. Sticky routing or shared resume state can help, but must be explicitly implemented.
 
-### REJECTED_RESUME và fallback
+### REJECTED_RESUME and Fallback
 
-Khi nhận ERROR[REJECTED_RESUME], client không được tiếp tục thử RESUME cho session đó. Ứng dụng cần kết thúc nhánh resume và quyết định có thiết lập session mới hay không.
+Upon receiving ERROR[REJECTED_RESUME], the client must not keep retrying RESUME for that session. The application must terminate the resume path and decide whether to establish a new session.
 
-Một quy trình fallback an toàn:
+A safe fallback procedure:
 
-1. Ghi nhận resume rejection cùng lý do đã được làm sạch.
-2. Đánh dấu session cũ không thể phục hồi.
-3. Tạo connection mới bằng SETUP nếu policy cho phép.
-4. Khôi phục các subscription bằng cursor/sequence.
-5. Retry command chỉ với idempotency key ổn định hoặc truy vấn trạng thái trước.
-6. Phát metric riêng cho application recovery sau resume failure.
+1. Record the resume rejection with a sanitized reason.
+2. Mark the old session as unrecoverable.
+3. Create a new connection using SETUP if policy allows.
+4. Restore subscriptions via cursor/sequence.
+5. Retry commands only with a stable idempotency key or query state first.
+6. Emit a dedicated metric for application recovery after resume failure.
 
-### Lease sau khi resume
+### Lease After Resume
 
-Lease không mặc nhiên được kế thừa qua session resume. Sau khi resumption thành công, semantics của LEASE phải được khởi động lại trên connection mới bằng LEASE frame từ responder. Vì vậy client cần theo dõi lease grant sau resume, không giả định request quota cũ vẫn còn hiệu lực.
+Leases are not implicitly inherited across a session resume. After successful resumption, LEASE semantics must be restarted on the new connection with a LEASE frame from the responder. Clients must therefore watch for a lease grant after resume rather than assuming old request quotas remain valid.
 
-## 5. Quan sát resume token và resume buffer
+## 5. Observing Resume Tokens and Resume Buffers
 
-Resume identification token là thông tin dùng để tìm session. Không ghi token thô vào log, trace hoặc metric label. Nếu cần liên kết sự kiện, dùng một session reference đã băm hoặc ID nội bộ không thể dùng để resume.
+The resume identification token is used to look up sessions. Do not write raw tokens to logs, traces, or metric labels. If events must be correlated, use a hashed session reference or an internal identifier that cannot be used to resume.
 
-Các tín hiệu nên theo dõi:
+Signals to track:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| resume enabled | SETUP đã yêu cầu resume |
-| resume attempts | Số lần client bắt đầu RESUME |
-| resume accepted | Server gửi RESUME_OK |
-| resume rejected | Server từ chối session |
-| resume latency | Thời gian từ khi bắt đầu RESUME tới kết quả |
-| reconnect downtime | Thời gian interaction/session bị gián đoạn |
-| replayed frames/bytes | Lượng frame được phát lại nếu implementation cung cấp |
-| resume buffer usage | Dung lượng frame giữ lại |
-| resume state expired | Session hết thời hạn có thể phục hồi |
+| resume enabled | SETUP requested resumption |
+| resume attempts | Number of times the client initiated RESUME |
+| resume accepted | Server sent RESUME_OK |
+| resume rejected | Server rejected the session |
+| resume latency | Time from RESUME initiation to outcome |
+| reconnect downtime | Duration of interaction/session interruption |
+| replayed frames/bytes | Volume of replayed frames if exposed by the implementation |
+| resume buffer usage | Amount of retained frame data |
+| resume state expired | Sessions whose recovery window expired |
 
-Không phải implementation nào cũng công khai toàn bộ buffer positions hoặc số byte replay. Nếu không có API/metric chính thức, có thể instrument ở transport/interceptor layer hoặc chỉ đo số lần, latency và kết quả resume. Không suy ra số frame replay từ số request nghiệp vụ.
+Not every implementation exposes full buffer positions or replayed byte counts. When no official API/metric exists, you can instrument at the transport/interceptor layer or measure only resume attempts, latency, and outcomes. Do not infer replayed frame counts from business request counts.
 
-### Ví dụ log có cấu trúc
+### Structured Log Example
 
 ~~~json
 {
@@ -229,19 +229,19 @@ Không phải implementation nào cũng công khai toàn bộ buffer positions h
 }
 ~~~
 
-sessionRef ở ví dụ là định danh quan sát đã được băm, không phải resume token. Không log payload, authentication metadata hoặc token gốc.
+sessionRef in the example is a hashed observation identifier, not the resume token. Do not log payloads, authentication metadata, or original tokens.
 
-## 6. LEASE là gì?
+## 6. What Is LEASE?
 
-LEASE là cơ chế admission control của RSocket. Responder cấp cho peer một số lượng request được phép khởi tạo trong một khoảng thời gian (TTL). LEASE frame chứa TTL và số request được cấp. Khi peer đã dùng hết quota hoặc TTL hết hạn, nó phải đợi lease mới trước khi gửi thêm request nếu SETUP đã thương lượng sẽ tuân thủ lease.
+LEASE is RSocket's admission control mechanism. A responder grants a peer a number of requests permitted to be initiated within a time-to-live (TTL). The LEASE frame carries the TTL and granted request count. Once the peer exhausts its quota or the TTL expires, it must wait for a new lease before sending additional requests if SETUP negotiated honoring leases.
 
-LEASE không phải là:
+LEASE is not:
 
-- Giới hạn số response item của một request-stream.
-- Thay thế Reactive Streams backpressure REQUEST_N.
-- Một semaphore tự động bảo vệ mọi tài nguyên nội bộ.
-- Bằng chứng một request đã được xử lý thành công.
-- Một queue tự động giữ request cho tới khi có lease mới.
+- A limit on response items within a request-stream.
+- A replacement for Reactive Streams REQUEST_N backpressure.
+- An automatic semaphore protecting all internal resources.
+- Proof that a request was processed successfully.
+- An automatic queue holding requests until a new lease arrives.
 
 ~~~mermaid
 sequenceDiagram
@@ -258,190 +258,190 @@ sequenceDiagram
     R->>S: Next request
 ~~~
 
-Cờ L trong SETUP cho biết requester sẽ tuân thủ lease. Nếu cờ này được bật, requester phải chờ LEASE trước khi gửi request. Nếu không bật, requester có thể gửi request ngay và không bị ràng buộc bởi lease của peer theo cơ chế này.
+The L flag in SETUP indicates that the requester will honor leases. If set, the requester must wait for a LEASE before sending requests. If unset, the requester can send requests immediately without being constrained by peer leases under this mechanism.
 
-Hai phía đều có thể đóng vai requester/responder theo chiều interaction; lease áp dụng theo chiều peer được cấp quyền gửi request. Đừng nhầm chiều cấp lease với chiều phát response payload.
+Either side can act as requester or responder depending on interaction direction; a lease applies to the direction in which the peer is granted permission to send requests. Do not confuse the direction of lease grants with the direction of response payloads.
 
-## 7. Theo dõi lease grant, TTL và request budget
+## 7. Tracking Lease Grants, TTL, and Request Budgets
 
-Một lease có hai thông tin vận hành quan trọng:
+A lease carries two key operational pieces of information:
 
-- TTL: thời gian lease còn hiệu lực.
-- Request count: số request mới được phép gửi trong thời hạn đó.
+- TTL: how long the lease remains valid.
+- Request count: how many new requests are permitted during that window.
 
-Khi quan sát, nên ghi:
+When observing, record:
 
-- Số LEASE frame nhận/gửi.
-- TTL được cấp (phân bố hoặc histogram).
-- Request count được cấp.
-- Số request đã sử dụng trong lease.
-- Số request còn lại nếu implementation cung cấp.
-- Số lần hết quota.
-- Thời gian chờ lease mới.
-- Số request bị từ chối hoặc xếp hàng ở application layer vì chưa có lease.
+- Number of LEASE frames received/sent.
+- Granted TTL (distribution or histogram).
+- Granted request count.
+- Requests consumed under the lease.
+- Remaining requests if exposed by the implementation.
+- Number of quota exhaustion events.
+- Wait time for a new lease.
+- Requests rejected or queued at the application layer due to lacking a lease.
 
-Request count là ngân sách cho số interaction request mới, không phải số PAYLOAD frame. Một request-stream chỉ tiêu thụ một lượt request khi khởi tạo, dù sau đó có thể phát nhiều response item theo demand.
+Request count is a budget for initiating new interaction requests, not for PAYLOAD frames. A request-stream consumes one request unit upon initiation, even though it may subsequently emit many response items according to demand.
 
-### Khi lease hết hạn
+### When a Lease Expires
 
-Nếu TTL hết hạn hoặc request budget đã dùng hết, requester không được khởi tạo thêm request cho tới khi có lease phù hợp tiếp theo. Protocol không tự quyết định ứng dụng nên queue, reject hay drop công việc đang chờ. Đây là trách nhiệm của ứng dụng.
+If the TTL expires or the request budget is exhausted, the requester must not initiate further requests until the next valid lease arrives. The protocol does not dictate whether the application should queue, reject, or drop pending work—that is the application's responsibility.
 
-Một client có thể chọn:
+A client may choose to:
 
-- Queue command trong một hàng đợi có giới hạn.
-- Trả lỗi overload/retry-after cho caller.
-- Drop telemetry có thể mất.
-- Giảm tốc producer hoặc từ chối nhận công việc mới.
-- Phân phối request sang peer khác có lease còn hiệu lực, nếu nghiệp vụ và routing cho phép.
+- Queue commands in a bounded queue.
+- Return an overload/retry-after error to the caller.
+- Drop telemetry that is safe to lose.
+- Slow down the producer or reject new work.
+- Route requests to another peer with an active lease, if business logic and routing allow.
 
-Không giữ queue vô hạn khi lease không được cấp lại. Queue phải có giới hạn, deadline và metric để tránh biến admission control thành memory exhaustion.
+Do not hold an unbounded queue when leases stop being renewed. Queues must have bounds, deadlines, and metrics to prevent admission control from turning into memory exhaustion.
 
-### Lease sau reconnect/resume
+### Leases After Reconnect/Resume
 
-Sau khi tạo session mới, lease được thương lượng lại theo SETUP. Sau RESUME, lease semantics cũng phải được khởi động lại bằng LEASE frame mới. Client cần chuyển trạng thái admission về "chưa có quota" cho tới khi nhận grant mới nếu nó đang tuân thủ lease.
+After creating a new session, leases are renegotiated via SETUP. After RESUME, lease semantics must likewise be restarted with a new LEASE frame. Clients must reset admission state to "no quota" until a new grant arrives if they honor leases.
 
-## 8. Phân biệt LEASE với REQUEST_N và backpressure
+## 8. Distinguishing LEASE from REQUEST_N and Backpressure
 
-Hai cơ chế đều điều tiết nhưng ở hai hướng và hai cấp khác nhau.
+Both mechanisms regulate flow, but in opposite directions and at different levels.
 
-| Cơ chế | Điều tiết cái gì? | Hướng tác động |
+| Mechanism | What Does It Regulate? | Direction of Effect |
 |---|---|---|
-| LEASE | Số interaction request mới được phép khởi tạo trong TTL | Responder cấp quyền cho requester |
-| REQUEST_N | Số response item mà requester sẵn sàng nhận trên một stream | Subscriber/requester điều khiển demand |
-| Application queue | Công việc chờ trước khi gửi request | Logic ứng dụng |
-| Connection limit | Số transport connection/session | Hạ tầng hoặc client pool |
+| LEASE | Number of new interaction requests permitted within TTL | Responder grants permission to requester |
+| REQUEST_N | Number of response items a requester is ready to receive on a stream | Subscriber/requester controls demand |
+| Application queue | Work waiting before sending a request | Application logic |
+| Connection limit | Number of transport connections/sessions | Infrastructure or client pool |
 
-Ví dụ một client có lease 20 request trong 5 giây. Client mở một request-stream, sau đó yêu cầu 100 response item bằng REQUEST_N. Lease tiêu thụ một request để khởi tạo stream; REQUEST_N điều khiển số item server được phép phát tiếp theo demand.
+For example, a client holds a lease of 20 requests for 5 seconds. The client opens a request-stream, then requests 100 response items using REQUEST_N. The lease consumes one request to initiate the stream; REQUEST_N controls how many items the server may emit next according to demand.
 
-Không tăng request budget chỉ vì subscriber đã yêu cầu thêm response item. Ngược lại, nhận thêm lease không tự động làm subscriber có demand lớn hơn.
+Do not increase the request budget simply because a subscriber requested more response items. Conversely, receiving a larger lease does not automatically increase subscriber demand.
 
-## 9. SETUP là ranh giới bắt đầu protocol session
+## 9. SETUP as the Protocol Session Boundary
 
-Sau khi transport kết nối thành công, client gửi SETUP frame với Stream ID 0. SETUP truyền tham số protocol và khả năng kết nối như:
+Once transport connects, the client sends a SETUP frame on Stream ID 0. SETUP carries protocol parameters and connection capabilities such as:
 
 - Protocol major/minor version.
-- KEEPALIVE interval và max lifetime.
-- Resume enable flag và resume token nếu dùng.
-- Lease flag nếu requester sẽ tuân thủ lease.
+- KEEPALIVE interval and max lifetime.
+- Resume enable flag and resume token if used.
+- Lease flag if the requester will honor leases.
 - Data MIME type.
 - Metadata MIME type.
-- Setup payload theo implementation/application.
+- Implementation/application setup payload.
 
-Server chấp nhận hoặc từ chối SETUP. Nếu từ chối, server gửi ERROR connection-level (Stream ID 0) rồi đóng kết nối. Các mã cần phân biệt theo giai đoạn:
+The server accepts or rejects SETUP. If rejected, the server sends a connection-level ERROR (Stream ID 0) and closes the connection. Distinguish codes by phase:
 
-| Giai đoạn | Mã lỗi | Ý nghĩa |
+| Phase | Error Code | Meaning |
 |---|---|---|
-| SETUP | INVALID_SETUP | SETUP không hợp lệ |
-| SETUP | UNSUPPORTED_SETUP | Một hoặc nhiều tham số SETUP không được hỗ trợ |
-| SETUP | REJECTED_SETUP | Server từ chối thiết lập theo policy |
-| RESUME | REJECTED_RESUME | Không chấp nhận khôi phục session cũ |
-| Connection lifecycle | CONNECTION_ERROR | Kết nối bị kết thúc; peer có thể đóng ngay |
-| Connection lifecycle | CONNECTION_CLOSE | Kết nối sẽ đóng sau khi các stream đang chạy kết thúc theo protocol |
+| SETUP | INVALID_SETUP | SETUP is invalid |
+| SETUP | UNSUPPORTED_SETUP | One or more SETUP parameters are unsupported |
+| SETUP | REJECTED_SETUP | Server rejected setup per policy |
+| RESUME | REJECTED_RESUME | Cannot accept restoring the old session |
+| Connection lifecycle | CONNECTION_ERROR | Connection is terminated; peer may close immediately |
+| Connection lifecycle | CONNECTION_CLOSE | Connection will close once active streams finish per protocol |
 
-Lỗi SETUP khác lỗi của một interaction. ERROR với Stream ID 0 liên quan đến connection, bao gồm thiết lập phiên. ERROR với Stream ID lớn hơn 0 liên quan tới một stream cụ thể.
+SETUP errors differ from interaction errors. An ERROR with Stream ID 0 pertains to the connection, including session setup. An ERROR with Stream ID greater than 0 pertains to a specific stream.
 
-### Những nguyên nhân SETUP thường gặp
+### Common Causes of SETUP Failure
 
-- Client và server không tương thích protocol version.
-- Data hoặc metadata MIME type không được hỗ trợ.
-- Server không chấp nhận setup payload hoặc metadata bắt buộc.
-- Client yêu cầu resume nhưng server không hỗ trợ.
-- Chính sách bảo mật hoặc admission của ứng dụng từ chối kết nối.
-- Server đang draining hoặc không còn nhận session mới.
+- Client and server have incompatible protocol versions.
+- Data or metadata MIME type is unsupported.
+- Server rejects the setup payload or required metadata.
+- Client requests resume, but the server does not support it.
+- Security or admission policy rejects the connection.
+- Server is draining or no longer accepting new sessions.
 
-Cần log error code và lý do an toàn từ ERROR frame, nhưng không gửi thông tin nội bộ hoặc credential vào log.
+Log the error code and a sanitized reason from the ERROR frame, without writing internal details or credentials to logs.
 
-## 10. Phân biệt lỗi transport với lỗi SETUP
+## 10. Distinguishing Transport Errors from SETUP Errors
 
-Một kết nối có thể thất bại trước khi RSocket gửi SETUP. Các lỗi đó không phải ERROR frame của RSocket.
+A connection can fail before RSocket sends SETUP. Those errors are not RSocket ERROR frames.
 
-| Lớp | Ví dụ lỗi | Dấu hiệu quan sát |
+| Layer | Example Errors | Observable Signals |
 |---|---|---|
-| DNS | Không resolve được hostname | UnknownHostException, DNS failure |
+| DNS | Hostname cannot be resolved | UnknownHostException, DNS failure |
 | TCP | Connection refused, reset, timeout | ConnectException, SocketException |
-| TLS | Certificate invalid, handshake failure | SSLHandshakeException |
-| HTTP/WebSocket | Upgrade bị từ chối, sai path, Origin không hợp lệ | HTTP status/handshake exception |
+| TLS | Invalid certificate, handshake failure | SSLHandshakeException |
+| HTTP/WebSocket | Upgrade rejected, wrong path, invalid Origin | HTTP status/handshake exception |
 | RSocket SETUP | Invalid/unsupported/rejected setup | ERROR stream ID 0 |
-| RSocket RESUME | Session không thể phục hồi | ERROR[REJECTED_RESUME] |
-| Interaction | Route, validation hoặc nghiệp vụ lỗi | ERROR stream ID > 0 hoặc application onError |
+| RSocket RESUME | Session cannot be restored | ERROR[REJECTED_RESUME] |
+| Interaction | Route, validation, or business error | ERROR stream ID > 0 or application onError |
 
-Nếu chỉ ghi "RSocket connection failed", người vận hành không biết nên kiểm tra DNS, firewall, certificate, reverse proxy, MIME type hay cấu hình protocol. Hãy phân loại ngay ở ranh giới nơi lỗi xảy ra.
+Logging only "RSocket connection failed" leaves operators unsure whether to check DNS, firewalls, certificates, reverse proxies, MIME types, or protocol settings. Classify errors right at the boundary where they occur.
 
-## 11. Phân biệt connection-level ERROR và stream-level ERROR
+## 11. Distinguishing Connection-Level ERROR from Stream-Level ERROR
 
-RSocket dùng ERROR frame cho cả connection và interaction. Stream ID giúp xác định phạm vi:
+RSocket uses ERROR frames for both connections and interactions. Stream ID determines the scope:
 
-- Stream ID = 0: lỗi connection hoặc setup/resume.
-- Stream ID > 0: lỗi của một interaction.
+- Stream ID = 0: connection or setup/resume error.
+- Stream ID > 0: error for a single interaction.
 
-Một số mã stream-level:
+Selected stream-level codes:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| APPLICATION_ERROR | Logic ứng dụng phát Reactive Streams onError |
-| REJECTED | Responder từ chối request và bảo đảm chưa xử lý request |
-| CANCELED | Responder hủy request; có thể đã bắt đầu xử lý nên side effect chưa chắc bằng không |
-| INVALID | Request không hợp lệ |
+| APPLICATION_ERROR | Application logic emitted Reactive Streams onError |
+| REJECTED | Responder rejected the request and guarantees it was not processed |
+| CANCELED | Responder cancelled the request; processing may have started, so side effects are not guaranteed to be zero |
+| INVALID | Request is invalid |
 
-Sự khác nhau giữa REJECTED và CANCELED quan trọng khi retry command. REJECTED bảo đảm responder chưa xử lý request; CANCELED không bảo đảm điều đó. Với timeout hoặc CANCELED, hãy xem kết quả nghiệp vụ là chưa xác định nếu chưa có idempotency/status lookup.
+The distinction between REJECTED and CANCELED matters when retrying commands. REJECTED guarantees the responder has not processed the request; CANCELED does not. On timeout or CANCELED, treat the business outcome as indeterminate unless idempotency or a status lookup is in place.
 
-Không đánh dấu toàn connection unhealthy chỉ vì một stream gặp APPLICATION_ERROR do dữ liệu đầu vào không hợp lệ. Ngược lại, một connection-level CONNECTION_ERROR cần được ghi nhận ở tầng session và có thể ảnh hưởng nhiều stream.
+Do not mark the entire connection unhealthy just because one stream hit APPLICATION_ERROR due to invalid input. Conversely, a connection-level CONNECTION_ERROR must be recorded at the session layer and may impact multiple streams.
 
-## 12. Bộ metric cho connection lifecycle
+## 12. Metric Set for Connection Lifecycle
 
-Nên thiết kế metric theo outcome, transport và loại sự kiện. Tên dưới đây là gợi ý, có thể điều chỉnh theo convention của hệ thống.
+Design metrics by outcome, transport, and event type. Names below are suggestions and can be adapted to your system's conventions.
 
-| Metric | Loại | Mục đích |
+| Metric | Type | Purpose |
 |---|---|---|
-| rsocket.connection.attempts | Counter | Số lần bắt đầu transport connect |
-| rsocket.connection.established | Counter | Số transport connection mở thành công |
-| rsocket.connection.closed | Counter | Số connection đóng |
-| rsocket.setup.duration | Timer | Thời gian từ connect tới SETUP accepted |
-| rsocket.setup.failures | Counter | SETUP bị từ chối hoặc lỗi |
-| rsocket.reconnect.attempts | Counter | Số lần reconnect |
-| rsocket.reconnect.success | Counter | Reconnect thành công |
-| rsocket.resume.attempts | Counter | Số RESUME frame/operation bắt đầu |
-| rsocket.resume.success | Counter | RESUME_OK nhận được |
-| rsocket.resume.rejected | Counter | RESUME bị từ chối |
-| rsocket.resume.duration | Timer | Thời gian hoàn tất resume |
-| rsocket.resume.buffer.bytes | Gauge | Dung lượng resume buffer nếu có |
-| rsocket.lease.received | Counter | Số LEASE frame nhận được |
-| rsocket.lease.ttl | Distribution summary/histogram | TTL được cấp |
-| rsocket.lease.request_budget | Distribution summary/histogram | Request count được cấp |
-| rsocket.lease.exhausted | Counter | Số lần cạn request budget |
-| rsocket.setup.error | Counter | Lỗi SETUP theo code |
-| rsocket.connection.error | Counter | Lỗi connection-level |
-| rsocket.stream.error | Counter | Lỗi stream-level |
+| rsocket.connection.attempts | Counter | Transport connect attempts initiated |
+| rsocket.connection.established | Counter | Transport connections opened successfully |
+| rsocket.connection.closed | Counter | Closed connections |
+| rsocket.setup.duration | Timer | Duration from connect to SETUP accepted |
+| rsocket.setup.failures | Counter | Rejected or failed SETUP |
+| rsocket.reconnect.attempts | Counter | Reconnect attempts |
+| rsocket.reconnect.success | Counter | Successful reconnects |
+| rsocket.resume.attempts | Counter | RESUME frames/operations initiated |
+| rsocket.resume.success | Counter | RESUME_OK received |
+| rsocket.resume.rejected | Counter | Rejected RESUME attempts |
+| rsocket.resume.duration | Timer | Time to complete resume |
+| rsocket.resume.buffer.bytes | Gauge | Resume buffer usage if available |
+| rsocket.lease.received | Counter | LEASE frames received |
+| rsocket.lease.ttl | Distribution summary/histogram | Granted TTL |
+| rsocket.lease.request_budget | Distribution summary/histogram | Granted request count |
+| rsocket.lease.exhausted | Counter | Budget exhaustion occurrences |
+| rsocket.setup.error | Counter | SETUP errors by code |
+| rsocket.connection.error | Counter | Connection-level errors |
+| rsocket.stream.error | Counter | Stream-level errors |
 
-### Tag nên dùng
+### Recommended Tags
 
-Tag có cardinality kiểm soát:
+Bounded-cardinality tags:
 
 - service
 - peer/service name
-- transport: tcp hoặc websocket
+- transport: tcp or websocket
 - outcome: success, timeout, rejected, error
 - error_code
 - interaction_type
 - zone/region
 - protocol_version
 
-Không dùng các giá trị biến thiên cao làm metric tag:
+Do not use high-cardinality values as metric tags:
 
 - session token.
 - resume token.
-- requestId duy nhất.
+- unique requestId.
 - streamId.
-- userId hoặc tenantId tùy ý.
+- arbitrary userId or tenantId.
 - remote ephemeral port.
 
-Những giá trị này phù hợp hơn với log hoặc trace đã kiểm soát quyền truy cập. Metric label có cardinality quá cao sẽ làm tăng chi phí bộ nhớ và truy vấn của hệ thống metrics.
+These values belong in access-controlled logs or traces. Overly high-cardinality metric labels inflate memory and query costs in the metrics system.
 
-## 13. Log có cấu trúc cho reconnect và SETUP
+## 13. Structured Logs for Reconnect and SETUP
 
-Mỗi sự kiện lifecycle nên có event name ổn định, outcome và thông tin đủ để nối các bước.
+Each lifecycle event should have a stable event name, outcome, and enough context to link steps together.
 
-Ví dụ reconnect:
+Reconnect example:
 
 ~~~json
 {
@@ -455,7 +455,7 @@ Ví dụ reconnect:
 }
 ~~~
 
-Ví dụ SETUP bị từ chối:
+Rejected SETUP example:
 
 ~~~json
 {
@@ -470,7 +470,7 @@ Ví dụ SETUP bị từ chối:
 }
 ~~~
 
-Ví dụ lease cạn:
+Exhausted lease example:
 
 ~~~json
 {
@@ -482,33 +482,33 @@ Ví dụ lease cạn:
 }
 ~~~
 
-Ví dụ trên minh họa trường log; chỉ ghi remainingRequests hoặc TTL nếu implementation thực sự cung cấp. Không tự suy ra quota còn lại bằng cách đếm request nếu có nhiều producer hoặc request bị hủy giữa chừng.
+These examples illustrate log fields; log remainingRequests or TTL only if the implementation actually exposes them. Do not manually infer remaining quota by counting requests when multiple producers exist or requests are cancelled mid-flight.
 
-### Không log bí mật
+### Do Not Log Secrets
 
-- Không log resume token.
-- Không log authentication token hoặc password.
-- Không log nguyên metadata nếu có tenant credential hoặc PII.
-- Không log stack trace vào metric label.
-- Làm sạch error data từ peer trước khi ghi vì nội dung đó có thể chứa dữ liệu không tin cậy.
+- Do not log resume tokens.
+- Do not log authentication tokens or passwords.
+- Do not log raw metadata if it contains tenant credentials or PII.
+- Do not log stack traces into metric labels.
+- Sanitize error data received from peers before logging, as its contents may be untrusted.
 
-Dùng session reference đã băm nếu cần liên kết các sự kiện cùng phiên. Phải giữ secret hashing key an toàn và không biến session reference thành token có thể dùng lại.
+Use a hashed session reference when linking events from the same session. Keep the secret hashing key secure and never turn a session reference into a reusable token.
 
-## 14. Trace theo connection và interaction
+## 14. Tracing Across Connections and Interactions
 
-Connection có vòng đời dài, còn interaction có thời lượng ngắn hoặc stream dài. Không nên tạo một span khổng lồ kéo dài nhiều ngày cho toàn bộ connection rồi đặt tất cả request làm child span.
+Connections are long-lived, whereas interactions are short or long-running streams. Do not create one giant span lasting days for an entire connection with every request attached as a child span.
 
-Có thể quan sát theo các lớp:
+Observe across layers:
 
-- Event/span ngắn cho transport connect.
-- Event/span cho SETUP negotiation.
-- Event/span cho mỗi reconnect attempt.
-- Event/span cho mỗi RESUME attempt và kết quả.
-- Span cho request-response hoặc request-FNF.
-- Span lifecycle cho request-stream/channel với policy phù hợp; với stream dài, dùng event hoặc link để tránh span giữ quá lâu.
-- Propagate trace context qua metadata theo chuẩn tracing mà hệ thống chọn.
+- Short event/span for transport connect.
+- Event/span for SETUP negotiation.
+- Event/span for each reconnect attempt.
+- Event/span for each RESUME attempt and outcome.
+- Span for request-response or request-FNF.
+- Lifecycle span for request-stream/channel under an appropriate policy; for long streams, use events or links to avoid keeping spans open too long.
+- Propagate trace context via metadata using your chosen tracing standard.
 
-Ví dụ trace:
+Trace example:
 
 ~~~text
 order.create
@@ -520,13 +520,13 @@ order.create
   └─ inventory.reserve.response
 ~~~
 
-Nếu RESUME khôi phục stream, cần liên kết event resume với trace/request context trước đó khi implementation cung cấp. Nếu application recovery tạo interaction mới, có thể dùng span link tới trace cũ thay vì giả vờ đó là cùng một request execution.
+If RESUME restores a stream, link the resume event to the prior trace/request context when supported by the implementation. If application recovery initiates a new interaction, use a span link to the old trace rather than pretending it is the same request execution.
 
-Không truyền trace context trong một custom format không được thống nhất giữa các dịch vụ. Dùng W3C Trace Context hoặc convention tracing đã chọn và kiểm thử extractor/propagator ở cả hai phía.
+Do not pass trace context in an unstandardized custom format across services. Use W3C Trace Context or your chosen tracing convention and test the extractor/propagator on both sides.
 
-## 15. Ví dụ instrument quá trình connect và SETUP trong Spring
+## 15. Example: Instrumenting Connect and SETUP in Spring
 
-RSocketRequester kết nối bất đồng bộ. Có thể đo thời gian connect/SETUP ở lớp tạo requester bằng Reactor hooks và Micrometer. Ví dụ dưới đây chỉ đo kết quả của thao tác connect; nó không tự đo từng frame RESUME hoặc LEASE.
+RSocketRequester connects asynchronously. You can measure connect/SETUP time where the requester is built using Reactor hooks and Micrometer. The example below measures only the connect operation result; it does not automatically measure individual RESUME or LEASE frames.
 
 ~~~java
 @Component
@@ -589,157 +589,156 @@ public class ObservedRSocketConnector {
 }
 ~~~
 
-Tên metric và phân loại exception cần điều chỉnh theo implementation đang dùng. connectTcp có thể thất bại ở transport hoặc trong quá trình protocol setup; nếu cần tách chính xác, hãy instrument transport connect và RSocket setup ở tầng connector/transport nơi có đủ thông tin.
+Metric names and exception classifications should be adapted to your implementation. connectTcp can fail at the transport level or during protocol setup; if you need an exact split, instrument transport connect and RSocket setup at the connector/transport layer where sufficient context is available.
 
-Đừng thêm retry vô hạn vào method connect. Reconnect policy cần backoff, jitter, deadline, giới hạn attempt và phối hợp với lifecycle của connection pool.
+Do not add infinite retries to the connect method. Reconnect policies require backoff, jitter, deadlines, attempt limits, and coordination with the connection pool lifecycle.
 
-## 16. Theo dõi LEASE và RESUME ở tầng protocol
+## 16. Monitoring LEASE and RESUME at the Protocol Layer
 
-RSocketRequester là abstraction cấp ứng dụng. Nó không nhất thiết công khai mọi chi tiết frame mà đội vận hành muốn quan sát. Nếu cần metric chính xác cho LEASE, RESUME, RESUME_OK hoặc ERROR frame, có thể cần instrumentation tại RSocketConnector, interceptor, transport hoặc protocol implementation mà ứng dụng sử dụng.
+RSocketRequester is an application-level abstraction. It does not necessarily expose every frame detail operators want to observe. If exact metrics are needed for LEASE, RESUME, RESUME_OK, or ERROR frames, you may need instrumentation at RSocketConnector, interceptors, the transport, or the underlying protocol implementation.
 
-Khi instrument ở tầng thấp:
+When instrumenting at a lower layer:
 
-- Đếm frame theo loại và outcome.
-- Đọc error code và stream ID để phân biệt connection/stream.
-- Đo TTL/request count của LEASE.
-- Không ghi token hoặc payload nhạy cảm.
-- Tránh làm chậm event-loop bằng logging đồng bộ.
-- Không parse frame hai lần nếu implementation đã có hook chính thức.
-- Pin phiên bản library và kiểm thử interceptor khi nâng cấp.
+- Count frames by type and outcome.
+- Read error code and stream ID to separate connection from stream errors.
+- Measure LEASE TTL and request counts.
+- Do not log tokens or sensitive payloads.
+- Avoid slowing down the event loop with synchronous logging.
+- Do not parse frames twice if the implementation already provides official hooks.
+- Pin library versions and test interceptors during upgrades.
 
-Nếu implementation không cung cấp resume buffer size hoặc frame replay count, đừng tạo metric giả. Ghi rõ metric không khả dụng và quan sát kết quả resume, latency cùng downtime ở mức session.
+If the implementation does not expose resume buffer size or replayed frame counts, do not fabricate fake metrics. Document that the metric is unavailable and observe resume outcomes, latency, and downtime at the session level.
 
-## 17. Alert và ngưỡng vận hành
+## 17. Alerts and Operational Thresholds
 
-Alert cần phản ánh ảnh hưởng tới người dùng và khả năng phục hồi, không chỉ đếm một sự kiện đơn lẻ.
+Alerts should reflect user impact and recovery health rather than a single isolated event.
 
-| Alert | Dấu hiệu | Điều cần kiểm tra |
+| Alert | Signal | What to Check |
 |---|---|---|
-| Setup failure spike | Tỷ lệ SETUP lỗi tăng | Protocol/MIME version, auth policy, rollout |
-| Reconnect storm | Reconnect rate tăng đột biến | Network, proxy timeout, deploy, keepalive |
-| Resume rejection spike | REJECTED_RESUME tăng | Server restart, session affinity, buffer/lifetime |
-| Resume latency high | RESUME mất nhiều thời gian | Transport, replay volume, server load |
-| Lease starvation | Request thường xuyên chờ lease | Lease TTL/quota, server admission, traffic burst |
-| Lease not renewed | Không nhận grant mới trước khi hết hạn | Responder, connection state, implementation |
-| Connection churn | Open/close tăng liên tục | Pool lifecycle, health flapping, idle timeout |
-| Stream error spike | APPLICATION_ERROR/INVALID tăng | Route, schema, business validation |
-| Setup latency high | Connect thành công nhưng setup chậm | Server initialization, TLS/proxy, setup handler |
+| Setup failure spike | SETUP error rate rises | Protocol/MIME version, auth policy, rollout |
+| Reconnect storm | Reconnect rate spikes sharply | Network, proxy timeout, deploy, keepalive |
+| Resume rejection spike | REJECTED_RESUME rises | Server restart, session affinity, buffer/lifetime |
+| Resume latency high | RESUME takes too long | Transport, replay volume, server load |
+| Lease starvation | Requests frequently wait for leases | Lease TTL/quota, server admission, traffic burst |
+| Lease not renewed | No new grant received before expiry | Responder, connection state, implementation |
+| Connection churn | Open/close rates rise continuously | Pool lifecycle, health flapping, idle timeout |
+| Stream error spike | APPLICATION_ERROR/INVALID rises | Route, schema, business validation |
+| Setup latency high | Connect succeeds but setup is slow | Server initialization, TLS/proxy, setup handler |
 
-Nên đặt alert theo tỷ lệ và cửa sổ thời gian, có baseline theo service/transport. Ví dụ một resume rejection trong một ngày có thể bình thường; tỷ lệ rejection tăng mạnh sau rollout có thể là dấu hiệu server mới không chia sẻ resume state.
+Base alerts on rates and time windows against a service/transport baseline. For example, one resume rejection per day may be normal; a sharp spike in rejection rate after a rollout may indicate new servers do not share resume state.
 
-## 18. Ma trận chẩn đoán
+## 18. Diagnostic Matrix
 
-| Triệu chứng | Lớp có khả năng | Bằng chứng cần lấy |
+| Symptom | Likely Layer | Evidence to Gather |
 |---|---|---|
-| Không mở được socket | DNS/TCP | Resolve, connect timeout/refused |
-| TLS handshake thất bại | TLS | Certificate chain, hostname, truststore |
-| WebSocket không upgrade | HTTP/WebSocket | Status code, path, Origin, proxy log |
-| SETUP bị INVALID_SETUP | RSocket setup | Protocol version, frame parameters |
-| SETUP bị UNSUPPORTED_SETUP | RSocket setup | MIME types, extension, capability |
-| SETUP bị REJECTED_SETUP | Server policy | Setup payload, authentication/admission reason |
-| RESUME bị REJECTED_RESUME | Session recovery | Token lookup, session TTL, retained positions |
-| Reconnect thành công nhưng stream không tiếp tục | Application recovery | Có dùng SETUP mới thay vì RESUME? cursor có được lưu? |
-| Request bị chặn dù connection khỏe | Lease | L flag, lease TTL, request budget |
-| Một stream lỗi nhưng connection còn mở | Stream | Stream ID, route, APPLICATION_ERROR/INVALID |
-| Nhiều client cùng reconnect | Network/timeout | Proxy idle timeout, keepalive, backoff/jitter |
+| Cannot open socket | DNS/TCP | Resolution, connect timeout/refused |
+| TLS handshake fails | TLS | Certificate chain, hostname, truststore |
+| WebSocket fails to upgrade | HTTP/WebSocket | Status code, path, Origin, proxy logs |
+| SETUP fails with INVALID_SETUP | RSocket setup | Protocol version, frame parameters |
+| SETUP fails with UNSUPPORTED_SETUP | RSocket setup | MIME types, extensions, capabilities |
+| SETUP fails with REJECTED_SETUP | Server policy | Setup payload, authentication/admission reason |
+| RESUME fails with REJECTED_RESUME | Session recovery | Token lookup, session TTL, retained positions |
+| Reconnect succeeds but stream does not resume | Application recovery | Was a new SETUP used instead of RESUME? Was cursor saved? |
+| Requests blocked despite healthy connection | Lease | L flag, lease TTL, request budget |
+| One stream errors while connection stays open | Stream | Stream ID, route, APPLICATION_ERROR/INVALID |
+| Many clients reconnect simultaneously | Network/timeout | Proxy idle timeout, keepalive, backoff/jitter |
 
-Một lỗi chỉ nên được quy về đúng lớp khi có bằng chứng. Ví dụ ECONNRESET là lỗi transport; UNSUPPORTED_SETUP là lỗi protocol negotiation; APPLICATION_ERROR là lỗi interaction. Không chuyển tất cả thành một mã "server unavailable".
+Attribute an error to a layer only with evidence. For instance, ECONNRESET is a transport error; UNSUPPORTED_SETUP is a protocol negotiation error; APPLICATION_ERROR is an interaction error. Do not collapse everything into a single "server unavailable" code.
 
-## 19. Kiểm thử reconnect, resume và lease
+## 19. Testing Reconnect, Resume, and Lease
 
-Kiểm thử happy path không đủ để chứng minh lifecycle được quan sát đúng. Cần mô phỏng transport loss, resume state mất, lease hết hạn và setup rejection.
+Testing only the happy path is insufficient to prove lifecycles are properly observed. Simulate transport loss, lost resume state, expired leases, and setup rejections.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| TCP/WebSocket mất tạm thời, state còn đủ | Client reconnect và RESUME_OK |
-| Server không hỗ trợ resume | SETUP resume bị từ chối theo protocol |
-| Resume token không còn hợp lệ | REJECTED_RESUME, client ngừng thử resume session đó |
-| Resume buffer không còn frame cần thiết | Resume bị từ chối hoặc fallback theo implementation |
-| Server restart mất session state | Client tạo session mới và application recovery |
-| Lease flag bật | Client chờ LEASE trước request đầu tiên |
-| Request budget cạn | Client không gửi request mới cho tới lease tiếp theo |
-| TTL hết hạn | Lease cũ không còn được sử dụng |
-| Resume thành công | Client chờ lease mới nếu lease semantics được dùng |
-| MIME type không hỗ trợ | SETUP thất bại với error phù hợp |
-| Một stream bị APPLICATION_ERROR | Connection vẫn có thể phục vụ stream khác |
-| Proxy idle timeout | Keepalive/timeout telemetry chỉ ra tầng đóng kết nối |
-| Nhiều client reconnect cùng lúc | Backoff/jitter tránh reconnect storm |
+| Temporary TCP/WebSocket loss, state intact | Client reconnects and receives RESUME_OK |
+| Server does not support resume | Resume SETUP is rejected per protocol |
+| Resume token no longer valid | REJECTED_RESUME, client stops attempting to resume that session |
+| Resume buffer lacks needed frames | Resume is rejected or falls back per implementation |
+| Server restart loses session state | Client opens new session and runs application recovery |
+| Lease flag enabled | Client waits for LEASE before first request |
+| Request budget exhausted | Client stops sending new requests until next lease |
+| TTL expired | Expired lease is no longer used |
+| Resume succeeds | Client awaits a new lease if lease semantics are active |
+| Unsupported MIME type | SETUP fails with appropriate error |
+| One stream hits APPLICATION_ERROR | Connection continues serving other streams |
+| Proxy idle timeout | Keepalive/timeout telemetry points to the layer closing the connection |
+| Many clients reconnect at once | Backoff/jitter prevents a reconnect storm |
 
-### Kiểm thử application reconnect sau resume rejection
+### Testing Application Reconnect After Resume Rejection
 
-Tạo một request có idempotency key, để server commit nhưng làm mất response hoặc làm session không thể resume. Client nhận REJECTED_RESUME hoặc timeout, tạo session mới rồi truy vấn trạng thái hoặc gửi lại cùng idempotency key. Xác nhận server chỉ thực hiện side effect một lần.
+Send a request with an idempotency key, let the server commit, then drop the response or make the session unresumable. The client receives REJECTED_RESUME or a timeout, opens a new session, and either queries status or resends with the same idempotency key. Verify the server executes side effects only once.
 
-### Kiểm thử lease exhaustion
+### Testing Lease Exhaustion
 
-Dùng một peer test có lease request count nhỏ. Gửi đúng số interaction được cấp, xác nhận client dừng gửi request mới, chờ LEASE tiếp theo rồi tiếp tục. Kiểm tra queue ở application layer có giới hạn và timeout.
+Use a test peer with a small lease request count. Send the exact number of granted interactions, verify the client stops sending new requests, waits for the next LEASE, and then resumes. Verify that any application-layer queue is bounded and has timeouts.
 
-### Kiểm thử SETUP rejection
+### Testing SETUP Rejection
 
-Cấu hình server test từ chối một MIME type hoặc setup option. Xác nhận:
+Configure a test server to reject a MIME type or setup option. Verify:
 
-- Lỗi được phân loại là setup failure.
-- Stream ID được nhận diện là connection-level.
-- Metric error code tăng.
-- Không ghi token hoặc payload nhạy cảm.
-- Client không retry nhanh vô hạn với cùng cấu hình không tương thích.
+- The error is classified as a setup failure.
+- Stream ID is identified as connection-level.
+- The error code metric increments.
+- No tokens or sensitive payloads are logged.
+- The client does not infinitely rapid-retry with the same incompatible configuration.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Reconnect thành công nghĩa là session cũ đã phục hồi | SETUP mới tạo session mới; chỉ RESUME mới thử khôi phục session cũ |
-| RSocket RESUME luôn thành công | Resume là tùy chọn và phụ thuộc state còn được giữ |
-| REJECTED_RESUME có thể retry mãi | Không thử RESUME lại cho session đã bị từ chối; chuyển sang application recovery |
-| Lease là backpressure của response stream | Lease giới hạn request mới; REQUEST_N điều khiển response demand |
-| Lease quota cũ còn sau resume | Lease phải được cấp lại trên connection được resume |
-| SETUP error và TCP error là một loại | TCP/TLS/WebSocket có thể thất bại trước khi RSocket SETUP chạy |
-| Mọi ERROR frame làm connection đóng | Stream-level ERROR có thể chỉ kết thúc một interaction |
-| CANCELED bảo đảm server chưa xử lý | Server có thể đã bắt đầu xử lý; side effect chưa chắc bằng không |
-| KEEPALIVE chứng minh business service khỏe | Nó chỉ cho biết peer/connection phản hồi protocol keepalive |
-| Log resume token giúp debug | Token là dữ liệu nhạy cảm; dùng session reference đã băm |
-| Chỉ cần đo số connection đang mở | Cần đo setup, reconnect, resume, lease và stream outcome |
+| Successful reconnect means the old session recovered | A new SETUP creates a new session; only RESUME attempts to restore an old session |
+| RSocket RESUME always succeeds | Resume is optional and depends on retained state |
+| REJECTED_RESUME can be retried indefinitely | Stop retrying RESUME for a rejected session; switch to application recovery |
+| Lease is response stream backpressure | Lease caps new requests; REQUEST_N controls response demand |
+| Old lease quota survives resume | Leases must be re-granted on the resumed connection |
+| SETUP errors and TCP errors are the same | TCP/TLS/WebSocket can fail before RSocket SETUP runs |
+| Every ERROR frame closes the connection | Stream-level ERROR can terminate only a single interaction |
+| CANCELED guarantees the server did not process the request | The server may have started processing; side effects are not guaranteed to be zero |
+| KEEPALIVE proves the business service is healthy | It only shows the peer/connection answers protocol keepalive |
+| Logging resume tokens helps debugging | Tokens are sensitive data; use a hashed session reference |
+| Only open connection count needs to be measured | Setup, reconnect, resume, lease, and stream outcomes must also be measured |
 
-## 21. Quy trình xây dựng observability
+## 21. Workflow for Building Observability
 
-Khi triển khai RSocket trong môi trường production, hãy thực hiện theo thứ tự:
+When deploying RSocket to production, follow this order:
 
-1. Định nghĩa lifecycle event cho transport, SETUP, session, RESUME, LEASE và stream.
-2. Tách lỗi trước protocol khỏi ERROR frame connection-level và stream-level.
-3. Ghi nhận transport type, protocol version và MIME type đã thương lượng.
-4. Đo reconnect attempt, outcome, downtime và backoff.
-5. Đo resume attempt, RESUME_OK, REJECTED_RESUME và buffer usage nếu có.
-6. Đo LEASE TTL, request count, exhaustion và thời gian chờ grant mới.
-7. Đo setup duration và phân loại error code.
-8. Propagate trace context qua metadata đã thống nhất.
-9. Giới hạn metric cardinality; không đưa token, session ID hoặc request ID vào tag.
-10. Thiết lập alert cho reconnect storm, setup rejection, resume rejection và lease starvation.
-11. Kiểm thử transport loss, server restart, buffer expiry, lease exhaustion và stream error.
-12. Xác định application recovery bằng idempotency key/cursor khi protocol resume không thể tiếp tục.
+1. Define lifecycle events for transport, SETUP, session, RESUME, LEASE, and streams.
+2. Separate pre-protocol errors from connection-level and stream-level ERROR frames.
+3. Record negotiated transport type, protocol version, and MIME types.
+4. Measure reconnect attempts, outcomes, downtime, and backoff.
+5. Measure resume attempts, RESUME_OK, REJECTED_RESUME, and buffer usage if available.
+6. Measure LEASE TTL, request count, exhaustion, and wait time for new grants.
+7. Measure setup duration and classify error codes.
+8. Propagate trace context via an agreed metadata convention.
+9. Bound metric cardinality; do not put tokens, session IDs, or request IDs in tags.
+10. Set alerts for reconnect storms, setup rejections, resume rejections, and lease starvation.
+11. Test transport loss, server restarts, buffer expiry, lease exhaustion, and stream errors.
+12. Define application recovery with idempotency keys/cursors when protocol resume cannot continue.
 
-Quan sát đúng lifecycle giúp phân biệt sự cố mạng với lỗi cấu hình protocol, sự cố admission với backpressure và phục hồi session với retry nghiệp vụ. Khi mỗi lớp có metric và log riêng, đội vận hành có thể tìm đúng nguyên nhân, giới hạn reconnect storm và xác định liệu dữ liệu đang được tiếp tục từ session cũ hay đang được khôi phục bằng một interaction mới.
+Proper lifecycle observation separates network outages from protocol misconfigurations, admission limits from backpressure, and session recovery from business retries. When each layer has dedicated metrics and logs, operators can find root causes, curb reconnect storms, and tell whether data is resuming from an old session or recovering through a new interaction.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Transport reconnect chỉ mở lại TCP/WebSocket; nó không tự phục hồi RSocket interaction cũ.
-- RESUME là khả năng tùy chọn, cần token và state/frame positions còn đủ ở cả hai phía.
-- RESUME_OK xác nhận tiếp tục session; REJECTED_RESUME yêu cầu chuyển sang application recovery.
-- Lease không mặc nhiên được kế thừa sau resume; cần LEASE mới.
-- LEASE cấp request count trong TTL; REQUEST_N điều tiết response item.
-- Khi SETUP bật cờ L, requester phải chờ LEASE trước khi gửi request.
-- SETUP dùng Stream ID 0; ERROR stream ID 0 là lỗi connection/setup, còn stream ID lớn hơn 0 là lỗi interaction.
-- TCP/TLS/WebSocket handshake failure xảy ra trước RSocket SETUP và cần phân loại riêng.
-- KEEPALIVE phát hiện peer không phản hồi protocol, không thay thế business health check.
-- Không log resume token hoặc authentication metadata.
-- Metric nên tách setup, reconnect, resume, lease và stream; tránh tag có cardinality cao.
-- Retry command sau timeout cần idempotency key hoặc truy vấn trạng thái.
+- Transport reconnect only reopens TCP/WebSocket; it does not automatically restore old RSocket interactions.
+- RESUME is an optional capability requiring valid tokens and sufficient retained state/frame positions on both sides.
+- RESUME_OK confirms session continuation; REJECTED_RESUME requires switching to application recovery.
+- Leases are not implicitly inherited after resume; a new LEASE is required.
+- LEASE grants request counts within a TTL; REQUEST_N throttles response items.
+- When SETUP sets the L flag, the requester must wait for LEASE before sending requests.
+- SETUP uses Stream ID 0; ERROR on stream ID 0 indicates connection/setup errors, while stream ID > 0 indicates interaction errors.
+- TCP/TLS/WebSocket handshake failures occur before RSocket SETUP and must be classified separately.
+- KEEPALIVE detects protocol-unresponsive peers and does not replace business health checks.
+- Do not log resume tokens or authentication metadata.
+- Metrics should separate setup, reconnect, resume, lease, and streams; avoid high-cardinality tags.
+- Retrying commands after timeouts requires idempotency keys or status lookups.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol — SETUP, ERROR, RESUME, LEASE và KEEPALIVE](https://rsocket.io/about/protocol/)
-- [RSocket Protocol trên GitHub](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
+- [RSocket Protocol — SETUP, ERROR, RESUME, LEASE, and KEEPALIVE](https://rsocket.io/about/protocol/)
+- [RSocket Protocol on GitHub](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — RSocketRequester API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.html)
 - [RSocket Java — SetupFrameCodec API](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/frame/SetupFrameCodec.html)
 - [Micrometer — Concepts and meters](https://docs.micrometer.io/micrometer/reference/concepts/meters.html)
 - [OpenTelemetry — Semantic conventions](https://opentelemetry.io/docs/specs/semconv/)
-

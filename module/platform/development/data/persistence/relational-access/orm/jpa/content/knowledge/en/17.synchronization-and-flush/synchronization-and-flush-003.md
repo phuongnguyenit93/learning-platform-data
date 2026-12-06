@@ -1,112 +1,112 @@
-# Khi nào JPA provider có thể thực thi SQL trước commit?
+# When Can a JPA Provider Execute SQL Before Commit?
 
-## 1. Vấn đề: gọi persist() chưa phải commit(), nhưng SQL có thể đã chạy
+## 1. The problem: calling persist() is not commit(), yet SQL may already have run
 
-Trong ứng dụng Jakarta Persistence (JPA), lập trình viên thường gọi **EntityManager.persist()**, sửa một entity đang được quản lý, hoặc gọi **EntityManager.remove()** trong một transaction. JPA lưu lại các thay đổi trong **persistence context** và đồng bộ chúng với cơ sở dữ liệu ở những thời điểm thích hợp.
+In a Jakarta Persistence (JPA) application, developers frequently call **EntityManager.persist()**, modify a managed entity, or call **EntityManager.remove()** inside a transaction. JPA records these changes in the **persistence context** and synchronizes them with the database at appropriate times.
 
-Một cách hiểu sai phổ biến:
+A common misconception is:
 
-> “Provider chỉ thực hiện INSERT, UPDATE hoặc DELETE khi gọi commit().”
+> "The provider only executes INSERT, UPDATE, or DELETE when commit() is called."
 
-Thực tế, **JPA provider có thể gửi SQL tới database từ trước lúc commit**. Chẳng hạn:
+In reality, **a JPA provider can send SQL to the database before commit**. For example:
 
-- Ứng dụng chủ động gọi **EntityManager.flush()**.
-- Provider cần bảo đảm một truy vấn JPQL thấy được những thay đổi có thể ảnh hưởng kết quả trong chế độ **FlushModeType.AUTO**.
-- Chiến lược sinh khóa **IDENTITY** có thể buộc provider INSERT sớm để lấy khóa chính do database tạo.
-- Provider quyết định đồng bộ sớm trong giới hạn ngữ nghĩa flush, hoặc một API/framework phát sinh yêu cầu đồng bộ.
-- Ứng dụng tự thực hiện native SQL trong transaction, dù transaction chưa commit.
+- The application explicitly calls **EntityManager.flush()**.
+- The provider needs to ensure a JPQL query sees changes that could affect its result under **FlushModeType.AUTO**.
+- The **IDENTITY** key generation strategy may force the provider to INSERT early to obtain the database-generated primary key.
+- The provider decides to synchronize early within flush semantics, or an API/framework triggers a synchronization request.
+- The application executes native SQL directly within the transaction, even though the transaction has not committed yet.
 
-Điều then chốt là **thực thi SQL không đồng nghĩa commit transaction**. Một lệnh INSERT có thể đã đến database, được kiểm tra constraint và giữ lock, nhưng **chưa trở thành thay đổi được commit**. Nếu transaction rollback, các thay đổi DML mang tính giao dịch sẽ được hoàn tác theo ngữ nghĩa của DB.
+The key point is that **SQL execution is not synonymous with transaction commit**. An INSERT statement may already have reached the database, passed constraint checks, and acquired locks, yet **has not become a committed change**. If the transaction rolls back, transactional DML changes are undone per DB semantics.
 
-Bài học này giúp phân biệt các thời điểm **thay đổi entity trong bộ nhớ**, **flush**, **SQL được gửi đi**, **commit** và **rollback**, cũng như nhận diện những trường hợp provider có quyền chọn thời điểm thực thi cụ thể.
+This lesson helps distinguish the timing of **in-memory entity modification**, **flush**, **SQL transmission**, **commit**, and **rollback**, as well as identify cases where the provider has discretion over exact execution timing.
 
-## 2. Năm khái niệm phải phân biệt
+## 2. Five concepts that must be distinguished
 
 ### 2.1. Persistence context
 
-**Persistence context** là tập các entity được EntityManager quản lý theo định danh JPA và trạng thái tương ứng. Với entity **managed**, provider theo dõi trạng thái để đồng bộ những thay đổi cần thiết xuống database.
+The **persistence context** is the set of entities managed by an `EntityManager` according to JPA identity and corresponding state. For a **managed** entity, the provider tracks state to synchronize necessary changes down to the database.
 
-Ví dụ:
+Example:
 
 ~~~java
 Product product = em.find(Product.class, productId);
 product.setPrice(new BigDecimal("125.00"));
 ~~~
 
-Sau khi gán giá mới, object Java đã thay đổi. Nhưng chưa thể kết luận database đã nhận UPDATE. Provider có thể phát hiện thay đổi trong quá trình dirty checking rồi gửi UPDATE tại một điểm flush phù hợp.
+After assigning the new price, the Java object has changed. However, you cannot conclude the database has received an UPDATE. The provider may detect the change during dirty checking and send the UPDATE at an appropriate flush point.
 
 ### 2.2. Flush
 
-**Flush** là thao tác đồng bộ những thay đổi đang chờ trong persistence context với database. Khi flush cần thiết, provider thực hiện SQL phù hợp để phản ánh các entity/collection được quản lý vào trạng thái database trong transaction hiện tại.
+**Flush** is the operation that synchronizes pending changes in the persistence context with the database. When a flush is required, the provider executes the SQL needed to reflect managed entities/collections into the database state within the current transaction.
 
 ~~~java
 em.flush();
 ~~~
 
-Flush có thể thực hiện INSERT, UPDATE, DELETE, cập nhật bảng liên kết, thao tác version hoặc các SQL khác tùy mapping/provider. Một lần flush cũng có thể không phát SQL nếu không có thay đổi nào cần đồng bộ.
+Flush can execute INSERT, UPDATE, DELETE, join table updates, version operations, or other SQL depending on mapping/provider. A flush may also emit no SQL if there are no changes needing synchronization.
 
 ### 2.3. Commit
 
-**Commit** kết thúc một transaction thành công theo cơ chế quản lý giao dịch đang sử dụng. Provider cần bảo đảm các thay đổi persistence context phải đồng bộ phù hợp trước khi transaction commit hoàn tất, nhưng việc đồng bộ có thể đã xảy ra ở những điểm trước đó.
+**Commit** successfully ends a transaction under the transaction management mechanism in use. The provider must ensure persistence context changes are properly synchronized before the transaction commit completes, though synchronization may already have occurred at earlier points.
 
 ~~~java
 tx.commit();
 ~~~
 
-Với một transaction chứa DML, sau commit thành công, dữ liệu trở thành dữ liệu đã commit theo khả năng của database. Commit không nhất thiết tạo một lần flush mới có SQL nếu mọi thay đổi đã được đồng bộ và không có thay đổi mới.
+For a transaction containing DML, after a successful commit, the data becomes committed according to the database's capabilities. Commit does not necessarily trigger a new flush with SQL if all changes were already synchronized and no new changes exist.
 
 ### 2.4. Rollback
 
-**Rollback** hủy các tác động database của transaction chưa commit theo cơ chế giao dịch SQL tương ứng. Một entity trong bộ nhớ có thể vẫn giữ ID và giá trị đã gán, nên không được coi object Java sau rollback là biểu diễn chắc chắn của dữ liệu đã lưu.
+**Rollback** cancels the database effects of an uncommitted transaction according to SQL transactional semantics. An in-memory entity may still retain its assigned ID and values, so a Java object after rollback must not be treated as a reliable representation of saved data.
 
 ~~~java
 tx.rollback();
 ~~~
 
-Một lệnh INSERT đã chạy trước rollback có thể tiêu hao giá trị sequence/identity hoặc kích hoạt cơ chế bên ngoài transaction. **Rollback không đồng nghĩa mọi tác động phụ được đảo ngược hoàn toàn.**
+An INSERT that executed before rollback may still consume a sequence/identity value or trigger mechanisms outside the transaction. **Rollback does not mean all side effects are completely reversed.**
 
 ### 2.5. SQL execution
 
-**SQL execution** là lúc database nhận và xử lý câu lệnh như INSERT, UPDATE, DELETE, SELECT, hoặc câu lệnh cấp ID. Nó có thể xảy ra:
+**SQL execution** is when the database receives and processes a statement such as INSERT, UPDATE, DELETE, SELECT, or an ID allocation statement. It can occur as follows:
 
 ~~~text
-Thay đổi object Java
+Modify Java object
       |
       v
-Persistence context ghi nhận trạng thái
+Persistence context records state
       |
       v
-SQL được thực thi khi cần thiết
+SQL executes when needed
       |
       v
-Transaction tiếp tục hoạt động
+Transaction remains active
       |
-      +---- commit  -> xác nhận thay đổi
+      +---- commit   -> confirm changes
       |
-      +---- rollback -> hoàn tác DML chưa commit
+      +---- rollback -> undo uncommitted DML
 ~~~
 
-Trong tài liệu này, **“SQL chạy trước commit”** là câu lệnh đã được gửi tới DB trong khi transaction vẫn đang hoạt động; không hàm ý một transaction tự động khác đã commit.
+In this document, **"SQL runs before commit"** means a statement has been sent to the DB while the transaction is still active; it does not imply another automatic transaction has committed.
 
-## 3. Mô hình vòng đời: persist, update và remove
+## 3. Lifecycle model: persist, update, and remove
 
-JPA quản lý những dạng thay đổi chính:
+JPA manages these main types of changes:
 
-| Thao tác ứng dụng | Ý nghĩa ở persistence context | SQL có thể xảy ra khi nào? |
+| Application operation | Meaning in persistence context | When can SQL happen? |
 |---|---|---|
-| **em.persist(entity)** | Đăng ký entity mới thành managed | Có thể ngay khi cần sinh ID; tại flush trước query; tại flush tường minh; khi commit |
-| **Sửa field entity managed** | Thay đổi trạng thái được theo dõi | Khi dirty checking/flush cần đồng bộ |
-| **em.remove(entity)** | Đánh dấu entity managed để xóa | Thường tại flush; có thể trước commit |
-| **Thay collection managed** | Ghi nhận thay đổi quan hệ hoặc element collection | Khi flush và provider tạo DML cho join/collection table |
-| **em.merge(detached)** | Sao chép trạng thái từ detached vào managed entity | Có thể cần SELECT khi merge và UPDATE/INSERT khi đồng bộ; không đồng nghĩa commit |
-| **em.find()** | Tìm entity theo ID, có thể từ context/cache/DB | SELECT có thể chạy ngay, trừ khi đã có entity phù hợp trong context/cache |
-| **Query.getResultList()** | Thực thi query | SELECT được chạy; AUTO có thể flush trước để bảo đảm kết quả |
-| **em.flush()** | Yêu cầu đồng bộ | Có thể phát DML trước commit |
-| **tx.commit()** | Xác nhận transaction | Có thể gây flush còn thiếu rồi commit |
+| **em.persist(entity)** | Registers a new entity as managed | Possibly immediately if needed to generate ID; on pre-query flush; on explicit flush; on commit |
+| **Modify managed entity field** | Modifies tracked state | When dirty checking/flush needs synchronization |
+| **em.remove(entity)** | Marks managed entity for deletion | Typically at flush; possible before commit |
+| **Modify managed collection** | Records relationship or element collection change | At flush when provider generates DML for join/collection table |
+| **em.merge(detached)** | Copies state from detached into managed entity | May need SELECT on merge and UPDATE/INSERT on sync; does not mean commit |
+| **em.find()** | Looks up entity by ID, possibly from context/cache/DB | SELECT may run immediately unless matching entity is already in context/cache |
+| **Query.getResultList()** | Executes query | SELECT runs; AUTO may flush beforehand to guarantee results |
+| **em.flush()** | Requests synchronization | May emit DML before commit |
+| **tx.commit()** | Confirms transaction | May trigger remaining flush then commit |
 
-Bảng chỉ mô tả **khả năng và thời điểm điển hình**, không cam kết provider phát đúng một SQL theo mỗi lời gọi Java. ORM có thể trì hoãn, gom batch, sắp xếp lại DML hoặc tránh UPDATE không cần thiết.
+The table describes **typical possibilities and timings**, without promising the provider issues one SQL statement per Java call. An ORM may defer, batch, reorder DML, or omit unnecessary UPDATEs.
 
-### 3.1. persist() không nhất thiết là INSERT tức thì
+### 3.1. persist() is not necessarily an immediate INSERT
 
 ~~~java
 tx.begin();
@@ -114,14 +114,14 @@ tx.begin();
 Product product = new Product("Keyboard", new BigDecimal("90.00"));
 em.persist(product);
 
-// Chưa thể khẳng định INSERT đã thực thi tại dòng trên.
+// Cannot assert INSERT has executed at the line above.
 
 tx.commit();
 ~~~
 
-Nếu ID được cấp bởi sequence trước khi INSERT, provider có thể lấy ID trước, rồi trì hoãn INSERT đến lúc flush/commit. Nếu ID do cột IDENTITY của DB tạo, provider có thể cần INSERT sớm để nhận ID. Cấu hình generator, lifecycle và provider quyết định diễn biến thực tế.
+If the ID is allocated from a sequence before INSERT, the provider can obtain the ID first and defer INSERT until flush/commit. If the ID is generated by a DB IDENTITY column, the provider may need an early INSERT to receive the ID. Generator configuration, lifecycle, and provider determine what actually happens.
 
-### 3.2. Dirty checking không nhất thiết xảy ra tại setter
+### 3.2. Dirty checking does not necessarily happen in the setter
 
 ~~~java
 tx.begin();
@@ -129,18 +129,18 @@ tx.begin();
 Product managed = em.find(Product.class, 10L);
 managed.setPrice(new BigDecimal("95.00"));
 
-// Trong nhiều implementation, chưa có UPDATE tại setter.
+// In many implementations, no UPDATE happens at the setter.
 em.flush();
 
-// UPDATE có thể đã chạy ở đây, nhưng transaction chưa commit.
+// UPDATE may have executed here, but the transaction has not committed.
 tx.commit();
 ~~~
 
-Provider theo dõi giá trị của managed entity bằng các cơ chế dirty checking thích hợp. **Setter chỉ thay đổi object Java**; không phải một API yêu cầu DB thực thi UPDATE ngay tại thời điểm đó.
+The provider tracks managed entity values via appropriate dirty-checking mechanisms. **A setter only mutates the Java object**; it is not an API instructing the DB to run an UPDATE right at that moment.
 
-## 4. Ví dụ nền: entity Product có version và ràng buộc
+## 4. Baseline example: Product entity with version and constraints
 
-Ta sử dụng một entity nhỏ để minh họa:
+Let's use a small entity for illustration:
 
 ~~~java
 package com.example.persistence;
@@ -202,7 +202,7 @@ public class Product {
 }
 ~~~
 
-Một schema PostgreSQL tương thích về ý tưởng:
+A conceptually compatible PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE products (
@@ -213,11 +213,11 @@ CREATE TABLE products (
 );
 ~~~
 
-**Lưu ý:** đây là một mapping minh họa với IDENTITY. Các câu Java sau giả định đã có EntityManagerFactory, EntityManager, kết nối DB và giao dịch đúng cách. DDL, kiểu numeric, quy tắc ID và thời điểm INSERT có thể khác giữa PostgreSQL, MySQL, Oracle, SQL Server và các JPA provider.
+**Note:** This is an illustrative mapping with IDENTITY. Subsequent Java snippets assume an initialized EntityManagerFactory, EntityManager, DB connection, and proper transaction. DDL, numeric types, ID rules, and INSERT timing can differ across PostgreSQL, MySQL, Oracle, SQL Server, and JPA providers.
 
-## 5. Trường hợp 1: gọi EntityManager.flush() tường minh
+## 5. Case 1: explicit EntityManager.flush() call
 
-Đây là trường hợp rõ ràng nhất để yêu cầu provider đồng bộ trước commit:
+This is the clearest case of requesting the provider to synchronize before commit:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -233,8 +233,8 @@ try {
 
     em.flush();
 
-    // Những DML cần thiết để đồng bộ có thể đã được thực thi.
-    // Transaction vẫn hoạt động: chưa commit.
+    // Necessary DML for synchronization may already have executed.
+    // The transaction is still active: not yet committed.
     System.out.println("id=" + product.getId());
 
     tx.commit();
@@ -246,51 +246,51 @@ try {
 }
 ~~~
 
-**em.flush() không phải commit()**. Nếu sau flush, một câu lệnh khác trong transaction thất bại và transaction rollback, INSERT/UPDATE/DELETE do flush đã thực hiện vẫn bị hoàn tác theo ngữ nghĩa transaction của DB.
+**em.flush() is not commit()**. If after flush another statement in the transaction fails and the transaction rolls back, the INSERT/UPDATE/DELETE executed by flush are still undone per DB transaction semantics.
 
-### 5.1. Khi nào cần flush tường minh?
+### 5.1. When is explicit flush needed?
 
-Một số mục đích thực tế:
+Some practical purposes:
 
-- Muốn database **kiểm tra những ràng buộc thực thi ngay khi statement chạy** trước khi thực hiện bước nghiệp vụ tiếp theo.
-- Muốn phát hiện lỗi FK/UNIQUE/NOT NULL sớm trong transaction, dù một số constraint có thể được trì hoãn đến commit.
-- Muốn những thay đổi JPA đã được đồng bộ trước khi chạy một native SQL phụ thuộc vào các thay đổi đó.
-- Muốn biết optimistic-locking conflict sớm hơn trong một số mapping, nếu kiểm tra được thực hiện cùng DML tại flush.
-- Muốn thực hiện xử lý theo từng batch có kiểm soát trước khi clear persistence context.
+- Wanting the database to **check constraints enforced immediately when statements run** before executing the next business step.
+- Wanting to detect FK/UNIQUE/NOT NULL errors early in the transaction, even though some constraints can be deferred until commit.
+- Wanting JPA changes synchronized before running native SQL that depends on those changes.
+- Wanting to surface optimistic-locking conflicts earlier in some mappings, if the check happens alongside DML at flush.
+- Wanting controlled batch processing before clearing the persistence context.
 
-Không nên gọi flush liên tục chỉ vì muốn “chắc chắn dữ liệu đã lưu”. Mỗi flush có thể làm provider phải kiểm tra trạng thái entity, tạo thêm SQL round-trip, phá khả năng gom batch hoặc tăng thời gian giữ lock. Nếu không có nhu cầu đồng bộ sớm, thường để transaction/provider xác định thời điểm phù hợp sẽ đơn giản hơn.
+Do not call flush repeatedly just to "be sure data is saved". Each flush can force the provider to inspect entity state, add SQL round-trips, break batching, or extend lock hold times. If there is no need for early synchronization, letting the transaction/provider determine the right time is simpler.
 
-### 5.2. Flush tường minh không chắc tạo SQL
+### 5.2. Explicit flush does not guarantee SQL generation
 
 ~~~java
 tx.begin();
 
 Product product = em.find(Product.class, 10L);
-em.flush(); // Không có thay đổi thì có thể không phát UPDATE nào.
+em.flush(); // Without changes, no UPDATE may be emitted.
 
 tx.commit();
 ~~~
 
-Flush là yêu cầu **đồng bộ trạng thái**, không phải yêu cầu “thực hiện ít nhất một SQL”. Nếu persistence context đang sạch, có thể không có DML cần gửi.
+Flush is a request for **state synchronization**, not a request to "execute at least one SQL statement". If the persistence context is clean, there may be no DML to send.
 
-### 5.3. Flush không bảo đảm constraint luôn được báo trước commit
+### 5.3. Flush does not guarantee constraints are always reported before commit
 
-Nhiều constraint như NOT NULL hoặc UNIQUE thông thường được kiểm tra khi statement chạy. Nhưng một số DB hỗ trợ **deferrable constraints**, cho phép trì hoãn kiểm tra đến cuối transaction. Khi đó, **em.flush() có thể thành công nhưng commit() vẫn thất bại**. Ngoài ra, trigger, cơ chế locking và quy tắc DBMS cũng có thể khiến lỗi xuất hiện ở thời điểm khác.
+Many constraints like NOT NULL or UNIQUE are normally checked when the statement runs. However, some DBs support **deferrable constraints**, allowing checks to be postponed until the end of the transaction. In that case, **em.flush() can succeed while commit() still fails**. In addition, triggers, locking mechanisms, and DBMS rules can also cause errors to appear at different times.
 
-Vì vậy, **flush giúp phát hiện một nhóm lỗi sớm**, không phải cam kết toàn bộ transaction sau đó chắc chắn commit thành công.
+Therefore, **flush helps catch a class of errors early**, not guarantee that the rest of the transaction will commit successfully.
 
-## 6. Trường hợp 2: FlushModeType.AUTO trước truy vấn
+## 6. Case 2: FlushModeType.AUTO before a query
 
-JPA có hai chế độ flush chuẩn trên EntityManager/Query:
+JPA has two standard flush modes on EntityManager/Query:
 
-- **FlushModeType.AUTO**: provider phải bảo đảm những thay đổi trong persistence context có thể ảnh hưởng kết quả truy vấn được phản ánh phù hợp để truy vấn có kết quả đúng trong ngữ nghĩa được đặc tả. Một cách làm là flush trước query.
-- **FlushModeType.COMMIT**: provider trì hoãn đồng bộ theo hướng commit; ảnh hưởng của những thay đổi chưa flush lên kết quả query trong cùng transaction **không được đặc tả đầy đủ**.
+- **FlushModeType.AUTO**: the provider must ensure changes in the persistence context that could affect query results are reflected appropriately so the query yields results consistent with specified semantics. One way is to flush before the query.
+- **FlushModeType.COMMIT**: the provider defers synchronization toward commit; the effect of unflushed changes on query results within the same transaction is **not fully specified**.
 
-**AUTO là mặc định** trong các ngữ cảnh thông thường của JPA, nhưng phải hiểu **AUTO không cam kết mọi truy vấn đều flush**.
+**AUTO is the default** in standard JPA contexts, though you must understand **AUTO does not promise every query flushes**.
 
-### 6.1. Ví dụ: thêm mới rồi truy vấn
+### 6.1. Example: insert then query
 
-Giả sử dùng một entity với chiến lược SEQUENCE để provider có thể nhận ID mà chưa cần INSERT ngay:
+Suppose we use an entity with the SEQUENCE strategy so the provider can obtain the ID without needing an immediate INSERT:
 
 ~~~java
 @Entity
@@ -320,7 +320,7 @@ public class Invoice {
 }
 ~~~
 
-Chạy trong transaction:
+Running inside a transaction:
 
 ~~~java
 tx.begin();
@@ -336,38 +336,38 @@ Long matching = em.createQuery(
 ).setParameter("code", "INV-2026-001")
  .getSingleResult();
 
-// Với AUTO, kết quả query phải phản ánh đúng các thay đổi
-// có thể ảnh hưởng đến query theo contract JPA.
+// With AUTO, the query result must reflect changes
+// that could affect the query per the JPA contract.
 
 tx.commit();
 ~~~
 
-Một cách triển khai phổ biến:
+A common execution sequence:
 
 ~~~text
 BEGIN
-SELECT nextval('invoice_id_seq')    -- provider cấp ID từ sequence
-INSERT INTO invoices (...) VALUES (...)  -- auto flush trước query
+SELECT nextval('invoice_id_seq')         -- provider allocates ID from sequence
+INSERT INTO invoices (...) VALUES (...)  -- auto flush before query
 SELECT count(*) FROM invoices WHERE reference_code = ...
 COMMIT
 ~~~
 
-Trình tự trên chỉ là ví dụ SQL có thể gặp trên PostgreSQL. Provider có thể áp dụng cơ chế khác để bảo đảm kết quả query trong AUTO; **không bắt buộc phát INSERT trước mỗi SELECT** nếu vẫn đáp ứng ngữ nghĩa JPA.
+This sequence is merely an example of SQL you might observe on PostgreSQL. A provider may apply another mechanism to ensure query results under AUTO; **it is not forced to emit INSERT before every SELECT** if it still satisfies JPA semantics.
 
-### 6.2. Vì sao query có thể khiến flush?
+### 6.2. Why can a query trigger a flush?
 
-Giả sử persistence context có một Invoice mới và JPQL hỏi số Invoice trùng referenceCode. Nếu provider chạy SELECT trên database mà chưa tính đến Invoice mới, kết quả có thể thiếu một dòng. AUTO cho phép và trong những trường hợp cần thiết buộc provider phải **bảo đảm truy vấn phản ánh các thay đổi liên quan**.
+Suppose the persistence context holds a new Invoice and JPQL asks for the count of Invoices matching `referenceCode`. If the provider ran SELECT on the database without accounting for the new Invoice, the result could be short by one row. AUTO allows—and when necessary requires—the provider to **ensure the query reflects relevant changes**.
 
-Thực tế, ORM có thể:
+In practice, an ORM can:
 
-1. Kiểm tra những bảng hoặc “query spaces” mà query sẽ đọc.
-2. So sánh với những loại DML đang chờ.
-3. Đồng bộ nếu query có thể bị ảnh hưởng.
-4. Thực hiện SELECT và tạo kết quả.
+1. Inspect the tables or "query spaces" that the query will read.
+2. Compare them against pending DML types.
+3. Synchronize if the query could be affected.
+4. Execute the SELECT and build the result.
 
-Đây là một hướng triển khai phổ biến, **không phải thuật toán bắt buộc giống nhau ở mọi provider**.
+This is a common implementation strategy, **not a mandatory identical algorithm across all providers**.
 
-### 6.3. Query không liên quan có thể không gây flush
+### 6.3. Unrelated queries may not trigger a flush
 
 ~~~java
 tx.begin();
@@ -383,13 +383,13 @@ List<Country> countries = em.createQuery(
 tx.commit();
 ~~~
 
-Nếu pending INSERT Invoice không ảnh hưởng query Country, một provider có thể không cần flush trước SELECT Country. Nhưng **không được lấy kết quả log của một lần chạy để suy ra AUTO luôn chỉ flush khi các bảng giao nhau**. Provider có thể đồng bộ rộng hơn mức tối thiểu và hành vi có thể thay đổi theo phiên bản.
+If the pending Invoice INSERT does not affect the Country query, a provider may skip flushing before SELECT Country. However, **do not take one run's logs to conclude AUTO only flushes when tables intersect**. A provider may synchronize more broadly than the minimum, and behavior can vary by version.
 
-### 6.4. Query trả managed entity đã có trong context
+### 6.4. Queries returning managed entities already in context
 
-Khi **em.find()** hoặc JPQL lấy lại một entity đã managed, provider phải duy trì ngữ nghĩa identity và trạng thái của persistence context. Có những truy vấn không cần UPDATE trước vì query không phụ thuộc vào giá trị đang đổi. Có những truy vấn lọc theo trường đang sửa lại cần bảo đảm kết quả phù hợp.
+When **em.find()** or JPQL retrieves an entity that is already managed, the provider must preserve persistence context identity and state semantics. Some queries do not need a prior UPDATE because they do not depend on the modified value. Queries filtering by the modified field, however, must ensure consistent results.
 
-Ví dụ:
+Example:
 
 ~~~java
 tx.begin();
@@ -406,17 +406,17 @@ List<Product> expensive = em.createQuery(
 tx.commit();
 ~~~
 
-Nếu query lọc theo price vừa đổi, provider phải xem xét tác động của trạng thái managed lên tập kết quả trong AUTO. Trong thực tế, có thể thấy một UPDATE trước SELECT. Không nên mặc định getter hoặc setter trên managed entity là đủ để mọi SQL query đều thấy cùng giá trị nếu không có cơ chế flush/query synchronization phù hợp.
+If the query filters on the recently changed price, the provider must consider the impact of managed state on the result set under AUTO. In practice, an UPDATE may appear before SELECT. Do not assume getters or setters on a managed entity are enough for all SQL queries to see the same value without an appropriate flush/query synchronization mechanism.
 
-## 7. Trường hợp 3: FlushModeType.COMMIT và giới hạn cần nhớ
+## 7. Case 3: FlushModeType.COMMIT and limitations to remember
 
-Có thể cấu hình trên EntityManager:
+Can be configured on EntityManager:
 
 ~~~java
 em.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-Hoặc trên riêng Query:
+Or on an individual Query:
 
 ~~~java
 TypedQuery<Long> query = em.createQuery(
@@ -427,33 +427,33 @@ query.setFlushMode(FlushModeType.COMMIT);
 Long count = query.getSingleResult();
 ~~~
 
-Với **COMMIT**, hiệu ứng của những thay đổi chưa flush lên kết quả các query trong transaction là **unspecified** theo đặc tả. Không được viết logic nghiệp vụ phụ thuộc vào việc query chắc chắn **thấy** hay chắc chắn **không thấy** pending INSERT/UPDATE.
+With **COMMIT**, the effect of unflushed changes on query results within the transaction is **unspecified** by the specification. Do not write business logic that depends on a query definitely **seeing** or definitely **not seeing** pending INSERT/UPDATEs.
 
-### 7.1. COMMIT không đồng nghĩa “không SQL cho đến commit”
+### 7.1. COMMIT does not mean "no SQL until commit"
 
-Một số trường hợp vẫn có SQL trước commit:
+Several cases can still produce SQL before commit:
 
-- **em.flush()** được gọi tường minh.
-- **GenerationType.IDENTITY** có thể cần INSERT sớm để lấy ID.
-- **em.find()** hoặc query vẫn phải chạy SELECT để đọc dữ liệu.
-- Native query ứng dụng gọi có thể thực thi trực tiếp, kể cả khi chưa commit.
-- Các cơ chế provider, mapping hoặc API khác có thể đòi hỏi thao tác SQL trước cuối transaction.
+- **em.flush()** is called explicitly.
+- **GenerationType.IDENTITY** may require an early INSERT to obtain the ID.
+- **em.find()** or queries still must run SELECT to read data.
+- Native queries invoked by the application can execute directly, even before commit.
+- Other provider, mapping, or API mechanisms may require SQL operations before the end of the transaction.
 
-Do đó, **FlushModeType.COMMIT không phải khóa an toàn nhằm cấm mọi SQL trước commit**, cũng không phải isolation level hoặc chế độ autocommit của JDBC.
+Therefore, **FlushModeType.COMMIT is not a safety lock forbidding all SQL before commit**, nor is it an isolation level or JDBC autocommit mode.
 
-### 7.2. Khi nào dùng COMMIT?
+### 7.2. When to use COMMIT?
 
-Nó có thể phù hợp khi:
+It may fit when:
 
-- Ứng dụng thực hiện nhiều thay đổi nhưng không cần query trong transaction phụ thuộc trạng thái chưa flush.
-- Muốn giảm những điểm đồng bộ không cần thiết trước các query, sau khi đã hiểu contract query.
-- Một quy trình xử lý write-heavy được kiểm chứng trên đúng provider.
+- The application performs many changes but queries in the transaction do not depend on unflushed state.
+- You want to reduce unnecessary synchronization points before queries, after understanding the query contract.
+- A write-heavy workflow has been verified on the exact target provider.
 
-Nếu một query trong transaction cần nhìn thấy những thay đổi đang chờ theo một quy tắc chắc chắn, dùng AUTO hoặc **em.flush()** tường minh trước query là lựa chọn dễ giải thích hơn. Nhưng chỉ dùng flush để xử lý đồng bộ, không dùng nó để thay transaction commit.
+If a query inside the transaction needs to see pending changes under a deterministic rule, using AUTO or an explicit **em.flush()** before the query is easier to reason about. Just use flush to manage synchronization, not to replace transaction commit.
 
-## 8. Trường hợp 4: IDENTITY có thể kích hoạt INSERT sớm
+## 8. Case 4: IDENTITY can trigger an early INSERT
 
-**GenerationType.IDENTITY** thường dựa vào database tạo khóa sau INSERT:
+**GenerationType.IDENTITY** typically relies on the database generating the key upon INSERT:
 
 ~~~java
 @Id
@@ -461,7 +461,7 @@ Nếu một query trong transaction cần nhìn thấy những thay đổi đang
 private Long id;
 ~~~
 
-Để có giá trị ID do database cấp, provider có thể phải **gửi INSERT trong transaction trước commit**.
+To obtain the database-assigned ID value, the provider may have to **send the INSERT within the transaction before commit**.
 
 ~~~java
 tx.begin();
@@ -474,48 +474,48 @@ em.persist(product);
 
 Long id = product.getId();
 
-// Một số tổ hợp provider/DB sẽ đã thực thi INSERT để nhận id.
-// Nhưng có id không chứng minh transaction đã commit.
+// Some provider/DB combinations will already have executed INSERT to get id.
+// Having an id does not prove the transaction has committed.
 
 tx.rollback();
 ~~~
 
-Nếu provider đã INSERT tại persist(), rollback vẫn có thể hủy hàng dữ liệu đó. Giá trị identity bị cấp có thể **không được tái sử dụng** tùy cơ chế DBMS, nên dãy ID có thể có khoảng trống.
+If the provider already executed INSERT at persist(), rollback can still undo that data row. The allocated identity value may **not be reused** depending on DBMS mechanics, so ID sequences can have gaps.
 
-### 8.1. So sánh IDENTITY và SEQUENCE
+### 8.1. Comparing IDENTITY and SEQUENCE
 
-| Khía cạnh | IDENTITY | SEQUENCE |
+| Aspect | IDENTITY | SEQUENCE |
 |---|---|---|
-| Nguồn cấp ID | Cột tự sinh khi INSERT | Sequence/database generator |
-| Có thể cần INSERT để có ID? | Thường có | Không nhất thiết; có thể lấy next value trước |
-| SQL cấp ID trước commit | INSERT có thể chạy sớm | SELECT nextval hoặc lệnh sequence có thể chạy sớm |
-| Có thể trì hoãn INSERT tới flush? | Phụ thuộc provider và ngữ cảnh | Thường thuận lợi hơn |
-| JDBC batching INSERT | Có thể bị hạn chế bởi nhu cầu lấy generated key | Thường thuận lợi hơn với cơ chế cấp phát phù hợp |
-| Giá trị ID sau rollback | Có thể đã cấp và bị “bỏ phí” | Sequence value có thể đã tăng dù rollback |
+| ID allocation source | Auto-generated column on INSERT | Sequence/database generator |
+| Might need INSERT to get ID? | Usually yes | Not necessarily; can fetch next value beforehand |
+| ID-allocation SQL before commit | INSERT may run early | SELECT nextval or sequence command may run early |
+| Can defer INSERT until flush? | Depends on provider and context | Usually more favorable |
+| JDBC INSERT batching | May be restricted by need to retrieve generated keys | Usually more favorable with suitable allocation |
+| ID value after rollback | May be allocated and "wasted" | Sequence value may remain incremented despite rollback |
 
-**Số SQL và thời điểm cụ thể không giống nhau giữa Hibernate, EclipseLink, dialect và phiên bản.** Ví dụ, một provider có thể trì hoãn INSERT IDENTITY trong những ngữ cảnh nhất định hoặc chọn giải pháp nhận key khác. Điều cần nhớ là **IDENTITY có thể khiến SQL ghi đến DB sớm hơn thời điểm commit**, chứ không phải quy tắc rằng *mọi* persist(IDENTITY) luôn phải thực thi INSERT tại đúng dòng Java đó.
+**Exact SQL counts and timing differ across Hibernate, EclipseLink, dialects, and versions.** For example, a provider may defer IDENTITY INSERTs in certain contexts or choose another key-retrieval strategy. The key point to remember is that **IDENTITY can cause write SQL to reach the DB earlier than commit**, not a rigid rule that *every* `persist(IDENTITY)` must always execute INSERT on that exact Java line.
 
-### 8.2. ID có giá trị không nói gì về độ bền transaction
+### 8.2. A populated ID says nothing about transaction durability
 
 ~~~text
-persist()  -> provider có ID = 501
-flush()    -> DML được đồng bộ nếu cần
-rollback() -> hàng được ghi trong transaction bị hoàn tác
+persist()  -> provider gets ID = 501
+flush()    -> DML synchronized if needed
+rollback() -> row written in transaction is undone
 
-Object Java vẫn có thể chứa id = 501.
+Java object may still hold id = 501.
 ~~~
 
-Nếu code dùng ID để gửi email, phát event hoặc thông báo “đã lưu thành công” **trước commit**, hệ thống ngoài có thể nhìn thấy một ID mà bản ghi tương ứng không tồn tại sau rollback.
+If code uses the ID to send an email, emit an event, or notify "saved successfully" **before commit**, external systems may see an ID whose corresponding record does not exist after rollback.
 
-### 8.3. TABLE và UUID generator
+### 8.3. TABLE and UUID generators
 
-Với **TABLE generator**, provider có thể thực thi SELECT/UPDATE trên bảng cấp số khi cần cấp ID, thậm chí trước khi INSERT entity. Hành vi đồng bộ và transaction của các thao tác cấp phát phụ thuộc provider và DB.
+With a **TABLE generator**, the provider may execute SELECT/UPDATE on the counter table when allocating IDs, even before inserting the entity. Synchronization and transaction behavior of allocation operations depend on the provider and DB.
 
-Với **UUID**, một provider có thể tạo ID trong JVM mà không cần gọi DB để cấp ID; tuy nhiên, **INSERT entity vẫn có thể được flush trước commit** vì query hoặc yêu cầu đồng bộ. “Không cần SQL để cấp ID” khác với “không bao giờ có SQL trước commit”.
+With **UUID**, a provider can generate IDs in the JVM without calling the DB to allocate an ID; however, **the entity INSERT can still be flushed before commit** due to queries or synchronization needs. "No SQL needed for ID generation" differs from "never any SQL before commit".
 
-## 9. Trường hợp 5: query native và các API ngoài JPQL
+## 9. Case 5: native queries and non-JPQL APIs
 
-**Native SQL query** do ứng dụng tạo ra thực sự chạy SQL khi API query được thực thi:
+A **native SQL query** created by the application executes actual SQL when the query API is invoked:
 
 ~~~java
 Object count = em.createNativeQuery(
@@ -523,23 +523,23 @@ Object count = em.createNativeQuery(
 ).getSingleResult();
 ~~~
 
-Câu hỏi phức tạp hơn là **những thay đổi JPA đang chờ có được flush trước native query hay không**. Điều này có thể phụ thuộc JPA API, flush mode, nhà cung cấp, khả năng xác định bảng liên quan và cấu hình.
+A subtler question is **whether pending JPA changes are flushed before a native query**. This can depend on the JPA API, flush mode, provider, ability to identify affected tables, and configuration.
 
-### 9.1. Đừng đồng nhất native SQL với JPQL
+### 9.1. Do not equate native SQL with JPQL
 
-JPQL truy vấn qua tên entity và thuộc tính Java; provider hiểu mapping nên có thể biết những bảng nào liên quan. Với native SQL phức tạp, provider có thể không phân tích đầy đủ câu lệnh để xác định quan hệ giữa query và pending changes.
+JPQL queries through entity names and Java attributes; the provider understands the mapping and knows which tables are involved. With complex native SQL, the provider may not fully parse the statement to determine the relationship between the query and pending changes.
 
-Vì vậy:
+Therefore:
 
-- Trong **AUTO**, một số provider có thể flush trước native query khi dùng API **EntityManager** để bảo đảm sự đồng bộ.
-- Khi dùng API riêng như **Hibernate Session**, hành vi tự động flush với native query có thể khác API EntityManager và còn phụ thuộc cấu hình đồng bộ bảng.
-- Một native query dùng để UPDATE/DELETE là thao tác SQL riêng, không phải một phép cập nhật managed entity bình thường.
+- Under **AUTO**, some providers may flush before a native query when using the **EntityManager** API to ensure consistency.
+- When using proprietary APIs like **Hibernate Session**, auto-flush behavior for native queries may differ from the EntityManager API and depend on table synchronization configuration.
+- A native query performing UPDATE/DELETE is a standalone SQL operation, not a normal managed entity update.
 
-Không nên dựa vào lời khẳng định “native query luôn flush” hoặc “native query không bao giờ flush” cho mọi provider và mọi API.
+Do not rely on claims like "native queries always flush" or "native queries never flush" across all providers and APIs.
 
-### 9.2. Khi native SQL cần thấy dữ liệu mới ghi bằng JPA
+### 9.2. When native SQL needs to see data newly written via JPA
 
-Nếu nghiệp vụ cần một câu native SQL đọc được các INSERT/UPDATE JPA vừa được thực hiện trong cùng transaction, có thể đồng bộ tường minh:
+If business logic requires a native SQL statement to read JPA INSERT/UPDATEs just performed in the same transaction, synchronize explicitly:
 
 ~~~java
 tx.begin();
@@ -560,9 +560,9 @@ Object count = em.createNativeQuery(
 tx.commit();
 ~~~
 
-Đây là trường hợp **flush trước khi phụ thuộc vào native query**. Chú ý native query chạy trong cùng transaction và kết nối do provider quản lý theo cấu hình. Nếu native SQL chạy qua một **DataSource hoặc connection khác**, nó có thể thuộc transaction khác và không nhìn thấy dữ liệu chưa commit vì isolation, dù EntityManager trước đó đã flush.
+This is the pattern of **flushing before relying on a native query**. Note that the native query runs inside the same transaction and connection managed by the provider per configuration. If native SQL runs through a **different DataSource or connection**, it may belong to a separate transaction and not see uncommitted data due to isolation, even if `EntityManager` flushed earlier.
 
-### 9.3. Bulk JPQL UPDATE/DELETE có hành vi riêng
+### 9.3. Bulk JPQL UPDATE/DELETE has its own behavior
 
 ~~~java
 int changed = em.createQuery(
@@ -573,14 +573,14 @@ int changed = em.createQuery(
  .executeUpdate();
 ~~~
 
-Bulk DML được thực thi qua query và tác động trực tiếp tới database trong transaction. Nó **không tự cập nhật trạng thái của những managed entity đã có trong persistence context**. Nếu Product đã được find() trước đó, object trong bộ nhớ có thể còn price cũ. Khi dùng bulk update:
+Bulk DML executes via query and affects the database directly within the transaction. It **does not automatically update the state of managed entities already in the persistence context**. If `Product` was found earlier via `find()`, the in-memory object may still hold the old price. When using bulk updates:
 
-1. Xác định pending changes nào cần flush trước bulk DML.
-2. Thực hiện bulk DML trong transaction.
-3. Làm mới hoặc clear những managed entity bị ảnh hưởng theo nhu cầu.
-4. Không giả định mọi callback, version check và dirty checking của từng entity được áp dụng như khi sửa managed entity thông thường.
+1. Determine which pending changes need to be flushed before bulk DML.
+2. Execute the bulk DML inside the transaction.
+3. Refresh or clear affected managed entities as needed.
+4. Do not assume all callbacks, version checks, and dirty checking of individual entities apply as they do during normal managed entity updates.
 
-Chẳng hạn:
+For instance:
 
 ~~~java
 tx.begin();
@@ -595,17 +595,17 @@ em.createQuery(
  .setParameter("id", 10L)
  .executeUpdate();
 
-// product trong persistence context có thể vẫn giữ price cũ.
-em.refresh(product); // Tải lại từ DB trong transaction phù hợp.
+// product in the persistence context may still hold the old price.
+em.refresh(product); // Reload from DB in the appropriate transaction.
 
 tx.commit();
 ~~~
 
-Trong môi trường có thay đổi JPA chưa flush trên cùng entity, cần đặc biệt cẩn thận với thứ tự flush/bulk DML để tránh ghi đè lẫn nhau. Một cách phổ biến là flush rồi bulk update, sau đó clear/refresh có kiểm soát.
+When there are unflushed JPA changes on the same entity, be especially careful with flush/bulk DML ordering to avoid overwriting each other. A common approach is to flush, run the bulk update, and then clear/refresh in a controlled manner.
 
-## 10. Trường hợp 6: commit tự gây flush nếu còn thay đổi
+## 10. Case 6: commit triggers flush if changes remain
 
-Khi transaction sắp commit, những thay đổi cần được đồng bộ để dữ liệu persist được ghi và commit như mong đợi:
+When a transaction is about to commit, changes must be synchronized so persisted data is written and committed as expected:
 
 ~~~java
 tx.begin();
@@ -616,53 +616,53 @@ product.setPrice(new BigDecimal("77.00"));
 tx.commit();
 ~~~
 
-Nếu UPDATE chưa chạy trước đó, quá trình commit sẽ cần xử lý những thay đổi pending phù hợp. Provider có thể phát UPDATE trong giai đoạn flush trước khi JDBC/JTA commit DB transaction.
+If the UPDATE has not run beforehand, the commit process must handle the pending changes appropriately. The provider can issue the UPDATE during the flush phase before JDBC/JTA commits the DB transaction.
 
-Một trình tự thường thấy:
+A commonly observed sequence:
 
 ~~~text
 BEGIN
 SELECT ... FROM products WHERE id = 10
-(setPrice trong JVM)
+(setPrice in JVM)
 UPDATE products SET price = 77.00, version = ... WHERE id = 10 AND version = ...
 COMMIT
 ~~~
 
-Đây chỉ là ví dụ SQL, không bảo đảm câu UPDATE chứa đúng những cột hay thứ tự như trên. Cơ chế optimistic locking, dynamic update và batching tùy provider.
+This is only an SQL example, not a guarantee that the UPDATE contains those exact columns or ordering. Optimistic locking, dynamic updates, and batching depend on the provider.
 
-### 10.1. Flush trước commit, commit sau flush
+### 10.1. Flush before commit, commit after flush
 
-Ở tầng khái niệm:
+Conceptually:
 
 ~~~text
 Application
   tx.begin()
   em.persist()
-  em.flush()     --- SQL INSERT có thể thực thi
-  thay đổi tiếp
-  tx.commit()    --- có thể flush phần mới rồi DB COMMIT
+  em.flush()     --- SQL INSERT may execute
+  further changes
+  tx.commit()    --- may flush new changes then DB COMMIT
 ~~~
 
-Một transaction có thể có **nhiều điểm flush**. SQL được thực thi ở flush đầu tiên nhưng transaction tiếp tục và còn có DML mới ở flush/commit sau. Vì vậy commit không có nghĩa “mọi SQL lần đầu mới được gửi”.
+A single transaction can have **multiple flush points**. SQL runs at the first flush, while the transaction continues and incurs new DML at a later flush/commit. Therefore, commit does not mean "all SQL is being sent for the first time".
 
-### 10.2. Transaction không có thay đổi
+### 10.2. Transactions with no changes
 
-Nếu chỉ đọc dữ liệu rồi commit, provider không cần sinh một UPDATE/INSERT không cần thiết. Nếu entity được sửa rồi trả lại giá trị cũ trước flush, provider cũng có thể nhận thấy không còn dirty change và không phát UPDATE. SQL thực tế phụ thuộc dirty checking và mapping.
+If data is only read and then committed, the provider does not need to generate unnecessary UPDATE/INSERT statements. If an entity is modified and then reverted to its old value before flush, the provider may also detect no remaining dirty changes and emit no UPDATE. Actual SQL depends on dirty checking and mapping.
 
-## 11. Tác động của SQL sớm: DB constraint và lock
+## 11. Impact of early SQL: DB constraints and locks
 
-Một INSERT/UPDATE/DELETE được gửi trước commit có thể đã tương tác với database:
+An INSERT/UPDATE/DELETE sent before commit already interacts with the database:
 
-- Kiểm tra **NOT NULL, UNIQUE, CHECK, FOREIGN KEY** tại thời điểm thực thi thích hợp.
-- Giữ row lock hoặc index/key lock.
-- Cập nhật dữ liệu chưa commit trong transaction.
-- Viết redo/undo/WAL hoặc log tương đương.
-- Gọi trigger hoặc cơ chế DB đã cấu hình.
-- Tạo/tiêu hao sequence, identity hoặc giá trị generator.
+- Checks **NOT NULL, UNIQUE, CHECK, FOREIGN KEY** at the appropriate execution time.
+- Acquires row locks or index/key locks.
+- Updates uncommitted data inside the transaction.
+- Writes redo/undo/WAL or equivalent logs.
+- Fires configured triggers or DB mechanisms.
+- Generates/consumes sequence, identity, or generator values.
 
-### 11.1. Phát hiện UNIQUE conflict tại flush
+### 11.1. Detecting UNIQUE conflict at flush
 
-Giả sử products.sku có UNIQUE và đã có một sản phẩm với sku "MOUSE-01":
+Suppose `products.sku` is UNIQUE and a product with sku `"MOUSE-01"` already exists:
 
 ~~~java
 tx.begin();
@@ -672,45 +672,45 @@ em.persist(new Product(
     new BigDecimal("20.00")
 ));
 
-em.flush(); // Có thể ném exception do UNIQUE.
+em.flush(); // May throw an exception due to UNIQUE.
 
 tx.commit();
 ~~~
 
-Nếu constraint được kiểm tra ngay ở statement, provider sẽ nhận SQLException hoặc lỗi ràng buộc và chuyển thành exception ở tầng JPA/provider. Khi transaction bị đánh dấu rollback-only hoặc lỗi khiến transaction không còn an toàn, phải rollback và xử lý; không tiếp tục cố commit sau lỗi một cách mù quáng.
+If the constraint is checked immediately at the statement, the provider receives an `SQLException` or constraint error and translates it into a JPA/provider-level exception. When the transaction is marked rollback-only or the error renders it unsafe, you must roll back and handle it; do not blindly try to commit after an error.
 
-Không nên bắt exception từ flush rồi giả định persistence context trở lại sạch. Khi xảy ra PersistenceException nghiêm trọng trong flush, cách tiếp cận an toàn thường là rollback, kết thúc EntityManager/transaction theo cơ chế tương ứng và thử lại trong một context mới nếu nghiệp vụ cho phép.
+Do not catch a flush exception and assume the persistence context is clean again. When a severe `PersistenceException` occurs during flush, the safe approach is usually to roll back, end the EntityManager/transaction per the applicable mechanism, and retry in a new context if business rules allow.
 
-### 11.2. FK có thể được kiểm tra trước commit
+### 11.2. FKs can be checked before commit
 
-Nếu OrderLine tham chiếu Order chưa tồn tại, một INSERT OrderLine có thể vi phạm foreign key ngay khi SQL chạy. Trong cùng transaction, provider có thể phải sắp xếp INSERT Order trước OrderLine hoặc sử dụng cơ chế key/constraint phù hợp.
+If an OrderLine references an Order that does not exist yet, an OrderLine INSERT can violate a foreign key as soon as the SQL runs. Within the same transaction, the provider may need to order the Order INSERT before the OrderLine INSERT or use an appropriate key/constraint mechanism.
 
-Nếu FK là deferrable và đang được trì hoãn theo cơ chế DB, vi phạm có thể chỉ xuất hiện khi commit. **Thời điểm exception phản ánh cả flush timing và constraint timing**, không chỉ một phía.
+If the FK is deferrable and currently deferred per DB settings, the violation may only appear at commit. **Exception timing reflects both flush timing and constraint timing**, not just one side.
 
-### 11.3. Lock có thể kéo dài sau flush
+### 11.3. Locks can persist after flush
 
-Một UPDATE chạy ở flush có thể giữ lock tới cuối transaction:
+An UPDATE executed at flush can hold locks until the end of the transaction:
 
 ~~~text
 T1: BEGIN
 T1: UPDATE products SET price = ... WHERE id = 10   <-- flush
-T1: thực hiện thêm tính toán / gọi API / thao tác khác
-T2: UPDATE products SET price = ... WHERE id = 10   <-- có thể chờ
+T1: performs more calculations / API calls / other work
+T2: UPDATE products SET price = ... WHERE id = 10   <-- may block/wait
 T1: COMMIT
-T2: tiếp tục theo isolation/locking của DB
+T2: proceeds according to DB isolation/locking
 ~~~
 
-Nếu flush sớm rồi transaction còn làm việc lâu, lock có thể bị giữ lâu hơn, tăng tranh chấp và deadlock risk. Không nên “flush cho chắc” tại mỗi bước nếu mục tiêu đơn giản là lưu dữ liệu ở cuối transaction.
+If you flush early and the transaction continues doing long-running work, locks are held longer, increasing contention and deadlock risk. Do not "flush just to be sure" at every step when the goal is simply saving data at the end of the transaction.
 
-### 11.4. Dữ liệu chưa commit có nhìn thấy từ transaction khác không?
+### 11.4. Is uncommitted data visible from other transactions?
 
-Sau flush, **transaction hiện tại** thường có thể đọc lại những thay đổi của chính nó thông qua kết nối/giao dịch phù hợp. **Transaction khác** có nhìn thấy dữ liệu đó hay không phụ thuộc isolation level và DBMS.
+After flush, **the current transaction** can generally read back its own changes via the appropriate connection/transaction. Whether **another transaction** sees that data depends on the isolation level and DBMS.
 
-Ví dụ với isolation phổ biến **READ COMMITTED**, transaction khác không được đọc dữ liệu chưa commit chỉ vì transaction thứ nhất đã flush. Với READ UNCOMMITTED trên DBMS thực sự cho phép dirty reads, ngữ nghĩa có thể khác.
+For example, under the common **READ COMMITTED** isolation level, another transaction cannot read uncommitted data just because the first transaction flushed. Under READ UNCOMMITTED on a DBMS that genuinely permits dirty reads, semantics can differ.
 
-Flush **không** phải một cơ chế công bố dữ liệu cho mọi người đọc. Để ghi trở thành committed và được quan sát theo quy tắc isolation, cần commit thành công.
+Flush is **not** a mechanism for publishing data for everyone to read. For writes to become committed and observable under isolation rules, commit must succeed.
 
-## 12. Rollback sau flush: điều gì còn, điều gì mất?
+## 12. Rollback after flush: what remains, what is lost?
 
 ~~~java
 tx.begin();
@@ -723,17 +723,17 @@ Long allocatedId = p.getId();
 tx.rollback();
 ~~~
 
-Sau rollback:
+After rollback:
 
-- INSERT do flush thực hiện **không còn là hàng đã commit**, theo transaction semantics của DB.
-- **allocatedId** có thể vẫn được giữ trong object p ở JVM.
-- Sequence/identity generator có thể đã tăng và **không lùi lại**; dãy ID có thể có khoảng trống.
-- Persistence context và trạng thái object sau rollback cần được xử lý theo vòng đời JPA; không giả định p vẫn là managed entity được DB lưu.
-- Những tác động ngoài transaction DB, ví dụ HTTP call, email hoặc message được gửi không qua outbox, **không tự được rollback**.
+- The INSERT executed by flush **is no longer a committed row**, per DB transaction semantics.
+- **`allocatedId`** may still remain in object `p` in the JVM.
+- Sequence/identity generators may have incremented and **do not roll back**; ID sequences can have gaps.
+- The persistence context and object state after rollback must be handled per the JPA lifecycle; do not assume `p` is still a managed entity saved in the DB.
+- Side effects outside the DB transaction—such as HTTP calls, emails, or messages sent without an outbox—**do not roll back automatically**.
 
-### 12.1. Đừng phát sự kiện bên ngoài trước commit chỉ vì flush đã thành công
+### 12.1. Do not emit external events before commit just because flush succeeded
 
-Một lỗi thiết kế:
+A design bug:
 
 ~~~java
 tx.begin();
@@ -744,16 +744,16 @@ em.flush();
 
 externalPublisher.publish("PRODUCT_CREATED", p.getId());
 
-tx.rollback(); // Bản ghi không được commit, event đã được gửi.
+tx.rollback(); // Record was not committed, event was already sent.
 ~~~
 
-Nếu message broker hoặc dịch vụ bên ngoài không thuộc cùng transaction phân tán có bảo đảm, event có thể thoát ra trước khi dữ liệu có thật. Phương án phổ biến là **transactional outbox**: ghi event vào bảng outbox trong cùng DB transaction, rồi publish sau khi commit theo quy trình riêng. Một số framework có callback afterCommit; dùng callback vẫn cần cân nhắc khả năng gửi thất bại sau commit và cơ chế retry.
+If the message broker or external service does not participate in the same guaranteed distributed transaction, the event can escape before the data truly exists. A common solution is a **transactional outbox**: write the event into an outbox table in the same DB transaction, then publish after commit via a separate process. Some frameworks offer `afterCommit` callbacks; even with callbacks, you must account for post-commit publishing failures and retry mechanisms.
 
-**Flush không đủ để kích hoạt nghiệp vụ phải xảy ra “sau khi dữ liệu đã lưu chắc chắn”.**
+**Flush is not enough to trigger business actions that must happen "after data is durably saved".**
 
-## 13. @Version và optimistic locking: có thể kiểm tra ở flush
+## 13. @Version and optimistic locking: can be checked at flush
 
-Entity có **@Version** để hỗ trợ optimistic locking. Khi một managed entity được sửa, provider có thể phát SQL dạng:
+Entities with **@Version** support optimistic locking. When a managed entity is modified, the provider can issue SQL like:
 
 ~~~sql
 UPDATE products
@@ -761,7 +761,7 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Nếu phiên bản ở DB không còn phù hợp, câu UPDATE có thể ảnh hưởng 0 hàng và provider phát hiện xung đột optimistic locking. Kiểm tra có thể xảy ra **khi flush**, hoặc muộn hơn trong vòng đời transaction tùy mapping/provider.
+If the version in the DB no longer matches, the UPDATE affects 0 rows and the provider detects an optimistic locking conflict. This check can occur **at flush**, or later in the transaction lifecycle depending on mapping/provider.
 
 ~~~java
 tx.begin();
@@ -769,28 +769,28 @@ tx.begin();
 Product product = em.find(Product.class, 10L);
 product.setPrice(new BigDecimal("99.00"));
 
-em.flush(); // Có thể phát hiện optimistic locking conflict.
+em.flush(); // Can detect optimistic locking conflict.
 
 tx.commit();
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-- **@Version** không khiến mọi setter lập tức chạy UPDATE.
-- Nếu provider trì hoãn UPDATE, xung đột có thể chưa xuất hiện tại setter.
-- Nếu flush phát UPDATE sớm, xung đột có thể xuất hiện trước commit.
-- Một flush thành công không loại trừ lỗi transaction ở những bước sau.
-- Bulk JPQL UPDATE/DELETE không tự áp dụng đầy đủ optimistic locking giống việc update từng managed entity; phải thiết kế explicit version handling nếu cần.
+- **@Version** does not make every setter immediately execute an UPDATE.
+- If the provider defers UPDATE, the conflict may not appear at the setter.
+- If flush emits UPDATE early, the conflict can surface before commit.
+- A successful flush does not rule out transaction errors in later steps.
+- Bulk JPQL UPDATE/DELETE does not automatically apply full optimistic locking like updating individual managed entities; explicit version handling must be designed if needed.
 
 ### 13.1. LockModeType.OPTIMISTIC_FORCE_INCREMENT
 
-Một số API khóa JPA có thể yêu cầu tăng version hoặc kiểm tra version. Provider có thể thực hiện SQL theo thời điểm do đặc tả và implementation cho phép, có thể liên quan flush hoặc commit.
+Certain JPA locking APIs can request a version increment or version check. The provider may execute SQL at times permitted by the specification and implementation, potentially involving flush or commit.
 
-Không nên dùng một lock mode như thủ thuật để “ép tất cả SQL chạy ngay”. Nếu cần đồng bộ trạng thái, **em.flush()** mới là API chủ đích; nếu cần đảm bảo nhất quán tranh chấp, dùng lock mode/transaction isolation phù hợp.
+Do not use a lock mode as a trick to "force all SQL to run immediately". If you need state synchronization, **em.flush()** is the intended API; if you need concurrency consistency, use appropriate lock modes and transaction isolation.
 
-## 14. Cascade và các collection có thể làm phát nhiều DML
+## 14. Cascades and collections can emit multiple DML statements
 
-Một entity có quan hệ:
+An entity with a relationship:
 
 ~~~java
 @OneToMany(
@@ -801,7 +801,7 @@ Một entity có quan hệ:
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Khi persist Order hoặc remove OrderLine, provider có thể cần thêm INSERT/DELETE hoặc UPDATE bảng liên quan. Một lần **flush** có thể khiến **nhiều statement** chứ không chỉ một:
+When persisting an Order or removing an OrderLine, the provider may need additional INSERT/DELETE or UPDATE statements on related tables. A single **flush** can produce **many statements**, not just one:
 
 ~~~text
 INSERT orders ...
@@ -812,9 +812,9 @@ DELETE order_lines ...
 ...
 ~~~
 
-Số statement phụ thuộc cascade, phía sở hữu quan hệ, orphanRemoval, collection mapping, ID generator, batching và trạng thái managed. Không thể dự đoán số INSERT/DELETE chỉ từ số lần gọi em.persist().
+The statement count depends on cascades, owning side, `orphanRemoval`, collection mapping, ID generators, batching, and managed state. You cannot predict the number of INSERT/DELETEs solely from the number of `em.persist()` calls.
 
-### 14.1. Thứ tự gọi Java không phải thứ tự SQL
+### 14.1. Java call order is not SQL order
 
 ~~~java
 em.persist(parent);
@@ -822,28 +822,28 @@ em.persist(childA);
 em.persist(childB);
 ~~~
 
-Provider có thể gom nhóm theo entity type, phụ thuộc khóa ngoại, thứ tự insert/update và khả năng batch. Nếu child FK trỏ đến parent mới, provider phải lập kế hoạch để DB thỏa constraint hoặc dùng cơ chế phù hợp. Thứ tự DML thực tế có thể khác thứ tự lời gọi Java.
+The provider may group by entity type, foreign key dependencies, insert/update ordering, and batching capability. If a child FK points to a new parent, the provider must schedule work so the DB satisfies constraints or use an appropriate mechanism. Actual DML order can differ from Java call order.
 
-Điều này quan trọng khi bạn dựa vào **trigger**, **unique constraint**, hoặc dùng DELETE rồi INSERT với cùng natural key trong một transaction. Một số provider có thể thực hiện INSERT trước DELETE khi flush, khiến xung đột UNIQUE dù code Java gọi remove trước persist.
+This matters when relying on **triggers**, **unique constraints**, or performing DELETE followed by INSERT with the same natural key in one transaction. Some providers may execute INSERT before DELETE on flush, causing a UNIQUE conflict even though Java code called remove before persist.
 
-Khi gặp trường hợp như vậy, cần thiết kế nghiệp vụ và lộ trình DML rõ (chẳng hạn flush phần xóa trước khi thêm giá trị trùng nếu phù hợp), hoặc thay vì xóa/tạo mới thì cập nhật entity hiện có. Không nên biến việc thêm nhiều flush thành mặc định cho toàn bộ ứng dụng.
+In such cases, design the business logic and DML path clearly (e.g., flushing the delete before adding the duplicate value where appropriate), or update the existing entity instead of deleting and recreating it. Do not make adding frequent flushes the default across the entire application.
 
-### 14.2. JDBC batching và nhiều lần flush
+### 14.2. JDBC batching and frequent flushes
 
-Provider có thể gom nhiều DML tương tự vào batch để giảm round-trip. Khi flush thường xuyên:
+A provider can group similar DML statements into batches to reduce round-trips. When flushing frequently:
 
-- Batch có thể bị thực thi sớm trước khi đủ số statement.
-- ORM phải chạy dirty checking nhiều lần hơn.
-- Thời gian giữ khóa DB có thể tăng nếu transaction vẫn kéo dài.
-- Một số chiến lược sinh khóa như IDENTITY có thể hạn chế batching INSERT của provider.
+- Batches may execute early before reaching full batch size.
+- The ORM must run dirty checking more often.
+- DB lock duration may increase if the transaction remains open.
+- Some key generation strategies like IDENTITY may limit the provider's INSERT batching.
 
-Với hàng nghìn entity, có thể chủ động flush/clear theo lô, nhưng phải hiểu EntityManager state và giới hạn bộ nhớ. Bài toán batch processing khác với việc “flush ngay sau mỗi persist để dữ liệu an toàn”.
+With thousands of entities, you can deliberately flush/clear in chunks, provided you understand `EntityManager` state and memory limits. Batch processing is different from "flushing right after every persist so data is safe".
 
-## 15. Khi nào flush bị giới hạn bởi transaction?
+## 15. When is flush constrained by a transaction?
 
 ### 15.1. RESOURCE_LOCAL
 
-Với EntityManager dạng RESOURCE_LOCAL trong Java SE:
+With a RESOURCE_LOCAL EntityManager in Java SE:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -867,11 +867,11 @@ try {
 }
 ~~~
 
-**em.flush()** yêu cầu transaction hợp lệ khi thực hiện đồng bộ thay đổi. Nếu gọi flush trong ngữ cảnh không có transaction được tham gia phù hợp, JPA có thể ném **TransactionRequiredException**. Provider không được tự coi một flush ngoài transaction là một COMMIT ứng dụng không mong đợi.
+**em.flush()** requires a valid transaction when synchronizing changes. Calling flush in a context without an appropriately joined transaction can cause JPA to throw **TransactionRequiredException**. The provider must not treat an out-of-transaction flush as an unexpected application COMMIT.
 
-### 15.2. JTA và transaction được quản lý bởi framework
+### 15.2. JTA and framework-managed transactions
 
-Trong Jakarta EE hoặc Spring dùng JTA/container-managed transaction, ứng dụng thường không tự gọi EntityTransaction.commit(). Ranh giới transaction có thể được khai báo bằng annotation hoặc do container/framework kiểm soát:
+In Jakarta EE or Spring using JTA/container-managed transactions, applications usually do not call `EntityTransaction.commit()` themselves. Transaction boundaries can be declared via annotations or controlled by the container/framework:
 
 ~~~java
 @Transactional
@@ -879,25 +879,25 @@ public void adjustPrice(Long id, BigDecimal price) {
     Product product = em.find(Product.class, id);
     product.setPrice(price);
     em.flush();
-    // Transaction manager sẽ commit hoặc rollback khi kết thúc scope.
+    // The transaction manager will commit or roll back at the end of the scope.
 }
 ~~~
 
-Đoạn này giả định annotation **@Transactional** được import từ cơ chế đang dùng (ví dụ jakarta.transaction.Transactional hoặc Spring). **flush bên trong method không thay thế commit do transaction manager thực hiện**.
+This snippet assumes **@Transactional** is imported from the active mechanism (e.g., `jakarta.transaction.Transactional` or Spring). **Flushing inside the method does not replace the commit performed by the transaction manager**.
 
-Nếu dùng persistence context **unsynchronized** với JTA, nó có thể chưa tham gia transaction hiện tại cho tới khi ứng dụng yêu cầu join thích hợp. Cần hiểu **SynchronizationType.UNSYNCHRONIZED** và **EntityManager.joinTransaction()** trong môi trường phù hợp; không giả định có một JTA transaction đang chạy là mọi EntityManager đều đã sẵn sàng flush vào transaction đó.
+If using an **unsynchronized** persistence context with JTA, it may not have joined the current transaction until the application requests joining appropriately. Understand **SynchronizationType.UNSYNCHRONIZED** and **EntityManager.joinTransaction()** in the appropriate environment; do not assume that merely having a running JTA transaction means every EntityManager is ready to flush into it.
 
-### 15.3. Giao dịch read-only không phải quy tắc SQL JPA chung
+### 15.3. Read-only transactions are not a universal JPA SQL rule
 
-Một số framework hỗ trợ **readOnly=true** và có thể điều chỉnh flush mode hoặc quyền ghi để tối ưu. Đây không phải một kiểu FlushModeType chuẩn thứ ba của JPA. Tác dụng phụ thuộc transaction manager/provider và cấu hình.
+Some frameworks support **readOnly=true** and may adjust flush modes or write permissions to optimize. This is not a standard third `FlushModeType` in JPA. Effects depend on the transaction manager/provider and configuration.
 
-Không nên dựa vào readOnly=true như cơ chế an toàn ngăn mọi thay đổi DB. Nếu nghiệp vụ cấm ghi, cần phân quyền, transaction policy và bảo vệ database thích hợp.
+Do not rely on `readOnly=true` as a safety mechanism preventing all DB changes. If business logic forbids writes, enforce proper authorization, transaction policies, and database protections.
 
-## 16. Callback của entity có chạy trước commit không?
+## 16. Do entity callbacks run before commit?
 
-JPA có những lifecycle callbacks như **@PrePersist**, **@PostPersist**, **@PreUpdate**, **@PostUpdate**, **@PreRemove**, **@PostRemove**. Một số callback có thể được kích hoạt trong quá trình provider thực hiện thao tác persistence/flush trước commit.
+JPA provides lifecycle callbacks such as **@PrePersist**, **@PostPersist**, **@PreUpdate**, **@PostUpdate**, **@PreRemove**, and **@PostRemove**. Some callbacks can be triggered while the provider executes persistence/flush operations before commit.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -911,42 +911,42 @@ public class AuditExample {
 
     @PreUpdate
     public void beforeUpdate() {
-        // Được gọi trước thao tác cập nhật tương ứng,
-        // nhưng không có nghĩa transaction đã commit.
+        // Called before the corresponding update operation,
+        // but does not mean the transaction has committed.
     }
 
     @PostUpdate
     public void afterUpdate() {
-        // Có thể được gọi trong flush, trước commit.
+        // May be called during flush, before commit.
     }
 }
 ~~~
 
-Một số chi tiết:
+A few details:
 
-- Thời điểm chính xác của callback phụ thuộc loại thao tác và quy tắc vòng đời JPA/provider.
-- **@PostPersist** có thể xảy ra sau INSERT được provider thực thi, nhưng vẫn trong transaction chưa commit.
-- **@PreUpdate/@PostUpdate** phụ thuộc có UPDATE thực sự được ghi nhận theo ngữ nghĩa lifecycle; sửa rồi khôi phục giá trị cũ có thể không tạo UPDATE.
-- Không phát email, event hoặc gọi dịch vụ ngoài với giả định callback “Post” chắc chắn có nghĩa database đã commit.
+- Exact callback timing depends on the operation type and JPA/provider lifecycle rules.
+- **@PostPersist** can occur after the INSERT executed by the provider, still inside an uncommitted transaction.
+- **@PreUpdate/@PostUpdate** depend on an actual UPDATE being recorded per lifecycle semantics; modifying and then reverting to the old value may not generate an UPDATE.
+- Do not send emails, emit events, or call external services assuming a "Post" callback guarantees the database has committed.
 
-Nếu nghiệp vụ cần hành động sau commit, nên dùng cơ chế transaction-aware thích hợp hoặc outbox, không đánh đồng **@PostPersist** với **afterCommit**.
+If business logic needs actions after commit, use an appropriate transaction-aware mechanism or outbox—do not equate **@PostPersist** with **afterCommit**.
 
-## 17. Flush không phải refresh, clear, detach hay commit
+## 17. Flush is not refresh, clear, detach, or commit
 
-Những API này dễ bị nhầm:
+These APIs are easily confused:
 
-| API | Ý nghĩa | Có tự commit không? |
+| API | Meaning | Does it auto-commit? |
 |---|---|---|
-| **em.flush()** | Đồng bộ pending changes tới DB transaction | Không |
-| **em.refresh(entity)** | Đọc lại trạng thái entity từ DB, theo semantics JPA | Không |
-| **em.clear()** | Detach mọi managed entity khỏi persistence context | Không |
-| **em.detach(entity)** | Cho một entity rời khỏi persistence context | Không |
-| **em.persist(entity)** | Đưa entity mới vào managed state | Không |
-| **em.merge(entity)** | Sao chép trạng thái sang managed entity | Không |
-| **tx.commit()** | Xác nhận transaction RESOURCE_LOCAL | Có, đây là commit transaction |
-| **tx.rollback()** | Hủy transaction RESOURCE_LOCAL | Không; là rollback |
+| **em.flush()** | Synchronizes pending changes to the DB transaction | No |
+| **em.refresh(entity)** | Re-reads entity state from DB per JPA semantics | No |
+| **em.clear()** | Detaches all managed entities from persistence context | No |
+| **em.detach(entity)** | Removes one entity from persistence context | No |
+| **em.persist(entity)** | Moves a new entity into managed state | No |
+| **em.merge(entity)** | Copies state into a managed entity | No |
+| **tx.commit()** | Confirms a RESOURCE_LOCAL transaction | Yes, this commits the transaction |
+| **tx.rollback()** | Cancels a RESOURCE_LOCAL transaction | No; it rolls back |
 
-### 17.1. Cẩn thận với clear() khi chưa flush
+### 17.1. Be careful with clear() before flushing
 
 ~~~java
 tx.begin();
@@ -959,9 +959,9 @@ em.clear();
 tx.commit();
 ~~~
 
-Nếu UPDATE chỉ mới tồn tại trong persistence context và chưa được đồng bộ, **clear()** sẽ detach entity; thay đổi chưa flush có thể không được ghi xuống DB. Không nên dùng clear() như một cách “tiết kiệm bộ nhớ” mà không hiểu thay đổi nào đang pending.
+If the UPDATE only existed in the persistence context and had not been synchronized, **clear()** detaches the entity; the unflushed change may not be written to the DB. Do not use `clear()` as a "memory-saving trick" without understanding which changes are pending.
 
-Trong xử lý batch theo lô có chủ đích:
+In intentional batch processing:
 
 ~~~java
 for (int i = 0; i < products.size(); i++) {
@@ -977,11 +977,11 @@ em.flush();
 em.clear();
 ~~~
 
-Đây là khung ý tưởng trong **một transaction đang hoạt động**. Khi clear, những object đã persist trước đó trở thành detached; nếu tiếp tục cần tham chiếu/quan hệ với chúng phải xử lý lại. Đối với IDENTITY, persist có thể đã gây INSERT sớm và batching có thể hạn chế. Không nên dùng đoạn này nguyên xi cho mọi mô hình entity có cascading relationships phức tạp.
+This is a conceptual skeleton inside **an active transaction**. On clear, previously persisted objects become detached; if you still need references/relationships to them, handle them again. With IDENTITY, `persist` may already have caused early INSERTs and batching may be limited. Do not copy this snippet verbatim for every entity model with complex cascading relationships.
 
-### 17.2. Refresh sau flush
+### 17.2. Refresh after flush
 
-Nếu cần đọc giá trị database tạo ra qua trigger hoặc generated column, đôi khi ứng dụng cần flush rồi refresh:
+If you need to read values generated by the database via triggers or generated columns, an application sometimes needs to flush and then refresh:
 
 ~~~java
 tx.begin();
@@ -994,44 +994,44 @@ em.refresh(p);
 tx.commit();
 ~~~
 
-Tuy nhiên, **không phải mọi cơ sở dữ liệu/provider đều yêu cầu refresh** để đọc các cột được tạo bởi database; mapping và cơ chế retrieving generated values có thể khác nhau. Refresh cũng không có nghĩa commit. Nếu trigger chỉ hoàn thành công việc khi commit hoặc một dịch vụ ngoài bất đồng bộ, refresh trước commit không đảm bảo thấy tác động đó.
+However, **not every database/provider requires refresh** to read database-generated columns; mapping and generated-value retrieval mechanisms can vary. Refresh also does not mean commit. If a trigger only finishes its work at commit or an asynchronous external service updates data, refreshing before commit does not guarantee seeing that effect.
 
-## 18. Ghi log để biết SQL thật sự chạy lúc nào
+## 18. Logging to know when SQL actually runs
 
-Không nên suy đoán thời điểm SQL chỉ từ dòng Java. Cần ghi nhận **SQL do provider phát** và **ranh giới transaction**.
+Do not guess SQL timing solely from Java lines. Record **provider-emitted SQL** and **transaction boundaries**.
 
-Ví dụ các thuộc tính riêng Hibernate trong môi trường dev/test:
+Example Hibernate-specific properties in dev/test environments:
 
 ~~~properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ~~~
 
-Trong Spring Boot, thường cấu hình logging cho các category SQL của phiên bản Hibernate tương ứng; tên category bind parameter có thể thay đổi giữa major versions. Với EclipseLink, dùng SQL logging và cấu hình session/database platform riêng của EclipseLink.
+In Spring Boot, logging is typically configured for the corresponding Hibernate version's SQL categories; bind parameter category names can change between major versions. With EclipseLink, use EclipseLink's own SQL logging and session/database platform configuration.
 
-Không bật log nhạy cảm tại production chỉ để quan sát flush: SQL/bind logging có thể làm lộ dữ liệu hoặc tốn tài nguyên.
+Do not enable sensitive logging in production just to observe flush: SQL/bind logging can expose data or consume resources.
 
-### 18.1. Một timeline minh họa
+### 18.1. An illustrative timeline
 
 ~~~text
 [10:00:00.100] tx.begin()
 [10:00:00.110] em.persist(Invoice)
 [10:00:00.112] SQL: select nextval('invoice_id_seq')
-[10:00:00.150] JPQL count(Invoice) được yêu cầu
+[10:00:00.150] JPQL count(Invoice) requested
 [10:00:00.151] SQL: insert into invoices ...
 [10:00:00.154] SQL: select count(*) from invoices ...
 [10:00:00.180] em.flush()
 [10:00:00.200] tx.commit()
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **SELECT nextval** là SQL cấp ID; chưa phải INSERT Invoice.
-- **INSERT** đã chạy trước commit do nhu cầu đồng bộ trước query.
-- **em.flush()** sau đó có thể không phát DML nếu không có pending changes mới.
-- **tx.commit()** hoàn thành transaction; trong log SQL thuần, thông điệp COMMIT có thể không hiện theo cùng cơ chế với log ORM statement, nên cần kết hợp transaction logging/JDBC observability phù hợp.
+- **SELECT nextval** is ID-allocation SQL; not yet the Invoice INSERT.
+- **INSERT** ran before commit due to pre-query synchronization needs.
+- **em.flush()** afterward may emit no DML if there are no new pending changes.
+- **tx.commit()** completes the transaction; in raw SQL logs, COMMIT messages may not appear through the same mechanism as ORM statement logs, so combine with appropriate transaction logging/JDBC observability.
 
-### 18.2. Gắn nhãn mốc trong code thử nghiệm
+### 18.2. Placing marker logs in test code
 
 ~~~java
 System.out.println("A: before persist");
@@ -1050,11 +1050,11 @@ tx.commit();
 System.out.println("E: after commit");
 ~~~
 
-Ghép mốc log Java với SQL log và transaction tracing sẽ giúp phân biệt SQL phát tại persist, query, flush hay commit. Kết quả là **quan sát của một tổ hợp provider/dialect/config cụ thể**, không phải cam kết hành vi trên mọi môi trường.
+Combining Java marker logs with SQL logs and transaction tracing reveals whether SQL was issued at persist, query, flush, or commit. The result is an **observation of one specific provider/dialect/config combination**, not a promise of behavior across all environments.
 
-## 19. Thử nghiệm có kiểm soát: SQL đã chạy nhưng chưa commit
+## 19. Controlled experiment: SQL ran but has not committed
 
-Một bài thử có thể dùng **hai transaction độc lập** trên một PostgreSQL database ở isolation READ COMMITTED.
+An experiment can use **two independent transactions** on a PostgreSQL database under READ COMMITTED isolation.
 
 **Transaction T1:**
 
@@ -1070,10 +1070,10 @@ Product product = new Product(
 em1.persist(product);
 em1.flush();
 
-// Chưa gọi tx1.commit() hoặc tx1.rollback().
+// Have not called tx1.commit() or tx1.rollback() yet.
 ~~~
 
-**Transaction T2 trên EntityManager khác**, với transaction độc lập:
+**Transaction T2 on a different EntityManager**, with an independent transaction:
 
 ~~~java
 EntityManager em2 = emf.createEntityManager();
@@ -1086,107 +1086,107 @@ Long visible = em2.createQuery(
 ).setParameter("sku", "VISIBLE-AFTER-COMMIT")
  .getSingleResult();
 
-// Với PostgreSQL READ COMMITTED, T2 không được thấy INSERT
-// chưa commit của T1; count thường là 0 nếu dữ liệu chưa tồn tại.
+// Under PostgreSQL READ COMMITTED, T2 cannot see T1's
+// uncommitted INSERT; count is typically 0 if data did not exist before.
 tx2.commit();
 ~~~
 
-Sau khi T2 hoàn thành, **T1 commit**:
+After T2 finishes, **T1 commits**:
 
 ~~~java
 tx1.commit();
 ~~~
 
-Một T2 mới bắt đầu sau commit có thể thấy hàng vừa tạo theo READ COMMITTED. Nếu thay vì commit, T1 rollback, dữ liệu T1 đã flush không trở thành hàng đã commit.
+A new T2 started after commit can see the newly created row under READ COMMITTED. If instead of committing, T1 rolls back, the data T1 flushed never becomes a committed row.
 
-**Điều kiện thử nghiệm:**
+**Experiment conditions:**
 
-- Hai EntityManager sử dụng hai transaction thực sự độc lập, không vô tình chia cùng một transaction do framework propagate.
-- DBMS/isolation level được xác định; không suy diễn hành vi PostgreSQL cho mọi DB.
-- Với UNIQUE conflict hoặc lock, một số query ở T2 có thể chờ hoặc bị chặn; test cần tránh bế tắc và có timeout.
-- Cleanup transaction và đóng EntityManager trong finally sau khi chạy test; không để T1 mở lâu trên môi trường chung.
-- Với các DB khác, kiểm tra cách đọc dữ liệu chưa commit, MVCC và isolation cụ thể.
+- The two EntityManagers must use truly independent transactions, not accidentally share the same transaction via framework propagation.
+- DBMS/isolation level must be known; do not generalize PostgreSQL behavior to every DB.
+- With UNIQUE conflicts or locks, some queries in T2 may wait or block; tests should avoid hangs and use timeouts.
+- Clean up transactions and close EntityManagers in `finally` after running tests; do not leave T1 open for long in shared environments.
+- On other DBs, verify specific uncommitted-read handling, MVCC, and isolation semantics.
 
-Bài thử này làm rõ sự khác biệt giữa **SQL INSERT đã được thực thi trong T1** và **dữ liệu đã commit mà T2 được phép thấy**.
+This experiment clarifies the difference between **an SQL INSERT executed inside T1** and **committed data that T2 is allowed to see**.
 
-## 20. Những câu hiểu sai thường gặp
+## 20. Common misconceptions
 
-### 20.1. “em.persist() chắc chắn chưa gửi SQL”
+### 20.1. "em.persist() definitely has not sent SQL"
 
-Sai. Với IDENTITY, provider có thể cần INSERT sớm để lấy generated key. Với các mapping/generator khác, SQL cấp ID hoặc DML cũng có thể xảy ra trước commit.
+False. With IDENTITY, the provider may need an early INSERT to retrieve the generated key. With other mappings/generators, ID-allocation SQL or DML can also occur before commit.
 
-### 20.2. “em.persist() chắc chắn đã ghi DB”
+### 20.2. "em.persist() definitely already wrote to the DB"
 
-Cũng sai. Nếu INSERT được trì hoãn, persist chỉ đăng ký managed entity mới và SQL có thể chờ flush/commit.
+Also false. If INSERT is deferred, persist only registers a new managed entity and SQL may wait until flush/commit.
 
-### 20.3. “em.flush() tương đương commit()”
+### 20.3. "em.flush() is equivalent to commit()"
 
-Sai. Flush đồng bộ pending state; commit xác nhận transaction. Sau flush vẫn có thể rollback và DML chưa commit bị hoàn tác.
+False. Flush synchronizes pending state; commit confirms the transaction. After flush, rollback is still possible and uncommitted DML is undone.
 
-### 20.4. “flush xong thì transaction khác đọc được dữ liệu”
+### 20.4. "Once flushed, other transactions can read the data"
 
-Không đúng một cách tổng quát. Visibility phụ thuộc isolation và transaction. Với READ COMMITTED thông thường, transaction khác không thấy thay đổi chưa commit.
+Not true in general. Visibility depends on isolation and transactions. Under standard READ COMMITTED, other transactions do not see uncommitted changes.
 
-### 20.5. “FlushModeType.AUTO flush trước mọi SELECT”
+### 20.5. "FlushModeType.AUTO flushes before every SELECT"
 
-Không nhất thiết. Provider phải bảo đảm ngữ nghĩa truy vấn; nó có thể tránh flush khi pending changes không ảnh hưởng query hoặc dùng cách đồng bộ khác.
+Not necessarily. The provider must guarantee query semantics; it may skip flushing when pending changes do not affect the query or use another synchronization mechanism.
 
-### 20.6. “FlushModeType.COMMIT cấm SQL trước commit”
+### 20.6. "FlushModeType.COMMIT forbids SQL before commit"
 
-Sai. COMMIT tác động chính sách flush khi query, không cấm SELECT, native SQL, INSERT để lấy IDENTITY hay explicit flush.
+False. COMMIT affects query-time flush policy; it does not forbid SELECTs, native SQL, INSERTs to get IDENTITY keys, or explicit flush.
 
-### 20.7. “Có ID nghĩa là insert đã commit”
+### 20.7. "Having an ID means the insert committed"
 
-Sai. ID có thể được sinh từ sequence/JVM trước INSERT hoặc lấy từ INSERT chưa commit. Rollback có thể khiến row không tồn tại dù object vẫn giữ ID.
+False. IDs can be generated from a sequence/JVM before INSERT or obtained from an uncommitted INSERT. Rollback can leave no row in the DB even though the object still holds the ID.
 
-### 20.8. “flush() trả về thành công thì commit chắc thành công”
+### 20.8. "If flush() returns successfully, commit is guaranteed to succeed"
 
-Sai. Constraint trì hoãn, lỗi kết nối, optimistic conflict ở thao tác khác hoặc những thay đổi mới sau flush vẫn có thể khiến commit thất bại.
+False. Deferred constraints, connection failures, optimistic conflicts on other operations, or new changes after flush can still cause commit to fail.
 
-### 20.9. “SELECT trong transaction chỉ đọc database đã commit”
+### 20.9. "SELECT inside a transaction only reads the committed database"
 
-Không đơn giản. Trong cùng transaction, read-your-writes có thể áp dụng với dữ liệu SQL đã flush; JPA AUTO còn có nghĩa vụ phản ánh pending changes ảnh hưởng query. Với transaction khác, visibility do isolation quyết định.
+Not that simple. Within the same transaction, read-your-writes can apply to flushed SQL data; JPA AUTO also requires reflecting pending changes affecting the query. For other transactions, visibility is governed by isolation.
 
-### 20.10. “Setter của entity managed lập tức chạy UPDATE”
+### 20.10. "A managed entity setter immediately runs an UPDATE"
 
-Thông thường setter chỉ thay object Java. Provider quyết định khi nào dirty checking và SQL synchronization xảy ra. Với bytecode enhancement, provider có thể ghi nhận dirty state sớm nhưng điều đó không đồng nghĩa tự gửi UPDATE ngay.
+Normally, a setter only modifies the Java object. The provider decides when dirty checking and SQL synchronization occur. With bytecode enhancement, the provider can record dirty state early, but that does not mean sending an immediate UPDATE.
 
-### 20.11. “SQL từ flush luôn chạy theo đúng thứ tự em.persist()/em.remove()”
+### 20.11. "SQL from flush always runs in the exact order of em.persist()/em.remove()"
 
-Không bảo đảm. ORM có thể sắp xếp DML theo FK, batch, mapping và provider. Khi cần kiểm soát một chuỗi phụ thuộc vào constraint, phải thiết kế transaction và điểm đồng bộ rõ ràng.
+Not guaranteed. The ORM may order DML by FKs, batches, mappings, and provider rules. When you must control a sequence dependent on constraints, design explicit transaction and synchronization points.
 
-### 20.12. “Native SQL update sẽ làm mọi managed entity thay đổi theo”
+### 20.12. "Native SQL update updates all managed entities automatically"
 
-Sai. Bulk/native DML có thể bỏ qua persistence context; cần flush/refresh/clear phù hợp khi trộn với entity đang managed.
+False. Bulk/native DML can bypass the persistence context; use flush/refresh/clear appropriately when mixing with managed entities.
 
-### 20.13. “@PostPersist là callback sau khi commit”
+### 20.13. "@PostPersist is a post-commit callback"
 
-Sai. Callback có thể được gọi khi INSERT thực hiện trong flush, vẫn trước commit. Dùng afterCommit hoặc outbox nếu cần side effect sau khi dữ liệu đã được xác nhận.
+False. The callback can be invoked when INSERT executes during flush, still before commit. Use afterCommit or an outbox if side effects require confirmed data.
 
-### 20.14. “Rollback sẽ trả lại sequence/identity value”
+### 20.14. "Rollback returns sequence/identity values"
 
-Không phải quy tắc chung. Nhiều DB cố ý không rollback sequence increment. Khoảng trống trong ID không chứng minh ứng dụng làm mất bản ghi.
+Not a universal rule. Many DBs intentionally do not roll back sequence increments. Gaps in IDs do not prove the application lost records.
 
-## 21. Hướng dẫn chọn thời điểm flush trong service
+## 21. Guide to choosing flush timing in services
 
-| Tình huống | Hướng tiếp cận |
+| Situation | Approach |
 |---|---|
-| Chỉ tạo/sửa vài entity rồi kết thúc transaction | Để provider/commit đồng bộ khi phù hợp |
-| Cần database kiểm tra lỗi constraint ngay trước một bước quan trọng | Cân nhắc flush tường minh, vẫn chuẩn bị cho lỗi ở commit |
-| JPQL query cần phản ánh pending state | AUTO hoặc flush trước query khi cần chắc chắn |
-| Native SQL cần đọc dữ liệu JPA vừa thay đổi | Flush tường minh trong cùng transaction trước native query |
-| Dùng IDENTITY và thấy INSERT trước commit | Đây có thể là hành vi bình thường, không phải tự commit |
-| Trộn bulk update với managed entity | Kiểm soát flush trước DML và refresh/clear sau DML |
-| Xử lý nhiều nghìn entity | Cân nhắc flush/clear theo batch và benchmark |
-| Gọi API bên ngoài sau khi lưu | Không phát event chỉ vì flush thành công; dùng afterCommit/outbox thích hợp |
-| Muốn rút ngắn thời gian giữ lock | Tránh flush quá sớm nếu không cần |
-| Muốn log/đo chính xác timing SQL | Quan sát SQL + transaction logs trên đúng provider |
+| Just creating/updating a few entities then ending transaction | Let provider/commit synchronize when appropriate |
+| Need DB to check constraint errors right before an important step | Consider explicit flush, still prepare for errors at commit |
+| JPQL query needs to reflect pending state | AUTO or flush before query when certainty is needed |
+| Native SQL needs to read data just modified by JPA | Explicit flush in the same transaction before native query |
+| Using IDENTITY and seeing INSERT before commit | This can be normal behavior, not auto-commit |
+| Mixing bulk updates with managed entities | Control flush before DML and refresh/clear after DML |
+| Processing thousands of entities | Consider batched flush/clear and benchmark |
+| Calling external APIs after saving | Do not emit events just because flush succeeded; use afterCommit/outbox appropriately |
+| Wanting to shorten lock hold time | Avoid flushing too early unnecessarily |
+| Wanting to log/measure exact SQL timing | Observe SQL + transaction logs on the actual provider |
 
-Một quy tắc thiết kế hữu ích: **chỉ flush tường minh khi có lý do cụ thể mà chương trình cần cơ sở dữ liệu được đồng bộ tại thời điểm đó**. Nếu lý do là “muốn dữ liệu tồn tại vĩnh viễn”, API phù hợp vẫn là commit transaction.
+A useful design rule: **only flush explicitly when there is a specific reason your program needs the database synchronized at that moment**. If the reason is "wanting data to persist permanently", the right API is still committing the transaction.
 
-## 22. Bài tập tự thực hành
+## 22. Self-practice exercises
 
-### Bài 1: persist rồi rollback
+### Exercise 1: persist then rollback
 
 ~~~java
 tx.begin();
@@ -1196,13 +1196,13 @@ em.flush();
 tx.rollback();
 ~~~
 
-**Câu hỏi:** Có chắc bảng products chứa hàng A-01 sau rollback không? Nếu p.getId() không null thì sao?
+**Question:** Is the `products` table guaranteed to contain row A-01 after rollback? What if `p.getId()` is non-null?
 
-**Đáp án:** Không. INSERT nếu đã thực thi vẫn nằm trong transaction bị rollback. p có thể giữ ID đã được cấp, nhưng ID không chứng minh hàng đã commit. Sequence/identity có thể đã tiêu hao giá trị.
+**Answer:** No. The INSERT, even if executed, belonged to the rolled-back transaction. `p` may hold an allocated ID, but an ID does not prove the row committed. The sequence/identity may still have consumed a value.
 
-### Bài 2: AUTO và truy vấn có liên quan
+### Exercise 2: AUTO and a relevant query
 
-Trong transaction, ứng dụng persist một Invoice mới, sau đó chạy:
+In a transaction, the application persists a new Invoice, then runs:
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
@@ -1214,27 +1214,27 @@ Long count = em.createQuery(
  .getSingleResult();
 ~~~
 
-**Câu hỏi:** Vì sao provider có thể INSERT Invoice trước SELECT?
+**Question:** Why might the provider INSERT the Invoice before the SELECT?
 
-**Đáp án:** Để query phản ánh pending changes có thể ảnh hưởng kết quả theo AUTO. Nhưng đặc tả không buộc mọi provider luôn tạo cùng một lệnh INSERT trước mỗi query; chỉ cần bảo đảm ngữ nghĩa truy vấn phù hợp.
+**Answer:** So the query reflects pending changes that can affect results under AUTO. However, the specification does not force every provider to emit the exact same INSERT before every query; it only requires preserving appropriate query semantics.
 
-### Bài 3: COMMIT có cấm SQL không?
+### Exercise 3: Does COMMIT forbid SQL?
 
-Một service thiết lập em.setFlushMode(COMMIT), rồi persist entity dùng IDENTITY và gọi find() trên entity khác.
+A service sets `em.setFlushMode(COMMIT)`, then persists an entity using IDENTITY and calls `find()` on another entity.
 
-**Câu hỏi:** Có thể nhìn thấy INSERT hoặc SELECT trước commit không?
+**Question:** Can INSERT or SELECT be observed before commit?
 
-**Đáp án:** Có. COMMIT không cấm truy cập DB trước commit. IDENTITY có thể cần INSERT để lấy ID, find() có thể chạy SELECT. Ảnh hưởng của pending changes lên query khi chưa flush không được đặc tả đầy đủ.
+**Answer:** Yes. COMMIT does not forbid DB access before commit. IDENTITY may need INSERT to obtain the ID, and `find()` may run SELECT. The effect of pending changes on queries before flush is not fully specified.
 
-### Bài 4: Lỗi unique lúc flush
+### Exercise 4: Unique error at flush
 
-Transaction persist một Product có SKU đã tồn tại rồi gọi flush(). DB báo UNIQUE violation.
+A transaction persists a Product with an existing SKU and calls `flush()`. The DB reports a UNIQUE violation.
 
-**Câu hỏi:** Có nên catch exception và tiếp tục commit?
+**Question:** Should you catch the exception and continue to commit?
 
-**Đáp án:** Không nên mặc định như vậy. Transaction có thể bị rollback-only và persistence context có thể không còn trạng thái hợp lệ để tiếp tục. Thường rollback, kết thúc scope và trả lỗi nghiệp vụ hoặc xử lý lại trong transaction mới.
+**Answer:** Usually not. The transaction may be marked rollback-only and the persistence context may no longer be in a valid state to continue. Typically roll back, close the scope, and return a business error or retry in a new transaction.
 
-### Bài 5: Bulk update và managed entity
+### Exercise 5: Bulk update and managed entity
 
 ~~~java
 Product p = em.find(Product.class, 10L);
@@ -1244,79 +1244,79 @@ em.createQuery(
 System.out.println(p.getPrice());
 ~~~
 
-**Câu hỏi:** p.getPrice() chắc chắn bằng 100 không?
+**Question:** Is `p.getPrice()` guaranteed to equal 100?
 
-**Đáp án:** Không. Bulk DML không tự đồng bộ object managed đang có trong persistence context. Cần refresh/clear và quản lý pending changes trước/sau bulk DML phù hợp.
+**Answer:** No. Bulk DML does not automatically synchronize managed objects already in the persistence context. Refresh/clear and handle pending changes appropriately before/after bulk DML.
 
-### Bài 6: Hai EntityManager
+### Exercise 6: Two EntityManagers
 
-T1 persist rồi flush Product mới nhưng chưa commit. T2 là transaction độc lập ở PostgreSQL READ COMMITTED và query theo SKU.
+T1 persists and flushes a new Product without committing. T2 is an independent transaction on PostgreSQL READ COMMITTED querying by SKU.
 
-**Câu hỏi:** T2 có bắt buộc thấy Product mới không?
+**Question:** Must T2 see the new Product?
 
-**Đáp án:** Không. READ COMMITTED không cho phép T2 thấy dữ liệu chưa commit của T1. Nếu T1 commit và T2 chạy một statement mới sau đó, T2 có thể đọc hàng đã commit theo quy tắc isolation.
+**Answer:** No. READ COMMITTED does not allow T2 to see T1's uncommitted data. If T1 commits and T2 runs a new statement afterward, T2 can read the committed row per isolation rules.
 
-### Bài 7: @PostPersist và phát email
+### Exercise 7: @PostPersist and sending email
 
-Một entity listener gửi email ở @PostPersist. Transaction sau đó rollback do lỗi ở entity khác.
+An entity listener sends an email in `@PostPersist`. The transaction later rolls back due to an error on another entity.
 
-**Câu hỏi:** Email có tự bị thu hồi không?
+**Question:** Is the email automatically recalled?
 
-**Đáp án:** Không. Callback có thể chạy trước commit và tác động ngoài DB không tự rollback. Nên chuyển side effect sang cơ chế afterCommit/outbox phù hợp.
+**Answer:** No. Callbacks can run before commit and external side effects do not roll back automatically. Move side effects to an appropriate afterCommit/outbox mechanism.
 
-### Bài 8: Đếm SQL trong batch
+### Exercise 8: Counting SQL in a batch
 
-Ứng dụng persist 500 entity rồi gọi flush() một lần. Với IDENTITY, provider cần lấy generated key sau INSERT; với SEQUENCE và allocation phù hợp, có thể cấp ID trước rồi batch INSERT.
+An application persists 500 entities and calls `flush()` once. With IDENTITY, the provider needs the generated key after INSERT; with SEQUENCE and suitable allocation, it can allocate IDs beforehand and batch INSERTs.
 
-**Câu hỏi:** Có chắc cả hai cách phát cùng số round-trip hoặc cùng thời điểm INSERT không?
+**Question:** Are both approaches guaranteed to emit the same number of round-trips or the same INSERT timing?
 
-**Đáp án:** Không. ID generation và khả năng batching phụ thuộc provider, dialect, JDBC driver và cấu hình. Cần log SQL và đo tải trên môi trường thực.
+**Answer:** No. ID generation and batching capability depend on provider, dialect, JDBC driver, and configuration. Log SQL and measure load in a real environment.
 
-### Bài 9: DELETE rồi INSERT cùng mã
+### Exercise 9: DELETE then INSERT with the same code
 
-Trong transaction, ứng dụng remove sản phẩm có SKU "OLD" rồi persist sản phẩm mới cũng dùng "OLD". Provider flush và DB báo UNIQUE violation.
+Inside a transaction, the application removes a product with SKU `"OLD"` and then persists a new product also using `"OLD"`. The provider flushes and the DB reports a UNIQUE violation.
 
-**Câu hỏi:** Vì sao code Java gọi remove trước mà DB vẫn báo trùng?
+**Question:** Why did the DB report a duplicate even though Java code called remove first?
 
-**Đáp án:** Provider có thể sắp xếp INSERT trước DELETE khi đồng bộ. Khi cần bảo đảm không đụng UNIQUE, phải thiết kế trình tự DML/flush hoặc thay đổi mô hình theo ngữ nghĩa nghiệp vụ. Không giả định SQL có cùng thứ tự với lời gọi Java.
+**Answer:** The provider may order INSERT before DELETE during synchronization. When you must prevent UNIQUE collisions, design the DML/flush sequence or update the model according to business semantics. Do not assume SQL follows the exact order of Java calls.
 
-### Bài 10: Constraint trì hoãn
+### Exercise 10: Deferred constraint
 
-Database hỗ trợ một foreign key deferrable được đặt chế độ kiểm tra khi commit. Ứng dụng insert dữ liệu không thỏa FK rồi gọi flush() thành công.
+A database supports a deferrable foreign key set to check at commit. The application inserts data violating the FK and calls `flush()`, which succeeds.
 
-**Câu hỏi:** Có thể kết luận dữ liệu hợp lệ chưa?
+**Question:** Can we conclude the data is valid?
 
-**Đáp án:** Chưa. Constraint có thể được kiểm tra khi commit. Flush thành công chỉ chứng minh những kiểm tra đã đến thời điểm thực hiện không thất bại; commit vẫn có thể ném lỗi.
+**Answer:** Not yet. The constraint may be checked at commit. A successful flush only proves checks executed up to that point did not fail; commit can still throw an error.
 
-## 23. Bảng ghi nhớ
+## 23. Cheat sheet
 
-| Sự kiện | SQL trước commit có thể xảy ra? | Điểm quan trọng |
+| Event | Can SQL run before commit? | Key point |
 |---|---|---|
-| persist() | Có, tùy mapping/generator | Đặc biệt IDENTITY |
-| Sửa entity managed | Có, tại điểm đồng bộ | Setter không tự đồng nghĩa UPDATE ngay |
-| remove() | Có, khi đồng bộ DELETE | Cần FK/constraint phù hợp |
-| em.flush() | Có, nếu có thay đổi cần ghi | Không commit |
-| JPQL trong AUTO | Có thể flush trước query | Đảm bảo ngữ nghĩa kết quả liên quan |
-| JPQL trong COMMIT | Query vẫn chạy, pending-state visibility không được đặc tả đầy đủ | Không phải SQL ban |
-| Native SQL query | SQL query chạy khi gọi thực thi | Auto flush trước nó phụ thuộc API/provider |
-| Bulk JPQL UPDATE/DELETE | Có | Bỏ qua đồng bộ thông thường của entity managed |
-| SEQUENCE generator | Có thể chạy SQL cấp ID | Không chứng minh INSERT hay commit |
-| IDENTITY generator | Có thể INSERT sớm để lấy ID | Không chứng minh commit |
-| em.refresh() | Có thể SELECT DB | Không commit |
-| @PostPersist/@PostUpdate | Callback có thể xảy ra trước commit | Không phải afterCommit |
-| Transaction commit | Có thể flush phần pending cuối cùng rồi commit | Bảo đảm ranh giới xác nhận transaction |
-| Transaction rollback sau flush | DML giao dịch bị hoàn tác | ID/side effects ngoài DB có thể không quay lại |
+| persist() | Yes, depending on mapping/generator | Especially IDENTITY |
+| Modifying managed entity | Yes, at synchronization points | Setters do not automatically mean immediate UPDATE |
+| remove() | Yes, when synchronizing DELETE | Requires proper FK/constraints |
+| em.flush() | Yes, if there are changes to write | Does not commit |
+| JPQL under AUTO | May flush before query | Ensures relevant result semantics |
+| JPQL under COMMIT | Query still runs; pending-state visibility is unspecified | Not an SQL ban |
+| Native SQL query | Query SQL runs on execution | Auto-flush beforehand depends on API/provider |
+| Bulk JPQL UPDATE/DELETE | Yes | Bypasses normal managed-entity synchronization |
+| SEQUENCE generator | May run ID-allocation SQL | Does not prove INSERT or commit |
+| IDENTITY generator | May INSERT early to obtain ID | Does not prove commit |
+| em.refresh() | May SELECT from DB | Does not commit |
+| @PostPersist/@PostUpdate | Callbacks may happen before commit | Not afterCommit |
+| Transaction commit | May flush remaining pending changes then commit | Guarantees transaction confirmation boundary |
+| Transaction rollback after flush | Transactional DML is undone | IDs/external side effects may not revert |
 
-## 24. Kết luận
+## 24. Conclusion
 
-**JPA provider có thể thực thi SQL trước commit mỗi khi cần đồng bộ persistence context, thực hiện query hoặc đáp ứng yêu cầu của mapping và chiến lược sinh khóa.** Những điểm dễ gặp nhất là **em.flush()**, **query trong FlushModeType.AUTO**, **INSERT sớm cho IDENTITY**, **native/bulk SQL**, và **flush được thực hiện khi transaction chuẩn bị commit**.
+**A JPA provider can execute SQL before commit whenever it needs to synchronize the persistence context, execute queries, or satisfy mapping and key-generation requirements.** The most common points are **`em.flush()`**, **queries under `FlushModeType.AUTO`**, **early INSERTs for `IDENTITY`**, **native/bulk SQL**, and **the flush performed when the transaction prepares to commit**.
 
-Hãy tách bạch:
+Keep these distinct:
 
-- **persist/sửa object:** thao tác trên trạng thái Java và persistence context;
-- **flush:** đồng bộ trạng thái xuống database bằng SQL khi cần;
-- **SQL execution:** database đã xử lý câu lệnh trong transaction;
-- **commit:** xác nhận transaction để thay đổi trở thành dữ liệu đã commit;
-- **rollback:** hoàn tác DML chưa commit, không bảo đảm khôi phục ID đã cấp hay tác động ngoài DB.
+- **persist/modify object:** operations on Java state and the persistence context;
+- **flush:** synchronizing state to the database via SQL when needed;
+- **SQL execution:** the database has processed statements inside the transaction;
+- **commit:** confirming the transaction so changes become committed data;
+- **rollback:** undoing uncommitted DML, without guaranteeing recovery of allocated IDs or external side effects.
 
-Muốn biết SQL thật sự chạy ở thời điểm nào, hãy quan sát **SQL log và transaction log trên đúng provider, dialect và DBMS**. Muốn biết dữ liệu đã được xác nhận bền vững hay chưa, hãy dựa vào **kết quả commit**, không dựa vào việc đã gọi flush, có ID, hoặc thấy INSERT xuất hiện trong log.
+To know when SQL actually runs, inspect **SQL logs and transaction logs on your exact provider, dialect, and DBMS**. To know whether data is durably confirmed, rely on the **commit outcome**, not on having called flush, having an ID, or seeing an INSERT appear in the logs.

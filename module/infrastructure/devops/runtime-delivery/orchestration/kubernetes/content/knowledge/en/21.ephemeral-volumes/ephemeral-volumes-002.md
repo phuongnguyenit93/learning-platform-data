@@ -1,28 +1,28 @@
-# EmptyDir cho dữ liệu chia sẻ tạm và ảnh hưởng khi Pod bị xóa
+# EmptyDir for Ephemeral Shared Data and the Impact of Pod Deletion
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Kubernetes, một ứng dụng có thể cần chỗ để giải nén file, tạo dữ liệu trung gian, giữ cache hoặc chuyển kết quả từ **init container** sang container ứng dụng. Nếu những file này chỉ có ý nghĩa trong **vòng đời của một Pod**, volume `emptyDir` là lựa chọn phổ biến: Kubernetes tạo một thư mục ban đầu rỗng trên node cho Pod, rồi cho các container trong **cùng Pod** mount và đọc/ghi các file trong đó.
+In Kubernetes, an application may need space to extract files, generate intermediate data, hold a cache, or pass output from an **init container** to the application container. If these files only matter during the **lifecycle of a single Pod**, an `emptyDir` volume is a common choice: Kubernetes creates an initially empty directory on the node for the Pod, then lets containers in the **same Pod** mount it and read/write files there.
 
-Nhưng có một ranh giới phải nhớ: **`emptyDir` không phải lưu trữ bền vững**. Container lỗi rồi khởi động lại **trong cùng Pod** thường không làm mất dữ liệu; Pod bị xóa, evict hoặc thay thế thì vùng dữ liệu gắn với Pod đó **không được bảo toàn**. Cả Deployment với nhiều replica lẫn StatefulSet có tên Pod ổn định cũng không biến `emptyDir` thành một PVC.
+There is a critical boundary to remember: **`emptyDir` is not persistent storage**. When a container fails and restarts **inside the same Pod**, data is usually not lost; when a Pod is deleted, evicted, or replaced, the storage area tied to that Pod **is not preserved**. Neither a Deployment with multiple replicas nor a StatefulSet with stable Pod names turns `emptyDir` into a PVC.
 
-Bài thuộc chương **Volume tạm thời** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Bài liên kết vòng đời Pod, Deployment, StatefulSet, scheduler, volume, giám sát, local ephemeral storage, RBAC và vận hành theo **trạng thái mong muốn, cập nhật an toàn và khả năng phục hồi**.
+This lesson belongs to the **Ephemeral Volumes** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. It connects Pod lifecycles, Deployments, StatefulSets, the scheduler, volumes, monitoring, local ephemeral storage, RBAC, and operations around **desired state, safe updates, and resilience**.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích thời điểm `emptyDir` được tạo, ai sở hữu dữ liệu và lúc nào dữ liệu bị mất.
-2. Phân biệt **container restart**, **Pod deletion**, **Pod replacement**, **node eviction** và **node failure** đối với dữ liệu `emptyDir`.
-3. Chia sẻ file giữa init container, app container và sidecar thông qua `spec.volumes` và `volumeMounts`.
-4. So sánh `emptyDir` mặc định với `medium: Memory` (tmpfs), `sizeLimit`, requests/limits `ephemeral-storage` và memory accounting.
-5. Xác định khi nào dữ liệu cần PVC, object storage, ConfigMap, Secret, projected volume hoặc các loại ephemeral volume khác.
-6. Chẩn đoán `FailedMount`, `Evicted`, `DiskPressure`, `OOMKilled`, `ENOSPC`, sai quyền file và dữ liệu mất sau rollout.
-7. Thực hành an toàn trên namespace riêng: ghi một file dùng chung, kiểm chứng container restart không xóa file, rồi **xóa và tạo lại Pod lab** để quan sát file tạm biến mất.
+1. Explain when `emptyDir` is created, who owns the data, and when the data is lost.
+2. Distinguish **container restart**, **Pod deletion**, **Pod replacement**, **node eviction**, and **node failure** for `emptyDir` data.
+3. Share files between init containers, app containers, and sidecars via `spec.volumes` and `volumeMounts`.
+4. Compare default `emptyDir` with `medium: Memory` (tmpfs), `sizeLimit`, `ephemeral-storage` requests/limits, and memory accounting.
+5. Determine when data requires a PVC, object storage, ConfigMap, Secret, projected volume, or other ephemeral volume types.
+6. Diagnose `FailedMount`, `Evicted`, `DiskPressure`, `OOMKilled`, `ENOSPC`, file permission errors, and data lost after a rollout.
+7. Practice safely in a dedicated namespace: write a shared file, verify a container restart does not delete the file, then **delete and recreate the lab Pod** to observe the temporary file disappear.
 
-## 1. `emptyDir` là gì?
+## 1. What Is `emptyDir`?
 
-`emptyDir` là một **volume tạm thời do kubelet quản lý**, khai báo ngay trong `Pod.spec.volumes`. Không cần tự tạo PersistentVolume (PV) hay PersistentVolumeClaim (PVC).
+`emptyDir` is a **kubelet-managed ephemeral volume** declared directly in `Pod.spec.volumes`. You do not need to create a PersistentVolume (PV) or PersistentVolumeClaim (PVC) separately.
 
-Một ví dụ nhỏ:
+A minimal example:
 
 ~~~yaml
 apiVersion: v1
@@ -43,141 +43,141 @@ spec:
       emptyDir: {}
 ~~~
 
-Khi Pod được gán cho một node, kubelet chuẩn bị volume `scratch` **ban đầu trống** và mount vào container ở `/scratch`. Đường dẫn trong container là **mount path**, không phải đường dẫn tùy ý trên node do người dùng lựa chọn.
+When the Pod is assigned to a node, the kubelet prepares the `scratch` volume **initially empty** and mounts it into the container at `/scratch`. The path inside the container is a **mount path**, not an arbitrary user-chosen path on the node.
 
-`emptyDir: {}` nghĩa là dùng các lựa chọn mặc định cho volume này; không phải “không có volume”. Có thể khai báo `medium` hoặc `sizeLimit` khi cần.
+`emptyDir: {}` means using the default options for this volume; it does not mean "no volume." You can declare `medium` or `sizeLimit` when needed.
 
-### 1.1. Ba mốc cần tách biệt
+### 1.1. Three Milestones to Separate
 
-| Mốc | Trạng thái volume | Ý nghĩa |
+| Milestone | Volume state | Meaning |
 |---|---|---|
-| **Pod chưa được schedule** | Chưa có thư mục `emptyDir` hoạt động trên một node cho Pod đó | YAML/API object tồn tại không có nghĩa dữ liệu đã được tạo trên disk. |
-| **Pod được gán node và chạy** | Kubelet tạo, mount và quản lý dữ liệu cho **Pod cụ thể** | Các container mount cùng volume đọc/ghi cùng dữ liệu. |
-| **Pod bị loại khỏi node** | Dữ liệu của `emptyDir` bị xóa như một phần vòng đời Pod | Không có thao tác attach lại sang Pod mới như PVC. |
+| **Pod not yet scheduled** | No active `emptyDir` directory on a node for that Pod yet | The YAML/API object existing does not mean data has been created on disk. |
+| **Pod assigned to node and running** | Kubelet creates, mounts, and manages data for the **specific Pod** | Containers mounting the same volume read/write the same data. |
+| **Pod removed from node** | `emptyDir` data is deleted as part of the Pod lifecycle | There is no reattach operation to a new Pod like with a PVC. |
 
-Định danh ở đây là **lần tồn tại cụ thể của Pod**, không phải chỉ chuỗi tên `metadata.name`. Pod mới có thể dùng **cùng tên**, nhưng UID khác và `emptyDir` mới sẽ ban đầu trống.
+Identity here is the **specific Pod instance**, not merely the `metadata.name` string. A new Pod can reuse the **same name**, yet have a different UID and a new, initially empty `emptyDir`.
 
-### 1.2. Sơ đồ chia sẻ file trong một Pod
+### 1.2. File-Sharing Diagram Inside a Pod
 
 ~~~mermaid
 flowchart TB
-    Pod["Pod UID: abc...<br/>được schedule trên Node A"]
+    Pod["Pod UID: abc...<br/>scheduled on Node A"]
     Init["Init container<br/>/prepare-data"]
     App["App container<br/>/app/data"]
     Side["Sidecar<br/>/shared"]
-    Vol[("emptyDir: scratch<br/>thuộc vòng đời Pod trên Node A")]
+    Vol[("emptyDir: scratch<br/>belongs to Pod lifecycle on Node A")]
     Pod --> Init
     Pod --> App
     Pod --> Side
-    Init -->|"ghi file"| Vol
-    Vol -->|"đọc / ghi"| App
-    Vol -->|"đọc / ghi"| Side
+    Init -->|"writes file"| Vol
+    Vol -->|"reads / writes"| App
+    Vol -->|"reads / writes"| Side
 ~~~
 
-Một `emptyDir` có thể được mount tại **các đường dẫn khác nhau** trong các container của cùng Pod, nhưng mọi đường dẫn đó trỏ tới **cùng tập file**. Không có cơ chế “mỗi container một bản sao” khi bạn mount cùng tên volume.
+A single `emptyDir` can be mounted at **different paths** in containers of the same Pod, yet all those paths point to the **same set of files**. There is no "one copy per container" mechanism when you mount the same volume name.
 
-### 1.3. Những mục đích phù hợp
+### 1.3. Appropriate Use Cases
 
-- **Scratch space:** file tạm khi xử lý ảnh, sắp xếp dữ liệu, chuyển đổi định dạng hoặc tạo artifact trung gian.
-- **Init-to-app handoff:** init container tải/tạo file cấu hình hoặc nội dung công khai; app container đọc sau khi init hoàn tất.
-- **Chia sẻ giữa app và sidecar:** app sinh file tạm, sidecar đọc để phân tích hoặc phục vụ nội dung.
-- **Cache có thể dựng lại:** cache download/giải nén, metadata tạm, dữ liệu tăng tốc có cơ chế cache miss.
-- **Checkpoint tạm giữa các lần container restart** khi cùng Pod vẫn tồn tại, với điều kiện hệ thống chấp nhận mất checkpoint nếu Pod bị thay thế.
+- **Scratch space:** temporary files for image processing, sorting data, format conversion, or generating intermediate artifacts.
+- **Init-to-app handoff:** init container downloads/generates configuration files or public content; the app container reads them after init completes.
+- **Sharing between app and sidecar:** app produces temporary files, sidecar reads them for analysis or serving content.
+- **Rebuildable cache:** download/extraction caches, temporary metadata, acceleration data with cache-miss handling.
+- **Temporary checkpoints across container restarts** while the same Pod remains alive, provided the system tolerates losing the checkpoint if the Pod is replaced.
 
-**Không phù hợp** với database data directory, hàng đợi chưa được commit, file upload phải lưu lâu dài, transaction log quan trọng hoặc bản sao duy nhất của dữ liệu người dùng.
+**Not suitable** for database data directories, uncommitted queues, user uploads that must be retained long-term, critical transaction logs, or the sole copy of user data.
 
-## 2. Vòng đời thực tế: khi nào dữ liệu còn, khi nào mất?
+## 2. Real-World Lifecycle: When Does Data Remain, and When Is It Lost?
 
-### 2.1. Container restart trong **cùng Pod**: dữ liệu còn
+### 2.1. Container Restart in the **Same Pod**: Data Remains
 
-Giả sử hai container dùng chung volume `scratch`. App container gặp lỗi và được kubelet khởi động lại. Nếu **Pod không bị loại khỏi node** và volume vẫn được mount, những file đã ghi vào `emptyDir` **tiếp tục tồn tại** cho container sau restart.
+Suppose two containers share the `scratch` volume. The app container fails and is restarted by the kubelet. If the **Pod has not been removed from the node** and the volume remains mounted, files already written to `emptyDir` **continue to exist** for the container after restart.
 
 ~~~mermaid
 sequenceDiagram
-    participant Pod as Pod UID=AAA trên Node A
+    participant Pod as Pod UID=AAA on Node A
     participant K as Kubelet
-    participant App as Container app
+    participant App as App container
     participant V as emptyDir scratch
-    K->>V: Tạo volume rỗng
-    K->>App: Khởi động container
-    App->>V: Ghi /scratch/checkpoint.txt
-    App--xK: Crash / exit bất thường
-    Note over Pod,V: Pod vẫn tồn tại trên Node A
-    K->>App: Restart container trong cùng Pod
-    App->>V: Đọc checkpoint.txt
-    V-->>App: File vẫn còn
+    K->>V: Create empty volume
+    K->>App: Start container
+    App->>V: Write /scratch/checkpoint.txt
+    App--xK: Crash / abnormal exit
+    Note over Pod,V: Pod still exists on Node A
+    K->>App: Restart container in same Pod
+    App->>V: Read checkpoint.txt
+    V-->>App: File still exists
 ~~~
 
-Đây là lý do `emptyDir` hữu ích cho dữ liệu chia sẻ tạm nhưng cần giữ qua **lần restart container**. Tuy vậy:
+This is why `emptyDir` is useful for temporary shared data that needs to survive **container restarts**. Even so:
 
-- Kubelet không tự bảo đảm dữ liệu checkpoint đã được ứng dụng **flush/sync** đúng lúc trước khi crash.
-- File đang ghi dở có thể chưa nhất quán; ứng dụng phải dùng thao tác ghi nguyên tử, checksum hoặc giao thức checkpoint phù hợp.
-- `emptyDir` không tự cung cấp transaction, rollback, replication hay consistency trên nhiều Pod.
-- Init container thông thường **không chạy lại chỉ vì app container restart**; dữ liệu được tạo lúc init vẫn nằm trong volume.
+- The kubelet does not guarantee checkpoint data was **flushed/synced** by the application in time before the crash.
+- A partially written file may be inconsistent; the application must use atomic writes, checksums, or an appropriate checkpoint protocol.
+- `emptyDir` does not provide transactions, rollback, replication, or cross-Pod consistency.
+- Standard init containers **do not re-run just because an app container restarts**; data created during init remains in the volume.
 
-### 2.2. Pod bị xóa rồi Deployment tạo Pod mới: dữ liệu mất
+### 2.2. Pod Deleted and Deployment Creates a New Pod: Data Is Lost
 
-Giả sử Deployment quản lý một Pod có volume `emptyDir`. Bạn xóa Pod để khắc phục lỗi:
+Suppose a Deployment manages a Pod with an `emptyDir` volume. You delete the Pod to troubleshoot an error:
 
 ~~~bash
-# Ví dụ khái niệm, chỉ thử trên Pod lab do bạn sở hữu.
+# Conceptual example, only try on a lab Pod you own.
 kubectl -n ephemeral-lab delete pod TEN_POD_LAB
 ~~~
 
-Deployment controller có thể tạo **Pod thay thế** để đạt replica count mong muốn, nhưng Pod mới có **UID mới** và `emptyDir` **mới, ban đầu trống**. Kubernetes không sao chép file từ Pod cũ sang Pod mới chỉ vì Deployment selector giống nhau.
+The Deployment controller may create a **replacement Pod** to meet the desired replica count, but the new Pod has a **new UID** and a **new, initially empty** `emptyDir`. Kubernetes does not copy files from the old Pod to the new Pod just because the Deployment selector matches.
 
 ~~~mermaid
 flowchart LR
     D["Deployment<br/>replicas=1"]
-    P1["Pod cũ UID=AAA<br/>Node A"]
-    V1[("emptyDir cũ<br/>cache.txt")]
-    X["Pod cũ bị xóa"]
-    P2["Pod mới UID=BBB<br/>Node B hoặc Node A"]
-    V2[("emptyDir mới<br/>ban đầu rỗng")]
+    P1["Old Pod UID=AAA<br/>Node A"]
+    V1[("Old emptyDir<br/>cache.txt")]
+    X["Old Pod deleted"]
+    P2["New Pod UID=BBB<br/>Node B or Node A"]
+    V2[("New emptyDir<br/>initially empty")]
     D --> P1 --> V1
     P1 --> X
     D --> P2 --> V2
-    X -.->|"dữ liệu không được chuyển"| V2
+    X -.->|"data not transferred"| V2
 ~~~
 
-**Điểm quan trọng:** dù Pod mới tình cờ được schedule **lại trên Node A**, nó vẫn không có quyền “nhận lại” `emptyDir` của Pod cũ. Không dùng tên Pod, label, owner ReplicaSet hoặc nodeName làm cơ sở dự đoán dữ liệu.
+**Key point:** even if the new Pod happens to be scheduled **back onto Node A**, it still has no right to "reclaim" the old Pod's `emptyDir`. Do not rely on Pod name, labels, owner ReplicaSet, or `nodeName` to assume data continuity.
 
-### 2.3. Rollout, eviction, drain và lỗi node
+### 2.3. Rollouts, Evictions, Drains, and Node Failures
 
-| Tình huống | Pod/volume có còn là cùng thực thể không? | Kết quả cần kỳ vọng |
+| Scenario | Is the Pod/volume still the same entity? | Outcome to expect |
 |---|---|---|
-| Process trong container crash, container được restart trong cùng Pod | **Có**, nếu Pod không bị loại khỏi node | `emptyDir` thường giữ file; ứng dụng phải kiểm tra dữ liệu. |
-| Container bị OOMKilled, kubelet restart container trong Pod đó | **Có**, nếu không dẫn tới xóa/evict Pod | File trong disk-backed `emptyDir` có thể còn; memory-backed vẫn chịu áp lực memory và giới hạn. |
-| Pod bị xóa bằng `kubectl delete pod` | **Không** còn thực thể Pod cũ | Volume bị dọn khi Pod được loại khỏi node; Pod mới không nhận nội dung cũ. |
-| Deployment rolling update thay Pod | **Pod mới có UID mới** | Dữ liệu tạm không đi theo rollout; mọi replica có volume riêng. |
-| Pod bị `Evicted` do `DiskPressure`/`MemoryPressure` | Pod cũ bị loại khỏi node | Nội dung volume không phải dữ liệu bền vững và không được migrate. |
-| Node drain khiến Pod bị loại và controller tạo Pod khác | Pod mới trên node khác hoặc node cũ | `emptyDir` mới không chứa dữ liệu của Pod bị drain. |
-| Node mất vĩnh viễn hoặc filesystem hỏng | Không còn môi trường volume tin cậy | Không có cam kết khôi phục `emptyDir`; cần coi dữ liệu có thể mất. |
-| Node reboot/kubelet restart, Pod có thể được khôi phục trên cùng node | Phụ thuộc trạng thái Pod, node, medium và cơ chế khôi phục | **Không thiết kế phụ thuộc việc file còn sau reboot**; nhất là `medium: Memory` không phải durable. |
-| StatefulSet tái tạo Pod có cùng tên `db-0` | Pod mới, UID mới | `emptyDir` mới vẫn rỗng; StatefulSet ổn định tên **không làm volume tạm bền vững**. |
-| Một sidecar container restart | Pod vẫn cùng UID | Các container khác có thể tiếp tục dùng file chung, nếu volume vẫn tồn tại. |
+| Process in container crashes, container restarts in same Pod | **Yes**, if the Pod is not removed from the node | `emptyDir` usually keeps files; the app must validate data. |
+| Container is OOMKilled, kubelet restarts container in that Pod | **Yes**, if it does not lead to Pod deletion/eviction | Files in disk-backed `emptyDir` may remain; memory-backed still faces memory pressure and limits. |
+| Pod deleted via `kubectl delete pod` | **No**, old Pod entity is gone | Volume is cleaned up when Pod is removed from node; new Pod does not receive old contents. |
+| Deployment rolling update replaces Pod | **New Pod has new UID** | Temporary data does not follow rollout; every replica has its own volume. |
+| Pod is `Evicted` due to `DiskPressure`/`MemoryPressure` | Old Pod removed from node | Volume contents are not durable data and are not migrated. |
+| Node drain removes Pod and controller creates another Pod | New Pod on another node or old node | New `emptyDir` does not contain data from the drained Pod. |
+| Node permanently lost or filesystem corrupted | No reliable volume environment remains | No recovery guarantee for `emptyDir`; assume data may be lost. |
+| Node reboot/kubelet restart, Pod may recover on same node | Depends on Pod state, node, medium, and recovery mechanics | **Do not design relying on files surviving reboot**; especially `medium: Memory` is not durable. |
+| StatefulSet recreates Pod with same name `db-0` | New Pod, new UID | New `emptyDir` is still empty; StatefulSet name stability **does not make ephemeral volumes persistent**. |
+| A sidecar container restarts | Pod retains same UID | Other containers can continue using shared files while volume exists. |
 
-**Không nhầm “còn khi container restart” với “còn sau khi Pod restart”.** Kubernetes không có thao tác khởi động lại nguyên Pod theo nghĩa tái dùng tất cả volume tạm của Pod cũ; nhiều công cụ “restart Pod” thực tế **xóa Pod để controller tạo Pod mới**.
+**Do not confuse "survives container restart" with "survives Pod restart."** Kubernetes has no "restart whole Pod" operation in the sense of reusing all temporary volumes of the old Pod; many tools that "restart a Pod" actually **delete the Pod so the controller creates a new Pod**.
 
-### 2.4. Xóa file khác với xóa Pod
+### 2.4. Deleting Files vs. Deleting the Pod
 
-Ứng dụng hoặc container khác trong cùng Pod **có thể tự xóa hoặc ghi đè file** trong `emptyDir` bất kỳ lúc nào nếu có quyền filesystem. `emptyDir` không tự chống xóa nhầm, không lưu version, không phân biệt “file của writer” với “file của reader”.
+The application or another container in the same Pod **can delete or overwrite files** in `emptyDir` at any time if filesystem permissions allow. `emptyDir` does not prevent accidental deletion, store versions, or distinguish "writer's files" from "reader's files."
 
-Nếu nhiều container ghi cùng file, phải dùng giao thức đồng bộ phù hợp:
+If multiple containers write to the same file, use an appropriate synchronization protocol:
 
-- Ghi ra file tạm rồi đổi tên atomically trên cùng filesystem khi cần công bố artifact hoàn chỉnh.
-- Tránh reader đọc file đang viết dở.
-- Đặt quyền file/dir và `readOnly: true` cho container chỉ cần đọc.
-- Thiết kế xóa cache/checkpoint theo TTL hoặc dung lượng, không coi folder sẽ tự dọn khi container restart.
+- Write to a temporary file and atomically rename on the same filesystem when publishing a complete artifact.
+- Prevent readers from reading partially written files.
+- Set file/directory permissions and `readOnly: true` for read-only consumers.
+- Design cache/checkpoint cleanup by TTL or capacity rather than assuming the directory clears on container restart.
 
-## 3. Dùng `emptyDir` để chia sẻ file giữa các container
+## 3. Using `emptyDir` to Share Files Between Containers
 
-### 3.1. Volume thuộc Pod, mount thuộc container
+### 3.1. The Volume Belongs to the Pod, the Mount Belongs to the Container
 
-Một cấu hình chia sẻ đúng có hai phần:
+A proper sharing configuration has two parts:
 
-1. `spec.volumes[].name` khai báo **một** volume `emptyDir` trong Pod.
-2. `volumeMounts[].name` của từng container tham chiếu đúng tên volume đó và xác định đường dẫn trong container.
+1. `spec.volumes[].name` declares **one** `emptyDir` volume in the Pod.
+2. Each container's `volumeMounts[].name` references that exact volume name and specifies the path inside the container.
 
 ~~~yaml
 spec:
@@ -201,43 +201,43 @@ spec:
           readOnly: true
 ~~~
 
-Init container ghi `/out/seed.txt`, container `reader` đọc cùng file tại `/app/data/seed.txt`. **Tên volume giống nhau** mới là liên kết dữ liệu, chứ không bắt buộc `mountPath` giống nhau.
+The init container writes `/out/seed.txt`, and the `reader` container reads the same file at `/app/data/seed.txt`. **Matching volume names** create the data link; matching `mountPath` values are not required.
 
-`readOnly: true` ở mount của reader chỉ giới hạn thao tác ghi **qua mount đó**; writer hoặc container khác được quyền ghi volume vẫn có thể cập nhật/xóa file. Không suy ra volume đã trở thành immutable.
+`readOnly: true` on `reader`'s mount only restricts writes **through that mount**; a writer or another container permitted to write to the volume can still update or delete files. Do not infer that the volume has become immutable.
 
-### 3.2. Init container nạp nội dung và ứng dụng phục vụ
+### 3.2. Init Container Populates Content and Application Serves It
 
-Một use case điển hình: init container tạo một số file tĩnh trước khi app khởi động:
+A classic use case: an init container generates static files before the app starts:
 
 ~~~mermaid
 flowchart LR
-    Init["init: generate-content<br/>chạy đến hoàn tất"]
+    Init["init: generate-content<br/>runs to completion"]
     V[("emptyDir content")]
-    App["app: webserver<br/>chỉ đọc content"]
-    Init -->|"ghi index.html"| V -->|"mount readOnly"| App
+    App["app: webserver<br/>reads content only"]
+    Init -->|"writes index.html"| V -->|"mounts readOnly"| App
 ~~~
 
-**Được:** dữ liệu có thể sinh lại một cách an toàn và mọi Pod replica tự có nội dung riêng.
+**Good:** data can be safely regenerated and each Pod replica gets its own content.
 
-**Không được:** dùng init container download một artifact không thể lấy lại, rồi nghĩ rằng `emptyDir` giữ được bản gốc khi Pod bị thay. Khi workload scale nhiều replicas, mỗi Pod có `emptyDir` của **riêng mình**, không có một shared volume ở mức Deployment.
+**Bad:** using an init container to download an unrecoverable artifact and thinking `emptyDir` preserves the original when the Pod is replaced. When a workload scales to multiple replicas, each Pod has its **own** `emptyDir`, not a Deployment-wide shared volume.
 
-### 3.3. Sidecar đọc file chia sẻ
+### 3.3. Sidecar Reading Shared Files
 
-Ví dụ app ghi kết quả một bước chuyển đổi, sidecar phát hiện file hoàn tất và gửi đến object storage. Thiết kế nên có:
+For example, the app writes transformation step results, and a sidecar detects completed files and uploads them to object storage. The design should include:
 
-- Tên file tạm và tên file hoàn tất khác nhau để tránh đọc dữ liệu chưa xong.
-- Cơ chế **acknowledgement/idempotency** để tránh upload trùng sau restart.
-- Monitoring queue depth và dung lượng còn trống của `emptyDir`.
-- Xử lý Pod termination: nếu file chưa upload đã bị xóa theo Pod, dữ liệu sẽ mất.
-- Không tự giữ file “bằng mọi giá” tại node; dữ liệu cần lưu lâu phải được chuyển sang hệ thống bền vững trước khi Pod bị loại.
+- Distinct temporary and completed filenames to avoid reading incomplete data.
+- An **acknowledgement/idempotency** mechanism to avoid duplicate uploads after restarts.
+- Monitoring for queue depth and remaining `emptyDir` capacity.
+- Pod termination handling: if an un-uploaded file is deleted with the Pod, data is lost.
+- Not attempting to hold files "at all costs" on the node; data requiring long-term retention must be moved to a durable system before the Pod is removed.
 
-Đây là mẫu **scratch/buffer**, không phải message queue bền vững. Nếu mất dữ liệu là không chấp nhận được, dùng queue/PVC/object store có hợp đồng độ bền thích hợp.
+This is a **scratch/buffer** pattern, not a durable message queue. If data loss is unacceptable, use a queue/PVC/object store with appropriate durability guarantees.
 
-### 3.4. Quyền truy cập, user ID và group ID
+### 3.4. Permissions, User ID, and Group ID
 
-Mặc dù cùng volume, container có thể chạy bằng UID/GID khác nhau. Nếu init container tạo file `0600` với UID A, container chạy UID B có thể bị `Permission denied`.
+Even on the same volume, containers can run with different UIDs/GIDs. If an init container creates a `0600` file owned by UID A, a container running as UID B may hit `Permission denied`.
 
-Một cách tiếp cận:
+One approach:
 
 ~~~yaml
 spec:
@@ -251,13 +251,13 @@ spec:
         sizeLimit: 128Mi
 ~~~
 
-Pod-level `runAsUser`/`runAsGroup` giúp đồng nhất identity cho các container chưa override; `fsGroup` có thể giúp điều chỉnh nhóm truy cập volume theo cơ chế Kubernetes/volume tương ứng. Phải kiểm tra quyền thực tế trên image, runtime và filesystem.
+Pod-level `runAsUser`/`runAsGroup` standardizes identity for containers that do not override it; `fsGroup` can help adjust volume group access per Kubernetes/volume mechanics. Always verify actual permissions on your image, runtime, and filesystem.
 
-Nếu hai container cần mức tin cậy khác nhau, đừng chỉ dựa vào “đều ở cùng Pod thì chắc chắn an toàn”: các container cùng Pod có thể thấy dữ liệu được mount chung. Chỉ mount file/container cần thiết, dùng `readOnly` cho consumer và tránh đưa bí mật không cần thiết vào volume.
+If two containers require different trust levels, do not rely on "they are in the same Pod so it must be safe": containers in the same Pod can see jointly mounted data. Only mount necessary files/containers, set `readOnly` for consumers, and avoid placing unnecessary secrets into the volume.
 
-### 3.5. Volume không tự đi qua Service/Pod khác
+### 3.5. Volumes Do Not Cross Services or Other Pods
 
-Các Pod `worker-a` và `worker-b` có thể cùng khai báo:
+Pods `worker-a` and `worker-b` can both declare:
 
 ~~~yaml
 volumes:
@@ -265,17 +265,17 @@ volumes:
     emptyDir: {}
 ~~~
 
-Nhưng chúng sở hữu **hai `emptyDir` khác nhau**. Không thể tạo Service selector để nhiều Pod tự chia sẻ folder local; Service giải quyết **kết nối mạng**, không phải file sharing. Nếu cần nhiều Pod ghi/đọc chung:
+Yet they own **two distinct `emptyDir` volumes**. You cannot create a Service selector so multiple Pods share a local folder; a Service handles **network connectivity**, not file sharing. If multiple Pods need shared read/write access:
 
-- Dùng persistent storage có access mode và semantics phù hợp, chẳng hạn PVC hỗ trợ RWX khi yêu cầu.
-- Hoặc sử dụng object storage/database/queue theo ứng dụng.
-- Không mặc định dùng `hostPath` để thay chia sẻ; `hostPath` tạo rủi ro an ninh và phụ thuộc node.
+- Use persistent storage with appropriate access modes and semantics, such as a PVC supporting RWX when required.
+- Or use object storage, a database, or a queue suited to the application.
+- Do not default to `hostPath` as a sharing workaround; `hostPath` introduces security risks and node dependency.
 
-## 4. Lựa chọn nơi lưu: node filesystem hay `medium: Memory`
+## 4. Choosing Storage Medium: Node Filesystem vs. `medium: Memory`
 
-### 4.1. Mặc định `emptyDir: {}` dùng nền lưu trữ của node
+### 4.1. Default `emptyDir: {}` Uses Node Backing Storage
 
-Khi không đặt `medium`, Kubernetes sử dụng nơi lưu trữ hỗ trợ `emptyDir` theo thiết lập trên node. Thường là filesystem liên quan tới kubelet/node local ephemeral storage; phần cứng phía dưới có thể là disk, SSD hoặc hạ tầng storage khác tùy môi trường.
+When `medium` is omitted, Kubernetes uses the backing storage configured on the node for `emptyDir`. Typically this is a filesystem tied to kubelet/node local ephemeral storage; underlying hardware may be disk, SSD, or another storage infrastructure depending on the environment.
 
 ~~~yaml
 volumes:
@@ -284,9 +284,9 @@ volumes:
       sizeLimit: 256Mi
 ~~~
 
-**Không** dự đoán có tốc độ SSD hoặc độ bền từ trường `emptyDir`. Nếu node filesystem đầy, volume có thể không ghi được dù `sizeLimit` khai báo chưa đạt; hệ thống còn chứa logs, image layers và các Pod khác.
+**Do not** assume SSD speeds or durability from the `emptyDir` field. If the node filesystem fills up, writes to the volume can fail even before the declared `sizeLimit` is reached; the system also holds logs, image layers, and other Pods.
 
-### 4.2. `medium: Memory` là tmpfs
+### 4.2. `medium: Memory` Is tmpfs
 
 ~~~yaml
 volumes:
@@ -296,61 +296,61 @@ volumes:
       sizeLimit: 64Mi
 ~~~
 
-Với node Linux và cơ chế được Kubernetes hỗ trợ, `medium: Memory` mount **tmpfs** (RAM-backed filesystem). Nó hữu ích cho dữ liệu trung gian nhỏ cần truy cập nhanh, nhưng có các trade-off:
+On Linux nodes and Kubernetes-supported setups, `medium: Memory` mounts **tmpfs** (a RAM-backed filesystem). It is useful for small intermediate data needing fast access, with trade-offs:
 
-- **RAM là tài nguyên có giới hạn**, và file tồn tại trong tmpfs tiếp tục chiếm memory cho tới khi bị xóa/thu hồi phù hợp hoặc volume được tháo.
-- Dữ liệu tmpfs được tính trong **memory usage/cgroup** của container ghi, thay vì tính như local `ephemeral-storage` kiểu disk.
-- Container có thể bị OOM do dữ liệu ghi trong tmpfs cộng với heap/stack/working set.
-- `sizeLimit` giúp đặt giới hạn dung lượng tmpfs, nhưng **không thay memory request/limit** cho container và không biến dữ liệu thành persistent.
-- Memory-backed volume không phải cách chống mất dữ liệu qua Pod deletion/node loss; node reboot có thể làm mất dữ liệu.
+- **RAM is a finite resource**, and files in tmpfs continue occupying memory until properly deleted/reclaimed or the volume is unmounted.
+- Tmpfs data is charged to the **memory usage/cgroup** of the writing container, rather than counted as disk-like local `ephemeral-storage`.
+- A container can be OOMKilled due to tmpfs writes combined with heap, stack, and working set.
+- `sizeLimit` caps tmpfs capacity, yet **does not replace container memory requests/limits** and does not make data persistent.
+- Memory-backed volumes do not protect against data loss on Pod deletion/node loss; a node reboot can wipe the data.
 
-Ví dụ, container có memory limit `128Mi` và application memory cần `100Mi`; ghi thêm `50Mi` file vào memory-backed `emptyDir` có thể dẫn đến memory pressure/OOM trước khi đạt `sizeLimit: 64Mi`. Con số chỉ minh họa, vì còn overhead và cách memory được hạch toán.
+For example, a container has a `128Mi` memory limit and application memory requires `100Mi`; writing another `50Mi` file into a memory-backed `emptyDir` can trigger memory pressure/OOM before hitting `sizeLimit: 64Mi`. Numbers are illustrative, as overhead and memory accounting also apply.
 
-### 4.3. Bảng so sánh hai medium
+### 4.3. Comparison Table of the Two Media
 
-| Tiêu chí | `emptyDir: {}` / mặc định | `emptyDir.medium: Memory` |
+| Criterion | `emptyDir: {}` / default | `emptyDir.medium: Memory` |
 |---|---|---|
-| Nơi lưu | Nền filesystem của node, thường disk/SSD | tmpfs/RAM-backed |
-| Dữ liệu qua container restart trong cùng Pod | Thường còn | Thường còn nếu Pod/volume vẫn tồn tại |
-| Dữ liệu qua Pod replacement | **Không** | **Không** |
-| Accounting chính | Local `ephemeral-storage` khi kubelet đo được theo layout hỗ trợ | **Memory**, không tính như disk `ephemeral-storage` |
-| Giới hạn riêng | `emptyDir.sizeLimit`, kết hợp node filesystem và eviction policy | `emptyDir.sizeLimit` và memory cgroup/limits |
-| Rủi ro khi quá dung lượng | ENOSPC, disk pressure, Pod eviction | ENOSPC của tmpfs, memory pressure, OOM |
-| Phù hợp | File tạm, cache lớn hơn RAM, giải nén, build artifact | Scratch nhỏ, dữ liệu rất nhanh, có dung lượng dự tính rõ |
-| Thay thế PVC? | **Không** | **Không** |
+| Storage location | Node backing filesystem, typically disk/SSD | tmpfs/RAM-backed |
+| Data across container restart in same Pod | Usually preserved | Usually preserved while Pod/volume exist |
+| Data across Pod replacement | **No** | **No** |
+| Primary accounting | Local `ephemeral-storage` when measurable by kubelet on supported layouts | **Memory**, not counted as disk `ephemeral-storage` |
+| Specific limits | `emptyDir.sizeLimit`, combined with node filesystem and eviction policy | `emptyDir.sizeLimit` and memory cgroup/limits |
+| Risk when over capacity | ENOSPC, disk pressure, Pod eviction | tmpfs ENOSPC, memory pressure, OOM |
+| Suitable for | Temporary files, caches larger than RAM, extraction, build artifacts | Small scratch, very fast data, well-bounded size |
+| Replaces PVC? | **No** | **No** |
 
-**Cảnh báo:** khác biệt về hiệu năng và quota tùy node OS, filesystem, CNI/runtime và cơ chế kubelet đo tài nguyên. Không lấy một kết quả lab trên kind/minikube làm SLA production.
+**Warning:** performance and quota behavior vary by node OS, filesystem, CNI/runtime, and kubelet resource measurement. Do not treat a kind/minikube lab result as a production SLA.
 
-### 4.4. Quy tắc tránh dùng nhầm `sizeLimit`
+### 4.4. Rules to Avoid Misusing `sizeLimit`
 
-`sizeLimit` mô tả **dung lượng mong muốn tối đa cho một volume** theo cơ chế emptyDir; không nên nhầm với:
+`sizeLimit` describes the **desired maximum size for a single volume** under `emptyDir` mechanics; do not confuse it with:
 
-- `resources.requests.ephemeral-storage`: mức dùng local ephemeral storage để **scheduler** dự trù capacity.
-- `resources.limits.ephemeral-storage`: giới hạn sử dụng local ephemeral storage xét với writable layer, logs và disk-backed `emptyDir` theo cơ chế kubelet.
-- `resources.limits.memory`: giới hạn memory của container, liên quan cả file trong tmpfs.
-- PVC `resources.requests.storage`: dung lượng của persistent volume claim, **không có** trong `emptyDir`.
+- `resources.requests.ephemeral-storage`: local ephemeral storage usage for the **scheduler** to plan capacity.
+- `resources.limits.ephemeral-storage`: local ephemeral storage usage limit evaluated across writable layers, logs, and disk-backed `emptyDir` per kubelet mechanics.
+- `resources.limits.memory`: container memory limit, which also relates to files in tmpfs.
+- PVC `resources.requests.storage`: persistent volume claim capacity, **which does not exist** on `emptyDir`.
 
-Với disk-backed `emptyDir`, `sizeLimit` không phải một lớp phân vùng filesystem độc lập đảm bảo không chịu ảnh hưởng từ workload khác. Các cơ chế giám sát/eviction còn tùy layout node và việc kubelet có đo được local ephemeral storage hay không.
+For disk-backed `emptyDir`, `sizeLimit` is not an isolated filesystem partition guaranteeing immunity from other workloads. Monitoring and eviction enforcement also depend on node layout and whether the kubelet can measure local ephemeral storage.
 
-## 5. Requests, limits, quota và node-pressure eviction
+## 5. Requests, Limits, Quotas, and Node-Pressure Eviction
 
-### 5.1. Local ephemeral storage bao gồm nhiều thứ hơn `emptyDir`
+### 5.1. Local Ephemeral Storage Includes More Than `emptyDir`
 
-Trên node, Kubernetes quản lý nhiều dạng dữ liệu không bền vững:
+On a node, Kubernetes manages multiple forms of non-durable data:
 
 1. Disk-backed `emptyDir` volumes.
-2. **Writable layer** của container (ví dụ file viết trực tiếp bên ngoài các volume).
-3. Container logs được kubelet/runtime lưu trên node.
-4. Container images và các dữ liệu hạ tầng liên quan, có thể nằm trên filesystem riêng theo node layout.
+2. Container **writable layers** (e.g., files written directly outside volumes).
+3. Container logs stored on the node by the kubelet/runtime.
+4. Container images and related infrastructure data, which may reside on separate filesystems depending on node layout.
 
-Scheduler và kubelet có những vai trò khác nhau:
+The scheduler and kubelet play different roles:
 
-- Scheduler chủ yếu dùng **`requests.ephemeral-storage`** cùng CPU/memory và các ràng buộc khác để đặt Pod lên node.
-- Kubelet có thể đo local ephemeral storage của container/Pod theo **những layout filesystem được hỗ trợ** rồi dùng limits/eviction signals.
-- Node có thể gặp **`DiskPressure`** dù từng Pod chưa vượt limit riêng, vì phần còn trống còn bị ảnh hưởng bởi hệ thống, image cache, logs và các workload khác.
-- Nếu node dùng layout mà kubelet **không đo local ephemeral storage đúng cách**, giới hạn có thể không được thực thi như bạn kỳ vọng.
+- The scheduler primarily uses **`requests.ephemeral-storage`** alongside CPU/memory and other constraints to place Pods on nodes.
+- The kubelet can measure container/Pod local ephemeral storage on **supported filesystem layouts** and enforce limits/eviction signals.
+- A node can hit **`DiskPressure`** even if no single Pod exceeded its own limit, because free space is also consumed by the OS, image cache, logs, and other workloads.
+- If a node uses a layout where the kubelet **cannot properly measure local ephemeral storage**, limits may not be enforced as expected.
 
-### 5.2. Ví dụ Pod có disk `emptyDir` với resource budget
+### 5.2. Example Pod with Disk `emptyDir` and Resource Budget
 
 ~~~yaml
 apiVersion: v1
@@ -382,32 +382,32 @@ spec:
         sizeLimit: 200Mi
 ~~~
 
-**Ý nghĩa:** một volume tạm có `sizeLimit: 200Mi`, đồng thời scheduler xem `100Mi` là nhu cầu local ephemeral storage của container và kubelet có thêm một giới hạn `300Mi` cho tài nguyên này. Giới hạn tổng dùng cho Pod tính theo semantics requests/limits và container/Pod đang chạy; không phải một điều khoản “chắc chắn có 200Mi disk dành riêng”.
+**Meaning:** an ephemeral volume has `sizeLimit: 200Mi`, while the scheduler sees `100Mi` as the container's local ephemeral storage demand and the kubelet has a `300Mi` limit for this resource. Total Pod usage is evaluated per requests/limits semantics across running containers/Pods; it is not a clause "guaranteeing 200Mi of dedicated disk."
 
-Tình huống có thể xảy ra:
+Possible scenarios:
 
-- App ghi 100Mi vào `/work` nhưng logs và writable layer thêm 220Mi: tổng disk-related usage có thể vượt giới hạn local ephemeral storage, dù volume riêng chưa đạt 200Mi.
-- Node gần đầy vì images/logs của workload khác: `/work` có thể báo `No space left on device` trước khi dùng hết `sizeLimit`.
-- Kubelet nhận thấy Pod vượt giới hạn và đánh dấu eviction: Pod bị loại, volume tạm mất dữ liệu.
-- Kubelet không hạch toán đúng filesystem theo layout đặc biệt: enforcement có thể khác mong đợi; cần xem tài liệu và metrics node thật.
+- The app writes 100Mi to `/work`, while logs and writable layer add 220Mi: total disk-related usage can exceed the local ephemeral storage limit even though the volume itself has not reached 200Mi.
+- The node is nearly full due to images/logs from other workloads: `/work` can report `No space left on device` before consuming all of `sizeLimit`.
+- Kubelet detects the Pod exceeded its limit and marks it for eviction: the Pod is removed, and the temporary volume loses its data.
+- Kubelet cannot accurately account for filesystems under a special layout: enforcement may differ from expectations; consult documentation and real node metrics.
 
-### 5.3. Không nhầm disk-backed `emptyDir` với tmpfs khi tính budget
+### 5.3. Do Not Confuse Disk-Backed `emptyDir` with tmpfs When Budgeting
 
-| Điều kiện | Hệ quả cho budgeting |
+| Condition | Budgeting consequence |
 |---|---|
-| `emptyDir: {}` trên node filesystem | Cần `ephemeral-storage` requests/limits phù hợp, `sizeLimit` và giám sát node disk. |
-| `emptyDir.medium: Memory` | File tmpfs tính vào **memory usage**, cần memory requests/limits; không nên chỉ tăng `ephemeral-storage` rồi mong hạn chế RAM. |
-| Pod có nhiều containers cùng ghi volume | Tổng dung lượng volume tăng dù file do container khác tạo; resource accounting có cơ chế tính theo Pod/container. |
-| Pod bị evict do local disk | `emptyDir` mất theo Pod; container có restartPolicy Always cũng không giữ được volume cũ khi Pod đã bị loại. |
-| Pod bị OOM do tmpfs | Process/container có thể bị kill; nếu Pod vẫn còn thì mount có thể còn, nhưng hệ thống đang dưới memory pressure và không bảo đảm tính nhất quán của file đang ghi. |
+| `emptyDir: {}` on node filesystem | Needs appropriate `ephemeral-storage` requests/limits, `sizeLimit`, and node disk monitoring. |
+| `emptyDir.medium: Memory` | Tmpfs files count toward **memory usage**, needing memory requests/limits; do not simply increase `ephemeral-storage` hoping to constrain RAM. |
+| Pod has multiple containers writing to the volume | Total volume usage grows even when files are created by another container; resource accounting tracks at Pod/container scope. |
+| Pod evicted due to local disk | `emptyDir` is lost with the Pod; even `restartPolicy: Always` cannot preserve the old volume once the Pod is removed. |
+| Pod OOMed due to tmpfs | Process/container can be killed; if the Pod remains, the mount may remain, yet the system is under memory pressure and partially written files are not guaranteed consistent. |
 
-**Không đặt memory-backed `emptyDir` không giới hạn** cho cache có thể tăng theo request volume. Nếu thiếu memory limit và `sizeLimit`, file trong tmpfs có thể tiêu tốn rất nhiều RAM của node và gây OOM/DoS cho workload khác.
+**Do not leave memory-backed `emptyDir` unbounded** for caches that grow with request volume. Without memory limits and `sizeLimit`, files in tmpfs can consume large amounts of node RAM and cause OOM/DoS for other workloads.
 
-### 5.4. `ResourceQuota` và `LimitRange`
+### 5.4. `ResourceQuota` and `LimitRange`
 
-Namespace có thể có `ResourceQuota` cho local ephemeral storage. Chính sách quota đối với `ephemeral-storage` có thể yêu cầu container khai báo resource limits thích hợp; không mặc định quota hoạt động hữu hiệu nếu workload bỏ trống giới hạn cần có.
+A namespace can have a `ResourceQuota` for local ephemeral storage. Quota policies for `ephemeral-storage` may require containers to declare appropriate resource limits; do not assume quotas work effectively if workloads omit required limits.
 
-Các lệnh chỉ đọc:
+Read-only commands:
 
 ~~~bash
 kubectl -n ephemeral-lab get resourcequota
@@ -416,41 +416,41 @@ kubectl -n ephemeral-lab describe resourcequota
 kubectl -n ephemeral-lab describe limitrange
 ~~~
 
-`LimitRange` có thể đặt default/min/max requests/limits theo cấu hình, nhưng không phải mọi cluster có cùng policy hoặc có admission rule cho `emptyDir.sizeLimit`. Một số tổ chức dùng ValidatingAdmissionPolicy/Gatekeeper/Kyverno để bắt buộc giới hạn cho volume; đây là **thành phần/cơ chế quản trị được cấu hình**, không phải hành vi mặc định của mọi namespace.
+`LimitRange` can set default/min/max requests/limits as configured, though not every cluster has the same policies or admission rules for `emptyDir.sizeLimit`. Some organizations use ValidatingAdmissionPolicy/Gatekeeper/Kyverno to mandate volume limits; this is a **configured governance component/mechanism**, not default behavior in every namespace.
 
-**Đừng tự xóa quota/LimitRange để lab chạy được**. Nếu namespace hạn chế Pod thiếu storage requests/limits, hãy bổ sung giá trị phù hợp trong manifest theo quy định hoặc dùng namespace thử nghiệm được phép.
+**Do not delete quotas or LimitRanges just to make a lab run.** If a namespace restricts Pods lacking storage requests/limits, add compliant values in your manifest or use an authorized test namespace.
 
-### 5.5. Các loại node pressure cần phân biệt
+### 5.5. Node Pressure Types to Distinguish
 
-| Dấu hiệu | Bối cảnh | Cách đọc đúng |
+| Symptom | Context | Proper interpretation |
 |---|---|---|
-| Node condition `DiskPressure=True` | Filesystem của node thiếu không gian theo eviction thresholds | Có thể là images/logs/writable layers/emptyDir; không chỉ do Pod hiện đang debug. |
-| Pod reason `Evicted` với thông tin ephemeral-storage | Kubelet loại Pod do áp lực hoặc vượt limit | Pod mới sẽ có `emptyDir` mới; dữ liệu cũ không được bảo toàn. |
-| Container `OOMKilled` | Memory usage/limit hoặc cơ chế OOM kernel | Với tmpfs, file đóng góp memory; không phải lỗi disk storage thông thường. |
-| Container log `No space left on device` | Filesystem/volume không còn dung lượng cho thao tác ghi | Có thể do tmpfs `sizeLimit` hoặc disk/node filesystem; xem mount type. |
-| Pod `Pending`, `FailedScheduling` vì `Insufficient ephemeral-storage` | Scheduler thấy requests vượt khả năng node | Không có nghĩa emptyDir đã được tạo rồi đầy; Pod chưa được đặt. |
-| `CrashLoopBackOff` sau khi app không ghi được file | Ứng dụng thoát liên tục vì permission/ENOSPC | Xem `lastState`, log và Pod Events, không mặc định volume bị mất. |
+| Node condition `DiskPressure=True` | Node filesystem lacks space per eviction thresholds | Could be images/logs/writable layers/emptyDir; not solely the Pod currently being debugged. |
+| Pod reason `Evicted` mentioning ephemeral-storage | Kubelet removed Pod due to pressure or limit exceedance | A new Pod will get a new `emptyDir`; old data is not preserved. |
+| Container `OOMKilled` | Memory usage/limit or kernel OOM killer | With tmpfs, files contribute to memory; not a regular disk storage error. |
+| Container log `No space left on device` | Filesystem/volume has no space left for writes | Could be tmpfs `sizeLimit` or disk/node filesystem; check mount type. |
+| Pod `Pending`, `FailedScheduling` due to `Insufficient ephemeral-storage` | Scheduler sees requests exceed node capacity | Does not mean `emptyDir` was created and filled; Pod has not been placed yet. |
+| `CrashLoopBackOff` after app fails to write file | App repeatedly exits due to permissions/ENOSPC | Check `lastState`, logs, and Pod Events; do not assume the volume disappeared. |
 
-### 5.6. QoS class không bảo đảm độ bền của volume
+### 5.6. QoS Class Does Not Guarantee Volume Durability
 
-Pod `Guaranteed` theo CPU/memory requests/limits vẫn có thể bị **evict do DiskPressure**, bị xóa khi rollout, hoặc mất node. QoS/PriorityClass/PDB có thể ảnh hưởng một số quyết định vận hành, **không thay đổi lifecycle của `emptyDir`**.
+A `Guaranteed` Pod by CPU/memory requests/limits can still be **evicted due to DiskPressure**, deleted during a rollout, or lost with a node. QoS/PriorityClass/PDB can influence certain operational decisions, yet **they do not change the lifecycle of `emptyDir`**.
 
-Ví dụ một Pod Guaranteed chứa database data trên `emptyDir` không trở thành an toàn hơn về **tính bền vững** chỉ vì có CPU/memory request=limit hoặc priority cao.
+For example, a Guaranteed Pod holding database data on `emptyDir` does not gain **durability** simply because CPU/memory requests equal limits or it has high priority.
 
-## 6. Bảo mật và quản lý file chia sẻ an toàn
+## 6. Security and Safe Management of Shared Files
 
-### 6.1. `emptyDir` không phải Secret
+### 6.1. `emptyDir` Is Not a Secret
 
-`emptyDir` chỉ là khu vực lưu file; Kubernetes không áp đặt ý nghĩa “dữ liệu nhạy cảm” hay tự biến những file đó thành Secret. Nếu ghi token/password vào disk-backed `emptyDir`:
+`emptyDir` is merely a file storage area; Kubernetes attaches no "sensitive data" semantics and does not turn those files into Secrets. If you write tokens or passwords into a disk-backed `emptyDir`:
 
-- Dữ liệu có thể xuất hiện trong filesystem node và các công cụ backup/forensics/node diagnostics tùy nền tảng.
-- Container có volume mount và quyền filesystem phù hợp có thể đọc được.
-- Quyền truy cập node/kubelet với đặc quyền có thể mở rộng phạm vi nhìn thấy dữ liệu.
-- Việc xóa Pod/volume **không phải cam kết cryptographic secure erase**, nên không dùng như biện pháp thu hồi bí mật.
+- Data can appear on the node filesystem and in platform backup/forensics/node diagnostics tools depending on the platform.
+- Any container with the volume mount and matching filesystem permissions can read it.
+- Privileged node/kubelet access can widen visibility into the data.
+- Pod/volume deletion **is not a guarantee of cryptographic secure erase**, so do not rely on it for secret revocation.
 
-Khi cần secret, ưu tiên Kubernetes Secret, projected volume hoặc cơ chế secret manager/workload identity được tổ chức phê duyệt. Nếu ứng dụng bắt buộc tạo file trung gian nhạy cảm, hạn chế dữ liệu, quyền truy cập, thời gian lưu và đánh giá `medium: Memory` cùng các yêu cầu bảo mật node/memory. **Tmpfs cũng không mặc nhiên mã hóa hoặc bảo đảm không bị đọc qua các đường tấn công có quyền cao**.
+When secrets are required, prefer Kubernetes Secrets, projected volumes, or an organization-approved secret manager/workload identity mechanism. If an application must create sensitive intermediate files, minimize data, restrict permissions and retention, and evaluate `medium: Memory` alongside node/memory security requirements. **Tmpfs is also not encrypted by default nor immune to reads via high-privilege attack paths.**
 
-### 6.2. Kiểm soát mount per-container
+### 6.2. Per-Container Mount Control
 
 ~~~yaml
 volumeMounts:
@@ -459,117 +459,117 @@ volumeMounts:
     readOnly: true
 ~~~
 
-Đối với container chỉ cần đọc output, đặt `readOnly: true` để hạn chế việc vô tình sửa/xóa qua mount đó. Nhưng writer được phép ghi **cùng volume** vẫn có thể thay đổi dữ liệu. Cần thêm kiểm soát:
+For containers that only need to read output, set `readOnly: true` to reduce the risk of accidental modification or deletion through that mount. However, a writer allowed to write to the **same volume** can still modify data. Add further controls:
 
-- Chạy container dưới UID/GID không có đặc quyền khi image hỗ trợ.
-- Áp dụng `fsGroup`/file mode phù hợp, kiểm thử trên cluster thật.
-- Bật `readOnlyRootFilesystem` nếu ứng dụng tương thích, cấp riêng `emptyDir` chỉ cho những path cần viết.
-- Tránh mount cùng `emptyDir` vào tất cả container chỉ vì tiện.
-- Không gắn `hostPath`, privileged container hoặc node filesystem để “chữa permission” khi chưa hiểu nguyên nhân.
+- Run containers under unprivileged UID/GID when supported by the image.
+- Apply appropriate `fsGroup`/file modes and verify on a real cluster.
+- Enable `readOnlyRootFilesystem` if compatible with the app, provisioning separate `emptyDir` mounts only for paths requiring writes.
+- Avoid mounting the same `emptyDir` into every container solely for convenience.
+- Do not attach `hostPath`, privileged containers, or the node filesystem to "fix permissions" before understanding the root cause.
 
-### 6.3. Shared filesystem không thay cơ chế đồng bộ
+### 6.3. A Shared Filesystem Does Not Replace Synchronization Mechanisms
 
-Hai container ghi/đọc file cùng lúc vẫn chịu rủi ro:
+Two containers reading/writing files concurrently still face risks:
 
-- Reader đọc file **chưa ghi xong** và nhận nội dung thiếu.
-- Hai writer ghi đè nhau, hoặc xóa file đang được xử lý.
-- Sau crash, file tồn tại nhưng **bị corrupt** hoặc chứa dữ liệu một phần.
-- Container đang giữ file descriptor cũ, trong khi writer thay file bằng rename.
-- Cache bị mất khi Pod được thay thế nhưng ứng dụng coi nó là dữ liệu nguồn.
+- Reader reads an **unfinished file** and gets partial contents.
+- Two writers overwrite each other or delete a file currently being processed.
+- After a crash, a file exists yet is **corrupted** or contains partial data.
+- A container holds an open old file descriptor while the writer replaces the file via rename.
+- Cache is lost on Pod replacement while the application treats it as source-of-truth data.
 
-Đối với pipeline file trung gian, nên thiết kế:
+For intermediate file pipelines, design:
 
 ~~~text
-writer ghi /shared/task-42.tmp
-writer fsync hoặc xác minh theo yêu cầu ứng dụng
-writer rename -> /shared/task-42.ready
-reader chỉ lấy file .ready
-reader xử lý idempotent rồi xác nhận đã upload/commit lên nơi bền vững
-cleanup xóa artifact tạm đã xử lý
+writer writes /shared/task-42.tmp
+writer fsyncs or verifies per application requirements
+writer renames -> /shared/task-42.ready
+reader only picks up .ready files
+reader processes idempotently then confirms upload/commit to durable storage
+cleanup removes processed temporary artifacts
 ~~~
 
-Đây là **ví dụ giao thức ứng dụng**, không phải khả năng giao dịch mà `emptyDir` tự cung cấp. Với consistency quan trọng, cần kiểm tra filesystem semantics và lỗi tiến trình thật.
+This is an **application-level protocol example**, not a transactional capability provided by `emptyDir` itself. Where consistency is critical, verify filesystem semantics and real process failures.
 
-### 6.4. Tách trách nhiệm logging và cache
+### 6.4. Separating Logging and Caching Responsibilities
 
-Tránh ghi log ứng dụng liên tục vào `emptyDir` mà không rotate/cleanup, vì log có thể làm đầy volume/node. Với phần lớn ứng dụng container, viết logs ra stdout/stderr để hệ thống thu thập theo quy trình vận hành, đồng thời cấu hình giới hạn/retention của runtime.
+Avoid writing application logs continuously to `emptyDir` without rotation/cleanup, as logs can fill up the volume/node. For most containerized applications, write logs to stdout/stderr for collection per operational procedures while configuring runtime limits and retention.
 
-Cache trong `emptyDir` phải:
+Caches in `emptyDir` should:
 
-- Có giới hạn dung lượng và chính sách eviction ở **tầng ứng dụng**.
-- Có thể dựng lại khi cache miss sau Pod replacement.
-- Không chứa dữ liệu độc nhất không thể tìm lại.
-- Không làm hỏng readiness/startup khi chưa warm cache.
-- Có metrics dung lượng, tốc độ tăng và số lỗi ghi file.
+- Have capacity caps and eviction policies at the **application layer**.
+- Be rebuildable on cache misses after Pod replacement.
+- Never contain unique, unrecoverable data.
+- Not break readiness/startup when the cache is cold.
+- Emit metrics for capacity, growth rate, and write errors.
 
-### 6.5. Liên hệ với Pod termination và graceful shutdown
+### 6.5. Relationship to Pod Termination and Graceful Shutdown
 
-Khi Pod được yêu cầu chấm dứt, kubelet thực hiện quá trình shutdown theo cấu hình và mức sẵn sàng của node. Ứng dụng có thể có `preStop` hook hoặc xử lý SIGTERM để hoàn tất công việc.
+When a Pod is requested to terminate, the kubelet performs shutdown according to configuration and node availability. Applications can use a `preStop` hook or handle SIGTERM to finish work.
 
-**Không nên dựa duy nhất vào hook khi cần bảo toàn dữ liệu**:
+**Do not rely solely on hooks when data must be preserved**:
 
-- Node chết hoặc bị cô lập có thể không cho Pod chạy hook.
-- Pod có thể bị buộc dừng khi quá termination grace period.
-- Dữ liệu chưa upload/commit vẫn có thể mất khi `emptyDir` bị dọn.
-- Nếu cần bảo đảm “không mất công việc”, chỉ xác nhận request thành công **sau khi** state đã được lưu bền vững ở hệ thống phù hợp.
+- A dead or isolated node may prevent the Pod from running hooks.
+- A Pod can be forcibly killed once the termination grace period expires.
+- Un-uploaded/uncommitted data can still be lost when `emptyDir` is cleaned up.
+- To guarantee "no lost work," only acknowledge a request as successful **after** state has been durably saved in an appropriate system.
 
-Graceful shutdown làm giảm rủi ro, không biến `emptyDir` thành persistent volume.
+Graceful shutdown reduces risk; it does not turn `emptyDir` into a persistent volume.
 
-## 7. Chọn loại volume theo vòng đời dữ liệu
+## 7. Choosing a Volume Type by Data Lifecycle
 
-### 7.1. So sánh nhanh các lựa chọn
+### 7.1. Quick Comparison of Options
 
-| Loại | Dữ liệu tồn tại theo | Khi nên chọn | Cảnh báo |
+| Type | Data persists for | When to choose | Warning |
 |---|---|---|---|
-| **`emptyDir`** | Vòng đời **một Pod trên node** | Scratch, cache có thể tái tạo, handoff giữa containers | Xóa/thay Pod là mất dữ liệu tạm. |
-| **`emptyDir.medium: Memory`** | Vòng đời Pod, backed bằng tmpfs | File tạm nhỏ cần tốc độ, có budget RAM | Tính vào memory; có thể gây OOM, không bền vững. |
-| **PVC/PV** | Vòng đời PersistentVolume và reclaim policy, không gắn cứng với UID Pod | Data directory, file người dùng, checkpoint cần khôi phục | Phụ thuộc StorageClass/CSI, access modes, topology, reclaim policy và backup. |
-| **ConfigMap volume** | Nội dung cấu hình từ ConfigMap API | Config không nhạy cảm, file cấu hình read-only | Không cho app ghi vào ConfigMap mount; không lưu password. |
-| **Secret/projected volume** | Nội dung từ Kubernetes API/token projection | Credentials, service account token, CA bundle | Cần RBAC, mã hóa, refresh và kiểm soát ai được mount; không phải workspace ghi file. |
-| **Generic ephemeral volume** (`ephemeral.volumeClaimTemplate`) | PVC được tạo tự động theo Pod, lifecycle gắn Pod | Scratch cần storage CSI/PVC semantics như size, topology | Có thể dùng storage backend bền vững nhưng PVC vẫn bị xóa theo Pod; không dùng như persistent database storage. |
-| **CSI ephemeral volume** (nếu CSI driver hỗ trợ) | Theo Pod và driver | Dữ liệu ngắn hạn do CSI cung cấp, có đặc tính driver | Không mặc định cluster nào cũng hỗ trợ; đọc driver security/lifecycle. |
-| **`hostPath`** | Một path cụ thể trên node, ngoài Pod | Chỉ cho tác vụ node-level đặc thù được phê duyệt | Phụ thuộc node, có rủi ro đặc quyền và dữ liệu không di động; không thay PVC. |
+| **`emptyDir`** | Lifecycle of **one Pod on a node** | Scratch, rebuildable cache, handoff between containers | Deleting/replacing Pod loses temporary data. |
+| **`emptyDir.medium: Memory`** | Pod lifecycle, backed by tmpfs | Small temporary files needing speed, with RAM budget | Counts toward memory; can cause OOM, not durable. |
+| **PVC/PV** | PersistentVolume lifecycle and reclaim policy, not tied to Pod UID | Data directories, user files, recoverable checkpoints | Depends on StorageClass/CSI, access modes, topology, reclaim policy, and backups. |
+| **ConfigMap volume** | Configuration contents from ConfigMap API | Non-sensitive config, read-only configuration files | Do not let apps write into ConfigMap mounts; do not store passwords. |
+| **Secret/projected volume** | Contents from Kubernetes API/token projection | Credentials, service account tokens, CA bundles | Requires RBAC, encryption, refresh, and mount access control; not a writable workspace. |
+| **Generic ephemeral volume** (`ephemeral.volumeClaimTemplate`) | Auto-created PVC per Pod, lifecycle tied to Pod | Scratch requiring CSI/PVC semantics like size, topology | May use durable storage backend yet PVC is still deleted with Pod; do not use for persistent database storage. |
+| **CSI ephemeral volume** (if supported by CSI driver) | Per Pod and driver | Short-lived data provided by CSI with driver-specific features | Not supported by default on every cluster; check driver security/lifecycle. |
+| **`hostPath`** | A specific path on the node, outside the Pod | Only for approved node-level platform tasks | Node-dependent, privilege risks, non-portable data; does not replace PVC. |
 
-### 7.2. Khi nào cần PVC thay vì `emptyDir`?
+### 7.2. When Do You Need a PVC Instead of `emptyDir`?
 
-Chọn PVC hoặc một hệ thống lưu dữ liệu bền vững khi:
+Choose a PVC or durable data storage system when:
 
-- File upload phải còn sau rollout.
-- Database hoặc queue phải phục hồi qua Pod restart/replacement/node failure.
-- Checkpoint của batch job cần tiếp tục sau khi Pod bị evict hoặc Job controller tạo Pod mới.
-- Nhiều replicas/Pod cần đọc/ghi chung dữ liệu theo semantics truy cập được hỗ trợ.
-- Có RPO/RTO, backup, restore hoặc yêu cầu audit dữ liệu.
+- Uploaded files must survive rollouts.
+- A database or queue must recover across Pod restarts/replacements/node failures.
+- Batch job checkpoints must resume after Pod eviction or the Job controller creating a new Pod.
+- Multiple replicas/Pods need shared read/write access under supported access semantics.
+- There are RPO/RTO, backup, restore, or data audit requirements.
 
-**PVC không tự bảo đảm backup/replication:** một volume bền vững vẫn có thể mất dữ liệu khi xóa PV, lỗi storage hoặc sai reclaim policy. Với workload stateful cần làm rõ StorageClass, topology, access mode, snapshots/backup và recovery plan.
+**A PVC does not automatically guarantee backup/replication:** a persistent volume can still lose data on PV deletion, storage failure, or wrong reclaim policy. For stateful workloads, clarify StorageClass, topology, access mode, snapshots/backups, and recovery plans.
 
-### 7.3. Chọn từ góc nhìn “có thể tái tạo không?”
+### 7.3. Choosing from a "Can It Be Regenerated?" Perspective
 
-Một cây quyết định đơn giản:
+A simple decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần ghi file"]
-    B{"Mất file sau khi Pod bị thay<br/>có chấp nhận được?"}
-    C["PVC / object store / database<br/>theo durability cần thiết"]
-    D{"Có cần nhiều Pod cùng chia sẻ<br/>một dữ liệu không?"}
-    E["Storage/service dùng chung<br/>đúng access semantics"]
-    F{"Dữ liệu nhỏ, cần tmpfs<br/>và có memory budget?"}
+    A["Application needs to write files"]
+    B{"Is losing files on Pod replacement<br/>acceptable?"}
+    C["PVC / object store / database<br/>per required durability"]
+    D{"Do multiple Pods need to share<br/>the same data?"}
+    E["Shared storage/service<br/>with proper access semantics"]
+    F{"Small data, needs tmpfs,<br/>and memory budget sufficient?"}
     G["emptyDir medium: Memory<br/>sizeLimit + memory limits"]
-    H["emptyDir mặc định<br/>sizeLimit + ephemeral-storage budget"]
+    H["Default emptyDir<br/>sizeLimit + ephemeral-storage budget"]
     A --> B
-    B -->|"Không"| C
-    B -->|"Có"| D
-    D -->|"Có"| E
-    D -->|"Không"| F
-    F -->|"Có"| G
-    F -->|"Không"| H
+    B -->|"No"| C
+    B -->|"Yes"| D
+    D -->|"Yes"| E
+    D -->|"No"| F
+    F -->|"Yes"| G
+    F -->|"No"| H
 ~~~
 
-Đừng dựa vào tên `data`, `cache`, `workspace` để chọn volume. Câu hỏi quan trọng nhất là: **Nếu Pod bị thay vào lúc này, dữ liệu đang nằm trong volume có thể mất mà ứng dụng vẫn đúng về nghiệp vụ không?**
+Do not choose a volume based on names like `data`, `cache`, or `workspace`. The decisive question is: **If the Pod were replaced right now, could the data in this volume be lost while the application still remains business-correct?**
 
-### 7.4. `subPath` không làm `emptyDir` trở nên persistent
+### 7.4. `subPath` Does Not Make `emptyDir` Persistent
 
-Kubernetes cho phép mount một thư mục con của volume bằng `subPath`. Ví dụ:
+Kubernetes allows mounting a subdirectory of a volume using `subPath`. Example:
 
 ~~~yaml
 volumeMounts:
@@ -578,47 +578,47 @@ volumeMounts:
     subPath: cache
 ~~~
 
-Đây chỉ là cách chọn **đường dẫn con trong cùng volume**, không thay lifecycle. Khi Pod bị xóa, `subPath` của `emptyDir` cũng không được giữ cho Pod mới. Nếu dùng `subPath`, cần kiểm tra thư mục/ownership và hiểu các khác biệt hành vi cập nhật đối với các loại volume khác như ConfigMap/Secret.
+This merely selects a **subdirectory within the same volume**; it does not alter lifecycle. When the Pod is deleted, an `emptyDir` `subPath` is not preserved for a new Pod either. When using `subPath`, verify directory/ownership setup and understand update-behavior differences for other volume types such as ConfigMap/Secret.
 
-Không suy rằng hai Pod cùng dùng `subPath: cache` sẽ trỏ vào một thư mục node giống nhau.
+Do not assume two Pods both using `subPath: cache` point to the same node directory.
 
-### 7.5. Với StatefulSet, giữ đúng ranh giới storage
+### 7.5. With StatefulSets, Maintain Proper Storage Boundaries
 
-StatefulSet cung cấp danh tính ổn định và thường dùng `volumeClaimTemplates` cho dữ liệu cần tồn tại qua việc tạo lại Pod. Nếu khai báo `emptyDir` thay vì PVC cho data directory:
+StatefulSet provides stable identity and normally uses `volumeClaimTemplates` for data that must survive Pod recreation. If you declare `emptyDir` instead of a PVC for the data directory:
 
 ~~~text
 StatefulSet db
-  Pod db-0 UID=AAA -> emptyDir A (bị xóa khi Pod mất)
-  Pod db-0 UID=BBB -> emptyDir B (mới, rỗng)
+  Pod db-0 UID=AAA -> emptyDir A (deleted when Pod is gone)
+  Pod db-0 UID=BBB -> emptyDir B (new, empty)
 ~~~
 
-Tên `db-0` giống nhau **không** thay đổi kết quả. Hãy tách cache tạm (`emptyDir`) khỏi dữ liệu database thực (`PVC` hoặc storage phù hợp); đồng thời thiết kế replication/backup, readiness, quorum và failover.
+Having the same name `db-0` **does not** change the outcome. Separate temporary cache (`emptyDir`) from real database data (`PVC` or appropriate storage); also design replication/backup, readiness, quorum, and failover.
 
-### 7.6. Với Job/CronJob, checkpoint tạm không sống qua Pod retry mới
+### 7.6. With Jobs/CronJobs, Temporary Checkpoints Do Not Survive a New Retry Pod
 
-Job controller có thể tạo **Pod khác** khi Pod cũ fail, node evict hoặc policy retry yêu cầu. Những file `emptyDir` trong Pod cũ không tự chuyển sang Pod retry. Nếu checkpoint cần khôi phục công việc tính toán dài qua node loss, lưu checkpoint ra PVC/object storage được phép hoặc hệ thống lưu trữ bền vững khác.
+The Job controller can create a **different Pod** when the old Pod fails, is evicted by a node, or retry policy triggers. `emptyDir` files in the old Pod are not transferred to the retry Pod. If checkpoints must resume long computations across node loss, store checkpoints on an approved PVC/object storage or other durable storage system.
 
-`emptyDir` vẫn hữu ích cho các bước tạm **trong một lần thực thi Pod**, chẳng hạn tải file nguồn, biến đổi, nén, rồi upload kết quả hoàn chỉnh và xác nhận thành công. Thiết kế idempotency để chạy lại không tạo dữ liệu sai.
+`emptyDir` remains useful for temporary steps **within a single Pod execution**, such as downloading source files, transforming, compressing, then uploading completed results and confirming success. Design idempotency so retries do not corrupt data.
 
-## 8. Thực hành an toàn: chia sẻ file, restart container, xóa và tạo lại Pod
+## 8. Safe Practice: Sharing Files, Restarting a Container, Deleting and Recreating the Pod
 
-### 8.1. Phạm vi và lưu ý trước khi thao tác
+### 8.1. Scope and Precautions Before Operating
 
-**Mục tiêu:** quan sát sự khác nhau giữa **container restart trong cùng Pod** và **Pod bị xóa/tạo lại** bằng những file giả không quan trọng.
+**Objective:** observe the difference between a **container restart inside the same Pod** and **Pod deletion/recreation** using unimportant dummy files.
 
-Thử nghiệm gồm:
+The experiment includes:
 
-1. Init container tạo `seed.txt` vào `emptyDir`.
-2. Container `writer` ghi một file `marker.txt` vào cùng volume.
-3. Container `reader` mount volume đó ở **đường dẫn khác, chỉ đọc** và nhìn thấy file.
-4. Chỉ trên **Pod lab do bạn sở hữu**, chủ động kết thúc tiến trình PID 1 của `writer` để kubelet restart container, rồi kiểm tra `marker.txt` **vẫn còn**.
-5. Xóa **chính Pod lab**, tạo lại từ cùng YAML, thấy UID mới và `marker.txt` **không còn**; `seed.txt` xuất hiện lại vì init container đã chạy cho Pod mới.
+1. Init container creates `seed.txt` in `emptyDir`.
+2. Container `writer` writes a `marker.txt` file into the same volume.
+3. Container `reader` mounts that volume at a **different, read-only path** and sees the file.
+4. Only on **a lab Pod you own**, intentionally terminate PID 1 of `writer` so the kubelet restarts the container, then verify `marker.txt` **still exists**.
+5. Delete **that exact lab Pod**, recreate it from the same YAML, observe a new UID and that `marker.txt` **is gone**; `seed.txt` reappears because the init container ran for the new Pod.
 
-**Yêu cầu:** cluster thử nghiệm (kind/minikube hoặc namespace lab được cho phép), kubeconfig đúng và quyền tạo namespace/Pod. Bài thực hành không cần PVC, không cần hostPath, không cấp đặc quyền và **không sử dụng dữ liệu thật**.
+**Prerequisites:** a test cluster (kind/minikube or authorized lab namespace), valid kubeconfig, and permission to create namespaces/Pods. This exercise needs no PVC, no `hostPath`, no elevated privileges, and **uses no real data**.
 
-**Cảnh báo:** thao tác kill container hoặc delete Pod trong bài chỉ dành cho tài nguyên lab. **Không bao giờ dùng lệnh tương tự trên Pod production, stateful hay Pod do người khác quản lý**. Nếu tổ chức không cho phép cố ý restart container, bỏ qua bước thử restart; vẫn có thể hoàn thành các phần read-only và giải thích lý thuyết.
+**Warning:** killing containers or deleting Pods in this lesson applies strictly to lab resources. **Never run similar commands against production, stateful, or someone else's Pods**. If your organization forbids intentionally restarting containers, skip the restart step; you can still complete the read-only parts and theoretical explanations.
 
-### Bước 1 — Xác nhận đúng context, quyền và namespace
+### Step 1 — Verify Context, Permissions, and Namespace
 
 ~~~bash
 kubectl config current-context
@@ -626,7 +626,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Chỉ khi context là cluster lab và bạn có quyền:
+Only if the context is a lab cluster and you are authorized:
 
 ~~~bash
 kubectl create namespace ephemeral-lab
@@ -634,11 +634,11 @@ kubectl auth can-i create pods -n ephemeral-lab
 kubectl -n ephemeral-lab get resourcequota,limitrange
 ~~~
 
-Nếu không được phép tạo namespace, dùng namespace lab đã được cấp và **sửa tên namespace trong mọi manifest/lệnh**; không dùng namespace hệ thống hoặc production. Kiểm tra quota/LimitRange trước khi apply vì chúng có thể yêu cầu requests/limits riêng.
+If you are not permitted to create namespaces, use your assigned lab namespace and **update the namespace name in all manifests/commands**; do not use system or production namespaces. Check quotas/LimitRanges before applying because they may mandate specific requests/limits.
 
-### Bước 2 — Viết Pod manifest dùng chung `emptyDir`
+### Step 2 — Write a Pod Manifest Sharing `emptyDir`
 
-Lưu thành file `scratch-demo.yaml` trên máy lab:
+Save as `scratch-demo.yaml` on your lab workstation:
 
 ~~~yaml
 apiVersion: v1
@@ -737,20 +737,20 @@ spec:
         sizeLimit: 128Mi
 ~~~
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- `shared-data` là **một** volume `emptyDir` thuộc Pod, không phải ba volume.
-- Init container `prepare` ghi vào `/shared`; `writer` thấy cùng file trong `/work`; `reader` thấy trong `/input`.
-- `reader` có `readOnly: true`; chỉ container `writer` và `prepare` cần quyền ghi.
-- `runAsUser: 10001`/`fsGroup: 10001` minh họa chia sẻ với user không đặc quyền; tùy policy/runtime, cần kiểm tra quyền thực tế.
-- `seccompProfile` và drop capabilities giúp giảm đặc quyền; **không** tự làm file trở thành confidential.
-- `sizeLimit: 128Mi` giới hạn volume tạm theo cơ chế emptyDir; requests/limits `ephemeral-storage` kiểm soát loại tài nguyên node khác với memory.
-- `restartPolicy: Always` cho phép kubelet restart `writer` khi tiến trình kết thúc; đây là **Pod độc lập của lab**, không bị Deployment tự thay khi ta xóa.
-- Hai lệnh `sleep 3600` chỉ giữ container hoạt động để có thời gian quan sát; nếu quá một giờ, container có thể kết thúc và được restart theo policy.
+- `shared-data` is **one** Pod `emptyDir` volume, not three volumes.
+- Init container `prepare` writes to `/shared`; `writer` sees the same file under `/work`; `reader` sees it under `/input`.
+- `reader` has `readOnly: true`; only `writer` and `prepare` need write access.
+- `runAsUser: 10001`/`fsGroup: 10001` demonstrates sharing with an unprivileged user; depending on policies/runtime, verify actual permissions.
+- `seccompProfile` and dropping capabilities reduce privileges; they **do not** make files confidential.
+- `sizeLimit: 128Mi` caps the temporary volume per `emptyDir` mechanics; `ephemeral-storage` requests/limits control a different node resource from memory.
+- `restartPolicy: Always` allows the kubelet to restart `writer` when its process exits; this is a **standalone lab Pod**, not automatically replaced by a Deployment until we delete it.
+- The two `sleep 3600` commands just keep containers alive for observation; after an hour, the containers may exit and restart per policy.
 
-**Không chạy nếu cluster test không có đủ quota/resources.** Nếu image registry không reachable hoặc Pod Security Admission từ chối, giữ nguyên guardrails; sử dụng môi trường lab được cấp thay vì gỡ chính sách bảo mật trên cluster dùng chung.
+**Do not run if the test cluster lacks sufficient quota/resources.** If the image registry is unreachable or Pod Security Admission rejects it, keep the guardrails intact; use an authorized lab environment instead of removing security policies on a shared cluster.
 
-### Bước 3 — Server-side dry-run và tạo Pod
+### Step 3 — Server-Side Dry-Run and Create the Pod
 
 ~~~bash
 kubectl apply --dry-run=server -f scratch-demo.yaml
@@ -761,55 +761,55 @@ kubectl -n ephemeral-lab wait --for=condition=Ready \
 kubectl -n ephemeral-lab describe pod scratch-demo
 ~~~
 
-`dry-run=server` chỉ kiểm tra schema/admission; nó **không tạo file volume** trên node. Nếu Pod đang Pending/ContainerCreating, xem Events, quota, scheduling, image pull và mount permissions trước khi thử exec.
+`dry-run=server` only checks schema/admission; it **does not create volume files** on a node. If the Pod stays Pending/ContainerCreating, inspect Events, quotas, scheduling, image pulls, and mount permissions before trying `exec`.
 
-Xác nhận init container đã hoàn tất, `writer`/`reader` Running, và volume có kiểu `EmptyDir`.
+Confirm the init container completed, `writer`/`reader` are Running, and the volume type is `EmptyDir`.
 
-### Bước 4 — Kiểm tra init file và ghi marker giả
+### Step 4 — Verify the Init File and Write a Dummy Marker
 
 ~~~bash
-# File do init container tạo, reader có thể đọc
+# File created by init container, readable by reader
 kubectl -n ephemeral-lab exec scratch-demo -c reader -- \
   cat /input/seed.txt
 
-# Ghi nội dung giả vào volume từ writer
+# Write dummy content to the volume from writer
 kubectl -n ephemeral-lab exec scratch-demo -c writer -- \
   sh -c 'printf "demo-marker\\n" > /work/marker.txt'
 
-# Reader thấy file ở đường dẫn KHÁC, cùng volume
+# Reader sees the file at a DIFFERENT path, same volume
 kubectl -n ephemeral-lab exec scratch-demo -c reader -- \
   cat /input/marker.txt
 ~~~
 
-Đầu ra dự kiến từ hai lệnh `cat`:
+Expected output from the two `cat` commands:
 
 ~~~text
 seed-from-init
 demo-marker
 ~~~
 
-Nếu `Permission denied`, kiểm tra `securityContext`, volume ownership/file mode và admission; không chuyển toàn bộ Pod thành privileged. Nếu `No such file or directory`, kiểm tra tên volume/mountPath, init container status và Pod đã Ready chưa.
+If `Permission denied`, check `securityContext`, volume ownership/file mode, and admission; do not make the entire Pod privileged. If `No such file or directory`, check volume name/mountPath, init container status, and whether the Pod is Ready.
 
-Ghi lại UID Pod trước bước restart:
+Record the Pod UID before the restart step:
 
 ~~~bash
 kubectl -n ephemeral-lab get pod scratch-demo \
   -o jsonpath='{.metadata.uid}{"\n"}'
 ~~~
 
-### Bước 5 — Chỉ trên Pod lab: chủ động restart **một container**
+### Step 5 — Only on the Lab Pod: Intentionally Restart **One Container**
 
-Bước này là **tùy chọn** và phải thực hiện sau khi xác nhận đúng context/Pod lab. Kết thúc PID 1 trong container `writer` để kubelet có thể restart container theo `restartPolicy: Always`:
+This step is **optional** and must be executed only after confirming the right lab context/Pod. Terminate PID 1 inside `writer` so the kubelet restarts the container under `restartPolicy: Always`:
 
 ~~~bash
-# LAB ONLY: Có thể trả mã lỗi/connection closed vì process vừa bị kết thúc.
+# LAB ONLY: May return an error/connection closed because the process was just killed.
 kubectl -n ephemeral-lab exec scratch-demo -c writer -- \
   sh -c 'kill -KILL 1'
 ~~~
 
-Lệnh có thể khiến `kubectl exec` báo lỗi vì container nhận tín hiệu dừng, **đó là hành vi dự kiến của thử nghiệm**. Không lặp lệnh nhiều lần gây CrashLoopBackOff kéo dài.
+The command may cause `kubectl exec` to report an error because the container received a termination signal; **that is expected behavior for this test**. Do not repeat the command multiple times causing prolonged `CrashLoopBackOff`.
 
-Quan sát khi writer chạy trở lại:
+Observe once `writer` comes back up:
 
 ~~~bash
 kubectl -n ephemeral-lab get pod scratch-demo -o wide
@@ -818,7 +818,7 @@ kubectl -n ephemeral-lab get pod scratch-demo \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}={.restartCount}{"\n"}{end}'
 ~~~
 
-Trong `describe` và `containerStatuses`, `writer` thường có `restartCount` tăng; `lastState` có thể ghi nhận terminated bởi signal. Khi container đã Running, đọc lại marker từ reader:
+In `describe` and `containerStatuses`, `writer` typically shows an incremented `restartCount`; `lastState` may record termination by signal. Once the container is Running, read the marker again from `reader`:
 
 ~~~bash
 kubectl -n ephemeral-lab exec scratch-demo -c reader -- \
@@ -828,18 +828,18 @@ kubectl -n ephemeral-lab get pod scratch-demo \
   -o jsonpath='{.metadata.uid}{"\n"}'
 ~~~
 
-**Kỳ vọng:** marker vẫn chứa `demo-marker` và UID Pod **không đổi**. Container `writer` được restart, **không phải Pod được tạo mới**. Nếu quá trình restart còn trong backoff, đợi trạng thái Running trong cluster lab trước khi kiểm tra kết quả; không coi một lệnh exec quá sớm thất bại là dấu hiệu `emptyDir` mất file.
+**Expected:** the marker still contains `demo-marker` and the Pod UID **is unchanged**. Container `writer` restarted, **not a newly created Pod**. If the restart is still in backoff, wait for Running status in the lab cluster before verifying results; do not treat a premature failed `exec` as proof `emptyDir` lost the file.
 
-### Bước 6 — Xóa **Pod lab**, tạo lại từ cùng manifest
+### Step 6 — Delete the **Lab Pod**, Recreate from the Same Manifest
 
-**Trước khi xóa:** kiểm tra context và ownership của Pod `scratch-demo`, xác nhận đây là Pod **độc lập** do bạn tạo trong namespace lab và chỉ chứa giá trị giả.
+**Before deleting:** verify context and ownership of Pod `scratch-demo`, confirming it is a **standalone** Pod you created in the lab namespace containing only dummy values.
 
 ~~~bash
 kubectl config current-context
 kubectl -n ephemeral-lab get pod scratch-demo -o wide
 ~~~
 
-Chỉ khi xác nhận đúng:
+Only once confirmed:
 
 ~~~bash
 kubectl -n ephemeral-lab delete pod scratch-demo --wait=true
@@ -848,34 +848,34 @@ kubectl -n ephemeral-lab wait --for=condition=Ready \
   pod/scratch-demo --timeout=120s
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~bash
-# Pod mới có UID khác, dù giữ cùng metadata.name
+# The new Pod has a different UID, even though metadata.name is identical
 kubectl -n ephemeral-lab get pod scratch-demo \
   -o jsonpath='{.metadata.uid}{"\n"}'
 
-# File marker của Pod cũ KHÔNG còn trong emptyDir mới
+# The old Pod's marker file is GONE in the new emptyDir
 kubectl -n ephemeral-lab exec scratch-demo -c reader -- \
   sh -c 'test ! -e /input/marker.txt && echo "PASS: old marker absent"'
 
-# File seed xuất hiện lại vì init container chạy trong Pod mới
+# The seed file reappears because the init container ran in the new Pod
 kubectl -n ephemeral-lab exec scratch-demo -c reader -- \
   cat /input/seed.txt
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS: old marker absent
 seed-from-init
 ~~~
 
-**Quan sát bắt buộc:** so sánh UID trước và sau. Việc `seed.txt` xuất hiện ở Pod mới **không** có nghĩa file cũ được giữ; init container đã sinh lại cùng nội dung. Marker do bạn tạo **ngoài manifest/init** mới là bằng chứng volume cũ không được tái sử dụng.
+**Mandatory observation:** compare the UID before and after. Seeing `seed.txt` in the new Pod **does not** mean the old file was kept; the init container regenerated the same content. The marker you created **outside the manifest/init** is the proof that the old volume was not reused.
 
-### Bước 7 — Quan sát dung lượng và loại filesystem
+### Step 7 — Observe Capacity and Filesystem Type
 
-Trong container `writer`:
+Inside container `writer`:
 
 ~~~bash
 kubectl -n ephemeral-lab exec scratch-demo -c writer -- \
@@ -885,66 +885,66 @@ kubectl -n ephemeral-lab exec scratch-demo -c writer -- \
   du -sh /work
 ~~~
 
-Các lệnh này cho biết filesystem còn trống/dung lượng file theo cách công cụ trong image báo cáo. Chúng **không thay toàn bộ metrics kubelet** về ephemeral-storage, logs, image layers hoặc tổng node pressure. Không tạo file rất lớn để cố tình kích hoạt disk pressure trong cluster dùng chung.
+These commands show available/used filesystem space as reported by tools inside the image. They **do not replace full kubelet metrics** for `ephemeral-storage`, logs, image layers, or overall node pressure. Do not create huge files to intentionally trigger disk pressure on a shared cluster.
 
-Nếu muốn tự khám phá `medium: Memory`, chỉ sửa manifest **trên một Pod test mới** (không sửa volume của Pod đang chạy), dùng `sizeLimit` nhỏ và memory requests/limits phù hợp như mục 4; không dùng lệnh fill tmpfs đến OOM.
+If you want to explore `medium: Memory` yourself, modify the manifest **on a new test Pod** (do not edit a running Pod's volume), use a small `sizeLimit` and matching memory requests/limits as in Section 4; do not run commands that fill tmpfs to OOM.
 
-### Bước 8 — Dọn dẹp
+### Step 8 — Cleanup
 
 ~~~bash
 kubectl config current-context
 kubectl -n ephemeral-lab get pods
 ~~~
 
-Chỉ khi namespace `ephemeral-lab` do bạn tạo riêng cho bài học và không chứa workload/dữ liệu người khác:
+Only if namespace `ephemeral-lab` was created solely by you for this lesson and holds no other workloads/data:
 
 ~~~bash
 kubectl delete namespace ephemeral-lab
 ~~~
 
-Xóa namespace sẽ yêu cầu xóa các tài nguyên bên trong; vùng `emptyDir` của Pod cũng bị dọn khi Pod bị loại khỏi node. Bài lab không có PVC nên không có dữ liệu bền vững cần giữ. Nếu dùng namespace được cấp **có tài nguyên chung**, chỉ xóa **đúng Pod lab** theo quyền, không xóa cả namespace.
+Deleting the namespace deletes the resources inside it; the Pod's `emptyDir` area is also cleaned up when the Pod is removed from the node. This lab has no PVC, so there is no persistent data to retain. If using an assigned namespace **with shared resources**, delete **only your lab Pod** as authorized, not the whole namespace.
 
-### 8.2. Bảng ghi kết quả lab
+### 8.2. Lab Results Log Table
 
-| Thao tác | Pod UID | `seed.txt` | `marker.txt` | Kết luận |
+| Operation | Pod UID | `seed.txt` | `marker.txt` | Conclusion |
 |---|---|---|---|---|
-| Sau khi tạo Pod đầu tiên | UID A | Có (init tạo) | Chưa có | Volume ban đầu rỗng rồi init ghi file. |
-| Sau khi writer ghi marker | UID A | Có | Có | Hai containers dùng chung volume. |
-| Sau khi restart **writer container** | UID A | Có | Có | Container restart không làm mất `emptyDir`. |
-| Sau khi xóa/recreate Pod | UID B | Có (init tạo lại) | **Không** | Pod mới có volume mới, dữ liệu tạm cũ mất. |
+| After creating the initial Pod | UID A | Present (created by init) | Not yet present | Volume started empty, then init wrote the file. |
+| After `writer` writes marker | UID A | Present | Present | Two containers share the volume. |
+| After restarting **`writer` container** | UID A | Present | Present | Container restart does not destroy `emptyDir`. |
+| After deleting/recreating the Pod | UID B | Present (recreated by init) | **Absent** | New Pod gets a new volume; old temporary data is lost. |
 
-Đây là kết quả kỳ vọng theo thiết kế khi test Pod được tạo/chạy thành công; dữ liệu thật của cluster được xác nhận bằng quan sát và UID, không suy từ tên Pod.
+These are expected design results when the test Pod is successfully created and run; real cluster facts are verified by observation and UID, not inferred from Pod name.
 
-## 9. Runbook chẩn đoán các lỗi thường gặp
+## 9. Runbook for Diagnosing Common Errors
 
-### 9.1. Luồng xác định lỗi nằm ở scheduling, mounting hay ứng dụng
+### 9.1. Flow to Determine Whether the Fault Is in Scheduling, Mounting, or the App
 
 ~~~mermaid
 flowchart TD
-    A["Pod / file có vấn đề"]
-    B{"Pod đã được gán node?"}
-    C["Kiểm tra Pending / FailedScheduling<br/>requests, node, quota"]
-    D{"Volume mount thành công?"}
-    E["Kiểm tra Events FailedMount<br/>kubelet, disk, permissions"]
-    F{"Pod UID đã thay đổi?"}
-    G["Dữ liệu emptyDir cũ đã mất<br/>theo lifecycle thiết kế"]
-    H{"Node có DiskPressure<br/>hoặc memory pressure?"}
-    I["Phân biệt disk eviction,<br/>ENOSPC và tmpfs OOM"]
-    J["Kiểm tra đường dẫn, quyền file,<br/>app cleanup và dữ liệu ghi dở"]
+    A["Pod / file has an issue"]
+    B{"Has the Pod been assigned to a node?"}
+    C["Check Pending / FailedScheduling<br/>requests, node, quota"]
+    D{"Did the volume mount succeed?"}
+    E["Check FailedMount Events<br/>kubelet, disk, permissions"]
+    F{"Did the Pod UID change?"}
+    G["Old emptyDir data was lost<br/>per designed lifecycle"]
+    H{"Does the node have DiskPressure<br/>or memory pressure?"}
+    I["Distinguish disk eviction,<br/>ENOSPC, and tmpfs OOM"]
+    J["Check paths, file permissions,<br/>app cleanup, and partially written data"]
     A --> B
-    B -->|"Không"| C
-    B -->|"Có"| D
-    D -->|"Không"| E
-    D -->|"Có"| F
-    F -->|"Có"| G
-    F -->|"Không"| H
-    H -->|"Có"| I
-    H -->|"Không"| J
+    B -->|"No"| C
+    B -->|"Yes"| D
+    D -->|"No"| E
+    D -->|"Yes"| F
+    F -->|"Yes"| G
+    F -->|"No"| H
+    H -->|"Yes"| I
+    H -->|"No"| J
 ~~~
 
-Đi từ **Pod object/status** tới **node condition** và cuối cùng mới tới file/application. Không nên ngay lập tức sửa `sizeLimit`, mount hostPath hoặc nâng quyền container khi chưa biết Pod đã bị thay thế hay container chỉ mới restart.
+Move from **Pod object/status** to **node condition**, and only then to files/application. Do not immediately change `sizeLimit`, mount `hostPath`, or elevate container privileges before knowing whether the Pod was replaced or only a container restarted.
 
-### 9.2. Các lệnh quan sát an toàn
+### 9.2. Safe Observation Commands
 
 ~~~bash
 kubectl config current-context
@@ -953,56 +953,56 @@ kubectl -n TEN_NAMESPACE describe pod TEN_POD
 kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
 kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
 
-# Khi có quyền xem node:
+# When authorized to inspect nodes:
 kubectl get nodes
 kubectl describe node TEN_NODE
 ~~~
 
-Thay placeholder bằng đối tượng thật theo quyền. `-o yaml` có thể hiện cấu hình nhạy cảm trong một số ứng dụng, nên không dán nguyên output vào ticket/log công khai. Không tự nâng RBAC để xem node hoặc chạy privileged debug Pod nếu môi trường không cho phép.
+Replace placeholders with real objects per your permissions. `-o yaml` can expose sensitive configuration in some applications, so do not paste raw output into public tickets/logs. Do not elevate RBAC to inspect nodes or run privileged debug Pods if the environment forbids it.
 
-Các dấu vết quan trọng:
+Key clues:
 
-- `metadata.uid`: đã là Pod mới hay vẫn là cùng Pod?
-- `spec.nodeName`: đã schedule chưa, trên node nào?
-- `status.phase`, `status.reason`, `status.message`: `Pending`, `Failed`/`Evicted` hay trạng thái khác?
-- `status.containerStatuses[*].restartCount` và `lastState.terminated.reason`: container vừa restart hay OOM?
-- `spec.volumes[].emptyDir`: `medium` và `sizeLimit` thực tế sau admission.
-- `spec.containers[].volumeMounts`: đúng tên, đúng path, có `readOnly`, `subPath` không?
+- `metadata.uid`: is it a new Pod or still the same Pod?
+- `spec.nodeName`: is it scheduled yet, and on which node?
+- `status.phase`, `status.reason`, `status.message`: `Pending`, `Failed`/`Evicted`, or another status?
+- `status.containerStatuses[*].restartCount` and `lastState.terminated.reason`: did a container just restart or OOM?
+- `spec.volumes[].emptyDir`: actual `medium` and `sizeLimit` after admission.
+- `spec.containers[].volumeMounts`: right name, right path, `readOnly`, `subPath`?
 - Node conditions: `DiskPressure`/`MemoryPressure`.
-- Events: `FailedMount`, `FailedScheduling`, ephemeral-storage eviction hoặc kubelet error.
+- Events: `FailedMount`, `FailedScheduling`, ephemeral-storage eviction, or kubelet errors.
 
-### 9.3. Bảng lỗi và hướng xử lý
+### 9.3. Error and Remediation Table
 
-| Dấu hiệu | Nguyên nhân có thể | Bước xử lý phù hợp |
+| Symptom | Possible cause | Appropriate remediation step |
 |---|---|---|
-| Pod `Pending` và `Insufficient ephemeral-storage` | Requests vượt capacity được scheduler tính | Xem `requests.ephemeral-storage`, node allocatable/quota, capacity; không bỏ request chỉ để “qua scheduler”. |
-| Pod `ContainerCreating` lâu, `FailedMount` | Kubelet/node volume setup lỗi, filesystem permission, resource pressure | `describe pod`, Events và node health; không chạm `/var/lib/kubelet` bằng thao tác thủ công không được phép. |
-| App ghi `No space left on device` | `emptyDir.sizeLimit`/tmpfs đầy, node disk đầy hoặc inode exhaustion | `df -h`, `du -sh`, có thể `df -i` nếu công cụ hỗ trợ; kiểm tra medium, cleanup và capacity. |
-| Pod reason `Evicted` | Kubelet xử lý pressure hoặc vượt local ephemeral-storage limit | Đọc message, node conditions, disk usage/logs; Pod mới mất `emptyDir` cũ. |
-| `OOMKilled` khi ghi vào memory-backed `emptyDir` | tmpfs cộng memory ứng dụng vượt budget | Kiểm tra memory limits/usage, `sizeLimit`, dữ liệu cache và lượng RAM node. |
-| File biến mất sau `kubectl rollout restart` | Controller tạo Pod mới có UID mới | Hành vi mong đợi; đưa dữ liệu bền sang PVC/object store hoặc tạo lại cache. |
-| File biến mất sau container restart nhưng UID Pod không đổi | App script xóa folder, file chưa flush, mount path khác, init logic/cleanup | So sánh file ownership, mountPath, logs và thay đổi ứng dụng; không mặc định Kubernetes đã xóa emptyDir. |
-| File xuất hiện nhưng reader không mở được | UID/GID/mode, `readOnly`, folder thiếu quyền execute/traverse | Kiểm tra user ID, `fsGroup`, `ls -l`, mountPath, chính sách container. |
-| Writer và reader thấy dữ liệu khác nhau | Mount hai volume khác tên, khác Pod, sai `subPath` hoặc mount che file image | So sánh `spec.volumes`/`volumeMounts`, namespace và Pod UID. |
-| Pod crash khi mount đè path ứng dụng | `mountPath` che nội dung có sẵn trong image | Đổi đường dẫn mount phù hợp hoặc copy dữ liệu cần thiết qua init, không đè thư mục code ngẫu nhiên. |
-| Container logs tăng nhanh gây DiskPressure | Logs/writable layer dùng cùng node ephemeral storage | Xem log rotation/retention, stdout/stderr và limit phù hợp. |
-| `kubectl top` không hiển thị mức dùng emptyDir | Metrics Server thường tập trung CPU/memory | Dùng metrics/kubelet/observability phù hợp, `df`/`du`/Events; không suy storage bằng 0. |
-| Pod mới cùng tên nhưng không có checkpoint | UID mới và `emptyDir` mới | Thiết kế checkpoint durable nếu công việc phải khôi phục qua Pod replacement. |
+| Pod `Pending` and `Insufficient ephemeral-storage` | Requests exceed capacity calculated by scheduler | Inspect `requests.ephemeral-storage`, node allocatable/quotas, capacity; do not drop requests just to "get past the scheduler." |
+| Pod stuck `ContainerCreating`, `FailedMount` | Kubelet/node volume setup failure, filesystem permissions, resource pressure | `describe pod`, Events, and node health; do not touch `/var/lib/kubelet` manually without authorization. |
+| App writes fail with `No space left on device` | `emptyDir.sizeLimit`/tmpfs full, node disk full, or inode exhaustion | `df -h`, `du -sh`, possibly `df -i` if tools support it; check medium, cleanup, and capacity. |
+| Pod reason `Evicted` | Kubelet handling pressure or exceeded local ephemeral-storage limit | Read message, node conditions, disk usage/logs; new Pod loses old `emptyDir`. |
+| `OOMKilled` while writing to memory-backed `emptyDir` | tmpfs plus application memory exceeded budget | Check memory limits/usage, `sizeLimit`, cache data, and node RAM. |
+| Files vanish after `kubectl rollout restart` | Controller created a new Pod with a new UID | Expected behavior; move durable data to PVC/object store or rebuild cache. |
+| Files vanish after container restart while Pod UID unchanged | App script deleted folder, unflushed files, wrong mount path, init/cleanup logic | Compare file ownership, `mountPath`, logs, and app changes; do not assume Kubernetes deleted `emptyDir`. |
+| File exists but reader cannot open it | UID/GID/mode, `readOnly`, folder missing execute/traverse permission | Check user ID, `fsGroup`, `ls -l`, `mountPath`, container policies. |
+| Writer and reader see different data | Mounted two differently named volumes, different Pods, wrong `subPath`, or mount shadowed image files | Compare `spec.volumes`/`volumeMounts`, namespace, and Pod UID. |
+| Pod crashes when mount overwrites app path | `mountPath` shadowed existing image contents | Change mount path appropriately or copy needed files via init; do not blindly overwrite code directories. |
+| Rapidly growing container logs cause `DiskPressure` | Logs/writable layer share node ephemeral storage | Review log rotation/retention, stdout/stderr, and appropriate limits. |
+| `kubectl top` does not show `emptyDir` usage | Metrics Server mainly focuses on CPU/memory | Use proper metrics/kubelet/observability, `df`/`du`/Events; do not assume storage is 0. |
+| New Pod with same name lacks checkpoint | New UID and new `emptyDir` | Design durable checkpoints if work must resume across Pod replacement. |
 
-### 9.4. Phân biệt `OOMKilled` với `Evicted`
+### 9.4. Distinguishing `OOMKilled` from `Evicted`
 
-Đây là hai nhóm sự kiện khác nhau:
+These are two distinct event categories:
 
-**Container OOMKilled**
+**Container `OOMKilled`**
 
 ~~~text
 status.containerStatuses:
   lastState.terminated.reason: OOMKilled
-  restartCount: tăng
-Pod có thể tiếp tục Running khi container restart
+  restartCount: incremented
+Pod may remain Running as the container restarts
 ~~~
 
-Memory-backed `emptyDir` có thể góp phần tạo memory pressure. Nếu kubelet vẫn giữ **cùng Pod** trên node, dữ liệu volume có thể còn, nhưng tiến trình vừa bị kill và file có thể chưa hoàn tất. Nếu node thiếu memory nghiêm trọng và kubelet **evict Pod**, vòng đời dữ liệu lại khác.
+A memory-backed `emptyDir` can contribute to memory pressure. If the kubelet keeps the **same Pod** on the node, volume data may survive, though the process was just killed and files may be incomplete. If the node runs critically low on memory and the kubelet **evicts the Pod**, the data lifecycle is different.
 
 **Node-pressure eviction**
 
@@ -1010,14 +1010,14 @@ Memory-backed `emptyDir` có thể góp phần tạo memory pressure. Nếu kube
 status.phase: Failed
 status.reason: Evicted
 message: ... DiskPressure / ephemeral storage / MemoryPressure ...
-Pod bị loại và controller có thể tạo Pod khác
+Pod is removed and the controller may create another Pod
 ~~~
 
-Khi đó dữ liệu `emptyDir` của Pod bị loại không được duy trì. Đọc **Events và reason thật** để xác định nguyên nhân, thay vì suy chỉ từ việc container không còn chạy.
+In that case, the evicted Pod's `emptyDir` data is not preserved. Read **Events and the actual reason** to identify the cause rather than guessing just because the container stopped running.
 
-### 9.5. Phát hiện file đang chiếm dung lượng nhưng ứng dụng đã quên
+### 9.5. Finding Files Consuming Space That the Application Forgot
 
-Trong Pod lab/ứng dụng được cấp quyền debug, có thể dùng:
+In a lab/application Pod authorized for debugging, you can use:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- \
@@ -1030,74 +1030,74 @@ kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- \
   ls -la /DUONG_DAN_MOUNT
 ~~~
 
-Những lệnh này **không** phát hiện mọi trường hợp như file đã unlink nhưng còn file descriptor mở, inode exhaustion, filesystem ngoài kubelet quản lý hoặc container image/log usage. Với node-level diagnostics cần công cụ và quyền được quản trị chấp thuận.
+These commands **do not** catch every case, such as unlinked files still held open by a file descriptor, inode exhaustion, filesystems outside kubelet management, or container image/log usage. Node-level diagnostics require administrator-approved tools and permissions.
 
-**Đừng chạy lệnh xóa hàng loạt** kiểu `rm -rf /DUONG_DAN_MOUNT/*` trên workload đang phục vụ khi chưa xác định file ownership, state machine và rủi ro mất dữ liệu.
+**Do not run mass-deletion commands** like `rm -rf /DUONG_DAN_MOUNT/*` on a live serving workload before verifying file ownership, state machine, and data loss risk.
 
-### 9.6. Không sửa trực tiếp thư mục kubelet trên node
+### 9.6. Do Not Directly Edit Kubelet Directories on the Node
 
-Kubelet quản lý mount và cleanup lifecycle. Xóa thủ công các thư mục bên dưới kubelet root trên một node đang chạy có thể:
+The kubelet manages mount and cleanup lifecycles. Manually deleting directories under the kubelet root on a running node can:
 
-- Làm mount/volume của Pod khác lỗi.
-- Để lại mount/descriptor không nhất quán.
-- Gây gián đoạn runtime, image cache, logs hoặc network sandbox.
-- Làm khó điều tra nguyên nhân ban đầu.
+- Break mounts/volumes of other Pods.
+- Leave inconsistent mounts/descriptors.
+- Disrupt the runtime, image cache, logs, or network sandboxes.
+- Make root-cause investigation harder.
 
-Nếu node đầy disk, thực hiện node-maintenance runbook theo platform operator: quan sát kubelet/container runtime, đánh giá images/logs/Pod usage, dọn theo cơ chế được hỗ trợ và xử lý capacity. Không dùng cách “xóa thư mục emptyDir của Pod” để sửa lỗi ngẫu nhiên.
+If a node's disk fills up, follow the platform operator's node-maintenance runbook: inspect kubelet/container runtime, evaluate images/logs/Pod usage, clean up via supported mechanisms, and address capacity. Do not use "delete the Pod's `emptyDir` folder" as a casual fix.
 
-## 10. Thiết kế ứng dụng để mất `emptyDir` không thành sự cố dữ liệu
+## 10. Designing Applications So Losing `emptyDir` Does Not Become a Data Incident
 
-### 10.1. Mẫu an toàn: cache có thể xây dựng lại
+### 10.1. Safe Pattern: Rebuildable Cache
 
 ~~~mermaid
 flowchart LR
     R["Client request"]
-    Cache[("emptyDir cache<br/>chỉ bản sao tạm")]
-    Origin[("Nguồn bền vững<br/>database/object storage")]
+    Cache[("emptyDir cache<br/>temporary copy only")]
+    Origin[("Durable source<br/>database/object storage")]
     R -->|"cache lookup"| Cache
     Cache -->|"cache miss"| Origin
-    Origin -->|"nạp lại"| Cache
+    Origin -->|"repopulate"| Cache
 ~~~
 
-Yêu cầu thiết kế:
+Design requirements:
 
-1. Cache miss vẫn tạo response đúng, dù latency cao hơn.
-2. Dữ liệu cache có TTL và quy trình xóa khi đầy.
-3. Pod mới bắt đầu với cache rỗng mà không cần người vận hành can thiệp.
-4. Readiness/startup có thể đợi warm-up cần thiết nhưng không bắt buộc cache nóng tuyệt đối.
-5. Cache có metrics hit ratio, byte usage, cleanup errors, disk/node pressure.
+1. Cache misses still produce correct responses, albeit with higher latency.
+2. Cache data has a TTL and eviction procedure when full.
+3. New Pods start with an empty cache without operator intervention.
+4. Readiness/startup can wait for necessary warm-up, without requiring a 100% hot cache.
+5. Cache exposes metrics for hit ratio, byte usage, cleanup errors, and disk/node pressure.
 
-**Không dùng cache làm nguồn duy nhất** chỉ vì “container thường không restart Pod”. Khi node autoscaler scale-down, Pod có thể bị di chuyển/thay, làm cache mất.
+**Never use a cache as the sole source** just because "containers don't usually restart the Pod." When a node autoscaler scales down, Pods can be moved/replaced, wiping the cache.
 
-### 10.2. Mẫu an toàn: pipeline tạm và kết quả bền vững
+### 10.2. Safe Pattern: Temporary Pipeline and Durable Outputs
 
 ~~~text
 Input source (durable) -> emptyDir scratch -> transform -> durable result
                             |                    |
-                            |                    +-> commit/ack khi upload xong
-                            +-> có thể mất nếu Pod bị xóa
+                            |                    +-> commit/ack once upload finishes
+                            +-> can be lost if Pod is deleted
 ~~~
 
-Điểm quyết định:
+Decision points:
 
-- Nếu Pod bị evict trước khi ghi durable result, công việc có thể **retry** từ input nguồn.
-- Nếu output đã commit nhưng Pod bị kill trước khi báo Job succeeded, retry có thể chạy lại: cần idempotency hoặc khóa xử lý phù hợp.
-- Nếu checkpoint đáng giá hơn việc chạy lại từ đầu, lưu checkpoint ra hệ thống bền vững theo chu kỳ, **không chỉ trong emptyDir**.
-- Đừng báo HTTP success hoặc ack message trước khi dữ liệu quan trọng được commit ở nơi có durability đúng yêu cầu.
+- If a Pod is evicted before writing the durable result, the job can **retry** from the durable input.
+- If the output was committed yet the Pod was killed before reporting Job succeeded, a retry may re-run: require idempotency or an appropriate processing lock.
+- If a checkpoint is worth more than restarting from scratch, save checkpoints periodically to a durable system, **not only in `emptyDir`**.
+- Do not report HTTP success or ack a message before critical data is committed in a store with the required durability.
 
-### 10.3. Mẫu an toàn: sidecar phục vụ file được init tạo
+### 10.3. Safe Pattern: Sidecar Serving Files Generated by Init
 
-Init container tạo assets tạm từ nguồn không nhạy cảm, app đọc chỉ đọc, sidecar có thể cập nhật version mới qua quy trình công bố file an toàn. Khi Pod rollout:
+The init container generates temporary assets from non-sensitive sources, the app reads read-only, and a sidecar can publish new versions via a safe file-publishing workflow. On Pod rollout:
 
-- Init container chạy lại, tạo bản nội dung mới.
-- App container mount `emptyDir` mới, không cần dữ liệu Pod cũ.
-- Ready chỉ chuyển True khi assets đủ để phục vụ, tránh trả 404 trong lúc init/warm-up.
-- Mỗi replica có bản sao riêng; nếu cần nhất quán theo version thì dùng immutable image/artifact digest hoặc nguồn cấu hình/asset đã version hóa.
+- The init container runs again, creating a fresh copy of the content.
+- The app container mounts the new `emptyDir`, needing no old Pod data.
+- Ready only turns True once assets are sufficient to serve, avoiding 404s during init/warm-up.
+- Each replica has its own copy; if version consistency is needed, use immutable image/artifact digests or versioned configuration/asset sources.
 
-### 10.4. Anti-pattern: database viết vào `emptyDir`
+### 10.4. Anti-Pattern: Database Writing to `emptyDir`
 
 ~~~yaml
-# ANTI-PATTERN — chỉ minh họa điều KHÔNG nên làm cho production database
+# ANTI-PATTERN — illustrates what NOT to do for a production database
 spec:
   containers:
     - name: database
@@ -1110,25 +1110,25 @@ spec:
       emptyDir: {}
 ~~~
 
-Một Pod bị xóa hoặc reschedule làm dữ liệu database **không được giữ**. Thêm `restartPolicy: Always`, `readinessProbe` hoặc PriorityClass cao **không cứu dữ liệu** khi Pod bị thay.
+Deleting or rescheduling a Pod means the database data **is not retained**. Adding `restartPolicy: Always`, `readinessProbe`, or a high PriorityClass **does not save the data** when the Pod is replaced.
 
-Với database production, chọn kiến trúc storage/replication/backup phù hợp (thường PVC và operator/StatefulSet), kèm policy giữ/xóa PV, failover, quorum và restore test. Chỉ chạy database với `emptyDir` trong test **chấp nhận mất sạch dữ liệu** và được đánh dấu rõ là disposable.
+For production databases, choose an appropriate storage/replication/backup architecture (typically PVCs and an operator/StatefulSet), along with PV retention/deletion policies, failover, quorum, and restore testing. Only run a database with `emptyDir` in tests that **accept complete data loss** and are explicitly marked disposable.
 
-### 10.5. Anti-pattern: giả định mọi Pod của Deployment chia sẻ file
+### 10.5. Anti-Pattern: Assuming All Pods in a Deployment Share Files
 
-Ví dụ hai replicas:
+Suppose two replicas exist:
 
 ~~~text
 Deployment report-worker replicas=2
-  Pod A: /work/report.csv thuộc emptyDir A
-  Pod B: /work/report.csv thuộc emptyDir B
+  Pod A: /work/report.csv belongs to emptyDir A
+  Pod B: /work/report.csv belongs to emptyDir B
 ~~~
 
-Client được Service load balance tới Pod B **không** thấy file do Pod A tạo, dù container path cùng `/work/report.csv`. Vấn đề không nằm ở Service selector hay DNS: dữ liệu nằm tại **hai volume tạm riêng**. Dùng shared storage/object store hoặc thay thiết kế giao tiếp giữa replicas nếu business workflow yêu cầu.
+A client load-balanced by a Service to Pod B **will not** see a file created by Pod A, even though the container path is `/work/report.csv` in both. The issue is not the Service selector or DNS: the data lives in **two separate temporary volumes**. Use shared storage/object storage or change inter-replica communication design if the business workflow requires it.
 
-### 10.6. Anti-pattern: mount `emptyDir` che directory có sẵn trong image
+### 10.6. Anti-Pattern: Mounting `emptyDir` Over an Existing Directory in the Image
 
-Nếu image chứa code tại `/app` và bạn mount một `emptyDir` rỗng vào `/app`:
+If an image contains code at `/app` and you mount an empty `emptyDir` at `/app`:
 
 ~~~yaml
 volumeMounts:
@@ -1136,108 +1136,108 @@ volumeMounts:
     mountPath: /app
 ~~~
 
-Nội dung đã có trong image tại `/app` có thể bị **che bởi filesystem mount** trong container. App có thể báo “file not found” hoặc không khởi động. Tránh mount đè đường dẫn code/config; dùng path riêng như `/var/cache/app` hoặc `/work`, hoặc copy seed cần thiết qua init container nếu thật sự có lý do.
+Existing contents in the image at `/app` can be **obscured by the filesystem mount** inside the container. The app may report "file not found" or fail to start. Avoid mounting over code/config paths; use a dedicated path like `/var/cache/app` or `/work`, or copy required seed files via an init container if truly justified.
 
-### 10.7. Anti-pattern: dùng `sizeLimit` như cam kết về hiệu năng
+### 10.7. Anti-Pattern: Treating `sizeLimit` as a Performance Guarantee
 
-`emptyDir.sizeLimit: 1Gi` không có nghĩa:
+`emptyDir.sizeLimit: 1Gi` does not mean:
 
-- Node đã dành riêng 1Gi disk trống cho Pod.
-- Volume đạt SLA IOPS/throughput/latency.
-- Pod được bảo vệ khỏi DiskPressure của node khác.
-- File được bảo đảm giữ sau node drain hoặc Pod deletion.
+- The node has reserved 1Gi of free disk for the Pod.
+- The volume meets an IOPS/throughput/latency SLA.
+- The Pod is shielded from `DiskPressure` caused by other nodes/Pods.
+- Files are guaranteed to persist after node drain or Pod deletion.
 
-Đối với ứng dụng cần I/O ổn định, phải đo node filesystem, storage backend và behavior khi cạnh tranh. Nếu cần bền vững hoặc SLA storage riêng, đánh giá PVC/storage class phù hợp.
+For applications requiring steady I/O, measure the node filesystem, storage backend, and behavior under contention. If durability or dedicated storage SLAs are needed, evaluate a suitable PVC/StorageClass.
 
-## 11. Checklist áp dụng trong môi trường thật
+## 11. Checklist for Real-World Adoption
 
-### Trước khi chọn volume
+### Before Choosing a Volume
 
-- [ ] Dữ liệu này có thể **mất toàn bộ** khi Pod bị xóa hoặc tạo lại không?
-- [ ] Nếu không, đã chọn PVC/object store/database/queue bền vững phù hợp chưa?
-- [ ] Có nhiều Pod cần chia sẻ dữ liệu không? `emptyDir` chỉ chia sẻ **trong cùng Pod**.
-- [ ] Vòng đời init/app/sidecar đã rõ: ai ghi, ai đọc, ai xóa file?
-- [ ] Dữ liệu có thể sinh lại sau cache miss/Pod reschedule hay không?
-- [ ] Có yêu cầu về RPO/RTO, backup, replica consistency hoặc audit cần storage khác không?
+- [ ] Can this data be **completely lost** when the Pod is deleted or recreated?
+- [ ] If not, have you selected a durable PVC/object store/database/queue?
+- [ ] Do multiple Pods need to share the data? `emptyDir` only shares **within the same Pod**.
+- [ ] Is the init/app/sidecar lifecycle clear: who writes, who reads, who deletes files?
+- [ ] Can the data be regenerated after a cache miss or Pod reschedule?
+- [ ] Are there RPO/RTO, backup, replica consistency, or audit requirements demanding different storage?
 
-### Khi cấu hình
+### When Configuring
 
-- [ ] `spec.volumes[].emptyDir` và `volumeMounts[].name` khớp, mountPath không che nội dung quan trọng của image.
-- [ ] Đã chọn mặc định node filesystem hay `medium: Memory` theo dung lượng/latency/chi phí.
-- [ ] Có `sizeLimit` phù hợp; không xem nó là hard reservation của node.
-- [ ] Với disk-backed volume, khai báo requests/limits `ephemeral-storage` khi policy/nền tảng yêu cầu.
-- [ ] Với tmpfs, tính dung lượng volume vào **memory budget** và kiểm tra OOM risk.
-- [ ] Có `resources.requests/limits` CPU/memory cho init/app containers theo nhu cầu.
-- [ ] Dùng UID/GID/`fsGroup` và `readOnly` mount để giảm rủi ro quyền truy cập.
-- [ ] Không đưa Secret/password thật vào volume nếu chưa đánh giá bảo mật và lifecycle.
-- [ ] Không dùng `hostPath`/privileged chỉ để làm file chia sẻ dễ hơn.
+- [ ] `spec.volumes[].emptyDir` and `volumeMounts[].name` match, and `mountPath` does not obscure critical image contents.
+- [ ] Chosen default node filesystem vs. `medium: Memory` based on capacity/latency/cost.
+- [ ] Appropriate `sizeLimit` set; not treated as a hard node reservation.
+- [ ] For disk-backed volumes, `ephemeral-storage` requests/limits declared when required by policy/platform.
+- [ ] For tmpfs, volume capacity factored into the **memory budget** and OOM risk evaluated.
+- [ ] CPU/memory `resources.requests/limits` set for init/app containers per requirements.
+- [ ] UID/GID/`fsGroup` and `readOnly` mounts used to reduce access permission risks.
+- [ ] No real Secrets/passwords placed in the volume without evaluating security and lifecycle.
+- [ ] No `hostPath`/privileged used merely to make file sharing easier.
 
-### Khi vận hành
+### When Operating
 
-- [ ] Có metrics/cảnh báo disk/node `DiskPressure`, memory pressure, Pod eviction/OOM và lỗi ENOSPC.
-- [ ] Có cơ chế xóa cache/temp file theo giới hạn, không để log/unbounded artifacts lấp đầy node.
-- [ ] Có runbook phân biệt **container restart** với **Pod replacement** bằng UID.
-- [ ] Đã kiểm thử rollout, scale-out, scale-down, drain và node loss ở môi trường thử nghiệm phù hợp.
-- [ ] Không dùng nội dung `emptyDir` làm nguồn dữ liệu duy nhất cho request đã được xác nhận thành công.
-- [ ] Có cleanup/termination logic theo best effort, nhưng không dựa vào SIGTERM/preStop làm bảo đảm durability.
-- [ ] Đã xác định dữ liệu từ Job retry hoặc StatefulSet Pod mới phải được tái tạo hay tải từ đâu.
-- [ ] Khi xử lý sự cố, không xóa thủ công dữ liệu dưới kubelet root trên node.
+- [ ] Metrics/alerts in place for disk/node `DiskPressure`, memory pressure, Pod eviction/OOM, and ENOSPC errors.
+- [ ] Bounded cache/temp file cleanup mechanisms exist so logs/unbounded artifacts do not fill the node.
+- [ ] Runbook exists distinguishing **container restart** from **Pod replacement** via UID.
+- [ ] Rollouts, scale-out, scale-down, drains, and node losses tested in an appropriate staging/test environment.
+- [ ] `emptyDir` contents never used as the sole source of data for an acknowledged successful request.
+- [ ] Best-effort cleanup/termination logic exists, without relying on SIGTERM/`preStop` as a durability guarantee.
+- [ ] Defined how data is regenerated or fetched on Job retries or new StatefulSet Pods.
+- [ ] During incident response, never manually delete data under the kubelet root on a node.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “`emptyDir` bị xóa mỗi khi container restart.” | Volume gắn với **Pod**, không phải một lần khởi động container; thường còn khi container restart trong cùng Pod. |
-| “Pod mới có cùng tên nên dùng lại `emptyDir` cũ.” | UID Pod mới có volume mới, ban đầu trống. |
-| “Deployment rollout giữ cache cũ vì cùng selector.” | Pod template thay tạo Pod mới; `emptyDir` không được migrate. |
-| “StatefulSet có ordinal ổn định nên emptyDir persistent.” | Danh tính tên Pod khác lifecycle volume; cần PVC cho dữ liệu bền vững. |
-| “Hai Pod cùng khai báo `name: cache` sẽ thấy cùng folder.” | Tên chỉ có scope trong từng Pod spec; mỗi Pod có volume riêng. |
-| “Dùng Service là có thể đọc chung file emptyDir giữa replicas.” | Service giải quyết mạng, không chia sẻ filesystem. |
-| “`medium: Memory` không ảnh hưởng memory limit.” | tmpfs được tính vào memory usage, có thể gây OOM. |
-| “`ephemeral-storage` limit bảo vệ tmpfs.” | tmpfs tính vào memory, không như disk-backed local ephemeral storage. |
-| “`sizeLimit` bảo đảm có đủ disk trống và IOPS.” | Không có hard reservation/performance SLA; node filesystem có thể đầy trước. |
-| “Pod Guaranteed hoặc priority cao sẽ không mất emptyDir.” | QoS/priority không thay đổi lifecycle của volume. |
-| “Pod Evicted chỉ restart container nên file còn.” | Eviction loại Pod khỏi node; volume tạm không được bảo toàn. |
-| “Chỉ cần preStop hook là file chắc chắn upload xong.” | Node failure/forced termination có thể bỏ qua hoặc cắt ngắn graceful shutdown. |
-| “Mount readOnly cho reader có nghĩa writer không thể sửa dữ liệu.” | readOnly chỉ áp trên mount của reader; writer vẫn có thể cập nhật/xóa. |
-| “`hostPath` là cách tốt để làm dữ liệu tạm persistent.” | HostPath phụ thuộc node và có rủi ro bảo mật, không phải storage bền vững portable. |
-| “Xóa Pod giúp xóa an toàn mọi secret từng ghi trong volume.” | Dọn lifecycle không phải cryptographic secure erase hoặc bảo đảm không còn bản sao. |
-| “`kubectl top` không thấy disk nghĩa là emptyDir không chiếm disk.” | Metrics Server chủ yếu CPU/memory; cần telemetry local storage phù hợp. |
+| "`emptyDir` is deleted every time a container restarts." | The volume is tied to the **Pod**, not a single container startup; it usually persists across container restarts in the same Pod. |
+| "A new Pod with the same name reuses the old `emptyDir`." | A new Pod UID gets a new, initially empty volume. |
+| "Deployment rollouts preserve the old cache because the selector is the same." | Updating the Pod template creates new Pods; `emptyDir` is not migrated. |
+| "StatefulSet has stable ordinals, so `emptyDir` is persistent." | Pod name identity differs from volume lifecycle; a PVC is required for durable data. |
+| "Two Pods declaring `name: cache` see the same folder." | The name is scoped per Pod spec; each Pod has its own volume. |
+| "Using a Service lets replicas share `emptyDir` files." | Services handle networking, not filesystem sharing. |
+| "`medium: Memory` does not affect memory limits." | tmpfs counts toward memory usage and can cause OOM. |
+| "`ephemeral-storage` limits protect tmpfs." | tmpfs counts toward memory, not like disk-backed local ephemeral storage. |
+| "`sizeLimit` guarantees enough free disk and IOPS." | No hard reservation or performance SLA; the node filesystem can fill up sooner. |
+| "Guaranteed Pods or high priority will not lose `emptyDir`." | QoS/priority does not alter the volume's lifecycle. |
+| "`Evicted` Pods only restart the container, so files survive." | Eviction removes the Pod from the node; temporary volumes are not preserved. |
+| "Just adding a `preStop` hook ensures files finish uploading." | Node failure or forced termination can skip or cut short graceful shutdown. |
+| "Mounting `readOnly` for reader means writer cannot alter data." | `readOnly` applies only to the reader's mount; the writer can still update/delete. |
+| "`hostPath` is a good way to make temporary data persistent." | `hostPath` is node-dependent and carries security risks; it is not portable durable storage. |
+| "Deleting a Pod securely erases any secret written to the volume." | Lifecycle cleanup is not cryptographic secure erase or a guarantee against leftover copies. |
+| "`kubectl top` shows no disk, so `emptyDir` uses no disk." | Metrics Server focuses on CPU/memory; proper local storage telemetry is required. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `emptyDir` được tạo ở thời điểm nào trong vòng đời của Pod? Nó có được tạo ngay khi API server lưu Pod manifest không?
-2. Vì sao một container crash rồi restart trong cùng Pod thường vẫn đọc được file ở `emptyDir`?
-3. Sau khi Pod bị xóa và Deployment tạo Pod mới cùng label, dữ liệu `emptyDir` cũ đi đâu?
-4. Nếu StatefulSet tạo lại `db-0` với cùng tên, vì sao `emptyDir` của Pod trước không được giữ?
-5. Phân biệt một volume `emptyDir` được mount tại `/out` trong init container và `/app/data` trong app container. Hai đường dẫn có trỏ tới cùng dữ liệu không?
-6. Tại sao hai Pod replica dùng cùng `emptyDir.name` không chia sẻ được file?
-7. Khi nào chọn `medium: Memory` thay vì `emptyDir: {}`? Những rủi ro memory nào xuất hiện?
-8. Một container có memory limit 128Mi, heap cần 100Mi và ghi thêm 50Mi vào tmpfs. Điều gì có thể xảy ra dù `sizeLimit: 64Mi`?
-9. `emptyDir.sizeLimit` khác `resources.requests.ephemeral-storage` và `resources.limits.ephemeral-storage` như thế nào?
-10. Vì sao node có thể báo DiskPressure khi một `emptyDir` vẫn chưa đạt sizeLimit?
-11. Vì sao Pod `Evicted` khác container `OOMKilled` về khả năng giữ volume trong cùng Pod?
-12. Nếu hai container mount chung volume nhưng reader bị Permission denied, bạn sẽ kiểm tra UID/GID/`fsGroup` và mount thế nào?
-13. Một writer đang ghi file và reader đọc ngay, rủi ro nào xảy ra? Làm sao công bố file đã hoàn tất an toàn hơn?
-14. Nếu ứng dụng dùng `emptyDir` làm cache, những đặc tính nào cần có để Pod mới khởi động với cache rỗng mà vẫn đúng nghiệp vụ?
-15. Vì sao dùng `emptyDir` cho database data directory là anti-pattern dù ứng dụng có replica và restartPolicy Always?
-16. `readOnly: true` trên mount của reader có bảo đảm writer không thay đổi được file trong cùng volume không?
-17. Vì sao mount `emptyDir` rỗng vào đường dẫn đang chứa code/config trong image có thể khiến ứng dụng không khởi động?
-18. Pod có UID mới nhưng `seed.txt` vẫn xuất hiện do init container. Vì sao phải dùng một marker riêng để kiểm chứng lifecycle?
-19. Với Job xử lý lâu, checkpoint cần sống qua node eviction. Nên lưu checkpoint vào đâu thay vì chỉ emptyDir?
-20. Quy trình nào an toàn hơn khi `df` cho thấy disk đầy: xóa thủ công thư mục kubelet trên node, hay điều tra node pressure và cleanup qua runbook?
+1. When in a Pod's lifecycle is `emptyDir` created? Is it created immediately when the API server saves the Pod manifest?
+2. Why can a container that crashes and restarts inside the same Pod usually still read files in `emptyDir`?
+3. After a Pod is deleted and a Deployment creates a new Pod with the same labels, where does the old `emptyDir` data go?
+4. If a StatefulSet recreates `db-0` with the same name, why is the previous Pod's `emptyDir` not kept?
+5. Contrast an `emptyDir` volume mounted at `/out` in an init container and `/app/data` in an app container. Do both paths point to the same data?
+6. Why do two Pod replicas using the same `emptyDir.name` not share files?
+7. When should you choose `medium: Memory` instead of `emptyDir: {}`? What memory risks arise?
+8. A container has a 128Mi memory limit, its heap needs 100Mi, and it writes another 50Mi to tmpfs. What can happen despite `sizeLimit: 64Mi`?
+9. How does `emptyDir.sizeLimit` differ from `resources.requests.ephemeral-storage` and `resources.limits.ephemeral-storage`?
+10. Why can a node report `DiskPressure` when an `emptyDir` has not yet reached `sizeLimit`?
+11. Why does a Pod being `Evicted` differ from a container being `OOMKilled` regarding preserving the volume in the same Pod?
+12. If two containers mount the same volume but the reader gets `Permission denied`, how would you inspect UID/GID/`fsGroup` and mounts?
+13. A writer is writing a file while a reader reads concurrently—what risk occurs? How can completed files be published more safely?
+14. If an application uses `emptyDir` as a cache, what properties are needed so a new Pod starting with an empty cache still behaves business-correctly?
+15. Why is using `emptyDir` for a database data directory an anti-pattern even with replicas and `restartPolicy: Always`?
+16. Does `readOnly: true` on the reader's mount guarantee the writer cannot modify files in the same volume?
+17. Why can mounting an empty `emptyDir` over a path containing code/config in the image prevent the application from starting?
+18. A Pod gets a new UID yet `seed.txt` still appears because of the init container. Why must you use a separate marker to verify the lifecycle?
+19. For a long-running Job, checkpoints must survive node eviction. Where should checkpoints be saved instead of only `emptyDir`?
+20. Which procedure is safer when `df` shows a full disk: manually deleting kubelet folders on the node, or investigating node pressure and cleaning up via a runbook?
 
-## 14. Tài liệu tham khảo để đối chiếu với phiên bản cluster
+## 14. Official References to Cross-Check with Your Cluster Version
 
-Các tài liệu chính thức của Kubernetes giải thích kỹ hơn về volume lifecycle và cách quản lý tài nguyên:
+Official Kubernetes documentation explains volume lifecycles and resource management in greater detail:
 
-1. [Kubernetes — Volumes: `emptyDir`](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir): lúc tạo/xóa, chia sẻ giữa containers, `medium` và `sizeLimit`.
-2. [Kubernetes — Local ephemeral storage](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/): scheduler, disk accounting, logs/writable layers, quota, measurement và eviction.
-3. [Kubernetes — Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): memory-backed `emptyDir`, memory limits, requests/limits và OOM.
-4. [Kubernetes — Ephemeral Volumes](https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/): `emptyDir`, CSI ephemeral và generic ephemeral volumes.
-5. [Kubernetes — Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/): kubelet eviction signals, Pod eviction và áp lực node.
-6. [Kubernetes — Configure a Pod to use a volume for storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-volume-storage/): ví dụ cấu hình và mount volume.
+1. [Kubernetes — Volumes: `emptyDir`](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir): creation/deletion timing, sharing across containers, `medium`, and `sizeLimit`.
+2. [Kubernetes — Local ephemeral storage](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/): scheduler, disk accounting, logs/writable layers, quotas, measurement, and eviction.
+3. [Kubernetes — Resource management for Pods and containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): memory-backed `emptyDir`, memory limits, requests/limits, and OOM.
+4. [Kubernetes — Ephemeral Volumes](https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/): `emptyDir`, CSI ephemeral, and generic ephemeral volumes.
+5. [Kubernetes — Node-pressure eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/): kubelet eviction signals, Pod eviction, and node pressure.
+6. [Kubernetes — Configure a Pod to use a volume for storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-volume-storage/): configuration and volume mount examples.
 
-Các chi tiết về storage filesystem layout, container runtime, cgroups, swap, quota và cách enforce `sizeLimit` có thể thay đổi theo **Kubernetes version, node OS và cấu hình cluster**. Hãy đối chiếu tài liệu phiên bản đang vận hành và xác minh bằng các metrics/events thực; ví dụ trong bài chỉ dùng cho **lab đã được phép**, không phải một runbook tự động dọn tài nguyên production.
+Details regarding storage filesystem layout, container runtime, cgroups, swap, quotas, and `sizeLimit` enforcement can vary by **Kubernetes version, node OS, and cluster configuration**. Cross-check your running version's documentation and verify with real metrics/events; examples in this lesson are strictly for **authorized labs**, not an automated production cleanup runbook.
 
-**Ghi nhớ:** `emptyDir` là **không gian dữ liệu tạm thuộc một Pod trên một node**. Nó phù hợp để chia sẻ file giữa init/app/sidecar hoặc làm scratch/cache có thể dựng lại; dữ liệu thường sống qua **container restart trong cùng Pod** nhưng **không theo Pod mới** sau deletion, eviction, reschedule hay rollout. Chọn `sizeLimit`, requests/limits và medium đúng tài nguyên; giữ dữ liệu quan trọng ở **PVC/object storage/database** có durability phù hợp. Khi debug, luôn kiểm tra **Pod UID, mount path, node pressure, memory/disk accounting và Events** trước khi kết luận volume bị mất.
+**Key takeaway:** `emptyDir` is an **ephemeral data space belonging to a single Pod on a single node**. It is suitable for sharing files between init/app/sidecar containers or serving as rebuildable scratch/cache; data typically survives **container restarts within the same Pod** but **does not follow a new Pod** after deletion, eviction, rescheduling, or rollout. Choose `sizeLimit`, requests/limits, and medium to match the actual resource; keep critical data in a **PVC/object storage/database** with appropriate durability. When debugging, always check **Pod UID, mount paths, node pressure, memory/disk accounting, and Events** before concluding a volume was lost.

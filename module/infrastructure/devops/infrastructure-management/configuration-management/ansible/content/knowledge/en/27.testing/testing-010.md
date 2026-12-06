@@ -1,138 +1,138 @@
-# Kiểm tra đường lỗi, phục hồi và giới hạn mô phỏng bằng container trong Ansible
+# Testing Failure Paths, Recovery, and Container Simulation Limits in Ansible
 
-## 1. Vì sao kiểm thử Ansible phải bao gồm đường lỗi?
+## 1. Why Must Ansible Testing Cover Failure Paths?
 
-Một playbook cấu hình hạ tầng thường trông đúng khi mọi điều kiện thuận lợi: máy truy cập được, gói phần mềm tải về thành công, cấu hình hợp lệ và dịch vụ khởi động như dự kiến. Tuy nhiên trong vận hành nhiều máy, những điều kiện này có thể bị phá vỡ giữa chừng. Mạng bị gián đoạn, một package repository trả lỗi, file cấu hình có giá trị sai, task chuyển đổi dữ liệu thất bại hoặc một host không đủ quyền. Chỉ chạy playbook trên đường thành công (*happy path*) sẽ bỏ sót những rủi ro ảnh hưởng trực tiếp đến khả năng phục hồi hệ thống.
+An infrastructure configuration playbook looks straightforward when everything goes right: hosts are reachable, packages download cleanly, configs are valid, and services start as expected. In multi-host operations, however, conditions break midway. Networks drop, package repositories return errors, config files hold invalid values, data transformation tasks fail, or a host lacks permissions. Testing only the *happy path* misses risks that directly impact system resilience.
 
-Trong chương **Kiểm thử** của lộ trình quản lý cấu hình hạ tầng bằng Ansible, cần kiểm tra ba nhóm hành vi:
+In the **Testing** chapter of the Ansible infrastructure configuration management track, three behavioral areas require verification:
 
-1. **Đường lỗi (*failure path*):** Một task bị lỗi như thế nào? Ansible tiếp tục, dừng host hay dừng toàn bộ đợt chạy? Các task và handler nào thực sự được gọi?
-2. **Phục hồi (*recovery*):** Sau một lỗi có thể đưa cấu hình về trạng thái đã biết, ghi nhận sự cố và dừng rollout đúng lúc không? Phục hồi có được kiểm chứng bằng trạng thái thật không?
-3. **Giới hạn mô phỏng:** Container, check mode hoặc môi trường thử nghiệm có thể xác nhận điều gì, và các yếu tố nào cần chuyển sang VM, staging hoặc hạ tầng gần production để kiểm tra?
+1. **Failure paths:** How does a task fail? Does Ansible continue, stop that host, or halt the entire batch? Which tasks and handlers actually execute?
+2. **Recovery:** After a failure, can configuration return to a known-good state, log the incident, and stop the rollout in time? Is recovery verified against actual host state?
+3. **Simulation limits:** What can containers, check mode, or test sandboxes verify, and which behaviors require VMs, staging, or near-production infrastructure?
 
-Mục tiêu là xây dựng kiểm thử có **đầu vào rõ, lỗi được tiêm có kiểm soát, trạng thái kỳ vọng và bằng chứng**. Bài gồm một lab trên `localhost` không cần root và một kịch bản Molecule với Docker để minh họa kiểm thử role, idempotency, drift và hồi phục.
+The goal is designing tests with **explicit inputs, controlled fault injection, expected outcomes, and observable evidence**. This lesson combines a `localhost` lab requiring no root privileges with a Docker-based Molecule scenario demonstrating role testing, idempotency, drift repair, and recovery.
 
-> **Quy tắc an toàn của bài thực hành:** Chỉ tiêm lỗi trong thư mục tạm của lab hoặc container thử nghiệm được cấp phép. Các ví dụ cố ý làm một task thất bại chỉ để quan sát cơ chế xử lý của Ansible; không chạy chúng trên inventory production, dịch vụ dùng chung hoặc host chứa dữ liệu thật.
+> **Lab safety rule:** Inject faults only inside temporary lab directories or authorized test containers. Examples that intentionally fail tasks exist solely to observe Ansible's error-handling mechanics; never run them against production inventories, shared services, or hosts holding live data.
 
-## 2. Phân loại lỗi trước khi viết cơ chế cứu hộ
+## 2. Classifying Failures Before Writing Recovery Logic
 
-Không phải mọi lỗi đều có cùng ý nghĩa đối với Ansible:
+Not every error means the same thing to Ansible:
 
-| Tình huống | Trạng thái/biểu hiện | Hành vi cần nhận biết | Kiểm thử tiêu biểu |
-| --- | --- | --- | --- |
-| Task trả `failed` | Module trả lỗi, `assert` không đạt, `fail` được gọi, hoặc `failed_when` đánh giá thành true. | Task trong `block` có thể kích hoạt `rescue`. | Tiêm lỗi sau khi ghi một file mới và kiểm tra phục hồi. |
-| Host `UNREACHABLE` | SSH/WinRM/PSRP không thể thiết lập phiên hoặc thực thi module. | Không phải lỗi task thông thường; `rescue`/`always` của block **không được bảo đảm chạy** khi host unreachable. | Chặn đường mạng giữa controller và VM thử nghiệm, quan sát recap. |
-| Lỗi cú pháp/định nghĩa task | YAML sai, tên module sai hoặc các lỗi không thể phân tích playbook. | Ansible có thể dừng trước khi vào block; `rescue` không xử lý được. | `--syntax-check`, `ansible-lint` trước thực thi. |
-| Task bị `skipped` | Điều kiện `when` không thỏa hoặc tag/limit loại task. | Không đồng nghĩa `failed`; không kích hoạt `rescue`. | Chạy một nhánh `when` false và kiểm tra task không xảy ra. |
-| Task `changed` và đã `notify` | Một thay đổi được ghi nhận, handler được xếp lịch. | Handler thường chạy ở điểm xử lý sau đó; thất bại trước thời điểm đó có thể ngăn handler chạy. | Thay file, tiêm lỗi trước flush, kiểm tra trạng thái dịch vụ. |
-| `ignore_errors: true` | Task vẫn có thể báo thất bại nhưng play tiếp tục. | Việc tiếp tục **không tự chứng minh** hệ thống đã hồi phục; có thể che lỗi cần dừng rollout. | So sánh với `block`/`rescue` có kiểm tra hậu điều kiện. |
-| Lỗi biến/configuration ở runtime | Biến bắt buộc thiếu, giá trị biến sai kiểu hoặc template không render được. | Có thể thất bại trước khi vào task có cơ chế phục hồi. | `assert` đầu vào và kiểm thử các biến cố ý không hợp lệ. |
+| Scenario | Status / symptom | Behavior to recognize | Typical test |
+|---|---|---|---|
+| Task returns `failed` | Module fails, `assert` fails, `fail` executes, or `failed_when` evaluates true. | Tasks inside a `block` can trigger `rescue`. | Inject a failure after writing a new file and verify recovery. |
+| Host `UNREACHABLE` | SSH/WinRM/PSRP cannot open a session or run modules. | Not a normal task failure; `block`'s `rescue`/`always` are **not guaranteed to run** when a host is unreachable. | Block network traffic between controller and test VM, inspect recap. |
+| Syntax / task definition error | Invalid YAML, bad module name, or unparseable playbook. | Ansible aborts before entering blocks; `rescue` cannot catch it. | `--syntax-check` and `ansible-lint` before execution. |
+| Task `skipped` | `when` condition is false, or excluded by tags/limit. | Not equivalent to `failed`; does not trigger `rescue`. | Run a false `when` branch and verify the task did not execute. |
+| Task `changed` and `notify` fired | Change recorded, handler queued. | Handlers typically run at flush points; an unrescued failure before flush can prevent handlers from running. | Edit file, inject failure before flush, inspect service state. |
+| `ignore_errors: true` | Task may report failure while play continues. | Continuing **does not prove** recovery; can mask errors that should halt rollout. | Compare against `block`/`rescue` with explicit postcondition checks. |
+| Runtime variable/config error | Missing required var, wrong type, or template render failure. | Can fail before reaching recovery blocks. | Input `assert` checks and deliberate invalid-var tests. |
 
-Theo tài liệu Ansible, `rescue` xử lý task đã vào trạng thái `failed` trong `block`. Lỗi task không hợp lệ và host `UNREACHABLE` không kích hoạt `rescue` hoặc `always` theo cơ chế thông thường; muốn thử lại host unreachable cần các biện pháp kết nối/điều phối riêng như `meta: clear_host_errors` khi thích hợp.
+Per Ansible documentation, `rescue` handles tasks that enter `failed` status inside a `block`. Invalid task definitions and `UNREACHABLE` hosts do not trigger `rescue` or `always` normally; recovering unreachable hosts requires connection/orchestration handling such as `meta: clear_host_errors` when appropriate.
 
-Một playbook có thể có `rescued=1` trong recap và **exit code thành công** khi tất cả tác vụ `rescue` hoàn tất. Vì thế test phải đánh giá cả **trạng thái hệ thống sau phục hồi** và **ý nghĩa nghiệp vụ của lỗi đã xảy ra**, không chỉ nhìn một mã thoát.
+A playbook can show `rescued=1` in the recap and **exit with status 0** if all `rescue` tasks succeed. Therefore, tests must verify both **post-recovery system state** and the **business impact of the error**, rather than inspecting only the exit code.
 
-## 3. Tầng kiểm thử: từ cú pháp tới môi trường thật
+## 3. Testing Layers: From Syntax to Production Environments
 
-Không nên đẩy mọi phép kiểm thử vào cùng một container. Mỗi tầng có giá trị và giới hạn riêng:
+Do not force every check into a single container. Each layer brings distinct value and boundaries:
 
-| Tầng | Công cụ | Điều kiểm chứng được | Giới hạn |
-| --- | --- | --- | --- |
-| Tĩnh | `ansible-playbook --syntax-check`, `ansible-lint`, review YAML | Cú pháp playbook, cấu trúc cơ bản, một số anti-pattern. | Không chạy module, không kiểm tra mạng/service. |
-| Dự đoán thay đổi | `--check --diff` trên inventory lab | Thay đổi module có hỗ trợ check/diff mode dự kiến thực hiện. | Không thay thế việc cài thật và kiểm tra sau thay đổi; một số module không mô phỏng đầy đủ. |
-| Thực thi cục bộ | `hosts: localhost`, `connection: local` | Flow điều kiện, `block`/`rescue`, file, biến, phép assert. | Không mô phỏng SSH, systemd, reboot hoặc cloud API. |
-| Role/component | Molecule + Docker/Podman | Converge, idempotency, trạng thái file, một số thao tác package/process và drift có thể mô phỏng. | Container chia sẻ kernel, thường thiếu systemd/PID 1, capability và mạng tương đương VM. |
-| Tích hợp | VM thử nghiệm hoặc môi trường staging gần production | SSH/WinRM, systemd, reboot, package dependency, ACL, networking và các tình huống thực hơn. | Tốn công và chi phí; vẫn khác production về tải, topology hoặc dữ liệu. |
-| Rollout có kiểm soát | Canary, `serial`, health check, quan sát cảnh báo | Hành vi trên nền tảng thật, điều kiện dừng và quy trình người vận hành. | Không bảo đảm đã kiểm thử mọi sự cố hiếm gặp. |
+| Layer | Tools | What it verifies | Limitation |
+|---|---|---|---|
+| Static | `ansible-playbook --syntax-check`, `ansible-lint`, YAML review | Playbook syntax, basic structure, certain anti-patterns. | Runs no modules; checks neither networks nor services. |
+| Change preview | `--check --diff` on lab inventory | Predicted changes from modules supporting check/diff mode. | Does not replace real installs or post-change verification; incomplete simulation in some modules. |
+| Local execution | `hosts: localhost`, `connection: local` | Conditional flows, `block`/`rescue`, files, variables, assertions. | Cannot simulate SSH, systemd, reboots, or cloud APIs. |
+| Role/component | Molecule + Docker/Podman | Converge, idempotency, file state, some package/process tasks, simulated drift. | Containers share host kernel and usually lack systemd/PID 1, capabilities, and VM networking. |
+| Integration | Test VMs or near-production staging | SSH/WinRM, systemd, reboots, package dependencies, ACLs, networking, realistic workflows. | Higher effort/cost; still differs from production in load, topology, or data. |
+| Controlled rollout | Canary, `serial`, health checks, alerting | Live behavior on real platforms, stop triggers, operator runbooks. | Cannot guarantee coverage of every rare edge case. |
 
-Thứ tự khuyến nghị: **syntax/lint → test logic nhỏ → role/container → VM/staging → canary/production có phê duyệt**. Việc một container pass chỉ cho biết những điều đã được đo trong điều kiện container. Với role quản lý service hệ thống hoặc kernel, VM/staging là bước xác minh cần thiết.
+Recommended order: **syntax/lint → small logic tests → role/container → VM/staging → approved canary/production**. Passing inside a container certifies only what the container can measure. For roles managing system services or kernel settings, VM/staging verification is mandatory.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi role / playbook"] --> B["Syntax + lint"]
-    B --> C["Test đường thành công và đường lỗi"]
+    A["Role / playbook change"] --> B["Syntax + lint"]
+    B --> C["Test happy path and failure path"]
     C --> D["Molecule: converge + idempotence + verify"]
-    D --> E["Molecule: side effect → sửa drift → verify"]
-    E --> F{"Có yếu tố host/kernel/systemd/SSH?"}
-    F -->|Có| G["VM / staging integration test"]
-    F -->|Không| H["Kiểm tra acceptance và giới hạn phạm vi"]
+    D --> E["Molecule: side effect → drift repair → verify"]
+    E --> F{"Involves host/kernel/systemd/SSH?"}
+    F -->|Yes| G["VM / staging integration test"]
+    F -->|No| H["Review acceptance and scope limits"]
     G --> H
-    H --> I["Canary + quan sát trước rollout"]
+    H --> I["Canary + observation before rollout"]
 ```
 
-## 4. Thiết kế hợp đồng kiểm thử negative path
+## 4. Designing a Negative-Path Testing Contract
 
-Mỗi trường hợp kiểm thử cần xác định **lỗi được tiêm ở đâu**, **kết quả mong đợi** và **bằng chứng nào chứng minh được kết quả**. Ví dụ với một role cập nhật file cấu hình ứng dụng:
+Each test case should specify **where the fault is injected**, **expected outcome**, and **what evidence proves it**. Example for a role updating an app config file:
 
-| Kịch bản | Điểm tiêm lỗi | Kỳ vọng | Bằng chứng |
-| --- | --- | --- | --- |
-| Bình thường | Không tiêm lỗi. | File đích thành cấu hình mới; health check pass. | `slurp`/`stat`, phép `assert`. |
-| File ứng dụng không hợp lệ | Task kiểm tra cú pháp trả failed. | `rescue` phục hồi file cũ; không dùng cấu hình lỗi. | So sánh checksum/nội dung trước–sau; log tên failed task. |
-| Thiếu quyền ghi | Thực thi với tài khoản không có quyền. | Task thất bại có thông báo rõ; không âm thầm bỏ qua. | Exit code, owner/mode file trước–sau. |
-| Không kết nối được | Chặn SSH tới một VM lab. | Host được đánh dấu unreachable, workflow không giả định đã rollback qua host. | `UNREACHABLE`, kết quả kết nối, canary bị dừng. |
-| Handler có notify nhưng task sau failed | Thay file rồi gây lỗi trước flush. | Xác định chính xác handler có/không chạy theo cấu hình. | Log handler, trạng thái service/file. |
-| Drift sau converge | Một test sửa file thành giá trị khác mong muốn. | Converge tiếp theo đưa file về desired state. | `changed` khi sửa lại; verify pass. |
-| Chạy lại không đổi đầu vào | Converge hai lần. | Lần thứ hai không có thay đổi ngoài ý muốn. | Idempotence check của Molecule; recap. |
-| Dependency mất tạm thời | Endpoint giả lập trả lỗi rồi hồi phục. | Retry có giới hạn và error message sau khi hết số lượt. | Số lần thử, trạng thái endpoint. |
+| Scenario | Fault injection point | Expectation | Evidence |
+|---|---|---|---|
+| Normal | No fault injected. | Target file gets new config; health check passes. | `slurp`/`stat`, `assert` checks. |
+| Invalid app config | Syntax-validation task returns failed. | `rescue` restores old file; bad config is not used. | Before/after checksum/content comparison; logged failed task name. |
+| Missing write permissions | Run under unprivileged account. | Task fails with clear error; never silently skipped. | Exit code, file owner/mode before and after. |
+| Unreachable host | Block SSH to a lab VM. | Host marked `UNREACHABLE`; workflow does not assume host-side rollback ran. | `UNREACHABLE`, connection output, canary halted. |
+| Notified handler then failure | Edit file then fail before flush. | Verify exact expected handler execution behavior per config. | Handler logs, service/file state. |
+| Post-converge drift | Test edits file away from desired state. | Next converge restores desired state. | `changed` during repair; `verify` passes. |
+| Re-run with unchanged inputs | Converge twice. | Pass 2 makes no unwanted changes. | Molecule idempotence check; recap. |
+| Transient dependency outage | Mock endpoint fails then recovers. | Bounded retries then error message once exhausted. | Attempt count, endpoint status. |
 
-Đặc biệt phân biệt **phục hồi thao tác đã làm** với **tiếp tục rollout**. Nếu Ansible đã chép file cũ trở lại thành công nhưng lỗi xác minh deployment vẫn là sự cố nghiêm trọng, playbook có thể cần **thất bại có chủ đích sau phục hồi** để pipeline dừng. Nếu chỉ dùng `rescue` rồi trả thành công, CI có thể đánh dấu xanh dù ứng dụng mới không được triển khai.
+Carefully separate **undoing local changes** from **continuing rollout**. Even if Ansible successfully copies back the previous file, a failed deployment check remains a critical incident—the playbook may need to **fail intentionally after recovery** so the pipeline stops. If `rescue` succeeds and returns zero, CI could mark the run green even though the new release never deployed.
 
-## 5. Cơ chế block, rescue và always trong Ansible
+## 5. `block`, `rescue`, and `always` Mechanics in Ansible
 
-`block` gom một chuỗi task; `rescue` xử lý lỗi task xảy ra bên trong block; `always` dành cho công việc thường cần thực hiện sau block dù thành công hay thất bại trong phạm vi cơ chế block.
+`block` groups a sequence of tasks; `rescue` handles task failures inside the block; `always` handles cleanup or reporting intended to run after the block regardless of success or failure within block semantics.
 
 ```yaml
 ---
-- name: Minh họa cấu trúc xử lý lỗi
+- name: Illustrate error-handling structure
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Thực hiện công việc có khả năng thất bại
+    - name: Perform operation that may fail
       block:
-        - name: Kiểm tra đầu vào
+        - name: Validate inputs
           ansible.builtin.assert:
             that:
               - candidate_version | default('') | length > 0
 
-        - name: Giả lập lỗi ngay sau khi kiểm tra
+        - name: Simulate failure right after validation
           ansible.builtin.fail:
-            msg: "Lỗi có kiểm soát để kiểm thử rescue"
+            msg: "Controlled failure to test rescue"
           when: inject_failure | default(false) | bool
 
       rescue:
-        - name: Ghi nhận task gây lỗi (không chứa secret)
+        - name: Log failing task name (no secrets)
           ansible.builtin.debug:
-            msg: "Đã bắt lỗi tại: {{ ansible_failed_task.name }}"
+            msg: "Caught failure at: {{ ansible_failed_task.name }}"
 
       always:
-        - name: Báo kết thúc xử lý block
+        - name: Report completion of block handling
           ansible.builtin.debug:
-            msg: "Đã đi qua vùng xử lý có kiểm soát."
+            msg: "Completed controlled execution block."
 ```
 
-`ansible_failed_task.name` và `ansible_failed_result` cho phép truy cập thông tin lỗi trong `rescue`. Không in toàn bộ `ansible_failed_result` nếu task chứa mật khẩu, token hoặc cấu hình nhạy cảm.
+`ansible_failed_task.name` and `ansible_failed_result` expose failure metadata inside `rescue`. Never print full `ansible_failed_result` objects if tasks touch passwords, tokens, or sensitive configs.
 
-Hai giới hạn cần ghi nhớ:
+Two vital caveats:
 
-- `rescue` **không** phải câu lệnh `try/catch` bảo đảm xử lý mọi lỗi. Host `UNREACHABLE` và lỗi định nghĩa task có thể ngăn các bước cứu hộ thực thi; nơi không thể truy cập host, không thể chắc chắn ghi lại file ngay trên host.
-- Khi `rescue` thành công, Ansible coi task được cứu hộ là đã xử lý đối với tiến trình play và `any_errors_fatal`/`max_fail_percentage` thường không bị kích hoạt bởi lỗi đã được cứu. Vì vậy nếu deployment không đạt điều kiện nghiệm thu, cần **tái phát tín hiệu thất bại** sau khi phục hồi nếu chính sách yêu cầu dừng rollout.
+- `rescue` is **not** a universal `try/catch` guaranteed for every error. `UNREACHABLE` hosts and task definition errors can prevent recovery steps from running; when a host is unreachable, you cannot write files on it.
+- Once `rescue` succeeds, Ansible considers the rescued error handled for play continuation, and `any_errors_fatal`/`max_fail_percentage` generally will not trigger for that rescued failure. If deployment failed acceptance criteria, **re-raise the failure** after recovery when policy requires halting rollout.
 
-`always` hữu ích để phát ra metadata không nhạy cảm, thu thập kết quả nếu còn truy cập được hoặc dọn các tài nguyên tạm không ảnh hưởng tới khả năng điều tra. Đừng xóa bản backup cần phục hồi trong `always` trước khi xác nhận thực sự đã trở lại trạng thái an toàn.
+`always` is useful for emitting non-sensitive metadata, collecting results while connected, or cleaning temporary state that does not hinder investigation. Never delete recovery backups inside `always` before confirming the system actually returned to a safe state.
 
-## 6. Lab chạy được trên localhost: tiêm lỗi và phục hồi file
+## 6. Runnable `localhost` Lab: Fault Injection and File Recovery
 
-Ví dụ dưới đây chỉ tạo file trong thư mục `/tmp/ansible-failure-lab` của controller Linux, không yêu cầu root hay tác động dịch vụ thật. Nó có hai chế độ:
+This example writes only inside `/tmp/ansible-failure-lab` on a Linux controller, requiring neither root nor live services. It supports two modes:
 
-- `inject_failure=true`: ghi cấu hình candidate, cố tình báo lỗi, phục hồi lại nội dung stable và xác minh.
-- `inject_failure=false`: áp dụng candidate, không chạy rescue, xác minh nội dung mới.
+- `inject_failure=true`: writes candidate config, triggers an intentional error, restores stable content, and verifies.
+- `inject_failure=false`: applies candidate config, skips rescue, and verifies the new content.
 
-Tạo `playbooks/failure_path_lab.yml`:
+Create `playbooks/failure_path_lab.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra lỗi và phục hồi file trong vùng thử nghiệm
+- name: Test failure path and file recovery in sandbox
   hosts: localhost
   connection: local
   gather_facts: false
@@ -143,43 +143,43 @@ Tạo `playbooks/failure_path_lab.yml`:
     abort_after_recovery: false
 
   tasks:
-    - name: Tạo thư mục lab
+    - name: Create lab directory
       ansible.builtin.file:
         path: "{{ lab_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Tạo cấu hình ban đầu biết trước
+    - name: Seed known initial configuration
       ansible.builtin.copy:
         content: "mode=stable\n"
         dest: "{{ lab_dir }}/app.conf"
         mode: "0600"
 
-    - name: Khởi tạo cờ kiểm tra phục hồi
+    - name: Initialize recovery tracking flag
       ansible.builtin.set_fact:
         rollback_executed: false
 
-    - name: Áp dụng candidate và kiểm tra đường lỗi
+    - name: Apply candidate and exercise failure path
       block:
-        - name: Sao lưu file cũ ở chính host thử nghiệm
+        - name: Back up existing file on test host
           ansible.builtin.copy:
             src: "{{ lab_dir }}/app.conf"
             dest: "{{ lab_dir }}/app.conf.bak"
             remote_src: true
             mode: "0600"
 
-        - name: Viết cấu hình candidate
+        - name: Write candidate configuration
           ansible.builtin.copy:
             content: "mode=candidate\n"
             dest: "{{ lab_dir }}/app.conf"
             mode: "0600"
 
-        - name: Tiêm lỗi có kiểm soát
+        - name: Inject controlled failure
           ansible.builtin.fail:
             msg: "Simulated failure after writing candidate."
           when: inject_failure | bool
 
-        - name: Kiểm tra cấu hình candidate hợp lệ
+        - name: Verify candidate configuration is valid
           ansible.builtin.command:
             argv:
               - grep
@@ -189,89 +189,89 @@ Tạo `playbooks/failure_path_lab.yml`:
           changed_when: false
 
       rescue:
-        - name: Khôi phục từ bản backup đã tạo
+        - name: Restore from created backup
           ansible.builtin.copy:
             src: "{{ lab_dir }}/app.conf.bak"
             dest: "{{ lab_dir }}/app.conf"
             remote_src: true
             mode: "0600"
 
-        - name: Đánh dấu đã chạy nhánh phục hồi
+        - name: Record that recovery branch executed
           ansible.builtin.set_fact:
             rollback_executed: true
 
-        - name: Yêu cầu pipeline dừng nếu policy bắt buộc
+        - name: Halt pipeline if policy requires failure after rollback
           ansible.builtin.fail:
-            msg: "Đã phục hồi cấu hình cũ; triển khai candidate thất bại."
+            msg: "Restored previous config; candidate deployment failed."
           when: abort_after_recovery | bool
 
       always:
-        - name: Kiểm tra vẫn có file cấu hình sau block
+        - name: Confirm configuration file still exists after block
           ansible.builtin.stat:
             path: "{{ lab_dir }}/app.conf"
           register: config_stat
 
-        - name: Xác nhận file sau block tồn tại
+        - name: Assert post-block file presence
           ansible.builtin.assert:
             that:
               - config_stat.stat.exists
               - config_stat.stat.isreg
 
-    - name: Đọc lại nội dung thực tế
+    - name: Read back actual file contents
       ansible.builtin.slurp:
         src: "{{ lab_dir }}/app.conf"
       register: config_after
 
-    - name: Xác nhận đúng trạng thái sau thử nghiệm
+    - name: Assert expected state matches test scenario
       ansible.builtin.assert:
         that:
           - >-
             (config_after.content | b64decode | trim) ==
             ('mode=stable' if inject_failure | bool else 'mode=candidate')
           - (rollback_executed | bool) == (inject_failure | bool)
-        success_msg: "Trạng thái file và nhánh xử lý phù hợp với kịch bản."
+        success_msg: "File state and execution branch match the scenario."
 ```
 
-Lưu ý triển khai lab:
+Lab notes:
 
-1. `copy.remote_src: true` yêu cầu Ansible đọc **file đã có trên host đang chạy task**, trong ví dụ là localhost. `app.conf.bak` phải được tạo thành công **trước** khi ghi candidate.
-2. `fail` là lỗi có chủ đích sau khi cập nhật, cho phép kiểm chứng nhánh `rescue`. Nó không mô phỏng một lỗi mất điện, mất SSH hoặc crash của OS.
-3. `slurp` đọc nội dung file thành chuỗi Base64; `b64decode` kết hợp `trim` cho phép so sánh với nội dung mong đợi. Test so sánh **kết quả cuối cùng**, không chỉ dựa vào thông báo đã chạy rescue.
-4. `abort_after_recovery: false` mặc định dùng cho bài lab để tiếp tục đến các phép assert. Nếu bật `true`, play thất bại có chủ đích **sau khi restore**, và các task assert sau block sẽ không chạy. Đây là mẫu cần cân nhắc trong pipeline production: báo lỗi thật để chặn rollout.
-5. Task chuẩn bị ghi lại `mode=stable` trước mỗi lần chạy. Đây là **fixture cố ý reset** để tạo cùng điều kiện test, nên không sử dụng playbook lab này như một bài kiểm tra idempotence. Phần Molecule bên dưới có kịch bản riêng cho idempotency.
+1. `copy.remote_src: true` reads an **existing file on the target host** (here localhost). `app.conf.bak` must succeed **before** writing the candidate.
+2. `fail` simulates an intentional post-write error to exercise `rescue`. It does not simulate power loss, SSH drop, or OS crashes.
+3. `slurp` reads base64 content; `b64decode` with `trim` compares against the expected state. The test verifies the **final file state**, not just a rescue message.
+4. `abort_after_recovery: false` lets the lab reach the final assertions. Setting `true` intentionally fails the play **after restoring**, skipping post-block assertions—matching production pipelines that halt rollout on failed deploys.
+5. The seed task resets `mode=stable` before every run. That is an **intentional fixture reset** for repeatability, so do not treat this playbook as an idempotence test. The Molecule section below tests idempotency separately.
 
-Chạy trên Linux controller:
+Run on a Linux controller:
 
 ```bash
-# Kịch bản có lỗi: rescue khôi phục mode=stable và test pass.
+# Failure scenario: rescue restores mode=stable and test passes.
 ansible-playbook -i localhost, playbooks/failure_path_lab.yml
 
-# Kịch bản thành công: không chạy rescue, file thành mode=candidate.
+# Success scenario: rescue skipped, file becomes mode=candidate.
 ansible-playbook -i localhost, playbooks/failure_path_lab.yml \
   -e inject_failure=false
 
-# Kịch bản policy nghiêm ngặt: rollback xong nhưng play phải fail.
+# Strict policy scenario: rollback succeeds yet play must fail.
 ansible-playbook -i localhost, playbooks/failure_path_lab.yml \
   -e inject_failure=true -e abort_after_recovery=true
 ```
 
-Khi chạy kịch bản thứ ba, kết quả play thất bại là **đúng kỳ vọng của phép kiểm thử lỗi**, nhưng phải xác minh file thực tế đã được khôi phục trong một bước kiểm tra độc lập nếu task assertion không còn chạy. Có thể gọi lệnh chỉ đọc sau đây trên máy lab:
+In the third run, a failed play exit is **expected by the negative test**, yet you must still confirm the file was restored via an independent read-only check since trailing assertions did not run:
 
 ```bash
 cat /tmp/ansible-failure-lab/app.conf
-# Kỳ vọng: mode=stable
+# Expected: mode=stable
 ```
 
-Trong dự án thật, thay `fail` giả lập bằng kiểm chứng hợp lệ của file cấu hình (ví dụ lệnh kiểm tra cú pháp ứng dụng) và thay thư mục lab bằng đường dẫn được quản lý có backup/restore phù hợp. Với file không tồn tại trước đó, ACL đặc biệt, SELinux context hoặc ứng dụng có state ngoài file, cần thiết kế rollback riêng; ví dụ này chỉ minh họa hoàn nguyên **một file** đã tồn tại.
+In real projects, replace the simulated `fail` with real config validation (such as an app syntax-check command) and replace the lab folder with managed paths backed by tested restore procedures. Files that did not exist previously, special ACLs, SELinux contexts, or external app state require dedicated rollback design; this example covers restoring **one existing file**.
 
-## 7. Cách định nghĩa một thất bại và kiểm tra retry
+## 7. Defining Failures and Testing Retries
 
-Không phải module nào cũng đánh giá chính xác lỗi nghiệp vụ mặc định. `failed_when` dùng để xác định kết quả task phải được xem là failed theo điều kiện ứng dụng, còn `changed_when` điều chỉnh đánh giá changed cho task chỉ đọc.
+Not every module defaults to the right business failure rules. `failed_when` defines when task output counts as failed per application logic, while `changed_when` adjusts change reporting for read-only checks.
 
-Ví dụ một lệnh xác minh trả mã thoát khác 0:
+Example running a validator returning non-zero on error:
 
 ```yaml
-- name: Chạy công cụ kiểm tra cấu hình
+- name: Run configuration validator tool
   ansible.builtin.command:
     argv:
       - /usr/local/bin/my-service
@@ -282,12 +282,12 @@ Ví dụ một lệnh xác minh trả mã thoát khác 0:
   failed_when: config_validation.rc != 0
 ```
 
-Đường dẫn ứng dụng chỉ để minh họa; file thực và công cụ phải tồn tại trong hệ thống tương ứng. Không chuyển `failed_when: false` thành chính sách chung, vì như vậy lỗi kiểm chứng có thể bị ẩn.
+Paths are illustrative; actual binaries and files must exist on the system. Never apply `failed_when: false` as a blanket rule, which suppresses genuine verification errors.
 
-Với dependency có thể chưa sẵn sàng trong thời gian ngắn, dùng `until` cùng giới hạn thử lại:
+For dependencies needing brief startup time, use `until` with bounded retries:
 
 ```yaml
-- name: Kiểm tra endpoint trong cửa sổ khởi động giới hạn
+- name: Probe endpoint within bounded startup window
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
@@ -298,78 +298,78 @@ Với dependency có thể chưa sẵn sàng trong thời gian ngắn, dùng `un
   until: health.status | default(0) == 200
 ```
 
-Nếu hết số lần retry mà không đạt điều kiện, task vẫn thất bại. Điều này quan trọng: retry là để xử lý **trạng thái đang chuyển tiếp**, không phải cho phép hệ thống chạy mãi trong tình trạng lỗi. Đặt timeout theo SLO và đặc tính ứng dụng; không dùng các vòng chờ vô hạn.
+If retries exhaust without meeting the condition, the task still fails. This is essential: retries handle **transient startup transitions**, not permanently broken systems. Size timeouts to SLOs and application behavior; never spin indefinitely.
 
-Nếu muốn kiểm tra nhánh thất bại của retry trong lab, dùng một HTTP endpoint mô phỏng trả 503 và đo số lần thử, thời gian timeout và tín hiệu lỗi. Không chặn kết nối của dịch vụ production hoặc dùng endpoint thật của bên thứ ba để tạo lỗi hàng loạt.
+To test retry exhaustion in a lab, point to a mock HTTP endpoint returning 503 and verify attempt counts, elapsed timeout, and failure signals. Never block production services or hammer real third-party APIs to force failure tests.
 
-## 8. Handlers, lỗi sau notify và tín hiệu dừng rollout
+## 8. Handlers, Post-Notify Failures, and Rollout Stop Signals
 
-Ansible thường xử lý handlers tại các điểm nhất định sau task/role hoặc khi dùng `meta: flush_handlers`. Một task có `notify` chỉ lên lịch handler nếu task báo `changed`. Nếu host có lỗi task chưa cứu hộ trước khi handler chạy, handler được thông báo có thể không được chạy theo mặc định.
+Ansible normally runs handlers at specific points after tasks/roles or upon `meta: flush_handlers`. A task with `notify` queues its handler only when it reports `changed`. If an unrescued task fails on the host before handlers flush, queued handlers generally will not execute.
 
 ```yaml
 ---
-- name: Minh họa thứ tự notify và lỗi
+- name: Illustrate notify order and failure
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Thay một file cấu hình lab
+    - name: Modify lab configuration file
       ansible.builtin.copy:
         content: "feature=enabled\n"
         dest: /tmp/ansible-handler-lab.conf
         mode: "0600"
       notify: Signal configuration applied
 
-    - name: Gây lỗi thử nghiệm có kiểm soát
+    - name: Inject controlled test failure
       ansible.builtin.fail:
-        msg: "Giả lập lỗi sau notify."
+        msg: "Simulated failure after notify."
       when: inject_failure | default(false) | bool
 
   handlers:
     - name: Signal configuration applied
       ansible.builtin.debug:
-        msg: "Đã xử lý handler cho cấu hình được thay đổi."
+        msg: "Executed handler for modified configuration."
 ```
 
-Khi chạy với `inject_failure=true`, quan sát xem handler có được gọi không. Lưu ý: lần chạy thứ hai với cùng nội dung file có thể không có `changed` nên không notify ngay cả khi task tiếp theo không lỗi; nếu cần kiểm tra hành vi handler, **reset fixture** hoặc đổi nội dung file trước mỗi phép thử một cách có kiểm soát.
+Run with `inject_failure=true` to observe whether the handler fires. Note: a second pass with unchanged file content reports no `changed` and therefore skips notifying even without failures; to test handlers reliably, **reset the fixture** or vary content deliberately before each run.
 
-Có thể yêu cầu chạy handlers đã notify trên host có task failure bằng `--force-handlers` hoặc `force_handlers: true` trong play. Tuy nhiên **force_handlers không thể thực thi handler trên host đã unreachable**. Với dịch vụ như Nginx, việc ép restart khi cấu hình chưa được validate có thể khiến tình trạng xấu hơn; lựa chọn đúng là kiểm tra cấu hình và xác nhận hoàn nguyên trước khi reload/restart.
+You can force queued handlers to run despite task failures via `--force-handlers` or `force_handlers: true` on the play. However, **`force_handlers` cannot execute handlers on an unreachable host**. For services like Nginx, forcing a restart when configuration hasn't been validated can worsen outages; validate configs and verify restores before reloading or restarting.
 
-Trong `rescue`, `meta: flush_handlers` có thể kích hoạt các handler đang chờ sau khi file đã được restore, nhưng nó flush **mọi handler đang chờ của play**, không chỉ một handler của role. Hãy thiết kế thứ tự và điều kiện rõ ràng khi một play chứa nhiều role.
+Inside `rescue`, `meta: flush_handlers` flushes queued handlers after files are restored, though it flushes **all pending handlers in the play**, not just one role's handler. Design ordering and conditionals carefully in multi-role plays.
 
-`any_errors_fatal: true` giúp dừng các host/lô khác khi gặp lỗi không được cứu hộ; `serial: 1` có thể giới hạn rollout từng máy. Hai tùy chọn này **không tự rollback** host đã áp dụng thay đổi, và một lỗi đã được `rescue` xử lý thành công có thể không kích hoạt dừng toàn đợt. Nếu yêu cầu nghiệp vụ là “bất kỳ deploy thất bại nào cũng chặn tiếp tục”, hãy trả về trạng thái failed sau khi phục hồi và kiểm chứng.
+`any_errors_fatal: true` halts other hosts/batches upon an unhandled error; `serial: 1` restricts rollout to one host at a time. Neither option **automatically rolls back** already-changed hosts, and errors caught cleanly by `rescue` generally do not halt the batch. If policy requires "any failed deploy stops further hosts", return failure after recovery and verification.
 
-## 9. Molecule kiểm thử role và đường lỗi như thế nào?
+## 9. How Molecule Tests Roles and Failure Paths
 
-**Molecule** tổ chức vòng đời kiểm thử Ansible role/playbook. Một *scenario* có thể tạo môi trường tạm, chạy role, đo idempotency, tạo lỗi/drift có chủ đích, xác minh kết quả rồi dọn môi trường.
+**Molecule** structures Ansible role/playbook test lifecycles. A *scenario* creates a temporary target, runs the role, checks idempotency, injects controlled faults or drift, verifies state, and tears down the environment.
 
-| Action | Mục đích | Điều nên kiểm tra |
-| --- | --- | --- |
-| `dependency` | Nạp role/collection phụ thuộc. | Đúng thư viện, phiên bản và module. |
-| `create` | Tạo container hoặc VM dùng cho test. | Đích test tồn tại, connection plugin hoạt động. |
-| `prepare` | Chuẩn bị dữ liệu/điều kiện cho test. | Fixture rõ ràng và lặp lại được. |
-| `converge` | Chạy role/playbook cần kiểm thử. | Đạt trạng thái mong muốn. |
-| `idempotence` | Chạy lại với input không đổi. | Không phát sinh thay đổi không cần thiết. |
-| `side_effect` | Cố ý tạo drift, gián đoạn hoặc lỗi đã kiểm soát. | Trạng thái bị can thiệp thực sự đã xuất hiện. |
-| `verify` | Kiểm tra trạng thái trên host/container. | Hậu điều kiện đạt bằng phép `assert`/công cụ test. |
-| `cleanup` và `destroy` | Dọn tài nguyên test. | Không để instance/volume hoặc dữ liệu phụ gây ảnh hưởng. |
+| Action | Purpose | What to verify |
+|---|---|---|
+| `dependency` | Install dependent roles/collections. | Right libraries, versions, and modules. |
+| `create` | Provision test container or VM. | Target exists and connection plugin works. |
+| `prepare` | Seed test data and preconditions. | Explicit, repeatable fixtures. |
+| `converge` | Run role/playbook under test. | Reaches desired state. |
+| `idempotence` | Re-run with unchanged inputs. | No redundant changes produced. |
+| `side_effect` | Intentionally inject drift, outage, or controlled failure. | Simulated interference actually took effect. |
+| `verify` | Inspect state on host/container. | Postconditions pass via `assert`/test tools. |
+| `cleanup` and `destroy` | Clean up test resources. | No lingering instances, volumes, or leftover state. |
 
-Một test sequence có thể là:
+A test sequence can look like:
 
 ```text
 dependency → destroy → create → converge → idempotence
                          ↓
                       verify
                          ↓
-             side_effect (tạo drift)
+             side_effect (inject drift)
                          ↓
               converge → idempotence → verify → destroy
 ```
 
-Molecule có hai thế hệ cấu hình dễ gặp trong tài liệu: cấu hình driver kiểu cũ và cấu hình **Ansible-native** hiện hành. Có thể quản lý Docker bằng playbook `create.yml`/`destroy.yml` dùng `community.docker`, không nhất thiết phải cài thêm Molecule Docker driver plugin. Khi sao chép ví dụ, đối chiếu [Molecule Workflow](https://docs.ansible.com/projects/molecule/workflow/) và phiên bản `molecule --version` của dự án, tránh trộn cấu trúc không tương thích.
+Two Molecule config generations appear in documentation: legacy driver syntax and current **Ansible-native** syntax. You can manage Docker via `create.yml`/`destroy.yml` playbooks using `community.docker` without necessarily installing an extra Molecule Docker driver plugin. When adapting examples, check [Molecule Workflow](https://docs.ansible.com/projects/molecule/workflow/) and your project's `molecule --version` to avoid mixing incompatible schemas.
 
-Kiểm tra trên controller Linux đã có Ansible, Molecule, Docker daemon và quyền truy cập Docker được cấp:
+Verify prerequisites on a Linux controller with Ansible, Molecule, Docker daemon, and Docker access:
 
 ```bash
 ansible --version
@@ -379,13 +379,13 @@ docker version
 ansible-galaxy collection list community.docker
 ```
 
-`community.docker` là collection bổ sung, không mặc nhiên có trong `ansible-core`. Plugin `community.docker.docker` dùng Docker CLI để thực thi task bên trong container, vì thế runner cần Docker CLI và quyền kết nối daemon tương ứng. Docker socket cấp quyền rất mạnh trên host: chỉ dùng runner thử nghiệm được quản lý.
+`community.docker` is an external collection not bundled in `ansible-core`. The `community.docker.docker` plugin invokes the Docker CLI to run tasks inside containers, requiring Docker CLI and daemon access on the runner. Docker socket access grants high host privileges: run only on managed test runners.
 
-## 10. Scenario Molecule Docker đầy đủ: converge, idempotence, cố ý tạo drift và phục hồi
+## 10. Full Docker Molecule Scenario: Converge, Idempotence, Drift Injection, and Recovery
 
-Ta tạo role mẫu tên `safe_config` có một trạng thái mong muốn duy nhất: file `/tmp/safe_config.conf` bên trong container luôn chứa `mode=stable`. Scenario này sẽ chạy role hai lần, tiêm drift `mode=drift`, sau đó chạy role lại để chứng minh có thể tự sửa sai lệch.
+Let's create a sample role `safe_config` enforcing one desired state: `/tmp/safe_config.conf` inside the container must contain `mode=stable`. The scenario runs the role twice, injects drift (`mode=drift`), and re-runs the role to prove self-healing.
 
-### 10.1. Cấu trúc dự án
+### 10.1. Project Structure
 
 ```text
 safe_config/
@@ -408,16 +408,16 @@ safe_config/
 
 ```yaml
 ---
-- name: Giữ nội dung cấu hình mẫu ở trạng thái mong muốn
+- name: Keep sample configuration in desired state
   ansible.builtin.copy:
     content: "mode=stable\n"
     dest: /tmp/safe_config.conf
     mode: "0644"
 ```
 
-Role này dùng `copy` nên nếu nội dung và quyền không đổi, lần chạy sau phải báo `ok` thay cho `changed`. Nó không yêu cầu systemd hoặc root, phù hợp với container tối giản.
+Because this uses `copy`, unchanged content and permissions report `ok` instead of `changed` on subsequent passes. It needs neither systemd nor root, suiting a minimal container.
 
-### 10.2. Cấu hình Molecule Ansible-native
+### 10.2. Ansible-Native Molecule Configuration
 
 `molecule/default/molecule.yml`:
 
@@ -474,23 +474,23 @@ all:
           container_image: python:3.12-slim-bookworm
 ```
 
-`MOLECULE_PROJECT_DIRECTORY` trỏ đến thư mục role `safe_config` trong cấu trúc này; đường dẫn `roles_path` trỏ về thư mục cha có role. `MOLECULE_SCENARIO_DIRECTORY` cho phép trỏ tới requirements của scenario. Mẫu inventory yêu cầu container được đặt tên đúng `molecule-python` để connection plugin truy cập.
+`MOLECULE_PROJECT_DIRECTORY` points to `safe_config` here, so `roles_path` points to its parent directory. `MOLECULE_SCENARIO_DIRECTORY` locates the scenario's requirements file. The inventory names the container `molecule-python` for the connection plugin to target.
 
-Image `python:3.12-slim-bookworm` chứa Python phù hợp cho task `copy` và `slurp`; trong CI production nên pin digest được duyệt để test tái lập. Không suy luận image này có systemd, SSH, apt services hoặc kernel riêng.
+`python:3.12-slim-bookworm` includes Python for `copy` and `slurp`; in production CI, pin an approved image digest for reproducibility. Never assume this image includes systemd, SSH, apt services, or a dedicated kernel.
 
-### 10.3. Provision và xóa container qua playbook
+### 10.3. Provisioning and Removing Containers via Playbooks
 
 `molecule/default/create.yml`:
 
 ```yaml
 ---
-- name: Tạo container thử nghiệm
+- name: Create test container
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Đảm bảo container Molecule đang chạy
+    - name: Ensure Molecule container is running
       community.docker.docker_container:
         name: "{{ item }}"
         image: "{{ hostvars[item].container_image }}"
@@ -498,7 +498,7 @@ Image `python:3.12-slim-bookworm` chứa Python phù hợp cho task `copy` và `
         state: started
       loop: "{{ groups['molecule'] }}"
 
-    - name: Chờ connection plugin có thể thực thi task
+    - name: Wait until connection plugin can execute tasks
       ansible.builtin.wait_for_connection:
         timeout: 45
       delegate_to: "{{ item }}"
@@ -509,28 +509,28 @@ Image `python:3.12-slim-bookworm` chứa Python phù hợp cho task `copy` và `
 
 ```yaml
 ---
-- name: Xóa container test do scenario sở hữu
+- name: Remove scenario-owned test container
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Dừng và xóa container
+    - name: Stop and remove container
       community.docker.docker_container:
         name: "{{ item }}"
         state: absent
       loop: "{{ groups['molecule'] }}"
 ```
 
-Các task trên gọi Docker API từ controller. `community.docker.docker` dùng Docker CLI để chạy Ansible module trong container, **không cần cài SSH daemon** bên trong. `wait_for_connection` kiểm tra khả năng thực thi thật, tránh coi container `started` đồng nghĩa module chạy được.
+These tasks talk to the Docker API from the controller. `community.docker.docker` runs modules via Docker CLI inside the container, **requiring no SSH daemon**. `wait_for_connection` confirms real task execution rather than equating `started` with readiness.
 
-### 10.4. Chạy role, rồi kiểm tra trạng thái
+### 10.4. Running the Role and Verifying State
 
 `molecule/default/converge.yml`:
 
 ```yaml
 ---
-- name: Áp dụng role lên container
+- name: Apply role onto container
   hosts: molecule
   gather_facts: false
 
@@ -542,103 +542,103 @@ Các task trên gọi Docker API từ controller. `community.docker.docker` dùn
 
 ```yaml
 ---
-- name: Kiểm chứng file đích có đúng nội dung
+- name: Verify target file has expected content
   hosts: molecule
   gather_facts: false
 
   tasks:
-    - name: Đọc nội dung file cấu hình từ container
+    - name: Read configuration file content from container
       ansible.builtin.slurp:
         src: /tmp/safe_config.conf
       register: file_result
 
-    - name: Xác nhận trạng thái mong muốn
+    - name: Confirm desired state
       ansible.builtin.assert:
         that:
           - (file_result.content | b64decode | trim) == 'mode=stable'
-        fail_msg: "File cấu hình không ở trạng thái mode=stable."
+        fail_msg: "Configuration file is not at mode=stable."
 ```
 
-`verify` phải kiểm chứng **file thực tế**. Một task `debug` chỉ in câu “role đã chạy” không chứng minh file đúng.
+`verify` must inspect the **actual file**. A `debug` task printing "role ran" proves nothing about the file.
 
-### 10.5. Side effect: cố ý sửa sai file để đánh giá reconciliation
+### 10.5. Side Effect: Injecting Drift to Test Reconciliation
 
 `molecule/default/side_effect.yml`:
 
 ```yaml
 ---
-- name: Tạo drift trong môi trường thử nghiệm
+- name: Inject drift in test environment
   hosts: molecule
   gather_facts: false
 
   tasks:
-    - name: Cố tình đưa file vào trạng thái sai
+    - name: Intentionally set file to wrong state
       ansible.builtin.copy:
         content: "mode=drift\n"
         dest: /tmp/safe_config.conf
         mode: "0644"
 
-    - name: Đọc lại file sau khi gây drift
+    - name: Read back file after injecting drift
       ansible.builtin.slurp:
         src: /tmp/safe_config.conf
       register: drift_result
 
-    - name: Bảo đảm đã tiêm drift thành công
+    - name: Confirm drift was injected successfully
       ansible.builtin.assert:
         that:
           - (drift_result.content | b64decode | trim) == 'mode=drift'
 ```
 
-Chuỗi test có hai mục tiêu rõ ràng:
+The test sequence serves two goals:
 
-1. `converge` lần đầu làm file đúng; `idempotence` phải xác nhận lần hai không đổi.
-2. `side_effect` làm file sai; `converge` lần tiếp theo phải khôi phục `mode=stable`, rồi `idempotence` và `verify` xác nhận trạng thái ổn định.
+1. Initial `converge` sets the file correctly; `idempotence` confirms pass 2 makes no changes.
+2. `side_effect` corrupts the file; the subsequent `converge` restores `mode=stable`, followed by `idempotence` and `verify` confirming stability.
 
-Đây là phép thử **sửa drift**, khác với thử **rollback về cấu hình trước khi triển khai lỗi** ở phần 6. Trong role production có cả hai khả năng, nên kiểm thử riêng từng cơ chế.
+This tests **drift repair**, which differs from **rolling back a broken candidate deployment** in Section 6. Production roles need both capabilities, so test each mechanism independently.
 
-### 10.6. Lệnh chạy và giới hạn kết luận
+### 10.6. Execution Commands and Conclusion Limits
 
-Tại thư mục `safe_config`:
+From the `safe_config` directory:
 
 ```bash
-# Xem workflow được cấu hình.
+# Inspect configured workflow.
 molecule matrix test
 
-# Chạy scenario đầy đủ.
+# Run full scenario.
 molecule test
 
-# Nếu cần điều tra trong runner thử nghiệm.
+# For diagnostics in a test runner.
 molecule --debug test
 ```
 
-Molecule có thể sử dụng `-s default` hoặc `--scenario-name default` khi cần chọn scenario; kiểm tra cú pháp bằng `molecule --help` của phiên bản đang dùng.
+Molecule accepts `-s default` or `--scenario-name default` when selecting scenarios; verify exact flags with `molecule --help` for your version.
 
-Test pass khi: container được tạo và kết nối, converge đặt file đúng, idempotence pass, side-effect thực sự ghi sai file, converge sau đó sửa lại, verify pass và destroy dọn được container. Nếu một bước fail, đánh giá đúng nguyên nhân: thiếu Docker daemon/CLI, image pull, quyền socket, phiên bản collection, tên role, inventory hoặc code của role.
+The test passes when the container starts and connects, `converge` writes the file, `idempotence` passes, `side_effect` genuinely corrupts the file, the second `converge` repairs it, `verify` passes, and `destroy` removes the container. On failure, diagnose the exact layer: missing Docker daemon/CLI, image pull, socket permissions, collection version, role name, inventory, or role code.
 
-Việc test pass **chỉ chứng minh logic được đo trong container này**, không bảo đảm service systemd, reboot, networking đa host hay cloud IAM trong production đã đúng.
+Passing this test **proves only the logic measured inside this container**—it never certifies systemd services, reboots, multi-host networking, or production cloud IAM.
 
-## 11. Giới hạn mô phỏng: container khác VM ở đâu?
+## 11. Simulation Limits: Where Containers Differ from VMs
 
-Container là môi trường thực thi có namespace/cgroup/capability riêng nhưng **chia sẻ kernel với host** trong mô hình phổ biến. Nhiều image chạy một tiến trình chính thay vì boot một hệ điều hành đầy đủ. Vì vậy role xử lý file có thể test rất tốt trong container, còn role quản trị service/boot/kernel cần môi trường khác.
+Containers isolate execution via namespaces, cgroups, and capabilities while commonly **sharing the host kernel**. Most images run a single foreground process rather than booting a full OS. Consequently, file-oriented roles test well in containers, whereas service/boot/kernel roles require richer environments.
 
-| Chủ đề | Container thường giúp kiểm tra | Điều cần VM/staging hoặc môi trường tích hợp |
-| --- | --- | --- |
-| File và template | `copy`, `template`, biến Jinja2, mode, checksum. | SELinux/AppArmor, ACL phức tạp, mount NFS/SMB, persistent storage thực. |
-| Gói hệ điều hành | Một số tác vụ apt/dnf trong image có package manager. | Package/kernel upgrade, dependency service, reboot và OS image thực tế. |
-| Service/handler | Luồng notify và logic xử lý lỗi; daemon đơn giản không cần init. | `systemd` PID 1, socket activation, unit dependencies, service recovery sau reboot. |
-| Mạng | HTTP nội bộ container hoặc network test. | Firewall host/VPC, routing, VPN, load balancer, DNS/TLS thật, network partition. |
-| Kernel và thiết bị | Logic userspace, syscalls được container cho phép. | Kernel module, udev, sysctl host, device, cgroups và reboot thật. |
-| SSH/WinRM | Có thể tạo daemon riêng để kiểm thử một phần. | Kerberos/AD, UAC, host keys/WinRM policy, quyền và đường mạng nhiều vùng. |
-| Cloud API | Mock/stub, kiểm tra tham số và điều kiện branch. | IAM, quota, eventual consistency, fault domain, chi phí thực, lỗi provider. |
-| High availability | Một vài thành phần/mạng giả lập. | Quorum, fencing, failover stateful, mất availability zone và persistent volumes. |
+| Topic | What containers typically verify | What needs VMs, staging, or integration envs |
+|---|---|---|
+| Files and templates | `copy`, `template`, Jinja2 vars, modes, checksums. | SELinux/AppArmor, complex ACLs, NFS/SMB mounts, real persistent storage. |
+| OS packages | Basic apt/dnf tasks in images containing a package manager. | Package/kernel upgrades, service dependencies, reboots, real OS images. |
+| Services/handlers | Notify flows and error handling; simple daemons without init. | `systemd` PID 1, socket activation, unit dependencies, post-reboot recovery. |
+| Networking | Container-internal HTTP or test networks. | Host/VPC firewalls, routing, VPNs, load balancers, real DNS/TLS, network partitions. |
+| Kernel and devices | Userspace logic, syscalls allowed to containers. | Kernel modules, udev, host sysctl, devices, cgroups, real reboots. |
+| SSH/WinRM | Standalone daemons for partial testing. | Kerberos/AD, UAC, host keys/WinRM policies, multi-zone permissions and routing. |
+| Cloud APIs | Mocks/stubs, parameter and branch checks. | IAM, quotas, eventual consistency, fault domains, real costs, provider errors. |
+| High availability | Small simulated components/networks. | Quorum, fencing, stateful failover, availability-zone loss, persistent volumes. |
 
-**Ví dụ systemd:** container `python:3.12-slim-bookworm` chạy `sleep infinity` không có systemd làm PID 1. Module `ansible.builtin.systemd_service` có thể báo hệ thống chưa boot bằng systemd. Kết quả đó phản ánh **giới hạn fixture container**, chưa chứng minh role lỗi trên một VM Ubuntu có systemd. Nếu bắt buộc kiểm thử logic unit/restart, dùng VM hoặc thiết kế container có init/cgroup phù hợp sau khi đánh giá quyền.
+**Systemd example:** `python:3.12-slim-bookworm` running `sleep infinity` lacks systemd as PID 1. `ansible.builtin.systemd_service` will report that the host was not booted with systemd. That reflects a **container fixture limitation**, not a bug on an Ubuntu VM running systemd. To test unit/restart logic, use VMs or properly evaluated init/cgroup-enabled containers.
 
-Chạy container với `--privileged` có thể làm một số test “xanh” nhưng tăng quyền truy cập host rất mạnh. Không mặc định bật privileged cho mọi scenario. Đặc biệt, Docker socket mount và container privileged trên runner CI có thể cho phép kiểm soát môi trường runner; phải áp dụng nguyên tắc least privilege.
+Running containers with `--privileged` may make some tests pass while exposing broad host access. Never enable privileged mode by default across scenarios. Especially on CI runners, mounting the Docker socket or running privileged containers can let jobs take over the runner host; enforce least privilege.
 
-## 12. Check mode, diff mode và khác biệt với rollback
+## 12. Check Mode, Diff Mode, and Differences from Rollback
 
-`ansible-playbook --check` yêu cầu module hỗ trợ **dự đoán thay đổi**. `--diff` cho biết chênh lệch trước/sau với các module có hỗ trợ. Chúng phù hợp để đánh giá tác động trước khi triển khai, nhưng không thay thế Molecule chạy thật hoặc test VM.
+`ansible-playbook --check` asks supporting modules to **predict changes**. `--diff` displays before/after diffs where supported. They help assess impact before rollout, yet never replace real Molecule or VM runs.
 
 ```bash
 ansible-playbook -i inventories/lab.ini playbooks/site.yml \
@@ -648,18 +648,18 @@ ansible-playbook -i inventories/lab.ini playbooks/site.yml \
   --check --diff --limit lab-01
 ```
 
-Giới hạn cần ghi vào test plan:
+Limitations to capture in your test plan:
 
-- Module không hỗ trợ check mode có thể bị bỏ qua hoặc không báo thay đổi, khiến task phụ thuộc `register` không có dữ liệu như khi chạy thật.
-- Task chủ động đặt `check_mode: false` có thể **thực thi thật** dù CLI dùng `--check`. Kiểm tra kỹ các ngoại lệ.
-- `--diff` có thể tiết lộ password, token hoặc nội dung file cấu hình trong log. Dùng `diff: false` và `no_log: true` khi tác vụ có secret; bảo vệ log runner.
-- Check mode không thể chứng minh đã reboot thành công, rollback database, khôi phục service hay thực thi đúng retry trên dependency thật.
-- Không coi recap `changed=0` trong check mode là bằng chứng mọi máy đã tuân thủ cấu hình; kết quả phụ thuộc hỗ trợ từng module.
+- Modules lacking check-mode support may skip or report no changes, leaving downstream `register` tasks without real-run data.
+- Tasks with explicit `check_mode: false` **execute for real** even under `--check`. Audit exceptions carefully.
+- `--diff` can expose passwords, tokens, or config contents in logs. Use `diff: false` and `no_log: true` on secret-bearing tasks and protect runner logs.
+- Check mode cannot prove successful reboots, database rollbacks, service recovery, or real dependency retries.
+- Never treat `changed=0` in check mode as proof that all hosts are compliant; accuracy depends on each module's support.
 
-Ví dụ nhiệm vụ chứa secret:
+Example secret-handling task:
 
 ```yaml
-- name: Cập nhật cấu hình chứa token
+- name: Update configuration containing token
   ansible.builtin.template:
     src: app.secret.conf.j2
     dest: /etc/my-app/secret.conf
@@ -670,176 +670,176 @@ Ví dụ nhiệm vụ chứa secret:
   diff: false
 ```
 
-File `app.secret.conf.j2`, thư mục `/etc/my-app` và secret được cung cấp phải thuộc môi trường thử nghiệm phù hợp; đây là mẫu thiết kế, không phải một thao tác lab mặc định. Vault bảo vệ secret khi lưu trữ; không tự bảo vệ mọi log và file kết quả sau giải mã.
+`app.secret.conf.j2`, `/etc/my-app`, and test secrets must belong to an appropriate test environment; this illustrates design rather than a default lab task. Vault protects secrets at rest, not automatically across every decrypted log or output artifact.
 
-## 13. Retry, rollback và reconciliation: ba kết quả khác nhau
+## 13. Retry, Rollback, and Reconciliation: Three Distinct Outcomes
 
-- **Retry:** thử lại một thao tác tạm lỗi, giới hạn theo số lượt và thời gian. Ví dụ endpoint trả 503 trong thời gian khởi động.
-- **Rollback:** khôi phục phiên bản file, ứng dụng hoặc cấu hình trước đó khi thay đổi mới thất bại. Restore file không tự rollback database migration hoặc package upgrade.
-- **Recovery:** đưa dịch vụ trở về trạng thái an toàn qua rollback, failover, khởi động lại hoặc sửa dependency.
-- **Reconciliation:** chạy lại desired state để sửa drift do thay đổi thủ công hay tác động ngoài, như Molecule scenario ở phần 10.
+- **Retry:** re-attempting a transient failure within bounded counts and delays, e.g., an endpoint returning 503 while starting up.
+- **Rollback:** restoring prior files, apps, or configurations when a new change fails. Restoring files does not automatically revert database migrations or package upgrades.
+- **Recovery:** bringing a service back to a safe state via rollback, failover, restarts, or dependency fixes.
+- **Reconciliation:** re-applying desired state to correct manual drift or external interference, as in Section 10's Molecule scenario.
 
 ```mermaid
 flowchart TD
-    A["Áp dụng thay đổi"] --> B{"Health check đạt?"}
-    B -->|Có| C["Ghi nhận release thành công"]
-    B -->|Không| D{"Lỗi có thể tạm thời?"}
-    D -->|Có| E["Retry giới hạn"]
+    A["Apply change"] --> B{"Health check passes?"}
+    B -->|Yes| C["Record successful release"]
+    B -->|No| D{"Potentially transient?"}
+    D -->|Yes| E["Bounded retry"]
     E --> B
-    D -->|Không| F["Recovery / rollback có kiểm chứng"]
-    F --> G{"Hệ thống đã trở lại an toàn?"}
-    G -->|Có| H["Báo deploy thất bại, dừng rollout nếu policy yêu cầu"]
-    G -->|Không| I["Báo incident, không tiếp tục"]
+    D -->|No| F["Verified recovery / rollback"]
+    F --> G{"System back to safe state?"}
+    G -->|Yes| H["Report deploy failed, halt rollout if policy requires"]
+    G -->|No| I["Raise incident, do not proceed"]
 ```
 
-Nếu một role rollback file cấu hình nhưng đã thực hiện migration thay đổi schema không tương thích ngược, thao tác copy backup chưa chắc đủ. Test plan phải chỉ rõ các side effect khó hoàn tác: cập nhật package, xóa tài nguyên, xoay secret, đổi firewall, di chuyển traffic, database và persistent volume.
+If a role rolls back a config file after running a backward-incompatible schema migration, copying back a backup file is not enough. Test plans must document hard-to-reverse side effects: package upgrades, resource deletions, secret rotations, firewall edits, traffic shifts, databases, and persistent volumes.
 
-Sau rollback, hãy kiểm tra **hậu điều kiện** bằng phép đo thực tế (syntax file, trạng thái dịch vụ, HTTP health, quyền file, dữ liệu). Một task `copy` báo `changed` chỉ chứng minh file đã được cập nhật theo module, không chứng minh dịch vụ hoạt động đúng.
+After rollback, verify **postconditions** with real measurements (config syntax, service state, HTTP health, file modes, data integrity). A `copy` task reporting `changed` proves only that the module updated a file, not that the service recovered.
 
-## 14. Kiểm thử UNREACHABLE khác lỗi task bình thường
+## 14. Testing `UNREACHABLE` Differs from Normal Task Failures
 
-Một host bị `UNREACHABLE` xảy ra khi connection plugin không thể thiết lập hoặc sử dụng kết nối SSH/WinRM/PSRP. Không nên mô phỏng trạng thái này bằng `ansible.builtin.fail`: module `fail` trả lỗi **task**, trong khi unreachable là thất bại **kết nối**.
+A host becomes `UNREACHABLE` when the connection plugin cannot establish or use SSH/WinRM/PSRP. Never simulate this with `ansible.builtin.fail`: `fail` produces a **task failure**, whereas unreachable is a **connection failure**.
 
-Trong một VM lab cô lập, có thể thử unreachable bằng cách dùng sai cổng/địa chỉ inventory hoặc cấu hình network rule chỉ dành cho máy thử nghiệm. Cần quan sát:
+In an isolated lab VM, you can test unreachable behavior via an invalid inventory port/host or a test-only firewall rule. Observe:
 
-1. Task của host báo `UNREACHABLE`, những task tiếp theo trên host đó không thể chạy bình thường.
-2. `rescue`/`always` **không bảo đảm chạy** vì không còn khả năng thực thi module trên host.
-3. `ansible.builtin.wait_for_connection` có thể chờ cho kết nối trở lại trong một khoảng thời gian hữu hạn; khi hết timeout cần báo failed rõ.
-4. `meta: clear_host_errors` có thể làm Ansible cho host bị lỗi/unreachable tham gia các tác vụ/play kế tiếp, **sau khi** nguyên nhân kết nối đã được khắc phục. Nó không tự mở firewall hoặc sửa credential.
-5. Hệ thống điều phối/CI phải ghi nhận thất bại và dừng rollout theo chính sách mà không phụ thuộc host mất kết nối có chạy được task báo cáo hay không.
+1. The host task reports `UNREACHABLE`, and subsequent tasks cannot run normally on that host.
+2. `rescue`/`always` **are not guaranteed to run** because modules can no longer execute on the host.
+3. `ansible.builtin.wait_for_connection` can wait within a bounded window for connectivity to return, failing cleanly on timeout.
+4. `meta: clear_host_errors` lets failed/unreachable hosts participate in later tasks/plays **after** the underlying connection issue is fixed; it never opens firewalls or fixes credentials itself.
+5. Orchestrators/CI must record the failure and halt rollout per policy without depending on disconnected hosts running reporting tasks.
 
-Ví dụ Play dành cho một VM thử nghiệm:
+Example play for a test VM:
 
 ```yaml
 ---
-- name: Chỉ cấu hình sau khi host đã thật sự kết nối được
+- name: Configure only after host is genuinely reachable
   hosts: lab_hosts
   gather_facts: false
 
   tasks:
-    - name: Chờ Ansible có thể thực thi module trên host
+    - name: Wait until Ansible can execute modules on host
       ansible.builtin.wait_for_connection:
         timeout: 60
         sleep: 5
 
-    - name: Chạy role sau khi kết nối thành công
+    - name: Apply role after connection succeeds
       ansible.builtin.include_role:
         name: app_baseline
 ```
 
-`lab_hosts` và `app_baseline` là ví dụ, cần được khai báo trong inventory/repository của lab thực tế. `wait_for_connection` không tự sửa network hoặc SSH; nó chỉ đợi đến khi điều kiện kết nối thỏa mãn. Không thêm `ignore_unreachable: true` lên toàn play chỉ để tiếp tục với các host chưa được kiểm chứng.
+`lab_hosts` and `app_baseline` are illustrative and must exist in your lab inventory/repository. `wait_for_connection` does not repair networks or SSH; it only waits until connectivity works. Never put `ignore_unreachable: true` across a whole play just to push forward with unverified hosts.
 
-Với nhiều host, dùng `serial`/canary để giới hạn phạm vi. Không vô hiệu hóa SSH, WinRM hoặc firewall trên production chỉ để thử nhánh unreachable; phải có khả năng khôi phục ngoài băng nếu cố ý thử network failure trên VM.
+Across multi-host fleets, use `serial`/canaries to cap blast radius. Never disable SSH, WinRM, or firewalls in production to test unreachable branches; maintain out-of-band recovery whenever testing network failures on VMs.
 
-## 15. Ma trận thử nghiệm cho role triển khai trên nhiều máy
+## 15. Test Matrix for Multi-Host Deployment Roles
 
-Một bộ kiểm thử thực tế cần thay đổi đầu vào theo các trục có rủi ro cao:
+A practical test suite varies high-risk axes:
 
-| Trục | Các trường hợp nên có | Phép đo |
-| --- | --- | --- |
-| OS/phiên bản | Ubuntu/Debian hoặc RHEL được role hỗ trợ; bản tối thiểu và bản gần mới nhất. | Chọn package manager/module đúng, cấu hình thực chạy được. |
-| Inventory | Một host, canary, nhóm nhiều máy, cấu hình staging. | Không chạy lạc host; `--limit` và `serial` giữ đúng phạm vi. |
-| Quyền | Có/không có `become`; ACL file hoặc service account sai. | Task thất bại rõ, không chạy tiếp khi không đủ quyền. |
-| Dữ liệu đầu vào | Biến hợp lệ, thiếu biến, sai kiểu, file nguồn không tồn tại. | Validation `assert` rõ ràng và không phá trạng thái cũ. |
-| Idempotency | Converge một lần và hai lần liên tiếp. | Lần hai không phát sinh thay đổi nếu đầu vào không đổi. |
-| Đường lỗi | File cấu hình hỏng, command trả rc khác 0, dependency 503, hết thời gian chờ. | `rescue`/retry/dừng rollout đúng hợp đồng. |
-| Phục hồi | Backup tồn tại, backup thiếu, rollback thất bại, rollback pass nhưng release fail. | Hậu điều kiện được kiểm tra, trạng thái lỗi vẫn được thông báo đúng. |
-| Secrets | Vault variable, template nhạy cảm, callback và diff mode. | Không lộ mật khẩu/token trong log hoặc artifact, file mode đúng. |
-| Kết nối | Container/local, SSH/WinRM trên VM, host unreachable. | Phân biệt connection failure và module failure. |
-| Concurrent rollout | Host đầu tiên failed, host giữa batch failed, host cuối pass. | Stop condition và người nhận cảnh báo chính xác. |
+| Axis | Recommended cases | Measurements |
+|---|---|---|
+| OS/version | Supported Ubuntu/Debian or RHEL; oldest supported and newest target. | Right package manager/modules selected; config actually works. |
+| Inventory | Single host, canary, multi-host group, staging config. | No stray hosts touched; `--limit` and `serial` enforce scope. |
+| Privileges | With and without `become`; wrong file ACLs or service accounts. | Tasks fail clearly rather than continuing with insufficient rights. |
+| Input data | Valid vars, missing vars, wrong types, missing source files. | Clear `assert` validation without corrupting prior state. |
+| Idempotency | Single converge and two consecutive converges. | Pass 2 makes zero changes when inputs stay constant. |
+| Failure paths | Broken config, non-zero command rc, 503 dependency, timeouts. | `rescue`/retries/stop rollout match contract. |
+| Recovery | Backup present, backup missing, failed rollback, rollback passes while release fails. | Postconditions checked; failure status still accurately reported. |
+| Secrets | Vault variables, sensitive templates, callbacks, diff mode. | No passwords/tokens in logs or artifacts; strict file modes. |
+| Connectivity | Container/local, VM SSH/WinRM, unreachable host. | Distinguishes connection failures from module failures. |
+| Concurrent rollout | First host fails, mid-batch host fails, final host passes. | Stop conditions and alert recipients are accurate. |
 
-Không cần tạo tích Descartes của mọi trục cho một role nhỏ. Chọn kịch bản ưu tiên theo **mức độ nghiêm trọng và khả năng xảy ra**. Ví dụ role chỉ render file tĩnh nên tập trung `template`, quyền và idempotency; role Nginx cần thêm `nginx -t`, reload handler, HTTP health và khả năng rollback trên máy có service thật.
+You do not need a full Cartesian product for a small role. Prioritize by **severity and likelihood**. A static-file role focuses on `template`, permissions, and idempotency; an Nginx role adds `nginx -t`, reload handlers, HTTP health, and rollback on a real service host.
 
-Mỗi phép thử nên ghi lại: commit/role version, phiên bản collection/Ansible, image digest hoặc VM template, dữ liệu đầu vào (không chứa secret), lỗi được tiêm, kết quả assert, thời gian, exit status và điều kiện cleanup. Nếu test chỉ pass sau khi tăng timeout rất lớn, cần điều tra điều kiện môi trường trước khi thay đổi timeout production.
+Every test run should record commit/role version, collection/Ansible versions, image digest or VM template, non-secret inputs, injected faults, assertion outcomes, duration, exit status, and cleanup state. If tests pass only after inflating timeouts dramatically, investigate environment issues before raising production timeouts.
 
-## 16. Đưa kiểm thử đường lỗi vào CI/CD
+## 16. Integrating Failure-Path Testing into CI/CD
 
-Một pipeline có thể sử dụng các gate theo độ sâu:
+A pipeline can layer gates by test depth:
 
 ```text
 Pull request
   ├─ Gate 1: YAML, --syntax-check, ansible-lint
-  ├─ Gate 2: Unit/logic test (localhost + assert)
+  ├─ Gate 2: Unit/logic tests (localhost + assert)
   ├─ Gate 3: Molecule container
   │    ├─ converge
   │    ├─ idempotence
   │    ├─ side_effect
   │    └─ verify
-  ├─ Gate 4: Integration trên VM/staging
-  │    ├─ SSH / WinRM / quyền
-  │    ├─ service + reboot / network
-  │    └─ lỗi + recovery thật
-  └─ Gate 5: Canary có phê duyệt → rollout theo lô
+  ├─ Gate 4: VM/staging integration
+  │    ├─ SSH / WinRM / privileges
+  │    ├─ services + reboots / networking
+  │    └─ real failure + recovery
+  └─ Gate 5: Approved canary → batched rollout
 ```
 
-Trong pipeline, mỗi gate có **điều kiện chấp nhận rõ ràng**. Lỗi được tiêm có chủ đích có thể xuất hiện trong log, nhưng test chỉ được xem là pass khi hậu điều kiện thỏa mãn. Nếu lỗi **không được mong đợi**, pipeline phải dừng. Không dùng `ignore_errors: true` ở tầng cao để làm tất cả kịch bản luôn xanh.
+Each gate requires **explicit acceptance criteria**. Controlled injected errors may appear in logs, yet tests pass only when postconditions hold. Unintended errors must halt the pipeline. Never use top-level `ignore_errors: true` to force all scenarios green.
 
-Phần bảo mật và vận hành CI:
+CI security and operations:
 
-- Dùng Docker runner biệt lập với quyền hạn thấp nhất; không mount SSH private key hoặc Docker socket vào container trừ khi thật sự cần và đã đánh giá tác động.
-- Pin image/collection/Ansible version thích hợp; thay phiên bản có chủ đích và ghi nhận kết quả.
-- Cấp cloud/IAM credentials tạm thời, chỉ cho test account và resource scope được phép khi integration test thực sự cần gọi API.
-- Tách inventory lab/staging khỏi production; kiểm tra `--list-hosts` trước các phép thử có thay đổi thật.
-- Xóa container/volume/resource sau test; khi runner chết giữa chừng cần có quy trình tìm và dọn resource gắn run ID để tránh chi phí/rò rỉ.
-- Lưu artifact và log ở nơi có quyền phù hợp, không xuất giá trị Vault, SSH key hoặc secret đã render.
+- Use isolated Docker runners with minimal privileges; never mount SSH private keys or Docker sockets into containers unless strictly required and risk-assessed.
+- Pin image, collection, and Ansible versions; upgrade deliberately and record outcomes.
+- Issue ephemeral cloud/IAM credentials scoped solely to test accounts and resources when integration tests hit real APIs.
+- Keep lab/staging inventories strictly isolated from production; run `--list-hosts` before mutating steps.
+- Clean up containers, volumes, and cloud resources after runs; maintain run-ID sweeping for crashed runners to prevent leaks and runaway costs.
+- Store artifacts and logs with proper access controls, never exposing Vault secrets, SSH keys, or rendered sensitive values.
 
-Một điều kiện dừng quan trọng: nếu test âm tính xác nhận rollback cấu hình cũ thành công nhưng deployment candidate không đạt, trạng thái pipeline phải theo **policy release**. Trong đa số rollout, cần dừng triển khai candidate dù hệ thống đang được khôi phục; không coi “đã cứu hộ” đồng nghĩa “đã triển khai bản mới thành công”.
+One crucial stop condition: if a negative test confirms old config rolled back cleanly while the candidate deployment failed, pipeline status must follow **release policy**. In most rollouts, halt deploying the failing candidate even though recovery succeeded; never equate "rescued" with "new release succeeded".
 
-## 17. Lỗi thường gặp trong kiểm thử
+## 17. Common Testing Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
-| --- | --- | --- |
-| Molecule không tìm thấy role | `roles_path` hoặc tên role không đúng cấu trúc scenario. | Kiểm tra đường dẫn tương ứng `MOLECULE_PROJECT_DIRECTORY` và cách gọi role. |
-| Container đã chạy nhưng `copy` lỗi Python | Image không có interpreter phù hợp, hoặc `ansible_python_interpreter` sai. | Dùng image có Python, đối chiếu interpreter trong inventory. |
-| Task systemd thất bại trong container | Không có `systemd` chạy như PID 1 hoặc cgroup chưa phù hợp. | Dùng VM/integration test cho service thay vì ép mọi test vào container. |
-| `idempotence` báo changed lần hai | Module `shell` luôn changed, template có timestamp không ổn định, task chưa khai báo trạng thái. | Sửa nguyên nhân, dùng module idempotent và `changed_when` đúng mục đích. |
-| Test drift pass dù role không sửa file | Verify chỉ xem log, không đọc file cuối. | Đọc trạng thái thực bằng `slurp`/`stat` và `assert`. |
-| `rescue` không chạy sau mất SSH | Host `UNREACHABLE`, không phải task failed bình thường. | Điều phối từ controller, phân biệt loại lỗi và cơ chế kết nối. |
-| CI pass dù thay đổi ứng dụng thất bại | `rescue` thành công làm play không báo lỗi release theo policy. | Re-raise failure sau khi rollback và verify nếu cần dừng pipeline. |
-| `--check` pass nhưng chạy thật lỗi | Module check mode không đủ, dependency chỉ xuất hiện khi thay đổi thật. | Chạy trên lab/VM và canary; không suy luận check mode là thực thi thành công. |
-| `--diff` làm lộ secret | Template chứa token được in ra output. | Vault + `diff: false` + `no_log` + phân quyền artifact. |
-| Test chạy không kết thúc | Retry/timeout không giới hạn, lỗi bị bỏ qua. | Đặt retry/time budget và fail condition cụ thể. |
-| Container test tác động host CI | Runner có Docker socket, `--privileged` hoặc mount ngoài phạm vi. | Giảm quyền, tách runner, dùng VM khi cần capability. |
-| Restore file báo thành công nhưng ứng dụng vẫn lỗi | Chỉ phục hồi file mà chưa validate/reload/kiểm tra dependency. | Thêm kiểm chứng hậu điều kiện và quy trình incident khi phục hồi không hoàn tất. |
+| Symptom | Possible cause | Fix |
+|---|---|---|
+| Molecule cannot find role | `roles_path` or role name mismatches scenario layout. | Check path relative to `MOLECULE_PROJECT_DIRECTORY` and role call. |
+| Container runs yet `copy` fails on Python | Image lacks compatible interpreter or wrong `ansible_python_interpreter`. | Use an image with Python and match interpreter in inventory. |
+| Systemd task fails in container | No `systemd` as PID 1 or missing cgroup setup. | Use VMs/integration tests for services instead of forcing everything into containers. |
+| `idempotence` reports `changed` on pass 2 | `shell` always `changed`, volatile timestamps in templates, non-declarative tasks. | Fix root cause using idempotent modules and accurate `changed_when`. |
+| Drift test passes even when role didn't fix file | `verify` inspected logs instead of final file. | Read real state via `slurp`/`stat` and `assert`. |
+| `rescue` skipped after SSH loss | Host is `UNREACHABLE`, not a standard task failure. | Handle from controller, distinguishing connection vs. module errors. |
+| CI passes despite failed app change | Successful `rescue` cleared error per default play flow. | Re-raise failure after rollback and verification to stop pipeline. |
+| `--check` passes yet real run fails | Check mode incomplete or dependencies appear only on real changes. | Run in lab/VMs and canaries; never equate check mode with real success. |
+| `--diff` leaks secrets | Secret-bearing template printed in output. | Combine Vault + `diff: false` + `no_log` + artifact ACLs. |
+| Tests hang indefinitely | Unbounded retries/timeouts or swallowed failures. | Enforce retry/time budgets and explicit fail conditions. |
+| Container test affects CI host | Runner has Docker socket, `--privileged`, or out-of-scope mounts. | Drop privileges, isolate runners, use VMs when capabilities are needed. |
+| File restore passes yet app remains broken | Restored file without validating, reloading, or checking dependencies. | Add postcondition checks and incident procedures for incomplete recovery. |
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-**Bài A — Negative path trên localhost.** Chạy `failure_path_lab.yml` với `inject_failure=true` và `false`. Ghi nhận nội dung `app.conf` sau mỗi lần và cờ `rollback_executed`. Bật `abort_after_recovery=true` để quan sát trường hợp rollback thành công nhưng play vẫn phải báo thất bại.
+**Exercise A — Negative path on `localhost`.** Run `failure_path_lab.yml` with `inject_failure=true` and `false`. Record `app.conf` content and `rollback_executed` each time. Enable `abort_after_recovery=true` to observe a successful rollback where the play still fails.
 
-**Bài B — Phân biệt failed và unreachable.** Thiết kế hai phép thử: `ansible.builtin.fail` trong `block` và host SSH không tới được trong VM lab. Dự đoán `rescue`/`always` và recap khác nhau ra sao. Giải thích vì sao không thể coi trường hợp thứ hai là rollback thành công.
+**Exercise B — Distinguishing `failed` from `unreachable`.** Design two tests: `ansible.builtin.fail` inside a `block`, and an unreachable SSH host in a lab VM. Predict how `rescue`/`always` and recaps differ. Explain why the second case cannot be treated as a successful rollback.
 
-**Bài C — Kiểm tra Molecule.** Tạo role `safe_config` và scenario Docker như phần 10. Chạy `molecule test`. Sau đó cố ý sửa role để không khôi phục `mode=stable` khi drift xảy ra; verify phải thất bại. Khôi phục role đúng và chạy lại test.
+**Exercise C — Molecule verification.** Build role `safe_config` and the Docker scenario from Section 10. Run `molecule test`. Then break the role so it no longer restores `mode=stable` after drift; verify must fail. Restore the role and re-test.
 
-**Bài D — Giới hạn container.** Một role tạo file unit systemd, bật service và yêu cầu reboot. Lập bảng việc nào kiểm tra được trong container thường, việc nào cần VM. Trình bày lý do không nên bật container privileged một cách tùy tiện.
+**Exercise D — Container limits.** A role creates a systemd unit file, enables the service, and requires a reboot. List what can be tested in a standard container versus what requires a VM. Explain why enabling privileged containers indiscriminately is unsafe.
 
-**Bài E — Handler và policy.** Cấu hình một task `copy` có `notify`, rồi tiêm lỗi trước khi handler được flush. So sánh hành vi khi có hoặc không có `--force-handlers`. Đánh giá vì sao không nên ép reload service thật khi file cấu hình chưa được kiểm tra cú pháp.
+**Exercise E — Handlers and policy.** Configure a `copy` task with `notify`, then inject a failure before handlers flush. Compare behavior with and without `--force-handlers`. Discuss why forcing a live service reload with an unvalidated config file is risky.
 
-**Bài F — Rollout nhiều host.** Một nhóm ba host chạy theo `serial: 1`; host canary gặp lỗi, rollback thành công nhưng bản mới không được duyệt. Thiết kế tín hiệu pipeline để không tiếp tục host thứ hai; mô tả thông tin cần lưu để người trực vận hành điều tra.
+**Exercise F — Multi-host rollout.** A three-host group runs with `serial: 1`; the canary fails, rolls back cleanly, yet the new release is rejected. Design the pipeline signal to skip remaining hosts and specify what diagnostics to archive for on-call operators.
 
-**Câu hỏi tự đánh giá:**
+**Self-Assessment Questions:**
 
-1. Vì sao test chỉ có đường thành công không đủ cho playbook cấu hình hạ tầng?
-2. `block`/`rescue` xử lý loại lỗi nào và vì sao không phải biện pháp xử lý mất kết nối?
-3. Khi nào phải báo failed sau khi rollback đã thành công?
-4. `idempotence` khác với `drift repair` và `rollback` ở điểm nào?
-5. Tại sao `side_effect` cần có phép assert chứng minh fixture lỗi đã xuất hiện?
-6. Những giới hạn nào khiến Docker container không thay thế VM cho service/reboot?
-7. Vì sao `--check --diff` không thay cho test thực thi?
-8. Tại sao phải giới hạn `retries`/`delay` khi kiểm tra endpoint không healthy?
-9. `force_handlers` có thể giúp ích khi nào, và rủi ro của nó là gì?
-10. Những phép đo nào chứng minh hệ thống thực sự đã phục hồi?
+1. Why is happy-path-only testing insufficient for infrastructure playbooks?
+2. Which error types does `block`/`rescue` handle, and why isn't it a connection-loss recovery tool?
+3. When must a playbook still fail after rollback succeeds?
+4. How does `idempotence` differ from `drift repair` and `rollback`?
+5. Why should `side_effect` include assertions confirming the fault fixture took effect?
+6. Which limitations prevent Docker containers from replacing VMs for services and reboots?
+7. Why can't `--check --diff` replace execution tests?
+8. Why must `retries`/`delay` be bounded when probing unhealthy endpoints?
+9. When can `force_handlers` help, and what are its risks?
+10. What measurements prove a system has genuinely recovered?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Ansible Community Documentation — Blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always`, `ansible_failed_task` và `ansible_failed_result`.
-- [Ansible Community Documentation — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `ignore_unreachable`, `clear_host_errors` và handler khi host failed.
-- [Ansible Community Documentation — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): điều kiện và giới hạn của mô phỏng.
-- [Ansible Molecule — Workflow Reference](https://docs.ansible.com/projects/molecule/workflow/): vòng đời `create`, `converge`, `idempotence`, `side_effect`, `verify`.
-- [Ansible Molecule — Test a role](https://docs.ansible.com/projects/molecule/getting-started-roles/): cấu trúc scenario, cách cấu hình inventory, test sequence và verify.
-- [Ansible Molecule — Using Docker containers](https://docs.ansible.com/projects/molecule/examples/docker/): tạo Docker test instances bằng Ansible playbook.
-- [Ansible Molecule — Configuration](https://docs.ansible.com/projects/molecule/configuration/): tùy biến test sequence, nhiều side effects và verify.
-- [Ansible Community Documentation — community.docker.docker connection](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_connection.html): thực thi task trong container bằng Docker CLI.
-- [Ansible Community Documentation — community.docker.docker_container](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): quản lý vòng đời Docker container thử nghiệm.
-- [Ansible Community Documentation — wait_for_connection](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): chờ khả năng kết nối Ansible thực tế.
+- [Ansible Community Documentation — Blocks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_blocks.html): `block`, `rescue`, `always`, `ansible_failed_task`, and `ansible_failed_result`.
+- [Ansible Community Documentation — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): `failed_when`, `ignore_unreachable`, `clear_host_errors`, and handlers on failed hosts.
+- [Ansible Community Documentation — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation conditions and limits.
+- [Ansible Molecule — Workflow Reference](https://docs.ansible.com/projects/molecule/workflow/): `create`, `converge`, `idempotence`, `side_effect`, and `verify` lifecycle.
+- [Ansible Molecule — Test a role](https://docs.ansible.com/projects/molecule/getting-started-roles/): scenario layout, inventory configuration, test sequence, and verify.
+- [Ansible Molecule — Using Docker containers](https://docs.ansible.com/projects/molecule/examples/docker/): provisioning Docker test instances via Ansible playbooks.
+- [Ansible Molecule — Configuration](https://docs.ansible.com/projects/molecule/configuration/): customizing test sequences, multiple side effects, and verify steps.
+- [Ansible Community Documentation — community.docker.docker connection](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_connection.html): executing tasks inside containers via Docker CLI.
+- [Ansible Community Documentation — community.docker.docker_container](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): managing test Docker container lifecycles.
+- [Ansible Community Documentation — wait_for_connection](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): waiting for real Ansible connectivity.
 
-**Ghi nhớ:** Kiểm thử Ansible phải bao gồm cả đường thành công, thất bại có kiểm soát, phục hồi được kiểm chứng và tín hiệu dừng rollout. Molecule với container giúp kiểm tra logic role, idempotence và sửa drift nhanh; những yêu cầu phụ thuộc systemd, kernel, quyền hệ thống, kết nối và reboot phải được xác nhận trên VM hoặc môi trường tích hợp thích hợp trước khi triển khai nhiều máy.
+**Key takeaway:** Ansible testing must encompass happy paths, controlled failures, verified recovery, and rollout stop signals. Molecule with containers speeds up testing role logic, idempotency, and drift repair; requirements involving systemd, kernels, system privileges, connectivity, and reboots must be verified on VMs or suitable integration environments prior to multi-host deployment.

@@ -1,26 +1,26 @@
-# DELETE và ngữ nghĩa loại bỏ liên kết của tài nguyên đích
+# DELETE and the semantics of removing the target resource's association
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong module **INTEGRATION_API_REST**, người học thiết kế REST API theo tài nguyên (resource), URI, phương thức, mã trạng thái HTTP và hợp đồng dữ liệu rõ ràng. Bài học thuộc chương **Phương thức HTTP** này tập trung vào **DELETE**, phương thức yêu cầu máy chủ **loại bỏ sự liên kết giữa tài nguyên đích và chức năng hiện tại của nó**.
+In the **INTEGRATION_API_REST** module, learners design REST APIs around clear resources, URIs, HTTP methods, status codes, and data contracts. This lesson in the **HTTP Methods** chapter focuses on **DELETE**, the method requesting that the server **remove the association between the target resource and its current functionality**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích đúng ngữ nghĩa DELETE theo HTTP, phân biệt việc bỏ liên kết URI với xóa vật lý dữ liệu.
-- Chọn URI và phương thức phù hợp cho xóa tài nguyên, gỡ quan hệ hoặc hủy một quy trình nghiệp vụ.
-- Giải thích vì sao DELETE **idempotent** nhưng **không safe**, kể cả khi các lần gọi trả mã trạng thái khác nhau.
-- Chọn phản hồi **200, 202, 204** và các lỗi **404, 409, 412, 428** theo hợp đồng API.
-- Sử dụng **ETag** và **If-Match** để bảo vệ dữ liệu khỏi thao tác xóa dựa trên phiên bản cũ.
-- Xử lý cache, xóa mềm, xóa bất đồng bộ, quan hệ phụ thuộc, bảo mật và retry.
-- Viết hợp đồng OpenAPI và kiểm thử DELETE bằng HTTP hoặc Java/Spring.
+- Explain DELETE semantics under HTTP, distinguishing removing a URI association from physically erasing data.
+- Choose suitable URIs and methods for deleting resources, removing relationships, or cancelling a business process.
+- Explain why DELETE is **idempotent** yet **not safe**, even when repeated calls return different status codes.
+- Choose responses **200, 202, 204** and errors **404, 409, 412, 428** per the API contract.
+- Use **ETag** and **If-Match** to protect data from deletions based on stale versions.
+- Handle caching, soft deletes, asynchronous deletion, dependent relationships, security, and retries.
+- Write OpenAPI contracts and test DELETE with HTTP or Java/Spring.
 
-**Tình huống xuyên suốt:** một API quản lý tài liệu cho doanh nghiệp. Người dùng có thể yêu cầu xóa tài liệu, trong khi người khác đang sửa tài liệu đó, file gốc được lưu trong object storage và bản sao phục vụ tìm kiếm được cập nhật bất đồng bộ.
+**Running scenario:** an enterprise document management API. Users may request deleting a document while someone else is editing it, the source file lives in object storage, and the search index copy updates asynchronously.
 
-## 2. Ngữ nghĩa của DELETE theo HTTP
+## 2. DELETE semantics under HTTP
 
-Theo **RFC 9110, mục 9.3.5**, DELETE yêu cầu origin server **remove the association between the target resource and its current functionality**: loại bỏ mối liên hệ giữa tài nguyên tại URI đích với chức năng hiện thời của nó. Có thể hiểu tương tự việc gỡ một ánh xạ URI đang được máy chủ cung cấp.
+Under **RFC 9110, Section 9.3.5**, DELETE requests that the origin server **remove the association between the target resource and its current functionality**. You can think of it like removing a URI mapping currently served by the server.
 
-Ví dụ:
+Example:
 
 ~~~http
 DELETE /api/v1/documents/8fa7 HTTP/1.1
@@ -28,34 +28,34 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Đối tượng của DELETE là tài nguyên được định danh bởi URI **/api/v1/documents/8fa7**. Sau khi xóa theo hợp đồng, yêu cầu GET tới URI đó thường không còn nhận biểu diễn đang hoạt động của tài liệu.
+The target of DELETE is the resource identified by the URI **/api/v1/documents/8fa7**. After deletion per contract, GET requests to that URI typically no longer receive an active representation of the document.
 
-**Điểm quan trọng:** DELETE không bắt buộc máy chủ lập tức xóa toàn bộ các byte dữ liệu. Server có thể:
+**Key point:** DELETE does not force the server to immediately erase every byte of data. The server may:
 
-- Xóa bản ghi khỏi cơ sở dữ liệu.
-- Đánh dấu **deleted_at** rồi ẩn tài liệu khỏi truy vấn thông thường (soft delete).
-- Ngắt một liên kết, chẳng hạn gỡ user khỏi nhóm.
-- Vô hiệu hóa URI truy cập ngay và lên lịch dọn object storage/search index về sau.
-- Giữ bản sao lưu hoặc lịch sử theo chính sách retention, legal hold và nghĩa vụ tuân thủ.
+- Delete the record from the database.
+- Set **deleted_at** and hide the document from normal queries (soft delete).
+- Sever a link, such as removing a user from a group.
+- Disable URI access immediately and schedule object storage/search index cleanup for later.
+- Retain backups or history per retention policies, legal hold, and compliance obligations.
 
-Ngược lại, DELETE không mang nghĩa **URI đó sẽ vĩnh viễn không thể được sử dụng lại**. Chính sách tái sử dụng ID hoặc URI do API quyết định. Các nghiệp vụ cần hạn chế tái xuất hiện có thể dùng tombstone hoặc định danh/generation không tái sử dụng.
+Conversely, DELETE does not mean **that URI can never be reused permanently**. ID or URI reuse policies are decided by the API. Business flows needing to prevent reappearance can use tombstones or non-reusable identifiers/generations.
 
-### 2.1. Xóa tài nguyên khác với gỡ quan hệ
+### 2.1. Deleting a resource vs. removing a relationship
 
-Hai endpoint sau có ngữ nghĩa khác nhau:
+The following two endpoints have different semantics:
 
 ~~~http
 DELETE /api/v1/users/u-42 HTTP/1.1
 DELETE /api/v1/projects/p-3/members/u-42 HTTP/1.1
 ~~~
 
-Yêu cầu đầu hướng vào tài nguyên **user u-42**. Yêu cầu thứ hai hướng vào **quan hệ thành viên giữa project p-3 và user u-42**, nên chỉ cần gỡ thành viên, không yêu cầu xóa tài khoản user. URI cần thể hiện đúng thực thể hoặc mối quan hệ mà client muốn tác động.
+The first request targets the **user u-42** resource. The second targets the **membership relationship between project p-3 and user u-42**, so it only removes membership without requesting deletion of the user account. The URI must represent the exact entity or relationship the client intends to act upon.
 
-Tương tự, **DELETE /carts/c-1/items/i-7** nhằm loại bỏ dòng hàng khỏi giỏ, không có nghĩa xóa sản phẩm khỏi catalog.
+Similarly, **DELETE /carts/c-1/items/i-7** removes the line item from the cart; it does not mean deleting the product from the catalog.
 
-### 2.2. Xóa không mặc nhiên là hủy nghiệp vụ
+### 2.2. Deletion is not inherently business cancellation
 
-Một đơn hàng đã thanh toán có thể không được phép xóa lịch sử giao dịch, nhưng có thể **hủy** theo quy trình hoàn tiền. Khi đó mô hình hóa một tài nguyên cancellation thường diễn đạt đúng hơn:
+A paid order may not be permitted to delete its transaction history, yet it can be **cancelled** through a refund workflow. In that case, modeling a cancellation resource usually expresses it better:
 
 ~~~http
 POST /api/v1/orders/o-17/cancellations HTTP/1.1
@@ -64,27 +64,27 @@ Content-Type: application/json
 {"reason":"Customer requested cancellation"}
 ~~~
 
-Việc dùng POST cho tài nguyên cancellation cho phép xử lý quy trình có trạng thái và lịch sử. Lựa chọn này phụ thuộc nghiệp vụ; không thể quyết định phương thức chỉ từ nhãn nút giao diện “Xóa”.
+Using POST for a cancellation resource supports workflows with state and history. This choice depends on business requirements; you cannot pick an HTTP method solely from a UI button labeled "Delete."
 
-## 3. DELETE khác gì GET, PUT, POST và PATCH?
+## 3. How does DELETE differ from GET, PUT, POST, and PATCH?
 
-| Phương thức | Ý nghĩa chính | Safe? | Idempotent? |
+| Method | Core meaning | Safe? | Idempotent? |
 | --- | --- | --- | --- |
-| **GET** | Yêu cầu biểu diễn của tài nguyên | Có | Có |
-| **HEAD** | Nhận metadata tương tự GET nhưng không có response content | Có | Có |
-| **POST** | Yêu cầu tài nguyên đích xử lý biểu diễn theo ngữ nghĩa của tài nguyên | Không | Không mặc định |
-| **PUT** | Tạo hoặc thay thế trạng thái của tài nguyên đích | Không | Có |
-| **PATCH** | Áp dụng thay đổi một phần theo định dạng patch | Không | Không mặc định |
-| **DELETE** | Gỡ sự liên kết hiện tại của tài nguyên đích | **Không** | **Có** |
-| **OPTIONS** | Hỏi khả năng giao tiếp được hỗ trợ | Có | Có |
+| **GET** | Requests a representation of the resource | Yes | Yes |
+| **HEAD** | Retrieves metadata similar to GET without response content | Yes | Yes |
+| **POST** | Requests target resource to process representation per resource semantics | No | Not by default |
+| **PUT** | Creates or replaces state of target resource | No | Yes |
+| **PATCH** | Applies partial changes per patch format | No | Not by default |
+| **DELETE** | Removes current association of target resource | **No** | **Yes** |
+| **OPTIONS** | Queries supported communication options | Yes | Yes |
 
-**Safe**: client không yêu cầu thay đổi trạng thái. Server vẫn có thể ghi access log khi xử lý GET, nhưng log là tác dụng phụ chứ không phải yêu cầu chính của client.
+**Safe**: the client does not request a state change. The server may still write access logs when handling GET, but logs are incidental effects rather than the client's primary request.
 
-**Idempotent**: tác dụng dự kiến của nhiều yêu cầu giống hệt nhau lên trạng thái của tài nguyên tương đương tác dụng của một yêu cầu. DELETE idempotent vì sau khi gỡ thành công, lặp lại yêu cầu gỡ cùng liên kết không cần làm tài nguyên “bị xóa thêm lần nữa”.
+**Idempotent**: the intended effect on resource state of multiple identical requests is equivalent to that of a single request. DELETE is idempotent because once removal succeeds, repeating the request to remove the same association need not make the resource "more deleted."
 
-## 4. DELETE idempotent: điều gì xảy ra khi retry?
+## 4. Idempotent DELETE: what happens on retry?
 
-Giả sử server xóa tài liệu thành công, nhưng phản hồi bị mất do lỗi mạng:
+Suppose the server deletes the document successfully, but the response is lost due to a network error:
 
 ~~~mermaid
 sequenceDiagram
@@ -92,35 +92,35 @@ sequenceDiagram
     participant A as REST API
     participant D as Data store
     C->>A: DELETE /documents/8fa7
-    A->>D: Gỡ liên kết của tài liệu
-    D-->>A: Commit thành công
-    A--xC: Phản hồi 204 bị mất
-    Note over C: Client chưa biết yêu cầu đã hoàn tất
+    A->>D: Remove document association
+    D-->>A: Commit succeeded
+    A--xC: 204 response lost
+    Note over C: Client does not know whether request completed
     C->>A: Retry DELETE /documents/8fa7
-    A->>D: Kiểm tra tài liệu còn hoạt động?
-    D-->>A: Không
-    A-->>C: 404 theo hợp đồng ví dụ
+    A->>D: Check if document still active?
+    D-->>A: No
+    A-->>C: 404 per example contract
 ~~~
 
-Lần đầu có thể trả **204 No Content**, lần sau **404 Not Found**, nhưng trạng thái cuối vẫn là **tài liệu không còn khả dụng**. Vì thế DELETE vẫn idempotent.
+The first call may return **204 No Content** and the next **404 Not Found**, yet the final state remains **document no longer available**. Thus DELETE remains idempotent.
 
-Hai chính sách phản hồi có thể hợp lý:
+Two response policies can both be reasonable:
 
-| Tình huống | Chính sách trả trạng thái thực | Chính sách đảm bảo vắng mặt |
+| Scenario | Actual-state response policy | Ensure-absent policy |
 | --- | --- | --- |
-| Tài liệu tồn tại, DELETE thành công | 204 | 204 |
-| DELETE lặp lại sau khi tài liệu đã bị xóa | 404 hoặc 410 | 204 |
-| Ý nghĩa | Cho client biết URI đã không còn | Cho client biết mục tiêu “không còn” đã đạt |
+| Document exists, DELETE succeeds | 204 | 204 |
+| Repeated DELETE after document already deleted | 404 or 410 | 204 |
+| Meaning | Tells client the URI is no longer present | Tells client the "not present" goal is satisfied |
 
-**Cả hai chính sách đều có thể giữ idempotency.** Phương thức idempotent không đòi hỏi tất cả phản hồi phải có cùng status code hoặc body.
+**Both policies can preserve idempotency.** An idempotent method does not require every response to have the same status code or body.
 
-Việc DELETE lặp lại có thể tạo thêm access log. Tuy vậy, nếu mỗi lần retry gây hoàn tiền, gửi email nghiệp vụ hay tính phí khác nhau thì thiết kế cần cơ chế nhận dạng yêu cầu và ngăn tác dụng lặp ngoài ý muốn. Không nên lấy tên phương thức DELETE làm bảo đảm rằng toàn bộ workflow bên dưới đã idempotent.
+Repeated DELETEs may generate extra access logs. However, if each retry triggers a refund, sends a business email, or charges a different fee, the design needs request identification and protection against unintended repeated effects. Never treat the method name DELETE as a guarantee that the entire underlying workflow is already idempotent.
 
-Khi gặp timeout, client có thể retry với backoff và giới hạn số lần. Để xác nhận kết quả cuối, client có thể dùng GET/HEAD tới URI đích hoặc đọc resource trạng thái công việc nếu API xóa bất đồng bộ.
+On timeout, the client may retry with backoff and attempt limits. To confirm the final outcome, the client can issue GET/HEAD on the target URI or read the operation status resource if the API deletes asynchronously.
 
-## 5. Thiết kế URI cho DELETE
+## 5. Designing URIs for DELETE
 
-URI thường chỉ ra chính resource cần loại bỏ:
+The URI typically points directly to the resource to remove:
 
 ~~~http
 DELETE /api/v1/documents/8fa7
@@ -129,45 +129,45 @@ DELETE /api/v1/projects/p-3/members/u-42
 DELETE /api/v1/users/u-42/sessions/s-11
 ~~~
 
-| URI | Tác dụng mong đợi |
+| URI | Expected effect |
 | --- | --- |
-| /documents/8fa7 | Gỡ tài nguyên tài liệu 8fa7 |
-| /carts/c-10/items/i-7 | Bỏ dòng hàng i-7 trong giỏ c-10 |
-| /projects/p-3/members/u-42 | Gỡ user u-42 khỏi dự án p-3 |
-| /users/u-42/sessions/s-11 | Thu hồi phiên đăng nhập s-11 |
+| /documents/8fa7 | Removes document resource 8fa7 |
+| /carts/c-10/items/i-7 | Removes line item i-7 from cart c-10 |
+| /projects/p-3/members/u-42 | Removes user u-42 from project p-3 |
+| /users/u-42/sessions/s-11 | Revokes login session s-11 |
 
-Không thiết kế **GET /documents/8fa7/delete** để thực hiện xóa: GET có ngữ nghĩa safe, crawler, prefetch hoặc trình xem trước liên kết có thể gọi GET ngoài ý định của người dùng.
+Never design **GET /documents/8fa7/delete** to perform deletion: GET has safe semantics, and crawlers, prefetchers, or link previewers can invoke GET without user intent.
 
-URI kiểu **DELETE /deleteDocument?id=8fa7** không tận dụng rõ ngữ nghĩa resource khi đã có URI tài liệu ổn định.
+URIs like **DELETE /deleteDocument?id=8fa7** fail to leverage clear resource semantics when a stable document URI already exists.
 
-### 5.1. Có nên DELETE trên collection?
+### 5.1. Should you allow DELETE on a collection?
 
-HTTP không cấm DELETE trên URI collection, nhưng **DELETE /documents** thường dễ bị hiểu là xóa cả tập hợp. Nếu nghiệp vụ cần xóa nhiều tài liệu, có thể:
+HTTP does not forbid DELETE on a collection URI, yet **DELETE /documents** is easily understood as deleting the entire collection. If business needs require deleting multiple documents, you can:
 
-1. Gửi DELETE cho từng tài nguyên để nhận kết quả và lỗi riêng biệt.
-2. Tạo resource xử lý xóa hàng loạt qua POST, rồi theo dõi trạng thái công việc.
-3. Chỉ hỗ trợ DELETE collection nếu hợp đồng thực sự định nghĩa rõ phạm vi, phân quyền và điều kiện an toàn.
+1. Send DELETE for each resource to receive per-resource outcomes and errors.
+2. Create a bulk-deletion job resource via POST, then track job status.
+3. Support collection DELETE only if the contract explicitly defines scope, authorization, and safety guardrails.
 
-Không suy ra rằng query **?filter=...** trên endpoint đọc cũng tự động áp dụng cho việc xóa hàng loạt.
+Never assume a **?filter=...** query on a read endpoint automatically applies to bulk deletion.
 
-## 6. Ba mã thành công của DELETE
+## 6. Three success status codes for DELETE
 
-| Mã | Nghĩa HTTP | Cách dùng điển hình |
+| Code | HTTP meaning | Typical usage |
 | --- | --- | --- |
-| **204 No Content** | Yêu cầu đã được thực thi, không cung cấp response content | Xóa đồng bộ hoàn thành |
-| **200 OK** | Yêu cầu đã được thực thi, response có biểu diễn mô tả trạng thái | Muốn trả biên bản hoặc kết quả xóa |
-| **202 Accepted** | Đã chấp nhận để xử lý nhưng tác vụ **chưa hoàn tất** | Xóa bất đồng bộ hoặc phải dọn nhiều hệ thống |
+| **204 No Content** | Request succeeded, no response content provided | Synchronous deletion completed |
+| **200 OK** | Request succeeded, response includes status representation | Wanting to return a receipt or deletion result |
+| **202 Accepted** | Accepted for processing, task **not yet complete** | Asynchronous deletion or multi-system cleanup |
 
-### 6.1. Phản hồi 204
+### 6.1. 204 response
 
 ~~~http
 HTTP/1.1 204 No Content
 Date: Wed, 18 Nov 2026 09:00:00 GMT
 ~~~
 
-**Không gửi response content cùng status 204**, kể cả JSON có trường success. Nếu cần nội dung mô tả, dùng 200.
+**Do not send response content with status 204**, including JSON with a success field. If descriptive content is needed, use 200.
 
-### 6.2. Phản hồi 200
+### 6.2. 200 response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -180,9 +180,9 @@ Content-Type: application/json
 }
 ~~~
 
-Có thể dùng khi client cần biên bản xóa hoặc thông tin trạng thái, với điều kiện đây là hành động đã được thực hiện.
+Usable when clients need a deletion receipt or status info, provided the action has already been executed.
 
-### 6.3. Phản hồi 202
+### 6.3. 202 response
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -196,29 +196,29 @@ Content-Type: application/json
 }
 ~~~
 
-**202 không cam kết chắc chắn tác vụ sẽ hoàn thành thành công.** Location trong ví dụ trỏ đến resource theo dõi job; đây là lựa chọn thiết kế hữu ích, không phải header bắt buộc với mọi 202. Retry-After là gợi ý thời gian giữa các lần kiểm tra, không thay cho trạng thái công việc.
+**202 does not guarantee the task will ultimately succeed.** `Location` in the example points to a job-tracking resource; this is a helpful design choice, not a mandatory header for every 202. `Retry-After` is a hint for polling intervals, not a substitute for job status.
 
-## 7. Mã lỗi quan trọng và cách chọn
+## 7. Key error codes and how to choose
 
-| Mã | Khi sử dụng với DELETE |
+| Code | When used with DELETE |
 | --- | --- |
-| **400 Bad Request** | Cú pháp request hoặc ID sai định dạng |
-| **401 Unauthorized** | Chưa xác thực hợp lệ |
-| **403 Forbidden** | Đã xác thực nhưng không có quyền xóa |
-| **404 Not Found** | Không có tài nguyên được phép truy cập tại URI, kể cả sau khi xóa |
-| **405 Method Not Allowed** | URI tồn tại nhưng không hỗ trợ DELETE; phải kèm header **Allow** |
-| **409 Conflict** | Xung đột với trạng thái nghiệp vụ: tài liệu bị khóa, còn quan hệ bắt buộc |
-| **410 Gone** | Server chủ ý xác nhận resource trước đây đã có và nay không còn |
-| **412 Precondition Failed** | If-Match không thỏa điều kiện phiên bản |
-| **428 Precondition Required** | API bắt buộc gửi điều kiện If-Match nhưng client không gửi |
-| **429 Too Many Requests** | Người gọi vượt giới hạn |
-| **503 Service Unavailable** | Dịch vụ tạm không xử lý được, có thể kèm Retry-After |
+| **400 Bad Request** | Malformed request syntax or ID format |
+| **401 Unauthorized** | Not validly authenticated |
+| **403 Forbidden** | Authenticated but lacks permission to delete |
+| **404 Not Found** | No accessible resource at URI, including after deletion |
+| **405 Method Not Allowed** | URI exists but does not support DELETE; must include **Allow** header |
+| **409 Conflict** | Conflict with business state: document locked, required dependency exists |
+| **410 Gone** | Server intentionally confirms the resource previously existed and is now gone |
+| **412 Precondition Failed** | If-Match version precondition failed |
+| **428 Precondition Required** | API requires sending If-Match and client omitted it |
+| **429 Too Many Requests** | Caller exceeded rate limit |
+| **503 Service Unavailable** | Service temporarily unable to process; may include Retry-After |
 
-**409 khác 412:** nếu tài liệu bị khóa bởi quy trình phê duyệt, đây là xung đột nghiệp vụ, thường dùng 409. Nếu client gửi ETag cũ, đây là lỗi điều kiện HTTP, dùng 412.
+**409 vs. 412:** if a document is locked by an approval workflow, that is a business conflict, typically 409. If the client sent a stale ETag, that is an HTTP precondition error, using 412.
 
-**404 khác 410:** 410 thể hiện tài nguyên được biết là không còn và tình trạng có vẻ lâu dài, trong khi 404 không khẳng định điều đó. Vì lý do bảo mật, API có thể trả 404 khi không muốn tiết lộ tài nguyên có tồn tại hay không.
+**404 vs. 410:** 410 indicates the resource is known to be gone and the condition appears permanent, whereas 404 makes no such assertion. For security reasons, an API may return 404 when it does not wish to reveal whether a resource exists.
 
-Phản hồi lỗi có thể dùng **application/problem+json** theo RFC 9457:
+Error responses can use **application/problem+json** per RFC 9457:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -228,18 +228,18 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/document-locked",
   "title": "Document cannot be deleted",
   "status": 409,
-  "detail": "Tài liệu đang bị khóa bởi quy trình phê duyệt.",
+  "detail": "Document is currently locked by an approval workflow.",
   "instance": "/api/v1/documents/8fa7"
 }
 ~~~
 
-Không đưa SQL, stack trace, token hoặc thông tin nhạy cảm của tenant khác vào nội dung lỗi. Có thể mở rộng problem details với mã lỗi ứng dụng và correlation ID.
+Never put SQL, stack traces, tokens, or another tenant's sensitive data in error payloads. Problem details may be extended with application error codes and correlation IDs.
 
-## 8. DELETE có request body không?
+## 8. Should DELETE have a request body?
 
-Theo HTTP, request content trong DELETE **không có ngữ nghĩa chung được định nghĩa**. Vì vậy, thiết kế REST API thông thường nên xác định tài nguyên bằng URI và điều kiện bằng header.
+Under HTTP, request content in DELETE **has no generally defined semantics**. Therefore, standard REST API design should identify the resource via URI and preconditions via headers.
 
-Một ví dụ dễ gây vấn đề:
+A problematic example:
 
 ~~~http
 DELETE /api/v1/documents HTTP/1.1
@@ -248,9 +248,9 @@ Content-Type: application/json
 {"ids": ["8fa7", "9ba8"]}
 ~~~
 
-Các proxy, framework và thành phần trung gian có thể không xử lý DELETE với body nhất quán. Nội dung DELETE cũng có thể làm tăng nguy cơ lỗi phân tích thông điệp, bao gồm tình huống request smuggling do các thành phần hiểu khác nhau.
+Proxies, frameworks, and intermediaries may not handle DELETE with a body consistently. Content in DELETE can also raise message-parsing error risks, including request smuggling when components interpret framing differently.
 
-Nếu cần xóa theo lô, có thể mô hình hóa một tài nguyên job:
+If batch deletion is needed, model a job resource:
 
 ~~~http
 POST /api/v1/document-deletion-jobs HTTP/1.1
@@ -262,11 +262,11 @@ Idempotency-Key: batch-2026-11-18-01
 }
 ~~~
 
-Idempotency-Key là một **quy ước ứng dụng** nếu server hỗ trợ và lưu khóa theo hợp đồng; chỉ thêm header không tự động bảo đảm POST sẽ idempotent. Cần định nghĩa key scope, TTL, xử lý payload khác nhau với cùng key và truy xuất kết quả trước đó.
+`Idempotency-Key` is an **application convention** if the server supports and stores keys per contract; adding the header alone does not automatically guarantee POST is idempotent. Define key scope, TTL, differing-payload handling for the same key, and prior result lookup.
 
-## 9. Xóa đồng bộ và xóa bất đồng bộ
+## 9. Synchronous and asynchronous deletion
 
-### 9.1. Đồng bộ
+### 9.1. Synchronous
 
 ~~~mermaid
 sequenceDiagram
@@ -274,15 +274,15 @@ sequenceDiagram
     participant A as REST API
     participant D as Database
     C->>A: DELETE /documents/8fa7
-    A->>A: Xác thực, phân quyền, kiểm tra điều kiện
-    A->>D: Xóa hoặc đánh dấu deleted
-    D-->>A: Commit thành công
+    A->>A: Authenticate, authorize, check preconditions
+    A->>D: Delete or mark deleted
+    D-->>A: Commit succeeded
     A-->>C: 204 No Content
 ~~~
 
-Nếu hợp đồng chỉ hứa **tài liệu không còn truy cập qua API** ngay sau commit, server có thể trả 204 sau khi đã gỡ quyền truy cập, đồng thời dọn file vật lý về sau. Nếu hợp đồng hứa **purge toàn bộ dữ liệu trước phản hồi**, chỉ được trả thành công tương ứng khi điều đó thật sự hoàn thành.
+If the contract promises only that **the document is no longer accessible via the API** immediately after commit, the server can return 204 after revoking access while cleaning physical files later. If the contract promises **purging all data before responding**, return success only once that actually finishes.
 
-### 9.2. Bất đồng bộ
+### 9.2. Asynchronous
 
 ~~~mermaid
 sequenceDiagram
@@ -291,18 +291,18 @@ sequenceDiagram
     participant Q as Job Queue
     participant W as Worker
     C->>A: DELETE /documents/8fa7
-    A->>A: Xác thực, phân quyền, điều kiện
-    A->>Q: Lưu job xóa bền vững
+    A->>A: Authenticate, authorize, preconditions
+    A->>Q: Persist deletion job durably
     A-->>C: 202 + Location: /operations/op-712
     C->>A: GET /operations/op-712
     A-->>C: 200 state=running
-    Q->>W: Xử lý job
-    W->>W: Xóa / thu hồi theo chính sách
+    Q->>W: Process job
+    W->>W: Delete / revoke per policy
     C->>A: GET /operations/op-712
     A-->>C: 200 state=succeeded
 ~~~
 
-Một response từ operation resource:
+A response from the operation resource:
 
 ~~~json
 {
@@ -314,14 +314,14 @@ Một response từ operation resource:
 }
 ~~~
 
-Cần quy định các trạng thái **queued, running, succeeded, failed** và nếu hỗ trợ **cancelled**, cùng quy tắc retry, giám sát và phân quyền đọc job.
+Specify states **queued, running, succeeded, failed** (and **cancelled** if supported), along with retry rules, monitoring, and job-read authorization.
 
-Để tránh worker trễ xóa nhầm tài nguyên vừa được tạo lại cùng ID, job nên chứa **resource generation/version** hoặc tombstone xác nhận đúng đối tượng. Nếu một bước dọn dẹp lỗi, job phải có trạng thái có thể quan sát và chạy lại an toàn.
+To prevent a delayed worker from mistakenly deleting a resource recreated under the same ID, jobs should carry **resource generation/version** or a tombstone confirming the exact target. If a cleanup step fails, the job must expose observable state and re-run safely.
 
 
-## 10. Xóa có điều kiện với ETag và If-Match
+## 10. Conditional deletion with ETag and If-Match
 
-Một rủi ro của DELETE là **xóa tài liệu đã thay đổi sau khi người dùng đọc**. Lan đọc tài liệu v7, Minh chỉnh sửa thành v8, rồi Lan gửi yêu cầu xóa dựa trên giao diện cũ. Nếu server xóa vô điều kiện, thay đổi của Minh có thể mất mà Lan không biết.
+One risk of DELETE is **deleting a document modified after the user read it**. Lan reads document v7, Minh edits it to v8, and then Lan sends a delete request from her stale screen. If the server deletes unconditionally, Minh's changes can be lost without Lan knowing.
 
 ~~~mermaid
 sequenceDiagram
@@ -336,17 +336,17 @@ sequenceDiagram
     S-->>L: 412 Precondition Failed
 ~~~
 
-HTTP có cơ chế **conditional request**. Client lấy ETag từ GET:
+HTTP provides **conditional requests**. The client obtains the ETag from GET:
 
 ~~~http
 HTTP/1.1 200 OK
 ETag: "v7"
 Content-Type: application/json
 
-{"id":"8fa7","title":"Quy trình onboarding","version":7}
+{"id":"8fa7","title":"Onboarding Process","version":7}
 ~~~
 
-Sau đó gửi:
+Then sends:
 
 ~~~http
 DELETE /api/v1/documents/8fa7 HTTP/1.1
@@ -354,26 +354,26 @@ If-Match: "v7"
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu strong ETag hiện tại vẫn là **"v7"**, server có thể xóa. Nếu đã sang **"v8"**, điều kiện sai và server trả **412 Precondition Failed**; tài liệu phải được giữ nguyên.
+If the current strong ETag is still **"v7"**, the server may delete it. If it has moved to **"v8"**, the condition fails and the server returns **412 Precondition Failed**; the document must remain intact.
 
-- **If-Match** dùng so sánh strong ETag. Weak ETag dạng **W/"v7"** không thỏa so sánh này.
-- **If-Match: \*** yêu cầu tài nguyên phải có biểu diễn hiện tại; không chống xóa tài liệu vừa thay đổi so với lần đọc trước.
-- **428 Precondition Required** phù hợp nếu API bắt buộc có If-Match mà client không gửi.
-- Khi tài nguyên không còn, server có thể trả 404 theo hợp đồng. Retry sau khi xóa thành công có thể trả 404 hoặc 412 tùy tình huống, vì client không thể suy ra chắc từ việc mất phản hồi.
+- **If-Match** uses strong ETag comparison. Weak ETags like **W/"v7"** do not satisfy this comparison.
+- **If-Match: \*** requires the resource to have a current representation; it does not guard against deleting a document modified since the last read.
+- **428 Precondition Required** fits if the API requires If-Match and the client omitted it.
+- Once the resource is gone, the server may return 404 per contract. Retrying after a successful deletion can return 404 or 412 depending on circumstances, as the client cannot tell for sure from a lost response.
 
-**Quan trọng:** kiểm tra ETag tại ứng dụng rồi xóa vô điều kiện trong bước tiếp theo **không an toàn trước race**. So sánh phiên bản và thay đổi dữ liệu phải được bảo vệ nguyên tử bằng optimistic locking hoặc câu lệnh DB có điều kiện.
+**Important:** checking the ETag in application code and then deleting unconditionally in a separate step **is not race-safe**. Version comparison and data modification must be protected atomically via optimistic locking or a conditional DB statement.
 
-## 11. Xóa mềm, xóa vật lý và quan hệ phụ thuộc
+## 11. Soft delete, hard delete, and dependent relationships
 
-| Cách xóa | Ý tưởng | Lợi ích | Giới hạn |
+| Deletion strategy | Idea | Benefits | Limitations |
 | --- | --- | --- | --- |
-| **Hard delete** | Xóa bản ghi/file thật | Gọn dữ liệu | Khó khôi phục, phụ thuộc backup và FK |
-| **Soft delete** | Đặt deleted_at/status=deleted | Phục hồi, audit dễ hơn | Mọi đường đọc cần lọc đúng |
-| **Tombstone** | Giữ dấu ID/generation đã xóa | Tránh tái xuất hiện bởi retry/event cũ | Cần chính sách lưu và loại bỏ tombstone |
-| **Asynchronous purge** | Worker dọn bản sao sau khi gỡ truy cập | Giảm latency của DELETE | Cần retry, đối soát, giám sát |
-| **Retention/legal hold** | Giữ dữ liệu trong thời hạn bắt buộc | Hỗ trợ tuân thủ | Không được hứa xóa vật lý tức thì |
+| **Hard delete** | Remove actual record/file | Clean data footprint | Hard to recover, depends on backups and FKs |
+| **Soft delete** | Set deleted_at/status=deleted | Easier recovery and auditing | Every read path must filter properly |
+| **Tombstone** | Retain marker of deleted ID/generation | Prevents resurrection by late retries/events | Needs retention and pruning policies |
+| **Asynchronous purge** | Worker cleans copies after revoking access | Lowers DELETE latency | Needs retries, reconciliation, monitoring |
+| **Retention/legal hold** | Keep data for mandatory period | Supports compliance | Cannot promise immediate physical erasure |
 
-Ví dụ cập nhật trạng thái có điều kiện:
+Example of a conditional state update:
 
 ~~~sql
 UPDATE documents
@@ -385,57 +385,57 @@ WHERE id = :document_id
   AND version = :expected_version;
 ~~~
 
-Các tham số bắt đầu bằng dấu hai chấm là placeholder được driver bind. Tenant ID phải đến từ ngữ cảnh đã xác thực và phân quyền.
+Parameters starting with a colon are driver-bound placeholders. The tenant ID must come from the authenticated and authorized context.
 
-Nếu cập nhật **một dòng**, server đã chuyển trạng thái. Nếu cập nhật **không dòng nào**, cần xác định lý do: không tồn tại, đã xóa, khác tenant hoặc khác version. Không được luôn suy ra kết quả 404 mà không xét hợp đồng và chính sách bảo mật.
+If **one row** is updated, the server transitioned the state. If **zero rows** are updated, determine the reason: nonexistent, already deleted, wrong tenant, or wrong version. Do not blindly infer 404 without checking the contract and security policy.
 
-Một tài liệu có thể liên quan bình luận, quyền chia sẻ, search index, object storage và lịch sử kiểm toán. **ON DELETE CASCADE** chỉ thực hiện ràng buộc đã khai báo trong DB; nó không tự xóa file trên object storage hay dữ liệu trong hệ tìm kiếm. Khi cần thao tác phân tán, **transactional outbox** hoặc cơ chế bền vững tương đương giúp ghi nhận sự kiện cleanup cùng giao dịch thay đổi trạng thái.
+A document may have associated comments, share permissions, search indices, object storage files, and audit logs. **ON DELETE CASCADE** only executes constraints declared inside the DB; it does not automatically remove files in object storage or entries in search engines. When distributed cleanup is needed, a **transactional outbox** or equivalent durable mechanism records cleanup events alongside the state-changing transaction.
 
-Đối với yêu cầu xóa dữ liệu cá nhân, phản hồi HTTP thành công **không tự chứng minh** rằng backup, log hoặc dữ liệu ở bên thứ ba đã được tiêu hủy. Cần quy trình quản lý retention, xóa theo chính sách và kiểm chứng riêng.
+For personal data deletion requests, a successful HTTP response **does not by itself prove** that backups, logs, or third-party copies have been destroyed. Dedicated retention management, policy-based erasure, and verification processes are required.
 
-## 12. Cache sau DELETE
+## 12. Caching after DELETE
 
-Phản hồi DELETE không cacheable theo HTTP. Một DELETE thành công đi qua cache HTTP phù hợp kích hoạt cơ chế invalidation URI đích theo quy tắc caching. Hệ thống thực tế còn có CDN, cache ứng dụng, client và search index có thể không thấy request DELETE.
+DELETE responses are not cacheable under HTTP. A successful DELETE traversing a compliant HTTP cache triggers invalidation of the target URI per caching rules. Real systems also contain CDNs, application caches, client caches, and search indices that may not observe the DELETE request.
 
-Ví dụ:
+Example:
 
 ~~~text
-GET    /documents/8fa7 -> 200 từ cache
-DELETE /documents/8fa7 -> 204 từ origin
-GET    /documents/8fa7 -> phải phản ánh trạng thái mới theo hợp đồng
+GET    /documents/8fa7 -> 200 from cache
+DELETE /documents/8fa7 -> 204 from origin
+GET    /documents/8fa7 -> must reflect the new state per contract
 ~~~
 
-Nếu CDN hoặc cache riêng không nhận thông báo, nó có thể tiếp tục trả tài liệu cũ. Thiết kế cần:
+If a CDN or separate cache receives no notification, it may continue serving the stale document. The design must:
 
-- Invalidate tài liệu đích và nội dung liên quan như danh sách, kết quả tìm kiếm, thống kê.
-- Công bố mức nhất quán: ngay sau commit hay eventual consistency có khoảng trễ.
-- Thu hồi truy cập tại origin và đường phát file để không tiếp tục lộ tài liệu nhạy cảm.
-- Theo dõi lỗi và thời gian trễ của job cập nhật index/cache.
-- Bảo vệ dữ liệu không bị đưa trở lại cache bởi một thao tác đến muộn.
+- Invalidate the target document and related content such as lists, search results, and statistics.
+- Publish consistency guarantees: immediate post-commit or eventual consistency with bounded lag.
+- Revoke access at the origin and file-serving paths so sensitive documents do not continue leaking.
+- Monitor failures and lag of index/cache update jobs.
+- Protect data from being re-cached by an in-flight late operation.
 
-Không nhầm việc cache đã bị invalidation với việc dữ liệu trong backup đã được purge.
+Do not confuse cache invalidation with data in backups having been purged.
 
-## 13. Bảo mật: kiểm tra quyền xóa đúng resource
+## 13. Security: checking permission to delete the exact resource
 
-DELETE thay đổi trạng thái nên cần kiểm soát nhiều lớp:
+DELETE modifies state and requires multi-layered controls:
 
-1. **Authentication:** token hoặc session phải hợp lệ theo chính sách.
-2. **Authorization:** người gọi được phép xóa **đúng tài nguyên ID** này, trong đúng tenant.
-3. **Chính sách nghiệp vụ:** nếu tài liệu locked hoặc có legal hold thì từ chối theo lỗi rõ ràng.
-4. **Tenant isolation:** truy vấn DB dùng tenant đã xác thực, không tin ID/tenant do người dùng tự điền.
-5. **Audit:** lưu actor, resource, thời điểm, kết quả, correlation ID và thông tin phù hợp mà không lộ nội dung nhạy cảm.
-6. **Rate limiting:** hạn chế abuse và xóa diện rộng bất thường.
-7. **CSRF:** nếu xác thực bằng cookie trong trình duyệt, bảo vệ CSRF cho yêu cầu thay đổi; CORS không thay CSRF.
-8. **Background workers:** chỉ cho phép job đúng quyền, đúng tenant và đúng generation tài nguyên.
+1. **Authentication:** token or session must be valid per policy.
+2. **Authorization:** caller is permitted to delete **this exact resource ID**, in the right tenant.
+3. **Business policy:** if the document is locked or under legal hold, reject with a clear error.
+4. **Tenant isolation:** DB queries use the verified tenant; never trust user-supplied IDs/tenants.
+5. **Audit:** record actor, resource, timestamp, outcome, correlation ID, and relevant context without exposing sensitive contents.
+6. **Rate limiting:** curb abuse and abnormal mass deletion.
+7. **CSRF:** when using cookie authentication in browsers, protect state-changing requests against CSRF; CORS does not replace CSRF.
+8. **Background workers:** allow jobs only with proper authorization, tenant, and resource generation.
 
-Với request JavaScript cross-origin, DELETE thường kích hoạt **CORS preflight OPTIONS**, vì DELETE không thuộc nhóm phương thức CORS-safelisted. Cho phép DELETE ở CORS không có nghĩa đã phân quyền người dùng.
+For cross-origin JavaScript requests, DELETE usually triggers a **CORS preflight OPTIONS**, because DELETE is not a CORS-safelisted method. Allowing DELETE in CORS does not mean the user is authorized.
 
-Khi không muốn tiết lộ tài nguyên của tenant khác tồn tại, API có thể chọn 404 thay vì 403. Quy tắc này phải được áp dụng nhất quán và kiểm thử trên toàn bộ endpoint.
+When hiding the existence of another tenant's resources, an API may choose 404 over 403. That rule must be applied consistently and tested across all endpoints.
 
 
-## 14. Java/Spring Boot: DELETE có điều kiện
+## 14. Java/Spring Boot: conditional DELETE
 
-Ví dụ sau minh họa một API xóa tài liệu **đồng bộ**, bắt buộc **If-Match**, có tenant context và điều kiện version ở thao tác DB. Code tập trung vào hợp đồng HTTP và race condition; các import, entity, cấu hình security và exception handler cần được hoàn thiện trong dự án thật.
+The example below illustrates a **synchronous** document deletion API requiring **If-Match**, with tenant context and version conditions at the DB operation. Code focuses on the HTTP contract and race conditions; imports, entities, security config, and exception handlers must be completed in a real project.
 
 ### 14.1. Controller
 
@@ -470,7 +470,7 @@ public class DocumentController {
 }
 ~~~
 
-**TenantContext** là một thành phần minh họa lấy tenant được phép truy cập từ security context đã xác thực. Không lấy tenant ID trực tiếp từ header chưa xác minh. Ngoài quyền tenant, service còn phải kiểm tra quyền xóa theo resource ID khi nghiệp vụ yêu cầu.
+**TenantContext** is an illustrative component obtaining the authorized tenant from the authenticated security context. Never read tenant ID straight from an unverified header. Beyond tenant access, the service must also enforce per-resource deletion permissions when business rules require it.
 
 ### 14.2. Service
 
@@ -489,7 +489,7 @@ public class DocumentService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Document not found"));
 
-        // Chỉ minh họa một strong ETag dạng "vN".
+        // Illustrates only a strong ETag of the form "vN".
         String currentEtag = "\"v" + document.getVersion() + "\"";
         if (!currentEtag.equals(ifMatch)) {
             throw new ResponseStatusException(
@@ -497,7 +497,7 @@ public class DocumentService {
                     "Document has changed");
         }
 
-        // Ràng buộc version trực tiếp trong thao tác DELETE.
+        // Constrain version directly inside the DELETE operation.
         int deleted = repository.deleteByTenantAndIdAndVersion(
                 tenantId, id, document.getVersion());
 
@@ -530,22 +530,22 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
 }
 ~~~
 
-**Các giới hạn cần nêu trước khi dùng production:**
+**Limitations to note before production use:**
 
-- Service chỉ hỗ trợ một giá trị strong ETag dạng **"vN"**. HTTP hỗ trợ cú pháp danh sách entity tag và **If-Match: \***; production cần parser đầy đủ hoặc định nghĩa rõ phần cú pháp mà API chấp nhận.
-- Ví dụ dùng hard delete cho một bản ghi đơn giản. JPQL bulk delete có thể bỏ qua callback/cascade của ORM; phải xem xét ràng buộc DB, soft delete và workflow dọn dẹp trong ứng dụng thực.
-- Câu lệnh DB có điều kiện version giúp tránh race sau khi đọc; không được chỉ kiểm tra version bằng SELECT rồi xóa vô điều kiện.
-- Mapping lỗi 404/409/412/428 có thể được tập trung bằng exception handler và phản hồi **application/problem+json**.
-- Không được giả định việc tìm thấy document theo tenant tự động chứng minh quyền xóa. Cần áp dụng chính sách quyền theo tài liệu, vai trò và trạng thái.
-- Nếu tài liệu có file, search index hoặc hệ thống phụ, cần outbox/job để xử lý hậu quả nhất quán.
+- The service supports only a single strong ETag formatted as **"vN"**. HTTP supports entity-tag lists and **If-Match: \***; production requires a full parser or explicitly defining the supported syntax subset.
+- The example uses hard delete for one simple record. JPQL bulk deletes can bypass ORM callbacks/cascades; check DB constraints, soft delete, and cleanup workflows in real applications.
+- A version-conditioned DB statement prevents races after reading; never check version via SELECT and then delete unconditionally.
+- Mapping 404/409/412/428 errors can be centralized via an exception handler returning **application/problem+json**.
+- Never assume finding a document by tenant automatically proves permission to delete it. Apply permission policies by document, role, and status.
+- If documents involve files, search indices, or satellite systems, use an outbox/job to handle downstream cleanup consistently.
 
-### 14.4. Khi nào nên trả 202 từ Spring?
+### 14.4. When should Spring return 202?
 
-Nếu việc dọn dẹp phải chạy lâu và hợp đồng yêu cầu chờ kết quả, controller có thể ghi job bền vững rồi trả **ResponseEntity.accepted()** với Location đến operation resource. Không trả 204 chỉ vì đã đưa job vào hàng đợi khi hành động xóa theo hợp đồng **vẫn chưa được thực thi**.
+If cleanup must run long and the contract requires awaiting completion, the controller can persist a durable job and return **ResponseEntity.accepted()** with Location pointing to the operation resource. Do not return 204 just for enqueuing a job when deletion under the contract **has not yet been executed**.
 
-## 15. Hợp đồng OpenAPI cho DELETE
+## 15. OpenAPI contract for DELETE
 
-Đây là ví dụ **OpenAPI 3.1** với xóa có điều kiện và phản hồi 204 không chứa body:
+Here is an **OpenAPI 3.1** example with conditional deletion and a 204 response with no body:
 
 ~~~yaml
 openapi: 3.1.0
@@ -556,10 +556,10 @@ paths:
   /api/v1/documents/{documentId}:
     delete:
       operationId: deleteDocument
-      summary: Gỡ tài liệu khỏi API
+      summary: Remove a document from the API
       description: >
-        Yêu cầu xóa theo strong ETag. URI đã không tồn tại được báo 404.
-        Phiên bản không khớp được báo 412.
+        Requires deletion by strong ETag. URIs no longer present return 404.
+        Version mismatches return 412.
       parameters:
         - in: path
           name: documentId
@@ -570,26 +570,26 @@ paths:
         - in: header
           name: If-Match
           required: true
-          description: Strong ETag từ GET trước đó, ví dụ "v7".
+          description: Strong ETag from a prior GET, e.g., "v7".
           schema:
             type: string
       responses:
         '204':
-          description: Đã gỡ tài liệu; không có response content
+          description: Document removed; no response content
         '400':
-          description: Request hoặc ID sai định dạng
+          description: Malformed request or ID
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền xóa
+          description: Forbidden to delete
         '404':
-          description: Không tìm thấy tài liệu trong phạm vi được phép
+          description: Document not found within permitted scope
         '409':
-          description: Trạng thái nghiệp vụ không cho phép xóa
+          description: Business state disallows deletion
         '412':
-          description: If-Match không còn đúng
+          description: If-Match no longer matches
         '428':
-          description: Thiếu If-Match bắt buộc
+          description: Required If-Match missing
       security:
         - bearerAuth: []
 components:
@@ -600,141 +600,141 @@ components:
       bearerFormat: JWT
 ~~~
 
-Bản production nên định nghĩa schema **Problem Details** dùng chung cho phản hồi lỗi và các ví dụ rõ ràng. Nếu API xóa bất đồng bộ, bổ sung 202 và resource theo dõi trạng thái công việc.
+Production specs should define a shared **Problem Details** schema for error responses along with clear examples. If the API deletes asynchronously, add 202 and the job status tracking resource.
 
-OpenAPI mô tả hợp đồng, không tự thực thi xác thực, phân quyền hoặc idempotency.
+OpenAPI describes the contract; it does not enforce authentication, authorization, or idempotency on its own.
 
-## 16. Kiểm thử DELETE bằng HTTP và Java
+## 16. Testing DELETE with HTTP and Java
 
-Có thể dùng curl, Postman, Rest Assured, Spring MockMvc hoặc integration test. Ví dụ lệnh cho **môi trường thử nghiệm**, thay token, ETag, ID và URI theo dữ liệu kiểm thử:
+You can use curl, Postman, Rest Assured, Spring MockMvc, or integration tests. Example commands for a **test environment**—substitute test tokens, ETags, IDs, and URIs accordingly:
 
 ~~~bash
-# Lấy biểu diễn và ETag
+# Fetch representation and ETag
 curl -i \
   -H "Authorization: Bearer YOUR_TEST_TOKEN" \
   https://api.example.test/api/v1/documents/8fa7
 
-# Xóa với ETag vừa nhận
+# Delete with received ETag
 curl -i -X DELETE \
   -H "Authorization: Bearer YOUR_TEST_TOKEN" \
   -H 'If-Match: "v7"' \
   https://api.example.test/api/v1/documents/8fa7
 
-# Đọc lại để xác nhận URI
+# Re-read to confirm URI state
 curl -i \
   -H "Authorization: Bearer YOUR_TEST_TOKEN" \
   https://api.example.test/api/v1/documents/8fa7
 ~~~
 
-Không chạy DELETE trên dữ liệu production khi chưa xác nhận phạm vi và quyền thực hiện. Việc dùng ví dụ ID **8fa7** chỉ nhằm diễn giải, không phải UUID hợp lệ cho endpoint Spring mẫu; khi chạy ví dụ Java UUID cần thay bằng định danh UUID đúng định dạng.
+Never run DELETE against production data without verifying scope and authorization. Using the sample ID **8fa7** is purely illustrative and is not a valid UUID for the sample Spring endpoint; when running the Java UUID example, replace it with a properly formatted UUID.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test matrix
 
-| Trường hợp | Chuẩn bị / hành động | Kết quả mong đợi |
+| Case | Setup / action | Expected outcome |
 | --- | --- | --- |
-| Xóa thành công | Tài liệu tồn tại, ETag và quyền hợp lệ | 204 không body; GET không còn biểu diễn hoạt động |
-| Retry sau thành công | Gửi lại cùng DELETE | 404 theo hợp đồng mẫu; dữ liệu vẫn đã xóa |
-| Thiếu token | Không gửi thông tin xác thực | 401 hoặc phản hồi xác thực tương ứng |
-| Thiếu quyền | Caller không có quyền trên tài liệu | 403 hoặc 404 theo chính sách che giấu |
-| Chéo tenant | User A cố xóa ID tenant B | Không xóa được, không lộ thông tin B |
-| Thiếu If-Match | Gửi DELETE thiếu header | 428; tài liệu không đổi |
-| ETag cũ | GET v7, update v8, DELETE v7 | 412; tài liệu v8 vẫn còn |
-| Race update/delete | Hai thao tác đồng thời | Không có xóa nhầm phiên bản mới |
-| Trạng thái locked | Xóa tài liệu bị khóa | 409; không đổi |
-| Không tồn tại | URI không có tài liệu | 404 theo hợp đồng |
-| Cache | GET được cache trước khi xóa | Không trả dữ liệu cũ quá mức nhất quán được cam kết |
-| Cascade | Tài liệu có bình luận, file, search record | Xử lý theo retention và ràng buộc được thiết kế |
-| Timeout sau commit | Commit xong nhưng phản hồi mất, rồi retry | Trạng thái cuối đúng, không có nghiệp vụ lặp |
-| Job bất đồng bộ | Trả 202 và Location job | Có thể kiểm tra trạng thái, quyền và lỗi |
-| Worker retry | Cùng sự kiện cleanup chạy hai lần | Không xóa nhầm version/generation khác |
-| DELETE không được phép | URI chỉ hỗ trợ GET | 405 và header Allow phù hợp |
-| Giới hạn tốc độ | Gửi nhiều request | 429 theo chính sách, không quá tải |
+| Successful deletion | Document exists, ETag and permissions valid | 204 with no body; GET no longer returns active representation |
+| Retry after success | Resend same DELETE | 404 per sample contract; data remains deleted |
+| Missing token | Send no authentication credentials | 401 or matching auth challenge |
+| Unauthorized | Caller lacks permission on document | 403 or 404 per hiding policy |
+| Cross-tenant | User A tries deleting tenant B's ID | Cannot delete, leaks no info about B |
+| Missing If-Match | Send DELETE without header | 428; document unchanged |
+| Stale ETag | GET v7, update v8, DELETE v7 | 412; v8 document remains intact |
+| Update/delete race | Two concurrent operations | Never accidentally deletes newer version |
+| Locked state | Delete locked document | 409; unchanged |
+| Not found | URI has no document | 404 per contract |
+| Cache | GET cached before deletion | Does not serve stale data beyond committed consistency |
+| Cascade | Document has comments, files, search records | Handled per designed retention and constraints |
+| Timeout after commit | Commit finishes, response lost, then retry | Correct final state, no repeated business effects |
+| Async job | Returns 202 and job Location | Can inspect status, permissions, and errors |
+| Worker retry | Same cleanup event runs twice | Does not delete wrong version/generation |
+| DELETE disallowed | URI supports only GET | 405 and appropriate Allow header |
+| Rate limit | Send burst of requests | 429 per policy, no overload |
 
-### 16.2. Ca thử có giá trị hơn việc DELETE hai lần
+### 16.2. A test more valuable than calling DELETE twice
 
-Mô phỏng **commit thành công nhưng client bị ngắt trước khi nhận phản hồi**:
+Simulate **commit succeeded while client disconnects before receiving the response**:
 
-1. Gửi DELETE hợp lệ.
-2. Sau khi DB commit, giả lập lỗi kết nối.
-3. Client gửi lại cùng yêu cầu.
-4. Đọc lại tài nguyên hoặc operation status.
-5. Đối soát số event, file, job, audit và hành động nghiệp vụ liên quan.
+1. Send a valid DELETE.
+2. After DB commit, simulate a connection failure.
+3. Client resends the exact same request.
+4. Re-read the resource or operation status.
+5. Reconcile counts of related events, files, jobs, audit logs, and business actions.
 
-Kết quả cần chứng minh tính idempotent của tác dụng mong muốn, không chỉ là hai lần gọi API không crash.
+Results must prove idempotency of the intended effect, not merely that two API calls did not crash.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Hiểu DELETE phải xóa mọi byte vật lý tức thì | Cam kết sai với người dùng | Tách rõ URI removal, soft delete và purge |
-| Dùng GET cho thao tác xóa | Crawler/prefetch có thể vô tình kích hoạt | Dùng DELETE hoặc resource nghiệp vụ phù hợp |
-| Hủy quy trình nghiệp vụ phức tạp bằng DELETE không rõ nghĩa | Mất audit, workflow và dữ liệu liên quan | Mô hình cancellation hoặc transition riêng |
-| Cho rằng idempotent nghĩa là luôn trả 204 | Client không xử lý retry chính xác | Tài liệu hóa 204/404/410 sau lần đầu |
-| Chỉ so ETag rồi xóa vô điều kiện | Race và lost update | Ràng buộc version vào câu lệnh DB |
-| Trả 204 cùng JSON body | Sai hợp đồng HTTP | 204 không body, hoặc 200 có nội dung |
-| Trả 202 mà không có trạng thái job | Client không biết tác vụ thành công không | Operation resource + giám sát lỗi |
-| Bỏ quên cache, file và search | Tiếp tục thấy dữ liệu đã xóa | Invalidation, outbox và cleanup |
-| Kiểm tra quyền chung mà thiếu resource/tenant | Xóa nhầm tài liệu người khác | Authorization theo ID và tenant |
-| Dùng body DELETE cho batch không có hợp đồng | Tương thích proxy kém | POST tạo bulk-deletion job |
-| Không kiểm thử timeout/retry | Side effect bị lặp | Test lỗi mạng và worker idempotency |
-| Ghi nội dung nhạy cảm vào audit | Rò rỉ dữ liệu qua log | Log metadata tối thiểu và giới hạn quyền xem |
+| Assuming DELETE must erase all physical bytes instantly | False promises to users | Separate URI removal, soft delete, and purge |
+| Using GET for deletion | Crawlers/prefetchers can trigger it accidentally | Use DELETE or an appropriate business resource |
+| Cancelling complex business flows with ambiguous DELETE | Loses audit, workflow, and related data | Model cancellation or state transition explicitly |
+| Assuming idempotent means always returning 204 | Clients handle retries incorrectly | Document 204/404/410 after initial call |
+| Checking ETag then deleting unconditionally | Races and lost updates | Constrain version inside the DB statement |
+| Returning 204 with a JSON body | Violates HTTP contract | 204 has no body, or use 200 with content |
+| Returning 202 without job status | Clients cannot tell if work succeeded | Operation resource + error monitoring |
+| Forgetting caches, files, and search | Deleted data stays visible | Invalidation, outbox, and cleanup |
+| Broad permission check without resource/tenant | Deletes someone else's documents | Authorize by ID and tenant |
+| Using DELETE body for undocumented batch deletes | Poor proxy compatibility | POST creating a bulk-deletion job |
+| Not testing timeouts/retries | Side effects repeat | Test network failures and worker idempotency |
+| Logging sensitive content in audits | Leaks data through logs | Log minimal metadata and restrict log access |
 
-## 18. Bài thực hành: thiết kế DELETE cho kho tài liệu
+## 18. Practice exercise: designing DELETE for a document store
 
-**Bối cảnh:** một SaaS có tenant A và B. Mỗi tài liệu chứa id, tenant_id, version, status, file_key. Tài liệu có thể là **draft**, **published**, **locked** hoặc **deleted**. File lưu trong object storage, search index được worker đồng bộ. Hệ thống cần:
+**Context:** a SaaS platform has tenants A and B. Each document stores id, tenant_id, version, status, file_key. A document can be **draft**, **published**, **locked**, or **deleted**. Files live in object storage; search indices are synced by workers. The system requires:
 
-- Mỗi tenant chỉ được xóa tài liệu của mình.
-- Tài liệu locked không thể xóa.
-- Client được cảnh báo nếu tài liệu bị sửa sau lần đọc trước.
-- URI không còn trả nội dung hoạt động sau khi xóa được xác nhận thành công.
-- File được dọn theo chính sách nhưng có thể hoàn thành về sau.
-- Retry timeout không được xóa nhầm phiên bản hoặc sinh tác dụng bất hợp lý.
+- Each tenant may delete only its own documents.
+- Locked documents cannot be deleted.
+- Clients are warned if a document was modified since their last read.
+- The URI no longer returns active content once deletion is confirmed successful.
+- Files are cleaned per policy, though cleanup may finish later.
+- Timeout retries must not delete the wrong version or generate unreasonable effects.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn URI, method và ý nghĩa của resource bị xóa.
-2. Thiết kế status code cho draft v7 được xóa, locked, client gửi ETag v7 nhưng hiện tại v8, và tài liệu đã mất.
-3. Vẽ sơ đồ API → authorization → DB/outbox → worker → object storage/search.
-4. Chọn soft/hard delete; giải thích quyền chia sẻ, cache, bình luận và retention.
-5. Viết ít nhất sáu test: ETag cũ, xóa chéo tenant, retry sau timeout, worker xử lý lặp, cache sau DELETE và race update/delete.
-6. Nêu ba metrics để quan sát: số job lỗi, độ trễ cleanup và độ trễ invalidation.
+1. Choose the URI, method, and meaning of the deleted resource.
+2. Design status codes for deleting draft v7, locked, client sending ETag v7 when current is v8, and missing document.
+3. Diagram API → authorization → DB/outbox → worker → object storage/search.
+4. Choose soft vs. hard delete; explain share permissions, caching, comments, and retention.
+5. Write at least six tests: stale ETag, cross-tenant delete, retry after timeout, worker duplicate processing, cache after DELETE, and update/delete race.
+6. Name three metrics to monitor: failed jobs, cleanup latency, and invalidation lag.
 
-### 18.1. Hướng giải tham khảo
+### 18.1. Reference solution
 
-Một phương án là **DELETE /api/v1/documents/{id}** với **If-Match bắt buộc**, phân quyền theo (tenant_id, document_id), kiểm tra locked, thực hiện **UPDATE có điều kiện version** đặt deleted_at. Trong cùng giao dịch, ghi **outbox event** có operation ID, tenant, document ID và generation.
+One approach is **DELETE /api/v1/documents/{id}** with **mandatory If-Match**, authorization by (tenant_id, document_id), locked check, and a **version-conditioned UPDATE** setting deleted_at. In the same transaction, write an **outbox event** containing operation ID, tenant, document ID, and generation.
 
-| Tình huống | Mã phản hồi ví dụ | Trạng thái cuối |
+| Scenario | Example response code | Final state |
 | --- | --- | --- |
-| Draft v7, quyền và ETag đúng | 204 | Deleted |
-| Tài liệu locked | 409 | Không đổi |
-| Client v7 nhưng hiện tại v8 | 412 | Không đổi |
-| Gửi lại DELETE khi đã deleted | 404 | Vẫn deleted |
-| User A xóa tài liệu B | 404 theo chính sách che giấu | Dữ liệu B không đổi |
+| Draft v7, valid permissions and ETag | 204 | Deleted |
+| Locked document | 409 | Unchanged |
+| Client v7 while current is v8 | 412 | Unchanged |
+| Resend DELETE when already deleted | 404 | Still deleted |
+| User A deletes B's document | 404 per hiding policy | B's data unchanged |
 
-Worker xử lý outbox theo event ID/generation để chạy lại an toàn. API phải ngăn GET thông thường trả tài liệu sau khi deleted_at được commit, đồng thời invalidation cache và search index theo cơ chế đã cam kết.
+Workers process outbox events idempotently by event ID/generation. The API must block normal GETs from returning the document once deleted_at is committed, while invalidating caches and search indices per the committed SLA.
 
-Theo hợp đồng mẫu, **204 chỉ xác nhận tài liệu đã được gỡ khỏi API tại commit**, không ngụ ý file đã bị purge. Nếu yêu cầu nghiệp vụ muốn xóa vật lý hoàn tất trước khi xác nhận, thiết kế luồng và mã phản hồi phải thay đổi.
+Under the sample contract, **204 confirms only that the document was removed from the API at commit**, not that the file was purged. If business requirements demand physical erasure completing before confirmation, the flow and response code must change.
 
-## 19. Checklist hoàn thành
+## 19. Completion checklist
 
-- [ ] Tôi phân biệt gỡ liên kết URI và xóa vật lý dữ liệu.
-- [ ] Tôi chọn đúng resource để DELETE, kể cả quan hệ thành viên.
-- [ ] Tôi biết DELETE idempotent nhưng không safe.
-- [ ] Tôi giải thích được retry có thể nhận 404 sau 204.
-- [ ] Tôi chọn 200/202/204 theo trạng thái hoàn tất và response content.
-- [ ] Tôi không gửi JSON body cùng 204.
-- [ ] Tôi phân biệt 409, 412 và 428.
-- [ ] Tôi biết dùng ETag/If-Match và cập nhật nguyên tử để tránh race.
-- [ ] Tôi không dựa vào request body DELETE cho thao tác xóa hàng loạt mặc định.
-- [ ] Tôi kiểm soát xác thực, phân quyền resource/tenant và audit.
-- [ ] Tôi xử lý cache, file, search, retention và job bất đồng bộ.
-- [ ] Tôi có hợp đồng OpenAPI và test lỗi mạng, retry, worker lặp.
+- [ ] I distinguish removing a URI association from physically erasing data.
+- [ ] I choose the right resource to DELETE, including membership relationships.
+- [ ] I know DELETE is idempotent yet not safe.
+- [ ] I can explain why retries may receive 404 after 204.
+- [ ] I choose 200/202/204 based on completion state and response content.
+- [ ] I do not send a JSON body with 204.
+- [ ] I distinguish 409, 412, and 428.
+- [ ] I know how to use ETag/If-Match and atomic updates to avoid races.
+- [ ] I do not rely on a DELETE request body for default bulk deletion.
+- [ ] I enforce authentication, resource/tenant authorization, and auditing.
+- [ ] I handle caching, files, search, retention, and async jobs.
+- [ ] I have an OpenAPI contract and tests for network errors, retries, and duplicate workers.
 
-**Ghi nhớ:** DELETE yêu cầu origin server loại bỏ **sự liên kết của tài nguyên đích với chức năng hiện tại tại URI đó**. Xóa mềm, purge vật lý, lưu giữ backup và dọn dẹp hệ thống phụ là quyết định của hợp đồng API và kiến trúc thực thi. Người thiết kế cần chứng minh hành vi bằng mã HTTP, điều kiện, quyền truy cập và kiểm thử.
+**Remember:** DELETE requests that the origin server remove **the target resource's association with its current functionality at that URI**. Soft deletion, physical purging, backup retention, and downstream cleanup are decisions of the API contract and execution architecture. Designers must prove behavior with HTTP codes, preconditions, access controls, and tests.
 
-### Tiêu chuẩn để tra cứu
+### Standards for reference
 
-- **RFC 9110 – HTTP Semantics:** DELETE (9.3.5), thuộc tính phương thức, status code, ETag, If-Match.
-- **RFC 9111 – HTTP Caching:** vô hiệu hóa cache khi có request thay đổi trạng thái.
-- **RFC 9457 – Problem Details for HTTP APIs:** cấu trúc application/problem+json.
-- **OpenAPI Specification 3.1:** mô tả endpoint, header, response và security.
+- **RFC 9110 – HTTP Semantics:** DELETE (9.3.5), method properties, status codes, ETag, If-Match.
+- **RFC 9111 – HTTP Caching:** cache invalidation on state-changing requests.
+- **RFC 9457 – Problem Details for HTTP APIs:** application/problem+json structure.
+- **OpenAPI Specification 3.1:** describing endpoints, headers, responses, and security.

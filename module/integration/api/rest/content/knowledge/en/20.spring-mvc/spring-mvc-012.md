@@ -1,31 +1,31 @@
-# Triển khai ETag, Cache-Control và yêu cầu có điều kiện
+# Implementing ETag, Cache-Control, and Conditional Requests
 
-## 1. Mục tiêu và tình huống xuyên suốt
+## 1. Objectives and End-to-End Scenario
 
-Trong module **INTEGRATION_API_REST**, thiết kế REST API không chỉ có resource, URI, phương thức và status HTTP mà còn cần hợp đồng caching, idempotency, xác thực, phân quyền và kiểm thử. Chương **Spring MVC** đưa các quy tắc này vào endpoint Java/Spring Boot đang chạy thực tế.
+In the **INTEGRATION_API_REST** module, REST API design goes beyond resources, URIs, HTTP methods, and status codes to cover caching contracts, idempotency, authentication, authorization, and testing. The **Spring MVC** chapter brings these rules into live Java/Spring Boot endpoints.
 
-Hãy xét tài nguyên **GET /api/v1/documents/{id}**: một tài liệu có thể được đọc nhiều lần trên web/mobile nhưng đôi khi được người khác cập nhật. Ta muốn **tránh gửi lại JSON không đổi** mà vẫn bảo vệ dữ liệu riêng và **ngăn một client ghi đè phiên bản mới**.
+Consider **`GET /api/v1/documents/{id}`**: a document may be read frequently on web/mobile while occasionally updated by others. We want to **avoid resending unchanged JSON** while protecting private data and **preventing one client from overwriting a newer version**.
 
-Hai bài toán cần phân biệt:
+Distinguish two problems:
 
-- **Cache revalidation:** client có biểu diễn cũ, gửi **If-None-Match** để hỏi có cần tải lại không; nếu chưa đổi, GET thường trả **304 Not Modified** không có body.
-- **Optimistic concurrency:** client đã chỉnh sửa trên một phiên bản, gửi **If-Match** khi PUT/PATCH/DELETE; nếu dữ liệu đã đổi, server thường trả **412 Precondition Failed** và không ghi đè.
+- **Cache revalidation:** a client holds an older representation and sends **`If-None-Match`** to ask whether reloading is needed; if unchanged, GET typically returns **`304 Not Modified`** with no body.
+- **Optimistic concurrency:** a client edits an earlier version and sends **`If-Match`** on PUT/PATCH/DELETE; if the data changed, the server typically returns **`412 Precondition Failed`** without overwriting.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Thiết kế **ETag mạnh/yếu**, Last-Modified và Cache-Control đúng ngữ nghĩa HTTP.
-2. Triển khai conditional GET bằng **ResponseEntity** của Spring MVC.
-3. Hiểu lợi ích và giới hạn của **ShallowEtagHeaderFilter**.
-4. Triển khai PUT/PATCH có **If-Match** và kiểm tra version **nguyên tử** trong DB.
-5. Phân biệt **200/304/412/428/409** và response **Problem Details**.
-6. Bảo vệ tenant/user, cache riêng, Vary, CORS và tránh rò dữ liệu.
-7. Viết hợp đồng OpenAPI 3.1, kiểm thử MockMvc và bài tập thực hành.
+1. Design **strong/weak ETags**, `Last-Modified`, and `Cache-Control` per HTTP semantics.
+2. Implement conditional GET using Spring MVC's **`ResponseEntity`**.
+3. Understand the benefits and limits of **`ShallowEtagHeaderFilter`**.
+4. Implement PUT/PATCH with **`If-Match`** and **atomic** DB version checks.
+5. Distinguish **200/304/412/428/409** and **`Problem Details`** responses.
+6. Protect tenants/users, private caches, `Vary`, CORS, and prevent data leaks.
+7. Write OpenAPI 3.1 contracts, MockMvc tests, and a hands-on exercise.
 
-**Giới hạn ví dụ:** dùng Java 17+, Spring Boot 3 / Spring MVC và JDBC hoặc JPA tương đương. Các interface lưu trữ/quyền là abstraction; mã cần đủ import, cấu hình và migration schema để chạy độc lập.
+**Example scope:** uses Java 17+, Spring Boot 3 / Spring MVC, and JDBC or equivalent JPA. Storage/permission interfaces are abstractions; runnable code requires full imports, config, and schema migrations.
 
-## 2. ETag, validator và HTTP cache
+## 2. ETag, Validators, and HTTP Caching
 
-**ETag** là response header chứa một **entity tag** của **selected representation** mà server phát hành:
+**ETag** is a response header carrying an **entity tag** for the **selected representation** emitted by the server:
 
 ~~~http
 GET /api/v1/documents/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -41,84 +41,84 @@ Cache-Control: private, no-cache
 
 {
   "id": "11111111-1111-4111-8111-111111111111",
-  "title": "Hợp đồng dịch vụ",
+  "title": "Service Agreement",
   "status": "DRAFT",
   "version": 7
 }
 ~~~
 
-ETag **không** phải JWT, khóa phân quyền, cơ chế khóa record hay tên riêng của cột version. Nó là một validator mà HTTP dùng để so sánh biểu diễn. Cột **version** chỉ là một cách để tạo ETag ổn định nếu ứng dụng giữ các bất biến cần thiết.
+An ETag is **not** a JWT, authorization token, record lock, or a synonym for a database version column. It is an HTTP validator used to compare representations. A **`version`** column is simply one way to derive a stable ETag when the app preserves the required invariants.
 
-### 2.1. Strong và weak entity tag
+### 2.1. Strong and Weak Entity Tags
 
 ~~~http
 ETag: "doc-7"
 ETag: W/"doc-7"
 ~~~
 
-- **Strong ETag** không có tiền tố **W/**: thích hợp cho **If-Match** với strong comparison, và cũng dùng được cho cache revalidation.
-- **Weak ETag** có **W/**: có thể dùng cho revalidation khi biểu diễn tương đương theo mức độ yếu hơn. **If-Match không coi weak ETag là khớp mạnh**.
-- Với **If-None-Match**, HTTP dùng **weak comparison**; vì thế tag yếu/mạnh có opaque value tương ứng có thể thỏa điều kiện revalidation.
+- **Strong ETag** has no **`W/`** prefix: suitable for **`If-Match`** strong comparison, and also usable for cache revalidation.
+- **Weak ETag** carries **`W/`**: usable for revalidation when representations are equivalent in a weaker sense. **`If-Match` does not treat a weak ETag as a strong match**.
+- For **`If-None-Match`**, HTTP uses **weak comparison**; thus weak and strong tags with matching opaque values can satisfy revalidation.
 
-**Đừng bỏ dấu ngoặc kép** hoặc tiền tố W/ rồi tự so bằng số 7: điều kiện HTTP phải xét entity-tag theo ngữ nghĩa và cú pháp của chuẩn.
+**Never strip quotes** or the `W/` prefix and compare against raw `7`: HTTP preconditions must evaluate entity tags according to standard syntax and semantics.
 
-### 2.2. ETag phải đúng với representation
+### 2.2. ETag Must Match the Representation
 
-Nếu cùng một URL trả JSON khác theo **Accept-Language**, **Accept**, projection hoặc quyền đọc field, việc lấy một DB version duy nhất làm **strong ETag** cho tất cả body có thể sai: strong validator phải phản ánh selected representation. Các lựa chọn:
+If the same URL returns different JSON depending on **`Accept-Language`**, **`Accept`**, projections, or field-level permissions, deriving a **strong ETag** from a single DB version across all bodies can be wrong: a strong validator must reflect the selected representation. Options:
 
-- Một API JSON cố định, mọi thay đổi body đều tăng revision → strong tag dựa trên resource ID, representation contract và revision.
-- Nhiều variant → xây dựng validator riêng theo variant, thêm **Vary** phù hợp.
-- Body được serialize không ổn định → cân nhắc canonical serialization/hash representation hoặc thiết kế weak validator khi thích hợp.
+- Fixed JSON API where every body change bumps `revision` → strong tag from resource ID, representation contract, and `revision`.
+- Multiple variants → build variant-specific validators and add matching **`Vary`** headers.
+- Unstable serialization → consider canonical serialization/hashing the representation, or a weak validator when appropriate.
 
-**Không phát cùng một strong tag cho hai representation không đáp ứng quy tắc strong equivalence.** ETag cũng không cần tiết lộ version nội bộ, ID người dùng, email hoặc payload nhạy cảm.
+**Never emit the same strong tag for two representations that fail strong equivalence.** Nor does an ETag need to expose internal DB versions, user IDs, emails, or sensitive payloads.
 
-## 3. Cache-Control: lưu, tái sử dụng và xác thực lại
+## 3. Cache-Control: Storing, Reusing, and Revalidating
 
-**Cache-Control** là nơi origin nói cho HTTP cache biết **có được lưu và dùng lại response hay không, và khi nào phải revalidate**. Nó không tự tạo cache trong Spring và không thay thế authorization.
+**Cache-Control** is how the origin tells HTTP caches **whether a response may be stored and reused, and when it must be revalidated**. It does not create caching inside Spring and does not replace authorization.
 
-| Directive | Ý nghĩa thực tế | Lưu ý |
+| Directive | Practical Meaning | Notes |
 | --- | --- | --- |
-| **no-store** | Cache tuân thủ không được lưu response/request theo chỉ thị | Phù hợp thông tin nhạy cảm; không phải lệnh xóa mọi bản đã lưu trước đó |
-| **no-cache** | Có thể lưu nhưng **phải revalidate trước mỗi lần reuse** | Khác hoàn toàn “không lưu” |
-| **private** | Chỉ private cache được lưu; shared cache không được lưu | Dành cho response cá nhân hóa nếu chấp nhận browser cache |
-| **public** | Đánh dấu response có thể lưu bởi shared cache theo các điều kiện HTTP | Chỉ dùng khi quyền và dữ liệu cho phép |
-| **max-age=300** | Freshness tối đa 300 giây cho cache phù hợp | Khi còn fresh có thể reuse mà chưa hỏi origin |
-| **s-maxage=60** | Chỉ dẫn freshness cho **shared caches** | Không thay thế kiểm soát cache key và quyền |
-| **must-revalidate** | Khi stale, không reuse nếu chưa revalidate thành công theo semantics | Không làm stale response thành fresh |
-| **immutable** | Gợi ý nội dung không đổi trong thời gian fresh | Phù hợp URL versioned/immutable asset, không phải tài liệu mutable thông thường |
+| **no-store** | Compliant caches must not store the response/request | Suited for sensitive data; not a purge command for previously stored entries |
+| **no-cache** | May be stored, yet **must revalidate before each reuse** | Completely different from "do not store" |
+| **private** | Only private caches may store; shared caches must not | For personalized responses when browser caching is acceptable |
+| **public** | Marks response as storable by shared caches under HTTP rules | Use only when permissions and data permit |
+| **max-age=300** | Maximum freshness of 300 seconds for eligible caches | While fresh, caches may reuse without contacting origin |
+| **s-maxage=60** | Freshness override for **shared caches** | Does not replace cache-key and authorization controls |
+| **must-revalidate** | Once stale, do not reuse without successful revalidation | Does not keep stale responses fresh |
+| **immutable** | Hints content will not change while fresh | Suits versioned/immutable assets, not ordinary mutable documents |
 
-Ví dụ cấu hình:
+Configuration examples:
 
 ~~~http
 Cache-Control: public, max-age=300
 ~~~
 
-Có thể phù hợp một danh mục công khai mà nội dung được phép cũ tối đa 5 phút. Không áp mặc định cho hồ sơ riêng.
+May suit a public catalog where up to 5 minutes of staleness is acceptable. Never apply by default to private records.
 
 ~~~http
 Cache-Control: private, no-cache
 ETag: "doc-v7"
 ~~~
 
-Browser được phép lưu tài liệu nhưng phải gửi điều kiện revalidation trước khi dùng lại; **vẫn phải kiểm tra quyền khi request mới tới server**.
+Browsers may cache the document, yet must send a conditional revalidation request before reusing it; **permissions must still be checked when the new request reaches the server**.
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Phù hợp dữ liệu tài chính/PII nhạy cảm khi không muốn HTTP cache lưu. Nếu **no-store**, ETag có thể vẫn có tác dụng cho conditional write với If-Match, nhưng thông thường **không kỳ vọng cache lưu representation để tạo revalidation hit**.
+Suited for sensitive financial/PII data where HTTP caches must not retain responses. Even with **`no-store`**, ETag can still serve conditional writes via `If-Match`, though you generally **do not expect caches to keep the representation for 304 revalidation hits**.
 
-### 3.1. Những nhầm lẫn thường gặp
+### 3.1. Common Misconceptions
 
-- **no-cache** không đồng nghĩa **no-store**.
-- **ETag** không tự định nghĩa thời gian fresh; muốn cache, phải xét Cache-Control/Expires, trạng thái và mặc định của HTTP.
-- **304** không có nghĩa backend bỏ qua authorization hoặc không cần xem trạng thái resource.
-- **max-age** không phải lock: resource có thể đổi ngay sau khi client GET, vì thế update vẫn cần If-Match nếu chống lost update.
-- Browser, reverse proxy, CDN và client SDK có thể có **cache behavior khác nhau**; cần kiểm thử đúng lớp.
+- **`no-cache`** does not mean **`no-store`**.
+- **`ETag`** does not define freshness lifetime; caching depends on `Cache-Control`/`Expires`, status codes, and HTTP defaults.
+- **`304`** does not mean the backend skips authorization or avoids inspecting resource state.
+- **`max-age`** is not a lock: the resource may change right after a client's GET, so updates still need `If-Match` to prevent lost updates.
+- Browsers, reverse proxies, CDNs, and client SDKs can exhibit **different cache behaviors**; test the actual layers.
 
-## 4. Conditional GET với If-None-Match và 304
+## 4. Conditional GET with If-None-Match and 304
 
-Luồng phổ biến:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -126,17 +126,17 @@ sequenceDiagram
     participant A as Spring MVC API
     participant D as Database
     C->>A: GET /documents/d-1
-    A->>D: Kiểm tra quyền + đọc snapshot v7
+    A->>D: Check permissions + read snapshot v7
     A-->>C: 200 + ETag "v7" + JSON
-    Note over C: Cache cục bộ lưu representation nếu được phép
+    Note over C: Local cache stores representation if permitted
     C->>A: GET + If-None-Match: "v7"
-    A->>D: Kiểm tra quyền + validator hiện tại
+    A->>D: Check permissions + current validator
     D-->>A: v7
-    A-->>C: 304 Not Modified, không body
-    C->>C: Reuse body đã lưu
+    A-->>C: 304 Not Modified, no body
+    C->>C: Reuse stored body
 ~~~
 
-Request revalidation:
+Revalidation request:
 
 ~~~http
 GET /api/v1/documents/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -144,7 +144,7 @@ Authorization: Bearer <access-token>
 If-None-Match: "doc-11111111-1111-4111-8111-111111111111-v7"
 ~~~
 
-Nếu server xác nhận representation hiện tại khớp:
+If the server confirms the current representation matches:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -153,11 +153,11 @@ Cache-Control: private, no-cache
 Vary: Accept
 ~~~
 
-**304 không chứa response body.** Cache/client dùng lại body 200 đã lưu nếu có bản phù hợp; 304 đơn lẻ không thay thế JSON nếu client không có nội dung cũ.
+**304 carries no response body.** Caches/clients reuse the stored 200 body if present; a standalone 304 cannot substitute for JSON if the client has no prior content.
 
-Nếu người khác đã cập nhật thành v8, GET phải trả **200 và body/ETag mới**. Với conditional GET/HEAD, **If-None-Match** dùng weak comparison. Khi cả **If-None-Match** và **If-Modified-Since** được gửi trong trường hợp áp dụng, điều kiện ETag có ưu tiên; không tự code logic “chỉ cần một điều kiện báo không đổi là 304”.
+If someone else updated the document to v8, GET must return **200 with the new body/ETag**. For conditional GET/HEAD, **`If-None-Match`** uses weak comparison. When both **`If-None-Match`** and **`If-Modified-Since`** are sent where applicable, the ETag condition takes precedence; never write custom logic returning 304 whenever *either* condition reports unchanged.
 
-### 4.1. Last-Modified và If-Modified-Since
+### 4.1. Last-Modified and If-Modified-Since
 
 ~~~http
 Last-Modified: Wed, 18 Nov 2026 10:00:00 GMT
@@ -168,13 +168,13 @@ GET /api/v1/documents/d-1
 If-Modified-Since: Wed, 18 Nov 2026 10:00:00 GMT
 ~~~
 
-**Last-Modified** là validator theo thời gian; tiện cho resource không có ETag, nhưng độ chính xác giây và clock skew khiến nó kém an toàn hơn **strong ETag** khi cần phát hiện hai update liên tiếp rất gần nhau. Với GET revalidation, có thể dùng cả ETag và Last-Modified nếu nguồn dữ liệu đáng tin. Với chống mất cập nhật, ưu tiên If-Match với strong tag.
+**Last-Modified** is a timestamp validator; handy for resources lacking an ETag, though one-second granularity and clock skew make it less safe than a **strong ETag** for distinguishing rapid back-to-back updates. For GET revalidation, both ETag and `Last-Modified` can be emitted if data sources are reliable. To prevent lost updates, prefer `If-Match` with strong tags.
 
-## 5. Tạo ETag ổn định trong Spring MVC
+## 5. Generating Stable ETags in Spring MVC
 
-Có hai chiến lược chính:
+Two primary strategies:
 
-**Version-based:** ví dụ một row có **revision=7** và server biết toàn bộ representation thay đổi tương ứng khi revision tăng.
+**Version-based:** e.g., a row holds **`revision=7`** and the server guarantees every representation change increments `revision`.
 
 ~~~java
 public final class DocumentEtags {
@@ -186,7 +186,7 @@ public final class DocumentEtags {
 }
 ~~~
 
-**Content-hash:** tính hash từ bytes biểu diễn được trả về, phù hợp khi representation phức tạp. Cần tính nhất quán serialization, media type, encoding và biến thể:
+**Content-hash:** compute a hash over the returned representation bytes, suited when representations are complex. Requires consistent serialization, media type, encoding, and variants:
 
 ~~~java
 public static String sha256Tag(byte[] representation) {
@@ -200,21 +200,21 @@ public static String sha256Tag(byte[] representation) {
 }
 ~~~
 
-Đoạn hash cần **byte[] của representation**, có thể không phù hợp cho body lớn nếu materialize toàn nội dung. Với API JSON nhỏ, hash có thể chấp nhận; với binary streaming nên dùng generation/version từ storage hoặc hash đã được tính khi lưu. **Không hash request DTO rồi coi đó là ETag response** khi response chứa trường khác.
+Hashing requires **`byte[]` of the representation**, making it unsuitable for large bodies if materialized in full. For small JSON APIs, hashing can be acceptable; for binary streaming, use a storage-provided generation/version or precomputed upload hash. **Never hash the request DTO and treat it as the response ETag** when the response includes other fields.
 
-### 5.1. Điều kiện để ETag từ revision là strong
+### 5.1. Requirements for a Revision-Based ETag to Be Strong
 
-- **Mọi đường ghi**, kể cả scheduled job/native SQL, đều tăng revision khi dữ liệu hiển thị thay đổi.
-- Các trường do bảng liên quan sinh ra cũng phải ảnh hưởng revision hoặc validator.
-- Không đưa trường động như “thời điểm GET hiện tại” vào body mà giữ revision cũ.
-- Cấu hình Jackson/serialization, content negotiation và quyền/variant không tạo nhiều body khác nhau dùng một strong tag sai.
-- Version phải ổn định giữa các instance; không dùng đồng hồ JVM hiện tại làm ETag.
+- **Every write path**, including scheduled jobs and native SQL, increments `revision` when visible data changes.
+- Fields derived from joined tables also update the revision or validator.
+- Dynamic fields like "current GET timestamp" are never inserted into the body while leaving `revision` unchanged.
+- Jackson/serialization config, content negotiation, and permissions/variants never produce different bodies under the same strong tag.
+- Versions remain consistent across instances; never use the local JVM clock as an ETag.
 
-Chọn convention của representation ngay trong hợp đồng API và có test cho thay đổi ở mọi luồng dữ liệu.
+Document the representation convention in the API contract and test updates across all write paths.
 
-## 6. Controller GET với ResponseEntity, ETag và Cache-Control
+## 6. GET Controller with ResponseEntity, ETag, and Cache-Control
 
-Các lớp giả định:
+Assumed types:
 
 ~~~java
 public record DocumentView(
@@ -225,7 +225,7 @@ public interface DocumentQueryService {
 }
 ~~~
 
-**requireReadable** phải xác minh principal, tenant và quyền đọc ngay cả khi client gửi If-None-Match. Không cho người không đủ quyền nhận 304 chỉ vì họ đoán được một ETag.
+**`requireReadable`** must verify principal, tenant, and read permissions even when the client sends `If-None-Match`. Never let an unauthorized caller receive 304 just because they guessed an ETag.
 
 ~~~java
 @RestController
@@ -253,26 +253,26 @@ public class DocumentController {
 }
 ~~~
 
-Spring MVC có hỗ trợ xử lý **conditional GET/HEAD** dựa trên validator của **ResponseEntity** trong pipeline phù hợp. Khi request chứa If-None-Match khớp, framework có thể trả **304** mà không serialize response body. **Tuy nhiên phương thức service vẫn được gọi**, vì phải lấy validator và kiểm tra quyền. Hãy chứng minh status và headers bằng **MockMvc integration test**, không dựa vào việc nhìn Java code rồi suy đoán.
+Spring MVC handles **conditional GET/HEAD** using validators from **`ResponseEntity`** in the proper pipeline. When `If-None-Match` matches, the framework can return **304** without serializing the response body. **However, the service method still runs** because the validator and permissions must be checked. Prove statuses and headers with **MockMvc integration tests** rather than guessing by reading Java code.
 
-Nếu dữ liệu quá nhạy cảm để browser cache lưu, thay bằng **CacheControl.noStore()**. Khi đó vẫn có thể gửi ETag phục vụ If-Match cho cập nhật, nhưng không trông đợi lợi ích caching từ 304.
+If the data is too sensitive for browser caches to retain, switch to **`CacheControl.noStore()`**. You can still emit an ETag for `If-Match` updates, though you should not expect 304 cache hits.
 
-**Lưu ý:** ví dụ có một JSON representation không thay đổi theo client/encoding, các trường phản ánh revision đồng bộ. Với API trả biểu diễn khác theo quyền, ngôn ngữ hoặc projection, phải điều chỉnh validator và **Vary**. Phân quyền không thể bị cache thay thế.
+**Note:** the example assumes a single JSON representation invariant across clients/encodings where fields align with `revision`. For APIs varying representations by role, language, or projection, adjust validators and **`Vary`** accordingly. Caching never replaces authorization.
 
-### 6.1. Khi muốn tối ưu việc truy vấn validator
+### 6.1. Optimizing Validator Lookups
 
-Thay vì load JSON lớn, service có thể lấy **revision và quyền** bằng truy vấn nhẹ, đánh giá conditional GET rồi chỉ dựng body khi cần. Nếu chọn đường này:
+Instead of loading large JSON payloads, a service can fetch **revision and permissions** via a lightweight query, evaluate conditional GET, and only build the full body when needed. If taking this route:
 
-1. Bảo đảm **snapshot nhất quán**: không đánh giá ETag v7 rồi trả body v8 với tag v7.
-2. Dùng API conditional request của Spring như **WebRequest.checkNotModified(etag)** trong phạm vi GET thích hợp, hiểu rằng phương thức này có thể xử lý các precondition và thiết lập response.
-3. Không trả cứng 304 khi phương thức checkNotModified trả true mà chưa biết HTTP status thích hợp (nó có thể biểu diễn việc **If-Match false** ở request có điều kiện).
-4. Chọn transaction/read consistency khi đọc revision và body; với replica lag, cần chính sách freshness.
+1. Guarantee a **consistent snapshot**: never evaluate ETag v7 and then emit a v8 body with tag v7.
+2. Use Spring's conditional request API like **`WebRequest.checkNotModified(etag)`** within appropriate GET scopes, keeping in mind it evaluates preconditions and configures the response.
+3. Never hardcode 304 whenever `checkNotModified` returns true without knowing the applicable HTTP status (it can also represent **`If-Match` false** on conditional writes).
+4. Pick transaction/read consistency when reading revision and body; account for replica lag with an explicit freshness policy.
 
-Trong đa số REST endpoint JSON nhỏ, **ResponseEntity với ETag** dễ giữ đúng hơn việc tự parse If-None-Match bằng chuỗi.
+For most small JSON REST endpoints, **`ResponseEntity` with `eTag`** is easier to keep right than manually string-parsing `If-None-Match`.
 
-## 7. ShallowEtagHeaderFilter: tiện nhưng không miễn phí
+## 7. ShallowEtagHeaderFilter: Convenient, Not Free
 
-Spring MVC có **ShallowEtagHeaderFilter** hỗ trợ tính ETag từ response content. Ví dụ cấu hình **chỉ áp dụng endpoint GET nhỏ, không nhạy cảm**, sau khi đã kiểm thử filter:
+Spring MVC offers **`ShallowEtagHeaderFilter`** to compute ETags from response content. Example configuration **restricted to small, non-sensitive GET endpoints** after testing the filter:
 
 ~~~java
 @Configuration
@@ -289,19 +289,19 @@ public class EtagFilterConfig {
 }
 ~~~
 
-**Tên “shallow” rất quan trọng:** handler thường vẫn phải chạy và **response body vẫn phải được tạo** để filter tính tag. Nó **không** thay thế kiểm tra version ở DB, không tự ngăn truy vấn tốn kém và có thể **buffer response** gây chi phí bộ nhớ.
+**The word "shallow" matters:** the handler still runs and the **response body is still generated** so the filter can compute the tag. It **does not** replace DB version checks, does not prevent expensive queries, and **buffers the response**, incurring memory cost.
 
-| Cách tạo tag | Điểm mạnh | Hạn chế |
+| Tag Strategy | Strengths | Limitations |
 | --- | --- | --- |
-| **ResponseEntity.eTag(revision)** | Chủ động kiểm soát validator; có thể tránh serialize khi revalidate | Phải giữ revision đúng với representation |
-| **ShallowEtagHeaderFilter** | Tạo validator từ output của endpoint, ít code | Handler vẫn chạy; có thể buffer body, bất lợi với streaming |
-| **Hash content ở service** | Gắn với bytes đã serialize nếu làm đúng | Chi phí tính hash/serialization, memory với payload lớn |
+| **`ResponseEntity.eTag(revision)`** | Explicit validator control; can skip serialization on revalidation | Must keep `revision` strictly aligned with representation |
+| **`ShallowEtagHeaderFilter`** | Derives validator from endpoint output with minimal code | Handler still runs; buffers body, poor fit for streaming |
+| **Service content hashing** | Tied to serialized bytes when done right | Hashing/serialization CPU and memory cost on large payloads |
 
-**Không dùng filter một cách mù quáng cho StreamingResponseBody, video, tệp nhiều GiB hoặc SSE**. Nội dung private hoặc no-store vẫn phải chịu security policy, và filter không làm việc gì để phân quyền cho caller.
+**Never apply this filter blindly to `StreamingResponseBody`, video, multi-GiB files, or SSE.** Private or `no-store` content remains subject to security policy, and the filter performs no caller authorization.
 
-## 8. Vary, proxy/CDN, CORS và cache cá nhân
+## 8. Vary, Proxies/CDNs, CORS, and Private Caches
 
-Cùng URL có thể trả representation khác:
+The same URL can yield different representations:
 
 ~~~http
 GET /api/v1/catalog
@@ -315,27 +315,27 @@ Cache-Control: public, max-age=120
 ETag: "catalog-vi-r12"
 ~~~
 
-Với **Accept-Language: en**, server phải cấp body/validator tương ứng. **Vary** nói cho cache biết request header nào tác động việc chọn representation; gateway và CDN phải cấu hình cache key phù hợp. Khi phiên bản API được chọn bằng media type, **Vary: Accept** đặc biệt quan trọng.
+For **`Accept-Language: en`**, the server must emit the corresponding body and validator. **`Vary`** tells caches which request headers influence representation selection; gateways and CDNs must configure matching cache keys. When API versions or formats depend on media type, **`Vary: Accept`** is critical.
 
-**Có Authorization không đồng nghĩa có thể shared-cache dữ liệu riêng.** Với API authenticated trả dữ liệu cá nhân, hãy ưu tiên **private, no-cache** hoặc **no-store** và kiểm tra policy của intermediary. Không áp **public, s-maxage** cho thông tin theo user/tenant chỉ để giảm tải DB.
+**Sending `Authorization` does not make shared caching of private data safe.** For authenticated APIs returning personal data, prefer **`private, no-cache`** or **`no-store`** and verify intermediary policies. Never apply **`public, s-maxage`** to per-user/tenant data merely to lower DB load.
 
-### 8.1. CORS và việc đọc ETag từ JavaScript
+### 8.1. CORS and Reading ETag from JavaScript
 
-ETag không nằm trong danh sách response headers mà JavaScript có thể đọc mặc định từ cross-origin Fetch. Nếu frontend ở origin khác cần giữ ETag để gửi If-Match, server có thể cấp:
+`ETag` is not exposed to JavaScript by default on cross-origin `fetch` responses. If a cross-origin frontend needs to read `ETag` to send `If-Match`, the server must emit:
 
 ~~~http
 Access-Control-Expose-Headers: ETag
 ~~~
 
-Đồng thời cấu hình CORS cho origin được phép, phương thức PUT/PATCH/DELETE và request headers **If-Match / If-None-Match** trong preflight khi áp dụng. Không đặt wildcard origin cùng credentials tùy tiện; CORS **không thay thế** kiểm tra xác thực/phân quyền server-side.
+Also configure CORS for allowed origins, PUT/PATCH/DELETE methods, and **`If-Match` / `If-None-Match`** request headers during preflight where applicable. Never combine wildcard origins with credentials casually; CORS **does not replace** server-side authentication/authorization.
 
-### 8.2. Cache invalidation không phải concurrency control
+### 8.2. Cache Invalidation Is Not Concurrency Control
 
-Nếu dữ liệu đổi, cache của collection/item có thể cần purge hoặc đổi key. CDN invalidation trễ có thể khiến client vừa GET đã nhận validator cũ và ngay sau đó PUT bị **412** tại origin. Điều này bảo vệ dữ liệu nhưng làm UX khó chịu. Đối với read-your-writes, cân nhắc đọc primary/consistency policy, invalidation đúng resource và theo dõi replica lag.
+When data changes, cached collection/item entries may need purging or key rotation. Delayed CDN invalidation can let a client GET a stale validator and immediately hit **`412`** on PUT at the origin. While data stays protected, UX suffers. For read-your-writes, consider primary reads/consistency policies, targeted invalidation, and monitoring replica lag.
 
-## 9. If-Match và ghi có điều kiện
+## 9. If-Match and Conditional Writes
 
-Khác **If-None-Match** dùng trong GET revalidation, **If-Match** yêu cầu tài nguyên chưa đổi so với phiên bản client đã đọc trước khi PUT/PATCH/DELETE.
+Unlike **`If-None-Match`** for GET revalidation, **`If-Match`** requires the resource to remain unchanged since the version the client read before applying PUT/PATCH/DELETE.
 
 ~~~http
 PATCH /api/v1/documents/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -343,10 +343,10 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 If-Match: "document-11111111-1111-4111-8111-111111111111-rev7"
 
-{"title":"Bản đã rà soát"}
+{"title":"Reviewed draft"}
 ~~~
 
-Khi tài liệu đã ở rev8, server thường từ chối:
+If the document is already at `rev8`, the server normally rejects:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -354,26 +354,26 @@ Content-Type: application/problem+json
 
 {"type":"https://api.example.test/problems/stale",
  "title":"Document changed","status":412,
- "detail":"Hãy tải bản mới trước khi lưu.","code":"ETAG_MISMATCH"}
+ "detail":"Fetch the latest version before saving.","code":"ETAG_MISMATCH"}
 ~~~
 
-| Tình huống | Status |
+| Scenario | Status |
 | --- | --- |
-| GET + If-None-Match trùng | **304**, không body |
-| GET + If-None-Match cũ | **200**, representation mới |
-| PATCH + If-Match sai | **412**, không thực hiện mutation |
-| Thiếu If-Match khi API bắt buộc | **428 Precondition Required** |
-| ETag đúng nhưng tài liệu bị khóa | **409 Conflict** |
-| Chưa xác thực/không có quyền | **401/403**, hoặc 404 theo privacy policy |
-| PATCH hoàn tất không có body | **204** |
+| GET + matching `If-None-Match` | **304**, no body |
+| GET + stale `If-None-Match` | **200**, new representation |
+| PATCH + mismatched `If-Match` | **412**, no mutation applied |
+| Missing `If-Match` when API requires it | **428 Precondition Required** |
+| Matching ETag, but document is locked | **409 Conflict** |
+| Unauthenticated / unauthorized | **401/403**, or 404 per privacy policy |
+| Completed PATCH without body | **204** |
 
-**If-Match dùng strong comparison.** Weak tag **W/"..."** không được coi là strong match. Một danh sách entity tag có nghĩa **bất kỳ tag nào** khớp mạnh; **If-Match: \*** chỉ kiểm tra sự tồn tại của representation, **không chống lost update**. API cần bảo vệ phiên bản phải công bố chính sách strong tag cụ thể.
+**`If-Match` uses strong comparison.** Weak tags **`W/"..."`** never count as a strong match. A comma-separated tag list means **any listed tag** matches strongly; **`If-Match: *`** only checks that a representation exists and **does not prevent lost updates**. APIs enforcing version safety must require specific strong tags.
 
-**Retry sau timeout:** một lần PATCH có thể đã commit v7→v8 dù response mất. Retry cùng ETag cũ có thể nhận 412; điều đó **không chứng minh lần đầu thất bại**. Tra GET/operation state, dùng idempotency cho side effect khi cần, không tự ép ghi lại với ETag mới.
+**Retries after timeouts:** a PATCH may have committed `rev7 → rev8` even though the response was lost. Retrying with the old ETag may return 412; that **does not prove the first request failed**. Inspect via GET/operation state, use idempotency for side effects where needed, and never blindly overwrite with the new ETag.
 
-## 10. Spring MVC: PATCH kết hợp SQL compare-and-swap
+## 10. Spring MVC: PATCH Combined with SQL Compare-and-Swap
 
-Ví dụ chỉ thay **title** qua **application/merge-patch+json**, từ chối null và string rỗng. Đặt phương thức sau vào **DocumentController** ở mục 6, inject thêm **DocumentAccess** và **DocumentUpdateService**.
+Example changing only **`title`** via **`application/merge-patch+json`**, rejecting null and blank strings. Place the method below inside **`DocumentController`** from Section 6 and inject **`DocumentAccess`** and **`DocumentUpdateService`**.
 
 ~~~java
 public record RenameDocumentRequest(
@@ -405,9 +405,9 @@ public ResponseEntity<Void> rename(
 }
 ~~~
 
-Đoạn code là **minh họa**, cần import, DTO/repository/security và exception mapping để chạy. Trả **204** không ETag; client GET lại nếu cần validator mới. Với PUT, HTTP còn điều kiện về validator khi body được biến đổi trước lúc lưu.
+This code is **illustrative** and needs imports, DTOs/repositories/security, and exception mapping to run. Returns **204** without an ETag; clients re-GET if they need the new validator. For PUT, HTTP imposes extra rules on emitting validators when the stored body is transformed.
 
-### 10.1. Service bảo vệ ý định phiên bản
+### 10.1. Service Enforcing Version Intent
 
 ~~~java
 @Service
@@ -425,7 +425,7 @@ public class DocumentUpdateService {
         DocumentRow row = dao.requireActive(tenantId, id);
         String etag = DocumentEtags.strong(id, row.revision());
 
-        // Giới hạn mẫu: chỉ một strong tag.
+        // Sample limitation: single strong tag only.
         if (!etag.equals(ifMatch)) {
             throw new ResponseStatusException(
                 HttpStatus.PRECONDITION_FAILED, "ETag mismatch");
@@ -445,9 +445,9 @@ public class DocumentUpdateService {
 }
 ~~~
 
-**Giới hạn cần nêu:** phép **String.equals** không phải bộ đánh giá toàn bộ If-Match HTTP; chưa xử lý list, wildcard, weak tag và thứ tự precondition theo RFC 9110. Production phải dùng evaluator/parser phù hợp và test đầy đủ.
+**Explicit limitation:** **`String.equals`** is not a full HTTP `If-Match` evaluator; it does not handle tag lists, wildcards, weak-tag rejection, or RFC 9110 precondition precedence. Production code must use a compliant parser/evaluator and full test coverage.
 
-### 10.2. Ghi nguyên tử ở database
+### 10.2. Atomic Database Write
 
 ~~~sql
 UPDATE documents
@@ -461,14 +461,14 @@ WHERE id = :id
   AND deleted_at IS NULL;
 ~~~
 
-DAO có thể dùng **NamedParameterJdbcTemplate.update(sql, params)** với tenant lấy từ principal. Nếu hai request đọc rev7, request đầu update rev8 thì request sau **không thể ghi đè rev8** qua predicate revision=7. Chỉ check header rồi UPDATE theo id là lỗi TOCTOU.
+The DAO can call **`NamedParameterJdbcTemplate.update(sql, params)`** with the tenant derived from the principal. If two requests read `rev7` and the first updates to `rev8`, the second **cannot overwrite `rev8`** because `revision = 7` no longer matches. Checking the header and then updating solely by `id` is a TOCTOU race bug.
 
-**Affected rows=0** có thể do version đổi, resource bị xóa hoặc trạng thái LOCKED; production phải phân loại **412/404/403/409** theo bằng chứng và privacy policy. Với JPA có thể dùng **@Version**, chú ý optimistic exception có thể xảy ra lúc **flush/commit**. Mọi background job/native SQL cũng phải tăng revision; chỉ trả 2xx khi transaction commit thành công.
+**`Affected rows = 0`** can happen because the version changed, the resource was deleted, or the status is `LOCKED`; production code must distinguish **412/404/403/409** accurately per evidence and privacy policy. With JPA **`@Version`**, note that optimistic lock exceptions may occur at **flush/commit**. All background jobs/native SQL must also increment `revision`; emit 2xx only after transaction commit succeeds.
 
 ### 10.3. Spring ProblemDetail
 
 ~~~java
-// Method bên trong lớp @RestControllerAdvice.
+// Method inside a @RestControllerAdvice class.
 @ExceptionHandler(DocumentStaleException.class)
 ResponseEntity<ProblemDetail> stale(DocumentStaleException ex) {
     ProblemDetail p =
@@ -479,25 +479,25 @@ ResponseEntity<ProblemDetail> stale(DocumentStaleException ex) {
 }
 ~~~
 
-**DocumentStaleException** là exception ứng dụng cần định nghĩa. Ví dụ service dùng ResponseStatusException; hãy thống nhất mapper. Không tự chuyển DB timeout/deadlock thành 412 hoặc trả stack trace/PII.
+**`DocumentStaleException`** is an application-defined exception. The service snippet used `ResponseStatusException`; keep your mapper consistent. Never convert DB timeouts/deadlocks into 412 automatically or leak stack traces/PII.
 
-## 11. Bảo mật và lỗi phổ biến
+## 11. Security and Common Mistakes
 
-| Sai lầm | Hậu quả/khắc phục |
+| Mistake | Consequence / Fix |
 | --- | --- |
-| Hiểu no-cache là không lưu | Dùng **no-store** nếu cần cấm lưu |
-| Thiếu Cache-Control | Freshness khó kiểm soát |
-| Shallow filter cho tệp lớn | Có thể buffer body, gây áp lực heap |
-| Job sửa mà không tăng revision | Validator sai |
-| 304 trước khi xác thực/phân quyền | Có thể lộ dữ liệu |
-| Shared cache trộn tenant/variant | private/no-store, Vary và cache key |
-| So ETag rồi UPDATE theo id | Lost update do race |
-| Coi If-Match: * là version lock | Nó chỉ kiểm tra representation tồn tại |
-| Retry mãi stale ETag | GET lại và merge có chủ đích |
+| Treating `no-cache` as "do not store" | Use **`no-store`** when storage must be prohibited |
+| Omitting `Cache-Control` | Unpredictable cache freshness |
+| Applying shallow filter to large files | Buffers bodies, puts pressure on heap |
+| Background jobs mutating data without bumping `revision` | Stale/wrong validators |
+| Returning 304 before authentication/authorization | Can leak resource existence/state |
+| Shared cache mixing tenants/variants | `private`/`no-store`, `Vary`, and cache keys |
+| Checking ETag then updating solely by `id` | Lost updates from race conditions |
+| Treating `If-Match: *` as a version lock | Only checks that a representation exists |
+| Blindly retrying stale ETags forever | Re-GET and merge deliberately |
 
-ETag **không phải credential**. Caller có ETag của tài liệu tenant khác vẫn không được đọc/ghi. Browser cross-origin cần **Access-Control-Expose-Headers: ETag** nếu JavaScript muốn đọc header; CORS không thay authorization ở server.
+ETags are **not credentials**. A caller holding an ETag for another tenant's document still cannot read or write it. Cross-origin browsers need **`Access-Control-Expose-Headers: ETag`** for JavaScript to read the header; CORS never replaces server-side authorization.
 
-## 12. OpenAPI 3.1 mô tả GET và PATCH
+## 12. OpenAPI 3.1 Describing GET and PATCH
 
 ~~~yaml
 openapi: 3.1.0
@@ -520,7 +520,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Representation hiện tại
+          description: Current representation
           headers:
             ETag:
               schema: { type: string }
@@ -530,10 +530,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
-        '304': { description: Không đổi, không có body }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không đủ quyền }
-        '404': { description: Không tìm thấy }
+        '304': { description: Unchanged, no body }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
     patch:
       operationId: renameDocument
       security: [{ bearerAuth: [] }]
@@ -553,19 +553,19 @@ paths:
               properties:
                 title: { type: string, minLength: 1, maxLength: 200 }
       responses:
-        '204': { description: Đã cập nhật }
-        '400': { description: Dữ liệu sai }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không đủ quyền }
-        '404': { description: Không tìm thấy }
-        '409': { description: Tài liệu khóa }
+        '204': { description: Updated }
+        '400': { description: Invalid input }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
+        '409': { description: Document locked }
         '412':
-          description: ETag không còn đúng
+          description: ETag no longer matches
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
-        '428': { description: Thiếu If-Match }
+        '428': { description: Missing If-Match }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
@@ -589,9 +589,9 @@ components:
         code: { type: string }
 ~~~
 
-**OpenAPI không tự thực thi cache/security/DB CAS**; production bổ sung headers vào 304, các response 415/422 theo contract và ví dụ lỗi.
+**OpenAPI does not enforce caching, security, or DB CAS**; in production, add headers on 304, 415/422 responses per contract, and error examples.
 
-## 13. MockMvc và integration tests
+## 13. MockMvc and Integration Tests
 
 ~~~java
 @Test
@@ -609,42 +609,42 @@ void currentEtagReturns304() throws Exception {
 }
 ~~~
 
-Fixture có tài liệu revision 7 và principal hợp lệ. Các tình huống phải kiểm tra:
+Fixture has a document at revision 7 and a valid principal. Scenarios to test:
 
-| Ca | Kết quả |
+| Case | Result |
 | --- | --- |
-| GET đầu tiên/If-None-Match cũ | 200, JSON và ETag |
-| If-None-Match đúng | 304 không body |
-| Token hết hạn/tenant sai | Không trả 304 trái quyền |
-| PATCH tag đúng/cũ/thiếu | 204 / 412 / 428 |
-| PATCH weak tag/If-Match: * | Tuân semantics và policy |
-| Hai PATCH cùng revision | Tối đa một transaction thành công |
-| Tài liệu LOCKED | 409 khi tag đúng |
-| Job thay đổi body | ETag đổi |
-| Cache các tenant/variant | Không trộn response |
-| Retry sau timeout/DB lỗi | Không tạo side effect trùng |
+| Initial GET / stale `If-None-Match` | 200, JSON and ETag |
+| Matching `If-None-Match` | 304 with no body |
+| Expired token / wrong tenant | Must not return unauthorized 304 |
+| PATCH with valid / stale / missing tag | 204 / 412 / 428 |
+| PATCH with weak tag / `If-Match: *` | Honors semantics and policy |
+| Two concurrent PATCHes on same revision | At most one transaction succeeds |
+| `LOCKED` document | 409 even when tag matches |
+| Background job modifies body | ETag changes |
+| Tenant/variant caching | Never mixes responses |
+| Retry after timeout / DB error | No duplicate side effects |
 
-**MockMvc chỉ với mock service không chứng minh CAS ở DB**. Integration test dùng DB thật, hai transaction và barrier; assert version/nội dung cuối. Đo 304/412/428, p95, query count và chi phí bộ nhớ, tránh token/PII trong metric labels.
+**MockMvc with a mocked service does not prove DB CAS**. Write integration tests against a real DB using two transactions and a barrier; assert final version and content. Track 304/412/428 rates, p95, query counts, and memory usage, keeping tokens/PII out of metric labels.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Thiết kế API Spring Boot cho **document(id, tenantId, title, status, revision)**. Hai người cùng sửa title; web thường GET lại và tài liệu không được lưu ở shared cache.
+Design a Spring Boot API for **`document(id, tenantId, title, status, revision)`**. Two users edit `title` concurrently; web clients frequently re-GET, and documents must not be stored in shared caches.
 
-**Nhiệm vụ 100 điểm:** HTTP GET có ETag/Cache-Control/304 (25); Spring PATCH If-Match + SQL CAS hoặc @Version, 412/428/409 (30); quyền tenant, Vary/CORS (20); tối thiểu tám test gồm tag cũ, 304, concurrency, LOCKED, job, cross-tenant và retry (25).
+**100-point rubric:** HTTP GET with ETag/`Cache-Control`/304 (25); Spring PATCH `If-Match` + SQL CAS or `@Version`, 412/428/409 (30); tenant permissions, `Vary`/CORS (20); at least eight tests covering stale tag, 304, concurrency, `LOCKED`, job updates, cross-tenant, and retries (25).
 
-**Hướng giải:** dùng **private, no-cache** khi cho browser lưu nhưng bắt buộc revalidate, hoặc **no-store** khi cấm lưu. Server kiểm quyền trước 304; PATCH ghi với version predicate nguyên tử. Khi nhận 412, client giữ bản sửa local, GET lại rồi quyết định merge.
+**Solution guide:** use **`private, no-cache`** when browsers may store but must revalidate, or **`no-store`** when storage is forbidden. The server checks permissions before 304; PATCH writes with an atomic version predicate. Upon 412, the client keeps local edits, re-GETs, and merges deliberately.
 
-## 15. Checklist và tài liệu
+## 15. Checklist and Standards
 
-- [ ] Phân biệt strong/weak ETag, If-None-Match và If-Match.
-- [ ] Hiểu no-cache khác no-store, private khác public.
-- [ ] GET 304 không body, không bỏ auth.
-- [ ] ResponseEntity/CacheControl đã được test.
-- [ ] Không dùng shallow filter cho payload lớn.
-- [ ] Có Vary, CORS và tenant isolation.
-- [ ] PATCH có If-Match và DB version predicate.
-- [ ] Trả 304/412/428/409 đúng nghĩa.
+- [ ] Distinguish strong/weak ETags, `If-None-Match`, and `If-Match`.
+- [ ] Understand `no-cache` vs. `no-store`, and `private` vs. `public`.
+- [ ] GET 304 has no body and never skips auth.
+- [ ] `ResponseEntity`/`CacheControl` behavior verified by tests.
+- [ ] Avoid shallow filter on large payloads.
+- [ ] `Vary`, CORS, and tenant isolation configured.
+- [ ] PATCH enforces `If-Match` and atomic DB version predicates.
+- [ ] 304/412/428/409 returned with accurate semantics.
 
-**Ghi nhớ:** ETag/Cache-Control phục vụ caching; If-None-Match xác thực lại GET; If-Match bảo vệ kỳ vọng phiên bản. Cả hai không thay thế authorization hay giao dịch nguyên tử.
+**Key takeaway:** ETag/`Cache-Control` serve caching; `If-None-Match` revalidates GETs; `If-Match` protects version expectations. Neither replaces authorization nor atomic transactions.
 
-**Nguồn chuẩn:** RFC 9110, RFC 9111, RFC 6585, RFC 9457, RFC 5789, OpenAPI 3.1 và Spring MVC.
+**Standards:** RFC 9110, RFC 9111, RFC 6585, RFC 9457, RFC 5789, OpenAPI 3.1, and Spring MVC.

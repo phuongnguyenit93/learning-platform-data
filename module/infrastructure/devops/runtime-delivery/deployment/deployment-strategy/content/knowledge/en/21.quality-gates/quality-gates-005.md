@@ -1,113 +1,113 @@
-# Xử lý dữ liệu không đủ mà không mặc định coi là triển khai an toàn
+# Handling Insufficient Data Without Defaulting to a Safe Deployment
 
-**Chương: Cổng kiểm soát**
+**Chapter: Quality Gates**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, tập trung vào việc lựa chọn và vận hành các chiến lược Recreate, Rolling Update, Blue-Green và Canary trên Kubernetes hoặc cloud. Trước khi mở rộng một release, hệ thống thường đánh giá health check, error rate, latency, business metric, tính tương thích dữ liệu và trạng thái hạ tầng. Tuy nhiên, các nguồn dữ liệu có thể bị mất, trễ, sai nhãn, thiếu mẫu hoặc không đủ đại diện cho traffic thực tế.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, focusing on selecting and operating Recreate, Rolling Update, Blue-Green, and Canary strategies on Kubernetes or cloud. Before expanding a release, systems typically evaluate health checks, error rates, latency, business metrics, data compatibility, and infrastructure state. However, data sources can drop, lag, mislabel, lack samples, or fail to represent real traffic.
 
-Một quality gate chỉ đáng tin khi dữ liệu đầu vào đủ mới, đủ đầy đủ và đúng phạm vi. **Không có bằng chứng về lỗi không đồng nghĩa có bằng chứng an toàn.** Khi dữ liệu không đủ, trạng thái đúng thường là Unknown hoặc Inconclusive; quyết định mở rộng rollout phải được giữ lại cho đến khi có bằng chứng hợp lệ. Việc thiếu telemetry tự nó chưa luôn chứng minh release lỗi và không nhất thiết buộc rollback ngay lập tức. Cần tách quyết định dừng mở rộng khỏi quyết định chuyển traffic về bản ổn định, dựa trên mức độ rủi ro và các tín hiệu an toàn còn đáng tin cậy.
+A quality gate is trustworthy only when its input data is fresh enough, complete enough, and properly scoped. **Absence of evidence of failure is not evidence of safety.** When data is insufficient, the right state is typically Unknown or Inconclusive; rollout expansion must be held until valid evidence arrives. Missing telemetry by itself does not prove the release is broken and does not automatically mandate immediate rollback. Separate the decision to halt expansion from the decision to shift traffic back to stable, based on risk level and remaining trustworthy safety signals.
 
-## 1. Quality gate cần đánh giá bằng chứng, không chỉ giá trị metric
+## 1. Quality Gates Must Evaluate Evidence, Not Just Metric Values
 
-Quality gate là tập điều kiện được xác định trước để quyết định một release có được tiếp tục sang bước tiếp theo hay không. Một gate có thể dùng:
+A quality gate is a predefined set of conditions deciding whether a release can advance to the next step. A gate may use:
 
-- Health/readiness và trạng thái workload.
-- Error rate, latency và saturation.
-- Business invariant như tỷ lệ thanh toán thành công hoặc đơn hàng hợp lệ.
-- Data/schema compatibility và replication lag.
-- Security scan, artifact signature và policy.
-- Tình trạng hạ tầng, dependency và khả năng rollback.
-- Chất lượng dữ liệu observability dùng để đánh giá các điều kiện trên.
+- Health/readiness and workload status.
+- Error rate, latency, and saturation.
+- Business invariants such as payment success rate or valid orders.
+- Data/schema compatibility and replication lag.
+- Security scans, artifact signatures, and policies.
+- Infrastructure state, dependencies, and rollback readiness.
+- Quality of the observability data used to evaluate those conditions.
 
-Nếu dashboard không có dữ liệu error rate trong 10 phút vừa qua, không thể diễn giải giá trị đó thành 0%. Nếu synthetic check ngừng chạy, trạng thái dịch vụ không tự động trở thành Healthy. Nếu metrics pipeline bị trễ, một biểu đồ vẫn hiển thị đường thẳng có thể chỉ là sample cũ được giữ lại.
+If a dashboard has no error-rate data for the past 10 minutes, that cannot be interpreted as 0%. If synthetic checks stop running, service status does not automatically become Healthy. If the metrics pipeline lags, a flat line on a chart may just be stale retained samples.
 
-Gate phải trả lời hai câu hỏi:
+Gates must answer two questions:
 
-1. **Điều kiện của release có đạt hay không?**
-2. **Bằng chứng dùng để kết luận có đủ tin cậy hay không?**
+1. **Are the release conditions met?**
+2. **Is the evidence used to conclude trustworthy enough?**
 
-Chỉ khi cả hai câu hỏi có câu trả lời phù hợp mới được quyết định promotion.
+Only when both questions have valid answers should promotion be decided.
 
-## 2. Phân biệt PASS, FAIL và trạng thái không đủ bằng chứng
+## 2. Distinguishing PASS, FAIL, and Insufficient-Evidence States
 
-Không nên ép mọi kết quả thành Boolean. Một mô hình thực tế có các trạng thái:
+Avoid forcing every outcome into a Boolean. A practical model has these states:
 
-| Trạng thái | Ý nghĩa | Quyết định mặc định |
+| State | Meaning | Default Decision |
 |---|---|---|
-| PASS | Bằng chứng hợp lệ và mọi điều kiện bắt buộc đạt | Có thể xem xét promotion |
-| FAIL | Bằng chứng hợp lệ cho thấy một điều kiện bắt buộc bị vi phạm | Dừng gate; xử lý hoặc rollback theo policy |
-| INCONCLUSIVE | Có dữ liệu nhưng chưa đủ mẫu hoặc chưa đủ độ chắc chắn | Giữ nguyên rollout, thu thập thêm |
-| STALE | Có dữ liệu nhưng đã quá thời hạn freshness | Không dùng để promotion; khôi phục nguồn |
-| UNKNOWN | Thiếu dữ liệu hoặc không xác định được trạng thái | Không promotion; điều tra |
-| NOT_APPLICABLE | Gate không áp dụng theo policy đã khai báo | Bỏ qua có kiểm soát và lưu lý do |
+| PASS | Valid evidence and all mandatory conditions met | Eligible for promotion review |
+| FAIL | Valid evidence shows a mandatory condition is violated | Halt gate; mitigate or rollback per policy |
+| INCONCLUSIVE | Data exists but samples or certainty are insufficient | Hold rollout, collect more data |
+| STALE | Data exists but exceeds freshness limit | Do not use for promotion; restore source |
+| UNKNOWN | Missing data or unable to determine state | Do not promote; investigate |
+| NOT_APPLICABLE | Gate does not apply per declared policy | Controlled skip with recorded reason |
 
-Các trạng thái này không thể thay thế cho nhau. Ví dụ:
+These states are not interchangeable. Examples:
 
-- Error rate 0% với 0 request là INCONCLUSIVE, không phải PASS.
-- Metrics không được scrape trong 8 phút là STALE hoặc UNKNOWN, không phải PASS.
-- Có 10 request và không lỗi có thể chưa đạt minimum sample size.
-- Có 10.000 request và error rate vượt hard threshold là FAIL.
-- Một gate security được khai báo không áp dụng cho loại artifact cụ thể có thể là NOT_APPLICABLE, nhưng phải có policy cho phép.
+- 0% error rate with 0 requests is INCONCLUSIVE, not PASS.
+- Metrics unscraped for 8 minutes are STALE or UNKNOWN, not PASS.
+- 10 requests with no errors may fall short of minimum sample size.
+- 10,000 requests with error rate exceeding a hard threshold is FAIL.
+- A security gate declared inapplicable for a specific artifact type can be NOT_APPLICABLE, but only if authorized by policy.
 
-### 2.1. Không đủ dữ liệu khác với dữ liệu cho thấy không an toàn
+### 2.1. Insufficient Data Differs From Unsafe Evidence
 
-Hãy phân biệt ba tình huống:
+Distinguish three cases:
 
-- **Không có bằng chứng xấu:** chưa quan sát thấy lỗi, nhưng có thể chưa đủ dữ liệu.
-- **Có bằng chứng tốt:** dữ liệu đầy đủ, mới, đại diện và các guardrail đạt.
-- **Có bằng chứng xấu:** dữ liệu hợp lệ xác nhận điều kiện vi phạm.
+- **No bad evidence:** no errors observed yet, but data may be insufficient.
+- **Good evidence:** complete, fresh, representative data with passing guardrails.
+- **Bad evidence:** valid data confirming a violated condition.
 
-Quality gate chỉ được PASS trong trường hợp thứ hai. Trường hợp đầu tiên phải giữ trạng thái chưa kết luận. Trường hợp thứ ba cần hành động theo mức độ nghiêm trọng.
+Quality gates should only PASS in the second case. The first case must stay inconclusive. The third requires action proportional to severity.
 
-## 3. Vì sao dữ liệu observability có thể không đủ?
+## 3. Why Can Observability Data Be Insufficient?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Vấn đề | Dấu hiệu | Ảnh hưởng đến gate |
+| Issue | Symptom | Impact on Gate |
 |---|---|---|
-| Metrics scrape failure | Target down, series biến mất | Không biết metric hiện tại |
-| Pipeline ingestion lag | Timestamp event cũ, dữ liệu đến trễ | Đánh giá nhầm trạng thái quá khứ |
-| Sampling | Chỉ một phần trace/request được ghi | Mẫu không đại diện hoặc bỏ sót lỗi hiếm |
-| Missing labels | Release ID/region/version rỗng | Không tách được Candidate và Control |
-| Cardinality/aggregation error | Series bị drop hoặc gộp sai | Mất phân biệt cohort |
-| Clock skew | Timestamp giữa các nguồn lệch nhau | Tương quan sai thứ tự sự kiện |
-| Low traffic | Ít request trong cửa sổ | Tỷ lệ error/latency thiếu độ tin cậy |
-| Metric reset | Counter reset sau restart | Rate có thể bị tính sai nếu query không phù hợp |
-| Collector overload | Buffer drop, exporter queue đầy | Mất mẫu trong giai đoạn tải cao |
-| Dashboard stale cache | Biểu đồ chưa cập nhật | Người vận hành thấy dữ liệu cũ như hiện tại |
-| Schema change | Tên metric/label thay đổi giữa release | Query trả thiếu series |
-| Region partition | Một region không gửi telemetry | Kết luận tổng hợp bỏ sót khu vực |
+| Metrics scrape failure | Target down, series disappears | Unknown current metric |
+| Pipeline ingestion lag | Old event timestamps, delayed data | Misjudges past state as present |
+| Sampling | Only a fraction of traces/requests recorded | Unrepresentative sample or missed rare errors |
+| Missing labels | Release ID/region/version empty | Cannot separate Candidate and Control |
+| Cardinality/aggregation error | Series dropped or merged wrongly | Loses cohort distinction |
+| Clock skew | Timestamps diverge across sources | Wrong event ordering/correlation |
+| Low traffic | Few requests in window | Unreliable error/latency rates |
+| Metric reset | Counter resets after restart | Rate miscalculated if query is unsuitable |
+| Collector overload | Buffer drops, exporter queue full | Loses samples during high load |
+| Dashboard stale cache | Chart not refreshed | Operators read old data as current |
+| Schema change | Metric/label names change between releases | Queries return missing series |
+| Region partition | One region stops sending telemetry | Aggregate misses an entire area |
 
-Sự cố telemetry thường xảy ra đúng lúc hệ thống có tải cao hoặc đang rollout, tức là lúc cần bằng chứng nhất. Do đó, data quality phải là một gate độc lập.
+Telemetry failures often strike during peak load or rollouts—precisely when evidence is needed most. Therefore, data quality must be an independent gate.
 
-## 4. Định nghĩa evidence contract cho mỗi gate
+## 4. Defining an Evidence Contract for Every Gate
 
-Mỗi gate nên công bố rõ dữ liệu nào cần có và cách xác minh dữ liệu đó.
+Each gate should explicitly declare what data it requires and how that data is verified.
 
-Một evidence contract nên gồm:
+An evidence contract should include:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Gate ID | Định danh ổn định |
-| Metric/Signal | Metric, event hoặc trạng thái cần đánh giá |
-| Scope | Service, release, region, route, cohort hoặc workload |
-| Source | Prometheus, tracing, log pipeline, Kubernetes API, synthetic monitor hoặc business system |
-| Expected cadence | Chu kỳ cập nhật dự kiến |
-| Freshness limit | Tuổi tối đa được chấp nhận |
-| Completeness | Tỷ lệ sample/target/region bắt buộc phải có |
-| Minimum sample | Số mẫu tối thiểu hoặc điều kiện đủ dữ liệu |
-| Aggregation | Cách tính, percentile, window và denominator |
-| Threshold | Ngưỡng PASS/FAIL |
-| Failure behavior | Cách xử lý khi thiếu, stale hoặc source lỗi |
-| Owner | Nhóm chịu trách nhiệm |
-| Policy revision | Phiên bản định nghĩa gate |
+| Gate ID | Stable identifier |
+| Metric/Signal | Metric, event, or state to evaluate |
+| Scope | Service, release, region, route, cohort, or workload |
+| Source | Prometheus, tracing, log pipeline, Kubernetes API, synthetic monitor, or business system |
+| Expected cadence | Expected update frequency |
+| Freshness limit | Maximum accepted data age |
+| Completeness | Required ratio of samples/targets/regions |
+| Minimum sample | Minimum samples or data-sufficiency condition |
+| Aggregation | Calculation method, percentiles, window, and denominator |
+| Threshold | PASS/FAIL thresholds |
+| Failure behavior | How to handle missing, stale, or failing sources |
+| Owner | Accountable group |
+| Policy revision | Version of the gate definition |
 
-Không để logic gate phụ thuộc vào một dashboard query không được version hóa. Query, label schema, aggregation window và ngưỡng cần được review như một phần của release policy.
+Do not let gate logic depend on unversioned dashboard queries. Queries, label schemas, aggregation windows, and thresholds must be reviewed as part of release policy.
 
-## 5. Kiểm tra freshness: dữ liệu có còn phản ánh hiện tại?
+## 5. Checking Freshness: Does the Data Still Reflect the Present?
 
-Freshness là độ mới của bằng chứng. Một metric có giá trị hợp lệ về mặt số học nhưng quá cũ không thể xác nhận trạng thái hiện tại.
+Freshness is the recency of evidence. A numerically valid metric that is too old cannot confirm current state.
 
-Ví dụ:
+Example:
 
 ~~~text
 now = 10:15:00
@@ -118,243 +118,243 @@ sample_age = 7 minutes
 result = STALE
 ~~~
 
-Cần xác định freshness theo loại tín hiệu:
+Define freshness by signal type:
 
-- Metrics của request rate có thể cần cập nhật mỗi vài chục giây.
-- Kubernetes workload status có thể cần được đồng bộ nhanh hơn một số business report.
-- Business outcome như refund hoặc chargeback có thể có độ trễ tự nhiên dài hơn.
-- Security scan là kết quả theo artifact digest; không nhất thiết phải cập nhật liên tục nhưng phải khớp artifact đang triển khai.
-- Replication lag cần timestamp và trạng thái theo từng region.
+- Request-rate metrics may need updates every tens of seconds.
+- Kubernetes workload status may need faster syncing than certain business reports.
+- Business outcomes like refunds or chargebacks may have longer natural delays.
+- Security scans apply to an artifact digest; they do not need continuous updates but must match the deployed artifact.
+- Replication lag needs timestamps and state per region.
 
-Không dùng một freshness limit cho mọi loại dữ liệu. Một metric có cadence 5 phút không thể bị coi là stale sau 30 giây nếu nguồn vốn không phát nhanh hơn; ngược lại, health check dự kiến mỗi 10 giây mà đã mất 3 phút thì không còn là bằng chứng hiện tại.
+Do not apply one freshness limit to all data types. A metric with a 5-minute cadence cannot be marked stale after 30 seconds if the source emits no faster; conversely, a health check expected every 10 seconds that has been silent for 3 minutes is no longer current evidence.
 
-### 5.1. Kiểm tra timestamp và clock skew
+### 5.1. Checking Timestamps and Clock Skew
 
-Khi kết hợp nhiều nguồn, cần biết timestamp là event time, scrape time, ingestion time hay query time.
+When combining sources, know whether timestamps represent event time, scrape time, ingestion time, or query time.
 
-Nên lưu riêng:
+Store separately:
 
-- Event timestamp: lúc sự kiện xảy ra.
-- Observation timestamp: lúc collector quan sát.
-- Ingestion timestamp: lúc dữ liệu vào pipeline.
-- Evaluation timestamp: lúc gate tính kết quả.
+- Event timestamp: when the event occurred.
+- Observation timestamp: when the collector observed it.
+- Ingestion timestamp: when data entered the pipeline.
+- Evaluation timestamp: when the gate computed its result.
 
-Nếu clock của node hoặc service lệch, so sánh thời gian có thể sai. Dùng đồng bộ thời gian đáng tin cậy và ghi nhận mức clock skew. Với gate phụ thuộc thứ tự sự kiện, không chỉ dựa vào timestamp từ một client không tin cậy.
+If node or service clocks drift, time comparisons can break. Use reliable time synchronization and track clock skew. For ordering-sensitive gates, never rely solely on timestamps from untrusted clients.
 
-## 6. Kiểm tra completeness và coverage
+## 6. Checking Completeness and Coverage
 
-Completeness là mức độ dữ liệu bắt buộc đã được thu thập. Một dashboard có số liệu nhưng thiếu một region hoặc một route quan trọng vẫn có thể dẫn đến kết luận sai.
+Completeness is how much required data has been collected. A dashboard showing numbers while missing a region or critical route can still lead to wrong conclusions.
 
-Ví dụ release triển khai tại 4 region:
+Example of a release across 4 regions:
 
-| Region | Telemetry mới | Error metric | Workload state | Gate evidence |
+| Region | Fresh Telemetry | Error Metric | Workload State | Gate Evidence |
 |---|---|---|---|---|
-| ap-southeast-1 | Có | Có | Có | Đủ |
-| ap-northeast-1 | Có | Có | Có | Đủ |
-| eu-west-1 | Không | Thiếu | Có | Không đủ |
-| us-east-1 | Có | Có | Có | Đủ |
+| ap-southeast-1 | Yes | Yes | Yes | Sufficient |
+| ap-northeast-1 | Yes | Yes | Yes | Sufficient |
+| eu-west-1 | No | Missing | Yes | Insufficient |
+| us-east-1 | Yes | Yes | Yes | Sufficient |
 
-Nếu cả bốn region là bắt buộc, completeness không đạt. Không được tính coverage bằng cách âm thầm bỏ region đang mất telemetry khỏi mẫu số.
+If all four regions are mandatory, completeness fails. Never compute coverage by silently dropping the region that lost telemetry from the denominator.
 
-Một công thức minh họa:
+Illustrative formula:
 
 ~~~text
 Evidence coverage =
-Số scope có bằng chứng hợp lệ và mới
------------------------------------- × 100%
-Tổng scope bắt buộc theo policy
+Number of scopes with valid and fresh evidence
+---------------------------------------------- × 100%
+Total mandatory scopes per policy
 ~~~
 
-Scope có thể là region, cluster, route, partition hoặc cohort. Mẫu số phải lấy từ release manifest/policy đã duyệt, không lấy từ số series hiện có vì nguồn dữ liệu mất có thể làm mẫu số tự giảm.
+Scopes can be regions, clusters, routes, partitions, or cohorts. The denominator must come from the approved release manifest/policy, not from active series counts, since missing sources shrink active counts automatically.
 
-Cần phân biệt:
+Distinguish:
 
-- Missing source: nguồn không gửi dữ liệu.
-- Missing scope: một region/route không được đại diện.
-- Missing field: thiếu release ID hoặc label cần thiết.
-- Missing sample: cửa sổ không có event.
-- Legitimately zero: có bằng chứng rằng không phát sinh event trong cửa sổ.
+- Missing source: source is not sending data.
+- Missing scope: a region/route is unrepresented.
+- Missing field: release ID or required label is missing.
+- Missing sample: window contains no events.
+- Legitimately zero: verified proof that zero events occurred in the window.
 
-Zero và missing không giống nhau. Nếu không có request, error count bằng 0 có thể đúng nhưng error rate vẫn không có mẫu số để đánh giá.
+Zero and missing are not the same. If zero requests arrived, an error count of 0 may be accurate, yet the error rate still lacks a denominator to evaluate.
 
-## 7. Denominator và minimum sample size
+## 7. Denominators and Minimum Sample Size
 
-Một tỷ lệ chỉ có ý nghĩa khi denominator hợp lệ.
+A ratio is meaningful only when its denominator is valid.
 
-Ví dụ:
+Example:
 
 ~~~text
 Error rate = failed requests / total requests
 ~~~
 
-Nếu total requests bằng 0, error rate không phải 0%; kết quả là không xác định. Nếu total requests chỉ bằng 3, một request lỗi tạo ra 33,3% nhưng chưa chắc đại diện cho dài hạn. Nếu 100.000 request không có lỗi, bằng chứng mạnh hơn nhưng vẫn cần xem traffic mix và độc lập thống kê.
+If total requests equal 0, the error rate is not 0%; it is undefined. If total requests equal 3, one failed request yields 33.3% but hardly reflects long-term behavior. If 100,000 requests pass with zero errors, evidence is stronger, though traffic mix and statistical independence still matter.
 
-Mỗi gate cần xác định:
+Each gate must specify:
 
 - Minimum request/message count.
-- Minimum duration hoặc số chu kỳ nghiệp vụ.
-- Số region/replica/cohort tối thiểu.
-- Mức traffic share tối thiểu để đánh giá Candidate.
-- Cách xử lý traffic rất thấp.
-- Cách tính sample độc lập khi request từ cùng user/tenant có tương quan.
+- Minimum duration or business cycles.
+- Minimum regions/replicas/cohorts.
+- Minimum traffic share to evaluate Candidate.
+- Handling for very low traffic.
+- How to count independent samples when requests from the same user/tenant correlate.
 
-Không kéo dài rollout vô hạn để chờ đủ mẫu. Đặt maximum observation window; nếu đến hạn vẫn thiếu mẫu, giữ trạng thái INCONCLUSIVE và escalation để chọn một phương án có kiểm soát.
+Do not extend rollouts indefinitely waiting for samples. Set a maximum observation window; if samples remain short at expiration, keep `INCONCLUSIVE` and escalate to choose a controlled path.
 
-### 7.1. Ví dụ Wilson interval cho tỷ lệ lỗi
+### 7.1. Wilson Interval Example for Error Rates
 
-Với tỷ lệ lỗi nhỏ và sample thấp, confidence interval thông thường dựa trên xấp xỉ chuẩn có thể không phù hợp. Có thể dùng Wilson interval hoặc phương pháp phù hợp khác để thể hiện độ bất định.
+With small error rates and low sample counts, standard normal-approximation confidence intervals can mislead. Use Wilson intervals or other suitable methods to express uncertainty.
 
-Không cần biến quality gate thành một bài thống kê phức tạp, nhưng phải tránh quy tắc kiểu “không thấy lỗi thì PASS” khi số request quá ít. Đặt minimum sample và ngưỡng thực tiễn trước khi chạy.
+You do not need to turn quality gates into complex statistics, but avoid "no errors seen = PASS" rules on tiny request counts. Set minimum samples and practical thresholds upfront.
 
-## 8. Sampling và khả năng bỏ sót lỗi
+## 8. Sampling and Risk of Missing Failures
 
-Tracing hoặc log pipeline thường sampling để giảm chi phí. Sampling có thể bỏ sót lỗi nếu:
+Tracing or log pipelines often sample to control cost. Sampling can miss bugs if:
 
-- Chỉ lấy mẫu ngẫu nhiên với tỷ lệ thấp.
-- Lỗi hiếm hoặc chỉ xuất hiện trong một route.
-- Candidate có traffic share nhỏ.
-- Error trace không được ưu tiên giữ lại.
-- Sampling rate khác nhau giữa Control và Candidate.
+- Only random low-percentage sampling is used.
+- Errors are rare or isolated to one route.
+- Candidate has a small traffic share.
+- Error traces are not prioritized for retention.
+- Sampling rates differ between Control and Candidate.
 
-Một số biện pháp:
+Mitigations:
 
-- Giữ 100% error logs có cấu trúc phù hợp khi chi phí cho phép.
-- Dùng tail-based sampling để ưu tiên trace chậm hoặc lỗi.
-- Giữ sampling policy nhất quán giữa các nhóm.
-- Theo dõi số trace được giữ và sampling rate theo release.
-- Dùng metrics counter cho tổng số request/error thay vì suy tỷ lệ từ sampled traces.
-- Không coi số trace sampled là denominator của toàn bộ traffic nếu chưa hiệu chỉnh.
+- Retain 100% of structured error logs where cost allows.
+- Use tail-based sampling to prioritize slow or failing traces.
+- Keep sampling policies consistent across groups.
+- Track retained trace counts and sampling rates per release.
+- Use metric counters for total request/error counts instead of inferring rates from sampled traces.
+- Never use sampled trace counts as the denominator for full traffic without calibration.
 
-Metrics tổng hợp và traces phục vụ hai mục tiêu khác nhau. Metrics thường phù hợp để đo tỷ lệ toàn cục; traces giúp điều tra đường đi và nguyên nhân của từng request. Không thay thế metric denominator bằng số trace được sample.
+Aggregate metrics and traces serve different goals. Metrics measure global rates accurately; traces help debug individual request paths and root causes. Never replace metric denominators with sampled trace counts.
 
-## 9. Phát hiện Sample Ratio Mismatch và mất cân bằng cohort
+## 9. Detecting Sample Ratio Mismatch and Cohort Imbalance
 
-Trong Canary hoặc A/B-style rollout, tỷ lệ phân bổ thực tế có thể lệch với policy.
+In Canary or A/B-style rollouts, actual allocation can diverge from policy.
 
-Ví dụ dự kiến Candidate 10%, Control 90%, nhưng dữ liệu ghi nhận Candidate 2%. Nguyên nhân có thể là:
+For instance, Candidate is configured at 10% and Control at 90%, yet data shows Candidate at 2%. Causes may include:
 
-- Routing rule không áp dụng.
-- Label release ID bị thiếu.
-- Một số request bị drop trước instrumentation.
-- Candidate không Ready trong một phần cửa sổ.
-- Gateway cache cấu hình cũ.
-- Traffic targeting hoặc tenant distribution thay đổi.
+- Routing rules not applied.
+- Missing release ID labels.
+- Requests dropped prior to instrumentation.
+- Candidate not Ready for part of the window.
+- Gateway caching stale config.
+- Shifted traffic targeting or tenant distribution.
 
-Cần kiểm tra ratio trên đơn vị phù hợp: request, user, tenant, message hoặc partition tùy thiết kế. Nếu mỗi user gửi nhiều request, số request không tương đương số đơn vị randomization độc lập.
+Verify ratios using the right unit: request, user, tenant, message, or partition depending on design. If each user sends multiple requests, request counts do not equal independent randomization units.
 
-Nếu SRM chưa giải thích được, gate không nên PASS. Có thể giữ rollout ở mức hiện tại hoặc pause để xác minh assignment/routing. Không điều chỉnh ngưỡng sau khi xem kết quả chỉ để làm tỷ lệ đạt.
+If SRM remains unexplained, gates should not PASS. Hold the rollout or pause to verify assignment/routing. Never adjust thresholds after peeking just to make ratios pass.
 
-## 10. Data quality gate nên chạy trước outcome gate
+## 10. Data Quality Gates Should Run Before Outcome Gates
 
-Một chuỗi gate có thể chia thành hai lớp:
+A gate chain can split into two layers:
 
 **Evidence/data gate**
 
-- Nguồn dữ liệu hoạt động.
-- Timestamp đủ mới.
-- Coverage đủ scope.
-- Labels và schema đúng.
-- Denominator hợp lệ.
-- Sample size đạt.
-- Sampling và aggregation không làm sai diễn giải.
+- Data sources active.
+- Timestamps fresh enough.
+- Scope coverage complete.
+- Labels and schemas accurate.
+- Valid denominators.
+- Sample size reached.
+- Sampling and aggregation do not distort interpretation.
 
 **Release outcome gate**
 
-- Error rate dưới ngưỡng.
-- Latency trong SLO.
-- Business metric đạt.
-- Resource và saturation an toàn.
-- Data compatibility đạt.
-- Security và health đạt.
+- Error rate within thresholds.
+- Latency within SLO.
+- Business metrics pass.
+- Resources and saturation safe.
+- Data compatibility passes.
+- Security and health pass.
 
-Nếu evidence/data gate không đạt, outcome gate phải trả UNKNOWN/STALE/INCONCLUSIVE thay vì PASS. Không được lấy một metric khác đang khỏe để thay thế một gate bắt buộc bị thiếu, trừ khi policy đã định nghĩa nguồn dự phòng tương đương và cách sử dụng.
+If the evidence/data gate fails, the outcome gate must return `UNKNOWN`/`STALE`/`INCONCLUSIVE` instead of `PASS`. Never substitute another healthy metric for a missing mandatory gate unless policy explicitly defines equivalent backup sources and usage rules.
 
-## 11. Hợp nhất nhiều gate mà không che giấu trạng thái thiếu
+## 11. Aggregating Multiple Gates Without Hiding Missing States
 
-Một release có nhiều gate. Cần quy định thứ tự ưu tiên:
+A release has multiple gates. Define precedence:
 
-- Bất kỳ hard safety gate nào FAIL thì kết quả tổng thể FAIL.
-- Nếu không có hard FAIL nhưng một gate bắt buộc UNKNOWN/STALE/INCONCLUSIVE, kết quả tổng thể không thể PASS.
-- Chỉ khi mọi gate bắt buộc PASS hoặc NOT_APPLICABLE hợp lệ mới có thể xem xét promotion.
-- Gate informational có thể cảnh báo mà không chặn nếu policy cho phép.
-- NOT_APPLICABLE phải có lý do và policy revision, không được tự gán để bỏ qua lỗi dữ liệu.
+- Any hard safety gate `FAIL` makes the overall result `FAIL`.
+- If no hard `FAIL` exists, any mandatory gate in `UNKNOWN`/`STALE`/`INCONCLUSIVE` prevents an overall `PASS`.
+- Only when all mandatory gates are `PASS` or valid `NOT_APPLICABLE` can promotion be considered.
+- Informational gates may warn without blocking if policy allows.
+- `NOT_APPLICABLE` requires a reason and policy revision, never assigned arbitrarily to ignore data failures.
 
-Ví dụ:
+Example:
 
-| Gate | Kết quả | Trạng thái tổng hợp |
+| Gate | Result | Composite Status |
 |---|---|---|
 | Artifact signature | PASS | |
 | Workload readiness | PASS | |
 | Candidate error rate | UNKNOWN (metrics missing) | |
 | p95 latency | PASS | |
-| Database compatibility | PASS | **Không đủ điều kiện promotion** |
+| Database compatibility | PASS | **Ineligible for promotion** |
 
-Một kết quả tổng hợp nên giữ lại trạng thái từng gate và lý do. Không chỉ trả một chữ “Blocked” mà không cho biết gate nào thiếu dữ liệu.
+Composite results must preserve per-gate status and reasons. Never return a bare "Blocked" string without showing which gate lacked data.
 
-## 12. Fail closed cho promotion, nhưng chọn hành động vận hành theo rủi ro
+## 12. Fail Closed for Promotion, Choose Operational Action by Risk
 
-“Fail closed” trong quality gate nghĩa là thiếu bằng chứng thì không cấp quyền promotion. Nó không có nghĩa mọi lần mất telemetry đều phải lập tức tắt toàn bộ hệ thống hoặc rollback mọi region.
+"Fail closed" in quality gates means refusing promotion permission when evidence is missing. It does not mean every telemetry glitch must immediately shut down the whole system or roll back every region.
 
-Phân biệt các hành động:
+Distinguish actions:
 
-| Hành động | Khi phù hợp |
+| Action | When Appropriate |
 |---|---|
-| Hold | Giữ rollout ở đúng trạng thái hiện tại, chờ nguồn dữ liệu khôi phục trong thời gian ngắn |
-| Pause | Ngừng mở rộng traffic hoặc wave tiếp theo |
-| Reduce exposure | Giảm Candidate về mức đã được policy cho phép hoặc ngừng nhận traffic mới |
-| Rollback | Đưa traffic/workload về stable khi có bằng chứng lỗi, rủi ro không thể chấp nhận hoặc policy yêu cầu |
-| Escalate | Chuyển người có thẩm quyền quyết định khi hết observation window hoặc có xung đột tín hiệu |
-| Resume | Chỉ tiếp tục sau khi evidence gate hợp lệ và các gate bắt buộc đạt |
+| Hold | Keep rollout at exact current state, waiting briefly for data source recovery |
+| Pause | Halt traffic expansion or next wave |
+| Reduce exposure | Lower Candidate to a policy-approved level or stop accepting new traffic |
+| Rollback | Return traffic/workload to stable when failure evidence, unacceptable risk, or policy demands it |
+| Escalate | Hand off to authorized decision-makers on observation timeout or conflicting signals |
+| Resume | Continue only after evidence gates validate and mandatory gates pass |
 
-Quy tắc thực tế:
+Practical rules:
 
-- Nếu Candidate chưa nhận traffic và evidence source mất: không bắt đầu rollout.
-- Nếu Canary đang ở mức nhỏ và telemetry mất: pause mở rộng; đánh giá mức exposure hiện tại và các tín hiệu độc lập còn lại.
-- Nếu Candidate có hard safety violation đã xác nhận: dừng/rollback theo incident policy, không chờ telemetry phục hồi.
-- Nếu telemetry mất lâu ở dịch vụ critical và không thể xác minh rủi ro: áp dụng chính sách bảo thủ đã định trước, có thể rút Candidate khỏi traffic.
-- Nếu lỗi nằm ở observability pipeline nhưng health/business signals độc lập vẫn đủ tin cậy, vẫn phải tuân thủ evidence contract; chỉ được dùng nguồn thay thế nếu policy đã phê duyệt.
-- Không giữ Candidate vô thời hạn trong trạng thái không quan sát được.
+- If Candidate receives no traffic yet and evidence sources drop: do not start rollout.
+- If Canary is small and telemetry drops: pause expansion; assess current exposure and remaining independent signals.
+- If Candidate has a confirmed hard safety violation: stop/rollback per incident policy without waiting for telemetry recovery.
+- If telemetry remains down on a critical service and risk cannot be verified: apply predefined conservative policy, potentially draining Candidate traffic.
+- If the observability pipeline failed while independent health/business signals stay reliable, still obey the evidence contract; use backup sources only if policy-approved.
+- Never leave a Candidate unmonitored indefinitely.
 
-Điểm quan trọng: không dùng “không thấy lỗi” làm lý do mở rộng khi dữ liệu không còn được thu thập.
+Key point: never cite "no errors seen" as a reason to expand when data is not being collected.
 
-## 13. Phân loại gate theo mức độ rủi ro
+## 13. Classifying Gates by Risk Tier
 
-Không phải gate nào cũng có cùng mức nghiêm trọng.
+Not all gates carry equal severity.
 
-| Tier | Ví dụ | Khi dữ liệu thiếu |
+| Tier | Examples | When Data Is Missing |
 |---|---|---|
-| Critical safety | Data loss, security boundary, payment correctness, destructive migration | Chặn promotion; áp dụng incident/rollback policy nếu không thể bảo đảm an toàn |
-| Availability/SLO | Error rate, latency, health, capacity | Pause promotion; đánh giá tín hiệu độc lập và exposure |
-| Business outcome | Conversion, transaction success, fulfillment | Inconclusive; giữ cohort và thu thập thêm theo cửa sổ định trước |
-| Operational advisory | CPU trend, cost trend, warning metric | Cảnh báo/escalate theo policy; không tự bỏ qua gate bắt buộc khác |
+| Critical safety | Data loss, security boundary, payment correctness, destructive migration | Block promotion; apply incident/rollback policy if safety cannot be ensured |
+| Availability/SLO | Error rate, latency, health, capacity | Pause promotion; assess independent signals and exposure |
+| Business outcome | Conversion, transaction success, fulfillment | Inconclusive; hold cohort and collect more within predefined window |
+| Operational advisory | CPU trend, cost trend, warning metrics | Alert/escalate per policy; never skip other mandatory gates |
 
-Một gate Critical không nên được “bù” bằng nhiều gate PASS ít quan trọng. Ví dụ image signature PASS và CPU tốt không bù được việc không xác định được migration có làm mất dữ liệu hay không.
+A Critical gate cannot be "compensated" by several lower-tier PASS gates. For instance, passing image signature and healthy CPU do not offset uncertainty over whether a migration causes data loss.
 
-## 14. Nguồn dự phòng và xác minh chéo
+## 14. Backup Sources and Cross-Verification
 
-Có thể thiết kế nguồn evidence dự phòng, nhưng phải chứng minh chúng đo cùng điều cần đo.
+Backup evidence sources can be designed, provided you prove they measure the same thing.
 
-Ví dụ:
+Examples:
 
-- Prometheus metrics chính mất, có thể dùng telemetry từ gateway nếu cùng định nghĩa request/error và có release label.
-- Kubernetes API cho biết Pod Ready, nhưng không thay thế được external LB target health.
-- Synthetic check có thể xác nhận đường đi cơ bản, nhưng không thay thế business metric của toàn bộ traffic.
-- Log-based error count có thể đối chiếu metrics, nhưng cần biết sampling/drop rate và schema.
-- Database audit/transaction counters có thể kiểm tra business write, nhưng không thay thế latency của API.
+- Primary Prometheus metrics drop: use gateway telemetry if request/error definitions match and release labels exist.
+- Kubernetes API shows Pod Ready, yet cannot replace external LB target health.
+- Synthetic checks confirm basic paths, yet cannot replace full-traffic business metrics.
+- Log-based error counts cross-check metrics, provided sampling/drop rates and schemas are known.
+- Database audit/transaction counters verify business writes, yet cannot replace API latency.
 
-Mỗi nguồn dự phòng cần có:
+Each backup source needs:
 
-- Owner và health status.
-- Freshness và completeness threshold.
-- Mapping định nghĩa metric.
-- Phạm vi region/route/release.
-- Cách xử lý khi nguồn chính và phụ mâu thuẫn.
+- Owner and health status.
+- Freshness and completeness thresholds.
+- Metric definition mapping.
+- Region/route/release scope.
+- Handling when primary and backup conflict.
 
-Không dùng “majority vote” máy móc giữa các nguồn nếu chúng đo những khái niệm khác nhau. Khi tín hiệu xung đột, trả Inconclusive và điều tra.
+Do not apply mechanical "majority voting" across sources measuring different concepts. When signals conflict, return Inconclusive and investigate.
 
-## 15. Ví dụ policy quality gate
+## 15. Quality Gate Policy Example
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~yaml
 apiVersion: delivery.example.io/v1
@@ -404,13 +404,13 @@ spec:
     maximumHoldSeconds: 900
 ~~~
 
-Đây là ví dụ policy cho một hệ thống điều phối release, không phải schema Kubernetes chuẩn. Ngưỡng và hành động phải được điều chỉnh theo SLO, traffic và mức độ quan trọng của dịch vụ.
+This is an example policy for a release orchestration system, not a standard Kubernetes schema. Thresholds and actions must tune to SLO, traffic, and service criticality.
 
-Policy nên tách onMissing khỏi hardFailAction. Thiếu dữ liệu là một loại kết quả; dữ liệu hợp lệ cho thấy lỗi là loại kết quả khác. Quyết định rollback có thể phụ thuộc thêm vào exposure, impact và các tín hiệu safety còn lại.
+Policies should separate `onMissing` from `hardFailAction`. Missing data is one outcome class; valid data showing failures is another. Rollback decisions can further depend on exposure, impact, and remaining safety signals.
 
-## 16. Pseudocode đánh giá gate
+## 16. Gate Evaluation Pseudocode
 
-Ví dụ logic tổng quát:
+General logic example:
 
 ~~~text
 function evaluateGate(evidence, policy, now):
@@ -447,9 +447,9 @@ function evaluateGate(evidence, policy, now):
     return PASS
 ~~~
 
-Đây là pseudocode minh họa. Một hard safety event đã được xác minh bằng nguồn hợp lệ có thể tạo FAIL ngay cả khi sample thống kê chưa đạt minimum; ngược lại, một tỷ lệ tính từ mẫu quá nhỏ không nên tự động trở thành kết luận thống kê. Hệ thống thực tế cần xử lý kiểu dữ liệu, đơn vị đo, timestamp, counter reset, missing series, aggregation window và nguồn dữ liệu cụ thể.
+This is illustrative pseudocode. A verified hard safety event from a valid source can trigger FAIL even before statistical sample minimums are met; conversely, a rate from too few samples must not become a statistical conclusion. Production systems must handle data types, units, timestamps, counter resets, missing series, aggregation windows, and specific data sources.
 
-Hàm tổng hợp:
+Aggregation function:
 
 ~~~text
 function aggregateRequiredGates(results):
@@ -465,23 +465,23 @@ function aggregateRequiredGates(results):
     return HOLD
 ~~~
 
-Không để giá trị null, NaN hoặc query error bị ép về 0 trước khi đánh giá. Nếu query engine trả lỗi hoặc không có series, phải giữ nguyên thông tin về missing data.
+Never coerce null, NaN, or query errors to 0 before evaluation. If a query engine errors or returns no series, preserve the missing-data state.
 
-## 17. Theo dõi gate trong pipeline và Kubernetes
+## 17. Tracking Gates in Pipelines and Kubernetes
 
-Một release pipeline có thể chia các bước:
+A release pipeline can structure steps as:
 
-1. Validate artifact và policy.
-2. Deploy Candidate vào scope nhỏ.
-3. Đợi startup/readiness và workload stabilization.
-4. Kiểm tra evidence pipeline đang hoạt động.
-5. Thu thập metrics trong observation window.
-6. Đánh giá data quality.
-7. Đánh giá outcome/guardrail.
-8. Promotion, hold, pause hoặc rollback.
-9. Lưu kết quả và audit record.
+1. Validate artifact and policy.
+2. Deploy Candidate to a small scope.
+3. Wait for startup/readiness and workload stabilization.
+4. Verify evidence pipelines are operational.
+5. Collect metrics during the observation window.
+6. Evaluate data quality.
+7. Evaluate outcomes/guardrails.
+8. Promote, hold, pause, or rollback.
+9. Save results and audit records.
 
-Ví dụ lệnh quan sát:
+Example observation commands:
 
 ~~~bash
 kubectl rollout status deployment/catalog-api -n production
@@ -490,150 +490,150 @@ kubectl get pods -n production -l app=catalog-api
 kubectl get events -n production --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh này chỉ xác minh trạng thái Kubernetes. Chúng không chứng minh metrics pipeline, external LB, business metric hoặc data compatibility đã đạt. Cần kết hợp nguồn evidence theo contract.
+These commands only verify Kubernetes state. They do not prove metric pipelines, external LBs, business metrics, or data compatibility pass. Combine evidence sources per the contract.
 
-Trong GitOps, desired state có thể tiếp tục áp dụng cấu hình Candidate nếu pipeline chỉ đổi status ở nơi khác. Khi pause/rollback, cần cập nhật nguồn điều khiển hoặc cơ chế promotion để tránh controller tự đưa release trở lại.
+In GitOps, desired state may keep reapplying Candidate configuration if pipelines only alter status elsewhere. When pausing or rolling back, update the control source or promotion mechanism so controllers do not revert the rollback.
 
-## 18. Quan sát và cảnh báo chất lượng dữ liệu
+## 18. Observing and Alerting on Data Quality
 
-Dashboard nên hiển thị riêng trạng thái dữ liệu và trạng thái release.
+Dashboards should separate data status from release status.
 
-| Nhóm | Metric/Signal |
+| Category | Metric/Signal |
 |---|---|
-| Source health | Scrape success, exporter up, collector queue/drop |
-| Freshness | Age of latest sample/event theo source và scope |
-| Completeness | Expected targets/scopes so với observed |
-| Sampling | Sample rate, dropped spans/logs và error sampling |
+| Source health | Scrape success, exporter up, collector queue/drops |
+| Freshness | Age of latest sample/event per source and scope |
+| Completeness | Expected vs. observed targets/scopes |
+| Sampling | Sample rate, dropped spans/logs, and error sampling |
 | Schema | Missing labels, unknown metric version |
-| Query health | Query error, timeout, no data và evaluation duration |
+| Query health | Query errors, timeouts, no data, and evaluation duration |
 | Gate result | PASS/FAIL/UNKNOWN/STALE/INCONCLUSIVE |
-| Decision | Hold, pause, reduce exposure, rollback hoặc resume |
-| Audit | Release ID, policy revision, evidence window và actor |
+| Decision | Hold, pause, reduce exposure, rollback, or resume |
+| Audit | Release ID, policy revision, evidence window, and actor |
 
-Cảnh báo cần phân biệt “giá trị metric vượt ngưỡng” với “không thể tính metric”. Nếu alert chỉ kiểm tra error rate lớn hơn threshold, khi series biến mất có thể không phát cảnh báo. Cần có alert riêng cho no data, scrape failure và stale series.
+Alerts must distinguish "metric exceeds threshold" from "cannot compute metric." If an alert only checks `error rate > threshold`, disappearing series will stay silent. Set dedicated alerts for no-data, scrape failure, and stale series.
 
-Tránh coi metric no-data là healthy bằng cách dùng giá trị mặc định 0 trong dashboard hoặc alert expression. Nếu cần hiển thị 0 cho mục đích trực quan, phải giữ một signal riêng cho tình trạng thiếu dữ liệu và không dùng giá trị thay thế đó cho promotion gate.
+Avoid treating no-data metrics as healthy by defaulting to 0 in dashboards or alert expressions. If 0 is needed for visual display, keep an explicit signal for missing data and never feed the fallback 0 into promotion gates.
 
-## 19. Runbook xử lý gate khi dữ liệu không đủ
+## 19. Runbook for Handling Gates With Insufficient Data
 
-**Bước 1 – Xác định gate bị thiếu**
+**Step 1 – Identify the missing gate**
 
-- Ghi gate ID, release ID, region, route và observation window.
-- Xác định kết quả là UNKNOWN, STALE hay INCONCLUSIVE.
-- Kiểm tra đây là gate Critical, SLO hay business outcome.
+- Record gate ID, release ID, region, route, and observation window.
+- Identify whether result is UNKNOWN, STALE, or INCONCLUSIVE.
+- Check if it is a Critical, SLO, or business outcome gate.
 
-**Bước 2 – Kiểm tra nguồn evidence**
+**Step 2 – Inspect evidence sources**
 
-- Xác minh scrape target, exporter, collector và query engine.
-- Kiểm tra ingestion lag, dropped samples và clock skew.
-- Kiểm tra labels/schema có đổi theo release không.
-- Kiểm tra scope bắt buộc có bị thiếu không.
+- Verify scrape targets, exporters, collectors, and query engines.
+- Check ingestion lag, dropped samples, and clock skew.
+- Check whether labels/schemas changed in the release.
+- Check if any mandatory scope is missing.
 
-**Bước 3 – Giữ trạng thái rollout**
+**Step 3 – Hold rollout state**
 
-- Không promotion khi gate bắt buộc chưa PASS.
-- Pause wave hoặc giữ Candidate ở exposure hiện tại theo policy.
-- Không tự chuyển missing metric thành 0.
-- Không tự giảm scope hoặc mẫu số để làm coverage đạt.
+- Do not promote when mandatory gates have not passed.
+- Pause wave or hold Candidate at current exposure per policy.
+- Never coerce missing metrics to 0.
+- Never shrink scopes or denominators to force coverage to pass.
 
-**Bước 4 – Đánh giá safety còn lại**
+**Step 4 – Assess remaining safety signals**
 
-- Kiểm tra hard safety signals độc lập.
-- Kiểm tra health, error logs, synthetic transaction và business invariant.
-- Xác định exposure hiện tại và blast radius.
-- Nếu có hard failure đã xác nhận, dừng/rollback theo incident policy.
-- Nếu không có hard failure nhưng không đủ bằng chứng, giữ hold và escalation.
+- Check independent hard safety signals.
+- Inspect health, error logs, synthetic transactions, and business invariants.
+- Determine current exposure and blast radius.
+- If a hard failure is confirmed, stop/rollback per incident policy.
+- If no hard failure exists yet evidence is lacking, hold and escalate.
 
-**Bước 5 – Khôi phục và xác minh dữ liệu**
+**Step 5 – Restore and verify data**
 
-- Khôi phục collector/query/label pipeline.
-- Xác nhận dữ liệu mới đến đúng release, scope và timestamp.
-- Kiểm tra completeness, freshness, denominator và sample size.
-- Đánh giá lại toàn bộ observation window theo policy; không trộn sample cũ và mới nếu semantics khác nhau.
+- Restore collector/query/label pipelines.
+- Confirm fresh data arrives with right release, scope, and timestamps.
+- Verify completeness, freshness, denominators, and sample sizes.
+- Re-evaluate the full observation window per policy; do not mix old and new samples if semantics differ.
 
-**Bước 6 – Quyết định**
+**Step 6 – Decide**
 
-- Resume khi evidence gate và outcome gate đều PASS.
-- Tiếp tục hold nếu chưa đủ sample nhưng còn trong maximum hold window.
-- Escalate khi quá hạn hoặc nguồn không thể khôi phục.
-- Rollback/reduce exposure nếu policy hoặc risk assessment yêu cầu.
-- Ghi rõ người ra quyết định và lý do.
+- Resume when both evidence gates and outcome gates PASS.
+- Continue holding if samples are still low within the maximum hold window.
+- Escalate on timeout or unrecoverable sources.
+- Rollback/reduce exposure if policy or risk assessment demands it.
+- Record decision maker and rationale.
 
-## 20. Bài thực hành: mô phỏng dữ liệu metrics bị mất trong Canary
+## 20. Hands-On Lab: Simulating Missing Metrics in Canary
 
-Thực hiện trong lab hoặc staging với Stable và Candidate. Dùng traffic tổng hợp; không tắt telemetry production hoặc tạo sự cố trên dịch vụ thật.
+Run in lab or staging with Stable and Candidate. Use synthetic traffic; never disable production telemetry or inject failures on real services.
 
-**Bước 1 – Thiết lập policy**
+**Step 1 – Configure policy**
 
-- Chọn một release và hai cohort Control/Candidate.
-- Định nghĩa error rate, p95 latency và business invariant.
-- Đặt freshness limit, coverage, minimum sample và maximum hold.
-- Phân loại gate Critical và Availability.
+- Pick one release and two cohorts: Control/Candidate.
+- Define error rate, p95 latency, and a business invariant.
+- Set freshness limits, coverage, minimum samples, and maximum hold.
+- Classify Critical and Availability gates.
 
-**Bước 2 – Chạy Canary bình thường**
+**Step 2 – Run normal Canary**
 
-- Mở Candidate ở tỷ lệ nhỏ.
-- Thu thập metrics theo release ID.
-- Xác nhận data quality gate PASS.
-- Xác nhận outcome gate đánh giá đúng mẫu và threshold.
+- Expose Candidate at a small percentage.
+- Collect metrics tagged with release ID.
+- Verify the data quality gate PASSes.
+- Verify outcome gates evaluate samples and thresholds accurately.
 
-**Bước 3 – Mô phỏng missing data**
+**Step 3 – Simulate missing data**
 
-- Ngừng gửi một metric từ Candidate trong lab.
-- Làm một region không có sample.
-- Giữ dashboard hiển thị dữ liệu cuối cùng để kiểm tra stale detection.
-- Xác nhận gate trả UNKNOWN hoặc STALE, không trả PASS.
+- Stop sending one metric from Candidate in the lab.
+- Drop samples from one region.
+- Freeze dashboard display at the last reading to test stale detection.
+- Confirm gates return UNKNOWN or STALE, never PASS.
 
-**Bước 4 – Mô phỏng low sample**
+**Step 4 – Simulate low samples**
 
-- Giảm traffic Candidate xuống dưới minimum sample.
-- Xác nhận error rate 0% không được coi là đủ bằng chứng.
-- Xác nhận trạng thái INCONCLUSIVE và maximum hold được áp dụng.
+- Reduce Candidate traffic below minimum samples.
+- Confirm 0% error rate is not treated as sufficient evidence.
+- Confirm INCONCLUSIVE state and maximum hold enforcement.
 
-**Bước 5 – Mô phỏng hard failure**
+**Step 5 – Simulate hard failure**
 
-- Tạo error rate vượt hard threshold bằng lỗi giả lập.
-- Xác nhận gate FAIL dù các metric khác đang PASS.
-- Kiểm tra hành động stop/rollback theo policy.
+- Inject simulated errors to breach the hard error-rate threshold.
+- Confirm gate FAILs even while other metrics PASS.
+- Verify stop/rollback action per policy.
 
-**Bước 6 – Khôi phục evidence**
+**Step 6 – Restore evidence**
 
-- Khôi phục collector và metric labels.
-- Xác minh freshness, coverage và denominator.
-- Chạy lại observation window theo đúng policy.
-- Chỉ resume khi gate bắt buộc PASS.
+- Restore collectors and metric labels.
+- Verify freshness, coverage, and denominators.
+- Re-run the observation window per policy.
+- Resume only when mandatory gates PASS.
 
-### Phiếu ghi nhận
+### Recording Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to Record |
 |---|---|
-| Release | Release ID, Candidate exposure và wave |
-| Gate | Gate ID, tier và policy revision |
-| Evidence source | Nguồn, owner và query/version |
-| Freshness | Sample timestamp, age và limit |
-| Completeness | Scope bắt buộc, scope quan sát và coverage |
-| Sample | Denominator, sample count và minimum |
-| Data quality | Missing, stale, sampling, schema hoặc clock skew |
+| Release | Release ID, Candidate exposure, and wave |
+| Gate | Gate ID, tier, and policy revision |
+| Evidence source | Source, owner, and query/version |
+| Freshness | Sample timestamp, age, and limit |
+| Completeness | Mandatory scopes, observed scopes, and coverage |
+| Sample | Denominator, sample count, and minimum |
+| Data quality | Missing, stale, sampling, schema, or clock skew |
 | Outcome | PASS / FAIL / UNKNOWN / STALE / INCONCLUSIVE |
 | Decision | Hold / Pause / Reduce exposure / Rollback / Resume |
-| Recovery | Nguồn đã phục hồi và cửa sổ dữ liệu mới |
-| Kết luận | Pass / Fail / Inconclusive và rủi ro còn lại |
+| Recovery | Restored sources and new data window |
+| Conclusion | Pass / Fail / Inconclusive and remaining risks |
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion Criteria
 
-Một quality gate xử lý dữ liệu không đủ đúng cách khi nhóm vận hành chứng minh được:
+A quality gate handles insufficient data properly when operators can demonstrate:
 
-- PASS, FAIL, UNKNOWN, STALE, INCONCLUSIVE và NOT_APPLICABLE có định nghĩa riêng.
-- Mọi gate bắt buộc có evidence contract, owner, scope và policy revision.
-- Freshness, completeness, timestamp và schema được kiểm tra trước khi đánh giá outcome.
-- Missing, null, NaN, no series và denominator bằng 0 không bị ép thành giá trị an toàn.
-- Minimum sample, observation window và coverage được xác định trước.
-- Sampling và SRM được xem xét khi đánh giá Canary.
-- Data quality gate chạy trước outcome gate.
-- Gate tổng hợp không cho phép UNKNOWN/STALE/INCONCLUSIVE biến thành PASS.
-- Thiếu bằng chứng chặn promotion; hành động hold/pause/reduce exposure/rollback được chọn theo tier rủi ro.
-- Nguồn dự phòng chỉ được dùng khi policy xác định tính tương đương và cách xử lý xung đột.
-- Có maximum hold window, escalation và audit record.
-- Chỉ resume khi evidence mới, hợp lệ và các outcome gate bắt buộc đạt.
+- PASS, FAIL, UNKNOWN, STALE, INCONCLUSIVE, and NOT_APPLICABLE have distinct definitions.
+- Every mandatory gate has an evidence contract, owner, scope, and policy revision.
+- Freshness, completeness, timestamps, and schemas are checked before evaluating outcomes.
+- Missing, null, NaN, no-series, and zero-denominator states are never coerced into safe values.
+- Minimum samples, observation windows, and coverage are predefined.
+- Sampling and SRM are factored into Canary evaluations.
+- Data quality gates run ahead of outcome gates.
+- Composite gates never turn UNKNOWN/STALE/INCONCLUSIVE into PASS.
+- Missing evidence blocks promotion; hold/pause/reduce exposure/rollback match risk tiers.
+- Backup sources are used only when policy defines equivalence and conflict handling.
+- Maximum hold windows, escalation, and audit records exist.
+- Resuming happens only when fresh, valid evidence exists and mandatory outcome gates pass.
 
-Quality gate không được kết luận an toàn chỉ vì chưa nhìn thấy lỗi. Dữ liệu phải đúng phạm vi, đủ mới, đủ đầy đủ và có mẫu số phù hợp trước khi dùng để đánh giá release. Khi thiếu bằng chứng, hệ thống cần giữ lại quyền promotion và chọn hành động theo mức rủi ro; khi có bằng chứng vi phạm rõ ràng, cần dừng hoặc rollback theo policy. Cách phân biệt này giúp rollout tránh cả hai sai lầm: mở rộng khi không biết tình trạng thực tế và rollback mù quáng chỉ vì một nguồn telemetry tạm thời gặp sự cố.
+Quality gates must never conclude safety simply because no errors have been seen. Data must be properly scoped, fresh enough, complete enough, and backed by valid denominators before evaluating a release. When evidence is lacking, withhold promotion and act according to risk; when clear violations are evidenced, stop or rollback per policy. This distinction avoids both mistakes: expanding blind to actual state, and rolling back blindly over a brief telemetry outage.

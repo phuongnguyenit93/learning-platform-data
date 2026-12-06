@@ -1,21 +1,21 @@
-# Xây ứng dụng MyBatis độc lập cho một danh mục có CRUD
+# Building a Standalone MyBatis Application for a Catalog with CRUD
 
-Bài thực hành này xây một ứng dụng Java chạy bằng `main`, dùng MyBatis thuần để quản lý danh mục sản phẩm. Ứng dụng có tạo, đọc, cập nhật, xóa và một kiểm tra rollback. H2 chạy trong bộ nhớ để bạn tập trung vào Mapper, SQL, ánh xạ kết quả và vòng đời `SqlSession` mà chưa cần cài database server.
+This hands-on exercise builds a Java application run via `main`, using plain MyBatis to manage a product catalog. The application supports create, read, update, delete, and a rollback check. H2 runs in memory so you can focus on the Mapper, SQL, result mapping, and `SqlSession` lifecycle without installing a database server yet.
 
-Không sử dụng Spring trong bài. Mã ứng dụng tự tạo `SqlSessionFactory`, mở session và quyết định commit/rollback. Đây là nền tảng để hiểu điều gì sẽ được framework quản lý khi chuyển sang MyBatis Spring hoặc Spring Boot.
+Spring is not used in this exercise. Application code creates the `SqlSessionFactory`, opens sessions, and decides when to commit or roll back. This is the foundation for understanding what the framework manages when moving to MyBatis-Spring or Spring Boot.
 
-## 1. Kết quả cần đạt và cấu trúc dự án
+## 1. Expected Outcomes and Project Structure
 
-Sau khi chạy, chương trình cần chứng minh:
+After running, the program must demonstrate:
 
-- Sản phẩm được insert và nhận id do database sinh.
-- Session mới đọc được bản ghi đã commit.
-- Cập nhật tên/giá và xóa theo id hoạt động đúng.
-- Xóa id không tồn tại trả về kết quả phân biệt được.
-- Một insert đã rollback không còn trong database.
-- Session được đóng và pool được giải phóng khi chương trình kết thúc.
+- A product is inserted and receives a database-generated id.
+- A new session reads the committed record.
+- Updating name/price and deleting by id work correctly.
+- Deleting a non-existent id returns a distinguishable result.
+- A rolled-back insert is no longer in the database.
+- The session is closed and the pool is released when the program exits.
 
-Cấu trúc:
+Structure:
 
 ```text
 mybatis-catalog/
@@ -33,11 +33,11 @@ mybatis-catalog/
             └── ProductMapper.xml
 ```
 
-Dùng JDK 17 và Maven cho ví dụ. Các version trong POM chốt bộ ví dụ, không phải khẳng định phiên bản mới nhất. Khi đổi version hoặc chuyển database, kiểm tra lại tổ hợp dependency và hành vi JDBC tương ứng.
+Use JDK 17 and Maven for the example. The versions in the POM pin the example set, not a claim of the latest release. When changing versions or switching databases, re-verify the dependency combination and corresponding JDBC behavior.
 
-## 2. Khai báo dependency Maven
+## 2. Declaring Maven Dependencies
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -90,13 +90,13 @@ Tạo `pom.xml`:
 </project>
 ```
 
-MyBatis là dependency biên dịch. Mã Java chỉ dùng JDBC API nên driver H2 có thể nằm ở runtime scope; MyBatis nạp driver theo tên lớp trong cấu hình.
+MyBatis is a compile dependency. Java code only uses the JDBC API, so the H2 driver can stay in runtime scope; MyBatis loads the driver by class name from configuration.
 
-Các file dưới `src/main/resources` sẽ nằm trên classpath của cách build Maven thông thường. Đặt Mapper XML ở đây giúp tránh phụ thuộc cách IDE xử lý file XML cạnh mã Java.
+Files under `src/main/resources` will be placed on the classpath by a standard Maven build. Placing Mapper XML files here avoids depending on how an IDE handles XML files alongside Java source code.
 
-## 3. Tạo bảng cho danh mục sản phẩm
+## 3. Creating the Table for the Product Catalog
 
-Tạo `src/main/resources/schema.sql`:
+Create `src/main/resources/schema.sql`:
 
 ```sql
 CREATE TABLE product (
@@ -109,21 +109,21 @@ CREATE TABLE product (
 );
 ```
 
-Các ràng buộc có chủ đích:
+Intentional constraints:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Identity `id` | Database sinh khóa cho bản ghi mới |
-| Unique `sku` | Không cho hai sản phẩm dùng cùng mã |
-| `NOT NULL` | Không lưu trạng thái thiếu dữ liệu bắt buộc |
-| `DECIMAL(12,2)` | Lưu giá theo kiểu thập phân có scale rõ ràng |
-| `CHECK` | Database cũng bảo vệ điều kiện giá không âm |
+| Identity `id` | The database generates the key for new records |
+| Unique `sku` | Prevents two products from sharing the same code |
+| `NOT NULL` | Disallows storing states missing required data |
+| `DECIMAL(12,2)` | Stores price as a decimal type with explicit scale |
+| `CHECK` | The database also enforces the non-negative price condition |
 
-Ứng dụng dùng database trong bộ nhớ mới cho mỗi lần chạy JVM và tạo schema một lần khi khởi động. Không coi script này là quy trình migration cho database sản xuất; DDL và hành vi giao dịch còn phụ thuộc hệ quản trị.
+The application uses a fresh in-memory database on every JVM run and creates the schema once at startup. Do not treat this script as a production database migration process; DDL and transaction behavior also depend on the database engine.
 
-## 4. Tạo model JavaBean
+## 4. Creating the JavaBean Model
 
-Tạo `Product.java`:
+Create `Product.java`:
 
 ```java
 package com.example.catalog;
@@ -173,13 +173,13 @@ public class Product {
 }
 ```
 
-Constructor không tham số và setter phù hợp với chiến lược ánh xạ thuộc tính của bài. `Long` cho phép id ban đầu là `null`, rồi được gán sau insert.
+A no-arg constructor and setters match the property-mapping strategy of this exercise. `Long` allows the id to be `null` initially, then populated after insert.
 
-Dùng `BigDecimal` cho giá và tạo giá từ chuỗi trong chương trình minh họa. Tránh đưa sai số biểu diễn của một giá trị `double` vào dữ liệu thập phân ngay từ đầu.
+Use `BigDecimal` for prices and construct prices from strings in the demonstration program. Avoid introducing representation error from a `double` value into decimal data from the start.
 
-## 5. Khai báo Mapper interface
+## 5. Declaring the Mapper Interface
 
-Tạo `ProductMapper.java`:
+Create `ProductMapper.java`:
 
 ```java
 package com.example.catalog;
@@ -206,19 +206,19 @@ public interface ProductMapper {
 }
 ```
 
-Ý nghĩa giá trị trả về:
+Meaning of return values:
 
-- `insert`, `update`, `delete` trả số dòng tác động trong cách thực thi thông thường của bài.
-- `findById` trả `null` nếu không có hàng.
-- `findAll` trả một danh sách có thể rỗng.
+- `insert`, `update`, and `delete` return the affected row count under the standard execution mode of this exercise.
+- `findById` returns `null` if no row exists.
+- `findAll` returns a list that may be empty.
 
-`@Param` đặt tên ổn định cho các tham số scalar/nhiều tham số. `insert` nhận trực tiếp một `Product` nên XML truy cập các thuộc tính `sku`, `name`, `price` và gán id vào chính object đó.
+`@Param` gives stable names to scalar or multi-parameter arguments. `insert` takes a `Product` directly, so the XML accesses the `sku`, `name`, and `price` properties and assigns the id into that same object.
 
-Interface không có implementation viết tay. MyBatis tạo proxy khi gọi `session.getMapper(ProductMapper.class)`.
+The interface has no handwritten implementation. MyBatis creates a proxy when calling `session.getMapper(ProductMapper.class)`.
 
-## 6. Viết SQL và resultMap trong Mapper XML
+## 6. Writing SQL and resultMap in Mapper XML
 
-Tạo `src/main/resources/mappers/ProductMapper.xml`:
+Create `src/main/resources/mappers/ProductMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -273,23 +273,23 @@ Tạo `src/main/resources/mappers/ProductMapper.xml`:
 </mapper>
 ```
 
-Các liên kết cần đúng tuyệt đối:
+Links that must match exactly:
 
 ```text
-namespace = tên đầy đủ của ProductMapper
-statement id = tên method tương ứng
-resultMap type = tên đầy đủ của Product
+namespace = fully qualified name of ProductMapper
+statement id = corresponding method name
+resultMap type = fully qualified name of Product
 ```
 
-`useGeneratedKeys` yêu cầu MyBatis lấy khóa sinh qua JDBC; `keyProperty="id"` gán khóa vào `Product.id`. Nếu sau này đổi method thành `insert(@Param("product") Product product)`, đường dẫn tham số và key property cũng phải được điều chỉnh theo cấu trúc bọc mới.
+`useGeneratedKeys` tells MyBatis to retrieve the generated key via JDBC; `keyProperty="id"` assigns the key into `Product.id`. If you later change the method to `insert(@Param("product") Product product)`, the parameter paths and key property must also be adjusted to match the new wrapper structure.
 
-Mọi giá trị người dùng đều đi qua `#{...}` để bind bằng prepared statement. Bài không cần ghép `${...}` vào SQL.
+All user values pass through `#{...}` to be bound via prepared statement. This exercise has no need to interpolate `${...}` into SQL.
 
-`findAll` chỉ phục vụ danh mục nhỏ của bài thực hành. Khi dữ liệu lớn, thay bằng truy vấn phân trang với giới hạn rõ ràng thay vì luôn tải toàn bộ.
+`findAll` only serves the small catalog in this exercise. When data grows, replace it with a paginated query with an explicit limit instead of always loading everything.
 
-## 7. Cấu hình MyBatis độc lập
+## 7. Standalone MyBatis Configuration
 
-Tạo `src/main/resources/mybatis-config.xml`:
+Create `src/main/resources/mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -316,18 +316,18 @@ Tạo `src/main/resources/mybatis-config.xml`:
 </configuration>
 ```
 
-Ở đây:
+Here:
 
-- `JDBC` để MyBatis quản lý commit/rollback qua JDBC.
-- `POOLED` sử dụng datasource pool có sẵn của MyBatis cho bài nhỏ này.
-- `DB_CLOSE_DELAY=-1` giữ database H2 trong bộ nhớ đến khi JVM kết thúc, kể cả lúc không còn connection mở.
-- `resource` là đường dẫn classpath, không gồm `src/main/resources`.
+- `JDBC` lets MyBatis manage commit/rollback via JDBC.
+- `POOLED` uses MyBatis's built-in pooled datasource for this small exercise.
+- `DB_CLOSE_DELAY=-1` keeps the in-memory H2 database alive until the JVM exits, even when no connections are open.
+- `resource` is a classpath path, excluding `src/main/resources`.
 
-Cấu hình không chứa cache cấp hai, plugin hay Spring. Một `SqlSessionFactory` sẽ được tạo và dùng lại; mỗi đơn vị công việc mở session riêng.
+The configuration contains no second-level cache, plugins, or Spring. One `SqlSessionFactory` is created and reused; each unit of work opens its own session.
 
-## 8. Bọc vòng đời session trong repository
+## 8. Wrapping the Session Lifecycle in a Repository
 
-Tạo `ProductRepository.java`:
+Create `ProductRepository.java`:
 
 ```java
 package com.example.catalog;
@@ -449,25 +449,25 @@ public final class ProductRepository {
 }
 ```
 
-### Vì sao tách `read` và `write`?
+### Why Separate `read` and `write`?
 
-`openSession()` trong mô hình này không tự commit. Nhánh `write` commit sau khi callback thành công và rollback khi lỗi runtime xảy ra. Try-with-resources đóng session ở mọi đường đi.
+`openSession()` in this model does not auto-commit. The `write` branch commits after the callback succeeds and rolls back when a runtime error occurs. Try-with-resources closes the session on every path.
 
-Nhánh `read` chỉ chạy truy vấn đọc rồi đóng session. Đối tượng trả về là JavaBean thông thường, không có lazy collection hoặc tài nguyên JDBC cần tiếp tục dùng sau khi session đóng.
+The `read` branch only runs a read query and closes the session. Returned objects are plain JavaBeans with no lazy collections or JDBC resources that need to remain usable after the session closes.
 
-Không chia sẻ `SqlSession` giữa các request/thread. Repository giữ factory, còn session được tạo theo từng lần gọi.
+Do not share a `SqlSession` across requests or threads. The repository holds the factory, while a session is created per call.
 
-### Hợp đồng dữ liệu và giao dịch
+### Data and Transaction Contract
 
-SKU được giữ nguyên khi update; bài chỉ sửa tên và giá. `false` khi update/delete cho biết không có hàng bị thay đổi theo id đó trong cách thực thi này.
+SKU is preserved on update; this exercise only modifies name and price. Returning `false` on update/delete indicates that no row was changed for that id under this execution mode.
 
-`RoundingMode.UNNECESSARY` yêu cầu giá biểu diễn chính xác với hai chữ số thập phân. Giá như `12.345` bị từ chối thay vì bị làm tròn âm thầm; `12.340` có thể chuẩn hóa thành `12.34`.
+`RoundingMode.UNNECESSARY` requires the price to be exactly representable with two decimal places. A price like `12.345` is rejected rather than silently rounded; `12.340` can be normalized to `12.34`.
 
-Mỗi lời gọi repository ghi dữ liệu là một giao dịch riêng. Hai lần gọi `create` liên tiếp không tự nằm trong một giao dịch chung. Khi nghiệp vụ cần nhiều thao tác nguyên tử, phải mở một session cho toàn bộ đơn vị công việc thay vì ghép nhiều method đã commit riêng.
+Each repository write call is a separate transaction. Two consecutive calls to `create` are not automatically in one shared transaction. When business logic requires multiple atomic operations, a single session must be opened for the entire unit of work instead of chaining separately committed methods.
 
-## 9. Khởi tạo schema và chạy kịch bản CRUD
+## 9. Initializing the Schema and Running the CRUD Scenario
 
-Tạo `Main.java`:
+Create `Main.java`:
 
 ```java
 package com.example.catalog;
@@ -600,79 +600,79 @@ public final class Main {
 }
 ```
 
-Khởi tạo schema dùng một connection riêng và auto-commit cho script tạo bảng trong database demo. Các thao tác CRUD vẫn dùng session và commit/rollback đã khai báo trong repository.
+Schema initialization uses a separate connection with auto-commit for the table-creation script in the demo database. CRUD operations still use the sessions and commit/rollback declared in the repository.
 
-`verifyRollback` cố ý insert rồi rollback, sau đó kiểm tra bằng session mới qua repository. Một lần đọc trong cùng session chưa đủ chứng minh dữ liệu đã được commit hoặc rollback theo góc nhìn độc lập.
+`verifyRollback` intentionally inserts and rolls back, then checks via a new session through the repository. Reading within the same session is not sufficient to prove data was committed or rolled back from an independent viewpoint.
 
-Object `temporary` vẫn có id đã được gán dù hàng bị rollback. Id trong object không phải bằng chứng hàng đã lưu bền vững; cũng không nên giả định identity/sequence luôn liên tục hoặc được trả lại sau rollback.
+The `temporary` object still has the assigned id even though the row was rolled back. An id inside the object is not proof that the row was durably saved; nor should you assume identity/sequence values are always contiguous or reclaimed after a rollback.
 
-`forceCloseAll()` giải phóng pool do ứng dụng độc lập sở hữu khi kết thúc. Khi tích hợp framework, vòng đời datasource thường do framework/container quản lý theo mô hình tương ứng.
+`forceCloseAll()` releases the pool owned by the standalone application upon exit. When integrating with a framework, the datasource lifecycle is usually managed by the framework/container according to its model.
 
-## 10. Chạy và quan sát kết quả
+## 10. Running and Observing the Output
 
-Từ thư mục có POM:
+From the directory containing the POM:
 
 ```text
 mvn compile exec:java
 ```
 
-Nếu các kiểm tra đều thành công, chương trình in:
+If all checks pass, the program prints:
 
 ```text
 CRUD + rollback: OK
 ```
 
-Maven có thể in thêm log build. H2 lưu trong bộ nhớ của process đang chạy nên khi JVM kết thúc, dữ liệu demo không được giữ cho lần chạy sau.
+Maven may print additional build logs. H2 stores data in memory of the running process, so when the JVM exits, demo data is not preserved for subsequent runs.
 
-Bài dùng exec plugin để chạy trên runtime classpath của dự án. `mvn package` theo POM này tạo JAR thông thường, không tự tạo một executable/fat JAR chứa tất cả dependency và main manifest; việc đóng gói phát hành là một bước riêng.
+This exercise uses the exec plugin to run on the project's runtime classpath. `mvn package` with this POM creates a normal JAR, not an executable/fat JAR containing all dependencies and a main manifest; release packaging is a separate step.
 
-### Truy vết một lần tạo sản phẩm
+### Tracing a Product Creation Call
 
 ```text
 repository.create(...)
-    -> kiểm tra và chuẩn hóa đầu vào
+    -> validate and normalize input
     -> factory.openSession()
     -> session.getMapper(ProductMapper.class)
     -> ProductMapper.insert
-    -> SQL INSERT và bind tham số
-    -> JDBC trả generated key
-    -> MyBatis gọi Product.setId(...)
+    -> SQL INSERT and bind parameters
+    -> JDBC returns generated key
+    -> MyBatis invokes Product.setId(...)
     -> session.commit()
-    -> đóng session
+    -> close session
 ```
 
-Lần `findById` tiếp theo mở một session mới và đọc hàng đã commit. Sự tách biệt đó giúp bạn quan sát rõ vai trò của commit.
+The subsequent `findById` opens a new session and reads the committed row. That separation lets you clearly observe the role of commit.
 
-## 11. Thí nghiệm để hiểu từng cơ chế
+## 11. Experiments to Understand Each Mechanism
 
-Thực hiện từng thay đổi riêng trong bản thực hành và quan sát thông báo:
+Make each change individually in the exercise and observe the message:
 
-| Thí nghiệm | Điều cần quan sát |
+| Experiment | What to observe |
 | --- | --- |
-| Đổi sai namespace trong XML | Method Java không liên kết được đúng statement |
-| Đổi `id="findById"` sang tên khác | Statement method cần gọi không tồn tại |
-| Bỏ Mapper XML khỏi resources | Cấu hình không tìm được tài nguyên hoặc statement không được nạp |
-| Thử tạo hai sản phẩm cùng SKU | Unique constraint bảo vệ dữ liệu, lời gọi thất bại không thành công giả |
-| Truyền giá âm | Validation từ chối trước khi mượn session ghi |
-| Truyền `12.345` | Quy tắc scale từ chối làm tròn ngầm |
-| Tạm bỏ commit ở nhánh ghi | Session mới không thấy hàng như kịch bản thành công mong đợi |
-| Đổi rollback demo thành commit | Kiểm tra rollback phải phát hiện hàng còn tồn tại |
+| Change the XML namespace to an invalid one | The Java method cannot bind to the right statement |
+| Rename `id="findById"` to something else | The statement for the invoked method does not exist |
+| Remove the Mapper XML from resources | Configuration cannot find the resource or the statement is not loaded |
+| Try creating two products with the same SKU | The unique constraint protects data; the call fails rather than succeeding falsely |
+| Pass a negative price | Validation rejects it before borrowing a write session |
+| Pass `12.345` | The scale rule rejects implicit rounding |
+| Temporarily remove commit in the write branch | A new session does not see the row as the success scenario expects |
+| Change the demo rollback to commit | The rollback check must detect that the row still exists |
 
-Sau mỗi thí nghiệm, khôi phục cấu hình hoặc mã đúng trước khi chuyển sang thí nghiệm tiếp theo. Các lỗi có thể xuất hiện ở thời điểm build factory hoặc lần gọi Mapper, tùy thành phần bị thay đổi.
+After each experiment, restore the working configuration or code before moving to the next one. Errors may appear when building the factory or when calling the Mapper, depending on which component was modified.
 
-Không sửa mọi thứ cùng lúc; mục tiêu là nối được một thay đổi với cơ chế cụ thể của MyBatis.
+Do not change everything at once; the goal is to connect a single change to a specific MyBatis mechanism.
 
-## 12. Giới hạn và hướng mở rộng
+## 12. Limitations and Next Steps
 
-Ứng dụng đã có CRUD và vòng đời giao dịch rõ ràng, nhưng vẫn là một bài thực hành nhỏ:
+The application already has CRUD and a clear transaction lifecycle, but it remains a small exercise:
 
-- `findAll` cần được thay bằng phân trang khi dữ liệu tăng.
-- Chưa có optimistic locking để phát hiện hai người cùng sửa một sản phẩm.
-- Một method ghi của repository là một giao dịch; nghiệp vụ nhiều bước cần ranh giới lớn hơn có chủ đích.
-- Database trong bộ nhớ không thay cho kiểm thử driver/server thực tế khi chuyển hệ quản trị.
-- Credential và cấu hình môi trường cần được quản lý theo mô hình triển khai thật.
-- Constraint và SQL dialect phải được kiểm tra lại khi rời H2.
+- `findAll` should be replaced with pagination as data grows.
+- There is no optimistic locking yet to detect two users editing the same product concurrently.
+- One repository write method is one transaction; multi-step business operations need an intentionally larger boundary.
+- An in-memory database does not replace testing against the real driver/server when switching database engines.
+- Credentials and environment configuration must be managed according to the real deployment model.
+- Constraints and SQL dialect must be re-verified when leaving H2.
 
-Các bước mở rộng phù hợp là thêm tìm kiếm SQL động có hợp đồng rõ cho bộ lọc rỗng, phân trang theo khóa, kiểm thử tích hợp tự động và một thao tác nhiều statement cùng commit/rollback. Chỉ thêm cache hoặc plugin sau khi đã hiểu SQL, tính đúng và chi phí của luồng hiện tại.
+Appropriate next steps are adding dynamic SQL search with a clear contract for empty filters, keyset pagination, automated integration tests, and a multi-statement operation that commits/rolls back together. Only add caching or plugins after understanding the SQL, correctness, and cost of the current flow.
 
-Hoàn thành bài khi bạn có thể giải thích được interface nào gọi statement nào, tham số đi vào SQL ra sao, kết quả về `Product` bằng cách nào và vì sao dữ liệu chỉ được giữ hoặc hoàn tác ở đúng ranh giới giao dịch đã chọn.
+You have completed this exercise when you can explain which interface calls which statement, how parameters enter SQL, how results map back to `Product`, and why data is only persisted or reverted at the chosen transaction boundary.

@@ -1,273 +1,273 @@
-# Đặt yêu cầu về độ trễ và thông lượng
+# Defining Latency and Throughput Requirements
 
-Một hệ thống có thể lưu dữ liệu đúng nhưng vẫn không đáp ứng nghiệp vụ: trang tìm kiếm đơn hàng mất vài giây mới xuất hiện, hoặc cơ sở dữ liệu xử lý ổn khi có 10 người dùng nhưng nghẽn khi nhiều yêu cầu cùng đến. Trước khi chọn cơ sở dữ liệu, thiết kế bảng, chỉ mục hay tầng persistence cho Java, cần mô tả **độ trễ chấp nhận được** và **khối lượng công việc hệ thống phải phục vụ** bằng những yêu cầu có thể đo và kiểm chứng.
+A system can store data accurately and still fail business expectations: an order search page takes several seconds to load, or a database handles 10 users fine but stalls when many requests arrive together. Before choosing a database, designing tables, indexes, or the Java persistence layer, you must specify **acceptable latency** and **the workload volume the system must sustain** using measurable, verifiable requirements.
 
-Bài học thuộc chương **Yêu cầu lưu trữ** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Việc đặt yêu cầu hiệu năng sẽ dẫn đường cho các quyết định tiếp theo về mô hình dữ liệu, truy vấn và chỉ mục, giao dịch và cô lập, kiểm soát đồng thời, quản lý kết nối Java, xử lý lỗi và retry, tiến hóa schema, bảo mật, sao lưu và tối ưu vận hành.
+This lesson belongs to the **Storage Requirements** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. Defining performance requirements guides downstream decisions on data modeling, queries and indexes, transactions and isolation, concurrency control, Java connection management, error handling and retries, schema evolution, security, backups, and operational tuning.
 
-## 1. Độ trễ và thông lượng là hai đại lượng khác nhau
+## 1. Latency and Throughput Are Different Quantities
 
-**Độ trễ (latency)** là thời gian để **một thao tác** hoàn thành, đo từ một điểm bắt đầu đến một điểm kết thúc được xác định rõ. Đơn vị thường dùng là mili giây (`ms`), đôi khi micro giây (`µs`) hoặc giây (`s`).
+**Latency** is the time taken for **one operation** to complete, measured from a clearly defined start point to a clearly defined end point. Common units are milliseconds (`ms`), and occasionally microseconds (`µs`) or seconds (`s`).
 
-Ví dụ: bắt đầu tính khi API nhận yêu cầu xem đơn hàng, kết thúc khi API đã tạo xong phản hồi. Nếu mất 85 ms thì độ trễ của yêu cầu đó là 85 ms.
+Example: timing starts when the API receives an order lookup request and ends once the API finishes building the response. If that takes 85 ms, the request's latency is 85 ms.
 
-**Thông lượng (throughput)** là **số đơn vị công việc hoàn thành trong một khoảng thời gian**. Đơn vị phải nói rõ đối tượng được đếm:
+**Throughput** is the **number of work units completed within a time interval**. Units must specify what is being counted:
 
-- `requests/second` (**RPS**): số yêu cầu API hoàn tất mỗi giây.
-- `transactions/second` (**TPS**): số giao dịch hoàn tất mỗi giây; cần nói rõ là giao dịch nghiệp vụ hay giao dịch database.
-- `queries/second` hoặc `operations/second`: số truy vấn/thao tác trên kho dữ liệu mỗi giây.
-- `MiB/s`, `MB/s`: số byte dữ liệu xử lý hoặc truyền mỗi giây. Một `MiB` bằng `1.048.576` byte, còn một `MB` bằng `1.000.000` byte.
+- `requests/second` (**RPS**): API requests completed per second.
+- `transactions/second` (**TPS**): transactions completed per second; specify whether business or database transactions.
+- `queries/second` or `operations/second`: queries or operations on the data store per second.
+- `MiB/s`, `MB/s`: bytes processed or transferred per second. One `MiB` equals `1,048,576` bytes, whereas one `MB` equals `1,000,000` bytes.
 
-Ví dụ: một API trả lời 600 yêu cầu đọc trong 1 giây có thông lượng 600 RPS trong giây đó. Con số này **không cho biết** từng yêu cầu chờ bao lâu: có thể phần lớn hoàn tất dưới 30 ms nhưng một số chờ 2 giây.
+Example: an API serving 600 read requests in 1 second has a throughput of 600 RPS during that second. This number **does not tell you** how long individual requests waited: most might finish under 30 ms while a few wait 2 seconds.
 
-| Góc nhìn | Độ trễ | Thông lượng |
+| Perspective | Latency | Throughput |
 | --- | --- | --- |
-| Câu hỏi | Một thao tác hoàn thành nhanh đến đâu? | Hệ thống hoàn thành bao nhiêu công việc mỗi giây? |
-| Đơn vị | `ms`, `s` | `RPS`, `TPS`, `ops/s`, `MiB/s` |
-| Giá trị quan trọng | Phân phối, p50, p95, p99, thời gian chờ đuôi | Mức tải ổn định, tải đỉnh, thông lượng bền vững |
-| Rủi ro thường gặp | Một nhóm yêu cầu rất chậm dù trung bình tốt | Hệ thống nghẽn, hàng đợi tăng, lỗi/timeouts khi tải vượt khả năng |
-| Cách đặt yêu cầu | “p99 độ trễ đọc không vượt 350 ms” | “Phục vụ 1.200 yêu cầu đọc mỗi giây trong 30 phút” |
+| Question | How fast does a single operation finish? | How much work does the system complete per second? |
+| Units | `ms`, `s` | `RPS`, `TPS`, `ops/s`, `MiB/s` |
+| Key metrics | Distribution, p50, p95, p99, tail wait times | Steady load, peak load, sustainable throughput |
+| Common risk | A subset of requests is very slow despite a good average | Queue buildup, saturation, errors/timeouts when load exceeds capacity |
+| How to specify | "p99 read latency does not exceed 350 ms" | "Serve 1,200 read requests per second for 30 minutes" |
 
-**Độ trễ thấp ở tải nhẹ không chứng minh thông lượng cao.** Ngược lại, đạt nhiều RPS không có nghĩa người dùng được phản hồi đủ nhanh hoặc tỷ lệ lỗi chấp nhận được. Một yêu cầu hiệu năng tốt phải xem xét đồng thời cả hai.
+**Low latency under light load does not prove high throughput.** Conversely, achieving high RPS does not guarantee users receive fast responses or acceptable error rates. Sound performance requirements address both together.
 
-## 2. Trước khi đặt con số, xác định đang đo thao tác nào
+## 2. Before Setting Numbers, Identify Which Operation Is Measured
 
-Cùng một tính năng có nhiều điểm bắt đầu và kết thúc khác nhau:
+The same feature has multiple start and end boundaries:
 
 ~~~mermaid
 flowchart LR
-    A["Client gửi yêu cầu"] --> B["API nhận yêu cầu"]
-    B --> C["Chờ connection pool"]
-    C --> D["DB thực thi truy vấn"]
-    D --> E["Xử lý kết quả / nghiệp vụ"]
-    E --> F["COMMIT nếu có ghi"]
-    F --> G["API gửi phản hồi"]
-    G --> H["Client nhận phản hồi"]
+    A["Client sends request"] --> B["API receives request"]
+    B --> C["Wait for connection pool"]
+    C --> D["DB executes query"]
+    D --> E["Process result / business logic"]
+    E --> F["COMMIT if writing"]
+    F --> G["API sends response"]
+    G --> H["Client receives response"]
 ~~~
 
-Có thể đo:
+You can measure:
 
-1. **Độ trễ cảm nhận từ client (end-to-end):** từ khi client gửi tới khi nhận được phản hồi. Bao gồm mạng và các thành phần trung gian.
-2. **Độ trễ tại API:** từ lúc server nhận yêu cầu đến khi hoàn tất phản hồi, không nhất thiết bao gồm thời gian truyền trên mạng đến client.
-3. **Thời gian chờ lấy kết nối:** từ lúc yêu cầu kết nối đến khi pool cấp kết nối hoặc báo hết thời gian chờ.
-4. **Độ trễ của truy vấn:** thời gian thực thi truy vấn, đọc dữ liệu trả về và các thành phần được công cụ đo tính vào.
-5. **Độ trễ giao dịch ghi:** từ lúc bắt đầu giao dịch đến khi `COMMIT` trả kết quả hoặc lỗi, gồm những lần chờ và truy vấn liên quan.
+1. **Client-perceived latency (end-to-end):** from when the client sends the request until it receives the response. Includes network and intermediaries.
+2. **API server latency:** from when the server receives the request until it finishes the response, not necessarily including client network transit.
+3. **Connection acquisition wait time:** from requesting a connection until the pool grants one or times out.
+4. **Query latency:** time to execute the query, read returned rows, and any overhead included by the measurement tool.
+5. **Write transaction latency:** from transaction start until `COMMIT` returns success or error, including waits and constituent queries.
 
-Nếu chỉ đo thời gian chạy một câu `SELECT` mà không đo chờ kết nối, serialize phản hồi và chờ transaction, có thể kết luận sai rằng API rất nhanh.
+Measuring only a single `SELECT` without measuring pool waits, response serialization, and transaction waits can falsely suggest an API is fast.
 
-Cần ghi rõ **đơn vị công việc**: “lấy chi tiết một đơn hàng theo ID” khác hoàn toàn “liệt kê 10.000 đơn hàng kèm toàn bộ dòng hàng”. Ngay cả cùng một câu SQL, độ trễ có thể khác theo số bản ghi, độ chọn lọc, dữ liệu đã nằm trong cache hay chưa và số truy vấn phát sinh từ ORM.
+Specify the **unit of work**: "fetch one order by ID" is completely different from "list 10,000 orders with all line items". Even for the same SQL statement, latency varies with row count, selectivity, cache residency, and extra ORM-generated queries.
 
-### Phân biệt ba mốc thời gian trong thao tác ghi
+### Distinguishing Three Milestones in a Write Operation
 
-Với nghiệp vụ tạo đơn hàng, có thể có các mốc:
+For order creation, key milestones include:
 
-- Java đã tạo đối tượng hoặc gọi `save()`.
-- ORM đã gửi lệnh SQL, hoặc JDBC đã trả kết quả cho từng câu lệnh.
-- **Transaction đã được xác nhận bằng `COMMIT`** theo bảo đảm của cơ sở dữ liệu.
+- Java created the object or called `save()`.
+- The ORM emitted SQL, or JDBC returned from individual statements.
+- **The transaction was confirmed via `COMMIT`** according to the database's durability guarantees.
 
-Nếu yêu cầu là “lưu thành công và có thể đọc lại theo hợp đồng nhất quán đã công bố”, độ trễ cần đo đến mốc tương ứng, thường là sau khi giao dịch được xác nhận. `flush()` của ORM không thay thế `COMMIT`. Nếu hệ thống trả phản hồi trước khi lưu xong theo mô hình bất đồng bộ, phải tách **thời gian chấp nhận yêu cầu** khỏi **thời gian hoàn tất lưu bền vững** thành hai chỉ tiêu riêng.
+If the requirement is "saved durably and readable under the published consistency contract", measure latency up to that milestone—typically after transaction commit. ORM `flush()` does not replace `COMMIT`. If the system responds early under an asynchronous model, separate **request acceptance latency** from **durable persistence completion latency** into two distinct targets.
 
-## 3. Độ trễ phải được mô tả bằng phân phối
+## 3. Latency Must Be Described as a Distribution
 
-Độ trễ dao động theo tải, dữ liệu, trạng thái cache, mạng, tranh chấp khóa và các hoạt động nền. Bởi vậy “trung bình dưới 100 ms” thường chưa đủ.
+Latency fluctuates with load, data volume, cache state, network, lock contention, and background jobs. Hence "average under 100 ms" is usually insufficient.
 
-Giả sử có 100 yêu cầu:
+Suppose there are 100 requests:
 
-- 95 yêu cầu hoàn tất trong khoảng 40–80 ms.
-- 4 yêu cầu mất 200–350 ms.
-- 1 yêu cầu mất 2.000 ms.
+- 95 requests complete in 40–80 ms.
+- 4 requests take 200–350 ms.
+- 1 request takes 2,000 ms.
 
-Dù số đông nhanh, một người dùng vẫn có thể phải chờ 2 giây. Để nhìn thấy phần đuôi chậm, dùng các **phân vị (percentiles)**:
+Even though the majority is fast, one user still waits 2 seconds. To capture the slow tail, use **percentiles**:
 
-| Chỉ số | Cách hiểu thực tế |
+| Metric | Practical interpretation |
 | --- | --- |
-| `p50` (median) | Khoảng 50% mẫu có độ trễ không cao hơn giá trị p50 theo phương pháp tính đã chọn. |
-| `p95` | Khoảng 95% mẫu không cao hơn giá trị này, còn khoảng 5% chậm hơn. |
-| `p99` | Khoảng 99% mẫu không cao hơn giá trị này, còn khoảng 1% chậm hơn. |
-| `p99.9` | Tập trung vào phần đuôi rất hiếm; cần đủ mẫu và phép đo phù hợp mới có ý nghĩa. |
-| Trung bình | Có ích cho phân tích tổng tải và tổng thời gian, nhưng có thể che khuất các yêu cầu rất chậm. |
+| `p50` (median) | Roughly 50% of samples have latency no higher than p50 under the chosen calculation method. |
+| `p95` | Roughly 95% of samples are at or below this value, and ~5% are slower. |
+| `p99` | Roughly 99% of samples are at or below this value, and ~1% are slower. |
+| `p99.9` | Focuses on the very rare tail; requires enough samples and proper measurement to be meaningful. |
+| Mean (average) | Useful for total work and aggregate time analysis, but hides extreme slow requests. |
 
-Ví dụ một SLO đọc là **`p99 ≤ 350 ms`**, nghĩa là trong tập yêu cầu **hợp lệ, thuộc phạm vi đo, tại cửa sổ và mức tải được chỉ định**, ít nhất khoảng 99% hoàn thành trong 350 ms theo phương pháp phân vị đã thống nhất. Đó **không** có nghĩa mọi yêu cầu đều phải dưới 350 ms.
+For instance, a read SLO of **`p99 ≤ 350 ms`** means that among **eligible, in-scope requests within the specified window and load level**, at least roughly 99% finish within 350 ms under the agreed percentile method. It does **not** mean every single request must finish under 350 ms.
 
-Khi đặt SLO:
+When setting SLOs:
 
-- Chọn phạm vi: từng API, thao tác đọc/ghi, hoặc nhóm giao dịch có hành vi tương đồng; tránh gộp yêu cầu nhanh và chậm rồi lấy một con số tổng.
-- Chọn cửa sổ: 5 phút để quan sát, 30 phút dưới tải đỉnh để kiểm thử, hoặc 30 ngày cho SLO vận hành; mỗi mục đích khác nhau.
-- Chỉ rõ mẫu thành công và lỗi được tính thế nào. Nếu chỉ thu thập latency cho request thành công, hệ thống có thể “đẹp số” vì nhiều request quá chậm đã timeout và bị loại.
-- Đo cả **tỷ lệ lỗi và timeout** bên cạnh latency; yêu cầu hiệu năng chưa đạt nếu nhanh nhưng thất bại nhiều.
-- Với tỷ lệ mẫu ít, p99/p99.9 có thể biến động mạnh. Không đánh giá p99 từ vài chục yêu cầu rồi suy ra tính ổn định của hệ thống.
-- Dùng histogram hoặc công cụ phân phối phù hợp; **không lấy trung bình các giá trị p99 của nhiều máy hoặc nhiều khoảng thời gian** để tính p99 toàn hệ thống.
+- Choose the scope: per API, read/write operation, or transaction group with similar behavior; avoid mixing fast and slow endpoints into one aggregate number.
+- Choose the window: 5 minutes for live observation, 30 minutes under peak load for testing, or 30 days for operational SLOs; each serves a different purpose.
+- Specify how successes and failures are counted. Measuring latency only on successful requests can make numbers look artificially good when slow requests time out and get excluded.
+- Track **error and timeout rates** alongside latency; performance requirements fail if requests are fast only because many fail.
+- With small sample sizes, p99/p99.9 fluctuates wildly. Do not judge system stability at p99 from a few dozen requests.
+- Use histograms or proper distribution tools; **never average per-host or per-interval p99 values** to compute system-wide p99.
 
-## 4. Xác định khối lượng công việc trước khi định nghĩa thông lượng
+## 4. Define the Workload Before Defining Throughput
 
-Một mức `1.000 RPS` trống ngữ cảnh ít có giá trị. Cần biết “1.000 yêu cầu gì” và tỷ lệ công việc.
+A bare `1,000 RPS` figure without context has little meaning. You need to know "1,000 of what requests" and the work mix.
 
-Ví dụ đối với hệ thống bán hàng:
+Example for an e-commerce system:
 
-| Loại công việc | Dữ liệu thao tác | Khuôn mẫu truy cập | Yếu tố có thể chi phối độ trễ |
+| Work type | Data touched | Access pattern | Factors likely dominating latency |
 | --- | --- | --- | --- |
-| Xem chi tiết đơn hàng | Đọc 1 đơn, các dòng hàng và trạng thái | Đọc nhiều; lọc theo ID | Chỉ mục, số câu SQL, ORM N+1, kích thước kết quả |
-| Xem lịch sử đơn hàng | Đọc danh sách phân trang | Lọc theo khách hàng, sắp theo thời gian | Pagination, chỉ mục ghép, số lượng hàng |
-| Tạo đơn hàng | Ghi đơn và nhiều dòng hàng | Transaction gồm nhiều câu lệnh | Khóa, ràng buộc, WAL, commit, retry |
-| Cập nhật tồn kho | Đọc/ghi dữ liệu nóng | Nhiều yêu cầu cùng sửa một mã hàng | Tranh chấp khóa, version, mức cô lập |
-| Đồng bộ báo cáo | Đọc hoặc tổng hợp dữ liệu lớn | Tác vụ nền | I/O và CPU có thể cạnh tranh với API |
+| View order details | Read 1 order, line items, status | Read-heavy; lookup by ID | Indexes, SQL count, ORM N+1, payload size |
+| View order history | Read paginated list | Filter by customer, sort by time | Pagination, composite indexes, row count |
+| Create order | Write order and multiple line items | Multi-statement transaction | Locks, constraints, WAL, commit, retries |
+| Update inventory | Hot read/write | Many requests mutating one SKU | Lock contention, versioning, isolation level |
+| Report sync | Read or aggregate large datasets | Background task | I/O and CPU competing with APIs |
 
-Các tham số cần khảo sát:
+Parameters to investigate:
 
-**Tỷ lệ đọc/ghi.** Nếu 90% là đọc và 10% là ghi, giải pháp tối ưu cho việc cập nhật liên tục chưa chắc phù hợp. Cần cân nhắc yêu cầu nhất quán của đọc sau ghi và khả năng cache.
+**Read/write ratio.** At 90% reads and 10% writes, a design optimized for constant updates may be suboptimal. Account for read-after-write consistency and cacheability.
 
-**Kích thước dữ liệu.** Một yêu cầu trả 1 KB và một yêu cầu tải 5 MB có thể cùng được tính là một RPS, nhưng chi phí băng thông và bộ nhớ khác xa.
+**Payload size.** A 1 KB response and a 5 MB download each count as one RPS, yet bandwidth and memory costs differ vastly.
 
-**Phân phối truy cập.** Đọc một số mã hàng cực kỳ phổ biến sẽ tạo **hot keys/hot rows**; dữ liệu phân bố đều cho kết quả thử nghiệm khác. Nên xét cả dữ liệu mới, dữ liệu cũ và truy vấn hiếm.
+**Access distribution.** Reading a few ultra-popular SKUs creates **hot keys/hot rows**; uniform distributions yield misleading test results. Consider fresh data, historical data, and rare queries.
 
-**Số bước xử lý.** Một API có thể tạo 1 câu SQL, 10 câu SQL hoặc một transaction gồm hàng chục cập nhật. Cần ước lượng mức khuếch đại từ API RPS sang DB ops/s và các lần ghi đĩa.
+**Processing amplification.** One API call may issue 1 SQL statement, 10 SQL statements, or a transaction with dozens of updates. Estimate amplification from API RPS to DB ops/s and disk writes.
 
-**Mức tải theo thời gian.** Ghi rõ tải bình thường, tải giờ cao điểm, đột biến ngắn và thời lượng chịu tải liên tục; một mức burst 10 giây khác với duy trì liên tục 30 phút.
+**Load over time.** Distinguish normal load, peak hours, short bursts, and sustained load duration; a 10-second burst differs from sustaining peak for 30 minutes.
 
-**Dữ liệu tích lũy.** Tập dữ liệu sản xuất có thể tăng từ 100 nghìn lên 50 triệu bản ghi. Kiểm thử với bảng có 100 hàng không thể thay thế kiểm thử ở quy mô dự kiến.
+**Accumulated data.** Production datasets may grow from 100 thousand to 50 million records. Testing on a 100-row table cannot replace testing at target scale.
 
-### Thông lượng được đo ở đâu?
+### Where Is Throughput Measured?
 
-Nên phân biệt:
+Distinguish:
 
-- **Offered load**: số yêu cầu được client gửi đến mỗi giây.
-- **Completed throughput**: số yêu cầu thực sự hoàn tất mỗi giây.
-- **Successful throughput**: số yêu cầu hoàn tất thành công và đáp ứng định nghĩa thành công mỗi giây.
+- **Offered load**: requests sent by clients per second.
+- **Completed throughput**: requests actually finished per second.
+- **Successful throughput**: requests finished successfully under the success criteria per second.
 
-Ví dụ bộ phát tải gửi 1.500 yêu cầu/giây nhưng hệ thống chỉ hoàn tất 1.000 yêu cầu/giây, còn lại đang chờ hoặc timeout. Không được báo cáo “hệ thống đạt 1.500 RPS” chỉ vì client đã gửi với tốc độ đó. Khi lượng yêu cầu đến lớn hơn năng lực phục vụ bền vững, hàng đợi sẽ tăng và latency đuôi thường xấu đi.
+For example, a load generator sends 1,500 requests/s, while the system completes only 1,000 requests/s as the rest queue or time out. Never report "the system achieved 1,500 RPS" just because clients offered that rate. Once arrival rate exceeds sustainable capacity, queues grow and tail latency degrades rapidly.
 
-## 5. Một bộ yêu cầu mẫu đủ để kiểm chứng
+## 5. A Verifiable Sample Requirement Set
 
-Giả sử nhóm phát triển một API đơn hàng Java dùng cơ sở dữ liệu quan hệ. Các con số sau **chỉ là ví dụ về cách viết yêu cầu**, không phải chuẩn áp dụng cho mọi hệ thống.
+Suppose a team builds a Java order API backed by a relational database. The numbers below **only illustrate how to write requirements**, not universal standards.
 
-| Hạng mục | Đọc chi tiết đơn hàng | Tạo đơn hàng |
+| Item | Read order details | Create order |
 | --- | --- | --- |
-| Đơn vị đo | Một yêu cầu `GET /orders/{id}` hợp lệ | Một yêu cầu `POST /orders` với 1–5 dòng hàng |
-| Tải bình thường | 400 yêu cầu/giây | 80 yêu cầu/giây |
-| Tải đỉnh cần chịu | 1.200 yêu cầu/giây | 250 yêu cầu/giây |
-| Thời gian tải đỉnh | Duy trì **30 phút**, đo sau giai đoạn khởi động tải | Duy trì **30 phút**, đo sau giai đoạn khởi động tải |
-| SLO p95 tại API | ≤ 120 ms | ≤ 300 ms |
-| SLO p99 tại API | ≤ 350 ms | ≤ 800 ms |
-| Tỷ lệ lỗi hệ thống | ≤ 0,1% trong cửa sổ kiểm thử | ≤ 0,1% trong cửa sổ kiểm thử |
-| Mốc hoàn thành | Hoàn thành phản hồi từ API | Giao dịch tạo đơn đã commit và API hoàn thành phản hồi |
-| Điều kiện dữ liệu | Khoảng 5 triệu đơn, đọc cả dữ liệu phổ biến và ít gặp | Ràng buộc khóa ngoại, tồn kho, số lượng dòng hàng thực tế |
+| Unit of measure | One valid `GET /orders/{id}` request | One `POST /orders` request with 1–5 line items |
+| Normal load | 400 requests/s | 80 requests/s |
+| Target peak load | 1,200 requests/s | 250 requests/s |
+| Peak duration | Sustained **30 minutes**, measured after warm-up | Sustained **30 minutes**, measured after warm-up |
+| API p95 SLO | ≤ 120 ms | ≤ 300 ms |
+| API p99 SLO | ≤ 350 ms | ≤ 800 ms |
+| System error rate | ≤ 0.1% during test window | ≤ 0.1% during test window |
+| Completion boundary | API response completed | Order creation transaction committed and API response completed |
+| Data conditions | ~5 million orders, reading both hot and cold data | Foreign keys, inventory, realistic line-item counts |
 
-Các giả định chung: tải đỉnh **đọc và ghi diễn ra đồng thời**; một cửa sổ kiểm thử kéo dài 30 phút; dữ liệu đã có phân phối gần sản xuất; xác định rõ phiên bản ứng dụng, tài nguyên triển khai, cấu hình database, network và connection pool. Mức lỗi 0,1% cần được hiểu là lỗi hệ thống (ví dụ 5xx, timeout); lỗi validation do input sai được thống kê riêng, không dùng để che lỗi hệ thống.
+Shared assumptions: peak **reads and writes run concurrently**; test window lasts 30 minutes; data distribution reflects production; application version, hardware resources, database configuration, network, and connection pool are explicitly documented. The 0.1% error budget covers system errors (e.g., 5xx, timeouts); client validation errors from bad input are tracked separately so they neither mask nor skew system failures.
 
-Để trở thành tiêu chí chấp nhận, cần bổ sung:
+To make this an acceptance criterion, also specify:
 
-1. **Nguồn đo:** latency tại server hay client; collection từ API, tracing hay load generator.
-2. **Cách lấy mẫu:** có đo đầy đủ mọi yêu cầu hay lấy mẫu; loại trừ warm-up; tính phân vị theo phương pháp nào.
-3. **Phạm vi thành công:** request nhận phản hồi thành công nhưng thay đổi chưa commit có được tính hay không.
-4. **Yêu cầu dữ liệu đúng:** không tạo trùng đơn, không mất cập nhật tồn kho, không có giao dịch thành công nhưng thiếu bản ghi.
-5. **Điều kiện kết thúc:** thời gian tải liên tục, hàng đợi/connection pool có ổn định hay không, có tồn đọng sau khi ngừng phát tải không.
+1. **Measurement source:** server or client latency; collected from API, tracing, or load generator.
+2. **Sampling method:** all requests vs. sampled; warm-up excluded; percentile algorithm used.
+3. **Success scope:** whether requests receiving a success response before changes commit are counted.
+4. **Data correctness rules:** no duplicate orders, no lost inventory updates, no committed transactions missing child rows.
+5. **Exit conditions:** sustained load duration, stable queues/connection pools, no growing backlog after load stops.
 
-Có thể phát biểu cô đọng một tiêu chí như sau:
+A concise criterion can be stated as:
 
-> Trong môi trường kiểm thử cấu hình X, với 5 triệu đơn hàng và tải đồng thời 1.200 lần đọc cùng 250 lần tạo đơn mỗi giây trong 30 phút sau warm-up, API đọc phải đạt p99 ≤ 350 ms, API tạo đơn p99 ≤ 800 ms; tỷ lệ lỗi hệ thống của mỗi nhóm ≤ 0,1%, không làm mất hoặc tạo trùng dữ liệu nghiệp vụ.
+> In test environment config X with 5 million orders and concurrent load of 1,200 reads/s plus 250 order creations/s for 30 minutes post-warm-up, the read API must achieve p99 ≤ 350 ms and order creation p99 ≤ 800 ms; system error rate for each group must be ≤ 0.1%, with zero lost or duplicated business records.
 
-Đây mới là **mục tiêu được đề xuất**. Chỉ sau đo kiểm phù hợp mới biết giải pháp có đạt hay không.
+This is still only a **proposed target**. Only proper measurement proves whether a solution meets it.
 
-## 6. Ước lượng tải và mức đồng thời
+## 6. Estimating Load and Concurrency
 
-Khi ước tính quy mô, có thể chuyển từ yêu cầu ở API sang chi phí phía dưới.
+When sizing capacity, translate API requirements into downstream costs.
 
-### Từ RPS sang số thao tác database
+### From RPS to Database Operations
 
-Với tải đỉnh ở ví dụ:
+At peak load in the example:
 
-- `1.200` yêu cầu đọc/giây, giả sử trung bình mỗi lần thực hiện `1` truy vấn SQL.
-- `250` yêu cầu tạo đơn/giây, giả sử trung bình mỗi lần thực hiện `4` lệnh SQL.
-- Tổng ước tính **`1.200 + 250 × 4 = 2.200` câu lệnh SQL/giây**.
+- `1,200` read requests/s, assuming on average `1` SQL query each.
+- `250` order-creation requests/s, assuming on average `4` SQL statements each.
+- Estimated total: **`1,200 + 250 × 4 = 2,200` SQL statements/s**.
 
-Đây là phép **ước tính chi phí logic**, không phải đo thông lượng tối đa của database. Truy vấn có chi phí khác nhau; một `JOIN` phức tạp không tương đương một `SELECT` theo khóa chính. Ngoài ra còn có commit, các truy vấn ORM phát sinh, truy cập cache, lock, checkpoint, replica và background job.
+This is a **logical cost estimate**, not a measurement of maximum database throughput. Statements have vastly different costs; a complex `JOIN` is not equivalent to a primary-key `SELECT`. Commits, ORM-generated queries, cache accesses, locks, checkpoints, replicas, and background jobs also add load.
 
-Nếu kết quả đo đạt 2.200 lệnh/giây nhưng CPU/đĩa đã gần bão hòa, hệ thống không còn nhiều khả năng xử lý burst, failover hay tải nền. Mức dự phòng phải được quyết định bằng thử nghiệm ở đúng môi trường và rủi ro, không thể suy ra chắc chắn từ một tỷ lệ cố định.
+If testing reaches 2,200 statements/s with CPU or disk near saturation, the system lacks headroom for bursts, failovers, or background load. Required headroom must be determined via testing under the target environment and risk profile, rather than assumed from a fixed ratio.
 
-### Từ lưu lượng phản hồi sang băng thông
+### From Response Volume to Bandwidth
 
-Nếu trung bình phản hồi đọc có payload 4 KiB, thì riêng payload chiều trả về của 1.200 yêu cầu đọc/giây tạo ra khoảng:
+If an average read response carries a 4 KiB payload, outbound payload alone for 1,200 read requests/s generates about:
 
-`1.200 × 4 KiB = 4.800 KiB/s ≈ 4,69 MiB/s.`
+`1,200 × 4 KiB = 4,800 KiB/s ≈ 4.69 MiB/s.`
 
-Con số **chưa tính** header, giao thức, nén, dữ liệu yêu cầu gửi lên, truy vấn nội bộ, bản sao và các kết nối khác. Nếu payload tăng gấp 10, áp lực mạng và memory buffer cũng thay đổi dù RPS giữ nguyên.
+This figure **excludes** headers, protocol framing, compression, inbound request payloads, internal DB traffic, replication, and other connections. If payload size grows 10x, network pressure and memory buffers shift dramatically even at unchanged RPS.
 
-### Định luật Little: thông lượng, thời gian và lượng công việc đang xử lý
+### Little's Law: Throughput, Time, and Work in Progress
 
-Với hệ thống ổn định, định luật Little diễn đạt:
+For a stable system, Little's Law states:
 
 `L = λ × W`
 
-Trong đó:
+Where:
 
-- `L`: số công việc trung bình đang nằm trong hệ thống.
-- `λ`: tốc độ hoàn thành trung bình (công việc/giây), bằng tốc độ đến trung bình khi hệ thống ổn định.
-- `W`: thời gian trung bình một công việc ở trong hệ thống (giây).
+- `L`: average number of work items inside the system.
+- `λ`: average completion rate (items/second), equal to average arrival rate in steady state.
+- `W`: average time one item spends in the system (seconds).
 
-Ví dụ, nếu một API đạt **750 yêu cầu/giây** với **thời gian trung bình 0,12 giây**, thì số yêu cầu trung bình đang trong phạm vi đo xấp xỉ:
+For instance, if an API completes **750 requests/second** with an **average duration of 0.12 seconds**, average concurrent requests in flight are roughly:
 
-`750 × 0,12 = 90 yêu cầu đồng thời.`
+`750 × 0.12 = 90 concurrent requests.`
 
-**Không suy ra connection pool phải có đúng 90 kết nối.** Một request có thể chờ CPU, mạng hoặc xử lý nghiệp vụ ngoài database, và chỉ giữ kết nối trong một phần vòng đời request. Cần đo riêng thời gian chiếm kết nối, tải DB và thời gian chờ pool để chọn kích thước pool. Mở pool quá lớn có thể làm tăng tranh chấp và khiến database chậm hơn.
+**Do not conclude the connection pool must have exactly 90 connections.** A request may spend time on CPU, network, or business logic outside the DB, holding a DB connection for only a fraction of its lifetime. Measure connection hold time, DB load, and pool wait time separately to size the pool. Making a pool too large can increase contention and slow the database down.
 
-Định luật Little dùng **giá trị trung bình dưới điều kiện ổn định**; không thay thời gian trung bình bằng p99 để tính số request đồng thời. Khi hệ thống đang tích hàng đợi ngày càng dài, điều kiện ổn định không còn phù hợp.
+Little's Law uses **averages under steady state**; never plug p99 into `W` to estimate concurrent requests. When queues are growing unboundedly, steady state no longer holds.
 
-## 7. Dùng ngân sách độ trễ để phân tích nút thắt
+## 7. Using a Latency Budget to Diagnose Bottlenecks
 
-Nếu API đọc có yêu cầu p99 ≤ 350 ms, việc chia ngân sách có thể hỗ trợ thiết kế:
+If a read API targets p99 ≤ 350 ms, breaking down a budget helps guide design:
 
-| Công đoạn | Ngân sách dự kiến để phân tích |
+| Stage | Target budget for analysis |
 | --- | ---: |
-| Chờ connection pool | 30 ms |
-| Database thực thi, trả dữ liệu | 180 ms |
-| Logic ứng dụng và ánh xạ kết quả | 70 ms |
-| Serialize và tạo phản hồi | 30 ms |
-| Dự phòng cho dao động/phần khác | 40 ms |
-| **Tổng ngân sách minh họa** | **350 ms** |
+| Wait for connection pool | 30 ms |
+| Database execution and row retrieval | 180 ms |
+| Application logic and result mapping | 70 ms |
+| Serialization and response writing | 30 ms |
+| Buffer for jitter/other overhead | 40 ms |
+| **Total illustrative budget** | **350 ms** |
 
-Các mức trên là **mục tiêu phân bổ để phân tích**, không phải số đo và không phải bảo đảm thống kê. **Không được cộng các giá trị p99 của từng công đoạn rồi mặc định kết quả là p99 toàn bộ request**; các phân vị trên các phân phối khác nhau không cộng tuyến tính như thời gian của một request cụ thể. Muốn xác nhận SLO cần đo **toàn bộ yêu cầu** trong cùng phép thử.
+These allocations are **analysis targets**, not measured numbers or statistical guarantees. **Never add stage p99 values together and assume the sum equals end-to-end request p99**; percentiles across distinct distributions do not add linearly like single-request durations. Confirming an SLO requires measuring **end-to-end requests** in the same test.
 
-Dùng tracing/metrics để trả lời:
+Use tracing/metrics to answer:
 
-- Chờ lấy kết nối lâu vì pool quá nhỏ hay vì transaction giữ kết nối quá lâu?
-- SQL mất thời gian vì thiếu index, quét nhiều hàng, khóa hay I/O?
-- JPA/Hibernate có tạo nhiều truy vấn N+1 cho một API không?
-- Việc serialize JSON có xử lý một object graph rất lớn không?
-- Có nhiều transaction cùng chạm vào một bản ghi “nóng” không?
-- Thời gian `COMMIT` có tăng khi hệ lưu trữ phải bảo đảm durability hay replication đồng bộ không?
+- Are pool waits long because the pool is too small or because transactions hold connections too long?
+- Is SQL slow due to missing indexes, wide scans, locks, or I/O?
+- Is JPA/Hibernate issuing N+1 queries for one API call?
+- Is JSON serialization walking a massive object graph?
+- Are multiple transactions contending on one "hot" record?
+- Does `COMMIT` latency spike when storage enforces durability or synchronous replication?
 
-Điểm cần tối ưu là **đường thực thi thực tế**, không nhất thiết là dòng Java dễ nhìn nhất.
+Optimize the **actual critical execution path**, not just the neatest-looking Java lines.
 
-## 8. Các ràng buộc persistence ảnh hưởng đến độ trễ
+## 8. Persistence Constraints Affecting Latency
 
-### Truy vấn và chỉ mục
+### Queries and Indexes
 
-Bảng lớn nhưng thiếu index phù hợp khiến truy vấn lọc và sắp xếp phải đọc nhiều dữ liệu. Chỉ mục trên đúng các trường thường dùng có thể giảm thời gian truy vấn, nhưng cũng làm tăng chi phí `INSERT`, `UPDATE` và dung lượng lưu trữ. Cần quan sát execution plan và số hàng đọc thực tế trước khi thêm index.
+Large tables lacking appropriate indexes force filter and sort operations to read excessive data. Indexing heavily queried columns reduces query time yet increases `INSERT`, `UPDATE`, and storage costs. Inspect execution plans and actual rows read before adding indexes.
 
-### Giao dịch, cô lập và kiểm soát đồng thời
+### Transactions, Isolation, and Concurrency Control
 
-Giao dịch dài có thể giữ lock và kết nối lâu, khiến thời gian chờ của các yêu cầu khác tăng. Mức cô lập cao hơn có thể thay đổi khả năng đồng thời hoặc cách hệ quản trị xử lý xung đột. Không nên giảm mức cô lập chỉ để đạt chỉ tiêu latency nếu đánh đổi bằng lost update hoặc sai lệch nghiệp vụ.
+Long transactions hold locks and connections, increasing wait times for concurrent requests. Stricter isolation levels can change concurrency behavior or conflict handling. Never weaken isolation merely to hit a latency target at the expense of lost updates or business corruption.
 
-### Durability, đồng bộ và replication
+### Durability, Syncing, and Replication
 
-Các cơ chế như write-ahead logging, flush, checkpoint và xác nhận từ bản sao có thể ảnh hưởng độ trễ ghi. Mức bảo đảm lưu bền cần được chỉ định **trước** khi so sánh kết quả benchmark; một cấu hình trả lời sớm nhưng có thể mất các giao dịch gần nhất không tương đương cấu hình yêu cầu durability mạnh hơn.
+Write-ahead logging, flushes, checkpoints, and replica acknowledgments affect write latency. Specify durability guarantees **before** comparing benchmark numbers; a setup acknowledging early at risk of losing recent commits is not equivalent to one enforcing stricter durability.
 
-### Connection pool và giới hạn tài nguyên
+### Connection Pools and Resource Limits
 
-Tăng kích thước pool không đồng nghĩa tăng thông lượng vô hạn. Database có giới hạn CPU, I/O, bộ nhớ và số tác vụ thực thi hiệu quả; quá nhiều kết nối đồng thời đôi khi làm tăng context switching, contention và độ trễ đuôi. Theo dõi số kết nối đang dùng, chờ lấy kết nối và timeout.
+Increasing pool size does not scale throughput indefinitely. Databases have finite CPU, I/O, memory, and effective concurrency; too many active connections can increase context switching, contention, and tail latency. Monitor active connections, wait times, and pool timeouts.
 
-### Cache và tính nhất quán
+### Caching and Consistency
 
-Cache có thể giảm độ trễ đọc, nhưng dữ liệu có thể cũ. Một SLO đọc “tài khoản cập nhật ngay sau chuyển tiền” phải đi kèm yêu cầu tính nhất quán. Số liệu lấy từ cache nóng và số liệu khi cache miss/cold start nên được đo riêng và theo đúng tỷ lệ sản xuất.
+Caching lowers read latency at the risk of stale data. A read SLO such as "account balance updated immediately after transfer" includes a consistency requirement. Measure cache-hit performance separately from cache-miss/cold-start performance at realistic production ratios.
 
-### Backup, migration và tải nền
+### Backups, Migrations, and Background Load
 
-Backup, tạo index, migration và batch job có thể gây I/O hoặc khóa làm ảnh hưởng yêu cầu trực tuyến. Một hệ thống chỉ đạt SLO khi không có công việc nền chưa chắc đáp ứng vận hành thực tế. Cần kiểm thử các tình huống hợp lý tương ứng với lịch vận hành.
+Backups, index builds, migrations, and batch jobs create I/O or locks affecting online requests. A system meeting SLOs only when idle in the background may miss targets in production. Test realistic scenarios matching operational schedules.
 
-## 9. Đo độ trễ của mã Java theo đúng ranh giới
+## 9. Measuring Java Latency at the Right Boundaries
 
-Java có thể dùng `System.nanoTime()` để đo khoảng thời gian đã trôi qua (elapsed time). Không dùng `System.currentTimeMillis()` để đo khoảng thời gian ngắn vì nó biểu diễn thời gian đồng hồ và có thể bị điều chỉnh.
+Java can use `System.nanoTime()` to measure elapsed durations. Avoid `System.currentTimeMillis()` for short intervals because it tracks wall-clock time and can jump due to clock adjustments.
 
-Ví dụ đo một thao tác đọc bằng JDBC, bao gồm thời gian lấy kết nối, chuẩn bị lệnh, chạy SQL, lấy hàng kết quả và đóng tài nguyên:
+Example measuring a JDBC read including connection acquisition, statement preparation, SQL execution, result reading, and resource closing:
 
 ~~~java
 import java.sql.Connection;
@@ -314,123 +314,123 @@ final class AccountReader {
 }
 ~~~
 
-`LatencyMetrics` là **giao diện minh họa**, cần được nối với hệ metrics thực tế (ví dụ histogram trong Micrometer/Prometheus hoặc công cụ tương ứng). `finally` ghi độ trễ cả khi JDBC phát sinh lỗi; hệ đo thực tế cũng phải gắn trạng thái thành công/thất bại và phân loại lỗi. Phần triển khai metrics phải tránh làm thay đổi hành vi exception nghiệp vụ hoặc tạo overhead đáng kể.
+`LatencyMetrics` is an **illustrative interface** to be backed by a real metrics system (such as Micrometer/Prometheus histograms or equivalent). The `finally` block records duration even when JDBC throws; production instrumentation should also tag success/failure and error classes. Metrics collection must avoid altering exception semantics or adding significant overhead.
 
-Đoạn mã trên đo **thời gian persistence phía Java**, chưa đo cả HTTP request hoặc thời gian mạng đến client. Muốn chẩn đoán chi tiết, cần bổ sung timer cho **chờ connection pool**, **thực thi SQL**, **thời gian commit** và **toàn bộ API** tại những ranh giới cụ thể. Cần dùng đơn vị và tên metric nhất quán, đồng thời tránh gắn nhãn có số ID cá nhân hoặc giá trị biến thiên rất lớn khiến số chuỗi metrics bùng nổ.
+This snippet measures **Java-side persistence time**, not full HTTP request time or client network latency. For deeper diagnosis, add separate timers for **connection pool wait**, **SQL execution**, **commit duration**, and **full API time** at explicit boundaries. Use consistent units and metric names, and avoid high-cardinality tags like individual IDs that explode metric series.
 
-### Phân tách đo khi dùng ORM
+### Separating Measurements Under an ORM
 
-Khi ứng dụng dùng JPA/Hibernate, gọi `repository.findById()` không nhất thiết chỉ thực thi một truy vấn: tùy mapping và chiến lược fetch có thể phát sinh thêm SQL. Tương tự, `entityManager.persist()` có thể chưa ghi SQL cho đến lúc `flush()`. Vì vậy, phải đối chiếu latency của service với số lượng SQL thực thi và mốc transaction commit thực tế. Đừng coi “hàm repository trả về nhanh” là bằng chứng rằng dữ liệu đã lưu bền vững.
+With JPA/Hibernate, calling `repository.findById()` does not necessarily run a single query: mappings and fetch strategies can trigger additional SQL. Likewise, `entityManager.persist()` may defer SQL until `flush()`. Correlate service latency with actual SQL statement counts and transaction commit points. Never treat "the repository method returned quickly" as proof data was durably persisted.
 
-## 10. Quy trình kiểm thử tải có thể tái lập
+## 10. A Reproducible Load-Testing Process
 
-Một quy trình kiểm thử hữu ích:
+A practical testing process:
 
-1. **Chốt mục tiêu và phạm vi.** Ghi rõ API/thao tác, p95/p99, RPS/TPS, tỷ lệ lỗi, thời lượng, dữ liệu và điều kiện kết thúc.
-2. **Chuẩn bị môi trường đại diện.** Ghi lại cấu hình ứng dụng, Java runtime, database, index, pool, mạng, tài nguyên máy, cơ chế durability và số lượng replica.
-3. **Tạo dữ liệu đúng quy mô và phân phối.** Không chỉ dùng dữ liệu giả quá nhỏ hoặc toàn truy vấn theo khóa mới; cần mô phỏng hot key, dữ liệu cũ và các tỷ lệ đọc/ghi thực tế.
-4. **Khởi động tải (warm-up).** Cho JIT, connection pool và cache đi qua giai đoạn khởi động; ghi riêng số liệu cold start nếu đó là yêu cầu nghiệp vụ.
-5. **Chạy tải bình thường, tăng dần và đỉnh.** Ví dụ kiểm tra 400/80 RPS, rồi tăng đến 1.200/250 RPS và giữ 30 phút. Bảo đảm bộ phát tải đủ công suất, không trở thành nút thắt.
-6. **Thu cùng lúc latency, throughput, errors và tài nguyên.** Đo p50/p95/p99, RPS thành công, timeout, DB CPU, IOPS, queue depth, pool wait, số SQL/request, lock wait, GC và transaction duration.
-7. **Kiểm tra tính đúng đắn.** So sánh số đơn hàng, số lần xử lý request ID, số dư hoặc tồn kho để phát hiện ghi trùng, lost update, transaction lỗi hoặc trạng thái không nhất quán.
-8. **Lặp lại trong cùng điều kiện và so sánh.** Ghi cấu hình, dữ liệu, kết quả và biến động giữa các lần. Sau đó kiểm tra các kịch bản vận hành quan trọng như cache miss, sự cố replica, backup, chuyển đổi schema hoặc giới hạn băng thông.
+1. **Lock targets and scope.** Document APIs/operations, p95/p99, RPS/TPS, error rates, duration, dataset, and exit criteria.
+2. **Prepare a representative environment.** Record app config, Java runtime, database, indexes, pool, network, hardware resources, durability settings, and replica count.
+3. **Seed realistic scale and skew.** Avoid tiny datasets or lookups hitting only newly inserted keys; simulate hot keys, aged data, and realistic read/write mixes.
+4. **Warm up.** Let JIT, connection pools, and caches warm up; measure cold starts separately if required.
+5. **Run baseline, ramp-up, and peak loads.** For instance, test 400/80 RPS, ramp to 1,200/250 RPS, and sustain for 30 minutes. Ensure load generators have ample capacity so they do not become the bottleneck.
+6. **Collect latency, throughput, errors, and resource metrics together.** Track p50/p95/p99, successful RPS, timeouts, DB CPU, IOPS, queue depth, pool waits, SQL/request, lock waits, GC, and transaction duration.
+7. **Verify correctness.** Reconcile order counts, request IDs, balances, or inventory to catch duplicates, lost updates, failed transactions, or inconsistent states.
+8. **Repeat under identical conditions and compare.** Record configuration, data, results, and run-to-run variance. Then test key operational scenarios such as cache misses, replica failures, backups, schema migrations, or network throttling.
 
-### Chú ý cách phát tải và đo latency
+### Load Generation and Latency Pitfalls
 
-**Closed-loop load test:** client thường gửi yêu cầu mới sau khi yêu cầu trước kết thúc. Khi hệ thống chậm, tốc độ gửi có thể tự giảm; phép thử dễ đánh giá thấp áp lực khi lưu lượng thực đến độc lập với tốc độ phản hồi.
+**Closed-loop load test:** clients send a new request only after the previous finishes. When the system slows down, arrival rate drops automatically, understating pressure when real traffic arrives independently of response speed.
 
-**Open-loop/constant-arrival-rate test:** client cố gắng gửi theo tốc độ đến đã định, ngay cả khi các request trước còn chờ. Cách này phù hợp hơn khi cần chứng minh khả năng chịu một mức offered load xác định, nhưng phải thiết kế generator đủ tài nguyên và giới hạn tải an toàn cho môi trường thử nghiệm.
+**Open-loop / constant-arrival-rate test:** clients attempt to maintain a target arrival rate even while earlier requests are still pending. This better tests sustained offered load, provided the generator has sufficient capacity and safe load caps for the test environment.
 
-Tránh **coordinated omission**: nếu hệ đo chỉ ghi các lần gọi đã được bộ phát tải hoàn tất và vô tình bỏ qua khoảng chờ đáng ra phải có các yêu cầu tiếp theo, số liệu tail latency có thể tốt hơn tình huống người dùng thực gặp. Chọn công cụ và cấu hình có khả năng đo hoặc hiệu chỉnh hiện tượng này khi cần.
+Watch out for **coordinated omission**: if measurement tools only record latencies of completed calls and skip delays while generators stalled waiting for prior responses, reported tail latency looks artificially better than real user experience. Choose tools and configurations that measure or correct for this when needed.
 
-Không chỉ đo tốc độ “đã gửi”; phải đo **đã hoàn tất**, **thành công**, **timeout** và **số request còn tồn đọng**. Một bài kiểm thử đạt mốc RPS nhưng tồn hàng đợi lớn sau khi dừng tải thì chưa chứng minh khả năng phục vụ bền vững.
+Never track only "sent rate"; track **completed**, **successful**, **timed out**, and **in-flight/backlogged** counts. A test hitting target RPS while leaving a massive backlog at shutdown has not demonstrated sustainable capacity.
 
-## 11. Timeout, retry và khả năng duy trì SLO
+## 11. Timeouts, Retries, and Protecting SLOs
 
-Khi hệ thống quá tải, timeout và retry có thể khiến vấn đề nghiêm trọng hơn:
+Under overload, poorly configured timeouts and retries can amplify failures:
 
 ~~~mermaid
 flowchart TD
-    A["Tải tăng"] --> B["DB hoặc pool xuất hiện hàng đợi"]
-    B --> C["Latency và timeout tăng"]
-    C --> D["Client thử lại"]
-    D --> E["Lưu lượng thực tế tăng thêm"]
+    A["Load increases"] --> B["Queues form in DB or pool"]
+    B --> C["Latency and timeouts rise"]
+    C --> D["Clients retry"]
+    D --> E["Effective traffic grows further"]
     E --> B
 ~~~
 
-Để tránh vòng lặp:
+To break this loop:
 
-- **Timeout:** chọn giới hạn thời gian có chủ đích cho HTTP, pool, statement và transaction theo ngân sách end-to-end; tránh một bước đợi lâu hơn toàn bộ hạn phản hồi.
-- **Retry:** chỉ thử lại lỗi có tính chất tạm thời và khi thao tác an toàn để thử lại; dùng giới hạn số lần, exponential backoff và jitter. Với yêu cầu ghi, thiết kế idempotency trước khi cho phép retry tự động.
-- **Giới hạn tải:** cân nhắc backpressure, giới hạn đồng thời hoặc từ chối có kiểm soát khi vượt năng lực; công bố rõ tỷ lệ lỗi và phạm vi SLO.
-- **Bảo toàn dữ liệu:** không bỏ bớt kiểm tra ràng buộc, xác nhận giao dịch hay yêu cầu độ bền chỉ để đạt con số latency.
-- **Sự cố kéo dài:** xác định mức phục vụ suy giảm chấp nhận được và chính sách phục hồi; SLO vận hành có thể khác chỉ tiêu benchmark bình thường.
+- **Timeouts:** choose intentional deadlines across HTTP, pool, statement, and transaction layers aligned with the end-to-end budget; avoid letting one inner step wait longer than the entire request budget.
+- **Retries:** retry only transient errors and operations safe to retry; enforce retry caps, exponential backoff, and jitter. For writes, design idempotency before enabling automatic retries.
+- **Load shedding:** consider backpressure, concurrency limits, or controlled rejection when over capacity; clearly document error rates and SLO boundaries.
+- **Data integrity:** never strip constraint checks, transaction confirmations, or durability guarantees just to hit a latency target.
+- **Prolonged incidents:** define acceptable degraded modes and recovery rules; operational incident SLOs may differ from steady-state benchmark targets.
 
-Một yêu cầu “p99 dưới 350 ms” không có nghĩa chỉ cần đặt timeout 350 ms: khi đó mọi request quá chậm có thể thành lỗi và p99 của nhóm thành công sẽ trông đẹp. **Latency, timeout và error rate phải được đánh giá cùng nhau.**
+A target like "p99 under 350 ms" does not mean simply setting a 350 ms timeout: doing so would fail every slow request and make the surviving p99 look artificially clean. **Evaluate latency, timeouts, and error rates together.**
 
-## 12. Mẫu đặc tả yêu cầu có thể dùng cho dự án
+## 12. Sample Requirement Specification Template
 
-Trước khi nhóm Java thiết kế persistence, có thể điền một bảng cho mỗi thao tác quan trọng:
+Before the Java team designs persistence, fill out a table for each critical operation:
 
-| Trường cần chốt | Câu hỏi phải trả lời |
+| Field to finalize | Questions to answer |
 | --- | --- |
-| Nghiệp vụ | Đang đọc chi tiết, tìm kiếm, tạo mới, cập nhật hay xử lý batch? |
-| Ranh giới đo | Client end-to-end, API server, một SQL hay cả transaction đến commit? |
-| Kiểu tải | Đọc/ghi, số bản ghi, kích thước payload, số SQL/transaction, hot key? |
-| Dữ liệu thử nghiệm | Số bản ghi, tuổi dữ liệu, index, phân phối, tăng trưởng dự kiến? |
-| Thông lượng | RPS/TPS/ops/s mục tiêu ở tải bình thường và đỉnh? |
-| Độ trễ | p50/p95/p99 hoặc ngưỡng khác, tại mức tải và cửa sổ nào? |
-| Sẵn sàng và lỗi | Timeout và tỷ lệ lỗi chấp nhận; xử lý retry, yêu cầu trùng ra sao? |
-| Đúng đắn | Mức cô lập, read-after-write, durability, transaction và dữ liệu bất biến? |
-| Môi trường | Tài nguyên, vùng mạng, loại database, pool, replica, cache, backup? |
-| Cách xác minh | Công cụ phát tải, metrics, histogram, kiểm tra dữ liệu, số lần lặp? |
+| Business operation | Detail lookup, search, creation, update, or batch processing? |
+| Measurement boundary | Client end-to-end, API server, single SQL, or full transaction to commit? |
+| Load profile | Read/write mix, row count, payload size, SQL/transaction, hot keys? |
+| Test dataset | Row count, data age, indexes, skew, projected growth? |
+| Throughput | Target RPS/TPS/ops/s at normal and peak load? |
+| Latency | p50/p95/p99 or other thresholds, at which load and time window? |
+| Availability and errors | Acceptable timeouts and error rate; retry and duplicate handling? |
+| Correctness | Isolation level, read-after-write, durability, transactions, and invariants? |
+| Environment | Hardware, network zones, database type, pool, replicas, cache, backups? |
+| Verification method | Load generator, metrics, histograms, data checks, repeat runs? |
 
-Ví dụ một đặc tả ngắn cho thao tác tạo đơn:
+Short sample specification for order creation:
 
-> Với request tạo đơn hợp lệ gồm tối đa 5 dòng hàng, tại môi trường staging cấu hình giống môi trường mục tiêu và kho dữ liệu có 5 triệu đơn, hệ thống phải xử lý 250 yêu cầu tạo đơn/giây đồng thời với 1.200 yêu cầu đọc/giây trong 30 phút sau warm-up. Đo từ khi API nhận request đến khi transaction tạo đơn commit và phản hồi hoàn tất. Yêu cầu tạo đơn phải đạt p95 ≤ 300 ms, p99 ≤ 800 ms, tỷ lệ lỗi hệ thống ≤ 0,1%; mỗi request ID tạo tối đa một đơn nghiệp vụ. Kết quả đo cần kèm thông lượng hoàn tất, timeout, số yêu cầu tồn đọng và chỉ số tài nguyên database.
+> For valid order-creation requests containing up to 5 line items, in a staging environment matching target hardware with 5 million existing orders, the system must sustain 250 order creations/s concurrently with 1,200 reads/s for 30 minutes after warm-up. Measured from API receipt until order transaction commit and response completion. Order creation must achieve p95 ≤ 300 ms, p99 ≤ 800 ms, and system error rate ≤ 0.1%; each request ID creates at most one business order. Reports must include completed throughput, timeouts, pending backlog, and database resource metrics.
 
-Các con số trong mẫu chỉ mang tính ví dụ; nhóm phải điều chỉnh theo dữ liệu sử dụng thực tế, yêu cầu nghiệp vụ, nguồn lực và đặc tính hạ tầng.
+Sample numbers are illustrative; adjust them to real usage patterns, business needs, budgets, and infrastructure limits.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Trung bình 40 ms nghĩa là người dùng nào cũng thấy nhanh.”** Không. Một nhóm nhỏ yêu cầu có thể mất hàng giây; cần phân vị và tỷ lệ timeout.
+**"40 ms average means every user sees fast responses."** False. A small fraction of requests may take seconds; inspect percentiles and timeouts.
 
-**“1.000 RPS tương đương 1.000 SQL/s.”** Không. Một request có thể không truy cập database hoặc gọi hàng chục câu SQL; một transaction có thể chứa nhiều thao tác.
+**"1,000 RPS equals 1,000 SQL/s."** False. A single request might skip the database or execute dozens of queries; one transaction can contain many operations.
 
-**“Tăng connection pool sẽ tăng throughput.”** Không chắc. Nếu DB đã quá tải, nhiều kết nối có thể làm contention và tail latency tăng.
+**"Increasing connection pool size always raises throughput."** Not necessarily. If the DB is saturated, more connections can heighten contention and worsen tail latency.
 
-**“Benchmark bằng bảng 100 dòng chứng minh đáp ứng bảng 100 triệu dòng.”** Không. Dung lượng, chỉ mục, phân phối khóa và caching ảnh hưởng lớn.
+**"Benchmarking a 100-row table proves readiness for 100 million rows."** False. Dataset size, indexes, key distribution, and caching change behavior significantly.
 
-**“Chỉ cần đủ throughput, độ trễ sẽ tự tốt.”** Sai. Khi gần bão hòa, throughput có thể giữ tương đối ổn trong khi hàng đợi và p99 tăng mạnh.
+**"Once throughput is met, latency takes care of itself."** False. Near saturation, throughput can plateau while queues and p99 climb steeply.
 
-**“Giảm yêu cầu durability giúp đạt SLO mà không có đánh đổi.”** Sai. Các mức bảo đảm về mất dữ liệu, replica và xác nhận commit phải phù hợp với nghiệp vụ.
+**"Weakening durability hits SLOs with no downside."** False. Acceptable data-loss exposure, replicas, and commit confirmations must align with business policy.
 
-**“Tính p99 toàn hệ thống bằng cách lấy trung bình p99 của từng máy.”** Sai. Cần kết hợp số liệu phân phối hoặc histogram theo phương pháp được công cụ hỗ trợ.
+**"System-wide p99 equals the average of each host's p99."** False. Combine distributions or histograms properly using supported metrics tooling.
 
-**“Request timeout là không thành công nên không cần đo latency.”** Sai. Timeout là tín hiệu quan trọng về trải nghiệm, năng lực và rủi ro retry.
+**"Timed-out requests failed so their latency doesn't matter."** False. Timeouts are vital signals of UX degradation, capacity limits, and retry storms.
 
-## 14. Bài tập thực hành và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-**Câu 1.** Hệ thống hoàn thành 6.000 yêu cầu trong 10 giây, trong đó 5.700 yêu cầu thành công, 300 yêu cầu lỗi. Offered load là 800 RPS. Hãy tính thông lượng hoàn tất, thông lượng thành công và giải thích vì sao không thể tuyên bố hệ thống đạt 800 RPS.
+**Question 1.** A system finishes 6,000 requests in 10 seconds: 5,700 succeed and 300 fail. Offered load is 800 RPS. Compute completed throughput, successful throughput, and explain why the team cannot claim 800 RPS capacity.
 
-**Đáp án:** Thông lượng hoàn tất là `6.000 / 10 = 600 RPS`, thành công là `5.700 / 10 = 570 RPS`. `800 RPS` là tải đưa vào, không phải tốc độ hoàn tất. Nếu tải duy trì và hàng đợi tăng, hệ thống không chứng minh được khả năng ổn định ở offered load này.
+**Answer:** Completed throughput is `6,000 / 10 = 600 RPS`; successful throughput is `5,700 / 10 = 570 RPS`. `800 RPS` is offered load, not completion rate. Under sustained load with growing queues, the system has not demonstrated stability at that offered load.
 
-**Câu 2.** Một API có p50 = 35 ms và p99 = 1.800 ms khi tải đỉnh, trung bình 65 ms. Chỉ số nào nói rằng một số yêu cầu chậm đáng kể?
+**Question 2.** An API shows p50 = 35 ms and p99 = 1,800 ms at peak, with a 65 ms average. Which metric reveals that some requests are severely slow?
 
-**Đáp án:** p99 = 1.800 ms cho thấy khoảng 1% mẫu nằm ở phần đuôi gần hoặc trên mức 1,8 giây tùy phương pháp tính phân vị; cần kiểm tra timeout và phân phối latency. Trung bình 65 ms không thể hiện đầy đủ trải nghiệm của nhóm chậm.
+**Answer:** p99 = 1,800 ms indicates roughly 1% of samples fall in the tail near or above 1.8 seconds depending on percentile method; inspect timeouts and latency distributions. The 65 ms mean hides the slow cohort's experience.
 
-**Câu 3.** Với 900 request/giây và thời gian trung bình end-to-end 0,2 giây trong trạng thái ổn định, số request đang trong hệ thống trung bình khoảng bao nhiêu?
+**Question 3.** At 900 requests/second with an average end-to-end time of 0.2 seconds in steady state, roughly how many requests are in flight simultaneously?
 
-**Đáp án:** Theo Little, `L = 900 × 0,2 = 180` request. Không đồng nghĩa cần 180 kết nối database, vì thời gian giữ kết nối thường chỉ là một phần thời gian request.
+**Answer:** By Little's Law, `L = 900 × 0.2 = 180` concurrent requests. This does not mean 180 DB connections are needed, since connection hold time is usually only a fraction of request lifetime.
 
-**Câu 4.** API ghi phản hồi “thành công” ngay khi thông điệp được đưa vào hàng đợi, còn lưu dữ liệu database diễn ra về sau. Độ trễ phản hồi API có đủ để xác nhận SLO lưu bền vững không?
+**Question 4.** An API returns "success" as soon as a message is enqueued, while database persistence occurs asynchronously later. Is API response latency sufficient to confirm the durable-persistence SLO?
 
-**Đáp án:** Không. Phải tách SLO **chấp nhận yêu cầu** với SLO **hoàn tất lưu bền vững**, đo cả trường hợp tác vụ lỗi hoặc bị retry và quy định client được bảo đảm điều gì.
+**Answer:** No. Separate the **request acceptance** SLO from the **durable persistence completion** SLO, measure failures and retries, and clearly define what clients are guaranteed.
 
-**Câu 5.** Một bài kiểm thử đạt p99 thấp khi chỉ đọc dữ liệu đã có trong cache. Vậy có thể áp dụng kết luận đó cho yêu cầu đọc sau khi cache bị xóa không?
+**Question 5.** A test achieves low p99 reading only cached entries. Does that conclusion apply to reads right after cache eviction?
 
-**Đáp án:** Không. Cache miss thay đổi số truy vấn và I/O; cần kiểm thử theo tỷ lệ cache hit/miss thực tế và kịch bản cold start nếu nằm trong yêu cầu.
+**Answer:** No. Cache misses alter query counts and I/O; test with realistic hit/miss ratios and cold-start scenarios if required.
 
-**Bài thực hành:** Hãy chọn một tính năng quản lý đơn hàng trong Java, gồm đọc chi tiết, tạo đơn và cập nhật tồn kho. Viết bản yêu cầu có đủ tải bình thường và đỉnh, p95/p99 từng thao tác, ranh giới đo đến commit, dữ liệu và thời lượng test, tỷ lệ lỗi, cơ chế retry và kiểm tra tính đúng đắn. Đề xuất các metrics lấy ở API, JDBC/ORM, connection pool và database. Sau khi có kết quả benchmark, xác định bước nào gây p99 cao và đề xuất một thay đổi cụ thể có cách đo lại.
+**Hands-on exercise:** Choose a Java order-management feature covering detail reads, order creation, and inventory updates. Write a requirement spec containing normal and peak loads, per-operation p95/p99, commit-inclusive measurement boundaries, test dataset and duration, error rates, retry policy, and correctness checks. Propose metrics across API, JDBC/ORM, connection pool, and database. After running a benchmark, identify which stage drives high p99 and propose one concrete change with a plan to re-measure.
 
-Trong thiết kế persistence, **độ trễ** mô tả thời gian phục vụ một công việc, còn **thông lượng** mô tả lượng công việc hoàn thành theo thời gian. Một yêu cầu có giá trị phải chỉ rõ **thao tác, ranh giới đo, phân vị, tốc độ tải, thời lượng, dữ liệu, điều kiện vận hành và mức đúng đắn cần bảo toàn**. Khi những yếu tố này được đo nhất quán, nhóm Java mới có thể lựa chọn kho dữ liệu, truy vấn, chỉ mục, giao dịch và tài nguyên dựa trên bằng chứng.
+In persistence design, **latency** measures how long one task takes, while **throughput** measures work completed over time. A valuable requirement specifies **operation, measurement boundary, percentiles, load rate, duration, dataset, operating conditions, and correctness guarantees**. When these are measured consistently, Java teams can select data stores, queries, indexes, transactions, and resources based on evidence.

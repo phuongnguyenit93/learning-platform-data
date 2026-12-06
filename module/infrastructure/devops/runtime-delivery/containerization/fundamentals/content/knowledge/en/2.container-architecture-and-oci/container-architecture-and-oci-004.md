@@ -1,84 +1,84 @@
-# Phân biệt công cụ build image với runtime chạy container
+# Distinguishing Image Build Tools from Container Runtimes
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Trong quy trình container hóa, **build image** và **chạy container** là hai công việc nối tiếp nhau nhưng có mục tiêu và công cụ khác nhau. Công cụ build nhận mã nguồn, Dockerfile hoặc một bộ đặc tả build để tạo ra image có thể phân phối. Runtime nhận image đã có, chuẩn bị filesystem và môi trường cô lập, rồi khởi chạy tiến trình ứng dụng.
+In the containerization workflow, **building an image** and **running a container** are two sequential tasks with different goals and tools. A build tool takes source code, a Dockerfile, or a build specification to produce a distributable image. A runtime takes an existing image, prepares the filesystem and isolated environment, and launches the application process.
 
-Sự khác biệt này rất quan trọng khi thiết kế pipeline CI/CD, chọn công cụ cho máy phát triển hoặc node Kubernetes, và xử lý lỗi. Một image build thành công chưa chắc chạy được trên mọi máy; một runtime có thể chạy image tương thích OCI nhưng không có nghĩa nó chịu trách nhiệm biên dịch mã nguồn hay tạo image.
+This distinction is vital when designing CI/CD pipelines, selecting tools for developer workstations or Kubernetes nodes, and troubleshooting errors. An image that builds successfully is not guaranteed to run on every machine; a runtime can run an OCI-compatible image, but that does not mean it is responsible for compiling source code or creating images.
 
-Bài học thuộc chương **Kiến trúc hệ sinh thái container và các chuẩn OCI** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the chapter **Container Ecosystem Architecture and OCI Standards** of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while also practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích đầu vào, đầu ra và trách nhiệm của công cụ build image.
-- Giải thích runtime cần làm gì để tạo và chạy container từ image.
-- Phân biệt BuildKit, Buildah, Docker Buildx với containerd, CRI-O, runc và crun.
-- Mô tả vì sao một số công cụ build có thể dùng môi trường cô lập hoặc runtime ở bên dưới mà vẫn không phải là runtime chạy ứng dụng.
-- Theo dõi luồng từ mã nguồn đến image trong registry rồi đến tiến trình container.
-- Chọn đúng lớp công cụ khi xử lý lỗi build, lỗi phân phối image hoặc lỗi khởi chạy container.
+- Explain the inputs, outputs, and responsibilities of image build tools.
+- Explain what a runtime must do to create and run a container from an image.
+- Distinguish BuildKit, Buildah, and Docker Buildx from containerd, CRI-O, runc, and crun.
+- Describe why some build tools may use an isolated environment or runtime underneath without being an application runtime.
+- Trace the flow from source code to an image in a registry and then to a container process.
+- Select the right tool layer when troubleshooting build failures, image distribution errors, or container startup issues.
 
-## Hai giai đoạn với hai đầu ra khác nhau
+## Two Stages with Two Different Outputs
 
-Có thể bắt đầu bằng cách nhìn vào đầu ra của từng giai đoạn:
+We can start by looking at the output of each stage:
 
-    Mã nguồn + Dockerfile + build context
+    Source code + Dockerfile + build context
                     |
                     v
-            Công cụ build image
+            Image build tool
                     |
                     v
-          Image gồm manifest, config,
-                các filesystem layer
+          Image with manifest, config,
+              and filesystem layers
                     |
                     v
                  Registry
                     |
                     v
-          Máy triển khai tải image
+         Deployment host pulls image
                     |
                     v
-          Engine / runtime cấp cao
+        Engine / high-level runtime
                     |
                     v
            OCI runtime + kernel
                     |
                     v
-           Tiến trình ứng dụng chạy
+       Running application process
 
-**Build image** tạo ra một artifact bất biến theo nội dung: image gồm manifest, cấu hình và các layer filesystem. Artifact này có thể được gắn tag, định danh bằng digest, lưu trong registry và chuyển giữa các môi trường.
+**Building an image** produces a content-immutable artifact: an image comprising a manifest, configuration, and filesystem layers. This artifact can be tagged, identified by digest, stored in a registry, and moved between environments.
 
-**Run container** sử dụng image để tạo một môi trường thực thi trên máy cụ thể. Runtime chuẩn bị root filesystem, mount, namespace, cgroups và các thiết lập bảo mật, sau đó khởi chạy tiến trình được cấu hình.
+**Running a container** uses an image to create an execution environment on a specific machine. The runtime prepares the root filesystem, mounts, namespaces, cgroups, and security settings, then launches the configured process.
 
-| Tiêu chí | Build image | Run container |
+| Criterion | Build Image | Run Container |
 |---|---|---|
-| Mục tiêu | Đóng gói ứng dụng thành image | Tạo môi trường cô lập và chạy tiến trình |
-| Đầu vào chính | Mã nguồn, build context, Dockerfile hoặc build definition, tham số build | Image, cấu hình container, lệnh chạy và tài nguyên máy |
-| Đầu ra | Image manifest, configuration và layer | Container/task và tiến trình đang chạy hoặc đã kết thúc |
-| Công việc điển hình | Cài dependency, biên dịch, đóng gói file, tạo layer | Chuẩn bị rootfs, mount, namespace, cgroups, khởi chạy process |
-| Công cụ tiêu biểu | BuildKit, Docker Buildx, Buildah, Buildpacks | containerd, CRI-O, runc, crun; thường được điều phối qua engine |
-| Thời điểm chính | Trong giai đoạn phát triển hoặc CI | Khi triển khai hoặc chạy ứng dụng |
-| Lỗi thường gặp | Sai build context, thiếu dependency, lỗi biên dịch, cache sai, sai nền tảng | Sai entrypoint, thiếu biến môi trường, thiếu quyền, mount lỗi, thiếu tài nguyên |
+| Goal | Package application into an image | Create an isolated environment and run a process |
+| Main Inputs | Source code, build context, Dockerfile or build definition, build args | Image, container config, run command, and host resources |
+| Output | Image manifest, configuration, and layers | Container/task and running or exited process |
+| Typical Work | Install dependencies, compile, package files, create layers | Prepare rootfs, mounts, namespaces, cgroups, launch process |
+| Representative Tools | BuildKit, Docker Buildx, Buildah, Buildpacks | containerd, CRI-O, runc, crun; often orchestrated via an engine |
+| Primary Timing | During development or CI | During deployment or running the application |
+| Common Failures | Wrong build context, missing dependencies, compile error, bad cache, wrong platform | Wrong entrypoint, missing env vars, missing permissions, mount error, insufficient resources |
 
-Hai giai đoạn liên kết qua image. Runtime không cần mã nguồn hay Dockerfile để chạy một image đã được tạo đúng cách; công cụ build cũng không cần giữ tiến trình ứng dụng hoạt động sau khi đã xuất image.
+The two stages are linked through the image. A runtime does not need source code or a Dockerfile to run a properly built image; a build tool does not need to keep the application process running after exporting the image.
 
-## Công cụ build image làm những việc gì?
+## What Do Image Build Tools Do?
 
-Công cụ build image biến một tập đầu vào thành image theo định dạng có thể phân phối. Tùy công cụ, đầu vào có thể gồm:
+An image build tool transforms a set of inputs into an image in a distributable format. Depending on the tool, inputs may include:
 
-- **Build context:** tập file được gửi hoặc cung cấp cho builder, thường là thư mục dự án.
-- **Dockerfile hoặc build definition:** mô tả các bước tạo filesystem và cấu hình image.
-- **Build arguments và biến môi trường build:** tham số điều chỉnh quy trình build.
-- **Base image:** image nền dùng làm điểm bắt đầu cho một stage.
-- **Thông tin nền tảng:** hệ điều hành và kiến trúc đích, chẳng hạn linux/amd64 hoặc linux/arm64.
-- **Thông tin xác thực và nguồn dependency:** quyền truy cập registry hoặc kho package cần thiết trong quá trình build.
+- **Build context:** the set of files sent or provided to the builder, usually the project directory.
+- **Dockerfile or build definition:** describes the steps to create the filesystem and image configuration.
+- **Build arguments and build environment variables:** parameters adjusting the build process.
+- **Base image:** the foundational image used as the starting point for a stage.
+- **Platform information:** target OS and architecture, such as `linux/amd64` or `linux/arm64`.
+- **Credentials and dependency sources:** access to registries or package repositories needed during the build.
 
-Builder thực hiện các bước như đọc build definition, phân tích phụ thuộc giữa các bước, lấy base image, chạy lệnh build, tạo snapshot filesystem, tính toán cache và xuất image. Đầu ra thường gồm manifest, image configuration và các layer dạng blob theo định dạng tương thích Docker hoặc OCI.
+The builder performs steps such as reading the build definition, analyzing dependencies between steps, fetching base images, executing build commands, creating filesystem snapshots, computing cache, and exporting the image. Outputs typically include a manifest, image configuration, and layer blobs in Docker-compatible or OCI-compatible format.
 
-### Dockerfile và các bước build
+### Dockerfile and Build Steps
 
-Ví dụ Dockerfile cho một ứng dụng Java:
+Example Dockerfile for a Java application:
 
-    # Stage build: biên dịch ứng dụng
+    # Build stage: compile the application
     FROM maven:3.9-eclipse-temurin-21 AS build
     WORKDIR /workspace
 
@@ -88,7 +88,7 @@ Ví dụ Dockerfile cho một ứng dụng Java:
     COPY src ./src
     RUN mvn -q -DskipTests package
 
-    # Stage runtime: chỉ đóng gói artifact cần để chạy
+    # Runtime stage: package only the artifact needed to run
     FROM eclipse-temurin:21-jre
     WORKDIR /app
 
@@ -97,192 +97,192 @@ Ví dụ Dockerfile cho một ứng dụng Java:
     EXPOSE 8080
     ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
-Dockerfile mô tả cách tạo image qua hai stage. Stage build có Maven và JDK để biên dịch ứng dụng. Stage cuối dùng JRE và chỉ sao chép file JAR cần thiết. Builder tạo image cuối cùng từ stage runtime; các công cụ biên dịch và file tạm của stage build không cần xuất hiện trong filesystem cuối.
+The Dockerfile describes how to build the image across two stages. The build stage has Maven and the JDK to compile the application. The final stage uses the JRE and copies only the required JAR file. The builder produces the final image from the runtime stage; compilers and temporary files from the build stage do not need to appear in the final filesystem.
 
-Lệnh build có thể được gọi như sau:
+The build command can be invoked as:
 
     docker build -t registry.example.com/team/app:1.0.0 .
 
-Dấu chấm cuối lệnh chỉ định build context là thư mục hiện tại. Docker CLI nhận lệnh và chuyển yêu cầu đến builder được cấu hình, thường là BuildKit thông qua Docker Buildx trong các môi trường hiện đại. Kết quả là image mang tag registry.example.com/team/app:1.0.0.
+The trailing dot specifies the current directory as the build context. The Docker CLI accepts the command and passes the request to the configured builder, commonly BuildKit via Docker Buildx in modern environments. The result is an image tagged `registry.example.com/team/app:1.0.0`.
 
-### Layer và cache
+### Layers and Cache
 
-Builder thường chia các thay đổi filesystem thành những layer. Các bước build có thể được cache khi đầu vào liên quan không đổi. Ví dụ, sao chép file khai báo dependency trước khi sao chép toàn bộ mã nguồn giúp builder tái sử dụng layer tải dependency khi chỉ có mã nguồn thay đổi.
+Builders typically organize filesystem changes into layers. Build steps can be cached when their relevant inputs do not change. For instance, copying the dependency manifest before copying all source code lets the builder reuse the dependency download layer when only source code changes.
 
-Cache có thể được lưu cục bộ hoặc xuất/nhập giữa các lần build tùy công cụ và cấu hình. Cache làm giảm thời gian build, nhưng không nên coi cache là nguồn chân lý cho tính đúng đắn. Khi build không tái lập hoặc có dấu hiệu sử dụng dữ liệu cũ, cần xem xét cache key, build arguments, dependency không khóa phiên bản và nguồn dữ liệu bên ngoài.
+Cache can be stored locally or exported/imported across builds depending on tools and configuration. Cache reduces build times, but should not be treated as the source of truth for correctness. When a build is non-reproducible or shows signs of stale data, check cache keys, build arguments, unpinned dependencies, and external data sources.
 
-### Multi-stage build và đa nền tảng
+### Multi-Stage and Multi-Platform Builds
 
-Multi-stage build tách môi trường biên dịch khỏi môi trường chạy cuối. Cách này thường giúp image nhỏ hơn và giảm số công cụ không cần thiết có mặt trong image phát hành.
+Multi-stage builds separate the compilation environment from the final runtime environment. This approach usually yields smaller images and reduces unnecessary tools inside the release image.
 
-Với image đa nền tảng, builder có thể tạo manifest index tham chiếu đến các image dành cho nhiều kiến trúc. Ví dụ:
+For multi-platform images, a builder can produce a manifest index referencing images for multiple architectures. Example:
 
     docker buildx build \
       --platform linux/amd64,linux/arm64 \
       -t registry.example.com/team/app:1.0.0 \
       --push .
 
-Builder cần có worker phù hợp hoặc cơ chế giả lập để thực hiện các bước build cho nền tảng đích. Việc tạo được image cho một kiến trúc không tự đảm bảo ứng dụng chạy được trên kiến trúc khác; dependency native, binary, base image và cấu hình phải tương thích.
+The builder needs suitable workers or emulation mechanisms to run build steps for target platforms. Being able to build an image for one architecture does not automatically guarantee the app runs on another; native dependencies, binaries, base images, and configurations must be compatible.
 
-## Các công cụ build image phổ biến
+## Common Image Build Tools
 
-### BuildKit và Docker Buildx
+### BuildKit and Docker Buildx
 
-**BuildKit** là backend build image có kiến trúc hỗ trợ cache, thực thi song song, build graph, secret mount, SSH mount và xuất image theo nhiều định dạng. Nó hiểu Dockerfile thông qua frontend tương ứng và có thể được tích hợp vào nhiều workflow.
+**BuildKit** is an image build backend architected to support caching, parallel execution, build graphs, secret mounts, SSH mounts, and exporting images in multiple formats. It understands Dockerfiles through a corresponding frontend and can integrate into many workflows.
 
-**Docker Buildx** là plugin CLI cung cấp giao diện cho các chức năng build của BuildKit. Các lệnh như docker buildx build cho phép chọn builder, nền tảng, cache, output và nơi đẩy image.
+**Docker Buildx** is a CLI plugin providing an interface to BuildKit's build capabilities. Commands such as `docker buildx build` allow selecting builders, platforms, caches, outputs, and push destinations.
 
-Ví dụ:
+Example:
 
-    # Xem các builder đã cấu hình
+    # View configured builders
     docker buildx ls
 
-    # Tạo và sử dụng một builder
+    # Create and use a builder
     docker buildx create --name ci-builder --use
 
-    # Build và tải image vào kho image cục bộ của Docker
+    # Build and load the image into Docker's local image store
     docker buildx build --load -t demo-web:dev .
 
-    # Build và đẩy image trực tiếp lên registry
+    # Build and push the image directly to a registry
     docker buildx build --push \
       -t registry.example.com/team/demo-web:1.0 \
       .
 
-Một điểm cần hiểu là BuildKit có thể chạy build step trong worker hoặc môi trường thực thi được cô lập. Một số loại worker dựa trên OCI runtime hoặc containerd để thực hiện lệnh RUN. Điều đó phục vụ quá trình tạo image: các tiến trình trong build sandbox là tiến trình tạm thời của bước build. Chúng không phải container ứng dụng cuối cùng được triển khai để phục vụ người dùng.
+One point to understand is that BuildKit can run build steps inside workers or isolated execution environments. Some worker types rely on an OCI runtime or `containerd` to run `RUN` instructions. That serves the image creation process: processes in a build sandbox are temporary processes of the build step. They are not the final application container deployed to serve users.
 
 ### Buildah
 
-**Buildah** là công cụ xây dựng và thao tác image container, hỗ trợ quy trình build theo Dockerfile hoặc thao tác từng bước với filesystem và cấu hình image. Buildah có thể hoạt động mà không cần Docker daemon.
+**Buildah** is a tool for building and manipulating container images, supporting Dockerfile-based builds or step-by-step manipulation of image filesystems and configurations. Buildah can operate without a Docker daemon.
 
-Ví dụ:
+Example:
 
-    # Build image từ Containerfile hoặc Dockerfile
+    # Build an image from a Containerfile or Dockerfile
     buildah bud -t localhost/demo-web:dev .
 
-    # Xem image cục bộ
+    # View local images
     buildah images
 
-    # Đẩy image lên registry
+    # Push the image to a registry
     buildah push localhost/demo-web:dev \
       docker://registry.example.com/team/demo-web:dev
 
-Buildah tập trung vào việc tạo và thao tác image. Việc một workflow build dùng namespace, mount hoặc môi trường thực thi tạm thời không biến Buildah thành runtime chạy ứng dụng.
+Buildah focuses on creating and manipulating images. The fact that a build workflow uses namespaces, mounts, or a temporary execution environment does not turn Buildah into an application runtime.
 
-Podman cung cấp lệnh podman build với workflow tương tự Docker. Trong hệ sinh thái Podman, chức năng build dựa trên các thành phần của Buildah. Người dùng có thể dùng Podman để build image và cũng có thể dùng Podman để tạo, chạy, dừng container; hai lệnh thuộc hai giai đoạn khác nhau dù nằm trong cùng một CLI.
+Podman provides the `podman build` command with a workflow similar to Docker. In the Podman ecosystem, build functionality relies on Buildah components. Users can use Podman to build images and also to create, run, and stop containers; the two commands belong to two different stages even though they live in the same CLI.
 
 ### Buildpacks
 
-**Cloud Native Buildpacks** cung cấp cách biến mã nguồn thành image thông qua builder và buildpack. Buildpack phát hiện ngôn ngữ, cài dependency, biên dịch hoặc chuẩn bị ứng dụng, sau đó tạo image theo quy ước của nền tảng.
+**Cloud Native Buildpacks** provide a way to turn source code into an image via builders and buildpacks. Buildpacks detect the language, install dependencies, compile or prepare the application, and then produce an image following platform conventions.
 
-Ví dụ với Pack CLI:
+Example with Pack CLI:
 
     pack build registry.example.com/team/web:1.0 \
       --builder paketobuildpacks/builder-jammy-base
 
-Buildpacks hữu ích khi muốn giảm việc tự viết Dockerfile và chuẩn hóa quy trình build theo ngôn ngữ hoặc framework. Đầu ra vẫn là image; để chạy ứng dụng từ image đó, hệ thống triển khai vẫn cần engine/runtime thích hợp.
+Buildpacks are useful when you want to reduce manual Dockerfile authoring and standardize build workflows by language or framework. The output is still an image; to run the application from that image, the deployment system still needs an appropriate engine/runtime.
 
-### Phân biệt công cụ build với công cụ phân phối image
+### Distinguishing Build Tools from Image Distribution Tools
 
-Một số công cụ làm việc với image nhưng không phải builder và cũng không phải runtime. Ví dụ, **Skopeo** có thể inspect, copy hoặc đồng bộ image giữa các registry mà không cần khởi chạy container ứng dụng.
+Some tools work with images without being either a builder or a runtime. For example, **Skopeo** can inspect, copy, or synchronize images between registries without starting an application container.
 
-Các thao tác thường gặp:
+Common operations:
 
-- Build: tạo image từ mã nguồn và build definition.
-- Push: gửi image đã tạo lên registry.
-- Pull: tải image từ registry về máy.
-- Copy: sao chép image giữa các kho hoặc định dạng được hỗ trợ.
-- Run: tạo và khởi chạy container từ image.
+- Build: create an image from source code and a build definition.
+- Push: send a created image to a registry.
+- Pull: download an image from a registry to a host.
+- Copy: copy an image between supported stores or formats.
+- Run: create and start a container from an image.
 
-Không nên gọi mọi công cụ thao tác với image là công cụ build. Cần nhìn vào đầu vào, đầu ra và trách nhiệm chính của công cụ.
+Do not call every tool that interacts with images a build tool. Look at the tool's inputs, outputs, and primary responsibility.
 
-## Runtime chạy container làm những việc gì?
+## What Do Container Runtimes Do?
 
-Runtime chạy container sử dụng image có sẵn để thiết lập môi trường thực thi. Tùy kiến trúc, công việc được chia giữa container engine, runtime cấp cao và OCI runtime cấp thấp.
+A container runtime uses an existing image to set up an execution environment. Depending on the architecture, work is divided among the container engine, high-level runtime, and low-level OCI runtime.
 
-### Container engine điều phối
+### Container Engine Orchestration
 
-Container engine cung cấp giao diện quản lý và điều phối thao tác. Ví dụ, Docker Engine nhận yêu cầu từ Docker CLI qua Docker API, quản lý image, network, volume và phối hợp với containerd. Podman cung cấp CLI để quản lý image và container, có thể vận hành cục bộ theo kiến trúc daemonless.
+A container engine provides the management interface and orchestrates operations. For example, Docker Engine receives requests from the Docker CLI via the Docker API, manages images, networks, and volumes, and coordinates with `containerd`. Podman provides a CLI to manage images and containers and can operate locally in a daemonless architecture.
 
-Engine thường xử lý các cấu hình mà người vận hành khai báo như tên container, cổng, biến môi trường, volume, restart policy và giới hạn tài nguyên. Engine chuyển các yêu cầu phù hợp đến runtime và các thành phần hệ thống.
+The engine typically handles operator-declared configurations such as container name, ports, environment variables, volumes, restart policies, and resource limits. It passes the appropriate requests to the runtime and system components.
 
-### Runtime cấp cao quản lý vòng đời
+### High-Level Runtime Lifecycle Management
 
-**containerd** và **CRI-O** là các ví dụ về runtime cấp cao thường gặp:
+**containerd** and **CRI-O** are common examples of high-level runtimes:
 
-- **containerd** quản lý image, snapshot filesystem, container và task. Nó phối hợp với shim và OCI runtime để khởi chạy tiến trình.
-- **CRI-O** được thiết kế để tích hợp với Kubernetes qua Container Runtime Interface (CRI), quản lý việc tạo và vận hành container cho workload do kubelet điều khiển.
+- **containerd** manages images, filesystem snapshots, containers, and tasks. It coordinates with the shim and OCI runtime to launch processes.
+- **CRI-O** is designed to integrate with Kubernetes via the Container Runtime Interface (CRI), managing container creation and operation for workloads controlled by `kubelet`.
 
-Runtime cấp cao không đồng nghĩa với công cụ build. Nó có thể pull image từ registry và chuẩn bị nội dung image để chạy, nhưng pull image chỉ là lấy artifact đã tồn tại; đó không phải là build image từ mã nguồn.
+A high-level runtime is not synonymous with a build tool. It can pull images from a registry and prepare image contents to run, but pulling an image only retrieves an existing artifact; it is not building an image from source code.
 
-### OCI runtime cấp thấp tạo môi trường thực thi
+### Low-Level OCI Runtime Environment Creation
 
-**runc** và **crun** là các ví dụ về OCI runtime cấp thấp. Chúng nhận runtime bundle theo OCI Runtime Specification, thường gồm root filesystem và file config.json, rồi yêu cầu kernel thiết lập môi trường cho tiến trình.
+**runc** and **crun** are common examples of low-level OCI runtimes. They receive a runtime bundle conforming to the OCI Runtime Specification, typically consisting of a root filesystem and a `config.json` file, and instruct the kernel to set up the process environment.
 
-Các thiết lập có thể gồm:
+Settings can include:
 
-- Namespace để cô lập góc nhìn về process, network, mount, IPC, hostname và những tài nguyên liên quan.
-- Cgroups để giới hạn và theo dõi CPU, bộ nhớ cùng các tài nguyên được hỗ trợ.
-- Mount để thiết lập root filesystem, filesystem ảo và các volume được gắn vào.
-- User, group, capabilities, seccomp, Linux Security Modules và các thuộc tính bảo mật khác theo cấu hình.
-- Lệnh, đối số, biến môi trường và thư mục làm việc của tiến trình.
+- Namespaces to isolate views of processes, networking, mounts, IPC, hostnames, and related resources.
+- Cgroups to limit and track CPU, memory, and supported resources.
+- Mounts to set up the root filesystem, virtual filesystems, and attached volumes.
+- User, group, capabilities, seccomp, Linux Security Modules, and other security attributes per configuration.
+- Process command, arguments, environment variables, and working directory.
 
-Runtime không tạo một kernel riêng cho container. Tiến trình container dùng kernel của máy chủ và được cô lập bằng các cơ chế kernel cung cấp.
+A runtime does not create a separate kernel for a container. Container processes use the host's kernel and are isolated using kernel-provided mechanisms.
 
-### Runtime bundle và image không phải cùng một thứ
+### Runtime Bundles and Images Are Not the Same Thing
 
-Image là artifact được đóng gói và phân phối. Runtime bundle là cấu trúc đầu vào mà OCI runtime sử dụng để tạo một container cụ thể. Engine hoặc runtime cấp cao chuẩn bị root filesystem từ image, kết hợp cấu hình chạy, mount và các thiết lập theo yêu cầu rồi tạo bundle.
+An image is a packaged, distributable artifact. A runtime bundle is the input structure an OCI runtime uses to create a specific container. The engine or high-level runtime prepares the root filesystem from the image, combines runtime configuration, mounts, and requested settings, and generates the bundle.
 
-Vì vậy, không nên hiểu rằng OCI runtime nhận nguyên một Dockerfile để chạy. Dockerfile thuộc giai đoạn build. OCI runtime làm việc với cấu hình thực thi và root filesystem đã được chuẩn bị.
+Therefore, do not think an OCI runtime takes a raw Dockerfile and runs it. The Dockerfile belongs to the build stage. The OCI runtime works with execution configuration and an already prepared root filesystem.
 
-## Vì sao công cụ build đôi khi sử dụng runtime?
+## Why Do Build Tools Sometimes Use a Runtime?
 
-Đây là điểm dễ gây nhầm lẫn. Trong lúc build, các lệnh như RUN apt-get install, RUN mvn package hoặc RUN npm ci cần được thực thi. Builder phải cung cấp một môi trường có filesystem, process và các quyền cần thiết để những lệnh đó chạy.
+This is an easy point of confusion. During a build, commands like `RUN apt-get install`, `RUN mvn package`, or `RUN npm ci` must be executed. The builder must provide an environment with a filesystem, process execution, and necessary permissions for those commands to run.
 
-Tùy kiến trúc, builder có thể:
+Depending on the architecture, a builder may:
 
-- Dùng worker riêng với cơ chế snapshot filesystem.
-- Tạo sandbox hoặc môi trường cô lập cho từng build step.
-- Dùng containerd, OCI runtime hoặc các cơ chế kernel để thực thi lệnh trong build.
-- Chạy build step trong môi trường máy ảo hoặc worker từ xa.
+- Use a dedicated worker with a filesystem snapshot mechanism.
+- Create a sandbox or isolated environment for each build step.
+- Use `containerd`, an OCI runtime, or kernel mechanisms to execute commands during the build.
+- Run build steps inside a virtual machine or remote worker.
 
-Các tiến trình này phục vụ việc **tạo artifact**. Khi build step kết thúc, builder ghi nhận thay đổi filesystem vào snapshot/layer và tiếp tục bước kế tiếp. Sau cùng, builder xuất image. Các build sandbox có vòng đời riêng, không phải container ứng dụng cuối cùng.
+These processes serve to **produce an artifact**. When a build step finishes, the builder records filesystem changes into a snapshot/layer and proceeds to the next step. Ultimately, the builder exports an image. Build sandboxes have their own lifecycle and are not the final application container.
 
-Ngược lại, runtime triển khai sử dụng image đã tạo, chuẩn bị môi trường chạy và giữ tiến trình ứng dụng hoạt động theo vòng đời container. Runtime có thể tạo container từ cùng image nhiều lần với cấu hình, mạng, volume và giới hạn tài nguyên khác nhau.
+Conversely, a deployment runtime uses the built image, prepares the execution environment, and keeps the application process running according to the container lifecycle. The runtime can create containers from the same image multiple times with different configurations, networks, volumes, and resource limits.
 
-| Câu hỏi | Builder | Runtime |
+| Question | Builder | Runtime |
 |---|---|---|
-| Có thể thực thi lệnh shell không? | Có, để thực hiện build step như RUN | Có, để chạy lệnh ứng dụng được cấu hình |
-| Có thể dùng namespace hoặc cgroups không? | Có thể, để cô lập build sandbox | Có, để cô lập và quản lý container chạy ứng dụng |
-| Có thể gọi OCI runtime không? | Một số kiến trúc có thể dùng làm backend cho build worker | Có, thường để tạo tiến trình container |
-| Kết quả chính là gì? | Image mới hoặc artifact build | Container/task và tiến trình ứng dụng |
-| Tiến trình có mục đích gì? | Tạo filesystem và artifact | Cung cấp chức năng của ứng dụng khi triển khai |
+| Can it execute shell commands? | Yes, to execute build steps such as RUN | Yes, to run the configured application command |
+| Can it use namespaces or cgroups? | Yes, to isolate the build sandbox | Yes, to isolate and manage the application container |
+| Can it invoke an OCI runtime? | Some architectures may use one as a build worker backend | Yes, typically to create the container process |
+| What is the primary output? | A new image or build artifact | A container/task and application process |
+| What is the purpose of the process? | Create the filesystem and artifact | Deliver application functionality when deployed |
 
-Sự trùng nhau ở một số cơ chế hệ thống không làm thay đổi trách nhiệm của công cụ. Một builder có thể dùng runtime để thực thi lệnh build, nhưng kết quả mà builder chịu trách nhiệm tạo ra vẫn là image.
+Overlap in certain system mechanisms does not change a tool's responsibility. A builder may use a runtime to execute build commands, yet the output the builder is responsible for producing remains an image.
 
-## Luồng hoàn chỉnh từ mã nguồn đến ứng dụng chạy
+## End-to-End Flow from Source Code to Running Application
 
-Giả sử nhóm phát triển cần phát hành ứng dụng web.
+Suppose a development team needs to release a web application.
 
-**Bước 1: Chuẩn bị nguồn.** Mã nguồn, Dockerfile, file cấu hình build và dependency được đưa vào repository. Pipeline xác định build context và các tham số cần thiết.
+**Step 1: Prepare source.** Source code, Dockerfile, build config files, and dependencies are placed in a repository. The pipeline defines the build context and required parameters.
 
-**Bước 2: Build image.** CI gọi BuildKit thông qua Docker Buildx hoặc dùng Buildah. Builder đọc Dockerfile, lấy base image, chạy các build step, tạo snapshot và cache, sau đó xuất image.
+**Step 2: Build image.** CI invokes BuildKit via Docker Buildx or uses Buildah. The builder reads the Dockerfile, fetches the base image, runs build steps, creates snapshots and cache, and exports the image.
 
-**Bước 3: Định danh và phân phối.** Pipeline gắn tag phát hành, có thể lấy digest của image, rồi push manifest và blob lên registry. Registry lưu artifact để các môi trường khác tải về.
+**Step 3: Identify and distribute.** The pipeline attaches a release tag, optionally captures the image digest, and pushes the manifest and blobs to a registry. The registry stores the artifact for other environments to pull.
 
-**Bước 4: Chọn image trên máy đích.** Máy triển khai pull image theo tag hoặc digest. Với image đa nền tảng, client chọn manifest phù hợp với kiến trúc máy đích.
+**Step 4: Select image on target machine.** The deployment host pulls the image by tag or digest. For multi-platform images, the client selects the manifest matching the target host architecture.
 
-**Bước 5: Tạo container.** Người vận hành hoặc hệ thống điều phối gửi yêu cầu run. Engine/runtime cấp cao chuẩn bị root filesystem và cấu hình chạy, rồi gọi OCI runtime để thiết lập namespace, cgroups, mount và khởi chạy tiến trình.
+**Step 5: Create container.** An operator or orchestrator sends a run request. The engine/high-level runtime prepares the root filesystem and run configuration, then calls the OCI runtime to set up namespaces, cgroups, mounts, and launch the process.
 
-**Bước 6: Theo dõi và quản lý.** Runtime cùng engine theo dõi trạng thái tiến trình, phục vụ việc xem log, gửi tín hiệu, dừng, khởi động lại hoặc xóa container theo chính sách của hệ thống.
+**Step 6: Monitor and manage.** The runtime and engine track process status, enabling log viewing, signaling, stopping, restarting, or removing containers per system policy.
 
-Một ví dụ với Docker:
+An example with Docker:
 
-    # Giai đoạn build: tạo image
+    # Build stage: create the image
     docker buildx build \
       -t registry.example.com/team/web:1.0.0 \
       --push .
 
-    # Giai đoạn triển khai: tạo và chạy container từ image
+    # Deployment stage: create and run a container from the image
     docker run -d \
       --name web \
       -p 8080:8080 \
@@ -290,9 +290,9 @@ Một ví dụ với Docker:
       --cpus=1 \
       registry.example.com/team/web:1.0.0
 
-Lệnh docker buildx build gọi builder để tạo và đẩy image. Lệnh docker run yêu cầu Docker Engine tạo container từ image đó. Hai lệnh có thể cùng xuất hiện trong một pipeline nhưng thực hiện hai trách nhiệm khác nhau.
+`docker buildx build` calls the builder to create and push the image. `docker run` asks Docker Engine to create a container from that image. Both commands may appear in the same pipeline, yet they fulfill two distinct responsibilities.
 
-Với Podman, workflow tương ứng có thể là:
+With Podman, the equivalent workflow might be:
 
     # Build image
     podman build -t localhost/web:1.0.0 .
@@ -303,32 +303,32 @@ Với Podman, workflow tương ứng có thể là:
       -p 8080:8080 \
       localhost/web:1.0.0
 
-Việc cùng một CLI cung cấp cả build và run không có nghĩa builder và runtime là một thành phần. CLI là giao diện; mỗi lệnh gọi đến phần chức năng phù hợp bên dưới.
+The fact that the same CLI provides both `build` and `run` does not mean builder and runtime are the same component. The CLI is an interface; each command invokes the appropriate underlying capability.
 
-## Mối liên hệ với các chuẩn OCI
+## Relationship to OCI Standards
 
-Các chuẩn OCI giúp tách biệt định dạng artifact và hợp đồng thực thi:
+OCI standards help separate artifact formats from execution contracts:
 
-| Chuẩn | Gắn với giai đoạn nào? | Vai trò |
+| Standard | Associated Stage | Role |
 |---|---|---|
-| OCI Image Specification | Đầu ra build và đầu vào phân phối/chạy | Định nghĩa cấu trúc image gồm manifest, configuration và layer |
-| OCI Distribution Specification | Phân phối image | Định nghĩa giao thức client trao đổi manifest và blob với registry |
-| OCI Runtime Specification | Tạo và chạy container | Định nghĩa runtime bundle và cấu hình thực thi mà OCI runtime xử lý |
+| OCI Image Specification | Build output and distribution/run input | Defines image structure including manifest, configuration, and layers |
+| OCI Distribution Specification | Image distribution | Defines the protocol for clients exchanging manifests and blobs with registries |
+| OCI Runtime Specification | Container creation and execution | Defines the runtime bundle and execution config processed by an OCI runtime |
 
-Builder có thể xuất image theo định dạng OCI hoặc định dạng Docker tương thích. Registry phân phối manifest và blob theo giao thức được hỗ trợ. Runtime cấp cao chuẩn bị môi trường và gọi OCI runtime với bundle tương ứng.
+Builders can export images in OCI format or compatible Docker format. Registries distribute manifests and blobs over supported protocols. High-level runtimes prepare the environment and invoke an OCI runtime with the corresponding bundle.
 
-OCI không bắt buộc mọi builder, engine hay runtime phải đến từ cùng một nhà cung cấp. Miễn là định dạng và giao thức tương thích, image có thể được tạo bằng công cụ này, lưu ở registry khác và chạy trên runtime khác. Khả năng tương thích thực tế vẫn phụ thuộc kiến trúc CPU, hệ điều hành, kernel, cấu hình bảo mật và các tính năng mà môi trường hỗ trợ.
+OCI does not require builders, engines, or runtimes to come from the same vendor. As long as formats and protocols are compatible, an image can be created by one tool, stored in another registry, and run on a different runtime. Actual compatibility still depends on CPU architecture, OS, kernel, security settings, and features supported by the environment.
 
-## Runtime trong Kubernetes
+## Runtimes in Kubernetes
 
-Trong Kubernetes, kubelet giao tiếp với runtime thông qua **Container Runtime Interface (CRI)**. Runtime hỗ trợ CRI như containerd hoặc CRI-O tiếp nhận yêu cầu tạo pod sandbox, tạo container, dừng và xóa container theo vòng đời workload.
+In Kubernetes, `kubelet` communicates with the runtime through the **Container Runtime Interface (CRI)**. A CRI-supporting runtime such as `containerd` or CRI-O receives requests to create pod sandboxes, create containers, stop, and delete containers according to the workload lifecycle.
 
-Luồng khái quát:
+Generalized flow:
 
     Developer / CI
          |
          v
-    BuildKit hoặc Buildah
+    BuildKit or Buildah
          |
          v
     OCI-compatible image
@@ -337,7 +337,7 @@ Luồng khái quát:
     Registry
          |
          v
-    kubelet -- CRI --> containerd hoặc CRI-O
+    kubelet -- CRI --> containerd or CRI-O
                             |
                             v
                        shim / runc
@@ -348,86 +348,86 @@ Luồng khái quát:
                             v
                     Container process
 
-Kubernetes không yêu cầu kubelet build image. Image cần được tạo và đưa lên registry trước khi workload tham chiếu đến nó. kubelet yêu cầu runtime tải image nếu cần và tạo container từ image đó.
+Kubernetes does not ask `kubelet` to build images. Images must be built and pushed to a registry before workloads reference them. `kubelet` asks the runtime to pull images if needed and create containers from those images.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- BuildKit hoặc Buildah tạo image.
-- Registry lưu trữ và phân phối image.
-- CRI là giao diện giữa kubelet và runtime.
-- containerd hoặc CRI-O quản lý vòng đời container và đáp ứng CRI.
-- runc hoặc crun thực thi cấu hình container theo OCI Runtime Specification.
+- BuildKit or Buildah creates images.
+- A registry stores and distributes images.
+- CRI is the interface between `kubelet` and the runtime.
+- `containerd` or CRI-O manages container lifecycles and implements CRI.
+- `runc` or `crun` executes container configuration per the OCI Runtime Specification.
 
-Một node Kubernetes có thể dùng containerd hoặc CRI-O để chạy workload mà không cần Docker Engine. Công cụ build trong pipeline CI có thể là BuildKit, Buildah hoặc dịch vụ build khác; builder không nhất thiết phải cài trên node chạy ứng dụng.
+A Kubernetes node can use `containerd` or CRI-O to run workloads without needing Docker Engine. Build tools in a CI pipeline can be BuildKit, Buildah, or another build service; the builder does not need to be installed on application worker nodes.
 
-## Chọn công cụ theo công việc
+## Choosing the Right Tool for the Job
 
-| Nhu cầu | Lựa chọn thường gặp | Lý do |
+| Need | Common Choice | Reason |
 |---|---|---|
-| Build Dockerfile trong dự án dùng Docker | Docker Buildx / BuildKit | Workflow quen thuộc, cache và build đa nền tảng |
-| Build image trong môi trường không có Docker daemon | Buildah | Có thể xây dựng image độc lập với Docker daemon |
-| Chuẩn hóa build theo ngôn ngữ/framework | Cloud Native Buildpacks | Dùng builder/buildpack để biến mã nguồn thành image |
-| Copy hoặc inspect image giữa registry | Skopeo | Thao tác với image artifact mà không cần chạy ứng dụng |
-| Quản lý vòng đời container trên máy chủ | Docker Engine, Podman hoặc containerd tùy kiến trúc | Cung cấp giao diện và cơ chế tạo, chạy, dừng container |
-| Runtime cho node Kubernetes | containerd hoặc CRI-O | Tích hợp kubelet qua CRI |
-| Thực thi OCI runtime bundle | runc hoặc crun | Tạo môi trường thực thi dựa trên OCI Runtime Specification |
+| Build Dockerfile in a Docker-based project | Docker Buildx / BuildKit | Familiar workflow, caching, and multi-platform builds |
+| Build images in an environment without a Docker daemon | Buildah | Can build images independently of the Docker daemon |
+| Standardize builds by language/framework | Cloud Native Buildpacks | Uses builders/buildpacks to turn source code into images |
+| Copy or inspect images between registries | Skopeo | Operates on image artifacts without running the application |
+| Manage container lifecycles on a host | Docker Engine, Podman, or containerd depending on architecture | Provides interfaces and mechanisms to create, run, and stop containers |
+| Runtime for Kubernetes nodes | containerd or CRI-O | Integrates with kubelet via CRI |
+| Execute OCI runtime bundles | runc or crun | Creates execution environments based on the OCI Runtime Specification |
 
-Khi lựa chọn công cụ, hãy xác định trước nhiệm vụ đang cần giải quyết. Nếu cần biên dịch, cài dependency và tạo image, tìm builder. Nếu cần tạo tiến trình từ image, tìm engine/runtime. Nếu cần chuyển image đến môi trường khác, dùng registry và công cụ phân phối.
+When choosing tools, first identify the task you need to solve. If you need to compile, install dependencies, and produce an image, look for a builder. If you need to create processes from an image, look for an engine/runtime. If you need to move images between environments, use a registry and distribution tools.
 
-## Xử lý lỗi theo đúng giai đoạn
+## Troubleshooting at the Right Stage
 
-### Lỗi trong quá trình build
+### Errors During the Build Process
 
-Ví dụ: lệnh docker buildx build thất bại tại bước RUN mvn package.
+Example: `docker buildx build` fails at step `RUN mvn package`.
 
-Cần kiểm tra:
+Check:
 
-- Build context có chứa đúng source và file cần thiết không?
-- Đường dẫn COPY có đúng và không bị loại bởi .dockerignore không?
-- Base image có tồn tại và hỗ trợ nền tảng đích không?
-- Dependency có thể tải được không, credentials có được truyền an toàn không?
-- Build argument, biến môi trường và phiên bản compiler có đúng không?
-- Cache có đang giữ kết quả không phù hợp không?
+- Does the build context contain the right source and required files?
+- Are `COPY` paths correct and not excluded by `.dockerignore`?
+- Does the base image exist and support the target platform?
+- Can dependencies be downloaded, and are credentials passed securely?
+- Are build arguments, environment variables, and compiler versions correct?
+- Is the cache holding stale or unsuitable results?
 
-Lỗi này thuộc builder hoặc môi trường build. Thay đổi cấu hình runtime chạy ứng dụng thường không giải quyết được lỗi biên dịch.
+This error belongs to the builder or build environment. Changing application runtime settings usually will not fix compilation failures.
 
-### Lỗi khi tải image
+### Errors When Pulling an Image
 
-Ví dụ: máy triển khai không pull được image từ registry.
+Example: the deployment host cannot pull the image from the registry.
 
-Cần kiểm tra địa chỉ registry, repository, tag hoặc digest, quyền truy cập, chứng thư TLS, kết nối mạng và manifest có hỗ trợ kiến trúc máy đích không. Đây là vấn đề phân phối image hoặc xác thực registry.
+Check registry address, repository, tag or digest, permissions, TLS certificates, network connectivity, and whether the manifest supports the target machine's architecture. This is an image distribution or registry authentication issue.
 
-### Lỗi khi khởi chạy container
+### Errors When Starting a Container
 
-Ví dụ: image đã pull thành công nhưng container thoát ngay sau khi chạy.
+Example: the image pulled successfully, but the container exits right after starting.
 
-Cần kiểm tra:
+Check:
 
-- Entrypoint và command có đúng không?
-- Ứng dụng có nhận đủ biến môi trường và secret không?
-- User trong image có quyền đọc file hoặc ghi vào thư mục cần thiết không?
-- Volume và mount có đúng đường dẫn, quyền sở hữu và chế độ truy cập không?
-- Cổng ứng dụng có khớp với cấu hình publish port không?
-- Giới hạn CPU, memory hoặc chính sách bảo mật có làm tiến trình thất bại không?
-- Log và exit code của tiến trình cho biết nguyên nhân gì?
+- Are the entrypoint and command correct?
+- Does the application receive all required environment variables and secrets?
+- Does the user inside the image have permission to read files or write to required directories?
+- Do volumes and mounts have the right paths, ownership, and access modes?
+- Does the application port match the port publishing configuration?
+- Are CPU, memory limits, or security policies causing the process to fail?
+- What do the process logs and exit code indicate as the cause?
 
-Lỗi này thuộc cấu hình chạy, ứng dụng hoặc runtime. Nếu image được build sai, có thể cần quay lại builder; nhưng không nên mặc định mọi lỗi runtime đều do build.
+This error belongs to run configuration, the application, or the runtime. If the image was built incorrectly, you may need to go back to the builder; however, do not assume every runtime error is caused by the build.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| docker build và docker run làm cùng một việc | build tạo image; run yêu cầu engine/runtime tạo container từ image |
-| BuildKit là runtime chạy ứng dụng | BuildKit là builder; worker của nó có thể dùng sandbox hoặc runtime làm backend để thực thi build step |
-| containerd là công cụ build image | containerd quản lý image và vòng đời container; nó có thể pull image nhưng không thay thế builder chuyên dụng |
-| runc biên dịch ứng dụng | runc là OCI runtime cấp thấp, thực thi runtime bundle để khởi chạy tiến trình |
-| Buildah là runtime vì có thể chạy lệnh trong môi trường cô lập | Buildah tập trung vào build và thao tác image; môi trường cô lập phục vụ build step |
-| Image đã build xong thì ứng dụng chắc chắn chạy được | Build thành công chỉ xác nhận builder tạo được artifact; ứng dụng còn phụ thuộc cấu hình, kiến trúc, quyền và môi trường runtime |
-| Registry là nơi chạy container | Registry lưu và phân phối image; container chạy trên máy có engine/runtime |
-| Một CLI có cả build và run nghĩa là chỉ có một thành phần | CLI có thể điều phối nhiều backend và chức năng khác nhau |
+| docker build and docker run do the same thing | build creates an image; run asks the engine/runtime to create a container from an image |
+| BuildKit is an application runtime | BuildKit is a builder; its workers may use a sandbox or runtime as a backend to execute build steps |
+| containerd is an image build tool | containerd manages images and container lifecycles; it can pull images but does not replace a dedicated builder |
+| runc compiles applications | runc is a low-level OCI runtime that executes a runtime bundle to launch a process |
+| Buildah is a runtime because it can run commands in an isolated environment | Buildah focuses on building and manipulating images; isolated environments serve build steps |
+| Once an image builds, the application is guaranteed to run | A successful build only confirms the builder produced an artifact; the app still depends on config, architecture, permissions, and runtime environment |
+| A registry is where containers run | A registry stores and distributes images; containers run on hosts with an engine/runtime |
+| One CLI having both build and run means there is only one component | A CLI can orchestrate multiple different backends and functions |
 
-## Ghi nhớ
+## Key Takeaways
 
-Công cụ build image nhận mã nguồn, build context và build definition để tạo manifest, configuration và các layer. BuildKit, Docker Buildx, Buildah và Buildpacks thuộc nhóm công cụ này. Runtime chạy container sử dụng image đã có để chuẩn bị root filesystem, cấu hình namespace, cgroups, mount và khởi chạy tiến trình. containerd và CRI-O quản lý vòng đời ở lớp runtime cấp cao; runc và crun thực thi cấu hình theo OCI Runtime Specification.
+Image build tools take source code, a build context, and a build definition to produce a manifest, configuration, and layers. BuildKit, Docker Buildx, Buildah, and Buildpacks belong to this group. Container runtimes use an existing image to prepare the root filesystem, configure namespaces, cgroups, and mounts, and launch the process. `containerd` and CRI-O manage lifecycles at the high-level runtime layer; `runc` and `crun` execute configuration according to the OCI Runtime Specification.
 
-Một builder có thể sử dụng sandbox, namespace, cgroups hoặc OCI runtime để chạy các lệnh trong build step. Đó là cơ chế giúp tạo image. Khi triển khai, runtime sử dụng image đã tạo để chạy ứng dụng theo cấu hình của môi trường đích. Hãy phân biệt công cụ theo đầu vào, đầu ra và trách nhiệm chính của nó để thiết kế pipeline rõ ràng và xử lý sự cố đúng giai đoạn.
+A builder may use sandboxes, namespaces, cgroups, or an OCI runtime to run commands during build steps. That is a mechanism for creating the image. At deployment time, the runtime uses the built image to run the application according to the target environment's configuration. Distinguish tools by their inputs, outputs, and primary responsibilities to design clear pipelines and troubleshoot at the right stage.

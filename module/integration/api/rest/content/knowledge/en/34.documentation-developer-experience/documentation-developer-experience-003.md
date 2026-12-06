@@ -1,37 +1,37 @@
-# Mô tả xác thực, phân quyền và môi trường thử nghiệm
+# Describing Authentication, Authorization, and Test Environments
 
-Một đối tác đọc tài liệu **POST /v1/orders**, lấy được access token và gửi JSON đúng schema, nhưng API trả **403 Forbidden**. Đối tác không biết token thiếu scope, tài khoản không thuộc tenant hay đơn hàng đang ở trạng thái cấm sửa. Khi thử lại trên sandbox, token của production bị từ chối; đến lúc tích hợp thành công thì request vô tình gọi dịch vụ thanh toán thật. Đây là lỗi **trải nghiệm phát triển (developer experience)** và **hợp đồng bảo mật** không rõ ràng, không chỉ là lỗi authentication.
+A partner reads the **POST /v1/orders** documentation, obtains an access token, and sends schema-valid JSON, yet the API returns **403 Forbidden**. The partner does not know whether the token lacks a scope, the account does not belong to the tenant, or the order is in a state that forbids modification. When retrying on the sandbox, the production token is rejected; when integration finally succeeds, the request accidentally hits the real payment service. This is a **developer experience** and unclear **security contract** failure, not merely an authentication error.
 
-Bài thuộc chương **Tài liệu và trải nghiệm** của module **INTEGRATION_API_REST**. Chúng ta xây tài liệu giúp lập trình viên **tự xác thực, hiểu ranh giới quyền, sử dụng sandbox và kiểm thử được hợp đồng HTTP** trước khi phát hành. Ví dụ dựa trên REST resource/URI/method/status, OpenAPI 3.1, OAuth2/OIDC, Java/Spring Security, xử lý lỗi, idempotency và kiểm thử tích hợp.
+This lesson belongs to the **Documentation and Developer Experience** chapter of the **INTEGRATION_API_REST** module. We build documentation that enables developers to **authenticate themselves, understand permission boundaries, use the sandbox, and test the HTTP contract** before release. Examples are based on REST resources/URIs/methods/statuses, OpenAPI 3.1, OAuth2/OIDC, Java/Spring Security, error handling, idempotency, and integration testing.
 
-## 1. Mục tiêu và tiêu chuẩn của tài liệu có thể thực thi
+## 1. Goals and Standards of Executable Documentation
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **authentication (AuthN)**, **authorization (AuthZ)**, **OAuth2 scope**, **role**, quyền trên từng **resource** và **tenant isolation**.
-2. Mô tả rõ **credential type, nơi lấy token, issuer, audience, expiry, scope, quy tắc gửi HTTP** cho từng client.
-3. Biểu diễn chính sách bảo mật trong **OpenAPI securitySchemes/security** và phần mô tả nghiệp vụ không thể thể hiện hết bằng schema.
-4. Tài liệu hóa **401, 403, 404, 429, WWW-Authenticate và Problem Details**, kèm ví dụ có thể tái hiện.
-5. Xây **sandbox tách biệt production** về danh tính, dữ liệu, side effects, quota và vòng đời test account.
-6. Tạo **quickstart HTTP/curl** và ví dụ **Spring Security** nhất quán với hợp đồng công khai.
-7. Thiết kế test bảo vệ sự đồng bộ giữa **docs – OpenAPI – gateway – backend – sandbox**, gồm test phân quyền và luồng lỗi.
+1. Distinguish **authentication (AuthN)**, **authorization (AuthZ)**, **OAuth2 scopes**, **roles**, per-**resource** permissions, and **tenant isolation**.
+2. Clearly describe **credential types, where to obtain tokens, issuer, audience, expiry, scopes, and HTTP transmission rules** for each client type.
+3. Express security policies in **OpenAPI securitySchemes/security** along with business rules that schemas alone cannot capture.
+4. Document **401, 403, 404, 429, WWW-Authenticate, and Problem Details**, with reproducible examples.
+5. Build a **sandbox isolated from production** in terms of identity, data, side effects, quotas, and test account lifecycle.
+6. Create an **HTTP/curl quickstart** and **Spring Security** examples consistent with the published contract.
+7. Design tests that guard synchronization across **docs – OpenAPI – gateway – backend – sandbox**, including authorization and error flows.
 
-Một hướng dẫn API hoàn chỉnh phải trả lời được sáu câu hỏi trước request đầu tiên:
+Complete API documentation must answer six questions before the first request:
 
-| Câu hỏi từ người tích hợp | Tài liệu phải có |
+| Question from the integrator | Documentation must include |
 |---|---|
-| Tôi gọi vào đâu? | Base URL theo môi trường, TLS, version/path và trạng thái sẵn có |
-| Tôi là ai? | Loại client, quy trình cấp danh tính/credential, chủ thể token |
-| Tôi lấy token như thế nào? | OAuth2/OIDC flow đúng, issuer/authorization/token endpoints, PKCE khi dùng |
-| Token này được làm gì? | Scopes, tenant/resource ownership, trạng thái và policy ràng buộc |
-| Khi thất bại thì sao? | Status, mã lỗi ổn định, challenge, retry, correlation ID và cách sửa |
-| Làm sao thử an toàn? | Sandbox, test data, mock side effects, quota, reset, idempotency và giới hạn |
+| Where do I send requests? | Per-environment base URLs, TLS, version/path, and availability status |
+| Who am I? | Client type, identity/credential provisioning process, token subject |
+| How do I get a token? | Proper OAuth2/OIDC flow, issuer/authorization/token endpoints, PKCE when applicable |
+| What can this token do? | Scopes, tenant/resource ownership, state and policy constraints |
+| What happens on failure? | Statuses, stable error codes, challenges, retries, correlation IDs, and remediation |
+| How do I test safely? | Sandbox, test data, mocked side effects, quotas, resets, idempotency, and limits |
 
-**Tài liệu là một phần của hợp đồng API**. Nếu code trả 404 để che resource của tenant khác nhưng docs hứa 403; hoặc gateway yêu cầu scope **orders:write** trong khi OpenAPI ghi **orders:create**, người học sẽ không thể viết integration test đáng tin và hỗ trợ kỹ thuật không thể phân loại lỗi.
+**Documentation is part of the API contract.** If code returns 404 to hide another tenant's resource while docs promise 403, or the gateway requires scope **orders:write** while OpenAPI lists **orders:create**, learners cannot write reliable integration tests and technical support cannot triage failures.
 
-## 2. Authentication và authorization không đồng nghĩa
+## 2. Authentication and Authorization Are Not Synonymous
 
-**Authentication** xác minh danh tính caller và credential. **Authorization** quyết định hành động hiện tại có được thực hiện trên **resource cụ thể** hay không, với context tenant, owner, trạng thái, thời điểm và chính sách. Một token **đúng chữ ký và chưa hết hạn** vẫn có thể không có quyền sửa đơn của người khác.
+**Authentication** verifies the identity of the caller and credential. **Authorization** decides whether the current action is allowed on a **specific resource**, given context such as tenant, owner, state, time, and policy. A token with a **valid signature that has not expired** may still lack permission to modify someone else's order.
 
 ~~~mermaid
 flowchart TD
@@ -44,21 +44,21 @@ flowchart TD
     D -->|Reject safely| E["401 / 403 / 404 / 409"]
 ~~~
 
-**Không phải mọi client đều dùng cùng flow:**
+**Not every client uses the same flow:**
 
-| Client/use case | Mô hình thường phù hợp | Điều cần giải thích |
+| Client/use case | Typically suitable model | What needs explanation |
 |---|---|---|
-| Web app tương tác có người dùng | **Authorization Code + PKCE** với OAuth2/OIDC, hoặc **BFF + cookie session** | Redirect URI, PKCE, session/CSRF và logout |
-| Mobile/native | Authorization Code + PKCE qua browser hệ thống | Không nhúng client secret trong ứng dụng phân phối |
-| Backend-to-backend không có người dùng | **Client Credentials** với service principal | Được cấp quyền theo service, **không giả làm user** |
-| Hệ thống ngoài gửi webhook | Chữ ký webhook/mTLS hoặc cơ chế service-to-service riêng | Verify signature, replay window, tenant mapping |
-| Public API đọc tài nguyên công khai | Có thể không cần credential | Rate/abuse controls và giới hạn thông tin công khai |
+| Interactive web app with users | **Authorization Code + PKCE** with OAuth2/OIDC, or **BFF + cookie session** | Redirect URIs, PKCE, session/CSRF, and logout |
+| Mobile/native | Authorization Code + PKCE via system browser | Do not embed client secrets in distributed applications |
+| Backend-to-backend with no user | **Client Credentials** with service principal | Granted permissions per service; **does not impersonate a user** |
+| External system sending webhooks | Webhook signatures/mTLS or dedicated service-to-service mechanism | Signature verification, replay window, tenant mapping |
+| Public API reading public resources | May not require credentials | Rate/abuse controls and public data boundaries |
 
-**OAuth2** là khuôn khổ ủy quyền/cấp access token. Nếu cần xác nhận danh tính người dùng đăng nhập theo chuẩn, dùng **OpenID Connect (OIDC)** bên trên OAuth2. **ID token không thay access token** gửi tới resource server. Client credentials không chứng minh có một người dùng cụ thể đứng sau request; API yêu cầu user consent/owner không nên chấp nhận service token như user token mà không có chính sách delegation rõ ràng.
+**OAuth2** is an authorization/access-token issuance framework. When standard verification of a logged-in user's identity is needed, use **OpenID Connect (OIDC)** on top of OAuth2. **An ID token does not replace an access token** sent to a resource server. Client credentials do not prove a specific end user stands behind the request; APIs requiring user consent/ownership must not accept a service token as a user token without an explicit delegation policy.
 
-### 2.1. Access token là bearer credential
+### 2.1. An Access Token Is a Bearer Credential
 
-Ví dụ API yêu cầu access token trong header:
+Example API requiring an access token in the header:
 
 ~~~http
 GET /v1/orders/57337722-1111-4444-8888-999999999999 HTTP/1.1
@@ -67,48 +67,48 @@ Authorization: Bearer <sandbox-access-token>
 Accept: application/json
 ~~~
 
-**Không đặt access token trong query string**, URL, log, screenshot hay mã nguồn commit lên Git. Thực hành dùng **HTTPS**, storage bảo vệ credential và chỉ cấp quyền tối thiểu. Refresh token, nếu provider phát, có thời hạn và chính sách xoay/thu hồi riêng; không giả định mọi client đều nhận refresh token hoặc có thể dùng mãi.
+**Never place access tokens in query strings**, URLs, logs, screenshots, or source code committed to Git. Enforce **HTTPS**, protected credential storage, and least-privilege grants. Refresh tokens, if issued by the provider, have their own lifetime and rotation/revocation policies; do not assume every client receives a refresh token or can use one indefinitely.
 
-Với **JWT**, resource server cần xác minh **signature, issuer (iss), audience (aud), thời gian exp/nbf, thuật toán/khóa được tin, scope/authority**. **Decode payload JWT chỉ là đọc JSON, không phải xác thực chữ ký**. Với **opaque token**, API/gateway thường dùng introspection theo kênh tin cậy hoặc một cơ chế xác thực do issuer cung cấp; client không được dựa vào khả năng decode token để quyết định quyền. Token có audience cho Service A không mặc nhiên hợp lệ với Orders API.
+For **JWTs**, the resource server must verify **signature, issuer (iss), audience (aud), exp/nbf timestamps, trusted algorithms/keys, and scopes/authorities**. **Decoding a JWT payload is just reading JSON, not verifying its signature.** For **opaque tokens**, the API/gateway typically uses introspection over a trusted channel or a verification mechanism provided by the issuer; clients must not rely on decoding tokens to decide permissions. A token whose audience is Service A is not automatically valid for the Orders API.
 
-### 2.2. Scope, role và quyền tài nguyên
+### 2.2. Scopes, Roles, and Resource Permissions
 
-**Scope** mô tả mức ủy quyền token được cấp, ví dụ **orders:read, orders:write, reports:export**; **role** là nhóm quyền nội bộ như **viewer, operator, admin**, thường gắn với organization/tenant. Chúng không tự đồng nhất. Trong tài liệu, hãy ghi rõ scope nào cho phép gọi route và **điều kiện domain bổ sung**.
+**Scopes** describe the level of delegated authorization granted to a token, such as **orders:read, orders:write, reports:export**; **roles** are internal permission groups like **viewer, operator, admin**, usually bound to an organization/tenant. They are not automatically identical. In documentation, specify which scope allows calling a route as well as **additional domain conditions**.
 
-| Hành động | Scope tối thiểu | Quy tắc domain cần kiểm tra |
+| Action | Minimum scope | Domain rules to enforce |
 |---|---|---|
-| GET /v1/orders | orders:read | Chỉ liệt kê đơn trong tenant và phạm vi được giao |
-| GET /v1/orders/{id} | orders:read | Tenant + owner hoặc quyền đọc được ủy quyền |
-| POST /v1/orders | orders:write | Cart thuộc principal/tenant, eligible và chưa checkout |
-| PATCH /v1/orders/{id} | orders:write | Tenant/owner, state cho phép đổi, If-Match/version |
-| POST /v1/reports | reports:export | Tenant có entitlement, quota và giới hạn dữ liệu |
+| GET /v1/orders | orders:read | List only orders within the tenant and assigned scope |
+| GET /v1/orders/{id} | orders:read | Tenant + owner or delegated read permission |
+| POST /v1/orders | orders:write | Cart belongs to principal/tenant, is eligible, and not yet checked out |
+| PATCH /v1/orders/{id} | orders:write | Tenant/owner, state allows modification, If-Match/version |
+| POST /v1/reports | reports:export | Tenant has entitlement, quota, and data limits |
 
-**BOLA/IDOR:** API trả 200 khi caller biết UUID resource của tenant khác là lỗi phân quyền, cho dù token hợp lệ và có **orders:read**. Trong tài liệu, không chỉ viết “requires authentication”; cần phân biệt **route-level scope** với **object-level checks**. Không tin tenantId/actorId do client tự gửi trong body/query thay vì principal đã được xác minh.
+**BOLA/IDOR:** an API returning 200 when a caller knows another tenant's resource UUID is an authorization bug, even if the token is valid and holds **orders:read**. In documentation, do not just write "requires authentication"; distinguish **route-level scopes** from **object-level checks**. Never trust a client-supplied `tenantId`/`actorId` in the body or query instead of the verified principal.
 
-**Trạng thái nghiệp vụ** cũng là điều kiện: khách có quyền sửa đơn nhưng đơn đã **SHIPPED** có thể nhận **409 Conflict**; nếu If-Match cũ, dùng **412 Precondition Failed**; chúng không tự động là lỗi 403. Mã lỗi giúp client phân biệt “cần xin quyền” với “cần tải lại trạng thái”.
+**Business state** is also a condition: a customer authorized to edit orders whose order is already **SHIPPED** may receive **409 Conflict**; if `If-Match` is stale, return **412 Precondition Failed**; these are not automatically 403 errors. Error codes help clients distinguish "need to request permission" from "need to reload state".
 
-### 2.3. 401, 403 và 404 cần có quy tắc rõ
+### 2.3. 401, 403, and 404 Need Clear Rules
 
-| Tình huống | Status thường phù hợp | Ý nghĩa dành cho developer |
+| Scenario | Typically appropriate status | Meaning for the developer |
 |---|---|---|
-| Thiếu/không hợp lệ/hết hạn bearer token | **401 Unauthorized** | Lấy token hợp lệ, kiểm issuer/audience/time |
-| Token hợp lệ, thiếu scope/permission | **403 Forbidden** | Cần quyền khác; lặp lại y nguyên không giải quyết |
-| Resource không tồn tại hoặc không được tiết lộ | **404 Not Found** | Không xác nhận sự tồn tại của resource ngoài scope |
-| Body không qua validation | **400 Bad Request** | Sửa request theo schema |
-| Business state conflict | **409 Conflict** | Đối soát trạng thái, không xin token mới vô ích |
-| Conditional update If-Match không thỏa | **412 Precondition Failed** | Đọc representation mới và xử lý xung đột |
-| Rate limit tạm thời | **429 Too Many Requests** | Chờ theo Retry-After và retry budget |
-| Dependency/gateway tạm lỗi | **502/503/504** tùy tầng | Backoff, giữ idempotency/tra operation trước retry |
+| Missing/invalid/expired bearer token | **401 Unauthorized** | Obtain a valid token; check issuer/audience/time |
+| Valid token, missing scope/permission | **403 Forbidden** | Different permissions needed; retrying identically will not succeed |
+| Resource does not exist or is not disclosed | **404 Not Found** | Do not confirm the existence of out-of-scope resources |
+| Body fails validation | **400 Bad Request** | Fix the request per schema |
+| Business state conflict | **409 Conflict** | Reconcile state; do not wastefully request a new token |
+| Conditional update If-Match unsatisfied | **412 Precondition Failed** | Read latest representation and resolve conflict |
+| Temporary rate limit | **429 Too Many Requests** | Wait per Retry-After and retry budget |
+| Temporary dependency/gateway failure | **502/503/504** depending on layer | Backoff, preserve idempotency/check operation before retrying |
 
-**401** theo HTTP semantics cần challenge **WWW-Authenticate** phù hợp với scheme; với OAuth2 Bearer, **RFC 6750** định nghĩa các giá trị như **invalid_token** và **insufficient_scope**. **403 không phải lời yêu cầu đăng nhập lại** nếu principal đã xác thực, và **404 có thể được dùng để không công bố resource bị cấm** theo chính sách nhất quán. API không nên trả về danh sách scope của người dùng khác hoặc mô tả chính xác policy nội bộ nhạy cảm.
+**401** per HTTP semantics requires a **WWW-Authenticate** challenge matching the scheme; for OAuth2 Bearer, **RFC 6750** defines values such as **invalid_token** and **insufficient_scope**. **403 is not a prompt to log in again** if the principal is already authenticated, and **404 may be used to conceal forbidden resources** under a consistent policy. APIs should not return lists of other users' scopes or expose sensitive internal policy details.
 
-## 3. Đưa bảo mật vào OpenAPI 3.1 và phần mô tả nghiệp vụ
+## 3. Putting Security into OpenAPI 3.1 and Business Prose
 
-OpenAPI mô tả **cơ chế nhận credential** và **yêu cầu bảo mật theo operation**. Nó **không tự thực thi JWT validation** và không thể biểu diễn đầy đủ mọi quan hệ owner, tenant hay trạng thái dữ liệu. Vì vậy cần kết hợp **schema máy đọc được** với diễn giải/ma trận quyền cho nhà phát triển.
+OpenAPI describes **credential mechanisms** and **per-operation security requirements**. It **does not execute JWT validation itself** and cannot fully express every owner, tenant, or data-state relationship. Therefore, combine **machine-readable schemas** with developer-facing explanations and permission matrices.
 
-### 3.1. Ví dụ OpenAPI dành cho người tích hợp
+### 3.1. Integrator-Focused OpenAPI Example
 
-Đây là một trích đoạn **OpenAPI 3.1.0** minh họa. Các host **example.test** là địa chỉ giả để trình bày, **không phải môi trường có thể gọi thật**. Khi publish, thay bằng endpoints thực đã được cấp và kiểm thử.
+This is an illustrative **OpenAPI 3.1.0** excerpt. **example.test** hosts are dummy addresses for presentation, **not callable live environments**. Before publishing, replace them with real provisioned and tested endpoints.
 
 ~~~yaml
 openapi: 3.1.0
@@ -245,9 +245,9 @@ paths:
         '404': { description: Not found or not visible }
 ~~~
 
-**Giới hạn quan trọng của ví dụ:** các **authorizationUrl/tokenUrl** đang trỏ tới sandbox. Trong tài liệu production, phải cung cấp **spec/metadata issuer tương ứng** hoặc cơ chế chọn server+security metadata chính xác; việc đổi mỗi **servers.url** trong OpenAPI **không tự đổi token endpoint**. Mỗi môi trường phải dùng access token có **issuer/audience** của môi trường đó, không copy token sandbox sang production.
+**Important limitation of the example:** **authorizationUrl/tokenUrl** currently point to sandbox. In production documentation, provide **the corresponding issuer spec/metadata** or a mechanism to select the right server+security metadata; changing **servers.url** alone in OpenAPI **does not change the token endpoint**. Each environment must use access tokens with that environment's **issuer/audience**; never copy sandbox tokens into production.
 
-Khi dùng nhiều credential loại khác nhau, OpenAPI cho phép định nghĩa thêm:
+When supporting multiple credential types, OpenAPI lets you define additional schemes:
 
 ~~~yaml
 components:
@@ -262,45 +262,45 @@ components:
       name: X-Partner-Key
 ~~~
 
-**Đây là trích đoạn độc lập**, không nối nguyên văn vào một file đã có **components** nếu chưa merge đúng cấu trúc. **bearerFormat: JWT** là gợi ý định dạng, không bắt validator kiểm chữ ký hay audience. Một **API key** nếu được hỗ trợ phải có quy tắc tạo/xoay/thu hồi, phạm vi và lưu trữ riêng; không coi key là người dùng hay dùng chung cho mọi tenant. Đừng công bố phương thức không thật sự được backend hỗ trợ.
+**This is a standalone excerpt**; do not paste it verbatim into a file that already has **components** without merging the structure properly. **bearerFormat: JWT** is a formatting hint, not a directive forcing validators to check signatures or audiences. An **API key**, if supported, must have its own creation/rotation/revocation rules, scope, and storage; do not treat a key as a user or share one across tenants. Never publish schemes not genuinely supported by the backend.
 
-### 3.2. Logic của security requirement trong OpenAPI
+### 3.2. Logic of Security Requirements in OpenAPI
 
 ~~~yaml
-# Ở mức operation: cần scope orders:read.
+# At operation level: requires scope orders:read.
 security:
   - ordersOAuth: [orders:read]
 
-# Hai phương án độc lập: credential A HOẶC credential B.
+# Two independent alternatives: credential A OR credential B.
 security:
   - ordersOAuth: [orders:read]
   - bearerAuth: []
 
-# Trong cùng một object là điều kiện AND (nếu hệ thống hỗ trợ).
+# Within the same object is an AND condition (if supported by the system).
 security:
   - partnerApiKey: []
     ordersOAuth: [orders:read]
 
-# Override bảo mật root: operation này không yêu cầu credential.
+# Overrides root security: this operation requires no credentials.
 security: []
 ~~~
 
-**Mỗi phần tử mảng security là OR; nhiều scheme trong một object là AND**. Với OAuth2/OpenID Connect, danh sách scope trong object mô tả **các scope bắt buộc đồng thời** (tùy mô hình quyền thực tế), không nên tùy tiện đặt nhiều scope nếu backend chỉ yêu cầu một. **security: []** trong operation **ghi đè security cấp root**, nên việc dùng sai có thể công bố một endpoint nhạy cảm là public. Test spec và thực thi để tránh nhầm.
+**Each array element under `security` is OR; multiple schemes inside one object are AND.** For OAuth2/OpenID Connect, the scope list inside an object describes **scopes required simultaneously** (depending on the actual permission model), so do not list multiple scopes arbitrarily if the backend only requires one. **`security: []`** on an operation **overrides root-level security**, so misuse can expose a sensitive endpoint publicly. Test both the spec and enforcement to avoid mistakes.
 
-### 3.3. Những gì OpenAPI cần bổ sung bằng prose
+### 3.3. What OpenAPI Needs Supplemented in Prose
 
-- **Ai được cấp credential:** cách đăng ký ứng dụng, phê duyệt scope, client secret rotation, người liên hệ và thời gian hiệu lực.
-- **Ranh giới quyền:** actor và tenant rút từ token đã xác minh, các role được phép, owner/beneficiary và trạng thái hợp lệ.
-- **Môi trường:** base URL, issuer/audience, JWKS/discovery, certificate/TLS, quota, test accounts và sandbox data.
-- **HTTP errors:** Problem Details ổn định, ví dụ 401/403/404, Retry-After, correlation ID, idempotency khi retry.
-- **Vòng đời quyền:** revoke scope/token, đổi vai trò, khóa account, quyền theo tenant thay đổi thì truy vấn hiện tại được cập nhật thế nào.
-- **Độ tin cậy:** 201/202, Location, trạng thái bất đồng bộ, retry và đối soát sau timeout.
+- **Who gets credentials:** how to register an application, scope approval, client secret rotation, contacts, and validity period.
+- **Permission boundaries:** actor and tenant extracted from the verified token, permitted roles, owner/beneficiary, and valid states.
+- **Environments:** base URLs, issuer/audience, JWKS/discovery, certificates/TLS, quotas, test accounts, and sandbox data.
+- **HTTP errors:** stable Problem Details, 401/403/404 examples, Retry-After, correlation IDs, idempotency on retry.
+- **Permission lifecycle:** revoking scopes/tokens, changing roles, locking accounts, and how ongoing queries behave when tenant permissions change.
+- **Reliability:** 201/202, Location, asynchronous states, retries, and post-timeout reconciliation.
 
-Quyền đọc qua **GET** không có nghĩa quyền cập nhật qua **PATCH**. Một SDK sinh tự động từ OpenAPI có thể gắn header Authorization đúng, nhưng **không thể suy ra tất cả điều kiện truy cập row** nếu docs chỉ mô tả bearerAuth. Tài liệu quyền phải chứa cả ví dụ **được phép** và **bị từ chối**.
+Read permission via **GET** does not imply update permission via **PATCH**. An SDK auto-generated from OpenAPI can attach the Authorization header properly, but **it cannot infer all row-level access conditions** if the docs only mention `bearerAuth`. Permission docs must contain both **allowed** and **denied** examples.
 
-## 4. Viết response lỗi đủ để developer tự sửa
+## 4. Writing Error Responses Clear Enough for Developers to Self-Correct
 
-Ví dụ không có access token:
+Example when access token is missing:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -316,7 +316,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Ví dụ token có mặt nhưng **không hợp lệ hoặc đã hết hạn**:
+Example when token is present but **invalid or expired**:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -332,7 +332,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Token hợp lệ nhưng thiếu scope có thể trả:
+A valid token missing the required scope may return:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -348,86 +348,86 @@ Cache-Control: no-store
 }
 ~~~
 
-Các challenge nêu trên là ví dụ theo **RFC 6750** cho bearer token; error descriptions chỉ nên cho thông tin **an toàn**, không tiết lộ nội bộ. Nếu lệnh bị từ chối do **BOLA**, tài liệu có thể quy định **404** để che sự tồn tại, thay vì công bố rằng order ID thật nhưng thuộc tenant khác. Tuyệt đối không trả **JWT, user profile nhạy cảm, policy engine internals hoặc stack trace** trong Problem Details.
+The challenges above follow **RFC 6750** examples for bearer tokens; error descriptions should provide **safe** information only, without leaking internals. If a command is rejected due to **BOLA**, documentation may specify **404** to conceal existence, rather than confirming that the order ID is real but belongs to another tenant. Never return **JWTs, sensitive user profiles, policy engine internals, or stack traces** in Problem Details.
 
-**Tên mã lỗi là contract có version:** client có thể dựa vào **code** để xử lý ổn định, còn **detail** là thông điệp hỗ trợ có thể bản địa hóa và thay đổi. Với 429, chỉ gửi Retry-After khi có chính sách chờ hợp lý; với 503, Retry-After là gợi ý khi tạm không phục vụ, không bảo đảm retry sẽ thành công. Thêm request/trace ID đã được tạo/kiểm soát tại trusted edge để hỗ trợ đối soát, không dùng token làm correlation ID.
+**Error code names are a versioned contract:** clients can rely on **code** for stable handling, whereas **detail** is a human-readable message that may be localized and changed. For 429, send `Retry-After` only when a reasonable wait policy exists; for 503, `Retry-After` is a hint during temporary unavailability, not a guarantee that the retry will succeed. Include a request/trace ID generated/controlled at a trusted edge to aid reconciliation; do not use tokens as correlation IDs.
 
-## 5. Thiết kế môi trường thử nghiệm tách biệt production
+## 5. Designing Test Environments Isolated from Production
 
-**Sandbox** là môi trường để người tích hợp học, phát hiện lỗi và kiểm thử theo contract **mà không gây tác động nghiệp vụ thật**. Nó không phải bản production được bật thêm một cờ **test=true** trong JSON, trừ khi hệ thống có thiết kế cô lập được chứng minh. Một sandbox đáng tin phải tách **identity, credentials, data, downstream side effects, quota và quyền vận hành**.
+A **sandbox** is an environment for integrators to learn, uncover bugs, and test against the contract **without causing real business effects**. It is not production with an extra **test=true** flag in JSON, unless the system has a proven isolation design. A trustworthy sandbox must separate **identity, credentials, data, downstream side effects, quotas, and operational permissions**.
 
-| Đặc tính | Sandbox | Staging nội bộ | Production |
+| Characteristic | Sandbox | Internal Staging | Production |
 |---|---|---|---|
-| Base URL minh họa | https://sandbox-api.example.test | https://staging-api.example.test | https://api.example.test |
+| Illustrative Base URL | https://sandbox-api.example.test | https://staging-api.example.test | https://api.example.test |
 | Identity provider | **Sandbox issuer**, test accounts | Staging issuer/test federation | Production issuer |
 | Audience | **orders-api-sandbox** | orders-api-staging | orders-api |
-| Credential | Test client, test scopes, TTL rõ | CI/internal credentials | Approved live client credentials |
-| Dữ liệu | Synthetic, có reset/seed | Dữ liệu kiểm thử nội bộ | Dữ liệu khách hàng thật |
-| Payment/SMS/email | Stub hoặc test mode **không phát thật** | Integration sandbox của đối tác | Side effects thật |
-| Quota | Giới hạn test được công bố | Capacity theo load test | Contract/billing/quota thật |
-| Độ ổn định | Có lịch reset/maintenance | Release-candidate validation | SLO đã cam kết |
-| Khả năng truy cập | Developer được cấp quyền | Team/CI nội bộ | Theo quy trình production |
+| Credentials | Test client, test scopes, clear TTL | CI/internal credentials | Approved live client credentials |
+| Data | Synthetic, resettable/seedable | Internal test data | Real customer data |
+| Payment/SMS/email | Stub or test mode **no real dispatch** | Partner integration sandbox | Real side effects |
+| Quota | Published test limits | Load-test capacity | Real contract/billing/quotas |
+| Stability | Scheduled reset/maintenance | Release-candidate validation | Committed SLO |
+| Accessibility | Authorized developers | Internal team/CI | Per production procedures |
 
-**Những URL, issuer và audience trong bảng là giả định minh họa.** Tài liệu đã phát hành phải cung cấp thông số **đang hoạt động** của nhà cung cấp, không để developer đoán hay tái sử dụng endpoint từ ví dụ. Nếu JWT sandbox có thể dùng được tại production, ranh giới môi trường đã bị phá; resource server production phải từ chối token sai **iss/aud/key/trust policy**, ngay cả khi scope name trùng.
+**The URLs, issuers, and audiences in the table are illustrative hypotheses.** Published documentation must supply **active** provider parameters so developers do not guess or reuse example endpoints. If a sandbox JWT works in production, the environment boundary is broken; production resource servers must reject tokens with the wrong **iss/aud/key/trust policy**, even when scope names match.
 
-### 5.1. Danh tính và quyền thử nghiệm
+### 5.1. Test Identities and Permissions
 
-Nhà phát triển cần quy trình cụ thể: đăng ký ứng dụng, nhận **test client ID**, cấp **client secret chỉ cho confidential client**, đăng ký redirect URIs cho flow user, chọn test tenant và scopes, kích hoạt/hủy ứng dụng. Không gửi client secret qua email/chat public hoặc tài liệu markdown. Một sandbox hỗ trợ OAuth2 nên công bố:
+Developers need a concrete procedure: register an application, receive a **test client ID**, obtain a **client secret only for confidential clients**, register redirect URIs for user flows, pick test tenants and scopes, and activate/deactivate applications. Do not send client secrets via public email/chat or markdown docs. An OAuth2-capable sandbox should publish:
 
-- **Authorization endpoint, token endpoint, issuer, JWKS/discovery URL**, danh sách grant types, scopes được cấp và token lifetime.
-- **PKCE S256** cho public clients và user-driven flow; các redirect URI được allowlist và test với exact URI policy của provider.
-- Có/không hỗ trợ **refresh token**, refresh token rotation, revoke/introspection, logout và token reuse detection.
-- **Test personas** có quyền phân biệt: viewer, editor, admin của tenant A; user bị khóa/không có scope; tenant B để thử BOLA.
-- Quy trình **approval scope**: cách xin thêm quyền, ai phê duyệt, thời gian cập nhật token; đổi permission không nhất thiết làm token cũ tự có thêm scope.
+- **Authorization endpoint, token endpoint, issuer, JWKS/discovery URL**, supported grant types, available scopes, and token lifetimes.
+- **PKCE S256** for public clients and user-driven flows; allowlisted redirect URIs tested against the provider's exact URI matching policy.
+- Whether **refresh tokens**, refresh token rotation, revocation/introspection, logout, and token reuse detection are supported.
+- **Test personas** with distinct permissions: viewer, editor, admin of tenant A; locked/no-scope user; tenant B to test BOLA.
+- **Scope approval process**: how to request more permissions, who approves, when tokens reflect updates; changing permissions does not necessarily update an already-issued token.
 
-**Authorization Code + PKCE**: client tạo **code_verifier** có entropy cao, gửi **code_challenge** được tính bằng **BASE64URL(SHA256(code_verifier))**, rồi chứng minh verifier khi đổi authorization code lấy token. **PKCE không thay client authentication** của confidential client; nó giúp bảo vệ authorization code. Mobile/SPA không được nhúng shared client secret rồi gọi đó là bảo mật. Nếu dùng BFF cookie, docs phải mô tả session/CSRF/SameSite/HttpOnly/Secure và ranh giới token được giữ ở backend.
+**Authorization Code + PKCE**: the client generates a high-entropy **code_verifier**, sends **code_challenge** computed as **BASE64URL(SHA256(code_verifier))**, and proves possession of the verifier when exchanging the authorization code for a token. **PKCE does not replace client authentication** for confidential clients; it protects the authorization code. Mobile/SPAs must not embed a shared client secret and call it secure. When using BFF cookies, docs must describe session/CSRF/SameSite/HttpOnly/Secure and keep tokens confined to the backend.
 
-### 5.2. Dữ liệu, side effects và fixture tái lập
+### 5.2. Data, Side Effects, and Reproducible Fixtures
 
-Một bộ fixture tối thiểu có thể gồm:
+A minimal fixture set might include:
 
-| Đối tượng thử | Trạng thái fixture | Mục đích |
+| Test subject | Fixture state | Purpose |
 |---|---|---|
-| Tenant A, viewer | Có scope orders:read | GET được phép, POST bị 403 |
-| Tenant A, editor | Có scope orders:write và owner hợp lệ | POST/GET trong tenant |
-| Tenant B, editor | Quyền hợp lệ ở tenant B | Thử cross-tenant 404/403 |
-| Cart A1 | OPEN, thuộc editor A | POST tạo order trả 201 |
-| Cart A2 | CHECKED_OUT | POST trả 409 |
-| Order A3 | SHIPPED, version=4 | PATCH bị conflict hoặc precondition |
-| Payment test | success, decline, timeout có thể kích hoạt | Test 202/async reconciliation |
+| Tenant A, viewer | Has scope orders:read | GET permitted, POST returns 403 |
+| Tenant A, editor | Has scope orders:write and valid owner | POST/GET within tenant |
+| Tenant B, editor | Valid permissions in tenant B | Test cross-tenant 404/403 |
+| Cart A1 | OPEN, belongs to editor A | POST creates order returning 201 |
+| Cart A2 | CHECKED_OUT | POST returns 409 |
+| Order A3 | SHIPPED, version=4 | PATCH conflicts or precondition fails |
+| Test payment | Triggerable success, decline, timeout | Test 202/async reconciliation |
 
-Cung cấp **test data seed/reset** có cơ chế điều khiển và idempotency: reset tenant A không xóa dữ liệu test của tenant B, không làm mất cùng lúc kết quả của team khác. Nêu rõ fixture IDs có ổn định không, TTL dữ liệu, lịch xóa định kỳ và rủi ro khi chạy test song song. Với webhook, docs phải cho biết test event types, delivery/retry, test signing secret, cách xác minh chữ ký và replay; không gửi webhook thử tới URL nhận thanh toán production.
+Provide **test data seeding/reset** with access control and idempotency: resetting tenant A must not wipe tenant B's test data or disrupt another team's concurrent run. State clearly whether fixture IDs are stable, data TTL, periodic cleanup schedules, and risks of parallel test runs. For webhooks, docs must cover test event types, delivery/retry, test signing secrets, signature verification, and replay; never send test webhooks to production payment-receiving URLs.
 
-**Không dùng dữ liệu khách hàng production đã sao chép nguyên vẹn** để “giống thật”. Khi cần dữ liệu thực tế hóa, dùng tổng hợp/anonymization được đánh giá, kiểm tra không thể tái nhận dạng và giới hạn quyền truy cập. Test environment không được có đường đi lặng lẽ tới **payment charge, email/SMS thật, kho thật hoặc tài khoản người dùng thật**. Nếu tích hợp payment provider có chế độ test, phải mô tả rõ chỉ chấp nhận test credentials/methods và cách xác minh không thu tiền.
+**Do not copy raw production customer data** to make the sandbox "realistic". When realistic data is needed, use evaluated synthetic/anonymized datasets verified against re-identification and restrict access. Test environments must have no silent path to **real payment charges, real email/SMS, real inventory, or real user accounts**. If integrating a payment provider's test mode, explicitly document that only test credentials/methods are accepted and how to verify no real funds move.
 
-### 5.3. Giới hạn và các lỗi có chủ đích
+### 5.3. Limits and Intentional Faults
 
-Sandbox thường có capacity thấp hơn production. Hãy công bố **RPS/burst, quota theo test tenant/client, max payload, pagination limit, timeout, giới hạn jobs đang chạy, lịch maintenance và thời gian reset**. Request vượt nhịp trả **429** đúng Retry-After; hệ thống sandbox đang maintenance nên trả **503**, không gán đó là lạm dụng của developer.
+Sandboxes generally have lower capacity than production. Publish **RPS/burst, per-test-tenant/client quotas, max payload, pagination limits, timeouts, concurrent job limits, maintenance windows, and reset schedules**. Requests exceeding rate limits return **429** with an accurate `Retry-After`; a sandbox under maintenance should return **503**, not label it as developer abuse.
 
-Cho phép **fault simulation** có kiểm soát như payment decline, upstream timeout hoặc webhook retry bằng fixture/endpoint test **được phân quyền riêng**. Không dùng query **forceSuccess=true** trên endpoint production như cách thử lỗi; không cho caller bật debug để lộ stack trace/token. Sandbox cần có log/trace correlation giúp developer gửi request ID cho support mà không gửi bí mật.
+Allow controlled **fault simulation** such as payment declines, upstream timeouts, or webhook retries via **separately authorized** test fixtures/endpoints. Never put query parameters like **forceSuccess=true** on production endpoints as a way to test failures; never let callers toggle debug flags that expose stack traces or tokens. Sandboxes need log/trace correlation so developers can share a request ID with support without sending secrets.
 
-### 5.4. Quản trị nhiều phiên bản môi trường
+### 5.4. Managing Multiple Environment Versions
 
-Sandbox có thể dùng release mới sớm hơn production để thử tính tương thích, nhưng tài liệu phải ghi **OpenAPI version, API version, deploy/version notice, danh sách breaking changes và lịch deprecation**. Khác biệt có chủ đích cần nằm trong bảng capability, không ẩn trong lỗi 404. Nếu thay đổi issuer, JWKS/algorithm, OAuth flow, cookie hay scope name, phải có migration guide và test chạy trước ngày chuyển đổi.
+Sandbox may run newer releases ahead of production for compatibility testing, but documentation must state **OpenAPI version, API version, deploy/version notices, breaking-change lists, and deprecation schedules**. Intentional differences belong in a capability matrix, not hidden behind 404 errors. If changing issuer, JWKS/algorithm, OAuth flow, cookies, or scope names, provide a migration guide and run tests before cutover.
 
-## 6. Quickstart cho đối tác: từ credential đến request đầu tiên
+## 6. Partner Quickstart: From Credentials to First Request
 
-Mục tiêu của quickstart là developer làm được một **happy path và một failure path** trong sandbox mà không cần nhờ support cấp dữ liệu giả thủ công. Các lệnh sau là ví dụ **Bash/curl**, địa chỉ **example.test** không gọi được nếu chưa có sandbox thật, và các biến môi trường phải được cấp từ hệ thống credential phù hợp.
+The goal of the quickstart is for a developer to complete one **happy path and one failure path** in the sandbox without asking support to provision fake data manually. The commands below are **Bash/curl** examples; **example.test** addresses are not reachable without a real sandbox, and environment variables must be supplied by the appropriate credential system.
 
-### Bước 1 — Nhận quyền và chọn đúng môi trường
+### Step 1 — Obtain Permissions and Select the Right Environment
 
-Đăng ký **sandbox client**, xác nhận flow theo loại ứng dụng, test tenant, scope được cấp và endpoint OAuth2. Kiểm tra tài liệu **OIDC discovery / issuer metadata** do provider công bố; đừng suy token URL từ API base URL. Không bỏ qua TLS certificate validation, không copy production client secret sang shell sandbox.
+Register a **sandbox client**, confirm the flow for your application type, test tenant, granted scopes, and OAuth2 endpoints. Check the **OIDC discovery / issuer metadata** published by the provider; do not guess the token URL from the API base URL. Never disable TLS certificate validation or copy a production client secret into a sandbox shell.
 
-### Bước 2 — Lấy access token cho service client
+### Step 2 — Obtain an Access Token for a Service Client
 
-Ví dụ **client_credentials** chỉ được cấp **orders:read** theo OpenAPI minh họa. Confidential client giữ secret ở máy/secret manager an toàn; code bên dưới không in token ra terminal:
+The **client_credentials** example grants only **orders:read** per the illustrative OpenAPI. Confidential clients store secrets on the server/in a secure secret manager; the script below avoids printing the token to the terminal:
 
 ~~~bash
 export SANDBOX_API="https://sandbox-api.example.test"
 export SANDBOX_TOKEN_URL="https://sandbox-id.example.test/oauth2/token"
 
-# SANDBOX_CLIENT_ID và SANDBOX_CLIENT_SECRET do hệ thống test cấp riêng.
-# Không đưa hai giá trị này vào Git, lịch sử shell hoặc ảnh chụp.
+# SANDBOX_CLIENT_ID and SANDBOX_CLIENT_SECRET are issued separately by the test system.
+# Never put these two values in Git, shell history, or screenshots.
 TOKEN_RESPONSE="$(curl --fail-with-body --silent --show-error \
   --request POST "$SANDBOX_TOKEN_URL" \
   --user "$SANDBOX_CLIENT_ID:$SANDBOX_CLIENT_SECRET" \
@@ -437,9 +437,9 @@ SANDBOX_ACCESS_TOKEN="$(printf '%s' "$TOKEN_RESPONSE" | jq -r '.access_token')"
 unset TOKEN_RESPONSE
 ~~~
 
-Ví dụ giả định máy có **curl/jq** và issuer hỗ trợ HTTP Basic client authentication cho confidential client. Trong thực tế phải tuân cơ chế client authentication provider công bố; **không** dùng client_credentials trong browser/mobile app để cất secret. Token trong process memory và môi trường shell vẫn là bí mật: không bật shell tracing **set -x**, không paste full command có secret vào ticket/chat, giới hạn thời gian session, và xóa biến sau thử nghiệm.
+The example assumes **curl/jq** are installed and the issuer supports HTTP Basic client authentication for confidential clients. In practice, follow the client authentication mechanism published by the provider; **never** use `client_credentials` in browser/mobile apps that would embed secrets. Tokens in process memory and shell environments remain secrets: do not enable shell tracing `set -x`, do not paste full commands containing secrets into tickets/chats, keep session lifetimes short, and unset variables after testing.
 
-### Bước 3 — Gọi GET bằng token vừa cấp
+### Step 3 — Call GET with the Issued Token
 
 ~~~bash
 curl --include --silent --show-error \
@@ -448,11 +448,11 @@ curl --include --silent --show-error \
   "$SANDBOX_API/v1/orders?limit=20"
 ~~~
 
-Kỳ vọng **200 OK** với các order mà **service principal** thực sự được cấp quyền đọc, hoặc **403** nếu scope/entitlement chưa có. **Không mặc định client_credentials đại diện một user** và không bảo đảm mọi endpoint/orders thuộc mọi tenant được liệt kê. Khi hết hạn, lấy token mới theo grant được hỗ trợ; khi sai audience/issuer, phải lấy token ở đúng issuer/môi trường chứ không sửa JWT bằng tay.
+Expect **200 OK** with orders the **service principal** is genuinely authorized to read, or **403** if scopes/entitlements are missing. **Do not assume `client_credentials` represents an end user** or guarantees listing every endpoint/order across all tenants. On expiration, obtain a new token using a supported grant; on wrong audience/issuer, request a token from the right issuer/environment rather than manually editing the JWT.
 
-### Bước 4 — Tạo order với user-driven token
+### Step 4 — Create an Order with a User-Driven Token
 
-Vì ví dụ OpenAPI chỉ cấp **orders:write** cho flow Authorization Code, trước tiên đăng nhập một **test persona editor** bằng **Authorization Code + PKCE** theo hướng dẫn issuer, rồi dùng **access token dành cho Orders API**. Không dùng ID token. Request tạo order cần **Idempotency-Key** ổn định trong lần retry:
+Because the OpenAPI example grants **orders:write** only to the Authorization Code flow, first sign in as an **editor test persona** via **Authorization Code + PKCE** per issuer instructions, then use the **access token targeted at the Orders API**. Do not use an ID token. The order creation request requires a stable **Idempotency-Key** across retries:
 
 ~~~bash
 export SANDBOX_CART_ID="11111111-2222-4333-8444-555555555555"
@@ -475,19 +475,19 @@ Content-Type: application/json
 {"id":"57337722-1111-4444-8888-999999999999","status":"PENDING"}
 ~~~
 
-**Chỉ trả 201 sau commit** nếu resource order đã được tạo. Với xử lý chỉ mới nhận bền vững, trả **202 Accepted** cùng URI operation/job và cách polling; 202 không hứa payment thành công. Nếu request timeout sau khi server commit, client retry **cùng key và payload**, không tạo key mới hay thanh toán hai lần. Để đối soát có thể dùng GET theo Location hoặc operation ID. Với idempotency replay, status/headers/body được trả theo hợp đồng công bố, không tự sinh order mới.
+**Return 201 only after commit** once the order resource has been created. For processing that has only been durably accepted, return **202 Accepted** with an operation/job URI and polling instructions; 202 does not promise payment succeeded. If a request times out after server commit, the client retries **with the same key and payload**, without generating a new key or charging twice. To reconcile, GET the Location or operation ID. On idempotency replay, status/headers/body are returned per the published contract without creating a new order.
 
-### Bước 5 — Thử failure path và dọn môi trường
+### Step 5 — Test Failure Paths and Clean Up the Environment
 
-Gọi POST bằng persona chỉ có **orders:read** để thấy **403/INSUFFICIENT_SCOPE**; gọi order thuộc tenant khác để thấy **404/403 che thông tin** theo policy; thử token sai môi trường để thấy **401/INVALID_TOKEN**. Khi nhận **429**, giảm nhịp và tôn trọng Retry-After; không spam để “kiểm chứng API đang an toàn”. Sau thử nghiệm, reset fixtures đúng tenant qua chức năng được cấp, thu hồi test token/secret bị lộ, dọn biến shell.
+Call POST with a persona holding only **orders:read** to observe **403/INSUFFICIENT_SCOPE**; request an order belonging to another tenant to observe **404/403 information hiding** per policy; test a token from the wrong environment to observe **401/INVALID_TOKEN**. When receiving **429**, slow down and honor `Retry-After`; do not spam to "prove the API is secure". After testing, reset tenant fixtures via the provided mechanism, revoke any exposed test tokens/secrets, and clear shell variables.
 
-**Checklist quickstart đạt** khi người mới có thể: lấy token theo flow hợp lệ, thấy 200 trong tenant của mình, tạo resource theo quyền, hiểu 401/403/404, xử lý retry an toàn và biết nơi gửi request ID khi cần hỗ trợ.
+**The quickstart checklist passes** when a newcomer can: obtain a token using a valid flow, observe 200 within their tenant, create resources per permissions, understand 401/403/404, handle retries safely, and know where to send a request ID when seeking support.
 
-## 7. Java/Spring Security phải thực thi đúng những gì tài liệu hứa
+## 7. Java/Spring Security Must Enforce Exactly What the Documentation Promises
 
-Các ví dụ dưới đây nhắm **Java 17, Spring Boot 3, Spring Security 6** với một **resource server dùng OAuth2 Bearer token**. Mẫu chỉ cho thấy ranh giới cần kiểm chứng: project thật phải có Spring Web, Validation, Spring Security, OAuth2 Resource Server, repository và cấu hình CORS/exception response nhất quán. Không coi trích đoạn là hệ thống có thể chạy độc lập.
+The examples below target **Java 17, Spring Boot 3, Spring Security 6** for a **resource server using OAuth2 Bearer tokens**. The samples illustrate the boundaries to verify: a real project needs Spring Web, Validation, Spring Security, OAuth2 Resource Server, repositories, and consistent CORS/exception responses. Do not treat excerpts as standalone runnable systems.
 
-### 7.1. Route-level authentication và scopes
+### 7.1. Route-Level Authentication and Scopes
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -522,19 +522,19 @@ class OrdersApiSecurity {
 }
 ~~~
 
-Spring Resource Server thường chuyển OAuth2 **scope** của JWT thành authority có tiền tố **SCOPE_**; phải kiểm tra claim thực tế của issuer và mapping converter nếu issuer dùng **scp, roles, permissions** theo cách khác. **Tắt CSRF** trong ví dụ **chỉ hợp lý với API bearer-only thực sự không xác thực write bằng cookie**. Nếu có browser session/BFF, phải bật CSRF protection cho write routes và cấu hình CORS/cookie riêng; không sao chép cấu hình này áp cho mọi app.
+Spring Resource Server typically maps OAuth2 JWT **scope** claims to authorities prefixed with **SCOPE_**; check the issuer's actual claims and converter mapping if the issuer uses **scp, roles, or permissions** differently. **Disabling CSRF** in the example **is valid only for strictly bearer-only APIs that never authenticate writes via cookies**. If browser sessions/BFF exist, enable CSRF protection on write routes and configure CORS/cookies separately; never copy this setting blindly to every app.
 
-**anyRequest().denyAll()** là deny-by-default trong ví dụ; ứng dụng thật cần khai báo có chủ đích các route khác, actuator/probe riêng và method PATCH/DELETE nếu hỗ trợ. Cấm mặc định tốt hơn để một endpoint mới vô tình chỉ cần token bất kỳ là truy cập được.
+**anyRequest().denyAll()** is deny-by-default in this example; real applications must intentionally declare other routes, dedicated actuator/probes, and PATCH/DELETE methods if supported. Denying by default is far safer than letting a newly added endpoint become accessible with any arbitrary token.
 
-### 7.2. Cố định issuer và audience theo môi trường
+### 7.2. Pinning Issuer and Audience per Environment
 
 ~~~properties
-# Giá trị minh họa cho profile sandbox, KHÔNG dùng khi chạy production.
+# Illustrative values for the sandbox profile; DO NOT use when running production.
 security.jwt.issuer=https://sandbox-id.example.test
 security.jwt.audience=orders-api-sandbox
 ~~~
 
-Ví dụ decoder xác minh issuer và audience:
+Example decoder verifying issuer and audience:
 
 ~~~java
 import java.util.List;
@@ -574,11 +574,11 @@ class OrdersJwtDecoderConfig {
 }
 ~~~
 
-**Lưu ý:** decoder lấy metadata/JWKS từ issuer tin cậy nên môi trường phải cấu hình network, certificate, cache/rotation và giới hạn trust rõ ràng. JWT validation còn cần chính sách **accepted algorithms/keys**, scope và nbf/exp/skew phù hợp; không cho phép token dùng **alg=none** hoặc issuer URL do client gửi. Sandbox/prod phải có **configuration tách biệt**, không bật đa issuer chỉ vì muốn “tiện test”. Nếu hệ thống dùng opaque token, dùng introspection thích hợp thay cho decoder này.
+**Note:** the decoder fetches metadata/JWKS from a trusted issuer, so the environment must explicitly configure networking, certificates, caching/rotation, and trust boundaries. JWT validation also requires policies on **accepted algorithms/keys**, scopes, and appropriate nbf/exp/skew; reject tokens using **alg=none** or client-supplied issuer URLs. Sandbox and prod must have **separate configurations**; never enable multiple issuers just for "testing convenience". If the system uses opaque tokens, use proper introspection instead of this decoder.
 
-### 7.3. Service kiểm tra quyền trên từng order
+### 7.3. Service Enforcing Per-Order Authorization
 
-Route GET có scope **orders:read** là điều kiện cần, chưa đủ. Backend vẫn phải giới hạn theo **tenant/owner** và policy domain:
+A GET route requiring **orders:read** is necessary but not sufficient. The backend must still restrict by **tenant/owner** and domain policies:
 
 ~~~java
 import java.util.Optional;
@@ -593,12 +593,12 @@ record VerifiedActor(UUID tenantId, String subject) {}
 record OrderSummary(UUID id, String status) {}
 
 interface VerifiedActorResolver {
-    // Chỉ nhận Jwt đã được resource server xác minh.
+    // Accepts only a Jwt already verified by the resource server.
     VerifiedActor fromJwt(Jwt jwt);
 }
 
 interface OrderViewRepository {
-    // Truy vấn SQL bắt buộc lọc tenant + principal hoặc quyền được ủy quyền.
+    // SQL query must filter by tenant + principal or delegated permissions.
     Optional<OrderSummary> findVisible(
             UUID tenantId, String subject, UUID orderId);
 }
@@ -627,41 +627,41 @@ class OrderReadController {
 }
 ~~~
 
-**VerifiedActorResolver** phải tra **tenant membership, loại principal và quyền delegation** theo hợp đồng, không chỉ parse header **X-Tenant-Id** hoặc tin claim tự khai. Nếu service token không đại diện owner user, repository cần policy service principal riêng; không lấy **subject** của service token và giả định đó là userId. Khi triển khai **tenant administrator** đọc order thành viên, cần mô tả và kiểm tra role/permission trong tenant, không bỏ điều kiện tenant khỏi query.
+**VerifiedActorResolver** must look up **tenant membership, principal type, and delegation rights** per the contract, rather than blindly parsing an **X-Tenant-Id** header or trusting self-asserted claims. If a service token does not represent an owner user, the repository needs a dedicated service principal policy; never take a service token's **subject** and assume it is a `userId`. When implementing **tenant administrator** reads of member orders, document and check the role/permission within the tenant rather than dropping the tenant filter from the query.
 
-Trả **404** cho order không nhìn thấy là một lựa chọn tránh tiết lộ sự tồn tại; **scope bị thiếu vẫn thường do security filter trả 403**. Tài liệu cần công bố điều này nhất quán. Trạng thái **409/412** dành cho conflict/version, không bị thay bằng 403 chỉ vì business không cho sửa.
+Returning **404** for invisible orders is an option to avoid disclosing existence; **missing scopes still typically return 403 from the security filter**. Documentation must state this consistently. Statuses **409/412** are for conflict/version errors, and must not be replaced by 403 simply because business rules forbid edits.
 
-### 7.4. Spring và proxy phải thống nhất lỗi bảo mật
+### 7.4. Spring and Proxies Must Unify Security Errors
 
-Khi gateway cũng kiểm JWT, backend và gateway phải thống nhất **issuer/audience/scope**. Tránh trường hợp gateway cho qua nhưng Spring trả 403 vì tên authority khác, hoặc gateway trả HTML 401 còn Spring trả JSON 401. Với API public, định nghĩa một schema **application/problem+json** có mã lỗi ổn định cho các lỗi do từng tầng tạo, trong khi giữ **WWW-Authenticate** đúng với bearer challenge. Không forward token tới service không tin cậy, và không dùng header giả identity của browser làm thông tin xác thực nội bộ.
+When a gateway also validates JWTs, the backend and gateway must agree on **issuer/audience/scopes**. Avoid situations where the gateway lets a request through only for Spring to return 403 due to a mismatched authority name, or where the gateway returns HTML 401 while Spring returns JSON 401. For public APIs, define an **application/problem+json** schema with stable error codes for errors produced by each layer, while preserving **WWW-Authenticate** on bearer challenges. Never forward tokens to untrusted services, and never use spoofable browser identity headers as internal authentication.
 
-## 8. Kiểm thử docs và sandbox như một sản phẩm
+## 8. Testing Docs and Sandbox as a Product
 
-**Tài liệu OpenAPI xanh không có nghĩa authorization an toàn**. Cần test cả **schema, response thật, quyền từng resource, môi trường thử và side effects**. Một ma trận test tối thiểu:
+**A green OpenAPI doc does not mean authorization is safe.** Test **schemas, real responses, per-resource permissions, test environments, and side effects**. A minimal test matrix:
 
-| Test | Request/fixture | Kỳ vọng |
+| Test | Request/fixture | Expectation |
 |---|---|---|
-| Không Authorization | GET order | **401** + WWW-Authenticate phù hợp |
-| JWT sai chữ ký/issuer/audience | GET sandbox với token khác issuer | **401**, không trả dữ liệu |
-| JWT hết hạn/nbf tương lai | GET với token không hợp lệ thời gian | **401**, không “nhẹ tay” trong sandbox |
-| Đúng issuer/aud, thiếu orders:read | GET order | **403** hoặc insufficient scope challenge |
-| Tenant A đọc order B | GET orderId B bằng persona A | **404/403** theo policy, không rò owner/tenant B |
-| Persona viewer tạo order | POST /v1/orders | **403**, không tạo order |
-| Persona editor tạo order A | POST hợp lệ + key mới | **201 + Location**, row đã commit |
-| POST timeout rồi retry cùng key | Hai HTTP attempts cùng payload | Một logical order, không tạo side effect mới |
-| Cùng key, body khác | Hai POST khác cartId | Conflict theo contract, không ghi đè kết quả cũ |
-| Cart đã checkout | POST với cart fixture đã đóng | **409**, không tạo đơn thứ hai |
-| 429/quota | Vượt ngưỡng sandbox công bố | **429 + Retry-After**, không ngụy trang lỗi hạ tầng |
-| Web browser + cookie route | Preflight/cookie POST trong BFF | CORS/CSRF/SameSite phù hợp |
-| Sandbox payment | Trigger success/decline/timeout | **Không thu tiền thật**, status/webhook như contract |
-| Token sandbox tại production | Dùng sandbox JWT trên prod test boundary | Từ chối **401**; không chia sẻ key/issuer |
-| Quyền bị thu hồi | Revoke/đổi role khi test | Hành vi đúng với token TTL/permission refresh policy |
+| Missing Authorization | GET order | **401** + appropriate WWW-Authenticate |
+| JWT wrong signature/issuer/audience | GET sandbox with token from another issuer | **401**, no data returned |
+| Expired/future-nbf JWT | GET with time-invalid token | **401**, not "lenient" in sandbox |
+| Valid issuer/aud, missing orders:read | GET order | **403** or insufficient scope challenge |
+| Tenant A reads order B | GET orderId B as persona A | **404/403** per policy, no leak of tenant/owner B |
+| Viewer persona creates order | POST /v1/orders | **403**, no order created |
+| Editor persona creates order A | Valid POST + new key | **201 + Location**, row committed |
+| POST times out then retries same key | Two HTTP attempts, same payload | One logical order, no duplicate side effect |
+| Same key, different body | Two POSTs with different cartId | Conflict per contract, no overwrite of prior result |
+| Checked-out cart | POST with closed cart fixture | **409**, no second order created |
+| 429/quota | Exceed published sandbox threshold | **429 + Retry-After**, not disguised as infra error |
+| Web browser + cookie route | Preflight/cookie POST in BFF | Proper CORS/CSRF/SameSite |
+| Sandbox payment | Trigger success/decline/timeout | **No real charge**, status/webhook per contract |
+| Sandbox token in production | Use sandbox JWT on prod boundary test | Rejected **401**; no shared keys/issuers |
+| Revoked permissions | Revoke/change role during test | Behavior matches token TTL/permission refresh policy |
 
-Đối với **OpenAPI contract tests**, lint cấu trúc YAML/security schemes, kiểm tra operationId không trùng, schema response và các status được định nghĩa. Với **MockMvc + spring-security-test**, kiểm tra route filter và domain authz. Nhưng **jwt() test postprocessor tạo authentication giả**, không thực sự xác minh chữ ký, expiry, issuer hay audience; cần thêm integration test với **JWKS/IdP test**, token ký sai và token thuộc môi trường khác.
+For **OpenAPI contract tests**, lint YAML/security scheme structure, verify unique operationIds, response schemas, and defined statuses. With **MockMvc + spring-security-test**, test route filters and domain authz. However, the **`jwt()` test postprocessor builds a mock authentication** and does not verify real signatures, expiry, issuer, or audience; add integration tests against a **test JWKS/IdP**, badly signed tokens, and cross-environment tokens.
 
-### 8.1. MockMvc cho scope và quyền tài nguyên
+### 8.1. MockMvc for Scopes and Resource Permissions
 
-Ví dụ test skeleton giả định **OrderReadController**, JWT security chain ở trên, các bean resolver/repository và Spring Boot context:
+Example test skeleton assuming **OrderReadController**, the JWT security chain above, resolver/repository beans, and a Spring Boot context:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -698,34 +698,34 @@ class OrdersAccessContractTest {
 }
 ~~~
 
-Test trên **cần dependency spring-security-test và context triển khai các bean cần thiết**; JWKS test hoặc **test override của JwtDecoder** có thể cần để context khởi động mà không gọi issuer giả. Chưa kiểm tra tenant isolation vì route không đi vào service khi thiếu scope. Test tenant A/B phải dùng **token có orders:read hợp lệ** rồi cố đọc order B có fixture thực tế; xác minh **không có record B trong response, log hoặc Problem Details**. Kiểm thử ở **database thật hoặc Testcontainers** để phát hiện query vô tình thiếu điều kiện tenant.
+The test above **requires the `spring-security-test` dependency and a context implementing the needed beans**; a test JWKS or **test `JwtDecoder` override** may be needed so the context starts without calling a dummy issuer. It does not yet test tenant isolation because the route stops before the service when scopes are missing. Tenant A/B tests must use a **valid `orders:read` token** and try to read order B with a real fixture; verify **no record B appears in the response, logs, or Problem Details**. Test against a **real database or Testcontainers** to catch queries accidentally omitting the tenant filter.
 
-### 8.2. Test ranh giới production và môi trường giả lập
+### 8.2. Testing Production vs. Simulated Environment Boundaries
 
-Thử phân biệt issuer/audience bằng các token test: token được ký hợp lệ cho sandbox **không được** chạy qua production; token có đúng scope nhưng audience sai vẫn phải **401**. Đảm bảo production không dùng nhầm issuer profile sandbox hoặc bỏ validation để làm demo. Với tests qua gateway/reverse proxy, kiểm tra **public HTTPS URL, CORS, Location, WWW-Authenticate, Retry-After**, không chỉ controller trực tiếp.
+Test issuer/audience separation with test tokens: a validly signed sandbox token **must not** work in production; a token with the right scope but wrong audience must still return **401**. Ensure production never accidentally loads a sandbox issuer profile or disables validation for a demo. For tests going through a gateway/reverse proxy, verify **public HTTPS URLs, CORS, Location, WWW-Authenticate, Retry-After**, not just the controller directly.
 
-Một test sandbox trả payment success phải đồng thời kiểm tra **payment provider sandbox/test mode**, không có callback tới production, không phát SMS/email thật, dữ liệu được dọn đúng tenant. Gắn **test run identifier** và lưu kết quả/trace ID an toàn để phân tích failure; test chạy song song không được reset fixture của nhau. Khi test fail, developer phải có đủ thông tin để lặp lại mà không gửi access token cho support.
+A sandbox test returning payment success must simultaneously verify **the payment provider sandbox/test mode**, zero callbacks to production, zero real SMS/emails sent, and tenant-scoped cleanup. Attach a **test run identifier** and store safe results/trace IDs for failure analysis; parallel test runs must not reset each other's fixtures. When a test fails, developers should have enough info to reproduce it without sending access tokens to support.
 
-## 9. Troubleshooting và vòng đời tài liệu
+## 9. Troubleshooting and Documentation Lifecycle
 
-Đừng kết thúc hướng dẫn ở “nếu lỗi hãy liên hệ hỗ trợ”. Một bảng tự xử lý thường giúp giảm nhiều vòng trao đổi:
+Never end a guide with "if errors occur, contact support". A self-diagnosis table eliminates many back-and-forth exchanges:
 
-| Developer thấy | Kiểm tra trước | Không nên làm |
+| What the developer sees | Check first | Do not do |
 |---|---|---|
-| **401 invalid_token** | Token còn hạn? Issuer đúng env? aud=Orders API? JWT ký/khóa đúng? | Tắt JWT validation hoặc sửa claim bằng tay |
-| **403 insufficient_scope** | Client đã được grant scope? Token mới đã chứa scope? Route có quyền domain bổ sung? | Retry liên tục cùng token |
-| **404 dù ID tồn tại** | Có phải tenant/owner khác? Resource đã xóa? API có che sự tồn tại? | Dùng admin token để bỏ qua isolation |
-| **POST 409** | Cart đã checkout? Idempotency-Key trùng nhưng khác payload? | Đổi key vô tội vạ để tạo trùng |
-| **429** | Hạn mức theo tenant/client/route? Retry-After? | Tăng retry song song gây burst |
-| **502/503/504** | Gateway/upstream/status; operation có thể đã commit? | Kết luận payment chưa chạy từ timeout |
-| **CORS blocked** | Origin/credentials/preflight/allowlist; auth route của browser? | Dùng wildcard CORS + credentials hoặc bỏ CSRF |
-| Sandbox không có dữ liệu | Seed đã reset? Persona/tenant đúng? Cursor/filter có hợp lệ? | Copy dữ liệu production sang sandbox |
+| **401 invalid_token** | Token still valid? Issuer matches env? aud=Orders API? Valid JWT signature/key? | Disable JWT validation or edit claims manually |
+| **403 insufficient_scope** | Was client granted the scope? Does new token contain it? Are there extra domain checks? | Retry repeatedly with the same token |
+| **404 even though ID exists** | Different tenant/owner? Resource deleted? Does the API hide existence? | Use an admin token to bypass isolation |
+| **POST 409** | Cart already checked out? Reused Idempotency-Key with different payload? | Swap keys carelessly and create duplicates |
+| **429** | Quota per tenant/client/route? Retry-After? | Increase parallel retries causing bursts |
+| **502/503/504** | Gateway/upstream/status; might operation have committed? | Conclude payment didn't run based on timeout |
+| **CORS blocked** | Origin/credentials/preflight/allowlist; browser auth route? | Use wildcard CORS + credentials or disable CSRF |
+| Sandbox has no data | Were seeds reset? Correct persona/tenant? Valid cursor/filter? | Copy production data into sandbox |
 
-Khi gửi ticket hỗ trợ, cung cấp **time UTC, environment, route template, HTTP status, code, request/trace ID, operation ID đã che phù hợp và bước tái hiện**. Không gửi bearer token, client secret, refresh token, Authorization/Cookie header, dữ liệu thẻ hoặc toàn bộ payload cá nhân. Support cần quyền tra cứu log theo trace ID với retention/audit phù hợp, không yêu cầu developer công bố bí mật.
+When filing a support ticket, include **UTC time, environment, route template, HTTP status, code, request/trace ID, suitably masked operation ID, and reproduction steps**. Never send bearer tokens, client secrets, refresh tokens, Authorization/Cookie headers, card data, or full personal payloads. Support needs trace-ID log lookup with appropriate retention/auditing rather than asking developers to disclose secrets.
 
-### 9.1. Giữ OpenAPI, SDK và sandbox đồng bộ
+### 9.1. Keeping OpenAPI, SDK, and Sandbox Synchronized
 
-Một thay đổi API nên đi theo luồng:
+An API change should follow this flow:
 
 ~~~text
 Business/security policy change
@@ -738,38 +738,38 @@ Business/security policy change
     -> monitoring and support/runbook updates
 ~~~
 
-**CI gate** nên phát hiện: endpoint thiếu security requirement, docs tuyên bố public nhưng backend đòi JWT, scope đổi tên, auth endpoint sai môi trường, 401 không có challenge, response 403/404 khác policy và sample curl lỗi. Phân biệt sự thay đổi **breaking** như bỏ scope, đổi token audience/issuer, thay đổi tenant visibility hoặc đổi base URL với thay đổi chỉ thêm ví dụ. Không hứa sandbox “giống hệt production” nếu dependency, quota và lịch deploy khác biệt; công bố những khác biệt này.
+**CI gates** should catch: endpoints missing security requirements, docs claiming public access when the backend requires JWT, renamed scopes, wrong-environment auth endpoints, 401 without challenge, 403/404 responses diverging from policy, and failing curl samples. Distinguish **breaking** changes—removing scopes, changing token audience/issuer, changing tenant visibility, or changing base URLs—from merely adding examples. Never promise the sandbox is "identical to production" if dependencies, quotas, and deploy schedules differ; publish those differences.
 
-Mỗi ví dụ nên có **owner, version, expected status, fixture dependency và cách chạy trong sandbox**. SDK examples nên xử lý idempotency, timeout, retries/backoff và phân trang đúng hợp đồng. Với deprecation, cung cấp **thời điểm, hướng dẫn migration, đường dẫn tài liệu và thời gian hỗ trợ**, tránh buộc client đoán từ một lỗi 404 đột ngột.
+Every example should have an **owner, version, expected status, fixture dependency, and instructions to run in sandbox**. SDK examples should handle idempotency, timeouts, retries/backoff, and pagination per contract. For deprecations, provide **dates, migration guides, documentation links, and support windows**, rather than forcing clients to guess from a sudden 404.
 
-## 10. Bài tập: viết hướng dẫn tích hợp Orders API
+## 10. Exercise: Write an Integration Guide for the Orders API
 
-Một nhà cung cấp muốn cho ba nhóm client gọi Orders API: **web BFF**, **mobile app** và **backend đối tác**. Tài nguyên /v1/orders có tenant isolation; GET cần scope **orders:read**, POST cần **orders:write**, nhưng khách chỉ được sửa đơn của chính mình trước trạng thái SHIPPED. Sandbox phải cho thử thanh toán thành công/thất bại mà không chuyển tiền thật. API dùng **Idempotency-Key** khi tạo order và trả **201 sau commit**.
+A provider wants to let three client groups call the Orders API: **web BFF**, **mobile app**, and **partner backend**. The `/v1/orders` resource has tenant isolation; GET requires **orders:read**, POST requires **orders:write**, and customers may only modify their own orders before status SHIPPED. Sandbox must allow testing payment success/failure without moving real money. The API uses **Idempotency-Key** for order creation and returns **201 after commit**.
 
-Hãy nộp:
+Submit:
 
-1. **Ma trận client – flow – credential:** Authorization Code + PKCE, client credentials và trường hợp BFF cookie/CSRF; giải thích vì sao mobile không chứa client secret.
-2. **OpenAPI 3.1:** securitySchemes, security trên GET/POST, 201 Location và 401/403/404/409/429; chỉ rõ quyền theo tenant mà spec không tự diễn đạt.
-3. **Bảng môi trường:** sandbox/prod base URL, issuer/audience riêng, test users, token TTL, limit và side effects giả.
-4. **Hai HTTP examples:** GET 200 với đúng scope, POST 201 kèm Idempotency-Key; thêm một response **403 insufficient_scope** và **404 che resource khác tenant**.
-5. **Quickstart 5 bước:** đăng ký test client, lấy token theo flow, gọi endpoint, xử lý lỗi, reset/cleanup.
-6. **Java/Spring Security:** kiểm scope route, JWT issuer/audience và query giới hạn tenant/owner; nêu chính sách CSRF của BFF.
-7. **Tám test:** sai issuer/audience, thiếu scope, cross-tenant, POST retry, cart conflict, 429, payment sandbox và credential leak prevention.
+1. **Client – flow – credential matrix:** Authorization Code + PKCE, client credentials, and BFF cookie/CSRF; explain why mobile must not contain a client secret.
+2. **OpenAPI 3.1:** securitySchemes, security on GET/POST, 201 Location, and 401/403/404/409/429; state tenant permissions that the spec alone cannot express.
+3. **Environment table:** separate sandbox/prod base URLs, issuers/audiences, test users, token TTLs, limits, and simulated side effects.
+4. **Two HTTP examples:** GET 200 with proper scope, POST 201 with Idempotency-Key; plus one **403 insufficient_scope** and one **404 hiding another tenant's resource**.
+5. **5-step quickstart:** register test client, obtain token per flow, call endpoints, handle errors, reset/cleanup.
+6. **Java/Spring Security:** route scope checks, JWT issuer/audience, and tenant/owner-scoped queries; state the BFF CSRF policy.
+7. **Eight tests:** wrong issuer/audience, missing scope, cross-tenant, POST retry, cart conflict, 429, payment sandbox, and credential leak prevention.
 
-**Gợi ý kiểm tra:** giả lập persona **viewer A**, **editor A**, **editor B**. Viewer A có token đúng nhưng POST phải 403; editor A GET order B không thấy thông tin B; sandbox token không chạy ở prod; payment test phải không có side effect thật. POST timeout sau commit cần đối soát operation hoặc retry cùng key, không tạo order mới. Nếu Swagger UI có nút “Authorize”, flow và redirect URI phải được cấu hình đúng, không mời người dùng dán client secret production vào browser.
+**Verification hints:** simulate personas **viewer A**, **editor A**, **editor B**. Viewer A has a valid token but POST must return 403; editor A getting order B sees nothing of B; sandbox tokens do not work in prod; payment tests produce zero real side effects. POST timeout after commit needs operation reconciliation or retry with the same key, never creating a new order. If Swagger UI has an "Authorize" button, flows and redirect URIs must be properly configured; never invite users to paste a production client secret into a browser.
 
-## 11. Checklist và tham khảo
+## 11. Checklist and References
 
-- [ ] Tài liệu phân biệt **AuthN, AuthZ, OAuth2 scope, role và tenant/owner policy**.
-- [ ] Mỗi client biết **grant type, token endpoint, issuer, audience, expiry, scope, storage** và cách cấp/thu hồi.
-- [ ] OpenAPI operation có **security** đúng; hiểu **OR/AND**, không dùng security: [] nhầm cho endpoint nhạy cảm.
-- [ ] HTTP **401 + WWW-Authenticate, 403, 404, 409, 412, 429/Retry-After** có ví dụ và mã lỗi ổn định.
-- [ ] Sandbox/prod tách **issuer, credentials, dữ liệu, payment/webhook, quota và reset**; không dùng PII/side effect thật.
-- [ ] Quickstart có success/failure paths, fixture, idempotency và cách nhận hỗ trợ không cần gửi secret.
-- [ ] Spring Security kiểm tra **issuer/audience/scope**; domain service kiểm **tenant/owner/state**.
-- [ ] CI có **OpenAPI lint, security contract, JWT integration, BOLA, CORS/CSRF và sandbox safety tests**.
-- [ ] Docs/SDK/spec/version/migration notice được cập nhật cùng release, có owner và ngày rà soát.
+- [ ] Documentation distinguishes **AuthN, AuthZ, OAuth2 scopes, roles, and tenant/owner policies**.
+- [ ] Each client knows its **grant type, token endpoint, issuer, audience, expiry, scopes, storage**, and provisioning/revocation flow.
+- [ ] OpenAPI operations have accurate **security**; **OR/AND** is understood, and `security: []` is not misused on sensitive endpoints.
+- [ ] HTTP **401 + WWW-Authenticate, 403, 404, 409, 412, 429/Retry-After** have examples and stable error codes.
+- [ ] Sandbox/prod isolate **issuers, credentials, data, payments/webhooks, quotas, and resets**; no real PII or side effects.
+- [ ] Quickstart covers success/failure paths, fixtures, idempotency, and how to get support without sending secrets.
+- [ ] Spring Security validates **issuer/audience/scopes**; domain service checks **tenant/owner/state**.
+- [ ] CI runs **OpenAPI lint, security contract, JWT integration, BOLA, CORS/CSRF, and sandbox safety tests**.
+- [ ] Docs/SDK/spec/version/migration notices are updated together per release, with owner and review date.
 
-Tham khảo: **OpenAPI Specification 3.1**, https://spec.openapis.org/oas/v3.1.0.html; **OAuth 2.0 Framework RFC 6749**, https://www.rfc-editor.org/rfc/rfc6749.html; **OAuth 2.0 Bearer RFC 6750**, https://www.rfc-editor.org/rfc/rfc6750.html; **PKCE RFC 7636**, https://www.rfc-editor.org/rfc/rfc7636.html; **OAuth 2.0 Authorization Server Metadata RFC 8414**, https://www.rfc-editor.org/rfc/rfc8414.html; **OpenID Connect Core**, https://openid.net/specs/openid-connect-core-1_0.html; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring Security OAuth2 Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **OWASP API Security Top 10**, https://owasp.org/API-Security/.
+References: **OpenAPI Specification 3.1**, https://spec.openapis.org/oas/v3.1.0.html; **OAuth 2.0 Framework RFC 6749**, https://www.rfc-editor.org/rfc/rfc6749.html; **OAuth 2.0 Bearer RFC 6750**, https://www.rfc-editor.org/rfc/rfc6750.html; **PKCE RFC 7636**, https://www.rfc-editor.org/rfc/rfc7636.html; **OAuth 2.0 Authorization Server Metadata RFC 8414**, https://www.rfc-editor.org/rfc/rfc8414.html; **OpenID Connect Core**, https://openid.net/specs/openid-connect-core-1_0.html; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring Security OAuth2 Resource Server**, https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html; **OWASP API Security Top 10**, https://owasp.org/API-Security/.
 
-**Kết luận:** Tài liệu API có ích không dừng ở một nút **Authorize** trong Swagger. Nó phải nối đúng **client identity → token được cấp theo môi trường → scope → quyền trên resource → HTTP response → cách thử an toàn**. Khi OpenAPI, Spring Security, gateway, sandbox và quickstart cùng mô tả **một hợp đồng có thể kiểm thử**, developer tích hợp nhanh hơn mà không phải đánh đổi tenant isolation, secret safety hay tính đúng đắn của nghiệp vụ.
+**Conclusion:** Useful API documentation does not stop at an **Authorize** button in Swagger. It must connect **client identity → environment-issued token → scopes → resource permissions → HTTP responses → safe testing**. When OpenAPI, Spring Security, gateway, sandbox, and quickstarts describe **the same testable contract**, developers integrate faster without sacrificing tenant isolation, secret safety, or business correctness.

@@ -1,30 +1,30 @@
-# Phân biệt giao dịch một kết nối và thay đổi trên nhiều nguồn dữ liệu
+# Distinguishing Single-Connection Transactions from Changes Across Multiple Data Sources
 
-Trong JDBC, **giao dịch cục bộ** (local transaction) thường gắn với **một kết nối `java.sql.Connection`** đến một tài nguyên cơ sở dữ liệu hỗ trợ giao dịch. Nếu ứng dụng dùng `DataSource` để mở hai kết nối, gọi `commit()` trên kết nối thứ nhất **không** đồng thời xác nhận những thay đổi trên kết nối thứ hai. Sự khác nhau này quyết định ứng dụng có thể bảo đảm “tất cả cùng thành công hoặc tất cả cùng thất bại” đến đâu.
+In JDBC, a **local transaction** is normally tied to **one `java.sql.Connection` connection** to a single transaction-supporting database resource. If an application uses a `DataSource` to open two connections, calling `commit()` on the first connection does **not** simultaneously confirm changes on the second connection. This distinction determines how far an application can guarantee "all succeed together or all fail together."
 
-Bài học thuộc chương **Giao dịch nâng cao** của JDBC, tập trung vào việc nhận diện ranh giới transaction, phối hợp CRUD bằng `PreparedStatement`, quản lý `Connection` từ `DataSource`, xử lý lỗi và lựa chọn cơ chế khi một nghiệp vụ thay đổi dữ liệu ở **nhiều nguồn**. Đây cũng là nền tảng để hiểu vì sao giao dịch phân tán, `XA`, `JTA`, *saga* và *transactional outbox* giải quyết những nhu cầu khác nhau.
+This lesson belongs to the **Advanced Transactions** chapter of JDBC, focusing on identifying transaction boundaries, coordinating CRUD with `PreparedStatement`, managing `Connection`s from a `DataSource`, error handling, and choosing mechanisms when a business operation modifies data across **multiple sources**. It also lays the foundation for understanding why distributed transactions, `XA`, `JTA`, *sagas*, and *transactional outbox* solve different needs.
 
-## 1. Bắt đầu từ ý nghĩa của một transaction
+## 1. Starting from the Meaning of a Transaction
 
-Giả sử người dùng chuyển 250.000 đồng từ tài khoản A sang tài khoản B. Nghiệp vụ có hai thay đổi bắt buộc:
+Suppose a user transfers 250,000 VND from account A to account B. The business operation has two mandatory changes:
 
-1. Trừ 250.000 đồng khỏi tài khoản A.
-2. Cộng 250.000 đồng vào tài khoản B.
+1. Deduct 250,000 VND from account A.
+2. Add 250,000 VND to account B.
 
-Nếu cả hai tài khoản nằm trong cùng một CSDL và được cập nhật bằng **cùng một `Connection`**, ta có thể thực thi hai câu `UPDATE` trong một giao dịch:
+If both accounts reside in the same database and are updated using **the same `Connection`**, we can run two `UPDATE` statements in one transaction:
 
 ```text
-Connection duy nhất
+Single Connection
   ├── setAutoCommit(false)
-  ├── UPDATE account A: trừ tiền
-  ├── UPDATE account B: cộng tiền
-  └── commit()           ← xác nhận cả hai UPDATE
-      hoặc rollback()    ← yêu cầu hủy cả hai UPDATE chưa xác nhận
+  ├── UPDATE account A: deduct funds
+  ├── UPDATE account B: add funds
+  └── commit()           ← confirms both UPDATEs
+      or rollback()      ← asks to discard both unconfirmed UPDATEs
 ```
 
-Cách tiếp cận này có thể cung cấp tính nguyên tử (atomicity) của hai thao tác, **với điều kiện** bảng/engine hỗ trợ transaction và ứng dụng không chèn thao tác làm commit ngầm. Bản thân `commit()` chỉ xác nhận giao dịch trên kết nối được gọi; nó không “biết” toàn bộ nghiệp vụ của ứng dụng gồm những tài nguyên khác nào.
+This approach can provide atomicity for both operations, **provided** the tables/engine support transactions and the application does not insert an operation causing an implicit commit. By itself, `commit()` only confirms the transaction on the connection it was called on; it does not "know" what other resources belong to the application's overall business flow.
 
-Nếu A ở CSDL nguồn X và B ở CSDL nguồn Y, ta có hai giao dịch cục bộ:
+If A is in source DB X and B is in source DB Y, we have two local transactions:
 
 ```text
 DataSource X                              DataSource Y
@@ -34,42 +34,42 @@ Connection X                               Connection Y
 UPDATE account A                          UPDATE account B
     │                                         │
 commit X                                  commit Y
-    └──── không có bảo đảm atomicity chung ────┘
+    └──── no shared atomicity guarantee ──────┘
 ```
 
-Việc cả hai dòng lệnh đều nằm trong cùng một phương thức Java, cùng một `try`, hay cùng một luồng xử lý **không tạo ra một giao dịch chung** giữa chúng.
+Putting both lines in the same Java method, the same `try` block, or the same execution thread **does not create a shared transaction** between them.
 
-## 2. Ba khái niệm dễ bị nhầm: DataSource, Connection và nguồn dữ liệu
+## 2. Three Commonly Confused Concepts: DataSource, Connection, and Data Resource
 
-| Khái niệm | Vai trò trong JDBC | Liên quan tới ranh giới giao dịch |
+| Concept | Role in JDBC | Relation to transaction boundaries |
 |---|---|---|
-| `DataSource` | Cung cấp kết nối; có thể được cấu hình với connection pool. | Không tự là một giao dịch. Gọi `getConnection()` nhiều lần thường lấy các phiên kết nối độc lập. |
-| `Connection` | Đối tượng JDBC thực thi các lệnh SQL và điều khiển `setAutoCommit`, `commit`, `rollback`. | Là đối tượng điều khiển một giao dịch cục bộ đối với tài nguyên DB tương ứng. |
-| CSDL / tài nguyên giao dịch | Hệ quản trị và dữ liệu thực sự được cập nhật. | Quy định khả năng ACID, isolation, khóa, cơ chế phục hồi và hỗ trợ giao dịch phân tán. |
-| `PreparedStatement` | Thực thi SQL tham số hóa trên `Connection` đã tạo ra nó. | Tham gia transaction của chính kết nối đó, không có transaction riêng. |
-| Connection pool | Cấp phát và thu hồi kết nối để tái sử dụng. | Không tự gộp các kết nối đang được mượn thành một transaction. |
+| `DataSource` | Supplies connections; may be configured with a connection pool. | Not a transaction itself. Calling `getConnection()` multiple times usually yields independent connection sessions. |
+| `Connection` | JDBC object executing SQL statements and controlling `setAutoCommit`, `commit`, `rollback`. | The object controlling one local transaction against the corresponding DB resource. |
+| Database / transactional resource | The DBMS and actual data being updated. | Defines ACID capabilities, isolation, locks, recovery mechanisms, and distributed transaction support. |
+| `PreparedStatement` | Executes parameterized SQL on the `Connection` that created it. | Participates in that exact connection's transaction; has no separate transaction. |
+| Connection pool | Allocates and reclaims connections for reuse. | Does not merge separately borrowed connections into one transaction. |
 
-Có hai bẫy quan trọng:
+There are two critical traps:
 
-**Cùng một `DataSource` chưa chắc là cùng giao dịch.**
+**Same `DataSource` does not imply same transaction.**
 
 ```java
 Connection c1 = dataSource.getConnection();
 Connection c2 = dataSource.getConnection();
 
-// c1 và c2 có vòng đời transaction độc lập.
-// c1.commit() không xác nhận các lệnh thực thi qua c2.
+// c1 and c2 have independent transaction lifecycles.
+// c1.commit() does not confirm statements executed through c2.
 ```
 
-Hai lần mượn có thể trỏ vào cùng máy chủ, cùng tên database và cùng tài khoản đăng nhập, nhưng transaction của từng kết nối vẫn độc lập. Với pool, `Connection` có thể là đối tượng đại diện (proxy) cho phiên kết nối vật lý; nguyên tắc quản lý transaction vẫn dựa trên kết nối đã mượn và cơ chế transaction manager nếu có.
+Two borrows may point to the same server, the same database name, and the same login account, yet each connection's transaction remains independent. With a pool, `Connection` may be a proxy representing a physical session; transaction rules still follow the borrowed connection and any transaction manager in place.
 
-**Hai `DataSource` chưa chắc là hai CSDL khác nhau.** Chúng có thể được cấu hình cùng một CSDL nhưng tạo ra những kết nối riêng, nên vẫn không bảo đảm một lần `commit()` sẽ xử lý cả hai. Ngược lại, một `Connection` đôi khi truy cập nhiều schema hoặc catalog, thậm chí nhiều database theo cơ chế riêng của DBMS; việc các thay đổi đó có cùng một transaction nguyên tử hay không phải tra khả năng của **DBMS/driver**, không thể suy ra chỉ từ số tên schema hoặc database.
+**Two `DataSource`s do not necessarily mean two different databases.** They can be configured for the same DB while producing separate connections, so calling `commit()` once still won't handle both. Conversely, a single `Connection` can sometimes access multiple schemas or catalogs, or even multiple databases via DBMS-specific mechanisms; whether those changes share one atomic transaction must be checked against **DBMS/driver** capabilities, not inferred from schema or database names.
 
-## 3. Giao dịch cục bộ: nhiều thao tác, một kết nối
+## 3. Local Transactions: Multiple Operations, One Connection
 
-### Schema minh họa
+### Illustrative Schema
 
-Giả sử hai tài khoản ở cùng một CSDL quan hệ, nơi bảng `account` sử dụng engine hỗ trợ transaction:
+Suppose both accounts live in the same relational database, where the `account` table uses a transaction-supporting engine:
 
 ```sql
 CREATE TABLE account (
@@ -78,9 +78,9 @@ CREATE TABLE account (
 );
 ```
 
-Ràng buộc `CHECK` cùng cách xử lý số thập phân có thể khác nhau giữa các hệ quản trị; cần điều chỉnh DDL theo CSDL đang dùng. Ở đây `DECIMAL(19, 2)` tránh dùng số dấu phẩy động cho tiền.
+`CHECK` constraints and decimal handling can differ across DBMSs; adjust DDL for your database. Here `DECIMAL(19, 2)` avoids floating-point numbers for money.
 
-Ta cập nhật số dư bằng SQL tham số hóa:
+We update balances using parameterized SQL:
 
 ```sql
 UPDATE account
@@ -92,11 +92,11 @@ SET balance = balance + ?
 WHERE id = ?;
 ```
 
-Điều kiện `balance >= ?` giúp không trừ quá số dư hiện có ngay trong câu cập nhật. Kiểm tra số dòng cập nhật là một bước của logic nghiệp vụ: nếu không có tài khoản nguồn, tài khoản không đủ tiền hoặc không có tài khoản đích, không được commit giao dịch.
+The condition `balance >= ?` prevents overdrawing the current balance directly inside the update. Checking affected row counts is part of business logic: if the source account is missing, funds are insufficient, or the target account is missing, do not commit the transaction.
 
-### Mã JDBC đầy đủ
+### Complete JDBC Code
 
-Ví dụ dùng `DataSource` đã được ứng dụng cấu hình và hai lần `executeUpdate()` trên **cùng một `Connection`**:
+Example using an application-configured `DataSource` and two `executeUpdate()` calls on **the same `Connection`**:
 
 ```java
 import java.math.BigDecimal;
@@ -118,14 +118,14 @@ public final class AccountTransfer {
     ) throws SQLException {
         if (sourceId == targetId) {
             throw new IllegalArgumentException(
-                    "Tài khoản nguồn và đích phải khác nhau");
+                    "Source and destination accounts must differ");
         }
         if (amount == null || amount.signum() <= 0) {
             throw new IllegalArgumentException(
-                    "Số tiền chuyển phải lớn hơn 0");
+                    "Transfer amount must be greater than 0");
         }
 
-        // Không lặng lẽ làm tròn số tiền người dùng yêu cầu.
+        // Do not silently round the requested amount.
         BigDecimal exactAmount =
                 amount.setScale(2, RoundingMode.UNNECESSARY);
 
@@ -148,18 +148,18 @@ public final class AccountTransfer {
                     debit.setBigDecimal(3, exactAmount);
                     if (debit.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Không tìm thấy tài khoản nguồn hoặc không đủ tiền");
+                                "Source account missing or insufficient funds");
                     }
 
                     credit.setBigDecimal(1, exactAmount);
                     credit.setLong(2, targetId);
                     if (credit.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Không tìm thấy tài khoản đích");
+                                "Destination account not found");
                     }
                 }
 
-                // Chỉ có một điểm xác nhận hai thay đổi.
+                // Only one point confirming both changes.
                 connection.commit();
 
             } catch (SQLException | RuntimeException failure) {
@@ -175,23 +175,23 @@ public final class AccountTransfer {
 }
 ```
 
-**Diễn giải từng ranh giới:**
+**Explanation of each boundary:**
 
-1. `dataSource.getConnection()` lấy một kết nối để thực hiện **toàn bộ** nghiệp vụ.
-2. `setAutoCommit(false)` cho phép ứng dụng tự quyết định kết thúc giao dịch. Nếu giữ auto-commit mặc định, câu trừ tiền có thể đã được commit trước khi câu cộng tiền thất bại.
-3. Hai `PreparedStatement` nhận cùng biến `connection`. Mỗi câu SQL được thực thi trong giao dịch hiện tại của kết nối ấy.
-4. Chỉ sau khi cả hai câu lệnh trả về đúng một dòng bị ảnh hưởng, ứng dụng mới gọi `connection.commit()`.
-5. Nếu bất kỳ câu lệnh nào thất bại, `rollback()` được gọi để yêu cầu DBMS hủy những thay đổi chưa xác nhận.
-6. `try-with-resources` đóng statement và kết nối; việc đóng kết nối **không thay thế** một lệnh commit/rollback tường minh.
+1. `dataSource.getConnection()` acquires one connection to carry out the **entire** operation.
+2. `setAutoCommit(false)` lets the application decide when to end the transaction. If default auto-commit remained active, the debit statement could commit before the credit statement failed.
+3. Both `PreparedStatement`s receive the same `connection` variable. Each SQL statement executes in that connection's active transaction.
+4. Only after both statements report exactly one affected row does the application call `connection.commit()`.
+5. If either statement fails, `rollback()` is called to ask the DBMS to discard uncommitted changes.
+6. `try-with-resources` closes statements and connection; closing a connection **does not replace** an explicit commit/rollback call.
 
-Đây là ví dụ về cơ chế transaction, chưa phải toàn bộ logic của hệ thống chuyển tiền: một hệ thống thực tế có thể cần sổ cái, khóa định danh yêu cầu chuyển tiền, kiểm toán, hạn mức và quy trình xử lý trường hợp kết quả `commit()` không rõ. Dùng giao dịch cục bộ cũng không loại trừ deadlock hoặc lỗi serialization khi nhiều giao dịch cạnh tranh trên cùng tài khoản. Ứng dụng phải có chính sách retry **toàn bộ giao dịch** cho những lỗi được DBMS cho phép retry và tránh gửi lại lệnh có tác dụng phụ khi kết quả commit chưa xác định.
+This illustrates transaction mechanics, not the full logic of a transfer system: a real system may require ledgers, transfer-request ID keys, auditing, limits, and procedures for handling uncertain `commit()` outcomes. Using a local transaction also does not eliminate deadlocks or serialization errors when multiple transactions contend on the same accounts. Applications must have a retry policy for the **entire transaction** on DBMS-retryable errors and avoid resending side-effectful requests when commit outcome is uncertain.
 
-### Thiết kế DAO để không vô tình mở thêm kết nối
+### Designing DAOs to Avoid Accidentally Opening Extra Connections
 
-Một cách tổ chức phù hợp là để tầng nghiệp vụ sở hữu transaction và truyền cùng `Connection` xuống các phương thức DAO:
+A clean structure lets the business layer own the transaction and pass the same `Connection` down to DAO methods:
 
 ```java
-// Trong tầng service:
+// In the service layer:
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
@@ -209,134 +209,134 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-`accountDao.debit(...)` và `accountDao.credit(...)` là phương thức do ứng dụng tự xây dựng, không phải API có sẵn của JDBC. Mỗi phương thức cần thực thi SQL qua **kết nối được truyền vào**, không tự gọi `dataSource.getConnection()` rồi tạo transaction mới.
+`accountDao.debit(...)` and `accountDao.credit(...)` are application-defined methods, not built-in JDBC APIs. Each method must execute SQL through the **passed-in connection**, never calling `dataSource.getConnection()` to start a new transaction.
 
-## 4. Khi thay đổi nằm trên hai nguồn dữ liệu độc lập
+## 4. When Changes Span Two Independent Data Sources
 
-Giả sử cửa hàng lưu đơn hàng trong database `sales_db` và giảm tồn kho trong database `inventory_db`. Hai nguồn sử dụng hai `DataSource`:
+Suppose a store records orders in database `sales_db` and deducts stock in database `inventory_db`. The two sources use two `DataSource`s:
 
-- `salesDataSource` để thêm đơn hàng.
-- `inventoryDataSource` để trừ tồn kho.
+- `salesDataSource` to insert orders.
+- `inventoryDataSource` to deduct inventory.
 
-Mỗi nguồn cho ra một `Connection` riêng. Giả sử ta tắt auto-commit cho cả hai rồi thực hiện SQL thành công, tiếp theo xác nhận từng kết nối.
+Each source yields a separate `Connection`. Suppose we turn off auto-commit on both, run the SQL successfully, and then commit each connection.
 
-**Đoạn dưới đây là ví dụ cảnh báo, không phải giải pháp bảo đảm atomicity xuyên hai DB:**
+**The snippet below is a warning example, not a solution guaranteeing cross-DB atomicity:**
 
 ```java
-// orderConnection và stockConnection đã mở, hai SQL đã chạy.
-// Cả hai connection đang ở chế độ setAutoCommit(false).
+// orderConnection and stockConnection are open, both SQLs ran.
+// Both connections are in setAutoCommit(false) mode.
 
-orderConnection.commit(); // Có thể đã commit thành công ở sales_db.
-stockConnection.commit(); // Nếu lỗi tại đây, sales_db vẫn đã thay đổi.
+orderConnection.commit(); // May already have committed in sales_db.
+stockConnection.commit(); // If an error happens here, sales_db is still modified.
 ```
 
-Một khi `orderConnection.commit()` thành công, việc gọi `orderConnection.rollback()` sau đó **không thể hoàn tác** giao dịch đơn hàng đã xác nhận. Kể cả nếu đảo thứ tự commit, vẫn tồn tại khoảng thời gian giữa hai lệnh; chỉ thay đổi nguồn nào có nguy cơ bị xác nhận trước.
+Once `orderConnection.commit()` succeeds, calling `orderConnection.rollback()` afterward **cannot undo** the confirmed order transaction. Even if you reverse the commit order, a gap still exists between the two calls; it only changes which source is at risk of committing first.
 
-| Thời điểm lỗi | Trạng thái có thể xảy ra | Tác động |
+| Timing of failure | Possible state | Impact |
 |---|---|---|
-| Trước khi cả hai nguồn được commit | Nếu cả hai kết nối còn dùng được, có thể cố gắng rollback từng transaction cục bộ. | Thường tránh được thay đổi dở dang, nhưng rollback cũng có thể thất bại. |
-| Sau khi commit nguồn A, trước khi commit nguồn B | A đã xác nhận; B còn chưa xác nhận hoặc sẽ rollback. | Dữ liệu có thể lệch nhau: có đơn nhưng chưa trừ tồn. |
-| Khi nguồn B báo lỗi commit | A đã xác nhận; kết quả commit của B có thể chưa rõ nếu mất liên lạc. | Không thể kết luận chắc B đã commit hay chưa chỉ từ ngoại lệ. |
-| Sau khi cả hai commit thành công | Cả hai nguồn đã báo xác nhận thành công. | Không có nghĩa hai lần commit là một thao tác nguyên tử chung trong quá trình xảy ra. |
+| Before either source commits | If both connections remain usable, you can attempt to roll back each local transaction. | Usually avoids partial changes, though rollback itself can fail. |
+| After committing source A, before committing source B | A is confirmed; B is unconfirmed or will roll back. | Data can diverge: order exists without deducted inventory. |
+| When source B reports a commit error | A is confirmed; B's commit outcome may be unknown if communication dropped. | Cannot conclude with certainty whether B committed based solely on the exception. |
+| After both commits succeed | Both sources reported confirmation. | Does not mean the two commits occurred as a single atomic operation while in progress. |
 
-**Hai transaction riêng không tự động trở thành một distributed transaction.** Việc đặt chúng trong một hàm Java, chạy cùng thread, cùng request HTTP, hay quản lý chung qua `try-with-resources` không giải quyết khoảng trống giữa hai lần `commit()`.
+**Two separate transactions do not automatically become one distributed transaction.** Placing them in one Java method, running on the same thread, same HTTP request, or managing both via `try-with-resources` does not eliminate the gap between the two `commit()` calls.
 
-### `rollback()` và `Savepoint` có giới hạn tương tự
+### `rollback()` and `Savepoint` Share Similar Limits
 
-`connection.rollback()` và `connection.rollback(savepoint)` chỉ áp dụng cho **transaction của kết nối đó**. Một `Savepoint` trên kết nối A không đánh dấu trạng thái trên kết nối B; không thể tạo một savepoint chung giữa hai `DataSource` bằng các API JDBC cục bộ.
+`connection.rollback()` and `connection.rollback(savepoint)` apply only to **that connection's transaction**. A `Savepoint` on connection A does not mark state on connection B; you cannot create a shared savepoint across two `DataSource`s with local JDBC APIs.
 
-Đóng hai kết nối cũng không phải cơ chế phối hợp: hành vi khi kết nối còn transaction chưa kết thúc có thể khác nhau theo driver/pool. Mọi transaction phải được kết thúc tường minh khi có thể, rồi để cơ chế phối hợp cấp cao hơn quyết định giao dịch xuyên tài nguyên.
+Closing both connections is not a coordination mechanism either: behavior when closing a connection with an active transaction varies by driver/pool. Every transaction must be ended explicitly when possible, leaving cross-resource transactions to higher-level coordination mechanisms.
 
-## 5. Phân biệt “hai kết nối” với “hai tài nguyên”
+## 5. Distinguishing "Two Connections" from "Two Resources"
 
-Để chọn kiến trúc đúng, cần xem **ai thực sự nắm quyền xác nhận dữ liệu**:
+To choose the right architecture, look at **who actually holds authority to confirm data**:
 
-| Trường hợp | Có thể bảo đảm một transaction JDBC cục bộ? | Cách suy nghĩ |
+| Scenario | Can a single local JDBC transaction guarantee it? | How to think about it |
 |---|---|---|
-| Nhiều `UPDATE` cùng bảng, cùng `Connection` | Có, nếu DBMS/engine hỗ trợ transaction. | Một kết nối, một transaction. |
-| `INSERT` bảng A + `UPDATE` bảng B, cùng `Connection` và cùng DB giao dịch | Có trong phạm vi tài nguyên được DBMS bảo đảm. | Không phụ thuộc số bảng. |
-| Hai lần `getConnection()` từ cùng một `DataSource` | Không, nếu chỉ gọi `commit()` trên từng `Connection`. | Hai phiên giao dịch độc lập. |
-| Hai `DataSource` khác nhau cùng trỏ vào một DB | Không tự động; vẫn có các kết nối riêng. | Cần tổ chức cùng kết nối hoặc transaction manager phù hợp. |
-| Một `Connection` truy cập nhiều schema/catalog | Tùy khả năng DBMS và kiểu thao tác. | Cần xác minh atomicity thực tế của DBMS/driver. |
-| Hai DB/engine độc lập, mỗi DB một kết nối | Không bằng `Connection.commit()` cục bộ. | Cân nhắc XA/JTA hoặc mô hình nhất quán cuối cùng. |
-| CSDL + hàng đợi thông điệp qua các tài nguyên riêng | Không bằng một lần JDBC commit, trừ khi dùng cơ chế giao dịch phân tán được các bên hỗ trợ. | Outbox hoặc giao dịch phân tán tùy yêu cầu. |
+| Multiple `UPDATE`s on same table, same `Connection` | Yes, if DBMS/engine supports transactions. | One connection, one transaction. |
+| `INSERT` table A + `UPDATE` table B, same `Connection` and same transactional DB | Yes, within the resource scope guaranteed by the DBMS. | Independent of table count. |
+| Two `getConnection()` calls from the same `DataSource` | No, if merely calling `commit()` on each `Connection`. | Two independent transaction sessions. |
+| Two different `DataSource`s pointing to the same DB | Not automatically; still separate connections. | Must organize a shared connection or use an appropriate transaction manager. |
+| One `Connection` accessing multiple schemas/catalogs | Depends on DBMS capability and operation type. | Must verify actual DBMS/driver atomicity. |
+| Two independent DBs/engines, one connection each | No via local `Connection.commit()`. | Consider XA/JTA or eventual consistency models. |
+| DB + message queue across separate resources | No via single JDBC commit, unless using a distributed transaction supported by all parties. | Outbox or distributed transaction depending on requirements. |
 
-Một số DBMS hỗ trợ cập nhật nhiều database/schema qua **một phiên kết nối** với các bảo đảm riêng; số tên database trong SQL không đủ để kết luận. Một số thao tác DDL có thể gây commit ngầm, một số engine bảng không hỗ trợ transaction. Vì vậy, ngoài số lượng `Connection`, luôn kiểm tra **hợp đồng transaction của tài nguyên** và tài liệu nhà cung cấp.
+Some DBMSs support updating multiple databases/schemas over **one connection session** with specific guarantees; the number of database names in SQL is insufficient to conclude. Some DDL operations cause implicit commits, and some table engines lack transaction support. Therefore, besides counting `Connection`s, always check the **resource's transaction contract** and vendor documentation.
 
-## 6. Khi thật sự cần tất cả nguồn cùng xác nhận: XA và JTA
+## 6. When You Truly Need All Sources to Confirm Together: XA and JTA
 
-Trong hệ thống Java, **giao dịch phân tán** (distributed transaction) là một cách phối hợp nhiều tài nguyên giao dịch, ví dụ hai CSDL độc lập cùng hỗ trợ XA. Các thành phần liên quan:
+In Java systems, a **distributed transaction** is one way to coordinate multiple transactional resources, such as two independent databases that both support XA. Related components:
 
-- `javax.sql.XADataSource`: nhà cung cấp kết nối hỗ trợ tham gia giao dịch XA, tùy driver.
-- `javax.sql.XAConnection`: kết nối XA mà từ đó có thể nhận JDBC `Connection` và `XAResource`.
-- `javax.transaction.xa.XAResource`: giao diện giao tiếp với *transaction coordinator*, cung cấp các thao tác như `prepare`, `commit` và `rollback` của giao thức XA.
-- **Transaction manager** (thường qua JTA trong nền tảng Java phù hợp): điều phối các tài nguyên và quản lý ranh giới giao dịch toàn cục. Trong Jakarta EE, tên gói JTA hiện đại có thể khác `javax.transaction`, tùy phiên bản nền tảng.
+- `javax.sql.XADataSource`: factory providing connections capable of participating in XA transactions, driver-dependent.
+- `javax.sql.XAConnection`: an XA connection from which you can obtain a JDBC `Connection` and an `XAResource`.
+- `javax.transaction.xa.XAResource`: interface communicating with the *transaction coordinator*, providing XA protocol operations such as `prepare`, `commit`, and `rollback`.
+- **Transaction manager** (often via JTA in suitable Java platforms): coordinates resources and manages global transaction boundaries. In Jakarta EE, modern JTA package names may differ from `javax.transaction`, depending on platform version.
 
-Một coordinator có thể dùng giao thức **two-phase commit (2PC)**:
+A coordinator can use the **two-phase commit (2PC)** protocol:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant TM as Transaction manager
-    participant A as CSDL A (XA)
-    participant B as CSDL B (XA)
-    App->>TM: Bắt đầu giao dịch toàn cục
-    TM->>A: Cho phép thao tác trong transaction XA
-    TM->>B: Cho phép thao tác trong transaction XA
-    App->>TM: Yêu cầu xác nhận
+    participant A as DB A (XA)
+    participant B as DB B (XA)
+    App->>TM: Begin global transaction
+    TM->>A: Allow work in XA transaction
+    TM->>B: Allow work in XA transaction
+    App->>TM: Request commit
     TM->>A: prepare
     TM->>B: prepare
-    alt Cả hai prepare thành công
+    alt Both prepare succeed
         TM->>A: commit
         TM->>B: commit
-        TM-->>App: Xác nhận kết quả toàn cục
-    else Một tài nguyên không prepare được
-        TM->>A: rollback nếu cần
-        TM->>B: rollback nếu cần
-        TM-->>App: Báo thất bại
+        TM-->>App: Confirm global outcome
+    else One resource fails prepare
+        TM->>A: rollback if needed
+        TM->>B: rollback if needed
+        TM-->>App: Report failure
     end
 ```
 
-Ở **pha chuẩn bị**, coordinator hỏi mỗi tài nguyên liệu có thể cam kết giao dịch hay không. Nếu tất cả tài nguyên tham gia sẵn sàng, coordinator tiến hành **pha xác nhận**. Việc phối hợp này giải quyết lỗ hổng “commit A trước rồi commit B” theo cách các lời gọi `Connection.commit()` riêng lẻ không làm được.
+In the **prepare phase**, the coordinator asks each resource whether it can commit the transaction. If all participating resources are ready, the coordinator proceeds to the **commit phase**. This coordination solves the "commit A first then commit B" gap in a way separate `Connection.commit()` calls cannot.
 
-Tuy nhiên, XA/2PC có chi phí và giới hạn thực tế:
+However, XA/2PC carries practical costs and limitations:
 
-1. **Không phải mọi driver, DBMS hoặc dịch vụ ngoài đều hỗ trợ XA.** Cần cấu hình `XADataSource` và transaction manager tương thích với từng tài nguyên.
-2. **Kết nối được enlist trong giao dịch XA** phải được transaction manager điều phối; không tự ý gọi các lệnh commit/rollback cục bộ trên kết nối tham gia XA.
-3. 2PC có thêm lượt giao tiếp, có thể giữ khóa và trạng thái chuẩn bị lâu hơn; nếu coordinator hoặc mạng lỗi, transaction có thể ở trạng thái cần recovery.
-4. Trong sự cố đặc biệt có thể phát sinh kết quả *heuristic* hoặc không xác định; hệ thống vẫn cần giám sát, recovery và đối soát. XA không làm các hệ thống phân tán miễn nhiễm với lỗi mạng.
-5. Mục tiêu của XA là phối hợp nhất quán giữa tài nguyên có khả năng tham gia; nó không tự thay thế thiết kế khóa, isolation, kiểm soát trùng lặp hoặc quy tắc nghiệp vụ.
+1. **Not every driver, DBMS, or external service supports XA.** You must configure compatible `XADataSource`s and a transaction manager for each resource.
+2. **Connections enlisted in an XA transaction** must be orchestrated by the transaction manager; never manually call local commit/rollback commands on an XA-enlisted connection.
+3. 2PC adds round trips and may hold locks and prepared states longer; if the coordinator or network fails, transactions can enter states requiring recovery.
+4. In exceptional failures, *heuristic* or unknown outcomes can occur; the system still needs monitoring, recovery, and reconciliation. XA does not make distributed systems immune to network failures.
+5. XA's goal is consistent coordination across capable resources; it does not replace lock design, isolation, duplicate prevention, or business rules.
 
-**Điểm phân biệt:** JDBC thuần với `Connection` cho phép quản lý transaction cục bộ. XA/JTA yêu cầu thành phần phối hợp và tài nguyên hỗ trợ, không thể đạt được chỉ bằng cách gọi `setAutoCommit(false)` trên hai kết nối rồi lần lượt `commit()`.
+**Key distinction:** Plain JDBC with `Connection` manages local transactions. XA/JTA requires a coordinator and supporting resources—it cannot be achieved merely by calling `setAutoCommit(false)` on two connections and calling `commit()` sequentially.
 
-## 7. Khi không dùng XA: thiết kế nhất quán cuối cùng
+## 7. Without XA: Eventual Consistency Designs
 
-Nhiều ứng dụng truy cập nhiều database, dịch vụ HTTP hoặc message broker không có XA chung hoặc không muốn chấp nhận độ phức tạp của 2PC. Trong trường hợp này, mục tiêu thường chuyển sang **eventual consistency**: mỗi bước được commit cục bộ, sau đó hệ thống bảo đảm tiếp tục xử lý, thử lại có kiểm soát và đối soát để các nguồn cuối cùng khớp nhau.
+Many applications access multiple databases, HTTP services, or message brokers without shared XA or prefer not to accept 2PC's complexity. Here the goal usually shifts to **eventual consistency**: each step commits locally, then the system ensures continued processing, controlled retries, and reconciliation so sources eventually converge.
 
-### Transactional outbox
+### Transactional Outbox
 
-Ví dụ một ứng dụng tạo đơn hàng tại CSDL A rồi cần đồng bộ đơn sang CSDL B. Nếu ứng dụng chỉ thực hiện `INSERT order` ở A, `commit` và sau đó gửi message, tiến trình có thể chết giữa hai bước: đơn đã có nhưng thông điệp bị mất.
+Suppose an application creates an order in DB A and must sync it to DB B. If the application simply runs `INSERT order` in A, calls `commit`, and then sends a message, the process can crash between the two steps: the order exists, yet the message is lost.
 
-*Transactional outbox* đặt **dữ liệu nghiệp vụ** và **bản ghi sự kiện cần phát** trong **cùng transaction cục bộ của A**:
+*Transactional outbox* places **business data** and **the event-to-publish record** inside **the same local transaction of A**:
 
 ```text
-CSDL A (một transaction)
+DB A (one transaction)
     ├── INSERT orders(...)
     ├── INSERT outbox(event_id, payload, status)
     └── commit()
             │
             ▼
-     Worker đọc outbox
+     Worker reads outbox
             │
             ▼
-       Phát message
+      Publish message
             │
             ▼
-CSDL B: consumer xử lý trong transaction cục bộ
-       kiểm tra event_id để tránh áp dụng trùng
+DB B: consumer processes in a local transaction
+      checks event_id to prevent duplicate application
 ```
 
-Một bảng outbox minh họa (cú pháp cần tùy chỉnh cho CSDL):
+An illustrative outbox table (adjust syntax for your DBMS):
 
 ```sql
 CREATE TABLE outbox_event (
@@ -348,86 +348,86 @@ CREATE TABLE outbox_event (
 );
 ```
 
-Hai thao tác `INSERT orders` và `INSERT outbox_event` phải dùng **cùng `Connection`** và cùng transaction ở A. Sau commit, worker đọc outbox rồi phát sự kiện; worker có thể thử lại nếu thất bại.
+Both `INSERT orders` and `INSERT outbox_event` must use **the same `Connection`** and transaction in A. After commit, a worker reads the outbox and publishes events; the worker can retry on failure.
 
-Cần hiểu giới hạn: một sự kiện **có thể được phát nhiều lần** nếu worker gửi thành công nhưng chưa kịp đánh dấu đã phát. Do đó, consumer ở B phải xử lý **idempotent** bằng `event_id` hoặc khóa nghiệp vụ, thường lưu dấu đã xử lý trong **cùng transaction cục bộ của B** với cập nhật dữ liệu. Outbox tránh mất sự kiện do lỗi giữa commit và publish, **không** biến A và B thành một giao dịch ACID chung; có khoảng thời gian B chưa đồng bộ.
+Understand the limitation: an event **can be published more than once** if the worker sends successfully yet fails before marking it published. Hence the consumer in B must process **idempotently** using `event_id` or a business key, usually storing the processed marker in **the same local transaction of B** as the data update. Outbox prevents losing events from a "commit then crash," but **does not automatically provide exactly-once delivery at the receiver**; there is a window during which B is not yet synchronized.
 
-### Saga và giao dịch bù
+### Saga and Compensating Transactions
 
-Một *saga* tổ chức nghiệp vụ thành chuỗi transaction cục bộ, ví dụ:
+A *saga* structures a business process as a sequence of local transactions, for example:
 
-1. Tạo đơn ở A (transaction A).
-2. Giữ hàng ở B (transaction B).
-3. Xác nhận đơn ở A (transaction A tiếp theo).
+1. Create order in A (transaction A).
+2. Reserve inventory in B (transaction B).
+3. Confirm order in A (subsequent transaction A).
 
-Nếu giữ hàng thất bại, hệ thống có thể thực hiện **giao dịch bù** để hủy đơn đã tạo. Giao dịch bù là **hành động nghiệp vụ mới**, không phải `rollback()` của transaction cũ. Vì transaction cũ đã commit, không thể quay ngược dữ liệu bằng lệnh JDBC rollback thông thường.
+If reserving inventory fails, the system can run a **compensating transaction** to cancel the created order. A compensating transaction is a **new business action**, not a `rollback()` of the old transaction. Because the old transaction already committed, data cannot be rewound via an ordinary JDBC rollback.
 
-Thiết kế saga phải định nghĩa trạng thái trung gian, quy tắc retry, idempotency, xử lý thông điệp đến sai thứ tự và cách đối soát. Một số hành động bên ngoài (đã gửi email, đã giao hàng, đã thanh toán) không thể hoàn tác hoàn hảo; cần bù trừ theo logic nghiệp vụ. Không nên chọn saga nếu yêu cầu bắt buộc một lần ghi nguyên tử tức thời qua tất cả tài nguyên và hệ thống có khả năng đáp ứng bằng một giao dịch thực sự.
+Designing a saga requires defining intermediate states, retry rules, idempotency, out-of-order message handling, and reconciliation. Some external actions (email sent, goods shipped, payment captured) cannot be reversed cleanly; compensation must reflect business logic. Do not choose a saga if immediate atomic writes across all resources are strictly mandatory and the system can genuinely fulfill that with a single real transaction.
 
-### Chọn cơ chế phù hợp
+### Choosing the Appropriate Mechanism
 
-| Yêu cầu | Cách tiếp cận thường phù hợp | Giới hạn cần chấp nhận |
+| Requirement | Usually appropriate approach | Limitations to accept |
 |---|---|---|
-| Nhiều lệnh SQL trong cùng CSDL giao dịch | Một `Connection`, `setAutoCommit(false)`, `commit()/rollback()`. | Phải dùng cùng kết nối, xử lý deadlock/isolation. |
-| Nhiều dịch vụ có thể được thiết kế lại để cùng ghi một DB | Cân nhắc gom thay đổi vào một transaction cục bộ nếu ranh giới kiến trúc cho phép. | Phụ thuộc thiết kế sở hữu dữ liệu, coupling và triển khai. |
-| Nhiều DB hỗ trợ XA, cần nguyên tử khi xác nhận | XA/JTA với transaction manager. | Chi phí phối hợp, hỗ trợ driver/DBMS, recovery. |
-| Đồng bộ đơn hàng sang hệ thống khác, chấp nhận trễ | Transactional outbox + consumer idempotent. | Eventual consistency, thông điệp có thể đến lặp. |
-| Nhiều bước nghiệp vụ độc lập có thể bù trừ | Saga + transaction cục bộ + hành động bù. | Trạng thái trung gian, bù trừ và giám sát. |
+| Multiple SQL statements in one transactional DB | One `Connection`, `setAutoCommit(false)`, `commit()/rollback()`. | Must share connection, handle deadlocks/isolation. |
+| Multiple services redesignable to share one DB | Consider consolidating changes into one local transaction if architecture boundaries allow. | Depends on data ownership, coupling, and deployment. |
+| Multiple XA-supporting DBs needing atomic commit | XA/JTA with transaction manager. | Coordination overhead, driver/DBMS support, recovery. |
+| Syncing orders to another system, latency acceptable | Transactional outbox + idempotent consumer. | Eventual consistency, possible duplicate delivery. |
+| Multiple independent business steps that can be compensated | Saga + local transactions + compensating actions. | Intermediate states, compensation, and monitoring. |
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Tại sao có vấn đề | Cách sửa |
+| Mistake | Why it is problematic | Fix |
 |---|---|---|
-| “Dùng cùng `DataSource` nên hai DAO tự nằm trong một giao dịch.” | Mỗi DAO có thể tự mở một `Connection` mới. | Tầng điều phối truyền cùng `Connection` hoặc dùng cơ chế transaction manager đã xác thực. |
-| “Tắt auto-commit ở hai kết nối là giao dịch phân tán.” | Hai lần `commit()` vẫn độc lập. | Dùng XA/JTA nếu thật sự cần xác nhận nguyên tử xuyên tài nguyên. |
-| “Commit A thành công, commit B lỗi thì rollback A.” | Transaction A đã xác nhận, rollback không đảo ngược. | Thiết kế phối hợp hoặc giao dịch bù có chủ đích. |
-| “Hai nguồn cùng một máy chủ nên transaction chắc chắn là một.” | Phạm vi transaction phụ thuộc kết nối, engine và DBMS. | Xác minh hành vi transaction thực tế của tài nguyên. |
-| “Ghi DB thành công rồi gửi message chắc chắn sẽ gửi.” | Tiến trình có thể chết giữa commit và send. | Dùng outbox hoặc cơ chế bảo đảm phát phù hợp. |
-| “Đã dùng outbox thì consumer không cần chống trùng.” | Retry có thể phát cùng sự kiện nhiều lần. | Thiết kế consumer idempotent với khóa sự kiện duy nhất. |
-| “Một lần gọi `@Transactional` sẽ bảo đảm hai DB cùng rollback.” | Annotation/framework chỉ bảo đảm theo transaction manager và tài nguyên được cấu hình, không tự sinh XA. | Kiểm tra manager, enlistment và hỗ trợ distributed transaction; không suy đoán từ tên annotation. |
-| “Mọi lỗi `commit()` đều có nghĩa chưa ghi gì.” | Mất kết nối có thể xảy ra sau khi DB đã xác nhận. | Dùng mã yêu cầu duy nhất, idempotency và quy trình đối soát. |
+| "Both DAOs use the same `DataSource`, so they share one transaction." | Each DAO may open its own new `Connection`. | Orchestrator passes the same `Connection` or uses a verified transaction manager mechanism. |
+| "Disabling auto-commit on two connections is a distributed transaction." | The two `commit()` calls remain independent. | Use XA/JTA if atomic cross-resource commit is truly required. |
+| "Commit A succeeded, commit B failed, so roll back A." | Transaction A already confirmed; rollback cannot reverse it. | Design proper coordination or intentional compensating transactions. |
+| "Two sources are on the same server, so their transaction must be one." | Transaction scope depends on connection, engine, and DBMS. | Verify the actual transactional behavior of the resources. |
+| "DB write succeeded, so sending the message afterward will definitely happen." | Process can die between commit and send. | Use outbox or a reliable publishing mechanism. |
+| "Since we use an outbox, consumers don't need duplicate protection." | Retries can publish the same event multiple times. | Design idempotent consumers with a unique event key. |
+| "One `@Transactional` call guarantees two DBs roll back together." | Annotations/frameworks enforce only what the configured transaction manager and enlisted resources support; they do not conjure XA. | Verify manager, enlistment, and distributed transaction support; do not guess from annotation names. |
+| "Any `commit()` error means nothing was written." | Network loss can happen after DB confirmation. | Use unique request IDs, idempotency, and a reconciliation process. |
 
-## 9. Thực hành để nhìn thấy ranh giới giao dịch
+## 9. Practice Experiments to See Transaction Boundaries
 
-Thử nghiệm trên **CSDL kiểm thử**, không chạy các thao tác lỗi chủ đích trên dữ liệu thật.
+Experiment on a **test database**; never run intentional failure tests against real data.
 
-**Thí nghiệm A — một kết nối, hai câu lệnh**
+**Experiment A — one connection, two statements**
 
-1. Tạo hai tài khoản A và B, mỗi bên có số dư cụ thể.
-2. Mở một `Connection`, gọi `setAutoCommit(false)` và chạy hai `UPDATE` thành công.
-3. Gọi `rollback()` thay cho `commit()`; đọc lại qua transaction mới để thấy cả hai thay đổi chưa xác nhận đều không được lưu.
-4. Chạy lại và `commit()`; đọc qua transaction mới để thấy cả hai cập nhật được giữ lại. Việc quan sát qua kết nối thứ hai cần xét isolation và thời điểm bắt đầu snapshot đọc.
+1. Create two accounts A and B, each with a specific balance.
+2. Open one `Connection`, call `setAutoCommit(false)`, and run two successful `UPDATE`s.
+3. Call `rollback()` instead of `commit()`; read back via a new transaction to see neither unconfirmed change was saved.
+4. Run again and `commit()`; read back via a new transaction to see both updates persisted. Observing from a second connection must account for isolation and read snapshot timing.
 
-**Thí nghiệm B — cùng DataSource, hai kết nối**
+**Experiment B — same DataSource, two connections**
 
-1. Mở `c1` và `c2` từ cùng `DataSource`, tắt auto-commit ở cả hai.
-2. Để `c1` cập nhật một bản ghi, `c2` cập nhật bản ghi khác mà không gây tranh chấp khóa.
-3. `c1.commit()` rồi `c2.rollback()`.
-4. Kiểm tra: thay đổi của `c1` được giữ lại, thay đổi chưa commit của `c2` bị hủy. Đó là **hai giao dịch** dù cùng DataSource.
+1. Open `c1` and `c2` from the same `DataSource`, disabling auto-commit on both.
+2. Have `c1` update one record and `c2` update another record without lock contention.
+3. Call `c1.commit()` then `c2.rollback()`.
+4. Inspect: `c1`'s change is kept, while `c2`'s uncommitted change is discarded. Those are **two transactions** despite sharing a DataSource.
 
-**Thí nghiệm C — hai nguồn độc lập**
+**Experiment C — two independent sources**
 
-1. Dùng hai database hoặc tài nguyên giao dịch độc lập trên môi trường kiểm thử.
-2. Xác nhận ở nguồn A, rồi cố ý gây lỗi ở thao tác/commit nguồn B.
-3. Kiểm tra trạng thái thực tế: nguồn A có thể đã thay đổi trong khi nguồn B chưa thay đổi.
-4. Lặp lại với phương án outbox hoặc coordinator XA đã cấu hình và so sánh **các bảo đảm** của từng phương án; không giả định một trong hai “luôn thành công” khi xảy ra lỗi mạng.
+1. Use two independent test databases or transactional resources.
+2. Commit on source A, then intentionally trigger an error during source B's operation/commit.
+3. Inspect actual state: source A may have changed while source B did not.
+4. Repeat with an outbox approach or a configured XA coordinator and compare the **guarantees** of each approach; do not assume either "always succeeds" when network failures occur.
 
-**Câu hỏi để tự giải thích sau thí nghiệm:**
+**Questions to explain to yourself after the experiments:**
 
-- Vì sao truyền cùng `Connection` đến các DAO cho phép một lần `rollback()` bao trùm các cập nhật?
-- Vì sao `Connection.commit()` trên `c1` không ảnh hưởng transaction của `c2`?
-- Nếu yêu cầu công việc đòi “không bao giờ có đơn nếu tồn kho chưa được xác nhận”, ứng dụng có thể thiết kế lại tài nguyên để dùng một transaction cục bộ không? Nếu không, liệu XA có được hỗ trợ và chấp nhận chi phí không?
-- Nếu cập nhật qua hai dịch vụ HTTP và không có XA, ứng dụng cần trạng thái chờ, idempotency và quy trình bù như thế nào?
-- Nếu `commit()` của tài nguyên B trả lỗi mạng, có thể suy ra B chắc chắn chưa commit không? Vì sao cần đối soát?
+- Why does passing the same `Connection` to DAOs allow a single `rollback()` to cover all updates?
+- Why does `Connection.commit()` on `c1` not affect `c2`'s transaction?
+- If business rules require "never create an order unless stock is confirmed," can the application redesign resources to use one local transaction? If not, is XA supported and is its cost acceptable?
+- If updating across two HTTP services without XA, what pending states, idempotency, and compensation workflows does the application need?
+- If resource B's `commit()` throws a network error, can you conclude B definitely did not commit? Why is reconciliation required?
 
-## 10. Checklist trước khi triển khai
+## 10. Pre-Deployment Checklist
 
-1. **Xác định ranh giới dữ liệu:** những câu SQL nào phải nguyên tử, thuộc tài nguyên và kết nối nào?
-2. **Giao dịch cục bộ:** mọi câu lệnh thuộc một nghiệp vụ có cùng `Connection`, engine hỗ trợ transaction, `setAutoCommit(false)` được thiết lập trước khi ghi.
-3. **Kết thúc rõ ràng:** chỉ `commit()` sau khi kiểm tra mọi bước; khi thất bại, rollback nếu còn khả thi, không coi đóng kết nối là rollback.
-4. **Nhiều tài nguyên:** nếu cần atomicity xuyên DB, đã có transaction manager và hỗ trợ XA phù hợp chưa? Nếu không, đã có thiết kế nhất quán cuối cùng và bù trừ chưa?
-5. **Lỗi không xác định:** retry có mã nghiệp vụ duy nhất hoặc khóa idempotency; có cơ chế đối soát và cảnh báo cho transaction treo hoặc trạng thái bất nhất.
-6. **Đồng thời và hiệu năng:** giữ transaction ngắn, kiểm soát deadlock/isolation, không thực hiện chờ mạng dài khi giữ khóa DB nếu có thể tránh.
-7. **Kiểm chứng tích hợp:** mô phỏng lỗi trước commit, giữa hai commit, trong lúc commit và sau khi phát sự kiện; xác minh dữ liệu qua các transaction độc lập.
+1. **Identify data boundaries:** which SQL statements must be atomic, and which resources and connections do they belong to?
+2. **Local transactions:** do all statements in one business operation share the same `Connection`, use a transaction-supporting engine, and set `setAutoCommit(false)` before writing?
+3. **Clear completion:** only `commit()` after verifying all steps; on failure, roll back if feasible, never treating connection close as rollback.
+4. **Multiple resources:** if cross-DB atomicity is needed, are a transaction manager and XA support in place? If not, are eventual consistency and compensation designed?
+5. **Unknown errors:** do retries carry a unique business code or idempotency key; are reconciliation and alerts configured for stuck transactions or inconsistent states?
+6. **Concurrency and performance:** keep transactions short, manage deadlocks/isolation, and avoid long network waits while holding DB locks whenever possible.
+7. **Integration verification:** simulate errors before commit, between two commits, during commit, and after publishing events; verify data across independent transactions.
 
-**Ghi nhớ:** Trong JDBC, `Connection.commit()` xác nhận giao dịch cục bộ của **kết nối được gọi**. Nhiều `PreparedStatement` hoặc DAO có thể tham gia cùng giao dịch khi dùng cùng kết nối, nhưng hai kết nối, dù lấy từ cùng `DataSource`, vẫn có ranh giới transaction độc lập. Khi một nghiệp vụ cập nhật nhiều nguồn, ứng dụng phải lựa chọn rõ giữa **điều phối giao dịch phân tán** (nếu có hỗ trợ và cần atomicity) với **quy trình nhất quán cuối cùng** (outbox, saga, retry, bù trừ). Đây là quyết định về bảo đảm dữ liệu của hệ thống, không phải chỉ là nơi đặt lệnh `commit()`.
+**Key takeaway:** In JDBC, `Connection.commit()` confirms the local transaction of **the connection on which it is called**. Multiple `PreparedStatement`s or DAOs can share one transaction when using the same connection, whereas two connections—even from the same `DataSource`—have independent transaction boundaries. When a business operation updates multiple sources, the application must choose explicitly between **distributed transaction coordination** (if supported and atomicity is needed) and **eventual consistency workflows** (outbox, saga, retries, compensation). This is a decision about system data guarantees, not merely where to place the `commit()` call.

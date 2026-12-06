@@ -1,8 +1,8 @@
-# Kiểm tra mức cô lập và hành vi DDL trong giao dịch với nhiều DBMS
+# Checking Isolation Levels and Transactional DDL Behavior Across Multiple DBMSs
 
-## 1. Vì sao cùng một JDBC API nhưng kết quả có thể khác nhau?
+## 1. Why can the same JDBC API produce different results?
 
-**JDBC** cung cấp API chuẩn để ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Khi một nghiệp vụ dùng transaction, Java có thể gọi:
+**JDBC** provides a standard API for Java applications to access relational databases via drivers, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. Within a transaction, Java code can call:
 
 ```java
 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -11,74 +11,74 @@ connection.setAutoCommit(false);
 connection.commit();
 ```
 
-Nhưng **cùng tên mức cô lập** không bảo đảm các hệ quản trị thực thi cùng cơ chế khóa, snapshot, hiện tượng đồng thời hoặc quy tắc DDL. Một DBMS có thể hỗ trợ rollback `CREATE TABLE`; DBMS khác có thể **implicit commit** trước hoặc sau câu DDL, dù JDBC connection đang `autoCommit=false`.
+However, **identical isolation level names** do not guarantee that DBMSs enforce the same locking, snapshots, concurrency phenomena, or DDL rules. One DBMS may support rolling back `CREATE TABLE`; another may **implicitly commit** before or after DDL, even when the JDBC connection has `autoCommit=false`.
 
-Đây là bài toán quan trọng khi **hỗ trợ nhiều hệ quản trị**: source code Java có thể biên dịch và chạy với nhiều JDBC driver, nhưng **tính nguyên tử và tính nhất quán của dữ liệu** chỉ được bảo đảm nếu hiểu và kiểm chứng hành vi của **đúng DBMS, storage engine, phiên bản và cấu hình**.
+This is a critical problem in **multi-database support**: Java source code may compile and run with multiple JDBC drivers, yet **atomicity and data consistency** are only guaranteed when you understand and verify the behavior of the **exact DBMS, storage engine, version, and configuration**.
 
-Hai nhóm câu hỏi phải được kiểm tra **độc lập**:
+Two groups of questions must be tested **independently**:
 
-1. **Transaction isolation:** DBMS có chấp nhận `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` không? Khi hai session đọc/ghi đồng thời, có thể xảy ra đọc bẩn, đọc không lặp lại, phantom, write skew hoặc serialization failure nào?
-2. **DDL trong transaction:** sau khi `CREATE TABLE`, `ALTER TABLE`, `CREATE INDEX` hoặc `DROP TABLE`, lệnh `rollback()` có thực sự hoàn tác thay đổi schema không? DDL có gây commit các thay đổi DML đang chờ không?
+1. **Transaction isolation:** Does the DBMS accept `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE`? When two sessions read/write concurrently, which anomalies—dirty reads, non-repeatable reads, phantoms, write skew, or serialization failures—can occur?
+2. **DDL inside transactions:** After `CREATE TABLE`, `ALTER TABLE`, `CREATE INDEX`, or `DROP TABLE`, does `rollback()` actually undo the schema change? Does DDL commit pending DML changes?
 
-**Không trộn hai kết luận:** một DBMS hỗ trợ `SERIALIZABLE` chưa chắc hỗ trợ rollback DDL; một DBMS rollback được `CREATE TABLE` chưa chắc có cùng hành vi snapshot với DBMS khác.
+**Never conflate the two:** a DBMS supporting `SERIALIZABLE` may not support DDL rollback; a DBMS that rolls back `CREATE TABLE` may not share the same snapshot semantics as another DBMS.
 
-| Nội dung | API JDBC cần xem | Điều phải xác minh |
+| Topic | JDBC API to Inspect | What Must Be Verified |
 | --- | --- | --- |
-| Tắt/tự commit | `Connection.setAutoCommit()`, `getAutoCommit()` | Thời điểm một transaction bắt đầu/kết thúc và tác động của DDL. |
-| Isolation | `setTransactionIsolation()`, `getTransactionIsolation()` | Mức thực tế, lỗi khi không hỗ trợ và hiện tượng trong truy cập đồng thời. |
-| Metadata năng lực | `DatabaseMetaData.supportsTransactionIsolationLevel()` | Báo cáo của driver có khớp với hành vi quan sát được không. |
-| Transactional DDL | Các hàm metadata DDL/transaction | `CREATE/ALTER/DROP` có rollback được không, có implicit commit không. |
-| Lỗi xung đột | `SQLException`, `getSQLState()`, `getErrorCode()` | Retry cả transaction hay báo lỗi, không giả định một mã lỗi dùng chung cho mọi DBMS. |
+| Auto/manual commit | `Connection.setAutoCommit()`, `getAutoCommit()` | When a transaction starts/ends and the effect of DDL. |
+| Isolation | `setTransactionIsolation()`, `getTransactionIsolation()` | Effective level, unsupported errors, and concurrent access anomalies. |
+| Capability metadata | `DatabaseMetaData.supportsTransactionIsolationLevel()` | Whether driver reports match observed runtime behavior. |
+| Transactional DDL | DDL/transaction metadata methods | Whether `CREATE/ALTER/DROP` can roll back or trigger implicit commits. |
+| Conflict errors | `SQLException`, `getSQLState()`, `getErrorCode()` | Whether to retry the whole transaction or fail; never assume one shared error code across DBMSs. |
 
-## 2. Nhắc lại các mức cô lập chuẩn JDBC
+## 2. Reviewing standard JDBC isolation levels
 
-JDBC định nghĩa các hằng số ở `java.sql.Connection`:
+JDBC defines constants on `java.sql.Connection`:
 
-- `TRANSACTION_NONE`: connection không hỗ trợ transaction theo hợp đồng JDBC; không phải một mức cô lập để lựa chọn cho nghiệp vụ cần nguyên tử.
-- `TRANSACTION_READ_UNCOMMITTED`: theo mô hình chuẩn, có thể cho phép đọc dữ liệu chưa commit.
-- `TRANSACTION_READ_COMMITTED`: ngăn đọc bẩn; các lần đọc khác nhau có thể nhìn thấy dữ liệu được giao dịch khác commit xen giữa.
-- `TRANSACTION_REPEATABLE_READ`: ngăn đọc bẩn và hiện tượng đọc không lặp lại theo các bảo đảm tối thiểu của mức này; phantom và nhiều hiện tượng khác phụ thuộc triển khai.
-- `TRANSACTION_SERIALIZABLE`: đặt mục tiêu kết quả tương đương một thứ tự thực thi tuần tự của các transaction; có thể phải chặn, phát hiện xung đột hoặc hủy một transaction.
+- `TRANSACTION_NONE`: connection does not support transactions under the JDBC contract; not an isolation level to choose for atomic business operations.
+- `TRANSACTION_READ_UNCOMMITTED`: in the standard model, may allow reading uncommitted data.
+- `TRANSACTION_READ_COMMITTED`: prevents dirty reads; successive reads may observe changes committed by other transactions in between.
+- `TRANSACTION_REPEATABLE_READ`: prevents dirty reads and non-repeatable reads per its baseline guarantees; phantoms and other anomalies depend on implementation.
+- `TRANSACTION_SERIALIZABLE`: aims for outcomes equivalent to a serial execution order of transactions; may block, detect conflicts, or abort a transaction.
 
-| Hiện tượng | Diễn giải ngắn | Tại sao quan trọng? |
+| Phenomenon | Brief Description | Why It Matters |
 | --- | --- | --- |
-| **Dirty read** | Transaction A đọc giá trị B ghi nhưng B chưa commit, sau đó B rollback. | A quyết định dựa trên dữ liệu chưa từng được xác nhận. |
-| **Non-repeatable read** | A đọc cùng hàng hai lần, giữa hai lần B commit một sửa đổi. | Quyết định dựa trên cùng một ID có thể thay đổi giữa chừng. |
-| **Phantom** | A chạy cùng một truy vấn lọc hai lần và thấy tập hàng thay đổi do B insert/delete. | Tổng hợp hoặc kiểm tra số hàng có thể thiếu ổn định. |
-| **Lost update** | Một sửa đổi ghi đè kết quả của sửa đổi khác do thiết kế đọc-sửa-ghi thiếu kiểm soát. | Mất cập nhật của người dùng. |
-| **Write skew** | Hai giao dịch đọc cùng ràng buộc rồi sửa các hàng khác nhau, khiến ràng buộc tổng thể bị vi phạm. | Snapshot nhất quán riêng lẻ chưa đủ bảo đảm mọi bất biến nghiệp vụ. |
+| **Dirty read** | Transaction A reads a value written by uncommitted B, and B later rolls back. | A acts on data that was never committed. |
+| **Non-repeatable read** | A reads the same row twice while B commits a modification in between. | Decisions based on the same ID can shift mid-transaction. |
+| **Phantom** | A runs the same filtered query twice and sees the row set change because B inserted/deleted rows. | Aggregations or row-count checks become unstable. |
+| **Lost update** | One modification overwrites another due to uncontrolled read-modify-write logic. | User updates silently disappear. |
+| **Write skew** | Two transactions read a shared invariant then update different rows, violating the overall constraint. | Individual consistent snapshots alone do not preserve every multi-row invariant. |
 
-**Bảng ANSI thường được dạy là mô hình tối thiểu, không phải bảng tiên đoán mọi DBMS.** Chẳng hạn, PostgreSQL ở `REPEATABLE READ` sử dụng snapshot isolation, nên hành vi phantom có thể khác câu diễn giải đơn giản theo ANSI; nhưng snapshot isolation vẫn không tự tương đương `SERIALIZABLE` trong mọi tình huống. MySQL InnoDB có cơ chế consistent reads và locking reads với hành vi khác nhau.
+**The commonly taught ANSI table is a minimum baseline, not a predictor of every DBMS.** For example, PostgreSQL `REPEATABLE READ` uses snapshot isolation, so phantom behavior differs from simple ANSI textbook descriptions; yet snapshot isolation is still not equivalent to `SERIALIZABLE` in all cases. MySQL InnoDB separates consistent reads and locking reads with distinct behavior.
 
-Không nên khẳng định “tôi đặt `REPEATABLE READ` nên không thể có anomaly nào” hoặc “`SERIALIZABLE` khiến mọi thao tác tự chạy lại thành công”. Mức mạnh hơn có thể **từ chối một transaction** nhằm giữ tính đúng đắn; ứng dụng phải có chính sách xử lý lỗi.
+Never claim "I set `REPEATABLE READ` so no anomaly can happen" or "`SERIALIZABLE` automatically retries every conflict to success." Stronger levels may **abort a transaction** to preserve correctness; the application must handle those errors.
 
-### Một số khác biệt điển hình cần kiểm chứng
+### Typical differences to verify
 
-| DBMS / engine | Điều cần lưu ý về isolation |
+| DBMS / Engine | Isolation Notes to Watch |
 | --- | --- |
-| **PostgreSQL** | `READ UNCOMMITTED` được xử lý tương tự `READ COMMITTED`; `REPEATABLE READ` là snapshot isolation; `SERIALIZABLE` có thể ném serialization failure cần retry. |
-| **MySQL/InnoDB** | `REPEATABLE READ` thường là mặc định; consistent read và locking read có hành vi khác, gap/next-key lock liên quan đến phạm vi đọc và index. |
-| **Oracle Database** | Dùng cơ chế nhất quán đọc; mức hỗ trợ và hành vi khác SQL Server/MySQL, chẳng hạn không xem `READ UNCOMMITTED` là một lựa chọn phổ quát; serializable có thể báo lỗi xung đột. |
-| **SQL Server** | Có cơ chế locking và các tùy chọn row-versioning như `READ_COMMITTED_SNAPSHOT`/`SNAPSHOT`; cách hoạt động của `READ COMMITTED` có thể đổi theo cấu hình database. |
-| **SQLite** | Mô hình lock, journal/WAL và khả năng một writer tại một thời điểm tác động lớn tới concurrent transactions; tên isolation JDBC có thể không ánh xạ 1:1. |
+| **PostgreSQL** | `READ UNCOMMITTED` behaves like `READ COMMITTED`; `REPEATABLE READ` uses snapshot isolation; `SERIALIZABLE` can throw serialization failures requiring retry. |
+| **MySQL/InnoDB** | `REPEATABLE READ` is typically the default; consistent reads and locking reads behave differently, and gap/next-key locks depend on scan ranges and indexes. |
+| **Oracle Database** | Uses read consistency; support and behavior differ from SQL Server/MySQL—for example, `READ UNCOMMITTED` is not a general option; serializable can raise conflict errors. |
+| **SQL Server** | Offers locking modes and row-versioning options like `READ_COMMITTED_SNAPSHOT`/`SNAPSHOT`; `READ COMMITTED` behavior changes with database settings. |
+| **SQLite** | Locking model, journal/WAL mode, and single-writer behavior strongly govern concurrent transactions; JDBC isolation names may not map 1:1. |
 
-Bảng là định hướng khảo sát, **không thay thế release notes của phiên bản driver/DBMS đang dùng**. Khi hỗ trợ nhiều hệ quản trị, phải lưu lại phiên bản đã kiểm thử và những lựa chọn cấu hình ảnh hưởng concurrency.
+This table is an exploration guide, **not a substitute for release notes of your exact driver and DBMS version**. When supporting multiple DBMSs, document tested versions and concurrency-affecting settings.
 
-## 3. `DatabaseMetaData`: kiểm tra năng lực trước khi giả định
+## 3. `DatabaseMetaData`: check capabilities before assuming
 
-JDBC cung cấp `DatabaseMetaData` để hỏi thông tin DBMS và driver. Các hàm cần biết:
+JDBC provides `DatabaseMetaData` to query DBMS and driver details. Key methods:
 
-- `supportsTransactions()`: driver báo DBMS có hỗ trợ transaction không.
-- `getDefaultTransactionIsolation()`: mức isolation mặc định được driver công bố.
-- `supportsTransactionIsolationLevel(level)`: mức JDBC cụ thể có được hỗ trợ không.
-- `supportsDataDefinitionAndDataManipulationTransactions()`: driver báo DDL và DML có thể cùng nằm trong transaction.
-- `supportsDataManipulationTransactionsOnly()`: driver báo transaction chỉ bao gồm DML, không bao gồm DDL.
-- `dataDefinitionCausesTransactionCommit()`: driver báo DDL có thể buộc transaction commit.
-- `dataDefinitionIgnoredInTransactions()`: driver báo DDL bị bỏ qua trong transaction.
+- `supportsTransactions()`: driver reports whether the DBMS supports transactions.
+- `getDefaultTransactionIsolation()`: default isolation level advertised by the driver.
+- `supportsTransactionIsolationLevel(level)`: whether a specific JDBC level is supported.
+- `supportsDataDefinitionAndDataManipulationTransactions()`: driver reports DDL and DML can share a transaction.
+- `supportsDataManipulationTransactionsOnly()`: driver reports transactions include DML only, not DDL.
+- `dataDefinitionCausesTransactionCommit()`: driver reports DDL may force a transaction commit.
+- `dataDefinitionIgnoredInTransactions()`: driver reports DDL is ignored inside transactions.
 
-Đây là **metadata khai báo năng lực**, không phải phép chứng minh tuyệt đối rằng mọi loại DDL cùng có hành vi đó. Một DBMS có thể rollback được `CREATE TABLE` nhưng yêu cầu `CREATE DATABASE` chạy ngoài transaction; hoặc driver khai báo thông tin không đầy đủ so với engine/phiên bản thực tế.
+These are **capability claims**, not absolute proof that every DDL statement behaves identically. A DBMS may roll back `CREATE TABLE` yet require `CREATE DATABASE` outside a transaction, or a driver may report incomplete metadata relative to the real engine/version.
 
-### Ví dụ Java 17+: in năng lực DBMS/driver
+### Java 17+ example: printing DBMS/driver capabilities
 
 ```java
 import javax.sql.DataSource;
@@ -144,17 +144,17 @@ public final class DatabaseTransactionCapabilities {
 }
 ```
 
-Gọi với một `DataSource` đã được cấu hình:
+Invoke with a configured `DataSource`:
 
 ```java
 DatabaseTransactionCapabilities.print(dataSource);
 ```
 
-Không hard-code một bản output “chuẩn” cho mọi hệ quản trị. Trong kiểm thử tích hợp, ghi nhận **giá trị thực tế** do driver trả về cùng tên DBMS/phiên bản; sau đó chạy thí nghiệm giao dịch để kiểm chứng. Cấu hình pool có thể thay đổi isolation mặc định của connection được mượn, vì vậy `meta.getDefaultTransactionIsolation()` và `connection.getTransactionIsolation()` **không nhất thiết giống nhau**.
+Do not hardcode one "standard" output across DBMSs. In integration tests, record **actual values** returned by the driver along with DBMS name/version, then run transaction experiments to verify. Pool settings can override the default isolation of borrowed connections, so `meta.getDefaultTransactionIsolation()` and `connection.getTransactionIsolation()` **do not have to match**.
 
-## 4. Thiết lập isolation đúng lúc, không đổi giữa transaction
+## 4. Setting isolation at the right time, never mid-transaction
 
-Một cách thiết kế transaction JDBC thủ công:
+Manual JDBC transaction structure:
 
 ```java
 import javax.sql.DataSource;
@@ -167,7 +167,7 @@ static void runAtReadCommitted(DataSource source) throws SQLException {
     try (Connection connection = source.getConnection()) {
         if (!connection.getAutoCommit()) {
             throw new SQLException(
-                "Ví dụ yêu cầu connection mới với autoCommit=true");
+                "Example requires a fresh connection with autoCommit=true");
         }
 
         DatabaseMetaData meta = connection.getMetaData();
@@ -175,14 +175,14 @@ static void runAtReadCommitted(DataSource source) throws SQLException {
         if (!meta.supportsTransactions()
                 || !meta.supportsTransactionIsolationLevel(level)) {
             throw new SQLFeatureNotSupportedException(
-                "DBMS/driver không công bố hỗ trợ READ COMMITTED");
+                "DBMS/driver does not report READ COMMITTED support");
         }
 
-        // Chọn isolation TRƯỚC khi bắt đầu các thao tác transaction.
+        // Choose isolation BEFORE starting transaction operations.
         connection.setTransactionIsolation(level);
         connection.setAutoCommit(false);
         try {
-            // Gọi các repository nhận CHÍNH connection này.
+            // Call repositories passing THIS SAME connection.
             // repository.updateOne(connection, ...);
             // repository.insertAudit(connection, ...);
             connection.commit();
@@ -198,19 +198,19 @@ static void runAtReadCommitted(DataSource source) throws SQLException {
 }
 ```
 
-Các thao tác repository hiện được để dưới dạng comment. Đoạn mã minh họa **thứ tự thiết lập** chứ không phải một use case CRUD độc lập.
+Repository calls are shown as comments here; this snippet illustrates **configuration ordering**, not a standalone CRUD use case.
 
-**Vì sao không đổi isolation giữa chừng?** Theo JDBC, thay đổi isolation khi một transaction đang hoạt động có thể dẫn tới commit, báo lỗi hoặc hành vi phụ thuộc driver/DBMS. PostgreSQL còn có quy tắc mức isolation phải được chốt trước những thao tác nhất định trong transaction. Hãy quyết định isolation tại **ranh giới transaction**, trước câu SQL nghiệp vụ đầu tiên, thay vì để DAO đổi tùy ý.
+**Why never change isolation mid-transaction?** Per JDBC, altering isolation while a transaction is active can trigger a commit, throw an error, or exhibit driver/DBMS-specific behavior. PostgreSQL enforces that isolation be fixed before certain operations within a transaction. Always set isolation at **transaction boundaries**, before the first business SQL statement, rather than letting DAOs toggle it freely.
 
-Khi dùng **connection pool**, một request có thể trả logical handle về pool nhưng physical connection được giữ lại. Tầng quản lý transaction phải bảo đảm `autoCommit`, isolation, read-only, schema/session settings được reset theo **hợp đồng của pool**. Không tự gọi `setAutoCommit(true)` để “reset” khi rollback chưa rõ kết quả: chuyển từ `false` sang `true` có thể tự commit transaction theo JDBC.
+When using a **connection pool**, a request returns a logical handle while the underlying physical connection remains pooled. The transaction layer must ensure `autoCommit`, isolation, read-only flags, and schema/session settings are reset per the **pool contract**. Never call `setAutoCommit(true)` to "reset" after an ambiguous rollback: flipping from `false` to `true` can auto-commit an open transaction under JDBC.
 
-Nếu đang dùng **Spring**, nên cấu hình isolation ở `@Transactional(isolation = Isolation.READ_COMMITTED)` hoặc `TransactionDefinition` của transaction manager tương ứng, không để repository gọi `setTransactionIsolation()` trên connection Spring đang quản lý.
+When using **Spring**, configure isolation via `@Transactional(isolation = Isolation.READ_COMMITTED)` or the transaction manager's `TransactionDefinition`, never by calling `setTransactionIsolation()` inside a repository on a Spring-managed connection.
 
-## 5. Thí nghiệm hai session: điều gì thay đổi giữa hai lần đọc?
+## 5. Two-session experiment: what changes between two reads?
 
-Muốn biết một isolation level hoạt động thế nào, chỉ gọi `setTransactionIsolation()` và kiểm tra giá trị trả về **chưa đủ**. Cần tạo **ít nhất hai session độc lập** cùng truy cập dữ liệu thử nghiệm.
+Calling `setTransactionIsolation()` and checking its getter is **not enough** to see how an isolation level behaves. You need **at least two independent sessions** accessing test data concurrently.
 
-Giả sử trong database test có bảng riêng:
+Assume a dedicated test table exists:
 
 ```sql
 CREATE TABLE isolation_lab (
@@ -221,28 +221,28 @@ CREATE TABLE isolation_lab (
 INSERT INTO isolation_lab(id, quantity) VALUES (1, 10);
 ```
 
-**Thứ tự thử nghiệm:**
+**Experiment steps:**
 
-1. **Session A** bắt đầu transaction với `READ COMMITTED`, đọc `quantity` của hàng `id = 1`, nhận 10.
-2. **Session B** cập nhật hàng thành 11 và **commit**.
-3. **Session A** chạy lại **chính SELECT đó trong cùng transaction**.
-4. Ghi nhận A đọc 10 hay 11, hoặc B bị chặn vì khóa; A rollback rồi kết thúc.
-5. Reset fixture và chạy lại ở `REPEATABLE READ` hoặc `SERIALIZABLE`.
+1. **Session A** begins a transaction at `READ COMMITTED`, reads `quantity` for `id = 1`, and gets 10.
+2. **Session B** updates the row to 11 and **commits**.
+3. **Session A** runs the **exact same `SELECT` again inside the same transaction**.
+4. Record whether A sees 10 or 11, or whether B blocked on a lock; roll back and finish A.
+5. Reset the fixture and repeat at `REPEATABLE READ` or `SERIALIZABLE`.
 
-Kỳ vọng thường gặp:
+Typical expectations:
 
-| Cấu hình | Điều có thể quan sát |
+| Configuration | Observable Behavior |
 | --- | --- |
-| PostgreSQL `READ COMMITTED` | A thường đọc giá trị 11 ở lần thứ hai do snapshot theo statement. |
-| PostgreSQL `REPEATABLE READ` | A thường vẫn đọc 10 trong transaction đang mở do snapshot transaction. |
-| PostgreSQL `SERIALIZABLE` | A có snapshot nhất quán; trong bài toán đồng thời phức tạp có thể gặp serialization failure, không chỉ đơn giản đổi giá trị SELECT. |
-| DBMS có read lock kéo dài | B có thể **đợi A kết thúc** thay vì cập nhật và commit ngay. Thí nghiệm phải tính cả khả năng bị khóa. |
+| PostgreSQL `READ COMMITTED` | A typically reads 11 on the second read due to statement-level snapshots. |
+| PostgreSQL `REPEATABLE READ` | A typically keeps reading 10 within its open transaction due to transaction-level snapshots. |
+| PostgreSQL `SERIALIZABLE` | A sees a consistent snapshot; in more complex concurrent workloads, serialization failures can occur rather than merely changing `SELECT` values. |
+| DBMS using long-lived read locks | B may **wait for A to finish** instead of updating and committing immediately. Experiments must account for blocking. |
 
-**Không chạy thí nghiệm tuần tự vô hạn trên DBMS dùng shared lock.** Nếu session B chờ lock do A giữ, còn người chạy lại chờ B commit trước khi cho A kết thúc, phép thử có thể tự gây deadlock ở mức điều phối. Cần dùng hai cửa sổ SQL hoặc hai luồng có timeout, quan sát lock wait và kết thúc/rollback an toàn.
+**Do not run blocking experiments blindly in sequence on a shared-lock DBMS.** If session B waits for a lock held by A while the test harness waits for B to commit before finishing A, your test script itself deadlocks. Use two SQL windows or two threads with timeouts, observe lock waits, and clean up/roll back safely.
 
-### Java 17+: đọc hai lần qua hai Connection
+### Java 17+: reading twice across two Connections
 
-Đoạn sau nhắm tới **PostgreSQL trên cơ sở dữ liệu thử nghiệm**, nơi `SELECT` thường dùng MVCC snapshot, để phép đo dễ quan sát. Đừng mặc định chạy y nguyên trên mọi DBMS; với hệ thống khóa đọc kéo dài, câu `UPDATE` ở B có thể bị chặn.
+The code below targets **PostgreSQL on a test database**, where `SELECT` normally uses MVCC snapshots so measurements are easy to observe. Do not assume it runs identically on every DBMS; on engines holding read locks, B's `UPDATE` may block.
 
 ```java
 import javax.sql.DataSource;
@@ -260,7 +260,7 @@ public final class IsolationReadProbe {
              Connection b = source.getConnection()) {
             if (!a.getAutoCommit() || !b.getAutoCommit()) {
                 throw new SQLException(
-                    "Fixture yêu cầu hai connection mới autoCommit=true");
+                    "Fixture requires two fresh connections with autoCommit=true");
             }
 
             a.setTransactionIsolation(level);
@@ -268,14 +268,14 @@ public final class IsolationReadProbe {
             try {
                 int before = quantity(a);
 
-                // B dùng autoCommit=true: UPDATE kết thúc và commit riêng.
+                // B uses autoCommit=true: UPDATE completes and commits independently.
                 try (PreparedStatement ps = b.prepareStatement(
                         "UPDATE isolation_lab " +
                         "SET quantity = quantity + 1 WHERE id = ?")) {
-                    ps.setQueryTimeout(5); // giây; driver có thể giới hạn khác.
+                    ps.setQueryTimeout(5); // seconds; drivers may enforce differently.
                     ps.setInt(1, 1);
                     if (ps.executeUpdate() != 1) {
-                        throw new SQLException("Fixture thiếu hàng id=1");
+                        throw new SQLException("Fixture missing row id=1");
                     }
                 }
 
@@ -291,7 +291,7 @@ public final class IsolationReadProbe {
                 }
                 throw failure;
             }
-            // A chỉ đọc trong ví dụ, vẫn chủ động kết thúc transaction.
+            // A only reads in this example, yet still explicitly ends the transaction.
             a.rollback();
         }
     }
@@ -304,7 +304,7 @@ public final class IsolationReadProbe {
             ps.setInt(1, 1);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Fixture thiếu hàng id=1");
+                    throw new SQLException("Fixture missing row id=1");
                 }
                 return rs.getInt(1);
             }
@@ -313,7 +313,7 @@ public final class IsolationReadProbe {
 }
 ```
 
-Ví dụ sử dụng, sau khi bảo đảm pool cho phép **hai connection đồng thời**:
+Example invocation after ensuring the pool allows **two concurrent connections**:
 
 ```java
 IsolationReadProbe.inspect(
@@ -322,89 +322,89 @@ IsolationReadProbe.inspect(
     dataSource, Connection.TRANSACTION_REPEATABLE_READ);
 ```
 
-Ở lần chạy thứ hai, số lượng trong fixture có thể đã tăng từ 10 lên 11 do session B commit trong lần trước. Vì vậy hãy so sánh **`before` với `after` trong mỗi lượt**, không hard-code rằng lần đầu luôn bằng 10. Để test độc lập, reset fixture và dùng dataset riêng cho từng testcase.
+On the second call, the fixture quantity has already increased from 10 to 11 because B committed during the first run. Compare **`before` vs. `after` within each run** rather than hardcoding that the initial value is always 10. For independent tests, reset the fixture and use isolated datasets per test case.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `Statement.setQueryTimeout(5)` là yêu cầu timeout cho statement, không phải cam kết một deadline tổng tuyệt đối ở mọi driver, nhất là khi gặp sự cố network.
-- Sau khi B đã commit, `a.rollback()` không hoàn tác cập nhật của B: chúng là **hai transaction trên hai connection khác nhau**.
-- Nếu A bị isolation error hoặc B bị lock timeout, đó là một **kết quả cần ghi nhận**, không nên nuốt lỗi rồi kết luận “driver không hỗ trợ”.
-- Test này tập trung vào **non-repeatable read**. Nó không chứng minh mức `SERIALIZABLE` thật sự ngăn được **write skew** hay toàn bộ phantom.
+- `Statement.setQueryTimeout(5)` requests a statement timeout, not an absolute end-to-end deadline across all drivers, especially during network failures.
+- Once B commits, `a.rollback()` does not undo B's update: they are **two transactions on two separate connections**.
+- If A hits an isolation error or B hits a lock timeout, that is a **valid observation to record**, never swallow it and claim "driver unsupported."
+- This probe focuses on **non-repeatable reads**. It does not prove `SERIALIZABLE` prevents **write skew** or all phantoms.
 
-## 6. Các bài kiểm tra isolation khác cần dùng nhiều transaction
+## 6. Other isolation tests requiring multiple transactions
 
-| Hiện tượng | Kịch bản test | Cách đọc kết quả |
+| Anomaly | Test Scenario | How to Interpret Results |
 | --- | --- | --- |
-| Dirty read | B cập nhật nhưng chưa commit; A đọc trước khi B rollback. | Nếu A thấy dữ liệu chưa commit thì có dirty read; nếu A đợi B, ghi nhận lock wait. |
-| Non-repeatable read | A đọc hàng; B commit UPDATE; A đọc lại. | So sánh giá trị và có/không bị blocking, như mục 5. |
-| Phantom | A đếm hàng khớp `WHERE`; B commit INSERT hàng khớp; A đếm lại. | So sánh số hàng, đồng thời ghi nhận lock/serialization error. |
-| Lost update | A và B đều đọc một giá trị rồi cùng ghi giá trị tính từ bản cũ. | Nếu một cập nhật bị ghi đè âm thầm, cần sửa SQL/locking hoặc isolation. |
-| Write skew | Hai giao dịch đọc cùng điều kiện toàn cục, rồi cập nhật hai hàng **khác nhau** làm ràng buộc tổng thể sai. | Cần kiểm tra transaction có bị chặn/hủy hay invariant có thể bị phá. |
-| Serialization failure | Chạy hai transaction đụng nhau dưới isolation mạnh. | Ghi `SQLState`/vendor code, rollback và kiểm tra chiến lược retry **toàn transaction**. |
+| Dirty read | B updates without committing; A reads before B rolls back. | If A sees uncommitted data, a dirty read occurred; if A blocks on B, record the lock wait. |
+| Non-repeatable read | A reads a row; B commits an UPDATE; A reads again. | Compare values and blocking behavior as in Section 5. |
+| Phantom | A counts rows matching `WHERE`; B commits an INSERT matching it; A counts again. | Compare row counts and note any lock/serialization errors. |
+| Lost update | A and B both read a value then write updates computed from the stale read. | If one update silently overwrites the other, fix SQL/locking or isolation. |
+| Write skew | Two transactions read a shared global condition, then update two **different** rows breaking the aggregate invariant. | Check whether one transaction blocks/aborts or the invariant breaks. |
+| Serialization failure | Run conflicting transactions under strong isolation. | Record `SQLState`/vendor code, roll back, and test **full-transaction** retry. |
 
-Ví dụ write skew điển hình: hệ thống yêu cầu **luôn có ít nhất một bác sĩ trực**. A và B cùng đọc “đang có hai người trực”, sau đó mỗi bên cho người khác nhau nghỉ. Nếu cả hai cùng commit thì không còn ai trực, dù hai bên sửa **hai hàng khác nhau**. Nhiều cơ chế snapshot isolation có thể cho phép tình huống này; isolation đủ mạnh hoặc khóa phù hợp phải bảo vệ được bất biến.
+Classic write skew example: the system requires **at least one doctor on call**. A and B both read "two doctors currently on call," then each takes a different doctor off call. If both commit, zero doctors remain on call even though A and B modified **two different rows**. Many snapshot-isolation mechanisms allow this; sufficient isolation or explicit locking must protect the invariant.
 
-**Một transaction đọc không lặp lại không phải là phép thử `SERIALIZABLE` đầy đủ.** Mức này liên quan tới mọi tương tác đọc/ghi và lịch thực thi, nên cần test trường hợp xung đột thật với hai hoặc nhiều connection.
+**Testing a single non-repeatable read is not a full test of `SERIALIZABLE`.** That level governs all read/write interactions and execution schedules, so test real conflicts across two or more connections.
 
-### Khi có lỗi xung đột
+### Handling conflict errors
 
-Một lỗi serialization/deadlock phải được **đưa lên ranh giới transaction**. Phần sở hữu transaction mới quyết định rollback, mở connection/transaction mới và retry **toàn use case**, có backoff, giới hạn số lần và idempotency khi có side effect bên ngoài. Không tự retry câu `UPDATE` cuối cùng trên transaction đã bị đánh dấu lỗi.
+Serialization or deadlock failures must **bubble up to the transaction boundary**. The transaction owner rolls back, opens a fresh connection/transaction, and retries **the entire use case** with backoff, a retry limit, and idempotency when external side effects exist. Never retry only the final `UPDATE` inside a transaction already marked failed.
 
-Với PostgreSQL, `SQLState 40001` thường chỉ serialization failure và `40P01` là deadlock; SQLState và mã lỗi khác có thể dùng ở DBMS khác. Không viết một hàm “mọi SQLState bắt đầu bằng `40` đều retry an toàn vô hạn”: phải dựa trên lỗi, khả năng retry của nghiệp vụ và trạng thái commit thực tế.
+In PostgreSQL, `SQLState 40001` typically indicates serialization failure and `40P01` indicates deadlock; other DBMSs use different SQLStates and vendor codes. Never write a helper claiming "every SQLState starting with `40` is safe to retry infinitely": base retries on the specific error, business retryability, and actual commit status.
 
-## 7. DDL là gì và vì sao nó phá giả định transaction?
+## 7. What is DDL and why does it break transaction assumptions?
 
-**DDL** (*Data Definition Language*) là các thao tác thay đổi cấu trúc hoặc metadata như:
+**DDL** (*Data Definition Language*) modifies schema structure or metadata, such as:
 
 - `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`.
 - `CREATE INDEX`, `DROP INDEX`.
-- Một số lệnh tạo view, schema, sequence, database hoặc đối tượng quyền theo cú pháp từng DBMS.
+- Statements creating views, schemas, sequences, databases, or privileges per DBMS syntax.
 
-**DML** (*Data Manipulation Language*) thường gồm `INSERT`, `UPDATE`, `DELETE` và các thao tác dữ liệu; `SELECT` là thao tác truy vấn. Khi nói “transaction rollback được”, cần hỏi rõ là **rollback DML, DDL hay cả hai**, và với **lệnh DDL nào**.
+**DML** (*Data Manipulation Language*) typically covers `INSERT`, `UPDATE`, `DELETE`, and data changes; `SELECT` queries data. When someone says "transactions can roll back," clarify whether they mean **DML, DDL, or both**, and **for which DDL statements**.
 
-### Ba kiểu hành vi cần phân biệt
+### Three distinct behaviors to distinguish
 
-| Hành vi của DBMS | Ví dụ hậu quả |
+| DBMS Behavior | Example Consequence |
 | --- | --- |
-| **Transactional DDL** đối với lệnh đang xét | `CREATE TABLE` trong transaction rồi `ROLLBACK` có thể làm bảng vừa tạo biến mất. |
-| **Implicit commit** do DDL | Trước và/hoặc sau `CREATE TABLE`, DBMS commit transaction; DML chưa commit trước đó có thể **được giữ lại**. |
-| **DDL không hợp lệ trong transaction** | DBMS từ chối một lệnh cụ thể (ví dụ một số cách tạo database/index đặc biệt) khi đang trong transaction. |
+| **Transactional DDL** for the tested command | `CREATE TABLE` inside a transaction followed by `ROLLBACK` removes the newly created table. |
+| **Implicit commit** triggered by DDL | Before and/or after `CREATE TABLE`, the DBMS commits the transaction; earlier uncommitted DML may be **persisted**. |
+| **DDL disallowed inside a transaction** | The DBMS rejects a specific command (e.g., certain database or concurrent index creations) while inside a transaction block. |
 
-**Điểm nguy hiểm nhất:** `connection.setAutoCommit(false)` chỉ đề nghị JDBC quản lý giao dịch thủ công; nó **không thể ép DBMS rollback một câu DDL vốn gây implicit commit**.
+**Most dangerous pitfall:** `connection.setAutoCommit(false)` only asks JDBC for manual transaction boundaries; it **cannot force a DBMS to roll back a DDL statement that triggers an implicit commit**.
 
-Giả sử cùng transaction có:
+Suppose one transaction contains:
 
 ```sql
 UPDATE accounts SET balance = balance - 100 WHERE account_id = 1;
 CREATE TABLE audit_stage (id INTEGER);
--- sau đó ứng dụng cố ROLLBACK
+-- afterward the application tries to ROLLBACK
 ```
 
-Trong DBMS cho phép DDL commit ngầm, câu `UPDATE` có thể đã **commit** tại thời điểm chạy `CREATE TABLE`. Một `ROLLBACK` sau đó không đưa tiền về như trước. Đây là lỗi nghiêm trọng nếu ứng dụng chạy migration/schema change ngay giữa nghiệp vụ.
+On a DBMS where DDL commits implicitly, the `UPDATE` may already be **committed** when `CREATE TABLE` runs. A subsequent `ROLLBACK` will not restore the account balance. This becomes a severe bug if an application runs schema changes mid-transaction.
 
-## 8. Hành vi DDL: đừng gộp các DBMS vào một quy tắc
+## 8. DDL behavior: never lump DBMSs under one rule
 
-| DBMS / engine | Định hướng hành vi cần kiểm thử |
+| DBMS / Engine | Behavior Pattern to Test |
 | --- | --- |
-| **PostgreSQL** | Nhiều lệnh DDL như `CREATE TABLE` và `ALTER TABLE` có thể nằm trong transaction và rollback được. **Không phải mọi DDL** đều chạy được trong transaction: ví dụ `CREATE DATABASE`, `CREATE INDEX CONCURRENTLY` có yêu cầu riêng. |
-| **MySQL/InnoDB** | Nhiều lệnh DDL đối với bảng thường gây **implicit commit** (trước/sau lệnh); `ROLLBACK` sau đó không undo được DDL. “Atomic DDL” trong một số phiên bản **không có nghĩa transactional DDL** đối với transaction ứng dụng. |
-| **Oracle Database** | Nhiều câu DDL gây implicit commit trước, và khi thành công commit tiếp theo; transaction DML đang mở có thể bị chốt dù câu DDL không liên quan nghiệp vụ. |
-| **SQL Server** | Nhiều thao tác DDL có thể tham gia transaction, nhưng có lệnh hoặc ngữ cảnh bị giới hạn; phải kiểm tra chính xác loại DDL và phiên bản. |
-| **SQLite** | Nhiều thay đổi schema có thể rollback trong transaction được mở tường minh; hành vi locking, `PRAGMA`, journal/WAL và driver cần kiểm thử riêng. |
+| **PostgreSQL** | Many DDL statements like `CREATE TABLE` and `ALTER TABLE` run inside transactions and can roll back. **Not every DDL** runs in a transaction: e.g., `CREATE DATABASE` and `CREATE INDEX CONCURRENTLY` have special rules. |
+| **MySQL/InnoDB** | Most table DDL commands trigger an **implicit commit** (before/after execution); a subsequent `ROLLBACK` cannot undo DDL. "Atomic DDL" in newer versions **does not mean transactional DDL** for application transactions. |
+| **Oracle Database** | Most DDL commands implicitly commit before executing and commit again upon success; open DML transactions can be committed even if the DDL is unrelated. |
+| **SQL Server** | Many DDL operations can participate in transactions, though specific commands or contexts have restrictions; verify exact DDL types and versions. |
+| **SQLite** | Many schema changes can roll back inside explicit transactions; locking, `PRAGMA`, journal/WAL mode, and driver behavior still require dedicated tests. |
 
-**Lưu ý MySQL:** `CREATE TEMPORARY TABLE` là ngoại lệ thú vị: trong một số trường hợp nó không gây implicit commit như `CREATE TABLE` thông thường, nhưng **việc tạo bảng tạm lại không được rollback theo cách người học dễ tưởng**. Do đó “không implicit commit” không đủ để kết luận “DDL này transactional”.
+**MySQL note:** `CREATE TEMPORARY TABLE` is an interesting exception: in certain cases it does not cause an implicit commit like standard `CREATE TABLE`, yet **creating a temporary table still does not roll back the way developers often expect**. Hence "no implicit commit" is insufficient to conclude "this DDL is transactional."
 
-**Lưu ý PostgreSQL:** `CREATE INDEX CONCURRENTLY` được thiết kế hạn chế blocking nhưng **không chạy trong transaction block như `CREATE INDEX` thông thường**. Một migration tool tự bọc toàn bộ file SQL bằng một transaction có thể thất bại vì lệnh này. Nên tách pha migration theo giới hạn thật, không vô hiệu hóa transaction cho mọi bước mà không đánh giá.
+**PostgreSQL note:** `CREATE INDEX CONCURRENTLY` reduces write blocking, yet **cannot execute inside a transaction block like standard `CREATE INDEX`**. Migration tools that wrap an entire SQL script in a single transaction will fail on it. Split migration phases according to real engine constraints rather than blindly disabling transactions everywhere.
 
-Không lấy bảng này làm nguồn duy nhất để quyết định production. Phải đối chiếu tài liệu đúng phiên bản, quyền role, engine lưu trữ, cấu hình và **chạy integration test trên hệ quản trị thực tế**.
+Never use this table alone for production decisions. Consult documentation for your exact version, role privileges, storage engine, and configuration, and **run integration tests on the live DBMS**.
 
-## 9. Thí nghiệm DDL có rollback được không?
+## 9. Experiment: can DDL roll back?
 
-Hãy thực hiện chỉ trên **database/schema thử nghiệm riêng**, bằng role được cấp quyền tạo/xóa đối tượng test. Dùng một **tên bảng mới, không trùng** cho mỗi lần đo. Không chạy `DROP TABLE` hoặc `ALTER TABLE` trên bảng nghiệp vụ, và không tạo một công cụ test tự động cho phép client truyền tên bảng tùy ý.
+Run experiments only in a **dedicated test database/schema** with a role granted privileges to create/drop test objects. Use a **fresh, unique table name** per test run. Never run `DROP TABLE` or `ALTER TABLE` on business tables, and never expose a test utility that lets clients supply arbitrary table names.
 
-### PostgreSQL: tạo bảng trong transaction rồi rollback
+### PostgreSQL: creating a table in a transaction then rolling back
 
-Ví dụ trên PostgreSQL, trong schema kiểm thử mặc định của session:
+Example on PostgreSQL in the session's default test schema:
 
 ```sql
 BEGIN;
@@ -415,25 +415,25 @@ CREATE TABLE ddl_probe_pg_001 (
 
 ROLLBACK;
 
--- NULL nghĩa là không tìm thấy bảng trong search_path hiện tại.
+-- NULL means the table is not found in the current search_path.
 SELECT to_regclass('ddl_probe_pg_001') AS table_after_rollback;
 ```
 
-Với một bảng chưa từng tồn tại trước đó và `CREATE TABLE` không gặp lỗi, kết quả thường là **NULL**: việc tạo bảng đã được rollback. Nếu tên bảng có sẵn hoặc bảng nằm ở schema khác, phép kiểm tra có thể không còn đại diện cho kết quả mong muốn.
+For a previously non-existent table where `CREATE TABLE` succeeded, the result is normally **NULL**: table creation rolled back. If the table already existed or lives in a different schema, the check may misrepresent the outcome.
 
-Hãy tách **hai câu hỏi**:
+Separate **two questions**:
 
-1. Sau `ROLLBACK`, bảng được tạo trong transaction còn tồn tại không?
-2. Nếu DML đã chạy **trước khi DDL**, DML đó có bị rollback cùng transaction không?
+1. After `ROLLBACK`, does the table created in the transaction still exist?
+2. If DML ran **before the DDL**, did that DML also roll back with the transaction?
 
-Với PostgreSQL và các lệnh DDL transactional thông thường, cả hai có thể rollback chung. Nhưng nếu một lệnh **không được phép chạy trong transaction block**, DBMS sẽ từ chối — khác với việc tự động commit.
+In PostgreSQL with standard transactional DDL, both roll back together. When a command **is disallowed inside a transaction block**, the DBMS rejects it with an error—quite different from silently committing.
 
-### MySQL/InnoDB: DDL có thể commit DML trước đó
+### MySQL/InnoDB: DDL can commit prior DML
 
-Giả sử có một bảng marker test `ddl_marker` dùng **InnoDB**:
+Assume a pre-existing marker table `ddl_marker` using **InnoDB**:
 
 ```sql
--- Chuẩn bị từ trước, NGOÀI transaction đang thử nghiệm:
+-- Prepared beforehand, OUTSIDE the test transaction:
 CREATE TABLE ddl_marker (
     id INT PRIMARY KEY,
     quantity INT NOT NULL
@@ -442,7 +442,7 @@ CREATE TABLE ddl_marker (
 INSERT INTO ddl_marker(id, quantity) VALUES (1, 10);
 ```
 
-Sau đó chạy một transaction test riêng:
+Then run a separate test transaction:
 
 ```sql
 START TRANSACTION;
@@ -459,50 +459,50 @@ SELECT quantity FROM ddl_marker WHERE id = 1;
 SHOW TABLES LIKE 'ddl_probe_mysql_001';
 ```
 
-Ở những phiên bản MySQL/InnoDB với hành vi implicit commit thông thường của `CREATE TABLE`, bạn sẽ thấy `quantity = 11` **vẫn được giữ lại** và bảng `ddl_probe_mysql_001` **vẫn tồn tại**. Việc gọi `ROLLBACK` sau DDL không đảo ngược implicit commit đã diễn ra. Đây chính là rủi ro khi một service đặt DDL vào giữa transaction nghiệp vụ.
+On MySQL/InnoDB versions with standard `CREATE TABLE` implicit-commit behavior, you will see `quantity = 11` **persisted** and table `ddl_probe_mysql_001` **still exists**. Calling `ROLLBACK` after the DDL cannot undo the implicit commit that already happened. That illustrates the hazard of mixing DDL into business transactions.
 
-**Dọn dữ liệu test có chủ đích:** sau khi đã ghi nhận kết quả, xóa các bảng `ddl_probe_mysql_001` và `ddl_marker` chỉ trong **schema thử nghiệm**. `DROP TABLE` cũng có thể gây implicit commit; không dùng nó để “cleanup” trong transaction nghiệp vụ.
+**Deliberate test cleanup:** after recording observations, drop `ddl_probe_mysql_001` and `ddl_marker` only in the **test schema**. `DROP TABLE` can also trigger an implicit commit; never use it for "cleanup" inside a business transaction.
 
-### Cần phân biệt “DDL atomic” và “DDL transactional”
+### Distinguish "atomic DDL" from "transactional DDL"
 
-Một DBMS có thể bảo đảm một câu DDL **không để lại trạng thái nửa chừng khi crash** (*atomic DDL*), nhưng vẫn **không cho rollback nó trong transaction của ứng dụng**. Vì thế không thể kết luận “DDL này atomic” nghĩa là:
+A DBMS may guarantee a single DDL command **never leaves half-finished state on crash** (*atomic DDL*), while still **refusing to let an application transaction roll it back**. Therefore, "this DDL is atomic" never automatically means:
 
 ```text
 BEGIN
 INSERT ...
 ALTER TABLE ...
 ROLLBACK
-=> cả dữ liệu lẫn schema quay về trạng thái cũ
+=> both data and schema revert to prior state
 ```
 
-Phải kiểm chứng đầy đủ hai điểm: **tác động của DDL lên transaction DML đang mở** và **khả năng rollback chính đối tượng schema đã thay đổi**.
+Verify both aspects thoroughly: **the effect of DDL on open DML transactions** and **whether schema changes themselves roll back**.
 
-## 10. Kiểm tra DDL từ Java: metadata và thử nghiệm thực tế
+## 10. Testing DDL from Java: metadata and live experiments
 
-Ở chương trình dùng `DataSource`, có thể tạo một **phép thử tích hợp** theo trình tự sau:
+In a Java program using a `DataSource`, build an **integration probe** following this sequence:
 
 ```text
-Chỉ chạy trong schema test với quyền tạo/xóa bảng:
+Run only in a test schema with create/drop table privileges:
 
-1. Tạo tên bảng test nội bộ mới, ví dụ
-   jdbc_ddl_probe_<random_suffix> (không lấy tên từ client).
-2. Mượn Connection A; xác minh trạng thái autoCommit.
+1. Generate an internal fresh test table name, e.g.,
+   jdbc_ddl_probe_<random_suffix> (never from client input).
+2. Borrow Connection A; verify autoCommit state.
 3. A.setAutoCommit(false).
-4. A tạo bảng bằng Statement.executeUpdate("CREATE TABLE ...").
-5. A.rollback() (nếu lỗi rollback thì báo UNKNOWN, không khẳng định).
+4. A creates table via Statement.executeUpdate("CREATE TABLE ...").
+5. A.rollback() (if rollback throws, report UNKNOWN—never guess).
 6. A.close().
-7. Mượn Connection B MỚI, kiểm tra bảng còn tồn tại không
-   qua DatabaseMetaData.getTables(...) hoặc catalog phù hợp.
-8. Ghi kết quả và SQLState/vendor code nếu có lỗi.
-9. Nếu bảng vẫn còn, dọn bằng DROP TABLE với quyền test;
-   kiểm tra dọn sạch thành công.
+7. Borrow a NEW Connection B; check whether the table exists
+   via DatabaseMetaData.getTables(...) or appropriate catalog.
+8. Record outcome and any SQLState/vendor code.
+9. If the table still exists, clean up with DROP TABLE under test privileges;
+   confirm cleanup succeeded.
 ```
 
-**Tại sao dùng Connection B?** Một kết quả đọc từ chính session vừa chạy DDL có thể khác kết quả session khác nhìn thấy do transaction hoặc metadata cache. Kiểm tra sau khi A đã đóng giúp xác minh trạng thái **được công bố tới một session độc lập**.
+**Why use Connection B?** Metadata or visibility observed from the same session that ran DDL can differ from what other sessions see due to transactions or metadata caches. Checking after A closes verifies state **visible to an independent session**.
 
-### Đọc tồn tại bảng bằng `DatabaseMetaData.getTables()`
+### Checking table existence with `DatabaseMetaData.getTables()`
 
-Ví dụ một helper cho bảng test có **tên riêng, chữ thường ASCII**; nếu driver đổi chữ thường/thành chữ hoa ở catalog, helper sẽ chuẩn hóa pattern:
+Helper for a test table with an **internal lowercase ASCII name**; if a driver folds names to uppercase or lowercase in its catalog, the helper adjusts the pattern:
 
 ```java
 import java.sql.Connection;
@@ -525,7 +525,7 @@ static boolean tableExists(
 
     try (ResultSet tables = meta.getTables(
             connection.getCatalog(),
-            null, // hoặc schema test đã biết nếu driver hỗ trợ
+            null, // or known test schema if supported by driver
             pattern,
             new String[] {"TABLE"})) {
 
@@ -540,142 +540,142 @@ static boolean tableExists(
 }
 ```
 
-Đây là **helper minh họa**, không phải test suite bao quát mọi DBMS. `getTables()` dùng pattern, và dấu gạch dưới trong tên là ký tự wildcard trong nhiều kiểu pattern metadata; vì vậy helper còn lọc lại theo **tên chính xác**. Để tránh khớp bảng cùng tên ở schema khác, một bài test nghiêm túc phải ràng buộc **catalog/schema test** bằng `TABLE_CAT`, `TABLE_SCHEM` (hoặc cách định danh được driver hỗ trợ), không chỉ so tên.
+This is an **illustrative helper**, not an exhaustive test suite for every DBMS. `getTables()` takes patterns, and underscores act as wildcards in many metadata pattern implementations; hence the helper re-filters by **exact name**. To avoid matching a same-named table in another schema, a rigorous test should constrain **test catalog/schema** via `TABLE_CAT`, `TABLE_SCHEM` (or driver-supported identifiers) rather than matching table name alone.
 
-Nếu `getTables()` không thấy bảng, cũng cần phân biệt “thực sự không tồn tại” với “role kiểm tra không có quyền nhìn metadata”, hoặc connection B đang dùng schema khác. Đừng coi **không tìm thấy** là bằng chứng rollback thành công nếu phép thử bị giới hạn quyền hoặc driver báo lỗi.
+If `getTables()` does not return the table, distinguish "genuinely absent" from "test role lacks metadata visibility" or Connection B using a different schema. Never treat **not found** as proof of rollback if the probe lacked permissions or hit driver errors.
 
-**Ranh giới tin cậy:** tên bảng được tạo **nội bộ** từ prefix cố định và hậu tố an toàn (chẳng hạn chuỗi UUID chỉ gồm hex), không phải input không đáng tin. `PreparedStatement` không thể bind tên bảng bằng dấu `?`. Nếu tổ chức bắt buộc kiểm thử DDL theo nhiều DBMS, hãy đặt cú pháp tạo/xóa đối tượng trong adapter test cho từng dialect, không tự nối arbitrary identifier do caller đưa vào.
+**Trust boundary:** table names are generated **internally** from a fixed prefix and safe suffix (such as hex characters from a UUID), never untrusted input. `PreparedStatement` cannot bind table names with `?`. When running DDL tests across DBMSs, encapsulate object creation/removal inside per-dialect test adapters rather than concatenating arbitrary caller-supplied identifiers.
 
-## 11. Những trường hợp DDL đặc biệt thường bị bỏ quên
+## 11. Special DDL cases commonly overlooked
 
-### 11.1. `CREATE INDEX` so với tạo index online/concurrent
+### 11.1. `CREATE INDEX` vs. online/concurrent index builds
 
-Một câu `CREATE INDEX` thông thường có thể khóa hoặc làm chậm ghi trong thời gian xây index. Một biến thể online/concurrently có thể thay đổi quy tắc về transaction và thời điểm index có hiệu lực.
+A standard `CREATE INDEX` may lock or slow writes while building the index. An online/concurrent variant changes transaction rules and when the index becomes valid.
 
-- PostgreSQL phân biệt `CREATE INDEX` với `CREATE INDEX CONCURRENTLY`: lựa chọn thứ hai có giới hạn transaction block và nhiều pha xử lý.
-- SQL Server và Oracle có lựa chọn/cú pháp online khác, với điều kiện license/edition/phiên bản hoặc loại index tùy môi trường.
-- MySQL có lựa chọn thuật toán/lock cho một số thao tác `ALTER TABLE`; không suy rằng tất cả đều có cùng tác động transactional.
+- PostgreSQL distinguishes `CREATE INDEX` from `CREATE INDEX CONCURRENTLY`: the latter has transaction-block restrictions and multi-phase execution.
+- SQL Server and Oracle offer online index options/syntax subject to license, edition, version, or index type.
+- MySQL offers algorithm/lock clauses on some `ALTER TABLE` operations; do not assume all share the same transactional impact.
 
-Không bọc mọi loại tạo index trong một transaction tổng quát rồi mặc định rollback khi lỗi. Migration cần chia theo **năng lực và giới hạn của câu DDL cụ thể**.
+Never wrap every kind of index creation in one generic transaction expecting rollback on failure. Split migrations by **each DDL command's actual capabilities and constraints**.
 
-### 11.2. `ALTER TABLE` và tương thích giữa phiên bản ứng dụng
+### 11.2. `ALTER TABLE` and application version compatibility
 
-DDL có thể thành công về cú pháp nhưng phá ứng dụng đang chạy:
+DDL can succeed syntactically while breaking a running application:
 
-- Đổi tên cột trong lúc phiên bản cũ của ứng dụng còn truy vấn tên trước đó.
-- Đổi kiểu dữ liệu làm driver trả kiểu Java khác, ví dụ thời gian hoặc JSON.
-- Thêm ràng buộc `NOT NULL` trên bảng có dữ liệu lịch sử chưa hợp lệ.
-- Khóa bảng kéo dài trong một migration chạy trên tập dữ liệu lớn.
-- Làm mất hiệu lực statement/plan cache hoặc view phụ thuộc schema cũ.
+- Renaming a column while an older application version still queries the old name.
+- Changing a column's data type so the driver returns a different Java type (e.g., temporal or JSON).
+- Adding a `NOT NULL` constraint to a table containing non-conforming historical rows.
+- Acquiring long table locks during migrations on large tables.
+- Invalidating statement/plan caches or views dependent on the old schema.
 
-Vì vậy, cần thiết kế **expand → migrate/backfill → contract**, kiểm tra khả năng tương thích hai phiên bản và kế hoạch rollback có chủ đích. Việc một DBMS hỗ trợ transactional DDL chỉ giúp ích cho một số lỗi; nó không thay thế khả năng rollback **logic của migration** hoặc hoàn tác dữ liệu đã được các version ứng dụng mới ghi.
+Design migrations using **expand → migrate/backfill → contract**, checking dual-version compatibility and explicit rollback plans. Transactional DDL helps with certain execution failures, yet it cannot replace **logical migration rollback** or undo data written by newer application versions.
 
-### 11.3. DDL và `Savepoint`
+### 11.3. DDL and `Savepoint`
 
-`Connection.setSavepoint()` giúp đánh dấu vị trí trong transaction nếu driver/DBMS hỗ trợ. Nhưng:
+`Connection.setSavepoint()` marks a point inside a transaction when supported by the driver/DBMS. However:
 
 ```java
 Savepoint s = connection.setSavepoint();
-// Chạy DDL tại đây...
+// Run DDL here...
 connection.rollback(s);
 ```
 
-Không được suy rằng rollback savepoint chắc chắn hoàn tác DDL. Nếu DDL implicit commit toàn transaction, **savepoint cũ có thể không còn giá trị**; nếu DDL bị cấm trong transaction, câu lệnh có thể bị từ chối trước khi cần rollback.
+Never assume rolling back to a savepoint undoes DDL. If DDL implicitly commits the entire transaction, **the prior savepoint becomes invalid**; if DDL is prohibited in transactions, the command is rejected before rollback is reached.
 
-Khi test, cần quan sát cả **lỗi rollback(savepoint)** lẫn sự tồn tại của đối tượng schema sau đó. Nếu phát sinh lỗi, đừng cố tiếp tục dùng transaction như chưa có chuyện gì xảy ra.
+When testing, observe both **`rollback(savepoint)` errors** and whether the schema object persists afterward. If an error occurs, never keep using the transaction as if nothing happened.
 
-## 12. Chọn isolation theo use case, không ép một mức cho mọi DBMS
+## 12. Choosing isolation by use case rather than forcing one level everywhere
 
-Mục đích của isolation là **bảo vệ bất biến dữ liệu ở mức chấp nhận được**, không phải cố tìm con số hằng mạnh nhất hoặc tốc độ cao nhất.
+The goal of isolation is **protecting business invariants acceptably**, not chasing the highest constant or maximum raw speed.
 
-| Use case | Rủi ro đồng thời | Thiết kế cần đánh giá |
+| Use Case | Concurrency Risk | Design to Evaluate |
 | --- | --- | --- |
-| Đọc trang sản phẩm công khai | Các hàng có thể thay đổi giữa hai request. | `READ COMMITTED` hoặc snapshot phù hợp; phân trang ổn định, hiểu stale read. |
-| Trừ tồn kho | Hai người cùng mua sản phẩm còn ít hàng. | `UPDATE ... WHERE quantity >= ?`, kiểm tra update count, transaction và retry hợp lý. |
-| Chuyển tiền trong một DBMS | Trừ một tài khoản nhưng không cộng tài khoản kia. | Một transaction, thứ tự khóa, số dư bất biến, idempotency; isolation là một phần của giải pháp. |
-| Đặt lịch với điều kiện “không trùng” | Hai giao dịch cùng thấy khung giờ còn trống. | Unique/exclusion constraint, khóa hoặc serializable; test write skew/race. |
-| Báo cáo tại một thời điểm | Các câu SELECT liên tiếp thấy phiên bản dữ liệu khác nhau. | Snapshot/transaction phù hợp hoặc tạo bản chụp dữ liệu; kiểm tra thời gian giữ tài nguyên. |
-| Migration schema | DDL có thể thay đổi bảng, index và quyền. | Chạy tách biệt traffic nghiệp vụ; policy theo DBMS và từng loại DDL. |
+| Reading public product pages | Rows can change between requests. | `READ COMMITTED` or suitable snapshot; stable pagination, documented stale reads. |
+| Decrementing stock | Two buyers purchase the last few items concurrently. | `UPDATE ... WHERE quantity >= ?`, check update count, transaction and reasonable retries. |
+| Money transfer inside one DBMS | Debiting one account without crediting the other. | Single transaction, consistent lock order, balance invariants, idempotency; isolation is part of the solution. |
+| Scheduling with "no overlap" rule | Two transactions both see a slot free. | Unique/exclusion constraints, locks, or serializable; test write skew/races. |
+| Point-in-time reporting | Consecutive `SELECT`s see different data versions. | Appropriate snapshot/transaction or dedicated data snapshot; monitor resource retention. |
+| Schema migration | DDL changes tables, indexes, and privileges. | Run isolated from business traffic; per-DBMS and per-DDL policies. |
 
-### Tránh dùng isolation thay constraint
+### Avoid replacing constraints with isolation
 
-`SERIALIZABLE` không phải lý do để bỏ unique key, foreign key, check constraint hoặc validation nghiệp vụ. Ngược lại, chỉ dựa trên một câu `SELECT` kiểm tra điều kiện trước khi `INSERT` cũng dễ xảy ra race ở nhiều mức isolation. Với một mã thanh toán không được trùng, **unique constraint trong DBMS** là cơ chế mạnh và trực tiếp, còn transaction đảm bảo các thay đổi xung quanh được hoàn tất nhất quán.
+`SERIALIZABLE` is no excuse to omit unique keys, foreign keys, check constraints, or domain validation. Conversely, relying solely on a pre-check `SELECT` before `INSERT` invites races under many isolation levels. For unique payment references, a **DBMS unique constraint** is the direct, strong safeguard, while transactions keep surrounding updates atomic.
 
-Một ứng dụng chạy đa DBMS có thể chọn **mức tối thiểu phù hợp và một chiến lược khóa/constraint tường minh** rồi kiểm thử trên từng engine. Không tự chuyển xuống `READ UNCOMMITTED` chỉ để tăng throughput khi nghiệp vụ cần tính chính xác cao.
+Multi-DBMS applications can select **the minimum sufficient level paired with explicit locking and constraints**, then test across every engine. Never downgrade to `READ UNCOMMITTED` just for throughput when correctness matters.
 
-## 13. Thiết kế tầng tương thích đa hệ quản trị
+## 13. Designing a multi-DBMS compatibility layer
 
-Nên tách ba loại kiến thức:
+Separate three kinds of knowledge:
 
-1. **Logic nghiệp vụ:** invariant, các thay đổi phải nằm cùng một transaction và lỗi có thể retry.
-2. **JDBC transaction boundary:** mở connection, chọn isolation, commit/rollback, đóng tài nguyên, giữ ngoại lệ gốc.
-3. **Năng lực DBMS/dialect:** isolation có thực sự hỗ trợ, loại DDL nào rollback được, SQLState nào là serialization/deadlock, và cú pháp migration phù hợp.
+1. **Business logic:** invariants, which mutations belong in one transaction, and which failures are retryable.
+2. **JDBC transaction boundary:** opening connections, setting isolation, committing/rolling back, closing resources, preserving root exceptions.
+3. **DBMS/dialect capabilities:** which isolation levels work, which DDL commands roll back, which SQLStates mean serialization/deadlock, and suitable migration syntax.
 
 ```mermaid
 flowchart TD
-    A[Service: yêu cầu nhất quán] --> B[Transaction boundary]
-    B --> C[Database capability profile]
-    C --> D{DBMS / driver / version}
-    D --> E[PostgreSQL policy]
-    D --> F[MySQL InnoDB policy]
-    D --> G[SQL Server / Oracle / SQLite policy]
-    B --> H[Repository JDBC]
-    H --> I[PreparedStatement và ResultSet]
-    E --> J[Integration tests theo DBMS]
+    A["Service: consistency requirement"] --> B["Transaction boundary"]
+    B --> C["Database capability profile"]
+    C --> D{"DBMS / driver / version"}
+    D --> E["PostgreSQL policy"]
+    D --> F["MySQL InnoDB policy"]
+    D --> G["SQL Server / Oracle / SQLite policy"]
+    B --> H["JDBC Repository"]
+    H --> I["PreparedStatement and ResultSet"]
+    E --> J["Per-DBMS integration tests"]
     F --> J
     G --> J
 ```
 
-Một **capability profile** có thể ghi:
+A **capability profile** can track:
 
-| Thuộc tính | Giá trị cần theo dõi |
+| Attribute | Value to Track |
 | --- | --- |
-| `databaseProductName`, `databaseProductVersion` | Tên và phiên bản DBMS đã kiểm thử. |
-| `driverName`, `driverVersion` | Tên và phiên bản JDBC driver. |
-| `supportsTransactions` | Kết quả từ metadata và test DML rollback. |
-| Các isolation được hỗ trợ | Kết quả metadata + test hiện tượng đồng thời và lock. |
-| DDL transactional hay implicit commit | Gắn với **từng loại câu DDL**, không chỉ một boolean chung. |
-| `supportsSavepoints` | Mức hỗ trợ savepoint và hành vi sau lỗi. |
-| Mã lỗi xung đột có thể retry | `SQLState`/vendor code được kiểm chứng và chính sách retry toàn transaction. |
-| Cơ chế lock/timeout của engine | Lệnh tạo khóa và timeout phù hợp với DBMS, không hard-code SQL chung nếu khác cú pháp. |
+| `databaseProductName`, `databaseProductVersion` | Tested DBMS name and version. |
+| `driverName`, `driverVersion` | JDBC driver name and version. |
+| `supportsTransactions` | Metadata output plus DML rollback test results. |
+| Supported isolation levels | Metadata output + concurrent anomaly and locking tests. |
+| Transactional DDL vs. implicit commit | Tracked **per DDL command type**, not a single boolean. |
+| `supportsSavepoints` | Savepoint support and post-error behavior. |
+| Retryable conflict codes | Verified `SQLState`/vendor codes and full-transaction retry policy. |
+| Engine lock/timeout mechanisms | DBMS-appropriate locking and timeout commands; never hardcode dialect-specific SQL globally. |
 
-**Không nên chọn hành vi chỉ bằng `getDatabaseProductName().contains("SQL")`.** Tên DBMS không đủ nêu storage engine, cấu hình snapshot, edition hoặc giới hạn DDL theo phiên bản. Hãy dùng **cấu hình dialect tường minh**, kiểm tra product name/version lúc khởi động và **fail fast** nếu một yêu cầu tính đúng đắn chưa được chứng minh.
+**Never select behavior purely via `getDatabaseProductName().contains("SQL")`.** A product name does not capture storage engines, snapshot settings, editions, or version-specific DDL limits. Use **explicit dialect configuration**, validate product name/version at startup, and **fail fast** if a correctness prerequisite is unproven.
 
-### Metadata là bước lọc, integration test là bước quyết định
+### Metadata filters; integration tests decide
 
-Nếu `meta.supportsTransactionIsolationLevel(SERIALIZABLE)` trả `false`, ứng dụng nên coi đây là dấu hiệu mạnh để **không yêu cầu** mức đó. Nếu trả `true`, vẫn cần chạy test use case và xác nhận mức thực tế sau khi gọi `setTransactionIsolation()`.
+If `meta.supportsTransactionIsolationLevel(SERIALIZABLE)` returns `false`, treat it as a strong signal **not to request** that level. If it returns `true`, still run use-case tests and verify the effective level after calling `setTransactionIsolation()`.
 
-Tương tự, nếu `dataDefinitionCausesTransactionCommit()` trả `false`, **không được suy** rằng mọi `ALTER TABLE`, `CREATE INDEX` và `CREATE DATABASE` có thể rollback. Chỉ đánh dấu một loại migration **transactional** sau khi đã kiểm chứng nó trên DBMS/phiên bản mục tiêu.
+Likewise, if `dataDefinitionCausesTransactionCommit()` returns `false`, **never infer** that every `ALTER TABLE`, `CREATE INDEX`, and `CREATE DATABASE` can roll back. Mark a migration **transactional** only after verifying it on the target DBMS and version.
 
-### Chia migration thành bước có và không có transaction
+### Splitting migrations into transactional and non-transactional steps
 
-Trong một công cụ migration như Flyway hoặc Liquibase, tùy phiên bản và DBMS, có thể có cơ chế chọn chạy một migration trong/ngoài transaction. Nhưng **công cụ không thể thay đổi quy tắc implicit commit của DBMS**. Thiết kế migration cần:
+Tools like Flyway or Liquibase may offer options to run a migration inside or outside a transaction depending on version and DBMS. Yet **no tool can override the DBMS's implicit-commit rules**. Migration design should:
 
-- Phân nhóm DDL có thể rollback, DDL gây commit ngầm và DDL bị cấm trong transaction.
-- Tách riêng thay đổi schema khỏi transaction nghiệp vụ đang phục vụ request.
-- Dùng lock hoặc cơ chế điều phối migration để tránh hai phiên bản schema change chạy cùng lúc.
-- Có kế hoạch dừng/tiếp tục khi migration thất bại giữa chừng; với DDL nontransactional phải kiểm tra trạng thái thật trước khi retry.
-- Xem xét khả năng tương thích **ứng dụng cũ và mới** khi rolling deployment.
+- Classify DDL into rollbackable, implicit-committing, and disallowed-in-transaction groups.
+- Keep schema changes separate from request-handling business transactions.
+- Use migration locks or coordination so two schema versions never run concurrently.
+- Have a stop/resume plan for mid-migration failures; for non-transactional DDL, inspect actual schema state before retrying.
+- Maintain compatibility between **old and new application versions** during rolling deployments.
 
-**Không dùng `@Transactional` hay `Connection.setAutoCommit(false)` như một lời bảo đảm chung rằng migration sẽ được rollback an toàn trên mọi DBMS.**
+**Never treat `@Transactional` or `Connection.setAutoCommit(false)` as a universal guarantee that migrations roll back cleanly across every DBMS.**
 
-## 14. Lỗi transaction: xử lý đúng cho từng giai đoạn
+## 14. Transaction errors: handle each phase properly
 
-| Thời điểm lỗi | Rủi ro | Hướng xử lý |
+| Error Phase | Risk | Handling |
 | --- | --- | --- |
-| `setTransactionIsolation()` bị từ chối | Driver không hỗ trợ hoặc transaction đã vào trạng thái không thích hợp. | Dừng trước khi ghi nghiệp vụ; xác minh metadata/driver/config. |
-| `PreparedStatement.executeUpdate()` lỗi | Có thể là constraint, deadlock, timeout hoặc lỗi mạng. | Phân loại lỗi; rollback toàn transaction khi cần nguyên tử. |
-| `CREATE TABLE`/`ALTER TABLE` lỗi | DDL có thể đã commit DML trước đó hoặc để lại thay đổi một phần tùy DBMS. | Đối chiếu schema và dữ liệu thực tế; không tin rollback đã xóa tất cả. |
-| `rollback()` cũng thất bại | Không biết chắc transaction đã được hoàn tác chưa. | Giữ ngoại lệ gốc, `addSuppressed()` lỗi rollback, điều tra trạng thái. |
-| `commit()` mất phản hồi | DBMS có thể đã commit dù Java nhận lỗi. | Không retry ghi dữ liệu mù quáng; kiểm tra bằng khóa nghiệp vụ trên connection mới. |
-| Xung đột serialization/deadlock | DBMS có thể chủ động hủy transaction. | Retry **toàn use case** khi an toàn, có idempotency, backoff và giới hạn. |
-| Mất kết nối vật lý | Handle không còn an toàn; pool có thể phải evict. | Đóng logical handle, để pool/driver quản lý loại connection hỏng. |
+| `setTransactionIsolation()` rejected | Unsupported by driver or transaction already in invalid state. | Abort before business writes; check metadata/driver/config. |
+| `PreparedStatement.executeUpdate()` fails | Constraint violation, deadlock, timeout, or network error. | Classify error; roll back full transaction when atomicity is required. |
+| `CREATE TABLE`/`ALTER TABLE` fails | DDL may have committed prior DML or left partial changes depending on DBMS. | Inspect real schema and data; never assume rollback erased everything. |
+| `rollback()` also fails | Uncertain whether the transaction rolled back. | Preserve original exception, `addSuppressed()` rollback error, investigate state. |
+| `commit()` loses response | DBMS may have committed even though Java threw an error. | Never retry writes blindly; check via business key on a new connection. |
+| Serialization/deadlock conflict | DBMS aborted the transaction deliberately. | Retry **entire use case** when safe, with idempotency, backoff, and cap. |
+| Physical connection lost | Handle is unsafe; pool may need eviction. | Close logical handle; let pool/driver discard the broken connection. |
 
-Một mẫu code giữ ngoại lệ rollback:
+Pattern preserving rollback exceptions:
 
 ```java
 try {
-    // SQL nghiệp vụ trong transaction đã mở.
+    // Business SQL inside an open transaction.
     connection.commit();
 } catch (SQLException | RuntimeException failure) {
     try {
@@ -687,73 +687,73 @@ try {
 }
 ```
 
-Mẫu này dùng bên trong thành phần **sở hữu transaction**, không phải DAO. `rollback()` được gọi như một nỗ lực dọn trạng thái, **không** là bằng chứng một `commit()` trước đó chưa thành công. Trong DBMS có DDL implicit commit, rollback còn có thể **không ảnh hưởng** những DML đã được commit tại thời điểm DDL.
+This pattern belongs in the **transaction-owning** layer, not a DAO. Calling `rollback()` attempts state cleanup and is **not** proof that an earlier `commit()` failed to persist. In DBMSs with implicit-commit DDL, rollback also may **not affect** DML already committed when the DDL ran.
 
-## 15. Ma trận integration test bắt buộc cho đa DBMS
+## 15. Mandatory integration test matrix for multi-DBMS support
 
-Các test phải chạy với **DBMS, phiên bản, storage engine, JDBC driver, pool và cấu hình isolation** tương đương môi trường triển khai. Mock `Connection` không thể mô phỏng đầy đủ lock, MVCC, implicit commit hoặc DDL visibility.
+Tests must run against the **DBMS, version, storage engine, JDBC driver, pool, and isolation configuration** matching production. Mocking `Connection` cannot simulate locks, MVCC, implicit commits, or DDL visibility.
 
-| Test | Thao tác | Điều cần ghi lại |
+| Test | Action | What to Record |
 | --- | --- | --- |
-| Capability metadata | `supportsTransactions()`, `supportsTransactionIsolationLevel()`, các cờ DDL. | DBMS/driver version, cờ công bố và mức thực tế. |
-| DML rollback | `INSERT/UPDATE` rồi `rollback()`. | Dữ liệu không được giữ lại; đọc bằng connection mới. |
-| DML commit | `INSERT/UPDATE` rồi `commit()`. | Dữ liệu tồn tại và đúng constraint. |
-| `READ COMMITTED` | Hai session, A đọc, B commit, A đọc lại. | Giá trị, lock wait, timeout, SQLState. |
-| `REPEATABLE READ` | Cùng kịch bản trên. | Snapshot/read locking có khác `READ COMMITTED` không. |
-| `SERIALIZABLE` | Kịch bản write skew hoặc transaction xung đột. | Bảo đảm invariant và lỗi serialization nếu có. |
-| Phantom | A đếm hàng theo `WHERE`, B thêm hàng khớp. | Thứ tự hiển thị, lock và kết quả lặp truy vấn. |
-| DDL rollback | `CREATE TABLE` trong transaction rồi rollback. | Bảng có còn nhìn thấy từ connection mới không. |
-| DDL + DML | `UPDATE` rồi `CREATE TABLE` rồi rollback. | DML có bị commit ngầm không; schema có còn không. |
-| `ALTER TABLE` | Thêm cột trong transaction rồi rollback. | Khả năng rollback và các lock/metadata cache. |
-| Index tạo thường / concurrent | Chạy đúng biến thể được hỗ trợ. | Giới hạn transaction, blocking và kết quả khi hủy. |
-| Savepoint và DDL | Tạo savepoint, chạy DDL, rollback tới savepoint. | Savepoint còn hợp lệ không, trạng thái DDL sau đó. |
-| Lỗi DDL ở giữa migration | Một câu DDL cố ý lỗi sau thay đổi trước đó. | Đối tượng nào còn tồn tại; cleanup/recovery đúng. |
-| Pool reuse | Thay isolation/read-only trong request A, đóng handle, mượn tiếp. | Request B có nhận trạng thái được reset đúng không. |
-| Lỗi commit/connection | Inject lỗi mạng trong test environment. | Không retry mù quáng, có cơ chế đối chiếu transaction. |
+| Capability metadata | `supportsTransactions()`, `supportsTransactionIsolationLevel()`, DDL flags. | DBMS/driver versions, advertised flags, and actual levels. |
+| DML rollback | `INSERT/UPDATE` then `rollback()`. | Data must not persist; verify via a new connection. |
+| DML commit | `INSERT/UPDATE` then `commit()`. | Data persists and satisfies constraints. |
+| `READ COMMITTED` | Two sessions: A reads, B commits, A reads again. | Observed values, lock waits, timeouts, SQLState. |
+| `REPEATABLE READ` | Same scenario as above. | Whether snapshots/read locks differ from `READ COMMITTED`. |
+| `SERIALIZABLE` | Write skew or conflicting-transaction scenario. | Invariant preservation and serialization errors if raised. |
+| Phantom | A counts rows matching `WHERE`, B inserts a matching row. | Visibility ordering, locks, and repeated query results. |
+| DDL rollback | `CREATE TABLE` in transaction then roll back. | Whether the table is visible from a new connection. |
+| DDL + DML | `UPDATE` then `CREATE TABLE` then roll back. | Whether DML implicitly committed; whether schema remained. |
+| `ALTER TABLE` | Add column in transaction then roll back. | Rollback capability and lock/metadata cache effects. |
+| Regular / concurrent index | Run supported index creation variants. | Transaction restrictions, blocking, and cancellation outcome. |
+| Savepoint and DDL | Create savepoint, run DDL, roll back to savepoint. | Whether savepoint stays valid and resulting schema state. |
+| Mid-migration DDL error | Deliberately failing DDL after an earlier schema change. | Which objects persist; cleanup/recovery behavior. |
+| Pool reuse | Change isolation/read-only in request A, close handle, re-borrow. | Whether request B receives properly reset state. |
+| Commit/connection failure | Inject network fault in test environment. | No blind retries; transaction reconciliation works. |
 
-### Tổ chức test an toàn
+### Safe test organization
 
-- Chạy **database/container dành riêng cho test**; không chủ động hủy session, tạo bảng tạm hàng loạt hoặc thay isolation trên production.
-- Dùng schema test riêng và tên đối tượng có hậu tố ngẫu nhiên để tránh trùng giữa các worker/test chạy song song.
-- Giới hạn timeout cho truy vấn, lock wait và toàn bộ test; **tránh deadlock do chính script điều phối**.
-- Test DDL cần **kiểm tra sự tồn tại sau rollback** rồi dọn những đối tượng còn lại bằng thủ tục test, thay vì trông chờ rollback tự dọn.
-- Ghi cả kết quả **blocked / timed out / serialization failure**, không biến mọi trường hợp không trả dữ liệu thành “test bị treo”.
-- Khi một test thất bại do driver không hỗ trợ tính năng, phân biệt `SQLFeatureNotSupportedException` với lỗi quyền và lỗi cú pháp.
-- Khi chuyển engine/version, chạy lại test, vì khả năng rollback DDL hoặc lựa chọn kế hoạch khóa có thể thay đổi.
+- Run against **dedicated test databases/containers**; never kill sessions, create ad-hoc tables, or alter isolation on production.
+- Use isolated test schemas and object names with random suffixes to avoid collisions across parallel workers/tests.
+- Set query, lock-wait, and overall test timeouts; **prevent deadlocks in the coordination script itself**.
+- DDL tests must **verify object existence after rollback** and drop leftover objects explicitly via test cleanup rather than assuming rollback removed them.
+- Record **blocked / timed out / serialization failure** outcomes explicitly rather than letting tests hang indefinitely.
+- When a test fails due to an unsupported feature, distinguish `SQLFeatureNotSupportedException` from permission and syntax errors.
+- Re-run tests whenever upgrading engines or versions, because DDL rollback rules and locking plans can change.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `setAutoCommit(false)` được xem là đủ cho mọi DDL. | DML có thể bị commit ngầm và DDL không rollback được. | Đối chiếu DDL transaction behavior theo DBMS và loại lệnh. |
-| Tin metadata `supports...=true` là bằng chứng tuyệt đối. | Không phát hiện khác biệt phiên bản, dialect hoặc storage engine. | Kết hợp metadata với phép thử DBMS thật. |
-| Gán cùng ngữ nghĩa cho `REPEATABLE READ` trên mọi DBMS. | Sai giả định snapshot/locking và mức chặn phantom. | Test hai session, ghi cách đọc và lock wait. |
-| Dùng `READ UNCOMMITTED` để tối ưu nhưng không test. | Có thể đọc bẩn, hoặc DBMS ánh xạ sang mức khác. | Chọn theo yêu cầu nhất quán, không theo tên mức cô lập. |
-| Tưởng `SERIALIZABLE` không bao giờ báo lỗi. | Serialization failure/deadlock chưa được xử lý. | Retry toàn use case có giới hạn khi an toàn. |
-| Đổi isolation trong DAO giữa transaction. | Có thể gây commit hoặc lỗi, làm sai transaction boundary. | Đặt isolation ở transaction owner trước SQL nghiệp vụ. |
-| Gọi `setAutoCommit(true)` để reset sau rollback thất bại. | Có thể tự commit transaction còn mở. | Đóng/evict connection đúng hợp đồng pool; giữ lỗi gốc. |
-| Dùng cùng transaction cho DDL migration và nghiệp vụ. | DDL có thể chốt DML hoặc giữ lock quá lâu. | Tách schema migration khỏi request transaction. |
-| Coi atomic DDL là transactional DDL. | Tưởng `ROLLBACK` hoàn tác được tạo bảng/index. | Test riêng khả năng rollback DDL và implicit commit. |
-| Đọc metadata từ session vừa DDL và kết luận chung. | Có thể nhầm với visibility, transaction state hoặc metadata cache. | Xác minh bằng connection mới, catalog/schema chính xác. |
-| Chạy DDL probe bằng tên bảng từ client. | Rủi ro SQL injection hoặc thay đổi bảng không mong muốn. | Sinh tên test nội bộ, whitelist dialect và chỉ dùng schema test. |
-| Catch `SQLException` rồi vẫn commit. | Một bước lỗi nhưng các bước khác có thể được lưu. | Đưa lỗi về transaction owner để rollback. |
-| Tưởng hai `DataSource` tự tham gia một transaction. | Transaction độc lập, không có rollback chung. | Dùng transaction manager phù hợp hoặc giải pháp phân tán. |
+| Treating `setAutoCommit(false)` as sufficient for all DDL | DML may implicitly commit and DDL may not roll back. | Verify DDL transaction behavior per DBMS and command type. |
+| Treating `supports...=true` metadata as absolute proof | Misses version, dialect, or storage-engine differences. | Combine metadata checks with real DBMS experiments. |
+| Assuming identical `REPEATABLE READ` semantics everywhere | Wrong snapshot/locking and phantom-prevention assumptions. | Test with two sessions; record reads and lock waits. |
+| Picking `READ UNCOMMITTED` for speed without testing | Dirty reads may occur, or DBMS silently maps to another level. | Choose by consistency requirements, not level names. |
+| Assuming `SERIALIZABLE` never throws errors | Unhandled serialization failures/deadlocks. | Retry the whole use case with bounds where safe. |
+| Changing isolation inside a DAO mid-transaction | May trigger commit or errors, breaking transaction boundaries. | Set isolation at the transaction owner before business SQL. |
+| Calling `setAutoCommit(true)` to reset after failed rollback | May commit an open transaction. | Close/evict connection per pool contract; keep original error. |
+| Running DDL migrations inside business transactions | DDL may commit DML early or hold long locks. | Separate schema migrations from request transactions. |
+| Equating atomic DDL with transactional DDL | Expecting `ROLLBACK` to undo table/index creation. | Test DDL rollback and implicit-commit effects separately. |
+| Reading metadata from the same DDL session and generalizing | Confuses visibility, transaction state, or metadata caches. | Verify using a fresh connection with exact catalog/schema. |
+| Running DDL probes using client-supplied table names | SQL injection risk or unintended table modifications. | Generate internal test names, allowlist dialects, use test schemas only. |
+| Catching `SQLException` and still committing | One step fails while partial work persists. | Propagate errors to transaction owner to roll back. |
+| Assuming two `DataSource`s share one transaction automatically | Transactions remain independent without joint rollback. | Use an appropriate transaction manager or distributed pattern. |
 
-## 17. Checklist ra quyết định
+## 17. Decision checklist
 
-1. **Xác định bất biến nghiệp vụ.** Cần chống đọc bẩn, lost update, write skew hay cần nhất quán snapshot?
-2. **Lập danh sách DBMS/driver được hỗ trợ.** Ghi cả phiên bản, engine, chế độ WAL/snapshot và cấu hình pool.
-3. **Đọc năng lực JDBC.** Dùng `DatabaseMetaData` để lấy isolation và cờ DDL/transaction, đồng thời ghi nhận hạn chế.
-4. **Chọn isolation ở đầu transaction.** Xác nhận hỗ trợ, tránh để DAO tự đổi hoặc tự commit.
-5. **Thử hai connection.** Quan sát dirty/nonrepeatable/phantom/write-skew, bao gồm locking, timeout và serialization failure.
-6. **Phân loại DDL theo từng lệnh.** `CREATE TABLE`, `ALTER TABLE`, tạo index thường/concurrent và `CREATE DATABASE` có thể khác nhau.
-7. **Kiểm chứng rollback DDL thật.** Sau `ROLLBACK`, dùng connection độc lập để kiểm tra schema và DML đã ghi trước đó.
-8. **Không chạy migration trong transaction nghiệp vụ.** Dùng quy trình migration riêng, có khóa điều phối, compatibility và recovery plan.
-9. **Lập chính sách retry an toàn.** Phân biệt deadlock, serialization và commit không xác định; dùng khóa idempotency nếu cần.
-10. **Kiểm thử trên DBMS thật.** Tự động hóa ma trận trong CI; fail fast khi capability khác với hợp đồng ứng dụng.
+1. **Identify business invariants.** Do you need protection against dirty reads, lost updates, write skew, or snapshot consistency?
+2. **List supported DBMSs/drivers.** Record versions, engines, WAL/snapshot modes, and pool configurations.
+3. **Inspect JDBC capabilities.** Read isolation and DDL/transaction flags via `DatabaseMetaData`, noting limitations.
+4. **Set isolation at transaction start.** Verify support; prevent DAOs from toggling isolation or committing on their own.
+5. **Test with two connections.** Observe dirty/non-repeatable/phantom/write-skew behavior including locks, timeouts, and serialization failures.
+6. **Classify DDL by command.** `CREATE TABLE`, `ALTER TABLE`, regular/concurrent indexes, and `CREATE DATABASE` can behave differently.
+7. **Verify actual DDL rollback.** After `ROLLBACK`, check both schema and prior DML from an independent connection.
+8. **Never run migrations inside business transactions.** Use a dedicated migration process with locking, compatibility, and recovery plans.
+9. **Define safe retry policies.** Distinguish deadlocks, serialization errors, and ambiguous commits; use idempotency keys where needed.
+10. **Test on real DBMSs.** Automate the matrix in CI and fail fast if capabilities diverge from the application contract.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Trong **JDBC**, mức cô lập được chọn bằng `Connection.setTransactionIsolation()` và hỗ trợ được công bố qua `DatabaseMetaData`, nhưng **cùng tên mức cô lập không đồng nghĩa cùng hành vi concurrency trên mọi DBMS**. Thêm vào đó, **DDL có quy tắc giao dịch riêng**: PostgreSQL có thể rollback nhiều lệnh thay đổi schema, trong khi MySQL/InnoDB hoặc Oracle có thể implicit commit ở các lệnh DDL thông thường; một số DDL khác bị cấm chạy trong transaction.
+In **JDBC**, isolation levels are configured via `Connection.setTransactionIsolation()` and advertised via `DatabaseMetaData`, yet **identical isolation names do not mean identical concurrency behavior across all DBMSs**. Moreover, **DDL follows its own transactional rules**: PostgreSQL can roll back many schema changes, whereas MySQL/InnoDB and Oracle implicitly commit on standard DDL commands, and some DDL cannot run inside transactions at all.
 
-Vì vậy, với ứng dụng hỗ trợ **đa hệ quản trị**, hãy **đo năng lực, thử hai session, kiểm chứng rollback DDL và DML trên một connection mới**, rồi ghi kết quả theo đúng driver/DBMS/phiên bản. Giữ transaction boundary trong service hoặc transaction manager, tách migration khỏi SQL nghiệp vụ, và không coi `autoCommit=false` hay một cờ metadata là lời hứa rằng “mọi thứ đều rollback được”. Tính đúng đắn được bảo đảm bằng **hợp đồng rõ ràng, phép thử tích hợp và cơ chế xử lý lỗi phù hợp**, không chỉ bằng việc dùng API JDBC chuẩn.
+Therefore, for **multi-database** applications, **measure capabilities, test two concurrent sessions, and verify DDL and DML rollback from a fresh connection**, recording results per driver, DBMS, and version. Keep transaction boundaries in services or transaction managers, separate migrations from business SQL, and never treat `autoCommit=false` or a metadata flag as a promise that "everything rolls back." Correctness comes from **explicit contracts, integration tests, and proper error handling**, not merely calling standard JDBC APIs.

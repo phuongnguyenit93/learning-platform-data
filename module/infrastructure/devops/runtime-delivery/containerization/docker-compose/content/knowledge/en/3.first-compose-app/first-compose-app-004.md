@@ -1,34 +1,34 @@
-# Kiểm tra dịch vụ bằng `docker compose ps`, `logs` và yêu cầu truy cập thực tế
+# Inspecting Services with `docker compose ps`, `logs`, and Real HTTP Requests
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi dựng ứng dụng Compose đầu tiên, việc thấy lệnh `docker compose up -d` kết thúc thành công **chưa đủ để kết luận ứng dụng hoạt động đúng**. Bài này hướng dẫn xác minh theo ba lớp:
+After spinning up your first Compose application, seeing `docker compose up -d` succeed **is not enough to conclude the application works properly**. This lesson walks through verification across three layers:
 
-1. **Container và service:** `docker compose ps` cho biết từng container đã được tạo, đang chạy, đã thoát hay có trạng thái health như thế nào.
-2. **Quá trình xử lý:** `docker compose logs` cho biết dịch vụ khởi động ra sao, có lỗi cấu hình, phụ thuộc hoặc kết nối nào xuất hiện.
-3. **Kết quả từ người sử dụng:** yêu cầu HTTP bằng `curl` hoặc trình duyệt chứng minh cổng đã được publish, ứng dụng nhận request và trả về dữ liệu mong đợi.
+1. **Containers and services:** `docker compose ps` tells you whether each container has been created, is running, has exited, or what its health status is.
+2. **Processing flow:** `docker compose logs` shows how services started up and whether any configuration, dependency, or connection errors occurred.
+3. **User-facing results:** HTTP requests via `curl` or a browser prove the port is published, the application receives requests, and it returns the expected data.
 
-Bạn cũng sẽ biết cách dùng `docker compose exec` để khoanh vùng lỗi kết nối nội bộ, hiểu giới hạn của healthcheck và lập quy trình kiểm tra có thể lặp lại trong môi trường phát triển hoặc kiểm thử tích hợp.
+You will also learn how to use `docker compose exec` to isolate internal connection issues, understand the limitations of healthchecks, and establish a repeatable verification workflow for development or integration testing environments.
 
-> Phạm vi thực hành: Docker Compose v2 (lệnh `docker compose`), Docker Engine đang chạy, máy có thể tải image từ registry. Lệnh ví dụ chạy tại thư mục chứa `compose.yaml`. Trên Windows PowerShell, có thể dùng `curl.exe` thay `curl` để tránh alias `curl` trong một số phiên bản PowerShell.
+> Practice scope: Docker Compose v2 (`docker compose` command), Docker Engine running, machine able to pull images from the registry. Example commands run in the directory containing `compose.yaml`. On Windows PowerShell, you can use `curl.exe` instead of `curl` to avoid the `curl` alias in some PowerShell versions.
 
-## 1. Dựng ứng dụng hai service có thể kiểm tra đầu cuối
+## 1. Building an End-to-End Testable Two-Service App
 
-Để việc kiểm tra có ý nghĩa, ta dùng một stack nhỏ gồm:
+To make verification meaningful, we use a small stack consisting of:
 
-- **`web`:** Nginx nhận HTTP từ máy người dùng ở `127.0.0.1:8080`, có endpoint `/healthz` và chuyển tiếp yêu cầu `/` tới API.
-- **`api`:** image `traefik/whoami` trả về thông tin request và hostname của container, giúp xác nhận request đã đi qua mạng nội bộ Compose.
-- **`appnet`:** mạng riêng để `web` truy cập `api` bằng hostname `api`. Chỉ `web` publish cổng ra máy host.
+- **`web`:** Nginx receiving HTTP from the user's machine on `127.0.0.1:8080`, providing a `/healthz` endpoint and forwarding `/` requests to the API.
+- **`api`:** the `traefik/whoami` image returning request details and the container's hostname, confirming requests traversed the Compose internal network.
+- **`appnet`:** a dedicated network so `web` reaches `api` by hostname `api`. Only `web` publishes a port to the host machine.
 
 ~~~mermaid
 flowchart LR
-    Client["Trình duyệt / curl<br/>127.0.0.1:8080"] -->|"HTTP"| Web["web: Nginx<br/>cổng 80"]
-    Web -->|"/healthz trả lời tại web"| Health["HTTP 200 ok"]
-    Web -->|"/ chuyển tiếp tới api:80"| Api["api: whoami<br/>cổng 80"]
-    Api -->|"Hostname + thông tin request"| Web
+    Client["Browser / curl<br/>127.0.0.1:8080"] -->|"HTTP"| Web["web: Nginx<br/>port 80"]
+    Web -->|"/healthz answered at web"| Health["HTTP 200 ok"]
+    Web -->|"/ forwarded to api:80"| Api["api: whoami<br/>port 80"]
+    Api -->|"Hostname + request info"| Web
 ~~~
 
-Tạo cấu trúc thư mục sau bằng trình soạn thảo hoặc terminal:
+Create the following directory structure using an editor or terminal:
 
 ~~~text
 first-compose-check/
@@ -37,7 +37,7 @@ first-compose-check/
     └── default.conf
 ~~~
 
-### 1.1. Tệp `compose.yaml`
+### 1.1. The `compose.yaml` File
 
 ~~~yaml
 name: first-compose-check
@@ -70,19 +70,19 @@ networks:
   appnet:
 ~~~
 
-Giải thích các dòng quan trọng:
+Explanation of key lines:
 
-| Thành phần | Chức năng cần kiểm tra |
+| Component | Functionality to Verify |
 |---|---|
-| `services.api`, `services.web` | Hai service có tên riêng để lọc bằng `ps` và `logs`. |
-| `ports` | Máy host truy cập Nginx qua cổng 8080; phần `127.0.0.1` chỉ cho phép truy cập từ máy host. |
-| `networks.appnet` | Nginx truy cập API qua `http://api:80` bằng DNS nội bộ; API không cần publish port. |
-| `volumes` của `web` | Gắn file cấu hình Nginx từ host vào container ở chế độ chỉ đọc (`:ro`). Đây là **bind mount**, không phải named volume dữ liệu lâu dài. |
-| `depends_on: condition: service_started` | Compose khởi động `api` trước `web` nhưng **chưa cam kết API đã sẵn sàng trả lời HTTP**. |
-| `healthcheck` | Docker kiểm tra endpoint nội bộ `/healthz` để đánh giá sức khỏe riêng của Nginx. |
-| `${WEB_PORT:-8080}` | Có thể thay cổng host bằng biến `WEB_PORT`; mặc định là 8080. |
+| `services.api`, `services.web` | Two services with distinct names for filtering with `ps` and `logs`. |
+| `ports` | Host machine reaches Nginx via port 8080; the `127.0.0.1` prefix allows access only from the host machine. |
+| `networks.appnet` | Nginx reaches the API via `http://api:80` using internal DNS; the API does not need to publish a port. |
+| `volumes` of `web` | Mounts the Nginx config file from the host into the container in read-only mode (`:ro`). This is a **bind mount**, not a persistent data named volume. |
+| `depends_on: condition: service_started` | Compose starts `api` before `web`, but **does not guarantee the API is ready to answer HTTP yet**. |
+| `healthcheck` | Docker checks the internal `/healthz` endpoint to evaluate Nginx's own health. |
+| `${WEB_PORT:-8080}` | Host port can be overridden via the `WEB_PORT` variable; defaults to 8080. |
 
-### 1.2. Tệp `nginx/default.conf`
+### 1.2. The `nginx/default.conf` File
 
 ~~~nginx
 server {
@@ -105,13 +105,13 @@ server {
 }
 ~~~
 
-`location = /healthz` trả lời trực tiếp từ Nginx. Còn `location /` gửi request tới `api`. Hai đường dẫn này rất hữu ích để phân biệt **Nginx vẫn hoạt động** với **toàn bộ chuỗi web → API hoạt động**.
+`location = /healthz` responds directly from Nginx. Meanwhile, `location /` sends the request to `api`. These two routes are very useful for distinguishing **Nginx is still working** from **the entire web → API chain is working**.
 
-Lưu ý: nếu `./nginx/default.conf` chưa tồn tại hoặc bị tạo nhầm thành thư mục, Docker có thể báo lỗi mount và container `web` không khởi động. Hãy tạo đúng **tệp** trước khi chạy.
+Note: if `./nginx/default.conf` does not exist yet or was accidentally created as a directory, Docker may report a mount error and the `web` container will fail to start. Make sure to create it as a **file** before running.
 
-## 2. Bước đầu: xem trạng thái bằng `docker compose ps`
+## 2. First Step: Check Status with `docker compose ps`
 
-Tại thư mục `first-compose-check/`, chạy:
+In the `first-compose-check/` directory, run:
 
 ~~~bash
 docker compose config
@@ -119,11 +119,11 @@ docker compose up -d
 docker compose ps
 ~~~
 
-- `docker compose config` hiển thị bản cấu hình sau nội suy biến và kiểm tra cấu trúc Compose.
-- `docker compose up -d` tạo mạng, tải image nếu cần và chạy service ở nền.
-- `docker compose ps` hiển thị các container của project, trạng thái và cổng đã publish.
+- `docker compose config` prints the configuration after variable interpolation and validates the Compose structure.
+- `docker compose up -d` creates the network, pulls images if needed, and runs the services in the background.
+- `docker compose ps` shows the project's containers, statuses, and published ports.
 
-Ví dụ về **dạng** kết quả (tên container và cột hiển thị có thể khác theo phiên bản Compose):
+Example **format** of the output (container names and columns may vary by Compose version):
 
 ~~~text
 NAME                        SERVICE   STATUS              PORTS
@@ -131,18 +131,18 @@ first-compose-check-api-1   api       Up                  80/tcp
 first-compose-check-web-1   web       Up (healthy)        127.0.0.1:8080->80/tcp
 ~~~
 
-### Cách đọc các tín hiệu
+### How to Read the Signals
 
-| Thông tin trong `ps` | Ý nghĩa | Điều chưa thể kết luận |
+| Information in `ps` | Meaning | What Cannot Be Concluded Yet |
 |---|---|---|
-| `Up` hoặc `running` | Tiến trình chính của container đang chạy. | Endpoint HTTP có thực sự trả lời hay không. |
-| `Up (starting)` | Container có healthcheck, còn ở giai đoạn khởi động/đánh giá. | Chưa đủ cơ sở kết luận service hỏng. |
-| `Up (healthy)` | Healthcheck khai báo đã thành công. | Các service phụ thuộc cũng khỏe hoặc nghiệp vụ đầu cuối chạy đúng. |
-| `Up (unhealthy)` | Các lần thử healthcheck đã thất bại theo ngưỡng. | Nguyên nhân cụ thể; cần đọc logs và thử request. |
-| `Exited (1)` hoặc mã khác | Tiến trình trong container đã kết thúc. | Phải đọc log để biết lỗi, mã thoát chỉ là đầu mối. |
-| `127.0.0.1:8080->80/tcp` | Cổng 8080 trên host chuyển vào cổng 80 của `web`. | Đường dẫn HTTP mong đợi có trả về đúng dữ liệu hay không. |
+| `Up` or `running` | The container's main process is running. | Whether HTTP endpoints are actually responding. |
+| `Up (starting)` | Container has a healthcheck and is still in the startup/evaluation phase. | Not enough basis to conclude the service is broken. |
+| `Up (healthy)` | The declared healthcheck succeeded. | That dependent services are also healthy or end-to-end business logic works. |
+| `Up (unhealthy)` | Healthcheck attempts failed past the threshold. | Specific root cause; need to read logs and test requests. |
+| `Exited (1)` or another code | The process inside the container terminated. | Must read logs to find the error; the exit code is only a clue. |
+| `127.0.0.1:8080->80/tcp` | Host port 8080 forwards to port 80 of `web`. | Whether the expected HTTP route returns the right data. |
 
-Các lệnh điều tra tiếp theo:
+Follow-up investigation commands:
 
 ~~~bash
 docker compose ps -a
@@ -151,13 +151,13 @@ docker compose ps api
 docker compose port web 80
 ~~~
 
-`ps -a` bao gồm cả container đã thoát, hữu ích khi service biến mất khỏi `ps` mặc định. `docker compose port web 80` cho biết địa chỉ/cổng host thực tế đã gắn với cổng 80 của `web`.
+`ps -a` includes exited containers, helpful when a service disappears from default `ps`. `docker compose port web 80` shows the actual host address/port bound to port 80 of `web`.
 
-**Phân biệt:** Với ví dụ trên, chỉ `web` được publish cổng. `api` có thể hiện `80/tcp` trong kết quả nhưng đó **không phải** cổng 80 đã mở trên host. Không thể kiểm tra API từ host bằng `http://127.0.0.1:80` trừ khi bạn chủ động khai báo port mapping.
+**Distinction:** In the example above, only `web` has a published port. `api` may display `80/tcp` in the output, but that is **not** port 80 opened on the host. You cannot test the API from the host via `http://127.0.0.1:80` unless you explicitly declare a port mapping.
 
-## 3. Bước thứ hai: đọc logs để hiểu chuyện gì xảy ra
+## 3. Second Step: Read Logs to Understand What Happened
 
-Dùng `logs` cho cả stack, theo service hoặc theo khung thời gian:
+Use `logs` for the whole stack, by service, or by time window:
 
 ~~~bash
 docker compose logs --tail=50
@@ -166,35 +166,35 @@ docker compose logs --tail=100 --timestamps api
 docker compose logs -f --tail=20 web api
 ~~~
 
-- `--tail=50` hoặc `--tail=100` lấy các dòng gần nhất, tránh bị ngợp khi log dài.
-- `--timestamps` thêm dấu thời gian để đối chiếu với lúc gửi request.
-- `logs web` chỉ xem container thuộc service `web`; `logs api` chỉ xem `api`.
-- `-f` theo dõi log mới liên tục. Nhấn `Ctrl+C` chỉ dừng việc xem log, **không dừng stack**.
+- `--tail=50` or `--tail=100` fetches the most recent lines, avoiding being overwhelmed by long logs.
+- `--timestamps` adds timestamps to correlate with when requests were sent.
+- `logs web` shows only containers belonging to the `web` service; `logs api` shows only `api`.
+- `-f` follows new logs continuously. Pressing `Ctrl+C` only stops log watching and **does not stop the stack**.
 
-Thông thường Nginx ghi thông tin khởi động, request vào **stdout** và lỗi vào **stderr**; Compose thu thập các luồng đó. Khi bạn gọi `/` hoặc `/healthz`, access log của `web` sẽ xuất hiện nếu cấu hình đang dùng đúng file ở trên.
+Typically, Nginx writes startup info and requests to **stdout** and errors to **stderr**; Compose collects those streams. When you request `/` or `/healthz`, `web` access logs will appear if the configuration is using the file above properly.
 
-Ví dụ rút gọn về access log (giá trị thời gian/IP có thể khác):
+Abbreviated access log example (timestamps and IPs may differ):
 
 ~~~text
 web-1 | 172.XX.0.1 - - [..] "GET /healthz HTTP/1.1" 200 ...
 web-1 | 172.XX.0.1 - - [..] "GET / HTTP/1.1" 200 ...
 ~~~
 
-Nếu log `web` báo `host not found in upstream "api"`, hãy kiểm tra service `api` và mạng `appnet`. Nếu log báo `connect() failed ... while connecting to upstream`, Nginx đã nhận request nhưng không kết nối được tới tiến trình API tại địa chỉ cấu hình. Nếu log `api` cho thấy process thoát, lỗi cần xử lý nằm ở API trước tiên.
+If `web` logs report `host not found in upstream "api"`, check the `api` service and the `appnet` network. If logs report `connect() failed ... while connecting to upstream`, Nginx received the request but could not connect to the API process at the configured address. If `api` logs show the process exited, the error to resolve is in the API first.
 
-Một service có thể không in gì khi chạy bình thường; **log trống không tự chứng minh service lỗi**. Ngược lại, một dòng `listening` hoặc `started` cũng chưa chứng minh người dùng truy cập được ứng dụng. Cần đối chiếu với request thực tế.
+A service might print nothing during normal operation; **empty logs do not by themselves prove a service is broken**. Conversely, a `listening` or `started` line does not prove users can reach the application. Always verify with real requests.
 
-## 4. Bước thứ ba: gửi yêu cầu HTTP thật
+## 4. Third Step: Send Real HTTP Requests
 
-### 4.1. Kiểm tra Nginx bằng endpoint health
+### 4.1. Check Nginx Using the Health Endpoint
 
-Trên máy host, thử:
+On the host machine, try:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/healthz
 ~~~
 
-Kết quả mong đợi có dạng:
+Expected output looks like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -204,44 +204,44 @@ Content-Type: text/plain
 ok
 ~~~
 
-`-i` cho hiển thị cả HTTP response headers và body. Nếu dùng PowerShell có alias `curl`, chạy:
+`-i` displays both HTTP response headers and the body. If using PowerShell where `curl` is an alias, run:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:8080/healthz
 ~~~
 
-Trạng thái `200` và body `ok` chứng minh rằng kết nối từ host tới Nginx qua port mapping hoạt động, đồng thời location `/healthz` trả lời đúng. Đây là phép thử cục bộ của **`web`**; nó chưa đi qua `api`.
+Status `200` and body `ok` prove that the connection from the host to Nginx via port mapping works, and that the `/healthz` location answers correctly. This is a local test of **`web`**; it does not pass through `api`.
 
-Nếu đổi `WEB_PORT`, ví dụ tạo file `.env` với `WEB_PORT=8081` rồi chạy `docker compose up -d`, hãy đổi URL trong lệnh `curl` thành `http://127.0.0.1:8081/healthz`. Dùng `docker compose port web 80` để biết cổng đang publish, thay vì đoán.
+If you change `WEB_PORT`—for example, by creating a `.env` file with `WEB_PORT=8081` and running `docker compose up -d`—update the URL in `curl` to `http://127.0.0.1:8081/healthz`. Use `docker compose port web 80` to find the published port instead of guessing.
 
-### 4.2. Kiểm tra đường đi từ host qua web đến API
+### 4.2. Check the Path from Host Through Web to API
 
 ~~~bash
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
-- Mã trạng thái HTTP `200 OK`.
-- Body có thông tin do service `api` cung cấp, chẳng hạn dòng `Hostname: ...` và các thông tin request. Nội dung cụ thể thay đổi theo container.
-- Log Nginx có request `GET / ... 200` tương ứng.
+- HTTP status code `200 OK`.
+- Body containing information provided by the `api` service, such as `Hostname: ...` and request details. Specific contents vary by container.
+- Nginx logs contain a matching `GET / ... 200` request.
 
-Bạn cũng có thể mở `http://127.0.0.1:8080/` trong trình duyệt. Cần nhìn **nội dung trả về** để xác minh API, không chỉ thấy trang đã tải. Với endpoint API của ứng dụng khác, thành công có thể là `201`, `204` hoặc response JSON đúng schema thay vì luôn là `200`.
+You can also open `http://127.0.0.1:8080/` in a browser. Look at the **returned content** to verify the API, rather than just seeing that a page loaded. For another application's API endpoints, success might be `201`, `204`, or a JSON response matching a schema rather than always `200`.
 
-**Vì sao cần cả hai URL?**
+**Why are both URLs needed?**
 
-| Trường hợp | `GET /healthz` | `GET /` | Diễn giải |
+| Case | `GET /healthz` | `GET /` | Interpretation |
 |---|---|---|---|
-| Stack hoạt động đúng | `200` | `200`, body từ `api` | Cả Nginx, port mapping và kết nối nội bộ web → API hoạt động. |
-| API tắt hoặc chưa sẵn sàng | Có thể vẫn `200` | Thường `502 Bad Gateway` | Nginx tự khỏe nhưng chuỗi nghiệp vụ bị đứt tại upstream. |
-| Web chưa chạy hoặc mapping sai | Không kết nối được | Không kết nối được | Chưa tới tầng HTTP xử lý ứng dụng. |
-| Sai đường dẫn hoặc cấu hình route | Có thể `200` | Có thể `404` hoặc nội dung không mong đợi | HTTP đã có phản hồi nhưng route/ứng dụng chưa đúng. |
+| Stack working properly | `200` | `200`, body from `api` | Nginx, port mapping, and internal web → API connection all work. |
+| API stopped or not ready | May still be `200` | Usually `502 Bad Gateway` | Nginx itself is healthy, but the service chain breaks at the upstream. |
+| Web not running or wrong mapping | Cannot connect | Cannot connect | Never reaches the application's HTTP handling layer. |
+| Wrong path or route config | May be `200` | May be `404` or unexpected content | HTTP responded, but routing or application logic is wrong. |
 
-**Phân biệt lỗi kết nối với mã HTTP:** `curl: (7) Failed to connect` cho biết không kết nối TCP tới endpoint; `HTTP/1.1 502 Bad Gateway` cho biết máy khách đã nhận phản hồi HTTP từ Nginx nhưng upstream có vấn đề. Hai tình huống cần hướng điều tra khác nhau.
+**Distinguishing connection errors from HTTP status codes:** `curl: (7) Failed to connect` indicates a TCP connection could not be established to the endpoint; `HTTP/1.1 502 Bad Gateway` indicates the client received an HTTP response from Nginx, but there was an upstream problem. These two situations call for different investigation paths.
 
-## 5. Khoanh vùng vấn đề mạng và service nội bộ
+## 5. Isolating Internal Network and Service Issues
 
-Khi host truy cập `/healthz` thành công nhưng `/` trả lỗi, kiểm tra từ **bên trong container `web`**:
+When the host reaches `/healthz` successfully but `/` returns an error, check from **inside the `web` container**:
 
 ~~~bash
 docker compose exec web nginx -t
@@ -249,70 +249,70 @@ docker compose exec web wget -qO- http://api:80/
 docker compose logs --tail=50 api web
 ~~~
 
-- `nginx -t` kiểm tra cú pháp và khả năng tải cấu hình Nginx trong container đang chạy.
-- `wget -qO- http://api:80/` gửi request qua mạng Compose từ `web` tới `api`, không đi qua port mapping host. Image `nginx:1.27-alpine` có BusyBox `wget` phục vụ phép thử này.
-- `logs` giúp đối chiếu lỗi mà Nginx và API ghi lại trong cùng lần thử.
+- `nginx -t` validates syntax and configuration loadability in the running Nginx container.
+- `wget -qO- http://api:80/` sends a request across the Compose network from `web` to `api`, bypassing host port mapping. The `nginx:1.27-alpine` image includes BusyBox `wget` for this test.
+- `logs` lets you compare errors logged by Nginx and the API during the same test attempt.
 
-Nếu request **từ `web` tới `api`** thành công nhưng request **từ host tới `web`** thất bại, ưu tiên kiểm tra cổng publish, địa chỉ bind, công cụ HTTP trên host hoặc Nginx proxy config. Nếu request nội bộ cũng thất bại, ưu tiên kiểm tra `docker compose ps -a` cho `api`, DNS service `api`, mạng chung và service có thực sự lắng nghe trên port 80.
+If requests **from `web` to `api`** succeed while requests **from the host to `web`** fail, prioritize checking published ports, bind address, the HTTP client on the host, or Nginx proxy configuration. If the internal request also fails, prioritize checking `docker compose ps -a` for `api`, DNS for service `api`, the shared network, and whether the service is actually listening on port 80.
 
-Docker Compose tự cung cấp DNS service trong các mạng chung; `api` không cần `ports` để `web` gọi được. Hostname `api` chỉ có ý nghĩa trong mạng Compose (hoặc nơi được cấu hình DNS tương ứng), không mặc nhiên phân giải được từ máy host.
+Docker Compose automatically provides service DNS within shared networks; `api` does not need `ports` for `web` to call it. The hostname `api` is only meaningful inside the Compose network (or where corresponding DNS is configured) and does not resolve by default from the host machine.
 
-### Quy trình chẩn đoán theo thứ tự
+### Step-by-Step Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
     Start["docker compose up -d"] --> Ps["docker compose ps -a"]
-    Ps --> Running{"web và api còn chạy?"}
-    Running -->|Không| Logs["Đọc logs service lỗi<br/>sửa nguyên nhân khởi động"]
-    Running -->|Có| Health["curl /healthz trên host"]
-    Health --> Reach{"Có HTTP 200 và body ok?"}
-    Reach -->|Không| Port["Kiểm tra port web 80,<br/>logs web, nginx -t"]
-    Reach -->|Có| Request["curl / trên host"]
-    Request --> Result{"Có phản hồi API đúng?"}
-    Result -->|Có| Pass["Kiểm tra đầu cuối PASS"]
-    Result -->|Không| Internal["exec web wget http://api:80/<br/>xem logs web và api"]
+    Ps --> Running{"Are web and api still running?"}
+    Running -->|No| Logs["Read logs of failing service<br/>fix startup cause"]
+    Running -->|Yes| Health["curl /healthz on host"]
+    Health --> Reach{"HTTP 200 and body ok?"}
+    Reach -->|No| Port["Check port web 80,<br/>logs web, nginx -t"]
+    Reach -->|Yes| Request["curl / on host"]
+    Request --> Result{"Valid API response?"}
+    Result -->|Yes| Pass["End-to-end check PASS"]
+    Result -->|No| Internal["exec web wget http://api:80/<br/>inspect web and api logs"]
 ~~~
 
-Đọc sơ đồ từ trên xuống: kết luận tại mỗi bước phải dựa trên **quan sát cụ thể**, không dựa vào việc `up -d` trả về exit code 0.
+Read the diagram from top to bottom: conclusions at each step must be based on **concrete observations**, not on `up -d` returning exit code 0.
 
-## 6. Tình huống thường gặp và hướng xử lý
+## 6. Common Scenarios and Resolution Guidance
 
-| Triệu chứng | Kiểm tra đầu tiên | Cách xử lý phù hợp |
+| Symptom | First Check | Appropriate Resolution |
 |---|---|---|
-| `docker compose up -d` báo lỗi không bind được cổng 8080 | `docker compose port web 80` và thông báo lỗi khi khởi động | Đổi `WEB_PORT` sang cổng trống hoặc dừng tiến trình đang chiếm cổng. |
-| `web` hiển thị `Exited` hoặc không xuất hiện | `docker compose ps -a`, `docker compose logs web` | Xác minh file `nginx/default.conf` tồn tại, đúng kiểu file và cấu hình Nginx hợp lệ. |
-| `web` ở `Up (unhealthy)` | `docker compose logs web`, gọi `/healthz` | Kiểm tra healthcheck, cổng nội bộ 80 và endpoint thực có trả lời `200` hay không. |
-| `/healthz` thành công nhưng `/` trả `502` | `docker compose logs web api` | Kiểm tra `api` còn chạy, cấu hình `proxy_pass http://api:80` và `wget` từ `web` tới `api`. |
-| `curl` báo `Connection refused` | `docker compose ps`, `docker compose port web 80` | Xem web còn chạy không và URL host/port đã đúng chưa. |
-| Kết quả là `404` hoặc trang không mong đợi | `curl -i` và `docker compose exec web nginx -t` | Kiểm tra đường dẫn request, routing và file config thật đang được mount vào Nginx. |
-| Không thấy log của API dù gọi `/` | `docker compose logs web` rồi kiểm tra body response | Không phải mọi image đều ghi access log mỗi request; ưu tiên bằng chứng phản hồi và lỗi liên quan. |
-| Đổi `compose.yaml` rồi `restart` nhưng port/biến vẫn cũ | `docker compose config`, `docker compose ps` | Chạy `docker compose up -d` để Compose áp dụng thay đổi có thể cần tạo lại container. |
+| `docker compose up -d` fails to bind port 8080 | `docker compose port web 80` and startup error message | Change `WEB_PORT` to a free port or stop the process occupying the port. |
+| `web` shows `Exited` or is missing | `docker compose ps -a`, `docker compose logs web` | Verify `nginx/default.conf` exists, is a regular file, and has valid Nginx config. |
+| `web` is `Up (unhealthy)` | `docker compose logs web`, call `/healthz` | Check the healthcheck, internal port 80, and whether the actual endpoint returns `200`. |
+| `/healthz` succeeds but `/` returns `502` | `docker compose logs web api` | Check whether `api` is running, verify `proxy_pass http://api:80`, and test `wget` from `web` to `api`. |
+| `curl` reports `Connection refused` | `docker compose ps`, `docker compose port web 80` | Check if `web` is still running and whether the host/port URL is correct. |
+| Result is `404` or unexpected page | `curl -i` and `docker compose exec web nginx -t` | Check request path, routing, and the actual config file mounted into Nginx. |
+| No API logs visible when calling `/` | `docker compose logs web` then inspect response body | Not every image logs every request; prioritize response evidence and relevant error logs. |
+| Edited `compose.yaml` then ran `restart`, but port/vars stayed old | `docker compose config`, `docker compose ps` | Run `docker compose up -d` so Compose applies changes that require recreating containers. |
 
-### Thứ tự khởi động không đồng nghĩa ứng dụng sẵn sàng
+### Startup Order Does Not Equal Application Readiness
 
-Trong ví dụ, `depends_on.api.condition: service_started` chỉ yêu cầu container API được bắt đầu trước Nginx; nó không chờ API có thể trả lời HTTP. Healthcheck `web` chỉ gọi `/healthz` trong Nginx, nên `web` hoàn toàn có thể ở trạng thái `healthy` khi `api` không hoạt động.
+In the example, `depends_on.api.condition: service_started` only instructs that the API container be started before Nginx; it does not wait until the API can answer HTTP requests. The `web` healthcheck only calls `/healthz` in Nginx, so `web` can easily be `healthy` even while `api` is down.
 
-Ở hệ thống thực tế, nếu cần chờ một dependency, hãy khai báo `healthcheck` phù hợp cho dependency đó, rồi dùng `depends_on: condition: service_healthy` khi khởi tạo. Dù vậy, các service vẫn cần timeout/retry vì dependency có thể mất kết nối **sau khi** hệ thống khởi động. Lệnh `ps` và healthcheck là tín hiệu vận hành, còn request nghiệp vụ là bằng chứng đầu cuối.
+In real systems, if you need to wait on a dependency, declare an appropriate `healthcheck` for that dependency and use `depends_on: condition: service_healthy` at initialization. Even then, services still need timeouts/retries because a dependency can lose connectivity **after** the system starts. `ps` and healthchecks are operational signals, while business requests provide end-to-end proof.
 
-## 7. Vận dụng khi stack có database, volume, biến môi trường và secret
+## 7. Applying This When a Stack Has Databases, Volumes, Environment Variables, and Secrets
 
-Trong ứng dụng đầu tiên ở trên chưa có database, secret hay named volume. Khi mở rộng Compose thành stack phát triển/kiểm thử tích hợp, giữ nguyên quy trình `ps → logs → request` và bổ sung phép kiểm tra tương ứng:
+The initial app above does not yet include a database, secrets, or named volumes. When expanding Compose into a development/integration testing stack, keep the `ps → logs → request` workflow and add the corresponding checks:
 
-| Thành phần được thêm | Bằng chứng cần kiểm tra |
+| Added Component | Evidence to Verify |
 |---|---|
-| Database | Service `db` đang chạy/healthy, log khởi tạo không có lỗi, và ứng dụng thực hiện **một truy vấn hoặc thao tác ghi/đọc thật** thành công. |
-| Named volume lưu DB | Tạo dữ liệu thử, chạy `docker compose down` rồi `up -d`, xác nhận dữ liệu còn. **Không chạy `down -v`** nếu muốn giữ volume. |
-| Biến môi trường | Dùng `docker compose config` kiểm tra giá trị nội suy cần thiết; lưu ý `.env` của Compose khác `env_file` truyền biến vào container. Không in secret ra terminal khi kiểm tra. |
-| Secret gắn dạng file | Kiểm tra service được cấp đúng secret, đường dẫn file tồn tại và ứng dụng có quyền đọc; tránh hiển thị nội dung mật khẩu trong logs, lệnh test hoặc hình chụp màn hình. |
-| Cache hoặc message queue | Service đang chạy chỉ là điều kiện đầu; kiểm tra lệnh `PING`, publish/consume hoặc một hành vi ứng dụng thực sự phụ thuộc vào service đó. |
+| Database | `db` service is running/healthy, initialization logs have no errors, and the application performs **a real query or read/write operation** successfully. |
+| Named volume for DB | Create test data, run `docker compose down` then `up -d`, confirm data persists. **Do not run `down -v`** if you want to keep the volume. |
+| Environment variables | Use `docker compose config` to verify required interpolated values; remember Compose's `.env` differs from `env_file` passing variables into containers. Do not print secrets to the terminal during checks. |
+| File-mounted secrets | Verify the service is granted the right secret, the file path exists, and the application has read permission; avoid displaying password contents in logs, test commands, or screenshots. |
+| Cache or message queue | A running service is only the starting condition; test `PING`, publish/consume, or an actual application behavior that depends on that service. |
 
-Đối với kiểm thử tích hợp tự động, có thể đưa các bước kiểm tra vào script: `docker compose up -d`, chờ healthcheck hoặc retry request HTTP đến khi đạt điều kiện, chạy test, sau đó `docker compose down` trong khối dọn dẹp. Nếu cần giữ log khi test lỗi, thu `docker compose ps -a` và `docker compose logs` **trước** khi `down`. Không coi một lệnh `sleep` cố định là bằng chứng ứng dụng đã sẵn sàng.
+For automated integration tests, you can script the checks: `docker compose up -d`, wait for healthchecks or retry HTTP requests until ready, run the tests, then `docker compose down` in cleanup. If you need to keep logs when tests fail, collect `docker compose ps -a` and `docker compose logs` **before** running `down`. Do not treat a fixed `sleep` command as proof that the application is ready.
 
-## 8. Thực hành có tiêu chí đạt rõ ràng
+## 8. Hands-On Practice with Clear Pass Criteria
 
-### Bài A — Xác nhận ba lớp
+### Exercise A — Three-Layer Verification
 
-Chạy tuần tự:
+Run sequentially:
 
 ~~~bash
 docker compose up -d
@@ -323,11 +323,11 @@ curl -i http://127.0.0.1:8080/
 docker compose logs --tail=30 web
 ~~~
 
-**Đạt** khi `web` và `api` đang chạy; `web` có trạng thái `healthy` sau giai đoạn khởi động; `/healthz` trả `200` với `ok`; request `/` trả body thông tin từ `api`; log `web` ghi nhận các request tương ứng. Trong lúc healthcheck còn `starting`, hãy kiểm tra lại sau một vài chu kỳ healthcheck.
+**Pass** when `web` and `api` are running; `web` reaches `healthy` status after startup; `/healthz` returns `200` with `ok`; the `/` request returns the info body from `api`; and `web` logs record the corresponding requests. While the healthcheck is still `starting`, check again after a few healthcheck intervals.
 
-### Bài B — Tạo lỗi có kiểm soát
+### Exercise B — Controlled Failure Induction
 
-Trong môi trường lab này, chạy:
+In this lab environment, run:
 
 ~~~bash
 docker compose stop api
@@ -337,9 +337,9 @@ curl -i http://127.0.0.1:8080/
 docker compose logs --tail=30 web api
 ~~~
 
-Quan sát: `web` vẫn có thể `healthy` và `/healthz` vẫn `200`, trong khi `/` không còn trả lời đúng từ API (thường `502`). Điều này chứng minh tại sao chỉ kiểm tra `ps` hoặc một healthcheck đơn lẻ chưa đủ.
+Observe: `web` can still be `healthy` and `/healthz` still `200`, while `/` no longer gets a proper response from the API (typically `502`). This demonstrates why checking `ps` or a single healthcheck alone is insufficient.
 
-Khôi phục API và thử lại:
+Restore the API and retest:
 
 ~~~bash
 docker compose start api
@@ -347,9 +347,9 @@ docker compose ps
 curl -i http://127.0.0.1:8080/
 ~~~
 
-### Bài C — Kiểm tra khi thay đổi cổng
+### Exercise C — Testing When Changing Ports
 
-Thay `WEB_PORT` thành `8081` qua biến môi trường hoặc file `.env`, sau đó:
+Change `WEB_PORT` to `8081` via an environment variable or `.env` file, then run:
 
 ~~~bash
 docker compose config
@@ -357,23 +357,22 @@ docker compose up -d
 docker compose port web 80
 ~~~
 
-Dùng URL đúng theo cổng mới trong `curl` hoặc trình duyệt. So sánh với kết quả khi vẫn dùng URL cũ. Mục tiêu là hiểu lỗi **không truy cập được cổng** có thể độc lập với trạng thái tiến trình trong container.
+Use the URL with the new port in `curl` or your browser. Compare with the result when still using the old URL. The goal is to understand that **port unreachability** errors can be independent of process status inside the container.
 
-### Dọn dẹp sau thực hành
+### Cleanup After Practice
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container/network của project; trong ví dụ không có named volume. Nếu sau này thêm database với named volume, `down` thường giữ volume còn `down -v` sẽ xóa volume do project quản lý.
+This command stops and removes the project's containers and network; the example has no named volumes. If you later add a database with a named volume, `down` normally keeps the volume while `down -v` removes volumes managed by the project.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `docker compose up -d` chạy thành công và `ps` cho thấy `web` đang `Up`. Có thể kết luận người dùng truy cập được trang chưa? Cần kiểm tra gì tiếp?
-2. Vì sao `/healthz` trả `200` nhưng `/` vẫn có thể trả `502`?
-3. Làm sao chứng minh service `web` kết nối được tới `api` khi `api` không publish bất kỳ cổng nào ra host?
-4. Nếu request trên host báo `Connection refused`, bạn sẽ kiểm tra `ps`, `port` và `logs` theo thứ tự nào?
-5. Khi thêm MariaDB vào stack, một lần `ps` báo `healthy` có đủ xác nhận dữ liệu được lưu bền vững sau khi tạo lại container không? Bạn sẽ thiết kế phép thử gì?
+1. `docker compose up -d` succeeds and `ps` shows `web` is `Up`. Can we conclude users can access the site yet? What should we check next?
+2. Why can `/healthz` return `200` while `/` still returns `502`?
+3. How do you prove the `web` service can connect to `api` when `api` publishes no ports to the host?
+4. If requests on the host report `Connection refused`, in what order would you inspect `ps`, `port`, and `logs`?
+5. When adding MariaDB to a stack, is a single `ps` showing `healthy` enough to confirm data persists after container recreation? What test would you design?
 
-**Ghi nhớ:** `docker compose ps` mô tả **trạng thái container**, `docker compose logs` cung cấp **dấu vết xử lý**, còn HTTP request và thao tác nghiệp vụ thực tế xác minh **khả năng sử dụng ứng dụng**. Kết hợp cả ba mới cho kết quả kiểm tra đáng tin cậy đối với một stack Compose.
-
+**Key takeaway:** `docker compose ps` describes **container status**, `docker compose logs` provides the **execution trace**, and real HTTP requests and business operations verify **application usability**. Combining all three gives reliable verification results for a Compose stack.

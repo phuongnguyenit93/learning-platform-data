@@ -1,98 +1,98 @@
-# Giả lập, máy dựng gốc và biên dịch chéo
+# Emulation, Native Build Nodes, and Cross-Compilation
 
-Một image chạy trên `linux/amd64` không mặc nhiên chạy được trên `linux/arm64`. Container dùng chung kernel với host và chương trình máy trong image vẫn phải tương thích với **hệ điều hành và kiến trúc CPU**. Khi cần phát hành cùng một ứng dụng cho máy chủ x86-64, máy ARM64 và các môi trường khác, Docker Buildx/BuildKit hỗ trợ tạo **image đa nền tảng (multi-platform image)**.
+An image that runs on `linux/amd64` does not automatically run on `linux/arm64`. Containers share the kernel with the host, and machine programs inside the image must still be compatible with the **operating system and CPU architecture**. When you need to release the same application for x86-64 servers, ARM64 machines, and other environments, Docker Buildx/BuildKit supports building **multi-platform images**.
 
-Có **ba chiến lược chính** để tạo các biến thể đó:
+There are **three main strategies** for creating these variants:
 
-1. **Giả lập (emulation):** dùng QEMU và cơ chế nhận dạng binary của Linux để chạy chương trình thuộc kiến trúc khác trong lúc build.
-2. **Máy dựng gốc (multiple native builder nodes):** cho mỗi kiến trúc chạy trên worker có phần cứng/kernel tương thích.
-3. **Biên dịch chéo (cross-compilation):** chạy compiler trên kiến trúc của máy build nhưng cấu hình compiler tạo executable cho kiến trúc đích.
+1. **Emulation:** using QEMU and Linux binary recognition mechanisms to run programs from another architecture during the build.
+2. **Multiple native builder nodes:** running each architecture on a worker with compatible hardware/kernel.
+3. **Cross-compilation:** running the compiler on the build machine's architecture while configuring it to produce executables for the target architecture.
 
-Ba cách giải quyết cùng một mục tiêu nhưng khác nhau về **nơi lệnh `RUN` thực thi**, **kiến trúc của executable được sinh ra**, hiệu năng, khả năng hỗ trợ dependency và hạ tầng cần quản lý.
+All three solve the same goal but differ in **where `RUN` commands execute**, **the architecture of the produced executables**, performance, dependency support, and infrastructure management overhead.
 
-Bài thuộc chương **Đa nền tảng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Người học sẽ kết nối kiến thức Docker Engine, Dockerfile, BuildKit/Buildx, multi-stage build và registry để chọn chiến lược build thích hợp, phát hiện lỗi sai kiến trúc, xác minh artifact và xây pipeline bảo mật, tối ưu tài nguyên.
+This lesson belongs to the **Multi-Platform Builds** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Learners connect knowledge of Docker Engine, Dockerfiles, BuildKit/Buildx, multi-stage builds, and registries to choose an appropriate build strategy, catch wrong-architecture bugs, verify artifacts, and build secure, resource-efficient pipelines.
 
-## 1. Trước hết phải phân biệt platform của máy build và của image
+## 1. First, Distinguish the Build Machine's Platform from the Image's Platform
 
-Docker thường ký hiệu một platform theo cấu trúc:
+Docker typically denotes a platform with the structure:
 
 ```text
 OS/ARCH[/VARIANT]
 ```
 
-Ví dụ:
+Examples:
 
-| Platform | Cách hiểu |
+| Platform | Meaning |
 | --- | --- |
-| `linux/amd64` | Linux trên kiến trúc x86-64 (AMD64) |
-| `linux/arm64` | Linux trên kiến trúc ARM 64-bit |
-| `linux/arm/v7` | Linux trên ARM 32-bit với biến thể v7 |
-| `windows/amd64` | Windows container trên kiến trúc x86-64 |
+| `linux/amd64` | Linux on the x86-64 (AMD64) architecture |
+| `linux/arm64` | Linux on the 64-bit ARM architecture |
+| `linux/arm/v7` | Linux on 32-bit ARM with variant v7 |
+| `windows/amd64` | Windows container on the x86-64 architecture |
 
-**`amd64` không có nghĩa chỉ chạy trên CPU của AMD**; đó là tên kiến trúc x86-64, cũng áp dụng cho CPU Intel x86-64 tương thích. `arm64` khác `arm/v7`; không được lấy một binary `arm64` và coi nó tự chạy được trên hệ ARM 32-bit.
+**`amd64` does not mean it only runs on AMD CPUs**; it is the name of the x86-64 architecture, which also applies to compatible Intel x86-64 CPUs. `arm64` differs from `arm/v7`; you cannot take an `arm64` binary and expect it to run on 32-bit ARM systems.
 
-Hai platform cần phân biệt:
+Two platforms to distinguish:
 
-- **Build platform:** OS/CPU của worker thực thi các công cụ build, chẳng hạn `linux/amd64`.
-- **Target platform:** OS/CPU mà image và binary đầu ra hướng tới, chẳng hạn `linux/arm64`.
+- **Build platform:** OS/CPU of the worker executing the build tools, e.g., `linux/amd64`.
+- **Target platform:** OS/CPU that the output image and binary target, e.g., `linux/arm64`.
 
-Nếu máy phát triển là `amd64` và sản phẩm cần chạy trên `arm64`, hai giá trị này **khác nhau**. Nếu sử dụng worker ARM64 để build image ARM64, chúng có thể trùng nhau.
+If the development machine is `amd64` and the product must run on `arm64`, these two values **differ**. If you use an ARM64 worker to build an ARM64 image, they can match.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu build<br/>linux/amd64 + linux/arm64"] --> B{"Chiến lược thực thi"}
-    B --> C["QEMU<br/>chạy lệnh ARM64 trên host AMD64"]
-    B --> D["Native nodes<br/>worker AMD64 + worker ARM64"]
-    B --> E["Cross-compile<br/>compiler AMD64 xuất binary ARM64"]
-    C --> F["Artifact linux/amd64 và linux/arm64"]
+    A["Build request<br/>linux/amd64 + linux/arm64"] --> B{"Execution strategy"}
+    B --> C["QEMU<br/>run ARM64 commands on AMD64 host"]
+    B --> D["Native nodes<br/>AMD64 worker + ARM64 worker"]
+    B --> E["Cross-compile<br/>AMD64 compiler emits ARM64 binary"]
+    C --> F["linux/amd64 and linux/arm64 artifacts"]
     D --> F
     E --> F
-    F --> G["Image index trên registry"]
-    G --> H["Host chọn manifest<br/>phù hợp platform khi pull/run"]
+    F --> G["Image index on registry"]
+    G --> H["Host selects manifest<br/>matching platform on pull/run"]
 ```
 
-### 1.1. Image đa nền tảng không phải một binary “chạy mọi CPU”
+### 1.1. A multi-platform image is not one binary "running on every CPU"
 
-Một image đa nền tảng thường được biểu diễn bằng **OCI image index** hoặc Docker manifest list. Index tham chiếu tới nhiều manifest dành cho các platform riêng; mỗi manifest tiếp tục tham chiếu cấu hình và các layer của biến thể đó.
+A multi-platform image is typically represented by an **OCI image index** or Docker manifest list. The index references multiple manifests for individual platforms; each manifest in turn references the config and layers of that variant.
 
-Ví dụ một tag registry:
+Example of a registry tag:
 
 ```text
 registry.example.com/team/api:1.0
     |
-    +-- linux/amd64 --> manifest AMD64 --> layers AMD64
+    +-- linux/amd64 --> AMD64 manifest --> AMD64 layers
     |
-    +-- linux/arm64 --> manifest ARM64 --> layers ARM64
+    +-- linux/arm64 --> ARM64 manifest --> ARM64 layers
 ```
 
-Khi kéo image, Docker chọn biến thể thích hợp theo platform yêu cầu hoặc platform của host khi được hỗ trợ. Người dùng có thể dùng **cùng một tag** trên hai kiến trúc nhưng thực chất tải **những layer/binary khác nhau**.
+When pulling an image, Docker selects the appropriate variant based on the requested platform or the host platform when supported. Users can reference **the same tag** on two architectures while actually downloading **different layers/binaries**.
 
-**Không nhầm build đa nền tảng với giả lập tại runtime:** một image index chứa sẵn binary đúng kiến trúc để host chọn, còn giả lập là cách **chạy binary của kiến trúc không native** thông qua lớp tương thích. Một image đa nền tảng được build bằng cross-compilation không có nghĩa production phải dùng QEMU.
+**Do not confuse multi-platform builds with runtime emulation:** an image index already contains architecture-specific binaries for the host to select, whereas emulation is a way to **run a non-native architecture binary** through a compatibility layer. A multi-platform image built via cross-compilation does not mean production has to use QEMU.
 
-### 1.2. Container không tự chuyển đổi hệ điều hành
+### 1.2. Containers do not automatically convert operating systems
 
-Multi-platform build không biến Linux container thành Windows container. Linux và Windows có kernel/API khác nhau; image runtime phải chứa ứng dụng phù hợp với platform đích. QEMU user-mode trong các ví dụ Linux chủ yếu xử lý **khác biệt CPU instruction set**, không cung cấp nguyên một Windows kernel cho Linux container.
+Multi-platform builds do not turn a Linux container into a Windows container. Linux and Windows have different kernels/APIs; the runtime image must contain an application suited to the target platform. QEMU user-mode in Linux examples primarily handles **CPU instruction set differences**, not providing a full Windows kernel to a Linux container.
 
-Khi thiết kế pipeline, cần xác định rõ target OS, target architecture, biến thể CPU, ABI và hệ thư viện runtime, không chỉ đặt `--platform` rồi giả định mọi dependency đã tương thích.
+When designing a pipeline, explicitly determine the target OS, target architecture, CPU variant, ABI, and runtime library set—do not merely pass `--platform` and assume every dependency is compatible.
 
-## 2. So sánh ba chiến lược
+## 2. Comparing the Three Strategies
 
-| Tiêu chí | QEMU / giả lập | Nhiều native nodes | Cross-compilation |
+| Criterion | QEMU / Emulation | Multiple Native Nodes | Cross-Compilation |
 | --- | --- | --- | --- |
-| Lệnh `RUN` target-architecture | Có thể chạy binary kiến trúc đích qua emulation | Chạy native trên worker phù hợp | Thường chạy compiler native trên build worker |
-| Thay đổi Dockerfile | Ít hoặc không cần cho ví dụ cơ bản | Thường không cần thay đổi logic build | Cần điều khiển platform và cờ compiler |
-| Hiệu năng compile nặng | Thường chậm hơn đáng kể | Thường tốt khi đủ tài nguyên | Thường tốt khi toolchain hỗ trợ |
-| Độ tương thích | Bị giới hạn bởi emulator, syscall và phần mềm | Cao với ứng dụng chạy trên nền tảng mục tiêu | Tùy ngôn ngữ, native libs, linker, CGO... |
-| Hạ tầng | Cần QEMU/binfmt hoặc runtime hỗ trợ | Cần worker thật theo từng kiến trúc | Có thể chỉ cần một worker phù hợp |
-| Tính dễ bắt đầu | Cao khi Docker Desktop hoặc builder đã hỗ trợ QEMU | Cần quản trị nhiều node/context | Dễ với Go/Rust và toolchain có hỗ trợ rõ ràng |
-| Điều cần xác minh | Emulation đã đăng ký; lệnh target chạy được | Các node thật sự có CPU đích | Binary, thư viện, ABI và platform đích đúng |
-| Tình huống phù hợp | Build thử, dự án nhỏ, lệnh target ít tốn CPU | CI lớn, build nặng, integration test native | Ứng dụng có thể cross-compile đáng tin cậy |
+| Target-architecture `RUN` commands | Can run target-arch binaries via emulation | Runs natively on the matching worker | Compiler usually runs natively on the build worker |
+| Dockerfile changes | Minimal or none for basic examples | Usually no build logic changes required | Must control platform and compiler flags |
+| Heavy compile performance | Typically significantly slower | Typically good given sufficient resources | Typically good when toolchain supports it |
+| Compatibility | Limited by emulator, syscalls, and software | High for applications running on the target platform | Depends on language, native libs, linker, CGO, etc. |
+| Infrastructure | Requires QEMU/binfmt or supporting runtime | Requires real workers per architecture | May require only a single suitable worker |
+| Ease of getting started | High when Docker Desktop or builder already supports QEMU | Requires managing multiple nodes/contexts | Easy with Go/Rust and toolchains with clear support |
+| What to verify | Emulation is registered; target commands run | Nodes genuinely have the target CPUs | Right binary, libraries, ABI, and target platform |
+| Best fit | Quick test builds, small projects, low-CPU target steps | Large CI, heavy builds, native integration tests | Applications that cross-compile reliably |
 
-**Quy tắc lựa chọn:** ưu tiên **cross-compilation** khi toolchain hỗ trợ tốt và muốn tránh chạy compiler dưới giả lập; dùng **native nodes** khi cần build/test đúng môi trường hoặc workload nhiều native dependency; dùng **QEMU** khi cần bắt đầu nhanh hoặc phải chạy một số binary kiến trúc đích mà chưa có máy native. Các chiến lược có thể phối hợp trong cùng một pipeline.
+**Selection rule:** prefer **cross-compilation** when the toolchain supports it well and you want to avoid running the compiler under emulation; use **native nodes** when you need authentic environment builds/tests or workloads heavy in native dependencies; use **QEMU** to get started quickly or when you must run certain target-architecture binaries without native hardware available. Strategies can be combined within the same pipeline.
 
-## 3. Kiểm tra môi trường Docker và builder trước khi build
+## 3. Checking the Docker Environment and Builder Before Building
 
-Để không sửa Dockerfile theo kiểu đoán mò, bắt đầu từ quan sát:
+Rather than modifying Dockerfiles by guesswork, start with observation:
 
 ```bash
 docker version
@@ -102,15 +102,15 @@ docker buildx ls
 docker buildx inspect
 ```
 
-Nếu bạn được phép khởi tạo builder (và hiểu tác động tới hệ thống), có thể sử dụng:
+If you are permitted to initialize the builder (and understand its impact on the system), you can use:
 
 ```bash
 docker buildx inspect --bootstrap
 ```
 
-`--bootstrap` không chỉ hiển thị metadata: với một số driver, nó **có thể tạo hoặc khởi động tiến trình/container BuildKit**. Trên máy CI hoặc host chia sẻ, hãy kiểm tra quyền và builder đang chọn trước khi chạy.
+`--bootstrap` does not merely display metadata: with some drivers, it **can create or start a BuildKit process/container**. On CI machines or shared hosts, check permissions and the selected builder before running.
 
-Đầu ra `docker buildx inspect` có thể báo:
+`docker buildx inspect` output may report:
 
 ```text
 Driver: docker-container
@@ -119,48 +119,48 @@ Name: ...
 Platforms: linux/amd64, linux/arm64, ...
 ```
 
-Danh sách `Platforms` thể hiện những platform mà builder **khai báo có thể xử lý**. Một platform xuất hiện trong danh sách **không chứng minh đó là CPU native**: nó có thể đến từ QEMU hoặc cấu hình hỗ trợ khác. Muốn khẳng định worker ARM64 native, phải kiểm tra host/VM tương ứng và hình thức triển khai builder.
+The `Platforms` list indicates the platforms the builder **claims it can handle**. A platform appearing in the list **does not prove it is a native CPU**: it may come from QEMU or another support configuration. To confirm a native ARM64 worker, inspect the corresponding host/VM and how the builder is deployed.
 
-### 3.1. Driver và vị trí image sau khi build
+### 3.1. Driver and image location after building
 
-Một builder dùng driver `docker-container` có thể thực thi build thành công mà **không tự đưa image vào local Docker Engine image store**. Khi chỉ build một platform để chạy thử trên máy local, thường dùng `--load`. Khi xuất image index nhiều platform cho deploy, thường dùng `--push` lên registry có quyền truy cập.
+A builder using the `docker-container` driver can execute a build successfully without **automatically placing the image into the local Docker Engine image store**. When building a single platform for local testing, `--load` is typically used. When exporting a multi-platform image index for deployment, `--push` to an accessible registry is typically used.
 
 ```bash
-# Một platform, cần nạp vào local image store:
+# Single platform, need to load into local image store:
 docker buildx build --load -t demo:local .
 
-# Nhiều platform, cần registry thực:
+# Multiple platforms, requires a real registry:
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --push -t registry.example.com/team/demo:1.0 .
 ```
 
-Dòng thứ hai chỉ là **mẫu lệnh**: `registry.example.com` là placeholder; cần registry thật, quyền push và Dockerfile có thể tạo artifact cho cả hai platform. Khả năng lưu multi-platform image vào local store còn phụ thuộc loại image store và phiên bản Docker; không giả định `--load` nhiều platform hoạt động trên mọi máy.
+The second command is just a **command template**: `registry.example.com` is a placeholder; it requires a real registry, push permissions, and a Dockerfile capable of producing artifacts for both platforms. Storing multi-platform images in the local store also depends on the image store type and Docker version; do not assume multi-platform `--load` works on every machine.
 
-## 4. Chiến lược thứ nhất: giả lập bằng QEMU
+## 4. Strategy One: Emulation with QEMU
 
-### 4.1. QEMU và binfmt_misc phối hợp ra sao?
+### 4.1. How do QEMU and binfmt_misc work together?
 
-Khi một bước Dockerfile `RUN` cần thực thi binary ARM64 trong lúc worker là AMD64, Linux không thể trực tiếp giải mã tập lệnh ARM64. **QEMU user-mode** có thể dịch/thực thi các instruction liên quan và kết nối lời gọi hệ thống tới kernel theo khả năng hỗ trợ.
+When a Dockerfile `RUN` step needs to execute an ARM64 binary while the worker is AMD64, Linux cannot directly decode ARM64 instructions. **QEMU user-mode** can translate/execute the relevant instructions and forward system calls to the kernel as supported.
 
-Trên Linux, **`binfmt_misc`** cho phép đăng ký cơ chế xử lý executable thuộc định dạng/kiến trúc khác. Khi đăng ký QEMU phù hợp, một bước `RUN` target-architecture có thể khởi chạy mà người viết Dockerfile không phải gọi trực tiếp `qemu-aarch64`.
+On Linux, **`binfmt_misc`** allows registering handlers for executables of other formats/architectures. When QEMU is properly registered, a target-architecture `RUN` step can execute without the Dockerfile author having to invoke `qemu-aarch64` directly.
 
 ```mermaid
 flowchart LR
-    A["Build worker AMD64"] --> B["RUN trong rootfs ARM64"]
-    B --> C{"Binary ELF ARM64"}
+    A["AMD64 build worker"] --> B["RUN in ARM64 rootfs"]
+    B --> C{"ARM64 ELF binary"}
     C --> D["binfmt_misc + QEMU user-mode"]
-    D --> E["Thực thi dưới Linux host"]
-    E --> F["Kết quả bước RUN"]
+    D --> E["Executes under Linux host"]
+    E --> F["RUN step result"]
 ```
 
-Docker Desktop thường cung cấp môi trường giả lập thích hợp trong VM, nên có thể build thử cho kiến trúc không native mà không cài thêm QEMU bằng tay. Với Docker Engine standalone và cách cài BuildKit khác nhau, khả năng có QEMU sẵn hoặc cần đăng ký ngoài host **phụ thuộc cấu hình**.
+Docker Desktop typically provides suitable emulation inside its VM, letting you test builds for non-native architectures without manually installing QEMU. With standalone Docker Engine and varying BuildKit setups, whether QEMU is pre-available or requires host registration **depends on configuration**.
 
-**Giới hạn đáng chú ý:** QEMU có thể chạy chậm hơn nhiều so với native khi compile, nén/giải nén, chạy test phức tạp hoặc có nhiều syscall. Nó không thể thay thế hoàn toàn kiểm thử trên phần cứng đích; những lỗi timing, instruction set, native library hoặc phần cứng đặc thù có thể không được mô phỏng đủ.
+**Notable limitations:** QEMU can run much slower than native execution during compilation, compression/decompression, complex tests, or heavy syscall workloads. It cannot fully replace testing on target hardware; timing bugs, instruction set nuances, native libraries, or hardware-specific behavior may not be adequately emulated.
 
-### 4.2. Ví dụ một Dockerfile dùng giả lập
+### 4.2. Example of a Dockerfile using emulation
 
-Dự án chỉ cần một tệp `Dockerfile`:
+The project needs only a single `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -171,9 +171,9 @@ RUN uname -m > /arch.txt
 CMD ["cat", "/arch.txt"]
 ```
 
-`FROM alpine:3.21` chọn biến thể base image theo platform mục tiêu. `RUN uname -m` là executable chạy **trong môi trường rootfs của platform đó**, vì vậy nếu đang build target `linux/arm64` trên worker `linux/amd64` thì bước này cần môi trường hỗ trợ emulation, trừ khi builder có node ARM64 native.
+`FROM alpine:3.21` selects the base image variant matching the target platform. `RUN uname -m` is an executable running **inside that platform's rootfs environment**, so if building for target `linux/arm64` on a `linux/amd64` worker, this step needs emulation support unless the builder has a native ARM64 node.
 
-Build **một platform** để thử:
+Build **a single platform** to test:
 
 ```bash
 docker buildx build \
@@ -181,7 +181,7 @@ docker buildx build \
   --load -t arch-check:arm64 .
 ```
 
-Nếu build thành công, inspect image:
+If the build succeeds, inspect the image:
 
 ```bash
 docker image inspect \
@@ -189,16 +189,16 @@ docker image inspect \
   arch-check:arm64
 ```
 
-Mong đợi `OS=linux Arch=arm64`. Để chạy container ARM64 trên máy AMD64, máy **vẫn cần runtime có hỗ trợ giả lập**; chỉ nạp image bằng `--load` không tự cung cấp QEMU. Trên máy ARM64 native, chạy trực tiếp không cần giả lập.
+Expect `OS=linux Arch=arm64`. To run the ARM64 container on an AMD64 machine, the machine **still needs a runtime with emulation support**; merely loading the image with `--load` does not provide QEMU. On a native ARM64 machine, it runs directly without emulation.
 
 ```bash
-# Chỉ thử chạy nếu host/runtime hỗ trợ target arm64:
+# Only try running if host/runtime supports the arm64 target:
 docker run --rm --platform linux/arm64 arch-check:arm64
 ```
 
-Khi thực thi thành công, output thường là `aarch64`. Với `linux/amd64`, `uname -m` thường in `x86_64`. Đừng nhầm giá trị của `uname` với trường `TARGETARCH` của BuildKit: chúng có cách biểu diễn khác nhau.
+When execution succeeds, output is typically `aarch64`. For `linux/amd64`, `uname -m` typically prints `x86_64`. Do not confuse the `uname` output with BuildKit's `TARGETARCH` field: they use different representations.
 
-Có thể thử cả hai platform bằng hai lần build riêng rồi xem metadata:
+You can test both platforms with two separate builds and inspect metadata:
 
 ```bash
 docker buildx build --platform linux/amd64 --load -t arch-check:amd64 .
@@ -208,75 +208,75 @@ docker image inspect -f '{{.Os}}/{{.Architecture}}' arch-check:amd64
 docker image inspect -f '{{.Os}}/{{.Architecture}}' arch-check:arm64
 ```
 
-Nếu builder không hỗ trợ một platform hoặc `RUN` không chạy được dưới giả lập, build có thể thất bại. Đó là dữ kiện để điều tra **builder và emulation**, không phải bằng chứng Dockerfile thiếu cú pháp `--platform`.
+If the builder does not support a platform or `RUN` fails under emulation, the build can fail. That is data to investigate **the builder and emulation**, not proof that the Dockerfile lacks `--platform` syntax.
 
-### 4.3. Kiểm tra và đăng ký QEMU trên Linux standalone
+### 4.3. Checking and registering QEMU on standalone Linux
 
-Thông tin hỗ trợ có thể quan sát qua:
+Support status can be observed via:
 
 ```bash
 docker buildx inspect --bootstrap
 ```
 
-Trên **Linux host có quyền phù hợp**, thông tin `binfmt_misc` có thể được kiểm tra ở:
+On a **Linux host with appropriate permissions**, `binfmt_misc` entries can be checked at:
 
 ```bash
 ls /proc/sys/fs/binfmt_misc/
 cat /proc/sys/fs/binfmt_misc/qemu-aarch64
 ```
 
-Nếu entry `qemu-aarch64` không tồn tại thì lệnh `cat` sẽ báo lỗi, điều đó không nhất thiết chứng minh **mọi** chiến lược build ARM64 đều bất khả thi; builder có thể dùng QEMU được gói sẵn, worker ARM64 native hoặc cross-compilation.
+If the `qemu-aarch64` entry does not exist, `cat` will report an error, which does not necessarily prove **all** ARM64 build strategies are impossible; the builder might use bundled QEMU, a native ARM64 worker, or cross-compilation.
 
-Theo hướng dẫn Docker, khi **thực sự cần đăng ký QEMU bằng tay**, có một cách quản trị:
+Per Docker documentation, when **manually registering QEMU is genuinely needed**, there is an administrative approach:
 
 ```bash
-# CHỈ quản trị viên Linux host chạy khi được phê duyệt:
+# ONLY Linux host administrators should run when approved:
 docker run --privileged --rm tonistiigi/binfmt --install all
 ```
 
-**Đây không phải bước bắt buộc của bài thực hành.** Lệnh dùng `--privileged` để sửa đăng ký `binfmt_misc` của host/VM Docker, có ảnh hưởng ở cấp hệ thống và phạm vi nhiều loại executable. Chỉ thực hiện trên môi trường được cấp quyền, hiểu chính sách bảo mật và kế hoạch khôi phục; không chạy tự phát trên shared CI/production. Trong triển khai có yêu cầu nghiêm ngặt, nên pin image quản trị bằng digest đã kiểm chứng và chỉ cài những kiến trúc cần thiết.
+**This is not a mandatory step for the lab.** The command uses `--privileged` to modify the `binfmt_misc` registration of the host/Docker VM, affecting system-wide handling of multiple executable types. Run only in authorized environments with an understanding of security policies and rollback plans; never run casually on shared CI/production. In strict deployments, pin the administrative utility image by verified digest and install only the needed architectures.
 
-Một đăng ký QEMU dùng để chạy binary trong container theo cách thông thường có thể cần QEMU được build tĩnh và cờ **`F` (`fix_binary`)** trong cấu hình `binfmt_misc`, tùy phương pháp triển khai. Hãy đối chiếu tài liệu Docker và cấu hình kernel thay vì chỉ nhìn lệnh đã thoát mã 0.
+A QEMU registration used to run binaries inside containers normally requires a statically built QEMU and the **`F` (`fix_binary`)** flag in `binfmt_misc` configuration, depending on the deployment method. Cross-check Docker documentation and kernel configuration rather than merely checking that the command exited with code 0.
 
-## 5. Chiến lược thứ hai: sử dụng nhiều native builder nodes
+## 5. Strategy Two: Using Multiple Native Builder Nodes
 
-### 5.1. Native builder là gì?
+### 5.1. What is a native builder?
 
-Thay vì để CPU AMD64 giả lập ARM64, ta cho **worker ARM64 thực sự** build artifact ARM64. Multi-node builder của Buildx có thể kết hợp các worker này để xử lý cùng một lệnh multi-platform build.
+Instead of having an AMD64 CPU emulate ARM64, you let a **real ARM64 worker** build the ARM64 artifact. Buildx's multi-node builder can combine these workers to handle a single multi-platform build command.
 
 ```mermaid
 flowchart LR
-    U["docker buildx build<br/>--platform amd64,arm64"] --> X["Buildx builder<br/>multi-node"]
-    X --> A["Node 1: Linux AMD64 native"]
-    X --> B["Node 2: Linux ARM64 native"]
-    A --> C["Manifest AMD64"]
-    B --> D["Manifest ARM64"]
-    C --> E["OCI image index trên registry"]
+    U["docker buildx build<br/>--platform amd64,arm64"] --> X["Multi-node<br/>Buildx builder"]
+    X --> A["Node 1: Native Linux AMD64"]
+    X --> B["Node 2: Native Linux ARM64"]
+    A --> C["AMD64 Manifest"]
+    B --> D["ARM64 Manifest"]
+    C --> E["OCI image index on registry"]
     D --> E
 ```
 
-Lợi ích thường gặp:
+Common benefits:
 
-- Chạy native compiler, package scripts và integration test trên phần cứng phù hợp.
-- Hạn chế chi phí của QEMU, nhất là khi build nặng về CPU hoặc có dependency native.
-- Phù hợp với dự án khó cross-compile như ứng dụng có thư viện C/C++, native modules hoặc toolchain riêng cho từng OS/architecture.
+- Runs native compilers, package scripts, and integration tests on matching hardware.
+- Avoids QEMU overhead, especially for CPU-heavy builds or native dependencies.
+- Suits projects difficult to cross-compile, such as applications with C/C++ libraries, native modules, or OS/architecture-specific toolchains.
 
-Đánh đổi là phải quản trị nhiều host/VM, Docker contexts, quyền, mạng, cache, bảo mật builder và năng lực CPU/RAM. Một số registry hoặc runner được quản lý có thể cung cấp sẵn mô hình nhiều node, nhưng quyền và cấu hình cụ thể vẫn phải được xác minh.
+The trade-off is managing multiple hosts/VMs, Docker contexts, permissions, networking, caches, builder security, and CPU/RAM capacity. Some managed registries or runners provide multi-node models out of the box, but specific permissions and configurations must still be verified.
 
-### 5.2. Cấu hình minh họa với hai Docker contexts
+### 5.2. Illustrative setup with two Docker contexts
 
-Giả sử người quản trị đã thiết lập hai Docker contexts:
+Suppose an administrator has set up two Docker contexts:
 
-- `node-amd64`: trỏ đến Docker Engine trên máy Linux AMD64.
-- `node-arm64`: trỏ đến Docker Engine trên máy Linux ARM64.
+- `node-amd64`: points to Docker Engine on a Linux AMD64 machine.
+- `node-arm64`: points to Docker Engine on a Linux ARM64 machine.
 
-Xem contexts đã có:
+List existing contexts:
 
 ```bash
 docker context ls
 ```
 
-Các lệnh sau **chỉ là ví dụ có điều kiện**, không chạy nếu chưa có hai context và quyền quản trị builder:
+The following commands **are conditional examples only**—do not run them without both contexts and builder administration permissions:
 
 ```bash
 docker buildx create \
@@ -293,14 +293,14 @@ docker buildx create \
 docker buildx inspect native-pair --bootstrap
 ```
 
-Giải thích:
+Explanation:
 
-- Lệnh đầu tạo builder `native-pair` với node từ context AMD64.
-- `--append` thêm node ARM64 vào cùng builder.
-- `inspect ... --bootstrap` có thể khởi động BuildKit trên các node; cần quyền Docker API trên cả hai host.
-- Buildx có thể phân phối các platform cho những worker có khả năng tương ứng.
+- The first command creates builder `native-pair` with a node from the AMD64 context.
+- `--append` adds the ARM64 node to the same builder.
+- `inspect ... --bootstrap` may start BuildKit on the nodes; requires Docker API permissions on both hosts.
+- Buildx can dispatch platforms to workers capable of handling them.
 
-Ví dụ build và push:
+Build and push example:
 
 ```bash
 docker buildx build \
@@ -310,62 +310,62 @@ docker buildx build \
   --push .
 ```
 
-Tag registry chỉ là placeholder. Lệnh cần image registry thật, quyền push, Dockerfile phù hợp và mạng kết nối tốt giữa builder, registry và nguồn.
+The registry tag is a placeholder. The command requires a real image registry, push permissions, a suitable Dockerfile, and solid network connectivity between builder, registry, and sources.
 
-**Không được kết luận “native” chỉ từ danh sách platform trong `buildx inspect`**. Một node AMD64 có QEMU có thể cũng báo hỗ trợ ARM64. Người quản trị phải kiểm tra kiến trúc của host/VM thực tế và mapping các node; nếu không, build có thể vẫn chạy một số công việc dưới emulation.
+**Do not conclude "native" merely from the platform list in `buildx inspect`.** An AMD64 node with QEMU can also advertise ARM64 support. Administrators must verify the actual host/VM architecture and node mappings; otherwise, builds may still run parts of the work under emulation.
 
-### 5.3. Vấn đề cache và an toàn khi dùng nhiều node
+### 5.3. Cache and safety considerations with multiple nodes
 
-Cache có thể nằm trên từng worker; cùng một lệnh build không có nghĩa tất cả cache xuất hiện ngay trên mọi node. Khi xây CI, cần xác định:
+Cache may reside individually on each worker; running the same build command does not mean all cache appears immediately on every node. When designing CI, determine:
 
-- Cache có được export/import qua backend hỗ trợ hay không?
-- Ai được quyền truy cập source code, secret và registry token trên từng worker?
-- Mỗi node có cùng policy base image, network, DNS, proxy, giới hạn CPU/RAM và chứng chỉ không?
-- Toolchain/dependency có pin version và lockfile để giảm sai khác môi trường không?
-- Có chạy test **trên node native đích** trước khi phát hành hay không?
+- Is cache exported/imported via a supported backend?
+- Who has access to source code, secrets, and registry tokens on each worker?
+- Does each node share the same base image policy, network, DNS, proxy, CPU/RAM limits, and certificates?
+- Are toolchains/dependencies version-pinned with lockfiles to reduce environment drift?
+- Are tests run **on native target nodes** before release?
 
-Khi kết thúc bài thử nghiệm, chỉ xóa builder do mình tạo và không có job đang dùng:
+When finished experimenting, remove only the builder you created if no jobs are using it:
 
 ```bash
 docker buildx rm native-pair
 ```
 
-Thao tác này có thể làm mất cache/backend state của builder, không xóa trực tiếp image đã push ở registry. Không dọn builder chung của tổ chức.
+This operation may discard the builder's cache/backend state; it does not directly delete images already pushed to the registry. Do not clean up shared organizational builders.
 
-## 6. Chiến lược thứ ba: biên dịch chéo
+## 6. Strategy Three: Cross-Compilation
 
-### 6.1. Ý tưởng
+### 6.1. Core idea
 
-Với cross-compilation, **compiler chạy native trên worker đang build** nhưng sinh binary cho target architecture. Điều đó phù hợp nếu ngôn ngữ và dependency hỗ trợ, ví dụ Go thuần, một số ứng dụng Rust/C/C++ với cross-toolchain đã cấu hình đúng.
+With cross-compilation, **the compiler runs natively on the build worker** while producing a binary for the target architecture. This works well when the language and dependencies support it—for example, pure Go, or certain Rust/C/C++ applications with properly configured cross-toolchains.
 
-Ví dụ:
+Example:
 
 ```text
 Build worker: linux/amd64
         |
-        +-- Chạy Go compiler AMD64
+        +-- Run AMD64 Go compiler
                 |
-                +-- GOOS=linux GOARCH=amd64 -> binary AMD64
+                +-- GOOS=linux GOARCH=amd64 -> AMD64 binary
                 |
-                +-- GOOS=linux GOARCH=arm64 -> binary ARM64
+                +-- GOOS=linux GOARCH=arm64 -> ARM64 binary
 ```
 
-Trong trường hợp này, **không cần chạy ARM64 compiler bằng QEMU** chỉ để tạo binary ARM64. Tuy nhiên, nếu một bước `RUN` khác phải chạy binary ARM64 vừa tạo, emulation hoặc worker native ARM64 vẫn có thể cần thiết. Vì vậy cần phân biệt **biên dịch** với **thực thi/test artifact đích**.
+In this case, **there is no need to run an ARM64 compiler via QEMU** just to produce an ARM64 binary. However, if another `RUN` step must execute the newly compiled ARM64 binary, emulation or a native ARM64 worker may still be needed. Therefore, distinguish **compilation** from **executing/testing the target artifact**.
 
-### 6.2. Các ARG platform tự động của BuildKit
+### 6.2. BuildKit's automatic platform ARGs
 
-BuildKit cung cấp các biến build platform và target platform:
+BuildKit provides build platform and target platform variables:
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 | --- | --- | --- |
-| `BUILDPLATFORM` | OS/arch[/variant] của worker thực thi build | `linux/amd64` |
-| `BUILDOS`, `BUILDARCH`, `BUILDVARIANT` | Các thành phần riêng của build platform | `linux`, `amd64` |
-| `TARGETPLATFORM` | OS/arch[/variant] cần xuất image | `linux/arm64` |
-| `TARGETOS` | OS của target | `linux` |
-| `TARGETARCH` | CPU architecture của target | `arm64` |
-| `TARGETVARIANT` | Biến thể khi cần, ví dụ ARM v7 | `v7` |
+| `BUILDPLATFORM` | OS/arch[/variant] of the worker executing the build | `linux/amd64` |
+| `BUILDOS`, `BUILDARCH`, `BUILDVARIANT` | Individual components of the build platform | `linux`, `amd64` |
+| `TARGETPLATFORM` | OS/arch[/variant] for the output image | `linux/arm64` |
+| `TARGETOS` | Target OS | `linux` |
+| `TARGETARCH` | Target CPU architecture | `arm64` |
+| `TARGETVARIANT` | Variant when applicable, e.g., ARM v7 | `v7` |
 
-Các biến trên được định nghĩa ở **global scope** của Dockerfile BuildKit. Để sử dụng chúng trong `RUN` của **một stage**, phải khai báo `ARG` tương ứng **trong stage đó**:
+These variables are defined in the **global scope** of a BuildKit Dockerfile. To use them in `RUN` inside **a stage**, you must declare the corresponding `ARG` **inside that stage**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -378,34 +378,34 @@ RUN echo "Builder=$BUILDPLATFORM target=$TARGETPLATFORM"
 RUN echo "Target OS=$TARGETOS arch=$TARGETARCH"
 ```
 
-`FROM --platform=$BUILDPLATFORM` yêu cầu chọn biến thể base image **theo kiến trúc của worker**, để lệnh `RUN` dùng toolchain native. Nếu bỏ phần này trong stage build, Docker thường chọn base image theo **target platform**, khiến compiler hoặc shell của stage build có thể phải chạy qua QEMU trên worker khác kiến trúc.
+`FROM --platform=$BUILDPLATFORM` requests selecting the base image variant **matching the worker's architecture**, so `RUN` instructions use a native toolchain. Omitting this in the build stage causes Docker to typically pick the base image by **target platform**, potentially forcing the compiler or build-stage shell to run via QEMU on a different-architecture worker.
 
-**Không pin cố định `FROM --platform=linux/amd64` cho Dockerfile dự định đa nền tảng** chỉ vì máy local là AMD64: điều đó có thể làm mất tính linh hoạt và bị cảnh báo bởi Docker build checks. `--platform=$BUILDPLATFORM` diễn đạt rõ mục tiêu compiler chạy native. Cũng không cần viết `FROM --platform=$TARGETPLATFORM` nếu chỉ muốn hành vi mặc định của một stage runtime.
+**Do not pin a fixed `FROM --platform=linux/amd64` for a Dockerfile intended to be multi-platform** merely because your local machine is AMD64: doing so reduces portability and triggers Docker build check warnings. `--platform=$BUILDPLATFORM` explicitly expresses the intent for the compiler to run natively. Nor is it necessary to write `FROM --platform=$TARGETPLATFORM` when you simply want a runtime stage's default behavior.
 
-### 6.3. Mô hình cùng một Dockerfile cho hai target
+### 6.3. Single Dockerfile model for two targets
 
 ```mermaid
 flowchart TD
-    B["FROM --platform=$BUILDPLATFORM golang<br/>Compiler chạy native"] --> C["ARG TARGETOS, TARGETARCH"]
+    B["FROM --platform=$BUILDPLATFORM golang<br/>Compiler runs natively"] --> C["ARG TARGETOS, TARGETARCH"]
     C --> A1["GOOS=linux GOARCH=amd64"]
     C --> A2["GOOS=linux GOARCH=arm64"]
-    A1 --> R1["Stage runtime cho amd64<br/>binary amd64"]
-    A2 --> R2["Stage runtime cho arm64<br/>binary arm64"]
-    R1 --> I["Image index đa nền tảng"]
+    A1 --> R1["Runtime stage for amd64<br/>amd64 binary"]
+    A2 --> R2["Runtime stage for arm64<br/>arm64 binary"]
+    R1 --> I["Multi-platform image index"]
     R2 --> I
 ```
 
-Đồ thị minh họa hai lần giải quyết cho hai target platforms trong một lệnh Buildx. Trên thực tế BuildKit quản lý cache, worker và trình tự tùy dependency; các bước không nhất thiết cùng chạy song song ở mọi backend.
+The diagram illustrates two resolutions for two target platforms in one Buildx command. In practice, BuildKit manages caching, workers, and execution order based on dependencies; steps do not necessarily run in parallel on every backend.
 
-## 7. Thực hành đầy đủ: Go cross-compilation cho amd64 và arm64
+## 7. Full Hands-On: Go Cross-Compilation for amd64 and arm64
 
-Đây là ví dụ tự chứa không phụ thuộc QEMU để **biên dịch** binary của chương trình Go thuần. Nó in OS/architecture **mà binary được biên dịch để chạy**, nhờ đó dễ kiểm tra khi chạy trên phần cứng tương ứng.
+This is a self-contained example that does not rely on QEMU to **compile** the binary of a pure Go program. It prints the OS/architecture **the binary was compiled to run on**, making it easy to verify when executed on matching hardware.
 
-Điều kiện: Docker Engine, Buildx/BuildKit đang hoạt động, Linux containers, quyền build và quyền tải image `golang` nếu chưa có cache. Để push hai biến thể lên registry, cần thêm quyền xuất bản và builder hỗ trợ cả hai target.
+Prerequisites: Docker Engine, working Buildx/BuildKit, Linux containers, build permissions, and access to pull the `golang` image if not cached. To push both variants to a registry, you also need publishing permissions and a builder supporting both targets.
 
-### 7.1. Tạo mã nguồn
+### 7.1. Create the source code
 
-Cấu trúc:
+Structure:
 
 ```text
 cross-go-demo/
@@ -438,9 +438,9 @@ func main() {
 }
 ```
 
-Chương trình in các giá trị được quyết định khi biên dịch, không phải chương trình tự chạy công cụ `uname` trên host.
+The program prints values decided at compile time, rather than invoking `uname` on the host.
 
-`.dockerignore` minh họa:
+Illustrative `.dockerignore`:
 
 ```dockerignore
 .git
@@ -452,14 +452,14 @@ Chương trình in các giá trị được quyết định khi biên dịch, kh
 **/*.log
 ```
 
-Đây là các mẫu phòng ngừa không đưa file không liên quan/nhạy cảm vào context. Không được cho rằng có file ignore là đủ bảo vệ mọi secret; vẫn cần kiểm soát source, script build và cơ chế truyền credential.
+These are preventive patterns to keep unrelated/sensitive files out of the build context. Do not assume having an ignore file alone protects every secret; you must still control source, build scripts, and credential injection mechanisms.
 
-### 7.2. Dockerfile hai stage
+### 7.2. Two-stage Dockerfile
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Biên dịch với compiler chạy native trên worker
+# Compile with the compiler running natively on the worker
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -472,7 +472,7 @@ RUN echo "Compiling for $TARGETPLATFORM" \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
        go build -trimpath -ldflags="-s -w" -o /out/app .
 
-# Stage runtime được xuất theo target platform của mỗi bản build
+# Runtime stage is emitted for each build's target platform
 FROM scratch AS runtime
 WORKDIR /
 COPY --from=build /out/app /app
@@ -481,21 +481,21 @@ USER 65532:65532
 ENTRYPOINT ["/app"]
 ```
 
-Phân tích:
+Analysis:
 
-1. **`FROM --platform=$BUILDPLATFORM`**: compiler Go được chạy ở platform của worker, không cố thực thi compiler ARM64 trên CPU AMD64.
-2. **`ARG TARGETOS`, `ARG TARGETARCH`, `ARG TARGETPLATFORM`**: đưa các build arguments tự động vào scope của stage để `RUN` sử dụng.
-3. **`GOOS=$TARGETOS GOARCH=$TARGETARCH`**: yêu cầu Go xuất executable cho đích, không phải kiến trúc đang chạy compiler.
-4. **`CGO_ENABLED=0`**: với chương trình Go thuần trong ví dụ, tránh dependency vào C runtime và giúp chạy trên stage `scratch`.
-5. **`FROM scratch`**: stage runtime không có shell, compiler hay package manager; chỉ nhận binary từ stage build.
-6. **`USER 65532:65532`**: runtime dùng UID/GID non-root. Chương trình không cần ghi file.
-7. **`ENTRYPOINT ["/app"]`**: gọi executable bằng đường dẫn tuyệt đối, không cần shell.
+1. **`FROM --platform=$BUILDPLATFORM`**: the Go compiler runs on the worker's platform instead of trying to run an ARM64 compiler on an AMD64 CPU.
+2. **`ARG TARGETOS`, `ARG TARGETARCH`, `ARG TARGETPLATFORM`**: bring automatic build arguments into the stage's scope for `RUN`.
+3. **`GOOS=$TARGETOS GOARCH=$TARGETARCH`**: instructs Go to emit an executable for the target, not the architecture running the compiler.
+4. **`CGO_ENABLED=0`**: for the pure Go program in this example, avoids C runtime dependencies and enables running on `scratch`.
+5. **`FROM scratch`**: runtime stage has no shell, compiler, or package manager; receives only the binary from the build stage.
+6. **`USER 65532:65532`**: runtime uses a non-root UID/GID. The program needs no file writes.
+7. **`ENTRYPOINT ["/app"]`**: invokes the executable by absolute path, without needing a shell.
 
-`TARGETVARIANT` không cần cho hai target `amd64` và `arm64` đơn giản. Với các target như `linux/arm/v7`, phải ánh xạ biến thể vào cờ compiler phù hợp (chẳng hạn `GOARM` cho Go). **Không mặc định mọi target platform chỉ cần TARGETARCH là đủ.**
+`TARGETVARIANT` is unnecessary for the two simple `amd64` and `arm64` targets. For targets like `linux/arm/v7`, the variant must be mapped to the appropriate compiler flag (e.g., `GOARM` for Go). **Do not assume every target platform only needs TARGETARCH.**
 
-### 7.3. Build để thử trên kiến trúc local
+### 7.3. Build to test on the local architecture
 
-Cách đơn giản nhất để chạy ngay mà không phải giả lập là **không đặt `--platform`**, để builder chọn target mặc định phù hợp môi trường:
+The simplest way to run immediately without emulation is **omitting `--platform`**, letting the builder choose a default target matching the environment:
 
 ```bash
 docker buildx build \
@@ -507,11 +507,11 @@ docker image inspect -f '{{.Os}}/{{.Architecture}}' cross-go-demo:local
 docker run --rm cross-go-demo:local
 ```
 
-Nếu build/run trên Linux AMD64, ứng dụng thường in `hello from linux/amd64`; trên Linux ARM64, ứng dụng thường in `hello from linux/arm64`. Với builder remote hoặc Docker context phức tạp, **không tự đồng nhất platform mặc định của builder với CPU máy đang gõ lệnh**; hãy kiểm tra metadata image rồi chọn platform có thể chạy.
+If built/run on Linux AMD64, the app typically prints `hello from linux/amd64`; on Linux ARM64, it typically prints `hello from linux/arm64`. With remote builders or complex Docker contexts, **do not equate the builder's default platform with the CPU of the machine typing the command**; check image metadata and choose a runnable platform.
 
-### 7.4. Build riêng một platform khác mà chưa cần push
+### 7.4. Build a different single platform without pushing yet
 
-Ví dụ yêu cầu image ARM64:
+Example requesting an ARM64 image:
 
 ```bash
 docker buildx build \
@@ -523,13 +523,13 @@ docker buildx build \
 docker image inspect -f '{{.Os}}/{{.Architecture}}' cross-go-demo:arm64
 ```
 
-Nếu builder và image store hỗ trợ, kết quả inspect sẽ là `linux/arm64`. **Việc build thành công không chứng minh host AMD64 có thể chạy image ARM64 không cần QEMU**. Muốn kiểm tra thực thi thật sự, hãy chạy trên host ARM64 native hoặc host có emulation được cấu hình và chấp nhận các giới hạn của giả lập.
+If the builder and image store support it, `inspect` will report `linux/arm64`. **A successful build does not prove an AMD64 host can run an ARM64 image without QEMU.** To verify real execution, run on a native ARM64 host or one with configured emulation while accepting emulation's limitations.
 
-Nếu dùng Buildx builder driver `docker-container`, `--load` nạp một biến thể vào image store local; chính sách cho multi-platform output có thể khác. Đừng nhầm lỗi exporter với lỗi cross-compiler.
+If using the `docker-container` Buildx driver, `--load` loads one variant into the local image store; policies for multi-platform output may differ. Do not confuse an exporter error with a cross-compiler error.
 
-### 7.5. Xuất một tag chứa hai platform lên registry
+### 7.5. Publish one tag containing two platforms to a registry
 
-Khi tổ chức đã có registry, quyền đăng nhập, builder và pipeline phù hợp:
+Once your organization has a registry, login credentials, builder, and proper pipeline:
 
 ```bash
 docker buildx build \
@@ -539,116 +539,116 @@ docker buildx build \
   .
 ```
 
-Địa chỉ trên là **placeholder**; không chạy nguyên lệnh vào registry không tồn tại. `--push` lưu image manifests và image index tới registry thay vì chỉ tạo một image local.
+The address above is a **placeholder**; do not run the command verbatim against a nonexistent registry. `--push` stores image manifests and the image index in the registry rather than creating a single local image.
 
-Kiểm tra kết quả trên registry:
+Verify the result in the registry:
 
 ```bash
 docker buildx imagetools inspect \
   registry.example.com/team/cross-go-demo:1.0
 ```
 
-Kết quả kỳ vọng có các platform `linux/amd64` và `linux/arm64`. Tùy cách exporter, output có thể gồm các descriptor khác như attestation; hãy **đọc trường platform của các manifest runnable** thay vì đếm số manifest rồi kết luận số kiến trúc.
+Expected output shows `linux/amd64` and `linux/arm64` platforms. Depending on the exporter, output may contain other descriptors such as attestations; **read the platform field of runnable manifests** rather than counting total manifests to deduce architecture count.
 
-**Một lệnh build đa nền tảng thường tạo các bản binary riêng**. Docker/BuildKit tổng hợp chúng bằng image index; Docker Engine khi pull/run chọn manifest phù hợp với host theo khả năng thực thi.
+**A single multi-platform build command typically produces separate binaries.** Docker/BuildKit aggregates them via an image index; Docker Engine selects the matching manifest on pull/run according to its execution capabilities.
 
-## 8. Khi biên dịch chéo chưa đủ
+## 8. When Cross-Compilation Is Not Enough
 
-### 8.1. CGO và thư viện hệ thống
+### 8.1. CGO and system libraries
 
-Chương trình Go thuần với `CGO_ENABLED=0` tương đối dễ cross-compile. Nhưng nếu ứng dụng cần CGo, thư viện C/C++, database driver native hoặc một công cụ linker riêng, việc đặt `GOARCH=arm64` **không tự cung cấp compiler và thư viện ARM64**.
+Pure Go programs with `CGO_ENABLED=0` are relatively easy to cross-compile. However, if the application needs CGo, C/C++ libraries, native database drivers, or custom linkers, setting `GOARCH=arm64` **does not automatically supply an ARM64 compiler and libraries**.
 
-Các yêu cầu có thể phát sinh:
+Additional requirements may arise:
 
-- Cross C compiler và linker cho target.
-- Header files, sysroot và thư viện native đúng architecture/ABI.
-- Dynamic loader và runtime libraries phù hợp với base image đích.
-- Cấu hình `CC`, `CGO_ENABLED` và flags đúng với target.
-- Kiểm thử trên worker native vì compile thành công chưa chứng minh chương trình chạy đúng.
+- Cross C compiler and linker for the target.
+- Header files, sysroot, and native libraries matching the target architecture/ABI.
+- Dynamic loader and runtime libraries compatible with the target base image.
+- Configuring `CC`, `CGO_ENABLED`, and flags accurately for the target.
+- Testing on a native worker because successful compilation does not prove the program runs properly.
 
-Ví dụ một binary ARM64 dynamic link có thể bị lỗi “no such file or directory” khi chạy trên image `scratch` vì **thiếu loader** dù tệp executable tồn tại. Đây không phải lỗi thiếu `ENTRYPOINT` đơn thuần. Khi chương trình cần dependency runtime, chọn base image phù hợp hoặc copy các thành phần được phép một cách có kiểm soát.
+For example, a dynamically linked ARM64 binary may fail with "no such file or directory" when run in a `scratch` image due to a **missing loader**, even though the executable exists. This is not a simple `ENTRYPOINT` typo. When a program needs runtime dependencies, pick an appropriate base image or copy authorized components in a controlled manner.
 
-### 8.2. Chạy test của target trong lúc build
+### 8.2. Running target tests during build time
 
-Nếu Dockerfile có:
+If a Dockerfile contains:
 
 ```dockerfile
 RUN ./app --self-test
 ```
 
-và `./app` vừa được cross-compile cho ARM64, việc chạy nó trên worker AMD64 **vẫn cần QEMU hoặc node ARM64 native**. Có thể tách test thành:
+and `./app` was just cross-compiled for ARM64, running it on an AMD64 worker **still requires QEMU or a native ARM64 node**. You can split tests into:
 
-- **Unit tests chạy trên build platform** để kiểm tra logic độc lập phần cứng.
-- **Compile cho từng target** để bắt lỗi toolchain/linker.
-- **Integration/smoke tests chạy native trên target** để kiểm tra dependency, syscall, hành vi thực tế.
-- **Emulation smoke tests** khi hữu ích, nhưng không coi chúng là phép kiểm chứng duy nhất cho production.
+- **Unit tests running on the build platform** to verify hardware-independent logic.
+- **Compilation per target** to catch toolchain/linker errors.
+- **Integration/smoke tests running natively on the target** to verify dependencies, syscalls, and real behavior.
+- **Emulation smoke tests** when useful, without treating them as the sole verification for production.
 
-Các bước test cần được thiết kế để fail pipeline nếu có lỗi, không chỉ thêm stage `test` rồi mặc định cho rằng target runtime sẽ chạy stage đó.
+Test steps must be designed to fail the pipeline on error, rather than merely adding a `test` stage and assuming the target runtime will execute it.
 
-### 8.3. Không mọi ngôn ngữ có cùng khả năng cross-compile
+### 8.3. Not all languages share the same cross-compilation capabilities
 
-Go và Rust có hỗ trợ target rõ ràng; C/C++ phụ thuộc toolchain/sysroot; Java bytecode thường không cố định CPU theo cách của native binary nhưng **JVM, JNI và native libraries** vẫn phải phù hợp platform runtime; Node.js và Python thường phân phối source/bytecode kèm **runtime và native extension** theo kiến trúc tương ứng.
+Go and Rust have explicit target support; C/C++ depends on toolchain/sysroot; Java bytecode is generally more CPU-portable than native binaries, yet **the JVM, JNI, and native libraries** must still match the runtime platform; Node.js and Python typically distribute source/bytecode alongside an **architecture-specific runtime and native extensions**.
 
-Vì vậy chiến lược thích hợp phụ thuộc **toàn bộ artifact và dependency**, không chỉ ngôn ngữ chính của repo.
+Therefore, the right strategy depends on **every artifact and dependency**, not solely the primary language of the repository.
 
-## 9. Kết hợp ba chiến lược trong một pipeline
+## 9. Combining All Three Strategies in One Pipeline
 
-Một hệ thống lớn có thể sử dụng các cách theo từng phần:
+A large system can use different approaches for different parts:
 
-| Bước | Cách phù hợp | Vì sao |
+| Step | Suitable Approach | Why |
 | --- | --- | --- |
-| Compile Go thuần cho ARM64 trên worker AMD64 | Cross-compilation | Tránh chạy Go compiler qua QEMU |
-| Cài native package hoặc chạy script install theo target trong image base | Native worker hoặc QEMU nếu hỗ trợ | Script/binary phải thực thi ở kiến trúc đích |
-| Chạy integration tests với phụ thuộc hệ thống phức tạp | Native worker | Phản ánh sát hệ điều hành/phần cứng thực |
-| Thử Dockerfile nhanh trên laptop khi chưa có worker ARM64 | QEMU | Dễ bắt đầu khi builder đã hỗ trợ |
-| Build hai platform mỗi ngày với tần suất cao | Multi-node native hoặc cross-compile | Giảm thời gian build nặng và khả năng phải giả lập |
-| Đóng gói image index và phát hành | Buildx/registry exporter | Một tag tham chiếu các manifest theo platform |
+| Compile pure Go for ARM64 on AMD64 worker | Cross-compilation | Avoids running the Go compiler through QEMU |
+| Install native packages or run target install scripts in base image | Native worker or QEMU if supported | Scripts/binaries must execute on the target architecture |
+| Run integration tests with complex system dependencies | Native worker | Closely reflects real OS/hardware behavior |
+| Quickly test a Dockerfile on a laptop without an ARM64 worker | QEMU | Easy to start when the builder already supports it |
+| Build two platforms daily at high frequency | Multi-node native or cross-compile | Reduces heavy build time and reliance on emulation |
+| Package image index and release | Buildx/registry exporter | Single tag referencing per-platform manifests |
 
-### 9.1. Một pipeline CI có thể tổ chức thế nào?
+### 9.1. How might a CI pipeline be structured?
 
 ```mermaid
 flowchart TD
-    S["Source + lockfiles + Dockerfile"] --> L["Lint / unit tests trên build runner"]
-    L --> B["Buildx build các target"]
-    B --> A["Image linux/amd64"]
-    B --> R["Image linux/arm64"]
-    A --> TA["Smoke test AMD64 native"]
-    R --> TR["Smoke test ARM64 native"]
-    TA --> G{"Cả hai đạt?"}
+    S["Source + lockfiles + Dockerfile"] --> L["Lint / unit tests on build runner"]
+    L --> B["Buildx builds targets"]
+    B --> A["linux/amd64 image"]
+    B --> R["linux/arm64 image"]
+    A --> TA["Native AMD64 smoke test"]
+    R --> TR["Native ARM64 smoke test"]
+    TA --> G{"Both pass?"}
     TR --> G
-    G -->|Có| P["Phát hành OCI index theo tag/digest"]
-    G -->|Không| F["Dừng phát hành và thu log/artifact"]
+    G -->|Yes| P["Publish OCI index by tag/digest"]
+    G -->|No| F["Halt release and collect logs/artifacts"]
 ```
 
-Sơ đồ là **mục tiêu tổ chức pipeline**, không phải mọi lệnh `buildx --push` tự chờ test rồi mới phát hành. Với yêu cầu không công bố artifact chưa qua test, nên **đẩy các tag/digest tạm ở registry kiểm soát quyền**, thử từng platform, sau đó chỉ công bố tag phát hành khi đạt yêu cầu. Nếu xây dựng image index từ các artifact đã push riêng, có thể dùng tính năng `docker buildx imagetools create` theo quy trình kiểm soát digest.
+The diagram represents a **pipeline organization goal**, not that every `buildx --push` command automatically waits for tests before publishing. When policy forbids publishing untested artifacts, **push temporary tags/digests to an access-controlled registry**, test each platform, and only publish the release tag once requirements pass. If constructing an image index from separately pushed artifacts, you can use `docker buildx imagetools create` in a digest-controlled workflow.
 
-Trong môi trường sản xuất, nên xem image digest là định danh artifact bất biến; tag có thể bị ghi đè. Chính sách ký image, provenance/SBOM, quét lỗ hổng và kiểm soát registry cần áp dụng theo từng platform và với index cuối.
+In production environments, treat the image digest as the immutable artifact identifier; tags can be overwritten. Image signing, provenance/SBOMs, vulnerability scanning, and registry access controls must apply per platform and to the final index.
 
-### 9.2. Dữ liệu và bí mật khi dùng builder từ xa
+### 9.2. Data and secrets when using remote builders
 
-Builder node hoặc cloud builder có thể nhận source, context và secret đã được cấp trong quá trình build. Do đó cần:
+Builder nodes or cloud builders may receive source code, build context, and secrets granted during the build. Therefore:
 
-- Giới hạn `.dockerignore` để tránh gửi `.env`, private key và file cache không cần thiết.
-- Dùng BuildKit secret/SSH mount thay vì `ARG`/`ENV` chứa credential.
-- Không `COPY` secret vào stage build rồi xóa với hy vọng image runtime không chứa nó.
-- Kiểm soát nguồn image/toolchain, quyền registry, cache exporter và thời hạn lưu artifact.
-- Phân chia worker cho code không tin cậy; QEMU không phải boundary cô lập an ninh.
-- Lưu build log và thông tin version/platform để điều tra lỗi có thể tái hiện.
+- Restrict `.dockerignore` to avoid sending `.env`, private keys, and unnecessary cache files.
+- Use BuildKit secret/SSH mounts instead of `ARG`/`ENV` containing credentials.
+- Do not `COPY` secrets into a build stage and delete them hoping the runtime image will not retain them.
+- Control image/toolchain sources, registry permissions, cache exporters, and artifact retention windows.
+- Isolate workers for untrusted code; QEMU is not a security isolation boundary.
+- Store build logs and version/platform details to investigate reproducible failures.
 
-Biên dịch chéo và multi-stage **không thay thế** việc bảo vệ build pipeline hoặc đánh giá binary runtime cuối.
+Cross-compilation and multi-stage builds **do not replace** securing the build pipeline or evaluating the final runtime binary.
 
-## 10. Đo hiệu năng và lựa chọn có bằng chứng
+## 10. Measuring Performance and Choosing with Evidence
 
-Tránh tuyên bố “native luôn nhanh hơn” hoặc “cross-compile luôn tốt nhất” mà không đo trong workload thật. Khi so sánh, ghi nhận:
+Avoid claiming "native is always faster" or "cross-compile is always best" without measuring on real workloads. When comparing, record:
 
-1. **Cùng source commit, Dockerfile, lockfile và base image digest** giữa các lần thử.
-2. **Cùng target platforms** và loại artifact đầu ra.
-3. Tình trạng **cache nóng/lạnh**, registry/network, disk I/O và CPU/RAM của runner.
-4. **Tổng thời gian build**, từng bước compile, package install, test và export/push.
-5. Tốc độ chạy test, mức sử dụng CPU/memory và tính ổn định của QEMU/native toolchain.
-6. Sự khác biệt **chi phí hạ tầng và vận hành**, không chỉ thời gian một lần build.
+1. **Same source commit, Dockerfile, lockfile, and base image digest** across trials.
+2. **Same target platforms** and output artifact types.
+3. **Warm/cold cache** status, registry/network speed, disk I/O, and runner CPU/RAM.
+4. **Total build duration**, individual compilation, package install, test, and export/push steps.
+5. Test execution speed, CPU/memory usage, and stability of QEMU vs. native toolchains.
+6. Differences in **infrastructure and operational cost**, not just single-build time.
 
-Ví dụ xem tiến trình build dưới dạng văn bản:
+Example viewing build progress in plain text:
 
 ```bash
 docker buildx build \
@@ -657,84 +657,84 @@ docker buildx build \
   --load -t cross-go-demo:benchmark .
 ```
 
-Trường hợp so sánh thực nghiệm phải dùng builder, cache và điều kiện nhất quán. Đầu ra `--progress=plain` cho biết các thao tác và cache hits, nhưng không tự đưa ra kết luận về độ chính xác hoặc mức bảo mật của image.
+Empirical comparisons must keep builder, cache, and conditions consistent. `--progress=plain` output reveals operations and cache hits, but does not by itself determine image correctness or security.
 
-QEMU thường chậm khi phải chạy target-architecture compiler qua giả lập; nếu dùng `FROM --platform=$BUILDPLATFORM` để chạy compiler native, phần compile đã không phải trả chi phí QEMU đó. Tuy nhiên, tải dependency, network, cross-linking và test trên target vẫn có thể chiếm phần lớn thời gian.
+QEMU is typically slow when running a target-architecture compiler under emulation; using `FROM --platform=$BUILDPLATFORM` to run the compiler natively avoids that QEMU cost during compilation. However, dependency downloads, networking, cross-linking, and target testing can still dominate overall time.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Verification Steps |
 | --- | --- | --- |
-| Build target ARM64 báo `exec format error` tại `RUN` | Worker AMD64 không chạy được binary ARM64; QEMU/binfmt chưa hỗ trợ hoặc node sai | `docker buildx inspect --bootstrap`, kiểm tra binary của bước `RUN`, binfmt/native node |
-| `docker buildx inspect` báo `arm64` nhưng build chậm | Node có thể dùng QEMU chứ không phải ARM64 native | Kiểm tra CPU/OS thật của worker, cách triển khai builder và bước chậm |
-| `qemu-aarch64` không có trên host | QEMU chưa đăng ký ở host hoặc dùng cơ chế khác | Kiểm tra cấu hình builder; không tự chạy lệnh privileged trước khi có quyền |
-| `RUN uname -m` cho kết quả không giống mong đợi | Stage chạy trên BUILDPLATFORM hay TARGETPLATFORM không như nghĩ | Kiểm tra `FROM --platform=...`, target của lệnh build |
-| `TARGETARCH` trống trong lệnh `RUN` | Chưa khai báo `ARG TARGETARCH` trong stage | Thêm ARG bên dưới `FROM` |
-| Binary vừa build ra vẫn là AMD64 khi target ARM64 | Compiler dùng mặc định của build host; chưa truyền target flags | Kiểm tra `GOOS/GOARCH` hoặc cờ cross-toolchain |
-| Build Go CGo thất bại khi target ARM64 | Thiếu cross C compiler/sysroot/libs | Cấu hình toolchain, native worker hoặc chuyển chiến lược |
-| Image có manifest ARM64 nhưng chạy lỗi | Sai binary, loader, shared library hoặc runtime asset | Kiểm tra artifact và smoke test trên host ARM64 |
-| `docker run` cố chạy ARM64 trên AMD64 và lỗi | Runtime không có emulation hoặc chọn sai platform | Dùng image AMD64 cho host hoặc cấu hình emulation có phép |
-| `docker buildx build` thành công nhưng không có image local | Builder `docker-container` chưa `--load` | Kiểm tra exporter và `docker image inspect` |
-| `--load` multi-platform không chạy | Local image store/driver chưa hỗ trợ output nhiều platform | Dùng `--push` hoặc build từng platform để load |
-| Multi-node builder không kết nối được ARM64 host | Docker context/SSH/TLS/network/quyền bị sai | Kiểm tra `docker context ls`, endpoint/credential và daemon của node |
-| `--push` thành công nhưng tag không có đủ architectures | Một target build thiếu hoặc index không được xuất như mong đợi | `docker buildx imagetools inspect`, kiểm tra logs từng platform |
-| Build sai kiến trúc dù tag đúng | Tag mutable hoặc image ID/digest của artifact khác | Kiểm tra `docker image inspect`, manifest platform và digest |
-| Test chạy tốt dưới QEMU nhưng lỗi trên ARM64 thực | Khác biệt emulator, CPU feature, timing, native library | Test trên node native ARM64 và kiểm tra dependency |
-| Chạy một stage test mà pipeline vẫn pass khi runtime lỗi | Stage test không thực sự được build/run hay không có dependency | Xem DAG BuildKit/target; chạy test rõ ràng ở CI |
+| ARM64 target build reports `exec format error` at `RUN` | AMD64 worker cannot run ARM64 binary; QEMU/binfmt unsupported or wrong node | `docker buildx inspect --bootstrap`, inspect `RUN` binary, binfmt/native node |
+| `docker buildx inspect` reports `arm64`, yet build is slow | Node may be using QEMU rather than native ARM64 | Verify actual worker CPU/OS, builder deployment, and slow step |
+| `qemu-aarch64` missing on host | QEMU not registered on host or different mechanism used | Check builder config; do not run privileged commands without authorization |
+| `RUN uname -m` produces unexpected output | Stage runs on BUILDPLATFORM or TARGETPLATFORM differently than assumed | Check `FROM --platform=...` and build command target |
+| `TARGETARCH` is empty in `RUN` | Forgot to declare `ARG TARGETARCH` inside the stage | Add `ARG` below `FROM` |
+| Built binary is still AMD64 when targeting ARM64 | Compiler defaulted to build host; target flags not passed | Check `GOOS/GOARCH` or cross-toolchain flags |
+| Go CGo build fails when targeting ARM64 | Missing cross C compiler/sysroot/libs | Configure toolchain, native worker, or switch strategy |
+| Image has ARM64 manifest yet fails at runtime | Wrong binary, loader, shared library, or runtime asset | Inspect artifact and run smoke test on ARM64 host |
+| `docker run` tries ARM64 on AMD64 and fails | Runtime lacks emulation or wrong platform selected | Use AMD64 image for host or configure authorized emulation |
+| `docker buildx build` succeeds yet no local image appears | `docker-container` builder missing `--load` | Check exporter and `docker image inspect` |
+| Multi-platform `--load` fails | Local image store/driver does not support multi-platform output | Use `--push` or build/load one platform at a time |
+| Multi-node builder cannot reach ARM64 host | Misconfigured Docker context/SSH/TLS/network/permissions | Check `docker context ls`, endpoint/credentials, and node daemon |
+| `--push` succeeds yet tag lacks all architectures | One target build missed or index not exported as expected | `docker buildx imagetools inspect`, inspect per-platform logs |
+| Wrong architecture built despite right tag | Mutable tag or different artifact image ID/digest | Check `docker image inspect`, manifest platform, and digest |
+| Tests pass under QEMU yet fail on real ARM64 | Differences in emulator, CPU features, timing, native libraries | Test on native ARM64 node and inspect dependencies |
+| Test stage runs yet pipeline still passes on runtime error | Test stage not actually built/run or lacks dependency link | Inspect BuildKit DAG/target; run tests explicitly in CI |
 
-### 11.1. Checklist chẩn đoán theo thứ tự
+### 11.1. Ordered diagnostic checklist
 
 ```bash
-# 1. Đúng Docker context và phiên bản công cụ?
+# 1. Right Docker context and tool versions?
 docker context show
 docker version
 docker buildx version
 
-# 2. Builder nào và platform nào được công bố?
+# 2. Which builder and advertised platforms?
 docker buildx ls
 docker buildx inspect
 
-# 3. Build một target với log chi tiết
+# 3. Build one target with verbose logs
 docker buildx build \
   --progress=plain \
   --platform linux/amd64 \
   --load -t demo:diagnose .
 
-# 4. Khi image đã được load, xem metadata platform
+# 4. Once image is loaded, inspect platform metadata
 docker image inspect -f '{{.Os}}/{{.Architecture}}' demo:diagnose
 
-# 5. Khi image index đã push, kiểm tra các manifest
+# 5. Once image index is pushed, inspect manifests
 docker buildx imagetools inspect registry.example.com/team/app:1.0
 ```
 
-Bộ lệnh là **khung kiểm tra**; cần thay image/registry bằng giá trị thực. Nếu không có context, builder, registry hay quyền thích hợp thì bước tương ứng có thể không khả dụng. Tránh điều tra lỗi platform bằng cách thử gắn `--privileged` lên container ứng dụng hoặc mount Docker socket tùy tiện: chúng không phải cách sửa sai kiến trúc và tạo rủi ro bảo mật.
+This command set is a **diagnostic framework**; replace image/registry with real values. Without the right context, builder, registry, or permissions, corresponding steps may be unavailable. Avoid diagnosing platform issues by adding `--privileged` to application containers or mounting the Docker socket indiscriminately: these do not fix wrong-architecture errors and create security risks.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Vì sao container Linux AMD64 không tự chạy được trên ARM64?** Binary và các runtime dependency cần tương thích kiến trúc; container không tự chuyển đổi CPU instruction set.
-2. **QEMU giải quyết vấn đề gì trong multi-platform build?** Hỗ trợ thực thi binary khác kiến trúc khi worker không native, theo khả năng emulation.
-3. **Tại sao compile qua QEMU có thể chậm?** Compiler và nhiều thao tác CPU/syscall phải chạy qua lớp giả lập thay vì native.
-4. **Lợi thế của native builder nodes là gì?** Chạy toolchain và test trên phần cứng đích, thường phù hợp với build nặng và native dependency.
-5. **Cross-compilation có nhất thiết cần QEMU không?** Không để biên dịch nếu compiler native hỗ trợ target; nhưng chạy/test binary target trên máy khác kiến trúc có thể cần QEMU hoặc native node.
-6. **`BUILDPLATFORM` khác `TARGETPLATFORM` ra sao?** Một bên là platform của worker build, bên kia là platform của image kết quả.
-7. **Vì sao đặt `FROM --platform=$BUILDPLATFORM` ở stage Go?** Để compiler chạy trên kiến trúc worker, tránh phải giả lập compiler của target.
-8. **`TARGETARCH` đã có sẵn thì vì sao cần `ARG TARGETARCH` trong stage?** Các automatic args ở global scope; phải khai báo lại để dùng trong `RUN` của stage.
-9. **`GOARCH=arm64` có đủ cho chương trình CGo phức tạp không?** Không; còn cross C compiler, sysroot, thư viện, ABI và linker.
-10. **Một tag multi-platform có cùng một binary cho mọi CPU không?** Không; image index tham chiếu các manifest/layer theo platform.
-11. **Build thành công nhưng `docker run` không tìm thấy image local, nên xem gì?** Exporter của Buildx, `--load` hoặc `--push`, builder driver và Docker context.
-12. **Vì sao không nên coi QEMU smoke test là đủ cho production ARM64?** Nó không thay thế hoàn toàn môi trường phần cứng/native runtime thực tế.
-13. **Khi nào cần thêm TARGETVARIANT?** Với platform có biến thể như `linux/arm/v7`, tùy cờ compiler.
-14. **Nhiều node có tự đồng bộ cache và credential an toàn không?** Không; cache, quyền và hạ tầng mỗi node phải được quản trị.
-15. **Cách kiểm tra một tag đã chứa AMD64 và ARM64?** Dùng `docker buildx imagetools inspect` trên image registry đã push và đối chiếu các platform runnable.
+1. **Why can a Linux AMD64 container not automatically run on ARM64?** Binaries and runtime dependencies must match the architecture; containers do not automatically translate CPU instruction sets.
+2. **What problem does QEMU solve in multi-platform builds?** It enables executing cross-architecture binaries when the worker is non-native, within emulation limits.
+3. **Why can compiling via QEMU be slow?** The compiler and many CPU/syscall operations execute through an emulation layer rather than natively.
+4. **What is the advantage of native builder nodes?** They run toolchains and tests on target hardware, well suited for heavy builds and native dependencies.
+5. **Does cross-compilation always require QEMU?** Not for compilation if the native compiler supports the target; however, running/testing the target binary on a different-architecture machine may still require QEMU or a native node.
+6. **How does `BUILDPLATFORM` differ from `TARGETPLATFORM`?** One is the build worker's platform; the other is the resulting image's platform.
+7. **Why place `FROM --platform=$BUILDPLATFORM` on a Go stage?** So the compiler runs on the worker's architecture, avoiding emulating the target compiler.
+8. **If `TARGETARCH` already exists automatically, why declare `ARG TARGETARCH` inside the stage?** Automatic args are in global scope; they must be redeclared to be used in a stage's `RUN`.
+9. **Is `GOARCH=arm64` sufficient for complex CGo programs?** No; cross C compiler, sysroot, libraries, ABI, and linker are also needed.
+10. **Does a multi-platform tag hold one identical binary for every CPU?** No; the image index references per-platform manifests/layers.
+11. **If a build succeeds yet `docker run` cannot find the local image, what should you check?** Buildx exporter, `--load` or `--push`, builder driver, and Docker context.
+12. **Why should QEMU smoke tests not be considered sufficient for ARM64 production?** They do not fully replace a real hardware/native runtime environment.
+13. **When is `TARGETVARIANT` also needed?** For platforms with variants such as `linux/arm/v7`, depending on compiler flags.
+14. **Do multiple nodes automatically synchronize caches and credentials securely?** No; cache, permissions, and infrastructure on each node must be managed explicitly.
+15. **How do you verify a tag already contains AMD64 and ARM64?** Run `docker buildx imagetools inspect` on the pushed registry image and verify the runnable platforms.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): ba chiến lược QEMU, multiple native nodes, cross-compilation và cấu trúc multi-platform image.
-- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, `TARGETARCH` và phạm vi của `ARG`.
-- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): cú pháp `FROM --platform`, các automatic platform ARG và multi-stage.
-- [Docker Docs – docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, exporter, progress và giới hạn builder.
-- [Docker Docs – Build drivers](https://docs.docker.com/build/builders/drivers/): phân biệt driver `docker`, `docker-container`, `remote`, `kubernetes`.
-- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): cách phân tách toolchain và runtime theo stage.
-- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): bảo vệ credential trong quá trình build.
+- [Docker Docs – Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): the three strategies—QEMU, multiple native nodes, cross-compilation—and multi-platform image structure.
+- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, `TARGETARCH`, and `ARG` scope.
+- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `FROM --platform` syntax, automatic platform ARGs, and multi-stage builds.
+- [Docker Docs – docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, exporters, progress, and builder limits.
+- [Docker Docs – Build drivers](https://docs.docker.com/build/builders/drivers/): distinguishing `docker`, `docker-container`, `remote`, and `kubernetes` drivers.
+- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating toolchains and runtime by stage.
+- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): protecting credentials during builds.
 
-**Mô hình ghi nhớ:** **QEMU chạy binary target dưới giả lập**, **native nodes chạy công cụ trên phần cứng đúng kiến trúc**, còn **cross-compilation chạy compiler native để sinh binary cho kiến trúc khác**. Luôn phân biệt `BUILDPLATFORM` và `TARGETPLATFORM`, chọn `FROM --platform=$BUILDPLATFORM` cho stage cross-compile phù hợp, xác minh output bằng image manifest và test trên platform đích. Multi-platform build chỉ đạt mục tiêu khi **artifact, runtime dependency, cơ chế phát hành và phép kiểm thử** đều tương thích với từng OS/architecture.
+**Mental model:** **QEMU executes target binaries under emulation**, **native nodes run tools on architecture-matching hardware**, and **cross-compilation runs a native compiler to emit binaries for another architecture**. Always distinguish `BUILDPLATFORM` from `TARGETPLATFORM`, select `FROM --platform=$BUILDPLATFORM` for suitable cross-compile stages, verify outputs via image manifests, and test on target platforms. A multi-platform build only succeeds when **artifacts, runtime dependencies, publishing mechanisms, and verification tests** are all compatible with each OS/architecture.

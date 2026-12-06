@@ -1,25 +1,25 @@
-# Phân biệt gửi bất đồng bộ với chờ kết quả từng bản ghi
+# Distinguishing Asynchronous Sending from Per-Record Result Waiting
 
-## Mục tiêu
+## Objectives
 
-Kafka Java Producer cung cấp API `send()` bất đồng bộ: ứng dụng gửi record vào producer, còn một luồng I/O nền gom batch và gửi request tới broker. Ứng dụng có thể tiếp tục làm việc trong lúc Kafka xử lý request, rồi nhận kết quả qua `Future` hoặc callback. Nếu gọi `get()` ngay sau mỗi `send()`, luồng ứng dụng sẽ chờ kết quả của từng record trước khi gửi record tiếp theo. Cách chờ này dễ hiểu nhưng thường làm giảm batching và throughput.
+The Kafka Java Producer provides an asynchronous `send()` API: the application submits a record to the producer, while a background I/O thread batches records and sends requests to brokers. The application can continue working while Kafka handles the request, then receive the result via a `Future` or callback. Calling `get()` right after every `send()` blocks the application thread waiting for each record's outcome before sending the next. This waiting pattern is easy to follow but usually reduces batching and throughput.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng xử lý của `KafkaProducer.send()` và vai trò của `Future<RecordMetadata>`.
-- Phân biệt gửi bất đồng bộ với gửi rồi chờ kết quả từng record.
-- Chọn callback, `Future.get()`, `flush()` hoặc `close()` theo vòng đời ứng dụng.
-- Nhận biết các điểm mà `send()` vẫn có thể block dù API là bất đồng bộ.
-- Xử lý lỗi đồng bộ, lỗi bất đồng bộ, timeout và interrupt đúng cách.
-- Giữ ordering theo partition và tránh callback làm nghẽn luồng I/O của producer.
-- Áp dụng hai cách gửi với Java Kafka Producer và Spring Kafka `KafkaTemplate`.
+- Describe the processing flow of `KafkaProducer.send()` and the role of `Future<RecordMetadata>`.
+- Distinguish sending asynchronously from waiting on every record's result.
+- Choose callbacks, `Future.get()`, `flush()`, or `close()` based on the application lifecycle.
+- Identify points where `send()` can still block even though the API is asynchronous.
+- Handle synchronous errors, asynchronous errors, timeouts, and interrupts properly.
+- Preserve per-partition ordering and keep callbacks from stalling the producer's I/O thread.
+- Apply both sending styles with the Java Kafka Producer and Spring Kafka's `KafkaTemplate`.
 
-## 1. Hai cách chờ kết quả của cùng một API
+## 1. Two ways to wait for results from the same API
 
-Kafka Java Producer có một API gửi chính là `send(ProducerRecord)`. API này đưa record vào quy trình gửi bất đồng bộ và trả về `Future<RecordMetadata>`. Sự khác nhau giữa hai cách sử dụng nằm ở thời điểm ứng dụng chờ kết quả:
+The Kafka Java Producer has one primary send API: `send(ProducerRecord)`. This API enqueues the record into the asynchronous send pipeline and returns `Future<RecordMetadata>`. The difference between the two usage styles lies in when the application waits for the result:
 
-- **Bất đồng bộ:** gọi `send()` rồi tiếp tục xử lý. Khi broker hoàn tất theo cấu hình `acks`, producer hoàn thành future và gọi callback nếu được đăng ký.
-- **Chờ từng record:** gọi `send(record).get()`. Luồng ứng dụng chặn tại `get()` cho tới khi future hoàn tất hoặc lỗi, rồi mới đi tới câu lệnh tiếp theo.
+- **Asynchronous:** call `send()` and continue processing. When the broker finishes according to `acks`, the producer completes the future and invokes the callback if registered.
+- **Per-record waiting:** call `send(record).get()`. The application thread blocks at `get()` until the future completes or fails, before moving to the next statement.
 
 ```mermaid
 sequenceDiagram
@@ -33,54 +33,54 @@ sequenceDiagram
     Acc-->>App: Future<RecordMetadata>
     App->>Acc: send(record C)
     Acc-->>App: Future<RecordMetadata>
-    Sender->>Acc: Lấy batch đã sẵn sàng
+    Sender->>Acc: Drain ready batches
     Sender->>Broker: Produce request
     Broker-->>Sender: Acknowledgement / error
-    Sender-->>App: Hoàn tất Future và callback
+    Sender-->>App: Complete Future and callback
 ```
 
-Ứng dụng không cần tạo một thread riêng cho mỗi record. `KafkaProducer` có các thành phần nội bộ để tích lũy record, tạo batch và gửi request. Cả cách bất đồng bộ lẫn cách gọi `get()` đều dùng cùng cơ chế gửi này; `get()` chỉ làm luồng gọi chờ kết quả.
+The application does not need to spawn a separate thread per record. `KafkaProducer` uses internal components to accumulate records, build batches, and send requests. Both asynchronous usage and calling `get()` rely on the same underlying mechanism; `get()` simply makes the calling thread wait for the outcome.
 
-## 2. Luồng xử lý bên trong `send()`
+## 2. Internal processing flow of `send()`
 
-Ở mức khái quát, khi ứng dụng gọi:
+At a high level, when an application calls:
 
 ```java
 Future<RecordMetadata> future = producer.send(record);
 ```
 
-Kafka Producer thực hiện các bước chính:
+the Kafka Producer performs these main steps:
 
-1. Kiểm tra producer còn hoạt động và kiểm tra record.
-2. Serialize key và value theo serializer đã cấu hình.
-3. Xác định partition, lấy metadata cần thiết nếu chưa có.
-4. Đưa record vào `RecordAccumulator` để gom với các record khác cùng partition thành batch.
-5. Trả về `Future<RecordMetadata>` cho ứng dụng.
-6. Luồng I/O nền (`Sender`) lấy batch đủ điều kiện gửi, gửi Produce request tới broker leader của partition.
-7. Khi request hoàn tất theo cấu hình `acks`, producer hoàn thành future và gọi callback (nếu có).
+1. Verifies the producer is still open and validates the record.
+2. Serializes the key and value with the configured serializers.
+3. Determines the partition, fetching required metadata if not yet cached.
+4. Appends the record into `RecordAccumulator` to batch it with other records for the same partition.
+5. Returns `Future<RecordMetadata>` to the application.
+6. The background I/O thread (`Sender`) takes eligible batches and sends Produce requests to each partition's leader broker.
+7. When the request finishes per `acks`, the producer completes the future and invokes the callback (if provided).
 
-`RecordAccumulator` gom record theo partition. Một batch được gửi khi đủ lớn, khi hết thời gian chờ `linger.ms`, hoặc khi producer cần giải phóng buffer/được yêu cầu flush. `batch.size` là kích thước mục tiêu cho batch của mỗi partition; record lớn có thể tạo batch riêng. Nén thường được thực hiện trên batch, vì vậy nhiều record trong một batch có thể giảm overhead network và tăng hiệu quả compression.
+`RecordAccumulator` batches records per partition. A batch is sent when it becomes full enough, when `linger.ms` elapses, or when the producer needs to free buffer space or is flushed. `batch.size` is the target batch size for each partition; large records may form their own batch. Compression is normally applied per batch, so grouping multiple records in a batch reduces network overhead and improves compression efficiency.
 
 ```mermaid
 flowchart TD
-    A[Application gọi send] --> B[Serialize key/value]
-    B --> C[Chọn partition và lấy metadata]
+    A[Application calls send] --> B[Serialize key/value]
+    B --> C[Select partition and fetch metadata]
     C --> D[RecordAccumulator]
-    D --> E[Trả Future cho ứng dụng]
+    D --> E[Return Future to application]
     D --> F[Sender thread]
-    F --> G[Gửi Produce request tới leader]
-    G --> H{Broker trả kết quả?}
-    H -->|Thành công| I[Hoàn tất Future / callback]
-    H -->|Lỗi có thể retry| J[Retry theo cấu hình và delivery timeout]
+    F --> G[Send Produce request to leader]
+    G --> H{Broker response?}
+    H -->|Success| I[Complete Future / callback]
+    H -->|Retriable error| J[Retry per config and delivery timeout]
     J --> G
-    H -->|Lỗi cuối cùng| K[Hoàn tất Future / callback với lỗi]
+    H -->|Final failure| K[Complete Future / callback with error]
 ```
 
-`send()` trả về future sau khi record được chấp nhận vào luồng xử lý của producer, không phải sau khi broker đã xác nhận. Kết quả thành công có ý nghĩa theo `acks` đã cấu hình: ví dụ `acks=all` chờ ISR xác nhận theo chính sách replication. Nó không chứng minh consumer đã đọc record hoặc nghiệp vụ phía sau đã hoàn tất.
+`send()` returns the future once the record is accepted into the producer's pipeline, not after the broker has acknowledged it. A successful result carries the guarantee defined by `acks`: for example, `acks=all` waits for ISR acknowledgements per replication policy. It does not prove that consumers have read the record or downstream business logic has completed.
 
-## 3. Gửi bất đồng bộ với callback
+## 3. Sending asynchronously with a callback
 
-Callback được truyền trực tiếp vào `send(record, callback)`. Khi gửi thành công, callback nhận `RecordMetadata`; khi gửi thất bại, callback nhận exception.
+A callback is passed directly to `send(record, callback)`. On success, the callback receives `RecordMetadata`; on failure, it receives an exception.
 
 ```java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -106,43 +106,43 @@ public class AsyncProducerExample {
 
             producer.send(record, (metadata, exception) -> {
                 if (exception != null) {
-                    System.err.println("Gửi thất bại: " + exception.getMessage());
+                    System.err.println("Send failed: " + exception.getMessage());
                     return;
                 }
 
                 System.out.printf(
-                        "Gửi thành công: topic=%s partition=%d offset=%d%n",
+                        "Send succeeded: topic=%s partition=%d offset=%d%n",
                         metadata.topic(), metadata.partition(), metadata.offset()
                 );
             });
 
-            // Chờ các record đã gửi hoàn tất trước khi thoát ví dụ.
+            // Wait for sent records to finish before exiting the example.
             producer.flush();
         }
     }
 }
 ```
 
-Đoạn code cần các import `java.util.Properties` và Kafka client tương ứng. Ví dụ dùng `System.out` để dễ quan sát; trong ứng dụng thật, callback nên ghi metric/log nhanh hoặc chuyển công việc nặng sang executor riêng.
+This snippet requires importing `java.util.Properties` and the corresponding Kafka client classes. The example uses `System.out` for visibility; in real applications, callbacks should record fast metrics/logs or offload heavy work to a separate executor.
 
-### 3.1. Callback chạy ở đâu?
+### 3.1. Where does the callback run?
 
-Callback của producer được gọi bởi luồng I/O gửi request khi kết quả được xử lý. Vì vậy, callback không nên:
+Producer callbacks are invoked by the I/O thread handling request responses. Therefore, a callback should never:
 
-- Gọi một HTTP service chậm hoặc truy vấn database đồng bộ.
-- Chờ `Future.get()` của một request khác.
-- Thực hiện xử lý CPU nặng hoặc chờ lock lâu.
-- Gọi `producer.flush()` từ callback.
+- Call a slow HTTP service or run a synchronous database query.
+- Wait on `Future.get()` for another request.
+- Perform heavy CPU work or hold locks for a long time.
+- Call `producer.flush()` from inside the callback.
 
-Callback chậm có thể giữ chân luồng gửi và làm chậm các request khác. Nếu cần xử lý tiếp, hãy đẩy một tác vụ ngắn vào executor có giới hạn hàng đợi và có chính sách khi hàng đợi đầy. Không tạo thread mới vô hạn trong mỗi callback.
+A slow callback stalls the sender thread and slows down other requests. If follow-up processing is needed, submit a short task to an executor with a bounded queue and an explicit full-queue policy. Do not spawn unbounded new threads per callback.
 
-### 3.2. Callback và Future có thể dùng cùng lúc
+### 3.2. Callbacks and Futures can be used together
 
-`send(record, callback)` vẫn trả về `Future<RecordMetadata>`. Ứng dụng có thể chọn một cơ chế quan sát kết quả phù hợp. Không nên vừa chặn `get()` ngay lập tức vừa chờ callback cho cùng một record nếu không có lý do cụ thể; điều đó làm code phức tạp mà không tăng độ tin cậy.
+`send(record, callback)` still returns `Future<RecordMetadata>`. The application can choose whichever mechanism fits best for observing outcomes. Avoid both blocking immediately on `get()` and waiting on a callback for the same record without a clear reason; doing so adds complexity without improving reliability.
 
-## 4. Chờ kết quả từng record với `Future.get()`
+## 4. Waiting for each record's result with `Future.get()`
 
-Khi gọi `get()`, luồng hiện tại chờ cho đến khi producer hoàn tất request hoặc báo lỗi. Đây là cách dễ viết khi cần kết quả của record trước khi quyết định bước tiếp theo.
+Calling `get()` blocks the current thread until the producer finishes the request or reports an error. This is convenient to write when the result of a record is needed before deciding the next step.
 
 ```java
 import java.util.Properties;
@@ -179,10 +179,10 @@ public class SyncPerRecordExample {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(
-                            "Thread bị interrupt khi chờ Kafka", e);
+                            "Thread interrupted while waiting for Kafka", e);
                 } catch (ExecutionException e) {
                     throw new IllegalStateException(
-                            "Kafka không xác nhận được record", e.getCause());
+                            "Kafka failed to acknowledge record", e.getCause());
                 }
             }
         }
@@ -190,41 +190,41 @@ public class SyncPerRecordExample {
 }
 ```
 
-Trong vòng lặp này, record thứ hai chỉ được gửi sau khi record thứ nhất đã hoàn tất future. Đây là **chờ từng record**, không phải một API gửi riêng khác của Kafka. Producer vẫn dùng luồng I/O nền để gửi dữ liệu; luồng ứng dụng chỉ bị chặn ở `get()`.
+In this loop, the second record is sent only after the first record's future has completed. This is **per-record waiting**, not a separate Kafka send API. The producer still uses its background I/O thread to transmit data; only the application thread blocks at `get()`.
 
-### 4.1. Khi nào chờ từng record có ích?
+### 4.1. When is per-record waiting useful?
 
-- Bước nghiệp vụ kế tiếp phụ thuộc vào offset hoặc kết quả xác nhận của record hiện tại.
-- Lưu lượng thấp và code cần đơn giản, dễ quan sát.
-- Công cụ quản trị hoặc tác vụ một lần cần báo lỗi ngay tại record đang gửi.
-- Cần phản hồi đồng bộ cho một request và chấp nhận độ trễ tăng.
+- The next business step depends on the current record's offset or acknowledgement result.
+- Volume is low and the code should stay simple and easy to inspect.
+- An admin tool or one-off job needs to report errors immediately on the record being sent.
+- A request requires a synchronous response and increased latency is acceptable.
 
-Không nên dùng chờ từng record cho luồng gửi khối lượng lớn chỉ vì muốn “chắc chắn Kafka đã nhận”. Hãy xác định chính sách `acks`, timeout và cách xử lý lỗi trước; `get()` không tự nâng mức durability.
+Do not use per-record waiting for high-volume streams merely to "make sure Kafka received it." Establish your `acks`, timeouts, and error-handling policy first; `get()` does not increase durability on its own.
 
-## 5. So sánh hiệu năng và khả năng kiểm soát
+## 5. Comparing performance and control
 
-| Tiêu chí | Gửi bất đồng bộ | Chờ từng record (`send().get()`) |
+| Criterion | Asynchronous Send | Per-Record Waiting (`send().get()`) |
 |---|---|---|
-| Luồng ứng dụng | Tiếp tục sau khi enqueue record | Chặn đến khi future hoàn tất |
-| Throughput | Thường cao hơn khi có nhiều record | Thường thấp hơn do chờ tuần tự |
-| Batching | Dễ tích lũy nhiều record cùng partition | Khó gom batch từ cùng luồng vì chờ sau mỗi record |
-| Latency của một record | Kết quả đến qua callback/future sau | Luồng gọi thấy kết quả ngay sau `get()` |
-| Backpressure | Cần giới hạn số request đang chờ và theo dõi buffer | Việc chờ tạo một dạng backpressure tuần tự tự nhiên |
-| Xử lý lỗi | Callback hoặc future hoàn tất lỗi | Bắt lỗi ngay tại `get()` |
-| Độ phức tạp | Cần quản lý callback, outstanding sends và shutdown | Dễ hiểu hơn, nhưng có thể lãng phí thời gian chờ |
-| Thích hợp | Luồng event, ingestion, tải nhiều record | Tác vụ ít record hoặc phụ thuộc kết quả từng bước |
+| Application thread | Continues after enqueueing the record | Blocks until the future completes |
+| Throughput | Typically higher with many records | Typically lower due to sequential waiting |
+| Batching | Easily accumulates multiple records per partition | Difficult to batch from the same thread due to waiting after each send |
+| Single-record latency visibility | Result arrives later via callback/future | Caller observes result immediately after `get()` |
+| Backpressure | Must bound pending requests and monitor buffers | Waiting creates natural sequential backpressure |
+| Error handling | Callback or future completes exceptionally | Errors caught immediately at `get()` |
+| Complexity | Must manage callbacks, outstanding sends, and shutdown | Simpler to follow, but may waste time waiting |
+| Best suited for | Event streams, ingestion, high-volume workloads | Low-volume tasks or step-by-step dependencies |
 
-### 5.1. Vì sao bất đồng bộ thường nhanh hơn?
+### 5.1. Why is asynchronous sending usually faster?
 
-Giả sử mỗi produce request mất trung bình 8 ms để hoàn tất. Nếu một thread gửi một record rồi chờ `get()` trước khi gửi record kế tiếp, tốc độ lý tưởng của thread đó bị giới hạn xấp xỉ 125 record/giây, chưa tính serialization và xử lý khác.
+Suppose each produce request takes an average of 8 ms to complete. If one thread sends a record and calls `get()` before sending the next, that thread's ideal throughput is capped at roughly 125 records/second, excluding serialization and other work.
 
-Nếu gửi bất đồng bộ, ứng dụng có thể enqueue nhiều record trước khi các request hoàn tất. Producer có cơ hội gom record thành batch, nén theo batch và gửi request theo cơ chế pipelining. Thông lượng thực tế còn phụ thuộc số partition, batch size, linger, broker, network, compression và số thread gọi producer.
+When sending asynchronously, the application can enqueue many records before prior requests finish. The producer can batch records, compress batches, and pipeline requests. Actual throughput also depends on partition count, batch size, linger, brokers, network, compression, and the number of threads calling the producer.
 
-Ví dụ ước lượng trên chỉ minh họa chi phí chờ tuần tự, không phải benchmark hay cam kết throughput của Kafka.
+This estimate only illustrates the cost of sequential waiting, not a benchmark or throughput guarantee for Kafka.
 
-### 5.2. Chờ sau một nhóm record vẫn có thể giữ batching
+### 5.2. Waiting after a group of records can still preserve batching
 
-Không nhất thiết phải chọn giữa “không bao giờ chờ” và “chờ sau mỗi record”. Có thể gửi nhiều record bất đồng bộ, sau đó chờ ở ranh giới batch bằng `flush()` hoặc thu thập các future rồi chờ ở cuối nhóm.
+You do not have to choose solely between "never wait" and "wait after every record." You can send multiple records asynchronously and wait at batch boundaries with `flush()`, or collect futures and wait at the end of a group.
 
 ```java
 for (Order order : orders) {
@@ -233,81 +233,81 @@ for (Order order : orders) {
     producer.send(record);
 }
 
-// Chỉ chờ sau khi đã gửi hết nhóm record.
+// Wait only after the entire group of records has been sent.
 producer.flush();
 ```
 
-Đây là một mẫu hữu ích cho import, batch job hoặc tác vụ có ranh giới hoàn tất rõ ràng. Với service chạy liên tục, tránh `flush()` sau mỗi record vì sẽ làm mất lợi ích của batching.
+This pattern works well for imports, batch jobs, or tasks with clear completion boundaries. For continuous services, avoid `flush()` after each record because it negates batching benefits.
 
-## 6. Những điểm `send()` vẫn có thể block
+## 6. Points where `send()` can still block
 
-API bất đồng bộ không có nghĩa lời gọi `send()` luôn trả về tức thì. Trước khi record được đưa vào accumulator, producer có thể phải chờ một số điều kiện:
+An asynchronous API does not guarantee `send()` always returns instantaneously. Before a record enters the accumulator, the producer may have to wait for several conditions:
 
-- **Metadata chưa sẵn sàng:** producer cần biết partition leader và có thể chờ metadata cập nhật.
-- **Buffer đầy:** `RecordAccumulator` hết bộ nhớ trống vì broker chậm hoặc ứng dụng gửi nhanh hơn tốc độ drain.
-- **Serialization/partitioning:** serializer và partitioner chạy trong luồng gọi `send()`; code tùy chỉnh chậm sẽ làm lời gọi chậm.
-- **Kiểm tra trạng thái:** producer đã đóng hoặc record không hợp lệ có thể khiến lời gọi ném exception ngay.
+- **Metadata unavailable:** the producer needs to know the partition leader and may wait for metadata updates.
+- **Buffer full:** `RecordAccumulator` has no free memory because brokers are slow or the application produces faster than the drain rate.
+- **Serialization/partitioning:** serializers and partitioners run on the thread calling `send()`; slow custom code slows down the call.
+- **State checks:** a closed producer or invalid record can make the call throw an exception immediately.
 
-`max.block.ms` giới hạn thời gian producer chờ metadata hoặc buffer trong các trường hợp được Kafka client quản lý. Nó không phải thời gian chờ acknowledgement của broker.
+`max.block.ms` bounds how long the producer waits for metadata or buffer space in Kafka-client-managed paths. It is not the broker acknowledgement timeout.
 
-Phân biệt các cấu hình timeout:
+Distinguishing timeout settings:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| `max.block.ms` | Giới hạn thời gian `send()` có thể block khi chờ metadata hoặc buffer cấp phát được |
-| `request.timeout.ms` | Giới hạn thời gian chờ phản hồi cho một request tới broker |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian từ lúc `send()` trả về tới khi kết quả gửi thành công/thất bại, bao gồm batching, acknowledgement và retry |
-| `linger.ms` | Thời gian producer có thể chờ thêm để gom batch trước khi gửi |
-| `buffer.memory` | Dung lượng bộ nhớ producer dành cho record đang chờ gửi |
-| `batch.size` | Kích thước mục tiêu của batch cho một partition |
+| `max.block.ms` | Maximum time `send()` can block waiting for metadata or buffer allocation |
+| `request.timeout.ms` | Maximum time waiting for a response to a single broker request |
+| `delivery.timeout.ms` | Total time limit from `send()` returning until send success/failure, including batching, acknowledgement, and retries |
+| `linger.ms` | Extra time the producer may wait to accumulate a batch before sending |
+| `buffer.memory` | Total memory allocated by the producer for records waiting to be sent |
+| `batch.size` | Target batch size for a single partition |
 
-Các giá trị mặc định và ràng buộc giữa timeout thay đổi theo phiên bản Kafka client. Hãy kiểm tra producer configuration reference của phiên bản đang sử dụng.
+Defaults and constraints between timeouts vary across Kafka client versions. Check the producer configuration reference for your specific version.
 
-## 7. Xử lý lỗi đúng theo thời điểm phát sinh
+## 7. Handling errors according to when they occur
 
-Lỗi khi gửi có thể xuất hiện ở hai thời điểm khác nhau.
+Send errors can surface at two distinct times.
 
-### 7.1. Lỗi đồng bộ ngay trong `send()`
+### 7.1. Synchronous errors directly inside `send()`
 
-Một số lỗi phát sinh trước khi producer có thể enqueue record, ví dụ:
+Some failures occur before the producer can enqueue the record, such as:
 
-- Serializer ném `SerializationException`.
-- Producer đã đóng.
-- Không lấy được metadata hoặc buffer trong giới hạn `max.block.ms`.
-- Record không hợp lệ hoặc partitioner gặp lỗi.
+- Serializer throws `SerializationException`.
+- Producer is already closed.
+- Metadata or buffer cannot be obtained within `max.block.ms`.
+- Invalid record or partitioner failure.
 
-Những lỗi này có thể được ném trực tiếp từ lời gọi `send()`. Nếu dùng callback, không nên giả định mọi lỗi đều đi qua callback; cần xử lý exception đồng bộ quanh lời gọi.
+These errors can be thrown directly from `send()`. When using a callback, do not assume every error goes through the callback; handle synchronous exceptions around the call site.
 
-### 7.2. Lỗi bất đồng bộ sau khi `send()` trả về
+### 7.2. Asynchronous errors after `send()` returns
 
-Sau khi record được enqueue, lỗi có thể xuất hiện khi gửi request hoặc nhận phản hồi: broker không khả dụng, timeout, authorization failure, topic không tồn tại hoặc ISR không đạt min ISR. Producer tự retry một số lỗi có thể retry trong giới hạn cấu hình. Nếu hết thời gian hoặc gặp lỗi không thể retry, future hoàn tất với exception và callback nhận exception tương ứng.
+Once a record is enqueued, failures can occur while sending the request or awaiting a response: broker unavailable, timeout, authorization failure, nonexistent topic, or ISR below min ISR. The producer automatically retries retriable errors within configured limits. When time runs out or a non-retriable error occurs, the future completes with an exception and the callback receives the error.
 
-Với `Future.get()`, lỗi gửi thường được bọc trong `ExecutionException`; nguyên nhân thực tế nằm ở `getCause()`. Với callback, kiểm tra tham số exception trước khi đọc metadata.
+With `Future.get()`, send errors are typically wrapped in `ExecutionException`; the actual cause is retrieved via `getCause()`. With callbacks, inspect the exception parameter before reading metadata.
 
-### 7.3. Không retry mù khi timeout
+### 7.3. Avoid blind retries on timeouts
 
-Nếu ứng dụng chờ future với timeout riêng và `get(timeout, unit)` ném `TimeoutException`, điều đó chỉ có nghĩa luồng gọi đã hết thời gian chờ. Nó không tự hủy produce request và cũng không chứng minh broker chưa ghi record. Request có thể hoàn tất sau đó.
+If the application waits on a future with a separate timeout and `get(timeout, unit)` throws `TimeoutException`, that only means the calling thread timed out. It does not cancel the produce request and does not prove the broker failed to write the record. The request may still succeed later.
 
-Tương tự, lỗi timeout cuối cùng từ producer có thể để lại kết quả không xác định ở phía ứng dụng: record có thể đã được broker append nhưng acknowledgement không tới được client. Trước khi tự gửi lại bằng một thao tác mới, hãy cân nhắc producer idempotence, event ID ổn định và idempotency phía consumer để tránh tác động nghiệp vụ trùng.
+Similarly, a final producer timeout can leave an ambiguous outcome on the application side: the broker may have appended the record while the acknowledgement never reached the client. Before resending as a new operation, consider producer idempotence, stable event IDs, and consumer-side idempotency to avoid duplicate business effects.
 
-### 7.4. Xử lý interrupt
+### 7.4. Handling interrupts
 
-Khi `Future.get()` ném `InterruptedException`, thường nên khôi phục trạng thái interrupt bằng `Thread.currentThread().interrupt()` rồi truyền lỗi lên tầng gọi hoặc dừng tác vụ theo chính sách ứng dụng. Không nuốt interrupt bằng cách chỉ log rồi tiếp tục vòng lặp.
+When `Future.get()` throws `InterruptedException`, restore the interrupt flag via `Thread.currentThread().interrupt()`, then propagate the failure or stop the task per application policy. Do not swallow interrupts by merely logging and continuing the loop.
 
-## 8. Ordering khi gửi bất đồng bộ
+## 8. Ordering when sending asynchronously
 
-Kafka đảm bảo thứ tự record trong một partition theo thứ tự chúng được append vào log. Producer thường gửi record cùng key tới cùng partition nếu dùng partitioner mặc định và số partition/chiến lược partitioning không thay đổi.
+Kafka guarantees record order within a partition according to the order records are appended to the log. Producers generally send records with the same key to the same partition when using the default partitioner and unchanged partition count/strategy.
 
-Gửi bất đồng bộ không tự làm mất thứ tự. Nếu một producer gọi `send(A)` rồi `send(B)` cho cùng partition, producer giữ thứ tự record theo cơ chế gửi của mình; callback cho các record cùng partition cũng được gọi theo thứ tự tương ứng. Với producer idempotent và cấu hình tương thích, Kafka xử lý retry để tránh đảo thứ tự do retry trong các điều kiện được hỗ trợ.
+Sending asynchronously does not inherently break ordering. If one producer calls `send(A)` followed by `send(B)` for the same partition, the producer preserves order per its send mechanics; callbacks for records on the same partition are also invoked in corresponding order. With an idempotent producer and compatible settings, Kafka manages retries to avoid out-of-order writes under supported conditions.
 
-Tuy nhiên:
+However:
 
-- Kafka không bảo đảm thứ tự toàn cục giữa các partition.
-- Nhiều thread gọi `send()` đồng thời không có một thứ tự nghiệp vụ toàn cục nếu ứng dụng chưa đồng bộ thứ tự trước khi gọi producer.
-- Nếu record không cùng key hoặc partition, chúng có thể được xử lý độc lập.
-- Nếu ứng dụng gửi lại một event như một thao tác mới, idempotent producer không nhất thiết nhận diện đó là cùng event nghiệp vụ.
+- Kafka does not guarantee global ordering across partitions.
+- Multiple threads calling `send()` concurrently lack a global business order unless the application serializes ordering before calling the producer.
+- Records without the same key or partition may be processed independently.
+- If the application resends an event as a brand-new operation, an idempotent producer will not necessarily recognize it as the same business event.
 
-Ví dụ dùng `orderId` làm key:
+Example using `orderId` as the key:
 
 ```java
 producer.send(new ProducerRecord<>("orders", orderId, "created"));
@@ -315,13 +315,13 @@ producer.send(new ProducerRecord<>("orders", orderId, "paid"));
 producer.send(new ProducerRecord<>("orders", orderId, "shipped"));
 ```
 
-Ba record có cùng key được định tuyến về cùng partition theo cùng partitioning strategy, nên thứ tự append của chúng được duy trì. Nếu cần bảo đảm trình tự nghiệp vụ giữa nhiều thread, hãy tuần tự hóa các lệnh gửi theo aggregate trước khi gọi `send()`.
+All three records share the same key and are routed to the same partition under the same partitioning strategy, so their append order is preserved. If business ordering must be guaranteed across multiple threads, serialize send calls per aggregate before calling `send()`.
 
-## 9. Gửi bất đồng bộ có giới hạn outstanding request
+## 9. Asynchronous sending with bounded outstanding requests
 
-Gửi hàng trăm nghìn record mà không kiểm soát số request đang chờ có thể làm tăng bộ nhớ sử dụng, queue nội bộ và áp lực lên broker. Cần có backpressure ở tầng ứng dụng.
+Sending hundreds of thousands of records without limiting pending requests can grow memory usage, internal queues, and broker pressure. Application-level backpressure is needed.
 
-Một cách đơn giản là dùng semaphore để giới hạn số lần gửi chưa hoàn tất. Khi gửi xong hoặc lỗi, callback giải phóng một permit:
+One simple approach is using a semaphore to cap unfinished sends. On success or failure, the callback releases a permit:
 
 ```java
 Semaphore inFlight = new Semaphore(500);
@@ -336,16 +336,16 @@ for (Order order : orders) {
         producer.send(record, (metadata, exception) -> {
             try {
                 if (exception != null) {
-                    // Ghi nhận lỗi và chuyển xử lý theo chính sách ứng dụng.
+                    // Record the failure and route per application policy.
                 } else {
-                    // Ghi nhận thành công bằng metadata.
+                    // Record success using metadata.
                 }
             } finally {
                 inFlight.release();
             }
         });
     } catch (RuntimeException e) {
-        // send() có thể ném lỗi đồng bộ trước khi callback được đăng ký.
+        // send() may throw synchronously before the callback is registered.
         inFlight.release();
         throw e;
     }
@@ -354,29 +354,29 @@ for (Order order : orders) {
 producer.flush();
 ```
 
-Đoạn minh họa cần import `java.util.concurrent.Semaphore`. Trong ứng dụng thật, nếu thread bị interrupt tại `acquire()`, hãy xử lý interrupt đúng cách. Nếu callback lỗi, cần có nơi lưu lỗi và chính sách retry/DLQ phù hợp; không chỉ log rồi bỏ qua nếu record là dữ liệu quan trọng.
+This snippet requires importing `java.util.concurrent.Semaphore`. In real applications, handle thread interrupts on `acquire()` properly. If the callback encounters an error, persist the failure and apply a retry/DLQ policy; do not merely log and ignore critical records.
 
-Semaphore giới hạn số record đang chờ callback. `buffer.memory` vẫn là giới hạn bộ nhớ của producer; hai cơ chế có mục đích khác nhau. Có thể kết hợp giới hạn outstanding record với batch size, linger và giám sát producer metrics.
+The semaphore caps records awaiting callbacks, while `buffer.memory` remains the producer's memory bound; both serve distinct purposes. Combine outstanding record limits with batch size, linger, and producer metrics monitoring.
 
-## 10. `flush()` và `close()`
+## 10. `flush()` and `close()`
 
-`flush()` buộc producer gửi các record đang được buffer và chờ cho các request đã gửi trước thời điểm gọi hoàn tất. Nó hữu ích tại ranh giới batch hoặc trước khi một tác vụ ngắn kết thúc.
+`flush()` forces buffered records to be sent and blocks until requests submitted prior to the call complete. It is useful at batch boundaries or before a short-lived task exits.
 
-`close()` đóng producer, giải phóng tài nguyên và chờ các request đang xử lý theo cách đóng được cấu hình. Dùng try-with-resources để bảo đảm producer được đóng ngay cả khi code gặp exception.
+`close()` closes the producer, releases resources, and waits for in-flight requests according to the configured close behavior. Use try-with-resources to guarantee `close()` runs even if code throws an exception.
 
-Các lưu ý:
+Key guidelines:
 
-- Không gọi `flush()` sau từng record trong một luồng throughput cao.
-- Không gọi `flush()` từ callback của producer.
-- Không tạo một producer mới cho mỗi record; tái sử dụng một producer lâu dài vì producer thread-safe.
-- Đóng producer ở lifecycle shutdown của ứng dụng, không đóng sau từng request web.
-- Nếu ứng dụng cần dừng nhanh, chọn close timeout có chủ đích và hiểu rằng timeout đóng không biến request chưa xác nhận thành thành công.
+- Do not call `flush()` after every record in high-throughput streams.
+- Do not call `flush()` from inside a producer callback.
+- Do not create a new producer per record; reuse a long-lived producer since it is thread-safe.
+- Close the producer during application shutdown, not after every web request.
+- If the application must shut down quickly, choose an intentional close timeout and understand that closing on timeout does not make unacknowledged requests successful.
 
-## 11. Spring Kafka: `KafkaTemplate` bất đồng bộ và đồng bộ
+## 11. Spring Kafka: asynchronous and synchronous `KafkaTemplate`
 
-Spring Kafka cung cấp `KafkaTemplate` để gửi record. Ở Spring Kafka 3.x, `KafkaTemplate.send()` trả về `CompletableFuture<SendResult<K,V>>`. Các phiên bản cũ hơn có thể dùng `ListenableFuture`; hãy đối chiếu API của dependency thực tế.
+Spring Kafka provides `KafkaTemplate` for sending records. In Spring Kafka 3.x, `KafkaTemplate.send()` returns `CompletableFuture<SendResult<K,V>>`. Older versions may use `ListenableFuture`; check your project's actual dependency API.
 
-### 11.1. Gửi bất đồng bộ với `whenComplete`
+### 11.1. Asynchronous sending with `whenComplete`
 
 ```java
 @Service
@@ -391,8 +391,8 @@ public class OrderEventPublisher {
         kafkaTemplate.send("orders", orderId, payload)
                 .whenComplete((result, exception) -> {
                     if (exception != null) {
-                        // Ghi metric/log và xử lý lỗi theo chính sách ứng dụng.
-                        System.err.println("Publish thất bại: "
+                        // Record metrics/logs and handle errors per application policy.
+                        System.err.println("Publish failed: "
                                 + exception.getMessage());
                         return;
                     }
@@ -407,9 +407,9 @@ public class OrderEventPublisher {
 }
 ```
 
-`whenComplete` đăng ký hành động khi future hoàn tất. Không gọi một dịch vụ chậm hoặc chờ đồng bộ trong callback. Nếu cần xử lý tiếp ở executor khác, dùng các biến thể `whenCompleteAsync`/`thenApplyAsync` với executor có giới hạn.
+`whenComplete` registers an action when the future completes. Do not invoke slow services or block synchronously inside the callback. If further processing must run on another executor, use `whenCompleteAsync`/`thenApplyAsync` with a bounded executor.
 
-### 11.2. Chờ kết quả trong Spring Kafka
+### 11.2. Waiting for results in Spring Kafka
 
 ```java
 public RecordMetadata publishAndWait(String orderId, String payload) {
@@ -421,20 +421,20 @@ public RecordMetadata publishAndWait(String orderId, String payload) {
         return result.getRecordMetadata();
     } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        throw new IllegalStateException("Bị interrupt khi chờ Kafka", e);
+        throw new IllegalStateException("Interrupted while waiting for Kafka", e);
     } catch (ExecutionException e) {
         throw new IllegalStateException(
-                "Kafka publish thất bại", e.getCause());
+                "Kafka publish failed", e.getCause());
     } catch (TimeoutException e) {
-        // Hết thời gian chờ ở thread gọi; request có thể vẫn hoàn tất sau đó.
-        throw new IllegalStateException("Hết thời gian chờ kết quả Kafka", e);
+        // Calling thread timed out; request may still complete later.
+        throw new IllegalStateException("Timed out waiting for Kafka result", e);
     }
 }
 ```
 
-Đoạn code cần import `RecordMetadata`, `SendResult`, `ExecutionException`, `InterruptedException`, `TimeoutException` và `TimeUnit`. Timeout ở `get(5, SECONDS)` là giới hạn chờ của caller, khác với `delivery.timeout.ms` của Kafka producer.
+This snippet requires importing `RecordMetadata`, `SendResult`, `ExecutionException`, `InterruptedException`, `TimeoutException`, and `TimeUnit`. The timeout in `get(5, SECONDS)` is the caller's wait limit, distinct from the Kafka producer's `delivery.timeout.ms`.
 
-### 11.3. Cấu hình producer trong Spring Boot
+### 11.3. Producer configuration in Spring Boot
 
 ```yaml
 spring:
@@ -451,13 +451,13 @@ spring:
         batch.size: 32768
 ```
 
-Các con số là ví dụ để minh họa mối quan hệ giữa batching và timeout, không phải giá trị mặc định hoặc khuyến nghị cho mọi hệ thống. `acks` và idempotence ảnh hưởng semantics gửi; `linger.ms` và `batch.size` ảnh hưởng batching; timeout điều khiển thời gian chờ ở các lớp khác nhau. Hãy đo tải thực tế trước khi điều chỉnh.
+These numbers illustrate the relationship between batching and timeouts—they are not defaults or universal recommendations for every system. `acks` and idempotence govern delivery semantics; `linger.ms` and `batch.size` govern batching; timeouts control waiting limits across layers. Benchmark under realistic load before tuning.
 
-## 12. Thực hành: so sánh async và chờ từng record
+## 12. Hands-on: comparing async vs. per-record waiting
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-Bạn cần một Kafka cluster đang hoạt động, topic `orders` và Kafka Java client. Có thể dùng cluster local với bootstrap server `localhost:9092`. Dùng cùng producer config cho cả hai phép đo để kết quả có thể so sánh.
+You need a running Kafka cluster, an `orders` topic, and the Kafka Java client. You can use a local cluster with bootstrap server `localhost:9092`. Use identical producer configuration for both measurements so results are comparable.
 
 ```properties
 bootstrap.servers=localhost:9092
@@ -469,9 +469,9 @@ linger.ms=5
 batch.size=32768
 ```
 
-### 12.2. Thử nghiệm gửi bất đồng bộ
+### 12.2. Asynchronous send experiment
 
-Gửi một nhóm record liên tiếp, sau đó gọi `flush()` ở cuối. Đo thời gian từ trước vòng lặp tới sau flush. Đếm số callback thành công và thất bại.
+Send a batch of records consecutively, then call `flush()` at the end. Measure elapsed time from before the loop until after `flush()`. Count successful and failed callbacks.
 
 ```java
 long start = System.nanoTime();
@@ -481,9 +481,9 @@ for (int i = 0; i < 10_000; i++) {
             "orders", "order-" + i, "created");
     producer.send(record, (metadata, exception) -> {
         if (exception != null) {
-            // Tăng bộ đếm lỗi trong ứng dụng thử nghiệm.
+            // Increment error counter in the test application.
         } else {
-            // Tăng bộ đếm thành công.
+            // Increment success counter.
         }
     });
 }
@@ -493,9 +493,9 @@ long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 System.out.println("Async elapsed ms=" + elapsedMs);
 ```
 
-### 12.3. Thử nghiệm chờ từng record
+### 12.3. Per-record waiting experiment
 
-Dùng cùng số record và producer config, nhưng gọi `get()` sau mỗi `send()`:
+Use the same record count and producer config, but call `get()` after each `send()`:
 
 ```java
 long start = System.nanoTime();
@@ -510,70 +510,70 @@ long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 System.out.println("Sync-per-record elapsed ms=" + elapsedMs);
 ```
 
-Trong bài thực hành hoàn chỉnh, hãy đặt mỗi phép đo trong một producer lifecycle riêng, bắt và ghi nhận exception đúng cách, đồng thời bảo đảm producer được đóng sau khi hoàn tất. Không chạy hai phép đo đồng thời nếu muốn so sánh công bằng.
+In a complete lab, run each measurement in its own producer lifecycle, catch and record exceptions properly, and ensure the producer is closed afterward. Do not run both experiments concurrently if you want a fair comparison.
 
-### 12.4. Ghi nhận và giải thích kết quả
+### 12.4. Recording and interpreting results
 
-Ghi lại:
+Record:
 
-| Chỉ số | Async | Chờ từng record |
+| Metric | Async | Per-Record Waiting |
 |---|---|---|
-| Tổng thời gian | Ghi kết quả đo | Ghi kết quả đo |
-| Record thành công/thất bại | Đếm callback | Đếm kết quả hoặc exception |
-| Throughput (record/s) | Tính từ số record/thời gian | Tính từ số record/thời gian |
-| Batch size trung bình | Quan sát producer metrics | Quan sát producer metrics |
-| Request latency | Quan sát producer/broker metrics | Quan sát producer/broker metrics |
+| Total duration | Record measurement | Record measurement |
+| Succeeded/failed records | Count callbacks | Count results or exceptions |
+| Throughput (records/s) | Compute from records / duration | Compute from records / duration |
+| Average batch size | Observe producer metrics | Observe producer metrics |
+| Request latency | Observe producer/broker metrics | Observe producer/broker metrics |
 
-Kết quả async thường có throughput cao hơn do batching và pipelining. Chênh lệch thực tế phụ thuộc cluster, network, số partition, serializer, compression, `linger.ms`, `batch.size` và số thread gửi. Một phép đo local không đủ để chọn cấu hình production.
+Async runs typically achieve higher throughput due to batching and pipelining. The exact difference depends on the cluster, network, partition count, serializers, compression, `linger.ms`, `batch.size`, and sender threads. A single local measurement is insufficient for choosing production settings.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `send()` chậm dù không gọi `get()` | Producer chờ metadata hoặc buffer; serializer/partitioner chạy lâu | Kiểm tra `max.block.ms`, metadata, `buffer.memory`, serializer và producer metrics |
-| Async gửi xong chương trình thoát trước khi callback chạy | Producer bị đóng hoặc process kết thúc trước khi request hoàn tất | Gọi `flush()` ở ranh giới batch hoặc đóng producer đúng lifecycle |
-| Callback không nhận được kết quả mong đợi | Lỗi phát sinh đồng bộ ngay trong `send()` hoặc callback code bị lỗi | Bắt exception quanh `send()` và kiểm tra exception trong callback |
-| Throughput thấp khi gửi async | Flush mỗi record, batch nhỏ, linger bằng không, broker/network chậm | Gửi theo nhóm, đo batch size, điều chỉnh linger/batch và kiểm tra broker |
-| Producer buffer đầy | Tốc độ gửi vượt tốc độ broker drain hoặc broker bị chậm | Tạo backpressure, giới hạn outstanding sends và kiểm tra broker/network |
-| Ứng dụng gửi record trùng sau timeout | Caller timeout nhưng request cũ có thể đã được ghi | Dùng idempotence, event ID ổn định và consumer idempotency; tránh retry mù |
-| Ordering sai theo nghiệp vụ | Gửi từ nhiều thread không được tuần tự hóa hoặc dùng key/partition khác nhau | Tuần tự hóa theo aggregate và dùng key ổn định |
-| Callback làm chậm producer | Callback thực hiện I/O hoặc xử lý nặng | Chỉ làm công việc ngắn, chuyển xử lý nặng sang executor có giới hạn |
-| `Future.get()` ném `ExecutionException` | Broker hoặc producer báo lỗi gửi | Kiểm tra `getCause()`, phân loại lỗi retryable và non-retryable |
-| `get(timeout)` ném `TimeoutException` | Caller hết thời gian chờ | Không coi đó là bằng chứng record chưa ghi; đối soát và xử lý idempotent |
+| `send()` is slow even without `get()` | Producer waiting for metadata or buffer; slow serializer/partitioner | Inspect `max.block.ms`, metadata, `buffer.memory`, serializer, and producer metrics |
+| Async sends finish and program exits before callbacks run | Producer closed or process exited before requests completed | Call `flush()` at batch boundaries or close producer per lifecycle |
+| Callback does not receive expected outcome | Error thrown synchronously inside `send()` or callback threw an error | Catch exceptions around `send()` and check exception inside callback |
+| Low throughput when sending async | Flushing per record, small batches, zero linger, slow broker/network | Send in batches, measure batch size, tune linger/batch, and inspect broker |
+| Producer buffer full | Send rate exceeds broker drain rate or broker is slow | Apply backpressure, cap outstanding sends, and check broker/network |
+| Application sends duplicate records after timeout | Caller timed out while earlier request may have been written | Use idempotence, stable event IDs, and consumer idempotency; avoid blind retries |
+| Wrong business ordering | Sending from multiple threads without serialization or varying keys/partitions | Serialize per aggregate and use stable keys |
+| Callback slows down the producer | Callback performs I/O or heavy processing | Keep work short and offload heavy work to a bounded executor |
+| `Future.get()` throws `ExecutionException` | Broker or producer reported a send failure | Check `getCause()`, distinguishing retriable vs. non-retriable errors |
+| `get(timeout)` throws `TimeoutException` | Caller waited past its timeout | Do not treat as proof the record was not written; reconcile and handle idempotently |
 
-## 14. Checklist lựa chọn cách gửi
+## 14. Checklist for choosing a send pattern
 
-- [ ] Đã xác định có cần kết quả của từng record ngay trong luồng gọi hay không.
-- [ ] Nếu gửi async, callback chỉ làm công việc ngắn và lỗi được quan sát đầy đủ.
-- [ ] Có giới hạn số record outstanding hoặc cơ chế backpressure khi tải lớn.
-- [ ] Producer được tái sử dụng và đóng ở lifecycle phù hợp.
-- [ ] Không gọi `flush()` sau từng record trong luồng throughput cao.
-- [ ] Đã phân biệt `max.block.ms`, `request.timeout.ms`, `delivery.timeout.ms` và timeout của `Future.get()`.
-- [ ] Có xử lý exception đồng bộ tại `send()` và lỗi bất đồng bộ trong future/callback.
-- [ ] Khi gặp timeout, không giả định record chắc chắn chưa được ghi.
-- [ ] Ordering được thiết kế theo key/partition và đồng bộ thứ tự trước khi gọi producer từ nhiều thread.
-- [ ] Idempotence và idempotency nghiệp vụ phù hợp với mức độ quan trọng của dữ liệu.
+- [ ] Determine whether each record's outcome is immediately needed on the calling thread.
+- [ ] For async sends, ensure callbacks do short work only and all errors are observed.
+- [ ] Enforce a cap on outstanding records or backpressure under heavy load.
+- [ ] Reuse the producer and close it in the appropriate lifecycle phase.
+- [ ] Do not call `flush()` after every record in high-throughput paths.
+- [ ] Distinguish `max.block.ms`, `request.timeout.ms`, `delivery.timeout.ms`, and `Future.get()` timeouts.
+- [ ] Handle synchronous exceptions at `send()` and asynchronous errors in futures/callbacks.
+- [ ] On timeout, never assume the record was definitely not written.
+- [ ] Design ordering around keys/partitions and serialize multi-threaded sends before calling the producer.
+- [ ] Align idempotence and business-level idempotency with data criticality.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. `KafkaProducer.send()` trả về khi nào? Future hoàn tất khi nào?
-2. Vì sao `send()` được gọi là bất đồng bộ nhưng vẫn có thể block?
-3. `send(record).get()` khác gì với `send(record, callback)`?
-4. Vì sao chờ từng record thường làm giảm batching và throughput?
-5. Producer xác nhận thành công theo `acks` có chứng minh consumer đã xử lý record không?
-6. Lỗi nào có thể được ném trực tiếp từ `send()` và lỗi nào được báo qua callback/future?
-7. Callback chạy trên luồng nào và vì sao không nên thực hiện HTTP request chậm trong callback?
-8. `Future.get(timeout)` hết hạn có hủy produce request không?
-9. Vì sao gửi async vẫn có thể giữ ordering trong cùng partition nhưng không có thứ tự toàn cục?
-10. Khi nào nên gọi `flush()` và vì sao không nên gọi sau từng record?
-11. Trong Spring Kafka 3.x, `KafkaTemplate.send()` trả về kiểu future nào? Cách chờ kết quả đồng bộ là gì?
-12. Làm thế nào giới hạn số record đang chờ để tránh producer buffer bị quá tải?
+1. When does `KafkaProducer.send()` return? When does the Future complete?
+2. Why is `send()` called asynchronous yet can still block?
+3. How does `send(record).get()` differ from `send(record, callback)`?
+4. Why does waiting on every record typically reduce batching and throughput?
+5. Does producer acknowledgement under `acks` prove a consumer has processed the record?
+6. Which errors can be thrown directly from `send()`, and which are reported via callback/future?
+7. Which thread runs the callback, and why should you avoid slow HTTP requests inside a callback?
+8. Does `Future.get(timeout)` expiring cancel the produce request?
+9. Why can async sending still preserve order within a partition without providing global order?
+10. When should `flush()` be called, and why should it not be called after every record?
+11. In Spring Kafka 3.x, what future type does `KafkaTemplate.send()` return? How do you wait for the result synchronously?
+12. How can you limit in-flight records to avoid overloading the producer buffer?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Producer API](https://kafka.apache.org/documentation/#producerapi): `KafkaProducer.send`, callback, future, flush và close.
-- [Apache Kafka — Producer configuration](https://kafka.apache.org/documentation/#producerconfigs): `acks`, idempotence, `max.block.ms`, `delivery.timeout.ms`, batching và buffer.
-- [Apache Kafka — Producer metrics](https://kafka.apache.org/documentation/#producer_monitoring): theo dõi request latency, batch size, buffer availability và hiệu năng producer.
-- [Spring for Apache Kafka — Sending Messages](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html): `KafkaTemplate`, `CompletableFuture`, callback và kết quả gửi.
+- [Apache Kafka — Producer API](https://kafka.apache.org/documentation/#producerapi): `KafkaProducer.send`, callbacks, futures, flush, and close.
+- [Apache Kafka — Producer configuration](https://kafka.apache.org/documentation/#producerconfigs): `acks`, idempotence, `max.block.ms`, `delivery.timeout.ms`, batching, and buffers.
+- [Apache Kafka — Producer metrics](https://kafka.apache.org/documentation/#producer_monitoring): monitoring request latency, batch size, buffer availability, and producer performance.
+- [Spring for Apache Kafka — Sending Messages](https://docs.spring.io/spring-kafka/reference/kafka/sending-messages.html): `KafkaTemplate`, `CompletableFuture`, callbacks, and send results.
 
-> Gửi bất đồng bộ hay chờ từng record chỉ thay đổi cách ứng dụng chờ kết quả. Mức xác nhận replication vẫn do `acks` và cấu hình topic quyết định; producer acknowledgement cũng không thay thế xử lý idempotent ở tầng nghiệp vụ.
+> Asynchronous sending versus waiting per record only changes how the application waits for outcomes. Replication guarantees are still determined by `acks` and topic settings; producer acknowledgements also do not replace idempotent handling at the business layer.

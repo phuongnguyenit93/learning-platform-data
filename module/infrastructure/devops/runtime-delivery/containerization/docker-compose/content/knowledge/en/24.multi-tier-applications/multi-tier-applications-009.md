@@ -1,74 +1,74 @@
-# Kiểm chứng luồng nghiệp vụ đi qua nhiều service thay vì chỉ kiểm tra container
+# Verifying Business Flows Across Multiple Services Instead of Checking Containers Alone
 
-Một Docker Compose stack có thể báo ba container đều `running` hoặc `healthy`, nhưng người dùng vẫn không đặt được hàng. Reverse proxy có thể đang hoạt động nhưng định tuyến sai đường dẫn; API có thể trả `200` ở endpoint healthcheck nhưng không kết nối được database bằng tài khoản ứng dụng; hoặc PostgreSQL có thể chấp nhận kết nối nhưng bảng đơn hàng thiếu schema, quyền hay dữ liệu cần thiết. **Sức khỏe của từng container không đồng nghĩa với việc một luồng nghiệp vụ đi xuyên nhiều tầng đã thành công.**
+A Docker Compose stack may report all three containers as `running` or `healthy`, yet users still cannot place an order. The reverse proxy might be running while routing the wrong path; the API might return `200` on a healthcheck endpoint while unable to connect to the database with the application account; or PostgreSQL might accept connections while the orders table lacks the expected schema, permissions, or seed data. **Individual container health does not mean a multi-tier business flow succeeds.**
 
-Bài thuộc chương **Ứng dụng nhiều tầng** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm là thiết kế phép thử kiểm chứng từ góc nhìn client, đi qua các service và kiểm tra hệ quả thực trong hệ lưu trữ, thay vì dừng ở `docker compose ps` hay `curl /health`. Bạn sẽ dựng một lab ba service **Nginx gateway → Python API → PostgreSQL**, tạo đơn hàng làm giảm tồn kho, kiểm tra phản hồi API và truy vấn database, thử các tình huống thất bại, rồi rút ra quy trình kiểm thử tích hợp có thể tái tạo cho stack có network, volume, biến môi trường, secrets, healthcheck và phụ thuộc.
+This lesson belongs to the **Multi-tier Applications** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Its focus is designing verification tests from the client's perspective, traversing all services, and checking actual effects in persistent storage—rather than stopping at `docker compose ps` or `curl /health`. You will build a three-service lab (**Nginx gateway → Python API → PostgreSQL**), place an order that decrements inventory, verify API responses and SQL state, test failure cases, and extract a reproducible integration testing workflow for stacks with networks, volumes, environment variables, secrets, healthchecks, and dependencies.
 
-> **Giới hạn:** Lab dùng mật khẩu thử nghiệm, Flask development server và dữ liệu giả để học cách kiểm chứng luồng xuyên tầng. Không coi cấu hình này là mẫu production hoàn chỉnh. STEP 4 là bước soạn bài; các lệnh sau là hướng dẫn để người học tự thực hành, không phải kết quả chạy Docker đã được xác nhận trong quá trình soạn.
+> **Scope note:** The lab uses test passwords, the Flask development server, and dummy data to teach cross-tier flow verification. Do not treat this configuration as a complete production template. STEP 4 is the lesson-authoring phase; the commands below are instructions for learners to execute themselves, not Docker outputs verified during authoring.
 
-## 1. Phân biệt container sống, service sẵn sàng và nghiệp vụ đúng
+## 1. Distinguishing Container Liveness, Service Readiness, and Business Correctness
 
-Giả sử hệ thống nhận đơn hàng theo luồng:
+Suppose the system processes orders via this flow:
 
 ```text
-Người dùng / curl trên host
+User / curl on host
            │ HTTP POST /api/orders
            ▼
     gateway (Nginx :80)
-           │ Reverse proxy qua tên service và cổng container
+           │ Reverse proxy via service name and container port
            ▼
       api (Python :8000)
-           │ Kiểm tra SKU/số lượng
+           │ Validate SKU / quantity
            │ BEGIN transaction
            │ UPDATE products SET stock=stock-quantity
            │ INSERT orders(...)
            │ COMMIT
            ▼
       db (PostgreSQL :5432)
-           │ Dữ liệu nằm trong named volume
+           │ Data stored in named volume
            ▼
-    JSON kết quả quay về qua API → gateway → client
+    JSON result returns via API → gateway → client
 ```
 
-Phép thử một tầng chỉ quan sát được một phần:
+A single-layer check observes only part of the system:
 
-| Tầng kiểm tra | Ví dụ | Điều chứng minh được | Điều **chưa chứng minh** |
+| Check layer | Example | What it proves | What it **does NOT prove** |
 | --- | --- | --- | --- |
-| Docker runtime | `docker compose ps` | Container có được tạo, chạy và trạng thái health hiện tại | Client gọi được URL hay nghiệp vụ đúng |
-| Liveness | `GET /health/live` | Tiến trình ứng dụng có trả lời HTTP | Database sẵn sàng, schema/quyền đúng |
-| Readiness | `GET /health/ready`, thử truy vấn đơn giản | Một số dependency cần thiết có thể truy cập | Cập nhật tồn kho và ghi đơn hàng chính xác |
-| Gateway routing | `GET /health` tại proxy | Proxy lắng nghe host port | Proxy chuyển `/api/*` đúng backend |
-| Tích hợp xuyên tầng | `GET /api/catalog/BOOK-01` qua host port | Gateway → API → DB có thể đọc dữ liệu | Ghi transaction, xử lý lỗi/đồng thời đúng |
-| Luồng nghiệp vụ | `POST /api/orders` rồi `GET /api/orders/{id}` | Kiểm tra hợp đồng API và hệ quả nghiệp vụ | Độ bền qua recreate nếu chưa thử |
-| Dữ liệu bền vững | `down`/`up`, truy vấn order và stock | Named volume vẫn giữ trạng thái sau vòng đời container | Có backup, restore, HA hoặc chống mất đĩa |
+| Docker runtime | `docker compose ps` | Container exists, is running, and current health state | Client can call the URL or business logic works |
+| Liveness | `GET /health/live` | App process responds to HTTP | Database is ready or schema/permissions are valid |
+| Readiness | `GET /health/ready`, simple query check | Essential dependencies are reachable | Stock updates and order inserts behave accurately |
+| Gateway routing | `GET /health` on proxy | Proxy listens on host port | Proxy routes `/api/*` to the right backend |
+| Cross-tier integration | `GET /api/catalog/BOOK-01` via host port | Gateway → API → DB can read data | Transactional writes, error paths, and concurrency work |
+| Business flow | `POST /api/orders` then `GET /api/orders/{id}` | Verifies API contract and business outcome | Persistence across recreate if not tested |
+| Persistent data | `down`/`up`, query order and stock | Named volume preserves state across container lifecycle | Backups, restore, HA, or disk failure protection exist |
 
-**Kết luận thực dụng:** Cần nhiều cấp kiểm tra, nhưng **quyết định hoàn thành một yêu cầu nghiệp vụ phải dựa trên cả phản hồi client lẫn trạng thái liên quan ở backend**. Một healthcheck chỉ nên xác nhận điều kiện sẵn sàng phù hợp với mục tiêu của nó; không nhét tất cả tình huống nghiệp vụ vào healthcheck chạy liên tục.
+**Practical conclusion:** Multiple verification levels are necessary, yet **declaring a business request successful must rest on both the client response and corresponding backend state**. Healthchecks should only validate readiness conditions aligned with their purpose; never cram full business transactions into continuously running healthchecks.
 
-### Một “business flow” cần những bất biến rõ ràng
+### A "Business Flow" Needs Clear Invariants
 
-Với đơn hàng có SKU `BOOK-01` và số lượng `2`, yêu cầu thành công phải thỏa:
+For an order with SKU `BOOK-01` and quantity `2`, a successful request must satisfy:
 
-1. Client gửi đúng HTTP method, URL, body và header.
-2. Gateway chuyển request đến API đúng path, không trả HTML lỗi proxy thay cho JSON nghiệp vụ.
-3. API kiểm tra payload, không cho số lượng âm hoặc bằng không.
-4. Database chỉ trừ tồn kho khi còn đủ hàng, không để stock âm.
-5. Một đơn hàng mới được ghi với SKU/số lượng/status đúng.
-6. Phản hồi `201 Created` chứa ID có thể dùng để truy xuất.
-7. Sau transaction commit, đọc lại hàng tồn và đơn hàng cho ra trạng thái tương ứng.
+1. The client sends the expected HTTP method, URL, body, and headers.
+2. The gateway forwards the request to the API on the right path, without returning an HTML proxy error page in place of business JSON.
+3. The API validates the payload, rejecting negative or zero quantities.
+4. The database deducts stock only when sufficient inventory exists, never letting stock go negative.
+5. A new order row is inserted with the matching SKU, quantity, and status.
+6. The `201 Created` response returns an ID usable for retrieval.
+7. After transaction commit, reading back inventory and the order shows consistent state.
 
-Nếu thiếu một trong các điều kiện trên, chỉ báo `running` hoặc `healthy` chưa đủ để gọi là thành công.
+If any of these conditions fails, seeing `running` or `healthy` is not enough to call the stack working.
 
-## 2. Thiết kế cấu trúc lab và ranh giới các service
+## 2. Designing Lab Structure and Service Boundaries
 
-Ta dùng ba service để tránh làm bài thực hành phụ thuộc vào một hệ thống phức tạp bên ngoài:
+We use three services to keep the exercise self-contained without external system dependencies:
 
-| Service | Nhiệm vụ | Port bên trong container | Network | Publish ra host? |
+| Service | Responsibility | Container port | Networks | Published to host? |
 | --- | --- | --- | --- | --- |
-| `gateway` | Nginx nhận HTTP, route `/api/`, gắn request ID | `80` | `app_net` | **Có**, chỉ `127.0.0.1:18080` |
-| `api` | Flask nhận yêu cầu, kiểm tra business rule và gọi SQL | `8000` | `app_net` + `data_net` | **Không** |
-| `db` | PostgreSQL giữ catalog, orders, transactions | `5432` | `data_net` | **Không** |
+| `gateway` | Nginx accepts HTTP, routes `/api/`, attaches request ID | `80` | `app_net` | **Yes**, `127.0.0.1:18080` only |
+| `api` | Flask accepts requests, enforces business rules, runs SQL | `8000` | `app_net` + `data_net` | **No** |
+| `db` | PostgreSQL holds catalog, orders, transactions | `5432` | `data_net` | **No** |
 
-Hai network cho phép gateway nói chuyện với API, API nói chuyện với database, nhưng gateway **không có network chung với db**. `data_net.internal: true` hạn chế đường giao tiếp ngoài mạng nội bộ theo cách Docker hỗ trợ; nó không phải firewall toàn diện hay cơ chế cấp quyền SQL.
+Two networks let `gateway` talk to `api` and `api` talk to `db`, while `gateway` **shares no network with `db`**. `data_net.internal: true` restricts external connectivity as supported by Docker; it is neither a comprehensive firewall nor SQL authorization.
 
 ```text
                  Host: 127.0.0.1:18080
@@ -87,9 +87,9 @@ Hai network cho phép gateway nói chuyện với API, API nói chuyện với d
                         db_data
 ```
 
-Chỉ gateway khai báo `ports`. Trong container gateway, upstream là `http://api:8000`, **không** phải `http://localhost:18080`. Trong API, database hostname là `db` và cổng là `5432`. Những tên service này được phân giải qua network của Docker Compose khi hai container có network chung.
+Only `gateway` declares `ports`. Inside `gateway`, the upstream is `http://api:8000`, **not** `http://localhost:18080`. Inside `api`, the database host is `db` on port `5432`. These service names resolve over Docker Compose networks when containers share a network.
 
-### Các tệp mà người học cần chuẩn bị
+### Files to Prepare
 
 ```text
 order-flow-lab/
@@ -106,25 +106,25 @@ order-flow-lab/
     └── db_password.txt
 ```
 
-Trong Bash/Zsh/WSL2, tạo các thư mục từ `order-flow-lab`:
+In Bash/Zsh/WSL2, create the folders from `order-flow-lab`:
 
 ```bash
 mkdir -p nginx api db secrets
 printf 'local-demo-password-only\n' > secrets/db_password.txt
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\nginx', '.\api', '.\db', '.\secrets' | Out-Null
 Set-Content -Path '.\secrets\db_password.txt' -Value 'local-demo-password-only'
 ```
 
-File mật khẩu này **chỉ dành cho lab**. Trong dự án thật, không commit secrets vào Git; nên thêm đường dẫn secrets vào `.gitignore` của project khi được phép quản lý repository và cấp file an toàn qua CI/secret store. Với Compose local, file-backed secrets vẫn phụ thuộc bảo vệ filesystem của host; không mặc định được mã hóa at-rest.
+This password file **is for lab use only**. In real projects, never commit secrets to Git; add secret paths to `.gitignore` when managing the repo and inject files securely via CI/secret stores. With local Compose, file-backed secrets rely on host filesystem protections and are not encrypted at rest by default.
 
-## 3. File `compose.yaml`: cấu hình ba tầng có dependency rõ ràng
+## 3. `compose.yaml`: Three-Tier Configuration with Clear Dependencies
 
-Lưu nội dung sau ở thư mục gốc lab:
+Save the following in the lab root:
 
 ```yaml
 name: order-flow-lab
@@ -217,21 +217,21 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Các quyết định quan trọng:
+Key design decisions:
 
-- **Chỉ gateway publish cổng.** Binding `127.0.0.1` dùng để thử trên chính máy Docker; không phải cấu hình Internet-facing. Cần chủ động cấu hình TLS, authentication, firewall và domain khi công khai.
-- **Network theo tầng.** `gateway` không được gắn vào `data_net`. Nhưng một API bị xâm nhập vẫn có thể dùng tài khoản DB được cấp; network không thay cho kiểm soát quyền SQL.
-- **Secrets được cấp theo service.** `db_password` được cấp cho `db` và `api`, không cấp cho gateway. Bootstrap của PostgreSQL đọc `POSTGRES_PASSWORD_FILE`; API đọc file ở `/run/secrets/db_password`.
-- **Named volume `db_data`** giữ dữ liệu khi container được recreate hoặc khi dùng `docker compose down` thông thường; không dùng `down --volumes` nếu muốn giữ đơn hàng.
-- **`depends_on`** biểu thị `db healthy → api healthy → gateway start`. Nó cải thiện startup nhưng không thay cho retry/reconnect khi database bị restart sau đó.
-- **Healthcheck của API** sẽ thực hiện truy vấn SQL đọc catalog trong lab; đây là readiness sâu hơn `GET /health/live` nhưng vẫn **không thực hiện giao dịch đặt hàng**.
-- **`create_host_path: false`** giúp phát hiện file cấu hình/SQL chưa tồn tại thay vì tự tạo nhầm một thư mục trên host (cần phiên bản Compose hỗ trợ).
+- **Only `gateway` publishes a port.** Binding `127.0.0.1` is for local testing on the Docker host, not an Internet-facing setup. Public deployments require explicit TLS, authentication, firewalls, and domains.
+- **Layered networks.** `gateway` is not attached to `data_net`. Still, a compromised API can use its granted DB account; networks do not replace SQL permissions.
+- **Secrets granted per service.** `db_password` goes to `db` and `api`, never to `gateway`. PostgreSQL bootstrap reads `POSTGRES_PASSWORD_FILE`; `api` reads `/run/secrets/db_password`.
+- **Named volume `db_data`** keeps data across recreates and standard `docker compose down`; avoid `down --volumes` when preserving orders.
+- **`depends_on`** orders `db healthy → api healthy → gateway start`. It improves startup ordering without replacing retries/reconnection if the database restarts later.
+- **API healthcheck** runs a read query against the catalog table; that is deeper readiness than `GET /health/live`, yet **does not place orders**.
+- **`create_host_path: false`** catches missing config/SQL files instead of silently creating empty directories on the host (requires Compose support).
 
-**Lưu ý quyền DB:** `POSTGRES_USER: demo` tạo một role có đặc quyền quản trị của cluster trong bước bootstrap image chính thức. Cách này đơn giản hóa lab, **không phải mô hình least privilege cho production**. Hệ thống thật nên khởi tạo role quản trị và role ứng dụng riêng, cấp `SELECT/INSERT/UPDATE` phù hợp, và luân chuyển secrets có kiểm soát.
+**DB privileges note:** `POSTGRES_USER: demo` creates a role with administrative privileges on the cluster during official image bootstrap. That simplifies the lab, **not a least-privilege production model**. Real systems should create separate admin and application roles, grant only needed `SELECT/INSERT/UPDATE` permissions, and rotate secrets cleanly.
 
-## 4. Tạo database schema và API thực hiện luồng đặt hàng
+## 4. Database Schema and API Implementing the Order Flow
 
-### Bước 1 — Schema trong `db/001-schema.sql`
+### Step 1 — Schema in `db/001-schema.sql`
 
 ```sql
 CREATE TABLE IF NOT EXISTS products (
@@ -252,20 +252,20 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 ```
 
-Sản phẩm `BOOK-01` có tồn kho ban đầu là **5**. Một request tạo đơn hàng số lượng **2** phải đưa tồn kho về **3** và tạo một bản ghi `orders`.
+Product `BOOK-01` starts with stock **5**. Placing an order for quantity **2** must reduce stock to **3** and insert one row into `orders`.
 
-Ràng buộc `CHECK (stock >= 0)` bảo vệ dữ liệu khỏi số âm ngay cả khi có lỗi lập trình. API còn phải cập nhật stock có điều kiện để tránh race condition khi hai người cùng đặt hàng. Tệp `/docker-entrypoint-initdb.d/001-schema.sql` được image PostgreSQL chạy **chỉ khi cluster trên volume được khởi tạo lần đầu**. Nếu đã chạy lab trước đó với cùng volume, chỉnh sửa SQL file không tự tạo lại bảng hay reset stock; khi đổi schema cho dữ liệu cũ, cần dùng migration.
+`CHECK (stock >= 0)` protects data against negative inventory even if application bugs occur. The API must also perform a conditional stock update to avoid race conditions under concurrent orders. `/docker-entrypoint-initdb.d/001-schema.sql` is executed by the PostgreSQL image **only when the cluster on the volume initializes for the first time**. If you ran the lab previously with the same volume, editing the SQL file will not recreate tables or reset stock; use migrations when evolving existing schemas.
 
-### Bước 2 — Dependency của API trong `api/requirements.txt`
+### Step 2 — API Dependencies in `api/requirements.txt`
 
 ```text
 Flask==3.1.0
 psycopg[binary]==3.2.3
 ```
 
-Lab dùng Flask để phục vụ HTTP và Psycopg 3 để thực hiện giao dịch PostgreSQL. Lần build đầu tiên cần tải các gói Python từ package index được cấu hình và tải base image; nếu môi trường không có Internet hoặc chỉ cho phép registry nội bộ, cần chuẩn bị image/dependency mirror phù hợp. Phiên bản được pin giúp giảm biến động giữa các lần build; trong dự án thật cần cơ chế rà soát lỗ hổng, cập nhật và pin digest theo chính sách.
+The lab uses Flask for HTTP and Psycopg 3 for PostgreSQL transactions. The first build downloads Python packages from the configured package index and pulls the base image; offline or restricted environments need an appropriate image/package mirror. Pinning versions reduces drift across builds; real projects need vulnerability scanning, updates, and pinned digests per policy.
 
-### Bước 3 — Dockerfile trong `api/Dockerfile`
+### Step 3 — Dockerfile in `api/Dockerfile`
 
 ```dockerfile
 FROM python:3.12-slim
@@ -282,9 +282,9 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ```
 
-Tiến trình API chạy với UID không phải root; code ứng dụng và gói cài từ image phải có quyền đọc phù hợp. `EXPOSE 8000` là mô tả cổng container, **không publish cổng host**. Lệnh `python -u` giúp log được flush dễ quan sát trong lab. Flask development server bên dưới chỉ phục vụ thực hành; production nên dùng một WSGI server phù hợp, cấu hình worker, timeout, signal và tài nguyên.
+The API process runs under a non-root UID; application code and installed packages must have appropriate read permissions. `EXPOSE 8000` documents the container port and **does not publish a host port**. `python -u` flushes logs unbuffered for easier observation. The Flask dev server below is strictly for lab practice; production should run a proper WSGI server with tuned workers, timeouts, signal handling, and resource limits.
 
-### Bước 4 — API trong `api/app.py`
+### Step 4 — API in `api/app.py`
 
 ```python
 import logging
@@ -438,20 +438,20 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000, debug=False)
 ```
 
-Điểm then chốt nằm trong `POST /api/orders`:
+Key details live in `POST /api/orders`:
 
-- Dữ liệu đầu vào được kiểm tra trước khi mở transaction. `quantity` phải là **số nguyên dương**; `True` của Python không được chấp nhận như `1` nhờ kiểm tra `type(quantity) is int`.
-- Câu `UPDATE ... WHERE stock >= quantity RETURNING stock` cập nhật tồn kho **nguyên tử** trong PostgreSQL. Khi nhiều request đồng thời nhắm cùng SKU, PostgreSQL quản lý khóa và điều kiện cập nhật để tránh việc cả hai cùng trừ từ cùng một số tồn kho cũ rồi ghi đè nhau.
-- Câu `INSERT orders` nằm **cùng transaction** với `UPDATE products`. Nếu INSERT thất bại trước commit, context manager của Psycopg rollback giao dịch, tránh chỉ trừ kho mà không có đơn hàng.
-- `404` cho SKU không tồn tại, `409` cho thiếu tồn kho, `400` cho payload sai, `201` cho đơn hàng mới. Không nên coi mọi HTTP status khác `500` là thành công nghiệp vụ.
-- `connect_db` dùng file secret thay vì để password trong câu SQL. Ví dụ vẫn dùng role bootstrap có quyền rộng của lab; môi trường thật phải cấp role ứng dụng ít quyền và có connection pooling thích hợp.
-- Request ID giúp đối chiếu log gateway và API. Log không in payload đầy đủ hoặc password; đây là định hướng tốt khi payload có thông tin nhạy cảm.
+- Input is validated before opening a transaction. `quantity` must be a **positive integer**; Python's `True` is rejected thanks to `type(quantity) is int`.
+- `UPDATE ... WHERE stock >= quantity RETURNING stock` updates inventory **atomically** in PostgreSQL. Under concurrent requests for the same SKU, PostgreSQL manages row locks and the condition so two requests cannot both deduct from the same stale stock count.
+- `INSERT orders` shares **the same transaction** as `UPDATE products`. If `INSERT` fails before commit, Psycopg's context manager rolls back the transaction, preventing stock from being deducted without an order record.
+- `404` for unknown SKU, `409` for insufficient stock, `400` for invalid payload, `201` for created order. Never treat every non-`500` HTTP status as business success.
+- `connect_db` reads the secret file rather than embedding passwords in SQL. The example still uses the lab's broad bootstrap role; real systems require a low-privilege app role and connection pooling.
+- Request IDs correlate gateway and API logs. Logs avoid printing full payloads or passwords—good practice whenever payloads carry sensitive data.
 
-Phép thử này **chưa có idempotency key**: nếu client gửi cùng request POST hai lần do retry không kiểm soát, có thể tạo **hai đơn hàng** nếu tồn kho còn đủ. Đây là ranh giới cần nêu rõ khi kiểm thử nghiệp vụ thật; bổ sung idempotency/unique constraints là phần mở rộng sản phẩm, không được tự giả định có sẵn.
+This check **has no idempotency key yet**: if a client retries the same `POST` twice unguarded, it can create **two orders** while stock lasts. Note this boundary explicitly during real business testing; adding idempotency keys/unique constraints is a product extension and must not be assumed automatically present.
 
-## 5. Cấu hình gateway Nginx: một điểm vào, đúng path và request ID
+## 5. Nginx Gateway Configuration: Single Entry, Right Path, and Request ID
 
-Lưu `nginx/default.conf`:
+Save `nginx/default.conf`:
 
 ```nginx
 server {
@@ -482,17 +482,17 @@ server {
 }
 ```
 
-Chú ý `proxy_pass http://api:8000;` **không có dấu `/` sau cổng**. Trong cấu hình prefix location thông thường này, request `/api/orders` được chuyển đến backend với đường dẫn `/api/orders`, đúng với route đã khai báo trong Flask. Nếu viết `proxy_pass http://api:8000/;`, Nginx có thể thay prefix `/api/` bằng `/`, làm API nhận `/orders` và trả `404` dù gateway, API, database đều healthy.
+Note `proxy_pass http://api:8000;` has **no trailing `/` after the port**. With this standard prefix location, `/api/orders` is forwarded to the backend as `/api/orders`, matching Flask's declared routes. Writing `proxy_pass http://api:8000/;` would strip `/api/` to `/`, causing the API to receive `/orders` and return `404` even though gateway, API, and database are all healthy.
 
-Các biến `$host`, `$request_id`... nằm trong file Nginx được **bind mount trực tiếp**, không phải nội dung YAML được Compose nội suy. Vì thế **không** đổi `$request_id` thành `$$request_id` trong tệp này. Gateway tạo và chuyển `X-Request-ID` cho API, rồi API gửi lại header này trong response; có thể dùng nó để đối chiếu dòng log. Ở môi trường production với nhiều proxy, cần chính sách tin cậy/chuẩn hóa forwarded headers, không cho client tùy ý giả mạo thông tin dùng để phân quyền.
+Variables like `$host` and `$request_id` live inside a **directly bind-mounted Nginx file**, not YAML interpolated by Compose. Therefore **do not** escape `$request_id` as `$$request_id` here. The gateway generates and passes `X-Request-ID` to the API, which echoes it back in the response for log correlation. In production behind multiple proxies, define trusted proxy policies and sanitize forwarded headers so clients cannot spoof authorization metadata.
 
-`GET /health` do gateway tự trả `200` chỉ xác nhận Nginx đang lắng nghe. Nó không chứng minh `POST /api/orders` thành công; đó là lý do bài cần cả phép thử xuyên tầng.
+`GET /health` returning `200` from the gateway only confirms Nginx is listening. It does not prove `POST /api/orders` works, which is why cross-tier tests are required.
 
-## 6. Chạy lab và kiểm chứng luồng đặt hàng thật
+## 6. Running the Lab and Verifying the Real Order Flow
 
-### Bước 1 — Preflight và dựng stack
+### Step 1 — Preflight and Starting the Stack
 
-Đứng trong thư mục `order-flow-lab` chứa đầy đủ các file đã tạo:
+Inside `order-flow-lab` containing all created files:
 
 ```bash
 docker context show
@@ -503,9 +503,9 @@ docker compose -p order-flow-lab -f compose.yaml up -d
 docker compose -p order-flow-lab -f compose.yaml ps -a
 ```
 
-Vì file khai báo `name: order-flow-lab` và CLI cũng truyền `-p order-flow-lab`, project name thống nhất. Nếu dùng một tên `-p` khác, volume/namespaces có thể khác; nên dùng đúng một tên xuyên suốt bài. Lần đầu chạy có thể phải pull image và cài dependency Python. Không chạy trên daemon đang chứa database production.
+Because `name: order-flow-lab` is in the file and `-p order-flow-lab` is passed on the CLI, the project name stays consistent. Using another `-p` name changes volume/network namespaces; stick to one name throughout. The first run pulls images and installs Python dependencies. Never run on a daemon holding production databases.
 
-Quan sát:
+Observe logs:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml logs --tail=60 db
@@ -513,29 +513,29 @@ docker compose -p order-flow-lab -f compose.yaml logs --tail=60 api
 docker compose -p order-flow-lab -f compose.yaml logs --tail=60 gateway
 ```
 
-Kỳ vọng `db` tạo cluster và thực thi file SQL trong volume mới; API sẵn sàng sau khi đọc catalog; gateway start khi API healthy. Tuy nhiên, `up -d` trả exit code `0` **không có nghĩa POST order đã chạy thành công**. Dấu hiệu đầu tiên chỉ là container đã được khởi tạo theo mô hình.
+Expect `db` to initialize the cluster and execute the SQL file in the fresh volume; `api` becomes ready after reading the catalog; `gateway` starts once `api` is healthy. However, `up -d` exiting `0` **does not mean `POST` orders work**. It only confirms containers initialized per the model.
 
-### Bước 2 — Phân biệt health endpoint và đọc dữ liệu thật
+### Step 2 — Distinguishing Health Endpoints from Real Data Reads
 
-Từ **máy host chạy Docker**:
+From the **host machine running Docker**:
 
 ```bash
 curl -i http://127.0.0.1:18080/health
 curl -i http://127.0.0.1:18080/api/catalog/BOOK-01
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 GET /health                  → HTTP 200; gateway-ok
 GET /api/catalog/BOOK-01     → HTTP 200; {"sku":"BOOK-01","stock":5}
 ```
 
-Lệnh thứ nhất chỉ đi tới Nginx; lệnh thứ hai đi qua **gateway → API → PostgreSQL** rồi quay lại. Nếu GET catalog trả `200` nhưng stock không bằng `5`, có thể bạn đang dùng named volume từ một lần thực hành trước; **đừng xóa volume ngay**, hãy kiểm tra dữ liệu và project name.
+The first hits Nginx only; the second traverses **gateway → API → PostgreSQL** and back. If `GET` catalog returns `200` with stock other than `5`, you may be reusing a named volume from an earlier run; **do not delete the volume immediately**—inspect the data and project name first.
 
-Trên Windows PowerShell, `curl` có thể là alias của công cụ khác tùy phiên bản; sử dụng `curl.exe` khi muốn tham số giống lệnh curl trên Linux/macOS, hoặc dùng `Invoke-RestMethod` với cú pháp tương ứng.
+On Windows PowerShell, `curl` may alias another cmdlet depending on version; use `curl.exe` for curl flags, or use `Invoke-RestMethod` with PowerShell syntax.
 
-### Bước 3 — Gửi request tạo đơn hàng từ client thật
+### Step 3 — Sending an Order Creation Request from a Real Client
 
 ```bash
 curl -i -X POST http://127.0.0.1:18080/api/orders \
@@ -543,7 +543,7 @@ curl -i -X POST http://127.0.0.1:18080/api/orders \
   -d '{"sku":"BOOK-01","quantity":2}'
 ```
 
-Trên volume mới, kỳ vọng status **`201 Created`** và JSON tương tự:
+On a fresh volume, expect **`201 Created`** and JSON like:
 
 ```json
 {
@@ -555,22 +555,22 @@ Trên volume mới, kỳ vọng status **`201 Created`** và JSON tương tự:
 }
 ```
 
-Lưu ý `order_id=1` chỉ là kỳ vọng nếu bảng mới và chưa có order nào; với volume cũ hoặc nhiều lần gọi, ID sẽ khác. Trong test tự động, hãy **đọc ID từ response** thay vì hard-code `1`. Header `X-Request-ID` cũng xuất hiện ở response, có thể dùng để tìm log API tương ứng.
+Note `order_id=1` applies only if the table started fresh with no prior orders; on an existing volume or repeated calls, IDs increment. In automated tests, **parse the ID from the response** instead of hardcoding `1`. The `X-Request-ID` response header also appears and can be matched in API logs.
 
-Một lệnh chỉ khớp status `201` chưa đủ; cần kiểm tra cả `sku`, `quantity`, `status` và `remaining_stock`. Ngoài ra, đừng retry POST một cách mù quáng nếu response bị mất: server có thể đã commit order dù client chưa thấy response, dẫn tới đặt trùng.
+Asserting status `201` alone is insufficient; verify `sku`, `quantity`, `status`, and `remaining_stock`. Also avoid blindly retrying `POST` if a response drops: the server may have committed the order even though the client missed the response, creating a duplicate order.
 
-### Bước 4 — Đọc lại qua API và đối chiếu trạng thái DB
+### Step 4 — Reading Back via API and Cross-Checking DB State
 
-Với `order_id` trả về là `1`:
+Assuming the returned `order_id` is `1`:
 
 ```bash
 curl -i http://127.0.0.1:18080/api/orders/1
 curl -i http://127.0.0.1:18080/api/catalog/BOOK-01
 ```
 
-Kỳ vọng đơn hàng có `sku=BOOK-01`, `quantity=2`, `status=accepted`; catalog cho `stock=3`. Nếu ID khác, thay `/1` bằng ID thực từ POST.
+Expect the order to show `sku=BOOK-01`, `quantity=2`, `status=accepted`, and catalog to show `stock=3`. If the ID differs, substitute the real ID from `POST`.
 
-Kiểm tra database từ đúng container `db`:
+Inspect the database from inside `db`:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml exec -T db \
@@ -582,41 +582,41 @@ docker compose -p order-flow-lab -f compose.yaml exec -T db \
   -c 'SELECT id, sku, quantity, status FROM orders ORDER BY id;'
 ```
 
-Kết quả phải khớp trạng thái API vừa công bố. Phép truy vấn SQL này không thay thế E2E: database có dữ liệu đúng mà gateway sai route vẫn là một trải nghiệm người dùng thất bại. Ngược lại, một response JSON đúng định dạng cũng không chứng minh transaction đã commit nếu không có phép đọc lại hoặc xác minh persistence.
+SQL results must match what the API reported. Querying SQL alone does not replace E2E tests: valid DB data behind a misrouted gateway still fails users. Conversely, valid JSON from an endpoint does not prove a transaction committed without readback or persistence checks.
 
-### Bước 5 — Ghi nhận chuỗi bằng chứng
+### Step 5 — Recording the Evidence Chain
 
 ```text
 1. POST /api/orders
    └─ HTTP 201 + order_id + remaining_stock=3 + X-Request-ID
 
 2. GET /api/orders/{order_id}
-   └─ HTTP 200 + sku/quantity/status khớp POST
+   └─ HTTP 200 + sku/quantity/status match POST
 
 3. GET /api/catalog/BOOK-01
    └─ HTTP 200 + stock=3
 
-4. SELECT trên PostgreSQL
-   └─ Có order mới và products.stock=3
+4. SELECT in PostgreSQL
+   └─ New order exists and products.stock=3
 ```
 
-Đây là **bằng chứng từ hai phía**: client thấy kết quả, và database lưu đúng trạng thái. Khi hệ thống có queue/worker bất đồng bộ, bước 4 có thể cần polling với deadline thay vì kiểm tra tức thì; bài này dùng transaction đồng bộ nên sau `201` đã commit, phép đọc lại phải thấy dữ liệu tương ứng.
+This provides **two-sided proof**: the client observes the result, and the database persists the exact state. When an asynchronous queue/worker sits behind the API, Step 4 requires polling with a deadline rather than immediate readback; this lesson uses synchronous transactions, so committed data is visible right after `201`.
 
-## 7. Kiểm thử tình huống lỗi và bất biến dữ liệu
+## 7. Testing Failure Cases and Data Invariants
 
-Một luồng nghiệp vụ được kiểm chứng tốt không chỉ có happy path. Hãy thử các request **sau khi đơn hàng số lượng 2 đã được tạo trên volume mới**, khi tồn kho còn `3`:
+Well-verified business flows do not stop at happy paths. Send these requests **after creating the quantity-2 order on a fresh volume**, when remaining stock is `3`:
 
-| Request | Kết quả kỳ vọng | Bất biến cần xác nhận |
+| Request | Expected outcome | Invariant to confirm |
 | --- | --- | --- |
-| `POST {"sku":"BOOK-01","quantity":0}` | HTTP `400` | Không có order mới, stock vẫn `3` |
-| `POST {"sku":"BOOK-01","quantity":-1}` | HTTP `400` | Không giảm stock |
-| `POST {"sku":"BOOK-01","quantity":4}` | HTTP `409` | Không có order mới vì thiếu stock, stock vẫn `3` |
-| `POST {"sku":"UNKNOWN","quantity":1}` | HTTP `404` | Không thêm sản phẩm/đơn hàng |
-| `POST` với JSON lỗi cú pháp | HTTP `400` | Không chạm đến transaction |
-| `GET /api/orders/999999` | HTTP `404` | Không tạo dữ liệu mới |
-| `GET /api/catalog/BOOK-01` | HTTP `200`, stock `3` | Không biến động sau các thao tác lỗi |
+| `POST {"sku":"BOOK-01","quantity":0}` | HTTP `400` | No new order, stock stays `3` |
+| `POST {"sku":"BOOK-01","quantity":-1}` | HTTP `400` | Stock unchanged |
+| `POST {"sku":"BOOK-01","quantity":4}` | HTTP `409` | No new order due to insufficient stock, stock stays `3` |
+| `POST {"sku":"UNKNOWN","quantity":1}` | HTTP `404` | No product or order added |
+| `POST` with malformed JSON | HTTP `400` | Transaction untouched |
+| `GET /api/orders/999999` | HTTP `404` | No new data created |
+| `GET /api/catalog/BOOK-01` | HTTP `200`, stock `3` | Unchanged after failed requests |
 
-Ví dụ gửi request số lượng không hợp lệ:
+Example invalid-quantity request:
 
 ```bash
 curl -i -X POST http://127.0.0.1:18080/api/orders \
@@ -624,7 +624,7 @@ curl -i -X POST http://127.0.0.1:18080/api/orders \
   -d '{"sku":"BOOK-01","quantity":0}'
 ```
 
-Ví dụ hết hàng:
+Example out-of-stock request:
 
 ```bash
 curl -i -X POST http://127.0.0.1:18080/api/orders \
@@ -632,7 +632,7 @@ curl -i -X POST http://127.0.0.1:18080/api/orders \
   -d '{"sku":"BOOK-01","quantity":4}'
 ```
 
-Sau đó kiểm tra lại cả API và SQL:
+Then re-verify both API and SQL:
 
 ```bash
 curl -i http://127.0.0.1:18080/api/catalog/BOOK-01
@@ -642,17 +642,17 @@ docker compose -p order-flow-lab -f compose.yaml exec -T db \
   -c 'SELECT count(*) FROM orders;'
 ```
 
-Trên volume mới và chỉ sau một POST thành công, `count(*)` phải là **1**; các request lỗi không được tạo đơn. Đây là phép thử **negative path + no-side-effect**, mạnh hơn chỉ kiểm tra HTTP `400/404/409`.
+On a fresh volume after one valid order, `count(*)` must remain **1**; rejected requests must never create orders. This is a **negative path + no-side-effect** assertion—much stronger than checking HTTP `400/404/409` alone.
 
-### Kiểm thử cạnh tranh tồn kho
+### Testing Inventory Contention
 
-Nếu có nhiều request đồng thời, một cách kiểm chứng là đưa stock về số xác định trong **database thử nghiệm riêng**, rồi gửi hai request cùng mua vượt tổng stock. Ví dụ còn `3`, hai request mỗi request lấy `2` thì chỉ **một** request được chấp nhận; request còn lại phải gặp thiếu hàng. API dùng `UPDATE ... WHERE stock >= quantity` trong cùng transaction để hạn chế oversell ở cấp database.
+To test concurrency, set stock to a known value in an **isolated test database**, then fire two concurrent orders whose sum exceeds available stock. For example, with `3` left and two requests each ordering `2`, only **one** may succeed while the other gets insufficient stock. The API relies on `UPDATE ... WHERE stock >= quantity` inside one transaction to prevent overselling at the database layer.
 
-Không cần công cụ load test cho bài này, nhưng khi đưa vào CI có thể thêm một bài test đồng thời với bộ dữ liệu được reset **có kiểm soát** trước mỗi lần chạy. Không dùng `down --volumes` trên stack thật để tạo điều kiện test; dùng project/volume riêng, transaction rollback cho fixtures phù hợp hoặc một cơ chế seed idempotent.
+You do not need load-testing tools for this lesson, though CI pipelines can add a concurrency test against a **controlled** dataset reset before each run. Never use `down --volumes` on a real stack to reset test conditions; use isolated project/volumes, transactional rollback fixtures where suitable, or idempotent seeding.
 
-## 8. Kiểm chứng dữ liệu bền vững sau restart, recreate và down/up
+## 8. Verifying Persistence Across Restart, Recreate, and Down/Up
 
-Container là lớp vận hành; orders và stock nằm trong `db_data`. Sau khi đã tạo đơn hàng và xác minh dữ liệu:
+Containers are ephemeral compute; orders and stock live in `db_data`. After placing an order and verifying data:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml down
@@ -661,7 +661,7 @@ docker compose -p order-flow-lab -f compose.yaml up -d
 docker compose -p order-flow-lab -f compose.yaml ps -a
 ```
 
-Sau đó truy vấn lại:
+Then query again:
 
 ```bash
 curl -i http://127.0.0.1:18080/api/catalog/BOOK-01
@@ -672,32 +672,32 @@ docker compose -p order-flow-lab -f compose.yaml exec -T db \
   -c 'SELECT sku, stock FROM products;'
 ```
 
-Nếu đây là volume mới và ID đầu tiên đúng `1`, stock phải vẫn là `3` và order còn đó. Named volume **không bị xóa bởi `down` thông thường**. Lần `up` tiếp theo, init script SQL cũng **không chạy lại** để trả stock về `5`; đó là hành vi đúng của PostgreSQL với data directory đã có cluster.
+With a fresh volume and first order ID `1`, stock remains `3` and the order persists. Named volumes **are not deleted by standard `down`**. On the next `up`, the SQL init script **does not re-run** to reset stock back to `5`; that is expected PostgreSQL behavior when a cluster already exists in the data directory.
 
-**Không dùng `docker compose down --volumes`, `docker volume rm` hoặc `docker volume prune` chỉ để sửa lỗi test.** Những lệnh này có thể xóa dữ liệu PostgreSQL. Nếu muốn chạy lại từ dữ liệu sạch, hãy tạo một **project/volume lab mới** hoặc chủ động reset database thử nghiệm sau khi chắc chắn không cần dữ liệu cũ.
+**Never run `docker compose down --volumes`, `docker volume rm`, or `docker volume prune` just to work around failing tests.** Those commands can wipe PostgreSQL data. To test from clean data, start an **isolated test project/volume** or explicitly reset the test database once you confirm old data is unwanted.
 
-### Khi service bị recreate mà DNS vẫn hợp lệ nhưng upstream lỗi
+### When a Recreated Service Keeps Valid DNS Yet Upstream Fails
 
-Nếu chỉ recreate `api`, IP container mới có thể thay đổi. Nginx ở cấu hình lab dùng `proxy_pass http://api:8000;` thông thường phân giải tên upstream khi tải cấu hình; tùy phiên bản/cấu hình, nó có thể giữ IP cũ và trả `502` sau khi API được recreate. Điều này là một ví dụ điển hình của **container healthy nhưng luồng qua gateway thất bại**. Trong lab, khi API đã healthy, kiểm tra và reload Nginx:
+If only `api` is recreated, its container IP can change. In the lab, Nginx with `proxy_pass http://api:8000;` normally resolves the upstream name at config load time; depending on Nginx version/config, it can cache the old IP and return `502` after `api` is recreated. This is a textbook example of **all containers healthy while the gateway flow fails**. In the lab, once `api` is healthy, test and reload Nginx:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml exec -T gateway nginx -t
 docker compose -p order-flow-lab -f compose.yaml exec -T gateway nginx -s reload
 ```
 
-Ở production, cần thiết kế proxy hỗ trợ DNS re-resolution, service discovery hoặc cơ chế refresh upstream theo phiên bản proxy đang dùng; không xem reload thủ công là HA. Khi thử recreate, đừng dựa vào `depends_on` như cơ chế bảo đảm downstream tự reconnect liên tục.
+In production, configure proxies to re-resolve DNS dynamically, use service discovery, or refresh upstreams per your proxy version—do not rely on manual reloads for HA. During recreates, never rely on `depends_on` to keep downstream connections alive continuously.
 
-## 9. Quan sát log và định vị chính xác tầng lỗi
+## 9. Inspecting Logs and Pinpointing the Exact Failing Tier
 
-### Theo dõi một request qua gateway và API
+### Tracing One Request Through Gateway and API
 
-Gateway tạo `X-Request-ID` và API ghi:
+The gateway generates `X-Request-ID`, and the API logs:
 
 ```text
-request_id=<mã-request> method=POST path=/api/orders
+request_id=<request-id> method=POST path=/api/orders
 ```
 
-Sau khi gửi POST, xem:
+After sending a `POST`, inspect:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml logs --tail=80 gateway
@@ -705,129 +705,129 @@ docker compose -p order-flow-lab -f compose.yaml logs --tail=80 api
 docker compose -p order-flow-lab -f compose.yaml logs --tail=80 db
 ```
 
-Dòng access log Nginx mặc định có method/path/status, nhưng **không chắc in request ID** nếu chưa sửa log_format. Nếu muốn truy request ID xuyên gateway và API trong dự án thật, cần thêm log format có `$request_id` ở gateway và dùng structured logging ở API; trong lab, header `X-Request-ID` của response và log request_id của API đã là điểm tham chiếu ban đầu.
+Default Nginx access logs show method/path/status, yet **do not include request IDs** unless `log_format` is customized. In real projects, include `$request_id` in gateway logs and use structured logging in the API to correlate end-to-end; in the lab, the response `X-Request-ID` header and API `request_id` log provide an initial link.
 
-Nên quan sát tối thiểu: timestamp, service name, request ID, method, path, status, latency, mã lỗi tầng backend và kết quả transaction nếu phù hợp. **Không log mật khẩu, secret files, thông tin cá nhân hay raw request body nhạy cảm** để debug.
+Capture at minimum: timestamp, service name, request ID, method, path, status, latency, backend error code, and transaction outcome where relevant. **Never log passwords, secret files, personal data, or sensitive raw request bodies** when debugging.
 
-### Ma trận triệu chứng → tầng cần kiểm tra
+### Symptom → Tier to Inspect Matrix
 
-| Triệu chứng | Tầng nghi ngờ | Cách kiểm tra tiếp |
+| Symptom | Suspected tier | Next check |
 | --- | --- | --- |
-| `curl: Connection refused` tại `127.0.0.1:18080` | Host port/gateway | `compose ps`, `port gateway 80`, logs gateway, cổng host trùng |
-| `GET /health` trả `200` nhưng `/api/catalog` trả `502` | Gateway → API | DNS `api`, upstream IP, API port `8000`, reload Nginx sau recreate |
-| `/api/orders` trả `404` dạng HTML của Nginx | Routing | Kiểm tra `location /api/`, `proxy_pass` và prefix `/api/` |
-| `/api/orders` trả `404` dạng JSON `unknown_sku` | Quy tắc API/data | Kiểm tra SKU, sản phẩm có trong DB hay không |
-| `/api/orders` trả `400` | Payload | `Content-Type`, cú pháp JSON, kiểu/số lượng |
-| `/api/orders` trả `409` | Business rule | Stock không đủ; query lại `products` |
-| `/api/orders` trả `503` và API báo DB error | API → PostgreSQL | DNS `db`, cổng `5432`, secret/auth, schema, logs |
-| API health live `200` nhưng ready `503` | Database/schema dependency | Kiểm tra `products`, DB health, grants, volume |
-| POST `201` nhưng GET order không khớp | API/DB correctness | Query lại bằng SQL, transaction/serialization/ID |
-| Dữ liệu “mất” sau `down/up` | Volume/project/DB selection | Kiểm tra `-p`, `db_data`, mount target, Docker context và database URL |
-| Có hai order từ một hành động client | Retry/idempotency | Kiểm tra retry POST, request ID, thiết kế idempotency key |
+| `curl: Connection refused` at `127.0.0.1:18080` | Host port / gateway | `compose ps`, `port gateway 80`, gateway logs, host port conflict |
+| `GET /health` returns `200` yet `/api/catalog` returns `502` | Gateway → API | `api` DNS, upstream IP, API port `8000`, reload Nginx after recreate |
+| `/api/orders` returns Nginx HTML `404` | Routing | Check `location /api/`, `proxy_pass`, and `/api/` prefix |
+| `/api/orders` returns JSON `404` `unknown_sku` | API/data rules | Verify SKU exists in DB |
+| `/api/orders` returns `400` | Payload | `Content-Type`, JSON syntax, quantity type/range |
+| `/api/orders` returns `409` | Business rule | Insufficient stock; query `products` |
+| `/api/orders` returns `503` and API logs DB error | API → PostgreSQL | `db` DNS, port `5432`, secret/auth, schema, logs |
+| API live `200` yet ready `503` | Database/schema dependency | Check `products`, DB health, grants, volume |
+| `POST` `201` yet `GET` order mismatches | API/DB correctness | Query SQL directly, check transaction/serialization/ID |
+| Data "lost" after `down/up` | Volume/project/DB selection | Check `-p`, `db_data`, mount target, Docker context, and DB URL |
+| Two orders created from one client action | Retries / idempotency | Check `POST` retries, request IDs, idempotency-key design |
 
-Quy trình theo lớp: **host → published port → gateway routing → API listener → DB DNS/TCP → schema/credential → transaction → state readback**. Không mở cổng database ra host để chữa một lỗi `404` từ proxy; không xóa volume vì một healthcheck `unhealthy`.
+Walk layer by layer: **host → published port → gateway routing → API listener → DB DNS/TCP → schema/credentials → transaction → state readback**. Never publish the database port to the host to fix a proxy `404`; never delete a volume because a healthcheck turned `unhealthy`.
 
-## 10. Kiểm thử có thể tái tạo trong CI và môi trường tích hợp
+## 10. Reproducible Testing in CI and Integration Environments
 
-Để một luồng nghiệp vụ là **bài test**, không chỉ là một lần bấm thử thành công, cần kiểm soát dữ liệu đầu vào và tiêu chí pass/fail:
+Turning a manual check into a **reliable test**—not a one-off lucky click—requires controlling inputs and pass/fail criteria:
 
-1. Dùng **Compose project name riêng cho mỗi CI job**, tránh chia sẻ container, port và named volume ngoài ý muốn.
-2. Chọn image, dependency và file secret test có thể tái tạo; không dựa vào thư mục host hoặc database chỉ có trên laptop của người viết.
-3. Khởi động stack, đợi readiness có giới hạn, không chỉ `up -d` rồi chạy request ngay.
-4. Gửi yêu cầu qua **gateway giống client thật**; không chỉ gọi trực tiếp Flask API từ trong container.
-5. Kiểm tra HTTP status, JSON field, transaction state và các **negative path**.
-6. Kiểm tra persistence hoặc recreate nếu đó là yêu cầu của hệ thống; không gộp với mọi unit test vì tăng thời gian chạy.
-7. Thu logs theo service khi fail, che secrets; sau đó dọn đúng project/volume thử nghiệm theo chính sách.
+1. Use a **unique Compose project name per CI job** to avoid sharing containers, ports, and named volumes inadvertently.
+2. Pin reproducible images, dependencies, and test secret files; never rely on host directories or databases living only on an author's laptop.
+3. Start the stack and wait for readiness with a bounded timeout instead of firing requests immediately after `up -d`.
+4. Send requests through the **gateway like a real client**; never bypass ingress to call the Flask API directly.
+5. Assert HTTP statuses, JSON fields, transaction state, and **negative paths**.
+6. Test persistence or recreates when required by the system; keep slower lifecycle tests separate from fast unit suites.
+7. Collect per-service logs on failure with secrets redacted, then clean up only that test project/volumes per policy.
 
-### Các phép thử tối thiểu cần assert
+### Minimum Assertions to Verify
 
-| ID | Phép thử | Pass condition |
+| ID | Test | Pass condition |
 | --- | --- | --- |
-| E2E-01 | `GET /api/catalog/BOOK-01` trước khi đặt | HTTP `200` và stock `5` trên dữ liệu test mới |
-| E2E-02 | `POST /api/orders` với qty `2` | HTTP `201`, có order ID và remaining stock `3` |
-| E2E-03 | `GET /api/orders/{id}` | HTTP `200`, SKU/qty/status khớp POST |
-| E2E-04 | `GET catalog` và query DB | Cả hai đều cho stock `3` |
-| E2E-05 | POST qty `0` | HTTP `400`, stock và order count không đổi |
-| E2E-06 | POST qty `4` khi còn `3` | HTTP `409`, stock và order count không đổi |
-| E2E-07 | `down/up` cùng project và volume | Order vẫn có, stock không tự reset |
+| E2E-01 | `GET /api/catalog/BOOK-01` before ordering | HTTP `200` and stock `5` on fresh test data |
+| E2E-02 | `POST /api/orders` with qty `2` | HTTP `201`, order ID returned, `remaining_stock` `3` |
+| E2E-03 | `GET /api/orders/{id}` | HTTP `200`, SKU/qty/status match `POST` |
+| E2E-04 | `GET` catalog and SQL query | Both show stock `3` |
+| E2E-05 | `POST` qty `0` | HTTP `400`, stock and order count unchanged |
+| E2E-06 | `POST` qty `4` with `3` remaining | HTTP `409`, stock and order count unchanged |
+| E2E-07 | `down/up` same project and volume | Order persists, stock does not reset |
 
-Lệnh kiểm tra sơ bộ trong môi trường shell hỗ trợ:
+Starter checks in a supporting shell:
 
 ```bash
 docker compose -p order-flow-lab -f compose.yaml config --quiet
 docker compose -p order-flow-lab -f compose.yaml up -d --build
 docker compose -p order-flow-lab -f compose.yaml ps -a
 
-# Kiểm tra request từ cùng host với published port
+# Test request from the host matching the published port
 curl -fsS http://127.0.0.1:18080/api/catalog/BOOK-01
 curl -i -X POST http://127.0.0.1:18080/api/orders \
   -H 'Content-Type: application/json' \
   -d '{"sku":"BOOK-01","quantity":2}'
 ```
 
-Các lệnh trên là **smoke workflow**, chưa phải một test runner có assertion đầy đủ. `curl -fsS` giúp fail ở nhiều HTTP lỗi, nhưng không so sánh stock và số lượng order; `curl -i` chỉ hiển thị phản hồi. Một pipeline đáng tin cậy cần parse JSON, so sánh giá trị mong đợi, kiểm tra exit code, thu logs khi fail và timeout hữu hạn khi đợi readiness.
+These commands are a **smoke workflow**, not a full assertion runner. `curl -fsS` fails on many HTTP errors yet does not compare stock or order counts; `curl -i` only prints responses. A dependable pipeline parses JSON, asserts expected values, checks exit codes, captures logs on failure, and enforces a bounded readiness wait.
 
-**Tránh host-port collision khi chạy CI song song:** project name riêng không tự thay `127.0.0.1:18080`. Nếu nhiều CI job dùng chung Docker daemon/host, chúng vẫn tranh cùng cổng host. Có thể chọn port khác cho mỗi job hoặc chạy test client trong network Compose và không publish host port, nhưng khi đó phải bảo đảm test vẫn đi **qua gateway**, không bypass tầng ingress. Đối với phép thử E2E như lab trên host, điều phối host port là một phần bắt buộc của tính tái tạo.
+**Avoiding host-port collisions in parallel CI:** unique project names do not remap `127.0.0.1:18080`. If multiple CI jobs share a Docker daemon/host, they collide on the host port. Assign a distinct port per job or run the test client inside the Compose network without publishing host ports—making sure tests still hit the **gateway** rather than bypassing ingress. For host-based E2E tests like this lab, coordinating host ports is mandatory for reproducibility.
 
-### Dữ liệu test và tính độc lập của lần chạy
+### Test Data and Run Independence
 
-Nếu chạy cùng script POST hai lần trên cùng named volume, lần thứ hai có thể trả `201` với remaining stock `1`, không phải `3`; bài test cố định stock `5` sẽ fail dù hệ thống hoạt động đúng. Đó là lỗi **tiền điều kiện test không được cô lập**. Chọn một trong các cách phù hợp:
+Running the same `POST` script twice on the same named volume causes the second run to return `201` with `remaining_stock` `1` instead of `3`; assertions expecting initial stock `5` fail even though the system works. That is an **unisolated test precondition**. Pick an appropriate isolation method:
 
-- Mỗi job dùng project/volume riêng, database khởi tạo từ seed kiểm soát.
-- Test setup đưa dữ liệu về trạng thái xác định **trong database thử nghiệm**, không tác động dữ liệu thật.
-- Thiết kế test dùng SKU/order ID riêng, có cleanup hoặc rollback theo giao dịch khi phù hợp.
+- Each job uses its own project/volume, initialized from controlled seed data.
+- Test setup resets data to a known state **in an isolated test database**, never touching real data.
+- Tests create unique SKUs/orders with cleanup or transactional rollback where applicable.
 
-Không dùng `down --volumes` hay xóa global volumes như “mẹo reset” trên môi trường có dữ liệu không thuộc test. Với project ephemeral hoàn toàn do CI sở hữu, có thể có chính sách dọn volume test sau khi chắc chắn artifact/log đã được lưu; hành động đó phải được tách rõ khỏi quy trình vận hành stack thật.
+Never run `down --volumes` or prune global volumes as a "reset trick" in environments holding non-test data. For ephemeral CI-owned projects, policy may delete the test volume after capturing logs/artifacts; keep that strictly separate from real stack operations.
 
-## 11. Những trường hợp vượt ngoài happy path của lab
+## 11. Scenarios Beyond the Lab's Happy Path
 
-### Kết nối lại khi DB hoặc API bị restart
+### Reconnecting When DB or API Restarts
 
-`depends_on.condition: service_healthy` chỉ giúp điều phối giai đoạn khởi động theo mô hình Compose. Khi PostgreSQL bị restart sau đó, API đang chạy có thể nhận lỗi kết nối hoặc trả `503`. Ứng dụng thực cần giới hạn timeout, retry với backoff cho lỗi có thể hồi phục, và quản lý connection pool. Không retry vô điều kiện mọi thao tác ghi, nhất là `POST` không có idempotency.
+`depends_on.condition: service_healthy` only coordinates startup per the Compose model. If PostgreSQL restarts later, the running API can hit connection errors or return `503`. Real applications need timeouts, backoff retries for recoverable errors, and connection pool management. Never unconditionally retry mutating requests, especially `POST` without idempotency.
 
-### Tác vụ bất đồng bộ và eventual consistency
+### Asynchronous Tasks and Eventual Consistency
 
-Nếu nghiệp vụ có thêm service `worker` lấy event từ queue, một response `202 Accepted` chỉ nói request đã được nhận để xử lý; nó **không** chứng minh worker đã hoàn thành, email đã gửi hoặc database đã cập nhật. Bài test phải theo dõi ID công việc đến trạng thái kết thúc, dùng polling có deadline và kiểm tra hệ quả, thay vì thêm `sleep 5` rồi đoán thành công.
+When a workflow adds a `worker` service consuming events from a queue, `202 Accepted` only means the request was accepted for processing; it does **not** prove the worker finished, emails sent, or the database updated. Tests must track the job ID to a terminal state using bounded polling and verify outcomes, rather than adding `sleep 5` and guessing success.
 
-### Phân quyền và secrets
+### Privileges and Secrets
 
-Lab tối giản dùng role bootstrap để tránh cấu hình SQL quyền phức tạp. Khi triển khai thật, API nên có role riêng với quyền vừa đủ; Nginx không nên nhận DB secret; database không cần publish `5432`; network và firewall cần được review. Test E2E production phải bao gồm auth/authorization, không dùng một lab không có xác thực làm bằng chứng bảo mật. Secret file và response/log phải được bảo vệ, đặc biệt khi đưa output `docker compose config` hoặc `docker inspect` vào CI artifact.
+The minimal lab uses the bootstrap role to avoid complex SQL grants. In real deployments, the API needs a dedicated least-privilege role; Nginx should never receive DB secrets; the database should not publish `5432`; networks and firewalls must be reviewed. Production E2E tests must cover auth/authorization rather than treating an unauthenticated lab as security proof. Protect secret files, responses, and logs—especially when archiving `docker compose config` or `docker inspect` output as CI artifacts.
 
-### Healthcheck và giám sát
+### Healthchecks and Monitoring
 
-Healthcheck không nên tạo đơn hàng, trừ tồn kho hoặc gửi thông báo mỗi vài giây. Những phép thử **ghi dữ liệu** thuộc bộ synthetic transaction/E2E chạy có kiểm soát và dữ liệu riêng. Liveness nên nhẹ; readiness kiểm tra dependency thiết yếu; business test xác minh kết quả người dùng cần. Phân lớp như vậy giảm nguy cơ hệ thống giám sát tự làm sai dữ liệu nghiệp vụ.
+Healthchecks should never place orders, deduct inventory, or send notifications every few seconds. **Write-heavy** checks belong in controlled synthetic transactions/E2E suites using isolated test data. Keep liveness light, readiness focused on essential dependencies, and business tests focused on user outcomes. Separating these layers prevents monitoring from corrupting business data.
 
-## 12. Checklist trước khi gọi một stack đa tầng là “đã kiểm chứng”
+## 12. Checklist Before Calling a Multi-Tier Stack "Verified"
 
-- [ ] Mô tả rõ client gọi endpoint nào, qua service nào, đến database/queue nào.
-- [ ] Không dùng mỗi `docker compose ps` hoặc `GET /health` làm tiêu chí hoàn thành nghiệp vụ.
-- [ ] Chỉ publish gateway ra host khi phù hợp; API/DB giao tiếp qua service DNS và container port.
-- [ ] Có healthcheck/readiness đúng tầng và giới hạn thời gian chờ khi khởi động.
-- [ ] Có dữ liệu test xác định, project/volume cô lập, không dựa vào state sót lại.
-- [ ] Kiểm tra cả HTTP status **và** nội dung JSON, không chỉ response body có chữ `ok`.
-- [ ] Sau POST thành công, đọc lại order/catalog và query DB để xác nhận transaction đã commit.
-- [ ] Với request không hợp lệ/không đủ stock, xác nhận **không phát sinh side effect**.
-- [ ] Nếu có transaction đồng thời, xác minh bất biến như stock không âm.
-- [ ] Nếu có worker bất đồng bộ, theo dõi trạng thái công việc với deadline, không chỉ check container worker `running`.
-- [ ] Có request ID/log theo service để khoanh vùng lỗi mà không lộ password hoặc payload nhạy cảm.
-- [ ] Xác minh persistence khi recreate/down/up cùng named volume; không xóa dữ liệu để reset tùy tiện.
-- [ ] Kiểm tra Nginx path rewriting, stale upstream DNS và phục hồi kết nối khi một service restart.
-- [ ] CI có assertion thực, timeout, thu log và cleanup theo đúng project.
+- [ ] Clearly documented which endpoint clients call, through which services, to which DB/queue.
+- [ ] Never use `docker compose ps` or `GET /health` alone as business completion criteria.
+- [ ] Publish only the gateway to the host when needed; API/DB talk via service DNS and container ports.
+- [ ] Per-tier healthcheck/readiness probes with bounded startup wait timeouts.
+- [ ] Deterministic test data with isolated projects/volumes, not leftover state.
+- [ ] Verify both HTTP status **and** JSON payload—not merely checking for `"ok"` in the body.
+- [ ] After a successful `POST`, read back the order/catalog and query the DB to confirm commit.
+- [ ] For invalid or out-of-stock requests, confirm **zero side effects**.
+- [ ] Under concurrent transactions, verify invariants such as non-negative stock.
+- [ ] With async workers, poll job completion with a deadline instead of checking only worker `running` state.
+- [ ] Request IDs and per-service logs trace errors without leaking passwords or sensitive payloads.
+- [ ] Verify persistence across recreate and `down`/`up` with the named volume; never wipe data casually to reset.
+- [ ] Verify Nginx path rewriting, stale upstream DNS handling, and connection recovery when services restart.
+- [ ] CI enforces real assertions, timeouts, log collection, and project-scoped cleanup.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** `gateway` và `api` đều healthy, nhưng `POST /api/orders` trả `404`. Có thể kết luận database bị lỗi không? **Không.** Hãy xem status/body đến từ Nginx hay Flask, quy tắc `proxy_pass`, route `/api/orders` và SKU; PostgreSQL có thể hoàn toàn bình thường.
+**Question 1:** Both `gateway` and `api` are healthy, yet `POST /api/orders` returns `404`. Can you conclude the database failed? **No.** Check whether the status/body came from Nginx or Flask, inspect `proxy_pass`, `/api/orders` routing, and the SKU; PostgreSQL may be completely fine.
 
-**Câu 2:** `POST` trả `201` và `remaining_stock=3`. Phép thử đã đầy đủ chưa? **Chưa.** Cần GET lại order/catalog và, khi phù hợp, kiểm tra trạng thái SQL để xác minh DB lưu đúng transaction.
+**Question 2:** `POST` returned `201` with `remaining_stock=3`. Is verification complete? **Not yet.** Read back the order/catalog via `GET` and, where appropriate, query SQL to confirm the DB committed the transaction.
 
-**Câu 3:** `pg_isready` trả thành công nhưng API không đọc được bảng `products`. Điều gì đang thiếu? **Kiểm tra schema, quyền, database name và secret thực dùng**, vì healthcheck DB chỉ phản ánh mức chấp nhận kết nối.
+**Question 3:** `pg_isready` succeeds yet the API cannot read the `products` table. What is missing? **Check schema, grants, database name, and the actual secret**, because the DB healthcheck only checks connection acceptance.
 
-**Câu 4:** Thử tạo đơn số lượng `4` khi còn `3` trả `409`. Tiêu chí quan trọng tiếp theo là gì? **Không có order mới và stock vẫn `3`.** Negative test cần kiểm tra không có side effect.
+**Question 4:** Ordering quantity `4` with `3` remaining returns `409`. What is the next critical assertion? **No new order was created and stock remains `3`.** Negative tests must verify no side effects occurred.
 
-**Câu 5:** Sau `down`/`up` cùng project, stock vẫn `3` thay vì về `5`. Đây có phải lỗi không? **Không.** Named volume giữ cluster PostgreSQL; init script chỉ chạy khi bootstrap dữ liệu mới.
+**Question 5:** After `down`/`up` on the same project, stock remains `3` instead of resetting to `5`. Is that a bug? **No.** The named volume preserved the PostgreSQL cluster; init scripts only run on fresh bootstrap.
 
-**Câu 6:** Hai CI job có `-p` khác nhau nhưng cùng publish `127.0.0.1:18080` trên một daemon. Có thể chạy đồng thời không? **Thông thường không**, vì tranh host IP/protocol/port. Cần thiết kế host port riêng hoặc test client trong Docker network nhưng vẫn đi qua gateway.
+**Question 6:** Two CI jobs use different `-p` names yet both publish `127.0.0.1:18080` on one daemon. Can they run concurrently? **Usually no**, because they contend for the same host IP/protocol/port. Assign unique host ports or run test clients inside the Docker network through the gateway.
 
-**Câu 7:** Một request POST timeout sau khi client gửi đi. Có an toàn để retry ngay mà không kiểm tra? **Không mặc định.** Server có thể đã commit đơn hàng. Cần idempotency key, trạng thái giao dịch hoặc cách đối soát phù hợp trước khi retry thao tác ghi.
+**Question 7:** A `POST` request times out after being sent by the client. Is it safe to retry immediately without checking? **Not by default.** The server may already have committed the order. Use idempotency keys, transaction status checks, or reconciliation before retrying writes.
 
-**Kết luận:** Một stack Docker Compose nhiều tầng chỉ được kiểm chứng đúng khi **yêu cầu thật đi qua toàn bộ đường phục vụ** và hệ quả nghiệp vụ cũng đúng: gateway route chính xác, API xử lý đúng hợp đồng, PostgreSQL commit trạng thái hợp lệ và client đọc lại kết quả nhất quán. `ps`, healthcheck và readiness là các bước cần nhưng chưa đủ. Thiết kế phép thử từ bất biến nghiệp vụ, bao gồm happy path, negative path, persistence và khi service gặp sự cố, sẽ giúp stack phát triển hoặc kiểm thử tích hợp có thể tái tạo và đáng tin cậy hơn.
+**Conclusion:** A multi-tier Docker Compose stack is only properly verified when **real requests traverse the entire serving path** and business effects hold: the gateway routes accurately, the API honors its contract, PostgreSQL commits valid state, and clients read back consistent results. `ps`, healthchecks, and readiness are necessary steps, not sufficient on their own. Designing tests around business invariants—covering happy paths, negative paths, persistence, and service restarts—makes dev and integration-testing stacks reproducible and trustworthy.

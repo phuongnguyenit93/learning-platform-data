@@ -1,17 +1,17 @@
-# Lọc chính xác, lọc khoảng và kết hợp điều kiện
+# Exact-Match Filtering, Range Filtering, and Combining Conditions
 
-## 1. Từ truy vấn tập hợp đến hợp đồng lọc dữ liệu
+## 1. From collection queries to a data-filtering contract
 
-Trong REST API, **collection resource** biểu diễn một tập tài nguyên cùng loại, chẳng hạn **/api/v1/orders** hoặc **/api/v1/products**. Client thường không cần tải toàn bộ collection, mà muốn nhận phần tử đáp ứng các điều kiện nghiệp vụ:
+In a REST API, a **collection resource** represents a set of resources of the same type, such as **/api/v1/orders** or **/api/v1/products**. Clients usually do not need to download the entire collection, and instead want to receive elements that satisfy business conditions:
 
-- Đơn hàng có trạng thái **PAID**.
-- Đơn được tạo **từ đầu tháng đến trước đầu tháng tiếp theo**.
-- Đơn có tổng tiền **từ 100.000 đến 500.000 VND**.
-- Các điều kiện trên phải **đồng thời đúng** và kết quả trả về được phân trang.
+- Orders with status **PAID**.
+- Orders created **from the start of the month up to before the start of the next month**.
+- Orders with a total amount **from 100,000 to 500,000 VND**.
+- All of the above conditions must **hold simultaneously**, and the returned results are paginated.
 
-Bài học **“Lọc chính xác, lọc khoảng và kết hợp điều kiện”** thuộc chương **Truy vấn tập hợp** của module **INTEGRATION_API_REST**. Mục tiêu là xây dựng hợp đồng REST API dựa trên resource, URI, phương thức và mã HTTP; sau đó hiện thực bằng Java/Spring, mô tả bằng OpenAPI và kiểm thử được tính đúng đắn, quyền truy cập, hiệu năng.
+The lesson **“Exact-Match Filtering, Range Filtering, and Combining Conditions”** belongs to the **Collection Queries** chapter of the **INTEGRATION_API_REST** module. Its goal is to build a REST API contract based on resources, URIs, HTTP methods, and status codes; then implement it in Java/Spring, describe it in OpenAPI, and test correctness, access control, and performance.
 
-Một yêu cầu minh họa:
+An illustrative request:
 
 ~~~http
 GET /api/v1/orders?status=PAID&createdFrom=2026-11-01T00%3A00%3A00Z&createdBefore=2026-12-01T00%3A00%3A00Z&minTotal=100000&maxTotal=500000&page=0&size=20 HTTP/1.1
@@ -20,81 +20,81 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-Ý nghĩa hợp đồng: trả về **tối đa 20 đơn được phép đọc** của người gọi, có trạng thái PAID, thời điểm tạo **lớn hơn hoặc bằng** 01/11/2026 00:00 UTC và **nhỏ hơn** 01/12/2026 00:00 UTC, tổng tiền nằm trong khoảng đóng từ 100.000 đến 500.000 VND. Các số tiền và trạng thái dùng trong bài là **giả định minh họa**.
+Contract meaning: return **at most 20 readable orders** belonging to the caller, with status PAID, a creation timestamp **greater than or equal to** 2026-11-01 00:00 UTC and **less than** 2026-12-01 00:00 UTC, and a total amount within the closed range from 100,000 to 500,000 VND. The monetary amounts and statuses used in this lesson are **illustrative assumptions**.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Thiết kế tham số cho **lọc chính xác** và giải thích so khớp kiểu dữ liệu.
-2. Chọn quy ước **cận bao gồm/không bao gồm** cho khoảng ngày giờ, số tiền và số lượng.
-3. Định nghĩa minh bạch cách kết hợp **AND**, **OR**, giá trị lặp, tham số vắng mặt và tham số sai.
-4. Tổ chức phân trang/sắp xếp ổn định khi dữ liệu thay đổi.
-5. Áp dụng bộ lọc phân quyền trong truy vấn, ngăn truy cập chéo tenant và SQL injection.
-6. Hiện thực truy vấn động có kiểm soát với **Spring MVC + Spring Data JPA Specifications**.
-7. Mô tả contract bằng **OpenAPI** và viết test kiểm tra cả đúng dữ liệu lẫn hiệu năng.
+1. Design parameters for **exact-match filtering** and explain data-type matching.
+2. Choose **inclusive/exclusive bound** conventions for date-time, monetary amount, and quantity ranges.
+3. Explicitly define how **AND**, **OR**, repeated values, absent parameters, and invalid parameters are combined and handled.
+4. Organize stable pagination and sorting when underlying data changes.
+5. Apply authorization filters inside queries, preventing cross-tenant access and SQL injection.
+6. Implement controlled dynamic queries with **Spring MVC + Spring Data JPA Specifications**.
+7. Describe the contract using **OpenAPI** and write tests verifying both data correctness and performance.
 
-## 2. Bắt đầu từ collection URI và query parameter
+## 2. Starting from the collection URI and query parameters
 
-Cách thiết kế phổ biến là dùng **GET** tới cùng collection, với query parameter biểu diễn điều kiện:
+A common design approach is to use **GET** against the same collection, with query parameters expressing the conditions:
 
-| URI | Ý nghĩa |
+| URI | Meaning |
 | --- | --- |
-| **GET /api/v1/orders** | Liệt kê các đơn hàng người gọi có quyền xem, theo phân trang mặc định |
-| **GET /api/v1/orders?status=PAID** | Lọc đơn có trạng thái chính xác là PAID |
-| **GET /api/v1/orders?customerId=c-42** | Lọc theo khách hàng c-42 trong phạm vi người gọi được phép truy cập |
-| **GET /api/v1/orders?minTotal=100000** | Tổng tiền từ 100.000 VND trở lên |
-| **GET /api/v1/orders?createdFrom=...&createdBefore=...** | Lọc theo khoảng thời điểm tạo |
-| **GET /api/v1/orders?status=PAID&minTotal=100000** | Chỉ trả đơn thỏa **cả hai** điều kiện |
-| **GET /api/v1/orders?page=0&size=20** | Trang đầu tiên, nhiều nhất 20 phần tử |
+| **GET /api/v1/orders** | List orders the caller has permission to view, using default pagination |
+| **GET /api/v1/orders?status=PAID** | Filter orders whose status is exactly PAID |
+| **GET /api/v1/orders?customerId=c-42** | Filter by customer c-42 within the scope the caller is permitted to access |
+| **GET /api/v1/orders?minTotal=100000** | Total amount of 100,000 VND or more |
+| **GET /api/v1/orders?createdFrom=...&createdBefore=...** | Filter by creation timestamp range |
+| **GET /api/v1/orders?status=PAID&minTotal=100000** | Return only orders satisfying **both** conditions |
+| **GET /api/v1/orders?page=0&size=20** | First page, at most 20 items |
 
-Đây đều là thao tác **đọc** collection, phù hợp HTTP **GET**, không cần tạo endpoint riêng như **/orders/findPaidOrders** hoặc dùng POST chỉ vì có nhiều tham số.
+All of these are collection **read** operations, suited for HTTP **GET**, without needing separate endpoints like **/orders/findPaidOrders** or using POST merely because there are many parameters.
 
-### Vì sao dùng query parameter?
+### Why use query parameters?
 
-- Điều kiện lọc có thể là **tùy chọn**, kết hợp được và dễ bookmark/chia sẻ khi dữ liệu không nhạy cảm.
-- Cùng một collection có hợp đồng đọc nhất quán, có thể tận dụng cache, conditional GET và giám sát.
-- Client không cần biết cấu trúc bảng SQL hoặc cách tìm kiếm nội bộ.
+- Filter conditions can be **optional**, composable, and easy to bookmark/share when the data is non-sensitive.
+- The same collection has a consistent read contract, able to leverage caching, conditional GET, and monitoring.
+- Clients do not need to know the SQL table structure or internal search implementation.
 
-**Query parameter không tự có ngữ nghĩa chuẩn cho lọc.** Ý nghĩa của **status**, **createdFrom**, **minTotal**, dấu phân cách, cận và cách kết hợp là **hợp đồng do API công bố**. Không nên giả định mọi framework hoặc server diễn giải giống nhau.
+**Query parameters do not inherently carry standard filtering semantics.** The meanings of **status**, **createdFrom**, **minTotal**, delimiters, bounds, and combination rules are **a contract published by the API**. Do not assume every framework or server interprets them the same way.
 
-Giá trị query cần được **percent-encode** đúng cách. Với múi giờ có dấu cộng như **+07:00**, dấu **+** nên được mã hóa thành **%2B** nếu xuất hiện trong query; nhiều parser query dùng quy ước form encoding và sẽ coi dấu cộng chưa mã hóa là dấu cách.
+Query values must be properly **percent-encoded**. For time zones with a plus sign such as **+07:00**, the **+** sign should be encoded as **%2B** when appearing in a query; many query parsers follow form-encoding conventions and treat an unencoded plus sign as a space.
 
-## 3. Lọc chính xác: so khớp bằng nhau là gì?
+## 3. Exact-match filtering: what is equality matching?
 
-**Exact-match filtering** kiểm tra một thuộc tính bằng giá trị đã cho sau khi parse và chuẩn hóa theo quy tắc của API.
+**Exact-match filtering** checks whether an attribute equals a given value after parsing and normalizing according to the API's rules.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/v1/orders?status=PAID&customerId=c-42 HTTP/1.1
 ~~~
 
-Với hợp đồng đang dùng, hai điều kiện này có nghĩa:
+Under the contract being used, these two conditions mean:
 
 ~~~sql
 WHERE status = 'PAID'
   AND customer_id = 'c-42'
 ~~~
 
-Trong truy vấn thực tế, **status** và **customerId** phải được truyền dưới dạng **tham số bind**, không nối chuỗi từ request vào SQL.
+In an actual query, **status** and **customerId** must be passed as **bind parameters**, never by concatenating request strings into SQL.
 
-### Quy tắc từng kiểu dữ liệu
+### Rules per data type
 
-| Loại thuộc tính | Ví dụ | Cần quyết định |
+| Attribute type | Example | Decisions needed |
 | --- | --- | --- |
-| Enum | **status=PAID** | Danh sách trạng thái hợp lệ, chữ hoa/thường, hành vi khi giá trị không tồn tại |
-| ID | **customerId=c-42** | Kiểu UUID/chuỗi, có phân quyền đọc khách hàng này không |
-| Boolean | **isArchived=false** | Chỉ chấp nhận true/false hay có dạng 1/0? Không nhập nhằng khi tham số vắng mặt |
-| Chuỗi nghiệp vụ | **country=VN** | Có phân biệt hoa thường? Dùng mã chuẩn hay tên hiển thị? |
-| Mã định danh ngoài | **externalRef=INV-2026-001** | Phân biệt hoa thường, dấu cách đầu/cuối và Unicode như thế nào? |
-| Null hoặc chưa gán | **assigneeState=UNASSIGNED** | Thiết kế trạng thái lọc riêng thay vì nhầm giá trị thiếu với chuỗi rỗng |
+| Enum | **status=PAID** | List of valid statuses, case sensitivity, behavior when value does not exist |
+| ID | **customerId=c-42** | UUID/string format, whether caller is authorized to read this customer |
+| Boolean | **isArchived=false** | Accept only true/false or also 1/0? Avoid ambiguity when parameter is absent |
+| Business string | **country=VN** | Case-sensitive? Use standard code or display name? |
+| External identifier | **externalRef=INV-2026-001** | Case sensitivity, leading/trailing whitespace, and Unicode handling |
+| Null or unassigned | **assigneeState=UNASSIGNED** | Design a dedicated filter state instead of confusing a missing value with an empty string |
 
-**Lọc chính xác** không phải tìm chuỗi con. **name=an** không mặc nhiên khớp **An Bình**, **Lan** hay các giá trị có ký tự tương tự. Nếu API hỗ trợ tìm kiếm tự do, nên thiết kế tham số riêng như **q=...**, nói rõ tokenization, không dấu/có dấu và ranking.
+**Exact-match filtering** is not substring search. **name=an** does not implicitly match **An Bình**, **Lan**, or values with similar characters. If the API supports free-text search, design a separate parameter such as **q=...**, clearly specifying tokenization, diacritic handling, and ranking.
 
-Đối với enum, có thể chuẩn hóa đầu vào thành chữ hoa trước khi so; nhưng nên chọn **một quy ước rõ ràng**. Nếu hệ thống chỉ chấp nhận **PAID**, yêu cầu **status=paid** có thể trả **400 Bad Request**. Nếu chấp nhận cả hai, tài liệu cần nói rõ cách chuẩn hóa.
+For enums, input can be normalized to uppercase before matching, but **one clear convention** should be chosen. If the system only accepts **PAID**, a request with **status=paid** can return **400 Bad Request**. If both are accepted, the documentation must state the normalization rule clearly.
 
-### Vắng mặt, rỗng, null và giá trị không hợp lệ
+### Absent, empty, null, and invalid values
 
-Những request sau **không nhất thiết cùng nghĩa**:
+The following requests **do not necessarily have the same meaning**:
 
 ~~~text
 GET /api/v1/orders
@@ -103,117 +103,117 @@ GET /api/v1/orders?status=null
 GET /api/v1/orders?status=UNKNOWN
 ~~~
 
-Hợp đồng khuyến nghị:
+Recommended contract:
 
-- **Không có status**: **không áp điều kiện status**.
-- **status=**: trả **400** nếu status không cho phép rỗng.
-- **status=null**: trả **400** nếu **null** không phải enum hợp lệ; đừng tự hiểu là SQL NULL.
-- **status=UNKNOWN**: trả **400** kèm thông tin giá trị enum được chấp nhận, nếu không được định nghĩa.
-- Với field thực sự có thể NULL, cung cấp tham số/enum rõ ràng như **assigneeState=UNASSIGNED**, tránh nhiều cách diễn giải.
+- **No status present**: **do not apply a status condition**.
+- **status=**: return **400** if status does not allow empty values.
+- **status=null**: return **400** if **null** is not a valid enum value; do not implicitly treat it as SQL NULL.
+- **status=UNKNOWN**: return **400** along with information on accepted enum values, if not defined.
+- For fields that can genuinely be NULL, provide an explicit parameter/enum value such as **assigneeState=UNASSIGNED** to avoid multiple interpretations.
 
-Việc tự động bỏ qua giá trị lọc sai có thể trả **nhiều dữ liệu hơn client dự định**, gây lỗi nghiệp vụ và có thể ảnh hưởng bảo mật. Đầu vào sai nên bị từ chối theo hợp đồng.
+Silently ignoring invalid filter values can return **more data than the client intended**, causing business logic bugs and potentially impacting security. Invalid inputs should be rejected according to the contract.
 
-## 4. Lọc khoảng: cận dưới, cận trên và dấu bằng
+## 4. Range filtering: lower bounds, upper bounds, and equality
 
-**Range filtering** chọn phần tử có một thuộc tính nằm trong khoảng số hoặc khoảng thời gian.
+**Range filtering** selects items whose attribute lies within a numeric or time interval.
 
-Đối với tổng tiền:
+For total amount:
 
 ~~~http
 GET /api/v1/orders?minTotal=100000&maxTotal=500000 HTTP/1.1
 ~~~
 
-Ta chọn một hợp đồng cụ thể:
+We choose a concrete contract:
 
-- **minTotal** là cận dưới **bao gồm**, tương đương **total >= minTotal**.
-- **maxTotal** là cận trên **bao gồm**, tương đương **total <= maxTotal**.
-- Nếu chỉ gửi một cận, chỉ áp dụng cận đó.
-- Nếu **minTotal > maxTotal**, trả **400 Bad Request**.
-- Vì ví dụ dùng đơn vị **VND**, hai cận phải được so trên **cùng đơn vị tiền tệ**.
+- **minTotal** is an **inclusive** lower bound, equivalent to **total >= minTotal**.
+- **maxTotal** is an **inclusive** upper bound, equivalent to **total <= maxTotal**.
+- If only one bound is sent, only that bound is applied.
+- If **minTotal > maxTotal**, return **400 Bad Request**.
+- Because the example uses **VND**, both bounds must be compared in the **same currency unit**.
 
-| Giá trị total | minTotal=100000, maxTotal=500000 | Kết quả |
+| total value | minTotal=100000, maxTotal=500000 | Result |
 | ---: | --- | --- |
-| 99.999 | Dưới cận dưới | Loại |
-| 100.000 | Bằng cận dưới | Nhận |
-| 350.000 | Nằm trong khoảng | Nhận |
-| 500.000 | Bằng cận trên | Nhận |
-| 500.001 | Trên cận trên | Loại |
+| 99,999 | Below lower bound | Excluded |
+| 100,000 | Equal to lower bound | Included |
+| 350,000 | Inside range | Included |
+| 500,000 | Equal to upper bound | Included |
+| 500,001 | Above upper bound | Excluded |
 
-Không có quy tắc bắt buộc rằng **min/max** phải bao gồm. Nếu API chọn **lt/lte/gt/gte**, cần tài liệu hóa chính xác, ví dụ **price[gte]=100000&price[lt]=500000**; không đổi ngữ nghĩa cận giữa các endpoint.
+There is no mandatory rule that **min/max** must be inclusive. If an API chooses **lt/lte/gt/gte**, it must document them precisely, e.g., **price[gte]=100000&price[lt]=500000**, and not change bound semantics across endpoints.
 
-### Số tiền và độ chính xác
+### Monetary amounts and precision
 
-Nếu tiền có phần lẻ, dùng kiểu **BigDecimal** hoặc số nguyên theo đơn vị nhỏ nhất; tránh so sánh tiền bằng **float/double** do sai số nhị phân. Với tập dữ liệu chứa nhiều tiền tệ, không được so một cận số với mọi currency rồi coi kết quả có cùng ý nghĩa: yêu cầu **currency=VND**, nhóm theo currency hoặc chuyển đổi theo chính sách tỷ giá đã phê duyệt.
+If money has fractional parts, use **BigDecimal** or integers in minor units; avoid comparing money with **float/double** due to binary floating-point rounding errors. For datasets containing multiple currencies, never compare a single numeric bound across all currencies and treat results as equivalent: require **currency=VND**, group by currency, or convert according to an approved exchange-rate policy.
 
-## 5. Lọc thời gian: khoảng nửa mở [from, before)
+## 5. Time filtering: half-open intervals [from, before)
 
-Dùng **khoảng nửa mở** là một quy ước hữu ích cho timestamp:
+Using a **half-open interval** is a practical convention for timestamps:
 
 ~~~text
 createdAt >= createdFrom
 AND createdAt < createdBefore
 ~~~
 
-Ví dụ lấy đơn trong tháng 11/2026 theo UTC:
+Example fetching orders in November 2026 in UTC:
 
 ~~~http
 GET /api/v1/orders?createdFrom=2026-11-01T00%3A00%3A00Z&createdBefore=2026-12-01T00%3A00%3A00Z HTTP/1.1
 ~~~
 
-Đây là khoảng **[2026-11-01T00:00:00Z, 2026-12-01T00:00:00Z)**.
+This is the interval **[2026-11-01T00:00:00Z, 2026-12-01T00:00:00Z)**.
 
-| createdAt | Có được trả? | Lý do |
+| createdAt | Returned? | Reason |
 | --- | --- | --- |
-| 2026-10-31T23:59:59Z | Không | Trước cận dưới |
-| 2026-11-01T00:00:00Z | Có | Bằng cận dưới |
-| 2026-11-30T23:59:59.999Z | Có | Trước cận trên |
-| 2026-12-01T00:00:00Z | Không | Bằng cận trên loại trừ |
+| 2026-10-31T23:59:59Z | No | Before lower bound |
+| 2026-11-01T00:00:00Z | Yes | Equal to lower bound |
+| 2026-11-30T23:59:59.999Z | Yes | Before upper bound |
+| 2026-12-01T00:00:00Z | No | Equal to exclusive upper bound |
 
-Khoảng nửa mở giúp ghép liên tiếp hai kỳ mà **không trùng bản ghi tại ranh giới**, đồng thời tránh cần đoán precision của database (milli/micro/nano giây). Ví dụ khoảng tháng 11 kết thúc đúng lúc tháng 12 bắt đầu.
+A half-open interval allows chaining two consecutive periods without **overlapping records at the boundary**, while avoiding having to guess database precision (milliseconds/microseconds/nanoseconds). For example, November ends at the exact instant December begins.
 
-### Chú ý vùng giờ và kiểu ngày
+### Time-zone and date-type notes
 
-- Một **Instant** biểu diễn thời điểm tuyệt đối; ISO 8601/RFC 3339 với **Z** hoặc offset cho biết rõ thời điểm.
-- Một **LocalDate** như **2026-11-18** chỉ là ngày lịch, **không tự chỉ định** thời điểm 00:00 UTC. Nếu API nhận **fromDate/toDate**, phải công bố vùng giờ nghiệp vụ và quy tắc đổi sang instant.
-- “Hôm nay” theo người dùng tại Việt Nam không giống ngày UTC ở tất cả thời điểm.
-- Khi nghiệp vụ tính ngày theo múi giờ có daylight saving time (DST), một ngày không phải lúc nào cũng dài đúng 24 giờ. Chuyển **đầu ngày địa phương** và **đầu ngày kế tiếp** sang instant sẽ đáng tin cậy hơn lấy thời điểm đầu + 24 giờ.
-- Với ISO timestamp có offset khác UTC, parser nên quy về cùng instant để so sánh; không so theo chuỗi ký tự.
+- An **Instant** represents an absolute point in time; ISO 8601/RFC 3339 with **Z** or an offset specifies the instant unambiguously.
+- A **LocalDate** like **2026-11-18** is only a calendar date and **does not implicitly specify** 00:00 UTC. If an API accepts **fromDate/toDate**, it must publish the business time zone and conversion rules to instants.
+- “Today” for a user in Vietnam is not the same UTC date at all hours of the day.
+- When business logic computes days in a time zone with daylight saving time (DST), a day is not always exactly 24 hours long. Converting **start of local day** and **start of next local day** to instants is more reliable than adding 24 hours to the start instant.
+- For ISO timestamps with non-UTC offsets, the parser should normalize them to instants for comparison; do not compare them as character strings.
 
-### Cách đặt tên tham số
+### Parameter naming
 
-Không nhất thiết phải dùng **createdFrom/createdBefore**, nhưng tên phải cho người gọi biết liệu cận trên có bao gồm hay không.
+You do not have to use **createdFrom/createdBefore**, but parameter names should tell callers whether the upper bound is inclusive or exclusive.
 
-| Cách đặt tên | Ý nghĩa đề xuất |
+| Naming style | Suggested meaning |
 | --- | --- |
-| **createdFrom** | Bao gồm: createdAt >= thời điểm |
-| **createdBefore** | Không bao gồm: createdAt < thời điểm |
-| **createdUntil** | Dễ mơ hồ; cần nói rõ bao gồm hay không |
-| **createdAt[gte]** | Cận dưới bao gồm |
-| **createdAt[lt]** | Cận trên loại trừ |
+| **createdFrom** | Inclusive: createdAt >= timestamp |
+| **createdBefore** | Exclusive: createdAt < timestamp |
+| **createdUntil** | Potentially ambiguous; must state whether inclusive or not |
+| **createdAt[gte]** | Inclusive lower bound |
+| **createdAt[lt]** | Exclusive upper bound |
 
-Trường hợp **createdFrom = createdBefore** nên trả một tập rỗng hoặc **400** theo hợp đồng. Trong bài này chọn **400** vì đây là khoảng rỗng không có ý nghĩa cho use case liệt kê tháng; ghi rõ trong OpenAPI để client không bất ngờ.
+The case **createdFrom = createdBefore** should return an empty set or **400** depending on the contract. In this lesson we choose **400** because it is a meaningless empty interval for the monthly listing use case; document this clearly in OpenAPI so clients are not surprised.
 
-## 6. Kết hợp điều kiện AND: quy tắc mặc định của bài học
+## 6. Combining conditions with AND: this lesson's default rule
 
-Khi client gửi nhiều tham số **khác trường**, quy ước của API này là **AND**: mỗi phần tử phải thỏa **mọi** điều kiện được cung cấp.
+When a client sends multiple parameters **for different fields**, this API's convention is **AND**: each item must satisfy **every** provided condition.
 
 ~~~http
 GET /api/v1/orders?status=PAID&customerId=c-42&minTotal=100000&createdFrom=2026-11-01T00%3A00%3A00Z HTTP/1.1
 ~~~
 
-Sơ đồ xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
-    A[Collection orders của tenant hiện tại] --> B[Lọc status = PAID]
-    B --> C[Lọc customerId = c-42]
-    C --> D[Lọc total >= 100000]
-    D --> E[Lọc createdAt >= createdFrom]
-    E --> F[Sắp xếp ổn định]
-    F --> G[Phân trang và trả response]
+    A[Orders collection of current tenant] --> B[Filter status = PAID]
+    B --> C[Filter customerId = c-42]
+    C --> D[Filter total >= 100000]
+    D --> E[Filter createdAt >= createdFrom]
+    E --> F[Stable sorting]
+    F --> G[Pagination and return response]
 ~~~
 
-Biểu thức logic tương ứng:
+Corresponding logical expression:
 
 ~~~text
 tenantId = authorizedTenant
@@ -223,38 +223,38 @@ AND total >= 100000
 AND createdAt >= 2026-11-01T00:00:00Z
 ~~~
 
-**Điều kiện tenant/ownership là ràng buộc bảo mật bắt buộc của server**, kể cả client không gửi filter tenant. Nó không thể bị ghi đè bởi tham số query tùy ý.
+**The tenant/ownership condition is a mandatory server-side security constraint**, even if the client does not send a tenant filter. It cannot be overridden by arbitrary query parameters.
 
-### Cùng một kết quả khi đổi thứ tự tham số?
+### Same result when changing parameter order?
 
-Nếu contract coi các điều kiện **AND độc lập**, hai URI sau có cùng điều kiện logic:
+If the contract treats conditions as **independent AND predicates**, the following two URIs represent the same logical condition:
 
 ~~~text
 /orders?status=PAID&minTotal=100000
 /orders?minTotal=100000&status=PAID
 ~~~
 
-Thứ tự query parameter không nên quyết định thứ tự đánh giá về mặt kết quả. Tuy nhiên URI là chuỗi khác nhau nên cache, chữ ký URL và log có thể nhìn nhận khác nếu không chuẩn hóa; client nên dùng URI builder và không tự nối chuỗi.
+Query parameter order should not affect evaluation results. However, the URIs are different strings, so caches, URL signatures, and logs may treat them differently if not canonicalized; clients should use a URI builder rather than concatenating strings manually.
 
-## 7. OR, nhiều giá trị của một thuộc tính và nhóm điều kiện
+## 7. OR, multiple values for one attribute, and condition groups
 
-AND dễ hiểu khi lọc nhiều trường, nhưng đôi khi người dùng cần **status là PAID hoặc SHIPPED**.
+AND is straightforward when filtering across different fields, but sometimes users need **status is PAID or SHIPPED**.
 
-Một cách thiết kế là lặp lại **cùng tham số**:
+One design approach is repeating the **same parameter**:
 
 ~~~http
 GET /api/v1/orders?status=PAID&status=SHIPPED HTTP/1.1
 ~~~
 
-API **phải tự định nghĩa** rằng:
+The API **must explicitly define** that:
 
-- **status** lặp lại nhiều lần được diễn giải thành **IN (PAID, SHIPPED)**, tức **OR trong cùng field**.
-- Những nhóm field khác vẫn kết hợp **AND**.
-- Giá trị trùng như **status=PAID&status=PAID** được khử trùng nếu hợp đồng cho phép.
-- Không trộn lẫn mơ hồ giữa **status=PAID,SHIPPED** và tham số lặp nếu chưa công bố hỗ trợ cả hai.
-- Giới hạn số phần tử, ví dụ tối đa 10 trạng thái nếu nghiệp vụ cho phép.
+- Repeated **status** values are interpreted as **IN (PAID, SHIPPED)**, i.e., **OR within the same field**.
+- Different field groups are still combined with **AND**.
+- Duplicate values such as **status=PAID&status=PAID** are deduplicated if the contract allows it.
+- Do not ambiguously mix **status=PAID,SHIPPED** and repeated parameters unless support for both is explicitly published.
+- Cap the number of elements, e.g., at most 10 statuses if business rules allow.
 
-Biểu thức:
+Expression:
 
 ~~~text
 (status = PAID OR status = SHIPPED)
@@ -263,58 +263,58 @@ AND createdAt >= createdFrom
 AND createdAt < createdBefore
 ~~~
 
-**Đừng suy diễn** rằng hai giá trị ở hai field khác nhau cũng là OR. Ví dụ **status=PAID&customerId=c-42** thường là AND theo hợp đồng này.
+**Do not infer** that two values across two different fields are also OR. For example, **status=PAID&customerId=c-42** is normally AND under this contract.
 
-### OR phức tạp hơn
+### More complex OR logic
 
-Nếu cần:
+If you need:
 
 ~~~text
 (status = PAID AND total >= 100000)
 OR (status = PENDING AND customerId = c-42)
 ~~~
 
-Query parameter phẳng khó biểu diễn nhóm dấu ngoặc và ưu tiên toán tử rõ ràng. Có thể:
+Flat query parameters struggle to express parenthesized groups and operator precedence clearly. Options include:
 
-1. Tạo một số bộ lọc nghiệp vụ định sẵn như **view=MY_ACTIONABLE_ORDERS**.
-2. Định nghĩa một cú pháp filter có grammar, allowlist và tài liệu hóa chặt chẽ.
-3. Với truy vấn rất phức tạp, tạo resource tìm kiếm/tác vụ truy vấn bằng **POST /order-searches** hoặc endpoint tương tự, rồi trả kết quả qua URI thích hợp.
+1. Creating predefined business views/filters such as **view=MY_ACTIONABLE_ORDERS**.
+2. Defining a filter syntax with a strict grammar, allowlist, and documentation.
+3. For very complex queries, creating a search resource or query task using **POST /order-searches** or a similar endpoint, and returning results via an appropriate URI.
 
-POST cho truy vấn không phải lựa chọn mặc định của GET collection; chỉ nên dùng khi bài toán cần request body phong phú, giới hạn URI, bảo mật tham số hoặc cần lưu tác vụ tìm kiếm. Nếu dùng POST, cần mô tả rõ cache, idempotency và phân trang.
+POST for queries is not the default choice for GET collections; use it only when the problem requires a rich request body, hits URI limits, needs parameter confidentiality, or needs to persist a search job. If using POST, clearly document caching, idempotency, and pagination.
 
-## 8. Xử lý trường hợp rỗng, lặp và tham số không biết
+## 8. Handling empty, repeated, and unknown parameters
 
-Một hợp đồng lọc tốt quy định rõ hành vi trước dữ liệu không bình thường:
+A solid filtering contract defines clear behavior for abnormal inputs:
 
-| Request | Hành vi đề xuất trong bài |
+| Request | Recommended behavior in this lesson |
 | --- | --- |
-| **GET /orders** | Không lọc theo tham số tùy chọn; vẫn giới hạn quyền và phân trang |
-| **?status=PAID** | Lọc chính xác theo PAID |
-| **?status=** | **400 Bad Request** vì giá trị enum rỗng |
-| **?status=PAID&status=SHIPPED** | OR theo status, nếu endpoint hỗ trợ multi-value |
-| **?status=PAID&status=UNKNOWN** | **400**, không bỏ qua UNKNOWN rồi trả PAID |
-| **?minTotal=500000&maxTotal=100000** | **400** vì khoảng số không hợp lệ |
-| **?createdFrom=2026-12-01T00:00:00Z&createdBefore=2026-11-01T00:00:00Z** | **400** vì cận đảo |
-| **?minTotal=abc** | **400** do sai kiểu số |
-| **?createdFrom=not-a-date** | **400** do sai định dạng thời gian |
-| **?page=-1** hoặc **?size=100000** | **400** theo giới hạn paging |
-| **?secretField=anything** | **400** cho tham số không được hỗ trợ, nếu chọn chế độ strict |
+| **GET /orders** | No optional filters applied; still enforce authorization scope and pagination |
+| **?status=PAID** | Exact filter on PAID |
+| **?status=** | **400 Bad Request** because enum value is empty |
+| **?status=PAID&status=SHIPPED** | OR on status, if the endpoint supports multi-value |
+| **?status=PAID&status=UNKNOWN** | **400**, do not ignore UNKNOWN and return PAID |
+| **?minTotal=500000&maxTotal=100000** | **400** because numeric range is invalid |
+| **?createdFrom=2026-12-01T00:00:00Z&createdBefore=2026-11-01T00:00:00Z** | **400** because bounds are inverted |
+| **?minTotal=abc** | **400** due to invalid numeric type |
+| **?createdFrom=not-a-date** | **400** due to invalid date-time format |
+| **?page=-1** or **?size=100000** | **400** per paging bounds |
+| **?secretField=anything** | **400** for unsupported parameter, if strict mode is chosen |
 
-Trong bài này chọn **strict validation** cho tham số không biết để phát hiện lỗi gõ nhầm của client. Một số framework mặc định bỏ qua query parameter lạ; muốn strict cần triển khai kiểm tra hoặc API gateway/validation phù hợp. Dù chọn strict hay ignore, hãy ghi rõ và kiểm thử; **không tuyên bố strict nếu implementation chưa làm**.
+In this lesson we choose **strict validation** for unknown parameters to catch client typos. Some frameworks ignore unknown query parameters by default; achieving strict mode requires implementing validation checks or appropriate API gateway rules. Whether you choose strict or ignore, document and test it; **never claim strict behavior if the implementation does not enforce it**.
 
-Một quy ước khác cần quyết định là tham số singleton bị lặp: ví dụ **minTotal=100000&minTotal=200000**. Nên trả **400** để tránh parser “lấy giá trị đầu/cuối” khác nhau giữa các tầng. Trường hợp này khác **status** được công bố là multi-value.
+Another convention to decide is repeated singleton parameters: for example, **minTotal=100000&minTotal=200000**. Returning **400** avoids inconsistent "first-wins/last-wins" parser behavior across layers. This differs from **status**, which is published as multi-value.
 
-## 9. Phân trang và sắp xếp sau khi lọc
+## 9. Pagination and sorting after filtering
 
-Collection có thể có hàng triệu bản ghi. Lọc không thay thế phân trang; server cần giới hạn kích thước trả về và cung cấp thứ tự ổn định.
+A collection can contain millions of records. Filtering does not replace pagination; the server must limit response size and provide a stable ordering.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/v1/orders?status=PAID&createdFrom=2026-11-01T00%3A00%3A00Z&page=0&size=20 HTTP/1.1
 ~~~
 
-Một response contract minh họa:
+An illustrative response contract:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -340,39 +340,39 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Đây là **ví dụ định dạng response của API**, không phải mặc định JSON của mọi phiên bản Spring Data. Nếu trả **totalItems**, backend có thể phải thực hiện truy vấn đếm tốn kém. Với tập dữ liệu rất lớn, có thể chọn response chỉ có **hasNext/nextCursor** và không cam kết total count.
+This is an **example API response format**, not the default JSON output of every Spring Data version. Returning **totalItems** may require the backend to run an expensive count query. For very large datasets, you can choose a response with only **hasNext/nextCursor** without committing to a total count.
 
-### Thứ tự phải có khóa phá hòa
+### Ordering must have a tie-breaker key
 
-**ORDER BY created_at DESC** có thể không ổn định khi nhiều đơn có cùng timestamp. Dùng một khóa duy nhất làm tie-breaker:
+**ORDER BY created_at DESC** can be non-deterministic when multiple orders share the same timestamp. Use a unique key as a tie-breaker:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Bộ lọc, sort và page phải được áp trên **cùng tập dữ liệu được phép xem**. Không nên lấy trang trước rồi mới lọc/loại record không có quyền: người dùng có thể nhận trang thiếu phần tử và totalItems sai, thậm chí lộ số lượng dữ liệu tenant khác.
+Filters, sorting, and paging must be applied on the **same authorized dataset**. Never fetch a page first and then filter/remove unauthorized records: users could receive under-filled pages, an inaccurate totalItems count, or even leak record counts of another tenant.
 
-### Offset và keyset pagination
+### Offset and keyset pagination
 
-- **Offset pagination:** **page=0&size=20**, đơn giản nhưng các trang sâu có thể chậm; khi có bản ghi mới được thêm/xóa giữa hai lần đọc, có thể thấy lặp hoặc bỏ sót phần tử.
-- **Cursor/keyset pagination:** client gửi cursor chứa mốc **createdAt** và **id** của item cuối trang trước; phù hợp dữ liệu lớn và duyệt tiếp có thứ tự. Ví dụ khi sort giảm dần, điều kiện trang kế là **createdAt < lastCreatedAt OR (createdAt = lastCreatedAt AND id < lastId)**.
-- Cursor cần được validate, giới hạn thời gian sống theo hợp đồng và **ràng buộc với bộ filter + sort + quyền**; không chấp nhận cursor được sửa tùy ý để bỏ qua tenant scope.
+- **Offset pagination:** **page=0&size=20**, simple, but deep pages can be slow; when records are inserted or deleted between reads, duplicates or skipped items can occur.
+- **Cursor/keyset pagination:** the client sends a cursor containing the **createdAt** and **id** of the last item from the previous page; suited for large datasets and sequential traversal. For example, with descending sort, the next-page condition is **createdAt < lastCreatedAt OR (createdAt = lastCreatedAt AND id < lastId)**.
+- Cursors must be validated, have a contract-defined lifetime, and be **bound to the filter + sort + authorization scope**; do not accept a modified cursor to bypass tenant scope.
 
-Khi dữ liệu đang thay đổi liên tục, cả keyset lẫn offset không mặc nhiên cung cấp **snapshot nhất quán xuyên nhiều trang**. Nếu cần báo cáo chính xác ở một mốc, phải thiết kế snapshot token, as-of query hoặc cơ chế xuất báo cáo riêng.
+When data changes continuously, neither keyset nor offset inherently provides a **consistent snapshot across multiple pages**. If an exact point-in-time report is required, design a snapshot token, as-of query, or dedicated export mechanism.
 
-## 10. Bảo mật bộ lọc: phân quyền nằm trong truy vấn
+## 10. Filter security: authorization belongs in the query
 
-Một vấn đề nghiêm trọng là để client chọn **tenantId** rồi tin giá trị đó:
+A serious vulnerability is letting clients specify **tenantId** and trusting that value:
 
 ~~~text
 GET /api/v1/orders?tenantId=other-company
 ~~~
 
-Nếu API cho phép caller chỉ định tenant, phải **kiểm tra quyền** đối với tenant đó; thông thường tenant ID được lấy từ session/token đã xác thực hoặc ngữ cảnh cấp quyền, không tin query do client gửi.
+If an API allows callers to specify a tenant, it must **verify authorization** for that tenant; typically, the tenant ID comes from the authenticated session/token or authorization context, never trusting a client-supplied query parameter.
 
-### Áp điều kiện bảo mật trước phân trang
+### Applying security predicates before pagination
 
-Ví dụ hệ thống multi-tenant:
+Multi-tenant system example:
 
 ~~~sql
 SELECT id, status, total, created_at
@@ -385,29 +385,29 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-**authorized_tenant** phải xuất phát từ principal hoặc quyền đã được server xác minh. Các tham số query khác là dữ liệu của client đã parse và validate, được bind an toàn vào SQL.
+**authorized_tenant** must come from the server-verified principal or permissions. Other query parameters are parsed and validated client inputs, safely bound into SQL.
 
-Các giới hạn truy cập còn có thể gồm **owner_id**, **project membership**, phân quyền theo tài nguyên hoặc chính sách row-level security. Không lọc quyền bằng cách tải tất cả record rồi **filter trong Java**: ngoài chi phí lớn còn dễ để lộ tổng số bản ghi, thứ tự hoặc dữ liệu nhạy cảm.
+Access restrictions may also include **owner_id**, **project membership**, resource-level permissions, or row-level security policies. Do not enforce authorization by loading all records and **filtering in Java**: besides high cost, it easily leaks total counts, ordering, or sensitive data.
 
-### SQL injection và filter injection
+### SQL injection and filter injection
 
-Sai lầm:
+Mistake:
 
 ~~~java
 String sql = "SELECT * FROM orders WHERE status = '" + userStatus + "'";
 ~~~
 
-Request như một chuỗi chứa dấu nháy và toán tử có thể làm thay đổi SQL. Dùng **bind parameter, JPA Criteria API/Specification hoặc prepared statement**.
+A request containing quotes and operators can alter the SQL query. Use **bind parameters, JPA Criteria API/Specification, or prepared statements**.
 
-Ngay cả khi giá trị đã được bind, không cho client truyền tên cột **sort** hoặc expression tùy ý vào query builder. Hãy dùng **allowlist** cho field lọc và sort. Một tham số như **sort=internalProfit** không được phép chỉ vì field đó có trong entity.
+Even when values are bound, never allow clients to pass arbitrary **sort** column names or expressions into a query builder. Use an **allowlist** for filterable and sortable fields. A parameter like **sort=internalProfit** must not be permitted just because that field exists on the entity.
 
-### Không đưa dữ liệu bí mật vào query
+### Keep secrets out of query strings
 
-Query string thường có mặt trong access log, lịch sử trình duyệt, analytics và proxy telemetry. Không đặt password, access token, thông tin nhạy cảm hoặc mã cá nhân trong filter nếu không cần thiết. Với bộ lọc nhạy cảm, áp chính sách che log và cân nhắc hợp đồng truy vấn chuyên biệt.
+Query strings commonly appear in access logs, browser history, analytics, and proxy telemetry. Do not place passwords, access tokens, sensitive information, or personal identifiers in filters unless necessary. For sensitive filters, enforce log redaction policies and consider a dedicated query contract.
 
-## 11. Thiết kế SQL: biểu diễn điều kiện theo đúng kiểu dữ liệu
+## 11. SQL design: expressing conditions with proper data types
 
-Khi mọi tham số đều có mặt, câu SQL minh họa có thể viết:
+When all parameters are present, an illustrative SQL query can be written as:
 
 ~~~sql
 SELECT id, customer_id, status, total, currency, created_at
@@ -423,39 +423,39 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-Các giá trị **:status**, **:min_total** và **:created_from** là bind parameters; kiểu của chúng phải tương thích với DB schema.
+The values **:status**, **:min_total**, and **:created_from** are bind parameters; their types must be compatible with the DB schema.
 
-Trong ứng dụng thực tế, nhiều filter là tùy chọn. Có hai cách thường gặp:
+In real applications, many filters are optional. There are two common approaches:
 
-1. **Thêm predicate có điều kiện** vào Criteria API, QueryDSL, Specification hoặc câu SQL được build với tham số bind.
-2. Dùng mẫu **(:status IS NULL OR status = :status)**; đơn giản nhưng với một số database/kế hoạch thực thi có thể làm giảm khả năng chọn index và tối ưu truy vấn.
+1. **Conditionally add predicates** in Criteria API, QueryDSL, Specification, or a dynamically built SQL query with bind parameters.
+2. Use the pattern **(:status IS NULL OR status = :status)**; simple, though on some databases/execution plans it can degrade index selection and query optimization.
 
-Khi số filter nhiều và bảng lớn, cách (1) thường cho phép tạo điều kiện cụ thể và tối ưu dễ hơn. Cần dùng **EXPLAIN/EXPLAIN ANALYZE** hoặc công cụ của DB engine trên dữ liệu đại diện; không kết luận chỉ từ số dòng code.
+When there are many filters and large tables, approach (1) usually yields more specific predicates and easier optimization. Always inspect with **EXPLAIN/EXPLAIN ANALYZE** or the DB engine's tooling on representative data; do not draw conclusions merely from lines of code.
 
-### Index theo mẫu truy vấn
+### Indexing by query pattern
 
-Với bộ lọc tenant, status và thời điểm tạo, một index có thể đáng thử:
+For tenant, status, and creation timestamp filters, one candidate index to test is:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_created_id
 ON orders (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-Index này **không chắc tối ưu cho mọi query**. Nếu bỏ status hoặc range total có độ chọn lọc cao, planner có thể chọn index khác. Thứ tự cột và nhu cầu index phụ thuộc thống kê dữ liệu, cardinality, phân bố tenant, tần suất truy vấn, chi phí ghi và engine.
+This index **is not guaranteed to be optimal for every query**. If status is omitted or a total range has high selectivity, the planner may pick another index. Column order and index needs depend on data statistics, cardinality, tenant distribution, query frequency, write overhead, and the database engine.
 
-Các nguyên tắc:
+Guidelines:
 
-- Đo **selectivity** từng filter, ví dụ status PAID chiếm 90% có thể lọc kém.
-- Ưu tiên index hỗ trợ ràng buộc tenant/ownership và cách sort thường dùng.
-- Tránh tạo index cho mọi tổ hợp filter: tăng chi phí ghi, lưu trữ và bảo trì.
-- Đặt giới hạn **size**, độ sâu phân trang và thời hạn thực thi để giảm nguy cơ query quá nặng.
-- Nếu người dùng cần analytics phức tạp, cân nhắc read model/search index/data warehouse phù hợp thay vì mở rộng endpoint OLTP vô hạn.
+- Measure the **selectivity** of each filter; for instance, status PAID covering 90% of rows may filter poorly.
+- Prioritize indexes that support tenant/ownership constraints and common sort orders.
+- Avoid creating an index for every filter combination: it increases write, storage, and maintenance costs.
+- Enforce limits on **size**, pagination depth, and execution timeouts to reduce the risk of overly heavy queries.
+- If users need complex analytics, consider an appropriate read model, search index, or data warehouse instead of endlessly extending an OLTP endpoint.
 
-## 12. Java/Spring: định nghĩa hợp đồng query
+## 12. Java/Spring: defining the query contract
 
-Ví dụ dùng **Spring Boot 3.x, Java 17+ và Spring Data JPA**. Giả định entity **OrderEntity** có các field: **id**, **tenantId**, **customerId**, **status**, **total** (BigDecimal), **currency**, **createdAt** (Instant). Vì bài tập dùng VND, cận total được diễn đạt trong đơn vị VND.
+Examples use **Spring Boot 3.x, Java 17+, and Spring Data JPA**. Assume entity **OrderEntity** has fields: **id**, **tenantId**, **customerId**, **status**, **total** (BigDecimal), **currency**, and **createdAt** (Instant). Because the exercise uses VND, total bounds are expressed in VND.
 
-### 12.1. DTO của bộ lọc và kết quả
+### 12.1. Filter and result DTOs
 
 ~~~java
 public enum OrderStatus {
@@ -487,9 +487,9 @@ public record OrderPageResponse(
 ) {}
 ~~~
 
-**OrderFilter** không chứa tenantId do client tự cung cấp. Scope bảo mật sẽ được suy ra từ authentication và chuyển vào tầng query một cách độc lập.
+**OrderFilter** does not contain a client-supplied tenantId. The security scope will be derived from authentication and passed independently into the query layer.
 
-### 12.2. Controller kiểm tra kiểu và khoảng
+### 12.2. Controller validating types and ranges
 
 ~~~java
 @RestController
@@ -527,7 +527,7 @@ public class OrderQueryController {
                 && !createdFrom.isBefore(createdBefore)) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "createdFrom phải trước createdBefore");
+                    "createdFrom must be before createdBefore");
         }
 
         if (minTotal != null && minTotal.signum() < 0
@@ -536,7 +536,7 @@ public class OrderQueryController {
                     && minTotal.compareTo(maxTotal) > 0) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Khoảng total không hợp lệ");
+                    "Invalid total range");
         }
 
         String tenantId = tenantAccess.authorizedTenantId(authentication);
@@ -549,13 +549,13 @@ public class OrderQueryController {
 }
 ~~~
 
-Các import cho MVC, Validation, BigDecimal, Instant và Security được lược bỏ để tập trung vào contract. **TenantAccess** là thành phần ứng dụng tự cài đặt: nó chỉ trả tenant đang được principal phép truy cập; không lấy tenantId mù quáng từ request. Nếu tài khoản được quyền thao tác nhiều tenant, cần hợp đồng chọn tenant và kiểm tra membership rõ ràng.
+Imports for MVC, Validation, BigDecimal, Instant, and Security are omitted to focus on the contract. **TenantAccess** is an application-implemented component: it returns only the tenant the principal is authorized to access, never blindly taking tenantId from the request. If an account is authorized for multiple tenants, an explicit tenant-selection contract and membership check are required.
 
-Code này minh họa **một status chính xác**, kết hợp AND với các field khác. Để hỗ trợ **nhiều status có OR**, cần mở rộng contract và controller nhận danh sách giá trị lặp với validation riêng. **Strict rejection của unknown/duplicated singleton parameters** ở phần 8 cũng phải được cài thêm, vì Spring MVC mặc định không tự bảo đảm đúng chính sách strict đã đề xuất.
+This code illustrates **a single exact status**, combined with AND across other fields. To support **multiple statuses with OR**, extend the contract and controller to accept a repeated-value list with dedicated validation. **Strict rejection of unknown/duplicated singleton parameters** from Section 8 must also be added explicitly, because Spring MVC does not enforce that strict policy by default.
 
-**Chú ý validation:** Trong production cần kiểm tra chuỗi **customerId** không rỗng, đúng độ dài/định dạng; giới hạn precision và scale của BigDecimal; chuẩn hóa thông báo lỗi khi enum/Instant không parse được. Nếu dùng @Min/@Max trên tham số controller, cần bật hỗ trợ method validation phù hợp phiên bản Spring.
+**Validation note:** In production, validate that **customerId** is non-blank and matches length/format rules; constrain BigDecimal precision and scale; and standardize error responses when enum/Instant parsing fails. When using @Min/@Max on controller parameters, ensure method validation support is enabled for your Spring version.
 
-### 12.3. Repository và Specification xây predicate động
+### 12.3. Repository and Specifications building dynamic predicates
 
 ~~~java
 public interface OrderRepository extends
@@ -564,7 +564,7 @@ public interface OrderRepository extends
 }
 ~~~
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Service
@@ -636,16 +636,16 @@ public class OrderQueryService {
 }
 ~~~
 
-Cách ghép predicate minh họa hai bất biến:
+This predicate composition illustrates two invariants:
 
-1. **tenantId được gắn trước tất cả filter tùy chọn**, vì đó là điều kiện phân quyền từ server.
-2. Mỗi filter mới được nối bằng **AND**; từ này trở đi code và OpenAPI phải giữ đúng ngữ nghĩa đó.
+1. **tenantId is attached before all optional filters**, as it is a server-enforced authorization condition.
+2. Each new filter is joined with **AND**; from here on, both code and OpenAPI must preserve that exact semantics.
 
-Đây là code học thuật, cần bổ sung import, entity/repository thực tế, **validation**, handler **Problem Details**, security configuration và kiểm thử tích hợp trước khi chạy. Với volume lớn, truy vấn **COUNT** do Page thực hiện có thể tốn kém; cân nhắc Slice hoặc cursor. Nếu API có nhiều trạng thái, dùng predicate **root.get("status").in(statuses)** với danh sách đã parse và giới hạn, tránh viết SQL động từ chuỗi thô.
+This is instructional code; you must add imports, actual entity/repository definitions, **validation**, a **Problem Details** handler, security configuration, and integration tests before running. At high volumes, the **COUNT** query executed by `Page` can be costly; consider `Slice` or a cursor. If the API supports multiple statuses, use **root.get("status").in(statuses)** with a parsed, bounded list, avoiding raw string SQL construction.
 
-## 13. Thiết kế response và xử lý lỗi
+## 13. Response design and error handling
 
-Khi request lọc hợp lệ nhưng **không có kết quả**, câu trả lời thông thường là **200 OK với danh sách rỗng**, không phải 404:
+When a filter request is valid but **matches no results**, the normal response is **200 OK with an empty list**, not 404:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -661,20 +661,20 @@ Content-Type: application/json
 }
 ~~~
 
-**404 Not Found** thường phù hợp khi **URI tài nguyên cụ thể** không tồn tại, ví dụ **GET /orders/ord-404**, chứ không phải vì tập hợp sau lọc không có phần tử.
+**404 Not Found** is appropriate when a **specific resource URI** does not exist, such as **GET /orders/ord-404**, not because a filtered collection has zero matching items.
 
-| Tình huống | Mã HTTP phù hợp | Gợi ý |
+| Scenario | Appropriate HTTP status | Guidance |
 | --- | --- | --- |
-| Filter hợp lệ và có kết quả | **200 OK** | Danh sách + metadata phân trang |
-| Filter hợp lệ nhưng tập rỗng | **200 OK** | items là mảng rỗng |
-| Sai kiểu, enum lạ, khoảng đảo, size vượt giới hạn | **400 Bad Request** | Thông báo tên parameter và điều kiện |
-| Chưa xác thực | **401 Unauthorized** | Thực hiện theo scheme xác thực |
-| Không có quyền xem collection/tenant | **403 Forbidden** hoặc 404 theo chính sách che giấu | Không đưa dữ liệu hoặc tổng count của tenant khác |
-| Bị giới hạn tần suất | **429 Too Many Requests** | Có thể gửi Retry-After |
-| Quá tải hoặc dependency tạm ngừng | **503 Service Unavailable** | Có thể gửi Retry-After, không xem như lỗi filter |
-| Yêu cầu truy vấn vượt giới hạn ứng dụng | **400** với mô tả hạn chế hoặc lỗi được contract định nghĩa | Không dùng 500 chung chung nếu chủ động từ chối |
+| Valid filter with results | **200 OK** | List + pagination metadata |
+| Valid filter with empty set | **200 OK** | `items` is an empty array |
+| Wrong type, unknown enum, inverted range, size out of bounds | **400 Bad Request** | Report parameter name and constraint |
+| Unauthenticated | **401 Unauthorized** | Follow authentication scheme |
+| No permission to view collection/tenant | **403 Forbidden** or 404 per concealment policy | Do not leak data or total count of another tenant |
+| Rate limited | **429 Too Many Requests** | May include Retry-After |
+| Overloaded or dependency temporarily down | **503 Service Unavailable** | May include Retry-After; do not treat as filter error |
+| Query exceeds application limits | **400** with limit description or contract-defined error | Do not return generic 500 when actively rejecting |
 
-### Problem Details cho lỗi filter
+### Problem Details for filter errors
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -686,21 +686,21 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/invalid-filter",
   "title": "Invalid filter",
   "status": 400,
-  "detail": "createdFrom phải trước createdBefore",
+  "detail": "createdFrom must be before createdBefore",
   "invalidParams": [
     {
       "name": "createdBefore",
-      "reason": "Cận trên phải lớn hơn createdFrom"
+      "reason": "Upper bound must be greater than createdFrom"
     }
   ]
 }
 ~~~
 
-**Problem Details (RFC 9457)** cung cấp cấu trúc lỗi nhất quán; **invalidParams** trong ví dụ là **extension do API tự định nghĩa**, không phải field bắt buộc của chuẩn. Tránh phản hồi stack trace, SQL và thông tin nội bộ.
+**Problem Details (RFC 9457)** provides a consistent error structure; **invalidParams** in the example is an **API-defined extension**, not a mandatory standard field. Avoid returning stack traces, SQL, or internal details.
 
-## 14. OpenAPI mô tả chính xác filter, kiểu và cận
+## 14. Describing filters, types, and bounds accurately in OpenAPI
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Condensed OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -710,38 +710,38 @@ info:
 paths:
   /api/v1/orders:
     get:
-      summary: Liệt kê đơn hàng có lọc và phân trang
+      summary: List orders with filtering and pagination
       description: >
-        Các filter trên các trường khác nhau kết hợp bằng AND.
-        createdFrom bao gồm; createdBefore không bao gồm.
-        minTotal và maxTotal đều bao gồm; tiền tính bằng VND.
-        Kết quả chỉ gồm các đơn mà người gọi được phép xem.
+        Filters across different fields are combined with AND.
+        createdFrom is inclusive; createdBefore is exclusive.
+        minTotal and maxTotal are both inclusive; amounts are in VND.
+        Results include only orders the caller is permitted to view.
       parameters:
         - in: query
           name: status
-          description: Trạng thái chính xác (một giá trị)
+          description: Exact status (single value)
           schema:
             type: string
             enum: [PENDING, PAID, SHIPPED, CANCELLED]
         - in: query
           name: customerId
-          description: ID khách hàng chính xác trong phạm vi có quyền
+          description: Exact customer ID within authorized scope
           schema: { type: string, maxLength: 80 }
         - in: query
           name: createdFrom
-          description: Timestamp cận dưới bao gồm
+          description: Inclusive lower-bound timestamp
           schema: { type: string, format: date-time }
         - in: query
           name: createdBefore
-          description: Timestamp cận trên loại trừ
+          description: Exclusive upper-bound timestamp
           schema: { type: string, format: date-time }
         - in: query
           name: minTotal
-          description: Cận dưới tiền VND bao gồm
+          description: Inclusive lower-bound amount in VND
           schema: { type: number, minimum: 0 }
         - in: query
           name: maxTotal
-          description: Cận trên tiền VND bao gồm
+          description: Inclusive upper-bound amount in VND
           schema: { type: number, minimum: 0 }
         - in: query
           name: page
@@ -751,7 +751,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
         '200':
-          description: Danh sách khớp filter, có thể rỗng
+          description: List matching filters, possibly empty
           content:
             application/json:
               schema:
@@ -773,37 +773,37 @@ paths:
                   size: { type: integer }
                   totalItems: { type: integer, format: int64 }
         '400':
-          description: Filter hoặc phân trang không hợp lệ
+          description: Invalid filter or pagination
           content:
             application/problem+json:
               schema: { type: object }
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền
+          description: Forbidden
 ~~~
 
-Bảng ở phần 7 đề cập **multi-value status** như một phương án mở rộng, nhưng **OpenAPI trên cố ý chỉ hỗ trợ một status**, khớp với ví dụ Java ở phần 12. Khi thêm multi-value, cập nhật controller, parser, validation, tests và OpenAPI đồng thời. Trong OpenAPI, tham số dạng array có thể dùng **style: form, explode: true** để biểu diễn **status=PAID&status=SHIPPED**.
+The table in Section 7 mentions **multi-value status** as an extension option, whereas **the OpenAPI above intentionally supports only a single status**, matching the Java example in Section 12. When adding multi-value support, update controller, parser, validation, tests, and OpenAPI together. In OpenAPI, an array parameter can use **style: form, explode: true** to represent **status=PAID&status=SHIPPED**.
 
-Ngoài schema, tài liệu triển khai thực tế nên chỉ ra **các ví dụ URI**, giới hạn độ dài filter, khả năng cache, chính sách unknown parameters và yêu cầu xác thực. Đừng để docs nói lọc OR trong khi code lại lấy một giá trị.
+Beyond the schema, real-world API documentation should specify **URI examples**, filter length limits, cacheability, unknown parameter policy, and authentication requirements. Never let the docs claim OR filtering while the code reads only a single value.
 
-## 15. Kiểm thử API: dữ liệu, khoảng, kết hợp và phân quyền
+## 15. Testing the API: data, ranges, combinations, and authorization
 
-### 15.1. Chuẩn bị tập dữ liệu nhỏ nhưng đủ ranh giới
+### 15.1. Preparing a small dataset with sufficient boundary cases
 
-Giả sử server đang phục vụ tenant T1 và có các đơn sau:
+Suppose the server serves tenant T1 and has the following orders:
 
 | ID | Tenant | Status | Total (VND) | CreatedAt UTC |
 | --- | --- | --- | ---: | --- |
-| o-01 | T1 | PAID | 100.000 | 2026-11-01T00:00:00Z |
-| o-02 | T1 | PAID | 300.000 | 2026-11-18T12:00:00Z |
-| o-03 | T1 | PENDING | 300.000 | 2026-11-20T07:00:00Z |
-| o-04 | T1 | PAID | 500.000 | 2026-11-30T23:59:59Z |
-| o-05 | T1 | PAID | 500.001 | 2026-11-28T05:00:00Z |
-| o-06 | T1 | PAID | 400.000 | 2026-12-01T00:00:00Z |
-| o-07 | T2 | PAID | 200.000 | 2026-11-18T12:00:00Z |
+| o-01 | T1 | PAID | 100,000 | 2026-11-01T00:00:00Z |
+| o-02 | T1 | PAID | 300,000 | 2026-11-18T12:00:00Z |
+| o-03 | T1 | PENDING | 300,000 | 2026-11-20T07:00:00Z |
+| o-04 | T1 | PAID | 500,000 | 2026-11-30T23:59:59Z |
+| o-05 | T1 | PAID | 500,001 | 2026-11-28T05:00:00Z |
+| o-06 | T1 | PAID | 400,000 | 2026-12-01T00:00:00Z |
+| o-07 | T2 | PAID | 200,000 | 2026-11-18T12:00:00Z |
 
-Với request:
+For the request:
 
 ~~~text
 GET /api/v1/orders
@@ -814,32 +814,32 @@ GET /api/v1/orders
     &maxTotal=500000
 ~~~
 
-Sau khi percent-encode đúng và xác thực caller ở T1, tập kết quả phải gồm **o-01, o-02, o-04**, theo sort **createdAt DESC, id DESC** là **o-04, o-02, o-01**. Các bản ghi còn lại bị loại vì trạng thái, khoảng tiền, mốc thời gian hoặc tenant không phù hợp.
+After proper percent-encoding and authenticating the caller in T1, the result set must contain **o-01, o-02, o-04**, ordered by **createdAt DESC, id DESC** as **o-04, o-02, o-01**. The remaining records are excluded due to status, amount range, timestamp bounds, or tenant.
 
-### 15.2. Ma trận test nên có
+### 15.2. Recommended test matrix
 
-| Test | Kết quả cần chứng minh |
+| Test | Outcome to prove |
 | --- | --- |
-| Exact status=PAID | Chỉ trả status PAID, không trả PENDING |
-| Exact customerId | Chỉ trả đúng customer ID được phép |
-| minTotal=maxTotal=100000 | Trả những record đúng 100.000 khi dùng cận bao gồm |
-| total dưới min và trên max | Bị loại chính xác |
-| createdAt đúng createdFrom | Được nhận |
-| createdAt đúng createdBefore | Bị loại |
-| createdFrom >= createdBefore | 400 theo contract của bài |
-| minTotal > maxTotal | 400, không trả tất cả |
-| status=UNKNOWN hoặc minTotal=abc | 400 và lỗi chỉ rõ parameter |
-| Không có filter | 200 và pagination mặc định trong tenant |
-| Filter hợp lệ, không có kết quả | 200 với items rỗng |
-| Kết hợp status + date + amount | Đúng **giao** của các tập điều kiện |
-| Bản ghi cùng timestamp ở ranh giới trang | Sắp xếp ổn định theo id tie-breaker |
-| T2 có bản ghi khớp mọi filter khác | T1 không đọc được dữ liệu/total count của T2 |
-| Query parameter lạ hoặc singleton lặp | Bị từ chối đúng nếu API cam kết strict |
-| Filter nhiều status | Chỉ test khi có contract, controller và OpenAPI hỗ trợ multi-value |
-| Dữ liệu thay đổi trong lúc phân trang | Hành vi nhất quán với contract, không hứa snapshot nếu chưa cung cấp |
-| Query trên dataset lớn | Độ trễ, số row scan và giới hạn tài nguyên nằm trong SLO |
+| Exact status=PAID | Returns only status PAID, not PENDING |
+| Exact customerId | Returns only the authorized customer ID |
+| minTotal=maxTotal=100000 | Returns records with total exactly 100,000 when using inclusive bounds |
+| total below min and above max | Accurately excluded |
+| createdAt equal to createdFrom | Included |
+| createdAt equal to createdBefore | Excluded |
+| createdFrom >= createdBefore | 400 per this lesson's contract |
+| minTotal > maxTotal | 400, does not return everything |
+| status=UNKNOWN or minTotal=abc | 400 with error identifying the parameter |
+| No filters | 200 with default pagination within tenant |
+| Valid filter, no matches | 200 with empty items |
+| Combining status + date + amount | Exact **intersection** of condition sets |
+| Records with identical timestamps on page boundary | Deterministic ordering via id tie-breaker |
+| T2 has records matching all other filters | T1 cannot read T2's data or total count |
+| Unknown query parameter or repeated singleton | Properly rejected if API commits to strict mode |
+| Multi-value status filter | Test only when contract, controller, and OpenAPI support multi-value |
+| Data changes during pagination | Behavior matches contract; do not promise snapshot if none is provided |
+| Query on large dataset | Latency, rows scanned, and resource usage stay within SLO |
 
-### 15.3. Ví dụ MockMvc tập trung vào giao điểm điều kiện
+### 15.3. MockMvc example focusing on condition intersection
 
 ~~~java
 @Test
@@ -860,9 +860,9 @@ void filtersByExactStatusAndInclusiveExclusiveRange() throws Exception {
 }
 ~~~
 
-Ví dụ giả định dữ liệu fixture ở trên được nạp và caller đã được **xác thực là tenant T1**. Trong project Spring Security thật, cần gắn principal/token test phù hợp; không tắt phân quyền để làm test pass.
+The example assumes the fixture data above is loaded and the caller is **authenticated as tenant T1**. In a real Spring Security project, attach an appropriate test principal/token; never disable authorization to make tests pass.
 
-Thêm test âm tính:
+Add negative tests:
 
 ~~~java
 @Test
@@ -883,113 +883,113 @@ void returnsEmptyPageForValidFilterWithNoMatches() throws Exception {
 }
 ~~~
 
-Các test trên là ví dụ hợp đồng, cần import và fixture thực tế. Để chứng minh isolation đa tenant, kiểm thử tích hợp qua database thật hoặc container DB tương thích, kiểm tra cả nội dung **items** lẫn **totalItems**; kiểm thử đơn vị của controller không đủ để phát hiện query thiếu điều kiện tenant.
+These tests are contract examples and require imports and real fixtures. To prove multi-tenant isolation, run integration tests against a real database or compatible DB container, verifying both **items** content and **totalItems**; unit tests of the controller alone cannot catch a query missing the tenant condition.
 
-## 16. Hiệu năng, caching và quan sát trong production
+## 16. Performance, caching, and observability in production
 
-### 16.1. Bộ lọc có thể tạo tải lớn
+### 16.1. Filters can generate heavy load
 
-Một request size 100 không có nghĩa database chỉ đọc 100 row. Truy vấn có thể scan nhiều triệu bản ghi mới lấy được các row phù hợp. Với dữ liệu lớn cần theo dõi:
+A request with size 100 does not mean the database reads only 100 rows. A query may scan millions of records to find matching rows. On large datasets, monitor:
 
-- **p95/p99 latency** theo nhóm filter.
-- Số row scanned, execution plan, index usage, slow queries.
-- Năng lực CPU/IO database, memory sort, lock contention, connection pool.
-- Số trang truy cập sâu, kích thước page, tần suất count query.
-- Số lượng request do client gửi và tần suất retry.
+- **p95/p99 latency** by filter group.
+- Rows scanned, execution plans, index usage, slow queries.
+- Database CPU/IO utilization, memory sorts, lock contention, connection pool saturation.
+- Deep page access counts, page sizes, count query frequency.
+- Client request volume and retry frequency.
 
-Cần áp giới hạn size, rate limit và timeout; chặn những phép lọc hoặc sort quá đắt nếu không phù hợp SLO. Với hệ thống có full-text search, phân tích nhiều trường hoặc tổng hợp phức tạp, có thể tách sang read model/search engine để không làm quá tải database giao dịch.
+Enforce size caps, rate limits, and timeouts; block overly expensive filter or sort combinations if they violate SLOs. For systems requiring full-text search, multi-field analytics, or complex aggregations, consider offloading to a read model or search engine to avoid overloading the transactional database.
 
-### 16.2. Cache của kết quả lọc
+### 16.2. Caching filter results
 
-GET thường có thể cache về mặt phương thức, nhưng **có nên cache hay không** phụ thuộc vào dữ liệu và quyền. Collection đơn hàng chứa thông tin riêng tư: nên chọn **Cache-Control: private** hoặc **no-store** tùy mức nhạy cảm và yêu cầu ứng dụng. Ví dụ response ở phần 9 dùng **private, no-store** để minh họa không lưu kết quả.
+GET is generally cacheable as an HTTP method, but **whether to cache** depends on the data and authorization model. Order collections contain private information: choose **Cache-Control: private** or **no-store** depending on sensitivity and application requirements. The response example in Section 9 uses **private, no-store** to illustrate not storing results.
 
-Nếu cache kết quả filter tại backend, khóa cache ít nhất phải tính đến:
+If filter results are cached on the backend, the cache key must at minimum account for:
 
-- Bộ lọc được chuẩn hóa: status, cận thời gian/số, customerId.
-- Page/cursor và sort.
-- Tenant, phạm vi quyền và các thông số ảnh hưởng representation.
-- Phiên bản dữ liệu hoặc quy tắc invalidation khi đơn thay đổi.
+- Normalized filters: status, time/numeric bounds, customerId.
+- Page/cursor and sort.
+- Tenant, authorization scope, and any parameters affecting the representation.
+- Data version or invalidation rules when orders change.
 
-**Không dùng chung cache giữa hai tenant** chỉ vì URL filter giống nhau. Các ETag/conditional GET cho collection cần phản ánh **cả representation theo query và quyền**, không dùng ETag của một resource riêng lẻ để validator cho mọi kết quả tìm kiếm.
+**Never share a cache entry between two tenants** just because the filter URL matches. ETags and conditional GET for a collection must reflect **the representation for the query and authorization scope**, never using a single resource's ETag as a validator for arbitrary search results.
 
-### 16.3. Logging an toàn
+### 16.3. Safe logging
 
-Có thể ghi lại **tên filter**, cardinality kết quả, thời gian truy vấn và ID tương quan; che hoặc băm giá trị nhạy cảm theo chính sách. Tránh đưa toàn bộ query chứa dữ liệu cá nhân vào log công khai. Metrics gắn raw customerId hoặc search string làm label có thể gây **high cardinality**, tăng chi phí và giảm chất lượng giám sát.
+You can log **filter parameter names**, result cardinality, query duration, and correlation IDs; mask or hash sensitive values per policy. Avoid dumping full queries containing personal data into public logs. Metrics carrying raw customerId or search strings as labels cause **high cardinality**, driving up costs and degrading monitoring quality.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không xác định AND/OR | Client hiểu sai tập kết quả | Công bố các field khác là AND, multi-value cùng field là OR nếu hỗ trợ |
-| Tên cận mơ hồ | Trùng hoặc thiếu record ở thời điểm giáp ranh | Dùng createdFrom bao gồm, createdBefore loại trừ |
-| So timestamp bằng chuỗi | Sai múi giờ/offset và thứ tự | Parse về Instant, so bằng kiểu thời gian |
-| Dùng float cho tiền | Sai ranh giới so sánh | Dùng BigDecimal/đơn vị nhỏ nhất, quy định currency |
-| Bỏ qua enum/parameter sai | Trả quá nhiều kết quả ngoài ý muốn | Validate và trả lỗi 400 nhất quán |
-| Kết quả rỗng trả 404 | Client nhầm collection không tồn tại | Trả 200 với items rỗng |
-| Lọc sau khi phân trang | Thiếu kết quả, total sai và dễ rò dữ liệu | Lọc quyền/nghiệp vụ trước sort/pagination tại DB |
-| Cho caller tự chọn tenantId không kiểm quyền | Truy cập chéo tenant | Tenant scope từ principal đã xác minh |
-| Nối chuỗi SQL với đầu vào | SQL injection | Bind parameter, Specifications/Criteria |
-| Sort theo tên cột tự do | Lộ field, query khó kiểm soát | Allowlist field sort và giới hạn query |
-| Chỉ sort theo timestamp | Trang không ổn định khi timestamp trùng | Thêm unique tie-breaker |
-| Không xem execution plan | Query chậm khi dữ liệu tăng | Index có đo đạc, load test và giám sát |
-| Caching kết quả riêng tư dùng chung | Lộ dữ liệu giữa người dùng | Khóa cache theo quyền/tenant hoặc không cache |
-| OpenAPI nói hỗ trợ multi-value, code chỉ nhận singleton | Client và server bất đồng | Đồng bộ parser, docs và contract tests |
+| Not defining AND/OR | Clients misinterpret result sets | Publish that different fields use AND, and multi-value on the same field uses OR if supported |
+| Ambiguous bound names | Duplicate or missing records at boundaries | Use inclusive `createdFrom`, exclusive `createdBefore` |
+| Comparing timestamps as strings | Time-zone/offset and ordering bugs | Parse to `Instant`, compare using temporal types |
+| Using float for money | Comparison boundary errors | Use `BigDecimal`/minor units, specify currency |
+| Ignoring invalid enums/parameters | Returns unintended extra results | Validate and consistently return 400 |
+| Returning 404 on empty results | Clients think the collection does not exist | Return 200 with empty `items` |
+| Filtering after pagination | Under-filled pages, wrong totals, data leaks | Apply authorization/business filters before sorting/pagination in the DB |
+| Letting caller supply tenantId unchecked | Cross-tenant access | Derive tenant scope from verified principal |
+| Concatenating user input into SQL | SQL injection | Bind parameters, Specifications/Criteria |
+| Arbitrary column sorting | Leaks fields, uncontrollable queries | Allowlist sort fields and bound queries |
+| Sorting only by timestamp | Unstable pages on timestamp ties | Add a unique tie-breaker |
+| Never inspecting execution plans | Queries slow down as data grows | Index with measurement, load tests, and monitoring |
+| Sharing caches of private results | Cross-user data exposure | Scope cache keys by permission/tenant or disable caching |
+| OpenAPI states multi-value, code accepts singleton | Client/server mismatch | Keep parser, docs, and contract tests in sync |
 
-## 18. Bài thực hành: truy vấn sản phẩm trong cửa hàng
+## 18. Practice exercise: querying store products
 
-Một API bán hàng có collection **GET /api/v1/products** với dữ liệu:
+An e-commerce API has the collection **GET /api/v1/products** with data:
 
 - **id**, **category**, **brand**, **status** (ACTIVE/INACTIVE).
-- **price** theo VND, **createdAt** là timestamp UTC.
-- **stockQuantity**, **merchantId**; sản phẩm chỉ hiển thị khi người dùng có quyền truy cập theo phạm vi kinh doanh.
-- Số lượng sản phẩm lên đến vài triệu, được thêm và cập nhật liên tục.
+- **price** in VND, **createdAt** as a UTC timestamp.
+- **stockQuantity**, **merchantId**; products are visible only when the user has access within that business scope.
+- Millions of products, continuously added and updated.
 
-Yêu cầu của client: lọc sản phẩm ACTIVE trong hai category khác nhau, giá từ **50.000 tới 300.000 VND**, được tạo trong tháng 11/2026, sắp xếp mới nhất trước, mỗi trang 25 sản phẩm. Người dùng quản trị của một merchant chỉ được xem hàng thuộc merchant đã được cấp quyền.
+Client requirement: filter ACTIVE products across two different categories, priced from **50,000 to 300,000 VND**, created in November 2026, sorted newest first, 25 products per page. A merchant admin user may only view items belonging to their authorized merchant.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Thiết kế URI:** chọn tên query parameter cho category, status, minPrice, maxPrice, createdFrom, createdBefore, page/size. Công bố ngữ nghĩa AND/OR và cách mã hóa URL.
-2. **Định nghĩa ranh giới:** cho biết sản phẩm giá đúng 50.000/300.000 và createdAt đúng 01/11 hoặc 01/12 có được nhận không; giải thích vì sao chọn khoảng thời gian nửa mở.
-3. **Lập bảng truth table:** ít nhất tám sản phẩm, bao gồm giá/timestamp ở đúng cận, status khác, merchant khác, một sản phẩm nằm ngoài category; liệt kê tập ID được trả.
-4. **Thiết kế lỗi:** hành vi khi minPrice > maxPrice, datetime sai, status không biết, category lặp nhiều lần, size > 100 và tham số lạ.
-5. **Viết SQL tham số hóa:** bảo đảm bộ lọc merchant quyền được gắn trước khi sort/pagination; đề xuất index theo mẫu truy vấn thường dùng.
-6. **Viết Spring controller/service:** dùng DTO, validate, Specifications hoặc Criteria API và PageRequest với sắp xếp ổn định.
-7. **Viết OpenAPI:** mô tả enum, khoảng bao gồm/loại trừ, multi-value category, size tối đa, response 200 rỗng và Problem Details 400.
-8. **Viết test:** exact match, range boundaries, AND/OR, tenant/merchant isolation, pagination, field lạ và load test trên dataset đại diện.
-9. **Phân tích hiệu năng:** chọn offset hoặc cursor theo nhu cầu; kiểm tra count query, index, cache và dữ liệu thay đổi giữa các trang.
+1. **Design the URI:** choose query parameter names for category, status, minPrice, maxPrice, createdFrom, createdBefore, page/size. Publish AND/OR semantics and URL encoding rules.
+2. **Define boundaries:** state whether products priced at exactly 50,000/300,000 and `createdAt` at exactly Nov 1 or Dec 1 are included; explain why a half-open time interval is chosen.
+3. **Build a truth table:** at least eight products, including exact boundary prices/timestamps, other statuses, another merchant, and a product outside the categories; list the returned ID set.
+4. **Design errors:** behavior for minPrice > maxPrice, malformed datetime, unknown status, repeated category, size > 100, and unknown parameters.
+5. **Write parameterized SQL:** ensure merchant authorization filter is applied before sorting/pagination; propose an index for the common query pattern.
+6. **Write a Spring controller/service:** use DTOs, validation, Specifications or Criteria API, and `PageRequest` with deterministic sorting.
+7. **Write OpenAPI:** describe enums, inclusive/exclusive bounds, multi-value category, max size, empty 200 response, and 400 Problem Details.
+8. **Write tests:** exact match, range boundaries, AND/OR, tenant/merchant isolation, pagination, unknown fields, and load tests on a representative dataset.
+9. **Analyze performance:** choose offset or cursor based on needs; check count queries, indexes, caching, and data mutations between pages.
 
-**Sản phẩm cần nộp:** URI và hợp đồng filter, bảng dữ liệu kiểm chứng, sơ đồ điều kiện logic, mã Java/Spring, OpenAPI, test cases và nhận xét về bảo mật/hiệu năng.
+**Deliverables:** URI and filter contract, verification truth table, logical condition diagram, Java/Spring code, OpenAPI spec, test cases, and security/performance analysis.
 
-### Tiêu chí tự đánh giá
+### Self-assessment criteria
 
-Một bài làm tốt cần giữ các bất biến:
+A strong solution preserves these invariants:
 
-- **Lọc đúng nghĩa:** exact match không tự chuyển thành full-text search; cận số/thời gian có quy tắc rõ; mọi field kết hợp đúng AND/OR.
-- **Lọc đúng phạm vi:** tất cả kết quả và total count chỉ gồm tài nguyên mà caller được phép xem; dữ liệu nhạy cảm không lọt qua cache hoặc lỗi.
-- **Lọc ổn định:** có sort theo khóa duy nhất, page size hợp lý, xử lý biến động dữ liệu nhất quán với hợp đồng.
-- **Lọc kiểm chứng được:** OpenAPI, code, các lỗi và test cùng một ngữ nghĩa, có bằng chứng hiệu năng.
+- **Semantically accurate filtering:** exact match never silently turns into full-text search; numeric/time bounds have explicit rules; all fields combine accurately via AND/OR.
+- **Properly scoped filtering:** all results and total counts include only resources the caller is authorized to see; sensitive data never leaks via cache or errors.
+- **Stable filtering:** deterministic sorting by unique key, reasonable page size, and data-mutation handling consistent with the contract.
+- **Verifiable filtering:** OpenAPI, code, error responses, and tests share the exact same semantics, backed by performance evidence.
 
-## 19. Checklist trước khi công bố endpoint lọc collection
+## 19. Checklist before publishing a collection filtering endpoint
 
-| Câu hỏi | Chỉ coi là đạt khi |
+| Question | Passes only when |
 | --- | --- |
-| Đã thống nhất ý nghĩa của từng query parameter? | Biết field, kiểu, enum và cách normalize |
-| Có phân biệt exact match và tìm kiếm văn bản? | Hợp đồng không nhập nhằng |
-| Khoảng số/thời gian có cận rõ? | Chỉ rõ >=, >, <= hoặc < cho từng tham số |
-| Có xác định vùng giờ cho lọc date? | ISO instant/offset hoặc timezone nghiệp vụ được công bố |
-| Quy tắc AND/OR có rõ? | Có ví dụ kết hợp và nhóm multi-value |
-| Đã xử lý null, vắng mặt, rỗng và sai kiểu? | Có kết quả/error thống nhất và test |
-| Điều kiện phân quyền gắn vào truy vấn? | Không lọt dữ liệu hay số lượng của tenant/merchant khác |
-| Query builder an toàn? | Bind parameters, allowlist field lọc/sort |
-| Sort có ổn định? | Có tie-breaker theo khóa duy nhất |
-| Page size, offset/cursor có giới hạn? | Không thể tải vô hạn hoặc quét dữ liệu tùy ý |
-| Response và lỗi có hợp đồng rõ? | 200 kèm danh sách (có thể rỗng), 400 Problem Details khi sai filter |
-| OpenAPI có phản ánh đúng code? | Schema, tên field, kiểu, cận và multi-value được kiểm thử |
-| Có đo tải và kiểm tra index? | EXPLAIN/load test trên dữ liệu đại diện |
-| Có kiểm soát cache và telemetry? | Không rò dữ liệu, không tạo metric cardinality quá cao |
+| Is each query parameter's meaning agreed upon? | Field, type, enum, and normalization rules are known |
+| Is exact match distinguished from text search? | The contract is unambiguous |
+| Do numeric/time ranges have clear bounds? | `>=`, `>`, `<=`, or `<` is explicit for each parameter |
+| Is the time zone for date filters specified? | ISO instant/offset or business time zone is published |
+| Are AND/OR rules explicit? | Combination examples and multi-value grouping are documented |
+| Are null, absent, empty, and wrong-type inputs handled? | Consistent results/errors and tests exist |
+| Are authorization conditions embedded in the query? | No data or counts leak from other tenants/merchants |
+| Is the query builder safe? | Bind parameters, allowlisted filter/sort fields |
+| Is sorting deterministic? | Unique-key tie-breaker is present |
+| Are page size, offset/cursor bounded? | Unbounded downloads or arbitrary scans are impossible |
+| Do responses and errors have a clear contract? | 200 with list (possibly empty), 400 Problem Details on invalid filters |
+| Does OpenAPI match the code? | Schemas, field names, types, bounds, and multi-value are tested |
+| Have load and indexes been measured? | EXPLAIN/load tests run on representative data |
+| Are caching and telemetry controlled? | No data leaks, no high-cardinality metrics |
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Lọc collection** là một phần quan trọng của hợp đồng REST API. Một endpoint GET hữu ích phải trả lời rõ: **các trường nào được lọc chính xác, khoảng nào bao gồm hay loại trừ ranh giới, các điều kiện kết hợp AND/OR ra sao, người gọi được phép thấy những tài nguyên nào và thứ tự phân trang được đảm bảo thế nào**.
+**Collection filtering** is a core part of a REST API contract. A well-designed GET endpoint must clearly answer: **which fields support exact match, which ranges are inclusive or exclusive, how conditions combine via AND/OR, which resources the caller is allowed to see, and how pagination order is guaranteed**.
 
-Quy trình thiết kế hiệu quả là **định nghĩa ngữ nghĩa filter → chọn kiểu và cận → kiểm tra quyền → dựng predicate an toàn → sắp xếp và phân trang ổn định → mô tả OpenAPI → kiểm thử ranh giới và hiệu năng**. Khi hợp đồng và implementation cùng tuân thủ quy tắc đó, client nhận kết quả có thể giải thích được, còn server có khả năng vận hành truy vấn an toàn ngay cả khi dữ liệu tiếp tục tăng.
+An effective design workflow is **define filter semantics → choose types and bounds → enforce authorization → build safe predicates → sort and paginate deterministically → document in OpenAPI → test boundaries and performance**. When both contract and implementation follow those rules, clients get explainable results while servers run queries safely even as data continues to grow.

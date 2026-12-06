@@ -1,18 +1,18 @@
-# Đọc status, header, nội dung rỗng và Problem Details
+# Reading Status, Headers, Empty Content, and Problem Details
 
-## 1. Client REST không được chỉ đọc JSON
+## 1. A REST client must not read only JSON
 
-`DELETE` trả **204 No Content** không có JSON; `GET` có `If-None-Match` trả **304 Not Modified** cần cache; `POST` trả **409 Conflict** kèm `application/problem+json` mô tả lỗi nghiệp vụ. Cả ba response đều đòi cách xử lý khác nhau.
+`DELETE` returns **204 No Content** with no JSON; `GET` with `If-None-Match` returns **304 Not Modified** requiring cache; `POST` returns **409 Conflict** with `application/problem+json` describing a business error. All three responses demand different handling.
 
-Luôn gọi `parseJson(response.body())` sẽ làm hỏng xử lý body rỗng và mất `ETag`/`Location`/`Retry-After`.
+Always calling `parseJson(response.body())` breaks empty-body handling and drops `ETag`/`Location`/`Retry-After`.
 
-Bài thuộc chương **Client Java** của **INTEGRATION_API_REST**: vận dụng resource/URI, HTTP status, hợp đồng dữ liệu, cache, idempotency, OpenAPI, bảo mật và kiểm thử Java/Spring để **đọc response đúng ngữ nghĩa**.
+This lesson belongs to the **Java Clients** chapter of **INTEGRATION_API_REST**: applying resources/URIs, HTTP statuses, data contracts, caching, idempotency, OpenAPI, security, and Java/Spring testing to **read responses according to their semantics**.
 
-Bạn sẽ biết đọc **status → header → body**, phân biệt 0 byte/`null`/`{}`, xử lý Problem Details (RFC 9457) và viết kiểm thử cho Java `HttpClient`, Spring `RestClient`/`WebClient`.
+You will learn to read **status → headers → body**, distinguish 0 bytes/`null`/`{}`, handle Problem Details (RFC 9457), and write tests for Java `HttpClient` and Spring `RestClient`/`WebClient`.
 
-## 2. Ba phần của response: status → headers → content
+## 2. Three parts of a response: status → headers → content
 
-Ví dụ một response thông thường:
+Example of a typical response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -24,80 +24,80 @@ Cache-Control: private, no-store
 {"id":"o-103","status":"CREATED"}
 ~~~
 
-Client nên xử lý theo thứ tự:
+The client should process it in order:
 
 ~~~mermaid
 flowchart TD
-    R["Nhận HTTP response"] --> S["Đọc status nguyên gốc"]
-    S --> H["Đọc headers liên quan"]
-    H --> D{"Có body theo ngữ nghĩa HTTP?"}
-    D -->|Không: HEAD/1xx/204/304...| N["Không deserialize JSON"]
-    D -->|Có thể có| L{"Body thực sự có bytes?"}
-    L -->|Không| E["Xử lý empty theo hợp đồng"]
-    L -->|Có| T{"Content-Type là gì?"}
+    R["Receive HTTP response"] --> S["Read original status"]
+    S --> H["Read relevant headers"]
+    H --> D{"Can have a body per HTTP semantics?"}
+    D -->|No: HEAD/1xx/204/304...| N["Do not deserialize JSON"]
+    D -->|Possible| L{"Does body actually have bytes?"}
+    L -->|No| E["Handle empty per contract"]
+    L -->|Yes| T{"What is Content-Type?"}
     T -->|application/problem+json| P["Parse Problem Details"]
-    T -->|application/json| J["Parse DTO khi status cho phép"]
-    T -->|Khác/không hợp lệ| F["Lỗi giao thức hoặc fallback an toàn"]
+    T -->|application/json| J["Parse DTO when status permits"]
+    T -->|Other/invalid| F["Protocol error or safe fallback"]
 ~~~
 
-**Status quyết định ngữ nghĩa**, header cung cấp metadata, body chỉ được đọc theo status/contract. `Content-Length` có thể vắng mặt hoặc bị ảnh hưởng bởi transfer/content encoding; JSON `status` không thay HTTP status line.
+**Status determines semantics**, headers provide metadata, and the body is read only per status/contract. `Content-Length` may be absent or affected by transfer/content encoding; a JSON `status` field never overrides the HTTP status line.
 
-### 2.1. Những phản hồi không mang content
+### 2.1. Responses that carry no content
 
-Theo HTTP Semantics (RFC 9110), **1xx, 204 và 304 không có response content**; response đối với phương thức **HEAD cũng không có content**. `205 Reset Content` cũng không được tạo content theo định nghĩa riêng của mã trạng thái đó.
+Per HTTP Semantics (RFC 9110), **1xx, 204, and 304 have no response content**; responses to **HEAD also have no content**. `205 Reset Content` likewise must not generate content per that status code's definition.
 
-| Tình huống | Client cần hiểu | Việc không nên làm |
+| Scenario | What the client should understand | What not to do |
 |---|---|---|
-| `HEAD /files/f-9` → **200** | Header mô tả representation tương ứng, **không có body** | Deserialize `FileDto` |
-| `DELETE /orders/o-42` → **204** | Thao tác thành công, **không có body** | Coi JSON rỗng là server hỏng |
-| `PUT` → **205** | Thành công và yêu cầu client reset trạng thái biểu mẫu/đầu vào | Chờ JSON thành công |
-| `GET` có `If-None-Match` → **304** | Không có representation mới; có thể tái sử dụng bản cache hợp lệ | Trả `null` coi như mất resource |
-| `GET` → **200**, body dài **0 byte** | HTTP có thể hợp lệ, nhưng **sai hợp đồng** nếu yêu cầu JSON object | Tự bịa DTO mặc định |
-| `GET` → **200**, body `null` | **Bốn ký tự JSON**, một JSON value hợp lệ | Đồng nhất với 0 byte |
-| `GET` → **200**, body `{}` | JSON object rỗng, khác `null` | Coi là không có nội dung |
+| `HEAD /files/f-9` → **200** | Headers describe the corresponding representation, **no body** | Deserialize `FileDto` |
+| `DELETE /orders/o-42` → **204** | Operation succeeded, **no body** | Treat empty JSON as a broken server |
+| `PUT` → **205** | Succeeded and asks client to reset form/input state | Expect success JSON |
+| `GET` with `If-None-Match` → **304** | No new representation; may reuse a valid cached entry | Return `null` as if resource is missing |
+| `GET` → **200**, **0-byte** body | Valid HTTP, but **breaks contract** if a JSON object is required | Fabricate a default DTO |
+| `GET` → **200**, body `null` | **Four JSON characters**, a valid JSON value | Equate with 0 bytes |
+| `GET` → **200**, body `{}` | Empty JSON object, distinct from `null` | Treat as no content |
 
-Với **204**, server có thể trả header metadata như `ETag` sau khi cập nhật; hãy giữ header đó. Với **304**, chỉ sử dụng cached representation **đã được client lưu và xác minh đúng cache key/variant**; nếu client không có cache tương ứng, cần GET lại không điều kiện theo chính sách.
+On **204**, the server may return metadata headers like `ETag` after an update; preserve those headers. On **304**, use a cached representation **only if stored by the client and verified for the exact cache key/variant**; if the client lacks a matching cache entry, perform an unconditional GET per policy.
 
-### 2.2. Phân loại status mà không mất ý nghĩa nghiệp vụ
+### 2.2. Classifying statuses without losing business meaning
 
-| Status | Điều nên làm trong client |
+| Status | What the client should do |
 |---|---|
-| **200 OK** | Đọc representation theo media type; với GET JSON kỳ vọng object/array đúng schema |
-| **201 Created** | Đọc `Location` để biết URI resource mới, body có thể có hoặc rỗng theo contract |
-| **202 Accepted** | Theo dõi URI job/operation; **chưa kết luận nghiệp vụ đã hoàn thành** |
-| **204 No Content** | Thành công không body; trả một kết quả kiểu `Completed`/`void` |
-| **206 Partial Content** | Xử lý `Content-Range`/multipart theo hợp đồng download, **không coi là JSON đầy đủ** |
-| **301/302/303/307/308** | Đánh giá redirect policy, không tự chuyển token sang host lạ |
-| **304 Not Modified** | Cập nhật cache metadata và dùng representation cache hợp lệ |
-| **400/422** | Đầu vào/validation không hợp lệ; phân tích Problem Details nếu có |
-| **401 Unauthorized** | Credential thiếu/hết hạn/sai; xem `WWW-Authenticate`, xử lý refresh theo policy |
-| **403 Forbidden** | Đã xác thực nhưng thiếu quyền, không retry vòng lặp với cùng credential |
-| **404/410** | Không tồn tại hoặc resource đã bị xóa vĩnh viễn theo contract |
-| **409 Conflict** | Xung đột trạng thái/idempotency, cần xử lý nghiệp vụ |
-| **412/428** | HTTP precondition sai hoặc thiếu, cần làm mới `ETag`/điều kiện |
-| **429/503** | Có thể retry có giới hạn nếu operation retry-safe; xem `Retry-After` |
-| **500/502/504** | Lỗi hạ tầng/đường truyền; retry chỉ khi đủ điều kiện an toàn |
+| **200 OK** | Read representation by media type; for JSON GET, expect object/array matching schema |
+| **201 Created** | Read `Location` for the new resource URI; body may be present or empty per contract |
+| **202 Accepted** | Follow the job/operation URI; **do not conclude business work is complete** |
+| **204 No Content** | Succeeded with no body; return a `Completed`/`void`-like result |
+| **206 Partial Content** | Handle `Content-Range`/multipart per download contract, **never treat as complete JSON** |
+| **301/302/303/307/308** | Evaluate redirect policy; never auto-forward tokens to unfamiliar hosts |
+| **304 Not Modified** | Update cache metadata and reuse valid cached representation |
+| **400/422** | Invalid input/validation; inspect Problem Details if present |
+| **401 Unauthorized** | Missing/expired/invalid credentials; check `WWW-Authenticate`, refresh per policy |
+| **403 Forbidden** | Authenticated but lacks permission; do not retry in a loop with the same credentials |
+| **404/410** | Not found or resource permanently deleted per contract |
+| **409 Conflict** | State/idempotency conflict requiring business handling |
+| **412/428** | HTTP precondition failed or missing; refresh `ETag`/conditions |
+| **429/503** | May retry with bounds if operation is retry-safe; check `Retry-After` |
+| **500/502/504** | Infrastructure/transport error; retry only when safety conditions hold |
 
-**Không coi mọi 2xx là có DTO**: UI/worker cần biết khi nào poll job, reload cache, nhập lại dữ liệu hoặc dừng vì thiếu quyền.
+**Do not treat every 2xx as having a DTO**: UI/workers must know when to poll a job, reload cache, re-enter data, or stop due to missing permissions.
 
-## 3. Header quan trọng: đọc có chọn lọc
+## 3. Important headers: read selectively
 
-Tên header **không phân biệt hoa/thường**; value có thể lặp và phải parse theo đúng ngữ nghĩa từng header.
+Header names are **case-insensitive**; values may repeat and must be parsed according to each header's semantics.
 
-| Header | Khi nào cần | Cách diễn giải |
+| Header | When needed | Interpretation |
 |---|---|---|
-| `Content-Type` | Trước khi deserialize content | Phân biệt `application/json`, `application/problem+json`, binary và tham số `charset` |
-| `Location` | `201`, `202`, redirect | URI resource hoặc nơi theo dõi; có thể là relative reference |
-| `ETag` | GET/HEAD/PUT, 204/304 | Validator của selected representation; gửi `If-None-Match`/`If-Match` khi thích hợp |
-| `Last-Modified` | Conditional GET | HTTP-date, độ chính xác khác ETag; không coi là version unique |
-| `Cache-Control`, `Vary` | Cache nội dung | Không trộn response giữa tenant, bearer token, language hay representation |
-| `Retry-After` | 429/503, đôi khi 202/redirect | Số giây hoặc HTTP-date; giới hạn thời gian chờ thực tế |
-| `WWW-Authenticate` | 401, challenge | Thông tin cơ chế xác thực, không phải token |
-| `Content-Range` | 206/416 | Phạm vi bytes, phải xác minh tương ứng request `Range` |
-| `Link` | Pagination/hypermedia | URI và relation; parse theo RFC, không split mù bằng dấu phẩy |
-| `X-Request-Id`/trace ID | Quan sát lỗi | Chỉ là correlation metadata, không là danh tính hoặc bằng chứng phân quyền |
+| `Content-Type` | Before deserializing content | Distinguish `application/json`, `application/problem+json`, binary, and `charset` parameters |
+| `Location` | `201`, `202`, redirects | Resource URI or monitor URL; may be a relative reference |
+| `ETag` | GET/HEAD/PUT, 204/304 | Validator of the selected representation; send `If-None-Match`/`If-Match` when appropriate |
+| `Last-Modified` | Conditional GET | HTTP-date with coarser precision than ETag; never treat as a unique version |
+| `Cache-Control`, `Vary` | Caching content | Never mix responses across tenants, bearer tokens, languages, or representations |
+| `Retry-After` | 429/503, sometimes 202/redirects | Number of seconds or HTTP-date; bound practical wait time |
+| `WWW-Authenticate` | 401, challenge | Authentication scheme details, not a token |
+| `Content-Range` | 206/416 | Byte range; must match the `Range` request |
+| `Link` | Pagination/hypermedia | URI and relation; parse per RFC, never split blindly on commas |
+| `X-Request-Id`/trace ID | Error diagnostics | Correlation metadata only, never identity or authorization proof |
 
-### 3.1. Location phải được kiểm tra trước khi gọi tiếp
+### 3.1. Location must be verified before making the next call
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -108,9 +108,9 @@ Content-Type: application/json
 {"id":"job-701","status":"QUEUED"}
 ~~~
 
-`Location` có thể relative; resolve rồi kiểm tra **scheme/host/port** và allowlist, không gửi bearer/cookie sang host lạ. Với redirect **301/302/303/307/308**, chính sách method/body khác nhau; cấu hình rõ trước khi cho phép tự theo.
+`Location` may be relative; resolve it, then check **scheme/host/port** and an allowlist—never send bearer tokens or cookies to unfamiliar hosts. For **301/302/303/307/308** redirects, method/body policies differ; configure explicitly before allowing auto-follow.
 
-### 3.2. Retry-After không phải lệnh retry vô hạn
+### 3.2. Retry-After is not a command to retry forever
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -121,9 +121,9 @@ Content-Type: application/problem+json
  "title":"Rate limit exceeded","status":429}
 ~~~
 
-`Retry-After` là **số giây không âm** hoặc **HTTP-date**. Xử lý clock skew, dữ liệu sai, deadline, retry budget và jitter. **Không tự retry POST không có idempotency bảo đảm**.
+`Retry-After` is a **non-negative integer of seconds** or an **HTTP-date**. Handle clock skew, malformed values, deadlines, retry budgets, and jitter. **Never auto-retry a POST lacking guaranteed idempotency.**
 
-### 3.3. ETag không phải JSON field
+### 3.3. ETag is not a JSON field
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -134,11 +134,11 @@ ETag: "order-v7"
 Cache-Control: private, max-age=30
 ~~~
 
-Client trả lại bản JSON `order-v7` đang cache nếu key và quyền còn hợp lệ, đồng thời cập nhật metadata theo quy tắc cache. `ETag` có thể là weak validator (`W/"..."`); **`If-Match` dùng phép so sánh strong**, không sử dụng weak ETag cho optimistic write precondition. Không coi mọi ETag là hash nội dung; cách tạo là trách nhiệm origin.
+The client returns the cached JSON `order-v7` if the key and permissions are still valid, while updating metadata per cache rules. `ETag` may be a weak validator (`W/"..."`); **`If-Match` uses strong comparison**, so never use a weak ETag for optimistic write preconditions. Never assume every ETag is a content hash; generation logic belongs to the origin.
 
-## 4. Problem Details (RFC 9457): lỗi máy hiểu được
+## 4. Problem Details (RFC 9457): machine-readable errors
 
-**Problem Details** là dạng mô tả lỗi chuẩn hóa, thường được gửi dưới `Content-Type: application/problem+json`. Nó không thay thế status HTTP. Một response có thể là:
+**Problem Details** is a standardized error description format, typically sent with `Content-Type: application/problem+json`. It does not replace HTTP status. A response might look like:
 
 ~~~http
 PATCH /v1/orders/o-42 HTTP/1.1
@@ -164,53 +164,53 @@ X-Request-Id: req-912
 }
 ~~~
 
-| Trường | Ý nghĩa | Cách client dùng |
+| Field | Meaning | How the client uses it |
 |---|---|---|
-| `type` | **Định danh chính** của loại vấn đề dưới dạng URI reference; mặc định `about:blank` nếu thiếu | Phân nhánh theo ID ổn định, không theo ngôn ngữ mô tả |
-| `title` | Tóm tắt dành cho người đọc | Hiển thị đã kiểm soát; có thể được địa phương hóa |
-| `status` | Mã HTTP được ghi lại, **chỉ mang tính tham khảo** | Ưu tiên status thực từ response để quyết định protocol |
-| `detail` | Giải thích cho một lần xảy ra | Có thể hiển thị, **không parse chuỗi để điều khiển logic** |
-| `instance` | URI reference nhận diện lần xảy ra | Dùng cho hỗ trợ/audit nếu policy cho phép |
-| `code`, `invalidParams` | **Extension** do API tự định nghĩa | Chỉ parse khi hợp đồng ghi rõ kiểu/cấu trúc |
+| `type` | **Primary identifier** of the problem type as a URI reference; defaults to `about:blank` if absent | Branch on stable ID, not descriptive text |
+| `title` | Human-readable summary | Display with care; may be localized |
+| `status` | Recorded HTTP code, **advisory only** | Prefer actual response status for protocol decisions |
+| `detail` | Explanation for this specific occurrence | May be displayed, **never parse strings to drive logic** |
+| `instance` | URI reference identifying this occurrence | Use for support/audit if policy allows |
+| `code`, `invalidParams` | API-defined **extensions** | Parse only when the contract specifies exact types/structures |
 
-`type` là ID chuẩn; `code` là extension. Khi body `"status":400` nhưng HTTP trả `503`, **ưu tiên 503** và ghi nhận contract drift. Không tự truy cập `type` URL (nguy cơ SSRF/rò dữ liệu).
+`type` is the standard identifier; `code` is an extension. When the body says `"status":400` while HTTP returns `503`, **trust 503** and log contract drift. Never automatically fetch the `type` URL (risk of SSRF/data leakage).
 
-### 4.1. Nhận dạng đúng media type và body rỗng
+### 4.1. Identifying the right media type and empty body
 
-Chỉ parse Problem Details khi:
+Parse Problem Details only when:
 
-1. Response thật sự có body bytes.
-2. `Content-Type` phù hợp `application/problem+json`, có thể chứa tham số (ví dụ `; charset=utf-8`), so sánh media type không phân biệt hoa/thường.
-3. Body là JSON object có cấu trúc hợp lệ; nếu field vắng mặt, sử dụng mặc định RFC và giữ lại status HTTP.
+1. The response actually has body bytes.
+2. `Content-Type` matches `application/problem+json`, possibly with parameters (e.g., `; charset=utf-8`), using case-insensitive media type comparison.
+3. The body is a structurally valid JSON object; if fields are absent, apply RFC defaults and retain the HTTP status.
 
-`500` có thể kèm HTML gateway; `401` có thể không body nhưng có `WWW-Authenticate`. Giữ status/header khi parse thất bại; `application/json` hay một media type `+json` bất kỳ **không tự chứng minh** là Problem Details.
+A `500` may carry gateway HTML; a `401` may have no body but include `WWW-Authenticate`. Preserve status/headers when parsing fails; `application/json` or an arbitrary `+json` media type **does not automatically prove** a payload is Problem Details.
 
-### 4.2. Validation lỗi theo nhiều trường
+### 4.2. Multi-field validation errors
 
-Response `422 application/problem+json` có thể mang `code=VALIDATION_FAILED` và extension `"invalidParams":[{"name":"quantity","reason":"must be at least 1"}]`. `invalidParams` **không thuộc trường chuẩn RFC**, phải validate cấu trúc theo API contract. `detail`/`reason` có thể được dịch, không dùng làm mã máy; tránh log extension chứa PII.
+A `422 application/problem+json` response may carry `code=VALIDATION_FAILED` and an extension `"invalidParams":[{"name":"quantity","reason":"must be at least 1"}]`. `invalidParams` is **not a standard RFC field**, so validate its structure against the API contract. `detail`/`reason` may be translated and must not be used as machine codes; avoid logging extensions containing PII.
 
-### 4.3. Định nghĩa result theo dữ liệu nghiệp vụ
+### 4.3. Modeling outcomes by business meaning
 
-Thiết kế client tốt phân biệt rõ:
+Good client design clearly distinguishes:
 
 ~~~text
-Found<Order>              // 200 + DTO hợp lệ
-Created<Order>            // 201 + URI mới + optional body
-Accepted<Operation>       // 202 + nơi theo dõi, chưa hoàn tất
-Completed                 // 204, không body
-NotModified               // 304, yêu cầu cached representation phù hợp
+Found<Order>              // 200 + valid DTO
+Created<Order>            // 201 + new URI + optional body
+Accepted<Operation>       // 202 + tracking location, not yet complete
+Completed                 // 204, no body
+NotModified               // 304, requires matching cached representation
 RemoteFailure             // non-2xx + status, headers, optional Problem Details
-TransportFailure          // DNS, TLS, timeout, reset kết nối: CHƯA có HTTP status
-ProtocolFailure           // status/media type/schema/body không đúng contract
+TransportFailure          // DNS, TLS, timeout, connection reset: NO HTTP status yet
+ProtocolFailure           // status/media type/schema/body violates contract
 ~~~
 
-**Transport failure không đồng nghĩa server chưa xử lý.** Ví dụ client POST bị timeout sau khi server commit có thể đã tạo resource. Retry phải dựa vào idempotency key, trạng thái operation hoặc truy vấn đối soát, không suy rằng exception mạng là “chưa tạo”.
+**A transport failure does not mean the server did not process the request.** For instance, a client POST that times out after the server commits may already have created the resource. Retries must rely on idempotency keys, operation status, or reconciliation queries—never assume a network exception means "not created".
 
-## 5. Java 17+ HttpClient: xử lý response theo status trước
+## 5. Java 17+ HttpClient: handle responses by status first
 
-`java.net.http.HttpClient` có sẵn trong JDK (Java 11+). Ví dụ dưới đây dùng Java 17, Jackson `ObjectMapper` và DTO giả định. Đây là **khung adapter HTTP tập trung vào contract**: các import, repository logic, retry và wire integration được tách riêng.
+`java.net.http.HttpClient` is built into the JDK (Java 11+). The example below uses Java 17, Jackson `ObjectMapper`, and illustrative DTOs. It is a **contract-focused HTTP adapter skeleton**: imports, repository logic, retries, and wire integration are separated.
 
-### 5.1. Mô hình kết quả không làm mất status
+### 5.1. Result model that preserves status
 
 ~~~java
 record OrderView(String id, String status, long totalAmount) {}
@@ -228,9 +228,9 @@ record ClientReply<T>(
 ) {}
 ~~~
 
-`ClientReply` giữ metadata nhưng có thể chứa tổ hợp sai (vừa `value` vừa `problem`). Production nên dùng **sealed outcome types**/factory có invariant; đây là ví dụ tập trung vào cách đọc HTTP.
+`ClientReply` retains metadata but allows invalid combinations (both `value` and `problem`). Production code should use **sealed outcome types**/factories enforcing invariants; this example focuses on reading HTTP.
 
-### 5.2. Thực hiện GET, kiểm tra header và body
+### 5.2. Performing GET, checking headers and body
 
 ~~~java
 class OrderHttpClient {
@@ -260,7 +260,7 @@ class OrderHttpClient {
         Optional<URI> location = headers.firstValue("Location")
             .flatMap(v -> safeLocation(uri, v));
 
-        // Không parse response không được mang content.
+        // Do not parse responses that must carry no content.
         if (status == 204 || status == 304) {
             return new ClientReply<>(status, Optional.empty(),
                 Optional.empty(), etag, location);
@@ -299,7 +299,7 @@ class OrderHttpClient {
                     ));
                 }
             } catch (IOException malformed) {
-                // Ghi nhận protocol anomaly có kiểm soát; giữ nguyên status.
+                // Record controlled protocol anomaly; preserve status.
             }
         }
         return new ClientReply<>(status, Optional.empty(),
@@ -313,7 +313,7 @@ class OrderHttpClient {
     private static Optional<URI> safeLocation(URI base, String raw) {
         try {
             URI absolute = base.resolve(URI.create(raw));
-            // Chỉ giữ Location cùng scheme/host/port theo policy ví dụ.
+            // Only keep Location on same scheme/host/port per example policy.
             if (!Objects.equals(base.getScheme(), absolute.getScheme())
                     || !Objects.equals(base.getHost(), absolute.getHost())
                     || base.getPort() != absolute.getPort()) {
@@ -327,25 +327,25 @@ class OrderHttpClient {
 }
 ~~~
 
-Mã dùng `java.net.URI`, `java.net.http.*`, `java.io.IOException`, `java.time.Duration`, `java.util.*`, Jackson `ObjectMapper/JsonNode` và exception giả định `InvalidRemoteResponseException`. Token lấy từ credential provider, không ghi vào URI/log.
+The code uses `java.net.URI`, `java.net.http.*`, `java.io.IOException`, `java.time.Duration`, `java.util.*`, Jackson `ObjectMapper/JsonNode`, and an illustrative exception `InvalidRemoteResponseException`. Obtain tokens from a credential provider; never log them or place them in URIs.
 
-**Giới hạn:** `ofByteArray()` buffer toàn bộ body; chỉ dùng với response nhỏ và giới hạn kích thước ở transport. File lớn cần `ofFile`/`ofInputStream`, capped reader và cleanup. Phân biệt `IOException` mạng với lỗi JSON; không biến mọi `IOException` thành “400”.
+**Constraints:** `ofByteArray()` buffers the entire body; use it only for small responses with transport size limits. Large files require `ofFile`/`ofInputStream`, capped readers, and cleanup. Separate network `IOException` from JSON errors; never turn every `IOException` into "400".
 
-### 5.3. 304 và 204 phải được xử lý theo operation
+### 5.3. 304 and 204 must be handled per operation
 
-`304` chỉ trả metadata; tầng gọi phải có cache đúng key/variant. `204` hợp lệ cho nhiều thao tác ghi nhưng có thể **vi phạm hợp đồng GET Order** nếu GET luôn phải trả object. Rẽ nhánh theo **method + endpoint + status**.
+`304` returns only metadata; the caller must have a cache entry with matching key/variant. `204` is valid for many write operations but can **violate a GET Order contract** if GET must always return an object. Branch by **method + endpoint + status**.
 
-`sendAsync` trả `CompletableFuture<HttpResponse<T>>`; timeout có thể bị bọc trong `CompletionException`, không khiến retry tự nhiên an toàn.
+`sendAsync` returns `CompletableFuture<HttpResponse<T>>`; timeouts may be wrapped in `CompletionException` and do not make retries automatically safe.
 
-## 6. Spring RestClient và WebClient: chọn đường xử lý chủ động
+## 6. Spring RestClient and WebClient: choosing explicit handling paths
 
-Spring có **`RestClient`** đồng bộ (Framework 6.1+, Boot 3.2+) và **`WebClient`** reactive:
+Spring provides synchronous **`RestClient`** (Framework 6.1+, Boot 3.2+) and reactive **`WebClient`**:
 
-- `RestClient.retrieve()` mặc định xử lý 4xx/5xx bằng exception; `exchange(...)` cho phép đọc status/body chủ động.
-- `WebClient.retrieve()` mặc định phát error signal cho 4xx/5xx; `exchangeToMono(...)` cho phép tự quyết định.
-- `ResponseEntity<T>` có status/headers, còn `T=null` **không phân biệt** 204, 304 và 200 rỗng.
+- `RestClient.retrieve()` handles 4xx/5xx via exceptions by default; `exchange(...)` lets you inspect status/body explicitly.
+- `WebClient.retrieve()` emits an error signal for 4xx/5xx by default; `exchangeToMono(...)` gives explicit control.
+- `ResponseEntity<T>` exposes status/headers, whereas `T=null` **does not distinguish** 204, 304, and an empty 200.
 
-### 6.1. RestClient: giữ status và body ở một chỗ
+### 6.1. RestClient: keeping status and body in one place
 
 ~~~java
 record RawReply(int status, String contentType,
@@ -362,25 +362,25 @@ RawReply reply = client.delete()
         int status = response.getStatusCode().value();
         String type = response.getHeaders().getFirst("Content-Type");
         String etag = response.getHeaders().getETag();
-        // Chỉ minh họa cho response nhỏ; production phải giới hạn bytes.
+        // Illustrative for small responses only; production must cap bytes.
         byte[] data = response.getBody().readAllBytes();
         return new RawReply(status, type, etag, data);
     });
 
 if (reply.status() == 204) {
-    // Xóa thành công, không parse JSON.
+    // Deleted successfully, do not parse JSON.
 } else if (reply.status() == 409) {
-    // Nếu content type là application/problem+json thì parse problem.
+    // If content type is application/problem+json, parse problem.
 } else {
-    // Các status khác được phân nhánh riêng.
+    // Branch separately for other statuses.
 }
 ~~~
 
-`exchange` **không áp dụng status handlers của `retrieve`**. Client tự kiểm tra 409/204 và không parse body rỗng. `readAllBytes` chỉ dành cho response nhỏ; file lớn phải đọc giới hạn/streaming.
+`exchange` **does not apply `retrieve`'s status handlers**. The client checks 409/204 itself and avoids parsing empty bodies. `readAllBytes` is only for small responses; large files require bounded reading/streaming.
 
-GET đơn giản có thể dùng `retrieve().body(OrderView.class)`; operation có 201/202/204/304 cần adapter phân nhánh.
+Simple GETs can use `retrieve().body(OrderView.class)`; operations with 201/202/204/304 need a branching adapter.
 
-### 6.2. WebClient: không làm mất lỗi trong reactive chain
+### 6.2. WebClient: avoiding lost errors in a reactive chain
 
 ~~~java
 record RawReactiveReply(
@@ -408,70 +408,70 @@ Mono<RawReactiveReply> reply = client.get()
     });
 ~~~
 
-Tầng gọi map `RawReactiveReply` theo status, chỉ parse Problem Details đúng media type. `exchangeToMono` giải phóng body chưa đọc khi publisher hoàn thành; stream dài cần API streaming và cancellation.
+The caller maps `RawReactiveReply` by status and parses Problem Details only for the matching media type. `exchangeToMono` releases unread bodies once the publisher completes; long streams require streaming APIs and cancellation.
 
-**Không `block()` trên Netty event-loop.** `bodyToMono(String.class)` buffer nội dung: giới hạn kích thước và timeout. `onErrorResume` phải phân biệt lỗi mạng/decoder, không nuốt tất cả thành `Mono.empty()`.
+**Never call `block()` on the Netty event loop.** `bodyToMono(String.class)` buffers content: cap size and timeout. `onErrorResume` must distinguish network/decoder errors rather than swallowing everything into `Mono.empty()`.
 
-### 6.3. Chọn hướng xử lý theo mục tiêu
+### 6.3. Choosing a handling path by goal
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable choice |
 |---|---|
-| Java thuần, JDK 17+, ít dependency | `java.net.http.HttpClient` |
-| Spring MVC đồng bộ | `RestClient` với `exchange` hoặc status handler rõ ràng |
-| Spring WebFlux hoặc streaming | `WebClient` với `exchangeToMono`/`exchangeToFlux` |
-| SDK client cần domain error ổn định | Adapter riêng trả typed outcomes, không phơi exception thư viện ra mọi tầng |
+| Plain Java, JDK 17+, minimal dependencies | `java.net.http.HttpClient` |
+| Synchronous Spring MVC | `RestClient` with `exchange` or explicit status handlers |
+| Spring WebFlux or streaming | `WebClient` with `exchangeToMono`/`exchangeToFlux` |
+| Client SDK needing stable domain errors | Dedicated adapter returning typed outcomes without leaking library exceptions everywhere |
 
-Chọn theo stack, nhưng **diễn giải cùng một hợp đồng response nhất quán** trên mọi client.
+Choose based on stack, but **interpret the same response contract consistently** across every client.
 
-## 7. Những lỗi triển khai thường gặp
+## 7. Common implementation mistakes
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| `mapper.readValue(response.body(), OrderView.class)` cho mọi response | 204/304 bị lỗi JSON; 409 bị parse sai DTO | Rẽ nhánh theo method/status trước khi deserialize |
-| Tin `problem.status` hơn status HTTP | 503 có body ghi 400 bị xử lý sai | Giữ status thực; log contract inconsistency |
-| `onErrorResume(ex -> Mono.empty())` cho mọi exception | 401/429/503 thành “không có resource” | Phân biệt remote/transport/protocol failure |
-| Trả duy nhất `OrderView` | Mất `ETag`, `Location`, `Retry-After` | Dùng typed result kèm metadata cần thiết |
-| JSON `null` xem như body rỗng | Không phát hiện schema drift | Kiểm tra schema và raw body length riêng |
+| `mapper.readValue(response.body(), OrderView.class)` for all responses | 204/304 fail JSON parsing; 409 parses wrong DTO | Branch on method/status before deserializing |
+| Trusting `problem.status` over HTTP status | 503 with body saying 400 gets mishandled | Keep actual status; log contract inconsistency |
+| `onErrorResume(ex -> Mono.empty())` for every exception | 401/429/503 look like "resource missing" | Separate remote/transport/protocol failures |
+| Returning only `OrderView` | Loses `ETag`, `Location`, `Retry-After` | Return typed results carrying needed metadata |
+| Treating JSON `null` as empty body | Misses schema drift | Check schema and raw body length separately |
 
-Đặc biệt, khi gateway trả HTML `502`, không cố ép thành Problem Details; khi cache không còn representation, không dùng `304` để dựng lại DTO.
+Specifically, when a gateway returns HTML `502`, never force-parse it as Problem Details; when no cached representation exists, never use `304` to reconstruct a DTO.
 
-## 8. Bảo mật và độ tin cậy ở phía client
+## 8. Security and reliability on the client side
 
-HTTP client là một **ranh giới tin cậy**: remote server, gateway và proxy có thể gửi header/body không đúng hợp đồng, kể cả vô tình. Những biện pháp quan trọng:
+The HTTP client is a **trust boundary**: remote servers, gateways, and proxies can send off-contract headers/bodies, even accidentally. Key safeguards:
 
-- **HTTPS/TLS:** dùng chứng chỉ tin cậy và hostname verification; không tắt validation để “sửa lỗi test”. Giới hạn host đích, không nhận URL tùy ý từ user nếu có thể dẫn tới SSRF.
-- **Bearer token:** lấy từ credential provider tin cậy, giới hạn scope/audience. Không log `Authorization`, cookie, raw Problem Details có PII hoặc signed URL. Với `401`, chỉ refresh token theo policy; tránh refresh loop.
-- **Redirect/Location:** mặc định từ chối chuyển credential sang host khác. Khi poll `Location` hoặc theo `Link`, validate URI origin/scheme và đường dẫn theo quy ước; không tự GET mọi URI trong `type`/`instance` của lỗi.
-- **Cache đa tenant:** key bao gồm resource, user/tenant, content negotiation và những điều kiện `Vary`; chú ý `Cache-Control: private/no-store`, không dùng 304 để lộ bản lưu của principal khác.
-- **Giới hạn tài nguyên:** connect/response timeout, giới hạn response bytes và độ sâu JSON, decompression ratio khi thích hợp; có deadline cho retry và circuit breaker/bulkhead nếu ứng dụng cần.
-- **Retry an toàn:** phân biệt transport timeout và HTTP 503; chỉ retry request có tính idempotent hoặc POST có idempotency key **được server thực thi**. Không tạo key mới cho retry cùng ý định.
+- **HTTPS/TLS:** use trusted certificates and hostname verification; never disable validation to "fix tests". Restrict target hosts and never accept arbitrary URLs from users if SSRF could result.
+- **Bearer tokens:** obtain from a trusted credential provider with scoped audience/permissions. Never log `Authorization`, cookies, raw Problem Details containing PII, or signed URLs. On `401`, refresh tokens only per policy; avoid refresh loops.
+- **Redirects/Location:** refuse forwarding credentials to other hosts by default. When polling `Location` or following `Link`, validate URI origin/scheme and path conventions; never automatically GET arbitrary URIs inside error `type`/`instance` fields.
+- **Multi-tenant caching:** keys must include resource, user/tenant, content negotiation, and `Vary` dimensions; respect `Cache-Control: private/no-store`, never using 304 to expose another principal's cached entry.
+- **Resource bounds:** connect/response timeouts, limits on response bytes, JSON nesting depth, and decompression ratio where appropriate; enforce retry deadlines and circuit breakers/bulkheads where needed.
+- **Safe retries:** distinguish transport timeouts from HTTP 503; retry only idempotent requests or POSTs with **server-enforced** idempotency keys. Never generate a new key when retrying the same intent.
 
-`403` không được khắc phục bằng retry cùng token; `409` chỉ retry nếu loại conflict/`type`/`code` và hợp đồng cho phép.
+`403` cannot be fixed by retrying with the same token; `409` is retried only if the conflict `type`/`code` and contract allow it.
 
-## 9. Kiểm thử status/header/body bằng response giả lập
+## 9. Testing status/headers/body with simulated responses
 
-### 9.1. Ma trận tối thiểu
+### 9.1. Minimum matrix
 
-| Ca | Response mô phỏng | Kỳ vọng |
+| Case | Simulated response | Expectation |
 |---|---|---|
-| C01 | `200 application/json` với DTO hợp lệ | Parse đúng field |
-| C02 | `200` body rỗng dù contract cần DTO | **Protocol failure**, không tạo DTO mặc định |
-| C03 | `200` body là JSON `null` | Phân biệt với body 0 byte |
-| C04 | `201` + `Location` relative | Resolve URI trong origin cho phép |
-| C05 | `202` + `Location`/`Retry-After` | Nhận job, chưa đánh dấu completed |
-| C06 | `204` + `ETag`, body rỗng | Thành công, giữ ETag, không parse JSON |
-| C07 | `304` + `ETag` khi cache hợp lệ | Dùng cached representation đúng key |
-| C08 | `304` nhưng không có cache | GET lại không điều kiện hoặc báo cache miss |
-| C09 | `409 application/problem+json` hợp lệ | Giữ status, type/code; không parse thành DTO |
-| C10 | `503` body HTML hoặc `401` không body | Giữ status/headers, fallback an toàn |
-| C11 | `429 Retry-After` dạng giây hoặc HTTP-date | Parse, chặn retry quá hạn mức |
-| C12 | Response có `Location` sang host lạ | Không gửi token sang host khác |
-| C13 | HTTP 503 nhưng `problem.status=400` | Quyết định theo **503**, báo contract inconsistency |
-| C14 | Request mất kết nối sau POST | Không coi là “chưa commit”, đối soát/idempotency |
+| C01 | `200 application/json` with valid DTO | Fields parsed accurately |
+| C02 | `200` empty body when contract requires DTO | **Protocol failure**, no default DTO fabricated |
+| C03 | `200` body is JSON `null` | Distinguished from 0-byte body |
+| C04 | `201` + relative `Location` | URI resolved within allowed origin |
+| C05 | `202` + `Location`/`Retry-After` | Job accepted, not marked completed |
+| C06 | `204` + `ETag`, empty body | Succeeded, ETag preserved, no JSON parsed |
+| C07 | `304` + `ETag` with valid cache | Cached representation used with matching key |
+| C08 | `304` with no cache | Unconditional GET or cache miss reported |
+| C09 | Valid `409 application/problem+json` | Status, type/code preserved; not parsed as DTO |
+| C10 | `503` HTML body or `401` empty body | Status/headers preserved, safe fallback |
+| C11 | `429 Retry-After` as seconds or HTTP-date | Parsed, retries capped within limits |
+| C12 | Response has `Location` to foreign host | No token sent to other host |
+| C13 | HTTP 503 yet `problem.status=400` | Decided by **503**, contract inconsistency logged |
+| C14 | Connection lost after POST | Not treated as "uncommitted"; reconciled/idempotent |
 
-### 9.2. MockRestServiceServer: chứng minh 304 không có DTO
+### 9.2. MockRestServiceServer: proving 304 has no DTO
 
-Với Spring Framework 6.1+ có `MockRestServiceServer` tích hợp `RestClient.Builder`. Một unit/integration-style client test:
+Spring Framework 6.1+ integrates `MockRestServiceServer` with `RestClient.Builder`. A unit/integration-style client test:
 
 ~~~java
 @Test
@@ -503,11 +503,11 @@ void notModifiedKeepsEtagWithoutParsingJson() throws Exception {
 }
 ~~~
 
-Ví dụ lược import; test riêng cache key, `Vary` và tenant để chặn rò dữ liệu.
+Imports omitted; test cache keys, `Vary`, and tenants separately to prevent data leaks.
 
-### 9.3. Test Problem Details và 204
+### 9.3. Testing Problem Details and 204
 
-Với cùng mock server, mô phỏng:
+Using the same mock server, simulate:
 
 ~~~java
 server.expect(requestTo("https://api.example.test/v1/orders/o-42"))
@@ -520,35 +520,35 @@ server.expect(requestTo("https://api.example.test/v1/orders/o-42"))
             """));
 ~~~
 
-Adapter dùng `exchange` phải trả `status=409`, `problem.type` và `code`, **không ném Jackson parse exception vì cố đọc OrderView**. Test riêng `204` với body 0 byte và `ETag` sau DELETE, khẳng định không parse JSON; `200` body 0 byte phải tạo lỗi contract nếu endpoint bắt buộc trả DTO. Với `WebClient` có thể dùng mock HTTP server (ví dụ WireMock/MockWebServer) hoặc test `ExchangeFunction` ở mức phù hợp, đồng thời xác nhận không buffer vô hạn.
+An adapter using `exchange` must return `status=409`, `problem.type`, and `code`, **without throwing a Jackson parse exception from attempting to read OrderView**. Test `204` separately with a 0-byte body and `ETag` after DELETE, verifying no JSON parsing occurs; a 0-byte `200` must raise a contract error if the endpoint requires a DTO. With `WebClient`, use a mock HTTP server (e.g., WireMock/MockWebServer) or test `ExchangeFunction` at the proper layer while ensuring unbounded buffering is avoided.
 
-## 10. Bài tập thực hành và lời giải
+## 10. Practical exercise and solution
 
-**Bài tập:** Client Java gọi một API tạo báo cáo. Hãy xác định hành động tiếp theo khi nhận:
+**Exercise:** A Java client calls a report-generation API. Determine the next action when receiving:
 
-1. `POST /v1/reports` trả **202**, `Location: /v1/jobs/j-9`, `Retry-After: 5`, body `{"status":"QUEUED"}`.
-2. `GET /v1/jobs/j-9` trả **200**, JSON `{"status":"SUCCEEDED","result":"/v1/reports/r-7"}`.
-3. `DELETE /v1/reports/r-7` trả **204**, `ETag: "report-v8"`, không body.
-4. `PATCH /v1/reports/r-7` trả **409**, `application/problem+json` có `type=.../report-locked`.
-5. `GET` với `If-None-Match` trả **304** nhưng client đã xóa cache local.
+1. `POST /v1/reports` returns **202**, `Location: /v1/jobs/j-9`, `Retry-After: 5`, body `{"status":"QUEUED"}`.
+2. `GET /v1/jobs/j-9` returns **200**, JSON `{"status":"SUCCEEDED","result":"/v1/reports/r-7"}`.
+3. `DELETE /v1/reports/r-7` returns **204**, `ETag: "report-v8"`, no body.
+4. `PATCH /v1/reports/r-7` returns **409**, `application/problem+json` with `type=.../report-locked`.
+5. `GET` with `If-None-Match` returns **304**, but the client already cleared its local cache.
 
-**Lời giải:** (1) lưu trạng thái accepted, xác minh `Location` thuộc origin được phép, poll theo deadline/backoff (không coi 202 là đã hoàn thành); (2) sau khi job SUCCEEDED, lấy result URI theo policy và quyền; (3) xem là xóa thành công, giữ metadata cần thiết, không parse JSON; (4) giữ status/type/code, hiển thị lỗi nghiệp vụ hoặc hướng xử lý, không retry vô hạn; (5) không tự tạo dữ liệu từ 304, thực hiện GET không điều kiện hoặc báo cache miss để khôi phục representation.
+**Solution:** (1) store accepted state, validate `Location` belongs to an allowed origin, poll with deadline/backoff (never treat 202 as completed); (2) once the job SUCCEEDED, fetch the result URI per policy and permissions; (3) treat as successful deletion, retain needed metadata, do not parse JSON; (4) preserve status/type/code, surface business error or remediation, do not retry infinitely; (5) never fabricate data from 304—issue an unconditional GET or report a cache miss to restore the representation.
 
-**Câu hỏi nâng cao:** Nếu POST bị timeout ngay sau khi server lưu report nhưng trước response 202, bạn có gửi lại với idempotency key mới không? **Không.** Giữ cùng key nếu server hỗ trợ, hoặc truy vấn trạng thái bằng business reference/operation ID để tránh tạo báo cáo trùng.
+**Bonus question:** If POST times out right after the server saves the report but before the 202 response, should you resend with a new idempotency key? **No.** Keep the same key if the server supports it, or query status via business reference/operation ID to avoid creating duplicate reports.
 
-## 11. Checklist trước khi phát hành Java client
+## 11. Pre-release checklist for Java clients
 
-- [ ] Mỗi operation có bảng status được hỗ trợ; phân biệt **200/201/202/204/304**.
-- [ ] Không deserialize body của HEAD, 1xx, 204, 205, 304; phân biệt **0 byte / `null` / `{}`**.
-- [ ] Đọc đúng `Content-Type` trước khi chọn DTO/Problem Details; có fallback khi body lỗi rỗng/HTML.
-- [ ] Giữ **HTTP status thực** kể cả khi `problem.status` lệch; phân nhánh theo `type`/`code` đã công bố.
-- [ ] Parse `Location`, `ETag`, `Retry-After`, `WWW-Authenticate` có kiểm tra, không truyền bearer qua origin lạ.
-- [ ] Không dùng 304 nếu cache thiếu/sai user/tenant/variant; tuân thủ `Vary` và cache policy.
-- [ ] Phân biệt **HTTP error**, **transport failure** và **protocol/serialization failure**.
-- [ ] Retry có deadline, budget và idempotency; POST timeout không tự khẳng định rollback.
-- [ ] Có timeout/giới hạn body, TLS validation, log không lộ token/PII và test 401/403/429/503.
-- [ ] Contract test có các ca empty body, Problem Details, response sai schema và header bất thường.
+- [ ] Every operation has a supported status table; distinguish **200/201/202/204/304**.
+- [ ] Do not deserialize bodies of HEAD, 1xx, 204, 205, 304; distinguish **0 bytes / `null` / `{}`**.
+- [ ] Read `Content-Type` accurately before choosing DTO/Problem Details; include fallback for empty/HTML error bodies.
+- [ ] Preserve **actual HTTP status** even if `problem.status` diverges; branch on published `type`/`code`.
+- [ ] Validate `Location`, `ETag`, `Retry-After`, `WWW-Authenticate` when parsing; never send bearer tokens across untrusted origins.
+- [ ] Never use 304 if cache is missing or mismatches user/tenant/variant; respect `Vary` and cache policies.
+- [ ] Distinguish **HTTP error**, **transport failure**, and **protocol/serialization failure**.
+- [ ] Retries have deadlines, budgets, and idempotency; POST timeout does not prove rollback.
+- [ ] Enforce timeouts/body limits, TLS validation, logs free of tokens/PII, and tests for 401/403/429/503.
+- [ ] Contract tests cover empty bodies, Problem Details, off-schema responses, and abnormal headers.
 
-**Nguồn tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Java HttpClient API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html), [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html) và [Spring WebClient](https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [Java HttpClient API](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html), [Spring Framework — REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html), and [Spring WebClient](https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html).
 
-**Kết luận:** Java REST client đúng hợp đồng cần **đọc status trước**, giữ những header có ý nghĩa và chỉ deserialize **body khi thật sự có và đúng media type**. `204` là thành công không body, `304` là tình huống cache, còn Problem Details cung cấp mã lỗi có cấu trúc **nhưng không thay HTTP status**. Kết hợp các nguyên tắc này với bảo mật, giới hạn tài nguyên và kiểm thử response giả lập giúp client hoạt động đáng tin cậy trước cả lỗi nghiệp vụ lẫn sự cố mạng.
+**Conclusion:** A contract-compliant Java REST client must **read status first**, preserve meaningful headers, and deserialize **bodies only when actually present and matching the media type**. `204` is success with no body, `304` is a caching outcome, and Problem Details provides structured error codes **without replacing HTTP status**. Combining these principles with security, resource limits, and simulated-response testing keeps clients reliable under both business errors and network failures.

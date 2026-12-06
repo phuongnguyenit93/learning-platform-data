@@ -1,25 +1,25 @@
-# Quản lý destination, subscription mồ côi và thời hạn lưu giữ
+# Managing Destinations, Orphaned Subscriptions, and Retention Policies
 
-> **Chương:** Vận hành  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Quản lý vòng đời address, queue, topic và durable subscription; nhận diện subscription thực sự mồ côi; đặt thời hạn lưu giữ cho message thường, message hết hạn và message lỗi; retire destination có kiểm soát để không xóa backlog hoặc làm mất sự kiện đang được nghiệp vụ sử dụng.
+> **Chapter:** Operations  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Managing the lifecycle of addresses, queues, topics, and durable subscriptions; identifying genuinely orphaned subscriptions; configuring retention for normal, expired, and failed messages; retiring destinations safely without deleting active backlogs or dropping events still used by the business.
 
-## 1. Destination có vòng đời, không chỉ là một cái tên
+## 1. Destinations Have a Lifecycle, Not Just a Name
 
-Một broker vận hành lâu ngày thường tích lũy destination do ứng dụng tự tạo, phiên bản cũ để lại, durable subscriber đã ngừng chạy, queue retry/DLQ và message quá hạn. Nếu không có inventory và chính sách vòng đời, những resource này tiếp tục giữ storage, metadata, journal records và message mà không còn consumer chịu trách nhiệm.
+A long-running broker accumulates destinations auto-created by applications, left behind by older versions, offline durable subscribers, retry/DLQ queues, and expired messages. Without an inventory and lifecycle policy, these resources keep holding storage, metadata, journal records, and messages with no responsible consumer.
 
-Trước khi dọn dẹp, cần phân biệt các khái niệm:
+Before cleaning up, distinguish these concepts:
 
-| Resource | Ý nghĩa | Điều cần quản lý |
+| Resource | Meaning | What Must Be Managed |
 | --- | --- | --- |
-| **Address** (Artemis) | Điểm nhận message và áp dụng routing; có thể bind nhiều queue | Routing type, owner, auto-create, auto-delete |
-| **Queue** | Nơi lưu message và phân phối tới consumer | Backlog, consumer, scheduled/delivering, retention, quyền xóa |
-| **Topic** (JMS) | Mô hình publish/subscribe; trên Artemis ánh xạ thành address MULTICAST | Subscriber, durable subscription và vòng đời queue tương ứng |
-| **Durable subscription** | Đăng ký topic có danh tính, broker giữ message khi subscriber offline | Client ID, subscription name, last activity, backlog và thời hạn tồn tại |
-| **Expiry destination** | Nơi nhận message đã hết TTL để kiểm tra hoặc lưu vết | Retention riêng, quyền truy cập và quy trình dọn |
-| **Dead-letter destination (DLQ/DLA)** | Nơi giữ message vượt quá số lần delivery thất bại | Điều tra, replay, thời hạn lưu giữ và xử lý poison message |
+| **Address** (Artemis) | Endpoint receiving messages and applying routing; can bind multiple queues | Routing type, owner, auto-create, auto-delete |
+| **Queue** | Holds messages and distributes them to consumers | Backlog, consumers, scheduled/delivering, retention, delete permissions |
+| **Topic** (JMS) | Publish/subscribe model; maps to a MULTICAST address in Artemis | Subscribers, durable subscriptions, and corresponding queue lifecycles |
+| **Durable subscription** | Named topic subscription where the broker retains messages while the subscriber is offline | Client ID, subscription name, last activity, backlog, and lifetime limit |
+| **Expiry destination** | Receives expired TTL messages for inspection or audit | Separate retention, access control, and cleanup procedure |
+| **Dead-letter destination (DLQ/DLA)** | Holds messages exceeding failed delivery thresholds | Investigation, replay, retention, and poison message handling |
 
-**Address không đồng nghĩa queue.** Một address Artemis có thể có nhiều queue; xóa một queue không nhất thiết xóa address, còn xóa address có thể ảnh hưởng mọi queue đang bind vào nó. Với Classic, queue/topic là destination được quản lý trực tiếp.
+**An address is not a queue.** One Artemis address can bind multiple queues; deleting one queue does not necessarily delete the address, whereas deleting an address can affect every queue bound to it. In Classic, queues and topics are managed directly as destinations.
 
 ```mermaid
 flowchart TB
@@ -28,107 +28,107 @@ flowchart TB
     A --> Q3["Queue / Subscription C"]
     Q1 --> C1["Consumer A"]
     Q2 --> C2["Consumer B"]
-    Q3 -. "Subscriber offline" .-> O["Durable subscription\nbacklog còn được giữ"]
+    Q3 -. "Subscriber offline" .-> O["Durable subscription\nbacklog retained"]
     Q1 -. "TTL reached" .-> E["Expiry address / queue"]
     Q1 -. "Delivery attempts exceeded" .-> D["Dead-letter address / queue"]
 ```
 
-Một resource không có consumer chưa chắc là resource mồ côi. Durable subscription được thiết kế để sống qua thời gian subscriber offline. Xóa chỉ dựa vào consumer count bằng 0 có thể làm mất backlog mà subscriber sẽ cần khi quay lại.
+A resource with zero consumers is not automatically orphaned. Durable subscriptions are designed to outlive offline periods. Deleting solely based on `consumer count == 0` can wipe backlogs a subscriber expects upon returning.
 
-## 2. Xây inventory trước khi xóa
+## 2. Build an Inventory Before Deleting
 
-### 2.1. Những thông tin cần có cho mỗi destination
+### 2.1. Required Details for Each Destination
 
-Inventory tối thiểu nên ghi:
+Minimum inventory fields:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Broker/cluster | broker-orders-prod | Xác định nơi resource tồn tại |
-| Resource type | Address, queue, topic subscription, DLQ | Chọn đúng API và vòng đời |
-| Tên đầy đủ | orders.created, billing-v2 | Tránh nhầm tên gần giống |
-| Owner/service | order-service, billing-worker | Tìm người chịu trách nhiệm |
-| Environment | dev, staging, prod | Tránh thao tác sai môi trường |
-| Routing | ANYCAST, MULTICAST | Hiểu cách message được phân phối |
-| Durable/temporary | Durable queue, temporary queue | Ước lượng khả năng tồn tại sau restart |
-| Consumers | 0, 1, 8 | Phát hiện subscriber đang hoạt động |
-| Message count | 0, 12.450 | Backlog có còn không |
-| Delivering/scheduled | 3 / 20 | Có message đang xử lý hoặc chờ lịch không |
-| Last producer/consumer activity | Timestamp | Nhận diện resource không còn được dùng |
-| Retention class | 15 phút, 7 ngày, 90 ngày | Quyết định TTL và cleanup |
-| Change owner / ticket | OPS-1234 | Audit và phê duyệt xóa |
+| Broker/cluster | `broker-orders-prod` | Identify where the resource lives |
+| Resource type | Address, queue, topic subscription, DLQ | Choose the right API and lifecycle |
+| Full name | `orders.created`, `billing-v2` | Avoid confusing similar names |
+| Owner/service | `order-service`, `billing-worker` | Identify the responsible team |
+| Environment | `dev`, `staging`, `prod` | Avoid acting on the wrong environment |
+| Routing | ANYCAST, MULTICAST | Understand message distribution |
+| Durable/temporary | Durable queue, temporary queue | Gauge persistence across restarts |
+| Consumers | 0, 1, 8 | Spot active subscribers |
+| Message count | 0, 12,450 | Check if backlog remains |
+| Delivering/scheduled | 3 / 20 | Detect in-flight or scheduled messages |
+| Last producer/consumer activity | Timestamp | Spot unused resources |
+| Retention class | 15 minutes, 7 days, 90 days | Determine TTL and cleanup |
+| Change owner / ticket | `OPS-1234` | Audit and deletion approval |
 
-Không phải broker nào cũng lưu mọi thông tin owner/last activity. Các trường đó có thể phải đến từ deployment manifest, service catalog, client ID, metrics và log. **Không tự suy owner chỉ từ prefix tên queue.**
+Not every broker stores owner or last-activity metadata natively. Those fields may need to come from deployment manifests, service catalogs, client IDs, metrics, and logs. **Never guess an owner solely from a queue name prefix.**
 
-### 2.2. Artemis: kiểm tra address và queue theo đúng cấp
+### 2.2. Artemis: Inspecting Addresses and Queues at the Right Level
 
-Artemis có management API/JMX cho broker và từng queue:
+Artemis exposes management APIs/JMX for the broker and individual queues:
 
-- ActiveMQServerControl.getQueueNames() liệt kê queue được deploy.
-- QueueControl.getConsumerCount() cho biết consumer của queue cụ thể.
-- QueueControl.getMessageCount() cho biết số message còn trên queue.
-- QueueControl.getDeliveringCount() cho biết số message đang delivering.
-- QueueControl.getScheduledCount() cho biết số message được schedule.
-- QueueControl.getMessagesAdded() và getMessagesAcknowledged() hỗ trợ đối chiếu hoạt động.
+- `ActiveMQServerControl.getQueueNames()` lists deployed queues.
+- `QueueControl.getConsumerCount()` reports consumers on a specific queue.
+- `QueueControl.getMessageCount()` reports remaining messages on the queue.
+- `QueueControl.getDeliveringCount()` reports messages currently delivering.
+- `QueueControl.getScheduledCount()` reports scheduled messages.
+- `QueueControl.getMessagesAdded()` and `getMessagesAcknowledged()` help reconcile activity.
 
-Có thể dùng Artemis CLI trong shell đã kết nối broker để chạy lệnh thống kê:
+You can run the Artemis CLI inside a connected shell for statistics:
 
 ```text
 Apache Artemis > queue stat
 ```
 
-Bảng thống kê thường gồm queue name, address, consumer count, message count, messages added, delivering count, acknowledged count, scheduled count và routing type. Đây là snapshot; khi điều tra cần ghi timestamp và đọc lại sau khi workload dừng.
+The output table usually lists queue name, address, consumer count, message count, messages added, delivering count, acknowledged count, scheduled count, and routing type. This is a snapshot; during investigation, record timestamps and re-read after workloads stop.
 
-**Không chỉ nhìn message count bằng 0.** Queue có thể còn scheduled message, message đang delivering, transaction chưa hoàn tất hoặc producer vẫn tiếp tục gửi. Trước khi xóa, kiểm tra cả các trường này và xác minh producer đã dừng.
+**Do not look at `message count == 0` alone.** A queue may still hold scheduled messages, delivering messages, open transactions, or active producers. Before deleting, verify all these fields and confirm producers have stopped.
 
-### 2.3. Classic: kiểm tra queue, topic và durable subscribers
+### 2.3. Classic: Inspecting Queues, Topics, and Durable Subscribers
 
-ActiveMQ Classic cung cấp JMX MBeans:
+ActiveMQ Classic provides JMX MBeans:
 
-- BrokerViewMBean liệt kê queue/topic, connection và durable subscribers.
-- getDurableTopicSubscribers() cho danh sách durable subscribers đang hoạt động.
-- getInactiveDurableTopicSubscribers() cho các durable subscribers hiện không có consumer.
-- DestinationViewMBean/QueueViewMBean cung cấp QueueSize, ConsumerCount, InFlightCount, enqueue/dequeue và các thống kê destination.
+- `BrokerViewMBean` lists queues/topics, connections, and durable subscribers.
+- `getDurableTopicSubscribers()` returns active durable subscribers.
+- `getInactiveDurableTopicSubscribers()` returns durable subscribers currently without consumers.
+- `DestinationViewMBean`/`QueueViewMBean` exposes `QueueSize`, `ConsumerCount`, `InFlightCount`, enqueue/dequeue counts, and destination stats.
 
-Web Console/JConsole có thể dùng để duyệt queue, xem durable subscriptions và theo dõi backlog. Một durable subscription inactive vẫn có thể giữ message. Hãy kiểm tra **client ID + subscriber name + topic + backlog**, không chỉ nhìn subscriber đang offline.
+Web Console/JConsole can browse queues, view durable subscriptions, and monitor backlogs. An inactive durable subscription can still hold messages. Inspect **client ID + subscriber name + topic + backlog**, not just offline status.
 
-### 2.4. Khi nào được gọi là subscription mồ côi?
+### 2.4. When Is a Subscription Genuinely Orphaned?
 
-Một durable subscription nên được đưa vào danh sách review khi có nhiều dấu hiệu cùng lúc:
+A durable subscription should be flagged for review when multiple indicators align:
 
-1. Không có active consumer trong thời gian dài.
-2. Không tìm được service/deployment owner đang sử dụng client ID và subscription name.
-3. Ứng dụng đã được decommission hoặc migration sang subscription identity mới.
-4. Backlog không còn giá trị nghiệp vụ, hoặc đã được export/replay theo quyết định của owner.
-5. Hết thời hạn offline được quy định trong retention policy.
-6. Không có change, DR, audit hoặc legal hold đang yêu cầu giữ subscription.
+1. No active consumer for a prolonged period.
+2. No service/deployment owner can be found using that client ID and subscription name.
+3. The application was decommissioned or migrated to a new subscription identity.
+4. Backlog has no remaining business value, or was exported/replayed per owner decision.
+5. Offline duration exceeds the limit defined in the retention policy.
+6. No active change, DR, audit, or legal hold requires retaining the subscription.
 
-**Offline không đồng nghĩa orphan.** Một subscriber có thể chạy theo lịch, chờ đợt batch tiếp theo, hoặc đang trong quá trình DR. Chỉ cleanup khi owner và chính sách đã xác nhận.
+**Offline does not mean orphaned.** A subscriber may run on a schedule, wait for the next batch window, or be undergoing DR. Only clean up after owner and policy confirmation.
 
-## 3. Phân biệt auto-create và auto-delete trên Artemis
+## 3. Distinguishing Auto-Create and Auto-Delete in Artemis
 
-### 3.1. Các setting có phạm vi khác nhau
+### 3.1. Settings with Different Scopes
 
-Artemis điều khiển việc tự tạo/xóa resource qua address-setting trong broker.xml. Các setting thường bị nhầm lẫn:
+Artemis controls automatic resource creation/deletion via `address-setting` in `broker.xml`. Commonly confused settings:
 
-| Setting | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| auto-create-addresses | Cho phép tự tạo address khi client gửi/consume vào resource chưa tồn tại |
-| auto-create-queues | Cho phép tự tạo queue trong trường hợp protocol/client cần |
-| auto-delete-queues | Tự xóa **auto-created queues** khi không còn consumer và message count đạt ngưỡng |
-| auto-delete-created-queues | Chính sách auto-delete cho queue được tạo theo cách khác; mặc định là false |
-| auto-delete-queues-delay | Thời gian chờ trước khi xóa queue đủ điều kiện, đơn vị ms |
-| auto-delete-queues-message-count | Message count tối đa để queue đủ điều kiện auto-delete; mặc định 0 |
-| auto-delete-addresses | Xóa auto-created address khi address không còn queue |
-| auto-delete-addresses-delay | Thời gian chờ trước khi xóa address rỗng |
-| address-queue-scan-period | Chu kỳ broker quét queue/address để xem có đủ điều kiện auto-delete |
+| `auto-create-addresses` | Allows auto-creating an address when a client sends/consumes on a nonexistent resource |
+| `auto-create-queues` | Allows auto-creating queues where protocol/clients require it |
+| `auto-delete-queues` | Auto-deletes **auto-created queues** when consumer count is zero and message count hits threshold |
+| `auto-delete-created-queues` | Auto-delete policy for queues created via other mechanisms; defaults to `false` |
+| `auto-delete-queues-delay` | Wait duration before deleting eligible queues, in ms |
+| `auto-delete-queues-message-count` | Maximum message count for a queue to qualify for auto-delete; defaults to `0` |
+| `auto-delete-addresses` | Deletes auto-created addresses when no queues remain |
+| `auto-delete-addresses-delay` | Wait duration before deleting empty addresses |
+| `address-queue-scan-period` | Broker scan interval checking queues/addresses for auto-delete eligibility |
 
-Mặc định của một số auto-delete setting có thể khiến queue auto-created rỗng và không có consumer bị xóa sau scan. Đừng áp dụng mặc định đó cho namespace destination bền vững mà không review.
+Defaults for certain auto-delete settings may delete empty auto-created queues with zero consumers after a scan. Never apply those defaults to durable business destination namespaces without reviewing.
 
-**Điểm đặc biệt với JMS topic:** Artemis tạo queue đại diện cho subscription khi consumer kết nối tới topic/address MULTICAST. Việc tạo subscription queue phục vụ ngữ nghĩa JMS có thể diễn ra ngay cả khi auto-create-queues=false; không dùng setting này để kết luận mọi durable subscription đều không thể xuất hiện tự động.
+**Special note for JMS topics:** Artemis creates queues representing subscriptions when consumers connect to a MULTICAST topic/address. Subscription queue creation for JMS semantics can occur even when `auto-create-queues=false`; do not rely on that setting to conclude durable subscriptions cannot appear automatically.
 
-### 3.2. Cấu hình namespace nghiệp vụ không tự xóa
+### 3.2. Disabling Auto-Delete on Business Namespaces
 
-Ví dụ dưới đây giữ các destination đã provision trong namespace app.orders. Gộp các setting vào phần address-settings **đã có** trong core của broker.xml:
+The example below preserves provisioned destinations in the `app.orders` namespace. Merge these settings into the **existing** `address-settings` section inside `<core>` of `broker.xml`:
 
 ```xml
 <address-settings>
@@ -136,7 +136,7 @@ Ví dụ dưới đây giữ các destination đã provision trong namespace app
         <auto-create-addresses>false</auto-create-addresses>
         <auto-create-queues>false</auto-create-queues>
 
-        <!-- Destination nghiệp vụ do release quản lý -->
+        <!-- Business destinations managed by release -->
         <auto-delete-queues>false</auto-delete-queues>
         <auto-delete-created-queues>false</auto-delete-created-queues>
         <auto-delete-addresses>false</auto-delete-addresses>
@@ -144,23 +144,23 @@ Ví dụ dưới đây giữ các destination đã provision trong namespace app
 </address-settings>
 ```
 
-Đây là trích đoạn, không tạo thêm address-settings nếu broker đã có section này. Dấu # là wildcard cho nhiều segment trong cú pháp Artemis mặc định; kiểm tra các rule cụ thể hơn vì address settings có thể được áp dụng theo mức độ match.
+This is a snippet; do not create a second `address-settings` block if one already exists. `#` is the multi-segment wildcard in default Artemis syntax; inspect more specific rules because address settings apply by match specificity.
 
-**Vì sao tắt auto-delete ở namespace này?** Queue orders có thể tạm thời không có consumer trong lúc deploy, scale-to-zero hoặc DR nhưng vẫn giữ backlog cần xử lý. Việc xóa queue sẽ làm mất chính nơi lưu message.
+**Why disable auto-delete in this namespace?** Order queues may temporarily have zero consumers during deploys, scale-to-zero, or DR while still retaining backlog that needs processing. Deleting the queue destroys the very storage holding those messages.
 
-### 3.3. Tách namespace ephemeral và durable
+### 3.3. Separating Ephemeral and Durable Namespaces
 
-Không nên tắt auto-delete toàn broker chỉ vì một nhóm queue quan trọng. Có thể chia namespace:
+Do not disable auto-delete broker-wide just for one critical queue group. Split namespaces instead:
 
-| Namespace | Loại resource | Chính sách |
+| Namespace | Resource Type | Policy |
 | --- | --- | --- |
-| app.orders.# | Queue nghiệp vụ bền vững | Pre-provision, không auto-delete |
-| app.reply.# | Reply/temporary hoặc request-response ngắn hạn | Cho phép cleanup theo delay và điều kiện |
-| app.events.# | Subscription/event queue | Owner và retention rõ ràng |
-| DLQ.# | Dead-letter | Không tự xóa khi chưa điều tra |
-| EXP.# | Expiry | Có thời hạn lưu giữ và quy trình archive |
+| `app.orders.#` | Durable business queues | Pre-provisioned, no auto-delete |
+| `app.reply.#` | Short-lived reply/temporary or request-response queues | Allow cleanup with delay and conditions |
+| `app.events.#` | Subscription/event queues | Clear owner and retention |
+| `DLQ.#` | Dead-letter queues | Never auto-delete before investigation |
+| `EXP.#` | Expiry queues | Explicit retention and archive procedure |
 
-Nếu cho phép auto-delete queue ephemeral, cấu hình delay và ngưỡng message count cụ thể. Ví dụ một queue chỉ đủ điều kiện xóa khi không có consumer và đã rỗng trong ít nhất một khoảng thời gian:
+If allowing auto-delete for ephemeral queues, configure explicit delays and message count thresholds. For example, a queue qualifies for deletion only when it has zero consumers and has been empty for a set period:
 
 ```xml
 <address-setting match="app.reply.#">
@@ -172,15 +172,15 @@ Nếu cho phép auto-delete queue ephemeral, cấu hình delay và ngưỡng mes
 </address-setting>
 ```
 
-Giá trị 300000 là 5 phút, tính bằng milliseconds. Việc xóa còn phụ thuộc broker scan period và điều kiện resource đã được sử dụng. Với queue tạo rõ ràng, auto-delete-created-queues là setting riêng; không giả định auto-delete-queues=true sẽ xóa mọi queue.
+`300000` is 5 minutes in milliseconds. Deletion also depends on the broker scan period and whether the resource was previously used. For explicitly created queues, `auto-delete-created-queues` is a separate setting; do not assume `auto-delete-queues=true` deletes all queues.
 
-**Không bật auto-delete-queues-skip-usage-check=true một cách tùy tiện.** Khi bỏ kiểm tra resource từng được sử dụng, delay phải lớn hơn 0; nếu không queue mới tạo có thể bị đánh giá xóa gần như ngay lập tức.
+**Do not arbitrarily enable `auto-delete-queues-skip-usage-check=true`.** When skipping the prior-usage check, delay must exceed 0; otherwise newly created queues can become eligible for deletion almost immediately.
 
-## 4. Thời hạn lưu giữ message: TTL, expiry và expiry queue
+## 4. Message Retention: TTL, Expiry, and Expiry Queues
 
-### 4.1. TTL là hạn sử dụng của message
+### 4.1. TTL Is the Message's Expiration Time
 
-JMS producer có thể đặt time-to-live (TTL) khi gửi. Broker chuyển TTL thành thời điểm hết hạn tuyệt đối của message (JMSExpiration). Ví dụ message chỉ còn giá trị trong 15 phút:
+A JMS producer can set time-to-live (TTL) on send. The broker converts TTL into an absolute expiration timestamp (`JMSExpiration`). For example, a message valid for only 15 minutes:
 
 ```java
 long ttlMillis = java.util.concurrent.TimeUnit.MINUTES.toMillis(15);
@@ -201,28 +201,28 @@ try (jakarta.jms.Connection connection = connectionFactory.createConnection();
 }
 ```
 
-setTimeToLive(0) có nghĩa message không đặt TTL, tức không tự hết hạn theo TTL. Producer không nên tự đặt JMSExpiration trực tiếp; provider xác định giá trị khi send.
+`setTimeToLive(0)` means the message has no TTL and does not auto-expire by TTL. Producers should not set `JMSExpiration` directly; the provider sets it upon send.
 
-**Đồng bộ clock là điều kiện vận hành quan trọng.** TTL dùng thời gian tuyệt đối; clock lệch giữa producer và broker có thể làm message hết hạn sớm hoặc muộn. Dùng NTP/chrony và theo dõi clock drift trên các host.
+**Clock synchronization is a critical operational requirement.** TTL uses absolute timestamps; clock skew between producers and brokers can expire messages too early or too late. Use NTP/chrony and monitor clock drift across hosts.
 
-### 4.2. Hết TTL không có nghĩa bị xóa đúng tại millisecond đó
+### 4.2. TTL Expiration Does Not Mean Deletion at That Exact Millisecond
 
-Broker không nhất thiết scan toàn bộ queue liên tục. Message hết hạn có thể bị phát hiện khi broker xử lý/delivery hoặc khi expiry scanner quét queue. Vì vậy TTL là quy tắc không được giao message quá hạn, còn thời điểm reclaim storage có thể trễ theo chu kỳ scan và tải broker.
+The broker does not necessarily scan every queue continuously. Expired messages may be detected during delivery/processing or when the expiry scanner sweeps queues. Thus TTL guarantees expired messages are not delivered, while storage reclamation may lag behind based on scan intervals and broker load.
 
-Artemis cấu hình chu kỳ expiry scan ở cấp broker trong core:
+Artemis configures the expiry scan interval broker-wide inside `<core>`:
 
 ```xml
 <core>
-    <!-- Các cấu hình hiện có giữ nguyên -->
+    <!-- Keep existing settings unchanged -->
     <message-expiry-scan-period>30000</message-expiry-scan-period>
 </core>
 ```
 
-30000 ms là 30 giây; -1 tắt expiry reaper thread. Không tạo core thứ hai. Chọn scan period theo tải và yêu cầu vận hành; scan quá thường xuyên trên nhiều queue có thể tăng chi phí CPU/I/O.
+`30000` ms is 30 seconds; `-1` disables the expiry reaper thread. Do not create a second `<core>` element. Choose the scan period based on load and operational needs; overly frequent scans across many queues increase CPU/I/O overhead.
 
-### 4.3. Artemis: đưa expired message vào expiry address
+### 4.3. Artemis: Routing Expired Messages to an Expiry Address
 
-Nếu không cấu hình expiry-address, message hết hạn sẽ bị loại khỏi queue. Nếu cần điều tra hoặc lưu dấu vết, cấu hình expiry address:
+Without an `expiry-address`, expired messages are dropped from the queue. To investigate or retain audit trails, configure an expiry address:
 
 ```xml
 <address-settings>
@@ -231,30 +231,30 @@ Nếu không cấu hình expiry-address, message hết hạn sẽ bị loại kh
         <auto-create-expiry-resources>true</auto-create-expiry-resources>
         <expiry-queue-prefix>EXP.</expiry-queue-prefix>
 
-        <!-- Áp TTL mặc định 24 giờ cho message producer không đặt TTL -->
+        <!-- Apply default 24h TTL when producer sets no TTL -->
         <expiry-delay>86400000</expiry-delay>
     </address-setting>
 </address-settings>
 ```
 
-Các điểm cần hiểu:
+Key behaviors:
 
-- expiry-address là nơi nhận message hết hạn.
-- auto-create-expiry-resources=true cho phép broker tạo expiry address và các multicast queues phục vụ phân loại message theo address nguồn.
-- Prefix mặc định của expiry queue là EXP.; tên queue và filter giúp phân biệt message từ address nguồn.
-- expiry-delay tính bằng milliseconds. Nó áp dụng cho message đến với expiration mặc định bằng 0; message đã có TTL cụ thể vẫn giữ TTL đó.
-- expiry-delay=-1 tắt tính năng đặt TTL mặc định.
-- min-expiry-delay/max-expiry-delay có thể áp một khoảng TTL cho message; no-expiry=true ghi đè expiration để message không hết hạn.
+- `expiry-address` is the destination receiving expired messages.
+- `auto-create-expiry-resources=true` lets the broker create the expiry address and multicast queues classifying messages by source address.
+- The default expiry queue prefix is `EXP.`; queue names and filters distinguish messages by source address.
+- `expiry-delay` is in milliseconds. It applies to arriving messages with default expiration 0; messages already carrying a specific TTL retain theirs.
+- `expiry-delay=-1` disables default TTL assignment.
+- `min-expiry-delay`/`max-expiry-delay` clamp message TTL ranges; `no-expiry=true` overrides expiration so messages never expire.
 
-**Expiry queue cũng cần retention.** Nếu giữ mọi expired message vô hạn, EXP sẽ trở thành backlog mới. Quy định ai được browse/replay, bao lâu được giữ, khi nào archive và cách cleanup. Nếu message trong expiry queue cũng được cấu hình expiry, hãy thiết kế rõ nơi kết thúc để tránh chuyển tiếp vòng lặp.
+**Expiry queues also need retention.** Retaining every expired message forever turns `EXP` into a new backlog. Define who can browse/replay, how long to keep them, when to archive, and how to clean up. If messages in an expiry queue also have expiry rules configured, clearly define a terminal destination to prevent forwarding loops.
 
-Artemis có thể thêm property _AMQ_ACTUAL_EXPIRY khi chuyển message hết hạn; các property nguồn như _AMQ_ORIG_ADDRESS và _AMQ_ORIG_QUEUE hỗ trợ truy vết. Dùng chúng để phân loại, không dựa duy nhất vào tên queue.
+Artemis can add `_AMQ_ACTUAL_EXPIRY` when moving expired messages; origin properties like `_AMQ_ORIG_ADDRESS` and `_AMQ_ORIG_QUEUE` support tracing. Use them for classification rather than relying solely on queue names.
 
-### 4.4. Classic: expiry scan và durable subscriber offline
+### 4.4. Classic: Expiry Scans and Offline Durable Subscribers
 
-Classic xử lý expiry theo TTL của message và destination policy. expireMessagesPeriod quy định chu kỳ kiểm tra message hết hạn trong queue/topic; mặc định là 30.000 ms trong tài liệu policy. Giá trị 0 tắt expiry scan.
+Classic handles expiry based on message TTL and destination policies. `expireMessagesPeriod` defines the scan interval for expired messages in queues/topics; policy documentation lists `30,000` ms as the default. `0` disables expiry scanning.
 
-Ví dụ trong destinationPolicy hiện có của activemq.xml:
+Example in existing `destinationPolicy` of `activemq.xml`:
 
 ```xml
 <destinationPolicy>
@@ -267,17 +267,17 @@ Ví dụ trong destinationPolicy hiện có của activemq.xml:
 </destinationPolicy>
 ```
 
-Đây là ví dụ chính sách rộng; trong production nên thay wildcard bằng policy cụ thể theo namespace nếu các destination có retention khác nhau. Với durable topic subscription offline, broker vẫn cần kiểm tra TTL của message được giữ cho subscriber; nếu không, message hết hạn có thể tiếp tục chiếm store trong lúc subscriber không kết nối.
+This is a broad policy example; in production, replace wildcards with namespace-specific policies when destinations differ in retention. For offline durable topic subscriptions, the broker still needs to check TTLs on held messages; otherwise expired messages continue occupying store space while subscribers remain disconnected.
 
-Classic có thể chuyển expired message sang DLQ nếu dead-letter strategy được cấu hình xử lý expired messages, nhưng **expiry và dead-letter là hai ý nghĩa khác nhau**. Nếu cần lưu message hết hạn để điều tra, thiết kế expiry destination riêng thay vì trộn mọi trường hợp vào DLQ.
+Classic can route expired messages to a DLQ if dead-letter strategy is configured to process expired messages, yet **expiry and dead-letter carry distinct meanings**. To keep expired messages for investigation, design a separate expiry destination rather than mixing everything into the DLQ.
 
-## 5. DLQ là vùng cách ly lỗi, không phải kho lưu trữ vô hạn
+## 5. DLQ Is a Fault Quarantine, Not Infinite Storage
 
-### 5.1. Vì sao message vào DLQ?
+### 5.1. Why Do Messages Land in the DLQ?
 
-Message có thể bị redeliver sau rollback, session recovery hoặc consumer crash. Khi vượt max-delivery-attempts, Artemis có thể chuyển message tới dead-letter address (DLA). Đây là cách ngăn poison message lặp vô hạn trên queue chính.
+Messages can redeliver after rollbacks, session recovery, or consumer crashes. Upon exceeding `max-delivery-attempts`, Artemis can move the message to a dead-letter address (DLA). This prevents poison messages from looping endlessly on the main queue.
 
-Ví dụ Artemis:
+Artemis example:
 
 ```xml
 <address-settings>
@@ -291,54 +291,54 @@ Ví dụ Artemis:
 </address-settings>
 ```
 
-Trong ví dụ:
+In this example:
 
-- max-delivery-attempts=5: sau số lần delivery thất bại vượt ngưỡng, message được chuyển đến DLA.
-- redelivery-delay=5000: chờ 5 giây trước lần redelivery tiếp theo.
-- dead-letter-address=DLQ: địa chỉ đích cho message không thể xử lý.
-- auto-create-dead-letter-resources=true: broker tự tạo resource DLQ tương ứng; prefix DLQ. giúp phân biệt queue theo address nguồn.
+- `max-delivery-attempts=5`: after failed deliveries exceed the threshold, messages move to the DLA.
+- `redelivery-delay=5000`: waits 5 seconds before the next redelivery attempt.
+- `dead-letter-address=DLQ`: target address for unprocessable messages.
+- `auto-create-dead-letter-resources=true`: broker auto-creates corresponding DLQ resources; prefix `DLQ.` separates queues by source address.
 
-Nếu không cấu hình DLA, Artemis có thể loại bỏ message khi đã vượt số lần delivery được phép. Đừng để mặc định đó thành bất ngờ trong production: phải xác định rõ chính sách giữ lại, loại bỏ hoặc chuyển DLQ.
+Without a configured DLA, Artemis may discard messages once allowed delivery attempts are exhausted. Never let that default surprise you in production: explicitly decide whether to retain, drop, or dead-letter.
 
-### 5.2. DLQ cần quy trình xử lý và retention riêng
+### 5.2. DLQs Need Processing Workflows and Separate Retention
 
-DLQ không nên trở thành queue “để đó rồi tính”. Mỗi message cần có:
+A DLQ should never become a "dump and forget" queue. Every message needs:
 
-- Lý do lỗi, exception category hoặc error code.
-- Original address/queue và message ID.
-- Business event ID để deduplicate khi replay.
-- Số lần delivery, timestamp vào DLQ và service owner.
-- Trạng thái điều tra: NEW, TRIAGED, REPLAYED, DISCARDED hoặc ARCHIVED.
+- Failure reason, exception category, or error code.
+- Original address/queue and message ID.
+- Business event ID for deduplication on replay.
+- Delivery count, DLQ entry timestamp, and service owner.
+- Triage status: `NEW`, `TRIAGED`, `REPLAYED`, `DISCARDED`, or `ARCHIVED`.
 
-Quy trình vận hành:
+Operational workflow:
 
-1. Alert khi DLQ có message mới hoặc tốc độ tăng vượt baseline.
-2. Browse metadata/payload với quyền hạn chế và audit.
-3. Nhóm lỗi: lỗi tạm thời, dữ liệu không hợp lệ, schema incompatibility, bug consumer hoặc lỗi nghiệp vụ.
-4. Sửa nguyên nhân trước khi replay; nếu replay vào queue cũ mà bug chưa sửa, message sẽ quay lại DLQ.
-5. Replay bằng event ID ổn định và kiểm soát duplicate business effect.
-6. Sau thời hạn lưu giữ, archive hoặc xóa theo policy đã duyệt.
+1. Alert when new DLQ messages arrive or ingress rate exceeds baseline.
+2. Browse metadata/payloads with restricted access and auditing.
+3. Group failures: transient errors, invalid data, schema incompatibility, consumer bugs, or business rejections.
+4. Fix the root cause before replaying; replaying to the old queue while the bug persists just sends messages right back to DLQ.
+5. Replay using stable event IDs while controlling duplicate business effects.
+6. After retention expires, archive or delete per approved policy.
 
-### 5.3. Không dùng TTL chung để xóa DLQ mà không hiểu hậu quả
+### 5.3. Do Not Apply a Blanket TTL to Wipe DLQs Without Understanding Consequences
 
-Message trong DLQ có thể là bằng chứng cho sự cố hoặc giao dịch cần đối soát. Nếu áp TTL ngắn cho toàn bộ DLQ.#, message quan trọng có thể biến mất trước khi đội vận hành điều tra.
+Messages in a DLQ may serve as incident evidence or transactions requiring reconciliation. Applying a short TTL across `DLQ.#` can delete critical messages before operations can investigate.
 
-Nếu có yêu cầu tự hết hạn DLQ, dùng policy chọn lọc theo loại lỗi/queue, ghi rõ thời gian lưu và có archive trước khi xóa. Classic từ một số phiên bản hỗ trợ expiration trong dead-letter strategy; tài liệu cảnh báo không áp dụng rộng trên wildcard vì message hết hạn ở DLQ có thể bị chuyển tiếp tạo vòng lặp nếu chiến lược audit không đủ.
+If automatic DLQ expiration is required, use selective policies by error/queue class, document retention windows, and archive before deletion. Some Classic versions support expiration in dead-letter strategies; documentation warns against broad wildcards because expired messages in a DLQ can loop back and forth if audit strategies are incomplete.
 
-## 6. Giới hạn dung lượng không phải retention
+## 6. Capacity Limits Are Not Retention
 
-Một nhầm lẫn phổ biến là đặt max-size-bytes rồi nghĩ broker sẽ giữ message trong một khoảng thời gian nhất định. Thực tế đây là cơ chế giới hạn memory/address và kích hoạt chính sách khi address đầy, không phải TTL.
+A common misconception is setting `max-size-bytes` assuming the broker will retain messages for a given duration. In reality, that caps address memory and triggers full-address actions—not TTL.
 
-Artemis có các hành vi address-full thường gặp:
+Common Artemis address-full behaviors:
 
-| Policy | Hành vi | Tác động |
+| Policy | Behavior | Impact |
 | --- | --- | --- |
-| PAGE | Chuyển message ra paging store khi vượt giới hạn memory | Message vẫn được giữ; disk có thể tăng |
-| BLOCK | Block producer khi address đầy | Backpressure, producer send có thể chậm |
-| DROP | Loại message theo semantics policy | Có nguy cơ mất dữ liệu |
-| FAIL | Từ chối send khi address đầy | Ứng dụng nhận lỗi và phải xử lý |
+| `PAGE` | Offloads messages to paging store when exceeding memory limit | Messages retained; disk usage can rise |
+| `BLOCK` | Blocks producers when address is full | Backpressure; producer sends may slow |
+| `DROP` | Discards messages per policy semantics | Risks data loss |
+| `FAIL` | Rejects sends when address is full | Application receives errors and must handle them |
 
-Ví dụ cấu hình giới hạn memory và paging cho namespace:
+Example configuring memory limits and paging for a namespace:
 
 ```xml
 <address-settings>
@@ -350,38 +350,38 @@ Ví dụ cấu hình giới hạn memory và paging cho namespace:
 </address-settings>
 ```
 
-256M và 10M là giá trị minh họa; sizing theo payload, throughput, disk budget và thời gian consumer có thể offline. PAGE giúp broker tiếp tục nhận message bằng cách lưu ra disk; nó **không xóa message cũ theo tuổi**. Muốn retention theo thời gian vẫn phải cấu hình TTL/expiry.
+`256M` and `10M` are illustrative; size them to payload sizes, throughput, disk budgets, and expected consumer offline windows. PAGE lets the broker keep accepting messages by writing to disk; it **does not expire old messages by age**. Time-based retention still requires TTL/expiry policies.
 
-Classic có memory/store/temp usage limits và cursor policy để block hoặc page message ra disk. Những giới hạn này bảo vệ tài nguyên, không thay thế retention policy. Tách riêng ba câu hỏi:
+Classic uses memory/store/temp usage limits and cursor policies to block or page messages to disk. These limits protect resources rather than replacing retention policies. Separate three questions:
 
-- **Retention:** Message được phép tồn tại bao lâu?
-- **Capacity:** Broker có thể giữ bao nhiêu message/bytes?
-- **Backpressure:** Khi gần đầy, producer bị block, reject hay message bị drop?
+- **Retention:** How long are messages permitted to exist?
+- **Capacity:** How many messages/bytes can the broker hold?
+- **Backpressure:** When nearing full, are producers blocked, rejected, or are messages dropped?
 
-## 7. Durable topic subscription: quản lý identity và backlog
+## 7. Durable Topic Subscriptions: Managing Identity and Backlog
 
-### 7.1. Identity của durable subscription
+### 7.1. Identity of a Durable Subscription
 
-JMS durable subscription có danh tính từ cặp:
+A JMS durable subscription is identified by the pair:
 
 ```text
 (clientID, subscriptionName)
 ```
 
-Topic name, selector và shared/non-shared subscription cũng ảnh hưởng cấu hình subscription. Với durable subscriber không shared, chỉ một consumer active được gắn vào một subscription identity tại một thời điểm. Khi client offline, broker tiếp tục giữ message phù hợp cho subscriber đó.
+Topic name, selectors, and shared/non-shared flags also shape subscription configuration. For non-shared durable subscribers, only one active consumer attaches to a given subscription identity at a time. When the client goes offline, the broker keeps matching messages for that subscriber.
 
-**Durable subscription và persistent delivery là hai thuộc tính riêng.** Durable subscription giữ đăng ký và backlog cho subscriber offline; delivery mode của từng message quyết định message có được ghi bền qua broker restart hay không. Nếu yêu cầu message còn nguyên sau khi broker/máy khởi động lại, producer phải gửi persistent message và broker phải bật persistence đúng cách. Chỉ tạo durable subscriber không biến non-persistent message thành dữ liệu bền vững.
+**Durable subscription and persistent delivery are separate properties.** A durable subscription preserves registration and backlog while offline; per-message delivery mode governs whether messages survive broker restarts. If messages must survive broker/host restarts, producers must send persistent messages and the broker must enable persistence properly. Creating a durable subscriber alone does not make non-persistent messages durable.
 
-**Không đổi clientID tùy tiện khi deploy.** Nếu version mới dùng client ID hoặc subscription name khác, broker có thể tạo subscription mới trong khi subscription cũ vẫn giữ backlog. Đây là nguồn phổ biến của orphaned subscription.
+**Never arbitrarily change `clientID` during deployments.** If a new release uses a different client ID or subscription name, the broker creates a new subscription while the old one continues holding backlog. This is a common source of orphaned subscriptions.
 
-### 7.2. Artemis biểu diễn durable subscription bằng queue
+### 7.2. Artemis Represents Durable Subscriptions as Queues
 
-Artemis dùng address MULTICAST cho pub/sub. Mỗi subscription có queue riêng để nhận bản sao message. Với JMS durable subscription, queue identity dựa trên client ID và subscription name theo mapping của protocol. Vì vậy:
+Artemis uses MULTICAST addresses for pub/sub. Each subscription has its own queue receiving message copies. For JMS durable subscriptions, queue identity derives from client ID and subscription name per protocol mapping. Consequently:
 
-- Một topic/address có thể có nhiều subscription queues.
-- Subscriber offline có thể không có consumer nhưng queue vẫn giữ message.
-- Xóa một subscription queue có thể xóa backlog chỉ thuộc subscriber đó.
-- Không suy tên queue bằng cách tự ghép chuỗi nếu chưa xác nhận naming convention của client/protocol/version; hãy list queue, xem address và metadata.
+- A single topic/address can have many subscription queues.
+- Offline subscribers may show zero consumers while their queue holds messages.
+- Deleting a subscription queue removes backlog belonging exclusively to that subscriber.
+- Do not guess queue names via manual string concatenation without confirming client/protocol/version naming conventions; list queues and inspect addresses and metadata instead.
 
 ```mermaid
 flowchart LR
@@ -394,11 +394,11 @@ flowchart LR
     Q3 --> C3["Consumer C"]
 ```
 
-### 7.3. Xóa subscription qua JMS API khi còn owner
+### 7.3. Removing a Subscription via JMS API While an Owner Exists
 
-Nếu ứng dụng còn sở hữu identity, cách rõ ràng nhất là gọi Session.unsubscribe(subscriptionName) sau khi bảo đảm không còn consumer đang dùng subscription đó.
+When the application still owns the identity, the cleanest removal is `Session.unsubscribe(subscriptionName)` after confirming no consumers remain active on that subscription.
 
-Ví dụ Jakarta JMS:
+Jakarta JMS example:
 
 ```java
 import jakarta.jms.Connection;
@@ -414,12 +414,12 @@ public final class DurableSubscriptionCleanup {
             String subscriptionName) throws Exception {
 
         try (Connection connection = connectionFactory.createConnection()) {
-            // Client ID phải được đặt trước khi start connection.
+            // Client ID must be set before starting the connection.
             connection.setClientID(clientId);
 
             try (Session session = connection.createSession(
                     false, Session.AUTO_ACKNOWLEDGE)) {
-                // Subscription phải không có active consumer.
+                // Subscription must have no active consumer.
                 session.unsubscribe(subscriptionName);
             }
         }
@@ -427,357 +427,357 @@ public final class DurableSubscriptionCleanup {
 }
 ```
 
-Đây là ví dụ API chuẩn cho durable subscription không shared. Chạy với đúng clientId và subscriptionName đã tạo. Nếu subscriber vẫn active ở process khác, unsubscribe sẽ thất bại; dừng consumer trước, xác nhận process cũ đã thoát rồi mới thử lại.
+This is the standard API pattern for non-shared durable subscriptions. Run it with the exact `clientId` and `subscriptionName` used at creation. If a subscriber remains active in another process, `unsubscribe` fails; stop consumers first, confirm the old process exited, then retry.
 
-### 7.4. Classic: tự động thu hồi inactive durable subscriber
+### 7.4. Classic: Auto-Reclaiming Inactive Durable Subscribers
 
-Classic có hai broker properties:
+Classic has two broker properties:
 
-- offlineDurableSubscriberTimeout: thời gian một durable subscriber được phép offline trước khi broker tự unsubscribe; mặc định -1 nghĩa là không tự xóa.
-- offlineDurableSubscriberTaskSchedule: chu kỳ kiểm tra; mặc định 300.000 ms (5 phút).
+- `offlineDurableSubscriberTimeout`: duration a durable subscriber may stay offline before the broker auto-unsubscribes it; default `-1` disables automatic removal.
+- `offlineDurableSubscriberTaskSchedule`: check interval; default `300,000` ms (5 minutes).
 
-Ví dụ broker chỉ giữ durable subscriber offline tối đa 30 ngày, quét mỗi giờ:
+Example capping offline durable subscribers at 30 days, scanning hourly:
 
 ```xml
 <broker
     brokerName="localhost"
     offlineDurableSubscriberTimeout="2592000000"
     offlineDurableSubscriberTaskSchedule="3600000">
-    <!-- Các thành phần broker hiện có -->
+    <!-- Existing broker elements -->
 </broker>
 ```
 
-Đây là trích đoạn thuộc root broker hiện có, không tạo broker thứ hai. 2592000000 ms là 30 ngày; 3600000 ms là 1 giờ. Khi timeout được cấu hình, subscriber offline vượt hạn có thể bị xóa cùng backlog của nó.
+This snippet belongs to the existing root `<broker>` element; do not add a second broker. `2592000000` ms is 30 days; `3600000` ms is 1 hour. When configured, subscribers offline past the limit may be deleted along with their backlogs.
 
-**Không bật timeout chỉ để giảm disk usage.** Xác định subscription nào được phép offline lâu (DR, báo cáo cuối tháng, consumer chạy theo batch) và ngoại lệ cho các subscriber đó. Có thể chọn timeout khác nhau bằng quy trình quản lý thủ công nếu broker policy áp dụng toàn broker không đủ linh hoạt.
+**Do not enable timeouts just to shrink disk usage.** Identify which subscribers legitimately stay offline for long periods (DR, month-end reports, batch consumers) and exempt them. Manage differing timeouts manually if a single broker-wide policy lacks granularity.
 
-### 7.5. Classic: xóa inactive durable subscriber qua JMX
+### 7.5. Classic: Deleting Inactive Durable Subscribers via JMX
 
-BrokerViewMBean có operation:
+`BrokerViewMBean` exposes:
 
 ```java
 brokerView.destroyDurableSubscriber(clientId, subscriberName);
 ```
 
-Operation này hủy durable subscriber được xác định bằng client ID và subscriber name. Chỉ gọi sau khi đã:
+This destroys the durable subscriber identified by client ID and subscriber name. Invoke only after:
 
-1. Xác nhận subscriber không active.
-2. Tìm owner và xác nhận subscription đã retire.
-3. Ghi backlog count và quyết định archive/replay/discard.
-4. Có change approval phù hợp.
-5. Lưu audit về người thực hiện và kết quả.
+1. Confirming the subscriber is inactive.
+2. Locating the owner and confirming subscription retirement.
+3. Recording backlog count and deciding archive/replay/discard.
+4. Obtaining appropriate change approval.
+5. Auditing the actor and outcome.
 
-Đừng nhầm destroyDurableSubscriber với removeTopic: một thao tác xóa subscription identity, thao tác kia xóa destination topic.
+Never confuse `destroyDurableSubscriber` with `removeTopic`: one removes a subscription identity, the other deletes the topic destination itself.
 
-## 8. Quy trình retire destination an toàn
+## 8. Safe Destination Retirement Procedure
 
-Xóa resource là thao tác quản trị có thể làm mất dữ liệu. Dùng runbook có bước kiểm tra và điều kiện dừng.
+Deleting resources is an administrative action capable of losing data. Follow a runbook with verification gates and stop conditions.
 
-### 8.1. Trình tự đề xuất
+### 8.1. Recommended Sequence
 
 ```mermaid
 flowchart TD
-    I["Inventory destination/subscription"] --> O["Xác nhận owner và retention"]
-    O --> P["Dừng hoặc chuyển producer"]
-    P --> D["Drain consumer / xử lý backlog"]
-    D --> C{"Messages, delivering,\nscheduled đều đạt điều kiện?"}
-    C -- "Chưa" --> H["Giữ resource, điều tra"]
-    C -- "Đạt" --> B["Archive/export nếu cần"]
-    B --> R["Xóa queue/subscription"]
-    R --> A{"Address còn queue khác?"}
-    A -- "Có" --> V["Giữ address"]
-    A -- "Không" --> X["Review rồi xóa address nếu được phép"]
-    V --> Z["Verify và audit"]
+    I["Inventory destination/subscription"] --> O["Confirm owner and retention"]
+    O --> P["Stop or redirect producers"]
+    P --> D["Drain consumers / handle backlog"]
+    D --> C{"Messages, delivering,\nscheduled meet criteria?"}
+    C -- "Not yet" --> H["Keep resource, investigate"]
+    C -- "Met" --> B["Archive/export if needed"]
+    B --> R["Delete queue/subscription"]
+    R --> A{"Address has other queues?"}
+    A -- "Yes" --> V["Keep address"]
+    A -- "No" --> X["Review then delete address if permitted"]
+    V --> Z["Verify and audit"]
     X --> Z
 ```
 
-**Bước 1 — Inventory:** Ghi broker, resource type, address/queue, routing type, owner, consumer count, message count, delivering/scheduled count và last activity.
+**Step 1 — Inventory:** record broker, resource type, address/queue, routing type, owner, consumer count, message count, delivering/scheduled counts, and last activity.
 
-**Bước 2 — Xác nhận owner:** Service owner xác nhận migration/decommission. Nếu không xác định được owner, mở incident/investigation và đặt thời hạn review; không xóa chỉ vì tên cũ.
+**Step 2 — Confirm owner:** service owner confirms migration/decommissioning. If no owner can be found, open an investigation and set a review deadline; never delete simply because a name looks old.
 
-**Bước 3 — Dừng producer:** Deploy cấu hình ngừng publish, chặn route cũ hoặc chuyển producer sang destination mới. Chờ message đang gửi và transaction in-flight hoàn tất.
+**Step 3 — Stop producers:** deploy config halting publishing, block old routes, or repoint producers to the new destination. Wait for in-flight sends and open transactions to finish.
 
-**Bước 4 — Drain:** Consumer xử lý backlog theo logic nghiệp vụ. Theo dõi messageCount, deliveringCount, scheduledCount, ACK/dequeue và lỗi. Nếu cần chuyển message sang queue mới, dùng management move có filter và kiểm tra kết quả.
+**Step 4 — Drain:** consumers process backlog per business logic. Watch `messageCount`, `deliveringCount`, `scheduledCount`, ACKs/dequeues, and errors. If messages must shift to a new queue, use filtered management moves and verify results.
 
-**Bước 5 — Kiểm tra trạng thái:** Xác nhận không còn producer, consumer hoặc scheduled message. Với queue yêu cầu rỗng, xác minh messageCount=0 và deliveringCount=0; kiểm tra cả prepared transaction và HA state nếu broker đang có sự cố.
+**Step 5 — Verify state:** confirm no producers, consumers, or scheduled messages remain. For queues required to be empty, verify `messageCount=0` and `deliveringCount=0`; also inspect prepared transactions and HA state if the broker had incidents.
 
-**Bước 6 — Archive:** Export/browse message cần lưu theo quy định audit/legal hold. Không coi snapshot của thư mục journal là bản export nghiệp vụ dễ đọc; backup broker phải theo quy trình persistence/HA tương ứng.
+**Step 6 — Archive:** export/browse messages required for audit/legal hold. Do not treat raw journal directory snapshots as human-readable business exports; broker backups must still follow appropriate persistence/HA procedures.
 
-**Bước 7 — Xóa đúng cấp:** Xóa subscription/queue trước. Chỉ xóa address nếu không còn queue/divert/binding khác và owner xác nhận.
+**Step 7 — Delete at the right level:** remove subscriptions/queues first. Delete an address only when no other queues/diverts/bindings remain and the owner approves.
 
-**Bước 8 — Verify:** List resource lại, xác nhận destination không tự tạo lại bởi client cũ, metrics không còn backlog và producer không còn gửi vào tên cũ.
+**Step 8 — Verify:** list resources again, confirm old clients do not recreate the destination, metrics show zero backlog, and producers are no longer sending to the old name.
 
-### 8.2. Artemis: thao tác management và khác biệt purge/delete
+### 8.2. Artemis: Management Operations and Purge vs. Delete
 
-Artemis cung cấp management API qua JMX, Jolokia, Core management messages, JMS management client và Web Console. Một số thao tác quan trọng:
+Artemis exposes management APIs via JMX, Jolokia, Core management messages, JMS management clients, and Web Console. Key operations:
 
-| Mục tiêu | Management operation | Ý nghĩa |
+| Goal | Management Operation | Meaning |
 | --- | --- | --- |
-| Liệt kê queue | ActiveMQServerControl.getQueueNames() | Inventory queue |
-| Xem trạng thái queue | QueueControl | Message count, consumer, delivering, scheduled |
-| Xóa queue | ActiveMQServerControl.destroyQueue(name) | Hủy queue resource |
-| Xóa address | ActiveMQServerControl.deleteAddress(name) | Hủy address; cần xem queue/binding còn tồn tại |
-| Expire có chọn lọc | QueueControl.expireMessages(filter) | Đánh dấu message hết hạn để xử lý theo expiry policy |
-| Move có chọn lọc | QueueControl.moveMessages(filter, destination) | Chuyển message sang queue khác |
-| Chuyển sang DLA | QueueControl.sendMessagesToDeadLetterAddress(filter) | Cách ly message theo DLQ policy |
-| Xóa message | QueueControl.removeMessages(filter) | Xóa message khỏi queue, có thể dùng filter |
+| List queues | `ActiveMQServerControl.getQueueNames()` | Queue inventory |
+| Inspect queue state | `QueueControl` | Message count, consumers, delivering, scheduled |
+| Delete queue | `ActiveMQServerControl.destroyQueue(name)` | Destroys the queue resource |
+| Delete address | `ActiveMQServerControl.deleteAddress(name)` | Destroys the address; check remaining queues/bindings |
+| Selective expire | `QueueControl.expireMessages(filter)` | Marks matching messages expired per expiry policy |
+| Selective move | `QueueControl.moveMessages(filter, destination)` | Transfers messages to another queue |
+| Send to DLA | `QueueControl.sendMessagesToDeadLetterAddress(filter)` | Isolates messages per DLQ policy |
+| Remove messages | `QueueControl.removeMessages(filter)` | Deletes messages from queue; accepts filter |
 
-**Purge và delete là hai việc khác nhau:**
+**Purge and delete are distinct actions:**
 
-- Purge/remove message xóa nội dung nhưng queue vẫn còn.
-- Destroy queue xóa resource và backlog gắn với queue.
-- Delete address tác động tới điểm routing và có thể ảnh hưởng nhiều queue.
+- Purging/removing messages clears contents while leaving the queue intact.
+- Destroying a queue deletes the resource and its attached backlog.
+- Deleting an address removes the routing endpoint and can affect multiple queues.
 
-Trong Artemis management API, filter rỗng/null ở một số operation queue có nghĩa áp dụng cho **toàn bộ message**. Vì vậy không gọi removeMessages(""), expireMessages("") hay move không filter khi mục tiêu chỉ là một nhóm message cụ thể.
+In Artemis management APIs, an empty/null filter on many queue operations applies to **all messages**. Never call `removeMessages("")`, `expireMessages("")`, or unfiltered moves when targeting only a subset of messages.
 
-Với queue đang có consumer, destroyQueue(name) có thể từ chối hoặc cần xử lý consumer theo API/version. Không bật chế độ force/remove consumers như cách né quy trình drain. Nếu cần thao tác force trong tình huống sự cố, phải có runbook và đánh giá giao dịch đang chạy.
+If a queue still has consumers, `destroyQueue(name)` may reject or handle consumers depending on API/version. Never force-disconnect consumers to bypass draining. If emergency force actions are required during an incident, follow a runbook and assess active transactions.
 
-### 8.3. Classic: purge khác remove destination
+### 8.3. Classic: Purge vs. Remove Destination
 
-Classic quản lý destination qua BrokerViewMBean:
+Classic manages destinations via `BrokerViewMBean`:
 
 ```java
 brokerView.removeQueue("app.orders.old");
 brokerView.removeTopic("app.events.legacy");
 ```
 
-Các operation trên xóa destination tương ứng. QueueViewMBean.purge() xóa message khỏi queue nhưng giữ queue lại. Hãy dùng đúng operation:
+These operations delete the respective destinations. `QueueViewMBean.purge()` clears messages while keeping the queue. Use the right operation:
 
-| Nhu cầu | Classic operation |
+| Need | Classic Operation |
 | --- | --- |
-| Xem queue | QueueViewMBean |
-| Xóa toàn bộ message nhưng giữ queue | QueueViewMBean.purge() |
-| Xóa queue destination | BrokerViewMBean.removeQueue(name) |
-| Xóa topic destination | BrokerViewMBean.removeTopic(name) |
-| Xóa durable subscriber | BrokerViewMBean.destroyDurableSubscriber(clientId, subscriberName) |
+| Inspect queue | `QueueViewMBean` |
+| Clear all messages while keeping queue | `QueueViewMBean.purge()` |
+| Delete queue destination | `BrokerViewMBean.removeQueue(name)` |
+| Delete topic destination | `BrokerViewMBean.removeTopic(name)` |
+| Delete durable subscriber | `BrokerViewMBean.destroyDurableSubscriber(clientId, subscriberName)` |
 
-purge() là thao tác hủy message hàng loạt; nó không phải bước “dọn nhẹ” vô hại. Ghi lại số message trước/sau và change ticket. Nếu cần giữ message để audit/replay, browse/export hoặc forward trước khi purge.
+`purge()` is a bulk destructive operation, not a harmless "light cleanup." Record before/after message counts and change tickets. If messages are needed for audit/replay, browse/export or forward before purging.
 
-## 9. Retention policy theo loại dữ liệu
+## 9. Retention Policies by Data Type
 
-Không có một TTL chung phù hợp cho mọi message. Đặt chính sách theo ý nghĩa nghiệp vụ:
+No single TTL fits all messages. Define policies by business semantics:
 
-| Loại message | TTL/retention gợi ý | Hành vi khi hết hạn |
+| Message Type | Suggested TTL/Retention | Behavior on Expiry |
 | --- | --- | --- |
-| Typing indicator, presence, cache invalidation | Vài giây đến vài phút | Drop hoặc expiry metrics |
-| Trạng thái tạm thời, notification có deadline | Vài phút đến vài giờ | Expiry queue ngắn hạn nếu cần điều tra |
-| Command có deadline nghiệp vụ | TTL theo SLA/deadline | Expiry queue + alert nếu còn chưa xử lý |
-| Event tích hợp cần audit | Theo retention nghiệp vụ và compliance | Archive trước khi broker cleanup |
-| Retry/redelivery | Delay và số lần retry hữu hạn | Chuyển DLQ sau ngưỡng |
-| DLQ | Theo thời gian điều tra/replay được duyệt | Archive rồi cleanup |
-| Durable topic subscription | Theo owner, offline policy và giá trị backlog | Unsubscribe sau khi retire; không xóa chỉ vì offline |
-| Expiry queue | Ngắn hơn hoặc bằng thời hạn lưu trữ điều tra | Archive/drop theo policy riêng |
+| Typing indicators, presence, cache invalidation | Seconds to minutes | Drop or expiry metrics |
+| Transient statuses, notifications with deadlines | Minutes to hours | Short-lived expiry queue if investigation needed |
+| Commands with business deadlines | TTL matching SLA/deadline | Expiry queue + alert if still unprocessed |
+| Integration events requiring audit | Matches business/compliance retention | Archive prior to broker cleanup |
+| Retry/redelivery | Bounded delays and attempt limits | Route to DLQ after threshold |
+| DLQ | Matches approved triage/replay window | Archive then clean up |
+| Durable topic subscriptions | Matches owner, offline policy, and backlog value | Unsubscribe post-retirement; never delete merely for being offline |
+| Expiry queues | Less than or equal to investigation retention | Archive/drop per separate policy |
 
-**Retention của broker không phải kho lưu trữ compliance.** Nếu nghiệp vụ cần lưu audit nhiều năm, đưa event vào hệ lưu trữ phù hợp (data lake/object storage/audit store) với retention, encryption và access policy riêng. Queue broker nên giữ message đủ lâu để hệ thống xử lý/replay theo SLA, không nên gánh trách nhiệm lưu trữ pháp lý thay database/archive.
+**Broker retention is not a compliance archive.** If business requires multi-year audit retention, ship events to appropriate long-term storage (data lake/object storage/audit store) with dedicated retention, encryption, and access policies. Broker queues should hold messages long enough for SLA processing/replay, not serve as legal archives replacing databases/archives.
 
-### 9.1. Phân biệt ba đồng hồ
+### 9.1. Distinguishing Three Clocks
 
-1. **Message TTL:** Message này còn được phép giao trong bao lâu?
-2. **Subscription offline timeout:** Subscription được phép không có consumer trong bao lâu trước khi thu hồi?
-3. **Destination auto-delete delay:** Queue/address rỗng và không dùng phải chờ bao lâu trước khi xóa?
+1. **Message TTL:** How long is this message valid for delivery?
+2. **Subscription offline timeout:** How long can a subscription stay consumer-less before reclamation?
+3. **Destination auto-delete delay:** How long must an empty, unused queue/address wait before deletion?
 
-Ba đồng hồ tác động lên resource khác nhau. Một message TTL hết hạn không có nghĩa durable subscription bị xóa; một subscription timeout không tự đặt TTL cho mọi message; một auto-delete delay không phải message retention.
+These three clocks act on different resources. An expired message TTL does not delete a durable subscription; a subscription timeout does not impose TTLs on messages; an auto-delete delay is not message retention.
 
-### 9.2. Không để expiry và DLQ tạo vòng lặp
+### 9.2. Prevent Expiry and DLQ Loops
 
-Khi message expired được chuyển vào expiry address, hoặc message lỗi được chuyển vào DLA, resource đích có thể có address-setting riêng. Nếu expiry queue cũng được cấu hình chuyển mọi message hết hạn sang chính nó, có thể tạo vòng lặp. Với DLQ, nếu message hết hạn rồi forward sang DLQ khác mà policy lại áp dụng tương tự, message có thể di chuyển qua lại.
+When expired messages move to an expiry address, or failed messages move to a DLA, target resources may have their own `address-setting` rules. If an expiry queue is also configured to route expired messages back to itself, it creates a loop. Similarly for DLQs, if expired messages forward to another DLQ sharing identical rules, messages can bounce back and forth.
 
-Thiết kế rõ điểm kết thúc:
+Design explicit terminal points:
 
-- EXP có expiry policy cuối cùng là drop hoặc archive.
-- DLQ được giữ đến khi triage/replay, có retention rõ.
-- Không đặt wildcard expiry/dead-letter policy khiến destination hệ thống tự chuyển message vào chính nó.
-- Kiểm tra metadata gốc _AMQ_ORIG_ADDRESS, _AMQ_ORIG_QUEUE, _AMQ_ORIG_MESSAGE_ID trên Artemis khi điều tra message đã được move/expire/DLQ.
+- `EXP` has a final expiry policy of drop or archive.
+- `DLQ` holds messages until triage/replay with explicit retention.
+- Never configure wildcard expiry/dead-letter rules causing system destinations to forward back into themselves.
+- Inspect origin metadata `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE`, and `_AMQ_ORIG_MESSAGE_ID` on Artemis when investigating moved/expired/DLQ messages.
 
-## 10. Automation và audit
+## 10. Automation and Auditing
 
-### 10.1. Lịch rà soát
+### 10.1. Review Cadence
 
-Một lịch vận hành thực tế:
+A practical operational cadence:
 
-| Chu kỳ | Việc cần làm |
+| Cadence | Tasks |
 | --- | --- |
-| Liên tục | Alert queue backlog, expiry rate, DLQ growth, disk usage và destination auto-created bất thường |
-| Hàng ngày | Review DLQ mới, queue không có consumer nhưng backlog tăng, expiry spike |
-| Hàng tuần | Inventory destination không hoạt động, subscription offline vượt ngưỡng review |
-| Hàng tháng | Xác nhận owner, retention class, quyền create/delete và tài nguyên đã decommission |
-| Sau release/migration | So sánh queue/subscription cũ và mới; xác nhận subscription cũ đã retire sau drain |
+| Continuous | Alert on queue backlog, expiry rate, DLQ growth, disk usage, and unexpected auto-created destinations |
+| Daily | Review new DLQs, consumer-less queues with rising backlogs, and expiry spikes |
+| Weekly | Inventory inactive destinations and subscriptions offline past review thresholds |
+| Monthly | Reconfirm owners, retention classes, create/delete permissions, and decommissioned resources |
+| Post-release/migration | Compare old and new queues/subscriptions; confirm old subscriptions retired after drain |
 
-Không tự động xóa theo một truy vấn consumerCount=0 đơn lẻ. Automation nên tạo candidate report gồm resource, owner, age, counts và retention policy; việc xóa production phải tuân theo quy trình change được tổ chức quy định.
+Never auto-delete based on a single `consumerCount=0` query. Automation should produce candidate reports listing resources, owners, ages, counts, and retention policies; production deletion must follow organizational change control.
 
-### 10.2. Audit record cho mỗi lần retire
+### 10.2. Audit Records for Every Retirement
 
-Ghi lại:
+Record:
 
-- Broker/cluster và environment.
-- Destination/address/queue hoặc cặp clientID + subscriptionName.
-- Owner xác nhận và change/ticket ID.
-- Message count, delivering count, scheduled count và consumer count trước thao tác.
-- Export/archive location nếu có.
-- Operation đã chạy: unsubscribe, destroyQueue, deleteAddress, removeQueue, removeTopic hay purge.
-- Operator identity, timestamp, kết quả và resource state sau thao tác.
-- Số message chuyển, archive, expire hoặc loại bỏ.
+- Broker/cluster and environment.
+- Destination/address/queue or `(clientID, subscriptionName)` pair.
+- Owner sign-off and change/ticket ID.
+- Pre-operation message count, delivering count, scheduled count, and consumer count.
+- Export/archive location if applicable.
+- Operation executed: `unsubscribe`, `destroyQueue`, `deleteAddress`, `removeQueue`, `removeTopic`, or `purge`.
+- Operator identity, timestamp, outcome, and post-operation resource state.
+- Count of messages moved, archived, expired, or removed.
 
-Không log payload nhạy cảm chỉ để chứng minh đã cleanup. Metadata định danh và số lượng thường đủ cho audit; payload cần được xử lý theo quyền riêng.
+Never log sensitive payloads just to prove cleanup ran. Identifying metadata and counts generally suffice for auditing; payloads require separate access controls.
 
-## 11. Tình huống vận hành mẫu
+## 11. Sample Operational Scenarios
 
-### Tình huống A — Queue cũ không có consumer nhưng vẫn còn message
+### Scenario A — Legacy Queue Has No Consumers Yet Holds Messages
 
-orders.v1 không có consumer trong 12 ngày, message count là 3.200. Một service cũ đã được thay bằng orders.v2.
+`orders.v1` has had zero consumers for 12 days and holds 3,200 messages. An old service was replaced by `orders.v2`.
 
-**Cách xử lý:**
+**Action plan:**
 
-1. Kiểm tra producer còn gửi orders.v1 hay không.
-2. Xác định 3.200 message có cần migrate sang orders.v2, replay hoặc archive không.
-3. Owner xác nhận phiên bản cũ đã decommission.
-4. Nếu cần migrate, move theo filter hoặc consumer chuyển đổi có idempotency; so số lượng và business IDs.
-5. Chờ queue cũ rỗng, không còn delivering/scheduled.
-6. Xóa queue sau phê duyệt; chỉ xóa address nếu không còn queue khác bind vào.
+1. Verify whether producers still publish to `orders.v1`.
+2. Decide whether the 3,200 messages need migration to `orders.v2`, replay, or archiving.
+3. Owner confirms the legacy version is decommissioned.
+4. If migrating, perform filtered moves or idempotent transformation consumers; reconcile counts and business IDs.
+5. Wait until the old queue is empty with zero delivering/scheduled messages.
+6. Delete the queue after approval; delete the address only if no other queues bind to it.
 
-**Không xóa ngay vì consumerCount=0.** Backlog chính là dữ liệu cần quyết định trước.
+**Never delete immediately just because `consumerCount=0`.** The backlog is data requiring a decision first.
 
-### Tình huống B — Durable subscription cũ giữ backlog lớn
+### Scenario B — Legacy Durable Subscription Holds a Large Backlog
 
-Classic có clientID=analytics-v1, subscriber name daily-report-v1 offline 45 ngày, backlog tăng mạnh. Đội analytics đã chuyển sang analytics-v2.
+Classic has `clientID=analytics-v1`, subscriber name `daily-report-v1` offline for 45 days with rapid backlog growth. Analytics migrated to `analytics-v2`.
 
-**Cách xử lý:**
+**Action plan:**
 
-1. Kiểm tra getInactiveDurableTopicSubscribers() và xác nhận chính xác topic, client ID, subscriber name.
-2. Xác nhận analytics-v1 không còn deployment hoặc lịch batch sẽ khởi động lại.
-3. Quyết định có cần export backlog để đối soát không.
-4. Nếu owner chấp thuận bỏ subscription cũ, gọi destroyDurableSubscriber("analytics-v1", "daily-report-v1") qua JMX.
-5. Kiểm tra subscription biến mất và store/backlog giảm theo trạng thái thực tế.
-6. Đặt offline timeout phù hợp cho nhóm subscriber tương lai; không áp một timeout ngắn cho mọi durable subscriber nếu có batch/DR.
+1. Inspect `getInactiveDurableTopicSubscribers()` and verify exact topic, client ID, and subscriber name.
+2. Confirm `analytics-v1` has no active deployment or scheduled batch job poised to restart.
+3. Decide whether the backlog needs export for reconciliation.
+4. With owner approval to retire the old subscription, invoke `destroyDurableSubscriber("analytics-v1", "daily-report-v1")` via JMX.
+5. Verify the subscription disappears and store/backlog metrics drop accordingly.
+6. Set appropriate offline timeouts for future subscribers; avoid short blanket timeouts across batch/DR subscribers.
 
-### Tình huống C — Artemis expiry queue tăng liên tục
+### Scenario C — Artemis Expiry Queue Growing Continuously
 
-EXP.app.orders có 2 triệu message, nguồn app.orders gửi message TTL 24 giờ.
+`EXP.app.orders` holds 2 million messages; source `app.orders` sends messages with a 24-hour TTL.
 
-**Cách xử lý:**
+**Action plan:**
 
-1. Xem queue nguồn, expiry rate và tuổi message.
-2. Xác minh producer có đặt TTL đúng không; message TTL=0 có thể nhận expiry-delay mặc định.
-3. Kiểm tra consumer/archiver của expiry queue và quyền truy cập.
-4. Xác định expired payload có giá trị điều tra/audit hay chỉ cần metrics.
-5. Nếu cần lưu, archive theo batch và verify event IDs.
-6. Nếu không cần lưu, áp dụng retention/drop ở expiry namespace; không thay TTL nguồn một cách mù quáng để giảm backlog.
+1. Inspect the source queue, expiry rate, and message ages.
+2. Verify producers set proper TTLs; messages with `TTL=0` may be inheriting default `expiry-delay`.
+3. Inspect expiry queue consumers/archivers and access permissions.
+4. Determine whether expired payloads have investigative/audit value or only metrics are needed.
+5. If retention is required, archive in batches and reconcile event IDs.
+6. If unneeded, enforce retention/drop on the expiry namespace; never blindly alter source TTLs just to shrink backlog.
 
-### Tình huống D — DLQ tăng sau một lần release
+### Scenario D — DLQ Spikes After a Release
 
-DLQ.app.orders.created tăng từ 0 lên 18.000 sau deploy consumer mới.
+`DLQ.app.orders.created` jumps from 0 to 18,000 after deploying a new consumer.
 
-**Cách xử lý:**
+**Action plan:**
 
-1. Kiểm tra exception, schema mismatch, deserialization và delivery count.
-2. Dừng retry storm; sửa consumer trước khi replay.
-3. Browse một mẫu message đại diện, không tải toàn bộ payload vào console.
-4. Phân nhóm lỗi và quyết định replay, sửa dữ liệu hoặc loại bỏ có phê duyệt.
-5. Replay bằng event ID ổn định; theo dõi duplicate business effects.
-6. Đặt cảnh báo theo DLQ growth rate và tuổi message, không chỉ tổng count.
+1. Inspect exceptions, schema mismatches, deserialization errors, and delivery counts.
+2. Stop retry storms; fix the consumer before replaying.
+3. Browse a representative message sample without loading full payloads into Console.
+4. Group error categories and decide on replay, data repair, or approved discard.
+5. Replay with stable event IDs; watch for duplicate business effects.
+6. Configure alerts on DLQ growth rate and message age, not total count alone.
 
-## 12. Bài tập kiểm chứng
+## 12. Verification Exercises
 
-### Bài tập A — Queue rỗng có thể xóa ngay?
+### Exercise A — Can an Empty Queue Be Deleted Immediately?
 
-Một Artemis queue có consumerCount=0, messageCount=0, nhưng scheduledCount=50. Producer đã dừng.
+An Artemis queue shows `consumerCount=0`, `messageCount=0`, yet `scheduledCount=50`. Producers have stopped.
 
-**Yêu cầu:** Có được xóa ngay không? Cần kiểm tra điều gì?
+**Prompt:** Can it be deleted immediately? What must be checked?
 
-*Định hướng:* Chưa nên xóa. Xác định scheduled messages có deadline hoặc cần chạy lại không; xử lý/expire/archive theo quyết định nghiệp vụ rồi kiểm tra lại toàn bộ trạng thái.
+*Guidance:* Do not delete yet. Check whether scheduled messages have deadlines or must run; handle/expire/archive per business decision and re-verify full state.
 
-### Bài tập B — Durable subscriber offline 60 ngày
+### Exercise B — Durable Subscriber Offline for 60 Days
 
-Một subscriber không có consumer trong 60 ngày nhưng còn 500.000 message. Owner chưa xác nhận đã retire.
+A subscriber has had no consumers for 60 days yet retains 500,000 messages. The owner has not confirmed retirement.
 
-**Yêu cầu:** Vì sao chưa đủ điều kiện gọi orphan? Nêu bằng chứng cần thu.
+**Prompt:** Why is it not yet eligible to be called orphaned? List evidence needed.
 
-*Định hướng:* Có thể là subscriber batch/DR; cần owner, deployment/lịch sử release, clientID/subscription name, backlog value, retention/legal hold và quyết định xử lý message.
+*Guidance:* It could be a batch/DR subscriber; collect owner identity, deployment/release history, `clientID`/subscription name, backlog value, retention/legal holds, and a message disposition decision.
 
-### Bài tập C — Auto-delete và destination nghiệp vụ
+### Exercise C — Auto-Delete and Business Destinations
 
-Namespace app.orders.# có queue durable, consumer có thể scale về 0 khi deploy.
+Namespace `app.orders.#` holds durable queues where consumers may scale to 0 during deployments.
 
-**Yêu cầu:** Setting nào phải review để tránh queue bị tự xóa? Phân biệt auto-delete-queues và auto-delete-created-queues.
+**Prompt:** Which settings must be reviewed to prevent auto-deletion? Distinguish `auto-delete-queues` from `auto-delete-created-queues`.
 
-*Định hướng:* Tắt auto-delete cho namespace durable; hai setting áp dụng nhóm queue được tạo theo cơ chế khác nhau. Không dựa vào tên auto-delete để suy tất cả queue cùng chịu một rule.
+*Guidance:* Disable auto-delete for durable namespaces; the two settings govern queues created via different mechanisms. Never assume from the `auto-delete` prefix that one rule covers every queue.
 
-### Bài tập D — TTL không phải DLQ
+### Exercise D — TTL Is Not DLQ
 
-Producer đặt TTL 10 phút. Consumer nhận message nhưng rollback 5 lần, sau đó message vào DLQ.
+A producer sets a 10-minute TTL. A consumer receives a message and rolls back 5 times, routing the message to DLQ.
 
-**Yêu cầu:** TTL và max-delivery-attempts giải quyết vấn đề nào? Nếu message hết hạn trước lần redelivery kế tiếp thì điều gì cần kiểm tra?
+**Prompt:** What problems do TTL and `max-delivery-attempts` solve respectively? If a message expires before the next redelivery, what must be checked?
 
-*Định hướng:* TTL giới hạn thời gian message còn hợp lệ; max-delivery-attempts giới hạn số lần delivery thất bại. Broker expiry policy và DLQ policy quyết định xử lý khi message đã quá hạn; không gộp hai cơ chế.
+*Guidance:* TTL bounds how long a message stays valid; `max-delivery-attempts` bounds failed delivery retries. Broker expiry and DLQ policies dictate handling once expired; keep the two mechanisms distinct.
 
-### Bài tập E — Xóa topic hay xóa subscription?
+### Exercise E — Delete Topic or Delete Subscription?
 
-Một topic có ba durable subscriptions; một subscriber đã retire, hai subscriber vẫn hoạt động.
+A topic has three durable subscriptions; one subscriber retired while two remain active.
 
-**Yêu cầu:** Resource nào cần xóa và resource nào phải giữ?
+**Prompt:** Which resources should be deleted and which retained?
 
-*Định hướng:* Chỉ unsubscribe/destroy subscription đã retire; giữ topic/address và hai subscription còn owner. Trên Artemis, xác định đúng queue đại diện subscription.
+*Guidance:* Only unsubscribe/destroy the retired subscription; keep the topic/address and both active subscriptions. In Artemis, identify the exact subscription queue.
 
-### Bài tập F — max-size-bytes có phải retention?
+### Exercise F — Is `max-size-bytes` Retention?
 
-Một address đặt max-size-bytes=100M và address-full-policy=PAGE; queue vẫn giữ message 20 ngày.
+An address sets `max-size-bytes=100M` and `address-full-policy=PAGE`; the queue still holds 20-day-old messages.
 
-**Yêu cầu:** Vì sao? Cần cấu hình gì nếu message chỉ có giá trị 7 ngày?
+**Prompt:** Why? What must be configured if messages are only valid for 7 days?
 
-*Định hướng:* PAGE chuyển message ra paging store để giới hạn memory; không xóa theo tuổi. Đặt TTL/expiry policy 7 ngày và xác định expiry destination.
+*Guidance:* PAGE offloads messages to the paging store to cap memory; it does not age out messages. Configure a 7-day TTL/expiry policy and designate an expiry destination.
 
-### Bài tập G — Classic offline timeout
+### Exercise G — Classic Offline Timeout
 
-Classic cấu hình offlineDurableSubscriberTimeout=86400000, offlineDurableSubscriberTaskSchedule=3600000.
+Classic configures `offlineDurableSubscriberTimeout=86400000` and `offlineDurableSubscriberTaskSchedule=3600000`.
 
-**Yêu cầu:** Giải thích thời hạn và chu kỳ scan; rủi ro với subscriber chạy batch mỗi tuần.
+**Prompt:** Explain the timeout and scan interval, plus the risk for a weekly batch subscriber.
 
-*Định hướng:* Timeout 1 ngày, scan mỗi giờ; subscriber tuần có thể bị unsubscribe trước khi chạy. Cần ngoại lệ/chính sách dài hơn hoặc quản lý thủ công.
+*Guidance:* 1-day timeout, hourly scan; a weekly subscriber may be unsubscribed before running. Configure exemptions/longer policies or manage manually.
 
-### Bài tập H — Runbook retire an toàn
+### Exercise H — Safe Retirement Runbook
 
-Một queue legacy.invoice có 12 consumer, 8.000 message và đang nhận message mới.
+Queue `legacy.invoice` has 12 consumers, 8,000 messages, and active incoming traffic.
 
-**Yêu cầu:** Viết thứ tự thao tác từ xác định owner tới xóa destination; nêu điều kiện phải dừng runbook.
+**Prompt:** Write the action sequence from confirming the owner to deleting the destination; specify stop conditions.
 
-*Định hướng:* Xác nhận owner → dừng/chuyển producer → drain và xử lý backlog → kiểm tra consumer/delivering/scheduled/transactions → archive nếu cần → delete queue → review address → verify/audit. Dừng nếu producer còn gửi, backlog chưa được quyết định hoặc không có approval.
+*Guidance:* Confirm owner → stop/redirect producers → drain and handle backlog → check consumer/delivering/scheduled/transactions → archive if needed → delete queue → review address → verify/audit. Halt if producers keep sending, backlog disposition is undecided, or approvals are missing.
 
-## 13. Checklist trước và sau cleanup
+## 13. Pre- and Post-Cleanup Checklist
 
-### Trước khi thao tác
+### Pre-Operation
 
-- [ ] Đúng broker, cluster và environment.
-- [ ] Xác định đúng resource type: address, queue, topic hoặc durable subscription.
-- [ ] Có owner và retention class.
-- [ ] Xác minh consumer active, producer activity và subscription identity.
-- [ ] Ghi message count, delivering, scheduled, DLQ/expiry state.
-- [ ] Đã dừng producer hoặc có kế hoạch chuyển traffic.
-- [ ] Đã quyết định archive/replay/discard và có approval.
-- [ ] Xác định thao tác là unsubscribe, purge, destroy queue hay delete address.
+- [ ] Correct broker, cluster, and environment verified.
+- [ ] Exact resource type confirmed: address, queue, topic, or durable subscription.
+- [ ] Owner and retention class documented.
+- [ ] Active consumers, producer activity, and subscription identity verified.
+- [ ] Recorded message count, delivering, scheduled, and DLQ/expiry state.
+- [ ] Producers stopped or traffic redirection planned.
+- [ ] Archive/replay/discard decision made with approval.
+- [ ] Exact operation chosen: `unsubscribe`, `purge`, `destroyQueue`, or `deleteAddress`.
 
-### Sau khi thao tác
+### Post-Operation
 
-- [ ] Resource mục tiêu đã biến mất hoặc còn đúng theo thiết kế.
-- [ ] Queue/address khác không bị ảnh hưởng.
-- [ ] Không có client cũ tự tạo lại resource ngoài ý muốn.
-- [ ] Queue count, backlog, store usage và expiry/DLQ metrics được đối chiếu.
-- [ ] Không còn subscription identity cũ trong danh sách management.
-- [ ] Audit record có operator, thời gian, ticket, số message và kết quả.
-- [ ] Alert/retention/auto-delete policy đã được cập nhật cho release tiếp theo.
+- [ ] Target resource gone or present strictly as designed.
+- [ ] Other queues/addresses unaffected.
+- [ ] No legacy clients unexpectedly recreate the resource.
+- [ ] Queue counts, backlogs, store usage, and expiry/DLQ metrics reconciled.
+- [ ] Legacy subscription identity no longer appears in management views.
+- [ ] Audit record includes operator, timestamp, ticket, message counts, and outcome.
+- [ ] Alerts/retention/auto-delete policies updated for subsequent releases.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. Apache ActiveMQ Artemis — [Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue, ANYCAST/MULTICAST và subscription queues.
-2. Apache ActiveMQ Artemis — [Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create/auto-delete, expiry, DLQ, max size và address-full policy.
-3. Apache ActiveMQ Artemis — [Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): TTL, expiry address, expiry queue và expiry scan period.
-4. Apache ActiveMQ Artemis — [Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, max-delivery-attempts và dead-letter address.
-5. Apache ActiveMQ Artemis — [Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html): list/create/destroy queue, move/expire message và QueueControl.
-6. Apache ActiveMQ Artemis — [Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): shell và queue/address management.
-7. Apache ActiveMQ Classic — [Manage Durable Subscribers](https://activemq.apache.org/components/classic/documentation/manage-durable-subscribers): inactive subscriber timeout, schedule và expiry.
-8. Apache ActiveMQ Classic — [Per-destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): expireMessagesPeriod và policy queue/topic.
-9. Apache ActiveMQ Classic — [Message Expiry](https://activemq.apache.org/components/classic/documentation/message-expiry): TTL và broker expiry checks.
-10. Apache ActiveMQ Classic — [Purge a Queue](https://activemq.apache.org/components/classic/documentation/how-do-i-purge-a-queue): Web Console, JMX purge và remove destination.
-11. Apache ActiveMQ Classic — [BrokerViewMBean Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/BrokerViewMBean.html): destroyDurableSubscriber, removeQueue, removeTopic.
-12. Jakarta Messaging — [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/): durable subscription identity, unsubscribe, producer TTL và resource lifecycle.
+1. Apache ActiveMQ Artemis — [Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, queues, ANYCAST/MULTICAST, and subscription queues.
+2. Apache ActiveMQ Artemis — [Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create/auto-delete, expiry, DLQ, max size, and address-full policies.
+3. Apache ActiveMQ Artemis — [Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): TTL, expiry addresses, expiry queues, and expiry scan periods.
+4. Apache ActiveMQ Artemis — [Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): redelivery, `max-delivery-attempts`, and dead-letter addresses.
+5. Apache ActiveMQ Artemis — [Management API](https://artemis.apache.org/components/artemis/documentation/latest/management.html): list/create/destroy queues, move/expire messages, and `QueueControl`.
+6. Apache ActiveMQ Artemis — [Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): shell and queue/address management.
+7. Apache ActiveMQ Classic — [Manage Durable Subscribers](https://activemq.apache.org/components/classic/documentation/manage-durable-subscribers): inactive subscriber timeouts, schedules, and expiry.
+8. Apache ActiveMQ Classic — [Per-destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): `expireMessagesPeriod` and queue/topic policies.
+9. Apache ActiveMQ Classic — [Message Expiry](https://activemq.apache.org/components/classic/documentation/message-expiry): TTL and broker expiry checks.
+10. Apache ActiveMQ Classic — [Purge a Queue](https://activemq.apache.org/components/classic/documentation/how-do-i-purge-a-queue): Web Console, JMX purge, and destination removal.
+11. Apache ActiveMQ Classic — [BrokerViewMBean Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/BrokerViewMBean.html): `destroyDurableSubscriber`, `removeQueue`, `removeTopic`.
+12. Jakarta Messaging — [Jakarta Messaging 3.1](https://jakarta.ee/specifications/messaging/3.1/): durable subscription identity, unsubscribe, producer TTL, and resource lifecycles.
 
-> **Ghi nhớ:** Destination và durable subscription là resource có owner, dữ liệu và vòng đời riêng. Offline không tự động có nghĩa mồ côi; queue rỗng không tự động có nghĩa được phép xóa. Đặt TTL cho message, timeout cho subscription và auto-delete cho destination theo ba chính sách khác nhau. Trước khi retire, xác nhận owner, dừng producer, drain hoặc archive backlog, kiểm tra delivering/scheduled, xóa đúng cấp resource và lưu audit để có thể giải thích chính xác điều gì đã được giữ, chuyển hoặc loại bỏ.
+> **Remember:** Destinations and durable subscriptions are resources with their own owners, data, and lifecycles. Offline does not automatically mean orphaned; an empty queue does not automatically grant permission to delete. Configure message TTL, subscription timeouts, and destination auto-delete as three distinct policies. Before retiring resources, confirm owners, stop producers, drain or archive backlogs, check delivering/scheduled states, delete at the right resource level, and keep an audit trail explaining exactly what was retained, moved, or removed.

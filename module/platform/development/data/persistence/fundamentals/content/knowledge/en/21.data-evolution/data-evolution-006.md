@@ -1,101 +1,101 @@
-# Bổ sung dữ liệu còn thiếu bằng backfill có kiểm soát
+# Populating Missing Data with Controlled Backfill
 
-Một hệ thống Java đã lưu hàng triệu đơn hàng trước khi bổ sung trường `country_code_normalized` phục vụ tính phí vận chuyển. Các đơn mới có thể ghi trường này ngay, nhưng dữ liệu cũ vẫn chứa `NULL`. Nếu ứng dụng chuyển sang giả định tất cả bản ghi đều đã có mã quốc gia chuẩn, việc tính phí có thể sai hoặc truy vấn gặp lỗi. Chạy một câu `UPDATE` lớn để điền toàn bộ dữ liệu có vẻ đơn giản, nhưng nó có thể giữ khóa lâu, tạo nhiều WAL, làm chậm database, xung đột với các request đang ghi và thất bại giữa chừng.
+A Java system had already stored millions of orders before adding `country_code_normalized` for shipping fee calculation. New orders can populate this field immediately, yet legacy data still contains `NULL`. If the application switches to assuming all records have a normalized country code, fee calculation may break or queries may fail. Running one massive `UPDATE` to fill all data looks simple, yet it can hold locks long, generate heavy WAL, slow down the database, collide with live write requests, and fail midway.
 
-**Backfill** là quá trình bổ sung hoặc tính lại dữ liệu đã tồn tại nhằm đưa các bản ghi cũ về cấu trúc/ngữ nghĩa mới. **Backfill có kiểm soát** không chỉ là chạy script: nó cần kế hoạch tương thích khi triển khai, giới hạn tải, điều kiện ghi chống ghi đè, tiến độ có thể tiếp tục, đo lường kết quả và phương án dừng/khôi phục.
+**Backfill** is the process of populating or recomputing existing data to bring legacy records to a new structure or meaning. **Controlled backfill** is not just running a script: it requires a deployment compatibility plan, load throttling, anti-overwrite write guards, resumable progress, outcome measurement, and stop/recovery plans.
 
-Bài này thuộc chương **Tiến hóa dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học sử dụng kiến thức về Java persistence, schema, truy vấn/chỉ mục, transaction, cô lập, kiểm soát đồng thời và độ bền để xây dựng một quy trình backfill an toàn trong lúc ứng dụng vẫn phục vụ người dùng.
+This lesson belongs to the **Data Evolution** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners apply knowledge of Java persistence, schemas, queries/indexes, transactions, isolation, concurrency control, and durability to build a safe backfill pipeline while the app continues serving users.
 
-**Nguyên tắc xuyên suốt:** Backfill phải **an toàn khi chạy lại, an toàn khi chạy song song với writer hiện tại, có thể dừng/tiếp tục và chứng minh được dữ liệu sau cùng phù hợp quy tắc miền**. Việc một job chạy hết danh sách ID không tự chứng minh toàn bộ dữ liệu đã đúng.
+**Overarching principle:** A backfill must be **safe to rerun, safe to run concurrently with active writers, pausable/resumable, and provably compliant with domain rules upon completion**. A job finishing its ID list does not by itself prove all data is accurate.
 
-## 1. Khi nào cần backfill?
+## 1. When Is Backfill Needed?
 
-Các tình huống thường gặp:
+Common situations:
 
-| Thay đổi dữ liệu | Trạng thái ban đầu | Mục tiêu của backfill | Rủi ro đáng chú ý |
+| Data Change | Initial State | Backfill Goal | Key Risk |
 | --- | --- | --- | --- |
-| Thêm trường bắt buộc | `country_code_normalized` mới là `NULL` trên đơn cũ | Điền từ nguồn dữ liệu đáng tin cậy | Không thể suy ra giá trị ở một số đơn |
-| Thay đổi định dạng | Số điện thoại có nhiều kiểu | Chuẩn hóa theo quy tắc đã thống nhất | Mất dấu `+` hoặc mã vùng, ghi sai số |
-| Đổi kiểu dữ liệu | Số tiền đang là chuỗi/float | Chuyển sang decimal hoặc đơn vị nhỏ nhất | Làm tròn và đơn vị tiền tệ |
-| Thêm dữ liệu dẫn xuất | Tổng tiền đã lưu, thiếu breakdown | Tính lại theo quy tắc nghiệp vụ | Dữ liệu nguồn đã thay đổi sau lúc đọc |
-| Tách/gộp bảng | Profile đang trong một bảng cũ | Chuyển nội dung sang cấu trúc mới | Đồng bộ giữa hai cấu trúc trong giai đoạn chuyển tiếp |
-| Tạo read model/search index | Nguồn sự thật đã có dữ liệu | Điền projection/index ban đầu | Event mới đến trong lúc backfill |
-| Thêm mã định danh chuẩn | Bản ghi cũ chỉ có legacy ID | Bổ sung mapping và khóa tham chiếu | Trùng định danh, tính duy nhất |
+| Add required field | New `country_code_normalized` is `NULL` on old orders | Populate from trusted data source | Value cannot be inferred for some orders |
+| Format change | Phone numbers in multiple formats | Normalize per agreed rule | Losing `+` or area codes, writing wrong numbers |
+| Data type change | Money stored as string/float | Convert to decimal or minor units | Rounding and currency units |
+| Add derived data | Total stored, breakdown missing | Recompute per business rules | Source data changed after read |
+| Split/merge tables | Profiles stored in one old table | Move content to new structure | Keeping both structures synced during transition |
+| Build read model/search index | Source of truth already holds data | Populate initial projection/index | New events arrive during backfill |
+| Add canonical identifier | Legacy records only have legacy ID | Populate mappings and reference keys | Identifier collisions, uniqueness |
 
-Backfill **khác** với cập nhật nghiệp vụ hằng ngày: nó đụng đến lượng lớn dữ liệu lịch sử, nhiều hàng có thể không đáp ứng giả định mới và quá trình phải cùng tồn tại với traffic online.
+Backfill **differs** from daily business updates: it touches vast amounts of historical data, many rows may violate new assumptions, and execution must coexist with online traffic.
 
-Backfill cũng **khác schema migration** dù thường đi cùng nhau. Migration có thể thêm cột hoặc constraint; backfill **điền nội dung** của cột/collection. Tạo cột thành công không có nghĩa dữ liệu lịch sử đã được chuyển.
+Backfill also **differs from schema migration**, though they often go together. Migration adds columns or constraints; backfill **populates the contents** of columns/collections. Creating a column successfully does not mean historical data has been converted.
 
-## 2. Mẫu expand → backfill → validate → contract
+## 2. The Expand → Backfill → Validate → Contract Pattern
 
-Một cách tiến hóa an toàn thường chia thành các giai đoạn có thể triển khai độc lập:
+Safe evolution is typically broken into independently deployable phases:
 
 ~~~mermaid
 flowchart TD
-    A[Expand: thêm schema mới tương thích] --> B[Deploy writer mới: luôn ghi trường mới]
-    B --> C[Backfill dữ liệu cũ theo lô]
-    C --> D[Validate: độ phủ, quy tắc và sai lệch]
-    D --> E[Deploy reader chuyển sang dữ liệu mới]
-    E --> F[Contract: ràng buộc/loại bỏ cơ chế cũ khi đã an toàn]
+    A[Expand: add compatible new schema] --> B[Deploy new writers: always write new field]
+    B --> C[Batched backfill of legacy data]
+    C --> D[Validate: coverage, rules, and drift]
+    D --> E[Deploy readers switching to new data]
+    E --> F[Contract: enforce constraints/remove legacy paths when safe]
 ~~~
 
-**Expand:** thêm trường mới ở trạng thái nullable/optional để phiên bản ứng dụng cũ và mới vẫn hoạt động. Không thêm ngay ràng buộc `NOT NULL` nếu dữ liệu cũ còn thiếu.
+**Expand:** add the new field as nullable/optional so old and new app versions continue operating. Do not add `NOT NULL` immediately while old data is missing.
 
-**Writer mới:** mọi đường ghi đơn hàng phải cập nhật dữ liệu mới khi tạo hoặc sửa nguồn có liên quan. Đây là bước then chốt để **ngừng phát sinh nợ dữ liệu mới** trong lúc job đang chạy.
+**New writers:** every order write path must update the new field when creating or editing relevant sources. This is crucial to **stop generating new data debt** while the job runs.
 
-**Backfill:** xử lý bản ghi còn thiếu theo từng batch nhỏ, kiểm tra dữ liệu nguồn và điều kiện ghi ở thời điểm cập nhật.
+**Backfill:** process missing records in small batches, validating source data and write preconditions at update time.
 
-**Validate:** đếm bản ghi thiếu, đối chiếu mẫu, kiểm tra dữ liệu sai/nghi vấn và xác nhận mọi writer đang tuân thủ quy tắc mới.
+**Validate:** count missing records, check samples, inspect invalid/suspect data, and confirm all writers follow the new rules.
 
-**Chuyển reader:** chỉ chuyển các use case sang yêu cầu cột mới khi chính sách dữ liệu thiếu đã rõ; có thể cần giai đoạn fallback có kiểm soát.
+**Switch readers:** move use cases to require the new column only once missing-data policy is clear; a controlled fallback phase may be needed.
 
-**Contract:** thêm constraint, bỏ fallback/cột cũ hoặc xóa mã chuyển tiếp sau khi đã chứng minh an toàn. Không nhất thiết phải làm tất cả trong một lần deploy.
+**Contract:** add constraints, remove fallbacks/old columns, or delete transitional code once proven safe. Not everything must happen in one deploy.
 
-### Tại sao phải sửa writer trước?
+### Why Fix Writers First?
 
-Nếu backfill điền xong đến ID 1.000.000 nhưng ứng dụng cũ vẫn tạo một đơn `country_code_normalized = NULL` ở ID 1.000.001, việc chuyển reader hoặc thêm `NOT NULL` sẽ thất bại. Với kiến trúc nhiều instance, phải kiểm tra mọi **phiên bản service, job batch, import và consumer** có thể ghi dữ liệu, không chỉ một API.
+If backfill finishes up to ID 1,000,000 while an old app still creates an order with `country_code_normalized = NULL` at ID 1,000,001, switching readers or enforcing `NOT NULL` will fail. In multi-instance architectures, audit all **service versions, batch jobs, imports, and consumers** capable of writing data—not just one API.
 
-## 3. Định nghĩa nguồn dữ liệu và quy tắc chuyển đổi
+## 3. Defining Data Sources and Transformation Rules
 
-Ví dụ xuyên suốt bài:
+Running example throughout the lesson:
 
 ~~~text
 orders
   id BIGINT
   shipping_country_raw TEXT
-  country_code_normalized VARCHAR(2)  -- cột mới
+  country_code_normalized VARCHAR(2)  -- new column
   row_version BIGINT
 ~~~
 
-Giả định `shipping_country_raw` trên phần lớn bản ghi chứa mã quốc gia dạng hai chữ cái, nhưng có thể có khoảng trắng, chữ thường hoặc dữ liệu không đúng quy ước. Mục tiêu là:
+Assume `shipping_country_raw` on most records holds a two-letter country code, possibly with whitespace, lowercase letters, or non-standard data. The target rules are:
 
 - `" vn "` → `"VN"`;
 - `"us"` → `"US"`;
-- `NULL`, chuỗi rỗng, `"unknown"` hoặc ký hiệu không hợp lệ → **không đoán bừa**, đưa vào danh sách cần xử lý;
-- các mã hai chữ cái chỉ được chấp nhận sau khi kiểm tra với danh sách mã quốc gia được ứng dụng hỗ trợ, không chỉ kiểm tra đúng hai ký tự.
+- `NULL`, empty string, `"unknown"`, or invalid symbols → **do not guess**; route to triage list;
+- two-letter codes are accepted only after checking against the application's supported country list, not merely checking two characters.
 
-Quy tắc chuyển đổi cần được **đóng phiên bản** và có thể kiểm thử. Nếu ngày mai định nghĩa mapping thay đổi, một batch chạy lại không được tùy ý ghi lại dữ liệu vốn đã được xác nhận theo quy tắc cũ mà không có kế hoạch nâng cấp riêng.
+Transformation rules must be **versioned** and testable. If mapping definitions change tomorrow, a rerun batch must not arbitrarily rewrite data already verified under prior rules without a dedicated upgrade plan.
 
-### Câu hỏi trước khi chạy
+### Questions Before Running
 
-1. Có **nguồn sự thật** nào đủ để tính giá trị mới cho tất cả bản ghi không?
-2. Dữ liệu cũ có mang ngữ nghĩa lịch sử khác hiện tại không? Ví dụ địa chỉ cũ không thể suy chính xác từ profile khách hàng bây giờ.
-3. Giá trị mới là **snapshot lịch sử** hay **trường dẫn xuất luôn phải đồng bộ** với nguồn?
-4. Có những trường hợp không thể tự động chuyển đổi không, ai phê duyệt sửa?
-5. Dữ liệu liên quan đến tiền, quyền truy cập, danh tính hoặc pháp lý có yêu cầu đối soát riêng không?
+1. Is there an **authoritative source of truth** sufficient to compute the new value for every record?
+2. Does old data carry historical semantics different from today? For example, old shipping addresses cannot be inferred accurately from today's customer profile.
+3. Is the new value a **historical snapshot** or a **derived field that must always stay synced** with the source?
+4. Are there cases that cannot be auto-converted, and who approves remediation?
+5. Does money, authorization, identity, or legal data require separate reconciliation?
 
-Nếu không đủ dữ liệu, nên tạo trạng thái `UNKNOWN` có định nghĩa rõ hoặc giữ `NULL` để triage thay vì điền mặc định “cho hết NULL” rồi làm sai nghiệp vụ. **Đạt 100% non-null không đồng nghĩa đạt 100% dữ liệu đúng**.
+If data is insufficient, define an explicit `UNKNOWN` state or keep `NULL` for triage rather than filling defaults "just to eliminate NULLs" and corrupting business logic. **100% non-null does not mean 100% accurate data**.
 
-## 4. Expand schema PostgreSQL trước khi chạy
+## 4. Expand the PostgreSQL Schema Before Running
 
-Ví dụ PostgreSQL, giả định bảng `orders` đã có `id`, `shipping_country_raw` và `row_version`, trong đó mọi writer hiện hữu đều tăng `row_version` khi sửa dữ liệu liên quan:
+PostgreSQL example assuming `orders` already has `id`, `shipping_country_raw`, and `row_version`, where all existing writers increment `row_version` when editing related fields:
 
 ~~~sql
 ALTER TABLE orders
     ADD COLUMN country_code_normalized VARCHAR(2);
 
--- Ràng buộc này chỉ kiểm tra hình dạng; danh sách mã hợp lệ
--- phải được kiểm tra bằng dữ liệu chuẩn/logic nghiệp vụ.
+-- This constraint only checks shape; valid code lists
+-- must be checked against authoritative data/business logic.
 ALTER TABLE orders
     ADD CONSTRAINT orders_country_code_shape
     CHECK (
@@ -104,11 +104,11 @@ ALTER TABLE orders
     ) NOT VALID;
 ~~~
 
-`NOT VALID` trong PostgreSQL cho phép thêm một số constraint dạng `CHECK`/foreign key mà **không xác thực ngay tất cả hàng cũ**; các ghi mới vẫn phải tuân thủ constraint theo cơ chế của DB. Sau backfill có thể chạy `VALIDATE CONSTRAINT` khi phù hợp. Không đánh đồng `NOT VALID` với “constraint bị tắt”.
+`NOT VALID` in PostgreSQL allows adding certain `CHECK`/foreign key constraints without **immediately validating all existing rows**; new writes must still obey the constraint per DB mechanics. After backfill, run `VALIDATE CONSTRAINT` when ready. Do not equate `NOT VALID` with "constraint disabled".
 
-**Không thêm ngay `NOT NULL`** nếu còn bản ghi cũ thiếu; đồng thời không tự coi `ALTER TABLE` là hoạt động không khóa. DDL có thể cần khóa metadata hoặc scan, tùy loại thao tác, phiên bản PostgreSQL và tải thực tế. Với bảng lớn, cần kế hoạch migration và quan sát lock wait; có thể dùng `lock_timeout` cho những bước nhạy cảm.
+**Do not add `NOT NULL` immediately** while legacy records remain incomplete; nor assume `ALTER TABLE` is lockless. DDL may need metadata locks or scans depending on operation, PostgreSQL version, and live load. On large tables, plan migrations and monitor lock waits; `lock_timeout` can guard sensitive steps.
 
-Nếu cần index phục vụ truy vấn hoặc lọc các hàng thiếu, có thể cân nhắc một index từng phần:
+If an index is needed for querying or filtering missing rows, consider a partial index:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS
@@ -117,17 +117,17 @@ ON orders (id)
 WHERE country_code_normalized IS NULL;
 ~~~
 
-`CREATE INDEX CONCURRENTLY` được thiết kế giảm chặn ghi so với cách tạo index thông thường, nhưng vẫn tốn I/O/CPU và có giới hạn vận hành. Trong PostgreSQL, **không chạy `CREATE INDEX CONCURRENTLY` bên trong transaction block**. Chỉ tạo khi plan và workload cho thấy index có ích; ví dụ quét toàn bộ PK từng batch có thể không cần index này.
+`CREATE INDEX CONCURRENTLY` is designed to reduce write blocking compared to regular index creation, yet still consumes I/O/CPU and has operational limits. In PostgreSQL, **never run `CREATE INDEX CONCURRENTLY` inside a transaction block**. Create it only when query plans and workloads show benefit; scanning the whole PK in batches may not even need this index.
 
-## 5. Đổi writer để chặn dữ liệu thiếu phát sinh thêm
+## 5. Update Writers to Stop Generating More Missing Data
 
-Sau expand, ứng dụng mới nên ghi đồng thời trường nguồn và trường chuẩn hóa **trong cùng transaction**. Ví dụ khi người dùng đổi quốc gia giao hàng:
+After expanding, the new app should write both the source field and normalized field **in the same transaction**. For example, when a user updates shipping country:
 
 ~~~java
 String source = input.countryCode();
 String normalized = normalizeCountry(source);
 if (normalized == null) {
-    throw new IllegalArgumentException("Mã quốc gia không hợp lệ");
+    throw new IllegalArgumentException("Invalid country code");
 }
 
 try (PreparedStatement ps = connection.prepareStatement(
@@ -141,20 +141,20 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setLong(3, orderId);
     ps.setLong(4, expectedVersion);
     if (ps.executeUpdate() != 1) {
-        throw new OptimisticLockException("Order đã thay đổi");
+        throw new OptimisticLockException("Order has changed");
     }
 }
 ~~~
 
-`normalizeCountry` và `OptimisticLockException` trong đoạn trên là các hàm/kiểu do ứng dụng định nghĩa. Trong một service thật, câu SQL là một phần transaction do tầng ứng dụng hoặc transaction manager quản lý.
+`normalizeCountry` and `OptimisticLockException` above are application-defined methods/types. In a real service, the SQL belongs to a transaction managed by the application layer or transaction manager.
 
-**Quan trọng:** nếu writer đổi `shipping_country_raw` nhưng không đổi/clear `country_code_normalized`, trường dẫn xuất có thể **sai mà không còn NULL**. Backfill chỉ tìm `country_code_normalized IS NULL` sẽ **không** phát hiện loại lỗi này. Phải bảo đảm mọi writer giữ cặp trường nhất quán, hoặc thiết kế constraint/generated column/trigger khi phù hợp với ngữ nghĩa và hiệu năng.
+**Important:** if a writer modifies `shipping_country_raw` without updating/clearing `country_code_normalized`, the derived field becomes **wrong while no longer NULL**. A backfill filtering only `country_code_normalized IS NULL` will **not** catch this bug. Ensure every writer keeps the pair consistent, or design constraints/generated columns/triggers when appropriate for semantics and performance.
 
-Nếu có nhiều phiên bản Java đang chạy đồng thời, giai đoạn compatibility có thể cần đọc cả hai trường, nhưng không được chuyển sang bắt buộc trường mới cho tới khi ứng dụng cũ đã ngừng ghi sai.
+When multiple Java versions run concurrently, compatibility phases may read both fields, but must not switch to requiring the new field until old apps stop writing stale values.
 
-## 6. Tại sao một UPDATE toàn bảng có thể gây sự cố?
+## 6. Why Can a Full-Table `UPDATE` Cause an Outage?
 
-Cách nhìn quá đơn giản:
+Naive approach:
 
 ~~~sql
 UPDATE orders
@@ -162,20 +162,20 @@ SET country_code_normalized = upper(trim(shipping_country_raw))
 WHERE country_code_normalized IS NULL;
 ~~~
 
-Vấn đề của câu lệnh lớn trên bảng có hàng chục triệu dòng:
+Problems with one giant statement on a table with tens of millions of rows:
 
-- Transaction có thể chạy lâu và giữ các hàng đã cập nhật bị khóa đến commit; writer online phải chờ hoặc phát sinh deadlock.
-- Sinh nhiều WAL/redo, tăng I/O, replication lag, áp lực disk, vacuum và chi phí recovery.
-- Nếu lỗi gần cuối, rollback lượng lớn thay đổi; lần chạy sau lại làm từ đầu.
-- Việc chuyển đổi không kiểm tra mã hợp lệ, có thể ghi các giá trị không có ý nghĩa.
-- Nếu source đổi trong khi job chạy, thao tác có thể ghi bản dẫn xuất của dữ liệu không còn mới.
-- Job rất khó tạm dừng có kiểm soát vì một transaction đang xử lý nhiều dữ liệu.
+- The transaction can run long and hold locks on updated rows until commit; online writers wait or deadlock.
+- Generates heavy WAL/redo, increasing I/O, replication lag, disk pressure, vacuum load, and recovery cost.
+- Failing near the end rolls back massive changes; the next run starts from scratch.
+- Conversion skips valid-code checks, potentially writing meaningless values.
+- If source changes while the job runs, it can write a derived value from stale data.
+- Very hard to pause cleanly because one transaction holds huge work.
 
-Không phải mọi backfill đều cần Java worker: một SQL set-based theo batch là đủ nếu phép chuyển đổi có thể diễn đạt đúng và DB chịu được tải. Điểm quyết định là **kích thước đơn vị commit, tính đúng đắn và khả năng điều tiết**, không phải công cụ viết bằng ngôn ngữ nào.
+Not every backfill needs a Java worker: batched set-based SQL suffices if transformation expresses cleanly and the DB handles the load. What matters is **commit unit size, correctness, and throttling**, not the implementation language.
 
-## 7. Chia lô: batch, keyset và ranh giới commit
+## 7. Batching: Batches, Keysets, and Commit Boundaries
 
-Mẫu phổ biến là duyệt theo **khóa ổn định**:
+A common pattern scans along a **stable key**:
 
 ~~~sql
 SELECT id, shipping_country_raw, row_version
@@ -186,34 +186,34 @@ ORDER BY id
 LIMIT :batchSize;
 ~~~
 
-Sau khi đọc một batch, worker tính giá trị mới, thực hiện các cập nhật có điều kiện rồi **commit batch**. Tăng `lastId` theo ID cuối **đã duyệt**, không phải chỉ theo số hàng cập nhật thành công.
+After reading a batch, the worker computes new values, runs conditional updates, and **commits the batch**. Advance `lastId` to the last **scanned** ID, not merely the count of updated rows.
 
-| Kỹ thuật | Đặc điểm | Lưu ý |
+| Technique | Characteristics | Notes |
 | --- | --- | --- |
-| **Một UPDATE toàn bảng** | Ít code, có thể rất hiệu quả trên tập nhỏ | Transaction/lock/WAL lớn nếu khối lượng lớn |
-| **OFFSET/LIMIT** | Dễ viết | Offset lớn có thể chậm; hàng bị thêm/xóa dễ làm thay đổi vị trí |
-| **Keyset theo ID** | Chi phí tương đối ổn định theo khóa; dễ checkpoint | ID phải có thứ tự ổn định, cần xử lý insert/update đến muộn |
-| **Range partition** | Nhiều worker độc lập theo vùng ID/partition | Dễ lệch tải, phải chặn trùng và quan sát từng vùng |
-| **FOR UPDATE SKIP LOCKED** | Nhiều worker claim hàng cạnh tranh ít chặn nhau | Phải có giao thức claim/commit và tránh liên tục bỏ qua hàng bị khóa |
+| **Single full-table UPDATE** | Minimal code, very effective on small sets | Massive transaction/lock/WAL on large volume |
+| **OFFSET/LIMIT** | Simple to write | Large offsets degrade; inserts/deletes shift positions |
+| **Keyset by ID** | Fairly steady key-based cost; easy checkpoints | IDs need stable ordering; must handle late inserts/updates |
+| **Range partitioning** | Multiple independent workers by ID/partition range | Prone to skew; must prevent overlap and monitor per range |
+| **`FOR UPDATE SKIP LOCKED`** | Concurrent workers claim rows with less blocking | Needs claim/commit protocol and handling of persistently skipped locked rows |
 
-**Batch size** là giới hạn số hàng **quét/xử lý** trong một transaction, không tự là giới hạn thời gian. Nếu một hàng rất nặng hoặc DB đang chịu lock wait, batch 100 vẫn có thể chạy lâu. Cần đo **thời gian mỗi transaction**, lock wait, WAL và ảnh hưởng đến request thật.
+**Batch size** caps the number of rows **scanned/processed** per transaction, not execution duration. If a row is heavy or DB experiences lock waits, a batch of 100 can still run slowly. Measure **duration per transaction**, lock waits, WAL, and impact on live requests.
 
-Không tăng batch size chỉ để “cho nhanh” khi database đang trễ; mục tiêu của backfill online thường là **tiến độ ổn định trong ngân sách tải**, không phải sử dụng hết tài nguyên DB.
+Never raise batch size "to go faster" while the database is lagging; the goal of online backfill is **steady progress within a load budget**, not saturating DB resources.
 
-### Chốt high-water mark
+### Pinning a High-Water Mark
 
-Nếu liên tục có insert, một vòng quét `WHERE id > lastId` có thể không bao giờ bắt kịp. Có thể chốt:
+With continuous inserts, scanning `WHERE id > lastId` may never catch up. Pin a bound:
 
 ~~~sql
 SELECT COALESCE(MAX(id), 0) AS max_id
 FROM orders;
 ~~~
 
-Job duyệt `id <= max_id` của thời điểm bắt đầu; **writer mới** chịu trách nhiệm điền cột mới cho bản ghi được tạo sau đó. Cần lưu `max_id` cùng checkpoint. Đây là mốc xử lý, **không** phải snapshot nguyên tử của toàn bộ dữ liệu tại một thời điểm nếu các hàng vẫn có thể thay đổi. Cuối job cần chạy validation/reconciliation sweep để tìm trường hợp thiếu hoặc lệch còn sót.
+The job scans `id <= max_id` from start time; **new writers** are responsible for populating the new column on records created afterward. Persist `max_id` alongside the checkpoint. This is a processing boundary, **not** an atomic snapshot of all data if rows still mutate. At job end, run a validation/reconciliation sweep for any remaining missing or drifted rows.
 
-## 8. Điều kiện ghi: không ghi đè dữ liệu do người dùng vừa sửa
+## 8. Write Conditions: Never Overwrite User Edits
 
-Race nguy hiểm:
+Dangerous race:
 
 ~~~mermaid
 sequenceDiagram
@@ -221,14 +221,14 @@ sequenceDiagram
     participant DB as Database
     participant A as API writer
     B->>DB: SELECT id=42 raw='vn', version=7
-    DB-->>B: Dữ liệu cũ
+    DB-->>B: Old data
     A->>DB: UPDATE raw='us', normalized='US', version=8
     A->>DB: COMMIT
     B->>DB: UPDATE normalized='VN' WHERE id=42
-    Note over DB: Sai nếu UPDATE không có điều kiện nguồn/version
+    Note over DB: Broken if UPDATE lacks source/version guard
 ~~~
 
-Worker không được dùng một `UPDATE ... WHERE id = ?` mù. Hãy **compare-and-set (CAS)** với điều kiện cột còn thiếu và phiên bản/source chưa đổi:
+Workers must never issue a blind `UPDATE ... WHERE id = ?`. Use **compare-and-set (CAS)** verifying the column is still missing and version/source remain unchanged:
 
 ~~~sql
 UPDATE orders
@@ -240,45 +240,45 @@ WHERE id = :id
   AND shipping_country_raw IS NOT DISTINCT FROM :rawObserved;
 ~~~
 
-Trong PostgreSQL, `IS NOT DISTINCT FROM` là phép so sánh xem cả hai bên có cùng giá trị, **bao gồm trường hợp cả hai là NULL**. Với dữ liệu raw hợp lệ không NULL, có thể dùng `=`; cú pháp phía trên làm ý định rõ khi chuyển đổi nullable.
+In PostgreSQL, `IS NOT DISTINCT FROM` compares whether both sides match, **including when both are NULL**. When raw data is valid non-null, `=` works; the syntax above clarifies intent for nullable transitions.
 
-Nếu affected rows = `1`, worker đã cập nhật bản ghi thỏa điều kiện ở thời điểm câu SQL thực thi. Nếu = `0`, **không tự coi là lỗi nghiêm trọng**: có thể request online đã sửa hàng, người khác đã backfill hoặc bản ghi đã bị xóa. Worker ghi metric `conflict/skipped`; reconciliation pass đánh giá lại sau.
+If affected rows = `1`, the worker updated a record matching conditions at execution time. If = `0`, **do not treat it as a fatal error automatically**: an online request may have updated the row, another worker backfilled it, or it was deleted. Record a `conflict/skipped` metric; the reconciliation pass re-evaluates later.
 
-Trong isolation/engine khác, DB có thể báo lỗi serialization/deadlock thay vì trả 0 dòng; retry **transaction mới** theo chính sách, không chỉ lặp câu lệnh trên trạng thái cũ.
+Under different isolation levels/engines, the DB may throw serialization/deadlock errors instead of returning 0 rows; retry a **new transaction** per policy rather than repeating statements on stale state.
 
-**Lưu ý với ORM `@Version`:** nếu writer dùng JPA optimistic locking dựa vào `row_version`, câu SQL native của backfill phải tuân theo chính sách tăng version. Nếu không, entity đã được đọc trước đó có thể ghi đè dữ liệu backfill. Việc tăng version khi backfill cũng có thể tạo thêm conflict ở traffic online; cần tính toán trade-off và theo dõi.
+**Note on ORM `@Version`:** if writers use JPA optimistic locking on `row_version`, native SQL backfills must follow the same version-increment policy. Otherwise, previously loaded entities may overwrite backfilled data. Incrementing `row_version` during backfill can also increase conflicts on online traffic; weigh the trade-off and monitor.
 
-## 9. Tính lũy đẳng (idempotent) và chạy lại sau crash
+## 9. Idempotency and Rerunning After Crashes
 
-Một backfill an toàn khi chạy lại cần đạt tính chất:
+A safely rerunnable backfill satisfies:
 
-> Nếu batch đã commit nhưng worker crash trước khi ghi tiến độ, chạy lại batch đó không làm đổi dữ liệu đã đúng thành sai hoặc nhân đôi tác động.
+> If a batch committed yet the worker crashed before saving progress, rerunning that batch does not turn valid data wrong or duplicate side effects.
 
-Ví dụ điều kiện `country_code_normalized IS NULL` khiến một hàng đã cập nhật thành `"VN"` không bị viết lại vô hạn. Nếu cần tính lại những hàng có giá trị sai, phải định nghĩa một **correction job** riêng có điều kiện/phiên bản rõ, không tùy ý bỏ điều kiện.
+For example, `country_code_normalized IS NULL` prevents rows already updated to `"VN"` from being rewritten repeatedly. To recompute rows holding wrong values, define a separate **correction job** with explicit conditions/versions rather than arbitrarily dropping the guard.
 
-Với bài toán cộng dồn, cần tránh:
+For cumulative operations, avoid:
 
 ~~~sql
--- Nguy hiểm nếu chạy lại do crash/retry:
+-- Dangerous on crash/retry reruns:
 UPDATE accounts SET reward_points = reward_points + 100
 WHERE customer_id = :id;
 ~~~
 
-Thay vào đó, dùng một giá trị **đích xác định** hoặc một marker/idempotency key trong **cùng transaction** với phép cộng:
+Instead, use a **deterministic target value** or a marker/idempotency key inside the **same transaction** as the increment:
 
 ~~~sql
--- Ví dụ: trạng thái mong muốn được tính từ nguồn có thẩm quyền.
+-- Example: target state derived from an authoritative source.
 UPDATE accounts
 SET reward_points_v2 = :derivedTotal
 WHERE customer_id = :id
   AND reward_points_v2 IS NULL;
 ~~~
 
-Nếu tính toán phụ thuộc nhiều bảng đang đổi, phải chọn cơ chế snapshot/version/transaction phù hợp. **Idempotency của câu UPDATE đơn** không tự bảo vệ kết quả tính từ một snapshot sai.
+If computation spans multiple mutating tables, pick appropriate snapshots/versions/transactions. **Idempotency of a single UPDATE** does not protect results calculated from an inconsistent snapshot.
 
-### Checkpoint là tối ưu tiếp tục, không phải bằng chứng hoàn tất
+### Checkpoints Optimize Resumption, Not Proof of Completion
 
-Một bảng tiến độ:
+A progress table:
 
 ~~~sql
 CREATE TABLE backfill_progress (
@@ -292,7 +292,7 @@ CREATE TABLE backfill_progress (
 );
 ~~~
 
-Khởi tạo một lần, chốt `max_id` tại thời điểm bắt đầu:
+Initialize once, pinning `max_id` at start time:
 
 ~~~sql
 INSERT INTO backfill_progress(job_name, last_id, max_id)
@@ -301,21 +301,21 @@ FROM orders
 ON CONFLICT (job_name) DO NOTHING;
 ~~~
 
-Nếu lưu `last_id` **cùng transaction** với các cập nhật của batch thì khi commit, tiến độ và dữ liệu thuộc batch cùng có hiệu lực; nếu rollback, cả hai không tiến. Nếu lưu checkpoint **sau commit ở một transaction khác**, việc crash giữa hai lần commit có thể khiến batch được chạy lại — do đó thao tác ghi phải idempotent.
+If `last_id` is saved **in the same transaction** as batch updates, progress and data commit atomically together, or roll back together. If the checkpoint is saved **after commit in a separate transaction**, crashing between the two commits causes the batch to rerun—hence writes must be idempotent.
 
-Trong cả hai cách, việc `last_id = max_id` chỉ chứng minh **đã duyệt tới mốc**, không chứng minh mọi hàng đã chuyển thành công, nhất là các hàng có nguồn không hợp lệ hoặc bị CAS conflict.
+In either design, `last_id = max_id` proves **scanning reached the boundary**, not that every row converted successfully, especially rows with invalid sources or CAS conflicts.
 
-## 10. Ví dụ Java/JDBC: worker quét theo keyset, commit mỗi batch
+## 10. Java/JDBC Example: Keyset Worker Committing Each Batch
 
-Ví dụ dưới đây triển khai một vòng backfill trên PostgreSQL. Nó tập trung vào transaction và concurrency, **không** phải một framework job scheduling hoàn chỉnh.
+The example below implements a backfill step on PostgreSQL. It focuses on transactions and concurrency, **not** a complete job-scheduling framework.
 
-Giả định:
+Assumptions:
 
 - `orders(id BIGINT PRIMARY KEY, shipping_country_raw TEXT, country_code_normalized VARCHAR(2), row_version BIGINT NOT NULL)`;
-- `backfill_progress` đã được khởi tạo theo phần 9;
-- mọi API writer liên quan đều tăng `row_version` và ghi/clear cột mới đúng cách;
-- job chỉ xử lý các mã quốc gia hợp lệ theo danh sách cho phép ở ví dụ; dữ liệu không hợp lệ cần triage;
-- chạy với transaction isolation `READ COMMITTED` để câu cập nhật kiểm tra điều kiện hiện tại; adapter dùng cùng một connection cho các bước trong batch.
+- `backfill_progress` initialized per section 9;
+- all relevant API writers increment `row_version` and write/clear the new column properly;
+- job processes only valid country codes in the example allowlist; invalid data goes to triage;
+- runs under `READ COMMITTED` isolation so update statements check current conditions; adapter reuses the same connection across batch steps.
 
 ~~~java
 import java.sql.Connection;
@@ -342,10 +342,10 @@ public final class CountryBackfillWorker {
         this.dataSource = Objects.requireNonNull(dataSource);
     }
 
-    // Trả số hàng đã quét. Trả 0 khi đã hết phạm vi id <= maxId.
+    // Returns scanned row count. Returns 0 once id <= maxId range is exhausted.
     public int processBatch(int limit) throws SQLException {
         if (limit <= 0 || limit > 500) {
-            throw new IllegalArgumentException("limit phải từ 1 đến 500");
+            throw new IllegalArgumentException("limit must be between 1 and 500");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -353,8 +353,8 @@ public final class CountryBackfillWorker {
                     Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
             try {
-                // Khóa dòng checkpoint để không có hai worker cùng
-                // tiến con trỏ của đúng job này trong một thời điểm.
+                // Lock checkpoint row so two workers cannot advance
+                // this exact job's cursor at the same time.
                 Progress progress = lockProgress(connection);
                 if (progress.lastId() >= progress.maxId()) {
                     connection.commit();
@@ -374,20 +374,20 @@ public final class CountryBackfillWorker {
                 for (Candidate row : batch) {
                     lastSeenId = row.id();
                     if (row.normalized() != null) {
-                        continue; // Đã có dữ liệu ở cột mới.
+                        continue; // Already populated in new column.
                     }
                     String value = normalizeCountry(row.raw());
                     if (value == null) {
-                        // Ghi nhận metric/quarantine ở hệ thống thực tế.
-                        // Không đoán mã cho dữ liệu thiếu/không hợp lệ.
+                        // Record metric/quarantine in a real system.
+                        // Do not guess codes for missing/invalid data.
                         continue;
                     }
-                    // 0 dòng = đã đổi do concurrent writer hoặc
-                    // đã được backfill; reconciliation sẽ quét lại.
+                    // 0 rows = changed by concurrent writer or
+                    // already backfilled; reconciliation will rescan.
                     updateIfUnchanged(connection, row, value);
                 }
 
-                // Checkpoint và các UPDATE thuộc cùng transaction.
+                // Checkpoint and UPDATEs share the same transaction.
                 saveProgress(connection, lastSeenId);
                 connection.commit();
                 return batch.size();
@@ -410,7 +410,7 @@ public final class CountryBackfillWorker {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalStateException(
-                            "Chưa khởi tạo checkpoint cho " + JOB);
+                            "Checkpoint not initialized for " + JOB);
                 }
                 return new Progress(
                         rs.getLong("last_id"), rs.getLong("max_id"));
@@ -455,7 +455,7 @@ public final class CountryBackfillWorker {
             ps.setString(1, value);
             ps.setLong(2, row.id());
             ps.setLong(3, row.rowVersion());
-            ps.setString(4, row.raw()); // Chỉ gọi với raw hợp lệ.
+            ps.setString(4, row.raw()); // Only called with valid raw.
             return ps.executeUpdate();
         }
     }
@@ -469,7 +469,7 @@ public final class CountryBackfillWorker {
             ps.setLong(1, lastId);
             ps.setString(2, JOB);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không lưu được checkpoint");
+                throw new SQLException("Failed to save checkpoint");
             }
         }
     }
@@ -484,29 +484,29 @@ public final class CountryBackfillWorker {
 }
 ~~~
 
-Một bộ điều phối riêng (scheduler, worker process hoặc lệnh vận hành có kiểm soát) có thể gọi `processBatch(200)` lặp lại, giới hạn tốc độ và dừng khi trả 0. Mẫu trên **không tự chạy nền**, không thực thi trên dữ liệu thực và không thay thế quy trình phê duyệt thay đổi production.
+A separate orchestrator (scheduler, worker process, or controlled operational command) calls `processBatch(200)` repeatedly, throttles rate, and stops when it returns 0. The sample **does not self-run in the background**, execute against real data, or replace production change approval.
 
-### Điều gì được bảo vệ trong đoạn mã?
+### What Is Protected in This Code?
 
-1. **Một transaction cho mỗi batch:** lỗi giữa chừng rollback toàn bộ các cập nhật và checkpoint của batch.
-2. **Khóa checkpoint `FOR UPDATE`:** nếu hai worker cùng chạy một `JOB`, chỉ một worker tiến con trỏ tại một thời điểm; worker kia có thể phải đợi. Đây là cách đơn giản cho một job, **không phải kiến trúc parallel backfill tối ưu**.
-3. **Keyset theo ID:** không dùng offset tăng dần. Batch đọc cả hàng đã có dữ liệu mới để bảo đảm con trỏ tiến theo thứ tự ID ổn định.
-4. **CAS trước khi ghi:** nếu API thay đổi hàng sau khi worker đọc, `row_version` hoặc cột nguồn không khớp và UPDATE không thành công; worker không ghi đè người dùng.
-5. **Bỏ qua dữ liệu không đủ điều kiện:** nguồn sai được giữ nguyên để triage, không gán bừa.
-6. **Idempotency:** chạy lại không thay những hàng đã có `country_code_normalized`; chưa có giá trị thì chỉ ghi khi dữ liệu nguồn vẫn như lúc đọc.
+1. **One transaction per batch:** mid-batch failure rolls back all updates and the checkpoint of that batch.
+2. **Checkpoint `FOR UPDATE` lock:** if two workers run the same `JOB`, only one advances the cursor at a time; the other waits. This is simple for a single job, **not an optimal parallel backfill architecture**.
+3. **Keyset by ID:** avoids growing offsets. Batches read even already-populated rows so the cursor advances in stable ID order.
+4. **CAS before writing:** if the API mutates a row after the worker reads it, `row_version` or the source column mismatches and the UPDATE affects 0 rows; the worker does not overwrite the user.
+5. **Skips ineligible data:** invalid sources remain untouched for triage rather than getting guessed values.
+6. **Idempotency:** reruns skip rows already having `country_code_normalized`; missing rows are updated only if source data matches what was read.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- `SUPPORTED` chỉ liệt kê ba quốc gia để minh họa, **không phải danh sách ISO đầy đủ**. Trong ứng dụng thật cần dùng danh mục mã được quản lý và kiểm thử.
-- Job chưa ghi chi tiết từng hàng lỗi vào bảng quarantine, chưa có backoff/rate limiter, chưa phân loại deadlock/serialization, chưa có kill switch và chưa hỗ trợ sharding. Các phần sau giải thích yêu cầu vận hành.
-- Khi một hàng bị CAS conflict hoặc dữ liệu không hợp lệ, con trỏ vẫn tiến. **Bắt buộc có vòng reconciliation** sau job để kiểm tra các hàng bỏ qua.
-- `row_version` tăng do cập nhật trường dẫn xuất có thể khiến request JPA optimistic locking gặp conflict; cần xem xét và đo tải.
-- Checkpoint lock được giữ trong suốt batch. Nếu batch lâu, worker khác cùng job bị chờ; không nên giữ lock qua HTTP hoặc I/O ngoài DB.
-- Một lỗi commit do mất kết nối có thể có kết quả **không rõ**; sau đó đọc lại checkpoint và dữ liệu bằng kết nối mới trước khi tiếp tục. Không suy từ ngoại lệ rằng DB chắc chắn rollback.
+- `SUPPORTED` lists only three countries for illustration, **not a complete ISO list**. Real apps need managed, tested code catalogs.
+- The job does not yet write per-row error details to a quarantine table, lacks backoff/rate limiting, does not classify deadlocks/serialization errors, has no kill switch, and lacks sharding support. Later sections explain these operational needs.
+- When a row hits a CAS conflict or invalid data, the cursor still moves past it. **A post-job reconciliation pass is mandatory** to inspect skipped rows.
+- Incrementing `row_version` for derived updates can trigger optimistic-locking conflicts for JPA requests; evaluate and measure under load.
+- The checkpoint lock is held throughout the batch. If batches take long, other workers on the same job block; never hold locks across HTTP calls or external I/O.
+- A commit failure due to connection loss leaves an **ambiguous outcome**; re-read the checkpoint and data on a new connection before resuming. Do not infer from an exception that the DB rolled back.
 
-## 11. SQL set-based theo batch khi phép chuyển đổi nằm trong DB
+## 11. Batched Set-Based SQL When Transformation Lives in the DB
 
-Không phải lúc nào cũng cần tải dữ liệu sang Java. Nếu quy tắc chuyển đổi đơn giản và được DB hỗ trợ, có thể cập nhật theo ID range hoặc một tập ID giới hạn:
+You do not always need to pull data into Java. If conversion rules are simple and DB-supported, update by ID range or bounded ID sets:
 
 ~~~sql
 WITH candidates AS (
@@ -528,56 +528,56 @@ WHERE o.id = c.id
 RETURNING o.id;
 ~~~
 
-Đây là một ví dụ PostgreSQL, chạy trong **transaction ngắn riêng của mỗi batch**. `FOR UPDATE SKIP LOCKED` giúp tránh chờ hàng đang bị transaction khác giữ, phù hợp với nhiều worker khi thiết kế được cơ chế quét/hoàn tất. Tuy nhiên:
+This is a PostgreSQL example running inside **each batch's own short transaction**. `FOR UPDATE SKIP LOCKED` avoids waiting on rows held by other transactions, fitting multiple workers when completion sweeps are designed. However:
 
-- Không dùng `SKIP LOCKED` rồi kết luận “hết hàng” nếu một số hàng vẫn đang bị khóa hoặc còn dữ liệu invalid; cần reconciliation.
-- Mỗi transaction sau có thể quét lại các hàng không đủ điều kiện; chú ý index/query plan.
-- Nếu dùng CTE với `FOR UPDATE`, DB sẽ khóa các hàng đã chọn trong thời gian transaction. Không nên giữ transaction mở khi sleep hoặc gọi API.
-- Nếu writer khác không tăng `row_version` hoặc thay đổi quy tắc giữa chừng, vẫn có nguy cơ dữ liệu dẫn xuất sai.
-- Lệnh trên dùng chính giá trị nguồn của hàng tại thời điểm UPDATE; với thao tác một hàng PostgreSQL bảo đảm điều kiện khóa/ghi theo semantics tương ứng, nhưng **không** bảo vệ một tính toán phụ thuộc nhiều bảng không thuộc cùng điều kiện transaction.
+- Never assume `SKIP LOCKED` returning zero rows means "all done" while rows may be locked or invalid; reconciliation is required.
+- Subsequent transactions may rescan ineligible rows; pay attention to indexes/query plans.
+- With a `FOR UPDATE` CTE, the DB locks selected rows for the transaction's duration. Never hold transactions open across sleeps or API calls.
+- If another writer fails to increment `row_version` or rules change mid-flight, derived data can still go wrong.
+- This statement uses the row's own current source at UPDATE time; for single-row operations PostgreSQL honors locking/write semantics, yet **does not** protect multi-table calculations outside the transaction's isolation guarantees.
 
-Chọn SQL set-based nếu hợp logic; chọn Java nếu chuyển đổi phức tạp hoặc cần thư viện chuẩn hóa miền, nhưng cả hai phải có cùng yêu cầu **đúng đắn và giới hạn tải**.
+Choose set-based SQL when logic fits cleanly; choose Java for complex conversions or domain normalization libraries—either way, enforce the same **correctness and load-throttling requirements**.
 
-## 12. Điều tiết tốc độ và giới hạn tác động lên production
+## 12. Rate Limiting and Bounding Production Impact
 
-Mục tiêu không phải “chạy xong nhanh nhất có thể” mà là **hoàn thành trong cửa sổ vận hành mà không phá SLO của ứng dụng**.
+The goal is not "finish as fast as possible", but **complete within the operational window without breaking application SLOs**.
 
-Các nút điều chỉnh:
+Tuning knobs:
 
-| Tham số | Tác dụng | Rủi ro khi đặt quá cao |
+| Parameter | Effect | Risk When Set Too High |
 | --- | --- | --- |
-| `batchSize` | Số hàng duyệt/ghi mỗi commit | Transaction dài, nhiều lock/WAL |
-| `maxWorkers` | Số batch chạy đồng thời | Hot rows, pool/CPU/I/O contention |
-| `sleepBetweenBatches` | Giảm áp lực trung bình | Backfill kéo dài nhưng ổn định hơn |
-| `statement_timeout` | Chặn query chạy quá lâu | Batch rollback thường xuyên nếu đặt quá thấp |
-| `lock_timeout` | Tránh chờ khóa quá lâu | Nhiều batch cần retry khi đang bận |
-| `connection pool quota` | Giới hạn tài nguyên job | Worker chờ pool, ảnh hưởng latency của chính job |
-| `max WAL/replica lag` | Điểm tạm dừng bảo vệ replication | Cần quan sát từ DB/monitoring |
+| `batchSize` | Rows scanned/written per commit | Long transactions, heavy locks/WAL |
+| `maxWorkers` | Concurrent running batches | Hot rows, pool/CPU/I/O contention |
+| `sleepBetweenBatches` | Reduces average pressure | Backfill takes longer yet stays steady |
+| `statement_timeout` | Aborts overly slow queries | Frequent batch rollbacks if set too low |
+| `lock_timeout` | Prevents long lock waits | Frequent batch retries during busy periods |
+| `connection pool quota` | Caps job resource usage | Workers wait on pool, raising job's own latency |
+| `max WAL/replica lag` | Pause threshold protecting replication | Requires DB/monitoring visibility |
 
-Ví dụ chính sách khởi đầu **chỉ để thử nghiệm, không phải mặc định chung**:
+Example starting policy **for experimentation only, not a universal default**:
 
 ~~~text
 batchSize = 200
 maxWorkers = 1
-sleepBetweenBatches = 100-300 ms có jitter
-pause nếu p99 latency ứng dụng vượt ngân sách
-pause nếu replication lag hoặc disk/WAL vượt ngưỡng vận hành
+sleepBetweenBatches = 100-300 ms with jitter
+pause if app p99 latency exceeds budget
+pause if replication lag or disk/WAL exceeds operational threshold
 ~~~
 
-Đo latency và lock wait thực tế rồi tăng tốc từ từ. Với hàng lớn hoặc index phức tạp, 200 hàng cũng có thể là quá nhiều. Khi job đang chạy, phải có **kill switch** để dừng nhận batch mới, không kill bừa một transaction quan trọng đang ở thời điểm commit mà không hiểu kết quả.
+Measure actual latency and lock waits, then ramp up gradually. With wide rows or complex indexes, even 200 rows may be too many. While running, maintain a **kill switch** to stop picking up new batches without blindly killing an important transaction mid-commit without inspecting outcomes.
 
-## 13. Xử lý lỗi, retry và checkpoint sau lỗi
+## 13. Error Handling, Retries, and Checkpointing After Failures
 
-Một batch có thể gặp:
+A batch may encounter:
 
-- **Lock timeout/deadlock:** transaction bị hủy, có thể retry **toàn batch** trong transaction mới với backoff.
-- **Serialization failure:** đọc lại tiến độ và dữ liệu trong transaction mới, không cố dùng trạng thái cũ.
-- **Mất kết nối trước khi gửi ghi:** có thể retry theo hợp đồng; vẫn phải kiểm tra có lệnh nào đã gửi không.
-- **Mất kết nối ở commit:** kết quả chưa rõ, **đọc lại checkpoint và bản ghi đã ghi** bằng connection mới trước khi quyết định.
-- **Data validation failure:** không retry vô hạn; ghi nhận record vào danh sách cần triage hoặc sửa quy tắc/chất lượng nguồn.
-- **Disk đầy/WAL tăng mạnh/replica chậm:** tạm dừng job và xử lý năng lực hạ tầng, không tăng retry.
+- **Lock timeout/deadlock:** transaction aborts; retry the **entire batch** in a new transaction with backoff.
+- **Serialization failure:** re-read progress and data in a new transaction; do not reuse stale state.
+- **Connection loss before sending write:** may retry per contract; still verify whether any statement was delivered.
+- **Connection loss during commit:** outcome unknown; **re-read persisted checkpoint and written rows** over a fresh connection before deciding.
+- **Data validation failure:** never retry infinitely; log the record for triage or fix rules/source quality.
+- **Disk full/WAL spike/lagging replica:** pause the job and address infrastructure capacity instead of increasing retries.
 
-Một thuật toán retry đúng hướng:
+A sound retry loop:
 
 ~~~text
 for attempt in 1..maxAttempts:
@@ -601,51 +601,51 @@ for attempt in 1..maxAttempts:
         record for triage; move on according to policy
 ~~~
 
-**Không retry cả job vô hạn** khi lỗi do schema mismatch, quyền DB, dữ liệu không hợp lệ hoặc tài nguyên hạ tầng cạn. Việc phân loại lỗi JDBC theo SQLState/vendor code cần gắn với database cụ thể; không chỉ tìm chuỗi “timeout” trong message.
+**Never infinitely retry the whole job** on schema mismatches, DB permissions, invalid data, or exhausted infrastructure. Classify JDBC errors using SQLState/vendor codes tied to the specific database rather than matching `"timeout"` in exception messages.
 
-## 14. Dữ liệu nguồn có thể đổi trong lúc backfill
+## 14. Source Data Can Change During Backfill
 
-Có ba nhóm yêu cầu khác nhau:
+Three distinct requirement classes:
 
-1. **Trường dẫn xuất từ chính hàng đó**, như `country_code_normalized` từ `shipping_country_raw`. CAS trên `row_version`/source thường đủ để tránh ghi dữ liệu từ snapshot cũ.
-2. **Trường dẫn xuất từ nhiều bảng**, như tổng tiền đơn từ `order_lines`, thuế và khuyến mãi. Cần snapshot/transaction phù hợp hoặc một version của aggregate, vì một hàng có thể đổi giữa các lần đọc.
-3. **Trường lấy từ hệ thống khác**, như enrichment địa chỉ từ external API. Kết quả có thể chậm, lỗi hoặc thay đổi giữa lúc xử lý; phải có request ID, giới hạn tải, cache phiên bản nguồn, retry và quy tắc không ghi đè.
+1. **Derived from the same row**, like `country_code_normalized` from `shipping_country_raw`. CAS on `row_version`/source usually prevents writing from stale snapshots.
+2. **Derived across multiple tables**, like order totals from `order_lines`, taxes, and promotions. Requires proper snapshots/transactions or an aggregate version, because rows can mutate between reads.
+3. **Fetched from external systems**, like address enrichment from an external API. Responses may be slow, fail, or change mid-run; require request IDs, load caps, source-version caching, retries, and anti-overwrite rules.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
-Backfill đọc order_lines của order #42 tại T1
-API thay đổi quantity của order #42 và commit tại T2
-Backfill ghi order.total_v2 từ số lượng cũ tại T3
+Backfill reads order_lines of order #42 at T1
+API updates quantity of order #42 and commits at T2
+Backfill writes order.total_v2 from old quantity at T3
 ~~~
 
-Nếu chỉ kiểm tra `order.id` mà không có aggregate version hoặc transaction phù hợp, dữ liệu vẫn sai. Một cách là duy trì `order_version` tăng khi **bất kỳ phần dữ liệu liên quan tới tổng tiền** thay đổi, đọc snapshot cùng version và CAS lúc ghi. Một cách khác là tính/ghi từ database trong transaction và khóa/ràng buộc phù hợp. **Không dùng isolation level như một câu thần chú**: cần chỉ rõ bất biến, nguồn dữ liệu nào được đồng bộ và điều kiện ghi.
+Checking only `order.id` without an aggregate version or suitable transaction still corrupts data. One approach maintains an `order_version` incremented whenever **any total-affecting part** changes, reading a versioned snapshot and using CAS on write. Another computes/writes inside the DB transaction with appropriate locks/constraints. **Do not treat isolation levels as magic spells**: explicitly specify invariants, which sources sync together, and write preconditions.
 
-### Concurrent delete, insert và reparent
+### Concurrent Deletes, Inserts, and Reparenting
 
-- Hàng bị xóa sau khi worker đọc: `UPDATE` trả 0; kiểm tra lại theo chính sách.
-- Hàng mới xuất hiện với ID **lớn hơn high-water mark**: writer mới phải tự điền cột; validation phát hiện nếu không.
-- Import dữ liệu cũ với ID **thấp hơn cursor đã đi qua**: một vòng keyset không tự quay lại; phải có reconciliation sweep hoặc policy chặn kiểu import đó.
-- Khóa định danh bị tái sử dụng: cần generation/version hoặc chính sách ID ổn định, tránh dữ liệu bị gán nhầm thực thể.
+- Row deleted after worker read: `UPDATE` returns 0; handle per policy.
+- New rows inserted with IDs **above high-water mark**: new writers must populate the column; validation checks if missed.
+- Legacy imports inserting IDs **below the already-passed cursor**: a forward keyset scan will not revisit them; use a reconciliation sweep or policy disallowing such imports.
+- Reused identifier keys: require generation/versioning or stable ID policies so data is never attached to the wrong entity.
 
-## 15. Reconciliation pass: hoàn tất phải chứng minh bằng dữ liệu
+## 15. Reconciliation Pass: Completion Must Be Proven with Data
 
-Sau khi worker báo đã đến `max_id`, phải kiểm tra **toàn bộ phạm vi cần chuyển đổi**, không chỉ các hàng job đã cập nhật:
+After workers report reaching `max_id`, inspect **the entire conversion scope**, not just rows updated by the job:
 
 ~~~sql
--- Số hàng vẫn thiếu giá trị mới.
+-- Rows still missing the new value.
 SELECT COUNT(*) AS missing_count
 FROM orders
 WHERE country_code_normalized IS NULL;
 
--- Trường hợp source hợp lệ về mã được hỗ trợ
--- nhưng target vẫn NULL: có thể retry/reconciliation.
+-- Cases where source is a valid supported code
+-- yet target remains NULL: eligible for retry/reconciliation.
 SELECT COUNT(*) AS retryable_missing
 FROM orders
 WHERE country_code_normalized IS NULL
   AND upper(btrim(shipping_country_raw)) IN ('VN', 'US', 'SG');
 
--- Hàng đã có giá trị nhưng không khớp source hiện tại.
+-- Rows with a value that mismatches current source.
 SELECT id, shipping_country_raw, country_code_normalized
 FROM orders
 WHERE country_code_normalized IS NOT NULL
@@ -656,161 +656,161 @@ ORDER BY id
 LIMIT 100;
 ~~~
 
-**Lưu ý:** `upper(btrim(NULL))` là `NULL`; SQL cần tách rõ “source không hợp lệ/NULL” khỏi “target thiếu vì chưa chạy”. Truy vấn toàn bảng có thể đắt, nên bố trí thời điểm đo, index hoặc thực hiện kiểm tra theo partition/sampling trước, nhưng **không thay kiểm chứng cuối cùng bằng ước lượng mẫu** nếu chuẩn chất lượng đòi kiểm tra toàn bộ.
+**Note:** `upper(btrim(NULL))` is `NULL`; SQL should separate "invalid/NULL source" from "missing target because unprocessed". Full-table scans can be expensive, so schedule them, index appropriately, or run partition/sampling checks first—but **never substitute sampling for full final verification** when quality standards require full checks.
 
-Những nhóm cần triage:
+Categories needing triage:
 
-| Nhóm | Ví dụ | Hành động |
+| Category | Example | Action |
 | --- | --- | --- |
-| **Đúng và đã điền** | `raw=' vn '`, `normalized='VN'` | Không sửa thêm |
-| **Thiếu nhưng có thể tính** | `raw='SG'`, `normalized=NULL` | Reconciliation backfill lại có CAS |
-| **Thiếu và nguồn không hợp lệ** | `raw='unknown'` | Tìm nguồn khác/duyệt thủ công, không đoán |
-| **Có giá trị nhưng sai** | `raw='US'`, `normalized='VN'` | Điều tra writer/race; sửa bằng job kiểm soát riêng |
-| **Nguồn mới được thêm sau mốc quét** | `id > max_id` và target thiếu | Sửa writer, chạy sweep |
-| **Đã xóa hoặc ẩn** | Bản ghi không còn cần chuyển đổi | Áp dụng đúng chính sách lưu trữ/xóa |
+| **Valid and populated** | `raw=' vn '`, `normalized='VN'` | No further edits |
+| **Missing yet computable** | `raw='SG'`, `normalized=NULL` | Re-run CAS-guarded reconciliation backfill |
+| **Missing and invalid source** | `raw='unknown'` | Find other source/manual review; never guess |
+| **Populated yet wrong** | `raw='US'`, `normalized='VN'` | Investigate writer/race; fix via controlled job |
+| **New source added past scan mark** | `id > max_id` with missing target | Fix writer, run sweep |
+| **Deleted or hidden** | Record no longer needs conversion | Apply retention/deletion policy properly |
 
-Có thể chạy **nhiều pass**: pass đầu điền dữ liệu rõ ràng, pass sau xử lý conflict hoặc dữ liệu newly arrived, pass cuối xác minh completeness. Một pass được checkpoint đầy đủ không phải chứng nhận kết thúc migration.
+You can run **multiple passes**: an initial pass fills straightforward rows, subsequent passes resolve conflicts or late arrivals, and a final pass verifies completeness. A fully checkpointed pass does not certify migration completion.
 
-## 16. Validation và ràng buộc schema sau backfill
+## 16. Validation and Schema Constraints After Backfill
 
-Khi dữ liệu đã đạt điều kiện, có thể nâng ràng buộc theo từng bước:
+Once data meets conditions, tighten constraints step by step:
 
 ~~~sql
--- Kiểm tra lại constraint hình dạng đã thêm theo NOT VALID.
+-- Re-validate the shape constraint previously added as NOT VALID.
 ALTER TABLE orders
     VALIDATE CONSTRAINT orders_country_code_shape;
 
--- Chỉ áp dụng khi đã chắc chắn không còn NULL
--- trong phạm vi cần bắt buộc và mọi writer đều tuân thủ.
+-- Apply only when certain zero NULLs remain
+-- in the required scope and all writers comply.
 ALTER TABLE orders
     ALTER COLUMN country_code_normalized SET NOT NULL;
 ~~~
 
-**Thận trọng:** `SET NOT NULL` có thể cần quét bảng/khóa tùy PostgreSQL version và constraint có sẵn; lên lịch riêng, đo trên staging tương đương và dùng migration có kiểm soát. Một số cách tối ưu dựa trên `CHECK ... IS NOT NULL` đã validate có thể giúp giảm scan trong các phiên bản/cấu hình hỗ trợ, nhưng không nên giả định mọi phiên bản DB giống nhau.
+**Caution:** `SET NOT NULL` may scan the table/acquire locks depending on PostgreSQL version and existing constraints; schedule separately, benchmark on equivalent staging, and use controlled migrations. Optimizations relying on a validated `CHECK ... IS NOT NULL` can reduce scans in supporting versions/configs, yet never assume every DB version behaves identically.
 
-Thêm constraint quá sớm có thể gây lỗi ghi ở các instance ứng dụng chưa được triển khai đầy đủ. Ngược lại, giữ hai cách ghi cũ/mới vô hạn tạo nợ kỹ thuật. **Contract phase** chỉ bắt đầu khi writer, backfill, validation và kế hoạch rollback đều sẵn sàng.
+Adding constraints too early breaks writes on undeployed app instances. Conversely, keeping old and new write modes indefinitely creates technical debt. **Contract phase** begins only when writers, backfills, validation, and rollback plans are all ready.
 
-Ngoài `NOT NULL`, nếu chuyển dữ liệu đòi hỏi tính duy nhất, có thể cần thêm unique constraint/index sau khi loại bỏ duplicate. Không nên dùng một giá trị mặc định giống nhau cho mọi hàng để “làm sạch NULL” khi uniqueness có ý nghĩa nghiệp vụ.
+Beyond `NOT NULL`, if converted data requires uniqueness, add unique constraints/indexes after removing duplicates. Never assign one shared default value to all rows to "clean NULLs" when uniqueness carries business meaning.
 
-## 17. Triển khai thay đổi ứng dụng Java an toàn
+## 17. Deploying Java Application Changes Safely
 
-Một trình tự release minh họa:
+An illustrative release sequence:
 
-| Pha | Database | Writer Java | Reader Java | Backfill |
+| Phase | Database | Java Writer | Java Reader | Backfill |
 | --- | --- | --- | --- | --- |
-| **A. Hiện trạng** | Chỉ dữ liệu cũ | Ghi trường cũ | Đọc trường cũ | Chưa chạy |
-| **B. Expand** | Thêm cột nullable | Vẫn tương thích | Vẫn đọc trường cũ | Chưa chạy |
-| **C. Dual write nội bộ một DB** | Cột mới tồn tại | Ghi cả hai trường trong cùng transaction | Có thể fallback từ trường cũ | Bắt đầu sau khi xác nhận writer đã triển khai |
-| **D. Backfill** | Cột cũ và mới | Tiếp tục ghi đúng cả hai | Chịu dữ liệu mới còn thiếu theo policy | Batch + checkpoint + rate limit |
-| **E. Verify / switch read** | Dữ liệu đầy đủ và đã đối soát | Duy trì ghi cột mới | Đọc cột mới là nguồn được ưu tiên | Reconciliation |
-| **F. Contract** | Constraint và bỏ schema cũ nếu phù hợp | Chỉ ghi mô hình mới | Chỉ đọc mô hình mới | Job đã dừng |
+| **A. Baseline** | Old data only | Writes old field | Reads old field | Not started |
+| **B. Expand** | Add nullable column | Remains compatible | Still reads old field | Not started |
+| **C. Single-DB dual write** | New column exists | Writes both fields in same transaction | Can fall back to old field | Starts after confirming writers deployed |
+| **D. Backfill** | Old and new columns | Keeps writing both properly | Tolerates missing new data per policy | Batched + checkpointed + rate-limited |
+| **E. Verify / switch reads** | Data complete and reconciled | Maintains new-column writes | Reads new column as preferred source | Reconciliation |
+| **F. Contract** | Constraints and drop old schema if suitable | Writes only new model | Reads only new model | Job stopped |
 
-Ở giai đoạn C, “dual write” cả hai cột **trong một transaction cùng database** có thể nguyên tử. Nếu chuyển dữ liệu từ PostgreSQL sang một kho khác, hai hệ có commit độc lập: cần thiết kế **outbox/CDC, consumer idempotent, ordering và reconciliation**; không thể coi hai lời gọi ghi là atomically coordinated chỉ vì nằm trong cùng phương thức Java.
+In phase C, "dual writing" both columns **inside one same-DB transaction** is atomic. If transferring data from PostgreSQL to another store, both systems commit independently: design **outbox/CDC, idempotent consumers, ordering, and reconciliation**; two write calls in the same Java method are not atomically coordinated.
 
-Nếu dữ liệu cũ là một phần của hợp đồng API, cần lên kế hoạch tương thích nhiều phiên bản client, không chỉ schema DB.
+If legacy data forms part of an API contract, plan multi-version client compatibility, not just DB schemas.
 
-### Feature flag và rollback
+### Feature Flags and Rollbacks
 
-Nên có flag riêng cho:
+Maintain separate flags for:
 
-- Có ghi trường mới hay không (chỉ tắt khi đã đánh giá hệ quả dữ liệu phát sinh).
-- Reader có ưu tiên trường mới hay còn fallback.
-- Backfill worker có được nhận batch mới không.
+- Whether to write the new field (turn off only after assessing generated-data consequences).
+- Whether readers prefer the new field or still fall back.
+- Whether backfill workers may accept new batches.
 
-Rollback ứng dụng từ reader mới về reader cũ thường có thể làm nhanh khi schema cũ còn tồn tại. Nhưng **rollback dữ liệu backfill không đơn giản là chạy `UPDATE field = NULL`**, vì field mới có thể đã được sử dụng bởi bản ghi mới và các writer đã ghi giá trị hợp lệ. Hãy ưu tiên migration **tiến lên**, dùng backup/restore hoặc correction job khi cần, tránh xóa hàng loạt giá trị tốt.
+Application rollback from new readers to old readers is usually fast while the old schema exists. However, **rolling back backfilled data is not simply running `UPDATE field = NULL`**, because the new field may already serve new records written with valid values. Prefer **roll-forward** migrations, backups/restores, or corrective jobs when needed instead of mass-clearing valid values.
 
-## 18. Backfill trên nhiều database, shard hoặc search index
+## 18. Backfilling Across Multiple Databases, Shards, or Search Indexes
 
-Khi phạm vi không nằm trong một DB:
+When scope extends beyond one DB:
 
-- **Sharding:** checkpoint và high-water mark theo từng shard/partition; giới hạn tải theo shard để tránh hot spot, tránh dùng một cursor toàn cục giả định thứ tự tuyệt đối.
-- **Multi-tenant:** tách tiến độ theo tenant hoặc nhóm tenant; áp dụng isolation/quyền truy cập và không trộn dữ liệu tenant trong cache/checkpoint.
-- **Document store:** dùng bulk update hoặc cursor có checkpoint phù hợp; kiểm tra atomicity theo document và CAS/etag/version.
-- **Search index/read model:** full backfill có thể mất nhiều giờ, trong lúc dữ liệu mới vẫn thay đổi. Cần thiết kế thứ tự snapshot + change stream/outbox/CDC, checkpoint theo offset/version và đổi alias chỉ sau validation.
-- **External enrichment:** quản lý quota/429, timeout, rate limit, dữ liệu cá nhân và sự chấp thuận dùng nguồn; lưu trạng thái `PENDING/FAILED/VERIFIED` để đối soát.
+- **Sharding:** track checkpoints and high-water marks per shard/partition; throttle per shard to prevent hotspots; avoid one global cursor assuming total ordering.
+- **Multi-tenant:** separate progress by tenant or tenant group; enforce tenant isolation/permissions and never mix tenant data in caches/checkpoints.
+- **Document stores:** use bulk updates or checkpointed cursors; verify per-document atomicity and CAS/etag/versioning.
+- **Search indexes/read models:** full backfills can take hours while new data keeps changing. Design snapshot + change stream/outbox/CDC ordering, offset/version checkpoints, and alias switches only after validation.
+- **External enrichment:** handle quotas/429s, timeouts, rate limits, personal data, and source consent; track `PENDING/FAILED/VERIFIED` states for reconciliation.
 
-Ví dụ nếu đang lập một search index mới: chỉ quét toàn bộ database rồi chuyển đọc sang index **chưa chắc đã đúng**, vì các cập nhật xảy ra sau khi hàng đó được quét nhưng trước khi index sẵn sàng có thể bị bỏ sót. Cần ghi nhận hoặc tái phát luồng thay đổi trong thời gian backfill và giải quyết **thứ tự event/version** trước khi switch traffic.
+For instance, when building a new search index: merely scanning the whole database and switching reads to the index **is not guaranteed accurate**, because updates happening after a row was scanned and before the index went live can be missed. Capture or replay the change stream during backfill and resolve **event/version ordering** before switching traffic.
 
-## 19. Quan sát: đo tiến độ, ảnh hưởng và chất lượng
+## 19. Observability: Measuring Progress, Impact, and Quality
 
-Không nên đánh giá job bằng log “processed 1 million rows” rồi kết luận thành công. Một dashboard tối thiểu:
+Never judge a job complete from a `"processed 1 million rows"` log line. A minimal dashboard:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `backfill_scanned_rows_total` | Đã duyệt bao nhiêu hàng |
-| `backfill_updated_rows_total` | Bao nhiêu hàng thực sự cập nhật |
-| `backfill_skipped_existing_total` | Bao nhiêu hàng đã có target |
-| `backfill_invalid_source_total` | Bao nhiêu hàng không thể tính đúng |
-| `backfill_conflict_total` | Số lần CAS không khớp vì dữ liệu thay đổi |
-| `backfill_retry_total` | Retry do deadlock/serialization/timeout |
-| `backfill_batch_duration` p95/p99 | Transaction có giữ tài nguyên quá lâu không |
-| `backfill_checkpoint_last_id` / `max_id` | Tiến độ duyệt của từng job/shard |
-| `backfill_missing_count` | Số hàng còn thiếu sau reconciliation |
-| `backfill_mismatch_count` | Số hàng có giá trị dẫn xuất khác nguồn |
-| `db_lock_wait`, `wal_rate`, `replica_lag` | Ảnh hưởng của backfill lên hạ tầng |
-| Latency/error rate API production | Job có làm hỏng SLO người dùng không |
+| `backfill_scanned_rows_total` | How many rows were scanned |
+| `backfill_updated_rows_total` | How many rows were actually updated |
+| `backfill_skipped_existing_total` | How many rows already had the target populated |
+| `backfill_invalid_source_total` | How many rows could not be validly computed |
+| `backfill_conflict_total` | CAS mismatches because data changed |
+| `backfill_retry_total` | Retries from deadlocks/serialization/timeouts |
+| `backfill_batch_duration` p95/p99 | Whether transactions hold resources too long |
+| `backfill_checkpoint_last_id` / `max_id` | Scan progress per job/shard |
+| `backfill_missing_count` | Rows still missing after reconciliation |
+| `backfill_mismatch_count` | Rows whose derived value mismatches source |
+| `db_lock_wait`, `wal_rate`, `replica_lag` | Infrastructure impact of backfill |
+| Production API latency/error rate | Whether the job breaks user SLOs |
 
-Tiến độ tính theo `last_id / max_id` là **ước lượng vị trí khóa**, không chính xác là phần trăm hàng đã xử lý khi ID có khoảng trống lớn. Nên kết hợp số hàng đã duyệt, số hàng còn thiếu, tốc độ và chất lượng.
+Progress computed as `last_id / max_id` is a **key-position estimate**, not an accurate percentage of processed rows when IDs have large gaps. Combine scanned counts, remaining missing counts, throughput, and data quality.
 
-Đừng dùng raw order ID, email, tenant ID hay tên cá nhân làm label metric cardinality cao. Log lỗi cần có job name, checkpoint, loại lỗi, batch ID và correlation ID, nhưng không ghi dữ liệu nhạy cảm không cần thiết.
+Never attach raw order IDs, emails, tenant IDs, or personal names as high-cardinality metric labels. Error logs should include job name, checkpoint, error type, batch ID, and correlation ID without logging unnecessary sensitive data.
 
-## 20. Kiểm thử trước khi chạy trên dữ liệu thật
+## 20. Testing Before Running on Real Data
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Cột mới NULL, source hợp lệ | Điền giá trị chuẩn và tăng revision đúng quy tắc |
-| Cột mới đã có giá trị | Không ghi đè khi chỉ backfill dữ liệu thiếu |
-| Source trống/không hợp lệ | Bỏ qua/triage, không tự tạo mã giả |
-| Job chạy lại cùng batch | Không nhân đôi side effect và không làm sai dữ liệu |
-| Crash trước commit batch | Dữ liệu/tiến độ cùng rollback |
-| Crash sau commit batch | Checkpoint tồn tại; restart không ghi lại sai |
-| Source đổi sau SELECT trước UPDATE | CAS trả 0 hoặc xung đột; không ghi giá trị cũ |
-| Hai worker cùng job | Checkpoint lock/lease ngăn tiến độ chồng chéo theo thiết kế |
-| Một hàng bị xóa trong lúc chạy | Bị bỏ qua, không tái tạo dữ liệu đã xóa |
-| Có insert mới sau high-water mark | Writer mới điền đúng; validation kiểm tra |
-| Một import thêm ID dưới checkpoint | Reconciliation phát hiện hàng bỏ qua |
-| Một số hàng đổi source nhưng target không đổi | Mismatch query phát hiện writer sai |
-| Batch gây nhiều WAL/replica lag | Rate limiter hoặc kill switch tạm dừng |
-| Mất kết nối lúc commit | Job kiểm tra checkpoint/data, không kết luận rollback chắc chắn |
-| Thay đổi mapping version giữa hai lần chạy | Không âm thầm ghi đè ngoài chính sách migration |
+| New column NULL, valid source | Populates normalized value and increments revision per rule |
+| New column already populated | Does not overwrite when backfilling only missing data |
+| Blank/invalid source | Skips/triages; does not fabricate dummy codes |
+| Job reruns same batch | No duplicate side effects and no data corruption |
+| Crash before batch commit | Data and progress roll back together |
+| Crash after batch commit | Checkpoint persisted; restart does not corrupt via rewrite |
+| Source modified after SELECT before UPDATE | CAS returns 0 or conflict; does not write stale value |
+| Two workers on same job | Checkpoint lock/lease prevents overlapping progress per design |
+| Row deleted mid-run | Skipped; does not recreate deleted data |
+| New insert past high-water mark | New writer populates properly; validation checks |
+| Import inserts ID below checkpoint | Reconciliation detects skipped row |
+| Row source updated without target update | Mismatch query catches broken writer |
+| Batch spikes WAL/replica lag | Rate limiter or kill switch pauses |
+| Connection lost at commit | Job inspects checkpoint/data rather than assuming rollback |
+| Mapping version changes between runs | Does not silently overwrite outside migration policy |
 
-### Test cạnh tranh hai transaction độc lập
+### Two-Independent-Transaction Concurrency Test
 
-1. Database ban đầu có `order.id=42, raw='vn', normalized=NULL, version=7`.
-2. Transaction A (backfill) đọc hàng và **tạm dừng trước UPDATE** bằng latch/barrier ở test.
-3. Transaction B (API) cập nhật `raw='us', normalized='US', version=8` rồi commit.
-4. Cho A tiếp tục chạy CAS với `expectedVersion=7`; kết quả phải `0` hoặc một lỗi đồng thời phù hợp.
-5. Xác nhận DB cuối cùng giữ `raw='us', normalized='US'`; backfill không làm nó thành `'VN'`.
+1. Initial DB state has `order.id=42, raw='vn', normalized=NULL, version=7`.
+2. Transaction A (backfill) reads the row and **pauses before UPDATE** via a test latch/barrier.
+3. Transaction B (API) updates `raw='us', normalized='US', version=8` and commits.
+4. Resume A to execute CAS with `expectedVersion=7`; result must be `0` or an appropriate concurrency error.
+5. Verify DB finally holds `raw='us', normalized='US'`; backfill did not turn it into `'VN'`.
 
-Không chỉ dùng `Thread.sleep()` để hy vọng race xảy ra. Integration test nên dùng loại DB và isolation gần production; mock Repository không kiểm chứng được locking, affected row count và thứ tự commit thật.
+Never rely solely on `Thread.sleep()` hoping a race triggers. Integration tests should use production-like DB engines and isolation; mock repositories cannot verify locking, affected row counts, or real commit ordering.
 
-### Kiểm thử chất lượng mapping
+### Mapping Quality Tests
 
-Test các giá trị `"vn"`, `" VN "`, `"us"`, `NULL`, `""`, `"??"` và mã chưa hỗ trợ. Với dữ liệu tiền, ngày giờ hoặc định danh, bổ sung test rounding, timezone/DST, Unicode, overflow và bảo đảm không mất độ chính xác. Một bug mapping có thể lan qua hàng triệu record nên phải có dữ liệu mẫu đại diện và được phê duyệt trước khi chạy diện rộng.
+Test `"vn"`, `" VN "`, `"us"`, `NULL`, `""`, `"??"`, and unsupported codes. For money, datetimes, or identifiers, add tests for rounding, time zones/DST, Unicode, overflow, and zero precision loss. A single mapping bug can propagate across millions of records, so use representative fixtures and obtain sign-off before wide execution.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thêm `NOT NULL` trước khi dữ liệu cũ được điền | Deployment/ghi mới lỗi | Expand nullable, backfill/validate rồi contract |
-| Chạy một `UPDATE` toàn bảng không giới hạn | Khóa lâu, WAL lớn, rollback tốn kém | Batch/transaction ngắn, rate limit và quan sát |
-| Dùng `OFFSET` tăng dần trên tập thay đổi liên tục | Bỏ sót/trùng và query chậm | Keyset/partition/checkpoint |
-| Chỉ đổi backfill, quên sửa API writer | NULL tiếp tục phát sinh | Deploy writer mới và xác minh mọi đường ghi |
-| Ghi giá trị từ snapshot cũ bằng `UPDATE WHERE id` | Ghi đè sửa đổi đồng thời | CAS theo version/source và điều kiện cột còn thiếu |
-| Tăng checkpoint dù một hàng invalid rồi tuyên bố đã đủ | Bản ghi bị bỏ qua không được xử lý | Triage và reconciliation pass |
-| Thấy `row count=0` thì retry vô hạn cùng dữ liệu | Hàng đã đổi, tạo contention | Đọc lại, phân loại conflict, retry có giới hạn |
-| Dùng giá trị mặc định “UNKNOWN” không có ngữ nghĩa | Dữ liệu có vẻ đầy đủ nhưng sai | Rõ chính sách nullable/unknown và phê duyệt |
-| Không chốt mốc quét nhưng insert liên tục | Job không có điểm dừng rõ | High-water mark + writer mới + sweep |
-| Coi checkpoint là kiểm chứng dữ liệu | Không thấy mismatch/invalid | Validation đầy đủ sau job |
-| Chạy song song nhiều worker không có claim/shard rule | Cập nhật trùng, khóa tranh chấp | Checkpoint lock, lease hoặc partition ownership |
-| Chạy index concurrent trong transaction | Lỗi DDL PostgreSQL | Thực hiện ở migration phù hợp ngoài transaction |
-| Dùng `@Version` JPA nhưng native backfill không tăng version | Entity cũ có thể ghi đè target | Tuân thủ optimistic-lock contract |
-| Tắt writer hoặc rollback dữ liệu bằng cách xóa cột mới | Mất dữ liệu đã hợp lệ | Kế hoạch rollback ứng dụng và correction tiến lên |
-| Chỉ nhìn throughput, không theo dõi API latency | Backfill làm hỏng trải nghiệm người dùng | Ngân sách tài nguyên và kill switch |
+| Adding `NOT NULL` before old data is populated | Deployment/new writes fail | Expand nullable, backfill/validate, then contract |
+| Running an unbounded full-table `UPDATE` | Long locks, heavy WAL, expensive rollbacks | Batches/short transactions, rate limits, and monitoring |
+| Using growing `OFFSET` on continuously changing sets | Skipped/duplicated rows and slow queries | Keysets/partitions/checkpoints |
+| Changing only backfill, forgetting API writers | `NULL`s keep appearing | Deploy new writers and audit all write paths |
+| Writing from stale snapshot via `UPDATE WHERE id` | Overwrites concurrent edits | CAS on version/source and missing-column guard |
+| Advancing checkpoint past invalid rows and claiming done | Unhandled records dropped silently | Triage and reconciliation pass |
+| Seeing `row count=0` and retrying infinitely with same data | Row changed, creating contention | Re-read, classify conflict, bounded retry |
+| Using dummy `"UNKNOWN"` default without semantics | Data looks complete yet is wrong | Clarify nullable/unknown policy and get approval |
+| Not pinning scan bound while inserts continue | Job lacks clear stopping point | High-water mark + new writers + sweep |
+| Treating checkpoint as data proof | Mismatches/invalid rows go unnoticed | Full post-job validation |
+| Running parallel workers without claim/shard rules | Duplicate updates, lock contention | Checkpoint locks, leases, or partition ownership |
+| Running concurrent index inside a transaction | PostgreSQL DDL error | Execute in a separate non-transactional migration |
+| Using JPA `@Version` while native backfill skips incrementing it | Old entities may overwrite target | Honor optimistic-lock contract |
+| Disabling writers or rolling back data by dropping new column | Loss of valid data | Application rollback plan and roll-forward corrections |
+| Watching throughput only, ignoring API latency | Backfill degrades user experience | Resource budgets and kill switches |
 
-## 22. Bài tập thực hành: backfill mã quốc gia cho đơn hàng
+## 22. Practice Exercise: Backfilling Order Country Codes
 
-Giả sử bảng có 5 triệu đơn, bạn cần bổ sung `country_code_normalized` trong khi API vẫn ghi 300 đơn/giây. Dữ liệu ban đầu:
+Suppose a table has 5 million orders, and you need to populate `country_code_normalized` while the API writes 300 orders/sec. Initial data:
 
 | id | shipping_country_raw | country_code_normalized | row_version |
 | ---: | --- | --- | ---: |
@@ -820,34 +820,34 @@ Giả sử bảng có 5 triệu đơn, bạn cần bổ sung `country_code_norma
 | 13 | `SG` | `SG` | 5 |
 | 14 | `vn` | `NULL` | 7 |
 
-Một worker đọc id 14 ở `row_version=7`. Ngay sau đó API đổi `shipping_country_raw` thành `"US"`, đặt `country_code_normalized='US'` và tăng version lên 8.
+A worker reads id 14 at `row_version=7`. Immediately afterward, the API updates `shipping_country_raw` to `"US"`, sets `country_code_normalized='US'`, and increments version to 8.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Bạn triển khai schema và writer theo thứ tự nào để cột mới không tiếp tục phát sinh NULL?
-2. Nếu backfill dùng `UPDATE ... WHERE id=14`, dữ liệu cuối có thể sai ra sao?
-3. Viết điều kiện `WHERE` để backfill không ghi đè update mới từ API.
-4. Tại sao checkpoint đã qua id 12 vẫn chưa có nghĩa backfill xong?
-5. Có nên gán id 12 thành `"VN"` vì hệ thống hoạt động tại Việt Nam không?
-6. Nếu backfill crash ngay sau commit batch nhưng trước khi log tiến độ ra file ngoài DB, cần làm gì để chạy lại an toàn?
-7. Nếu replication lag tăng mạnh và API p99 vượt ngưỡng, nên tăng batch size để chạy cho xong hay tạm dừng?
-8. Sau khi job đi đến max ID, bạn đo gì trước khi thêm `NOT NULL`?
+1. In what order do you deploy schema and writers so the new column stops receiving NULLs?
+2. If backfill uses `UPDATE ... WHERE id=14`, how can the final data go wrong?
+3. Write a `WHERE` clause so backfill does not overwrite the new update from the API.
+4. Why does the checkpoint passing id 12 not mean backfill is finished?
+5. Should id 12 be assigned `"VN"` because the system operates in Vietnam?
+6. If backfill crashes right after batch commit yet before writing progress to an external file, what enables safe restart?
+7. If replication lag spikes and API p99 exceeds threshold, should you increase batch size to finish quickly or pause?
+8. Once the job reaches max ID, what do you measure before adding `NOT NULL`?
 
-**Gợi ý lời giải:** Expand nullable, triển khai mọi writer ghi hai trường đúng trong cùng transaction, rồi mới backfill. Lệnh `WHERE id=14` có thể ghi `VN` đè lên `US`; dùng điều kiện `country_code_normalized IS NULL AND row_version=7` và so nguồn quan sát được. Id 12 không thể tự tính nên phải triage. Checkpoint chỉ là vị trí duyệt; dùng transaction/checkpoint bền vững và update idempotent để retry. Khi hệ thống chịu tải quá mức, **giảm tốc hoặc tạm dừng** và điều tra. Cuối cùng kiểm tra missing, invalid, mismatch, writer consistency và constraint trước khi chuyển reader/bắt buộc cột.
+**Suggested Answers:** Expand nullable, deploy all writers populating both fields accurately in the same transaction, then backfill. `WHERE id=14` can overwrite `US` with `VN`; guard with `country_code_normalized IS NULL AND row_version=7` and compare observed source. Id 12 cannot be auto-derived and must go to triage. Checkpoints track scan position; use atomic/durable checkpoints and idempotent updates for retries. Under overload, **throttle down or pause** and investigate. Finally check missing, invalid, mismatch, writer consistency, and constraints before switching readers/enforcing the column.
 
-## 23. Checklist trước khi ký duyệt backfill
+## 23. Checklist Before Signing Off a Backfill
 
-1. **Phạm vi:** liệt kê bảng/collection, số lượng hàng, phần trăm thiếu và kiểu dữ liệu lỗi.
-2. **Nguồn sự thật:** biết mỗi giá trị mới được tính từ đâu và quy tắc chuyển đổi nào được phê duyệt.
-3. **Tương thích deploy:** đã expand schema, mọi writer ghi đúng, reader chưa đòi hỏi trường mới quá sớm.
-4. **Backfill contract:** thao tác ghi idempotent, CAS/điều kiện nguồn và version, transaction đúng phạm vi.
-5. **Checkpoint:** có high-water mark, cách lưu tiến độ bền vững và cách chạy lại sau lỗi commit không rõ.
-6. **Điều tiết:** batch size, parallelism, lock/statement timeout, rate limiting, stop/pause/resume.
-7. **Quan sát:** scanned/updated/skipped/conflict/invalid và p95/p99 API, WAL, disk, replica lag.
-8. **Dữ liệu ngoại lệ:** có danh sách triage/quarantine, chủ sở hữu xử lý và chính sách giá trị unknown.
-9. **Validation:** kiểm tra missing/mismatch/constraint, không chỉ nhìn checkpoint hoặc tổng số dòng scan.
-10. **Khôi phục:** có feature flag cho reader/job, bản sao lưu/rollback ứng dụng, quy trình correction tiến lên.
-11. **Test:** đã thử race giữa writer và backfill, restart, commit outcome không rõ và nhiều worker.
-12. **Contract phase:** chỉ thêm `NOT NULL`/unique constraint hoặc xóa cột cũ sau khi xác nhận dữ liệu và writer đáp ứng.
+1. **Scope:** listed tables/collections, row counts, missing percentage, and bad data patterns.
+2. **Source of truth:** know where each new value derives from and which conversion rules are approved.
+3. **Deploy compatibility:** schema expanded, all writers write accurately, readers do not require the new field prematurely.
+4. **Backfill contract:** idempotent writes, CAS/source and version guards, properly scoped transactions.
+5. **Checkpointing:** high-water mark, durable progress storage, and recovery plan for ambiguous commit failures.
+6. **Throttling:** batch size, parallelism, lock/statement timeouts, rate limiting, stop/pause/resume.
+7. **Observability:** scanned/updated/skipped/conflict/invalid metrics alongside API p95/p99, WAL, disk, and replica lag.
+8. **Exceptions:** triage/quarantine list, resolution owner, and policy for unknown values.
+9. **Validation:** missing/mismatch/constraint checks, not just checkpoint or scanned row counts.
+10. **Recovery:** feature flags for readers/jobs, backups/application rollback, roll-forward correction procedure.
+11. **Testing:** tested writer-backfill races, restarts, ambiguous commit outcomes, and multi-worker runs.
+12. **Contract phase:** add `NOT NULL`/unique constraints or drop old columns only after data and writers conform.
 
-**Kết luận:** Backfill có kiểm soát là **một tiến trình tiến hóa dữ liệu trực tuyến**, không chỉ một script `UPDATE`. Muốn an toàn, hãy chuyển writer trước để không tạo thêm dữ liệu thiếu, quét theo lô với checkpoint, kiểm tra điều kiện ghi để không ghi đè concurrent update, giới hạn tải và quan sát chất lượng. Chỉ công nhận hoàn thành khi **reconciliation và validation** cho thấy dữ liệu đạt ngữ nghĩa đã định; sau đó mới siết constraint và loại bỏ đường tương thích cũ.
+**Conclusion:** Controlled backfill is an **online data evolution process**, not just an `UPDATE` script. To stay safe, update writers first to stop generating missing data, scan in checkpointed batches, guard writes against overwriting concurrent updates, throttle load, and observe quality. Declare completion only when **reconciliation and validation** prove data matches its intended semantics; only then tighten constraints and remove legacy compatibility paths.

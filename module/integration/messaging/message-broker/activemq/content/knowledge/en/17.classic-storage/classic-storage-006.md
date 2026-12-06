@@ -1,24 +1,24 @@
-# Thu hồi journal, giao dịch còn mở và subscription giữ dữ liệu
+# Journal Reclamation, Open Transactions, and Data-Pinning Subscriptions
 
-> **Chương:** Lưu trữ Classic  
-> **Phạm vi:** Cơ chế KahaDB journal/checkpoint/cleanup của **Apache ActiveMQ Classic 5.x**; lý do message chưa ACK, durable topic subscription hoặc giao dịch chưa giải quyết có thể giữ lại dữ liệu trên đĩa. Bài có đoạn cấu hình Classic và ví dụ Java JMS với `javax.jms`; **không dùng XML KahaDB cho ActiveMQ Artemis**.
+> **Chapter:** Classic Storage  
+> **Scope:** KahaDB journal/checkpoint/cleanup mechanics of **Apache ActiveMQ Classic 5.x**; why un-ACKed messages, durable topic subscriptions, or unresolved transactions can retain data on disk. Includes Classic config snippets and Java JMS examples with `javax.jms`; **do not use KahaDB XML for ActiveMQ Artemis**.
 
-## 1. Hiện tượng: queue đã trống mà thư mục KahaDB vẫn tăng
+## 1. Symptom: the queue is empty, yet the KahaDB directory keeps growing
 
-Một broker Classic tiếp nhận hàng triệu persistent message. Cuối ca, web console hiển thị `QueueSize=0`, nhưng thư mục `data/kahadb` vẫn có nhiều file `db-N.log` và dung lượng đĩa không giảm. Đây **chưa phải bằng chứng store bị rò rỉ**.
+A Classic broker ingests millions of persistent messages. By end of shift, the web console shows `QueueSize=0`, yet `data/kahadb` still contains many `db-N.log` files and disk usage has not dropped. This is **not yet proof of a store leak**.
 
-KahaDB là **log-structured persistent store**. Các thao tác enqueue, ACK, subscription state và transaction được ghi tuần tự vào journal. Khi consumer ACK thành công, một message không còn cần giao nữa, nhưng byte chứa bản ghi cũ **không được xóa tại chỗ**. Một journal segment chỉ đủ điều kiện thu hồi sau khi broker xác định không còn trạng thái sống nào cần những bản ghi trong đó, và cơ chế checkpoint/cleanup phù hợp đã chạy.
+KahaDB is a **log-structured persistent store**. Enqueue, ACK, subscription state, and transaction operations are appended sequentially to the journal. When a consumer ACKs successfully, the message no longer needs delivery, yet the bytes holding the old record **are not erased in place**. A journal segment becomes eligible for reclamation only after the broker determines no live state still requires records within it, and the corresponding checkpoint/cleanup mechanism runs.
 
-Ba nhóm đáng kiểm tra trước tiên là:
+Three areas to check first:
 
-1. **Queue pending hoặc message đã dispatch nhưng chưa ACK**: worker có thể đang giữ message ở trạng thái in-flight.
-2. **Durable topic subscription còn tồn tại**: một subscriber đã offline vẫn có thể giữ backlog persistent topic messages.
-3. **Giao dịch chưa hoàn tất**: local JMS session chưa commit hoặc, đặc biệt, **XA transaction đã prepare nhưng chưa resolve**.
+1. **Pending queue messages or dispatched but un-ACKed messages**: workers may still hold messages in-flight.
+2. **Existing durable topic subscriptions**: an offline subscriber can still retain a backlog of persistent topic messages.
+3. **Unfinished transactions**: uncommitted local JMS sessions or, especially, **prepared but unresolved XA transactions**.
 
 ```mermaid
 flowchart LR
     P["Persistent producer"] --> J[("KahaDB journal<br/>db-N.log")]
-    J --> I["Index và trạng thái broker"]
+    J --> I["Index and broker state"]
     I --> Q["Queue pending / in-flight"]
     I --> S["Durable topic subscription"]
     I --> X["Open/prepared transaction"]
@@ -28,39 +28,39 @@ flowchart LR
     A --> G["Checkpoint / cleanup"]
     B --> G
     C --> G
-    G --> R["Segment không còn reference<br/>→ eligible for reclaim"]
+    G --> R["Segment with no references<br/>-> eligible for reclaim"]
 ```
 
-**Mục tiêu:** giải thích điều kiện journal được thu hồi, tìm đúng chủ thể giữ dữ liệu, thử ba tình huống bằng JMS, và xử lý disk pressure mà **không xóa thủ công journal/index**.
+**Objective:** explain journal reclamation conditions, locate the exact holder retaining data, reproduce three cases with JMS, and handle disk pressure **without manually deleting journal/index files**.
 
-## 2. Bốn lớp trạng thái cần phân biệt
+## 2. Four state layers to distinguish
 
-| Thành phần | Vai trò | Hệ quả khi điều tra |
+| Component | Role | Consequence when investigating |
 |---|---|---|
-| **Journal segments** (`db-*.log`) | Các bản ghi persistent message, ACK và trạng thái transaction được append tuần tự | Một segment có thể chứa cả bản ghi đã xử lý lẫn bản ghi vẫn cần giữ |
-| **Index/page file** | Tra cứu trạng thái destination, message/subscription để broker phục hồi và dispatch | Không được coi index là “file cache vô hại” và xóa riêng |
-| **Checkpoint** | Chốt/đồng bộ trạng thái index cần thiết cho khả năng khôi phục | Checkpoint xong **không có nghĩa** một segment sẽ bị xóa |
-| **Cleanup/GC** | Xác định các segment cũ không còn reference và thu hồi hoặc archive theo cấu hình | Quản lý **theo file**, không trừ byte theo từng ACK |
+| **Journal segments** (`db-*.log`) | Sequentially appended records of persistent messages, ACKs, and transaction states | One segment can contain both finished records and records that must still be kept |
+| **Index/page file** | Lookup of destination, message, and subscription state for recovery and dispatch | Never treat the index as a "harmless cache file" and delete it separately |
+| **Checkpoint** | Flushes/syncs index state needed for recoverability | Completing a checkpoint **does not mean** a segment will be deleted |
+| **Cleanup/GC** | Identifies old unreferenced segments and reclaims or archives them per config | Managed **per file**, not subtracting bytes per individual ACK |
 
-### 2.1 Ví dụ một message giữ lại cả journal segment
+### 2.1 Example of a single message pinning an entire journal segment
 
 ```text
 db-1.log:
-    M1 enqueue → ACK            (đã hoàn tất)
-    M2 enqueue → ACK            (đã hoàn tất)
-    M3 enqueue                  (chưa ACK)
+    M1 enqueue -> ACK           (completed)
+    M2 enqueue -> ACK           (completed)
+    M3 enqueue                  (un-ACKed)
 
 db-2.log:
-    M4 enqueue → ACK
-    M5 enqueue → ACK
+    M4 enqueue -> ACK
+    M5 enqueue -> ACK
 
 db-3.log:
-    segment đang nhận ghi mới
+    segment actively receiving new writes
 ```
 
-Nếu M3 vẫn cần giao, segment chứa M3 có thể chưa đủ điều kiện xóa. **Không suy rằng một message cũ nhất luôn giữ toàn bộ các segment mới hơn**: KahaDB theo dõi trạng thái/tham chiếu phức tạp hơn ví dụ, và mức giữ file còn phụ thuộc ACK, giao dịch, subscription cùng phiên bản implementation.
+If M3 still awaits delivery, the segment containing M3 may not be eligible for deletion yet. **Do not assume the single oldest message always pins every newer segment**: KahaDB tracks state/references more subtly than this example, and file retention depends on ACKs, transactions, subscriptions, and implementation version.
 
-### 2.2 Enqueue, dispatch, ACK và cleanup không phải cùng một thời điểm
+### 2.2 Enqueue, dispatch, ACK, and cleanup do not happen at the same instant
 
 ```mermaid
 sequenceDiagram
@@ -70,26 +70,26 @@ sequenceDiagram
     participant G as Cleanup
     P->>K: Persistent send + commit
     K-->>C: Dispatch message
-    Note over K,C: Chưa ACK, message in-flight
+    Note over K,C: Un-ACKed, message in-flight
     C->>K: JMS ACK / session.commit
-    Note over K: Logic queue đã hoàn tất<br/>nhưng record còn trên disk
-    K->>G: Checkpoint + kiểm tra references
-    G->>K: Thu hồi segment đủ điều kiện
+    Note over K: Queue logic completed<br/>but record remains on disk
+    K->>G: Checkpoint + reference check
+    G->>K: Reclaim eligible segments
 ```
 
-Do đó:
+Therefore:
 
-- `QueueSize=0` **không đủ** để xác nhận tất cả message đã ACK; còn phải xem in-flight và cách metric được tính ở bản Classic đó.
-- `DequeueCount` tăng chứng tỏ broker ghi nhận hoàn tất tiêu thụ theo metric tương ứng, **không** chứng minh journal segment đã được GC.
-- `StorePercentUsage` và kích thước filesystem/KahaDB có thể khác nhau; index, archive, file hiện hành và những thứ không do queue chính quản lý đều có thể ảnh hưởng.
+- `QueueSize=0` **is not enough** to confirm every message is ACKed; check in-flight counts and how metrics are defined in that Classic version.
+- Increasing `DequeueCount` confirms the broker recorded consumption completion per that metric, **not** that journal segments were GCed.
+- `StorePercentUsage` and actual filesystem/KahaDB directory sizes can diverge; indexes, archives, active files, and non-primary destinations all contribute.
 
-## 3. Cấu hình Classic KahaDB ảnh hưởng đến quan sát thu hồi
+## 3. Classic KahaDB configuration affecting reclamation behavior
 
-Một **đoạn** `activemq.xml` của ActiveMQ Classic:
+A **fragment** of ActiveMQ Classic's `activemq.xml`:
 
 ```xml
-<!-- Ghép vào cấu hình broker XBean hiện hữu.
-     Chỉ duy trì một persistenceAdapter đúng với môi trường. -->
+<!-- Merge into existing XBean broker config.
+     Keep only one persistenceAdapter matching the environment. -->
 <persistenceAdapter>
     <kahaDB directory="data/kahadb"
             journalMaxFileLength="32mb"
@@ -99,189 +99,189 @@ Một **đoạn** `activemq.xml` của ActiveMQ Classic:
 </persistenceAdapter>
 ```
 
-`directory="data/kahadb"` là **đường dẫn minh họa** có thể được phân giải theo nơi broker chạy. Hệ thống thật có thể dùng biến cấu hình `activemq.data`, volume/container mount hoặc đường dẫn tuyệt đối. **Không thay đường dẫn trong khi broker hoạt động rồi coi data store sẽ tự chuyển sang đó.**
+`directory="data/kahadb"` is an **illustrative path** resolved relative to where the broker runs. Real systems may use `${activemq.data}`, container/volume mounts, or absolute paths. **Do not change the path while the broker is running and expect the data store to migrate there automatically.**
 
-| Thuộc tính | Mục đích | Điều **không** bảo đảm |
+| Attribute | Purpose | What it does **not** guarantee |
 |---|---|---|
-| `directory` | Nơi đặt KahaDB; phải có dung lượng và quyền ghi thích hợp | Đổi path sẽ tự copy hoặc di trú store cũ |
-| `journalMaxFileLength` | Kích thước mục tiêu của journal segments được tạo mới | Segment cũ sẽ lập tức co lại sau thay đổi |
-| `checkpointInterval` | Chu kỳ checkpoint định kỳ, thường tính mili giây | Mỗi checkpoint chắc chắn xóa một số file |
-| `cleanupInterval` | Nhịp lên lịch kiểm tra và thu hồi dữ liệu đủ điều kiện, thường mili giây | Cứ đến nhịp là dung lượng disk phải giảm |
-| `archiveDataLogs` | Điều khiển archive các journal segment đủ điều kiện | Archive trên cùng filesystem sẽ giải phóng disk |
+| `directory` | Location for KahaDB; needs adequate capacity and write permissions | Changing the path will not copy or migrate the old store |
+| `journalMaxFileLength` | Target size for newly created journal segments | Existing segments will not immediately shrink after changing it |
+| `checkpointInterval` | Periodic checkpoint interval, typically in milliseconds | Every checkpoint will definitely delete some files |
+| `cleanupInterval` | Scheduling cadence to inspect and reclaim eligible data, typically in milliseconds | Disk usage must drop on every tick |
+| `archiveDataLogs` | Controls archiving eligible journal segments | Archiving onto the same filesystem will free disk space |
 
-Những thuộc tính và ý nghĩa trên dành cho **KahaDB Classic** trong các phiên bản hỗ trợ; cần xác minh schema/config effective của bản triển khai. Nếu tồn tại `persistenceAdapter` khác, **không thêm block mới song song**. Tối ưu interval khi còn live references chỉ khiến broker kiểm tra nhiều lần mà không giải quyết nguyên nhân.
+These attributes and meanings apply to **Classic KahaDB** in supported versions; verify the effective schema/config of your deployment. If another `persistenceAdapter` exists, **do not add a second block alongside it**. Tuning intervals while live references remain merely makes the broker check more often without fixing the root cause.
 
-### 3.1 Đừng nhầm giới hạn store với cơ chế xóa
+### 3.1 Do not confuse store limits with deletion mechanisms
 
-Classic cũng có `storeUsage` trong `systemUsage`, ví dụ snippet:
+Classic also has `storeUsage` inside `systemUsage`, snippet example:
 
 ```xml
-<!-- Ghép vào systemUsage đã tồn tại, không tạo cấu hình trùng. -->
+<!-- Merge into existing systemUsage, do not create duplicates. -->
 <storeUsage>
     <storeUsage limit="10 gb"/>
 </storeUsage>
 ```
 
-Đây là **ngân sách tài nguyên của broker**, không phải lệnh xóa các message cũ hay xóa journal khi chạm mốc 10 GiB. Khi broker gặp giới hạn, producer có thể bị chặn hoặc gặp lỗi theo transport/flow control. Ứng dụng cần timeout, retry có backoff và monitoring; không dùng giảm `storeUsage` để ép GC.
+This is a **broker resource budget**, not an instruction to purge old messages or delete journals upon hitting 10 GiB. When the broker reaches the limit, producers may be blocked or receive errors per transport/flow control. Applications need timeouts, retries with backoff, and monitoring; never lower `storeUsage` to try forcing GC.
 
-### 3.2 Dung lượng thực tế phải xem ở ba nơi
+### 3.2 Actual space must be checked in three places
 
-1. **Kích thước file KahaDB**: journal, index và các file khác trong thư mục store; có thể gồm archive nếu lưu tại đó.
-2. **Store usage được Classic theo dõi**: metric/JMX broker theo cách đếm và chính sách riêng.
-3. **Free space của filesystem thực tế**: còn bị dùng bởi backup, snapshot, ứng dụng khác và log broker.
+1. **KahaDB file sizes**: journals, indexes, and other files in the store directory; possibly archives if stored there.
+2. **Store usage tracked by Classic**: broker/JMX metrics computed by its own accounting and policies.
+3. **Actual filesystem free space**: also consumed by backups, snapshots, other apps, and broker logs.
 
-Đừng kết luận “store còn tốt” chỉ vì `StorePercentUsage` thấp nếu ổ đĩa thực tế sắp đầy. Ngược lại, KahaDB directory lớn chưa chắc chứng minh queue chính đang còn backlog.
+Do not conclude "the store is healthy" merely because `StorePercentUsage` is low when the physical disk is nearly full. Conversely, a large KahaDB directory does not necessarily mean the primary queue still holds a backlog.
 
-## 4. Ba nguyên nhân giữ dữ liệu cần điều tra sâu
+## 4. Three data-pinning causes to investigate deeply
 
-### 4.1 Queue message chưa được ACK
+### 4.1 Un-ACKed queue messages
 
-Consumer đã gọi `receive()` hoặc nhận callback `onMessage()` nhưng chưa ACK/commit. Một số message có thể đang được **prefetch** về client. Theo cách broker theo dõi, những message này vẫn là phần delivery chưa được xác nhận và cần khả năng **redelivery** sau rollback/disconnect.
+A consumer called `receive()` or received an `onMessage()` callback without ACKing/committing yet. Some messages may sit **prefetched** on the client. From the broker's perspective, those messages remain unconfirmed deliveries requiring **redelivery** upon rollback or disconnect.
 
 ```text
 queue pending:       2 messages
 consumer in-flight:  8 messages
-broker dequeue:      chưa tăng tương ứng 8 message
+broker dequeue:      not yet incremented for those 8 messages
 
-Nhìn chỉ QueueSize có thể đánh giá sai backlog thực tế.
+Looking only at QueueSize can misjudge the real backlog.
 ```
 
-Khi debug, xem `QueueSize`, `InFlightCount`, consumer count, enqueue/dequeue và worker logs có `START`, `DB COMMIT`, `JMS COMMIT`. **Không coi một consumer vẫn TCP-connected là bằng chứng nó đang xử lý tiến triển**. Deadlock database, thread pool kẹt hoặc lỗi network có thể khiến in-flight kéo dài.
+When debugging, inspect `QueueSize`, `InFlightCount`, consumer count, enqueue/dequeue counts, and worker logs showing `START`, `DB COMMIT`, and `JMS COMMIT`. **Do not treat a TCP-connected consumer as proof it is making progress.** Database deadlocks, stuck thread pools, or network issues can stall in-flight messages indefinitely.
 
-### 4.2 Durable topic subscription offline
+### 4.2 Offline durable topic subscriptions
 
-Giả sử dịch vụ báo cáo tạo durable topic subscription với `clientID=report-service` và `subscriptionName=daily-report`. Dịch vụ này dừng, nhưng topic producer vẫn publish persistent messages. Broker phải giữ backlog tương ứng cho **subscription đã đăng ký trước khi offline**, nếu message còn hợp lệ và chính sách store cho phép.
+Suppose a reporting service created a durable topic subscription with `clientID=report-service` and `subscriptionName=daily-report`. The service stops, while topic producers continue publishing persistent messages. The broker must retain the backlog for the **subscription registered before going offline**, while messages remain valid and store policies permit.
 
 ```mermaid
 sequenceDiagram
     participant D as Durable subscriber
     participant P as Topic producer
     participant B as Classic / KahaDB
-    D->>B: Tạo durable subscription
-    D--xB: Disconnect; subscription vẫn tồn tại
+    D->>B: Create durable subscription
+    D--xB: Disconnect; subscription persists
     P->>B: Persistent publish T1, T2, T3
-    Note over B: Giữ pending topic messages cho D
-    D->>B: Reconnect cùng clientID và subscriptionName
-    B-->>D: Giao backlog còn hợp lệ
+    Note over B: Retain pending topic messages for D
+    D->>B: Reconnect with same clientID and subscriptionName
+    B-->>D: Deliver valid backlog
     D->>B: ACK / commit
-    Note over B: Segment đủ điều kiện GC khi<br/>mọi live reference đã hết
+    Note over B: Segment eligible for GC once<br/>all live references clear
 ```
 
-Một durable subscriber **inactive** có thể giữ dữ liệu trong journal ngay cả khi tất cả queue nghiệp vụ đang chạy đều đã drain. Cần xem danh sách **active/inactive durable subscriptions**, topic, selector, lượng pending, tuổi backlog và chủ sở hữu.
+An **inactive** durable subscriber can pin journal data even when every active business queue has drained. Inspect the list of **active/inactive durable subscriptions**, topic, selector, pending count, backlog age, and owner.
 
-**Phân biệt:** persistent topic message **không** tự tạo backlog dành cho mọi subscriber đến trong tương lai; durable subscription phải tồn tại **trước khoảng offline** cần được phục hồi. Khi một consumer đã bị loại khỏi hệ thống nhưng durable subscription chưa bị hủy, broker có thể tiếp tục giữ dữ liệu **không còn ai nhận**.
+**Distinction:** persistent topic messages **do not** automatically accumulate backlogs for future subscribers; a durable subscription must exist **prior to the offline period** needing recovery. When a consumer is decommissioned without removing its durable subscription, the broker can keep retaining data **nobody will ever consume**.
 
-Để giải phóng backlog bằng `unsubscribe`, phải xác định subscription **thực sự không còn cần** và không active. Đây là thao tác có thể **mất vĩnh viễn** các message pending của subscription đó. Không thực hiện chỉ vì dashboard disk đang báo đỏ; cần owner, đánh giá SLA/audit, phê duyệt và kế hoạch thay thế/replay.
+To release a backlog via `unsubscribe`, verify the subscription is **genuinely no longer needed** and inactive. This operation can **permanently lose** pending messages for that subscription. Never do it just because a disk dashboard is red; require owner confirmation, SLA/audit review, approval, and a replacement/replay plan.
 
-### 4.3 Local JMS transaction chưa kết thúc
+### 4.3 Unfinished local JMS transactions
 
-Với `SESSION_TRANSACTED`:
+With `SESSION_TRANSACTED`:
 
-- **Consumer receive rồi chưa commit**: delivery đang được xử lý, message không được coi là ACK; sau rollback hoặc mất session có thể giao lại.
-- **Producer send rồi chưa commit**: message **chưa được publish hoàn tất** theo JMS transaction. Không dùng log `send() returned` để chứng minh message đã có mặt bền vững trong queue.
-- **Long-running local transaction** làm trạng thái delivery/send treo lâu, nhưng không được suy từ việc mở một session rằng nó chắc chắn “pin chính xác db-10.log”. Cần quan sát reference và behavior thực tế.
+- **Consumer received without commit**: delivery is in progress, message is not ACKed; after rollback or session loss it may be redelivered.
+- **Producer sent without commit**: message is **not yet completely published** under the JMS transaction. Do not use a `send() returned` log as proof the message is durably present in the queue.
+- **Long-running local transactions** keep delivery/send state open longer, though one should not deduce from an open session that it definitely "pins `db-10.log` specifically." Observe actual references and behavior.
 
-Giảm thời gian mở transaction, tránh giữ JMS transaction xuyên lời gọi HTTP/DB kéo dài không có timeout, đặt retry đúng policy và đóng session khi worker bị lỗi. Tuy nhiên thao tác rollback/đóng session cần tuân thủ logic nghiệp vụ, không dùng như “GC button”.
+Shorten transaction durations, avoid holding JMS transactions open across unbounded HTTP/DB calls, apply sound retry policies, and close sessions cleanly on worker failure. However, closing/rolling back sessions must follow business logic, not act as a "GC button."
 
-### 4.4 XA prepared/in-doubt transaction cần recovery
+### 4.4 Prepared/in-doubt XA transactions needing recovery
 
-Tình huống nhạy cảm hơn là **XA two-phase commit**: transaction manager đã yêu cầu resource `prepare` thành công, rồi chết trước khi quyết định `commit` hoặc `rollback` được gửi đến broker.
+A trickier case is **XA two-phase commit**: the transaction manager told the resource to `prepare` successfully, then crashed before sending `commit` or `rollback` to the broker.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active
     Active --> Prepared: XA prepare
-    Active --> RolledBack: rollback trước prepare
+    Active --> RolledBack: rollback before prepare
     Prepared --> Committed: XA commit
     Prepared --> RolledBack: XA rollback
-    Prepared --> InDoubt: Coordinator mất kết nối
-    InDoubt --> Committed: Coordinator recovery → commit
-    InDoubt --> RolledBack: Coordinator recovery → rollback
+    Prepared --> InDoubt: Coordinator loses connection
+    InDoubt --> Committed: Coordinator recovery -> commit
+    InDoubt --> RolledBack: Coordinator recovery -> rollback
 ```
 
-XA prepared branch là trạng thái cần khả năng phục hồi sau restart. Thao tác gửi/nhận trong branch và metadata recovery **có thể giữ journal references**. Không giống local transaction chưa commit, XA prepared thường **không thể đơn giản coi là rollback an toàn**.
+An XA prepared branch is state requiring recoverability across restarts. Sends/receives inside the branch and recovery metadata **can hold journal references**. Unlike uncommitted local transactions, prepared XA branches generally **cannot simply be assumed safe to roll back**.
 
-Quy trình:
+Procedure:
 
-1. Xác định application và **transaction manager** chịu trách nhiệm.
-2. Xem recovery log và danh sách Xid/branch của các XA resources liên quan; đối chiếu trạng thái database và broker.
-3. Cho transaction manager thực hiện **XA recovery** theo quy trình hỗ trợ; nếu cần quyết định thủ công phải có bằng chứng và phê duyệt.
-4. Sau khi branch resolved, quan sát thay đổi store/JMX qua checkpoint/cleanup.
+1. Identify the responsible application and **transaction manager**.
+2. Inspect recovery logs and Xid/branch lists across involved XA resources; reconcile database and broker states.
+3. Let the transaction manager run **XA recovery** via its supported procedure; any manual resolution requires evidence and sign-off.
+4. Once branches resolve, observe store/JMX changes across checkpoint/cleanup cycles.
 
-**Không xóa journal, không tùy tiện rollback prepared XA** chỉ để giải phóng disk: có thể làm trạng thái JMS và database lệch nhau, hoặc phá khả năng khôi phục transaction.
+**Never delete journals or arbitrarily roll back prepared XA branches** just to free disk: doing so can desynchronize JMS and database state or break transaction recovery.
 
-### 4.5 ACK compaction và các tham chiếu ít được chú ý
+### 4.5 ACK compaction and less obvious references
 
-Ở một số phiên bản KahaDB, phụ thuộc giữa record ACK, checkpoint và journal segments có thể làm GC lâu hơn dự tính. Một số phiên bản Classic hỗ trợ tối ưu **ACK compaction**, nhưng đây là cơ chế **phụ thuộc version/workload**, không phải cách thay thế xử lý subscription hoặc transaction thực sự vẫn còn pending.
+In some KahaDB versions, dependencies among ACK records, checkpoints, and journal segments can slow GC beyond expectations. Certain Classic versions support **ACK compaction** optimizations, though this is **version- and workload-dependent**, not a substitute for resolving genuinely pending subscriptions or transactions.
 
-Trước khi thay các thuộc tính tối ưu nâng cao:
+Before enabling advanced tuning properties:
 
-- Xác định bản ActiveMQ Classic, KahaDB config effective và vấn đề cụ thể từ log/metric.
-- Thử nghiệm với workload đại diện trong staging; đo disk I/O, journal segment count, recovery after crash.
-- Có backup và rollback configuration.
-- **Không dùng một config tối ưu chưa kiểm chứng** để cố xóa pending message đang còn quyền được giao.
+- Confirm your ActiveMQ Classic version, effective KahaDB config, and exact symptom from logs/metrics.
+- Test with representative workloads in staging; measure disk I/O, journal segment counts, and post-crash recovery.
+- Keep backups and a rollback configuration.
+- **Do not apply unverified tuning options** to force removal of pending messages legitimately awaiting delivery.
 
-Ngoài ra, các destination khác trong cùng store (DLQ, queue bỏ quên, durable topic khác), TTL/expiry forwarding, archive/snapshot và cleanup gặp lỗi filesystem cũng có thể khiến disk không giảm.
+Additionally, other destinations in the same store (DLQs, forgotten queues, other durable topics), TTL/expiry forwarding, archives/snapshots, and filesystem cleanup errors can also keep disk usage from shrinking.
 
-## 5. Runbook: tìm nguyên nhân journal chưa thu hồi
+## 5. Runbook: finding why the journal is not being reclaimed
 
-### Bước 1 — Xác minh đúng broker, đúng volume
+### Step 1 — Verify the right broker and volume
 
-Ghi lại broker ID, phiên bản, persistence adapter, đường dẫn KahaDB, mount/container volume, dung lượng free và thời điểm journal tăng. Một cluster có nhiều node có thể có store riêng; đừng lấy metric của node A để suy ra disk của node B.
+Record broker ID, version, persistence adapter, KahaDB path, mount/container volume, free space, and when journal growth began. Nodes in a cluster may each own separate stores; never infer node B's disk state from node A's metrics.
 
-Trên Linux, kiểm tra **chỉ đọc**:
+On Linux, perform **read-only** checks:
 
 ```bash
-# Thay bằng thư mục KahaDB thật trong môi trường được phép kiểm tra.
+# Replace with the actual KahaDB directory in an authorized environment.
 du -sh /path/to/actual/kahadb
 ls -lh /path/to/actual/kahadb/db-*.log
 df -h /path/to/actual/kahadb
 ```
 
-Kết quả cho biết dung lượng và số segment, **không cho biết segment nào an toàn để xóa**. Đừng dựa vào “file rất cũ” để kết luận nó không còn live references.
+Output tells you space used and segment counts, **not which segment is safe to delete**. Never judge by "very old timestamp" that a file has no live references.
 
-### Bước 2 — Thu thập metric broker và trạng thái subscription
+### Step 2 — Collect broker metrics and subscription status
 
-Ở Classic, dùng console/JMX/monitoring exporter phù hợp. Các chỉ số thường liên quan:
+In Classic, use the console/JMX/monitoring exporter appropriately. Commonly relevant metrics:
 
-| Chỉ số / danh sách | Cần trả lời |
+| Metric / list | Question to answer |
 |---|---|
-| QueueSize, InFlightCount | Queue nào pending, consumer nào giữ message chưa ACK? |
-| EnqueueCount, DequeueCount | Message có tiếp tục tích lũy hay ACK rate đủ nhanh? |
-| DurableTopicSubscribers (active) | Subscription nào hiện đang có consumer? |
-| InactiveDurableTopicSubscribers | Subscription nào offline nhưng vẫn tồn tại? |
-| Pending count và oldest message age theo subscription | Ai đang giữ message lâu nhất? |
-| Broker StorePercentUsage và disk free | Store budget và filesystem có đang gần ngưỡng? |
-| XA recovery/in-doubt Xids | Có branch nào chưa được coordinator giải quyết? |
-| KahaDB checkpoint/cleanup warnings | GC có chạy và có lỗi I/O/index/permission không? |
+| `QueueSize`, `InFlightCount` | Which queue is pending, which consumer holds un-ACKed messages? |
+| `EnqueueCount`, `DequeueCount` | Are messages still accumulating or is ACK rate keeping up? |
+| `DurableTopicSubscribers` (active) | Which subscriptions currently have active consumers? |
+| `InactiveDurableTopicSubscribers` | Which subscriptions are offline yet still exist? |
+| Pending count & oldest message age per subscription | Who is holding the oldest messages? |
+| Broker `StorePercentUsage` & free disk | Are store budgets or filesystem nearing capacity? |
+| XA recovery / in-doubt Xids | Are any branches unresolved by a coordinator? |
+| KahaDB checkpoint/cleanup warnings | Is GC running and hitting I/O, index, or permission errors? |
 
-**Tên thuộc tính/JMX object có thể khác theo bản Classic và exporter**; không suy luận một counter tên giống nhau ở Classic/Artemis có cùng cách đếm. Đặc biệt, console queue chính **không thay thế** danh sách durable topic subscriptions.
+**Attribute/JMX object names may differ across Classic versions and exporters**; do not assume similarly named counters in Classic and Artemis count identically. In particular, the main queue console **does not replace** the durable topic subscription list.
 
-### Bước 3 — Đối chiếu tuổi dữ liệu và owner
+### Step 3 — Cross-check data age and owner
 
-| Nguồn giữ | Bằng chứng cần có | Hành động đúng |
+| Holder | Required evidence | Proper action |
 |---|---|---|
-| Queue persistent pending | Queue size tăng, consumer rate thấp | Tăng năng lực xử lý có kiểm soát, điều tiết producer |
-| In-flight kéo dài | Consumer có message chưa ACK, DB/API chậm | Sửa lỗi worker, timeout/recover session, tránh mất nghiệp vụ |
-| Inactive durable topic | Subscription name/clientID, backlog, owner | Drain nếu còn cần, hoặc unsubscribe **có phê duyệt** |
-| XA prepared | Xid, coordinator log, trạng thái XA resource | XA recovery theo quyết định coordinator |
-| DLQ/expired forwarding | DLQ backlog, policy expiry/dead-letter | Phân loại, đối soát, replay/xóa theo retention được duyệt |
-| Cleanup/GC không tiến triển | Broker warning, lỗi disk/permission, file references chưa hết | Khắc phục nguyên nhân, thử kiểm chứng checkpoint/cleanup |
-| Archive/snapshot | Dung lượng ở archive/backup cùng filesystem | Retention/rotation của archive, không đụng journal active |
+| Persistent queue pending | Rising queue size, low consumer rate | Scale processing in a controlled way, throttle producers |
+| Stalled in-flight | Consumer holds un-ACKed messages, slow DB/API | Fix worker, apply timeouts/session recovery without losing business work |
+| Inactive durable topic | Subscription name/clientID, backlog, owner | Drain if needed, or unsubscribe **with approval** |
+| XA prepared | Xid, coordinator logs, XA resource states | XA recovery per coordinator decision |
+| DLQ/expired forwarding | DLQ backlog, expiry/dead-letter policy | Classify, reconcile, replay/purge per approved retention |
+| Cleanup/GC stalled | Broker warnings, disk/permission errors, live references | Fix root cause, verify checkpoint/cleanup progress |
+| Archive/snapshot | Space used by archives/backups on same filesystem | Adjust archive retention/rotation; do not touch active journals |
 
-### Bước 4 — Giải quyết trạng thái sống trước, rồi quan sát GC
+### Step 4 — Resolve live state first, then observe GC
 
-Sau khi worker ACK, durable backlog được drain/owner cho phép unsubscribe, hoặc XA branch được resolve, quan sát số `db-*.log` qua **một số chu kỳ** checkpoint/cleanup. Không đòi số byte trên đĩa giảm chính xác bằng tổng body vừa ACK vì cơ chế thu hồi theo segment.
+After workers ACK, durable backlogs drain or owners approve unsubscribing, or XA branches resolve, observe `db-*.log` counts over **several** checkpoint/cleanup cycles. Do not expect bytes on disk to drop by the exact size of newly ACKed bodies, since reclamation operates by segment.
 
-Nếu không thấy disk giảm, tiếp tục kiểm tra **tất cả references** và các lỗi cleanup. Chỉ escalate/tune KahaDB sau khi đã chứng minh không còn backlog/in-doubt/điều kiện lưu giữ hợp lệ.
+If disk still does not decrease, re-check **all references** and cleanup errors. Only escalate or tune KahaDB after proving no valid backlogs, in-doubt branches, or legitimate retention conditions remain.
 
-## 6. Lab Java JMS Classic: tạo và gỡ các tình huống giữ dữ liệu
+## 6. Classic Java JMS lab: reproducing and clearing data-pinning cases
 
-**Mục tiêu lab:** quan sát (A) queue message nhận nhưng chưa commit, (B) durable subscription offline tích lũy persistent messages, (C) producer `send` trong local JMS transaction chưa commit. **Trường hợp XA prepared không được giả lập bằng local transaction**, vì có semantics khác.
+**Lab goal:** observe (A) queue messages received without committing, (B) an offline durable subscription accumulating persistent messages, and (C) producer `send` in an uncommitted local JMS transaction. **Prepared XA is not simulated via local transactions**, as it has different semantics.
 
-Môi trường: ActiveMQ Classic 5.x sử dụng KahaDB, JDK 17, Gradle 8.x, OpenWire `tcp://127.0.0.1:61616` và queue/topic **chỉ dành riêng cho lab** `lab.store.queue` / `lab.store.topic`. Cần quyền publish, consume và tạo durable subscriber. Nếu broker có authentication, đặt `BROKER_USER` và `BROKER_PASSWORD` cho các terminal.
+Environment: ActiveMQ Classic 5.x using KahaDB, JDK 17, Gradle 8.x, OpenWire `tcp://127.0.0.1:61616`, and **lab-only** queue/topic `lab.store.queue` / `lab.store.topic`. Permissions needed to publish, consume, and create durable subscribers. If broker authentication is enabled, export `BROKER_USER` and `BROKER_PASSWORD` in terminals.
 
-### 6.1 Dự án Gradle tối thiểu
+### 6.1 Minimal Gradle project
 
 ```text
 classic-journal-lab/
@@ -324,11 +324,11 @@ application {
 }
 ```
 
-Dependency là **phiên bản minh họa API**, không khẳng định bản mới nhất hoặc đã được duyệt production. Bài dùng `javax.jms` của Classic 5.x; **không đổi import sang `jakarta.jms` khi chưa đổi đúng client dependency**.
+Dependencies are **illustrative API versions**, not claimed to be latest or production-approved. The lab uses Classic 5.x `javax.jms`; **do not switch imports to `jakarta.jms` without changing to the matching client dependency**.
 
-### 6.2 Mã Java producer/consumer/durable subscriber
+### 6.2 Java producer/consumer/durable subscriber code
 
-Tạo `src/main/java/lab/JournalRetentionLab.java`:
+Create `src/main/java/lab/JournalRetentionLab.java`:
 
 ```java
 package lab;
@@ -412,7 +412,7 @@ public final class JournalRetentionLab {
                                 topic, SUB_NAME));
                         break;
                     case "durable-unsubscribe":
-                        // Chỉ dùng khi subscription thuộc lab không active.
+                        // Only use when the lab subscription is inactive.
                         session.unsubscribe(SUB_NAME);
                         System.out.println("UNSUBSCRIBED " + SUB_NAME);
                         break;
@@ -493,8 +493,8 @@ public final class JournalRetentionLab {
             }
             System.out.println("RECEIVED but NOT COMMITTED: "
                     + message.getJMSMessageID());
-            Thread.sleep(60000); // Quan sát in-flight trong console/JMX.
-            session.rollback();  // Message có thể giao lại.
+            Thread.sleep(60000); // Observe in-flight in console/JMX.
+            session.rollback();  // Message may be redelivered.
             System.out.println("ROLLED BACK receive");
         } finally {
             consumer.close();
@@ -531,137 +531,137 @@ public final class JournalRetentionLab {
 }
 ```
 
-**Mục đích code:** `sendBatch` gửi persistent và commit trước khi báo thành công; `queue-hold` nhận nhưng chưa commit trong 60 giây, rồi rollback; `durable-create` đăng ký offline backlog; `durable-drain` ACK từng message; `tx-send-hold` chứng minh `send()` chưa commit không đồng nghĩa message đã được xuất bản hoàn tất.
+**Code intent:** `sendBatch` sends persistent messages and commits before reporting success; `queue-hold` receives without committing for 60 seconds, then rolls back; `durable-create` registers offline backlog retention; `durable-drain` ACKs every message; `tx-send-hold` demonstrates that an uncommitted `send()` does not mean a message is completely published.
 
-**Lưu ý:** `durable-unsubscribe` có thể loại toàn bộ message chưa xử lý của durable subscription. Chỉ chạy với subscription **chính bạn tạo trên broker lab**, không active và không còn dữ liệu cần giữ. Local JMS transaction ở ví dụ **không phải** XA prepared.
+**Note:** `durable-unsubscribe` can drop all unprocessed messages for the durable subscription. Run it only on the subscription **you created on a lab broker**, when inactive and holding no data worth keeping. Local JMS transactions in this example are **not** prepared XA.
 
-### 6.3 Thí nghiệm A — queue receive chưa commit
+### 6.3 Experiment A — uncommitted queue receive
 
 ```bash
-# Chạy trong thư mục dự án, sau khi có Gradle và broker Classic.
+# Run in the project directory once Gradle and a Classic broker are ready.
 gradle run --args="queue-send 200"
 gradle run --args="queue-hold"
 ```
 
-Trong 60 giây khi console in `RECEIVED but NOT COMMITTED`, xem metric in-flight của `lab.store.queue`. Sau rollback, message chưa ACK có thể được redeliver. Kế tiếp:
+During the 60 seconds while the console prints `RECEIVED but NOT COMMITTED`, observe in-flight metrics on `lab.store.queue`. After rollback, the un-ACKed message can be redelivered. Next:
 
 ```bash
 gradle run --args="queue-drain"
 ```
 
-Quan sát số pending/in-flight, dequeue và journal segment count sau một số chu kỳ cleanup. **Không dự đoán chính xác file nào sẽ bị xóa** chỉ vì vừa ACK một message.
+Watch pending/in-flight counts, dequeues, and journal segment count over several cleanup cycles. **Do not predict exactly which file will be deleted** just because one message was ACKed.
 
-### 6.4 Thí nghiệm B — durable topic subscription offline
+### 6.4 Experiment B — offline durable topic subscription
 
-Tạo subscription **trước** khi producer publish:
+Create the subscription **before** the producer publishes:
 
 ```bash
 gradle run --args="durable-create"
 gradle run --args="topic-send 200"
 ```
 
-Subscription `(lab-journal-reporting, offline-report)` lúc này không active nhưng có thể có backlog. Xem danh sách inactive durable subscription; đừng chỉ nhìn queue `lab.store.queue`. Sau đó:
+The subscription `(lab-journal-reporting, offline-report)` is now inactive yet holds a backlog. Check the inactive durable subscription list; do not look only at `lab.store.queue`. Afterward:
 
 ```bash
 gradle run --args="durable-drain"
 ```
 
-ACK xong thì backlog của subscription giảm, nhưng **subscription vẫn tồn tại** và có thể tích lũy message trong lần offline tiếp theo. Nếu thực sự kết thúc bài lab và subscription không còn cần:
+Once ACKed, the subscription backlog drops, yet **the subscription still exists** and will accumulate messages during future offline periods. When genuinely finished with the lab and the subscription is no longer needed:
 
 ```bash
-# Chỉ dành cho durable subscription do lab tạo.
+# Only for the lab-created durable subscription.
 gradle run --args="durable-unsubscribe"
 ```
 
-Broker có thể thu hồi các segment đủ điều kiện **sau** checkpoint/cleanup; `unsubscribe` không phải lệnh xóa tệp journal ngay lập tức.
+The broker can reclaim eligible segments **after** checkpoint/cleanup; `unsubscribe` is not an immediate journal file deletion command.
 
-### 6.5 Thí nghiệm C — local transaction chưa commit
+### 6.5 Experiment C — uncommitted local transaction
 
 ```bash
 gradle run --args="tx-send-hold"
 ```
 
-Producer đã gọi `send`, nhưng transaction JMS vẫn mở trong 60 giây. Sau `rollback`, message chưa được commit không trở thành công việc đã xuất bản. **Không suy từ thí nghiệm này rằng local transaction pin một file KahaDB xác định**. Để thử XA prepared thật cần XA connection/resources, transaction coordinator và recovery log phù hợp.
+The producer called `send`, yet the JMS transaction stays open for 60 seconds. After `rollback`, the uncommitted message never becomes published work. **Do not deduce from this experiment that a local transaction pins one specific KahaDB file.** Testing true prepared XA requires XA connections/resources, a transaction coordinator, and appropriate recovery logs.
 
-### 6.6 Bảng quan sát qua từng bước
+### 6.6 Step-by-step observation table
 
-| Mốc | Queue pending | In-flight | Durable pending | Journal segments | Free disk |
+| Milestone | Queue pending | In-flight | Durable pending | Journal segments | Free disk |
 |---|---:|---:|---:|---:|---:|
-| Trước test | … | … | … | … | … |
-| Sau queue-send | … | … | … | … | … |
-| Khi queue-hold | … | … | … | … | … |
-| Sau queue-drain | … | … | … | … | … |
-| Sau topic-send khi durable offline | … | … | … | … | … |
-| Sau durable-drain | … | … | … | … | … |
-| Sau vài chu kỳ cleanup | … | … | … | … | … |
+| Before test | … | … | … | … | … |
+| After queue-send | … | … | … | … | … |
+| During queue-hold | … | … | … | … | … |
+| After queue-drain | … | … | … | … | … |
+| After topic-send while durable offline | … | … | … | … | … |
+| After durable-drain | … | … | … | … | … |
+| After a few cleanup cycles | … | … | … | … | … |
 
-Với 200 message, tổng payload có thể chưa làm journal rotate nếu `journalMaxFileLength=32mb`. Có thể tăng số message **chỉ trên lab đủ dung lượng**, tối đa 5000 theo code; không cần tạo backlog lớn để chứng minh nguyên lý. Nếu segment không giảm ngay, đó chưa phải lỗi GC.
+With 200 messages, total payload may not rotate the journal if `journalMaxFileLength=32mb`. You may raise counts **only in a lab with adequate space**, up to 5,000 per the code; huge backlogs are unnecessary to prove the principle. If segment count does not fall right away, that is not automatically a GC bug.
 
-## 7. Khi disk áp lực: thứ tự xử lý an toàn
+## 7. Under disk pressure: safe order of operations
 
-1. **Không đụng tay vào file journal/index**. Thu thập log, JMX và trạng thái filesystem.
-2. Xác nhận dung lượng volume thực và đối tượng đang giữ message: queue pending/in-flight, durable subscription, DLQ, transaction in-doubt.
-3. Nếu nguy cơ disk full, giảm áp lực producer bằng flow control/rate limit hoặc mở rộng volume theo runbook; không cố xóa bản ghi đang cần recovery.
-4. Giải quyết backlog **đúng nghiệp vụ**: sửa consumer, drain subscription còn cần, owner xác nhận unsubscribe nếu không còn cần; XA recovery qua transaction manager.
-5. Đợi broker tiến hành checkpoint/cleanup theo chính sách; đo journal segment count, store usage và free disk.
-6. Chỉ sau khi đã xác minh không còn references hợp lệ mới xem xét config/performance tuning hoặc liên hệ hỗ trợ phiên bản Classic cụ thể.
+1. **Do not manually touch journal/index files.** Collect logs, JMX, and filesystem state.
+2. Verify actual volume space and what is holding messages: queue pending/in-flight, durable subscriptions, DLQs, in-doubt transactions.
+3. If disk full is imminent, relieve producer pressure via flow control/rate limiting or expand the volume per runbook; never delete records needed for recovery.
+4. Clear backlogs **properly**: fix consumers, drain needed subscriptions, get owner sign-off to unsubscribe unneeded ones; recover XA via the transaction manager.
+5. Allow the broker to run checkpoint/cleanup per policy; track journal segment count, store usage, and free disk.
+6. Only after proving no valid references remain should you investigate config/performance tuning or contact support for your specific Classic version.
 
-### 7.1 Các thao tác tuyệt đối không sử dụng như “giải pháp nhanh”
+### 7.1 Actions never to use as a "quick fix"
 
-- Xóa hoặc đổi tên `db-N.log` vì nó “đã cũ”.
-- Xóa index KahaDB riêng lẻ để thử ép broker rebuild khi chưa có quy trình khôi phục được kiểm chứng.
-- Unsubscribe một durable subscriber không rõ chủ sở hữu.
-- Tự ý rollback/commit prepared XA branch mà không đối soát coordinator.
-- Restart broker nhiều lần và kỳ vọng stale reference tự biến mất.
-- Bật archive vô hạn trên cùng filesystem rồi kết luận đã tiết kiệm dung lượng.
+- Deleting or renaming `db-N.log` because it looks "old."
+- Deleting the KahaDB index alone to force rebuild without a verified recovery procedure.
+- Unsubscribing a durable subscriber with an unknown owner.
+- Arbitrarily rolling back/committing prepared XA branches without reconciling the coordinator.
+- Repeatedly restarting the broker expecting stale references to vanish.
+- Enabling unbounded archiving on the same filesystem and assuming space was saved.
 
-Nếu phải di trú store, dùng quy trình **dừng broker đúng cách, tạo bản sao store nhất quán và thử khả năng phục hồi**, không copy/xóa từng journal segment trong khi broker đang ghi.
+If a store migration is necessary, use **clean broker shutdown, consistent store copying, and verified recovery testing**, never copying/deleting individual journal segments while the broker is writing.
 
-## 8. Các tình huống dễ chẩn đoán sai
+## 8. Commonly misdiagnosed situations
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| QueueSize = 0, journal vẫn lớn | Durable topic offline, XA prepared, file active, cleanup chưa chạy | Xem durable subscribers, XA state, journal count/log |
-| DequeueCount tăng nhưng disk không giảm ngay | Segment còn record sống; chờ checkpoint/cleanup | Theo dõi qua nhiều chu kỳ, xem in-flight và subscription |
-| In-flight lớn, queue pending nhỏ | Prefetch/consumer chưa commit hoặc worker chậm | Consumer state, ACK rate, DB/API latency |
-| Inactive durable subscription tăng đều | Client không quay lại nhưng subscription còn backlog | ClientID/subName/owner và pending age |
-| Transaction manager chết, broker restart không giải phóng journal | XA branch prepared/in-doubt | Recovery log/Xid tại coordinator |
-| Disk full dù broker StorePercentUsage còn thấp | Các file/backup/archive khác hoặc sai volume đo | Filesystem free + đường dẫn store thật |
-| TTL ngắn nhưng store vẫn phình | Expired message chuyển DLQ, bản lưu khác hoặc cleanup chưa tới | DLQ/expiry policy, archive/backup |
-| Dọn hết queue nhưng số journal log không về 0 | Segment hiện hành, index và dữ liệu của destination khác | Xem toàn broker, không chỉ một queue |
+| `QueueSize = 0`, journal still large | Offline durable topic, prepared XA, active file, cleanup hasn't run | Check durable subscribers, XA state, journal count/logs |
+| `DequeueCount` rises yet disk doesn't shrink immediately | Segment still holds live records; awaiting checkpoint/cleanup | Monitor across multiple cycles; check in-flight and subscriptions |
+| Large in-flight, small queue pending | Prefetch/consumers haven't committed or slow workers | Consumer state, ACK rate, DB/API latency |
+| Inactive durable subscription grows steadily | Client never returns yet subscription keeps accumulating backlog | `ClientID`/`subName`/owner and pending age |
+| Transaction manager crashed, broker restart didn't free journal | Prepared/in-doubt XA branch | Coordinator recovery logs/Xids |
+| Disk full despite low broker `StorePercentUsage` | Other files/backups/archives or wrong volume measured | Filesystem free + actual store path |
+| Short TTL yet store still balloons | Expired messages moved to DLQ, other copies, or cleanup pending | DLQ/expiry policy, archives/backups |
+| All queues drained yet journal log count never hits 0 | Current active segment, index, and other destinations' data | Inspect whole broker, not just one queue |
 
-### 8.1 TTL không phải lệnh xóa vật lý
+### 8.1 TTL is not a physical delete command
 
-Message hết `JMSExpiration` sẽ không còn được giao theo ngữ nghĩa message còn hiệu lực, nhưng dữ liệu có thể được chuyển sang DLQ tùy **deadLetterStrategy/processExpired** của Classic, hoặc còn tồn tại trong journal/backup cho đến cleanup. Chỉ đặt producer TTL không đáp ứng đầy đủ yêu cầu xóa dữ liệu và retention. Đối chiếu **DLQ, expiry và backup rotation**.
+Messages past `JMSExpiration` are no longer eligible for normal delivery, yet data may be forwarded to a DLQ depending on Classic's **`deadLetterStrategy/processExpired`**, or remain in journals/backups until cleanup. Setting producer TTL alone does not satisfy full data-deletion or retention requirements. Check **DLQ, expiry, and backup rotation**.
 
-### 8.2 ACK compaction là tối ưu, không phải cách xóa dữ liệu hợp lệ
+### 8.2 ACK compaction is an optimization, not a substitute for valid data removal
 
-Một số bản Classic có cơ chế **ACK compaction** để hỗ trợ GC khi ACK reference giữ các segment lâu. Tính năng này cần kiểm chứng trên đúng version và workload. Nếu durable subscription còn cần pending messages hoặc XA branch vẫn prepared, ACK compaction **không xóa được trách nhiệm lưu trữ của broker**. Không tự thêm tuning nâng cao chỉ vì thấy nhiều `db-N.log`; hãy thử trong staging, đo I/O/GC và có rollback.
+Some Classic versions offer **ACK compaction** to aid GC when ACK references pin old segments. This feature must be tested on your exact version and workload. If a durable subscription still needs pending messages or an XA branch remains prepared, ACK compaction **cannot remove the broker's storage responsibility**. Do not add advanced tuning merely upon seeing many `db-N.log` files; test in staging, measure I/O/GC, and keep a rollback path.
 
-## 9. Bài tập kiểm chứng và checklist
+## 9. Verification exercises and checklist
 
-### Câu hỏi tình huống
+### Scenario questions
 
-1. Broker có `QueueSize=0` nhưng 20 GiB KahaDB. Có hai durable topic subscriptions inactive 14 ngày. Bạn cần thu thập những số liệu và ý kiến owner nào trước khi unsubscribe?
-2. Vì sao việc nhận và ACK một message không đồng nghĩa broker có thể xóa ngay một phần file `db-1.log`?
-3. Một consumer nhận qua `SESSION_TRANSACTED` nhưng bị treo ở lời gọi HTTP. Message ở trạng thái logic nào và điều gì xảy ra khi session bị mất?
-4. Một XA transaction đã `prepare` nhưng coordinator chưa quyết định commit/rollback. Vì sao xóa journal để “thoát lock” là cách xử lý sai?
-5. Đã drain hết một queue, journal count không đổi sau 10 giây. Hãy nêu ít nhất bốn nguyên nhân có thể khác ngoài “GC bị lỗi”.
-6. Trong lab, vì sao `durable-create` phải được chạy trước `topic-send` nếu muốn subscription có backlog offline?
-7. Nếu `archiveDataLogs=true`, vì sao việc GC eligible có thể không làm filesystem free tăng?
-8. Phân biệt `checkpointInterval`, `cleanupInterval` và `journalMaxFileLength`; thông số nào trong ba cái trực tiếp xác định owner của message pending?
+1. A broker has `QueueSize=0` yet 20 GiB in KahaDB. There are two durable topic subscriptions inactive for 14 days. Which metrics and owner approvals must you gather before unsubscribing?
+2. Why doesn't receiving and ACKing one message allow the broker to immediately delete part of `db-1.log`?
+3. A consumer receives via `SESSION_TRANSACTED` and hangs on an HTTP call. What logical state is the message in, and what happens if the session drops?
+4. An XA transaction completed `prepare` before the coordinator decided commit/rollback. Why is deleting the journal to "break the lock" wrong?
+5. After draining a queue completely, the journal count hasn't changed in 10 seconds. List at least four possible causes other than "GC is broken."
+6. In the lab, why must `durable-create` run before `topic-send` for the subscription to accumulate an offline backlog?
+7. With `archiveDataLogs=true`, why might GC eligibility fail to increase free filesystem space?
+8. Distinguish `checkpointInterval`, `cleanupInterval`, and `journalMaxFileLength`; which of the three directly identifies the owner of pending messages?
 
-### Checklist vận hành
+### Operational checklist
 
-- [ ] Xác định được broker dùng **ActiveMQ Classic KahaDB** và đúng directory/volume.
-- [ ] Kiểm tra pending, in-flight, dequeue; không dùng duy nhất queue depth.
-- [ ] Kiểm tra active/inactive durable topic subscriptions và backlog theo owner.
-- [ ] Phân biệt local JMS transaction chưa commit với XA prepared/in-doubt.
-- [ ] XA unresolved được giao cho đúng transaction coordinator để recovery.
-- [ ] Theo dõi journal segment count, KahaDB size, store usage và **filesystem free**.
-- [ ] Hiểu checkpoint/cleanup xử lý theo file và không thu hồi message còn tham chiếu.
-- [ ] Có quy trình phê duyệt khi unsubscribe durable subscription hoặc xử lý DLQ.
-- [ ] Không xóa journal/index KahaDB thủ công và không dùng restart như GC button.
-- [ ] Đã thử các lab queue hold, durable offline và uncommitted send; ghi lại metric trước/sau.
+- [ ] Confirmed broker uses **ActiveMQ Classic KahaDB** with the exact directory/volume.
+- [ ] Checked pending, in-flight, and dequeue counts; never relied on queue depth alone.
+- [ ] Checked active/inactive durable topic subscriptions and backlogs per owner.
+- [ ] Distinguished uncommitted local JMS transactions from prepared/in-doubt XA.
+- [ ] Delegated unresolved XA branches to the appropriate transaction coordinator for recovery.
+- [ ] Monitored journal segment counts, KahaDB size, store usage, and **filesystem free space**.
+- [ ] Understood checkpoint/cleanup work per file and do not reclaim still-referenced messages.
+- [ ] Have an approval process before unsubscribing durable subscriptions or purging DLQs.
+- [ ] Never manually delete KahaDB journal/index files and never use restarts as a GC button.
+- [ ] Ran the queue-hold, offline-durable, and uncommitted-send labs; recorded before/after metrics.
 
-**Kết luận:** ActiveMQ Classic KahaDB thu hồi journal theo **segment đủ điều kiện**, không phải xóa byte của từng message ngay khi consumer ACK. **Message chưa ACK, durable topic subscription còn backlog hoặc giao dịch chưa được giải quyết, đặc biệt XA prepared**, có thể giữ lại dữ liệu mà queue chính không thể hiện. Chẩn đoán đúng là **tìm live references, hoàn tất ACK/subscription/transaction theo quy trình an toàn, rồi quan sát checkpoint/cleanup** — không xóa thủ công journal để giải phóng disk.
+**Conclusion:** ActiveMQ Classic KahaDB reclaims journals by **eligible segments**, not by erasing individual message bytes the instant a consumer ACKs. **Un-ACKed messages, backlogged durable topic subscriptions, or unresolved transactions — especially prepared XA —** can retain data invisible on the main queue view. Proper diagnosis means **locating live references, resolving ACKs/subscriptions/transactions safely, and then observing checkpoint/cleanup** — never manually deleting journals to free disk.

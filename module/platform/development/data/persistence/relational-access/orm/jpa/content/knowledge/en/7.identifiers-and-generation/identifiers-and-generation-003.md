@@ -1,54 +1,54 @@
-# Dùng khóa do ứng dụng cấp trước khi persist
+# Using Application-Assigned Keys Before Persist
 
-Trong JPA, mỗi entity cần có một **định danh** để phân biệt các bản ghi. Nhiều ví dụ cơ bản dùng `@GeneratedValue` để database hoặc persistence provider tự sinh khóa. Nhưng có những hệ thống phải **biết ID ngay khi tạo đối tượng Java**, trước khi gọi `EntityManager.persist(...)`: chẳng hạn cần gắn ID vào sự kiện, tạo liên kết giữa các đối tượng chưa lưu hoặc sử dụng ID do hệ thống bên ngoài cấp.
+In JPA, every entity needs an **identifier** to distinguish records. Many basic examples use `@GeneratedValue` so the database or persistence provider generates keys automatically. However, some systems must **know the ID as soon as the Java object is created**, before calling `EntityManager.persist(...)`: for example, needing to attach the ID to an event, build links between unsaved objects, or use an ID issued by an external system.
 
-Khi đó, ứng dụng có thể **tự cấp khóa chính (assigned identifier)** và đặt giá trị vào trường `@Id`. Khóa đã tồn tại trước lời gọi `persist`; JPA nhận và dùng giá trị đó để ghi bản ghi. Bài học thuộc chương **Khóa và chiến lược sinh** giải thích cách triển khai, các loại khóa có thể chọn, ý nghĩa của `persist` và `merge`, những rủi ro về trùng khóa, đồng thời đưa ra ví dụ hoàn chỉnh trong Java SE và lưu ý với Spring Data JPA.
+In such cases, the application can **self-assign the primary key (assigned identifier)** and set the value on the `@Id` field. The key exists prior to the `persist` call; JPA accepts and uses that value to write the record. This lesson in the **Identifiers and Generation** chapter explains how to implement it, what key types can be chosen, the semantics of `persist` and `merge`, key-collision risks, and provides a complete Java SE example alongside Spring Data JPA considerations.
 
-## 1. Khóa do ứng dụng cấp là gì?
+## 1. What Is an Application-Assigned Key?
 
-Với khóa do ứng dụng cấp, **mã Java quyết định và gán giá trị định danh trước khi entity được đưa vào persistence context**.
+With an application-assigned key, **Java code determines and assigns the identifier value before the entity enters the persistence context**.
 
-Ví dụ:
+Example:
 
 ```java
-UUID orderId = UUID.randomUUID();               // 1. Ứng dụng tạo ID.
+UUID orderId = UUID.randomUUID();               // 1. Application creates ID.
 PurchaseOrder order = new PurchaseOrder(
         orderId, "ORD-2026-0001", new BigDecimal("125000")
-);                                              // 2. Entity đã có ID.
-entityManager.persist(order);                   // 3. JPA quản lý entity.
+);                                              // 2. Entity already has an ID.
+entityManager.persist(order);                   // 3. JPA manages the entity.
 ```
 
-Trong ví dụ, `orderId` có giá trị trước khi `persist` được gọi. JPA không cần chờ một lệnh `INSERT` để hỏi database lấy khóa mới.
+In this example, `orderId` has a value before `persist` is called. JPA does not need to wait for an `INSERT` statement to retrieve a new key from the database.
 
-Sơ đồ thời điểm cấp ID:
+ID assignment timeline diagram:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng sinh hoặc nhận ID"] --> B["new PurchaseOrder(id, ...)"]
-    B --> C["Entity trạng thái new, đã có ID"]
+    A["Application generates or receives ID"] --> B["new PurchaseOrder(id, ...)"]
+    B --> C["Entity in new state, already has ID"]
     C --> D["em.persist(entity)"]
-    D --> E["Entity trở thành managed"]
-    E --> F["Flush / INSERT với ID sẵn có"]
+    D --> E["Entity becomes managed"]
+    E --> F["Flush / INSERT with existing ID"]
     F --> G["Commit transaction"]
 ```
 
-**Có ID không đồng nghĩa đã được lưu.** Trước khi gọi `persist`, entity vẫn là đối tượng mới (*new/transient*), chưa có hàng dữ liệu tương ứng chỉ vì một trường `id` khác `null`.
+**Having an ID does not mean it has been saved.** Before calling `persist`, the entity is still a new (*new/transient*) object; a corresponding database row does not exist merely because an `id` field is non-null.
 
-### So sánh với các cách sinh khóa khác
+### Comparison with Other Key Generation Approaches
 
-| Phương án | Ai xác định ID? | Khi nào ứng dụng biết ID? | Ghi chú |
+| Approach | Who determines the ID? | When does the app know the ID? | Notes |
 |---|---|---|---|
-| `@Id` và không có `@GeneratedValue` | Mã ứng dụng hoặc nguồn ngoài | **Trước `persist`** nếu thiết kế đúng | Assigned identifier: trọng tâm bài học |
-| `@GeneratedValue(strategy = IDENTITY)` | Database | Thường khi provider thực thi `INSERT` để lấy ID | Tùy provider và thời điểm flush |
-| `@GeneratedValue(strategy = SEQUENCE)` | Database sequence, provider yêu cầu giá trị | Có thể trước `INSERT` | Vẫn là sinh ID do provider quản lý |
-| `@GeneratedValue(strategy = UUID)` (Jakarta Persistence 3.1+) | JPA provider | Thường khi provider thực hiện sinh ID | Khác với tự gọi `UUID.randomUUID()` trước `persist` |
-| ID từ hệ thống ngoài | Service khác hoặc dữ liệu nhập được kiểm soát | Khi tiếp nhận ID | Cần ràng buộc nguồn gốc và chống trùng |
+| `@Id` without `@GeneratedValue` | Application code or external source | **Before `persist`** if designed properly | Assigned identifier: focus of this lesson |
+| `@GeneratedValue(strategy = IDENTITY)` | Database | Usually when provider executes `INSERT` to get ID | Depends on provider and flush timing |
+| `@GeneratedValue(strategy = SEQUENCE)` | Database sequence, provider requests value | Possibly before `INSERT` | Still provider-managed ID generation |
+| `@GeneratedValue(strategy = UUID)` (Jakarta Persistence 3.1+) | JPA provider | Usually when provider performs ID generation | Different from calling `UUID.randomUUID()` before `persist` |
+| ID from external system | Another service or controlled input data | Upon receiving the ID | Requires source constraints and duplicate prevention |
 
-Việc dùng `UUID` không tự động có nghĩa là “ứng dụng tự cấp khóa”. Khác biệt nằm ở **ai thực hiện sinh giá trị** và **giá trị có được gán trước `persist` hay không**.
+Using `UUID` does not automatically mean "application-assigned key". The difference lies in **who generates the value** and **whether the value is assigned prior to `persist`**.
 
-## 2. Cú pháp JPA: `@Id` và không đặt `@GeneratedValue`
+## 2. JPA Syntax: `@Id` Without `@GeneratedValue`
 
-Một entity có khóa do ứng dụng cấp cần khai báo trường định danh bằng `@Id` nhưng **không khai báo `@GeneratedValue`** cho trường đó.
+An entity with an application-assigned key must declare its identifier field with `@Id` while **not declaring `@GeneratedValue`** on that field.
 
 ```java
 import jakarta.persistence.Column;
@@ -69,7 +69,7 @@ public class Customer {
     private String email;
 
     protected Customer() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Customer(UUID id, String email) {
@@ -86,48 +86,48 @@ public class Customer {
 }
 ```
 
-Dòng `@Column(updatable = false)` thể hiện ý định ID không được cập nhật như cột dữ liệu thông thường. Dù có annotation đó, **identity của entity vẫn phải được coi là bất biến sau khi được quản lý**. Thay đổi trực tiếp khóa chính của một entity managed là tình huống không được JPA hỗ trợ như một cập nhật trạng thái bình thường.
+`@Column(updatable = false)` expresses the intent that the ID is not updated like an ordinary data column. Even with that annotation, **entity identity must still be treated as immutable once managed**. Directly changing the primary key of a managed entity is not supported by JPA as a normal state update.
 
-Các điều kiện cần duy trì:
+Conditions to uphold:
 
-- ID phải được gán hợp lệ trước `em.persist(entity)`.
-- ID phải **duy nhất trong phạm vi bảng/khóa chính**; database cần ràng buộc `PRIMARY KEY`.
-- ID cần ổn định trong toàn bộ vòng đời entity.
-- Không cấp lại khóa mới khi entity đã được lưu, tải lại hoặc hợp nhất.
-- Khóa tự cấp không làm thay đổi nhu cầu transaction, kiểm tra dữ liệu và xử lý lỗi DB.
+- The ID must be validly assigned before `em.persist(entity)`.
+- The ID must be **unique within the table/primary key scope**; the database needs a `PRIMARY KEY` constraint.
+- The ID must remain stable throughout the entity's entire lifecycle.
+- Never issue a new key when an entity has already been saved, reloaded, or merged.
+- Self-assigned keys do not alter transaction, data validation, or DB error-handling requirements.
 
-JPA nhận giá trị khóa hiện có để ghi xuống database. Nó **không tự kiểm tra toàn bộ hệ thống** xem ID ngẫu nhiên có trùng hay không; xung đột cuối cùng phải được database phát hiện thông qua ràng buộc duy nhất.
+JPA takes the existing key value to write to the database. It **does not automatically scan the entire system** to check whether a random ID collides; conflicts must ultimately be caught by the database via uniqueness constraints.
 
-## 3. Chọn loại khóa do ứng dụng cấp
+## 3. Choosing an Application-Assigned Key Type
 
-### 3.1. UUID ngẫu nhiên (phổ biến khi nhiều nơi cùng tạo dữ liệu)
+### 3.1. Random UUID (Common When Multiple Places Create Data)
 
-`UUID.randomUUID()` của Java tạo UUID phiên bản 4 dựa trên số ngẫu nhiên. Dạng văn bản thường có 36 ký tự, ví dụ:
+Java's `UUID.randomUUID()` creates a random version 4 UUID. The standard text representation has 36 characters, for example:
 
 ```text
 0f8fad5b-d9cb-4c8e-9a27-4d6e8f2f116a
 ```
 
-Đây chỉ là ví dụ định dạng, không phải ID thực sự vừa được sinh.
+This is just a format example, not an actual freshly generated ID.
 
-Điểm mạnh:
+Strengths:
 
-- Có thể tạo ngay trong tiến trình Java, không cần round trip lấy sequence hoặc ID từ DB.
-- Nhiều instance ứng dụng có thể sinh ID mà không phải chia sẻ một bộ đếm trung tâm.
-- Dễ mang ID sang hàng đợi, log có cấu trúc hoặc yêu cầu liên hệ trước khi transaction lưu dữ liệu.
+- Can be created directly in the Java process without a round trip to fetch a sequence or ID from the DB.
+- Multiple application instances can generate IDs without sharing a central counter.
+- Easy to pass the ID to queues, structured logs, or related requests before the save transaction completes.
 
-Điểm cần cân nhắc:
+Points to consider:
 
-- Xác suất va chạm UUID v4 rất nhỏ trong sử dụng bình thường, nhưng **không thay thế constraint `PRIMARY KEY`**.
-- UUID ngẫu nhiên không sắp theo thời gian; với một số cấu trúc index và workload, chèn khóa ngẫu nhiên có thể kém thuận lợi hơn khóa tăng dần.
-- UUID có chi phí lưu trữ/index và khả năng đọc bằng mắt khác số `BIGINT` tuần tự.
-- UUID **không phải cơ chế phân quyền**; không được bỏ kiểm tra quyền chỉ vì ID khó đoán.
+- UUID v4 collision probability is tiny under normal use, but **does not replace a `PRIMARY KEY` constraint**.
+- Random UUIDs are not time-ordered; with some index structures and workloads, inserting random keys can be less favorable than sequential keys.
+- UUIDs have different storage/index overhead and visual readability compared to sequential `BIGINT` numbers.
+- UUIDs **are not an authorization mechanism**; permission checks must never be skipped just because an ID is hard to guess.
 
-Các họ ID có thứ tự thời gian (ví dụ UUIDv7, ULID) có thể hữu ích với chỉ mục và truy vết. Tuy vậy cần lựa chọn thư viện tin cậy, kiểm tra khả năng sắp xếp thực tế theo kiểu cột/collation, quản lý độ phân giải thời gian và quy tắc uniqueness; JDK `UUID.randomUUID()` không sinh UUIDv7.
+Time-ordered ID families (such as UUIDv7, ULID) can be helpful for indexing and tracing. However, choose a reliable library, verify actual sorting behavior by column type/collation, and manage timestamp resolution and uniqueness rules; JDK's `UUID.randomUUID()` does not generate UUIDv7.
 
-### 3.2. Khóa kiểu `String`
+### 3.2. `String` Keys
 
-Khi một ID đã có dạng chuỗi duy nhất, JPA có thể ánh xạ trực tiếp:
+When an ID already comes as a unique string, JPA can map it directly:
 
 ```java
 @Id
@@ -135,13 +135,13 @@ Khi một ID đã có dạng chuỗi duy nhất, JPA có thể ánh xạ trực 
 private String productCode;
 ```
 
-Ví dụ: `SKU-ABC-001` hoặc mã định danh từ hệ thống tích hợp. Lựa chọn này hợp lý khi mã thực sự **ổn định, duy nhất và không bao giờ cần đổi**. Nếu mã sản phẩm có thể đổi do quy tắc kinh doanh, nên cân nhắc một ID kỹ thuật bất biến khác và đặt `productCode` thành cột có unique constraint riêng.
+For example: `SKU-ABC-001` or an identifier from an integrated system. This choice makes sense when the code is truly **stable, unique, and never needs to change**. If product codes can change due to business rules, consider another immutable technical ID and make `productCode` a column with a separate unique constraint.
 
-Với mã chuỗi, cần nhất quán về chuẩn hóa Unicode, khoảng trắng, chữ hoa/thường, collation và quy tắc phân biệt khóa. Hai chuỗi Java khác nhau có thể được DB so sánh tương đương tùy collation.
+With string keys, consistency is needed regarding Unicode normalization, whitespace, case sensitivity, collation, and key-comparison rules. Two different Java strings may compare as equivalent in the DB depending on collation.
 
-### 3.3. Số nguyên do ứng dụng cấp
+### 3.3. Application-Assigned Integers
 
-Một hệ thống có thể dùng `Long` từ một dịch vụ phát ID tập trung hoặc thuật toán phân tán có tổ chức. Khi đó, entity khai báo `@Id Long id` và nhận số đã cấp trong constructor. Ví dụ minh họa một entity `Invoice` đã được định nghĩa theo cách này:
+A system may use `Long` from a centralized ID-issuing service or a coordinated distributed algorithm. In that case, the entity declares `@Id Long id` and receives the issued number in its constructor. Example illustrating an `Invoice` entity defined this way:
 
 ```java
 Long assignedId = identifierService.nextId();
@@ -149,19 +149,19 @@ Invoice invoice = new Invoice(assignedId, "INV-2026-0002");
 entityManager.persist(invoice);
 ```
 
-`identifierService` là thành phần giả định do ứng dụng tự triển khai hoặc tích hợp; đoạn mã chỉ minh họa luồng **lấy ID trước rồi mới persist**, không phải ví dụ runnable độc lập. Trong thiết kế phân tán, nguồn phát ID cần đảm bảo các instance không cấp trùng và xử lý việc khởi động lại, hết dải số, lỗi đồng hồ nếu thuật toán phụ thuộc thời gian.
+`identifierService` is a hypothetical component implemented or integrated by the application; the snippet only illustrates the flow of **obtaining the ID first and persisting afterward**, not a standalone runnable example. In distributed designs, the ID source must ensure instances do not issue duplicates and handle restarts, number-space exhaustion, and clock skew if the algorithm depends on time.
 
-Cơ chế cấp phát số nguyên phải là một phần của thiết kế hệ thống. **Không dùng `SELECT MAX(id) + 1`** để tạo khóa khi nhiều transaction có thể ghi đồng thời; hai transaction dễ đọc cùng một giá trị lớn nhất và sinh cùng ID.
+Integer allocation must be part of the system architecture. **Never use `SELECT MAX(id) + 1`** to generate keys when multiple transactions can write concurrently; two transactions can easily read the same maximum value and generate the same ID.
 
-### 3.4. Khóa tổng hợp cấp trước
+### 3.4. Pre-Assigned Composite Keys
 
-Nếu định danh thật sự gồm hai hoặc nhiều thành phần (ví dụ `tenantId` và `externalOrderId`), có thể dùng `@EmbeddedId` hoặc `@IdClass`. Các giá trị thành phần được cấp trước `persist`. Đây vẫn là assigned identifier, nhưng làm cho quan hệ FK và thao tác mapping phức tạp hơn, nên chỉ dùng khi mô hình dữ liệu thực sự cần.
+If an identifier genuinely consists of two or more components (e.g., `tenantId` and `externalOrderId`), `@EmbeddedId` or `@IdClass` can be used. Component values are assigned before `persist`. This is still an assigned identifier, though it makes FK relationships and mapping operations more complex, so use it only when the data model truly requires it.
 
-## 4. Ví dụ hoàn chỉnh: đơn hàng dùng UUID do ứng dụng sinh
+## 4. Complete Example: Order Using an Application-Generated UUID
 
-Ví dụ Java SE dưới đây dùng Jakarta Persistence 3.1, Hibernate ORM 6.x và H2 để người học có thể thấy ID trước khi lưu và đọc lại cùng ID sau khi commit.
+The Java SE example below uses Jakarta Persistence 3.1, Hibernate ORM 6.x, and H2 so learners can observe the ID before saving and read back the same ID after commit.
 
-### 4.1. Cấu trúc dự án
+### 4.1. Project Structure
 
 ```text
 assigned-id-demo/
@@ -175,9 +175,9 @@ assigned-id-demo/
             └── persistence.xml
 ```
 
-### 4.2. Dependency Maven
+### 4.2. Maven Dependencies
 
-Tệp `pom.xml`:
+`pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -235,11 +235,11 @@ Tệp `pom.xml`:
 </project>
 ```
 
-Các phiên bản chỉ nhằm minh họa một tập dependency tương thích, không khẳng định là mới nhất. Hibernate cung cấp JPA provider, H2 cung cấp driver JDBC và DB chạy trong bộ nhớ. Ví dụ sử dụng `UUID` theo khả năng mapping của Hibernate 6 trên H2; với provider khác cần kiểm tra kiểu dữ liệu UUID được hỗ trợ hoặc ánh xạ chuyển đổi rõ ràng.
+The versions merely illustrate a compatible dependency set and are not claimed to be the latest. Hibernate provides the JPA provider, and H2 provides the JDBC driver and in-memory DB. The example uses `UUID` via Hibernate 6's mapping capabilities on H2; with other providers, check supported UUID data types or configure explicit conversion mappings.
 
-### 4.3. Entity `PurchaseOrder` với ID bất biến
+### 4.3. `PurchaseOrder` Entity with Immutable ID
 
-Tệp `src/main/java/demo/PurchaseOrder.java`:
+`src/main/java/demo/PurchaseOrder.java`:
 
 ```java
 package demo;
@@ -260,7 +260,7 @@ public class PurchaseOrder {
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
-    private UUID id; // Không có @GeneratedValue.
+    private UUID id; // No @GeneratedValue.
 
     @Column(name = "order_number", nullable = false,
             unique = true, updatable = false, length = 64)
@@ -275,7 +275,7 @@ public class PurchaseOrder {
     private Long version;
 
     protected PurchaseOrder() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public PurchaseOrder(
@@ -322,19 +322,19 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `@Id` khai báo định danh; **không dùng `@GeneratedValue`**.
-2. Constructor bắt buộc truyền một `UUID` đã có trước thời điểm `persist`.
-3. Không có public setter cho `id`, giúp tránh đổi identity sau khi tạo.
-4. `@Version` phục vụ optimistic locking khi cập nhật entity; nó **không phải khóa chính**.
-5. `orderNumber` là một mã nghiệp vụ riêng với ràng buộc duy nhất. Mã nghiệp vụ không cần trùng với PK kỹ thuật.
+1. `@Id` declares the identifier; **`@GeneratedValue` is not used**.
+2. The constructor requires passing a `UUID` that already exists prior to `persist`.
+3. There is no public setter for `id`, helping prevent changing identity after creation.
+4. `@Version` serves optimistic locking when updating the entity; it is **not the primary key**.
+5. `orderNumber` is a separate business code with a uniqueness constraint. A business code does not need to match the technical PK.
 
-Việc đặt `@Column(unique = true)` thể hiện metadata mong muốn. Trong database thật, hãy tạo/kiểm soát unique constraint qua migration, không dựa hoàn toàn vào việc sinh schema lúc khởi động.
+Setting `@Column(unique = true)` expresses the desired metadata. In a real database, create and manage the unique constraint via migrations rather than relying solely on startup schema generation.
 
-### 4.4. Persistence unit
+### 4.4. Persistence Unit
 
-Tạo `src/main/resources/META-INF/persistence.xml`:
+Create `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -368,11 +368,11 @@ Tạo `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-`drop-and-create` **xóa và tạo lại schema** khi bootstrap; chỉ dùng trong ví dụ, test hoặc môi trường có thể bỏ dữ liệu. Trong production, nên dùng migration/schema do ứng dụng hoặc DBA quản lý.
+`drop-and-create` **drops and recreates the schema** at bootstrap; only use this in examples, tests, or disposable environments. In production, use migrations/schemas managed by the application or a DBA.
 
-### 4.5. Chương trình tạo ID trước khi persist và đọc lại
+### 4.5. Program Creating the ID Before Persist and Reading It Back
 
-Tệp `src/main/java/demo/Main.java`:
+`src/main/java/demo/Main.java`:
 
 ```java
 package demo;
@@ -396,7 +396,7 @@ public class Main {
                 new BigDecimal("125000.00")
         );
 
-        System.out.println("ID trước persist: " + order.getId());
+        System.out.println("ID before persist: " + order.getId());
 
         EntityManagerFactory emf =
                 Persistence.createEntityManagerFactory("assignedIdPU");
@@ -419,7 +419,7 @@ public class Main {
             try {
                 tx.begin();
                 em.persist(order);
-                System.out.println("ID sau persist: " + order.getId());
+                System.out.println("ID after persist: " + order.getId());
                 tx.commit();
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -446,8 +446,8 @@ public class Main {
                         "Order not found: " + id);
             }
 
-            System.out.println("ID đọc từ DB: " + loaded.getId());
-            System.out.println("Mã đơn: " + loaded.getOrderNumber());
+            System.out.println("ID read from DB: " + loaded.getId());
+            System.out.println("Order number: " + loaded.getOrderNumber());
         } finally {
             em.close();
         }
@@ -455,24 +455,24 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn compile exec:java
 ```
 
-Kết quả dự kiến có dạng:
+Expected output looks like:
 
 ```text
-ID trước persist: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
-ID sau persist: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
-ID đọc từ DB: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
-Mã đơn: ORD-2026-0001
+ID before persist: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
+ID after persist: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
+ID read from DB: 3f5e4d8c-55ad-4bd5-a379-4f2a19ba2cb3
+Order number: ORD-2026-0001
 ```
 
-UUID cụ thể thay đổi mỗi lần chạy. Provider có thể in thêm các dòng log. Điểm phải quan sát là **ID không đổi** giữa trước persist, sau persist và lần đọc từ DB.
+The specific UUID changes on each run. The provider may print extra log lines. The key observation is that **the ID does not change** between before persist, after persist, and reading back from the DB.
 
-Ở mức ý tưởng, câu SQL chèn sẽ mang giá trị ID đã cấp:
+Conceptually, the insert SQL statement carries the assigned ID value:
 
 ```sql
 INSERT INTO purchase_orders (
@@ -480,33 +480,33 @@ INSERT INTO purchase_orders (
 ) VALUES (?, ?, ?, ?);
 ```
 
-Thứ tự cột, thời điểm gửi SQL, kiểu JDBC dùng để bind UUID và các câu SQL phụ trợ phụ thuộc provider/dialect. JPA có thể trì hoãn `INSERT` đến flush/commit; vì vậy **ID có trước không chứng minh SQL đã chạy hoặc transaction đã commit**.
+Column order, SQL dispatch timing, JDBC types used to bind UUIDs, and auxiliary SQL statements depend on the provider/dialect. JPA may delay `INSERT` until flush/commit; thus, **having an ID upfront does not prove the SQL has run or the transaction has committed**.
 
-## 5. Vòng đời entity và ý nghĩa của `persist`
+## 5. Entity Lifecycle and the Meaning of `persist`
 
-Đây là phần dễ nhầm nhất khi dùng assigned ID.
+This is the part most easily misunderstood when using assigned IDs.
 
-| Thời điểm | Trạng thái entity | Giá trị `id` | Hàng DB |
+| Point in Time | Entity State | `id` Value | DB Row |
 |---|---|---|---|
-| Ngay sau `new PurchaseOrder(id, ...)` | New/transient | Đã có | Chưa được tạo bởi đối tượng này |
-| Sau `em.persist(order)` | Managed trong persistence context hiện tại | Giữ nguyên | SQL có thể chưa phát |
-| Sau flush | Managed | Giữ nguyên | SQL thường đã được gửi trong transaction |
-| Sau commit | Managed nếu EM còn mở | Giữ nguyên | Dữ liệu đã được commit nếu không có lỗi |
-| Sau `em.close()` | Detached | Giữ nguyên | Vẫn có nếu transaction commit thành công |
+| Right after `new PurchaseOrder(id, ...)` | New/transient | Already present | Not yet created by this object |
+| After `em.persist(order)` | Managed in current persistence context | Unchanged | SQL may not have been sent yet |
+| After flush | Managed | Unchanged | SQL usually sent within the transaction |
+| After commit | Managed if EM remains open | Unchanged | Data committed if no errors occurred |
+| After `em.close()` | Detached | Unchanged | Still exists if transaction committed successfully |
 
-Cần phân biệt:
+Distinguish between:
 
-- `new`: một đối tượng có ID **chưa phải** entity managed.
-- `persist`: yêu cầu biến entity mới thành managed và ghi dữ liệu theo transaction.
-- `flush`: đồng bộ những thay đổi đang chờ xuống DB; không đồng nghĩa commit.
-- `commit`: chấp nhận transaction nếu không có lỗi.
-- `close`: kết thúc persistence context của EntityManager; entity trở thành detached.
+- `new`: an object that already has an ID is **not yet** a managed entity.
+- `persist`: requests making a new entity managed and writing data according to the transaction.
+- `flush`: synchronizes pending changes to the DB; does not mean commit.
+- `commit`: finalizes the transaction if there are no errors.
+- `close`: ends the EntityManager's persistence context; the entity becomes detached.
 
-Assigned ID **không thay đổi** các quy tắc transaction hoặc các ranh giới vòng đời này.
+Assigned IDs **do not alter** transaction rules or these lifecycle boundaries.
 
-### Có thể lấy ID để liên kết entity trước khi lưu?
+### Can You Obtain the ID to Link Entities Before Saving?
 
-Có. Ví dụ mã ứng dụng cần tạo khóa ngoại cho một bản ghi con hoặc tạo sự kiện nghiệp vụ trong bộ nhớ:
+Yes. For example, application code may need to establish a foreign key for a child record or create an in-memory business event:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -517,17 +517,17 @@ PurchaseOrder order = new PurchaseOrder(
         new BigDecimal("50000")
 );
 
-// orderId có thể được truyền cho logic tạo entity liên quan,
-// hoặc kèm trong message cần lưu cùng giao dịch.
+// orderId can be passed to logic creating related entities,
+// or included in a message saved in the same transaction.
 ```
 
-Tuy vậy, không nên phát thông báo ra hệ thống ngoài với giả định “đơn đã được lưu” **trước khi transaction commit**. Nếu phải gửi message nhất quán với dữ liệu, cân nhắc transactional outbox: lưu cả order và bản ghi outbox trong cùng transaction, để tiến trình khác gửi message sau commit.
+However, do not emit notifications to external systems assuming "the order has been saved" **before the transaction commits**. If you must send messages consistent with persisted data, consider a transactional outbox: save both the order and an outbox record in the same transaction, letting another process dispatch the message after commit.
 
-## 6. Phân biệt `persist`, `merge` và sự tồn tại của khóa
+## 6. Distinguishing `persist`, `merge`, and Key Existence
 
-### `persist()` dành cho entity mới
+### `persist()` Is for New Entities
 
-`em.persist(order)` biểu thị ý định **tạo một entity mới**. Nếu bảng đã có hàng cùng primary key, giao dịch có thể thất bại bởi khóa trùng; thời điểm báo lỗi có thể là khi persist, flush hoặc commit tùy provider.
+`em.persist(order)` expresses the intent to **create a new entity**. If the table already has a row with the same primary key, the transaction may fail due to a duplicate key; the error may surface at persist, flush, or commit depending on the provider.
 
 ```java
 UUID id = UUID.randomUUID();
@@ -537,43 +537,43 @@ PurchaseOrder first = new PurchaseOrder(
 );
 em.persist(first);
 
-// Trong một persistence context, tạo thêm một instance khác
-// có cùng entity type và ID là xung đột identity.
+// Within one persistence context, creating another instance
+// with the same entity type and ID is an identity conflict.
 PurchaseOrder another = new PurchaseOrder(
         id, "ORD-2026-B", new BigDecimal("200")
 );
 ```
 
-JPA bảo đảm mỗi persistence context quản lý tối đa một entity instance cho một identity (kiểu entity + ID). Không cố dùng hai đối tượng khác nhau mang cùng ID như hai hàng độc lập.
+JPA guarantees that each persistence context manages at most one entity instance per identity (entity type + ID). Do not attempt to treat two distinct objects carrying the same ID as two independent rows.
 
-### `merge()` dành cho việc hợp nhất trạng thái
+### `merge()` Is for Merging State
 
-`em.merge(detachedEntity)` sao chép trạng thái của đối tượng được truyền vào một managed instance và **trả về managed instance**. Đối tượng tham số thường vẫn detached.
+`em.merge(detachedEntity)` copies the state of the passed object into a managed instance and **returns that managed instance**. The parameter object itself typically remains detached.
 
 ```java
 PurchaseOrder managed = em.merge(detachedOrder);
-// Dùng managed để tiếp tục cập nhật trong persistence context.
+// Use managed to continue updating within the persistence context.
 ```
 
-Với entity có ID đã gán, provider có thể phải tìm hàng tương ứng để xác định cách xử lý. Cách phản ứng khi hàng không tồn tại còn phụ thuộc đặc tả, provider, version mapping và trạng thái entity. **Không dùng `merge` như một phép “insert nếu chưa tồn tại” phổ quát** nếu yêu cầu nghiệp vụ cần tính duy nhất hoặc chống ghi trùng rõ ràng.
+For an entity with an already-assigned ID, the provider may need to look up the corresponding row to decide how to handle it. How it behaves when the row does not exist depends on the specification, provider, version mapping, and entity state. **Do not use `merge` as a universal "insert if not exists"** if business rules require strict uniqueness or duplicate-write protection.
 
-Cũng không dùng `merge` chỉ vì khóa khác `null`; một đối tượng mới có assigned ID vẫn nên được `persist` theo ý định tạo mới.
+Also do not call `merge` merely because the key is non-null; a new object with an assigned ID should still be passed to `persist` to reflect creation intent.
 
-## 7. Lưu ý quan trọng với Spring Data JPA `save()`
+## 7. Important Notes for Spring Data JPA `save()`
 
-Trong ứng dụng Spring Data JPA, câu lệnh thường gặp là:
+In Spring Data JPA applications, a common call is:
 
 ```java
 repository.save(order);
 ```
 
-Tuy nhiên, `save()` phải quyết định entity **mới** hay **đã tồn tại** để chọn gọi `EntityManager.persist` hoặc `EntityManager.merge`. Với cấu hình mặc định, Spring Data JPA ưu tiên phát hiện qua thuộc tính `@Version` kiểu object có giá trị `null`; nếu không có version phù hợp, việc phát hiện có thể dựa vào `id == null`.
+However, `save()` must decide whether an entity is **new** or **already exists** to choose between calling `EntityManager.persist` or `EntityManager.merge`. With default configuration, Spring Data JPA prioritizes checking whether an object-typed `@Version` property is `null`; if there is no suitable version property, detection may fall back to checking `id == null`.
 
-Với assigned ID, một entity mới **đã có ID khác null**. Khi không có cơ chế phát hiện phù hợp, Spring Data JPA có thể chọn `merge` cho entity mới. Điều này có thể gây truy vấn tồn tại không cần thiết hoặc hành vi khác với ý định tạo mới.
+With an assigned ID, a new entity **already has a non-null ID**. Without an appropriate detection mechanism, Spring Data JPA may choose `merge` for a new entity. This can trigger unnecessary existence queries or behavior differing from creation intent.
 
-### Cách 1: Khai báo version kiểu nullable
+### Option 1: Declare a Nullable Version Field
 
-Ví dụ entity ở phần trên có:
+The entity example above has:
 
 ```java
 @Version
@@ -581,13 +581,13 @@ Ví dụ entity ở phần trên có:
 private Long version;
 ```
 
-Khi mới tạo, `version == null`. Spring Data JPA có thể dựa vào đó để coi entity là mới và gọi `persist`. Provider sẽ quản lý giá trị version ban đầu khi ghi. **Không tự khởi tạo `version = 0L` trong constructor** nếu đang dựa vào điều kiện null để nhận diện trạng thái mới.
+When newly created, `version == null`. Spring Data JPA can rely on that to treat the entity as new and call `persist`. The provider manages the initial version value upon write. **Do not initialize `version = 0L` in the constructor** if you rely on nullness to detect new state.
 
-Đây là lựa chọn đơn giản nếu hệ thống cũng cần optimistic locking.
+This is a straightforward choice if the system also needs optimistic locking.
 
-### Cách 2: Triển khai `Persistable<ID>`
+### Option 2: Implement `Persistable<ID>`
 
-Nếu không dùng version hoặc muốn khai báo trạng thái mới một cách tường minh, Spring Data JPA cung cấp `Persistable`:
+If you do not use versioning or want to declare newness explicitly, Spring Data JPA provides `Persistable`:
 
 ```java
 package demo;
@@ -637,15 +637,15 @@ public class ImportedRecord implements Persistable<UUID> {
 }
 ```
 
-Spring Data JPA sử dụng `isNew()` để chọn hướng gọi `persist` hay `merge`. `@Transient` ở ví dụ là annotation JPA, tránh ghi cờ `isNew` thành cột DB. Callback `@PostPersist` và `@PostLoad` chuyển cờ sang false khi entity đã được lưu hoặc được tải.
+Spring Data JPA uses `isNew()` to decide between `persist` and `merge`. `@Transient` in the example is the JPA annotation preventing the `isNew` flag from being mapped to a DB column. The `@PostPersist` and `@PostLoad` callbacks flip the flag to false once the entity has been persisted or loaded.
 
-Đoạn này chỉ minh họa **mẫu Spring Data JPA**; nó cần dependency và cấu hình Spring Data JPA tương ứng, khác với chương trình Java SE thuần ở phần 4.
+This snippet illustrates a **Spring Data JPA pattern**; it requires Spring Data JPA dependencies and configuration, unlike the plain Java SE program in Section 4.
 
-Không dùng cờ `isNew` một cách tùy tiện cho các đối tượng detached được tái tạo bằng DTO/import; khi nạp một entity đã tồn tại từ nguồn ngoài, phải biểu đạt đúng trạng thái để tránh yêu cầu chèn bản ghi trùng.
+Do not use an `isNew` flag carelessly on detached objects reconstructed from DTOs/imports; when loading an existing entity from an external source, represent its state accurately to avoid attempting to insert a duplicate record.
 
-### Cách 3: Gọi `EntityManager.persist()` khi chắc chắn tạo mới
+### Option 3: Call `EntityManager.persist()` When Certain of Creation
 
-Trong service có transaction, gọi `persist` tường minh giúp xác định rõ ý định thêm mới:
+Inside a transactional service, calling `persist` explicitly makes creation intent clear:
 
 ```java
 @Transactional
@@ -654,19 +654,19 @@ public void create(PurchaseOrder order) {
 }
 ```
 
-Trong Spring, `@Transactional` và `EntityManager` do container cung cấp; không tự `commit` nếu transaction manager đang sở hữu transaction.
+In Spring, `@Transactional` and `EntityManager` are container-provided; do not manually call `commit` when a transaction manager owns the transaction.
 
-## 8. Khóa nghiệp vụ, khóa kỹ thuật và khả năng thay đổi ID
+## 8. Business Keys, Technical Keys, and ID Mutability
 
-Một tình huống phổ biến là hệ thống nhận `externalOrderId` từ bên đối tác. Có ba cách tiếp cận:
+A common situation is receiving `externalOrderId` from a partner. There are three approaches:
 
-| Thiết kế | Phù hợp khi | Rủi ro cần cân nhắc |
+| Design | Suitable When | Risks to Consider |
 |---|---|---|
-| Dùng `externalOrderId` làm `@Id` | Mã được đảm bảo duy nhất, bất biến và thuộc quyền xác định của hệ thống tích hợp | Đối tác có thể đổi quy tắc hoặc tái sử dụng mã; chuỗi dài làm nặng FK/index |
-| Ứng dụng tự cấp `UUID` làm `@Id`, lưu `externalOrderId` như unique business key | Muốn ID nội bộ độc lập với đối tác | Phải kiểm soát unique theo đúng phạm vi đối tác/tenant |
-| Dùng ID `Long` cấp bởi dịch vụ phát số, mã đối tác là thuộc tính khác | Hệ thống đã có nền tảng cấp ID phân tán | Phải vận hành dịch vụ cấp ID ổn định, tránh cấp trùng |
+| Use `externalOrderId` as `@Id` | Code is guaranteed unique, immutable, and controlled by the integrating system | Partner may change rules or reuse codes; long strings bloat FKs/indexes |
+| App assigns `UUID` as `@Id`, stores `externalOrderId` as a unique business key | Want internal ID independent of partners | Must enforce uniqueness within the proper partner/tenant scope |
+| Use `Long` ID issued by a numbering service, partner code as another attribute | System already has a distributed ID-issuing platform | Must operate a reliable ID service and avoid issuing duplicates |
 
-Ví dụ yêu cầu duy nhất theo từng đối tác có thể là khóa logic `(partner_id, external_order_id)`, trong khi JPA vẫn dùng `UUID` làm primary key:
+For example, per-partner uniqueness may be the logical key `(partner_id, external_order_id)`, while JPA still uses `UUID` as the primary key:
 
 ```java
 @Entity
@@ -687,17 +687,17 @@ public class PartnerOrder {
     @Column(name = "external_order_id", nullable = false)
     private String externalOrderId;
 
-    // Constructor và các thuộc tính khác được lược bớt.
+    // Constructor and other attributes omitted.
 }
 ```
 
-Ở đây `@UniqueConstraint` mô tả ràng buộc nghiệp vụ khi sinh schema. Để thực thi đáng tin cậy trong production, migration phải tạo unique constraint thật trên bảng DB.
+Here `@UniqueConstraint` describes the business constraint for schema generation. To enforce it reliably in production, migrations must create a real unique constraint on the DB table.
 
-**Một ID ổn định không nhất thiết cần là “mã dễ đọc”.** Nếu mã đơn hiển thị có thể thay đổi, đừng lấy nó làm PK rồi phải sửa toàn bộ foreign key theo sau.
+**A stable ID does not have to be a "human-readable code".** If a display order code can change, do not make it the PK and end up having to update all foreign keys afterward.
 
-## 9. Khóa tổng hợp được cấp trước với `@EmbeddedId`
+## 9. Pre-Assigned Composite Keys with `@EmbeddedId`
 
-Một trường hợp khác là khóa tự nhiên gồm `tenantId` và `documentNo`. Ta có thể tạo một value object làm ID.
+Another case is a natural key comprising `tenantId` and `documentNo`. You can create a value object as the ID.
 
 ```java
 package demo;
@@ -739,7 +739,7 @@ public class DocumentId implements Serializable {
 }
 ```
 
-Entity sử dụng:
+Entity using it:
 
 ```java
 @Entity
@@ -761,7 +761,7 @@ public class Document {
 }
 ```
 
-Cách tạo và lưu:
+How to create and save:
 
 ```java
 DocumentId id = new DocumentId("tenant-A", "DOC-042");
@@ -770,15 +770,15 @@ Document document = new Document(id, "Invoice draft");
 em.persist(document);
 ```
 
-Khóa tổng hợp phải có **đủ các thành phần từ trước** và cần được coi là bất biến trong suốt vòng đời. Class khóa nên triển khai `Serializable` và có `equals/hashCode` theo các thành phần khóa. Với khóa tổng hợp, các bảng tham chiếu sẽ có nhiều cột FK, nên cần cân nhắc chi phí schema và API.
+A composite key must have **all components upfront** and should be treated as immutable throughout its lifecycle. The key class should implement `Serializable` and define `equals/hashCode` over the key components. With composite keys, referencing tables will have multiple FK columns, so weigh schema and API costs carefully.
 
-Đoạn entity phía trên dùng thêm các import `jakarta.persistence.Entity`, `jakarta.persistence.Table`, `jakarta.persistence.EmbeddedId` và `jakarta.persistence.Column`; ví dụ tập trung vào cách biểu diễn khóa.
+The entity snippet above additionally uses imports `jakarta.persistence.Entity`, `jakarta.persistence.Table`, `jakarta.persistence.EmbeddedId`, and `jakarta.persistence.Column`; the example focuses on how the key is represented.
 
-## 10. Tính duy nhất, đồng thời và tạo dữ liệu an toàn
+## 10. Uniqueness, Concurrency, and Safe Data Creation
 
-### 10.1. Kiểm tra trùng trong Java chưa đủ
+### 10.1. Checking for Duplicates in Java Is Not Enough
 
-Đoạn mã sau không bảo vệ hoàn toàn trước ghi đồng thời:
+The following code does not fully protect against concurrent writes:
 
 ```java
 if (em.find(PurchaseOrder.class, candidateId) == null) {
@@ -790,42 +790,42 @@ if (em.find(PurchaseOrder.class, candidateId) == null) {
 }
 ```
 
-Giữa bước kiểm tra và bước chèn, transaction khác vẫn có thể ghi cùng ID. Đây là dạng race condition (*time-of-check/time-of-use*). Database cần `PRIMARY KEY` và unique constraint để thực thi tính duy nhất dưới tải đồng thời.
+Between the check and the insert, another transaction can still write the same ID. This is a race condition (*time-of-check/time-of-use*). The database needs `PRIMARY KEY` and unique constraints to enforce uniqueness under concurrent load.
 
-Khi xảy ra trùng khóa, transaction có thể bị đánh dấu rollback-only hoặc thất bại. Thông thường cần rollback và bắt đầu **transaction mới** để thử lại với ID khác, nếu chiến lược nghiệp vụ cho phép. Không mặc định có thể tiếp tục dùng cùng EntityManager/transaction sau lỗi vi phạm constraint.
+When a key collision occurs, the transaction may be marked rollback-only or fail. Normally, you must roll back and start a **new transaction** to retry with another ID, if the business strategy allows. Do not assume you can keep using the same EntityManager/transaction after a constraint violation error.
 
-### 10.2. Retry phải phân biệt trùng ID và trùng yêu cầu
+### 10.2. Retries Must Distinguish Key Collisions from Duplicate Requests
 
-Hai nguồn xung đột có ý nghĩa khác nhau:
+Two sources of conflict have different meanings:
 
-- **Va chạm ID sinh ngẫu nhiên:** nếu thật sự xảy ra và không có xung đột nghiệp vụ, có thể sinh một ID mới rồi thử lại trong transaction khác.
-- **Hai lần xử lý cùng một yêu cầu nghiệp vụ:** không nên cứ đổi UUID rồi tạo hai đơn hàng. Cần một **idempotency key** hoặc unique constraint trên mã yêu cầu nghiệp vụ để nhận diện thao tác đã xử lý.
+- **Collision of a randomly generated ID:** if it truly occurs without a business conflict, a new ID can be generated and retried in another transaction.
+- **Processing the same business request twice:** you should not simply swap the UUID and create two orders. You need an **idempotency key** or a unique constraint on the business request identifier to recognize an already-processed operation.
 
-Ví dụ lệnh tạo đơn từ API có `requestId`. Lưu `requestId` dưới unique constraint phù hợp; khi request được gửi lại, hệ thống tra cứu kết quả cũ hoặc xử lý cạnh tranh theo quy tắc nghiệp vụ. Việc tự cấp UUID chỉ giải quyết vấn đề định danh kỹ thuật, **không tự tạo idempotency**.
+For example, an order creation command from an API carries `requestId`. Store `requestId` under an appropriate unique constraint; when the request is resent, the system looks up the prior result or resolves contention per business rules. Self-assigning a UUID only solves technical identification; **it does not create idempotency by itself**.
 
-### 10.3. Đừng dùng ID làm bằng chứng quyền truy cập
+### 10.3. Do Not Use IDs as Proof of Access Rights
 
-UUID khó đoán hơn dãy số tăng dần, nhưng endpoint như `GET /orders/{id}` vẫn phải kiểm tra người dùng có quyền xem đơn đó. Quy tắc bảo mật áp dụng cho mọi kiểu khóa.
+UUIDs are harder to guess than sequential numbers, yet an endpoint like `GET /orders/{id}` must still check that the user has permission to view that order. Security rules apply to all key types.
 
-### 10.4. Index và phân phối ID
+### 10.4. Indexes and ID Distribution
 
-Khóa `BIGINT` tăng dần thường gọn và dễ đọc khi debug; UUID v4 hỗ trợ cấp phát phân tán nhưng ngẫu nhiên trong index. Kết quả hiệu năng phụ thuộc engine DB, kiểu cột, workload ghi, mức độ cache và bố cục index. Hãy đo với dữ liệu và concurrency tương ứng trước khi đổi chiến lược khóa.
+Increasing `BIGINT` keys are compact and easy to read while debugging; UUID v4 supports distributed allocation but is random in indexes. Performance outcomes depend on the DB engine, column type, write workload, cache levels, and index layout. Measure with realistic data and concurrency before changing key strategies.
 
-Không lưu UUID nhị phân bằng cách mặc định cắt bỏ ký tự hoặc ép thành `Long`: việc biến đổi phải giữ được toàn bộ không gian định danh và nhất quán giữa Java với DB. Với PostgreSQL, kiểu `UUID` chuyên dụng thường thích hợp; với các DB khác cần xác định mapping của provider.
+Do not store binary UUIDs by truncating bytes or casting to `Long`: any conversion must preserve the full identifier space and remain consistent between Java and the DB. With PostgreSQL, the dedicated `UUID` type is usually appropriate; with other DBs, verify the provider's mapping.
 
-## 11. Assigned ID ảnh hưởng gì đến equals/hashCode và quan hệ?
+## 11. How Assigned IDs Affect `equals/hashCode` and Associations
 
-### 11.1. Identity Java và identity JPA
+### 11.1. Java Identity and JPA Identity
 
-JPA định danh một entity theo **entity type + primary key** trong persistence context. Hai biến Java có thể cùng giá trị ID nhưng không có nghĩa đều là cùng **instance managed**. Nên tránh tạo hai instance mới có cùng khóa trong một context.
+JPA identifies an entity by **entity type + primary key** within a persistence context. Two Java variables can hold the same ID value without both being the same **managed instance**. Avoid creating two new instances with the same key inside a single context.
 
-Khi ID được cấp trước `persist`, một ưu điểm là ID ổn định từ khi tạo đối tượng. Điều này đơn giản hóa một số chiến lược `equals/hashCode` so với ID database-generated chỉ xuất hiện sau persist.
+When an ID is assigned before `persist`, an advantage is that the ID is stable from object creation. This simplifies some `equals/hashCode` strategies compared to database-generated IDs that only appear after persist.
 
-Tuy vậy, khi tự triển khai `equals/hashCode` cho JPA entity, cần quan tâm proxy của provider, quan hệ kế thừa, việc so sánh kiểu entity và tính bất biến của khóa. Không tự động dùng mọi field mutable vào `hashCode` rồi đưa entity vào `HashSet`: thay đổi field sẽ gây khó tìm lại phần tử. Mỗi dự án nên chọn và dùng nhất quán một chính sách equality rõ ràng.
+Still, when implementing `equals/hashCode` for JPA entities, account for provider proxies, inheritance hierarchies, entity type checks, and key immutability. Do not automatically include all mutable fields in `hashCode` and put entities into a `HashSet`: modifying a field will make elements hard to find again. Every project should pick and consistently follow one clear equality policy.
 
-### 11.2. Tạo parent và child khi cả hai cần ID trước persist
+### 11.2. Creating Parent and Child When Both Need IDs Before Persist
 
-Giả sử hệ thống có `OrderItem` và `PurchaseOrder`. Vì ID của order đã có trước persist, code có thể tạo mối liên kết sớm:
+Suppose a system has `OrderItem` and `PurchaseOrder`. Because the order's ID already exists prior to persist, code can establish links early:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -839,13 +839,13 @@ OrderItem item = new OrderItem(
 );
 ```
 
-`OrderItem` ở đây là lớp minh họa ý tưởng; cần khai báo entity, ánh xạ `@ManyToOne`/`@JoinColumn`, constructor và transaction tương ứng mới là ví dụ runnable. Việc parent có ID không có nghĩa hàng parent đã có trong DB; thứ tự insert, cascade, FK và flush vẫn phải được JPA/provider xử lý theo mapping.
+`OrderItem` here is an illustrative class; entity declarations, `@ManyToOne`/`@JoinColumn` mappings, constructors, and an appropriate transaction are needed for a runnable example. The parent having an ID does not mean the parent row exists in the DB yet; insert ordering, cascading, FKs, and flushing must still be handled by JPA/provider per the mapping.
 
-Không gán khóa ngoại bằng cách tự đoán số được sinh. Assigned ID hữu ích chính vì giá trị đã biết trước, nhưng **quy tắc quan hệ và transaction vẫn giữ nguyên**.
+Never assign foreign keys by guessing generated numbers. Assigned IDs are useful precisely because values are known upfront, yet **relationship and transaction rules remain unchanged**.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-### Lỗi 1: Quên cấp ID trước `persist`
+### Mistake 1: Forgetting to Assign the ID Before `persist`
 
 ```java
 PurchaseOrder order = new PurchaseOrder(
@@ -853,11 +853,11 @@ PurchaseOrder order = new PurchaseOrder(
 );
 ```
 
-Constructor trong ví dụ chủ động ném exception. Nếu entity cho phép `id == null` mà không có `@GeneratedValue`, provider có thể báo rằng identifier phải được gán thủ công trước khi gọi `persist`.
+The constructor in the example proactively throws an exception. If an entity allows `id == null` without `@GeneratedValue`, the provider may report that an identifier must be manually assigned before calling `persist`.
 
-Cách sửa: sinh hoặc nhận ID tại điểm tạo entity; bắt buộc giá trị hợp lệ trong constructor/factory.
+Fix: generate or obtain the ID at entity creation; enforce a valid non-null value in the constructor/factory.
 
-### Lỗi 2: Gắn cả `@GeneratedValue` nhưng vẫn tự gán ID
+### Mistake 2: Attaching `@GeneratedValue` While Still Manually Assigning IDs
 
 ```java
 @Id
@@ -865,11 +865,11 @@ Cách sửa: sinh hoặc nhận ID tại điểm tạo entity; bắt buộc giá
 private Long id;
 ```
 
-Mapping này mô tả khóa do provider/database sinh. Chủ động gán giá trị ID rồi kỳ vọng giá trị luôn được tôn trọng là giả định không an toàn, dễ gây lỗi về trạng thái entity hoặc khác biệt giữa provider.
+This mapping describes a key generated by the provider/database. Manually assigning an ID value and expecting it to always be honored is an unsafe assumption, easily causing entity-state errors or differences across providers.
 
-Cách sửa: **chọn một chiến lược sở hữu khóa rõ ràng**. Assigned ID: khai báo `@Id` và gán thủ công; generated ID: để provider quản lý theo cơ chế đã chọn.
+Fix: **choose one clear key-ownership strategy**. Assigned ID: declare `@Id` and assign manually; generated ID: let the provider manage it via the chosen strategy.
 
-### Lỗi 3: Thấy ID khác null thì tưởng entity đã tồn tại
+### Mistake 3: Assuming a Non-Null ID Means the Entity Already Exists
 
 ```java
 UUID id = UUID.randomUUID();
@@ -877,73 +877,73 @@ PurchaseOrder newOrder = new PurchaseOrder(
         id, "ORD-NEW", new BigDecimal("100")
 );
 
-// newOrder vẫn là đối tượng mới, chưa được persist.
+// newOrder is still a new object, not yet persisted.
 ```
 
-Cách sửa: phân biệt vòng đời `new`, `managed` và `detached`. Trong Spring Data JPA, cấu hình nhận diện entity mới khi dùng assigned ID.
+Fix: distinguish `new`, `managed`, and `detached` lifecycles. In Spring Data JPA, configure new-entity detection when using assigned IDs.
 
-### Lỗi 4: Thay ID sau khi entity được lưu
+### Mistake 4: Changing the ID After the Entity Is Saved
 
-Đổi ID có thể làm các FK tham chiếu, cache identity và persistence context không nhất quán. Nếu nghiệp vụ yêu cầu đổi mã hiển thị, hãy lưu mã đó ở field khác. Nếu thật sự cần “đổi PK”, đây là một migration dữ liệu có tính thiết kế, không phải một setter bình thường.
+Changing an ID can leave referencing FKs, identity caches, and persistence contexts inconsistent. If business rules require changing a display code, store that code in a separate field. If you truly must "change a PK", treat it as a deliberate data migration, not a normal setter.
 
-### Lỗi 5: Dùng mã từ bên ngoài không xác thực
+### Mistake 5: Using Unvalidated External Codes
 
-Mã từ bên đối tác hoặc user input có thể bị trùng, sai định dạng, quá dài hoặc không đúng tenant. Cần validate, chuẩn hóa, kiểm tra nguồn gốc và ràng buộc uniqueness ở DB. Không lấy ID do client gửi như bằng chứng client được phép cập nhật bản ghi đó.
+Codes from partners or user input can be duplicated, malformed, too long, or belong to the wrong tenant. Validate, normalize, verify origin, and enforce uniqueness in the DB. Never accept a client-supplied ID as proof the client is authorized to update that record.
 
-### Lỗi 6: Tạo lại ID khi retry cùng nghiệp vụ
+### Mistake 6: Regenerating IDs When Retrying the Same Business Operation
 
-Nếu giao dịch commit thành công nhưng response bị mất, phía gọi có thể gửi lại request. Mỗi retry sinh UUID mới rồi persist có thể tạo dữ liệu trùng ý nghĩa nghiệp vụ. Dùng idempotency key, deduplication hoặc ràng buộc business key độc lập với UUID.
+If a transaction commits successfully but the response is lost, the caller may resend the request. Generating a new UUID and persisting on every retry can create duplicate business records. Use an idempotency key, deduplication, or business key constraints independent of the UUID.
 
-### Lỗi 7: Nhầm `@PrePersist` với cấp khóa trước `persist`
+### Mistake 7: Confusing `@PrePersist` with Assigning Keys Before `persist`
 
-Callback `@PrePersist` diễn ra trong quá trình provider xử lý việc persist. Dù có thể được dùng trong một số cơ chế gán giá trị trước SQL, nó **không đáp ứng yêu cầu “ID phải có trước khi gọi `persist`”**. Nếu nơi khác cần ID trước lệnh đó, hãy sinh và gán trực tiếp bằng constructor/factory hoặc identifier service.
+The `@PrePersist` callback runs while the provider processes the persist operation. Although it can be used in some mechanisms to assign values prior to SQL, it **does not satisfy the requirement "the ID must exist before calling `persist`".** If other code needs the ID before that call, generate and assign it directly in the constructor/factory or an identifier service.
 
-## 13. Quy trình lựa chọn chiến lược khóa
+## 13. Key Strategy Selection Process
 
-Hãy lần lượt trả lời:
+Answer these questions in order:
 
-1. **ID có phải xuất hiện trước khi lưu?** Nếu có, assigned ID là lựa chọn tự nhiên.
-2. **ID lấy từ đâu?** UUID do ứng dụng sinh, số từ dịch vụ cấp ID hay khóa nghiệp vụ ổn định?
-3. **Có nhiều tiến trình cùng tạo dữ liệu?** Chọn nguồn cấp ID không trùng giữa các tiến trình; DB vẫn phải thực thi constraint.
-4. **ID có thay đổi theo nghiệp vụ không?** Nếu có, nên tách ID kỹ thuật bất biến khỏi mã nghiệp vụ.
-5. **Có cần sắp xếp theo thời gian hoặc tối ưu index không?** Cân nhắc loại khóa, kiểu DB và workload thực.
-6. **Ứng dụng dùng `EntityManager.persist` hay repository `save`?** Đảm bảo cơ chế nhận biết entity mới phù hợp.
-7. **Retry có thể tạo lại một yêu cầu không?** Thiết kế idempotency độc lập với khóa kỹ thuật.
+1. **Must the ID exist before saving?** If yes, an assigned ID is a natural choice.
+2. **Where does the ID come from?** Application-generated UUID, number from an ID service, or stable business key?
+3. **Do multiple processes create data concurrently?** Choose an ID source that avoids cross-process collisions; the DB must still enforce constraints.
+4. **Can the ID change due to business rules?** If so, separate an immutable technical ID from the business code.
+5. **Is time-ordering or index optimization required?** Consider key type, DB type, and actual workload.
+6. **Does the application use `EntityManager.persist` or repository `save`?** Ensure new-entity detection works properly.
+7. **Can retries replay the same request?** Design idempotency independent of the technical key.
 
-Bảng gợi ý:
+Suggestion table:
 
-| Bối cảnh | Hướng tiếp cận |
+| Context | Approach |
 |---|---|
-| Hệ thống nhiều instance, cần ID ngay để liên kết dữ liệu | UUID ứng dụng sinh và gán trước `persist` |
-| Mã nghiệp vụ tuyệt đối ổn định, có tính duy nhất toàn cục | Có thể dùng mã đó làm `@Id` nếu chấp nhận ràng buộc dài hạn |
-| Mã nghiệp vụ có thể thay đổi | PK kỹ thuật bất biến; mã nghiệp vụ là field riêng |
-| Cần `Long` compact, cấp ID trên nhiều node | Dịch vụ/thuật toán cấp số phân tán có kiểm soát |
-| Đã dùng DB sequence tốt, không cần ID trước persist | `SEQUENCE` do provider quản lý có thể đơn giản hơn |
-| Spring Data JPA với assigned ID | Nullable `@Version` hoặc `Persistable<ID>` để hỗ trợ `isNew` |
+| Multi-instance system needing IDs immediately to link data | Application-generated UUID assigned before `persist` |
+| Strictly immutable, globally unique business code | Can use the code as `@Id` if long-term coupling is acceptable |
+| Mutable business code | Immutable technical PK; business code as a separate field |
+| Need compact `Long`, issuing IDs across multiple nodes | Controlled distributed numbering service/algorithm |
+| Already using DB sequences well, no need for ID before persist | Provider-managed `SEQUENCE` may be simpler |
+| Spring Data JPA with assigned IDs | Nullable `@Version` or `Persistable<ID>` to support `isNew` |
 
-## 14. Bài tập thực hành
+## 14. Practical Exercises
 
-**Bài 1 — Chứng minh thời điểm có ID.** Chạy ví dụ `PurchaseOrder`, in ID trước `persist`, sau `persist` và sau khi tải lại bằng `em.find`. Giải thích vì sao ba lần in cùng một giá trị, dù SQL có thể chỉ chạy lúc flush/commit.
+**Exercise 1 — Prove When the ID Exists.** Run the `PurchaseOrder` example, printing the ID before `persist`, after `persist`, and after reloading via `em.find`. Explain why all three print the exact same value, even if SQL only runs at flush/commit.
 
-**Bài 2 — Kiểm tra thiếu khóa.** Bỏ kiểm tra `Objects.requireNonNull(id)` khỏi constructor và truyền `null` trước `persist`. Quan sát exception từ provider; bổ sung lại validation ở constructor.
+**Exercise 2 — Test Missing Key.** Remove the `Objects.requireNonNull(id)` check from the constructor and pass `null` before `persist`. Observe the provider's exception; restore the constructor validation afterward.
 
-**Bài 3 — Kiểm tra trùng khóa.** Chèn một đơn thành công, mở một transaction mới rồi tạo một đối tượng khác dùng lại cùng UUID nhưng với mã đơn khác. Quan sát lỗi khóa chính. Giải thích vì sao không nên tự retry trên transaction đang thất bại.
+**Exercise 3 — Test Duplicate Key.** Insert one order successfully, open a new transaction, and create another object reusing the same UUID with a different order code. Observe the primary key error. Explain why you should not automatically retry on the failed transaction.
 
-**Bài 4 — Thêm một khóa nghiệp vụ.** Tạo field `externalRequestId` unique để chống xử lý lặp cùng yêu cầu. Thử gửi hai yêu cầu có cùng `externalRequestId` nhưng sinh hai UUID khác nhau. Xác định constraint nào phải ngăn bản ghi thứ hai.
+**Exercise 4 — Add a Business Key.** Create a unique `externalRequestId` field to prevent duplicate processing of the same request. Try sending two requests with the same `externalRequestId` but two different generated UUIDs. Identify which constraint must block the second record.
 
-**Bài 5 — Tạo entity với khóa tổng hợp.** Dùng `DocumentId(tenantId, documentNo)`, tạo hai tài liệu có cùng `documentNo` nhưng khác `tenantId`. Viết composite primary key trong schema và giải thích phạm vi uniqueness.
+**Exercise 5 — Create an Entity with a Composite Key.** Using `DocumentId(tenantId, documentNo)`, create two documents with the same `documentNo` but different `tenantId` values. Write the composite primary key in the schema and explain the uniqueness scope.
 
-**Bài 6 — Spring Data JPA.** Tạo một repository cho entity có ID UUID được cấp trong constructor. So sánh behavior của `save` khi entity có `@Version Long version` (ban đầu null), khi bỏ version và khi triển khai `Persistable<UUID>`. Quan sát SQL của provider để hiểu lúc nào có truy vấn kiểm tra tồn tại.
+**Exercise 6 — Spring Data JPA.** Create a repository for an entity whose UUID ID is assigned in the constructor. Compare `save` behavior when the entity has `@Version Long version` (initially null), without version, and when implementing `Persistable<UUID>`. Observe provider SQL to see when existence check queries occur.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Assigned ID khác IDENTITY như thế nào?** Assigned ID do ứng dụng gán trước `persist`; IDENTITY thường do DB tạo khi insert.
-2. **Chỉ có `@Id` mà thiếu `@GeneratedValue` có hợp lệ không?** Có. Đây là cách khai báo identifier mà ứng dụng chịu trách nhiệm cấp.
-3. **Entity có ID trước `persist` đã tồn tại trong DB chưa?** Chưa chắc. Nó vẫn là đối tượng mới cho đến khi được đưa vào persistence context và transaction ghi dữ liệu thành công.
-4. **Nếu UUID rất khó trùng, có bỏ primary key constraint không?** Không. DB constraint vẫn là cơ chế bảo vệ cuối cùng.
-5. **`merge` có luôn đồng nghĩa với “nếu chưa có thì INSERT” không?** Không. Cần hiểu trạng thái entity và behavior provider; không dùng nó thay cho giao ước tạo mới một cách mơ hồ.
-6. **Vì sao Spring Data JPA có thể nhầm entity assigned ID là đã tồn tại?** Vì một số cách phát hiện entity mới dựa vào ID khác null; có thể dùng nullable version hoặc `Persistable`.
-7. **Có nên dùng email làm primary key của user không?** Thường không nếu email có thể đổi. Một ID kỹ thuật bất biến và unique constraint cho email sẽ dễ bảo trì hơn.
-8. **`@PrePersist` có đáp ứng việc biết ID trước khi gọi `persist` không?** Không; để ID có trước, hãy cấp khi tạo object hoặc bằng service trước lời gọi persist.
+1. **How does an assigned ID differ from IDENTITY?** An assigned ID is set by the application before `persist`; IDENTITY is usually created by the DB during insert.
+2. **Is `@Id` without `@GeneratedValue` valid?** Yes. This is how you declare an identifier that the application is responsible for supplying.
+3. **Does an entity with an ID before `persist` already exist in the DB?** Not necessarily. It remains a new object until entered into the persistence context and written by a committed transaction.
+4. **If UUID collisions are extremely unlikely, can we drop the primary key constraint?** No. The DB constraint remains the final line of defense.
+5. **Does `merge` always mean "INSERT if not exists"?** No. You must understand entity state and provider behavior; do not use it ambiguously as a creation contract.
+6. **Why might Spring Data JPA mistake an assigned-ID entity for an existing one?** Because some new-entity detection strategies check whether the ID is non-null; use a nullable version or `Persistable`.
+7. **Should email be used as a user's primary key?** Usually not if email can change. An immutable technical ID with a unique constraint on email is easier to maintain.
+8. **Does `@PrePersist` satisfy knowing the ID before calling `persist`?** No; to have the ID beforehand, assign it upon object creation or via a service prior to calling persist.
 
-**Ghi nhớ:** Muốn **ứng dụng tự cấp khóa trước khi `persist`**, hãy khai báo `@Id` mà không gắn `@GeneratedValue`, tạo ID bằng một cơ chế ổn định/duy nhất và truyền ID vào entity **trước khi** gọi `EntityManager.persist`. ID phải bất biến trong vòng đời entity, database phải có ràng buộc primary key, còn thao tác lưu vẫn tuân thủ các quy tắc transaction, persistence context và phát hiện entity mới của framework.
+**Takeaway:** When you want **the application to assign the key before `persist`**, declare `@Id` without `@GeneratedValue`, create the ID via a stable/unique mechanism, and pass the ID into the entity **before** calling `EntityManager.persist`. The ID must remain immutable over the entity lifecycle, the database must enforce a primary key constraint, and saving must still adhere to transaction, persistence context, and framework new-entity detection rules.

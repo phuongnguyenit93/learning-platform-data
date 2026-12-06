@@ -1,50 +1,50 @@
-# Lựa chọn kiểu Java nguyên thủy và kiểu bao khi làm việc với JDBC
+# Choosing Between Primitive and Wrapper Java Types When Working with JDBC
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java đọc và ghi dữ liệu từ cơ sở dữ liệu quan hệ thông qua các kiểu dữ liệu của Java. Một lựa chọn tưởng như nhỏ — dùng **int** hay **Integer**, **long** hay **Long**, **boolean** hay **Boolean** — có thể quyết định việc chương trình biểu diễn đúng hay làm mất ý nghĩa của giá trị **SQL NULL**.
+In **JDBC (Java Database Connectivity)**, Java applications read and write data from relational databases using Java data types. A seemingly small choice — using **int** or **Integer**, **long** or **Long**, **boolean** or **Boolean** — can determine whether the program accurately represents or loses the meaning of **SQL NULL** values.
 
-Đây là nội dung cốt lõi của chương **Kiểu dữ liệu và NULL**: phân biệt kiểu Java nguyên thủy (*primitive*) với kiểu bao (*wrapper*), xác định khi nào dữ liệu có thể vắng mặt và dùng các API JDBC để không nhầm **NULL** với **0** hoặc **false**.
+This is a core topic of the **Data Types and NULLs** chapter: distinguishing Java *primitive* types from *wrapper* types, identifying when data may be absent, and using JDBC APIs so **NULL** is never confused with **0** or **false**.
 
-Trong một câu:
+In one sentence:
 
-> Dùng **kiểu nguyên thủy** khi giá trị chắc chắn tồn tại và không có trạng thái NULL trong mô hình Java; dùng **kiểu bao** khi cần biểu diễn thêm trạng thái không có giá trị, nhưng phải xử lý NULL một cách có chủ đích.
+> Use a **primitive type** when a value is guaranteed to exist and has no NULL state in the Java model; use a **wrapper type** when you also need to represent the absence of a value, while handling NULL intentionally.
 
-## 1. Kiểu nguyên thủy và kiểu bao khác nhau ở đâu?
+## 1. How do primitive types and wrapper types differ?
 
-Java có tám kiểu nguyên thủy và các lớp bao tương ứng:
+Java has eight primitive types and corresponding wrapper classes:
 
-| Kiểu nguyên thủy | Kiểu bao | Ví dụ giá trị | Có thể chứa Java null? |
+| Primitive type | Wrapper type | Example values | Can hold Java null? |
 | --- | --- | --- | --- |
-| **byte** | **Byte** | 8 | Chỉ Byte |
-| **short** | **Short** | 125 | Chỉ Short |
-| **int** | **Integer** | 42 | Chỉ Integer |
-| **long** | **Long** | 100000L | Chỉ Long |
-| **float** | **Float** | 2.5f | Chỉ Float |
-| **double** | **Double** | 3.14 | Chỉ Double |
-| **boolean** | **Boolean** | true, false | Chỉ Boolean |
-| **char** | **Character** | 'A' | Chỉ Character |
+| **byte** | **Byte** | 8 | Only Byte |
+| **short** | **Short** | 125 | Only Short |
+| **int** | **Integer** | 42 | Only Integer |
+| **long** | **Long** | 100000L | Only Long |
+| **float** | **Float** | 2.5f | Only Float |
+| **double** | **Double** | 3.14 | Only Double |
+| **boolean** | **Boolean** | true, false | Only Boolean |
+| **char** | **Character** | 'A' | Only Character |
 
-Ví dụ:
+Example:
 
 ~~~java
-int stock = 0;                // Luôn có một giá trị int.
-Integer minimumStock = null;  // Có thể biểu diễn "chưa được cấu hình".
+int stock = 0;                // Always has an int value.
+Integer minimumStock = null;  // Can represent "not yet configured".
 
-boolean enabled = false;      // Chỉ có true hoặc false.
-Boolean approved = null;      // Có thể là true, false hoặc chưa biết.
+boolean enabled = false;      // Only true or false.
+Boolean approved = null;      // Can be true, false, or unknown.
 ~~~
 
-**Kiểu nguyên thủy** lưu một giá trị thuộc miền xác định của kiểu đó; không thể gán null. **Kiểu bao** là kiểu tham chiếu, có thể trỏ tới một đối tượng chứa giá trị hoặc chứa null. Ví dụ, trạng thái của Boolean có thể biểu diễn ba trường hợp: **true**, **false** và **null**.
+A **primitive type** stores a value within its defined domain; it cannot be assigned null. A **wrapper type** is a reference type that can point to an object holding a value or hold null. For example, a Boolean's state can represent three cases: **true**, **false**, and **null**.
 
-Trong Java, giá trị mặc định của **field** nguyên thủy chưa khởi tạo lần lượt là 0, false hoặc ký tự NUL tùy kiểu; field kiểu bao có mặc định là null. **Biến cục bộ** phải được gán trước khi đọc, không tự được khởi tạo theo các mặc định này.
+In Java, the default value of an uninitialized primitive **field** is 0, false, or the NUL character depending on the type; a wrapper field defaults to null. **Local variables** must be assigned before reading and are not automatically initialized to these defaults.
 
-Khi làm việc với JDBC, kiểu bao hữu ích vì **SQL NULL** là một trạng thái dữ liệu hợp lệ ở những cột cho phép NULL. Tuy nhiên, không phải cứ dùng kiểu bao thì JDBC tự trả về null; phương thức đọc dữ liệu cũng phải được chọn đúng.
+When working with JDBC, wrapper types are useful because **SQL NULL** is a valid data state in nullable columns. However, merely using a wrapper type does not make JDBC automatically return null; the read method must also be chosen properly.
 
-## 2. SQL NULL không phải số 0, false hay chuỗi rỗng
+## 2. SQL NULL is not 0, false, or an empty string
 
-Trong SQL, **NULL** biểu diễn giá trị không có hoặc không xác định theo mô hình dữ liệu. Điều này khác với các giá trị thực:
+In SQL, **NULL** represents an absent or unknown value in the data model. This is distinct from actual values:
 
 ~~~sql
--- Ví dụ mô hình dữ liệu; cú pháp kiểu BOOLEAN tùy hệ quản trị.
+-- Data model example; BOOLEAN type syntax varies by DBMS.
 CREATE TABLE notification_preferences (
     user_id       BIGINT PRIMARY KEY,
     retry_limit   INTEGER NULL,
@@ -53,47 +53,47 @@ CREATE TABLE notification_preferences (
 );
 ~~~
 
-Các bản ghi có thể mang những ý nghĩa khác nhau:
+Records can carry different meanings:
 
-| retry_limit | email_enabled | Ý nghĩa minh họa |
+| retry_limit | email_enabled | Illustrative meaning |
 | --- | --- | --- |
-| **0** | **FALSE** | Không thử lại; tắt thông báo email. |
-| **3** | **TRUE** | Thử lại tối đa 3 lần; bật email. |
-| **NULL** | **NULL** | Chưa cấu hình số lần thử lại; chưa quyết định trạng thái email. |
+| **0** | **FALSE** | Do not retry; disable email notifications. |
+| **3** | **TRUE** | Retry up to 3 times; enable email. |
+| **NULL** | **NULL** | Retry count not yet configured; email state undecided. |
 
-Nếu ứng dụng đọc retry_limit = NULL thành int **0**, hoặc email_enabled = NULL thành boolean **false**, ứng dụng có thể nhầm **chưa cấu hình** với **đã chọn rõ giá trị 0/false**.
+If the application reads retry_limit = NULL as int **0**, or email_enabled = NULL as boolean **false**, it may confuse **not yet configured** with **explicitly choosing 0/false**.
 
-Ngược lại, nếu schema quy định một cột **NOT NULL**, mô hình Java có thể dùng nguyên thủy vì trạng thái NULL không hợp lệ theo hợp đồng dữ liệu. Khi đó phải bảo đảm dữ liệu được kiểm tra và schema thực sự thực thi ràng buộc.
+Conversely, if the schema specifies a **NOT NULL** column, the Java model can use a primitive because the NULL state is invalid under the data contract. In that case, ensure the data is validated and the schema actually enforces the constraint.
 
-**Lưu ý:** SQL NULL và Java null thuộc hai ngữ cảnh khác nhau. JDBC giúp chuyển đổi giữa chúng, nhưng kết quả phụ thuộc loại getter, kiểu Java được yêu cầu và khả năng của JDBC driver.
+**Note:** SQL NULL and Java null belong to different contexts. JDBC helps convert between them, but the result depends on the getter type, requested Java type, and JDBC driver capabilities.
 
-## 3. Bẫy thường gặp: getInt(), getLong() và getBoolean() khi cột là NULL
+## 3. Common pitfall: getInt(), getLong(), and getBoolean() when the column is NULL
 
-Các getter trả về kiểu nguyên thủy không thể trả về Java null. Vì vậy JDBC quy định:
+Getters returning primitive types cannot return Java null. Therefore, JDBC specifies:
 
-| Getter của ResultSet | Khi giá trị SQL là NULL | Cách nhận biết |
+| ResultSet getter | When SQL value is NULL | How to detect |
 | --- | --- | --- |
-| **getInt(...)** | Trả **0** | Gọi **wasNull()** |
-| **getLong(...)** | Trả **0L** | Gọi **wasNull()** |
-| **getShort(...)** | Trả **0** | Gọi **wasNull()** |
-| **getDouble(...)** | Trả **0.0** | Gọi **wasNull()** |
-| **getFloat(...)** | Trả **0.0f** | Gọi **wasNull()** |
-| **getBoolean(...)** | Trả **false** | Gọi **wasNull()** |
-| **getString(...)** | Trả **null** | Kiểm tra **== null** |
-| **getBigDecimal(...)** | Trả **null** | Kiểm tra **== null** |
+| **getInt(...)** | Returns **0** | Call **wasNull()** |
+| **getLong(...)** | Returns **0L** | Call **wasNull()** |
+| **getShort(...)** | Returns **0** | Call **wasNull()** |
+| **getDouble(...)** | Returns **0.0** | Call **wasNull()** |
+| **getFloat(...)** | Returns **0.0f** | Call **wasNull()** |
+| **getBoolean(...)** | Returns **false** | Call **wasNull()** |
+| **getString(...)** | Returns **null** | Check **== null** |
+| **getBigDecimal(...)** | Returns **null** | Check **== null** |
 
-Giả sử câu SQL trả về một dòng có **retry_limit = NULL**:
+Suppose a SQL query returns a row with **retry_limit = NULL**:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
     if (resultSet.next()) {
         int retryLimit = resultSet.getInt("retry_limit");
-        System.out.println(retryLimit); // In ra 0 dù SQL là NULL.
+        System.out.println(retryLimit); // Prints 0 even though SQL is NULL.
     }
 }
 ~~~
 
-Chương trình không lỗi, nhưng thông tin **NULL** đã bị mất nếu chỉ xem retryLimit. Để phân biệt, dùng **ResultSet.wasNull()**:
+The program does not throw an error, but the **NULL** information is lost if you only inspect retryLimit. To distinguish them, use **ResultSet.wasNull()**:
 
 ~~~java
 try (ResultSet resultSet = statement.executeQuery()) {
@@ -103,81 +103,81 @@ try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.wasNull() ? null : Integer.valueOf(rawLimit);
 
         if (retryLimit == null) {
-            System.out.println("Chưa cấu hình giới hạn thử lại.");
+            System.out.println("Retry limit not yet configured.");
         } else {
-            System.out.println("Giới hạn: " + retryLimit);
+            System.out.println("Limit: " + retryLimit);
         }
     }
 }
 ~~~
 
-**wasNull() cho biết cột vừa đọc có phải SQL NULL hay không**, không phải toàn bộ ResultSet có dòng nào hoặc tất cả cột đều NULL. Do đó, phải gọi nó **ngay sau getter cần kiểm tra**:
+**wasNull() reports whether the most recently read column was SQL NULL**, not whether the entire ResultSet has rows or all columns are NULL. Consequently, it must be called **immediately after the getter being checked**:
 
 ~~~java
 int rawLimit = resultSet.getInt("retry_limit");
-boolean limitWasNull = resultSet.wasNull();  // Đúng: kiểm tra retry_limit.
+boolean limitWasNull = resultSet.wasNull();  // Correct: checks retry_limit.
 
 boolean rawEnabled = resultSet.getBoolean("email_enabled");
-boolean enabledWasNull = resultSet.wasNull(); // Kiểm tra email_enabled.
+boolean enabledWasNull = resultSet.wasNull(); // Checks email_enabled.
 ~~~
 
-Không nên đọc thêm cột khác rồi mới gọi wasNull() để hỏi về cột đã đọc trước đó:
+Do not read another column and then call wasNull() to ask about a previously read column:
 
 ~~~java
 int rawLimit = resultSet.getInt("retry_limit");
 boolean rawEnabled = resultSet.getBoolean("email_enabled");
 
-// SAI VỀ Ý ĐỊNH: kết quả dưới đây nói về email_enabled, không phải retry_limit.
+// WRONG INTENT: the result below refers to email_enabled, not retry_limit.
 boolean retryLimitWasNull = resultSet.wasNull();
 ~~~
 
-Phương thức wasNull() chỉ có ý nghĩa sau một lần đọc cột hợp lệ; nó không thay thế **resultSet.next()**.
+The wasNull() method is only meaningful after a valid column read; it does not replace **resultSet.next()**.
 
-## 4. Khi nào có thể dùng getObject(..., Integer.class)?
+## 4. When can getObject(..., Integer.class) be used?
 
-JDBC cung cấp getter **getObject(column, Class<T>)** để yêu cầu chuyển cột sang một kiểu Java cụ thể. Với JDBC 4.1 và driver hỗ trợ ánh xạ tương ứng, có thể lấy **Integer**, **Long** hoặc **Boolean** mà vẫn giữ null:
+JDBC provides the **getObject(column, Class<T>)** getter to request converting a column to a specific Java type. With JDBC 4.1 and a driver supporting the corresponding mapping, you can retrieve **Integer**, **Long**, or **Boolean** while preserving null:
 
 ~~~java
 Integer retryLimit = resultSet.getObject("retry_limit", Integer.class);
 Boolean emailEnabled = resultSet.getObject("email_enabled", Boolean.class);
 ~~~
 
-Khi giá trị SQL là NULL, các đối tượng tham chiếu này có thể nhận **null**, nên không cần gọi wasNull() cho từng cột. Đây là cú pháp gọn khi ánh xạ kiểu được driver hỗ trợ đúng.
+When the SQL value is NULL, these reference objects can receive **null**, eliminating the need to call wasNull() for each column. This syntax is concise when the type mapping is properly supported by the driver.
 
-Tuy nhiên, khả năng chuyển đổi từ một kiểu cột SQL cụ thể sang một lớp Java cụ thể có thể khác nhau theo **driver và phiên bản**. Nếu driver không hỗ trợ một ánh xạ, phương thức có thể ném SQLException hoặc SQLFeatureNotSupportedException. Đừng giả định Boolean.class luôn tương thích với mọi cách DB biểu diễn cờ (BOOLEAN, BIT, TINYINT hoặc dạng khác).
+However, the ability to convert from a specific SQL column type to a specific Java class can vary by **driver and version**. If the driver does not support a mapping, the method may throw SQLException or SQLFeatureNotSupportedException. Do not assume Boolean.class is always compatible with every way a DB represents flags (BOOLEAN, BIT, TINYINT, or other forms).
 
-Một cách tương thích rộng và biểu đạt rõ ý định là dùng **getter nguyên thủy + wasNull()**, đặc biệt khi làm việc với driver có hỗ trợ typed getObject không đồng đều.
+A broadly compatible and explicit approach is **primitive getter + wasNull()**, especially when working with drivers whose typed getObject support is uneven.
 
-**Không nên suy đoán kiểu từ getObject(column) rồi cast vô điều kiện:**
+**Do not guess the type from getObject(column) and cast unconditionally:**
 
 ~~~java
-// Rủi ro: đối tượng do driver trả về có thể không phải Integer.
+// Risk: the object returned by the driver might not be an Integer.
 Integer count = (Integer) resultSet.getObject("counter");
 ~~~
 
-Kiểu Java được trả về bởi getObject() không chỉ dựa vào hình dạng giá trị; nó còn phụ thuộc **kiểu SQL** và ánh xạ của driver. Có thể dùng typed getObject có kiểm soát, hoặc getter cụ thể đã xác định.
+The Java type returned by getObject() does not depend solely on the shape of the value; it also depends on the **SQL type** and driver mapping. You can use typed getObject carefully, or a specific well-defined getter.
 
-## 5. Chọn kiểu cho mô hình dữ liệu Java
+## 5. Choosing types for the Java data model
 
-Xét các thuộc tính của một bản ghi:
+Consider the properties of a record:
 
-| Trường | Ràng buộc/ý nghĩa | Kiểu Java gợi ý | Lý do |
+| Field | Constraint/meaning | Suggested Java type | Reason |
 | --- | --- | --- | --- |
-| **id** | Khóa chính **BIGINT NOT NULL**, đã tồn tại trong DB | **long** | Luôn có giá trị khi đọc bản ghi đã lưu. |
-| **quantity** | **INTEGER NOT NULL**, số lượng có thể bằng 0 | **int** | 0 là giá trị thật, không có trạng thái vắng mặt. |
-| **retry_limit** | **INTEGER NULL**, chưa thiết lập có ý nghĩa riêng | **Integer** | Phân biệt null với 0. |
-| **email_enabled** | **BOOLEAN NULL**, trạng thái chưa quyết định | **Boolean** | Phân biệt null với false. |
-| **total_amount** | **DECIMAL NOT NULL** | **BigDecimal** | Tiền tệ/thập phân cần giữ độ chính xác, BigDecimal là kiểu tham chiếu. |
-| **note** | **VARCHAR NULL** | **String** | String là tham chiếu nên có thể null. |
-| **created_on** | **DATE NOT NULL** | **LocalDate** | Kiểu ngày hiện đại là tham chiếu, cần kiểm tra hợp đồng NOT NULL. |
+| **id** | Primary key **BIGINT NOT NULL**, already exists in DB | **long** | Always has a value when reading a persisted record. |
+| **quantity** | **INTEGER NOT NULL**, quantity can be 0 | **int** | 0 is a real value; there is no absent state. |
+| **retry_limit** | **INTEGER NULL**, unset has distinct meaning | **Integer** | Distinguishes null from 0. |
+| **email_enabled** | **BOOLEAN NULL**, state undecided | **Boolean** | Distinguishes null from false. |
+| **total_amount** | **DECIMAL NOT NULL** | **BigDecimal** | Currency/decimals require exact precision; BigDecimal is a reference type. |
+| **note** | **VARCHAR NULL** | **String** | String is a reference type and can be null. |
+| **created_on** | **DATE NOT NULL** | **LocalDate** | Modern date types are reference types; check the NOT NULL contract. |
 
-Kiểu **BigDecimal**, **String** và **LocalDate** không phải wrapper của primitive tương ứng. Chúng vốn là **kiểu tham chiếu**; dùng chúng không có nghĩa mọi cột phải cho phép SQL NULL. Hãy dựa trên ngữ nghĩa và ràng buộc dữ liệu.
+**BigDecimal**, **String**, and **LocalDate** are not wrappers of corresponding primitives. They are inherently **reference types**; using them does not mean every column must allow SQL NULL. Base your decision on data semantics and constraints.
 
-Đừng dùng **int** cho một cột SQL INTEGER NULL chỉ vì “mặc định bằng 0 cũng được”, nếu 0 có ý nghĩa nghiệp vụ khác. Tương tự, đừng dùng **Boolean** chỉ để “linh hoạt” khi nghiệp vụ thật sự chỉ có hai trạng thái được bảo đảm bởi **NOT NULL**: chọn kiểu nên thể hiện hợp đồng dữ liệu.
+Do not use **int** for a SQL INTEGER NULL column merely because “defaulting to 0 is fine” if 0 has a different business meaning. Likewise, do not use **Boolean** just to be “flexible” when the business domain truly has only two states guaranteed by **NOT NULL**: the chosen type should express the data contract.
 
-### Lớp biểu diễn dữ liệu có NULL
+### A class representing data with NULL
 
-Ví dụ lớp Java cho bảng notification_preferences:
+Example Java class for the notification_preferences table:
 
 ~~~java
 public final class NotificationPreference {
@@ -213,11 +213,11 @@ public final class NotificationPreference {
 }
 ~~~
 
-Lớp này phân biệt rõ một bản ghi **đã tồn tại** (userId có giá trị) và các thuộc tính **có thể chưa được đặt**. Một đối tượng NotificationPreference có retryLimit == null vẫn có thể biểu diễn một bản ghi hợp lệ.
+This class clearly separates an **existing** record (userId has a value) from attributes that **may not have been set yet**. A NotificationPreference object with retryLimit == null can still represent a valid record.
 
-## 6. Ví dụ đầy đủ: đọc bản ghi và giữ nguyên SQL NULL
+## 6. Complete example: reading a record and preserving SQL NULL
 
-Đoạn mã sau đọc một bản ghi theo user_id. Nó trả về **Optional.empty()** khi **không có dòng**, và trả về một **NotificationPreference** khi có dòng — kể cả khi một số cột trong dòng là SQL NULL.
+The following snippet reads a record by user_id. It returns **Optional.empty()** when **there is no row**, and returns a **NotificationPreference** when a row exists — even if some columns in the row are SQL NULL.
 
 ~~~java
 import java.sql.Connection;
@@ -238,10 +238,10 @@ public final class NotificationPreferenceRepository {
 
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
-                    return Optional.empty(); // Không có bản ghi.
+                    return Optional.empty(); // No record found.
                 }
 
-                long id = rs.getLong("user_id"); // Cột NOT NULL.
+                long id = rs.getLong("user_id"); // NOT NULL column.
 
                 int rawRetry = rs.getInt("retry_limit");
                 Integer retryLimit = rs.wasNull() ? null : rawRetry;
@@ -261,7 +261,7 @@ public final class NotificationPreferenceRepository {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 NotificationPreferenceRepository repository =
@@ -272,34 +272,34 @@ try (Connection connection = dataSource.getConnection()) {
             repository.findByUserId(connection, 1001L);
 
     if (!found.isPresent()) {
-        System.out.println("Người dùng chưa có bản ghi cài đặt.");
+        System.out.println("User has no preference record.");
     } else {
         NotificationPreference preference = found.get();
         Integer retryLimit = preference.getRetryLimit();
         if (retryLimit == null) {
-            System.out.println("Giới hạn thử lại chưa được thiết lập.");
+            System.out.println("Retry limit has not been set.");
         } else {
-            System.out.println("Giới hạn thử lại: " + retryLimit);
+            System.out.println("Retry limit: " + retryLimit);
         }
     }
 }
 ~~~
 
-Đoạn mã sử dụng **dataSource** do ứng dụng cung cấp, các lớp NotificationPreference và NotificationPreferenceRepository như đã định nghĩa ở trên. Phương thức findByUserId() chỉ **mượn Connection** rồi đóng PreparedStatement và ResultSet do nó tạo; bên gọi chịu trách nhiệm đóng Connection mình lấy từ DataSource.
+The snippet uses an application-provided **dataSource**, and the NotificationPreference and NotificationPreferenceRepository classes defined above. The findByUserId() method only **borrows Connection** and closes the PreparedStatement and ResultSet it creates; the caller is responsible for closing the Connection it obtained from DataSource.
 
-Điều cần ghi nhớ:
+Points to remember:
 
-1. **Optional.empty()** mô tả **không tồn tại dòng dữ liệu**.
-2. **Optional.of(preference)** mô tả **có dòng dữ liệu**.
-3. **preference.getRetryLimit() == null** mô tả **dòng tồn tại, nhưng cột retry_limit có SQL NULL**.
+1. **Optional.empty()** describes **no row exists**.
+2. **Optional.of(preference)** describes **a row exists**.
+3. **preference.getRetryLimit() == null** describes **the row exists, but the retry_limit column has SQL NULL**.
 
-Nếu chỉ trả Optional<Integer> của retry_limit bằng **Optional.ofNullable(value)**, cả “không có dòng” lẫn “có dòng nhưng cột NULL” đều biến thành Optional.empty(). Với nghiệp vụ cần phân biệt hai trạng thái, nên trả một đối tượng đại diện cho bản ghi, như ví dụ.
+If you only returned Optional<Integer> for retry_limit via **Optional.ofNullable(value)**, both “no row” and “row exists but column is NULL” would turn into Optional.empty(). When business logic needs to distinguish those two states, return an object representing the record, as in the example.
 
-## 7. Ghi giá trị nullable bằng PreparedStatement
+## 7. Writing nullable values with PreparedStatement
 
-Việc dùng **Integer** hoặc **Boolean** trong Java không tự khiến lệnh SQL hiểu được null. Khi bind tham số, phải xác định kiểu SQL của tham số NULL.
+Using **Integer** or **Boolean** in Java does not automatically make a SQL statement understand null. When binding parameters, you must specify the SQL type of a NULL parameter.
 
-Ví dụ phương thức cập nhật cài đặt, cho phép đưa các cột trở về NULL:
+Example method updating preferences, allowing columns to be reset to NULL:
 
 ~~~java
 import java.sql.Connection;
@@ -314,7 +314,7 @@ public int updatePreference(
         Boolean emailEnabled) throws SQLException {
 
     if (retryLimit != null && retryLimit < 0) {
-        throw new IllegalArgumentException("retryLimit không được âm");
+        throw new IllegalArgumentException("retryLimit cannot be negative");
     }
 
     String sql = "UPDATE notification_preferences " +
@@ -339,19 +339,19 @@ public int updatePreference(
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **setInt** và **setBoolean** nhận các giá trị nguyên thủy; Java tự *unbox* kiểu bao không null khi gọi.
-- **setNull(index, sqlType)** thể hiện rõ SQL NULL và kiểu JDBC tương ứng.
-- **Types.INTEGER** và **Types.BOOLEAN** là các hằng **java.sql.Types**. Với DB lưu boolean theo BIT, TINYINT hoặc kiểu khác, hãy dùng kiểu SQL và cách bind phù hợp với schema/driver.
-- **setObject(index, value, sqlType)** cũng là cách bind có chỉ rõ kiểu, bao gồm trường hợp null, khi được driver hỗ trợ.
-- Dùng **setString(1, null)** hoặc **setObject(1, null)** không kèm kiểu có thể tạo phụ thuộc vào cách driver suy luận loại SQL; nên chỉ rõ kiểu cho NULL, nhất là trong truy vấn có kiểu dữ liệu nhạy cảm.
+- **setInt** and **setBoolean** take primitive values; Java automatically *unboxes* non-null wrapper values on the call.
+- **setNull(index, sqlType)** explicitly specifies SQL NULL and the corresponding JDBC type.
+- **Types.INTEGER** and **Types.BOOLEAN** are **java.sql.Types** constants. For DBs storing booleans as BIT, TINYINT, or another type, use the SQL type and binding method matching the schema/driver.
+- **setObject(index, value, sqlType)** is also a typed binding approach, including for null, when supported by the driver.
+- Using **setString(1, null)** or **setObject(1, null)** without a type can create reliance on how the driver infers the SQL type; specify the type explicitly for NULL, especially in queries with type-sensitive expressions.
 
-**Lưu ý quan trọng về API cập nhật:** Ở đây null có nghĩa **ghi SQL NULL**. Trong một API cập nhật từng phần, đôi khi “không gửi trường” lại có nghĩa **giữ nguyên giá trị cũ**. Hai ý định này khác nhau; nếu cần phân biệt “không thay đổi”, “đặt NULL” và “đặt giá trị”, hãy thiết kế DTO/bộ đánh dấu sự hiện diện riêng, không dựa duy nhất vào một Integer nullable.
+**Important note on update APIs:** Here, null means **write SQL NULL**. In a partial-update API, sometimes “omitting a field” means **keep the old value**. These two intentions are different; if you need to distinguish “unchanged”, “set to NULL”, and “set to a value”, design a dedicated DTO/presence marker rather than relying solely on a nullable Integer.
 
-## 8. Tránh lỗi tự động đóng gói và mở gói (autoboxing/unboxing)
+## 8. Avoiding autoboxing and unboxing errors
 
-Java tự chuyển giữa nguyên thủy và kiểu bao trong nhiều biểu thức:
+Java automatically converts between primitives and wrapper types in many expressions:
 
 ~~~java
 int x = 5;
@@ -359,92 +359,92 @@ Integer boxed = x; // Autoboxing: int -> Integer.
 int y = boxed;     // Unboxing: Integer -> int.
 ~~~
 
-Nhưng nếu kiểu bao là **null**, thao tác unboxing sẽ ném **NullPointerException**:
+However, if the wrapper is **null**, unboxing throws a **NullPointerException**:
 
 ~~~java
 Integer retryLimit = null;
 
-// NGUY HIỂM: so sánh với 0 cần unbox retryLimit.
+// DANGEROUS: comparing against 0 requires unboxing retryLimit.
 if (retryLimit > 0) {
-    System.out.println("Có thử lại.");
+    System.out.println("Will retry.");
 }
 
-// NGUY HIỂM: phép gán cần unbox null.
+// DANGEROUS: assignment requires unboxing null.
 int value = retryLimit;
 ~~~
 
-Một cách xử lý là quyết định rõ ý nghĩa nghiệp vụ:
+One way to handle this is to explicitly decide the business meaning:
 
 ~~~java
 if (retryLimit == null) {
-    System.out.println("Chưa cấu hình.");
+    System.out.println("Not configured.");
 } else if (retryLimit > 0) {
-    System.out.println("Được phép thử lại.");
+    System.out.println("Retries allowed.");
 } else {
-    System.out.println("Đã cấu hình không thử lại.");
+    System.out.println("Configured for no retries.");
 }
 ~~~
 
-Nếu nghiệp vụ **thực sự quy định** rằng thiếu cấu hình được hiểu là 0, có thể chuyển đổi một cách tường minh:
+If business rules **truly specify** that missing configuration means 0, you can convert explicitly:
 
 ~~~java
 int effectiveRetryLimit = (retryLimit == null) ? 0 : retryLimit;
 ~~~
 
-Việc thay null bằng 0 là **quyết định nghiệp vụ**, không nên xảy ra âm thầm vì vô tình chọn getInt() thay vì getter nullable.
+Replacing null with 0 is a **business decision**; it should not happen silently because getInt() was accidentally chosen instead of a nullable getter.
 
-### Với Boolean, cần phân biệt ba trạng thái
+### For Boolean, distinguish three states
 
 ~~~java
 Boolean emailEnabled = null;
 
-// SAI: emailEnabled có thể null -> NullPointerException.
+// WRONG: emailEnabled can be null -> NullPointerException.
 // if (emailEnabled) { ... }
 
 if (emailEnabled == null) {
-    System.out.println("Chưa quyết định bật/tắt email.");
+    System.out.println("Email enabled/disabled undecided.");
 } else if (emailEnabled) {
-    System.out.println("Bật email.");
+    System.out.println("Email enabled.");
 } else {
-    System.out.println("Tắt email.");
+    System.out.println("Email disabled.");
 }
 ~~~
 
-Biểu thức **Boolean.TRUE.equals(emailEnabled)** an toàn với null và phù hợp nếu chỉ muốn hỏi “có đúng là true không?”. Nhưng nó trả false với **cả false và null**; không sử dụng cách đó khi nghiệp vụ cần giữ riêng trạng thái “chưa quyết định”.
+The expression **Boolean.TRUE.equals(emailEnabled)** is null-safe and suitable if you only want to ask “is it specifically true?”. However, it returns false for **both false and null**; do not use that approach when business logic needs to keep the “undecided” state separate.
 
-Những phép toán tự unbox có thể xuất hiện ở **toán tử số học, so sánh, toán tử ba ngôi, tham số phương thức** và khi gán kiểu bao cho nguyên thủy. Cần kiểm tra null trước những vị trí đó.
+Implicit unboxing operations can occur in **arithmetic operators, comparisons, ternary operators, method arguments**, and when assigning a wrapper to a primitive. Check for null before those spots.
 
-## 9. Ràng buộc NOT NULL, giá trị mặc định và dữ liệu chưa lưu
+## 9. NOT NULL constraints, default values, and unsaved data
 
-Một cách lựa chọn kiểu hợp lý là đi từ hợp đồng dữ liệu:
+A sensible way to choose types is to start from the data contract:
 
 ~~~mermaid
 flowchart TD
-    A[Thuộc tính cần ánh xạ từ SQL] --> B{SQL NULL có ý nghĩa hợp lệ?}
-    B -- Có --> C[Dùng kiểu có thể null]
-    C --> D[Đọc getter giữ được NULL]
-    B -- Không --> E{Có giá trị hợp lệ tại thời điểm tạo object?}
-    E -- Có --> F[Cân nhắc primitive phù hợp]
-    E -- Không --> G[Dùng trạng thái chưa khởi tạo riêng hoặc wrapper có hợp đồng]
-    D --> H[Kiểm tra null trước khi dùng]
-    F --> I[Giữ ràng buộc NOT NULL tại DB và ứng dụng]
+    A[Attribute to map from SQL] --> B{Is SQL NULL a valid meaning?}
+    B -- Yes --> C[Use a nullable type]
+    C --> D[Read with a getter that preserves NULL]
+    B -- No --> E{Valid value exists when object is created?}
+    E -- Yes --> F[Consider appropriate primitive]
+    E -- No --> G[Use a separate uninitialized state or wrapper with contract]
+    D --> H[Check null before use]
+    F --> I[Enforce NOT NULL at DB and application]
     G --> H
 ~~~
 
-Ví dụ, cột **id BIGINT NOT NULL** trong bản ghi đã được lưu có thể ánh xạ sang **long**. Nhưng trước khi insert, một đối tượng chưa được cấp ID có thể cần **Long id = null** để biểu diễn “chưa được gán khóa”. Đây là hai **giai đoạn vòng đời** khác nhau:
+For example, an **id BIGINT NOT NULL** column on a persisted record can map to **long**. Yet before inserting, an object not yet assigned an ID might need **Long id = null** to represent “key not yet assigned”. These are two different **lifecycle stages**:
 
-- **DTO/đối tượng chuẩn bị tạo:** ID chưa có, có thể biểu diễn bằng Long nullable hoặc thiết kế đối tượng tạo không chứa ID.
-- **Đối tượng đã đọc từ DB:** ID bắt buộc có, có thể dùng long với hợp đồng rõ ràng.
+- **DTO/object prepared for creation:** ID does not exist yet; can be represented by a nullable Long or by designing a creation object without an ID.
+- **Object read from DB:** ID is guaranteed to exist; can use long with a clear contract.
 
-Vì vậy, **SQL NOT NULL không tự động buộc mọi lớp Java đều dùng primitive**. Có thể cần kiểu bao ở một tầng của ứng dụng dù bản ghi đã lưu không cho phép NULL. Điều quan trọng là đặt và kiểm tra ranh giới hợp đồng.
+Thus, **SQL NOT NULL does not automatically force every Java class to use primitives**. A wrapper type may be needed in one application layer even if persisted rows disallow NULL. What matters is defining and enforcing contract boundaries.
 
-Ngược lại, **giá trị mặc định của SQL** cũng không nhất thiết có nghĩa Java có thể tùy ý thay NULL bằng 0. Ví dụ **DEFAULT 0** áp dụng khi cách INSERT khiến DB sử dụng default; việc gửi **NULL tường minh** vào cột nullable có thể lưu NULL, còn gửi NULL vào cột NOT NULL có thể gây lỗi, tùy định nghĩa và DB. Không nên mặc định **DEFAULT** sẽ thay thế mọi NULL được gửi vào.
+Conversely, a **SQL default value** does not necessarily mean Java can arbitrarily substitute 0 for NULL. For example, **DEFAULT 0** applies when an INSERT causes the DB to use the default; sending **explicit NULL** into a nullable column may store NULL, whereas sending NULL into a NOT NULL column may cause an error, depending on the definition and DB. Do not assume **DEFAULT** replaces every NULL sent in.
 
-## 10. Những trường hợp đặc biệt cần cân nhắc
+## 10. Special cases to consider
 
-### 10.1. Hàm tổng hợp SUM và COUNT
+### 10.1. Aggregate functions SUM and COUNT
 
-Với truy vấn không có GROUP BY:
+For queries without GROUP BY:
 
 ~~~sql
 SELECT COUNT(*) AS order_count,
@@ -453,17 +453,17 @@ FROM orders
 WHERE customer_id = ?
 ~~~
 
-Ngay cả khi không có đơn hàng thỏa điều kiện, **COUNT(*)** thường trả một dòng chứa **0**, còn **SUM(total_amount)** trả **SQL NULL** vì không có giá trị đầu vào khác NULL để cộng.
+Even when no orders match the condition, **COUNT(*)** typically returns one row containing **0**, whereas **SUM(total_amount)** returns **SQL NULL** because there are no non-NULL input values to sum.
 
 ~~~java
 if (resultSet.next()) {
     long orderCount = resultSet.getLong("order_count");
     java.math.BigDecimal total =
-            resultSet.getBigDecimal("total_amount"); // Có thể null.
+            resultSet.getBigDecimal("total_amount"); // May be null.
 }
 ~~~
 
-Với số tiền, dùng **BigDecimal** để giữ độ chính xác thập phân; không đổi sang double chỉ để tránh null. Nếu nghiệp vụ muốn tổng 0 thay vì NULL, có thể quyết định điều đó ở SQL:
+For monetary amounts, use **BigDecimal** to preserve decimal precision; do not switch to double merely to avoid null. If business logic wants a sum of 0 instead of NULL, that can be decided in SQL:
 
 ~~~sql
 SELECT COALESCE(SUM(total_amount), 0) AS total_amount
@@ -471,81 +471,81 @@ FROM orders
 WHERE customer_id = ?
 ~~~
 
-**COALESCE** là lựa chọn có chủ đích: nó biến trường hợp không có tổng thành giá trị 0, phù hợp với một số nghiệp vụ nhưng đồng thời làm mất sự phân biệt giữa 0 và NULL.
+**COALESCE** is an intentional choice: it turns the absence of a sum into the value 0, which fits some business cases while erasing the distinction between 0 and NULL.
 
-### 10.2. Các phép so sánh với SQL NULL
+### 10.2. Comparisons with SQL NULL
 
-Chọn Integer thay int **không làm thay đổi quy tắc NULL của SQL**:
+Choosing Integer instead of int **does not change SQL's NULL rules**:
 
 ~~~sql
--- Khi bind NULL vào dấu ?, phép so sánh không trở thành true.
+-- When binding NULL to ?, the comparison does not become true.
 SELECT user_id FROM notification_preferences WHERE retry_limit = ?;
 
--- Muốn tìm các dòng có retry_limit là SQL NULL:
+-- To find rows where retry_limit is SQL NULL:
 SELECT user_id FROM notification_preferences WHERE retry_limit IS NULL;
 ~~~
 
-Trong SQL, biểu thức **retry_limit = NULL** không có kết quả TRUE ngay cả khi cột cũng NULL. Khi bộ lọc đầu vào null có nghĩa tìm các giá trị NULL, phải tạo điều kiện **IS NULL**; khi đầu vào không null, dùng **= ?** và bind giá trị.
+In SQL, the expression **retry_limit = NULL** does not evaluate to TRUE even when the column is also NULL. When a null filter input means finding NULL values, you must build an **IS NULL** condition; when the input is non-null, use **= ?** and bind the value.
 
-### 10.3. Collection và generic
+### 10.3. Collections and generics
 
-Java generic không nhận trực tiếp kiểu nguyên thủy:
+Java generics do not accept primitive types directly:
 
 ~~~java
 java.util.List<Integer> ids = new java.util.ArrayList<>();
-ids.add(101); // Tự đóng gói int -> Integer.
+ids.add(101); // Autoboxing int -> Integer.
 
-// Không hợp lệ trong Java: List<int>.
+// Invalid in Java: List<int>.
 ~~~
 
-Kiểu bao là cần thiết khi dùng collection generic tiêu chuẩn; điều đó không có nghĩa mỗi phần tử nên cho phép null. Nếu danh sách ID không được chứa null, hãy xác thực đầu vào trước khi gọi JDBC **setLong()** hoặc **setInt()** để tránh NullPointerException.
+Wrapper types are required when using standard generic collections; that does not mean each element should allow null. If an ID list must not contain null, validate inputs before calling JDBC **setLong()** or **setInt()** to prevent NullPointerException.
 
-### 10.4. Kích thước và độ chính xác
+### 10.4. Size and precision
 
-Lựa chọn kiểu phải xét cả **miền giá trị**. Cột SQL BIGINT thường phù hợp với long/Long; INTEGER thường phù hợp với int/Integer khi driver và schema tương thích. **double/Double** không bảo đảm biểu diễn chính xác mọi giá trị thập phân; dữ liệu tiền tệ kiểu DECIMAL/NUMERIC nên ưu tiên **BigDecimal**.
+Type selection must also consider the **value range**. A SQL BIGINT column usually matches long/Long; INTEGER usually matches int/Integer when driver and schema are compatible. **double/Double** does not guarantee exact representation of all decimal values; monetary DECIMAL/NUMERIC data should prefer **BigDecimal**.
 
-Đừng giải quyết NULL bằng cách chọn kiểu quá lớn hoặc quá nhỏ. **Nullability**, **phạm vi số** và **độ chính xác** là ba tiêu chí độc lập.
+Do not work around NULL by picking a type that is too large or too small. **Nullability**, **numeric range**, and **precision** are three independent criteria.
 
-## 11. Hiệu năng có nên quyết định primitive hay wrapper?
+## 11. Should performance decide between primitive and wrapper?
 
-Primitive có thể tránh cấp phát đối tượng và thao tác boxing trong một số tình huống, nhưng **truy vấn cơ sở dữ liệu thường còn chịu chi phí mạng, driver và thực thi SQL**. Không nên đánh đổi tính đúng đắn của dữ liệu chỉ để thay Integer bằng int khi cột có SQL NULL.
+Primitives can avoid object allocation and boxing in some situations, but **database queries also incur network, driver, and SQL execution costs**. Never trade data correctness just to replace Integer with int when a column can hold SQL NULL.
 
-Hãy ưu tiên theo thứ tự:
+Prioritize in this order:
 
-1. **Đúng ý nghĩa dữ liệu:** Có cần phân biệt NULL với 0/false không?
-2. **Đúng hợp đồng của DB và mô hình Java:** Cột nullable, NOT NULL, giá trị chưa được khởi tạo.
-3. **Đúng cách đọc/ghi JDBC:** Getter, wasNull(), getObject(), setNull() và kiểu SQL.
-4. **Đo hiệu năng khi cần:** Với khối lượng rất lớn, benchmark đường đi thực tế trước khi tối ưu việc boxing.
+1. **Data meaning correctness:** Do you need to distinguish NULL from 0/false?
+2. **DB and Java model contract correctness:** Nullable columns, NOT NULL, uninitialized values.
+3. **JDBC read/write correctness:** Getters, wasNull(), getObject(), setNull(), and SQL types.
+4. **Measure performance when needed:** At very high volume, benchmark the real path before optimizing boxing.
 
-Khi field chắc chắn luôn có giá trị và mô hình yêu cầu nó, primitive có thể là lựa chọn **đơn giản, rõ ràng**. Khi null là trạng thái nghiệp vụ hợp lệ, wrapper hoặc một cấu trúc trạng thái riêng là công cụ mô tả đúng hơn.
+When a field is guaranteed to always have a value and the model requires it, a primitive can be a **simple, clear** choice. When null is a valid business state, a wrapper or dedicated state structure is the more accurate descriptive tool.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common mistakes and fixes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đọc cột INTEGER NULL bằng getInt() rồi coi 0 là dữ liệu thật | Mất phân biệt NULL và 0 | Gọi wasNull() ngay sau getInt(), hoặc typed getObject nếu hỗ trợ. |
-| Đọc BOOLEAN NULL bằng getBoolean() rồi coi false là dữ liệu thật | Mất trạng thái “chưa quyết định” | Dùng wasNull() và Boolean nullable. |
-| Dùng getObject(column) rồi ép kiểu sang Integer không kiểm tra | Có thể ClassCastException | Dùng getter rõ kiểu hoặc typed getObject tương thích driver. |
-| So sánh Integer nullable với 0 mà không kiểm tra | NullPointerException khi unboxing | Kiểm tra null hoặc áp dụng default rõ ràng. |
-| Dùng if (nullableBoolean) | NullPointerException với null | Kiểm tra null hoặc dùng Boolean.TRUE.equals theo đúng nghiệp vụ. |
-| Bind null vào setInt()/setBoolean() qua wrapper | NullPointerException trước hoặc khi gọi JDBC | Dùng setNull(index, SQL type). |
-| Dùng Optional<Integer> để trả kết quả truy vấn một cột nullable | Không phân biệt “không có dòng” và “dòng có NULL” | Trả Optional của đối tượng biểu diễn bản ghi. |
-| Giả định NOT NULL là đủ để field Java luôn được khởi tạo | Có thể sai với object chưa lưu hoặc mapping lỗi | Xác định vòng đời object và kiểm tra hợp đồng. |
-| Dùng double để tránh BigDecimal nullable | Mất chính xác số thập phân | Giữ BigDecimal và xử lý NULL. |
-| Truy vấn WHERE column = ? với tham số NULL để tìm cột NULL | Không khớp theo ngữ nghĩa SQL | Dùng IS NULL khi cần tìm NULL. |
-| Mặc định null luôn có nghĩa “không cập nhật trường” | Có thể vô tình ghi SQL NULL | Thiết kế riêng trạng thái vắng mặt và ý định gán NULL trong API update. |
+| Reading an INTEGER NULL column with getInt() and treating 0 as real data | Loses distinction between NULL and 0 | Call wasNull() right after getInt(), or typed getObject if supported. |
+| Reading BOOLEAN NULL with getBoolean() and treating false as real data | Loses the “undecided” state | Use wasNull() and nullable Boolean. |
+| Calling getObject(column) and casting to Integer without checking | Risk of ClassCastException | Use a typed getter or driver-compatible typed getObject. |
+| Comparing nullable Integer with 0 without checking | NullPointerException on unboxing | Check null or apply an explicit default. |
+| Using if (nullableBoolean) | NullPointerException on null | Check null or use Boolean.TRUE.equals per business rules. |
+| Binding null into setInt()/setBoolean() via a wrapper | NullPointerException before or during JDBC call | Use setNull(index, SQL type). |
+| Using Optional<Integer> to return a query result for one nullable column | Cannot distinguish “no row” from “row with NULL” | Return Optional of an object representing the record. |
+| Assuming NOT NULL suffices for a Java field to always be initialized | Can fail for unsaved objects or buggy mappings | Define object lifecycle and verify contract. |
+| Using double to avoid nullable BigDecimal | Loss of decimal precision | Keep BigDecimal and handle NULL. |
+| Querying WHERE column = ? with a NULL parameter to find NULL rows | Does not match per SQL semantics | Use IS NULL when searching for NULL. |
+| Assuming null always means “do not update field” | Can accidentally write SQL NULL | Model absence and explicit NULL intent separately in update APIs. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Nếu SQL cột **retry_limit** có giá trị NULL, **resultSet.getInt("retry_limit")** trả về gì? Làm thế nào biết đó không phải số 0 thật?
-2. Vì sao **Boolean** diễn đạt được ba trạng thái mà **boolean** không diễn đạt được?
-3. Sau khi gọi **getInt("a")** rồi **getBoolean("b")**, lệnh **wasNull()** phản ánh cột nào?
-4. Khi nào nên dùng **getObject("retry_limit", Integer.class)** và cần lưu ý điều gì về driver?
-5. Muốn ghi SQL NULL vào cột INTEGER qua PreparedStatement, dùng phương thức nào?
-6. Một phương thức trả về Optional<Integer> có thể phân biệt “không có bản ghi” và “bản ghi có cột NULL” không?
-7. Tại sao việc dùng Integer nullable trong biểu thức **retryLimit > 0** có thể gây lỗi?
-8. Với bản ghi đã lưu có khóa BIGINT NOT NULL, vì sao **long** có thể phù hợp, trong khi đối tượng chưa được cấp khóa lại có thể cần **Long**?
-9. Kết quả **SUM(amount)** khi không có dữ liệu khác NULL khác thế nào với **COUNT(*)**?
-10. Trong API cập nhật một phần, vì sao cần phân biệt “không gửi trường”, “gửi NULL” và “gửi giá trị 0”?
+1. If a SQL **retry_limit** column has value NULL, what does **resultSet.getInt("retry_limit")** return? How do you tell it is not a real 0?
+2. Why can **Boolean** express three states whereas **boolean** cannot?
+3. After calling **getInt("a")** then **getBoolean("b")**, which column does **wasNull()** reflect?
+4. When should **getObject("retry_limit", Integer.class)** be used, and what must be checked regarding the driver?
+5. To write SQL NULL into an INTEGER column via PreparedStatement, which method should be used?
+6. Can a method returning Optional<Integer> distinguish “no record found” from “record exists with NULL column”?
+7. Why can using a nullable Integer in the expression **retryLimit > 0** cause an error?
+8. For a persisted record with a BIGINT NOT NULL key, why might **long** fit while an object not yet assigned a key might need **Long**?
+9. How does the result of **SUM(amount)** when there is no non-NULL data differ from **COUNT(*)**?
+10. In a partial-update API, why is it necessary to distinguish “field omitted”, “NULL sent”, and “0 sent”?
 
-**Ghi nhớ:** Trong JDBC, **kiểu nguyên thủy** phù hợp với dữ liệu luôn có giá trị, còn **kiểu bao** giúp mô tả trạng thái có thể NULL khi nghiệp vụ cần phân biệt. Getter nguyên thủy của ResultSet trả **0/false** cho SQL NULL, vì vậy phải dùng **wasNull()** hoặc getter đối tượng phù hợp; khi ghi NULL, hãy dùng **setNull()** với kiểu SQL thích hợp. Thiết kế đúng từ schema đến lớp Java giúp tránh mất dữ liệu ngữ nghĩa, NullPointerException và lỗi xử lý khi một cột chưa có giá trị.
+**Key takeaway:** In JDBC, **primitive types** fit data that always has a value, while **wrapper types** help model nullable states when business logic needs to distinguish them. ResultSet primitive getters return **0/false** for SQL NULL, so you must use **wasNull()** or an appropriate object getter; when writing NULL, use **setNull()** with the right SQL type. Proper design from schema to Java classes prevents semantic data loss, NullPointerException, and bugs when a column lacks a value.

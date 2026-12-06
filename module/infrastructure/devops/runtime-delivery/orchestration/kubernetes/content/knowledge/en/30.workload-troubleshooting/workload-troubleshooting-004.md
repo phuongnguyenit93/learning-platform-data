@@ -1,14 +1,14 @@
-# CreateContainerConfigError do thiếu ConfigMap, Secret hoặc cấu hình sai
+# CreateContainerConfigError Due to Missing ConfigMap, Secret, or Misconfiguration
 
-> **Chương:** Chẩn đoán workload
+> **Chapter:** Workload Troubleshooting
 >
-> **Bối cảnh:** Vận hành ứng dụng trên Kubernetes theo trạng thái mong muốn. Khi Deployment không tạo được container do tham chiếu ConfigMap/Secret sai, người vận hành cần đọc đúng trạng thái của Pod, xác định tài nguyên hoặc khóa bị thiếu, sửa cấu hình tại nguồn và kiểm chứng rollout an toàn.
+> **Context:** Operating applications on Kubernetes according to desired state. When a Deployment fails to create containers due to an invalid ConfigMap/Secret reference, operators must read the Pod status accurately, identify the missing resource or key, fix the configuration at the source, and verify a safe rollout.
 
-## 1. Hiểu đúng lỗi CreateContainerConfigError
+## 1. Understanding CreateContainerConfigError Accurately
 
-`CreateContainerConfigError` là một **lý do chờ (waiting reason)** trong trạng thái của container trên Kubernetes. Lý do này thường xuất hiện khi **kubelet không thể tạo cấu hình cần thiết để khởi tạo container**, chẳng hạn vì biến môi trường tham chiếu đến một ConfigMap, Secret hoặc một khóa không tồn tại.
+`CreateContainerConfigError` is a **waiting reason** in a Kubernetes container's status. This reason typically appears when **kubelet cannot build the configuration required to start the container**, for example because an environment variable references a ConfigMap, Secret, or key that does not exist.
 
-Ví dụ, Deployment khai báo:
+For example, a Deployment declares:
 
 ~~~yaml
 env:
@@ -24,48 +24,48 @@ env:
         key: token
 ~~~
 
-Khi Pod được đưa lên node nhưng ConfigMap `checkout-settings` hoặc Secret `checkout-credentials` chưa tồn tại trong **cùng namespace của Pod**, kubelet không lấy được giá trị bắt buộc. Container vẫn chưa được tạo thành công; vì thế thường chưa có log từ ứng dụng.
+When the Pod is scheduled onto a node but ConfigMap `checkout-settings` or Secret `checkout-credentials` does not yet exist in the **same namespace as the Pod**, kubelet cannot retrieve the required value. The container has not been successfully created yet; therefore, application logs are usually unavailable.
 
-Một Pod có thể hiện `STATUS=CreateContainerConfigError` trong `kubectl get pods`, nhưng lưu ý cột `STATUS` là cách `kubectl` trình bày tình trạng nổi bật, không phải tên của `Pod.phase`. Trong nhiều trường hợp, `Pod.phase` vẫn là `Pending`, còn chi tiết có ở `status.containerStatuses[].state.waiting.reason` hoặc `status.initContainerStatuses[].state.waiting.reason`.
+A Pod may show `STATUS=CreateContainerConfigError` in `kubectl get pods`, though note that the `STATUS` column is how `kubectl` presents the prominent condition, not the name of `Pod.phase`. In many cases, `Pod.phase` remains `Pending`, while details appear under `status.containerStatuses[].state.waiting.reason` or `status.initContainerStatuses[].state.waiting.reason`.
 
-### 1.1. Vị trí lỗi trong vòng đời workload
+### 1.1. Where the Error Sits in the Workload Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Deployment tạo ReplicaSet và Pod"] --> B["Scheduler chọn node"]
-    B --> C["Kubelet chuẩn bị container"]
-    C --> D{"Tham chiếu cấu hình<br/>có lấy được không?"}
-    D -- "Không" --> E["Waiting:<br/>CreateContainerConfigError"]
-    E --> F["Events báo thiếu tên/khóa<br/>ConfigMap hoặc Secret"]
-    F --> G["Sửa tài nguyên hoặc<br/>Pod template tại nguồn"]
+    A["Deployment creates ReplicaSet and Pod"] --> B["Scheduler selects node"]
+    B --> C["Kubelet prepares container"]
+    C --> D{"Are config references<br/>resolvable?"}
+    D -- "No" --> E["Waiting:<br/>CreateContainerConfigError"]
+    E --> F["Events report missing<br/>ConfigMap/Secret name or key"]
+    F --> G["Fix resource or<br/>Pod template at source"]
     G --> C
-    D -- "Có" --> H["Tạo và chạy container"]
-    H --> I{"Ứng dụng khởi động ổn?"}
-    I -- "Không" --> J["Có thể CrashLoopBackOff<br/>hoặc trạng thái khác"]
-    I -- "Có" --> K["Kiểm tra readiness<br/>và rollout"]
+    D -- "Yes" --> H["Create and run container"]
+    H --> I{"Does application start cleanly?"}
+    I -- "No" --> J["May enter CrashLoopBackOff<br/>or other state"]
+    I -- "Yes" --> K["Verify readiness<br/>and rollout"]
 ~~~
 
-**Điểm mấu chốt:** Kubernetes vẫn đang cố gắng đưa workload về trạng thái mong muốn. Thông báo này không có nghĩa phải xóa Pod ngay. Khi cấu hình phụ thuộc xuất hiện hoặc được sửa, kubelet thường sẽ thử khởi tạo container lại.
+**Key takeaway:** Kubernetes is still reconciling toward the desired state. This message does not mean you must delete the Pod immediately. Once the dependent configuration appears or is corrected, kubelet will generally retry creating the container.
 
-### 1.2. Phân biệt với các trạng thái dễ nhầm
+### 1.2. Distinguishing from Easily Confused States
 
-| Dấu hiệu | Giai đoạn có vấn đề | Nơi kiểm tra trước |
+| Symptom | Stage with Issue | Where to Check First |
 |---|---|---|
-| `CreateContainerConfigError` | Kubelet chưa tạo được cấu hình khởi chạy container; thường liên quan `env`, `envFrom` và tham chiếu ConfigMap/Secret bắt buộc | `kubectl describe pod`, `Events`, `waiting.message`, manifest |
-| `ContainerCreating` kèm `FailedMount` | Chưa gắn được volume từ ConfigMap/Secret/PVC hoặc nguồn khác | Pod Events, phần `Volumes`, tài nguyên được mount |
-| `ErrImagePull` / `ImagePullBackOff` | Không kéo được image | Image name/tag, registry, imagePullSecrets, network |
-| `CrashLoopBackOff` | Container đã từng chạy rồi thoát và bị restart liên tục | `kubectl logs --previous`, exit code, probes, cấu hình ứng dụng |
-| `RunContainerError` / `CreateContainerError` | Runtime gặp lỗi khi tạo/chạy container, có thể liên quan cấu hình runtime hoặc môi trường node | Pod Events và kubelet/container runtime |
-| `Pending` do `FailedScheduling` | Scheduler chưa đặt được Pod lên node phù hợp | CPU/RAM, taint/toleration, affinity, volume binding |
-| `Running` nhưng không `Ready` | Container đã chạy nhưng readiness chưa đạt | Readiness probe, logs và dependency |
+| `CreateContainerConfigError` | Kubelet cannot build container startup config; commonly involves `env`, `envFrom`, and required ConfigMap/Secret references | `kubectl describe pod`, `Events`, `waiting.message`, manifest |
+| `ContainerCreating` with `FailedMount` | Unable to mount a volume from a ConfigMap/Secret/PVC or another source | Pod Events, `Volumes` section, mounted resources |
+| `ErrImagePull` / `ImagePullBackOff` | Unable to pull image | Image name/tag, registry, imagePullSecrets, network |
+| `CrashLoopBackOff` | Container ran previously, exited, and is restarting repeatedly | `kubectl logs --previous`, exit code, probes, application config |
+| `RunContainerError` / `CreateContainerError` | Runtime encountered an error creating/running the container, possibly runtime config or node environment | Pod Events and kubelet/container runtime |
+| `Pending` due to `FailedScheduling` | Scheduler has not placed Pod on an eligible node | CPU/RAM, taint/toleration, affinity, volume binding |
+| `Running` but not `Ready` | Container is running but readiness has not passed | Readiness probe, logs, and dependencies |
 
-Đặc biệt, **ConfigMap/Secret gắn qua volume** khi bị thiếu thường tạo sự kiện `FailedMount` và container vẫn hiện `ContainerCreating`, thay vì chắc chắn hiện `CreateContainerConfigError`. Hãy ưu tiên **Events và thông báo thực tế** hơn việc đoán lỗi từ một nhãn trạng thái.
+Specifically, when a **volume-mounted ConfigMap/Secret** is missing, it usually triggers `FailedMount` events and keeps the container in `ContainerCreating`, rather than reliably displaying `CreateContainerConfigError`. Prioritize **Events and actual error messages** over guessing from a single status label.
 
-## 2. Quy trình chẩn đoán nhanh, ít gây tác động
+## 2. Fast, Low-Impact Diagnostic Workflow
 
-Giả sử Deployment `checkout-api` chạy trong namespace `orders` và một Pod đang báo lỗi. Thay namespace, tên Deployment và tên Pod bằng giá trị thật trước khi thực hiện.
+Suppose Deployment `checkout-api` runs in namespace `orders` and a Pod is reporting an error. Substitute the actual namespace, Deployment name, and Pod name before running commands.
 
-### Bước 1 — Xem Pod nào bị ảnh hưởng
+### Step 1 — Identify Affected Pods
 
 ~~~bash
 kubectl -n orders get deployments
@@ -73,7 +73,7 @@ kubectl -n orders get pods -l app=checkout-api -o wide
 kubectl -n orders get pods -l app=checkout-api --show-labels
 ~~~
 
-Ví dụ đầu ra rút gọn:
+Abbreviated example output:
 
 ~~~text
 NAME                            READY   STATUS                       RESTARTS   AGE
@@ -81,65 +81,65 @@ checkout-api-785b8d6f8b-x2p9m  0/1     CreateContainerConfigError   0          3
 checkout-api-785b8d6f8b-v8q6j  0/1     CreateContainerConfigError   0          3m
 ~~~
 
-`RESTARTS=0` cùng `CreateContainerConfigError` gợi ý container chưa từng chạy. Tuy nhiên, restart count không tự chứng minh nguyên nhân; dùng trạng thái container và Events để xác nhận. Nếu chỉ một Pod lỗi, so sánh Pod template, namespace, node và mốc tạo; nếu toàn bộ replica lỗi ngay sau rollout, tìm thay đổi chung trong cấu hình release.
+`RESTARTS=0` together with `CreateContainerConfigError` suggests the container has never started. However, restart count alone does not prove the root cause; confirm using container status and Events. If only one Pod fails, compare Pod template, namespace, node, and creation time; if all replicas fail right after a rollout, look for a shared change in the release configuration.
 
-### Bước 2 — Đọc thông báo từ kubelet
+### Step 2 — Read the Message from Kubelet
 
 ~~~bash
-kubectl -n orders describe pod <TEN_POD>
+kubectl -n orders describe pod <POD_NAME>
 ~~~
 
-Tập trung vào các phần:
+Focus on these sections:
 
-- `Containers` và `State: Waiting`, nhất là `Reason`.
-- `Environment`: những biến lấy từ `ConfigMapKeyRef` hoặc `SecretKeyRef`, và trường `Optional`.
-- `Environment Variables from`: các nguồn `envFrom`.
-- `Volumes` và `Mounts` nếu ứng dụng lấy cấu hình từ tệp.
-- `Events` gần cuối: kubelet thường nêu tên ConfigMap, Secret hoặc khóa gây lỗi.
+- `Containers` and `State: Waiting`, especially `Reason`.
+- `Environment`: variables sourced from `ConfigMapKeyRef` or `SecretKeyRef`, and the `Optional` field.
+- `Environment Variables from`: `envFrom` sources.
+- `Volumes` and `Mounts` if the application reads config from files.
+- `Events` near the bottom: kubelet usually names the offending ConfigMap, Secret, or key.
 
-Ví dụ một sự kiện minh họa:
+Illustrative event example:
 
 ~~~text
 Warning  Failed  ...  kubelet  Error: configmap "checkout-settings" not found
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Warning  Failed  ...  kubelet  Error: couldn't find key payment_endpoint in ConfigMap orders/checkout-settings
 ~~~
 
-Các chuỗi lỗi cụ thể thay đổi theo phiên bản Kubernetes, loại tham chiếu và đường xử lý của kubelet. Không nên phụ thuộc vào việc thông báo phải khớp từng ký tự.
+Exact error strings vary across Kubernetes versions, reference types, and kubelet code paths. Do not rely on character-for-character matching of error messages.
 
-### Bước 3 — Đọc đúng container hoặc init container
-
-~~~bash
-kubectl -n orders get pod <TEN_POD> -o jsonpath='{range .status.containerStatuses[*]}{.name}{": "}{.state.waiting.reason}{" / "}{.state.waiting.message}{"\n"}{end}'
-~~~
-
-Nếu Pod có init container, kiểm tra thêm:
+### Step 3 — Inspect the Right Container or Init Container
 
 ~~~bash
-kubectl -n orders get pod <TEN_POD> -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{": "}{.state.waiting.reason}{" / "}{.state.waiting.message}{"\n"}{end}'
+kubectl -n orders get pod <POD_NAME> -o jsonpath='{range .status.containerStatuses[*]}{.name}{": "}{.state.waiting.reason}{" / "}{.state.waiting.message}{"\n"}{end}'
 ~~~
 
-Một Pod có thể bị kẹt ở `Init:CreateContainerConfigError` do **init container** tham chiếu sai, dù phần `containers` chính hoàn toàn đúng.
+If the Pod has init containers, check them too:
 
-### Bước 4 — Kiểm tra Events theo thời gian
+~~~bash
+kubectl -n orders get pod <POD_NAME> -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{": "}{.state.waiting.reason}{" / "}{.state.waiting.message}{"\n"}{end}'
+~~~
+
+A Pod can get stuck in `Init:CreateContainerConfigError` because an **init container** has an invalid reference, even when the main `containers` spec is completely valid.
+
+### Step 4 — Inspect Events Chronologically
 
 ~~~bash
 kubectl -n orders get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu số lượng Events lớn, lọc theo tên Pod bằng tham số `--field-selector` phù hợp với Kubernetes Events đang sử dụng, hoặc xem ngay phần `Events` của `kubectl describe pod`. Events có thời hạn lưu và có thể không còn; khi thiếu Events, `waiting.message` và manifest vẫn là dữ liệu quan trọng.
+If there are many Events, filter by Pod name using `--field-selector` appropriate for the Kubernetes Events API in use, or inspect the `Events` section of `kubectl describe pod`. Events have a retention window and may expire; when Events are missing, `waiting.message` and the manifest remain key evidence.
 
-**Không bắt đầu bằng `kubectl logs`:** container chưa chạy thì sẽ không có log ứng dụng để đọc. Dòng kiểu `container ... is waiting to start: CreateContainerConfigError` cho biết cần quay lại `describe pod` và manifest. `kubectl exec` cũng không dùng được khi container chưa được tạo.
+**Do not start with `kubectl logs`:** if the container has not started, there will be no application logs to read. A line like `container ... is waiting to start: CreateContainerConfigError` indicates you should return to `describe pod` and the manifest. `kubectl exec` cannot be used either when the container has not been created.
 
-## 3. Ba nhóm lỗi gốc phổ biến
+## 3. Three Common Root Cause Groups
 
-### 3.1. Thiếu hẳn ConfigMap hoặc Secret
+### 3.1. Missing ConfigMap or Secret Entirely
 
-Ví dụ Pod ở namespace `orders` yêu cầu:
+Suppose a Pod in namespace `orders` requires:
 
 ~~~yaml
 envFrom:
@@ -149,9 +149,9 @@ envFrom:
       name: checkout-credentials
 ~~~
 
-Các tài nguyên này phải tồn tại trong **namespace `orders`**. Một ConfigMap trùng tên ở namespace `default` hoặc `staging` không đáp ứng được tham chiếu trong Pod `orders`; `configMapRef` và `secretRef` ở Pod không cho phép tham chiếu xuyên namespace.
+These resources must exist in the **same namespace `orders`**. A ConfigMap with the same name in `default` or `staging` does not satisfy a reference inside a Pod in `orders`; `configMapRef` and `secretRef` on a Pod do not allow cross-namespace references.
 
-Kiểm tra đối tượng tồn tại:
+Verify object existence:
 
 ~~~bash
 kubectl -n orders get configmap checkout-settings
@@ -160,13 +160,13 @@ kubectl -n orders get configmaps
 kubectl -n orders get secrets
 ~~~
 
-Nếu `NotFound`, hãy tìm nguồn định nghĩa đúng trong manifest/Helm/Kustomize/GitOps hoặc hệ thống quản lý secret đang được vận hành, sau đó triển khai đúng dependency vào đúng namespace. Tránh tạo một đối tượng trống chỉ để Pod hết trạng thái lỗi: ứng dụng có thể cần các khóa cụ thể để chạy an toàn.
+If `NotFound`, locate the proper definition in your manifest/Helm/Kustomize/GitOps repo or secret management system in use, then deploy the dependency into the right namespace. Avoid creating an empty placeholder object just to clear the Pod error: the application may depend on specific keys to run safely.
 
-**Lỗi thứ tự triển khai:** Deployment được apply trước, trong khi ConfigMap/Secret được tạo sau, có thể tạo trạng thái này tạm thời. Sau khi dependency hợp lệ xuất hiện, kubelet thường tự thử lại. Nếu lỗi kéo dài, kiểm tra kỹ tên, khóa, namespace và Events mới nhất.
+**Deployment ordering issues:** applying a Deployment before its ConfigMap/Secret is created can cause this state temporarily. Once the valid dependency appears, kubelet normally retries automatically. If the error persists, double-check names, keys, namespaces, and the latest Events.
 
-### 3.2. Đối tượng tồn tại nhưng thiếu khóa bắt buộc
+### 3.2. Object Exists but Is Missing a Required Key
 
-Ví dụ Pod yêu cầu:
+Suppose the Pod requests:
 
 ~~~yaml
 env:
@@ -182,64 +182,64 @@ env:
         key: token
 ~~~
 
-Nhưng ConfigMap chỉ có khóa `payment_url`, hoặc Secret chỉ có khóa `api_token`. Kubelet không thể tìm được khóa đã khai báo; với `optional` mặc định là `false`, container có thể mắc `CreateContainerConfigError`.
+However, the ConfigMap only contains key `payment_url`, or the Secret only contains `api_token`. Kubelet cannot locate the declared key; with `optional` defaulting to `false`, the container can enter `CreateContainerConfigError`.
 
-Xem danh sách khóa trong ConfigMap:
+Inspect keys in a ConfigMap:
 
 ~~~bash
 kubectl -n orders describe configmap checkout-settings
 kubectl -n orders get configmap checkout-settings -o yaml
 ~~~
 
-Với Secret, ưu tiên xem **tên khóa và kích thước** qua:
+For a Secret, prefer checking **key names and sizes** via:
 
 ~~~bash
 kubectl -n orders describe secret checkout-credentials
 ~~~
 
-Không cần giải mã hoặc in giá trị Secret để chứng minh khóa `token` tồn tại. Dữ liệu trong `Secret.data` được mã hóa base64 khi hiển thị trong manifest, **base64 không phải mã hóa bảo mật**; không dán nội dung này vào ticket, log, chat hoặc ảnh chụp màn hình.
+There is no need to decode or print Secret values to prove the `token` key exists. Values in `Secret.data` are base64-encoded when shown in manifests, and **base64 is not security encryption**; never paste this content into tickets, logs, chats, or screenshots.
 
-Kiểm tra các điểm dễ sai:
+Check common pitfalls:
 
-- Khác chữ hoa/thường: `TOKEN` và `token` là hai khóa khác nhau.
-- Nhầm `metadata.name` của đối tượng với khóa `data` bên trong.
-- Đổi tên khóa trong ConfigMap/Secret nhưng chưa cập nhật Pod template.
-- Tên được gắn hậu tố hash bởi Kustomize/Helm, trong khi bản manifest tiêu thụ tham chiếu tên cũ.
-- Manifest chỉ định sai namespace khi apply dependency.
+- Case mismatch: `TOKEN` and `token` are two distinct keys.
+- Confusing the object's `metadata.name` with a `data` key inside it.
+- Renaming a key in the ConfigMap/Secret without updating the Pod template.
+- Hash-suffixed names generated by Kustomize/Helm while a consuming manifest still points to the old name.
+- Manifest applying the dependency to the wrong namespace.
 
-### 3.3. Cấu hình tham chiếu không nhất quán
+### 3.3. Inconsistent Reference Configuration
 
-Có sự khác nhau giữa các trường:
+Fields behave differently:
 
-| Khai báo | Cần kiểm tra | Khi sai thường thấy |
+| Declaration | What to Check | Common Symptom When Wrong |
 |---|---|---|
-| `env[].valueFrom.configMapKeyRef` | `name` và `key` có trong ConfigMap cùng namespace; `optional` đúng ý định | `CreateContainerConfigError` khi thiếu đối tượng/khóa bắt buộc |
-| `env[].valueFrom.secretKeyRef` | `name` và `key` có trong Secret cùng namespace; không nhầm secret name với key | `CreateContainerConfigError` khi thiếu đối tượng/khóa bắt buộc |
-| `envFrom[].configMapRef` | ConfigMap tồn tại; tên nguồn đúng | `CreateContainerConfigError` khi thiếu nguồn bắt buộc |
-| `envFrom[].secretRef` | Secret tồn tại; tên nguồn đúng | `CreateContainerConfigError` khi thiếu nguồn bắt buộc |
-| `volumes[].configMap` / `volumes[].secret` | Đối tượng, `items[].key`, `optional`, đường mount | Thường `FailedMount` / `ContainerCreating`, cần đọc Events |
-| `env[].valueFrom.fieldRef` | Đường dẫn field được Kubernetes hỗ trợ; manifest hợp lệ | Có thể bị API từ chối hoặc lỗi cấu hình, tùy tình huống |
-| `envFrom[].prefix` | Tên biến sau khi thêm prefix có hợp lệ không | Có thể có Event về khóa bị bỏ qua, container vẫn chạy |
+| `env[].valueFrom.configMapKeyRef` | `name` and `key` exist in a ConfigMap in the same namespace; `optional` matches intent | `CreateContainerConfigError` when required object/key is missing |
+| `env[].valueFrom.secretKeyRef` | `name` and `key` exist in a Secret in the same namespace; do not confuse secret name with key | `CreateContainerConfigError` when required object/key is missing |
+| `envFrom[].configMapRef` | ConfigMap exists; source name is right | `CreateContainerConfigError` when required source is missing |
+| `envFrom[].secretRef` | Secret exists; source name is right | `CreateContainerConfigError` when required source is missing |
+| `volumes[].configMap` / `volumes[].secret` | Object, `items[].key`, `optional`, mount path | Often `FailedMount` / `ContainerCreating`; read Events |
+| `env[].valueFrom.fieldRef` | Field path supported by Kubernetes; valid manifest | May be rejected by the API or cause config failure depending on context |
+| `envFrom[].prefix` | Whether variable names remain valid after prepending the prefix | May emit Events about skipped keys while container still runs |
 
-**Ranh giới quan trọng:** sai **giá trị nội dung** như URL kết nối database không hợp lệ, password sai, cổng sai hoặc định dạng ứng dụng không chấp nhận thường **không** được kubelet phát hiện khi tạo container. Container có thể khởi động rồi crash, không Ready hoặc báo lỗi ứng dụng. `CreateContainerConfigError` hướng đến lỗi kubelet **không lấy/chuẩn bị được cấu hình container**, không phải mọi lỗi cấu hình nghiệp vụ.
+**Important boundary:** wrong **value contents**—such as an invalid database connection URL, wrong password, wrong port, or a format rejected by the app—are usually **not** caught by kubelet during container creation. The container may start and then crash, fail readiness, or report application errors. `CreateContainerConfigError` points to kubelet **failing to resolve/prepare container configuration**, not every business-logic misconfiguration.
 
-## 4. Đọc manifest để truy ra tham chiếu thực sự
+## 4. Reading Manifests to Trace the Actual Reference
 
-Một Pod có thể được tạo bởi Deployment, CronJob, Job, StatefulSet hoặc DaemonSet. Nếu được controller quản lý, nguồn cấu hình bền vững thường là **Pod template trong workload controller** hoặc file manifest/Helm chart/GitOps tương ứng.
+A Pod can be created by a Deployment, CronJob, Job, StatefulSet, or DaemonSet. When managed by a controller, the durable configuration source is typically the **Pod template in the workload controller** or the corresponding manifest/Helm chart/GitOps file.
 
-Xem cấu hình workload hiện tại:
+Inspect the current workload configuration:
 
 ~~~bash
 kubectl -n orders get deployment checkout-api -o yaml
 kubectl -n orders describe deployment checkout-api
-kubectl -n orders get pod <TEN_POD> -o yaml
+kubectl -n orders get pod <POD_NAME> -o yaml
 ~~~
 
-Lưu ý đầu ra YAML của Pod/Deployment có thể chứa các biến môi trường đặt trực tiếp bằng `value`, kể cả dữ liệu nhạy cảm nếu tổ chức cấu hình sai; chỉ chia sẻ phần tham chiếu cần thiết.
+Note that Pod/Deployment YAML output may contain inline `value` environment variables, including sensitive data if misconfigured; share only the relevant reference sections.
 
-Kiểm tra đầy đủ **mọi container**: `spec.containers`, `spec.initContainers` và, nếu có, ephemeral containers trong bối cảnh điều tra. Với mỗi container, đối chiếu các vị trí `env`, `envFrom` và `volumeMounts`; với Pod, xem `volumes`. Không kết luận “Secret đã tồn tại” khi Pod thực chất đang trỏ đến **một tên Secret khác**.
+Check **all containers** thoroughly: `spec.containers`, `spec.initContainers`, and if applicable during investigation, ephemeral containers. For each container, cross-check `env`, `envFrom`, and `volumeMounts`; at the Pod level, inspect `volumes`. Do not conclude "the Secret already exists" when the Pod actually points to a **different Secret name**.
 
-Có thể hình dung chuỗi phụ thuộc:
+The dependency chain can be visualized as:
 
 ~~~mermaid
 flowchart LR
@@ -249,18 +249,18 @@ flowchart LR
     R --> S["Secret: name + key"]
     V --> C
     V --> S
-    C --> N["Cùng namespace với Pod"]
+    C --> N["Same namespace as Pod"]
     S --> N
-    N --> O["Kubelet chuẩn bị container"]
+    N --> O["Kubelet prepares container"]
 ~~~
 
-Một thay đổi tại bản release có thể đồng thời sửa `name`, `key`, namespace, version của Helm release và cấu hình phụ thuộc. Vì vậy, cần đối chiếu **manifest thực tế trên cluster** với **manifest dự kiến từ nguồn triển khai**, thay vì chỉ xem một file mẫu trong repository.
+A single release change can simultaneously alter `name`, `key`, namespace, Helm release version, and dependent configurations. Therefore, compare the **live manifest on the cluster** against the **intended manifest from the deployment source**, rather than only looking at one sample file in a repository.
 
-## 5. Ví dụ sửa lỗi với env và envFrom
+## 5. Remediation Examples for env and envFrom
 
-### 5.1. Tham chiếu trực tiếp bằng configMapKeyRef và secretKeyRef
+### 5.1. Direct References Using configMapKeyRef and secretKeyRef
 
-Giả sử release khai báo:
+Suppose a release declares:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -294,14 +294,14 @@ spec:
                   key: token
 ~~~
 
-Kubernetes sẽ tra cứu:
+Kubernetes will look up:
 
-- `ConfigMap/orders/checkout-settings` có `data.payment_endpoint`;
-- `Secret/orders/checkout-credentials` có `data.token`.
+- `ConfigMap/orders/checkout-settings` containing `data.payment_endpoint`;
+- `Secret/orders/checkout-credentials` containing `data.token`.
 
-Nếu ConfigMap được tạo với `data.payment_url`, hãy quyết định sửa **tên khóa trong nguồn cấu hình** hoặc sửa **`configMapKeyRef.key` trong Deployment**, dựa trên contract giữa ứng dụng và cấu hình. Không tự đoán khóa nào đúng nếu chưa kiểm tra yêu cầu của ứng dụng.
+If the ConfigMap was created with `data.payment_url`, decide whether to fix the **key name in the configuration source** or fix **`configMapKeyRef.key` in the Deployment**, based on the contract between the application and configuration. Do not guess which key is right without checking what the application expects.
 
-Ví dụ ConfigMap hợp lệ:
+Example valid ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -313,9 +313,9 @@ data:
   payment_endpoint: "https://payments.example.invalid"
 ~~~
 
-Với Secret production, tham chiếu phải trỏ đến đối tượng do quy trình secret management của tổ chức quản lý. Tránh ghi secret thật vào repository hoặc ví dụ tài liệu.
+For production Secrets, references must point to objects managed by your organization's secret management workflow. Avoid putting real secrets into repositories or documentation examples.
 
-### 5.2. envFrom nhập tất cả khóa từ đối tượng
+### 5.2. envFrom Importing All Keys from an Object
 
 ~~~yaml
 envFrom:
@@ -325,13 +325,13 @@ envFrom:
       name: checkout-credentials
 ~~~
 
-Khác với `configMapKeyRef`/`secretKeyRef`, `envFrom` nhập nhiều khóa làm biến môi trường. Thiếu cả đối tượng bắt buộc có thể ngăn container được cấu hình. Nhưng một **khóa cụ thể không có** trong đối tượng sẽ chỉ đồng nghĩa với biến đó không được nhập; kubelet không biết ứng dụng có mong đợi biến ấy hay không. Ứng dụng có thể khởi động nhưng lỗi sau đó.
+Unlike `configMapKeyRef`/`secretKeyRef`, `envFrom` imports multiple keys as environment variables. Missing the entire required object can prevent the container from being configured. However, a **specific missing key** inside the object simply means that variable is not imported; kubelet does not know whether the application expects it. The application may start and fail later.
 
-Nếu tên khóa ConfigMap không hợp lệ theo quy tắc tên biến môi trường được runtime/Kubernetes sử dụng, Kubernetes có thể **bỏ qua các khóa không hợp lệ và phát Event cảnh báo**, trong khi vẫn tạo container. Vì thế Event cảnh báo về biến môi trường không nhất thiết là `CreateContainerConfigError`.
+If a ConfigMap key name is invalid under the environment variable naming rules used by the runtime/Kubernetes, Kubernetes may **skip the invalid keys and emit a warning Event** while still creating the container. Thus, an Event warning about an environment variable is not necessarily `CreateContainerConfigError`.
 
-Nếu dùng `prefix` để tránh trùng tên, cần bảo đảm mã ứng dụng đọc đúng biến sau khi ghép prefix.
+If using `prefix` to avoid collisions, ensure application code reads the prefixed variable name.
 
-### 5.3. optional không phải bản sửa mặc định
+### 5.3. `optional` Is Not a Default Fix
 
 ~~~yaml
 env:
@@ -343,13 +343,13 @@ env:
         optional: true
 ~~~
 
-`optional: true` cho phép bỏ qua đối tượng/khóa không tồn tại ở tham chiếu tương ứng. Tương tự, `envFrom[].configMapRef`, `envFrom[].secretRef` và nguồn volume hỗ trợ optional theo cú pháp riêng.
+`optional: true` allows skipping a missing object/key for that reference. Similarly, `envFrom[].configMapRef`, `envFrom[].secretRef`, and volume sources support optionality via their respective fields.
 
-Chỉ chọn `optional: true` khi **ứng dụng có phương án mặc định rõ ràng, đã kiểm chứng** và biến đó thực sự không bắt buộc. Nếu thiếu endpoint thanh toán, credential hoặc khóa mã hóa mà ứng dụng vẫn khởi động với cấu hình không an toàn, việc dùng `optional: true` có thể che lỗi triển khai. Với dependency bắt buộc, nên giữ `optional: false` (mặc định) và cung cấp đúng tài nguyên.
+Only choose `optional: true` when the **application has a clear, verified fallback** and the variable is genuinely optional. If missing a payment endpoint, credential, or encryption key lets the application boot with an insecure configuration, setting `optional: true` can mask deployment bugs. For required dependencies, keep `optional: false` (the default) and provide the proper resource.
 
-## 6. Khi ConfigMap hoặc Secret được gắn dưới dạng volume
+## 6. When a ConfigMap or Secret Is Mounted as a Volume
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -369,34 +369,34 @@ spec:
             path: application.yaml
 ~~~
 
-Nếu `checkout-settings` không tồn tại hoặc thiếu `data.application.yaml` mà không đặt optional thích hợp, việc chuẩn bị volume có thể thất bại. Dấu hiệu thường gặp:
+If `checkout-settings` does not exist or lacks `data.application.yaml` without appropriate optionality configured, volume preparation can fail. Common symptom:
 
 ~~~text
 Warning  FailedMount  ...  MountVolume.SetUp failed for volume "runtime-config": ...
 ~~~
 
-Container có thể vẫn hiển thị `ContainerCreating`. Đây là lý do phải đọc `Volumes`, `Mounts` và `Events` thay vì chỉ tìm `CreateContainerConfigError`.
+The container may still display `ContainerCreating`. This is why you must read `Volumes`, `Mounts`, and `Events` rather than looking only for `CreateContainerConfigError`.
 
-Khi sửa ConfigMap/Secret sử dụng dưới dạng volume, cần phân biệt:
+When updating a ConfigMap/Secret used as a volume, distinguish:
 
-- Với **volume thông thường**, Kubernetes có thể cập nhật nội dung được mount sau một độ trễ; ứng dụng có thể vẫn cần reload hoặc restart để đọc lại.
-- Với **mount dùng `subPath`**, cập nhật ConfigMap/Secret không được tự động phản ánh vào tệp đã mount theo cơ chế cập nhật volume thông thường.
-- Với **biến môi trường**, giá trị được đặt khi container được tạo. Một container đang chạy sẽ không tự nhận giá trị mới của ConfigMap/Secret. Để thay đổi có hiệu lực, cần tạo container/Pod mới theo quy trình rollout phù hợp.
-- Khi thiếu đối tượng khiến Pod chưa khởi chạy, việc bổ sung đối tượng có thể đủ để kubelet tự thử lại; không nên lập tức xóa Pod hoặc restart cả Deployment.
+- For **normal volumes**, Kubernetes can propagate updated mounted contents after a delay; the application may still require a reload or restart to pick them up.
+- For **mounts using `subPath`**, ConfigMap/Secret updates are not automatically reflected into the mounted file through the standard volume update mechanism.
+- For **environment variables**, values are resolved when the container is created. A running container does not automatically receive updated values from a ConfigMap/Secret. To take effect, new containers/Pods must be created through an appropriate rollout.
+- When a missing object prevented a Pod from starting, creating that object may be enough for kubelet to retry automatically; do not immediately delete the Pod or restart the entire Deployment.
 
-## 7. Bài thực hành có kiểm soát: tạo lỗi rồi sửa
+## 7. Controlled Lab: Induce the Error and Fix It
 
-Bài lab dưới đây sử dụng một Deployment NGINX chỉ để kiểm tra **khâu kubelet chuẩn bị biến môi trường**. Ứng dụng NGINX không đọc hai biến minh họa; như vậy có thể cô lập hành vi tạo container khỏi logic nghiệp vụ.
+The lab below uses an NGINX Deployment solely to test **kubelet's environment variable preparation stage**. NGINX does not read the two illustrative variables, isolating container creation behavior from business logic.
 
-**Điều kiện:** có quyền tạo namespace, Deployment, ConfigMap và Secret trên cluster thực hành. Không chạy trên namespace production. Các manifest và giá trị dưới đây chỉ dành cho lab.
+**Prerequisites:** permission to create namespaces, Deployments, ConfigMaps, and Secrets in a practice cluster. Do not run in production namespaces. The manifests and values below are for lab use only.
 
-### Bước 1 — Tạo namespace riêng
+### Step 1 — Create a Dedicated Namespace
 
 ~~~bash
 kubectl create namespace lab-config-error
 ~~~
 
-### Bước 2 — Lưu manifest Deployment lỗi vào file demo-deployment.yaml
+### Step 2 — Save the Failing Deployment Manifest to `demo-deployment.yaml`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -430,26 +430,26 @@ spec:
                   key: access_token
 ~~~
 
-Apply và quan sát:
+Apply and observe:
 
 ~~~bash
 kubectl apply -f demo-deployment.yaml
 kubectl -n lab-config-error get pods -w
 ~~~
 
-Nhấn Ctrl+C để thoát lệnh watch. Khi cả ConfigMap và Secret đều chưa tồn tại, Pod có thể chuyển sang `CreateContainerConfigError`. Nếu thấy trạng thái trung gian như `Pending`/`ContainerCreating`, chờ kubelet xử lý rồi xem chi tiết:
+Press Ctrl+C to exit the watch command. With both the ConfigMap and Secret missing, the Pod may transition to `CreateContainerConfigError`. If intermediate states like `Pending`/`ContainerCreating` appear, wait for kubelet to process and inspect details:
 
 ~~~bash
 kubectl -n lab-config-error describe deployment config-check
 kubectl -n lab-config-error get pods -l app=config-check
-kubectl -n lab-config-error describe pod <TEN_POD>
+kubectl -n lab-config-error describe pod <POD_NAME>
 ~~~
 
-Ghi lại tên đối tượng kubelet báo thiếu trong phần `Events`. Các thông báo có thể xuất hiện nhiều lần do kubelet retry.
+Note the resource names kubelet reports missing in `Events`. Messages may repeat as kubelet retries.
 
-### Bước 3 — Tạo đúng ConfigMap và Secret
+### Step 3 — Create the Right ConfigMap and Secret
 
-Lưu hai tài nguyên dưới đây vào file `demo-deps.yaml`:
+Save the two resources below to `demo-deps.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -470,7 +470,7 @@ stringData:
   access_token: "DEMO_ONLY_DO_NOT_USE"
 ~~~
 
-`stringData` chỉ dùng cho ví dụ trong lab: giá trị được ghi ở dạng văn bản thuần trong file, vì vậy tuyệt đối không dùng credential thật. Trong triển khai thực tế, đưa Secret qua quy trình quản lý bí mật phù hợp.
+`stringData` is used here strictly for the lab example: values are written in plaintext in the file, so never use real credentials. In real deployments, provision Secrets through an appropriate secret management workflow.
 
 ~~~bash
 kubectl apply -f demo-deps.yaml
@@ -480,13 +480,13 @@ kubectl -n lab-config-error rollout status deployment/config-check --timeout=120
 kubectl -n lab-config-error get pods -l app=config-check
 ~~~
 
-Kỳ vọng: khi hai đối tượng và khóa đều đúng, kubelet tự retry, tạo container, và Deployment có thể đạt `READY 1/1`. Thời điểm retry không nhất thiết tức thì. Nếu vẫn lỗi, đọc Events **mới nhất** để tìm dependency khác hoặc key sai; không tự kết luận chỉ vì đã apply file.
+Expected result: once both objects and keys are valid, kubelet retries automatically, creates the container, and the Deployment can reach `READY 1/1`. The retry timing is not necessarily instantaneous. If it still fails, read the **latest** Events to look for another missing dependency or wrong key; do not assume success just because you applied the file.
 
-### Bước 4 — Thử tình huống sai khóa
+### Step 4 — Test a Wrong-Key Scenario
 
-Trong bản lab, đổi khóa `api_endpoint` của ConfigMap thành `api_url`, **đồng thời tạo lại Pod** để kubelet đánh giá lại tham chiếu env. Lý do cần Pod mới: container đang chạy giữ nguyên các biến đã được thiết lập lúc khởi tạo.
+In the lab, rename the ConfigMap's `api_endpoint` key to `api_url`, **and recreate the Pod** so kubelet re-evaluates the env reference. A new Pod is needed because running containers keep the variables resolved at creation time.
 
-Một cách làm trong **namespace lab** là sửa file `demo-deps.yaml`, apply ConfigMap rồi thực hiện:
+One way in the **lab namespace** is to edit `demo-deps.yaml`, apply the ConfigMap, and then run:
 
 ~~~bash
 kubectl apply -f demo-deps.yaml
@@ -494,60 +494,60 @@ kubectl -n lab-config-error rollout restart deployment/config-check
 kubectl -n lab-config-error get pods -w
 ~~~
 
-Lúc đó Pod mới yêu cầu `api_endpoint` nhưng ConfigMap chỉ có `api_url`, nên chờ lỗi cấu hình. Khôi phục đúng khóa `api_endpoint` trong file và apply lại. Kubelet sẽ thử tạo container đang lỗi; không cần buộc restart lần nữa nếu sự cố chỉ do dependency bị thiếu.
+Now the new Pod requests `api_endpoint` while the ConfigMap only has `api_url`, producing a config error. Restore the `api_endpoint` key in the file and reapply. Kubelet will retry creating the failing container; no extra restart is needed if the issue was solely a missing dependency.
 
-### Bước 5 — Dọn dẹp lab
+### Step 5 — Clean Up the Lab
 
-Sau khi xác nhận không có tài nguyên quan trọng khác trong namespace lab đã tạo riêng:
+After confirming there are no other important resources in the dedicated lab namespace:
 
 ~~~bash
 kubectl delete namespace lab-config-error
 ~~~
 
-Lệnh xóa namespace là thao tác phá hủy các tài nguyên bên trong; chỉ dùng với namespace lab thuộc quyền quản lý của bạn.
+Deleting a namespace is destructive to everything inside it; only run this on a lab namespace under your management.
 
-### Checklist kết quả
+### Outcome Checklist
 
-- Khi thiếu dependency, bạn chỉ ra được `waiting.reason` và thông báo tên ConfigMap/Secret trong `Events`.
-- Có thể phân biệt “thiếu đối tượng” với “đối tượng tồn tại nhưng thiếu khóa”.
-- Sau khi bổ sung dependency, Pod mới hoặc Pod đang chờ có thể được kubelet đưa về trạng thái chạy.
-- Khi sửa giá trị cho **container đang chạy**, bạn hiểu vì sao biến môi trường không tự thay đổi.
-- Bạn không cần đọc giá trị Secret thật để chẩn đoán tên khóa.
+- When a dependency is missing, you can point out `waiting.reason` and the ConfigMap/Secret name reported in `Events`.
+- You can distinguish "missing object" from "object exists but missing key".
+- After adding the dependency, a new or waiting Pod can be brought to running state by kubelet.
+- When changing values for a **running container**, you understand why environment variables do not update automatically.
+- You do not need to read real Secret values to diagnose key names.
 
-## 8. Xử lý đúng trong Deployment và hệ thống GitOps/Helm
+## 8. Handling Properly in Deployments and GitOps/Helm Systems
 
-### 8.1. Sửa nguồn chân lý, không sửa mỗi Pod đang lỗi
+### 8.1. Fix the Source of Truth, Not Only the Failing Pod
 
-Pod do Deployment quản lý là tài nguyên có thể bị thay thế. Nếu trực tiếp `kubectl edit pod` hoặc tạo thủ công một ConfigMap để “vá tạm”, lần reconcile/rollout sau có thể tái xuất hiện lỗi.
+Pods managed by a Deployment are replaceable resources. If you run `kubectl edit pod` directly or manually create a ConfigMap as a "temporary patch", the next reconcile/rollout can reintroduce the error.
 
-Quy trình vận hành nên là:
+The operational workflow should be:
 
-1. Xác định owner của Pod và tên release đang triển khai, ví dụ Deployment/ReplicaSet hoặc Helm release.
-2. So sánh manifest trên cluster với cấu hình được quản lý trong Git, Helm values hoặc Kustomize overlay.
-3. Sửa đúng tên tài nguyên, khóa, namespace và trình tự cung cấp Secret/ConfigMap ở **nguồn triển khai**.
-4. Đồng bộ lại qua pipeline/GitOps theo quy trình tổ chức, rồi theo dõi Pod Events và rollout.
-5. Kiểm tra readiness, logs/metrics sau khi container chạy để bảo đảm đã giải quyết sự cố nghiệp vụ chứ không chỉ hết trạng thái chờ.
+1. Identify the Pod's owner and the active release name, such as Deployment/ReplicaSet or Helm release.
+2. Compare the live cluster manifest against the configuration managed in Git, Helm values, or Kustomize overlays.
+3. Fix the resource name, key, namespace, and Secret/ConfigMap provisioning order at the **deployment source**.
+4. Sync again through your pipeline/GitOps according to organizational procedures, then monitor Pod Events and the rollout.
+5. Check readiness and logs/metrics after the container starts to confirm the business issue is resolved, not just the waiting state.
 
-Nếu dùng Kustomize `configMapGenerator` hoặc `secretGenerator`, tên tài nguyên có thể mang hậu tố hash; Kustomize thường có cơ chế cập nhật tham chiếu trong các trường được nhận diện, nhưng overlay hoặc cấu hình tùy biến có thể khiến một tham chiếu không được rewrite. Xem **manifest đã render** và **tên tài nguyên thực trong namespace** để xác nhận. Với Helm, đối chiếu tên thực tế do chart sinh ra, bao gồm tiền tố release và namespace.
+When using Kustomize `configMapGenerator` or `secretGenerator`, resource names may carry a hash suffix; Kustomize usually updates references in recognized fields, but overlays or custom structures can leave a reference unrewritten. Inspect the **rendered manifest** and **actual resource names in the namespace** to confirm. For Helm, compare the actual names generated by the chart, including release prefixes and namespaces.
 
-### 8.2. Khi nào cần rollout restart?
+### 8.2. When Is a Rollout Restart Needed?
 
-| Tình huống | Hành động thường phù hợp |
+| Situation | Usually Appropriate Action |
 |---|---|
-| Pod đang chờ `CreateContainerConfigError` do ConfigMap/Secret chưa tồn tại | Tạo hoặc sửa đúng dependency; quan sát kubelet retry trước |
-| Pod đang chờ do tham chiếu tên/khóa sai trong Pod template | Sửa template ở nguồn rồi rollout tạo Pod mới |
-| Pod đã chạy, cần cập nhật **giá trị biến môi trường** từ ConfigMap/Secret | Cần Pod/container mới để lấy giá trị; thực hiện rollout có kiểm soát |
-| Pod đã chạy, ConfigMap/Secret mount dạng volume thông thường được cập nhật | Xác minh cơ chế update và cách ứng dụng reload; restart nếu ứng dụng cần |
-| Pod mount ConfigMap/Secret qua `subPath` | Cần tạo Pod mới nếu muốn dùng nội dung tệp mới |
-| Chỉ có một sự kiện lỗi cũ, Pod đã `Running`/`Ready` | Kiểm tra sự kiện mới và health; không restart chỉ vì Event lịch sử |
+| Pod waiting in `CreateContainerConfigError` because ConfigMap/Secret does not exist yet | Create or fix the dependency; observe kubelet retry first |
+| Pod waiting due to wrong name/key reference in Pod template | Fix template at source and roll out new Pods |
+| Pod already running, need to update **environment variable values** from ConfigMap/Secret | New Pods/containers are needed to pick up values; perform a controlled rollout |
+| Pod already running, ConfigMap/Secret mounted as normal volume was updated | Verify update propagation and how the app reloads; restart if the app requires it |
+| Pod mounts ConfigMap/Secret via `subPath` | New Pods are required to pick up updated file contents |
+| Only an old error event exists, Pod is already `Running`/`Ready` | Check recent Events and health; do not restart just for historical Events |
 
-`kubectl rollout restart` trên Deployment làm thay đổi Pod template và kích hoạt rollout, có thể gây tác động khi replica không đủ, readiness sai hoặc disruption budget không phù hợp. Không dùng như câu lệnh chữa mọi sự cố.
+`kubectl rollout restart` on a Deployment modifies the Pod template and triggers a rollout, which can cause impact if replicas are insufficient, readiness is misconfigured, or disruption budgets are unsuitable. Do not treat it as a universal fix-all command.
 
-### 8.3. Trình tự triển khai an toàn
+### 8.3. Safe Deployment Ordering
 
-Trong pipeline, bảo đảm các dependency **đã tồn tại và được xác nhận** trước hoặc cùng đợt với workload cần dùng chúng. Với Secret do controller ngoài cung cấp, phải xét tính bất đồng bộ: đối tượng custom resource đã được tạo chưa chắc Secret đích đã được reconcile xong.
+In pipelines, ensure dependencies **already exist and are verified** before or alongside the workload consuming them. For Secrets provisioned by an external controller, account for asynchrony: creating a custom resource does not mean the target Secret has finished reconciling.
 
-Có thể đặt bước kiểm tra trong pipeline:
+You can add verification steps in your pipeline:
 
 ~~~bash
 kubectl -n orders get configmap checkout-settings
@@ -555,78 +555,78 @@ kubectl -n orders get secret checkout-credentials
 kubectl -n orders rollout status deployment/checkout-api --timeout=180s
 ~~~
 
-Các lệnh `get` mới xác nhận tồn tại, **chưa xác nhận đủ khóa**. Với dependency bắt buộc, cần validation của schema, key names hoặc admission/CI kiểm tra manifest đã render. Tránh biến điều kiện “có Secret bất kỳ” thành tín hiệu release thành công.
+`get` commands only verify existence; **they do not verify all keys are present**. For required dependencies, validate schemas, key names, or use admission/CI checks on rendered manifests. Avoid treating "any Secret exists" as a signal of release readiness.
 
-## 9. Những lỗi chẩn đoán và cách tránh
+## 9. Diagnostic Pitfalls and How to Avoid Them
 
-| Kết luận vội vàng | Vì sao có thể sai | Cách xác minh |
+| Hasty Conclusion | Why It Can Be Wrong | How to Verify |
 |---|---|---|
-| “Pod Pending nên thiếu CPU.” | `Pending` còn bao gồm container đang chờ cấu hình sau scheduling | Xem `PodScheduled`, `waiting.reason` và Events |
-| “Lỗi Secret nên phải cấp RBAC cho ServiceAccount của ứng dụng.” | Kubelet thường lấy Secret phục vụ env/volume thay Pod qua quyền và cơ chế node, không đòi ứng dụng gọi API bằng ServiceAccount của nó | Đọc thông báo kubelet và kiểm tra tên/key/namespace trước; nếu Events nói `Forbidden` mới điều tra authorization tương ứng |
-| “Secret có trong cluster rồi.” | Secret có thể ở namespace khác hoặc sai tên | `kubectl -n <namespace> get secret <name>` |
-| “Tên đối tượng đúng thì đủ.” | `secretKeyRef`/`configMapKeyRef` còn đòi khóa bên trong | So sánh `key` với danh sách khóa thực tế |
-| “Đổi ConfigMap là process chạy sẽ nhận env mới.” | Env được giải quyết khi tạo container | Tạo Pod mới qua rollout phù hợp |
-| “Cứ xóa Pod là sửa được.” | Deployment sẽ tạo Pod với template lỗi tương tự | Sửa dependency hoặc Pod template tại nguồn |
-| “Không có log thì không điều tra được.” | Container chưa khởi chạy nên Events và status mới là nguồn chính | `describe pod`, `waiting.message` |
-| “Mọi lỗi ConfigMap/Secret đều là CreateContainerConfigError.” | Mount volume thường báo `FailedMount`; giá trị sai có thể gây lỗi runtime | Đọc trạng thái và Events thực tế |
-| “Đặt `optional: true` là an toàn.” | Có thể che mất cấu hình bắt buộc | Đối chiếu hợp đồng cấu hình và fallback của ứng dụng |
-| “Vừa hết CreateContainerConfigError là deployment khỏe.” | Container còn có thể crash hoặc không Ready | Theo dõi readiness, logs, metrics và rollout status |
+| "Pod is Pending, so CPU is insufficient." | `Pending` also covers containers waiting on config after scheduling | Check `PodScheduled`, `waiting.reason`, and Events |
+| "Secret error means we must grant RBAC to the app's ServiceAccount." | Kubelet normally fetches Secrets for env/volumes on the Pod's behalf using node permissions/mechanisms, not the app's ServiceAccount API calls | Read kubelet messages and verify name/key/namespace first; only investigate authorization if Events say `Forbidden` |
+| "The Secret is already in the cluster." | The Secret may be in a different namespace or have a different name | `kubectl -n <namespace> get secret <name>` |
+| "Having the right object name is enough." | `secretKeyRef`/`configMapKeyRef` also require the inner key | Compare `key` against the actual list of keys |
+| "Updating the ConfigMap makes the running process pick up new env vars." | Env vars are resolved at container creation | Create new Pods via an appropriate rollout |
+| "Just delete the Pod to fix it." | The Deployment will create a new Pod with the same broken template | Fix the dependency or Pod template at the source |
+| "No logs means it cannot be investigated." | Container has not started, so Events and status are the primary sources | `describe pod`, `waiting.message` |
+| "Every ConfigMap/Secret error produces CreateContainerConfigError." | Volume mounts typically report `FailedMount`; bad values can cause runtime crashes | Read actual status and Events |
+| "Setting `optional: true` is safe." | Can hide mandatory configuration | Verify config contract and application fallback behavior |
+| "Once CreateContainerConfigError disappears, the deployment is healthy." | Container can still crash or fail readiness | Monitor readiness, logs, metrics, and rollout status |
 
-## 10. Quy trình phản ứng sự cố production
+## 10. Production Incident Response Workflow
 
-Khi một release Kubernetes phát sinh `CreateContainerConfigError`, ưu tiên xác nhận **phạm vi ảnh hưởng** và **nguyên nhân cụ thể** trước khi can thiệp.
+When a Kubernetes release triggers `CreateContainerConfigError`, prioritize confirming the **scope of impact** and **exact cause** before intervening.
 
-**Giai đoạn 1 — Khoanh vùng.** Ghi lại namespace, Deployment, Pod/ReplicaSet bị ảnh hưởng, image/version, thời điểm rollout, số Pod Ready và số Pod chờ. Kiểm tra liệu replica phiên bản cũ còn phục vụ traffic hay không. Điều này ảnh hưởng đến mức khẩn cấp và lựa chọn rollback.
+**Phase 1 — Scope.** Record namespace, Deployment, affected Pods/ReplicaSets, image/version, rollout timestamp, Ready Pod count, and waiting Pod count. Check whether older-version replicas are still serving traffic. This governs urgency and rollback choices.
 
-**Giai đoạn 2 — Trích bằng chứng.** Chụp lại phần `State/Reason/Message` của container liên quan và Events mới nhất. Ghi chính xác tên ConfigMap/Secret/khóa kubelet nêu ra. Kiểm tra tham chiếu trong Pod template và danh sách khóa tương ứng; không trích nội dung Secret.
+**Phase 2 — Extract Evidence.** Capture `State/Reason/Message` of the affected container and the latest Events. Record the exact ConfigMap/Secret/key name reported by kubelet. Inspect references in the Pod template and corresponding key lists; do not extract Secret values.
 
-**Giai đoạn 3 — Đối chiếu nguồn triển khai.** Nếu Secret chưa xuất hiện do hệ thống quản lý secret đang lỗi, điều tra controller hoặc pipeline phụ thuộc. Nếu template sai tên/khóa, sửa ở source control/Helm/Kustomize. Nếu lỗi chỉ xảy ra ở release mới và ảnh hưởng production, rollback có thể là biện pháp khôi phục dịch vụ theo quy trình tổ chức, nhưng chỉ hiệu quả khi revision cũ và các dependency của nó vẫn hợp lệ.
+**Phase 3 — Cross-Reference Deployment Source.** If a Secret has not appeared because the secret management system is failing, investigate that controller or upstream pipeline. If the template has the wrong name/key, fix it in source control/Helm/Kustomize. If the error only affects the new release and impacts production, rolling back may restore service per organizational procedure—provided the previous revision and its dependencies remain valid.
 
-**Giai đoạn 4 — Sửa và xác nhận.** Sau khi apply hoặc đồng bộ cấu hình, theo dõi kubelet retry, Pod Ready, rollout progress và các lỗi tiếp theo. Nếu trạng thái chuyển từ `CreateContainerConfigError` sang `CrashLoopBackOff`, đó là một vấn đề **khác ở giai đoạn khởi động ứng dụng** cần kiểm tra logs và probes; không đánh dấu sự cố đã hoàn tất chỉ dựa vào status cũ biến mất.
+**Phase 4 — Fix and Confirm.** After applying or syncing configuration, monitor kubelet retries, Pod readiness, rollout progress, and subsequent errors. If the status transitions from `CreateContainerConfigError` to `CrashLoopBackOff`, that is a **separate error at the application startup stage** requiring log and probe inspection; do not mark the incident resolved just because the old status vanished.
 
-**Giai đoạn 5 — Ngăn tái phát.** Bổ sung kiểm tra tên/key dependency trong CI, đồng bộ thứ tự triển khai, xác nhận Secret đích đã reconcile, kiểm soát quyền cập nhật tài nguyên và ghi nhận các thay đổi tên/khóa trong contract cấu hình. Dùng giám sát theo `kube_pod_container_status_waiting_reason` hoặc tín hiệu Kubernetes tương đương nếu hệ thống metrics đã thu thập, kết hợp cảnh báo theo thời gian và số replica ảnh hưởng để tránh cảnh báo quá nhạy trên lỗi thoáng qua.
+**Phase 5 — Prevent Recurrence.** Add dependency name/key validation in CI, align deployment ordering, verify target Secret reconciliation, control resource update permissions, and document name/key changes in configuration contracts. Use monitoring such as `kube_pod_container_status_waiting_reason` or equivalent Kubernetes signals if collected, combining duration and affected-replica thresholds to avoid noisy alerts on transient delays.
 
-### Bộ lệnh kiểm tra cuối cùng
+### Final Verification Command Set
 
 ~~~bash
 kubectl -n orders get deployment checkout-api
 kubectl -n orders get pods -l app=checkout-api -o wide
-kubectl -n orders describe pod <TEN_POD>
+kubectl -n orders describe pod <POD_NAME>
 kubectl -n orders get events --sort-by=.lastTimestamp
 kubectl -n orders rollout status deployment/checkout-api --timeout=180s
 ~~~
 
-Nếu Pod đã Running nhưng không Ready, kiểm tra tiếp readiness probes và log đúng container. Với container chưa từng khởi động, đừng coi `kubectl logs` là nguồn chẩn đoán duy nhất.
+If the Pod is Running but not Ready, inspect readiness probes and logs for the right container next. For containers that never started, never treat `kubectl logs` as the sole diagnostic source.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check Scenarios
 
-**Tình huống A:** Deployment trong namespace `orders` yêu cầu `secretKeyRef.name=payment-secret`, nhưng Secret cùng tên chỉ tồn tại ở namespace `payments`.
+**Scenario A:** A Deployment in namespace `orders` requires `secretKeyRef.name=payment-secret`, but a Secret with that name only exists in namespace `payments`.
 
-**Giải thích:** tham chiếu Pod không truy cập Secret xuyên namespace; cần Secret hợp lệ trong `orders` hoặc điều chỉnh kiến trúc phân phối secret. Việc đổi namespace trong biến môi trường không tự thay đổi cơ chế tham chiếu.
+**Explanation:** Pod references cannot access Secrets across namespaces; a valid Secret is needed in `orders`, or the secret distribution architecture must be adjusted. Changing a namespace inside an environment variable does not change the reference mechanism.
 
-**Tình huống B:** ConfigMap tồn tại, nhưng Pod yêu cầu `key: APP_PORT` trong khi `data` chỉ có `app_port`.
+**Scenario B:** The ConfigMap exists, but the Pod requests `key: APP_PORT` while `data` only has `app_port`.
 
-**Giải thích:** khác tên và chữ hoa/thường; với `configMapKeyRef` bắt buộc, kubelet có thể báo thiếu khóa và chờ `CreateContainerConfigError`. Sửa contract key ở nguồn.
+**Explanation:** Name and case mismatch; with a required `configMapKeyRef`, kubelet can report the missing key and wait in `CreateContainerConfigError`. Fix the key contract at the source.
 
-**Tình huống C:** ConfigMap mount tại `/etc/app/config.yaml` bị thiếu, Pod hiện `ContainerCreating` và Event `FailedMount`.
+**Scenario C:** A ConfigMap mounted at `/etc/app/config.yaml` is missing; the Pod shows `ContainerCreating` and Event `FailedMount`.
 
-**Giải thích:** lỗi nằm ở khâu chuẩn bị volume. Không nên ép chẩn đoán thành `CreateContainerConfigError`; kiểm tra đối tượng, `items[].key`, đường mount, và quyền hệ thống liên quan.
+**Explanation:** The error is at the volume preparation stage. Do not force-fit the diagnosis into `CreateContainerConfigError`; inspect the object, `items[].key`, mount path, and relevant system permissions.
 
-**Tình huống D:** Tăng `optional: true` giúp Pod chạy nhưng ứng dụng crash vì thiếu credential.
+**Scenario D:** Adding `optional: true` lets the Pod run, but the application crashes due to missing credentials.
 
-**Giải thích:** đã bỏ qua lớp kiểm tra dependency của kubelet, nhưng ứng dụng vẫn cần credential. Khôi phục tham chiếu bắt buộc và đảm bảo Secret hợp lệ là cách phù hợp hơn.
+**Explanation:** Kubelet's dependency check was bypassed, yet the application still needs credentials. Restoring the required reference and ensuring a valid Secret is the proper fix.
 
-**Tình huống E:** Secret đã được sửa khi Pod đang chạy nhưng ứng dụng vẫn dùng credential cũ từ env.
+**Scenario E:** A Secret was updated while the Pod was running, yet the application still uses the old credential from env.
 
-**Giải thích:** biến môi trường không tự cập nhật trong process đang chạy. Cần rollout tạo Pod mới, có kiểm soát sẵn sàng dịch vụ và kế hoạch xoay vòng credential.
+**Explanation:** Environment variables do not automatically update in running processes. A rollout creating new Pods is needed, with service readiness checks and credential rotation planning.
 
-## 12. Những nguyên tắc cần ghi nhớ
+## 12. Key Principles to Remember
 
-1. `CreateContainerConfigError` là **lý do container đang chờ**, thường do kubelet không thể giải quyết một tham chiếu cấu hình bắt buộc.
-2. Ưu tiên `kubectl describe pod`, `waiting.message` và **Events**: chúng chỉ ra tài nguyên hoặc khóa bị thiếu rõ hơn `kubectl get pods`.
-3. Kiểm tra đủ **namespace, tên đối tượng, tên khóa, loại tham chiếu và container liên quan**; namespace của Secret/ConfigMap phải trùng namespace Pod đối với tham chiếu env/volume thông thường.
-4. Phân biệt lỗi **env/envFrom** với lỗi **mount volume** và lỗi **ứng dụng đã chạy rồi crash**. Mỗi loại cần nguồn bằng chứng và cách khắc phục khác nhau.
-5. Sửa tại **nguồn cấu hình được quản lý** rồi để controller/kubelet reconcile. Tạo lại Pod chỉ khi cần áp dụng Pod template mới hoặc cập nhật env trong process đang chạy.
-6. Không xuất nội dung Secret để debug, không dùng `optional: true` để che dependency bắt buộc, và luôn kiểm chứng **Ready + rollout + hành vi ứng dụng** sau khi sửa.
+1. `CreateContainerConfigError` is a **container waiting reason**, usually because kubelet cannot resolve a required configuration reference.
+2. Prioritize `kubectl describe pod`, `waiting.message`, and **Events**: they pinpoint missing resources or keys more clearly than `kubectl get pods`.
+3. Check **namespace, object name, key name, reference type, and container**; Secret/ConfigMap namespaces must match the Pod's namespace for standard env/volume references.
+4. Distinguish **env/envFrom** errors from **volume mount** errors and **post-startup application crashes**. Each requires different evidence and fixes.
+5. Fix at the **managed configuration source** and let controllers/kubelet reconcile. Recreate Pods only when applying an updated Pod template or refreshing env vars in running processes.
+6. Never print Secret contents for debugging, never use `optional: true` to hide required dependencies, and always verify **Ready + rollout + application behavior** after fixing.
 
-Khi nắm rõ ranh giới giữa kubelet, tham chiếu ConfigMap/Secret và vòng đời container, bạn có thể xử lý `CreateContainerConfigError` theo một chuỗi kiểm chứng được: **xác định Pod và container lỗi → đọc Events → đối chiếu đối tượng/khóa/namespace → sửa nguồn cấu hình → xác nhận workload trở lại trạng thái mong muốn**.
+Once you understand the boundary between kubelet, ConfigMap/Secret references, and container lifecycle, you can resolve `CreateContainerConfigError` in a verifiable sequence: **identify the failing Pod and container → read Events → match object/key/namespace → fix configuration source → confirm workload returns to desired state**.

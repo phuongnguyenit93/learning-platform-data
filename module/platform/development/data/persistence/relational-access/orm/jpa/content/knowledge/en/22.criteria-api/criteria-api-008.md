@@ -1,18 +1,18 @@
-# Nhóm, lọc nhóm và sắp xếp kết quả
+# Grouping, Filtering Groups, and Ordering Results
 
-## 1. Từ danh sách entity đến báo cáo tổng hợp
+## 1. From entity lists to aggregate reports
 
-Trong Jakarta Persistence (JPA), **Criteria API** cho phép xây dựng truy vấn bằng các đối tượng Java thay vì ghép chuỗi JPQL. Khi làm báo cáo, ba thao tác quan trọng là:
+In Jakarta Persistence (JPA), the **Criteria API** lets you build queries using Java objects instead of concatenating JPQL strings. When writing reports, three essential operations are:
 
-- **Nhóm (`GROUP BY`):** gom nhiều hàng có chung giá trị khóa nhóm thành một nhóm logic.
-- **Lọc nhóm (`HAVING`):** giữ hoặc loại **cả nhóm** sau khi tính các biểu thức tổng hợp như `COUNT`, `SUM` hoặc `AVG`.
-- **Sắp xếp (`ORDER BY`):** xác định thứ tự kết quả, bao gồm thứ tự theo khóa nhóm và theo giá trị tổng hợp.
+- **Grouping (`GROUP BY`):** collapses multiple rows sharing the same grouping key values into one logical group.
+- **Filtering groups (`HAVING`):** keeps or discards **entire groups** after computing aggregate expressions such as `COUNT`, `SUM`, or `AVG`.
+- **Ordering (`ORDER BY`):** specifies output row order, including sorting by grouping keys and by aggregate values.
 
-Ví dụ, một hệ thống bán hàng muốn biết:
+For example, suppose a sales system asks:
 
-> Với từng vùng kinh doanh, có bao nhiêu đơn hàng đã thanh toán, tổng số tiền là bao nhiêu; chỉ hiển thị vùng có từ hai đơn đã thanh toán trở lên, xếp theo doanh thu giảm dần.
+> For each sales region, how many paid orders exist and what is the total amount; display only regions with at least two paid orders, sorted by revenue descending.
 
-JPQL tương ứng có thể là:
+The corresponding JPQL could be:
 
 ```jpql
 SELECT c.regionCode, COUNT(o.id), SUM(o.totalAmount)
@@ -24,7 +24,7 @@ HAVING COUNT(o.id) >= :minimumCount
 ORDER BY SUM(o.totalAmount) DESC, c.regionCode ASC
 ```
 
-Trong Criteria API, cùng ý định được xây bằng các phương thức:
+In Criteria API, the same intent is built with:
 
 ```java
 query.groupBy(region);
@@ -32,15 +32,15 @@ query.having(cb.ge(orderCount, minimumCount));
 query.orderBy(cb.desc(revenue), cb.asc(region));
 ```
 
-Điểm quan trọng là **`WHERE` lọc hàng trước khi nhóm**, còn **`HAVING` lọc nhóm sau khi tính aggregate**. `ORDER BY` chỉ quyết định thứ tự những hàng kết quả đã còn lại.
+Key distinction: **`WHERE` filters individual rows before grouping**, whereas **`HAVING` filters groups after aggregates are computed**. `ORDER BY` only dictates the presentation order of surviving result rows.
 
-Bài học này xây một mô hình dữ liệu, thực hiện truy vấn bằng Criteria API từ cơ bản đến động, giải thích những bẫy về join, nhóm rỗng, dữ liệu `NULL`, kiểu kết quả, phân trang và hiệu năng.
+This lesson constructs a domain model, writes Criteria API queries from fundamentals to dynamic reports, and explains pitfalls involving joins, empty groups, `NULL` values, return types, pagination, and performance.
 
-## 2. Mô hình entity và dữ liệu giả định
+## 2. Entity model and sample dataset
 
-### 2.1. Hai entity làm nền
+### 2.1. Two foundational entities
 
-Giả sử mỗi `PurchaseOrder` thuộc một `Customer`. Khách hàng có mã vùng `regionCode`, đơn hàng có trạng thái, thời điểm và tổng tiền.
+Suppose each `PurchaseOrder` belongs to one `Customer`. A customer has a region code `regionCode`, and an order has a status, placement timestamp, and total amount.
 
 **`OrderStatus.java`**
 
@@ -144,9 +144,9 @@ public class PurchaseOrder {
 }
 ```
 
-### 2.2. Lược đồ SQL minh họa
+### 2.2. Illustrative SQL schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE customers (
@@ -167,13 +167,13 @@ CREATE INDEX ix_orders_customer_id
     ON purchase_orders(customer_id);
 ```
 
-Trong Criteria API, dùng các **thuộc tính Java** như `totalAmount` và `regionCode`, không phải các tên cột vật lý `total_amount` hay `region_code`.
+In Criteria API, reference **Java properties** such as `totalAmount` and `regionCode`, not physical column names `total_amount` or `region_code`.
 
-### 2.3. Dữ liệu mẫu
+### 2.3. Sample data
 
-Giả sử dữ liệu Customers:
+Assume `Customers`:
 
-| ID | Họ tên | Vùng |
+| ID | Full name | Region |
 |---:|---|---|
 | 1 | An | HCM |
 | 2 | Bình | HCM |
@@ -181,7 +181,7 @@ Giả sử dữ liệu Customers:
 | 4 | Dũng | DN |
 | 5 | Em | HN |
 
-Các PurchaseOrder:
+`PurchaseOrder`s:
 
 | Order ID | Customer | Status | Total amount |
 |---:|---|---|---:|
@@ -192,32 +192,32 @@ Các PurchaseOrder:
 | 105 | Dũng | NEW | 300000 |
 | 106 | Em | PAID | 200000 |
 
-Chi chưa có đơn hàng. Dữ liệu được chọn để giúp kiểm tra bằng suy luận:
+Chi has zero orders yet. These rows are crafted for mental verification:
 
-- Nếu chỉ xét các Order `PAID`: vùng HCM có **3 đơn**, HN có **1 đơn**, DN có **0 đơn**.
-- Nếu xét **mọi** Order: HCM có **4 đơn**, HN có **1 đơn**, DN có **1 đơn**.
-- Vùng HCM có hai Customer là An và Bình; HN có Chi và Em; DN có Dũng.
+- Counting only `PAID` orders: region HCM has **3 orders**, HN has **1 order**, and DN has **0 orders**.
+- Counting **all** orders: HCM has **4 orders**, HN has **1 order**, and DN has **1 order**.
+- HCM has two customers (An and Bình); HN has Chi and Em; DN has Dũng.
 
-Những số liệu này dùng để giải thích truy vấn, không phải kết quả đọc từ cơ sở dữ liệu thực tế.
+These figures illustrate query semantics, rather than live database query output.
 
-## 3. Các lớp Criteria API cần biết
+## 3. Essential Criteria API types
 
-Các kiểu thường gặp nằm trong package `jakarta.persistence.criteria`:
+Common types live in `jakarta.persistence.criteria`:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `CriteriaBuilder` | Tạo biểu thức, aggregate, predicate, sắp xếp |
-| `CriteriaQuery<T>` | Đối tượng mô tả truy vấn với kiểu kết quả `T` |
-| `Root<T>` | Entity nguồn của mệnh đề `FROM` |
-| `Join<X,Y>` | Association join từ entity/nguồn `X` sang `Y` |
-| `Path<T>` | Đường dẫn đến thuộc tính Java có kiểu `T` |
-| `Expression<T>` | Biểu thức có thể được tính trong truy vấn |
-| `Predicate` | Điều kiện boolean dùng trong `WHERE`/`HAVING` |
-| `Order` | Cấu trúc sắp xếp do `cb.asc` hoặc `cb.desc` tạo |
-| `Tuple` | Một hàng kết quả chứa nhiều cột được chọn |
-| `TypedQuery<T>` | Truy vấn đã được tạo từ `CriteriaQuery<T>` để bind tham số, phân trang và lấy dữ liệu |
+| `CriteriaBuilder` | Builds expressions, aggregates, predicates, and ordering |
+| `CriteriaQuery<T>` | Query tree descriptor with result type `T` |
+| `Root<T>` | Source entity in the `FROM` clause |
+| `Join<X,Y>` | Association join from source `X` to `Y` |
+| `Path<T>` | Path to a Java attribute of type `T` |
+| `Expression<T>` | Expression evaluated within a query |
+| `Predicate` | Boolean condition used in `WHERE`/`HAVING` |
+| `Order` | Sort instruction created by `cb.asc` or `cb.desc` |
+| `Tuple` | A single result row holding multiple selected columns |
+| `TypedQuery<T>` | Executable query created from `CriteriaQuery<T>` supporting parameter binding, pagination, and fetching |
 
-Đoạn khởi đầu:
+Boilerplate setup:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -232,20 +232,20 @@ Root<PurchaseOrder> order = cq.from(PurchaseOrder.class);
 Join<PurchaseOrder, Customer> customer = order.join("customer");
 ```
 
-Ở đây:
+Here:
 
-- `em` là `EntityManager` còn hoạt động.
-- `cq` sẽ trả các hàng `Tuple` thay vì toàn bộ entity.
-- `order` trỏ tới `PurchaseOrder` trong `FROM`.
-- `customer` đi qua association Java `PurchaseOrder.customer`.
+- `em` is an active `EntityManager`.
+- `cq` returns `Tuple` rows rather than full entities.
+- `order` points to `PurchaseOrder` in `FROM`.
+- `customer` navigates the Java association `PurchaseOrder.customer`.
 
-Một cách viết Criteria API có thể hơi dài hơn JPQL dạng chuỗi, nhưng đặc biệt hữu ích khi cần **tạo điều kiện động** hoặc **tái sử dụng các Expression** trong `SELECT`, `HAVING` và `ORDER BY`.
+Criteria API can look more verbose than string-based JPQL, yet it excels when **constructing dynamic conditions** or **reusing `Expression` objects** across `SELECT`, `HAVING`, and `ORDER BY`.
 
-## 4. `groupBy()`: tạo nhóm theo một thuộc tính
+## 4. `groupBy()`: grouping by one attribute
 
-### 4.1. Ví dụ: đếm số đơn của từng vùng
+### 4.1. Example: counting orders per region
 
-Với dữ liệu trên, nhóm mọi Order theo mã vùng của Customer:
+Using the sample dataset, group all orders by the customer's region code:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -267,16 +267,16 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Giải thích từng bước:
+Step by step:
 
-1. `cq.from(PurchaseOrder.class)` quyết định nguồn hàng được tính là **Order**.
-2. `o.join("customer")` lấy vùng của Customer tương ứng.
-3. `cb.count(o.get("id"))` tính số Order trong từng nhóm.
-4. `groupBy(region)` gom các hàng có cùng `regionCode`.
-5. `multiselect` trả một hàng cho mỗi vùng với mã vùng và số đơn.
-6. `orderBy(cb.asc(region))` sắp theo mã vùng tăng dần.
+1. `cq.from(PurchaseOrder.class)` fixes the counted row source as **Order**.
+2. `o.join("customer")` reaches the matching `Customer`'s region.
+3. `cb.count(o.get("id"))` counts orders inside each group.
+4. `groupBy(region)` gathers rows sharing `regionCode`.
+5. `multiselect` returns one row per region with code and order count.
+6. `orderBy(cb.asc(region))` sorts alphabetically by region code.
 
-Kết quả logic với dữ liệu mẫu:
+Logical result on sample data:
 
 | region | orderCount |
 |---|---:|
@@ -284,11 +284,11 @@ Kết quả logic với dữ liệu mẫu:
 | HCM | 4 |
 | HN | 1 |
 
-### 4.2. `groupBy` và SELECT có quan hệ chặt chẽ
+### 4.2. Close relationship between `groupBy` and SELECT
 
-Khi một truy vấn có aggregate như `COUNT` và có `GROUP BY`, các biểu thức không được tổng hợp trong `SELECT` phải tương thích với các khóa nhóm theo quy tắc của JPQL và database.
+When a query uses aggregates like `COUNT` alongside `GROUP BY`, non-aggregated expressions in `SELECT` must align with the grouping keys per JPQL and database rules.
 
-Ví dụ hợp lý:
+Valid:
 
 ```java
 cq.multiselect(
@@ -298,45 +298,45 @@ cq.multiselect(
 cq.groupBy(c.get("regionCode"));
 ```
 
-Ví dụ không hợp lý về mặt ý định và có thể bị provider/database từ chối:
+Invalid in intent and prone to provider/database rejection:
 
 ```java
 cq.multiselect(
     c.get("regionCode"),
-    c.get("fullName"),        // Không được nhóm hoặc aggregate.
+    c.get("fullName"),        // Neither grouped nor aggregated.
     cb.count(o.get("id"))
 );
 cq.groupBy(c.get("regionCode"));
 ```
 
-Trong một vùng có thể có nhiều Customer mang `fullName` khác nhau. Query không xác định nên chọn tên ai làm đại diện. Không dựa vào việc một database cụ thể chấp nhận một phép GROUP BY nới lỏng để coi truy vấn là portable.
+One region contains multiple customers with different `fullName` values. The query leaves undefined which name should represent the group. Never rely on a permissive database accepting loose `GROUP BY` semantics and treat the query as portable.
 
-### 4.3. `groupBy` không phải `DISTINCT`
+### 4.3. `groupBy` is not `DISTINCT`
 
-Hai cách:
+Compare:
 
 ```java
 cq.select(region).distinct(true);
 ```
 
-và:
+and:
 
 ```java
 cq.select(region).groupBy(region);
 ```
 
-có thể cùng trả các vùng duy nhất trong một số tình huống, nhưng khác mục đích:
+Both may yield unique regions in certain cases, yet their purposes differ:
 
-- `DISTINCT` loại các dòng kết quả bị lặp.
-- `GROUP BY` tạo nhóm để tính aggregate và lọc theo điều kiện nhóm.
-- Khi cần `COUNT` hoặc `SUM` theo vùng, nên dùng `GROUP BY`.
-- Không thêm `distinct(true)` vào mọi grouped query theo thói quen; phải xem nó có thêm ý nghĩa gì với phần SELECT hay không.
+- `DISTINCT` removes duplicate result rows.
+- `GROUP BY` forms groups to compute aggregates and evaluate group predicates.
+- Whenever you need `COUNT` or `SUM` per region, use `GROUP BY`.
+- Do not blindly add `distinct(true)` to every grouped query out of habit; check whether it changes `SELECT` semantics.
 
-## 5. Nhóm theo nhiều thuộc tính
+## 5. Grouping by multiple attributes
 
-### 5.1. Theo vùng và trạng thái đơn
+### 5.1. By region and order status
 
-Giả sử cần số Order cho từng cặp `(regionCode, status)`:
+Suppose you need order counts per `(regionCode, status)` pair:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -363,9 +363,9 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Lúc này **một nhóm** là một cặp giá trị: cùng vùng nhưng khác trạng thái sẽ là hai nhóm khác nhau.
+Now **each group** is a pair of values: rows sharing a region with different statuses form separate groups.
 
-Ví dụ kết quả logic:
+Logical output:
 
 | region | status | count |
 |---|---|---:|
@@ -374,11 +374,11 @@ Ví dụ kết quả logic:
 | HCM | PAID | 3 |
 | HN | PAID | 1 |
 
-Không có nhóm `HN/CANCELLED` vì không có hàng Order nào thỏa cặp này. `GROUP BY` không tự tạo các tổ hợp thiếu; muốn hiển thị cả tổ hợp có số 0, cần mô hình dữ liệu/truy vấn ngoài để sinh đầy đủ các cặp hoặc ghép dữ liệu khi trình bày.
+There is no `HN/CANCELLED` group because zero orders match that combination. `GROUP BY` never invents absent combinations; to render zero-count pairs, build a driving set of dimension pairs in data/queries or merge them during presentation.
 
-### 5.2. Các overload của `groupBy`
+### 5.2. `groupBy` overloads
 
-Criteria API cho phép:
+Criteria API accepts:
 
 ```java
 cq.groupBy(region);
@@ -386,40 +386,40 @@ cq.groupBy(region, status);
 cq.groupBy(List.of(region, status));
 ```
 
-Đây là các phương án **thay thế**, không phải ba lệnh cần gọi lần lượt. Lời gọi sau thiết lập danh sách nhóm cho truy vấn theo API tương ứng.
+These are **mutually exclusive alternatives**, not three calls to chain sequentially. A subsequent call replaces the query's grouping list per the API contract.
 
-Nếu muốn nhóm theo nhiều cột, đưa tất cả biểu thức khóa nhóm vào **cùng một lệnh**, tránh vô tình ghi đè hoặc thay đổi cấu hình nhóm từ bước trước.
+To group by multiple columns, pass every grouping expression in **the same call** so later steps do not overwrite earlier grouping keys.
 
-### 5.3. Nhóm theo tên hiển thị có thể gây gộp nhầm
+### 5.3. Grouping by display name risks collapsing entities
 
-Nếu nhóm Customer chỉ bằng `fullName`, hai khách hàng khác ID nhưng cùng tên có thể bị gộp vào một nhóm. Khi mục tiêu là “mỗi Customer”, nên nhóm theo **khóa định danh** và các thuộc tính không aggregate đang chọn:
+Grouping customers solely by `fullName` can merge two customers with different IDs who share the same name. When the intent is "per `Customer`", group by the **identifying key** plus selected non-aggregated columns:
 
 ```java
 cq.groupBy(c.get("id"), c.get("fullName"));
 ```
 
-Nếu mục tiêu là “mỗi tên khách”, nhóm chỉ theo tên có thể đúng, nhưng đó là một báo cáo khác. **Khóa nhóm phải phản ánh câu hỏi nghiệp vụ**.
+If the intent is literally "per customer name", grouping by name alone makes sense, though that is a different report. **Grouping keys must match the business question.**
 
-## 6. Các hàm tổng hợp trong `CriteriaBuilder`
+## 6. Aggregate functions in `CriteriaBuilder`
 
-Các aggregate quyết định giá trị tính cho từng nhóm.
+Aggregates compute summary values per group.
 
-### 6.1. Những phương thức thường dùng
+### 6.1. Common methods
 
-| Hàm Criteria | Ý nghĩa | Kiểu kết quả quan trọng |
+| Criteria function | Meaning | Key result type |
 |---|---|---|
-| `cb.count(expression)` | Đếm biểu thức không null | `Expression<Long>` |
-| `cb.countDistinct(expression)` | Đếm số giá trị khác nhau, không null | `Expression<Long>` |
-| `cb.sum(numberExpression)` | Tính tổng | Phụ thuộc kiểu number expression |
-| `cb.sumAsLong(integerExpression)` | Tổng các số nguyên kiểu Integer dưới dạng Long | `Expression<Long>` |
-| `cb.sumAsDouble(floatExpression)` | Tổng các số Float dưới dạng Double | `Expression<Double>` |
-| `cb.avg(numberExpression)` | Trung bình số học | `Expression<Double>` |
-| `cb.min(numberExpression)` | Giá trị số nhỏ nhất | Phù hợp kiểu numeric expression |
-| `cb.max(numberExpression)` | Giá trị số lớn nhất | Phù hợp kiểu numeric expression |
-| `cb.greatest(expression)` | Giá trị lớn nhất của kiểu có thể so sánh | Ví dụ Date/String theo mapping |
-| `cb.least(expression)` | Giá trị nhỏ nhất của kiểu có thể so sánh | Ví dụ Date/String theo mapping |
+| `cb.count(expression)` | Counts non-null expressions | `Expression<Long>` |
+| `cb.countDistinct(expression)` | Counts distinct non-null values | `Expression<Long>` |
+| `cb.sum(numberExpression)` | Sums numeric values | Depends on numeric expression type |
+| `cb.sumAsLong(integerExpression)` | Sums `Integer` expressions as `Long` | `Expression<Long>` |
+| `cb.sumAsDouble(floatExpression)` | Sums `Float` expressions as `Double` | `Expression<Double>` |
+| `cb.avg(numberExpression)` | Arithmetic average | `Expression<Double>` |
+| `cb.min(numberExpression)` | Minimum numeric value | Matches numeric expression type |
+| `cb.max(numberExpression)` | Maximum numeric value | Matches numeric expression type |
+| `cb.greatest(expression)` | Maximum over a comparable type | E.g. Date/String per mapping |
+| `cb.least(expression)` | Minimum over a comparable type | E.g. Date/String per mapping |
 
-Với `BigDecimal totalAmount`:
+With `BigDecimal totalAmount`:
 
 ```java
 Path<BigDecimal> amount = o.get("totalAmount");
@@ -431,41 +431,41 @@ Expression<BigDecimal> smallest = cb.min(amount);
 Expression<BigDecimal> largest = cb.max(amount);
 ```
 
-Ví dụ này dùng `java.math.BigDecimal`. `cb.avg` trả `Double` theo API, không giữ nguyên `BigDecimal`. Nếu ứng dụng cần chính xác thập phân tuyệt đối cho báo cáo tài chính, hãy xác định chính sách chuyển đổi/làm tròn hoặc cân nhắc tính từ `SUM` và `COUNT` bằng kiểu số phù hợp; không mặc định `Double` là biểu diễn tiền tệ chính xác.
+This snippet uses `java.math.BigDecimal`. `cb.avg` returns `Double` per the API rather than preserving `BigDecimal`. If financial reports demand exact decimal arithmetic, define explicit conversion/rounding policies or compute averages from `SUM` and `COUNT` in an exact numeric type; never assume `Double` preserves exact currency precision.
 
-### 6.2. `COUNT` và `COUNT DISTINCT`
+### 6.2. `COUNT` vs `COUNT DISTINCT`
 
-Giả sử một Customer có ba Order và một truy vấn join thêm bảng OrderLine, mỗi Order có nhiều Line. Khi đó:
+Suppose a `Customer` has three orders and a query also joins `OrderLine`, where each order has multiple lines. Then:
 
 ```java
 cb.count(o.get("id"))
 ```
 
-đếm số **dòng của kết quả join** có ID Order không null, không mặc định là số Order duy nhất.
+counts **joined rows** having a non-null order ID, not necessarily distinct orders.
 
-Nếu mục tiêu là số Order riêng:
+To count unique orders:
 
 ```java
 cb.countDistinct(o.get("id"))
 ```
 
-đếm mỗi ID Order không null một lần trong nhóm.
+counts each non-null order ID once per group.
 
-Đây là khác biệt quan trọng ở báo cáo có nhiều association `OneToMany` hoặc `ManyToMany`.
+This distinction is vital in reports spanning `OneToMany` or `ManyToMany` associations.
 
-### 6.3. `SUM` và giá trị null
+### 6.3. `SUM` and null values
 
-`SUM` bỏ qua các giá trị null trong tập nguồn; nếu tập không có giá trị số non-null, kết quả có thể là null. `COUNT` thì trả 0 trong trường hợp không có phần tử được đếm.
+`SUM` ignores null values in the source set; if no non-null numbers exist, the result can be null. By contrast, `COUNT` returns 0 when zero non-null items are counted.
 
-Vì vậy, với nhóm Customer không có Order khi dùng `LEFT JOIN`:
+Hence, for a customer with zero orders under `LEFT JOIN`:
 
-- `COUNT(o.id)` là **0**.
-- `SUM(o.totalAmount)` có thể là **null**.
-- `AVG(o.totalAmount)` có thể là **null**.
+- `COUNT(o.id)` is **0**.
+- `SUM(o.totalAmount)` can be **null**.
+- `AVG(o.totalAmount)` can be **null**.
 
-Muốn hiển thị số tiền 0, có thể dùng `COALESCE` như phần tiếp theo.
+To display zero amounts, wrap with `COALESCE` as shown later.
 
-### 6.4. Tính tổng tiền theo vùng
+### 6.4. Summing amounts by region
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -491,7 +491,7 @@ cq.multiselect(
 List<Tuple> results = em.createQuery(cq).getResultList();
 ```
 
-Theo dữ liệu mẫu, tổng tiền **mọi Order**, kể cả CANCELLED và NEW, là:
+On the sample data, summing **all orders**, including `CANCELLED` and `NEW`, gives:
 
 | Region | Orders | Revenue |
 |---|---:|---:|
@@ -499,13 +499,13 @@ Theo dữ liệu mẫu, tổng tiền **mọi Order**, kể cả CANCELLED và N
 | HCM | 4 | 2200000 |
 | HN | 1 | 200000 |
 
-Nếu doanh thu chỉ được ghi nhận từ Order PAID, **phải lọc trạng thái trước khi tính SUM**, không dùng tất cả Order như trên.
+If revenue recognizes only `PAID` orders, **filter status before computing `SUM`** rather than summing across all statuses.
 
-## 7. `WHERE` và `HAVING`: hai tầng lọc khác nhau
+## 7. `WHERE` and `HAVING`: two distinct filtering stages
 
-### 7.1. WHERE lọc hàng trước khi chia nhóm
+### 7.1. WHERE filters rows before grouping
 
-Ví dụ đếm số đơn PAID trong từng vùng:
+Example counting `PAID` orders per region:
 
 ```java
 cq.where(cb.equal(o.get("status"), OrderStatus.PAID));
@@ -513,36 +513,36 @@ cq.where(cb.equal(o.get("status"), OrderStatus.PAID));
 cq.groupBy(region);
 ```
 
-Hình dung:
+Flow:
 
 ```text
-Tất cả Order
+All Orders
       |
       v
 WHERE status = PAID
       |
       v
-Chỉ các Order PAID
+Only PAID Orders
       |
       v
 GROUP BY region
       |
       v
-COUNT / SUM từng vùng
+COUNT / SUM per region
 ```
 
-Kết quả trên dữ liệu mẫu:
+Sample data output:
 
-| Vùng | Order PAID | Tổng tiền PAID |
+| Region | PAID Orders | PAID Total |
 |---|---:|---:|
 | HCM | 3 | 2100000 |
 | HN | 1 | 200000 |
 
-Vùng DN không xuất hiện vì nguồn `FROM PurchaseOrder` không có Order PAID nào tại DN.
+Region DN disappears because `FROM PurchaseOrder` contains no `PAID` orders in DN.
 
-### 7.2. HAVING lọc nhóm sau aggregate
+### 7.2. HAVING filters groups after aggregation
 
-Giả sử chỉ muốn vùng có **ít nhất hai Order PAID**:
+Suppose you want only regions with **at least two PAID orders**:
 
 ```java
 Expression<Long> paidCount = cb.count(o.get("id"));
@@ -552,7 +552,7 @@ cq.groupBy(region);
 cq.having(cb.ge(paidCount, 2L));
 ```
 
-Chuỗi logic:
+Logical flow:
 
 ```text
 PurchaseOrder rows
@@ -561,64 +561,64 @@ WHERE status = PAID
       |
 GROUP BY region
       |
-COUNT mỗi region
+COUNT per region
       |
 HAVING COUNT >= 2
       |
-Kết quả: HCM
+Result: HCM
 ```
 
-`cb.ge(paidCount, 2L)` là phép so sánh kiểu số: `paidCount` có kiểu `Expression<Long>` và cận 2L là `long`.
+`cb.ge(paidCount, 2L)` is a numeric comparison: `paidCount` has type `Expression<Long>` and the bound `2L` is `long`.
 
-### 7.3. Đừng đặt aggregate vào WHERE
+### 7.3. Never place aggregates inside WHERE
 
-Không viết theo ý định:
+Do not write:
 
 ```java
-// Không đúng vai trò của WHERE khi dùng aggregate:
+// Improper role for WHERE when using aggregates:
 cq.where(cb.ge(cb.count(o.get("id")), 2L));
 ```
 
-Trong ngữ nghĩa SQL/JPQL, `WHERE` được đánh giá trước bước grouping/aggregate; biểu thức `COUNT` của nhóm thuộc `HAVING`.
+Under SQL/JPQL semantics, `WHERE` evaluates before grouping and aggregation; group `COUNT` predicates belong in `HAVING`.
 
-Cách đúng:
+Correct form:
 
 ```java
 cq.groupBy(region);
 cq.having(cb.ge(cb.count(o.get("id")), 2L));
 ```
 
-### 7.4. Không nhầm “đơn giá lớn” với “tổng doanh thu nhóm lớn”
+### 7.4. Never confuse "high-value single order" with "high-revenue group"
 
-Hai yêu cầu khác nhau:
+Two distinct business rules:
 
-- **Chỉ tính các đơn có số tiền ít nhất 500.000:** dùng `WHERE o.totalAmount >= 500000` trước nhóm.
-- **Chỉ lấy những vùng có tổng tiền của mọi đơn ít nhất 500.000:** dùng `HAVING SUM(o.totalAmount) >= 500000` sau nhóm.
+- **Include only orders of at least 500,000:** apply `WHERE o.totalAmount >= 500000` before grouping.
+- **Return only regions whose orders sum to at least 500,000:** apply `HAVING SUM(o.totalAmount) >= 500000` after grouping.
 
-Ví dụ:
+Example:
 
 ```java
-// Lọc hàng trước:
+// Filter individual rows first:
 cq.where(cb.ge(
     o.<BigDecimal>get("totalAmount"),
     new BigDecimal("500000.00")
 ));
 
-// Lọc nhóm sau:
+// Filter aggregated groups afterward:
 cq.having(cb.ge(
     cb.sum(o.<BigDecimal>get("totalAmount")),
     new BigDecimal("500000.00")
 ));
 ```
 
-Đây là **hai cách đặt predicate khác nhau**, tùy mục tiêu. Không phải hai bước luôn phải thực hiện đồng thời.
+These are **two distinct predicate placements** matching different questions — they do not always belong together.
 
-## 8. Tạo truy vấn hoàn chỉnh: WHERE + GROUP BY + HAVING + ORDER BY
+## 8. Building a complete query: WHERE + GROUP BY + HAVING + ORDER BY
 
-Ví dụ nhận hai tham số:
+Example taking two parameters:
 
-- `requiredStatus`: trạng thái cần thống kê.
-- `minimumCount`: số Order tối thiểu của nhóm.
+- `requiredStatus`: order status to report.
+- `minimumCount`: minimum order count per group.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -673,7 +673,7 @@ public List<Tuple> reportPaidRegions(
 }
 ```
 
-Gọi:
+Invocation:
 
 ```java
 List<Tuple> rows = reportPaidRegions(
@@ -681,7 +681,7 @@ List<Tuple> rows = reportPaidRegions(
 );
 ```
 
-Trên dữ liệu mẫu chỉ vùng **HCM** có ít nhất hai Order PAID. Kết quả tương đương một JPQL:
+On the sample data, only **HCM** has at least two `PAID` orders. This matches the JPQL query:
 
 ```jpql
 SELECT c.regionCode, COUNT(o.id), SUM(o.totalAmount)
@@ -693,13 +693,13 @@ HAVING COUNT(o.id) >= :minimumCount
 ORDER BY SUM(o.totalAmount) DESC, c.regionCode ASC
 ```
 
-Ví dụ dùng giá trị enum trực tiếp trong Criteria predicate. Nếu truy vấn cần tái sử dụng với nhiều giá trị, có thể dùng `ParameterExpression<OrderStatus>` và bind tham số qua `TypedQuery`; sẽ được trình bày sau.
+The example passes the enum value directly into the Criteria predicate. If the query shape will be reused across values, use `ParameterExpression<OrderStatus>` and bind via `TypedQuery`, as shown later.
 
-## 9. `having()` với nhiều điều kiện
+## 9. `having()` with multiple conditions
 
-### 9.1. Kết hợp điều kiện bằng `cb.and`
+### 9.1. Combining predicates with `cb.and`
 
-Yêu cầu: chỉ lấy vùng vừa có **ít nhất hai Order PAID**, vừa đạt **doanh thu từ 1 triệu trở lên**:
+Requirement: select only regions having **at least two PAID orders** AND **revenue of at least 1 million**:
 
 ```java
 Expression<Long> count = cb.count(o.get("id"));
@@ -716,31 +716,31 @@ Predicate revenueEnough = cb.ge(
 cq.having(cb.and(countEnough, revenueEnough));
 ```
 
-Hai điều kiện nằm trong **HAVING** vì cùng nói về kết quả aggregate của từng nhóm.
+Both predicates live in **`HAVING`** because both evaluate per-group aggregate values.
 
-### 9.2. Nhiều điều kiện truyền trực tiếp
+### 9.2. Passing multiple predicates directly
 
-Có thể viết:
+You can write:
 
 ```java
 cq.having(countEnough, revenueEnough);
 ```
 
-Theo API, các hạn chế truyền ở varargs sẽ được kết hợp theo phép **AND**. Đây là phương án thay thế cho `cb.and(...)`.
+Per the API, restrictions passed via varargs combine with **`AND`**. This is an alternative to `cb.and(...)`.
 
-Khi cần `OR`:
+When `OR` is needed:
 
 ```java
 cq.having(cb.or(countEnough, revenueEnough));
 ```
 
-Điều này chọn nhóm đáp ứng ít nhất một tiêu chí. Dùng ngoặc thông qua `cb.and`/`cb.or` sẽ làm logic rõ hơn khi các điều kiện lồng nhau.
+This keeps groups meeting at least one criterion. Explicit parentheses via `cb.and`/`cb.or` keep nested conditions readable.
 
-### 9.3. Phân biệt “vùng nhiều đơn” và “vùng nhiều khách”
+### 9.3. Distinguish "many orders in a region" from "many customers in a region"
 
-`cb.count(o.get("id"))` đếm số Order. Nó **không** đếm Customer duy nhất, vì một Customer có thể đặt nhiều Order.
+`cb.count(o.get("id"))` counts orders. It does **not** count unique customers, since a single customer may place multiple orders.
 
-Nếu muốn vùng có ít nhất hai Customer khác nhau có Order PAID:
+To find regions with at least two distinct customers placing `PAID` orders:
 
 ```java
 Expression<Long> distinctCustomers =
@@ -749,19 +749,19 @@ Expression<Long> distinctCustomers =
 cq.having(cb.ge(distinctCustomers, 2L));
 ```
 
-Trên dữ liệu mẫu vùng HCM có An và Bình, nên đạt hai Customer. Nếu chỉ một khách đặt mười đơn, `COUNT(Order) = 10` nhưng `COUNT(DISTINCT Customer) = 1`. Hãy xác định đại lượng trước khi chọn aggregate.
+In our sample data, HCM has An and Bình, totaling two customers. If one customer placed ten orders, `COUNT(Order) = 10` while `COUNT(DISTINCT Customer) = 1`. Define the target quantity before picking the aggregate.
 
-## 10. `orderBy()`: sắp xếp khóa nhóm và aggregate
+## 10. `orderBy()`: sorting by group keys and aggregates
 
-### 10.1. Theo khóa nhóm tăng dần
+### 10.1. Ascending by group key
 
 ```java
 cq.orderBy(cb.asc(region));
 ```
 
-Thứ tự text phụ thuộc collation/cách sắp xếp của database, nhưng `ORDER BY` làm ý định rõ ràng hơn để trả dữ liệu ổn định.
+Text ordering follows database collation/sorting rules, yet `ORDER BY` states intent explicitly for stable output.
 
-### 10.2. Theo aggregate giảm dần
+### 10.2. Descending by aggregate
 
 ```java
 Expression<BigDecimal> revenue =
@@ -770,9 +770,9 @@ Expression<BigDecimal> revenue =
 cq.orderBy(cb.desc(revenue));
 ```
 
-Đây là sắp theo tổng doanh thu của nhóm, **không** sắp theo đơn giá của một Order tùy ý.
+This sorts by the group's total revenue, **not** by an arbitrary individual order's amount.
 
-### 10.3. Nhiều khóa sắp xếp
+### 10.3. Multiple sort keys
 
 ```java
 cq.orderBy(
@@ -782,26 +782,26 @@ cq.orderBy(
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Vùng doanh thu cao hơn xuất hiện trước.
-2. Nếu doanh thu bằng nhau, vùng có nhiều Order hơn xuất hiện trước.
-3. Nếu cả hai bằng nhau, sắp theo mã vùng tăng dần.
+1. Higher-revenue regions appear first.
+2. On revenue ties, regions with more orders appear first.
+3. On ties in both, sort alphabetically by region code ascending.
 
-Một tie-breaker rõ ràng giúp kết quả **dễ dự đoán khi phân trang**. Nếu các khóa nhóm không duy nhất trong những cột sắp xếp đã chọn, thêm khóa nhóm để tạo thứ tự tổng ổn định.
+An explicit tie-breaker makes **paginated results predictable**. Whenever selected sort columns are non-unique across groups, add grouping keys to guarantee a deterministic total order.
 
-### 10.4. Sắp xếp theo trường không nhóm và không aggregate
+### 10.4. Sorting by ungrouped, non-aggregated fields
 
-Không nên viết:
+Never write:
 
 ```java
 cq.groupBy(region);
 cq.orderBy(cb.asc(o.get("placedAt")));
 ```
 
-nếu đang trả **một hàng cho mỗi vùng**. Một vùng có nhiều Order với `placedAt` khác nhau; không có một giá trị đơn lẻ đại diện để sắp vùng, và query có thể không hợp lệ theo các quy tắc nhóm của JPQL/database.
+when returning **one row per region**. A region spans multiple orders with different `placedAt` timestamps; there is no single timestamp representing the region, and JPQL/database grouping rules reject it.
 
-Nếu muốn sắp vùng theo **thời điểm có Order mới nhất**, hãy tổng hợp thời gian:
+To sort regions by **most recent order time**, aggregate the timestamp first:
 
 ```java
 Expression<Instant> latestPlacedAt =
@@ -810,15 +810,15 @@ Expression<Instant> latestPlacedAt =
 cq.orderBy(cb.desc(latestPlacedAt));
 ```
 
-`Instant` là kiểu so sánh được trong mô hình Java; khả năng ánh xạ/aggregate trên timestamp phải được provider/database hỗ trợ. Với kiểu số tiền, dùng `cb.max`/`cb.min`; với giá trị so sánh khác kiểu số, `greatest`/`least` thể hiện mục đích tương ứng.
+`Instant` is `Comparable` in Java; mapping and timestamp aggregation must be supported by the provider/database. Use `cb.max`/`cb.min` for numeric types and `greatest`/`least` for non-numeric comparable types.
 
-### 10.5. Varargs và List
+### 10.5. Varargs and List
 
 ```java
 cq.orderBy(cb.desc(revenue), cb.asc(region));
 ```
 
-hoặc:
+or:
 
 ```java
 List<jakarta.persistence.criteria.Order> sorts = List.of(
@@ -829,13 +829,13 @@ List<jakarta.persistence.criteria.Order> sorts = List.of(
 cq.orderBy(sorts);
 ```
 
-Hai cách này là lựa chọn thay thế. Lệnh `orderBy(...)` dùng để thiết lập thứ tự của truy vấn; nếu code động gọi lại sau đó, phải chú ý danh sách sort cuối cùng được áp dụng.
+These are equivalent alternatives. `orderBy(...)` sets the query's ordering list; in dynamic builders that call it multiple times, watch which final sort list takes effect.
 
-## 11. Đọc kết quả bằng `Tuple` và alias
+## 11. Reading results with `Tuple` and aliases
 
-### 11.1. Lấy giá trị từ Tuple
+### 11.1. Extracting values from Tuple
 
-Khi dùng `CriteriaQuery<Tuple>` và `multiselect`:
+Using `CriteriaQuery<Tuple>` and `multiselect`:
 
 ```java
 cq.multiselect(
@@ -845,7 +845,7 @@ cq.multiselect(
 );
 ```
 
-có thể đọc:
+you can read:
 
 ```java
 for (Tuple row : rows) {
@@ -862,50 +862,50 @@ for (Tuple row : rows) {
 }
 ```
 
-Các alias `"region"`, `"orderCount"` và `"revenue"` chỉ là **nhãn kết quả truy vấn**, không phải cột mới trong entity.
+Aliases `"region"`, `"orderCount"`, and `"revenue"` are purely **query result labels**, not new entity columns.
 
-### 11.2. Vì sao nên đặt alias?
+### 11.2. Why assign aliases?
 
-`Tuple` cũng có thể lấy theo vị trí:
+`Tuple` also supports positional reads:
 
 ```java
 String code = row.get(0, String.class);
 Long count = row.get(1, Long.class);
 ```
 
-Nhưng khi thứ tự `multiselect` thay đổi, code dùng index dễ đọc sai cột mà vẫn compile. Alias giúp dễ bảo trì, nhất là query động có nhiều aggregate.
+Yet whenever `multiselect` order changes, index-based reads silently fetch the wrong column while still compiling. Aliases improve maintainability, especially in dynamic queries with many aggregates.
 
-Cần tránh dùng một alias trùng cho nhiều selection trong cùng query. Mỗi phần dữ liệu dùng để đọc theo tên nên có một alias riêng, có ý nghĩa.
+Avoid reusing the same alias across multiple selections in a query. Each field read by name should carry its own distinct, descriptive alias.
 
-### 11.3. Kiểu số không nên ép đoán
+### 11.3. Never guess numeric return types
 
-`COUNT` trả `Long`, không phải `Integer`:
+`COUNT` returns `Long`, not `Integer`:
 
 ```java
 Long count = row.get("orderCount", Long.class);
 ```
 
-`AVG` trả `Double`, không phải `BigDecimal`:
+`AVG` returns `Double`, not `BigDecimal`:
 
 ```java
 Double avg = row.get("averageAmount", Double.class);
 ```
 
-`SUM` với `BigDecimal` thường trả `BigDecimal` theo mapping tương ứng:
+`SUM` over `BigDecimal` typically returns `BigDecimal` per matching mapping:
 
 ```java
 BigDecimal revenue = row.get("revenue", BigDecimal.class);
 ```
 
-Không giả định mọi aggregate trả cùng kiểu Java với cột nguồn. Các aggregate khác nhau có quy tắc kiểu kết quả riêng theo chuẩn JPA.
+Never assume every aggregate returns the exact same Java type as its input column. Each aggregate follows JPA return-type rules.
 
-## 12. DTO projection: trả kiểu báo cáo riêng
+## 12. DTO projection: returning a dedicated report type
 
-### 12.1. Vì sao DTO thích hợp cho GROUP BY?
+### 12.1. Why DTOs suit GROUP BY
 
-Một hàng kết quả nhóm không phải một `Customer` hay `PurchaseOrder` đầy đủ. Nó có thể chỉ gồm mã vùng, số đơn và doanh thu. Dùng **DTO/record** giúp API không phải trả entity managed không đúng mục đích.
+A grouped row is neither a `Customer` nor a complete `PurchaseOrder`. It holds only a region code, order count, and revenue total. Using a **DTO/record** prevents APIs from awkwardly misusing managed entities.
 
-Ví dụ Java record:
+Java record example:
 
 ```java
 package com.example.shop.report;
@@ -919,7 +919,7 @@ public record RegionReport(
 ) {}
 ```
 
-### 12.2. CriteriaQuery cho DTO
+### 12.2. CriteriaQuery for a DTO
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -951,17 +951,17 @@ List<RegionReport> reports =
     em.createQuery(cq).getResultList();
 ```
 
-`cb.construct(RegionReport.class, ...)` tạo kết quả qua constructor phù hợp với **thứ tự và kiểu** selection:
+`cb.construct(RegionReport.class, ...)` invokes the constructor matching selection **order and types**:
 
 1. `String`
 2. `Long`
 3. `BigDecimal`
 
-Java record có canonical constructor tương ứng. Đây là DTO read model, **không trở thành entity managed** sau truy vấn.
+The Java record supplies that canonical constructor. It is a read-model DTO and **does not become a managed entity** after execution.
 
-### 12.3. Sai thứ tự constructor
+### 12.3. Wrong constructor argument order
 
-Nếu định nghĩa:
+If you define:
 
 ```java
 public record RegionReport(
@@ -971,25 +971,25 @@ public record RegionReport(
 ) {}
 ```
 
-nhưng giữ `cb.construct(RegionReport.class, region, count, revenue)`, thứ tự kiểu không khớp. Provider có thể báo lỗi lúc tạo hoặc thực thi query.
+while leaving `cb.construct(RegionReport.class, region, count, revenue)`, types mismatch. The provider may fail when creating or executing the query.
 
-Khi thay đổi cấu trúc DTO, hãy đồng bộ các expression trong `construct`. Không nên để DTO tự suy ra tên property từ alias; `cb.construct` chủ yếu dựa trên thứ tự và kiểu đối số constructor.
+Whenever DTO layout changes, update `construct` expressions in sync. Do not expect DTOs to match properties by alias automatically; `cb.construct` resolves strictly by constructor argument order and types.
 
-## 13. `LEFT JOIN` và nhóm có số lượng bằng 0
+## 13. `LEFT JOIN` and groups with zero counts
 
-### 13.1. Vì sao bắt đầu từ Order sẽ thiếu khách chưa đặt hàng?
+### 13.1. Why starting from Order omits customers with no orders
 
-Nếu nguồn là:
+If the query root is:
 
 ```java
 Root<PurchaseOrder> o = cq.from(PurchaseOrder.class);
 ```
 
-thì Customer **Chi** không có Order sẽ không xuất hiện, dù thêm `GROUP BY o.customer` như thế nào.
+then Customer **Chi** (with zero orders) cannot appear regardless of how you write `GROUP BY o.customer`.
 
-Nếu yêu cầu là **đếm Order của mọi Customer, kể cả khách có 0 Order**, cần bắt đầu từ Customer và dùng `LEFT JOIN` tới collection `orders`.
+To **count orders for every Customer, including those with 0 orders**, start from `Customer` and `LEFT JOIN` the `orders` collection.
 
-### 13.2. Đếm số Order theo từng Customer, gồm số 0
+### 13.2. Counting orders per Customer including zeros
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1016,9 +1016,9 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ```
 
-Ở đây `o` là join tới `PurchaseOrder`. Với Customer không có Order, `LEFT JOIN` tạo hàng có phía Order là null. `COUNT(o.id)` **không đếm null**, nên trả 0.
+Here `o` joins `PurchaseOrder`. For customers lacking orders, `LEFT JOIN` yields a row with null order columns. `COUNT(o.id)` **does not count nulls**, returning 0.
 
-Với dữ liệu mẫu:
+Sample dataset output:
 
 | Customer | Orders |
 |---|---:|
@@ -1028,31 +1028,31 @@ Với dữ liệu mẫu:
 | Dũng | 1 |
 | Em | 1 |
 
-### 13.3. `COUNT(*)` và `COUNT(o.id)` không giống nhau khi LEFT JOIN
+### 13.3. `COUNT(*)` and `COUNT(o.id)` differ under LEFT JOIN
 
-Trong SQL, `COUNT(*)` đếm cả hàng do LEFT JOIN giữ lại cho Customer không có Order, nên có thể ra 1; `COUNT(o.id)` bỏ qua giá trị ID null, nên cho 0.
+In SQL, `COUNT(*)` counts the `LEFT JOIN` placeholder row retained for a customer without orders, returning 1; `COUNT(o.id)` ignores NULL IDs and yields 0.
 
-Trong Criteria API, `cb.count(o.get("id"))` thể hiện rõ cần đếm các Order tồn tại. Không dùng `cb.count(c.get("id"))` để đếm số Order sau LEFT JOIN, vì ID Customer không null và có một hàng đại diện cho Customer không có Order.
+In Criteria API, `cb.count(o.get("id"))` clearly specifies counting actual `PurchaseOrder`s. Never call `cb.count(c.get("id"))` to count orders after a `LEFT JOIN`, since `c.id` is non-null on the zero-order customer row.
 
-**Chọn expression cần đếm theo entity được đếm, không chỉ theo root của query.**
+**Pick the counted expression from the entity you intend to count, not blindly the query root.**
 
-### 13.4. SUM với nhóm rỗng và `COALESCE`
+### 13.4. SUM on empty groups and `COALESCE`
 
-Tổng tiền Order của Chi có thể là null vì không có Order:
+Chi's order total is null because she has zero orders:
 
 ```java
 Expression<BigDecimal> rawSum =
     cb.sum(o.<BigDecimal>get("totalAmount"));
 ```
 
-Nếu báo cáo cần giá trị số 0:
+When the report requires numeric zero:
 
 ```java
 Expression<BigDecimal> total =
     cb.coalesce(rawSum, BigDecimal.ZERO);
 ```
 
-Lúc đó:
+Then:
 
 ```java
 cq.multiselect(
@@ -1062,13 +1062,13 @@ cq.multiselect(
 );
 ```
 
-`COALESCE` lấy giá trị không null đầu tiên: nếu `SUM` null thì dùng `BigDecimal.ZERO`. Điều này phù hợp với một báo cáo doanh thu đặt **“không có Order = tổng 0”**. Nhưng với các đại lượng như average, null có thể mang ý nghĩa “chưa có dữ liệu” khác với số 0; không coalesce mọi aggregate theo thói quen.
+`COALESCE` returns the first non-null expression: when `SUM` is null, it falls back to `BigDecimal.ZERO`. This fits a revenue report defining **"no orders = 0 total"**. For averages, however, null often means "no observations yet", distinct from 0; do not coalesce every aggregate blindly.
 
-## 14. Bẫy WHERE biến LEFT JOIN thành lọc mất nhóm rỗng
+## 14. The WHERE trap that collapses empty LEFT JOIN groups
 
-Giả sử cần **đếm số Order PAID của mọi Customer, kể cả người chưa có Order PAID**.
+Suppose you must **count `PAID` orders for all customers, including those with zero `PAID` orders**.
 
-### 14.1. Cách viết có thể sai
+### 14.1. Code that goes wrong
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -1081,11 +1081,11 @@ cq.where(
 );
 ```
 
-Mặc dù join là `LEFT`, điều kiện trong `WHERE` yêu cầu `o.status = PAID`. Với Customer không có Order hoặc không có Order PAID, biểu thức có thể không TRUE. Họ bị loại khỏi kết quả, làm mất nhóm có số 0.
+Even though the join is `LEFT`, `WHERE` demands `o.status = PAID`. For customers without orders or with only non-`PAID` orders, the expression is never TRUE. They drop out of the result, erasing zero-count groups.
 
-### 14.2. Đặt filter vào `JOIN ... ON`
+### 14.2. Putting the filter into `JOIN ... ON`
 
-Criteria API hỗ trợ `Join.on(...)` để hạn chế các hàng phía được join:
+Criteria API provides `Join.on(...)` to restrict joined rows:
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -1109,7 +1109,7 @@ cq.multiselect(
     .orderBy(cb.asc(c.get("id")));
 ```
 
-Ngữ nghĩa tương ứng:
+Corresponding semantics:
 
 ```sql
 SELECT c.id, c.full_name, COUNT(o.id)
@@ -1121,9 +1121,9 @@ GROUP BY c.id, c.full_name
 ORDER BY c.id;
 ```
 
-Dữ liệu mẫu:
+Sample data result:
 
-| Customer | Order PAID |
+| Customer | PAID Orders |
 |---|---:|
 | An | 1 |
 | Bình | 2 |
@@ -1131,11 +1131,11 @@ Dữ liệu mẫu:
 | Dũng | 0 |
 | Em | 1 |
 
-`Join.on` giữ được Customer ngay cả khi không có Order PAID thỏa phần ON. Đây là khác biệt giữa **lọc dòng join** và **lọc kết quả cuối**.
+`Join.on` preserves every customer even when zero `PAID` orders satisfy `ON`. That is the difference between **filtering joined rows** and **filtering the final query set**.
 
-### 14.3. Phương án khác: CASE trong aggregate
+### 14.3. Alternative: CASE inside the aggregate
 
-Nếu dùng LEFT JOIN toàn bộ Order, có thể tính số Order PAID bằng biểu thức điều kiện:
+When `LEFT JOIN`ing all orders, you can count `PAID` orders via a conditional expression:
 
 ```java
 Expression<Long> paidFlag = cb.<Long>selectCase()
@@ -1148,17 +1148,17 @@ Expression<Long> paidFlag = cb.<Long>selectCase()
 Expression<Long> paidCount = cb.sum(paidFlag);
 ```
 
-Mỗi Order PAID góp 1, Order khác góp 0. Với Customer không có Order, hàng giả của LEFT JOIN cũng góp 0 vì điều kiện status không TRUE.
+Each `PAID` order contributes 1; other orders contribute 0. For customers with no orders, the `LEFT JOIN` null row also yields 0 because status does not match.
 
-Phương án này có thể hữu ích khi cần **nhiều loại đếm có điều kiện trong cùng báo cáo**, nhưng cần đánh giá kiểu/SQL sinh ra và tránh join đa collection làm nhân bản hàng.
+This technique works well when computing **multiple conditional counts in one report** (e.g. paid vs cancelled), provided you check generated SQL types and avoid joining multiple collections that multiply rows.
 
-Nếu chỉ cần số Order PAID, `LEFT JOIN ... ON` thường trực tiếp và ngắn gọn hơn.
+When only `PAID` count is needed, `LEFT JOIN ... ON` is usually simpler and clearer.
 
-## 15. `HAVING` khi có LEFT JOIN và nhóm không có dữ liệu
+## 15. `HAVING` with LEFT JOIN and empty groups
 
-### 15.1. Chỉ lấy Customer chưa có Order PAID
+### 15.1. Finding Customers with zero PAID orders
 
-Nếu đã tạo `paidOrders` bằng `LEFT JOIN ... ON`:
+Once `paidOrders` is joined via `LEFT JOIN ... ON`:
 
 ```java
 Expression<Long> paidCount =
@@ -1167,11 +1167,11 @@ Expression<Long> paidCount =
 cq.having(cb.equal(paidCount, 0L));
 ```
 
-Query trả những Customer có **0 Order PAID**: Chi và Dũng. Đây là một lựa chọn thay cho `NOT EXISTS`; với yêu cầu thuần “không tồn tại hàng thỏa”, correlated `NOT EXISTS` cũng thường dễ diễn đạt.
+This returns customers having **0 `PAID` orders**: Chi and Dũng. It is an alternative to `NOT EXISTS`; when simply checking "no matching child exists", correlated `NOT EXISTS` is often even clearer.
 
-### 15.2. Giữ nhóm có 0 nhưng lọc theo tổng
+### 15.2. Keeping zero groups when filtering on sums
 
-Nếu dùng:
+If you write:
 
 ```java
 Expression<BigDecimal> revenue =
@@ -1180,9 +1180,9 @@ Expression<BigDecimal> revenue =
 cq.having(cb.ge(revenue, BigDecimal.ZERO));
 ```
 
-Customer không có Order PAID có `SUM = NULL`, nên `NULL >= 0` không TRUE. **HAVING đã loại nhóm có 0 dù LEFT JOIN ban đầu giữ nhóm**.
+customers with zero `PAID` orders have `SUM = NULL`, so `NULL >= 0` is not TRUE. **`HAVING` drops the zero group even though `LEFT JOIN` kept the customer**.
 
-Nếu muốn coi tổng thiếu dữ liệu là 0:
+To include zero-revenue groups:
 
 ```java
 Expression<BigDecimal> revenue =
@@ -1194,15 +1194,15 @@ Expression<BigDecimal> revenue =
 cq.having(cb.ge(revenue, BigDecimal.ZERO));
 ```
 
-Kết quả lúc này có thể giữ cả nhóm tổng 0.
+Now zero-total groups survive.
 
-Nguyên tắc: **LEFT JOIN chỉ giữ hàng phía trái trước bước GROUP BY; các predicate sau đó vẫn có thể loại nhóm**. Cần xét WHERE, HAVING và logic NULL theo thứ tự.
+Principle: **`LEFT JOIN` preserves left-side rows only going into `GROUP BY`; downstream predicates can still discard groups.** Check `WHERE`, `HAVING`, and `NULL` behavior in sequence.
 
-## 16. Dùng `ParameterExpression` cho truy vấn có tham số
+## 16. Using `ParameterExpression` for parameterized queries
 
-### 16.1. Tham số trạng thái
+### 16.1. Status parameter
 
-Thay vì gắn trực tiếp hằng enum trong expression:
+Instead of embedding an enum constant directly in the expression:
 
 ```java
 Predicate paid = cb.equal(
@@ -1210,7 +1210,7 @@ Predicate paid = cb.equal(
 );
 ```
 
-có thể định nghĩa:
+define:
 
 ```java
 ParameterExpression<OrderStatus> statusParam =
@@ -1220,7 +1220,7 @@ Predicate matchesStatus =
     cb.equal(o.get("status"), statusParam);
 ```
 
-Sau khi hoàn thiện `CriteriaQuery`:
+After finalizing `CriteriaQuery`:
 
 ```java
 TypedQuery<Tuple> typed = em.createQuery(cq);
@@ -1230,9 +1230,9 @@ typed.setParameter("status", OrderStatus.PAID);
 List<Tuple> rows = typed.getResultList();
 ```
 
-`ParameterExpression` giúp query giữ cấu trúc cố định và truyền giá trị riêng, tương tự named parameter trong JPQL.
+`ParameterExpression` keeps query structure fixed while passing values separately, analogous to JPQL named parameters.
 
-### 16.2. Tham số ngưỡng HAVING
+### 16.2. HAVING threshold parameter
 
 ```java
 ParameterExpression<Long> minCount =
@@ -1249,9 +1249,9 @@ cq.having(cb.ge(count, minCount));
 typed.setParameter("minCount", 2L);
 ```
 
-Khi bind count threshold, dùng `Long` phù hợp kiểu của `COUNT`. Tránh trộn kiểu `Integer`/`Long` không có chủ đích.
+Bind count thresholds as `Long`, matching the type of `COUNT`. Avoid mixing `Integer` and `Long` carelessly.
 
-### 16.3. Tham số khoảng thời gian trước khi nhóm
+### 16.3. Time-range parameters before grouping
 
 ```java
 ParameterExpression<Instant> from =
@@ -1268,13 +1268,13 @@ Predicate inRange = cb.and(
 cq.where(inRange);
 ```
 
-Dùng khoảng `[from, toExclusive)` giúp báo cáo theo ngày không phải đoán mili-giây cuối ngày. Nếu người dùng nhập ngày lịch, hãy quy đổi theo `ZoneId` nghiệp vụ trước khi truyền thành `Instant`.
+Using a half-open `[from, toExclusive)` interval avoids guessing end-of-day milliseconds. If users enter calendar dates, convert using the domain `ZoneId` before passing `Instant`s.
 
-## 17. Bộ lọc động khi xây báo cáo
+## 17. Dynamic filters in report building
 
-### 17.1. Thiết kế input rõ nghĩa
+### 17.1. Designing clean filter inputs
 
-Giả sử API nhận:
+Suppose an API accepts:
 
 ```java
 public record RegionReportFilter(
@@ -1286,17 +1286,17 @@ public record RegionReportFilter(
 ) {}
 ```
 
-Quy ước ví dụ:
+Example contract:
 
-- `status == null`: không lọc trạng thái.
-- `fromInclusive == null`: không có cận dưới thời gian.
-- `toExclusive == null`: không có cận trên thời gian.
-- `minimumOrders == null`: không áp dụng điều kiện HAVING theo số đơn.
-- `minimumRevenue == null`: không áp dụng điều kiện HAVING theo tổng tiền.
+- `status == null`: do not filter status.
+- `fromInclusive == null`: no lower time bound.
+- `toExclusive == null`: no upper time bound.
+- `minimumOrders == null`: no `HAVING` filter on order count.
+- `minimumRevenue == null`: no `HAVING` filter on total revenue.
 
-Đây là **chính sách của API**, không phải việc JPA tự hiểu tham số null là “bỏ lọc”.
+This is an **API policy choice**, not JPA automatically skipping predicates whenever parameters are null.
 
-### 17.2. Tạo predicates riêng cho WHERE và HAVING
+### 17.2. Separating WHERE and HAVING predicate lists
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1351,9 +1351,9 @@ if (filter.minimumRevenue() != null) {
 }
 ```
 
-Cần import `java.util.ArrayList`, `java.util.List`, `java.math.BigDecimal`, `java.time.Instant` và các lớp Criteria API tương ứng.
+Import `java.util.ArrayList`, `java.util.List`, `java.math.BigDecimal`, `java.time.Instant`, and the Criteria API types.
 
-### 17.3. Áp dụng vào CriteriaQuery
+### 17.3. Applying both to CriteriaQuery
 
 ```java
 cq.multiselect(
@@ -1379,29 +1379,29 @@ cq.orderBy(
 List<Tuple> reports = em.createQuery(cq).getResultList();
 ```
 
-Ở đây:
+Here:
 
-- `rowPredicates` lọc Order **trước grouping**.
-- `groupPredicates` lọc từng nhóm **sau aggregate**.
-- `orderBy` sắp kết quả cuối cùng.
+- `rowPredicates` filters orders **before grouping**.
+- `groupPredicates` filters groups **after aggregation**.
+- `orderBy` orders the final rows.
 
-Phân tách hai danh sách giúp tránh tình trạng vô tình đưa `COUNT` vào WHERE hoặc lọc từng Order bằng ngưỡng doanh thu của cả vùng.
+Keeping the two lists separate prevents accidentally pushing `COUNT` into `WHERE` or filtering individual orders against a whole-region revenue threshold.
 
-### 17.4. Điều kiện lọc có thể làm biến mất cả nhóm
+### 17.4. Filters can remove entire groups
 
-Nếu nguồn là `PurchaseOrder` và filter theo trạng thái PAID, vùng không có Order PAID sẽ không xuất hiện. Đó là đúng với báo cáo “thống kê vùng có hoạt động PAID”.
+When starting from `PurchaseOrder` and filtering `status = PAID`, regions with zero `PAID` orders disappear. That is accurate for a report of "regions with paid activity".
 
-Nếu yêu cầu là “liệt kê mọi vùng, kể cả số 0”, truy vấn phải bắt đầu từ một danh sách vùng/Customer phù hợp và dùng LEFT JOIN + ON/aggregate. **Không thể chỉ thay HAVING để tạo ra những nhóm vốn không có hàng ở nguồn truy vấn.**
+If the requirement is "list every region, including zero-activity ones", the query must start from a region/Customer list and apply `LEFT JOIN` + `ON`/conditionals. **You cannot tweak `HAVING` alone to conjure groups absent from the driving `FROM` set.**
 
-## 18. Sắp xếp động nhưng không cho client tùy ý chọn biểu thức
+## 18. Dynamic ordering without letting clients inject arbitrary expressions
 
-API báo cáo có thể nhận:
+A reporting endpoint might accept:
 
 ```text
 sortBy=revenue&direction=desc
 ```
 
-Không ghép nguyên chuỗi `sortBy` từ request vào SQL hoặc JPQL. Với Criteria API, tạo **whitelist biểu thức được phép sort**:
+Never concatenate a raw `sortBy` request string into SQL or JPQL. In Criteria API, map through a **whitelist of valid sortable expressions**:
 
 ```java
 Expression<?> selectedSort;
@@ -1418,7 +1418,7 @@ switch (sortBy) {
         break;
     default:
         throw new IllegalArgumentException(
-            "sortBy không được hỗ trợ");
+            "Unsupported sortBy");
 }
 
 jakarta.persistence.criteria.Order primary =
@@ -1429,13 +1429,13 @@ jakarta.persistence.criteria.Order primary =
 cq.orderBy(primary, cb.asc(region));
 ```
 
-Ở đây `sortBy` và `ascending` là tham số ứng dụng đã validate. Chỉ cho phép chọn giữa **những Expression thực sự có ý nghĩa với kết quả nhóm**.
+Here `sortBy` and `ascending` are validated application parameters. Only expose **expressions meaningful for grouped output**.
 
-Không sort theo `o.placedAt` chưa aggregate khi report đang là một hàng mỗi vùng. Nếu muốn sort theo “lần mua gần nhất”, hãy bổ sung `MAX(placedAt)` và đưa expression đó vào nhóm lựa chọn.
+Do not allow sorting by ungrouped `o.placedAt` when returning one row per region. To sort by "latest purchase", project `MAX(placedAt)` and whitelist that aggregate expression.
 
-### 18.1. Null sorting và tính portable
+### 18.1. Null sorting and portability
 
-`cb.asc`/`cb.desc` xác định hướng tăng/giảm, nhưng thứ tự của giá trị `NULL` khi sắp xếp có thể phụ thuộc database hoặc tính năng JPA/provider. Nếu UI yêu cầu “NULL luôn cuối cùng”, có thể xây biểu thức CASE thành một khóa sort:
+`cb.asc`/`cb.desc` specify sort direction, while `NULL` placement can vary by database or provider extensions. If the UI mandates "NULLs always last", construct a `CASE` sort key:
 
 ```java
 Expression<Integer> missingRevenue =
@@ -1450,13 +1450,13 @@ cq.orderBy(
 );
 ```
 
-Khi query có GROUP BY, CASE này xây từ **aggregate revenue** chứ không phải một cột ngoài nhóm. Có thể cần kiểm tra SQL và quy tắc HAVING/GROUP BY của database cụ thể khi dùng biểu thức phức tạp.
+Inside a `GROUP BY` query, this `CASE` evaluates over the **aggregated `revenue`**, not an ungrouped column. Verify generated SQL against database `GROUP BY`/`HAVING` rules when sorting by complex expressions.
 
-## 19. Phân trang báo cáo có GROUP BY
+## 19. Paginating grouped reports
 
-### 19.1. Phân trang kết quả nhóm
+### 19.1. Paginating grouped rows
 
-`setFirstResult` và `setMaxResults` áp dụng lên **các hàng kết quả cuối**, tức các nhóm sau HAVING:
+`setFirstResult` and `setMaxResults` apply to **final output rows**, i.e., groups surviving `HAVING`:
 
 ```java
 List<Tuple> page = em.createQuery(cq)
@@ -1465,21 +1465,21 @@ List<Tuple> page = em.createQuery(cq)
     .getResultList();
 ```
 
-Nếu query trả một hàng cho mỗi vùng, page size 20 nghĩa là tối đa 20 **vùng**, không phải 20 Order.
+When returning one row per region, page size 20 means at most 20 **regions**, not 20 orders.
 
-Luôn đặt `ORDER BY` ổn định khi phân trang. Với số liệu doanh thu bằng nhau, thêm `region` làm tie-breaker.
+Always supply a deterministic `ORDER BY` when paginating. Adding `region` breaks revenue ties predictably.
 
-### 19.2. Query đếm tổng số nhóm khác query đếm tổng số đơn
+### 19.2. Counting total groups differs from counting total orders
 
-Giả sử UI hiển thị 10 vùng mỗi trang và muốn biết **có bao nhiêu vùng thỏa filter**. Không thể dùng một cách máy móc:
+Suppose the UI displays 10 regions per page and needs to know **how many regions match the filter**. Never blindly run:
 
 ```java
 cb.count(o.get("id"))
 ```
 
-trong một query không nhóm rồi coi đó là tổng số vùng. Nó đếm **Order**, không đếm các nhóm.
+in an ungrouped query and present it as the region count. That counts **orders**, not groups.
 
-Nếu chỉ nhóm theo một mã vùng **không null** và không có HAVING phức tạp, có thể dùng:
+When grouping solely by a **non-null** `regionCode` with no complex `HAVING`, you can count groups with:
 
 ```java
 CriteriaQuery<Long> countQuery =
@@ -1496,47 +1496,47 @@ countQuery.select(
 );
 ```
 
-Cần áp dụng **cùng WHERE filter** như report chính. Đây chỉ là cách đếm **các mã vùng khác nhau** có ít nhất một hàng sau WHERE; nó không tự phản ánh HAVING như “COUNT(Order) >= 2”.
+Apply **the exact same `WHERE` predicates** as the main report. This counts **distinct region codes** with at least one row surviving `WHERE`; it does not reflect `HAVING` filters like `COUNT(Order) >= 2`.
 
-### 19.3. Khi HAVING phức tạp, không có phép đếm nhóm một dòng cho mọi trường hợp
+### 19.3. With complex HAVING, there is no universal single-line group count
 
-Nếu report nhóm theo `region, status` và có:
+If a report groups by `(region, status)` and includes:
 
 ```java
 cq.having(cb.ge(cb.count(o.get("id")), 2L));
 ```
 
-thì `COUNT(DISTINCT region)` **không tương đương** số cặp `(region, status)` thỏa HAVING.
+then `COUNT(DISTINCT region)` **does not equal** the number of `(region, status)` pairs passing `HAVING`.
 
-Các hướng xử lý:
+Options:
 
-1. Thiết kế một query riêng trả khóa nhóm thỏa cùng `WHERE/GROUP BY/HAVING` rồi đếm hàng kết quả nếu số nhóm nhỏ và chi phí chấp nhận được.
-2. Dùng **native SQL** với derived table hoặc CTE để đếm kết quả của grouped query khi hệ quản trị hỗ trợ.
-3. Dùng một bảng read model/materialized aggregation nếu đây là báo cáo lớn được truy vấn thường xuyên.
-4. Tận dụng API/phần mở rộng của provider khi đã chấp nhận phụ thuộc công nghệ.
+1. Run a separate query selecting grouping keys with identical `WHERE`/`GROUP BY`/`HAVING` and count returned rows if group count is small and cost is acceptable.
+2. Use **native SQL** wrapping the grouped query in a derived table or CTE to run `COUNT(*)` when supported by the DBMS.
+3. Maintain a pre-aggregated read-model table / materialized summary for heavy, frequent reports.
+4. Use provider-specific extensions when vendor coupling is acceptable.
 
-JPQL portable không có cùng cú pháp derived table trong `FROM` như SQL, vì vậy **không thể giả định luôn có thể bọc mọi grouped CriteriaQuery trong một `FROM (subquery)`** rồi dùng `COUNT(*)`.
+Portable JPQL lacks SQL-style derived tables in `FROM`, so **never assume every grouped `CriteriaQuery` can simply be wrapped inside `FROM (subquery)`** for `COUNT(*)`.
 
-### 19.4. Khi dữ liệu thay đổi giữa các trang
+### 19.4. When data mutates between pages
 
-Offset pagination trên báo cáo doanh thu đang thay đổi có thể làm một vùng chuyển sang trang khác khi thứ hạng thay đổi. `ORDER BY` chỉ tạo thứ tự theo snapshot hiện tại; nó không đảm bảo các trang được đọc ở những thời điểm khác nhau có dữ liệu bất biến.
+Offset pagination over changing revenue reports can shift a region onto a different page as rankings update. `ORDER BY` orders the current query snapshot; it does not keep separate page fetches immutable over time.
 
-Nếu cần ảnh chụp báo cáo nhất quán, cân nhắc một mốc thời gian dữ liệu, snapshot/isolation phù hợp hoặc bảng tổng hợp đóng sổ. Đây là yêu cầu nghiệp vụ/transaction, không phải một tùy chọn riêng của `groupBy`.
+When strict point-in-time pagination is required, use snapshot isolation, reporting cutoffs, or closed summary tables — a domain/transaction concern rather than a `groupBy` flag.
 
-## 20. Grouping theo quan hệ và tránh nhân bản do JOIN
+## 20. Grouping across associations and avoiding JOIN multiplication
 
-### 20.1. Từ Order tới Customer
+### 20.1. From Order to Customer
 
 ```java
 Root<PurchaseOrder> o = cq.from(PurchaseOrder.class);
 Join<PurchaseOrder, Customer> c = o.join("customer");
 ```
 
-Một Order có đúng một Customer, nên join many-to-one như trên thường không tự nhân bản Order. Nhóm theo `c.regionCode` và đếm `o.id` phản ánh số Order.
+Each order has one customer, so a many-to-one join does not multiply orders. Grouping by `c.regionCode` and counting `o.id` reflects true order counts.
 
-### 20.2. Join thêm hai collection có thể nhân bản hàng
+### 20.2. Joining two collections multiplies rows
 
-Giả sử một Order có 3 OrderLine và 2 PaymentTransaction. Nếu join cả:
+Suppose an order has 3 `OrderLine`s and 2 `PaymentTransaction`s. Joining both:
 
 ```java
 Join<PurchaseOrder, OrderLine> lines =
@@ -1546,38 +1546,38 @@ Join<PurchaseOrder, PaymentTransaction> payments =
     o.join("payments");
 ```
 
-một Order có thể đóng góp **3 × 2 = 6 hàng** ở kết quả join. Điều này làm:
+makes one order generate **3 × 2 = 6 rows** in the join result. This causes:
 
-- `COUNT(o.id)` phình lên.
-- `SUM(o.totalAmount)` bị tính lặp.
-- `COUNT(DISTINCT o.id)` có thể sửa số Order nhưng **không tự sửa doanh thu** nếu SUM vẫn lặp.
+- `COUNT(o.id)` to inflate.
+- `SUM(o.totalAmount)` to add the same order total six times.
+- `COUNT(DISTINCT o.id)` to fix order counts, while **leaving repeated `SUM` broken**.
 
-Đây chỉ là sơ đồ minh họa: để chạy, entity `PurchaseOrder` phải có hai collection được mapping tới `OrderLine` và `PaymentTransaction`.
+This is an illustrative diagram: compiling it requires mapping both collections (`OrderLine` and `PaymentTransaction`) on `PurchaseOrder`.
 
-### 20.3. Cách sửa cần theo đại lượng cần thống kê
+### 20.3. Fix based on target metrics
 
-Một số hướng:
+Approaches:
 
-- Nếu chỉ cần số Order và tổng tiền Order, **không join các collection không cần thiết**.
-- Nếu cần lọc Order có Line phù hợp, có thể dùng `EXISTS` subquery để tránh nhân bản root Order.
-- Nếu thật sự cần tổng theo Line, tính trên bảng/association Line và dùng `SUM(line.quantity × line.unitPrice)` theo đúng đại lượng, không sum Order total lặp.
-- Nếu báo cáo phức tạp nhiều nguồn 1-n, cân nhắc truy vấn con/CTE/native SQL hoặc bước tổng hợp trung gian thích hợp.
+- When computing order counts and order totals, **do not join unrelated collections**.
+- When filtering orders by line existence, use an `EXISTS` subquery to avoid multiplying outer order rows.
+- When actually summing line amounts, aggregate at the `OrderLine` grain with `SUM(line.quantity * line.unitPrice)` instead of multiplying order totals.
+- For multi-1:n reports, use subqueries/CTEs/native SQL or intermediate aggregations.
 
-Không tự thay `SUM(totalAmount)` bằng `SUM(DISTINCT totalAmount)` chỉ để chữa join duplication. Hai Order **khác nhau nhưng trùng số tiền** sẽ bị gộp thành một giá trị trong SUM DISTINCT, làm doanh thu sai.
+Never substitute `SUM(DISTINCT totalAmount)` as a quick patch for join duplication. Two **distinct orders having the exact same amount** collapse into one term under `SUM(DISTINCT)`, producing wrong revenue.
 
-## 21. `HAVING` và nhóm theo thuộc tính có NULL
+## 21. `HAVING` and grouping on nullable attributes
 
-### 21.1. GROUP BY gom các giá trị NULL như thế nào?
+### 21.1. How does GROUP BY cluster NULL values?
 
-Khi một thuộc tính khóa nhóm nullable, các hàng mang giá trị null có thể tạo một nhóm đại diện cho null theo semantics SQL grouping. Ví dụ Customer có `regionCode` null (nếu schema cho phép) sẽ thuộc nhóm mã vùng chưa biết.
+When a grouping attribute is nullable, rows carrying NULL form a single NULL group under SQL grouping semantics. For instance, customers with a NULL `regionCode` (if allowed by schema) fall into an unknown-region group.
 
-Trong schema ví dụ, `region_code NOT NULL` nên không gặp tình huống này. Với dữ liệu legacy, cần quyết định rõ báo cáo sẽ:
+Our sample schema sets `region_code NOT NULL`, preventing this. On legacy schemas, decide explicitly whether reports should:
 
-- Giữ nhóm vùng null.
-- Loại trước khi nhóm bằng `WHERE c.regionCode IS NOT NULL`.
-- Gộp null vào tên nhóm như `"UNKNOWN"` bằng `COALESCE`.
+- Keep the NULL region group.
+- Exclude it pre-grouping via `WHERE c.regionCode IS NOT NULL`.
+- Map NULL to a label like `"UNKNOWN"` using `COALESCE`.
 
-### 21.2. Nhóm với COALESCE
+### 21.2. Grouping with COALESCE
 
 ```java
 Expression<String> regionGroup =
@@ -1593,11 +1593,11 @@ cq.multiselect(
     .groupBy(regionGroup);
 ```
 
-**Chọn cùng expression ở SELECT và GROUP BY.** Không chọn `COALESCE(region, "UNKNOWN")` nhưng chỉ group theo một field không tương thích nếu muốn bảo đảm ngữ nghĩa và portability.
+**Use the exact same expression in both `SELECT` and `GROUP BY`.** Never project `COALESCE(region, "UNKNOWN")` while grouping only by raw `region` if you want consistent semantics and portability.
 
-Cần lưu ý một mã vùng thật sự tên `"UNKNOWN"` sẽ được gộp với các giá trị null sau COALESCE. Nếu muốn phân biệt “mã UNKNOWN thật” với “không có mã”, cần một thiết kế khóa nhóm khác.
+Note that any real region literally named `"UNKNOWN"` merges with coalesced NULLs. If real `"UNKNOWN"` must stay distinct from missing codes, use a different grouping representation.
 
-### 21.3. HAVING với SUM NULL
+### 21.3. HAVING with NULL SUM
 
 ```java
 Expression<BigDecimal> total =
@@ -1606,9 +1606,9 @@ Expression<BigDecimal> total =
 cq.having(cb.ge(total, BigDecimal.ZERO));
 ```
 
-Với nhóm không có Order do LEFT JOIN, `SUM` có thể null; điều kiện so sánh với 0 trả UNKNOWN và nhóm bị loại.
+For zero-order groups from `LEFT JOIN`, `SUM` can be null; comparing against 0 evaluates to UNKNOWN and discards the group.
 
-Nếu yêu cầu bao gồm nhóm không có doanh thu:
+To retain zero-revenue groups:
 
 ```java
 Expression<BigDecimal> safeTotal =
@@ -1617,13 +1617,13 @@ Expression<BigDecimal> safeTotal =
 cq.having(cb.ge(safeTotal, BigDecimal.ZERO));
 ```
 
-Null là một phần của ngữ nghĩa báo cáo, không đơn thuần là “giá trị không đẹp để hiển thị”.
+NULL handling is part of report semantics, not mere display formatting.
 
-## 22. Nhóm theo ngày, tháng và timezone
+## 22. Grouping by day, month, and timezone
 
-### 22.1. Nhóm theo `LocalDate` đã lưu
+### 22.1. Grouping by a stored `LocalDate`
 
-Nếu entity có thuộc tính `businessDate` kiểu `LocalDate` (ngày nghiệp vụ đã xác định), nhóm theo ngày trực tiếp:
+If the entity stores a resolved business date `businessDate` of type `LocalDate`, group directly:
 
 ```java
 Path<LocalDate> day = o.get("businessDate");
@@ -1636,27 +1636,27 @@ cq.multiselect(
     .orderBy(cb.asc(day));
 ```
 
-Cần import `java.time.LocalDate` và khai báo/mapping thuộc tính `businessDate` trên entity để chạy biến thể này. Đây là cách có semantics khá rõ ràng nếu nghiệp vụ đã quy định ngày theo múi giờ.
+You need to import `java.time.LocalDate` and map `businessDate` on the entity to run this variant. This keeps semantics unambiguous once business rules assign the date per timezone.
 
-### 22.2. Không giả định `Instant` tự tương đương ngày lịch
+### 22.2. Never treat `Instant` directly as a calendar date
 
-Trong mô hình ban đầu, `placedAt` là `Instant`. Nhóm trực tiếp:
+In our initial model, `placedAt` is an `Instant`. Grouping directly:
 
 ```java
 cq.groupBy(o.get("placedAt"));
 ```
 
-sẽ nhóm theo **từng thời điểm**, không phải theo ngày. Những đơn đặt cùng ngày nhưng khác giờ vẫn thuộc các nhóm khác nhau.
+groups by **individual instants**, not calendar days. Two orders on the same day at different hours end up in separate groups.
 
-Để nhóm theo ngày/tháng nghiệp vụ, phải chuyển timestamp sang bucket đúng timezone. Có vài phương án:
+To group by business day/month, bucket timestamps in the proper timezone:
 
-- Lưu cột `businessDate` hoặc `yearMonth` theo quy tắc nghiệp vụ và nhóm trực tiếp.
-- Dùng database function như `DATE_TRUNC` hoặc `DATE`, thông qua `cb.function(...)` có chủ đích.
-- Dùng native SQL khi cần timezone conversion hay nhóm theo kỳ phức tạp.
+- Persist a `businessDate` or `yearMonth` column per business rules and group directly.
+- Invoke a database function like `DATE_TRUNC` or `DATE` deliberately via `cb.function(...)`.
+- Use native SQL when complex timezone conversions or calendar periods are needed.
 
-### 22.3. Hàm database không hoàn toàn portable
+### 22.3. Database functions are not strictly portable
 
-Ví dụ minh họa về khả năng gọi function:
+Illustrative function invocation:
 
 ```java
 Expression<String> dayBucket = cb.function(
@@ -1667,13 +1667,13 @@ Expression<String> dayBucket = cb.function(
 );
 ```
 
-Cách này phụ thuộc database dialect, timezone của session và khả năng provider chấp nhận/ánh xạ hàm. **Không coi ví dụ là lời hứa rằng mọi JPA provider/database hỗ trợ `to_char`**. Nếu dùng, xác minh chuyển đổi theo múi giờ nghiệp vụ và dùng cùng biểu thức `dayBucket` trong `SELECT`, `GROUP BY` và `ORDER BY`.
+Behavior depends on database dialect, session timezone, and provider support. **Never treat this snippet as a guarantee that every provider/database supports `to_char`.** When used, verify timezone conversion against business timezones and pass the exact same `dayBucket` expression into `SELECT`, `GROUP BY`, and `ORDER BY`.
 
-Nếu báo cáo tổng tiền theo “ngày Việt Nam” nhưng DB lưu UTC, việc chỉ cắt chuỗi timestamp theo ngày UTC có thể nhóm sai đơn phát sinh gần ranh giới ngày. Phải chọn một `ZoneId` nghiệp vụ hoặc lưu cột ngày đã tính theo quy tắc rõ ràng.
+If revenue reports sum by "Vietnam business day" while timestamps sit in UTC, truncating UTC timestamps by date misclassifies orders near midnight. Apply the domain `ZoneId` or store pre-computed business dates explicitly.
 
-### 22.4. Lọc khoảng trước khi nhóm
+### 22.4. Time-window filtering before grouping
 
-Khi báo cáo tháng, có thể lọc `placedAt` theo khoảng nửa mở:
+For monthly reports, bound `placedAt` with a half-open range:
 
 ```java
 Predicate timeWindow = cb.and(
@@ -1688,22 +1688,22 @@ Predicate timeWindow = cb.and(
 cq.where(timeWindow);
 ```
 
-Thời điểm đầu/cuối được chuẩn bị ở Java theo timezone và kỳ báo cáo. Thao tác `WHERE` làm giảm số Order cần nhóm; `GROUP BY` sau đó xử lý số hàng đã lọc.
+Compute bounds in Java using the reporting timezone and period. `WHERE` trims orders prior to grouping; `GROUP BY` aggregates only surviving rows.
 
-## 23. Dùng static metamodel để an toàn kiểu hơn
+## 23. Using the static metamodel for stronger type safety
 
-### 23.1. Rủi ro của string-based path
+### 23.1. Risks of string paths
 
 ```java
 c.get("regionCode");
 o.get("totalAmount");
 ```
 
-Nếu đổi tên field Java từ `regionCode` thành `salesRegion` mà quên sửa chuỗi, lỗi có thể chỉ xuất hiện khi chạy query.
+If `regionCode` is renamed to `salesRegion` in Java and the string is missed, the bug surfaces only at runtime.
 
 ### 23.2. Static metamodel
 
-Với cấu hình JPA static metamodel generator, có thể có lớp:
+With a JPA static metamodel generator configured, generated classes look like:
 
 ```java
 @StaticMetamodel(Customer.class)
@@ -1713,7 +1713,7 @@ public abstract class Customer_ {
 }
 ```
 
-và:
+and:
 
 ```java
 @StaticMetamodel(PurchaseOrder.class)
@@ -1726,9 +1726,9 @@ public abstract class PurchaseOrder_ {
 }
 ```
 
-Đây là cấu trúc minh họa do annotation processor tạo, không khuyến khích viết tay khi dự án có generator.
+These illustrate annotation-processor output, not files to hand-write when a generator is configured.
 
-Sử dụng:
+Usage:
 
 ```java
 Path<String> region = c.get(Customer_.regionCode);
@@ -1739,13 +1739,13 @@ Path<BigDecimal> amount =
 Expression<BigDecimal> revenue = cb.sum(amount);
 ```
 
-Metamodel cho khả năng kiểm tra tên và kiểu thuộc tính tốt hơn khi refactor. Tuy nhiên, nó không tự bảo đảm biểu thức GROUP BY/HAVING đúng nghiệp vụ; vẫn phải hiểu sự khác nhau giữa hàng và nhóm.
+The metamodel improves name/type verification during refactors. Still, it cannot verify `GROUP BY`/`HAVING` domain correctness; understanding row vs group stages remains essential.
 
-## 24. `CriteriaQuery` có thể bị thay đổi cấu hình khi dựng động
+## 24. Mutating `CriteriaQuery` configuration in dynamic builders
 
-### 24.1. Không gọi `where`/`having` nhiều lần mà không quản lý kết quả
+### 24.1. Never call `where`/`having` repeatedly without combining predicates
 
-Ví dụ dễ bị bỏ sót điều kiện:
+Common omission bug:
 
 ```java
 cq.where(cb.equal(o.get("status"), OrderStatus.PAID));
@@ -1755,9 +1755,9 @@ cq.where(cb.ge(
 ));
 ```
 
-Các lời gọi `where(...)` thiết lập restriction của query; gọi sau **thay restriction trước**, không có nghĩa tự append bằng AND.
+Calling `where(...)` sets the query restriction; the second call **replaces the first**, rather than appending with `AND`.
 
-Cách đúng:
+Correct pattern:
 
 ```java
 Predicate paid =
@@ -1772,35 +1772,35 @@ Predicate large =
 cq.where(cb.and(paid, large));
 ```
 
-Tương tự với `having(...)`: nên tập hợp điều kiện nhóm rồi đặt một lần, hoặc chủ động kết hợp chúng trước khi gọi.
+The same applies to `having(...)`: collect group predicates first and call `having(...)` once.
 
-### 24.2. `groupBy`/`orderBy` cũng không phải “append mãi”
+### 24.2. `groupBy`/`orderBy` also do not "append forever"
 
-Khi code báo cáo động có nhiều bước, cách an toàn là:
+In multi-step dynamic report builders, keep things safe:
 
-1. Tạo `List<Expression<?>> groupKeys` cho các khóa nhóm.
-2. Tạo `List<jakarta.persistence.criteria.Order> sorts`.
-3. Gọi `cq.groupBy(groupKeys)` một lần sau khi xác định grouping.
-4. Gọi `cq.orderBy(sorts)` một lần sau khi xác định sắp xếp.
-5. Gọi `where` và `having` theo các danh sách Predicate đã gộp.
+1. Accumulate grouping keys in `List<Expression<?>> groupKeys`.
+2. Accumulate sort clauses in `List<jakarta.persistence.criteria.Order> sorts`.
+3. Call `cq.groupBy(groupKeys)` once after grouping is finalized.
+4. Call `cq.orderBy(sorts)` once after sorting is finalized.
+5. Call `where` and `having` once using combined predicate lists.
 
-Nhờ đó, các module không vô tình ghi đè restriction của nhau khi cùng làm việc trên một `CriteriaQuery`.
+This ensures helper modules never silently clobber each other on the same `CriteriaQuery`.
 
-### 24.3. Một query nên có mục tiêu output rõ ràng
+### 24.3. Keep each query's output goal consistent
 
-Không nên vừa dùng `CriteriaQuery<Customer>` để muốn trả entity Customer, vừa `multiselect(region, count, revenue)` rồi kỳ vọng JPA vẫn xây entity đầy đủ. Với report tổng hợp, chọn:
+Never create `CriteriaQuery<Customer>` expecting full `Customer` entities while calling `multiselect(region, count, revenue)`. For grouped reports, choose:
 
-- `CriteriaQuery<Tuple>` cho nhiều trường dữ liệu động.
-- `CriteriaQuery<RegionReport>` với `cb.construct` cho DTO cố định.
-- `CriteriaQuery<Long>` cho một aggregate scalar đơn.
+- `CriteriaQuery<Tuple>` for flexible multi-field results.
+- `CriteriaQuery<RegionReport>` with `cb.construct` for fixed DTOs.
+- `CriteriaQuery<Long>` for a single scalar aggregate.
 
-Dạng SELECT phải nhất quán với kiểu kết quả được khai báo.
+`SELECT` shape must match the declared query result type.
 
-## 25. Khi nào dùng `GROUP BY`, khi nào dùng truy vấn con?
+## 25. When to use `GROUP BY` vs a subquery?
 
-### 25.1. Chỉ cần báo cáo thống kê theo vùng
+### 25.1. Region statistics summary
 
-Dùng nhóm trực tiếp là tự nhiên:
+Direct grouping is natural:
 
 ```jpql
 SELECT c.regionCode, COUNT(o.id)
@@ -1808,9 +1808,9 @@ FROM PurchaseOrder o JOIN o.customer c
 GROUP BY c.regionCode
 ```
 
-### 25.2. Cần lấy Customer có nhiều Order nhưng vẫn trả entity đầy đủ
+### 25.2. Returning full Customer entities having at least N orders
 
-Có thể dùng truy vấn con tương quan:
+A correlated subquery works cleanly:
 
 ```jpql
 SELECT c
@@ -1822,85 +1822,85 @@ WHERE (
 ) >= :minimum
 ```
 
-Ưu điểm về cấu trúc: query ngoài trả **Customer entity**, subquery chỉ dùng để lọc. Không cần GROUP BY tất cả các thuộc tính Customer được chọn; tuy vậy hiệu năng phụ thuộc DB và index.
+Structural advantage: the outer query returns **`Customer` entities**, while the subquery performs filtering. You avoid grouping every selected `Customer` column, though runtime speed still depends on DB and indexes.
 
-### 25.3. Cần lấy từng vùng cùng thống kê
+### 25.3. Returning each region with statistics
 
-`GROUP BY` và DTO projection thường phù hợp hơn. Subquery tương quan có thể là lựa chọn nếu muốn tính nhiều thước đo khác nhau mà không tạo join nhân bản, nhưng query sẽ phức tạp và cần đo performance.
+`GROUP BY` with a DTO projection usually fits best. Correlated subqueries can compute distinct metrics without join row multiplication, though queries grow complex and require benchmarking.
 
-**Cách lựa chọn:** bắt đầu từ hình dạng kết quả mong muốn. Nếu kết quả là “một hàng mỗi nhóm”, dùng GROUP BY; nếu kết quả là “tập entity thỏa một điều kiện dựa trên aggregate liên quan”, correlated subquery có thể dễ hiểu hơn.
+**Rule of thumb:** start from the desired result shape. If output is "one row per group", use `GROUP BY`; if output is "entities passing a condition on a related aggregate", correlated subqueries are often clearer.
 
-## 26. Hiệu năng và chỉ mục
+## 26. Performance and indexing
 
-### 26.1. GROUP BY có chi phí thực tế
+### 26.1. GROUP BY carries real execution cost
 
-Database có thể dùng hash aggregate, sort aggregate hoặc các chiến lược khác để nhóm. Chi phí phụ thuộc:
+Databases execute grouping via hash aggregates, sort aggregates, or index scans. Cost depends on:
 
-- Số hàng sau WHERE.
-- Số lượng nhóm.
-- Số biểu thức nhóm và aggregate.
-- Kích thước dữ liệu mỗi hàng.
-- Index, phân bố giá trị và thống kê.
-- Mức độ sắp xếp ORDER BY.
-- Có join làm tăng số dòng hay không.
+- Row count surviving `WHERE`.
+- Group cardinality.
+- Number of grouping keys and aggregates.
+- Row width.
+- Indexes, data skew, and optimizer statistics.
+- `ORDER BY` sorting cost.
+- Whether joins multiply input rows.
 
-Criteria API chỉ tạo biểu thức truy vấn; nó **không tự đảm bảo query tối ưu**. Provider chuyển cấu trúc query thành SQL, rồi optimizer database quyết định execution plan.
+Criteria API constructs query trees; it **does not optimize execution automatically**. The provider emits SQL and the database optimizer chooses the plan.
 
-### 26.2. Lọc hàng sớm khi đúng nghiệp vụ
+### 26.2. Filter rows early whenever semantically valid
 
-Nếu chỉ báo cáo các Order PAID trong ba tháng gần đây, nên đặt status và thời gian trong WHERE (hoặc ON đúng semantics) để database không cần nhóm các Order bị loại.
+For a report over `PAID` orders in the last three months, place status and time bounds in `WHERE` (or `ON` when outer-join semantics demand) so the engine aggregates fewer rows.
 
-Không đưa điều kiện hàng thuần túy sang HAVING để “chạy sau” khi không cần thiết. WHERE thường tạo cơ hội giảm số hàng trước aggregate.
+Never defer pure row predicates into `HAVING` needlessly. `WHERE` trims input volume before grouping.
 
-### 26.3. Index theo điều kiện lọc và nhóm
+### 26.3. Indexing for filter and grouping columns
 
-Một index cần cân nhắc cho các báo cáo lọc theo Customer, status, thời gian:
+An index candidate for reports filtering by customer, status, and date:
 
 ```sql
 CREATE INDEX ix_orders_status_date_customer
     ON purchase_orders(status, placed_at, customer_id);
 ```
 
-Đây chỉ là ví dụ. Có thể index `(customer_id, status)` phù hợp hơn với truy vấn “một Customer có bao nhiêu Order PAID” hoặc các join correlation. Thứ tự cột trong index phải dựa trên predicate, độ chọn lọc và execution plan của DB đang sử dụng.
+This is purely illustrative. `(customer_id, status)` might serve "paid orders per customer" or join correlations better. Column ordering must reflect predicate selectivity and actual DB execution plans.
 
-### 26.4. Nhiều điều kiện HAVING có thể tốn kém
+### 26.4. Complex HAVING filters can become expensive
 
-Điều kiện:
+Predicates like:
 
 ```java
 cq.having(cb.ge(cb.count(o.get("id")), 2L));
 ```
 
-chỉ được đánh giá sau khi dữ liệu hình thành nhóm. Nếu báo cáo rất lớn và được gọi liên tục, có thể cần:
+evaluate only after all groups are formed. When large reports run frequently, consider:
 
-- Pre-aggregated/read model table.
-- Materialized view với refresh policy phù hợp.
-- Báo cáo theo batch hay theo chu kỳ.
-- Cache kết quả nhóm theo kỳ dữ liệu.
-- Native SQL với window functions hoặc các khả năng đặc thù database khi phù hợp.
+- Pre-aggregated summary tables / read models.
+- Materialized views with controlled refresh schedules.
+- Batch or periodic reporting jobs.
+- Caching period summaries.
+- Native SQL with window functions or engine-specific analytical features.
 
-Đây là lựa chọn kiến trúc, không phải một tùy chọn kỳ diệu của `CriteriaBuilder`.
+These are architectural tools, not flags on `CriteriaBuilder`.
 
-### 26.5. SQL logging và execution plan
+### 26.5. SQL logging and execution plans
 
-Để đánh giá:
+To diagnose report performance:
 
-1. Ghi nhận Criteria query đang xây và các tham số.
-2. Bật log SQL trong môi trường phát triển/kiểm thử phù hợp.
-3. Chạy EXPLAIN/EXPLAIN ANALYZE trong database trên tập dữ liệu đại diện.
-4. Quan sát số hàng trước/sau join, số nhóm, sort, hash aggregate, memory, index.
-5. So sánh với JPQL tương đương hoặc native SQL nếu cần.
-6. Kiểm tra số query phát sinh sau khi đọc DTO/entity.
+1. Capture the Criteria structure and parameter bindings.
+2. Enable SQL logging in dev/test environments.
+3. Run `EXPLAIN`/`EXPLAIN ANALYZE` against representative data volumes.
+4. Inspect row counts pre-/post-join, group counts, sorts, hash aggregates, memory spills, and index usage.
+5. Compare against equivalent JPQL or native SQL if needed.
+6. Check for extra queries fired while consuming DTOs or entities.
 
-Không đánh giá hiệu năng chỉ bằng việc code Criteria có ít hay nhiều dòng Java.
+Never judge query performance by counting lines of Java Criteria code.
 
-## 27. Transaction, flush và tính nhất quán của báo cáo
+## 27. Transactions, flushing, and report consistency
 
-### 27.1. Aggregate đọc trạng thái của transaction/query
+### 27.1. Aggregates observe persistence context and transaction state
 
-Một báo cáo nhóm chạy trong persistence context và transaction sẽ nhìn thấy dữ liệu theo quy tắc flush, isolation và cache liên quan. Nếu ứng dụng vừa tạo Order PAID nhưng chưa flush, kết quả truy vấn tổng hợp có thể khác tùy flush mode và cách provider đảm bảo semantics.
+Grouped queries inside a transaction see data governed by flush mode, isolation level, and caches. If code just persisted a `PAID` order without flushing, aggregate results depend on flush mode and provider guarantees.
 
-Khi muốn kiểm soát việc đồng bộ thay đổi trước báo cáo:
+To flush changes explicitly before reporting:
 
 ```java
 em.persist(newOrder);
@@ -1909,153 +1909,153 @@ em.flush();
 List<Tuple> report = em.createQuery(cq).getResultList();
 ```
 
-`flush` yêu cầu đồng bộ pending SQL trong transaction, nhưng **không phải commit**. Nếu transaction rollback, dữ liệu đó không còn ở committed state.
+`flush` pushes pending SQL inside the current transaction, yet it **is not a commit**. If the transaction rolls back, those rows vanish.
 
-### 27.2. Báo cáo trong cùng transaction chưa chứng minh người đọc khác thấy kết quả
+### 27.2. Same-transaction visibility does not prove committed visibility
 
-Nếu cần kiểm chứng dữ liệu đã commit:
+To verify committed report output:
 
-1. Hoàn thành transaction ghi thành công.
-2. Mở context/transaction đọc phù hợp sau commit.
-3. Chạy truy vấn báo cáo nhóm.
-4. Xác nhận kết quả theo snapshot và database nguồn.
+1. Complete and commit the write transaction.
+2. Open a fresh read transaction/context after commit.
+3. Run the grouped query.
+4. Verify numbers against the source database snapshot.
 
-Một báo cáo trên read replica có thể chậm hơn primary vì replication lag. Tương tự, cache/read model được cập nhật bất đồng bộ có thể chưa chứa dữ liệu ngay sau commit.
+Reports querying read replicas can trail the primary due to replication lag. Likewise, asynchronously updated read models may lag briefly after commits.
 
-### 27.3. COUNT và SUM không thay thế ràng buộc dữ liệu
+### 27.3. COUNT and SUM do not replace data constraints
 
-Một query HAVING có thể cho biết “hiện chưa có đủ số Order”, nhưng nó không ngăn transaction khác chèn thêm Order ngay sau đó. Nếu kết quả quyết định một hành động ghi nhạy cảm, cần thiết kế concurrency control và constraint phù hợp.
+A `HAVING` query reporting "fewer than N orders right now" does not block concurrent transactions from inserting orders an instant later. When write correctness hinges on counts or totals, use proper concurrency control and database constraints.
 
-Báo cáo là công cụ đọc và tổng hợp, không phải một khóa giao dịch vĩnh viễn.
+Reports read and summarize state; they are not transaction locks.
 
-## 28. Các lỗi thường gặp
+## 28. Common mistakes
 
-| Lỗi/tình huống | Vì sao sai hoặc gây bất ngờ | Cách xử lý |
+| Mistake / situation | Why wrong or surprising | Fix |
 |---|---|---|
-| Đưa `COUNT`/`SUM` vào `WHERE` | Aggregate của nhóm thuộc HAVING | Đặt trong `cq.having(...)` |
-| Đặt điều kiện từng Order vào HAVING thay vì WHERE | Lọc sai tầng hoặc làm DB phải nhóm nhiều hơn | Dùng `cq.where(...)` cho row predicate |
-| Chọn `fullName` nhưng chỉ nhóm `regionCode` | Một nhóm có nhiều tên, giá trị không xác định | Chọn group keys/aggregate nhất quán |
-| Nhóm theo tên Customer thay vì ID | Nhiều Customer trùng tên bị gộp | Nhóm theo ID và field cần hiển thị |
-| Đếm `c.id` trên LEFT JOIN để lấy số Order | Customer không có Order vẫn có c.id | Đếm `o.id` |
-| WHERE `o.status=PAID` sau LEFT JOIN | Loại Customer không có Order PAID | Dùng `Join.on` hoặc CASE aggregate |
-| Có LEFT JOIN nhưng SUM nhóm rỗng là null | SUM không trả 0 khi không có giá trị | `cb.coalesce(sum, zero)` khi đúng nghiệp vụ |
-| Coi `AVG` là `BigDecimal` | Criteria AVG trả `Double` | DTO/Tuple dùng đúng kiểu, xét precision |
-| Coi `COUNT` là `Integer` | COUNT trả `Long` | Dùng `Expression<Long>`/`Long` |
-| Join hai collection rồi SUM Order total | Multiplicity làm nhân bản dòng | Đổi query shape/subquery, không SUM DISTINCT tùy tiện |
-| Dùng `SUM(DISTINCT amount)` chữa duplicate join | Hai Order khác ID trùng amount bị gộp | Đếm/nhóm theo đúng entity identity |
-| ORDER BY một thuộc tính Order bất kỳ khi nhóm theo region | Một nhóm có nhiều giá trị Order | Sắp theo group key hoặc aggregate |
-| Không có tie-breaker khi phân trang | Các nhóm cùng tổng có thứ tự khó đoán | Thêm khóa nhóm ổn định |
-| Tính tổng số trang bằng COUNT(Order) | Đếm hàng nguồn, không đếm số nhóm | Query count groups theo đúng semantics |
-| Lấy `COUNT(DISTINCT region)` dù HAVING phức tạp | Không phản ánh số nhóm thỏa HAVING | Query đếm riêng hoặc native SQL phù hợp |
-| Gọi `where` nhiều lần tưởng tự nối AND | Restriction cũ bị thay | Tập hợp Predicate rồi gọi một lần |
-| Gọi `orderBy` nhiều lần tưởng tự append | Thứ tự có thể bị thay | Xây List<Order> cuối rồi gọi một lần |
-| Truyền cột SQL như `"total_amount"` vào `get` | Criteria API dùng Java property | Dùng `"totalAmount"` hoặc metamodel |
-| DTO constructor sai kiểu/thứ tự | Provider không tạo được đối tượng | Khớp `cb.construct` với constructor |
-| Coi GROUP BY timestamp là nhóm theo ngày | Mỗi timestamp là một giá trị riêng | Nhóm theo businessDate/bucket đúng timezone |
-| Cho client tùy tiện quyết định sort expression | Không kiểm soát cú pháp/semantics | Whitelist `region/orders/revenue` |
-| Chỉ nhìn L1 context rồi tin báo cáo đã commit | Flush và commit khác nhau | Kiểm tra transaction/read boundary đúng |
-| Thấy nhóm thiếu vùng có 0 Order | Root là Order hoặc WHERE loại hàng | Bắt đầu từ Customer/dimension và LEFT JOIN |
-| Dùng `GROUP BY` để fetch collection đầy đủ | Aggregate query không phải fetch plan | Tách báo cáo DTO và truy vấn chi tiết |
+| Putting `COUNT`/`SUM` in `WHERE` | Group aggregates belong in `HAVING` | Put them in `cq.having(...)` |
+| Putting per-order filters in `HAVING` instead of `WHERE` | Wrong filtering stage or groups more rows unnecessarily | Put row predicates in `cq.where(...)` |
+| Selecting `fullName` while grouping only `regionCode` | Multiple names exist per region | Keep group keys and aggregates aligned |
+| Grouping by Customer name instead of ID | Distinct customers sharing a name merge | Group by ID plus display fields |
+| Counting `c.id` over `LEFT JOIN` for order count | Zero-order customers still have non-null `c.id` | Count `o.id` |
+| `WHERE o.status = PAID` after `LEFT JOIN` | Drops customers lacking `PAID` orders | Use `Join.on` or conditional `CASE` aggregate |
+| `LEFT JOIN` returns NULL `SUM` on empty group | `SUM` does not emit 0 for empty sets | Wrap with `cb.coalesce(sum, zero)` when appropriate |
+| Expecting `AVG` to return `BigDecimal` | Criteria `AVG` returns `Double` | Read `Double` or compute from `SUM`/`COUNT` |
+| Expecting `COUNT` to return `Integer` | `COUNT` returns `Long` | Use `Expression<Long>` / `Long` |
+| Joining two collections before `SUM(order.totalAmount)` | Join multiplicity duplicates order totals | Fix query grain/subquery; never abuse `SUM(DISTINCT)` |
+| Using `SUM(DISTINCT amount)` to fix join duplication | Distinct orders sharing the same amount collapse | Aggregate at the true entity grain |
+| Sorting by ungrouped order field when grouping by region | Multiple order values per group | Sort by group keys or aggregates |
+| Missing tie-breaker when paginating | Equal totals order unpredictably | Append deterministic group key |
+| Computing page count via `COUNT(Order)` | Counts source rows, not group rows | Query group count matching report semantics |
+| Using `COUNT(DISTINCT region)` despite complex `HAVING` | Ignores `HAVING` predicates | Use dedicated count query or native SQL |
+| Calling `where` repeatedly expecting `AND` | Overwrites previous restriction | Combine predicates and call once |
+| Calling `orderBy` repeatedly expecting append | Overwrites previous ordering | Build final `List<Order>` and pass once |
+| Passing SQL column `"total_amount"` to `get` | Criteria API uses Java properties | Use `"totalAmount"` or static metamodel |
+| Wrong DTO constructor types or order | Provider cannot instantiate DTO | Match `cb.construct` to constructor |
+| Grouping directly by timestamp to group by day | Distinct timestamps split the same day | Group by `businessDate` or timezone-aware bucket |
+| Letting clients supply arbitrary sort expressions | Uncontrolled syntax/path exposure | Whitelist `region`/`orders`/`revenue` |
+| Reading L1 context and assuming committed data | Flush differs from commit | Test across committed transaction boundaries |
+| Missing zero-order region groups | Root is `Order` or `WHERE` drops rows | Start from `Customer`/dimension with `LEFT JOIN` |
+| Using `GROUP BY` to hydrate full collections | Aggregate queries are not fetch plans | Separate DTO reports from detail fetches |
 
-## 29. Bài thực hành
+## 29. Practice exercises
 
-### Bài 1 — Nhóm số Order theo vùng
+### Exercise 1 — Grouping order counts by region
 
-Từ `PurchaseOrder` join `Customer`, dùng Criteria API để chọn `regionCode` và `COUNT(Order.id)`. Nhóm theo vùng và sắp tăng dần theo mã vùng.
+From `PurchaseOrder` joined to `Customer`, use Criteria API to select `regionCode` and `COUNT(Order.id)`. Group by region and sort by region code ascending.
 
-Dự đoán kết quả DN=1, HCM=4, HN=1 với dữ liệu mẫu. Giải thích vì sao Chi không có Order nhưng vùng HN vẫn xuất hiện nhờ Order của Em.
+Verify results DN=1, HCM=4, HN=1 against sample data. Explain why HN still appears via Em's order even though Chi has zero orders.
 
-### Bài 2 — Lọc trạng thái trước khi nhóm
+### Exercise 2 — Filtering status before grouping
 
-Thêm `WHERE status = PAID` vào query trước. So sánh kết quả với query không lọc và xác định vì sao vùng DN biến mất.
+Add `WHERE status = PAID` to the previous query. Compare with the unfiltered output and explain why DN vanishes.
 
-Giải thích sự khác nhau giữa “đếm mọi Order” và “đếm Order PAID”.
+Explain the difference between "counting all orders" and "counting `PAID` orders".
 
-### Bài 3 — HAVING theo số Order
+### Exercise 3 — HAVING on order count
 
-Chỉ chọn các vùng có ít nhất hai Order PAID. Sử dụng `cb.ge(cb.count(o.get("id")), 2L)` trong `cq.having`.
+Return only regions with at least two `PAID` orders using `cb.ge(cb.count(o.get("id")), 2L)` inside `cq.having`.
 
-Thử thay HAVING bằng WHERE dùng COUNT và tìm hiểu vì sao đây là ý định sai về tầng xử lý.
+Try moving `COUNT` into `WHERE` and analyze why that violates processing order.
 
-### Bài 4 — Nhiều điều kiện HAVING
+### Exercise 4 — Multiple HAVING predicates
 
-Viết báo cáo chỉ giữ nhóm có ít nhất hai Order PAID **và** tổng doanh thu PAID từ một triệu trở lên.
+Write a report keeping groups with at least two `PAID` orders **and** `PAID` revenue >= 1,000,000.
 
-Dùng `cb.and`, rồi thử `cb.or` để xác định logic khác nhau. Đặt predicate trước/sau grouping đúng theo đại lượng.
+Try `cb.and`, then test `cb.or` to contrast logic. Keep pre-grouping and post-grouping predicates in their respective clauses.
 
-### Bài 5 — Nhóm theo vùng và status
+### Exercise 5 — Grouping by region and status
 
-Dùng `groupBy(region, status)` và `multiselect(region, status, count)` để trả mỗi cặp vùng/trạng thái.
+Use `groupBy(region, status)` and `multiselect(region, status, count)` to output each region/status pair.
 
-Giải thích vì sao không có nhóm cho các cặp không có Order, ví dụ DN/PAID.
+Explain why pairs with zero orders (such as DN/`PAID`) do not appear.
 
-### Bài 6 — Đếm cả Customer không có Order
+### Exercise 6 — Counting including zero-order Customers
 
-Bắt đầu từ `Root<Customer>`, dùng `JoinType.LEFT` tới `orders`. Nhóm theo `id` và `fullName`.
+Start from `Root<Customer>`, use `JoinType.LEFT` to `orders`, and group by `id` and `fullName`.
 
-Đảm bảo Chi có `orderCount = 0`. So sánh `COUNT(c.id)` với `COUNT(o.id)` khi Customer không có Order.
+Verify Chi gets `orderCount = 0`. Compare `COUNT(c.id)` vs `COUNT(o.id)` for a customer lacking orders.
 
-### Bài 7 — Số đơn PAID bằng 0
+### Exercise 7 — Zero PAID orders
 
-Dùng `LEFT JOIN ... ON (status = PAID)` và `COUNT(o.id)`. Tìm Customer không có Order PAID bằng `HAVING COUNT = 0`.
+Use `LEFT JOIN ... ON (status = PAID)` with `COUNT(o.id)`. Find customers having zero `PAID` orders via `HAVING COUNT = 0`.
 
-Với dữ liệu mẫu, xác định Chi và Dũng. Thử chuyển predicate status từ `ON` sang `WHERE` và nhận xét vì sao hàng nhóm 0 biến mất.
+Identify Chi and Dũng on sample data. Move the status check from `ON` to `WHERE` and explain why zero-count rows disappear.
 
-### Bài 8 — COALESCE SUM
+### Exercise 8 — COALESCE SUM
 
-Với LEFT JOIN Customer–Order, tính `SUM(totalAmount)` theo Customer. Quan sát nhóm Chi không có Order; dùng `cb.coalesce(rawSum, BigDecimal.ZERO)` để hiển thị 0.
+With `LEFT JOIN Customer–Order`, compute `SUM(totalAmount)` per customer. Observe Chi's group; apply `cb.coalesce(rawSum, BigDecimal.ZERO)` to render 0.
 
-Giải thích vì sao `COUNT` trả 0 còn `SUM` có thể trả null.
+Explain why `COUNT` returns 0 while `SUM` returns null.
 
-### Bài 9 — Sắp xếp theo tổng doanh thu
+### Exercise 9 — Sorting by total revenue
 
-Nhóm theo vùng, sắp theo `SUM(totalAmount) DESC`, sau đó `region ASC`.
+Group by region, sorting by `SUM(totalAmount) DESC`, then `region ASC`.
 
-Giải thích ý nghĩa tie-breaker khi phân trang. Thử yêu cầu “sắp theo Order mới nhất” và chọn `MAX(placedAt)` thay vì sắp theo `o.placedAt` không nhóm.
+Explain why tie-breakers matter for pagination. Try sorting by "most recent order" using `MAX(placedAt)` instead of ungrouped `o.placedAt`.
 
-### Bài 10 — Tuple và record DTO
+### Exercise 10 — Tuple and record DTO
 
-Thực hiện cùng báo cáo theo hai cách:
+Implement the same report in two ways:
 
-1. `CriteriaQuery<Tuple>` + alias `region`, `orderCount`, `revenue`.
-2. `CriteriaQuery<RegionReport>` + `cb.construct(RegionReport.class, ...)`.
+1. `CriteriaQuery<Tuple>` with aliases `region`, `orderCount`, `revenue`.
+2. `CriteriaQuery<RegionReport>` with `cb.construct(RegionReport.class, ...)`.
 
-So sánh cách lấy kết quả, kiểu `Long`, `BigDecimal` và trường hợp constructor sai thứ tự.
+Compare extraction code, `Long`/`BigDecimal` typing, and constructor-order mismatches.
 
-### Bài 11 — Truy vấn động
+### Exercise 11 — Dynamic queries
 
-Tạo `RegionReportFilter` gồm status, khoảng thời gian, minimumOrders và minimumRevenue. Dùng `List<Predicate>` riêng cho WHERE/HAVING; thêm predicate chỉ khi input có giá trị.
+Create `RegionReportFilter` with `status`, time range, `minimumOrders`, and `minimumRevenue`. Use separate `List<Predicate>` lists for `WHERE` and `HAVING`, adding predicates only when inputs are non-null.
 
-Giải thích vì sao không nên truyền null vào một phép so sánh rồi coi là bỏ filter.
+Explain why passing `null` into equality checks does not equate to omitting a filter.
 
-### Bài 12 — Join nhân bản kết quả
+### Exercise 12 — Join row multiplication
 
-Mở rộng mô hình để Order có nhiều Line và nhiều PaymentTransaction. Join cả hai collection, sau đó quan sát `COUNT(o.id)` và `SUM(o.totalAmount)`.
+Extend the model so an order has multiple `OrderLine`s and multiple `PaymentTransaction`s. Join both collections, then observe `COUNT(o.id)` and `SUM(o.totalAmount)`.
 
-Giải thích tại sao `COUNT DISTINCT` có thể sửa số Order nhưng `SUM(DISTINCT totalAmount)` có thể vẫn sai. Đề xuất query shape khác.
+Explain why `COUNT DISTINCT` repairs order counts while `SUM(DISTINCT totalAmount)` remains faulty. Propose a better query shape.
 
-### Bài 13 — Phân trang và đếm nhóm
+### Exercise 13 — Paginating and counting groups
 
-Phân trang báo cáo một hàng mỗi vùng với `setFirstResult`/`setMaxResults`. Đếm tổng số vùng bằng `COUNT(DISTINCT region)` khi **không có HAVING** và region không null.
+Paginate the one-row-per-region report with `setFirstResult`/`setMaxResults`. Count total regions via `COUNT(DISTINCT region)` when **no `HAVING` applies** and `region` is non-null.
 
-Sau đó thêm `HAVING COUNT >= 2` và phân tích vì sao tổng số nhóm cần một cơ chế đếm khác, không thể giữ nguyên count query cũ.
+Then add `HAVING COUNT >= 2` and explain why total group count requires a different counting mechanism rather than keeping the old count query.
 
-### Bài 14 — Nhóm theo ngày
+### Exercise 14 — Grouping by date
 
-Thêm field `businessDate` kiểu `LocalDate` và nhóm theo ngày. So với việc nhóm trực tiếp `placedAt` kiểu `Instant`.
+Add a `LocalDate businessDate` field and group by date. Compare with grouping directly by `Instant placedAt`.
 
-Thảo luận cách tính ngày theo timezone của ứng dụng, và khi nào cần database function/native SQL.
+Discuss computing dates per application timezone and when database functions or native SQL become necessary.
 
-### Bài 15 — Đọc execution plan
+### Exercise 15 — Reading execution plans
 
-Tạo dữ liệu thử nghiệm có nhiều Order trên một Customer. So sánh grouped Criteria query với JPQL tương đương, xem SQL sinh ra và execution plan.
+Generate test data with many orders per customer. Compare grouped Criteria queries with equivalent JPQL, inspecting emitted SQL and execution plans.
 
-Đo tác động của index liên quan status, placedAt và customer_id. Không kết luận một index luôn tốt chỉ từ tên cột của query.
+Measure index impact involving `status`, `placedAt`, and `customer_id`. Never assume an index always helps solely from query column names.
 
-## 30. Ghi nhớ cốt lõi
+## 30. Core takeaways
 
-**Criteria API nhóm, lọc nhóm và sắp xếp bằng ba thao tác chính: `CriteriaQuery.groupBy(...)`, `CriteriaQuery.having(...)` và `CriteriaQuery.orderBy(...)`.** `GROUP BY` xác định khóa nhóm; các hàm `CriteriaBuilder.count`, `sum`, `avg`, `min`, `max` tính đại lượng theo nhóm; `HAVING` lọc **cả nhóm**, còn `ORDER BY` sắp những nhóm đã chọn.
+**Criteria API groups, filters groups, and sorts results through three primary methods: `CriteriaQuery.groupBy(...)`, `CriteriaQuery.having(...)`, and `CriteriaQuery.orderBy(...)`.** `GROUP BY` defines grouping keys; `CriteriaBuilder.count`, `sum`, `avg`, `min`, and `max` compute per-group metrics; `HAVING` filters **whole groups**; and `ORDER BY` orders the resulting groups.
 
-Hãy dùng **`WHERE` cho điều kiện từng hàng trước khi tổng hợp** và **`HAVING` cho điều kiện phụ thuộc aggregate**. Khi cần giữ Customer không có Order, dùng `LEFT JOIN` và đếm `Order.id`; nếu chỉ đếm Order PAID mà vẫn muốn giữ nhóm 0, đặt filter vào `Join.on(...)` hoặc dùng aggregate có điều kiện. Với `SUM` trên nhóm rỗng, xác định rõ khi nào cần `COALESCE` thay null bằng 0.
+Use **`WHERE` for per-row conditions before aggregation** and **`HAVING` for aggregate-dependent group filters**. To preserve customers with no orders, start with `LEFT JOIN` and count `Order.id`; to count `PAID` orders while still keeping zero groups, place the filter inside `Join.on(...)` or use a conditional aggregate. For `SUM` on empty groups, decide explicitly when `COALESCE` should convert null to zero.
 
-Kết quả nhóm thường phù hợp với **`Tuple` hoặc DTO projection**, không phải entity đầy đủ. Khi sắp xếp/phân trang, chọn khóa nhóm và aggregate có ý nghĩa, thêm tie-breaker ổn định, và nhớ rằng **đếm số nhóm khác đếm số hàng nguồn**. Cuối cùng, kiểm tra SQL và execution plan khi dữ liệu lớn hoặc nhiều join: **một báo cáo đúng bắt đầu từ việc chọn đúng nguồn hàng, khóa nhóm, điều kiện trước nhóm, điều kiện sau nhóm và đại lượng đang được đếm/tính tổng**.
+Grouped results typically fit **`Tuple` or DTO projections** rather than full entities. When sorting or paginating, choose meaningful grouping keys and aggregates, include deterministic tie-breakers, and remember that **counting groups differs from counting source rows**. Finally, inspect generated SQL and execution plans when volumes grow or joins compound: **an accurate report begins with choosing the right driving rows, grouping keys, pre-group filters, post-group filters, and counted or summed quantities**.

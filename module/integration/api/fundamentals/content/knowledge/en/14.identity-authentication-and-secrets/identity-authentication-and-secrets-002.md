@@ -1,91 +1,91 @@
-# Danh tính người dùng, ứng dụng và dịch vụ trong một lời gọi
+# User, Application, and Service Identities in a Single Call
 
-Một lời gọi API có thể bắt đầu khi nhân viên bấm “Xác nhận đơn hàng” trên ứng dụng web, đi qua API gateway, được xử lý bởi dịch vụ bán hàng và gọi tiếp dịch vụ kho. Khi quan sát toàn bộ chuỗi, câu hỏi **“Ai đang gọi API?”** không còn chỉ có một đáp án:
+An API call might begin when an employee clicks "Confirm Order" in a web app, pass through an API gateway, be handled by a sales service, and then call an inventory service. Looking at the whole chain, the question **"Who is calling the API?"** no longer has a single answer:
 
-- **Người dùng** là ai và họ đang hành động trong tổ chức nào?
-- **Ứng dụng/client** nào đại diện cho người dùng để gọi API?
-- **Dịch vụ/workload** nào đang thực sự mở kết nối và gửi request đến backend?
-- **Chủ thể nào được cấp quyền** thực hiện thao tác nghiệp vụ trên đơn hàng cụ thể?
-- Nếu dịch vụ A gọi dịch vụ B, B đang thực hiện công việc **thay mặt người dùng**, hay theo **quyền riêng của dịch vụ A**?
+- Who is the **user** and which organization are they acting within?
+- Which **application/client** is representing the user to call the API?
+- Which **service/workload** is actually opening the connection and sending the request to the backend?
+- Which **principal is authorized** to perform the business operation on that specific order?
+- If service A calls service B, is B doing the work **on behalf of the user**, or under **service A's own permissions**?
 
-Những danh tính này có thể cùng hiện diện, nhưng **không thể đánh đồng**. Một ứng dụng đã được nhận diện không chứng minh người dùng đã đăng nhập; một microservice có chứng chỉ mTLS hợp lệ không tự có quyền xem mọi đơn hàng; một token mang thông tin người dùng không có nghĩa mọi dịch vụ phía sau đều được phép sử dụng token đó.
+These identities can coexist, yet they **cannot be equated**. An identified application does not prove a user is logged in; a microservice with a valid mTLS certificate does not automatically have permission to view every order; and a token carrying user information does not mean every downstream service is allowed to use that token.
 
-Bài học **“Danh tính người dùng, ứng dụng và dịch vụ trong một lời gọi”** thuộc chương **Danh tính, xác thực và thông tin bí mật** của module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, bao gồm ngữ nghĩa request–response, HTTP, bảo mật, độ tin cậy và khả năng tương thích. Bài tập trung vào phân biệt các loại danh tính, cách truyền ngữ cảnh có thể tin cậy và cách ra quyết định phân quyền; đây không phải hướng dẫn triển khai một nhà cung cấp danh tính cụ thể.
+The lesson **"User, Application, and Service Identities in a Single Call"** belongs to the **Identity, Authentication, and Secrets** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. Its goal is to establish the foundation for designing APIs as **communication contracts between systems**, covering request–response semantics, HTTP, security, reliability, and compatibility. This lesson focuses on distinguishing identity types, propagating trustworthy context, and making authorization decisions; it is not an implementation guide for a specific identity provider.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **người dùng**, **ứng dụng OAuth/client**, **service account/workload** và **tài nguyên nghiệp vụ**.
-2. Giải thích vì sao **xác thực**, **ủy quyền**, **phân quyền** và **truy vết tác nhân** là những trách nhiệm khác nhau.
-3. Chọn mô hình phù hợp giữa **user-delegated access** và **application/service-only access**.
-4. Hiểu danh tính nào đi qua HTTP token, kết nối mTLS và ngữ cảnh nội bộ đáng tin.
-5. Phát hiện các lỗi như tin `X-User-Id` do client tự gửi, forward token sai audience hoặc chỉ kiểm tra scope mà bỏ qua quyền trên đối tượng.
-6. Thiết kế hợp đồng API và audit log không nhập nhằng khi một dịch vụ gọi dịch vụ khác hoặc xử lý bất đồng bộ.
+1. Distinguish **users**, **OAuth/client applications**, **service accounts/workloads**, and **business resources**.
+2. Explain why **authentication**, **delegation**, **authorization**, and **actor tracing** are separate responsibilities.
+3. Choose appropriately between **user-delegated access** and **application/service-only access**.
+4. Understand which identities travel via HTTP tokens, mTLS connections, and trusted internal context.
+5. Spot flaws such as trusting client-supplied `X-User-Id`, forwarding tokens with the wrong audience, or checking only scopes while ignoring object-level permissions.
+6. Design unambiguous API contracts and audit logs when one service calls another or processes work asynchronously.
 
-## 1. Một request có thể mang nhiều danh tính cùng lúc
+## 1. One request can carry multiple identities at once
 
-Giả sử nhân viên `usr_17` dùng ứng dụng Sales Portal để xác nhận đơn `ord_517` của tổ chức `org_a`. Ứng dụng gọi Orders API qua gateway; Orders API gọi Inventory API để kiểm tra tồn kho.
+Suppose employee `usr_17` uses the Sales Portal application to confirm order `ord_517` for organization `org_a`. The app calls the Orders API via a gateway; the Orders API calls the Inventory API to check stock.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng<br/>usr_17"] -->|"đăng nhập & thao tác"| C["Sales Portal<br/>OAuth client: sales-portal"]
-    C -->|"Bearer token dành cho Orders API"| G["API Gateway"]
-    G -->|"chuyển request đã xác thực"| O["Orders Service<br/>workload: orders-api"]
-    O -->|"gọi theo ngữ cảnh hợp lệ"| I["Inventory Service<br/>workload: inventory-api"]
+    U["User<br/>usr_17"] -->|"logs in & acts"| C["Sales Portal<br/>OAuth client: sales-portal"]
+    C -->|"Bearer token for Orders API"| G["API Gateway"]
+    G -->|"forwards authenticated request"| O["Orders Service<br/>workload: orders-api"]
+    O -->|"calls with valid context"| I["Inventory Service<br/>workload: inventory-api"]
     O --> D[("Orders DB")]
     I --> W[("Inventory DB")]
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-| Khái niệm | Giá trị minh họa | Vai trò |
+| Concept | Illustrative value | Role |
 | --- | --- | --- |
-| **End user** | `usr_17` | Người dùng thực hiện hành động trên giao diện |
-| **Client application** | `sales-portal` | Ứng dụng được đăng ký để dùng cơ chế cấp quyền/token |
-| **Calling workload** | `orders-api` | Dịch vụ thực hiện lời gọi tới Inventory API |
-| **Target service** | `inventory-api` | Dịch vụ tiếp nhận request phía sau |
-| **Tenant/organization** | `org_a` | Phạm vi dữ liệu và chính sách nghiệp vụ |
-| **Business resource** | `ord_517` | Đối tượng mà hành động tác động lên |
-| **Operation** | Xác nhận đơn, giữ hàng | Hành vi cần kiểm tra quyền |
+| **End user** | `usr_17` | User performing the action in the UI |
+| **Client application** | `sales-portal` | Application registered to use token/authorization mechanisms |
+| **Calling workload** | `orders-api` | Service making the call to the Inventory API |
+| **Target service** | `inventory-api` | Downstream service receiving the request |
+| **Tenant/organization** | `org_a` | Data and business policy boundary |
+| **Business resource** | `ord_517` | Object targeted by the operation |
+| **Operation** | Confirm order, reserve stock | Behavior requiring permission checks |
 
-Người dùng, ứng dụng và dịch vụ là **những vai trò khác nhau trong cùng một luồng**, không phải các chuỗi ID có thể dùng thay thế. Một request có thể thiếu danh tính người dùng, chẳng hạn công việc chạy mỗi đêm; hoặc không có OAuth client ID nếu hệ thống dùng một giao thức xác thực khác. Tuy nhiên, luôn cần xác định **chủ thể đang được tin cậy và quyền được cấp theo cơ chế cụ thể**.
+User, application, and service are **distinct roles in the same flow**, not interchangeable ID strings. A request may lack a user identity, such as a nightly scheduled job; or lack an OAuth client ID if the system uses a different authentication protocol. Still, you must always determine **which principal is trusted and what permissions are granted under the specific mechanism**.
 
-### Câu hỏi “ai?” có ít nhất ba lớp
+### The "who?" question has at least three layers
 
-1. **Ai yêu cầu về mặt nghiệp vụ?** Ví dụ nhân viên `usr_17` muốn xác nhận đơn.
-2. **Ai được nhận diện tại ranh giới HTTP hiện tại?** Ví dụ gateway xác thực access token; Inventory API xác thực service `orders-api`.
-3. **Ai chịu trách nhiệm/được ghi nhận trong audit?** Ví dụ người khởi tạo là `usr_17`, ứng dụng là `sales-portal` và workload thực hiện là `orders-api`.
+1. **Who is making the business request?** For example, employee `usr_17` wants to confirm an order.
+2. **Who is identified at the current HTTP boundary?** For example, the gateway authenticates the access token; the Inventory API authenticates the `orders-api` service.
+3. **Who is accountable / recorded in the audit log?** For example, the initiator is `usr_17`, the application is `sales-portal`, and the executing workload is `orders-api`.
 
-Không nên chỉ có một trường `userId` rồi lặp giá trị đó qua mọi hop. Nó không đủ để diễn tả request từ máy chạy lịch, từ ứng dụng bên thứ ba hay từ dịch vụ hoạt động thay mặt người dùng.
+Do not rely on a single `userId` field repeated across every hop. It cannot accurately represent scheduled machine jobs, third-party applications, or services acting on behalf of a user.
 
-## 2. Phân biệt xác thực, ủy quyền và phân quyền
+## 2. Distinguishing authentication, delegation, and authorization
 
-Các thuật ngữ bảo mật dễ bị dùng lẫn:
+Security terms are easily conflated:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication — xác thực** | Thực thể đã chứng minh danh tính bằng cơ chế nào? | Kiểm tra chữ ký/token, phiên đăng nhập, mTLS |
-| **Authorization — quyết định quyền** | Chủ thể đã xác thực có được phép thực hiện hành động trên tài nguyên này không? | `usr_17` được phép xác nhận `ord_517`? |
-| **Delegation — ủy quyền thay mặt** | Ứng dụng/dịch vụ có được sử dụng quyền đã giới hạn của người dùng/chủ thể khác không? | Sales Portal gọi Orders API thay mặt `usr_17` |
-| **Impersonation — mạo danh có kiểm soát** | Hệ thống có được vận hành như thể là chủ thể khác theo một chính sách minh bạch không? | Hỗ trợ kỹ thuật truy cập tài khoản theo quy trình được cấp phép |
-| **Auditing — kiểm toán/truy vết** | Ai khởi tạo, ai thực thi, ai được tác động và vì sao? | Ghi actor, subject, client, service, resource, quyết định quyền |
+| **Authentication** | By what mechanism did the entity prove its identity? | Verifying signature/token, login session, mTLS |
+| **Authorization** | Is the authenticated subject allowed to perform this action on this resource? | Is `usr_17` permitted to confirm `ord_517`? |
+| **Delegation** | Is the application/service permitted to use limited permissions of a user/other subject on their behalf? | Sales Portal calls Orders API on behalf of `usr_17` |
+| **Controlled impersonation** | Can the system operate as though it were another subject under a transparent policy? | Technical support accessing an account under an approved workflow |
+| **Auditing** | Who initiated, who executed, who was affected, and why? | Recording actor, subject, client, service, resource, and permission decision |
 
-Trong thực tế, “authentication” và “authorization” có thể được giao cho nhiều thành phần phối hợp. Nhưng **một danh tính được xác thực chưa đủ để cho phép mọi thao tác**.
+In practice, "authentication" and "authorization" may involve multiple cooperating components. However, **an authenticated identity is never enough to permit every operation**.
 
-Ví dụ, token có scope `orders:write` chưa đủ chứng minh người dùng được sửa mọi đơn của mọi tenant. Orders API phải kiểm tra ít nhất:
+For instance, a token with scope `orders:write` does not prove a user may modify every order in every tenant. The Orders API must check at least:
 
-- Token có hợp lệ với **Orders API** không?
-- Chủ thể và ứng dụng có thẩm quyền đối với thao tác này không?
-- `ord_517` có thuộc `org_a` và đang ở trạng thái có thể xác nhận không?
-- Người dùng có vai trò/quyền phù hợp trong `org_a` không?
-- Có giới hạn theo bộ phận, chủ sở hữu, số tiền hoặc quy trình phê duyệt không?
+- Is the token valid for the **Orders API**?
+- Are the subject and application authorized for this operation?
+- Does `ord_517` belong to `org_a` and is it in a confirmable state?
+- Does the user have the appropriate role/permissions within `org_a`?
+- Are there restrictions by department, owner, monetary amount, or approval workflow?
 
-Đó là phân quyền trên **đối tượng cụ thể**, thường gọi là object-level authorization. Bỏ qua nó dễ dẫn đến **BOLA/IDOR**, khi caller đoán được ID tài nguyên của người khác và truy cập được dù token hợp lệ.
+That is authorization on a **specific object**, commonly called object-level authorization. Omitting it easily leads to **BOLA/IDOR**, where a caller guesses another party's resource ID and gains access despite holding a valid token.
 
-## 3. Danh tính người dùng: ai thực sự khởi xướng nghiệp vụ?
+## 3. User identity: who actually initiates the business action?
 
-Người dùng thường có ID nội bộ ổn định, chẳng hạn `usr_17`, được một hệ thống danh tính hoặc ứng dụng có thẩm quyền cấp phát.
+Users typically have a stable internal ID, such as `usr_17`, issued by an authoritative identity system or application.
 
-Ví dụ hồ sơ nghiệp vụ:
+Example business profile:
 
 ~~~json
 {
@@ -96,11 +96,11 @@ Ví dụ hồ sơ nghiệp vụ:
 }
 ~~~
 
-**`displayName` và email không nên là khóa danh tính lâu dài**: chúng có thể đổi hoặc trùng. API tích hợp nên tham chiếu bằng ID có phạm vi đã xác định và biết **issuer nào có thẩm quyền** cấp ID.
+**`displayName` and email should not be used as long-term identity keys**: they can change or collide. Integration APIs should reference scoped IDs and know **which issuer is authoritative** for those IDs.
 
-### Cần phân biệt người đăng nhập với người bị tác động
+### Distinguish the logged-in user from the affected party
 
-Nhân viên `usr_17` có thể đặt đơn **cho khách hàng** `cus_104`. Hai chủ thể khác nhau:
+Employee `usr_17` might place an order **for customer** `cus_104`. Those are two different subjects:
 
 ~~~json
 {
@@ -110,96 +110,96 @@ Nhân viên `usr_17` có thể đặt đơn **cho khách hàng** `cus_104`. Hai 
 }
 ~~~
 
-Không được hiểu `customerId` là người đã xác thực hoặc người gọi API. `customerId` là tham chiếu nghiệp vụ, còn `requestedByUserId` (nếu được chấp nhận trong schema) cần được tạo/kiểm chứng từ **ngữ cảnh đáng tin cậy**, không đơn thuần tin chuỗi client khai báo.
+Never treat `customerId` as the authenticated caller. `customerId` is a business reference, while `requestedByUserId` (if accepted in the schema) must be populated or verified from a **trusted context**, not blindly trusted from a client-supplied string.
 
-### Người dùng không phải lúc nào cũng hiện diện
+### A user is not always present
 
-Một job đồng bộ tồn kho chạy định kỳ có thể không có người dùng cuối. Nếu API yêu cầu mọi lời gọi đều có `userId`, đội triển khai dễ tạo ra “người dùng giả” như `system-user` với quyền quá rộng và audit nhập nhằng.
+A periodic inventory sync job may have no end user. If an API requires every call to carry a `userId`, teams tend to invent a "fake user" like `system-user` with overly broad permissions and ambiguous audit trails.
 
-Trong trường hợp máy–máy, nên hỗ trợ **workload/service identity thực sự** và ghi rõ hành động do job/dịch vụ nào khởi tạo. Nếu có người dùng lịch sử đã yêu cầu một job bất đồng bộ, cần giữ thông tin nguồn gốc đó như **dữ liệu audit đã được bảo vệ**, không tự coi token người dùng còn hiệu lực vô thời hạn.
+For machine-to-machine cases, support a **genuine workload/service identity** and clearly record which job/service initiated the action. If a historical user requested an asynchronous job, preserve that provenance as **protected audit data** rather than assuming the user's token remains valid indefinitely.
 
-## 4. Danh tính ứng dụng/client: phần mềm nào đang sử dụng API?
+## 4. Application/client identity: which software is using the API?
 
-Trong OAuth 2.0, **client** là ứng dụng yêu cầu hoặc sử dụng quyền truy cập vào tài nguyên được bảo vệ. Nó có thể là:
+In OAuth 2.0, a **client** is an application requesting or using access to protected resources. It can be:
 
-- SPA/web frontend được dùng bởi người dùng.
-- Ứng dụng native/mobile.
-- Backend for Frontend (BFF).
-- Dịch vụ server-to-server được đăng ký như một OAuth client.
-- Ứng dụng đối tác truy cập theo hợp đồng riêng.
+- A browser-based SPA/web frontend used by a person.
+- A native/mobile app.
+- A Backend for Frontend (BFF).
+- A server-to-server service registered as an OAuth client.
+- A partner application accessing under a specific contract.
 
-Một **client ID** thường là mã nhận diện của client trong hệ thống cấp quyền, ví dụ `sales-portal`. **Client ID không mặc nhiên là bí mật** và không đủ để xác thực một confidential client. Phải phân biệt client được nhận diện với **client authentication** (khi cơ chế cấp quyền đòi xác thực client).
+A **client ID** is typically the application's identifier in the authorization system, such as `sales-portal`. **A client ID is not inherently secret** and is not enough to authenticate a confidential client. You must distinguish an identified client from **client authentication** (when the grant mechanism requires authenticating the client).
 
-### Public client và confidential client
+### Public clients and confidential clients
 
-| Loại | Ví dụ | Điểm quan trọng |
+| Type | Examples | Key point |
 | --- | --- | --- |
-| Public client | SPA, mobile app trong môi trường người dùng kiểm soát | Không thể giữ client secret dùng chung một cách đáng tin |
-| Confidential client | Backend có nơi lưu trữ bí mật/khóa an toàn | Có thể xác thực client theo phương thức được hỗ trợ |
-| Workload là OAuth client | Batch processor hoặc service backend | Có thể xin token theo quyền ứng dụng, không có end user |
+| Public client | SPAs, mobile apps in user-controlled environments | Cannot reliably hold a shared client secret |
+| Confidential client | Backends with secure secret/key storage | Can authenticate the client using supported methods |
+| Workload as OAuth client | Batch processors or backend services | Can obtain tokens under application permissions, without an end user |
 
-Không nên nhúng một `client_secret` lâu dài vào JavaScript phát cho trình duyệt hoặc binary mobile rồi coi nó là thông tin bí mật. Mọi người sở hữu ứng dụng có thể trích xuất nó. Với ứng dụng public, cơ chế cấp quyền như **Authorization Code kết hợp PKCE** thường phù hợp hơn so với chia sẻ một secret tĩnh.
+Never embed a long-lived `client_secret` in JavaScript shipped to browsers or in mobile binaries and treat it as a secret. Anyone possessing the app can extract it. For public applications, grants such as **Authorization Code with PKCE** are generally far more suitable than sharing a static secret.
 
-**PKCE tăng bảo vệ luồng authorization code nhưng không biến public client thành confidential client.** Nó không thay thế việc xác thực người dùng, kiểm tra redirect URI và các quy tắc bảo mật khác.
+**PKCE strengthens the authorization code flow, but does not turn a public client into a confidential client.** It does not replace user authentication, redirect URI validation, or other security controls.
 
-### Danh tính ứng dụng không chứng minh danh tính user
+### Application identity does not prove user identity
 
-Một request có `client_id = sales-portal` chỉ nói rằng một OAuth client cụ thể liên quan đến cơ chế cấp quyền. Điều đó **không chứng minh** nhân viên nào đã nhấn nút hoặc quyền trên đơn cụ thể.
+A request with `client_id = sales-portal` only states that a specific OAuth client is involved in the grant mechanism. It **does not prove** which employee clicked a button or what permissions exist on a particular order.
 
-Tương tự, nếu client là `partner-billing`, không thể mặc định nó có quyền trên tất cả khách hàng chỉ vì ứng dụng đã được đăng ký. Mô hình quyền cần xác định scope, audience, tenant, tài nguyên và có hay không user delegation.
+Similarly, if the client is `partner-billing`, you cannot assume it has access to all customers simply because the app is registered. The permission model must specify scope, audience, tenant, resource, and whether user delegation applies.
 
-## 5. Danh tính dịch vụ/workload: tiến trình nào đang giao tiếp?
+## 5. Service/workload identity: which process is communicating?
 
-Một dịch vụ đang chạy trong Kubernetes, VM, serverless hoặc một môi trường khác có thể cần một **workload identity** riêng để kết nối các dịch vụ.
+A service running in Kubernetes, a VM, serverless, or another environment may need its own **workload identity** to connect to other services.
 
-Ví dụ:
+Example:
 
 ~~~text
 Workload: orders-api
 Environment: production
 Namespace/project: sales
 Target: inventory-api
-Purpose: kiểm tra/giữ tồn kho cho đơn hàng
+Purpose: check/reserve stock for orders
 ~~~
 
-Danh tính workload có thể được chứng minh qua:
+Workload identity can be proven via:
 
-- Chứng chỉ client dùng cho **mutual TLS (mTLS)**.
-- Token ngắn hạn do hệ thống danh tính workload cấp.
-- Workload federation với nhà cung cấp danh tính hoặc hạ tầng cloud.
-- Cơ chế xác thực dịch vụ chuyên biệt đã được thiết kế và kiểm soát.
+- Client certificates used for **mutual TLS (mTLS)**.
+- Short-lived tokens issued by a workload identity system.
+- Workload federation with an identity provider or cloud infrastructure.
+- Specialized, designed and controlled service-authentication mechanisms.
 
-Các lựa chọn này không đồng nghĩa. **Tên service** trong URL như `orders.internal` hoặc địa chỉ IP nguồn **không tự chứng minh danh tính service**. Một kết nối từ đúng mạng nội bộ cũng chưa phải bằng chứng đủ cho mọi quyền truy cập.
+These options are not identical. **A service name** in a URL like `orders.internal` or a source IP address **does not prove service identity**. A connection from within the internal network is not sufficient evidence for arbitrary access.
 
-### Service account có thể được dùng theo nhiều nghĩa
+### "Service account" can have multiple meanings
 
-Thuật ngữ “service account” trong các hệ thống khác nhau có thể chỉ:
+Across different systems, the term "service account" may refer to:
 
-1. Tài khoản kỹ thuật đăng nhập như một user.
-2. Principal của workload trong hạ tầng.
-3. OAuth client dùng cho grant máy–máy.
-4. Tài khoản do ứng dụng tạo để gắn tài nguyên tự động.
+1. A technical account that logs in like a user.
+2. An infrastructure workload principal.
+3. An OAuth client used for machine-to-machine grants.
+4. An application-created account used to own automated resources.
 
-Để tránh nhầm, hợp đồng và sơ đồ nên chỉ rõ **issuer**, **loại credential**, **phạm vi principal** và **đích được phép truy cập**. Không nên có một service account toàn năng dùng chung cho mọi môi trường và ứng dụng.
+To avoid confusion, contracts and diagrams should specify the **issuer**, **credential type**, **principal scope**, and **allowed targets**. Never use one omnipotent service account shared across all environments and applications.
 
-### Xác thực workload không thay thế phân quyền nghiệp vụ
+### Workload authentication does not replace business authorization
 
-Inventory API có thể xác thực kết nối mTLS và biết phía gọi là `orders-api`. Nhưng câu hỏi “có được giữ tồn kho SKU này cho `ord_517` không?” vẫn cần chính sách riêng. Workload có thể được phép gọi thao tác `reserve-stock` trong phạm vi tổ chức, nhưng không được tự ý điều chỉnh giá bán hay xuất hàng cho một tổ chức khác.
+The Inventory API can verify an mTLS connection and know the caller is `orders-api`. However, the question "is it allowed to reserve stock of this SKU for `ord_517`?" still requires its own policy. A workload might be permitted to call `reserve-stock` within an organization's scope, yet prohibited from arbitrarily adjusting sale prices or shipping goods for another organization.
 
-## 6. Danh tính người dùng, ứng dụng, workload và tài nguyên không cùng một chỗ
+## 6. User, application, workload, and resource identities do not live in the same place
 
-Một request đi qua nhiều hop có thể có các danh tính ở những nơi khác nhau:
+A request traversing multiple hops can carry different identities in different places:
 
-| Nơi xuất hiện | Dữ liệu có thể có | Không nên suy ra |
+| Location | Data it may contain | What not to infer |
 | --- | --- | --- |
-| Access token của client → API | Subject, client information, audience, scope, expiry theo profile token | Mọi downstream đều có thể dùng token này |
-| Kết nối mTLS giữa service | Danh tính peer được xác thực qua chứng chỉ/cơ chế hạ tầng | Có user thực hiện hành động phía trước |
-| HTTP header nội bộ | Correlation ID, ngữ cảnh đã xác minh qua proxy tin cậy | Client công khai không thể giả mạo nếu chưa có bảo vệ |
-| Request body nghiệp vụ | `customerId`, `orderId`, `requestedAmount` | Caller sở hữu các đối tượng đó |
-| Database resource | Owner, tenant, trạng thái, quan hệ nghiệp vụ | Token có scope rộng là đủ để bỏ qua kiểm tra ID |
-| Audit record | Initiator, actor, service, client, decision, trace ID | Tất cả ID đều là một “user” duy nhất |
+| Client → API access token | Subject, client info, audience, scope, expiry per token profile | That every downstream service can reuse this token |
+| Service-to-service mTLS connection | Peer identity verified via certificate/infrastructure | That a user initiated the upstream action |
+| Internal HTTP headers | Correlation ID, context verified by a trusted proxy | That public clients cannot spoof them without protection |
+| Business request body | `customerId`, `orderId`, `requestedAmount` | That the caller owns those objects |
+| Database resource | Owner, tenant, state, business relationships | That a token with a broad scope bypasses ID checks |
+| Audit record | Initiator, actor, service, client, decision, trace ID | That all IDs belong to a single "user" |
 
-Với JSON request:
+Consider this JSON request:
 
 ~~~http
 POST /v1/orders/ord_517/confirmations HTTP/1.1
@@ -212,84 +212,84 @@ Content-Type: application/json
 }
 ~~~
 
-Server **không được tin `requestedBy` do client tự gửi** để cấp quyền như `usr_admin`. Nếu field này được cho phép vì lý do workflow, nó phải được kiểm chứng theo quyền “hành động thay mặt” đã được cấp; hoặc server tự điền từ principal đã xác thực và bỏ qua/không cho phép client cung cấp.
+The server **must not trust client-supplied `requestedBy`** to grant `usr_admin`'s permissions. If this field is allowed for workflow reasons, it must be verified against a granted "act on behalf of" permission; otherwise, the server should populate it from the authenticated principal and ignore or disallow client input.
 
-## 7. Hai mô hình chính: quyền được ủy quyền từ user và quyền riêng của ứng dụng
+## 7. Two main models: user-delegated access and application-only access
 
-Trong nhiều API tích hợp, có thể phân biệt hai kiểu gọi:
+In many integration APIs, two calling patterns can be distinguished:
 
 ### User-delegated access
 
-Một nhân viên đã đăng nhập đồng ý/được cấp phép để ứng dụng thực hiện thao tác trong phạm vi quyền của họ.
+A logged-in employee consents/is authorized for the application to perform operations within their permissions.
 
 ~~~text
 User usr_17
-   ↓ đăng nhập, cấp quyền theo chính sách
+   ↓ logs in, grants permission per policy
 Client sales-portal
-   ↓ access token dành cho Orders API
+   ↓ access token for Orders API
 Orders API
-   ↓ kiểm tra scope + user + tenant + order
-Tác động tới ord_517
+   ↓ checks scope + user + tenant + order
+Acts on ord_517
 ~~~
 
-Quyết định quyền cuối cùng có thể cần đồng thời:
+The final authorization decision may simultaneously require:
 
 ~~~text
 Allowed =
-  token hợp lệ
-  AND token dành cho Orders API
-  AND ứng dụng được phép sử dụng
-  AND người dùng có quyền tương ứng
-  AND đơn thuộc phạm vi tenant được phép
-  AND trạng thái đơn cho phép thao tác
+  valid token
+  AND token intended for Orders API
+  AND application permitted to be used
+  AND user has appropriate permissions
+  AND order belongs to permitted tenant scope
+  AND order state allows the operation
 ~~~
 
-Đây là **biểu thức khái niệm**, không phải ngôn ngữ policy chuẩn. Trong hệ thống cụ thể, các điều kiện có thể nằm ở gateway, policy engine và Orders Service. Điểm quan trọng là **quyền của ứng dụng không tự phóng đại quyền của người dùng**.
+This is a **conceptual expression**, not a standard policy language. In a real system, conditions may live in a gateway, a policy engine, and the Orders Service. The key point is that **application permissions must not amplify user permissions**.
 
 ### Application-only / machine-to-machine access
 
-Một batch job đối soát thực hiện công việc theo quyền **ứng dụng hoặc dịch vụ**, không phải thay mặt một người dùng đang đăng nhập.
+A reconciliation batch job performs work under **application or service** permissions, not on behalf of a logged-in user.
 
 ~~~text
 Billing Reconciliation Job
-   ↓ xác thực bằng workload identity
+   ↓ authenticates via workload identity
 Authorization Server
-   ↓ cấp access token theo quyền ứng dụng
+   ↓ issues access token with application permissions
 Billing API
-   ↓ kiểm tra token, app role/scope, tenant, resource
-Thực hiện đối soát
+   ↓ checks token, app role/scope, tenant, resource
+Performs reconciliation
 ~~~
 
-Không được tạo user `system` rồi đặt `sub=system` như thể đó luôn là một người dùng thực, trừ khi hợp đồng danh tính có định nghĩa rõ principal dạng đó. Trong mô hình ứng dụng, audit nên ghi workload/client thực thi, lịch chạy và nguồn phê duyệt/quy tắc vận hành khi cần.
+Do not create a `system` user and set `sub=system` as if it were always a real person, unless the identity contract explicitly defines such a principal. In an application-only model, audits should record the executing workload/client, schedule, and operational approval/rules as needed.
 
-### Bảng lựa chọn nhanh
+### Quick selection table
 
-| Tình huống | Mô hình thường phù hợp | Chủ thể cần xét |
+| Scenario | Typically appropriate model | Principals to evaluate |
 | --- | --- | --- |
-| Nhân viên xem đơn của mình | User-delegated | User, client, tenant, order |
-| Ứng dụng mobile thay mặt khách mua hàng | User-delegated | Khách, ứng dụng, tài nguyên |
-| Job mỗi đêm đồng bộ giá sản phẩm | Application/workload-only | Job/service, phạm vi hệ thống |
-| Đối tác gửi báo cáo theo hợp đồng B2B | App-only hoặc delegation theo hợp đồng | Đối tác, tenant, quyền dữ liệu |
-| Microservice đọc thông tin phụ trợ | Workload identity, có thể có user context nếu cần | Service caller, quyền mục đích |
-| Hỗ trợ khách hàng truy cập thay mặt người dùng | Delegation/impersonation có kiểm soát | Người hỗ trợ, người được thay mặt, lý do, quyền |
+| Employee views their own orders | User-delegated | User, client, tenant, order |
+| Mobile app acting on behalf of a shopper | User-delegated | Customer, application, resource |
+| Nightly job syncing product prices | Application/workload-only | Job/service, system scope |
+| Partner submitting reports under a B2B contract | App-only or contract-based delegation | Partner, tenant, data permissions |
+| Microservice reading auxiliary data | Workload identity, plus user context if needed | Service caller, purpose permissions |
+| Customer support accessing on behalf of a user | Controlled delegation/impersonation | Support agent, target subject, reason, permissions |
 
-Mô hình đúng phụ thuộc nghiệp vụ và mức độ tin cậy. Không bắt buộc mọi hệ thống phải dùng OAuth; nhưng phải có **cơ chế chứng minh danh tính và phân quyền tương đương với yêu cầu bảo mật**.
+The right model depends on business requirements and trust levels. Not every system must use OAuth, but every system must have **identity proof and authorization mechanisms commensurate with its security requirements**.
 
-## 8. OAuth 2.0: hiểu vai trò trước khi nhìn vào token
+## 8. OAuth 2.0: understand the roles before looking at the token
 
-Để đọc một sơ đồ OAuth ở mức cơ bản:
+To read an OAuth diagram at a foundational level:
 
-| Vai trò OAuth | Ý nghĩa | Ví dụ |
+| OAuth role | Meaning | Example |
 | --- | --- | --- |
-| Resource owner | Chủ thể có khả năng cấp quyền truy cập tài nguyên theo mô hình | Người dùng `usr_17` |
-| Client | Ứng dụng yêu cầu quyền truy cập | `sales-portal` |
-| Authorization server | Hệ thống cấp token theo chính sách | Identity/Authorization Service |
-| Resource server | API bảo vệ dữ liệu/tác vụ | Orders API |
-| Access token | Credential thể hiện quyền truy cập theo phạm vi được cấp | Token trong `Authorization` |
+| Resource owner | Entity capable of granting access to protected resources per model | User `usr_17` |
+| Client | Application requesting access | `sales-portal` |
+| Authorization server | System issuing tokens per policy | Identity/Authorization Service |
+| Resource server | API protecting data/operations | Orders API |
+| Access token | Credential representing granted access within scope | Token in `Authorization` |
 
-Đây là các **vai trò logic**, không nhất thiết là năm sản phẩm độc lập. Một ứng dụng có thể vừa là OAuth client khi gọi một API, vừa là resource server khi phục vụ một API khác.
+These are **logical roles**, not necessarily five separate products. An application can be both an OAuth client when calling one API and a resource server when serving another.
 
-### Ví dụ dùng bearer token
+### Example using a bearer token
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -298,45 +298,45 @@ Authorization: Bearer <redacted-access-token>
 Accept: application/json
 ~~~
 
-`Authorization: Bearer` cho biết credential đang được trình bày theo cơ chế bearer. **Ai có được token hợp lệ có thể sử dụng nó theo quyền và điều kiện áp dụng**, trừ khi có cơ chế ràng buộc người gửi như mTLS/DPoP theo profile. Vì vậy bearer token phải được bảo vệ trong lưu trữ, đường truyền và log.
+`Authorization: Bearer` indicates the credential is presented under the bearer scheme. **Anyone possessing a valid token can use it according to its permissions and conditions**, unless sender-constraining mechanisms such as mTLS/DPoP apply per profile. Bearer tokens must therefore be protected in storage, transit, and logs.
 
-Đừng đưa access token vào URL:
+Do not put access tokens in URLs:
 
 ~~~text
 GET /v1/orders/ord_517?access_token=secret-value
 ~~~
 
-Query parameter dễ xuất hiện trong access logs, lịch sử, telemetry và hệ thống trung gian. Dùng header xác thực hoặc cơ chế chính thức phù hợp.
+Query parameters easily end up in access logs, browser history, telemetry, and intermediary systems. Use the authentication header or an appropriate formal mechanism.
 
-### Access token không phải lúc nào cũng là JWT
+### Access tokens are not always JWTs
 
-Token có thể là JWT hoặc **opaque token**. Với JWT, resource server thường xác minh chữ ký và các claim liên quan; với opaque token, có thể cần introspection hoặc một cơ chế xác thực từ nhà phát hành. Client không được coi việc tự giải mã payload token là chứng cứ token hợp lệ.
+Tokens can be JWTs or **opaque tokens**. With JWTs, the resource server usually verifies the signature and relevant claims; with opaque tokens, introspection or an issuer-backed validation mechanism may be needed. Clients must never treat decoding a token payload themselves as proof that a token is valid.
 
-**Cấu trúc claim phụ thuộc profile token và nhà phát hành.** Không được mặc định mọi access token đều chứa `email`, `roles` hoặc `client_id` theo đúng cùng một cách.
+**Claim structure depends on the token profile and issuer.** Never assume every access token contains `email`, `roles`, or `client_id` in the exact same way.
 
-## 9. Access token và ID token không thể dùng thay nhau
+## 9. Access tokens and ID tokens are not interchangeable
 
-Một lỗi tích hợp nguy hiểm là client gửi **ID token** đến API vì thấy trong đó có `sub` và tên người dùng.
+A dangerous integration mistake is sending an **ID token** to an API because the client sees `sub` and the user's name inside it.
 
-- **ID token** trong OpenID Connect giúp client nhận thông tin về sự kiện xác thực người dùng, với audience thường là client.
-- **Access token** dùng để truy cập resource server, với audience/phạm vi phù hợp với API đích.
+- An **ID token** in OpenID Connect informs the client about the user authentication event, typically with the client as its audience.
+- An **access token** is used to access a resource server, with audience/scope tailored to the target API.
 
-Ví dụ sai về ý định:
+Example of mistaken intent:
 
 ~~~http
 GET /v1/orders HTTP/1.1
 Authorization: Bearer <id-token-meant-for-client>
 ~~~
 
-Orders API **không nên chấp nhận ID token như access token** chỉ vì chữ ký đúng hoặc `sub` tồn tại. Nó phải yêu cầu và kiểm tra loại token/claim phù hợp với **hợp đồng xác thực của Orders API**.
+The Orders API **must not accept an ID token as an access token** merely because its signature is valid or `sub` exists. It must require and validate the token type and claims matching the **Orders API's authentication contract**.
 
-### Nhận dạng người dùng khác quyết định quyền
+### Identifying the user differs from deciding permissions
 
-Một ID token có thể thông báo client rằng người dùng `usr_17` đã đăng nhập. Điều đó không nói rằng `usr_17` có quyền xem `ord_517` trong `org_a`. Quyết định trên tài nguyên vẫn thuộc API hoặc một tầng phân quyền được API tin cậy.
+An ID token tells the client that user `usr_17` logged in. It does not state that `usr_17` is permitted to view `ord_517` in `org_a`. Resource access decisions still belong to the API or an authorization layer trusted by the API.
 
-## 10. Hiểu claim theo ngữ cảnh, không suy đoán máy móc
+## 10. Interpreting claims in context, not mechanically
 
-Một access token dạng JWT có thể mang những claim như sau (đây là **payload minh họa, không phải token thực để sử dụng**):
+A JWT access token might carry claims such as the following (**illustrative payload, not a real token for use**):
 
 ~~~json
 {
@@ -351,39 +351,39 @@ Một access token dạng JWT có thể mang những claim như sau (đây là *
 }
 ~~~
 
-Các claim cho thấy những loại thông tin có thể có, **không phải danh sách bắt buộc hoặc schema chuẩn chung cho mọi access token**.
+These claims illustrate what kinds of information may be present, **not a mandatory list or universal schema for all access tokens**.
 
-| Claim/thông tin | Ý nghĩa thường gặp | Cần kiểm tra thêm |
+| Claim/field | Common meaning | Further checks needed |
 | --- | --- | --- |
-| `iss` | Bên phát hành token | Có nằm trong tập issuer được tin cậy? |
-| `sub` | Chủ thể theo ngữ nghĩa token/profile | Có phải user hay service? Có phạm vi duy nhất ở issuer nào? |
-| `aud` | Đối tượng tiếp nhận hợp lệ | Có bao gồm API hiện tại? |
-| `exp` | Thời điểm hết hạn | Token có còn hiệu lực khi xét độ lệch đồng hồ phù hợp? |
-| `nbf` | Chưa có hiệu lực trước mốc này, nếu xuất hiện | Chưa sử dụng quá sớm? |
-| `iat` | Thời điểm phát hành | Có phù hợp với chính sách thời gian/token không? |
-| `scope` / `scp` | Quyền/phạm vi được cấp theo profile | Có đủ phạm vi cho operation? |
-| `client_id` / `azp` | Thông tin về client bên liên quan, tùy profile | Có đúng ứng dụng và chính sách tiếp nhận? |
-| `tenant_id` | Phạm vi tenant theo quy ước riêng | Có được xác minh và khớp tài nguyên? |
+| `iss` | Token issuer | Is it in the set of trusted issuers? |
+| `sub` | Subject per token/profile semantics | Is it a user or a service? Which issuer scopes its uniqueness? |
+| `aud` | Intended valid recipient | Does it include the current API? |
+| `exp` | Expiration time | Is the token still valid considering appropriate clock skew? |
+| `nbf` | Not valid before this timestamp, if present | Not being used too early? |
+| `iat` | Issued-at timestamp | Does it comply with token/time policies? |
+| `scope` / `scp` | Granted permissions/scopes per profile | Sufficient scope for the operation? |
+| `client_id` / `azp` | Information about the client involved, depending on profile | Matches expected application and acceptance policy? |
+| `tenant_id` | Tenant scope by custom convention | Verified and matches the resource? |
 
-**Không giả định `sub` luôn là end user.** Trong token máy–máy, subject có thể đại diện cho service principal hoặc client theo profile. Để phân biệt chủ thể, phải biết **issuer, grant/credential context và quy tắc claim**.
+**Do not assume `sub` is always an end user.** In machine-to-machine tokens, the subject may represent a service principal or client per profile. To distinguish subjects, you must know the **issuer, grant/credential context, and claim rules**.
 
-### Các bước validation tối thiểu ở resource server
+### Minimum validation steps at the resource server
 
-Một resource server nhận JWT access token thường cần:
+A resource server receiving a JWT access token typically needs to:
 
-1. Kiểm tra token đúng định dạng và profile được API hỗ trợ.
-2. Xác minh chữ ký bằng khóa phù hợp từ **issuer tin cậy**, với thuật toán nằm trong allowlist được cấu hình.
-3. Kiểm tra `iss`, `aud`, `exp` và các ràng buộc thời gian thích hợp như `nbf`.
-4. Kiểm tra loại token/use case theo profile để không chấp nhận ID token thay access token.
-5. Kiểm tra scope/role/permission được cấp cho operation hiện tại.
-6. Đánh giá tenant, resource, chủ sở hữu, trạng thái và các chính sách nghiệp vụ.
-7. Khi cần, xét thu hồi, chính sách phiên, token sender-constraining hoặc introspection theo kiến trúc.
+1. Verify the token matches the format and profile supported by the API.
+2. Verify the signature using an appropriate key from a **trusted issuer**, with an algorithm in a configured allowlist.
+3. Verify `iss`, `aud`, `exp`, and applicable time constraints like `nbf`.
+4. Verify token type/use case per profile so ID tokens are not accepted as access tokens.
+5. Check scopes/roles/permissions granted for the current operation.
+6. Evaluate tenant, resource, owner, state, and business policies.
+7. When required, evaluate revocation, session policy, sender-constraining, or introspection per architecture.
 
-Không nên tự viết bộ xác minh JWT tùy tiện hoặc chấp nhận thuật toán do token tự khai báo mà không ràng buộc cấu hình. **Decode JWT ≠ validate JWT ≠ authorize resource access.**
+Never roll an ad-hoc JWT verifier or accept algorithms declared by the token itself without configuration constraints. **Decoding a JWT ≠ validating a JWT ≠ authorizing resource access.**
 
-## 11. Scope, role, permission và tenant là các tầng quyền khác nhau
+## 11. Scope, role, permission, and tenant are different authorization layers
 
-Giả sử token cho phép:
+Suppose a token grants:
 
 ~~~text
 scope = "orders:confirm"
@@ -391,7 +391,7 @@ tenant = "org_a"
 subject = "usr_17"
 ~~~
 
-Yêu cầu:
+Request:
 
 ~~~http
 POST /v1/orders/ord_517/confirmations HTTP/1.1
@@ -401,46 +401,46 @@ Content-Type: application/json
 {"reason":"ready_to_ship"}
 ~~~
 
-Một quyết định quyền tốt có thể cần:
+A sound permission decision might require:
 
 ~~~text
 operation == confirm-order
-AND scope cho phép confirm
-AND user usr_17 có vai trò hợp lệ trong org_a
-AND order ord_517 thuộc org_a
-AND trạng thái order cho phép xác nhận
-AND giới hạn phê duyệt được đáp ứng
+AND scope permits confirm
+AND user usr_17 has a valid role in org_a
+AND order ord_517 belongs to org_a
+AND order state permits confirmation
+AND approval limits are satisfied
 ~~~
 
-**Scope** biểu thị phạm vi quyền mà token được cấp theo cơ chế cụ thể. **Role** là một cách tổ chức quyền, có thể gắn với tenant/nhóm. **Permission** là hành động trên tài nguyên được phép thực hiện. **Tenant** giới hạn không gian dữ liệu. Chúng không đồng nghĩa và cũng không tự suy ra nhau.
+**Scope** expresses the range of permissions granted to the token under a specific mechanism. **Role** is a way of organizing permissions, potentially tied to a tenant/group. **Permission** is an allowed action on a resource. **Tenant** isolates the data space. They are not synonymous and do not imply one another.
 
-### Hai ví dụ cùng scope nhưng kết quả khác nhau
+### Two examples with the same scope but different outcomes
 
-| Caller | Resource | Scope | Điều kiện khác | Kết quả |
+| Caller | Resource | Scope | Other conditions | Outcome |
 | --- | --- | --- | --- | --- |
-| `usr_17`, `org_a` | `ord_517` thuộc `org_a` | `orders:confirm` | Có quyền trong bộ phận phụ trách | Có thể được phép |
-| `usr_17`, `org_a` | `ord_901` thuộc `org_b` | `orders:confirm` | Không thuộc tenant được cấp | Phải từ chối |
-| `usr_17`, `org_a` | `ord_518` thuộc `org_a` | `orders:confirm` | Đơn đã giao, không còn xác nhận được | Phải từ chối theo nghiệp vụ |
+| `usr_17`, `org_a` | `ord_517` in `org_a` | `orders:confirm` | Authorized in assigned department | May be permitted |
+| `usr_17`, `org_a` | `ord_901` in `org_b` | `orders:confirm` | Not in granted tenant | Must be denied |
+| `usr_17`, `org_a` | `ord_518` in `org_a` | `orders:confirm` | Order already delivered, cannot confirm | Must be denied per business rules |
 
-“Có scope” chỉ là một điều kiện, không phải tấm vé cho mọi ID. Đây là điểm cốt lõi khi thiết kế API tài nguyên và tránh lỗi BOLA.
+"Having a scope" is just one condition, not a pass for every ID. This is central to designing resource APIs and avoiding BOLA bugs.
 
-### URL chứa tenant cũng không chứng minh quyền
+### Tenant in the URL does not prove permission either
 
 ~~~http
 GET /v1/organizations/org_b/orders/ord_901 HTTP/1.1
-Authorization: Bearer <token-cho-org_a>
+Authorization: Bearer <token-for-org_a>
 ~~~
 
-Server phải kiểm tra ràng buộc tenant/đối tượng. Không tin `organizationId` ở path hoặc body chỉ vì nó trùng một chuỗi do client gửi. Tùy chính sách che giấu tài nguyên, API có thể trả `403 Forbidden` hoặc `404 Not Found`, nhưng body lỗi không được tiết lộ dữ liệu của `org_b`.
+The server must enforce tenant/object constraints. Never trust `organizationId` in the path or body just because it matches a string sent by the client. Depending on resource-hiding policy, the API can return `403 Forbidden` or `404 Not Found`, but the error body must not disclose data belonging to `org_b`.
 
-## 12. Danh tính ở API gateway và danh tính ở backend không mặc nhiên giống nhau
+## 12. Identity at the API gateway and identity at the backend are not automatically the same
 
-Một API gateway có thể xác thực access token và chuyển request tới Orders Service. Điều này mở ra hai vấn đề:
+An API gateway can authenticate an access token and forward the request to the Orders Service. This raises two questions:
 
-1. Backend có **tin được kết quả xác thực từ gateway** không?
-2. Backend có **đủ ngữ cảnh để phân quyền trên đối tượng** không?
+1. Can the backend **trust the authentication result from the gateway**?
+2. Does the backend have **enough context to perform object-level authorization**?
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -448,18 +448,18 @@ sequenceDiagram
     participant G as Gateway
     participant O as Orders Service
     C->>G: GET /orders/ord_517 + token
-    G->>G: Xác thực token, issuer/audience/scope
-    G->>O: Request + ngữ cảnh danh tính đã được bảo vệ
-    O->>O: Kiểm tra quyền với ord_517 và tenant
-    O-->>G: 200 hoặc 403/404
-    G-->>C: Response theo hợp đồng
+    G->>G: Validate token, issuer/audience/scope
+    G->>O: Request + protected identity context
+    O->>O: Check permissions for ord_517 and tenant
+    O-->>G: 200 or 403/404
+    G-->>C: Response per contract
 ~~~
 
-Một gateway có thể chuyển token gốc để backend **tự xác minh**, hoặc thiết lập một **ngữ cảnh nội bộ đáng tin** theo kiến trúc đã định nghĩa. Không có một cách duy nhất phù hợp cho mọi hệ thống. Quan trọng là **ràng giới tin cậy được xác định và kiểm thử**.
+A gateway may pass the original token for the backend to **verify itself**, or establish a **trusted internal context** according to a defined architecture. There is no single approach suited to every system. What matters is that **the trust boundary is defined and tested**.
 
-### Đừng tin `X-User-Id` do client công khai tự cung cấp
+### Never trust `X-User-Id` provided by a public client
 
-Một request giả mạo:
+A spoofed request:
 
 ~~~http
 GET /v1/orders/ord_901 HTTP/1.1
@@ -469,34 +469,34 @@ X-Tenant-Id: org_b
 Authorization: Bearer <token-usr_17>
 ~~~
 
-Nếu gateway forward các header này mà backend dùng chúng thay token đã xác minh, kẻ tấn công có thể **mạo danh hoặc truy cập chéo tenant**.
+If the gateway forwards these headers and the backend relies on them instead of the verified token, an attacker can **impersonate users or access across tenants**.
 
-Các quy tắc bảo vệ có thể bao gồm:
+Protective rules can include:
 
-- Gateway tại **trust boundary** xóa/ghi đè các header chỉ dùng nội bộ trước khi chuyển tiếp.
-- Backend chỉ tin ngữ cảnh được tạo bởi proxy đã xác thực, trên kết nối/mạng tin cậy có kiểm soát.
-- Với yêu cầu mạnh hơn, dùng token nội bộ có chữ ký/audience phù hợp hoặc một ngữ cảnh được bảo vệ bằng cơ chế mật mã.
-- Backend vẫn áp dụng phân quyền theo resource và tenant.
-- Không cho phép đường đi trực tiếp tới backend bỏ qua cơ chế xác thực mà thiết kế dựa vào.
+- The gateway at the **trust boundary** strips or overwrites internal-only headers before forwarding.
+- The backend trusts context produced only by an authenticated proxy over a controlled trusted connection/network.
+- For stronger requirements, use signed internal tokens with appropriate audiences or cryptographically protected context.
+- The backend still enforces resource-level and tenant-level authorization.
+- Never leave direct paths to the backend open that bypass the authentication layer the design depends on.
 
-**Header có tên nghe như “đã xác thực” không trở thành đáng tin chỉ vì được đặt ở dạng `X-Authenticated-User`.** Nguồn phát hành và ranh giới tin cậy mới là điều quyết định.
+**A header named as though it were "authenticated" does not become trustworthy merely by being called `X-Authenticated-User`.** The issuing source and trust boundary are what determine trust.
 
-## 13. Gọi dịch vụ phía sau: chuyển tiếp quyền người dùng hay dùng danh tính service?
+## 13. Calling downstream services: propagate user permissions or use service identity?
 
-Orders Service sau khi nhận request có thể gọi Inventory Service. Có hai kiểu ngữ nghĩa cần phân biệt.
+After receiving a request, the Orders Service may call the Inventory Service. Two distinct semantics must be separated.
 
-### A. Service gọi theo quyền riêng
+### A. Service calls under its own permissions
 
-Inventory cần biết **dịch vụ Orders** có được phép giữ hàng hay không, và nhận `orderId`/`tenantId` làm ngữ cảnh nghiệp vụ đã được bảo vệ.
+Inventory needs to know whether the **Orders service** is allowed to reserve stock, and receives `orderId`/`tenantId` as protected business context.
 
 ~~~text
 Caller identity: orders-api (workload)
 Allowed operation: inventory:reserve
 Business context: order ord_517, tenant org_a
-User context: có thể được ghi audit, không nhất thiết dùng làm quyết định chính
+User context: may be logged for audit, not necessarily used for primary decision
 ~~~
 
-Ví dụ Orders Service xin token dành cho Inventory API và gọi:
+For instance, Orders Service requests a token targeting the Inventory API and calls:
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -514,29 +514,29 @@ X-Request-Id: req_b417
 }
 ~~~
 
-Inventory phải kiểm tra token dành cho mình và chính sách service-to-service. Giá trị `tenantId` và `orderId` trong body cần được xác minh ràng buộc/quyền theo hợp đồng; không vì caller là nội bộ mà có thể tin mọi ID.
+Inventory must validate the token intended for it and enforce service-to-service policies. `tenantId` and `orderId` in the body must have their relationships/permissions verified per contract; being an internal caller does not mean every ID can be trusted blindly.
 
-### B. Service gọi thay mặt người dùng
+### B. Service calls on behalf of the user
 
-Một số API phía sau cần tiếp tục áp **quyền của user**. Khi đó Inventory cần một bằng chứng delegation phù hợp, chứ không chỉ nhận `X-User-Id: usr_17` từ Orders.
+Some downstream APIs must continue enforcing **user permissions**. In that case, Inventory needs valid delegation proof rather than merely receiving `X-User-Id: usr_17` from Orders.
 
-Một cơ chế có thể là **OAuth 2.0 Token Exchange**: Orders trình một credential đã được nhận và nhận một token mới với **audience, scope và thời hạn phù hợp cho Inventory**, phản ánh chủ thể/actor theo profile và chính sách.
+One mechanism is **OAuth 2.0 Token Exchange**: Orders presents a received credential and obtains a new token with **audience, scope, and lifetime tailored to Inventory**, reflecting the subject/actor per profile and policy.
 
 ~~~text
-Access token dành cho Orders API
-           ↓ được Orders xử lý theo chính sách
+Access token for Orders API
+           ↓ processed by Orders per policy
 Token exchange / on-behalf-of
            ↓
-Access token dành cho Inventory API
+Access token for Inventory API
            ↓
-Inventory xác thực token và quyền chi tiết
+Inventory validates token and fine-grained permissions
 ~~~
 
-Token exchange là một **khả năng kiến trúc tùy chọn**; không phải hệ thống nào cũng hỗ trợ và không có một claim duy nhất áp dụng cho mọi nhà phát hành. Dịch vụ phải tuân theo issuer/profile đã thống nhất.
+Token exchange is an **optional architectural capability**; not every system supports it, and no single claim applies across all issuers. Services must follow the agreed issuer/profile.
 
-### Không forward mọi bearer token “cho tiện”
+### Do not forward every bearer token "for convenience"
 
-Token ban đầu có thể có:
+The initial token might contain:
 
 ~~~json
 {
@@ -545,26 +545,26 @@ Token ban đầu có thể có:
 }
 ~~~
 
-Nếu Orders Service chuyển nguyên token đó cho Inventory API, Inventory **không nên chấp nhận** token chỉ dành cho `orders-api`. Đây là lỗi **audience confusion**. Không đổi `aud` trong payload bằng cách tự sửa JWT; một JWT bị sửa sẽ không còn chữ ký hợp lệ, và việc cấp token phải do thành phần có thẩm quyền thực hiện.
+If the Orders Service passes that exact token to the Inventory API, Inventory **must not accept** a token intended solely for `orders-api`. Doing so is an **audience confusion** bug. Never rewrite `aud` in the payload by manually editing a JWT; an altered JWT will no longer have a valid signature, and token issuance must be performed by an authoritative component.
 
-### Truyền tối thiểu quyền cần thiết
+### Pass only the minimum necessary permissions
 
-Nếu Inventory chỉ cần cho phép giữ hàng, token dành cho Inventory nên có quyền giới hạn như `inventory:reserve` theo chính sách. Không đưa toàn bộ quyền bán hàng, quản trị người dùng hoặc thanh toán sang một dịch vụ không cần chúng.
+If Inventory only needs to allow reserving stock, the token for Inventory should be scoped narrowly, such as `inventory:reserve` per policy. Do not forward full sales, user administration, or payment permissions to a service that does not need them.
 
-Đó là **least privilege**: mỗi service và từng lời gọi nhận quyền vừa đủ cho công việc đã xác định.
+That is **least privilege**: each service and each call receives only the permissions required for its defined task.
 
-## 14. Delegation, impersonation và actor chain
+## 14. Delegation, impersonation, and actor chains
 
-Không phải tất cả trường hợp “làm thay mặt” đều có cùng ý nghĩa:
+Not all cases of "acting on behalf of" share the same meaning:
 
-| Mô hình | Ý nghĩa | Audit cần giữ |
+| Model | Meaning | Audit data to preserve |
 | --- | --- | --- |
-| **Delegation** | Chủ thể/ứng dụng được cấp một phần quyền để hành động thay mặt theo chính sách | User, client, service, phạm vi được ủy quyền |
-| **Impersonation có kiểm soát** | Một người/tác nhân được phép hoạt động trong ngữ cảnh danh tính của người khác | Actor thực, subject bị thay mặt, lý do/phê duyệt |
-| **Service-only** | Service dùng quyền riêng, không dựa vào user đang hoạt động | Service identity, job, chính sách, tenant |
-| **System workflow** | Tác vụ dài kích hoạt từ một request trước đó | Người khởi tạo ban đầu và actor hiện tại, phân biệt về thời gian |
+| **Delegation** | A subject/application is granted a subset of permissions to act on behalf per policy | User, client, service, delegated scope |
+| **Controlled impersonation** | A person/agent is allowed to operate in the identity context of another user | Real actor, impersonated subject, reason/approval |
+| **Service-only** | Service uses its own permissions, without relying on an active user | Service identity, job, policy, tenant |
+| **System workflow** | Long-running task triggered by an earlier request | Initial initiator and current actor, distinguished in time |
 
-Ví dụ hỗ trợ khách hàng:
+Customer support example:
 
 ~~~json
 {
@@ -577,128 +577,128 @@ Ví dụ hỗ trợ khách hàng:
 }
 ~~~
 
-Đây là **cấu trúc audit minh họa**, không phải định dạng token chuẩn. Trường `performedBy` phải xuất phát từ ngữ cảnh đã được xác thực và có bằng chứng policy, không để UI tùy ý điền một tài khoản khác.
+This is an **illustrative audit structure**, not a standard token format. The `performedBy` field must come from an authenticated context backed by policy evidence, never allowing the UI to arbitrarily fill in another account.
 
-### Vì sao cần actor chain?
+### Why is an actor chain needed?
 
-Nếu chỉ lưu `effectiveSubject = cus_104`, một thao tác do nhân viên hỗ trợ thực hiện có thể trông như chính khách hàng làm. Điều đó ảnh hưởng kiểm toán, giải quyết tranh chấp và phát hiện hành vi bất thường.
+If only `effectiveSubject = cus_104` is stored, an action performed by a support agent looks as if the customer performed it. That undermines auditing, dispute resolution, and anomaly detection.
 
-Nếu chỉ lưu `performedBy = support_usr_93`, có thể mất ngữ cảnh **khách hàng nào được hỗ trợ**. Hợp đồng audit nên cho phép trả lời đồng thời: **ai thực thi, cho ai, qua ứng dụng nào, trên tài nguyên nào, với quyết định quyền nào**.
+If only `performedBy = support_usr_93` is stored, you may lose context on **which customer was assisted**. The audit contract should simultaneously answer: **who executed, for whom, through which application, on which resource, and with what permission decision**.
 
-### Không mặc định claim `act` có ở mọi token
+### Do not assume the `act` claim exists in every token
 
-Một số profile token exchange/delegation có thể mang thông tin actor, nhưng **không có bảo đảm tất cả OAuth access token đều mang cùng claim hoặc cùng cách diễn giải actor chain**. Cần nêu tên profile/issuer và phiên bản hợp đồng khi dựa vào những dữ liệu này.
+Some token-exchange/delegation profiles can carry actor information, but **there is no guarantee that all OAuth access tokens carry the same claim or interpret actor chains identically**. Specify the profile/issuer and contract version when relying on such data.
 
-## 15. mTLS: xác thực kết nối dịch vụ khác với quyền người dùng
+## 15. mTLS: service connection authentication differs from user permissions
 
-**TLS** bảo vệ kênh truyền. Khi thiết lập **mutual TLS (mTLS)**, phía server và client của kết nối có thể xác thực nhau bằng chứng chỉ theo cấu hình trust. Trong mạng microservice, mTLS giúp Inventory biết peer kết nối là một workload được chứng thực theo chính sách.
+**TLS** protects the transport channel. When **mutual TLS (mTLS)** is configured, both the server and client ends of the connection can authenticate each other using certificates per trust configuration. In a microservice network, mTLS lets Inventory verify that the connecting peer is a workload authenticated under policy.
 
 ~~~mermaid
 flowchart LR
-    O["orders-api workload"] -->|"mTLS: xác thực peer"| I["inventory-api workload"]
-    O -->|"Bearer token hoặc context hợp lệ<br/>nếu hợp đồng yêu cầu"| I
+    O["orders-api workload"] -->|"mTLS: peer authentication"| I["inventory-api workload"]
+    O -->|"Bearer token or valid context<br/>if contract requires"| I
     I --> P["Policy check: operation + tenant + resource"]
 ~~~
 
-Ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-1. **Transport identity:** peer nào đã thiết lập kết nối mTLS?
-2. **API principal/context:** token hoặc thông tin quyền nào đi cùng request?
-3. **Business authorization:** hành động trên `ord_517` và kho này có được phép không?
+1. **Transport identity:** which peer established the mTLS connection?
+2. **API principal/context:** what token or permission info accompanies the request?
+3. **Business authorization:** is the action on `ord_517` and this warehouse permitted?
 
-mTLS không tự chuyển quyền của `usr_17` sang `orders-api`, và token không tự chứng minh network peer là Orders Service. Một hệ thống có thể yêu cầu **cả hai**; hệ thống khác chỉ sử dụng một cơ chế theo thiết kế.
+mTLS does not automatically transfer `usr_17`'s permissions to `orders-api`, and a token does not automatically prove the network peer is the Orders Service. One system may require **both**; another may use only one mechanism by design.
 
-### Danh tính từ sidecar/service mesh
+### Identity from sidecar/service mesh
 
-Nếu service mesh thực hiện TLS termination và đưa request dạng HTTP nội bộ vào container, ứng dụng có thể không trực tiếp thấy chứng chỉ peer. Điều này làm **trust boundary** giữa sidecar và application quan trọng hơn. Phải bảo vệ đường gọi tới ứng dụng để request không bypass sidecar hoặc giả mạo ngữ cảnh mà ứng dụng tin cậy.
+If a service mesh terminates TLS and delivers plain internal HTTP requests into the container, the application may not directly see the peer certificate. This makes the **trust boundary** between sidecar and application even more critical. The path to the application must be protected so requests cannot bypass the sidecar or spoof the context the application trusts.
 
-### Đừng coi IP là identity
+### Never treat IP addresses as identity
 
-IP của service có thể thay khi autoscaling, NAT, proxy hoặc chuyển vùng. Cho phép truy cập chỉ dựa vào “IP thuộc mạng nội bộ” thường không đáp ứng yêu cầu nhận diện workload chính xác. Network controls hữu ích như một lớp bảo vệ, nhưng không thay thế việc xác định service principal và quyền khi rủi ro yêu cầu.
+Service IPs can change during autoscaling, NAT, proxying, or failover. Allowing access solely based on "an IP inside the internal network" rarely satisfies accurate workload identification requirements. Network controls are useful as a defense-in-depth layer, but they do not replace verifying service principals and permissions when risk demands it.
 
-## 16. Chọn credential cho từng loại danh tính
+## 16. Choosing credentials for each identity type
 
-Credential là **bằng chứng** dùng trong cơ chế xác thực; nó không đồng nghĩa chủ thể.
+A credential is **evidence** used in an authentication mechanism; it is not synonymous with the subject itself.
 
-| Credential/cơ chế | Dùng cho tình huống | Điểm cần bảo vệ |
+| Credential/mechanism | Use case | What to protect |
 | --- | --- | --- |
-| Session cookie | Người dùng tương tác với web app | Cookie flags, CSRF, phiên và thu hồi |
-| OAuth access token | Client truy cập resource server | Audience, scope, expiry, lưu trữ và log |
-| OAuth refresh token | Xin access token mới theo grant/profile | Lưu trữ an toàn, rotation/revocation theo chính sách |
-| Client secret | Confidential client xác thực với authorization server khi hỗ trợ | Không đưa vào frontend/public repository |
-| Private key/certificate | Chứng minh danh tính client/workload hoặc ký theo cơ chế | Bảo vệ khóa, rollover, thời hạn |
-| Workload identity token | Service xin quyền từ hệ thống cấp phát | Token ngắn hạn, audience đúng, tránh sao chép |
-| API key | Định danh/xác thực ứng dụng theo một số hợp đồng | Quyền hạn chế, xoay vòng, không dùng làm user identity |
+| Session cookie | Users interacting with a web app | Cookie flags, CSRF, session lifecycle and revocation |
+| OAuth access token | Clients accessing a resource server | Audience, scope, expiry, storage and logs |
+| OAuth refresh token | Obtaining new access tokens per grant/profile | Secure storage, rotation/revocation per policy |
+| Client secret | Confidential client authenticating to an authorization server when supported | Never place in frontend/public repositories |
+| Private key/certificate | Proving client/workload identity or signing per mechanism | Key protection, rollover, expiration |
+| Workload identity token | Services requesting permissions from an issuing system | Short-lived tokens, exact audience, avoid copying |
+| API key | Identifying/authenticating an application under certain contracts | Restricted permissions, rotation, never used as user identity |
 
-Một API key có thể đủ cho một số API công khai có rủi ro thấp hoặc hệ thống đã có chính sách phù hợp, nhưng **API key không tự phân biệt user đang đăng nhập**. Nếu cần phân quyền theo từng người dùng, ứng dụng phải cung cấp ngữ cảnh xác thực và ủy quyền theo cơ chế khác.
+An API key may suffice for certain low-risk public APIs or systems with matching policies, but **an API key does not distinguish logged-in users**. If per-user authorization is needed, the application must provide authentication and delegation context through another mechanism.
 
-### Danh tính và credential có vòng đời khác nhau
+### Identity and credentials have different lifecycles
 
-`orders-api` có thể là **một workload identity ổn định**, trong khi access token mà nó dùng có thời hạn ngắn và được cấp lại nhiều lần. Không nên dùng chuỗi token làm ID lâu dài của service hoặc ID nghiệp vụ.
+`orders-api` can be a **stable workload identity**, whereas the access tokens it uses are short-lived and reissued frequently. Never use a token string as a long-lived service ID or business ID.
 
-Ngược lại, việc thu hồi hoặc hết hạn token **không xóa** bản ghi audit của thao tác đã xảy ra. Audit cần lưu ID/claim tối thiểu đã được xác minh tại thời điểm quyết định, theo chính sách lưu dữ liệu và quyền truy cập.
+Conversely, revoking or expiring a token **does not erase** the audit record of an operation that already occurred. Audits must store the minimal verified IDs/claims at decision time, according to data retention and access policies.
 
-## 17. Thông tin bí mật: bảo vệ ngay cả khi mục tiêu bài học là “danh tính”
+## 17. Secrets: protect them even when the lesson focus is "identity"
 
-Một hệ thống có thể thiết kế principal rất rõ nhưng vẫn bị chiếm quyền nếu làm lộ credential.
+A system can have clearly designed principals yet still suffer account takeover if credentials leak.
 
-### Những nơi không nên đặt bí mật
+### Places where secrets do not belong
 
-- Query parameter, URL hoặc fragment theo một thiết kế không an toàn.
-- Log request/response nguyên văn.
-- Source code, file cấu hình được commit vào repository.
-- JavaScript frontend công khai chứa `client_secret`.
-- Thông điệp lỗi `detail` hoặc stack trace trả ra đối tác.
-- Event/queue chứa bearer token có thời hạn dài.
-- Metric tag hoặc tracing attribute chứa token nguyên văn.
+- Query parameters, URLs, or fragments in insecure designs.
+- Verbatim request/response logs.
+- Source code or configuration files committed to a repository.
+- Public frontend JavaScript containing `client_secret`.
+- Error `detail` messages or stack traces returned to partners.
+- Events/queues containing long-lived bearer tokens.
+- Metric tags or tracing attributes containing raw tokens.
 
-Ví dụ **không nên gửi**:
+Example **not to send**:
 
 ~~~http
 GET /v1/orders/ord_517?token=eyJ... HTTP/1.1
 ~~~
 
-Ví dụ sử dụng header:
+Example using a header:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
 Authorization: Bearer <redacted-access-token>
 ~~~
 
-Header `Authorization` cũng là bí mật khi có token; không được log nguyên giá trị và phải truyền qua kênh được bảo vệ. Việc dùng header chỉ giúp theo cơ chế thông dụng, không xóa trách nhiệm quản lý bí mật.
+The `Authorization` header is also a secret when it carries a token; never log its raw value, and always transmit it over protected channels. Using a header follows standard practice, but does not remove secret-management responsibilities.
 
-### Vòng đời credential
+### Credential lifecycle
 
-Một chính sách cơ bản gồm:
+A basic policy includes:
 
-1. **Cấp phát:** principal nào nhận credential, vì mục đích nào?
-2. **Lưu trữ:** secret manager, key store hoặc cơ chế an toàn tương đương.
-3. **Phân phối:** ai/cái gì có thể lấy credential?
-4. **Sử dụng:** audience, scope, expiry và điều kiện kèm theo.
-5. **Rotation:** đổi credential mà không làm gián đoạn ngoài ý muốn.
-6. **Revocation/expiry:** chặn credential bị lộ hoặc hết hiệu lực theo kiến trúc.
-7. **Audit:** theo dõi ai cấp/lấy/dùng theo dữ liệu tối thiểu cần thiết.
+1. **Provisioning:** which principal receives the credential, and for what purpose?
+2. **Storage:** secret manager, key store, or equivalent secure mechanism.
+3. **Distribution:** who/what can retrieve the credential?
+4. **Usage:** audience, scope, expiry, and attached conditions.
+5. **Rotation:** replacing credentials without unintended disruption.
+6. **Revocation/expiry:** blocking leaked or expired credentials per architecture.
+7. **Auditing:** tracking who issued/retrieved/used it with the minimum necessary data.
 
-Ưu tiên credential **ngắn hạn** và cấp quyền tối thiểu khi khả thi. Không phải mọi secret có thể hết hạn và thu hồi ngay lập tức; cần hiểu khả năng thực tế của hệ thống phát hành.
+Prefer **short-lived** credentials and least privilege where feasible. Not every secret can be expired or revoked instantaneously; understand the real capabilities of the issuing system.
 
-## 18. Phân biệt định danh request, trace và danh tính bảo mật
+## 18. Distinguishing request identifiers, trace identifiers, and security identities
 
-Request đi qua gateway và nhiều service thường có nhiều loại ID:
+A request passing through a gateway and multiple services often carries many types of IDs:
 
-| Trường | Mục đích | Có dùng để cấp quyền không? |
+| Field | Purpose | Used to grant permissions? |
 | --- | --- | --- |
-| `requestId` | Theo dõi một request qua các tầng | Không |
-| `traceId` | Liên kết span trong distributed tracing | Không |
-| `userId` | Định danh người dùng theo issuer/hệ thống | Chỉ là dữ kiện; cần xác thực và policy |
-| `clientId` | Định danh ứng dụng | Không tự đủ |
-| `serviceId` | Định danh workload | Cần xác thực và policy |
-| `tenantId` | Phạm vi dữ liệu/organization | Cần ràng buộc quyền |
-| `orderId` | Tài nguyên nghiệp vụ | Không |
-| `idempotencyKey` | Nhận diện một ý định ghi để chống trùng | Không phải credential |
+| `requestId` | Track a single request across layers | No |
+| `traceId` | Link spans in distributed tracing | No |
+| `userId` | User identifier per issuer/system | Only a datum; requires authentication and policy |
+| `clientId` | Application identifier | Not sufficient by itself |
+| `serviceId` | Workload identifier | Requires authentication and policy |
+| `tenantId` | Data/organization boundary | Requires permission binding |
+| `orderId` | Business resource | No |
+| `idempotencyKey` | Identify a write intent to prevent duplicates | Not a credential |
 
-**Một request ID không phải access token**. Đừng cho phép ai có `requestId` xem dữ liệu log có chứa thông tin của khách hàng khác. Ngược lại, một access token không phải correlation ID và không nên được dùng làm khóa cho telemetry.
+**A request ID is not an access token.** Never allow anyone holding a `requestId` to view log data containing another customer's information. Conversely, an access token is not a correlation ID and should not be used as a telemetry key.
 
-Ví dụ audit event minh họa:
+Illustrative audit event example:
 
 ~~~json
 {
@@ -716,11 +716,11 @@ Ví dụ audit event minh họa:
 }
 ~~~
 
-Audit này nên được tạo từ **ngữ cảnh đáng tin cậy**. Trường `initiatingUserId` có thể vắng khi một job độc lập chạy; không tự điền một user giả nếu chính sách không quy định. Phải bảo vệ audit log, thời hạn lưu và dữ liệu cá nhân.
+This audit record must be generated from a **trusted context**. The `initiatingUserId` field may be absent when a standalone job runs; never invent a fake user unless explicitly defined by policy. Audit logs, retention periods, and personal data must be protected.
 
-## 19. Lời gọi bất đồng bộ và queue: danh tính có còn nguyên không?
+## 19. Asynchronous calls and queues: does identity stay intact?
 
-Một luồng đơn hàng có thể kéo dài hơn vòng đời của access token:
+An order flow can outlive the lifetime of an access token:
 
 ~~~mermaid
 sequenceDiagram
@@ -729,51 +729,51 @@ sequenceDiagram
     participant Q as Queue
     participant W as Fulfillment worker
     participant I as Inventory API
-    U->>O: POST xác nhận đơn + user token
-    O->>O: Xác thực và quyết định quyền hiện tại
-    O->>Q: Event/job có business ID và audit context
+    U->>O: POST confirm order + user token
+    O->>O: Authenticate and decide current permissions
+    O->>Q: Event/job with business ID and audit context
     O-->>U: 202 Accepted + jobId
-    Note over Q,W: Xử lý sau nhiều phút hoặc giờ
-    Q->>W: Job đã xác minh nguồn phát
-    W->>I: Token workload riêng dành cho Inventory
-    I-->>W: Kết quả theo policy
+    Note over Q,W: Processed minutes or hours later
+    Q->>W: Job with verified publisher source
+    W->>I: Dedicated workload token for Inventory
+    I-->>W: Result per policy
 ~~~
 
-Khi worker xử lý sau vài giờ, access token ban đầu có thể đã hết hạn hoặc bị thu hồi. **Không nên sao chép bearer token của user vào hàng đợi để dùng lại tùy tiện**. Hàng đợi có thể tồn tại lâu, nhiều service có thể đọc và việc replay có thể làm lộ credential.
+When a worker processes a job hours later, the original user access token may have expired or been revoked. **Do not arbitrarily copy the user's bearer token into a queue for later reuse.** Queues can persist for long periods, multiple services may read them, and replay can expose credentials.
 
-Một thiết kế khác:
+An alternative design:
 
-1. API xác thực người dùng và kiểm tra quyền **tại thời điểm nhận yêu cầu**.
-2. Ghi nhận một yêu cầu nghiệp vụ bền vững, gồm ID, trạng thái, tenant và **nguồn khởi tạo đã xác minh**.
-3. Job được xử lý bằng **workload identity** của worker với quyền hạn cần thiết.
-4. Với thao tác rủi ro cao hoặc thay đổi nhạy cảm, xác định có cần **kiểm tra lại quyền tại thời điểm thực thi** không.
-5. Audit ghi tách **người khởi tạo** và **dịch vụ thực thi**.
-6. Có idempotency/đối soát vì queue có thể giao lại message.
+1. The API authenticates the user and checks permissions **at request receipt time**.
+2. Persist a durable business request containing ID, state, tenant, and **verified initiator provenance**.
+3. The job is executed using the worker's **workload identity** with the required permissions.
+4. For high-risk operations or sensitive changes, define whether **re-checking permissions at execution time** is needed.
+5. Audits record the **initiator** separately from the **executing service**.
+6. Provide idempotency/reconciliation because queues can redeliver messages.
 
-### Quyền tại lúc đặt job hay lúc thực thi?
+### Permissions at enqueue time or execution time?
 
-Không có một câu trả lời chung:
+There is no single universal answer:
 
-- Một lệnh thanh toán đã được duyệt và ghi nhận hợp lệ có thể được phép hoàn tất sau khi người phê duyệt đăng xuất.
-- Một yêu cầu xuất dữ liệu nhạy cảm có thể cần kiểm tra lại quyền khi tệp được tải.
-- Một công việc xóa dữ liệu sau nhiều ngày có thể cần xác nhận mới hoặc đánh giá quyền tại thời điểm chạy.
+- A legitimately approved and recorded payment order may be allowed to complete after the approver logs out.
+- A sensitive data export request may need permissions re-checked when the file is downloaded.
+- A data deletion job scheduled days later may require fresh confirmation or permission evaluation at runtime.
 
-Hợp đồng phải quy định **thời điểm quyết định quyền** và **tác động khi quyền thay đổi**, thay vì dựa vào việc token cũ còn tồn tại.
+The contract must specify **when permission decisions occur** and **the impact of permission changes**, rather than relying on an old token still being alive.
 
-## 20. API B2B và nhiều tenant: danh tính tổ chức không phải danh tính user
+## 20. B2B APIs and multi-tenancy: organization identity is not user identity
 
-Một đối tác có thể tích hợp API theo mô hình ứng dụng–ứng dụng, đại diện cho một hoặc nhiều tổ chức.
+A partner can integrate with an API under an application-to-application model representing one or more organizations.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partner application: partner-erp
 Authorized organization: org_a
 Allowed operations: orders:read, inventory:read
-End user: không có trong lời gọi này
+End user: none in this call
 ~~~
 
-Client gửi:
+Client sends:
 
 ~~~http
 GET /v1/organizations/org_a/orders/ord_517 HTTP/1.1
@@ -781,25 +781,25 @@ Authorization: Bearer <partner-app-token>
 Accept: application/json
 ~~~
 
-API phải kiểm tra:
+The API must verify:
 
-- Token dành cho API nào? Issuer có đáng tin không?
-- Principal của đối tác có được phép truy cập `org_a` không?
-- `ord_517` có thật sự thuộc `org_a` không?
-- Operation `orders:read` có nằm trong quyền được cấp không?
-- Có hạn chế theo customer, chi nhánh, khu vực hoặc loại dữ liệu không?
+- Which API is the token for? Is the issuer trusted?
+- Is the partner principal permitted to access `org_a`?
+- Does `ord_517` actually belong to `org_a`?
+- Is the `orders:read` operation within granted permissions?
+- Are there restrictions by customer, branch, region, or data type?
 
-**Partner application được xác thực không có nghĩa có thể truy cập tất cả tenant.** Nếu token có danh sách tổ chức được phép, backend vẫn cần kiểm tra quan hệ của tài nguyên thực tế theo nguồn dữ liệu đáng tin.
+**An authenticated partner application cannot automatically access all tenants.** Even if the token lists allowed organizations, the backend must verify the actual resource's relationships against an authoritative data source.
 
-### Tránh “confused deputy”
+### Avoiding the "confused deputy"
 
-Một dịch vụ trung gian có quyền mạnh có thể bị lợi dụng để thực hiện hành động trên tài nguyên mà caller ban đầu không được phép. Ví dụ Sales Portal chỉ được quyền xem đơn của `org_a` nhưng cố yêu cầu Reporting Service (có quyền đọc toàn bộ dữ liệu) xuất báo cáo của `org_b`. Nếu Reporting Service chỉ kiểm tra **quyền của chính mình** mà bỏ qua ngữ cảnh caller/tenant, nó trở thành **confused deputy**.
+A highly privileged intermediary service can be tricked into acting on resources that the original caller is not allowed to touch. For example, Sales Portal is only permitted to view orders for `org_a` yet asks Reporting Service (which has global read access) to export reports for `org_b`. If Reporting Service only checks **its own permissions** and ignores the caller/tenant context, it becomes a **confused deputy**.
 
-Biện pháp gồm ràng buộc scope và tenant, kiểm tra đối tượng, cấp token audience-limited, thực hiện user delegation đúng khi cần và không cho phép client tự chọn một danh tính ủy quyền không được xác minh.
+Mitigations include binding scopes and tenants, checking objects, issuing audience-limited tokens, performing proper user delegation when needed, and disallowing clients from choosing an unverified delegated identity.
 
-## 21. Từ lỗi HTTP có thể phân biệt xác thực và phân quyền
+## 21. Distinguishing authentication and authorization from HTTP errors
 
-Hai lỗi rất dễ bị nhầm:
+Two frequently confused errors:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -808,14 +808,14 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/authentication-required",
-  "title": "Cần xác thực",
+  "title": "Authentication required",
   "status": 401
 }
 ~~~
 
-`401` liên quan đến việc request chưa có thông tin xác thực hợp lệ phù hợp với tài nguyên, và phản hồi phải có `WWW-Authenticate` challenge thích hợp.
+`401` indicates the request lacks valid authentication credentials suitable for the resource, and the response must include an appropriate `WWW-Authenticate` challenge.
 
-Một trường hợp khác:
+Another case:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -823,37 +823,37 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/access-denied",
-  "title": "Không có quyền thực hiện thao tác",
+  "title": "Not authorized to perform operation",
   "status": 403,
   "code": "INSUFFICIENT_PERMISSION"
 }
 ~~~
 
-Caller có thể đã xác thực, nhưng không được phép truy cập tài nguyên hoặc thực hiện action. Tùy chính sách bảo mật, server có thể trả `404 Not Found` để tránh tiết lộ tài nguyên bị che giấu. Không đưa tên khách hàng hoặc ID tenant khác vào body chỉ để giải thích chi tiết vì sao bị từ chối.
+The caller may be authenticated, yet is not allowed to access the resource or perform the action. Depending on security policy, the server may return `404 Not Found` to avoid disclosing hidden resources. Never put another customer's name or tenant ID in the error body just to explain why access was denied.
 
-### Những lỗi khác liên quan đến danh tính
+### Other identity-related errors
 
-| Status | Tình huống thường gặp | Client nên làm gì? |
+| Status | Common scenario | What should the client do? |
 | --- | --- | --- |
-| `400` | Request danh tính/ngữ cảnh sai cú pháp | Sửa request |
-| `401` | Thiếu token hoặc token không hợp lệ theo profile | Thực hiện luồng xác thực được hỗ trợ |
-| `403` | Đã có identity nhưng thiếu quyền | Không tự retry vô hạn |
-| `404` | Tài nguyên không tồn tại hoặc bị che giấu theo policy | Không suy ra đối tượng chắc chắn không tồn tại ở mọi tenant |
-| `409` | Tình huống nghiệp vụ xung đột | Đọc lại trạng thái và giải quyết |
-| `429` | Vượt hạn mức | Điều tiết theo chính sách, xét `Retry-After` |
-| `502`/`503`/`504` | Lỗi gateway/backend tạm thời | Xét retry có giới hạn, tránh nhân đôi thao tác ghi |
+| `400` | Malformed identity/context in request | Fix the request |
+| `401` | Missing or invalid token per profile | Perform supported authentication flow |
+| `403` | Identity established, but lacks permission | Do not retry endlessly |
+| `404` | Resource does not exist or is hidden per policy | Do not conclude the object does not exist in any tenant |
+| `409` | Conflicting business state | Re-read state and resolve |
+| `429` | Rate limit exceeded | Throttle per policy, check `Retry-After` |
+| `502`/`503`/`504` | Temporary gateway/backend error | Consider bounded retries, avoid duplicating write operations |
 
-Không dùng `500` cho mọi lỗi quyền, và không trả `200` với body `{"authorized":false}` khi request truy cập tài nguyên đã bị từ chối — trừ trường hợp API **thực sự là endpoint hỏi chính sách** và `authorized` là dữ liệu kết quả đọc, không phải lỗi của request hiện tại.
+Never return `500` for every permission error, and never return `200` with body `{"authorized":false}` when a resource access request is denied—unless the API is **truly a policy-query endpoint** where `authorized` is the read result rather than a request failure.
 
-## 22. Luồng mẫu hoàn chỉnh: nhân viên xác nhận đơn qua nhiều service
+## 22. Complete example flow: employee confirms order across multiple services
 
-**Bối cảnh:** Nhân viên `usr_17` có quyền xác nhận đơn của `org_a`. Sales Portal là OAuth client. Orders API cần kiểm tra quyền và gọi Inventory API.
+**Context:** Employee `usr_17` is permitted to confirm orders for `org_a`. Sales Portal is an OAuth client. Orders API must check permissions and call Inventory API.
 
-### Bước 1 — User đăng nhập, client nhận quyền phù hợp
+### Step 1 — User logs in, client receives appropriate permissions
 
-Ứng dụng sử dụng luồng đăng nhập/cấp token được hỗ trợ. Đối với browser/mobile public client, cơ chế Authorization Code + PKCE thường là một lựa chọn phù hợp. Access token được cấp cho **Orders API** theo scope và thời gian đã định.
+The application uses a supported login/token-issuance flow. For browser/mobile public clients, Authorization Code + PKCE is commonly a good choice. An access token is issued for **Orders API** with defined scope and lifetime.
 
-### Bước 2 — Client gửi request nghiệp vụ
+### Step 2 — Client sends business request
 
 ~~~http
 POST /v1/orders/ord_517/confirmations HTTP/1.1
@@ -863,26 +863,26 @@ Content-Type: application/json
 Idempotency-Key: confirm-ord_517-action_1
 
 {
-  "note": "Khách đã xác nhận thông tin giao hàng."
+  "note": "Customer confirmed delivery details."
 }
 ~~~
 
-### Bước 3 — Gateway và Orders API xử lý
+### Step 3 — Gateway and Orders API process the request
 
-- Gateway kiểm tra credential theo cấu hình, rate limit và định tuyến.
-- Orders API xác minh principal/ngữ cảnh nhận được từ ranh giới tin cậy.
-- Orders API kiểm tra `ord_517` thuộc `org_a`, `usr_17` có quyền xác nhận, trạng thái đơn hợp lệ.
-- Orders API ghi nhận ý định xử lý với idempotency key để chống tạo trùng theo hợp đồng.
+- The gateway checks credentials per configuration, applies rate limits, and routes.
+- Orders API verifies the principal/context received from the trust boundary.
+- Orders API verifies `ord_517` belongs to `org_a`, `usr_17` has confirmation permission, and order state is valid.
+- Orders API records processing intent with the idempotency key to prevent duplicate creation per contract.
 
-**Không lấy `userId` từ body để thay cho danh tính đã xác thực**. Nếu token chỉ có ID user theo issuer ngoài, hệ thống có thể cần ánh xạ tới ID nội bộ theo một cơ chế đáng tin.
+**Do not take `userId` from the body as a substitute for authenticated identity.** If the token only contains an external issuer's user ID, the system may need to map it to an internal ID using a trusted mechanism.
 
-### Bước 4 — Orders gọi Inventory bằng quyền phù hợp
+### Step 4 — Orders calls Inventory with appropriate permissions
 
-Orders API xác thực là workload `orders-api` tới Inventory, đồng thời truyền order/tenant context theo hợp đồng. Nếu Inventory cần áp quyền người dùng, phải dùng cơ chế delegation/token exchange phù hợp; nếu không, Inventory áp chính sách của workload và kiểm tra dữ liệu nghiệp vụ cần thiết.
+Orders API authenticates as the `orders-api` workload to Inventory while passing order/tenant context per contract. If Inventory must enforce user permissions, an appropriate delegation/token exchange mechanism is required; otherwise, Inventory applies workload policies and checks necessary business data.
 
-### Bước 5 — Trả kết quả phản ánh đúng trạng thái nghiệp vụ
+### Step 5 — Return result reflecting accurate business state
 
-Nếu request đã tạo tài nguyên confirmation và hoàn tất:
+If the request created the confirmation resource and completed:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -896,7 +896,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu chỉ mới nhận để xử lý sau:
+If only accepted for later processing:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -910,9 +910,9 @@ Content-Type: application/json
 }
 ~~~
 
-**`202 Accepted` không bảo đảm xác nhận đơn đã hoàn tất.** Client cần theo dõi status theo URI được công bố. Với lỗi mạng/`504`, cần tra cứu hoặc retry an toàn theo idempotency key; không suy ra hệ thống chưa xử lý.
+**`202 Accepted` does not guarantee the order confirmation is finished.** The client must track status at the published URI. On network errors/`504`, look up status or retry safely with the idempotency key; never assume the system did not process it.
 
-### Bước 6 — Audit không nhập nhằng
+### Step 6 — Unambiguous auditing
 
 ~~~json
 {
@@ -930,144 +930,144 @@ Content-Type: application/json
 }
 ~~~
 
-Schema audit ở đây chỉ minh họa. Hệ thống thực cần quyết định nơi thu thập kết quả quyền, chính sách riêng tư và tính bất biến của log, chứ không nhận `initiator` như dữ liệu tùy ý từ ứng dụng bên ngoài.
+This audit schema is illustrative only. Production systems must decide where permission results are collected, privacy policies, and log immutability—never accepting `initiator` as arbitrary input from external applications.
 
-## 23. Luồng mẫu đối lập: batch job không có người dùng
+## 23. Contrasting example flow: batch job without a user
 
-**Bối cảnh:** Mỗi đêm Reporting Service tổng hợp dữ liệu đơn hàng của những tổ chức được cấp quyền theo hợp đồng B2B.
+**Context:** Every night, the Reporting Service aggregates order data for organizations authorized under B2B contracts.
 
 ~~~mermaid
 sequenceDiagram
     participant J as Reporting Job
     participant S as Authorization Server
     participant O as Orders API
-    J->>S: Xác thực workload/client credentials
-    S-->>J: Access token cho Orders API
+    J->>S: Authenticate workload/client credentials
+    S-->>J: Access token for Orders API
     J->>O: GET /orders?updatedSince=... + token
-    O->>O: Xác minh app/workload, scope, tenant
-    O-->>J: 200 + danh sách theo quyền
+    O->>O: Verify app/workload, scope, tenant
+    O-->>J: 200 + authorized list
 ~~~
 
-Ở đây:
+Here:
 
-- **Không có end user** đang đăng nhập.
-- Job/service là principal cần xác thực và cấp quyền.
-- Token phải dành cho Orders API và giới hạn theo app role/scope và tenant tương ứng.
-- Audit ghi `reporting-job` và ngữ cảnh lịch chạy, **không gán cho một nhân viên bất kỳ**.
-- Token nên được cấp/làm mới an toàn thay vì hardcode secret trong script hoặc repository.
+- **There is no logged-in end user.**
+- The job/service is the principal requiring authentication and authorization.
+- The token must target Orders API and be scoped to the corresponding app role/scope and tenant.
+- Audits record `reporting-job` and schedule context, **without attributing it to an arbitrary employee**.
+- Tokens should be issued/refreshed safely rather than hardcoding secrets in scripts or repositories.
 
-Một API có thể hỗ trợ cả user-delegated và app-only, nhưng phải quy định rõ operation nào chấp nhận kiểu nào. Một endpoint quản trị nhạy cảm có thể **từ chối app-only token** dù token có scope gần giống quyền người dùng, hoặc ngược lại tùy chính sách.
+An API can support both user-delegated and app-only access, but must explicitly define which operations accept which mode. A sensitive administrative endpoint might **reject app-only tokens** even if they carry scopes similar to user permissions, or vice versa depending on policy.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common misconceptions
 
-| Nhầm lẫn | Rủi ro | Cách hiểu đúng |
+| Misconception | Risk | Accurate understanding |
 | --- | --- | --- |
-| “Một lời gọi chỉ có một danh tính” | Mất ngữ cảnh user, client và workload | Phân biệt các principal/actor theo vai trò |
-| “Client ID là secret” | Dùng client ID làm chứng cứ xác thực | Client ID chỉ nhận diện client theo cơ chế |
-| “Ứng dụng đăng ký OAuth là đã có user đăng nhập” | Dùng app identity thay end user | Xác định grant và user delegation |
-| “Token có `sub` luôn là người dùng” | Nhầm app/service với user | Xem issuer và profile token |
-| “ID token dùng gọi API cũng được” | Token confusion, audience sai | Chỉ chấp nhận access token phù hợp |
-| “Decode JWT là đủ để tin token” | Tin payload giả mạo/hết hạn | Xác minh chữ ký, issuer, audience, thời gian |
-| “Có scope là được xem mọi order” | BOLA/IDOR | Kiểm tra quyền trên resource/tenant |
-| “Có mTLS thì chắc có user” | Nhầm peer workload với end user | mTLS xác thực kết nối, không cấp quyền user |
-| “IP trong mạng nội bộ là danh tính service” | Dễ sai sau NAT/proxy, yếu trước mạo danh | Workload identity + policy |
-| “`X-User-Id` từ client luôn đáng tin” | Giả mạo identity | Thiết lập ranh giới tin cậy và loại header giả mạo |
-| “Forward token ban đầu tới mọi backend” | Sai audience, mở rộng quyền | Token riêng cho đích hoặc delegation đúng |
-| “Service mạnh có thể giúp client làm mọi việc” | Confused deputy | Ràng buộc quyền và ngữ cảnh caller |
-| “Job chạy sau vẫn dùng token user cũ” | Token hết hạn/bị lộ, quyền stale | Dùng workload identity, giữ audit context |
-| “Logout rồi thì thao tác đã queue chắc chắn bị hủy” | Không rõ thời điểm kiểm tra quyền | Quy định quyền tại enqueue/execute |
-| “Lưu token làm correlation ID thuận tiện” | Lộ credential trong log | Dùng request ID/trace ID riêng |
-| “API key là user identity” | Không biết người sử dụng thực | Chọn mô hình danh tính phù hợp |
-| “Nếu token hợp lệ thì không cần kiểm tra tenant trong URL” | Truy cập chéo tenant | Kiểm tra scope và quan hệ tài nguyên |
-| “`401` và `403` giống nhau” | Client xử lý đăng nhập/quyền sai | Phân biệt xác thực và phân quyền |
+| "One call has only one identity" | Loses user, client, and workload context | Distinguish principals/actors by role |
+| "Client ID is a secret" | Using client ID as authentication proof | Client ID only identifies the client in the scheme |
+| "OAuth-registered app means a user is logged in" | Mistaking app identity for end user | Check grant type and user delegation |
+| "A token with `sub` is always a user" | Confusing app/service with user | Check issuer and token profile |
+| "ID tokens can also be used to call APIs" | Token confusion, wrong audience | Accept only appropriate access tokens |
+| "Decoding a JWT is enough to trust it" | Trusting spoofed/expired payloads | Verify signature, issuer, audience, and timestamps |
+| "Having a scope grants access to any order" | BOLA/IDOR | Check resource/tenant permissions |
+| "Having mTLS guarantees a user is present" | Confusing peer workload with end user | mTLS authenticates the connection, not user permissions |
+| "An internal network IP is a service identity" | Breaks behind NAT/proxies, weak against spoofing | Workload identity + policy |
+| "`X-User-Id` from the client is always trustworthy" | Identity spoofing | Establish trust boundary and strip spoofed headers |
+| "Forward the initial token to every backend" | Wrong audience, privilege creep | Dedicated tokens per target or proper delegation |
+| "A powerful service can do anything the client asks" | Confused deputy | Constrain permissions and caller context |
+| "Delayed jobs can reuse the old user token" | Expired/leaked tokens, stale permissions | Use workload identity, retain audit context |
+| "Logging out guarantees queued tasks are cancelled" | Unclear permission evaluation timing | Specify authorization at enqueue vs. execution |
+| "Storing tokens as correlation IDs is convenient" | Credential leaks in logs | Use separate request IDs / trace IDs |
+| "An API key is a user identity" | Cannot tell who the real user is | Choose an appropriate identity model |
+| "If the token is valid, no need to check tenant in the URL" | Cross-tenant access | Check both scope and resource relationships |
+| "`401` and `403` are the same" | Clients handle login/permission failures wrongly | Distinguish authentication from authorization |
 
-## 25. Checklist thiết kế ranh giới danh tính cho một API
+## 25. Checklist for designing API identity boundaries
 
-- [ ] Xác định rõ **end user**, **OAuth client**, **workload/service**, **tenant** và **business resource**.
-- [ ] Hợp đồng ghi rõ API chấp nhận **user-delegated**, **app-only** hay cả hai.
-- [ ] Danh tính user không bị thay thế bởi email, displayName hoặc một trường client tự khai báo.
-- [ ] Client ID không bị coi là bằng chứng xác thực của confidential client.
-- [ ] Public client không chứa client secret dùng chung có thể trích xuất.
-- [ ] Resource server kiểm tra **issuer, audience, thời hạn, profile token, scope** theo cơ chế được hỗ trợ.
-- [ ] Không dùng ID token thay access token.
-- [ ] Scope/app role không thay thế quyền trên từng resource và tenant.
-- [ ] Gateway/backend xác định ranh giới tin cậy, không tin header identity do client giả mạo.
-- [ ] Service-to-service dùng workload identity phù hợp và nguyên tắc **least privilege**.
-- [ ] Downstream không được chấp nhận token chỉ dành cho service khác.
-- [ ] Nếu cần delegation, có cơ chế đáng tin, actor chain và phạm vi hạn chế.
-- [ ] Workload mTLS và token/authorization context được phân biệt.
-- [ ] Luồng queue/job không lưu bearer token dài hạn và có chính sách kiểm tra quyền tại thời điểm phù hợp.
-- [ ] Audit ghi rõ initiator, actor thực thi, client, tenant, resource và quyết định quyền.
-- [ ] Access token, refresh token, API key, client secret và private key được bảo vệ, xoay vòng và không log nguyên văn.
-- [ ] `401`, `403`, `404` và body lỗi không làm rò thông tin người dùng/tenant khác.
-- [ ] Có cơ chế đối soát/idempotency cho thao tác ghi nếu response bị mất.
-- [ ] Có contract tests cho audience sai, token hết hạn, thiếu scope, sai tenant, direct-to-backend và header giả mạo.
-- [ ] Khi đổi mô hình danh tính hoặc issuer, đã xem xét khả năng tương thích của client và SDK cũ.
+- [ ] Clearly identify **end user**, **OAuth client**, **workload/service**, **tenant**, and **business resource**.
+- [ ] Contract explicitly specifies whether the API accepts **user-delegated**, **app-only**, or both.
+- [ ] User identity is not replaced by email, displayName, or a client-declared field.
+- [ ] Client ID is not treated as authentication proof for confidential clients.
+- [ ] Public clients do not embed extractable shared client secrets.
+- [ ] Resource server verifies **issuer, audience, expiry, token profile, and scope** per supported mechanism.
+- [ ] ID tokens are never used in place of access tokens.
+- [ ] Scopes/app roles do not replace per-resource and per-tenant authorization.
+- [ ] Gateway and backend define a clear trust boundary and reject client-spoofed identity headers.
+- [ ] Service-to-service calls use appropriate workload identities and **least privilege**.
+- [ ] Downstream services reject tokens issued for other services.
+- [ ] When delegation is needed, use a trusted mechanism, actor chain, and bounded scope.
+- [ ] Workload mTLS and token/authorization context are kept distinct.
+- [ ] Queue/job flows do not store long-lived bearer tokens and define permission checks at appropriate times.
+- [ ] Audits clearly record initiator, executing actor, client, tenant, resource, and permission decision.
+- [ ] Access tokens, refresh tokens, API keys, client secrets, and private keys are protected, rotated, and never logged verbatim.
+- [ ] `401`, `403`, `404`, and error bodies do not leak other users' or tenants' information.
+- [ ] Reconciliation/idempotency exists for write operations if responses are lost.
+- [ ] Contract tests cover wrong audience, expired tokens, missing scopes, wrong tenants, direct-to-backend access, and spoofed headers.
+- [ ] When changing identity models or issuers, compatibility for older clients and SDKs is evaluated.
 
-## 26. Tự luyện qua các tình huống tích hợp
+## 26. Practice through integration scenarios
 
-**Tình huống A — client và user khác nhau**
+**Scenario A — client and user differ**
 
-Sales Portal được đăng ký với client ID `sales-portal`. Nhân viên `usr_17` đăng nhập, nhưng ứng dụng gửi `client_id` như một trường trong JSON thay vì access token. Orders API có thể kết luận `usr_17` đang gọi không?
+Sales Portal is registered with client ID `sales-portal`. Employee `usr_17` logs in, but the app sends `client_id` as a JSON field instead of an access token. Can the Orders API conclude `usr_17` is calling?
 
-**Gợi ý:** Không. Client ID không chứng minh người dùng hoặc quyền. Cần cơ chế xác thực/ủy quyền phù hợp và token/ngữ cảnh đáng tin.
+**Hint:** No. Client ID proves neither the user nor permissions. Proper authentication/authorization mechanisms and trusted tokens/context are required.
 
-**Tình huống B — JWT đã decode**
+**Scenario B — decoded JWT**
 
-Orders API đọc payload JWT thấy `{"sub":"usr_17","scope":"orders:read"}` và cho xem đơn, nhưng không kiểm tra chữ ký và `aud`. Lỗi gì?
+Orders API reads a JWT payload showing `{"sub":"usr_17","scope":"orders:read"}` and allows viewing orders without verifying signature or `aud`. What is the flaw?
 
-**Gợi ý:** Decode không chứng minh token hợp lệ. Phải xác minh chữ ký/issuer/audience/thời hạn/profile rồi phân quyền theo tài nguyên.
+**Hint:** Decoding does not prove token validity. Signature/issuer/audience/time/profile must be verified before authorizing against resources.
 
-**Tình huống C — scope nhưng sai tenant**
+**Scenario C — valid scope, wrong tenant**
 
-Token hợp lệ có `orders:read` cho `org_a`. Caller yêu cầu `GET /organizations/org_b/orders/ord_901`. Có được trả dữ liệu không?
+A valid token has `orders:read` for `org_a`. The caller requests `GET /organizations/org_b/orders/ord_901`. Should data be returned?
 
-**Gợi ý:** Không chỉ dựa vào scope. Phải kiểm tra token/tenant và đơn thuộc tổ chức nào; từ chối theo chính sách `403` hoặc `404`.
+**Hint:** Never rely on scope alone. Must verify the token/tenant and which organization owns the order; deny per `403` or `404` policy.
 
-**Tình huống D — gateway forward header**
+**Scenario D — gateway forwards headers**
 
-Một client gửi `X-Authenticated-User: admin` vào API công khai. Gateway xác thực token của `usr_17` nhưng vẫn forward header cũ. Backend đọc header đó và cấp quyền admin. Vấn đề?
+A client sends `X-Authenticated-User: admin` to the public API. The gateway validates `usr_17`'s token yet forwards the incoming header. The backend reads that header and grants admin rights. What is wrong?
 
-**Gợi ý:** Header identity từ biên không tin cậy đã bị sử dụng như chứng cứ. Gateway phải kiểm soát/ghi đè, backend chỉ tin ngữ cảnh đáng tin và kiểm tra quyền.
+**Hint:** An identity header from an untrusted edge was treated as evidence. The gateway must strip/overwrite it, and the backend must trust only verified context and enforce permissions.
 
-**Tình huống E — token cho sai đích**
+**Scenario E — token for the wrong target**
 
-Orders nhận token có `aud=orders-api`, rồi chuyển nguyên token sang Inventory. Inventory nên làm gì?
+Orders receives a token with `aud=orders-api` and forwards the exact token to Inventory. What should Inventory do?
 
-**Gợi ý:** Từ chối token không dành cho mình. Orders cần credential/token thích hợp cho Inventory; dùng delegation/token exchange khi nghiệp vụ yêu cầu quyền user.
+**Hint:** Reject tokens not intended for it. Orders needs appropriate credentials/tokens for Inventory; use delegation/token exchange when business logic requires user permissions.
 
-**Tình huống F — job sau nhiều giờ**
+**Scenario F — job running hours later**
 
-Nhân viên yêu cầu xuất báo cáo, worker xử lý sau 4 giờ và token user đã hết hạn. Có nên lưu token gốc trong queue để dùng tiếp?
+An employee requests a report export; the worker processes it 4 hours later after the user token has expired. Should the original token be stored in the queue for reuse?
 
-**Gợi ý:** Không tùy tiện. Lưu trạng thái job và ngữ cảnh đã xác minh; worker dùng workload identity và kiểm tra quyền tại thời điểm thích hợp theo hợp đồng.
+**Hint:** Never arbitrarily. Store job state and verified provenance context; the worker uses workload identity and checks permissions at the appropriate time per contract.
 
-**Tình huống G — actor và subject**
+**Scenario G — actor and subject**
 
-Nhân viên hỗ trợ `support_usr_93` đọc đơn của khách `cus_104` bằng quyền hỗ trợ. Audit chỉ ghi `cus_104`. Có đủ không?
+Support agent `support_usr_93` reads customer `cus_104`'s order using support permissions. The audit only records `cus_104`. Is that sufficient?
 
-**Gợi ý:** Không. Cần phân biệt người thực thi, người được thay mặt, ứng dụng, lý do/phê duyệt và tài nguyên, theo chính sách quyền riêng tư.
+**Hint:** No. It must distinguish the executing actor, impersonated subject, application, reason/approval, and resource, subject to privacy policies.
 
-**Tình huống H — mTLS và quyền nghiệp vụ**
+**Scenario H — mTLS and business permissions**
 
-Inventory xác thực peer `orders-api` bằng mTLS. Orders gửi body yêu cầu giữ hàng của `org_b` trong khi được phép thao tác `org_a`. Có thể tin request không?
+Inventory authenticates peer `orders-api` via mTLS. Orders sends a body requesting stock reservation for `org_b` while only authorized for `org_a`. Can the request be trusted?
 
-**Gợi ý:** Chưa thể. mTLS xác thực workload; API vẫn phải đánh giá quyền và quan hệ tenant/resource theo chính sách.
+**Hint:** Not yet. mTLS authenticates the workload; the API still must evaluate permissions and tenant/resource relationships per policy.
 
-**Tình huống I — app-only trong API nhạy cảm**
+**Scenario I — app-only in a sensitive API**
 
-Một batch client dùng client credentials grant có scope đọc đơn. Endpoint xem dữ liệu cá nhân chỉ cho user-delegated access. Có nên tự biến app token thành user token bằng cách đặt `sub=system`?
+A batch client uses client credentials grant with order-read scope. An endpoint viewing personal data only allows user-delegated access. Should the app token turn itself into a user token by setting `sub=system`?
 
-**Gợi ý:** Không. Hợp đồng có thể từ chối app-only. Nếu nghiệp vụ cần quyền máy–máy, thiết kế scope/chính sách riêng, không giả mạo end user.
+**Hint:** No. The contract may forbid app-only access. If machine-to-machine permissions are genuinely needed, design dedicated scopes and policies without spoofing an end user.
 
-**Tình huống J — bảo mật và quan sát**
+**Scenario J — security and observability**
 
-Đội vận hành ghi nguyên `Authorization` header để ghép request qua gateway và backend. Cách thay thế?
+The operations team logs the raw `Authorization` header to correlate requests across gateway and backend. What is the alternative?
 
-**Gợi ý:** Dùng request ID/trace ID hoặc correlation metadata; không log bearer token, API key hay credential bí mật.
+**Hint:** Use request IDs/trace IDs or correlation metadata; never log bearer tokens, API keys, or secret credentials.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một request có thể gắn với nhiều loại danh tính khác nhau:** người dùng khởi tạo nghiệp vụ, ứng dụng/client dùng API và workload/service đang thực hiện lời gọi. **Xác thực** trả lời credential/chủ thể có hợp lệ không; **phân quyền** trả lời chủ thể đó có được thao tác trên **tài nguyên cụ thể** trong tenant cụ thể không; **ủy quyền thay mặt** là một cơ chế được cấp và kiểm soát riêng; **audit** phải giữ được người khởi tạo lẫn người thực thi.
+**A single request can involve multiple types of identity:** the user initiating the business action, the application/client calling the API, and the service/workload executing the call. **Authentication** answers whether the credential/subject is valid; **authorization** answers whether that subject may act on a **specific resource** in a specific tenant; **delegation** is a separately granted and controlled mechanism; and **audits** must preserve both the initiator and the executor.
 
-Không coi client ID, IP nội bộ, tên service, một header tự khai báo hay payload JWT chưa xác minh là bằng chứng quyền. Không dùng ID token thay access token, không chuyển nguyên bearer token sang API có audience khác và không nhúng bí mật vào log hoặc queue. Khi mô hình user-delegated và app-only được lựa chọn rõ, quyền được giới hạn theo **least privilege**, service-to-service được xác thực và mọi hop giữ đúng ngữ cảnh tin cậy, hợp đồng tích hợp API mới đủ cơ sở để vận hành an toàn, có thể truy vết và thích ứng với thay đổi.
+Never treat client IDs, internal IPs, service names, self-declared headers, or unverified JWT payloads as proof of permission. Never substitute ID tokens for access tokens, forward bearer tokens to APIs with different audiences, or embed secrets in logs or queues. Only when user-delegated and app-only models are explicitly chosen, permissions are constrained by **least privilege**, service-to-service calls are authenticated, and every hop preserves a proper trust context can an API integration contract operate securely, auditably, and adaptably over time.

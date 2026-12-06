@@ -1,30 +1,30 @@
-# Xác định khi nào đối tượng con nên được tạo bằng notNullColumn
+# Determining When Child Objects Should Be Created with notNullColumn
 
-Một câu `LEFT JOIN` vẫn trả bản ghi cha khi phía con không có dữ liệu. Trong kết quả JDBC, các cột phía con khi đó thường là NULL. Tuy nhiên, alias, biểu thức mặc định và cấu hình ánh xạ có thể khiến ứng dụng nhận một đối tượng con trông như tồn tại dù không có bản ghi con tương ứng.
+A `LEFT JOIN` still returns the parent record when the child side has no matching data. In the JDBC result, child-side columns are then typically NULL. However, aliases, default expressions, and mapping settings can cause the application to receive a child object that looks like it exists even though no corresponding child record exists.
 
-Trong chương **resultMap** của MYBATIS, `notNullColumn` giúp khai báo rõ cột nào phải có ít nhất một giá trị khác NULL để một mapping con được xem xét tạo từ hàng kết quả. Cơ chế này hỗ trợ ứng dụng Java chủ động viết SQL mà vẫn biểu diễn đúng sự tồn tại của các quan hệ tùy chọn.
+In the **resultMap** chapter of MYBATIS, `notNullColumn` explicitly declares which columns must have at least one non-NULL value for a child mapping to be considered for instantiation from the result row. This mechanism helps Java applications write SQL explicitly while accurately representing the existence of optional relationships.
 
-Bài học tập trung vào nested result mapping từ một truy vấn join: đơn hàng có hoặc không có địa chỉ giao hàng. Ví dụ SQL dùng PostgreSQL và các JavaBean thông thường.
+This lesson focuses on nested result mapping from a join query: an order with or without a shipping address. SQL examples use PostgreSQL and standard JavaBeans.
 
-## 1. Vấn đề nằm ở sự tồn tại của quan hệ
+## 1. The problem lies in relationship existence
 
-Giả sử ứng dụng cần cấu trúc:
+Suppose the application needs the structure:
 
 ```text
 OrderView {
     id,
     code,
-    shippingAddress: ShippingAddress hoặc null
+    shippingAddress: ShippingAddress or null
 }
 ```
 
-Nếu đơn không có địa chỉ giao hàng, kết quả mong muốn là:
+If an order has no shipping address, the desired result is:
 
 ```text
 shippingAddress = null
 ```
 
-Một đối tượng như sau mang ý nghĩa khác:
+An object like this carries a different meaning:
 
 ```text
 shippingAddress = {
@@ -35,34 +35,34 @@ shippingAddress = {
 }
 ```
 
-Đối tượng thứ hai có thể khiến tầng gọi tưởng rằng quan hệ địa chỉ tồn tại nhưng thiếu thông tin. Nó cũng có thể làm giao diện, kiểm tra nghiệp vụ hoặc dữ liệu API đi theo một nhánh khác.
+The second object can lead callers to believe an address relationship exists with missing details. It can also send UI rendering, business validation, or API payloads down a different branch.
 
-Cần phân biệt hai câu hỏi:
+Separate two questions:
 
-1. Có bản ghi địa chỉ tương ứng hay không?
-2. Nếu có, các thông tin mô tả của địa chỉ đã đầy đủ chưa?
+1. Does a corresponding address record exist?
+2. If so, are the descriptive details of that address complete?
 
-Một trường mô tả như `city` không phải lúc nào cũng là dấu hiệu phù hợp để trả lời câu hỏi thứ nhất.
+A descriptive field like `city` is not always a reliable signal for answering the first question.
 
-## 2. Hành vi mặc định và ảnh hưởng của biểu thức SQL
+## 2. Default behavior and the effect of SQL expressions
 
-Theo cách dùng thông thường, MyBatis có thể tạo đối tượng con khi có giá trị được ánh xạ khác NULL. Nếu tất cả giá trị liên quan đều NULL, quan hệ có thể được biểu diễn bằng `null`, tùy cấu hình và cấu trúc mapping.
+Under typical usage, MyBatis may instantiate a child object when at least one mapped value is non-NULL. If all relevant values are NULL, the relationship may be represented as `null`, depending on configuration and mapping structure.
 
-Nhưng SQL có thể thay đổi tình huống này:
+Yet SQL can alter this condition:
 
 ```sql
 COALESCE(a.city, 'Chưa cập nhật') AS address_city
 ```
 
-Khi không có hàng địa chỉ ở phía phải của `LEFT JOIN`, `a.city` là NULL nhưng biểu thức vẫn trả chuỗi `Chưa cập nhật`. Một trường của đối tượng con vì thế có dữ liệu khác NULL.
+When there is no address row on the right side of the `LEFT JOIN`, `a.city` is NULL, yet the expression still returns `'Chưa cập nhật'`. One field on the child object therefore has non-NULL data.
 
-Nếu ứng dụng để việc tạo đối tượng con dựa vào những giá trị như vậy, có thể nhận một địa chỉ không có ID chỉ vì một giá trị phục vụ hiển thị.
+If the application lets child instantiation depend on such values, it may receive an address with no ID simply because of a display fallback.
 
-`notNullColumn` giúp tách quyết định tồn tại khỏi những giá trị hiển thị hoặc mặc định khác.
+`notNullColumn` decouples the existence decision from display values or other defaults.
 
-## 3. Cú pháp và ý nghĩa chính xác
+## 3. Exact syntax and meaning
 
-Dạng không dùng prefix:
+Form without prefix:
 
 ```xml
 <association property="shippingAddress"
@@ -70,7 +70,7 @@ Dạng không dùng prefix:
              notNullColumn="address_id"/>
 ```
 
-Dạng dùng prefix:
+Form with prefix:
 
 ```xml
 <association property="shippingAddress"
@@ -79,19 +79,19 @@ Dạng dùng prefix:
              notNullColumn="id"/>
 ```
 
-Ở dạng thứ hai, tên cần kiểm tra sau khi áp dụng prefix là `address_id`.
+In the second form, the effective name checked after applying the prefix is `address_id`.
 
-`notNullColumn` được dùng để kiểm tra dữ liệu cột trong hàng kết quả hiện tại. Nó không:
+`notNullColumn` checks column data in the current result row. It does not:
 
-- Tạo ràng buộc `NOT NULL` trong cơ sở dữ liệu.
-- Loại bản ghi cha khỏi kết quả.
-- Kiểm tra rằng giá trị là `true`, lớn hơn `0` hay không rỗng.
-- Thay thế quy tắc xác thực đầy đủ của đối tượng con.
-- Tự chạy truy vấn để xác minh bản ghi phía con.
+- Create a `NOT NULL` constraint in the database.
+- Exclude the parent record from the result.
+- Check whether the value is `true`, greater than `0`, or non-empty.
+- Replace full validation rules on the child object.
+- Run a separate query to verify the child record.
 
-Khi điều kiện không đạt, MyBatis không đi tiếp theo đường tạo và liên kết đối tượng con của nested result mapping đó từ hàng hiện tại. Khi điều kiện đạt, quá trình ánh xạ con vẫn phải có kiểu đích, mapping và dữ liệu phù hợp.
+When the condition fails, MyBatis does not proceed with instantiating and linking the child object of that nested result mapping from the current row. When the condition passes, the child mapping still needs compatible target types, mappings, and data.
 
-## 4. Schema minh họa quan hệ tùy chọn một–một
+## 4. Schema illustrating an optional one-to-one relationship
 
 ```sql
 CREATE TABLE purchase_order (
@@ -122,17 +122,17 @@ VALUES
     (5003, 1003, NULL, NULL, NULL);
 ```
 
-Ba trường hợp có ý nghĩa khác nhau:
+The three cases have distinct meanings:
 
-| Đơn hàng | Dữ liệu phía địa chỉ | Kết quả mong muốn |
+| Order | Address-side data | Expected result |
 |---|---|---|
-| `1001` | Có địa chỉ và có thông tin mô tả | Có đối tượng địa chỉ |
-| `1002` | Không có hàng địa chỉ | `shippingAddress == null` |
-| `1003` | Có hàng địa chỉ nhưng các trường mô tả NULL | Có đối tượng địa chỉ, vì bản ghi thực sự tồn tại |
+| `1001` | Address exists with descriptive details | Address object present |
+| `1002` | No address row | `shippingAddress == null` |
+| `1003` | Address row exists, but descriptive fields are NULL | Address object present, because the record genuinely exists |
 
-Cột `address_id` là dấu hiệu ổn định trong ví dụ: nếu có hàng địa chỉ, nó không NULL theo khóa chính. Tên người nhận hoặc thành phố có thể NULL dù hàng địa chỉ tồn tại.
+`address_id` is the stable signal in this example: whenever an address row exists, it is non-NULL per the primary key. Recipient name or city can be NULL even when an address row exists.
 
-## 5. Mô hình Java
+## 5. Java model
 
 ### 5.1. ShippingAddress
 
@@ -215,11 +215,11 @@ public class OrderView {
 }
 ```
 
-Quan hệ tùy chọn bắt đầu bằng `null`. Không khởi tạo sẵn `new ShippingAddress()` nếu hợp đồng muốn dùng `null` để biểu diễn không có địa chỉ.
+An optional relationship starts as `null`. Do not pre-initialize `new ShippingAddress()` if the contract uses `null` to represent the absence of an address.
 
-Nếu lớp đã tự tạo đối tượng con trước khi mapping, việc MyBatis không tạo hoặc không liên kết một đối tượng mới không đồng nghĩa nó sẽ tự xóa đối tượng đã được lớp khởi tạo. `notNullColumn` không phải cơ chế khôi phục trạng thái mặc định của mọi bean.
+If the class pre-creates a child object before mapping, the fact that MyBatis does not create or link a new object does not mean it will clear the object already initialized by the class. `notNullColumn` is not a mechanism for resetting arbitrary bean state.
 
-## 6. resultMap với columnPrefix và notNullColumn
+## 6. resultMap with columnPrefix and notNullColumn
 
 Interface:
 
@@ -236,7 +236,7 @@ public interface OrderMapper {
 }
 ```
 
-Các mapping:
+Mappings:
 
 ```xml
 <resultMap id="shippingAddressMap"
@@ -261,31 +261,31 @@ Các mapping:
 </resultMap>
 ```
 
-Với `columnPrefix="address_"`, các tên được đối chiếu như sau:
+With `columnPrefix="address_"`, names resolve as follows:
 
-| Khai báo trong mapping con | Cột kết quả thực tế |
+| Declaration in child mapping | Actual result column |
 |---|---|
 | `column="id"` | `address_id` |
 | `column="recipient_name"` | `address_recipient_name` |
 | `column="line1"` | `address_line1` |
 | `column="city"` | `address_city` |
-| `notNullColumn="id"` | Kiểm tra `address_id` |
+| `notNullColumn="id"` | Checks `address_id` |
 
-Đừng viết `notNullColumn="address_id"` trong đúng cấu hình có prefix này với giả định tên đã đầy đủ. Khi prefix được thêm vào, có thể thành một tên không tồn tại như `address_address_id`.
+Do not write `notNullColumn="address_id"` inside this prefixed configuration assuming the name is already full. Once the prefix is prepended, it can become a nonexistent name like `address_address_id`.
 
-Nếu không dùng prefix, cần khai báo trực tiếp các nhãn đầy đủ một cách nhất quán trong mapping và điều kiện kiểm tra.
+When not using a prefix, declare full labels consistently across both the child mapping and the presence check.
 
-## 7. Truy vấn cung cấp các nhãn cột tương ứng
+## 7. Queries supplying the corresponding column labels
 
-Các XML của ví dụ đặt trong:
+The example XML belongs inside:
 
 ```xml
 <mapper namespace="example.orders.OrderMapper">
-    <!-- Các resultMap và statement đặt trong phần tử này. -->
+    <!-- Place resultMaps and statements inside this element. -->
 </mapper>
 ```
 
-Có thể dùng một SQL fragment cho phần join:
+A SQL fragment can be used for the join:
 
 ```xml
 <sql id="orderAddressColumnsAndJoin">
@@ -311,53 +311,53 @@ Có thể dùng một SQL fragment cho phần join:
 </select>
 ```
 
-Cột `address_city` cố ý có giá trị mặc định để thể hiện vai trò của `notNullColumn`:
+`address_city` intentionally has a default value to demonstrate the role of `notNullColumn`:
 
-- Đơn `1002` vẫn có `address_city = 'Chưa cập nhật'` trong hàng SQL.
-- Nhưng `address_id` là NULL nên association không được tạo từ hàng đó.
-- Đơn `1003` có `address_id = 5003`, nên địa chỉ tồn tại dù thông tin mô tả còn thiếu; city nhận giá trị biểu thức của truy vấn.
+- Order `1002` still has `address_city = 'Chưa cập nhật'` in the SQL row.
+- However, `address_id` is NULL, so the association is not instantiated from that row.
+- Order `1003` has `address_id = 5003`, so the address exists even though descriptive info is missing; `city` receives the query expression value.
 
-Không nên dùng `COALESCE` lên chính cột đang kiểm tra tồn tại:
+Do not apply `COALESCE` to the column being checked for existence:
 
 ```sql
 COALESCE(a.address_id, 0) AS address_id
 ```
 
-Nếu làm vậy, hàng không có địa chỉ vẫn có một `address_id` khác NULL. Giá trị `0` không bị coi là NULL chỉ vì ứng dụng muốn dùng nó như một giá trị đặc biệt.
+Doing so gives a row with no address a non-NULL `address_id`. The value `0` is not treated as NULL just because the application wants to use it as a sentinel value.
 
-## 8. Danh sách nhiều cột có nghĩa là OR
+## 8. A multi-column list means OR
 
-Có thể khai báo:
+You can declare:
 
 ```xml
 notNullColumn="id,recipient_name"
 ```
 
-Trong cấu hình có prefix `address_`, điều đó có nghĩa:
+In a configuration with prefix `address_`, that means:
 
 ```text
-address_id khác NULL
-    HOẶC address_recipient_name khác NULL
+address_id is not NULL
+    OR address_recipient_name is not NULL
 ```
 
-Nó không yêu cầu cả hai cột đều có dữ liệu.
+It does not require both columns to have data.
 
-| Cột thứ nhất | Cột thứ hai | Điều kiện cho phép xét mapping con |
+| First column | Second column | Condition allows evaluating child mapping |
 |---|---|---|
-| NULL | NULL | Không đạt |
-| Khác NULL | NULL | Đạt |
-| NULL | Khác NULL | Đạt |
-| Khác NULL | Khác NULL | Đạt |
+| NULL | NULL | Fails |
+| Non-NULL | NULL | Passes |
+| NULL | Non-NULL | Passes |
+| Non-NULL | Non-NULL | Passes |
 
-Vì vậy, thêm một cột mô tả có default vào danh sách có thể làm điều kiện rộng hơn mong muốn. Nếu mục tiêu là xác định một hàng địa chỉ thật sự tồn tại, cột khóa chính không NULL thường rõ nghĩa hơn trong schema của ví dụ.
+Therefore, adding a descriptive column with a default to the list can make the condition broader than intended. When the goal is detecting whether an address row truly exists, the non-NULL primary key column is much clearer in this example schema.
 
-`notNullColumn` không kiểm tra sự đầy đủ của đối tượng. Một địa chỉ có ID nhưng thiếu tên người nhận có thể vẫn được tạo đúng theo dữ liệu; việc địa chỉ đó đủ điều kiện giao hàng hay không thuộc kiểm tra nghiệp vụ riêng.
+`notNullColumn` does not check object completeness. An address with an ID but no recipient name can still be created accurately according to the data; whether that address qualifies for delivery belongs to separate business validation.
 
-## 9. Khi cần tất cả thành phần khóa đều có giá trị
+## 9. When all key components must have values
 
-Với một schema khác có khóa ghép, giả sử muốn chỉ cho phép mapping khi cả `tenant_id` và `address_no` của phía con đều khác NULL.
+In another schema with a composite key, suppose you want to allow mapping only when both `tenant_id` and `address_no` on the child side are non-NULL.
 
-Khai báo hai tên trong `notNullColumn` không diễn đạt điều kiện AND đó. Có thể tính một cột dấu hiệu trong SQL:
+Listing two names in `notNullColumn` does not express that AND condition. You can compute a marker column in SQL:
 
 ```sql
 CASE
@@ -368,7 +368,7 @@ CASE
 END AS address_present
 ```
 
-Sau đó, với prefix `address_`, dùng:
+Then, with prefix `address_`, use:
 
 ```xml
 <association property="shippingAddress"
@@ -377,19 +377,19 @@ Sau đó, với prefix `address_`, dùng:
              notNullColumn="present"/>
 ```
 
-Đây là minh họa cho một schema và mapping khóa ghép riêng, không phải thay trực tiếp tên cột vào bảng một khóa của ví dụ chính. `compositeAddressMap` vẫn phải ánh xạ đủ các thành phần khóa và dữ liệu cần thiết.
+This illustrates a separate composite-key schema and mapping, not directly substituting column names into the single-key table of the main example. `compositeAddressMap` must still map all required key components and data fields.
 
-Điểm quan trọng là dấu hiệu phải có **NULL khi điều kiện không đạt**. Biểu thức sau không có cùng ý nghĩa:
+The crucial point is that the marker must evaluate to **NULL when the condition fails**. The following expression does not have the same meaning:
 
 ```sql
 CASE WHEN ... THEN 1 ELSE 0 END AS address_present
 ```
 
-Cả `1` và `0` đều khác NULL, nên `notNullColumn` không phân biệt được điều kiện đúng/sai theo mong muốn. Tương tự, một giá trị boolean `FALSE` vẫn là giá trị khác NULL.
+Both `1` and `0` are non-NULL, so `notNullColumn` cannot distinguish pass/fail as intended. Likewise, a boolean `FALSE` is still a non-NULL value.
 
-## 10. notNullColumn cũng hữu ích với collection từ join
+## 10. notNullColumn is also useful with collections from joins
 
-Giả sử một DTO khác có `List<OrderItem> items`, và truy vấn dùng `LEFT JOIN` tới các dòng hàng. Một mapping dạng:
+Suppose another DTO has `List<OrderItem> items`, and the query uses a `LEFT JOIN` to order items. A mapping such as:
 
 ```xml
 <collection property="items"
@@ -400,59 +400,59 @@ Giả sử một DTO khác có `List<OrderItem> items`, và truy vấn dùng `LE
 </collection>
 ```
 
-giúp không xem hàng join có `item_id = NULL` là một phần tử thực sự của collection.
+prevents treating a join row with `item_id = NULL` as an actual element in the collection.
 
-Đây là cấu trúc minh họa cho DTO có collection tương ứng; lớp `OrderView` của ví dụ chính chỉ có association địa chỉ.
+This illustrates a structure for a DTO with a matching collection; `OrderView` in the main example has only an address association.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Association tùy chọn không có hàng con thường cần giá trị `null`.
-- Collection không có phần tử thường cần một danh sách rỗng, không phải danh sách chứa một đối tượng toàn trường NULL.
+- An optional association with no child row usually needs `null`.
+- A collection with no elements usually needs an empty list, not a list containing an object whose fields are all NULL.
 
-`<id>` trong mapping con giúp nhận diện các phần tử khi dữ liệu join lặp lại. `notNullColumn` quyết định điều kiện tồn tại từ hàng kết quả. Hai khai báo có vai trò khác nhau và có thể cùng cần thiết.
+`<id>` in the child mapping identifies elements when join rows repeat. `notNullColumn` determines the existence condition from the result row. Both declarations serve different roles and may both be needed.
 
-## 11. Các thiết lập khác không thay thế điều kiện tồn tại
+## 11. Other settings do not replace the existence condition
 
 ### 11.1. returnInstanceForEmptyRow
 
-Thiết lập này liên quan việc có trả một đối tượng rỗng khi mọi giá trị của hàng đều NULL hay không. Nó có phạm vi rộng hơn một quan hệ cụ thể.
+This setting governs whether to return an empty object when all row values are NULL. Its scope is broader than a single relationship.
 
-Trong ví dụ có `COALESCE(city, ...)`, dữ liệu phía địa chỉ không còn hoàn toàn NULL theo những giá trị được ánh xạ. Chỉ dựa vào chính sách hàng rỗng không biểu đạt được ý nghĩa “phải có address_id”.
+In the example with `COALESCE(city, ...)`, address-side data is no longer entirely NULL across mapped values. Relying solely on an empty-row policy cannot express "must have `address_id`."
 
-`notNullColumn` làm điều kiện đó rõ ngay tại association cần kiểm soát. Khi điều kiện cho phép, mapping con vẫn cần hoạt động bình thường; một cột dấu hiệu khác NULL không tự bảo đảm mọi thuộc tính của con đã được điền.
+`notNullColumn` makes that condition explicit right on the association being controlled. When the condition passes, the child mapping still needs to function properly; a non-NULL marker column does not guarantee all child properties were populated.
 
 ### 11.2. callSettersOnNulls
 
-Thiết lập gọi setter cho giá trị NULL không phải quyết định có tạo một quan hệ hay không. Nó không sửa một cột dấu hiệu đã bị thay NULL bằng `0`, cũng không tự xóa một đối tượng con do bean khởi tạo sẵn.
+The setting to invoke setters on NULL values does not decide whether a relationship should be instantiated. It does not fix a marker column whose NULL was replaced with `0`, nor does it remove a child object pre-instantiated by the bean.
 
 ### 11.3. autoMapping
 
-Tắt tự động ánh xạ giúp kiểm soát những thuộc tính nào được điền, nhưng một mapping tường minh vẫn có thể điền giá trị `COALESCE` vào một đối tượng con không mong muốn nếu điều kiện tồn tại chưa rõ.
+Disabling automatic mapping helps control which properties are populated, yet an explicit mapping can still populate a `COALESCE` value into an unwanted child object if the existence condition is unclear.
 
-Các cơ chế này cần được hiểu theo vai trò riêng thay vì dùng một thiết lập toàn cục để che một quan hệ đang thiếu hợp đồng.
+Each mechanism should be understood in its own role instead of using a global setting to patch a relationship missing its contract.
 
-## 12. Không sửa vấn đề mapping bằng cách vô tình loại bản ghi cha
+## 12. Do not fix mapping issues by accidentally filtering out parents
 
-Nếu thêm:
+If you add:
 
 ```sql
 WHERE a.address_id IS NOT NULL
 ```
 
-vào truy vấn danh sách, những đơn hàng không có địa chỉ bị loại khỏi tập kết quả. Đó không phải cùng hành vi với việc giữ đơn hàng và cho `shippingAddress = null`.
+to the list query, orders without addresses are excluded from the result set. That is not the same behavior as keeping the order and setting `shippingAddress = null`.
 
-| Cách làm | Tác động |
+| Approach | Effect |
 |---|---|
-| Điều kiện lọc trong SQL | Thay đổi tập hàng mà cơ sở dữ liệu trả về |
-| `notNullColumn` trong association | Kiểm soát việc xét mapping con từ hàng đã được trả về |
+| Filter condition in SQL | Alters the set of rows returned by the database |
+| `notNullColumn` in association | Controls evaluating the child mapping from rows already returned |
 
-Nếu nghiệp vụ muốn mọi đơn hàng, kể cả đơn chưa có địa chỉ, cần giữ điều kiện SQL phù hợp rồi khai báo association tùy chọn đúng cách.
+If business logic wants all orders, including those without addresses, keep the SQL conditions aligned and declare the optional association properly.
 
-Bài học này cũng không dùng `notNullColumn` như điều kiện chạy một truy vấn con tùy ý. Nó đang kiểm soát nested result mapping từ các cột của cùng hàng join. Với association dùng `select` để gọi truy vấn phụ, cần hiểu cơ chế tham số và tải quan hệ riêng của kiểu mapping đó.
+This lesson also does not use `notNullColumn` as a guard for running an arbitrary subquery. It controls nested result mapping from columns in the same join row. For associations using `select` to invoke a nested query, understand the parameter and relationship-loading mechanics specific to that mapping style.
 
-## 13. Quan sát ba trường hợp tại điểm gọi
+## 13. Observing all three cases at the call site
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã được cấu hình và mapper được đăng ký:
+The following code assumes `SqlSessionFactory sqlSessionFactory` is configured and the mapper is registered:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -464,7 +464,7 @@ try (org.apache.ibatis.session.SqlSession session =
     OrderView incomplete = mapper.findById(1003L);
 
     if (complete == null || absent == null || incomplete == null) {
-        throw new IllegalStateException("Thiếu đơn hàng mẫu");
+        throw new IllegalStateException("Missing sample order");
     }
 
     System.out.println(complete.getShippingAddress().getId());
@@ -474,7 +474,7 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Kết quả mong muốn theo dữ liệu và SQL của ví dụ:
+Expected output based on the example's data and SQL:
 
 ```text
 5001
@@ -483,33 +483,33 @@ true
 Chưa cập nhật
 ```
 
-Tầng gọi phải xử lý association có thể NULL trước khi dùng getter sâu hơn. Khi địa chỉ tồn tại nhưng thiếu thông tin, cần đi theo quy tắc nghiệp vụ tương ứng, không tự xem đó là quan hệ không có hàng.
+Callers must handle a potentially NULL association before invoking deeper getters. When an address exists but lacks details, apply the corresponding business rules rather than treating it as an absent relationship.
 
-## 14. Chẩn đoán những lỗi thường gặp
+## 14. Diagnosing common errors
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không có hàng con nhưng vẫn có đối tượng con | Cột default/COALESCE có làm mapping nhận giá trị khác NULL không; bean có khởi tạo sẵn con không |
-| Có hàng con nhưng association lại NULL | Cột trong `notNullColumn` có thực sự được chọn, đúng alias và đúng prefix không |
-| Driver báo không tìm thấy cột | Có lặp prefix như `address_address_id` hoặc dùng tên vật lý thay nhãn kết quả không |
-| Danh sách nhiều cột vẫn cho phép một thành phần NULL | Đang hiểu OR thành AND hay không |
-| Dấu hiệu `0` hoặc `FALSE` vẫn cho phép mapping | `notNullColumn` chỉ kiểm tra NULL, không kiểm tra đúng/sai |
-| Collection chứa phần tử thiếu định danh | Cột kiểm tra tồn tại và `<id>` của phần tử đã phù hợp chưa |
-| Đơn hàng biến mất sau một cách sửa | Đã đổi tập kết quả bằng WHERE thay vì chỉ kiểm soát association hay không |
-| Mapping con có dữ liệu nhưng chưa hợp lệ nghiệp vụ | Có đang nhầm điều kiện tồn tại với kiểm tra đầy đủ dữ liệu không |
+| No child row, yet a child object is created | Does a default/`COALESCE` column supply a non-NULL value; does the bean pre-instantiate the child |
+| Child row exists, yet association is NULL | Is the column in `notNullColumn` actually selected with the right alias and prefix |
+| Driver reports column not found | Is a prefix duplicated like `address_address_id`, or was a physical name used instead of the result label |
+| Multi-column list still passes when one component is NULL | Are you reading OR as AND |
+| Marker `0` or `FALSE` still allows mapping | `notNullColumn` checks only NULL, not truthiness |
+| Collection contains an element lacking an identifier | Are the existence column and element `<id>` set appropriately |
+| Orders disappear after a fix | Did you alter the result set via WHERE instead of only controlling the association |
+| Child mapping has data yet fails business validation | Are you confusing existence checks with data-completeness validation |
 
-Hãy xem trực tiếp các nhãn cột và giá trị của hàng SQL cho cả trường hợp có và không có quan hệ. Một giá trị NULL trong bảng không nhất thiết còn là NULL sau các biểu thức của truy vấn.
+Inspect the actual column labels and values of SQL rows for both present and absent relationships. A NULL value in a table does not necessarily remain NULL after query expressions.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-Với schema và mapper của bài:
+Using the schema and mapper in this lesson:
 
-1. Đọc ba đơn hàng và xác định sự khác nhau giữa không có địa chỉ với có địa chỉ nhưng thiếu thông tin mô tả.
-2. Trong một cấu hình thực hành riêng, bỏ `notNullColumn` khi vẫn giữ `COALESCE(address_city)`; đối chiếu đối tượng của đơn `1002`.
-3. Giữ `notNullColumn="id"` và xác định tại sao prefix khiến cột được kiểm tra là `address_id`.
-4. Thử danh sách hai cột và giải thích kết quả theo bảng OR.
-5. Thiết kế một dấu hiệu AND cho khóa ghép và chỉ ra vì sao nhánh không đạt phải trả NULL thay vì `0`.
-6. Phân tích hậu quả nếu `OrderView` tự tạo `new ShippingAddress()` ngay khi khởi tạo.
-7. Mở rộng mô hình thực hành với collection dòng hàng và xác định ID nào dùng làm dấu hiệu tồn tại của từng phần tử.
+1. Read the three orders and explain the difference between having no address vs. having an address with missing descriptive details.
+2. In a separate practice configuration, remove `notNullColumn` while keeping `COALESCE(address_city)`; inspect the resulting object for order `1002`.
+3. Keep `notNullColumn="id"` and trace why the prefix makes the checked column `address_id`.
+4. Test a two-column list and explain the result using the OR truth table.
+5. Design an AND marker for a composite key and show why the failing branch must return NULL instead of `0`.
+6. Analyze the consequence if `OrderView` instantiates `new ShippingAddress()` upon construction.
+7. Extend the practice model with an order-line collection and determine which ID serves as the existence signal for each element.
 
-Một điều kiện `notNullColumn` tốt dựa trên cột thể hiện sự tồn tại thật sự của đối tượng con trong hình dạng SQL đang dùng. Cột đó phải giữ đúng nhãn, prefix và ý nghĩa NULL, trong khi mapping còn lại tiếp tục mô tả định danh cùng các thuộc tính của đối tượng.
+A good `notNullColumn` condition relies on a column representing the true existence of the child object in the active SQL shape. That column must preserve its exact label, prefix, and NULL semantics while the rest of the mapping describes the object's identity and properties.

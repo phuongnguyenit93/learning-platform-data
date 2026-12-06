@@ -1,12 +1,12 @@
-# ConnectionFactory, Connection, Session và trách nhiệm của từng đối tượng
+# ConnectionFactory, Connection, Session, and the Responsibilities of Each Object
 
-## 1. Ba đối tượng, ba phạm vi trách nhiệm
+## 1. Three objects, three scopes of responsibility
 
-Trong **Lập trình JMS** với **Apache ActiveMQ Classic** hoặc **ActiveMQ Artemis**, ba đối tượng **ConnectionFactory**, **Connection** và **Session** xác định cách client sở hữu tài nguyên, nhận thông điệp, xác nhận xử lý và phục hồi khi có lỗi. Phần lớn lỗi triển khai không xuất phát từ cú pháp **send()** hay **receive()**, mà từ việc đặt thao tác vào sai phạm vi: gọi **start()** sai lúc, chia sẻ một Session giữa nhiều thread, hoặc tưởng **Connection.close()** có thể thay cho **Session.commit()**.
+In **JMS programming** with **Apache ActiveMQ Classic** or **ActiveMQ Artemis**, the three objects **ConnectionFactory**, **Connection**, and **Session** determine how a client owns resources, receives messages, acknowledges processing, and recovers from failures. Most implementation bugs do not come from the syntax of **send()** or **receive()**, but from placing operations in the wrong scope: calling **start()** at the wrong time, sharing one Session across multiple threads, or assuming **Connection.close()** can replace **Session.commit()**.
 
 ~~~mermaid
 flowchart TD
-    CF["ConnectionFactory<br/>Địa chỉ broker, tham số client, cách tạo kết nối"] -->|"createConnection()"| C["Connection<br/>Kết nối logic, xác thực, start/stop/close"]
+    CF["ConnectionFactory<br/>Broker address, client parameters, how to create connections"] -->|"createConnection()"| C["Connection<br/>Logical connection, authentication, start/stop/close"]
     C -->|"createSession()"| S1["Session A<br/>Producer + transaction A"]
     C -->|"createSession()"| S2["Session B<br/>Consumer + transaction B"]
     S1 --> P["MessageProducer"]
@@ -15,32 +15,32 @@ flowchart TD
     Q --> R
 ~~~
 
-| Đối tượng | Câu hỏi nó trả lời | Nó trực tiếp sở hữu/điều khiển | Điều nó **không** cam kết |
+| Object | Question it answers | What it directly owns/controls | What it does **not** guarantee |
 | --- | --- | --- | --- |
-| **ConnectionFactory** | “Kết nối tới broker bằng cách nào?” | Cấu hình client và thao tác tạo **Connection** | Không phải kết nối đang chạy; không nhận/ACK message |
-| **Connection** | “Client đã có kênh tới broker chưa, khi nào bắt đầu nhận?” | Kết nối logic với provider, các Session, **start/stop/close**, listener lỗi bất đồng bộ | Không tự commit transaction của mọi Session |
-| **Session** | “Các thao tác JMS của luồng này được nhóm, xác nhận và rollback ra sao?” | Tạo producer/consumer/message/destination; thứ tự xử lý trong session; **ACK/commit/rollback/recover** tùy mode | Không là transaction của database bên ngoài; không an toàn để nhiều thread dùng đồng thời |
-| **MessageProducer** | “Gửi message đến destination nào, với delivery options nào?” | **send()**, delivery mode, priority, TTL | Không tự đảm bảo consumer đã hoàn thành nghiệp vụ |
-| **MessageConsumer** | “Nhận message nào và theo selector nào?” | **receive()**, **MessageListener**, **close()** | Không quyết định mode transaction/ack riêng ngoài Session |
+| **ConnectionFactory** | "How do I connect to the broker?" | Client configuration and the **Connection** creation operation | It is not an active connection; does not receive/ACK messages |
+| **Connection** | "Does the client have a channel to the broker, and when does receiving start?" | Logical connection to the provider, its Sessions, **start/stop/close**, asynchronous error listener | Does not automatically commit the transactions of all Sessions |
+| **Session** | "How are this flow's JMS operations grouped, acknowledged, and rolled back?" | Creating producer/consumer/message/destination; processing order within the session; **ACK/commit/rollback/recover** depending on mode | It is not an external database transaction; not safe for concurrent use by multiple threads |
+| **MessageProducer** | "Which destination is the message sent to, and with what delivery options?" | **send()**, delivery mode, priority, TTL | Does not automatically guarantee the consumer has completed business processing |
+| **MessageConsumer** | "Which messages are received and by which selector?" | **receive()**, **MessageListener**, **close()** | Does not decide its own transaction/ack mode outside the Session |
 
-Trong cấu trúc trên, **một Connection có thể tạo nhiều Session** và **một Session có thể tạo nhiều producer/consumer**. Điểm then chốt: **Session là phạm vi tuần tự hóa và transaction/ack**, còn **Connection là phạm vi kết nối và điều khiển bắt đầu nhận**.
+In the structure above, **one Connection can create multiple Sessions** and **one Session can create multiple producers/consumers**. The key point: **Session is the scope of serialization and transaction/ack**, while **Connection is the scope of connectivity and controlling when receiving starts**.
 
-Phạm vi bài tập trung ở **JMS client API**. Artemis còn cung cấp Core API, AMQP và các giao thức khác, nhưng chúng không biến quy tắc **Session của JMS** thành transaction database hay thay đổi ý nghĩa của **ConnectionFactory**.
+The scope of this guide focuses on the **JMS client API**. Artemis also provides the Core API, AMQP, and other protocols, but they do not turn **JMS Session** rules into database transactions or change the meaning of **ConnectionFactory**.
 
-## 2. ConnectionFactory: mô tả cách tạo kết nối, chưa phải một kết nối
+## 2. ConnectionFactory: describes how to create a connection, not yet a connection
 
-**ConnectionFactory** là điểm bắt đầu của JMS. Nó có thể chứa thông tin về:
+**ConnectionFactory** is the starting point of JMS. It may contain information about:
 
-- URL broker, ví dụ **tcp://127.0.0.1:61616** trên môi trường thử nghiệm.
-- Tham số provider-specific như timeout, TLS, failover/reconnect, cân bằng kết nối.
-- Cách xác thực và tùy chọn của client.
-- Cơ chế lấy cấu hình từ DI/JNDI hoặc container quản lý, nếu ứng dụng sử dụng application server/framework.
+- Broker URL, for example **tcp://127.0.0.1:61616** in a test environment.
+- Provider-specific parameters such as timeouts, TLS, failover/reconnect, connection balancing.
+- Authentication mechanism and client options.
+- Mechanism for obtaining configuration from DI/JNDI or a managed container, if the application uses an application server/framework.
 
-Tạo factory **không đồng nghĩa đã mở phiên JMS**. Tùy implementation, factory có thể chỉ là object cấu hình; việc cấp tài nguyên kết nối và xác thực thường diễn ra khi gọi **createConnection()** hoặc **createContext()**. Không nên dùng việc khởi tạo factory thành công làm health check của broker.
+Creating a factory **does not mean a JMS session has been opened**. Depending on the implementation, the factory may just be a configuration object; allocating connection resources and authenticating typically happen when calling **createConnection()** or **createContext()**. You should not use successful factory instantiation as a broker health check.
 
-### Ví dụ khởi tạo theo provider
+### Instantiation examples by provider
 
-**ActiveMQ Classic**, với client API **javax.jms** tương thích với broker/classpath:
+**ActiveMQ Classic**, with the **javax.jms** client API compatible with the broker/classpath:
 
 ~~~java
 import javax.jms.Connection;
@@ -50,11 +50,11 @@ import org.apache.activemq.ActiveMQConnectionFactory;
 ConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61616");
 
-// Từ đây mới yêu cầu provider tạo Connection và xác thực.
+// From here, request the provider to create a Connection and authenticate.
 Connection connection = factory.createConnection(user, password);
 ~~~
 
-**ActiveMQ Artemis**, với **Jakarta Messaging**:
+**ActiveMQ Artemis**, with **Jakarta Messaging**:
 
 ~~~java
 import jakarta.jms.Connection;
@@ -67,38 +67,38 @@ ConnectionFactory factory =
 Connection connection = factory.createConnection(user, password);
 ~~~
 
-Hai ví dụ này nằm trong **hai dự án/classpath riêng**; import **javax.jms.Connection** và **jakarta.jms.Connection** không thể hoán đổi chỉ bằng cách đổi package. Factory concrete khác nhau, nhưng cách tổ chức **factory → connection → session** giống về mặt ý nghĩa.
+These two examples belong to **two separate projects/classpaths**; imports for **javax.jms.Connection** and **jakarta.jms.Connection** cannot be swapped merely by changing the package name. The concrete factories differ, but the **factory → connection → session** organization has the same meaning.
 
-Một project production có thể lấy **ConnectionFactory** từ Spring/container thay vì trực tiếp **new ActiveMQConnectionFactory(...)**. Khi đó, hãy ưu tiên nơi quản lý cấu hình và vòng đời mà framework cung cấp; không tạo factory/connections tự phát ở mỗi request.
+A production project may obtain a **ConnectionFactory** from Spring/container instead of directly calling **new ActiveMQConnectionFactory(...)**. In that case, prefer the configuration and lifecycle management provided by the framework; do not create ad-hoc factories/connections on every request.
 
-### Có tạo một factory cho mỗi message không?
+### Should you create one factory per message?
 
-Không nên. Factory thường được tạo theo cấu hình ứng dụng và có thể được dùng lại **theo hợp đồng/thread-safety của provider hoặc framework**. Với các object cấu hình mutable, tránh vừa chia sẻ vừa thay URL/credentials/options khi nhiều thread đang tạo connection. Factory là nơi cấu hình phương thức kết nối; **Session** mới là đối tượng gắn trực tiếp với một luồng xử lý JMS cụ thể.
+No. A factory is usually created based on application configuration and can be reused **according to the provider's or framework's contract/thread-safety**. For mutable configuration objects, avoid sharing them while concurrently modifying URLs/credentials/options as multiple threads create connections. The factory is where the connection method is configured; **Session** is the object directly tied to a specific JMS processing flow.
 
-### Những kiểm tra đúng sau khi tạo factory
+### Valid checks after creating a factory
 
-| Quan sát | Chứng minh điều gì? | Chưa chứng minh điều gì? |
+| Observation | What does it prove? | What does it **not** prove yet? |
 | --- | --- | --- |
-| Tạo object factory thành công | Code tìm thấy class provider và tạo được object | Broker đang online |
-| **createConnection()** thành công | Provider chấp nhận tạo kết nối tại thời điểm đó | Consumer đã nhận message; transaction đã commit |
-| **createSession()** thành công | Client tạo được phạm vi thao tác JMS | Queue/topic có message hoặc consumer đã được cấp quyền mọi destination |
-| Gửi/nhận + commit thành công | Đường đi JMS đã được kiểm chứng ở mức tương ứng | Side effect ở database ngoài JMS chính xác tuyệt đối |
+| Factory object created successfully | Code found the provider class and instantiated the object | That the broker is online |
+| **createConnection()** succeeded | Provider accepted creating a connection at that point in time | That consumers have received messages; that transactions have committed |
+| **createSession()** succeeded | Client created a JMS operation scope | That the queue/topic has messages or the consumer has permissions on every destination |
+| Send/receive + commit succeeded | The JMS path has been verified at the corresponding level | That side effects in an external non-JMS database are strictly accurate |
 
-Cấp quyền **connect** cũng khác với quyền **send/consume** trên destination. Một user có thể xác thực được nhưng không được phép gửi hoặc nhận queue cụ thể; lỗi này xuất hiện ở bước sử dụng Session/destination, không nhất thiết ở lúc tạo Connection.
+Granting **connect** permission also differs from **send/consume** permissions on a destination. A user might authenticate successfully yet not be permitted to send to or receive from a specific queue; this error surfaces when using the Session/destination, not necessarily when creating the Connection.
 
-## 3. Connection: phạm vi kết nối, start/stop và đóng tài nguyên
+## 3. Connection: connection scope, start/stop, and resource closing
 
-**Connection** biểu diễn một kết nối logic của client tới JMS provider. Nó là cha của các Session được tạo từ nó và cung cấp các thao tác có phạm vi rộng:
+**Connection** represents a client's logical connection to the JMS provider. It is the parent of Sessions created from it and provides broad-scope operations:
 
-- **createSession(...)**: tạo phạm vi gửi/nhận.
-- **start()**: cho phép **delivery đến các consumer** do những Session của Connection quản lý.
-- **stop()**: tạm ngừng delivery đến consumer trên Connection theo hợp đồng JMS.
-- **setExceptionListener(...)**: đăng ký callback nhận thông báo về một số lỗi bất đồng bộ của Connection.
-- **close()**: đóng Connection và các tài nguyên JMS con liên quan.
+- **createSession(...)**: creates a send/receive scope.
+- **start()**: enables **delivery to consumers** managed by the Connection's Sessions.
+- **stop()**: temporarily pauses delivery to consumers on the Connection per the JMS contract.
+- **setExceptionListener(...)**: registers a callback to be notified of certain asynchronous Connection errors.
+- **close()**: closes the Connection and related child JMS resources.
 
-Đặc tính dễ nhầm: **Connection mới được tạo ở trạng thái stopped** đối với delivery đến consumer. Ứng dụng có thể tạo Session, producer, consumer và gửi message trước khi gọi **start()**, nhưng các consumer thuộc Connection đó chưa được phép nhận message theo đường nhận bình thường. JMS 2.0 **JMSContext** có hành vi auto-start mặc định riêng; xem mục 8.
+An easily overlooked trait: **a newly created Connection is in the stopped state** with respect to consumer delivery. An application can create Sessions, producers, consumers, and send messages before calling **start()**, but consumers belonging to that Connection are not yet permitted to receive messages via the normal delivery path. JMS 2.0 **JMSContext** has its own default auto-start behavior; see section 8.
 
-### Timeline chuẩn của client JMS classic API
+### Standard timeline of the classic JMS client API
 
 ~~~mermaid
 sequenceDiagram
@@ -110,34 +110,34 @@ sequenceDiagram
     participant B as Broker
 
     App->>CF: createConnection(user, password)
-    CF-->>App: Connection C (delivery chưa start)
+    CF-->>App: Connection C (delivery not started yet)
     App->>C: createSession(transacted, mode)
     C-->>App: Session S
     App->>S: createConsumer(queue)
     App->>C: start()
     App->>S: receive(timeout)
-    S->>B: Nhận message từ destination
+    S->>B: Receive message from destination
     B-->>S: Message
     S-->>App: Message
     App->>S: commit() / acknowledge()
     App->>C: close()
 ~~~
 
-**Connection.start() không commit message.** Nó chỉ cho phép delivery. Nếu consumer nhận một message trong Session transacted nhưng chưa **commit()**, việc Connection đã start không làm broker tự coi message hoàn tất.
+**Connection.start() does not commit messages.** It only enables delivery. If a consumer receives a message in a transacted Session without calling **commit()**, having a started Connection does not make the broker automatically treat the message as completed.
 
-### Sự khác nhau giữa stop và close
+### Difference between stop and close
 
-| Thao tác | Mục đích | Tác động |
+| Operation | Purpose | Impact |
 | --- | --- | --- |
-| **start()** | Mở cho consumer nhận message | Áp dụng đến delivery của các Session thuộc Connection |
-| **stop()** | Tạm dừng delivery | Kết nối vẫn tồn tại; không biến message đã xử lý thành ACK |
-| **close()** | Kết thúc sử dụng Connection | Đóng Session và các tài nguyên JMS con; các transaction chưa hoàn tất không được coi đã commit |
+| **start()** | Enables consumers to receive messages | Applies to delivery across all Sessions belonging to the Connection |
+| **stop()** | Temporarily pauses delivery | Connection remains alive; does not turn already processed messages into ACKs |
+| **close()** | Ends use of the Connection | Closes Sessions and child JMS resources; incomplete transactions are not treated as committed |
 
-Đừng dùng **stop()** như cơ chế bảo đảm một workflow được checkpoint an toàn. Message đã dispatch/in-flight và các callback đang chạy vẫn cần được xử lý theo quy tắc Session. Nếu đóng Connection khi còn transaction chưa commit, kết quả nhận có thể là **redelivery** sau khi consumer khác kết nối lại, tùy policy broker.
+Do not use **stop()** as a mechanism to guarantee a workflow is safely checkpointed. Messages already dispatched/in-flight and callbacks currently executing still need to be handled according to Session rules. If a Connection is closed while an uncommitted transaction remains, the outcome upon another consumer reconnecting may be **redelivery**, depending on broker policy.
 
-**close() không thay thế commit().** Mô hình đúng là xử lý dữ liệu, commit transaction theo yêu cầu, rồi mới đóng tài nguyên khi phạm vi sử dụng kết thúc.
+**close() does not replace commit().** The correct model is to process data, commit the transaction as required, and only then close resources when the usage scope ends.
 
-### ExceptionListener giải quyết được gì?
+### What does ExceptionListener solve?
 
 ~~~java
 connection.setExceptionListener(exception ->
@@ -145,90 +145,90 @@ connection.setExceptionListener(exception ->
                 + exception.getMessage()));
 ~~~
 
-Callback này giúp quan sát lỗi **bất đồng bộ**, ví dụ Connection gặp sự cố mà lời gọi hiện tại không trực tiếp ném exception. Nó **không thay thế** việc catch **JMSException** từ **send()/receive()/commit()**. Trong callback, tránh thao tác blocking hoặc tự ý dùng lại Session đang hỏng; đặt logic phục hồi ở thành phần điều phối lifecycle và tuân thủ tính năng failover của client.
+This callback helps observe **asynchronous** errors—for example, when the Connection encounters an issue that no current call directly throws an exception for. It **does not replace** catching **JMSException** from **send()/receive()/commit()**. Inside the callback, avoid blocking operations or arbitrarily reusing a broken Session; place recovery logic in the lifecycle coordinator component and follow the client's failover capabilities.
 
-Nếu ứng dụng bật tự động reconnect, phải xác định rõ provider xử lý **Session/consumer/subscription** thế nào sau failover. “Connection reconnect thành công” không tự chứng minh những side effect chưa commit đã được bảo toàn exactly-once.
+If the application enables automatic reconnect, you must clearly determine how the provider handles **Sessions/consumers/subscriptions** after failover. "Connection reconnect succeeded" does not by itself prove that uncommitted side effects were preserved exactly-once.
 
-## 4. Session: ranh giới gửi/nhận, ACK và transaction
+## 4. Session: boundary for send/receive, ACK, and transactions
 
-**Session** được tạo từ Connection. Nó có ba vai trò kỹ thuật quan trọng:
+**Session** is created from a Connection. It serves three important technical roles:
 
-1. **Factory cho các object JMS thuộc phạm vi xử lý:** message, producer, consumer, queue/topic handle.
-2. **Ngữ cảnh tuần tự hóa việc xử lý message:** các operation và callback liên quan trong một Session tuân theo mô hình **single-threaded** của JMS.
-3. **Phạm vi acknowledgment hoặc transaction:** quyết định khi nào message đã receive được xác nhận, khi nào send nằm trong transaction được commit, và tác dụng của rollback/recover.
+1. **Factory for scoped JMS objects:** messages, producers, consumers, queue/topic handles.
+2. **Serialization context for message processing:** related operations and callbacks within a Session follow JMS's **single-threaded** model.
+3. **Acknowledgment or transaction scope:** determines when a received message is acknowledged, when a send inside a transaction is committed, and the effect of rollback/recover.
 
-### Ví dụ tạo Session không và có transaction
+### Examples of creating non-transacted and transacted Sessions
 
 ~~~java
-// Non-transacted: provider tự ACK theo AUTO_ACKNOWLEDGE.
+// Non-transacted: provider auto-ACKs according to AUTO_ACKNOWLEDGE.
 Session auto = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 
-// Non-transacted: ứng dụng chủ động acknowledge().
+// Non-transacted: application explicitly calls acknowledge().
 Session manual = connection.createSession(
         false, Session.CLIENT_ACKNOWLEDGE);
 
-// Transacted: commit()/rollback() quyết định ACK/send trong session.
+// Transacted: commit()/rollback() decides ACK/send within the session.
 Session tx = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ~~~
 
-Với API **Connection.createSession(boolean transacted, int acknowledgeMode)**, khi **transacted = true**, JMS transaction quyết định trạng thái; **acknowledgeMode không được dùng để thay thế commit/rollback**. Dùng **Session.SESSION_TRANSACTED** giúp code thể hiện ý định rõ ràng.
+With the **Connection.createSession(boolean transacted, int acknowledgeMode)** API, when **transacted = true**, the JMS transaction governs the state; **acknowledgeMode is not used to replace commit/rollback**. Using **Session.SESSION_TRANSACTED** helps the code express intent clearly.
 
-### Session không an toàn để dùng đồng thời từ nhiều thread
+### A Session is not safe for concurrent use by multiple threads
 
-Quy tắc thực dụng:
+Pragmatic rules:
 
-- Một thread xử lý **một Session** tại một thời điểm.
-- Không cho nhiều worker gọi **receive()**, **send()**, **commit()** đồng thời trên cùng Session.
-- Khi cần nhiều consumer xử lý song song, tạo nhiều Session hoặc để framework JMS listener container cấp phát Session theo concurrency.
-- Không dùng Session đang được gọi trong **MessageListener** từ một thread khác để commit/rollback cùng lúc.
-- Khi một Connection có nhiều Session, **Connection.start()** mở delivery cho tất cả, nhưng **Session A.commit() chỉ commit transaction của A**.
+- One thread handles **one Session** at a time.
+- Do not let multiple workers call **receive()**, **send()**, or **commit()** concurrently on the same Session.
+- When multiple consumers need parallel processing, create multiple Sessions or let a framework JMS listener container allocate Sessions according to concurrency.
+- Do not use a Session currently being invoked inside a **MessageListener** from another thread to commit/rollback at the same time.
+- When one Connection has multiple Sessions, **Connection.start()** enables delivery for all of them, but **Session A.commit() only commits A's transaction**.
 
-Một producer có thể được tạo từ Session A, consumer từ Session B của cùng Connection; hai Session có transaction độc lập. Việc dùng chung Connection **không biến chúng thành một transaction**.
+A producer can be created from Session A and a consumer from Session B of the same Connection; the two Sessions have independent transactions. Sharing a Connection **does not merge them into a single transaction**.
 
-### Hành vi khi Session nhận nhiều message
+### Behavior when a Session receives multiple messages
 
-Ví dụ một Session **CLIENT_ACKNOWLEDGE** đã nhận M1, M2, M3 nhưng chưa ACK. Gọi **M3.acknowledge()** theo hợp đồng JMS xác nhận **các message đã được tiêu thụ trong cùng Session**, không chỉ riêng M3.
+Suppose a **CLIENT_ACKNOWLEDGE** Session has received M1, M2, and M3 without ACKing yet. Calling **M3.acknowledge()** per the JMS contract acknowledges **all messages already consumed in that same Session**, not just M3 alone.
 
-Đây là lý do cần hiểu **Session là đơn vị ACK** trước khi dùng API trông như nằm trên object Message.
+This is why you must understand **Session is the unit of ACK** before using an API that looks like it lives on the Message object.
 
-## 5. Phân biệt các acknowledgment mode trong Session
+## 5. Distinguishing acknowledgment modes in a Session
 
-| Mode khi Session không transacted | Ai xác nhận? | Bẫy thường gặp |
+| Mode when Session is non-transacted | Who acknowledges? | Common pitfall |
 | --- | --- | --- |
-| **AUTO_ACKNOWLEDGE** | JMS provider ACK theo quy tắc khi **receive()** trả thành công hoặc listener xử lý xong bình thường | Ứng dụng chưa kịp commit DB nhưng message đã được ACK |
-| **CLIENT_ACKNOWLEDGE** | Ứng dụng gọi **message.acknowledge()** | ACK có phạm vi các message đã tiêu thụ trong **cùng Session** |
-| **DUPS_OK_ACKNOWLEDGE** | Provider có thể ACK trễ và gom lô | Có thể làm tăng xác suất message bị giao lại |
-| **SESSION_TRANSACTED** | **session.commit()** xác nhận receive và hoàn tất send trong JMS transaction | Gọi acknowledge() không thay thế commit(); DB ngoài JMS vẫn độc lập |
+| **AUTO_ACKNOWLEDGE** | JMS provider ACKs per rules when **receive()** returns successfully or listener finishes normally | Application has not yet committed the DB but the message is already ACKed |
+| **CLIENT_ACKNOWLEDGE** | Application calls **message.acknowledge()** | ACK covers all consumed messages in the **same Session** |
+| **DUPS_OK_ACKNOWLEDGE** | Provider may delay and batch ACKs | Can increase the probability of message redelivery |
+| **SESSION_TRANSACTED** | **session.commit()** acknowledges receives and completes sends in the JMS transaction | Calling acknowledge() does not replace commit(); an external DB outside JMS remains independent |
 
-**Session.recover()** dành cho **Session không transacted** để dừng/khởi động lại delivery của các message chưa được ACK theo cơ chế provider. Với **Session transacted**, dùng **rollback()** thay vì recover(). Không viết code gọi cả hai như hai thao tác retry tương đương trên cùng transaction.
+**Session.recover()** is intended for **non-transacted Sessions** to stop/restart delivery of unacknowledged messages according to provider mechanics. For **transacted Sessions**, use **rollback()** instead of recover(). Do not write code calling both as if they were equivalent retry operations on the same transaction.
 
-### Tình huống lỗi minh họa
+### Illustrative failure scenario
 
-Giả sử consumer nhận **OrderPaid** trong Session transacted:
+Suppose a consumer receives **OrderPaid** in a transacted Session:
 
-1. Consumer nhận M1.
-2. Ghi database thành công, DB commit.
-3. Kết nối broker đứt trước **session.commit()**.
-4. Broker có thể phát lại M1 vì chưa xác nhận thành công transaction JMS.
+1. Consumer receives M1.
+2. Writes to database successfully; DB commits.
+3. Broker connection drops before **session.commit()**.
+4. Broker may redeliver M1 because the JMS transaction was not successfully confirmed.
 
-Như vậy **ACK/commit JMS** xác định tiến độ trên broker, **không đồng nghĩa** transaction nghiệp vụ ở DB. Để không trừ tiền/cập nhật tồn kho hai lần, consumer dùng **eventId** ổn định, khóa duy nhất hoặc bảng processed_events cùng transaction DB và chỉ commit JMS sau khi transaction DB hoàn tất.
+Thus **JMS ACK/commit** records progress on the broker and **is not equivalent** to the business transaction in the DB. To avoid charging money or deducting inventory twice, the consumer uses a stable **eventId**, unique constraint, or a `processed_events` table in the same DB transaction and only commits JMS after the DB transaction completes.
 
-Nếu một Session cùng lúc nhận message và gửi message khác trong JMS transaction, **commit()** áp dụng cho các receive/send của Session đó trong cùng phạm vi JMS. Đây là một cách chuyển tiếp JMS-to-JMS khi phù hợp, nhưng không tự động bảo vệ side effect HTTP/JDBC ngoài Session.
+If one Session both receives a message and sends another message within a JMS transaction, **commit()** applies to that Session's receives/sends within the same JMS scope. This is an appropriate JMS-to-JMS forwarding pattern when suitable, but it does not automatically protect HTTP/JDBC side effects outside the Session.
 
-## 6. Bài lab Java ActiveMQ Classic: thấy rõ ba đối tượng và start()
+## 6. Java ActiveMQ Classic lab: clearly seeing the three objects and start()
 
-Ví dụ này dùng **ActiveMQ Classic** qua **javax.jms**, chủ động quản lý Connection và **hai Session transacted**. Ta gửi message trước khi **start()** Connection, thử receive khi Connection chưa start, rồi mở delivery và nhận; sau đó commit riêng Session tiêu thụ.
+This example uses **ActiveMQ Classic** via **javax.jms**, explicitly managing a Connection and **two transacted Sessions**. We send a message before calling **start()** on the Connection, attempt to receive while the Connection is not started, then enable delivery and receive; afterward, we commit the consuming Session separately.
 
-**Điều kiện chạy:**
+**Prerequisites:**
 
-- Broker Classic có OpenWire endpoint **tcp://127.0.0.1:61616** (hoặc sửa **BROKER_URL**).
-- Tài khoản **BROKER_USER**, **BROKER_PASSWORD** có quyền gửi/tiêu thụ queue **lab.jms.objects**.
-- JDK 17+, Maven. Mẫu dùng một phiên bản Classic client thuộc dòng **javax.jms**; trong hệ thống thật phải đối chiếu tương thích client/broker.
-- Queue có thể được broker tự tạo nếu policy cho phép; nếu cấm auto-create, quản trị viên tạo trước queue cùng quyền phù hợp.
+- Classic broker with OpenWire endpoint **tcp://127.0.0.1:61616** (or adjust **BROKER_URL**).
+- Account **BROKER_USER**, **BROKER_PASSWORD** with send/consume permissions on queue **lab.jms.objects**.
+- JDK 17+, Maven. The sample uses a Classic client version from the **javax.jms** family; in real systems you must verify client/broker compatibility.
+- The queue can be auto-created by the broker if policy permits; if auto-create is disabled, an administrator pre-creates the queue with appropriate permissions.
 
-Tạo Maven project chỉ chứa ví dụ Classic. Nội dung **pom.xml**:
+Create a Maven project containing only the Classic example. **pom.xml** contents:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -267,7 +267,7 @@ Tạo Maven project chỉ chứa ví dụ Classic. Nội dung **pom.xml**:
 </project>
 ~~~
 
-Tạo **src/main/java/ClassicObjectsLab.java**:
+Create **src/main/java/ClassicObjectsLab.java**:
 
 ~~~java
 import java.util.Objects;
@@ -295,17 +295,17 @@ public final class ClassicObjectsLab {
                 System.getenv("BROKER_PASSWORD"), "Missing BROKER_PASSWORD");
         String eventId = UUID.randomUUID().toString();
 
-        // 1. Factory mô tả cách tạo kết nối.
+        // 1. Factory describes how to create a connection.
         ConnectionFactory factory = new ActiveMQConnectionFactory(url);
 
-        // 2. Connection mới được tạo, delivery chưa start().
+        // 2. Newly created Connection; delivery has not started yet.
         Connection connection = factory.createConnection(user, password);
         try {
             connection.setExceptionListener(error ->
                     System.err.println("Async JMS error: "
                             + error.getMessage()));
 
-            // 3. Hai Session: transaction gửi khác transaction nhận.
+            // 3. Two Sessions: send transaction differs from receive transaction.
             Session sender = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             Session receiver = connection.createSession(
@@ -326,7 +326,7 @@ public final class ClassicObjectsLab {
                     System.out.println("SENT and sender.commit(): "
                             + eventId);
 
-                    // Connection còn stopped: không được deliver tới consumer.
+                    // Connection still stopped: must not deliver to consumer.
                     Message early = consumer.receive(600);
                     if (early != null) {
                         throw new IllegalStateException(
@@ -334,7 +334,7 @@ public final class ClassicObjectsLab {
                     }
                     System.out.println("BEFORE start(): no message delivered");
 
-                    connection.start(); // Mở delivery cho mọi Session của C.
+                    connection.start(); // Enable delivery for all Sessions of C.
                     Message incoming = consumer.receive(5000);
                     if (!(incoming instanceof TextMessage)) {
                         receiver.rollback();
@@ -351,7 +351,7 @@ public final class ClassicObjectsLab {
 
                     System.out.println("RECEIVED: "
                             + ((TextMessage) incoming).getText());
-                    receiver.commit(); // ACK transaction của receiver.
+                    receiver.commit(); // ACK receiver's transaction.
                     System.out.println("ACK via receiver.commit()");
                 } finally {
                     consumer.close();
@@ -368,9 +368,9 @@ public final class ClassicObjectsLab {
 }
 ~~~
 
-**Ghi chú về độ bền:** đoạn code cố ý dùng **hai Session cùng một Connection**, mỗi Session là một JMS transaction riêng. **sender.commit()** có thể đưa message vào broker ngay cả khi Connection chưa **start()**; **start()** điều khiển delivery cho consumer chứ không phải việc producer có thể gửi. **receiver.commit()** xác nhận message đã nhận, không làm lại transaction đã commit của sender.
+**Note on durability:** the code intentionally uses **two Sessions on the same Connection**, each Session being a separate JMS transaction. **sender.commit()** can push the message into the broker even when the Connection has not called **start()**; **start()** controls delivery to consumers, not whether a producer can send. **receiver.commit()** acknowledges the received message and does not redo the already committed transaction of the sender.
 
-Trong lab sạch, không có consumer khác cạnh tranh trên queue này và không có message tồn từ lần thử trước, output mong đợi:
+In a clean lab, with no other competing consumers on this queue and no leftover messages from a previous run, the expected output is:
 
 ~~~text
 SENT and sender.commit(): <eventId>
@@ -379,9 +379,9 @@ RECEIVED: OrderPaid:ORD-1001
 ACK via receiver.commit()
 ~~~
 
-Khi có consumer khác đang đọc queue hoặc queue chứa backlog cũ, bài thử có thể thất bại dù Connection/Session đúng. Sử dụng queue riêng cho lab hoặc làm sạch **có chủ đích trong môi trường thử nghiệm**, không purge queue production. Bài minh họa không ghi DB thật; vì vậy đây là kiểm chứng JMS lifecycle, chưa phải mẫu idempotent order processing hoàn chỉnh.
+When another consumer is reading the queue or the queue contains an old backlog, the test may fail even though Connection/Session usage is correct. Use a dedicated queue for the lab or clean it **deliberately in the test environment**—never purge a production queue. The illustration does not write to a real DB; therefore this verifies the JMS lifecycle, not a complete idempotent order processing pattern.
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
@@ -391,17 +391,17 @@ $env:BROKER_PASSWORD = "<your-classic-password>"
 mvn -q compile exec:java "-Dexec.mainClass=ClassicObjectsLab"
 ~~~
 
-Giá trị password trong ngoặc nhọn chỉ là chỗ điền và phải thay bằng secret thật. Nếu Classic broker dùng tài khoản khác, đặt đúng username và URL. Chạy Java trong thư mục Maven chứa hai tệp ví dụ; Docker Compose **.env** không tự động được nạp vào terminal chạy Maven.
+The password value in angle brackets is only a placeholder and must be replaced with the real secret. If the Classic broker uses a different account, set the matching username and URL. Run Java inside the Maven directory containing the two example files; Docker Compose **.env** is not automatically loaded into the terminal running Maven.
 
-### Vì sao tách sender và receiver thành hai Session?
+### Why separate sender and receiver into two Sessions?
 
-Nếu chỉ dùng **một Session transacted** cho cả **producer.send()** và **consumer.receive()**, việc gửi message chưa **commit** có thể khiến receive không thấy message mới ngay, bởi message được gửi vẫn nằm trong transaction chưa hoàn tất. Tách hai Session và commit sender trước là cách kiểm chứng rõ ràng.
+If only **one transacted Session** is used for both **producer.send()** and **consumer.receive()**, sending an **uncommitted** message can prevent receive from seeing the new message right away, because the sent message still resides in an incomplete transaction. Separating two Sessions and committing sender first makes verification unambiguous.
 
-Sau đó, khi một Session khác đã ACK, Session kia không cần commit thêm để “xác nhận chung”. **Connection** không phải transaction coordinator của mọi Session con.
+Afterward, when one Session has ACKed, the other Session does not need an extra commit to "jointly confirm." **Connection** is not a transaction coordinator across all child Sessions.
 
-## 7. Cùng kiến trúc bằng Artemis và Jakarta Messaging
+## 7. Same architecture with Artemis and Jakarta Messaging
 
-Với Artemis client hỗ trợ **jakarta.jms**, có thể viết lại chương trình bằng chính API ba object:
+With an Artemis client supporting **jakarta.jms**, the program can be written with the same three-object API:
 
 ~~~java
 import jakarta.jms.Connection;
@@ -410,42 +410,42 @@ import jakarta.jms.Queue;
 import jakarta.jms.Session;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Mẫu trong một phương thức throws Exception.
+// Snippet inside a method that throws Exception.
 ConnectionFactory factory =
         new ActiveMQConnectionFactory("tcp://127.0.0.1:61617");
 try (Connection connection = factory.createConnection(user, password)) {
     try (Session session = connection.createSession(
             true, Session.SESSION_TRANSACTED)) {
         Queue queue = session.createQueue("lab.jms.objects");
-        // Tạo producer/consumer, xử lý và session.commit()/rollback().
+        // Create producer/consumer, process, and call session.commit()/rollback().
         connection.start();
     }
 }
 ~~~
 
-Đây là **đoạn minh họa cú pháp**, cần bổ sung logic producer/consumer nếu chạy thành chương trình hoàn chỉnh. Đổi factory/provider không làm thay đổi bản chất **Connection.start()** và **Session.commit()**. Không thể gộp hai ví dụ Classic javax và Artemis jakarta trong cùng source file như thể cùng một API binary.
+This is a **syntax illustration snippet**; producer/consumer logic must be added to run as a complete program. Changing the factory/provider does not alter the essence of **Connection.start()** and **Session.commit()**. You cannot mix the Classic javax and Artemis jakarta examples in the same source file as if they shared the same binary API.
 
-Để dùng cách lập trình hiện đại hơn, **Jakarta Messaging/JMS 2.0 API** cung cấp **JMSContext**, kết hợp chức năng của Connection và Session trong một object gần gũi với try-with-resources. Nội dung tiếp theo cho thấy mapping này cụ thể.
+For a more modern programming style, the **Jakarta Messaging/JMS 2.0 API** provides **JMSContext**, combining Connection and Session functionality in one object well suited to try-with-resources. The next section shows this mapping concretely.
 
-## 8. JMSContext: lớp API tiện dụng có làm biến mất Connection và Session không?
+## 8. JMSContext: does this convenience API make Connection and Session disappear?
 
-**JMSContext** không xóa bỏ trách nhiệm kết nối và transaction; nó **gộp thao tác quản lý** để code ít boilerplate. Có thể hiểu:
+**JMSContext** does not eliminate connection and transaction responsibilities; it **combines management operations** to reduce boilerplate code. It maps as follows:
 
-| Legacy API | JMSContext API | Ranh giới vẫn phải hiểu |
+| Legacy API | JMSContext API | Boundary that still must be understood |
 | --- | --- | --- |
-| **factory.createConnection(user, password)** | **factory.createContext(user, password, mode)** | Cấp client connection/session context |
-| **connection.createSession(...)** | Mode được chọn khi tạo **JMSContext** | Session mode quyết định ACK hoặc transaction |
-| **connection.start()** | **context.start()**, thường được auto-start khi tạo consumer | Vẫn có thời điểm delivery bắt đầu |
-| **session.createProducer(queue)** | **context.createProducer()** tạo **JMSProducer** | Producer dùng context để gửi |
-| **session.createConsumer(queue)** | **context.createConsumer(queue)** | Consumer nhận trong context |
-| **session.commit()/rollback()** | **context.commit()/rollback()** | Vẫn chỉ là JMS transaction của context |
-| **connection/session.close()** | **context.close()** hoặc try-with-resources | Vẫn phải giải phóng tài nguyên và hoàn tất transaction |
+| **factory.createConnection(user, password)** | **factory.createContext(user, password, mode)** | Allocates client connection/session context |
+| **connection.createSession(...)** | Mode chosen when creating **JMSContext** | Session mode determines ACK or transaction |
+| **connection.start()** | **context.start()**, often auto-started when creating a consumer | Delivery still has a defined start point |
+| **session.createProducer(queue)** | **context.createProducer()** creates **JMSProducer** | Producer uses context to send |
+| **session.createConsumer(queue)** | **context.createConsumer(queue)** | Consumer receives within context |
+| **session.commit()/rollback()** | **context.commit()/rollback()** | Still only the context's JMS transaction |
+| **connection/session.close()** | **context.close()** or try-with-resources | Must still release resources and complete transactions |
 
-**Điểm khác quan trọng:** với **JMSContext**, mặc định các lời gọi tạo consumer có thể làm context tự động **start** connection (**autoStart = true**). Do đó, để kiểm chứng “nhận trước start() trả null” theo cách tường minh, gọi **context.setAutoStart(false)** trước khi tạo consumer.
+**Key difference:** with **JMSContext**, by default calls that create a consumer can make the context automatically **start** the connection (**autoStart = true**). Therefore, to explicitly verify "receiving before start() returns null," call **context.setAutoStart(false)** before creating the consumer.
 
-### Ví dụ chạy độc lập với Artemis
+### Standalone runnable example with Artemis
 
-Maven **pom.xml** cho dự án Artemis riêng:
+Maven **pom.xml** for a separate Artemis project:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -484,7 +484,7 @@ Maven **pom.xml** cho dự án Artemis riêng:
 </project>
 ~~~
 
-Tạo **src/main/java/ArtemisContextLab.java**:
+Create **src/main/java/ArtemisContextLab.java**:
 
 ~~~java
 import java.util.Objects;
@@ -512,13 +512,13 @@ public final class ArtemisContextLab {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // Mỗi JMSContext có phạm vi transaction riêng.
+        // Each JMSContext has its own transaction scope.
         try (JMSContext sender = factory.createContext(
                      user, password, JMSContext.SESSION_TRANSACTED);
              JMSContext receiver = factory.createContext(
                      user, password, JMSContext.SESSION_TRANSACTED)) {
 
-            receiver.setAutoStart(false); // Phải làm trước createConsumer().
+            receiver.setAutoStart(false); // Must be called before createConsumer().
             Queue queue = sender.createQueue("lab.jms.context");
             JMSConsumer consumer = receiver.createConsumer(queue);
 
@@ -561,7 +561,7 @@ public final class ArtemisContextLab {
 }
 ~~~
 
-Chạy bằng PowerShell trên host:
+Run with PowerShell on the host:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -571,9 +571,9 @@ $env:BROKER_PASSWORD = "<your-artemis-password>"
 mvn -q compile exec:java "-Dexec.mainClass=ArtemisContextLab"
 ~~~
 
-Trong lab có broker Artemis publish trên **61616** thay vì **61617**, sửa **BROKER_URL** cho phù hợp. Nên có một queue test sạch và không có consumer cạnh tranh. Với cài đặt bảo mật chặt, queue **lab.jms.context** phải được tạo/bind đúng routing **ANYCAST** trước hoặc user có quyền tự tạo queue.
+In a lab where the Artemis broker publishes on **61616** instead of **61617**, adjust **BROKER_URL** accordingly. You should have a clean test queue and no competing consumers. With strict security settings, queue **lab.jms.context** must be pre-created/bound with **ANYCAST** routing or the user must have permission to auto-create queues.
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 SENT <eventId>
@@ -582,21 +582,21 @@ RECEIVED: OrderPaid:ORD-2002
 RECEIVER COMMITTED
 ~~~
 
-Đoạn này cho thấy **JMSContext vẫn cần session mode, start và commit**, nhưng code không cần gọi rõ **Connection.createSession()**. Các method như **context.createProducer().send(...)** không làm transaction gửi tự commit khi context đang ở **SESSION_TRANSACTED**.
+This demonstrates that **JMSContext still requires a session mode, start, and commit**, even though the code does not need to explicitly call **Connection.createSession()**. Methods like **context.createProducer().send(...)** do not auto-commit the send transaction when the context is in **SESSION_TRANSACTED**.
 
-### Khi nào chọn API nào?
+### When to choose which API?
 
-- Ứng dụng Java mới với thư viện **Jakarta Messaging** phù hợp: ưu tiên **JMSContext** nếu đơn giản hóa vòng đời là lợi ích rõ ràng.
-- Ứng dụng lâu năm hoặc framework/SDK đang dùng **javax.jms.Connection/Session**: giữ API tương thích và nâng cấp theo kế hoạch.
-- Nếu cần kiểm soát rõ nhiều Session, client ID, nhiều consumer với cấu trúc tài nguyên phức tạp: có thể dùng classic API ngay cả khi provider hỗ trợ JMSContext.
+- New Java applications with a suitable **Jakarta Messaging** library: prefer **JMSContext** if lifecycle simplification is a clear benefit.
+- Legacy applications or frameworks/SDKs already using **javax.jms.Connection/Session**: keep the compatible API and upgrade according to plan.
+- If you need explicit control over multiple Sessions, client IDs, or multiple consumers with complex resource structures: you can use the classic API even when the provider supports JMSContext.
 
-Không xem **JMSContext** là một object tự do chia sẻ cho mọi request/thread. Nó vẫn thể hiện ngữ cảnh sử dụng session, có trạng thái transaction và phải được đóng đúng lifecycle.
+Do not treat **JMSContext** as an object freely shared across all requests/threads. It still represents a session usage context, holds transaction state, and must be closed according to its lifecycle.
 
-## 9. Quan hệ “một Connection, nhiều Session” và giới hạn đồng thời
+## 9. The "one Connection, multiple Sessions" relationship and concurrency limits
 
-Một mẫu triển khai phổ biến là **một Connection phục vụ nhiều Session do từng worker quản lý**. Tùy client library, provider và cơ chế pooling, ứng dụng có thể dùng số lượng Connection khác nhau. Quy tắc không đổi: **không chia sẻ Session đồng thời**.
+A common deployment pattern is **one Connection serving multiple Sessions managed by individual workers**. Depending on the client library, provider, and pooling mechanism, applications may use different numbers of Connections. The rule does not change: **never share a Session concurrently**.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ~~~mermaid
 flowchart TB
@@ -612,22 +612,22 @@ flowchart TB
     R3 --> Q
 ~~~
 
-Với queue **orders.in**, ba consumer thường chia nhau thông điệp; nếu broker dispatch message M1 cho worker-1 và M2 cho worker-2, **worker-2.commit()** không xác nhận M1 đang nằm ở worker-1. Mỗi transaction/ACK gắn với Session tương ứng.
+With queue **orders.in**, the three consumers normally divide messages among themselves; if the broker dispatches message M1 to worker-1 and M2 to worker-2, **worker-2.commit()** does not acknowledge M1 held by worker-1. Each transaction/ACK is bound to its respective Session.
 
-### Những mẫu sử dụng cần tránh
+### Anti-patterns to avoid
 
-**Sai: một Session dùng bởi nhiều thread**
+**Wrong: one Session used by multiple threads**
 
 ~~~java
-// Ví dụ SAI: cùng Session được hai tác vụ xử lý đồng thời.
+// WRONG example: the same Session is processed concurrently by two tasks.
 ExecutorService workers = Executors.newFixedThreadPool(2);
 workers.submit(() -> useSessionForOrder(session, "ORD-1"));
 workers.submit(() -> useSessionForOrder(session, "ORD-2"));
 ~~~
 
-Hai lời gọi cùng dùng **session** có thể chen nhau ở receive/send/commit; không có cách suy ra commit thuộc request nào bằng Java synchronization tự phát. Tạo Session riêng cho từng worker hoặc để listener container quản lý.
+Two calls sharing **session** can interleave on receive/send/commit; there is no way to infer which request a commit belongs to using ad-hoc Java synchronization. Create a dedicated Session per worker or let a listener container manage them.
 
-**Sai: mở kết nối cho từng message**
+**Wrong: opening a connection for every message**
 
 ~~~text
 for each message:
@@ -638,101 +638,101 @@ for each message:
     close
 ~~~
 
-Cách này thường gây tốn chi phí handshake/auth, khó quản lý socket và tăng tải broker. Với ứng dụng có lưu lượng ổn định, dùng connection/session lifecycle phù hợp và pool/client manager được provider/framework hỗ trợ. Riêng chương trình CLI demo gửi một message rồi thoát thì việc tạo/đóng một connection mỗi lần là hợp lý.
+This approach usually incurs handshake/auth overhead, makes sockets hard to manage, and increases broker load. For applications with steady traffic, use an appropriate connection/session lifecycle and a pool/client manager supported by the provider/framework. Only for a demo CLI program that sends one message and exits is creating/closing a connection per run reasonable.
 
-**Sai: tưởng transaction A của Session gửi là transaction B của Session nhận**
+**Wrong: assuming sending Session's transaction A is receiving Session's transaction B**
 
 ~~~text
 Connection C
-├─ Session A: producer.send(M1); A.commit()    -> gửi xong ở A
-└─ Session B: consumer.receive(M1); B.rollback() -> B có thể nhận lại
+├─ Session A: producer.send(M1); A.commit()    -> send completed on A
+└─ Session B: consumer.receive(M1); B.rollback() -> B may redeliver
 ~~~
 
-Hai Session cùng thuộc Connection nhưng có transaction riêng. Mức cô lập ở đây là theo Session, không theo Connection.
+Two Sessions belong to the same Connection yet have separate transactions. Isolation here is per Session, not per Connection.
 
-### JMS Listener và trách nhiệm của Session
+### JMS Listener and Session responsibilities
 
-Khi sử dụng **setMessageListener(...)**, provider gọi callback theo mô hình delivery của Session. Tránh sử dụng cùng Session từ thread ngoài để tác động đồng thời đến callback. Nếu listener bắt đầu xử lý nền rồi trả về ngay trong **AUTO_ACKNOWLEDGE**, provider có thể xác nhận message trước khi công việc nền thành công. Với dữ liệu cần bền vững, dùng transaction/ack rõ ràng và hoàn tất side effect trước khi báo xong.
+When using **setMessageListener(...)**, the provider invokes callbacks according to the Session's delivery model. Avoid using the same Session from an external thread to concurrently interfere with the callback. If a listener starts background work and returns immediately under **AUTO_ACKNOWLEDGE**, the provider may acknowledge the message before the background work succeeds. For data requiring durability, use explicit transactions/acks and complete side effects before reporting done.
 
-## 10. Đóng tài nguyên: thứ tự và lỗi thường gặp
+## 10. Closing resources: order and common mistakes
 
-Trong ứng dụng CLI thuần JMS, thứ tự cleanup an toàn thường là:
+In a pure JMS CLI application, the safe cleanup order is usually:
 
-1. Ngừng nhận việc mới và đợi hoặc hủy có chủ đích những thao tác đang chạy.
-2. **commit()** transaction đã xử lý thành công hoặc **rollback()** transaction thất bại.
-3. Đóng consumer/producer nếu ứng dụng quản lý trực tiếp.
-4. Đóng **Session**.
-5. Đóng **Connection**.
+1. Stop accepting new work and wait for or deliberately cancel in-progress operations.
+2. **commit()** successfully processed transactions or **rollback()** failed transactions.
+3. Close consumers/producers if the application manages them directly.
+4. Close the **Session**.
+5. Close the **Connection**.
 
-Đóng Connection cũng có thể đóng các resource con theo hợp đồng provider, nhưng việc **đóng rõ và quản lý transaction có chủ đích** giúp tránh che mất lỗi nghiệp vụ. Với try-with-resources (nếu API type hỗ trợ **AutoCloseable**) hoặc **JMSContext**, quản lý tài nguyên trở nên dễ theo dõi hơn.
+Closing the Connection may also close child resources per the provider contract, but **explicit closing and deliberate transaction management** help avoid masking business errors. With try-with-resources (if the API types support **AutoCloseable**) or **JMSContext**, resource management becomes easier to follow.
 
-### Lỗi đóng khi transaction chưa commit
+### Bug when closing with an uncommitted transaction
 
-Giả sử consumer đã nhận M1 trong Session transacted, nhưng chương trình return sớm:
+Suppose a consumer has received M1 in a transacted Session, but the program returns early:
 
 ~~~java
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 MessageConsumer consumer = session.createConsumer(queue);
 Message message = consumer.receive(5000);
-// Thiếu xử lý và session.commit().
+// Missing processing and session.commit().
 session.close();
 ~~~
 
-Kết quả: broker **không nên được coi là đã ACK** M1; với queue và policy phù hợp, M1 có thể được giao lại cho consumer khác. Không xem **close()** là “auto commit” các receive chưa được xử lý.
+Result: the broker **must not be assumed to have ACKed** M1; with an appropriate queue and policy, M1 may be redelivered to another consumer. Never treat **close()** as an "auto commit" for unprocessed receives.
 
-### Framework quản lý vòng đời khác code thuần
+### Framework-managed lifecycles differ from raw code
 
-Nếu dùng Spring JMS listener container hoặc application server-managed ConnectionFactory, framework có thể cấp Connection/Session, transaction và auto-close ở cuối callback. Không tự ý gọi **close()** trên Connection mà framework đang chia sẻ hoặc giữ Session ngoài thời hạn callback, vì có thể cắt ngang các consumer khác. Xác định **ai sở hữu object**: code của bạn, container hay pool. Quy tắc phạm vi JMS vẫn giữ nguyên dù object lifecycle được tự động quản lý.
+If using a Spring JMS listener container or an application server-managed ConnectionFactory, the framework may supply the Connection/Session, transaction, and auto-close at the end of a callback. Do not arbitrarily call **close()** on a Connection shared by the framework, or retain a Session past the callback's lifetime, as doing so can interrupt other consumers. Identify **who owns the object**: your code, the container, or the pool. JMS scoping rules still apply even when the object lifecycle is managed automatically.
 
-## 11. Những thí nghiệm phân biệt vai trò các object
+## 11. Experiments to distinguish object roles
 
-| Thí nghiệm | Thay đổi duy nhất | Điều cần quan sát |
+| Experiment | Single change | What to observe |
 | --- | --- | --- |
-| Factory không kết nối | Tạo factory khi broker chưa chạy, chưa gọi createConnection | Tạo factory có thể thành công; chứng minh việc kết nối chưa được kiểm chứng |
-| Connection chưa start | Gửi + commit qua Session producer; consumer receive có timeout trước start | Không có delivery cho consumer trên Connection stopped |
-| Bắt đầu delivery | Gọi **connection.start()** sau khi tạo consumer | Consumer có thể nhận message đang chờ |
-| Hai Session | Sender commit, receiver rollback | Message đã gửi vẫn ở broker; receive chưa ACK có thể redeliver |
-| Client ACK | Nhận hai message cùng Session rồi ACK message thứ hai | Nhận diện ACK bao trùm message đã tiêu thụ trong Session |
-| Một Session chia thread | Thử mô phỏng đồng thời trên môi trường cách ly | Phát hiện API usage không hợp lệ/khó bảo toàn transaction; không dùng làm giải pháp production |
-| Connection.close khi chưa commit | Nhận trong Session transacted rồi close | Message chưa hoàn tất có thể xuất hiện lại |
-| JMSContext autoStart | So sánh **setAutoStart(false)** và mặc định | Nhận ra khác biệt điều khiển start so với classic Connection API |
-| Sai user/destination | Dùng user không có quyền send/consume | Xác thực kết nối có thể thành công nhưng hoạt động trên destination bị từ chối |
-| Mất broker sau receive | Đứt kết nối trước session.commit() | Có thể redelivery; cần eventId và idempotency tại DB |
+| Unconnected factory | Create factory while broker is down, without calling createConnection | Factory creation may succeed; proves connectivity has not yet been verified |
+| Unstarted Connection | Send + commit via producer Session; consumer receive with timeout before start | No delivery to consumer on a stopped Connection |
+| Start delivery | Call **connection.start()** after creating consumer | Consumer can receive waiting messages |
+| Two Sessions | Sender commits, receiver rolls back | Sent message stays on broker; un-ACKed receive can redeliver |
+| Client ACK | Receive two messages on the same Session, then ACK the second message | Recognize that ACK covers messages already consumed in the Session |
+| One Session shared across threads | Try simulating concurrency in an isolated environment | Observe invalid API usage/broken transaction isolation; never use as a production solution |
+| Connection.close before commit | Receive in a transacted Session then close | Incomplete message may reappear |
+| JMSContext autoStart | Compare **setAutoStart(false)** and default | Notice the start control difference vs the classic Connection API |
+| Wrong user/destination | Use a user without send/consume permissions | Connection authentication may succeed while operations on the destination are rejected |
+| Broker loss after receive | Drop connection before session.commit() | Redelivery may occur; requires eventId and DB idempotency |
 
-Một phép thử về Session concurrency cần được thực hiện thận trọng vì vi phạm hợp đồng thread-safety có thể gây hành vi phụ thuộc provider; kết quả “chạy được một lần” không hợp thức hóa việc chia sẻ Session đồng thời.
+Any test of Session concurrency must be carried out cautiously because violating the thread-safety contract can cause provider-dependent behavior; a "worked once" result does not validate concurrent Session sharing.
 
-### Minh họa kiểm tra delivery chưa start
+### Illustration of verifying delivery before start
 
-Câu hỏi: **“Producer có gửi được khi Connection chưa start không?”**
+Question: **"Can a producer send when the Connection has not started?"**
 
-Trong classic JMS API, có thể tạo producer, **send()**, **commit()**, rồi mới **start()** Connection. Lúc Connection chưa start, lời gọi **consumer.receive(timeout)** sẽ không trả về message để xử lý chỉ vì send đã thành công. Khi gọi **start()**, delivery mới được phép bắt đầu.
+In the classic JMS API, you can create a producer, **send()**, **commit()**, and only then **start()** the Connection. While the Connection has not started, calling **consumer.receive(timeout)** will not return the message for processing just because the send succeeded. Only when **start()** is called is delivery allowed to begin.
 
-Hàm **start()** không làm broker route lại message hoặc thay đổi độ bền queue. Nó điều khiển trạng thái delivery đến consumer thuộc Connection. Message đã commit nằm ở destination phù hợp và có thể chờ consumer.
+Calling **start()** does not make the broker re-route messages or alter queue durability. It controls delivery state to consumers belonging to the Connection. Committed messages reside at the corresponding destination and can wait for a consumer.
 
-### Minh họa kiểm tra transaction session độc lập
+### Illustration of verifying independent Session transactions
 
-Câu hỏi: **“Nếu Connection C có Session A và B, gọi A.commit() có ACK message ở B không?”**
+Question: **"If Connection C has Sessions A and B, does calling A.commit() ACK a message on B?"**
 
-Không. JMS transaction được xác định theo Session. Trường hợp **B.receive(M2)** rồi **A.commit()** không có nghĩa M2 được ACK. B phải tự **commit()** hoặc **rollback()**. Đây là lý do thiết kế worker concurrency không được sử dụng một cờ “Connection committed” để theo dõi tất cả message.
+No. A JMS transaction is scoped per Session. Doing **B.receive(M2)** followed by **A.commit()** does not mean M2 is ACKed. B must call **commit()** or **rollback()** itself. This is why worker concurrency designs must never use a single "Connection committed" flag to track all messages.
 
-## 12. Các điểm khác nhau giữa Classic, Artemis và API đời mới
+## 12. Differences across Classic, Artemis, and modern APIs
 
-| Khía cạnh | ActiveMQ Classic theo ví dụ | Artemis theo ví dụ | Nguyên tắc chung |
+| Aspect | ActiveMQ Classic in examples | Artemis in examples | General principle |
 | --- | --- | --- | --- |
-| Provider factory | **org.apache.activemq.ActiveMQConnectionFactory** | **org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory** | Tạo client connection theo cấu hình |
-| Namespace ví dụ | **javax.jms** với Classic 5.x | **jakarta.jms** với Artemis Jakarta client | Đừng trộn binary API một cách tùy tiện |
-| Kết nối | **factory.createConnection()** | **createConnection()** hoặc **createContext()** | Kết nối và xác thực có chi phí/lifecycle |
-| Session | **connection.createSession(...)** | Tương tự, hoặc ẩn trong **JMSContext** | ACK/transaction thuộc phạm vi session |
-| Bắt đầu nhận | **connection.start()** | **connection.start()**; JMSContext thường auto-start | Trạng thái delivery khác với gửi và commit |
-| Định tuyến mặc định | Queue/Topic theo Classic | Queue/Topic có thể ánh xạ tới ANYCAST/MULTICAST | Consumer phải dùng đúng destination |
-| Failover/HA | Cấu hình và khả năng tùy release/client | Cấu hình và khả năng tùy release/client | Reconnect không tự tạo exactly-once business result |
+| Provider factory | **org.apache.activemq.ActiveMQConnectionFactory** | **org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory** | Creates client connections per configuration |
+| Example namespace | **javax.jms** with Classic 5.x | **jakarta.jms** with Artemis Jakarta client | Do not mix binary APIs arbitrarily |
+| Connection | **factory.createConnection()** | **createConnection()** or **createContext()** | Connecting and authenticating carry cost/lifecycle |
+| Session | **connection.createSession(...)** | Same, or encapsulated in **JMSContext** | ACK/transaction belongs to the session scope |
+| Starting receive | **connection.start()** | **connection.start()**; JMSContext usually auto-starts | Delivery state is distinct from send and commit |
+| Default routing | Queue/Topic per Classic | Queue/Topic may map to ANYCAST/MULTICAST | Consumer must use the matching destination |
+| Failover/HA | Configuration and capabilities vary by release/client | Configuration and capabilities vary by release/client | Reconnect does not automatically yield an exactly-once business result |
 
-Không dùng ví dụ này để suy diễn rằng **mọi Classic client đều là javax.jms** hoặc **mọi Artemis client đều là jakarta.jms**. Hệ sinh thái có nhiều phiên bản và artifact tương thích các API thế hệ khác nhau. Chọn **broker release → JMS client artifact → package imports → JDK** theo một bộ nhất quán.
+Do not use these examples to infer that **all Classic clients are javax.jms** or **all Artemis clients are jakarta.jms**. The ecosystem has multiple versions and artifacts compatible with different API generations. Choose **broker release → JMS client artifact → package imports → JDK** as one consistent set.
 
-### Mapping cho người đọc sử dụng Spring JMS
+### Mapping for readers using Spring JMS
 
-Nếu dùng **JmsTemplate** hoặc listener container, ba object gốc vẫn tồn tại nhưng framework quản lý:
+If using **JmsTemplate** or a listener container, the three underlying objects still exist, but the framework manages them:
 
 ~~~text
 Configured ConnectionFactory
@@ -747,32 +747,32 @@ Borrow/create Connection -> Session -> Producer/Consumer
 ACK/commit/rollback according to container transaction config
 ~~~
 
-Vấn đề cần xác minh khi cấu hình framework là **sessionTransacted**, acknowledge mode, listener error handling, concurrency, transaction manager và connection/session caching. Đừng suy rằng **@JmsListener** mặc định đã tự tạo transaction chung với database hoặc bảo đảm xử lý exactly-once.
+What needs verification when configuring the framework are **sessionTransacted**, acknowledge mode, listener error handling, concurrency, transaction manager, and connection/session caching. Do not assume **@JmsListener** by default creates a joint transaction with the database or guarantees exactly-once processing.
 
-## 13. Những lỗi thường gặp và cách khoanh vùng
+## 13. Common errors and how to isolate them
 
-| Triệu chứng | Khả năng liên quan | Bước chẩn đoán |
+| Symptom | Likely area involved | Diagnostic step |
 | --- | --- | --- |
-| Khởi tạo factory thành công nhưng **createConnection()** thất bại | URL sai, broker chưa chạy, TLS hoặc credential không đúng | Kiểm tra endpoint, logs broker và loại connector |
-| Producer gửi được nhưng **receive()** luôn timeout | Quên **connection.start()**, sai queue/selector hoặc chưa commit send | Đối chiếu start state, Session mode và destination |
-| Message xuất hiện lại sau restart | Consumer nhận nhưng Session transacted chưa commit | Kiểm tra ranh giới **commit()/rollback()** và trạng thái DB |
-| ACK một message nhưng nhiều message trong batch biến mất | **CLIENT_ACKNOWLEDGE** xác nhận các receive cùng Session | Kiểm tra số message đã consume trên Session đó |
-| Nhiều thread đôi khi commit nhầm/nhận lạ | Session bị sử dụng đồng thời | Tách Session theo worker và xác minh lifecycle |
-| Ứng dụng có nhiều consumer bị dừng đồng loạt | Gọi **connection.stop()/close()** trên Connection dùng chung | Xác định owner của Connection và ảnh hưởng đến mọi Session |
-| Tạo consumer xong nhận được ngay dù không gọi start | **JMSContext autoStart** | Kiểm tra **setAutoStart(false)** |
-| Broker restart khiến xử lý lặp | ACK/transaction chưa xác nhận thành công trước sự cố | Dùng eventId/idempotency ở nghiệp vụ |
-| Client Classic/Artemis không compile | Trộn **javax.jms** và **jakarta.jms** hoặc artifact không phù hợp | Xác minh Maven dependency, package và release |
-| Xóa/pool connection nhưng còn listener treo | Lifecycle do framework quản lý hoặc callback chưa kết thúc | Đối chiếu ownership và shutdown sequence |
-| Tạo Connection quá nhiều, broker nhiều socket | Khởi tạo Connection/Session mỗi message | Dùng managed lifecycle và điều chỉnh pool/concurrency có đo đạc |
+| Factory instantiation succeeds but **createConnection()** fails | Wrong URL, broker not running, TLS or invalid credentials | Check endpoint, broker logs, and connector type |
+| Producer can send but **receive()** always times out | Forgot **connection.start()**, wrong queue/selector, or send not committed | Check start state, Session mode, and destination |
+| Message reappears after restart | Consumer received it but transacted Session did not commit | Inspect **commit()/rollback()** boundary and DB state |
+| ACK one message and multiple messages in batch disappear | **CLIENT_ACKNOWLEDGE** confirms consumed receives in the same Session | Check how many messages were consumed on that Session |
+| Multiple threads sometimes commit the wrong work/receive strangely | Session used concurrently | Separate Sessions per worker and verify lifecycle |
+| App has multiple consumers that all stop together | **connection.stop()/close()** called on a shared Connection | Identify Connection owner and impact on all Sessions |
+| Creating consumer starts receiving immediately without calling start | **JMSContext autoStart** | Check **setAutoStart(false)** |
+| Broker restart causes duplicate processing | ACK/transaction not successfully confirmed before failure | Use eventId/idempotency in business logic |
+| Classic/Artemis client fails to compile | Mixed **javax.jms** and **jakarta.jms** or wrong artifact | Verify Maven dependencies, packages, and release |
+| Connection closed/pooled yet listeners remain hung | Framework-managed lifecycle or unfinished callbacks | Check ownership and shutdown sequence |
+| Too many Connections created, many sockets on broker | Creating Connection/Session per message | Use managed lifecycle and tune pool/concurrency with measurement |
 
-### Ba câu hỏi để review code JMS
+### Three questions for JMS code review
 
-1. **Factory được tạo và cấu hình ở đâu?** Nó có được dùng lại đúng cách, có secret/TLS/failover phù hợp, và code có phân biệt cấu hình với kết nối thật không?
-2. **Ai sở hữu Connection và gọi start/close?** Mọi Session/consumer gắn vào Connection đó đều chịu tác động của start/stop/close; có listener nào bị đóng ngoài ý muốn không?
-3. **Session có thuộc đúng một luồng xử lý và được commit/rollback đúng thời điểm?** Side effect đã bền vững trước JMS ACK chưa, và có chặn xử lý trùng sau redelivery không?
+1. **Where is the Factory created and configured?** Is it reused properly, configured appropriately for secrets/TLS/failover, and does the code distinguish configuration from an actual connection?
+2. **Who owns the Connection and calls start/close?** Every Session/consumer attached to that Connection is affected by start/stop/close; can any listener be closed unexpectedly?
+3. **Does the Session belong to a single processing flow and commit/rollback at the right time?** Are side effects durable before JMS ACK, and is duplicate processing prevented upon redelivery?
 
-## 14. Ghi nhớ ranh giới trách nhiệm
+## 14. Remembering the boundaries of responsibility
 
-**ConnectionFactory** quyết định **cách tạo kết nối**; **Connection** quyết định **vòng đời và lúc cho phép delivery**; **Session** quyết định **ngữ cảnh thao tác, thứ tự, ACK và transaction**. Việc một Connection có nhiều Session không khiến các Session dùng chung transaction, và việc Connection được start không khiến message tự động hoàn tất nghiệp vụ. Với JMSContext, các trách nhiệm đó vẫn tồn tại dù API đã rút gọn.
+**ConnectionFactory** determines **how connections are created**; **Connection** determines **the lifecycle and when delivery is permitted**; **Session** determines **operation context, ordering, ACK, and transactions**. Having multiple Sessions on one Connection does not make those Sessions share a transaction, and having a started Connection does not make messages automatically complete business work. With JMSContext, those responsibilities still exist even though the API is simplified.
 
-Khi viết producer/consumer Java cho **ActiveMQ Classic** hay **Artemis**, hãy kiểm tra lifecycle theo thứ tự: **factory → connection/context → session mode → producer/consumer → start nếu cần → send/receive → commit/ack hoặc rollback → close**. Nhờ đặt đúng ranh giới trách nhiệm, ta dễ phát hiện lỗi thiếu start, commit sai Session, dùng chung Session giữa thread và xử lý trùng khi broker phát lại thông điệp.
+When writing Java producers/consumers for **ActiveMQ Classic** or **Artemis**, check the lifecycle in order: **factory → connection/context → session mode → producer/consumer → start if needed → send/receive → commit/ack or rollback → close**. By placing responsibility boundaries correctly, you easily catch missing starts, committing the wrong Session, sharing Sessions across threads, and duplicate processing when the broker redelivers messages.

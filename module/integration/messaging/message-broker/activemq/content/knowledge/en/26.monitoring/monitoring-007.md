@@ -1,130 +1,130 @@
-# Theo dõi redelivery, DLQ, expiry và lỗi xác thực
+# Monitoring Redelivery, DLQ, Expiry, and Authentication Failures
 
-> **Chương:** Giám sát  
-> **Phạm vi:** Quan sát vòng đời message và lỗi truy cập trong Apache ActiveMQ **Artemis** và **Classic**: delivery lại (redelivery), dead-letter queue (DLQ), message hết hạn (expiry) và authentication/authorization failures. Bài tập trung vào cách cấu hình broker, thu thập số liệu, instrument consumer Java/Spring, đặt cảnh báo và xử lý sự cố có bằng chứng.
+> **Chapter:** Monitoring  
+> **Scope:** Observing message lifecycle events and access failures in Apache ActiveMQ **Artemis** and **Classic**: redeliveries, dead-letter queues (DLQs), message expiration (expiry), and authentication/authorization failures. This guide focuses on broker configuration, metric collection, Java/Spring consumer instrumentation, alerting, and evidence-backed incident handling.
 
-## 1. Bốn nhóm tín hiệu phản ánh bốn vấn đề khác nhau
+## 1. Four signal groups reflecting four distinct problems
 
-Một queue `orders.in` đang nhận 800 message/giây. Consumer xử lý 760 message/giây; một phần nhỏ rollback do Inventory API timeout. Sau vài phút, số message giao lại tăng, một số message vượt giới hạn delivery và chuyển sang DLQ. Một nhóm message khác hết TTL trước khi consumer đọc. Cùng lúc đó, log broker có lỗi xác thực vì một pod đang dùng secret cũ.
+Queue `orders.in` is receiving 800 messages/second. Consumers complete 760 messages/second; a small portion roll back due to Inventory API timeouts. After a few minutes, redeliveries climb, some messages exhaust delivery limits and route to the DLQ. Another batch expires by TTL before consumers reach them. Meanwhile, broker logs show authentication errors because one pod is still using an old secret.
 
-Nếu dashboard chỉ hiển thị queue depth, người vận hành sẽ thấy backlog tăng nhưng không biết do consumer chậm, retry loop, message hết hạn hay credentials sai. Cần theo dõi **từng nhóm sự kiện theo vòng đời**:
+If a dashboard shows only queue depth, operators see backlog growing without knowing whether the cause is slow consumers, retry loops, expired messages, or bad credentials. You must monitor **each lifecycle event group**:
 
-| Nhóm | Ý nghĩa | Dấu hiệu chính | Câu hỏi vận hành |
+| Group | Meaning | Key signals | Operational question |
 |---|---|---|---|
-| **Redelivery** | Broker giao lại message vì lần giao trước không được hoàn tất/ACK theo cơ chế đang dùng | `JMSRedelivered`, `JMSXDeliveryCount`, rollback, delivery attempt | Consumer đang lỗi tạm thời hay poison message? |
-| **DLQ** | Message được chuyển khỏi luồng chính sau khi vượt chính sách giao lại hoặc bị dead-letter theo thao tác/chính sách | DLQ message count, arrival rate, oldest age, source address/queue | Message nào không còn được xử lý tự động và ai phải điều tra? |
-| **Expiry** | Message hết thời hạn sống (TTL/expiration) trước khi được xử lý | Expired count, expiry address/queue, age tại thời điểm hết hạn | SLA/TTL có quá ngắn, backlog có làm event lỗi thời? |
-| **Authentication / authorization** | Client không xác thực được danh tính hoặc không đủ quyền thực hiện thao tác | Login failure, permission denied, TLS handshake, connection churn | Sai credentials, thiếu role, sai endpoint hay chứng thư? |
+| **Redelivery** | Broker redelivers a message because a prior delivery was not completed/ACKed under active semantics | `JMSRedelivered`, `JMSXDeliveryCount`, rollbacks, delivery attempts | Are consumers hitting transient errors or poison messages? |
+| **DLQ** | Messages moved off the main stream after exceeding redelivery limits or manual/policy dead-lettering | DLQ message count, arrival rate, oldest age, source address/queue | Which messages are no longer processed automatically and who owns investigation? |
+| **Expiry** | Messages exceeded their time-to-live (TTL/expiration) before processing | Expired count, expiry address/queue, age at expiration | Are SLAs/TTLs too short, or is backlog making events stale? |
+| **Authentication / authorization** | Client failed identity verification or lacked permission for an operation | Login failures, permission denials, TLS handshakes, connection churn | Bad credentials, missing roles, wrong endpoint, or expired certs? |
 
-Các nhóm này có thể xuất hiện cùng lúc nhưng **không đồng nghĩa**:
+These groups can occur together yet **are not equivalent**:
 
-- Redelivery không có nghĩa message chắc chắn đã thực hiện side effect trước đó. Consumer có thể chết ngay sau `receive()` mà chưa chạy nghiệp vụ.
-- DLQ không phải expiry queue. Poison message vẫn còn giá trị nghiệp vụ nhưng không được xử lý tự động; expired message đã quá hạn xử lý theo contract.
-- Authentication failure thường xảy ra trước khi consumer nhận message; authorization failure có thể xảy ra sau khi đã kết nối nhưng gửi/nhận vào destination bị cấm.
-- Một message không xuất hiện trong queue ready có thể đang delivering, scheduled for redelivery, ở DLQ, expiry queue, hoặc đã ACK; cần truy vết đúng trạng thái.
+- Redelivery does not guarantee the message already executed side effects earlier. A consumer might crash right after `receive()` before running business code.
+- A DLQ is not an expiry queue. Poison messages still carry business value but failed automatic processing; expired messages passed their processing deadline by contract.
+- Authentication failures typically happen before a consumer receives any message; authorization failures can happen after connecting when sending/receiving on a forbidden destination.
+- A message absent from a ready queue might be delivering, scheduled for redelivery, in the DLQ, in the expiry queue, or already ACKed; trace its exact state.
 
 ```mermaid
 flowchart TD
-    A["Producer gửi message"] --> B["Queue / subscription"]
-    B --> C{"Consumer nhận và xử lý"}
+    A["Producer sends message"] --> B["Queue / subscription"]
+    B --> C{"Consumer receives and processes"}
     C -->|"Commit / ACK"| D["Acknowledged"]
-    C -->|"Rollback / lỗi"| E{"Còn delivery attempts?"}
-    E -->|"Có"| F["Scheduled redelivery"]
+    C -->|"Rollback / error"| E{"Delivery attempts remaining?"}
+    E -->|"Yes"| F["Scheduled redelivery"]
     F --> B
-    E -->|"Hết"| G["Dead-letter address / DLQ"]
-    B -->|"TTL hết hạn"| H["Expiry address / expiry queue"]
-    I["Client kết nối / thao tác"] --> J{"Authentication + authorization"}
-    J -->|"Đạt"| B
-    J -->|"Không đạt"| K["Security log / denied operation"]
+    E -->|"Exhausted"| G["Dead-letter address / DLQ"]
+    B -->|"TTL expired"| H["Expiry address / expiry queue"]
+    I["Client connects / operates"] --> J{"Authentication + authorization"}
+    J -->|"Pass"| B
+    J -->|"Fail"| K["Security log / denied operation"]
 ```
 
-## 2. Định nghĩa metric và event trước khi dựng dashboard
+## 2. Define metrics and events before building dashboards
 
-### 2.1. Đừng gộp “message count” thành một con số
+### 2.1. Do not collapse “message count” into a single number
 
-Một queue có nhiều trạng thái:
+A queue has multiple states:
 
-- **Ready/message count:** message sẵn sàng được giao.
-- **Delivering count:** broker đã giao cho consumer nhưng chưa được xác nhận hoàn tất.
-- **Scheduled count:** message đang chờ thời điểm redelivery hoặc scheduled delivery.
-- **Acknowledged:** message đã được xác nhận xử lý theo JMS/broker semantics.
-- **Expired:** message đã hết thời hạn sống và được broker xử lý theo expiry policy.
-- **Killed/dead-lettered:** message bị loại khỏi queue nguồn hoặc chuyển sang DLQ theo cơ chế tương ứng.
+- **Ready/message count:** messages ready to be delivered.
+- **Delivering count:** messages dispatched to consumers by the broker but not yet confirmed complete.
+- **Scheduled count:** messages waiting for redelivery timing or scheduled delivery.
+- **Acknowledged:** messages confirmed processed per JMS/broker semantics.
+- **Expired:** messages past TTL handled according to expiry policy.
+- **Killed/dead-lettered:** messages removed from the source queue or moved to DLQ via the corresponding mechanism.
 
-Với Artemis, Queue Control/JMX expose các thuộc tính thường dùng như `MessageCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `MessagesKilled`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount`. Tên và khả năng hiển thị phụ thuộc phiên bản, management interface và exporter. **Không cộng các counter khác đơn vị hoặc khác phạm vi** để tạo một “tổng message” không có ý nghĩa.
+In Artemis, Queue Control/JMX commonly exposes attributes like `MessageCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `MessagesKilled`, `DeliveringCount`, `ScheduledCount`, and `ConsumerCount`. Exact names and visibility depend on version, management interface, and exporter. **Never sum counters with different units or scopes** to create a meaningless “total messages.”
 
-| Metric | Loại | Phạm vi/ý nghĩa |
+| Metric | Type | Scope/meaning |
 |---|---|---|
-| `MessagesAdded` | Counter | Tổng số message được thêm vào queue từ khi counter được khởi tạo/reset |
-| `MessagesAcknowledged` | Counter | Tổng message được ACK trên queue |
-| `MessagesExpired` | Counter | Số message hết hạn được xử lý ở queue |
-| `MessagesKilled` | Counter | Số message bị kill/dead-letter/remove theo cơ chế broker |
-| `MessageCount` | Gauge | Số message hiện còn trong queue theo cách broker tính |
-| `DeliveringCount` | Gauge | Message hiện đang được giao cho consumers |
-| `ScheduledCount` | Gauge | Message đang được lên lịch, gồm các trường hợp delay/redelivery tùy cơ chế |
-| `ConsumerCount` | Gauge | Số consumer đang gắn với queue |
+| `MessagesAdded` | Counter | Total messages added to the queue since counter creation/reset |
+| `MessagesAcknowledged` | Counter | Total messages ACKed on the queue |
+| `MessagesExpired` | Counter | Expired messages processed on the queue |
+| `MessagesKilled` | Counter | Messages killed/dead-lettered/removed by broker mechanisms |
+| `MessageCount` | Gauge | Messages remaining in the queue as counted by the broker |
+| `DeliveringCount` | Gauge | Messages currently being delivered to consumers |
+| `ScheduledCount` | Gauge | Messages scheduled, including delayed/redelivery cases depending on mechanism |
+| `ConsumerCount` | Gauge | Consumers currently attached to the queue |
 
-Counter broker thường là **cumulative** và có thể reset khi broker restart, queue được tạo lại hoặc counter bị reset. Dashboard phải xử lý reset, không tính delta âm như một đợt giảm message thần kỳ. Nếu HA chuyển active node, cần gắn metric với broker/node identity và thời gian failover.
+Broker counters are usually **cumulative** and can reset on broker restarts, queue recreation, or counter resets. Dashboards must handle resets rather than showing negative deltas as magical message drops. During HA active-node failovers, tag metrics with broker/node identity and failover time.
 
-### 2.2. Redelivery rate cần metric từ consumer
+### 2.2. Redelivery rate requires consumer-side metrics
 
-Không phải mọi broker/version đều có một counter tổng redelivery đủ chi tiết cho dashboard. Consumer có thể ghi nhận delivery count từ JMS:
+Not every broker/version exposes a single sufficiently detailed redelivery counter for dashboards. Consumers can capture delivery counts from JMS:
 
-- `JMSRedelivered`: provider đánh dấu đây là message đã từng được giao trước đó theo JMS semantics.
-- `JMSXDeliveryCount`: property chuẩn JMS khi provider hỗ trợ; giá trị thường bắt đầu từ 1 và tăng theo delivery attempt.
-- `eventId`: logical event ID do ứng dụng phát, giữ ổn định qua publisher retries.
-- `JMSMessageID`: định danh lần gửi message vật lý do provider cấp, hữu ích để tra log nhưng không phải idempotency key.
+- `JMSRedelivered`: provider flag marking that this message was previously delivered per JMS semantics.
+- `JMSXDeliveryCount`: standard JMS property when supported by the provider; typically starts at 1 and increments per delivery attempt.
+- `eventId`: application-assigned logical event ID kept stable across publisher retries.
+- `JMSMessageID`: provider-assigned ID for a physical send; useful for log correlation, not as an idempotency key.
 
-Định nghĩa metric ở cấp consumer:
+Consumer-level metric definition:
 
 \[
 \text{redelivery ratio} =
-\frac{\text{delivery attempts có count}>1}
-{\text{tổng delivery attempts}}
+\frac{\text{delivery attempts with count}>1}
+{\text{total delivery attempts}}
 \]
 
-Đây là tỷ lệ theo **attempts trong một cửa sổ thời gian**, không phải tỷ lệ event logic duy nhất bị trùng. Một message được giao 10 lần sẽ đóng góp nhiều attempts. Nếu cần đo số event logic lặp, dùng inbox/event ID dedup counter riêng.
+This is a ratio over **delivery attempts within a time window**, not the fraction of unique logical events retried. One message delivered 10 times contributes multiple attempts. To measure duplicated logical events, use a separate inbox/event-ID deduplication counter.
 
-### 2.3. DLQ và expiry cần đo cả số lượng lẫn tuổi message
+### 2.3. DLQ and expiry need both message counts and message ages
 
-Chỉ nhìn `DLQ message count` chưa đủ:
+Checking `DLQ message count` alone is not enough:
 
-- DLQ tăng 1 message/giờ nhưng message cũ nhất đã nằm 10 ngày có thể là vấn đề nghiêm trọng hơn DLQ tăng 100 message trong một đợt lỗi vừa xảy ra.
-- Expiry tăng có thể do consumer down, TTL không phù hợp, producer gửi timestamp sai hoặc backlog quá dài.
-- DLQ giảm đột ngột có thể do replay thành công, nhưng cũng có thể do purge hoặc retention cleanup.
+- A DLQ growing by 1 message/hour whose oldest message has sat for 10 days can be worse than 100 messages arriving from a just-noticed transient outage.
+- Rising expiry can stem from down consumers, overly tight TTLs, bad producer timestamps, or prolonged backlogs.
+- A sudden DLQ drop could mean successful replay, or an accidental purge or retention cleanup.
 
-Nên có tối thiểu:
+Track at least:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `dlq_messages` | Số message hiện còn trong từng DLQ |
-| `dlq_arrivals_total` | Tổng message đi vào DLQ trong khoảng thời gian |
-| `dlq_oldest_age_seconds` | Tuổi message cũ nhất trong DLQ |
-| `dlq_replay_total` | Số message được replay theo runbook |
-| `expired_total` | Message hết hạn theo queue/address |
-| `expiry_queue_messages` | Message hiện còn ở expiry destination |
-| `message_age_seconds` | Tuổi message tại lúc consumer nhận/quan sát |
-| `expiry_ratio` | Expired delta trên tổng message eligible/processed trong cùng scope |
+| `dlq_messages` | Messages currently sitting in each DLQ |
+| `dlq_arrivals_total` | Cumulative messages entering DLQ over time |
+| `dlq_oldest_age_seconds` | Age of the oldest message in the DLQ |
+| `dlq_replay_total` | Messages replayed per runbook |
+| `expired_total` | Expired messages per queue/address |
+| `expiry_queue_messages` | Messages currently sitting in the expiry destination |
+| `message_age_seconds` | Message age when received/observed by consumer |
+| `expiry_ratio` | Expired delta over total eligible/processed messages in the same scope |
 
-Tuổi message có thể tính từ `JMSTimestamp` hoặc property `occurredAt` do producer đặt, nhưng phải xác định rõ timezone/clock skew và semantics. Nếu producer retry tạo một message mới, `JMSTimestamp` mới không còn phản ánh tuổi event logic ban đầu; `occurredAt`/`eventCreatedAt` nên được giữ ổn định trong payload/property.
+Message age can be calculated from `JMSTimestamp` or a producer-set `occurredAt` property, with timezone/clock skew and semantics documented clearly. If a producer retries by publishing a new message, its fresh `JMSTimestamp` no longer reflects the original logical event age; keep `occurredAt`/`eventCreatedAt` immutable in payload/properties.
 
-### 2.4. Authentication và authorization phải tách metric
+### 2.4. Authentication and authorization must have separate metrics
 
-| Loại lỗi | Ví dụ | Nơi quan sát |
+| Failure type | Examples | Where observed |
 |---|---|---|
-| Authentication | Username/password sai, user bị disable, SASL mechanism không khớp | Broker security log, connection/authentication errors phía client |
-| Authorization | Đã đăng nhập nhưng không có `send`, `consume`, `browse`, `manage` hoặc quyền tạo destination | Broker security log, JMS exception khi thao tác |
-| TLS | Certificate hết hạn, CA không tin cậy, hostname mismatch, protocol/cipher không tương thích | TLS handshake logs phía broker/client, certificate monitoring |
-| Endpoint/protocol | Client nói OpenWire tới Artemis Core acceptor hoặc ngược lại, sai host/port | Connection failure/handshake error |
-| Credential rotation | Một nhóm pod còn dùng secret cũ, nhóm khác dùng secret mới | Failure rate theo application instance/secret version (không ghi secret value) |
+| Authentication | Wrong username/password, disabled user, SASL mechanism mismatch | Broker security logs, client connection/auth errors |
+| Authorization | Logged in, yet missing `send`, `consume`, `browse`, `manage`, or destination-create rights | Broker security logs, JMS exceptions on operations |
+| TLS | Expired cert, untrusted CA, hostname mismatch, incompatible protocol/cipher | Broker/client TLS handshake logs, certificate monitoring |
+| Endpoint/protocol | Client speaking OpenWire to an Artemis Core acceptor or vice versa, wrong host/port | Connection failure/handshake errors |
+| Credential rotation | One group of pods using old secret, another using new secret | Failure rate by app instance/secret version (never log secret values) |
 
-**Login failure ≠ permission denied.** Khi client kết nối được nhưng gửi vào `payments.commands` bị cấm, sửa password không giải quyết được; cần xem ACL/role của principal trên đúng address/queue.
+**Login failure ≠ permission denied.** When a client connects fine yet sends to `payments.commands` are rejected, changing the password will not fix it; inspect the principal's ACL/role on that exact address/queue.
 
-## 3. Artemis: cấu hình redelivery, DLQ và expiry
+## 3. Artemis: configuring redelivery, DLQ, and expiry
 
-### 3.1. Provision source, DLQ và expiry queues
+### 3.1. Provision source, DLQ, and expiry queues
 
-Ví dụ các phần tử được thêm vào khối `<addresses>` **đang tồn tại** trong `broker.xml`. Đây là cấu hình cho lab dùng ANYCAST:
+Example elements added to the **existing** `<addresses>` block in `broker.xml`. This is an ANYCAST lab configuration:
 
 ```xml
 <address name="orders.in">
@@ -144,11 +144,11 @@ Ví dụ các phần tử được thêm vào khối `<addresses>` **đang tồn
 </address>
 ```
 
-Queue DLQ và expiry phải có binding phù hợp; chỉ khai báo `dead-letter-address`/`expiry-address` mà không có destination nhận đúng routing có thể khiến người vận hành không tìm thấy message ở nơi mong đợi. Trong production, cân nhắc DLQ theo domain/source address thay vì một queue chung cho mọi loại dữ liệu.
+DLQ and expiry queues must have proper bindings; declaring `dead-letter-address`/`expiry-address` without a matching destination and routing type can leave operators unable to find routed messages where expected. In production, consider per-domain or per-source DLQs instead of one shared queue for all data types.
 
-### 3.2. Address settings cho retry và expiry
+### 3.2. Address settings for retries and expiry
 
-Chèn vào `<address-settings>` hiện có:
+Insert into existing `<address-settings>`:
 
 ```xml
 <address-setting match="orders.#">
@@ -163,64 +163,64 @@ Chèn vào `<address-settings>` hiện có:
 </address-setting>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `match="orders.#"` áp dụng cho các address khớp wildcard pattern theo cú pháp Artemis.
-- `dead-letter-address` là address đích khi message bị dead-letter sau khi hết delivery attempts theo policy hoặc bị dead-letter bằng thao tác quản trị.
-- `expiry-address` là address đích cho message hết hạn.
-- `max-delivery-attempts` giới hạn delivery attempts; không nhầm với số lần retry **sau** lần giao đầu. Giá trị thực tế và delivery count cần được xác minh trên broker/client version đang chạy.
-- `redelivery-delay`, `redelivery-delay-multiplier`, `max-redelivery-delay` tạo lịch trì hoãn tăng dần có trần.
-- `redelivery-collision-avoidance-factor` thêm độ lệch để nhiều message không đồng loạt quay lại cùng thời điểm.
+- `match="orders.#"` applies to addresses matching the Artemis wildcard pattern.
+- `dead-letter-address` is the target address when messages are dead-lettered after exhausting delivery attempts per policy or via admin action.
+- `expiry-address` is the target address for expired messages.
+- `max-delivery-attempts` limits total delivery attempts; do not confuse with retry count **after** the first attempt. Verify actual counts and delivery-count behavior on your broker/client version.
+- `redelivery-delay`, `redelivery-delay-multiplier`, and `max-redelivery-delay` create capped exponential backoff.
+- `redelivery-collision-avoidance-factor` adds jitter so multiple failed messages do not return simultaneously.
 
-Với các giá trị trên, delay danh nghĩa minh họa là 2s, 4s, 8s, 16s, rồi tối đa 30s; thời gian thực có thể khác vì jitter, scheduling và tải broker. Không dùng delay này làm SLA chính xác từng mili giây.
+With these settings, nominal delays are 2s, 4s, 8s, 16s, then capped at 30s; real timings vary with jitter, scheduling, and broker load. Never rely on these delays as millisecond-exact SLA timers.
 
-### 3.3. TTL từ producer và expiry policy
+### 3.3. Producer TTL and expiry policy
 
-Trong JMS, producer có thể đặt TTL:
+In JMS, a producer can set TTL:
 
 ```java
 MessageProducer producer = session.createProducer(queue);
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
-producer.setTimeToLive(60_000L); // 60 giây
+producer.setTimeToLive(60_000L); // 60 seconds
 producer.send(message);
 ```
 
-`timeToLive` tính từ thời điểm gửi theo provider/JMS semantics; broker lưu expiration timestamp. Khi message hết hạn trước khi được tiêu thụ, Artemis chuyển nó tới expiry address nếu cấu hình; nếu không có expiry address, message được xử lý theo hành vi expiry của broker.
+`timeToLive` is measured from send time per provider/JMS semantics; the broker stores an expiration timestamp. When a message expires before consumption, Artemis routes it to `expiry-address` if configured; otherwise it follows the broker's expiry discard behavior.
 
-Có thể dùng `expiry-delay` trong address setting để đặt expiration cho message không có expiration do producer cung cấp, nhưng đây là **quyết định policy toàn luồng**; không tự đặt TTL cho mọi message nếu nghiệp vụ có các deadline khác nhau. Các tham số `min-expiry-delay`/`max-expiry-delay` phụ thuộc phiên bản; chỉ thêm sau khi xác minh tài liệu/runtime đang dùng.
+You can use `expiry-delay` in address settings to assign expiration to messages lacking a producer TTL, but that is a **stream-wide policy decision**; do not force a uniform TTL when business events carry different deadlines. Parameters like `min-expiry-delay`/`max-expiry-delay` depend on version; add them only after checking docs/runtime for your version.
 
-**Expiry không phải DLQ:** message đã quá hạn không nên được replay như một poison message thông thường. Nếu cần lưu dấu vết, giữ event ID, source address, original timestamp và lý do hết hạn để đối soát; chỉ replay khi nghiệp vụ cho phép và dữ liệu còn hợp lệ.
+**Expiry is not a DLQ:** expired messages generally should not be replayed like ordinary poison messages. If audit trails are required, preserve event IDs, source addresses, original timestamps, and expiration reasons for reconciliation; replay only when business owners confirm data remains valid.
 
-### 3.4. Metadata để truy vết message trong DLQ/expiry
+### 3.4. Metadata for tracing messages in DLQ/expiry
 
-Artemis thường gắn các property nguồn cho message được dead-letter, ví dụ:
+Artemis commonly attaches source properties to dead-lettered messages, such as:
 
 - `_AMQ_ORIG_ADDRESS`
 - `_AMQ_ORIG_QUEUE`
 - `_AMQ_ORIG_MESSAGE_ID`
 - `_AMQ_ORIG_ROUTING_TYPE`
 
-Các property này hữu ích để xác định message đến từ đâu. Chúng là metadata broker-specific; đừng dùng thay cho `eventId`, `orderId`, `sagaId` của ứng dụng. Khi replay, giữ nguyên **logical event ID** và lưu lại audit record gồm người thao tác, lý do, source/destination và thời điểm.
+These properties are helpful for identifying where a message originated. They are broker-specific metadata; never substitute them for application `eventId`, `orderId`, or `sagaId`. During replay, preserve the **logical event ID** and write an audit record noting operator, reason, source/destination, and timestamp.
 
-## 4. Instrument consumer: đo delivery, lỗi và tuổi message
+## 4. Instrumenting consumers: measuring deliveries, errors, and message age
 
-### 4.1. Consumer nên ghi những trường nào?
+### 4.1. Which fields should consumers log?
 
-Một log delivery có ích cho điều tra nên có:
+A useful delivery log for investigations should include:
 
-- `destination`, `consumerGroup` hoặc tên logical consumer.
-- `eventId`/`correlationId` để đối chiếu publisher, inbox và business record.
-- `JMSMessageID` để tìm physical message trong broker logs khi cần.
-- `JMSRedelivered`, `JMSXDeliveryCount` nếu provider hỗ trợ.
-- `JMSTimestamp` và `eventCreatedAt` để tính tuổi event.
-- `outcome`: `processed`, `duplicate`, `rolled_back`, `invalid`, `expired` (chỉ dùng nhãn có nghĩa rõ).
-- Exception class/type đã được phân loại; không log payload nhạy cảm hoặc credential.
+- `destination`, `consumerGroup`, or logical consumer name.
+- `eventId`/`correlationId` to cross-reference publisher, inbox, and business records.
+- `JMSMessageID` to locate the physical message in broker logs if needed.
+- `JMSRedelivered` and `JMSXDeliveryCount` when supported by the provider.
+- `JMSTimestamp` and `eventCreatedAt` to compute event age.
+- `outcome`: `processed`, `duplicate`, `rolled_back`, `invalid`, `expired` (use clear, well-defined labels).
+- Classified exception class/type; never log sensitive payloads or credentials.
 
-Không đưa `eventId`, `orderId`, username, raw exception message hoặc `JMSMessageID` thành **metric label**. Chúng có cardinality rất cao; dùng structured log hoặc trace attribute có kiểm soát.
+Never put `eventId`, `orderId`, username, raw exception message, or `JMSMessageID` into **metric labels**. They have very high cardinality; keep them in structured logs or controlled trace attributes.
 
-### 4.2. Project Spring Boot và consumer instrument đầy đủ
+### 4.2. Spring Boot project and full consumer instrumentation
 
-Dependencies cần có trong project Spring Boot 3.x:
+Required dependencies in a Spring Boot 3.x project:
 
 ```xml
 <dependency>
@@ -237,7 +237,7 @@ Dependencies cần có trong project Spring Boot 3.x:
 </dependency>
 ```
 
-Đây là các dependency trong `pom.xml` có Spring Boot BOM/parent tương ứng. Ví dụ cấu hình:
+These dependencies assume a `pom.xml` with the matching Spring Boot BOM/parent. Example configuration:
 
 ```yaml
 spring:
@@ -257,7 +257,7 @@ management:
         include: health,info,prometheus
 ```
 
-Tạo `MonitoredOrdersConsumer.java`:
+Create `MonitoredOrdersConsumer.java`:
 
 ```java
 package lab.monitoring;
@@ -354,9 +354,9 @@ public class MonitoredOrdersConsumer {
 }
 ```
 
-`/actuator/prometheus` xuất metric ứng dụng qua Micrometer. Nó không tự động biến mọi Artemis queue JMX attributes thành Prometheus metrics; broker metrics cần được thu thập riêng qua JMX exporter, Artemis metrics plugin hoặc hệ thống management/monitoring đã triển khai.
+`/actuator/prometheus` exports application metrics via Micrometer. It does not automatically turn Artemis queue JMX attributes into Prometheus metrics; broker metrics must be collected separately via JMX Exporter, the Artemis metrics plugin, or your deployed monitoring stack.
 
-Để listener rollback delivery khi handler ném exception, cấu hình container factory dùng JMS transacted session:
+For the listener to roll back delivery when the handler throws an exception, configure the container factory to use JMS transacted sessions:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -380,11 +380,11 @@ public class JmsMonitoringConfig {
 }
 ```
 
-Exception phải thoát khỏi method listener để container rollback. Nếu code bắt exception rồi log và return, listener có thể hoàn tất transaction và ACK message; redelivery metrics khi đó không tăng như kỳ vọng. Endpoint Prometheus/Actuator cần được bảo vệ bằng authentication/network policy; không mở metrics hoặc management broker ra internet công khai.
+Exceptions must propagate out of the listener method so the container rolls back. If your code catches, logs, and returns, the listener may commit the transaction and ACK the message, preventing expected redelivery metrics from increasing. Secure Prometheus/Actuator endpoints with authentication/network policies; never expose metrics or broker management to the public Internet.
 
-### 4.3. Đọc counter và tính redelivery ratio
+### 4.3. Reading counters and calculating redelivery ratio
 
-Consumer class ở mục 4.2 tăng `jms.consumer.deliveries` cho mỗi lần giao và `jms.consumer.redeliveries` khi provider đánh dấu message đã được giao trước đó. Trong một cửa sổ thời gian:
+The consumer class in section 4.2 increments `jms.consumer.deliveries` on every delivery and `jms.consumer.redeliveries` when the provider marks the message as previously delivered. Over a time window:
 
 \[
 \text{redelivery ratio} =
@@ -392,87 +392,87 @@ Consumer class ở mục 4.2 tăng `jms.consumer.deliveries` cho mỗi lần gia
 {\max(\Delta \text{deliveries}, 1)}
 \]
 
-Đây là tỷ lệ theo **delivery attempts**, không phải số event logic duy nhất bị lặp. Một event giao 10 lần sẽ đóng góp 10 attempts. Nếu cần đo event ID trùng về nghiệp vụ, tăng một counter riêng khi inbox phát hiện duplicate; không dùng event ID làm label.
+This ratio is based on **delivery attempts**, not unique duplicated logical events. One event delivered 10 times contributes 10 attempts. To count logical duplicate event IDs, increment a separate counter when the inbox detects a duplicate; never put event IDs in labels.
 
-Timer `jms.consumer.processing` đo thời gian thực thi handler. Timer `jms.consumer.message.age` đo độ tuổi event khi consumer nhận, dựa trên `eventCreatedAt` do producer ghi. Chỉ record tuổi khi property tồn tại và được quy ước là epoch milliseconds UTC; nếu thiếu/sai, tăng `jms.consumer.invalid_event_timestamp`. Exception xử lý vẫn phải truyền ra khỏi listener để container transaction rollback khi cần.
+Timer `jms.consumer.processing` measures handler execution duration. Timer `jms.consumer.message.age` measures event age at consumption using producer-written `eventCreatedAt`. Record age only when the property exists and follows the UTC epoch milliseconds convention; when missing/invalid, increment `jms.consumer.invalid_event_timestamp`. Processing exceptions must still escape the listener so container transactions roll back when needed.
 
-### 4.4. Xử lý duplicate vẫn là một outcome thành công
+### 4.4. Handling duplicates is still a successful outcome
 
-Với consumer dùng transactional inbox:
+With a consumer using a transactional inbox:
 
-1. Nhận message và đọc `eventId`.
-2. Trong một DB transaction, `INSERT inbox ... ON CONFLICT DO NOTHING`.
-3. Nếu row mới, thực hiện side effect và commit; nếu đã tồn tại, bỏ qua side effect.
-4. Chỉ sau khi DB transaction hoàn tất, listener mới return để JMS transaction commit/ACK.
+1. Receive message and extract `eventId`.
+2. Inside one DB transaction, run `INSERT inbox ... ON CONFLICT DO NOTHING`.
+3. If a new row is inserted, execute the side effect and commit; if already present, skip the side effect.
+4. Only after the DB transaction commits does the listener return so the JMS transaction commits/ACKs.
 
-Nên ghi `outcome=duplicate` để biết redelivery/replay đang diễn ra, nhưng không tăng business failure counter cho duplicate đã được xử lý an toàn. Nếu duplicate xuất hiện đột biến, điều tra publisher retry/ACK ambiguity/HA event replay.
+Log/record `outcome=duplicate` to track ongoing redeliveries/replays, without incrementing business failure counters for safely deduplicated messages. If duplicates spike unexpectedly, investigate publisher retries, ACK ambiguity, or HA event replays.
 
-## 5. DLQ: theo dõi backlog, nguồn gốc và vòng đời xử lý
+## 5. DLQ: tracking backlog, origin, and resolution lifecycle
 
-### 5.1. DLQ là hàng đợi điều tra, không phải thùng rác
+### 5.1. A DLQ is an investigation queue, not a trash can
 
-Message vào DLQ cần được phân loại:
+Messages entering the DLQ should be classified:
 
-| Nhóm | Ví dụ | Hành động |
+| Category | Example | Action |
 |---|---|---|
-| Poison payload | JSON/schema không hợp lệ, thiếu field bắt buộc | Lưu mẫu an toàn, sửa producer/consumer contract rồi replay có chọn lọc |
-| Business invariant | Order đã hủy, reservation không tồn tại | Xác định trạng thái nghiệp vụ; có thể cần compensation thay vì replay |
-| Dependency outage vượt retry budget | DB/downstream lỗi kéo dài | Xác nhận dependency đã phục hồi, replay có rate limit |
-| Authorization/configuration | Consumer thiếu quyền hoặc secret sai | Sửa ACL/secret trước; replay sau khi consumer có thể xử lý |
-| Version incompatibility | Producer gửi schema version consumer chưa hỗ trợ | Deploy tương thích hoặc chuyển đổi message theo quy trình có audit |
+| Poison payload | Invalid JSON/schema, missing required field | Safely capture sample, fix producer/consumer contract, then replay selectively |
+| Business invariant | Order already canceled, reservation missing | Verify business state; may require compensation instead of replay |
+| Dependency outage exceeding retry budget | Prolonged DB/downstream outage | Confirm dependency recovered, then replay with rate limiting |
+| Authorization/configuration | Consumer missing permissions or wrong secret | Fix ACL/secret first; replay once consumers can process |
+| Version incompatibility | Producer sending schema version unsupported by consumer | Deploy compatible code or transform messages under an audited procedure |
 
-DLQ tăng không phải lúc nào cũng do code lỗi. Nếu toàn bộ consumer không xác thực được, message vẫn có thể tích tụ ở source queue; nếu consumer kết nối được nhưng rollback liên tục, message có thể redeliver rồi vào DLQ. Cần đối chiếu security failures, consumer count, delivery count và DLQ arrivals theo thời gian.
+DLQ growth is not always a code bug. If all consumers fail authentication, messages accumulate on the source queue; if consumers connect yet roll back continuously, messages redeliver and land in the DLQ. Correlate security failures, consumer counts, delivery counts, and DLQ arrivals over time.
 
-### 5.2. Quy trình replay có kiểm soát
+### 5.2. Controlled replay procedure
 
-1. Browse DLQ, lấy metadata nguồn, event ID, schema version và lý do dead-letter; không ACK/xóa khi chỉ đang điều tra.
-2. Xác định source address/queue và owner của message.
-3. Kiểm tra inbox/business DB để biết side effect đã commit chưa. Đặc biệt với crash sau DB commit nhưng trước JMS ACK, message có thể đã được xử lý dù vẫn được replay/redeliver.
-4. Sửa nguyên nhân (code, schema, permission, dependency) và thử trên một bản sao/nhóm nhỏ.
-5. Replay giữ nguyên logical `eventId`/`commandId`; ghi audit ai replay, lúc nào, từ đâu tới đâu, lý do và batch ID.
-6. Giới hạn tốc độ replay, theo dõi redelivery/DLQ/expiry/consumer latency và dừng nếu lỗi tăng lại.
-7. Chỉ cleanup message DLQ sau khi kết quả nghiệp vụ đã được đối soát và retention cho phép.
+1. Browse the DLQ to extract source metadata, event IDs, schema versions, and dead-letter reasons; do not ACK/delete while merely investigating.
+2. Identify the source address/queue and message owner.
+3. Check the inbox/business DB to verify whether side effects already committed. Especially after a crash between DB commit and JMS ACK, the message may already be processed even though it appears for replay/redelivery.
+4. Fix the root cause (code, schema, permissions, dependency) and test on a copy/small subset.
+5. Replay preserving the logical `eventId`/`commandId`; audit who replayed, when, from where to where, reason, and batch ID.
+6. Rate-limit replay, monitor redelivery/DLQ/expiry/consumer latency, and halt if errors climb again.
+7. Clean up DLQ messages only after business outcomes are reconciled and retention allows.
 
-**Không tự động replay toàn bộ DLQ theo lịch** khi chưa sửa nguyên nhân. Nếu poison message vẫn lỗi, nó sẽ quay lại source queue, tiêu thụ retry budget rồi vào DLQ lần nữa; hệ thống tạo vòng lặp quản trị mà không giải quyết được sự cố.
+**Never schedule automatic blind replays of the entire DLQ** without fixing the root cause. Poison messages will simply re-enter the source queue, burn through the retry budget, and return to the DLQ—creating a management loop without resolving the incident.
 
-### 5.3. Những metric nên đặt cho DLQ
+### 5.3. Metrics to set up for DLQs
 
-| Metric | Alert gợi ý | Cách diễn giải |
+| Metric | Suggested alert | Interpretation |
 |---|---|---|
-| DLQ current count | `> 0` cho luồng tài chính/đơn hàng, hoặc vượt ngưỡng theo domain | Có message cần owner triage |
-| DLQ arrival rate | Tăng đột biến trong 5 phút | Một deployment/dependency có thể làm consumer rollback |
-| DLQ oldest age | Vượt SLA xử lý DLQ | Công việc điều tra bị tồn đọng |
-| DLQ replay rate | Replay vượt rate limit đã duyệt | Nguy cơ tạo tải hoặc duplicate side effect |
-| DLQ source distribution | Một source queue chiếm phần lớn arrivals | Khoanh vùng consumer/service lỗi |
+| DLQ current count | `> 0` for financial/order flows, or above domain threshold | Messages awaiting owner triage |
+| DLQ arrival rate | Sudden spike over 5 minutes | A deployment/dependency may be causing consumer rollbacks |
+| DLQ oldest age | Exceeds DLQ triage SLA | Investigation backlog is stalling |
+| DLQ replay rate | Replay exceeds approved rate limit | Risk of overload or duplicate side effects |
+| DLQ source distribution | One source queue accounts for most arrivals | Pinpoint failing consumer/service |
 
-Alert theo **queue/domain**, không chỉ một DLQ chung. Nếu dùng một DLQ cho nhiều domain, giữ `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE` và event metadata để phân loại; dashboard phải thể hiện nguồn message.
+Alert per **queue/domain**, not just on one global DLQ. If multiple domains share a DLQ, keep `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE` and event metadata for classification; dashboards must break down message origins.
 
-## 6. Expiry: đo message đã hết hạn và lý do hết hạn
+## 6. Expiry: measuring expired messages and why they expired
 
-### 6.1. Expiry tăng có thể là dấu hiệu SLA bị phá vỡ
+### 6.1. Rising expiry can signal broken SLAs
 
-Một message có TTL 60 giây nhưng queue backlog khiến consumer chỉ nhận sau 90 giây. Broker đã hết hạn message; consumer không nhìn thấy event đó trong queue ready. Điều này có thể là hành vi đúng theo contract (event quá cũ không còn hữu ích), hoặc là sự cố capacity cần xử lý.
+A message has a 60-second TTL, yet queue backlog delays delivery until 90 seconds. The broker expires the message; consumers never see it in the ready queue. This may be intended contract behavior (stale event no longer useful) or a capacity incident requiring action.
 
-Các câu hỏi:
+Questions to ask:
 
-- TTL được producer đặt theo loại event hay mọi message dùng một giá trị mặc định?
-- Event có cần xử lý ngay cả khi quá hạn (ví dụ settlement/audit), hay được phép loại?
-- `eventCreatedAt` có bị lệch đồng hồ giữa các producer?
-- Backlog tăng do consumer throughput, broker paging, outage hay consumer authorization?
-- Expiry address có đang nhận message và có retention/owner không?
+- Is TTL set per event type by producers or using a global default?
+- Must the event still be processed even if late (e.g., settlement/audit), or is discarding allowed?
+- Is `eventCreatedAt` skewed across producer clocks?
+- Did backlog grow due to consumer throughput, broker paging, outages, or consumer authorization?
+- Is an expiry address actually receiving messages with proper retention and ownership?
 
-### 6.2. Tách expiry khỏi DLQ trong dashboard
+### 6.2. Separate expiry from DLQ on dashboards
 
-Không gộp `Expired` và `DeadLettered` thành `Failed`:
+Never lump `Expired` and `DeadLettered` into `Failed`:
 
-- **Expired:** quá deadline/TTL, có thể đã không còn giá trị xử lý.
-- **Dead-lettered:** không xử lý thành công sau retry policy hoặc bị quản trị chuyển đi; vẫn có thể cần sửa và replay.
+- **Expired:** passed its deadline/TTL; may no longer have processing value.
+- **Dead-lettered:** failed processing after retry policy or moved administratively; may still need fixing and replay.
 
-Nếu expiry address không được cấu hình, message hết hạn có thể bị loại theo broker behavior; vì vậy `MessagesExpired` counter và application-side event counts vẫn cần được quan sát. Không giả định expiry queue luôn có sẵn chỉ vì TTL được đặt ở producer.
+If no expiry address is configured, expired messages may be discarded per broker behavior; thus both `MessagesExpired` counters and app-side event counts must be watched. Never assume an expiry queue exists solely because producers set TTLs.
 
-### 6.3. Ví dụ TTL theo deadline nghiệp vụ
+### 6.3. Example TTL from a business deadline
 
-Producer có thể đặt TTL dựa trên deadline còn lại:
+Producers can compute TTL from remaining deadline:
 
 ```java
 long remainingMillis =
@@ -481,17 +481,17 @@ producer.setTimeToLive(remainingMillis);
 producer.send(message);
 ```
 
-Nếu `remainingMillis == 0`, ứng dụng nên quyết định rõ: từ chối phát event, lưu trạng thái expired/pending review, hay gửi một event có semantics khác. Đừng gửi message TTL 0 mà không hiểu JMS semantics: **TTL 0 thường biểu thị không đặt expiration**, không phải “hết hạn ngay”.
+If `remainingMillis == 0`, the app should make an explicit choice: reject publishing, record expired/pending-review state, or emit an event with different semantics. Never send with TTL 0 without understanding JMS semantics: **TTL 0 typically means no expiration**, not “expire immediately.”
 
-Với event bắt buộc lưu dấu vết, có thể để message hết hạn khỏi luồng xử lý chính nhưng ghi outbox/audit record trong DB. Không dựa vào expiry queue làm kho lưu trữ audit dài hạn.
+For events requiring an audit trail, you can let the message expire off the hot processing path while retaining an outbox/audit record in the DB. Never rely on the expiry queue as a long-term audit archive.
 
-## 7. Authentication và authorization: theo dõi từ kết nối đến thao tác
+## 7. Authentication and authorization: monitoring from connection to operation
 
-### 7.1. Bật security và giới hạn quyền theo address
+### 7.1. Enable security and scope permissions per address
 
-Trong Artemis, security phải được bật và user/role được quản lý bằng cơ chế cấu hình/realm phù hợp. Ví dụ phần `<security-settings>` trong `broker.xml`:
+In Artemis, enable security and manage users/roles through an appropriate realm/config mechanism. Example `<security-settings>` in `broker.xml`:
 
-Trong khối `<core>`, xác nhận `<security-enabled>true</security-enabled>` đang bật. Security settings chỉ ánh xạ role/permission; nó không tự tạo user hay gán secret.
+Inside `<core>`, verify `<security-enabled>true</security-enabled>` is enabled. Security settings only map roles/permissions; they do not create users or assign secrets.
 
 ```xml
 <security-setting match="orders.#">
@@ -502,101 +502,101 @@ Trong khối `<core>`, xác nhận `<security-enabled>true</security-enabled>` �
 </security-setting>
 ```
 
-Đây là minh họa quyền theo address pattern. Trong triển khai thật:
+This illustrates permissions by address pattern. In real deployments:
 
-- Tạo role và gán user vào role bằng user store/JAAS/LDAP/identity provider đã chọn; không đặt mật khẩu production vào `broker.xml`.
-- Producer chỉ cần `send` vào address liên quan; consumer chỉ cần `consume`; monitor có quyền browse/read metrics cần thiết; admin mới có `manage`.
-- Nếu ứng dụng cần durable subscription hoặc tạo queue động, cấp đúng quyền `createDurableQueue`/`createNonDurableQueue` và delete tương ứng theo nhu cầu. Tốt hơn là provision destination trước và không cấp quyền create/delete rộng.
-- Xem xét pattern cụ thể hơn cho `payments.#`, `inventory.#`, `orders.#`; không dùng `match="#"` với quyền rộng cho toàn bộ application users.
-- Kiểm tra wildcard matching và security settings hiệu lực trên broker version đang chạy.
+- Create roles and assign users via your chosen user store/JAAS/LDAP/identity provider; never put production passwords in `broker.xml`.
+- Producers need only `send` on relevant addresses; consumers need only `consume`; monitors get needed browse/metrics-read rights; only admins get `manage`.
+- If apps require durable subscriptions or dynamic queue creation, grant exact `createDurableQueue`/`createNonDurableQueue` and delete permissions as needed. Better yet, pre-provision destinations and avoid broad create/delete rights.
+- Use specific patterns for `payments.#`, `inventory.#`, and `orders.#`; never use `match="#"` with broad permissions for all application users.
+- Verify wildcard matching and effective security settings on your running broker version.
 
-### 7.2. Authentication failure và authorization denial
+### 7.2. Authentication failures vs. authorization denials
 
-| Bước | Lỗi | Ví dụ |
+| Step | Failure | Example |
 |---|---|---|
-| TLS handshake | Client không thiết lập được kênh TLS | CA/hostname/certificate không hợp lệ |
-| SASL/login | Broker không chấp nhận danh tính | User/password sai, user disabled, mechanism mismatch |
-| Connection/session | Client đã xác thực nhưng session/resource creation thất bại | Broker không cho tạo resource hoặc client protocol không tương thích |
-| Send | Không có quyền gửi vào address | Role thiếu `send` |
-| Consume | Không có quyền nhận từ queue | Role thiếu `consume` |
-| Browse/manage | Không có quyền giám sát/quản trị | Role thiếu `browse`/`manage` |
+| TLS handshake | Client cannot establish TLS channel | Invalid CA/hostname/certificate |
+| SASL/login | Broker rejects identity | Wrong user/password, disabled user, mechanism mismatch |
+| Connection/session | Authenticated client fails session/resource creation | Broker forbids resource creation or incompatible protocol |
+| Send | Missing send permission on address | Role lacks `send` |
+| Consume | Missing consume permission on queue | Role lacks `consume` |
+| Browse/manage | Missing monitoring/admin permission | Role lacks `browse`/`manage` |
 
-Một số provider chỉ báo lỗi khi thực hiện operation cụ thể. Vì vậy health check chỉ tạo connection có thể **không phát hiện thiếu quyền consume**; cần kiểm tra quyền theo vai trò trên destination lab hoặc qua broker management.
+Some providers report errors only when a specific operation executes. Therefore, a health check that merely opens a connection may **miss missing consume permissions**; test role permissions on a lab destination or via broker management.
 
-### 7.3. Rotation secret không làm gián đoạn đồng loạt
+### 7.3. Secret rotation without simultaneous outages
 
-Quy trình rotation an toàn:
+Safe rotation procedure:
 
-1. Tạo credential/secret version mới và cấp đúng role trước.
-2. Deploy một nhóm nhỏ consumer với secret mới; xác nhận authentication success và consumer count.
-3. Chuyển dần toàn bộ instances; theo dõi lỗi login/permission denied và reconnect churn.
-4. Thu hồi secret cũ sau khi không còn client sử dụng.
-5. Không log giá trị secret, token, URI chứa password hoặc full environment variables.
+1. Create the new credential/secret version and assign proper roles first.
+2. Deploy a small canary group of consumers with the new secret; verify authentication success and consumer count.
+3. Roll out across remaining instances; watch login/permission-denied rates and reconnect churn.
+4. Revoke the old secret once no clients still use it.
+5. Never log secret values, tokens, URIs containing passwords, or full environment variables.
 
-Nếu secret mới kết nối được nhưng `send`/`consume` bị từ chối, kiểm tra role mapping và address pattern; không rollback secret chỉ để che lỗi ACL. Nếu TLS certificate thay đổi, xác minh truststore/hostname/chain trước khi chuyển toàn bộ clients.
+If the new secret connects yet `send`/`consume` fails, check role mappings and address patterns; never roll back a secret simply to mask an ACL error. When TLS certificates change, verify truststores, hostnames, and chains before switching all clients.
 
-## 8. Thu thập metric từ Artemis: queue controls, JMX và exporter
+## 8. Collecting metrics from Artemis: queue controls, JMX, and exporters
 
-### 8.1. Chọn đúng nguồn metric
+### 8.1. Choose the right metric sources
 
-Artemis cung cấp management API/JMX cho broker, address và queue. Một hệ thống monitoring có thể lấy thuộc tính queue control như:
+Artemis offers management API/JMX access for broker, addresses, and queues. Monitoring systems can collect queue control attributes such as:
 
-| Thuộc tính quản trị | Dùng trong dashboard |
+| Management attribute | Dashboard usage |
 |---|---|
-| `MessageCount` | Backlog hiện tại theo queue |
-| `MessagesAdded` | Tốc độ message đi vào |
-| `MessagesAcknowledged` | Tốc độ xử lý/ACK thành công |
-| `MessagesExpired` | Tốc độ hết hạn |
-| `MessagesKilled` | Message bị kill/dead-letter/remove theo semantics broker |
-| `DeliveringCount` | Message đang in-flight |
-| `ScheduledCount` | Message chờ scheduled/redelivery |
-| `ConsumerCount` | Số consumers hiện gắn |
+| `MessageCount` | Current backlog per queue |
+| `MessagesAdded` | Ingress message rate |
+| `MessagesAcknowledged` | Successful processing/ACK rate |
+| `MessagesExpired` | Expiration rate |
+| `MessagesKilled` | Messages killed/dead-lettered/removed per broker semantics |
+| `DeliveringCount` | In-flight messages |
+| `ScheduledCount` | Messages awaiting scheduled/redelivery delivery |
+| `ConsumerCount` | Currently attached consumers |
 
-Các nguồn có thể dùng:
+Available collection paths:
 
-1. **Artemis management console/JMX:** điều tra theo broker, address, queue và xem attributes/operations.
-2. **JMX exporter:** scrape MBeans từ broker hoặc management endpoint được bảo vệ; mapping tên MBean/attribute thành metric cần được kiểm tra sau khi nâng cấp broker.
-3. **Artemis metrics plugin/Prometheus integration:** nếu phiên bản và deployment hỗ trợ, cấu hình exporter theo tài liệu đúng version.
-4. **Application Micrometer:** đo delivery attempts, redelivery, processing latency, event age và business outcomes ở consumer.
+1. **Artemis management console/JMX:** inspect by broker, address, and queue, viewing attributes/operations.
+2. **JMX exporter:** scrape MBeans from the broker or a secured management endpoint; verify MBean/attribute mappings after broker upgrades.
+3. **Artemis metrics plugin/Prometheus integration:** when supported by your version and deployment, configure the exporter per version docs.
+4. **Application Micrometer:** measure delivery attempts, redeliveries, processing latency, event age, and business outcomes in consumers.
 
-**Không nhầm `/actuator/prometheus` của Spring Boot với metrics broker.** Endpoint đó chỉ xuất metric ứng dụng đã đăng ký/được bind. Nếu muốn xem `MessagesExpired` hay `DeliveringCount`, cần scrape broker management/JMX hoặc plugin tương ứng.
+**Do not confuse Spring Boot `/actuator/prometheus` with broker metrics.** That endpoint exports only registered/bound application metrics. To observe `MessagesExpired` or `DeliveringCount`, scrape broker management/JMX or the broker metrics plugin.
 
-### 8.2. Counter và gauge cần dashboard hóa đúng
+### 8.2. Expose counters and gauges properly on dashboards
 
-- Với counter cumulative, dùng rate/delta trong cửa sổ; xử lý reset khi broker restart hoặc queue recreate.
-- Với gauge, dùng giá trị hiện tại; không lấy rate của gauge như counter.
-- Gắn nhãn `broker`, `address`, `queue`, `routing_type`, `environment` ở mức cardinality kiểm soát.
-- Không gắn `eventId`, `JMSMessageID`, username, client IP ngẫu nhiên hoặc exception text vào metric labels.
-- Trong HA, ghi node/role để biết metric đang đến từ primary nào và không cộng double cả primary lẫn backup nếu exporter scrape cả hai.
+- For cumulative counters, use windowed rates/deltas; handle resets on broker restart or queue recreation.
+- For gauges, use current values; never take `rate()` of a gauge as if it were a counter.
+- Attach bounded-cardinality labels like `broker`, `address`, `queue`, `routing_type`, and `environment`.
+- Never attach `eventId`, `JMSMessageID`, username, arbitrary client IP, or exception text as metric labels.
+- In HA, record node/role so dashboards identify the active primary and do not double-count both primary and backup when exporters scrape both.
 
-Ví dụ dashboard nên có các panel:
+Suggested dashboard panels:
 
-| Panel | Biểu đồ | Mục đích |
+| Panel | Charts | Purpose |
 |---|---|---|
-| Queue flow | `rate(MessagesAdded)` và `rate(MessagesAcknowledged)` | Xác định ingress có vượt throughput |
-| Queue state | `MessageCount`, `DeliveringCount`, `ScheduledCount` | Phân biệt ready/in-flight/scheduled |
-| Redelivery | `rate(jms.consumer.redeliveries)` và redelivery ratio | Phát hiện rollback loop |
-| DLQ | Count, arrivals, oldest age theo source | Tìm message cần triage |
-| Expiry | Expired rate, expiry queue count, event age | Phát hiện SLA/TTL không phù hợp |
-| Security | Authentication failures, authorization denials, TLS errors | Phát hiện secret/ACL/certificate issue |
-| Runtime | Consumer count, processing p95/p99, reconnects | Đánh giá consumer và broker stability |
+| Queue flow | `rate(MessagesAdded)` and `rate(MessagesAcknowledged)` | Identify whether ingress exceeds throughput |
+| Queue state | `MessageCount`, `DeliveringCount`, `ScheduledCount` | Separate ready/in-flight/scheduled |
+| Redelivery | `rate(jms.consumer.redeliveries)` and redelivery ratio | Detect rollback loops |
+| DLQ | Count, arrivals, oldest age by source | Find messages needing triage |
+| Expiry | Expired rate, expiry queue count, event age | Spot misaligned SLAs/TTLs |
+| Security | Authentication failures, authorization denials, TLS errors | Catch secret/ACL/certificate issues |
+| Runtime | Consumer count, processing p95/p99, reconnects | Assess consumer and broker stability |
 
-### 8.3. Ví dụ PromQL ở tầng ứng dụng
+### 8.3. Application-layer PromQL examples
 
-Tên metric Prometheus thường được Micrometer chuẩn hóa thành dạng có hậu tố `_total` với Counter; tên thực tế cần xác nhận ở endpoint `/actuator/prometheus`.
+Prometheus metric names emitted by Micrometer typically append `_total` to Counters; verify exact names at `/actuator/prometheus`.
 
 ```promql
-# Redelivery ratio trong 5 phút.
+# Redelivery ratio over 5 minutes.
 sum(rate(jms_consumer_redeliveries_total[5m]))
 /
 clamp_min(sum(rate(jms_consumer_deliveries_total[5m])), 1e-9)
 
-# Tổng số attempt redelivery theo destination.
+# Total redelivery attempts per destination.
 sum by (destination) (
   increase(jms_consumer_redeliveries_total[15m])
 )
 
-# Processing p95 nếu Timer được export thành histogram.
+# Processing p95 if Timer is exported as a histogram.
 histogram_quantile(
   0.95,
   sum by (le, destination) (
@@ -605,32 +605,32 @@ histogram_quantile(
 )
 ```
 
-Tên metric trong ví dụ là **quy ước theo tên Counter/Timer đã khai báo**, không phải tên mặc định của Artemis. Kiểm tra scrape output để điều chỉnh. `clamp_min` tránh chia cho 0 nhưng khi denominator gần 0, ratio có thể không mang ý nghĩa; alert cần thêm điều kiện có lưu lượng tối thiểu.
+Metric names here follow the **naming convention of the declared Counters/Timers**, not Artemis defaults. Verify scrape output and adjust. `clamp_min` prevents division by zero, though near-zero denominators yield noisy ratios; pair alerts with a minimum traffic threshold.
 
-### 8.4. Alert theo ngưỡng và theo tốc độ thay đổi
+### 8.4. Alerting by threshold and rate of change
 
-Ví dụ rule logic (ngưỡng cần điều chỉnh theo SLA của hệ thống):
+Example rule logic (tune thresholds to your system's SLAs):
 
-| Alert | Điều kiện gợi ý | Mức độ |
+| Alert | Suggested condition | Severity |
 |---|---|---|
-| `OrdersRedeliveryHigh` | Redelivery ratio > 5% trong 10 phút **và** delivery rate vượt lưu lượng tối thiểu | Warning |
-| `OrdersRedeliveryCritical` | Redelivery ratio > 25% liên tục 5 phút, throughput ACK giảm | Critical |
-| `OrdersDLQNotEmpty` | DLQ của orders có message mới | Warning/Critical tùy domain |
-| `OrdersDLQOldestTooOld` | Tuổi message DLQ vượt SLA triage | Critical |
-| `OrdersExpirySpike` | Expired rate vượt baseline và event age/backlog tăng | Warning |
-| `BrokerAuthFailures` | Login/permission failures vượt baseline hoặc xuất hiện từ nhiều instance | Warning/Critical |
-| `ConsumerMissing` | Consumer count = 0 trong khi queue có backlog | Critical |
-| `BrokerDiskPressure` | Paging/storage disk usage tiến gần quota/volume limit | Critical |
+| `OrdersRedeliveryHigh` | Redelivery ratio > 5% for 10 minutes **and** delivery rate above minimum traffic | Warning |
+| `OrdersRedeliveryCritical` | Redelivery ratio > 25% continuously for 5 minutes, ACK throughput dropping | Critical |
+| `OrdersDLQNotEmpty` | Orders DLQ receives new messages | Warning/Critical per domain |
+| `OrdersDLQOldestTooOld` | DLQ message age exceeds triage SLA | Critical |
+| `OrdersExpirySpike` | Expired rate exceeds baseline while event age/backlog rises | Warning |
+| `BrokerAuthFailures` | Login/permission failures exceed baseline or span multiple instances | Warning/Critical |
+| `ConsumerMissing` | Consumer count = 0 while queue has backlog | Critical |
+| `BrokerDiskPressure` | Paging/storage disk usage nears quota/volume limit | Critical |
 
-Không đặt alert redelivery ratio đơn lẻ mà thiếu throughput: một message retry hai lần trong một giờ lưu lượng rất thấp có thể tạo ratio 50% nhưng chưa chắc là outage. Kết hợp **absolute count, rate, age, business impact và thời gian kéo dài**.
+Never alert on redelivery ratio alone without a traffic floor: one message retrying twice during a very quiet hour yields a 50% ratio without indicating an outage. Combine **absolute counts, rates, ages, business impact, and sustained duration**.
 
-## 9. Classic: theo dõi redelivery, DLQ và expiry theo cơ chế riêng
+## 9. Classic: monitoring redelivery, DLQ, and expiry with its own mechanisms
 
-ActiveMQ Classic có các cơ chế client/broker khác Artemis. Cấu hình redelivery thường gặp ở JMS client qua `RedeliveryPolicy`; poison message được xử lý qua dead-letter strategy của broker. Đừng áp dụng trực tiếp `address-setting`, `dead-letter-address` hay Artemis JMX queue attributes cho Classic.
+ActiveMQ Classic uses different client/broker mechanisms than Artemis. Redelivery is commonly configured on the JMS client via `RedeliveryPolicy`; poison messages follow the broker's dead-letter strategy. Never apply Artemis's `address-setting`, `dead-letter-address`, or JMX queue attributes directly to Classic.
 
-### 9.1. Ví dụ Dead Letter Strategy của Classic
+### 9.1. Classic Dead Letter Strategy example
 
-Đoạn dưới đây là fragment của `destinationPolicy` trong `activemq.xml` hiện có:
+Fragment inside `destinationPolicy` in an existing `activemq.xml`:
 
 ```xml
 <destinationPolicy>
@@ -648,11 +648,11 @@ ActiveMQ Classic có các cơ chế client/broker khác Artemis. Cấu hình red
 </destinationPolicy>
 ```
 
-Với individual dead-letter strategy, message từ queue `orders.in` thường được chuyển tới DLQ tương ứng có prefix, ví dụ `DLQ.orders.in` theo cấu hình. Cần tạo/provision và phân quyền phù hợp; không mặc định mọi message đều nằm trong `ActiveMQ.DLQ` khi đã chọn individual strategy.
+With an individual dead-letter strategy, messages from `orders.in` typically route to a prefixed DLQ like `DLQ.orders.in` per configuration. Provision and authorize these queues properly; do not assume every message lands in `ActiveMQ.DLQ` once an individual strategy is enabled.
 
 ### 9.2. Client RedeliveryPolicy
 
-Ví dụ Classic JMS client:
+Classic JMS client example:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -670,23 +670,23 @@ policy.setUseCollisionAvoidance(true);
 policy.setCollisionAvoidancePercent((short) 15);
 ```
 
-`maximumRedeliveries` là số lần **giao lại** trong Classic client policy; không sao chép số `max-delivery-attempts` của Artemis mà không đổi cách đếm. Khi hết lượt, client/provider gửi poison acknowledgment để broker dead-letter theo strategy.
+`maximumRedeliveries` is the number of **redeliveries** in Classic's client policy; do not copy Artemis's `max-delivery-attempts` value without adjusting for how attempts are counted. Once exhausted, the client/provider sends a poison acknowledgment so the broker dead-letters the message per strategy.
 
-### 9.3. Expired messages và DLQ của Classic
+### 9.3. Classic expired messages and DLQ
 
-Classic xử lý expired message theo broker policy và dead-letter strategy; có tùy chọn `processExpired` để điều khiển có đưa expired message vào DLQ hay không. Cần quyết định rõ:
+Classic handles expired messages according to broker policies and dead-letter strategies; `processExpired` controls whether expired messages go to the DLQ. Decide explicitly:
 
-- Nếu expired event không còn giá trị, tránh trộn với poison messages cần replay.
-- Nếu cần audit expired events, cấu hình destination/quy trình lưu riêng và kiểm soát retention.
-- Quan sát expired count và DLQ arrivals bằng broker JMX/management hoặc exporter tương thích Classic.
+- If expired events carry no remaining value, avoid mixing them with poison messages meant for replay.
+- If expired events require auditing, configure a dedicated destination/retention workflow.
+- Monitor expired counts and DLQ arrivals via Classic JMX/management or a Classic-compatible exporter.
 
-**Không giả định** `processExpired` có cùng ý nghĩa với Artemis `expiry-address`. Xác minh cú pháp, mặc định và hành vi của đúng phiên bản Classic đang dùng.
+**Do not assume** `processExpired` has identical semantics to Artemis `expiry-address`. Verify exact syntax, defaults, and behavior for your Classic version.
 
-### 9.4. Classic JMX và authorization
+### 9.4. Classic JMX and authorization
 
-Classic thường cung cấp các thuộc tính queue/topic qua JMX như enqueue/dequeue/dispatch counts, queue size, in-flight count, expired count, consumer/producer count và enqueue time. Tên MBean/attribute cần xác nhận trên đúng version và cấu hình JMX; khi export Prometheus, tránh scrape cả broker replicas rồi cộng trùng.
+Classic exposes queue/topic JMX attributes such as enqueue/dequeue/dispatch counts, queue size, in-flight count, expired count, consumer/producer counts, and enqueue time. Verify MBean/attribute names on your exact version and JMX config; when exporting to Prometheus, avoid double-counting across broker replicas.
 
-Ví dụ fragment authorization cho Classic (cấu hình trong plugin/authorization map phù hợp của broker):
+Example Classic authorization fragment (placed in the broker's authorization plugin/map):
 
 ```xml
 <authorizationEntry queue="orders.>"
@@ -695,54 +695,54 @@ Ví dụ fragment authorization cho Classic (cấu hình trong plugin/authorizat
     admin="ops-admin"/>
 ```
 
-Quyền `read`/`write`/`admin` của Classic không phải tên permission Artemis `consume`/`send`/`manage`. Authentication plugin/JAAS/LDAP và authorization map phải được cấu hình đúng; log broker giúp phân biệt user không hợp lệ với user đã login nhưng thiếu quyền.
+Classic's `read`/`write`/`admin` rights are not Artemis's `consume`/`send`/`manage` permissions. Configure the authentication plugin/JAAS/LDAP and authorization map properly; broker logs distinguish invalid users from authenticated users lacking permissions.
 
-## 10. Runbook: xử lý redelivery, DLQ, expiry và auth failures
+## 10. Runbook: handling redeliveries, DLQ, expiry, and auth failures
 
-### 10.1. Khi redelivery tăng đột biến
+### 10.1. When redeliveries spike
 
-1. Xác định source queue/address, consumer group, event type và thời điểm bắt đầu; so với release/deployment gần nhất.
-2. So redelivery attempts với tổng deliveries, ACK throughput, processing p95/p99, rollback rate và downstream errors.
-3. Chọn một số event ID đại diện, kiểm tra delivery count, exception class, inbox DB và business side effects.
-4. Phân loại lỗi transient (timeout/503), permanent (schema invalid), authorization/configuration hoặc business invariant.
-5. Với outage diện rộng, giảm/pause consumer có kiểm soát hoặc giới hạn concurrency; không để mọi replica retry đồng loạt.
-6. Xác minh backoff/max attempts/DLQ policy thực sự áp dụng cho address/queue đó.
-7. Sau khi dependency/code hồi phục, mở consumer dần và theo dõi backlog age, redelivery ratio và DLQ arrivals.
+1. Identify source queue/address, consumer group, event type, and start time; correlate with recent releases/deployments.
+2. Compare redelivery attempts against total deliveries, ACK throughput, processing p95/p99, rollback rate, and downstream errors.
+3. Sample representative event IDs and inspect delivery counts, exception classes, inbox DB rows, and business side effects.
+4. Classify failures as transient (timeouts/503s), permanent (invalid schema), authorization/configuration, or business invariant violations.
+5. During widespread outages, pause/throttle consumers cleanly or cap concurrency; do not let all replicas hammer retries simultaneously.
+6. Verify which backoff/max-attempts/DLQ policy actually applies to that address/queue.
+7. After the dependency/code recovers, ramp consumers back up gradually while watching backlog age, redelivery ratio, and DLQ arrivals.
 
-### 10.2. Khi DLQ có message mới
+### 10.2. When new messages hit the DLQ
 
-1. Ghi nhận DLQ count/arrival rate/oldest age và nguồn `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE` (Artemis) hoặc metadata tương ứng (Classic).
-2. Browse có giới hạn, không ACK/purge trong bước điều tra.
-3. Dùng event ID tìm log/traces, inbox row, database state và lần xử lý cuối.
-4. Xác định message là poison payload, lỗi dependency, auth, business rejection hay phiên bản schema.
-5. Sửa nguyên nhân; replay một message/lô nhỏ với tốc độ giới hạn và giữ event ID logic.
-6. Đối chiếu số event replay với số side effects, không chỉ thấy DLQ giảm là tuyên bố thành công.
+1. Record DLQ count/arrival rate/oldest age and origins `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE` (Artemis) or equivalent metadata (Classic).
+2. Browse selectively without ACKing/purging during investigation.
+3. Use event IDs to look up logs/traces, inbox rows, database state, and the last processing attempt.
+4. Determine whether the message failed from a poison payload, dependency outage, auth issue, business rejection, or schema mismatch.
+5. Fix the root cause; replay a single message or small batch under rate limits while keeping the logical event ID.
+6. Reconcile replayed events against committed side effects; never declare success simply because the DLQ shrank.
 
-### 10.3. Khi expiry tăng
+### 10.3. When expiry rises
 
-1. Đối chiếu TTL theo event type, `eventCreatedAt`, `JMSTimestamp`, clock skew và backlog age.
-2. Xem consumer count/throughput, scheduled deliveries, paging/disk và thời gian outage.
-3. Phân biệt event đã hết giá trị với event bắt buộc audit/settlement.
-4. Nếu TTL quá ngắn, sửa contract/producer deadline có kiểm soát; không tăng TTL đại trà để che backlog.
-5. Nếu consumer capacity thấp, xử lý throughput/scale hoặc pause ingress; tăng TTL một mình chỉ dời thời điểm hết hạn.
-6. Lưu audit/expiry event theo retention; chỉ replay expired event khi domain owner xác nhận còn hợp lệ.
+1. Check TTLs by event type, `eventCreatedAt`, `JMSTimestamp`, clock skew, and backlog age.
+2. Inspect consumer count/throughput, scheduled deliveries, paging/disk, and outage windows.
+3. Separate events that genuinely expired from events requiring audit/settlement.
+4. If TTL is too short, fix the producer/contract deadline thoughtfully; never raise TTLs across the board to mask backlogs.
+5. If consumer capacity is too low, fix throughput/scaling or throttle ingress; raising TTL alone only delays expiration.
+6. Retain audit/expiry records per retention policy; replay expired events only when the domain owner confirms validity.
 
-### 10.4. Khi authentication/authorization failures tăng
+### 10.4. When authentication/authorization failures rise
 
-1. Phân loại TLS handshake, SASL/login, permission denied và protocol/endpoint mismatch.
-2. Phân nhóm theo app, pod, broker node, credential version và destination; không ghi password/token.
-3. Kiểm tra secret rotation, role membership, wildcard security match, connector/acceptor, truststore và certificate expiry.
-4. Kiểm thử bằng một client với **đúng principal của ứng dụng**, không dùng admin account để chứng minh app có quyền.
-5. Khôi phục theo từng nhóm instance; theo dõi login success, consumer count và denied operations.
-6. Không tăng quyền `manage` hoặc quyền create/delete destination rộng để chữa lỗi thiếu `consume`/`send`.
+1. Classify TLS handshakes, SASL/logins, permission denials, and protocol/endpoint mismatches.
+2. Group by app, pod, broker node, credential version, and destination; never log passwords/tokens.
+3. Inspect secret rotations, role memberships, wildcard security matches, connectors/acceptors, truststores, and cert expirations.
+4. Test with a client using the **application's actual principal**, not an admin account that masks ACL errors.
+5. Roll out fixes per instance group; watch login successes, consumer counts, and denied operations.
+6. Never grant broad `manage` or destination create/delete permissions to work around missing `consume`/`send` rights.
 
-## 11. Bài lab: quan sát đủ bốn loại sự kiện
+## 11. Lab: observing all four event types
 
-Lab dùng một Artemis instance có queue `orders.in`, `DLQ`, `ExpiryQueue`, policy ở mục 3, và một ứng dụng Spring Boot 3 có consumer transacted ở mục 4. Chỉ dùng dữ liệu giả lập; không chạy trên broker production.
+The lab uses an Artemis instance with queues `orders.in`, `DLQ`, `ExpiryQueue`, the policies from section 3, and a Spring Boot 3 app running the transacted consumer from section 4. Use synthetic data only; never run against a production broker.
 
-### 11.1. Kiểm tra redelivery và DLQ
+### 11.1. Testing redelivery and DLQ
 
-Tạo một message có property `eventId` và payload đánh dấu lỗi:
+Create a message with an `eventId` property and a failure-trigger payload/property:
 
 ```java
 TextMessage message = session.createTextMessage("LAB_POISON");
@@ -751,7 +751,7 @@ message.setBooleanProperty("forceFailure", true);
 producer.send(message);
 ```
 
-Trong listener lab, ném exception khi `forceFailure=true`:
+In the lab listener, throw an exception when `forceFailure=true`:
 
 ```java
 if (message.getBooleanProperty("forceFailure")) {
@@ -759,16 +759,16 @@ if (message.getBooleanProperty("forceFailure")) {
 }
 ```
 
-Với listener container `sessionTransacted=true`, exception thoát khỏi method sẽ rollback JMS session. Theo dõi:
+With `sessionTransacted=true` on the listener container, an exception escaping the method rolls back the JMS session. Observe:
 
-- Consumer log: `JMSRedelivered`, `JMSXDeliveryCount`, `eventId`.
+- Consumer logs: `JMSRedelivered`, `JMSXDeliveryCount`, `eventId`.
 - Broker queue control: `DeliveringCount`, `ScheduledCount`, `MessagesAcknowledged`.
-- Sau khi hết delivery attempts: DLQ `MessageCount`/`MessagesAdded` tăng, metadata source address/queue được giữ.
-- Consumer không được nuốt exception rồi return, vì như vậy có thể ACK message và lab không tạo redelivery như mong đợi.
+- After exhausting delivery attempts: DLQ `MessageCount`/`MessagesAdded` increases, with source address/queue metadata preserved.
+- The consumer must not swallow the exception and return, otherwise the container may ACK the message and no redelivery will occur.
 
-### 11.2. Kiểm tra expiry
+### 11.2. Testing expiry
 
-Gửi một message persistent với TTL ngắn:
+Send a persistent message with a short TTL:
 
 ```java
 TextMessage expiring = session.createTextMessage("LAB_EXPIRES");
@@ -778,80 +778,80 @@ producer.setTimeToLive(2_000L);
 producer.send(expiring);
 ```
 
-Tạm dừng consumer lab lâu hơn TTL, sau đó xem `ExpiryQueue`/`MessagesExpired`. Nếu consumer nhận trước khi hết hạn, thử nghiệm chưa chứng minh expiry; cần đảm bảo consumer dừng và không có instance khác nhận queue.
+Pause the lab consumer longer than the TTL, then inspect `ExpiryQueue`/`MessagesExpired`. If a consumer receives the message before expiration, the test did not prove expiry; ensure consumers are stopped and no other instance is reading the queue.
 
-### 11.3. Kiểm tra authentication và authorization
+### 11.3. Testing authentication and authorization
 
-Tạo hai principal lab:
+Create two lab principals:
 
-- `orders-publisher`: chỉ được `send` vào `orders.in`.
-- `orders-consumer`: chỉ được `consume` từ `orders.in`.
+- `orders-publisher`: allowed only `send` on `orders.in`.
+- `orders-consumer`: allowed only `consume` on `orders.in`.
 
-Kiểm tra:
+Test:
 
-1. Password sai → authentication failure.
-2. `orders-publisher` mở producer và send → thành công.
-3. `orders-publisher` cố consume → authorization denial.
-4. `orders-consumer` mở consumer → thành công.
-5. `orders-consumer` cố send → authorization denial.
+1. Wrong password → authentication failure.
+2. `orders-publisher` opens producer and sends → succeeds.
+3. `orders-publisher` attempts consume → authorization denial.
+4. `orders-consumer` opens consumer → succeeds.
+5. `orders-consumer` attempts send → authorization denial.
 
-Ghi nhận broker security logs và phía client exception class; không dùng admin role cho test vì quyền quá rộng sẽ che lỗi ACL.
+Record broker security logs and client exception classes; never use an admin role for testing, as excessive privileges hide ACL bugs.
 
-### 11.4. Bảng kết quả mong đợi
+### 11.4. Expected results table
 
-| Test | Counter/log mong đợi | Trạng thái cuối |
+| Test | Expected counters/logs | Final state |
 |---|---|---|
-| Poison message rollback | Deliveries tăng, redelivery attempts tăng, ACK chưa tăng tương ứng | Message vào DLQ sau budget |
-| Message TTL hết hạn | `MessagesExpired` tăng, expiry destination nhận message nếu đã cấu hình | Không còn ở source queue ready |
-| Password sai | Broker log authentication failure, client connection error | Không có consumer/session hoạt động |
-| Đúng login, thiếu `consume` | Authentication thành công nhưng operation bị từ chối | Không mở consumer hợp lệ |
-| Replay DLQ có kiểm soát | DLQ giảm, source/consumer activity tăng, inbox dedup được quan sát | Business side effect đúng một lần |
+| Poison message rollback | Deliveries rise, redelivery attempts rise, ACKs do not rise correspondingly | Message lands in DLQ after budget |
+| Message TTL expires | `MessagesExpired` rises, expiry destination receives message if configured | Gone from source ready queue |
+| Wrong password | Broker logs authentication failure, client gets connection error | No active consumer/session |
+| Valid login, missing `consume` | Authentication succeeds, operation rejected | No valid consumer opened |
+| Controlled DLQ replay | DLQ drops, source/consumer activity rises, inbox dedup observed | Business side effect occurs once |
 
-**Không yêu cầu số counter tuyệt đối bằng số message đã gửi trong mọi trường hợp.** Transaction batching, concurrent consumers, counter reset, message expiry trước delivery và broker management semantics có thể ảnh hưởng số đo. Dùng event ID và trạng thái queue/inbox để đối chiếu.
+**Do not require exact 1:1 equality between counter numbers and sent messages in every scenario.** Transaction batching, concurrent consumers, counter resets, pre-delivery expiration, and broker management semantics can affect counts. Cross-check using event IDs and queue/inbox state.
 
-## 12. Anti-pattern trong giám sát và vận hành
+## 12. Anti-patterns in monitoring and operations
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Chỉ xem queue ready count | Bỏ sót scheduled, delivering, DLQ và expiry | Ghép queue controls, DLQ/expiry metrics và consumer logs |
-| Gộp DLQ với expiry | Replay message đã hết hạn hoặc bỏ sót poison message | Tách destination, counter, retention và owner |
-| Coi `JMSRedelivered` là idempotency key | Producer resend cùng event có thể tạo message vật lý mới | Dùng stable `eventId` và inbox/business unique key |
-| Chỉ log exception message | Thiếu correlation và dễ lộ payload/secret | Log exception class, event ID, destination và trace ID đã sanitize |
-| Đưa event ID vào Prometheus label | Cardinality tăng theo từng message, metrics backend quá tải | Giữ ID trong logs/traces; labels chỉ dùng domain/destination/outcome |
-| Replay toàn bộ DLQ ngay sau deploy | Tạo retry storm và side effect lặp | Replay batch nhỏ, rate limit, kiểm tra inbox trước |
-| Tăng max delivery attempts để DLQ giảm | Kéo dài poison loop, không sửa nguyên nhân | Phân loại lỗi, backoff/cap và budget phù hợp |
-| Tăng TTL để expiry không còn tăng | Che backlog và phá SLA event age | Sửa throughput/consumer outage hoặc deadline contract |
-| Dùng admin account làm health check | Che thiếu quyền của principal thật | Kiểm tra bằng service identity tối thiểu |
-| Ghi password/token vào security log | Lộ credential, tăng phạm vi sự cố | Log username/role/secret version, không log secret value |
-| Coi HTTP health UP là broker OK | Không xác nhận destination/ACL/consumer | Health theo dependency và queue consumer metrics |
-| Cộng metric của primary và backup | Double count hoặc làm sai rate | Gắn broker role/node; chỉ tổng hợp active owner đúng cách |
+| Watching only queue ready count | Misses scheduled, delivering, DLQ, and expiry | Combine queue controls, DLQ/expiry metrics, and consumer logs |
+| Merging DLQ with expiry | Replays expired messages or misses poison ones | Separate destinations, counters, retention, and owners |
+| Treating `JMSRedelivered` as an idempotency key | Producer resending the same event creates a new physical message | Use stable `eventId` and inbox/business unique keys |
+| Logging only exception messages | Lacks correlation and risks leaking payloads/secrets | Log exception class, event ID, destination, and sanitized trace ID |
+| Putting event IDs in Prometheus labels | Per-message cardinality explosion overloads metrics backend | Keep IDs in logs/traces; use only domain/destination/outcome labels |
+| Replaying the entire DLQ right after deploy | Triggers retry storms and duplicate side effects | Replay small batches, rate-limit, check inbox first |
+| Increasing max delivery attempts to shrink DLQ | Prolongs poison loops without fixing root causes | Classify errors, set proper backoff/caps and budgets |
+| Increasing TTL so expiry stops climbing | Hides backlogs and violates event age SLAs | Fix throughput/consumer outages or deadline contracts |
+| Using an admin account for health checks | Hides missing permissions on real principals | Test with least-privilege service identities |
+| Writing passwords/tokens into security logs | Credential exposure, widens incident blast radius | Log username/role/secret version, never secret values |
+| Treating HTTP health UP as broker OK | Fails to verify destinations/ACLs/consumers | Track dependency health and queue consumer metrics |
+| Summing primary and backup metrics | Double-counts or skews rates | Label broker role/node; aggregate only active owners |
 
-## 13. Bài tập và tiêu chí hoàn thành
+## 13. Exercises and completion criteria
 
-**Bài 1 — Redelivery ratio:** Tạo một message, cố tình rollback ba lần rồi commit lần tiếp theo. Ghi `JMSXDeliveryCount`, `JMSRedelivered`, tổng deliveries và redeliveries. Giải thích vì sao ratio theo attempts khác số event logic duy nhất bị lặp.
+**Exercise 1 — Redelivery ratio:** Send one message, intentionally roll back three times, then commit on the next attempt. Record `JMSXDeliveryCount`, `JMSRedelivered`, total deliveries, and redeliveries. Explain why attempt-based ratio differs from unique duplicated logical events.
 
-**Bài 2 — DLQ nguồn gốc:** Cấu hình hai source queues dùng chung DLQ. Tạo poison message từ mỗi queue, rồi browse DLQ và phân loại theo `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE`. Thiết kế dashboard cho DLQ theo source.
+**Exercise 2 — DLQ origin:** Configure two source queues sharing one DLQ. Send a poison message to each queue, browse the DLQ, and classify by `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE`. Design a per-source DLQ dashboard.
 
-**Bài 3 — Expiry:** Gửi hai event cùng queue với TTL khác nhau; cố tình làm consumer chậm. Đối chiếu `MessagesExpired`, expiry queue count, `eventCreatedAt` và backlog age. Giải thích khi nào tăng TTL là sai hướng.
+**Exercise 3 — Expiry:** Send two events to the same queue with different TTLs; intentionally slow down consumers. Compare `MessagesExpired`, expiry queue count, `eventCreatedAt`, and backlog age. Explain when raising TTL is the wrong fix.
 
-**Bài 4 — Authentication vs authorization:** Dùng user sai password, user chỉ có `send`, user chỉ có `consume`. So sánh broker security logs và client exception. Vì sao kết nối thành công không chứng minh user có quyền consume?
+**Exercise 4 — Authentication vs. authorization:** Test a user with a wrong password, a send-only user, and a consume-only user. Compare broker security logs and client exceptions. Why does a successful connection not prove consume permission?
 
-**Bài 5 — Secret rotation:** Thay credentials cho một replica trước, quan sát login failures và consumer count; sau đó rollout phần còn lại. Xây dựng alert không cần ghi secret vào log.
+**Exercise 5 — Secret rotation:** Rotate credentials on one replica first, observe login failures and consumer counts, then roll out to the rest. Build an alert without logging secrets.
 
-**Bài 6 — Classic vs Artemis:** Cấu hình Classic individual DLQ và `RedeliveryPolicy`; so sánh `maximumRedeliveries` với Artemis `max-delivery-attempts`. Kiểm tra expiry behavior và JMX metrics trên hai broker.
+**Exercise 6 — Classic vs. Artemis:** Configure Classic individual DLQs and `RedeliveryPolicy`; compare `maximumRedeliveries` with Artemis `max-delivery-attempts`. Test expiry behavior and JMX metrics on both brokers.
 
-**Bài 7 — Dashboard thực tế:** Xây các panel queue flow, scheduled/delivering, redelivery ratio, DLQ oldest age, expiry rate, auth failures, consumer count và disk/paging pressure. Đặt alert có lưu lượng tối thiểu và thời gian kéo dài.
+**Exercise 7 — Production-style dashboard:** Build panels for queue flow, scheduled/delivering, redelivery ratio, DLQ oldest age, expiry rate, auth failures, consumer count, and disk/paging pressure. Configure alerts with minimum traffic floors and sustained durations.
 
-### Checklist nghiệm thu
+### Acceptance checklist
 
-- [ ] Phân biệt được redelivery, dead-letter, expiry, authentication và authorization.
-- [ ] Đọc được queue metrics `MessageCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount`.
-- [ ] Instrument consumer với `JMSRedelivered`, `JMSXDeliveryCount`, `eventId` và processing/message-age metrics.
-- [ ] Cấu hình Artemis `dead-letter-address`, `expiry-address`, delivery attempts và backoff; xác minh DLQ/expiry bindings tồn tại.
-- [ ] Replay DLQ theo batch có audit, giữ logical event ID và kiểm tra inbox/business state.
-- [ ] Đo expiry riêng, đối chiếu TTL với event age và SLA.
-- [ ] Phân biệt login failure, permission denial, TLS và protocol mismatch; kiểm tra bằng principal thật.
-- [ ] Không đưa ID/secret có cardinality cao hoặc nhạy cảm vào metric labels/logs.
-- [ ] Biết sự khác nhau của Artemis address settings và Classic RedeliveryPolicy/dead-letter strategy.
+- [ ] Distinguish redelivery, dead-lettering, expiry, authentication, and authorization.
+- [ ] Read queue metrics `MessageCount`, `MessagesAdded`, `MessagesAcknowledged`, `MessagesExpired`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount`.
+- [ ] Instrument consumers with `JMSRedelivered`, `JMSXDeliveryCount`, `eventId`, and processing/message-age metrics.
+- [ ] Configure Artemis `dead-letter-address`, `expiry-address`, delivery attempts, and backoff; verify DLQ/expiry bindings exist.
+- [ ] Replay DLQ batches with auditing, preserving logical event IDs and checking inbox/business state.
+- [ ] Measure expiry separately, comparing TTL against event age and SLAs.
+- [ ] Distinguish login failures, permission denials, TLS errors, and protocol mismatches; verify with real principals.
+- [ ] Keep high-cardinality IDs and sensitive secrets out of metric labels and logs.
+- [ ] Understand differences between Artemis address settings and Classic `RedeliveryPolicy`/dead-letter strategies.
 
-**Kết luận:** giám sát messaging đáng tin cậy cần nối được **broker counters, consumer delivery metadata, DLQ/expiry backlog và security logs**. Redelivery cho biết delivery chưa hoàn tất, DLQ cô lập message cần điều tra, expiry phản ánh deadline đã trôi qua, còn authentication/authorization chỉ ra client có vào được broker và có quyền làm đúng việc hay không. Khi bốn nhóm tín hiệu được đo riêng, gắn với event ID và xử lý theo runbook, đội vận hành có thể xác định nguyên nhân thay vì chỉ nhìn queue depth rồi restart consumer.
+**Conclusion:** Reliable messaging monitoring requires connecting **broker counters, consumer delivery metadata, DLQ/expiry backlogs, and security logs**. Redelivery indicates deliveries did not finish, DLQs isolate messages needing investigation, expiry reflects elapsed deadlines, and authentication/authorization reveals whether clients can enter the broker and perform allowed actions. When all four signal groups are measured separately, correlated via event IDs, and handled with runbooks, operations teams can pinpoint root causes instead of just staring at queue depth and restarting consumers.

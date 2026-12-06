@@ -1,16 +1,16 @@
-# Ánh xạ phản hồi riêng của từng engine
+# Mapping Engine-Specific Responses
 
-Ứng dụng Java dùng **Spring Vault** thường truy cập nhiều HashiCorp Vault secrets engine: KV để đọc cấu hình, Database để nhận tài khoản có thời hạn, Transit để mã hóa, PKI để cấp chứng chỉ và đôi khi là engine/plugin mở rộng như AWS, SSH hoặc một engine tự triển khai. Tất cả cùng đi qua Vault HTTP API, nhưng **dữ liệu bên trong phản hồi không có một schema chung duy nhất**.
+Java applications using **Spring Vault** often access multiple HashiCorp Vault secrets engines: KV for reading configuration, Database for short-lived accounts, Transit for encryption, PKI for issuing certificates, and occasionally extended engines/plugins such as AWS, SSH, or a custom-built engine. All of them go through the Vault HTTP API, yet **the data inside the response does not share a single unified schema**.
 
-Bài thuộc chương **Engine mở rộng** của module `SPRING_VAULT`. Mục tiêu là biết **phải ánh xạ phần nào của phản hồi**, khi nào dùng `VaultTemplate`/`VaultOperations` với `VaultResponse` hoặc `VaultResponseSupport<T>`, khi nào dùng interface chuyên biệt như `VaultVersionedKeyValueOperations`, `VaultTransitOperations` và `VaultPkiOperations`, và cách giữ lại các thuộc tính có ý nghĩa vận hành như version, lease, TTL và thông tin chứng chỉ.
+This lesson belongs to the **Extended Engines** chapter of the `SPRING_VAULT` module. Its goal is to show **which parts of a response to map**, when to use `VaultTemplate`/`VaultOperations` with `VaultResponse` or `VaultResponseSupport<T>`, when to use specialized interfaces like `VaultVersionedKeyValueOperations`, `VaultTransitOperations`, and `VaultPkiOperations`, and how to preserve operationally meaningful attributes such as versions, leases, TTLs, and certificate metadata.
 
-> **Nguyên tắc:** Hãy chọn adapter theo **engine và endpoint cụ thể**. Một trường `data` của KV v2, một trường `data` của Transit và một trường `data` của Database có cấu trúc cũng như vòng đời khác nhau. Đừng gom toàn bộ vào một DTO có `username`, `ciphertext`, `certificate` rồi chấp nhận mọi trường `null`.
+> **Principle:** Choose your adapter based on the **specific engine and endpoint**. A `data` field from KV v2, a `data` field from Transit, and a `data` field from Database differ in both structure and lifecycle. Never lump everything into a single DTO containing `username`, `ciphertext`, and `certificate` while accepting all fields as `null`.
 
-## 1. Hai lớp cấu trúc trong một phản hồi Vault
+## 1. Two Structural Layers in a Vault Response
 
-Phần lớn response thành công của Vault HTTP API có một số field bao ngoài (*envelope*) như `request_id`, `lease_id`, `renewable`, `lease_duration`, `data`, `auth`, `warnings` hoặc `wrap_info`. Tuy nhiên, **không phải endpoint nào cũng trả đủ các field**, và một số endpoint trả HTTP 204 hoặc đối tượng dữ liệu khác.
+Most successful Vault HTTP API responses carry outer envelope fields such as `request_id`, `lease_id`, `renewable`, `lease_duration`, `data`, `auth`, `warnings`, or `wrap_info`. However, **not every endpoint returns all fields**, and some endpoints return HTTP 204 or a different data object.
 
-Ví dụ phản hồi dạng tổng quát:
+Generic response example:
 
 ```json
 {
@@ -27,47 +27,47 @@ Ví dụ phản hồi dạng tổng quát:
 }
 ```
 
-Đây là **ví dụ minh họa**. Không log giá trị `password` thực khi kiểm tra một response tương tự.
+This is an **illustrative example**. Never log actual `password` values when inspecting a similar response.
 
-Trong Spring Vault:
+In Spring Vault:
 
-| Thành phần | Chứa gì? | API thường dùng |
+| Component | Contains | Typical API |
 |---|---|---|
-| `VaultResponse` | Envelope và `data` dạng `Map<String, Object>` | `vault.read(path)` hoặc `vault.write(path, body)` |
-| `VaultResponseSupport<T>` | Envelope và `data` đã ánh xạ sang `T` | `vault.read(path, T.class)` hoặc `opsForKeyValue(...).get(path, T.class)` |
-| `Versioned<T>` | `T` cùng **version/metadata riêng của KV v2** | `opsForVersionedKeyValue(mount).get(path, T.class)` |
-| `Ciphertext` / `Plaintext` | Kiểu chuyên dụng cho mã hóa/giải mã Transit | `opsForTransit(mount).encrypt/decrypt(...)` |
-| `VaultCertificateResponse` | Envelope và `CertificateBundle` khi PKI cấp chứng chỉ | `opsForPki(mount).issueCertificate(...)` |
+| `VaultResponse` | Envelope and `data` as `Map<String, Object>` | `vault.read(path)` or `vault.write(path, body)` |
+| `VaultResponseSupport<T>` | Envelope and `data` mapped to `T` | `vault.read(path, T.class)` or `opsForKeyValue(...).get(path, T.class)` |
+| `Versioned<T>` | `T` along with **KV v2-specific version/metadata** | `opsForVersionedKeyValue(mount).get(path, T.class)` |
+| `Ciphertext` / `Plaintext` | Specialized types for Transit encryption/decryption | `opsForTransit(mount).encrypt/decrypt(...)` |
+| `VaultCertificateResponse` | Envelope and `CertificateBundle` when PKI issues a cert | `opsForPki(mount).issueCertificate(...)` |
 
-`VaultResponseSupport<T>` **chỉ gõ kiểu cho giá trị `data`**. Nó không tự biến một phản hồi PKI thành thông tin database hay đảm bảo mọi trường bên trong `data` đều hợp lệ theo quy tắc nghiệp vụ.
+`VaultResponseSupport<T>` **only provides strong typing for the `data` value**. It does not magically turn a PKI response into database credentials or guarantee that all fields inside `data` satisfy business rules.
 
-Đồng thời cần phân biệt:
+At the same time, distinguish between:
 
-- `data` là payload có thể chứa bí mật; **kiểu và ý nghĩa phụ thuộc engine**.
-- `auth` là phần thông tin đăng nhập trong các phản hồi **authentication**, có thể chứa Vault client token; đừng giả định token luôn nằm trong `data.token`.
-- `lease_id` và `lease_duration` ở **envelope** mô tả lease của secret khi được engine cấp lease; chúng **không** phải TTL của Vault client token trong `auth`.
-- `wrap_info` xuất hiện khi response được response-wrapping, không phải payload gốc để parser domain đọc ngay.
+- `data` is the payload that may contain secrets; **its type and meaning depend on the engine**.
+- `auth` holds login details in **authentication** responses and may contain the Vault client token; never assume tokens always reside in `data.token`.
+- `lease_id` and `lease_duration` in the **envelope** describe the secret's lease when issued by a leased engine; they are **not** the TTL of the Vault client token in `auth`.
+- `wrap_info` appears when a response is response-wrapped, not as an unwrapped payload for domain parsers to consume directly.
 
-## 2. Nhìn nhanh sự khác biệt giữa các engine
+## 2. Quick Overview of Differences Across Engines
 
-| Engine/endpoint tiêu biểu | Vị trí dữ liệu nghiệp vụ trong JSON | Thông tin bổ sung quan trọng | Hướng ánh xạ Spring Vault |
+| Representative Engine/Endpoint | Location of Business Data in JSON | Important Additional Metadata | Spring Vault Mapping Approach |
 |---|---|---|---|
-| KV v1 `GET /v1/legacy/apps/orders` | `data.endpoint`, `data.timeoutSeconds` | Thường không có version | `VaultKeyValueOperations`, `VaultResponseSupport<AppSettings>` |
-| KV v2 `GET /v1/secret/data/apps/orders` | `data.data.endpoint`; metadata ở `data.metadata` | `version`, `deletion_time`, `destroyed` | `VaultVersionedKeyValueOperations` → `Versioned<AppSettings>` |
-| Transit `POST /v1/transit/encrypt/customer-pii` | `data.ciphertext` | Tiền tố `vault:vN:...`; key version | `VaultTransitOperations` → `Ciphertext` |
-| Transit `POST /v1/transit/decrypt/customer-pii` | `data.plaintext` (Base64) | Quyền decrypt và context nếu có | `VaultTransitOperations` → `Plaintext` |
-| PKI `POST /v1/pki/issue/service` | `data.certificate`, `data.private_key`, `data.serial_number` | Chain CA, thời hạn X.509, thông tin khóa | `VaultPkiOperations` → `VaultCertificateResponse`/`CertificateBundle` |
+| KV v1 `GET /v1/legacy/apps/orders` | `data.endpoint`, `data.timeoutSeconds` | Usually no version | `VaultKeyValueOperations`, `VaultResponseSupport<AppSettings>` |
+| KV v2 `GET /v1/secret/data/apps/orders` | `data.data.endpoint`; metadata at `data.metadata` | `version`, `deletion_time`, `destroyed` | `VaultVersionedKeyValueOperations` → `Versioned<AppSettings>` |
+| Transit `POST /v1/transit/encrypt/customer-pii` | `data.ciphertext` | Prefix `vault:vN:...`; key version | `VaultTransitOperations` → `Ciphertext` |
+| Transit `POST /v1/transit/decrypt/customer-pii` | `data.plaintext` (Base64) | Decrypt permission and context if used | `VaultTransitOperations` → `Plaintext` |
+| PKI `POST /v1/pki/issue/service` | `data.certificate`, `data.private_key`, `data.serial_number` | CA chain, X.509 validity, key info | `VaultPkiOperations` → `VaultCertificateResponse`/`CertificateBundle` |
 | Database `GET /v1/database/creds/readonly` | `data.username`, `data.password` | `lease_id`, `lease_duration`, `renewable` | `VaultResponseSupport<DatabaseLogin>` + lease |
-| AWS hoặc plugin mở rộng | Trường tùy role/engine, ví dụ access key hoặc token | Cơ chế hết hạn/thu hồi phụ thuộc engine | DTO/adapter **riêng cho endpoint**; bắt đầu với typed read hoặc raw response |
+| AWS or extended plugin | Fields depend on role/engine, e.g., access key or token | Expiration/revocation behavior depends on engine | **Endpoint-specific** DTO/adapter; start with typed read or raw response |
 
-Các đường dẫn trên là ví dụ với các mount giả định `legacy/`, `secret/`, `transit/`, `pki/`, `database/`. Mount thực tế là cấu hình trên Vault server; **không hardcode tên mount trong parser nghiệp vụ nếu môi trường triển khai có cấu hình khác nhau**.
+The paths above are examples using hypothetical mounts `legacy/`, `secret/`, `transit/`, `pki/`, and `database/`. Actual mounts are configured on the Vault server; **never hardcode mount names in business parsers if deployment environments configure them differently**.
 
-## 3. Vì sao một DTO chung dễ làm sai dữ liệu?
+## 3. Why a Single Generic DTO Corrupts Data Semantics
 
-Giả sử tự viết một parser:
+Suppose you write a shared parser:
 
 ```java
-// ANTI-PATTERN: cố dùng cùng một kiểu cho mọi secrets engine.
+// ANTI-PATTERN: trying to reuse a single type across all secrets engines.
 record AnyVaultData(
     String username,
     String password,
@@ -77,9 +77,9 @@ record AnyVaultData(
 ) {}
 ```
 
-Nó không cho biết `version` thuộc KV v2 hay Transit, có chứa `lease_id` hay không, và bỏ qua tính nhạy cảm của `password`/private key. Với KV v2 còn có một lớp `data` lồng bên trong. Kết quả có thể là mapper âm thầm trả toàn bộ field `null` nhưng ứng dụng vẫn tưởng request thành công.
+It does not tell you whether `version` belongs to KV v2 or Transit, whether a `lease_id` is present, and ignores the sensitivity of `password`/private keys. For KV v2, there is also a nested `data` layer. As a result, a mapper can silently return every field as `null` while the application thinks the request succeeded.
 
-Một cách tổ chức tốt hơn là **tách DTO theo ý nghĩa**:
+A better way to organize code is to **separate DTOs by domain meaning**:
 
 ```text
 Spring Vault APIs
@@ -94,9 +94,9 @@ Spring Vault APIs
                          Business services
 ```
 
-Mỗi adapter chịu trách nhiệm ba việc: **chọn đúng endpoint**, **đọc đúng cấu trúc** và **kiểm tra các điều kiện bắt buộc**. Service nghiệp vụ nhận kiểu đã được xác nhận thay vì một `Map<String, Object>` chứa mọi dữ liệu chưa biết.
+Each adapter owns three responsibilities: **selecting the right endpoint**, **parsing the right structure**, and **validating mandatory invariants**. Business services receive validated types instead of an untyped `Map<String, Object>`.
 
-Một cấu trúc package có thể là:
+A possible package layout:
 
 ```text
 com.example.vault
@@ -107,13 +107,13 @@ com.example.vault
   custom/CustomEngineAdapter.java
 ```
 
-Các ví dụ code tiếp theo là những đoạn minh họa **độc lập**, giả định Spring Vault đã có `VaultOperations` bean được xác thực theo workload và các mount/key/role đã được provision.
+The code examples below are **standalone** illustrations assuming Spring Vault already has a workload-authenticated `VaultOperations` bean and provisioned mounts/keys/roles.
 
-## 4. KV v1 và KV v2: cùng dữ liệu, khác lớp bao
+## 4. KV v1 and KV v2: Same Data, Different Wrapping Layers
 
-### 4.1. KV v1 có `data` trực tiếp
+### 4.1. KV v1 Has `data` Directly
 
-Ví dụ engine KV v1 mount tại `legacy/`, key `apps/orders`:
+Example KV v1 engine mounted at `legacy/`, key `apps/orders`:
 
 ```json
 {
@@ -124,7 +124,7 @@ Ví dụ engine KV v1 mount tại `legacy/`, key `apps/orders`:
 }
 ```
 
-Với KV v1, `VaultKeyValueOperations` giúp lấy phần payload vào POJO Java:
+With KV v1, `VaultKeyValueOperations` maps the payload into a Java POJO:
 
 ```java
 import java.util.Objects;
@@ -133,7 +133,7 @@ import org.springframework.vault.core.VaultKeyValueOperations;
 import org.springframework.vault.core.VaultKeyValueOperationsSupport.KeyValueBackend;
 import org.springframework.vault.support.VaultResponseSupport;
 
-// DTO minh họa; tên field trùng với key trong dữ liệu KV.
+// Illustrative DTO; field names match keys in the KV payload.
 record AppSettings(String endpoint, int timeoutSeconds) {}
 
 class KvV1SettingsAdapter {
@@ -156,11 +156,11 @@ class KvV1SettingsAdapter {
 }
 ```
 
-Ở API này, path `apps/orders` **tương đối** với mount `legacy`. Không truyền `legacy/apps/orders` lần thứ hai vào `get(...)`.
+In this API, the path `apps/orders` is **relative** to the `legacy` mount. Do not pass `legacy/apps/orders` a second time into `get(...)`.
 
-### 4.2. KV v2 có `data.data` và `data.metadata`
+### 4.2. KV v2 Has `data.data` and `data.metadata`
 
-KV v2 dùng một JSON khác:
+KV v2 uses a different JSON structure:
 
 ```json
 {
@@ -179,7 +179,7 @@ KV v2 dùng một JSON khác:
 }
 ```
 
-Không thể tùy ý đưa JSON này vào DTO dùng cho KV v1 vì `endpoint` đã chuyển xuống `data.data.endpoint`. Spring Vault cung cấp API versioned:
+You cannot arbitrarily feed this JSON into the KV v1 DTO because `endpoint` moved down to `data.data.endpoint`. Spring Vault provides the versioned API:
 
 ```java
 import java.util.Objects;
@@ -213,9 +213,9 @@ class KvV2SettingsAdapter {
 }
 ```
 
-Ở đây `Versioned<AppSettings>` mang dữ liệu đã bỏ lớp bao KV v2 cùng version. `result.getData()` có thể không có dữ liệu nếu version bị soft delete/destroy, vì vậy không bỏ qua kiểm tra `null` hoặc trạng thái version.
+Here `Versioned<AppSettings>` holds the unwrapped KV v2 data alongside its version. `result.getData()` can lack data if the version was soft-deleted or destroyed, so never skip `null` or version-state checks.
 
-**Nếu chủ ý dùng API chung `VaultTemplate.read(...)`**, phải tự xử lý dữ liệu lồng:
+**If intentionally using the generic `VaultTemplate.read(...)` API**, you must unwrap the nested data yourself:
 
 ```java
 import java.util.Map;
@@ -229,27 +229,27 @@ Object nested = response.getData().get("data");
 if (!(nested instanceof Map<?, ?> values)) {
     throw new IllegalStateException("Unexpected KV v2 payload");
 }
-Object endpoint = values.get("endpoint");  // Cần kiểm tra kiểu.
+Object endpoint = values.get("endpoint");  // Type checking required.
 ```
 
-Mẫu raw phù hợp khi đang thăm dò API nhưng có nhiều điểm kiểm tra hơn và dễ nhầm metadata. Khi engine đã có operations chuyên biệt, nên ưu tiên operations đó.
+The raw pattern is useful when exploring an API, but it introduces more manual checks and makes it easier to mishandle metadata. When an engine already has specialized operations, prefer them.
 
-## 5. Transit: dữ liệu đã được đóng gói thành kiểu mật mã
+## 5. Transit: Data Wrapped as Cryptographic Types
 
-Một phản hồi encrypt của Transit thường có dạng:
+A Transit encrypt response typically looks like:
 
 ```json
 {
   "data": {
-    "ciphertext": "vault:v3:<ciphertext-minh-hoa>",
+    "ciphertext": "vault:v3:<illustrative-ciphertext>",
     "key_version": 3
   }
 }
 ```
 
-Điểm quan trọng là `ciphertext` chứa **chuỗi opaque** có tiền tố version khóa. `key_version` là thông tin của **khóa Transit**, không phải version của KV. Response decrypt có `data.plaintext` dưới dạng Base64; đó chưa phải chuỗi plaintext UTF-8 để sử dụng trực tiếp.
+The key point is that `ciphertext` contains an **opaque string** prefixed with the key version. `key_version` refers to the **Transit key version**, not a KV version. A decrypt response contains `data.plaintext` in Base64; it is not immediately a raw UTF-8 plaintext string ready for direct consumption.
 
-Với Spring Vault, hãy sử dụng typed API:
+With Spring Vault, use the typed API:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -270,7 +270,7 @@ class TransitCryptoAdapter {
             "customer-pii",
             Plaintext.of(secret, StandardCharsets.UTF_8)
         );
-        // Lưu nguyên chuỗi vault:vN:...; không parse/cắt prefix.
+        // Store the vault:vN:... string intact; never parse or strip the prefix.
         return encrypted.getCiphertext();
     }
 
@@ -284,13 +284,13 @@ class TransitCryptoAdapter {
 }
 ```
 
-Không ghi log đầu vào `secret` hoặc đầu ra `decrypt`. Nếu dữ liệu là nhị phân, dùng `Plaintext.of(byte[])` và nhận bytes thay vì ép về `String`. Nếu dùng derived key/context, context phải được truyền theo API Transit; không bỏ qua khi chuyển từ raw response sang typed operations.
+Never log the `secret` input or `decrypt` output. If the data is binary, use `Plaintext.of(byte[])` and retrieve bytes instead of forcing it to `String`. When using derived keys/context, the context must be passed via the Transit API; do not drop it when migrating from raw responses to typed operations.
 
-**Phân quyền cũng là một phần của hợp đồng adapter:** workload encrypt-only chỉ có quyền `update` tại `transit/encrypt/customer-pii`; workload được phép giải mã cần `update` tại `transit/decrypt/customer-pii`. Một mapper không được tự suy ra rằng có `ciphertext` là có quyền decrypt.
+**Authorization is also part of the adapter contract:** an encrypt-only workload holds `update` on `transit/encrypt/customer-pii`; a workload authorized to decrypt needs `update` on `transit/decrypt/customer-pii`. A mapper must never assume that holding `ciphertext` implies permission to decrypt.
 
-## 6. Database: dữ liệu credential đi kèm lease
+## 6. Database: Credential Data Accompanied by a Lease
 
-Sau khi operator cấu hình Database secrets engine và role `readonly`, ứng dụng gọi `GET /v1/database/creds/readonly`. Một phản hồi mẫu được **ẩn password**:
+After an operator configures the Database secrets engine and the `readonly` role, the application calls `GET /v1/database/creds/readonly`. A sample response with the **password redacted**:
 
 ```json
 {
@@ -304,9 +304,9 @@ Sau khi operator cấu hình Database secrets engine và role `readonly`, ứng 
 }
 ```
 
-`username` và `password` nằm trong `data`, còn `lease_id` và TTL lại nằm **ngoài**. Nếu chỉ parse `data` thành `DatabaseLogin` mà bỏ envelope thì ứng dụng mất khả năng theo dõi thời hạn sử dụng credential.
+`username` and `password` live inside `data`, whereas `lease_id` and TTL sit **outside**. If you only parse `data` into `DatabaseLogin` and discard the envelope, the application loses the ability to track the credential's lifetime.
 
-Ví dụ DTO và adapter:
+DTO and adapter example:
 
 ```java
 import java.time.Duration;
@@ -316,7 +316,7 @@ import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponseSupport;
 
 record DatabaseLogin(String username, String password) {
-    // record tự sinh toString() có thể làm lộ password trong log.
+    // Auto-generated record toString() would expose the password in logs.
     @Override
     public String toString() {
         return "DatabaseLogin[REDACTED]";
@@ -370,15 +370,15 @@ class DatabaseCredentialAdapter {
 }
 ```
 
-**Lưu ý phạm vi:** ví dụ trên dành cho role **dynamic database credentials** trả lease. Một role **static credentials** có cơ chế vòng đời và hình dạng metadata khác; không áp quy tắc `lease_id` bắt buộc cho mọi endpoint `database/*`.
+**Scope note:** this example applies to **dynamic database credentials** roles that return a lease. A **static credentials** role has a different lifecycle and metadata shape; do not enforce a mandatory `lease_id` rule across all `database/*` endpoints.
 
-Ứng dụng cần có chiến lược quản lý lease, renew/revoke theo quyền token và khả năng kết nối lại của connection pool. **Không mặc định kết nối database tiếp tục dùng được vô hạn chỉ vì credential đã được map thành POJO.** Không đưa DTO credential vào JSON của API, metrics labels, tracing spans hoặc cache không được bảo vệ.
+The application needs a strategy for lease management, renew/revoke per token permissions, and connection pool reconnection. **Never assume database connections stay valid forever simply because the credential was mapped into a POJO.** Never place credential DTOs into API JSON responses, metric labels, tracing spans, or unprotected caches.
 
-## 7. PKI: CertificateBundle và dữ liệu có vòng đời riêng
+## 7. PKI: CertificateBundle and Data with Its Own Lifecycle
 
-PKI trả về một cấu trúc khác: với endpoint `pki/issue/<role>`, dữ liệu có thể gồm `certificate`, `issuing_ca`, `ca_chain`, `serial_number`, `private_key`, `private_key_type` và `expiration`.
+PKI returns yet another structure: for `pki/issue/<role>`, the payload may contain `certificate`, `issuing_ca`, `ca_chain`, `serial_number`, `private_key`, `private_key_type`, and `expiration`.
 
-Ví dụ dạng rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -393,7 +393,7 @@ Ví dụ dạng rút gọn:
 }
 ```
 
-Không thể dùng kiểu `DatabaseLogin` cho phản hồi này. Với Spring Vault có API PKI chuyên biệt, hãy yêu cầu certificate theo role:
+You cannot reuse `DatabaseLogin` for this response. With Spring Vault's dedicated PKI API, request a certificate by role:
 
 ```java
 import java.util.Objects;
@@ -412,7 +412,7 @@ class PkiCertificateAdapter {
     }
 
     CertificateBundle issue(String serverDns) {
-        // Role server đã được operator tạo, có policy và domain restrictions.
+        // The server role is pre-created by operators with policy and domain restrictions.
         VaultCertificateRequest request =
             VaultCertificateRequest.create(serverDns);
 
@@ -430,15 +430,15 @@ class PkiCertificateAdapter {
 }
 ```
 
-`CertificateBundle` giúp ứng dụng lấy `getCertificate()`, `getIssuingCaCertificate()`, `getSerialNumber()` và `getPrivateKey()` khi API issue thực sự sinh private key. **Private key là bí mật**: không ghi ra log hoặc trả qua endpoint quản trị. Việc lưu vào keystore cần password, phân quyền file và quy trình rotation phù hợp.
+`CertificateBundle` lets the application access `getCertificate()`, `getIssuingCaCertificate()`, `getSerialNumber()`, and `getPrivateKey()` when the `issue` API actually generates a private key. **Private keys are secrets**: never write them to logs or return them through admin endpoints. Storing them in a keystore requires proper passwords, file permissions, and rotation procedures.
 
-Không dùng một giả định TTL chung để xác định hạn chứng chỉ. Với X.509, hãy kiểm tra **`notBefore/notAfter` thực tế của chứng chỉ**, serial number và certificate chain. Nếu luồng dùng `sign` bằng CSR thì private key thường **được tạo và giữ ở phía client**, nên DTO của chứng chỉ đã ký không có lý do bắt buộc chứa private key. Ánh xạ `issue` và `sign` phải theo đúng response của endpoint.
+Never rely on a generic TTL assumption to determine certificate validity. For X.509, inspect the certificate's **actual `notBefore/notAfter`**, serial number, and certificate chain. If the flow uses `sign` with a CSR, the private key is normally **generated and kept on the client side**, so the signed certificate DTO has no reason to require a private key. Mapping `issue` and `sign` must match each endpoint's exact response.
 
-## 8. Với engine không có Spring Vault operations riêng
+## 8. For Engines Without Dedicated Spring Vault Operations
 
-Spring Vault không thể cung cấp một class cho mọi engine/plugin của Vault. Đối với API **GET** trả `data`, có thể dùng `VaultOperations.read(path, Class<T>)`; đối với endpoint cần body/POST, dùng `vault.write(path, body)` hoặc HTTP client session-aware phù hợp và parser riêng.
+Spring Vault cannot provide a dedicated class for every Vault engine/plugin. For **GET** APIs returning `data`, you can use `VaultOperations.read(path, Class<T>)`; for endpoints requiring a body/POST, use `vault.write(path, body)` or an appropriate session-aware HTTP client with a dedicated parser.
 
-Giả sử một **engine minh họa** mount tại `custom/` có endpoint GET `custom/items/order-123` trả:
+Suppose an **illustrative engine** mounted at `custom/` has a GET endpoint `custom/items/order-123` returning:
 
 ```json
 {
@@ -450,9 +450,9 @@ Giả sử một **engine minh họa** mount tại `custom/` có endpoint GET `c
 }
 ```
 
-Đây là **schema giả định để học cách map**, không phải một engine tích hợp mặc định của Vault. Khi làm việc với plugin thật, phải dùng schema đã công bố của plugin và thử nghiệm với phiên bản đó.
+This is a **hypothetical schema for learning how to map responses**, not a built-in Vault engine. When working with a real plugin, use that plugin's published schema and test against that version.
 
-Có thể chọn cách map trực tiếp bằng JSON property:
+You can map directly using JSON properties:
 
 ```java
 import java.time.Instant;
@@ -476,7 +476,7 @@ class CustomEngineAdapter {
     }
 
     CustomItemPayload read(String trustedItemId) {
-        // trustedItemId đã được kiểm tra/giới hạn trước khi nối vào path.
+        // trustedItemId is validated/constrained before appending to the path.
         VaultResponseSupport<CustomItemPayload> response =
             Objects.requireNonNull(
                 vault.read("custom/items/" + trustedItemId,
@@ -494,65 +494,65 @@ class CustomEngineAdapter {
 }
 ```
 
-Ví dụ dùng Jackson `@JsonProperty` và `Instant`; cấu hình mapper cho Java Time/records phụ thuộc stack Jackson/Spring Vault thực tế. Không mặc định mọi phiên bản thư viện tự hỗ trợ cùng kiểu ngày giờ. Nếu engine trả timestamp dạng Unix seconds hoặc chuỗi không theo ISO-8601, phải chuyển đổi rõ ràng theo schema.
+This example uses Jackson `@JsonProperty` and `Instant`; mapper configuration for Java Time/records depends on your actual Jackson/Spring Vault stack. Do not assume every library version supports the same date/time types out of the box. If an engine returns timestamps as Unix seconds or non-ISO-8601 strings, convert them explicitly according to the schema.
 
-**Khi nào cần Map?** Trong bước đầu tìm hiểu engine hoặc khi payload có một tập field động theo role, có thể đọc `VaultResponse`, kiểm tra `getData()` và chuyển từng field. Ngay khi biết contract ổn định, hãy tạo DTO riêng, xác thực trường bắt buộc và bỏ dữ liệu dư có chủ đích; tránh truyền raw Map xuyên nhiều lớp nghiệp vụ.
+**When is a Map appropriate?** During initial engine exploration or when a payload has role-dependent dynamic fields, you can read `VaultResponse`, inspect `getData()`, and extract fields one by one. As soon as the contract stabilizes, create a dedicated DTO, validate required fields, and deliberately ignore extra fields; avoid passing raw Maps across multiple business layers.
 
-### Đặc biệt: response của POST không nhất thiết có `data`
+### Special Case: POST Responses Do Not Always Contain `data`
 
-`VaultOperations.write(path, body)` trả `VaultResponse` khi endpoint có response được map; một số thao tác thành công chỉ trả status và **không có body**. Do đó:
+`VaultOperations.write(path, body)` returns a `VaultResponse` when the endpoint returns a mappable response; some successful operations return only a status code with **no body**. Therefore:
 
 ```java
-// Ví dụ chung cho endpoint POST; không khẳng định engine cụ thể.
+// Generic example for a POST endpoint; makes no claim about a specific engine.
 VaultResponse response = vault.write("custom/actions/validate", requestBody);
 
-// response có thể null khi Vault không trả body.
-// Không được coi null luôn là request thất bại:
-// phải hiểu HTTP contract của chính endpoint đó.
+// response can be null when Vault returns no body.
+// Never treat null as automatically indicating failure:
+// you must understand the HTTP contract of that exact endpoint.
 ```
 
-Không dùng `vault.read(...)` cho endpoint chỉ hỗ trợ POST. Cũng không được coi HTTP `200` là chứng minh payload có đủ field: một API thành công về HTTP vẫn có thể thiếu field nghiệp vụ mà ứng dụng yêu cầu.
+Do not call `vault.read(...)` on endpoints that only accept POST. Also do not treat HTTP `200` as proof that the payload contains all fields: an HTTP-successful API response can still lack domain fields required by your application.
 
-## 9. Quy tắc map an toàn: dữ liệu, metadata và lỗi
+## 9. Safe Mapping Rules: Data, Metadata, and Errors
 
-### 9.1. Phải kiểm tra cấu trúc trước khi sử dụng
+### 9.1. Validate Structure Before Using Data
 
-Khi đọc một response, adapter nên xử lý theo thứ tự:
+When reading a response, an adapter should verify in order:
 
-1. **Đúng endpoint và mount:** phân biệt `secret/data/...` của KV v2 với `database/creds/...` hay `transit/encrypt/...`.
-2. **Đúng phương thức HTTP:** GET, POST, DELETE có hành vi và response khác nhau.
-3. **Đúng envelope:** xác định `data`, `auth`, `wrap_info` hoặc response trống theo contract.
-4. **Đúng DTO:** trường bắt buộc phải đủ và đúng kiểu, kể cả timestamp/số version/certificate.
-5. **Đúng metadata vòng đời:** lease ID, thời hạn, key version, X.509 notAfter hoặc revision của plugin.
-6. **Đúng quyền và phạm vi:** workload token, tenant, role, path; không cho client tùy ý chọn Vault mount.
+1. **Right endpoint and mount:** distinguish KV v2's `secret/data/...` from `database/creds/...` or `transit/encrypt/...`.
+2. **Right HTTP method:** GET, POST, and DELETE have distinct behaviors and responses.
+3. **Right envelope:** identify `data`, `auth`, `wrap_info`, or empty body per contract.
+4. **Right DTO:** required fields must be present and correctly typed, including timestamps, version numbers, and certificates.
+5. **Right lifecycle metadata:** lease ID, duration, key version, X.509 `notAfter`, or plugin revision.
+6. **Right permissions and scope:** workload token, tenant, role, and path; never allow clients to pick an arbitrary Vault mount.
 
-Không chuyển mọi missing field thành chuỗi rỗng hoặc `0`. Ví dụ `lease_duration=0` không nên được hiểu là "còn hạn vô tận". Với một role dynamic đòi lease hợp lệ, đó là một vấn đề của contract cần xử lý.
+Do not coerce every missing field to an empty string or `0`. For instance, `lease_duration=0` must not be interpreted as "valid forever". For a dynamic role requiring a valid lease, that is a contract violation that must be handled.
 
-### 9.2. Phân biệt lỗi truy cập với dữ liệu không tồn tại
+### 9.2. Distinguishing Access Errors from Missing Data
 
-| Kết quả | Khả năng cần kiểm tra | Cách xử lý |
+| Outcome | Things to Check | How to Handle |
 |---|---|---|
-| Không thấy dữ liệu/`404` | Sai mount/path, version bị xóa, key chưa tồn tại | Đối chiếu path, version, contract; chỉ coi là "không tồn tại" khi có bằng chứng phù hợp |
-| `403 permission denied` | Token thiếu capability hoặc policy không khớp endpoint | Không suy diễn key vắng mặt; sửa policy/role và kiểm tra effective policies |
-| `400` | Sai payload, sai schema, context Transit thiếu hoặc thông số PKI không hợp lệ | Sửa đầu vào theo API; không retry mù |
-| `429`, `5xx` hoặc mất kết nối | Hệ thống quá tải hoặc sự cố Vault/network | Retry hạn chế, backoff và timeouts; không làm lộ payload trong log |
-| HTTP thành công nhưng `data=null` | Endpoint không trả body, sai parser hoặc response không hoàn chỉnh | Phân biệt expected-empty với missing-required theo contract endpoint |
-| `data` đủ nhưng `lease_id` trống | Secret có thể không được cấp lease hoặc parser dùng sai endpoint | Đối chiếu loại engine; không áp quy tắc lease chung |
-| Payload giải mã không đúng format | Key/version/context sai hoặc dữ liệu bị biến đổi | Fail closed, kiểm tra nguồn ciphertext, không dùng plaintext thay thế |
+| No data / `404` | Wrong mount/path, deleted version, nonexistent key | Cross-check path, version, and contract; only treat as "not found" with proper evidence |
+| `403 permission denied` | Token lacks capability or policy does not match endpoint | Do not assume the key is absent; fix policy/role and inspect effective policies |
+| `400` | Bad payload, schema mismatch, missing Transit context, or invalid PKI parameters | Fix input per API docs; do not retry blindly |
+| `429`, `5xx`, or connection loss | System overload or Vault/network outage | Bounded retries with backoff and timeouts; never expose payload in logs |
+| HTTP success but `data=null` | Endpoint returns no body, wrong parser, or incomplete response | Distinguish expected-empty from missing-required per endpoint contract |
+| `data` populated but `lease_id` empty | Secret may be non-leased or parser called the wrong endpoint | Verify engine type; do not apply a single lease rule everywhere |
+| Decrypted payload has invalid format | Wrong key/version/context or corrupted data | Fail closed, inspect ciphertext source, never substitute fallback plaintext |
 
-Trên một số phiên bản Spring Vault, những đường đọc có thể trả `null` cho path không tồn tại; phiên bản khác có helper `readRequired(...)` để phát lỗi. Dùng API và hành vi tương ứng với dependency của dự án; đừng gom tất cả exception thành một `RuntimeException` rồi trả toàn bộ nội dung server response ra ngoài.
+In some Spring Vault versions, read methods may return `null` for missing paths; newer versions provide helpers like `readRequired(...)` to throw errors. Use the API and semantics matching your project's dependency version; never collapse every exception into a generic `RuntimeException` that leaks raw server responses externally.
 
-### 9.3. Giữ bí mật khỏi log và lỗi domain
+### 9.3. Keeping Secrets Out of Logs and Domain Errors
 
-Một DTO `record DatabaseLogin(String username, String password)` sẽ tự sinh `toString()` chứa password nếu không ghi đè. Cùng rủi ro xảy ra với class dữ liệu PKI có private key và phản hồi Transit decrypt. Vì vậy:
+A DTO `record DatabaseLogin(String username, String password)` auto-generates a `toString()` containing the password unless overridden. The same risk applies to PKI data classes holding private keys and Transit decrypt responses. Therefore:
 
-- Không log `VaultResponse` hoặc `getData()` nguyên bản.
-- Tránh `@Data`, `record toString()` hoặc các công cụ tự sinh logger cho DTO chứa secret nếu chưa có redaction.
-- Chỉ log operation, tên engine/mount đã chuẩn hóa, request correlation ID, latency và error category.
-- Không đưa token, password, private key, plaintext, secret dynamic credentials vào exception message, labels của metrics hay trace attributes.
-- Dữ liệu đã map có thể cần lưu trong bộ nhớ để hoạt động, nhưng phải có vòng đời/refresh/eviction rõ ràng.
+- Never log raw `VaultResponse` or `getData()`.
+- Avoid `@Data`, default `record toString()`, or auto-logging tools on secret-bearing DTOs without redaction.
+- Log only the operation, normalized engine/mount name, request correlation ID, latency, and error category.
+- Never place tokens, passwords, private keys, plaintext, or dynamic credential secrets in exception messages, metric labels, or trace attributes.
+- Mapped data may need to live in memory to function, but must have a clear lifecycle, refresh, and eviction strategy.
 
-## 10. Kiến trúc gợi ý cho một module Java
+## 10. Recommended Architecture for a Java Module
 
 ```mermaid
 flowchart LR
@@ -575,87 +575,87 @@ flowchart LR
     X2 --> S
 ```
 
-Đối với ứng dụng Spring Boot, cấu hình mount, role và key trong properties **không chứa secret**, còn token Vault được cấp qua phương thức xác thực theo workload (Kubernetes/JWT/AppRole hoặc tương đương). Tách quyền:
+For Spring Boot applications, mount, role, and key configurations in properties **contain no secrets**, while Vault tokens are obtained through workload authentication (Kubernetes/JWT/AppRole or equivalent). Separate permissions:
 
-| Workload | Quyền tối thiểu minh họa | Lý do |
+| Workload | Illustrative Least Privilege | Reason |
 |---|---|---|
-| Service cấu hình | `read` trên `secret/data/apps/orders` | Chỉ cần đọc KV v2 |
-| Service database | `read` trên `database/creds/readonly` | Yêu cầu tài khoản dynamic |
-| Service encrypt | `update` trên `transit/encrypt/customer-pii` | Không tự có quyền decrypt |
-| Service dùng chứng chỉ | `update` trên `pki/issue/server` | Chỉ cấp theo role đã được giới hạn |
-| Service plugin | Quyền đúng endpoint của plugin và role | Tránh wildcard toàn bộ mount |
+| Config service | `read` on `secret/data/apps/orders` | Only needs to read KV v2 |
+| Database service | `read` on `database/creds/readonly` | Requests dynamic accounts |
+| Encryption service | `update` on `transit/encrypt/customer-pii` | Does not automatically get decrypt permission |
+| Certificate consumer service | `update` on `pki/issue/server` | Only issues for its constrained role |
+| Plugin service | Permission on exact plugin endpoint and role | Avoids wildcards across the entire mount |
 
-Policy của Vault **kiểm soát endpoint**, còn adapter Java kiểm soát cấu trúc dữ liệu. Hai lớp phải thống nhất: nếu dùng đúng DTO mà token có policy rộng hơn dự kiến, rủi ro vẫn tồn tại.
+Vault policies **control endpoints**, while Java adapters control data structure. Both layers must align: using the right DTO with an overly broad token policy still leaves risk exposed.
 
-## 11. Thực hành kiểm chứng ánh xạ
+## 11. Practice: Verifying Mappings
 
-Các lệnh dưới đây yêu cầu operator đã cấu hình engine, key và role **trong Vault thử nghiệm**. Dữ liệu ví dụ là giả. Không tạo PKI role hoặc database role production chỉ để chạy bài học.
+The commands below assume an operator has already configured the engines, keys, and roles **in a test Vault instance**. Sample data is synthetic. Never create production PKI or database roles just to run this exercise.
 
-### Bước 1 — So sánh hình dạng JSON của KV v2 và Database
+### Step 1 — Compare JSON Shapes of KV v2 and Database
 
 ```bash
-# KV v2: đọc trực tiếp endpoint HTTP qua vault CLI.
+# KV v2: read the HTTP endpoint directly via vault CLI.
 vault read -format=json secret/data/apps/orders
 
-# Database: role đã tồn tại mới cấp credential.
+# Database: only works if the role already exists to issue credentials.
 vault read -format=json database/creds/readonly
 ```
 
-Khi đọc kết quả, xác định đường dẫn `.data.data` của KV v2, `.data.metadata.version` và `.data.username/password` của Database. Với Database, quan sát riêng các field top-level `.lease_id`, `.lease_duration` và `.renewable`. **Không dán output chứa password thật vào ticket/chat hoặc log**.
+When reading the output, locate KV v2's `.data.data`, `.data.metadata.version`, and Database's `.data.username/password`. For Database, separately observe the top-level `.lease_id`, `.lease_duration`, and `.renewable` fields. **Never paste output containing real passwords into tickets, chat, or logs.**
 
-### Bước 2 — Xem dữ liệu Transit encrypt
+### Step 2 — Inspect Transit Encrypt Data
 
 ```bash
-# "demo" ở UTF-8 được encode Base64 thành ZGVtbw==.
+# "demo" in UTF-8 Base64-encodes to ZGVtbw==.
 vault write -format=json transit/encrypt/customer-pii plaintext=ZGVtbw==
 ```
 
-Quan sát `.data.ciphertext` có tiền tố `vault:vN:...`. Không so sánh hai ciphertext theo `equals` để suy ra plaintext giống nhau vì Transit mặc định mã hóa không xác định.
+Observe `.data.ciphertext` prefixed with `vault:vN:...`. Never compare two ciphertexts with `equals` to infer whether their plaintexts match, because Transit uses non-deterministic encryption by default.
 
-### Bước 3 — Quan sát phản hồi PKI trong môi trường lab
+### Step 3 — Observe a PKI Response in a Lab Environment
 
 ```bash
-# Giả sử PKI role tên server cho phép domain lab.example.test.
+# Assumes a PKI role named server allows domain lab.example.test.
 vault write -format=json pki/issue/server common_name=app.lab.example.test
 ```
 
-Quan sát tên field `certificate`, `issuing_ca`, `serial_number` và `expiration`, nhưng **không in hoặc lưu response có private_key** vào artifact dùng chung. Khi triển khai thật, dùng API Java của PKI để nhận bundle trong bộ nhớ và cài đặt key/cert đúng nơi cần thiết.
+Observe the field names `certificate`, `issuing_ca`, `serial_number`, and `expiration`, **but never print or save responses containing `private_key` into shared artifacts**. In real deployments, use the Java PKI API to receive the bundle in memory and install keys/certs where needed.
 
-### Bước 4 — Đối chiếu JSON với kiểu Java
+### Step 4 — Cross-Check JSON Against Java Types
 
-Viết một test integration cho mỗi adapter, với credential/token chỉ được phép endpoint tương ứng:
+Write an integration test for each adapter using credentials/tokens permitted only on the corresponding endpoint:
 
-| Adapter | Kiểm tra positive | Kiểm tra negative |
+| Adapter | Positive Check | Negative Check |
 |---|---|---|
-| KV v1 | `endpoint` và `timeoutSeconds` map đúng | Key thiếu/sai kiểu dẫn tới xử lý lỗi rõ ràng |
-| KV v2 | Version N và settings đúng | Soft delete latest hoặc version không đọc được |
-| Database | Username/password hiện diện; lease ID và TTL hợp lệ | Token thiếu policy và response thiếu lease bắt buộc |
-| Transit | Encrypt → decrypt trả đúng bytes; ciphertext giữ `vault:vN:` | Token encrypt-only không gọi được decrypt; ciphertext sai bị từ chối |
-| PKI | Bundle có certificate/serial, X.509 parse được | Role/domain không được phép; response thiếu trường |
-| Custom | `item_id` / `expires_at` map đúng | Payload sai tên field, format timestamp hoặc path bị từ chối |
+| KV v1 | `endpoint` and `timeoutSeconds` map accurately | Missing key / wrong type yields clear error handling |
+| KV v2 | Version N and settings are accurate | Soft-deleted latest or unreadable version |
+| Database | Username/password present; valid lease ID and TTL | Token lacking policy and response missing mandatory lease |
+| Transit | Encrypt → decrypt returns exact bytes; ciphertext preserves `vault:vN:` | Encrypt-only token cannot call decrypt; tampered ciphertext rejected |
+| PKI | Bundle has certificate/serial, X.509 parses cleanly | Disallowed role/domain; response missing fields |
+| Custom | `item_id` / `expires_at` map accurately | Renamed field, bad timestamp format, or denied path |
 
-Nếu có nhiều version của plugin, lưu lại JSON **đã redacted** theo schema ở fixture và chạy contract test cho version đang hỗ trợ. Không snapshot raw secret hoặc private key vào repository.
+If multiple plugin versions exist, save **redacted** schema-representative JSON in test fixtures and run contract tests for supported versions. Never snapshot raw secrets or private keys into the repository.
 
-### Bước 5 — Kiểm tra vòng đời và logging
+### Step 5 — Verify Lifecycle and Logging
 
-Test thêm token hết hạn, kết nối Vault gián đoạn, response wrapping và cấp quyền sai engine. Xác minh log chỉ giữ mã lỗi/request ID, không giữ `data`, `auth.client_token` hay `private_key`. Đối với credential động, kiểm tra renew/rotate hoặc reconnect khi lease hết; với PKI, kiểm tra hạn chứng chỉ bằng `notAfter`.
+Also test token expiration, Vault connectivity interruptions, response wrapping, and wrong engine permissions. Confirm logs record only error codes/request IDs—never `data`, `auth.client_token`, or `private_key`. For dynamic credentials, test renew/rotate or reconnect upon lease expiration; for PKI, check certificate validity via `notAfter`.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `VaultResponseSupport<AppSettings>` đọc từ KV v1 và `Versioned<AppSettings>` đọc từ KV v2 không phải cùng một wrapper?
-2. Với KV v2 raw response, giá trị `endpoint` nằm ở `data.endpoint` hay `data.data.endpoint`?
-3. Tại sao Database adapter phải giữ `lease_id` và `lease_duration` ngoài `username/password`?
-4. Giá trị `vault:v3:...` của Transit chứa version thuộc hệ thống nào? Có phải version của KV v2 không?
-5. Khi cấp chứng chỉ bằng PKI, vì sao `private_key` không nên được log và thời hạn chứng chỉ cần đọc từ X.509?
-6. Khi custom plugin trả HTTP 204 và không có `data`, có thể kết luận request thất bại chỉ vì `VaultResponse` rỗng không?
-7. Mapper trả DTO hợp lệ nhưng token workload có policy `secret/*` quá rộng: mô hình đã an toàn chưa?
-8. Một field timestamp của plugin chuyển từ chuỗi ISO-8601 sang epoch seconds; bạn sẽ phát hiện thay đổi này bằng cách nào?
+1. Why are `VaultResponseSupport<AppSettings>` reading KV v1 and `Versioned<AppSettings>` reading KV v2 not interchangeable wrappers?
+2. In a raw KV v2 response, does `endpoint` live at `data.endpoint` or `data.data.endpoint`?
+3. Why must a Database adapter retain `lease_id` and `lease_duration` in addition to `username/password`?
+4. Which system's version is encoded in Transit's `vault:v3:...`? Is it a KV v2 version?
+5. When issuing certificates via PKI, why must `private_key` never be logged, and why should validity be read from the X.509 certificate?
+6. When a custom plugin returns HTTP 204 with no `data`, can we conclude the request failed simply because `VaultResponse` is null?
+7. A mapper returns a valid DTO, yet the workload token has an overly broad `secret/*` policy: is the design secure?
+8. A plugin's timestamp field changes from an ISO-8601 string to epoch seconds; how would you catch this change?
 
-**Ghi nhớ:** Phản hồi Vault gồm **lớp bao chung** và **payload riêng theo engine**. KV v2 cần xử lý version và lớp `data` lồng, Database cần giữ lease, Transit cần dùng kiểu mật mã, PKI cần quản lý chứng chỉ/khóa riêng, còn engine mở rộng cần parser dựa trên contract của chính endpoint. Dùng API chuyên biệt khi có sẵn, và luôn kiểm tra dữ liệu trước khi đưa vào nghiệp vụ Java.
+**Key Takeaway:** A Vault response consists of a **common envelope** and an **engine-specific payload**. KV v2 requires handling versions and the nested `data` layer, Database requires retaining leases, Transit requires cryptographic types, PKI requires managing certificates/private keys, and extended engines require parsers built against each endpoint's exact contract. Use dedicated APIs whenever available, and always validate data before passing it into Java business logic.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Vault — Secrets engines và các operations chuyên biệt](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — Secrets engines and specialized operations](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [Spring Vault — `VaultOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)
 - [Spring Vault — `VaultResponseSupport<T>` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html)
 - [Spring Vault — `VaultVersionedKeyValueOperations` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html)

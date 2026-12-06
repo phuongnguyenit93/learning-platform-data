@@ -1,67 +1,67 @@
-# Quản lý exit code của tiến trình, service và lệnh Docker Compose
+# Managing Exit Codes of Processes, Services, and Docker Compose Commands
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một stack Docker Compose, lệnh chạy thành công chưa chắc đồng nghĩa với **mọi ứng dụng đều hoạt động đúng**. Chẳng hạn, `docker compose up -d` có thể trả mã thoát `0` vì Compose đã yêu cầu Docker tạo và khởi động container thành công, nhưng vài giây sau tiến trình trong container lại kết thúc với mã `23`. Ngược lại, một job migration kết thúc bằng `0` là hoàn toàn bình thường dù `docker compose ps -a` hiển thị `Exited (0)`.
+In a Docker Compose stack, a command succeeding does not necessarily mean **every application is functioning properly**. For instance, `docker compose up -d` can return exit code `0` because Compose successfully asked Docker to create and start containers, yet seconds later a process inside a container exits with code `23`. Conversely, a migration job exiting with `0` is completely normal even though `docker compose ps -a` shows `Exited (0)`.
 
-Bài thuộc chương **Vòng đời và lệnh CLI**, tập trung vào cách đọc và quản lý **exit code (mã kết thúc)** trong Docker Compose khi dựng ứng dụng nhiều container, chạy job một lần, xử lý phụ thuộc, kiểm thử tích hợp và dọn dẹp sau khi chạy.
+This lesson belongs to the **CLI and Lifecycle** chapter, focusing on reading and managing **exit codes** in Docker Compose when standing up multi-container applications, running one-off jobs, handling dependencies, integration testing, and cleaning up afterward.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mã thoát của **tiến trình chính**, trạng thái của **container/service** và mã thoát của **lệnh `docker compose ...`** mà shell nhận được.
-- Quan sát mã kết thúc qua `docker compose run`, `exec`, `ps -a` và `docker inspect`, đồng thời đọc `logs` để tìm nguyên nhân.
-- Hiểu đúng kết quả `up -d`, `up --wait`, `up --exit-code-from`, `--abort-on-container-exit` và `--abort-on-container-failure`.
-- Truyền kết quả kiểm thử tích hợp/migration về CI mà không vô tình che mất mã lỗi.
-- Nhận diện tác động của healthcheck, tín hiệu dừng, phụ thuộc service, secret và dữ liệu bền vững đến việc xác định một stack thực sự thành công.
+- Distinguish the exit code of the **main process**, the state of a **container/service**, and the exit code of the **`docker compose ...` command** received by the shell.
+- Inspect exit codes via `docker compose run`, `exec`, `ps -a`, and `docker inspect`, while reading `logs` to pinpoint root causes.
+- Accurately interpret results of `up -d`, `up --wait`, `up --exit-code-from`, `--abort-on-container-exit`, and `--abort-on-container-failure`.
+- Propagate integration test/migration outcomes back to CI without accidentally masking failure codes.
+- Recognize how healthchecks, stop signals, service dependencies, secrets, and persistent data affect determining whether a stack truly succeeded.
 
-> Ví dụ dùng Docker Compose v2 (`docker compose`), Docker Engine đang chạy và khả năng tải các image công khai. Các lệnh thao tác trong thư mục chứa `compose.yaml`. Mã thoát không có một ý nghĩa nghiệp vụ chung cho mọi chương trình: chỉ các mã do chương trình hoặc công cụ **quy định** mới có thể được giải thích chính xác.
+> Examples use Docker Compose v2 (`docker compose`), a running Docker Engine, and ability to pull public images. Commands execute inside the directory containing `compose.yaml`. Exit codes have no universal business meaning across all programs: only codes **defined** by a program or tool can be interpreted accurately.
 
-## 1. Ba lớp kết quả cần phân biệt
+## 1. Three Result Layers to Distinguish
 
-### 1.1. Mã thoát của tiến trình
+### 1.1. Process Exit Code
 
-Khi tiến trình chính trong container kết thúc, nó có một **exit code**. Theo quy ước phổ biến trên Unix/Linux:
+When the main process inside a container finishes, it yields an **exit code**. By common Unix/Linux convention:
 
-- `0` thường có nghĩa chương trình tự báo hoàn tất thành công.
-- Mã **khác 0** thường báo lỗi hoặc một tình huống kết thúc có ý nghĩa riêng với chương trình. Ví dụ một script cố ý `exit 23` để biểu thị bài kiểm thử thất bại.
-- Với tiến trình bị kết thúc do tín hiệu, shell hoặc công cụ có thể biểu diễn mã theo quy ước `128 + số tín hiệu`; chẳng hạn `137` thường liên quan SIGKILL và `143` thường liên quan SIGTERM. Đây là **đầu mối điều tra**, không đủ để kết luận lý do thực tế; đặc biệt `137` không tự chứng minh đã hết RAM.
+- `0` typically means the program reports completing successfully.
+- A **non-zero** code usually signals an error or a program-specific exit condition. For instance, a script deliberately runs `exit 23` to denote a failed test case.
+- For processes terminated by signals, shells or tools may represent codes as `128 + signal number`; for example, `137` often relates to SIGKILL and `143` to SIGTERM. This is an **investigative clue**, not sufficient proof of the real cause; notably, `137` does not by itself prove out-of-memory (OOM).
 
-Mã này thuộc về **tiến trình đã chạy**. Một job ngắn có thể cố ý kết thúc bằng `0`; còn web server chạy dài hạn thông thường chưa nên thoát trong khi đang phục vụ.
+This code belongs to **the process that ran**. A short job may intentionally exit `0`; a long-running web server normally should not exit while serving.
 
-### 1.2. Trạng thái container/service
+### 1.2. Container/Service State
 
-Docker Engine theo dõi container ở các trạng thái như `created`, `running` và `exited`. Lệnh `docker compose ps -a` hiển thị tình trạng của **các container thuộc project**, có thể kèm `Exited (mã)` và thông tin healthcheck.
+Docker Engine tracks containers in states like `created`, `running`, and `exited`. `docker compose ps -a` displays the status of **containers belonging to the project**, potentially including `Exited (code)` and healthcheck info.
 
-Một **service** trong Compose là một khai báo để tạo và quản lý container theo vai trò (ví dụ `web`, `db`, `worker`). Service **không có một exit code tổng hợp cố định** nếu có nhiều replica hoặc container từng được tạo lại. Muốn điều tra mã thoát, cần xác định đúng **container instance** và lần chạy tương ứng.
+A **service** in Compose is a declaration for creating and managing containers by role (such as `web`, `db`, `worker`). A service **has no single fixed aggregate exit code** if multiple replicas exist or containers were recreated. To investigate exit codes, identify the exact **container instance** and corresponding run.
 
-`running` không chứng minh ứng dụng sẵn sàng; `healthy` chỉ chứng minh **healthcheck được khai báo** đã thành công, chưa chứng minh giao dịch đầu cuối qua mọi phụ thuộc.
+`running` does not prove application readiness; `healthy` only proves the **declared healthcheck** passed, not end-to-end transactions across all dependencies.
 
-### 1.3. Mã thoát của lệnh Compose CLI
+### 1.3. Compose CLI Command Exit Code
 
-Mỗi lần gọi `docker compose ...` là một **lệnh trên host**, có exit code riêng. Tùy subcommand, mã này có thể phản ánh:
+Each invocation of `docker compose ...` is a **command on the host** with its own exit code. Depending on the subcommand, this code may reflect:
 
-- Việc phân tích cấu hình hoặc gọi Docker Engine thành công/thất bại.
-- Mã trả về của một lệnh bên trong container (`run` hoặc `exec` khi lệnh đó thực sự chạy).
-- Mã của service được chọn ở chế độ `up --exit-code-from SERVICE`.
+- Whether parsing the config or calling Docker Engine succeeded or failed.
+- The return code of a command inside a container (`run` or `exec` when that command actually executed).
+- The exit code of the selected service in `up --exit-code-from SERVICE` mode.
 
-Đừng giả định mọi lệnh Compose đều tự động lấy mã thoát của mọi container rồi trả về cho shell.
+Do not assume every Compose command automatically collects every container's exit code and returns it to the shell.
 
 ~~~mermaid
 flowchart TD
-    Host["Shell hoặc CI gọi<br/>docker compose ..."] --> CLI["Lệnh Compose CLI<br/>có exit code riêng"]
-    CLI --> Engine["Docker Engine quản lý container"]
-    Engine --> C1["Container web<br/>tiến trình còn chạy"]
-    Engine --> C2["Container job<br/>tiến trình exit 23"]
-    C1 --> H["Healthcheck / request thật"]
-    C2 --> I["docker inspect / ps -a<br/>cho thấy exit 23"]
-    CLI --> R["Shell nhận mã kết thúc<br/>tùy subcommand và tùy chọn"]
+    Host["Shell or CI invokes<br/>docker compose ..."] --> CLI["Compose CLI command<br/>has its own exit code"]
+    CLI --> Engine["Docker Engine manages containers"]
+    Engine --> C1["Container web<br/>process still running"]
+    Engine --> C2["Container job<br/>process exits 23"]
+    C1 --> H["Healthcheck / real request"]
+    C2 --> I["docker inspect / ps -a<br/>shows exit 23"]
+    CLI --> R["Shell receives exit code<br/>depending on subcommand and flags"]
 ~~~
 
-**Ví dụ dễ nhớ:** `docker compose ps` có thể trả `0` vì truy vấn trạng thái thành công, **ngay cả khi** một container trong bảng đang ở `Exited (23)`. Điều này hoàn toàn không mâu thuẫn.
+**Easy-to-remember example:** `docker compose ps` can return `0` because querying state succeeded, **even when** a container in the table shows `Exited (23)`. There is no contradiction here.
 
-## 2. Chuẩn bị một stack để quan sát các loại exit code
+## 2. Preparing a Stack to Observe Exit Code Types
 
-Tạo thư mục thực hành chứa một file `compose.yaml` như sau:
+Create a lab directory containing a `compose.yaml` file as follows:
 
 ~~~yaml
 name: exit-code-lab
@@ -110,59 +110,59 @@ networks:
   appnet:
 ~~~
 
-**Ý nghĩa của từng service:**
+**Purpose of each service:**
 
-| Service | Loại tiến trình | Kết quả dự kiến |
+| Service | Process Type | Expected Outcome |
 |---|---|---|
-| `web` | Nginx chạy dài hạn; có healthcheck HTTP | Tiếp tục `running` và có thể đạt `healthy`. |
-| `job-ok` | Lệnh một lần, chủ động `exit 0` | Container kết thúc thành công. |
-| `job-fail` | Lệnh một lần, chủ động `exit 23` | Container kết thúc với mã `23`, mô phỏng tác vụ hỏng. |
-| `smoke-test` | Truy cập `web` qua DNS nội bộ và kết thúc | Thành công khi HTTP request tới Nginx trả đúng, thất bại khi `wget` không thành công. |
+| `web` | Long-running Nginx; has HTTP healthcheck | Remains `running` and can reach `healthy`. |
+| `job-ok` | One-off command, deliberately `exit 0` | Container exits successfully. |
+| `job-fail` | One-off command, deliberately `exit 23` | Container exits with code `23`, simulating a failing task. |
+| `smoke-test` | Accesses `web` via internal DNS and exits | Succeeds when HTTP request to Nginx returns OK; fails when `wget` fails. |
 
-Hai service `job-*` thuộc profile `jobs`; `smoke-test` thuộc profile `tests`. Nhờ đó, `docker compose up -d` mặc định chỉ khởi động `web`. Khi cần, ta gọi từng job trực tiếp hoặc bật profile ở phép kiểm thử.
+Both `job-*` services belong to profile `jobs`; `smoke-test` belongs to profile `tests`. Thus `docker compose up -d` starts only `web` by default. When needed, we invoke each job directly or enable profiles in test checks.
 
-**Các tính chất khác:** `web` publish cổng cho máy host, còn `smoke-test` dùng mạng `appnet` để gọi `http://web:80/`. Không cần publish thêm cổng cho smoke-test. File này không yêu cầu secret hay volume vì đang minh họa vòng đời; khi bổ sung database và dữ liệu bền vững, các quy tắc về exit code vẫn giữ nguyên.
+**Other characteristics:** `web` publishes a port to the host, while `smoke-test` uses the `appnet` network to reach `http://web:80/`. No extra port publishing is needed for smoke-test. This file needs no secrets or volumes since it illustrates lifecycle; when adding databases and persistent data, all exit-code rules remain the same.
 
-Kiểm tra cấu hình trước khi chạy:
+Validate configuration before running:
 
 ~~~bash
 docker compose config -q
 docker compose config --services
 ~~~
 
-`config -q` trả về `0` nếu Compose chấp nhận cấu hình, nhưng **không tạo container, không thử tải image và không bảo đảm ứng dụng chạy được**.
+`config -q` returns `0` if Compose accepts the config, yet **does not create containers, does not try pulling images, and does not guarantee the application will run**.
 
-## 3. `docker compose run`: lấy mã thoát của job ngắn
+## 3. `docker compose run`: Capturing Short Job Exit Codes
 
-`docker compose run SERVICE` tạo một **container chạy một lần** với cấu hình của service, có thể dùng cho migration, seed dữ liệu, kiểm thử, tác vụ batch hoặc kiểm tra CLI.
+`docker compose run SERVICE` creates a **one-off container** using the service's configuration, suitable for migrations, data seeding, tests, batch jobs, or CLI checks.
 
-Thử service thành công:
+Test the succeeding service:
 
 ~~~bash
 docker compose run --rm -T job-ok
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 job-ok complete
 ~~~
 
-Thử service thất bại:
+Test the failing service:
 
 ~~~bash
 docker compose run --rm -T job-fail
 ~~~
 
-Output dự kiến:
+Expected output:
 
 ~~~text
 job-fail: simulated error
 ~~~
 
-Lệnh thứ hai thường trả **exit code 23**, là mã của chương trình đã thực thi trong container. `--rm` xóa container vừa chạy sau khi kết thúc; `-T` tắt cấp pseudo-TTY, phù hợp với script/CI không tương tác.
+The second command normally returns **exit code 23**, the code of the program executed inside the container. `--rm` deletes the container after exit; `-T` disables pseudo-TTY allocation, fitting non-interactive scripts/CI.
 
-### 3.1. Đọc mã thoát ngay trong Bash
+### 3.1. Reading Exit Codes Immediately in Bash
 
 ~~~bash
 docker compose run --rm -T job-fail
@@ -174,9 +174,9 @@ if [ "$job_code" -ne 0 ]; then
 fi
 ~~~
 
-Trong Bash, `$?` chứa trạng thái của **lệnh vừa hoàn tất**. Phải lưu ngay trước khi gọi `echo`, `printf` hoặc bất kỳ lệnh khác vì chúng sẽ ghi đè `$?`.
+In Bash, `$?` holds the status of **the most recently completed command**. Save it immediately before calling `echo`, `printf`, or any other command because they overwrite `$?`.
 
-### 3.2. Đọc mã thoát trong Windows PowerShell
+### 3.2. Reading Exit Codes in Windows PowerShell
 
 ~~~powershell
 docker compose run --rm -T job-fail
@@ -188,66 +188,66 @@ if ($jobCode -ne 0) {
 }
 ~~~
 
-Với chương trình native như `docker.exe`, `$LASTEXITCODE` là mã thoát của chương trình. Biến `$?` của PowerShell thể hiện trạng thái thành công/thất bại theo quy tắc PowerShell và **không phải** số mã thoát cần lưu ở ví dụ này.
+For native programs like `docker.exe`, `$LASTEXITCODE` holds the program's exit code. PowerShell's `$?` variable indicates success/failure by PowerShell rules and **is not** the numeric exit code to capture in this example.
 
-> Nếu Compose không thể tạo container (chẳng hạn Docker Engine chưa chạy, image không tồn tại, cấu hình sai), lệnh `run` vẫn thất bại nhưng mã thoát lúc đó có thể là mã lỗi của Compose/Docker **chứ không phải** mã do job phát ra. Đọc stderr và logs để phân biệt.
+> If Compose cannot create the container (e.g., Docker Engine not running, missing image, invalid config), `run` still fails, yet the exit code may be Compose/Docker's own error code **rather than** the job's emitted code. Read stderr and logs to tell them apart.
 
-### 3.3. Muốn giữ container để điều tra sau khi job kết thúc
+### 3.3. Keeping Containers for Post-Exit Investigation
 
-Bỏ `--rm`:
+Omit `--rm`:
 
 ~~~bash
 docker compose run -T job-fail
 docker compose ps -a
 ~~~
 
-Container một lần sẽ còn tồn tại ở trạng thái `Exited (23)` để kiểm tra, trừ khi bạn đã có cấu hình hoặc thao tác dọn dẹp khác. Lấy tên/ID container được tạo từ `docker compose ps -a` hoặc `docker ps -a`, rồi chạy:
+The one-off container remains in `Exited (23)` state for inspection unless other cleanup policies or commands remove it. Grab the generated container name/ID from `docker compose ps -a` or `docker ps -a`, then run:
 
 ~~~bash
 docker inspect <CONTAINER_ID> --format '{{.State.ExitCode}}'
 docker inspect <CONTAINER_ID> --format '{{.State.OOMKilled}}'
 ~~~
 
-Hãy **thay `<CONTAINER_ID>` bằng ID thật** khi chạy; đây là placeholder trong tài liệu, không phải cú pháp nguyên văn của shell. Kết quả `State.ExitCode` là mã kết thúc được Docker ghi cho **container đó**; `State.OOMKilled` giúp kiểm tra liệu cgroup/Docker ghi nhận container bị OOM kill hay không.
+Be sure to **replace `<CONTAINER_ID>` with the actual ID** when running; it is a documentation placeholder, not literal shell syntax. `State.ExitCode` is the exit code Docker recorded for **that container**; `State.OOMKilled` checks whether cgroup/Docker recorded an OOM kill.
 
-Khi thử nghiệm xong, dọn các container một lần đã dừng bằng `docker compose rm -f job-fail` nếu chúng thuộc service `job-fail`. Với môi trường có dữ liệu, chỉ dọn đúng tài nguyên lab bạn muốn xóa.
+When finished testing, clean up stopped one-off containers with `docker compose rm -f job-fail` if they belong to `job-fail`. In environments with data, clean up only the specific lab resources you intend to remove.
 
-## 4. `docker compose exec`: chạy lệnh trong container đang hoạt động
+## 4. `docker compose exec`: Running Commands Inside an Active Container
 
-`exec` khác `run`: nó chạy **một tiến trình phụ bên trong container đang chạy**, không tạo container mới và không thay đổi lệnh chính của service.
+`exec` differs from `run`: it runs **an auxiliary process inside a running container**, creating no new container and leaving the service's main command unchanged.
 
-Khởi động Nginx:
+Start Nginx:
 
 ~~~bash
 docker compose up -d web
 docker compose ps -a
 ~~~
 
-Dùng lệnh phụ trả `0`:
+Run an auxiliary command returning `0`:
 
 ~~~bash
 docker compose exec -T web sh -c "echo inside-web; exit 0"
 ~~~
 
-Dùng lệnh phụ trả `17`:
+Run an auxiliary command returning `17`:
 
 ~~~bash
 docker compose exec -T web sh -c "echo simulated-check-failed; exit 17"
 ~~~
 
-Nếu `exec` thực thi được, exit code mà shell host nhận có thể phản ánh mã của **lệnh phụ** (ví dụ 17), trong khi tiến trình Nginx chính vẫn đang chạy. `docker compose ps` có thể tiếp tục hiển thị `web Up (healthy)`.
+When `exec` executes, the exit code received by the host shell reflects **the auxiliary command** (e.g., 17), while the main Nginx process stays running. `docker compose ps` can continue showing `web Up (healthy)`.
 
-Vì vậy:
+Therefore:
 
-- Mã lỗi của `exec` **không đồng nghĩa** tiến trình chính của service đã thoát.
-- Việc `exec` báo lỗi có thể là do service chưa chạy, không tìm thấy executable, thiếu quyền hoặc lệnh bên trong trả khác 0. Cần đọc thông báo cụ thể.
-- `docker compose exec` mặc định có thể cấp TTY; dùng `-T` trong CI để lệnh không đòi terminal tương tác.
+- An `exec` failure code **does not mean** the service's main process exited.
+- `exec` failing can stem from the service not running, a missing executable, insufficient permissions, or the inner command returning non-zero. Read the exact error message.
+- `docker compose exec` may allocate a TTY by default; use `-T` in CI so the command does not require an interactive terminal.
 
-Tình huống thực tế: chạy `docker compose exec -T db sh -c "..."` để kiểm tra một truy vấn, trong khi daemon database vẫn hoạt động. Mã thoát của truy vấn là **kết quả phép kiểm tra**, không phải exit code của daemon.
+Practical scenario: running `docker compose exec -T db sh -c "..."` to check a query while the database daemon remains active. The query's exit code is the **check's result**, not the daemon's exit code.
 
-## 5. `up -d`: CLI thành công nhưng container có thể hỏng sau đó
+## 5. `up -d`: CLI Succeeds Yet Containers Can Fail Afterward
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose up -d
@@ -256,9 +256,9 @@ docker compose logs --tail=50 web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-`up -d` yêu cầu tạo/khởi động các service được chọn rồi trở về terminal. Một mã thoát `0` có nghĩa thao tác Compose đã hoàn tất thành công theo hợp đồng của lệnh, **không phải** cam kết lâu dài rằng Nginx vẫn sống, mọi healthcheck đều healthy hoặc HTTP luôn trả nội dung mong đợi.
+`up -d` requests creating/starting selected services and returns to the terminal. An exit code `0` means the Compose operation completed per its contract, **not** a long-term guarantee that Nginx remains alive, all healthchecks stay healthy, or HTTP serves expected responses.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 $ docker compose up -d
@@ -271,21 +271,21 @@ NAME                 SERVICE   STATUS
 exit-code-lab-web-1  web       Exited (1)
 ~~~
 
-Đây chỉ là tình huống minh họa: tiến trình web có thể khởi động rồi chết ngay sau khi `up -d` trả về. Mã CLI của `up -d` và mã kết thúc của Nginx là **hai kết quả khác nhau**.
+This is merely an illustrative scenario: the web process can start and crash right after `up -d` returns. The CLI code of `up -d` and Nginx's exit code are **two separate outcomes**.
 
-### Thế `docker compose up -d --wait` thì sao?
+### What About `docker compose up -d --wait`?
 
-Compose v2 có chế độ `--wait` để chờ các service đạt trạng thái **running** hoặc **healthy** (nếu có healthcheck), với timeout cấu hình bằng `--wait-timeout`. Ví dụ:
+Compose v2 provides `--wait` to wait for services to reach **running** or **healthy** (if a healthcheck is configured), with a timeout configurable via `--wait-timeout`. Example:
 
 ~~~bash
 docker compose up -d --wait --wait-timeout 60 web
 ~~~
 
-Lệnh này mạnh hơn `up -d` ở chỗ chờ tín hiệu trạng thái trước khi báo hoàn tất. Nếu service không đạt điều kiện trong thời gian chờ, CLI có thể trả mã khác `0`. Tuy vậy, điều kiện `healthy` chỉ tốt bằng healthcheck được thiết kế. Một endpoint chỉ trả `200` ở Nginx không chứng minh database, queue hay luồng nghiệp vụ đã đúng.
+This command is stronger than `up -d` because it waits for status signals before reporting completion. If a service fails to meet the condition within the timeout, the CLI can return a non-zero code. Even so, `healthy` is only as good as the designed healthcheck. An endpoint merely returning `200` from Nginx does not prove the database, queue, or business flow works.
 
-**Quy trình hợp lý cho web/API:** `config -q` → `up -d --wait` → HTTP request thực tế → đọc `ps` và `logs` nếu request lỗi.
+**Sound workflow for web/API:** `config -q` → `up -d --wait` → actual HTTP requests → inspect `ps` and `logs` if requests fail.
 
-### Những lệnh chỉ quan sát trạng thái
+### Commands That Only Observe State
 
 ~~~bash
 docker compose ps -a
@@ -293,59 +293,59 @@ docker compose logs --tail=100 web
 docker compose port web 80
 ~~~
 
-Khi các lệnh này trả `0`, có thể hiểu việc **truy vấn/thao tác CLI** thành công. Ví dụ `logs` chứa dòng `ERROR` nhưng lệnh `docker compose logs` vẫn có thể trả `0` vì nó chỉ hiển thị log. Muốn CI fail dựa trên lỗi ứng dụng, hãy kiểm tra response hoặc chạy test có exit code rõ ràng thay vì tìm một dòng log rồi suy luận kết quả.
+When these commands return `0`, it means **the CLI query/operation** succeeded. For example, `logs` may contain `ERROR` lines yet `docker compose logs` still returns `0` because it merely displays logs. To fail CI on application errors, test endpoints or run tests with clear exit codes rather than grepping a log line to infer outcomes.
 
-## 6. `docker compose up --exit-code-from` trong kiểm thử tích hợp
+## 6. `docker compose up --exit-code-from` in Integration Testing
 
-Khi muốn một **lệnh** khởi động stack, chạy test rồi trả kết quả test về CI, cách phù hợp là chọn service test làm nguồn mã thoát.
+When you want a **single command** to start a stack, run tests, and return test results to CI, select the test service as the exit-code source.
 
-Trong lab đã tạo, service `smoke-test` gọi Nginx qua mạng Compose và trả `0` nếu thành công; lệnh `wget` khác `0` sẽ khiến `sh -e` kết thúc khác `0`, nên dòng `Smoke test PASS` không được in.
+In our lab, `smoke-test` calls Nginx over the Compose network and returns `0` on success; a non-zero `wget` makes `sh -e` exit non-zero, so `Smoke test PASS` is not printed.
 
-Thực hiện:
+Run:
 
 ~~~bash
 docker compose --profile tests up --exit-code-from smoke-test
 ~~~
 
-Với cách gọi này, Compose khởi chạy `web` và `smoke-test`, chờ dependency `web` đạt `healthy` theo `depends_on` của smoke-test, rồi đợi test kết thúc. `--exit-code-from smoke-test` **lấy mã thoát của service được chỉ định** làm kết quả của lệnh `up` và ngầm bật hành vi `--abort-on-container-exit`: khi một container kết thúc, Compose dừng các container còn lại trong nhóm chạy đó.
+With this invocation, Compose starts `web` and `smoke-test`, waits for `web` to become `healthy` per `smoke-test`'s `depends_on`, and waits for the test to exit. `--exit-code-from smoke-test` **uses the specified service's exit code** as `up`'s return code and implicitly enables `--abort-on-container-exit`: once any container exits, Compose stops the remaining containers in that run group.
 
-Điều cần đọc đúng:
+Reading the outcome accurately:
 
-- Nếu `smoke-test` chạy xong và trả `0`, lệnh thường kết thúc với `0`.
-- Nếu `smoke-test` thất bại với mã khác `0`, CLI có thể trả mã đó để CI đánh dấu thất bại.
-- Nếu một container khác kết thúc trước test, hoặc xảy ra lỗi khởi tạo/không đạt healthcheck, cần đọc thông báo CLI và logs. **Không tự đồng nhất** mã kết thúc trong những trường hợp này với kết quả bài kiểm thử đã thực hiện đầy đủ.
-- Lệnh này nhằm vòng đời **test hữu hạn**. Không dùng với suy nghĩ “khởi động web chạy mãi”; vì khi test xong, Compose sẽ dừng các container liên quan.
+- If `smoke-test` finishes and returns `0`, the command normally exits `0`.
+- If `smoke-test` fails with a non-zero code, the CLI can return that code so CI marks the run failed.
+- If another container exits before the test, or initialization/healthcheck fails, read CLI messages and logs. **Do not automatically equate** exit codes in such failure cases with a full test-suite result.
+- This command targets a **finite test lifecycle**. Do not use it thinking “start web forever”; once the test finishes, Compose stops the related containers.
 
-### Phân biệt ba tùy chọn kiểm thử
+### Distinguishing Three Testing Flags
 
-| Tùy chọn của `docker compose up` | Khi nào dừng nhóm container? | Mã thoát đại diện điều gì? |
+| `docker compose up` Option | When Does It Stop the Container Group? | What Does the Exit Code Represent? |
 |---|---|---|
-| `--abort-on-container-exit` | Dừng khi **bất kỳ** container nào kết thúc (kể cả mã 0). | Hành vi dừng theo sự kiện; không tự chỉ định một service làm nguồn mã CI. |
-| `--abort-on-container-failure` | Dừng nếu container kết thúc **khác 0**. | Chú trọng phát hiện container lỗi; vẫn cần quy ước test và đọc kết quả cụ thể. |
-| `--exit-code-from smoke-test` | Ngầm dùng `--abort-on-container-exit`. | Lấy exit code của **smoke-test** làm mã thoát của lệnh `up` theo tùy chọn. |
+| `--abort-on-container-exit` | Stops when **any** container exits (even with code 0). | Event-driven stop behavior; does not pick one specific service as CI source code. |
+| `--abort-on-container-failure` | Stops if a container exits **non-zero**. | Focuses on catching failed containers; still requires test conventions and result inspection. |
+| `--exit-code-from smoke-test` | Implicitly uses `--abort-on-container-exit`. | Takes **smoke-test**'s exit code as `up`'s exit code per flag semantics. |
 
-`--abort-on-container-exit` và `--abort-on-container-failure` là các chế độ dừng khác nhau; không kết hợp chúng để mong nhận một hành vi mới. Khi dùng `--exit-code-from`, hãy xác định rõ test service nào chịu trách nhiệm đưa ra kết quả cuối.
+`--abort-on-container-exit` and `--abort-on-container-failure` are distinct stopping modes; do not combine them expecting a new hybrid behavior. When using `--exit-code-from`, explicitly decide which test service is responsible for the final result.
 
-### Vì sao không chỉ chạy `docker compose up -d smoke-test`?
+### Why Not Just Run `docker compose up -d smoke-test`?
 
-Job test là tiến trình hữu hạn. `up -d` có thể báo hoàn tất ngay sau khi yêu cầu khởi động, còn job có thể trả `0` hoặc `23` ít lâu sau đó; shell/CI không nhất thiết nhận mã của job. Đối với job một lần, dùng `docker compose run --rm -T smoke-test` hoặc `up --exit-code-from smoke-test` tùy cách bạn muốn quản lý vòng đời các service phụ thuộc.
+A test job is a finite process. `up -d` may report success right after requesting startup, while the job may exit `0` or `23` moments later; the shell/CI does not necessarily receive the job's exit code. For finite one-off jobs, use `docker compose run --rm -T smoke-test` or `up --exit-code-from smoke-test` depending on how you want dependent services' lifecycles managed.
 
-Nếu test cần đọc/ghi database hoặc cache, nên dùng cấu hình mạng, secret và dữ liệu test tách biệt với dữ liệu thật. `depends_on: condition: service_healthy` hỗ trợ thứ tự ban đầu nhưng test vẫn cần timeout/retry phù hợp khi dịch vụ trở nên không sẵn sàng sau đó.
+If tests read/write databases or caches, use network, secret, and test data configurations isolated from real data. `depends_on: condition: service_healthy` helps with initial ordering, yet tests still need appropriate timeouts/retries if services become unavailable later.
 
-## 7. Mã 0 khi nào vẫn chưa đủ?
+## 7. When Is Exit Code `0` Still Not Enough?
 
-Có những tình huống cả CLI và process đều trả `0` nhưng chất lượng kết quả chưa đạt:
+There are cases where both CLI and process return `0`, yet output quality is inadequate:
 
-1. Job thực hiện xong, nhưng script **không hề kiểm tra** nội dung dữ liệu đầu ra.
-2. Endpoint health trả `200 OK`, nhưng API phụ thuộc database bị lỗi nên truy vấn thực tế thất bại.
-3. Container test chỉ in `PASS` mà không thực sự gọi endpoint; tiến trình kết thúc `0` dù application đang lỗi.
-4. Một pipeline có bước test hỏng, nhưng lệnh `echo "done"` hoặc `tee` ở cuối khiến CI chỉ thấy mã của lệnh sau cùng.
+1. The job finished, yet the script **never asserted** output data content.
+2. The health endpoint returned `200 OK`, yet a database-backed API fails actual queries.
+3. The test container merely printed `PASS` without calling the endpoint; the process exited `0` despite a broken application.
+4. A pipeline had a failing test step, yet a trailing `echo "done"` or `tee` caused CI to see only the final command's exit code.
 
-Vì vậy, exit code có giá trị khi **điều kiện thành công được xác định rõ trong chương trình test**. Ví dụ một smoke-test HTTP tốt cần kiểm tra cả mã phản hồi và dữ liệu mong đợi. Một migration tốt cần chỉ trả `0` sau khi transaction và bước xác nhận phù hợp thực sự hoàn tất.
+Therefore, exit codes are meaningful only when **success criteria are explicitly enforced inside the test program**. For example, a solid HTTP smoke test checks both status code and expected payload. A good migration exits `0` only after transactions and verification steps actually succeed.
 
-### `depends_on` không phải cơ chế truyền exit code tổng hợp
+### `depends_on` Is Not an Aggregate Exit-Code Propagator
 
-Trong Compose, phụ thuộc có thể có điều kiện:
+In Compose, dependencies can have conditions:
 
 ~~~yaml
 depends_on:
@@ -353,17 +353,17 @@ depends_on:
     condition: service_healthy
 ~~~
 
-Điều này chờ database đạt trạng thái healthy khi khởi tạo service phụ thuộc. Nó **không** đồng nghĩa một job chạy sau sẽ tự trả mã lỗi của mọi dependency.
+This waits for the database to become healthy when starting the dependent service. It **does not** mean a subsequent job automatically returns error codes of every dependency.
 
-Với tác vụ khởi tạo hữu hạn như migration, Compose còn có điều kiện `service_completed_successfully` khi phù hợp: service phụ thuộc chỉ tiếp tục sau khi job được chờ **kết thúc thành công**. Tuy nhiên, điều kiện đó hỗ trợ điều phối, không thay thế việc xác định mã thoát của **job tổng thể** mà pipeline cần theo dõi.
+For finite init tasks like migrations, Compose also supports `service_completed_successfully` where applicable: the dependent service proceeds only after the waited-on job **completes successfully**. However, that condition handles orchestration ordering, not determining the **overall job** exit code your pipeline must observe.
 
-Một stack có volume database có thể sống qua nhiều lần `down`/`up`, nên kiểm thử dữ liệu bền vững cần thực hiện ghi → dừng/tạo lại → đọc lại; chỉ kiểm tra exit code của `up` không xác nhận dữ liệu thực sự được giữ. Chỉ sử dụng `down -v` khi chấp nhận xóa dữ liệu test trong named volume.
+A stack with database volumes can persist across multiple `down`/`up` cycles, so testing data persistence requires write → stop/recreate → read back; merely checking `up`'s exit code does not confirm data was retained. Only use `down -v` when discarding test data in named volumes is acceptable.
 
-## 8. Tránh đánh rơi exit code trong shell và CI
+## 8. Avoiding Dropped Exit Codes in Shells and CI
 
-### 8.1. Bash: lưu mã lỗi trước khi in thêm log
+### 8.1. Bash: Save the Error Code Before Printing Additional Logs
 
-Ví dụ cần báo thất bại của test, đồng thời vẫn thu log và dọn stack:
+Example needing to report test failure while still collecting logs and cleaning up the stack:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -384,22 +384,22 @@ docker compose down
 exit "$test_code"
 ~~~
 
-Mục đích minh họa nguyên tắc **lưu mã test vào `test_code`** trước khi gọi `ps`, `logs` hay `down`. Với script vận hành thật, nên dùng `trap` hoặc cơ chế finally của CI để dọn dẹp cả khi `up` thất bại; đồng thời thiết kế quy tắc riêng nếu việc dọn dẹp cũng thất bại.
+This illustrates the principle of **saving the test code into `test_code`** before invoking `ps`, `logs`, or `down`. In real operational scripts, use `trap` or CI `finally` mechanisms so cleanup runs even when `up` fails, and handle cleanup failures explicitly as well.
 
-Nếu dùng `set -e`, cần hiểu Bash có các ngoại lệ khi lệnh xuất hiện trong `if`, `while`, `&&` hay pipeline. Một cú pháp gọn nhưng thiếu kiểm soát lỗi có thể khiến lệnh kiểm tra không chạy đến bước thu thập log.
+If using `set -e`, understand Bash's exceptions when commands appear inside `if`, `while`, `&&`, or pipelines. A terse snippet lacking proper error control can skip log collection on failure.
 
-### 8.2. Bash: pipeline `tee` có thể che mã lỗi
+### 8.2. Bash: A `tee` Pipeline Can Mask Error Codes
 
-Ví dụ dễ sai:
+Common pitfall:
 
 ~~~bash
 docker compose run --rm -T job-fail | tee job.log
 echo "$?"
 ~~~
 
-Trong Bash không bật `pipefail`, `$?` ở dòng sau thường là mã của `tee`, có thể bằng `0` dù job vừa trả `23`.
+In Bash without `pipefail`, `$?` on the next line typically captures `tee`'s exit code, which can be `0` even though the job returned `23`.
 
-Một cách xử lý:
+One way to handle it:
 
 ~~~bash
 set -o pipefail
@@ -408,11 +408,11 @@ job_code=$?
 printf 'job code=%s\n' "$job_code"
 ~~~
 
-`pipefail` là tính năng của Bash và một số shell, **không phải** tùy chọn POSIX `/bin/sh` phổ quát. Với pipeline phức tạp cần đúng mã từ từng giai đoạn, Bash còn có mảng `PIPESTATUS`; phải đọc nó ngay vì các lệnh kế tiếp thay đổi giá trị. Giữ file log chứa bí mật ngoài artifact công khai.
+`pipefail` is a feature of Bash and certain shells, **not** universal POSIX `/bin/sh`. For complex pipelines needing exact codes from each stage, Bash also provides the `PIPESTATUS` array; read it immediately because subsequent commands alter it. Keep log files containing secrets out of public artifacts.
 
-### 8.3. PowerShell: kiểm tra `$LASTEXITCODE` và dùng finally
+### 8.3. PowerShell: Check `$LASTEXITCODE` and Use `finally`
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~powershell
 docker compose config -q
@@ -438,25 +438,25 @@ docker compose down
 exit $testCode
 ~~~
 
-Như ví dụ Bash, mã test phải được lưu **ngay sau khi chạy lệnh test**. Đối với CI thực tế, dùng khối `try/finally` hoặc post-step để bảo đảm có bước dọn dẹp và thu log trong mọi tình huống, kể cả lúc lệnh `up` thất bại. Cẩn trọng việc ghi log qua pipeline PowerShell nếu muốn giữ đúng số mã thoát của chương trình native.
+As in the Bash example, the test exit code must be saved **immediately after running the test command**. For real CI, use a `try/finally` block or post-step so cleanup and log collection always run, even if `up` failed. Be careful when piping native program output in PowerShell if you need to preserve exact exit codes.
 
-### 8.4. Mã thoát nên phản ánh kết quả nào?
+### 8.4. Which Outcome Should the Exit Code Reflect?
 
-Không có đáp án chung cho mọi pipeline. Cần xác định rõ quy ước:
+There is no single answer for every pipeline. Define clear conventions:
 
-| Tình huống | Mã mà CI nên dùng |
+| Situation | Code CI Should Use |
 |---|---|
-| Kiểm tra cấu hình hỏng | Mã lỗi của `docker compose config -q` hoặc lỗi pipeline tương đương. |
-| Không khởi động được stack | Lỗi setup/Compose; **không gán nhầm** thành lỗi test nghiệp vụ. |
-| Stack sẵn sàng, smoke test thất bại | Mã của test service/job hoặc một mã fail quy ước. |
-| Test thành công nhưng thu log hỏng | Tùy chính sách CI: không làm mất kết quả test; vẫn ghi lại lỗi thu log nếu quan trọng. |
-| Test thành công nhưng dọn dẹp hỏng | Tùy chính sách CI: có thể cần fail pipeline vì tài nguyên còn sót, nhưng nên báo rõ đây là lỗi cleanup. |
+| Config validation broken | Error code from `docker compose config -q` or equivalent pipeline error. |
+| Failed to start stack | Setup/Compose error; **do not mislabel** as a business test failure. |
+| Stack ready, smoke test failed | Test service/job code or a designated failure code. |
+| Test passed yet log collection failed | Per CI policy: do not lose test result; still flag log failure if critical. |
+| Test passed yet cleanup failed | Per CI policy: may fail pipeline due to leftover resources, clearly labeled as a cleanup error. |
 
-Cách tổ chức tốt là phân biệt **setup**, **test** và **cleanup**, mỗi giai đoạn có bằng chứng lỗi riêng. Kết quả kiểm thử không nên phụ thuộc vào mã thoát của lệnh cuối cùng được chạy trong script nếu lệnh cuối chỉ là thao tác dọn dẹp.
+Good organization separates **setup**, **test**, and **cleanup**, each producing distinct failure evidence. Test outcome should never depend on the last command's exit code if that command was merely cleanup.
 
-## 9. Khi container bị stop, restart hoặc kill
+## 9. When Containers Are Stopped, Restarted, or Killed
 
-Các lệnh Compose quản lý vòng đời có ý nghĩa riêng:
+Compose lifecycle commands have specific meanings:
 
 ~~~bash
 docker compose stop web
@@ -466,61 +466,61 @@ docker compose ps -a
 docker compose logs --tail=100 web
 ~~~
 
-- `stop` yêu cầu tiến trình dừng, thường bằng SIGTERM và sau thời hạn chờ có thể dùng SIGKILL. Mã của **lệnh `docker compose stop`** cho biết thao tác điều khiển thành công hay không; nó không phải mã mà ứng dụng tự định nghĩa cho kết quả xử lý.
-- `restart` dừng rồi khởi động lại container; exit code của lần dừng cũ và trạng thái của lần chạy mới không nên bị trộn thành một kết quả nghiệp vụ.
-- `start` khởi động lại container đã tồn tại nếu phù hợp; nó không giống `up` trong việc tạo mới hoặc áp dụng đầy đủ thay đổi cấu hình.
-- `kill` gửi tín hiệu để kết thúc tiến trình. Nó hữu ích cho thử nghiệm khắc phục sự cố, nhưng không dùng để biểu thị một bài kiểm thử đã thất bại theo nghiệp vụ.
+- `stop` asks processes to stop, typically via SIGTERM and after a grace period possibly SIGKILL. The exit code of the **`docker compose stop` command** indicates whether the control action succeeded; it is not an app-defined business outcome code.
+- `restart` stops then starts the container again; the old stop's exit code and the new run's status must not be conflated into one business result.
+- `start` restarts an existing container when applicable; unlike `up`, it does not create new containers or apply full config edits.
+- `kill` sends a signal to terminate processes. Useful for fault-recovery testing, not for representing a failed business test.
 
-Nếu thấy `Exited (137)`, hãy kiểm tra log, cấu hình `stop_grace_period`, thông tin OOM của Docker và lịch sử người vận hành đã `kill` hay không. Đừng chỉ nhìn mã rồi khẳng định “chắc chắn thiếu RAM”. Nếu service có `restart: always` hoặc `unless-stopped`, container có thể tự khởi động lại; hãy quan sát restart count, trạng thái hiện tại và log của các lần chạy.
+If you see `Exited (137)`, inspect logs, `stop_grace_period` configuration, Docker OOM info, and whether an operator ran `kill`. Do not look at the number alone and declare “definitely out of RAM”. If a service has `restart: always` or `unless-stopped`, containers may auto-restart; watch restart counts, current state, and logs across runs.
 
-**Lưu ý quan trọng:** Các mã `137`, `143` thường dùng quy ước Unix về tín hiệu, nhưng ứng dụng hoặc runtime có thể tự trả mã tương tự. Luôn điều tra ngữ cảnh thay vì suy đoán từ một con số.
+**Important note:** Codes `137` and `143` follow common Unix signal conventions, yet an app or runtime can return similar codes on its own. Always investigate context rather than guessing from a single number.
 
-## 10. Chẩn đoán lỗi theo dấu hiệu
+## 10. Troubleshooting by Symptom
 
-| Quan sát | Điều có thể kết luận | Bước tiếp theo |
+| Observation | Valid Conclusion | Next Step |
 |---|---|---|
-| `docker compose config -q` trả `0` | Compose chấp nhận mô hình cấu hình. | Chạy `up` và xác minh runtime. |
-| `docker compose up -d` trả `0`, sau đó `web Exited (1)` | Thao tác khởi động ban đầu xong nhưng process web đã lỗi. | `docker compose logs web`, kiểm tra command/entrypoint, mount và biến môi trường. |
-| `docker compose ps` trả `0` nhưng bảng có `Exited (23)` | Lệnh truy vấn thành công; có container từng kết thúc với mã 23. | Xác định container, đọc logs hoặc `inspect State.ExitCode`. |
-| `docker compose exec -T web ...` trả `17` nhưng web vẫn healthy | Tiến trình phụ `exec` hỏng, chưa chứng minh tiến trình chính hỏng. | Kiểm tra lệnh phụ, đầu vào và HTTP test thực tế. |
-| `docker compose logs web` trả `0` dù log có `ERROR` | Lệnh xem log hoàn tất; dòng `ERROR` không tự ảnh hưởng mã của `logs`. | Sửa nguyên nhân theo log và thêm phép kiểm tra có exit code. |
-| Job `run --rm` trả `23` | Thường phản ánh tiến trình job đã chạy rồi kết thúc với 23. | Đọc output; xác minh không phải lỗi khởi tạo Compose. |
-| Healthcheck `unhealthy` nhưng process vẫn `running` | Tiến trình chính còn chạy, tiêu chí healthcheck chưa đạt. | Kiểm tra lệnh healthcheck, dependency, log và request thật. |
-| `up --exit-code-from smoke-test` khác `0` | Test được chỉ định hoặc vòng setup bị lỗi. | Phân biệt test đã chạy chưa; xem log service test và service phụ thuộc. |
-| Mã `137` xuất hiện | Có thể liên quan SIGKILL/OOM hoặc mã do chương trình trả. | Kiểm tra `State.OOMKilled`, log, giới hạn bộ nhớ và thao tác stop/kill. |
-| CI báo `0` dù job có lỗi | Mã có thể bị lệnh sau hoặc pipeline che mất. | Lưu `$?`/`$LASTEXITCODE` ngay, xem `pipefail` và quy tắc exit cuối. |
+| `docker compose config -q` returns `0` | Compose accepts the config model. | Run `up` and verify runtime. |
+| `docker compose up -d` returns `0`, then `web Exited (1)` | Initial start command finished, then web process errored. | `docker compose logs web`, check command/entrypoint, mounts, and env vars. |
+| `docker compose ps` returns `0` yet table shows `Exited (23)` | Query command succeeded; a container exited with code 23. | Identify container, read logs or `inspect State.ExitCode`. |
+| `docker compose exec -T web ...` returns `17` while `web` remains healthy | Auxiliary `exec` process failed; does not prove main process failed. | Check auxiliary command, inputs, and actual HTTP test. |
+| `docker compose logs web` returns `0` even with `ERROR` in logs | Log viewing succeeded; `ERROR` lines do not alter `logs` exit code. | Fix root cause from logs and add checks with explicit exit codes. |
+| `run --rm` job returns `23` | Usually reflects the job process running and exiting 23. | Read output; verify it was not a Compose startup error. |
+| Healthcheck `unhealthy` while process stays `running` | Main process still runs, healthcheck criteria unmet. | Check healthcheck command, dependencies, logs, and real requests. |
+| `up --exit-code-from smoke-test` non-zero | Designated test or setup phase failed. | Distinguish whether test ran; inspect test and dependency logs. |
+| Code `137` appears | Possibly SIGKILL/OOM or program-returned code. | Check `State.OOMKilled`, logs, memory limits, and stop/kill actions. |
+| CI reports `0` despite failing job | Exit code masked by trailing command or pipeline. | Save `$?`/`$LASTEXITCODE` immediately; check `pipefail` and final exit rules. |
 
-### Trình tự điều tra một lần kiểm thử thất bại
+### Investigation Flow for a Failed Test Run
 
 ~~~mermaid
 flowchart TD
-    A["CI hoặc terminal nhận exit code khác 0"] --> B{"Compose có tạo và chạy được container test?"}
-    B -->|Không| C["Kiểm tra config, Docker Engine,<br/>image, port, network, secret"]
-    B -->|Có| D["Xem logs của test và dependency"]
-    D --> E{"Test chạy xong và tự trả mã lỗi?"}
-    E -->|Có| F["Kiểm tra assertion, đầu vào,<br/>HTTP/DB/queue và kết quả"]
-    E -->|Không| G["Kiểm tra signal, OOM, timeout,<br/>healthcheck và điều kiện chờ"]
-    C --> H["Sửa setup, chạy lại"]
+    A["CI or terminal receives non-zero exit code"] --> B{"Did Compose create and run the test container?"}
+    B -->|No| C["Check config, Docker Engine,<br/>image, ports, network, secrets"]
+    B -->|Yes| D["Inspect logs of test and dependencies"]
+    D --> E{"Did test finish and return its own error code?"}
+    E -->|Yes| F["Check assertions, inputs,<br/>HTTP/DB/queue, and outputs"]
+    E -->|No| G["Check signals, OOM, timeouts,<br/>healthchecks, and wait conditions"]
+    C --> H["Fix setup, rerun"]
     F --> H
     G --> H
 ~~~
 
-Không dùng một phép kiểm tra để thay thế tất cả: `config` xác thực mô hình; `ps`/`inspect` cho biết vòng đời; `logs` cho dấu vết lỗi; còn request, truy vấn database hay kiểm thử nghiệp vụ mới xác nhận hệ thống thực hiện đúng công việc mong muốn.
+Never rely on one check to replace all others: `config` validates the model; `ps`/`inspect` show lifecycle; `logs` show error traces; actual requests, database queries, or business tests confirm the system performs the desired work.
 
-## 11. Thực hành kiểm tra hiểu bài
+## 11. Practice Exercises to Verify Understanding
 
-### Bài A — Mã thoát của hai job
+### Exercise A — Exit Codes of Two Jobs
 
-Chạy hai lệnh và lưu mã tương ứng trong shell:
+Run both commands and save their respective codes in the shell:
 
 ~~~bash
 docker compose run --rm -T job-ok
 docker compose run --rm -T job-fail
 ~~~
 
-**Tiêu chí đạt:** Phân biệt được `0` và `23`, đồng thời giải thích vì sao `--rm` giúp không để lại container job nhưng khiến bạn không còn container để `inspect` sau khi lệnh xong.
+**Success criteria:** Distinguish `0` and `23`, and explain why `--rm` prevents leftover job containers while leaving you with no container to `inspect` afterward.
 
-### Bài B — Tiến trình `exec` không làm web dừng
+### Exercise B — `exec` Process Does Not Stop `web`
 
 ~~~bash
 docker compose up -d web
@@ -529,32 +529,31 @@ docker compose ps -a
 curl -i http://127.0.0.1:8080/
 ~~~
 
-**Tiêu chí đạt:** Quan sát mã khác 0 của lệnh phụ nhưng `web` vẫn chạy và có thể phục vụ HTTP; lý giải được các lớp exit code khác nhau. Nếu dùng cổng host khác do `WEB_PORT`, hãy sửa URL kiểm tra tương ứng.
+**Success criteria:** Observe the auxiliary command's non-zero code while `web` stays running and serves HTTP; explain the different exit-code layers. If using another host port via `WEB_PORT`, adjust the test URL accordingly.
 
-### Bài C — Chạy smoke test như một phiên CI
+### Exercise C — Run Smoke Test Like a CI Session
 
 ~~~bash
 docker compose --profile tests up --exit-code-from smoke-test
 ~~~
 
-**Tiêu chí đạt:** Trình bày service nào quyết định exit code của Compose, vì sao `web` được khởi động trước khi kiểm thử và điều gì xảy ra với stack khi smoke-test kết thúc. Sau đó sửa tạm URL thành `http://web:9999/` trong `smoke-test` để tạo lỗi truy cập, chạy lại và quan sát mã khác 0. Khôi phục file về URL đúng sau thực hành.
+**Success criteria:** State which service determines Compose's exit code, why `web` is started before testing, and what happens to the stack when `smoke-test` finishes. Then temporarily edit the URL to `http://web:9999/` in `smoke-test` to induce a connection error, rerun, and observe the non-zero exit code. Restore the correct URL afterward.
 
-### Bài D — Phát hiện mã lỗi bị che mất
+### Exercise D — Catching a Masked Error Code
 
-Trong Bash, chạy `docker compose run --rm -T job-fail | tee job.log`, xem `$?` rồi thử lại khi bật `set -o pipefail`. Giải thích lý do mã `0` của `tee` có thể che mã `23` của job. Trong PowerShell, ghi nhận số mã thoát bằng `$LASTEXITCODE` ngay sau khi gọi lệnh native.
+In Bash, run `docker compose run --rm -T job-fail | tee job.log`, inspect `$?`, then retry with `set -o pipefail` enabled. Explain why `tee`'s `0` can mask the job's `23`. In PowerShell, capture the exit code via `$LASTEXITCODE` right after calling the native command.
 
-### Bài E — Thiết kế kiểm thử với database
+### Exercise E — Designing Tests with a Database
 
-Giả sử thêm service `db` (MariaDB) cùng named volume, healthcheck và secret file. Hãy mô tả một job test thực hiện: chờ DB sẵn sàng → ghi một bản ghi thử → truy vấn xác nhận → trả `0` chỉ khi dữ liệu đúng. Nêu rõ mã lỗi nào phải làm CI fail và cách bảo toàn dữ liệu test khi chạy lại bằng volume. Nhớ rằng secret file không nên bị in ra log khi điều tra, và `docker compose down -v` sẽ xóa named volume do project quản lý.
+Suppose you add a `db` (MariaDB) service with a named volume, healthcheck, and secret file. Describe a test job that: waits for DB readiness → writes a test record → queries to confirm → returns `0` only if data matches. Specify which errors must fail CI and how to preserve test data across reruns using volumes. Remember not to print secret files to logs during diagnostics, and that `docker compose down -v` deletes project-managed named volumes.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao `docker compose ps` có thể trả exit code `0` khi vẫn hiển thị container `Exited (1)`?
-2. Một job migration `Exited (0)` có phải lỗi không? Khác gì một web server bất ngờ `Exited (0)`?
-3. `docker compose up -d` trả `0` đã bảo đảm toàn bộ dependency healthy chưa? `--wait` bổ sung kiểm tra gì và còn thiếu gì?
-4. Lệnh `docker compose run --rm -T job-fail`, `docker compose exec -T web ...` và `docker compose up --exit-code-from smoke-test` khác nhau ở phạm vi mã thoát ra sao?
-5. Vì sao `137` chưa đủ để khẳng định OOM? Cần kiểm tra thêm thông tin nào?
-6. Nếu CI chỉ lấy mã thoát cuối cùng của `docker compose down`, nguy cơ là gì và nên sửa script như thế nào?
+1. Why can `docker compose ps` return exit code `0` while still displaying a container as `Exited (1)`?
+2. Is a migration job `Exited (0)` an error? How does it differ from a web server unexpectedly showing `Exited (0)`?
+3. Does `docker compose up -d` returning `0` guarantee all dependencies are healthy? What additional check does `--wait` add, and what does it still miss?
+4. How do `docker compose run --rm -T job-fail`, `docker compose exec -T web ...`, and `docker compose up --exit-code-from smoke-test` differ in exit-code scope?
+5. Why is `137` insufficient to conclude OOM? What additional info should you inspect?
+6. If CI only takes the final exit code of `docker compose down`, what is the risk and how should the script be fixed?
 
-**Ghi nhớ:** Exit code luôn có **chủ thể và thời điểm**: tiến trình job, tiến trình chính của container, lệnh phụ `exec` hoặc chính lệnh Compose CLI. Với stack nhiều service, quản lý tốt mã thoát nghĩa là chọn đúng service chịu trách nhiệm kết quả, thu bằng chứng từ `ps`/`inspect`/`logs`, xác nhận hành vi thực tế và giữ nguyên mã thất bại khi chuyển kết quả tới pipeline.
-
+**Takeaway:** An exit code always has a **subject and a moment in time**: a job process, a container's main process, an `exec` sub-command, or the Compose CLI command itself. In multi-service stacks, sound exit-code management means choosing the service responsible for the outcome, gathering evidence from `ps`/`inspect`/`logs`, verifying real behavior, and preserving failure codes when reporting back to pipelines.

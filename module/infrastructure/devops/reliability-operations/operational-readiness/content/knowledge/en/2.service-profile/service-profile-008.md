@@ -1,197 +1,197 @@
-# Xác định mô hình lưu lượng, giờ cao điểm và chu kỳ nghiệp vụ
+# Defining Traffic Patterns, Peak Hours, and Business Cycles
 
-Service profile là hồ sơ mô tả cách một dịch vụ được sử dụng theo thời gian: ai hoặc hệ thống nào tạo yêu cầu, loại công việc nào chiếm phần lớn tải, lưu lượng biến động ra sao, thời điểm nào thường đạt đỉnh và những chu kỳ nghiệp vụ nào làm thay đổi nhu cầu. Trong hoạt động **DevOps Reliability Operations – Operational Readiness**, hồ sơ này giúp nhóm hiểu tải thực tế và dự kiến trước khi quyết định năng lực production, mục tiêu độ tin cậy, cơ chế tự mở rộng, lịch bảo trì và phương án hỗ trợ.
+A service profile documents how a service is used over time: who or which systems generate requests, which types of work account for most load, how traffic fluctuates, when peaks typically occur, and which business cycles shift demand. Within **DevOps Reliability Operations – Operational Readiness**, this profile helps the team understand actual and projected load before deciding production capacity, reliability targets, autoscaling mechanisms, maintenance windows, and support plans.
 
-Một con số như “trung bình 100 request mỗi giây” không đủ mô tả tải. Cùng mức trung bình đó, dịch vụ có thể nhận yêu cầu đều trong cả ngày, tăng gấp nhiều lần vào đầu giờ làm việc, hoặc dồn thành một đợt ngắn khi batch job chạy. Các tình huống này tạo ra áp lực rất khác nhau lên CPU, bộ nhớ, database, hàng đợi và các dependency. Vì vậy, service profile cần mô tả cả quy mô, thành phần và nhịp biến động của workload.
+A figure like "an average of 100 requests per second" does not adequately describe load. With that same average, a service might receive steady traffic all day, surge many times higher at the start of business hours, or concentrate into a short burst when a batch job runs. Those scenarios exert vastly different pressures on CPU, memory, databases, queues, and dependencies. Therefore, the service profile must capture scale, composition, and temporal variation of the workload.
 
-## Service profile trả lời những câu hỏi nào?
+## What questions does the service profile answer?
 
-Một hồ sơ lưu lượng có ích cần trả lời được các câu hỏi sau:
+A useful traffic profile should answer these questions:
 
-- **Ai tạo tải?** Người dùng cuối, ứng dụng di động, đối tác, dịch vụ nội bộ, scheduler hay hệ thống xử lý dữ liệu?
-- **Họ thực hiện công việc gì?** Đọc dữ liệu, tìm kiếm, tạo giao dịch, tải tệp, gửi thông báo, chạy báo cáo hay xử lý nền?
-- **Tải có quy mô bao nhiêu?** Request rate, throughput, số phiên hoạt động, số tác vụ đồng thời, kích thước payload và khối lượng dữ liệu.
-- **Tải thay đổi khi nào?** Theo phút, giờ, ngày trong tuần, cuối tháng, mùa vụ, thời hạn nghiệp vụ hoặc sự kiện đặc biệt.
-- **Điều gì xảy ra khi tải tăng?** Độ trễ, tỷ lệ lỗi, mức sử dụng tài nguyên, hàng đợi và dependency thay đổi ra sao?
-- **Nhóm có thể dự báo và kiểm soát tải như thế nào?** Có thể chuẩn bị capacity, điều chỉnh lịch batch, giới hạn tốc độ, mở rộng tự động hoặc thông báo trước cho đội trực hay không?
+- **Who generates the load?** End users, mobile apps, partners, internal services, schedulers, or data processing systems?
+- **What work are they doing?** Reading data, searching, creating transactions, uploading files, sending notifications, running reports, or background processing?
+- **What is the scale of the load?** Request rate, throughput, active sessions, concurrent tasks, payload sizes, and data volume.
+- **When does load change?** By minute, hour, day of week, month-end, season, business deadline, or special event.
+- **What happens when load increases?** How do latency, error rates, resource utilization, queues, and dependencies change?
+- **How can the team forecast and control load?** Can capacity be provisioned, batch schedules adjusted, rate limits applied, autoscaling tuned, or on-call teams notified ahead of time?
 
-Service profile kết nối hành vi nghiệp vụ với đặc tính kỹ thuật. Product hoặc business owner giải thích sự kiện và mức độ quan trọng của từng luồng công việc; nhóm phát triển và SRE/operations chuyển thông tin đó thành workload có thể đo, kiểm thử và vận hành.
+The service profile connects business behavior with technical characteristics. Product or business owners explain events and the criticality of each workflow; development and SRE/operations teams translate that into measurable, testable, and operable workloads.
 
-## Phân biệt các thành phần của mô hình lưu lượng
+## Distinguishing components of a traffic pattern
 
-Không nên dùng một chỉ số duy nhất để đại diện cho tải. Các khái niệm dưới đây bổ sung cho nhau.
+Do not use a single metric to represent load. The concepts below complement one another.
 
-| Thành phần | Ý nghĩa | Cách quan sát |
+| Component | Meaning | How to observe |
 |---|---|---|
-| Request rate | Số yêu cầu đến trong một đơn vị thời gian, thường là requests/second (RPS). | Đếm request theo endpoint, loại tác vụ, client hoặc khoảng thời gian |
-| Throughput | Lượng công việc dịch vụ hoàn thành trong một đơn vị thời gian; có thể là giao dịch/giây, bản ghi/giây hoặc MB/giây. | Đếm kết quả xử lý thành công, dữ liệu đọc/ghi hoặc tác vụ hoàn tất |
-| Concurrency | Số request, phiên hoặc tác vụ đang được xử lý đồng thời. | Số request in-flight, worker đang hoạt động, connection đang mở |
-| Latency | Thời gian một thao tác cần để hoàn thành. | Phân vị p50, p95, p99; thời gian xử lý nội bộ và thời gian chờ dependency |
-| Payload và kích thước dữ liệu | Lượng dữ liệu mỗi request hoặc mỗi tác vụ phải đọc, ghi hay truyền. | Kích thước request/response, số bản ghi, dung lượng tệp |
-| Workload mix | Tỷ trọng của các loại công việc khác nhau. | Tỷ lệ đọc/ghi, tìm kiếm/giao dịch, API đồng bộ/tác vụ nền |
-| Burstiness | Mức độ tập trung của yêu cầu trong khoảng thời gian ngắn. | Đỉnh theo giây/phút so với mức nền, độ biến động và tốc độ tăng tải |
-| Saturation | Mức tài nguyên hoặc hàng đợi đã tiến gần giới hạn phục vụ. | CPU, memory, connection pool, thread pool, queue depth, I/O và quota |
+| Request rate | Incoming requests per unit of time, usually requests/second (RPS). | Count requests by endpoint, task type, client, or time window |
+| Throughput | Amount of work completed per unit of time; e.g., transactions/sec, records/sec, or MB/sec. | Count successful completions, data read/written, or finished jobs |
+| Concurrency | Number of requests, sessions, or tasks being processed simultaneously. | In-flight requests, active workers, open connections |
+| Latency | Time required for an operation to complete. | p50, p95, p99 percentiles; internal processing time and dependency wait time |
+| Payload and data size | Amount of data each request or task must read, write, or transfer. | Request/response sizes, record counts, file sizes |
+| Workload mix | Proportion of different types of work. | Read/write ratio, search/transaction ratio, sync API/background job mix |
+| Burstiness | Degree to which requests cluster within short intervals. | Per-second/minute peaks vs. baseline, variance, and ramp-up speed |
+| Saturation | Degree to which a resource or queue nears its serving limit. | CPU, memory, connection pools, thread pools, queue depth, I/O, and quotas |
 
-**Request rate không đồng nghĩa với throughput.** Một request có thể kích hoạt nhiều thao tác nội bộ; ngược lại, một request có thể chỉ được chấp nhận rồi đưa vào hàng đợi để xử lý sau. Khi lập hồ sơ, cần nói rõ đang đo request đến, tác vụ được nhận hay công việc hoàn tất.
+**Request rate is not synonymous with throughput.** One request may trigger many internal operations; conversely, a request may simply be accepted and queued for later processing. When building the profile, specify whether you are measuring incoming requests, accepted tasks, or completed business work.
 
-**Lưu lượng trung bình không thể hiện đầy đủ tải đồng thời.** Theo định luật Little, trong điều kiện hệ thống ổn định, số công việc trung bình đang ở trong hệ thống xấp xỉ tốc độ đến nhân với thời gian lưu lại trong hệ thống: (L = \lambda W\). Chẳng hạn, nếu có 80 request/giây và mỗi request ở trong hệ thống trung bình 0,25 giây thì số request đang xử lý trung bình xấp xỉ 20. Khi độ trễ tăng, concurrency có thể tăng dù request rate không đổi. Đây là lý do cần theo dõi cả tốc độ đến, thời gian xử lý và số công việc đang chờ.
+**Average traffic does not reflect concurrent load.** By Little's Law, under steady-state conditions, the average number of items in a system approximately equals the arrival rate multiplied by the average time spent in the system: L = λ × W. For instance, with 80 requests/second and an average residence time of 0.25 seconds, average concurrent requests are roughly 20. When latency rises, concurrency rises even if request rate stays constant. That is why arrival rate, processing time, and queued work must all be tracked.
 
-## Nhận diện các dạng tải cần đưa vào hồ sơ
+## Identifying load shapes to include in the profile
 
-Một dịch vụ thường có nhiều dạng tải cùng tồn tại. Nhóm cần nhận diện chúng để chọn cách đo và cách kiểm thử phù hợp.
+A service often experiences multiple load shapes simultaneously. The team must identify them to select appropriate measurement and testing strategies.
 
-| Dạng tải | Đặc điểm | Ví dụ |
+| Load shape | Characteristics | Example |
 |---|---|---|
-| Tải nền (baseline) | Mức sử dụng thường xuyên khi không có sự kiện đặc biệt. | Người dùng tra cứu dữ liệu trong giờ làm việc bình thường |
-| Tải cao điểm (peak) | Mức tải cao lặp lại theo khung giờ hoặc chu kỳ nghiệp vụ. | Nhiều người dùng đăng nhập vào đầu ngày hoặc gửi giao dịch trước hạn chốt |
-| Tải tăng đột biến (burst/spike) | Tải tăng nhanh trong thời gian ngắn, có thể không kéo dài. | Một chiến dịch gửi thông báo khiến nhiều client gọi API gần như cùng lúc |
-| Tải duy trì cao (sustained) | Tải lớn kéo dài đủ lâu để bộc lộ vấn đề nhiệt, bộ nhớ, connection hoặc backlog. | Xử lý dữ liệu liên tục trong nhiều giờ |
-| Tải theo lô (batch) | Nhiều tác vụ được kích hoạt theo lịch hoặc theo một đợt dữ liệu. | Tổng hợp báo cáo, đối soát hoặc nhập dữ liệu cuối ngày |
-| Tải tăng dần (ramp-up) | Lưu lượng tăng từ từ theo thời gian. | Mở rộng người dùng sau khi triển khai dịch vụ cho một khu vực mới |
-| Tải hỗn hợp (mixed) | Nhiều loại request có chi phí tài nguyên khác nhau cùng chạy. | Truy vấn đọc nhanh diễn ra đồng thời với báo cáo nặng và giao dịch ghi |
-| Tải khi có lỗi (failure/degraded mode) | Hành vi tải thay đổi khi dependency chậm hoặc lỗi, có thể xuất hiện retry và backlog. | Database phản hồi chậm khiến request chờ lâu và client thử lại |
+| Baseline load | Routine usage when no special events occur. | Users looking up data during normal business hours |
+| Peak load | High load recurring by time of day or business cycle. | Many users logging in at start of day or submitting transactions before cutoff |
+| Burst / spike load | Rapid, short-lived load surge. | A notification campaign causes many clients to call the API almost simultaneously |
+| Sustained high load | Heavy load lasting long enough to expose thermal, memory, connection, or backlog issues. | Continuous data processing for several hours |
+| Batch load | Many tasks triggered on schedule or by a dataset arrival. | End-of-day report aggregation, reconciliation, or data imports |
+| Ramp-up load | Traffic increasing steadily over time. | User growth following a rollout to a new region |
+| Mixed load | Multiple request types with varying resource costs running concurrently. | Fast read queries running alongside heavy reports and write transactions |
+| Failure / degraded-mode load | Load shifts when dependencies slow down or fail, potentially introducing retries and backlogs. | Slow database causes requests to wait and clients to retry |
 
-Đặc biệt, retry có thể khuếch đại sự cố. Khi một dependency chậm, client hoặc service trung gian có thể gửi lại yêu cầu, làm tăng tải đúng lúc năng lực xử lý đã suy giảm. Service profile nên mô tả chính sách timeout, retry, backoff, giới hạn đồng thời và hành vi khi dependency không sẵn sàng, thay vì chỉ ghi nhận tải trong điều kiện bình thường.
+In particular, retries can amplify incidents. When a dependency slows down, clients or intermediate services may resend requests, increasing load precisely when processing capacity is degraded. The service profile should document timeout, retry, backoff, concurrency limits, and behavior when dependencies are unavailable, rather than capturing only normal-state traffic.
 
-## Xác định giờ cao điểm và chu kỳ nghiệp vụ
+## Identifying peak hours and business cycles
 
-Giờ cao điểm là khoảng thời gian nhu cầu sử dụng tăng rõ rệt so với mức nền. Tuy nhiên, “giờ cao điểm” không nhất thiết chỉ là một khung giờ cố định. Dịch vụ có thể có nhiều đỉnh theo loại người dùng, khu vực địa lý, chức năng hoặc lịch nghiệp vụ.
+Peak hours are periods when demand rises markedly above baseline. However, "peak hours" are not necessarily a single fixed window. A service may have multiple peaks by user segment, geography, feature, or business calendar.
 
-### Các chu kỳ thường gặp
+### Common cycles
 
-- **Trong ngày:** giờ mở cửa, đầu giờ làm việc, giờ nghỉ trưa, cuối ngày, thời điểm hệ thống chạy đồng bộ hoặc batch.
-- **Trong tuần:** ngày làm việc so với cuối tuần, ngày đầu tuần, ngày chốt công việc hoặc lịch vận hành của đối tác.
-- **Trong tháng:** đầu tháng, ngày trả lương, kỳ lập hóa đơn, ngày đối soát, ngày chốt sổ hoặc hạn thanh toán.
-- **Trong quý và năm:** lập báo cáo, kiểm kê, quyết toán, gia hạn hợp đồng, mùa tuyển sinh, mùa mua sắm hoặc các kỳ cao điểm theo ngành.
-- **Theo sự kiện:** chiến dịch marketing, ra mắt tính năng, thông báo diện rộng, chương trình khuyến mại, sự kiện trực tiếp hoặc thay đổi chính sách.
-- **Theo múi giờ và khu vực:** người dùng ở các vùng khác nhau có thể tạo ra những đỉnh lệch nhau; một dịch vụ toàn cầu có thể có tải nền liên tục và nhiều đỉnh địa phương.
+- **Intraday:** opening hours, start of workday, lunch break, end of day, system sync or batch times.
+- **Weekly:** weekdays vs. weekends, Mondays, weekly cutoff days, or partner operating schedules.
+- **Monthly:** start of month, paydays, billing cycles, reconciliation days, financial close, or payment due dates.
+- **Quarterly and annual:** reporting, inventory audits, tax settlement, contract renewals, admissions seasons, shopping seasons, or industry peak periods.
+- **Event-driven:** marketing campaigns, feature launches, mass notifications, promotions, live events, or policy changes.
+- **By timezone and region:** users in different regions create offset peaks; a global service may have a continuous baseline and multiple local peaks.
 
-Chu kỳ nghiệp vụ thường giải thích *vì sao* lưu lượng thay đổi. Ví dụ, đợt chốt hóa đơn có thể làm tăng truy vấn đọc, giao dịch ghi và tác vụ xuất tệp; chiến dịch gửi thông báo có thể tạo ra burst ở API nhận thông báo rồi tạo thêm tải ở hàng đợi và dịch vụ gửi tin. Ghi nhận nguyên nhân nghiệp vụ giúp nhóm dự báo sự kiện tương lai và phối hợp lịch vận hành.
+Business cycles often explain *why* traffic shifts. For example, billing close can increase read queries, write transactions, and file exports; a notification campaign can trigger a burst on the notification intake API followed by load on queues and delivery services. Recording the business drivers helps teams anticipate future events and coordinate operational calendars.
 
-Không nên suy ra giờ cao điểm chỉ từ một biểu đồ tổng hợp. Một endpoint đọc có thể đạt đỉnh vào buổi sáng trong khi endpoint ghi đạt đỉnh vào cuối ngày. Một báo cáo nặng chạy ban đêm có thể không làm tăng RPS nhiều nhưng vẫn tiêu thụ CPU, I/O và bộ nhớ đáng kể. Vì vậy, nên phân tích theo luồng nghiệp vụ, endpoint, loại client, khu vực và dependency quan trọng.
+Do not infer peak hours solely from a single aggregate chart. A read endpoint may peak in the morning while a write endpoint peaks late in the day. A heavy overnight report may barely raise RPS while consuming substantial CPU, I/O, and memory. Analyze by business flow, endpoint, client type, region, and critical dependency.
 
-### Phân biệt đỉnh lặp lại và sự kiện bất thường
+### Distinguishing recurring peaks from anomalies
 
-Một đỉnh xuất hiện đều đặn vào ngày chốt tháng có thể là đặc tính bình thường của nghiệp vụ. Một đỉnh đột ngột không có nguyên nhân đã biết có thể là sự cố, bot traffic, lỗi retry hoặc thay đổi hành vi người dùng. Cả hai đều cần được ghi nhận, nhưng cách dự báo và phản ứng khác nhau.
+A peak appearing regularly on monthly close may be normal business behavior. A sudden unexplained spike may be an incident, bot traffic, a retry bug, or shifted user behavior. Both must be documented, yet forecasting and response differ.
 
-Khi phân loại một đỉnh, hãy kiểm tra:
+When classifying a peak, check:
 
-1. Nó xuất hiện ở những khoảng thời gian nào và có lặp lại không?
-2. Những loại request hoặc người dùng nào tạo ra đỉnh đó?
-3. Có sự kiện nghiệp vụ, lịch batch, chiến dịch hoặc thay đổi phần mềm trùng thời điểm không?
-4. Đỉnh kéo dài bao lâu, tăng nhanh đến mức nào và giảm tải theo cách nào?
-5. Nó ảnh hưởng đến latency, error rate, saturation và các dependency ra sao?
+1. At what intervals does it appear, and does it recur?
+2. Which request types or users generate the peak?
+3. Do business events, batch schedules, campaigns, or software changes coincide with it?
+4. How long does the peak last, how fast does it ramp up, and how does load taper off?
+5. How does it affect latency, error rate, saturation, and dependencies?
 
-## Thu thập dữ liệu để xây dựng service profile
+## Collecting data to build the service profile
 
-Hồ sơ tốt kết hợp dữ liệu quan sát kỹ thuật với lịch và ngữ cảnh nghiệp vụ. Không nên chỉ dựa vào ước lượng của một cá nhân hoặc một lần kiểm thử.
+A good profile combines technical telemetry with business calendars and context. Do not rely solely on one person's estimates or a single test run.
 
-### Nguồn dữ liệu kỹ thuật
+### Technical data sources
 
-- Metrics từ API gateway, load balancer, service mesh hoặc ứng dụng: request rate, throughput, latency, status code và kích thước payload.
-- Metrics tài nguyên: CPU, memory, network, disk I/O, số thread, connection pool, worker và queue depth.
-- Logs và traces: loại thao tác, đường đi qua dependency, thời gian chờ, lỗi, retry và fan-out giữa các service.
-- Dữ liệu nền tảng: số pod/instance, thời gian scale, giới hạn quota, số kết nối và lịch sử throttling.
-- Kết quả kiểm thử: load test, stress test, spike test, soak test và kiểm thử phục hồi.
+- Metrics from API gateways, load balancers, service meshes, or applications: request rate, throughput, latency, status codes, and payload sizes.
+- Resource metrics: CPU, memory, network, disk I/O, thread counts, connection pools, workers, and queue depth.
+- Logs and traces: operation types, dependency paths, wait times, errors, retries, and inter-service fan-out.
+- Platform data: pod/instance counts, scaling times, quota limits, connection counts, and throttling history.
+- Test results: load tests, stress tests, spike tests, soak tests, and recovery tests.
 
-### Nguồn dữ liệu nghiệp vụ
+### Business data sources
 
-- Lịch vận hành và lịch chốt nghiệp vụ của các nhóm liên quan.
-- Số lượng giao dịch, người dùng hoạt động, phiên sử dụng và tỷ lệ chuyển đổi theo thời gian.
-- Kế hoạch chiến dịch, đợt ra mắt, thời hạn hoặc sự kiện đã được phê duyệt.
-- Dự báo tăng trưởng người dùng, thị trường, dữ liệu và khối lượng giao dịch.
-- Cam kết với đối tác, lịch đồng bộ và giới hạn sử dụng từ hệ thống bên ngoài.
+- Operational and business close calendars from relevant teams.
+- Transaction counts, active users, active sessions, and conversion rates over time.
+- Approved campaign plans, launches, deadlines, or scheduled events.
+- Forecasts for user growth, markets, data volumes, and transaction volumes.
+- Partner commitments, sync schedules, and usage limits from external systems.
 
-### Chọn khoảng thời gian và độ phân giải phù hợp
+### Choosing appropriate time ranges and granularity
 
-Khoảng thời gian thu thập cần đủ dài để quan sát các chu kỳ có ý nghĩa. Dữ liệu vài giờ có thể cho biết đỉnh trong ngày nhưng không thể chứng minh mô hình cuối tuần, cuối tháng hoặc mùa vụ. Với dịch vụ có chu kỳ tháng, cần xem nhiều kỳ chốt; với dịch vụ theo mùa, nên xem các giai đoạn tương ứng của những năm trước nếu dữ liệu còn phù hợp.
+Collection windows must be long enough to observe meaningful cycles. A few hours of data may reveal intraday peaks but cannot prove weekend, month-end, or seasonal patterns. For services with monthly cycles, examine multiple close periods; for seasonal services, inspect matching periods from prior years if data remains relevant.
 
-Độ phân giải cũng quan trọng. Tổng hợp theo ngày có thể che mất một spike kéo dài vài phút. Tổng hợp theo phút phù hợp để phân tích nhiều đỉnh ngắn, trong khi dữ liệu theo giờ hoặc ngày giúp nhận diện xu hướng dài hạn. Giữ lại dữ liệu có độ phân giải đủ chi tiết theo chính sách lưu trữ và quyền riêng tư của tổ chức.
+Granularity matters too. Daily aggregates can hide a multi-minute spike. Minute-level granularity suits analyzing short peaks, while hourly or daily data reveals long-term trends. Retain sufficiently granular data in accordance with organizational retention and privacy policies.
 
-Khi phân tích, cần kiểm tra khoảng trống telemetry, thay đổi cách instrument, thời gian hệ thống, múi giờ, request bị loại trừ và sự kiện bất thường. Một dashboard chỉ có dữ liệu từ các request thành công có thể khiến nhóm đánh giá thấp tải nếu các request lỗi hoặc bị từ chối không được đếm. Cần hiểu rõ định nghĩa của từng metric trước khi so sánh.
+During analysis, check for telemetry gaps, instrumentation changes, system clocks, timezones, excluded requests, and anomalies. A dashboard counting only successful requests can cause teams to underestimate load if failed or rejected requests are excluded. Understand each metric's exact definition before comparing numbers.
 
-## Cách phân tích và dự báo lưu lượng
+## How to analyze and forecast traffic
 
-Một quy trình thực tế có thể thực hiện theo các bước sau.
+A practical workflow can follow these steps.
 
-### 1. Chọn ranh giới dịch vụ và luồng công việc
+### 1. Define service boundaries and workflows
 
-Xác định chính xác điểm bắt đầu và kết thúc của phép đo. Ví dụ, request vào API gateway, request được ứng dụng chấp nhận, giao dịch nghiệp vụ hoàn tất và thông điệp được xử lý là những sự kiện khác nhau. Ghi rõ loại request, client, endpoint, dependency và tác vụ nền thuộc phạm vi phân tích.
+Pinpoint the exact start and end points of measurement. For example, a request entering the API gateway, a request accepted by the application, a business transaction completing, and a message being processed are distinct events. Specify request types, clients, endpoints, dependencies, and background jobs in scope.
 
-### 2. Lập đường cơ sở
+### 2. Establish baselines
 
-Tính hoặc quan sát mức nền theo các khoảng thời gian phù hợp. Dùng trung vị và các phân vị để tránh một vài sự kiện bất thường làm sai lệch đại diện; đồng thời giữ lại giá trị cực đại khi cần đánh giá spike. Phân tích riêng ngày làm việc, cuối tuần, khu vực và các nhóm request có chi phí khác nhau.
+Calculate or observe baseline levels over appropriate intervals. Use medians and percentiles to prevent a few anomalies from skewing typical values, while retaining maximums when evaluating spikes. Analyze weekdays, weekends, regions, and request classes with different costs separately.
 
-### 3. Tìm đỉnh và đo đặc điểm của đỉnh
+### 3. Identify peaks and measure peak characteristics
 
-Ghi nhận peak rate, thời lượng, tốc độ tăng, thời gian duy trì, số tác vụ đồng thời và mức tài nguyên. Phân tích cả đỉnh theo giây/phút và đỉnh kéo dài theo giờ. Với mỗi đỉnh, xác định nguyên nhân nghiệp vụ nếu có và xem dependency nào trở thành nút thắt.
+Record peak rates, durations, ramp-up rates, sustained hold times, concurrent tasks, and resource usage. Examine both per-second/minute peaks and multi-hour sustained peaks. For each peak, identify business causes if applicable and observe which dependencies become bottlenecks.
 
-### 4. Ghép dữ liệu kỹ thuật với lịch nghiệp vụ
+### 4. Align technical data with business calendars
 
-Đối chiếu các biến động với lịch chiến dịch, lịch batch, thời hạn thanh toán, ngày chốt và các sự kiện khác. Trao đổi với product owner và các nhóm liên quan để xác nhận mối liên hệ. Không nên coi sự trùng thời điểm là quan hệ nhân quả nếu chưa có bằng chứng.
+Cross-reference fluctuations against campaign calendars, batch schedules, payment deadlines, close dates, and other events. Consult product owners and stakeholders to confirm links. Never treat coincidence in time as causation without evidence.
 
-### 5. Lập dự báo theo kịch bản
+### 5. Build scenario-based forecasts
 
-Tạo ít nhất các kịch bản tải nền, cao điểm thường lệ, sự kiện đặc biệt và tăng trưởng dự kiến. Với hệ thống quan trọng, bổ sung kịch bản burst, sustained load, batch overlap và degraded dependency. Nêu giả định về số người dùng, tỷ lệ hoạt động, số thao tác mỗi phiên, request phát sinh từ mỗi thao tác và tỷ lệ retry.
+Create scenarios for at least baseline load, regular peaks, special events, and projected growth. For critical systems, add burst, sustained load, batch overlap, and degraded-dependency scenarios. State assumptions about user counts, activity rates, actions per session, requests generated per action, and retry rates.
 
-### 6. Kiểm chứng dự báo
+### 6. Validate forecasts
 
-So sánh dự báo với dữ liệu quan sát sau mỗi kỳ hoặc sự kiện. Chạy load test với workload mix và nhịp tăng tải gần với profile đã lập. Nếu kết quả sai khác đáng kể, cập nhật giả định và capacity plan. Dự báo là mô hình cần được hiệu chỉnh, không phải cam kết chính xác tuyệt đối.
+Compare forecasts against observed data after each cycle or event. Run load tests matching the profiled workload mix and ramp-up cadence. If results diverge significantly, update assumptions and capacity plans. A forecast is a model to be calibrated, not an absolute promise.
 
-## Tính toán sơ bộ từ hoạt động nghiệp vụ
+## Back-of-the-envelope calculations from business activity
 
-Các phép tính đơn giản giúp chuyển dự báo nghiệp vụ thành workload kỹ thuật ban đầu. Chúng chỉ là ước lượng; cần kiểm chứng bằng telemetry và kiểm thử.
+Simple calculations help translate business forecasts into initial technical workloads. These are estimates only; validate them with telemetry and testing.
 
-**Tốc độ giao dịch trung bình trong một cửa sổ:**
+**Average transaction rate in a window:**
 
-\[
-\text{Transactions/s} = \frac{\text{Số giao dịch trong cửa sổ}}{\text{Số giây của cửa sổ}}
-\]
+```text
+Transactions/s = Number of transactions in window / Seconds in window
+```
 
-Giả sử một dịch vụ nhận 12.000 giao dịch trong giờ cao điểm. Tốc độ trung bình trong giờ đó là:
+Suppose a service receives 12,000 transactions during peak hour. The average rate in that hour is:
 
-\[
-\frac{12.000}{3.600} \approx 3{,}33\ \text{giao dịch/giây}
-\]
+```text
+12,000 / 3,600 ≈ 3.33 transactions/second
+```
 
-Nếu mỗi giao dịch tạo trung bình 5 request đến dịch vụ đang được phân tích, tải request ước tính khoảng 16,7 RPS trước khi tính các request đọc bổ sung, retry hoặc tác vụ nền. Nếu chỉ nhìn 3,33 giao dịch/giây, nhóm có thể đánh giá thấp tải kỹ thuật. Hệ số fan-out thực tế cần đo theo trace hoặc log.
+If each transaction generates an average of 5 requests to the analyzed service, estimated request load is roughly 16.7 RPS before counting additional read requests, retries, or background jobs. Looking only at 3.33 transactions/second risks underestimating technical load. Actual fan-out factors should be measured from traces or logs.
 
-**Ước lượng concurrency:**
+**Estimating concurrency:**
 
-\[
-\text{Concurrency trung bình} \approx \text{Request rate} \times \text{Latency trung bình (giây)}
-\]
+```text
+Average concurrency ≈ Request rate × Average latency (seconds)
+```
 
-Với 16,7 RPS và latency trung bình 0,3 giây, số request đang xử lý trung bình xấp xỉ 5. Khi latency tăng lên 1,2 giây mà request rate giữ nguyên, concurrency ước tính tăng lên khoảng 20. Vì vậy, nhóm cần xem xét cả thời gian chờ và giới hạn worker/connection.
+At 16.7 RPS and an average latency of 0.3 seconds, average in-flight requests are roughly 5. If latency climbs to 1.2 seconds while request rate stays unchanged, estimated concurrency rises to about 20. Therefore, teams must evaluate wait times alongside worker and connection limits.
 
-**Ước lượng theo tỷ lệ tăng trưởng:**
+**Estimating by growth rate:**
 
-Nếu số giao dịch dự kiến tăng theo tỷ lệ (g) trong khoảng thời gian (n), có thể dùng:
+If transaction volume is expected to grow at rate (g) over (n) periods, you can use:
 
-\[
+```text
 V_n = V_0(1+g)^n
-\]
+```
 
-Trong đó (V_0) là khối lượng hiện tại và (V_n) là khối lượng dự kiến. Công thức này chỉ phù hợp khi giả định tăng trưởng kép tương đối ổn định. Các sự kiện như chiến dịch, thay đổi giá, mở thị trường hoặc thay đổi quy trình cần được mô hình hóa riêng, không nên ép vào một tỷ lệ tăng trưởng chung.
+Where (V_0) is current volume and (V_n) is projected volume. This formula only fits when assuming relatively steady compound growth. Events such as campaigns, pricing changes, market expansions, or workflow changes must be modeled separately rather than forced into a single uniform growth rate.
 
-## Ví dụ: lập profile cho dịch vụ xử lý đơn hàng
+## Example: profiling an order processing service
 
-Giả sử một dịch vụ xử lý đơn hàng có người dùng hoạt động trong ngày, một đợt tăng giao dịch vào buổi tối và một chiến dịch định kỳ mỗi tháng. Đây là số liệu minh họa để giải thích cách phân tích, không phải dữ liệu của một hệ thống production cụ thể.
+Suppose an order processing service serves daytime users, an evening transaction surge, and a recurring monthly campaign. These figures are illustrative to explain the analysis method, not data from a specific production system.
 
-| Khía cạnh | Quan sát hoặc giả định minh họa | Ý nghĩa vận hành |
+| Aspect | Illustrative observation or assumption | Operational implication |
 |---|---|---|
-| Tải nền | 2.000 giao dịch/giờ trong phần lớn thời gian | Dùng làm mức tham chiếu cho capacity và dashboard |
-| Cao điểm hằng ngày | 12.000 giao dịch trong giờ cao điểm buổi tối | Cần đo peak RPS, latency và tài nguyên trong cửa sổ này |
-| Thành phần request | Mỗi giao dịch tạo trung bình 5 request nội bộ đến service | Workload kỹ thuật lớn hơn số giao dịch nghiệp vụ |
-| Burst chiến dịch | Lưu lượng có thể tăng nhanh trong vài phút | Cần spike test, rate limit, queue và kiểm tra thời gian scale |
-| Batch | Báo cáo và đối soát chạy vào cuối ngày | Tránh để batch cạnh tranh tài nguyên với luồng giao dịch quan trọng |
-| Degraded mode | Dependency thanh toán chậm làm request chờ và retry | Cần timeout, retry có backoff, giới hạn đồng thời và cảnh báo backlog |
+| Baseline load | 2,000 transactions/hour for most of the day | Baseline reference for capacity and dashboards |
+| Daily peak | 12,000 transactions during evening peak hour | Must measure peak RPS, latency, and resources in this window |
+| Request composition | Each transaction generates ~5 internal service requests | Technical workload exceeds business transaction count |
+| Campaign burst | Traffic can surge rapidly within a few minutes | Requires spike tests, rate limits, queues, and scaling-time checks |
+| Batch | Reports and reconciliation run at end of day | Prevent batch jobs from starving critical transaction paths |
+| Degraded mode | Slow payment dependency makes requests wait and retry | Requires timeouts, backed-off retries, concurrency limits, and backlog alerts |
 
-Từ profile này, nhóm không chỉ chạy một bài load test ở 16,7 RPS. Họ cần kiểm thử workload mix thực tế, thời gian tăng tải, thời gian duy trì, sự chồng lấp với batch và hành vi khi dependency chậm. Nếu autoscaling cần vài phút để có thêm instance, một spike tăng trong vài giây có thể gây lỗi trước khi năng lực mới sẵn sàng. Nhóm có thể cần capacity dự phòng, queue, giới hạn tốc độ hoặc cơ chế làm suy giảm có kiểm soát.
+From this profile, the team does not simply run a single load test at 16.7 RPS. They must test realistic workload mixes, ramp-up speed, sustained duration, batch overlap, and slow-dependency behavior. If autoscaling takes minutes to add instances, a spike ramping in seconds can cause failures before new capacity arrives. The team may need headroom capacity, queues, rate limiting, or controlled graceful degradation.
 
-## Ghi lại profile thành tài liệu có thể sử dụng
+## Documenting the profile into a usable artifact
 
-Service profile cần đủ ngắn gọn để đội ngũ tra cứu nhưng đủ chi tiết để phục vụ thiết kế, kiểm thử và vận hành. Một cấu trúc tham khảo:
+The service profile should be concise enough for quick reference yet detailed enough for design, testing, and operations. A reference structure:
 
 ```yaml
 service: order-processing
@@ -226,58 +226,58 @@ owner: service-team
 reviewed_at: "2026-12-01"
 ```
 
-Các giá trị trong ví dụ trên chỉ minh họa cấu trúc. Khi dùng thực tế, cần ghi đơn vị, múi giờ, cửa sổ đo, nguồn dữ liệu, phiên bản dịch vụ, phạm vi endpoint, độ tin cậy của dự báo và người duy trì. Không sao chép các số liệu minh họa vào hồ sơ production.
+Values in the example above only illustrate structure. In actual use, record units, timezones, measurement windows, data sources, service versions, endpoint scope, forecast confidence, and maintainers. Never copy illustrative numbers into production profiles.
 
-Một profile hữu ích nên phân biệt rõ ba loại thông tin:
+A useful profile clearly distinguishes three types of information:
 
-- **Observed:** điều đã đo được trong dữ liệu lịch sử, kèm thời gian và nguồn.
-- **Expected/forecast:** điều dự kiến trong tương lai, kèm giả định và phương pháp dự báo.
-- **Tested:** mức tải và điều kiện đã được kiểm thử, kèm kết quả cùng giới hạn.
+- **Observed:** measured in historical data, with timestamps and sources.
+- **Expected/forecast:** projected for the future, with assumptions and forecasting methods.
+- **Tested:** load levels and conditions verified in testing, with results and limitations.
 
-Ba loại này không thể thay thế lẫn nhau. Lưu lượng từng quan sát được không tự chứng minh hệ thống chịu được tải đó trong mọi điều kiện; tải dự báo chưa chắc đã xuất hiện; và bài kiểm thử không chứng minh production có cùng workload mix hoặc dependency.
+These three cannot substitute for one another. Historically observed traffic does not prove the system handles that load under all conditions; forecasted load may not yet have occurred; and tests do not prove production shares the exact same workload mix or dependencies.
 
-## Dùng service profile trong Operational Readiness
+## Using the service profile in Operational Readiness
 
-Hồ sơ lưu lượng chỉ có giá trị khi được đưa vào các quyết định vận hành cụ thể.
+A traffic profile only adds value when translated into concrete operational decisions.
 
-### Capacity và khả năng mở rộng
+### Capacity and scalability
 
-Nhóm dùng baseline, peak, burst, sustained load và tăng trưởng dự kiến để lập capacity plan. Cần kiểm tra giới hạn CPU, memory, connection pool, worker, storage, network, quota và năng lực dependency. Xác định headroom phù hợp với mức độ quan trọng của dịch vụ và thời gian cần để mở rộng. Không lấy peak lịch sử làm giới hạn capacity nếu chưa xét đến tăng trưởng và sự kiện bất thường.
+Teams use baseline, peak, burst, sustained load, and projected growth to build capacity plans. Check limits across CPU, memory, connection pools, workers, storage, network, quotas, and dependency capacity. Establish headroom suited to service criticality and scaling lead time. Do not treat historical peak as a capacity ceiling without accounting for growth and unexpected events.
 
-### SLI, SLO và cảnh báo
+### SLIs, SLOs, and alerting
 
-Service profile giúp xác định cửa sổ tải và luồng nghiệp vụ quan trọng cần theo dõi. Dashboard nên thể hiện request rate, throughput, latency theo phân vị, error rate và saturation theo endpoint hoặc workload. Cảnh báo cần phân biệt một đỉnh lưu lượng bình thường với tình trạng người dùng bị ảnh hưởng, chẳng hạn latency vượt SLO, tỷ lệ lỗi tăng hoặc backlog không giảm. Một cảnh báo chỉ dựa trên CPU cao có thể gây nhiễu nếu CPU cao là bình thường trong batch đã được lập lịch.
+The service profile helps identify load windows and critical business flows to monitor. Dashboards should show request rate, throughput, percentile latency, error rate, and saturation by endpoint or workload. Alerts must distinguish normal traffic peaks from user-impacting degradation, such as SLO latency breaches, rising error rates, or non-draining backlogs. An alert firing solely on high CPU can be noisy if high CPU is normal during scheduled batch runs.
 
-### Autoscaling, queue và giới hạn tốc độ
+### Autoscaling, queues, and rate limiting
 
-Để cấu hình autoscaling, nhóm cần biết tín hiệu tải nào phản ánh đúng nhu cầu: CPU, request rate, số request đang chờ, queue depth hay độ trễ. Cần đo thời gian khởi động instance và thời gian scale-out để biết hệ thống có theo kịp burst hay không. Với workload nền, queue có thể hấp thụ dao động; nhưng cần có giới hạn queue, chính sách backpressure, dead-letter handling và cảnh báo backlog. Rate limit và quota bảo vệ dịch vụ khỏi tải vượt khả năng, đồng thời cần có quy tắc ưu tiên luồng nghiệp vụ quan trọng.
+To configure autoscaling, teams need to know which load signals accurately reflect demand: CPU, request rate, waiting requests, queue depth, or latency. Measure instance startup and scale-out durations to determine whether scaling keeps pace with bursts. For background workloads, queues absorb fluctuations, yet still require queue limits, backpressure policies, dead-letter handling, and backlog alerts. Rate limits and quotas protect the service from overload while prioritizing critical business flows.
 
-### Lịch batch, bảo trì và phát hành
+### Batch, maintenance, and release schedules
 
-Đối chiếu chu kỳ nghiệp vụ với lịch batch, backup, báo cáo, bảo trì và phát hành. Tránh chồng nhiều công việc nặng vào một cửa sổ cao điểm. Nếu không thể tránh, hãy kiểm thử cạnh tranh tài nguyên và xác định cách giảm tải hoặc hoãn tác vụ. Lịch freeze hoặc hạn chế thay đổi có thể cần áp dụng trước các mốc nghiệp vụ quan trọng theo chính sách của tổ chức.
+Cross-check business cycles against batch, backup, reporting, maintenance, and release schedules. Avoid stacking heavy jobs onto peak windows. Where unavoidable, test resource contention and define ways to shed load or defer jobs. Change freezes or restrictions may be needed before critical business milestones per organizational policy.
 
-### On-call và ứng phó sự cố
+### On-call and incident response
 
-Đội trực cần biết những đỉnh nào là bình thường, đỉnh nào cần điều tra, batch nào đang chạy và ai có thể xác nhận sự kiện nghiệp vụ. Runbook nên chỉ rõ dashboard cần mở, cách phân biệt traffic spike với retry storm, cách kiểm tra queue backlog, khi nào bật rate limit hoặc tạm dừng tác vụ nền, và khi nào chuyển cấp cho owner của dependency. Lịch trực cần tính đến các kỳ nghiệp vụ đã biết nếu chúng làm tăng rủi ro hoặc khối lượng hỗ trợ.
+On-call teams must know which peaks are normal, which demand investigation, which batch jobs are running, and who can confirm business events. Runbooks should specify which dashboards to open, how to distinguish traffic spikes from retry storms, how to inspect queue backlogs, when to engage rate limits or pause background tasks, and when to escalate to dependency owners. On-call schedules should account for known business cycles when they elevate risk or support volume.
 
-## Những sai lầm thường gặp khi lập profile
+## Common mistakes when profiling traffic
 
-- **Chỉ dùng số trung bình:** bỏ qua peak, burst, concurrency và workload có chi phí cao.
-- **Chỉ xem tổng RPS:** không phân biệt endpoint, loại request, người dùng, khu vực hoặc tỷ lệ đọc/ghi.
-- **Không đưa batch vào mô hình:** tác vụ theo lịch có thể tiêu thụ nhiều tài nguyên dù request rate bên ngoài thấp.
-- **Không ghi múi giờ và cửa sổ đo:** làm sai lệch phân tích khi so sánh dữ liệu giữa khu vực hoặc hệ thống.
-- **Dùng dữ liệu quá ngắn:** bỏ qua chu kỳ tuần, tháng, quý hoặc mùa vụ.
-- **Coi dự báo là dữ liệu thực tế:** không ghi giả định, mức bất định và nguồn xác nhận.
-- **Bỏ qua retry và dependency:** đánh giá thấp tải khuếch đại khi hệ thống suy giảm.
-- **Không cập nhật sau thay đổi:** hành vi người dùng, chiến dịch, kiến trúc và workload mix có thể thay đổi theo thời gian.
-- **Dùng dữ liệu cá nhân vượt mục đích:** thu thập thông tin nhận dạng không cần thiết hoặc giữ dữ liệu chi tiết lâu hơn chính sách cho phép.
+- **Using averages alone:** overlooking peaks, bursts, concurrency, and expensive workloads.
+- **Looking only at total RPS:** failing to distinguish endpoints, request types, users, regions, or read/write ratios.
+- **Omitting batch jobs from the model:** scheduled jobs can consume heavy resources even when external request rates are low.
+- **Omitting timezones and measurement windows:** skewing comparisons across regions or systems.
+- **Using overly short data windows:** missing weekly, monthly, quarterly, or seasonal cycles.
+- **Treating forecasts as actual data:** failing to document assumptions, uncertainty, and confirmation sources.
+- **Ignoring retries and dependencies:** underestimating load amplification during system degradation.
+- **Failing to update after changes:** user behavior, campaigns, architectures, and workload mixes evolve over time.
+- **Using personal data beyond purpose:** collecting unnecessary identifying fields or retaining granular data longer than policy allows.
 
-Khi sử dụng logs hoặc dữ liệu hành vi, chỉ thu thập những trường cần cho phân tích tải, áp dụng quyền truy cập và thời hạn lưu giữ phù hợp. Có thể tổng hợp theo endpoint, loại client hoặc khoảng thời gian thay vì lưu nội dung request hay thông tin nhận dạng người dùng nếu những dữ liệu đó không cần thiết.
+When using logs or behavioral data, collect only fields needed for load analysis, and apply proper access controls and retention periods. Aggregate by endpoint, client type, or time bucket instead of storing request payloads or user identifiers when unnecessary.
 
-## Duy trì và rà soát lại service profile
+## Maintaining and reviewing the service profile
 
-Service profile là tài liệu sống. Nên rà soát theo chu kỳ phù hợp với mức độ quan trọng của dịch vụ và sau các thay đổi như ra mắt tính năng, mở rộng khu vực, thay đổi kiến trúc, tăng trưởng người dùng, chiến dịch lớn, thay đổi lịch batch hoặc sự cố do tải. Sau mỗi kỳ cao điểm, hãy so sánh dự báo với thực tế, xác định sai lệch và cập nhật profile.
+A service profile is a living document. Review it on a cadence matching service criticality and after changes such as feature launches, regional expansion, architectural shifts, user growth, major campaigns, batch schedule updates, or load-related incidents. After every peak season, compare forecasts with actuals, identify gaps, and update the profile.
 
-Các tín hiệu cho thấy profile cần được xem xét lại gồm peak mới vượt dự báo, workload mix thay đổi, latency hoặc saturation tăng dù request rate ổn định, queue thường xuyên tồn đọng, autoscaling không theo kịp tải hoặc các nhóm nghiệp vụ thay đổi lịch. Owner của dịch vụ cần xác định ai duy trì dữ liệu, ai xác nhận lịch nghiệp vụ và ai phê duyệt thay đổi giả định.
+Signals that a profile needs re-review include new peaks exceeding forecasts, shifted workload mixes, rising latency or saturation despite flat request rates, persistent queue backlogs, autoscaling falling behind load, or schedule changes by business teams. The service owner must define who maintains the data, who confirms business calendars, and who approves assumption updates.
 
-Trước một đợt triển khai production quan trọng, nhóm nên có thể chỉ ra mức tải nền và tải cao điểm đã quan sát, các chu kỳ nghiệp vụ sắp tới, kịch bản tăng đột biến, dependency có thể trở thành nút thắt, kết quả kiểm thử tương ứng và giới hạn còn chưa được xác minh. Khi những thông tin này được ghi rõ và cập nhật, service profile trở thành đầu vào đáng tin cậy cho capacity planning, SLO, cảnh báo, runbook và quyết định sẵn sàng vận hành.
+Before a major production deployment, the team should be able to point to observed baseline and peak loads, upcoming business cycles, spike scenarios, potential dependency bottlenecks, corresponding test results, and unverified limits. When clearly recorded and kept current, the service profile becomes a dependable input for capacity planning, SLOs, alerting, runbooks, and operational readiness decisions.

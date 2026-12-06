@@ -1,68 +1,68 @@
-# Kiểm thử CRUD, khóa sinh và số dòng bị ảnh hưởng trong JDBC
+# Testing CRUD, Generated Keys, and Affected-Row Counts in JDBC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi ứng dụng Java dùng **JDBC** để kết nối cơ sở dữ liệu quan hệ qua driver, `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`, một thao tác SQL **không ném ngoại lệ** vẫn chưa đủ để khẳng định nghiệp vụ hoạt động đúng. Ví dụ: lệnh `UPDATE` có thể chạy bình thường nhưng sửa **0 hàng** do khóa không tồn tại; `INSERT` có thể tạo bản ghi nhưng ứng dụng đọc sai **khóa chính do DBMS sinh**; `DELETE` có thể tác động quá nhiều hàng nếu điều kiện `WHERE` thiếu hoặc sai.
+When a Java application uses **JDBC** to talk to a relational database through a driver, `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`, an SQL operation **not throwing an exception** is still not enough to prove the business logic worked. For example: an `UPDATE` can succeed normally while modifying **0 rows** because the key does not exist; an `INSERT` can create a row while the application reads the wrong **DBMS-generated primary key**; a `DELETE` can touch too many rows if a `WHERE` clause is missing or wrong.
 
-Bài thuộc chương **Kiểm thử JDBC** tập trung vào cách kiểm thử đúng **CRUD (Create, Read, Update, Delete)**, **generated keys** và **affected-row counts** bằng các API JDBC tiêu chuẩn. Ta sẽ tách việc một câu lệnh được **thực thi** khỏi việc dữ liệu **thật sự thay đổi**, được **đọc lại chính xác** và cuối cùng được **commit**.
+This lesson in the **JDBC Testing** chapter focuses on how to properly test **CRUD (Create, Read, Update, Delete)**, **generated keys**, and **affected-row counts** using standard JDBC APIs. We separate whether a statement **executed** from whether data **actually changed**, was **read back accurately**, and was ultimately **committed**.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế ca kiểm thử tích hợp CRUD có dữ liệu đầu vào, kết quả và bước dọn dẹp rõ ràng.
-- Dùng `PreparedStatement.executeUpdate()` và `executeLargeUpdate()` để kiểm tra số dòng ảnh hưởng.
-- Lấy khóa được sinh bằng `Statement.RETURN_GENERATED_KEYS` và `PreparedStatement.getGeneratedKeys()`.
-- Đọc lại hàng vừa ghi qua `ResultSet` để xác minh trạng thái database, thay vì chỉ tin giá trị trả về.
-- Kiểm tra trường hợp **không có hàng**, **trùng khóa**, **cập nhật có điều kiện** và **xóa hai lần**.
-- Phân biệt kết quả của `executeBatch()`, `SUCCESS_NO_INFO`, `EXECUTE_FAILED` với một update count thông thường.
-- Xây test transaction có rollback, xác minh commit bằng connection độc lập và tránh các giả định không di động giữa DBMS/driver.
+- Design CRUD integration test cases with clear inputs, expected outcomes, and cleanup steps.
+- Use `PreparedStatement.executeUpdate()` and `executeLargeUpdate()` to verify affected-row counts.
+- Retrieve generated keys using `Statement.RETURN_GENERATED_KEYS` and `PreparedStatement.getGeneratedKeys()`.
+- Read back newly written rows via `ResultSet` to confirm database state rather than trusting return values alone.
+- Test **zero-row**, **duplicate-key**, **conditional-update**, and **double-delete** cases.
+- Distinguish `executeBatch()` results, `SUCCESS_NO_INFO`, and `EXECUTE_FAILED` from ordinary update counts.
+- Write transaction tests with rollback, verify commits using an independent connection, and avoid non-portable assumptions across DBMSs/drivers.
 
-## 1. Kiểm thử JDBC cần kiểm tra điều gì?
+## 1. What Must JDBC Tests Verify?
 
-Một test repository không nên chỉ xác nhận rằng Java gọi đúng tên phương thức. Nó cần kiểm chứng **hợp đồng dữ liệu** trên một database có cấu hình đại diện.
+A repository test should not confirm only that Java called the right method names. It must verify the **data contract** against a representatively configured database.
 
-| Thao tác | Lời gọi JDBC | Câu hỏi chính | Bằng chứng nên kiểm tra |
+| Operation | JDBC Call | Key Question | Evidence to Verify |
 | --- | --- | --- | --- |
-| **CREATE** | `executeUpdate()` | Đã thêm đúng hàng chưa? Khóa được sinh là gì? | Update count, `getGeneratedKeys()` và `SELECT` lại bằng khóa |
-| **READ** | `executeQuery()` | Hàng và kiểu dữ liệu được ánh xạ đúng chưa? | Giá trị `ResultSet`, số hàng, `NULL`, thứ tự nếu có `ORDER BY` |
-| **UPDATE** | `executeUpdate()` | Có sửa đúng hàng đã định, không sửa hàng khác? | Update count, `SELECT` lại, kiểm tra version/điều kiện |
-| **DELETE** | `executeUpdate()` | Đã xóa đúng hàng và hàng khác còn nguyên? | Update count và query xác nhận không còn bản ghi |
-| **TRANSACTION** | `commit()/rollback()` | Thay đổi đã được xác nhận hay hủy đúng chưa? | Đọc lại trên connection thích hợp, nhất là sau commit |
-| **BATCH** | `executeBatch()` | Mỗi phần tử được báo kết quả nào? | Mảng update counts, `BatchUpdateException` và trạng thái transaction |
+| **CREATE** | `executeUpdate()` | Was the right row inserted? What key was generated? | Update count, `getGeneratedKeys()`, and `SELECT` back by key |
+| **READ** | `executeQuery()` | Were rows and data types mapped properly? | `ResultSet` values, row count, `NULL`, ordering if `ORDER BY` is used |
+| **UPDATE** | `executeUpdate()` | Did it modify only the target row and leave others intact? | Update count, `SELECT` back, version/condition checks |
+| **DELETE** | `executeUpdate()` | Was the target row deleted and others preserved? | Update count and query confirming record is gone |
+| **TRANSACTION** | `commit()/rollback()` | Were changes persisted or discarded properly? | Re-reading on an appropriate connection, especially after commit |
+| **BATCH** | `executeBatch()` | What outcome was reported per element? | Update counts array, `BatchUpdateException`, and transaction state |
 
-Ví dụ một test chỉ viết:
+For example, a test written as:
 
 ```java
 repository.updateStatus(42L, "DONE");
-// Test kết thúc, không có assertion nào.
+// Test ends with no assertions.
 ```
 
-không chứng minh được rằng hàng `42` tồn tại, rằng `status` đã đổi, hoặc rằng câu SQL không sửa nhầm hàng khác. **Một test tốt có kỳ vọng quan sát được và phép đối soát dữ liệu độc lập với đường ghi**.
+proves neither that row `42` existed, nor that `status` changed, nor that the SQL avoided updating other rows. **A good test has observable expectations and data verification independent of the write path.**
 
-### Các tầng kiểm thử nên phối hợp
+### Test Layers to Combine
 
-- **Unit test:** kiểm tra logic Java thuần, nhánh xử lý số dòng ảnh hưởng, exception mapping hoặc SQL builder qua stub/fake khi thích hợp. Nhanh, nhưng thường **không kiểm chứng được** cách driver/DBMS thực thi SQL.
-- **Integration test JDBC:** kết nối database thử nghiệm, chạy `INSERT/SELECT/UPDATE/DELETE` thực, kiểm tra khóa sinh, constraint, transaction và kiểu dữ liệu. Đây là tầng quan trọng nhất của chủ đề.
-- **End-to-end test:** đi từ API/job qua service/repository tới database, kiểm tra nghiệp vụ và quyền truy cập. Chậm hơn và khó cô lập nguyên nhân lỗi.
-- **Contract test trên nhiều DBMS/driver:** dùng khi ứng dụng tuyên bố hỗ trợ nhiều hệ quản trị hoặc nhiều phiên bản driver; cùng một hợp đồng có thể cần adapter/schema khác nhau.
+- **Unit tests:** verify pure Java logic, affected-row handling branches, exception mapping, or SQL builders via stubs/fakes where suitable. Fast, though usually **unable to verify** how the driver/DBMS executes SQL.
+- **JDBC integration tests:** connect to a test database, execute real `INSERT/SELECT/UPDATE/DELETE`, check generated keys, constraints, transactions, and data types. This is the core layer for this topic.
+- **End-to-end tests:** exercise API/job → service/repository → database, verifying business flows and access permissions. Slower and harder to isolate root causes.
+- **Multi-DBMS/driver contract tests:** needed when an application claims support for multiple engines or driver versions; the same contract may require different adapters or schemas.
 
-Không dùng mock `ResultSet` để kết luận rằng database thật hỗ trợ `RETURN_GENERATED_KEYS` hoặc báo affected rows giống giả định: mock chỉ trả những gì bạn đã lập trình cho nó.
+Never use a mocked `ResultSet` to conclude a real database supports `RETURN_GENERATED_KEYS` or reports affected rows as assumed: a mock only returns whatever you programmed it to return.
 
-## 2. Chuẩn bị schema và fixture dành riêng cho test
+## 2. Preparing Dedicated Test Schemas and Fixtures
 
-Giả sử repository quản lý bảng `jdbc_test_accounts` với các cột:
+Suppose a repository manages table `jdbc_test_accounts` with columns:
 
-| Cột | Vai trò | Điều kiện mong đợi |
+| Column | Role | Expected Conditions |
 | --- | --- | --- |
-| `account_id` | Khóa chính do DBMS sinh | `BIGINT` hoặc kiểu số tương đương; uniqueness |
-| `external_ref` | Mã nghiệp vụ định danh test | Chuỗi không null và duy nhất |
-| `display_name` | Dữ liệu cần đọc/sửa | Chuỗi có thể chứa Unicode, dấu nháy |
-| `version` | Phiên bản dùng cho optimistic locking | Số nguyên không null, ban đầu 0 |
+| `account_id` | DBMS-generated primary key | `BIGINT` or equivalent numeric type; uniqueness |
+| `external_ref` | Business key identifying the test | Non-null and unique string |
+| `display_name` | Data to read/update | String potentially containing Unicode and quotes |
+| `version` | Version for optimistic locking | Non-null integer, initially 0 |
 
-Một khai báo SQL **mang tính ý tưởng**:
+A **conceptual** SQL declaration:
 
 ```sql
--- DDL chỉ minh họa, phải điều chỉnh cú pháp IDENTITY/SEQUENCE
--- theo DBMS dùng trong integration test.
+-- Illustrative DDL only; IDENTITY/SEQUENCE syntax must be adapted
+-- to the DBMS used in integration testing.
 CREATE TABLE jdbc_test_accounts (
     account_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     external_ref VARCHAR(100) NOT NULL UNIQUE,
@@ -71,27 +71,27 @@ CREATE TABLE jdbc_test_accounts (
 );
 ```
 
-Cú pháp tạo ID được sinh khác nhau giữa PostgreSQL, MySQL, Oracle, SQL Server và những DBMS khác. Không giả định toàn bộ các hệ thống đều nhận chính xác đoạn DDL trên. Test cần có **migration dành cho môi trường thử nghiệm** đã được chạy và xác nhận trước.
+Generated ID syntax differs across PostgreSQL, MySQL, Oracle, SQL Server, and other DBMSs. Do not assume every system accepts this exact DDL. Tests require **test-environment migrations** applied and verified beforehand.
 
-**Không thực hiện DDL bên trong transaction rollback của từng test** nếu chưa kiểm tra DBMS: một số lệnh DDL có thể commit ngầm hoặc không hỗ trợ rollback. Tạo schema ở bước setup riêng, còn dữ liệu test được tạo và dọn trong phạm vi kiểm thử.
+**Do not execute DDL inside per-test rollback transactions** unless verified on your DBMS: several DDL statements commit implicitly or cannot roll back. Create the schema in a separate setup step, while test rows are created and cleaned within test boundaries.
 
-### Yêu cầu với môi trường test
+### Test Environment Requirements
 
-1. Sử dụng **database/schema dành riêng**; không chạy test xóa dữ liệu trên production.
-2. Cấu hình `DataSource` và credential ngoài mã nguồn, cấp quyền tối thiểu cần thiết.
-3. Mỗi ca test tạo `external_ref` độc nhất, ví dụ `"it-" + UUID.randomUUID()`.
-4. Biết chính xác trạng thái transaction, isolation và `autoCommit`.
-5. Không phụ thuộc số lượng ID sequence/identity phải liên tiếp.
-6. Nếu chạy song song, không dùng chung hàng cố định mà nhiều test cùng sửa trừ khi đang kiểm thử concurrency có chủ đích.
-7. Khi một test đã commit dữ liệu, phải có chiến lược cleanup độc lập và xử lý lỗi cleanup.
+1. Use a **dedicated database/schema**; never run destructive tests on production.
+2. Externalize `DataSource` configuration and credentials outside source code, granting least privilege.
+3. Generate a unique `external_ref` per test case, e.g., `"it-" + UUID.randomUUID()`.
+4. Know the exact transaction state, isolation level, and `autoCommit` setting.
+5. Never depend on sequence/identity IDs being contiguous.
+6. In parallel runs, do not share fixed rows modified by multiple tests unless intentionally testing concurrency.
+7. When a test commits data, implement an independent cleanup strategy and handle cleanup failures.
 
-**Không dùng `SELECT MAX(account_id)` để tìm khóa của lần INSERT vừa chạy.** Một worker khác có thể chèn hàng sau bạn. Hơn nữa, một hàng không được commit vẫn có thể đã được cấp sequence/identity ID; giá trị lớn nhất không nói lên chủ sở hữu hay trạng thái commit. Dùng `getGeneratedKeys()` từ **chính PreparedStatement vừa thực thi** hoặc cơ chế khóa sinh riêng đã được DBMS/driver xác nhận.
+**Do not use `SELECT MAX(account_id)` to find the key of the just-executed INSERT.** Another worker can insert a row right after you. Moreover, an uncommitted row may already have consumed a sequence/identity ID; the maximum value tells you nothing about ownership or commit status. Use `getGeneratedKeys()` on **the exact PreparedStatement that executed** or a DBMS/driver-verified key mechanism.
 
-## 3. Hiểu đúng số dòng bị ảnh hưởng
+## 3. Interpreting Affected-Row Counts Properly
 
-Với DML thông thường, `PreparedStatement.executeUpdate()` trả một `int` mô tả **số dòng được tác động** theo hợp đồng JDBC và cách DBMS/driver báo. Đối với câu lệnh thuộc loại không trả row count, kết quả có thể là `0` theo quy tắc JDBC của thao tác đó.
+For normal DML, `PreparedStatement.executeUpdate()` returns an `int` describing the **affected-row count** per JDBC contract and DBMS/driver reporting. For statements that do not return a row count, the result may be `0` per JDBC rules for that statement type.
 
-Ví dụ:
+Example:
 
 ```java
 String sql = """
@@ -101,45 +101,45 @@ String sql = """
     """;
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    ps.setString(1, "Tên mới");
+    ps.setString(1, "New Name");
     ps.setLong(2, accountId);
 
     int affectedRows = ps.executeUpdate();
     if (affectedRows != 1) {
         throw new SQLException(
-            "Dự kiến sửa đúng 1 hàng, thực tế=" + affectedRows
+            "Expected exactly 1 updated row, actual=" + affectedRows
         );
     }
 }
 ```
 
-Các tình huống cần test:
+Cases to test:
 
-| Giá trị | Diễn giải phổ biến với UPDATE/DELETE có điều kiện | Việc nên làm |
+| Value | Common Interpretation for Conditional UPDATE/DELETE | Recommended Action |
 | ---: | --- | --- |
-| `0` | Không có hàng khớp điều kiện, hoặc DBMS/driver có ngữ nghĩa update count riêng | Kiểm tra hàng tồn tại, version và cấu hình DBMS |
-| `1` | Một hàng được báo là đã bị tác động | Đọc lại để xác minh cột cần thay đổi |
-| `> 1` | Nhiều hàng được báo là bị tác động | Kiểm tra điều kiện `WHERE` nếu nghiệp vụ chỉ được sửa một hàng |
+| `0` | No matching row, or DBMS/driver-specific update count semantics | Check row existence, version, and DBMS configuration |
+| `1` | One row reported as affected | Re-read to verify the target column actually changed |
+| `> 1` | Multiple rows reported as affected | Inspect the `WHERE` condition if business rules allow updating only one row |
 
-**Không so sánh update count một cách máy móc trong mọi loại SQL.** Ví dụ cập nhật một hàng bằng **chính giá trị cũ** có thể được một DBMS/driver báo theo số hàng *matched*, nơi khác theo số hàng *changed*, tùy cấu hình. Câu `UPSERT`/`MERGE`, câu lệnh có trigger, cascade hoặc SQL đặc thù cũng có quy tắc riêng. Với test cần bảo đảm `affectedRows == 1`, hãy chọn dữ liệu đầu vào khiến giá trị **thực sự thay đổi** và ghi rõ tổ hợp DBMS/driver đã xác minh.
+**Do not compare update counts mechanically across all SQL types.** For example, updating a row with **the exact same old value** may be reported as *matched* rows by one DBMS/driver and as *changed* rows by another, depending on configuration. `UPSERT`/`MERGE`, triggers, cascades, and vendor-specific statements also have distinct rules. For tests requiring `affectedRows == 1`, pick input data that **genuinely changes** the value and document the verified DBMS/driver combination.
 
-### Một số điều update count không nói lên
+### What Update Counts Do Not Tell You
 
-- `affectedRows == 1` **không tự chứng minh** dữ liệu đã commit khi `autoCommit=false`.
-- Nó **không tự chứng minh** trigger hay cascade đã ghi bao nhiêu hàng khác; số hàng báo về thường nói về statement chính theo DBMS/driver.
-- Nó **không có nghĩa** giá trị cột đã giống yêu cầu nếu trigger hoặc logic database có thể biến đổi dữ liệu.
-- Nó **không thay thế** kiểm tra điều kiện nghiệp vụ, ví dụ tài khoản còn quyền cập nhật hay giao dịch có thể rollback không.
+- `affectedRows == 1` **does not prove** data is committed when `autoCommit=false`.
+- It **does not show** how many other rows triggers or cascades touched; the reported count generally covers the primary statement per DBMS/driver.
+- It **does not guarantee** column values match your input if triggers or database logic transformed them.
+- It **does not replace** business checks, such as whether an account is still allowed to update or whether the transaction can roll back.
 
-Với số hàng có thể vượt giới hạn `int`, JDBC hỗ trợ `Statement.executeLargeUpdate()` trả `long`. Cần kiểm tra driver có hỗ trợ và dùng khi thực sự cần, thay vì giả định mọi `int` là đủ cho các lệnh tác động hàng tỷ hàng.
+When row counts can exceed `int`, JDBC provides `Statement.executeLargeUpdate()` returning `long`. Verify driver support and use it when actually required rather than assuming `int` fits multi-billion-row operations.
 
-## 4. Kiểm thử INSERT và lấy generated key
+## 4. Testing INSERT and Retrieving Generated Keys
 
-Thao tác `INSERT` thường cần trả về ID mới để thực hiện bước tiếp theo. JDBC cung cấp hai phần quan trọng:
+An `INSERT` often needs the new ID for subsequent steps. JDBC provides two parts:
 
-- Chuẩn bị statement để **yêu cầu driver trả generated keys**.
-- Sau khi thực thi, đọc `ResultSet` từ `getGeneratedKeys()`.
+- Prepare the statement to **request generated keys from the driver**.
+- After execution, read the `ResultSet` from `getGeneratedKeys()`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.sql.Connection;
@@ -166,25 +166,25 @@ static long insertAccount(
         int affected = ps.executeUpdate();
         if (affected != 1) {
             throw new SQLException(
-                "INSERT không tác động đúng một hàng: " + affected
+                "INSERT did not affect exactly one row: " + affected
             );
         }
 
         try (ResultSet keys = ps.getGeneratedKeys()) {
             if (!keys.next()) {
                 throw new SQLException(
-                    "Driver không trả generated key cho INSERT"
+                    "Driver did not return a generated key for INSERT"
                 );
             }
 
             long accountId = keys.getLong(1);
             if (keys.wasNull()) {
-                throw new SQLException("Generated key là SQL NULL");
+                throw new SQLException("Generated key was SQL NULL");
             }
 
             if (keys.next()) {
                 throw new SQLException(
-                    "INSERT một hàng nhưng driver trả nhiều key rows"
+                    "Single-row INSERT returned multiple key rows"
                 );
             }
             return accountId;
@@ -193,17 +193,17 @@ static long insertAccount(
 }
 ```
 
-### Những yêu cầu trước khi khẳng định test passed
+### Requirements Before Declaring the Test Passed
 
-1. Driver phải hỗ trợ generated keys cho **loại statement và cách sinh khóa** đang dùng.
-2. Bảng có cột `account_id` được sinh đúng theo schema test.
-3. `RETURN_GENERATED_KEYS` phải được truyền khi **tạo PreparedStatement**, trước lúc gọi `executeUpdate()`.
-4. `getGeneratedKeys()` phải được đọc sau khi statement đã chạy và khi statement vẫn còn mở.
-5. Với mẫu INSERT đúng một hàng và một khóa, kỳ vọng có một key row. Nếu driver trả thêm cột/định dạng riêng, cần xác minh mapping thật của driver.
-6. Sau khi lấy key, vẫn phải `SELECT` lại theo ID và mã `external_ref` để chắc chắn đó là hàng vừa tạo.
-7. Một ID được trả về **trước commit** chưa chứng minh INSERT đã bền vững; transaction có thể rollback.
+1. The driver must support generated keys for **the statement kind and key-generation mechanism** in use.
+2. The table must have `account_id` generated per the test schema.
+3. `RETURN_GENERATED_KEYS` must be passed when **creating the PreparedStatement**, before `executeUpdate()`.
+4. `getGeneratedKeys()` must be read after execution while the statement is still open.
+5. For a single-row insert with one key, expect one key row. If the driver returns extra columns or a custom shape, verify the real driver mapping.
+6. After fetching the key, still `SELECT` back by ID and `external_ref` to confirm it matches the inserted row.
+7. An ID returned **before commit** does not prove the INSERT is durable; the transaction could still roll back.
 
-Trong ví dụ, `keys.getLong(1)` giả định trường đầu trong generated-key result là `account_id` dạng số. Một số DBMS/driver trả nhiều cột hoặc yêu cầu nêu tên cột khi tạo statement. Nếu cần làm rõ, có thể thử overload:
+In this example, `keys.getLong(1)` assumes the first field in the generated-key result is the numeric `account_id`. Some DBMSs/drivers return multiple columns or require explicit column names when preparing the statement. To make it explicit, you can test the overload:
 
 ```java
 PreparedStatement ps = connection.prepareStatement(
@@ -212,11 +212,11 @@ PreparedStatement ps = connection.prepareStatement(
 );
 ```
 
-Hỗ trợ tên cột và cú pháp identifier vẫn có thể phụ thuộc driver. Một số hệ quản trị có cơ chế SQL `RETURNING`/`OUTPUT` nhưng cú pháp và cách gọi `executeQuery()` khác nhau; không dùng một câu SQL vendor-specific như quy tắc JDBC chung.
+Column-name support and identifier casing still depend on the driver. Some engines offer SQL `RETURNING`/`OUTPUT` clauses whose syntax and `executeQuery()` usage differ; do not treat one vendor-specific query as a universal JDBC rule.
 
-### 4.1. Kiểm tra khả năng hỗ trợ từ metadata
+### 4.1. Checking Support via Metadata
 
-`DatabaseMetaData.supportsGetGeneratedKeys()` cho biết khả năng hỗ trợ mà driver công bố:
+`DatabaseMetaData.supportsGetGeneratedKeys()` reports what the driver advertises:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -227,24 +227,24 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-Thông tin này hữu ích khi thiết kế test, nhưng **không thay thế phép thử INSERT thực**. Driver có thể hỗ trợ API chung nhưng chỉ trả key đối với một số loại bảng, cột hoặc câu lệnh. Nếu môi trường không hỗ trợ, test nên báo **khác biệt contract có chủ đích** hoặc dùng đường tương thích đã kiểm chứng, không tự lặng lẽ chuyển sang `SELECT MAX(id)`.
+This information helps when designing tests, yet **never replaces a real INSERT test**. A driver may advertise support generally while returning keys only for certain tables, columns, or statements. If an environment lacks support, tests should report an **intentional contract difference** or use a verified compatibility path instead of silently falling back to `SELECT MAX(id)`.
 
-### 4.2. Không kiểm tra ID phải tăng tuần tự
+### 4.2. Never Assert Sequential ID Increments
 
-Đừng viết:
+Do not write:
 
 ```java
-// Không portable và dễ thất bại khi có transaction khác/rollback.
+// Non-portable and prone to failing under other transactions/rollbacks.
 assertEquals(previousId + 1, newId);
 ```
 
-Sequence/identity có thể cấp trước khi commit, có cache và thường không hoàn tác giá trị đã cấp khi transaction rollback. Concurrency, restart database, replication hoặc cách sinh khóa riêng cũng có thể tạo khoảng trống. Test nên kiểm tra **khóa không null, đúng loại mong đợi, truy vấn được hàng chính xác và không bị trùng**, thay vì “ID mới phải bằng ID cũ cộng 1”.
+Sequences/identities may allocate before commit, cache blocks, and typically do not reclaim rolled-back values. Concurrency, database restarts, replication, or custom generators can also introduce gaps. Tests should assert **non-null keys, expected type, querying back the exact row, and no duplicates**, rather than "new ID must equal old ID plus 1."
 
-## 5. Ví dụ kiểm thử tích hợp JUnit 5: CRUD và generated key
+## 5. JUnit 5 Integration Test Example: CRUD and Generated Keys
 
-Đây là một **contract test** dùng JUnit Jupiter và JDBC tiêu chuẩn. Lớp test được khai báo `abstract` để dự án cung cấp `DataSource` của database test phù hợp, tránh đưa URL/password vào bài học. Nếu dùng Java 17+, đoạn mã có thể biên dịch sau khi thêm JUnit Jupiter vào test dependencies và triển khai subclass trả về test `DataSource`.
+This is a **contract test** using JUnit Jupiter and standard JDBC. The class is `abstract` so a project supplies a suitable test-database `DataSource`, keeping URLs/passwords out of the lesson. With Java 17+, this code compiles once JUnit Jupiter is in test dependencies and a subclass supplies the test `DataSource`.
 
-Giả định schema ở phần 2 đã tồn tại và `version` bắt đầu bằng `0`. Test sử dụng **một transaction thủ công**, thực thi CRUD rồi gọi `rollback()` để không để lại hàng test. Vì mọi lệnh nằm trên cùng connection, nó kiểm tra thay đổi **trước commit**, không phải tính bền vững sau commit.
+Assume the Section 2 schema exists and `version` starts at `0`. The test uses **one manual transaction**, runs CRUD operations, and calls `rollback()` so no test rows stay behind. Because all statements share one connection, it verifies **pre-commit** mutations rather than post-commit durability.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -274,20 +274,20 @@ public abstract class JdbcCrudContractTest {
                 long id = insert(c, ref, "Nguyễn O'Neil");
 
                 Account created = find(c, id);
-                assertNotNull(created, "Phải đọc được hàng vừa INSERT");
+                assertNotNull(created, "Must read back newly INSERTed row");
                 assertEquals(id, created.id());
                 assertEquals(ref, created.ref());
                 assertEquals("Nguyễn O'Neil", created.name());
                 assertEquals(0L, created.version());
 
-                // Cập nhật có điều kiện theo phiên bản.
-                assertEquals(1, updateName(c, id, 0L, "Tên đã sửa"));
-                // Phiên bản cũ không được phép cập nhật nữa.
-                assertEquals(0, updateName(c, id, 0L, "Ghi đè cũ"));
+                // Conditional update by version.
+                assertEquals(1, updateName(c, id, 0L, "Updated Name"));
+                // Stale version must no longer update.
+                assertEquals(0, updateName(c, id, 0L, "Stale Overwrite"));
 
                 Account updated = find(c, id);
                 assertNotNull(updated);
-                assertEquals("Tên đã sửa", updated.name());
+                assertEquals("Updated Name", updated.name());
                 assertEquals(1L, updated.version());
 
                 assertEquals(1, delete(c, id));
@@ -295,8 +295,8 @@ public abstract class JdbcCrudContractTest {
                 assertEquals(0, delete(c, id));
 
             } finally {
-                // Không cần commit fixture test.
-                // Nếu rollback lỗi, lỗi đó cần được báo cho runner.
+                // No need to commit test fixtures.
+                // If rollback fails, that failure must reach the runner.
                 c.rollback();
             }
         }
@@ -318,10 +318,10 @@ public abstract class JdbcCrudContractTest {
             assertEquals(1, ps.executeUpdate());
 
             try (ResultSet keys = ps.getGeneratedKeys()) {
-                assertTrue(keys.next(), "Phải có generated key");
+                assertTrue(keys.next(), "Generated key required");
                 long id = keys.getLong(1);
-                assertFalse(keys.wasNull(), "Key không được là NULL");
-                assertFalse(keys.next(), "INSERT một hàng: chỉ một key row");
+                assertFalse(keys.wasNull(), "Key must not be NULL");
+                assertFalse(keys.next(), "Single-row INSERT: only one key row");
                 return id;
             }
         }
@@ -349,7 +349,7 @@ public abstract class JdbcCrudContractTest {
                     rs.getString("display_name"),
                     rs.getLong("version")
                 );
-                assertFalse(rs.next(), "Khóa chính chỉ có một hàng");
+                assertFalse(rs.next(), "Primary key must match at most one row");
                 return account;
             }
         }
@@ -383,11 +383,11 @@ public abstract class JdbcCrudContractTest {
 }
 ```
 
-Để chạy test, dự án phải cung cấp một lớp con, ví dụ:
+To execute the test, the project must provide a concrete subclass, for example:
 
 ```java
-// Đây là khung tích hợp: TestDbConfig là thành phần cấu hình
-// DataSource dành RIÊNG cho database test của dự án.
+// Integration hook: TestDbConfig provides the DataSource
+// dedicated EXCLUSIVELY to the project's test database.
 final class TargetDatabaseCrudIT extends JdbcCrudContractTest {
     @Override
     protected javax.sql.DataSource dataSource() {
@@ -396,41 +396,41 @@ final class TargetDatabaseCrudIT extends JdbcCrudContractTest {
 }
 ```
 
-`TestDbConfig` chỉ là vị trí tích hợp do dự án cần triển khai, **không phải lớp JDBC chuẩn có sẵn**. Nên để nguồn thông tin xác thực ở runtime/test infrastructure, không hard-code trong test. Lớp abstract cho phép chạy cùng contract trên nhiều DBMS khi mỗi subclass trỏ tới một môi trường tương ứng.
+`TestDbConfig` is simply a project-implemented integration point, **not a built-in standard JDBC class**. Credential sources belong in runtime/test infrastructure rather than hard-coded in tests. The abstract class lets you run the same contract across multiple DBMSs by pointing each subclass at a corresponding environment.
 
-### 5.1. Những thứ test này thật sự xác minh
+### 5.1. What This Test Actually Verifies
 
-- `INSERT` thành công và update count là `1` cho một bản ghi.
-- `getGeneratedKeys()` trả một khóa không null cho lần insert đó.
-- `SELECT` bằng ID trả đúng `external_ref` và chuỗi Unicode chứa dấu nháy đơn, cho thấy code dùng binding tham số không bị ảnh hưởng bởi dấu nháy.
-- `UPDATE ... WHERE account_id=? AND version=?` trả `1` khi version đúng.
-- UPDATE lần hai với version cũ trả `0` và không ghi đè tên đã sửa.
-- `DELETE` lần đầu trả `1`, query tiếp theo không thấy hàng, DELETE lần hai trả `0`.
-- `rollback()` cuối test giúp không commit fixture.
+- `INSERT` succeeds with an update count of `1` for one record.
+- `getGeneratedKeys()` returns a non-null key for that insert.
+- `SELECT` by ID returns the exact `external_ref` and Unicode string containing a single quote, confirming parameter binding is unaffected by quotes.
+- `UPDATE ... WHERE account_id=? AND version=?` returns `1` when the version matches.
+- A second UPDATE with the stale version returns `0` and does not overwrite the updated name.
+- First `DELETE` returns `1`, the next query finds no row, and the second DELETE returns `0`.
+- End-of-test `rollback()` avoids committing the fixture.
 
-### 5.2. Những thứ test chưa chứng minh
+### 5.2. What This Test Does Not Yet Prove
 
-- Chưa xác minh dữ liệu đã **commit và thấy được từ connection khác**.
-- Chưa test lỗi ràng buộc duy nhất, foreign key, `NULL` hoặc transaction isolation.
-- Chưa test SQL batch và cách xử lý `BatchUpdateException`.
-- Chưa chứng minh logic có an toàn khi hai transaction chạy thật sự đồng thời.
-- Chưa kiểm tra việc khóa sinh hoạt động với multi-row INSERT, stored procedure hay các kiểu identity khác.
+- Does not verify that data **committed and became visible from another connection**.
+- Does not test unique constraint violations, foreign keys, `NULL`, or transaction isolation.
+- Does not test SQL batching or handling `BatchUpdateException`.
+- Does not prove concurrency safety when two transactions truly run simultaneously.
+- Does not verify generated keys with multi-row INSERTs, stored procedures, or other identity types.
 
-**Một test tổng hợp CRUD không thay thế những ca kiểm thử chuyên biệt.** Phần tiếp theo mở rộng contract theo từng nguy cơ.
+**One combined CRUD test never replaces targeted test cases.** The next sections expand the contract by risk area.
 
-## 6. Kiểm thử rollback và commit bằng connection độc lập
+## 6. Testing Rollback and Commit with an Independent Connection
 
-Rollback trong cùng một transaction là cách dọn fixture hữu ích, nhưng để xác minh **bền vững và tính nhìn thấy sau commit**, phải có test riêng.
+Rolling back inside a single transaction is convenient for fixture cleanup, yet verifying **durability and post-commit visibility** requires separate tests.
 
-### 6.1. Test rollback: dữ liệu không còn sau khi rollback
+### 6.1. Rollback Test: Data Is Gone After Rollback
 
-Quy trình:
+Workflow:
 
-1. Lấy connection A, `setAutoCommit(false)`.
-2. `INSERT` một hàng có `external_ref` duy nhất; đọc lại trên **chính A** để xác minh insert đã thực thi.
-3. Gọi `A.rollback()` và đóng A.
-4. Mở connection B mới, `SELECT` theo `external_ref`.
-5. Kỳ vọng **không có hàng** nếu bảng/engine và thao tác hỗ trợ transaction như contract.
+1. Acquire connection A, `setAutoCommit(false)`.
+2. `INSERT` a row with a unique `external_ref`; read it back on **A itself** to confirm the insert executed.
+3. Call `A.rollback()` and close A.
+4. Open a fresh connection B, `SELECT` by `external_ref`.
+5. Expect **no rows** if the table/engine and operation support transactions per contract.
 
 ```mermaid
 sequenceDiagram
@@ -444,31 +444,31 @@ sequenceDiagram
     Test->>A: rollback()
     Test->>B: getConnection()
     B->>DB: SELECT WHERE external_ref=X
-    DB-->>B: Không có hàng (mong đợi)
+    DB-->>B: No rows (expected)
 ```
 
-**Tại sao cần B?** Một số assertion trên A có thể đọc được thay đổi chưa commit của chính transaction đó. Test đọc bằng connection độc lập **sau rollback** giúp quan sát kết quả đã hủy.
+**Why is B needed?** Assertions on A can read uncommitted changes from that very transaction. Reading via an independent connection **after rollback** observes the discarded state.
 
-### 6.2. Test commit: dữ liệu thấy được từ connection mới
+### 6.2. Commit Test: Data Is Visible from a New Connection
 
-Quy trình:
+Workflow:
 
-1. Mở A với `autoCommit=false`; INSERT một hàng test.
-2. Kiểm tra ID và dữ liệu trên A.
-3. Gọi `A.commit()`, chờ xác nhận thành công rồi đóng A.
-4. Mở B, SELECT theo ID hoặc `external_ref`; phải thấy dữ liệu đúng.
-5. Dọn fixture đã commit bằng một transaction cleanup riêng, xác nhận xóa thành công.
+1. Open A with `autoCommit=false`; INSERT a test row.
+2. Verify ID and values on A.
+3. Call `A.commit()`, wait for confirmation, and close A.
+4. Open B, SELECT by ID or `external_ref`; exact data must be visible.
+5. Clean up the committed fixture in a separate cleanup transaction and confirm deletion succeeded.
 
-**Chú ý:** nếu `commit()` ném `SQLException` do mất kết nối, **không thể khẳng định transaction chắc chắn rollback**. Test cần dùng `external_ref` duy nhất để đối soát từ connection mới. Một ứng dụng thực tế cũng cần idempotency khi retry nghiệp vụ có tác động.
+**Note:** if `commit()` throws `SQLException` due to a lost connection, **you cannot conclude the transaction definitely rolled back**. Tests should use unique `external_ref` values to reconcile from a new connection. Real applications also need idempotency when retrying mutating business operations.
 
-### 6.3. Dọn dữ liệu test đã commit
+### 6.3. Cleaning Up Committed Test Data
 
-Nếu test dùng `rollback()` thì việc dọn fixture thường đơn giản. Nhưng test xác nhận commit phải thật sự commit, nên cần cleanup:
+Tests using `rollback()` clean up naturally. Commit tests genuinely commit, so they require explicit cleanup:
 
 ```java
 String ref = "jdbc-it-" + java.util.UUID.randomUUID();
 
-// ... Transaction thử nghiệm INSERT và COMMIT đã hoàn tất.
+// ... Test transaction INSERT and COMMIT completed.
 
 try (Connection cleanup = dataSource.getConnection();
      PreparedStatement ps = cleanup.prepareStatement(
@@ -478,40 +478,40 @@ try (Connection cleanup = dataSource.getConnection();
 }
 ```
 
-Mã trên là **mảnh minh họa**: phải đặt phần cleanup trong `finally` của test commit, kể cả khi assertion thất bại, và bảo đảm connection cleanup sử dụng chính database/schema test. Nếu kiểm thử cần dọn nhiều bảng có quan hệ FK, thực hiện theo thứ tự an toàn hoặc có cơ chế teardown riêng đã được xác minh.
+This is an **illustrative fragment**: place cleanup inside a `finally` block in commit tests even when assertions fail, and make sure the cleanup connection targets the test database/schema. If tests must clean multiple tables with FK relationships, delete in safe order or use a verified teardown mechanism.
 
-Không chạy `DELETE FROM jdbc_test_accounts` không có `WHERE` trên môi trường có người dùng khác. Dùng prefix/khóa test duy nhất và bảng test riêng để tránh xóa nhầm dữ liệu.
+Never execute `DELETE FROM jdbc_test_accounts` without a `WHERE` clause in an environment shared by others. Use unique prefixes/keys and dedicated test tables to avoid deleting unrelated data.
 
-## 7. Test trường hợp 0 hàng, 1 hàng và nhiều hàng
+## 7. Testing 0-Row, 1-Row, and Multi-Row Cases
 
-Một bài test thành công không chỉ dùng ID tồn tại. Ít nhất nên có:
+A solid test suite covers more than existing IDs. Include at least:
 
-| Tình huống | SQL/điều kiện | Kỳ vọng và cách xác minh |
+| Scenario | SQL / Condition | Expectation and Verification |
 | --- | --- | --- |
-| UPDATE đúng một ID | `WHERE account_id=? AND version=?` | `1` và tên/version đổi |
-| UPDATE ID không tồn tại | `WHERE account_id=?` với ID đã xác minh không có | `0` và không thay đổi hàng khác |
-| UPDATE stale version | ID tồn tại, version đã tăng | `0`, dữ liệu server còn nguyên |
-| DELETE một ID tồn tại | `WHERE account_id=?` | `1`, đọc lại không thấy |
-| DELETE ID đó lần hai | Cùng statement điều kiện | `0` |
-| DELETE sai ID | ID khác được tạo có kiểm soát | Không được xóa hàng đang thử |
-| UPDATE nhiều hàng có chủ đích | `WHERE external_ref LIKE ?` hoặc điều kiện đã giới hạn fixture | Số hàng báo phù hợp số hàng đã seed và kết quả đọc lại |
-| UPDATE không điều kiện (phản ví dụ) | Không có `WHERE` | Có nguy cơ sửa nhiều bản ghi; test nên phát hiện qua count |
+| UPDATE exactly one ID | `WHERE account_id=? AND version=?` | `1`, and name/version updated |
+| UPDATE nonexistent ID | `WHERE account_id=?` with verified absent ID | `0`, and other rows unchanged |
+| UPDATE stale version | Existing ID, incremented version | `0`, server data intact |
+| DELETE existing ID | `WHERE account_id=?` | `1`, subsequent read finds nothing |
+| DELETE same ID twice | Same conditional statement | `0` |
+| DELETE wrong ID | Another controlled row created | Target row must not be deleted |
+| Intentional multi-row UPDATE | `WHERE external_ref LIKE ?` or fixture-scoped filter | Reported count matches seeded rows and re-read values |
+| Unconditional UPDATE (counterexample) | Missing `WHERE` | Risks modifying multiple records; tests should detect via count |
 
-**Tại sao cần kiểm tra nhiều hàng?** Một repository có contract “update đúng một tài khoản” phải coi `affectedRows > 1` là vấn đề nghiêm trọng, không phải thành công tốt hơn. Ngược lại, một job batch cập nhật nhiều bản ghi hợp lệ có thể mong đợi số hàng lớn hơn một, nhưng test phải seed và đếm đúng tập dữ liệu chịu tác động.
+**Why check for multi-row updates?** A repository contracted to "update one account" must treat `affectedRows > 1` as a severe failure, not a better success. Conversely, a batch job updating multiple valid records may expect counts greater than one, yet the test must seed and count the exact affected subset.
 
-Khi test SQL có `LIKE`, `NULL`, Unicode, collation hoặc nhiều schema, tránh giả định mọi DBMS so sánh chuỗi giống nhau. Với một test “số hàng bằng 3”, seed ba hàng có cùng nhóm test bằng ID/ref cụ thể, rồi đối soát chính ba hàng đó; không dựa vào dữ liệu dùng chung của người khác.
+When testing SQL with `LIKE`, `NULL`, Unicode, collations, or multiple schemas, avoid assuming every DBMS compares strings identically. For a test asserting "row count equals 3," seed three rows tagged with a specific group ID/ref and reconcile those exact three rows rather than relying on shared data.
 
-## 8. Kiểm thử lỗi ràng buộc: đừng tiếp tục transaction đã lỗi
+## 8. Testing Constraint Errors: Do Not Continue a Failed Transaction
 
-Một test cần thử **trùng unique key**:
+A test should verify **duplicate unique key** rejection:
 
-1. Bắt đầu transaction trên connection test.
-2. Chèn hàng có `external_ref` duy nhất; xác minh thành công.
-3. Thử chèn hàng khác có **cùng `external_ref`**.
-4. Kỳ vọng `SQLException` nếu ràng buộc unique có hiệu lực ngay.
-5. Rollback transaction và không dùng tiếp connection đó để chạy các assertion SQL không liên quan trước khi hoàn tất rollback.
+1. Start a transaction on the test connection.
+2. Insert a row with a unique `external_ref`; confirm success.
+3. Attempt to insert another row with **the same `external_ref`**.
+4. Expect `SQLException` when the unique constraint is enforced immediately.
+5. Roll back the transaction and do not keep using that connection for unrelated SQL assertions before rolling back.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 @Test
@@ -521,9 +521,9 @@ void duplicateExternalReferenceIsRejected() throws SQLException {
         try {
             String ref = "jdbc-it-" + java.util.UUID.randomUUID();
 
-            insert(c, ref, "Bản đầu");
+            insert(c, ref, "First Record");
             assertThrows(SQLException.class,
-                () -> insert(c, ref, "Bản trùng"));
+                () -> insert(c, ref, "Duplicate Record"));
         } finally {
             c.rollback();
         }
@@ -531,54 +531,54 @@ void duplicateExternalReferenceIsRejected() throws SQLException {
 }
 ```
 
-Đoạn trên là phương thức **đặt trong lớp `JdbcCrudContractTest` ở phần 5**, dùng helper `insert(...)` và các import đã có. Nó giả định ràng buộc `UNIQUE(external_ref)` được DBMS kiểm tra tại thời điểm INSERT. Nếu ràng buộc **deferrable** và đang được hoãn đến commit, lỗi có thể chỉ xuất hiện lúc commit; phải điều chỉnh kịch bản test theo schema thật.
+This method **belongs inside `JdbcCrudContractTest` from Section 5**, using the `insert(...)` helper and existing imports. It assumes `UNIQUE(external_ref)` is checked at INSERT time. If a constraint is **deferrable** and deferred until commit, the error only surfaces at commit; adapt the test scenario to the real schema.
 
-**Cẩn thận với PostgreSQL và DBMS có quy tắc transaction tương tự:** sau một `SQLException` do lỗi SQL trong transaction, transaction có thể rơi vào trạng thái lỗi cho tới khi rollback. Không tiếp tục query và kỳ vọng nó còn dùng bình thường. Nếu cần thử nhiều lỗi độc lập, dùng **transaction riêng cho mỗi ca** hoặc savepoint đã được kiểm chứng.
+**Be careful with PostgreSQL and DBMSs with similar transaction rules:** after an `SQLException` caused by an SQL error inside a transaction, the transaction enters an aborted state until rolled back. Do not keep querying and expect normal execution. To test multiple independent errors, use a **separate transaction per case** or verified savepoints.
 
-### Xem SQLState nhưng không hard-code message
+### Inspect SQLState Without Hardcoding Error Messages
 
-`SQLException.getSQLState()` có thể cho biết nhóm ràng buộc (thường liên quan lớp `23`), và `getErrorCode()` chứa mã vendor. Tuy nhiên, SQLState cụ thể và thông điệp có thể khác theo DBMS, driver và loại constraint.
+`SQLException.getSQLState()` can indicate the constraint class (often class `23`), and `getErrorCode()` holds the vendor code. Still, exact SQLState and message wording vary across DBMSs, drivers, and constraint kinds.
 
-Một test di động nên tách:
+A portable test separates:
 
-- **Contract chung:** duplicate unique key bị từ chối; không có hàng thứ hai.
-- **Contract riêng DBMS:** SQLState/vendor code đúng với loại ràng buộc cụ thể nếu ứng dụng cần phân loại lỗi.
-- **Không dùng:** `exception.getMessage().contains("duplicate")` như điều kiện nghiệp vụ chung.
+- **Generic contract:** duplicate unique key is rejected; no second row exists.
+- **DBMS-specific contract:** expected SQLState/vendor code for the specific constraint if the application classifies errors.
+- **Avoid:** `exception.getMessage().contains("duplicate")` as a general business check.
 
-Nếu test chỉ dùng `assertThrows(SQLException.class, ...)`, hãy bảo đảm thao tác INSERT đầu đã thành công và schema có constraint, để tránh “test pass giả” do lỗi kết nối hoặc SQL sai ngay từ đầu.
+When a test uses `assertThrows(SQLException.class, ...)`, confirm the first INSERT succeeded and the schema defines the constraint, preventing a "false green" triggered by a broken connection or bad SQL syntax.
 
-## 9. Generated keys: các trường hợp dễ sai
+## 9. Generated Keys: Common Pitfalls
 
-### 9.1. Generated key không đồng nhất với business key
+### 9.1. Generated Keys Are Not Business Keys
 
-`account_id` do DBMS cấp giúp xác định một hàng trong bảng. `external_ref` do ứng dụng tạo để định danh nghiệp vụ hoặc yêu cầu. Cả hai có vai trò khác nhau:
+A DBMS-assigned `account_id` identifies a table row. An application-assigned `external_ref` identifies the business entity or request. Their roles differ:
 
-- Generated ID có thể có khoảng trống, không mang ý nghĩa thứ tự nghiệp vụ.
-- Business key có thể hỗ trợ idempotency và đối soát sau lỗi commit.
-- Một lần INSERT thất bại vẫn có thể đã tiêu thụ một giá trị sequence.
-- Nhiều transaction chạy song song có thể nhận ID xen kẽ; không kết luận từ giá trị lớn nhất.
+- Generated IDs may have gaps and carry no business ordering guarantees.
+- Business keys support idempotency and reconciliation after commit failures.
+- A failed INSERT can still consume a sequence value.
+- Concurrent transactions receive interleaved IDs; never infer anything from the maximum value.
 
-### 9.2. Không giả định mọi INSERT trả nhiều key theo thứ tự đầu vào
+### 9.2. Do Not Assume Multi-Row INSERTs Return Keys in Input Order
 
-Với INSERT nhiều hàng hoặc `PreparedStatement.executeBatch()`, số lượng và thứ tự generated keys có thể khác nhau tùy driver, cú pháp và cấu hình. Một số driver hỗ trợ lấy nhiều khóa, một số chỉ trả một phần hoặc không hỗ trợ theo cách ứng dụng muốn.
+With multi-row INSERTs or `PreparedStatement.executeBatch()`, the number and ordering of returned generated keys vary by driver, syntax, and configuration. Some drivers return multiple keys, others only a subset, or refuse in certain modes.
 
-**Cách test phù hợp:**
+**Proper testing approach:**
 
-1. Xác định driver/DBMS có cam kết trả key cho từng hàng trong batch không.
-2. Thử trường hợp 1, 2 và nhiều hàng với đầu vào có `external_ref` duy nhất.
-3. Đối chiếu mỗi key nhận được với hàng đã lưu theo business key.
-4. Không suy đoán mapping bằng `firstId + index`.
-5. Nếu không có hợp đồng ổn định, cân nhắc insert từng hàng cần key hoặc dùng cú pháp `RETURNING/OUTPUT` đặc thù đã kiểm chứng.
+1. Verify whether your driver/DBMS guarantees per-row keys in batches.
+2. Test 1, 2, and multiple rows with inputs carrying unique `external_ref` values.
+3. Match each returned key back to the persisted row via its business key.
+4. Never guess mappings with `firstId + index`.
+5. Without a stable contract, consider single-row inserts for rows needing keys, or verified vendor-specific `RETURNING/OUTPUT` syntax.
 
-### 9.3. Cột nhận giá trị NULL và các khóa không phải số
+### 9.3. Null Columns and Non-Numeric Keys
 
-Không phải mọi generated key là `BIGINT`; một số schema dùng UUID, chuỗi hoặc khóa tổng hợp. `getLong(1)` chỉ phù hợp khi schema test **thật sự sinh khóa số**. Với UUID hoặc string, có thể cần `getObject()` hoặc `getString()` và adapter theo driver.
+Not every generated key is a `BIGINT`; some schemas use UUIDs, strings, or composite keys. `getLong(1)` works only when the test schema **actually generates numeric keys**. For UUIDs or strings, `getObject()` or `getString()` with driver-appropriate adapters may be needed.
 
-Trong test, kiểm tra `keys.wasNull()` sau getter kiểu nguyên thủy; nếu không, giá trị SQL `NULL` có thể bị hiểu nhầm thành 0. Với khóa tổng hợp, không giả định result set chỉ có một cột.
+In tests, call `keys.wasNull()` after primitive getters; otherwise SQL `NULL` can be misread as 0. For composite keys, do not assume the generated-keys result set contains only one column.
 
-## 10. Batch testing: affected rows không giống kết quả commit
+## 10. Batch Testing: Affected Rows Are Not Commit Outcomes
 
-Một `PreparedStatement` có thể gom nhiều bộ tham số bằng `addBatch()` và gọi `executeBatch()`. Kết quả thường là một `int[]` với update count tương ứng từng phần tử theo quy tắc JDBC. Nếu có lỗi, driver có thể ném `BatchUpdateException`.
+A `PreparedStatement` can collect multiple parameter sets via `addBatch()` and invoke `executeBatch()`. The result is normally an `int[]` of update counts per entry according to JDBC rules. On failure, the driver may throw `BatchUpdateException`.
 
 ```java
 String sql = """
@@ -597,19 +597,19 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.addBatch();
 
     int[] counts = ps.executeBatch();
-    // Dùng assertion phù hợp driver và dữ liệu fixture.
+    // Apply assertions suited to the driver and fixture data.
 }
 ```
 
-Bảng quy ước:
+Status code table:
 
-| Giá trị trong `int[]` | Nghĩa |
+| Value in `int[]` | Meaning |
 | --- | --- |
-| `0` hoặc số dương | Số hàng tác động do driver báo cáo cho phần tử |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Thực thi thành công nhưng không biết chính xác số hàng |
-| `Statement.EXECUTE_FAILED` (`-3`) | Phần tử batch thất bại trong cách driver báo lỗi |
+| `0` or positive integer | Number of affected rows reported by the driver for that entry |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Executed successfully, exact row count unknown |
+| `Statement.EXECUTE_FAILED` (`-3`) | Batch entry failed as reported by driver error handling |
 
-Khi `executeBatch()` ném lỗi:
+When `executeBatch()` throws:
 
 ```java
 import java.sql.BatchUpdateException;
@@ -618,15 +618,15 @@ import java.sql.Statement;
 
 try {
     int[] counts = ps.executeBatch();
-    // Xem từng kết quả.
+    // Inspect each result.
 } catch (BatchUpdateException error) {
     int[] counts = error.getUpdateCounts();
 
     for (int i = 0; i < counts.length; i++) {
         if (counts[i] == Statement.EXECUTE_FAILED) {
-            System.err.println("Batch entry " + i + " thất bại");
+            System.err.println("Batch entry " + i + " failed");
         } else if (counts[i] == Statement.SUCCESS_NO_INFO) {
-            System.err.println("Batch entry " + i + " thành công, chưa rõ count");
+            System.err.println("Batch entry " + i + " succeeded, count unknown");
         }
     }
 
@@ -642,39 +642,39 @@ try {
 }
 ```
 
-Đây là đoạn mã **nằm trong phạm vi đã khai báo `PreparedStatement ps`**. Trong production, thay `System.err` bằng logging được kiểm soát, tránh in tham số SQL hoặc dữ liệu nhạy cảm.
+This snippet belongs **inside a scope where `PreparedStatement ps` is declared**. In production, replace `System.err` with controlled logging that avoids printing SQL parameters or sensitive data.
 
-Một số driver dừng ngay khi phần tử lỗi; số khác tiếp tục xử lý. Độ dài `getUpdateCounts()` và cách đánh dấu `EXECUTE_FAILED` phải được giải thích theo JDBC và hành vi driver. Với batch kích thước rất lớn, `executeLargeBatch()` và `getLargeUpdateCounts()` cung cấp biến thể dùng `long`.
+Some drivers stop at the first failing item; others continue processing. The length of `getUpdateCounts()` and placement of `EXECUTE_FAILED` must be interpreted according to JDBC and driver behavior. For huge batches, `executeLargeBatch()` and `getLargeUpdateCounts()` offer `long`-based variants.
 
-**Quan trọng:** kể cả một phần tử được báo thành công, khi `autoCommit=false` dữ liệu vẫn có thể rollback. Nếu batch có lỗi, không chỉ nhìn update counts để quyết định những hàng đã commit; cần xem ranh giới transaction và đối soát trạng thái database.
+**Important:** even if an item reports success, under `autoCommit=false` all rows can still roll back. On batch errors, do not look only at update counts to determine what committed; check transaction boundaries and reconcile database state.
 
-## 11. Kiểm thử transaction và ranh giới commit
+## 11. Testing Transactions and Commit Boundaries
 
-Một test CRUD có thể thành công khi chạy mỗi câu SQL riêng lẻ nhưng thất bại nếu service cần nhiều DML trong một transaction.
+A CRUD test can pass when every SQL statement runs alone yet fail if a service needs multiple DML operations inside one transaction.
 
-Ví dụ nghiệp vụ tạo order và order items:
+Example business flow creating an order and order items:
 
 ```text
 BEGIN (autoCommit=false)
   INSERT orders -> generated order_id
-  INSERT order_items dùng order_id
+  INSERT order_items using order_id
   UPDATE inventory
 COMMIT
 ```
 
-Các phép thử nên có:
+Tests to include:
 
-| Kịch bản | Bằng chứng |
+| Scenario | Evidence |
 | --- | --- |
-| Tất cả statement thành công rồi commit | Order, items và inventory đồng bộ trên connection mới |
-| Statement cuối bị lỗi trước commit | Rollback làm mất toàn bộ DML transactional chưa commit |
-| Constraint phát lỗi giữa chuỗi | Service không commit phần đầu ngoài ý muốn |
-| `commit()` trả về thành công | Dữ liệu được đọc trên connection mới |
-| Lỗi kết nối trong `commit()` | Không tự kết luận transaction thất bại; đối soát theo business key |
-| `rollback()` cũng ném lỗi | Giữ ngoại lệ gốc và ghi nhận lỗi rollback như suppressed |
-| Nhiều service dùng các connection khác nhau | Không mặc định chung một local transaction |
+| All statements succeed then commit | Order, items, and inventory match on a new connection |
+| Final statement fails before commit | Rollback discards all uncommitted transactional DML |
+| Constraint fails mid-sequence | Service does not accidentally commit earlier steps |
+| `commit()` returns normally | Data is readable from a fresh connection |
+| Connection error during `commit()` | Do not assume transaction failed; reconcile by business key |
+| `rollback()` also throws | Preserve primary exception and record rollback error as suppressed |
+| Multiple services use separate connections | Do not assume a shared local transaction |
 
-Một mẫu quản lý transaction:
+Transaction management pattern:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -692,20 +692,20 @@ try (Connection c = dataSource.getConnection()) {
         throw error;
     }
 
-    // Đặt ngoài catch rollback của bước trước.
+    // Placed outside the preceding rollback catch block.
     c.commit();
 }
 ```
 
-Đây là **khung minh họa**: `insertOrder`, `insertOrderItems` và `updateInventory` là các phương thức giả định và tất cả phải dùng **cùng Connection**. Nếu `c.commit()` ném `SQLException`, trạng thái commit có thể chưa xác định; không tự động tạo yêu cầu mới để “chắc ăn”.
+This is an **illustrative skeleton**: `insertOrder`, `insertOrderItems`, and `updateInventory` are hypothetical methods and all must share **the same Connection**. If `c.commit()` throws `SQLException`, the commit outcome may be indeterminate; do not blindly create a new request "just in case."
 
-Không dùng một test rollback để kết luận DDL hay side effect ngoài database cũng rollback được. Trong nhiều DBMS, DDL có thể implicit commit; sequence/identity và thao tác ngoại hệ thống có vòng đời riêng. Test transaction phải giới hạn đúng phạm vi được DBMS đảm bảo.
+Do not use a rollback test to conclude that DDL or external side effects also roll back. In many DBMSs, DDL commits implicitly; sequences/identities and external side effects follow their own lifecycles. Transaction tests must stick strictly to what the DBMS guarantees.
 
-## 12. Thử nghiệm concurrency và optimistic locking
+## 12. Testing Concurrency and Optimistic Locking
 
-Test tuần tự `UPDATE ... WHERE version=?` có thể chứng minh version cũ không sửa được **sau khi version đã tăng**. Nhưng còn một nguy cơ khác: hai connection cùng đọc version 0 và cùng muốn cập nhật.
+A sequential `UPDATE ... WHERE version=?` test proves a stale version cannot update **after version has already incremented**. Yet another risk exists: two connections both read version 0 and both attempt to update.
 
-Một test concurrency nên có hai phiên độc lập:
+A concurrency test needs two independent sessions:
 
 ```mermaid
 sequenceDiagram
@@ -718,41 +718,41 @@ sequenceDiagram
     DB-->>A: affectedRows=1
     A->>DB: COMMIT
     B->>DB: UPDATE ... WHERE version=0
-    DB-->>B: affectedRows=0 hoặc lỗi concurrency phù hợp
-    Note over A,B: B phải đọc lại hoặc báo xung đột; không ghi đè mù quáng
+    DB-->>B: affectedRows=0 or appropriate concurrency error
+    Note over A,B: B must re-read or report conflict; never blindly overwrite
 ```
 
-Tùy isolation và DBMS, connection B có thể chờ khóa, nhận `0` hoặc nhận ngoại lệ serialization/deadlock thay vì kết quả giống nhau ở mọi môi trường. **Điều cần chứng minh là không làm mất cập nhật đã xác nhận**, không phải bắt buộc tất cả driver trả cùng một chuỗi mã lỗi.
+Depending on isolation and DBMS, connection B may wait on a lock, receive `0`, or receive a serialization/deadlock exception rather than identical behavior across every engine. **What must be proven is that committed updates are never lost**, not that every driver returns the exact same error code sequence.
 
-### Điều kiện để test concurrency không flake
+### Keeping Concurrency Tests Flake-Free
 
-- Dùng đồng bộ hóa rõ ràng giữa hai luồng test để tạo giao điểm; tránh chỉ dùng `Thread.sleep()` rồi kỳ vọng đúng thứ tự.
-- Đặt timeout hữu hạn để test không treo khi khóa bị giữ.
-- Sau khi cả hai transaction kết thúc, đọc lại **server** và kiểm tra bất biến nghiệp vụ.
-- Không chia sẻ cùng `Connection` giữa hai luồng; mỗi luồng mượn connection riêng.
-- Không để các test cạnh tranh với cùng fixture của test khác.
-- Cấu hình isolation được xác nhận; một số DBMS phản hồi bằng lỗi thay vì `affectedRows=0`.
+- Use explicit synchronization between the two test threads to align interleaving; avoid relying solely on `Thread.sleep()` and hoping for the right order.
+- Configure finite timeouts so tests cannot hang while holding locks.
+- Once both transactions finish, query the **server** back and verify business invariants.
+- Never share the same `Connection` between two threads; each thread borrows its own connection.
+- Keep tests from contending on another test's fixtures.
+- Verify isolation configuration; some DBMSs signal conflict via exceptions rather than `affectedRows=0`.
 
-Test concurrency có thể tốn thời gian hơn test CRUD cơ bản; chạy ở bộ integration test có môi trường DBMS thật và có chiến lược lặp để phát hiện lỗi không ổn định.
+Concurrency tests cost more time than basic CRUD tests; run them in an integration suite backed by a real DBMS and repeat runs to detect flakiness.
 
-## 13. Test CRUD với SQL NULL, kiểu số và dữ liệu thực tế
+## 13. Testing CRUD with SQL NULL, Numeric Types, and Real-World Data
 
-Ngay cả khi số hàng ảnh hưởng đúng, mapping có thể sai ở dữ liệu biên.
+Even with accurate affected-row counts, mapping can fail on boundary values.
 
-### 13.1. SQL NULL khác với giá trị mặc định Java
+### 13.1. SQL NULL vs. Java Default Values
 
-Với `ResultSet.getInt(...)`, khi cột là SQL `NULL`, getter primitive có thể trả 0; phải gọi `rs.wasNull()` ngay sau getter nếu cần phân biệt NULL với 0.
+With `ResultSet.getInt(...)`, when a column is SQL `NULL`, the primitive getter returns 0; call `rs.wasNull()` immediately after the getter whenever NULL must be distinguished from 0.
 
 ```java
 int quantity = rs.getInt("quantity");
 boolean missingQuantity = rs.wasNull();
 ```
 
-Với `ResultSet.getString(...)`, SQL NULL được trả thành `null`. Với `PreparedStatement.setNull(...)`, cung cấp mã SQL type phù hợp với cột; không mặc định `setObject(index, null)` luôn được driver suy luận đúng trong mọi ngữ cảnh.
+With `ResultSet.getString(...)`, SQL NULL becomes `null`. With `PreparedStatement.setNull(...)`, supply the SQL type code matching the column; do not assume `setObject(index, null)` is always inferred accurately by every driver in every context.
 
-### 13.2. DECIMAL và BigDecimal
+### 13.2. DECIMAL and BigDecimal
 
-Nếu bảng có `DECIMAL(19, 2)`, test nên so sánh giá trị số học theo nhu cầu:
+If a table has `DECIMAL(19, 2)`, tests should compare numeric values as required:
 
 ```java
 java.math.BigDecimal actual = rs.getBigDecimal("amount");
@@ -762,112 +762,112 @@ assertNotNull(actual);
 assertEquals(0, expected.compareTo(actual));
 ```
 
-`BigDecimal.equals(...)` phân biệt scale nên `10.0` và `10.00` có thể không bằng nhau dù giá trị số học tương đương. Nếu **scale** là một phần hợp đồng, test riêng scale và quy tắc làm tròn của DBMS, không dùng `compareTo` để che những khác biệt đó.
+`BigDecimal.equals(...)` distinguishes scale, so `10.0` and `10.00` are unequal despite identical numeric value. If **scale** is part of the contract, test scale and DBMS rounding rules explicitly rather than hiding differences behind `compareTo`.
 
-### 13.3. Dữ liệu chuỗi và Unicode
+### 13.3. String Data and Unicode
 
-Nên có fixture chứa:
+Include fixtures containing:
 
-- Tiếng Việt có dấu, ví dụ `"Đơn hàng Nguyễn Ánh"`.
-- Dấu nháy đơn, ví dụ `"O'Neil"`.
-- Chuỗi rỗng, nếu DBMS phân biệt với SQL NULL.
-- Ký tự ngoài BMP khi ứng dụng hỗ trợ Unicode đầy đủ.
-- Giá trị cận độ dài cột và dữ liệu không hợp lệ.
+- Accented Vietnamese text, e.g., `"Đơn hàng Nguyễn Ánh"`.
+- Single quotes, e.g., `"O'Neil"`.
+- Empty strings, if the DBMS distinguishes them from SQL NULL.
+- Supplementary characters outside the BMP when the app supports full Unicode.
+- Boundary column-length inputs and invalid inputs.
 
-Một số DBMS có quy tắc collation, độ dài theo byte/ký tự hoặc hành vi đặc biệt với chuỗi rỗng. **Chọn assertion đúng với hợp đồng schema**, không áp dụng kỳ vọng một DBMS lên mọi database.
+Some DBMSs have specific collation rules, byte/character length semantics, or special empty-string behavior. **Choose assertions matching your schema's contract** rather than imposing one DBMS's expectations on every database.
 
-## 14. Tránh các test “xanh giả” và lỗi không ổn định
+## 14. Avoiding "False Green" Tests and Flaky Failures
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why Is It Dangerous? | Fix |
 | --- | --- | --- |
-| Mock `executeUpdate()` trả 1 rồi khẳng định SQL đúng | Mock không chạy DBMS thật | Dùng integration test để xác minh SQL |
-| Không `SELECT` sau INSERT/UPDATE | Có thể đọc sai key, trigger đổi dữ liệu, sai WHERE | Đọc lại theo khóa/ref |
-| Dùng `SELECT MAX(id)` tìm generated key | Race giữa các kết nối; sequence không phản ánh commit | `getGeneratedKeys()` |
-| Kiểm tra ID phải tăng liên tiếp | Rollback, cache và concurrency tạo khoảng trống | Kiểm tra tính đúng/sự duy nhất, không kiểm tra liên tiếp |
-| Chỉ assert `executeUpdate() >= 0` | UPDATE 0 hàng vẫn pass | Kỳ vọng chính xác theo contract |
-| Coi `executeUpdate()==1` là đã commit | Transaction còn có thể rollback | Test commit bằng connection mới |
-| Test trên dữ liệu dùng chung | Order/identity và update counts bị nhiễu | Schema riêng và mã ref duy nhất |
-| Tạo DDL trong transaction rollback | DDL có thể commit ngầm | Migration setup độc lập |
-| Bắt mọi `SQLException` và coi là trùng key | Lỗi kết nối/SQL sai vẫn làm test pass | Chỉ kiểm tra lỗi cụ thể sau khi fixture hợp lệ |
-| Tiếp tục query sau unique violation | Transaction có thể đã aborted | Rollback hoặc dùng transaction/savepoint phù hợp |
-| Test concurrency bằng `Thread.sleep()` | Không bảo đảm thứ tự scheduler/lock | Barrier/latch và timeout |
-| Dọn fixture bằng DELETE không WHERE | Có nguy cơ xóa dữ liệu ngoài test | Unique ref và bảng test riêng |
-| Tự tăng timeout để bỏ qua test chậm | Che query chậm, pool contention hoặc deadlock | Điều tra latency/lock và kiểm soát tải |
-| Log toàn JDBC URL/password khi lỗi | Rò rỉ credential trong CI/test report | Chỉ log metadata an toàn |
-| Không test driver/DBMS version thật | Chỉ phát hiện khác biệt khi deploy | Contract test trên tổ hợp được hỗ trợ |
+| Mocking `executeUpdate()` to return 1 and claiming SQL works | Mocks do not run a real DBMS | Use integration tests to verify SQL |
+| Not running `SELECT` after INSERT/UPDATE | Might misread keys, miss trigger mutations, or have wrong WHERE | Re-read by key/ref |
+| Using `SELECT MAX(id)` for generated keys | Race across connections; sequences don't imply commit | `getGeneratedKeys()` |
+| Asserting IDs increment sequentially | Rollbacks, caches, and concurrency leave gaps | Check validity/uniqueness, not continuity |
+| Asserting only `executeUpdate() >= 0` | A 0-row UPDATE still passes | Assert exact count per contract |
+| Treating `executeUpdate()==1` as committed | Transaction could still roll back | Test commit with a fresh connection |
+| Testing on shared mutable rows | Ordering/identities and counts get noisy | Dedicated schema and unique ref tokens |
+| Running DDL inside rollback tests | DDL may commit implicitly | Separate migration setup |
+| Catching any `SQLException` as a duplicate key | Connection or syntax errors still pass the test | Verify valid fixture first and check error category |
+| Continuing queries after unique violation | Transaction may be aborted | Roll back or use proper transaction/savepoint |
+| Testing concurrency with `Thread.sleep()` | No guarantee on scheduler/lock ordering | Barriers/latches and timeouts |
+| Cleaning fixtures via DELETE without WHERE | Risk of deleting external data | Unique ref and dedicated test tables |
+| Increasing timeouts to ignore slow tests | Masks slow queries, pool contention, or deadlocks | Investigate latency/locks and control load |
+| Logging full JDBC URLs/passwords on failure | Exposes credentials in CI/test reports | Log only safe metadata |
+| Skipping tests on real driver/DBMS versions | Compatibility differences surface only on deploy | Contract tests on supported combinations |
 
-### 14.1. Cách quan sát một test thất bại
+### 14.1. Observing a Failing Test
 
-Khi assertion sai, thông tin chẩn đoán nên gồm:
+When an assertion fails, diagnostic output should capture:
 
-- Tên test, loại thao tác và ID/ref của **fixture test an toàn**.
-- SQLState và mã lỗi vendor khi có `SQLException`.
-- Số dòng **dự kiến** và **thực tế**.
-- Giá trị cột có thể công bố trong môi trường kiểm thử, sau khi kiểm tra quyền/logging policy.
-- Driver version và DBMS version khi cần phân tích khác biệt.
-- Trạng thái transaction đã commit, rollback hay chưa rõ.
+- Test name, operation kind, and the **safe test fixture** ID/ref.
+- SQLState and vendor error code when `SQLException` occurs.
+- **Expected** vs. **actual** row counts.
+- Column values safe to expose in the test environment after checking access/logging policies.
+- Driver version and DBMS version when analyzing behavioral differences.
+- Whether the transaction was committed, rolled back, or unknown.
 
-Tránh in tham số nhạy cảm, chuỗi kết nối có credential và toàn bộ dữ liệu thật. Chạy test nên đủ lặp lại, nhưng log không được trở thành nơi lưu bí mật.
+Avoid printing sensitive parameters, connection strings with credentials, or real user data. Test runs must be reproducible without turning logs into a secret leak.
 
-## 15. Ma trận kiểm thử tối thiểu trước khi chấp nhận repository
+## 15. Minimum Test Matrix Before Accepting a Repository
 
-| Nhóm test | Ca kiểm thử | Kỳ vọng cốt lõi |
+| Test Group | Test Case | Core Expectation |
 | --- | --- | --- |
-| CREATE | INSERT một hàng hợp lệ | Count 1; generated key hợp lệ; SELECT lại đúng |
-| CREATE | INSERT trùng business key | DB từ chối theo constraint; không thêm hàng thứ hai |
-| CREATE | INSERT với Unicode và dấu nháy | Tham số được lưu/đọc đúng |
-| READ | Tìm theo ID tồn tại | Đúng một hàng; mapping đúng |
-| READ | Tìm theo ID không tồn tại | Không có hàng; contract trả đúng |
-| UPDATE | Đổi một cột theo ID/version | Count 1; giá trị mới và version đúng |
-| UPDATE | Version stale | Count 0 hoặc conflict theo contract; không lost update |
-| UPDATE | WHERE nhầm/hàng khác | Hàng không được chọn vẫn không thay đổi |
-| DELETE | Xóa ID có tồn tại | Count 1; không còn hàng |
-| DELETE | Xóa lại ID đã xóa | Count 0 |
-| DELETE | Xóa ID khác | Hàng fixture chính còn nguyên |
-| TRANSACTION | Rollback INSERT/UPDATE | Dữ liệu không được commit sau rollback |
-| TRANSACTION | Commit INSERT | Connection mới thấy dữ liệu chính xác |
-| BATCH | Tất cả phần tử hợp lệ | Counts phù hợp driver và dữ liệu đã commit |
-| BATCH | Một phần tử lỗi | Phân tích `BatchUpdateException`, rollback/partial theo contract |
-| KEY | INSERT nhiều hàng/batch | Mapping generated keys được chứng minh hoặc fallback |
-| CONCURRENCY | Hai writer cạnh tranh | Không ghi đè bản đã commit ngoài chính sách |
-| ERROR | Lỗi connection trong commit | Trạng thái được đối soát/idempotency, không retry mù quáng |
+| CREATE | INSERT one valid row | Count 1; valid generated key; `SELECT` matches |
+| CREATE | INSERT duplicate business key | DB rejects per constraint; no second row added |
+| CREATE | INSERT with Unicode and quotes | Parameters stored and read back accurately |
+| READ | Find by existing ID | Exactly one row; accurate mapping |
+| READ | Find by nonexistent ID | No rows; contract return value matches |
+| UPDATE | Modify one column by ID/version | Count 1; new value and version match |
+| UPDATE | Stale version | Count 0 or conflict per contract; no lost update |
+| UPDATE | Non-matching WHERE / other rows | Unselected rows remain unchanged |
+| DELETE | Delete existing ID | Count 1; row no longer present |
+| DELETE | Delete already-deleted ID again | Count 0 |
+| DELETE | Delete another ID | Main fixture row stays intact |
+| TRANSACTION | Rollback INSERT/UPDATE | Data is not committed after rollback |
+| TRANSACTION | Commit INSERT | Fresh connection observes exact data |
+| BATCH | All items valid | Counts match driver and committed rows |
+| BATCH | One failing item | Analyze `BatchUpdateException`, rollback/partial per contract |
+| KEY | Multi-row/batch INSERT | Generated-key mapping proven or fallback applied |
+| CONCURRENCY | Two competing writers | Committed update not silently overwritten |
+| ERROR | Connection loss during commit | State reconciled / idempotent, no blind retry |
 
-Một test suite tốt cần nêu rõ **DBMS/driver nào được hỗ trợ**, isolation/transaction mode và cách reset dữ liệu. “Pass trên database nhúng” chưa đủ nếu production dùng DBMS khác với ngữ nghĩa generated keys, type mapping hoặc update counts khác.
+A solid test suite clearly states **which DBMS/driver combinations are supported**, the isolation/transaction mode, and how data is reset. "Passing on an embedded database" is not enough if production uses a DBMS with different generated-key, type-mapping, or update-count semantics.
 
-## 16. Bài luyện tập
+## 16. Practice Exercises
 
-**Bài 1 — UPDATE 0 hàng.** `executeUpdate()` trả `0` với câu `UPDATE ... WHERE account_id=?`. Có thể khẳng định SQL đã thất bại không?
+**Exercise 1 — 0-row UPDATE.** `executeUpdate()` returns `0` for `UPDATE ... WHERE account_id=?`. Can you conclude the SQL failed?
 
-*Đáp án:* Không. Câu SQL có thể chạy bình thường nhưng không có hàng khớp. Cần kiểm tra contract và dữ liệu; với UPDATE cùng giá trị cũ còn cần hiểu cách driver/DBMS báo count.
+*Answer:* No. The SQL may have executed normally with no matching rows. Check the contract and data; for updates setting the exact existing value, understand how your driver/DBMS reports matched vs. changed counts.
 
-**Bài 2 — Generated key.** Hai request cùng INSERT vào bảng có identity. Tại sao `SELECT MAX(account_id)` không phải cách an toàn để lấy ID của request A?
+**Exercise 2 — Generated keys.** Two requests concurrently INSERT into an identity table. Why is `SELECT MAX(account_id)` unsafe for obtaining request A's ID?
 
-*Đáp án:* Request B có thể insert cùng thời điểm; sequence/identity có thể cấp ID trước commit. Phải đọc `getGeneratedKeys()` của chính statement A hoặc cơ chế DBMS đã kiểm chứng.
+*Answer:* Request B may insert concurrently; sequences/identities allocate IDs prior to commit. Read `getGeneratedKeys()` from statement A itself or a verified DBMS mechanism.
 
-**Bài 3 — Rollback test.** Test INSERT trên connection A, đọc lại được hàng trên chính A, rồi rollback. Nó có chứng minh INSERT đã commit không?
+**Exercise 3 — Rollback test.** A test INSERTs on connection A, reads the row back on A, then rolls back. Does that prove the INSERT was committed?
 
-*Đáp án:* Không. A có thể thấy thay đổi chưa commit của mình; cần test commit riêng và connection B độc lập để xác minh tính bền vững.
+*Answer:* No. A can see its own uncommitted writes; you need a separate commit test and an independent connection B to verify durability.
 
-**Bài 4 — Version stale.** Test UPDATE theo `id` và `version=0` trả `1`, sau đó thử lại version 0 trả `0`. Điều gì được chứng minh?
+**Exercise 4 — Stale version.** An UPDATE by `id` and `version=0` returns `1`, and retrying with version 0 returns `0`. What does this prove?
 
-*Đáp án:* Một lần cập nhật đã tăng version và cập nhật lần hai với version cũ bị từ chối theo điều kiện SQL. Vẫn cần test cạnh tranh thật nếu contract yêu cầu an toàn concurrency.
+*Answer:* One update incremented version and a second update using the old version was rejected by the SQL predicate. Real concurrency tests are still needed if the contract requires thread-safe concurrency.
 
-**Bài 5 — DELETE hai lần.** DELETE ID tồn tại trả `1`, DELETE cùng ID lần hai trả `0`. Có nên coi lệnh thứ hai là thành công theo nghĩa “đảm bảo hàng không còn tồn tại” không?
+**Exercise 5 — Deleting twice.** Deleting an existing ID returns `1`, and deleting the same ID again returns `0`. Should the second call be considered a success meaning "the row is guaranteed gone"?
 
-*Đáp án:* Có thể, nếu hợp đồng nghiệp vụ idempotent cho phép. Nhưng nếu contract đòi “đã xóa chính xác một hàng tồn tại”, `0` là kết quả cần phân loại rõ.
+*Answer:* Possibly, if an idempotent business contract allows it. If the contract requires "deleted exactly one existing row," `0` is an outcome that must be distinguished explicitly.
 
-**Bài 6 — Batch counts.** `executeBatch()` trả `Statement.SUCCESS_NO_INFO` cho một phần tử. Có thể coi phần tử đó thất bại không?
+**Exercise 6 — Batch counts.** `executeBatch()` returns `Statement.SUCCESS_NO_INFO` for an element. Can that element be considered failed?
 
-*Đáp án:* Không; hằng này nghĩa là thành công nhưng chưa có số hàng cụ thể. Trạng thái commit vẫn cần xét riêng.
+*Answer:* No; this constant means success with an unknown row count. Commit status still needs separate verification.
 
-**Bài 7 — Constraint test.** Tại sao test `assertThrows(SQLException.class, () -> insertDuplicate())` có thể là “xanh giả”?
+**Exercise 7 — Constraint test.** Why might `assertThrows(SQLException.class, () -> insertDuplicate())` be a "false green"?
 
-*Đáp án:* Nếu kết nối lỗi hoặc SQL sai, test cũng có thể ném `SQLException`. Hãy đảm bảo insert gốc thành công, constraint tồn tại và kiểm tra loại lỗi theo phạm vi driver/DBMS.
+*Answer:* If the connection fails or the SQL is malformed, it also throws `SQLException`. Confirm the initial insert succeeded, the constraint exists, and check the error class within your driver/DBMS scope.
 
-**Bài 8 — Lỗi commit.** `getGeneratedKeys()` đã trả ID, nhưng `commit()` ném lỗi mạng. Có thể kết luận hàng không tồn tại và thử lại bằng business key mới không?
+**Exercise 8 — Commit error.** `getGeneratedKeys()` already returned an ID, yet `commit()` throws a network error. Can you conclude the row does not exist and retry with a fresh business key?
 
-*Đáp án:* Không. Kết quả commit có thể chưa xác định; dùng business key ổn định để đối soát và tránh tạo trùng dữ liệu.
+*Answer:* No. The commit outcome may be indeterminate; use a stable business key to reconcile state and avoid creating duplicate records.
 
-## Kết luận
+## Conclusion
 
-**Kiểm thử CRUD trong JDBC phải xác minh cả số hàng bị tác động, khóa sinh và trạng thái dữ liệu thật, không chỉ kiểm tra rằng SQL không ném lỗi.** Dùng `PreparedStatement` với tham số để tạo, đọc, sửa, xóa; so sánh update count theo hợp đồng; lấy ID bằng `RETURN_GENERATED_KEYS`/`getGeneratedKeys()` rồi SELECT lại bằng khóa; kiểm tra rõ trường hợp 0, 1 và nhiều hàng. Với transaction, phân biệt việc DML đã chạy với dữ liệu đã commit, dùng rollback để cô lập fixture và connection mới để xác nhận commit. Các kiểm thử constraint, batch, version và concurrency giúp phát hiện lỗi mà CRUD happy path không thể thấy. Cuối cùng, luôn chạy các contract quan trọng trên **DBMS, JDBC driver và schema thực tế được hỗ trợ**, bởi ngữ nghĩa generated keys, update counts và xử lý transaction không hoàn toàn giống nhau giữa mọi môi trường.
+**Testing CRUD in JDBC must verify affected-row counts, generated keys, and real data state—not merely that SQL threw no exceptions.** Use parameterized `PreparedStatement`s to create, read, update, and delete; validate update counts against the contract; obtain IDs with `RETURN_GENERATED_KEYS`/`getGeneratedKeys()` and `SELECT` back by key; and explicitly test 0, 1, and multi-row scenarios. For transactions, distinguish executed DML from committed rows, use rollback for fixture isolation, and use fresh connections to prove commits. Testing constraints, batching, versioning, and concurrency uncovers failures CRUD happy paths never reveal. Finally, always verify critical contracts against **your actual supported DBMS, JDBC driver, and schema**, since generated keys, update counts, and transaction behavior are not identical across environments.

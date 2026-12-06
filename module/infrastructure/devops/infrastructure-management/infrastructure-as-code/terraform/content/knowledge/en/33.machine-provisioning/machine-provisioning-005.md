@@ -1,48 +1,48 @@
-# Hiểu provisioner là lựa chọn cần giới hạn thay vì cơ chế cấu hình mặc định
+# Understanding Provisioners as a Limited Option Rather Than a Default Configuration Mechanism
 
-Terraform được thiết kế để mô tả hạ tầng bằng trạng thái mong muốn. Ta khai báo máy ảo, mạng, đĩa, quyền truy cập và các dịch vụ mà provider hỗ trợ; Terraform phân tích phụ thuộc, lập kế hoạch thay đổi rồi gọi API để đưa hạ tầng về trạng thái đã khai báo. Cách làm này có thể kiểm tra trước bằng plan, lưu dấu trong state và lặp lại qua CI/CD.
+Terraform is designed to describe infrastructure through desired state. We declare virtual machines, networks, disks, access permissions, and services supported by providers; Terraform analyzes dependencies, plans changes, and calls APIs to bring infrastructure to the declared state. This approach can be verified in advance via plans, tracked in state, and repeated reliably through CI/CD.
 
-Provisioner là một cơ chế bổ sung cho những tình huống mà Terraform không có tài nguyên hoặc API phù hợp. Nó chạy một lệnh trên máy thực thi Terraform hoặc trên máy đích tại một thời điểm trong vòng đời tài nguyên. Vì lệnh có thể tạo ra tác động bên ngoài mà Terraform không hiểu và không theo dõi đầy đủ, provisioner nên được xem là phương án cuối cùng. Nếu dùng nó làm công cụ cấu hình máy chủ mặc định, ta sẽ mất nhiều lợi ích quan trọng của mô hình khai báo.
+A provisioner is a supplementary mechanism for situations where Terraform lacks a suitable resource or API. It executes a command on the machine running Terraform or on the target machine at a specific point in a resource's lifecycle. Because commands can produce external effects that Terraform neither understands nor tracks completely, provisioners should be treated as a last resort. Using them as a default server configuration tool sacrifices many key benefits of the declarative model.
 
-Bài học này giải thích các loại provisioner, cách chúng hoạt động trong plan/apply và state, các phương án thường phù hợp hơn, cùng quy trình giới hạn rủi ro khi thật sự cần chạy lệnh.
+This lesson explains the types of provisioners, how they behave in plan/apply and state, alternatives that are usually better suited, and workflows for limiting risk when running commands is genuinely unavoidable.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt provisioner với resource và với công cụ quản lý cấu hình.
-- Giải thích sự khác nhau giữa local-exec, remote-exec và file provisioner.
-- Dự đoán thời điểm provisioner chạy, ảnh hưởng khi lệnh thất bại và giới hạn của state.
-- Chọn provider-native resource, cloud-init, image baking hoặc công cụ cấu hình khi chúng phù hợp hơn.
-- Thiết kế một provisioner nhỏ, có điều kiện kích hoạt rõ ràng, có thể chạy lặp an toàn và không làm lộ thông tin xác thực.
+- Distinguish provisioners from resources and configuration management tools.
+- Explain the differences between `local-exec`, `remote-exec`, and `file` provisioners.
+- Predict when a provisioner runs, the impact of command failures, and state limitations.
+- Choose provider-native resources, cloud-init, image baking, or configuration management tools when they are more appropriate.
+- Design a small provisioner with explicit trigger conditions, safe re-run behavior, and no credential exposure.
 
-## 1. Provisioner làm gì trong Terraform?
+## 1. What Do Provisioners Do in Terraform?
 
-Một block provisioner gắn với vòng đời của một resource. Với provisioner chạy lúc tạo, Terraform tạo resource trước rồi mới thực thi lệnh. Với provisioner chạy lúc hủy, lệnh được thực thi trước khi Terraform hủy resource trong những điều kiện mà Terraform hỗ trợ.
+A `provisioner` block attaches to the lifecycle of a resource. For creation-time provisioners, Terraform creates the resource first and then executes the command. For destroy-time provisioners, the command runs before Terraform destroys the resource under the conditions Terraform supports.
 
-Provisioner không phải là một resource mô tả trạng thái của phần mềm bên trong máy. Ví dụ, resource máy ảo mô tả một máy ảo có kích thước, image, subnet và các thuộc tính do provider quản lý. Một lệnh remote-exec có thể cài Nginx lên máy đó, nhưng Terraform không hiểu rằng trạng thái mong muốn của máy là “Nginx phiên bản X đã được cài và đang chạy”. Terraform chỉ biết lệnh đã được gọi trong một lần apply.
+A provisioner is not a resource describing software state inside the machine. For example, a VM resource describes a virtual machine with its size, image, subnet, and provider-managed attributes. A `remote-exec` command might install Nginx on that machine, but Terraform does not understand that the machine's desired state is "Nginx version X installed and running." Terraform only knows the command was invoked during an apply.
 
-Sự khác biệt này quyết định cách ta thiết kế hệ thống:
+This distinction shapes system design:
 
-- Resource phù hợp với những thứ có thể mô tả và đọc lại qua API của provider.
-- Provisioner thực thi một hành động tùy ý; kết quả của hành động thường không được biểu diễn thành thuộc tính resource.
-- Công cụ quản lý cấu hình phù hợp với việc duy trì trạng thái phần mềm, dịch vụ, tệp cấu hình và chính sách trên máy trong suốt vòng đời của máy.
+- Resources suit things that can be described and read back via provider APIs.
+- Provisioners execute arbitrary actions; the outcomes are usually not represented as resource attributes.
+- Configuration management tools suit maintaining software, services, configuration files, and policies on machines throughout their lifecycle.
 
-Provisioner có thể hữu ích khi cần nối một bước tự động hóa nhỏ vào quy trình tạo hạ tầng, nhưng nó không thay thế được mô hình resource hay công cụ quản lý cấu hình.
+Provisioners can help bridge a small automation step into infrastructure creation, but they cannot replace the resource model or configuration management tools.
 
-### Ba loại provisioner thường gặp
+### Three Common Provisioner Types
 
-| Loại | Nơi thực thi | Công dụng | Giới hạn cần nhớ |
+| Type | Where It Runs | Purpose | Limitations to Remember |
 |---|---|---|---|
-| local-exec | Máy chạy Terraform, chẳng hạn máy lập trình hoặc runner CI | Gọi một script cục bộ, cập nhật hệ thống tích hợp hoặc chạy một thao tác phụ trợ | Môi trường shell, đường dẫn, quyền và công cụ cài trên runner có thể khác nhau giữa các máy |
-| remote-exec | Máy đích qua SSH hoặc WinRM | Chạy lệnh trên máy vừa được tạo | Phụ thuộc vào mạng, thông tin xác thực, dịch vụ truy cập từ xa và trạng thái sẵn sàng của máy |
-| file | Máy chạy Terraform gửi tệp tới máy đích qua kết nối được cấu hình | Chép một script hoặc tệp cấu hình lên máy | Không quản lý phiên bản, quyền sở hữu, vòng đời hay tính nhất quán của tệp sau khi chép |
+| local-exec | Machine running Terraform, such as a developer workstation or CI runner | Invoke a local script, update an integrated system, or run an auxiliary task | Shell environment, paths, permissions, and installed tools may differ across runners |
+| remote-exec | Target machine over SSH or WinRM | Run commands on a newly created machine | Depends on network, credentials, remote access service, and machine readiness |
+| file | Machine running Terraform sends files to target machine over configured connection | Copy a script or configuration file onto the machine | Does not manage versioning, ownership, lifecycle, or file consistency after copying |
 
-### local-exec
+### `local-exec`
 
-local-exec chạy trên máy đang thực thi Terraform, không chạy trên máy ảo vừa tạo. Đây là điểm dễ nhầm khi đọc cấu hình. Nếu lệnh gọi một script cục bộ, script phải tồn tại và có quyền thực thi trên runner. Nếu pipeline chạy trên Linux nhưng máy lập trình chạy Windows, lệnh shell có thể hoạt động ở môi trường này và thất bại ở môi trường kia.
+`local-exec` runs on the machine executing Terraform, not on the newly created virtual machine. This is a common point of confusion when reading configurations. If a command invokes a local script, the script must exist and be executable on the runner. If the pipeline runs on Linux while a developer workstation runs Windows, shell commands may work in one environment and fail in the other.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~hcl
 resource "terraform_data" "register_instance" {
@@ -58,13 +58,13 @@ resource "terraform_data" "register_instance" {
 }
 ~~~
 
-Đoạn cấu hình giả định runner có Bash và script đã được kiểm soát trong repository. Nó minh họa vị trí chạy của local-exec; đây không phải lệnh bắt buộc cho mọi dự án. Nếu script chỉ đăng ký một tài nguyên bên ngoài, hãy cân nhắc dùng provider tương ứng để Terraform quản lý đối tượng đó trực tiếp.
+This snippet assumes the runner has Bash and the script is tracked in the repository. It illustrates where `local-exec` runs; it is not a required command for every project. If a script merely registers an external resource, consider using a corresponding provider so Terraform manages that object directly.
 
-### remote-exec
+### `remote-exec`
 
-remote-exec kết nối tới máy đích bằng SSH hoặc WinRM rồi chạy các lệnh được khai báo. Terraform cần biết địa chỉ máy, tài khoản, cách xác thực và thời gian chờ kết nối. Máy đích cũng phải có dịch vụ truy cập từ xa đang hoạt động và mạng phải cho phép runner kết nối.
+`remote-exec` connects to the target machine via SSH or WinRM and executes the declared commands. Terraform needs the machine's address, account, authentication method, and connection timeout. The target machine must also have the remote access service running, and networking must permit the runner to connect.
 
-Ví dụ minh họa phần kết nối và lệnh:
+Illustrative example of connection and commands:
 
 ~~~hcl
 connection {
@@ -84,11 +84,11 @@ provisioner "remote-exec" {
 }
 ~~~
 
-Đây là một fragment để giải thích cấu trúc; nó cần nằm trong resource có hỗ trợ provisioner và có bước đưa tệp cấu hình lên máy trước khi lệnh sử dụng tệp đó. Với máy Windows, cách kết nối và câu lệnh phải phù hợp với WinRM và môi trường PowerShell.
+This is a fragment to explain structure; it must reside inside a resource supporting provisioners and requires a step that places the config file onto the machine before commands reference it. For Windows machines, connection settings and commands must match WinRM and PowerShell environments.
 
-### file provisioner
+### `file` provisioner
 
-file provisioner sao chép tệp hoặc thư mục từ máy chạy Terraform tới máy đích. Nó cần connection block để xác định nơi nhận. Tệp nguồn được đọc từ môi trường thực thi Terraform; đường dẫn nguồn vì thế phải tồn tại trên runner.
+The `file` provisioner copies a file or directory from the machine running Terraform to the target machine. It requires a `connection` block to identify the destination. Source files are read from the Terraform execution environment, so source paths must exist on the runner.
 
 ~~~hcl
 provisioner "file" {
@@ -97,119 +97,119 @@ provisioner "file" {
 }
 ~~~
 
-Chép tệp không đồng nghĩa với quản lý cấu hình. Nếu tệp bị sửa thủ công sau đó, Terraform không tự so sánh nội dung trên máy đích với tệp nguồn và không tự khôi phục. Nếu cần duy trì tệp cấu hình, hãy chọn cơ chế có thể kiểm tra và áp dụng trạng thái đó thường xuyên.
+Copying a file does not equal configuration management. If the file is edited manually afterward, Terraform does not compare target contents against the source file or restore it. If a configuration file must be maintained, choose a mechanism that can inspect and converge state regularly.
 
-## 2. Vì sao provisioner không nên là mặc định?
+## 2. Why Provisioners Should Not Be the Default
 
-### Terraform không hiểu đầy đủ tác động của lệnh
+### Terraform Does Not Fully Understand Command Side Effects
 
-Terraform có thể phân tích thuộc tính resource và quan hệ phụ thuộc, nhưng không thể suy ra đầy đủ mọi tác động của một câu lệnh shell. Một script có thể cài gói, sửa tệp, tạo tài khoản, gọi API, khởi động dịch vụ hoặc xóa dữ liệu. Các thay đổi đó không tự động trở thành resource trong state.
+Terraform can analyze resource attributes and dependency relationships, but it cannot fully deduce every effect of a shell command. A script might install packages, modify files, create accounts, call APIs, start services, or delete data. Those changes do not automatically become resources in state.
 
-Giả sử một provisioner chạy lệnh cài Nginx. Sau lần apply đầu tiên, một người vận hành gỡ Nginx bằng tay. Nếu thuộc tính của máy ảo không thay đổi, lần plan tiếp theo thường không có lý do để tạo lại máy hoặc chạy lại provisioner. Terraform không biết rằng gói Nginx đã biến mất. Đây là khác biệt căn bản giữa một hành động và một trạng thái mong muốn được quản lý.
+Suppose a provisioner runs a command to install Nginx. After the initial apply, an operator removes Nginx manually. If the VM's attributes have not changed, the next plan typically has no reason to recreate the machine or re-run the provisioner. Terraform has no idea the Nginx package disappeared. This is the fundamental difference between an imperative action and managed desired state.
 
-### Provisioner chạy theo vòng đời, không phải bộ điều hòa trạng thái liên tục
+### Provisioners Run on Lifecycle Events, Not as Continuous State Reconcilers
 
-Provisioner tạo thường chạy khi resource được tạo. Nó không chạy lại ở mỗi lần apply chỉ để kiểm tra xem cấu hình phần mềm còn đúng hay không. Khi một resource bị thay thế, provisioner gắn với vòng đời đó có thể chạy lại; khi không có thay đổi liên quan, nó thường không chạy.
+Creation-time provisioners run when the resource is created. They do not re-run on every apply just to verify software configuration is still accurate. When a resource is replaced, provisioners bound to that lifecycle may run again; when there are no relevant changes, they generally do not run.
 
-Điều này khiến provisioner không phù hợp với các nhiệm vụ cần duy trì liên tục như:
+This makes provisioners unsuitable for tasks requiring ongoing maintenance, such as:
 
-- Đảm bảo một dịch vụ luôn chạy và tự khởi động sau reboot.
-- Giữ phiên bản gói phần mềm đồng nhất trên nhiều máy.
-- Quản lý người dùng, quyền, tệp cấu hình và chính sách bảo mật.
-- Phát hiện và sửa thay đổi thủ công bên trong hệ điều hành.
+- Ensuring a service stays running and starts automatically after reboot.
+- Keeping package versions consistent across multiple machines.
+- Managing users, permissions, configuration files, and security policies.
+- Detecting and remediating manual changes inside the operating system.
 
-Các nhiệm vụ này cần cơ chế cấu hình có khả năng kiểm tra trạng thái thực tế và hội tụ về trạng thái mong muốn.
+These tasks require configuration mechanisms capable of inspecting actual state and converging toward desired state.
 
-### Lệnh có thể không idempotent
+### Commands May Not Be Idempotent
 
-Một lệnh idempotent có thể chạy nhiều lần mà kết quả cuối cùng vẫn như nhau. Ví dụ, tạo thư mục nếu chưa tồn tại thường an toàn hơn lệnh luôn ghi đè dữ liệu. Trong thực tế, script có thể bị chạy lại sau khi apply gián đoạn, resource được thay thế hoặc trigger thay đổi. Nếu script tạo bản ghi trùng, cấp phát tài nguyên lặp, xoay khóa sai thời điểm hoặc xóa dữ liệu, việc chạy lại có thể gây lỗi hoặc tác động ngoài dự kiến.
+An idempotent command can run multiple times while yielding the same final outcome. For example, creating a directory if it does not yet exist is usually safer than unconditionally overwriting data. In practice, scripts can be re-run after an interrupted apply, resource replacement, or trigger change. If a script inserts duplicate records, provisions redundant resources, rotates keys at the wrong time, or deletes data, re-running can cause errors or unintended side effects.
 
-Không thể dựa vào giả định rằng provisioner chỉ chạy đúng một lần. Hãy thiết kế script theo hướng kiểm tra trạng thái trước khi thay đổi, xử lý trường hợp đã hoàn thành và trả mã lỗi rõ ràng.
+You cannot rely on the assumption that a provisioner runs strictly once. Design scripts to check state before making changes, handle already-completed conditions, and return clear exit codes.
 
-### Lỗi provisioner có thể làm trạng thái resource khó xử lý
+### Provisioner Failures Can Leave Resource State Hard to Handle
 
-Mặc định, khi provisioner tạo thất bại, Terraform xem lần tạo resource đó là không hoàn chỉnh và đánh dấu resource bị taint để có thể thay thế ở lần apply sau. Tác động thực tế phụ thuộc vào resource đang gắn provisioner và phần việc đã hoàn thành trước khi lệnh lỗi.
+By default, when a creation-time provisioner fails, Terraform treats resource creation as incomplete and marks the resource as tainted so it can be replaced on the next apply. The actual impact depends on the resource holding the provisioner and what work completed before the command failed.
 
-Ví dụ, máy ảo có thể đã được tạo thành công, nhưng script cài ứng dụng thất bại giữa chừng. Terraform không thể tự hiểu phần nào của script đã chạy và phần nào chưa chạy. Một lần apply tiếp theo có thể dẫn tới việc thay thế máy, dù nguyên nhân chỉ là một lệnh cấu hình thất bại.
+For example, a VM may have been created successfully, while the application installation script failed midway. Terraform cannot automatically determine which parts of the script ran and which did not. A subsequent apply may replace the entire machine even though the root cause was just a failed configuration command.
 
-Provisioner hỗ trợ thuộc tính on_failure với giá trị fail hoặc continue. Giá trị mặc định là fail. continue cho phép Terraform tiếp tục dù lệnh thất bại, nhưng cũng có thể khiến pipeline báo thành công trong khi máy chưa được cấu hình như mong đợi. Chỉ dùng continue khi bước đó thật sự không thiết yếu, có cơ chế phát hiện lỗi riêng và có người chịu trách nhiệm xử lý.
+Provisioners support the `on_failure` attribute with values `fail` or `continue`. The default is `fail`. `continue` lets Terraform proceed despite a command failure, but it can cause a pipeline to report success while the machine is unconfigured. Only use `continue` when the step is genuinely non-essential, has separate error detection, and has a clear owner responsible for handling it.
 
-### Môi trường thực thi làm tăng độ phức tạp
+### Execution Environments Increase Complexity
 
-local-exec phụ thuộc vào shell, hệ điều hành, biến môi trường, công cụ cài trên runner và đường dẫn. remote-exec phụ thuộc vào DNS, firewall, route, SSH/WinRM, tài khoản và thời điểm máy sẵn sàng. Một thay đổi runner hoặc chính sách mạng có thể làm một cấu hình trước đây hoạt động bị lỗi.
+`local-exec` depends on the shell, operating system, environment variables, tools installed on the runner, and paths. `remote-exec` depends on DNS, firewalls, routing, SSH/WinRM, accounts, and machine readiness timing. A change in runner image or network policy can break a configuration that previously worked.
 
-Thêm nữa, một lệnh chạy thành công trên máy lập trình không đảm bảo chạy được trong CI. Mọi phụ thuộc của script cần được xác định, phiên bản hóa và kiểm thử trong môi trường gần với runner thực tế.
+Additionally, a command that works on a developer workstation is not guaranteed to work in CI. Every script dependency must be identified, versioned, and tested in an environment matching the actual runner.
 
-### Provisioner mở rộng bề mặt truy cập và rủi ro bí mật
+### Provisioners Expand Access Surface and Secret Risk
 
-remote-exec cần quyền truy cập vào máy đích. Nếu mở SSH hoặc WinRM rộng để runner kết nối, bề mặt tấn công sẽ tăng. Nếu truyền khóa riêng, mật khẩu hoặc token qua command, log, biến môi trường hay tệp được chép lên máy, thông tin có thể bị lộ qua nhiều kênh.
+`remote-exec` requires access to target machines. Opening SSH or WinRM broadly for runners increases the attack surface. Passing private keys, passwords, or tokens via commands, logs, environment variables, or uploaded files can expose credentials across multiple channels.
 
-Đánh dấu biến là sensitive giúp Terraform che giá trị trong một số đầu ra, nhưng không thay thế quản lý bí mật. Không commit khóa vào repository, không ghi bí mật trực tiếp vào command, không in biến nhạy cảm ra log và không xem user data hay tệp khởi tạo là kho bí mật an toàn. Ưu tiên danh tính workload và secret manager để máy lấy bí mật khi chạy với quyền tối thiểu.
+Marking a variable `sensitive` causes Terraform to mask values in some outputs, but it does not replace secret management. Do not commit keys to repositories, pass secrets directly in commands, print sensitive variables to logs, or treat user data or bootstrap files as secure secret vaults. Prefer workload identities and secret managers so machines fetch secrets at runtime with least privilege.
 
-## 3. Những phương án thường phù hợp hơn
+## 3. Better-Suited Alternatives
 
-Trước khi thêm provisioner, hãy xác định chính xác kết quả cần đạt và chọn công cụ sở hữu kết quả đó.
+Before adding a provisioner, define the exact desired outcome and choose the tool that owns that outcome.
 
-| Nhu cầu | Phương án nên xem xét trước | Lý do |
+| Need | Option to Consider First | Reason |
 |---|---|---|
-| Tạo máy ảo, đĩa, mạng, firewall, load balancer hoặc quyền truy cập | Resource do provider cung cấp | Terraform có thể lập kế hoạch, đọc trạng thái và quản lý vòng đời qua API |
-| Chạy cấu hình ban đầu khi máy khởi động | cloud-init, user data, custom data hoặc startup script do nền tảng hỗ trợ | Máy tự thực hiện bước khởi tạo theo cơ chế của nền tảng, giảm nhu cầu mở SSH từ runner |
-| Cài sẵn gói và ứng dụng nền tảng trước khi tạo máy | Image baking, chẳng hạn quy trình tạo image bằng Packer | Máy mới bắt đầu từ image đã được chuẩn hóa, giảm thời gian và số bước lúc khởi động |
-| Duy trì gói, dịch vụ, người dùng và tệp cấu hình theo thời gian | Ansible, Puppet, Chef, Salt hoặc hệ thống quản lý cấu hình hiện có | Có thể kiểm tra và hội tụ trạng thái cấu hình sau lần tạo đầu tiên |
-| Triển khai ứng dụng, migration hoặc phát hành phiên bản | Pipeline triển khai, công cụ release hoặc hệ thống điều phối ứng dụng | Tách vòng đời ứng dụng khỏi vòng đời hạ tầng và hỗ trợ rollback theo quy trình phát hành |
-| Tạo đối tượng trên một dịch vụ bên ngoài | Provider/API chuyên dụng | Đối tượng được mô tả thành resource và có thể quản lý bằng state |
+| Creating VMs, disks, networks, firewalls, load balancers, or access permissions | Provider-supplied resources | Terraform can plan, read state, and manage lifecycle via APIs |
+| Running initial configuration at boot | cloud-init, user data, custom data, or platform startup scripts | The machine initializes itself using platform mechanisms, reducing the need to open SSH from runners |
+| Pre-installing base packages and applications before machine creation | Image baking, such as an image pipeline with Packer | New machines start from a standardized image, reducing startup time and steps |
+| Maintaining packages, services, users, and config files over time | Ansible, Puppet, Chef, Salt, or an existing configuration management system | Can inspect and converge configuration state after initial creation |
+| Deploying applications, migrations, or version releases | Deployment pipelines, release tools, or application orchestration systems | Separates application lifecycle from infrastructure lifecycle and supports release rollbacks |
+| Creating objects in an external service | Dedicated provider/API | Objects are modeled as resources and managed via state |
 
-### Provider-native resource
+### Provider-Native Resources
 
-Nếu provider đã có resource cho đối tượng cần tạo, hãy dùng resource đó. Ví dụ, thay vì gọi shell để tạo một quy tắc firewall, hãy khai báo resource firewall tương ứng. Terraform sẽ biết thuộc tính mong muốn, có thể so sánh với trạng thái đọc từ API và lập kế hoạch cập nhật hoặc xóa.
+If a provider already offers a resource for the object you need to create, use that resource. For instance, instead of invoking a shell command to create a firewall rule, declare the corresponding firewall resource. Terraform understands the desired attributes, can compare them with API state, and can plan updates or deletions.
 
-Việc quản lý đối tượng bằng resource cũng giúp dependency graph rõ ràng. Một resource có thể tham chiếu trực tiếp output của resource khác, tạo quan hệ phụ thuộc tự nhiên. Provisioner chỉ mô tả một lệnh nên Terraform không thể suy ra đầy đủ các đối tượng mà lệnh đó đã tạo.
+Managing objects as resources also clarifies the dependency graph. One resource can directly reference outputs of another, creating natural dependencies. A provisioner merely describes a command, so Terraform cannot infer all objects that the command creates.
 
-### cloud-init và user data
+### cloud-init and User Data
 
-Nhiều nền tảng hỗ trợ truyền dữ liệu khởi tạo cho máy khi boot. cloud-init hoặc cơ chế tương đương có thể tạo người dùng, cài gói, ghi tệp, cấu hình dịch vụ và chạy script khởi động. Runner không cần mở kết nối quản trị trực tiếp vào máy chỉ để thực hiện các bước ban đầu.
+Many platforms support passing initialization data to machines at boot. cloud-init or an equivalent mechanism can create users, install packages, write files, configure services, and run startup scripts. Runners do not need direct administrative connections to the machine just for initial steps.
 
-Khởi tạo lúc boot vẫn cần thiết kế cẩn thận: script phải có log, xử lý lỗi, giới hạn quyền và có thể chạy lại an toàn nếu nền tảng khởi động lại. Nội dung user data cũng có thể được lưu trong state hoặc hiển thị qua metadata của nền tảng; không đưa bí mật dài hạn vào đó. Hãy để máy lấy bí mật từ secret manager bằng danh tính được gán riêng.
+Boot-time initialization still requires careful design: scripts need logging, error handling, scoped permissions, and safe re-run behavior if the platform restarts. User data content may also be stored in state or exposed via platform metadata; never put long-lived secrets in it. Have machines retrieve secrets from a secret manager using an assigned identity.
 
-### Image baking
+### Image Baking
 
-Nếu nhiều máy cần cùng một nền tảng phần mềm, hãy cân nhắc tạo image chuẩn trước khi triển khai. Image có thể chứa hệ điều hành đã vá, agent giám sát, runtime và các gói nền tảng. Terraform sau đó chỉ cần tạo máy từ image đã được kiểm thử.
+If multiple machines require the same software foundation, consider building a standardized image before deployment. Images can include a patched OS, monitoring agents, runtimes, and base packages. Terraform then simply creates machines from the tested image.
 
-Image baking làm cho quá trình khởi tạo dễ dự đoán hơn, giảm phụ thuộc mạng trong lúc boot và rút ngắn thời gian máy sẵn sàng. Cần quản lý phiên bản image, quy trình vá lỗi, kiểm thử và thu hồi image cũ.
+Image baking makes initialization more predictable, reduces network dependencies at boot time, and shortens machine readiness time. You must manage image versioning, patching workflows, testing, and deprecation of old images.
 
-### Công cụ quản lý cấu hình
+### Configuration Management Tools
 
-Nếu yêu cầu là giữ cho hàng chục hoặc hàng trăm máy có cùng cấu hình, một công cụ quản lý cấu hình thường phù hợp hơn provisioner. Công cụ đó có thể kiểm tra package, service, file, user và quyền; phát hiện khác biệt; rồi áp dụng thay đổi cần thiết.
+If the requirement is keeping dozens or hundreds of machines consistently configured, a configuration management tool is usually a better fit than provisioners. Such tools can inspect packages, services, files, users, and permissions; detect differences; and apply needed changes.
 
-Terraform vẫn có thể tạo hạ tầng và cung cấp địa chỉ, danh tính hoặc thông tin kết nối cho hệ thống quản lý cấu hình. Hai công cụ nên có ranh giới sở hữu rõ ràng: Terraform quản lý tài nguyên hạ tầng; công cụ cấu hình quản lý trạng thái bên trong máy.
+Terraform can still create the infrastructure and supply addresses, identities, or connection details to the configuration management system. Both tools should maintain clear ownership boundaries: Terraform manages infrastructure resources; the configuration tool manages state inside the machine.
 
-## 4. Khi nào provisioner có thể chấp nhận được?
+## 4. When Is a Provisioner Acceptable?
 
-Provisioner có thể là lựa chọn hợp lý khi đồng thời thỏa mãn các điều kiện sau:
+A provisioner can be a reasonable option when all of the following hold true:
 
-1. Không có resource của provider hoặc cơ chế nền tảng phù hợp để thực hiện công việc.
-2. Đây là một thao tác nhỏ, có phạm vi hẹp và gắn rõ với một sự kiện vòng đời.
-3. Lệnh có thể chạy lặp an toàn hoặc có cách phục hồi khi bị gián đoạn.
-4. Tác động có thể quan sát, có timeout và trả mã thoát đáng tin cậy.
-5. Quyền truy cập được giới hạn và bí mật được cung cấp qua kênh phù hợp.
-6. Nhóm vận hành hiểu rằng Terraform không quản lý đầy đủ trạng thái do lệnh tạo ra.
+1. No provider resource or platform mechanism exists to perform the work.
+2. It is a small, narrowly scoped operation tied clearly to a lifecycle event.
+3. The command is safe to re-run or has a recovery path if interrupted.
+4. Its effects are observable, bounded by timeouts, and return reliable exit codes.
+5. Access permissions are scoped down and secrets are delivered via appropriate channels.
+6. The operations team understands Terraform does not fully manage state produced by the command.
 
-Ví dụ có thể cân nhắc: gọi một script nội bộ để đăng ký ID của một máy mới vào hệ thống cũ không có provider, hoặc thực hiện một bước bootstrap nhỏ trong môi trường tạm thời khi nền tảng không hỗ trợ cơ chế khởi tạo phù hợp.
+Acceptable examples to consider: calling an internal script to register a newly created machine's ID into a legacy system with no provider, or performing a tiny bootstrap step in a temporary environment when the platform lacks a suitable initialization mechanism.
 
-Những trường hợp sau thường là dấu hiệu nên chọn phương án khác:
+The following situations are usually signs to pick a different approach:
 
-- Cài đặt và duy trì toàn bộ stack ứng dụng trên mỗi máy.
-- Chạy migration cơ sở dữ liệu quan trọng trong cùng apply tạo máy.
-- Cấu hình firewall, DNS, user, IAM hoặc dịch vụ đã có resource tương ứng.
-- Xử lý backup, xóa dữ liệu hoặc thu hồi quyền trong destroy-time provisioner.
-- Truyền mật khẩu, token dài hạn hoặc khóa riêng trong command.
-- Dùng lệnh sleep cố định để che giấu việc chưa có tín hiệu readiness.
+- Installing and maintaining the entire application stack on every machine.
+- Running critical database migrations inside the same apply that creates machines.
+- Configuring firewalls, DNS, users, IAM, or services that already have dedicated resources.
+- Handling backups, data deletion, or permission revocation inside a destroy-time provisioner.
+- Passing passwords, long-lived tokens, or private keys in commands.
+- Using fixed `sleep` commands to mask the lack of a readiness signal.
 
-## 5. Tổ chức provisioner với terraform_data khi thật sự cần
+## 5. Organizing Provisioners with `terraform_data` When Genuinely Needed
 
-Terraform có resource tích hợp tên terraform_data từ Terraform 1.4. Resource này lưu dữ liệu trong state và có thể dùng để gắn một hành động phụ trợ vào dependency graph mà không phải đặt provisioner trực tiếp lên resource hạ tầng chính. Một mẫu sử dụng là kích hoạt lại hành động khi một tập giá trị đầu vào thay đổi.
+Terraform includes a built-in resource named `terraform_data` starting in Terraform 1.4. This resource stores data in state and can attach an auxiliary action into the dependency graph without placing provisioners directly onto primary infrastructure resources. One pattern uses it to re-trigger an action when a set of input values changes.
 
-Ví dụ dưới đây giả định đã có resource aws_instance.app, script bootstrap.sh trong module và biến ssh_private_key được cấp từ một nguồn bí mật an toàn:
+The example below assumes `aws_instance.app` exists, `bootstrap.sh` resides in the module, and `ssh_private_key` is supplied from a secure secret source:
 
 ~~~hcl
 variable "ssh_private_key" {
@@ -245,21 +245,21 @@ resource "terraform_data" "bootstrap" {
 }
 ~~~
 
-Mẫu này thể hiện một số quyết định có chủ đích:
+This pattern reflects several deliberate decisions:
 
-- terraform_data phụ thuộc vào máy ảo thông qua các tham chiếu tới ID và địa chỉ máy.
-- Khi ID máy thay đổi, terraform_data cần được thay thế và bước bootstrap được chạy lại.
-- Khi nội dung script thay đổi, filesha256 tạo ra giá trị mới; terraform_data được thay thế để thực hiện lại bước bootstrap.
-- Thay đổi trigger làm thay thế terraform_data, không tự động thay thế máy ảo được tham chiếu.
-- Timeout giới hạn thời gian chờ kết nối. Trong triển khai thực tế cần bảo đảm máy đã sẵn sàng nhận kết nối trước khi chạy lệnh.
+- `terraform_data` depends on the VM through references to the machine's ID and address.
+- When the machine ID changes, `terraform_data` must be replaced and the bootstrap step runs again.
+- When the script content changes, `filesha256` yields a new value; `terraform_data` is replaced to re-execute the bootstrap step.
+- Trigger changes replace `terraform_data`, not the referenced virtual machine itself.
+- `timeout` bounds how long Terraform waits to connect. In real deployments, ensure the machine is ready to accept connections before running commands.
 
-terraform_data không làm cho provisioner trở thành cơ chế cấu hình có khả năng hội tụ. Nó chỉ giúp biểu diễn rõ hơn thời điểm một hành động phụ trợ cần chạy. Nếu một gói bị gỡ thủ công sau bootstrap, việc không đổi ID máy hay hash script vẫn có thể khiến Terraform không chạy lại bước đó.
+`terraform_data` does not turn provisioners into a convergent configuration mechanism. It simply expresses more clearly when an auxiliary action should run. If a package is removed manually after bootstrap, unchanged machine IDs and script hashes mean Terraform still will not re-run that step.
 
-Không đưa ví dụ này vào module chỉ để có một nơi chạy script. Trước tiên hãy kiểm tra cloud-init, image baking, resource của provider và công cụ cấu hình. Nếu vẫn cần provisioner, hãy giữ script nhỏ, có phiên bản và được kiểm thử độc lập.
+Do not insert this pattern into modules merely to have a place to run scripts. Check cloud-init, image baking, provider resources, and configuration tools first. If a provisioner is still required, keep scripts small, versioned, and independently tested.
 
-### Thiết kế script bootstrap có thể chạy lặp
+### Designing Safe Re-Runnable Bootstrap Scripts
 
-Một script đơn giản nên kiểm tra trạng thái trước khi thay đổi. Ví dụ minh họa trên hệ điều hành dùng apt:
+A simple script should inspect state before making changes. Illustrative example on an `apt`-based OS:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -274,151 +274,151 @@ sudo systemctl enable nginx
 sudo systemctl start nginx
 ~~~
 
-Script này tránh cài lại gói nếu lệnh nginx đã có, đồng thời bật và khởi động dịch vụ theo trạng thái mong muốn. Đây chỉ là ví dụ cho môi trường Debian/Ubuntu; cần xác định rõ hệ điều hành, phiên bản gói và cách cập nhật bảo mật trong hệ thống thật.
+This script avoids reinstalling the package if the `nginx` binary is already present, while enabling and starting the service to match the desired state. This is an example for Debian/Ubuntu environments only; clearly specify the OS, package versions, and security update strategy in real systems.
 
-Với các thao tác tạo người dùng, cấp quyền, đăng ký dịch vụ ngoài hoặc thay đổi dữ liệu, cần kiểm tra điều kiện tồn tại và thiết kế cách xử lý khi thao tác chỉ hoàn thành một phần. Idempotence không chỉ là kiểm tra một tệp có tồn tại; nó phải phản ánh đúng trạng thái mà hệ thống cần duy trì.
+For user creation, permission grants, external service registration, or data modifications, check existence conditions and design handling for partial completion. Idempotence is not merely checking whether a single file exists; it must reflect the true state the system needs to maintain.
 
-## 6. Những chi tiết vòng đời cần hiểu trước khi dùng
+## 6. Lifecycle Details to Understand Before Using Provisioners
 
-### Provisioner tạo
+### Creation-Time Provisioners
 
-Provisioner tạo chạy trong quá trình tạo resource. Nó thường không chạy lại khi resource không có thay đổi cần tạo hoặc thay thế. Nếu resource bị thay thế, lệnh có thể chạy lại trên resource mới.
+Creation-time provisioners run during resource creation. They normally do not re-run when the resource has no changes requiring creation or replacement. If the resource is replaced, commands may run again on the new resource.
 
-Hãy xem xét trường hợp apply tạo máy thành công nhưng lệnh bootstrap lỗi. Máy có thể đã tồn tại, trong khi phần mềm mới chỉ được cài một phần. Nếu mặc định fail được giữ nguyên, Terraform đánh dấu resource liên quan là tainted để xử lý thay thế trong lần apply sau. Trước khi chạy lại, hãy xác định tác động bên ngoài đã xảy ra đến đâu và script có thể chạy lặp an toàn hay không.
+Consider a case where apply creates the machine successfully, but the bootstrap command fails. The machine may already exist while the new software is only partially installed. If the default `fail` behavior remains, Terraform marks the associated resource as tainted for replacement on the next apply. Before re-running, determine how far external side effects progressed and whether the script is safe to run repeatedly.
 
-### Provisioner hủy
+### Destroy-Time Provisioners
 
-Provisioner có thể đặt when = destroy để chạy một lệnh trước khi resource bị hủy. Không nên dựa vào destroy-time provisioner cho công việc dọn dẹp quan trọng. Lệnh này có thể không chạy trong một số đường đi vòng đời, chẳng hạn khi resource bị loại khỏi cấu hình theo cách khiến Terraform không còn block provisioner để thực thi, hoặc khi resource bị taint. Một lần hủy cũng có thể bị gián đoạn bởi lỗi kết nối hay lỗi script.
+Provisioners can set `when = destroy` to run a command before a resource is destroyed. Do not rely on destroy-time provisioners for critical cleanup tasks. Commands may not execute in certain lifecycle paths—such as when a resource block is removed from configuration in a way that leaves Terraform without the provisioner block to run, or when a resource is tainted. A destroy run can also be interrupted by connection or script errors.
 
-Nếu cần xóa một đối tượng bên ngoài, hãy ưu tiên resource tương ứng để Terraform quản lý vòng đời của nó. Nếu cần thu hồi quyền hoặc bảo vệ dữ liệu, hãy dùng quy trình vận hành riêng có kiểm tra kết quả và khả năng thử lại.
+If an external object must be deleted, prefer a corresponding resource so Terraform manages its lifecycle. If permissions must be revoked or data protected, use a dedicated operational workflow with result verification and retry capability.
 
-### depends_on và readiness
+### `depends_on` and Readiness
 
-Tham chiếu thuộc tính resource thường tạo dependency tự nhiên. depends_on có thể bổ sung thứ tự khi phụ thuộc không thể biểu diễn qua tham chiếu. Tuy nhiên, thứ tự tạo resource không đồng nghĩa dịch vụ bên trong máy đã sẵn sàng.
+Attribute references typically establish natural dependencies. `depends_on` can add ordering when a dependency cannot be expressed via references. However, resource creation order does not mean services inside a machine are ready.
 
-Ví dụ, API của nền tảng báo máy ảo đã được tạo không có nghĩa SSH đã sẵn sàng hoặc ứng dụng đã khởi động. Nếu provisioner phải kết nối, cần có cơ chế chờ readiness có giới hạn và kiểm tra điều kiện cụ thể. Một câu lệnh sleep cố định chỉ trì hoãn lỗi; nó không chứng minh máy đã sẵn sàng.
+For example, the platform API reporting a VM as created does not mean SSH is ready or the application has started. If a provisioner must connect, implement bounded readiness waiting and check specific conditions. A fixed `sleep` statement merely delays failures; it does not prove the machine is ready.
 
-### triggers_replace
+### `triggers_replace`
 
-Với terraform_data, triggers_replace giúp xác định các giá trị mà khi thay đổi sẽ thay thế resource terraform_data. Đây là cách khai báo rõ ràng rằng hành động phụ trợ cần chạy lại khi một đầu vào đổi. Chọn trigger có ý nghĩa: ID máy, hash script hoặc phiên bản cấu hình cần áp dụng.
+With `terraform_data`, `triggers_replace` defines values whose changes cause replacement of the `terraform_data` resource. This explicitly declares that an auxiliary action must run again when an input changes. Choose meaningful triggers: machine ID, script hash, or configuration version to apply.
 
-Không đưa những giá trị thay đổi liên tục hoặc không liên quan vào triggers_replace. Nếu trigger thay đổi ở mọi lần plan, hành động sẽ bị chạy lặp không cần thiết. Cũng không nhầm việc thay thế terraform_data với việc thay thế máy đích; hai resource có vòng đời riêng.
+Do not place continuously changing or unrelated values inside `triggers_replace`. If triggers change on every plan, actions will re-run unnecessarily. Also do not confuse replacing `terraform_data` with replacing the target machine; the two resources have independent lifecycles.
 
-## 7. Quan hệ với plan, apply, state và CI/CD
+## 7. Relationship with Plan, Apply, State, and CI/CD
 
-### Plan không mô phỏng đầy đủ lệnh
+### Plans Do Not Fully Simulate Commands
 
-terraform plan cho biết Terraform dự định tạo, cập nhật, thay thế hoặc hủy các resource theo những thuộc tính mà provider quản lý. Plan không thể dự đoán chính xác mọi tác động của một câu lệnh shell tùy ý. Một lệnh có thể gọi API khác, thay đổi dữ liệu hoặc phụ thuộc vào trạng thái bên ngoài tại thời điểm chạy.
+`terraform plan` shows what Terraform intends to create, update, replace, or destroy according to provider-managed attributes. A plan cannot accurately predict every effect of an arbitrary shell command. A command might call other APIs, alter data, or depend on external state at runtime.
 
-Vì vậy, khi review plan, hãy xem cả mã provisioner và script được gọi. Một plan chỉ cho thấy resource được tạo có thể che giấu một script sẽ mở cổng mạng, tạo tài khoản hoặc xóa dữ liệu. Script phải được review như mã triển khai có quyền tác động lên hệ thống.
+Therefore, when reviewing plans, review both provisioner code and invoked scripts. A plan showing only resource creation could hide a script that opens network ports, creates accounts, or deletes data. Scripts must be reviewed like deployment code capable of mutating systems.
 
-### State không phải bản kiểm kê phần mềm trong máy
+### State Is Not an In-Machine Software Inventory
 
-Terraform state theo dõi các resource mà Terraform quản lý và thông tin cần thiết để liên kết chúng với đối tượng thật. Nó không tự trở thành bản kiểm kê đầy đủ package, process, file và cấu hình bên trong hệ điều hành do provisioner tạo ra.
+Terraform state tracks Terraform-managed resources and the data needed to map them to real objects. It does not automatically become a complete inventory of packages, processes, files, and OS configurations created by provisioners.
 
-Làm mới state từ provider cũng không tự kiểm tra mọi thay đổi bên trong máy. Vì thế, drift ở tầng hạ tầng có thể được provider phát hiện, còn drift ở tầng cấu hình phần mềm cần công cụ khác kiểm tra.
+Refreshing state from the provider does not automatically inspect every change inside a machine either. Consequently, infrastructure-layer drift can be detected by providers, while software-configuration drift requires other tools to detect.
 
-### Backend và khóa state không biến script thành giao dịch
+### Backends and State Locking Do Not Make Scripts Transactional
 
-Remote backend và state locking giúp nhiều người hoặc pipeline làm việc an toàn hơn trên cùng state, hạn chế hai lần thao tác Terraform ghi state đồng thời. Tuy nhiên, khóa state không biến các lệnh remote-exec thành giao dịch nguyên tử. Nếu apply bị ngắt sau khi script đã thay đổi máy nhưng trước khi Terraform hoàn tất, tác động bên ngoài vẫn có thể tồn tại.
+Remote backends and state locking help multiple users or pipelines work safely on the same state, preventing concurrent Terraform runs from overwriting state simultaneously. However, state locking does not make `remote-exec` commands atomic transactions. If apply is interrupted after a script modifies a machine but before Terraform completes, external side effects may still persist.
 
-Pipeline nên có log đủ để điều tra nhưng không chứa bí mật, giới hạn người có quyền apply, và có quy trình khôi phục khi bước bootstrap thất bại. Trước khi retry, cần biết script đã làm được những gì.
+Pipelines should capture sufficient logs for investigation without leaking secrets, restrict who can run apply, and establish recovery procedures when bootstrap steps fail. Before retrying, determine what the script already completed.
 
-### Một quy trình CI/CD có kiểm soát
+### A Controlled CI/CD Workflow
 
-Một quy trình phù hợp có thể gồm:
+A sound workflow can include:
 
-1. Kiểm tra định dạng và xác thực cấu hình Terraform.
-2. Tạo plan trong môi trường có quyền đọc trạng thái cần thiết.
-3. Review thay đổi hạ tầng cùng với mọi script provisioner có liên quan.
-4. Apply qua pipeline được kiểm soát, sử dụng danh tính ngắn hạn và quyền tối thiểu.
-5. Kiểm tra readiness và sức khỏe ứng dụng bằng tín hiệu độc lập với việc lệnh đã trả mã 0.
-6. Ghi nhận phiên bản image, script và cấu hình đã triển khai để phục vụ điều tra.
+1. Format checking and validating Terraform configuration.
+2. Generating a plan in an environment with required state read permissions.
+3. Reviewing infrastructure changes alongside all related provisioner scripts.
+4. Applying through a controlled pipeline using short-lived, least-privilege identities.
+5. Verifying machine readiness and application health via signals independent of a command returning exit code 0.
+6. Recording deployed image, script, and configuration versions for auditing and investigation.
 
-Nếu bước triển khai ứng dụng có vòng đời độc lập, hãy đặt nó trong pipeline ứng dụng. Như vậy, thay đổi phiên bản ứng dụng không buộc phải thay thế máy ảo hoặc chạy lại toàn bộ quy trình tạo hạ tầng.
+If application deployment has an independent lifecycle, place it in an application pipeline. That way, releasing a new application version does not force VM replacement or re-running the entire infrastructure provisioning workflow.
 
-## 8. Bảo mật khi provisioner cần kết nối tới máy
+## 8. Security When Provisioners Must Connect to Machines
 
-Khi remote-exec hoặc file provisioner cần SSH/WinRM, hãy áp dụng các nguyên tắc sau:
+When `remote-exec` or `file` provisioners require SSH/WinRM, apply these principles:
 
-- Chỉ cho runner hoặc hệ thống triển khai được phép kết nối tới máy đích; tránh mở cổng quản trị ra toàn Internet.
-- Dùng tài khoản riêng cho tự động hóa, chỉ cấp quyền cần thiết và có quy trình thu hồi.
-- Ưu tiên danh tính workload hoặc cơ chế cấp thông tin xác thực ngắn hạn. Nếu bắt buộc dùng khóa SSH, cấp qua secret store của CI và luân chuyển theo chính sách.
-- Không ghi khóa, mật khẩu, token hoặc nội dung bí mật vào HCL, repository, command line hay log.
-- Không xem sensitive = true là biện pháp mã hóa hoặc loại bỏ bí mật khỏi mọi nơi lưu trữ.
-- Xác minh danh tính máy chủ và cấu hình kết nối an toàn; không tắt kiểm tra host key chỉ để né lỗi kết nối.
-- Chạy script với quyền thấp nhất có thể. Chỉ dùng sudo cho lệnh thực sự cần quyền quản trị.
-- Hạn chế nội dung file provisioner gửi lên máy, đặt quyền tệp phù hợp và xóa tệp tạm sau khi sử dụng nếu cần.
-- Tránh truyền bí mật qua user data hoặc metadata có thể đọc lại. Để máy truy xuất bí mật từ secret manager bằng quyền được gán riêng.
+- Permit only authorized runners or deployment systems to connect to target machines; avoid exposing administrative ports to the entire Internet.
+- Use dedicated automation accounts, grant only required permissions, and maintain revocation procedures.
+- Prefer workload identities or short-lived credential issuance. If SSH keys are unavoidable, inject them via CI secret stores and rotate per policy.
+- Never write keys, passwords, tokens, or secret content into HCL, repositories, command lines, or logs.
+- Do not treat `sensitive = true` as encryption or removal of secrets from all storage locations.
+- Verify host identities and configure connections securely; never disable host key verification just to bypass connection errors.
+- Run scripts with minimal privileges. Use `sudo` only for commands genuinely requiring administrative rights.
+- Restrict the contents of files sent by the `file` provisioner, set proper file permissions, and remove temporary files afterward if needed.
+- Avoid passing secrets via user data or readable metadata. Have machines retrieve secrets from a secret manager using an assigned identity.
 
-Với local-exec, runner cũng là một phần của vùng tin cậy. Runner có thể có quyền truy cập state, cloud credential và repository. Không chạy script lấy từ nguồn không được review; giới hạn quyền runner và tách pipeline có quyền triển khai khỏi pipeline chỉ kiểm tra mã.
+With `local-exec`, the runner is also part of the trust boundary. Runners may hold access to state, cloud credentials, and repositories. Never execute scripts from unreviewed sources; restrict runner permissions and separate pipelines allowed to deploy from pipelines that only validate code.
 
-## 9. Tình huống thực tế: triển khai máy chủ web
+## 9. Real-World Scenario: Deploying a Web Server
 
-Một nhóm cần tạo máy chủ web cho ứng dụng. Cách làm ban đầu là tạo máy ảo rồi dùng remote-exec để cập nhật hệ điều hành, cài Nginx, tải mã ứng dụng, ghi cấu hình, tạo user, đăng ký dịch vụ và khởi động ứng dụng.
+A team needs to create a web server for an application. The initial approach creates a VM and uses `remote-exec` to update the OS, install Nginx, download application code, write configs, create users, register a service, and start the application.
 
-Cách này gom nhiều trách nhiệm vào một script. Nếu tải mã thất bại sau khi Nginx đã cài, lần apply tiếp theo có thể phải xử lý resource bị taint hoặc trạng thái cấu hình dở dang. Nếu nhóm sửa file cấu hình bằng tay, Terraform không biết file trên máy đã lệch. Nếu ứng dụng phát hành phiên bản mới, thay đổi ứng dụng có thể bị gắn chặt vào vòng đời máy.
+This bundles multiple responsibilities into one script. If downloading code fails after Nginx is installed, the next apply may have to deal with a tainted resource or half-configured state. If the team edits a config file manually, Terraform does not know the file on the machine drifted. When the application releases a new version, application changes become tightly coupled to the machine lifecycle.
 
-Hãy tách nhu cầu thành các phần:
+Split the requirements into distinct parts:
 
-| Phần công việc | Cách quản lý phù hợp |
+| Task Area | Appropriate Management Method |
 |---|---|
-| Máy ảo, subnet, firewall và địa chỉ | Terraform resource của provider |
-| Hệ điều hành, runtime và agent nền tảng dùng chung | Image đã được build và kiểm thử |
-| Cấu hình boot ban đầu như hostname hoặc đăng ký agent | cloud-init hoặc startup script có phạm vi hẹp |
-| Cấu hình dịch vụ cần duy trì và sửa drift | Công cụ quản lý cấu hình |
-| Phiên bản ứng dụng, migration và rollout | Pipeline triển khai ứng dụng |
-| Một bước đăng ký ID máy vào hệ thống cũ không có provider | Có thể cân nhắc một provisioner nhỏ, có trigger và kiểm tra kết quả |
+| VM, subnet, firewall, and addresses | Provider Terraform resources |
+| OS, runtime, and shared foundational agents | Pre-built and tested image |
+| Initial boot config such as hostname or agent registration | Narrowly scoped cloud-init or startup script |
+| Service configuration requiring maintenance and drift remediation | Configuration management tool |
+| Application versions, migrations, and rollouts | Application deployment pipeline |
+| Registering machine ID in a legacy system with no provider | Potentially a small provisioner with explicit triggers and verification |
 
-Sau khi tách, Terraform chịu trách nhiệm vòng đời hạ tầng. Image pipeline chịu trách nhiệm tạo nền tảng máy. Công cụ cấu hình chịu trách nhiệm trạng thái hệ điều hành. Pipeline ứng dụng chịu trách nhiệm phát hành. Provisioner chỉ còn là cầu nối hẹp nếu thật sự không có API hoặc cơ chế tích hợp phù hợp.
+Once separated, Terraform owns infrastructure lifecycle. The image pipeline owns building machine foundations. Configuration management owns OS state. The application pipeline owns releases. Provisioners remain only a narrow bridge where no API or integration mechanism exists.
 
-## 10. Quy trình quyết định trước khi thêm provisioner
+## 10. Decision Process Before Adding a Provisioner
 
-Trước khi viết block provisioner, hãy trả lời lần lượt:
+Before writing a `provisioner` block, answer each question in sequence:
 
-1. **Kết quả cần quản lý là gì?** Nếu đó là một đối tượng hạ tầng, tìm resource của provider.
-2. **Nền tảng có cơ chế khởi tạo sẵn không?** Kiểm tra cloud-init, user data, custom data, startup script hoặc image.
-3. **Đây có phải cấu hình cần duy trì không?** Nếu có, dùng công cụ quản lý cấu hình hoặc cơ chế hội tụ phù hợp.
-4. **Có thể tách khỏi vòng đời hạ tầng không?** Nếu là triển khai ứng dụng hoặc migration, đưa vào pipeline riêng.
-5. **Provisioner có thực sự không thể tránh không?** Ghi rõ lý do và phạm vi tác động.
-6. **Điều gì khiến nó chạy lại?** Khai báo trigger có ý nghĩa, đặc biệt nếu dùng terraform_data.
-7. **Nếu chạy dở hoặc chạy lại thì sao?** Thiết kế idempotence, timeout, mã lỗi và cách phục hồi.
-8. **Nó dùng quyền và bí mật nào?** Giới hạn quyền, bảo vệ thông tin xác thực và log.
-9. **Ai kiểm tra kết quả?** Có health check hoặc xác minh độc lập sau apply.
+1. **What outcome needs to be managed?** If it is an infrastructure object, look for a provider resource.
+2. **Does the platform provide built-in initialization?** Check cloud-init, user data, custom data, startup scripts, or images.
+3. **Is this configuration that must be maintained over time?** If yes, use a configuration management tool or an appropriate convergence mechanism.
+4. **Can it be decoupled from infrastructure lifecycle?** If it is application deployment or a migration, move it to a dedicated pipeline.
+5. **Is a provisioner truly unavoidable?** Document the reason and scope of impact.
+6. **What causes it to re-run?** Declare meaningful triggers, especially when using `terraform_data`.
+7. **What happens on partial failure or re-run?** Design idempotence, timeouts, exit codes, and recovery steps.
+8. **Which permissions and secrets does it use?** Restrict permissions and protect credentials and logs.
+9. **Who verifies the result?** Ensure independent health checks or verification run after apply.
 
-Nếu chưa trả lời được các câu hỏi về vòng đời, trạng thái và phục hồi, chưa nên đưa provisioner vào pipeline triển khai.
+If lifecycle, state, and recovery questions cannot be answered clearly, the provisioner is not ready to enter a deployment pipeline.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolution
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| local-exec chạy trên máy lập trình nhưng lỗi trong CI | Runner thiếu shell, công cụ hoặc biến môi trường; đường dẫn khác | Khai báo môi trường runner, pin phiên bản công cụ và kiểm thử script trong cùng loại runner |
-| remote-exec timeout | Máy chưa sẵn sàng, route/firewall sai, SSH/WinRM chưa hoạt động | Kiểm tra trạng thái máy, DNS, route, security rule và readiness; dùng timeout hữu hạn |
-| Kết nối bị từ chối | Sai user, sai khóa, dịch vụ truy cập từ xa chưa bật hoặc quyền file khóa sai | Xác minh tài khoản, quyền khóa, cấu hình SSH/WinRM và log hệ điều hành |
-| Apply thất bại sau khi máy đã được tạo | Provisioner lỗi giữa chừng | Kiểm tra tác động đã xảy ra, đọc log, đánh giá trạng thái tainted và chỉ retry khi script an toàn |
-| Provisioner không chạy sau khi sửa script | Resource gắn provisioner không được tạo hoặc thay thế | Nếu dùng terraform_data, đưa hash script vào triggers_replace; xem lại liệu cần chạy lại hay nên chuyển sang công cụ cấu hình |
-| Máy đã cấu hình nhưng Terraform không phát hiện drift | Script tạo tác động không được provider quản lý | Dùng công cụ kiểm tra cấu hình hoặc chuyển trạng thái đó sang resource phù hợp |
-| Một lần apply tạo đối tượng trùng | Script không idempotent hoặc trigger kích hoạt nhiều lần | Kiểm tra tồn tại trước khi tạo, dùng khóa/idempotency key của API và ghi nhận trạng thái |
-| Destroy không dọn được tài nguyên phụ | Destroy-time provisioner không chạy hoặc lệnh cleanup lỗi | Quản lý đối tượng phụ bằng resource riêng hoặc quy trình cleanup có xác minh |
+| `local-exec` works on developer laptop but fails in CI | Runner lacks shell, tools, or env vars; paths differ | Define runner environment, pin tool versions, and test scripts in the same runner type |
+| `remote-exec` timeout | Machine not ready, bad route/firewall, SSH/WinRM not up yet | Check machine state, DNS, routes, security rules, and readiness; set finite timeout |
+| Connection refused / denied | Wrong user, wrong key, remote access service disabled, or bad key permissions | Verify account, key permissions, SSH/WinRM config, and OS logs |
+| Apply fails after machine is created | Provisioner failed mid-execution | Inspect applied side effects, read logs, assess tainted state, retry only if script is safe |
+| Provisioner does not run after script edit | Resource holding provisioner was not created or replaced | With `terraform_data`, put script hash in `triggers_replace`; evaluate whether to move to config management |
+| Machine configured but Terraform misses drift | Script side effects are not provider-managed | Use configuration auditing tools or move state to an appropriate resource |
+| One apply creates duplicate objects | Script is not idempotent or trigger fired multiple times | Check existence before creation, use API idempotency keys, and record state |
+| Destroy fails to clean up auxiliary resources | Destroy-time provisioner skipped or cleanup command failed | Manage auxiliary objects as separate resources or use a verified cleanup workflow |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập 1: Chọn công cụ
+### Exercise 1: Tool Selection
 
-Một nhóm cần:
+A team needs to:
 
-- Tạo security group cho máy ứng dụng.
-- Cài agent giám sát giống nhau trên mọi máy mới.
-- Đảm bảo agent luôn ở phiên bản được phê duyệt.
-- Gọi API cũ để đăng ký mã máy sau khi máy được tạo.
+- Create a security group for application machines.
+- Install the same monitoring agent on every new machine.
+- Ensure the agent always stays at an approved version.
+- Call a legacy API to register the machine code after creation.
 
-Hãy phân loại từng nhu cầu vào Terraform resource, image/cloud-init, công cụ quản lý cấu hình hoặc provisioner. Với mỗi lựa chọn, giải thích ai sở hữu trạng thái và làm sao phát hiện drift.
+Categorize each requirement into Terraform resource, image/cloud-init, configuration management tool, or provisioner. For each choice, explain who owns the state and how drift is detected.
 
-Gợi ý: security group nên do resource của provider quản lý. Agent nền tảng có thể được đưa vào image hoặc cài lúc boot; việc duy trì phiên bản phù hợp với công cụ quản lý cấu hình. Bước đăng ký API cũ có thể là provisioner nếu chưa có provider hay tích hợp tốt hơn, nhưng cần khóa chống đăng ký trùng và kiểm tra kết quả.
+Hint: the security group should be managed by a provider resource. Foundational agents can be baked into an image or installed at boot; keeping versions compliant suits configuration management. Calling the legacy API may be a provisioner if no better provider or integration exists, but it needs duplicate-registration guards and result verification.
 
-### Bài tập 2: Đọc trigger
+### Exercise 2: Reading Triggers
 
-Xét cấu hình:
+Consider the configuration:
 
 ~~~hcl
 resource "terraform_data" "bootstrap" {
@@ -429,58 +429,58 @@ resource "terraform_data" "bootstrap" {
 }
 ~~~
 
-Trả lời:
+Answer:
 
-1. Khi ID máy thay đổi, resource nào bị thay thế?
-2. Khi nội dung script thay đổi nhưng ID máy giữ nguyên, điều gì xảy ra?
-3. Nếu ai đó gỡ một gói phần mềm trên máy mà không đổi ID máy hay script, Terraform có tự chạy lại bootstrap không?
+1. When the machine ID changes, which resource is replaced?
+2. When the script content changes while the machine ID stays the same, what happens?
+3. If someone manually removes a software package on the machine without changing the machine ID or script, will Terraform automatically re-run bootstrap?
 
-Đáp án: terraform_data bị thay thế khi một trong các trigger đổi. Nó không tự thay thế máy ứng dụng chỉ vì trigger thay đổi. Nếu gói bị gỡ thủ công mà các trigger không đổi, Terraform không tự biết để chạy lại bootstrap.
+Answer: `terraform_data` is replaced whenever one of its triggers changes. It does not automatically replace the application VM just because a trigger changed. If a package is manually removed while triggers remain unchanged, Terraform does not automatically know to re-run bootstrap.
 
-### Bài tập 3: Xử lý lỗi
+### Exercise 3: Error Handling
 
-Một remote-exec đã cài thành công một gói, ghi file cấu hình rồi thất bại khi khởi động dịch vụ. Apply trả lỗi. Hãy lập quy trình xử lý trước khi retry: kiểm tra log ở đâu, xác định resource nào bị taint, kiểm tra script có chạy lặp an toàn không, xác minh dịch vụ và quyết định sửa cấu hình hay thay máy.
+A `remote-exec` successfully installed a package, wrote a configuration file, and then failed while starting the service. Apply returned an error. Outline the handling procedure before retrying: where to check logs, identifying which resource is tainted, verifying whether the script is safe to re-run, verifying the service, and deciding whether to fix the config or replace the machine.
 
-Mục tiêu của bài tập là tránh retry mù quáng. Cần hiểu trạng thái thực tế của máy và tác động đã hoàn thành trước khi để Terraform thực hiện kế hoạch tiếp theo.
+The goal of this exercise is avoiding blind retries. You must understand the machine's actual state and completed side effects before letting Terraform execute the next plan.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** local-exec chạy ở đâu?
+**Question 1.** Where does `local-exec` run?
 
-- A. Trên máy ảo được tạo.
-- B. Trên máy đang chạy Terraform.
-- C. Trên control plane của provider.
-- D. Trên remote backend lưu state.
+- A. On the newly created virtual machine.
+- B. On the machine running Terraform.
+- C. On the provider control plane.
+- D. On the remote state backend.
 
-Đáp án: B. local-exec chạy trên máy thực thi Terraform, vì vậy shell và công cụ của runner ảnh hưởng trực tiếp đến kết quả.
+Answer: B. `local-exec` runs on the machine executing Terraform, so the runner's shell and tools directly affect the outcome.
 
-**Câu 2.** Vì sao remote-exec không phù hợp để duy trì cấu hình phần mềm lâu dài?
+**Question 2.** Why is `remote-exec` unsuitable for maintaining long-term software configuration?
 
-- A. Vì remote-exec không thể chạy lệnh shell.
-- B. Vì nó chỉ hoạt động với máy Windows.
-- C. Vì nó không liên tục kiểm tra và hội tụ trạng thái phần mềm bên trong máy.
-- D. Vì Terraform không hỗ trợ dependency graph.
+- A. Because `remote-exec` cannot run shell commands.
+- B. Because it only works on Windows machines.
+- C. Because it does not continuously inspect and converge software state inside the machine.
+- D. Because Terraform does not support dependency graphs.
 
-Đáp án: C. Provisioner chạy theo sự kiện vòng đời; nó không thay thế một hệ thống quản lý cấu hình có khả năng phát hiện và sửa drift.
+Answer: C. Provisioners run on lifecycle events; they do not replace a configuration management system capable of detecting and fixing drift.
 
-**Câu 3.** Khi provisioner tạo thất bại với hành vi mặc định, điều gì có thể xảy ra?
+**Question 3.** When a creation-time provisioner fails under default behavior, what can happen?
 
-- A. Terraform luôn xóa toàn bộ state.
-- B. Resource liên quan có thể bị đánh dấu tainted để được thay thế ở lần apply sau.
-- C. Terraform tự động sửa mọi lỗi trong script.
-- D. Terraform bỏ qua lỗi và luôn báo thành công.
+- A. Terraform always deletes the entire state.
+- B. The associated resource can be marked tainted for replacement on the next apply.
+- C. Terraform automatically fixes all errors in the script.
+- D. Terraform ignores the error and always reports success.
 
-Đáp án: B. Terraform không thể biết đầy đủ tác động đã xảy ra trong lệnh, nên resource có thể được đánh dấu tainted. Cần kiểm tra trạng thái thực tế trước khi retry.
+Answer: B. Terraform cannot determine all side effects that occurred inside the command, so the resource may be marked tainted. Inspect actual state before retrying.
 
-**Câu 4.** Khi nào nên dùng resource của provider thay cho provisioner?
+**Question 4.** When should a provider resource be used instead of a provisioner?
 
-- A. Khi cần tạo một đối tượng mà provider đã có resource hỗ trợ.
-- B. Khi muốn chạy shell tùy ý trên runner.
-- C. Khi muốn bỏ qua state.
-- D. Khi muốn ẩn mọi thay đổi khỏi plan.
+- A. When creating an object that the provider already supports as a resource.
+- B. When wanting to run arbitrary shell commands on the runner.
+- C. When wanting to bypass state.
+- D. When wanting to hide all changes from the plan.
 
-Đáp án: A. Resource cho phép Terraform quản lý vòng đời và đọc trạng thái đối tượng qua API.
+Answer: A. Resources allow Terraform to manage lifecycles and read object state through APIs.
 
-## Kết luận
+## Conclusion
 
-Provisioner hữu ích như một điểm nối nhỏ trong những tình huống đặc biệt, nhưng không cung cấp mô hình quản lý trạng thái đầy đủ cho phần mềm bên trong máy. Hãy ưu tiên resource của provider cho hạ tầng, cloud-init hoặc image cho khởi tạo, công cụ quản lý cấu hình cho trạng thái hệ điều hành và pipeline riêng cho phát hành ứng dụng. Khi provisioner là lựa chọn duy nhất, hãy giới hạn phạm vi, khai báo trigger rõ ràng, thiết kế lệnh chạy lặp an toàn, bảo vệ thông tin xác thực và xác minh kết quả sau apply.
+Provisioners serve as a small connector in special cases, but they do not provide a complete state management model for software inside a machine. Prefer provider resources for infrastructure, cloud-init or images for initialization, configuration management tools for OS state, and separate pipelines for application releases. When a provisioner is the only viable option, restrict its scope, declare clear triggers, design safe re-runnable commands, protect credentials, and verify results after apply.

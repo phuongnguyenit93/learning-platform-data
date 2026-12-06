@@ -1,192 +1,192 @@
-# Quorum đọc, quorum ghi và giới hạn suy luận từ công thức số bản sao
+# Read Quorums, Write Quorums, and Limits of Reasoning from Replica-Count Formulas
 
-## 1. Bài toán: đã có nhiều bản sao, đọc thế nào để tin được dữ liệu?
+## 1. Problem Statement: With Multiple Replicas, How Do We Read Trustworthy Data?
 
-Giả sử ứng dụng Java ghi trạng thái đơn hàng <code>PAID</code> vào một cụm lưu trữ có ba bản sao. Lệnh ghi nhận thành công từ hai bản sao; sau đó một request khác đọc dữ liệu và cũng nhận trả lời từ hai bản sao. Có thể khẳng định request đọc sẽ luôn thấy <code>PAID</code> không?
+Suppose a Java application writes order status <code>PAID</code> to a three-replica storage cluster. The write receives success from two replicas; afterward, another request reads the data and likewise receives replies from two replicas. Can we assert that the read request will always see <code>PAID</code>?
 
-Câu trả lời phụ thuộc vào **mô hình quorum, tập bản sao thực tế, thời điểm các thao tác, cơ chế hòa giải phiên bản và ngữ nghĩa xác nhận**. Phép tính <code>2 + 2 &gt; 3</code> là một phần quan trọng của lập luận, nhưng chưa đủ để kết luận hệ thống có tính nhất quán tuyến tính (linearizability) trong mọi trường hợp.
+The answer depends on **the quorum model, the actual replica sets, operation timing, version reconciliation mechanisms, and acknowledgment semantics**. The arithmetic <code>2 + 2 &gt; 3</code> is an important part of the argument, yet it is insufficient to conclude the system exhibits linearizability in all cases.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j. Chủ đề thuộc chương **Nhất quán phân tán** tập trung vào:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access document, key-value, wide-column, and graph NoSQL models via MongoDB, Redis, Cassandra, and Neo4j. This topic in the **Distributed Consistency** chapter focuses on:
 
-1. Ý nghĩa của **replication factor**, **read quorum**, **write quorum** và điều kiện giao tập quorum.
-2. Cách chứng minh và dùng công thức <code>R + W &gt; N</code>.
-3. Những điều công thức **không tự đảm bảo**: đọc phiên bản mới nhất, linearizability, giao dịch, độ bền sau crash, nhất quán xuyên vùng và xử lý ghi đồng thời.
-4. Cách chọn và cấu hình consistency level cho Cassandra trong Java, đồng thời so sánh các cơ chế khác của MongoDB, Redis và Neo4j.
-5. Cách kiểm thử, quan sát và xử lý timeout khi kết quả ghi chưa chắc chắn.
+1. The meaning of **replication factor**, **read quorum**, **write quorum**, and quorum intersection conditions.
+2. How to prove and apply the formula <code>R + W &gt; N</code>.
+3. What the formula **does not automatically guarantee**: reading the latest version, linearizability, transactions, crash durability, cross-region consistency, and concurrent write handling.
+4. How to select and configure Cassandra consistency levels in Java, while comparing alternative mechanisms in MongoDB, Redis, and Neo4j.
+5. How to test, observe, and handle timeouts when write outcomes are uncertain.
 
-**Mục tiêu học tập:** người học giải thích được chính xác một câu như “quorum ghi thành công” đang nói về điều gì và biết cần thêm bằng chứng nào trước khi hứa “mọi lần đọc sau đó đều thấy giá trị mới nhất”.
+**Learning objective:** learners can explain accurately what a statement such as “write quorum succeeded” actually means and know what additional evidence is required before promising “every subsequent read sees the latest value”.
 
-## 2. Định nghĩa N, R, W và phạm vi của một tập bản sao
+## 2. Defining N, R, W and the Scope of a Replica Group
 
-Trong một mô hình replication đơn giản, xét **một khóa dữ liệu**, **một nhóm bản sao cố định** và một khoảng thời gian mà membership không thay đổi:
+In a simple replication model, consider **one data key**, **one fixed replica group**, and an interval during which membership does not change:
 
-- <code>N</code> là số bản sao thuộc nhóm chịu trách nhiệm lưu khóa đó.
-- <code>W</code> là số bản sao tối thiểu phải xác nhận một thao tác ghi để phía ghi coi là hoàn tất theo chính sách đã chọn.
-- <code>R</code> là số bản sao tối thiểu cần tham gia một thao tác đọc để phía đọc tạo ra câu trả lời.
-- <code>A</code> là tập bản sao xác nhận ghi thành công; kích thước tối thiểu là <code>W</code>.
-- <code>B</code> là tập bản sao mà một lần đọc thu thập thông tin; kích thước tối thiểu là <code>R</code>.
+- <code>N</code> is the number of replicas in the group responsible for storing that key.
+- <code>W</code> is the minimum number of replicas that must acknowledge a write operation for the writer to consider it complete under the chosen policy.
+- <code>R</code> is the minimum number of replicas that must participate in a read operation for the reader to produce an answer.
+- <code>A</code> is the set of replicas acknowledging a successful write; its minimum size is <code>W</code>.
+- <code>B</code> is the set of replicas from which a read gathers information; its minimum size is <code>R</code>.
 
-Với <code>N = 3</code>, cụm có ba bản sao <code>A</code>, <code>B</code>, <code>C</code>. Nếu <code>W = 2</code>, mỗi lệnh ghi thành công cần ít nhất hai xác nhận theo ngữ nghĩa hệ thống. Nếu <code>R = 2</code>, mỗi lệnh đọc thu thập thông tin từ ít nhất hai bản sao.
+With <code>N = 3</code>, the group has three replicas <code>A</code>, <code>B</code>, <code>C</code>. If <code>W = 2</code>, each successful write requires at least two acknowledgments under system semantics. If <code>R = 2</code>, each read gathers information from at least two replicas.
 
 ~~~text
-Các bản sao của cùng một khóa:
+Replicas of the same key:
   A       B       C
 
-Ghi W=2: A ----- B             (A và B xác nhận)
-Đọc R=2:         B ----- C     (B và C tham gia)
+Write W=2: A ----- B             (A and B acknowledge)
+Read  R=2:         B ----- C     (B and C participate)
 
-Điểm chung: B
+Overlap: B
 ~~~
 
-Nhờ có một bản sao chung, lần đọc **có cơ hội quan sát thông tin từ lần ghi được xác nhận trước đó**, với điều kiện giao thức đọc thực sự sử dụng và hòa giải thông tin ở điểm chung theo ngữ nghĩa đã thiết kế.
+Thanks to an overlapping replica, the read **has an opportunity to observe information from the previously acknowledged write**, provided the read protocol actually uses and reconciles information at that overlapping replica as designed.
 
-Cần tránh ba nhầm lẫn:
+Avoid three common confusions:
 
-1. <code>N</code> thường là replication factor của **khóa/partition**, không phải toàn bộ số node trong cluster.
-2. <code>W</code> nói về **xác nhận mà client chờ**; mức độ dữ liệu đã bền vững trên đĩa hay đã được mọi vùng nhận có thể cần cấu hình riêng.
-3. <code>R</code> là phần của **giao thức đọc**, không nhất thiết đồng nghĩa số kết nối TCP hoặc số row mà Java driver nhận.
+1. <code>N</code> is typically the replication factor of the **key/partition**, not the total number of nodes in the cluster.
+2. <code>W</code> specifies **the acknowledgments the client waits for**; whether data is flushed to disk or replicated across every region may require separate configuration.
+3. <code>R</code> is part of the **read protocol**, not necessarily the number of TCP connections or rows returned to the Java driver.
 
-## 3. Chứng minh công thức R + W > N
+## 3. Proving the Formula R + W > N
 
-Cho hai tập <code>A</code> và <code>B</code> thuộc cùng một nhóm <code>N</code> bản sao, với <code>|A| ≥ W</code> và <code>|B| ≥ R</code>. Theo nguyên lý bao hàm–loại trừ:
+Let two sets <code>A</code> and <code>B</code> belong to the same group of <code>N</code> replicas, with <code>|A| ≥ W</code> and <code>|B| ≥ R</code>. By the inclusion–exclusion principle:
 
 \[
 |A \cap B| = |A| + |B| - |A \cup B|
 \]
 
-Do <code>|A ∪ B| ≤ N</code>, suy ra:
+Since <code>|A ∪ B| ≤ N</code>, it follows that:
 
 \[
 |A \cap B| \ge R + W - N
 \]
 
-Vì thế, nếu:
+Therefore, if:
 
 \[
 \boxed{R + W > N}
 \]
 
-thì <code>|A ∩ B| ≥ 1</code>: **mọi tập xác nhận ghi đủ W và mọi tập tham gia đọc đủ R trong cùng N bản sao bắt buộc giao nhau ít nhất một bản sao**.
+then <code>|A ∩ B| ≥ 1</code>: **every write acknowledgment set of size at least W and every read participation set of size at least R within the same N replicas must overlap on at least one replica**.
 
-### 3.1. Minh họa với N = 3
+### 3.1. Illustration with N = 3
 
 ~~~mermaid
 flowchart LR
-    subgraph Replicas["Nhóm bản sao N = 3"]
+    subgraph Replicas["Replica group N = 3"]
       A["Replica A"]
       B["Replica B"]
       C["Replica C"]
     end
-    W["Ghi W = 2"] --> A
+    W["Write W = 2"] --> A
     W --> B
-    R["Đọc R = 2"] --> B
+    R["Read R = 2"] --> B
     R --> C
 ~~~
 
-Trong ví dụ, <code>B</code> nằm trong cả hai tập. Nhưng bản sao giao nhau **không tự động buộc** giao thức đọc trả về đúng phiên bản mong muốn; cần biết dữ liệu tại replica đó ra sao, giao thức chọn version nào và các thao tác có đồng thời không.
+In the example, <code>B</code> lies in both sets. Yet an overlapping replica **does not automatically force** the read protocol to return the expected version; you must also know what data sits on that replica, how the protocol selects versions, and whether operations overlapped concurrently.
 
-### 3.2. Khi R + W = N thì sao?
+### 3.2. What About When R + W = N?
 
-Với <code>N = 3</code>, <code>W = 2</code> và <code>R = 1</code>:
+With <code>N = 3</code>, <code>W = 2</code>, and <code>R = 1</code>:
 
 ~~~text
-Ghi: A, B
-Đọc: C
+Write: A, B
+Read:  C
 
 R + W = 3 = N
-Không có replica chung.
+No common replica.
 ~~~
 
-Điều kiện <code>R + W ≤ N</code> **không nói rằng mọi lần đọc đều cũ**. Nó nói rằng phép đếm **không bắt buộc hai tập phải giao nhau**; có thể chọn một read set tách rời write set. Trong tình huống mạng và đồng bộ cụ thể, dữ liệu vẫn có thể mới nhờ replica C đã nhận thông tin, nhưng không thể chứng minh chỉ từ công thức.
+The condition <code>R + W ≤ N</code> **does not mean every read is stale**. It states that counting **does not force the two sets to overlap**; a read set disjoint from the write set can be chosen. Under specific network and synchronization conditions, data may still be fresh because replica C already received the update, yet that cannot be proven from the formula alone.
 
-### 3.3. Bảng các cấu hình minh họa
+### 3.3. Illustrative Configuration Table
 
-| N | R | W | R + W > N? | Giao tập đọc–ghi bắt buộc? | Nhận xét |
+| N | R | W | R + W > N? | Guaranteed Read–Write Overlap? | Notes |
 |---:|---:|---:|---|---|---|
-| 3 | 1 | 1 | Không | Không | Ưu tiên chờ ít xác nhận, nhưng có nguy cơ đọc bản sao trễ |
-| 3 | 1 | 2 | Không | Không | Ghi từ hai replica và đọc một replica có thể lệch tập |
-| 3 | 2 | 2 | Có | Có | Lựa chọn quorum phổ biến cho nhóm ba replica |
-| 3 | 3 | 1 | Có | Có | Đọc phải chờ cả ba; thấp tính sẵn sàng khi một replica lỗi |
-| 3 | 1 | 3 | Có | Có | Ghi phải chờ cả ba; dễ thất bại khi một replica không sẵn sàng |
-| 5 | 3 | 3 | Có | Có | Có ít nhất một replica giao nhau |
-| 5 | 2 | 3 | Không | Không | Có thể chọn hai tập không giao nhau |
-| 5 | 2 | 4 | Có | Có | Đọc hai và ghi bốn luôn có ít nhất một replica chung |
-| 6 | 3 | 4 | Có | Có | Không cần cả hai phía đều là majority để đạt giao đọc–ghi |
+| 3 | 1 | 1 | No | No | Waits for few acknowledgments, but risks reading a lagging replica |
+| 3 | 1 | 2 | No | No | Writing to two replicas and reading one can miss the overlap |
+| 3 | 2 | 2 | Yes | Yes | Common quorum choice for a three-replica group |
+| 3 | 3 | 1 | Yes | Yes | Reads must wait for all three; low availability when one replica fails |
+| 3 | 1 | 3 | Yes | Yes | Writes must wait for all three; fails easily when one replica is unavailable |
+| 5 | 3 | 3 | Yes | Yes | At least one overlapping replica |
+| 5 | 2 | 3 | No | No | Disjoint sets can be selected |
+| 5 | 2 | 4 | Yes | Yes | Reading two and writing four always shares at least one replica |
+| 6 | 3 | 4 | Yes | Yes | Both sides do not need to be majorities to achieve read–write overlap |
 
-Bảng chỉ đánh giá **đại số giao tập**. Từ cột cuối không suy ra ngay “linearizable”, “không mất dữ liệu” hoặc “chịu được chính xác k node lỗi”.
+This table evaluates **only set-intersection algebra**. From the final column, never immediately infer “linearizable”, “zero data loss”, or “survives exactly k node failures”.
 
-## 4. Hai điều kiện giao tập khác: đọc–đọc và ghi–ghi
+## 4. Two Other Intersection Conditions: Read–Read and Write–Write
 
-Công thức <code>R + W &gt; N</code> chứng minh **giao của một tập đọc và một tập ghi**.
+The formula <code>R + W &gt; N</code> proves **intersection between one read set and one write set**.
 
-Nếu giao thức yêu cầu **mọi hai quorum ghi phải giao nhau**, điều kiện là:
+If a protocol requires **every two write quorums to intersect**, the condition is:
 
 \[
 2W > N
 \]
 
-Nếu yêu cầu **mọi hai quorum đọc giao nhau**, điều kiện tương ứng:
+If it requires **every two read quorums to intersect**, the corresponding condition is:
 
 \[
 2R > N
 \]
 
-Các điều kiện này hữu ích trong việc phân tích thuật toán quorum, nhưng **giao nhau không tự tạo ra cơ chế khóa, so phiên bản hay phát hiện xung đột**. Hai writer đồng thời có thể cùng gửi lệnh; nếu datastore áp dụng quy tắc last-write-wins hoặc hòa giải khác, việc quorum ghi giao nhau vẫn chưa đủ để khẳng định hệ thống từ chối một thao tác bị xung đột.
+These conditions are useful when analyzing quorum algorithms, yet **intersection does not by itself create locking, version comparison, or conflict detection**. Two concurrent writers can submit commands simultaneously; if the datastore applies last-write-wins or another reconciliation rule, intersecting write quorums are still insufficient to claim the system rejects a conflicting operation.
 
-Các thuật toán có thể dùng cấu trúc quorum khác nhau (majority, weighted quorum, flexible quorum). Trong một số thuật toán đồng thuận, điều kiện giao giữa các loại quorum còn phải xét **vai trò của pha chuẩn bị và pha chấp nhận**, không thể thay bằng ba số <code>R, W, N</code> chung cho mọi trường hợp.
+Protocols can use different quorum structures (majority, weighted quorum, flexible quorum). In some consensus algorithms, intersection requirements across quorum types must also account for **the roles of prepare and accept phases**, rather than substituting three generic numbers <code>R, W, N</code> for all cases.
 
-## 5. Công thức chứng minh điều gì, và cần những giả định nào?
+## 5. What Does the Formula Prove, and What Assumptions Are Required?
 
-Có thể dùng <code>R + W &gt; N</code> như một **bước trong chứng minh khả năng nhìn thấy thông tin của ghi đã xác nhận** khi thỏa các giả định:
+You can use <code>R + W &gt; N</code> as **one step in proving visibility of acknowledged writes** when these assumptions hold:
 
-1. **Cùng tập bản sao:** cả hai quorum đều chọn từ đúng một nhóm <code>N</code> replica chịu trách nhiệm cho khóa hoặc partition đang xét.
-2. **Membership ổn định hoặc được quản lý đúng:** khi nhóm bản sao chuyển topology, thuật toán có cơ chế bảo đảm các quorum hợp lệ giữa phiên bản membership vẫn giao nhau.
-3. **Ghi đã thực sự được chấp nhận theo ngữ nghĩa của hệ thống:** các xác nhận thuộc lần ghi đang xét, có định danh và version phù hợp.
-4. **Đọc sử dụng các câu trả lời cần thiết:** nó không trả ngay một bản sao cũ rồi bỏ qua thông tin từ bản sao giao nhau khi chính sách yêu cầu hòa giải.
-5. **Hòa giải theo version đúng:** dữ liệu cũ/mới được phân biệt và chọn dựa trên quy tắc có ý nghĩa (version, causal order hoặc giao thức đồng thuận) chứ không chỉ so timestamp không đáng tin.
-6. **Thứ tự thời gian thao tác được xác định:** nếu yêu cầu “đọc sau ghi”, thao tác ghi phải hoàn tất trước khi lần đọc bắt đầu. Với ghi và đọc chồng lấn, kết quả có thể tuân các quy tắc khác.
-7. **Lỗi và phục hồi theo hợp đồng:** crash, dữ liệu chưa flush, hinted handoff, tombstone, xóa và sửa chữa bản sao đều phải được xét trong cách triển khai.
+1. **Same replica set:** both quorums are chosen from the exact same group of <code>N</code> replicas responsible for the key or partition under consideration.
+2. **Stable or properly managed membership:** when replica membership changes topology, the algorithm ensures valid quorums across membership epochs still intersect.
+3. **Write truly accepted under system semantics:** acknowledgments belong to the write in question, with appropriate identity and version.
+4. **Read uses the required responses:** it does not immediately return a stale copy while ignoring information from the overlapping replica when the policy requires reconciliation.
+5. **Correct version reconciliation:** older and newer data are distinguished and selected using meaningful rules (versions, causal order, or consensus protocol) rather than untrusted timestamps alone.
+6. **Defined real-time operation order:** if requiring “read-after-write”, the write must finish before the read begins. For overlapping writes and reads, outcomes can follow other rules.
+7. **Failures and recovery match the contract:** crashes, unflushed data, hinted handoff, tombstones, deletes, and replica repair must all be accounted for in the implementation.
 
-Nếu một trong các giả định không đúng, phép đếm vẫn đúng về **tập hợp trừu tượng**, nhưng không còn đủ để suy luận mạnh về dữ liệu trả về.
+If any assumption fails, set counting remains valid on **abstract sets**, yet is no longer enough for strong conclusions about returned data.
 
-### 5.1. Giao tập không đồng nghĩa “đọc luôn thấy mới nhất”
+### 5.1. Intersection Does Not Mean “Reads Always See the Latest”
 
-Hình dung write <code>W1</code> ghi giá trị <code>PAID</code> và được xác nhận. Sau đó có một write <code>W2</code> đồng thời hoặc được gửi từ client khác. Nếu hai ghi được đánh thứ tự bằng đồng hồ nguồn có sai lệch, datastore dùng timestamp hoặc cơ chế hòa giải đặc thù, một replica có thể trả một phiên bản không phù hợp với mong đợi “ghi sau trên đồng hồ người dùng luôn thắng”.
+Imagine write <code>W1</code> writes <code>PAID</code> and is acknowledged. Then a concurrent write <code>W2</code> arrives from another client. If the two writes are ordered by source clocks with skew, or the datastore uses timestamps or specialized reconciliation rules, a replica might return a version inconsistent with “the later write on the user's clock always wins”.
 
-Để hứa linearizability, hệ thống cần bảo đảm một **thứ tự duy nhất tương thích với thứ tự thực của những thao tác không chồng lấn**. Một phép đếm replica không thực hiện việc sắp thứ tự này.
+To promise linearizability, the system must guarantee a **single total order compatible with the real-time order of non-overlapping operations**. Counting replicas does not establish that total order.
 
-### 5.2. Chọn quorum để đọc và đọc theo cùng N
+### 5.2. Choosing Read and Write Quorums Over the Same N
 
-Một trường hợp dễ nhầm là đọc ở datacenter A, ghi ở datacenter B. Nếu hai nơi có các tập replica địa phương **khác nhau**, việc hai phía cùng gọi chính sách <code>LOCAL_QUORUM</code> không có nghĩa hai tập này giao nhau. Phải áp dụng phép tính trong **cùng phạm vi replication**.
+A common pitfall is reading in datacenter A while writing in datacenter B. If the two locations use **disjoint** local replica sets, both sides configuring <code>LOCAL_QUORUM</code> does not mean those two sets intersect. You must apply the arithmetic within **the same replication scope**.
 
-### 5.3. Một bản sao giao nhau có thể không còn giá trị cũ
+### 5.3. An Overlapping Replica Might No Longer Hold the Old Value
 
-Một replica ở giao tập có thể đã nhận write mới hơn, một tombstone, hoặc được sửa chữa sau sự cố. Giao thức đọc cần quyết định version nào hợp lệ. Do đó, “đọc lấy được ít nhất một replica đã từng xác nhận W1” là phát biểu yếu hơn “đọc trả về đúng W1”, càng yếu hơn “đọc trả về giá trị phù hợp với một lịch sử tuyến tính của tất cả thao tác”.
+A replica in the intersection might have received a newer write, a tombstone, or been repaired after an outage. The read protocol must decide which version is valid. Thus, “the read reached at least one replica that once acknowledged W1” is a weaker statement than “the read returns W1 itself”, and even weaker than “the read returns a value consistent with a linearizable history of all operations”.
 
-## 6. Quorum không đồng nghĩa linearizability, serializability hay durability
+## 6. Quorums Do Not Mean Linearizability, Serializability, or Durability
 
-Ba khái niệm thường bị trộn:
+Frequently conflated concepts:
 
-| Khái niệm | Câu hỏi nó trả lời | Quorum có tự cung cấp không? |
+| Concept | Question It Answers | Does Quorum Provide It Automatically? |
 |---|---|---|
-| **Quorum intersection** | Hai tập replica có chung thành viên không? | Có thể suy từ đếm tập hợp |
-| **Read-your-writes** | Client đọc sau khi tự ghi có thấy thay đổi của mình không? | Cần xem đường đọc, session, cache và chính sách thực tế |
-| **Monotonic reads** | Một client có tránh đọc phiên bản cũ hơn phiên bản vừa thấy không? | Cần cơ chế session/version |
-| **Linearizability** | Mỗi thao tác có thể coi như xảy ra nguyên tử theo thứ tự thời gian thực không? | Không chỉ từ công thức |
-| **Serializability** | Nhiều transaction đồng thời có thể quy về một thứ tự tuần tự tương đương không? | Không; là bảo đảm về transaction |
-| **Durability** | Ghi đã xác nhận có sống sót sau crash/mất điện theo tiêu chí nào? | Không; phụ thuộc write path, persistence và replication |
-| **Eventual consistency** | Nếu ngừng ghi, các bản sao có hội tụ về dữ liệu chung không? | Phụ thuộc cơ chế đồng bộ/hòa giải |
-| **Atomic conditional write / CAS** | Hai writer cùng điều kiện có thể cùng thành công không? | Cần giao thức điều kiện/đồng thuận, không chỉ R+W>N |
+| **Quorum intersection** | Do two replica sets share a member? | Can be inferred from set counting |
+| **Read-your-writes** | Does a client reading after its own write see its change? | Must check read path, session, cache, and actual policy |
+| **Monotonic reads** | Does a client avoid reading an older version than one just seen? | Requires session/version mechanisms |
+| **Linearizability** | Can each operation be viewed as occurring atomically in real-time order? | Not from the formula alone |
+| **Serializability** | Can multiple concurrent transactions be reduced to an equivalent serial order? | No; this is a transaction guarantee |
+| **Durability** | Do acknowledged writes survive crashes/power loss per criteria? | No; depends on write path, persistence, and replication |
+| **Eventual consistency** | If writes stop, do replicas converge to shared data? | Depends on synchronization/reconciliation mechanisms |
+| **Atomic conditional write / CAS** | Can two writers with the same precondition both succeed? | Requires conditional/consensus protocol, not just R+W>N |
 
-Ví dụ một hệ thống có <code>R=2</code>, <code>W=2</code>, <code>N=3</code> nhưng không dùng compare-and-set. Hai thread đọc cùng <code>version=7</code> rồi ghi đè theo last-write-wins; điều kiện giao tập không ngăn lost update ở tầng nghiệp vụ.
+For example, a system with <code>R=2</code>, <code>W=2</code>, <code>N=3</code> without compare-and-set: two threads read the same <code>version=7</code> and overwrite each other under last-write-wins; quorum intersection does not prevent lost updates at the business level.
 
-Nếu bất biến là “không thanh toán hai lần”, cần thêm idempotency key, unique constraint hoặc giao dịch/compare-and-set theo khả năng datastore. Thay đổi consistency level đơn thuần chưa giải quyết được bất biến này.
+If the invariant is “never charge twice”, you need an idempotency key, unique constraint, or transactions/compare-and-set per datastore capabilities. Merely changing consistency levels does not enforce that invariant.
 
-## 7. Cassandra: nơi công thức R, W, N gần với cấu hình Java nhất
+## 7. Cassandra: Where R, W, N Closest Maps to Java Configuration
 
-Apache Cassandra là một ví dụ thực tế về consistency level có thể chọn **cho từng thao tác**. Cassandra tổ chức dữ liệu theo partition và replication factor, còn driver Java lựa chọn consistency level khi đọc/ghi.
+Apache Cassandra is a practical example where consistency level can be selected **per operation**. Cassandra organizes data by partition and replication factor, while the Java driver chooses consistency levels on reads and writes.
 
-### 7.1. Ví dụ keyspace có replication factor ba trong một datacenter
+### 7.1. Example Keyspace with Replication Factor Three in One Datacenter
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop
@@ -202,31 +202,31 @@ CREATE TABLE IF NOT EXISTS shop.order_state (
 );
 ~~~
 
-Ở đây <code>N=3</code> cho một partition trong datacenter <code>dc1</code>, **nếu** topology và replication strategy thực sự có ba bản sao khả dụng theo thiết kế. Với keyspace có nhiều datacenter, không suy tất cả replica thuộc cùng một nhóm có thể được hai quorum địa phương chọn từ đó.
+Here <code>N=3</code> for a partition in datacenter <code>dc1</code>, **provided** the topology and replication strategy actually have three available replicas as designed. With multi-datacenter keyspaces, do not assume all replicas belong to one shared group from which two local quorums pick.
 
-### 7.2. Các consistency level thường gặp
+### 7.2. Common Consistency Levels
 
-| Consistency level | Cách hiểu theo phạm vi | Điều cần chú ý |
+| Consistency Level | Scoped Interpretation | Points to Watch |
 |---|---|---|
-| <code>ONE</code> | Chờ một replica đáp ứng | Nhanh và dễ sẵn sàng hơn trong nhiều tình huống, nhưng có thể đọc dữ liệu cũ |
-| <code>TWO</code>, <code>THREE</code> | Chờ số lượng replica tương ứng | Phải đối chiếu số replica thực tế và topology |
-| <code>QUORUM</code> | Quorum theo replication factor của keyspace trên các DC liên quan | Có thể đòi phản hồi xuyên vùng và tăng latency |
-| <code>LOCAL_QUORUM</code> | Quorum trong datacenter địa phương của coordinator | Phù hợp nhiều workload nội vùng; không tự đảm bảo đọc mới khi truy cập DC khác |
-| <code>ALL</code> | Chờ tất cả replica theo chính sách | Write/read availability có thể giảm mạnh khi replica lỗi |
-| <code>EACH_QUORUM</code> | Quorum ở từng datacenter (áp dụng phù hợp chủ yếu cho ghi) | Đắt hơn khi liên vùng; không xem là một default cho mọi truy vấn |
-| <code>SERIAL</code>, <code>LOCAL_SERIAL</code> | Consistency dùng cho pha serial/Paxos của lightweight transaction | Là cơ chế khác với regular read/write consistency level |
+| <code>ONE</code> | Waits for one replica to respond | Faster and more available in many situations, yet can read stale data |
+| <code>TWO</code>, <code>THREE</code> | Waits for the respective number of replicas | Must verify against actual replica count and topology |
+| <code>QUORUM</code> | Quorum over the keyspace's replication factor across relevant DCs | May require cross-region responses and raise latency |
+| <code>LOCAL_QUORUM</code> | Quorum in the coordinator's local datacenter | Suits many intra-region workloads; does not guarantee fresh reads when accessing another DC |
+| <code>ALL</code> | Waits for all replicas per policy | Write/read availability can drop sharply if a replica fails |
+| <code>EACH_QUORUM</code> | Quorum in every datacenter (applicable primarily to writes) | Costlier across regions; do not treat as a universal default |
+| <code>SERIAL</code>, <code>LOCAL_SERIAL</code> | Consistency used for the serial/Paxos phase of lightweight transactions | A distinct mechanism from regular read/write consistency levels |
 
-Với replication factor <code>N</code> trong một phạm vi quorum phù hợp, số xác nhận cho quorum cơ bản là:
+With replication factor <code>N</code> in an appropriate quorum scope, the required count for a basic quorum is:
 
 \[
 Q = \lfloor N/2 \rfloor + 1
 \]
 
-Nếu <code>N=3</code>, <code>Q=2</code>. Nếu <code>N=5</code>, <code>Q=3</code>. Khi cả đọc và ghi dùng quorum tương ứng trong cùng nhóm, <code>R + W &gt; N</code> đúng về giao tập.
+If <code>N=3</code>, <code>Q=2</code>. If <code>N=5</code>, <code>Q=3</code>. When both reads and writes use corresponding quorums in the same group, <code>R + W &gt; N</code> holds for intersection.
 
-### 7.3. Ghi và đọc với LOCAL_QUORUM bằng Java Driver 4.x
+### 7.3. Writing and Reading with LOCAL_QUORUM in Java Driver 4.x
 
-Ví dụ dùng <code>Apache Cassandra Java Driver</code> với <code>CqlSession</code> được quản lý ở tầng ứng dụng. Giả sử session đã cấu hình đúng local datacenter <code>dc1</code> và keyspace <code>shop</code>.
+Example using <code>Apache Cassandra Java Driver</code> with an application-managed <code>CqlSession</code>. Assume the session is properly configured for local datacenter <code>dc1</code> and keyspace <code>shop</code>.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -270,13 +270,13 @@ final class CassandraOrderState {
 }
 ~~~
 
-Code trên cho thấy cách **yêu cầu consistency level** ở mỗi thao tác. Nó chưa chứng minh không mất cập nhật khi nhiều writer cạnh tranh: <code>INSERT</code> với cùng khóa có thể ghi đè theo quy tắc xung đột của Cassandra. Trường <code>version</code> chỉ là dữ liệu nếu không được kiểm tra bằng điều kiện nguyên tử.
+The code above shows how to **request a consistency level** per operation. It does not prove lost updates cannot happen when multiple writers contend: <code>INSERT</code> with the same key can overwrite under Cassandra's conflict rules. The <code>version</code> field is merely data unless checked by an atomic condition.
 
-Cũng cần xác định câu lệnh thành công đang chờ bao nhiêu replica theo topology và kiểm tra timeout/unavailable. Bỏ qua exception hoặc retry không có chiến lược có thể khiến ứng dụng suy sai về trạng thái dữ liệu.
+Also verify how many replicas a successful statement actually waits on under your topology, and handle timeouts/unavailable errors. Ignoring exceptions or retrying without a strategy can mislead the application about data state.
 
-### 7.4. Local quorum khác quorum toàn cụm
+### 7.4. Local Quorum Differs from Cluster-Wide Quorum
 
-Giả sử keyspace sao chép ở hai datacenter:
+Suppose a keyspace replicates across two datacenters:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop_multi_dc
@@ -287,7 +287,7 @@ WITH replication = {
 };
 ~~~
 
-Một write <code>LOCAL_QUORUM</code> ở <code>dc_east</code> có thể được xác nhận bởi hai trong ba replica phía đông. Một read <code>LOCAL_QUORUM</code> ở <code>dc_west</code> có thể nhận phản hồi từ hai replica phía tây. **Hai tập này không có thành viên chung**, mặc dù mỗi tập đều là quorum nội vùng.
+A <code>LOCAL_QUORUM</code> write in <code>dc_east</code> can be acknowledged by two of the three eastern replicas. A <code>LOCAL_QUORUM</code> read in <code>dc_west</code> can gather responses from two western replicas. **These two sets share no common member**, even though each is a local quorum.
 
 ~~~text
 dc_east: E1 E2 E3          dc_west: W1 W2 W3
@@ -295,15 +295,15 @@ dc_east: E1 E2 E3          dc_west: W1 W2 W3
 Write LOCAL_QUORUM: E1 E2
 Read  LOCAL_QUORUM:                    W1 W2
 
-Không có giao tập trực tiếp.
-Việc nhìn thấy bản ghi còn tùy cơ chế nhân bản liên vùng và trạng thái đồng bộ.
+No direct intersection.
+Record visibility depends on cross-region replication and synchronization state.
 ~~~
 
-Do vậy không được lấy <code>R=2</code>, <code>W=2</code>, <code>N=3</code> rồi hứa read-your-writes khi client viết ở một DC và ngay lập tức đọc ở DC khác. Hợp đồng phải nói rõ đọc/ghi trong vùng nào, khả năng chuyển vùng và độ trễ chấp nhận được.
+Hence, never cite <code>R=2</code>, <code>W=2</code>, <code>N=3</code> and promise read-your-writes when a client writes in one DC and immediately reads in another DC. Contracts must clarify which region handles reads/writes, failover across regions, and acceptable lag.
 
-### 7.5. Ghi có điều kiện: lightweight transaction
+### 7.5. Conditional Writes: Lightweight Transactions
 
-Nếu yêu cầu “chỉ chuyển CREATED → PAID khi version còn bằng 7”, cần cơ chế compare-and-set. Cassandra hỗ trợ **lightweight transaction (LWT)** qua câu lệnh có điều kiện <code>IF</code> và giao thức Paxos.
+If the requirement is “only transition CREATED → PAID when version is still 7”, you need compare-and-set. Cassandra supports **lightweight transactions (LWT)** via <code>IF</code> clauses and the Paxos protocol.
 
 ~~~sql
 UPDATE shop.order_state
@@ -312,7 +312,7 @@ WHERE order_id = 'ord-17'
 IF status = 'CREATED' AND version = 7;
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -332,52 +332,52 @@ ResultSet result = session.execute(
 
 boolean applied = result.wasApplied();
 if (!applied) {
-    // Điều kiện đã không thỏa. Không coi đó là thành công.
+    // Condition was not satisfied. Do not treat as success.
 }
 ~~~
 
-Hai phần cần phân biệt:
+Two settings to distinguish:
 
-- <code>LOCAL_SERIAL</code> (hoặc <code>SERIAL</code> với phạm vi tương ứng) quy định phạm vi serial consistency cho phần LWT.
-- <code>LOCAL_QUORUM</code> quy định regular consistency cho phần dữ liệu của thao tác.
+- <code>LOCAL_SERIAL</code> (or <code>SERIAL</code> with its corresponding scope) specifies the serial consistency scope for the LWT phase.
+- <code>LOCAL_QUORUM</code> specifies regular consistency for the data phase of the operation.
 
-Đánh giá phạm vi consistency khi dùng nhiều datacenter; không mặc định <code>LOCAL_SERIAL</code> bảo đảm một bất biến toàn cầu trên các DC. LWT tốn thêm bước trao đổi so với ghi thường và phù hợp với trường hợp thật sự cần CAS, không thay thế mọi lệnh ghi.
+Evaluate consistency scope in multi-datacenter setups; do not assume <code>LOCAL_SERIAL</code> guarantees a global invariant across all DCs. LWT adds extra message exchanges compared to regular writes and fits cases truly requiring CAS, not every write command.
 
-**Chú ý:** serial consistency của LWT là bảo đảm theo phạm vi thích hợp, không biến mọi thao tác trên toàn keyspace thành một transaction nhiều partition. Với read-after-CAS đặc biệt nhạy cảm, cần xem xét loại đọc và mức serial consistency được dùng, không suy từ một lần regular read bất kỳ.
+**Caution:** LWT serial consistency is a scoped guarantee; it does not turn operations across an entire keyspace into multi-partition transactions. For especially sensitive read-after-CAS flows, review the read type and serial consistency level used rather than inferring from an arbitrary regular read.
 
-## 8. Cassandra quorum và các giới hạn thực thi
+## 8. Cassandra Quorums and Execution Limits
 
-### 8.1. Timestamp, last-write-wins và ghi đồng thời
+### 8.1. Timestamps, Last-Write-Wins, and Concurrent Writes
 
-Cassandra có cơ chế hòa giải các phiên bản theo timestamp và quy tắc xung đột tương ứng. Khi hai writer gửi giá trị cho cùng cột, kết quả cuối có thể phụ thuộc timestamp mà không phản ánh “request nào tới máy chủ cuối cùng” theo mong đợi của người dùng.
+Cassandra reconciles versions by timestamps and corresponding conflict rules. When two writers submit values for the same column, the final outcome can depend on timestamps rather than reflecting “which request reached the server last” as a user expects.
 
-Ngay cả khi cả hai writer dùng <code>LOCAL_QUORUM</code>, giao giữa tập replica không có nghĩa phép ghi sau là một CAS. Nếu không thể cho phép lost update, sử dụng điều kiện version qua LWT hoặc thay đổi mô hình nghiệp vụ.
+Even if both writers use <code>LOCAL_QUORUM</code>, overlapping replica sets do not turn a later write into a CAS. If lost updates are unacceptable, enforce version conditions via LWT or adjust the business model.
 
-### 8.2. Tombstone, TTL và sửa chữa bản sao
+### 8.2. Tombstones, TTL, and Replica Repair
 
-Cassandra dùng tombstone cho xóa/TTL. Khi replica vắng mặt, thao tác sửa chữa dữ liệu, read repair theo phiên bản/cấu hình và tiến trình compaction ảnh hưởng đến khả năng hội tụ. Chỉ cấu hình quorum không cho phép bỏ qua repair/anti-entropy, tombstone retention, topology changes hoặc lưu lượng ghi trong thời gian replica lỗi.
+Cassandra uses tombstones for deletes and TTLs. When a replica is absent, data repair, read repair per version/config, and compaction all affect convergence. Merely configuring quorum does not allow ignoring anti-entropy repair, tombstone retention, topology changes, or write volume while replicas are down.
 
-Một bản ghi đã bị xóa không được coi là “chưa từng tồn tại” chỉ vì một replica chưa biết tombstone. Thiết kế phải kiểm thử cả đường xóa, retry và phục hồi node lâu ngày.
+A deleted record must not be treated as “never existed” simply because one replica has not seen the tombstone yet. Designs must test delete paths, retries, and recovery of long-absent nodes.
 
-### 8.3. Quorum timeout không đồng nghĩa ghi không xảy ra
+### 8.3. Quorum Timeout Does Not Mean the Write Did Not Happen
 
-Ví dụ ghi <code>LOCAL_QUORUM</code> chờ hai xác nhận nhưng client chỉ thấy một trước deadline. Một số replica có thể vẫn ghi; một xác nhận khác có thể đến muộn hoặc bị mất trên mạng. Lỗi timeout ở Java không phải bằng chứng rằng dữ liệu chưa thay đổi.
+For example, a <code>LOCAL_QUORUM</code> write waits for two acknowledgments, yet the client sees only one before the deadline. Some replicas may still have written; another acknowledgment may arrive late or get lost on the network. A Java timeout exception is not proof that data remained unchanged.
 
-Không retry thao tác không idempotent một cách vô điều kiện. Dùng operation ID, điều kiện ghi, reconciliation và chính sách retry đúng với semantics của thao tác.
+Never retry non-idempotent operations unconditionally. Use operation IDs, conditional writes, reconciliation, and retry policies aligned with operation semantics.
 
-### 8.4. Hinted handoff không biến mất phí trả nợ nhất quán
+### 8.4. Hinted Handoff Does Not Eliminate Consistency Maintenance Costs
 
-Khi một replica tạm vắng, Cassandra có thể giữ hint theo cấu hình để hỗ trợ đồng bộ về sau. Điều này không đảm bảo mọi dữ liệu cũ được tự sửa dưới bất kỳ lịch sử lỗi nào hoặc thay thế việc duy trì repair. Không thể lấy <code>R+W>N</code> làm lý do bỏ qua giới hạn thời gian vắng mặt và vòng đời tombstone.
+When a replica is temporarily unavailable, Cassandra can store hints per configuration to assist later synchronization. This does not guarantee all stale data self-heals under arbitrary failure histories or replace regular repairs. You cannot use <code>R+W>N</code> as an excuse to ignore outage duration limits and tombstone lifecycles.
 
-## 9. MongoDB: majority write/read concern không đồng nhất với R+W>N
+## 9. MongoDB: Majority Write/Read Concerns Are Not Identical to R+W>N
 
-MongoDB là document database có cơ chế replica set, primary và secondary; MongoDB driver không cung cấp một bộ số <code>R</code>, <code>W</code> để mỗi câu query tham gia tùy ý vào quorum theo mô hình Cassandra.
+MongoDB is a document database using replica sets, primaries, and secondaries; the MongoDB driver does not expose numeric <code>R</code> and <code>W</code> knobs for each query to participate arbitrarily in Cassandra-style quorums.
 
-### 9.1. Majority write concern
+### 9.1. Majority Write Concern
 
-Khi đặt <code>w: "majority"</code>, ứng dụng yêu cầu mức xác nhận ghi gắn với majority của các thành viên có quyền biểu quyết dữ liệu theo quy tắc replica set và cấu hình liên quan. Cần phân biệt mức xác nhận với cấu hình journal, durability và quá trình thay đổi primary.
+Setting <code>w: "majority"</code> requests write acknowledgment tied to a majority of data-bearing voting members under replica set rules and relevant settings. Distinguish acknowledgment level from journaling configuration, durability, and primary election transitions.
 
-Ví dụ với MongoDB Java Driver:
+Example with MongoDB Java Driver:
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -395,19 +395,19 @@ orders.updateOne(
         Updates.set("status", "PAID"));
 ~~~
 
-Ví dụ chỉ thể hiện **mức xác nhận ghi**. Không có điều kiện version, nên vẫn có thể ghi đè khi hai writer đồng thời. Cũng cần xác định <code>database</code>, <code>MongoClient</code> và topology ở ứng dụng; không tạo client mới cho từng request.
+This example illustrates only the **write acknowledgment level**. Without a version filter, concurrent writers can still overwrite each other. You must also manage <code>database</code>, <code>MongoClient</code>, and topology in the application; never create a new client per request.
 
-### 9.2. Read concern majority và linearizable
+### 9.2. Read Concern Majority and Linearizable
 
-MongoDB có các mức read concern như <code>local</code>, <code>majority</code>, <code>snapshot</code> và <code>linearizable</code>, với điều kiện dùng và bảo đảm khác nhau.
+MongoDB offers read concerns such as <code>local</code>, <code>majority</code>, <code>snapshot</code>, and <code>linearizable</code>, each with distinct prerequisites and guarantees.
 
-Đặc biệt:
+Specifically:
 
-- <code>readConcern: "majority"</code> hướng tới dữ liệu được majority thừa nhận ở phạm vi tài liệu/snapshot theo cơ chế MongoDB; **không tự hứa rằng lần đọc luôn phản ánh ghi có thời điểm thực mới nhất**.
-- <code>readConcern: "linearizable"</code> được thiết kế cho đọc đơn tài liệu qua primary dưới các điều kiện hỗ trợ, thường kết hợp với majority writes để đạt bảo đảm tuyến tính theo tài liệu. Cần timeout rõ ràng vì nó có thể phải chờ trong điều kiện mất quorum.
-- Nếu ứng dụng đọc secondary hoặc sử dụng cache bên ngoài, lời hứa quan sát sau ghi cần xét thêm read preference, phiên session và topology.
+- <code>readConcern: "majority"</code> targets majority-acknowledged data at the document/snapshot scope under MongoDB's mechanism; **it does not by itself promise reads always reflect the latest real-time write**.
+- <code>readConcern: "linearizable"</code> is designed for single-document reads via the primary under supported conditions, typically paired with majority writes to achieve per-document linearizability. Set explicit timeouts because it may block when quorum is lost.
+- If the application reads secondaries or uses external caches, post-write observation promises must also account for read preference, sessions, and topology.
 
-Có thể cấu hình read concern majority qua driver:
+Majority read concern can be configured via the driver:
 
 ~~~java
 import com.mongodb.ReadConcern;
@@ -421,50 +421,50 @@ MongoCollection<Document> majorityReads = database
         .withReadPreference(ReadPreference.primary());
 ~~~
 
-Không dùng công thức <code>R+W>N</code> để suy ra <code>majorityReads</code> mặc nhiên linearizable. Đây là hai hệ thống và giao thức khác nhau.
+Do not apply <code>R+W>N</code> to assume <code>majorityReads</code> is automatically linearizable. These are two different systems and protocols.
 
-### 9.3. Causal consistency theo session
+### 9.3. Session-Based Causal Consistency
 
-Nếu use case cần “tôi vừa ghi đơn, sau đó đọc lại trong luồng xử lý của tôi”, MongoDB sessions với causal consistency và read/write concerns phù hợp có thể hỗ trợ các bảo đảm như read-your-writes theo hợp đồng. Cần truyền session đúng qua các operation liên quan, và không coi mọi request độc lập ở các service khác nhau là tự chia sẻ cùng một causal history.
+If a use case needs “I just wrote the order, then read it back in my flow”, MongoDB sessions with causal consistency and compatible read/write concerns can support guarantees such as read-your-writes per contract. Pass the session properly across related operations, and do not assume independent requests across separate services automatically share one causal history.
 
-Nếu cần nguyên tử nhiều tài liệu, đánh giá transaction tương ứng; đa replica không làm cho hai lệnh cập nhật độc lập trở thành một transaction.
+If multi-document atomicity is required, evaluate transactions accordingly; having multiple replicas does not turn two independent update calls into a single transaction.
 
-## 10. Redis: WAIT không phải “W quorum” của Cassandra
+## 10. Redis: WAIT Is Not Cassandra's “W Quorum”
 
-Redis thường cung cấp replication bất đồng bộ từ primary tới replica. Một số lệnh hỗ trợ chờ replica xác nhận việc nhận các ghi trước đó trên kết nối, ví dụ <code>WAIT</code>. Tuy nhiên, **acknowledgment của replication không tự tạo ra strong consistency hay bảo đảm tồn tại sau failover**.
+Redis commonly provides asynchronous replication from primary to replicas. Some commands wait for replicas to acknowledge receiving preceding writes on the connection, such as <code>WAIT</code>. However, **replication acknowledgment does not automatically create strong consistency or guarantee survival across failover**.
 
-Ví dụ ở Redis CLI:
+Redis CLI example:
 
 ~~~text
 SET order:ord-17:status PAID
 WAIT 1 1000
 ~~~
 
-<code>WAIT 1 1000</code> yêu cầu đợi tối đa một khoảng thời gian (mili giây) để một replica xác nhận lượng dữ liệu replication tương ứng; kết quả là số replica đã xác nhận theo ngữ nghĩa lệnh. Việc trả về ít hơn số yêu cầu cần được ứng dụng xử lý.
+<code>WAIT 1 1000</code> waits up to a timeout (in milliseconds) for one replica to acknowledge the corresponding replication offset; it returns the count of replicas that acknowledged per command semantics. Returning fewer than requested must be handled by the application.
 
-Những điều **không** thể suy ra chỉ từ <code>WAIT</code>:
+What **cannot** be inferred from <code>WAIT</code> alone:
 
-- Replica đã fsync dữ liệu vào đĩa với mức durability mong muốn.
-- Một failover bất kỳ sẽ luôn chọn replica chứa write đó.
-- Một client đọc từ replica khác sẽ ngay lập tức thấy giá trị.
-- Hai client ghi đồng thời đã được giải quyết bằng transaction nhiều node.
-- Có một tập <code>N</code> cố định với <code>R+W>N</code> như mô hình quorum đọc/ghi.
+- Replicas have fsynced data to disk with the desired durability.
+- Any failover will always elect a replica holding that write.
+- A client reading from another replica will immediately see the value.
+- Two concurrent writers are resolved by a multi-node transaction.
+- A fixed set of size <code>N</code> exists satisfying <code>R+W>N</code> as in read/write quorum models.
 
-Redis có cơ chế persistence riêng (RDB, AOF, cấu hình fsync) và ở một số môi trường có lệnh/cấu hình chờ AOF; bảo đảm phải dựa trên phiên bản Redis, topology, cách failover và nhu cầu thực tế.
+Redis has its own persistence mechanisms (RDB, AOF, fsync settings) and in some environments commands/configs to wait on AOF; guarantees must be grounded in the actual Redis version, topology, failover setup, and operational needs.
 
-Nếu Redis được dùng làm cache phía trước MongoDB, **nguồn sự thật** thường là MongoDB. Cache hit có thể stale, Redis WAIT không làm hai datastore có một transaction chung.
+When Redis acts as a cache in front of MongoDB, the **source of truth** is typically MongoDB. Cache hits can be stale, and Redis `WAIT` does not merge two datastores into one shared transaction.
 
-### 10.1. Tránh nhầm quorum khóa phân tán
+### 10.1. Avoid Conflating Distributed Lock Quorums
 
-Dùng nhiều Redis node để giữ lock theo một thuật toán cụ thể là một vấn đề khác với “R bản sao đọc và W bản sao ghi”. Khi thiết kế khóa phân tán, cần xét TTL khóa, clock drift, network partition, token fencing và tính đúng đắn của tài nguyên được bảo vệ. Không lấy bất đẳng thức <code>R+W>N</code> làm chứng minh thay thế cho giao thức khóa.
+Using multiple Redis nodes to hold locks under a specific algorithm is a different problem from “R replicas read and W replicas write”. When designing distributed locks, analyze lock TTL, clock drift, network partitions, fencing tokens, and correctness at the protected resource. Never treat the inequality <code>R+W>N</code> as a substitute proof for a locking protocol.
 
-## 11. Neo4j: quorum phục vụ đồng thuận của cluster, đọc có bookmark
+## 11. Neo4j: Quorums Serve Cluster Consensus, Reads Use Bookmarks
 
-Neo4j cluster có cơ chế quản lý leadership, replication và commit theo chế độ triển khai/phiên bản. Khả năng tiếp nhận ghi có thể phụ thuộc quorum thành viên tham gia đồng thuận. Nhưng Java driver Neo4j không cho caller đặt tùy ý <code>R=2, W=2, N=3</code> theo từng truy vấn giống mô hình Cassandra.
+A Neo4j cluster manages leadership, replication, and commits according to deployment mode and version. Write acceptance can depend on a quorum of consensus-participating members. However, the Neo4j Java driver does not let callers arbitrarily set <code>R=2, W=2, N=3</code> per query as in Cassandra.
 
-### 11.1. Transaction, routing và causal consistency
+### 11.1. Transactions, Routing, and Causal Consistency
 
-Neo4j Java Driver có thể sử dụng managed transaction và routing để gửi write/read tới server phù hợp. Trong các luồng có nhiều session/đọc từ follower/replica, **bookmark** giúp mang thông tin về commit đã hoàn tất để một session sau chỉ tiếp tục khi trạng thái dữ liệu đủ mới theo causal ordering.
+Neo4j Java Driver uses managed transactions and routing to send writes and reads to appropriate servers. Across flows with multiple sessions or follower/replica reads, **bookmarks** carry completed commit info so a subsequent session proceeds only once data state is fresh enough under causal ordering.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -514,259 +514,259 @@ final class Neo4jOrderFlow {
 }
 ~~~
 
-Mã minh họa ý tưởng truyền bookmark giữa session ở Neo4j Java Driver 5.x; API cụ thể và phạm vi của bookmark cần đối chiếu với phiên bản đang dùng. Trong môi trường thực, giữ một bookmark manager thích hợp nếu các luồng có liên quan nhân quả qua nhiều session.
+This snippet illustrates passing bookmarks between sessions in Neo4j Java Driver 5.x; verify exact APIs and bookmark scope against your driver version. In real environments, use an appropriate bookmark manager if flows are causally linked across many sessions.
 
-Bookmark cung cấp **causal ordering**, không thay cho mọi yêu cầu linearizability hoặc transaction xuyên nhiều database. Khi cần bảo đảm bất biến một giao dịch graph, dùng transaction và constraint phù hợp. Giao tập quorum của cluster không thể thay thế việc kiểm tra tính đúng đắn của Cypher và xung đột ghi.
+Bookmarks provide **causal ordering**; they do not replace linearizability requirements or cross-database transactions. To enforce graph transaction invariants, use transactions and proper constraints. Cluster quorum intersection cannot replace Cypher correctness checks and write conflict handling.
 
-## 12. Bảng so sánh: cùng từ “quorum”, khác ngữ nghĩa
+## 12. Comparison Table: Same Word “Quorum”, Different Semantics
 
-| Khía cạnh | Cassandra | MongoDB | Redis | Neo4j |
+| Aspect | Cassandra | MongoDB | Redis | Neo4j |
 |---|---|---|---|---|
-| Cách tổ chức bản sao cơ bản | Replica theo partition/keyspace | Primary-secondary replica set | Primary/replica với replication bất đồng bộ trong nhiều chế độ | Cluster với leadership/commit theo topology |
-| Caller Java chọn R/W? | Có thể chọn consistency level từng request | Read/write concern, không phải hai số R/W trực tiếp | WAIT/persistence khác với quorum đọc/ghi | Driver routing, transaction, bookmark |
-| Dùng <code>R+W>N</code> trực tiếp? | Hữu ích trong phạm vi replica và CL phù hợp | Không phải chứng minh mặc định cho read/write concern | Không | Không |
-| Cơ chế ghi có điều kiện | LWT, IF, serial consistency | Conditional filter/update, transaction, unique index | NX, Lua script/transaction trong phạm vi hỗ trợ | Cypher, constraint, transaction |
-| Đọc ngay sau ghi | Phụ thuộc CL, DC và trạng thái concurrent writes | Phụ thuộc read/write concern, session và read preference | Replica/cache có thể lag | Bookmark và routing hỗ trợ causal reads |
-| Độ bền | Phụ thuộc commit log, replica, cấu hình và lỗi | Write concern/journaling/topology | Persistence/replication/failover | Commit semantics của cluster và storage |
-| Vấn đề thường gặp | Local quorum xuyên DC, LWW, timeout/repair | Majority khác linearizable, secondary stale | WAIT bị hiểu là durable quorum | Bookmark/transaction bị nhầm với tùy chọn R/W |
+| Basic replica organization | Replicas per partition/keyspace | Primary-secondary replica set | Primary/replicas with async replication in common modes | Cluster with leadership/commit per topology |
+| Does Java caller pick R/W? | Can pick consistency level per request | Read/write concerns, not direct R/W numbers | WAIT/persistence differs from read/write quorums | Driver routing, transactions, bookmarks |
+| Apply <code>R+W>N</code> directly? | Useful within compatible replica scope and CL | Not a default proof for read/write concerns | No | No |
+| Conditional write mechanism | LWT, IF, serial consistency | Conditional filter/update, transactions, unique indexes | NX, Lua scripts/transactions within supported scope | Cypher, constraints, transactions |
+| Read right after write | Depends on CL, DC, and concurrent writes | Depends on read/write concern, session, and read preference | Replicas/caches can lag | Bookmarks and routing support causal reads |
+| Durability | Depends on commit log, replicas, settings, and failures | Write concern/journaling/topology | Persistence/replication/failover | Cluster and storage commit semantics |
+| Common pitfalls | Cross-DC local quorum, LWW, timeouts/repairs | Confusing majority with linearizable, stale secondaries | Treating WAIT as durable quorum | Confusing bookmarks/transactions with R/W knobs |
 
-Không nên diễn dịch “majority” xuất hiện trong tài liệu nhiều sản phẩm thành cùng một bảo đảm. Tên gọi giống nhau không đồng nghĩa giao thức hoặc ranh giới lỗi giống nhau.
+Do not interpret “majority” appearing across multiple product docs as the exact same guarantee. Identical terminology does not mean identical protocols or failure boundaries.
 
-## 13. Quorum và tính sẵn sàng dưới sự cố
+## 13. Quorums and Availability Under Failures
 
-Với một nhóm <code>N</code> replica và một thao tác cần <code>K</code> xác nhận, tối thiểu <code>K</code> replica phải reachable và đáp ứng đúng yêu cầu trong thời gian chờ. Nếu <code>f</code> replica không sẵn sàng và <code>N-f &lt; K</code>, thao tác không thể thỏa quorum trong phạm vi mô hình đơn giản.
+Given a group of <code>N</code> replicas and an operation needing <code>K</code> acknowledgments, at least <code>K</code> replicas must be reachable and satisfy the request within the timeout. If <code>f</code> replicas are unavailable and <code>N-f &lt; K</code>, the operation cannot satisfy the quorum within the simple model.
 
-Ví dụ <code>N=5</code>:
+Example with <code>N=5</code>:
 
-| R / W | Quorum giao nhau? | Mất 2 replica có thể đọc? | Mất 2 replica có thể ghi? |
+| R / W | Quorums Intersect? | Can Read with 2 Replicas Down? | Can Write with 2 Replicas Down? |
 |---|---|---|---|
-| R=3, W=3 | Có | Có, nếu ba replica còn lại hoạt động đúng | Có, nếu ba replica còn lại hoạt động đúng |
-| R=1, W=5 | Có | Có | Không |
-| R=5, W=1 | Có | Không | Có |
-| R=2, W=4 | Có | Có | Không |
+| R=3, W=3 | Yes | Yes, if the 3 remaining replicas work properly | Yes, if the 3 remaining replicas work properly |
+| R=1, W=5 | Yes | Yes | No |
+| R=5, W=1 | Yes | No | Yes |
+| R=2, W=4 | Yes | Yes | No |
 
-Bảng minh họa **đủ số replica**; trong production còn có network partition, placement, coordinator, timeout, disk failure và hoạt động cluster. Không thể xem số replica còn sống là bảo đảm mọi câu query sẽ thành công.
+This table illustrates **only replica count sufficiency**; production also involves network partitions, placement, coordinators, timeouts, disk failures, and cluster operations. You cannot treat live replica count as a guarantee that every query will succeed.
 
-### 13.1. Majority quorum và phân vùng mạng
+### 13.1. Majority Quorums and Network Partitions
 
-Với <code>N=5</code> và majority <code>3</code>, một phân vùng 3–2 có thể để phía ba replica duy trì khả năng đáp ứng các yêu cầu quorum phù hợp, còn phía hai replica không đủ quorum. Điều này hỗ trợ tránh hai tập majority tách rời cùng được công nhận; nhưng cơ chế leadership, term/epoch và cách xử lý yêu cầu vẫn cần được giao thức bảo đảm.
+With <code>N=5</code> and majority <code>3</code>, a 3–2 partition lets the three-replica side continue serving eligible quorum requests while the two-replica side lacks quorum. This helps avoid two disjoint majority groups both being recognized; however, leadership, terms/epochs, and request handling must still be guaranteed by the protocol.
 
-Nếu hệ thống dùng quorum linh hoạt hoặc hinted/sloppy quorum trên node thay thế, tập xác nhận có thể **không còn** là tập con của đúng N replica danh nghĩa. Khi ấy công thức đơn giản cần được đánh giá lại với thuật toán thực tế.
+If a system uses flexible quorums or hinted/sloppy quorums on fallback nodes, the acknowledging set may **no longer** be a subset of the nominal N replicas. In that case, re-evaluate the simple formula against the actual protocol.
 
-### 13.2. Quorum và tail latency
+### 13.2. Quorums and Tail Latency
 
-Chờ nhiều replica thường có chi phí: operation cần đợi đủ số xác nhận theo chính sách. Nếu một replica chậm hoặc một datacenter có RTT lớn, latency p95/p99 có thể tăng. <code>ALL</code> đặc biệt nhạy cảm khi một replica lỗi; <code>ONE</code> thường có độ trễ và khả năng sẵn sàng thuận lợi hơn nhưng đánh đổi bảo đảm quan sát.
+Waiting for multiple replicas incurs a cost: operations must wait for enough acknowledgments per policy. If one replica is slow or one datacenter has high RTT, p95/p99 latency can climb. <code>ALL</code> is especially sensitive when one replica degrades; <code>ONE</code> typically has better latency and availability at the expense of observation guarantees.
 
-Không chọn consistency level chỉ dựa vào p50. Cần đo p95/p99, timeout, unavailable, repair backlog và trạng thái trong các kịch bản node restart, failover, mất mạng hoặc vùng bị phân tách.
+Never choose a consistency level based solely on p50. Measure p95/p99, timeouts, unavailable errors, repair backlogs, and behavior during node restarts, failovers, packet loss, or region splits.
 
-## 14. Phân tích các tình huống kiểm chứng công thức
+## 14. Analyzing Scenarios to Test the Formula
 
-### 14.1. Sau một ghi đã được xác nhận
-
-~~~text
-T0: A, B, C có status=CREATED
-T1: Java ghi PAID với W=2
-T2: A, B xác nhận PAID -> client nhận success
-T3: Client đọc với R=2; B, C phản hồi
-~~~
-
-Nếu B có phiên bản PAID, C còn CREATED và giao thức đọc có cơ chế chọn phiên bản hợp lệ, lần đọc có cơ sở trả PAID. Nhưng muốn nói chắc về kết quả phải biết thuật toán chọn version, lỗi replica, đọc chồng lấn và chính sách consistency cụ thể.
-
-### 14.2. Đọc trước khi ghi hoàn tất
+### 14.1. After an Acknowledged Write
 
 ~~~text
-T0: Java bắt đầu ghi PAID
-T1: A nhận PAID
-T2: Java khác bắt đầu đọc
-T3: Đọc thu thập từ B, C (cả hai còn CREATED)
-T4: B nhận PAID; ghi được xác nhận thành công
+T0: A, B, C hold status=CREATED
+T1: Java writes PAID with W=2
+T2: A, B acknowledge PAID -> client receives success
+T3: Client reads with R=2; B, C respond
 ~~~
 
-Phép đọc ở T2 **chồng lấn** với ghi, nên không thể áp dụng lập luận “đọc sau ghi thành công” cho trường hợp này. Một lịch sử linearizable cũng có thể cho phép đọc giá trị cũ khi hai thao tác chồng lấn theo thứ tự hợp lệ.
+If B holds PAID, C still holds CREATED, and the read protocol selects the valid version, the read has a basis to return PAID. Yet to state the outcome with certainty, you must know the version-selection algorithm, replica failures, overlapping reads, and exact consistency policy.
 
-### 14.3. Ghi bị timeout nhưng có tác dụng
+### 14.2. Read Starting Before Write Completes
 
 ~~~text
-T0: Java ghi PAID, yêu cầu W=2
-T1: A và B áp dụng ghi
-T2: Phản hồi B bị mất trên mạng
-T3: Java báo WriteTimeout
-T4: Client retry vô điều kiện một nghiệp vụ không idempotent
+T0: Java starts writing PAID
+T1: A receives PAID
+T2: Another Java client starts reading
+T3: Read gathers from B, C (both still CREATED)
+T4: B receives PAID; write is confirmed successful
 ~~~
 
-Ở T3 chưa thể suy rằng không có bản ghi. Nếu lệnh là “tăng số lần thanh toán” thay vì “gán trạng thái với ID ổn định”, retry có thể gây hiệu ứng trùng.
+The read at T2 **overlaps** with the write, so the “read after completed write” argument does not apply here. Even a linearizable history can permit reading the old value when two operations overlap in a valid ordering.
 
-Hướng xử lý là đánh dấu kết quả chưa xác định, đối soát theo operation ID/idempotency key hoặc dùng ghi có điều kiện. Bảo đảm đúng đắn của ứng dụng đến từ cả **giao thức truy cập và mô hình nghiệp vụ**, không chỉ từ W.
-
-### 14.4. Đọc sau ghi ở một datacenter khác
+### 14.3. Write Times Out Yet Takes Effect
 
 ~~~text
-T0: dc_east có 3 replica, dc_west có 3 replica
-T1: Ghi LOCAL_QUORUM ở dc_east, nhận hai ack phía đông
-T2: Lập tức đọc LOCAL_QUORUM ở dc_west
+T0: Java writes PAID, requiring W=2
+T1: A and B apply the write
+T2: B's response is lost on the network
+T3: Java throws WriteTimeout
+T4: Client unconditionally retries a non-idempotent operation
 ~~~
 
-Không có giao tập trực tiếp; không được suy rằng read ở phía tây đã thấy write, dù mỗi bên đều có quorum địa phương. Phải xem tốc độ/đảm bảo replication xuyên vùng và chính sách của hệ thống.
+At T3, you cannot conclude nothing was written. If the command was “increment payment count” instead of “set status with stable ID”, retrying can duplicate the effect.
 
-### 14.5. Ghi đồng thời làm mất cập nhật nghiệp vụ
+The proper approach is to treat the outcome as uncertain, reconcile using an operation ID/idempotency key, or use conditional writes. Application correctness comes from both **the access protocol and the business model**, not from W alone.
+
+### 14.4. Reading After Writing in a Different Datacenter
+
+~~~text
+T0: dc_east has 3 replicas, dc_west has 3 replicas
+T1: LOCAL_QUORUM write in dc_east gets two eastern ACKs
+T2: Immediate LOCAL_QUORUM read in dc_west
+~~~
+
+There is no direct intersection; you cannot infer the western read sees the write, even though each side achieved a local quorum. You must examine cross-region replication speed/guarantees and system policy.
+
+### 14.5. Concurrent Writes Losing Business Updates
 
 ~~~text
 T0: order.version = 7
-T1: Worker A đọc version 7
-T2: Worker B đọc version 7
-T3: A ghi status=PAID, version=8 với quorum
-T4: B ghi status=CANCELLED, version=8 với quorum
+T1: Worker A reads version 7
+T2: Worker B reads version 7
+T3: A writes status=PAID, version=8 with quorum
+T4: B writes status=CANCELLED, version=8 with quorum
 ~~~
 
-Cả hai ghi có thể được chấp nhận nếu chỉ là upsert thường. Quorum không kiểm tra <code>expectedVersion</code>. Cần CAS/LWT hoặc cơ chế giao dịch/điều kiện ghi phù hợp để chỉ một chuyển trạng thái thắng.
+Both writes can be accepted if they are plain upserts. Quorum does not check <code>expectedVersion</code>. You need CAS/LWT or an appropriate transaction/conditional-write mechanism so only one state transition wins.
 
-## 15. Chọn consistency theo yêu cầu thay vì theo tên cấu hình
+## 15. Choosing Consistency by Requirements Rather Than Setting Names
 
-Một quy trình thiết kế:
+A design workflow:
 
-1. **Xác định bất biến:** ghi lặp có chấp nhận không? Đọc stale trong bao lâu? Một khách có bắt buộc thấy chính trạng thái vừa lưu không?
-2. **Chọn vùng truy cập:** client ghi/đọc tại cùng DC hay di chuyển vùng? Có multi-primary, read replica hoặc cache không?
-3. **Liệt kê loại thao tác:** lookup, update đơn giản, tăng bộ đếm, CAS, transaction nhiều bản ghi, projection bất đồng bộ.
-4. **Đánh giá cơ chế thật của datastore:** Cassandra CL/LWT, MongoDB concerns/session, Redis replication/persistence, Neo4j transaction/bookmark.
-5. **Đặt mục tiêu lỗi:** chấp nhận bao nhiêu replica không sẵn sàng, latency và khả năng ghi/đọc còn lại?
-6. **Viết hợp đồng quan sát được:** sau API success, người dùng được hứa gì? Nếu timeout, trạng thái trả về là gì?
-7. **Kiểm thử và đo:** replica lag, failover, concurrent writes, packet loss, timeouts, p95/p99 và data reconciliation.
-8. **Ghi tài liệu quyết định:** vì sao chọn chính sách, những điều không được hứa và cách thay đổi về sau.
+1. **Identify invariants:** are duplicate writes acceptable? How stale can reads be? Must a customer always see the state they just saved?
+2. **Choose access locality:** do clients write/read in the same DC or roam across regions? Are there multi-primaries, read replicas, or caches?
+3. **List operation types:** lookups, simple updates, counter increments, CAS, multi-record transactions, asynchronous projections.
+4. **Evaluate real datastore mechanisms:** Cassandra CL/LWT, MongoDB concerns/sessions, Redis replication/persistence, Neo4j transactions/bookmarks.
+5. **Set failure targets:** how many unavailable replicas, what latency, and what remaining read/write capability are acceptable?
+6. **Write observable contracts:** after API success, what is promised to callers? On timeout, what status is returned?
+7. **Test and measure:** replica lag, failovers, concurrent writes, packet loss, timeouts, p95/p99, and data reconciliation.
+8. **Document the decision:** why the policy was chosen, what is *not* promised, and how to evolve it later.
 
-### 15.1. Ví dụ ba nhóm dữ liệu
+### 15.1. Example with Three Data Groups
 
-| Nhóm dữ liệu | Yêu cầu | Chính sách cần đánh giá |
+| Data Group | Requirement | Policy to Evaluate |
 |---|---|---|
-| Trạng thái thanh toán | Không double-charge; sau success phải có bằng chứng | Idempotency/CAS/transaction và xác nhận ghi phù hợp; quorum không đủ |
-| Dòng hoạt động | Có thể hiển thị trễ vài giây; ưu tiên ghi throughput | CL/replication và read model theo partition, reconciliation |
-| Cache trang sản phẩm | Có thể stale ngắn; cache mất có thể phục hồi | Redis TTL/invalidation, nguồn dữ liệu chính, hạn chế bão fallback |
+| Payment status | No double-charge; must have proof after success | Idempotency/CAS/transactions and appropriate write ACKs; quorum alone is insufficient |
+| Activity feed | Can appear a few seconds late; prioritize write throughput | Partitioned CL/replication and read model, reconciliation |
+| Product page cache | Brief staleness allowed; cache loss recoverable | Redis TTL/invalidation, canonical source, stampede limits |
 
-Trong cả ba, không có một cấu hình <code>R/W</code> tối ưu chung. Thay đổi một trạng thái thanh toán liên quan điều kiện giao dịch; cache chấp nhận stale có thể ưu tiên độ trễ và tính sẵn sàng.
+Across all three, there is no single universal optimal <code>R/W</code> setting. Changing a payment status involves transactional conditions; a staleness-tolerant cache can prioritize latency and availability.
 
-## 16. Kiểm thử quorum và nhất quán bằng datastore thật
+## 16. Testing Quorums and Consistency Against Real Datastores
 
-### 16.1. Kiểm thử tính giao tập ở cấp toán học
+### 16.1. Testing Intersection Mathematically
 
-Đầu tiên kiểm chứng phép đếm độc lập với driver:
+First verify counting independently of drivers:
 
-| Case | N | R | W | Kết quả mong đợi |
+| Case | N | R | W | Expected Result |
 |---|---:|---:|---:|---|
-| Hai quorum majorities | 3 | 2 | 2 | Mọi R-set và W-set giao nhau |
-| Không vượt N | 3 | 1 | 2 | Tồn tại cặp tập không giao nhau |
-| Quorum bất đối xứng | 5 | 2 | 4 | Mọi cặp giao nhau ít nhất một |
-| Hai địa phương khác vùng | 3+3 | 2 phía Tây | 2 phía Đông | Không được dùng N=3 để chứng minh giao |
+| Two majority quorums | 3 | 2 | 2 | Every R-set and W-set intersects |
+| Not exceeding N | 3 | 1 | 2 | Disjoint pair of sets exists |
+| Asymmetric quorum | 5 | 2 | 4 | Every pair shares at least one member |
+| Two separate regional locals | 3+3 | 2 in West | 2 in East | Cannot use N=3 to prove intersection |
 
-Có thể sinh tổ hợp các tập con để xác minh định lý giao tập trong unit test. Kiểm thử toán học **không** chứng minh thực thi phân tán của driver.
+You can generate subset combinations in unit tests to verify the intersection theorem. Mathematical tests **do not** prove distributed driver execution.
 
-### 16.2. Integration test với Cassandra
+### 16.2. Integration Tests with Cassandra
 
-Dùng môi trường Cassandra có đủ replica (ví dụ cluster test ba node), tạo keyspace với RF thích hợp rồi:
+Using a Cassandra environment with sufficient replicas (e.g., a three-node test cluster), create a keyspace with an appropriate RF, then:
 
-1. Ghi một khóa bằng <code>ONE</code>, đọc bằng <code>ONE</code>; quan sát khả năng lệch bản sao trong điều kiện replica lag được mô phỏng.
-2. Ghi <code>LOCAL_QUORUM</code>, đọc <code>LOCAL_QUORUM</code> trong cùng DC sau khi ghi thành công; so sánh với kỳ vọng và kiểm tra tình huống lỗi.
-3. Tắt một replica, xác minh quorum còn khả dụng nếu đủ node/đường mạng. Tắt thêm node và quan sát timeout/unavailable.
-4. Tạo hai writer thay đổi một trường dựa trên cùng version; chứng minh regular upsert không tự ngăn lost update.
-5. Chạy LWT với <code>IF version = ?</code> từ hai writer; kiểm tra đúng một thao tác được <code>[applied]=true</code> khi điều kiện cùng phiên bản.
-6. Gây timeout phản hồi sau khi ghi để kiểm tra phương án đối soát; không giả định lỗi timeout = rollback.
-7. Nếu có multi-DC test, kiểm tra write/read <code>LOCAL_QUORUM</code> ở hai vùng khác nhau trong điều kiện replication lag.
+1. Write a key with <code>ONE</code>, read with <code>ONE</code>; observe potential replica divergence under simulated replica lag.
+2. Write <code>LOCAL_QUORUM</code>, read <code>LOCAL_QUORUM</code> in the same DC after write success; compare against expectations and test failure scenarios.
+3. Stop one replica and verify quorum remains available if sufficient nodes/network remain. Stop another node and observe timeouts/unavailable errors.
+4. Have two writers update a field based on the same version; prove regular upserts do not prevent lost updates.
+5. Run LWT with <code>IF version = ?</code> from two writers; verify at most one receives <code>[applied]=true</code> for the same version precondition.
+6. Inject a response timeout after write to verify reconciliation; never assume timeout = rollback.
+7. If multi-DC tests exist, test <code>LOCAL_QUORUM</code> writes/reads across two regions under replication lag to examine regional reasoning limits.
 
-Không dùng mock repository để kết luận Cassandra đạt consistency level nào. Mock chỉ xác minh ứng dụng phân loại exception, retry và kết quả trả về.
+Never use mock repositories to conclude Cassandra satisfies any consistency level. Mocks only verify how the application classifies exceptions, retries, and return values.
 
-### 16.3. Kiểm thử với MongoDB, Redis, Neo4j
+### 16.3. Testing with MongoDB, Redis, Neo4j
 
-- **MongoDB:** thử majority write/read và truy cập secondary khi có lag; kiểm tra session causal consistency khi use case yêu cầu. Tạo hai update có điều kiện để chứng minh OCC, tránh gọi majority là CAS.
-- **Redis:** thử write + WAIT rồi thực hiện failover trong test; kiểm tra kết quả theo topology/persistence thực tế. Quan sát khả năng replica read stale và không đồng nhất cache với nguồn chính.
-- **Neo4j:** viết trong một session, chuyển bookmark sang session đọc; xác minh causal read khi routing tới máy chủ khác. Kiểm tra transaction/constraint khi hai writer tranh chấp.
+- **MongoDB:** test majority writes/reads and lagging secondary access; verify causally consistent sessions when required by use cases. Run two conditional updates to demonstrate OCC rather than calling majority a CAS.
+- **Redis:** test write + WAIT followed by failover in tests; inspect outcomes under actual topology/persistence. Observe stale replica reads and cache-vs-source divergence.
+- **Neo4j:** write in one session and pass the bookmark to a read session; verify causal reads when routing to another server. Test transactions/constraints under two contending writers.
 
-Các test phải ghi lại phiên bản server/driver, RF, topology, consistency level, lỗi mạng, dữ liệu ban đầu, thời gian thực hiện và expected outcome. Việc một test luôn trả giá trị mới trong điều kiện không tải không chứng minh không bao giờ có stale read khi lỗi thật.
+Tests must record server/driver versions, RF, topology, consistency levels, network faults, initial data, execution timing, and expected outcomes. A test always returning fresh data under zero load does not prove stale reads never happen under real faults.
 
-### 16.4. Tiêu chí đánh giá công bằng
+### 16.4. Criteria for a Fair Evaluation
 
-Một phép kiểm thử tốt tạo ra **sai khác có chủ đích** giữa các trạng thái (ví dụ một replica có phiên bản cũ), sau đó xác minh giao thức xử lý đúng kỳ vọng. Nếu cả ba replica đều đã đồng bộ trước khi đọc, đọc <code>ONE</code> và <code>QUORUM</code> có thể cho cùng kết quả, khiến test không phân biệt được bảo đảm nào mạnh hơn.
+A good test creates **deliberate divergence** between states (e.g., one replica holds an older version) and verifies the protocol handles it as expected. If all three replicas have already synced before reading, <code>ONE</code> and <code>QUORUM</code> may yield the same output, failing to distinguish stronger guarantees.
 
-Tránh viết test dựa vào sleep cố định rồi giả định thời điểm replica cập nhật. Dùng điều kiện quan sát, fault injection, metric replication hoặc cơ chế test được kiểm soát khi khả thi.
+Avoid writing tests with fixed sleeps assuming when replicas update. Use observable conditions, fault injection, replication metrics, or controlled test hooks when feasible.
 
-## 17. Quan sát và runbook khi nghi ngờ đọc dữ liệu cũ
+## 17. Observability and Runbook When Stale Reads Are Suspected
 
-### 17.1. Các metric cần có
+### 17.1. Metrics to Collect
 
-| Thành phần | Cần quan sát | Mục đích |
+| Component | What to Observe | Purpose |
 |---|---|---|
-| Java service | Operation, consistency level, timeout, unavailable, retry, độ trễ p95/p99 | Biết caller thực sự yêu cầu bảo đảm nào |
-| Cassandra | Read/write latency, replica failures, hints/repair, tombstones, per-DC health | Xác định mất cân bằng, bản sao trễ và lỗi quorum |
-| MongoDB | Read/write concern, replication lag, primary changes, majority commit status | Xác định vì sao majority/secondary reads khác kỳ vọng |
-| Redis | Replica offset/lag, persistence state, failover, cache hit/miss và eviction | Tránh nhầm replica nhận dữ liệu với durability |
-| Neo4j | Transaction commit, leader/follower state, routing, bookmark waits, query errors | Biết causal read bị chậm hay lỗi ở đâu |
-| Ứng dụng nghiệp vụ | requestId/idempotency key, orderVersion, event position | Đối chiếu hiệu ứng thật mà không dựa riêng timestamp |
+| Java service | Operation, consistency level, timeouts, unavailable errors, retries, p95/p99 latency | Know what guarantees callers actually requested |
+| Cassandra | Read/write latency, replica failures, hints/repairs, tombstones, per-DC health | Detect imbalance, lagging copies, and quorum errors |
+| MongoDB | Read/write concern, replication lag, primary changes, majority commit status | Determine why majority/secondary reads differ from expectations |
+| Redis | Replica offset/lag, persistence state, failover, cache hits/misses and evictions | Avoid confusing replica receipt with durability |
+| Neo4j | Transaction commits, leader/follower state, routing, bookmark waits, query errors | Identify where causal reads slow down or fail |
+| Business application | requestId/idempotency key, orderVersion, event position | Reconcile real effects without relying solely on timestamps |
 
-Log cần có trace ID và operation name, nhưng tránh ghi thẳng token, dữ liệu thanh toán, customer ID làm label metric cardinality cao.
+Logs should include trace IDs and operation names, while avoiding raw tokens, payment details, or customer IDs as high-cardinality metric labels.
 
-### 17.2. Runbook khi API trả trạng thái cũ
+### 17.2. Runbook When an API Returns Stale State
 
-1. Xác định đường đọc thực tế: datastore, cụm, DC/region, cache, read preference, consistency level và session.
-2. Kiểm tra write đã được xác nhận theo chính sách nào và thời điểm hoàn tất ở client.
-3. So sánh version/idempotency key của dữ liệu đang đọc với bản ghi nguồn; không dựa duy nhất vào wall-clock timestamp.
-4. Kiểm tra replication lag, trạng thái node, read repair/hint/repair backlog nếu phù hợp datastore.
-5. Xác định đọc có xảy ra trước khi ghi hoàn tất, từ DC khác hay qua cache stale không.
-6. Với timeout ghi, đối soát trước khi retry nghiệp vụ không idempotent.
-7. Sau khi xử lý, thử lại điều kiện lỗi và xác nhận behavior/metrics theo SLO đã công bố.
+1. Identify the actual read path: datastore, cluster, DC/region, cache, read preference, consistency level, and session.
+2. Check which policy acknowledged the write and when it completed on the client.
+3. Compare the read data's version/idempotency key with the source record; never rely solely on wall-clock timestamps.
+4. Check replication lag, node status, read repair/hint/repair backlog if applicable to the datastore.
+5. Determine whether the read started before the write finished, came from another DC, or hit a stale cache.
+6. For write timeouts, reconcile before retrying non-idempotent business operations.
+7. After remediation, re-test the failure condition and verify behavior/metrics against published SLOs.
 
-Không tự động nâng mọi thao tác lên <code>ALL</code> chỉ vì thấy stale read: điều đó có thể làm giảm availability đáng kể và vẫn chưa giải quyết xung đột ứng dụng, cache hay giao dịch xuyên datastore.
+Do not blindly raise every operation to <code>ALL</code> just because a stale read appeared: that can severely degrade availability while still leaving application conflicts, caches, and cross-datastore workflows unresolved.
 
-## 18. Bài tập tổng hợp: đọc trạng thái đơn ở hai vùng
+## 18. Synthesis Exercise: Reading Order Status Across Two Regions
 
-**Bối cảnh:** một hệ thống Java lưu trạng thái đơn hàng. Phần hoạt động khách hàng dùng Cassandra, thông tin đơn chính lưu MongoDB, Redis làm cache, Neo4j lưu đồ thị quan hệ. Ứng dụng cần hiển thị trạng thái đơn và ngăn đổi trạng thái sai khi hai request cùng xử lý.
+**Context:** a Java system stores order status. Customer activity uses Cassandra, primary order details live in MongoDB, Redis acts as cache, and Neo4j stores the relationship graph. The application must display order status and prevent invalid state transitions when two requests execute concurrently.
 
-### Phần A — Chứng minh toán học
+### Part A — Mathematical Proof
 
-Với <code>N=5</code>, tính những cặp <code>R, W</code> nguyên dương nào thỏa <code>R+W&gt;5</code>. Chọn hai cấu hình bất đối xứng, xác định số replica có thể không sẵn sàng trước khi mỗi loại thao tác mất quorum. Viết rõ giả định cùng một tập bản sao.
+For <code>N=5</code>, compute which positive integer pairs <code>R, W</code> satisfy <code>R+W&gt;5</code>. Choose two asymmetric configurations and determine how many replicas may be unavailable before each operation type loses quorum. State the shared-replica-group assumption explicitly.
 
-### Phần B — Thực hiện Cassandra
+### Part B — Cassandra Implementation
 
-1. Tạo <code>NetworkTopologyStrategy</code> với RF=3 ở một DC thực hành.
-2. Dùng Java Driver thiết lập <code>LOCAL_QUORUM</code> cho read và write; ghi rõ kỳ vọng giao tập.
-3. Triển khai update thông thường theo <code>version</code> và kiểm chứng nó **không** là OCC.
-4. Chuyển sang LWT <code>IF version = ?</code>, kiểm tra <code>wasApplied()</code> trong hai request cạnh tranh.
-5. Mô phỏng node lỗi để quan sát availability và timeout; ghi lại latency p95/p99.
-6. Nếu có hai DC, thử đọc ở DC khác sau ghi local quorum, kiểm tra giới hạn suy luận theo vùng.
+1. Create a <code>NetworkTopologyStrategy</code> keyspace with RF=3 in a lab DC.
+2. Use the Java Driver to set <code>LOCAL_QUORUM</code> for reads and writes; state the intersection expectation.
+3. Implement a regular update checking <code>version</code> in code and verify it is **not** OCC.
+4. Switch to LWT <code>IF version = ?</code> and inspect <code>wasApplied()</code> across two competing requests.
+5. Simulate node failure to observe availability and timeouts; record p95/p99 latency.
+6. If two DCs are available, read in another DC after a local quorum write to inspect regional reasoning limits.
 
-### Phần C — Đối chiếu ba datastore còn lại
+### Part C — Contrasting the Remaining Three Datastores
 
-- Với MongoDB, dùng majority write concern và xác định read concern/session cần cho hợp đồng đã chọn. Nêu vì sao nó khác công thức Cassandra.
-- Với Redis, thử <code>WAIT</code> và giải thích vì sao không thể hứa durable quorum/linearizability từ phản hồi của lệnh.
-- Với Neo4j, truyền bookmark khi đọc ở session mới; phân biệt causal read với transaction/CAS của nghiệp vụ.
+- With MongoDB, use majority write concern and determine the read concern/session needed for the chosen contract. Explain why it differs from Cassandra's formula.
+- With Redis, test <code>WAIT</code> and explain why it cannot promise durable quorum/linearizability from its return value.
+- With Neo4j, pass bookmarks when reading in a new session; distinguish causal reads from business transactions/CAS.
 
-### Phần D — Báo cáo quyết định
+### Part D — Decision Report
 
-| Mục | Nội dung cần nộp |
+| Item | Required Content |
 |---|---|
-| Hợp đồng | “Sau API success, caller được hứa điều gì?” |
-| Toán học | N, R, W, phạm vi replica, kiểm chứng giao tập |
-| Vận hành | Khi replica lỗi, read/write nào còn khả dụng; latency thay đổi |
-| Tính đúng | Test lost update, CAS, timeout chưa rõ kết quả |
-| Liên vùng | Khác biệt local/global; có cache/secondary không |
-| Khả năng phục hồi | Repair, đối soát, idempotency, backup/persistence |
-| Giới hạn | Những bảo đảm không thể kết luận chỉ từ R+W>N |
+| Contract | “After API success, what is promised to the caller?” |
+| Math | N, R, W, replica scope, intersection verification |
+| Operations | Under replica failures, which reads/writes remain available; how latency changes |
+| Correctness | Tests for lost updates, CAS, uncertain timeout outcomes |
+| Cross-region | Local/global differences; caches/secondaries involved |
+| Recovery | Repairs, reconciliation, idempotency, backups/persistence |
+| Limitations | Guarantees that cannot be inferred from R+W>N alone |
 
-**Tiêu chí đạt:** người học chứng minh được quorum intersection nhưng không suy diễn quá mức; chỉ ra được tính sẵn sàng và tail latency; dùng driver Java thiết lập consistency level chính xác; kiểm chứng ghi đồng thời và nêu khác biệt thực chất giữa Cassandra, MongoDB, Redis, Neo4j.
+**Passing criteria:** learners prove quorum intersection without overclaiming; identify availability and tail latency trade-offs; configure Java driver consistency levels properly; verify concurrent writes; and articulate substantive differences among Cassandra, MongoDB, Redis, and Neo4j.
 
-## 19. Câu hỏi tự đánh giá
+## 19. Self-Assessment Questions
 
-1. <code>N</code> trong công thức R+W>N thường áp dụng cho toàn cluster hay cho nhóm replica của khóa/partition?
-2. Tại sao R+W=N không bảo đảm hai tập giao nhau?
-3. Với N=5, R=2, W=4, ít nhất có bao nhiêu bản sao nằm trong giao tập?
-4. Điều kiện <code>2W>N</code> nói về loại giao tập nào?
-5. Vì sao một bản sao giao nhau chưa đủ chứng minh linearizability?
-6. Khi read bắt đầu trong lúc write chưa hoàn tất, có thể áp dụng nguyên vẹn lập luận read-after-write không?
-7. Cassandra LOCAL_QUORUM ở hai datacenter có bảo đảm giao tập với nhau không?
-8. Vì sao trường <code>version</code> trong Cassandra bình thường không tự ngăn lost update?
-9. Khi nào cần dùng LWT và phân biệt <code>LOCAL_SERIAL</code> với <code>LOCAL_QUORUM</code> ra sao?
-10. Majority read concern trong MongoDB có mặc nhiên là linearizable read không?
-11. Redis WAIT xác nhận điều gì và không bảo đảm điều gì về persistence/failover?
-12. Bookmark trong Neo4j hỗ trợ causal ordering như thế nào?
-13. Quorum có thể làm availability giảm khi tăng R hoặc W không? Hãy minh họa với N=5.
-14. Tại sao write timeout không có nghĩa dữ liệu chưa được áp dụng?
-15. Làm sao thiết kế test phân biệt một lần đọc ONE trả giá trị mới tình cờ với bảo đảm quorum mạnh hơn?
-16. Khi hệ thống dùng MongoDB làm nguồn chính, Redis làm cache và Neo4j làm projection, công thức R+W>N có bảo đảm nhất quán giữa ba nơi không?
+1. Does <code>N</code> in R+W>N typically apply to the whole cluster or to the replica group of a key/partition?
+2. Why does R+W=N not guarantee that the two sets intersect?
+3. With N=5, R=2, W=4, at least how many replicas lie in the intersection?
+4. What kind of intersection does <code>2W>N</code> express?
+5. Why is a single overlapping replica insufficient to prove linearizability?
+6. When a read begins while a write is still in progress, can the read-after-write argument be applied directly?
+7. Does Cassandra LOCAL_QUORUM in two different datacenters guarantee intersection with each other?
+8. Why does a plain <code>version</code> column in Cassandra not automatically prevent lost updates?
+9. When is LWT needed, and how do <code>LOCAL_SERIAL</code> and <code>LOCAL_QUORUM</code> differ?
+10. Is MongoDB majority read concern automatically a linearizable read?
+11. What does Redis WAIT confirm, and what does it fail to guarantee regarding persistence/failover?
+12. How do Neo4j bookmarks support causal ordering?
+13. Can quorums reduce availability as R or W increases? Illustrate with N=5.
+14. Why does a write timeout not mean the data was not applied?
+15. How do you design a test distinguishing an accidental fresh read at ONE from a stronger quorum guarantee?
+16. When a system uses MongoDB as primary source, Redis as cache, and Neo4j as projection, does R+W>N guarantee consistency across all three?
 
-**Kết quả mong đợi:** người học hiểu rằng <code>R+W>N</code> là **định lý giao tập quorum trong một nhóm replica xác định**. Nó giúp giải thích các lựa chọn consistency level nhưng phải được đặt cạnh version/reconciliation, topology, thứ tự thao tác, durability, transaction và cơ chế riêng của từng datastore. Thiết kế ứng dụng Java đúng đắn cần bảo đảm điều đã hứa ở tầng nghiệp vụ bằng cấu hình thực tế, thao tác có điều kiện, kiểm thử lỗi và đối soát, thay vì chỉ dựa vào một bất đẳng thức.
+**Expected takeaway:** learners understand that <code>R+W>N</code> is **the quorum intersection theorem within a defined replica group**. It helps explain consistency level choices, yet must be paired with versioning/reconciliation, topology, operation ordering, durability, transactions, and each datastore's specific mechanics. Correct Java application design delivers business-level promises through real configurations, conditional operations, failure testing, and reconciliation rather than relying on a single inequality.

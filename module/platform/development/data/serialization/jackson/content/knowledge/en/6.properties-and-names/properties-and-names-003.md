@@ -1,12 +1,12 @@
-# Đặt tên thuộc tính bằng JsonProperty
+# Naming Properties with JsonProperty
 
-Trong một ứng dụng Java, tên thuộc tính trong lớp không phải lúc nào cũng trùng với tên khóa mà hệ thống bên ngoài sử dụng trong JSON. Java thường dùng `camelCase`, trong khi một API có thể quy định `snake_case`, tên viết tắt hoặc tên đã tồn tại từ một phiên bản giao thức cũ. Jackson cung cấp annotation `@JsonProperty` để khai báo rõ tên thuộc tính trong JSON tương ứng với một thuộc tính Java.
+In a Java application, property names in a class do not always match the key names used in JSON by an external system. Java typically uses `camelCase`, whereas an API might specify `snake_case`, abbreviations, or legacy names from an older protocol version. Jackson provides the `@JsonProperty` annotation to explicitly declare the JSON property name corresponding to a Java property.
 
-`@JsonProperty` giúp lớp Java giữ cách đặt tên phù hợp với ngôn ngữ và quy ước nội bộ, đồng thời vẫn tuân thủ hợp đồng dữ liệu bên ngoài. Annotation này có thể ảnh hưởng đến cả hai chiều chuyển đổi: đọc JSON thành đối tượng Java (deserialization) và ghi đối tượng Java thành JSON (serialization).
+`@JsonProperty` lets a Java class keep naming that aligns with the language and internal conventions while still adhering to external data contracts. This annotation can affect both conversion directions: reading JSON into Java objects (deserialization) and writing Java objects to JSON (serialization).
 
-## 1. Vấn đề tên thuộc tính không trùng nhau
+## 1. The problem of mismatched property names
 
-Giả sử một hệ thống bên ngoài gửi JSON:
+Suppose an external system sends JSON:
 
 ```json
 {
@@ -16,7 +16,7 @@ Giả sử một hệ thống bên ngoài gửi JSON:
 }
 ```
 
-Trong Java, nhóm phát triển muốn sử dụng tên thuộc tính theo quy ước `camelCase`:
+In Java, the development team wants to use property names following the `camelCase` convention:
 
 ```java
 public class Student {
@@ -24,13 +24,13 @@ public class Student {
     private String fullName;
     private boolean active;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ```
 
-Nếu Jackson dùng tên thuộc tính Java theo quy tắc mặc định, tên JSON dự kiến sẽ là `studentId`, `fullName` và `active`. Nhưng hợp đồng của hệ thống bên ngoài yêu cầu `student_id`, `full_name` và `is_active`.
+If Jackson uses Java property names according to default rules, the expected JSON names would be `studentId`, `fullName`, and `active`. However, the external system's contract requires `student_id`, `full_name`, and `is_active`.
 
-Đây là lúc `@JsonProperty` hữu ích. Annotation chỉ định tên thuộc tính mà Jackson phải dùng khi làm việc với JSON:
+This is where `@JsonProperty` is helpful. The annotation specifies the property name that Jackson must use when working with JSON:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -74,34 +74,34 @@ public class Student {
 }
 ```
 
-Khi serialize, Jackson ghi các khóa `student_id`, `full_name` và `is_active`. Khi deserialize, Jackson tìm đúng các khóa đó và gán giá trị cho các thuộc tính Java tương ứng.
+When serializing, Jackson writes the keys `student_id`, `full_name`, and `is_active`. When deserializing, Jackson looks for those exact keys and assigns the values to the corresponding Java properties.
 
-## 2. Cú pháp và vị trí đặt annotation
+## 2. Syntax and placement of the annotation
 
-`@JsonProperty` thuộc package `com.fasterxml.jackson.annotation`:
+`@JsonProperty` belongs to the `com.fasterxml.jackson.annotation` package:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
 ```
 
-Cách dùng cơ bản:
+Basic usage:
 
 ```java
 @JsonProperty("json_name")
 private String javaProperty;
 ```
 
-Annotation có thể được đặt trên các thành phần mà Jackson nhận diện như một property:
+The annotation can be placed on members that Jackson recognizes as a property:
 
-- Field của lớp.
+- Class field.
 - Getter.
 - Setter.
-- Tham số constructor được dùng để tạo đối tượng.
-- Thành phần của record trong các phiên bản Jackson hỗ trợ record.
+- Constructor parameter used to instantiate the object.
+- Record component in Jackson versions that support records.
 
-### 2.1. Đặt trên field
+### 2.1. Placing on a field
 
-Đặt annotation trên field là cách trực tiếp và dễ đọc khi muốn khai báo tên JSON tại thuộc tính:
+Placing the annotation on a field is a direct and readable way to declare the JSON name right at the property:
 
 ```java
 public class Product {
@@ -121,11 +121,11 @@ public class Product {
 }
 ```
 
-Jackson có thể kết hợp thông tin field với getter/setter để nhận diện một property logic. Annotation trên field cũng có thể khiến field được xem xét như một thuộc tính cần ánh xạ dù field không public, tùy cơ chế introspection và cấu hình visibility. Không nên mặc định mọi field private đều được tự động truy cập trong mọi cấu hình nếu không có annotation hoặc quy tắc visibility phù hợp.
+Jackson can combine field information with getters/setters to recognize a logical property. An annotation on a field can also cause the field to be considered a mapped property even if the field is not public, depending on introspection and visibility configuration. Do not assume that every private field is automatically accessed in every configuration without an appropriate annotation or visibility rule.
 
-### 2.2. Đặt trên getter
+### 2.2. Placing on a getter
 
-Annotation trên getter chỉ định tên JSON cho property được ghi ra và cũng có thể tham gia vào metadata của property khi Jackson kết hợp các thành phần cùng tên:
+An annotation on a getter specifies the JSON name for the emitted property and can also participate in property metadata when Jackson merges members with the same name:
 
 ```java
 public class Product {
@@ -142,11 +142,11 @@ public class Product {
 }
 ```
 
-Cách này có thể phù hợp khi muốn thể hiện tên JSON ngay tại accessor công khai. Tuy nhiên, với một property có field, getter và setter, nên đặt annotation nhất quán ở một vị trí rõ ràng thay vì khai báo những tên khác nhau trên từng thành phần.
+This approach can be suitable when you want to express the JSON name directly on the public accessor. However, for a property that has a field, getter, and setter, place the annotation consistently in one clear location rather than declaring different names on each member.
 
-### 2.3. Đặt trên setter
+### 2.3. Placing on a setter
 
-Annotation trên setter có thể chỉ định tên JSON được dùng khi Jackson gán giá trị vào đối tượng:
+An annotation on a setter can specify the JSON name used when Jackson assigns a value into the object:
 
 ```java
 public class Product {
@@ -163,11 +163,11 @@ public class Product {
 }
 ```
 
-Trong các lớp JavaBean thông thường, Jackson thường kết hợp field, getter và setter thành một property. Việc đặt annotation ở setter thường có ích khi tập trung cấu hình chiều đọc, nhưng cần hiểu cách Jackson gộp metadata của property. Với DTO mới, đặt annotation trên field hoặc khai báo rõ ràng ở constructor/record component thường giúp người đọc nhanh chóng nhận ra hợp đồng JSON.
+In regular JavaBean classes, Jackson typically merges the field, getter, and setter into one property. Placing the annotation on the setter is often useful when focusing configuration on the read direction, though you need to understand how Jackson merges property metadata. For new DTOs, placing the annotation on the field or declaring it clearly on a constructor/record component usually helps readers quickly identify the JSON contract.
 
-### 2.4. Đặt trên tham số constructor
+### 2.4. Placing on a constructor parameter
 
-Nếu lớp không có constructor không tham số hoặc muốn tạo đối tượng thông qua constructor, có thể kết hợp `@JsonCreator` và `@JsonProperty`:
+If a class lacks a no-arg constructor or you want to instantiate the object via a constructor, you can combine `@JsonCreator` and `@JsonProperty`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -195,11 +195,11 @@ public class Customer {
 }
 ```
 
-Khi đọc JSON, Jackson dùng tên được khai báo trên tham số để lấy giá trị truyền vào constructor. Cách này phù hợp với lớp bất biến có các trường `final`. `@JsonCreator` giúp xác định constructor hoặc factory method dùng để tạo đối tượng; các tham số được đặt tên rõ ràng bằng `@JsonProperty`.
+When reading JSON, Jackson uses the names declared on the parameters to pass values into the constructor. This approach works well for immutable classes with `final` fields. `@JsonCreator` identifies the constructor or factory method used to create the object; parameters are explicitly named using `@JsonProperty`.
 
-### 2.5. Đặt trên record component
+### 2.5. Placing on a record component
 
-Record có thể khai báo tên JSON ngay tại component:
+A record can declare JSON names directly on its components:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -213,13 +213,13 @@ public record UserResponse(
 }
 ```
 
-Jackson hỗ trợ record trong các phiên bản phù hợp (record được hỗ trợ trong Jackson 2.12 trở lên). Cần dùng phiên bản thư viện tương thích với phiên bản Java và framework của dự án. Record component giúp DTO bất biến và thể hiện tên thuộc tính JSON ngay tại khai báo dữ liệu.
+Jackson supports records in compatible versions (records are supported in Jackson 2.12 and later). Ensure you use a library version compatible with your project's Java and framework versions. Record components make DTOs immutable and express JSON property names right in the data declaration.
 
-## 3. Dùng JsonProperty trong cả hai chiều chuyển đổi
+## 3. Using JsonProperty in both conversion directions
 
-Một điểm quan trọng là `@JsonProperty` không chỉ đổi tên khi ghi JSON. Cùng tên được dùng để nhận diện thuộc tính khi đọc JSON.
+An important point is that `@JsonProperty` does not only rename when writing JSON. The same name is used to recognize the property when reading JSON.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -269,9 +269,9 @@ public class JsonPropertyExample {
 }
 ```
 
-Kết quả JSON được ghi ra có các tên `account_no` và `owner_name`, không phải `accountNumber` và `ownerName`.
+The emitted JSON uses the names `account_no` and `owner_name`, not `accountNumber` and `ownerName`.
 
-Luồng chuyển đổi:
+Conversion flow:
 
 ```text
 JSON: "account_no"
@@ -285,11 +285,11 @@ Java: accountNumber
 JSON: "account_no"
 ```
 
-Tên thuộc tính Java có thể thay đổi trong nội bộ mà không nhất thiết làm thay đổi hợp đồng JSON, miễn là annotation và các phần liên quan được cập nhật đúng.
+The Java property name can change internally without necessarily altering the JSON contract, as long as the annotation and related parts are updated properly.
 
-## 4. Các thuộc tính của @JsonProperty
+## 4. Attributes of @JsonProperty
 
-Ngoài tên JSON, `@JsonProperty` còn có một số thuộc tính để điều khiển metadata và hướng truy cập. Cú pháp tổng quát:
+Besides the JSON name, `@JsonProperty` has several attributes to control metadata and access direction. General syntax:
 
 ```java
 @JsonProperty(
@@ -302,49 +302,49 @@ Ngoài tên JSON, `@JsonProperty` còn có một số thuộc tính để điề
 private String javaProperty;
 ```
 
-Các tham số thường gặp:
+Common parameters:
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `value` | Tên property trong JSON | Đây là tham số được dùng nhiều nhất; có thể viết rút gọn `@JsonProperty("name")` |
-| `required` | Đánh dấu property là bắt buộc trong một số ngữ cảnh creator | Đặc biệt có ý nghĩa với tham số constructor/factory; không thay thế validation nghiệp vụ |
-| `index` | Chỉ số thứ tự property trong các định dạng hỗ trợ thứ tự | JSON object về mặt ngữ nghĩa không nên phụ thuộc thứ tự khóa |
-| `defaultValue` | Metadata mô tả giá trị mặc định | Không nên giả định Jackson Databind tự động gán giá trị này cho mọi trường hợp thiếu dữ liệu |
-| `access` | Quy định hướng đọc/ghi của property | Dùng `READ_ONLY`, `WRITE_ONLY`, `READ_WRITE` hoặc `AUTO` |
-| `namespace` | Namespace của property trong các định dạng hỗ trợ namespace | Thường hữu ích hơn với định dạng như XML; JSON không có namespace property theo cách tương tự |
+| `value` | Property name in JSON | This is the most commonly used parameter; can be shortened to `@JsonProperty("name")` |
+| `required` | Marks the property as required in certain creator contexts | Especially meaningful for constructor/factory parameters; does not replace business validation |
+| `index` | Property order index in formats that support ordering | JSON objects semantically should not depend on key order |
+| `defaultValue` | Metadata describing a default value | Do not assume Jackson Databind automatically assigns this value in every missing-data case |
+| `access` | Specifies the read/write direction of the property | Use `READ_ONLY`, `WRITE_ONLY`, `READ_WRITE`, or `AUTO` |
+| `namespace` | Property namespace in formats that support namespaces | Usually more useful for formats like XML; JSON does not have property namespaces in the same way |
 
-### 4.1. Thuộc tính value
+### 4.1. The value attribute
 
-`value` là tên property mà Jackson sử dụng trong JSON:
+`value` is the property name Jackson uses in JSON:
 
 ```java
 @JsonProperty("order_number")
 private String orderNumber;
 ```
 
-Có thể viết đầy đủ:
+Can be written in full:
 
 ```java
 @JsonProperty(value = "order_number")
 private String orderNumber;
 ```
 
-Hai cách tương đương. Nếu không truyền giá trị, annotation không tạo ra một tên tùy chỉnh cụ thể và Jackson dựa vào quy tắc nhận diện property còn lại.
+Both forms are equivalent. If no value is passed, the annotation does not specify a custom name, and Jackson relies on the remaining property recognition rules.
 
-### 4.2. Thuộc tính access
+### 4.2. The access attribute
 
-`access` xác định property được dùng theo hướng nào:
+`access` specifies which direction the property is used in:
 
-| Giá trị | Khi đọc JSON thành Java | Khi ghi Java thành JSON |
+| Value | When reading JSON to Java | When writing Java to JSON |
 |---|---|---|
-| `AUTO` | Jackson tự xác định theo accessor/visibility | Jackson tự xác định theo accessor/visibility |
-| `READ_ONLY` | Không nhận giá trị từ JSON theo property này | Có thể đưa giá trị ra JSON |
-| `WRITE_ONLY` | Có thể nhận giá trị từ JSON | Không đưa giá trị ra JSON |
-| `READ_WRITE` | Nhận giá trị từ JSON | Ghi giá trị ra JSON |
+| `AUTO` | Jackson auto-determines by accessors/visibility | Jackson auto-determines by accessors/visibility |
+| `READ_ONLY` | Does not accept a value from JSON via this property | Can emit the value to JSON |
+| `WRITE_ONLY` | Can accept a value from JSON | Does not emit the value to JSON |
+| `READ_WRITE` | Accepts a value from JSON | Writes the value to JSON |
 
-Tên `READ_ONLY` và `WRITE_ONLY` được hiểu theo góc nhìn của property trong JSON: `READ_ONLY` nghĩa là client có thể đọc giá trị được trả về nhưng không ghi giá trị đó qua JSON; `WRITE_ONLY` nghĩa là client có thể gửi giá trị vào nhưng không nhận lại giá trị đó trong JSON response.
+The names `READ_ONLY` and `WRITE_ONLY` are understood from the perspective of the property in JSON: `READ_ONLY` means the client can read the returned value but cannot write that value via JSON; `WRITE_ONLY` means the client can send the value in, but does not receive that value back in the JSON response.
 
-Ví dụ, một request có thể cần nhận mật khẩu để tạo tài khoản nhưng không được serialize mật khẩu ra response:
+For example, a request may need to receive a password to create an account, but must not serialize the password into the response:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -373,9 +373,9 @@ public class RegistrationRequest {
 }
 ```
 
-Khi deserialize, Jackson có thể gán `password` từ JSON. Khi serialize object, thuộc tính này không được ghi ra JSON. Tuy nhiên, `WRITE_ONLY` chỉ điều khiển cách Jackson ánh xạ; nó không phải cơ chế phân quyền hoặc bảo mật tổng thể. Không trả password trong response vẫn cần thiết kế DTO và luồng xử lý phù hợp, không log mật khẩu, không lưu mật khẩu dạng rõ và bảo vệ endpoint bằng cơ chế xác thực/ủy quyền.
+During deserialization, Jackson can assign `password` from JSON. During object serialization, this property is not written to JSON. However, `WRITE_ONLY` only controls how Jackson maps the property; it is not an overall authorization or security mechanism. Avoiding returning passwords in responses still requires proper DTO design and processing flows, not logging passwords, not storing passwords in plaintext, and protecting endpoints with authentication/authorization mechanisms.
 
-Ví dụ `READ_ONLY` cho mã do hệ thống tạo:
+`READ_ONLY` example for a system-generated code:
 
 ```java
 public class OrderResponse {
@@ -384,15 +384,15 @@ public class OrderResponse {
 
     private String status;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-`orderId` có thể xuất hiện trong JSON trả về nhưng không được lấy từ JSON đầu vào thông qua property đó. Với request và response có hợp đồng khác nhau, DTO riêng thường còn rõ ràng hơn việc dùng chung một lớp và dựa hoàn toàn vào access mode.
+`orderId` can appear in the returned JSON, but is not taken from input JSON via that property. When requests and responses have different contracts, separate DTOs are often even clearer than sharing one class and relying entirely on access modes.
 
-### 4.3. Thuộc tính required
+### 4.3. The required attribute
 
-`required` đánh dấu một property là bắt buộc trong các ngữ cảnh mà Jackson hỗ trợ, đặc biệt với property được truyền vào creator như constructor hoặc factory method:
+`required` marks a property as required in contexts supported by Jackson, especially for properties passed into a creator such as a constructor or factory method:
 
 ```java
 public class PaymentRequest {
@@ -411,11 +411,11 @@ public class PaymentRequest {
 }
 ```
 
-Không nên xem `required = true` là giải pháp validation đầy đủ cho mọi field/setter. Hành vi kiểm tra phụ thuộc loại property, creator và phiên bản/cấu hình Jackson. Với dữ liệu nghiệp vụ, vẫn cần kiểm tra bắt buộc ở lớp validation hoặc use case, ví dụ `@NotBlank`, `@NotNull` hoặc logic tương ứng. Sự hiện diện của khóa trong JSON và tính hợp lệ của giá trị là hai yêu cầu khác nhau.
+Do not treat `required = true` as a complete validation solution for all fields/setters. Enforcement behavior depends on property type, creator, and Jackson version/configuration. For business data, you still need required checks in the validation or use-case layer, such as `@NotBlank`, `@NotNull`, or corresponding logic. Key presence in JSON and value validity are two different requirements.
 
-### 4.4. Thuộc tính index
+### 4.4. The index attribute
 
-`index` cung cấp thứ tự property trong các định dạng hoặc cơ chế ghi có hỗ trợ chỉ số:
+`index` provides property ordering in formats or writers that support indices:
 
 ```java
 public class Coordinates {
@@ -427,20 +427,20 @@ public class Coordinates {
 }
 ```
 
-Không nên thiết kế API JSON yêu cầu client phụ thuộc thứ tự khóa trong object. Theo ngữ nghĩa JSON, object là tập hợp các cặp tên/giá trị; thứ tự thành viên không nên mang ý nghĩa nghiệp vụ. Nếu cần định dạng đầu ra có thứ tự xác định để phục vụ yêu cầu tương thích hoặc so sánh văn bản, có thể dùng cấu hình thứ tự property phù hợp và kiểm thử riêng.
+Do not design JSON APIs that require clients to depend on key order within an object. According to JSON semantics, an object is a set of name/value pairs; member order should not carry business meaning. If deterministic output ordering is needed for compatibility or textual comparison, use appropriate property ordering configurations and test separately.
 
-### 4.5. Thuộc tính defaultValue
+### 4.5. The defaultValue attribute
 
-`defaultValue` mô tả metadata về giá trị mặc định:
+`defaultValue` describes metadata about a default value:
 
 ```java
 @JsonProperty(value = "locale", defaultValue = "vi-VN")
 private String locale;
 ```
 
-Không nên mặc định rằng Jackson Databind sẽ tự gán `"vi-VN"` vào field mỗi khi khóa `locale` bị thiếu. Thuộc tính này chủ yếu cung cấp thông tin metadata cho các công cụ hoặc tầng tích hợp sử dụng. Nếu ứng dụng cần giá trị mặc định thực sự, hãy triển khai rõ ràng trong constructor, factory, setter, builder hoặc bước chuẩn hóa request.
+Do not assume that Jackson Databind will automatically assign `"vi-VN"` to the field whenever the `locale` key is missing. This attribute mainly provides metadata for tools or integration layers. If the application needs an actual default value, implement it explicitly in the constructor, factory, setter, builder, or request normalization step.
 
-Ví dụ đặt default trong constructor:
+Example setting a default in the constructor:
 
 ```java
 public class SearchRequest {
@@ -460,13 +460,13 @@ public class SearchRequest {
 }
 ```
 
-Nếu JSON gửi `locale` tường minh là `null`, setter có thể ghi đè giá trị mặc định bằng `null`. Nếu muốn xử lý cả trường hợp này, cần định nghĩa chính sách riêng thay vì chỉ dựa vào constructor.
+If JSON explicitly sends `locale` as `null`, the setter may overwrite the default value with `null`. If you want to handle that case as well, define an explicit policy instead of relying solely on the constructor.
 
-## 5. Phân biệt JsonProperty và JsonAlias
+## 5. Distinguishing JsonProperty and JsonAlias
 
-`@JsonProperty` xác định tên property chuẩn mà Jackson sử dụng. Trong khi đó, `@JsonAlias` khai báo thêm những tên thay thế được chấp nhận khi đọc JSON.
+`@JsonProperty` specifies the canonical property name that Jackson uses. Meanwhile, `@JsonAlias` declares additional alternative names accepted when reading JSON.
 
-Ví dụ một API trước đây gửi `fullName`, sau đó chuẩn hóa thành `full_name`:
+For example, an API previously sent `fullName`, then standardized on `full_name`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -487,22 +487,22 @@ public class PersonRequest {
 }
 ```
 
-Kết quả:
+Result:
 
-- Khi đọc `{"full_name":"Lan"}`, Jackson gán vào `fullName`.
-- Khi đọc `{"fullName":"Lan"}`, Jackson cũng nhận diện tên alias.
-- Khi đọc `{"name":"Lan"}`, Jackson cũng có thể nhận diện alias thứ hai.
-- Khi ghi đối tượng Java thành JSON, tên chuẩn `full_name` được sử dụng.
+- When reading `{"full_name":"Lan"}`, Jackson assigns it to `fullName`.
+- When reading `{"fullName":"Lan"}`, Jackson also recognizes the alias.
+- When reading `{"name":"Lan"}`, Jackson can also recognize the second alias.
+- When writing the Java object to JSON, the canonical name `full_name` is used.
 
-`@JsonAlias` chủ yếu có tác dụng ở chiều deserialization. Nó không làm Jackson ghi ra tất cả tên thay thế. Đây là cách hữu ích để duy trì tương thích khi API đổi tên trường mà vẫn cần tiếp nhận payload cũ.
+`@JsonAlias` mainly takes effect in the deserialization direction. It does not cause Jackson to emit all alternative names. This is a useful way to maintain compatibility when an API renames a field while still needing to accept legacy payloads.
 
-Nếu một JSON gửi đồng thời nhiều alias cho cùng một property, cần tránh dựa vào thứ tự để quyết định giá trị cuối cùng. Hợp đồng dữ liệu nên quy định một tên chuẩn và client nên gửi đúng một biến thể. Nếu cần xử lý xung đột có chủ đích, hãy xây dựng logic validation hoặc deserializer chuyên biệt.
+If a JSON payload sends multiple aliases simultaneously for the same property, avoid relying on order to decide the final value. The data contract should specify one canonical name and clients should send only one variant. If intentional conflict handling is needed, build validation logic or a dedicated deserializer.
 
-## 6. JsonProperty và naming strategy
+## 6. JsonProperty and naming strategies
 
-Jackson có thể áp dụng quy tắc đặt tên chung cho một lớp hoặc một mapper, ví dụ chuyển tên Java từ `camelCase` sang `snake_case`. `@JsonProperty` hữu ích khi một property có tên đặc biệt hoặc cần giữ tên hợp đồng cố định.
+Jackson can apply a general naming rule to a class or mapper, such as converting Java names from `camelCase` to `snake_case`. `@JsonProperty` is helpful when a property has a special name or must preserve a fixed contract name.
 
-Ví dụ dùng naming strategy cho toàn bộ lớp:
+Example using a naming strategy for an entire class:
 
 ```java
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -514,13 +514,13 @@ public class CustomerProfile {
     private String lastName;
     private String phoneNumber;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ```
 
-Với strategy trên, các thuộc tính được chuyển theo quy tắc snake case, ví dụ `firstName` thành `first_name`.
+With the strategy above, properties are converted according to snake case rules, for example `firstName` becomes `first_name`.
 
-Nếu một trường cần tên đặc biệt, có thể khai báo rõ:
+If one field needs a special name, it can be declared explicitly:
 
 ```java
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -532,9 +532,9 @@ public class CustomerProfile {
 }
 ```
 
-Ở đây, `firstName` tuân theo naming strategy và `phoneNumber` dùng tên tường minh `contact`. Tên được khai báo rõ bằng `@JsonProperty` được xem là tên property được chỉ định, không nên kỳ vọng naming strategy tiếp tục biến đổi nó như tên suy ra tự động.
+Here, `firstName` follows the naming strategy and `phoneNumber` uses the explicit name `contact`. A name explicitly declared via `@JsonProperty` is treated as a specified property name; you should not expect the naming strategy to further transform it like an inferred name.
 
-Có thể áp dụng naming strategy toàn mapper nếu toàn bộ hợp đồng do mapper xử lý cùng theo một quy ước:
+A naming strategy can be applied mapper-wide if all contracts processed by the mapper follow one convention:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -543,13 +543,13 @@ mapper.setPropertyNamingStrategy(
 );
 ```
 
-Hãy cân nhắc phạm vi trước khi đặt strategy toàn cục. Nếu một ứng dụng tích hợp nhiều đối tác với quy ước khác nhau, nên dùng mapper hoặc DTO phù hợp cho từng hợp đồng. Tránh cấu hình mapper chung theo từng request.
+Consider the scope before setting a global strategy. If an application integrates with multiple partners using different conventions, use dedicated mappers or DTOs for each contract. Avoid reconfiguring a shared mapper per request.
 
-## 7. JsonProperty với kiểu bất biến và builder
+## 7. JsonProperty with immutable types and builders
 
-Với lớp bất biến, các trường thường là `final` và không có setter. Jackson cần biết cách cung cấp giá trị khi tạo đối tượng.
+For immutable classes, fields are usually `final` and there are no setters. Jackson needs to know how to supply values when instantiating the object.
 
-### 7.1. Constructor được đánh dấu JsonCreator
+### 7.1. Constructor annotated with JsonCreator
 
 ```java
 public final class MoneyAmount {
@@ -574,11 +574,11 @@ public final class MoneyAmount {
 }
 ```
 
-Tên tham số constructor được khai báo trực tiếp, vì vậy Jackson không phải đoán tên tham số từ bytecode hoặc dựa vào module parameter names. `@JsonCreator` cho biết constructor này là điểm tạo object khi đọc JSON.
+Constructor parameter names are declared directly, so Jackson does not have to guess parameter names from bytecode or rely on the parameter-names module. `@JsonCreator` indicates that this constructor is the instantiation point when reading JSON.
 
 ### 7.2. Record
 
-Với DTO đơn giản, record thường ngắn gọn hơn:
+For simple DTOs, a record is often more concise:
 
 ```java
 public record ProductResponse(
@@ -589,11 +589,11 @@ public record ProductResponse(
 }
 ```
 
-Record phù hợp khi dữ liệu chủ yếu là giá trị và không cần setter. Hãy bảo đảm phiên bản Jackson hỗ trợ record và cấu hình module phù hợp với kiểu thành phần, ví dụ Java Time nếu record chứa `Instant` hoặc `LocalDate`.
+Records are suitable when data consists mainly of values and setters are unnecessary. Ensure the Jackson version supports records and configure modules appropriate for component types, such as Java Time if the record contains `Instant` or `LocalDate`.
 
 ### 7.3. Builder
 
-Nếu lớp dùng builder, Jackson có thể tích hợp builder thông qua `@JsonDeserialize` và `@JsonPOJOBuilder`:
+If a class uses a builder, Jackson can integrate with the builder via `@JsonDeserialize` and `@JsonPOJOBuilder`:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -641,13 +641,13 @@ public class ApiSettings {
 }
 ```
 
-Trong builder, `@JsonProperty` đặt trên phương thức nhận giá trị để xác định tên JSON. `withPrefix = "with"` thông báo cho Jackson cách nhận diện các phương thức builder. Nếu builder dùng `setX`, `withX` hoặc tên khác, cần cấu hình prefix phù hợp với API builder thực tế.
+In the builder, `@JsonProperty` is placed on the value-accepting methods to specify the JSON names. `withPrefix = "with"` tells Jackson how to recognize builder methods. If the builder uses `setX`, `withX`, or another naming pattern, configure the prefix matching the actual builder API.
 
-## 8. Đặt tên property có ảnh hưởng đến tương thích API
+## 8. Property naming affects API compatibility
 
-Tên JSON là một phần hợp đồng giữa producer và consumer. Thay đổi tên khóa có thể làm client cũ không đọc được dữ liệu hoặc gửi trường mà server mới không nhận diện.
+JSON names are part of the contract between producer and consumer. Changing a key name can prevent older clients from reading data or cause them to send fields that the new server does not recognize.
 
-Ví dụ API cũ:
+Legacy API example:
 
 ```json
 {
@@ -655,7 +655,7 @@ Ví dụ API cũ:
 }
 ```
 
-API mới muốn chuẩn hóa:
+The new API wants to standardize on:
 
 ```json
 {
@@ -663,7 +663,7 @@ API mới muốn chuẩn hóa:
 }
 ```
 
-Có thể duy trì khả năng đọc cả hai tên trong giai đoạn chuyển tiếp:
+You can maintain the ability to read both names during the transition period:
 
 ```java
 public class CustomerRequest {
@@ -681,15 +681,15 @@ public class CustomerRequest {
 }
 ```
 
-Server đọc được tên mới và tên cũ, nhưng khi serialize sẽ phát ra tên chuẩn `customer_name`. Điều này giúp client chuyển đổi dần. Alias không thay thế kế hoạch versioning: vẫn cần thống kê client còn gửi tên cũ, thông báo thời điểm ngừng hỗ trợ và loại bỏ alias khi hợp đồng cho phép.
+The server reads both the new and old names, while emitting the canonical name `customer_name` when serializing. This helps clients migrate gradually. Aliases do not replace versioning plans: you still need to track which clients still send the old name, announce deprecation timelines, and remove the alias once the contract allows.
 
-Không nên đổi `@JsonProperty` chỉ để làm code Java đẹp hơn nếu tên JSON là hợp đồng đã công bố. Có thể đổi tên field Java nhưng giữ tên JSON bằng annotation để tránh thay đổi API ngoài ý muốn.
+Do not change `@JsonProperty` merely to make Java code look nicer if the JSON name is already a published contract. You can rename the Java field while keeping the JSON name via the annotation to avoid unintended API changes.
 
-## 9. Tránh xung đột khi đặt annotation
+## 9. Avoiding conflicts when placing annotations
 
-Một property JavaBean có thể được Jackson tổng hợp từ field, getter và setter. Nếu mỗi thành phần khai báo tên hoặc access khác nhau, kết quả có thể khó dự đoán và phụ thuộc vào cấu hình visibility hoặc cách Jackson hợp nhất metadata.
+A JavaBean property can be synthesized by Jackson from a field, getter, and setter. If each member declares a different name or access mode, the result can become unpredictable and depend on visibility configuration or how Jackson merges metadata.
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
 public class User {
@@ -708,9 +708,9 @@ public class User {
 }
 ```
 
-Ở đây cùng một property có ba tên được khai báo. Không nên dựa vào cách Jackson chọn hoặc hợp nhất các khai báo để xây dựng hợp đồng API.
+Here, the same property has three declared names. Do not rely on how Jackson picks or merges declarations to build an API contract.
 
-Hãy chọn một tên chuẩn và đặt annotation ở vị trí nhất quán:
+Choose one canonical name and place the annotation in a consistent location:
 
 ```java
 public class User {
@@ -727,21 +727,21 @@ public class User {
 }
 ```
 
-Nếu một property thật sự cần cách đọc và ghi khác nhau, hãy diễn tả rõ bằng `access`, `@JsonAlias`, DTO riêng hoặc serializer/deserializer chuyên biệt. Không dùng nhiều tên annotation xung đột như một cách ngầm tạo hai hợp đồng.
+If a property genuinely requires different reading and writing behavior, express it explicitly using `access`, `@JsonAlias`, separate DTOs, or a dedicated serializer/deserializer. Do not use conflicting annotation names as an implicit way to create two contracts.
 
-## 10. JsonProperty không phải cơ chế bảo mật
+## 10. JsonProperty is not a security mechanism
 
-`@JsonProperty(access = WRITE_ONLY)` có thể ngăn Jackson ghi một thuộc tính ra JSON, nhưng không thay thế kiểm soát quyền và thiết kế dữ liệu an toàn. Tương tự, `@JsonIgnore` chỉ tác động đến quá trình ánh xạ theo cấu hình; nó không tự bảo vệ dữ liệu trong log, database, debugger hoặc một đường trả dữ liệu khác.
+`@JsonProperty(access = WRITE_ONLY)` can prevent Jackson from writing a property to JSON, but it does not replace access control and secure data design. Similarly, `@JsonIgnore` only affects mapping according to configuration; it does not protect data in logs, databases, debuggers, or other output paths.
 
-Với dữ liệu nhạy cảm:
+For sensitive data:
 
-- Dùng request DTO và response DTO riêng nếu hai chiều có trường khác nhau.
-- Không serialize trực tiếp entity chứa mật khẩu, token, secret hoặc thông tin nội bộ.
-- Không log payload nhạy cảm; che dữ liệu theo chính sách logging.
-- Thực hiện xác thực và phân quyền ở tầng phù hợp.
-- Kiểm thử rõ ràng JSON response không chứa các trường không được phép.
+- Use separate request DTOs and response DTOs if the two directions have different fields.
+- Do not directly serialize entities containing passwords, tokens, secrets, or internal information.
+- Do not log sensitive payloads; mask data according to logging policies.
+- Perform authentication and authorization at the appropriate layers.
+- Explicitly test that JSON responses do not contain disallowed fields.
 
-Ví dụ request và response riêng:
+Example with separate request and response DTOs:
 
 ```java
 public record CreateUserRequest(
@@ -757,13 +757,13 @@ public record UserResponse(
 }
 ```
 
-Request chứa mật khẩu để tạo tài khoản; response không có trường đó. Cách thiết kế này làm hợp đồng đầu ra rõ ràng ngay từ kiểu dữ liệu.
+The request contains the password to create the account; the response does not have that field. This design makes the output contract clear directly from the data type.
 
-## 11. Kiểm thử JsonProperty
+## 11. Testing JsonProperty
 
-Nên kiểm thử cả chiều đọc và chiều ghi. Chỉ kiểm tra một chiều có thể bỏ sót việc server nhận đúng nhưng trả sai tên, hoặc ngược lại.
+Test both the read and write directions. Testing only one direction can miss cases where the server accepts the right name but returns the wrong one, or vice versa.
 
-Ví dụ kiểm thử với JUnit 5:
+Testing example with JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -810,63 +810,63 @@ class StudentJsonPropertyTest {
 }
 ```
 
-Hai test xác nhận hợp đồng ở cả hai chiều. Có thể bổ sung test cho alias cũ, access mode, trường thiếu/null và naming strategy nếu các trường hợp đó thuộc hợp đồng của API.
+The two tests verify the contract in both directions. You can add tests for legacy aliases, access modes, missing/null fields, and naming strategies if those cases belong to the API contract.
 
-Khi so sánh JSON, ưu tiên parse thành `JsonNode` rồi so sánh cấu trúc nếu thứ tự khóa không phải yêu cầu. So sánh chuỗi nguyên văn có thể khiến test thất bại chỉ vì khoảng trắng hoặc thứ tự property dù nội dung JSON tương đương.
+When comparing JSON, prefer parsing into a `JsonNode` and comparing structure if key order is not a requirement. Verbatim string comparison can cause tests to fail merely due to whitespace or property order even when the JSON content is equivalent.
 
-## 12. Các lỗi thường gặp
+## 12. Common pitfalls
 
-### Khóa JSON vẫn dùng tên cũ
+### JSON keys still use the old name
 
-Nguyên nhân thường là annotation được đặt sai property, một accessor khác được Jackson nhận diện, hoặc cấu hình visibility/naming strategy ảnh hưởng đến cách hợp nhất property. Hãy kiểm tra JSON thực tế được ghi ra và thống nhất vị trí annotation.
+Common causes are placing the annotation on the wrong property, Jackson recognizing a different accessor, or visibility/naming strategy settings affecting property merging. Inspect the actual emitted JSON and standardize annotation placement.
 
-### Jackson không nhận diện tên alias
+### Jackson does not recognize an alias name
 
-`@JsonAlias` chủ yếu có hiệu lực khi đọc JSON. Nếu muốn tên đầu ra khác, phải khai báo tên chuẩn bằng `@JsonProperty`.
+`@JsonAlias` mainly takes effect when reading JSON. If you want a different output name, you must declare the canonical name with `@JsonProperty`.
 
-### Dùng required nhưng trường vẫn chưa được kiểm tra như mong đợi
+### Using required but the field is not validated as expected
 
-`required` có ý nghĩa đặc biệt với creator property. Đối với bean/setter thông thường, không nên dựa vào nó như validation bắt buộc tổng quát. Hãy kiểm tra ràng buộc đầu vào ở tầng validation hoặc use case.
+`required` has special meaning for creator properties. For regular beans/setters, do not rely on it as general-purpose mandatory validation. Validate input constraints in the validation or use-case layer.
 
-### Dùng defaultValue nhưng field vẫn null
+### Using defaultValue but the field remains null
 
-`defaultValue` là metadata, không phải cơ chế gán mặc định tự động cho mọi kiểu property. Hãy thiết lập default bằng constructor, builder hoặc bước chuẩn hóa dữ liệu.
+`defaultValue` is metadata, not an automatic default assignment mechanism for all property types. Set defaults using constructors, builders, or a data normalization step.
 
-### Đặt access sai hướng
+### Setting access in the wrong direction
 
-Nhớ đọc/ghi theo góc nhìn JSON: `READ_ONLY` là client chỉ đọc giá trị trong JSON response; `WRITE_ONLY` là client gửi giá trị vào JSON request nhưng không nhận lại giá trị đó khi serialize.
+Remember to read/write from the JSON perspective: `READ_ONLY` means clients only read the value in JSON responses; `WRITE_ONLY` means clients send the value in JSON requests without receiving it back on serialization.
 
-### Annotation ở nhiều nơi gây kết quả khó đoán
+### Annotations in multiple places causing unpredictable results
 
-Field, getter và setter có thể được hợp nhất thành một property. Tránh khai báo tên khác nhau trên từng thành phần; chọn một tên chuẩn và vị trí khai báo nhất quán.
+Fields, getters, and setters can be merged into one property. Avoid declaring different names on each member; choose one canonical name and a consistent declaration spot.
 
-## 13. Quy trình chọn tên JSON cho một thuộc tính
+## 13. Workflow for choosing a JSON name for a property
 
-Khi thiết kế DTO hoặc tích hợp một API, có thể thực hiện theo các bước:
+When designing a DTO or integrating an API, you can follow these steps:
 
-1. Đọc hợp đồng JSON và xác định tên khóa chính xác, kể cả chữ hoa/chữ thường, dấu gạch dưới và viết tắt.
-2. Chọn tên thuộc tính Java theo quy ước nội bộ, thường là `camelCase`.
-3. Đặt `@JsonProperty` để liên kết tên JSON chuẩn với property Java.
-4. Nếu cần tiếp nhận tên cũ, thêm `@JsonAlias` cho chiều đọc và giữ `@JsonProperty` làm tên đầu ra chuẩn.
-5. Nếu cần giới hạn chiều đọc/ghi, cân nhắc `access`; với request/response khác nhau, ưu tiên DTO riêng khi giúp hợp đồng rõ hơn.
-6. Nếu lớp bất biến, khai báo creator/constructor hoặc dùng record và đặt tên trên tham số/component.
-7. Kiểm tra tương tác với naming strategy, visibility và accessor của lớp.
-8. Viết test cho JSON đầu vào và đầu ra thực tế; xác nhận không có khóa ngoài ý muốn.
-9. Khi đổi tên khóa đã công bố, lập kế hoạch tương thích và loại bỏ alias theo vòng đời API.
+1. Read the JSON contract and identify exact key names, including casing, underscores, and abbreviations.
+2. Choose Java property names following internal conventions, usually `camelCase`.
+3. Add `@JsonProperty` to link the canonical JSON name with the Java property.
+4. If legacy names must be accepted, add `@JsonAlias` for the read direction and keep `@JsonProperty` as the canonical output name.
+5. If read/write direction needs restriction, consider `access`; for differing request/response shapes, prefer separate DTOs when it clarifies the contract.
+6. If the class is immutable, declare a creator/constructor or use a record and put names on parameters/components.
+7. Check interactions with naming strategies, visibility, and class accessors.
+8. Write tests for actual input and output JSON; verify there are no unintended keys.
+9. When renaming a published key, plan compatibility and alias removal along the API lifecycle.
 
-## 14. Bảng ghi nhớ
+## 14. Quick reference table
 
-| Nhu cầu | Cách dùng phù hợp |
+| Need | Suitable Usage |
 |---|---|
-| Đổi tên JSON so với field Java | `@JsonProperty("json_name")` |
-| Nhận cả tên cũ và tên mới khi deserialize | `@JsonProperty` kết hợp `@JsonAlias` |
-| Chỉ cho phép đọc từ JSON response, không nhận đầu vào | `@JsonProperty(access = READ_ONLY)` |
-| Chỉ nhận đầu vào, không ghi ra JSON | `@JsonProperty(access = WRITE_ONLY)` |
-| Tạo object bất biến qua constructor | `@JsonCreator` và `@JsonProperty` trên tham số |
-| Đặt tên cho record component | `@JsonProperty` trên component |
-| Chuyển đổi tên theo quy ước toàn lớp | `@JsonNaming` |
-| Ghi metadata bắt buộc cho creator property | `required = true`, đồng thời vẫn validate nghiệp vụ |
-| Mô tả metadata giá trị mặc định | `defaultValue`, nhưng tự triển khai logic gán default |
-| Kiểm soát thứ tự ở định dạng hỗ trợ | `index`, không dùng thứ tự khóa JSON làm quy tắc nghiệp vụ |
+| Rename JSON relative to Java field | `@JsonProperty("json_name")` |
+| Accept both old and new names during deserialization | `@JsonProperty` combined with `@JsonAlias` |
+| Allow reading from JSON response only, reject input | `@JsonProperty(access = READ_ONLY)` |
+| Accept input only, do not write to JSON | `@JsonProperty(access = WRITE_ONLY)` |
+| Instantiate immutable object via constructor | `@JsonCreator` and `@JsonProperty` on parameters |
+| Name a record component | `@JsonProperty` on the component |
+| Convert names by convention for an entire class | `@JsonNaming` |
+| Record required metadata for a creator property | `required = true`, while still running business validation |
+| Describe default value metadata | `defaultValue`, while implementing default assignment logic yourself |
+| Control order in supported formats | `index`, without using JSON key order as a business rule |
 
-`@JsonProperty` là công cụ quan trọng để giữ ổn định hợp đồng JSON trong khi mô hình Java vẫn tuân theo quy ước đặt tên nội bộ. Hãy xác định một tên JSON chuẩn, khai báo nhất quán, dùng alias khi cần tương thích và kiểm thử cả chiều đọc lẫn chiều ghi. Khi hợp đồng request và response khác nhau, DTO riêng thường giúp kiểm soát dữ liệu rõ ràng hơn so với việc dựa hoàn toàn vào annotation trên một lớp dùng chung.
+`@JsonProperty` is a key tool for keeping JSON contracts stable while Java models adhere to internal naming conventions. Define one canonical JSON name, declare it consistently, use aliases when compatibility is needed, and test both reading and writing. When request and response contracts differ, separate DTOs usually provide clearer data control than relying solely on annotations on a shared class.

@@ -1,41 +1,41 @@
-# Thử nghiệm cache, phân quyền và lỗi xuất bản thường gặp
+# Testing Caching, Permissions, and Common Publishing Errors
 
-Bài thực hành này dựng một môi trường Nexus Repository Manager (Nexus) cô lập để kiểm tra ba tình huống vận hành thường gặp: proxy repository lưu cache nội dung từ upstream, người dùng chỉ được cấp đúng quyền cần thiết và pipeline xử lý được lỗi khi xuất bản artifact. Người học sẽ tạo repository thử nghiệm, dùng client Maven/npm/Docker để tạo lưu lượng, quan sát kết quả trong Nexus và ghi lại bằng chứng.
+This hands-on lab sets up an isolated Nexus Repository Manager (Nexus) environment to test three common operational scenarios: a proxy repository caching content from upstream, users granted only the permissions they require, and a pipeline handling artifact publishing errors. Learners will create test repositories, use Maven/npm/Docker clients to generate traffic, observe results in Nexus, and record evidence.
 
-Các thao tác được thiết kế cho một instance lab hoặc repository sandbox riêng. Không thay đổi cache, quyền, deployment policy hay dữ liệu trên Nexus đang phục vụ production để hoàn thành bài này.
+Operations are designed for a dedicated lab instance or sandbox repository. Never modify cache, permissions, deployment policies, or data on a Nexus instance serving production to complete this lab.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Phân biệt hosted, proxy và group repository qua hành vi tải và xuất bản.
-- Làm ấm cache của Maven proxy, kiểm tra asset được lưu và giải thích ảnh hưởng của cache age, metadata age và negative cache.
-- Tạo tài khoản consumer và publisher với quyền giới hạn theo repository; chứng minh thao tác đọc, upload và xóa được cho phép hoặc từ chối đúng chính sách.
-- Xuất bản một Maven artifact vào hosted repository, kiểm tra metadata và tải lại artifact.
-- Tái hiện các lỗi sai thông tin xác thực, thiếu quyền, sai version policy, sai endpoint và redeploy phiên bản release.
-- Nhận diện cách kiểm tra tương tự cho npm và Docker registry.
-- Tổng hợp bằng chứng để quyết định một lần publish đã thành công hay cần dừng pipeline.
+- Distinguish hosted, proxy, and group repositories through download and publishing behavior.
+- Warm up a Maven proxy cache, inspect stored assets, and explain the effects of cache age, metadata age, and negative cache.
+- Create consumer and publisher accounts with repository-scoped permissions; prove that read, upload, and delete operations are allowed or denied according to policy.
+- Publish a Maven artifact to a hosted repository, inspect metadata, and re-download the artifact.
+- Reproduce errors involving invalid credentials, missing permissions, mismatched version policies, wrong endpoints, and redeploying release versions.
+- Identify equivalent verification steps for npm and Docker registries.
+- Consolidate evidence to determine whether a publish succeeded or the pipeline must stop.
 
-## 2. Chuẩn bị môi trường lab
+## 2. Lab Environment Setup
 
-### 2.1. Thành phần và quyền cần có
+### 2.1. Required components and permissions
 
-Chuẩn bị:
+Prepare:
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 |---|---|
-| Nexus Repository Manager | Một instance Nexus 3 dùng riêng cho lab; tài khoản quản trị chỉ dùng để tạo repository, role và user |
-| Maven client | Maven 3.x và JDK tương thích với project mẫu |
-| npm client | Node.js và npm; chỉ cần nếu làm phần mở rộng npm |
-| Docker client | Docker Engine hoặc Docker Desktop; chỉ cần nếu làm phần mở rộng Docker |
-| Công cụ kiểm tra | `curl`, trình duyệt và công cụ tính SHA-256 như `sha256sum` hoặc `Get-FileHash` |
-| Thông tin kết nối | URL HTTPS của Nexus, tài khoản lab và CA tin cậy nếu instance dùng chứng thư nội bộ |
+| Nexus Repository Manager | A dedicated Nexus 3 instance for the lab; admin account used only to create repositories, roles, and users |
+| Maven client | Maven 3.x and a JDK compatible with the sample project |
+| npm client | Node.js and npm; needed only for the npm extension |
+| Docker client | Docker Engine or Docker Desktop; needed only for the Docker extension |
+| Verification tools | `curl`, web browser, and a SHA-256 tool such as `sha256sum` or `Get-FileHash` |
+| Connection info | HTTPS URL of Nexus, lab accounts, and trusted CA if the instance uses internal certificates |
 
-Tạo trước một DNS name hoặc URL HTTPS có chứng thư hợp lệ. Nếu lab dùng CA nội bộ, cài CA vào trust store của client. Không tắt kiểm tra TLS hoặc dùng `curl -k` để vượt qua lỗi chứng thư.
+Create a valid DNS name or HTTPS URL with a trusted certificate beforehand. If the lab uses an internal CA, install the CA into the client trust store. Do not disable TLS verification or use `curl -k` to bypass certificate errors.
 
-### 2.2. Sơ đồ repository
+### 2.2. Repository diagram
 
-Tạo các repository Maven với tên sau (có thể dùng tên khác, nhưng phải thay đồng nhất trong các ví dụ):
+Create Maven repositories with the following names (other names may be used, but substitute them consistently across all examples):
 
 ~~~text
                          +------------------------+
@@ -59,22 +59,22 @@ Tạo các repository Maven với tên sau (có thể dùng tên khác, nhưng p
 +--------------------+     | maven-central-proxy    |
 | maven-snapshots    |     +-----------+------------+
 | Type: hosted       |                 |
-| Version: Snapshot |                 v
+| Version: Snapshot  |                 v
 +--------------------+           Maven clients
 ~~~
 
-Cấu hình trong **Administration → Repository → Repositories** (tên menu có thể khác theo phiên bản):
+Configure in **Administration → Repository → Repositories** (menu names may vary by version):
 
-| Repository | Recipe/type | Cấu hình chính |
+| Repository | Recipe/type | Key settings |
 |---|---|---|
 | `maven-central-proxy` | Maven 2 (proxy) | Remote storage: `https://repo.maven.apache.org/maven2/` |
 | `maven-releases` | Maven 2 (hosted) | Version policy: Release; Deployment policy: Disable redeploy |
-| `maven-snapshots` | Maven 2 (hosted) | Version policy: Snapshot; deployment policy phù hợp cho snapshot |
-| `maven-public` | Maven 2 (group) | Thành viên: `maven-releases`, `maven-central-proxy` |
+| `maven-snapshots` | Maven 2 (hosted) | Version policy: Snapshot; deployment policy suitable for snapshots |
+| `maven-public` | Maven 2 (group) | Members: `maven-releases`, `maven-central-proxy` |
 
-Đặt `maven-releases` trước proxy trong danh sách thành viên group để nội dung nội bộ được ưu tiên khi có tọa độ trùng. Không đưa `maven-snapshots` vào group public của bài này; client publish snapshot phải dùng endpoint snapshot riêng.
+Place `maven-releases` before the proxy in the group member list so internal content takes precedence when coordinates overlap. Do not include `maven-snapshots` in this lab's public group; snapshot publishing clients must use the dedicated snapshot endpoint.
 
-Đặt các URL dùng trong lab vào biến môi trường. Ví dụ Bash:
+Export the lab URLs into environment variables. Bash example:
 
 ~~~bash
 export NEXUS_URL="https://nexus.lab.example"
@@ -83,7 +83,7 @@ export MAVEN_RELEASES_URL="$NEXUS_URL/repository/maven-releases/"
 export MAVEN_SNAPSHOTS_URL="$NEXUS_URL/repository/maven-snapshots/"
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $NEXUS_URL = "https://nexus.lab.example"
@@ -92,15 +92,15 @@ $MAVEN_RELEASES_URL = "$NEXUS_URL/repository/maven-releases/"
 $MAVEN_SNAPSHOTS_URL = "$NEXUS_URL/repository/maven-snapshots/"
 ~~~
 
-Không đưa mật khẩu vào file project, Git hoặc lệnh được lưu trong log. Lấy thông tin xác thực từ secret store hoặc biến môi trường của phiên lab.
+Do not place passwords in project files, Git, or logged commands. Obtain credentials from a secret store or lab session environment variables.
 
-## 3. Thực hành 1 — Quan sát proxy cache
+## 3. Exercise 1 — Observing the Proxy Cache
 
-### 3.1. Làm ấm cache bằng một artifact có thật
+### 3.1. Warm up the cache with a real artifact
 
-Mở trình duyệt Nexus và vào **Browse**. Trước lần tải đầu tiên, kiểm tra `maven-central-proxy` để xác nhận tọa độ thử nghiệm chưa xuất hiện trong cache.
+Open Nexus in a browser and go to **Browse**. Before the first download, check `maven-central-proxy` to confirm the test coordinates are not yet in the cache.
 
-Dùng một POM công khai đã biết trên Maven Central để tạo yêu cầu qua group:
+Use a known public POM on Maven Central to issue a request through the group:
 
 ~~~bash
 curl --fail --location \
@@ -110,7 +110,7 @@ curl --fail --location \
 sha256sum commons-lang3-3.14.0.pom
 ~~~
 
-Nếu dùng PowerShell:
+If using PowerShell:
 
 ~~~powershell
 $POM_URL = "$($MAVEN_GROUP_URL)org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom"
@@ -118,9 +118,9 @@ Invoke-WebRequest -Uri $POM_URL -OutFile .\commons-lang3-3.14.0.pom
 Get-FileHash .\commons-lang3-3.14.0.pom -Algorithm SHA256
 ~~~
 
-Mở lại `maven-central-proxy` trong Browse và tìm đường dẫn `org/apache/commons/commons-lang3/3.14.0`. Xác nhận component/asset đã xuất hiện. Lưu lại tên asset, kích thước và checksum nếu giao diện/API hiển thị.
+Reopen `maven-central-proxy` in Browse and locate the path `org/apache/commons/commons-lang3/3.14.0`. Confirm the component/asset has appeared. Record the asset name, size, and checksum if displayed by the UI/API.
 
-Gửi lại cùng yêu cầu:
+Send the same request again:
 
 ~~~bash
 curl --fail --location \
@@ -131,29 +131,29 @@ sha256sum commons-lang3-3.14.0.pom commons-lang3-3.14.0-second.pom
 cmp commons-lang3-3.14.0.pom commons-lang3-3.14.0-second.pom
 ~~~
 
-Hai file phải có nội dung giống nhau. Kết quả này xác nhận client nhận được cùng nội dung qua endpoint group; việc Browse proxy repository cho thấy Nexus đã cache asset từ upstream.
+Both files must have identical contents. This result confirms the client receives the exact same content through the group endpoint; browsing the proxy repository proves Nexus cached the asset from upstream.
 
-### 3.2. Quan sát cấu hình cache
+### 3.2. Inspect cache configuration
 
-Mở cấu hình `maven-central-proxy` và ghi lại các trường liên quan:
+Open the `maven-central-proxy` configuration and note the relevant fields:
 
-- **Maximum component age**: khoảng thời gian Nexus chờ trước khi kiểm tra lại component đã cache với upstream.
-- **Maximum metadata age**: thời gian cache metadata của repository proxy.
-- **Negative cache** và thời gian lưu kết quả không tìm thấy: ảnh hưởng đến những yêu cầu trước đó trả về not found.
+- **Maximum component age**: how long Nexus waits before revalidating a cached component against upstream.
+- **Maximum metadata age**: how long proxy repository metadata is cached.
+- **Negative cache** and not-found TTL: affects subsequent requests for items previously reported as not found.
 
-Tên trường và giá trị mặc định phụ thuộc phiên bản Nexus. Không áp dụng một con số cố định cho mọi hệ thống. Trong lab, thay đổi từng giá trị một, ghi lại giá trị cũ, quan sát hành vi và khôi phục sau thử nghiệm.
+Field names and defaults depend on the Nexus version. Do not apply one fixed number to every system. In the lab, change one setting at a time, record the old value, observe behavior, and restore it after testing.
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **Đã cache:** artifact đã được tải thành công trước đó. Nexus có thể phục vụ nội dung đã cache khi upstream tạm thời không truy cập được, tùy trạng thái cache và chính sách.
-2. **Chưa cache:** Nexus cần lấy artifact từ upstream. Nếu upstream không sẵn sàng, client có thể nhận lỗi tải.
-3. **Negative cache:** một yêu cầu không tìm thấy có thể được ghi nhớ trong thời gian cấu hình. Nếu artifact vừa được thêm vào upstream, proxy có thể tiếp tục trả kết quả not found cho đến khi cache hết hạn hoặc được invalidate theo thao tác quản trị được hỗ trợ.
+1. **Cached:** the artifact was previously downloaded successfully. Nexus can serve cached content when upstream is temporarily unreachable, depending on cache state and policy.
+2. **Uncached:** Nexus must fetch the artifact from upstream. If upstream is unavailable, the client may receive a download error.
+3. **Negative cache:** a not-found result may be remembered for the configured duration. If the artifact was just added upstream, the proxy may continue returning not found until the cache expires or is invalidated via a supported admin action.
 
-Không chủ động ngắt Maven Central để mô phỏng outage. Nếu cần kiểm tra hành vi outage/negative cache, hãy dùng một upstream HTTP thử nghiệm do nhóm lab kiểm soát và chỉ thay đổi cấu hình proxy trong sandbox.
+Do not intentionally disrupt Maven Central to simulate an outage. If you need to test outage/negative cache behavior, use a lab-controlled test HTTP upstream and alter proxy settings only inside the sandbox.
 
-### 3.3. Đối chiếu truy cập qua proxy và group
+### 3.3. Compare access via proxy vs. group
 
-Tải cùng POM trực tiếp qua proxy và qua group:
+Download the same POM directly via the proxy and via the group:
 
 ~~~bash
 curl --fail --location \
@@ -167,28 +167,28 @@ curl --fail --location \
 sha256sum via-proxy.pom via-group.pom
 ~~~
 
-Nếu một đường dẫn không truy cập được do chính sách quyền, ghi nhận kết quả đó và dùng endpoint group làm endpoint tiêu thụ chính. Client ứng dụng thường chỉ cần biết URL group; người vận hành vẫn phải xác định repository thành viên khi truy vết nguồn artifact.
+If one path is inaccessible due to permission policy, note that result and use the group endpoint as the primary consumption endpoint. Application clients usually only need the group URL; operators still need to identify member repositories when tracing an artifact's source.
 
-**Câu hỏi kiểm tra:** Vì sao lần tải thứ hai vẫn thành công khi upstream chậm? Điều gì khác nhau giữa asset đã cache và một tọa độ chưa từng được yêu cầu? Negative cache có thể làm chậm việc nhìn thấy một asset vừa được thêm lên upstream như thế nào?
+**Checkpoint questions:** Why does the second download still succeed when upstream is slow? What differs between a cached asset and coordinates never requested before? How can negative caching delay visibility of an asset newly published upstream?
 
-## 4. Thực hành 2 — Tạo user và kiểm chứng quyền
+## 4. Exercise 2 — Creating Users and Verifying Permissions
 
-### 4.1. Tạo role theo nhiệm vụ
+### 4.1. Create task-based roles
 
-Vào **Administration → Security → Roles** và tạo hai role thử nghiệm. Privilege repository trong Nexus 3 thường có dạng `nx-repository-view-{format}-{repository}-{action}`; chọn đúng privilege từ giao diện của instance.
+Go to **Administration → Security → Roles** and create two test roles. Repository privileges in Nexus 3 typically follow `nx-repository-view-{format}-{repository}-{action}`; select the exact privileges from your instance's UI.
 
-| Role | Privilege cần cấp | Mục đích |
+| Role | Privileges to grant | Purpose |
 |---|---|---|
-| `LAB_MAVEN_CONSUMER` | `nx-repository-view-maven2-maven-public-browse`, `nx-repository-view-maven2-maven-public-read` | Tìm và tải artifact qua group |
-| `LAB_MAVEN_PUBLISHER` | `nx-repository-view-maven2-maven-public-browse`, `nx-repository-view-maven2-maven-public-read`, `nx-repository-view-maven2-maven-releases-browse`, `nx-repository-view-maven2-maven-releases-read`, `nx-repository-view-maven2-maven-releases-add` | Đọc qua group và publish artifact mới vào hosted release |
+| `LAB_MAVEN_CONSUMER` | `nx-repository-view-maven2-maven-public-browse`, `nx-repository-view-maven2-maven-public-read` | Search and download artifacts through the group |
+| `LAB_MAVEN_PUBLISHER` | `nx-repository-view-maven2-maven-public-browse`, `nx-repository-view-maven2-maven-public-read`, `nx-repository-view-maven2-maven-releases-browse`, `nx-repository-view-maven2-maven-releases-read`, `nx-repository-view-maven2-maven-releases-add` | Read through the group and publish new artifacts to hosted release |
 
-Publisher không cần quyền `delete` để phát hành artifact mới. Chỉ thêm `edit` nếu quy trình cụ thể cần cập nhật tài nguyên có thể thay đổi và đã được đánh giá. Không cấp quyền quản trị toàn cục cho các tài khoản này.
+Publishers do not need `delete` permission to release new artifacts. Add `edit` only if a specific workflow must update mutable resources and has been reviewed. Never grant global administrative privileges to these accounts.
 
-Tạo hai user riêng, ví dụ `lab-consumer` và `lab-publisher`, rồi gán đúng role. Tài khoản quản trị chỉ dùng để cấu hình ban đầu và xử lý sự cố. Nếu instance bật anonymous access, ghi nhận trạng thái đó trước khi kiểm thử; không thay đổi cấu hình anonymous toàn cục của hệ thống dùng chung.
+Create two separate users, e.g., `lab-consumer` and `lab-publisher`, and assign the respective roles. Admin accounts are used only for initial setup and troubleshooting. If the instance enables anonymous access, record that state before testing; do not change global anonymous settings on a shared system.
 
-### 4.2. Kiểm tra consumer
+### 4.2. Test the consumer
 
-Đăng nhập hoặc cấu hình client bằng `lab-consumer`, sau đó tải POM qua `maven-public`. Ví dụ:
+Sign in or configure the client as `lab-consumer`, then download the POM through `maven-public`. Example:
 
 ~~~bash
 curl --fail --location \
@@ -197,39 +197,39 @@ curl --fail --location \
   "$MAVEN_GROUP_URL"org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ~~~
 
-Kết quả mong đợi: consumer tải được artifact qua group.
+Expected result: the consumer downloads the artifact through the group.
 
-Tiếp theo, tạo bản sao `settings-consumer.xml` của file cấu hình Maven ở phần 5.2 và đặt username của consumer cho các server ID `nexus-public`, `nexus-releases` và `nexus-snapshots`. Chạy `mvn --settings settings-consumer.xml --batch-mode clean deploy` với project mẫu. Kết quả mong đợi: thao tác publish vào `maven-releases` bị từ chối vì consumer chỉ có quyền đọc group. Không xem một lỗi tải xuống là bằng chứng về quyền upload; phải thử đúng thao tác ghi để xác nhận.
+Next, make a copy `settings-consumer.xml` of the Maven settings file from section 5.2 and set the consumer username for server IDs `nexus-public`, `nexus-releases`, and `nexus-snapshots`. Run `mvn --settings settings-consumer.xml --batch-mode clean deploy` on the sample project. Expected result: publishing to `maven-releases` is denied because the consumer only has read permissions on the group. Do not treat a download failure as proof of upload restrictions; you must test the actual write operation to confirm.
 
-### 4.3. Kiểm tra publisher
+### 4.3. Test the publisher
 
-Dùng `lab-publisher` để tải artifact đã có qua group và publish một phiên bản mới vào `maven-releases`. Kết quả mong đợi:
+Use `lab-publisher` to download an existing artifact through the group and publish a new version to `maven-releases`. Expected results:
 
-- Đọc được nội dung được cấp quyền.
-- Upload được component mới vào hosted release.
-- Không xóa được asset.
-- Không có quyền quản trị repository hoặc user khác.
+- Can read permitted content.
+- Can upload a new component to hosted release.
+- Cannot delete assets.
+- Lacks administration rights on repositories or other users.
 
-Thử truy cập trực tiếp `maven-snapshots` và repository khác mà role không được cấp quyền. Kết quả phải phù hợp chính sách từ chối của instance.
+Attempt direct access to `maven-snapshots` and other repositories not granted to the role. Results must match the instance's denial policy.
 
-Mã HTTP có thể là 401 khi chưa xác thực hoặc thông tin xác thực không hợp lệ, và 403 khi đã xác thực nhưng thiếu quyền. Một số endpoint hoặc cấu hình có thể che giấu tài nguyên và trả 404. Hãy kết hợp kết quả client, tài khoản đang dùng, quyền của role và log Nexus; không kết luận chỉ từ một mã HTTP.
+HTTP status codes may be 401 when unauthenticated or credentials are invalid, and 403 when authenticated but lacking permission. Some endpoints or configurations may mask resources and return 404. Combine client output, active account, role privileges, and Nexus logs rather than drawing conclusions from a single HTTP code.
 
-### 4.4. Ma trận kết quả mong đợi
+### 4.4. Expected results matrix
 
-| Tài khoản | Tải qua `maven-public` | Publish `maven-releases` | Xóa asset |
+| Account | Download via `maven-public` | Publish to `maven-releases` | Delete asset |
 |---|---:|---:|---:|
-| Consumer | Cho phép | Từ chối | Từ chối |
-| Publisher | Cho phép | Cho phép | Từ chối |
-| Không xác thực | Theo chính sách anonymous; mặc định lab nên từ chối | Từ chối | Từ chối |
-| Administrator | Cho phép | Cho phép | Có thể được phép theo quyền quản trị |
+| Consumer | Allowed | Denied | Denied |
+| Publisher | Allowed | Allowed | Denied |
+| Unauthenticated | Per anonymous policy; lab default should deny | Denied | Denied |
+| Administrator | Allowed | Allowed | May be allowed per admin rights |
 
-Ghi lại user, role, repository, thao tác, kết quả mong đợi và kết quả thực tế. Nếu publisher xóa được asset hoặc consumer publish được, dừng bài thực hành và sửa role trước khi tiếp tục.
+Record the user, role, repository, operation, expected outcome, and actual outcome. If the publisher can delete assets or the consumer can publish, stop the lab and fix the roles before continuing.
 
-## 5. Thực hành 3 — Publish Maven và tái hiện lỗi
+## 5. Exercise 3 — Publishing with Maven and Reproducing Errors
 
-### 5.1. Tạo project thử nghiệm
+### 5.1. Create a test project
 
-Tạo một Maven project tối giản với cấu trúc:
+Create a minimal Maven project with the structure:
 
 ~~~text
 cache-permission-demo/
@@ -244,7 +244,7 @@ cache-permission-demo/
                         └── Demo.java
 ~~~
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -290,7 +290,7 @@ Nội dung `pom.xml`:
 </project>
 ~~~
 
-Thay `nexus.lab.example` bằng hostname lab. Nội dung `Demo.java`:
+Replace `nexus.lab.example` with your lab hostname. Contents of `Demo.java`:
 
 ~~~java
 package com.acme.lab;
@@ -306,9 +306,9 @@ public class Demo {
 }
 ~~~
 
-### 5.2. Cấu hình Maven credentials
+### 5.2. Configure Maven credentials
 
-Tạo `settings-lab.xml` cục bộ, không commit file này. Ví dụ cấu trúc:
+Create `settings-lab.xml` locally; do not commit this file. Example structure:
 
 ~~~xml
 <settings>
@@ -339,30 +339,30 @@ Tạo `settings-lab.xml` cục bộ, không commit file này. Ví dụ cấu tr�
 </settings>
 ~~~
 
-Các giá trị trong ví dụ là placeholder. Tạo file tạm bằng cơ chế secret injection của CI hoặc điền thông tin xác thực trong môi trường lab có kiểm soát; giới hạn quyền đọc file và xóa file sau khi thực hành. `id` trong phần `servers` phải khớp `id` mà Maven dùng cho mirror hoặc `distributionManagement`. File dùng để publish đặt publisher ở cả `nexus-public` và `nexus-releases`; khi thử consumer, tạo `settings-consumer.xml` với cùng server ID nhưng thay username/password bằng credentials của consumer. Không lưu mật khẩu trong `pom.xml`.
+Values in the example are placeholders. Generate a temporary file using CI secret injection or populate credentials in a controlled lab environment; restrict file read permissions and delete the file after the lab. The `id` in `servers` must match the `id` Maven uses for the mirror or `distributionManagement`. The publishing file puts the publisher in both `nexus-public` and `nexus-releases`; when testing the consumer, create `settings-consumer.xml` with the same server IDs but swap in consumer credentials. Never store passwords in `pom.xml`.
 
-### 5.3. Publish phiên bản release
+### 5.3. Publish the release version
 
-Đăng nhập bằng publisher, sau đó chạy từ thư mục project:
+Authenticate as the publisher, then run from the project directory:
 
 ~~~bash
 mvn --settings settings-lab.xml --batch-mode clean deploy
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Maven build được JAR và POM.
-- Nexus nhận component `com.acme.lab:cache-permission-demo:1.0.0`.
-- Repository `maven-releases` hiển thị các asset tương ứng.
-- Publisher không cần quyền delete để hoàn thành upload.
+- Maven builds the JAR and POM.
+- Nexus receives the component `com.acme.lab:cache-permission-demo:1.0.0`.
+- Repository `maven-releases` displays the corresponding assets.
+- The publisher does not need delete permissions to complete the upload.
 
-Trong Nexus Browse, mở `maven-releases` và kiểm tra đường dẫn:
+In Nexus Browse, open `maven-releases` and check the path:
 
 ~~~text
 com/acme/lab/cache-permission-demo/1.0.0/
 ~~~
 
-Tải lại JAR từ repository và tính SHA-256:
+Re-download the JAR from the repository and compute SHA-256:
 
 ~~~bash
 curl --fail --location \
@@ -374,59 +374,59 @@ sha256sum target/cache-permission-demo-1.0.0.jar \
   downloaded-cache-permission-demo-1.0.0.jar
 ~~~
 
-Hai checksum phải giống nhau. Nếu không, dừng và xác minh URL, tọa độ, file build và repository trước khi tiếp tục.
+Both checksums must match. If not, stop and verify the URL, coordinates, build file, and repository before proceeding.
 
-### 5.4. Tái hiện bốn lỗi publish
+### 5.4. Reproduce four publishing errors
 
-Thực hiện từng trường hợp một trên sandbox. Sau mỗi lần thử, ghi lại log Maven, kết quả Nexus và nguyên nhân.
+Execute each scenario one at a time in the sandbox. After each attempt, record the Maven log, Nexus result, and root cause.
 
-| Lỗi cần tạo | Cách tái hiện an toàn | Dấu hiệu cần quan sát |
+| Error to reproduce | Safe reproduction method | Signals to observe |
 |---|---|---|
-| Sai credentials | Dùng một settings file thử nghiệm với mật khẩu sai hoặc user không tồn tại | Xác thực thất bại; kiểm tra server `id`, username và secret được cấp |
-| Thiếu quyền ghi | Dùng `lab-consumer` chạy `mvn deploy` vào `maven-releases` | Upload bị từ chối; consumer vẫn có thể đọc qua group |
-| Sai version policy | Đổi version thành `1.0.1-SNAPSHOT` nhưng giữ URL release, hoặc dùng version release với snapshot endpoint | Nexus từ chối do version không phù hợp chính sách repository |
-| Redeploy release | Chạy lại publish cùng tọa độ `1.0.0` khi `maven-releases` đặt Disable redeploy | Nexus từ chối ghi đè phiên bản đã tồn tại; phát hành version mới theo quy trình |
+| Invalid credentials | Use a test settings file with a wrong password or nonexistent user | Authentication fails; check server `id`, username, and issued secret |
+| Missing write permission | Run `mvn deploy` to `maven-releases` using `lab-consumer` | Upload denied; consumer can still read via group |
+| Mismatched version policy | Change version to `1.0.1-SNAPSHOT` while keeping release URL, or use release version with snapshot endpoint | Nexus rejects because version violates repository policy |
+| Release redeploy | Republish the same coordinates `1.0.0` while `maven-releases` has Disable redeploy | Nexus rejects overwriting an existing version; release a new version per process |
 
-Không thay deployment policy của repository production để làm thử nghiệm. Đối với lỗi redeploy, không bật lại quyền ghi đè để làm cho lệnh thành công; hãy tăng version, ví dụ `1.0.1`, rồi publish như một release mới sau khi đã cập nhật POM.
+Do not alter a production repository's deployment policy to run tests. For the redeploy error, do not re-enable overwrite to make the command pass; instead increment the version, e.g. `1.0.1`, and publish as a new release after updating the POM.
 
-Một số lỗi khác cần nhận diện:
+Other errors to recognize:
 
-- URL sai tên repository hoặc thiếu `/repository/`: endpoint trả lỗi không tìm thấy hoặc sai phương thức.
-- Maven `server id` không khớp `distributionManagement id`: client không gửi đúng credentials dù username/password có vẻ đúng.
-- Project không tạo được JAR/POM: lỗi xảy ra ở build trước khi Nexus nhận upload.
-- Upload thành công nhưng client không tải được: kiểm tra quyền read, group membership, repository URL và metadata.
+- URL with wrong repository name or missing `/repository/`: endpoint returns not found or method error.
+- Maven `server id` does not match `distributionManagement id`: client fails to send proper credentials even when username/password appear correct.
+- Project fails to produce JAR/POM: error occurred during build before Nexus received an upload.
+- Upload succeeds but client cannot download: check read permissions, group membership, repository URL, and metadata.
 
-## 6. Thực hành mở rộng — npm và Docker
+## 6. Extension Exercises — npm and Docker
 
-Có thể làm một hoặc cả hai phần dưới đây nếu lab đã cấu hình repository tương ứng.
+You may perform one or both sections below if your lab has the corresponding repositories configured.
 
-### 6.1. npm hosted và proxy
+### 6.1. npm hosted and proxy
 
-Tạo `npmjs-proxy` trỏ tới `https://registry.npmjs.org/`, `npm-hosted` cho package nội bộ và `npm-group` gồm hai repository đó. Dùng endpoint group để cài package công khai; dùng hosted để publish package nội bộ.
+Create `npmjs-proxy` pointing to `https://registry.npmjs.org/`, `npm-hosted` for internal packages, and `npm-group` containing both repositories. Use the group endpoint to install public packages; use hosted to publish internal packages.
 
-Kiểm tra cache bằng cách truy vấn một package/version công khai qua group, ví dụ:
+Test caching by querying a public package/version through the group, e.g.:
 
 ~~~bash
 npm view lodash@4.17.21 version \
   --registry="https://nexus.lab.example/repository/npm-group/"
 ~~~
 
-Mở Browse của `npmjs-proxy` để xác nhận metadata/tarball đã được cache theo cách Nexus biểu diễn đối với phiên bản đang dùng.
+Open Browse on `npmjs-proxy` to confirm metadata/tarballs were cached in the representation used by your Nexus version.
 
-Tạo package nội bộ với tên có scope, chẳng hạn `@lab/cache-permission-demo`, và version `1.0.0`. Cấu hình scope trỏ đến `npm-hosted` trong `.npmrc`:
+Create an internal scoped package, such as `@lab/cache-permission-demo`, at version `1.0.0`. Configure the scope to point to `npm-hosted` in `.npmrc`:
 
 ~~~ini
 @lab:registry=https://nexus.lab.example/repository/npm-hosted/
 ~~~
 
-Xác thực với npm registry theo phương thức được hỗ trợ bởi phiên bản Nexus và npm client của lab. Không đưa token hoặc mật khẩu thật vào file `.npmrc` được commit. Kiểm tra nội dung gói trước khi publish:
+Authenticate with the npm registry using the method supported by your lab's Nexus version and npm client. Do not place real tokens or passwords into a committed `.npmrc` file. Inspect package contents before publishing:
 
 ~~~bash
 npm pack --dry-run
 npm publish --registry="https://nexus.lab.example/repository/npm-hosted/"
 ~~~
 
-Sau khi publish, xác nhận metadata và version:
+After publishing, verify metadata and version:
 
 ~~~bash
 npm view @lab/cache-permission-demo@1.0.0 \
@@ -434,19 +434,19 @@ npm view @lab/cache-permission-demo@1.0.0 \
   --registry="https://nexus.lab.example/repository/npm-hosted/"
 ~~~
 
-Thử lại publish cùng version khi chính sách không cho phép redeploy. Ghi nhận lỗi, kiểm tra quyền `add`/`edit` của role và dùng version mới để phát hành lần tiếp theo.
+Attempt to publish the same version again when policy disallows redeploy. Record the error, check the role's `add`/`edit` privileges, and use a new version for the next release.
 
 ### 6.2. Docker hosted registry
 
-Tạo Docker hosted repository trong Nexus sandbox. Cấu hình HTTPS endpoint qua connector port hoặc reverse proxy theo kiến trúc lab; ghi rõ hostname và port mà Docker client phải sử dụng. Không giả định mọi Nexus instance dùng cùng một port hoặc URL path.
+Create a Docker hosted repository in the Nexus sandbox. Configure an HTTPS endpoint via a connector port or reverse proxy according to your lab architecture; document the exact hostname and port Docker clients must use. Do not assume all Nexus instances use the same port or URL path.
 
-Đăng nhập vào registry endpoint:
+Log in to the registry endpoint:
 
 ~~~bash
 docker login nexus.lab.example:18443
 ~~~
 
-Tag và push một image thử nghiệm (thay endpoint bằng connector thực tế):
+Tag and push a test image (replace endpoint with your actual connector):
 
 ~~~bash
 docker pull busybox:1.36
@@ -454,49 +454,48 @@ docker tag busybox:1.36 nexus.lab.example:18443/lab/cache-permission-demo:1.0.0
 docker push nexus.lab.example:18443/lab/cache-permission-demo:1.0.0
 ~~~
 
-Xác nhận image xuất hiện trong Browse và ghi lại manifest digest. Kiểm tra role có quyền push vào hosted repository nhưng không có quyền xóa. Thử push bằng tài khoản consumer để xác nhận bị từ chối.
+Confirm the image appears in Browse and record the manifest digest. Verify the role has push permissions on the hosted repository without delete permissions. Try pushing with the consumer account to confirm denial.
 
-Các lỗi thường gặp gồm sai endpoint/port, chứng thư TLS không được tin cậy, credentials sai, thiếu quyền push, tag không hợp lệ hoặc repository không được cấu hình theo đúng kiểu Docker client yêu cầu. Thông báo `server gave HTTP response to HTTPS client` thường cho thấy client và endpoint không thống nhất về TLS; sửa cấu hình endpoint/chứng thư trong sandbox thay vì tắt xác minh TLS.
+Common errors include wrong endpoint/port, untrusted TLS certificate, invalid credentials, missing push rights, invalid tags, or repository not configured for the mode required by the Docker client. The message `server gave HTTP response to HTTPS client` usually indicates client and endpoint disagree on TLS; fix the endpoint/certificate configuration in the sandbox rather than disabling TLS verification.
 
-## 7. Chẩn đoán lỗi theo dấu hiệu
+## 7. Symptom-Based Troubleshooting
 
-| Dấu hiệu | Nhóm nguyên nhân | Cách kiểm tra |
+| Symptom | Cause category | What to check |
 |---|---|---|
-| Proxy trả 502/503 hoặc timeout | Upstream không sẵn sàng, DNS, proxy mạng hoặc TLS | Kiểm tra URL remote storage, DNS, outbound network và log request Nexus |
-| Artifact có trên upstream nhưng proxy vẫn trả not found | Negative cache hoặc metadata cache chưa hết hạn | Kiểm tra negative cache, metadata age và trạng thái invalidate/refresh theo phiên bản |
-| Lần đầu tải chậm, lần sau nhanh hơn | Lần đầu phải lấy từ upstream; lần sau có thể dùng cache | So sánh thời gian, kiểm tra asset trong proxy repository và lặp lại cùng URL |
-| GET bị từ chối | Anonymous/authentication hoặc thiếu browse/read | Xác minh user, role, privilege trên đúng repository và group |
-| Upload trả 401/403 | Credentials sai hoặc thiếu privilege | Đối chiếu Maven server ID, user đang dùng và privilege add/edit |
-| Upload release bị từ chối dù credentials đúng | Version policy sai hoặc redeploy bị khóa | Kiểm tra version có hậu tố `-SNAPSHOT`, repository đích và deployment policy |
-| Maven build thành công nhưng publish thất bại | Sai distributionManagement, endpoint hoặc quyền ghi | Kiểm tra log deploy plugin và URL upload |
-| Docker push thất bại trong khi pull thành công | Role chỉ có quyền đọc hoặc connector sai | Kiểm tra quyền add/edit, endpoint push và cấu hình TLS |
-| npm install được nhưng npm publish thất bại | Client dùng group/proxy để publish hoặc user thiếu quyền hosted | Dùng hosted endpoint cho publish; kiểm tra scope registry và role |
+| Proxy returns 502/503 or timeout | Upstream unavailable, DNS, network proxy, or TLS | Check Remote Storage URL, DNS, outbound network, and Nexus request logs |
+| Artifact exists upstream but proxy returns not found | Negative cache or metadata cache not yet expired | Check negative cache, metadata age, and version-specific invalidate/refresh state |
+| First download slow, subsequent ones faster | First request had to fetch from upstream; later ones may use cache | Compare timings, check asset in proxy repository, and repeat the exact URL |
+| GET denied | Anonymous/authentication or missing browse/read | Verify user, roles, privileges on exact repository and group |
+| Upload returns 401/403 | Invalid credentials or missing privilege | Match Maven server ID, active user, and `add/edit` privileges |
+| Release upload rejected despite valid credentials | Wrong version policy or redeploy locked | Check for `-SNAPSHOT` suffix, target repository, and deployment policy |
+| Maven build succeeds but publish fails | Wrong `distributionManagement`, endpoint, or write permissions | Check deploy plugin logs and upload URL |
+| Docker push fails while pull succeeds | Role has only read permissions or wrong connector | Check `add/edit` privileges, push endpoint, and TLS config |
+| npm install works but npm publish fails | Client targeting group/proxy for publish or user lacks hosted rights | Use hosted endpoint for publish; check scoped registry and roles |
 
-Khi chẩn đoán, thu thập tối thiểu: thời điểm, client và version, repository URL, tọa độ/path, tài khoản/role (không ghi secret), thao tác, mã lỗi, thông báo client và log tương ứng trên Nexus. Phân biệt lỗi xảy ra trước khi kết nối, lỗi xác thực, lỗi phân quyền, lỗi policy và lỗi upstream.
+When diagnosing, gather at minimum: timestamp, client and version, repository URL, coordinates/path, account/role (no secrets), operation, error code, client message, and corresponding Nexus logs. Distinguish pre-connection errors, authentication errors, authorization errors, policy errors, and upstream errors.
 
-## 8. Bằng chứng và tiêu chí hoàn tất
+## 8. Evidence and Completion Criteria
 
-Tạo một biên bản lab với các cột:
+Create a lab report with the following columns:
 
-| Hạng mục | Bằng chứng cần lưu | Tiêu chí đạt |
+| Item | Evidence to record | Acceptance criteria |
 |---|---|---|
-| Proxy cache | URL, thời điểm tải lần đầu/lần hai, asset trong Browse, checksum | Artifact tải được và được cache trong proxy |
-| Group repository | URL group và kết quả client | Client đọc qua endpoint group theo chính sách |
-| Consumer role | Role/privilege và kết quả GET/PUT thử nghiệm | Đọc được, publish và delete bị từ chối |
-| Publisher role | Role/privilege và kết quả publish/delete | Publish được asset mới, không xóa được asset |
-| Maven release | Log `mvn deploy`, tọa độ, asset, SHA-256 tải lại | Metadata đúng và checksum trùng |
-| Publish failure | Log cho từng tình huống sai credentials/quyền/policy/redeploy | Xác định đúng nguyên nhân và cách khắc phục |
-| npm/Docker (nếu làm) | Lệnh client, endpoint, version/tag, metadata/digest | Đọc/publish theo đúng quyền và repository |
+| Proxy cache | URL, first/second download timestamps, asset in Browse, checksum | Artifact downloads and is cached in proxy |
+| Group repository | Group URL and client output | Client reads through group endpoint per policy |
+| Consumer role | Role/privileges and test GET/PUT results | Can read; publish and delete are denied |
+| Publisher role | Role/privileges and test publish/delete results | Can publish new assets; cannot delete assets |
+| Maven release | `mvn deploy` log, coordinates, assets, re-downloaded SHA-256 | Metadata accurate and checksums match |
+| Publish failure | Logs for each invalid credential/permission/policy/redeploy case | Accurately identifies root cause and remediation |
+| npm/Docker (if done) | Client commands, endpoints, version/tag, metadata/digest | Read/publish match assigned permissions and repositories |
 
-Bài thực hành đạt khi người học giải thích được nguồn artifact qua proxy/group, chứng minh được ma trận quyền, publish và tải lại thành công một Maven release, đồng thời phân loại được các lỗi đã tái hiện. Phần npm và Docker được ghi rõ đã thực hiện hoặc chưa thực hiện.
+The lab passes when the learner can explain artifact sourcing through proxy/group, prove the permission matrix, successfully publish and re-download a Maven release, and classify the reproduced errors. The npm and Docker sections should be marked clearly as completed or not applicable.
 
-## 9. Dọn dẹp sandbox
+## 9. Sandbox Cleanup
 
-Sau khi lưu bằng chứng:
+After saving evidence:
 
-1. Xóa file credentials tạm và đăng xuất Docker/npm client nếu đã dùng tài khoản cá nhân.
-2. Thu hồi hoặc vô hiệu hóa user lab khi không còn cần thiết.
-3. Xóa repository thử nghiệm và dữ liệu lab theo quy trình quản trị sandbox; xác nhận không có người dùng khác đang dùng chúng.
-4. Nếu cần thu hồi dung lượng blob store, thực hiện theo quy trình cleanup/compact được hỗ trợ bởi phiên bản Nexus và cửa sổ bảo trì của lab. Xóa component khỏi giao diện không đồng nghĩa blob store được thu hồi dung lượng ngay lập tức.
-5. Không xóa cache hoặc artifact dùng chung ngoài phạm vi lab.
-
+1. Delete temporary credential files and log out Docker/npm clients if personal accounts were used.
+2. Revoke or disable lab users when no longer needed.
+3. Delete test repositories and lab data per sandbox governance procedures; confirm no other users rely on them.
+4. If blob store space must be reclaimed, follow the cleanup/compaction procedures supported by your Nexus version and lab maintenance window. Deleting a component from the UI does not immediately reclaim blob store space.
+5. Do not delete shared caches or artifacts outside lab scope.

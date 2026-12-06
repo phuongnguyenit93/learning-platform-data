@@ -1,13 +1,13 @@
-# MessageConverter cho JSON, kiểu dữ liệu và header ánh xạ
+# MessageConverter for JSON, Data Types, and Header Mapping
 
-> **Chương:** Spring JMS  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tích hợp Java/JMS với ActiveMQ Artemis và ActiveMQ Classic.  
-> **Phạm vi triển khai:** Spring Boot **3.x** + Spring Framework **6.x** + Jakarta Messaging (`jakarta.jms.*`) + Jackson **2.x**. Bài sử dụng `MappingJackson2MessageConverter`; nếu ứng dụng dùng Spring Framework **7.x/Jackson 3**, hãy xem phần tương thích phiên bản cuối bài.  
-> **Mục tiêu:** Biến POJO/record thành JMS JSON message và nhận lại đúng Java type, đồng thời kiểm soát riêng **body**, **JMS message properties**, **JMS standard headers** và **Spring Messaging headers**.
+> **Chapter:** Spring JMS  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Java/JMS integration with ActiveMQ Artemis and ActiveMQ Classic.  
+> **Implementation scope:** Spring Boot **3.x** + Spring Framework **6.x** + Jakarta Messaging (`jakarta.jms.*`) + Jackson **2.x**. This lesson uses `MappingJackson2MessageConverter`; if your application uses Spring Framework **7.x / Jackson 3**, see the version compatibility section at the end.  
+> **Goal:** Turn POJOs/records into JMS JSON messages and receive the exact Java type back, while separately controlling **body**, **JMS message properties**, **JMS standard headers**, and **Spring Messaging headers**.
 
-## 1. Vì sao gửi JSON thành công nhưng listener vẫn không nhận được DTO?
+## 1. Why Does Sending JSON Succeed While the Listener Still Fails to Receive the DTO?
 
-Một dịch vụ đơn hàng gửi object Java:
+An order service sends a Java object:
 
 ~~~java
 OrderCreatedV1 event = new OrderCreatedV1(
@@ -16,17 +16,17 @@ OrderCreatedV1 event = new OrderCreatedV1(
 jmsTemplate.convertAndSend("lab.spring.orders", event);
 ~~~
 
-Người viết thường kỳ vọng `@JmsListener` tự nhận `OrderCreatedV1`. Tuy nhiên, kết quả còn phụ thuộc vào **MessageConverter** mà `JmsTemplate` và listener container thực sự dùng:
+Authors often expect `@JmsListener` to automatically receive `OrderCreatedV1`. However, the outcome depends on which **MessageConverter** `JmsTemplate` and the listener container actually use:
 
-- Converter mặc định `SimpleMessageConverter` hiểu một số loại như `String` → `TextMessage`, `byte[]` → `BytesMessage`, `Map` → `MapMessage`. Nó **không phải Jackson JSON serializer cho mọi DTO**.
-- `MappingJackson2MessageConverter` dùng Jackson để chuyển Java object thành JSON trong JMS `TextMessage` hoặc `BytesMessage`. Mặc định converter này **gửi `BytesMessage`**, không phải `TextMessage`.
-- Khi chuyển JSON về Java object, converter cần biết **Java type đích**; trong đường JMS converter thông thường, nó dùng một **message property chứa type id** được chỉ định bởi `setTypeIdPropertyName(...)`.
-- Payload JSON có trường `eventId` không có nghĩa broker tự tạo JMS property `eventId`. Để consumer dùng selector hoặc `@Header("eventId")`, producer phải gắn property/header có thể ánh xạ riêng.
-- `JMSCorrelationID`, `JMSMessageID`, `JMSPriority` là **JMS headers**, không phải JSON fields và cũng không phải JMS custom properties.
+- The default `SimpleMessageConverter` understands types such as `String` → `TextMessage`, `byte[]` → `BytesMessage`, `Map` → `MapMessage`. It is **not a Jackson JSON serializer for arbitrary DTOs**.
+- `MappingJackson2MessageConverter` uses Jackson to convert Java objects into JSON inside a JMS `TextMessage` or `BytesMessage`. By default, this converter **sends `BytesMessage`**, not `TextMessage`.
+- When converting JSON back to a Java object, the converter needs to know the **target Java type**; on the standard JMS converter path, it uses a **message property holding the type id** specified by `setTypeIdPropertyName(...)`.
+- Having an `eventId` field in the JSON payload does not mean the broker automatically creates an `eventId` JMS property. For a consumer to use a selector or `@Header("eventId")`, the producer must attach mappable properties/headers explicitly.
+- `JMSCorrelationID`, `JMSMessageID`, and `JMSPriority` are **JMS headers**, not JSON fields and not custom JMS properties.
 
-Một ứng dụng có thể gửi đi bytes JSON hoàn toàn hợp lệ, broker lưu message thành công, nhưng nhận message thất bại ở **giai đoạn chuyển đổi type** trước khi gọi logic nghiệp vụ. Nếu listener dùng transacted session, lỗi conversion có thể làm rollback rồi redelivery; nếu không nhận diện đúng, message có thể lặp cho tới DLQ.
+An application may send completely valid JSON bytes and the broker may store the message successfully, yet receiving fails at the **type conversion stage** before business logic is ever called. If the listener uses a transacted session, a conversion failure can cause a rollback and redelivery; if unrecognized, the message can loop until reaching the DLQ.
 
-### Mô hình đường đi
+### Path Model
 
 ~~~mermaid
 flowchart LR
@@ -36,26 +36,26 @@ flowchart LR
     M --> B[(Artemis queue)]
     T --> B
     H["MessagePostProcessor: tenantId, eventId, JMSCorrelationID"] --> B
-    B --> L["JMS MessageConverter ở listener"]
+    B --> L["JMS MessageConverter on listener"]
     L --> D["OrderCreatedV1 Java record"]
-    B --> J["JMS headers + properties qua HeaderMapper / @Header"]
-    J --> E["Thông tin metadata ở listener"]
+    B --> J["JMS headers + properties via HeaderMapper / @Header"]
+    J --> E["Metadata in listener"]
 ~~~
 
-**Tư duy cần nhớ:** JSON conversion trả lời *nội dung body biến thành object nào*; header mapping trả lời *metadata trên JMS message xuất hiện ở API Spring như thế nào*. Hai việc liên quan nhưng **không đồng nhất**.
+**Key mindset:** JSON conversion answers *what object the body content becomes*; header mapping answers *how metadata on the JMS message appears in Spring APIs*. They are related, **not identical**.
 
-## 2. Hai hệ MessageConverter trong Spring không cùng interface
+## 2. Two MessageConverter Hierarchies in Spring Do Not Share an Interface
 
-Spring có hai contract dễ bị import nhầm:
+Spring has two contracts that are easy to mis-import:
 
-| Lớp API | Interface/converter | Đối tượng đầu vào/đầu ra | Được dùng ở đâu? |
+| API Layer | Interface/Converter | Input/Output Types | Where Used? |
 |---|---|---|---|
 | **Spring JMS** | `org.springframework.jms.support.converter.MessageConverter` | Java object ↔ `jakarta.jms.Message` | `JmsTemplate.convertAndSend/receiveAndConvert`, JMS listener adapter/container |
-| **Spring Messaging** | `org.springframework.messaging.converter.MessageConverter` | Payload ↔ `org.springframework.messaging.Message<?>` / requested target type | Các messaging abstraction nói chung; `JmsMessagingTemplate`, `JmsClient` theo version và cấu hình |
-| **Bridge giữa Spring Messaging và JMS** | `org.springframework.jms.support.converter.MessagingMessageConverter` | `org.springframework.messaging.Message<?>` ↔ JMS `Message` | Kết hợp **payload converter** và `JmsHeaderMapper` |
-| **Header mapper** | `org.springframework.jms.support.JmsHeaderMapper` | Spring `MessageHeaders` ↔ JMS headers/properties | `SimpleJmsHeaderMapper` và messaging adapters |
+| **Spring Messaging** | `org.springframework.messaging.converter.MessageConverter` | Payload ↔ `org.springframework.messaging.Message<?>` / requested target type | General messaging abstractions; `JmsMessagingTemplate`, `JmsClient` depending on version and configuration |
+| **Bridge between Spring Messaging and JMS** | `org.springframework.jms.support.converter.MessagingMessageConverter` | `org.springframework.messaging.Message<?>` ↔ JMS `Message` | Combines a **payload converter** and `JmsHeaderMapper` |
+| **Header mapper** | `org.springframework.jms.support.JmsHeaderMapper` | Spring `MessageHeaders` ↔ JMS headers/properties | `SimpleJmsHeaderMapper` and messaging adapters |
 
-Đây là lý do hai class cùng tên “MessageConverter” nhưng **không được thay thế trực tiếp cho nhau**. Trong mã thực hành, import phải là:
+This is why two classes share the name "MessageConverter" yet **cannot be substituted directly for each other**. In lab code, the imports must be:
 
 ~~~java
 import org.springframework.jms.support.converter.MessageConverter;
@@ -63,33 +63,33 @@ import org.springframework.jms.support.converter.MappingJackson2MessageConverter
 import org.springframework.jms.support.converter.MessageType;
 ~~~
 
-Không thay import thứ nhất thành `org.springframework.messaging.converter.MessageConverter`: phương thức `setMessageConverter(...)` của `JmsTemplate` trong Spring Framework 6.x yêu cầu **Spring JMS converter**.
+Do not replace the first import with `org.springframework.messaging.converter.MessageConverter`: `JmsTemplate.setMessageConverter(...)` in Spring Framework 6.x requires the **Spring JMS converter**.
 
-### Vì sao không cấu hình Jackson ObjectMapper là đủ?
+### Why Isn't Configuring a Jackson ObjectMapper Enough?
 
-`ObjectMapper` biết serialize Java object thành chuỗi JSON. Nhưng việc gửi JMS còn cần:
+`ObjectMapper` knows how to serialize a Java object into a JSON string. But JMS sending also requires:
 
-1. Tạo đúng **JMS message type**: `TextMessage` hoặc `BytesMessage`.
-2. Chọn encoding/representation phù hợp với consumer khác ngôn ngữ.
-3. Gắn **type id** nếu receiver dùng converter kiểu từ JMS message.
-4. Đặt các **JMS properties và headers** cần dùng cho routing, correlation, tracing.
-5. Bảo đảm **producer và listener dùng cùng wire contract**.
+1. Creating the right **JMS message type**: `TextMessage` or `BytesMessage`.
+2. Choosing an encoding/representation suitable for cross-language consumers.
+3. Attaching a **type id** if the receiver uses a JMS-message-based type converter.
+4. Setting **JMS properties and headers** needed for routing, correlation, and tracing.
+5. Ensuring **producer and listener share the same wire contract**.
 
-`ObjectMapper` là một thành phần trong `MappingJackson2MessageConverter`; nó không tự cấu hình `JmsTemplate`, `@JmsListener` hay JMS headers.
+`ObjectMapper` is one component inside `MappingJackson2MessageConverter`; it does not configure `JmsTemplate`, `@JmsListener`, or JMS headers on its own.
 
-## 3. MappingJackson2MessageConverter: loại message và thông tin type
+## 3. MappingJackson2MessageConverter: Message Type and Type Information
 
-### 3.1. TEXT hay BYTES là một quyết định có chủ đích
+### 3.1. TEXT vs BYTES Is a Deliberate Decision
 
-Trong Spring Framework 6.2, `MappingJackson2MessageConverter`:
+In Spring Framework 6.2, `MappingJackson2MessageConverter`:
 
-- **Mặc định** tạo `BytesMessage` với JSON bytes.
-- Khi đặt `setTargetType(MessageType.TEXT)`, tạo `TextMessage` chứa JSON string.
-- Khi nhận, nó hỗ trợ đọc từ `TextMessage` và `BytesMessage` phù hợp với converter.
-- Có thể cấu hình `setEncoding("UTF-8")` và `setEncodingPropertyName(...)` cho ngữ cảnh encoding của bytes.
-- **Không** tạo `MapMessage` hay `ObjectMessage` bằng cách chỉ chuyển `targetType` sang một giá trị tùy ý.
+- **Defaults** to creating a `BytesMessage` containing JSON bytes.
+- When `setTargetType(MessageType.TEXT)` is set, creates a `TextMessage` containing a JSON string.
+- On receive, supports reading from both `TextMessage` and `BytesMessage` compatible with the converter.
+- Can configure `setEncoding("UTF-8")` and `setEncodingPropertyName(...)` for bytes encoding context.
+- Does **not** create a `MapMessage` or `ObjectMessage` just by switching `targetType` to an arbitrary value.
 
-Ví dụ cấu hình then chốt:
+Key configuration example:
 
 ~~~java
 MappingJackson2MessageConverter converter =
@@ -102,7 +102,7 @@ converter.setTypeIdMappings(
 );
 ~~~
 
-Kết quả outbound về mặt logic:
+Logical outbound result:
 
 ~~~text
 JMS Message class: TextMessage
@@ -115,71 +115,71 @@ JMS properties:
   eventTypeId = "order-created-v1"   (String)
 ~~~
 
-**Phân biệt:** `eventTypeId` ở đây là **JMS property**, không phải bắt buộc là một field trong JSON body. Converter dùng property này để chọn Java type khi gọi `fromMessage(...)`. Nếu body JSON có field `"eventTypeId"` nhưng JMS property thiếu, converter không tự đọc field JSON đó để chọn type.
+**Distinction:** `eventTypeId` here is a **JMS property**, not necessarily a field in the JSON body. The converter uses this property to choose the Java type when calling `fromMessage(...)`. If the JSON body has an `"eventTypeId"` field but the JMS property is missing, the converter will not inspect that JSON field to choose the type.
 
-### 3.2. Type id alias giúp giảm phụ thuộc tên class Java
+### 3.2. Type ID Aliases Reduce Coupling to Java Class Names
 
-Nếu không cấu hình map type id, converter có thể dùng **fully qualified Java class name** trong property; cách đó khiến message contract phụ thuộc package/class của producer. Khi producer đổi package, consumer cũ có thể không đọc được message đang tồn.
+Without type id mappings, the converter may write the **fully qualified Java class name** into the property; that couples the message contract to the producer's package/class structure. If the producer renames a package, older consumers may fail to read existing messages.
 
-Nên dùng alias theo phiên bản event:
+Prefer versioned event aliases:
 
-| JMS property | Giá trị | Java type được đăng ký |
+| JMS property | Value | Registered Java type |
 |---|---|---|
 | `eventTypeId` | `order-created-v1` | `OrderCreatedV1.class` |
 | `eventTypeId` | `order-cancelled-v1` | `OrderCancelledV1.class` |
 | `eventTypeId` | `order-created-v2` | `OrderCreatedV2.class` |
 
-Một event type mới cần được **đăng ký rõ** ở hệ thống nhận và triển khai theo chính sách tương thích/backward compatibility. Giữ type id ổn định trong thời gian message có thể lưu ở queue và DLQ.
+A new event type must be **explicitly registered** in the receiving system and rolled out according to a compatibility/backward-compatibility policy. Keep type IDs stable while messages can still reside in queues and DLQs.
 
-**Quan trọng về an toàn:** `setTypeIdMappings` làm outbound dùng alias và cho receiver nhận alias; **không nên coi riêng map này là bộ lọc bảo mật đủ mạnh** cho mọi type id không tin cậy. Converter vẫn có chiến lược đọc class name khi không tìm được mapping ở một số bản. Với đầu vào không tin cậy, giới hạn loại message/producer, phân quyền queue, và kiểm chứng allowlist type id trước deserialization hoặc dùng converter custom chỉ chấp nhận type đã đăng ký.
+**Important security note:** `setTypeIdMappings` makes outbound messages use aliases and lets the receiver resolve aliases; **do not rely on this map alone as a sufficient security filter** against untrusted type IDs. In some versions, the converter still falls back to resolving class names when a mapping is not found. For untrusted inputs, restrict message types/producers, enforce queue permissions, and validate type IDs against an allowlist before deserialization or use a custom converter that only accepts registered types.
 
-### 3.3. Missing type id là lỗi contract
+### 3.3. A Missing Type ID Is a Contract Error
 
-Với cấu hình trên, inbound message phải mang:
+With the configuration above, inbound messages must carry:
 
 ~~~text
 eventTypeId = "order-created-v1"
 ~~~
 
-Nếu producer bên ngoài chỉ gửi body JSON, không có JMS property `eventTypeId`, mã gọi `fromMessage()` có thể báo **MessageConversionException** thay vì tự suy từ signature `OrderCreatedV1` ở mọi đường đi.
+If an external producer sends only a JSON body without the `eventTypeId` JMS property, code calling `fromMessage()` may throw **MessageConversionException** rather than inferring `OrderCreatedV1` from the method signature on all code paths.
 
-Không chữa bằng cách bật default polymorphic typing hoặc deserialize class name do client bất kỳ cung cấp. Giải pháp là **thỏa thuận header/type id**, hoặc cung cấp **đường nhận raw JSON** rồi deserialize vào **type cố định đã biết**. Phần 9 minh họa hai chiến lược.
+Do not fix this by enabling default polymorphic typing or deserializing class names supplied by arbitrary clients. The proper solutions are **agreeing on the header/type id**, or providing a **raw JSON receive path** that deserializes into a **known fixed type**. Section 9 illustrates both strategies.
 
-## 4. Phân biệt body JSON, message properties, standard JMS headers và Spring headers
+## 4. Distinguishing JSON Body, Message Properties, Standard JMS Headers, and Spring Headers
 
-### 4.1. Bốn vùng dữ liệu
+### 4.1. Four Data Regions
 
-| Vùng | Ví dụ | API đọc/ghi | Ngữ nghĩa chính |
+| Region | Example | Read/Write API | Primary Semantics |
 |---|---|---|---|
-| **Body** | `{"amountMinor":159900}` | `TextMessage.getText()` hoặc Jackson qua converter | Dữ liệu nghiệp vụ theo schema |
-| **Custom JMS properties** | `tenantId="vn"`, `schemaVersion=1`, `eventTypeId="order-created-v1"` | `setStringProperty()`, `setIntProperty()`, `getObjectProperty()` | Metadata ứng dụng; selector thường đánh giá tại đây |
-| **Standard JMS headers** | `JMSCorrelationID`, `JMSMessageID`, `JMSType`, `JMSReplyTo` | `setJMSCorrelationID()`, `getJMSMessageID()`… | Phần ngữ nghĩa của JMS provider |
-| **Spring Messaging headers** | `jms_correlationId`, `tenantId`, `id`, `timestamp` | `@Header`, `MessageHeaders`, `JmsHeaderMapper` | Abstraction chung của Spring, được ánh xạ khi qua JMS |
+| **Body** | `{"amountMinor":159900}` | `TextMessage.getText()` or Jackson via converter | Schema-defined business data |
+| **Custom JMS properties** | `tenantId="vn"`, `schemaVersion=1`, `eventTypeId="order-created-v1"` | `setStringProperty()`, `setIntProperty()`, `getObjectProperty()` | Application metadata; selectors typically evaluate here |
+| **Standard JMS headers** | `JMSCorrelationID`, `JMSMessageID`, `JMSType`, `JMSReplyTo` | `setJMSCorrelationID()`, `getJMSMessageID()`… | JMS provider semantics |
+| **Spring Messaging headers** | `jms_correlationId`, `tenantId`, `id`, `timestamp` | `@Header`, `MessageHeaders`, `JmsHeaderMapper` | Spring's unified abstraction, mapped across JMS |
 
-**Vùng không giống nhau dù cùng ý nghĩa:** `OrderCreatedV1.amountMinor` trong JSON là một JSON number; `message.setLongProperty("amountMinor", 159900)` là một **JMS property kiểu long**. Broker không tự sao chép một field trong body ra property.
+**Different regions even with identical meaning:** `OrderCreatedV1.amountMinor` in JSON is a JSON number; `message.setLongProperty("amountMinor", 159900)` is a **long-typed JMS property**. The broker does not automatically copy fields from the body into properties.
 
-### 4.2. Headers tiêu chuẩn được ánh xạ theo tên Spring
+### 4.2. Standard Headers Mapped to Spring Names
 
-Một số tên thường gặp trong `org.springframework.jms.support.JmsHeaders` (Spring Framework 6.x):
+Common names in `org.springframework.jms.support.JmsHeaders` (Spring Framework 6.x):
 
-| JMS API header | Spring Messaging header key | Ghi chú |
+| JMS API header | Spring Messaging header key | Notes |
 |---|---|---|
-| `JMSCorrelationID` | `JmsHeaders.CORRELATION_ID` = `jms_correlationId` | Dùng để correlating request/reply; ứng dụng có thể đặt |
-| `JMSMessageID` | `JmsHeaders.MESSAGE_ID` = `jms_messageId` | Thường do provider tạo; **không dùng** như event id nghiệp vụ |
-| `JMSType` | `JmsHeaders.TYPE` = `jms_type` | JMS type label; **không phải** `eventTypeId` của Jackson |
-| `JMSReplyTo` | `JmsHeaders.REPLY_TO` = `jms_replyTo` | Destination trả lời |
-| `JMSPriority` | `JmsHeaders.PRIORITY` = `jms_priority` | Thuộc QoS gửi; không phải JSON field |
-| `JMSRedelivered` | `JmsHeaders.REDELIVERED` = `jms_redelivered` | Dấu hiệu delivery lại; không phải idempotency key |
+| `JMSCorrelationID` | `JmsHeaders.CORRELATION_ID` = `jms_correlationId` | Used to correlate request/reply; settable by the application |
+| `JMSMessageID` | `JmsHeaders.MESSAGE_ID` = `jms_messageId` | Usually generated by the provider; **do not use** as a business event id |
+| `JMSType` | `JmsHeaders.TYPE` = `jms_type` | JMS type label; **not** Jackson's `eventTypeId` |
+| `JMSReplyTo` | `JmsHeaders.REPLY_TO` = `jms_replyTo` | Reply destination |
+| `JMSPriority` | `JmsHeaders.PRIORITY` = `jms_priority` | Send QoS attribute; not a JSON field |
+| `JMSRedelivered` | `JmsHeaders.REDELIVERED` = `jms_redelivered` | Redelivery indicator; not an idempotency key |
 
-Có thể dùng `@Header(JmsHeaders.CORRELATION_ID)` trong listener khi thao tác với Spring Messaging headers. Tuy nhiên, **dùng raw `jakarta.jms.Message.getJMSCorrelationID()` là cách chắc chắn nhất để kiểm tra header thực trên wire** khi đang debug mapping.
+You can use `@Header(JmsHeaders.CORRELATION_ID)` in a listener when working with Spring Messaging headers. However, **reading raw `jakarta.jms.Message.getJMSCorrelationID()` is the most reliable way to inspect the actual wire header** while debugging mappings.
 
-**Không nhầm:** Spring `MessageHeaders.ID`/`MessageHeaders.TIMESTAMP` được tạo trong abstraction của Spring; chúng không tự động là `JMSMessageID`/`JMSTimestamp` của broker.
+**Do not confuse:** Spring `MessageHeaders.ID`/`MessageHeaders.TIMESTAMP` are generated within Spring's abstraction; they do not automatically match the broker's `JMSMessageID`/`JMSTimestamp`.
 
-### 4.3. HeaderMapper không phải JSON converter
+### 4.3. HeaderMapper Is Not a JSON Converter
 
-`SimpleJmsHeaderMapper` ánh xạ các JMS headers phù hợp và custom properties giữa JMS `Message` với Spring `MessageHeaders`. Còn `MappingJackson2MessageConverter` xử lý **payload Java object ↔ JMS body** và property type id của chính nó.
+`SimpleJmsHeaderMapper` maps compatible JMS headers and custom properties between JMS `Message` and Spring `MessageHeaders`. Meanwhile, `MappingJackson2MessageConverter` handles **Java object payload ↔ JMS body** and its own type id property.
 
-Nếu dùng `JmsMessagingTemplate`/`MessagingMessageConverter`, có hai bước:
+When using `JmsMessagingTemplate`/`MessagingMessageConverter`, there are two steps:
 
 ~~~text
 Spring Message<OrderCreatedV1>
@@ -191,13 +191,13 @@ Spring Message<OrderCreatedV1>
                    └── JMS properties + standard headers
 ~~~
 
-Trong ví dụ chính dùng `JmsTemplate`, ta đặt metadata bằng `MessagePostProcessor` để minh họa **chính xác JMS API** và không phụ thuộc vào các default mapper phức tạp.
+In the main examples using `JmsTemplate`, we set metadata via `MessagePostProcessor` to illustrate **the exact JMS API** without depending on complex default mappers.
 
-### 4.4. Không gắn object tùy ý vào JMS property
+### 4.4. Do Not Attach Arbitrary Objects to JMS Properties
 
-JMS message property chỉ nhận các kiểu cơ bản được JMS hỗ trợ, như boolean, byte, short, int, long, float, double, String. Những cấu trúc như `Map<String,Object>`, DTO, `UUID` hay `Instant` không nên đưa thẳng bằng `setObjectProperty()` rồi kỳ vọng mọi JMS provider chấp nhận.
+JMS message properties only accept JMS-supported primitive/basic types, such as boolean, byte, short, int, long, float, double, and String. Structures like `Map<String,Object>`, DTOs, `UUID`, or `Instant` should not be passed directly to `setObjectProperty()` expecting every JMS provider to accept them.
 
-Dùng:
+Use:
 
 ~~~java
 message.setStringProperty("eventId", event.eventId());
@@ -206,21 +206,21 @@ message.setStringProperty("tenantId", tenantId);
 message.setLongProperty("amountMinor", event.amountMinor());
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~java
-// Không portable và không phù hợp JMS property contract:
+// Not portable and violates the JMS property contract:
 message.setObjectProperty("event", event);
 message.setObjectProperty("createdAt", java.time.Instant.now());
 ~~~
 
-Với kiểu ngày giờ, truyền UTC ISO-8601 string trong JSON body hoặc string property nếu thực sự cần selector.
+For date/time values, pass a UTC ISO-8601 string inside the JSON body, or as a string property if genuinely needed for a selector.
 
-## 5. Chuẩn bị Artemis và dependency Spring Boot
+## 5. Preparing Artemis and Spring Boot Dependencies
 
-### 5.1. Destination và loại routing
+### 5.1. Destination and Routing Type
 
-Ví dụ chọn **một anycast queue** `lab.spring.orders`. Đặt đoạn sau trong **section `<addresses>` hiện có** của `ARTEMIS_INSTANCE/etc/broker.xml`, chỉ khi address/queue chưa tồn tại:
+The example chooses **one anycast queue** `lab.spring.orders`. Place the following snippet inside the **existing `<addresses>` section** of `ARTEMIS_INSTANCE/etc/broker.xml`, only if the address/queue does not yet exist:
 
 ~~~xml
 <address name="lab.spring.orders">
@@ -232,11 +232,11 @@ Ví dụ chọn **một anycast queue** `lab.spring.orders`. Đặt đoạn sau 
 </address>
 ~~~
 
-Đây chỉ là mảnh XML; không thay toàn bộ `broker.xml`. Broker cần acceptor Core/JMS ở `tcp://127.0.0.1:61616` và tài khoản có quyền `send`/`consume` tại address. Trong lab, restart broker sau thay cấu hình và xác nhận queue tồn tại. `JmsTemplate.convertAndSend()` chỉ gửi đến một destination; **nó không tự định nghĩa đúng address/queue hay cấp quyền trên broker**.
+This is only an XML fragment; do not replace the entire `broker.xml`. The broker needs a Core/JMS acceptor at `tcp://127.0.0.1:61616` and an account with `send`/`consume` permissions on the address. In the lab, restart the broker after editing the config and confirm the queue exists. `JmsTemplate.convertAndSend()` only sends to a destination; **it does not define the proper address/queue or grant permissions on the broker**.
 
-### 5.2. Maven trong một dự án Spring Boot 3.x
+### 5.2. Maven in a Spring Boot 3.x Project
 
-Các dependency cần thiết (được quản lý version bằng **Spring Boot 3.x BOM/parent** của dự án, ví dụ nhánh 3.5.x):
+Required dependencies (versions managed by the project's **Spring Boot 3.x BOM/parent**, e.g., the 3.5.x branch):
 
 ~~~xml
 <dependencies>
@@ -256,12 +256,12 @@ Các dependency cần thiết (được quản lý version bằng **Spring Boot 
 </dependencies>
 ~~~
 
-- `spring-boot-starter-artemis` cung cấp Spring JMS và Artemis client phù hợp trong ngữ cảnh Boot.
-- `spring-boot-starter-json` bổ sung Jackson 2.x theo BOM Boot 3.x, bao gồm `ObjectMapper`.
-- Không đồng thời thêm hai dòng `javax.jms.*` và `jakarta.jms.*` tùy tiện. Spring Boot 3.x dùng Jakarta Messaging.
-- Spring Boot 4.x/Framework 7 có thay đổi quanh Jackson 3 và converter; xem mục 12 trước khi copy code nguyên trạng.
+- `spring-boot-starter-artemis` provides Spring JMS and the appropriate Artemis client for Boot.
+- `spring-boot-starter-json` adds Jackson 2.x per the Boot 3.x BOM, including `ObjectMapper`.
+- Do not mix `javax.jms.*` and `jakarta.jms.*` dependencies arbitrarily. Spring Boot 3.x uses Jakarta Messaging.
+- Spring Boot 4.x / Framework 7 introduce changes around Jackson 3 and converters; see Section 12 before copying code verbatim.
 
-### 5.3. Connection settings
+### 5.3. Connection Settings
 
 `application.yml`:
 
@@ -276,13 +276,13 @@ spring:
     pub-sub-domain: false
 ~~~
 
-`native` nghĩa là kết nối tới broker Artemis đang chạy, không khởi động một embedded broker trong ứng dụng. Không hardcode password thật trong source; dùng biến môi trường hoặc secret mechanism của deployment.
+`native` means connecting to an already-running Artemis broker rather than starting an embedded broker inside the application. Never hardcode real passwords in source; use environment variables or the deployment's secret mechanism.
 
-## 6. Ví dụ hoàn chỉnh: record, converter, publisher và listener
+## 6. Complete Example: Record, Converter, Publisher, and Listener
 
-Ví dụ sử dụng Spring Framework 6.2/Jackson 2.x. Mỗi khối được đặt vào một file Java cùng package (chẳng hạn `com.example.jmsjson`). Các import đã khai báo để tránh nhầm hai loại converter.
+The example uses Spring Framework 6.2 / Jackson 2.x. Place each block in a separate Java file in the same package (such as `com.example.jmsjson`). Imports are shown explicitly to avoid confusing the two converter types.
 
-### 6.1. Định nghĩa schema ứng dụng
+### 6.1. Defining the Application Schema
 
 File `OrderCreatedV1.java`:
 
@@ -297,7 +297,7 @@ public record OrderCreatedV1(
 ) {}
 ~~~
 
-Hợp đồng JSON mong muốn:
+Expected JSON contract:
 
 ~~~json
 {
@@ -308,9 +308,9 @@ Hợp đồng JSON mong muốn:
 }
 ~~~
 
-Giá trị `amountMinor` là **số nguyên đơn vị nhỏ nhất** để không có sai số floating-point. Producer và consumer phải thống nhất về đơn vị, currency và schema; việc Jackson parse thành `long` không tự bảo đảm dữ liệu nghiệp vụ hợp lệ.
+`amountMinor` is an **integer in the smallest currency unit** to avoid floating-point error. Producer and consumer must agree on units, currency, and schema; Jackson parsing a `long` does not by itself guarantee business validity.
 
-### 6.2. Cấu hình cùng converter cho cả gửi lẫn nhận
+### 6.2. Configuring the Same Converter for Both Send and Receive
 
 File `JmsJsonConfiguration.java`:
 
@@ -342,7 +342,7 @@ public class JmsJsonConfiguration {
         var converter =
             new MappingJackson2MessageConverter(objectMapper);
 
-        // Mặc định là BYTES: chọn TEXT có chủ đích để tiện JSON.
+        // Default is BYTES: intentionally choose TEXT for JSON readability.
         converter.setTargetType(MessageType.TEXT);
         converter.setTypeIdPropertyName("eventTypeId");
         converter.setTypeIdMappings(
@@ -381,16 +381,16 @@ public class JmsJsonConfiguration {
 }
 ~~~
 
-**Vì sao cấu hình explicit cả hai đầu?**
+**Why configure both ends explicitly?**
 
-1. `JmsTemplate` phải biết cách chuyển `OrderCreatedV1` → JSON `TextMessage`.
-2. `@JmsListener` phải dùng **cùng converter** để đọc lại type id và ánh xạ JSON → `OrderCreatedV1`.
-3. `sessionTransacted=true` giúp lỗi conversion/handler gây rollback JMS khi listener được container quản lý. Nó **không** tự mở rộng JMS transaction sang DB nghiệp vụ.
-4. `concurrency("1")` làm kết quả lab dễ kiểm tra; đây **không** phải cách tối ưu throughput cho production.
-5. Với `JmsTemplate`, `setExplicitQosEnabled(true)` cho phép áp dụng delivery mode đã cấu hình; local transacted send được template commit sau thao tác. Ứng dụng thật cần nhận biết ranh giới Spring transaction manager nếu có.
-6. Spring Boot có auto-configuration cho converter bean trong các trường hợp mặc định, nhưng code này **không dựa vào auto-wiring ngầm**, tránh gửi bằng converter A và nhận bằng converter B.
+1. `JmsTemplate` must know how to convert `OrderCreatedV1` → JSON `TextMessage`.
+2. `@JmsListener` must use **the same converter** to read back the type id and map JSON → `OrderCreatedV1`.
+3. `sessionTransacted=true` causes conversion/handler errors to trigger JMS rollback when the listener is managed by the container. It does **not** automatically extend the JMS transaction to a business DB.
+4. `concurrency("1")` makes lab output easy to verify; it is **not** how to optimize production throughput.
+5. On `JmsTemplate`, `setExplicitQosEnabled(true)` applies the configured delivery mode; local transacted sends are committed by the template after the operation. Real applications must account for any surrounding Spring transaction manager.
+6. Spring Boot provides auto-configuration for converter beans in default scenarios, but this code **does not rely on implicit auto-wiring**, preventing sending with converter A and receiving with converter B.
 
-### 6.3. Gửi JSON body và metadata
+### 6.3. Sending JSON Body and Metadata
 
 File `OrderPublisher.java`:
 
@@ -417,26 +417,26 @@ public class OrderPublisher {
 
         if (event == null || event.eventId() == null
                 || event.eventId().isBlank()) {
-            throw new IllegalArgumentException("eventId là bắt buộc");
+            throw new IllegalArgumentException("eventId is required");
         }
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId là bắt buộc");
+            throw new IllegalArgumentException("tenantId is required");
         }
 
         jmsTemplate.convertAndSend(QUEUE, event, message -> {
-            // Custom JMS properties: KHÁC body JSON.
+            // Custom JMS properties: DISTINCT from JSON body.
             message.setStringProperty("eventId", event.eventId());
             message.setStringProperty("tenantId", tenantId);
             message.setIntProperty(
                 "schemaVersion", event.schemaVersion());
             message.setLongProperty("amountMinor", event.amountMinor());
 
-            // Content type là convention property, không phải JMS
-            // standard header chính thức của mọi protocol.
+            // Content type is a convention property, not an official
+            // standard JMS header across all protocols.
             message.setStringProperty(
                 "content_type", "application/json");
 
-            // Standard JMS header, không phải custom property.
+            // Standard JMS header, not a custom property.
             message.setJMSCorrelationID(correlationId);
             return message;
         });
@@ -444,15 +444,15 @@ public class OrderPublisher {
 }
 ~~~
 
-Khi gọi `convertAndSend`:
+When `convertAndSend` is called:
 
-1. Converter Jackson serialize `event` thành JSON `TextMessage` và đặt `eventTypeId=order-created-v1`.
-2. `MessagePostProcessor` được gọi **sau conversion, trước send** để đặt `eventId`, `tenantId`, `schemaVersion`, `amountMinor` và `JMSCorrelationID`.
-3. `JmsTemplate` dùng JMS producer gửi vào queue. Nếu transaction local được cấu hình và hoàn tất, message persistent có thể nằm trong broker để consumer nhận.
+1. The Jackson converter serializes `event` into a JSON `TextMessage` and sets `eventTypeId=order-created-v1`.
+2. `MessagePostProcessor` is invoked **after conversion, before send** to set `eventId`, `tenantId`, `schemaVersion`, `amountMinor`, and `JMSCorrelationID`.
+3. `JmsTemplate` sends to the queue via a JMS producer. Once the local transaction completes, the persistent message is stored on the broker for consumers.
 
-Chú ý `content_type` là một **custom JMS property** được Spring JMS `JmsHeaderMapper` nhận biết theo convention; nó **không** đồng nghĩa mọi AMQP/STOMP/MQTT client tự thấy một header content-type theo đúng giao thức khác. Interoperability vẫn cần hợp đồng và integration test.
+Note that `content_type` is a **custom JMS property** recognized by Spring JMS `JmsHeaderMapper` by convention; it does **not** mean every AMQP/STOMP/MQTT client will automatically see a protocol-native content-type header. Cross-protocol interoperability still requires contracts and integration tests.
 
-### 6.4. Đọc DTO cùng header qua @JmsListener
+### 6.4. Reading DTO and Headers via @JmsListener
 
 File `OrderListener.java`:
 
@@ -487,12 +487,12 @@ public class OrderListener {
 
         if (!event.eventId().equals(eventIdHeader)) {
             throw new IllegalArgumentException(
-                "eventId trong JSON và JMS property không khớp");
+                "eventId in JSON and JMS property do not match");
         }
         if (!"order-created-v1".equals(typeId)
                 || event.schemaVersion() != schemaHeader) {
             throw new IllegalArgumentException(
-                "Sai event type/schema version");
+                "Invalid event type/schema version");
         }
 
         System.out.printf(
@@ -505,46 +505,46 @@ public class OrderListener {
             rawMessage.getJMSMessageID()
         );
 
-        // Business handler thật phải idempotent theo eventId.
-        // Khi method hoàn thành không ném exception, listener
-        // container transacted sẽ commit JMS delivery.
+        // Real business handlers must be idempotent by eventId.
+        // When the method finishes without throwing an exception,
+        // the transacted listener container commits the JMS delivery.
     }
 }
 ~~~
 
-Các tham số minh họa ba cơ chế **đồng thời**:
+The parameters demonstrate three mechanisms **simultaneously**:
 
-- `@Payload OrderCreatedV1 event`: Jackson JMS converter xử lý JSON body và type id.
-- `@Header("tenantId")`: Spring trích custom JMS property thành metadata.
-- `jakarta.jms.Message rawMessage`: nhận raw JMS message, dùng để kiểm tra standard header và property thực.
+- `@Payload OrderCreatedV1 event`: Jackson JMS converter processes the JSON body and type id.
+- `@Header("tenantId")`: Spring extracts the custom JMS property as metadata.
+- `jakarta.jms.Message rawMessage`: receives the raw JMS message to inspect standard headers and actual properties.
 
-Không đặt `@Header("JMSCorrelationID")` theo phỏng đoán tên: trong abstraction Spring nên dùng `JmsHeaders.CORRELATION_ID`, còn ở đây truy cập trực tiếp `rawMessage.getJMSCorrelationID()` để tránh nhập nhằng.
+Do not guess `@Header("JMSCorrelationID")` by name: in the Spring abstraction use `JmsHeaders.CORRELATION_ID`, whereas here we call `rawMessage.getJMSCorrelationID()` directly to avoid ambiguity.
 
-### 6.5. Điểm khác nhau giữa body và property khi đọc
+### 6.5. Differences Between Body and Properties on Read
 
-Với payload:
+Given the payload:
 
 ~~~json
 {"eventId":"evt-100","orderId":"ORD-100",
  "amountMinor":159900,"schemaVersion":1}
 ~~~
 
-bên nhận nhìn thấy:
+the receiver observes:
 
-| Trường | Trong `OrderCreatedV1` | Trong raw JMS message |
+| Field | Inside `OrderCreatedV1` | Inside raw JMS message |
 |---|---|---|
-| `eventId` | `event.eventId() = "evt-100"` | `getStringProperty("eventId") = "evt-100"` khi producer đặt |
-| `amountMinor` | `event.amountMinor() = 159900L` | `getLongProperty("amountMinor") = 159900L` khi producer đặt |
-| `tenantId` | Không nằm trong record ví dụ | `getStringProperty("tenantId") = "vn"` |
-| `eventTypeId` | Không nằm trong record ví dụ | `getStringProperty("eventTypeId") = "order-created-v1"` |
-| `JMSCorrelationID` | Không nằm trong record | `getJMSCorrelationID()` từ JMS header |
-| `JMSMessageID` | Không nằm trong record | `getJMSMessageID()` do provider tạo |
+| `eventId` | `event.eventId() = "evt-100"` | `getStringProperty("eventId") = "evt-100"` when set by producer |
+| `amountMinor` | `event.amountMinor() = 159900L` | `getLongProperty("amountMinor") = 159900L` when set by producer |
+| `tenantId` | Not in the example record | `getStringProperty("tenantId") = "vn"` |
+| `eventTypeId` | Not in the example record | `getStringProperty("eventTypeId") = "order-created-v1"` |
+| `JMSCorrelationID` | Not in the record | `getJMSCorrelationID()` from JMS header |
+| `JMSMessageID` | Not in the record | `getJMSMessageID()` assigned by provider |
 
-Nếu receiver khác sử dụng raw `TextMessage`, nó vẫn có thể parse JSON body theo schema. Nhưng để Spring Jackson converter tự tạo đúng `OrderCreatedV1`, receiver cần type-id contract như trên.
+Another receiver reading a raw `TextMessage` can still parse the JSON body according to the schema. However, for Spring's Jackson converter to automatically instantiate `OrderCreatedV1`, the receiver needs the type-id contract shown above.
 
-## 7. Gửi dữ liệu thử và quan sát với broker
+## 7. Sending Test Data and Observing with the Broker
 
-Sau khi broker và application đã chạy, gọi `OrderPublisher.publish(...)` từ một `CommandLineRunner`, test hoặc một service khác. Ví dụ component thử một lần:
+Once the broker and application are running, invoke `OrderPublisher.publish(...)` from a `CommandLineRunner`, test, or another service. Example one-shot test component:
 
 ~~~java
 package com.example.jmsjson;
@@ -567,35 +567,35 @@ public class DemoSendConfiguration {
 }
 ~~~
 
-**Chỉ dùng `CommandLineRunner` này trong lab.** Mỗi lần khởi động lại ứng dụng sẽ gửi một message mới mang cùng `eventId`. Trong hệ thống thật, nên dùng endpoint/command có kiểm soát và outbox để tránh publish trùng ngoài ý muốn.
+**Use this `CommandLineRunner` only in the lab.** Every application restart will send a new message with the same `eventId`. In real systems, use controlled endpoints/commands and an outbox to avoid unintended duplicate publishing.
 
-### Kỳ vọng
+### Expected Results
 
-1. Producer sử dụng JMS `TextMessage`; broker queue `lab.spring.orders` nhận message.
-2. Raw body là JSON chứa `eventId`, `orderId`, `amountMinor` và `schemaVersion`.
-3. Custom JMS properties gồm `eventTypeId=order-created-v1`, `tenantId=vn`, `eventId=evt-100`, `schemaVersion=1`, `amountMinor=159900` và `content_type=application/json`.
-4. `JMSCorrelationID=corr-100`, còn `JMSMessageID` do provider cấp (không cần trùng `eventId`).
-5. Listener nhận được `OrderCreatedV1` và log các trường; khi handler hoàn thành, transaction JMS được container commit.
-6. Nếu listener hoạt động ngay, queue có thể hết message trước khi bạn kịp quan sát console. Hãy quan sát bằng log hoặc tạm không chạy listener khi kiểm tra queue raw.
+1. Producer uses a JMS `TextMessage`; the broker queue `lab.spring.orders` receives the message.
+2. Raw body is JSON containing `eventId`, `orderId`, `amountMinor`, and `schemaVersion`.
+3. Custom JMS properties include `eventTypeId=order-created-v1`, `tenantId=vn`, `eventId=evt-100`, `schemaVersion=1`, `amountMinor=159900`, and `content_type=application/json`.
+4. `JMSCorrelationID=corr-100`, while `JMSMessageID` is assigned by the provider (does not need to match `eventId`).
+5. Listener receives `OrderCreatedV1` and logs the fields; when the handler completes, the container commits the JMS transaction.
+6. If the listener runs immediately, the queue may empty before you can inspect it in the console. Observe via logs or temporarily disable the listener when inspecting the raw queue.
 
-**Không gọi `receiveAndConvert()` ở một consumer khác trong khi `@JmsListener` cùng queue đang chạy** rồi kỳ vọng hai bên cùng nhận được một message: JMS queue có ngữ nghĩa competing consumer, một message được ACK bởi một consumer thì không còn cho consumer khác.
+**Do not call `receiveAndConvert()` from another consumer while `@JmsListener` is running on the same queue** expecting both to receive the same message: a JMS queue has competing-consumer semantics, so once a message is ACKed by one consumer, it is gone for others.
 
-## 8. Type và selector: dữ liệu có trong JSON không có nghĩa selector truy cập được
+## 8. Types and Selectors: Data in JSON Does Not Mean Selectors Can Access It
 
-Một người viết selector:
+Someone writes a selector:
 
 ~~~sql
 amountMinor >= 100000 AND tenantId = 'vn'
 ~~~
 
-JMS selector đánh giá **message properties và các header thích hợp**, không parse JSON body. Trong ví dụ publisher, selector khớp vì đã gọi:
+JMS selectors evaluate **message properties and eligible headers**, not the JSON body. In the publisher example, the selector matches because we called:
 
 ~~~java
 message.setLongProperty("amountMinor", event.amountMinor());
 message.setStringProperty("tenantId", tenantId);
 ~~~
 
-Nếu chỉ gửi:
+If you only send:
 
 ~~~java
 jmsTemplate.convertAndSend(
@@ -604,35 +604,35 @@ jmsTemplate.convertAndSend(
 );
 ~~~
 
-converter vẫn tạo JSON body và `eventTypeId`, nhưng **không tự thêm property `amountMinor` hay `tenantId`**; selector trên hai property này không khớp.
+the converter still produces the JSON body and `eventTypeId`, but **does not automatically add `amountMinor` or `tenantId` properties**; a selector on those two properties will not match.
 
-### Kiểu số ở JMS property không được đoán từ chuỗi
+### Numeric Types in JMS Properties Are Not Guessed from Strings
 
-Hai cách gửi khác nhau:
+Two different ways of sending:
 
 ~~~java
 message.setLongProperty("amountMinor", 159900L);   // Numeric
 message.setStringProperty("amountMinor", "159900"); // String
 ~~~
 
-Với selector so số `amountMinor >= 100000`, trường gửi kiểu numeric đáp ứng hợp đồng mong muốn. Nếu gửi kiểu String, không nên trông chờ JMS broker tự chuyển thành số. Một client STOMP thường có header dạng text; khi kết nối khác giao thức cần kiểm thử mapping property type cụ thể.
+With the numeric selector `amountMinor >= 100000`, the numeric property satisfies the expected contract. If sent as a String, do not expect the JMS broker to coerce it into a number automatically. Some STOMP clients treat headers as text; across protocols, test exact property-type mapping.
 
-**Khuyến nghị:** Thống nhất rõ trường nào bắt buộc làm **metadata phục vụ routing/filter**. Không sao chép mọi field JSON ra message property; điều đó tạo nhiều nguồn sự thật dễ lệch nhau. Chỉ duplicate trường cần selector, kiểm tra chúng khớp body và dùng property types đúng.
+**Recommendation:** Explicitly agree on which fields are required as **routing/filtering metadata**. Do not copy every JSON field into message properties; doing so creates multiple sources of truth that can drift. Duplicate only fields needed for selectors, validate that they match the body, and use the correct property types.
 
-## 9. Khi nhận JSON từ producer ngoài Spring
+## 9. Receiving JSON from Non-Spring Producers
 
-Nếu producer là ứng dụng Node.js, Python, STOMP hoặc Java JMS tự tạo `TextMessage`, nó có thể không biết convention `eventTypeId` của Spring:
+If the producer is a Node.js, Python, STOMP, or plain Java JMS application creating a `TextMessage`, it may not know Spring's `eventTypeId` convention:
 
 ~~~text
-Body JSON hợp lệ: có
-JMS property eventTypeId: không có
+Valid JSON body: yes
+JMS property eventTypeId: absent
 ~~~
 
-Sử dụng trực tiếp `MappingJackson2MessageConverter.fromMessage(...)` trên message đó có thể thất bại vì không xác định type. Có hai chiến lược **khác nhau**:
+Using `MappingJackson2MessageConverter.fromMessage(...)` directly on such a message can fail because the type cannot be resolved. There are two **distinct** strategies:
 
-### Chiến lược A — Chuẩn hóa type id ở các producer
+### Strategy A — Standardize the Type ID Across Producers
 
-Bên phát đặt:
+The sender sets:
 
 ~~~java
 TextMessage message = session.createTextMessage(json);
@@ -640,11 +640,11 @@ message.setStringProperty("eventTypeId", "order-created-v1");
 message.setStringProperty("tenantId", "vn");
 ~~~
 
-Bên nhận đăng ký type mapping tương ứng trong converter. Đây là cách gọn nhất nếu các service đã đồng thuận contract và được kiểm soát.
+The receiver registers the matching type mapping in its converter. This is the cleanest approach when services agree on the contract and are under your control.
 
-### Chiến lược B — Đọc raw message, chọn Java type do ứng dụng quyết định
+### Strategy B — Read the Raw Message, Choose the Java Type in Application Code
 
-Nếu message ngoại lai không có type id, đừng giả mạo property để ép converter. Có thể đọc bằng **JMSContext transacted** và Jackson, chọn **type cố định đã biết từ destination**:
+If external messages lack a type id, do not spoof properties to force the converter. Read with a **transacted JMSContext** and Jackson, selecting a **fixed known type per destination**:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -654,7 +654,7 @@ import jakarta.jms.Message;
 import jakarta.jms.Queue;
 import jakarta.jms.TextMessage;
 
-// Bên trong một service đã được inject ConnectionFactory và ObjectMapper:
+// Inside a service injected with ConnectionFactory and ObjectMapper:
 try (JMSContext context = connectionFactory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
 
@@ -671,7 +671,7 @@ try (JMSContext context = connectionFactory.createContext(
             OrderCreatedV1 event = objectMapper.readValue(
                 text.getText(), OrderCreatedV1.class);
 
-            // Validate schema/version và xử lý idempotent ở đây.
+            // Validate schema/version and handle idempotently here.
             process(event);
             context.commit();
         } catch (Exception error) {
@@ -682,25 +682,25 @@ try (JMSContext context = connectionFactory.createContext(
 }
 ~~~
 
-Khối trên là **đoạn logic đặt trong một phương thức**, với `connectionFactory`, `user`, `password`, `objectMapper` và `process(event)` được cung cấp bởi service; không phải một file Java độc lập. Queue `lab.spring.external` là một destination khác, phải được provision trước nếu broker không auto-create.
+The block above is a **method-body snippet**, with `connectionFactory`, `user`, `password`, `objectMapper`, and `process(event)` supplied by the service; it is not a standalone Java file. Queue `lab.spring.external` is a separate destination and must be pre-provisioned if the broker does not auto-create it.
 
-**Điểm an toàn:** `readValue(..., OrderCreatedV1.class)` chọn type **theo code tin cậy**, không lấy class name trực tiếp từ một header bên ngoài. Transaction phải rollback nếu parse/validation/process lỗi; không ACK trước rồi mới parse JSON. Nếu muốn dùng `@JmsListener` nhận raw, cấu hình một **listener container factory riêng** không áp Jackson JMS converter yêu cầu type id, tránh lỗi conversion xảy ra trước khi handler nhận được raw message.
+**Security point:** `readValue(..., OrderCreatedV1.class)` selects the type **from trusted code**, never reading a class name directly from an external header. The transaction must roll back if parsing/validation/processing fails; never ACK first and parse JSON afterward. If you want `@JmsListener` to receive raw messages, configure a **separate listener container factory** without the Jackson JMS converter that requires a type id, preventing conversion failures before the handler sees the raw message.
 
-### Khi nào nên dùng converter custom?
+### When Should You Write a Custom Converter?
 
-Khi có nhiều message schema cùng destination và type id được định nghĩa bởi **một protocol contract riêng**, có thể triển khai `org.springframework.jms.support.converter.MessageConverter` để:
+When multiple message schemas share a destination and the type id is defined by a **dedicated protocol contract**, you can implement `org.springframework.jms.support.converter.MessageConverter` to:
 
-- Đọc event type/version từ một property đã allowlist.
-- Chọn Java type trong tập đăng ký, không load class tùy ý từ header.
-- Kiểm tra content type/charset, payload size và schema version.
-- Tạo message type/text/bytes thống nhất.
-- Giữ quy tắc lỗi rõ ràng: reject payload sai, rollback/retry có giới hạn, rồi DLQ.
+- Read the event type/version from an allowlisted property.
+- Select a Java type from a registered set without loading arbitrary classes from headers.
+- Validate content type/charset, payload size, and schema version.
+- Create consistent text/bytes message types.
+- Enforce clear error rules: reject invalid payloads, bounded rollback/retry, then DLQ.
 
-Đây là trường hợp cần converter riêng, không phải lý do bật Jackson polymorphic default typing không kiểm soát.
+This is when a custom converter is warranted—not enabling uncontrolled Jackson polymorphic default typing.
 
-## 10. Kiểm thử MessageConverter không cần broker
+## 10. Testing MessageConverter Without a Broker
 
-Trước khi test Artemis end-to-end, có thể kiểm tra **converter đúng wire contract** với Mockito. Dự án dùng `spring-boot-starter-test` và code record ở mục 6.
+Before testing Artemis end-to-end, you can verify **converter wire-contract correctness** with Mockito. The project uses `spring-boot-starter-test` and the record from Section 6.
 
 File `JmsJsonConverterTest.java`:
 
@@ -757,7 +757,7 @@ class JmsJsonConverterTest {
         verify(jmsMessage).setStringProperty(
             "eventTypeId", "order-created-v1");
 
-        // Mock mô phỏng message broker trả lại cùng body và type id.
+        // Mock simulating the broker returning the same body and type id.
         when(jmsMessage.getText()).thenReturn(body.getValue());
         when(jmsMessage.getStringProperty("eventTypeId"))
             .thenReturn("order-created-v1");
@@ -768,99 +768,99 @@ class JmsJsonConverterTest {
 }
 ~~~
 
-Test này **không chứng minh broker routing/ACK**, nhưng chứng minh converter:
+This test **does not prove broker routing/ACK**, but it proves the converter:
 
-1. Đã gọi `Session.createTextMessage(json)` thay vì tạo BytesMessage.
-2. Serialize đúng field JSON và kiểu số mong muốn.
-3. Đã ghi JMS type id theo alias.
-4. Dùng alias để đọc ngược JSON về đúng record.
+1. Called `Session.createTextMessage(json)` instead of creating a BytesMessage.
+2. Serialized the expected JSON fields and numeric types.
+3. Wrote the JMS type id using the alias.
+4. Used the alias to deserialize JSON back into the exact record.
 
-Các test thêm nên có:
+Additional tests you should include:
 
-| Test | Đầu vào | Kỳ vọng |
+| Test | Input | Expected Result |
 |---|---|---|
-| Không có `eventTypeId` | TextMessage chỉ có JSON body | Converter từ chối hoặc báo lỗi thiếu type id theo implementation |
-| Type id không biết | `eventTypeId=unknown-v9` | Không tùy ý deserialize class; tầng validation/allowlist từ chối |
-| JSON sai | Body `{"eventId":` | Conversion thất bại, handler nghiệp vụ không được gọi |
-| Schema v2 mới | `eventTypeId=order-created-v2` | Phải map vào DTO v2 hoặc quyết định tương thích rõ ràng |
-| Custom JMS property numeric | `setLongProperty("amountMinor", 100000)` | `getObjectProperty("amountMinor")` có kiểu `Long` |
-| Content type custom | `content_type=application/json` | Header có mặt, **không** làm thay đổi JMS message type một cách tự động |
-| Correlation ID | `setJMSCorrelationID("corr-123")` | Raw message trả đúng `getJMSCorrelationID()` |
+| Missing `eventTypeId` | TextMessage with JSON body only | Converter rejects or reports missing type id per implementation |
+| Unknown type id | `eventTypeId=unknown-v9` | Does not deserialize arbitrary classes; validation/allowlist rejects it |
+| Malformed JSON | Body `{"eventId":` | Conversion fails; business handler is never called |
+| New schema v2 | `eventTypeId=order-created-v2` | Must map to v2 DTO or follow an explicit compatibility policy |
+| Numeric custom JMS property | `setLongProperty("amountMinor", 100000)` | `getObjectProperty("amountMinor")` is of type `Long` |
+| Custom content type | `content_type=application/json` | Header is present; does **not** automatically change JMS message type |
+| Correlation ID | `setJMSCorrelationID("corr-123")` | Raw message returns the exact `getJMSCorrelationID()` |
 
-Không kiểm thử `JMSMessageID` bằng một chuỗi cố định của provider; chỉ kiểm tra nó xuất hiện khi message được broker cấp phát phù hợp.
+Do not assert `JMSMessageID` against a hardcoded provider string; only verify that it is present when allocated appropriately by the broker.
 
-## 11. Lỗi chuyển đổi thường gặp và cách chẩn đoán
+## 11. Common Conversion Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân điển hình | Cách kiểm tra |
+| Symptom | Typical Cause | How to Check |
 |---|---|---|
-| `convertAndSend(dto)` lỗi `MessageConversionException` | `SimpleMessageConverter` không chuyển DTO thành JSON như kỳ vọng | Kiểm tra bean/config của `JmsTemplate.getMessageConverter()` |
-| Listener không nhận `OrderCreatedV1` | Listener factory dùng converter khác producer | Gán cùng converter qua `setMessageConverter(...)` cho factory |
-| JSON hợp lệ nhưng listener lỗi trước handler | Thiếu/sai `eventTypeId` | Dùng raw message browser để xem JMS property thực |
-| Receiver chờ `TextMessage` nhưng thấy `BytesMessage` | Jackson JMS converter mặc định chọn BYTES | Đặt `MessageType.TEXT` hoặc hỗ trợ cả hai loại |
-| JSON body có `tenantId` nhưng `@Header("tenantId")` rỗng | Không gắn custom JMS property `tenantId` | Dùng `MessagePostProcessor.setStringProperty` |
-| `@Header("JMSCorrelationID")` không lấy đúng giá trị | Nhầm tên header Spring và JMS native | Dùng `JmsHeaders.CORRELATION_ID` hoặc raw JMS getter |
-| Selector so số không khớp | Property numeric không được set, hoặc bị gửi thành String | In `getObjectProperty` và Java class; fix producer |
-| Spring MessageHeaders ID khác JMSMessageID | Hai hệ header có vòng đời ID khác nhau | Phân biệt `MessageHeaders.ID` và `JmsHeaders.MESSAGE_ID` |
-| Listener chạy lặp khi payload sai | Conversion ném exception, transacted listener rollback | Quan sát redelivery/DLQ; sửa schema/contract trước replay |
-| `JMSCorrelationID` thay đổi sau bridge | Header mapping provider/protocol khác nhau | Test trên đúng Core/AMQP/STOMP broker/client version |
-| Body được parse nhưng field quan trọng bằng 0 | DTO primitive `long/int`, thiếu field trong JSON | Thêm schema validation; cân nhắc wrapper types nếu cần phát hiện thiếu |
-| Không có `ObjectMapper` để inject | Thiếu Jackson dependency hoặc auto-config | Thêm starter JSON trong Spring Boot 3.x, kiểm tra config |
-| App Spring 7 không thấy API khớp code | Dùng Jackson 3 và converter mới | Chọn `JacksonJsonMessageConverter` cùng API/version tương ứng |
+| `convertAndSend(dto)` throws `MessageConversionException` | `SimpleMessageConverter` does not convert DTO to JSON as expected | Inspect `JmsTemplate.getMessageConverter()` bean/config |
+| Listener does not receive `OrderCreatedV1` | Listener factory uses a different converter than producer | Set the same converter via `setMessageConverter(...)` on the factory |
+| Valid JSON but listener fails before handler | Missing/wrong `eventTypeId` | Use raw message browser to inspect actual JMS properties |
+| Receiver expects `TextMessage` but sees `BytesMessage` | Jackson JMS converter defaults to BYTES | Set `MessageType.TEXT` or support both |
+| JSON body has `tenantId` but `@Header("tenantId")` is empty | Custom JMS property `tenantId` was not attached | Use `MessagePostProcessor.setStringProperty` |
+| `@Header("JMSCorrelationID")` does not get the value | Confusing Spring header name with native JMS name | Use `JmsHeaders.CORRELATION_ID` or raw JMS getter |
+| Numeric selector does not match | Numeric property not set, or sent as String | Print `getObjectProperty` and Java class; fix producer |
+| Spring MessageHeaders ID differs from JMSMessageID | The two header systems have separate ID lifecycles | Distinguish `MessageHeaders.ID` from `JmsHeaders.MESSAGE_ID` |
+| Listener loops on invalid payload | Conversion throws exception, transacted listener rolls back | Check redelivery/DLQ; fix schema/contract before replay |
+| `JMSCorrelationID` changes after bridge | Provider/protocol header mapping differs | Test on the exact Core/AMQP/STOMP broker/client version |
+| Body parsed but key numeric field is 0 | Primitive `long/int` DTO with missing field in JSON | Add schema validation; consider wrapper types to detect missing fields |
+| No `ObjectMapper` to inject | Missing Jackson dependency or auto-config | Add JSON starter in Spring Boot 3.x, verify config |
+| Spring 7 app lacks matching API | Uses Jackson 3 and newer converter | Use `JacksonJsonMessageConverter` matching the API/version |
 
-### 11.1. Phân loại conversion failure và retry
+### 11.1. Classifying Conversion Failures and Retries
 
-Không nên để malformed JSON hoặc type id không được hỗ trợ bị **rollback vô hạn** mà không có cơ chế cách ly. Với `sessionTransacted=true`, exception từ converter/handler thường gây rollback JMS, broker có thể redeliver theo redelivery policy. Hãy:
+Do not allow malformed JSON or unsupported type IDs to **roll back indefinitely** without isolation. With `sessionTransacted=true`, exceptions from the converter/handler usually cause a JMS rollback and broker redelivery per the redelivery policy. You should:
 
-- Phân biệt lỗi **vĩnh viễn** (schema sai, type alias không biết) với lỗi **tạm thời** (DB timeout, dependency 503).
-- Cấu hình giới hạn delivery attempts/DLQ trên Artemis hoặc chính sách phù hợp của ActiveMQ Classic.
-- Ghi nhận `eventId`, `JMSMessageID`, type id, exception class và phiên bản schema vào log chẩn đoán.
-- Chỉ đưa message từ DLQ về main sau khi sửa producer/consumer hoặc payload theo quy trình được kiểm soát.
-- Không ACK lỗi conversion để “dẹp hàng” nếu nghiệp vụ không cho phép bỏ message; nếu quyết định loại bỏ thì phải có audit.
+- Distinguish **permanent** errors (invalid schema, unknown type alias) from **transient** errors (DB timeout, 503 dependency).
+- Configure delivery attempt limits / DLQ on Artemis or the equivalent policy on ActiveMQ Classic.
+- Log `eventId`, `JMSMessageID`, type id, exception class, and schema version for diagnostics.
+- Move messages from the DLQ back to the main queue only after fixing the producer/consumer or payload through a controlled process.
+- Never ACK conversion failures just to "clear the queue" unless business rules permit dropping messages; if discarding, audit it.
 
-**Lưu ý biên transaction:** Local JMS transaction của listener không nguyên tử với DB/HTTP ngoài broker. Khi xử lý DB thành công nhưng JMS commit thất bại, message có thể được giao lại. Idempotent handler theo `eventId` vẫn là yêu cầu độc lập với JSON converter.
+**Transaction boundary note:** The listener's local JMS transaction is not atomic with external DB/HTTP calls. When a DB write succeeds but JMS commit fails, the message may be redelivered. An idempotent handler keyed by `eventId` remains necessary independently of the JSON converter.
 
-### 11.2. Lưu ý schema và deserialization
+### 11.2. Schema and Deserialization Notes
 
-- Đặt `schemaVersion` trong body, kiểm tra cùng type id; đừng chỉ dựa vào Java class name.
-- Với primitive `long`, Jackson có thể dùng giá trị mặc định khi field thiếu, tùy cấu hình. Nếu cần phát hiện “không có amount”, cân nhắc `Long` nullable và validation trước xử lý.
-- Không để producer ngoài hệ thống tự chọn type id dẫn tới deserialization bất kỳ class. Không bật Jackson default typing không kiểm soát.
-- Hạn chế payload size và số lượng property; JSON hợp lệ vẫn có thể quá lớn hoặc chứa cấu trúc lồng sâu.
-- Nếu cần hỗ trợ event schema v1/v2 song song, đăng ký converter và DTO tương thích, lập kế hoạch tồn đọng queue/DLQ trước khi xóa type cũ.
-- Đừng coi `content_type` custom JMS property là một cơ chế xác minh payload hợp lệ: **phải parse và validate**.
+- Include `schemaVersion` in the body and validate it alongside the type id; do not rely solely on Java class names.
+- For primitive `long`, Jackson may populate a default value when the field is absent depending on configuration. If you need to detect a "missing amount", consider nullable `Long` and validation before processing.
+- Never allow external producers to dictate arbitrary class names via type id for deserialization. Never enable uncontrolled Jackson default typing.
+- Cap payload size and property count; valid JSON can still be oversized or deeply nested.
+- When supporting event schema v1/v2 in parallel, register compatible converters and DTOs, and plan for queue/DLQ backlogs before removing older types.
+- Do not treat the `content_type` custom JMS property as payload validation: **always parse and validate**.
 
-## 12. Phiên bản, Artemis/Classic và giao thức khác
+## 12. Versions, Artemis/Classic, and Other Protocols
 
-**Spring Framework 6.x + Jackson 2.x:** ví dụ này dùng `org.springframework.jms.support.converter.MappingJackson2MessageConverter`, phù hợp với Spring Boot 3.x.
+**Spring Framework 6.x + Jackson 2.x:** this example uses `org.springframework.jms.support.converter.MappingJackson2MessageConverter`, suited for Spring Boot 3.x.
 
-**Spring Framework 7.x + Jackson 3.x:** `MappingJackson2MessageConverter` được đánh dấu deprecated/for removal, với lớp thay thế **`JacksonJsonMessageConverter`** trong package JMS converter. Không copy import, constructor hoặc loại ObjectMapper từ Spring 6.x một cách máy móc; đối chiếu API của đúng Spring/Boot/Jackson version khi nâng cấp.
+**Spring Framework 7.x + Jackson 3.x:** `MappingJackson2MessageConverter` is marked deprecated/for removal, replaced by **`JacksonJsonMessageConverter`** in the JMS converter package. Do not copy imports, constructors, or ObjectMapper types from Spring 6.x blindly; check the API of your exact Spring/Boot/Jackson version when upgrading.
 
-**ActiveMQ Artemis và ActiveMQ Classic:** Spring JMS converter làm việc trên **JMS API**, nên các nguyên tắc body/header/type id vẫn hữu ích ở cả hai; nhưng ConnectionFactory, broker config, destination provisioning, redelivery và protocol mapping không giống nhau. Spring Boot dùng `spring.artemis.*` cho Artemis và `spring.activemq.*` cho Classic; không dùng cấu hình `broker.xml` Artemis trên broker Classic.
+**ActiveMQ Artemis and ActiveMQ Classic:** Spring JMS converters operate over the **JMS API**, so the body/header/type-id principles apply to both; however, ConnectionFactory, broker configuration, destination provisioning, redelivery, and protocol mapping differ. Spring Boot uses `spring.artemis.*` for Artemis and `spring.activemq.*` for Classic; do not put Artemis `broker.xml` settings into a Classic broker.
 
-**Giao tiếp không đồng nhất:** nếu producer dùng STOMP/MQTT/AMQP native, chúng có cơ chế header/body riêng. JSON body còn đọc được không có nghĩa `eventTypeId` và kiểu property numeric của JMS tự nhiên xuất hiện. Phải định nghĩa wire contract và test consumer nhận từ đúng protocol.
+**Heterogeneous communication:** if producers use native STOMP/MQTT/AMQP, they have their own header/body mechanisms. Readable JSON bodies do not guarantee that `eventTypeId` and numeric JMS property types appear automatically. Define the wire contract and test consumers receiving from the exact protocol.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `SimpleMessageConverter` không tự tạo JSON cho mọi Java DTO?
-2. Spring Framework 6.x `MappingJackson2MessageConverter` mặc định tạo `BytesMessage` hay `TextMessage`? Cần gọi setter nào để chọn TEXT?
-3. Tại sao `setTypeIdPropertyName("eventTypeId")` quan trọng khi muốn `fromMessage()` trả Java object?
-4. `eventTypeId` do Jackson converter gắn khác `JMSType` như thế nào?
-5. `tenantId` nằm trong JSON body, nhưng không được producer gắn JMS property. `@Header("tenantId")` có tự đọc được không?
-6. Giải thích sự khác nhau giữa `MessagePostProcessor` và `JmsHeaderMapper`.
-7. Vì sao `amountMinor >= 100000` trong JMS selector không đọc trực tiếp field JSON?
-8. Khi type alias không có trong consumer mới, nên cố load Java class từ header do bên ngoài gửi hay kiểm soát allowlist?
-9. `@JmsListener` ném exception vì JSON sai trong session transacted. Message thường đi theo hướng nào và phải cấu hình gì để không lặp vô hạn?
-10. Tại sao khi chuyển từ Spring Boot 3.x sang 4.x không nên giả định converter Jackson 2 vẫn là API được khuyến nghị?
+1. Why doesn't `SimpleMessageConverter` automatically convert arbitrary Java DTOs to JSON?
+2. Does Spring Framework 6.x `MappingJackson2MessageConverter` create a `BytesMessage` or `TextMessage` by default? Which setter selects TEXT?
+3. Why is `setTypeIdPropertyName("eventTypeId")` important when you want `fromMessage()` to return a Java object?
+4. How does `eventTypeId` set by the Jackson converter differ from `JMSType`?
+5. `tenantId` is in the JSON body, but the producer did not attach it as a JMS property. Can `@Header("tenantId")` read it automatically?
+6. Explain the difference between `MessagePostProcessor` and `JmsHeaderMapper`.
+7. Why doesn't `amountMinor >= 100000` in a JMS selector read the JSON field directly?
+8. When a type alias is absent in a new consumer, should it load a Java class from an externally supplied header or enforce an allowlist?
+9. `@JmsListener` throws an exception due to malformed JSON in a transacted session. Where does the message typically go, and what must be configured to prevent infinite loops?
+10. Why shouldn't you assume the Jackson 2 converter remains the recommended API when upgrading from Spring Boot 3.x to 4.x?
 
-**Định hướng đáp án:** (1) chỉ có conversion cơ bản JMS message types; (2) BYTES, dùng `MessageType.TEXT`; (3) cần metadata chọn Java type khi deserialize; (4) custom type-id contract khác JMS standard header; (5) không, phải map property/header; (6) đặt sửa raw JMS message sau conversion so với mapper Spring Messaging ↔ JMS metadata; (7) selector dùng property/header, không parse body; (8) allowlist và type cố định; (9) rollback/redelivery/DLQ có giới hạn; (10) Spring Framework 7 chuyển sang converter Jackson 3.
+**Answer guide:** (1) it only provides basic conversions for standard JMS message types; (2) BYTES, use `MessageType.TEXT`; (3) metadata is needed to choose the Java type on deserialization; (4) custom type-id contract vs standard JMS header; (5) no, the property/header must be mapped; (6) modifying the raw JMS message after conversion vs mapping Spring Messaging ↔ JMS metadata; (7) selectors evaluate properties/headers, not the body; (8) allowlist and fixed types; (9) bounded rollback/redelivery/DLQ; (10) Spring Framework 7 moves to Jackson 3 converters.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [Spring Framework 6.2 — Sending a Message / Using JMS Message Converters](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/sending.html): `JmsTemplate.convertAndSend`, `receiveAndConvert`, `MessagePostProcessor` và `SimpleMessageConverter`.
-- [Spring Framework 6.2 — Annotation-driven JMS Listener Endpoints](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/annotated.html): `@JmsListener`, `@Payload`, `@Header`, raw `jakarta.jms.Message` và listener container.
-- [Spring Framework 6.2 — MappingJackson2MessageConverter API](https://docs.spring.io/spring-framework/docs/6.2.15/javadoc-api/org/springframework/jms/support/converter/MappingJackson2MessageConverter.html): `MessageType.TEXT/BYTES`, `setTypeIdPropertyName` và `setTypeIdMappings`.
-- [Spring Framework 6.2 — SimpleJmsHeaderMapper API](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/jms/support/SimpleJmsHeaderMapper.html): quy tắc ánh xạ JMS standard headers và custom properties.
-- [Spring Framework 6.2 — JmsHeaders API](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/jms/support/JmsHeaders.html): các tên header Spring như `jms_correlationId`.
-- [Spring Boot — JMS / ActiveMQ Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html): starter, cấu hình `spring.artemis.*` và listener/container auto-configuration; đối chiếu tài liệu đúng nhánh Boot 3.x trước khi copy.
-- [Spring Framework 7 — JacksonJsonMessageConverter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/support/converter/JacksonJsonMessageConverter.html): nhánh Jackson 3 và thay đổi khi nâng Spring.
+- [Spring Framework 6.2 — Sending a Message / Using JMS Message Converters](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/sending.html): `JmsTemplate.convertAndSend`, `receiveAndConvert`, `MessagePostProcessor`, and `SimpleMessageConverter`.
+- [Spring Framework 6.2 — Annotation-driven JMS Listener Endpoints](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/annotated.html): `@JmsListener`, `@Payload`, `@Header`, raw `jakarta.jms.Message`, and listener containers.
+- [Spring Framework 6.2 — MappingJackson2MessageConverter API](https://docs.spring.io/spring-framework/docs/6.2.15/javadoc-api/org/springframework/jms/support/converter/MappingJackson2MessageConverter.html): `MessageType.TEXT/BYTES`, `setTypeIdPropertyName`, and `setTypeIdMappings`.
+- [Spring Framework 6.2 — SimpleJmsHeaderMapper API](https://docs.spring.io/spring-framework/docs/6.2.19/javadoc-api/org/springframework/jms/support/SimpleJmsHeaderMapper.html): mapping rules for standard JMS headers and custom properties.
+- [Spring Framework 6.2 — JmsHeaders API](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/jms/support/JmsHeaders.html): Spring header constants such as `jms_correlationId`.
+- [Spring Boot — JMS / ActiveMQ Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html): starters, `spring.artemis.*` configuration, and listener/container auto-configuration; check the docs matching your Boot 3.x branch before copying.
+- [Spring Framework 7 — JacksonJsonMessageConverter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/support/converter/JacksonJsonMessageConverter.html): Jackson 3 line and Spring upgrade changes.
 
-**Kết luận:** Một message JSON dùng Spring JMS có **ba hợp đồng phải kiểm chứng riêng**: *(1) body ↔ Java type*, *(2) type id và custom JMS properties*, *(3) standard JMS headers ↔ Spring headers*. Dùng `MappingJackson2MessageConverter` cấu hình explicit `MessageType.TEXT` và type-id alias; dùng `MessagePostProcessor` để đặt property/header đúng kiểu; dùng cùng converter cho `JmsTemplate` và `@JmsListener`; thử cả happy path lẫn missing type id/schema lỗi trước khi đưa vào production.
+**Conclusion:** A JSON message in Spring JMS has **three contracts to verify independently**: *(1) body ↔ Java type*, *(2) type id and custom JMS properties*, and *(3) standard JMS headers ↔ Spring headers*. Use `MappingJackson2MessageConverter` explicitly configured with `MessageType.TEXT` and type-id aliases; use `MessagePostProcessor` to set properly typed properties/headers; configure the same converter on both `JmsTemplate` and `@JmsListener`; and test both the happy path and missing type-id / invalid-schema cases before going to production.

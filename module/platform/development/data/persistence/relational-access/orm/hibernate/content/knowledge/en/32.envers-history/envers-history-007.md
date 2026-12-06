@@ -1,26 +1,26 @@
-# Thuộc tính bị loại trừ và đánh dấu trường đã thay đổi trong Hibernate Envers
+# Excluded Properties and Modified-Field Flags in Hibernate Envers
 
-Hibernate Envers là mô-đun ghi nhận lịch sử thay đổi của các thực thể JPA/Hibernate. Khi một entity được đánh dấu `@Audited` và thay đổi qua **entity lifecycle** phù hợp, Envers có thể lưu một bản ghi lịch sử trong bảng audit như `customer_accounts_AUD`, gắn với một revision. Khi truy vấn quá khứ, ứng dụng có thể đọc trạng thái entity tại một thời điểm/revision trước đó mà không phải tự viết toàn bộ logic lưu snapshot.
+Hibernate Envers is a module that records change history of JPA/Hibernate entities. When an entity is marked `@Audited` and modified through an appropriate **entity lifecycle**, Envers can store a historical record in an audit table such as `customer_accounts_AUD`, linked to a revision. When querying the past, the application can read the entity state at an earlier time/revision without writing all snapshot storage logic manually.
 
-Tuy nhiên, không phải mọi thuộc tính trong entity đều cần lịch sử; cũng không phải mọi câu hỏi kiểm toán chỉ đơn giản là “entity lúc đó có giá trị gì?”. Hai yêu cầu rất thường gặp là:
+However, not every property in an entity needs history; nor is every auditing question simply "what value did the entity have back then?". Two very common requirements are:
 
-1. **Loại một số thuộc tính khỏi lịch sử:** chẳng hạn access token, dữ liệu tính toán, ghi chú kỹ thuật hoặc thông tin chỉ có giá trị hiện tại. Envers hỗ trợ `@NotAudited` và các cấu hình override audit tương ứng.
-2. **Biết thuộc tính nào đã thay đổi ở từng revision:** chẳng hạn lọc những revision mà `status` hoặc `creditLimit` được sửa, không phải chỉ những revision mà một thuộc tính khác của entity thay đổi. Envers hỗ trợ **modified flags**, thường bật bằng `@Audited(withModifiedFlag = true)`.
+1. **Excluding certain properties from history:** such as access tokens, computed data, technical notes, or data with only current value. Envers supports `@NotAudited` and corresponding audit override configurations.
+2. **Knowing which properties changed at each revision:** such as filtering revisions where `status` or `creditLimit` was modified, rather than revisions where only another entity property changed. Envers supports **modified flags**, usually enabled via `@Audited(withModifiedFlag = true)`.
 
-Đây là hai quyết định độc lập:
+These are two independent decisions:
 
-- `@NotAudited` nghĩa là **không ghi lịch sử** cho thuộc tính được loại trừ.
-- `withModifiedFlag = true` nghĩa là **ghi lịch sử của thuộc tính đã được audit và thêm metadata đánh dấu nó có thay đổi trong một revision hay không**.
+- `@NotAudited` means **do not record history** for the excluded property.
+- `withModifiedFlag = true` means **record history for the audited property and add metadata marking whether it changed in a given revision**.
 
-Nếu hiểu nhầm, ứng dụng có thể mất bằng chứng lịch sử cần thiết, tạo schema audit quá lớn, tưởng cờ changed chứa giá trị cũ, hoặc dùng truy vấn `hasChanged()` khi cột modified flag chưa được cấu hình.
+If misunderstood, an application may lose required historical evidence, create overly wide audit schemas, mistakenly assume the changed flag holds the old value, or call `hasChanged()` queries before modified flag columns are configured.
 
-Bài học trình bày mô hình revision của Envers, cách áp dụng `@Audited` và `@NotAudited`, modified flags ở cấp entity/field/cấu hình toàn cục, câu truy vấn `hasChanged()`/`hasNotChanged()`, quan hệ và đối tượng kế thừa, migration, bảo mật, giới hạn do bulk DML, kiểm thử cùng các tình huống nghiệp vụ thực tế.
+This lesson covers Envers's revision model, applying `@Audited` and `@NotAudited`, modified flags at entity/field/global-configuration levels, `hasChanged()`/`hasNotChanged()` queries, relationships and inherited objects, migrations, security, bulk DML limits, testing, and real-world business scenarios.
 
 ---
 
-## 1. Envers lưu lịch sử như thế nào?
+## 1. How Does Envers Store History?
 
-Giả sử bảng hiện hành:
+Suppose the live table is:
 
 ```sql
 CREATE TABLE customer_accounts (
@@ -34,9 +34,9 @@ CREATE TABLE customer_accounts (
 );
 ```
 
-Một ứng dụng cần biết tài khoản đã từng được đặt trạng thái `ACTIVE`, `SUSPENDED` hoặc `CLOSED` vào revision nào.
+An application needs to know at which revision an account was set to `ACTIVE`, `SUSPENDED`, or `CLOSED`.
 
-Với Envers, những thay đổi entity được audit có thể tạo ra:
+With Envers, audited entity changes can produce:
 
 ```text
 customer_accounts
@@ -56,21 +56,21 @@ customer_accounts_AUD
     10 |  3  |    1    | ...   | An           | ACTIVE | 7000         | ...
 ```
 
-Đây là sơ đồ khái niệm. Tên bảng/cột, kiểu dữ liệu và cách ghi revision phụ thuộc mapping, naming strategy và revision strategy.
+This is a conceptual diagram. Table/column names, data types, and how revisions are recorded depend on mapping, naming strategy, and revision strategy.
 
-Thông thường:
+Typically:
 
-- `REV` nhận diện một revision.
-- `REVTYPE` cho biết kiểu thay đổi (thêm, sửa, xóa).
-- Các cột audited chứa dữ liệu được Envers dùng để tái dựng trạng thái lịch sử.
-- Một revision có thể bao gồm nhiều entities thay đổi trong cùng transaction.
-- Số revision không nhất thiết là số lần `setStatus()` được gọi hay số lần người dùng nhấn nút lưu.
+- `REV` identifies a revision.
+- `REVTYPE` indicates change type (add, modify, delete).
+- Audited columns hold data used by Envers to reconstruct historical state.
+- One revision can encompass multiple entities modified in the same transaction.
+- Revision numbers are not the number of `setStatus()` calls or user clicks on save.
 
-### 1.1. Revision là gì?
+### 1.1. What Is a Revision?
 
-Một revision là đơn vị đánh số lịch sử do Envers quản lý khi có công việc audit được ghi nhận. Thông thường, những thay đổi được audit trong cùng transaction dùng chung revision number.
+A revision is a historical numbering unit managed by Envers when audit work is recorded. Usually, audited changes in the same transaction share the same revision number.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction T1
@@ -90,15 +90,15 @@ Transaction T2
             +-- Customer#10_AUD
 ```
 
-Envers không phải event sourcing tự động: audit rows biểu diễn state/revision theo cơ chế ORM, không thay thế domain events và toàn bộ nguyên nhân nghiệp vụ của thay đổi.
+Envers is not automatic event sourcing: audit rows represent state/revisions under ORM mechanics, not replacing domain events and full business causes of changes.
 
-### 1.2. REVTYPE và các trường changed là hai thông tin khác nhau
+### 1.2. REVTYPE and Changed Flags Are Two Different Pieces of Information
 
-`REVTYPE` mô tả entity được thêm, sửa hay xóa.
+`REVTYPE` describes whether the entity was added, modified, or deleted.
 
-Modified flags mô tả **thuộc tính nào được xem là đã thay đổi tại revision tương ứng**.
+Modified flags describe **which property was considered changed at the corresponding revision**.
 
-Ví dụ một row `REVTYPE = MOD` có thể có:
+For example, a `REVTYPE = MOD` row may have:
 
 ```text
 status_MOD       = false
@@ -106,11 +106,11 @@ credit_limit_MOD = true
 display_name_MOD = false
 ```
 
-Nghĩa là entity có revision sửa đổi, nhưng chính `creditLimit` là thuộc tính được đánh dấu thay đổi.
+Meaning the entity had a modification revision, and `creditLimit` specifically was the property marked changed.
 
-## 2. Entity mẫu cho bài học
+## 2. Sample Entity for This Lesson
 
-Ví dụ Spring Boot/Jakarta Persistence với Envers:
+Spring Boot/Jakarta Persistence example with Envers:
 
 ```java
 import jakarta.persistence.*;
@@ -178,18 +178,18 @@ public enum AccountStatus {
 }
 ```
 
-Ở cấu hình này:
+In this configuration:
 
-- `@Audited` trên entity yêu cầu audit những thuộc tính persistent được hỗ trợ theo mapping.
-- `lastViewedAt` mang `@NotAudited` nên không được ghi như một thuộc tính lịch sử của `CustomerAccount`.
-- Các thuộc tính còn lại, như `status` và `creditLimit`, được audit.
-- **Chưa bật modified flags** chỉ vì entity có `@Audited`.
+- `@Audited` on the entity asks Envers to audit supported persistent properties per mapping.
+- `lastViewedAt` carries `@NotAudited` so it is not recorded as a historical property of `CustomerAccount`.
+- Remaining properties, such as `status` and `creditLimit`, are audited.
+- **Modified flags are not yet enabled** just because the entity has `@Audited`.
 
-Muốn biết giá trị `status` tại revision 25, audit history thông thường đã đủ. Muốn dễ dàng **lọc revision mà `status` thật sự thay đổi**, nên cân nhắc modified flags.
+To know the `status` value at revision 25, regular audit history suffices. To easily **filter revisions where `status` actually changed**, consider modified flags.
 
-## 3. @Audited và @NotAudited: phạm vi áp dụng
+## 3. `@Audited` and `@NotAudited`: Scope of Application
 
-Thông thường một entity được đánh dấu:
+Typically an entity is marked:
 
 ```java
 @Entity
@@ -199,28 +199,28 @@ public class CustomerAccount {
 }
 ```
 
-`@Audited` nói Envers theo dõi lịch sử của entity và những thuộc tính thuộc phạm vi audit. Nhưng có những trường không nên lưu:
+`@Audited` tells Envers to track the history of the entity and properties within audit scope. Yet some fields should not be stored:
 
 ```java
 @NotAudited
 private Instant lastViewedAt;
 ```
 
-**`@NotAudited` có nghĩa “loại thuộc tính khỏi audit”, không phải “không lưu thuộc tính vào bảng hiện hành”.**
+**`@NotAudited` means "exclude the property from auditing", not "do not store the property in the live table".**
 
-### 3.1. So sánh @NotAudited và @Transient
+### 3.1. Comparing `@NotAudited` and `@Transient`
 
-| Annotation | Bảng hiện hành | Bảng audit Envers | Mục đích |
+| Annotation | Live Table | Envers Audit Table | Purpose |
 |---|---|---|---|
-| `@Column` thông thường trong entity `@Audited` | Lưu thuộc tính | Thường audit theo mapping | Dữ liệu persistent cần lịch sử |
-| `@NotAudited` + `@Column` | Vẫn lưu | Không audit thuộc tính đó | Persistent nhưng không cần/không nên giữ lịch sử |
-| `@Transient` của JPA | Không mapping persistent | Không audit như field persistent | Thuộc tính tính toán/runtime |
-| `transient` Java | Không persistent theo quy tắc access phù hợp | Không audit | Trạng thái runtime không lưu |
-| `@Version` | Dùng optimistic locking | Thường được loại trừ khỏi audit theo config Envers mặc định | Quản lý concurrency |
+| Regular `@Column` in `@Audited` entity | Stored | Usually audited per mapping | Persistent data needing history |
+| `@NotAudited` + `@Column` | Still stored | Not audited | Persistent yet no need/should not keep history |
+| JPA `@Transient` | Not mapped persistently | Not audited as persistent field | Computed/runtime property |
+| Java `transient` | Not persistent per matching access rules | Not audited | Unsaved runtime state |
+| `@Version` | Used for optimistic locking | Usually excluded from auditing by default Envers config | Concurrency management |
 
-Những behavior chi tiết phụ thuộc access strategy, mapping, phiên bản và các override. Đặc biệt trường `@Version` thường bị bỏ qua bởi setting `org.hibernate.envers.do_not_audit_optimistic_locking_field` mặc định, nhưng cần đối chiếu cấu hình dự án.
+Detailed behaviors depend on access strategy, mapping, version, and overrides. In particular, `@Version` fields are commonly skipped by default `org.hibernate.envers.do_not_audit_optimistic_locking_field`, though verify against your project config.
 
-### 3.2. Ví dụ trường persistent nhưng không audit
+### 3.2. Example of a Persistent Yet Unaudited Field
 
 ```java
 @Audited
@@ -239,91 +239,91 @@ public class ApiClient {
 }
 ```
 
-Nếu `lastUsedAt` thay đổi liên tục nhưng người dùng chỉ cần lịch sử tên hiển thị, không ghi timestamp này vào audit giúp:
+If `lastUsedAt` changes constantly while users only need display name history, omitting this timestamp from audit history helps:
 
-- Giảm dữ liệu lịch sử không cần thiết.
-- Tránh mang một field có nhịp thay đổi cao vào các snapshot audit.
-- Đơn giản hóa các câu hỏi “thay đổi nghiệp vụ” nếu field này không mang ý nghĩa kiểm toán.
+- Reduce unnecessary historical data.
+- Avoid pulling a high-churn field into audit snapshots.
+- Simplify "business change" questions when this field carries no audit meaning.
 
-Tuy nhiên, nếu yêu cầu an ninh cần lịch sử hoạt động của API client, loại `lastUsedAt` khỏi Envers không tự tạo audit thay thế; cần một cơ chế access log/security event riêng.
+However, if security requirements demand an activity history for API clients, excluding `lastUsedAt` from Envers does not create a replacement audit trail; a separate access log/security event mechanism is needed.
 
-## 4. Thuộc tính bị loại trừ ảnh hưởng những gì?
+## 4. What Does an Excluded Property Affect?
 
-Giả sử:
+Suppose:
 
 ```java
 CustomerAccount c = em.find(CustomerAccount.class, id);
 c.recordView(Instant.now());
 ```
 
-Khi Hibernate flush thay đổi persistent `lastViewedAt`:
+When Hibernate flushes the persistent change to `lastViewedAt`:
 
-- Bảng `customer_accounts` có thể được UPDATE.
-- `lastViewedAt` không được lưu thành cột lịch sử trong `customer_accounts_AUD`.
-- Một thay đổi **chỉ gồm thuộc tính không audit** thường không có ý nghĩa tạo revision audit mới cho entity nếu Envers không có dữ liệu audited khác thay đổi; hành vi cụ thể cần kiểm chứng theo mapping, dirty tracking và phiên bản.
-- Nếu cùng transaction cũng đổi `status`, Envers ghi revision cho `status`; bản thân `lastViewedAt` vẫn không trở thành một phần snapshot lịch sử.
+- The `customer_accounts` table can be UPDATED.
+- `lastViewedAt` is not stored as a historical column in `customer_accounts_AUD`.
+- A change **consisting solely of unaudited properties** generally has no reason to create a new audit revision for the entity if no other audited data changes in Envers; check exact behavior per mapping, dirty tracking, and version.
+- If the same transaction also changes `status`, Envers records a revision for `status`; `lastViewedAt` itself still does not become part of the historical snapshot.
 
-### 4.1. @NotAudited không bảo đảm loại mọi dấu vết trong hệ thống
+### 4.1. `@NotAudited` Does Not Guarantee Removing Every Trace in the System
 
-Nếu một thuộc tính nhạy cảm bị loại khỏi Envers, dữ liệu có thể vẫn nằm ở:
+If a sensitive property is excluded from Envers, the data may still reside in:
 
-- Bảng hiện hành.
-- Backup/snapshot database.
-- SQL/parameter logs nếu bật logging thiếu kiểm soát.
+- The live table.
+- Database backups/snapshots.
+- SQL/parameter logs if logging is enabled carelessly.
 - Change data capture.
-- Application log.
-- Outbox/event payload.
-- Revision history cũ từ trước khi thay đổi annotation.
+- Application logs.
+- Outbox/event payloads.
+- Old revision history from before the annotation changed.
 
-Vì vậy `@NotAudited` chỉ điều chỉnh cơ chế audit Envers cho mapping đó, không phải chính sách xóa sạch dữ liệu nhạy cảm.
+Thus `@NotAudited` only configures Envers auditing for that mapping, not a sensitive-data purge policy.
 
-### 4.2. Đọc entity lịch sử không có giá trị field bị loại
+### 4.2. Reading a Historical Entity Lacks Excluded Field Values
 
-Ví dụ:
+Example:
 
 ```java
 CustomerAccount historical =
     auditReader.find(CustomerAccount.class, id, revision);
 ```
 
-Nếu `lastViewedAt` không được audit, **đừng dựa vào historical.getLastViewedAt() như giá trị tại revision**. Field này không có dữ liệu lịch sử để Envers tái dựng; với kiểu và mapping cụ thể, giá trị quan sát có thể là null/default hoặc không được tái tạo theo ý định nghiệp vụ.
+If `lastViewedAt` is not audited, **do not rely on `historical.getLastViewedAt()` as its value at the revision**. That field has no historical data for Envers to reconstruct; depending on type and mapping, the observed value may be null/default or not reconstructed per business intent.
 
-Nếu UI lịch sử cần trường đó, quyết định loại trừ có thể không phù hợp.
+If a history UI requires that field, excluding it may be the wrong choice.
 
-### 4.3. Không suy luận lý do thay đổi từ một snapshot đơn lẻ
+### 4.3. Do Not Infer Change Reason from a Single Snapshot
 
-Một row audit có thể cho thấy status đã chuyển thành ACTIVE, nhưng không tự cho biết “admin nào” hoặc “vì sao”. Muốn thông tin người thực hiện, có thể mở rộng revision entity với actor/tenant/correlation metadata theo chính sách; muốn lý do nghiệp vụ có thể ghi audit event/outbox rõ.
+An audit row may show status transitioned to ACTIVE, without stating "which admin" or "why". For actor info, extend the revision entity with actor/tenant/correlation metadata per policy; for business reasons, write explicit audit events/outbox records.
 
-## 5. Chọn thuộc tính nào nên loại khỏi audit
+## 5. Choosing Which Properties to Exclude from Auditing
 
-Không có một danh sách tuyệt đối; quyết định xuất phát từ mục tiêu lịch sử và chính sách lưu trữ.
+There is no absolute list; the decision stems from history goals and storage policies.
 
-Những ứng viên thường cần xem xét:
+Common candidates to consider:
 
-| Nhóm thuộc tính | Ví dụ | Lý do cân nhắc không audit |
+| Property Category | Example | Reason to Consider Not Auditing |
 |---|---|---|
-| Runtime/diagnostic | `lastViewedAt`, `lastPolledAt` | Thay đổi thường xuyên, ít giá trị lịch sử domain |
-| Dữ liệu cache | `cachedSummary` | Có thể tính lại, không phải nguồn dữ liệu thật |
-| Dữ liệu nhạy cảm | `apiKeyHash`, `resetToken` | Không muốn giữ bản cũ lâu dài |
-| Dữ liệu kỹ thuật | `lastSyncAttemptAt` | Có thể phù hợp hơn với operational logs |
-| Quan hệ tạm thời | Temporary assignment | Lịch sử có thể không cần thiết |
-| Payload lớn | Large text/blob | Audit size có thể tăng nhanh, cần retention riêng |
+| Runtime/diagnostic | `lastViewedAt`, `lastPolledAt` | Changes frequently, low domain history value |
+| Cached data | `cachedSummary` | Recomputable, not source of truth |
+| Sensitive data | `apiKeyHash`, `resetToken` | Do not want old copies kept long-term |
+| Technical data | `lastSyncAttemptAt` | Better suited to operational logs |
+| Temporary relationships | Temporary assignment | History may be unnecessary |
+| Large payloads | Large text/blob | Audit size can grow rapidly, needs separate retention |
 
-**Cảnh báo:** các ví dụ như `apiKeyHash` có thể thuộc yêu cầu bảo mật/audit đặc thù. Không nên mặc định loại mọi trường nhạy cảm hay giữ mọi trường nhạy cảm. Cần threat model, yêu cầu pháp lý, khả năng điều tra và chính sách retention.
+**Warning:** examples like `apiKeyHash` may fall under specific security/audit requirements. Do not blindly exclude or retain all sensitive fields. Evaluate threat models, legal obligations, investigation needs, and retention policies.
 
-### 5.1. Dữ liệu computed có thể không cần mapping
+### 5.1. Computed Data May Not Need Mapping at All
 
-Nếu một giá trị có thể tính từ những thuộc tính khác và không được lưu, dùng Java getter hoặc `@Transient` thay vì thêm cột persistent rồi `@NotAudited`.
+If a value can be derived from other properties and is not persisted, use a Java getter or `@Transient` instead of adding a persistent column and marking it `@NotAudited`.
 
-### 5.2. Dữ liệu lớn có thể yêu cầu cơ chế riêng
+### 5.2. Large Data May Require Its Own Mechanism
 
-Một tài liệu có `byte[] attachmentContent` lớn không nên mặc định audit toàn bộ blob ở mỗi revision. Có thể lưu versioned object reference (hash/object storage key) thay vì copy payload vào Envers; cần thiết kế tính bất biến và khả năng truy xuất lịch sử của object storage.
+A document with a large `byte[] attachmentContent` should not by default audit the entire blob at every revision. Store a versioned object reference (hash/object storage key) instead of copying payloads into Envers; design immutability and historical lookup in object storage.
 
-### 5.3. Thuộc tính mang invariant quan trọng nên cân nhắc audit
+### 5.3. Properties Carrying Important Invariants Should Be Audited
 
-`status`, `ownerId`, `creditLimit`, `approvalState` hoặc các thuộc tính liên quan tài chính/quyền thường cần lịch sử để kiểm tra hành trình nghiệp vụ. Loại chúng chỉ để giảm số cột audit có thể làm mất thông tin cần thiết cho hỗ trợ vận hành và tuân thủ.
+`status`, `ownerId`, `creditLimit`, `approvalState`, or finance/permission-related properties usually need history to trace business workflows. Excluding them merely to save audit columns can lose vital data for operations and compliance.
 
-## 6. Ví dụ SQL schema khi loại một field
+## 6. SQL Schema Example When Excluding a Field
 
 Mapping:
 
@@ -346,7 +346,7 @@ public class CustomerAccount {
 }
 ```
 
-Bảng hiện hành có thể gồm:
+The live table may contain:
 
 ```text
 customer_accounts
@@ -357,7 +357,7 @@ last_viewed_at
 status
 ```
 
-Bảng audit:
+Audit table:
 
 ```text
 customer_accounts_AUD
@@ -368,34 +368,34 @@ REVTYPE
 display_name
 status
 
--- Không có last_viewed_at dưới cơ chế @NotAudited
+-- No last_viewed_at under @NotAudited
 ```
 
-Tùy naming strategy, cột audit không nhất thiết viết đúng như field Java. Trong production nên quản lý schema bằng migration (Flyway/Liquibase hoặc tương đương) và kiểm chứng DDL thực tế thay vì suy luận toàn bộ tên cột từ ví dụ.
+Depending on naming strategy, audit columns do not necessarily match Java field names verbatim. In production, manage schemas via migrations (Flyway/Liquibase or equivalent) and verify actual DDL rather than guessing all column names from examples.
 
-## 7. Modified flags giải quyết bài toán gì?
+## 7. What Problem Do Modified Flags Solve?
 
-Giả sử revision history cho Customer#10:
+Suppose revision history for Customer#10:
 
 | Revision | displayName | status | creditLimit |
 |---:|---|---|---:|
-| 21 | An | NEW | 5.000 |
-| 22 | An | ACTIVE | 5.000 |
-| 23 | An Nguyễn | ACTIVE | 5.000 |
-| 24 | An Nguyễn | ACTIVE | 7.000 |
+| 21 | An | NEW | 5,000 |
+| 22 | An | ACTIVE | 5,000 |
+| 23 | An Nguyen | ACTIVE | 5,000 |
+| 24 | An Nguyen | ACTIVE | 7,000 |
 
-Nếu chỉ cần trạng thái tại revision 23, Envers đọc snapshot được.
+If you only need state at revision 23, Envers reads the snapshot.
 
-Nếu muốn trả lời **“Những revision nào đổi status?”**, có thể so sánh snapshot giữa các revision. Nhưng:
+To answer **"Which revisions changed status?"**, you could compare snapshots across revisions. However:
 
-- Cần lấy nhiều revision để đối chiếu.
-- Có thể nhiều thuộc tính và rất nhiều entities.
-- Phải tính đến thêm/xóa entity, quan hệ, null và custom types.
-- Truy vấn lịch sử trở nên khó tối ưu.
+- Many revisions must be fetched to compare.
+- There may be many properties and many entities.
+- Entity additions/deletions, relationships, nulls, and custom types must be accounted for.
+- History queries become hard to optimize.
 
-**Modified flags** là cột metadata được Envers ghi cùng audit row cho từng thuộc tính được bật, thường là kiểu boolean.
+**Modified flags** are metadata columns written by Envers alongside the audit row for each enabled property, typically boolean.
 
-Ví dụ:
+Example:
 
 ```text
 customer_accounts_AUD
@@ -406,42 +406,42 @@ id | REV | REVTYPE | display_name | status | credit_limit
 10 | 22  | MOD     | An           | ACTIVE | 5000
    | false            | true       | false
 
-10 | 23  | MOD     | An Nguyễn    | ACTIVE | 5000
+10 | 23  | MOD     | An Nguyen    | ACTIVE | 5000
    | true             | false      | false
 
-10 | 24  | MOD     | An Nguyễn    | ACTIVE | 7000
+10 | 24  | MOD     | An Nguyen    | ACTIVE | 7000
    | false            | false      | true
 ```
 
-Nhờ vậy, một query history có thể lọc `status` changed mà không cần tự đối chiếu từng row trong Java.
+Thanks to this, a history query can filter where `status` changed without manually comparing rows in Java.
 
-### 7.1. Cờ changed là metadata của revision
+### 7.1. The Changed Flag Is Revision Metadata
 
-`STATUS_MOD = true` được hiểu trong ngữ cảnh audit row/revision: Envers ghi nhận `status` thay đổi ở revision đó theo change-tracking/mapping của Envers.
+`STATUS_MOD = true` is understood in the context of the audit row/revision: Envers recorded `status` changed in that revision according to Envers's change-tracking/mapping.
 
-Nó **không** có nghĩa:
+It does **not** mean:
 
-- Status hiện tại khác giá trị mặc định.
-- Status đổi ngay trước khi người dùng mở trang.
-- Có một câu SQL UPDATE riêng chỉ dành cho status.
-- Setter `setStatus()` đã được gọi ít nhất một lần.
-- User đã nhìn thấy bản ghi đó.
-- Database row cuối cùng đã commit nếu transaction thực tế rollback.
+- Current status differs from default value.
+- Status changed right before the user opened the page.
+- There was a dedicated SQL UPDATE statement solely for status.
+- Setter `setStatus()` was called at least once.
+- A user viewed that record.
+- The final database row was committed if the transaction actually rolled back.
 
-### 7.2. Envers không phải source-level assignment tracker
+### 7.2. Envers Is Not a Source-Level Assignment Tracker
 
-Một method Java có thể gọi setter nhiều lần trong một transaction:
+A Java method may call a setter multiple times in one transaction:
 
 ```java
 account.changeStatus(AccountStatus.SUSPENDED);
 account.changeStatus(AccountStatus.ACTIVE);
 ```
 
-Nếu giá trị cuối cùng bằng giá trị cũ tại thời điểm flush, ORM có thể không sinh một audited modification cho status. Modified flags phản ánh semantics của Envers và dirty checking, **không đếm mọi lần setter được gọi**.
+If the final value equals the initial value at flush time, the ORM may not generate an audited modification for status. Modified flags reflect Envers and dirty-checking semantics, **not counting every setter invocation**.
 
-## 8. Bật modified flags ở cấp entity
+## 8. Enabling Modified Flags at the Entity Level
 
-Cách phổ biến:
+Common approach:
 
 ```java
 import org.hibernate.envers.Audited;
@@ -464,7 +464,7 @@ public class CustomerAccount {
 }
 ```
 
-Với cấu hình này, Envers thường tạo các cột modified flag cho các thuộc tính audited được hỗ trợ, chẳng hạn:
+With this configuration, Envers typically generates modified flag columns for supported audited properties, such as:
 
 ```text
 displayName_MOD
@@ -472,29 +472,29 @@ status_MOD
 creditLimit_MOD
 ```
 
-Tên cột thực tế có thể qua naming strategy và mặc định `_MOD` hoặc cấu hình suffix; **không suy luận modified flag cho `lastViewedAt`** vì field đã bị loại khỏi audit.
+Actual column names go through naming strategy and the default `_MOD` or configured suffix; **do not expect a modified flag for `lastViewedAt`** because that field is excluded from auditing.
 
-### 8.1. Lợi thế
+### 8.1. Advantages
 
-- Không cần đặt annotation trên từng audited property.
-- Có thể dùng `hasChanged()` cho nhiều thuộc tính thường được truy vấn.
-- Chuẩn hóa convention cho toàn entity.
+- No need to annotate every audited property individually.
+- Can use `hasChanged()` on many frequently queried properties.
+- Standardizes conventions across the whole entity.
 
-### 8.2. Chi phí
+### 8.2. Costs
 
-- Tăng số cột trong mỗi audit table.
-- Tăng dữ liệu ghi và storage.
-- Khi có nhiều thuộc tính, audit schema và migration lớn hơn.
-- Có thể cần chỉ số (index) và tối ưu queries theo workload.
-- Những thay đổi naming/suffix về sau đòi migration.
+- Increases column count in each audit table.
+- Increases written data and storage.
+- With many properties, audit schemas and migrations grow larger.
+- May require indexes and query tuning per workload.
+- Future suffix/naming changes require migrations.
 
-Không nên bật flags toàn bộ hệ thống chỉ vì “thêm vài cột boolean không đáng kể” khi có hàng trăm entities và rất nhiều audited fields.
+Do not enable flags system-wide just thinking "a few extra boolean columns are negligible" when there are hundreds of entities and many audited fields.
 
-## 9. Bật modified flag chỉ cho một số thuộc tính
+## 9. Enabling Modified Flags Only for Selected Properties
 
-Nếu chỉ `status` và `creditLimit` cần truy vấn change history, có thể để entity được audit bình thường rồi dùng `@Audited(withModifiedFlag = true)` ở những thuộc tính cần cờ.
+If only `status` and `creditLimit` need change-history filtering, keep normal auditing on the entity and put `@Audited(withModifiedFlag = true)` on just the properties needing flags.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -517,27 +517,27 @@ public class CustomerAccount {
 }
 ```
 
-Ý định:
+Intent:
 
-- `displayName` được audit nhưng không bắt buộc có cột modified flag.
-- `status` và `creditLimit` được audit và có cờ changed.
-- `lastViewedAt` không audit, không có modified flag.
+- `displayName` is audited without necessarily having a modified flag column.
+- `status` and `creditLimit` are audited and have changed flags.
+- `lastViewedAt` is not audited and has no modified flag.
 
-Đối chiếu phiên bản/mapping cụ thể nếu có cả annotation cấp class và cấp field với giá trị `withModifiedFlag` khác nhau, bởi effective mapping/override cần được kiểm tra trên DDL thực tế.
+Check your exact version/mapping if both class-level and field-level annotations specify differing `withModifiedFlag` values, as effective mapping/overrides should be verified against actual DDL.
 
-### 9.1. Vì sao nên chọn theo câu hỏi nghiệp vụ?
+### 9.1. Why Choose Based on Business Questions?
 
-Ví dụ:
+For example:
 
-- CSKH thường hỏi “khi nào status đổi?” → flag cho status.
-- Quản lý tín dụng hỏi “khi nào credit limit đổi?” → flag cho creditLimit.
-- Ít ai cần query “tất cả revision mà displayName đổi” → có thể chưa cần flag.
+- Support teams often ask "when did status change?" → flag on `status`.
+- Credit managers ask "when did credit limit change?" → flag on `creditLimit`.
+- Rarely does anyone query "all revisions where displayName changed" → flag may not be needed yet.
 
-Đây là cách giảm chi phí mà vẫn đáp ứng truy vấn lịch sử quan trọng.
+This lowers cost while still serving key historical queries.
 
-### 9.2. Không thể bật flag cho field bị @NotAudited để lấy lịch sử
+### 9.2. Cannot Enable a Flag on a `@NotAudited` Field to Get History
 
-Ví dụ ý tưởng sai:
+Wrong idea example:
 
 ```java
 @NotAudited
@@ -545,58 +545,58 @@ Ví dụ ý tưởng sai:
 private String secret;
 ```
 
-Hai annotation có ý định xung đột: một annotation loại field khỏi audit, annotation kia yêu cầu audit/change flag. Không dùng đồng thời làm thủ thuật “chỉ lưu boolean changed nhưng không lưu giá trị” rồi mặc định Envers hỗ trợ như mong muốn.
+The two annotations have conflicting intent: one excludes the field from auditing, the other requests auditing/change flag. Do not combine them as a trick to "store only changed boolean without storing value" and expect Envers to support it as desired.
 
-Nếu cần biết **secret đã được rotate** nhưng không lưu secret cũ, thiết kế một thuộc tính audit-safe khác như `secretRotationAt`, `secretVersion` hoặc domain event `SecretRotated` và đánh dấu/audit thuộc tính/event đó. Không buộc Envers lưu lịch sử giá trị secret để có bằng chứng thay đổi.
+If you need to know **a secret was rotated** without storing the old secret, design another audit-safe property like `secretRotationAt`, `secretVersion`, or a `SecretRotated` domain event and audit that property/event. Do not force Envers to store secret values just to get proof of change.
 
-## 10. Bật modified flags ở phạm vi cấu hình
+## 10. Enabling Modified Flags at Configuration Scope
 
-Envers có property để bật modified flags rộng hơn:
+Envers has a property to enable modified flags broadly:
 
 ```properties
 org.hibernate.envers.global_with_modified_flag=true
 ```
 
-Trong Spring Boot, Hibernate property có thể được chuyển qua:
+In Spring Boot, Hibernate properties can be passed via:
 
 ```properties
 spring.jpa.properties.org.hibernate.envers.global_with_modified_flag=true
 ```
 
-Khi bật globally, Envers có thể tạo flags cho các audited properties trên nhiều audited entities theo effective mapping của version đó.
+When enabled globally, Envers can create flags for audited properties across many audited entities per that version's effective mapping.
 
-### 10.1. Cấu hình toàn cục không loại bỏ nhu cầu xem schema
+### 10.1. Global Configuration Does Not Remove Schema Review
 
-Nếu hệ thống có:
+If a system has:
 
 - 120 audited entities.
-- Mỗi entity trung bình 25 audited properties.
+- An average of 25 audited properties per entity.
 
-thì có thể phải quản lý hàng nghìn modified-flag columns trên các audit tables. Đây chỉ là ước lượng minh họa, nhưng đủ cho thấy cần đánh giá chi phí trước khi bật global setting.
+you could end up managing thousands of modified-flag columns across audit tables. This is only an illustrative estimate, yet enough to show costs must be evaluated before enabling the global setting.
 
-### 10.2. Không áp toàn cục khi chỉ vài report cần
+### 10.2. Do Not Apply Globally When Only a Few Reports Need It
 
-Nếu một report chỉ lọc changes của `Invoice.status`, có thể bật flag ở đúng field đó thay vì tất cả fields của mọi entity.
+If one report only filters changes to `Invoice.status`, enable the flag on that exact field instead of all fields of all entities.
 
-### 10.3. Thay đổi property trong ứng dụng hiện hữu
+### 10.3. Changing the Property in an Existing Application
 
-Nếu bảng audit đã tồn tại, đổi cấu hình Java/property **không đảm bảo database tự có cột flags**. Với `ddl-auto=validate` hoặc schema migration do Flyway/Liquibase quản lý, ứng dụng có thể lỗi startup hoặc SQL INSERT khi thiếu cột.
+If audit tables already exist, changing Java annotations or properties **does not ensure the database automatically gets flag columns**. With `ddl-auto=validate` or Flyway/Liquibase-managed migrations, the app may fail at startup or on SQL INSERT when columns are missing.
 
-Cần migration tương ứng trước khi deploy code cần ghi flags.
+Apply the corresponding migration before deploying code that expects to write flags.
 
-## 11. Đặt tên modified-flag column
+## 11. Naming Modified-Flag Columns
 
-Envers hỗ trợ suffix cấu hình cho các cột modified flags. Property thông dụng:
+Envers supports a configurable suffix for modified flag columns. Common property:
 
 ```properties
 org.hibernate.envers.modified_flag_suffix=_MOD
 ```
 
-Đây là cách biểu đạt convention thường gặp: cột dữ liệu `status` có thêm `status_MOD`. Naming strategy có thể thay đổi chữ hoa/chữ thường và tên vật lý.
+This expresses the common convention: data column `status` gets `status_MOD`. Naming strategies may alter casing and physical names.
 
-### 11.1. Đặt tên riêng cho field
+### 11.1. Setting a Custom Name per Field
 
-`@Audited` có khả năng cấu hình `modifiedColumnName` theo phiên bản Envers hỗ trợ:
+`@Audited` supports configuring `modifiedColumnName` in Envers versions that provide it:
 
 ```java
 @Audited(
@@ -607,31 +607,31 @@ org.hibernate.envers.modified_flag_suffix=_MOD
 private AccountStatus status;
 ```
 
-Đây là ví dụ khi ứng dụng muốn audit column name rõ hơn convention `status_MOD`.
+This is an example when the application wants a clearer audit column name than the `status_MOD` convention.
 
-### 11.2. Khi nào cần custom name?
+### 11.2. When Is a Custom Name Needed?
 
-- Schema audit đã có convention riêng.
-- DB giới hạn chiều dài identifier.
-- Thuộc tính lồng/embedded gây tên dài.
-- Muốn báo cáo SQL đọc dễ hơn.
-- Cần tránh collision với một cột đã tồn tại.
+- Audit schema already follows its own convention.
+- DB enforces identifier length limits.
+- Nested/embedded properties produce overly long names.
+- SQL reports should be easier to read.
+- Collision with an existing column must be avoided.
 
-### 11.3. Không đổi suffix tùy tiện sau khi có dữ liệu
+### 11.3. Do Not Arbitrarily Change Suffixes Once Data Exists
 
-Đổi `_MOD` thành `_CHANGED` có thể khiến Envers mapping tìm những cột khác với schema đã có. Cần:
+Changing `_MOD` to `_CHANGED` can make Envers mapping look for columns different from the existing schema. You must:
 
-1. Xác định tất cả audit tables bị ảnh hưởng.
-2. Tạo migration rename/add columns.
-3. Quyết định giá trị flags lịch sử.
-4. Deploy theo compatibility plan.
-5. Kiểm chứng queries `hasChanged()` vẫn hợp lệ.
+1. Identify all affected audit tables.
+2. Create column rename/add migrations.
+3. Decide historical flag values.
+4. Deploy under a compatibility plan.
+5. Verify `hasChanged()` queries still work.
 
-Một thay đổi tên cột metadata không phải cosmetic trong hệ thống đã có lịch sử.
+Renaming metadata columns is not cosmetic in a system that already has history.
 
-## 12. Query các revision bằng AuditReader
+## 12. Querying Revisions with AuditReader
 
-Envers cung cấp `AuditReader`, thường lấy từ `AuditReaderFactory`:
+Envers provides `AuditReader`, typically obtained from `AuditReaderFactory`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -641,7 +641,7 @@ import org.hibernate.envers.AuditReaderFactory;
 AuditReader reader = AuditReaderFactory.get(entityManager);
 ```
 
-Đọc entity tại revision:
+Reading an entity at a revision:
 
 ```java
 CustomerAccount historic = reader.find(
@@ -651,7 +651,7 @@ CustomerAccount historic = reader.find(
 );
 ```
 
-Tìm danh sách revisions có entity change:
+Finding the list of revisions with entity changes:
 
 ```java
 List<Number> revisions = reader.getRevisions(
@@ -660,21 +660,21 @@ List<Number> revisions = reader.getRevisions(
 );
 ```
 
-### 12.1. getRevisions không tự cho biết field nào đổi
+### 12.1. `getRevisions` Does Not Tell Which Field Changed
 
-`reader.getRevisions(...)` trả revision numbers cho audited entity, không phải map trường changed.
+`reader.getRevisions(...)` returns revision numbers for the audited entity, not a map of changed fields.
 
-Có thể đọc từng revision và so sánh snapshot thủ công, nhưng nếu câu hỏi thường xuyên là “revision nào đổi status”, modified flags và Envers AuditQuery phù hợp hơn.
+You could read each revision and compare snapshots manually, yet if the frequent question is "which revisions changed status?", modified flags and Envers AuditQuery are a better fit.
 
-### 12.2. Revision number khác timestamp
+### 12.2. Revision Number Differs from Timestamp
 
-`REV` là số revision theo generator; timestamp lấy qua revision metadata và không nhất thiết cho phép suy luận “mọi thay đổi theo từng giây” bằng cách cộng/trừ revision.
+`REV` is a revision number from a generator; timestamps come from revision metadata and do not let you infer "all changes second-by-second" by adding/subtracting revisions.
 
-Dùng Envers API để truy vấn revision/timestamp thay vì đoán khoảng thời gian từ giá trị số.
+Use Envers APIs to query revisions/timestamps instead of guessing time intervals from numeric values.
 
-## 13. AuditEntity.property(...).hasChanged()
+## 13. `AuditEntity.property(...).hasChanged()`
 
-Khi `status` có modified flag hợp lệ, có thể query những revision mà trường này được đánh dấu thay đổi:
+When `status` has a valid modified flag, you can query revisions where this field was marked changed:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -696,53 +696,53 @@ List<Object[]> history = reader.createQuery()
     .getResultList();
 ```
 
-Giải thích:
+Explanation:
 
-- `forRevisionsOfEntity(CustomerAccount.class, false, true)` yêu cầu kết quả dạng revision history có metadata thay vì chỉ entity; tham số thứ ba cho phép xét cả deleted revisions theo API tương ứng.
-- `AuditEntity.id().eq(customerId)` lọc một entity.
-- `AuditEntity.property("status").hasChanged()` sử dụng modified flag của `status`.
-- `addOrder(...asc())` sắp revision number.
-- Kết quả dạng `Object[]` thường chứa historical entity, revision entity và `RevisionType` trong cấu hình API ba-phần-tử; cần kiểm tra shape theo method/phiên bản thực tế.
+- `forRevisionsOfEntity(CustomerAccount.class, false, true)` requests revision history results including metadata rather than entities only; the third parameter includes deleted revisions per the API.
+- `AuditEntity.id().eq(customerId)` filters to one entity.
+- `AuditEntity.property("status").hasChanged()` uses `status`'s modified flag.
+- `addOrder(...asc())` orders by revision number.
+- Results as `Object[]` typically contain historical entity, revision entity, and `RevisionType` in the three-element API shape; verify result shape for your actual method/version.
 
-### 13.1. Vì sao không dùng WHERE status = 'ACTIVE' để thay hasChanged?
+### 13.1. Why Not Use `WHERE status = 'ACTIVE'` Instead of `hasChanged`?
 
-Query:
+Querying:
 
 ```java
 .add(AuditEntity.property("status").eq(AccountStatus.ACTIVE))
 ```
 
-lọc những audit snapshots có **giá trị status ACTIVE**. Nhưng nhiều revisions có thể mang status ACTIVE, dù revision đó chỉ sửa `displayName` hoặc `creditLimit`.
+filters audit snapshots whose **status value is ACTIVE**. Yet many revisions can carry status ACTIVE even when that revision only modified `displayName` or `creditLimit`.
 
-Ngược lại:
+By contrast:
 
 ```java
 .add(AuditEntity.property("status").hasChanged())
 ```
 
-lọc những revisions mà **flag changed của status** được ghi là true.
+filters revisions where **status's changed flag** was recorded as true.
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- “Entity đang có trạng thái nào ở revision R?” → lọc snapshot value.
-- “Status có bị đổi tại revision R không?” → modified flag.
+- "What state did the entity have at revision R?" → filter snapshot value.
+- "Was status modified at revision R?" → modified flag.
 
-### 13.2. Thêm điều kiện giá trị mới
+### 13.2. Adding a New-Value Condition
 
-Nếu muốn những revisions mà status đổi **sang ACTIVE**:
+If you want revisions where status changed **to ACTIVE**:
 
 ```java
 .add(AuditEntity.property("status").hasChanged())
 .add(AuditEntity.property("status").eq(AccountStatus.ACTIVE))
 ```
 
-Đây là intersection của hai điều kiện: field changed và giá trị snapshot bằng ACTIVE.
+This is the intersection of two conditions: field changed and snapshot value equals ACTIVE.
 
-Tùy dữ liệu/hành vi trên `ADD` và `DEL`, có thể cần thêm `AuditEntity.revisionType()` để chỉ tính sửa đổi.
+Depending on data/behavior on `ADD` and `DEL`, you may also need `AuditEntity.revisionType()` to include only modifications.
 
-## 14. hasNotChanged(): trường không thay đổi trong một revision
+## 14. `hasNotChanged()`: Property Did Not Change in a Revision
 
-Nếu modified flag có mặt, Envers cũng hỗ trợ predicate `hasNotChanged()`:
+When a modified flag is present, Envers also supports the `hasNotChanged()` predicate:
 
 ```java
 List<?> rows = reader.createQuery()
@@ -756,36 +756,36 @@ List<?> rows = reader.createQuery()
     .getResultList();
 ```
 
-Nghĩa là trong những audited revisions được xét, `status` **không được đánh dấu thay đổi**.
+This means in the audited revisions examined, `status` **was not marked changed**.
 
-### 14.1. hasNotChanged không trả mọi transaction không sửa status
+### 14.1. `hasNotChanged` Does Not Return Every Transaction That Did Not Touch Status
 
-Giả sử có 10.000 transactions trong hệ thống, nhưng Customer#10 chỉ có 3 audit revisions. `hasNotChanged()` xét **các audit rows của Customer#10**, không tự tạo row cho mọi transaction mà Customer#10 không được đụng đến.
+Suppose there are 10,000 transactions in the system, while Customer#10 only has 3 audit revisions. `hasNotChanged()` examines **Customer#10's audit rows**, without inventing rows for every transaction where Customer#10 was untouched.
 
-Nếu không có audit row ở revision 500, query không thể “trả revision 500 với status not changed” như một sự kiện của entity đó.
+If there is no audit row at revision 500, the query cannot "return revision 500 with status not changed" as an event of that entity.
 
-### 14.2. Phân biệt “không đổi” và “chưa từng được đánh giá”
+### 14.2. Distinguish "Unchanged" from "Never Evaluated"
 
-Cờ false nói về audited row cụ thể; nó không phải kết luận rằng nghiệp vụ không gọi setter, không đọc entity hay không thực hiện một command sau cùng rollback.
+A false flag speaks about that specific audited row; it does not conclude the business never called a setter, never read the entity, or never ran a command that ultimately rolled back.
 
-### 14.3. Khi nào hasNotChanged hữu ích?
+### 14.3. When Is `hasNotChanged` Useful?
 
-- Tìm revision đổi `creditLimit` nhưng giữ nguyên `status`.
-- So sánh các nhóm thay đổi để phân loại update.
-- Kiểm tra một quy tắc “chỉ các field tài chính được thay đổi trong revision này”.
+- Finding revisions that changed `creditLimit` while keeping `status` unchanged.
+- Comparing groups of changes to classify updates.
+- Checking a rule like "only financial fields changed in this revision".
 
-Ví dụ:
+Example:
 
 ```java
 .add(AuditEntity.property("creditLimit").hasChanged())
 .add(AuditEntity.property("status").hasNotChanged())
 ```
 
-Query này dùng hai flag; nếu một field chưa bật modified flag, query tương ứng có thể không được hỗ trợ hoặc lỗi, tùy mapping/version.
+This query uses two flags; if one field lacks a modified flag, the query may be unsupported or fail depending on mapping/version.
 
-## 15. Phân biệt ADD, MOD và DEL khi đọc flags
+## 15. Distinguishing ADD, MOD, and DEL When Reading Flags
 
-Envers có `RevisionType` phổ biến:
+Envers has the standard `RevisionType`:
 
 ```java
 import org.hibernate.envers.RevisionType;
@@ -795,36 +795,36 @@ RevisionType.MOD;
 RevisionType.DEL;
 ```
 
-Thông thường database lưu một cột tương ứng như `REVTYPE`, với giá trị có thể biểu diễn thành số 0/1/2 theo mapping phổ biến.
+Typically the database stores a corresponding column like `REVTYPE`, whose values may map to numbers 0/1/2 under common mappings.
 
-### 15.1. Revision ADD
+### 15.1. ADD Revisions
 
-Khi entity được tạo, các audited properties xuất hiện lần đầu. Modified flags trên ADD có thể được đánh dấu theo semantics Envers về entity mới (thường được hiểu như các thuộc tính được đưa vào lịch sử), **không nên diễn giải là property vừa thay đổi so với một snapshot entity đã tồn tại**.
+When an entity is created, audited properties appear for the first time. Modified flags on ADD may be set according to Envers's semantics for new entities (often meaning the properties were introduced into history), **and should not be interpreted as a property having just changed relative to an already-existing entity snapshot**.
 
-Nếu report chỉ muốn “thay đổi status trên entity đã tồn tại”, lọc `RevisionType.MOD`:
+If a report only wants "status changes on an existing entity", filter `RevisionType.MOD`:
 
 ```java
 .add(AuditEntity.revisionType().eq(RevisionType.MOD))
 .add(AuditEntity.property("status").hasChanged())
 ```
 
-### 15.2. Revision MOD
+### 15.2. MOD Revisions
 
-Đây là trường hợp điển hình để hiểu cờ `status_MOD` true/false với audited changes của entity đã tồn tại.
+This is the canonical case for interpreting `status_MOD` true/false on audited changes to an existing entity.
 
-### 15.3. Revision DEL
+### 15.3. DEL Revisions
 
-Theo cấu hình Envers phổ biến, row DEL có thể chỉ giữ ID/revision metadata trong khi các dữ liệu khác để null, trừ khi dùng setting lưu dữ liệu khi xóa (ví dụ `store_data_at_delete` ở version hỗ trợ).
+Under common Envers configuration, a DEL row may retain only ID/revision metadata while other data is null, unless a delete-storage setting (such as `store_data_at_delete` in supported versions) is enabled.
 
-Vì vậy:
+Therefore:
 
-- Không suy luận values hoặc flags của row DEL giống MOD.
-- Kiểm tra dữ liệu/DDL/hành vi theo revision strategy và setting cụ thể.
-- Trong report “field nào đổi”, có thể lọc MOD riêng để tránh nhập nhằng deletion.
+- Do not assume DEL row values or flags behave identically to MOD.
+- Verify data/DDL/behavior under your specific revision strategy and settings.
+- In "which field changed" reports, filter MOD specifically to avoid ambiguity around deletions.
 
-### 15.4. Một transaction sửa nhiều field
+### 15.4. One Transaction Modifying Multiple Fields
 
-Nếu transaction đổi cả `status` và `creditLimit`, một audit row MOD có thể có:
+If a transaction changes both `status` and `creditLimit`, a MOD audit row can have:
 
 ```text
 STATUS_MOD       = true
@@ -832,46 +832,46 @@ CREDIT_LIMIT_MOD = true
 DISPLAY_NAME_MOD = false
 ```
 
-Cùng một revision có thể chứa nhiều flags true; không có bảo đảm “một revision chỉ một field changed”.
+The same revision can have multiple flags true; there is no guarantee of "one revision, only one field changed".
 
-## 16. Modified flag không lưu giá trị cũ
+## 16. Modified Flags Do Not Store Old Values
 
-Giả sử:
+Suppose:
 
 ```text
 Revision 18: status = NEW
 Revision 19: status = ACTIVE, STATUS_MOD = true
 ```
 
-Cờ `STATUS_MOD = true` nói status changed tại revision 19, **không chứa trực tiếp giá trị NEW**.
+The flag `STATUS_MOD = true` says status changed at revision 19, **without directly storing the value NEW**.
 
-Muốn hiển thị:
+To display:
 
 ```text
 18 -> 19: NEW -> ACTIVE
 ```
 
-cần lấy dữ liệu từ hai snapshots thích hợp:
+you need data from two appropriate snapshots:
 
-1. Historical entity at revision 19 (giá trị mới).
-2. Historical state từ revision trước đó của entity (giá trị cũ).
-3. So sánh field với chính sách null và mapping.
+1. Historical entity at revision 19 (new value).
+2. Historical state from the entity's preceding revision (old value).
+3. Compare fields with null and mapping rules.
 
-### 16.1. Revision trước đó là revision của entity, không nhất thiết REV - 1
+### 16.1. The Preceding Revision Is the Entity's Revision, Not Necessarily `REV - 1`
 
-Ví dụ Customer#10 có revisions `[3, 9, 27]`.
+For example, Customer#10 has revisions `[3, 9, 27]`.
 
-Muốn old state tại revision 27, previous audited revision của Customer#10 là 9, không phải 26.
+To get the old state before revision 27, Customer#10's previous audited revision is 9, not 26.
 
-Không gọi `reader.find(Customer.class, id, revision - 1)` rồi giả định nó là row audit ngay trước đó; Envers có thể trả state tại thời điểm tương ứng, nhưng nếu cần liệt kê change events thì phải xác định previous revision của entity đúng.
+Do not call `reader.find(Customer.class, id, revision - 1)` assuming it is the immediately preceding audit row; Envers may return state as-of that point, yet when listing change events you must determine the entity's actual previous revision.
 
-### 16.2. Không thể truy ra giá trị cũ của @NotAudited field từ Envers
+### 16.2. Cannot Recover Old Values of `@NotAudited` Fields from Envers
 
-Nếu `secret` không được audit, modified flag của field audit-safe khác có thể cho biết có sự kiện rotate, nhưng không tự khôi phục secret trước đó. Đây thường chính là điều mong muốn về bảo mật.
+If `secret` is not audited, a modified flag on another audit-safe field may show a rotation event occurred without recovering the prior secret. That is usually the exact security behavior desired.
 
-## 17. Ví dụ báo cáo lịch sử thay đổi status
+## 17. Example: Status Change History Report
 
-Một service xây DTO:
+A service building a DTO:
 
 ```java
 public record StatusChangeRow(
@@ -881,7 +881,7 @@ public record StatusChangeRow(
 ) {}
 ```
 
-Code minh họa:
+Illustrative code:
 
 ```java
 @Transactional(readOnly = true)
@@ -924,28 +924,28 @@ public List<StatusChangeRow> listStatusChanges(
 }
 ```
 
-`extractRevisionNumber(...)` là helper ứng dụng; cách lấy revision ID phụ thuộc revision entity class của dự án (default/custom). Code chỉ minh họa shape của query API thông thường và yêu cầu bổ sung getters/imports phù hợp.
+`extractRevisionNumber(...)` is an application helper; how revision IDs are extracted depends on the project's revision entity class (default/custom). The snippet only illustrates standard query API shape and requires adding appropriate getters/imports.
 
-### 17.1. Không hardcode cast revision entity thành Long
+### 17.1. Do Not Hardcode Casting Revision Entity to Long
 
-Khi `forRevisionsOfEntity(..., false, ...)` trả metadata, thành phần thứ hai thường là **revision entity object**, không nhất thiết chính là Number. Nếu dùng custom revision entity chứa actor và timestamp, cần cast theo class tương ứng rồi đọc ID.
+When `forRevisionsOfEntity(..., false, ...)` returns metadata, the second element is usually a **revision entity object**, not necessarily a `Number`. If using a custom revision entity containing actor and timestamp, cast to that class and read its ID.
 
-### 17.2. Authorization của audit history
+### 17.2. Authorization of Audit History
 
-Một report lịch sử có thể chứa PII hoặc giá trị trước khi bị hạn chế quyền. Dù entity hiện tại chỉ hiển thị một số trường, audit rows có thể tiết lộ giá trị cũ.
+A history report may contain PII or values from before permissions were restricted. Even if the current entity exposes only a few fields, audit rows can reveal older values.
 
-Kiểm tra:
+Check:
 
-- Tenant/resource authorization trước khi query.
-- Quyền `VIEW_HISTORY` có khác quyền `VIEW_CURRENT` không.
-- Redaction và retention của audit data.
-- Không expose toàn bộ object lịch sử qua JSON tùy tiện.
+- Tenant/resource authorization before querying.
+- Whether `VIEW_HISTORY` permission differs from `VIEW_CURRENT`.
+- Redaction and retention of audit data.
+- Never expose entire historical objects directly over JSON arbitrarily.
 
-Envers không tự định nghĩa ACL cho audit history.
+Envers does not define ACLs for audit history on its own.
 
-## 18. Vì sao hasChanged có thể không chạy khi chưa bật flags?
+## 18. Why Might `hasChanged` Fail When Flags Are Not Enabled?
 
-Giả sử entity:
+Suppose entity:
 
 ```java
 @Entity
@@ -959,7 +959,7 @@ public class Invoice {
 }
 ```
 
-Bạn viết:
+You write:
 
 ```java
 reader.createQuery()
@@ -968,57 +968,57 @@ reader.createQuery()
     .getResultList();
 ```
 
-Nếu modified flag cho `status` không được cấu hình/mapped, Envers không có cột metadata cần thiết để lọc như yêu cầu. Tùy version có thể ném exception khi xây/thực thi audit query.
+If no modified flag for `status` is configured/mapped, Envers lacks the metadata column needed to filter as requested. Depending on version, it may throw an exception when building/executing the audit query.
 
-**Không thể bổ sung `hasChanged()` ở Java query rồi mặc định Envers sẽ tự so sánh mọi bản ghi lịch sử để tìm field changed.**
+**You cannot simply add `hasChanged()` in a Java query and assume Envers will compare all historical records automatically to detect changed fields.**
 
-### 18.1. Bật flags là thay đổi cả mapping và schema
+### 18.1. Enabling Flags Changes Both Mapping and Schema
 
-Thêm:
+Adding:
 
 ```java
 @Audited(withModifiedFlag = true)
 private String status;
 ```
 
-có thể đòi migration để thêm `status_MOD` vào `invoice_AUD`.
+may require a migration to add `status_MOD` to `invoice_AUD`.
 
-### 18.2. Không quên dữ liệu lịch sử trước migration
+### 18.2. Do Not Forget Pre-Migration Historical Data
 
-Giả sử có các audit rows từ trước khi modified flag tồn tại. Thêm column:
+Suppose audit rows exist from before modified flags existed. Adding a column:
 
 ```sql
 ALTER TABLE invoice_AUD
 ADD COLUMN status_MOD BOOLEAN;
 ```
 
-có thể để các rows cũ có `NULL`. Query `hasChanged()` trên dữ liệu cũ sẽ không tự có câu trả lời đúng vì metadata chưa từng được ghi.
+may leave old rows with `NULL`. Querying `hasChanged()` on old data will not automatically yield accurate answers because that metadata was never recorded.
 
-Các lựa chọn:
+Options:
 
-- Chấp nhận chỉ hỗ trợ modified flags cho revisions mới và ghi rõ mốc hiệu lực.
-- Backfill flags bằng quy trình so sánh lịch sử theo từng entity, revision và dữ liệu cũ nếu khả thi.
-- Mở report riêng với semantics “unknown before revision X”.
-- Giới hạn truy vấn ở giai đoạn sau migration.
+- Accept supporting modified flags only for new revisions and document the effective cutoff.
+- Backfill flags via a process comparing history per entity, revision, and old data if feasible.
+- Provide a separate report with "unknown before revision X" semantics.
+- Restrict queries to the post-migration period.
 
-Không tự set tất cả flags của rows cũ thành `false` nếu chưa chứng minh chúng không thay đổi; làm vậy có thể tạo lịch sử sai.
+Do not blindly set all old rows' flags to `false` without proving they did not change; doing so creates false history.
 
-## 19. Migration khi bắt đầu dùng modified flags
+## 19. Migration When Starting to Use Modified Flags
 
-Một quy trình thiết kế phù hợp:
+A suitable design process:
 
-### 19.1. Khảo sát schema và query thực tế
+### 19.1. Survey Actual Schema and Queries
 
-- Entity nào có `@Audited`?
-- Audit table nào đã tồn tại?
-- Những fields nào sẽ bật `withModifiedFlag`?
-- Audit rows bao nhiêu? Retention thế nào?
-- Có tool/report cũ phụ thuộc audit table columns không?
-- Có naming strategy custom hoặc quoted names không?
+- Which entities have `@Audited`?
+- Which audit tables already exist?
+- Which fields will enable `withModifiedFlag`?
+- How many audit rows exist? What is the retention?
+- Do legacy tools/reports depend on audit table columns?
+- Are there custom naming strategies or quoted identifiers?
 
-### 19.2. Xác định schema đích
+### 19.2. Define Target Schema
 
-Ví dụ:
+Example:
 
 ```sql
 ALTER TABLE customer_accounts_AUD
@@ -1028,34 +1028,34 @@ ALTER TABLE customer_accounts_AUD
 ADD COLUMN credit_limit_MOD BOOLEAN;
 ```
 
-Đây là SQL minh họa, cần chỉnh kiểu dữ liệu/tên cột theo database/dialect/schema thật.
+This is illustrative SQL; adjust data types/column names for your actual database/dialect/schema.
 
-### 19.3. Quyết định dữ liệu cũ
+### 19.3. Decide on Legacy Data
 
-Nếu chưa backfill, giá trị NULL nên được xem là “chưa có thông tin changed flag”, không phải “false”.
+If not backfilled, `NULL` should be treated as "changed flag information unavailable", not "false".
 
-Nếu backfill, cần quy trình đối chiếu các audited snapshots theo đúng revision thứ tự, xét ADD/MOD/DEL, null, custom types và quan hệ. Với lượng dữ liệu lớn, nên chạy migration chunked và kiểm thử hiệu năng.
+If backfilling, build a process comparing audited snapshots in strict revision order, accounting for ADD/MOD/DEL, nulls, custom types, and relationships. For large datasets, run chunked migrations and benchmark performance.
 
-### 19.4. Lập kế hoạch deploy
+### 19.4. Plan the Rollout
 
-Nếu application code bắt đầu INSERT vào cột `status_MOD` trước khi migration được áp, có thể lỗi SQL.
+If application code starts INSERTing into `status_MOD` before the migration is applied, SQL errors can happen.
 
-Một kế hoạch rollout thường gồm:
+A rollout plan typically includes:
 
-1. Thêm audit flag columns tương thích trước.
-2. Deploy code bật flags.
-3. Xác nhận new audit rows ghi flags đúng.
-4. Cập nhật report/query hasChanged.
-5. Backfill hoặc công bố giới hạn lịch sử nếu cần.
-6. Chạy monitoring/schema validation.
+1. Add compatible audit flag columns first.
+2. Deploy code with flags enabled.
+3. Confirm new audit rows write flags properly.
+4. Update `hasChanged` reports/queries.
+5. Backfill or communicate historical boundaries if needed.
+6. Run monitoring/schema validation.
 
-### 19.5. Không mặc định Hibernate ddl-auto=update là migration strategy
+### 19.5. Do Not Treat Hibernate `ddl-auto=update` as a Migration Strategy
 
-Trong production, đổi Envers metadata nên có schema migration được quản lý, có rollback plan, backup và kiểm tra dữ liệu. Hibernate schema update tự động có thể không xử lý backfill, index, column rename hoặc compatibility giữa deployments.
+In production, changing Envers metadata requires managed schema migrations with rollback plans, backups, and data verification. Automatic Hibernate schema updates may not handle backfills, indexes, column renames, or multi-version compatibility across deployments.
 
-## 20. Đổi từ audited sang @NotAudited sau khi hệ thống đã chạy
+## 20. Switching from Audited to `@NotAudited` After the System Is Running
 
-Giả sử trước đây `apiKeyHash` được audit, giờ quyết định không lưu nữa:
+Suppose `apiKeyHash` was previously audited, and now you decide to stop storing it:
 
 ```java
 @NotAudited
@@ -1063,33 +1063,33 @@ Giả sử trước đây `apiKeyHash` được audit, giờ quyết định kh�
 private String apiKeyHash;
 ```
 
-Hệ quả:
+Consequences:
 
-- Các revision mới không ghi thuộc tính này theo mapping mới.
-- Cột cũ trong audit table có thể vẫn tồn tại.
-- **Giá trị lịch sử cũ không tự bị xóa**.
-- Báo cáo đọc lịch sử qua mapping mới có thể không trả trường cũ, nhưng database vẫn giữ dữ liệu.
-- Backup và replicas cũng có thể còn thông tin cũ.
+- New revisions stop recording this property per the new mapping.
+- The old column in the audit table may still exist.
+- **Old historical values are not automatically deleted**.
+- Reports reading history via the new mapping may stop returning the old field, yet the database still holds the data.
+- Backups and replicas may also retain old information.
 
-### 20.1. Vấn đề bảo mật dữ liệu cũ
+### 20.1. Old Data Security Issue
 
-Nếu mục tiêu loại field vì retention/privacy, việc thêm `@NotAudited` chỉ ngăn lưu mới. Muốn xóa quá khứ cần một chương trình remediation gồm:
+If the goal of excluding the field is retention/privacy, adding `@NotAudited` only stops future writes. Removing past data requires a remediation program covering:
 
-- Dữ liệu nào là nhạy cảm?
-- Cần xóa/anonymize ở bảng audit, backup, replicas, logs hay export?
-- Có ràng buộc pháp lý phải giữ hay phải xóa?
-- Có trigger/index/constraints ảnh hưởng không?
-- Revision consistency được bảo vệ thế nào?
+- Which data is sensitive?
+- Must it be deleted/anonymized in audit tables, backups, replicas, logs, or exports?
+- Are there legal obligations to retain or erase?
+- Are any triggers/indexes/constraints affected?
+- How is revision consistency preserved?
 
-Không chạy SQL `DELETE FROM ..._AUD` tùy tiện để “dọn sạch một trường” mà làm hỏng audit history, referential integrity hoặc requirements tuân thủ.
+Do not run arbitrary `DELETE FROM ..._AUD` SQL to "clean up a field" and corrupt audit history, referential integrity, or compliance requirements.
 
-### 20.2. Đừng đổi field sang @Transient chỉ để ngăn audit
+### 20.2. Do Not Change a Field to `@Transient` Just to Prevent Auditing
 
-Nếu field vẫn cần lưu ở bảng hiện hành, `@Transient` làm nó không còn persistent theo JPA. Đó là thay đổi business data mapping lớn hơn nhiều so với `@NotAudited`.
+If the field still needs to be stored in the live table, `@Transient` makes it non-persistent in JPA. That is a much bigger business data mapping change than `@NotAudited`.
 
-## 21. Kế thừa thuộc tính: @AuditOverride
+## 21. Inherited Properties: `@AuditOverride`
 
-Trong hệ thống có `@MappedSuperclass`, một số thuộc tính được kế thừa bởi nhiều entities. Ví dụ:
+In systems with `@MappedSuperclass`, certain properties are inherited by many entities. Example:
 
 ```java
 @MappedSuperclass
@@ -1103,11 +1103,11 @@ public abstract class OperationalMetadata {
 }
 ```
 
-Một entity có thể muốn audit `createdBy` nhưng không audit `lastSyncAttemptAt`.
+One entity might want to audit `createdBy` while excluding `lastSyncAttemptAt`.
 
-Envers hỗ trợ `@AuditOverride` / `@AuditOverrides` cho một số trường hợp override thuộc tính kế thừa hoặc component theo mapping/version.
+Envers supports `@AuditOverride` / `@AuditOverrides` for certain inherited or component property overrides per mapping/version.
 
-Ví dụ ý định:
+Intent example:
 
 ```java
 import org.hibernate.envers.AuditOverride;
@@ -1129,23 +1129,23 @@ public class Invoice extends OperationalMetadata {
 }
 ```
 
-### 21.1. Khi nào dùng @AuditOverride?
+### 21.1. When to Use `@AuditOverride`?
 
-- Một base class được chia sẻ nhưng mỗi entity có chính sách audit khác nhau.
-- Một embeddable chứa nhiều fields, entity cụ thể chỉ cần audit một phần.
-- Không thể đặt `@NotAudited` trực tiếp trên base field vì sẽ ảnh hưởng các entities khác.
+- A shared base class exists, yet each entity has a different audit policy.
+- An embeddable contains multiple fields, and a specific entity only needs to audit part of it.
+- Cannot place `@NotAudited` directly on the base field because it would affect other entities.
 
-### 21.2. Đừng dùng override để thay kiến trúc bảo mật
+### 21.2. Do Not Use Overrides to Replace Security Architecture
 
-Một override chỉ điều chỉnh mapping audit. Nếu một field mang dữ liệu nhạy cảm cần policy retention toàn hệ thống, nên định nghĩa quy ước chung thay vì mỗi entity tùy ý bật/tắt mà không kiểm soát.
+An override only adjusts audit mapping. If a field carries sensitive data needing a system-wide retention policy, establish a shared convention rather than letting every entity toggle it arbitrarily without oversight.
 
-### 21.3. Kiểm tra vị trí annotation
+### 21.3. Verify Annotation Placement
 
-JPA có field access/property access. Hibernate Envers metadata theo mapping. Một override sai tên Java property hoặc đặt annotation lệch access strategy có thể không mang ý nghĩa mong đợi. Kiểm chứng DDL/behavior trên phiên bản thực tế.
+JPA has field access and property access. Hibernate Envers reads metadata per mapping. An override with the wrong Java property name or placed inconsistently with the access strategy may not have the expected effect. Verify DDL/behavior on the actual version.
 
-## 22. Quan hệ entity: không audit association khác với không audit target
+## 22. Entity Relationships: Not Auditing an Association vs. Not Auditing the Target
 
-Giả sử `Invoice` tham chiếu `Currency`:
+Suppose `Invoice` references `Currency`:
 
 ```java
 @Entity
@@ -1160,12 +1160,12 @@ public class Invoice {
 }
 ```
 
-Có hai câu hỏi khác nhau:
+There are two separate questions:
 
-1. Có cần lưu lịch sử **invoice trỏ đến currency nào**?
-2. Có cần lưu lịch sử **các thuộc tính bên trong Currency**?
+1. Do we need history of **which currency the invoice pointed to**?
+2. Do we need history of **attributes inside Currency**?
 
-### 22.1. @NotAudited trên association
+### 22.1. `@NotAudited` on an Association
 
 ```java
 @NotAudited
@@ -1173,11 +1173,11 @@ Có hai câu hỏi khác nhau:
 private Currency currency;
 ```
 
-Ý định: association này không nằm trong lịch sử audit của Invoice. Truy vấn Invoice ở revision cũ không thể mặc định cho biết Currency đã được gắn vào lúc đó.
+Intent: this association is excluded from Invoice's audit history. Querying Invoice at an old revision cannot by default tell which Currency was attached back then.
 
-### 22.2. Audit association nhưng target entity không audited
+### 22.2. Auditing an Association Whose Target Entity Is Not Audited
 
-Với reference data ít thay đổi hoặc không audit, Envers có cơ chế như:
+For rarely changing or non-audited reference data, Envers provides a mechanism like:
 
 ```java
 import org.hibernate.envers.RelationTargetAuditMode;
@@ -1189,23 +1189,23 @@ import org.hibernate.envers.RelationTargetAuditMode;
 private Currency currency;
 ```
 
-Ý định: Envers theo dõi association ở Invoice nhưng target Currency không có audit history riêng, nên historical association có thể dẫn tới **trạng thái hiện tại** của Currency thay vì một historical Currency snapshot.
+Intent: Envers tracks the association on Invoice, yet target Currency has no separate audit history, so historical associations can point to **the current state** of Currency instead of a historical Currency snapshot.
 
-Điều này khác `@NotAudited` trên chính association.
+This differs from `@NotAudited` on the association itself.
 
-### 22.3. Cẩn thận khi reference data đổi nghĩa
+### 22.3. Beware When Reference Data Meaning Changes
 
-Nếu Currency có field display name hay conversion rules thay đổi, historical Invoice có thể trỏ tới Currency hiện tại; việc hiển thị “tên Currency trong quá khứ” có thể không chính xác nếu UI lấy trạng thái target hiện tại.
+If Currency has display names or conversion rules that change, historical Invoices may point to the current Currency; displaying "Currency name in the past" may be inaccurate if the UI reads current target state.
 
-Nếu audit report cần đúng snapshot của reference data, cần audit target hoặc lưu immutable code/snapshot phù hợp với domain.
+If audit reports require an exact snapshot of reference data, audit the target or store an immutable code/snapshot appropriate to the domain.
 
-### 22.4. Quan hệ targetAuditedMode phụ thuộc mapping
+### 22.4. `targetAuditMode` Depends on Mapping
 
-Không phải mọi association type, composite key hay collection đều có cùng semantics của `NOT_AUDITED` target. Các cơ chế đặc biệt như `@AuditJoinTable`, `@NotFound`, join tables và target entity auditing cần xem theo Hibernate Envers version.
+Not every association type, composite key, or collection shares identical `NOT_AUDITED` target semantics. Special mechanisms such as `@AuditJoinTable`, `@NotFound`, join tables, and target entity auditing should be checked against your Hibernate Envers version.
 
-## 23. Collection và modified flags
+## 23. Collections and Modified Flags
 
-Một entity có:
+An entity has:
 
 ```java
 @Entity
@@ -1220,42 +1220,42 @@ public class PurchaseOrder {
 }
 ```
 
-Một câu hỏi là: “Khi một OrderLine được thêm hoặc xóa, cờ `lines_MOD` có tự đúng không?”
+A common question is: "When an OrderLine is added or removed, will `lines_MOD` automatically be right?"
 
-Câu trả lời không thể rút gọn thành “mọi thay đổi trong object graph đều làm mọi flag thay đổi”.
+The answer cannot be simplified to "every change in the object graph flips every flag".
 
-### 23.1. Cần phân biệt owner và association mapping
+### 23.1. Distinguish Ownership and Association Mapping
 
-- Quan hệ owning side và inverse side khác nhau.
-- `@OneToMany(mappedBy=...)` có thể không sở hữu FK.
-- Collection audit có thể cần audit join table hoặc theo dõi child entity.
-- Collection dirty checking có hành vi riêng.
-- Thay đổi thuộc tính scalar của một child không nhất thiết được coi là **thay đổi collection membership** của parent.
+- Relationship owning side and inverse side differ.
+- `@OneToMany(mappedBy=...)` may not own the FK.
+- Collection auditing may need an audit join table or child entity tracking.
+- Collection dirty checking has its own behavior.
+- Changing a scalar property of a child is not necessarily treated as a **collection membership change** on the parent.
 
-### 23.2. Cờ collection không phải tổng hợp mọi thay đổi trong child
+### 23.2. A Collection Flag Does Not Aggregate All Child Changes
 
-Ví dụ:
+Example:
 
 ```java
 OrderLine line = em.find(OrderLine.class, id);
 line.changeQuantity(4);
 ```
 
-Dù OrderLine được audit, không nên kết luận `PurchaseOrder.lines_MOD` chắc chắn true. Membership của collection có thể không đổi; chỉ scalar `quantity` của child thay đổi.
+Even though OrderLine is audited, do not conclude `PurchaseOrder.lines_MOD` will definitely be true. Collection membership may be unchanged; only child scalar `quantity` changed.
 
-Nếu cần report “mọi thay đổi liên quan aggregate Order”, phải thiết kế truy vấn/metadata tổng hợp child revisions, hoặc phát domain event ở application layer.
+If you need a report of "all changes related to the Order aggregate", design queries/metadata aggregating child revisions, or emit domain events at the application layer.
 
-### 23.3. Tránh suy luận qua inverse collection sau clear
+### 23.3. Avoid Inferring Over Inverse Collections After Clear
 
-Trong batch import, thêm child bằng `line.setOrder(parentRef)` không có nghĩa một managed inverse collection của parent đã được dirty checked. Envers theo dõi events/mapping thực tế; kiểm thử association revision flags trên đúng đường persist/update/remove.
+In batch imports, adding a child with `line.setOrder(parentRef)` does not mean a managed inverse collection on the parent was dirty-checked. Envers tracks actual events/mappings; test association revision flags along exact persist/update/remove paths.
 
-### 23.4. Khi nào loại association khỏi audit?
+### 23.4. When to Exclude an Association from Auditing?
 
-Nếu association chỉ là cache/tạm thời và không có ý nghĩa lịch sử, `@NotAudited` có thể phù hợp. Nhưng nếu đây là quyền sở hữu, người phê duyệt, thành viên nhóm hoặc trạng thái quan hệ nghiệp vụ, bỏ audit có thể làm mất dữ liệu điều tra.
+If an association is purely cache/temporary with no historical value, `@NotAudited` may fit. However, if it represents ownership, approver, group members, or business relationship state, omitting auditing can lose investigative data.
 
-## 24. Embeddable và nested properties
+## 24. Embeddables and Nested Properties
 
-Một entity có value object:
+An entity has a value object:
 
 ```java
 @Embeddable
@@ -1282,15 +1282,15 @@ public class CustomerAccount {
 }
 ```
 
-Khi cần audit/modified flag của từng thành phần trong embeddable:
+When auditing/modified-flagging components inside an embeddable:
 
-- Xem cách Hibernate Envers flatten/map component fields thành audit columns.
-- Xác định flag ở property container hay từng nested field theo version/mapping.
-- Dùng override/annotations được Envers hỗ trợ khi cần loại một nested property.
-- Kiểm tra query `AuditEntity.property(...).hasChanged()` có chấp nhận nested path tương ứng trong phiên bản cụ thể.
-- Không tự đặt tên SQL flag bằng `address_city_MOD` rồi mặc định metadata Envers sẽ khớp.
+- Check how Hibernate Envers flattens/maps component fields into audit columns.
+- Verify whether flags live on the container property or nested fields per version/mapping.
+- Use Envers-supported overrides/annotations when excluding a nested property.
+- Verify whether `AuditEntity.property(...).hasChanged()` accepts the nested path in your specific version.
+- Do not invent an SQL flag name like `address_city_MOD` and assume Envers metadata matches.
 
-### 24.1. Phân biệt thay object với đổi giá trị
+### 24.1. Distinguish Replacing an Object from Changing Values
 
 Code:
 
@@ -1300,42 +1300,42 @@ customer.setAddress(
 );
 ```
 
-Nếu địa chỉ mới có cùng dữ liệu persistent như cũ, dirty checking và Envers không nhất thiết coi các thành phần là changed chỉ vì Java object reference khác.
+If the new address has the exact same persistent values as the old one, dirty checking and Envers do not necessarily treat components as changed merely because the Java object reference changed.
 
-### 24.2. Các kiểu custom cần equals/dirty checking chính xác
+### 24.2. Custom Types Need Accurate Equals/Dirty Checking
 
-Với `AttributeConverter`, custom basic type hoặc mutable value object, cách Hibernate phát hiện change có thể phụ thuộc equality/mutability plan. Nếu logic flag changed rất quan trọng, nên có integration tests cho null→value, value→null và field cập nhật cùng giá trị.
+With `AttributeConverter`, custom basic types, or mutable value objects, how Hibernate detects changes depends on equality/mutability plans. If changed-flag logic is critical, write integration tests for null→value, value→null, and updating a field with the same value.
 
-## 25. Entity version và modified flag
+## 25. Entity Version and Modified Flags
 
-Nhiều audited entities có:
+Many audited entities have:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate dùng `@Version` cho optimistic locking. Envers thường mặc định không audit version field theo setting:
+Hibernate uses `@Version` for optimistic locking. Envers by default usually excludes the version field per setting:
 
 ```properties
 org.hibernate.envers.do_not_audit_optimistic_locking_field=true
 ```
 
-### 25.1. Version tăng không có nghĩa mọi field changed
+### 25.1. Version Incrementing Does Not Mean Every Field Changed
 
-Một revision có thể tăng version vì entity update, nhưng điều đó không cho biết `status` hay `displayName` được thay đổi. Modified flag mới chứa thông tin field-specific nếu được cấu hình.
+A revision can increment version on entity update, yet that does not tell whether `status` or `displayName` changed. Only modified flags carry field-specific information when configured.
 
-### 25.2. Không dùng @Version làm lịch sử thay đổi
+### 25.2. Do Not Use `@Version` as Change History
 
-Version column có thể tăng theo updates nhưng không lưu snapshot cũ hoặc actor/timestamp. Envers revision number và version của entity là **hai khái niệm khác nhau**.
+The version column increments on updates without storing old snapshots or actor/timestamp. Envers revision numbers and entity versions are **two distinct concepts**.
 
-### 25.3. Khi dùng bulk SQL
+### 25.3. When Using Bulk SQL
 
-Bulk HQL/Criteria UPDATE thường không tự tăng `@Version` theo entity lifecycle trừ khi được xử lý rõ, và Envers cũng không tự nhận audit event của từng row theo đường entity lifecycle. Modified flags không sửa được giới hạn ấy.
+Bulk HQL/Criteria UPDATEs normally do not automatically increment `@Version` per entity lifecycle unless handled explicitly, nor does Envers receive per-row entity lifecycle audit events. Modified flags do not cure that limitation.
 
-## 26. Những thao tác nào Envers thường theo dõi?
+## 26. Which Operations Does Envers Typically Track?
 
-Đường entity lifecycle:
+Entity lifecycle path:
 
 ```java
 @Transactional
@@ -1351,33 +1351,33 @@ public void changeAccountStatus(Long id, AccountStatus status) {
 }
 ```
 
-Managed entity được Hibernate dirty checked, tạo UPDATE nếu có thay đổi persistent phù hợp. Với Envers listener hoạt động, entity audit revision và modified flags có thể được ghi khi transaction flush/commit theo cấu hình.
+The managed entity is dirty-checked by Hibernate, producing an UPDATE if persistent state meaningfully changed. With Envers listeners active, entity audit revisions and modified flags are recorded when the transaction flushes/commits per configuration.
 
-### 26.1. Nhiều sửa đổi trước flush
+### 26.1. Multiple Edits Before Flush
 
 ```java
 account.changeStatus(AccountStatus.SUSPENDED);
 account.changeStatus(AccountStatus.ACTIVE);
 ```
 
-Nếu state cuối bằng state ban đầu, dirty checking có thể không tạo change như mong đợi. Không coi từng setter invocation là Envers event bất biến.
+If final state equals initial state, dirty checking may produce no change as expected. Do not treat every setter invocation as an immutable Envers event.
 
-### 26.2. persist và remove
+### 26.2. persist and remove
 
 ```java
 em.persist(account);
 em.remove(account);
 ```
 
-Envers có semantics ADD/DEL theo entity lifecycle, nhưng kết quả cuối của nhiều thao tác trong cùng transaction có thể được coalesced hoặc không tạo lịch sử như một chuỗi lệnh bên ngoài. Cần kiểm tra đúng workflow thực tế thay vì kỳ vọng một audit row mỗi lời gọi.
+Envers has ADD/DEL semantics per entity lifecycle, yet the net effect of multiple operations within the same transaction may be coalesced or behave differently from an external command log. Test real workflows rather than expecting one audit row per call.
 
 ### 26.3. Rollback
 
-Nếu transaction rollback, các audit rows thuộc cùng database transaction thông thường cũng rollback. Không gửi audit event ra hệ thống ngoài DB chỉ vì thấy Envers chuẩn bị SQL nếu nghiệp vụ yêu cầu only committed changes.
+If the transaction rolls back, audit rows belonging to the same database transaction normally roll back too. Do not send audit events outside the DB just because Envers prepared SQL if the business requires committed changes only.
 
-## 27. Bulk HQL/Criteria và native SQL bỏ qua đường audit entity
+## 27. Bulk HQL/Criteria and Native SQL Bypass Entity Audit Paths
 
-Ví dụ bulk update:
+Bulk update example:
 
 ```java
 int changed = em.createQuery("""
@@ -1390,180 +1390,180 @@ int changed = em.createQuery("""
     .executeUpdate();
 ```
 
-Đây là **bulk DML** chạy trực tiếp trên database theo query, không duyệt managed entities rồi gọi entity lifecycle update từng row.
+This is **bulk DML** running directly against the database per the query, without loading managed entities and running per-row entity lifecycle updates.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Envers thường **không tự sinh audit revision per-entity** cho những rows bị bulk update.
-- Modified flags không tự được ghi cho từng row.
-- `@PreUpdate` callback per-entity không chạy.
-- Persistence context đã load entity có thể stale.
-- Versioning và cache invalidation cần chính sách riêng.
+- Envers typically **does not automatically generate per-entity audit revisions** for bulk-updated rows.
+- Modified flags are not automatically written per row.
+- Per-entity `@PreUpdate` callbacks do not run.
+- Entities already loaded in the persistence context may become stale.
+- Versioning and cache invalidation need separate policies.
 
-### 27.1. Native SQL và JDBC
+### 27.1. Native SQL and JDBC
 
-`EntityManager.createNativeQuery(...)` hoặc `JdbcTemplate.update(...)` cũng không tự biến mỗi changed row thành một Envers entity event. Database triggers vẫn có thể chạy, nhưng đó là cơ chế khác với Envers.
+`EntityManager.createNativeQuery(...)` or `JdbcTemplate.update(...)` also does not turn each modified row into an Envers entity event. Database triggers can still fire, yet that is a different mechanism from Envers.
 
-### 27.2. Đừng dùng Envers như bằng chứng mọi DB write đã được audit
+### 27.2. Do Not Use Envers as Proof Every DB Write Was Audited
 
-Nếu hệ thống có nhiều writers—batch jobs, SQL maintenance scripts, import tools, ETL—cần thống kê đường ghi nào đi qua Hibernate entity lifecycle, đường nào không. Nếu phải audit tất cả, có thể cần database audit/CDC/triggers hoặc một workflow riêng.
+If the system has multiple writers — batch jobs, SQL maintenance scripts, import tools, ETL — inventory which write paths pass through the Hibernate entity lifecycle and which do not. If all must be audited, database auditing/CDC/triggers or a dedicated workflow may be needed.
 
-### 27.3. Khi bulk update là bắt buộc
+### 27.3. When Bulk Updates Are Mandatory
 
-Có thể cân nhắc:
+Consider:
 
-1. Đổi sang managed entity updates theo chunks nếu số rows/hiệu năng cho phép.
-2. Viết audit rows/metadata bằng một cơ chế đã thiết kế riêng với DB transaction và revision semantics rõ (không giả vờ giống Envers nếu không bảo đảm).
-3. Dùng database change capture/event sourcing phù hợp.
-4. Ghi một domain-level bulk operation event nếu business chỉ yêu cầu tổng hợp.
+1. Switching to managed entity updates in chunks if row count/performance allows.
+2. Writing audit rows/metadata via a purpose-built mechanism with clear DB transaction and revision semantics (without pretending to match Envers unless guaranteed).
+3. Using appropriate database change capture/event sourcing.
+4. Recording a domain-level bulk operation event if the business only requires a summary.
 
-Không tự insert vài cột `_AUD` thủ công mà bỏ qua revision consistency, revision strategies, composite keys, foreign keys, ordering và metadata.
+Do not manually insert a few `_AUD` columns while ignoring revision consistency, revision strategies, composite keys, foreign keys, ordering, and metadata.
 
-## 28. Modified flags và độ chính xác của dirty checking
+## 28. Modified Flags and Dirty-Checking Accuracy
 
-Envers dựa vào Hibernate entity state/mapping/event infrastructure để xác định thay đổi. Do đó cần hiểu một số trường hợp.
+Envers relies on Hibernate entity state/mapping/event infrastructure to detect changes. Therefore understand several cases.
 
-### 28.1. Gán lại cùng giá trị
+### 28.1. Reassigning the Same Value
 
 ```java
 account.changeStatus(AccountStatus.ACTIVE);
-// Status đã ACTIVE trước khi gọi.
+// Status was already ACTIVE before the call.
 ```
 
-Nếu không có thay đổi giá trị thực, Hibernate có thể không tạo UPDATE/audit revision cho status. Modified flag không phải “setter invoked flag”.
+If there is no actual value change, Hibernate may not emit an UPDATE/audit revision for status. A modified flag is not a "setter invoked flag".
 
-### 28.2. Null sang non-null
+### 28.2. Null to Non-Null
 
 ```text
 creditLimit: null -> 1000
 ```
 
-Đây là một change có nghĩa, modified flag thích hợp phải phản ánh changed property nếu entity update được audit qua đường hỗ trợ.
+This is a meaningful change; the appropriate modified flag should reflect the changed property if the entity update is audited via a supported path.
 
-### 28.3. non-null sang null
+### 28.3. Non-Null to Null
 
 ```text
 displayName: "An" -> null
 ```
 
-Đây cũng là change, nhưng có thể bị database `NOT NULL` constraint từ chối. Nếu transaction rollback, audit row không được commit.
+This is also a change, though it may be rejected by a database `NOT NULL` constraint. If the transaction rolls back, no audit row is committed.
 
-### 28.4. Mutable type và deep changes
+### 28.4. Mutable Types and Deep Changes
 
-Một field JSON/custom mutable type có thể được thay đổi *bên trong object* mà không thay reference. Nếu Hibernate mapping/mutability plan không phát hiện đúng, Envers cũng không thể đáng tin phát cờ changed.
+A JSON/custom mutable type field might be mutated *in-place* without changing the object reference. If Hibernate mapping/mutability plans do not detect it properly, Envers cannot reliably emit changed flags either.
 
-Dùng immutable value objects, custom type equality và proper dirty tracking; kiểm thử mapping nếu field quan trọng.
+Use immutable value objects, proper custom-type equality, and dirty tracking; test mappings when fields are critical.
 
-### 28.5. Precision và converter
+### 28.5. Precision and Converters
 
-Với timestamps/numbers, Java value có thể khác nhưng database column precision làm tròn về cùng giá trị. Với `AttributeConverter` hoặc custom type, cần hiểu equality của snapshot Hibernate. Không lấy mọi khác biệt Java trước flush làm bằng chứng chính xác 100% của historical SQL value.
+For timestamps/numbers, Java values may differ while database column precision rounds to the same value. With `AttributeConverter` or custom types, understand Hibernate snapshot equality. Do not take every pre-flush Java difference as 100% proof of differing historical SQL values.
 
-## 29. Modified flags không giải quyết đồng thời và overwrite
+## 29. Modified Flags Do Not Solve Concurrency and Overwrites
 
-Hai users cùng sửa Customer#10. Envers có thể ghi revisions tuần tự sau commits, nhưng không ngăn lost update nếu transaction concurrency policy thiếu.
+Two users edit Customer#10 concurrently. Envers can record sequential revisions upon commits, yet does not prevent lost updates if transaction concurrency policies are missing.
 
-### 29.1. Optimistic locking
+### 29.1. Optimistic Locking
 
-`@Version` có thể phát hiện một số xung đột khi Hibernate UPDATE managed entity.
+`@Version` can detect certain conflicts when Hibernate UPDATEs a managed entity.
 
 ```java
 @Version
 private long version;
 ```
 
-Một transaction thua version check có thể rollback, do đó audit revision không được commit. Modified flags chỉ mô tả những changes được audit thành công.
+A transaction losing the version check rolls back, so its audit revision is not committed. Modified flags only describe changes audited successfully.
 
-### 29.2. Kịch bản ví dụ
+### 29.2. Example Scenario
 
 ```text
-T1: Alice tải status=NEW, version=1
-T2: Bob tải status=NEW, version=1
+T1: Alice loads status=NEW, version=1
+T2: Bob loads status=NEW, version=1
 
 T1: status=ACTIVE -> commit (version=2)
 T2: status=SUSPENDED -> version conflict -> rollback
 ```
 
-Envers không nên bị hiểu là sẽ ghi cả “revision Bob đổi status” nếu transaction của Bob rollback. Nếu muốn audit **attempt** kể cả thất bại, cần event/audit operation riêng, khác với lịch sử state committed.
+Envers should not be expected to also record "the revision where Bob changed status" if Bob's transaction rolled back. To audit **attempts** including failures, use a separate event/audit mechanism distinct from committed state history.
 
-### 29.3. Concurrent field updates
+### 29.3. Concurrent Field Updates
 
-Hai users đổi hai fields khác nhau nhưng dùng cùng `@Version` vẫn có thể conflict. Đây là quyết định concurrency của aggregate, không liên quan việc có hay không modified flags.
+Two users modifying two different fields while sharing `@Version` can still conflict. That is an aggregate concurrency decision, unrelated to whether modified flags exist.
 
-## 30. Cờ changed có phải dùng làm change event cho integration không?
+## 30. Should Changed Flags Be Used as Change Events for Integration?
 
-Ví dụ một service bên ngoài cần nhận thông báo khi `creditLimit` đổi. Có thể dùng history query lọc `creditLimit_MOD = true` rồi polling revisions.
+Suppose an external service needs notifications whenever `creditLimit` changes. You could use history queries filtering `creditLimit_MOD = true` and poll revisions.
 
-Nhưng cần nhận ra giới hạn:
+Recognize the limitations:
 
-- Envers không phải message queue có delivery guarantee tự động.
-- Revision entity có thể ghi nhiều entities per transaction.
-- Poller cần checkpoint/idempotency.
-- Bulk SQL có thể bỏ qua Envers.
-- Permission/tenant scope phải được áp.
-- Audit rows có thể bị purge theo retention.
-- Deleted entity và data-at-delete cần xử lý riêng.
+- Envers is not a message queue with automatic delivery guarantees.
+- A revision entity can record multiple entities per transaction.
+- A poller needs checkpoints/idempotency.
+- Bulk SQL can skip Envers.
+- Permission/tenant scope must be enforced.
+- Audit rows can be purged per retention.
+- Deleted entities and data-at-delete need separate handling.
 
-Nếu downstream cần near-real-time business event, **transactional outbox** thường là lựa chọn rõ ràng hơn.
+If downstream systems need near-real-time business events, **transactional outbox** is usually a much clearer choice.
 
-### 30.1. Một cờ changed không mang ý nghĩa nghiệp vụ đầy đủ
+### 30.1. A Changed Flag Carries Incomplete Business Meaning
 
-`creditLimit_MOD = true` chỉ nói field thay đổi, không nói:
+`creditLimit_MOD = true` only says the field changed, not:
 
-- Ai phê duyệt?
-- Vì sao tăng/hạ hạn mức?
-- Yêu cầu business nào gây ra?
-- Có phải thao tác điều chỉnh hệ thống?
-- Có cần thông báo khách hàng không?
+- Who approved it?
+- Why was the limit raised/lowered?
+- Which business request caused it?
+- Was it a system adjustment?
+- Does the customer need notification?
 
-Domain event `CreditLimitApproved` có thể cần fields riêng và đảm bảo delivery.
+A `CreditLimitApproved` domain event can carry dedicated fields and delivery guarantees.
 
-### 30.2. Khi nào Envers thích hợp cho report?
+### 30.2. When Is Envers Well-Suited for Reporting?
 
-- Tra cứu lịch sử trạng thái.
-- Tìm revisions có field thay đổi.
-- So sánh giá trị trước/sau.
-- Điều tra sai lệch nghiệp vụ khi có dữ liệu audit đầy đủ.
-- Hiển thị timeline cho nhân viên có quyền.
+- Looking up state history.
+- Finding revisions where a field changed.
+- Comparing before/after values.
+- Investigating business discrepancies when audit coverage is complete.
+- Showing a timeline to authorized staff.
 
-Dùng Envers cho **historical query**, không nên tùy tiện biến nó thành bus thực thi nghiệp vụ.
+Use Envers for **historical queries**, rather than turning it into a business execution bus.
 
-## 31. Truy vấn hiệu năng với hasChanged
+## 31. Query Performance with `hasChanged`
 
-Một audit table có thể rất lớn. Query lọc:
+An audit table can grow very large. A query filtering:
 
 ```java
 .add(AuditEntity.property("status").hasChanged())
 .add(AuditEntity.id().eq(accountId))
 ```
 
-thường nên có điều kiện hẹp như:
+should normally include narrowing conditions such as:
 
 - Entity ID.
 - Revision range/timestamp window.
-- Organization/tenant scope đã được kiểm soát.
+- Validated organization/tenant scope.
 - Revision type.
-- Pagination/batch processing theo API hỗ trợ.
+- Pagination/batch processing as supported by API.
 
-### 31.1. Index trên audit table
+### 31.1. Indexes on Audit Tables
 
-Một index có thể phục vụ truy vấn theo entity ID và revision:
+An index can serve queries by entity ID and revision:
 
 ```sql
 CREATE INDEX idx_customer_aud_id_rev
 ON customer_accounts_AUD (id, REV);
 ```
 
-Nếu hệ thống hay lọc `status_MOD` với tập dữ liệu lớn, cân nhắc index/partial index theo dialect sau khi đo query plan. Không mặc định index một cột boolean luôn hữu ích vì selectivity có thể rất thấp.
+If the system heavily filters `status_MOD` on large datasets, consider indexes/partial indexes per dialect after measuring query plans. Do not assume indexing a boolean column is always helpful since selectivity can be very low.
 
-### 31.2. Query plan phụ thuộc revision strategy
+### 31.2. Query Plans Depend on Revision Strategy
 
-Envers có revision strategies như DefaultAuditStrategy và ValidityAuditStrategy (tùy phiên bản/cấu hình) với cách xác định revision validity khác nhau. Query reconstruction và performance có thể khác.
+Envers has revision strategies such as DefaultAuditStrategy and ValidityAuditStrategy (depending on version/configuration) with different ways of determining revision validity. Query reconstruction and performance can differ.
 
-Modified flags là metadata nằm trong audit row nhưng không thay thế các semantics về khoảng thời gian có hiệu lực của từng entity snapshot.
+Modified flags are metadata inside audit rows and do not replace validity interval semantics of each entity snapshot.
 
-### 31.3. Không tải mọi revisions rồi lọc trong Java
+### 31.3. Do Not Load All Revisions and Filter in Java
 
-Ví dụ kém hiệu quả:
+Inefficient example:
 
 ```java
 List<Number> revs = reader.getRevisions(
@@ -1574,114 +1574,114 @@ List<Number> revs = reader.getRevisions(
 for (Number rev : revs) {
     CustomerAccount oldState =
         reader.find(CustomerAccount.class, accountId, rev);
-    // So sánh toàn bộ trường...
+    // Compare all fields...
 }
 ```
 
-Với vài chục revisions thì chấp nhận được cho một use case đơn giản. Với hàng triệu rows/queries lặp lại, sẽ tốn IO. Nếu modified flags được bật và đúng semantics, dùng audit query có predicate `hasChanged()` để filter tại database.
+With a few dozen revisions this is acceptable for simple cases. With millions of rows or repeated queries, it causes heavy I/O. If modified flags are enabled with matching semantics, use an audit query with `hasChanged()` to filter in the database.
 
-## 32. Audit history trong hệ thống đa tổ chức
+## 32. Audit History in Multi-Organization Systems
 
-Ví dụ `CustomerAccount` có `organizationId`.
+For example, `CustomerAccount` has `organizationId`.
 
-Current repository có thể áp tenant filter hoặc `@TenantId`, nhưng không nên mặc định mọi AuditReader query đều có chính sách authorization giống current repository.
+Current repositories may apply tenant filters or `@TenantId`, yet do not assume every AuditReader query automatically carries the same authorization policy as current repositories.
 
-### 32.1. Quy tắc an toàn
+### 32.1. Safety Rules
 
-- Xác minh principal thuộc organization đang truy cập.
-- Xác minh quyền xem lịch sử của resource.
-- Scope audit query bằng ID/resource đã xác thực.
-- Không trả cả audit table nếu không có ranh giới tenant.
-- Kiểm thử việc một user org A yêu cầu history entity org B.
-- Đừng dùng ID global không đoán được thay cho authorization.
+- Verify the principal belongs to the accessed organization.
+- Verify permission to view the resource's history.
+- Scope audit queries by authenticated ID/resource.
+- Never return the entire audit table without tenant boundaries.
+- Test a user from org A requesting entity history of org B.
+- Do not rely on unguessable global IDs in place of authorization.
 
-### 32.2. Dữ liệu quyền truy cập trong quá khứ
+### 32.2. Past Access Rights Data
 
-Một tài liệu đã chuyển owner hoặc organization có thể có lịch sử đặc biệt nhạy cảm. Câu hỏi “ai hiện tại được xem lịch sử trước chuyển quyền?” cần policy rõ; không suy luận quyền hiện tại tự động bao phủ mọi historical state.
+A document that transferred owners or organizations may have particularly sensitive history. "Who currently has permission to view history before the transfer?" needs an explicit policy; do not infer current permissions automatically cover all historical states.
 
-### 32.3. Đừng log toàn bộ audit rows
+### 32.3. Do Not Log Entire Audit Rows
 
-Snapshot cũ có thể chứa email, địa chỉ, số tiền, trạng thái nhạy cảm. Log chỉ metadata/IDs phù hợp với chính sách privacy, không serialize toàn bộ historical entity mặc định.
+Old snapshots can hold emails, addresses, monetary amounts, and sensitive statuses. Log only metadata/IDs compliant with privacy policies, never serializing whole historical entities by default.
 
-## 33. Retention và quyền được quên
+## 33. Retention and the Right to Be Forgotten
 
-Dữ liệu audit được lưu lâu để phục vụ compliance, nhưng cũng có những yêu cầu giữ tối thiểu.
+Audit data is retained long-term for compliance, yet also faces minimization requirements.
 
-### 33.1. @NotAudited là prevention, không phải deletion
+### 33.1. `@NotAudited` Is Prevention, Not Deletion
 
-Thêm `@NotAudited` không xóa audit rows đã tồn tại hay backup cũ.
+Adding `@NotAudited` does not erase existing audit rows or old backups.
 
-### 33.2. Cần retention policy riêng
+### 33.2. Separate Retention Policy Needed
 
-Một chính sách có thể xác định:
+A policy might specify:
 
-- Giữ revision history của hóa đơn 7 năm theo quy định áp dụng.
-- Giữ operational login timestamps chỉ 90 ngày trong hệ thống telemetry.
-- Không lưu raw token/private keys vào Envers.
-- Anonymize PII lịch sử khi được yêu cầu hợp lệ.
-- Có quyền xem lịch sử và audit hành vi truy cập audit.
+- Keep invoice revision history 7 years per applicable regulation.
+- Keep operational login timestamps only 90 days in telemetry.
+- Never store raw tokens/private keys in Envers.
+- Anonymize historical PII upon valid request.
+- Enforce history read permissions and audit access to audit logs.
 
-Các con số trên chỉ minh họa; retention phải do luật áp dụng và policy tổ chức quyết định.
+These numbers are illustrative only; retention must follow applicable law and organizational policy.
 
-### 33.3. Xóa audit rows có thể ảnh hưởng truy vấn Envers
+### 33.3. Deleting Audit Rows Can Affect Envers Queries
 
-Nếu xóa một số revision rows nhưng để lại các revisions khác không nhất quán, reconstruct historical state và modified flag semantics có thể không còn như mong đợi.
+If some revision rows are deleted leaving others inconsistent, reconstructing historical state and modified flag semantics may stop behaving as expected.
 
-Thiết kế purge/anonymization theo entity/revision strategy, backup, FK và reporting requirements. Không chạy ad hoc DELETE chỉ dựa trên một cột ngày.
+Design purging/anonymization around entity/revision strategy, backups, FKs, and reporting needs. Never run ad hoc DELETEs based solely on a date column.
 
-## 34. Tác động khi đổi tên field hoặc kiểu dữ liệu
+## 34. Impact of Renaming Fields or Changing Data Types
 
-Giả sử đổi:
+Suppose changing:
 
 ```java
 private String status;
 ```
 
-thành:
+to:
 
 ```java
 private AccountStatus lifecycleState;
 ```
 
-Những thay đổi cần xét:
+Changes to consider:
 
 1. Current column mapping.
 2. Audit data column mapping.
-3. Modified flag column name, nếu dùng suffix từ property.
-4. Mapping enum/string converter.
-5. Query `AuditEntity.property("...")`.
-6. Index/report SQL.
-7. Schema migration và backward compatibility.
-8. Historical values không còn thuộc enum mới.
+3. Modified flag column name, if derived from property name.
+4. Enum/string converter mapping.
+5. `AuditEntity.property("...")` queries.
+6. Indexes/SQL reports.
+7. Schema migration and backward compatibility.
+8. Historical values no longer belonging to the new enum.
 
-### 34.1. Rename field không phải tự động rename cột audit
+### 34.1. Renaming a Field Does Not Auto-Rename Audit Columns
 
-Nếu audit schema có `status_MOD`, code mới kỳ vọng `lifecycle_state_MOD`, có thể lỗi runtime nếu không migration đúng.
+If the audit schema has `status_MOD` while new code expects `lifecycle_state_MOD`, runtime errors can happen without proper migration.
 
-### 34.2. Backward-compatible enum evolution
+### 34.2. Backward-Compatible Enum Evolution
 
-Đổi hoặc xóa enum constants có thể làm Envers không đọc được historical rows có giá trị cũ. Cân nhắc converter/legacy mapping hoặc giữ compatibility khi đổi domain representation.
+Renaming or removing enum constants can prevent Envers from reading historical rows containing old values. Consider converters/legacy mappings or maintaining compatibility when changing domain representations.
 
-### 34.3. Thay @NotAudited thành audited
+### 34.3. Changing `@NotAudited` to Audited
 
-Nếu một field trước đây không audit, nay trở thành audited, audit table cần cột dữ liệu cho field. Các historical revisions trước migration **không tự có giá trị quá khứ** cho field đó.
+If a field previously unaudited becomes audited, the audit table needs a data column for the field. Historical revisions prior to the migration **do not automatically hold past values** for that field.
 
-Không điền toàn bộ rows cũ bằng giá trị hiện tại rồi mô tả như snapshot thật trong quá khứ.
+Do not populate all old rows with the current value and present it as a true historical snapshot.
 
-## 35. Kiểm thử @NotAudited với một transaction chỉ sửa field bị loại
+## 35. Testing `@NotAudited` with a Transaction Modifying Only the Excluded Field
 
-Một integration test nên:
+An integration test should:
 
 1. Persist CustomerAccount, commit.
-2. Ghi nhận revisions ban đầu bằng AuditReader trong context mới.
-3. Thực hiện transaction chỉ đổi `lastViewedAt`.
+2. Record initial revisions via AuditReader in a fresh context.
+3. Execute a transaction modifying only `lastViewedAt`.
 4. Commit.
-5. Đọc lại current row và xác nhận timestamp mới.
-6. Kiểm tra lịch sử Envers không giữ giá trị timestamp đó.
-7. Xác định semantics revision creation trên phiên bản đang dùng.
-8. Đảm bảo không có thay đổi audited field tình cờ trong cùng transaction.
+5. Re-read the current row and confirm the new timestamp.
+6. Verify Envers history does not store that timestamp value.
+7. Verify revision creation semantics on your version.
+8. Ensure no accidental audited-field mutation occurred in the same transaction.
 
-Ví dụ về intent:
+Intent example:
 
 ```java
 @Transactional
@@ -1693,20 +1693,20 @@ public void recordView(Long id, Instant time) {
 }
 ```
 
-**Mục tiêu test:** chứng minh field không nằm trong audit history dù bảng hiện hành vẫn được cập nhật.
+**Test goal:** prove the field is excluded from audit history even though the live table updated.
 
-### 35.1. Test cả trường hợp đổi hai field
+### 35.1. Also Test Modifying Both Fields
 
 ```java
 account.recordView(time);
 account.changeStatus(AccountStatus.ACTIVE);
 ```
 
-Khi commit, revision audit cho status được tạo, nhưng `lastViewedAt` không phải một phần historical snapshot.
+On commit, an audit revision for status is created, while `lastViewedAt` is not part of the historical snapshot.
 
-## 36. Kiểm thử modified flag đúng trường
+## 36. Testing Modified Flags on the Exact Field
 
-Tạo entity `@Audited(withModifiedFlag = true)`, sau đó thực hiện các transactions riêng:
+Create an entity `@Audited(withModifiedFlag = true)`, then run separate transactions:
 
 ```text
 T1: Persist entity NEW
@@ -1715,7 +1715,7 @@ T3: Change displayName "An" -> "An Nguyen"
 T4: Change creditLimit 5000 -> 7000
 ```
 
-Sau khi commit, kiểm tra audit table/revision query:
+After commits, verify the audit table/revision queries:
 
 | Revision | STATUS_MOD | DISPLAY_NAME_MOD | CREDIT_LIMIT_MOD |
 |---|---|---|---|
@@ -1723,54 +1723,54 @@ Sau khi commit, kiểm tra audit table/revision query:
 | T3 | false | true | false |
 | T4 | false | false | true |
 
-Các dòng minh họa **revision MOD**; không áp kỳ vọng y hệt cho ADD/DEL mà chưa xác nhận provider behavior.
+Rows illustrate **MOD revisions**; do not apply identical expectations to ADD/DEL without verifying provider behavior.
 
-### 36.1. Kiểm thử hasChanged query
+### 36.1. Testing `hasChanged` Queries
 
-- `status.hasChanged()` trả đúng revision T2.
-- `displayName.hasChanged()` trả T3.
-- `creditLimit.hasChanged()` trả T4.
-- Kết hợp `status.hasNotChanged()` với `creditLimit.hasChanged()` trả T4.
-- Nếu flags chỉ bật cho status, query hasChanged trên displayName không được giả định chạy.
+- `status.hasChanged()` returns revision T2.
+- `displayName.hasChanged()` returns T3.
+- `creditLimit.hasChanged()` returns T4.
+- Combining `status.hasNotChanged()` with `creditLimit.hasChanged()` returns T4.
+- If flags are enabled only on status, do not assume `hasChanged` on displayName works.
 
-### 36.2. Kiểm thử null và cùng giá trị
+### 36.2. Testing Nulls and Same Values
 
 - null → 1000.
-- 1000 → null (nếu schema cho phép).
+- 1000 → null (if schema allows).
 - 1000 → 1000.
-- Đổi status rồi đổi trở lại trước flush.
-- Đổi một nonaudited field cùng transaction.
-- Test annotation field/property access đúng.
+- Change status then revert it before flush.
+- Change an unaudited field in the same transaction.
+- Test proper field/property access annotations.
 
-Mục đích là xác minh trường changed phản ánh persisted state được Envers xem là thay đổi, không phải đếm setter calls.
+The goal is verifying changed flags reflect persistent state Envers considers changed, not counting setter calls.
 
-## 37. Kiểm thử migration và lịch sử cũ
+## 37. Testing Migrations and Legacy History
 
-Trong môi trường có sẵn audit data:
+In an environment with existing audit data:
 
-1. Tạo rows audit theo schema **chưa có flags**.
-2. Áp migration thêm cột flags.
-3. Deploy mapping mới.
-4. Tạo revisions mới.
-5. Kiểm tra rows mới ghi flags đúng.
-6. Kiểm tra rows cũ được hiển thị với semantics “unknown” nếu chưa backfill.
-7. Nếu backfill, đối chiếu với snapshots/expected changes.
-8. Xác nhận report không coi null là false.
-9. Thử rollback deployment trong kế hoạch compatibility thích hợp.
+1. Create audit rows under a schema **without flags**.
+2. Apply migration adding flag columns.
+3. Deploy new mapping.
+4. Create new revisions.
+5. Verify new rows record flags accurately.
+6. Verify old rows display with "unknown" semantics if unbackfilled.
+7. If backfilled, cross-check against snapshots/expected changes.
+8. Confirm reports do not treat null as false.
+9. Test deployment rollback under an appropriate compatibility plan.
 
-### 37.1. Đừng chỉ test schema mới trống
+### 37.1. Do Not Test Only Against Empty New Schemas
 
-Một database mới tạo từ mappings có thể hoạt động trong khi production cũ thiếu columns hoặc chứa null historical flags. Migration test cần dữ liệu từ trước rollout.
+A fresh database generated from mappings may work while existing production lacks columns or contains null historical flags. Migration tests need pre-rollout data.
 
-### 37.2. Kiểm tra indexes và query plans
+### 37.2. Check Indexes and Query Plans
 
-Với audit table lớn, thêm cột boolean không phải vấn đề duy nhất. Query history có thể JOIN/aggregate theo revision metadata, nên đo performance với volume thực tế.
+With large audit tables, adding boolean columns is not the only concern. History queries may JOIN/aggregate on revision metadata, so measure performance with realistic volumes.
 
-## 38. Kiểm thử các đường ghi không qua entity lifecycle
+## 38. Testing Write Paths Outside the Entity Lifecycle
 
-Một bộ test nên so sánh:
+A test suite should compare:
 
-**Đường A — managed update:**
+**Path A — managed update:**
 
 ```java
 @Transactional
@@ -1783,7 +1783,7 @@ public void changeStatusManaged(Long id) {
 }
 ```
 
-**Đường B — bulk HQL:**
+**Path B — bulk HQL:**
 
 ```java
 @Transactional
@@ -1799,45 +1799,45 @@ public void changeStatusBulk(Long id) {
 }
 ```
 
-Kiểm tra:
+Verify:
 
-- Database current row đã đổi ở cả hai đường.
-- Envers audit/modified flags xuất hiện theo entity lifecycle path.
-- Bulk path không mặc định tạo per-row audit revision.
-- Persistence context stale sau bulk nếu entity đã được load.
-- Version/audit/permission rules được thiết kế riêng nếu bulk cần thiết.
+- The database live row changed in both paths.
+- Envers audit/modified flags appear on the entity lifecycle path.
+- The bulk path does not by default create a per-row audit revision.
+- Persistence context is stale after bulk if the entity was already loaded.
+- Versioning/audit/permission rules are designed separately if bulk is required.
 
-Không dùng sự thành công của database UPDATE làm bằng chứng Envers đã ghi lại đầy đủ lịch sử.
+Do not use a successful database UPDATE as proof Envers recorded full history.
 
-## 39. Những nhầm lẫn thường gặp
+## 39. Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 |---|---|---|
-| `@NotAudited` làm field không lưu ở current table | Mất/nhầm dữ liệu hiện hành | Chỉ loại field khỏi Envers audit mapping |
-| `@Transient` và `@NotAudited` giống nhau | Mapping sai | Transient không persistent, NotAudited vẫn persistent |
-| `@Audited` tự thêm flags | `hasChanged()` không chạy | Bật modified flags rõ ràng |
-| `status_MOD=true` chứa old status | Report sai | Flag chỉ báo field changed, old value từ previous snapshot |
-| Một revision tương ứng một setter | Lịch sử bị hiểu nhầm | Revision theo audited entity changes trong transaction |
-| Mọi revision MOD nghĩa mọi field changed | Lọc sai | Có thể chỉ một số flags true |
-| `hasNotChanged` trả mọi revision toàn hệ thống | Kết quả sai | Chỉ xét audited rows của entity/query |
-| `@NotAudited` xóa lịch sử đã lưu | Privacy leak cũ | Annotation không purge dữ liệu cũ |
-| Thêm flag annotation không migration schema | SQL error | Cập nhật _AUD columns đúng |
-| NULL flag cũ bằng false | Sai lịch sử | NULL có thể là unknown/pre-migration |
-| Global flags không có chi phí | Schema phình to | Bật chọn lọc hoặc đánh giá storage |
-| Cho rằng relationship child đổi sẽ bật parent collection flag | Sai semantics | Kiểm tra ownership/mapping/association change |
-| `targetAuditMode=NOT_AUDITED` giống @NotAudited | Đọc lịch sử sai | Audit association nhưng target không historic |
-| Bulk HQL UPDATE vẫn tạo Envers revisions | Thiếu audit | Bulk bypass per-entity listeners |
-| Field version tăng là evidence changed field | Sai | `@Version` khác modified flag |
-| Envers là event bus | Missed events/side effects | Dùng outbox/saga nếu cần delivery |
-| Audit query tự bảo vệ quyền tenant | Lộ lịch sử | Scope resource + authorization |
-| Soft delete bỏ hoàn toàn dữ liệu audit | Retention sai | Audit persistence/retention riêng |
-| Query hasChanged không cần flag index | Có thể chậm ở volume lớn | Đo query plan và thiết kế indexes |
-| Hardcode audit column names | Mapping/dialect mismatch | Kiểm chứng DDL/version/naming strategy |
-| Enum đổi tên không ảnh hưởng lịch sử | Lỗi hydrate entity cũ | Bảo vệ backward compatibility |
+| `@NotAudited` stops saving the field in the live table | Lost/misunderstood live data | Only excludes the field from Envers audit mapping |
+| `@Transient` and `@NotAudited` are identical | Broken mapping | Transient is non-persistent; NotAudited stays persistent |
+| `@Audited` automatically adds flags | `hasChanged()` fails | Enable modified flags explicitly |
+| `status_MOD=true` holds old status | Wrong reports | Flag only marks field changed; old value comes from prior snapshot |
+| One revision corresponds to one setter | Misread history | Revisions track audited entity changes in transactions |
+| Every MOD revision means every field changed | Wrong filtering | Possibly only certain flags are true |
+| `hasNotChanged` returns every system revision | Wrong results | Only evaluates audited rows of the entity/query |
+| `@NotAudited` deletes saved history | Legacy privacy leak | Annotation does not purge old data |
+| Adding flag annotation without schema migration | SQL error | Update `_AUD` columns properly |
+| Old NULL flag equals false | Wrong history | NULL can mean unknown/pre-migration |
+| Global flags have zero cost | Schema bloat | Enable selectively or measure storage |
+| Child relationship edit flips parent collection flag | Wrong semantics | Check ownership/mapping/association changes |
+| `targetAuditMode=NOT_AUDITED` equals `@NotAudited` | Wrong history reads | Audits association, yet target lacks history |
+| Bulk HQL UPDATE still creates Envers revisions | Missing audit | Bulk bypasses per-entity listeners |
+| Field version increment proves changed fields | Wrong | `@Version` differs from modified flags |
+| Envers is an event bus | Missed events/side effects | Use outbox/saga when delivery is needed |
+| Audit query auto-enforces tenant permissions | History leak | Scope resources + authorize explicitly |
+| Soft delete removes all audit data | Wrong retention | Separate audit persistence/retention |
+| `hasChanged` queries need no flag indexes | Slow at scale | Measure query plans and design indexes |
+| Hardcode audit column names | Mapping/dialect mismatch | Verify DDL/version/naming strategy |
+| Renaming enum has no impact on history | Old entity hydration error | Protect backward compatibility |
 
-## 40. Bài tập 1 — Loại field khỏi audit
+## 40. Exercise 1 — Excluding a Field from Auditing
 
-Một entity ghi thông tin đăng nhập:
+An entity records login information:
 
 ```java
 @Entity
@@ -1853,26 +1853,26 @@ public class UserLogin {
 }
 ```
 
-Yêu cầu: vẫn lưu `lastLoginAt` ở bảng hiện hành nhưng không ghi lịch sử Envers.
+Requirement: keep persisting `lastLoginAt` in the live table without recording Envers history.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 @NotAudited
 private Instant lastLoginAt;
 ```
 
-Không đổi thành `@Transient` nếu vẫn cần lưu cột.
+Do not change it to `@Transient` if the column still needs to be stored.
 
-**Câu hỏi:** Những audit rows đã lưu `lastLoginAt` trước khi thêm annotation có tự bị xóa không?
+**Question:** Are audit rows that saved `lastLoginAt` before adding the annotation automatically deleted?
 
-**Đáp án:** Không. Cần migration/retention/remediation riêng nếu phải xóa dữ liệu lịch sử cũ.
+**Answer:** No. Separate migration/retention/remediation is needed if old historical data must be erased.
 
-## 41. Bài tập 2 — Theo dõi duy nhất status
+## 41. Exercise 2 — Tracking Only Status
 
-Yêu cầu: audit mọi field quan trọng của Invoice nhưng report chỉ lọc các revisions mà `status` đổi.
+Requirement: audit all important fields of Invoice, yet reports only filter revisions where `status` changed.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 @Entity
@@ -1889,31 +1889,31 @@ public class Invoice {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 .add(AuditEntity.property("status").hasChanged())
 ```
 
-**Câu hỏi:** Có thể query `amount.hasChanged()` ngay không?
+**Question:** Can `amount.hasChanged()` be queried right away?
 
-**Đáp án:** Không mặc định; chỉ khi mapping có modified flag tương ứng. Cần bật flag cho amount hoặc dùng cách so sánh historical snapshots khác.
+**Answer:** Not by default; only when mapping has a corresponding modified flag. Enable the flag for amount or compare historical snapshots differently.
 
-## 42. Bài tập 3 — Bật toàn cục
+## 42. Exercise 3 — Enabling Globally
 
-Một hệ thống có 300 audited entities, mỗi entity 40 properties. Team muốn bật:
+A system has 300 audited entities, 40 properties each. The team wants to enable:
 
 ```properties
 org.hibernate.envers.global_with_modified_flag=true
 ```
 
-**Câu hỏi:** Điều gì cần kiểm tra trước?
+**Question:** What needs checking first?
 
-**Gợi ý:** Số audit columns mới, migrations cho database hiện hữu, storage/write amplification, query cần dùng flags, naming collisions, retention và dữ liệu pre-migration.
+**Hint:** Number of new audit columns, migrations for existing databases, storage/write amplification, queries needing flags, naming collisions, retention, and pre-migration data.
 
-Không kết luận “vì boolean rất nhỏ nên bật toàn cục luôn tốt”.
+Do not conclude "because booleans are tiny, enabling globally is always good".
 
-## 43. Bài tập 4 — Phân biệt snapshot và changed
+## 43. Exercise 4 — Distinguishing Snapshot vs. Changed
 
 Audit rows:
 
@@ -1923,25 +1923,25 @@ REV 102: status=ACTIVE, STATUS_MOD=false, CREDIT_LIMIT_MOD=true
 REV 103: status=SUSPENDED, STATUS_MOD=true
 ```
 
-**Câu hỏi 1:** Query `status = ACTIVE` lấy revision nào?
+**Question 1:** Query `status = ACTIVE` retrieves which revisions?
 
-**Đáp án:** 101 và 102 theo snapshot value.
+**Answer:** 101 and 102 based on snapshot value.
 
-**Câu hỏi 2:** Query `status.hasChanged()` lấy revision nào?
+**Question 2:** Query `status.hasChanged()` retrieves which revisions?
 
-**Đáp án:** 101 và 103 theo flags minh họa. Nếu cần chỉ MOD, thêm revision-type filter.
+**Answer:** 101 and 103 based on the illustrated flags. If only MOD is needed, add a revision-type filter.
 
-## 44. Bài tập 5 — Cờ không cho biết giá trị cũ
+## 44. Exercise 5 — Flag Does Not Give Old Value
 
-`STATUS_MOD=true` ở revision 50, status hiện tại tại revision đó là `CLOSED`.
+`STATUS_MOD=true` at revision 50, current status at that revision is `CLOSED`.
 
-**Câu hỏi:** Có biết ngay giá trị trước đó là `ACTIVE` không?
+**Question:** Can you immediately know the previous value was `ACTIVE`?
 
-**Đáp án:** Không. Cần historical state ở revision audited trước đó của entity, không suy luận từ boolean flag.
+**Answer:** No. You need historical state at the entity's previous audited revision, not inferring from a boolean flag.
 
-## 45. Bài tập 6 — Bulk update
+## 45. Exercise 6 — Bulk Update
 
-Một background job chạy:
+A background job runs:
 
 ```java
 em.createQuery("""
@@ -1953,71 +1953,71 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-**Câu hỏi:** Tất cả Invoice có `status_MOD=true` trong Envers không?
+**Question:** Will all Invoices have `status_MOD=true` in Envers?
 
-**Đáp án:** Không mặc định. Bulk HQL DML không đi qua per-entity lifecycle auditing; cần workflow audit khác hoặc managed updates theo chunks.
+**Answer:** Not by default. Bulk HQL DML skips per-entity lifecycle auditing; another audit workflow or chunked managed updates are required.
 
-## 46. Bài tập 7 — Audit relation hay target?
+## 46. Exercise 7 — Audit Relation or Target?
 
-Invoice tham chiếu Currency; Currency không có history vì là reference data.
+Invoice references Currency; Currency has no history because it is reference data.
 
-**Câu hỏi:** Nên dùng `@NotAudited` hay `@Audited(targetAuditMode = NOT_AUDITED)`?
+**Question:** Should `@NotAudited` or `@Audited(targetAuditMode = NOT_AUDITED)` be used?
 
-**Gợi ý:** Nếu không cần biết Invoice dùng currency nào ở revision cũ, loại association khỏi audit. Nếu muốn lưu association ID nhưng không có historical Currency data, cân nhắc target audit mode phù hợp, và hiểu target object có thể được resolve theo trạng thái hiện tại.
+**Hint:** If you do not need to know which currency Invoice used at an old revision, exclude the association from auditing. If you want to record the association ID without historical Currency data, consider the appropriate target audit mode, understanding the target object may resolve to current state.
 
-## 47. Checklist thiết kế lịch sử thuộc tính và modified flags
+## 47. Checklist for Designing Property History and Modified Flags
 
-1. **Mục đích audit:** cần reconstruct entity ở quá khứ, truy vấn field changes hay cả hai?
+1. **Audit purpose:** need to reconstruct past entities, query field changes, or both?
 2. **Field classification:** business-critical, operational, sensitive, derived, temporary?
-3. **Data minimization:** field nào không nên đưa vào audit table?
-4. **Retention:** giá trị nào bị yêu cầu giữ/xóa sau thời gian cụ thể?
-5. **@Audited scope:** entity và các thuộc tính inherited/embedded được audit đúng?
-6. **@NotAudited:** loại field nào, ảnh hưởng report gì?
-7. **@Transient:** field có cần persistent ở current table không?
-8. **Modified flags:** bật toàn entity, từng property hay toàn cục?
-9. **Column naming:** suffix/custom name có đụng schema và naming strategy không?
-10. **Schema migration:** cột `_AUD` đã có trước deploy code chưa?
-11. **Historical backfill:** flags cũ là unknown hay được backfill đúng?
-12. **Revision type:** report có phân biệt ADD/MOD/DEL không?
-13. **Query semantics:** `hasChanged` và `hasNotChanged` dùng đúng nghĩa?
-14. **History values:** cần old/new values, không chỉ changed boolean?
-15. **Access strategy:** field/property annotations đặt đúng vị trí mapping?
-16. **Inheritance:** cần `@AuditOverride` cho mapped superclass?
-17. **Embeddable:** nested fields và names có đúng Envers metadata không?
-18. **Relations:** association audit và target audit mode có đúng domain?
-19. **Collection:** membership changes có đúng semantics cần report?
-20. **Dirty checking:** mutable/custom converted types có phát hiện changes chính xác?
-21. **@Version:** không dùng optimistic version làm field-change history?
-22. **Bulk DML:** có writers bypass entity lifecycle không?
-23. **Security:** actor có quyền xem current và historical data không?
-24. **Tenant:** audit query có scope organization đúng?
-25. **Performance:** queries, indexes, audit table growth và retention được đo?
-26. **Migration backward compatibility:** enum/field renames có phá lịch sử cũ?
-27. **Testing:** có case null, same value, rollback, concurrent changes, ADD/MOD/DEL?
-28. **Event delivery:** có đang lạm dụng Envers làm outbox/CDC thay vì audit?
-29. **Privacy:** dữ liệu nhạy cảm cũ trong backups/logs có policy remediation?
-30. **Monitoring:** đã quan sát lỗi schema, audit insert, query history, purge job?
+3. **Data minimization:** which fields should never enter audit tables?
+4. **Retention:** which values must be kept/erased after specific periods?
+5. **`@Audited` scope:** are entity and inherited/embedded properties properly audited?
+6. **`@NotAudited`:** which fields excluded, and what reports are affected?
+7. **`@Transient`:** does the field need persistence in the live table?
+8. **Modified flags:** enabled entity-wide, per property, or globally?
+9. **Column naming:** do suffixes/custom names avoid schema and naming strategy conflicts?
+10. **Schema migration:** do `_AUD` columns exist before code deployment?
+11. **Historical backfill:** are old flags treated as unknown or backfilled accurately?
+12. **Revision type:** do reports distinguish ADD/MOD/DEL?
+13. **Query semantics:** are `hasChanged` and `hasNotChanged` used accurately?
+14. **History values:** need old/new values, not just changed booleans?
+15. **Access strategy:** are field/property annotations placed consistently with mapping?
+16. **Inheritance:** is `@AuditOverride` needed for mapped superclasses?
+17. **Embeddables:** do nested fields and names match Envers metadata?
+18. **Relations:** do association auditing and target audit mode match the domain?
+19. **Collections:** do membership changes match reporting semantics?
+20. **Dirty checking:** do mutable/custom converted types detect changes accurately?
+21. **`@Version`:** avoid treating optimistic version as field-change history?
+22. **Bulk DML:** are there writers bypassing entity lifecycle?
+23. **Security:** does the actor have permission to view current and historical data?
+24. **Tenant:** do audit queries scope organization properly?
+25. **Performance:** have queries, indexes, audit table growth, and retention been measured?
+26. **Migration backward compatibility:** might enum/field renames break old history?
+27. **Testing:** cover null, same value, rollback, concurrent changes, ADD/MOD/DEL?
+28. **Event delivery:** abusing Envers as outbox/CDC instead of audit?
+29. **Privacy:** is there a remediation policy for old sensitive data in backups/logs?
+30. **Monitoring:** monitor schema errors, audit inserts, history queries, purge jobs?
 
-## 48. Ghi nhớ
+## 48. Key Takeaways
 
-- **`@Audited`** bật audit history cho entity/thuộc tính được hỗ trợ; chỉ bật `@Audited` **không đồng nghĩa có modified flags**.
-- **`@NotAudited`** loại một persistent attribute khỏi lịch sử Envers nhưng **không loại nó khỏi bảng hiện hành** như `@Transient`.
-- **Modified flags** cho biết thuộc tính nào được Envers ghi nhận là changed tại audited revision; cột thường có hậu tố `_MOD`.
-- Bật flags bằng **`@Audited(withModifiedFlag = true)`** ở cấp entity/property hoặc setting **`org.hibernate.envers.global_with_modified_flag`** khi cần.
-- Có thể cấu hình tên bằng `modifiedColumnName` và hậu tố qua `org.hibernate.envers.modified_flag_suffix` theo Envers version/mapping.
-- **`AuditEntity.property("status").hasChanged()`** lọc revisions mà status được đánh dấu đổi; **`hasNotChanged()`** lọc audit rows mà status không được đánh dấu đổi.
-- **So sánh giá trị snapshot khác truy vấn changed flag:** `status = ACTIVE` có thể xuất hiện ở nhiều revisions không sửa status.
-- Modified flag không lưu **old value**, không đếm setter calls và không bảo đảm revision tương ứng một field/SQL UPDATE.
-- **Revision ADD/MOD/DEL** có semantics khác nhau; khi report về “đổi field của entity đã tồn tại”, nên xác định có lọc MOD không.
-- **Migration là bắt buộc phải tính đến** khi bật flags trên hệ thống đã có audit tables; thêm annotation không tự backfill lịch sử.
-- **NULL flags pre-migration không mặc nhiên bằng false**; nếu chưa backfill, phải coi đó là thiếu metadata.
-- Đổi một field từ audited sang `@NotAudited` **không tự xóa dữ liệu lịch sử cũ**.
-- **`@AuditOverride`** hữu ích khi cần thay chính sách audit cho inherited/embedded properties trong mapping hỗ trợ.
-- **`@NotAudited` trên association khác `targetAuditMode = NOT_AUDITED`**: một bên không audit association, bên kia có thể audit quan hệ tới target không có history.
-- Collection/embedded modified flags cần hiểu **mapping và dirty-checking semantics**; không suy luận mọi thay đổi child đều bật flag của parent.
-- **Bulk HQL/Criteria DML, native SQL và JDBC ngoài entity lifecycle** không tự tạo Envers per-entity audit rows/modified flags.
-- Envers là lịch sử state/revision, **không tự thay thế domain audit, outbox, authorization hoặc change delivery**.
-- Audit history có thể chứa dữ liệu nhạy cảm; **phải kiểm tra tenant, quyền xem lịch sử, retention và redaction**.
-- Test phải bao gồm transactions thật, dữ liệu audit trước/sau migration, null/same value, relation changes, version/conflicts và rollback.
+- **`@Audited`** enables audit history for supported entities/properties; enabling `@Audited` alone **does not provide modified flags**.
+- **`@NotAudited`** excludes a persistent attribute from Envers history without **removing it from the live table** like `@Transient`.
+- **Modified flags** tell which properties Envers recorded as changed at an audited revision; columns usually carry suffix `_MOD`.
+- Enable flags via **`@Audited(withModifiedFlag = true)`** at entity/property level or **`org.hibernate.envers.global_with_modified_flag`** when appropriate.
+- Names can be configured via `modifiedColumnName` and suffix via `org.hibernate.envers.modified_flag_suffix` per Envers version/mapping.
+- **`AuditEntity.property("status").hasChanged()`** filters revisions where status was marked changed; **`hasNotChanged()`** filters audit rows where status was not marked changed.
+- **Comparing snapshot values differs from querying changed flags:** `status = ACTIVE` can appear on many revisions that did not modify status.
+- Modified flags do not store **old values**, do not count setter calls, and do not guarantee a revision equals a single field/SQL UPDATE.
+- **ADD/MOD/DEL revisions** have different semantics; when reporting "field changes on existing entities", decide whether to filter MOD.
+- **Migrations are mandatory** when enabling flags on systems with existing audit tables; adding an annotation does not backfill history.
+- **Pre-migration NULL flags do not automatically mean false**; if unbackfilled, treat them as missing metadata.
+- Switching a field from audited to `@NotAudited` **does not automatically erase old historical data**.
+- **`@AuditOverride`** helps alter audit policies for inherited/embedded properties in supported mappings.
+- **`@NotAudited` on an association differs from `targetAuditMode = NOT_AUDITED`**: one stops auditing the association, the other audits the link to a target without history.
+- Collection/embedded modified flags require understanding **mapping and dirty-checking semantics**; do not assume every child edit sets a parent flag.
+- **Bulk HQL/Criteria DML, native SQL, and non-lifecycle JDBC** do not automatically generate Envers per-entity audit rows/modified flags.
+- Envers is state/revision history, **not a substitute for domain audits, outbox, authorization, or change delivery**.
+- Audit history can contain sensitive data; **verify tenant isolation, history read permissions, retention, and redaction**.
+- Tests must cover real transactions, pre-/post-migration audit data, nulls/same values, relation changes, versions/conflicts, and rollbacks.
 
-**Kết luận:** Việc dùng Envers hiệu quả đòi xác định rõ **thuộc tính nào cần lưu lịch sử** và **thuộc tính nào cần truy vấn thời điểm thay đổi**. `@NotAudited` giúp giảm dữ liệu không cần thiết hoặc không nên giữ trong audit, còn `withModifiedFlag` giúp tìm các revision liên quan đúng field thay vì tự so sánh mọi snapshot. Hai tính năng chỉ đáng tin khi được cấu hình theo mapping thực tế, có migration cho các cột audit, kiểm thử semantics của revision và dirty checking, đồng thời nhận thức rằng bulk DML hay external writers không tự đi qua Envers. Khi kết hợp ranh giới trách nhiệm ấy với chính sách bảo mật, phân quyền và retention, lịch sử dữ liệu sẽ hữu ích cho điều tra và nghiệp vụ mà không trở thành gánh nặng lưu trữ hoặc nguồn sai lệch.
+**Conclusion:** Using Envers effectively requires explicitly deciding **which properties need stored history** and **which properties need queries for when they changed**. `@NotAudited` reduces unnecessary or inappropriate audit data, while `withModifiedFlag` locates revisions tied to the exact field without comparing every snapshot manually. Both features are trustworthy only when configured according to actual mappings, backed by audit column migrations, tested for revision and dirty-checking semantics, and paired with awareness that bulk DML or external writers bypass Envers. Combining these boundaries with security, authorization, and retention policies makes data history valuable for investigation and business needs without becoming a storage burden or source of inaccuracies.

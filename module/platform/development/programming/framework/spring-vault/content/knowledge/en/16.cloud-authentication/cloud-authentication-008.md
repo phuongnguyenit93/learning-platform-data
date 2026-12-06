@@ -1,73 +1,73 @@
-# GCP IAM Credentials API và việc ký JWT cho service account
+# GCP IAM Credentials API and JWT Signing for Service Accounts
 
-Trong ứng dụng Java sử dụng **Spring Vault**, một workload chạy trên Google Cloud có thể xác thực với HashiCorp Vault bằng danh tính **Google Cloud IAM service account**. Workload gọi **IAM Service Account Credentials API** để Google ký một JSON Web Token (JWT) ngắn hạn, sau đó gửi JWT đến Vault. Nếu chữ ký và điều kiện của Vault role hợp lệ, Vault cấp một **Vault client token** để ứng dụng dùng qua `VaultTemplate`.
+In a Java application using **Spring Vault**, a workload running on Google Cloud can authenticate to HashiCorp Vault using a **Google Cloud IAM service account** identity. The workload calls the **IAM Service Account Credentials API** so Google signs a short-lived JSON Web Token (JWT), then sends that JWT to Vault. If the signature and Vault role constraints pass, Vault issues a **Vault client token** for the application to use via `VaultTemplate`.
 
-Bài học thuộc chương **Xác thực cloud** của module **SPRING_VAULT**. Trọng tâm là cách gọi `projects.serviceAccounts.signJwt`, thiết kế claims `sub`, `aud` và `exp`, phân quyền giữa Google IAM và Vault, tích hợp `GcpIamCredentialsAuthentication` với Spring Vault, cùng kiểm tra lỗi và thực hành an toàn.
+This lesson belongs to the **Cloud Authentication** chapter of the **SPRING_VAULT** module. It focuses on calling `projects.serviceAccounts.signJwt`, designing the `sub`, `aud`, and `exp` claims, separating permissions between Google IAM and Vault, integrating `GcpIamCredentialsAuthentication` with Spring Vault, plus troubleshooting and safe practices.
 
-> **Phân biệt:** JWT do Google ký là bằng chứng danh tính để **đăng nhập Vault**. Vault client token do Vault phát hành **sau khi xác thực** mới là credential để đọc KV secrets, gọi Transit, PKI hoặc truy cập các engine khác. Hai loại token có TTL và quyền độc lập.
+> **Distinction:** The Google-signed JWT is identity proof to **log in to Vault**. The Vault client token issued by Vault **after authentication** is the credential used to read KV secrets, call Transit, PKI, or access other engines. Both token types have independent TTLs and permissions.
 
-## 1. Vì sao dùng IAM Credentials API thay cho private key?
+## 1. Why Use the IAM Credentials API Instead of a Private Key?
 
-Service account đại diện cho workload trên Google Cloud. Một cách ký JWT truyền thống là tải tệp JSON chứa private key của service account và dùng thư viện để tự ký. Cách đó tạo ra một secret dài hạn cần lưu, phân phối, giám sát và xoay vòng. Nếu private key rò rỉ, bên ngoài có thể giả mạo danh tính cho đến khi khóa bị thu hồi.
+A service account represents a workload on Google Cloud. A traditional way to sign a JWT is downloading a JSON file containing the service account's private key and signing locally with a library. That creates a long-lived secret that must be stored, distributed, monitored, and rotated. If the private key leaks, anyone can impersonate the identity until the key is revoked.
 
-Với **Service Account Credentials API**:
+With the **Service Account Credentials API**:
 
-1. Workload lấy Google OAuth access token qua **Application Default Credentials (ADC)** hoặc cơ chế xác thực Google tương đương.
-2. Caller có quyền `iam.serviceAccounts.signJwt` trên service account đích.
-3. Google ký JWT bằng khóa **do Google quản lý**, rồi trả `signedJwt` và `keyId`; ứng dụng không cần tải private key.
-4. Ứng dụng gửi JWT vào `POST /v1/auth/gcp/login` của Vault với tên role.
-5. Vault xác minh JWT, service account và role binding; chỉ sau đó Vault mới phát hành token kèm Vault ACL policy.
+1. The workload obtains a Google OAuth access token via **Application Default Credentials (ADC)** or an equivalent Google authentication mechanism.
+2. The caller has the `iam.serviceAccounts.signJwt` permission on the target service account.
+3. Google signs the JWT with a **Google-managed key** and returns `signedJwt` and `keyId`; the application never needs to download a private key.
+4. The application sends the JWT to Vault's `POST /v1/auth/gcp/login` endpoint along with the role name.
+5. Vault verifies the JWT, service account, and role binding; only then does Vault issue a token with Vault ACL policies.
 
-| Vai trò | Chức năng | Nguồn quyền |
+| Role | Function | Permission Source |
 | --- | --- | --- |
-| Principal gọi API | Xin Google ký JWT cho một service account cụ thể. | Google IAM permission `iam.serviceAccounts.signJwt` trên **service account đích**. |
-| Service account đích | Danh tính được chứng minh bởi JWT; có thể chính là caller hoặc tài khoản được phép impersonate. | IAM policy của service account và điều kiện của Vault role. |
-| IAM Credentials API | Tạo chữ ký bằng khóa do Google quản lý. | Dịch vụ Google Cloud `iamcredentials.googleapis.com`. |
-| Vault GCP auth method | Xác minh service account, chữ ký, claims và role binding. | Vault role `type=iam`, `bound_service_accounts`. |
-| Vault client token | Cho phép gọi các API secrets. | Các Vault ACL policy gắn với token. |
+| Calling principal | Asks Google to sign a JWT for a specific service account. | Google IAM permission `iam.serviceAccounts.signJwt` on the **target service account**. |
+| Target service account | Identity proven by the JWT; may be the caller itself or an account permitted to be impersonated. | Service account IAM policy and Vault role constraints. |
+| IAM Credentials API | Produces signatures using Google-managed keys. | Google Cloud service `iamcredentials.googleapis.com`. |
+| Vault GCP auth method | Verifies service account, signature, claims, and role binding. | Vault role `type=iam`, `bound_service_accounts`. |
+| Vault client token | Authorizes calls to secrets APIs. | Vault ACL policies attached to the token. |
 
-Nếu caller ký thay cho một service account khác, đó là hành vi **impersonation** cần được ủy quyền chặt chẽ. Role Google `roles/iam.serviceAccountTokenCreator` bao gồm quyền ký JWT và những quyền tạo credential khác. Chỉ bind role tại service account cần dùng thay vì cấp trên toàn project nếu không có lý do đặc biệt.
+If a caller signs on behalf of another service account, that is **impersonation** and must be tightly authorized. Google's `roles/iam.serviceAccountTokenCreator` role includes JWT signing and other credential-minting permissions. Bind the role only on the specific target service account rather than project-wide unless there is a special reason.
 
-### 1.1. Luồng kết nối giữa Java, Google và Vault
+### 1.1. Connection Flow Between Java, Google, and Vault
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant GoogleAuth as ADC / Google OAuth
     participant IAM as IAM Credentials API
     participant Vault as Vault GCP auth
     participant Secret as KV / Transit / PKI
-    App->>GoogleAuth: Lấy Google access token
+    App->>GoogleAuth: Obtain Google access token
     GoogleAuth-->>App: Google OAuth credential
     App->>IAM: signJwt(service account, payload)
     IAM-->>App: signedJwt, keyId
     App->>Vault: POST auth/gcp/login {role, jwt}
-    Vault->>IAM: Kiểm chứng service account / khóa công khai
-    IAM-->>Vault: Thông tin xác minh
-    Vault-->>App: auth.client_token và token TTL
-    App->>Secret: VaultTemplate gọi API bằng Vault token
-    Secret-->>App: Kết quả theo ACL policy
+    Vault->>IAM: Verify service account / public keys
+    IAM-->>Vault: Verification details
+    Vault-->>App: auth.client_token and token TTL
+    App->>Secret: VaultTemplate calls API with Vault token
+    Secret-->>App: Result per ACL policy
 ```
 
-Google xác nhận quyền **ký** và nguồn gốc JWT; Vault quyết định danh tính có được phép **đăng nhập role** và token sau login có thể **đọc/ghi secret nào**. Đây là hai ranh giới quyền khác nhau.
+Google verifies **signing authority** and JWT origin; Vault decides whether the identity may **log in to the role** and which secrets the post-login token can **read/write**. These are two separate permission boundaries.
 
-## 2. Các API Google thường bị nhầm với `signJwt`
+## 2. Google APIs Commonly Confused with `signJwt`
 
-| API / nguồn JWT | Kết quả | Trường hợp dùng |
+| API / JWT Source | Output | When to Use |
 | --- | --- | --- |
-| `projects.serviceAccounts.signJwt` | JWT tự khai báo claims, được Google ký và trả trong `signedJwt`. | **Vault GCP IAM role** `type=iam`. |
-| `projects.serviceAccounts.generateAccessToken` | Google OAuth 2.0 access token. | Gọi các Google Cloud API, **không phải** JWT do Vault IAM auth mong đợi. |
-| `projects.serviceAccounts.generateIdToken` | Google OIDC ID token theo audience chỉ định. | Dịch vụ xác thực bằng Google ID token; không tự động thay thế `signJwt` trong Vault IAM. |
-| GCE metadata `.../identity` | Instance identity JWT. | **Vault GCP GCE role** `type=gce`, không phải luồng IAM role trong bài. |
-| JSON service account private key | Vật liệu để tự ký JWT ở phía ứng dụng. | Cần quản lý khóa dài hạn; ưu tiên API ký được quản lý khi có thể. |
+| `projects.serviceAccounts.signJwt` | Self-declared claims JWT signed by Google and returned in `signedJwt`. | **Vault GCP IAM role** `type=iam`. |
+| `projects.serviceAccounts.generateAccessToken` | Google OAuth 2.0 access token. | Calling Google Cloud APIs, **not** the JWT expected by Vault IAM auth. |
+| `projects.serviceAccounts.generateIdToken` | Google OIDC ID token for a specified audience. | Services authenticating with Google ID tokens; does not automatically replace `signJwt` in Vault IAM. |
+| GCE metadata `.../identity` | Instance identity JWT. | **Vault GCP GCE role** `type=gce`, not the IAM role flow in this lesson. |
+| JSON service account private key | Key material for app-side JWT signing. | Requires long-lived key management; prefer the managed signing API whenever possible. |
 
-Vault GCP auth hỗ trợ cả `type=iam` và `type=gce`. Hai kiểu role kiểm tra dữ liệu danh tính khác nhau: **IAM** chứng minh service account qua `signJwt`; **GCE** dùng JWT nhận từ metadata identity của instance. Vì vậy cũng không lấy audience của GCE để áp dụng cho IAM.
+Vault GCP auth supports both `type=iam` and `type=gce`. The two role types verify different identity data: **IAM** proves a service account via `signJwt`; **GCE** uses a JWT fetched from instance metadata identity. Likewise, never take a GCE audience and apply it to IAM.
 
-## 3. Gọi `projects.serviceAccounts.signJwt` đúng định dạng
+## 3. Calling `projects.serviceAccounts.signJwt` in the Right Format
 
-### 3.1. Endpoint và quyền truy cập
+### 3.1. Endpoint and Access Permissions
 
-Endpoint REST hiện hành là:
+The current REST endpoint is:
 
 ```http
 POST https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/payments-runtime@demo-project.iam.gserviceaccount.com:signJwt
@@ -75,19 +75,19 @@ Authorization: Bearer <GOOGLE_OAUTH_ACCESS_TOKEN>
 Content-Type: application/json
 ```
 
-Trong đường dẫn trên:
+In this URL:
 
-- Phần `projects/-/serviceAccounts/{ACCOUNT_EMAIL_OR_UNIQUE_ID}` xác định **service account được ký thay**, không nhất thiết là caller.
-- Ký tự **`-` là bắt buộc** trong `projects/-/` của **IAM Service Account Credentials API**. Không thay bằng project ID.
-- Google access token cần quyền IAM `iam.serviceAccounts.signJwt` trên **service account đích**. Quyền này có trong `roles/iam.serviceAccountTokenCreator`; có thể dùng cách cấp quyền chặt hơn khi phù hợp chính sách tổ chức.
-- Các OAuth scope được API hỗ trợ gồm `https://www.googleapis.com/auth/cloud-platform` hoặc `https://www.googleapis.com/auth/iam`.
-- Dịch vụ IAM Service Account Credentials API phải được bật ở project áp dụng, đồng thời workload cần kết nối HTTPS đến `iamcredentials.googleapis.com`.
+- `projects/-/serviceAccounts/{ACCOUNT_EMAIL_OR_UNIQUE_ID}` identifies the **service account being signed for**, not necessarily the caller.
+- The **`-` character is required** in `projects/-/` for the **IAM Service Account Credentials API**. Do not replace it with a project ID.
+- The Google access token requires IAM permission `iam.serviceAccounts.signJwt` on the **target service account**. This permission is included in `roles/iam.serviceAccountTokenCreator`; tighter custom roles may be used if aligned with organizational policy.
+- Supported OAuth scopes include `https://www.googleapis.com/auth/cloud-platform` or `https://www.googleapis.com/auth/iam`.
+- The IAM Service Account Credentials API must be enabled in the relevant project, and the workload needs HTTPS connectivity to `iamcredentials.googleapis.com`.
 
-Header `Authorization` này chứa **Google OAuth access token** để gọi Google API. Sau khi ký, **`signedJwt`** mới được gửi cho Vault. Không dùng OAuth access token thay cho `jwt` trong request Vault.
+This `Authorization` header carries the **Google OAuth access token** to call the Google API. After signing, **`signedJwt`** is what gets sent to Vault. Never use the OAuth access token in place of `jwt` in a Vault request.
 
-### 3.2. Bộ JWT claims dành cho Vault GCP IAM
+### 3.2. JWT Claims for Vault GCP IAM
 
-Giả sử Vault role tên `payments-gcp-iam` được bind với service account `payments-runtime@demo-project.iam.gserviceaccount.com`. Claims tối thiểu:
+Suppose a Vault role named `payments-gcp-iam` is bound to service account `payments-runtime@demo-project.iam.gserviceaccount.com`. Minimum claims:
 
 ```json
 {
@@ -97,24 +97,24 @@ Giả sử Vault role tên `payments-gcp-iam` được bind với service accoun
 }
 ```
 
-Giá trị `exp` chỉ minh họa định dạng Unix timestamp, **không nên dùng lại**. Mỗi lần ký, ứng dụng phải tự tính `exp` từ thời gian hiện tại, ví dụ `now + 600` giây.
+The `exp` value merely illustrates Unix timestamp format and **must not be reused**. On every signing call, the application must compute `exp` from the current time, such as `now + 600` seconds.
 
-| Claim | Mục đích | Quy tắc |
+| Claim | Purpose | Rules |
 | --- | --- | --- |
-| `sub` | Email hoặc ID của service account đứng tên JWT. | Phải phù hợp tài khoản được Vault xác minh và bind với role. |
-| `aud` | Đối tượng nhận JWT theo chuẩn riêng của Vault GCP IAM. | **`vault/<VAULT_ROLE>`**, ví dụ `vault/payments-gcp-iam`. |
-| `exp` | Thời điểm hết hạn JWT theo NumericDate. | **Số nguyên Unix timestamp tính bằng giây**, lớn hơn hiện tại và không vượt ngưỡng của Vault role. |
-| `iat` | Thời điểm phát hành nếu có. | Hỗ trợ nhận biết thời gian phát hành; không thay thế `exp`. |
+| `sub` | Email or ID of the service account named in the JWT. | Must match an account verified by Vault and bound to the role. |
+| `aud` | Intended recipient per Vault GCP IAM convention. | **`vault/<VAULT_ROLE>`**, e.g., `vault/payments-gcp-iam`. |
+| `exp` | JWT expiration time as NumericDate. | **Integer Unix timestamp in seconds**, greater than now and within the Vault role's limit. |
+| `iat` | Issued-at timestamp, if included. | Helps record issuance time; does not replace `exp`. |
 
-Theo tài liệu HashiCorp Vault, ba claim **`sub`, `aud` và `exp`** là yêu cầu tối thiểu của phương thức IAM. Với **IAM Credentials API mới**, Google **không tự thêm `exp`** vào payload. Nếu bỏ qua claim này, Google có thể vẫn tạo chữ ký nhưng Vault từ chối đăng nhập do thiếu thời gian hết hạn.
+Per HashiCorp Vault documentation, the three claims **`sub`, `aud`, and `exp`** are the minimum required for the IAM method. With the **newer IAM Credentials API**, Google **does not automatically add `exp`** to the payload. If omitted, Google may still sign the payload, yet Vault will reject the login for missing an expiration time.
 
-Vault role có thuộc tính `max_jwt_exp`, **mặc định 15 phút và giá trị tối đa 1 giờ**. IAM Credentials API cho phép claim `exp` cách hiện tại tối đa 12 giờ, nhưng đó là giới hạn của **Google API**, không phải giới hạn đăng nhập Vault. Thời hạn JWT được Vault chấp nhận phải tuân theo giới hạn của **Vault role**, thường nên chọn khoảng **5–10 phút** cho đăng nhập.
+A Vault role has `max_jwt_exp`, **defaulting to 15 minutes with a maximum of 1 hour**. The IAM Credentials API allows `exp` up to 12 hours ahead, but that is the **Google API's** limit, not Vault's login limit. The JWT lifetime accepted by Vault must obey the **Vault role's** limit, typically **5–10 minutes** for logins.
 
-**Lỗi phổ biến:** dùng `aud` dạng `http://vault/<role>` lấy từ ví dụ GCE; với `type=iam` ở đây, cần chính xác `vault/<role>`.
+**Common mistake:** using an `aud` like `http://vault/<role>` copied from GCE examples; with `type=iam` here, it must be exact `vault/<role>`.
 
-### 3.3. Trường `payload` phải là chuỗi JSON
+### 3.3. The `payload` Field Must Be a JSON String
 
-Body request gửi tới Google:
+Request body sent to Google:
 
 ```json
 {
@@ -122,7 +122,7 @@ Body request gửi tới Google:
 }
 ```
 
-**`payload` là string chứa JSON đã serialize**, không phải object JSON lồng trực tiếp. Body sau là **sai** với `signJwt`:
+**`payload` is a string containing serialized JSON**, not a directly nested JSON object. The following body is **invalid** for `signJwt`:
 
 ```json
 {
@@ -134,9 +134,9 @@ Body request gửi tới Google:
 }
 ```
 
-Khi lập trình Java bằng Jackson, nên có hai bước: serialize đối tượng claims thành `String`; sau đó đặt chuỗi ấy vào field `payload` của request Google.
+When coding in Java with Jackson, use two steps: serialize the claims object into a `String`, then place that string into the `payload` field of the Google request.
 
-Google trả phản hồi thành công:
+Google returns a success response:
 
 ```json
 {
@@ -145,13 +145,13 @@ Google trả phản hồi thành công:
 }
 ```
 
-`signedJwt` gồm ba phần JWT được mã hóa Base64URL: header, payload, signature. Header chứa `kid` liên quan khóa ký. Google giữ private key; bên xác minh có thể tra cứu public key tương ứng. **Mã hóa Base64URL không phải mã hóa bí mật nội dung**, vì vậy không nên log hoặc phát tán `signedJwt`.
+`signedJwt` consists of three Base64URL-encoded JWT parts: header, payload, and signature. The header includes `kid` identifying the signing key. Google holds the private key; verifiers look up the corresponding public key. **Base64URL encoding is not confidentiality encryption**, so never log or distribute `signedJwt`.
 
-## 4. Chuẩn bị phía Google Cloud và Vault
+## 4. Preparing Google Cloud and Vault
 
-### 4.1. Cấp quyền ký trên Google Cloud
+### 4.1. Granting Signing Permissions on Google Cloud
 
-Giả định môi trường thử nghiệm:
+Assume a test environment:
 
 ```text
 Google project:  demo-project
@@ -161,32 +161,32 @@ Vault auth path: auth/gcp
 Vault IAM role:  payments-gcp-iam
 ```
 
-Các bước cấu hình tổng quát:
+General setup steps:
 
-1. Bật **IAM Service Account Credentials API** trong project cần thiết.
-2. Gắn danh tính hợp lệ với workload qua attached service account, Workload Identity Federation hoặc cơ chế Google phù hợp.
-3. Xác định **caller thật sự** đang được ADC chọn và cấp quyền `iam.serviceAccounts.signJwt` trên `payments-runtime@demo-project.iam.gserviceaccount.com`.
-4. Hạn chế quyền ký vào đúng service account đích; nếu dùng `roles/iam.serviceAccountTokenCreator`, tránh cấp không cần thiết ở cấp project.
-5. Kiểm tra OAuth scope, chính sách tổ chức và khả năng truy cập Google API.
+1. Enable the **IAM Service Account Credentials API** in the target project.
+2. Attach a valid identity to the workload via an attached service account, Workload Identity Federation, or an appropriate Google mechanism.
+3. Identify the **actual caller** selected by ADC and grant `iam.serviceAccounts.signJwt` on `payments-runtime@demo-project.iam.gserviceaccount.com`.
+4. Scope signing permission to the exact target service account; if using `roles/iam.serviceAccountTokenCreator`, avoid granting it unnecessarily at the project level.
+5. Verify OAuth scopes, organizational policies, and reachability to Google APIs.
 
-Trong GKE, Kubernetes service account và Google IAM service account có thể liên kết qua Workload Identity; caller thực tế đôi khi khác danh tính trong `sub`. Vì vậy, quyền IAM phải xét trên danh tính caller mà ADC sử dụng, không suy đoán chỉ từ tên pod hoặc service account dự định dùng.
+In GKE, a Kubernetes service account and a Google IAM service account can be linked via Workload Identity; the actual caller can sometimes differ from the identity in `sub`. Therefore, evaluate IAM permissions on the caller identity ADC actually uses, rather than guessing solely from pod names or intended service accounts.
 
-### 4.2. Bật GCP auth method và tạo role IAM trong Vault
+### 4.2. Enabling GCP Auth Method and Creating an IAM Role in Vault
 
-Ví dụ dưới đây dành cho quản trị viên của **Vault lab đã được cô lập**:
+The example below is for administrators of an **isolated lab Vault**:
 
 ```bash
-# Mỗi mount chỉ cần bật một lần.
+# Needs to be enabled only once per mount.
 vault auth enable gcp
 
-# Policy chỉ cho đọc đúng một KV v2 secret.
+# Policy allowing reads of only one KV v2 secret.
 vault policy write payments-read - <<'HCL'
 path "secret/data/payments/config" {
   capabilities = ["read"]
 }
 HCL
 
-# Cấu hình Vault IAM role.
+# Configure the Vault IAM role.
 vault write auth/gcp/role/payments-gcp-iam \
   type="iam" \
   policies="payments-read" \
@@ -194,47 +194,47 @@ vault write auth/gcp/role/payments-gcp-iam \
   max_jwt_exp=900
 ```
 
-Trong role này:
+In this role:
 
-- `type=iam` cho biết Vault sẽ chấp nhận danh tính service account đã chứng minh bằng JWT ký qua IAM Credentials API.
-- `bound_service_accounts` là danh sách tài khoản được phép đăng nhập role. Một JWT có chữ ký Google hợp lệ nhưng `sub` nằm ngoài danh sách vẫn không được Vault cấp token.
-- `policies=payments-read` gắn **Vault ACL policy** cho token được cấp sau đăng nhập; đây không phải Google IAM policy.
-- `max_jwt_exp=900` hạn chế độ dài hiệu lực của JWT dùng để login còn 900 giây.
-- Path `secret/data/payments/config` là đường dẫn ACL của KV **v2**; không dùng `secret/payments/config` nếu secret engine là KV v2.
+- `type=iam` tells Vault to accept service account identities proven by JWTs signed via the IAM Credentials API.
+- `bound_service_accounts` lists the accounts allowed to log in to this role. A JWT with a valid Google signature whose `sub` is outside this list will still be denied a token by Vault.
+- `policies=payments-read` attaches the **Vault ACL policy** to the post-login token; this is not a Google IAM policy.
+- `max_jwt_exp=900` caps the validity lifetime of login JWTs at 900 seconds.
+- Path `secret/data/payments/config` is the KV **v2** ACL path; do not use `secret/payments/config` when the secrets engine is KV v2.
 
-Vault server/plugin cũng cần quyền truy vấn Google Cloud để xác minh service account và khóa công khai, ví dụ `iam.serviceAccounts.get`, `iam.serviceAccountKeys.get` tùy cấu hình. Phải phân biệt **principal xin ký JWT** và **danh tính Vault server dùng để xác minh JWT**; hai phía có nhu cầu quyền khác nhau. Nếu Vault dùng Workload Identity Federation cho plugin, cần cấu hình quan hệ tin cậy của plugin riêng.
+The Vault server/plugin also needs permissions to query Google Cloud to verify service accounts and public keys, such as `iam.serviceAccounts.get` and `iam.serviceAccountKeys.get` depending on configuration. Distinguish between the **principal requesting JWT signing** and the **identity the Vault server uses to verify the JWT**; the two sides have different permission requirements. If Vault uses Workload Identity Federation for the plugin, configure the plugin's trust relationship separately.
 
-Không cấu hình `bound_service_accounts="*"` chỉ để làm bài tập khi đã biết service account cụ thể; quyền bind quá rộng khiến role dễ bị dùng sai.
+Never set `bound_service_accounts="*"` just for convenience in an exercise when the specific service account is known; overly broad bindings make the role easy to misuse.
 
-## 5. Thực hành REST: từ Google `signJwt` đến Vault login
+## 5. REST Walkthrough: From Google `signJwt` to Vault Login
 
-Ví dụ Bash sử dụng `gcloud`, `curl`, `jq` và danh tính Google đã được cấp quyền phù hợp. Các biến địa chỉ/email dưới đây là giả định. Tránh bật `set -x` vì shell có thể in bearer token và request nhạy cảm.
+Bash example using `gcloud`, `curl`, `jq`, and an appropriately privileged Google identity. Addresses and emails below are fictional. Avoid enabling `set -x` since the shell could print bearer tokens and sensitive requests.
 
-### 5.1. Tạo JWT có TTL ngắn, ký bằng Google
+### 5.1. Create a Short-TTL JWT Signed by Google
 
 ```bash
 ROLE="payments-gcp-iam"
 SERVICE_ACCOUNT="payments-runtime@demo-project.iam.gserviceaccount.com"
 VAULT_ADDR="https://vault.example.internal:8200"
 
-# Tạo exp là thời điểm Unix UTC + 10 phút.
+# Set exp to Unix UTC now + 10 minutes.
 NOW="$(date -u +%s)"
 EXP="$((NOW + 600))"
 
-# Payload claims là một chuỗi JSON.
+# Claims payload is a JSON string.
 CLAIMS="$(jq -nc \
   --arg sub "$SERVICE_ACCOUNT" \
   --arg aud "vault/$ROLE" \
   --argjson exp "$EXP" \
   '{sub:$sub, aud:$aud, exp:$exp}')"
 
-# Body Google API chứa payload kiểu STRING.
+# Google API body holds payload as a STRING.
 SIGN_REQUEST="$(jq -nc --arg payload "$CLAIMS" '{payload:$payload}')"
 
-# Caller đã đăng nhập Google CLI và có quyền signJwt trên SA đích.
+# Caller is logged in to Google CLI and has signJwt permission on target SA.
 GOOGLE_ACCESS_TOKEN="$(gcloud auth print-access-token)"
 
-# Chỉ trích signedJwt; không in credential ra terminal.
+# Extract only signedJwt; do not print credentials to terminal.
 SIGNED_JWT="$(curl --fail --silent --show-error \
   --request POST \
   --header "Authorization: Bearer $GOOGLE_ACCESS_TOKEN" \
@@ -244,9 +244,9 @@ SIGNED_JWT="$(curl --fail --silent --show-error \
   | jq -er '.signedJwt')"
 ```
 
-Có thể dùng thư viện Google Cloud chính thức trong Java thay cho CLI, nhưng các quy tắc request vẫn giống nhau: `exp` được tính mới mỗi lần, `aud` phải đúng role, field `payload` là string JSON và kết quả cần lấy là `signedJwt`.
+You can use the official Google Cloud library in Java instead of the CLI, yet the request rules stay the same: `exp` is computed fresh each time, `aud` matches the role, `payload` is a JSON string, and the result extracted is `signedJwt`.
 
-### 5.2. Đưa JWT được ký đến Vault
+### 5.2. Send the Signed JWT to Vault
 
 ```bash
 LOGIN_BODY="$(jq -nc \
@@ -254,7 +254,7 @@ LOGIN_BODY="$(jq -nc \
   --arg jwt "$SIGNED_JWT" \
   '{role:$role, jwt:$jwt}')"
 
-# Trích Vault token vào biến tạm, không echo.
+# Extract the Vault token into a temporary variable without echoing.
 VAULT_TOKEN="$(curl --fail --silent --show-error \
   --request POST \
   --header "Content-Type: application/json" \
@@ -263,7 +263,7 @@ VAULT_TOKEN="$(curl --fail --silent --show-error \
   | jq -er '.auth.client_token')"
 ```
 
-Tương đương với request HTTP:
+Equivalent HTTP request:
 
 ```http
 POST /v1/auth/gcp/login
@@ -271,11 +271,11 @@ Content-Type: application/json
 
 {
   "role": "payments-gcp-iam",
-  "jwt": "<JWT_DUOC_GOOGLE_KY>"
+  "jwt": "<GOOGLE_SIGNED_JWT>"
 }
 ```
 
-Khi hợp lệ, Vault có thể trả:
+When valid, Vault may return:
 
 ```json
 {
@@ -290,15 +290,15 @@ Khi hợp lệ, Vault có thể trả:
 }
 ```
 
-Đây là **Vault token**. Thời hạn `auth.lease_duration` là TTL của Vault token tại thời điểm cấp, không phải `exp` của JWT Google. Khi JWT hết hạn sau 10 phút nhưng Vault token còn hiệu lực, ứng dụng vẫn có thể dùng Vault token đến khi vòng đời riêng của nó kết thúc. Khi cần đăng nhập lại, phải ký JWT mới với `exp` mới.
+This is the **Vault token**. `auth.lease_duration` is the Vault token's TTL at issuance time, not the Google JWT's `exp`. When the JWT expires after 10 minutes while the Vault token remains valid, the app can keep using the Vault token until its own lifecycle ends. When re-login is needed, sign a new JWT with a new `exp`.
 
-## 6. Tích hợp Spring Vault bằng `GcpIamCredentialsAuthentication`
+## 6. Integrating Spring Vault with `GcpIamCredentialsAuthentication`
 
-Spring Vault hỗ trợ `GcpIamCredentialsAuthenticationOptions` và `GcpIamCredentialsAuthentication`. Implementation này gọi **IAM Service Account Credentials API** để ký JWT cho service account, đăng nhập Vault và cho phép `SessionManager` sử dụng Vault token cho các lời gọi `VaultTemplate`.
+Spring Vault provides `GcpIamCredentialsAuthenticationOptions` and `GcpIamCredentialsAuthentication`. This implementation calls the **IAM Service Account Credentials API** to sign a JWT for the service account, logs in to Vault, and allows `SessionManager` to supply the Vault token for `VaultTemplate` calls.
 
-### 6.1. Dependency và lựa chọn API hiện hành
+### 6.1. Dependencies and Current API Choice
 
-Ví dụ khai báo Gradle với version được quản lý qua BOM phù hợp của dự án:
+Example Gradle declarations with versions managed via an appropriate project BOM:
 
 ```groovy
 dependencies {
@@ -307,11 +307,11 @@ dependencies {
 }
 ```
 
-Lớp `GcpIamCredentialsAuthentication` hiện hành dùng thư viện Google Cloud IAM Credentials tương ứng. `GcpIamAuthentication` cũ từng dùng Google **IAM API** tại `iam.googleapis.com`; API `signJwt` cũ đó đã bị Google đánh dấu **deprecated**. Với mã mới, ưu tiên API `iamcredentials.googleapis.com` và class `GcpIamCredentialsAuthentication` tương thích với version Spring Vault đang dùng.
+The current `GcpIamCredentialsAuthentication` class uses the corresponding Google Cloud IAM Credentials library. The older `GcpIamAuthentication` previously used Google's **IAM API** at `iam.googleapis.com`; that legacy `signJwt` API has been marked **deprecated** by Google. For new code, prefer `iamcredentials.googleapis.com` and `GcpIamCredentialsAuthentication` compatible with your Spring Vault version.
 
-### 6.2. Cấu hình ClientAuthentication với ADC
+### 6.2. Configuring `ClientAuthentication` with ADC
 
-Trong class kế thừa `AbstractVaultConfiguration` đã cấu hình `vaultEndpoint()`, TLS và kết nối Vault, có thể override phương thức:
+In a class extending `AbstractVaultConfiguration` where `vaultEndpoint()`, TLS, and Vault connectivity are already configured, override:
 
 ```java
 import java.io.IOException;
@@ -321,7 +321,7 @@ import org.springframework.vault.authentication.ClientAuthentication;
 import org.springframework.vault.authentication.GcpIamCredentialsAuthentication;
 import org.springframework.vault.authentication.GcpIamCredentialsAuthenticationOptions;
 
-// Đoạn mã nằm trong class extends AbstractVaultConfiguration.
+// Snippet inside a class extending AbstractVaultConfiguration.
 @Override
 public ClientAuthentication clientAuthentication() {
     try {
@@ -336,25 +336,25 @@ public ClientAuthentication clientAuthentication() {
         return new GcpIamCredentialsAuthentication(options, vaultClient());
     } catch (IOException exception) {
         throw new IllegalStateException(
-                "Không thể lấy Google Application Default Credentials", exception);
+                "Unable to obtain Google Application Default Credentials", exception);
     }
 }
 ```
 
-Cơ chế hoạt động:
+How it works:
 
-1. ADC chọn Google credential của môi trường, có thể là attached service account hoặc danh tính Workload Identity Federation. Không bắt buộc phải đưa private key vào mã nguồn.
-2. `role("payments-gcp-iam")` chọn Vault IAM role tương ứng; helper tạo JWT có audience dành cho role.
-3. `GcpIamCredentialsAuthentication` xử lý việc gọi Google để ký JWT, sau đó login Vault.
-4. Spring Vault dùng `SessionManager` và `VaultTemplate` để gửi token Vault tới các API tiếp theo; mã nghiệp vụ không cần truyền JWT Google trong mỗi lần đọc KV.
+1. ADC picks up the environment's Google credentials, whether an attached service account or a Workload Identity Federation identity. No private key needs to be placed in source code.
+2. `role("payments-gcp-iam")` selects the matching Vault IAM role; the helper builds a JWT with an audience targeting that role.
+3. `GcpIamCredentialsAuthentication` handles calling Google to sign the JWT and then logging in to Vault.
+4. Spring Vault uses `SessionManager` and `VaultTemplate` to send the Vault token on subsequent API calls; business code does not pass the Google JWT on every KV read.
 
-Cần đảm bảo credential được ADC chọn chứa hoặc xác định được service account cần dùng và có quyền ký trên service account đó. Nếu môi trường ADC cho ra loại credential không chứa đủ định danh service account, có thể phải cấu hình thêm thông tin service account/project theo tùy chọn của Spring Vault và cơ chế impersonation thực tế.
+Ensure the credential chosen by ADC contains or identifies the target service account and has signing permission on that service account. If the environment's ADC returns a credential type lacking full service account identification, you may need to configure additional service account/project options per Spring Vault settings and your actual impersonation setup.
 
-**Ghi chú tương thích:** mã trên dùng kiểu Spring Vault cung cấp ở phiên bản hỗ trợ `GcpIamCredentialsAuthentication`. Nếu ứng dụng dùng **Spring Cloud Vault**, có thể cấu hình qua `spring.cloud.vault.authentication=GCP_IAM` và các thuộc tính `spring.cloud.vault.gcp-iam.*` theo đúng version, thay vì tự tạo lớp xác thực theo ví dụ trên.
+**Compatibility note:** the code above uses the Spring Vault API style for versions supporting `GcpIamCredentialsAuthentication`. If the application uses **Spring Cloud Vault**, you can configure `spring.cloud.vault.authentication=GCP_IAM` and `spring.cloud.vault.gcp-iam.*` properties per your exact version rather than defining a custom authentication class as above.
 
-Implementation `GcpIamCredentialsAuthentication` sử dụng API Google đồng bộ, không cung cấp `AuthenticationSteps` cho authentication reactive theo tài liệu Spring Vault. Khi dùng stack reactive, cần kiểm tra cơ chế xác thực hỗ trợ ở phiên bản đang triển khai.
+`GcpIamCredentialsAuthentication` uses synchronous Google APIs and does not provide `AuthenticationSteps` for reactive authentication per Spring Vault documentation. When using a reactive stack, check which authentication mechanisms your deployed version supports.
 
-### 6.3. Đọc KV v2 với VaultTemplate sau khi login
+### 6.3. Reading KV v2 with `VaultTemplate` After Login
 
 ```java
 import java.util.Map;
@@ -377,13 +377,13 @@ public class PaymentsSecretReader {
 
         VaultResponse response = kv.get("payments/config");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy payments/config");
+            throw new IllegalStateException("payments/config not found");
         }
 
         Map<String, Object> data = response.getData();
         Object endpoint = data.get("endpoint");
         if (!(endpoint instanceof String) || ((String) endpoint).isBlank()) {
-            throw new IllegalStateException("Thiếu endpoint hợp lệ");
+            throw new IllegalStateException("Missing valid endpoint");
         }
 
         return (String) endpoint;
@@ -391,90 +391,90 @@ public class PaymentsSecretReader {
 }
 ```
 
-Đoạn đọc này thành công khi ứng dụng đã login bằng đúng Vault role và Vault token có capability `read` trên API path `secret/data/payments/config`. **JWT hợp lệ không tự cấp quyền đọc mọi secret**; Vault ACL policy quyết định quyền của token.
+This read succeeds once the app has logged in with the proper Vault role and the Vault token holds the `read` capability on API path `secret/data/payments/config`. **A valid JWT does not automatically grant read access to every secret**; Vault ACL policies govern the token's permissions.
 
-Nếu cần mã hóa qua Transit hoặc xin chứng chỉ PKI, Vault token phải có các capability thích hợp, ví dụ `update` trên `transit/encrypt/<key>` hoặc `pki/issue/<role>`; quyền ký JWT của Google không tự tạo ra các quyền đó.
+If Transit encryption or PKI certificate issuance is needed, the Vault token must hold the corresponding capabilities, such as `update` on `transit/encrypt/<key>` or `pki/issue/<role>`; Google JWT signing permission does not create those permissions.
 
-## 7. Phân biệt các thời hạn và vòng đời token
+## 7. Distinguishing Expiration Times and Token Lifecycles
 
-| Đối tượng | Ai cấp? | Giới hạn/vòng đời | Dùng để làm gì? |
+| Item | Who Issues It? | Limits / Lifecycle | What Is It Used For? |
 | --- | --- | --- | --- |
-| Google OAuth access token | Google OAuth/ADC | Theo credential/scope; thường được thư viện Google làm mới. | Gọi `signJwt` trên Google API. |
-| JWT `signedJwt` | Google ký theo yêu cầu caller. | `exp` của claims và `max_jwt_exp` của Vault IAM role. | Login một phiên vào Vault. |
-| Vault token `auth.client_token` | Vault sau khi xác thực GCP IAM. | `auth.lease_duration`, `renewable`, các giới hạn Vault token. | Gọi KV, Transit, PKI, database secrets... |
-| Lease của secret động | Vault secret engine. | `lease_id`, `lease_duration`, `renewable` riêng. | Sử dụng credential động do Vault phát hành. |
+| Google OAuth access token | Google OAuth/ADC | Per credential/scope; typically refreshed by Google's library. | Calling `signJwt` on the Google API. |
+| JWT `signedJwt` | Signed by Google on caller request. | Claims `exp` and Vault IAM role's `max_jwt_exp`. | Logging in for one Vault session. |
+| Vault token `auth.client_token` | Vault after GCP IAM verification. | `auth.lease_duration`, `renewable`, Vault token limits. | Calling KV, Transit, PKI, database secrets, etc. |
+| Dynamic secret lease | Vault secrets engine. | Separate `lease_id`, `lease_duration`, `renewable`. | Using dynamic credentials issued by Vault. |
 
-Ví dụ: JWT dùng để login có hạn **10 phút**, Vault token có TTL **30 phút** và credential database động có lease **15 phút**. Không lấy một TTL để thay thế các TTL còn lại. Nếu Vault token được gia hạn thành công, việc đó không kéo dài JWT Google đã ký; nếu credential database có lease hết hạn, token Vault còn hạn cũng không làm credential cũ sống lại.
+Example: the login JWT expires in **10 minutes**, the Vault token has a **30-minute** TTL, and a dynamic database credential has a **15-minute** lease. Never treat one TTL as covering the others. Renewing the Vault token does not extend the signed Google JWT; if a dynamic database credential lease expires, an active Vault token does not keep the old DB credential alive.
 
-Trong ứng dụng Spring Vault, nên dùng `SessionManager` phù hợp để xử lý vòng đời Vault token; khi cần tái xác thực, helper có thể tạo JWT Google mới. Không cache `signedJwt` dài hạn và không tự cố renew JWT bằng endpoint Vault vì JWT Google không phải Vault token.
+In a Spring Vault application, use an appropriate `SessionManager` to manage the Vault token lifecycle; when re-authentication is needed, the helper mints a new Google JWT. Never cache `signedJwt` long-term, and never attempt to renew a Google JWT via a Vault endpoint, because a Google JWT is not a Vault token.
 
-## 8. Các lỗi phổ biến và cách khắc phục
+## 8. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân thường gặp | Gợi ý xử lý |
+| Symptom | Common Cause | Suggested Resolution |
 | --- | --- | --- |
-| Google trả `403 PERMISSION_DENIED` khi `signJwt` | Principal caller thiếu `iam.serviceAccounts.signJwt` trên service account được ký. | Kiểm tra ADC đang dùng principal nào và IAM binding trên **đúng service account đích**. |
-| Google báo API chưa kích hoạt hoặc scope sai | IAM Credentials API chưa bật hoặc credential không đủ scope/quyền. | Bật API và kiểm tra OAuth scope cùng chính sách tổ chức. |
-| Google báo lỗi resource name | Email/ID sai hoặc thay `-` bằng project ID trong API hiện hành. | Dùng path `projects/-/serviceAccounts/{EMAIL_OR_ID}:signJwt`. |
-| Google từ chối định dạng request | `payload` là object thay vì string JSON, hoặc claims bị serialize sai. | Serialize claims trước, đặt chuỗi vào field `payload`. |
-| Vault từ chối thiếu `exp` | IAM Credentials API mới không tự thêm `exp`. | Tạo `exp` dạng integer epoch giây tại thời điểm login. |
-| Vault báo JWT vượt `max_jwt_exp` | `exp` cách thời điểm hiện tại quá lâu. | Giảm thời hạn JWT xuống dưới giới hạn role, cân nhắc lệch đồng hồ. |
-| Vault từ chối vì `aud` hoặc role | JWT khai báo audience sai hoặc khác tên role gửi lên Vault. | Với IAM role dùng `aud="vault/<role>"` chính xác. |
-| JWT Google ký thành công nhưng Vault login bị từ chối | `sub` không được bind, chữ ký/khóa không xác minh được hoặc cấu hình Vault GCP thiếu quyền. | Kiểm tra `bound_service_accounts`, role, quyền tra cứu của Vault server và thời hạn JWT. |
-| Vault login thành công, nhưng đọc KV bị `403` | Token Vault thiếu ACL `read` tại API path thực. | Kiểm tra `secret/data/...` và policy gắn với role. |
-| Chạy trên máy dev được, chạy GKE/Cloud Run lại lỗi | ADC ở từng môi trường lấy principal khác nhau. | Kiểm tra attached service account/Workload Identity và quyền ký của caller thực tế. |
-| Ví dụ Java cũ gọi Google IAM API | Dùng `GcpIamAuthentication`/endpoint `iam.googleapis.com` đã deprecated. | Chuyển sang `GcpIamCredentialsAuthentication` và IAM Credentials API phù hợp version. |
+| Google returns `403 PERMISSION_DENIED` on `signJwt` | Calling principal lacks `iam.serviceAccounts.signJwt` on the target service account. | Check which principal ADC uses and inspect IAM bindings on the **exact target service account**. |
+| Google reports API disabled or wrong scope | IAM Credentials API not enabled or credential lacks required scope/permissions. | Enable the API and verify OAuth scopes and org policies. |
+| Google reports resource name error | Wrong email/ID or replaced `-` with project ID in the current API. | Use path `projects/-/serviceAccounts/{EMAIL_OR_ID}:signJwt`. |
+| Google rejects request format | `payload` is a JSON object instead of a JSON string, or claims serialized improperly. | Serialize claims first, then put the string in `payload`. |
+| Vault rejects missing `exp` | Newer IAM Credentials API does not automatically add `exp`. | Generate `exp` as an integer epoch second at login time. |
+| Vault reports JWT exceeds `max_jwt_exp` | `exp` is too far in the future. | Reduce JWT lifetime below role limits, accounting for clock skew. |
+| Vault rejects due to `aud` or role | JWT declares wrong audience or differs from the role sent to Vault. | For IAM roles, use exact `aud="vault/<role>"`. |
+| Google signs JWT successfully, yet Vault login is rejected | `sub` not bound, signature/key cannot be verified, or Vault GCP config lacks permissions. | Check `bound_service_accounts`, role, Vault server lookup permissions, and JWT lifetime. |
+| Vault login succeeds, yet KV read returns `403` | Vault token lacks ACL `read` on the actual API path. | Check `secret/data/...` and policies attached to the role. |
+| Works on dev machine, fails on GKE/Cloud Run | ADC resolves different principals in each environment. | Verify the attached service account/Workload Identity and the actual caller's signing rights. |
+| Legacy Java examples call Google IAM API | Using deprecated `GcpIamAuthentication` / `iam.googleapis.com` endpoint. | Migrate to `GcpIamCredentialsAuthentication` and the version-matched IAM Credentials API. |
 
-**Gợi ý quan sát:** giám sát tỷ lệ và độ trễ `signJwt`, login Vault, số lần tái xác thực, mã 403/429/5xx, `request_id` Vault (nếu có) và TTL token. Không ghi lại toàn bộ HTTP body hay header Authorization.
+**Observability guidance:** monitor `signJwt` success rate and latency, Vault logins, re-authentication counts, `403`/`429`/`5xx` counts, Vault `request_id` (if available), and token TTLs. Never log full HTTP bodies or `Authorization` headers.
 
-**Dữ liệu không được log:** Google access token, JWT `signedJwt`, `auth.client_token`, key service account, Workload Identity assertion, AppRole/SecretID (nếu workload khác), nội dung KV/Transit/PKI bí mật. Luôn dùng TLS hợp lệ cho kết nối đến Google và Vault.
+**Data never to log:** Google access tokens, `signedJwt` JWTs, `auth.client_token`, service account keys, Workload Identity assertions, AppRole/SecretID (if other workloads exist), or KV/Transit/PKI secret values. Always enforce valid TLS for connections to Google and Vault.
 
-## 9. Bài lab kiểm thử tích hợp
+## 9. Integration Testing Lab
 
-Để kiểm chứng luồng xác thực, dùng project và Vault **test** với service account/role được giới hạn quyền:
+To verify the authentication flow, use a **test** project and test Vault with tightly scoped service accounts and roles:
 
-1. Cấu hình một principal được quyền `signJwt` chỉ cho một service account test.
-2. Tạo Vault GCP IAM role bind service account đó và gắn policy `read` duy nhất cho một KV v2 secret.
-3. Tạo JWT có `sub`, `aud`, `exp` đúng; đăng nhập Vault và đọc một giá trị qua `VaultTemplate`.
-4. Sửa `aud` thành một role khác, xác nhận Vault từ chối.
-5. Đặt `exp` quá xa (ví dụ 1 giờ trong khi role có `max_jwt_exp=900`), xác nhận Vault từ chối.
-6. Dùng service account không nằm trong `bound_service_accounts`, xác nhận JWT ký thành công cũng không login được.
-7. Bỏ capability `read` của Vault policy, xác nhận login có thể thành công nhưng đọc secret bị từ chối.
-8. Khởi động lại ứng dụng hoặc để phiên thử nghiệm hết hạn, kiểm tra việc tạo JWT mới và tái xác thực đúng cơ chế; sau thử nghiệm, thu hồi token và dọn tài nguyên test.
+1. Configure a principal allowed to call `signJwt` only for one test service account.
+2. Create a Vault GCP IAM role binding that service account and attaching a policy with `read` only on a single KV v2 secret.
+3. Mint a JWT with valid `sub`, `aud`, and `exp`; log in to Vault and read a value via `VaultTemplate`.
+4. Change `aud` to another role and confirm Vault rejects it.
+5. Set `exp` too far ahead (e.g., 1 hour when the role has `max_jwt_exp=900`) and confirm Vault rejects it.
+6. Use a service account outside `bound_service_accounts` and confirm even a validly signed JWT cannot log in.
+7. Remove the `read` capability from the Vault policy and confirm login may succeed while secret reading is denied.
+8. Restart the application or let the test session expire, verify fresh JWT creation and proper re-authentication; afterward, revoke tokens and clean up test resources.
 
-### 9.1. Bài tập tình huống và đáp án
+### 9.1. Practice Scenarios and Answers
 
-**Tình huống A:** Một workload có `roles/iam.serviceAccountTokenCreator` trên service account test và gọi `signJwt` thành công, nhưng `auth/gcp/login` trả lỗi vì sai role. Quyền Google IAM đã sai chưa?
+**Scenario A:** A workload holds `roles/iam.serviceAccountTokenCreator` on a test service account and calls `signJwt` successfully, yet `auth/gcp/login` fails due to a role mismatch. Are the Google IAM permissions wrong?
 
-**Đáp án:** Chưa thể kết luận vậy. Quyền Google đã cho phép ký; Vault còn kiểm tra `aud`, `sub`, chữ ký, giới hạn `exp` và role binding. Cần sửa cấu hình Vault hoặc claims phù hợp role.
+**Answer:** Not necessarily. Google permissions already allowed signing; Vault also checks `aud`, `sub`, signature, `exp` bounds, and role bindings. Fix Vault configuration or claims to match the role.
 
-**Tình huống B:** JWT có `exp = now + 3600`, còn role Vault có `max_jwt_exp=900`. JWT được Google ký hợp lệ; Vault có chấp nhận không?
+**Scenario B:** A JWT has `exp = now + 3600`, while the Vault role sets `max_jwt_exp=900`. Google validly signs the JWT; will Vault accept it?
 
-**Đáp án:** Không. Giới hạn của Vault role chặt hơn khả năng ký của Google API. Hãy cấp JWT ngắn hơn (ví dụ `now + 600`).
+**Answer:** No. The Vault role's limit is stricter than the Google API's signing cap. Issue a shorter-lived JWT (e.g., `now + 600`).
 
-**Tình huống C:** JWT hết hạn sau 5 phút nhưng Vault token sau login còn hạn 30 phút. Sau phút thứ 6, có cần đăng nhập lại ngay không?
+**Scenario C:** The JWT expires after 5 minutes while the post-login Vault token remains valid for 30 minutes. At minute 6, must the app re-login immediately?
 
-**Đáp án:** Không, nếu Vault token vẫn hợp lệ. JWT chỉ dùng lúc login; Vault token có TTL và vòng đời riêng. Khi cần login lại phải tạo signed JWT mới.
+**Answer:** No, as long as the Vault token remains valid. The JWT is used only at login; the Vault token has its own TTL and lifecycle. When a re-login is needed later, a new signed JWT must be minted.
 
-**Tình huống D:** Có quyền `signJwt` và login Vault thành công; có thể tự động gọi Transit encryption, cấp PKI certificate và đọc tất cả KV secrets không?
+**Scenario D:** Having `signJwt` permission and logging in to Vault succeeds; can the app automatically call Transit encryption, issue PKI certificates, and read all KV secrets?
 
-**Đáp án:** Không. Vault ACL policy quyết định quyền truy cập từng API path. IAM signJwt chỉ cho phép tạo bằng chứng danh tính phía Google, không thay thế Vault ACL.
+**Answer:** No. Vault ACL policies determine access per API path. IAM `signJwt` only enables generating Google-side identity proof; it does not replace Vault ACLs.
 
-**Tình huống E:** Trong Java, một lập trình viên gửi `"payload": {"sub": "...", "aud": "...", "exp": 1795600000}` tới Google API. Vì sao lỗi?
+**Scenario E:** In Java, a developer sends `"payload": {"sub": "...", "aud": "...", "exp": 1795600000}` to the Google API. Why does it fail?
 
-**Đáp án:** `payload` của `signJwt` phải là **chuỗi JSON** sau khi serialize claims, không phải JSON object.
+**Answer:** `signJwt`'s `payload` must be a **JSON string** after serializing the claims, not a nested JSON object.
 
-## 10. Ghi nhớ và tài liệu đối chiếu
+## 10. Takeaways and References
 
-- **Ký JWT:** `projects.serviceAccounts.signJwt` của Google IAM Service Account Credentials API nhận `payload` là **string JSON** và trả `signedJwt`, `keyId`.
-- **Claims cho Vault IAM:** `sub` chỉ service account, `aud` có dạng `vault/<role>` và `exp` là epoch seconds. JWT phải còn hạn và đáp ứng `max_jwt_exp` của Vault role.
-- **Hai lớp quyền:** Google IAM `iam.serviceAccounts.signJwt` trên service account đích cho phép ký; Vault role `type=iam` và `bound_service_accounts` quyết định login; Vault ACL policy quyết định quyền sử dụng token.
-- **Spring Vault:** `GcpIamCredentialsAuthentication` giúp làm việc với IAM Credentials API; `SessionManager` duy trì Vault token; `VaultTemplate` đọc KV, Transit/PKI khi được cấp quyền.
-- **An toàn:** ưu tiên ADC/Workload Identity và khóa do Google quản lý; tránh private key lưu dài hạn, giới hạn quyền/TTL, bảo vệ JWT và các bearer token khỏi log.
+- **JWT signing:** Google IAM Service Account Credentials API `projects.serviceAccounts.signJwt` takes `payload` as a **JSON string** and returns `signedJwt` and `keyId`.
+- **Claims for Vault IAM:** `sub` identifies the service account, `aud` has the form `vault/<role>`, and `exp` is in epoch seconds. The JWT must be unexpired and within the Vault role's `max_jwt_exp`.
+- **Two permission layers:** Google IAM `iam.serviceAccounts.signJwt` on the target service account allows signing; Vault role `type=iam` and `bound_service_accounts` control login; Vault ACL policies govern token usage.
+- **Spring Vault:** `GcpIamCredentialsAuthentication` integrates with the IAM Credentials API; `SessionManager` maintains the Vault token; `VaultTemplate` reads KV, Transit, or PKI where authorized.
+- **Security:** prefer ADC/Workload Identity and Google-managed keys; avoid long-lived private keys, scope permissions/TTLs tightly, and keep JWTs and bearer tokens out of logs.
 
-Tài liệu chính thức để kiểm tra lại khi nâng cấp hoặc đổi cấu hình:
+Official references to verify details when upgrading or changing configuration:
 
-1. [HashiCorp Vault – Google Cloud auth method](https://developer.hashicorp.com/vault/docs/auth/gcp): quy trình IAM, claims, role binding.
-2. [HashiCorp Vault – GCP auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/gcp): cấu hình auth method và role.
-3. [Google Cloud – IAM Service Account Credentials signJwt](https://docs.cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/signJwt): endpoint, permissions, định dạng request/response.
-4. [Google Cloud – Migration to Service Account Credentials API](https://docs.cloud.google.com/iam/docs/migrating-to-credentials-api): thay thế API IAM signJwt cũ.
-5. [Spring Vault – Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): GCP IAM, `GcpIamCredentialsAuthentication` và tích hợp Java.
+1. [HashiCorp Vault – Google Cloud auth method](https://developer.hashicorp.com/vault/docs/auth/gcp): IAM flow, claims, role bindings.
+2. [HashiCorp Vault – GCP auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/gcp): auth method and role configuration.
+3. [Google Cloud – IAM Service Account Credentials signJwt](https://docs.cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/signJwt): endpoint, permissions, request/response format.
+4. [Google Cloud – Migration to Service Account Credentials API](https://docs.cloud.google.com/iam/docs/migrating-to-credentials-api): replacing the deprecated IAM signJwt API.
+5. [Spring Vault – Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): GCP IAM, `GcpIamCredentialsAuthentication`, and Java integration.

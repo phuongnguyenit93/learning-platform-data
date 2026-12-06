@@ -1,125 +1,125 @@
-# Xác minh nguồn gốc artifact và bảo vệ tính toàn vẹn trước phát hành
+# Verifying Artifact Provenance and Protecting Integrity Before Release
 
-> **Chương:** Bảo mật và kiểm soát  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Security and Controls  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime requirements, resources, and risk levels. Learners practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt danh tính artifact, checksum/digest, chữ ký số, SBOM và provenance attestation.
-2. Giải thích chuỗi tin cậy từ source commit, dependency, builder, build run, artifact registry đến môi trường triển khai.
-3. Xác định các điểm có thể bị giả mạo hoặc thay đổi trong CI/CD và supply chain.
-4. Tạo và xác minh chữ ký artifact theo mô hình khóa quản lý hoặc keyless identity.
-5. Đọc provenance để kiểm tra source repository, commit, builder identity, build parameters và artifact digest.
-6. Dùng SBOM và vulnerability scan như các bằng chứng khác nhau trong release gate.
-7. Thiết kế pipeline build một lần, promote cùng digest qua các môi trường.
-8. Áp dụng policy verification trước khi deploy và tại Kubernetes admission/runtime boundary.
-9. Phòng ngừa tag mutation, dependency confusion, runner compromise, secret leakage và TOCTOU.
-10. Quản lý ngoại lệ, audit, thu hồi trust và ứng phó khi phát hiện artifact hoặc signing identity bị xâm phạm.
+1. Distinguish between artifact identity, checksums/digests, digital signatures, SBOMs, and provenance attestations.
+2. Explain the trust chain from source commit, dependencies, builder, build run, and artifact registry to the deployment environment.
+3. Identify points where tampering or alteration can occur in CI/CD and the supply chain.
+4. Create and verify artifact signatures using managed-key or keyless identity models.
+5. Read provenance to inspect the source repository, commit, builder identity, build parameters, and artifact digest.
+6. Use SBOMs and vulnerability scans as distinct forms of evidence in release gates.
+7. Design a build-once pipeline that promotes the exact same digest across environments.
+8. Apply policy verification prior to deployment and at the Kubernetes admission/runtime boundary.
+9. Prevent tag mutation, dependency confusion, runner compromise, secret leakage, and TOCTOU.
+10. Manage exceptions, audits, trust revocation, and incident response when an artifact or signing identity is compromised.
 
-## 1. Vì sao cần xác minh nguồn gốc artifact?
+## 1. Why Verify Artifact Provenance?
 
-Một lần triển khai không chỉ đưa một file hoặc container image lên production. Nó đưa vào hệ thống một artifact được tạo từ source code, dependency, build tool, runner, pipeline configuration và các tham số build.
+A deployment does not merely push a file or container image to production. It introduces into the system an artifact created from source code, dependencies, build tools, runners, pipeline configurations, and build parameters.
 
-Nếu chỉ kiểm tra tên image hoặc tag, ta chưa biết chắc artifact đó:
-- Được build từ repository nào.
-- Được tạo từ commit nào.
-- Dùng dependency và tool version nào.
-- Được build bởi pipeline/builder nào.
-- Có bị thay đổi sau build hay không.
-- Có được một identity đáng tin cậy ký hay không.
-- Có đáp ứng policy của environment sắp nhận nó hay không.
+If you check only the image name or tag, you cannot be certain:
+- Which repository built the artifact.
+- Which commit produced it.
+- Which dependencies and tool versions were used.
+- Which pipeline/builder constructed it.
+- Whether it was modified after the build.
+- Whether it was signed by a trusted identity.
+- Whether it satisfies the policies of the target environment.
 
-Ví dụ, hai image cùng mang tag **catalog-api:v17** có thể chứa hai manifest/digest khác nhau nếu tag bị ghi đè. Nếu staging đã kiểm thử image thứ nhất nhưng production kéo image thứ hai, kết quả kiểm thử không còn áp dụng cho artifact được phát hành.
+For example, two images carrying the same tag **catalog-api:v17** can hold two different manifests/digests if the tag was overwritten. If staging tested the first image while production pulls the second, test results no longer apply to the released artifact.
 
-**Xác minh nguồn gốc (provenance) trả lời artifact được tạo ra như thế nào và từ đâu. Xác minh tính toàn vẹn (integrity) trả lời nội dung có còn đúng với định danh đã được phê duyệt hay không.** Cần cả hai trước khi phát hành.
+**Provenance verification answers how and where an artifact was created. Integrity verification answers whether the content still matches the approved identity.** Both are required before release.
 
-## 2. Phân biệt các loại bằng chứng
+## 2. Distinguishing Types of Evidence
 
-Các cơ chế thường được nhắc cùng nhau nhưng giải quyết những câu hỏi khác nhau.
+These mechanisms are often mentioned together, but they answer different questions.
 
-| Cơ chế | Câu hỏi trả lời | Không tự chứng minh |
+| Mechanism | Question Answered | Does Not Prove on Its Own |
 |---|---|---|
-| Hash/checksum/digest | Nội dung có khớp với digest đã biết? | Ai tạo artifact, source có đáng tin hay không |
-| Digital signature | Identity sở hữu khóa/credential đã ký digest này? | Artifact an toàn hoặc source không độc hại |
-| Provenance attestation | Artifact được tạo từ source, builder và quy trình nào? | Builder/source tự động đáng tin nếu policy không kiểm tra |
-| SBOM | Artifact khai báo chứa những component/dependency nào? | SBOM đầy đủ tuyệt đối hoặc không có lỗ hổng |
-| Vulnerability scan | Có phát hiện vulnerability theo database/rules tại thời điểm scan? | Không có vulnerability chưa biết hoặc artifact có nguồn gốc hợp lệ |
-| Policy evaluation | Các bằng chứng có đáp ứng điều kiện release? | Mọi rủi ro runtime đều đã được loại bỏ |
+| Hash/checksum/digest | Does the content match a known digest? | Who created the artifact or whether the source is trustworthy |
+| Digital signature | Did an identity holding a key/credential sign this digest? | That the artifact is safe or the source is non-malicious |
+| Provenance attestation | From which source, builder, and process was the artifact created? | That the builder/source is automatically trustworthy if policy does not inspect it |
+| SBOM | Which components/dependencies does the artifact declare it contains? | That the SBOM is 100% complete or free of vulnerabilities |
+| Vulnerability scan | Were vulnerabilities detected per the database/rules at scan time? | That no unknown vulnerabilities exist or that the artifact has valid provenance |
+| Policy evaluation | Does the evidence satisfy release conditions? | That all runtime risks have been eliminated |
 
-### 2.1. Digest nhận diện nội dung
+### 2.1. Digests Identify Content
 
-Với OCI image, digest thường có dạng:
+For OCI images, a digest typically takes the form:
 
 ```text
 registry.example.com/catalog-api@sha256:<64-hex-character-digest>
 ```
 
-Digest được tính từ nội dung object được định danh. Nếu nội dung thay đổi thì digest tương ứng thay đổi. Khi deploy bằng digest, hệ thống yêu cầu đúng nội dung đã được tham chiếu thay vì phân giải một tag có thể thay đổi.
+A digest is computed from the content of the identified object. If the content changes, the corresponding digest changes. When deploying by digest, the system requests the exact referenced content rather than resolving a mutable tag.
 
-Cần phân biệt:
-- **Tag:** tên dễ đọc, có thể được registry cho phép cập nhật.
-- **Digest:** định danh nội dung bất biến theo hash.
-- **Signature:** bằng chứng identity đã ký một digest cụ thể.
-- **Attestation:** statement có cấu trúc gắn với subject digest.
+Key distinctions:
+- **Tag:** a human-readable name that a registry may allow to be updated.
+- **Digest:** an immutable content identifier based on a hash.
+- **Signature:** evidence that an identity signed a specific digest.
+- **Attestation:** a structured statement bound to a subject digest.
 
-Digest giúp phát hiện nội dung khác với digest đã biết, nhưng không tự nói ai đã tạo image đó.
+A digest detects content that differs from a known digest, but does not by itself state who built the image.
 
-### 2.2. Chữ ký số gắn identity với digest
+### 2.2. Digital Signatures Bind an Identity to a Digest
 
-Chữ ký số xác nhận một signer đã ký nội dung/digest tương ứng bằng private key hoặc credential. Bên xác minh dùng public key hoặc trust identity để kiểm tra.
+A digital signature confirms that a signer signed the corresponding content/digest with a private key or credential. Verifiers use a public key or trust identity to check it.
 
-Một chữ ký chỉ có ý nghĩa khi verifier biết:
-- Trust root nào được chấp nhận.
-- Identity nào được phép ký loại artifact này.
-- Credential có đúng issuer/audience/subject không.
-- Chữ ký gắn với digest nào.
-- Chứng thư hoặc key có còn hiệu lực/được tin cậy không.
-- Có bằng chứng thu hồi hoặc compromise hay không.
+A signature is meaningful only when the verifier knows:
+- Which trust root is accepted.
+- Which identities are permitted to sign this type of artifact.
+- Whether the credential has the expected issuer/audience/subject.
+- Which digest the signature is bound to.
+- Whether the certificate or key is still valid and trusted.
+- Whether there is any evidence of revocation or compromise.
 
-Chữ ký hợp lệ không đồng nghĩa artifact an toàn. Nó chứng minh mối liên hệ giữa signer và artifact theo trust policy đã chọn.
+A valid signature does not mean an artifact is safe. It proves the link between the signer and the artifact under the chosen trust policy.
 
-### 2.3. Provenance mô tả quá trình tạo artifact
+### 2.3. Provenance Describes the Build Process
 
-Provenance là bằng chứng có cấu trúc về nguồn và quy trình build. Một statement có thể mô tả:
-- Artifact digest là subject.
-- Source repository và commit.
-- Build definition và tham số.
+Provenance is structured evidence about the build source and process. A statement can describe:
+- The subject artifact digest.
+- Source repository and commit.
+- Build definition and parameters.
 - Builder identity.
-- Các dependency đã resolve.
+- Resolved dependencies.
 - Build invocation/run ID.
-- Thời điểm build và metadata liên quan.
+- Build timestamp and related metadata.
 
-Verifier cần kiểm tra các trường này với policy. Ví dụ, chỉ chấp nhận artifact được build bởi builder production, từ repository chính thức, trên protected branch và từ commit đã được review.
+Verifiers must evaluate these fields against policy. For instance, accept only artifacts built by the production builder, from the official repository, on a protected branch, and from a reviewed commit.
 
-### 2.4. SBOM mô tả thành phần
+### 2.4. SBOMs Describe Components
 
-SBOM (Software Bill of Materials) liệt kê component, package, version, dependency relationship và một số metadata khác. Các format thường gặp gồm SPDX và CycloneDX.
+An SBOM (Software Bill of Materials) lists components, packages, versions, dependency relationships, and related metadata. Common formats include SPDX and CycloneDX.
 
-SBOM giúp:
-- Tìm artifact bị ảnh hưởng khi một dependency có vulnerability mới.
-- Phân tích license.
-- Hiểu dependency trực tiếp và gián tiếp.
-- Hỗ trợ incident response và patch prioritization.
+SBOMs help:
+- Locate affected artifacts when a new vulnerability is discovered in a dependency.
+- Analyze licenses.
+- Understand direct and transitive dependencies.
+- Support incident response and patch prioritization.
 
-SBOM cần gắn với digest artifact cụ thể. SBOM tạo từ source tree nhưng không phản ánh binary cuối cùng có thể bỏ sót component được thêm ở build stage hoặc runtime packaging.
+An SBOM must be bound to a specific artifact digest. An SBOM generated from a source tree that fails to reflect the final binary may miss components added during build stages or runtime packaging.
 
-### 2.5. Scan là đánh giá theo thời điểm
+### 2.5. Scans Are Point-in-Time Assessments
 
-Vulnerability scan phụ thuộc:
-- Database vulnerability.
-- Scanner version.
-- Rule/configuration.
+Vulnerability scans depend on:
+- The vulnerability database.
+- The scanner version.
+- Rules/configuration.
 - OS/package metadata.
-- Reachability/context nếu scanner hỗ trợ.
-- Thời điểm scan.
+- Reachability/context if supported by the scanner.
+- The time of the scan.
 
-Kết quả "không tìm thấy" không có nghĩa artifact không có lỗi bảo mật. Lưu scanner version, database timestamp, policy threshold và report để có thể đánh giá lại khi threat intelligence thay đổi.
+A "no findings" result does not mean an artifact has no security flaws. Store the scanner version, database timestamp, policy thresholds, and report so it can be re-evaluated when threat intelligence changes.
 
-## 3. Chuỗi tin cậy từ source tới production
+## 3. The Trust Chain from Source to Production
 
-Một chuỗi tin cậy cơ bản:
+A basic trust chain:
 
 ```mermaid
 flowchart LR
@@ -134,199 +134,199 @@ flowchart LR
     H --> I[Running workload]
 ```
 
-Mỗi mũi tên là một điểm cần kiểm soát. Nếu runner bị xâm nhập, chữ ký có thể hợp lệ nhưng được tạo cho artifact độc hại. Nếu registry bị thay đổi, digest pinning và signature verification giúp phát hiện nội dung không khớp. Nếu admission policy bị bypass, artifact chưa xác minh vẫn có thể chạy.
+Every arrow is a control point. If the runner is compromised, a signature may be valid yet produced for a malicious artifact. If the registry is tampered with, digest pinning and signature verification detect mismatched content. If admission policy is bypassed, unverified artifacts can still run.
 
-### 3.1. Các thành phần cần xác định
+### 3.1. Components to Identify
 
-| Thành phần | Câu hỏi tin cậy |
+| Component | Trust Question |
 |---|---|
-| Source repository | Ai có quyền thay đổi code và pipeline? |
-| Commit/revision | Có review, branch protection và provenance không? |
-| Dependencies | Có pin version, checksum, source và lockfile? |
-| Build definition | Ai có thể sửa workflow/build script? |
-| Builder/runner | Có ephemeral, isolated và identity riêng? |
-| Artifact | Có digest, signature, SBOM và provenance? |
-| Registry | Có access control, retention, audit và immutability? |
-| Release controller | Có xác minh artifact trước promotion? |
-| Admission policy | Có chặn artifact thiếu hoặc sai bằng chứng? |
-| Runtime | Có theo dõi drift và image identity đang chạy? |
+| Source repository | Who has permission to modify code and pipelines? |
+| Commit/revision | Are there reviews, branch protection, and provenance? |
+| Dependencies | Are versions, checksums, sources, and lockfiles pinned? |
+| Build definition | Who can modify workflows/build scripts? |
+| Builder/runner | Is it ephemeral, isolated, and running with a distinct identity? |
+| Artifact | Does it have a digest, signature, SBOM, and provenance? |
+| Registry | Are access control, retention, auditing, and immutability in place? |
+| Release controller | Does it verify the artifact before promotion? |
+| Admission policy | Does it block artifacts missing or failing evidence? |
+| Runtime | Are drift and running image identities monitored? |
 
-### 3.2. Trust boundary
+### 3.2. Trust Boundaries
 
-Không phải mọi job trong CI đều có cùng mức tin cậy:
-- Pull request từ fork có thể chứa code chưa được tin cậy.
-- Build job có quyền publish artifact có tác động cao hơn test job.
-- Job có quyền ký artifact phải được bảo vệ nghiêm ngặt.
-- Deployment job có quyền production cần identity riêng.
-- Runner dùng chung có thể tạo rủi ro cross-job nếu không được cô lập.
+Not all CI jobs carry the same trust level:
+- Pull requests from forks may contain untrusted code.
+- Build jobs with permission to publish artifacts have higher impact than test jobs.
+- Jobs with permission to sign artifacts must be strictly protected.
+- Deployment jobs with production permissions need separate identities.
+- Shared runners can create cross-job risks if not isolated.
 
-Tách job theo quyền và trust level. Không cấp signing credential hoặc production deploy permission cho workflow chạy code tùy ý từ fork.
+Separate jobs by permission and trust level. Do not grant signing credentials or production deploy permissions to workflows running arbitrary code from forks.
 
-## 4. Bảo vệ source và build definition
+## 4. Protecting Source and Build Definitions
 
-### 4.1. Source repository
+### 4.1. Source Repositories
 
-Kiểm soát tối thiểu:
-- Protected branch.
-- Required review và status checks.
-- CODEOWNERS hoặc cơ chế review cho pipeline/security policy.
-- Commit history và audit.
-- MFA/SSO cho contributor có quyền.
-- Quy trình xử lý secret lộ trong Git.
-- Kiểm soát force push và branch deletion.
-- Xác định rõ ai được tạo release tag.
+Minimum controls:
+- Protected branches.
+- Required reviews and status checks.
+- CODEOWNERS or review mechanisms for pipelines/security policies.
+- Commit history and auditing.
+- MFA/SSO for privileged contributors.
+- Incident procedures for leaked secrets in Git.
+- Controls against force pushes and branch deletion.
+- Clear authorization on who can create release tags.
 
-Signed commit/tag có thể bổ sung bằng chứng về identity của người ký, nhưng vẫn phải kiểm tra policy review và quyền của signer. Chữ ký commit không chứng minh code an toàn.
+Signed commits/tags add evidence of the signer's identity, but review policies and signer permissions must still be checked. A commit signature does not prove the code is safe.
 
-### 4.2. Build script và workflow là code có quyền
+### 4.2. Build Scripts and Workflows Are Privileged Code
 
-Một thay đổi trong pipeline có thể:
-- Gửi secret ra ngoài.
-- Thay dependency source.
-- Bỏ qua test hoặc scanner.
-- Ký artifact khác với artifact được kiểm thử.
-- Publish tag ghi đè.
-- Tạo provenance giả.
+A change in a pipeline can:
+- Exfiltrate secrets.
+- Alter dependency sources.
+- Skip tests or scanners.
+- Sign an artifact different from the one tested.
+- Overwrite a published tag.
+- Forge provenance.
 
-Bảo vệ workflow:
-- Review riêng thay đổi trong pipeline.
-- Pin action/plugin theo immutable commit hoặc version được kiểm soát.
-- Giới hạn quyền token theo job.
-- Tách build, sign, attest và deploy.
-- Không cho PR untrusted gọi job ký.
-- Dùng protected environment cho production approval.
-- Audit thay đổi policy.
+Protecting workflows:
+- Require separate review for pipeline changes.
+- Pin actions/plugins to immutable commits or controlled versions.
+- Scope token permissions per job.
+- Separate build, sign, attest, and deploy.
+- Prevent untrusted PRs from invoking signing jobs.
+- Use protected environments for production approvals.
+- Audit policy changes.
 
-### 4.3. Build từ commit bất biến
+### 4.3. Building from Immutable Commits
 
-Release manifest nên chỉ ra commit SHA đầy đủ và artifact digest. Không build production từ branch head có thể thay đổi sau approval.
+Release manifests should reference the full commit SHA and artifact digest. Never build production from a branch head that could advance after approval.
 
-Nếu pipeline nhận tag, xác minh tag trỏ tới commit được chấp thuận. Không chỉ tin tên tag như **v17.0.0**.
+If a pipeline accepts a tag, verify that the tag points to an approved commit. Do not trust only a tag name like **v17.0.0**.
 
-## 5. Bảo vệ dependency và build inputs
+## 5. Protecting Dependencies and Build Inputs
 
-### 5.1. Pin dependency
+### 5.1. Pinning Dependencies
 
-Dùng lockfile và version constraint rõ cho:
-- Package manager.
-- Base image.
+Use lockfiles and explicit version constraints for:
+- Package managers.
+- Base images.
 - OS packages.
-- Compiler/build tool.
-- Helm chart.
-- Terraform provider/module.
-- Git submodule.
-- Build action/plugin.
-- Code generator.
+- Compilers/build tools.
+- Helm charts.
+- Terraform providers/modules.
+- Git submodules.
+- Build actions/plugins.
+- Code generators.
 
-Nếu dùng version range rộng hoặc floating tag, cùng một source commit có thể tạo artifact khác vào thời điểm khác.
+Using wide version ranges or floating tags means the same source commit can produce a different artifact at another time.
 
-### 5.2. Verify checksum và package signature
+### 5.2. Verifying Checksums and Package Signatures
 
-Khi package repository hỗ trợ checksum hoặc chữ ký:
-- Xác minh theo trust root của package source.
-- Lưu package version và digest.
-- Chỉ dùng repository được phê duyệt.
-- Chặn package source không mong muốn.
-- Ghi nhận dependency resolution trong provenance/SBOM.
+When a package repository supports checksums or signatures:
+- Verify against the package source's trust root.
+- Record package versions and digests.
+- Use only approved repositories.
+- Block unwanted package sources.
+- Record dependency resolution in provenance/SBOM.
 
-Checksum từ cùng một nguồn không độc lập với nguồn đó. Nếu attacker kiểm soát cả package và checksum được tải cùng nơi, checksum không bảo vệ khỏi source compromise.
+A checksum from the same source is not independent of that source. If an attacker controls both the package and the checksum downloaded from the same place, the checksum does not protect against source compromise.
 
-### 5.3. Dependency confusion và typosquatting
+### 5.3. Dependency Confusion and Typosquatting
 
-Rủi ro xuất hiện khi package manager chọn nhầm package public có tên trùng package nội bộ hoặc người phát triển gõ sai tên package.
+Risk arises when a package manager mistakenly selects a public package sharing an internal package's name or when a developer misspells a package name.
 
-Biện pháp:
-- Namespace/scope package nội bộ.
-- Ưu tiên private registry/proxy được quản lý.
-- Khóa package source và registry order.
-- Pin exact version và checksum.
-- Review dependency addition.
-- Theo dõi package mới và maintainer change.
-- Hạn chế egress từ build runner.
+Countermeasures:
+- Namespace/scope internal packages.
+- Prefer managed private registries/proxies.
+- Lock package sources and registry order.
+- Pin exact versions and checksums.
+- Review dependency additions.
+- Monitor new packages and maintainer changes.
+- Restrict network egress from build runners.
 
-### 5.4. Base image
+### 5.4. Base Images
 
-Base image cũng là dependency. Ghi:
-- Image name và digest.
+A base image is also a dependency. Record:
+- Image name and digest.
 - OS release.
 - Package inventory.
-- Builder/base image provenance nếu có.
+- Builder/base image provenance if available.
 - Patch policy.
-- Scan result và timestamp.
+- Scan results and timestamps.
 
-Không dùng tag mutable như **latest** làm cơ sở tái hiện. Cập nhật base image cần là một thay đổi được kiểm thử và tạo artifact mới.
+Do not use mutable tags such as **latest** as a reproducible baseline. Updating a base image must be a tested change that produces a new artifact.
 
-## 6. Build trong môi trường đáng tin cậy
+## 6. Building in a Trusted Environment
 
-### 6.1. Runner isolation
+### 6.1. Runner Isolation
 
-Build runner nên:
-- Ephemeral hoặc được tái tạo sạch sau job.
-- Cô lập filesystem và process.
-- Không chia sẻ writable cache không tin cậy.
-- Có network egress giới hạn.
-- Không chạy privileged nếu không cần.
-- Có resource/time limit.
-- Dùng identity riêng theo job.
-- Xóa workspace và credential sau khi hoàn tất.
+Build runners should be:
+- Ephemeral or cleanly recreated after each job.
+- Filesystem- and process-isolated.
+- Free of shared untrusted writable caches.
+- Restricted in network egress.
+- Non-privileged unless required.
+- Bound by resource/time limits.
+- Assigned job-specific identities.
+- Cleared of workspace files and credentials upon completion.
 
-Runner persistent có thể giữ malware, credential hoặc file bị sửa từ job trước. Nếu buộc phải dùng runner lâu dài, cần kiểm soát vệ sinh, isolation và audit chặt.
+Persistent runners can retain malware, credentials, or modified files from previous jobs. If long-lived runners are unavoidable, enforce strict hygiene, isolation, and auditing.
 
-### 6.2. Secret trong build
+### 6.2. Secrets in Builds
 
-Không truyền secret nếu build không cần. Nếu cần:
-- Cấp short-lived credential.
-- Dùng secret mount/credential broker thay vì ghi vào command line.
-- Không expose secret cho untrusted pull request.
-- Không in environment hoặc build context có secret.
-- Không nhúng credential vào image layer.
-- Thu hồi credential sau job.
-- Kiểm tra artifact và build logs để phát hiện secret leakage.
+Do not pass secrets if the build does not need them. If needed:
+- Issue short-lived credentials.
+- Use secret mounts/credential brokers instead of passing secrets on the command line.
+- Never expose secrets to untrusted pull requests.
+- Do not print environments or build contexts containing secrets.
+- Never bake credentials into image layers.
+- Revoke credentials after the job.
+- Inspect artifacts and build logs for secret leakage.
 
-Build output có thể chứa secret vô tình nếu file được copy vào image hoặc cache. Secret scanning cần kiểm tra source, build output và artifact phù hợp.
+Build outputs can accidentally include secrets if files are copied into an image or cache. Secret scanning must check source, build outputs, and relevant artifacts.
 
-### 6.3. Cache là một input
+### 6.3. Cache Is an Input
 
-Cache package/build có thể làm build nhanh hơn nhưng cũng là nguồn dữ liệu có thể bị poisoning.
+Package/build caches speed up builds, but they are also a data source vulnerable to poisoning.
 
-- Tách cache theo trust boundary.
-- Không cho untrusted job ghi cache mà trusted release job sử dụng.
-- Key cache theo dependency lockfile và tool version.
-- Xác minh checksum của downloaded artifact.
-- Xóa hoặc rotate cache khi nghi compromise.
-- Ghi rõ cache policy trong build definition.
+- Separate caches across trust boundaries.
+- Do not allow untrusted jobs to write to caches used by trusted release jobs.
+- Key caches by dependency lockfile and tool version.
+- Verify checksums of downloaded artifacts.
+- Purge or rotate caches when compromise is suspected.
+- Document cache policies explicitly in the build definition.
 
-### 6.4. Reproducible build
+### 6.4. Reproducible Builds
 
-Reproducible build hướng tới cùng source và build inputs tạo ra cùng artifact bytes/digest. Điều này hỗ trợ phát hiện build environment bị thay đổi và tăng khả năng xác minh độc lập.
+Reproducible builds aim to ensure that identical source and build inputs yield identical artifact bytes/digests. This helps detect altered build environments and enables independent verification.
 
-Không phải mọi build đều reproducible ngay:
-- Timestamp có thể thay đổi.
-- File order hoặc archive metadata có thể không ổn định.
-- Compiler/build tool có thể tạo output khác nhau.
-- Dependency có thể floating.
-- Build có thể phụ thuộc network hoặc environment variable.
+Not all builds are immediately reproducible:
+- Timestamps may vary.
+- File ordering or archive metadata may be nondeterministic.
+- Compilers/build tools may produce differing outputs.
+- Dependencies may float.
+- Builds may depend on network calls or environment variables.
 
-Pin inputs và loại bỏ nondeterminism khi có thể. Nếu chưa thể reproducible, provenance vẫn cần ghi chính xác builder và resolved dependencies; không tuyên bố reproducibility khi chưa kiểm chứng.
+Pin inputs and eliminate nondeterminism where possible. Where reproducibility is not yet achieved, provenance must still accurately record the builder and resolved dependencies; never claim reproducibility without verification.
 
-## 7. Tạo artifact bất biến và quản lý digest
+## 7. Creating Immutable Artifacts and Managing Digests
 
-### 7.1. Build một lần, promote cùng artifact
+### 7.1. Build Once, Promote the Same Artifact
 
-Quy trình khuyến nghị:
-1. Build artifact từ commit đã được chấp thuận.
-2. Tạo digest.
-3. Ký digest và tạo attestation.
-4. Quét artifact và đánh giá policy.
-5. Đưa artifact vào registry được quản lý.
-6. Promote cùng digest qua integration, staging, pre-production và production.
-7. Không rebuild chỉ vì đổi environment.
+Recommended workflow:
+1. Build the artifact from an approved commit.
+2. Obtain the digest.
+3. Sign the digest and generate attestations.
+4. Scan the artifact and evaluate policies.
+5. Store the artifact in a managed registry.
+6. Promote the exact same digest across integration, staging, pre-production, and production.
+7. Do not rebuild merely because the environment changes.
 
-Environment-specific config nên được cung cấp ngoài artifact hoặc được tạo thành artifact/config revision có version riêng.
+Environment-specific configuration should be supplied externally to the artifact or built as a separately versioned artifact/config revision.
 
-### 7.2. Tag không phải identity
+### 7.2. A Tag Is Not an Identity
 
-Ví dụ không nên dùng tag làm bằng chứng duy nhất:
+Examples of tags that must not be relied upon as sole evidence:
 
 ```text
 registry.example.com/catalog-api:stable
@@ -334,7 +334,7 @@ registry.example.com/catalog-api:production
 registry.example.com/catalog-api:latest
 ```
 
-Các tag này có thể trỏ tới digest mới. Deployment manifest nên tham chiếu digest đã được xác minh:
+These tags can be updated to point to new digests. Deployment manifests should reference verified digests:
 
 ```yaml
 apiVersion: apps/v1
@@ -356,51 +356,51 @@ spec:
           image: registry.example.com/catalog-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Digest ở ví dụ chỉ minh họa định dạng. Pipeline phải thay bằng digest thực từ build result. Nếu artifact là multi-platform OCI index, digest có thể định danh index; runtime chọn manifest con phù hợp kiến trúc theo metadata của index.
+The digest in the example illustrates format only. Pipelines must substitute the actual digest from the build result. If the artifact is a multi-platform OCI index, the digest can identify the index; the runtime selects the architecture-appropriate child manifest using index metadata.
 
-### 7.3. Kiểm tra artifact sau publish
+### 7.3. Post-Publish Artifact Checks
 
-Sau khi push:
-- Resolve digest từ registry.
-- So sánh với digest build output.
-- Kéo artifact theo digest và xác minh lại.
-- Xác minh signature/attestation gắn đúng digest.
-- Kiểm tra manifest, platform và layer.
-- Xác minh registry không thay nội dung.
-- Lưu registry URI và digest vào release manifest.
+After pushing:
+- Resolve the digest from the registry.
+- Compare it with the build output digest.
+- Pull the artifact by digest and re-verify.
+- Verify signatures/attestations are bound to that exact digest.
+- Inspect the manifest, platform, and layers.
+- Verify the registry did not alter the content.
+- Record the registry URI and digest in the release manifest.
 
-Không chỉ tin log "push succeeded" nếu pipeline chưa ghi nhận digest cuối cùng.
+Do not trust a "push succeeded" log line without recording the final resolved digest.
 
-## 8. Chữ ký artifact: key-based và keyless
+## 8. Artifact Signing: Key-Based and Keyless
 
-### 8.1. Mô hình key-based
+### 8.1. Key-Based Model
 
-Trong mô hình truyền thống:
-- Private signing key được giữ trong KMS/HSM hoặc signing service.
-- Pipeline được cấp quyền ký có kiểm soát.
-- Public key/trust bundle được phân phối tới verifier.
-- Key rotation và revocation có quy trình.
-- Access log cho mọi lần ký.
+In the traditional model:
+- Private signing keys are held in a KMS/HSM or signing service.
+- Pipelines receive controlled signing permissions.
+- Public keys/trust bundles are distributed to verifiers.
+- Key rotation and revocation follow formal procedures.
+- Access logs capture every signing operation.
 
-Không lưu private key dài hạn trong repository hoặc build image. Nếu phải dùng file key trong lab, chỉ dùng key test, giới hạn quyền và không đưa vào production.
+Never store long-lived private keys in repositories or build images. If file-based keys are used in a lab, use test keys only, restrict permissions, and never bring them into production.
 
-### 8.2. Mô hình keyless
+### 8.2. Keyless Model
 
-Keyless signing dùng identity ngắn hạn từ identity provider, thường thông qua OIDC, để ký artifact. Chữ ký có thể được ghi vào transparency log và gắn với certificate identity/issuer.
+Keyless signing uses short-lived identities from an identity provider, typically via OIDC, to sign artifacts. Signatures can be recorded in a transparency log and tied to a certificate identity/issuer.
 
-Verifier cần kiểm tra chính xác:
+Verifiers must inspect accurately:
 - OIDC issuer.
 - Certificate identity/subject.
 - Workflow/repository identity.
-- Certificate validity và trust root.
-- Transparency log inclusion/proof theo policy/tool.
+- Certificate validity and trust root.
+- Transparency log inclusion/proof per policy/tool.
 - Artifact digest.
 
-Keyless không có nghĩa là không cần trust policy. Nếu verifier chấp nhận quá rộng mọi identity từ một issuer, workflow không đáng tin vẫn có thể được chấp nhận.
+Keyless does not mean no trust policy is needed. If a verifier accepts overly broad identities from an issuer, untrusted workflows may still be accepted.
 
-### 8.3. Ví dụ ký và xác minh bằng Cosign
+### 8.3. Signing and Verifying Examples with Cosign
 
-Ví dụ key-based trong lab:
+Key-based lab example:
 
 ```text
 IMAGE="registry.example.com/catalog-api@sha256:<actual-digest>"
@@ -409,7 +409,7 @@ cosign sign --key cosign.key "$IMAGE"
 cosign verify --key cosign.pub "$IMAGE"
 ```
 
-Ví dụ keyless:
+Keyless example:
 
 ```text
 IMAGE="registry.example.com/catalog-api@sha256:<actual-digest>"
@@ -422,34 +422,34 @@ cosign verify \
   "$IMAGE"
 ```
 
-Các identity và issuer là ví dụ. Phải thay bằng identity thực của builder/workflow được phê duyệt. Cú pháp và mặc định của Cosign cần được kiểm tra theo version công cụ đang pin.
+The identities and issuers are illustrative examples. Substitute the actual approved builder/workflow identity. Check Cosign syntax and defaults against the pinned tool version.
 
-Không xác minh chỉ bằng tên repository chung nếu nhiều workflow hoặc branch có thể phát hành artifact. Policy nên xác định workflow path, ref, issuer và builder identity cụ thể.
+Do not verify using only a broad repository name if multiple workflows or branches can publish artifacts. Policy should constrain the exact workflow path, ref, issuer, and builder identity.
 
-### 8.4. Signature verification không phải vulnerability scan
+### 8.4. Signature Verification Is Not a Vulnerability Scan
 
-Signature trả lời "identity nào ký digest này?". Scanner trả lời "có vấn đề đã biết nào được phát hiện trong artifact tại thời điểm scan?". Cần cả hai policy nếu yêu cầu cả provenance và security posture.
+A signature answers "which identity signed this digest?" A scanner answers "what known issues were detected in the artifact at scan time?" Both policies are needed when both provenance and security posture are required.
 
-## 9. Provenance attestation và SLSA
+## 9. Provenance Attestation and SLSA
 
-### 9.1. Provenance nên chứa gì?
+### 9.1. What Should Provenance Contain?
 
-Một provenance statement cần liên kết:
-- Subject artifact và digest.
+A provenance statement should link:
+- Subject artifact and digest.
 - Predicate type/schema.
 - Build definition.
-- Source URI và resolved commit.
+- Source URI and resolved commit.
 - Builder identity.
 - Invocation ID.
 - Resolved dependencies.
-- Build parameters có ý nghĩa bảo mật.
-- Metadata về thời gian và môi trường build.
+- Security-relevant build parameters.
+- Build time and environment metadata.
 
-Không đưa secret, token hoặc dữ liệu nhạy cảm vào predicate.
+Do not include secrets, tokens, or sensitive data in the predicate.
 
-### 9.2. Ví dụ cấu trúc SLSA provenance
+### 9.2. Example SLSA Provenance Structure
 
-Đoạn dưới đây là minh họa rút gọn theo ý tưởng SLSA provenance; production cần tuân thủ schema/version được chọn và phát sinh từ builder đáng tin cậy:
+The snippet below is a condensed illustration of SLSA provenance concepts; production must conform to the selected schema/version and be emitted by a trusted builder:
 
 ```json
 {
@@ -491,22 +491,22 @@ Không đưa secret, token hoặc dữ liệu nhạy cảm vào predicate.
 }
 ```
 
-Verifier không nên chỉ kiểm tra JSON có mặt. Cần xác minh attestation được ký bởi builder identity được chấp nhận, subject digest khớp image đang deploy và các source/build field đáp ứng policy.
+Verifiers must not merely check that JSON is present. They must verify the attestation is signed by an accepted builder identity, the subject digest matches the deployed image, and source/build fields satisfy policy.
 
-### 9.3. SLSA là framework, không phải nhãn marketing
+### 9.3. SLSA Is a Framework, Not a Marketing Label
 
-SLSA cung cấp framework để nâng mức bảo đảm cho software supply chain, đặc biệt build provenance và build platform. Level hoặc claim chỉ có ý nghĩa khi được đánh giá theo yêu cầu cụ thể của phiên bản framework.
+SLSA provides a framework to raise assurance in the software supply chain, especially build provenance and build platforms. A level or claim is meaningful only when evaluated against the exact requirements of that framework version.
 
-Không kết luận "SLSA compliant" chỉ vì pipeline sinh một file provenance. Cần xác minh:
-- Builder đáp ứng yêu cầu tương ứng.
-- Provenance được tạo bởi platform đáng tin.
-- Source và build parameters được xác thực.
-- Build isolation và control phù hợp.
-- Attestation không thể bị job untrusted tự tạo rồi tự ký.
+Do not conclude "SLSA compliant" merely because a pipeline outputs a provenance file. Verify:
+- The builder meets the corresponding requirements.
+- Provenance is generated by a trusted platform.
+- Source and build parameters are validated.
+- Appropriate build isolation and controls are in place.
+- Attestations cannot be self-generated and self-signed by untrusted jobs.
 
-### 9.4. Verify attestation bằng Cosign
+### 9.4. Verifying Attestations with Cosign
 
-Ví dụ:
+Example:
 
 ```text
 IMAGE="registry.example.com/catalog-api@sha256:<actual-digest>"
@@ -523,94 +523,94 @@ cosign verify-attestation \
   "$IMAGE"
 ```
 
-Đây là minh họa thao tác. Cần kiểm tra version Cosign, predicate type, schema, signer identity và cách parse payload. Một attestation có thể hợp lệ về chữ ký nhưng chứa source hoặc builder không được policy cho phép.
+This illustrates the workflow. Verify the Cosign version, predicate type, schema, signer identity, and payload parsing method. An attestation can have a valid signature while containing a source or builder disallowed by policy.
 
-## 10. SBOM và vulnerability evidence
+## 10. SBOM and Vulnerability Evidence
 
-### 10.1. Gắn SBOM với artifact
+### 10.1. Binding the SBOM to the Artifact
 
-SBOM cần xác định:
+An SBOM must identify:
 - Subject artifact/digest.
-- Format và spec version.
+- Format and spec version.
 - Generator/tool version.
-- Thời điểm tạo.
+- Creation timestamp.
 - Package/component inventory.
 - Dependency relationships.
-- License metadata nếu cần.
+- License metadata if required.
 
-SBOM nên được tạo từ artifact cuối cùng hoặc build output tương ứng, không chỉ từ source manifest nếu image còn có package được thêm trong build stage.
+The SBOM should be generated from the final artifact or corresponding build output, not solely from source manifests when the image also installs packages during build stages.
 
-### 10.2. SPDX và CycloneDX
+### 10.2. SPDX and CycloneDX
 
-SPDX và CycloneDX đều có thể mô tả software components và metadata. Tổ chức cần chọn format phù hợp với toolchain và policy, đồng thời pin version/schema để parser có kết quả nhất quán.
+Both SPDX and CycloneDX can describe software components and metadata. Organizations should choose the format matching their toolchain and policy, and pin versions/schemas so parsers yield consistent results.
 
-### 10.3. Vulnerability gate
+### 10.3. Vulnerability Gates
 
-Một policy có thể xem xét:
+A policy can evaluate:
 - Severity.
 - Exploitability/known exploited status.
-- Reachability nếu scanner hỗ trợ.
+- Reachability if supported by the scanner.
 - Runtime exposure.
 - Fix availability.
-- Exception/mitigation.
-- Age của scan và vulnerability database.
+- Exceptions/mitigations.
+- Age of the scan and vulnerability database.
 
-Không nên dùng severity đơn lẻ làm quyết định tuyệt đối. Một critical vulnerability không reachable vẫn cần đánh giá; một medium vulnerability có exploit đang hoạt động trong exposed component có thể cần ưu tiên cao.
+Severity alone should not dictate absolute decisions. An unreachable critical vulnerability still needs evaluation; a medium vulnerability with an active exploit in an exposed component may require high priority.
 
-### 10.4. Scan lại khi threat intelligence đổi
+### 10.4. Rescanning When Threat Intelligence Changes
 
-Artifact digest không đổi nhưng vulnerability database có thể cập nhật. Vì vậy:
-- Lưu SBOM theo digest.
-- Lưu scan report, scanner version và DB timestamp.
-- Có thể rescan artifact đã phát hành.
-- Có policy xử lý artifact đã deploy khi xuất hiện CVE mới.
-- Liên kết CVE với service/version đang chạy.
+An artifact's digest does not change, but vulnerability databases update continuously. Therefore:
+- Store SBOMs indexed by digest.
+- Store scan reports, scanner versions, and DB timestamps.
+- Enable rescanning of already-released artifacts.
+- Maintain a policy for handling deployed artifacts when new CVEs emerge.
+- Link CVEs to running services/versions.
 
-## 11. Kiểm soát registry và artifact storage
+## 11. Registry and Artifact Storage Controls
 
-### 11.1. Registry permissions
+### 11.1. Registry Permissions
 
-Tách quyền:
-- Build job: push artifact vào repository được chỉ định.
-- Signing job: ký digest sau khi build/policy pass.
-- Release job: đọc artifact và bằng chứng.
-- Deployment identity: chỉ deploy artifact đã được phê duyệt.
-- Developer: không mặc định có quyền overwrite release artifact.
+Separate permissions:
+- Build job: push artifacts to designated repositories.
+- Signing job: sign digests after build/policy checks pass.
+- Release job: read artifacts and evidence.
+- Deployment identity: deploy only approved artifacts.
+- Developer: no default permission to overwrite release artifacts.
 
-Dùng least privilege và repository/project scope. Không chia sẻ một registry credential có quyền admin cho mọi pipeline.
+Use least privilege and repository/project scoping. Do not share a single registry credential with admin rights across all pipelines.
 
-### 11.2. Immutable tags và retention
+### 11.2. Immutable Tags and Retention
 
-Nếu registry hỗ trợ immutable tag, bật cho release namespace. Dù vậy, deploy bằng digest vẫn là lựa chọn rõ ràng hơn cho identity.
+If the registry supports immutable tags, enable them for release namespaces. Even so, deploying by digest remains the clearer identity choice.
 
-Retention cần giữ:
-- Artifact đang chạy.
-- Version trong rollback window.
-- Signature và attestation.
+Retention policies should preserve:
+- Currently running artifacts.
+- Versions within the rollback window.
+- Signatures and attestations.
 - SBOM/scan evidence.
-- Build logs và release manifest theo policy.
+- Build logs and release manifests per policy.
 
-Xóa artifact cũ quá sớm có thể làm rollback không thực hiện được. Giữ vô hạn làm tăng chi phí và bề mặt dữ liệu; đặt retention theo release/incident requirement.
+Deleting old artifacts too early can make rollback impossible. Keeping them indefinitely increases cost and data footprint; set retention according to release/incident requirements.
 
-### 11.3. Replication và mirror
+### 11.3. Replication and Mirrors
 
-Khi replicate artifact giữa region/registry:
-- Kiểm tra digest ở source và destination.
-- Bảo toàn signature/attestation hoặc referrer liên quan.
-- Xác minh metadata sau replication.
-- Không giả định copy tag bảo toàn trust evidence.
-- Ghi lại mirror URI và digest.
-- Test pull từ đúng registry mà production sẽ dùng.
+When replicating artifacts across regions/registries:
+- Verify digests at both source and destination.
+- Preserve signatures/attestations or associated referrers.
+- Verify metadata after replication.
+- Do not assume copying a tag preserves trust evidence.
+- Record mirror URIs and digests.
+- Test pulling from the exact registry production will use.
 
-### 11.4. Không tin cache hoặc mirror chỉ vì nội bộ
+### 11.4. Do Not Trust a Cache or Mirror Merely Because It Is Internal
 
-Registry nội bộ vẫn có thể bị xâm nhập hoặc misconfigure. Giữ signature verification tại release/admission boundary, audit write access và kiểm tra digest sau mirror.
+Internal registries can still be compromised or misconfigured. Keep signature verification at release/admission boundaries, audit write access, and check digests after mirroring.
 
-## 12. Release manifest và promotion cùng digest
+## 12. Release Manifests and Promoting the Same Digest
 
-### 12.1. Release manifest
+### 12.1. Release Manifest
 
-Một release record nên chứa:
+A release record should contain:
 
 ```yaml
 release:
@@ -631,103 +631,103 @@ release:
     production: pending
 ```
 
-Đây là ví dụ record; production cần dùng schema được quản lý và lưu evidence reference có thể truy xuất, không chỉ ghi trạng thái text.
+This is an example record; production must use a governed schema and store retrievable evidence references rather than plain text status flags.
 
-### 12.2. Promotion không rebuild
+### 12.2. Promoting Without Rebuilding
 
-Luồng chuẩn:
+Standard flow:
 
-1. Build artifact từ source commit được duyệt.
-2. Lấy digest từ build/push result.
-3. Tạo signature, provenance và SBOM.
-4. Verify chữ ký và provenance.
-5. Scan artifact và evaluate policy.
-6. Deploy digest vào integration.
-7. Rehearse cùng digest ở staging/pre-production.
-8. Promote digest đó lên production.
-9. Ghi release ID, digest, config revision và approval.
+1. Build artifact from an approved source commit.
+2. Retrieve the digest from the build/push result.
+3. Generate signature, provenance, and SBOM.
+4. Verify signature and provenance.
+5. Scan artifact and evaluate policies.
+6. Deploy digest to integration.
+7. Rehearse the exact same digest in staging/pre-production.
+8. Promote that digest to production.
+9. Record release ID, digest, config revision, and approval.
 
-Nếu cần rebuild do security patch hoặc config baked-in thay đổi, đó là artifact mới với digest mới và cần evidence mới.
+If a rebuild is needed due to a security patch or a change in baked-in configuration, that produces a new artifact with a new digest requiring fresh evidence.
 
-### 12.3. Image tag sau promotion
+### 12.3. Image Tags After Promotion
 
-Tag như **staging**, **candidate** hoặc **production** có thể hữu ích cho con người, nhưng deployment automation phải resolve và pin digest. Nếu tag được di chuyển sau approval, release manifest vẫn phải chỉ ra digest đã được phê duyệt.
+Tags such as **staging**, **candidate**, or **production** can be helpful for humans, but deployment automation must resolve and pin the digest. If a tag moves after approval, the release manifest must still point to the approved digest.
 
-## 13. Verification policy trước khi phát hành
+## 13. Pre-Release Verification Policies
 
-### 13.1. Policy nên kiểm tra điều gì?
+### 13.1. What Should Policies Check?
 
-Một release gate có thể yêu cầu:
+A release gate can require:
 
-- Artifact reference dùng digest, không chỉ tag.
-- Signature hợp lệ.
-- Signer identity đúng repository/workflow/issuer.
-- Provenance subject digest khớp artifact.
-- Source repository và commit được cho phép.
-- Builder identity nằm trong allowlist.
-- Build type/workflow version được phê duyệt.
-- SBOM tồn tại và gắn đúng digest.
-- Vulnerability scan còn mới và đạt threshold.
-- License policy đạt hoặc có exception.
-- Artifact đã qua stage bắt buộc.
-- Approval hợp lệ cho environment.
-- Release manifest không bị thay đổi sau approval.
+- Artifact references use a digest, not solely a tag.
+- Valid signature.
+- Signer identity matches repository/workflow/issuer.
+- Provenance subject digest matches the artifact.
+- Source repository and commit are permitted.
+- Builder identity is on the allowlist.
+- Build type/workflow version is approved.
+- SBOM exists and binds to the exact digest.
+- Vulnerability scan is recent and meets thresholds.
+- License policy passes or has an exception.
+- Artifact has passed mandatory stages.
+- Valid approval exists for the target environment.
+- Release manifest has not changed after approval.
 
-### 13.2. Policy-as-code
+### 13.2. Policy-as-Code
 
-Policy cần version hóa và review như source code. Có thể dùng OPA/Gatekeeper, Kyverno, admission controller, CI policy engine hoặc release orchestration service.
+Policies must be versioned and reviewed like source code. Implementations may use OPA/Gatekeeper, Kyverno, admission controllers, CI policy engines, or release orchestration services.
 
-Policy phải xác định:
-- Subject cần verify.
+Policy must specify:
+- Subject to verify.
 - Trust roots.
 - Allowed signer identities.
-- Predicate types và schema versions.
+- Predicate types and schema versions.
 - Required source/build fields.
 - Vulnerability thresholds.
 - Exception scope/expiry.
-- Failure behavior khi registry/verification service unavailable.
+- Failure behavior when registries/verification services are unavailable.
 
-Không hard-code policy chỉ dựa vào tag hoặc repository name. Dùng digest và identity claims đã xác thực.
+Do not hard-code policies based solely on tags or repository names. Use digests and verified identity claims.
 
-### 13.3. Fail closed và availability
+### 13.3. Fail Closed and Availability
 
-Nếu verifier hoặc registry không truy cập được:
-- Production deployment thường nên fail closed nếu chưa có bằng chứng tin cậy.
-- Có thể cache trust metadata đã xác minh theo policy và thời hạn.
-- Cần định nghĩa behavior khi transparency log tạm unavailable.
-- Emergency override phải có người có thẩm quyền, expiry và audit.
+If a verifier or registry is unreachable:
+- Production deployments should generally fail closed when trust evidence cannot be verified.
+- Verified trust metadata may be cached according to policy and TTLs.
+- Behavior during temporary transparency log outages must be defined.
+- Emergency overrides require an authorized approver, expiry, and audit logging.
 
-Không biến outage của verification service thành lý do tự động bỏ qua kiểm tra.
+Do not turn a verification service outage into a reason to bypass checks automatically.
 
-## 14. Xác minh tại Kubernetes admission và runtime
+## 14. Verification at Kubernetes Admission and Runtime
 
-### 14.1. CI verification không đủ
+### 14.1. CI Verification Is Not Enough
 
-Một pipeline có thể verify artifact nhưng manifest bị sửa sau đó, hoặc một actor khác tạo Pod ngoài pipeline. Admission boundary giúp áp policy với mọi workload được tạo trong cluster.
+A pipeline may verify an artifact, only for the manifest to be modified afterward, or another actor may create Pods outside the pipeline. Admission boundaries enforce policies across all workloads created in the cluster.
 
-Admission policy có thể kiểm tra:
-- Image reference dùng digest.
-- Signature hợp lệ theo trust policy.
-- Provenance/attestation đủ điều kiện.
-- Namespace/environment có policy tương ứng.
-- Image registry nằm trong allowlist.
-- Không cho workload dùng image không được phê duyệt.
+Admission policies can verify:
+- Image references use digests.
+- Signatures are valid per trust policy.
+- Provenance/attestations meet conditions.
+- Namespace/environment has the corresponding policy.
+- Image registry is on the allowlist.
+- Workloads cannot run unapproved images.
 
-### 14.2. Admission controller
+### 14.2. Admission Controllers
 
-Có thể triển khai verifier/attestation policy bằng công cụ như policy engine hoặc image verification controller. Cần kiểm tra:
-- Controller có hỗ trợ đúng OCI format và signature backend?
-- Referrer/attestation được tìm ở registry nào?
-- Có verify certificate identity và issuer không?
-- Có cache và timeout behavior?
-- Failure policy là Fail hay Ignore?
-- Namespace selector có bao phủ đúng workload?
-- Có hỗ trợ multi-arch digest và mirror?
-- Policy update có được review/test?
+Verifier/attestation policies can be deployed via a policy engine or image verification controller. Verify:
+- Does the controller support the right OCI format and signature backend?
+- Which registry is queried for referrers/attestations?
+- Does it verify certificate identity and issuer?
+- What are its cache and timeout behaviors?
+- Is the failure policy set to `Fail` or `Ignore`?
+- Do namespace selectors cover the intended workloads?
+- Does it support multi-arch digests and mirrors?
+- Are policy updates reviewed and tested?
 
-Không coi chỉ cài admission controller là đủ. Phải thử cả artifact hợp lệ, thiếu signature, sai signer, provenance sai subject và verifier unavailable.
+Do not assume merely installing an admission controller suffices. Test valid artifacts, missing signatures, wrong signers, mismatched provenance subjects, and unavailable verifiers.
 
-### 14.3. Ví dụ policy logic
+### 14.3. Example Policy Logic
 
 Pseudocode:
 
@@ -743,278 +743,277 @@ for each container image in admitted workload:
     reject if evidence is expired or policy fails
 ```
 
-Đây là logic mô tả, không phải cú pháp hoàn chỉnh của một admission product. Implementation cần map đúng API và semantics của công cụ.
+This describes logical intent rather than the exact syntax of a specific admission product. Implementations must map accurately to the chosen tool's API and semantics.
 
-### 14.4. Runtime drift
+### 14.4. Runtime Drift
 
-Admission kiểm tra lúc tạo workload. Sau đó cần:
-- Theo dõi image digest đang chạy.
-- Đối chiếu với release manifest.
-- Phát hiện workload được tạo ngoài pipeline.
-- Theo dõi image pull error hoặc mirror mismatch.
-- Audit thay đổi Pod template.
-- Cảnh báo khi workload chạy digest không còn được policy cho phép.
+Admission checks occur at workload creation time. Afterward, you must:
+- Monitor running image digests.
+- Reconcile against release manifests.
+- Detect workloads created outside pipelines.
+- Monitor image pull errors or mirror mismatches.
+- Audit Pod template changes.
+- Alert when workloads run digests no longer permitted by policy.
 
-Kubernetes status có thể hiển thị image ID/digest được runtime sử dụng; đối chiếu với desired image digest và registry evidence. Không chỉ so sánh tag.
+Kubernetes status exposes the image ID/digest used by the runtime; compare it against the desired image digest and registry evidence rather than comparing tags alone.
 
-## 15. TOCTOU và các điểm kiểm tra phải gắn cùng digest
+## 15. TOCTOU and Binding Checkpoints to the Same Digest
 
-TOCTOU (time-of-check to time-of-use) xảy ra khi artifact được kiểm tra và artifact được triển khai không còn là cùng một đối tượng.
+TOCTOU (time-of-check to time-of-use) occurs when the verified artifact and the deployed artifact are no longer the same object.
 
-Ví dụ:
-1. Pipeline scan tag **catalog-api:candidate**.
-2. Tag bị ghi đè sau scan.
-3. Deployment kéo tag mới.
-4. Production chạy artifact chưa được scan.
+Example:
+1. Pipeline scans tag **catalog-api:candidate**.
+2. The tag is overwritten after scanning.
+3. Deployment pulls the updated tag.
+4. Production runs an unscanned artifact.
 
-Giảm rủi ro:
-- Resolve tag thành digest ngay sau build.
-- Scan, sign, attest và verify theo digest.
-- Release manifest lưu digest.
-- Deploy bằng digest.
-- Admission verify đúng digest trong Pod spec.
-- Không resolve lại tag sau approval.
-- Xác minh digest sau mirror/replication.
-- Bảo vệ release manifest và approval record khỏi sửa đổi.
+Risk mitigation:
+- Resolve tags to digests immediately after build.
+- Scan, sign, attest, and verify by digest.
+- Store the digest in the release manifest.
+- Deploy by digest.
+- Verify the exact digest inside the Pod spec at admission.
+- Never re-resolve tags after approval.
+- Verify digests after mirroring/replication.
+- Protect release manifests and approval records from tampering.
 
-Cùng nguyên tắc áp dụng cho Helm chart, package, function bundle và binary: dùng content digest/checksum, signature và immutable release record.
+The same principle applies to Helm charts, packages, function bundles, and binaries: use content digests/checksums, signatures, and immutable release records.
 
-## 16. Bảo vệ các loại artifact ngoài container image
+## 16. Protecting Artifact Types Beyond Container Images
 
-| Artifact | Định danh nội dung | Bằng chứng nên lưu |
+| Artifact | Content Identifier | Evidence to Store |
 |---|---|---|
 | Container image | OCI digest | Signature, provenance, SBOM, scan |
 | Helm chart | Package digest | Signature/provenance, chart version, values review |
-| Terraform module/provider | Version + package checksum | Source provenance, provider lockfile, signature nếu hỗ trợ |
+| Terraform module/provider | Version + package checksum | Source provenance, provider lockfile, signature if supported |
 | Function ZIP/bundle | SHA-256 checksum | Signature, source/build provenance, SBOM |
 | VM image | Image ID/content digest | Build provenance, package inventory, scan |
 | Static asset bundle | Archive/content digest | Signature, source commit, build attestation |
 | Binary/library | SHA-256/package digest | Signature, provenance, SBOM, license scan |
 | ML model artifact | Model file digest | Dataset/model lineage, builder identity, evaluation evidence |
 
-Không phải mọi registry hoặc ecosystem hỗ trợ cùng một signature/attestation standard. Khi thiếu native referrer, có thể lưu sidecar metadata trong evidence store có access control và binding digest rõ.
+Not every registry or ecosystem supports the same signature/attestation standard. Where native referrers are absent, store sidecar metadata in an access-controlled evidence store with explicit digest bindings.
 
-## 17. Ứng phó khi phát hiện artifact hoặc signer bị xâm phạm
+## 17. Responding When an Artifact or Signer Is Compromised
 
-### 17.1. Artifact digest bị nghi ngờ
+### 17.1. Suspected Artifact Digest
 
-1. Đánh dấu digest không còn được phép promote.
-2. Chặn deploy mới qua release/admission policy.
-3. Tìm mọi environment đang chạy digest đó.
-4. Xác định source commit, builder run, signer và dependency.
-5. Giữ lại artifact, provenance, SBOM, scan report và log phục vụ điều tra.
-6. Dừng hoặc cô lập workload theo mức độ ảnh hưởng.
-7. Build artifact mới từ source đã kiểm tra.
-8. Ký/attest lại bằng trust identity sạch.
-9. Re-deploy theo incident plan.
-10. Đánh giá credential, cache, registry và pipeline có thể bị lộ.
+1. Mark the digest as disallowed for promotion.
+2. Block new deployments via release/admission policies.
+3. Locate all environments currently running that digest.
+4. Identify the source commit, builder run, signer, and dependencies.
+5. Preserve artifacts, provenance, SBOMs, scan reports, and logs for investigation.
+6. Stop or isolate workloads according to impact severity.
+7. Build a new artifact from verified source.
+8. Re-sign/re-attest with a clean trusted identity.
+9. Re-deploy per the incident plan.
+10. Evaluate potentially exposed credentials, caches, registries, and pipelines.
 
-Không xóa evidence trước khi hoàn tất điều tra.
+Do not delete evidence before completing the investigation.
 
-### 17.2. Signing key hoặc OIDC identity bị compromise
+### 17.2. Compromised Signing Key or OIDC Identity
 
-- Thu hồi hoặc disable credential/key theo quy trình.
-- Cập nhật trust policy để loại signer bị ảnh hưởng.
-- Xác định khoảng thời gian và digest đã được signer phát hành.
-- Kiểm tra transparency log và audit.
-- Re-verify artifact cần giữ lại bằng trust root mới.
-- Rotate credential và giảm quyền.
-- Kiểm tra pipeline/workflow thay đổi.
-- Tạo lại signature/attestation sau khi xác minh nguồn.
+- Revoke or disable the credential/key per procedure.
+- Update trust policies to exclude the affected signer.
+- Determine the time window and digests issued by that signer.
+- Inspect transparency logs and audits.
+- Re-verify retained artifacts against the new trust root.
+- Rotate credentials and reduce privileges.
+- Inspect pipelines/workflows for unauthorized changes.
+- Re-generate signatures/attestations after verifying sources.
 
-Nếu signer identity là một workflow rộng, thu hẹp trust policy theo repository, workflow path, branch/ref và environment.
+If the signer identity was a broad workflow, narrow trust policies to specific repositories, workflow paths, branches/refs, and environments.
 
-### 17.3. Vulnerability mới được công bố
+### 17.3. Newly Disclosed Vulnerabilities
 
-Artifact có thể có signature và provenance hoàn toàn hợp lệ nhưng sau đó xuất hiện CVE mới. Quy trình:
-- Tìm artifact theo SBOM/component.
-- Xác định version đang chạy.
-- Đánh giá exploitability và exposure.
-- Xác định fix/mitigation.
-- Build artifact mới.
-- Scan lại.
-- Promote/rollback theo incident priority.
-- Cập nhật exception và expiry nếu chưa thể patch ngay.
+An artifact can have completely valid signatures and provenance yet later be affected by a new CVE. Process:
+- Locate affected artifacts via SBOM/components.
+- Identify running versions.
+- Assess exploitability and exposure.
+- Determine a fix/mitigation.
+- Build a new artifact.
+- Re-scan.
+- Promote/rollback according to incident priority.
+- Update exceptions and expiries if immediate patching is not possible.
 
-Provenance không thay thế vulnerability management.
+Provenance does not replace vulnerability management.
 
-## 18. Quản lý ngoại lệ và audit
+## 18. Managing Exceptions and Audits
 
-### 18.1. Exception phải có phạm vi và thời hạn
+### 18.1. Exceptions Must Have Scope and Expiration
 
-Nếu một artifact chưa đáp ứng policy nhưng cần phát hành khẩn cấp, exception nên ghi:
-- Artifact digest chính xác.
+If an artifact does not pass policy yet requires emergency release, the exception must record:
+- Exact artifact digest.
 - Service/environment.
-- Policy nào được miễn.
-- Lý do và incident/change ID.
-- Risk owner và approver.
-- Mitigation/compensating control.
-- Expiry timestamp.
-- Điều kiện đóng exception.
+- Which policy is waived.
+- Justification and incident/change ID.
+- Risk owner and approver.
+- Mitigations/compensating controls.
+- Expiration timestamp.
+- Closure conditions.
 
-Không tạo wildcard exception cho toàn repository hoặc tag mutable.
+Never create wildcard exceptions for an entire repository or mutable tag.
 
-### 18.2. Audit trail
+### 18.2. Audit Trail
 
-Lưu:
-- Source commit và review.
+Store:
+- Source commit and review.
 - Build run ID/builder identity.
 - Artifact digest.
 - Signature verification result.
 - Provenance verification result.
-- SBOM/scan reference và timestamp.
+- SBOM/scan references and timestamps.
 - Policy version/result.
 - Approval identity/time.
-- Environment và deployment revision.
+- Environment and deployment revision.
 - Rollback/promotion events.
-- Exception và revoke events.
+- Exception and revocation events.
 
-Audit record phải cho phép trả lời "artifact nào đang chạy, được build từ đâu, ai ký, ai phê duyệt và policy version nào đã cho phép?".
+Audit records must answer: "which artifact is running, where was it built, who signed it, who approved it, and which policy version permitted it?"
 
-## 19. Ví dụ thực hành: phát hành Catalog API có provenance
+## 19. Hands-On Example: Releasing Catalog API with Provenance
 
-### 19.1. Bối cảnh
+### 19.1. Scenario
 
-Catalog API được build từ repository chính thức. Production chỉ chấp nhận image:
-- Được build bởi release workflow đã bảo vệ.
-- Từ protected branch.
-- Có digest cố định.
-- Có signature từ identity được phép.
-- Có SLSA provenance với subject khớp digest.
-- Có SBOM.
-- Không vi phạm vulnerability/license policy.
-- Được deploy bằng cùng digest đã qua staging.
+Catalog API is built from the official repository. Production accepts only images that:
+- Are built by the protected release workflow.
+- Come from a protected branch.
+- Have an immutable digest.
+- Carry a signature from an approved identity.
+- Have SLSA provenance whose subject matches the digest.
+- Have an SBOM.
+- Do not violate vulnerability/license policies.
+- Are deployed using the same digest validated in staging.
 
 ### 19.2. Pipeline
 
-1. Review và merge source commit.
-2. Build trong ephemeral trusted runner.
-3. Resolve dependency từ lockfile và registry được duyệt.
+1. Review and merge source commit.
+2. Build in an ephemeral trusted runner.
+3. Resolve dependencies from lockfiles and approved registries.
 4. Build OCI image.
-5. Push image và lấy digest.
-6. Generate SBOM từ artifact.
-7. Generate provenance từ trusted builder.
-8. Ký image digest và attest evidence.
-9. Verify signature identity và provenance subject.
-10. Scan image và evaluate policy.
-11. Deploy digest vào integration/staging.
+5. Push image and capture digest.
+6. Generate SBOM from the artifact.
+7. Generate provenance from the trusted builder.
+8. Sign the image digest and attest evidence.
+9. Verify signature identity and provenance subject.
+10. Scan image and evaluate policy.
+11. Deploy digest to integration/staging.
 12. Rehearse rollout/rollback.
-13. Production gate verify lại evidence.
-14. Deploy đúng digest.
-15. Admission controller kiểm tra image khi workload được tạo.
-16. Lưu release manifest và audit trail.
+13. Production gate re-verifies evidence.
+14. Deploy the exact digest.
+15. Admission controller validates the image upon workload creation.
+16. Store release manifest and audit trail.
 
-### 19.3. Điều kiện từ chối
+### 19.3. Rejection Conditions
 
-Từ chối phát hành nếu:
-- Image chỉ được tham chiếu bằng tag.
-- Digest build output khác digest registry.
-- Signature sai identity hoặc issuer.
-- Provenance subject không khớp digest.
-- Source commit không thuộc repository/branch được phép.
-- Builder không nằm trong allowlist.
-- SBOM thiếu hoặc gắn nhầm artifact.
-- Scan quá cũ hoặc vượt threshold.
-- Release manifest thay đổi sau approval.
-- Admission verifier không thể xác minh theo policy.
+Reject the release if:
+- The image is referenced only by tag.
+- Build output digest differs from registry digest.
+- Signature has the wrong identity or issuer.
+- Provenance subject does not match the digest.
+- Source commit is not from an authorized repository/branch.
+- Builder is not on the allowlist.
+- SBOM is missing or bound to the wrong artifact.
+- Scan is stale or exceeds thresholds.
+- Release manifest changed after approval.
+- Admission verifier cannot verify per policy.
 
 ### 19.4. Rollback
 
-Rollback cần:
-- Chọn digest trước đã được verify.
-- Kiểm tra provenance/signature còn được trust.
-- Kiểm tra schema/config tương thích.
-- Deploy digest cũ theo rollout strategy phù hợp.
-- Xác minh runtime image ID.
-- Ghi rollback release ID.
-- Không dùng lại tag cũ mà chưa resolve digest.
+Rollback requires:
+- Selecting a previously verified digest.
+- Checking that provenance/signature are still trusted.
+- Checking schema/config compatibility.
+- Deploying the older digest via the appropriate rollout strategy.
+- Verifying runtime image ID.
+- Recording the rollback release ID.
+- Avoiding reusing an old tag without resolving its digest.
 
-Nếu digest cũ bị thu hồi vì compromise hoặc vulnerability, không được rollback về nó chỉ vì từng chạy ổn. Chọn một artifact đã được xác minh khác hoặc forward fix.
+If an older digest was revoked due to compromise or vulnerability, never roll back to it merely because it used to run stably. Choose another verified artifact or apply a forward fix.
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Verification Question | Evidence |
 |---|---|---|
-| Source | Repository/commit có được duyệt? | Commit SHA và review |
-| Pipeline | Build definition có được bảo vệ? | Workflow revision |
-| Builder | Runner/builder identity có đáng tin? | Builder attestation |
-| Dependencies | Lockfile/source/checksum đã xác minh? | Dependency resolution |
-| Artifact | Có digest bất biến? | Registry digest |
-| Signature | Chữ ký hợp lệ và signer đúng? | Verify report |
-| Provenance | Subject/source/builder/build params đúng? | Provenance attestation |
-| SBOM | SBOM gắn với digest cuối? | SPDX/CycloneDX report |
-| Vulnerability | Scan đủ mới và đạt policy? | Scanner report/timestamp |
-| License | License policy đạt? | License report/exception |
-| Registry | Quyền push/pull/retention đúng? | Registry audit/config |
-| Promotion | Staging và production dùng cùng digest? | Release manifest |
-| Admission | Cluster verify cùng policy? | Admission test |
-| Runtime | Image đang chạy khớp digest? | Runtime inventory |
-| Exception | Có owner, scope, expiry? | Exception record |
-| Rollback | Digest cũ còn trust và tương thích? | Rollback rehearsal |
-| Audit | Có thể truy vết toàn chuỗi? | Release audit record |
+| Source | Are the repository/commit approved? | Commit SHA and review |
+| Pipeline | Is the build definition protected? | Workflow revision |
+| Builder | Is the runner/builder identity trustworthy? | Builder attestation |
+| Dependencies | Are lockfiles/sources/checksums verified? | Dependency resolution |
+| Artifact | Does it have an immutable digest? | Registry digest |
+| Signature | Is the signature valid and signer expected? | Verification report |
+| Provenance | Do subject/source/builder/build params match? | Provenance attestation |
+| SBOM | Is the SBOM bound to the final digest? | SPDX/CycloneDX report |
+| Vulnerability | Is the scan fresh and within policy? | Scanner report/timestamp |
+| License | Does license policy pass? | License report/exception |
+| Registry | Are push/pull/retention permissions right? | Registry audit/config |
+| Promotion | Do staging and production use the same digest? | Release manifest |
+| Admission | Does the cluster enforce the same policy? | Admission test |
+| Runtime | Do running images match the digest? | Runtime inventory |
+| Exception | Are owner, scope, and expiry defined? | Exception record |
+| Rollback | Is the older digest still trusted and compatible? | Rollback rehearsal |
+| Audit | Is the entire chain traceable? | Release audit record |
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-1. **Chỉ dùng tag để xác định artifact.** Tag có thể thay đổi; deploy theo digest.
-2. **Tin checksum như bằng chứng nguồn gốc.** Hash chỉ nhận diện nội dung; cần signature và provenance.
-3. **Tin chữ ký hợp lệ đồng nghĩa code an toàn.** Signer có thể build code độc hại; kiểm tra source, builder và policy.
-4. **Chấp nhận mọi signer từ cùng OIDC issuer.** Trust quá rộng; ràng buộc identity vào repository/workflow/ref cụ thể.
-5. **Tạo provenance thủ công trong job untrusted.** Attestation có thể bị làm giả; dùng trusted builder phát hành evidence.
-6. **Không bind attestation với subject digest.** Evidence có thể thuộc artifact khác; kiểm tra digest chính xác.
-7. **Tạo SBOM từ source nhưng không kiểm tra artifact cuối.** Package được thêm khi build có thể bị bỏ sót; tạo/đối chiếu SBOM cho artifact.
-8. **Coi SBOM là danh sách đầy đủ tuyệt đối.** Tool và ecosystem có thể thiếu dữ liệu; ghi generator/version và coverage.
-9. **Coi scan pass là bảo đảm không có CVE.** Database thay đổi và zero-day tồn tại; lưu timestamp và rescan.
-10. **Dùng cache chung giữa PR untrusted và release trusted.** Cache poisoning có thể ảnh hưởng build; tách trust boundary.
-11. **Đưa signing key vào repository hoặc image.** Key có thể bị lộ; dùng KMS/HSM hoặc keyless identity.
-12. **Cho pull request fork dùng production secret.** Code untrusted có thể exfiltrate; tách workflow và quyền.
-13. **Build lại image ở production.** Artifact khác với bản đã kiểm thử; promote cùng digest.
-14. **Copy image sang mirror nhưng không kiểm tra digest.** Nội dung/referrer có thể không được bảo toàn; verify ở registry đích.
-15. **Verify ở CI nhưng không có admission control.** Actor khác có thể tạo workload ngoài pipeline; enforce tại cluster boundary.
-16. **Bỏ qua TOCTOU giữa scan và deploy.** Tag bị ghi đè sau scan; scan/sign/attest/deploy theo digest.
-17. **Không bảo vệ pipeline configuration.** Attacker sửa workflow để ký artifact tùy ý; review và pin action.
-18. **Không có key/identity rotation plan.** Credential compromise kéo dài; định nghĩa revoke, rotate và re-verify.
-19. **Xóa artifact cũ trước khi rollback window kết thúc.** Không thể phục hồi; retention theo release policy.
-20. **Rollback về digest đã bị thu hồi.** Artifact cũ có thể không còn đáng tin; verify trust và vulnerability trước rollback.
-21. **Không có audit record liên kết commit-build-digest-deploy.** Khó điều tra; lưu release manifest và evidence.
-22. **Exception không có expiry.** Policy bị vô hiệu lâu dài; giới hạn digest, scope, owner và thời hạn.
+1. **Using only tags to identify artifacts.** Tags can mutate; deploy by digest.
+2. **Trusting checksums as proof of origin.** Hashes only identify content; signatures and provenance are required.
+3. **Equating a valid signature with safe code.** A signer could build malicious code; check source, builder, and policies.
+4. **Accepting any signer from the same OIDC issuer.** Trust is too broad; bind identity to specific repositories/workflows/refs.
+5. **Generating provenance manually in untrusted jobs.** Attestations can be forged; rely on trusted builders to emit evidence.
+6. **Failing to bind attestations to the subject digest.** Evidence might belong to another artifact; verify exact digests.
+7. **Generating SBOMs from source without inspecting the final artifact.** Build-time packages can be missed; generate/reconcile SBOMs for the final artifact.
+8. **Treating an SBOM as an infallible inventory.** Tools and ecosystems can omit data; record generator/version and coverage.
+9. **Treating a passing scan as a guarantee of zero CVEs.** Databases evolve and zero-days exist; record timestamps and rescan.
+10. **Sharing caches between untrusted PRs and trusted releases.** Cache poisoning can taint builds; isolate trust boundaries.
+11. **Storing signing keys in repositories or images.** Keys can leak; use KMS/HSM or keyless identities.
+12. **Exposing production secrets to forked pull requests.** Untrusted code can exfiltrate them; isolate workflows and permissions.
+13. **Rebuilding images for production.** Produces an artifact different from what was tested; promote the same digest.
+14. **Copying images to mirrors without checking digests.** Content or referrers may not be preserved; verify at the destination registry.
+15. **Verifying in CI without admission controls.** Other actors can create workloads outside pipelines; enforce at the cluster boundary.
+16. **Ignoring TOCTOU between scan and deploy.** Tags can be overwritten post-scan; scan/sign/attest/deploy by digest.
+17. **Failing to protect pipeline configurations.** Attackers can edit workflows to sign arbitrary artifacts; review and pin actions.
+18. **Lacking a key/identity rotation plan.** Prolongs credential compromise; define revocation, rotation, and re-verification.
+19. **Deleting old artifacts before the rollback window ends.** Breaks recovery; retain per release policy.
+20. **Rolling back to revoked digests.** Older artifacts may no longer be trusted; verify trust and vulnerabilities before rolling back.
+21. **Lacking audit records linking commit-build-digest-deploy.** Impairs investigations; preserve release manifests and evidence.
+22. **Creating exceptions without expiration.** Permanently disables policy; restrict by digest, scope, owner, and duration.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Digest khác tag ở điểm nào?
+**Question 1.** How does a digest differ from a tag?
 
-*Gợi ý trả lời:* Tag là tên có thể được cập nhật để trỏ sang nội dung khác. Digest định danh nội dung theo hash và phù hợp để pin artifact đã kiểm thử.
+*Answer guide:* A tag is a name that can be updated to point to different content. A digest identifies content via hash and is suited to pinning tested artifacts.
 
-**Câu 2.** Chữ ký số chứng minh điều gì và không chứng minh điều gì?
+**Question 2.** What does a digital signature prove and what does it not prove?
 
-*Gợi ý trả lời:* Nó liên kết signer identity/key với digest theo trust policy. Nó không chứng minh code an toàn hoặc builder/source đáng tin nếu chưa kiểm tra thêm.
+*Answer guide:* It links a signer identity/key to a digest under a trust policy. It does not prove code is safe or that the builder/source is trustworthy without further checks.
 
-**Câu 3.** Provenance cần subject digest để làm gì?
+**Question 3.** Why does provenance require a subject digest?
 
-*Gợi ý trả lời:* Để chứng minh các claim về source/builder/build run áp dụng cho đúng artifact đang xác minh, tránh dùng nhầm evidence của image khác.
+*Answer guide:* To prove that claims about source/builder/build run apply to the exact artifact being verified, preventing misuse of evidence from another image.
 
-**Câu 4.** SBOM và vulnerability scan khác nhau thế nào?
+**Question 4.** How do SBOMs and vulnerability scans differ?
 
-*Gợi ý trả lời:* SBOM liệt kê component/dependency; scanner đối chiếu artifact với vulnerability database/rules tại một thời điểm. Hai loại bằng chứng bổ sung cho nhau.
+*Answer guide:* An SBOM lists components/dependencies; a scanner checks an artifact against vulnerability databases/rules at a specific point in time. The two forms of evidence complement each other.
 
-**Câu 5.** Vì sao cần pin digest xuyên staging và production?
+**Question 5.** Why pin digests across staging and production?
 
-*Gợi ý trả lời:* Để production chạy đúng nội dung đã kiểm thử và được ký/attest, không phụ thuộc tag có thể thay đổi.
+*Answer guide:* So production runs the exact content that was tested and signed/attested, independent of mutable tags.
 
-**Câu 6.** Keyless signing có loại bỏ nhu cầu trust policy không?
+**Question 6.** Does keyless signing eliminate the need for a trust policy?
 
-*Gợi ý trả lời:* Không. Verifier vẫn phải kiểm tra issuer, certificate identity, workflow/repository/ref và trust root cụ thể.
+*Answer guide:* No. Verifiers must still check specific issuers, certificate identities, workflows/repositories/refs, and trust roots.
 
-**Câu 7.** Vì sao CI verification chưa đủ để bảo vệ cluster?
+**Question 7.** Why is CI verification alone insufficient to protect a cluster?
 
-*Gợi ý trả lời:* Workload có thể được tạo từ đường khác hoặc manifest bị sửa sau CI. Admission policy xác minh image tại boundary tạo workload.
+*Answer guide:* Workloads may be created via other paths or manifests modified after CI. Admission policies verify images at the workload creation boundary.
 
-**Câu 8.** Nếu vulnerability mới được công bố cho một artifact đã ký và đang chạy, nên làm gì?
+**Question 8.** What should be done if a new vulnerability is disclosed for a signed, running artifact?
 
-*Gợi ý trả lời:* Dùng SBOM tìm artifact bị ảnh hưởng, đánh giá exposure, tạo bản sửa, scan lại và triển khai theo incident policy. Signature/provenance hợp lệ không làm artifact miễn nhiễm với vulnerability mới.
+*Answer guide:* Use SBOMs to locate affected artifacts, assess exposure, build a fix, rescan, and deploy per incident policy. Valid signatures/provenance do not immunize artifacts against newly disclosed vulnerabilities.
 
-## Kết luận
+## Conclusion
 
-Bảo vệ artifact trước phát hành cần một chuỗi bằng chứng nối source commit, dependency, trusted builder, artifact digest, signature, provenance, SBOM, scan result và deployment record. Digest nhận diện nội dung; signature gắn nội dung với signer; provenance mô tả quá trình tạo; SBOM và scan hỗ trợ đánh giá thành phần cùng rủi ro đã biết. Không một bằng chứng riêng lẻ nào thay thế toàn bộ chuỗi.
+Protecting artifacts before release requires a chain of evidence connecting the source commit, dependencies, trusted builder, artifact digest, signature, provenance, SBOM, scan results, and deployment records. A digest identifies content; a signature binds content to a signer; provenance describes creation; SBOMs and scans support component and known-risk evaluation. No single piece of evidence replaces the whole chain.
 
-Build một lần và promote cùng digest, xác minh evidence ở release gate và admission boundary, giới hạn quyền của runner/signer/registry, đồng thời quản lý TOCTOU, exception, retention và key rotation. Khi rollback, xác minh digest cũ vẫn đáng tin và tương thích với state hiện tại. Nhờ vậy, mỗi release có thể trả lời rõ artifact nào đang chạy, được build từ đâu, ai ký, policy nào đã chấp nhận và cách xử lý khi trust bị thay đổi.
-
+Build once and promote the same digest, verify evidence at release gates and admission boundaries, restrict permissions for runners/signers/registries, and manage TOCTOU, exceptions, retention, and key rotation. During rollbacks, verify that the previous digest remains trusted and compatible with current state. In this way, every release can clearly answer which artifact is running, where it was built, who signed it, which policies accepted it, and how to respond when trust changes.

@@ -1,65 +1,65 @@
-# Mô hình trưởng thành Richardson và giới hạn khi dùng để đánh giá REST
+# Richardson Maturity Model and Its Limits in Evaluating REST
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, bài học này giới thiệu **Richardson Maturity Model**, thường viết tắt là **RMM**, như một công cụ mô tả cách API sử dụng resource, ngữ nghĩa HTTP và hypermedia.
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, this lesson introduces the **Richardson Maturity Model**, commonly abbreviated **RMM**, as a tool for describing how an API uses resources, HTTP semantics, and hypermedia.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Giải thích bốn mức từ 0 đến 3 bằng hành vi giao tiếp cụ thể.
-- Phân biệt việc chia URI theo resource, dùng đúng HTTP và cung cấp hypermedia điều hướng ứng dụng.
-- Nhận ra vì sao nhiều API được gọi là REST trong thực tế mới thể hiện các đặc điểm của mức 2.
-- Tránh dùng mức Richardson làm chứng nhận tuân thủ toàn bộ REST hoặc thước đo duy nhất của chất lượng API.
-- Áp dụng mô hình vào việc đọc, thiết kế và kiểm thử API với Java/Spring hoặc công nghệ tương đương.
+- Explain the four levels from 0 to 3 through concrete communication behaviors.
+- Distinguish splitting URIs by resource, using HTTP semantics properly, and providing hypermedia to guide application navigation.
+- Recognize why many real-world APIs called "REST" exhibit only Level 2 characteristics.
+- Avoid using Richardson levels as a full REST compliance certificate or the sole measure of API quality.
+- Apply the model when reading, designing, and testing APIs with Java/Spring or equivalent technologies.
 
-Ví dụ xuyên suốt là một hệ thống **đặt chỗ phòng họp**. Cùng một nhu cầu nghiệp vụ sẽ được biểu đạt theo những cách khác nhau để thấy mô hình phân loại điều gì và bỏ sót điều gì.
+The running example is a **meeting room booking** system. The same business needs are expressed in different ways to highlight what the model classifies and what it misses.
 
-## 1. Mô hình Richardson mô tả điều gì?
+## 1. What Does the Richardson Model Describe?
 
-RMM thường được trình bày thành bốn mức:
+RMM is commonly presented in four levels:
 
-| Mức | Đặc điểm nổi bật | Câu hỏi quan sát |
+| Level | Defining Trait | Observation Question |
 |---|---|---|
-| 0 | Dùng HTTP chủ yếu để chuyển lời gọi hoặc thông điệp | Có một điểm vào nhận nhiều lệnh được mã hóa trong body không? |
-| 1 | Nhận diện các resource bằng những URI riêng | Những khái niệm nghiệp vụ đã có định danh tài nguyên rõ ràng chưa? |
-| 2 | Sử dụng ngữ nghĩa phương thức và mã trạng thái HTTP | Ý định và kết quả có được thể hiện đúng ở lớp HTTP không? |
-| 3 | Sử dụng hypermedia controls | Client có thể theo các liên kết và điều khiển được cung cấp trong representation để thực hiện bước tiếp theo không? |
+| 0 | Uses HTTP mainly as a transport tunnel for calls or messages | Is there a single entry point accepting multiple commands encoded in the body? |
+| 1 | Identifies resources with distinct URIs | Do domain concepts have clear resource identifiers? |
+| 2 | Uses HTTP method and status code semantics | Are intent and outcomes expressed accurately at the HTTP layer? |
+| 3 | Uses hypermedia controls | Can clients follow links and controls provided in representations to take next steps? |
 
-Cách trình bày này hữu ích khi một nhóm đang nói chung chung rằng “API đã RESTful”. Nó buộc cuộc thảo luận chuyển sang những điều có thể quan sát trong request, response và cách client sử dụng chúng.
+This framing is helpful when a team loosely claims "the API is already RESTful." It shifts discussion toward observable details in requests, responses, and how clients consume them.
 
-Tuy nhiên:
+However:
 
-- Đây không phải bốn phiên bản của đặc tả REST.
-- Không có một chứng nhận REST tự động chỉ dựa vào việc gán mức 3.
-- Các mức không phải lộ trình bắt buộc mà mọi sản phẩm đều phải đi qua.
-- Mức cao hơn trong mô hình không tự chứng minh API phù hợp hơn với mọi bài toán.
+- These are not four versions of a REST specification.
+- Assigning Level 3 does not automatically certify REST compliance.
+- The levels are not a mandatory roadmap every product must march through.
+- A higher level in the model does not automatically prove an API suits every problem better.
 
-REST là một phong cách kiến trúc với nhiều ràng buộc. RMM tập trung vào một số khía cạnh của giao diện và cách khai thác HTTP; nó không kiểm tra đầy đủ mọi ràng buộc kiến trúc.
+REST is an architectural style comprising multiple constraints. RMM focuses on certain aspects of interface structure and HTTP usage; it does not evaluate all architectural constraints.
 
-## 2. Bối cảnh ví dụ: đặt chỗ phòng họp
+## 2. Example Context: Meeting Room Booking
 
-Client cần thực hiện ba việc:
+Clients need to perform three tasks:
 
-1. Tìm những khung giờ còn trống của một phòng.
-2. Đặt chỗ cho một khung giờ.
-3. Hủy một lượt đặt chỗ nếu trạng thái và quyền hiện tại cho phép.
+1. Find available time slots for a room.
+2. Reserve a time slot.
+3. Cancel a reservation if current state and permissions allow.
 
-Các khái niệm nghiệp vụ gồm:
+Domain concepts include:
 
-- Phòng họp: `room`.
-- Khung giờ: `slot`.
-- Lượt đặt chỗ: `reservation`.
-- Yêu cầu hoặc bản ghi hủy: `cancellation`.
+- Meeting room: `room`.
+- Time slot: `slot`.
+- Reservation: `reservation`.
+- Cancellation request or record: `cancellation`.
 
-Giả sử phòng có ID 17, khung giờ có ID 731 và lượt đặt chỗ được tạo có ID 204.
+Assume room ID is 17, slot ID is 731, and the created reservation ID is 204.
 
-Các URI, media type và relation mở rộng trong bài là quy ước minh họa của API. Chúng cần được định nghĩa trong hợp đồng thực tế; không phải cứ dùng đúng những tên này thì hệ thống tự đạt một mức nào đó.
+URIs, media types, and extension relations in this lesson are illustrative API conventions. They must be defined in a real contract; merely adopting these names does not grant a system any specific level.
 
-## 3. Mức 0: HTTP làm kênh chuyển lời gọi
+## 3. Level 0: HTTP as a Call Transport Tunnel
 
-Ở mức 0, một cách thiết kế thường gặp là gửi nhiều thao tác tới cùng một endpoint, thường dùng `POST`. Tên thao tác và tham số nằm trong body.
+At Level 0, a common pattern sends multiple operations to a single endpoint, usually with `POST`. Operation names and parameters sit inside the body.
 
-Tìm khung giờ:
+Finding slots:
 
 ~~~http
 POST /booking-api HTTP/1.1
@@ -73,7 +73,7 @@ Content-Type: application/json
 }
 ~~~
 
-Đặt chỗ:
+Reserving a slot:
 
 ~~~http
 POST /booking-api HTTP/1.1
@@ -86,7 +86,7 @@ Content-Type: application/json
 }
 ~~~
 
-Một kết quả có thể được trả như sau:
+A result might be returned as:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -100,27 +100,27 @@ Content-Type: application/json
 }
 ~~~
 
-Trong thiết kế này, phần lớn ý nghĩa giao tiếp nằm trong cấu trúc thông điệp riêng. Client phải biết `operation` nào tồn tại và cách giải mã `success`, `result` hoặc lỗi trong body.
+In this design, most communication semantics reside inside a custom message envelope. Clients must know which `operation` names exist and how to decode `success`, `result`, or errors in the body.
 
-### 3.1. Điều mô hình chỉ ra
+### 3.1. What the Model Points Out
 
-- HTTP đang được dùng như kênh chuyển một giao thức lời gọi riêng.
-- Các khái niệm nghiệp vụ chưa nhất thiết được nhận diện bằng URI riêng.
-- Ngữ nghĩa đọc, tạo và lỗi có thể chưa được tận dụng ở lớp HTTP.
+- HTTP is being used as a tunnel for a custom invocation protocol.
+- Domain concepts do not necessarily have distinct resource URIs.
+- Read, creation, and error semantics are not leveraged at the HTTP layer.
 
-JSON hay XML không quyết định mức. Đổi body từ XML sang JSON vẫn có thể giữ nguyên cách tổ chức này.
+JSON versus XML does not decide the level. Switching bodies from XML to JSON can preserve this exact same structure.
 
-### 3.2. Không dùng mức 0 để kết luận “không có giá trị”
+### 3.2. Do Not Use Level 0 to Conclude "Worthless"
 
-Một giao diện RPC có thể có hợp đồng rõ, bảo mật tốt và đáp ứng đúng một nhu cầu tích hợp. RMM mô tả cách giao diện đó liên hệ với một số đặc điểm REST, không phải phán quyết rằng phần mềm vô dụng.
+An RPC interface can have a crisp contract, solid security, and fit an integration need well. RMM describes how that interface relates to selected REST traits, not a verdict on software value.
 
-Tương tự, việc thấy một request `POST` không đủ để gán mức 0. Cần nhìn cách tổ chức toàn bộ tương tác: endpoint đích, ngữ nghĩa và representation.
+Likewise, seeing a single `POST` request is not enough to label something Level 0. Inspect the full interaction: target endpoints, semantics, and representations.
 
-## 4. Mức 1: resource có URI riêng
+## 4. Level 1: Resources Have Separate URIs
 
-Ở mức 1, API bắt đầu tách các resource và nhận diện chúng bằng URI.
+At Level 1, an API begins separating resources and identifying them via URIs.
 
-Ví dụ:
+For example:
 
 ~~~text
 /rooms/17
@@ -129,9 +129,9 @@ Ví dụ:
 /reservations/204
 ~~~
 
-Nhưng API vẫn có thể gửi mọi thao tác qua `POST` và giữ tên lệnh trong body.
+Yet the API may still route every operation through `POST` and keep command names inside the body.
 
-Tìm khung giờ:
+Finding slots:
 
 ~~~http
 POST /rooms/17/slots HTTP/1.1
@@ -144,7 +144,7 @@ Content-Type: application/json
 }
 ~~~
 
-Đặt khung giờ:
+Reserving a slot:
 
 ~~~http
 POST /slots/731 HTTP/1.1
@@ -156,21 +156,21 @@ Content-Type: application/json
 }
 ~~~
 
-Các request này minh họa đặc điểm phân loại của mức 1, không phải đề xuất dùng `POST` cho mọi thao tác trong thiết kế mới.
+These requests illustrate Level 1 classification traits, not a recommendation to use `POST` for all operations in new designs.
 
-### 4.1. Giá trị của việc nhận diện resource
+### 4.1. Value of Identifying Resources
 
-Client có thể tham chiếu đến một phòng, một khung giờ hoặc một lượt đặt cụ thể, thay vì chỉ gọi những tên hàm trên một endpoint chung.
+Clients can address a specific room, slot, or reservation directly instead of calling function names on one shared endpoint.
 
-Phía server cũng có thể định tuyến, ghi nhận và áp dụng một số chính sách theo resource rõ hơn.
+The server can also route, log, and apply resource-scoped policies more clearly.
 
-Tuy nhiên, nếu mọi thao tác vẫn được mã hóa trong body, công cụ HTTP và thành phần trung gian chưa tận dụng được đầy đủ ý định đọc hoặc ghi.
+Still, when all operations remain buried in the body, HTTP tools and intermediaries cannot fully leverage read or write intent.
 
-### 4.2. Chia nhiều URL chưa đủ để là REST
+### 4.2. Splitting Into Many URLs Is Not Enough for REST
 
-Tách một endpoint thành hàng chục URL theo tên hàm chưa tự tạo ra một mô hình resource nhất quán.
+Breaking one endpoint into dozens of function-named URLs does not automatically create a coherent resource model.
 
-Ví dụ:
+For example:
 
 ~~~text
 /findRoom
@@ -179,15 +179,15 @@ Ví dụ:
 /cancelReservation
 ~~~
 
-Các URL có thể tiện dùng, nhưng chỉ đếm số URL hoặc đổi tên chúng thành danh từ không đủ để đánh giá kiến trúc.
+Those URLs may be convenient, yet counting URLs or renaming them to nouns is insufficient for architectural evaluation.
 
-Điều cần xem là resource đại diện cho khái niệm nào, được định danh ra sao và client tương tác với nó bằng hợp đồng gì.
+Examine which concepts resources represent, how they are identified, and what contract governs client interaction.
 
-## 5. Mức 2: sử dụng ngữ nghĩa HTTP
+## 5. Level 2: Leveraging HTTP Semantics
 
-Ở mức 2, API tiếp tục sử dụng resource và khai thác phương thức, mã trạng thái cùng những đặc điểm liên quan của HTTP một cách phù hợp.
+At Level 2, the API keeps using resources while appropriately leveraging HTTP methods, status codes, and related features.
 
-### 5.1. Đọc khung giờ bằng GET
+### 5.1. Reading Slots with GET
 
 ~~~http
 GET /rooms/17/slots?date=2026-12-01 HTTP/1.1
@@ -211,11 +211,11 @@ Content-Type: application/json
 }
 ~~~
 
-Request thể hiện ý định đọc. Server không nên tạo một lượt đặt chỗ chỉ vì client đọc danh sách.
+The request expresses read intent. The server must not create a reservation just because a client read the list.
 
-Các hoạt động phụ như ghi log không làm `GET` mất tính safe; điều cần tránh là gắn tác động thay đổi nghiệp vụ vào ý định đọc.
+Side activities like logging do not strip `GET` of safety; what must be avoided is attaching business-state mutations to read intent.
 
-### 5.2. Tạo lượt đặt chỗ bằng POST
+### 5.2. Creating a Reservation with POST
 
 ~~~http
 POST /reservations HTTP/1.1
@@ -240,18 +240,18 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `POST` yêu cầu tập resource xử lý nội dung để tạo lượt đặt.
-- `201` thông báo đã tạo resource.
-- `Location` chỉ URI của lượt đặt vừa tạo.
-- Body biểu diễn kết quả theo hợp đồng dữ liệu.
+- `POST` asks the collection resource to process the payload to create a reservation.
+- `201` reports resource creation.
+- `Location` points to the newly created reservation's URI.
+- The body represents the outcome per data contract.
 
-Client muốn đọc lại có thể gọi `GET /reservations/204`.
+A client wanting to re-read it can call `GET /reservations/204`.
 
-### 5.3. Lỗi có ngữ nghĩa ở lớp HTTP
+### 5.3. Errors Carry Semantics at the HTTP Layer
 
-Nếu khung giờ đã được người khác đặt, API có thể quy định:
+If the slot was already taken by someone else, the API can specify:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -259,19 +259,19 @@ Content-Type: application/json
 
 {
   "code": "SLOT_ALREADY_RESERVED",
-  "message": "Khung giờ đã được đặt. Vui lòng chọn khung giờ khác."
+  "message": "The time slot is already reserved. Please choose another slot."
 }
 ~~~
 
-`409` thể hiện xung đột với trạng thái hiện tại trong hợp đồng minh họa. Trường `code` giúp client phân biệt lỗi nghiệp vụ cụ thể.
+`409` expresses conflict with current state in the illustrative contract. The `code` field lets clients distinguish concrete business errors.
 
-Việc trả mã này không tự ngăn hai người cùng đặt chỗ. Server vẫn phải bảo vệ thao tác tạo bằng transaction, ràng buộc hoặc cơ chế kiểm soát đồng thời phù hợp.
+Returning this code does not by itself stop two people from booking simultaneously. The server must still protect creation via transactions, constraints, or proper concurrency control.
 
-### 5.4. Mức 2 không bắt buộc dùng đủ mọi phương thức
+### 5.4. Level 2 Does Not Require Using Every Method
 
-Một resource không nhất thiết cần cả `GET`, `POST`, `PUT`, `PATCH` và `DELETE`. Chỉ cung cấp những thao tác có ý nghĩa trong hợp đồng.
+A resource does not need all of `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. Expose only operations meaningful to the contract.
 
-Nếu nghiệp vụ cần lưu một bản ghi hủy và áp dụng quy tắc hủy riêng, có thể thiết kế:
+If the domain needs to record a cancellation and apply cancellation rules, one can design:
 
 ~~~http
 POST /reservations/204/cancellations HTTP/1.1
@@ -279,27 +279,27 @@ Host: api.example.com
 Content-Type: application/json
 
 {
-  "reason": "Không còn nhu cầu sử dụng phòng."
+  "reason": "No longer need the room."
 }
 ~~~
 
-Đây là một lựa chọn mô hình hóa cancellation thành resource, không phải hành vi bắt buộc cho mọi API.
+This is a choice to model cancellation as a resource, not mandatory behavior for every API.
 
-Không nên ép mọi chuyển trạng thái nghiệp vụ thành CRUD chỉ để làm giao diện trông giống một bảng phương thức.
+Never force every business transition into CRUD solely to make an interface look like a neat method matrix.
 
-## 6. Mức 3: hypermedia hướng dẫn các bước tiếp theo
+## 6. Level 3: Hypermedia Guides Next Steps
 
-Ở mức 2, client thường biết trước một số mẫu URI và tự quyết định cách gọi bước tiếp theo từ tài liệu hoặc mã đã viết.
+At Level 2, clients usually know URI templates ahead of time and decide how to call next steps from docs or hardcoded logic.
 
-Ở mức 3, representation còn cung cấp **hypermedia controls** để client tìm và thực hiện những tương tác phù hợp với trạng thái hiện tại.
+At Level 3, representations also supply **hypermedia controls** so clients discover and invoke interactions valid in the current state.
 
-Khía cạnh này thường được gọi là **HATEOAS**: Hypermedia as the Engine of Application State.
+This aspect is commonly called **HATEOAS**: Hypermedia as the Engine of Application State.
 
-“Application state” ở đây nói đến tiến trình tương tác của client qua các representation và điều khiển nhận được. Nó không có nghĩa server phải giữ một phiên hội thoại ngầm, cũng không đồng nhất với các dòng dữ liệu nghiệp vụ trong cơ sở dữ liệu.
+"Application state" here refers to the client's interaction progress through received representations and controls. It does not mean the server keeps an implicit conversational session, nor is it identical to business rows in a database.
 
-### 6.1. Liên kết và điều khiển thao tác
+### 6.1. Links and Action Controls
 
-Giả sử response lượt đặt chỗ sử dụng một media type mở rộng của API:
+Suppose a reservation response uses an API extension media type:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -337,24 +337,24 @@ Content-Type: application/vnd.example.reservation+json
 }
 ~~~
 
-Định dạng trên là minh họa, không phải một chuẩn hypermedia chung. Hợp đồng media type cần định nghĩa cách hiểu `links`, `actions`, `rel`, `fields` và những thành phần liên quan.
+The format above is illustrative, not a standard hypermedia specification. Media type contracts must define how `links`, `actions`, `rel`, `fields`, and related components are interpreted.
 
-Các URI dùng làm relation mở rộng là định danh ý nghĩa quan hệ trong ví dụ; không nên nhầm chúng với URI đích của thao tác. URI thao tác nằm ở `href`.
+URIs used as extension relations identify relationship semantics in this example; do not confuse them with operation target URIs. The operation URI sits in `href`.
 
-Client hiểu relation hủy có thể:
+A client understanding the cancellation relation can:
 
-1. Đọc representation hiện tại.
-2. Tìm action mang relation hủy mà nó hỗ trợ.
-3. Lấy URI, method, media type và thông tin input theo hợp đồng.
-4. Hiển thị lựa chọn phù hợp cho người dùng.
-5. Gửi request đến URI được cung cấp.
-6. Tiếp tục dựa trên representation hoặc kết quả nhận được.
+1. Read the current representation.
+2. Find the action carrying the supported cancel relation.
+3. Extract URI, method, media type, and input details per contract.
+4. Present an appropriate option to the user.
+5. Send the request to the provided URI.
+6. Proceed based on the returned representation or outcome.
 
-Client không phải tự ghép `"/reservations/" + id + "/cancellations"` nếu hợp đồng đã cung cấp đích tương tác.
+The client does not need to construct `"/reservations/" + id + "/cancellations"` itself when the contract provides the interaction target.
 
-### 6.2. Controls có thể thay đổi theo trạng thái và quyền
+### 6.2. Controls Can Vary by State and Permissions
 
-Sau khi lượt đặt bị hủy, representation có thể là:
+After cancellation, the representation can become:
 
 ~~~json
 {
@@ -371,154 +371,154 @@ Sau khi lượt đặt bị hủy, representation có thể là:
 }
 ~~~
 
-Client không nhận một action hủy nữa vì hành động đó không còn phù hợp trong trạng thái đang được biểu diễn.
+The client no longer receives a cancel action because that action is no longer appropriate in the represented state.
 
-Tương tự, cùng một lượt đặt có thể cung cấp các controls khác nhau cho người sở hữu và một người chỉ có quyền xem, nếu hợp đồng cho phép biểu diễn theo quyền.
+Similarly, the same reservation can offer different controls to the owner versus a read-only viewer when the contract allows permission-aware representations.
 
-Điều này hỗ trợ giao diện thích ứng với khả năng hiện tại, nhưng không thay thế kiểm tra quyền tại endpoint. Người gọi vẫn có thể tự tạo request, hoặc action đã được nhận có thể trở nên lỗi thời trước khi được sử dụng.
+This helps UIs adapt to current capabilities, yet does not replace authorization enforcement at the endpoint. Callers can still craft requests directly, or a previously received action may become stale before use.
 
-Server phải kiểm tra lại trạng thái, quyền và điều kiện cạnh tranh khi thực hiện thao tác.
+The server must re-verify state, permissions, and concurrency preconditions when executing the operation.
 
-### 6.3. Thêm một mảng links chưa đủ
+### 6.3. Adding a `links` Array Is Not Enough
 
-Những trường hợp sau chưa chứng minh đã có đầy đủ tương tác hypermedia:
+The following cases do not prove full hypermedia interaction:
 
-- Chỉ thêm `self` rồi client vẫn hard-code mọi URI nghiệp vụ.
-- Thêm các link không có relation hoặc quy tắc giải nghĩa rõ ràng.
-- Trả một URL hủy nhưng không có cách xác định method và input theo hợp đồng.
-- Liệt kê mọi thao tác bất kể trạng thái hiện tại, còn client tự suy diễn toàn bộ quy tắc.
-- Trả controls nhưng không có client nào dùng chúng trong luồng đang đánh giá.
+- Adding only `self` while clients still hardcode every business URI.
+- Adding links lacking clear relations or parsing rules.
+- Returning a cancel URL without contract rules for method and inputs.
+- Listing every action regardless of current state while clients infer all rules themselves.
+- Returning controls that no client uses in the evaluated flow.
 
-Liên kết `self`, link phân trang hoặc `Location` đều hữu ích. Một vài liên kết riêng lẻ không tự chứng minh các chuyển trạng thái ứng dụng được dẫn dắt bằng hypermedia.
+`self` links, pagination links, or `Location` are all helpful. A few isolated links alone do not demonstrate application state transitions driven by hypermedia.
 
-Mô tả đánh giá nên chỉ rõ khả năng nào đã có: “có link phân trang”, “có controls hủy theo trạng thái”, hoặc “client theo relation để tiếp tục luồng”, thay vì gắn nhãn mức 3 chỉ vì JSON có trường `links`.
+Evaluation notes should state specifically which capabilities exist: "has pagination links," "has state-dependent cancel controls," or "clients follow relations to advance the flow," instead of slapping a Level 3 label on an API just because JSON has a `links` field.
 
-## 7. Hypermedia giảm loại phụ thuộc nào?
+## 7. What Kind of Coupling Does Hypermedia Reduce?
 
-Giả sử server thay đổi URI đích hủy từ:
+Suppose the server changes the cancel target URI from:
 
 ~~~text
 /reservations/204/cancellations
 ~~~
 
-sang:
+to:
 
 ~~~text
 /reservation-workflows/204/cancellation-requests
 ~~~
 
-Nếu client theo `href` của relation hủy, còn ngữ nghĩa relation và hợp đồng input vẫn tương thích, client có thể không phải thay đổi cách dựng đường dẫn.
+If clients follow the `href` of the cancel relation while relation semantics and input contracts stay compatible, clients may not need any path-construction changes.
 
-Tuy nhiên, client vẫn cần hiểu:
+However, clients still must understand:
 
-- URI khởi đầu hoặc cách tìm điểm vào API.
-- Media type và cấu trúc representation.
-- Ý nghĩa các relation mà nó sử dụng.
-- Những trường dữ liệu có ý nghĩa nghiệp vụ.
-- Cách xác thực, xử lý lỗi và thương lượng nội dung.
-- Cách xử lý relation hoặc dữ liệu mới chưa biết.
+- The initial URI or how to discover the API entry point.
+- Media types and representation structures.
+- Meanings of relations they consume.
+- Domain-meaningful data fields.
+- Authentication, error handling, and content negotiation.
+- How to handle new unknown relations or fields.
 
-Hypermedia không làm client tự hiểu mọi nghiệp vụ chưa từng được lập trình. Một action mới không tự khiến ứng dụng biết cách thiết kế trải nghiệm người dùng cho tác vụ hoàn toàn mới.
+Hypermedia does not make clients magically understand unprogrammed business concepts. A new action does not automatically teach an app how to design a UX for an entirely new workflow.
 
-Khả năng tiến hóa cũng có giới hạn. Nếu relation “hủy lượt đặt” bị đổi nghĩa thành “chuyển quyền sở hữu”, giữ nguyên tên relation không bảo vệ được client. Thay đổi ý nghĩa, điều kiện hoặc input vẫn có thể phá vỡ hợp đồng.
+Evolvability also has limits. If the "cancel reservation" relation gets redefined to mean "transfer ownership," keeping the relation name cannot protect clients. Breaking semantics, preconditions, or inputs can still break the contract.
 
-## 8. Vì sao mức 3 chưa phải chứng nhận REST đầy đủ?
+## 8. Why Level 3 Is Not Full REST Certification
 
-REST bao gồm những ràng buộc rộng hơn các dấu hiệu mà RMM thường dùng để phân mức.
+REST encompasses constraints broader than the signals RMM typically uses to classify levels.
 
-| Khía cạnh | RMM giúp quan sát đến đâu? | Điều còn phải đánh giá |
+| Aspect | How Far RMM Observes | What Still Needs Evaluation |
 |---|---|---|
-| Nhận diện resource | Thể hiện rõ từ mức 1 | Ranh giới resource và sự ổn định của định danh có phù hợp không |
-| Ngữ nghĩa HTTP | Là trọng tâm mức 2 | Hành vi thực tế có đúng safe, idempotent, status và điều kiện HTTP không |
-| Hypermedia | Là trọng tâm mức 3 | Client có thể sử dụng controls đúng hợp đồng trong những luồng nào |
-| Thông điệp tự mô tả | Có liên quan tới method, media type và controls | Metadata và hợp đồng có đủ rõ để xử lý thông điệp không |
-| Client–server | Không được xác nhận đầy đủ bằng một mức | Trách nhiệm và khả năng phát triển độc lập có rõ không |
-| Stateless | Không có mức riêng để kiểm chứng | Mỗi request có đủ ngữ cảnh hay phụ thuộc hội thoại ngầm trên server |
-| Cache | Có thể xuất hiện khi tận dụng HTTP | Response có chính sách freshness, validator và quyền lưu phù hợp không |
-| Layered system | Không được chứng minh bằng số mức | Client có phụ thuộc topology phía sau hoặc làm mất ngữ nghĩa qua trung gian không |
-| Code on demand | Không phải thước đo của các mức | Đây là ràng buộc tùy chọn của REST; không cần có để đạt REST |
+| Resource identification | Clear from Level 1 onward | Are resource boundaries and identifier stability sound? |
+| HTTP semantics | Core of Level 2 | Do runtime behaviors truly obey safe, idempotent, status, and HTTP preconditions? |
+| Hypermedia | Core of Level 3 | In which flows do clients actually consume controls per contract? |
+| Self-descriptive messages | Touches method, media type, and controls | Are metadata and contracts clear enough to process messages? |
+| Client–server | Not verified by a single level | Are responsibilities and independent evolution clear? |
+| Stateless | No dedicated level checks this | Is every request self-contained, or reliant on hidden server session state? |
+| Cache | May appear when leveraging HTTP | Do responses declare proper freshness, validators, and storage scope? |
+| Layered system | Not proven by level numbers | Do clients depend on backend topology or lose semantics through intermediaries? |
+| Code on demand | Not measured by the levels | Optional REST constraint; unnecessary to qualify as REST |
 
-Ví dụ, API có những action hypermedia rất rõ nhưng:
+For example, an API may have crisp hypermedia actions yet still:
 
-- Server bắt buộc nhớ một lựa chọn ngầm trong session từ request trước.
-- Proxy làm mất điều kiện cập nhật `If-Match`.
-- Response cá nhân bị shared cache trả nhầm người.
-- Client phải biết địa chỉ nội bộ của từng service để hoàn tất luồng.
+- Require the server to remember an implicit choice in session from an earlier request.
+- Have a proxy drop `If-Match` update preconditions.
+- Leak personal responses via a shared cache to the wrong user.
+- Force clients to know internal addresses of individual services to finish a flow.
 
-Các vấn đề này cần được đánh giá trực tiếp; một nhãn mức 3 không giải quyết chúng.
+These issues require direct evaluation; a Level 3 badge does not resolve them.
 
-Ngược lại, API không cache được một loại dữ liệu nhạy cảm không tự vi phạm REST. Điều quan trọng là có chính sách cache đúng, có thể bao gồm việc cấm lưu, chứ không phải bắt mọi response đều có cache hit.
+Conversely, an API that cannot cache sensitive data does not automatically violate REST. What matters is having the right cache policy—including forbidding storage—rather than demanding cache hits on every response.
 
-## 9. Những giới hạn khác của mô hình
+## 9. Other Limitations of the Model
 
-### 9.1. Không phải thang điểm chất lượng tổng thể
+### 9.1. Not an Overall Quality Scorecard
 
-RMM không trực tiếp chấm:
+RMM does not directly score:
 
-- Độ trễ và thông lượng.
-- Độ tin cậy khi một dịch vụ phụ thuộc lỗi.
-- Khả năng chống thao tác trùng do retry.
-- Tính đúng đắn của giao dịch và kiểm soát đồng thời.
-- Xác thực, phân quyền và bảo vệ dữ liệu.
-- Chất lượng tài liệu, vận hành và hỗ trợ client.
+- Latency and throughput.
+- Reliability when a downstream dependency fails.
+- Protection against duplicate operations from retries.
+- Transaction correctness and concurrency control.
+- Authentication, authorization, and data protection.
+- Documentation quality, operability, and client ergonomics.
 
-Một API mức 2 được thiết kế cẩn thận có thể phục vụ nhu cầu sản phẩm tốt hơn một API có controls hypermedia nhưng hợp đồng khó hiểu, lỗi không nhất quán và phân quyền sai.
+A carefully designed Level 2 API can serve product needs better than an API with hypermedia controls whose contract is confusing, errors are inconsistent, and authorization is broken.
 
-Đây không phải lý do bỏ qua hypermedia; nó cho thấy cần đánh giá nhiều chiều.
+That is not an argument to ignore hypermedia; it shows why evaluation needs multiple dimensions.
 
-### 9.2. Không nên gán mức cho toàn hệ thống từ một endpoint
+### 9.2. Do Not Assign One System-Wide Level from One Endpoint
 
-Một API có thể gồm:
+An API can contain:
 
-- Catalog dùng resource và đúng HTTP.
-- Một endpoint nhập dữ liệu hàng loạt theo giao thức riêng.
-- Một luồng đặt chỗ có hypermedia.
-- Một phần cũ vẫn dùng endpoint lệnh chung.
+- A resource-based catalog using proper HTTP.
+- A bulk-import endpoint using a custom protocol.
+- A booking flow with hypermedia.
+- A legacy section still using a single command endpoint.
 
-Gọi cả hệ thống là mức 3 chỉ vì một response có controls sẽ che khuất khác biệt.
+Calling the entire system Level 3 because one response contains controls obscures real differences.
 
-Nên ghi rõ phạm vi:
+State the scope explicitly:
 
-> Luồng đọc và hủy lượt đặt chỗ có controls theo trạng thái; luồng tìm khung giờ dùng resource và HTTP nhưng client vẫn biết trước cách xây query.
+> Reading and cancelling reservations use state-aware controls; slot lookup uses resources and HTTP, though clients still construct queries from prior knowledge.
 
-Cách mô tả này hữu ích hơn một số mức không kèm bằng chứng.
+This description is far more useful than an unsubstantiated level number.
 
-### 9.3. Không phải quy tắc chỉ nhìn hình thức URI
+### 9.3. Not a Rule About URI Surface Syntax
 
-URI danh từ không tự bảo đảm resource được thiết kế tốt. URI có một từ mang tính hành động cũng chưa đủ để kết luận toàn bộ hệ thống không theo REST.
+Noun URIs alone do not guarantee well-modeled resources. A URI containing an action-like word does not automatically disqualify the whole system from REST either.
 
-Cần xem URI nhận diện điều gì, method có ngữ nghĩa gì, request/response thể hiện hợp đồng ra sao và client sử dụng thông tin đó thế nào.
+Inspect what the URI identifies, what semantics the method carries, how request/response express the contract, and how clients use that information.
 
-Tương tự, không nên gán mức 2 chỉ vì source code có đủ annotation `@GetMapping`, `@PostMapping` và `@DeleteMapping`. Một `GET` thay đổi nghiệp vụ vẫn sai ngữ nghĩa dù tên annotation đúng.
+Similarly, never award Level 2 merely because source code contains `@GetMapping`, `@PostMapping`, and `@DeleteMapping`. A `GET` mutating business state still breaks semantics despite the annotation name.
 
-### 9.4. Không thay thế quyết định về chi phí
+### 9.4. Does Not Replace Cost Decisions
 
-Hypermedia có chi phí:
+Hypermedia carries costs:
 
-- Thiết kế và duy trì relation, media type hoặc quy ước controls.
-- Tạo representation theo trạng thái và quyền.
-- Tăng metadata trong response.
-- Phát triển client thực sự tiêu thụ controls.
-- Kiểm thử sự tương thích của các luồng.
-- Quản lý cache khi controls thay đổi theo người gọi hoặc trạng thái.
+- Designing and maintaining relations, media types, or control conventions.
+- Constructing representations tailored to state and permissions.
+- Increasing response metadata size.
+- Building clients that genuinely consume controls.
+- Testing flow compatibility.
+- Managing caching when controls vary by caller or state.
 
-Những chi phí này cần được cân nhắc cùng lợi ích giảm phụ thuộc vào cấu trúc URI và hỗ trợ các tương tác được phát hiện khi chạy.
+Weigh these costs against reduced coupling to URI layouts and runtime-discovered interactions.
 
-Không cần thêm một lớp `links` chỉ để nâng nhãn nếu nhóm chưa xác định client sẽ dùng nó như thế nào. Cũng không nên giả định hypermedia không có giá trị chỉ vì client hiện tại còn hard-code đường dẫn.
+There is no need to tack on a `links` field just to bump a label if the team has not decided how clients will use it. Nor should hypermedia be dismissed as worthless solely because existing clients still hardcode paths.
 
-### 9.5. Không thay thế OpenAPI hoặc tài liệu hợp đồng
+### 9.5. Does Not Replace OpenAPI or Contract Documentation
 
-OpenAPI có thể mô tả đường dẫn, phương thức, schema, lỗi và nhiều thông tin về tương tác. Nó chủ yếu phục vụ việc mô tả hợp đồng; bản thân sự tồn tại của một tài liệu không chứng minh client đang được dẫn dắt bằng controls trong các representation thực tế.
+OpenAPI documents paths, methods, schemas, errors, and interaction details. It primarily describes the static contract; the mere existence of documentation does not prove clients are guided by runtime controls in real representations.
 
-Ngược lại, hypermedia không làm tài liệu trở nên thừa. Client vẫn cần hiểu media type, relation và dữ liệu.
+Conversely, hypermedia does not render documentation obsolete. Clients still must understand media types, relations, and data semantics.
 
-Cần phân biệt thông tin mô tả những khả năng của API với controls phản ánh những tương tác đang được cung cấp trong một representation cụ thể.
+Distinguish documentation describing an API's capabilities from runtime controls reflecting interactions currently offered in a specific representation.
 
-## 10. Liên hệ với Java/Spring
+## 10. Connection to Java/Spring
 
-Có thể tạo representation bằng DTO thông thường hoặc dùng thư viện hỗ trợ hypermedia. Công cụ có thể giúp biểu diễn link, nhưng không tự quyết định ngữ nghĩa resource, quyền hay trạng thái nghiệp vụ.
+Representations can be built with plain DTOs or hypermedia helper libraries. Tooling helps format links, yet cannot decide resource semantics, permissions, or business state on its own.
 
-Ví dụ dưới đây minh họa một factory dựng DTO theo trạng thái và quyền. Đoạn mã dùng Java có hỗ trợ `record`; các đường dẫn giả định API công khai nằm ở gốc URI.
+The example below illustrates a factory constructing a DTO from state and permissions. The snippet assumes Java with `record` support; paths assume the public API sits at the URI root.
 
 ~~~java
 import java.util.List;
@@ -584,112 +584,112 @@ public final class ReservationRepresentationFactory {
 }
 ~~~
 
-DTO được rút gọn để tập trung vào controls, không lặp lại toàn bộ dữ liệu phòng và khung giờ.
+The DTO is trimmed to focus on controls without repeating all room and slot data.
 
-Trong ứng dụng Spring MVC:
+In a Spring MVC application:
 
-- Tầng nghiệp vụ xác định trạng thái và quyền từ dữ liệu tin cậy.
-- Factory dựng representation; `allowedToCancel` không được lấy trực tiếp từ tham số do người gọi tùy ý khai báo.
-- Controller trả dữ liệu cùng mã HTTP và `Content-Type` phù hợp với hợp đồng.
-- Endpoint thực hiện hủy vẫn kiểm tra quyền, trạng thái và cạnh tranh đồng thời.
-- Cách tạo URI phải phù hợp host/tiền tố công khai khi đi qua proxy hoặc gateway.
+- The business layer determines state and permissions from trusted data.
+- The factory builds the representation; `allowedToCancel` must never be taken directly from an arbitrary caller-supplied parameter.
+- The controller returns the payload with HTTP status and `Content-Type` matching the contract.
+- The cancellation execution endpoint still re-verifies permissions, state, and concurrency conflicts.
+- URI generation must match the public host/prefix when behind proxies or gateways.
 
-`@RestController`, một lớp có tên `Resource` hay một thư viện tạo link không tự xác nhận mức 3. Cần xem representation thực tế và hành vi client.
+`@RestController`, a class named `Resource`, or a link-building library does not certify Level 3. Inspect actual representations and client behavior.
 
-Nếu response có controls theo quyền, chính sách cache cũng phải được thiết kế để không tái sử dụng controls hoặc dữ liệu của người này cho người khác.
+If responses carry permission-dependent controls, cache policy must also ensure one user's controls or data are never reused for another.
 
-## 11. Cách dùng RMM để đánh giá một luồng cụ thể
+## 11. Using RMM to Evaluate a Specific Flow
 
-Có thể thực hiện một đánh giá ngắn theo trình tự sau.
+A concise review can follow this sequence.
 
-### Bước 1: xác định phạm vi
+### Step 1: Define the Scope
 
-Chọn một hành trình, chẳng hạn tìm khung giờ → đặt chỗ → xem → hủy. Nêu rõ loại client và người dùng được khảo sát.
+Pick a concrete journey, such as find slots → reserve → view → cancel. Name the client type and user role under inspection.
 
-Không bắt đầu bằng việc tìm một con số cho cả hệ thống.
+Do not start by hunting for one single score for the entire system.
 
-### Bước 2: ghi lại bằng chứng request/response
+### Step 2: Record Request/Response Evidence
 
-Với mỗi bước, ghi:
+For each step, record:
 
-- URI đích.
+- Target URI.
 - Method.
-- Mã trạng thái.
-- Header có ý nghĩa.
-- Schema và media type.
-- Link, relation hoặc action được cung cấp.
-- Cách client biết bước tiếp theo.
+- Status code.
+- Meaningful headers.
+- Schema and media type.
+- Provided links, relations, or actions.
+- How the client determines the next step.
 
-Không chỉ xem tên controller hoặc ảnh chụp giao diện tài liệu.
+Do not inspect only controller names or API doc screenshots.
 
-### Bước 3: đối chiếu với những đặc điểm của mô hình
+### Step 3: Compare Against Model Characteristics
 
-Ví dụ:
+For example:
 
-| Quan sát | Nhận xét có thể đưa ra |
+| Observation | Finding You Can State |
 |---|---|
-| Mọi lệnh vào `POST /booking-api` | Có đặc điểm mức 0 trong luồng đang xem |
-| Từng phòng, khung giờ và lượt đặt có URI riêng | Đã thể hiện đặc điểm resource của mức 1 |
-| Đọc bằng GET, tạo trả 201, lỗi thể hiện qua HTTP phù hợp | Có những đặc điểm mức 2 |
-| Client tìm action hủy theo relation và dùng URI được trả về | Có bằng chứng về tương tác hypermedia của mức 3 |
+| All commands hit `POST /booking-api` | Exhibits Level 0 traits in the reviewed flow |
+| Rooms, slots, and reservations have distinct URIs | Demonstrates Level 1 resource traits |
+| Reads use GET, creates return 201, errors use fitting HTTP codes | Exhibits Level 2 traits |
+| Client finds cancel action by relation and uses returned URI | Evidence of Level 3 hypermedia interaction |
 
-Kết luận cần theo đúng phạm vi bằng chứng. Không suy từ “có URI resource” sang “đã tuân thủ mọi ngữ nghĩa HTTP”.
+Conclusions must match evidence scope. Do not leap from "has resource URIs" to "follows all HTTP semantics."
 
-### Bước 4: đánh giá riêng các ràng buộc REST còn lại
+### Step 4: Evaluate Remaining REST Constraints Separately
 
-Kiểm tra stateless, cache, layered system và những khía cạnh khác của uniform interface. Những nội dung này không thể bỏ qua chỉ vì đã nhận diện hypermedia.
+Check statelessness, caching, layered system, and other uniform interface aspects. None of these may be skipped merely because hypermedia was spotted.
 
-### Bước 5: đánh giá chất lượng phù hợp sản phẩm
+### Step 5: Evaluate Product-Fit Quality
 
-Xem quyền truy cập, hợp đồng dữ liệu, độ trễ, phân trang, retry, concurrency, lỗi và khả năng kiểm thử.
+Examine access control, data contracts, latency, pagination, retries, concurrency, error handling, and testability.
 
-Kết quả nên dẫn tới một thay đổi cụ thể, ví dụ:
+Findings should lead to concrete actions, for example:
 
-> Giữ luồng đọc hiện tại; sửa thao tác ghi qua GET; chuẩn hóa lỗi 409; bổ sung controls hủy theo quyền cho client có nhu cầu dùng; kiểm tra độc lập chính sách cache.
+> Keep the current read flow; fix writes happening via GET; standardize 409 errors; add permission-aware cancel controls for clients that need them; audit cache policies independently.
 
-Đây là kết quả có thể triển khai và kiểm chứng, thay vì mục tiêu mơ hồ “nâng API lên mức 3”.
+That is an actionable, verifiable outcome, unlike a vague goal to "reach Level 3."
 
-## 12. Kiểm thử những điều mô hình dễ bị dùng sai
+## 12. Testing Where the Model Is Commonly Misused
 
-| Tình huống kiểm thử | Điều cần xác nhận |
+| Test Scenario | What to Confirm |
 |---|---|
-| Gọi GET danh sách nhiều lần | Không tạo lượt đặt hoặc gây tác động nghiệp vụ của thao tác ghi |
-| Tạo lượt đặt hợp lệ | Mã 201 và Location nhất quán với resource đã tạo |
-| Hai người cùng đặt một slot | Quy tắc chống đặt trùng được bảo vệ ở server |
-| Đọc lượt đặt còn được phép hủy | Có control hủy theo hợp đồng |
-| Đọc lượt đặt đã hủy hoặc không có quyền | Controls phản ánh khả năng theo hợp đồng, không làm lộ dữ liệu trái quyền |
-| Tự gửi request hủy dù không có action | Server vẫn thực thi kiểm tra quyền và nghiệp vụ |
-| Client nhận action rồi trạng thái thay đổi | Thao tác được kiểm tra lại, lỗi xung đột được xử lý rõ |
-| Đổi URI hủy nhưng giữ relation và input tương thích | Client theo link vẫn hoạt động nếu không phụ thuộc mẫu URI cũ |
-| Thêm relation mới | Client xử lý phần chưa biết theo chính sách tương thích của hợp đồng |
-| Gửi lại request tạo sau timeout | Cơ chế idempotency hoạt động theo thiết kế, độc lập với nhãn RMM |
+| Calling list GET repeatedly | Creates no reservations and causes no write side effects |
+| Creating a valid reservation | `201` and `Location` match the created resource |
+| Two users booking the same slot | Double-booking prevention enforced on the server |
+| Reading a cancellable reservation | Cancel control present per contract |
+| Reading a cancelled or unauthorized reservation | Controls reflect contract eligibility without leaking restricted data |
+| Sending cancel request directly despite no action | Server still enforces authorization and business checks |
+| Client receives action, then state changes | Re-checked on execution; conflict error handled cleanly |
+| Changing cancel URI while keeping relation and inputs compatible | Link-following client still works without old URI template coupling |
+| Adding a new relation | Client handles unknown element per contract compatibility policy |
+| Retrying creation after timeout | Idempotency mechanism works as designed, independent of RMM label |
 
-Nếu muốn chứng minh lợi ích của hypermedia, phép thử đổi URI đích có giá trị hơn việc chỉ kiểm tra trường `links` không rỗng.
+To prove hypermedia's benefit, a test changing the target URI has far more value than asserting `links` is non-empty.
 
-Nếu muốn chứng minh tuân thủ REST rộng hơn, vẫn cần kiểm tra các ràng buộc kiến trúc khác. Nếu muốn chứng minh hệ thống an toàn và đáng tin cậy, cần thêm những phép thử tương ứng; mô hình không thay thế chúng.
+To prove broader REST compliance, other architectural constraints still must be tested. To prove security and reliability, add dedicated tests; the model does not replace them.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. API dùng một endpoint POST và JSON có trường `operation`. Chỉ đổi JSON sang XML có làm mức Richardson tăng không?
-2. API có nhiều URI resource nhưng mọi thao tác đều dùng POST. Nó đã thể hiện đầy đủ đặc điểm mức 2 chưa?
-3. API dùng GET để đọc, POST để tạo, trả mã HTTP phù hợp và có Location. Chỉ từ đó có thể khẳng định đã đạt hypermedia mức 3 không?
-4. Response có link `self`, nhưng client hard-code toàn bộ URI của những bước tiếp theo. Vì sao chưa đủ bằng chứng về HATEOAS?
-5. Có action hủy trong response có thay thế kiểm tra phân quyền khi thực hiện hủy không?
-6. API có hypermedia nhưng vẫn cần session hội thoại ngầm để diễn giải request. Mức 3 có xóa vấn đề stateless này không?
-7. Một endpoint có controls phong phú. Có nên gán cả hệ thống mức 3 ngay không?
-8. OpenAPI và một thư viện tạo link có tự chứng nhận toàn bộ hệ thống tuân thủ REST không?
+1. An API uses one POST endpoint and JSON with an `operation` field. Does switching JSON to XML raise its Richardson level?
+2. An API has many resource URIs, yet every operation uses POST. Does it fully exhibit Level 2 characteristics?
+3. An API uses GET for reads, POST for creates, returns proper HTTP codes, and includes `Location`. From that alone, can we claim Level 3 hypermedia?
+4. A response has a `self` link, yet the client hardcodes all next-step URIs. Why is this insufficient evidence of HATEOAS?
+5. Does having a cancel action in the response replace authorization checks when executing cancellation?
+6. An API has hypermedia yet relies on an implicit conversational session to interpret requests. Does Level 3 fix this statelessness issue?
+7. One endpoint has rich controls. Should we label the whole system Level 3 right away?
+8. Do OpenAPI and a link-generating library automatically certify full REST compliance?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Không. Định dạng dữ liệu khác với cách tổ chức resource, ngữ nghĩa HTTP và hypermedia.
-2. Chưa. Việc nhận diện resource là một bước; cần đánh giá ngữ nghĩa phương thức và kết quả ở HTTP.
-3. Không. Location hữu ích cho resource mới, nhưng cần xem các chuyển trạng thái tiếp theo có được dẫn dắt bằng controls theo hợp đồng hay không.
-4. Vì sự tồn tại của một link không chứng minh client sử dụng hypermedia để điều hướng luồng ứng dụng.
-5. Không. Action có thể cũ hoặc người gọi có thể tự tạo request; server vẫn phải kiểm tra lại.
-6. Không. Stateless là ràng buộc phải đánh giá riêng; nhãn mức không sửa hành vi phụ thuộc hội thoại ngầm.
-7. Không. Cần xác định phạm vi và đánh giá các luồng tương tác thực tế, có thể tồn tại nhiều cách thiết kế trong cùng hệ thống.
-8. Không. Công cụ và tài liệu hỗ trợ triển khai; sự tuân thủ cần được đánh giá từ kiến trúc và hành vi thực tế.
+1. No. Wire format differs from resource organization, HTTP semantics, and hypermedia.
+2. No. Identifying resources is one step; method and HTTP outcome semantics must also be evaluated.
+3. No. `Location` helps locate a new resource, yet one must check whether subsequent application transitions are guided by contract controls.
+4. Because the mere presence of a link does not prove the client uses hypermedia to navigate application flow.
+5. No. Actions may be stale or callers may craft requests directly; the server must always re-verify.
+6. No. Statelessness must be evaluated separately; a level label does not fix implicit conversational coupling.
+7. No. Define scope and evaluate real interaction flows; multiple design styles may coexist in one system.
+8. No. Tooling and documentation assist implementation; compliance must be judged by actual architecture and runtime behavior.
 
-Khi dùng RMM trong một cuộc review, hãy nêu rõ **luồng nào đang được xem, bằng chứng nào thể hiện từng đặc điểm, và những vấn đề nào nằm ngoài mô hình**. Cách dùng đó giúp nhóm bàn về thiết kế REST chính xác hơn mà vẫn giữ trọng tâm ở nhu cầu và chất lượng thực tế của API.
+When using RMM in a review, explicitly state **which flow is under review, which evidence demonstrates each trait, and which concerns sit outside the model**. That keeps team discussions around REST design accurate while staying grounded in real API needs and quality.

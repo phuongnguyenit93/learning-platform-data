@@ -1,8 +1,8 @@
-# Giới hạn biểu diễn cấu trúc lồng nhau trong CSV
+# Limitations of Representing Nested Structures in CSV
 
-## 1. CSV là định dạng bảng, không phải định dạng cây
+## 1. CSV is a tabular format, not a tree format
 
-CSV (Comma-Separated Values) biểu diễn dữ liệu dưới dạng các bản ghi gồm những trường được phân tách bằng dấu phân cách. Một file thường có một dòng header và nhiều dòng dữ liệu:
+CSV (Comma-Separated Values) represents data as records consisting of fields separated by a delimiter. A file typically has one header line and multiple data lines:
 
 ~~~csv
 id,name,city
@@ -10,16 +10,16 @@ U-10,Lan,Da Nang
 U-11,Minh,Hue
 ~~~
 
-Mỗi cột đại diện cho một thuộc tính có cùng ý nghĩa ở tất cả các dòng. Mỗi dòng là một bản ghi. Cấu trúc cơ bản của CSV là **bảng phẳng gồm hàng và cột**.
+Each column represents an attribute with the same meaning across all rows. Each row is a record. The fundamental structure of CSV is a **flat table of rows and columns**.
 
-YAML có mô hình dữ liệu phong phú hơn. Nó biểu diễn trực tiếp:
+YAML has a richer data model. It directly represents:
 
 - Scalar: string, number, boolean, null.
-- Mapping: tập các cặp key/value.
-- Sequence: danh sách các giá trị.
-- Mapping hoặc sequence có thể chứa tiếp mapping và sequence khác.
+- Mapping: a set of key/value pairs.
+- Sequence: a list of values.
+- Mappings or sequences can further contain other mappings and sequences.
 
-Ví dụ YAML có thể biểu diễn một đơn hàng với địa chỉ lồng nhau và danh sách mặt hàng:
+For example, YAML can represent an order with a nested address and a list of items:
 
 ~~~yaml
 orderId: O-200
@@ -36,13 +36,13 @@ items:
     quantity: 1
 ~~~
 
-CSV không có khái niệm object con, array, quan hệ cha/con hoặc kiểu dữ liệu riêng cho từng cell. Nó chỉ có các trường văn bản trong mỗi hàng. Vì vậy, khi chuyển cấu trúc YAML lồng nhau sang CSV, ứng dụng phải chọn một cách mã hóa hoặc chuẩn hóa cấu trúc đó.
+CSV has no concept of child objects, arrays, parent/child relationships, or individual cell data types. It has only text fields in each row. Therefore, when converting nested YAML structures to CSV, the application must choose an encoding or normalize that structure.
 
-Không có một phép chuyển đổi YAML sang CSV duy nhất đúng cho mọi dữ liệu. Lựa chọn phụ thuộc vào việc người dùng cần bảng để phân tích, file để trao đổi, hay khả năng khôi phục lại cấu trúc ban đầu.
+There is no single YAML-to-CSV conversion that works for all data. The choice depends on whether users need a table for analysis, a file for exchange, or the ability to restore the original structure.
 
-## 2. Một object lồng nhau không có cột tự nhiên trong CSV
+## 2. A nested object has no natural column in CSV
 
-Giả sử mô hình Java:
+Consider the Java model:
 
 ~~~java
 public class Order {
@@ -68,29 +68,29 @@ public class OrderLine {
 }
 ~~~
 
-Các property orderId, customer, shippingAddress và items không cùng một mức cấu trúc. Trong YAML, chúng có thể được biểu diễn tự nhiên thành mapping và sequence. Trong CSV, header phải là một danh sách cột phẳng.
+The properties orderId, customer, shippingAddress, and items are not at the same structural level. In YAML, they can be naturally represented as mappings and sequences. In CSV, the header must be a flat list of columns.
 
-Ví dụ header:
+Example header:
 
 ~~~csv
 orderId,customer.id,customer.name,shippingAddress.city,shippingAddress.postalCode
 ~~~
 
-Header này là một quy ước do ứng dụng tự định nghĩa. Dấu chấm không phải cú pháp lồng nhau chuẩn của CSV. Một phần mềm bảng tính có thể coi customer.id là tên cột nguyên vẹn; một parser khác không tự tạo object customer.
+This header is an application-defined convention. The dot is not standard CSV nesting syntax. A spreadsheet program treats customer.id as an opaque column name; another parser will not automatically instantiate a customer object.
 
-Vì thế, nếu dùng tên cột dạng đường dẫn, cả writer và reader phải thống nhất quy tắc:
+Thus, if path-style column names are used, both writer and reader must agree on the rules:
 
-- Dấu phân cấp là dấu chấm, dấu gạch dưới hay một quy ước khác?
-- Làm sao phân biệt key thực sự có dấu chấm với dấu phân cấp?
-- Có hỗ trợ nhiều cấp lồng nhau không?
-- Nếu property bị thiếu thì tạo object cha hay để null?
-- Nếu object cha null thì các cột con biểu diễn thế nào?
+- Is the hierarchy separator a dot, underscore, or another convention?
+- How do we distinguish a key that literally contains a dot from a hierarchy separator?
+- Are multiple levels of nesting supported?
+- If a property is missing, is the parent object created or left null?
+- If the parent object is null, how are child columns represented?
 
-CSV không cung cấp câu trả lời cho các câu hỏi này. Chúng thuộc về schema của ứng dụng.
+CSV provides no answers to these questions. They belong to the application's schema.
 
-## 3. Mảng lồng nhau khó biểu diễn hơn object
+## 3. Nested arrays are harder to represent than objects
 
-Một array có số phần tử thay đổi theo từng bản ghi:
+An array can have a different number of elements per record:
 
 ~~~yaml
 orderId: O-200
@@ -101,21 +101,21 @@ items:
     quantity: 1
 ~~~
 
-CSV yêu cầu mỗi hàng có một tập cột xác định. Không có cột tự nhiên nào đại diện cho một danh sách có độ dài tùy ý.
+CSV requires each row to have a fixed set of columns. There is no natural column representing an arbitrary-length list.
 
-Một số cách mã hóa thường gặp:
+Common encoding approaches include:
 
-1. Dàn phẳng thành nhiều cột cố định như item1Sku, item1Quantity, item2Sku, item2Quantity.
-2. Tạo nhiều hàng, mỗi hàng tương ứng một item và lặp lại thông tin order.
-3. Tách thành file orders.csv và order_items.csv có khóa liên kết.
-4. Lưu toàn bộ danh sách dưới dạng JSON trong một cell.
-5. Dùng một định dạng có cấu trúc như YAML hoặc JSON thay cho CSV.
+1. Flattening into fixed columns like item1Sku, item1Quantity, item2Sku, item2Quantity.
+2. Creating multiple rows, one row per item, repeating order information.
+3. Splitting into orders.csv and order_items.csv with linking keys.
+4. Storing the entire list as JSON inside a single cell.
+5. Using a structured format like YAML or JSON instead of CSV.
 
-Mỗi lựa chọn đánh đổi giữa khả năng đọc bằng spreadsheet, truy vấn, kích thước file, khả năng mở rộng và khả năng khôi phục dữ liệu.
+Each option trades off spreadsheet readability, queryability, file size, extensibility, and data reconstructibility.
 
-## 4. Cách 1: Flatten object thành các cột
+## 4. Approach 1: Flatten objects into columns
 
-Flattening chuyển các field con thành các cột phẳng. Ví dụ:
+Flattening turns child fields into flat columns. Example:
 
 ~~~csv
 orderId,customerId,customerName,shippingCity,shippingPostalCode
@@ -123,7 +123,7 @@ O-200,C-100,Lan,Da Nang,550000
 O-201,C-101,Minh,Hue,530000
 ~~~
 
-DTO phẳng:
+Flat DTO:
 
 ~~~java
 public class FlatOrder {
@@ -137,7 +137,7 @@ public class FlatOrder {
 }
 ~~~
 
-Khi đọc CSV, ứng dụng có thể chuyển DTO phẳng thành domain object:
+When reading CSV, the application can convert the flat DTO into the domain object:
 
 ~~~java
 Order toOrder(FlatOrder row) {
@@ -157,28 +157,28 @@ Order toOrder(FlatOrder row) {
 }
 ~~~
 
-Flattening dễ làm việc với spreadsheet và công cụ phân tích dạng bảng. Nó cũng phù hợp khi cấu trúc lồng nhau có độ sâu nhỏ và các field tương đối ổn định.
+Flattening works well with spreadsheets and tabular analysis tools. It also fits when nesting depth is shallow and fields are relatively stable.
 
-Giới hạn:
+Limitations:
 
-- Schema phải biết trước các field con.
-- Thêm một field lồng nhau có thể làm thay đổi header.
-- Object null và object rỗng có thể khó phân biệt.
-- Array có độ dài thay đổi không thể flatten tự nhiên thành số cột cố định.
-- Tên cột có thể dài và dễ trùng khi nhiều object con có field cùng tên.
+- The schema must know all child fields in advance.
+- Adding a nested field can alter the header.
+- Null objects and empty objects can be hard to distinguish.
+- Variable-length arrays cannot flatten naturally into a fixed column count.
+- Column names can become long and collide when multiple child objects share field names.
 
-Nếu hai object con đều có field name, nên đặt tên cột có ngữ cảnh như customerName và supplierName, thay vì tạo hai cột name không rõ nguồn.
+If two child objects both have a name field, name the columns with context such as customerName and supplierName rather than creating two ambiguous name columns.
 
-## 5. Cách 2: Flatten theo đường dẫn
+## 5. Approach 2: Flatten by path
 
-Thay vì đặt tên cột theo quy ước camelCase, có thể dùng đường dẫn:
+Instead of camelCase column names, paths can be used:
 
 ~~~csv
 orderId,customer.id,customer.name,shippingAddress.city,shippingAddress.postalCode
 O-200,C-100,Lan,Da Nang,550000
 ~~~
 
-Đường dẫn thể hiện nguồn gốc của từng field và giúp giữ tên gần với mô hình Java/YAML. Tuy nhiên, CSV vẫn chỉ coi customer.id là tên cột. Để tái tạo object, cần một schema mapping:
+Paths show the origin of each field and keep names close to the Java/YAML model. However, CSV still treats customer.id merely as a column name. To reconstruct objects, a schema mapping is needed:
 
 ~~~java
 Map<String, String> columns = Map.of(
@@ -189,13 +189,13 @@ Map<String, String> columns = Map.of(
 );
 ~~~
 
-Đây chỉ là ví dụ về bảng ánh xạ; ứng dụng phải định nghĩa cách đọc/ghi và xử lý path. Nếu tên property có ký tự phân cách, cần escape hoặc dùng metadata riêng để tránh mơ hồ.
+This is only an illustration of a mapping table; the application must define how to read/write and resolve paths. If property names can contain the separator character, escaping or separate metadata is needed to avoid ambiguity.
 
-Flatten theo path hữu ích với object có độ sâu biết trước. Nó không giải quyết được array động; một cột items.0.sku, items.1.sku chỉ phù hợp khi giới hạn số phần tử và chấp nhận schema thay đổi theo độ dài lớn nhất.
+Path flattening works for objects with known depth. It does not solve dynamic arrays; columns like items.0.sku, items.1.sku only work when item counts are bounded and schema changes with maximum length are acceptable.
 
-## 6. Cách 3: Mỗi phần tử array thành một hàng
+## 6. Approach 3: One row per array element
 
-Với quan hệ một-nhiều, có thể lặp lại thông tin cha trên mỗi hàng:
+For one-to-many relationships, parent data can be repeated on each row:
 
 ~~~csv
 orderId,customerName,shippingCity,itemSku,itemQuantity
@@ -204,24 +204,24 @@ O-200,Lan,Da Nang,MS-02,1
 O-201,Minh,Hue,USB-03,5
 ~~~
 
-Mỗi hàng đại diện cho một order item. orderId nhận diện đơn hàng; các cột itemSku và itemQuantity mô tả phần tử con.
+Each row represents an order item. orderId identifies the order; the itemSku and itemQuantity columns describe the child element.
 
-Ưu điểm:
+Advantages:
 
-- Dễ lọc và tổng hợp theo item.
-- Không cần cell chứa JSON.
-- Số hàng có thể tăng theo số item.
-- Phù hợp với spreadsheet và công cụ phân tích dạng bảng.
+- Easy to filter and aggregate by item.
+- No JSON-in-cell required.
+- Row count can grow with item count.
+- Compatible with spreadsheets and tabular analysis tools.
 
-Nhược điểm:
+Disadvantages:
 
-- Dữ liệu cha bị lặp.
-- Một order không có item cần quy ước riêng để vẫn thể hiện được.
-- Khi import, phải nhóm các hàng theo orderId để tái tạo array.
-- Nếu thông tin cha khác nhau giữa các hàng cùng orderId, phải phát hiện xung đột thay vì chọn tùy tiện.
-- Thứ tự item cần một cột sequence/index nếu thứ tự là một phần của hợp đồng.
+- Parent data is duplicated.
+- An order with zero items requires a special convention to still appear.
+- On import, rows must be grouped by orderId to rebuild the array.
+- If parent info differs across rows sharing an orderId, conflicts must be detected instead of picking arbitrarily.
+- Item ordering requires a sequence/index column if order is part of the contract.
 
-Ví dụ thêm cột itemIndex:
+Example adding an itemIndex column:
 
 ~~~csv
 orderId,itemIndex,itemSku,itemQuantity
@@ -229,11 +229,11 @@ O-200,0,KB-01,2
 O-200,1,MS-02,1
 ~~~
 
-Không nên giả định thứ tự hàng trong mọi hệ thống downstream luôn được bảo toàn. Nếu thứ tự quan trọng, hãy biểu diễn nó thành dữ liệu.
+Do not assume row order is always preserved in all downstream systems. If order matters, represent it as data.
 
-## 7. Cách 4: Chuẩn hóa thành nhiều file CSV có khóa liên kết
+## 7. Approach 4: Normalize into multiple CSV files with linking keys
 
-Khi có nhiều quan hệ một-nhiều hoặc nhiều object con, nên tách dữ liệu thành các bảng riêng. Ví dụ:
+When there are multiple one-to-many relationships or multiple child objects, split data into separate tables. Example:
 
 orders.csv:
 
@@ -260,7 +260,7 @@ O-200,1,MS-02,1
 O-201,0,USB-03,5
 ~~~
 
-Các file liên kết bằng khóa:
+Files link by keys:
 
 ~~~text
 customers.customerId
@@ -274,45 +274,45 @@ orders.orderId
 order_items.orderId
 ~~~
 
-Cách này gần với mô hình quan hệ trong cơ sở dữ liệu. Nó giảm lặp dữ liệu và hỗ trợ nhiều item mà không cần số cột cố định.
+This closely mirrors a relational database model. It reduces data duplication and supports arbitrary item counts without fixed column counts.
 
-Khi đọc lại:
+When reading back:
 
-1. Đọc customers và tạo map theo customerId.
-2. Đọc orders và gắn customer theo customerId.
-3. Đọc order_items, nhóm theo orderId.
-4. Sắp xếp item theo itemIndex nếu thứ tự có ý nghĩa.
-5. Kiểm tra khóa ngoại bị thiếu hoặc trùng.
+1. Read customers and build a map keyed by customerId.
+2. Read orders and attach customers by customerId.
+3. Read order_items, grouped by orderId.
+4. Sort items by itemIndex if ordering matters.
+5. Check for missing or duplicate foreign keys.
 
-Nhiều file CSV không tự tạo thành một transaction. Nếu một file được cập nhật nhưng file khác chưa được ghi xong, bộ dữ liệu có thể không nhất quán. Khi xuất nhiều file, nên dùng thư mục staging hoặc manifest có trạng thái để chỉ công bố cả bộ sau khi ghi thành công.
+Multiple CSV files do not automatically form a transaction. If one file updates while another has not finished writing, the dataset can become inconsistent. When exporting multiple files, use a staging directory or stateful manifest to publish the entire set only after all writes succeed.
 
-## 8. Cách 5: Nhúng JSON vào một cell CSV
+## 8. Approach 5: Embed JSON in a CSV cell
 
-Nếu cần giữ một object hoặc array có cấu trúc tùy ý, có thể lưu JSON trong một cột:
+If an arbitrary nested object or array must be preserved, JSON can be stored in a column:
 
 ~~~csv
 orderId,customerName,itemsJson
 O-200,Lan,"[{""sku"":""KB-01"",""quantity"":2},{""sku"":""MS-02"",""quantity"":1}]"
 ~~~
 
-CSV bên ngoài vẫn là bảng phẳng. Giá trị của itemsJson là một chuỗi; chuỗi đó chứa JSON riêng và phải được escape theo quy tắc CSV.
+The outer CSV remains a flat table. The value of itemsJson is a string; that string holds its own JSON and must be escaped per CSV rules.
 
-Ưu điểm:
+Advantages:
 
-- Giữ được object/array lồng nhau.
-- Không cần tạo số cột cố định cho array.
-- Có thể dùng Jackson để parse JSON cell thành JsonNode hoặc POJO.
-- Dễ bổ sung field con mà không cần đổi header CSV.
+- Preserves nested objects/arrays.
+- No fixed column count required for arrays.
+- Can use Jackson to parse the JSON cell into a JsonNode or POJO.
+- Easy to add child fields without changing the CSV header.
 
-Nhược điểm:
+Disadvantages:
 
-- Người dùng spreadsheet khó lọc hoặc chỉnh sửa từng field bên trong JSON.
-- Phải parse hai tầng: CSV trước, JSON trong cell sau.
-- JSON cell có thể lớn và làm file khó đọc.
-- Cần quy định encoding, version và validation cho JSON bên trong.
-- Không phải công cụ CSV nào cũng xử lý tốt cell rất dài hoặc chứa nhiều dòng.
+- Spreadsheet users cannot easily filter or edit fields inside JSON.
+- Requires two-tier parsing: CSV first, JSON inside the cell second.
+- JSON cells can grow large and reduce readability.
+- Encoding, versioning, and validation must be specified for the inner JSON.
+- Not all CSV tools handle very long or multiline cells gracefully.
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonNode items = mapper.readTree(itemsJson);
@@ -320,7 +320,7 @@ List<OrderLine> lines = mapper.readerForListOf(OrderLine.class)
         .readValue(items);
 ~~~
 
-Trong thực tế, có thể dùng readValue trực tiếp vào kiểu list:
+In practice, readValue can be called directly for the list type:
 
 ~~~java
 List<OrderLine> lines = mapper.readValue(
@@ -329,45 +329,45 @@ List<OrderLine> lines = mapper.readValue(
 );
 ~~~
 
-Khi ghi CSV, hãy để CsvMapper thực hiện quoting cho cell JSON. Không tự thay dấu ngoặc kép trong JSON bằng tay rồi lại đưa qua CSV writer; điều đó dễ tạo double-escaping hoặc dữ liệu không thể parse lại.
+When writing CSV, let CsvMapper perform quoting on the JSON cell. Do not manually replace quotes inside JSON and pass that to a CSV writer; that easily produces double-escaping or unparseable data.
 
-## 9. Cách 6: Dùng một chuỗi phân cách trong cell
+## 9. Approach 6: Use a delimited string inside a cell
 
-Một số file lưu danh sách đơn giản bằng cách nối các giá trị:
+Some files store simple lists by joining values:
 
 ~~~csv
 orderId,tags
 O-200,"priority;gift;fragile"
 ~~~
 
-Đây là quy ước riêng của ứng dụng, không phải array native trong CSV. Nếu một tag có dấu chấm phẩy, hoặc tag rỗng, việc tách chuỗi sẽ trở nên mơ hồ trừ khi định nghĩa thêm escaping.
+This is an application-specific convention, not a native CSV array. If a tag contains a semicolon, or is empty, splitting becomes ambiguous unless additional escaping is defined.
 
-Ví dụ:
+Example:
 
 ~~~text
 ["priority", "gift;wrap", "fragile"]
 ~~~
 
-Không thể dùng split(";") đơn giản để khôi phục chính xác ba phần tử. Cần một grammar riêng cho list trong cell, hoặc chọn JSON-in-cell hay bảng phụ.
+A simple split(";") cannot accurately restore the three elements. You need a dedicated grammar for the in-cell list, or choose JSON-in-cell or a child table.
 
-Quy tắc phân cách nội bộ còn tạo hai tầng escaping:
+Internal delimiter rules also create two layers of escaping:
 
-1. Escape delimiter của list bên trong cell.
-2. Escape dấu quote, delimiter và newline theo CSV bên ngoài.
+1. Escape the list delimiter inside the cell.
+2. Escape quotes, delimiters, and newlines for the outer CSV.
 
-Nếu dữ liệu có thể chứa ký tự tùy ý, JSON thường là lựa chọn rõ ràng hơn chuỗi phân cách tự chế.
+If data can contain arbitrary characters, JSON is usually clearer than a homegrown delimited string.
 
-## 10. CSV không có kiểu dữ liệu null thống nhất
+## 10. CSV lacks a unified null data type
 
-CSV thường được đọc như văn bản. Một cell trống có thể mang nhiều ý nghĩa:
+CSV is typically read as text. An empty cell can carry multiple meanings:
 
-- Giá trị chuỗi rỗng.
-- Giá trị null.
-- Giá trị bị thiếu trong nguồn.
-- Giá trị không được cung cấp.
-- Giá trị chưa biết.
+- Empty string value.
+- Null value.
+- Missing value in the source.
+- Value not provided.
+- Unknown value.
 
-Ví dụ:
+Example:
 
 ~~~csv
 id,phone
@@ -376,20 +376,20 @@ U-11,""
 U-12,NULL
 ~~~
 
-Không có quy tắc chung buộc mọi parser phải hiểu ba dạng trên là ba trạng thái khác nhau. Một số thư viện xem cell trống và chuỗi rỗng là cùng một giá trị; chuỗi NULL có thể là dữ liệu văn bản bình thường.
+There is no universal rule forcing every parser to treat those three forms as three distinct states. Some libraries treat blank cells and quoted empty strings identically; the string NULL may be ordinary text data.
 
-Nếu cần phân biệt:
+If distinguishing them is necessary:
 
-- Chọn sentinel rõ ràng, chẳng hạn \\N hoặc một token đã được dành riêng.
-- Quy định cách escape nếu dữ liệu thật có thể bằng sentinel đó.
-- Có thể thêm cột presence như phoneProvided.
-- Hoặc dùng định dạng hỗ trợ null/missing tường minh như JSON/YAML.
+- Choose an explicit sentinel, such as \N or a reserved token.
+- Define escaping if real data can equal that sentinel.
+- Optionally add a presence column such as phoneProvided.
+- Or use a format with explicit null/missing support such as JSON/YAML.
 
-Jackson CSV có thể cấu hình null value trong schema theo phiên bản module. Hãy cấu hình cùng một quy tắc ở writer và reader, đồng thời test cell trống, chuỗi rỗng, sentinel và field thiếu. Đừng mặc định rằng CSV tự bảo toàn sự khác biệt giữa null và empty string.
+Jackson CSV can configure a null value in the schema depending on the module version. Configure the same rule on both writer and reader, and test blank cells, empty strings, sentinels, and missing fields. Do not assume CSV preserves the difference between null and empty strings automatically.
 
-## 11. CSV quoting không phải nested serialization
+## 11. CSV quoting is not nested serialization
 
-CSV có quy tắc quoting cho field chứa delimiter, dấu quote hoặc newline. Ví dụ:
+CSV has quoting rules for fields containing delimiters, quotes, or newlines. Example:
 
 ~~~csv
 id,description
@@ -399,29 +399,29 @@ P-3,"Line one
 Line two"
 ~~~
 
-Quoting giúp một giá trị văn bản chứa dấu phẩy hoặc dấu xuống dòng vẫn nằm trong một cell. Nó không tạo ra object hoặc array lồng nhau.
+Quoting keeps a text value containing commas or newlines inside a single cell. It does not create a nested object or array.
 
-Ví dụ cell:
+Example cell:
 
 ~~~csv
 O-200,"{""city"":""Da Nang"",""postalCode"":""550000""}"
 ~~~
 
-CSV parser chỉ trả về một chuỗi cell có nội dung JSON. Ứng dụng phải gọi JSON parser riêng để hiểu object bên trong.
+The CSV parser only returns a cell string containing JSON text. The application must invoke a separate JSON parser to interpret the inner object.
 
-Không nên tự nối CSV bằng dấu phẩy:
+Do not join CSV manually with commas:
 
 ~~~java
 String row = orderId + "," + customerName + "," + itemsJson;
 ~~~
 
-Nếu customerName hoặc itemsJson có dấu phẩy, quote hoặc newline, kết quả có thể sai định dạng. Dùng CsvMapper hoặc thư viện CSV để xử lý escaping.
+If customerName or itemsJson contains commas, quotes, or newlines, the result can become malformed. Use CsvMapper or a CSV library to handle escaping.
 
-## 12. CSV trong Jackson: CsvMapper và CsvSchema
+## 12. CSV in Jackson: CsvMapper and CsvSchema
 
-Jackson cung cấp module jackson-dataformat-csv. CsvMapper kế thừa nền tảng Databind nhưng dùng schema dạng bảng để đọc và ghi các cột.
+Jackson provides the jackson-dataformat-csv module. CsvMapper inherits the Databind foundation but uses a tabular schema to read and write columns.
 
-Dependency Maven:
+Maven dependency:
 
 ~~~xml
 <dependency>
@@ -430,9 +430,9 @@ Dependency Maven:
 </dependency>
 ~~~
 
-Nên dùng Jackson BOM để căn chỉnh phiên bản CSV module với Core và Databind.
+Use the Jackson BOM to align the CSV module version with Core and Databind.
 
-Tạo mapper và schema:
+Creating mapper and schema:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -449,9 +449,9 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-CsvSchema định nghĩa các cột, thứ tự và một số quy tắc CSV như header, delimiter và null representation. Schema không tự suy ra một cây object tùy ý từ các dấu chấm trong tên cột.
+CsvSchema defines columns, order, and CSV rules such as headers, delimiters, and null representation. The schema does not automatically infer an arbitrary object tree from dots in column names.
 
-## 13. Đọc và ghi DTO phẳng bằng CsvMapper
+## 13. Reading and writing flat DTOs with CsvMapper
 
 DTO:
 
@@ -496,7 +496,7 @@ public class FlatOrder {
 }
 ~~~
 
-Đọc nhiều hàng:
+Reading multiple rows:
 
 ~~~java
 try (MappingIterator<FlatOrder> rows = csvMapper
@@ -506,12 +506,12 @@ try (MappingIterator<FlatOrder> rows = csvMapper
 
     while (rows.hasNextValue()) {
         FlatOrder row = rows.nextValue();
-        // Chuyển row thành domain object hoặc xử lý trực tiếp.
+        // Convert row to domain object or process directly.
     }
 }
 ~~~
 
-Ghi nhiều hàng:
+Writing multiple rows:
 
 ~~~java
 try (SequenceWriter writer = csvMapper
@@ -524,11 +524,11 @@ try (SequenceWriter writer = csvMapper
 }
 ~~~
 
-Với cách này, mỗi FlatOrder tương ứng một dòng và mỗi property tương ứng một cột. Cấu trúc phẳng là chủ ý của DTO, giúp schema dễ kiểm soát.
+With this approach, each FlatOrder corresponds to one row and each property corresponds to one column. The flat structure is intentional in the DTO, keeping the schema easy to control.
 
-## 14. Chuyển đổi giữa domain object và CSV row
+## 14. Converting between domain objects and CSV rows
 
-Không cần ép domain object lồng nhau trở thành CSV DTO. Có thể viết adapter hai chiều:
+There is no need to force nested domain objects to serve as CSV DTOs. You can write a two-way adapter:
 
 ~~~java
 FlatOrder toCsvRow(Order order) {
@@ -550,7 +550,7 @@ FlatOrder toCsvRow(Order order) {
 }
 ~~~
 
-Chiều đọc:
+Read direction:
 
 ~~~java
 Order toDomain(FlatOrder row) {
@@ -575,27 +575,27 @@ Order toDomain(FlatOrder row) {
 }
 ~~~
 
-Adapter cần quy định cách phân biệt object cha null với object cha tồn tại nhưng tất cả field con đều rỗng. Nếu CSV không có cột presence hoặc sentinel, hai trạng thái có thể không thể khôi phục khác nhau.
+The adapter must define how to distinguish a null parent object from a present parent object whose child fields are all empty. Without a presence column or sentinel in CSV, the two states may not reconstruct distinctly.
 
-## 15. Không nên giả định CsvMapper tự flatten mọi POJO
+## 15. Do not assume CsvMapper automatically flattens every POJO
 
-CsvMapper cần schema cột phẳng. Một POJO có property là object con hoặc List không tự nhiên biến thành một tập cột có cấu trúc như YAML.
+CsvMapper needs a flat column schema. A POJO with child object or List properties does not naturally turn into a structured column set like YAML.
 
-Có thể dùng các kỹ thuật như @JsonUnwrapped trong một số mapper/format để làm phẳng property, nhưng kết quả với CSV phụ thuộc cách introspection và CsvSchema được xây dựng. Không nên coi @JsonUnwrapped là giải pháp tổng quát cho array lồng nhau hoặc schema động.
+Techniques like @JsonUnwrapped can flatten properties in some mappers/formats, yet the result with CSV depends on how introspection and CsvSchema are constructed. Do not treat @JsonUnwrapped as a general solution for nested arrays or dynamic schemas.
 
-Nếu dùng annotation để flatten, hãy:
+If using annotations to flatten:
 
-- Kiểm tra schema được tạo có đúng các cột mong muốn không.
-- Định nghĩa prefix/suffix để tránh tên cột trùng.
-- Kiểm thử cả serialization và deserialization.
-- Xử lý riêng null parent và field con bị thiếu.
-- Không dùng cách này cho collection độ dài tùy ý.
+- Verify the generated schema has the exact desired columns.
+- Define prefixes/suffixes to prevent column name collisions.
+- Test both serialization and deserialization.
+- Explicitly handle null parents and missing child fields.
+- Do not use this approach for arbitrary-length collections.
 
-Với hợp đồng CSV lâu dài, DTO phẳng cùng CsvSchema tường minh thường dễ hiểu và ổn định hơn việc dựa vào một graph POJO phức tạp.
+For long-lived CSV contracts, a flat DTO with an explicit CsvSchema is usually clearer and more stable than relying on a complex POJO graph.
 
-## 16. Đặt delimiter, header và thứ tự cột
+## 16. Setting delimiters, headers, and column order
 
-CSV không nhất thiết dùng dấu phẩy. Một số hệ thống dùng dấu chấm phẩy hoặc tab. CsvSchema có thể xác định delimiter:
+CSV does not necessarily use commas. Some systems use semicolons or tabs. CsvSchema can specify the delimiter:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -607,26 +607,26 @@ CsvSchema schema = CsvSchema.builder()
         .withHeader();
 ~~~
 
-Thứ tự cột trong CsvSchema là một phần của hợp đồng. Không nên phụ thuộc thứ tự property ngẫu nhiên từ reflection hoặc thứ tự field trong source.
+Column order in CsvSchema is part of the contract. Do not depend on arbitrary property order from reflection or source field order.
 
-Khi trao đổi với spreadsheet, cần thống nhất:
+When exchanging with spreadsheets, align:
 
-- Dấu phân cách.
-- Encoding, thường là UTF-8.
-- Có header hay không.
-- Quy tắc newline.
-- Quy tắc quote và escape.
-- Cách biểu diễn null.
-- Format số, ngày giờ và decimal.
-- Locale của người dùng hoặc hệ thống nhập.
+- Column separator.
+- Encoding, usually UTF-8.
+- Whether a header is present.
+- Newline rules.
+- Quoting and escaping rules.
+- Null representation.
+- Number, date/time, and decimal formats.
+- Locale of users or importing systems.
 
-CSV không có metadata chuẩn bên trong file để tự mô tả tất cả các quy tắc này. Có thể cung cấp schema/manifest đi kèm.
+CSV has no standard internal metadata to self-describe all these rules. An accompanying schema/manifest can be supplied.
 
-## 17. YAML phù hợp khi cần giữ cấu trúc lồng nhau
+## 17. YAML fits when nested structure must be preserved
 
-Nếu mục tiêu là lưu trữ hoặc trao đổi dữ liệu có object, array, null và kiểu scalar rõ ràng, YAML thường biểu diễn trực tiếp hơn CSV.
+If the goal is storing or exchanging data with objects, arrays, nulls, and explicit scalar types, YAML usually represents it more directly than CSV.
 
-Ví dụ cùng dữ liệu:
+Example of the same data:
 
 ~~~yaml
 orderId: O-200
@@ -643,14 +643,14 @@ items:
     quantity: 1
 ~~~
 
-YAML có thể giữ:
+YAML can retain:
 
-- Cấu trúc object con.
-- Danh sách có độ dài tùy ý.
-- Null và các kiểu scalar theo quy tắc YAML.
-- Cấu trúc có nhiều cấp mà không cần tự đặt tên cột.
+- Child object structures.
+- Arbitrary-length lists.
+- Null and scalar types per YAML rules.
+- Multi-level hierarchies without inventing column names.
 
-Jackson YAML module cung cấp YAMLMapper để đọc/ghi YAML bằng mô hình Databind:
+The Jackson YAML module provides YAMLMapper to read/write YAML using the Databind model:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -660,26 +660,26 @@ Order order = yamlMapper.readValue(yaml, Order.class);
 String output = yamlMapper.writeValueAsString(order);
 ~~~
 
-YAML cũng có các đặc điểm riêng như indentation, scalar typing, alias/anchor và quy tắc an toàn khi parse. Dùng YAML không có nghĩa bỏ qua validation hoặc giới hạn tài nguyên. Nếu dữ liệu cần tương tác bằng spreadsheet hoặc truy vấn theo từng cột, CSV vẫn có ưu thế.
+YAML also has its own characteristics such as indentation, scalar typing, aliases/anchors, and safe parsing rules. Using YAML does not mean skipping validation or resource limits. If data requires spreadsheet interaction or column-by-column querying, CSV still has advantages.
 
-## 18. Chọn định dạng theo mục đích sử dụng
+## 18. Choosing a format by use case
 
-| Nhu cầu | Định dạng/cách biểu diễn phù hợp |
+| Need | Suitable format/representation |
 |---|---|
-| Phân tích dữ liệu bằng spreadsheet | CSV phẳng |
-| Bảng có object con với số field cố định | Flatten CSV |
-| Quan hệ một-nhiều cần lọc/tổng hợp | Nhiều CSV liên kết bằng khóa |
-| Cần giữ array lồng nhau trong một dòng | JSON-in-cell nếu người dùng chấp nhận |
-| Cấu hình có object và list nhiều cấp | YAML |
-| API trao đổi object/array | JSON thường tự nhiên hơn |
-| Cần khôi phục chính xác cấu trúc lồng nhau | YAML/JSON hoặc schema CSV có adapter rõ ràng |
-| Báo cáo cho người dùng cuối | CSV với cột được chọn theo mục tiêu báo cáo |
+| Data analysis with spreadsheets | Flat CSV |
+| Table with child objects of fixed fields | Flattened CSV |
+| One-to-many relationships needing filtering/aggregation | Multiple CSVs linked by keys |
+| Keeping nested arrays in a single row | JSON-in-cell if accepted by consumers |
+| Configurations with multi-level objects and lists | YAML |
+| APIs exchanging objects/arrays | JSON is usually more natural |
+| Exact restoration of nested structure | YAML/JSON or CSV schema with explicit adapter |
+| Reports for end users | CSV with columns chosen per reporting goal |
 
-Không nên chọn CSV chỉ vì file dễ mở. Nếu người dùng cần tái tạo object graph, phải tính cả chi phí adapter, schema version và xử lý null/array.
+Do not pick CSV merely because files are easy to open. If recipients need to reconstruct the object graph, account for the cost of adapters, schema versioning, and null/array handling.
 
-## 19. Round-trip không tự bảo toàn cấu trúc
+## 19. Round-trip does not automatically preserve structure
 
-Một round-trip là:
+A round-trip is:
 
 ~~~text
 Domain object
@@ -691,42 +691,42 @@ CSV row(s)
 CSV parser
       |
       v
-Domain object mới
+New domain object
 ~~~
 
-Để round-trip chính xác, cần giữ đủ thông tin:
+For an accurate round-trip, sufficient information must be retained:
 
-- Mọi field lồng nhau được ánh xạ sang cột nào?
-- Array được tách thành nhiều hàng hay lưu trong cell?
-- Thứ tự array được giữ bằng cột index nào?
-- Object null và object rỗng phân biệt ra sao?
-- String rỗng, null và field thiếu có khác nhau không?
-- Số lớn, decimal và ngày giờ được format thế nào?
-- Các hàng cùng parent được nhóm theo khóa nào?
-- Có thể có hai object cha cùng ID không?
+- Which column does every nested field map to?
+- Are arrays split into multiple rows or stored inside a cell?
+- Which index column preserves array order?
+- How are null objects distinguished from empty objects?
+- Do empty strings, nulls, and missing fields differ?
+- How are large numbers, decimals, and dates/times formatted?
+- Which key groups rows sharing the same parent?
+- Can two parent objects share the same ID?
 
-Nếu bỏ các thông tin này, chuyển đổi CSV có thể mất dữ liệu hoặc không thể tái tạo duy nhất object ban đầu. Đây không phải lỗi của Jackson; đó là giới hạn của schema bảng đã chọn.
+If this information is omitted, CSV conversion may lose data or fail to uniquely reconstruct the original object. This is not a Jackson bug; it is a limitation of the chosen tabular schema.
 
-## 20. Kiểm thử chuyển đổi cấu trúc lồng nhau
+## 20. Testing nested structure conversions
 
-Nên kiểm thử cả giá trị thông thường và trường hợp biên:
+Test both normal values and edge cases:
 
-| Ca | Dữ liệu | Điều cần xác nhận |
+| Case | Data | What to verify |
 |---|---|---|
-| T01 | Object con có đủ field | Flatten và unflatten giữ giá trị |
-| T02 | Object con null | Có phân biệt với object rỗng không |
-| T03 | Object con rỗng | Các cột con rỗng được hiểu thế nào |
-| T04 | Array có nhiều phần tử | Thứ tự và số lượng được giữ |
-| T05 | Array rỗng | Có biểu diễn được order không có item không |
-| T06 | String có dấu phẩy/quote/newline | CSV quoting đúng |
-| T07 | JSON-in-cell | Hai tầng parse/serialize round-trip đúng |
-| T08 | Null và empty string | Sentinel/contract được áp dụng nhất quán |
-| T09 | Field mới trong object con | Schema CSV có được version hóa không |
-| T10 | Hai hàng có cùng parent key nhưng parent fields khác nhau | Import phát hiện dữ liệu mâu thuẫn |
-| T11 | Hàng item không có parent | Phát hiện khóa ngoại thiếu |
-| T12 | Header thiếu hoặc sai thứ tự | Reader xử lý theo schema đã công bố |
+| T01 | Child object with all fields | Flatten and unflatten preserve values |
+| T02 | Null child object | Distinguished from empty object |
+| T03 | Empty child object | How empty child columns are interpreted |
+| T04 | Array with multiple elements | Order and count preserved |
+| T05 | Empty array | Whether an order with zero items can be represented |
+| T06 | Strings with commas/quotes/newlines | CSV quoting works properly |
+| T07 | JSON-in-cell | Two-tier parse/serialize round-trips properly |
+| T08 | Null and empty string | Sentinel/contract applied consistently |
+| T09 | New field in child object | Whether CSV schema is versioned |
+| T10 | Two rows with same parent key but differing parent fields | Import detects conflicting data |
+| T11 | Item row without parent | Detects missing foreign key |
+| T12 | Missing or reordered header | Reader handles per published schema |
 
-Ví dụ kiểm thử JSON-in-cell:
+Example testing JSON-in-cell:
 
 ~~~java
 String itemsJson = mapper.writeValueAsString(
@@ -745,59 +745,59 @@ assertEquals(2, restored.size());
 assertEquals("KB-01", restored.get(0).getSku());
 ~~~
 
-Test này kiểm tra phần JSON trong cell. Cần thêm test CSV bao quanh để xác nhận CsvMapper quote và đọc lại chuỗi cell mà không làm hỏng JSON bên trong.
+This test checks the JSON inside the cell. Add an enclosing CSV test to confirm CsvMapper quotes and reads back the cell string without corrupting the inner JSON.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common design mistakes
 
-### Cố nhét object vào một cột mà không có format nội bộ
+### Stuffing an object into one column without an internal format
 
-Một giá trị như city=Da Nang;postalCode=550000 là quy ước riêng. Nếu field chứa dấu phân cách, không thể tách an toàn bằng split đơn giản. Dùng JSON-in-cell hoặc schema rõ ràng.
+A value like city=Da Nang;postalCode=550000 is an ad-hoc convention. If a field contains the delimiter, simple split cannot separate it safely. Use JSON-in-cell or an explicit schema.
 
-### Tạo một cột cho mỗi vị trí array cố định
+### Creating one column per fixed array slot
 
-item1, item2, item3 giới hạn độ dài array và làm header thay đổi khi có thêm phần tử. Chỉ dùng khi số slot là cố định theo nghiệp vụ.
+item1, item2, item3 caps array length and changes the header whenever slots grow. Use only when slot counts are fixed by business rules.
 
-### Lặp dữ liệu cha nhưng không có khóa nhóm
+### Repeating parent data without a grouping key
 
-Nếu không có orderId, không thể biết các hàng nào thuộc cùng một object cha. Dùng khóa ổn định và kiểm tra tính duy nhất.
+Without orderId, it is impossible to tell which rows belong to the same parent object. Use a stable key and check uniqueness.
 
-### Không giữ thứ tự array
+### Not preserving array order
 
-Nếu array biểu diễn thứ tự ưu tiên hoặc trình tự xử lý, thêm index/sequence. Không dựa vào thứ tự hàng ngầm định.
+If an array represents priority or processing sequence, add an index/sequence column. Do not rely on implicit row order.
 
-### Dùng chuỗi rỗng để biểu diễn mọi trạng thái
+### Using empty strings to represent every state
 
-Null, empty, missing và not-applicable có thể mang ý nghĩa khác nhau. Quy định sentinel hoặc thêm cột presence.
+Null, empty, missing, and not-applicable can carry different meanings. Define a sentinel or add a presence column.
 
-### Tự nối chuỗi CSV
+### Joining CSV strings manually
 
-Tên khách hàng hoặc JSON cell có thể chứa delimiter, quote và newline. Dùng CsvMapper hoặc thư viện CSV để quote đúng.
+Customer names or JSON cells can contain delimiters, quotes, and newlines. Use CsvMapper or a CSV library for proper quoting.
 
-### Giả định tên cột dạng path tự tạo object
+### Assuming path-style column names auto-create objects
 
-customer.name chỉ là tên cột. Reader cần adapter/schema để ánh xạ về object customer.
+customer.name is just a column name. The reader needs an adapter/schema to map back to the customer object.
 
-### Chỉ test số lượng cột
+### Testing only column count
 
-Một file có đúng header vẫn có thể mất array order, null semantics hoặc quan hệ cha/con. Test phải xác nhận dữ liệu khôi phục.
+A file with the right header can still lose array order, null semantics, or parent/child relationships. Tests must verify reconstructed data.
 
-## 22. Quy trình chọn cách xuất dữ liệu lồng nhau
+## 22. Workflow for choosing how to export nested data
 
-Trước khi thiết kế CSV, hãy trả lời:
+Before designing CSV, answer:
 
-1. Người nhận cần phân tích từng field hay cần tái tạo object gốc?
-2. Độ sâu object có cố định không?
-3. Array có độ dài tùy ý không?
-4. Có quan hệ một-nhiều hoặc nhiều-nhiều không?
-5. Có cần giữ thứ tự phần tử không?
-6. Null, empty và missing có ý nghĩa khác nhau không?
-7. File có được mở bằng spreadsheet không?
-8. Có chấp nhận JSON trong một cell không?
-9. Schema cột có được version hóa và phân phối kèm file không?
-10. Round-trip có phải giữ nguyên toàn bộ dữ liệu hay chỉ một tập field phục vụ báo cáo?
+1. Does the recipient need to analyze individual fields or reconstruct the original objects?
+2. Is object nesting depth fixed?
+3. Do arrays have arbitrary lengths?
+4. Are there one-to-many or many-to-many relationships?
+5. Must element order be preserved?
+6. Do null, empty, and missing have distinct meanings?
+7. Will the file be opened in a spreadsheet?
+8. Is JSON inside a cell acceptable?
+9. Is the column schema versioned and distributed alongside the file?
+10. Must round-trip preserve all data, or is only a subset needed for reporting?
 
-Nếu cấu trúc lồng nhau đơn giản và cố định, flatten có thể phù hợp. Nếu có nhiều phần tử con, hãy cân nhắc nhiều file CSV liên kết bằng khóa. Nếu cần giữ nguyên cấu trúc tùy ý, dùng JSON/YAML hoặc JSON-in-cell với quy ước rõ.
+If nesting is simple and fixed, flattening can work well. If there are multiple child items, consider multiple CSV files linked by keys. If arbitrary nested structures must be retained intact, use JSON/YAML or JSON-in-cell with clear conventions.
 
-## 23. Kết luận
+## 23. Conclusion
 
-CSV là định dạng bảng phẳng gồm hàng và cột; nó không có kiểu object, array hoặc quan hệ lồng nhau như YAML. Khi xuất cấu trúc Java/YAML lồng nhau sang CSV, ứng dụng phải chọn cách flatten thành cột, lặp parent thành nhiều hàng, chuẩn hóa thành nhiều file có khóa liên kết hoặc nhúng JSON vào một cell. CsvMapper và CsvSchema giúp đọc/ghi bảng CSV nhưng không tự biến schema phẳng thành object graph tùy ý. Quoting chỉ bảo vệ giá trị cell có delimiter hoặc newline, không tạo nested structure. Muốn round-trip đáng tin cậy, cần định nghĩa rõ null, empty, array order, khóa nhóm, header và schema version. Nếu người nhận cần cấu trúc lồng nhau nguyên vẹn, YAML hoặc JSON thường phù hợp hơn; nếu mục tiêu là phân tích bảng, hãy thiết kế CSV phẳng và adapter chuyển đổi rõ ràng.
+CSV is a flat tabular format of rows and columns; it lacks objects, arrays, or nested relationships like YAML. When exporting nested Java/YAML structures to CSV, applications must choose to flatten into columns, repeat parent rows, normalize into multiple key-linked files, or embed JSON in a cell. CsvMapper and CsvSchema help read/write CSV tables, yet do not turn flat schemas into arbitrary object graphs. Quoting only protects cell values containing delimiters or newlines, without creating nested structure. For reliable round-trips, explicitly define null, empty, array order, grouping keys, headers, and schema versions. If recipients need nested structures intact, YAML or JSON is usually better; if the goal is tabular analysis, design flat CSVs and explicit conversion adapters.

@@ -1,107 +1,107 @@
-# API catalog, chủ sở hữu và vòng đời endpoint
+# API Catalog, Ownership, and Endpoint Lifecycle
 
-## 1. Bài toán: API hoạt động nhưng không ai biết ai chịu trách nhiệm
+## 1. The Problem: APIs Run, Yet Nobody Knows Who Is Responsible
 
-Một tổ chức có các dịch vụ Orders, Inventory, Payment và Customer. Mỗi nhóm tự xuất bản REST endpoint, viết một ít OpenAPI, đôi khi để lại link Swagger UI trong README. Sau hai năm, nhóm tích hợp đối tác muốn dùng `GET /api/v1/orders/{orderId}` nhưng gặp những câu hỏi không ai trả lời chắc chắn:
+An organization operates Orders, Inventory, Payment, and Customer services. Each team publishes REST endpoints independently, writes a bit of OpenAPI, and sometimes drops a Swagger UI link in a README. Two years later, a partner integration team wants to call `GET /api/v1/orders/{orderId}` and runs into questions nobody can answer with certainty:
 
-- URL production và sandbox chính thức là gì? Hợp đồng OpenAPI nào đúng với phiên bản đang chạy?
-- API có dành cho đối tác bên ngoài, hay chỉ dành cho mạng nội bộ? Ai được quyền gọi, cần OAuth scope và tenant nào?
-- Nếu response thay đổi hoặc endpoint chậm, nên liên hệ **nhóm nào** và ai trực sự cố?
-- Endpoint còn được hỗ trợ bao lâu? Có bản thay thế `/api/v2/orders/{orderId}` không?
-- Một lần trả `200 OK` có đồng nghĩa công việc nghiệp vụ hoàn tất không? Mã `404`/`409`/`429` được cam kết ra sao?
-- Trước khi xóa endpoint cũ, làm sao chứng minh không còn consumer quan trọng?
+- What are the official production and sandbox URLs? Which OpenAPI contract matches what is actually deployed?
+- Is this API meant for external partners or strictly internal networks? Who is allowed to call it, and which OAuth scopes and tenants are required?
+- If the response changes or the endpoint slows down, **which team** should be contacted and who is on call?
+- How long is the endpoint still supported? Is there a `/api/v2/orders/{orderId}` replacement?
+- Does returning `200 OK` mean the business task completed? What are the guarantees around `404`/`409`/`429`?
+- Before deleting a legacy endpoint, how can we prove no critical consumers remain?
 
-**API catalog** giúp trả lời những câu hỏi ấy bằng một nơi tra cứu có cấu trúc cho các API và endpoint. Catalog không chỉ là danh sách URL: đó là bản đồ **hợp đồng, người sở hữu, khả năng truy cập, trạng thái vòng đời và liên kết vận hành** của từng năng lực API.
+An **API catalog** answers these questions via a structured directory of APIs and endpoints. A catalog is not merely a list of URLs: it maps **contracts, owners, access boundaries, lifecycle states, and operational links** for every API capability.
 
-Bài này thuộc chương **Tài liệu và trải nghiệm** của module **INTEGRATION_API_REST**, nơi người học đã thiết kế REST dựa trên resource/URI, HTTP method/status, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và kiểm thử Java/Spring. Mục tiêu là đưa các thiết kế đó thành **một sản phẩm API có thể được tìm thấy, hiểu đúng, tin cậy và thay đổi an toàn**.
+This lesson belongs to the **Documentation and Developer Experience** chapter of the `INTEGRATION_API_REST` module, where learners have designed REST APIs around resources/URIs, HTTP methods/statuses, pagination, caching, idempotency, OpenAPI, authentication, authorization, and Java/Spring testing. The goal is to turn those designs into **an API product that can be discovered, understood correctly, trusted, and evolved safely**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **API catalog**, **API registry**, **developer portal**, **OpenAPI contract** và **runtime discovery**.
-2. Thiết kế schema metadata cho service/endpoint: identity, owner, consumer, version, security, lifecycle, SLO, tài liệu, hỗ trợ.
-3. Đặt trách nhiệm kỹ thuật, nghiệp vụ, bảo mật và vận hành theo một mô hình ownership có thể kiểm chứng.
-4. Xây vòng đời endpoint từ đề xuất, thử nghiệm, GA, deprecated đến retired; quản lý sunset/migration và compatibility.
-5. Dùng HTTP `Deprecation`, `Sunset`, `Link` đúng semantics; triển khai ví dụ Java/Spring.
-6. Tạo kiểm tra tự động từ OpenAPI/CI, contract tests, thống kê consumer và checklist trước khi retirement.
-7. Thiết kế catalog có tìm kiếm tốt nhưng không vô tình công khai endpoint, token hoặc tài liệu nhạy cảm.
+1. Distinguish **API catalog**, **API registry**, **developer portal**, **OpenAPI contract**, and **runtime discovery**.
+2. Design metadata schemas for services/endpoints: identity, ownership, consumers, versions, security, lifecycle, SLOs, documentation, and support.
+3. Assign technical, business, security, and operational responsibilities under a verifiable ownership model.
+4. Manage endpoint lifecycles from proposal, preview, GA, and deprecation to retirement; oversee sunset/migration and compatibility.
+5. Use HTTP `Deprecation`, `Sunset`, and `Link` with accurate semantics; implement Java/Spring examples.
+6. Build automated checks from OpenAPI/CI, contract tests, consumer telemetry, and pre-retirement checklists.
+7. Design a searchable catalog without accidentally exposing internal endpoints, tokens, or sensitive documents.
 
-## 2. Catalog khác OpenAPI và developer portal như thế nào?
+## 2. How Does a Catalog Differ from OpenAPI and a Developer Portal?
 
-| Thành phần | Trả lời câu hỏi | Đầu ra / ví dụ |
+| Component | Question answered | Output / examples |
 |---|---|---|
-| **OpenAPI document** | Một API có những operation, parameter, schema, response và security scheme nào? | `openapi.yaml` hoặc JSON, client SDK, mock/contract validation |
-| **API registry** | Bản hợp đồng/phiên bản nào đã được đăng ký, có ID và trạng thái ra sao? | Kho spec có version/commit/digest, policy gate |
-| **API catalog** | API nằm ở đâu, ai sở hữu, ai dùng, hỗ trợ thế nào, có đang deprecated không? | Danh mục service + operation + ownership + lifecycle |
-| **Developer portal** | Nhà phát triển tìm, thử, đăng ký và học sử dụng API như thế nào? | Trang tìm kiếm, quickstart, auth guide, sandbox, examples, changelog |
-| **Service discovery** | Runtime instance/IP nào đang phục vụ một service? | DNS, Kubernetes Service, service registry |
-| **API gateway** | Traffic thật được route, xác thực, giới hạn và quan sát ra sao? | Gateway routes, auth/rate-limit policy, access logs |
+| **OpenAPI document** | Which operations, parameters, schemas, responses, and security schemes does an API have? | `openapi.yaml` or JSON, client SDKs, mock/contract validation |
+| **API registry** | Which contract versions are registered, with what IDs and states? | Spec store with version/commit/digest, policy gates |
+| **API catalog** | Where is the API, who owns it, who uses it, how is it supported, is it deprecated? | Directory of services + operations + ownership + lifecycle |
+| **Developer portal** | How do developers discover, try, register for, and learn to use the API? | Search pages, quickstarts, auth guides, sandbox, examples, changelog |
+| **Service discovery** | Which runtime instances/IPs are currently serving a service? | DNS, Kubernetes Service, service registry |
+| **API gateway** | How is live traffic routed, authenticated, rate-limited, and observed? | Gateway routes, auth/rate-limit policies, access logs |
 
-Các thành phần có thể được một nền tảng tích hợp chung, nhưng **không cùng chức năng**. Một OpenAPI file hợp lệ không nói chắc endpoint đang bật ở production, ai on-call, hay ngày dừng hỗ trợ. Một service được tìm thấy qua Kubernetes DNS không đồng nghĩa consumer có quyền gọi API của nó.
+These components may share a single platform, yet **they do not perform the same job**. A valid OpenAPI file does not prove an endpoint is live in production, who is on call, or when support ends. Finding a service via Kubernetes DNS does not mean a consumer is authorized to call its API.
 
-**Catalog là sản phẩm dữ liệu**, không chỉ một wiki. Mỗi trường quan trọng cần có nguồn gốc, chủ sở hữu, quy trình cập nhật và cách xác minh với runtime. Developer portal thường là giao diện sử dụng dữ liệu đó cho đúng đối tượng truy cập.
+**A catalog is a data product**, not just a wiki. Every key field needs an authoritative source, an owner, an update workflow, and runtime verification. A developer portal is typically the UI exposing that catalog data to each permitted audience.
 
-### 2.1. Ba cấp đối tượng không nên gộp
+### 2.1. Three Object Levels That Should Not Be Collapsed
 
-- **API product/domain**: năng lực nghiệp vụ, ví dụ “Order Management API”, đối tượng sử dụng và điều khoản hỗ trợ.
-- **Service/deployment**: ứng dụng triển khai, ví dụ `orders-api` ở khu vực `ap-southeast`, có health/observability và team owner.
-- **Operation/endpoint**: cặp phương thức + URI template như `GET /api/v1/orders/{orderId}`, với `operationId`, scope, data classification, lifecycle riêng.
+- **API product/domain**: business capability, e.g., "Order Management API", target audience, and support terms.
+- **Service/deployment**: deployed application, e.g., `orders-api` in region `ap-southeast`, with health/observability and a team owner.
+- **Operation/endpoint**: method + URI template pair such as `GET /api/v1/orders/{orderId}`, with its own `operationId`, scopes, data classification, and lifecycle.
 
-Một service có thể có endpoint cũ đã deprecated và endpoint mới vẫn GA. Nếu chỉ gán trạng thái `ACTIVE` cho cả service, catalog sẽ cung cấp thông tin sai về endpoint cũ.
+One service can host both a deprecated legacy endpoint and a GA replacement endpoint. Assigning a single `ACTIVE` status to the entire service causes the catalog to misrepresent the legacy endpoint.
 
-### 2.2. Catalog không phải nguồn sự thật duy nhất cho mọi thông tin
+### 2.2. The Catalog Is Not the Single Source of Truth for Everything
 
-Nguồn sự thật nên phân tách rõ ràng:
+Authoritative sources should remain clearly separated:
 
-| Dữ liệu | Nguồn chính phù hợp | Cách catalog sử dụng |
+| Data | Appropriate authoritative source | How the catalog uses it |
 |---|---|---|
-| HTTP path, method, schema, response, security scheme | OpenAPI trong repository được kiểm soát | Import theo commit/digest |
-| Team owner và support contact | Team/service ownership registry được duyệt | Tham chiếu team ID ổn định |
-| Runtime route/traffic | API gateway/ingress/telemetry | Đối chiếu đã deploy và consumer usage |
-| SLO/incident/runbook | SRE/service catalog hoặc chính sách vận hành | Liên kết đúng version/endpoint |
-| Lifecycle, sunset plan và migration | Quyết định governance đã duyệt | Gắn với operation/version, hiển thị timeline |
-| Phân quyền truy cập tài liệu | IAM và data classification | Lọc những gì từng audience được phép xem |
+| HTTP paths, methods, schemas, responses, security schemes | OpenAPI in a controlled repository | Imported by commit/digest |
+| Team owner and support contacts | Approved team/service ownership registry | Referenced via stable team ID |
+| Runtime routes/traffic | API gateway/ingress/telemetry | Cross-checked against deployments and consumer usage |
+| SLOs/incidents/runbooks | SRE/service catalog or ops policy | Linked to the matching version/endpoint |
+| Lifecycle, sunset plan, and migration | Approved governance decisions | Attached to operation/version, displays timeline |
+| Documentation access permissions | IAM and data classification | Filters what each audience may view |
 
-**Không nên đồng bộ hai chiều thiếu quy tắc** khiến portal ghi đè OpenAPI trong Git hoặc gateway ghi đè owner. Mỗi trường nên có authority cụ thể; catalog có thể cảnh báo mismatch thay vì sửa một cách âm thầm.
+**Avoid unregulated two-way synchronization** where the portal overwrites OpenAPI in Git or the gateway overwrites owners. Give each field a clear authority; the catalog should raise alerts on mismatches rather than silently overwriting data.
 
-## 3. Những trường cần có trong một API catalog
+## 3. Fields Required in an API Catalog
 
-Một entry tốt phải đủ để người khác **tìm, đánh giá, tích hợp và hỗ trợ** mà không cần hỏi riêng tác giả.
+A good entry gives others enough detail to **find, evaluate, integrate, and support** the API without messaging the authors directly.
 
-| Nhóm | Trường metadata | Vì sao quan trọng |
+| Group | Metadata fields | Why it matters |
 |---|---|---|
-| Identity | `apiId`, `serviceId`, `operationId`, `method`, `pathTemplate` | ID bền vững; tránh trùng tên, route |
-| Mô tả | `summary`, business capability, tags, examples | Tìm kiếm theo việc cần làm, không chỉ hostname |
-| Environment | base URL production/sandbox, region, API version | Tránh gọi nhầm prod và test |
-| Contract | OpenAPI URL, immutable revision/digest, schema, changelog | Biết chính xác hợp đồng được triển khai |
-| Ownership | team ID, technical owner, business owner, support tier, escalation | Có người chịu trách nhiệm và phê duyệt thay đổi |
-| Consumer | audience internal/partner/public; supported SDK/languages | Giới hạn đối tượng và giảm friction |
-| Security | auth type, OAuth scopes, tenant boundary, data classification | Chọn đúng token và quyền |
-| Behavior | HTTP statuses, pagination, caching, ETag, idempotency, rate limit | Client xử lý được lỗi và retries |
-| Lifecycle | `state`, dates, successor, migration guide, support end | Không dùng nhầm endpoint sắp nghỉ |
-| Reliability | SLO, latency expectation, dependency/availability notes | Đánh giá đáp ứng sản phẩm |
-| Operations | docs, runbook, support channel, issue link, telemetry dashboard | Điều tra và xử lý sự cố |
-| Governance | approvers, last reviewed, exception expiry, compliance flags | Phát hiện metadata mục nát |
+| Identity | `apiId`, `serviceId`, `operationId`, `method`, `pathTemplate` | Durable IDs; prevents name/route collisions |
+| Description | `summary`, business capability, tags, examples | Search by user task, not only hostname |
+| Environment | production/sandbox base URLs, region, API version | Prevents calling prod vs. test by mistake |
+| Contract | OpenAPI URL, immutable revision/digest, schemas, changelog | Identifies the exact deployed contract |
+| Ownership | team ID, technical owner, business owner, support tier, escalation | Clear accountability and change approval |
+| Consumer | internal/partner/public audience; supported SDKs/languages | Scopes visibility and lowers friction |
+| Security | auth type, OAuth scopes, tenant boundary, data classification | Choose the right token and permissions |
+| Behavior | HTTP statuses, pagination, caching, ETag, idempotency, rate limits | Clients handle errors and retries properly |
+| Lifecycle | `state`, dates, successor, migration guide, support end | Prevents integrating soon-to-retire endpoints |
+| Reliability | SLO, latency expectation, dependency/availability notes | Evaluates fitness for product needs |
+| Operations | docs, runbook, support channel, issue link, telemetry dashboard | Investigate and resolve incidents |
+| Governance | approvers, last reviewed, exception expiry, compliance flags | Spots stale metadata |
 
-Không nhất thiết mọi trường đều nằm ngay trong OpenAPI. Những trường nhạy cảm (số điện thoại cá nhân của người trực, tài khoản nội bộ, internal topology, lỗ hổng, dữ liệu consumer chi tiết) **không được xuất công khai** chỉ vì catalog cũng phục vụ partner.
+Not every field belongs inside OpenAPI itself. Sensitive fields (on-call personal phone numbers, internal accounts, internal topology, vulnerabilities, granular consumer data) **must never be published externally** just because the catalog also serves partners.
 
-### 3.1. Identity ổn định: path và operationId không phải lúc nào cũng đủ
+### 3.1. Stable Identity: Path and operationId Are Not Always Enough
 
-Khóa dữ liệu có thể là `apiId + contractVersion + operationId`. OpenAPI `operationId` phải duy nhất trong một document; nên giữ ổn định khi operation chưa đổi semantics để tooling/SDK không bị phá vỡ. `method + normalized path template` giúp đối chiếu route thực tế.
+Data keys can be `apiId + contractVersion + operationId`. OpenAPI `operationId` must be unique within a document and kept stable while semantics remain unchanged so tooling/SDKs do not break. `method + normalized path template` enables matching against live routes.
 
-Các tình huống cần kiểm tra:
+Cases to check:
 
-- `GET /api/v1/orders/{id}` và `GET /api/v1/orders/{orderId}` có **cùng cấu trúc route**, nhưng khác tên biến path; không nên coi là hai endpoint khác chỉ vì chuỗi khác.
-- `GET /orders/{id}` khác `DELETE /orders/{id}`; lifecycle và security có thể khác nhau.
-- `GET /api/v1/orders` với filter/pagination mới không nhất thiết là endpoint mới, nhưng contract/schema đã thay đổi và cần version/diff.
-- Một operation được chuyển sang service khác vẫn cần lịch sử owner và migration để consumer biết ai chịu trách nhiệm.
+- `GET /api/v1/orders/{id}` and `GET /api/v1/orders/{orderId}` share **the same route structure** despite differing path variable names; do not treat them as two endpoints simply because strings differ.
+- `GET /orders/{id}` differs from `DELETE /orders/{id}`; lifecycle and security may differ.
+- `GET /api/v1/orders` gaining new filters/pagination is not necessarily a new endpoint, yet its contract/schema changed and needs versioning/diffing.
+- Moving an operation to a different service still requires preserving ownership history and migration links so consumers know who is accountable.
 
-Cần quản lý **alias/mapping** khi đổi operationId hoặc tách service. Không dùng raw URL có ID thật làm key catalog vì sẽ sinh hàng triệu entry không cần thiết.
+Manage **aliases/mappings** when renaming `operationId` or splitting services. Never key the catalog on raw URLs containing concrete IDs, which would generate millions of spurious entries.
 
-### 3.2. Ví dụ một entry JSON
+### 3.2. Example JSON Entry
 
-Dữ liệu dưới đây là **mô hình catalog nội bộ minh họa**, không phải format chuẩn duy nhất:
+The data below is an **illustrative internal catalog model**, not a single mandatory standard format:
 
 ~~~json
 {
@@ -145,37 +145,37 @@ Dữ liệu dưới đây là **mô hình catalog nội bộ minh họa**, khôn
 }
 ~~~
 
-Không ghi credential hay access token vào catalog. `revision` cần có cách đối chiếu với artifact thật và version triển khai; mã commit giả định trên chỉ minh họa. `productionBaseUrl` phải được quản lý theo môi trường/quyền xem: nếu endpoint chỉ nội bộ, portal công khai không được hiển thị.
+Never put credentials or access tokens into the catalog. `revision` must link back to a real artifact and deployed version; the commit hash above is illustrative. `productionBaseUrl` must respect environment/visibility rules: if an endpoint is internal-only, the public portal must not display it.
 
-### 3.3. API catalog có thể phân loại theo audience
+### 3.3. Filtering Catalog Views by Audience
 
-Một catalog đa đối tượng có thể xuất các **view khác nhau**:
+A multi-audience catalog can publish **distinct views**:
 
-- **Internal engineering view:** owner, route, dependencies, dashboard, incident/runbook và SLO.
-- **Partner developer view:** endpoint được phép, sandbox, OAuth scopes, ví dụ request, errors, rate limit, changelog, deprecation dates.
-- **Public view:** API được xuất bản công khai theo chính sách, không chứa topology hoặc runbook nội bộ.
+- **Internal engineering view:** owners, routes, dependencies, dashboards, incidents/runbooks, and SLOs.
+- **Partner developer view:** permitted endpoints, sandbox, OAuth scopes, request examples, errors, rate limits, changelog, deprecation dates.
+- **Public view:** APIs approved for public release by policy, omitting internal topology or runbooks.
 
-Kiểm quyền tại **API trả dữ liệu catalog**, không chỉ ẩn nút bằng giao diện. Kết quả tìm kiếm, autocomplete, API export và documentation download cũng phải lọc cùng policy.
+Enforce authorization in the **catalog data API**, not merely by hiding UI buttons. Search results, autocomplete, API exports, and documentation downloads must all enforce the same policy.
 
-## 4. OpenAPI 3.1 là phần nền của catalog, không thay ownership
+## 4. OpenAPI 3.1 Is the Catalog Foundation, Not a Substitute for Ownership
 
-Một OpenAPI document phải giúp consumer hiểu hợp đồng request/response, xác thực và status. Có thể gắn custom extension `x-...` để liên kết catalog, nhưng extension không được chuẩn OpenAPI tự động diễn giải hoặc cưỡng chế.
+An OpenAPI document must clarify the request/response contract, auth, and statuses. Custom `x-...` extensions can link catalog metadata, though OpenAPI tooling does not automatically interpret or enforce extensions.
 
-Ví dụ rút gọn, có thể được mở rộng trong dự án:
+Abbreviated example suitable for extension in a project:
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Order Management API
   version: 1.5.0
-  description: Truy vấn và quản lý đơn hàng theo tenant
+  description: Query and manage tenant-scoped orders
 servers:
   - url: https://api.example.test
 paths:
   /api/v1/orders/{orderId}:
     get:
       operationId: getOrderById
-      summary: Lấy đơn hàng theo ID
+      summary: Get an order by ID
       tags: [Orders]
       security:
         - bearerAuth: []
@@ -193,21 +193,21 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Đơn hàng thuộc phạm vi được phép
+          description: Order within authorized scope
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderView"
         "401":
-          description: Thiếu hoặc sai access token
+          description: Missing or invalid access token
         "403":
-          description: Không đủ scope/quyền theo chính sách
+          description: Insufficient scope or permission per policy
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or not disclosed
         "429":
-          description: Vượt hạn mức client
+          description: Client rate limit exceeded
         "503":
-          description: Dịch vụ tạm thời không sẵn sàng
+          description: Service temporarily unavailable
 components:
   schemas:
     OrderView:
@@ -227,70 +227,70 @@ components:
       bearerFormat: JWT
 ~~~
 
-`bearerFormat: JWT` chỉ là hint cho documentation/tooling; **không có nghĩa runtime sẽ tự xác minh token**, issuer, audience, expiry hoặc scope. Ví dụ security scheme trên mô tả bearer HTTP và để trống danh sách scope; nếu muốn OpenAPI khai báo OAuth scopes theo chuẩn, nên dùng `type: oauth2` cùng flow/scopes thực, không tự nhét scope vào mảng của HTTP bearer scheme rồi tưởng đó là kiểm soát quyền. Catalog vẫn có thể ghi requiredScopes dưới dạng metadata extension riêng và Spring Security thực thi thật.
+`bearerFormat: JWT` is merely a hint for docs/tooling; **it does not mean the runtime automatically validates tokens**, issuers, audiences, expiries, or scopes. The security scheme above uses HTTP bearer with an empty scope array; to declare standard OAuth scopes in OpenAPI, use `type: oauth2` with real flows/scopes instead of stuffing scopes into an HTTP bearer array and expecting enforcement. The catalog can still track `requiredScopes` as separate extension metadata while Spring Security enforces them at runtime.
 
-**Nội dung cần bổ sung trong hợp đồng production:** schema lỗi `application/problem+json`, request IDs, phân trang và cursor, cache/ETag/`If-Match`, idempotency key cho POST, CORS khi phục vụ browser, rate-limit contract, timeout và ví dụ thành công/lỗi. Một document OpenAPI compile được nhưng thiếu các response 401/403/409/429/503 không mang lại trải nghiệm tích hợp đáng tin.
+**What production contracts must add:** `application/problem+json` error schemas, request IDs, pagination and cursors, caching/ETag/`If-Match`, idempotency keys on POST, CORS if serving browsers, rate-limit contracts, timeouts, and success/error examples. An OpenAPI file that parses cleanly yet omits 401/403/409/429/503 responses fails to deliver a trustworthy integration experience.
 
-### 4.1. Chỉ công bố extension phù hợp đối tượng
+### 4.1. Publish Only Extensions Appropriate for the Audience
 
-`x-catalog.ownerTeam` hữu ích ở nội bộ nhưng không nhất thiết phù hợp cho OpenAPI public. Nếu cùng source phục vụ nhiều audience, build pipeline phải **lọc metadata nội bộ** một cách có kiểm thử và publish bản spec đã duyệt. Không publish nguyên các endpoint nội bộ, IP private, số điện thoại trực ca, địa chỉ dashboard yêu cầu quyền hoặc dữ liệu environment secret.
+`x-catalog.ownerTeam` is useful internally but may be inappropriate in a public OpenAPI spec. If one source feeds multiple audiences, the build pipeline must **strip internal metadata** with tests and publish only the approved spec. Never publish internal endpoints, private IPs, personal on-call phone numbers, restricted dashboard URLs, or environment secrets.
 
-## 5. Chủ sở hữu API: ai quyết định, ai chịu trách nhiệm?
+## 5. API Ownership: Who Decides, Who Is Accountable?
 
-**Không nên chỉ ghi tên một cá nhân** làm owner của endpoint. Khi người đó chuyển nhóm, catalog lập tức mồ côi. Team ID và kênh hỗ trợ có quy trình bàn giao ổn định hơn; vẫn cần người phê duyệt cụ thể trong audit trail của quyết định thay đổi.
+**Never list only an individual's name** as an endpoint owner. The day that person switches teams, the catalog entry becomes orphaned. Team IDs and support channels support smoother handoffs; individual approvers still appear in change audit trails.
 
-| Vai trò | Trách nhiệm chính | Quyết định tiêu biểu |
+| Role | Primary responsibilities | Typical decisions |
 |---|---|---|
-| **Technical owner** | Code, OpenAPI, backwards compatibility, deployment, migration | Cách thêm field, thiết kế route/HTTP contract, implementation |
-| **Business/product owner** | Giá trị nghiệp vụ, consumer impact, support promise | Có nên duy trì endpoint, timeline deprecation và thay thế |
-| **Operational owner/on-call** | SLO, alert, incident, capacity, runbook | Ai xử lý 503, latency, quota hoặc sự cố prod |
-| **Security/data owner** | OAuth scopes, data classification, tenant isolation, API exposure | Có thể publish ra partner không, policy truy cập |
-| **Consumer owner** | Ứng dụng đang dùng API, deadline migration và testing | Xác nhận đổi client/SDK, nhận thông báo retirement |
-| **API governance/steward** | Chuẩn chung, catalog completeness, exceptions và approvals | Phê duyệt ngoại lệ, kiểm deadline và rủi ro cross-team |
+| **Technical owner** | Code, OpenAPI, backward compatibility, deployment, migration | How to add fields, design routes/HTTP contracts, implementation |
+| **Business/product owner** | Business value, consumer impact, support commitments | Whether to retain an endpoint, deprecation and replacement timelines |
+| **Operational owner/on-call** | SLOs, alerts, incidents, capacity, runbooks | Who handles 503s, latency, quotas, or prod outages |
+| **Security/data owner** | OAuth scopes, data classification, tenant isolation, exposure | Whether an API can be published to partners, access policy |
+| **Consumer owner** | Applications calling the API, migration deadlines, testing | Confirming client/SDK updates, receiving retirement notices |
+| **API governance/steward** | Shared standards, catalog completeness, exceptions, approvals | Approving waivers, monitoring deadlines, cross-team risks |
 
-Một team nhỏ có thể kiêm nhiều vai trò; điều kiện quan trọng là **không còn trách nhiệm nào trống**. Cùng lúc, quá nhiều owner ngang hàng mà không có người ra quyết định cuối cũng gây tê liệt. Chỉ định technical DRI và product approver rõ.
+A small team may wear multiple hats; what matters is **no responsibility is left unowned**. At the same time, too many co-owners without a final decision-maker causes gridlock. Designate a clear technical DRI and product approver.
 
-### 5.1. Ví dụ trách nhiệm RACI
+### 5.1. RACI Responsibility Example
 
-RACI = Responsible (thực hiện), Accountable (chịu trách nhiệm cuối), Consulted (được tham vấn), Informed (được thông báo). Một bảng mẫu:
+RACI = Responsible, Accountable, Consulted, Informed. Sample matrix:
 
-| Hoạt động | API team | Product owner | Security | Consumer teams | SRE |
+| Activity | API team | Product owner | Security | Consumer teams | SRE |
 |---|---|---|---|---|---|
-| Tạo contract và ví dụ HTTP | R/A | C | C | C | I |
-| Duyệt scope và tenant policy | R | C | A | I | C |
-| Xác nhận SLO và runbook | R | C | C | I | A |
-| Quyết định deprecate | R | A | C | C | C |
-| Xác nhận migration readiness | R | A | C | R | C |
+| Author contract and HTTP examples | R/A | C | C | C | I |
+| Approve scopes and tenant policy | R | C | A | I | C |
+| Verify SLO and runbook | R | C | C | I | A |
+| Decide to deprecate | R | A | C | C | C |
+| Confirm migration readiness | R | A | C | R | C |
 | Disable/retire route | R | A | C | I | R |
 
-Bảng là thỏa thuận nội bộ minh họa, không có một RACI bắt buộc áp dụng cho mọi công ty. Điều quan trọng: **mỗi quyết định cần một Accountable rõ**, có đường escalation khi consumer chưa di chuyển.
+This table is an illustrative internal agreement, not a universal RACI mandated for every company. Key principle: **each decision needs one clear Accountable owner**, with an escalation path when consumers lag on migration.
 
-### 5.2. Quy trình nhận ownership không bị “mồ côi”
+### 5.2. Onboarding Ownership Without "Orphans"
 
-Một endpoint mới chỉ vào `GENERAL_AVAILABILITY` nếu đã có:
+A new endpoint enters `GENERAL_AVAILABILITY` only once it has:
 
-- Team owner tồn tại trong hệ thống định danh tổ chức và kênh liên lạc hoạt động.
-- Người phê duyệt business, phân loại dữ liệu, security review phù hợp.
-- Tài liệu cho consumer, sandbox/example nếu phát hành cho partner.
-- Runbook cho 5xx, 429, timeout, auth fail và cách xử lý incident.
-- SLO/support tier phù hợp mục đích nghiệp vụ.
-- Quy tắc đổi owner khi đội tổ chức lại, có xác nhận từ team nhận bàn giao.
+- An active team owner in the org identity directory and a working support channel.
+- Business approver, data classification, and appropriate security review.
+- Consumer documentation and sandbox/examples if released to partners.
+- Runbooks for 5xx, 429, timeouts, auth failures, and incident handling.
+- An SLO/support tier matching business criticality.
+- Ownership transfer rules during reorgs, requiring confirmation from the receiving team.
 
-Nếu owner thay đổi, cập nhật catalog, routing/escalation, codeowners/repository, dashboard và thông tin support **như một quy trình có audit**, không chỉ đổi một trường text rồi xem như xong.
+When ownership changes, update the catalog, routing/escalation, codeowners/repository, dashboards, and support contacts **as an audited workflow**, not merely editing one text field and calling it done.
 
-## 6. Vòng đời endpoint: từ đề xuất tới nghỉ hưu
+## 6. Endpoint Lifecycle: From Proposal to Retirement
 
-### 6.1. Những trạng thái không nên gộp
+### 6.1. States That Should Not Be Merged
 
-| Trạng thái | Ý nghĩa | Hợp đồng với consumer |
+| State | Meaning | Contract with consumers |
 |---|---|---|
-| `DRAFT` | Đang thiết kế, chưa cam kết khả dụng | Contract có thể đổi; không advertise production |
-| `BETA` / `PREVIEW` | Consumer được chọn có thể thử | Ranh giới hỗ trợ và breaking-change policy phải nói rõ |
-| `GENERAL_AVAILABILITY` (GA) | Được hỗ trợ chính thức | Có chủ sở hữu, chính sách compatibility, runbook/SLO |
-| `DEPRECATED` | Vẫn hoạt động nhưng **không nên tích hợp mới**; có kế hoạch thay thế | Consumer cũ có thời gian migrate; thông báo deadline |
-| `RETIRED` | Không còn cung cấp theo hợp đồng, route được gỡ/đóng | Tài liệu archive và tombstone phù hợp, không hứa endpoint còn chạy |
+| `DRAFT` | Under design, no availability commitment | Contract may change; never advertise for production |
+| `BETA` / `PREVIEW` | Selected consumers may try it | Support boundaries and breaking-change policy must be stated |
+| `GENERAL_AVAILABILITY` (GA) | Officially supported | Has owner, compatibility policy, runbook/SLO |
+| `DEPRECATED` | Still operational, **discouraged for new integrations**; replacement planned | Existing consumers get migration window; deadlines announced |
+| `RETIRED` | No longer provided under contract; route removed/closed | Archive docs and appropriate tombstone; no uptime promise |
 
-**Sunset date** là một **mốc thời gian dự kiến kết thúc khả dụng**, không nhất thiết là một trạng thái riêng. Một operation có thể ở `DEPRECATED` với `sunsetAt` trong tương lai. Khi qua mốc và hoàn tất điều kiện an toàn, operation chuyển `RETIRED`. Tách `state` khỏi `deprecatedAt`/`sunsetAt` để tránh một trường phải diễn đạt nhiều ý.
+**Sunset date** is a **scheduled timestamp when availability ends**, not necessarily a separate state. An operation can be `DEPRECATED` with a future `sunsetAt`. Once past that milestone and safety criteria are met, the operation transitions to `RETIRED`. Separate `state` from `deprecatedAt`/`sunsetAt` so one field does not overload multiple concepts.
 
 ~~~mermaid
 flowchart LR
@@ -298,28 +298,28 @@ flowchart LR
     B --> G[GENERAL AVAILABILITY]
     G --> P[DEPRECATED]
     P --> R[RETIRED]
-    B -->|Không ra mắt| R
-    P -->|Gia hạn có phê duyệt| P
-    P -->|Hủy sunset sau review| G
+    B -->|Not launched| R
+    P -->|Approved extension| P
+    P -->|Cancel sunset after review| G
 ~~~
 
-Sơ đồ mô tả vòng đời **hợp đồng**, không phải trạng thái runtime. Một endpoint GA có thể bị outage 503 hôm nay; không được đổi lifecycle thành RETIRED chỉ vì đang có incident. Ngược lại, endpoint deprecated vẫn cần SLO, bảo mật và sửa lỗi trong thời gian hỗ trợ đã cam kết.
+This diagram models the **contract** lifecycle, not runtime health. A GA endpoint might suffer a 503 outage today; never flip its lifecycle to RETIRED because of an incident. Conversely, a deprecated endpoint still requires SLOs, security patches, and bug fixes throughout its committed support window.
 
-### 6.2. Transition gate
+### 6.2. Transition Gates
 
-| Chuyển trạng thái | Điều kiện tối thiểu |
+| State transition | Minimum criteria |
 |---|---|
-| DRAFT → BETA | Contract đủ thử, auth/sandbox và giới hạn sử dụng rõ, owner xác nhận |
-| BETA → GA | Review OpenAPI, security, runbook, SLO, load/contract test, tài liệu hỗ trợ và migration policy |
-| GA → DEPRECATED | Successor/migration guide nếu có; impact assessment; owner + product duyệt; thông báo |
-| DEPRECATED → RETIRED | Đến lịch đã duyệt, kiểm consumer và lưu lượng còn lại, rollback/remediation plan, support/archive, quyết định cuối |
-| Mọi trạng thái → thay owner | Team nhận xác nhận, escalation không đứt, audit cập nhật |
+| DRAFT → BETA | Contract testable, auth/sandbox and usage limits clear, owner confirmed |
+| BETA → GA | OpenAPI, security, runbook, SLO, load/contract test reviews, support docs, and migration policy |
+| GA → DEPRECATED | Successor/migration guide if applicable; impact assessment; owner + product approval; notice sent |
+| DEPRECATED → RETIRED | Approved schedule reached, remaining consumers/traffic checked, rollback/remediation plan, support/archive, final sign-off |
+| Any state → owner change | Receiving team confirms, escalation unbroken, audit updated |
 
-Bảng không quy định mọi lần ngừng API phải đợi một số ngày cố định. Phải xác định thời gian thông báo theo hợp đồng, độ quan trọng, quy định pháp lý, dữ liệu phải lưu và mức độ breaking change. Ví dụ 90 ngày có thể phù hợp với API nội bộ ít rủi ro nhưng không đủ cho partner có kỳ phát hành dài.
+This table does not dictate a fixed number of days for every retirement. Notice periods must reflect contracts, criticality, legal obligations, data retention, and breaking-change severity. Ninety days may suffice for a low-risk internal API yet fail for partners with multi-month release cycles.
 
-### 6.3. Một transition cần có dữ liệu và lịch sử
+### 6.3. Transitions Need Data and Audit History
 
-Metadata có thể lưu:
+Metadata to store:
 
 ~~~yaml
 apiId: order-management
@@ -336,20 +336,19 @@ lifecycle:
   lastReviewedAt: "2026-11-18T00:00:00Z"
 ~~~
 
-Đây là **metadata minh họa**, không yêu cầu sửa file ngoài bài học. Trạng thái trong catalog phải khớp với thông báo thực tế ở API gateway/response và tài liệu phát hành. Các mốc ngày mẫu không phải quyết định đã có thật của một dịch vụ cụ thể.
+This is **illustrative metadata** and does not require editing files outside this lesson. Catalog state must match live behavior at the API gateway/responses and release notes. Sample dates do not represent real commitments of any specific service.
 
+## 7. Signaling Deprecation and Sunset Over HTTP
 
-## 7. Thông báo deprecation và sunset qua HTTP
+Tagging `deprecated` in a portal is necessary yet **not sufficient**: many consumers inspect system responses and logs rather than checking the portal daily. HTTP provides machine-readable signals so clients, gateways, and observability tools can detect upcoming changes:
 
-Việc gắn nhãn `deprecated` trong portal là cần nhưng **chưa đủ**: nhiều consumer chỉ nhìn response và log của hệ thống, không đọc portal mỗi ngày. HTTP cung cấp các tín hiệu máy đọc được giúp client, gateway và công cụ quan sát nhận biết lịch thay đổi:
+- **`Deprecation`:** header indicating when the resource or context was/will be deprecated. Per RFC 9745, its value is a **Structured Field Date** formatted as `@<unix-seconds>`.
+- **`Sunset`:** header per RFC 8594 announcing when the resource is expected to become unavailable; its value is an **HTTP-date**, not Unix seconds.
+- **`Link`:** may point to deprecation/migration policy docs, e.g., link relation `deprecation`.
 
-- **`Deprecation`:** header mô tả thời điểm tài nguyên hoặc một ngữ cảnh liên quan bị/sẽ bị deprecated. Theo RFC 9745, giá trị là **Structured Field Date** dạng `@<unix-seconds>`.
-- **`Sunset`:** header theo RFC 8594 thông báo thời điểm tài nguyên dự kiến không còn sẵn sàng; giá trị là **HTTP-date**, không phải giây Unix.
-- **`Link`:** có thể trỏ tới tài liệu chính sách deprecation/migration, ví dụ link relation `deprecation`.
+### 7.1. GET Responses Still Succeed During the Transition Window
 
-### 7.1. Phản hồi GET vẫn thành công trong thời gian chuyển đổi
-
-Ví dụ endpoint v1 còn hoạt động, nhưng được lên kế hoạch deprecated vào 1/1/2027 và sunset 30/6/2027:
+Example where v1 remains active, scheduled for deprecation on 2027-01-01 and sunset on 2027-06-30:
 
 ~~~http
 GET /api/v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -370,136 +369,136 @@ Link: <https://docs.example.test/developer/orders/migrate-v2>; rel="deprecation"
 }
 ~~~
 
-`@1798761600` biểu diễn **2027-01-01T00:00:00Z** theo Unix seconds. `Wed, 30 Jun 2027 23:59:59 GMT` là HTTP-date của mốc sunset ví dụ. Một endpoint **không ngừng chạy chỉ vì đã có header Deprecation**: trước khi bị retired, API vẫn phải đáp ứng đúng hợp đồng và bảo mật đã công bố.
+`@1798761600` represents **2027-01-01T00:00:00Z** in Unix seconds. `Wed, 30 Jun 2027 23:59:59 GMT` is the HTTP-date for the sample sunset milestone. An endpoint **does not stop working merely because it emits a `Deprecation` header**: before retirement, the API must continue honoring its published contract and security guarantees.
 
-Phân biệt:
+Distinguish:
 
-| Tín hiệu | Câu hỏi trả lời | Không đồng nghĩa |
+| Signal | Question answered | Does NOT mean |
 |---|---|---|
-| OpenAPI `deprecated: true` | Operation không nên dùng cho tích hợp mới? | Runtime tự dừng endpoint |
-| `Deprecation` | Từ khi nào API được hoặc sẽ được coi là deprecated? | Deadline chắc chắn ngừng hoạt động |
-| `Sunset` | Dự kiến lúc nào endpoint không còn khả dụng? | Đã hoàn tất migration cho mọi consumer |
-| `Link` migration | Phải chuyển sang API nào và làm cách nào? | Có thể tự động thay path mà không sửa client |
+| OpenAPI `deprecated: true` | Should new integrations avoid this operation? | Runtime automatically shuts off endpoint |
+| `Deprecation` | Since when (or starting when) is the API deprecated? | Hard guarantee of shutdown timestamp |
+| `Sunset` | When is the endpoint expected to become unavailable? | All consumers have finished migrating |
+| `Link` migration | Which API to move to and how? | Paths can be swapped blindly without client changes |
 
-Không tùy tiện dùng `Retry-After` để báo endpoint sắp ngừng hỗ trợ: header ấy gợi ý thời gian thử lại trong ngữ cảnh giao thức phù hợp, không phải thông báo lifecycle. Không giả định mọi HTTP client, gateway hoặc OpenAPI UI đều đọc các header deprecation; vẫn cần thông báo chủ động.
+Never repurpose `Retry-After` to announce an endpoint's upcoming retirement: that header suggests when to retry within protocol flows, not lifecycle schedules. Never assume every HTTP client, gateway, or OpenAPI UI inspects deprecation headers; proactive outreach remains essential.
 
-### 7.2. Thời điểm retirement và lựa chọn 404/410
+### 7.2. Retirement Time and Choosing 404 vs. 410
 
-Sau khi gỡ endpoint v1, hệ thống có thể:
+After removing a v1 endpoint, the system may:
 
-- Trả **`410 Gone`** khi biết resource/endpoint đã bị loại vĩnh viễn và muốn công khai thông tin đó; kèm liên kết tới hướng dẫn migrate.
-- Trả **`404 Not Found`** nếu không muốn tiết lộ sự tồn tại cũ, phù hợp chính sách bảo mật hoặc hạ tầng routing.
-- Giữ một tầng gateway tương thích có thời hạn để trả thông điệp rõ, sau đó gỡ route.
+- Return **`410 Gone`** when the resource/endpoint was permanently removed and you want to disclose that fact publicly, paired with a link to the migration guide.
+- Return **`404 Not Found`** if you do not want to disclose prior existence, matching security policy or routing infrastructure.
+- Maintain a time-bounded compatibility gateway layer returning a clear error message before removing the route.
 
-**Không tự redirect tất cả request cũ sang v2**. Ví dụ `POST` có side effect, schema khác hoặc authorization khác; HTTP redirect tự động có thể làm client xử lý sai. Nếu lựa chọn redirect thật, cần hiểu semantics 307/308, quyền, idempotency và khả năng hỗ trợ của từng client. `404`/`410` khi retired phải được tài liệu hóa và kiểm từ góc nhìn consumer.
+**Never auto-redirect all legacy requests to v2.** For instance, `POST` has side effects, different schemas, or different authorization; automatic HTTP redirects can cause clients to misbehave. If intentionally using redirects, understand 307/308 semantics, permissions, idempotency, and client support. Document and test `404`/`410` retirement behavior from the consumer perspective.
 
-### 7.3. Header cache, CORS và thời gian
+### 7.3. Cache Headers, CORS, and Timing
 
-Nếu API cache response, header Deprecation/Sunset có thể được giữ trong cache. Khi timeline thay đổi, cần chính sách freshness/invalidation phù hợp; tránh edge tiếp tục trả deadline cũ sau khi quyết định đã được duyệt. Nếu header thay đổi theo version/tenant/audience, cache key và chính sách biến thể phải phản ánh chiều đó; không giả định `Vary: Origin` giải quyết mọi vấn đề cache.
+If an API caches responses, `Deprecation`/`Sunset` headers may be cached along with them. When timelines change, ensure freshness/invalidation policies prevent edges from serving stale deadlines after an extension is approved. If headers vary by version/tenant/audience, cache keys and `Vary` policies must reflect those dimensions; never assume `Vary: Origin` solves every caching concern.
 
-Với browser cross-origin, JavaScript **không tự đọc được tất cả response headers**. Nếu dashboard frontend cần hiển thị lịch sunset, có thể cấu hình:
+For cross-origin browser apps, JavaScript **cannot automatically read all response headers**. If a frontend dashboard needs to render sunset notices, configure:
 
 ~~~http
 Access-Control-Expose-Headers: Deprecation, Sunset, Link
 ~~~
 
-Chỉ cấu hình khi thực sự cần, giới hạn CORS origins hợp lệ và đảm bảo `Link` không làm lộ URL tài liệu nội bộ. Browser cần CORS/credentials policy đúng, nhưng CORS **không thay access control** của API hay portal.
+Configure this only when genuinely needed, restrict allowed CORS origins, and verify `Link` does not leak internal documentation URLs. Browsers need proper CORS/credentials policies, yet CORS **never replaces access control** for APIs or portals.
 
-### 7.4. Nguồn dữ liệu phải thống nhất
+### 7.4. Data Sources Must Agree
 
-Mốc `deprecatedAt`/`sunsetAt` trong catalog phải được sử dụng hoặc kiểm chứng bởi middleware/gateway phát header, docs và release notes. Nếu team thay ngày trong portal mà không update cấu hình runtime, consumer nhận thông tin mâu thuẫn. Nên có kiểm thử tự động đọc cấu hình lifecycle theo contract source và so response header ở staging.
+`deprecatedAt`/`sunsetAt` milestones in the catalog must drive or be verified against the middleware/gateway emitting headers, docs, and release notes. If a team updates a date in the portal without updating runtime config, consumers receive contradictory deadlines. Automate tests that read lifecycle config from the contract source and assert response headers in staging.
 
-## 8. Compatibility và versioning: khi nào cần endpoint mới?
+## 8. Compatibility and Versioning: When Is a New Endpoint Needed?
 
-Không phải mọi thay đổi là breaking change, và không phải cứ đặt `/v2` là giải quyết được trách nhiệm migration. Phải kiểm **tác động tới consumer thật**, bao gồm SDK, validation, security và semantics.
+Not every change is breaking, and slapping `/v2` on a URL does not absolve migration duties. Evaluate **impact on real consumers**, including SDKs, validation, security, and semantics.
 
-| Thay đổi | Có thể tương thích? | Điều kiện/cạm bẫy |
+| Change | Possibly compatible? | Conditions / pitfalls |
 |---|---|---|
-| Bổ sung endpoint hoàn toàn mới | Thường có | Không thay route hiện có hoặc auth policy của endpoint cũ |
-| Thêm optional request query parameter | Thường có | Default behavior phải không đổi; proxy/SDK không bị ảnh hưởng |
-| Thêm optional response field | Thường có | Client strict schema/deserializer có thể từ chối field mới |
-| Thêm giá trị enum response | **Có thể breaking** | Consumer dùng switch exhaustive, generator đóng enum |
-| Đổi type của `orderId` từ string sang integer | Breaking | Ảnh hưởng SDK, URL, parser, DB/business semantics |
-| Đổi HTTP 200 sang 202 cho cùng tình huống | Có thể breaking | Contract completion chuyển từ đồng bộ sang bất đồng bộ |
-| Thay response `404` bằng `200` với object rỗng | Có thể breaking | Client điều khiển luồng bằng status |
-| Thêm scope bắt buộc hoặc tăng phân quyền | Breaking đối với caller cũ | Dù đúng mục tiêu security vẫn cần migration |
-| Giảm page size mặc định hoặc đổi sort | Có thể breaking | Client phân trang/sắp xếp phụ thuộc default |
-| Đổi key idempotency/TTL mà không báo | Có thể breaking và nguy hiểm | Có thể tạo duplicate side effect |
-| Chuyển `POST` sang `PUT` | Breaking | HTTP semantics, SDK, idempotency và CORS thay đổi |
-| Sửa lỗi lộ dữ liệu hoặc bypass authorization | Thay đổi hành vi cần xử lý khẩn cấp | Không trì hoãn bản vá bảo mật chỉ để giữ hành vi sai |
+| Add a brand-new endpoint | Usually yes | Does not alter existing routes or old endpoint auth policies |
+| Add an optional query parameter | Usually yes | Default behavior unchanged; proxies/SDKs unaffected |
+| Add an optional response field | Usually yes | Strict schema clients/deserializers may reject unknown fields |
+| Add a response enum value | **Potentially breaking** | Consumers with exhaustive switches or closed enum generators |
+| Change `orderId` type from string to integer | Breaking | Impacts SDKs, URLs, parsers, DB/business semantics |
+| Change HTTP 200 to 202 for same scenario | Potentially breaking | Completion contract shifts from synchronous to async |
+| Replace `404` with `200` empty object | Potentially breaking | Clients branch control flow on status codes |
+| Add a required scope or tighten permissions | Breaking for old callers | Security necessity still requires migration |
+| Reduce default page size or change sort | Potentially breaking | Paging/sorting clients rely on previous defaults |
+| Silently shorten idempotency key/TTL | Potentially breaking and dangerous | Can create duplicate side effects |
+| Change `POST` to `PUT` | Breaking | HTTP semantics, SDKs, idempotency, and CORS all change |
+| Fix data leak or authorization bypass | Urgent behavior change | Never delay a security patch to preserve buggy behavior |
 
-**Quy tắc thực hành:** đánh giá ở mức hợp đồng và kỳ vọng consumer, không chỉ ở mức schema diff. Tool có thể phát hiện path/field thay đổi nhưng không chứng minh một lần thay đổi pagination default hoặc business rule là an toàn.
+**Rule of thumb:** evaluate at the level of contracts and consumer expectations, not schema diffs alone. Diff tools catch altered paths/fields, yet cannot prove a changed pagination default or business rule is safe.
 
-### 8.1. Version strategy
+### 8.1. Versioning Strategies
 
-- **Path versioning**: `/api/v1/orders`, `/api/v2/orders` dễ nhìn và hỗ trợ chạy song song, nhưng nhân đôi tài liệu và routing.
-- **Header/media type versioning**: ví dụ `Accept: application/vnd.example.orders.v2+json`, giữ URI nhưng yêu cầu tooling/documentation quản lý negotiation rõ.
-- **Compatible evolution**: giữ contract hiện tại khi có thể; chỉ tạo major version khi khác biệt có thật và kế hoạch hỗ trợ v1/v2 rõ.
+- **Path versioning**: `/api/v1/orders`, `/api/v2/orders` are explicit and allow parallel operation, at the cost of duplicating docs and routing.
+- **Header/media type versioning**: e.g., `Accept: application/vnd.example.orders.v2+json`, keeps URIs stable but demands clear tooling/doc negotiation support.
+- **Compatible evolution**: preserve the current contract whenever possible; create a major version only when real differences warrant a clear v1/v2 support plan.
 
-`info.version` của OpenAPI có thể là **phiên bản tài liệu/hợp đồng**, không tự bằng phiên bản URI. Catalog nên lưu cả contract revision và API version để tránh nhầm một lần sửa mô tả OpenAPI với một breaking change runtime.
+OpenAPI's `info.version` tracks **the documentation/contract version**, which does not automatically equal the URI version. Catalogs should track both contract revision and API version so editing a description in OpenAPI is not mistaken for a runtime breaking change.
 
-### 8.2. Sửa security bug không phải “giữ backwards compatibility bằng mọi giá”
+### 8.2. Fixing Security Bugs Does Not Mean "Preserving Backward Compatibility at Any Cost"
 
-Nếu endpoint trước đó cho phép một user đọc dữ liệu tenant khác, việc sửa BOLA/IDOR có thể khiến một số client từng khai thác hành vi sai nhận 403/404. Đây là **sửa lỗi bảo mật**, không phải lý do tiếp tục duy trì truy cập trái phép. Vẫn cần cập nhật release note, incident/runbook và trợ giúp consumer hợp lệ, nhưng không trì hoãn biện pháp bảo vệ tài nguyên vì lo breaking-change metric.
+If an endpoint previously allowed a user to read another tenant's data, patching that BOLA/IDOR flaw may cause clients exploiting the buggy behavior to receive 403/404. That is a **security fix**, never a reason to preserve unauthorized access. Still issue release notes, update incident/runbooks, and assist legitimate consumers, but never stall resource protection out of fear of breaking-change metrics.
 
-### 8.3. Contract diff phải xét cả HTTP behavior
+### 8.3. Contract Diffs Must Consider Full HTTP Behavior
 
-Khi review thay đổi, so sánh:
+When reviewing changes, compare:
 
-1. Path/method/operationId, request/response media type và schema.
-2. Headers bắt buộc như `If-Match`, `Idempotency-Key`, `Retry-After`.
-3. HTTP status và Problem Details `type`/`code`.
-4. Security schemes, OAuth scopes, token audience và tenant/owner authorization.
-5. Pagination/cursor, sorting/filtering, cache/ETag và timeout semantics.
-6. Rate-limit/quota, SLO và khả năng retry của client.
-7. Compatibility của generated SDK và consumer representative.
+1. Path/method/operationId, request/response media types, and schemas.
+2. Required headers such as `If-Match`, `Idempotency-Key`, `Retry-After`.
+3. HTTP statuses and Problem Details `type`/`code`.
+4. Security schemes, OAuth scopes, token audience, and tenant/owner authorization.
+5. Pagination/cursors, sorting/filtering, caching/ETags, and timeout semantics.
+6. Rate limits/quotas, SLOs, and client retryability.
+7. Compatibility of generated SDKs and representative consumers.
 
-Chỉ so diff OpenAPI chưa đủ cho các thay đổi business semantics, nên bổ sung contract tests, consumer-driven tests hoặc manual review cho các trường không thể được máy kiểm.
+Diffing OpenAPI alone misses business semantic changes; add contract tests, consumer-driven tests, or manual reviews for properties machines cannot verify.
 
-## 9. Migration và retirement: phải có bằng chứng, không chỉ ngày trên lịch
+## 9. Migration and Retirement: Require Evidence, Not Just Calendar Dates
 
-Một kế hoạch bỏ endpoint v1 gồm nhiều giai đoạn và có **go/no-go gate** cụ thể.
+Retiring a v1 endpoint spans multiple stages with explicit **go/no-go gates**.
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất deprecate v1] --> B[Impact assessment: consumers, traffic, contracts]
-    B --> C[Chuẩn bị v2 + migration guide + SDK]
-    C --> D[Duyệt owner, product, security, operations]
-    D --> E[Công bố: catalog, portal, header, changelog]
-    E --> F[Thông báo consumer + deadline]
-    F --> G[Theo dõi adoption, canary, support]
-    G --> H{Đủ điều kiện retire?}
-    H -->|Chưa| I[Gia hạn/giải quyết blocker với quyết định ghi nhận]
+    A[Propose deprecating v1] --> B[Impact assessment: consumers, traffic, contracts]
+    B --> C[Prepare v2 + migration guide + SDK]
+    C --> D[Owner, product, security, operations approvals]
+    D --> E[Announce: catalog, portal, headers, changelog]
+    E --> F[Notify consumers + deadlines]
+    F --> G[Monitor adoption, canary, support]
+    G --> H{Ready to retire?}
+    H -->|No| I[Extend/resolve blockers with recorded decision]
     I --> G
-    H -->|Có| J[Disable/gỡ route có rollout và rollback]
-    J --> K[Monitor lỗi, archive catalog, đóng migration]
+    H -->|Yes| J[Disable/remove route with rollout and rollback]
+    J --> K[Monitor errors, archive catalog, close migration]
 ~~~
 
-### 9.1. Trước deprecation: inventory consumer
+### 9.1. Before Deprecation: Inventory Consumers
 
-Không thể xóa một API an toàn nếu không biết ai đang gọi. Có thể tổng hợp:
+You cannot safely delete an API without knowing who calls it. Aggregate:
 
-- **API gateway access logs** theo operation/route template, API key/client ID/tenant đã được xác minh và timestamp.
-- **Traces** qua các backend nội bộ gọi nhau, quan hệ service-to-service.
-- **Đăng ký ứng dụng/SDK** trong portal, contact chủ sở hữu consumer.
-- **Tài liệu batch job/mobile release** có chu kỳ gọi dài; một tuần không traffic không chứng minh không còn consumer.
-- **Event/async integrations** nếu endpoint được gọi từ job sau queue/callback.
+- **API gateway access logs** by operation/route template, verified API key/client ID/tenant, and timestamp.
+- **Distributed traces** across internal service-to-service callers.
+- **Registered apps/SDKs** in the portal and consumer owner contacts.
+- **Batch job/mobile release schedules** with long intervals; one quiet week does not prove zero consumers.
+- **Event/async integrations** if endpoints are triggered by queue/callback workers.
 
-Dùng thông tin định danh consumer theo đúng quyền truy cập/retention. Không đưa API key nguyên văn hoặc user ID vào metric labels; consumer registry có thể lưu mã tham chiếu hoặc hash/tokenization và quyền xem chi tiết được kiểm soát. Một phép đo “0 calls trong 7 ngày” **không chứng minh** consumer đã bỏ endpoint nếu có job cuối tháng, disaster recovery hoặc môi trường vùng khác.
+Handle consumer identity data under strict access control and retention rules. Never put raw API keys or user IDs into metric labels; a consumer registry can store reference IDs or hashed/tokenized identifiers with controlled access. Observing "0 calls in 7 days" **does not prove** consumers left if month-end jobs, disaster recovery flows, or other regions exist.
 
-### 9.2. Migration guide cần cụ thể đến HTTP và SDK
+### 9.2. Migration Guides Must Reach Down to HTTP and SDKs
 
-Một guide tốt không chỉ viết “dùng v2” mà phải có:
+A good guide does not stop at "use v2"; it includes:
 
-- URL/method cũ và mới, lý do thay đổi, bảng ánh xạ request/response, khác biệt error codes.
-- Ví dụ trước/sau bằng HTTP và Java/Spring client hoặc SDK phổ biến.
-- OAuth scopes/audience và thủ tục cấp quyền nếu thay đổi.
-- Cách chuyển pagination cursor, ETag, cache policy, idempotency key; xử lý retries an toàn.
-- Kịch bản kiểm thử trên sandbox và checklist rollout có thể quay lại v1 trong giai đoạn hỗ trợ.
-- Ngày bắt đầu deprecated, sunset dự kiến, contact hỗ trợ, quy định gia hạn.
-- Những giới hạn của auto-migration, đặc biệt với `POST` thanh toán và dữ liệu cá nhân.
+- Old and new URLs/methods, rationale for change, request/response mapping tables, and error code differences.
+- Before/after examples in HTTP and Java/Spring clients or common SDKs.
+- Changed OAuth scopes/audiences and permission request procedures.
+- How to migrate cursor pagination, ETags, caching policies, idempotency keys, and safe retries.
+- Sandbox test scenarios and a rollout checklist allowing v1 fallback during the support window.
+- Deprecation start date, planned sunset date, support contacts, and extension rules.
+- Limits of automated migration, especially for payment `POST`s and personal data.
 
-Ví dụ (chỉ là minh họa về mặt hình thức; v2 thực phải có schema được công bố):
+Examples (illustrative formatting only; real v2 requires a published schema):
 
 ~~~http
 GET /api/v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -514,27 +513,27 @@ Authorization: Bearer example-access-token
 Accept: application/json
 ~~~
 
-Nếu v2 đổi tên field `status` thành `state`, migration guide phải nêu chính xác cách ánh xạ enum, nullability, error codes và SDK types; **không yêu cầu consumer tự đoán**. Một guide có thể kèm ví dụ request cho 401/403, 404/410, 429 và 503 để người tích hợp hiểu hành vi runtime.
+If v2 renames `status` to `state`, the migration guide must specify exact enum mappings, nullability, error codes, and SDK types; **never ask consumers to guess**. Include sample requests for 401/403, 404/410, 429, and 503 so integrators understand runtime behavior.
 
-### 9.3. Exit criteria và các trường hợp cần hoãn
+### 9.3. Exit Criteria and When to Postpone
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| API v2 đã hoạt động và đúng quyền | Contract/integration/security tests, canary |
-| Consumer quan trọng đã di chuyển | Owner confirmation + traffic/telemetry |
-| Không có hidden batch/mobile consumer | Khảo sát theo chu kỳ đủ dài + telemetry nhiều region |
-| Runbook cho 404/410 hoặc lỗi sau sunset | Kịch bản hỗ trợ, alert, rollback |
-| Thông báo deprecation đúng | Catalog/portal/HTTP headers/changelog nhất quán |
-| Không còn rủi ro pháp lý, SLA hoặc dữ liệu | Phê duyệt product/security/compliance |
-| Kế hoạch đóng và theo dõi | Phased rollout, guardrail và thời gian đánh giá |
+| API v2 live and properly authorized | Contract/integration/security tests, canary |
+| Critical consumers migrated | Owner confirmation + traffic/telemetry |
+| No hidden batch/mobile consumers | Observation over sufficient cycle + multi-region telemetry |
+| Runbook for 404/410 or post-sunset errors | Support scripts, alerts, rollback |
+| Accurate deprecation notices | Catalog/portal/HTTP headers/changelog aligned |
+| No remaining legal, SLA, or data risks | Product/security/compliance sign-off |
+| Shutdown and monitoring plan | Phased rollout, guardrails, and evaluation window |
 
-Nếu consumer quan trọng chưa di chuyển, đội sở hữu phải quyết định **gia hạn**, tạo compatibility adapter có thời hạn hoặc thực hiện migration có hỗ trợ; không tùy ý kéo ngày sunset trong một file mà không thông báo. Gia hạn cần có approver và lịch review mới, không biến endpoint deprecated thành hỗ trợ vô hạn mặc định.
+If critical consumers have not migrated, owners must decide to **extend**, deploy a time-bounded compatibility adapter, or assist migration directly—never silently push the sunset date in a single file without notice. Extensions require an approver and a new review date so deprecated endpoints do not turn into indefinite support by default.
 
-## 10. Triển khai thông báo lifecycle trong Java/Spring Boot
+## 10. Implementing Lifecycle Signaling in Java/Spring Boot
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring MVC. `OncePerRequestFilter` giúp gắn các header deprecation cho route v1 cụ thể; không thay đổi logic authentication/authorization hoặc status code.
+Example using Java 17+, Spring Boot 3.x, and Spring MVC. A `OncePerRequestFilter` attaches deprecation headers for a specific v1 route without altering authentication/authorization logic or status codes.
 
-### 10.1. Filter phát header cho endpoint được lên lịch thay thế
+### 10.1. Filter Emitting Headers for Scheduled-Replacement Endpoints
 
 ~~~java
 import java.io.IOException;
@@ -556,7 +555,7 @@ public class DeprecatedOrderEndpointHeadersFilter
             FilterChain chain
     ) throws ServletException, IOException {
 
-        // Ví dụ app chạy ở context root; bỏ contextPath nếu có.
+        // Example assumes app runs at context root; strip contextPath if set.
         String path = request.getRequestURI()
             .substring(request.getContextPath().length());
 
@@ -567,7 +566,7 @@ public class DeprecatedOrderEndpointHeadersFilter
         if (deprecatedOperation) {
             // Structured Field Date, 2027-01-01T00:00:00Z.
             response.setHeader("Deprecation", "@1798761600");
-            // HTTP-date, ngày dự kiến ngừng hỗ trợ.
+            // HTTP-date, planned support end date.
             response.setHeader(
                 "Sunset", "Wed, 30 Jun 2027 23:59:59 GMT");
             response.addHeader(
@@ -581,13 +580,13 @@ public class DeprecatedOrderEndpointHeadersFilter
 }
 ~~~
 
-Đây là ví dụ cho **một route cụ thể**: chỉ `GET /api/v1/orders/{id}` được gắn header. Trong ứng dụng thật, nên **tạo cấu hình lifecycle từ nguồn catalog đã được duyệt** thay vì hardcode ngày ở nhiều file. Đường match bằng regex đơn giản không tự giải quyết mọi route mapping, suffix, servlet context, API gateway rewriting; cần test từ edge tới app. Lớp filter có thể nằm trước/sau SecurityFilterChain tùy cấu hình nên cần kiểm header trên các status phản hồi mong muốn, không giả định nó sẽ tự xuất hiện trên mọi 401/403 do gateway/security tạo.
+This example targets **one specific route**: only `GET /api/v1/orders/{id}` receives the headers. In real applications, **drive lifecycle config from the approved catalog source** instead of hardcoding dates across files. Simple regex matching does not automatically handle all route mappings, suffixes, servlet contexts, or API gateway path rewriting; test end-to-end from edge to app. Filters may sit before or after `SecurityFilterChain` depending on configuration, so verify headers on desired response statuses rather than assuming they appear automatically on gateway/security-generated 401/403s.
 
-**Không gỡ endpoint ngay khi thêm filter**, vì header chỉ cảnh báo. Endpoint cũ vẫn phải giữ scope, kiểm JWT issuer/audience, owner/tenant authorization, response status và caching theo hợp đồng đang hỗ trợ. Đừng để filter rewrite route hoặc tự forward Authorization sang host v2.
+**Never remove the endpoint immediately upon adding the filter**, as headers are warnings only. The legacy endpoint must keep enforcing scopes, JWT issuer/audience checks, owner/tenant authorization, response statuses, and caching per its supported contract. Never let the filter rewrite routes or forward `Authorization` headers to a v2 host.
 
-### 10.2. Tích hợp OpenAPI bằng `deprecated: true`
+### 10.2. Integrating OpenAPI with `deprecated: true`
 
-Trong Spring MVC có thể dùng springdoc-openapi (nếu dự án đã chọn dependency/phiên bản tương thích) để phản ánh trạng thái operation:
+In Spring MVC you can use springdoc-openapi (if the project uses a compatible dependency/version) to reflect operation status:
 
 ~~~java
 import io.swagger.v3.oas.annotations.Operation;
@@ -600,28 +599,28 @@ import org.springframework.web.bind.annotation.RestController;
 class OrderQueryController {
     @Operation(
         operationId = "getOrderById",
-        summary = "Đọc đơn hàng qua API v1",
+        summary = "Read order via API v1",
         deprecated = true,
-        description = "Chuyển sang API v2 trước ngày sunset."
+        description = "Migrate to API v2 before the sunset date."
     )
     @GetMapping("/api/v1/orders/{orderId}")
     ResponseEntity<OrderView> getLegacy(
             @PathVariable String orderId) {
-        // Minh họa vị trí controller. Service thực phải kiểm
-        // access token, scope, tenant và quyền trên đơn hàng.
+        // Illustrates controller placement. Real service must check
+        // access token, scope, tenant, and order permissions.
         throw new UnsupportedOperationException(
             "Demo only: implement your authorized query service");
     }
 }
 ~~~
 
-**Đoạn này là khung chỉ chỗ đặt annotation, không phải endpoint chạy hoàn chỉnh.** Khi triển khai, thay ngoại lệ minh họa bằng service có kiểm quyền và xử lý lỗi HTTP đúng. `@Operation(deprecated = true)` tạo metadata OpenAPI nếu library được cấu hình; nó **không tự thêm** `Deprecation`/`Sunset` vào runtime response và không ngắt endpoint.
+**This is a skeleton showing annotation placement, not a complete working endpoint.** When implementing, replace the demo exception with an authorized service and proper HTTP error handling. `@Operation(deprecated = true)` generates OpenAPI metadata when the library is configured; it **does not automatically add** `Deprecation`/`Sunset` headers to runtime responses or disable the endpoint.
 
-Nếu chưa dùng springdoc, có thể ghi `deprecated: true` trực tiếp trong OpenAPI source. Tránh nguồn sự thật mâu thuẫn: thiết kế pipeline cần kiểm status giữa annotation/contract/catalog, không để hai nhóm cập nhật độc lập.
+If not using springdoc, set `deprecated: true` directly in the OpenAPI source. Avoid conflicting sources of truth: pipelines must verify status parity across annotations, contracts, and the catalog rather than letting two teams update independently.
 
-### 10.3. Spring Security và quyền truy cập không được thay đổi ngầm
+### 10.3. Spring Security and Access Controls Must Never Weakly Regress
 
-Một endpoint đang deprecated vẫn phải bảo vệ theo contract:
+A deprecated endpoint must remain protected per contract:
 
 ~~~java
 @Bean
@@ -640,11 +639,11 @@ SecurityFilterChain apiChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Các import và cấu hình đầy đủ phụ thuộc ứng dụng. Mẫu này chỉ thể hiện scope gate; hệ thống thực cần xác minh token, issuer, audience, expiry và **quyền theo đối tượng/tenant**, không thể thay bằng `SCOPE_orders.read`. Nếu API chỉ nhận Bearer header và stateless thì cấu hình CSRF cần theo threat model; nếu dùng cookie session/browser, phải thiết kế CSRF và CORS riêng. Thông báo lifecycle không làm yếu security.
+Full imports and configuration depend on the application. This sample shows only the scope gate; real systems must verify tokens, issuers, audiences, expiries, and **object/tenant permissions**, which `SCOPE_orders.read` alone cannot replace. If the API accepts only stateless Bearer headers, configure CSRF per threat model; if using browser cookie sessions, design dedicated CSRF and CORS policies. Lifecycle notices never relax security.
 
-### 10.4. Xử lý route đã retired
+### 10.4. Handling Retired Routes
 
-Khi retirement được phê duyệt, nên gỡ route thực sự hoặc cấu hình gateway có chủ ý. Nếu contract chọn tombstone 410:
+Once retirement is approved, remove the route cleanly or configure the gateway intentionally. If the contract chooses a 410 tombstone:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -660,7 +659,7 @@ class RetiredOrderRoute {
     ResponseEntity<ProblemDetail> gone() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.GONE,
-            "Endpoint này đã ngừng hỗ trợ; dùng API v2.");
+            "This endpoint is retired; use API v2.");
         problem.setProperty("code", "ENDPOINT_RETIRED");
 
         return ResponseEntity.status(HttpStatus.GONE)
@@ -674,11 +673,11 @@ class RetiredOrderRoute {
 }
 ~~~
 
-**Không đăng ký đồng thời** controller retired này và controller v1 đang hoạt động ở cùng mapping vì sẽ gây trùng route. Đây là hai phương án cho **hai giai đoạn khác nhau**. Cũng không được để tombstone bypass authentication một cách vô ý; chọn hiển thị 410 hay 404 theo policy exposure của từng audience.
+**Never register simultaneously** this retired controller and the active v1 controller on the same mapping, as that causes a route conflict. They belong to **two different phases**. Likewise, never let a tombstone accidentally bypass authentication; choose 410 vs. 404 per each audience's exposure policy.
 
-## 11. Catalog as code và kiểm soát chất lượng ở CI
+## 11. Catalog as Code and CI Quality Controls
 
-Metadata catalog nên nằm dưới version control hoặc được cập nhật qua workflow có audit. Khi developer tạo endpoint/đổi contract, pipeline cần cập nhật tài liệu cùng thay đổi code chứ không chờ đến cuối quý mới sửa.
+Catalog metadata should live under version control or be updated via audited workflows. When developers add an endpoint or change a contract, the pipeline must update documentation alongside code changes rather than waiting until quarter-end.
 
 ~~~mermaid
 flowchart TD
@@ -693,60 +692,60 @@ flowchart TD
     I --> J[Compare gateway traffic/routes with catalog]
 ~~~
 
-### 11.1. Các bất biến máy có thể kiểm
+### 11.1. Machine-Checkable Invariants
 
-Một catalog validator có thể từ chối PR nếu:
+A catalog validator can reject a PR if:
 
-- Operation thiếu `operationId`/mô tả hoặc trùng khóa `method + normalized path`.
-- Owner team không tồn tại, không có kênh escalation hoặc không có business approver cho GA.
-- Path được quảng bá public nhưng security classification là internal-only.
-- Operation GA thiếu response errors phổ biến, auth requirements, examples hoặc link runbook theo support tier.
-- OpenAPI thêm breaking change mà không có version/exception/migration decision.
-- `state=DEPRECATED` nhưng không có `deprecatedAt`, người phê duyệt và hướng dẫn migration thích hợp.
-- `sunsetAt <= deprecatedAt` mà không có ngoại lệ/phê duyệt hợp lệ.
-- Đổi `state=RETIRED` hoặc xóa route khi consumer impact và approvals chưa hoàn tất.
-- Gateway còn route production không có entry catalog hoặc entry GA không có deployment đối chiếu.
-- Catalog public export chứa internal-only endpoint, on-call contact cá nhân hoặc secret.
+- An operation lacks an `operationId`/description or collides on `method + normalized path`.
+- Owner team does not exist, lacks an escalation channel, or lacks a business approver for GA.
+- A path is advertised publicly while its security classification is internal-only.
+- A GA operation lacks common error responses, auth requirements, examples, or runbook links per support tier.
+- OpenAPI introduces a breaking change without a version/exception/migration decision.
+- `state=DEPRECATED` without `deprecatedAt`, an approver, and a migration guide.
+- `sunsetAt <= deprecatedAt` without a valid exception/approval.
+- Transitioning `state=RETIRED` or deleting a route while consumer impact checks and approvals are incomplete.
+- The gateway serves a production route missing from the catalog, or a GA entry lacks a deployed route.
+- Public catalog exports contain internal-only endpoints, personal on-call contacts, or secrets.
 
-Các gate này nên đủ nghiêm với **rủi ro thực**, không chặn mọi thay đổi nhỏ vì metadata hoàn toàn tùy chọn. Có quy trình exception có owner, lý do, thời hạn kết thúc và audit.
+Keep gates strict on **real risks**, not blocking tiny edits over purely optional metadata. Provide an exception workflow with owner, rationale, expiration date, and audit trail.
 
-### 11.2. API diff không chỉ là so chuỗi YAML
+### 11.2. API Diffs Are More Than Comparing YAML Lines
 
-So sánh OpenAPI được chuẩn hóa (resolve refs, normalize path template/ordering) thay vì so diff dòng. Tool có thể phát hiện:
+Compare normalized OpenAPI specs (resolving refs, normalizing path templates/ordering) rather than line diffs. Tools can detect:
 
-- Operation bị xóa hoặc đổi method/path.
-- Request field chuyển từ optional sang required.
-- Response field bị xóa/đổi type, enum changed, media type changed.
-- Security scheme/scope changed; response status changed.
+- Removed operations or changed methods/paths.
+- Request fields changing from optional to required.
+- Removed/retyped response fields, altered enums, changed media types.
+- Changed security schemes/scopes; changed response statuses.
 
-Những thay đổi như pagination default, idempotency semantics, cache invalidation hoặc authorization policy cũng có thể phá client dù schema diff không thấy; cần **test nghiệp vụ và review**. Một cảnh báo breaking change không luôn có nghĩa phải từ chối sửa lỗi bảo mật: quy trình exception/phê duyệt phải xử lý trường hợp khẩn cấp.
+Changes to pagination defaults, idempotency semantics, cache invalidation, or authorization policies can still break clients without showing up in schema diffs; require **business tests and reviews**. A breaking-change warning must not block urgent security fixes: exception/approval workflows must handle emergencies.
 
-### 11.3. Drift detection sau triển khai
+### 11.3. Post-Deployment Drift Detection
 
-Ngay cả spec hoàn hảo trong Git cũng không bảo đảm runtime đúng. Sau deploy:
+Even a perfect spec in Git does not guarantee runtime matches. After deployment:
 
-1. So danh sách route thực tế ở gateway/app với catalog theo environment.
-2. Kiểm HTTP smoke test trên version đang phục vụ và schema/code trả về.
-3. Kiểm header lifecycle, OAuth/security, 401/403/404/429/503 và rate-limit behavior.
-4. Lưu deployment revision, contract digest và thời điểm xác nhận.
-5. Khi có mismatch, mở incident/ticket cho owner; không tự ghi đè contract theo runtime không được duyệt.
+1. Compare live gateway/app routes against the catalog per environment.
+2. Run HTTP smoke tests against the live version and verify returned schemas/codes.
+3. Test lifecycle headers, OAuth/security, 401/403/404/429/503, and rate-limit behavior.
+4. Record deployment revision, contract digest, and verification timestamp.
+5. On mismatch, file an incident/ticket to the owner; never auto-overwrite the contract from unapproved runtime behavior.
 
-Drift có thể do rollout canary, reverse proxy rewrite, manual hotfix hoặc tài liệu không cập nhật. Pipeline phải phân biệt mismatch tạm thời **được lên lịch** với drift kéo dài bất thường.
+Drift can result from canary rollouts, reverse proxy rewrites, manual hotfixes, or stale docs. Pipelines must distinguish **scheduled** temporary mismatches during rollout from persistent abnormal drift.
 
-## 12. Developer experience: từ tìm kiếm tới request đầu tiên
+## 12. Developer Experience: From Search to First Request
 
-Một catalog có đủ metadata nhưng UX kém vẫn khiến developer chọn sai API. Một đường sử dụng tốt:
+A catalog rich in metadata but poor in UX still leads developers to the wrong API. A good path:
 
-1. **Tìm theo nhu cầu:** “Lấy đơn hàng của khách”, không chỉ tìm theo `GET`.
-2. **Đánh giá nhanh:** mô tả, audience, lifecycle, version, support tier, owner team, sandbox và quota.
-3. **Đọc contract:** request/response, required scope, examples, pagination và error codes.
-4. **Lấy quyền đúng:** hướng dẫn OAuth 2.0/OIDC theo grant được hỗ trợ (ví dụ Authorization Code + PKCE cho ứng dụng trình duyệt), audience API và scope.
-5. **Chạy quickstart an toàn:** sandbox, fake/test data, không hardcode production secret.
-6. **Xử lý lỗi/tái thử:** 400/401/403/404/409/412/429/503, `Retry-After`, idempotency và deadlines.
-7. **Theo dõi thay đổi:** subscription theo API/operation/version, release note, deprecation timeline và migration guide.
-8. **Gửi phản hồi:** tạo ticket/issue liên kết `operationId`, contract revision và request ID.
+1. **Search by task:** "Retrieve customer order", not just searching by `GET`.
+2. **Evaluate quickly:** description, audience, lifecycle, version, support tier, owner team, sandbox, and quotas.
+3. **Read the contract:** request/response, required scopes, examples, pagination, and error codes.
+4. **Acquire proper credentials:** OAuth 2.0/OIDC instructions per supported grant (e.g., Authorization Code + PKCE for browser apps), API audience, and scopes.
+5. **Run a safe quickstart:** sandbox, synthetic/test data, never hardcode production secrets.
+6. **Handle errors/retries:** 400/401/403/404/409/412/429/503, `Retry-After`, idempotency, and deadlines.
+7. **Track changes:** subscribe per API/operation/version, release notes, deprecation timelines, and migration guides.
+8. **Give feedback:** open tickets/issues referencing `operationId`, contract revision, and request ID.
 
-### 12.1. Ví dụ quickstart HTTP cho một GET có xác thực
+### 12.1. HTTP Quickstart Example for an Authenticated GET
 
 ~~~http
 GET /api/v2/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -767,37 +766,36 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Client nên xử lý phản hồi không phải 200, body `application/problem+json` và các header hỗ trợ khi phù hợp. Quickstart cần nói rõ **đây là token sandbox**, không khuyến khích dán production token vào website bên thứ ba. Nếu tài liệu có interactive “Try it”, hệ thống cần bảo vệ token, CORS, callback/redirect URI và môi trường chạy đúng.
+Clients should handle non-200 responses, `application/problem+json` bodies, and supporting headers as appropriate. Quickstarts must stress **these are sandbox tokens**, discouraging pasting production tokens into third-party sites. If docs offer an interactive "Try it" console, safeguard tokens, CORS, callback/redirect URIs, and execution environments properly.
 
-### 12.2. Catalog phải có ví dụ về tác dụng phụ
+### 12.2. The Catalog Must Document Side Effects
 
-Đối với `POST /orders`, docs cần giải thích `Idempotency-Key` và kết quả `201`/`202` thay vì chỉ cho mẫu JSON. Một request tạo đơn có thể có kết quả chưa biết sau timeout, nên không thể khuyên “gửi lại với key mới” khi bị 503. Đối với `PATCH`, docs cần ETag/`If-Match` và semantics 412/409. Đối với endpoint phân trang, docs cần page size, cursor, sort stability, stale cursor behavior và yêu cầu bảo mật cho tenant.
+For `POST /orders`, docs must explain `Idempotency-Key` and `201`/`202` outcomes rather than giving a JSON sample alone. An order creation request can have an unknown outcome after timeout, so never advise "resend with a new key" on 503. For `PATCH`, docs need ETags/`If-Match` and 412/409 semantics. For paginated endpoints, docs need page size, cursors, sort stability, stale cursor handling, and tenant security requirements.
 
-**Developer experience tốt đồng nghĩa giúp consumer viết client an toàn**, không chỉ làm trang tài liệu đẹp.
+**Good developer experience means helping consumers build safe clients**, not merely making docs look pretty.
 
+## 13. Observing Catalog Usage and Quality
 
-## 13. Quan sát mức độ sử dụng và chất lượng catalog
+### 13.1. Two Distinct Metric Categories
 
-### 13.1. Hai nhóm metric khác nhau
+An API catalog has two kinds of "health" to monitor:
 
-Một API catalog có hai loại “sức khỏe” cần được quan sát:
-
-| Góc nhìn | Metric / tín hiệu | Câu hỏi |
+| Perspective | Metrics / signals | Questions |
 |---|---|---|
-| **Tính đầy đủ metadata** | % GA operations có owner, security policy, OpenAPI, changelog, support info | Endpoint có thể được hỗ trợ không? |
-| **Tính mới của metadata** | Age since last review, runtime/catalog drift, stale contact | Catalog còn đúng thực tế không? |
-| **Trạng thái vòng đời** | Số deprecated operations, tuổi deprecation, days-to-sunset | Có deadline sắp bị lỡ không? |
-| **Tác động consumer** | Lượt gọi legacy theo operation, active client cohorts, tenant tier | Ai còn phụ thuộc endpoint cũ? |
-| **Mức độ chuyển đổi** | Tỷ lệ call v1/v2, consumer migration confirmations | Chuyển đổi có tiến triển không? |
-| **Độ tin cậy API** | 5xx/timeout/p95/p99, 429, authorization failures | Endpoint được hỗ trợ có đáp ứng SLO không? |
-| **Trải nghiệm nhà phát triển** | Search success, docs click-through, sandbox onboarding success, support tickets | Có dễ tìm và tích hợp API không? |
-| **Chất lượng contract** | Breaking-change violations, docs/spec drift, failed contract tests | Quy trình có bắt được hồi quy không? |
+| **Metadata completeness** | % of GA operations with owner, security policy, OpenAPI, changelog, support info | Is the endpoint supportable? |
+| **Metadata freshness** | Age since last review, runtime/catalog drift, stale contacts | Does the catalog still match reality? |
+| **Lifecycle health** | Count of deprecated operations, deprecation age, days-to-sunset | Are deadlines about to slip? |
+| **Consumer impact** | Legacy calls per operation, active client cohorts, tenant tiers | Who still depends on the old endpoint? |
+| **Migration progress** | v1/v2 call ratio, consumer migration confirmations | Is migration advancing? |
+| **API reliability** | 5xx/timeouts/p95/p99, 429, authorization failures | Do supported endpoints meet SLOs? |
+| **Developer experience** | Search success, docs click-through, sandbox onboarding rate, support tickets | Is the API easy to find and integrate? |
+| **Contract quality** | Breaking-change violations, docs/spec drift, failed contract tests | Is the process catching regressions? |
 
-Nhóm **catalog quality** không thay thế HTTP SLI/SLO. Một operation có owner và OpenAPI đầy đủ vẫn có thể trả 503 liên tục. Một request nhận 404 vì consumer gọi URI sai là một kết quả HTTP có thể dự kiến, nhưng 404 hàng loạt sau retirement chưa được thông báo là một sự cố **trải nghiệm tích hợp**.
+**Catalog quality** metrics do not replace HTTP SLIs/SLOs. An operation with complete ownership and OpenAPI can still return 503 constantly. A 404 from a consumer mistyping a URI is expected HTTP behavior, whereas a flood of 404s after an unannounced retirement is an **integration experience incident**.
 
-### 13.2. Phân tích consumer còn sử dụng endpoint cũ
+### 13.2. Analyzing Remaining Legacy Consumers
 
-Ví dụ dashboard migration:
+Sample migration dashboard:
 
 ~~~text
 Operation: getOrderById v1
@@ -818,33 +816,33 @@ Decision:
   owner follow-up + planned re-evaluation
 ~~~
 
-Những con số chỉ là ví dụ. Một dashboard thật phải phân biệt **requests**, **distinct logical consumers** và **registered client applications**. Không đếm mỗi JWT rotation hoặc mỗi pod như một consumer khác; không kết luận một ứng dụng inactive chỉ vì không có traffic ngắn hạn.
+Numbers above are illustrative. A real dashboard must distinguish **requests**, **distinct logical consumers**, and **registered client applications**. Never count every JWT rotation or pod as a separate consumer; never deem an app inactive from short-term quiet periods.
 
-Một consumer đã đăng ký nhưng không có traffic có thể là job dự phòng hoặc luồng khẩn cấp. Một client có traffic có thể là bot/unknown integration. Vì thế **analytics là bằng chứng hỗ trợ quyết định, không thay xác nhận với owner của consumer quan trọng**.
+A registered consumer with zero traffic might be a failover job or emergency flow. A client sending traffic might be a bot or unknown integration. Hence **analytics support decisions rather than replacing direct confirmation from critical consumer owners**.
 
-### 13.3. Metric labels và quyền riêng tư
+### 13.3. Metric Labels and Privacy
 
-Prometheus labels nên dùng `apiId`, `operationId`, lifecycle state, environment, route template, support tier, status và error class từ tập giá trị giới hạn. Không dùng raw `userId`, email, access token, API key, order ID hoặc bất kỳ query string nào làm label.
+Prometheus labels should use bounded values such as `apiId`, `operationId`, lifecycle state, environment, route template, support tier, status, and error class. Never use raw `userId`, email, access token, API key, order ID, or arbitrary query strings as labels.
 
-Thông tin chi tiết “consumer nào còn gọi” có thể được lưu trong hệ thống registry/log có phân quyền và retention, liên kết theo **client application ID đã xác minh**, không hiển thị ở trang public. Audit sự kiện deprecation cần ghi người phê duyệt, source revision và thời điểm, tránh việc ai đó âm thầm kéo dài sunset sau một cuộc họp.
+Granular details on "which consumer is still calling" can live in an access-controlled registry/log system with retention limits, keyed by **verified client application ID**, never displayed publicly. Audit deprecation events with approver, source revision, and timestamp so nobody quietly pushes sunset dates after a meeting.
 
-### 13.4. Cảnh báo có hành động
+### 13.4. Actionable Alerts
 
-- `sunsetAt` còn 30 ngày nhưng consumer quan trọng chưa xác nhận chuyển đổi → **ticket đến owner + product**, không tự disable.
-- Gateway có route chưa xuất hiện trong catalog → **drift/security review**.
-- Endpoint `RETIRED` vẫn nhận nhiều traffic → kiểm compatibility/tombstone, liên hệ consumer và đo user impact.
-- OpenAPI của deployment khác digest đã publish → cảnh báo build/release integrity.
-- Metadata GA không có owner hợp lệ → chặn thay đổi rủi ro hoặc điều phối bàn giao.
-- 401/403 tăng trên v2 sau migration → kiểm scope/JWKS/audience, không bỏ qua authorization để “làm migration xanh”.
-- 5xx hoặc 429 tăng trên v2 trong lúc chuyển traffic → rollout pause/rollback theo SLO.
+- `sunsetAt` is 30 days away yet key consumers have not confirmed migration → **ticket to owner + product**, do not auto-disable.
+- Gateway has a route missing from the catalog → **drift/security review**.
+- `RETIRED` endpoint still receives significant traffic → verify compatibility/tombstone, contact consumers, measure user impact.
+- Deployed OpenAPI differs from published digest → build/release integrity alert.
+- GA metadata lacks a valid owner → block risky changes or coordinate handover.
+- Spike in 401/403 on v2 after migration → check scopes/JWKS/audience; never relax authorization to "make migration green".
+- Spike in 5xx or 429 on v2 during traffic shift → pause/rollback rollout per SLO.
 
-Không nên page on-call mỗi khi một API deprecated có 1 request lẻ; dùng **mức độ nghiêm trọng, deadline, business impact và runbook**.
+Do not page on-call every time a deprecated API sees 1 stray request; calibrate by **severity, deadline, business impact, and runbook**.
 
-## 14. Kiểm thử Java/Spring, OpenAPI và lifecycle governance
+## 14. Testing Java/Spring, OpenAPI, and Lifecycle Governance
 
-### 14.1. Kiểm header deprecation bằng JUnit 5
+### 14.1. Testing Deprecation Headers with JUnit 5
 
-Có thể kiểm filter ở mục 10 mà không cần server hoặc DB thật:
+You can test the filter from section 10 without a live server or database:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -905,81 +903,79 @@ class DeprecatedOrderEndpointHeadersFilterTest {
 }
 ~~~
 
-Đây là **filter unit/integration test tối thiểu**, không chứng minh gateway đã forward header hoặc OpenAPI document chứa `deprecated: true`. Phải bổ sung `MockMvc`/real HTTP test trên ứng dụng thực với route, security và JSON contract, rồi test end-to-end qua reverse proxy/CDN nếu ở production có lớp đó.
+This is a **minimal filter unit/integration test**; it does not prove the gateway forwards headers or that the OpenAPI document sets `deprecated: true`. Add `MockMvc`/live HTTP tests against the real application with routes, security, and JSON contracts, plus end-to-end tests through reverse proxies/CDNs when used in production.
 
-### 14.2. Kiểm HTTP contract có xác thực, không chỉ header
+### 14.2. Testing Authenticated HTTP Contracts, Not Just Headers
 
-Một ma trận nên có:
+A matrix to include:
 
-| Request/kịch bản | Kỳ vọng | Điều quan sát thêm |
+| Request/scenario | Expectation | Additional observation |
 |---|---|---|
-| `GET /api/v1/orders/{id}` với JWT hợp lệ, có quyền owner/tenant | 200, payload đúng, Deprecation/Sunset/Link | Header tại app và gateway thống nhất |
-| Cùng GET trên v2 | 200, không có deprecation v1 | Contract v2 đúng |
-| Thiếu token | 401 | Không lộ order, security filter hoạt động |
-| Token hợp lệ nhưng thiếu scope | 403 | Không cho đọc, không cần biết trạng thái deprecation |
-| Token tenant khác đoán ID | 403/404 theo policy | Không BOLA, không lộ ID/data |
-| `GET` v1 sau retirement theo contract chọn tombstone | 410, Problem Details + migration link | Không còn controller cũ cùng mapping |
-| Lệnh POST cũ có side effect khi retired | Error theo contract, không redirect mù | Không tạo đơn/thanh toán trùng |
-| CORS request từ allowed origin | ACAO và expose headers phù hợp | Không leak internal link |
-| Browser preflight sai origin/header | Từ chối theo CORS policy | Không mở wildcard để sửa nhanh |
-| Gateway có cache | Mốc sunset nhất quán, có invalidation | Không trả metadata stale |
-| Rollout canary v2 | Error/latency không vượt guardrail | Có rollback plan |
+| `GET /api/v1/orders/{id}` with valid JWT and owner/tenant rights | 200, right payload, Deprecation/Sunset/Link | Headers match at app and gateway |
+| Same GET on v2 | 200, no v1 deprecation headers | v2 contract valid |
+| Missing token | 401 | No order leaked; security filter active |
+| Valid token missing scope | 403 | Denied read; no need to disclose deprecation status |
+| Cross-tenant token guessing ID | 403/404 per policy | No BOLA, no ID/data leaked |
+| `GET` v1 after retirement under tombstone contract | 410, Problem Details + migration link | Old controller no longer mapped |
+| Legacy side-effecting POST when retired | Contract error, no blind redirect | No duplicate order/payment |
+| CORS request from allowed origin | Proper ACAO and expose headers | No internal link leaked |
+| Browser preflight with bad origin/header | Rejected per CORS policy | Never open wildcard as a quick fix |
+| Cached gateway | Consistent sunset dates with invalidation | No stale metadata served |
+| Canary v2 rollout | Error/latency within guardrails | Rollback plan ready |
 
-**Quan trọng:** `jwt()` của `spring-security-test` giả lập principal để kiểm authorization, **không kiểm chữ ký, issuer hoặc audience của JWT thật**. Đối với auth integration test cần dùng `JwtDecoder` thật với test keys/JWKS hoặc introspection fake theo contract. Lifecycle metadata không làm giảm yêu cầu kiểm auth hoặc tenant isolation.
+**Important:** `spring-security-test`'s `jwt()` mocks a principal to test authorization and **does not verify real JWT signatures, issuers, or audiences**. For auth integration tests, use a real `JwtDecoder` with test keys/JWKS or a contract-accurate fake introspection server. Lifecycle metadata never weakens auth or tenant isolation requirements.
 
-### 14.3. Kiểm nội dung OpenAPI và catalog
+### 14.3. Validating OpenAPI and Catalog Contents
 
-Trong CI, parse OpenAPI thay vì dùng regex tìm text trong YAML. Các assertion quan trọng:
+In CI, parse OpenAPI directly instead of grepping raw YAML text. Key assertions:
 
-1. `operationId` duy nhất, path/method hợp lệ, schema có ví dụ/response errors cần thiết.
-2. `getOrderById` trong v1 có `deprecated: true` sau khi lifecycle đã deprecated.
-3. Catalog entry trỏ đúng `apiId/serviceId/operationId` và contract revision.
-4. OwnerTeam resolve được về một team đang hoạt động, có support channel và người phê duyệt.
-5. `sunsetAt` sau hoặc bằng `deprecatedAt` theo policy; dữ liệu ngày hợp lệ UTC.
-6. Successor operation v2 thực sự có trong bản spec/runtime được hỗ trợ, migration link hợp lệ.
-7. Contract diff phát hiện xóa hoặc thay đổi breaking với v1/v2 mà không có quyết định.
-8. Bản public export không chứa security classification internal-only, URL quản trị, secret hoặc số điện thoại cá nhân.
-9. Tài liệu migration có ví dụ 401/403/404/429/503, xử lý idempotency và pagination khi phù hợp.
-10. Reconciliation job phát hiện route đang deploy mà catalog không có, và entry catalog GA không có route sau cutoff rollout.
+1. Unique `operationId`, valid path/method, schemas include examples and required error responses.
+2. `getOrderById` in v1 carries `deprecated: true` once lifecycle is deprecated.
+3. Catalog entry points to valid `apiId/serviceId/operationId` and contract revision.
+4. `ownerTeam` resolves to an active team with a support channel and approvers.
+5. `sunsetAt` is after or equal to `deprecatedAt` per policy; valid UTC timestamps.
+6. Successor v2 operation actually exists in the supported spec/runtime, with a valid migration link.
+7. Contract diff flags breaking removals or changes to v1/v2 without an approved decision.
+8. Public exports exclude internal-only security classifications, admin URLs, secrets, or personal phone numbers.
+9. Migration docs include 401/403/404/429/503 examples, idempotency, and pagination handling where relevant.
+10. Reconciliation job detects deployed routes missing from the catalog, and GA catalog entries missing deployed routes after rollout cutoff.
 
-Ở đây **gỡ endpoint phải là thay đổi có kiểm soát**, không thể chỉ xóa đoạn `@GetMapping` và nhận PR xanh vì tất cả unit tests còn chạy. Cần kiểm consumer evidence và gate phê duyệt retirement ngoài việc test source.
+Here, **removing an endpoint must be a governed change**, not merely deleting `@GetMapping` and merging a green PR because unit tests still pass. Consumer evidence and retirement approvals are required alongside source tests.
 
-### 14.4. Ma trận lỗi tài liệu dễ bị bỏ qua
+### 14.4. Commonly Overlooked Documentation Drift Matrix
 
-| Sai lệch | Cách phát hiện | Tác động |
+| Discrepancy | How to detect | Impact |
 |---|---|---|
-| OpenAPI ghi `GET` nhưng app dùng `POST` | Contract HTTP test/drift | SDK/client gửi sai method |
-| Catalog ghi owner cũ đã giải thể | Ownership registry validation | Không ai nhận incident |
-| Trang portal ghi sunset khác header | Contract+lifecycle consistency check | Consumer nhận deadline mâu thuẫn |
-| Gateway chặn request trước khi đến app | Edge smoke test | App test vẫn xanh nhưng khách nhận lỗi |
-| Spec cho scope `orders.read` nhưng backend yêu cầu scope khác | Authorization integration test | 403 diện rộng |
-| Endpoint retired mà scheduler vẫn gọi | Consumer telemetry theo chu kỳ | Job batch mất chức năng |
-| V2 đổi enum mà SDK v1/v2 không kiểm | Consumer contract test | Deserialize lỗi ở client |
-| User mất quyền nhưng swagger vẫn thử thành công bằng token admin | Test với least-privileged principal | Docs đưa kỳ vọng sai |
-| CORS/ETag/429 thiếu trong docs | Review contract và error examples | Client cache/retry sai |
-| Một operation bị đặt `DEPRECATED` do rollback nhầm | Lifecycle audit & release gates | Consumer ngừng tích hợp không cần thiết |
+| OpenAPI says `GET` while app uses `POST` | HTTP contract/drift test | SDKs/clients send wrong method |
+| Catalog lists disbanded owner team | Ownership registry validation | Nobody picks up incidents |
+| Portal sunset date differs from header | Contract+lifecycle consistency check | Consumers get conflicting deadlines |
+| Gateway blocks request before reaching app | Edge smoke test | App tests pass while customers see errors |
+| Spec lists scope `orders.read` while backend requires another | Authorization integration test | Widespread 403s |
+| Retired endpoint still called by scheduler | Periodic consumer telemetry | Batch job silently breaks |
+| V2 changes enum untested by v1/v2 SDKs | Consumer contract test | Client deserialization crashes |
+| User loses permissions yet Swagger works with admin token | Test with least-privileged principal | Docs set false expectations |
+| CORS/ETag/429 omitted from docs | Contract and error example review | Client caching/retries break |
+| Operation marked `DEPRECATED` by bad rollback | Lifecycle audit & release gates | Consumers unnecessarily halt integration |
 
-## 15. Một quy trình thay đổi API có thể vận hành
+## 15. An Operational API Change Workflow
 
-Giả sử nhóm Orders quyết định đổi `GET /api/v1/orders/{id}` sang v2 vì thiết kế schema và phân quyền mới. Quy trình đề xuất:
+Suppose the Orders team decides to replace `GET /api/v1/orders/{id}` with v2 due to a new schema and authorization model. Recommended workflow:
 
+  - **Design** — Document rationale, target consumers, v2 schema, statuses/errors, security, and proposed dates
+  - **Impact assessment** — Pull consumer registry + gateway usage, identify special SDKs/batches/mobile apps and support tiers
+  - **Approval** — Technical owner, product owner, security, and operations record decision and exceptions
+  - **Parallel implementation** — V1 continues honoring contract; v2 is tested for security, load, caching, idempotency, and tenants
+  - **Publish** — Update OpenAPI, catalog, quickstart, migration guide, changelog, and deprecation/sunset headers
+  - **Monitor** — Report adoption per app/operation, send deadline reminders, handle SDK bugs and on-call
+  - **Go/no-go** — Verify migration confirmations, traffic anomalies, SLOs, and risks prior to sunset
+  - **Retirement** — Roll out route removal/closure with guardrails; monitor 404/410 and rollback/remediate on unexpected impact
+  - **Post-review** — Archive spec, migration decision, migrated consumer count, and ownership of active versions
 
-  - **Thiết kế** — Viết lý do thay đổi, đối tượng sử dụng, v2 schema, status/errors, security và ngày đề xuất
-  - **Đánh giá tác động** — Trích consumer registry + gateway usage, xác định SDK/batch/mobile đặc biệt và support tier
-  - **Duyệt** — Technical owner, product owner, security và operations ghi nhận quyết định và ngoại lệ
-  - **Triển khai song song** — V1 tiếp tục đáp ứng contract; v2 được kiểm security, load, caching, idempotency và tenant
-  - **Công bố** — Cập nhật OpenAPI, catalog, quickstart, migration guide, changelog, header deprecation/sunset
-  - **Theo dõi** — Báo cáo adoption theo app/operation, gửi nhắc consumer theo deadline, xử lý lỗi SDK và on-call
-  - **Go/no-go** — Kiểm migration confirmation, bất thường traffic, SLO và rủi ro trước khi sunset
-  - **Retirement** — Rollout gỡ/đóng route có guardrail; quan sát 404/410, rollback/remediation nếu ảnh hưởng trái dự kiến
-  - **Hậu kiểm** — Lưu archived spec, migration decision, số consumer đã di chuyển và ownership của phiên bản còn sống
+This is an example workflow; organizations do not need to replicate the exact sequence of meetings. The value lies in **authoritative data and evidence** to protect consumers: teams can automate most gates via catalog as code, CI/CD, and API gateway telemetry.
 
+### 15.1. Retirement Is Not "Deleting Documentation"
 
-Đây là quy trình của ví dụ, không bắt buộc tổ chức nào cũng phải áp dụng đúng thứ tự từng cuộc họp. Giá trị nằm ở **nguồn dữ liệu và bằng chứng** để tránh phá vỡ consumer: một nhóm có thể tự động hóa phần lớn gate bằng catalog as code, CI/CD và API gateway telemetry.
-
-### 15.1. Nghỉ hưu khác “đã xóa tài liệu”
-
-Khi endpoint được retired, không nên xóa sạch dấu vết. Catalog có thể giữ **tombstone metadata**:
+Once an endpoint is retired, do not erase all trace of it. The catalog can retain **tombstone metadata**:
 
 ~~~json
 {
@@ -995,121 +991,121 @@ Khi endpoint được retired, không nên xóa sạch dấu vết. Catalog có 
 }
 ~~~
 
-Như vậy developer vẫn giải thích được vì sao URL cũ không hoạt động, nhà vận hành biết phải điều tra consumer nào và auditor thấy lịch sử cam kết. Tất nhiên, dữ liệu catalog có thể phải được giữ/xóa theo retention/privacy policy, không lưu lịch sử consumer nhạy cảm vô hạn.
+Developers can still learn why the old URL stopped working, operators know which consumers to investigate, and auditors have the commitment history. Naturally, catalog data must follow retention/privacy policies rather than retaining sensitive consumer history forever.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1 — Xây catalog cho năm operation
+### Exercise 1 — Build a Catalog for Five Operations
 
-Một Orders API có:
+An Orders API has:
 
-- `GET /api/v1/orders/{id}` — đọc đơn, scope `orders.read`.
-- `POST /api/v1/orders` — tạo đơn, cần `Idempotency-Key`.
-- `PATCH /api/v1/orders/{id}` — cập nhật, cần `If-Match`.
-- `GET /api/v2/orders/{id}` — endpoint mới, scope `orders.read`.
-- `GET /internal/orders/metrics` — endpoint chỉ dành cho vận hành.
+- `GET /api/v1/orders/{id}` — read order, scope `orders.read`.
+- `POST /api/v1/orders` — create order, requires `Idempotency-Key`.
+- `PATCH /api/v1/orders/{id}` — update, requires `If-Match`.
+- `GET /api/v2/orders/{id}` — new endpoint, scope `orders.read`.
+- `GET /internal/orders/metrics` — operations-only endpoint.
 
-Yêu cầu: tạo bảng catalog operation-level có owner team, audience, state, version, auth, dữ liệu phân loại và docs link. Chọn operation nào được hiển thị ở portal partner và vì sao.
+Task: build an operation-level catalog table with owner team, audience, state, version, auth, data classification, and doc links. Decide which operations appear on the partner portal and why.
 
-**Tiêu chí đạt:** Không để entry internal lộ ra partner; mỗi operation có owner và lifecycle riêng; không gộp tất cả thành một service state.
+**Passing criteria:** never expose the internal entry to partners; each operation has its own owner and lifecycle; never merge all operations into one service-wide state.
 
-### Bài tập 2 — Phân biệt OpenAPI, registry và portal
+### Exercise 2 — Distinguish OpenAPI, Registry, and Portal
 
-Một đội tuyên bố “chúng tôi đã có API catalog” vì repository chứa `openapi.yml`. Hãy liệt kê thông tin có thể lấy từ spec, thông tin cần owner registry, thông tin từ gateway/telemetry và trải nghiệm developer portal cần thêm.
+A team claims "we already have an API catalog" because the repo contains `openapi.yml`. List what can come from the spec, what requires an ownership registry, what comes from the gateway/telemetry, and what developer portal experience must be added.
 
-**Tiêu chí đạt:** Nêu rõ contract không tự chứng minh trạng thái production, chủ sở hữu/on-call, consumer usage hoặc ngày sunset.
+**Passing criteria:** clearly state that the contract alone does not prove production status, owners/on-call, consumer usage, or sunset dates.
 
-### Bài tập 3 — Deprecation và HTTP headers
+### Exercise 3 — Deprecation and HTTP Headers
 
-V1 được deprecated từ 2027-01-01T00:00:00Z và sunset lúc 2027-06-30T23:59:59Z. Viết phản hồi `200 OK` cho v1 kèm `Deprecation`, `Sunset` và `Link` tới migration guide; viết test Spring MockMvc hoặc filter test kiểm header. Nêu vì sao OpenAPI `deprecated: true` không làm endpoint tự ngừng phục vụ.
+V1 is deprecated starting 2027-01-01T00:00:00Z and sunsets at 2027-06-30T23:59:59Z. Write a `200 OK` response for v1 including `Deprecation`, `Sunset`, and `Link` to the migration guide; write a Spring MockMvc or filter test verifying the headers. Explain why OpenAPI `deprecated: true` does not stop the endpoint automatically.
 
-**Tiêu chí đạt:** Phân biệt Unix timestamp Structured Field Date với HTTP-date, không dùng `Retry-After` thay lịch sunset.
+**Passing criteria:** distinguish Structured Field Date Unix timestamps from HTTP-date, and never use `Retry-After` as a sunset schedule.
 
-### Bài tập 4 — Phân tích breaking changes
+### Exercise 4 — Breaking-Change Analysis
 
-Đánh giá các thay đổi: thêm optional request parameter; xóa response field; thêm enum value; đổi 200 đồng bộ thành 202 bất đồng bộ; tăng scope; đổi pagination cursor; sửa lỗi lộ dữ liệu tenant.
+Evaluate these changes: adding an optional request parameter; deleting a response field; adding an enum value; switching synchronous 200 to asynchronous 202; tightening scopes; changing cursor pagination; fixing a cross-tenant data leak.
 
-Yêu cầu: phân nhóm **thường tương thích / có thể breaking / breaking / security fix bắt buộc**, đề xuất contract tests và migration communication.
+Task: classify as **usually compatible / potentially breaking / breaking / mandatory security fix**, and propose contract tests and migration communication.
 
-**Tiêu chí đạt:** Không coi mọi “thêm field” là luôn an toàn; không duy trì BOLA chỉ để tránh breaking change.
+**Passing criteria:** never assume every "add field" is automatically safe; never leave a BOLA flaw unpatched just to avoid a breaking change.
 
-### Bài tập 5 — Quyết định hoãn sunset
+### Exercise 5 — Decision to Postpone Sunset
 
-Dashboard 7 ngày cho thấy request v1 giảm 99%, nhưng một nightly job dùng v1 vẫn chạy; owner chưa xác nhận migration. Một client SDK cũ trên mobile có chu kỳ nâng cấp vài tháng.
+A 7-day dashboard shows v1 traffic dropped 99%, yet a nightly job still calls v1 and its owner hasn't confirmed migration. An older mobile SDK has a multi-month upgrade cycle.
 
-Hãy viết **go/no-go memo** cho API owner: số liệu còn thiếu, consumer cần liên hệ, phương án gia hạn hoặc adapter có thời hạn, rủi ro 404/410 và rollback/monitoring.
+Write a **go/no-go memo** for the API owner: missing metrics, consumers to contact, extension or time-bounded adapter options, 404/410 risks, and rollback/monitoring.
 
-**Tiêu chí đạt:** Không lấy traffic thấp làm bằng chứng chắc chắn không còn consumer; có owner/decision record và deadline review mới.
+**Passing criteria:** never treat low traffic as proof of zero remaining consumers; include an owner/decision record and new review deadline.
 
-### Bài tập 6 — Bảo mật catalog và HTTP runtime
+### Exercise 6 — Catalog Security and HTTP Runtime
 
-Portal public đang xuất nguyên OpenAPI có `/internal/metrics`, SRE on-call numbers và các đường service nội bộ. Endpoint business dùng scope đúng nhưng service không kiểm tenant/owner.
+The public portal exports raw OpenAPI containing `/internal/metrics`, SRE on-call phone numbers, and internal service routes. Business endpoints enforce scopes, yet the service fails to check tenant/owner.
 
-Yêu cầu: thiết kế filtered catalog views, quyền export/search, endpoint authorization test, JWT audience check và kiểm không BOLA. Nêu vì sao CORS không thay authorization.
+Task: design filtered catalog views, search/export permissions, endpoint authorization tests, JWT audience checks, and anti-BOLA tests. Explain why CORS does not replace authorization.
 
-**Tiêu chí đạt:** Không lộ metadata nhạy cảm qua search/export; không nhầm khả năng khám phá với quyền truy cập API.
+**Passing criteria:** no sensitive metadata leaks via search/export; never confuse discoverability with API access permission.
 
-### Bài tập 7 — API catalog CI gate
+### Exercise 7 — API Catalog CI Gate
 
-Đề xuất một workflow CI cho pull request xóa `GET /api/v1/orders/{id}`, gồm lint OpenAPI, contract diff, metadata owner, lifecycle state, proof of consumer migration, security review, test 410/404 và release note.
+Propose a CI workflow for a pull request deleting `GET /api/v1/orders/{id}`, covering OpenAPI lint, contract diff, owner metadata, lifecycle state, proof of consumer migration, security review, 410/404 tests, and release notes.
 
-**Tiêu chí đạt:** PR bị chặn nếu chưa có phê duyệt hoặc còn consumer quan trọng; có đường exception tạm thời và audit.
+**Passing criteria:** PR is blocked if approvals are missing or critical consumers remain; includes a time-bounded audited exception path.
 
-### Bài tập 8 — Java/Spring runtime và kiểm thử bảo mật
+### Exercise 8 — Java/Spring Runtime and Security Testing
 
-Dùng filter mục 10 để gắn lifecycle headers, controller cho v1/v2, Resource Server xác thực access token và service kiểm tenant. Viết kiểm thử cho: v1 GET owner đúng, v2 GET đúng, token sai audience, thiếu scope, tenant chéo, và retired route 410. Kiểm filter không gửi header cho method/route khác.
+Use the filter from section 10 for lifecycle headers, controllers for v1/v2, Resource Server access-token validation, and tenant-checking services. Write tests for: authorized v1 GET owner, valid v2 GET, wrong-audience token, missing scope, cross-tenant, and retired 410 route. Verify the filter omits headers on other methods/routes.
 
-**Tiêu chí đạt:** Xác minh header **và** JSON/security, không chỉ test text trong source; phân biệt `jwt()` mock authorization test với decoder/JWKS test thật.
+**Passing criteria:** verify headers **and** JSON/security rather than source-text checks; distinguish `jwt()` mock auth tests from real decoder/JWKS tests.
 
-## 17. Sai lầm thường gặp và cách khắc phục
+## 17. Common Pitfalls and Remedies
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Remedy |
 |---|---|---|
-| Catalog chỉ có danh sách base URL | Không biết method/schema/owner/version | Gắn OpenAPI revision và operation-level metadata |
-| Dùng path text như identity duy nhất | Trùng path template/đổi placeholder, mất lịch sử | Stable IDs + normalized route |
-| Gắn owner là một nhân viên nghỉ việc | Không ai nhận trách nhiệm incident | Team owner, escalation và handover gate |
-| Toàn bộ service một lifecycle state | Endpoint cũ và mới bị trộn | Lifecycle từng operation/version |
-| Đánh dấu deprecated là xóa ngay | Consumer gãy không có thời gian migrate | Chạy song song theo chính sách và gửi thông báo |
-| Chỉ sửa portal mà runtime không phát header | Client không nhận lifecycle signal | Đồng bộ catalog/OpenAPI/gateway và test |
-| Đặt `Sunset` nhưng không có migration guide | Consumer không biết chuyển sang đâu | Link successor, examples, SDK changes |
-| Mặc định redirect POST v1 sang v2 | Duplicate effects, sai schema/auth | Thiết kế migration chủ động và idempotency |
-| Thấy 0 traffic một tuần là xóa | Job định kỳ/mobile/offline consumer bị phá | Cửa sổ đủ dài + owner confirmation |
-| Đồng nhất OpenAPI version với URI major | Gây versioning và SDK drift | Quản lý contract revision và API version riêng |
-| Mở API catalog public chứa endpoint nội bộ | Lộ topology và dữ liệu nhạy cảm | RBAC, data classification, filtered exports |
-| Bỏ security vì endpoint retired | Có thể lộ thông tin tài nguyên cũ | Chính sách 404/410 có chủ đích |
-| Không lưu archived spec | Không đối chiếu được cam kết đã công bố | Giữ revision và decision record theo retention |
-| Không test deprecation headers qua gateway | Runtime trả thông tin khác docs | Smoke/contract tests ở edge |
-| Chỉ quan sát 5xx khi retire | Không thấy hàng loạt 404/410 do migration thất bại | Consumer telemetry + SLI/business impact |
+| Catalog is only a list of base URLs | Unknown methods/schemas/owners/versions | Attach OpenAPI revisions and operation-level metadata |
+| Using raw path text as sole identity | Collisions on path templates/renamed vars, lost history | Stable IDs + normalized routes |
+| Assigning a single employee who later leaves as owner | Nobody handles incidents | Team owner, escalation, and handover gates |
+| Single lifecycle state for the entire service | Old and new endpoints conflated | Per-operation/version lifecycle |
+| Deleting immediately upon marking deprecated | Consumers break without migration window | Run in parallel per policy and send notices |
+| Updating portal without runtime headers | Clients miss lifecycle signals | Sync catalog/OpenAPI/gateway and test |
+| Setting `Sunset` with no migration guide | Consumers do not know where to move | Link successor, examples, SDK changes |
+| Defaulting to redirecting v1 POST to v2 | Duplicate effects, schema/auth mismatches | Design active migration and idempotency |
+| Deleting after 1 week of zero traffic | Periodic jobs/mobile/offline consumers break | Sufficient observation window + owner confirmation |
+| Equating OpenAPI version with URI major | Causes versioning and SDK drift | Manage contract revision and API version separately |
+| Exposing internal endpoints in public catalog | Leaks topology and sensitive data | RBAC, data classification, filtered exports |
+| Dropping security on retired endpoints | May disclose legacy resource existence | Deliberate 404/410 policy |
+| Failing to archive old specs | Cannot verify historical commitments | Retain revisions and decision records per retention policy |
+| Not testing deprecation headers through gateway | Runtime diverges from docs | Edge smoke/contract tests |
+| Watching only 5xx during retirement | Misses floods of 404/410 from failed migrations | Consumer telemetry + SLI/business impact |
 
-## 18. Checklist xuất bản và tài liệu chuẩn
+## 18. Publication Checklist and References
 
-### Checklist API catalog
+### API Catalog Checklist
 
-- Operation có `apiId`, `serviceId`, `operationId`, method/path template và contract revision ổn định?
-- Có mô tả business capability, audience, production/sandbox và hướng dẫn quickstart?
-- OpenAPI mô tả request/response schema, status, pagination, caching, idempotency và error contract?
-- Có technical owner, business approver, operational escalation, support tier và ngày review gần nhất?
-- Auth type, scope, audience, tenant/owner policy và classification có được ghi rõ và thực thi thật?
-- Lifecycle status là **operation-level**, có deprecation/sunset dates và successor khi phù hợp?
-- Portal chỉ xuất metadata theo audience; search/export/API catalog bản public không lộ nội bộ?
-- Runtime/OpenAPI/catalog/gateway có kiểm drift theo environment và deployment revision?
-- Có bảo vệ người dùng trong thời gian deprecated và **phê duyệt rõ** trước retirement?
-- Đã quan sát legacy traffic đủ lâu, liên hệ consumer quan trọng và có migration guide?
-- Header `Deprecation`/`Sunset`/`Link` tuân thủ đúng định dạng, được test và giữ nhất quán qua cache/CDN?
-- Có runbook, SLO, alert và rollback/canary cho thay đổi lifecycle?
-- Archived contract, decision ID và ownership history được giữ theo chính sách lưu trữ?
+- Does each operation have stable `apiId`, `serviceId`, `operationId`, method/path template, and contract revision?
+- Are business capability, audience, production/sandbox URLs, and quickstart guides documented?
+- Does OpenAPI specify request/response schemas, statuses, pagination, caching, idempotency, and error contracts?
+- Are technical owner, business approver, operational escalation, support tier, and last review date recorded?
+- Are auth type, scopes, audience, tenant/owner policy, and classification documented and enforced?
+- Is lifecycle tracked at the **operation level**, with deprecation/sunset dates and successor where applicable?
+- Does the portal filter metadata by audience so public search/export/catalog views never leak internal details?
+- Is runtime/OpenAPI/catalog/gateway drift checked per environment and deployment revision?
+- Are users protected during deprecation, with **explicit approval** required prior to retirement?
+- Has legacy traffic been observed long enough, key consumers contacted, and a migration guide published?
+- Do `Deprecation`/`Sunset`/`Link` headers follow exact formats, pass tests, and stay consistent behind caches/CDNs?
+- Are runbooks, SLOs, alerts, and rollback/canary plans ready for lifecycle changes?
+- Are archived contracts, decision IDs, and ownership history retained per retention policies?
 
-### Tài liệu đối chiếu
+### Reference Specifications
 
-- **OpenAPI Specification 3.1:** hợp đồng, operationId, security schemes và `deprecated` — https://spec.openapis.org/oas/v3.1.0
-- **RFC 9110 — HTTP Semantics:** các HTTP methods, 404, 410, 401/403, 409, 429/5xx — https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9745 — Deprecation HTTP Response Header Field:** `Deprecation` dạng Structured Field Date — https://www.rfc-editor.org/rfc/rfc9745
-- **RFC 8594 — The Sunset HTTP Header Field:** `Sunset` dạng HTTP-date — https://www.rfc-editor.org/rfc/rfc8594
-- **RFC 8288 — Web Linking:** `Link` header và relation — https://www.rfc-editor.org/rfc/rfc8288
-- **RFC 9457 — Problem Details for HTTP APIs:** lỗi có cấu trúc — https://www.rfc-editor.org/rfc/rfc9457
-- **Spring Framework — REST controllers và HTTP handling:** https://docs.spring.io/spring-framework/reference/web/webmvc.html
+- **OpenAPI Specification 3.1:** contracts, `operationId`, security schemes, and `deprecated` — https://spec.openapis.org/oas/v3.1.0
+- **RFC 9110 — HTTP Semantics:** HTTP methods, 404, 410, 401/403, 409, 429/5xx — https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9745 — Deprecation HTTP Response Header Field:** `Deprecation` as Structured Field Date — https://www.rfc-editor.org/rfc/rfc9745
+- **RFC 8594 — The Sunset HTTP Header Field:** `Sunset` as HTTP-date — https://www.rfc-editor.org/rfc/rfc8594
+- **RFC 8288 — Web Linking:** `Link` header and relations — https://www.rfc-editor.org/rfc/rfc8288
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error format — https://www.rfc-editor.org/rfc/rfc9457
+- **Spring Framework — REST controllers and HTTP handling:** https://docs.spring.io/spring-framework/reference/web/webmvc.html
 - **Spring Security — OAuth2 Resource Server:** https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
 - **Spring Security — Testing:** https://docs.spring.io/spring-security/reference/servlet/test/index.html
 - **Swagger/OpenAPI documentation (tooling reference):** https://swagger.io/specification/
 
-**Điểm cốt lõi:** API catalog là **cam kết có thể tra cứu về API đang tồn tại, người chịu trách nhiệm và kế hoạch thay đổi**. OpenAPI nói endpoint nhận/trả gì; ownership nói ai bảo vệ và sửa nó; lifecycle cùng `Deprecation`/`Sunset` nói consumer cần chuẩn bị gì; telemetry và kiểm thử chứng minh có thể đổi hoặc nghỉ endpoint mà không phá vỡ những tích hợp hợp lệ. Catalog tốt được vận hành như một sản phẩm có dữ liệu nguồn, quy trình duyệt, phân quyền, CI và bằng chứng migration — chứ không chỉ một danh sách URL.
+**Core takeaway:** An API catalog is a **searchable commitment about which APIs exist, who is accountable for them, and how they will evolve**. OpenAPI states what an endpoint accepts and returns; ownership states who protects and fixes it; lifecycle states with `Deprecation`/`Sunset` tell consumers what to prepare for; telemetry and testing prove endpoints can evolve or retire without breaking valid integrations. A strong catalog is operated as a product with authoritative sources, approval workflows, access controls, CI checks, and migration evidence—never merely a list of URLs.

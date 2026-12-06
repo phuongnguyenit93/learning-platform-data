@@ -1,48 +1,48 @@
-# Tùy chỉnh ExpressionParser, conversion và validation
+# Customizing ExpressionParser, Conversion, and Validation
 
-## 1. Ba điểm mở rộng giải quyết ba câu hỏi khác nhau
+## 1. Three Extension Points Solving Three Different Questions
 
-Trong Spring Web Flow, một hành trình nhiều bước được tổ chức bằng state, event và transition. Để một `view-state` nhận dữ liệu và chuyển bước đúng, hệ thống còn phải hiểu biểu thức, đổi chuỗi từ HTTP thành kiểu Java và kiểm tra tính hợp lệ của model.
+In Spring Web Flow, a multi-step journey is organized with states, events, and transitions. For a `view-state` to accept data and advance properly, the system also needs to interpret expressions, convert HTTP strings into Java types, and validate the model.
 
-Bài này thuộc chương **Listener và mở rộng** của module **SPRING_WEB_FLOW**. Mục tiêu là nối đúng các dịch vụ mở rộng vào bộ dựng flow, dùng chúng trong form nhiều bước và giúp người dùng sửa dữ liệu khi có lỗi.
+This lesson belongs to the **Listeners and Extensions** chapter of the **SPRING_WEB_FLOW** module. The goal is to wire these extension services properly into the flow builder, use them in multi-step forms, and help users fix invalid input when errors occur.
 
-| Cơ chế | Câu hỏi cần trả lời | Ví dụ trong luồng đặt phòng |
+| Mechanism | Question to Answer | Example in a Room-Booking Flow |
 | --- | --- | --- |
-| Expression parser | Biểu thức tham chiếu đối tượng nào và được đánh giá như thế nào? | `bookingAction.confirm(booking, messageContext)` |
-| Conversion và formatting | Chuỗi nhập vào biểu diễn giá trị Java nào? | `26/11/2026` thành `LocalDate`, `a-101` thành `RoomCode` |
-| Validation | Giá trị đã có đúng quy tắc của bước hiện tại không? | Ngày kết thúc phải sau ngày bắt đầu |
+| Expression parser | Which object does an expression reference and how is it evaluated? | `bookingAction.confirm(booking, messageContext)` |
+| Conversion and formatting | What Java value does the input string represent? | `26/11/2026` to `LocalDate`, `a-101` to `RoomCode` |
+| Validation | Do the parsed values satisfy the current step's rules? | The end date must be after the start date |
 
-Một ngày không tồn tại như `31/02/2026` là lỗi conversion. Hai ngày có thật nhưng đảo thứ tự là lỗi validation. Một tên bean viết sai trong `evaluate` là lỗi cấu hình hoặc đánh giá expression. Ba lỗi này cần cách xử lý khác nhau.
+A non-existent date like `31/02/2026` is a conversion error. Two real dates in reversed order are a validation error. A misspelled bean name inside `evaluate` is a configuration or expression evaluation error. These three failures require different handling.
 
-Listener phù hợp để quan sát vòng đời thực thi, đo thời gian hoặc ghi nhận sự kiện. Việc đổi định dạng ngày hay chọn nhóm validation nên nằm ở dịch vụ tương ứng; chuyển chúng vào listener sẽ khiến hành vi form khó truy vết.
+Listeners are suited to observing execution lifecycles, measuring duration, or recording events. Changing date formats or selecting validation groups belongs in their respective services; moving them into listeners makes form behavior hard to trace.
 
-## 2. Đường đi của một lần gửi form
+## 2. Path of a Form Submission
 
-Xét người dùng đang ở bước `schedule` và bấm nút `next`:
+Consider a user at the `schedule` step clicking the `next` button:
 
 ```mermaid
 flowchart TD
-    A[HTTP POST: execution key, event, dữ liệu form] --> B[Xác định flow execution và view-state]
-    B --> C[Binding các trường được phép]
-    C --> D[Conversion chuỗi sang kiểu thuộc tính]
-    D --> E[Validation model theo cấu hình của bước]
-    E --> F{Có lỗi ngăn chuyển bước?}
-    F -->|Có| G[Render lại view và hiển thị thông báo]
-    F -->|Không| H[Chạy action của transition nếu có]
-    H --> I{Action cho phép tiếp tục?}
-    I -->|Có| J[Vào state đích]
-    I -->|Không| G
+    A[HTTP POST: execution key, event, form data] --> B[Locate flow execution and view-state]
+    B --> C[Bind permitted fields]
+    C --> D[Convert strings to property types]
+    D --> E[Validate model per step configuration]
+    E --> F{Errors blocking transition?}
+    F -->|Yes| G[Re-render view and display messages]
+    F -->|No| H[Run transition action if any]
+    H --> I{Action allows continuing?}
+    I -->|Yes| J[Enter target state]
+    I -->|No| G
 ```
 
-Sơ đồ mô tả đường xử lý thông thường của view postback. Cờ `bind`, `validate` và action trên transition có thể thay đổi đường đi. Khi binding một trường thất bại, không nên giả định toàn bộ model đã được cập nhật nguyên tử: một số thuộc tính khác có thể đã nhận giá trị mới, còn thuộc tính lỗi vẫn giữ giá trị trước đó.
+The diagram shows the normal view-postback path. The `bind`, `validate`, and transition action settings can change that path. When binding one field fails, never assume the entire model updated atomically: some other properties may have already received new values while the failing property retains its prior value.
 
-Expression tham gia ở nhiều vị trí, từ việc tìm model đến gọi action. Nó không chỉ là một bước chạy sau validation. Biểu thức được parse khi framework xây dựng các thành phần của flow và được đánh giá với ngữ cảnh thực thi khi cần. Hợp đồng Spring Binding hỗ trợ biểu thức thông thường và template. Xem [ExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/ExpressionParser.html).
+Expressions participate in many places, from resolving models to invoking actions. They are not merely a step that runs after validation. Expressions are parsed when the framework builds flow components and evaluated against the execution context when needed. The Spring Binding contract supports both standard and template expressions. See [ExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/ExpressionParser.html).
 
-## 3. Chọn một điểm nối cấu hình chung
+## 3. Choosing a Shared Configuration Point
 
-Các ví dụ dùng Spring MVC, SpEL và Bean Validation theo namespace `jakarta.validation`. Khi áp dụng vào ứng dụng cũ dùng `javax.validation`, phải chọn bộ thư viện đồng bộ với phiên bản Spring/Web Flow của ứng dụng. Không trộn hai namespace trong cùng model và validator provider.
+The examples use Spring MVC, SpEL, and Bean Validation under the `jakarta.validation` namespace. When applying this to an older application using `javax.validation`, choose libraries aligned with your Spring/Web Flow version. Never mix the two namespaces in the same model and validator provider.
 
-Đây là phần cấu hình dịch vụ của flow, chưa phải toàn bộ ứng dụng web. Ứng dụng còn cần flow executor, handler mapping/adapter, view resolver, template và một Bean Validation provider tương thích.
+This covers only the flow services configuration, not the full web application. The application still needs a flow executor, handler mapping/adapter, view resolver, templates, and a compatible Bean Validation provider.
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -87,72 +87,72 @@ Các ví dụ dùng Spring MVC, SpEL và Bean Validation theo namespace `jakarta
 </beans>
 ```
 
-Điểm quan trọng là `flowRegistry` phải dùng chính `flowBuilderServices` vừa cấu hình. Chỉ khai báo bean converter hoặc parser trong application context chưa chứng minh các flow đã dùng nó. API của bộ dựng có các điểm nối tương ứng cho parser, conversion service và validator: [FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html).
+Crucially, `flowRegistry` must reference the `flowBuilderServices` you just configured. Simply declaring converter or parser beans in the application context does not prove the flows use them. The builder API exposes the corresponding hooks for parser, conversion service, and validator: [FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowBuilderServicesBuilder.html).
 
-Trong ví dụ, parser và bộ dựng flow cùng nhận `flowConversionService`, tránh tạo hai đường conversion có tập converter khác nhau.
+In the example, both the parser and the flow builder receive `flowConversionService`, avoiding two conversion paths with different converter sets.
 
-## 4. Tùy chỉnh ExpressionParser đúng hợp đồng
+## 4. Customizing ExpressionParser According to Contract
 
-### 4.1. Phân biệt parser của Spring với parser của Web Flow
+### 4.1. Distinguishing Spring's Parser from Web Flow's Parser
 
-| Tên đầy đủ | Vai trò |
+| Fully Qualified Name | Role |
 | --- | --- |
-| `org.springframework.expression.ExpressionParser` | Hợp đồng expression trong Spring Framework |
-| `org.springframework.binding.expression.ExpressionParser` | Hợp đồng Spring Binding mà Web Flow sử dụng |
+| `org.springframework.expression.ExpressionParser` | Expression contract in Spring Framework |
+| `org.springframework.binding.expression.ExpressionParser` | Spring Binding contract used by Web Flow |
 
-`SpelExpressionParser` trực tiếp thực hiện hợp đồng thứ nhất. Vì vậy, không truyền nó thẳng vào thuộc tính `expression-parser` của `flow-builder-services`.
+`SpelExpressionParser` directly implements the first contract. Therefore, never pass it directly to the `expression-parser` attribute of `flow-builder-services`.
 
-`WebFlowSpringELExpressionParser` bọc SpEL và bổ sung các property accessor dành cho Web Flow. Constructor cho phép nhận riêng parser SpEL hoặc nhận thêm Spring Binding conversion service. Đó là lý do cấu hình ở trên có hai tầng parser. Xem [WebFlowSpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/expression/spel/WebFlowSpringELExpressionParser.html).
+`WebFlowSpringELExpressionParser` wraps SpEL and adds Web Flow-specific property accessors. Its constructors accept a SpEL parser alone or along with a Spring Binding conversion service. That is why the configuration above has a two-layer parser setup. See [WebFlowSpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/expression/spel/WebFlowSpringELExpressionParser.html).
 
-### 4.2. Phân biệt biểu thức với chuỗi literal
+### 4.2. Distinguishing Expressions from String Literals
 
-Trong flow XML, ví dụ này là lời gọi phương thức:
+In flow XML, this example is a method invocation:
 
 ```xml
 <evaluate expression="bookingAction.confirm(booking, messageContext)"/>
 ```
 
-Không cần bọc nội dung `expression` bằng `#{...}`. Ngược lại, thuộc tính hỗ trợ template có thể kết hợp văn bản và expression:
+You do not wrap `expression` contents in `#{...}`. Conversely, template-capable attributes can combine literal text and expressions:
 
 ```xml
 <view-state id="review" view="review-#{flowScope.viewVariant}"/>
 ```
 
-Trong ví dụ template, `viewVariant` phải do phía máy chủ thiết lập theo tập giá trị được kiểm soát, ví dụ `standard` hoặc `compact`.
+In the template example, `viewVariant` must be set server-side from a controlled set of values, such as `standard` or `compact`.
 
-Một trường hợp dễ nhầm là `validation-hints`. Nó là expression; muốn truyền chuỗi tên nhóm thì chuỗi phải có dấu nháy đơn bên trong thuộc tính XML:
+A common pitfall is `validation-hints`. It is an expression; to pass a literal group-name string, the string must be single-quoted inside the XML attribute:
 
 ```xml
 <view-state id="schedule" model="booking"
             validation-hints="'schedule'"/>
 ```
 
-Ở đây, `'schedule'` là literal String. Nếu bỏ dấu nháy đơn, parser sẽ cố tìm thuộc tính hoặc biến tên `schedule`.
+Here, `'schedule'` is a String literal. If you omit the single quotes, the parser tries to look up a property or variable named `schedule`.
 
-### 4.3. Khi nào cần mở rộng sâu hơn?
+### 4.3. When Do You Need Deeper Extension?
 
-Nên gọi bean rõ tên cho nghiệp vụ, ví dụ `bookingPolicy.canContinue(booking)`. Chỉ cân nhắc custom property accessor khi có mô hình truy cập dữ liệu lặp lại thực sự cần tích hợp vào expression.
+Prefer calling named beans for business logic, such as `bookingPolicy.canContinue(booking)`. Only consider a custom property accessor when there is a genuinely repetitive data-access pattern that needs integration into expressions.
 
-Lớp adapter SpEL cung cấp `addPropertyAccessor(...)`; nếu bổ sung accessor, hãy đăng ký khi khởi tạo, giữ hành vi truy cập hẹp và không lưu dữ liệu request trong accessor dùng chung. Tham khảo [SpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/spel/SpringELExpressionParser.html).
+The SpEL adapter class provides `addPropertyAccessor(...)`; if you register an accessor, register it at startup, keep its access scope narrow, and never store request data inside a shared accessor. See [SpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/spel/SpringELExpressionParser.html).
 
-Nếu tự thực hiện Spring Binding `ExpressionParser`, cần giữ đúng ý nghĩa của `ParserContext`, kiểu kết quả mong đợi, template, đọc/ghi thuộc tính và lỗi parse/evaluation. Viết lại parser chỉ để thay định dạng ngày sẽ tạo thêm trách nhiệm không cần thiết.
+If you implement Spring Binding's `ExpressionParser` yourself, preserve the semantics of `ParserContext`, expected result types, templates, property reads/writes, and parse/evaluation errors. Rewriting the parser merely to change a date format creates unnecessary responsibility.
 
-Không lấy nội dung người dùng nhập rồi đưa vào parser như mã expression. Dữ liệu form phải đi qua binding/conversion. Việc đổi parser cũng không thay thế kiểm soát truy cập tài nguyên hoặc nghiệp vụ trong service.
+Never feed user-supplied input into the parser as expression code. Form data must go through binding/conversion. Swapping the parser also does not replace resource access control or business validation in services.
 
-## 5. Conversion service: nối đúng adapter và delegate
+## 5. Conversion Service: Wiring the Right Adapter and Delegate
 
-| Interface | Bên sử dụng |
+| Interface | Consumer |
 | --- | --- |
-| `org.springframework.core.convert.ConversionService` | Spring Framework, SpEL, formatting và Spring MVC |
-| `org.springframework.binding.convert.ConversionService` | Hợp đồng conversion của Spring Binding/Web Flow |
+| `org.springframework.core.convert.ConversionService` | Spring Framework, SpEL, formatting, and Spring MVC |
+| `org.springframework.binding.convert.ConversionService` | Spring Binding/Web Flow conversion contract |
 
-`org.springframework.binding.convert.service.DefaultConversionService` có constructor nhận Spring Core conversion service để làm delegate. Vì vậy, cấu hình dùng `applicationConversionService` ở tầng Spring, rồi bọc nó thành `flowConversionService`. Xem [DefaultConversionService API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/convert/service/DefaultConversionService.html).
+`org.springframework.binding.convert.service.DefaultConversionService` has a constructor accepting a Spring Core conversion service as a delegate. Thus, the configuration defines `applicationConversionService` at the Spring layer, then wraps it as `flowConversionService`. See [DefaultConversionService API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/convert/service/DefaultConversionService.html).
 
-Đừng nhầm lớp này với `org.springframework.core.convert.support.DefaultConversionService`: cùng tên ngắn nhưng khác package và khác vai trò.
+Do not confuse this class with `org.springframework.core.convert.support.DefaultConversionService`: same short name, different package and different role.
 
-### 5.1. Value object cho mã phòng
+### 5.1. Value Object for Room Code
 
-Model giữ mã phòng, còn việc tìm phòng thật và kiểm tra quyền đặt phòng thuộc service. Nhờ vậy converter không phải truy vấn cơ sở dữ liệu mỗi lần form bind lại.
+The model holds a room code, while looking up the actual room and checking booking permission belong in a service. That keeps the converter from querying the database on every form rebind.
 
 ```java
 package example.booking;
@@ -169,7 +169,7 @@ public final class RoomCode implements Serializable {
         String normalized = Objects.requireNonNull(raw, "roomCode")
                 .trim().toUpperCase(Locale.ROOT);
         if (!normalized.matches("[A-Z]-[0-9]{3}")) {
-            throw new IllegalArgumentException("Mã phòng phải có dạng A-101");
+            throw new IllegalArgumentException("Room code must have format A-101");
         }
         this.value = normalized;
     }
@@ -196,7 +196,7 @@ public final class RoomCode implements Serializable {
 }
 ```
 
-Converter đầu vào:
+Input converter:
 
 ```java
 package example.booking;
@@ -211,13 +211,13 @@ public final class StringToRoomCode implements Converter<String, RoomCode> {
 }
 ```
 
-Giá trị rỗng được trả về `null` để constraint `@NotNull` diễn đạt yêu cầu bắt buộc. Giá trị sai cấu trúc phải gây lỗi conversion; không âm thầm đổi thành mã mặc định. Quy tắc đăng ký và sử dụng converter được mô tả trong [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
+Blank input returns `null` so `@NotNull` expresses the required constraint. Malformed input must trigger a conversion error; never silently coerce it to a default code. Rules for registering and using converters are documented in [Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html).
 
-### 5.2. Formatter hai chiều cho ngày
+### 5.2. Bidirectional Formatter for Dates
 
-Với dữ liệu nhập và hiển thị, `Formatter<T>` cung cấp cả `parse` và `print`, đồng thời nhận `Locale`. Formatter phải an toàn khi dùng chung giữa nhiều request. Xem [Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html).
+For both input and display, `Formatter<T>` provides both `parse` and `print` while receiving `Locale`. Formatters must be thread-safe when shared across requests. See [Spring Field Formatting](https://docs.spring.io/spring-framework/reference/core/validation/format.html).
 
-Ví dụ này cố định hợp đồng giao diện là `dd/MM/uuuu`, bất kể locale. Nếu ứng dụng đổi mẫu ngày theo locale, cần thiết kế cả hai chiều cùng một chính sách.
+This example fixes the UI contract to `dd/MM/uuuu` regardless of locale. If an application changes date patterns per locale, design both directions under the same policy.
 
 ```java
 package example.booking;
@@ -241,7 +241,7 @@ public final class BookingDateFormatter implements Formatter<LocalDate> {
             return LocalDate.parse(text.trim(), FORMAT);
         } catch (DateTimeParseException ex) {
             ParseException failure = new ParseException(
-                    "Ngày phải có dạng dd/MM/yyyy và tồn tại",
+                    "Date must match dd/MM/yyyy and be valid",
                     Math.max(0, ex.getErrorIndex()));
             failure.initCause(ex);
             throw failure;
@@ -255,11 +255,11 @@ public final class BookingDateFormatter implements Formatter<LocalDate> {
 }
 ```
 
-`uuuu` kết hợp với strict parsing phù hợp cho năm của `LocalDate`. Với thiết kế này, `29/02/2028` hợp lệ, còn `29/02/2027` không được tự điều chỉnh sang ngày khác.
+`uuuu` combined with strict parsing works properly for `LocalDate` years. With this design, `29/02/2028` is valid, while `29/02/2027` is not silently adjusted to another day.
 
-Nếu dùng HTML `<input type="date">`, trình duyệt gửi giá trị theo dạng ISO như `2026-11-26`; khi đó hãy dùng chính sách ISO thay cho formatter `dd/MM/uuuu` này. Ví dụ trong bài dùng ô text để hai đầu thống nhất định dạng.
+If using HTML `<input type="date">`, browsers send ISO values like `2026-11-26`; in that case use an ISO policy instead of this `dd/MM/uuuu` formatter. This lesson uses text inputs so both ends share a single format.
 
-### 5.3. Đăng ký tập conversion của ứng dụng
+### 5.3. Registering the Application Conversion Set
 
 ```java
 package example.booking;
@@ -277,27 +277,27 @@ public final class BookingConversionService
 }
 ```
 
-Converter chiều ngược của `RoomCode` giúp view nhận lại mã như `A-101`. Không dựa vào việc có converter `String -> RoomCode` để suy ra chiều ngược luôn tự hoạt động.
+The reverse converter for `RoomCode` lets the view receive codes such as `A-101` again. Never assume having a `String -> RoomCode` converter means the reverse direction works automatically.
 
-Đăng ký formatter cho toàn bộ `LocalDate` nghĩa là mọi thuộc tính kiểu này sử dụng service đó đều chịu ảnh hưởng. Nếu từng trường có định dạng khác nhau, nên dùng annotation formatting hoặc kiểu giá trị riêng thay vì thay đổi quy tắc toàn cục tùy request.
+Registering a formatter for `LocalDate` globally affects every property of that type using that service. If individual fields need different formats, use formatting annotations or distinct value types rather than changing global rules per request.
 
-### 5.4. Dùng chung với Spring MVC
+### 5.4. Sharing with Spring MVC
 
-Nếu cấu hình MVC bằng XML và cùng nhìn thấy bean trên, có thể nối MVC vào cùng delegate:
+If configuring MVC with XML in visibility of the same beans, you can connect MVC to the same delegate:
 
 ```xml
-<!-- Trong cấu hình MVC, với namespace mvc đã được khai báo. -->
+<!-- Inside MVC config, with the mvc namespace declared. -->
 <mvc:annotation-driven conversion-service="applicationConversionService"
                        validator="flowValidator"/>
 ```
 
-Không thêm lần thứ hai một `mvc:annotation-driven` nếu ứng dụng đã có; hãy cập nhật cấu hình đang sở hữu phần MVC. Với Java configuration hoặc Spring Boot, dùng cơ chế cấu hình tương ứng của ứng dụng để chia sẻ tập converter/formatter.
+Do not add a second `<mvc:annotation-driven>` if the application already has one; update the existing MVC configuration. With Java configuration or Spring Boot, use your application's corresponding configuration mechanism to share converters/formatters.
 
-`@InitBinder` trong controller MVC không tự chứng minh binder của flow đã nhận cùng cấu hình. Khi một URL controller đọc được ngày nhưng flow không đọc được, hãy kiểm tra service thực tế ở hai nhánh trước.
+`@InitBinder` in an MVC controller does not prove the flow binder received the same setup. When a controller URL parses dates properly yet a flow fails, inspect the actual conversion service on both branches first.
 
-## 6. Model và các nhóm validation theo bước
+## 6. Model and Step-by-Step Validation Groups
 
-Luồng ví dụ có ba bước: chọn lịch và phòng, nhập liên hệ, rồi xác nhận. Ngày và phòng bắt buộc ở bước đầu; email bắt buộc ở bước liên hệ.
+The example flow has three steps: choose schedule and room, enter contact details, then confirm. Date and room are required in the first step; email is required in the contact step.
 
 ```java
 package example.booking;
@@ -314,17 +314,17 @@ public class BookingForm implements Serializable {
     public interface Schedule { }
     public interface Contact { }
 
-    @NotNull(groups = Schedule.class, message = "Hãy chọn phòng")
+    @NotNull(groups = Schedule.class, message = "Please select a room")
     private RoomCode roomCode;
 
-    @NotNull(groups = Schedule.class, message = "Hãy nhập ngày bắt đầu")
+    @NotNull(groups = Schedule.class, message = "Please enter start date")
     private LocalDate startDate;
 
-    @NotNull(groups = Schedule.class, message = "Hãy nhập ngày kết thúc")
+    @NotNull(groups = Schedule.class, message = "Please enter end date")
     private LocalDate endDate;
 
-    @NotBlank(groups = Contact.class, message = "Hãy nhập email liên hệ")
-    @Email(groups = Contact.class, message = "Email không đúng định dạng")
+    @NotBlank(groups = Contact.class, message = "Please enter contact email")
+    @Email(groups = Contact.class, message = "Email format is invalid")
     private String email;
 
     public RoomCode getRoomCode() { return roomCode; }
@@ -341,15 +341,15 @@ public class BookingForm implements Serializable {
 }
 ```
 
-`Schedule` và `Contact` là interface đánh dấu. `BeanValidationHintResolver` có thể ánh xạ hint `schedule` và `contact` sang các kiểu lồng tương ứng của model; hint không nhận diện được là lỗi cấu hình, không phải lỗi dữ liệu của người dùng. Xem [BeanValidationHintResolver](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/validation/BeanValidationHintResolver.java).
+`Schedule` and `Contact` are marker interfaces. `BeanValidationHintResolver` can resolve `schedule` and `contact` hints to the model's corresponding nested types; an unrecognized hint is a configuration error, not a user data error. See [BeanValidationHintResolver](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/validation/BeanValidationHintResolver.java).
 
-Khi chủ động chọn nhóm `Schedule`, đừng giả định constraint ở nhóm `Default` sẽ tự được kiểm tra cùng. Nếu có quy tắc chung trong `Default`, hãy chọn thêm hint `default` hoặc thiết kế quan hệ kế thừa nhóm rõ ràng.
+When explicitly selecting the `Schedule` group, never assume constraints in the `Default` group will run automatically alongside it. If you have shared rules in `Default`, also include the `default` hint or design explicit group inheritance.
 
-Nhóm validation chỉ chọn constraint cần chạy. Nó không quyết định trường nào được bind, không kiểm tra quyền truy cập và không làm model tự an toàn để ghi xuống cơ sở dữ liệu.
+Validation groups only select which constraints run. They do not decide which fields get bound, do not check permissions, and do not automatically make the model safe to write to the database.
 
-## 7. Validation theo quy ước và lỗi liên trường
+## 7. Convention-Based Validation and Cross-Field Errors
 
-Constraint thuộc tính chưa diễn tả quy tắc `endDate > startDate`. Ta dùng validator riêng với bean name khớp model name là `bookingValidator`:
+Property constraints do not express `endDate > startDate`. We use a dedicated validator whose bean name matches the model name, `bookingValidator`:
 
 ```java
 package example.booking;
@@ -370,7 +370,7 @@ public final class BookingValidator {
 
     private void checkDateRange(BookingForm booking,
                                 ValidationContext context) {
-        // Không suy ra giá trị model là dữ liệu mới nếu trường vừa bind lỗi.
+        // Do not treat model values as fresh if a field just failed binding.
         if (context.getMessageContext().hasErrorMessages()) {
             return;
         }
@@ -382,30 +382,30 @@ public final class BookingValidator {
                     .error()
                     .source("endDate")
                     .code("booking.endDate.afterStart")
-                    .defaultText("Ngày kết thúc phải sau ngày bắt đầu")
+                    .defaultText("End date must be after start date")
                     .build());
         }
     }
 }
 ```
 
-Đăng ký bean trong application context mà flow nhìn thấy:
+Register the bean in the application context visible to the flow:
 
 ```xml
 <bean id="bookingValidator" class="example.booking.BookingValidator"/>
 ```
 
-Với `model="booking"` và state `schedule`, quy ước gọi là `validateSchedule(BookingForm, ValidationContext)`. Tên bean dựa trên tên model; không đổi thành `bookingFormValidator` chỉ vì tên lớp Java là `BookingForm`. `ValidationHelper` thực hiện việc tìm bean theo model name và gọi phương thức theo state. Bean Validation và validation theo quy ước có thể cùng hoạt động, nên tránh viết lại cùng quy tắc ở nhiều nơi. Xem [ValidationHelper](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/validation/ValidationHelper.java).
+With `model="booking"` and state `schedule`, the convention calls `validateSchedule(BookingForm, ValidationContext)`. The bean name is based on the model name; do not rename it to `bookingFormValidator` simply because the Java class is `BookingForm`. `ValidationHelper` resolves the bean by model name and calls the method by state. Bean Validation and convention-based validation can work together, so avoid duplicating the same rule in multiple places. See [ValidationHelper](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/validation/ValidationHelper.java).
 
-`source("endDate")` gắn lỗi vào trường tương ứng; bỏ source phù hợp hơn với lỗi chung của form. Mã `booking.endDate.afterStart` có thể được dịch qua message bundle, còn `defaultText` là thông điệp dự phòng.
+`source("endDate")` attaches the error to that field; omitting source fits a form-wide error better. The `booking.endDate.afterStart` code can be localized via a message bundle, while `defaultText` serves as fallback text.
 
-`ValidationContext` ở ví dụ thuộc package **`org.springframework.binding.validation`**. Nó cung cấp message context, user event và principal; không nhầm sang lớp tự đặt tên tương tự trong ứng dụng. Xem [ValidationContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/validation/ValidationContext.html).
+`ValidationContext` in this example belongs to package **`org.springframework.binding.validation`**. It provides message context, user event, and principal; do not confuse it with an application class of the same name. See [ValidationContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/validation/ValidationContext.html).
 
-Việc bỏ qua kiểm tra liên trường khi đã có lỗi trong ví dụ là lựa chọn để tránh thông báo dây chuyền. Nếu muốn gom nhiều lỗi độc lập trong một lần gửi, có thể thiết kế kiểm tra chi tiết hơn theo từng trường đã bind thành công.
+Skipping cross-field checks when errors already exist in this example prevents cascading messages. If you want to collect multiple independent errors in a single submit, write finer-grained checks per successfully bound field.
 
-## 8. Ghép thành flow nhiều bước
+## 8. Assembling the Multi-Step Flow
 
-File dưới đây minh họa phần flow. `bookingAction` là bean của ứng dụng, được mô tả ở phần xử lý lưu phía sau.
+The file below illustrates the flow definition. `bookingAction` is an application bean described in the persistence handling section below.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -461,21 +461,21 @@ File dưới đây minh họa phần flow. `bookingAction` là bean của ứng 
 </flow>
 ```
 
-`<var>` tạo đối tượng của lần thực thi flow; model tiếp tục tồn tại giữa các bước trong flow scope. Đối tượng `Serializable` thuận tiện cho các chiến lược lưu snapshot hoặc phiên cần serialization; các đối tượng con cũng phải phù hợp với chiến lược repository đang dùng.
+`<var>` creates the per-execution object; the model stays in flow scope across steps. Making it `Serializable` supports snapshot or session storage strategies requiring serialization; nested objects must also fit the active repository strategy.
 
-Danh sách `<binder>` giới hạn các thuộc tính được nhận ở từng view. Ở `contact`, request cố gửi thêm `roomCode` không được dùng như cách hợp lệ để sửa phòng. Tại `review`, ví dụ cho phép bind lại các trường nghiệp vụ rồi kiểm tra cả hai nhóm khi xác nhận. Nếu sản phẩm yêu cầu bước review chỉ đọc, cần thiết kế riêng đường xác nhận và kiểm tra lại model phía máy chủ, thay vì tùy tiện tắt binding rồi giả định mọi validation vẫn chạy như cũ.
+`<binder>` restricts which properties are accepted at each view. In `contact`, a request attempting to inject `roomCode` cannot validly modify the room. At `review`, the example permits rebinding business fields and validates both groups on confirm. If the product requires a read-only review step, design a dedicated confirmation path and re-validate the model server-side rather than casually disabling binding and assuming all validation still runs unchanged.
 
-Không có trường `price`, `ownerId` hay trạng thái thanh toán trong binder. Service phải xác định giá và chủ thể từ dữ liệu đáng tin cậy của máy chủ.
+Neither `price`, `ownerId`, nor payment status appears in the binder. Services must resolve pricing and ownership from trusted server-side sources.
 
-### 8.1. Back và cancel có ý nghĩa khác nhau
+### 8.1. Back and Cancel Have Different Meanings
 
-Ở bước `contact`, `back` tắt validation nhưng vẫn cho phép binding, nhờ đó email đang gõ có thể được giữ lại. `validate="false"` không có nghĩa là tắt binding. Nếu trường có conversion lỗi, nút back vẫn có thể không đi tiếp như mong muốn. Với hành vi bỏ hoàn toàn dữ liệu đang nhập, dùng cả `bind="false"` và `validate="false"`, như nút cancel. Cách tắt validation theo transition được mô tả trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/).
+At the `contact` step, `back` disables validation while keeping binding enabled, preserving the partially typed email. `validate="false"` does not disable binding. If a field has a conversion error, the back button might still not proceed as expected. To discard current input completely, set both `bind="false"` and `validate="false"`, as on the cancel button. Per-transition validation disabling is covered in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/).
 
-Trong subflow, cũng cần xác định rõ input/output được truyền và nhóm validation của bước nhận. Cấu hình dịch vụ dùng chung không tự biến nhóm của flow cha thành nhóm của mọi state trong flow con.
+In subflows, explicitly define passed inputs/outputs and validation groups on receiving states. Shared service configuration does not automatically apply the parent flow's validation groups to states inside a child flow.
 
-### 8.2. Nối form với model và thông báo lỗi
+### 8.2. Wiring the Form to the Model and Error Messages
 
-Một đoạn JSP cho bước `schedule` có thể viết như sau:
+A JSP fragment for the `schedule` step could look like:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -484,95 +484,95 @@ Một đoạn JSP cho bước `schedule` có thể viết như sau:
            action="${flowExecutionUrl}">
     <form:errors path="*" element="div"/>
 
-    <label for="roomCode">Mã phòng</label>
+    <label for="roomCode">Room code</label>
     <form:input path="roomCode" id="roomCode"/>
     <form:errors path="roomCode"/>
 
-    <label for="startDate">Ngày bắt đầu (dd/MM/yyyy)</label>
+    <label for="startDate">Start date (dd/MM/yyyy)</label>
     <form:input path="startDate" id="startDate"/>
     <form:errors path="startDate"/>
 
-    <label for="endDate">Ngày kết thúc (dd/MM/yyyy)</label>
+    <label for="endDate">End date (dd/MM/yyyy)</label>
     <form:input path="endDate" id="endDate"/>
     <form:errors path="endDate"/>
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form:form>
 ```
 
-Đoạn này minh họa binding và sự kiện; ứng dụng phải có cấu hình view và các thành phần bảo mật form phù hợp, bao gồm CSRF nếu Spring Security đang yêu cầu. Khi hoàn thiện giao diện, chọn lỗi tổng hợp hoặc lỗi từng trường nếu việc hiển thị cả hai khiến cùng thông điệp xuất hiện lặp lại.
+This snippet illustrates binding and events; the application needs view configuration and form security protections, including CSRF if required by Spring Security. When polishing the UI, choose either summary errors or per-field errors if rendering both duplicates the same message.
 
-Khi kiểm tra giao diện, hãy nhập sai ngày sau khi đã từng nhập đúng. Đây là tình huống dễ lộ lỗi view hiển thị giá trị cũ của model thay vì giá trị bị từ chối mà người dùng cần sửa.
+When testing the UI, enter an invalid date after previously entering a valid one. That scenario quickly exposes a bug where the view displays the old model value instead of the rejected user input needing correction.
 
-## 9. Validation không thay thế việc xác nhận nghiệp vụ
+## 9. Validation Does Not Replace Business Confirmation
 
-Giả sử người dùng đã qua mọi bước, nhưng phòng vừa được người khác đặt. Lỗi này phụ thuộc dữ liệu thay đổi theo thời gian và phải được phát hiện trong giao dịch ghi, không thể giải quyết chỉ bằng `@NotNull` hoặc converter tra cứu phòng.
+Suppose the user passed every step, yet another user just booked the room. That failure depends on time-varying state and must be detected inside the write transaction; it cannot be solved solely by `@NotNull` or a room-lookup converter.
 
-Hợp đồng gợi ý cho `bookingAction.confirm`:
+Recommended contract for `bookingAction.confirm`:
 
-1. Nhận form đã qua kiểm tra cấu trúc ở flow.
-2. Gọi service để xác định lại người dùng, quyền truy cập, phòng, giá và điều kiện đặt chỗ.
-3. Kiểm tra và ghi trong giao dịch thích hợp; bảo vệ tính nhất quán khi nhiều request cạnh tranh.
-4. Nếu thành công, trả `true` để transition tới `completed`.
-5. Với lỗi nghiệp vụ dự kiến như hết phòng, thêm thông điệp vào `MessageContext` và trả `false` để người dùng ở lại `review`.
+1. Receive the form that passed structural checks in the flow.
+2. Call the service to re-verify user identity, authorization, room, pricing, and booking rules.
+3. Check and persist inside an appropriate transaction; protect consistency under concurrent requests.
+4. On success, return `true` to transition to `completed`.
+5. For expected business errors such as no availability, add a message to `MessageContext` and return `false` so the user stays on `review`.
 
-Không đặt side effect tạo đơn hoặc giữ phòng trong converter, formatter hay validator dùng khi chuyển bước. Các cơ chế này có thể được gọi lại do người dùng quay lại, sửa form hoặc gửi lại request. Hành động lưu cần chiến lược chống tạo trùng phù hợp với nghiệp vụ.
+Never place order creation or room-hold side effects inside converters, formatters, or validators run during step transitions. Those components can be re-invoked when users go back, edit forms, or replay requests. Saving actions need an idempotency/deduplication strategy suited to the domain.
 
-Đối với lỗi bất thường như cơ sở dữ liệu không khả dụng, action/service có thể phát sinh exception để cơ chế xử lý lỗi của ứng dụng quyết định phục hồi. Đừng bắt mọi exception rồi gắn thành “ngày không hợp lệ”: cách đó làm mất phân biệt giữa lỗi người dùng có thể sửa và lỗi hạ tầng.
+For unexpected errors such as database unavailability, the action/service can throw an exception so the application's error-handling mechanism decides recovery. Never catch all exceptions and relabel them as "invalid date": doing so blurs the line between user-fixable input errors and infrastructure failures.
 
-Khi flow execution hết hạn hoặc execution key không còn hợp lệ, validator không thể khôi phục nó. Ứng dụng cần đường bắt đầu lại hoặc phục hồi bản nháp theo thiết kế riêng. Không lưu request, `Errors`, `MessageContext` hoặc validator singleton vào flow scope để cố giữ lỗi qua mọi phiên.
+When a flow execution expires or an execution key is no longer valid, validators cannot recover it. The application needs a restart or draft-recovery path by design. Never store requests, `Errors`, `MessageContext`, or singleton validators in flow scope to preserve errors across sessions.
 
-## 10. Mở rộng cách giải validation hints khi có nhu cầu
+## 10. Extending How Validation Hints Are Resolved When Needed
 
-Mặc định, nên dùng tên nhóm được `BeanValidationHintResolver` hỗ trợ. Nếu nhiều flow dùng bí danh nghiệp vụ khác với tên lớp, có thể triển khai `ValidationHintResolver` và đăng ký qua `validation-hint-resolver` trên `flow-builder-services`.
+By default, use group names supported by `BeanValidationHintResolver`. If multiple flows share business aliases that differ from class names, you can implement `ValidationHintResolver` and register it via `validation-hint-resolver` on `flow-builder-services`.
 
-Ví dụ nhóm `draft` của sản phẩm có thể ánh xạ về `BookingForm.Schedule`, còn `complete` ánh xạ về cả `Schedule` và `Contact`. Resolver chỉ nên làm việc ánh xạ, không đọc form để tự chạy nghiệp vụ hoặc thay đổi trạng thái đặt phòng.
+For instance, a product's `draft` hint could map to `BookingForm.Schedule`, while `complete` maps to both `Schedule` and `Contact`. The resolver should only perform mapping—never read the form to run business logic or mutate booking state.
 
-Hợp đồng mở rộng là:
+The extension contract is:
 
 ```java
 Object[] resolveValidationHints(
         Object model, String flowId, String stateId, String[] hints);
 ```
 
-Nếu ánh xạ không được, nên báo lỗi cấu hình rõ ràng thay vì trả về tập nhóm rỗng rồi để dữ liệu lọt qua. Khi có nhiều loại model, đừng ép mọi hint của ứng dụng về nhóm của `BookingForm`. Tham khảo [ValidationHintResolver API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/validation/ValidationHintResolver.html).
+If a hint cannot be resolved, fail loudly with a clear configuration error rather than returning an empty group array and letting unvalidated data slip through. When handling multiple model types, do not force every hint in the application onto `BookingForm`'s groups. See [ValidationHintResolver API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/validation/ValidationHintResolver.html).
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Diagnosing by Symptom
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| Khởi động lỗi kiểu của bean parser | Truyền `SpelExpressionParser` trực tiếp vào điểm nối Spring Binding | Bọc bằng `WebFlowSpringELExpressionParser` |
-| Converter có bean nhưng flow vẫn báo lỗi kiểu | Registry dùng builder services khác hoặc adapter dùng delegate khác | Lần theo registry → builder services → conversion service → delegate |
-| Controller nhận ngày đúng nhưng flow lỗi | Hai nhánh dùng tập formatter khác nhau | Nối cùng service hoặc cùng cơ chế đăng ký formatter |
-| Hints gây lỗi không tìm thấy thuộc tính | Chuỗi literal thiếu nháy đơn | Dùng `validation-hints="'schedule'"` |
-| Nhóm đã chọn nhưng email không được kiểm tra | State chỉ chạy `Schedule` hoặc constraint đặt nhầm nhóm | Kiểm tra nhóm của state/transition và constraint |
-| Validator riêng không chạy | Sai bean name, state ID hoặc chữ ký method | Đối chiếu `booking`, `bookingValidator`, `validateSchedule` |
-| Cùng một lỗi xuất hiện nhiều lần | Constraint và validator viết trùng quy tắc, hoặc view render lặp | Chọn một nơi sở hữu từng quy tắc và một cách trình bày lỗi |
-| Bấm back vẫn kẹt do dữ liệu sai kiểu | Tắt validation nhưng chưa tắt binding | Chọn rõ giữ dữ liệu hay bỏ dữ liệu của bước hiện tại |
-| Ngày sai được đổi thành ngày khác | Parser không strict hoặc có converter dự phòng âm thầm | Dùng strict parsing và kiểm tra thông điệp lỗi |
-| Lưu thành công hai lần | Side effect chạy lặp hoặc thiếu cơ chế chống trùng | Xử lý ở action/service và giao dịch lưu |
+| Startup bean type error on parser | Passed `SpelExpressionParser` directly to Spring Binding hook | Wrap with `WebFlowSpringELExpressionParser` |
+| Converter bean exists yet flow still fails type conversion | Registry uses different builder services or adapter uses different delegate | Trace registry → builder services → conversion service → delegate |
+| Controller parses dates fine yet flow fails | Two branches use different formatter sets | Wire the same service or same formatter registration mechanism |
+| Hints cause property-not-found error | String literal missing single quotes | Use `validation-hints="'schedule'"` |
+| Group selected yet email is not validated | State runs only `Schedule` or constraint is in wrong group | Check state/transition groups and constraint annotations |
+| Custom validator does not run | Wrong bean name, state ID, or method signature | Match `booking`, `bookingValidator`, `validateSchedule` |
+| Same error appears multiple times | Constraint and validator duplicate the rule, or view renders errors twice | Assign one owner per rule and one display format |
+| Clicking Back stays stuck due to bad type | Validation disabled without disabling binding | Decide explicitly whether to keep or discard current step input |
+| Invalid date silently turns into another date | Non-strict parser or silent fallback converter | Use strict parsing and check error messages |
+| Saved twice | Repeated side effect or missing deduplication | Handle in save action/service and transaction |
 
-Nếu cần log để tìm lỗi, nên ghi flow ID, state ID, event và mã lỗi. Tránh ghi toàn bộ model, email, token hoặc execution key vào log chẩn đoán thông thường.
+When logging to troubleshoot, record flow ID, state ID, event, and error code. Avoid dumping full models, emails, tokens, or execution keys into routine diagnostic logs.
 
-## 12. Bài thực hành và tiêu chí quan sát
+## 12. Practice Exercise and Observation Criteria
 
-Thực hành trên ứng dụng Web Flow đã chạy được. Các tình huống dưới đây là kế hoạch kiểm chứng ví dụ, không phải tuyên bố rằng ứng dụng đã được chạy kiểm thử trong tài liệu này.
+Practice on a working Web Flow application. The scenarios below are an example verification plan, not a claim that the application was executed inside this document.
 
-| Thao tác | Kết quả cần quan sát |
+| Action | Expected Observation |
 | --- | --- |
-| Nhập `a-101` và lịch hợp lệ rồi bấm next | Mã trở thành `A-101`; sang bước liên hệ dù email chưa có |
-| Nhập `31/02/2026` | Ở lại `schedule`, có lỗi trường ngày và không gọi action xác nhận |
-| Nhập `29/02/2028` | Parse thành công; các quy tắc khác được xét độc lập |
-| Nhập hai ngày hợp lệ nhưng ngày kết thúc bằng ngày bắt đầu | Lỗi `booking.endDate.afterStart` gắn vào `endDate` |
-| Bước contact để email trống rồi bấm next | Ở lại `contact`, báo yêu cầu email |
-| Bước contact để email sai rồi bấm back | Trở về lịch theo chính sách tắt validation của transition |
-| Gửi thêm thuộc tính ngoài binder của contact | Không dùng thuộc tính đó để sửa các trường của bước lịch |
-| Tới review rồi confirm với model hợp lệ | Kiểm tra cả hai nhóm và gọi action lưu |
-| Phòng hết chỗ ngay trước khi service ghi | Ở lại review với thông báo nghiệp vụ; không tạo đặt chỗ sai |
-| Cancel khi form đang sai | Kết thúc theo nhánh cancelled, không gọi service lưu |
-| Chạy flow con có form riêng | Scope, tên model, binder và nhóm của flow con vẫn đúng cấu hình của nó |
+| Enter `a-101` and valid dates, click Next | Code normalizes to `A-101`; advances to contact even before email is filled |
+| Enter `31/02/2026` | Stays on `schedule`, shows date field error, does not invoke confirm action |
+| Enter `29/02/2028` | Parses successfully; other rules evaluated independently |
+| Enter two valid dates with end date equal to start date | `booking.endDate.afterStart` error attached to `endDate` |
+| On contact step leave email blank, click Next | Stays on `contact`, prompts for email |
+| On contact step enter invalid email, click Back | Returns to schedule per transition's disabled validation policy |
+| Submit an extra property outside contact's binder | Does not modify schedule-step fields |
+| Reach review and confirm with valid model | Validates both groups and runs save action |
+| Room runs out right before service writes | Stays on review with business message; no bad booking created |
+| Cancel while form is invalid | Ends via cancelled branch without calling save service |
+| Run a subflow with its own form | Subflow's scope, model name, binder, and groups follow its own configuration |
 
-Nên có kiểm tra đơn vị cho các ca biên của converter/formatter, kiểm tra validator với nhiều tổ hợp ngày và kiểm tra tích hợp postback của flow. Chỉ gọi trực tiếp `BookingValidator` sẽ không phát hiện lỗi registry chưa nối builder services, tên bean sai hoặc cấu hình form không gửi đúng event.
+Include unit tests for converter/formatter edge cases, validator tests across date combinations, and flow postback integration tests. Calling `BookingValidator` directly alone will not catch a registry missing builder services, a wrong bean name, or a form failing to send the right event.
 
-Sau bài thực hành, hãy thử giải thích ba quyết định: vì sao `31/02/2026` không thuộc validator nghiệp vụ; vì sao `bookingValidator` gắn với tên model thay vì tên lớp; và vì sao model hợp lệ ở flow vẫn phải được service kiểm tra lại khi xác nhận. Ba câu trả lời này giúp chọn đúng điểm mở rộng khi thêm bước mới vào hành trình web.
+After completing the exercise, try explaining three design choices: why `31/02/2026` does not belong in the business validator; why `bookingValidator` is tied to the model name instead of the class name; and why a model validated by the flow still must be re-checked by the service on confirmation. Answering these three questions helps choose the right extension point whenever adding a new step to a web journey.

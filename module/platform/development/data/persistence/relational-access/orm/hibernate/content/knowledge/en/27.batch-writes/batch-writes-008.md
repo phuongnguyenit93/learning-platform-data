@@ -1,8 +1,8 @@
-# Các bảo đảm, callback và khả năng batching của StatelessSession theo phiên bản
+# Guarantees, Callbacks, and Batching Capabilities of StatelessSession Across Versions
 
-## 1. Đặt vấn đề: ghi hàng loạt không chỉ là gọi insert() nhiều lần
+## 1. Problem statement: batch writing is more than calling insert() repeatedly
 
-Khi nhập một triệu dòng giao dịch, đồng bộ dữ liệu từ hệ thống khác hoặc sửa hàng trăm nghìn bản ghi, cách làm thông thường:
+When importing one million transaction rows, synchronizing data from another system, or modifying hundreds of thousands of records, the standard approach:
 
 ```java
 for (ImportRow row : rows) {
@@ -10,16 +10,16 @@ for (ImportRow row : rows) {
 }
 ```
 
-có thể giữ quá nhiều managed entities trong Persistence Context, làm tăng memory, dirty checking và thời gian flush. Hibernate có các lựa chọn khác nhau để xử lý:
+can hold too many managed entities in the Persistence Context, driving up memory, dirty checking, and flush duration. Hibernate provides different options for handling this:
 
-1. **Session stateful + JDBC batching + flush/clear định kỳ** khi cần entity lifecycle đầy đủ.
-2. **StatelessSession** khi muốn làm việc theo từng lệnh tường minh, không giữ first-level cache.
-3. **Bulk HQL/Criteria/native SQL** khi muốn cập nhật/xóa cả một tập hàng bằng predicate mà không materialize từng entity.
-4. **JDBC hoặc cơ chế bulk import của database** khi workload đòi hỏi tối ưu thấp hơn mức ORM.
+1. **Stateful Session + JDBC batching + periodic flush/clear** when full entity lifecycle is required.
+2. **StatelessSession** when operating via explicit commands without holding a first-level cache.
+3. **Bulk HQL/Criteria/native SQL** when updating/deleting an entire set of rows by predicate without materializing individual entities.
+4. **JDBC or database bulk-import mechanisms** when the workload demands optimizations below the ORM level.
 
-Vấn đề dễ nhầm là xem `StatelessSession` như “Session nhanh hơn nhưng mọi bảo đảm giữ nguyên”. Thực tế, đây là **một mô hình lập trình khác**: không có Persistence Context quản lý entity, không dirty checking, không cascades theo lệnh, cùng những thay đổi đáng kể về **callback, second-level cache và batching giữa Hibernate 6.x và 7.x**.
+A common mistake is treating `StatelessSession` as "a faster Session where all guarantees remain intact". In reality, it is **a different programming model**: no Persistence Context managing entities, no dirty checking, no automatic command cascades, plus significant changes in **callbacks, second-level caching, and batching between Hibernate 6.x and 7.x**.
 
-Ví dụ mong muốn của một job:
+Desired flow of a job:
 
 ```text
 CSV / message stream
@@ -28,7 +28,7 @@ CSV / message stream
 validate / normalize input
       |
       v
-StatelessSession.insert(...) hoặc insertMultiple(...)
+StatelessSession.insert(...) or insertMultiple(...)
       |
       v
 Database constraints + transaction
@@ -37,23 +37,23 @@ Database constraints + transaction
 checkpoint / metrics / audit
 ```
 
-Muốn thiết kế đúng, phải trả lời:
+To design it properly, you must answer:
 
-- Thao tác nào được bảo đảm thực thi khi method trả về?
-- Entity có còn được Hibernate theo dõi sau `insert()`/`get()` không?
-- `@PrePersist`, `@PostPersist`, interceptor và entity listeners có chạy không?
-- `hibernate.jdbc.batch_size` ảnh hưởng StatelessSession ở phiên bản nào?
-- `insertMultiple()` có đồng nghĩa một SQL statement hoặc một commit không?
-- Nếu exception xảy ra, transaction sẽ rollback tự động hay caller phải quyết định?
-- Cache, optimistic locking, DB triggers và foreign keys còn bảo vệ những điều gì?
+- Which operations are guaranteed to execute when a method returns?
+- Are entities still tracked by Hibernate after `insert()`/`get()`?
+- Do `@PrePersist`, `@PostPersist`, interceptors, and entity listeners run?
+- Which versions does `hibernate.jdbc.batch_size` affect StatelessSession in?
+- Does `insertMultiple()` mean one SQL statement or one commit?
+- If an exception occurs, does the transaction roll back automatically or must the caller decide?
+- What do caches, optimistic locking, DB triggers, and foreign keys still protect?
 
-**Phạm vi phiên bản:** bài dùng API Hibernate ORM 6.0–6.6 và 7.0–7.4 làm ví dụ đối chiếu. Đây là tính năng Hibernate-specific, không phải `jakarta.persistence.EntityManager` chuẩn. Hibernate đang được nâng cấp liên tục; với code production, tra đúng Javadocs **của bản Hibernate thực tế trên classpath** và xác nhận bằng integration tests.
+**Version scope:** this lesson uses Hibernate ORM 6.0–6.6 and 7.0–7.4 APIs as reference examples. This is a Hibernate-specific feature, not standard `jakarta.persistence.EntityManager`. Hibernate evolves continuously; for production code, consult the exact Javadocs **of the actual Hibernate artifact on your classpath** and verify with integration tests.
 
-## 2. StatelessSession là gì?
+## 2. What is StatelessSession?
 
-`org.hibernate.StatelessSession` là API command-oriented để làm việc với các entity instance **không nằm trong first-level Persistence Context**.
+`org.hibernate.StatelessSession` is a command-oriented API for working with entity instances **outside a first-level Persistence Context**.
 
-Ví dụ Hibernate 6.6:
+Hibernate 6.6 example:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -76,44 +76,44 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ```
 
-Entity vừa `insert` không trở thành managed instance được theo dõi dirty checking như khi dùng `Session.persist(...)`.
+A newly `insert`ed entity does not become a managed instance tracked by dirty checking as with `Session.persist(...)`.
 
-Ví dụ:
+Example:
 
 ```java
-ss.insert(archive);              // Lệnh ghi tường minh.
-archive.setDescription("Later"); // Chỉ sửa đối tượng Java.
-// Không có auto dirty checking.
-ss.update(archive);              // Cần lệnh ghi tường minh nếu muốn update.
+ss.insert(archive);              // Explicit write command.
+archive.setDescription("Later"); // Modifies only the Java object.
+// No automatic dirty checking.
+ss.update(archive);              // Explicit write command needed to update.
 ```
 
-**Không có `flush()` theo mô hình stateful** vì StatelessSession không giữ hàng chờ thông qua transactional write-behind/diff-based dirty checking của Persistence Context. Một lệnh `insert`/`update`/`delete` thông thường hướng tới SQL trực tiếp; riêng **automatic JDBC batching** có thể trì hoãn việc gửi một số statement khi được chủ động bật, nên phần batching phải được xét riêng.
+**There is no stateful-style `flush()`** because StatelessSession does not maintain a queue for Persistence Context transactional write-behind/diff-based dirty checking. Standard `insert`/`update`/`delete` commands target SQL directly; **automatic JDBC batching**, however, can defer dispatching certain statements when explicitly enabled, so batching must be examined separately.
 
-## 3. So sánh Session và StatelessSession theo trách nhiệm
+## 3. Comparing Session and StatelessSession by responsibility
 
-| Chủ đề | Session / EntityManager stateful | StatelessSession |
+| Topic | Stateful Session / EntityManager | StatelessSession |
 |---|---|---|
-| First-level Persistence Context | Có | Không |
-| Identity map cho entity được load | Có | Không |
-| Dirty checking | Có | Không |
-| Tự update khi thay đổi managed field rồi flush | Có | Không |
-| Transactional write-behind | Có | Không theo mô hình stateful |
-| `persist`/`merge`/`remove` | Model quản lý entity | Thay bằng command `insert`/`update`/`delete` phù hợp API |
-| Cascade qua association mapping | Có khi cấu hình phù hợp | Không tự cascade theo các command |
-| Collection persistence | Hibernate theo dõi collection managed | Không tự theo dõi collection changes |
-| Lazy associations | Tự kích hoạt theo mapping/context | Chủ yếu dùng fetch rõ ràng, không giả định transparent loading |
-| L2 cache | Tùy cache mode/config | **Khác nhau theo phiên bản**: 6.x tránh cache; 7.x dùng L2 mặc định |
-| Lifecycle callbacks/interceptor | Đường sự kiện stateful bình thường | **Khác nhau theo phiên bản và loại callback** |
-| JDBC batch mặc định | Phụ thuộc `hibernate.jdbc.batch_size` và mapping | **Khác nhau theo phiên bản**; 7.x có explicit batching riêng |
-| Memory cho job nhiều hàng | Cần flush/clear hoặc ngắt context | Không tích lũy managed identity map |
+| First-level Persistence Context | Yes | No |
+| Identity map for loaded entities | Yes | No |
+| Dirty checking | Yes | No |
+| Auto-update on managed field mutation then flush | Yes | No |
+| Transactional write-behind | Yes | Not in the stateful model |
+| `persist`/`merge`/`remove` | Managed entity model | Replaced by explicit `insert`/`update`/`delete` commands per API |
+| Cascading via association mapping | Yes when configured properly | Does not auto-cascade on commands |
+| Collection persistence | Hibernate tracks managed collections | Does not track collection changes automatically |
+| Lazy associations | Triggered automatically per mapping/context | Mainly explicit fetching; do not assume transparent loading |
+| L2 cache | Depends on cache mode/config | **Differs by version**: 6.x avoids cache; 7.x uses L2 by default |
+| Lifecycle callbacks/interceptors | Normal stateful event pipeline | **Differs by version and callback type** |
+| Default JDBC batching | Depends on `hibernate.jdbc.batch_size` and mapping | **Differs by version**; 7.x has dedicated explicit batching |
+| Memory for multi-row jobs | Requires flush/clear or closing context | Does not accumulate a managed identity map |
 
-Không đọc bảng này như cam kết rằng StatelessSession “bỏ qua toàn bộ Hibernate”. Nó vẫn dùng mapping, type conversion, dialect, JDBC, transaction, entity metadata và có thể dùng cache/callback ở các phiên bản nhất định.
+Do not read this table as a promise that StatelessSession "skips all of Hibernate". It still uses mappings, type conversions, dialects, JDBC, transactions, entity metadata, and may use caches/callbacks in specific versions.
 
-## 4. Ba loại “batch” cần tách bạch
+## 4. Three kinds of "batch" to keep separate
 
-Từ “batch” thường bị dùng cho ba cơ chế khác nhau.
+The word "batch" is often used for three different mechanisms.
 
-### 4.1. Xử lý nhiều object ở vòng lặp Java
+### 4.1. Processing multiple objects in a Java loop
 
 ```java
 for (ImportRow row : rows) {
@@ -121,11 +121,11 @@ for (ImportRow row : rows) {
 }
 ```
 
-Đây là một **bulk-processing loop**. Nếu mỗi `insert` chạy một statement riêng, số lệnh và round trip vẫn có thể gần bằng số object. Vòng lặp Java tự nó không đồng nghĩa JDBC batching.
+This is a **bulk-processing loop**. If each `insert` runs a separate statement, statement count and round trips can still roughly equal the object count. A Java loop alone does not mean JDBC batching.
 
 ### 4.2. JDBC batching
 
-Driver được gửi nhiều sets of parameters cho một statement tương thích:
+The driver receives multiple sets of parameters for a compatible statement:
 
 ```text
 INSERT INTO archived_orders(id, description) VALUES (?, ?)
@@ -134,9 +134,9 @@ INSERT INTO archived_orders(id, description) VALUES (?, ?)
   batch values: (3, "C")
 ```
 
-Mục tiêu là giảm overhead của việc gửi/executing nhiều lần statement tương tự. JDBC batch **không bảo đảm** chỉ có một SQL statement, một network round trip hay một transaction.
+The goal is reducing the overhead of sending/executing similar statements repeatedly. A JDBC batch **does not guarantee** one SQL statement, one network round trip, or one transaction.
 
-### 4.3. Bulk DML theo predicate
+### 4.3. Predicate-based bulk DML
 
 ```hql
 update OrderArchive a
@@ -144,42 +144,42 @@ set a.status = :newStatus
 where a.createdAt < :cutoff
 ```
 
-Một query có thể cập nhật rất nhiều row trực tiếp trong DB, **không** cần tạo một Java object cho từng row. Đây là set-based operation, khác với danh sách `insert(entity)` và khác với JDBC batching.
+A single query can update many rows directly in the DB **without** instantiating a Java object per row. This is a set-based operation, distinct from a list of `insert(entity)` calls and distinct from JDBC batching.
 
-### So sánh ngắn
+### Brief comparison
 
-| Cách | Input | Công việc chính | Trách nhiệm |
+| Approach | Input | Main work | Responsibility |
 |---|---|---|---|
-| Loop `ss.insert(entity)` | N entity objects | N lệnh entity command | Chọn thứ tự, transaction, event/callback theo version |
-| JDBC batch | N parameter sets | Nhóm lệnh SQL tương thích | Driver, batch size, update counts |
-| `ss.insertMultiple(list)` (7.x) | Một list entity | Explicit multi-operation API | Hibernate tổ chức thao tác theo API |
-| HQL `update ... where ...` | Predicate | Bulk DB mutation | Cẩn thận lifecycle/cache/version |
-| DB COPY/bulk loader | Stream/file | Vendor bulk import | Dialect, validation và staging riêng |
+| `ss.insert(entity)` loop | N entity objects | N entity commands | Ordering, transactions, events/callbacks per version |
+| JDBC batch | N parameter sets | Grouping compatible SQL commands | Driver, batch size, update counts |
+| `ss.insertMultiple(list)` (7.x) | A list of entities | Explicit multi-operation API | Hibernate organizes operations per API |
+| HQL `update ... where ...` | Predicate | Bulk DB mutation | Watch out for lifecycle/cache/version |
+| DB COPY/bulk loader | Stream/file | Vendor bulk import | Separate dialect, validation, and staging |
 
-## 5. Mốc phiên bản: không nói chung “StatelessSession luôn bỏ qua callbacks”
+## 5. Version milestones: do not say broadly "StatelessSession always skips callbacks"
 
-**Đây là phần quan trọng nhất của bài.** Các nguồn tài liệu Hibernate đã thay đổi theo version, thậm chí ở 6.6 có chỗ tài liệu khái quát và Javadocs biểu đạt khác nhau. Không nên biến một câu trong tài liệu của bản cũ thành quy tắc cho mọi bản.
+**This is the most important part of this lesson.** Hibernate documentation sources have changed across versions, and even in 6.6 general docs and Javadocs express things differently. Never turn a sentence from an older version's documentation into a rule for every release.
 
-| Dòng phiên bản | Cache | Callback/interceptor | Batching |
+| Version line | Cache | Callbacks/interceptors | Batching |
 |---|---|---|---|
-| **6.0–6.5** | Không tương tác L2 theo mô tả API | Javadocs mô tả bypass event model, lifecycle callbacks và interceptors | Không có nhóm `insertMultiple/updateMultiple/deleteMultiple` của 7.0; kiểm tra hành vi batch ở bản thực tế |
-| **6.6** | Javadocs mô tả không tương tác L2 | Javadocs `StatelessSession` ghi rõ `@PostPersist`, `@PostUpdate`, `@PostRemove`; `Interceptor` cũng có callback dành cho stateless; User Guide lại có đoạn mô tả “bypass event model/interceptors” | Chưa có explicit multi-methods của 7.0; không suy diễn batch chỉ từ việc đặt property |
-| **7.0 trở lên** | Dùng second-level cache mặc định; có thể đặt `CacheMode.IGNORE` | Javadocs mô tả một số Post callbacks và `Interceptor` dạng stateless | `hibernate.jdbc.batch_size` **không tác động** StatelessSession; ưu tiên `insertMultiple`/`updateMultiple`/`deleteMultiple`; có thể bật automatic batching qua `setJdbcBatchSize` |
+| **6.0–6.5** | Does not interact with L2 per API description | Javadocs describe bypassing event model, lifecycle callbacks, and interceptors | Lacks 7.0's `insertMultiple/updateMultiple/deleteMultiple`; verify batch behavior in exact build |
+| **6.6** | Javadocs describe no L2 interaction | `StatelessSession` Javadocs explicitly mention `@PostPersist`, `@PostUpdate`, `@PostRemove`; `Interceptor` also has stateless callbacks; User Guide still has a paragraph mentioning "bypass event model/interceptors" | Lacks 7.0's explicit multi-methods; do not infer batching merely from setting property |
+| **7.0 onward** | Uses second-level cache by default; can set `CacheMode.IGNORE` | Javadocs describe certain Post callbacks and stateless `Interceptor` methods | `hibernate.jdbc.batch_size` **has no effect** on StatelessSession; prefer `insertMultiple`/`updateMultiple`/`deleteMultiple`; automatic batching can be enabled via `setJdbcBatchSize` |
 
-Nguồn gốc sự khác biệt:
+Origins of the differences:
 
-- Hibernate ORM **6.5 Javadocs** còn nói thao tác StatelessSession bỏ qua lifecycle callbacks và interceptors.
-- Hibernate ORM **6.6 Javadocs** mô tả callback `PostPersist`/`PostUpdate`/`PostRemove` sau thao tác thành công; Javadocs `Interceptor` có `onInsert`, `onUpdate`, `onUpsert`, `onDelete` cho StatelessSession.
-- Hibernate **7.0 Migration Guide** ghi rõ thay đổi L2 cache mặc định và `hibernate.jdbc.batch_size` không còn tác động StatelessSession.
-- Hibernate **7.x StatelessSession Javadocs** xác nhận các multi-method mới từ 7.0.
+- Hibernate ORM **6.5 Javadocs** still stated StatelessSession operations bypass lifecycle callbacks and interceptors.
+- Hibernate ORM **6.6 Javadocs** documented `PostPersist`/`PostUpdate`/`PostRemove` callbacks firing after successful operations; `Interceptor` Javadocs distinguish stateful vs stateless callbacks (`onInsert`, `onUpdate`, `onUpsert`, `onDelete` for StatelessSession).
+- The Hibernate **7.0 Migration Guide** explicitly noted the default L2 cache change and that `hibernate.jdbc.batch_size` no longer affects StatelessSession.
+- Hibernate **7.x StatelessSession Javadocs** confirm the new multi-methods introduced since 7.0.
 
-Vì thế, khi một framework/service dựa vào `@PrePersist` để sinh audit fields, `@PostPersist` để cập nhật state, hoặc một `Interceptor` để can thiệp SQL, **phải kiểm thử riêng callback được kỳ vọng** trên đúng artifact version. Không đưa chữ “callback” vào một khẳng định chung “có tất cả” hoặc “không có gì”.
+Therefore, whenever a framework/service relies on `@PrePersist` to populate audit fields, `@PostPersist` to update state, or an `Interceptor` to intercept SQL, **test the exact expected callback** on the exact artifact version. Never collapse the word "callback" into a blanket "has everything" or "has nothing".
 
-## 6. Cách nhận biết Hibernate version thật của dự án
+## 6. How to verify the project's actual Hibernate version
 
-Không lấy phiên bản Spring Boot hoặc Hibernate Validator để đoán Hibernate ORM core. Dependency transitive, overrides và runtime packaging có thể làm lệch version dự tính.
+Do not use the Spring Boot or Hibernate Validator version to guess the Hibernate ORM core version. Transitive dependencies, overrides, and runtime packaging can shift the expected version.
 
-Trong code Hibernate:
+In Java code with Hibernate:
 
 ```java
 import org.hibernate.Version;
@@ -188,39 +188,39 @@ String hibernateVersion = Version.getVersionString();
 System.out.println("Hibernate ORM = " + hibernateVersion);
 ```
 
-Có thể xem dependency tree/build lock theo Gradle/Maven của ứng dụng. API docs cần mở URL gắn version, ví dụ:
+You can also inspect the application's Gradle/Maven dependency tree or build lockfile. API docs should be opened at version-pinned URLs, such as:
 
 - `https://docs.hibernate.org/orm/6.5/javadocs/org/hibernate/StatelessSession.html`
 - `https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/StatelessSession.html`
 - `https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html`
 
-Không dựa vào `/current/` một cách mù quáng nếu dự án còn chạy 6.4 hoặc 6.6. Một thay đổi hành vi giữa versions có thể ảnh hưởng cả correctness lẫn hiệu năng.
+Do not blindly rely on `/current/` if the project still runs 6.4 or 6.6. A behavioral change between versions can affect both correctness and performance.
 
-## 7. First-level cache và identity map: điều StatelessSession không có
+## 7. First-level cache and identity map: what StatelessSession lacks
 
-Với `Session` stateful:
+With stateful `Session`:
 
 ```java
 OrderArchive a = session.find(OrderArchive.class, 100L);
 OrderArchive b = session.find(OrderArchive.class, 100L);
 
-// Trong cùng Persistence Context, thường a == b.
+// Inside the same Persistence Context, usually a == b.
 ```
 
-`Session` quản lý cùng một entity identity bằng cùng managed instance trong một context.
+`Session` manages a single entity identity with one managed instance within a context.
 
-Với `StatelessSession`:
+With `StatelessSession`:
 
 ```java
 OrderArchive a = ss.get(OrderArchive.class, 100L);
 OrderArchive b = ss.get(OrderArchive.class, 100L);
 
-// Không có identity map bảo đảm a == b.
+// No identity map guaranteeing a == b.
 ```
 
-Hai object có thể đại diện cùng database row mà không cùng Java identity, hoặc chứa state lấy ở hai thời điểm khác nhau. Đây là **data aliasing**.
+Two objects can represent the same database row without sharing Java identity, or hold state loaded at two different times. This is **data aliasing**.
 
-### Tại sao data aliasing đáng lo?
+### Why is data aliasing concerning?
 
 ```java
 OrderArchive older = ss.get(OrderArchive.class, 100L);
@@ -233,19 +233,19 @@ ss.update(older);
 ss.update(newer);
 ```
 
-Hai lệnh update tường minh có thể viết lần lượt các state khác nhau lên cùng hàng. Không có một managed object duy nhất và một dirty checker để hợp nhất ý định.
+Two explicit update commands can sequentially overwrite different states onto the same row. There is no single managed object and dirty checker to reconcile intent.
 
-Trong bulk job, cần:
+In a bulk job, you must:
 
-- Không xử lý cùng ID vô tình nhiều lần.
-- Xác định duplicate policy của dữ liệu nhập.
-- Cân nhắc version/optimistic locking hoặc SQL condition.
-- Sắp xếp/khóa/deduplicate input theo business key nếu cần.
-- Không dùng `==` để quyết định hai entity có đại diện cùng row hay không.
+- Avoid accidentally processing the same ID multiple times.
+- Define a duplicate policy for imported data.
+- Consider version/optimistic locking or SQL conditions.
+- Sort/lock/deduplicate input by business key if needed.
+- Never use `==` to decide whether two entities represent the same row.
 
-## 8. Không dirty checking, không tự flush thay đổi
+## 8. No dirty checking, no automatic flushing of changes
 
-`StatelessSession#get()` trả một detached object:
+`StatelessSession#get()` returns a detached object:
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -255,7 +255,7 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 
         order.setDescription("Recalculated");
 
-        // Chỉ thay đổi đối tượng Java, chưa có lệnh update.
+        // Only modifies the Java object, no update command yet.
         ss.update(order);
 
         tx.commit();
@@ -266,36 +266,36 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Không có chuỗi:
+There is no sequence:
 
 ```text
-get -> sửa field -> commit -> auto dirty checking -> SQL update
+get -> mutate field -> commit -> auto dirty checking -> SQL update
 ```
 
-như stateful Session.
+like stateful Session.
 
-Thay vào đó:
+Instead:
 
 ```text
-get -> sửa field -> update(entity) -> SQL update
+get -> mutate field -> update(entity) -> SQL update
 ```
 
-Điều này vừa giúp predictable operation flow vừa khiến caller phải chịu trách nhiệm gọi đủ lệnh.
+This makes the operation flow predictable while placing responsibility on the caller to invoke the required commands.
 
-### Có nên gọi flush()/clear() mỗi 50 hàng?
+### Should you call flush()/clear() every 50 rows?
 
-Đây là kỹ thuật của `Session` stateful để giới hạn Persistence Context:
+That is a stateful `Session` technique to bound the Persistence Context:
 
 ```java
 session.flush();
 session.clear();
 ```
 
-**Không áp dụng nguyên mẫu này cho StatelessSession**: không có stateful first-level cache để clear và không có flush dirty changes tương ứng. Batch size, transaction chunk size và resource lifecycle phải được thiết kế bằng những khái niệm phù hợp StatelessSession.
+**Do not copy this pattern directly to StatelessSession**: there is no stateful first-level cache to clear and no equivalent dirty-change flush. Batch size, transaction chunk size, and resource lifecycles must be designed using concepts appropriate to StatelessSession.
 
-## 9. Không cascade entity operations qua association
+## 9. No cascading of entity operations across associations
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -312,17 +312,17 @@ public class ImportBatch {
 }
 ```
 
-Với stateful Session, `persist(batch)` có thể cascade `PERSIST` tới ImportItem theo mapping.
+With stateful Session, `persist(batch)` can cascade `PERSIST` to ImportItem per mapping.
 
-Với stateless:
+With stateless:
 
 ```java
 ss.insert(batch);
 ```
 
-**Không tự động insert toàn bộ `batch.getItems()`** chỉ vì có `cascade = CascadeType.ALL`. Đó là giới hạn thiết kế đã được nhấn mạnh trong Javadocs.
+**Does not automatically insert all `batch.getItems()`** just because `cascade = CascadeType.ALL` is present. That design limitation is explicitly highlighted in the Javadocs.
 
-### Cách xử lý tường minh
+### Explicit handling approach
 
 ```java
 ss.insert(batch);
@@ -333,49 +333,49 @@ for (ImportItem item : batch.getItems()) {
 }
 ```
 
-Thứ tự insert phải phù hợp foreign keys, ID generation và constraints. Nếu child tham chiếu parent bằng ID generated, cần kiểm tra identifier được tạo/gán đúng lúc theo mapping.
+Insert order must satisfy foreign keys, ID generation, and constraints. If children reference the parent via generated IDs, verify identifiers are generated/assigned at the right time per mapping.
 
-### Database cascade vẫn khác ORM cascade
+### Database cascades still differ from ORM cascades
 
-`ON DELETE CASCADE` trên foreign key là cơ chế **database**. Nó vẫn có thể chạy khi một câu DELETE từ stateless session xóa parent, dù `CascadeType.REMOVE` của ORM không được áp dụng.
+`ON DELETE CASCADE` on a foreign key is a **database** mechanism. It can still fire when a stateless session's DELETE removes the parent, even though ORM `CascadeType.REMOVE` is not applied.
 
-Không nhầm:
+Do not confuse them:
 
-- ORM cascade = Hibernate đi qua entity associations để phát thêm entity operations.
-- DB cascade = database tự thực thi hành vi theo foreign key constraint.
+- ORM cascade = Hibernate traverses entity associations to issue additional entity operations.
+- DB cascade = database executes behavior itself per foreign key constraint.
 
-Việc DB cascade xóa child không đồng nghĩa callbacks trên các child Java object sẽ được gọi.
+A DB cascade deleting children does not mean Java `@PreRemove` callbacks on child objects will be called.
 
-## 10. Collections không được tự quản lý
+## 10. Collections are not managed automatically
 
-Ví dụ:
+Example:
 
 ```java
 ImportBatch batch = ss.get(ImportBatch.class, 10L);
 batch.getItems().add(new ImportItem());
 
-// Không có persistent collection dirty checking.
+// No persistent collection dirty checking.
 ```
 
-StatelessSession không theo dõi collection changes để tự sinh INSERT/DELETE cho các phần tử như stateful Session. Nếu cần ghi child rows, phải thực hiện các thao tác phù hợp trực tiếp trên từng child hoặc chọn HQL/JDBC/native SQL.
+StatelessSession does not track collection mutations to auto-generate element INSERTs/DELETEs like stateful Session. To write child rows, run appropriate operations directly on each child or choose HQL/JDBC/native SQL.
 
-Một số association lazy có thể được fetch tường minh:
+Certain lazy associations can be fetched explicitly:
 
 ```java
 ss.fetch(batch.getItems());
 ```
 
-`fetch(Object)` dùng để initialize lazy association/proxy khi mapping và phiên bản hỗ trợ. **Nạp association không đồng nghĩa bật collection dirty tracking hoặc cascade**.
+`fetch(Object)` initializes a lazy association/proxy when supported by mapping and version. **Fetching an association does not enable collection dirty tracking or cascades**.
 
-Với use case cần sửa cả object graph phức tạp, stateful `Session` thường phù hợp hơn StatelessSession.
+For use cases needing updates across a complex object graph, stateful `Session` is usually a better fit than StatelessSession.
 
-## 11. Callback có những loại nào?
+## 11. What kinds of callbacks exist?
 
-Từ “callback” được dùng cho nhiều cơ chế khác nhau:
+The word "callback" is used for several distinct mechanisms:
 
 ### 11.1. Jakarta Persistence entity callbacks
 
-Các annotation thường gặp:
+Common annotations:
 
 ```java
 @PrePersist
@@ -387,23 +387,23 @@ Các annotation thường gặp:
 @PostLoad
 ```
 
-Có thể nằm trên entity hoặc trên listener class trong `@EntityListeners`.
+Can live on the entity or on a listener class inside `@EntityListeners`.
 
 ### 11.2. Hibernate Interceptor
 
-`org.hibernate.Interceptor` có các method cho thao tác stateful và các callback dành riêng cho stateless như `onInsert`, `onUpdate` và `onUpsert` ở những phiên bản tương ứng.
+`org.hibernate.Interceptor` provides methods for stateful operations plus dedicated stateless callbacks like `onInsert`, `onUpdate`, and `onUpsert` in corresponding versions.
 
 ### 11.3. Hibernate event system
 
-Các listener nội bộ như pre-insert, post-insert và những event pipeline stateful. Không coi tất cả đều tương đương JPA annotated callbacks hoặc `Interceptor`.
+Internal listeners like pre-insert, post-insert, and the stateful event pipelines. Do not treat them all as equivalent to JPA annotated callbacks or `Interceptor`.
 
-### 11.4. Database trigger
+### 11.4. Database triggers
 
-Trigger `BEFORE INSERT`, `AFTER UPDATE` v.v. là **database feature**, không phải JPA/Hibernate callback. Nếu SQL thật được gửi đến database và trigger đã được cấu hình, trigger có thể chạy theo semantics của DB bất kể ORM event model.
+Triggers like `BEFORE INSERT`, `AFTER UPDATE`, etc., are a **database feature**, not a JPA/Hibernate callback. Whenever real SQL reaches the database and a trigger is defined, the trigger runs per DB semantics regardless of the ORM event model.
 
 ### 11.5. Application/domain callbacks
 
-Method do ứng dụng tự gọi:
+Methods called explicitly by application code:
 
 ```java
 validate(row);
@@ -412,13 +412,13 @@ ss.insert(entity);
 emitImportResult(entity.getId());
 ```
 
-Đây là logic ứng dụng tường minh; luôn dễ kiểm soát hơn việc phụ thuộc vào một callback provider-specific nếu invariant quan trọng cho job.
+This is explicit application logic; it is always easier to control than relying on a provider-specific callback if an invariant is critical to the job.
 
-**Không được dùng một kết quả test “@PostPersist chạy” để kết luận rằng @PrePersist, Interceptor, Hibernate event listener và DB trigger đều có cùng behavior.**
+**Never use a single test showing "@PostPersist ran" to conclude that `@PrePersist`, `Interceptor`, Hibernate event listeners, and DB triggers all behave the same way.**
 
-## 12. Điểm khác biệt 6.5 với 6.6 về callback
+## 12. Differences between 6.5 and 6.6 regarding callbacks
 
-Tài liệu Javadocs 6.5 mô tả StatelessSession bypass:
+6.5 Javadocs state StatelessSession bypasses:
 
 ```text
 Hibernate event model
@@ -426,28 +426,28 @@ Lifecycle callbacks
 Interceptors
 ```
 
-Ở 6.6, **Javadocs interface đã mô tả rõ**:
+In 6.6, **interface Javadocs explicitly state**:
 
-- `insert(entity)`: `@PostPersist` callback được kích hoạt khi thao tác thành công.
-- `update(entity)`: `@PostUpdate` callback được kích hoạt khi thao tác thành công.
-- `delete(entity)`: `@PostRemove` callback được kích hoạt khi thao tác thành công.
-- `Interceptor` Javadocs phân biệt callback cho stateful với stateless.
+- `insert(entity)`: `@PostPersist` callback is fired upon successful operation.
+- `update(entity)`: `@PostUpdate` callback is fired upon successful operation.
+- `delete(entity)`: `@PostRemove` callback is fired upon successful operation.
+- `Interceptor` Javadocs distinguish stateful vs stateless callbacks.
 
-Đồng thời, **6.6 User Guide phần batching** vẫn có mô tả khái quát rằng stateless operations bypass Hibernate event model và interceptors.
+Meanwhile, the **6.6 User Guide batching section** still contains a general statement that stateless operations bypass Hibernate's event model and interceptors.
 
-### Đọc tài liệu mâu thuẫn như thế nào?
+### How to read conflicting documentation?
 
-1. Đọc **Javadocs của interface/method chính xác** trên bản đang dùng.
-2. Kiểm tra callback mà ứng dụng thực sự yêu cầu (`Pre` hay `Post`? entity listener hay Interceptor?).
-3. Tạo integration test nhỏ với đúng Hibernate runtime, DB, mapping và callback class.
-4. Coi hành vi quan sát được cộng contract phiên bản là cơ sở thiết kế.
-5. Với invariant trọng yếu, bảo đảm bằng service validation/DB constraint, không chỉ trông chờ callback có lịch sử thay đổi.
+1. Read the **exact interface/method Javadocs** for the version in use.
+2. Check the exact callback your application needs (`Pre` or `Post`? entity listener or `Interceptor`?).
+3. Write a small integration test with your exact Hibernate runtime, DB, mapping, and callback class.
+4. Treat observed behavior plus version contract as your design baseline.
+5. For critical invariants, enforce them with service validation/DB constraints rather than relying purely on callbacks with a history of change.
 
-**Không kết luận rằng từ 6.6 mọi @Pre... callback đều được hỗ trợ** chỉ vì Javadocs ghi các @Post... callback. Cũng không kết luận “StatelessSession không có bất cứ callback nào” khi dùng Javadocs 6.6+.
+**Do not conclude that from 6.6 onward all `@Pre...` callbacks are supported** just because Javadocs mention `@Post...` callbacks. Nor conclude "StatelessSession has no callbacks at all" when on 6.6+.
 
-## 13. Tại sao @PostPersist không thể thay thế @PrePersist?
+## 13. Why can `@PostPersist` not replace `@PrePersist`?
 
-Ví dụ entity:
+Example entity:
 
 ```java
 @Entity
@@ -464,9 +464,9 @@ public class OrderArchive {
 }
 ```
 
-Nếu batch job phụ thuộc `@PrePersist` để điền cột `imported_at NOT NULL`, một khác biệt callback giữa version có thể khiến INSERT thất bại hoặc dữ liệu bị NULL.
+If a batch job relies on `@PrePersist` to populate a `imported_at NOT NULL` column, a callback difference between versions can cause INSERTs to fail or leave values NULL.
 
-### Cách vững hơn cho import stateless
+### A sturdier approach for stateless imports
 
 ```java
 OrderArchive entity = new OrderArchive();
@@ -478,19 +478,19 @@ validateRequiredFields(entity);
 ss.insert(entity);
 ```
 
-Ở đây dữ liệu bắt buộc được gán **trước lệnh insert**, độc lập với việc `@PrePersist` được gọi hay không.
+Here required fields are assigned **before the insert command**, independent of whether `@PrePersist` fires.
 
-Nếu hệ thống cần bảo đảm mạnh hơn, thêm:
+If stronger guarantees are needed, add:
 
 ```sql
 imported_at TIMESTAMP NOT NULL
 ```
 
-hoặc default/database trigger phù hợp. DB constraint là lớp bảo vệ cuối cùng ngay cả khi application code có bug.
+or an appropriate default/database trigger. DB constraints remain the final line of defense even when application code has bugs.
 
-### Callback sau SQL không phải after-commit callback
+### Post-SQL callbacks are not after-commit callbacks
 
-Nếu một `@PostPersist` được gọi sau INSERT thành công, transaction vẫn có thể rollback. Không nên:
+Even if `@PostPersist` runs after a successful INSERT, the transaction can still roll back. Avoid:
 
 ```java
 @PostPersist
@@ -499,13 +499,13 @@ void sendEmail() {
 }
 ```
 
-rồi giả định email chỉ gửi khi transaction đã commit.
+assuming the email is only sent once the transaction commits.
 
-Với tác vụ external side effect, dùng transactional outbox hoặc cơ chế after-commit được thiết kế riêng; callback “Post” chỉ nói về lifecycle operation, **không tự bảo đảm durable commit**.
+For external side effects, use a transactional outbox or a dedicated after-commit mechanism; "Post" callbacks refer only to the lifecycle operation, **not durable commit guarantees**.
 
-## 14. Thiết kế bài test callback theo ma trận
+## 14. Designing a matrix test for callbacks
 
-Entity thử nghiệm:
+Probe entity:
 
 ```java
 @Entity
@@ -539,9 +539,9 @@ public class CallbackProbe {
 }
 ```
 
-Đây là mẫu để quan sát callback trong **cùng instance mà job truyền vào**. Lớp entity thực tế cần constructor, getter và cách inject recorder phù hợp nếu muốn ghi nhận callback trong lifecycle listener khác. Một test khác có thể dùng static/test-scoped recorder để quan sát instance được Hibernate tạo khi query.
+This pattern observes callbacks on the **same instance passed by the job**. A real entity class needs constructors, getters, and an injected recorder if observing callbacks inside a separate lifecycle listener. Another test can use a static/test-scoped recorder to observe instances instantiated by Hibernate during queries.
 
-Test mô hình:
+Test model:
 
 ```java
 CallbackProbe probe = new CallbackProbe();
@@ -562,25 +562,25 @@ try (StatelessSession ss = factory.openStatelessSession()) {
     }
 }
 
-// Assert event list theo contract phiên bản đang test.
+// Assert event list against the contract of the version under test.
 ```
 
-### Ma trận cần lập
+### Matrix to build
 
-| API | Callback trước | Callback sau | Interceptor | Ghi chú |
+| API | Pre callback | Post callback | Interceptor | Notes |
 |---|---|---|---|---|
-| `insert()` | `PrePersist`? | `PostPersist`? | `onInsert`? | Đánh dấu kết quả đúng phiên bản |
-| `update()` | `PreUpdate`? | `PostUpdate`? | `onUpdate`? | Phân biệt với dirty checking |
-| `delete()` | `PreRemove`? | `PostRemove`? | `onDelete`? | Kiểm tra DB cascade riêng |
-| `get()` | — | `PostLoad`? | `onLoad`? | Có thể khác so với `Session` |
-| `insertMultiple()` (7.x) | Theo từng phần tử? | Theo từng phần tử? | Callback nào? | Không mặc định suy luận từ `insert()` |
-| `upsert()` | Theo nhánh insert hay update? | Callback nào? | `onUpsert`? | Dialect và method riêng |
+| `insert()` | `PrePersist`? | `PostPersist`? | `onInsert`? | Record result for exact version |
+| `update()` | `PreUpdate`? | `PostUpdate`? | `onUpdate`? | Distinguish from dirty checking |
+| `delete()` | `PreRemove`? | `PostRemove`? | `onDelete`? | Check DB cascade separately |
+| `get()` | — | `PostLoad`? | `onLoad`? | May differ from `Session` |
+| `insertMultiple()` (7.x) | Per element? | Per element? | Which callback? | Do not blindly infer from `insert()` |
+| `upsert()` | Per insert or update branch? | Which callback? | `onUpsert`? | Dialect and method specific |
 
-**Các dấu `?` là những yêu cầu kiểm chứng**, không phải khẳng định callback không chạy. Dùng `@EntityListeners` nếu dự án thực sự dùng listener; test chúng riêng với callback trên entity.
+**The `?` marks denote items to verify**, not assertions that callbacks do not run. Test `@EntityListeners` separately from entity-level callbacks if your project uses listeners.
 
-## 15. Hibernate Interceptor không phải JPA callback
+## 15. Hibernate Interceptor is not a JPA callback
 
-Trong các Javadocs 6.6 và 7.x, `Interceptor` có nhóm method khác nhau cho stateful và stateless:
+In 6.6 and 7.x Javadocs, `Interceptor` has separate method groups for stateful vs stateless:
 
 ```text
 Stateful:
@@ -597,21 +597,21 @@ Stateless:
   onDelete
 ```
 
-Đừng chuyển một interceptor dựa trên `onFlushDirty()` sang StatelessSession rồi mong method ấy được gọi sau khi `ss.update(entity)`. StatelessSession không tạo flush dirty event theo mô hình stateful.
+Do not port an interceptor relying on `onFlushDirty()` to StatelessSession expecting it to run after `ss.update(entity)`. StatelessSession does not generate stateful-style flush dirty events.
 
-Khi dùng interceptor để chuẩn hóa/audit/kiểm quyền, cần xác nhận:
+When using an interceptor for normalization/auditing/authorization, verify:
 
-- Callback stateless tương ứng có trong **phiên bản** không?
-- Nó có được đăng ký vào `SessionFactory` hoặc Session hiện tại không?
-- Callback chạy trước hay sau SQL và được phép sửa state nào?
-- Khi batching tường minh, thứ tự callback so với execution có như kỳ vọng không?
-- Callback có gọi Hibernate Session/lazy loading gây reentrancy hay không?
+- Does the corresponding stateless callback exist in your **version**?
+- Is it registered on the `SessionFactory` or current Session?
+- Does it run before or after SQL, and what state is it allowed to mutate?
+- With explicit batching, does callback timing relative to execution match expectations?
+- Could the callback invoke Hibernate Session/lazy loading and trigger reentrancy?
 
-Một business invariant an toàn nên có DB constraints/logic ứng dụng tường minh, còn interceptor thường phù hợp cho concern kỹ thuật đã được kiểm thử.
+Safe business invariants should use DB constraints/explicit application logic, whereas interceptors suit well-tested cross-cutting technical concerns.
 
-## 16. Bảo đảm transaction: có DB transaction nhưng không phải auto-rollback
+## 16. Transaction guarantees: DB transactions exist, auto-rollback does not
 
-StatelessSession **không tự động xóa khái niệm transaction**. Nếu thao tác cần nguyên tử cùng nhau, dùng transaction bình thường:
+StatelessSession **does not eliminate transactions**. When operations must be atomic together, use normal transactions:
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -628,52 +628,52 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Nếu database và transaction hỗ trợ, commit/rollback quyết định việc lưu hai INSERT.
+When the database and transaction support it, commit/rollback governs whether both INSERTs persist.
 
-### Hai điều cần phân biệt
+### Two things to distinguish
 
-- `ss.insert(entity)` chạy statement thành công **không đồng nghĩa transaction đã commit**.
-- Javadocs StatelessSession nêu rằng exception trong stateless session **không tự động đánh dấu transaction rollback-only theo cùng cách stateful Session**.
+- `ss.insert(entity)` executing a statement successfully **does not mean the transaction committed**.
+- StatelessSession Javadocs note that an exception in a stateless session **does not automatically mark the transaction rollback-only in the same way a stateful Session does**.
 
-Vì thế, khi một lệnh thất bại, code phải quyết định rollback/không tiếp tục; DB có thể tự chuyển transaction vào trạng thái aborted sau lỗi SQL (ví dụ một số PostgreSQL errors), và cách xử lý phụ thuộc dialect/transaction manager.
+Therefore, when a command fails, code must explicitly decide to roll back and stop; the DB itself may move the transaction into an aborted state after an SQL error (e.g., many PostgreSQL errors), and handling depends on dialect/transaction manager.
 
-### Tại sao không tiếp tục “cố làm nốt” sau lỗi?
+### Why not try to "finish the rest" after an error?
 
-Nếu job đã insert 499 hàng rồi hàng 500 vi phạm unique constraint, tiếp tục insert hàng 501 mà không định nghĩa rõ failure semantics có thể khiến:
+If a job has inserted 499 rows and row 500 violates a unique constraint, continuing to insert row 501 without a clear failure policy can result in:
 
-- Transaction đã bị database đánh dấu failed.
-- Một phần dữ liệu được commit trái ý định khi dùng nhiều transaction.
-- Audit/checkpoint sai lệch.
-- Import retry gây duplicate.
+- The transaction already marked failed by the database.
+- Partial data unintentionally committed when using multiple transactions.
+- Skewed audits/checkpoints.
+- Duplicate records upon import retry.
 
-Quy định trước:
+Decide in advance:
 
-1. **All-or-nothing**: rollback cả batch transaction khi một hàng lỗi.
-2. **Best-effort theo chunk**: rollback chunk lỗi, chuyển lỗi sang dead-letter/quarantine, tiếp tục chunk khác.
-3. **Idempotent retry**: dùng natural key/unique key và checkpoint để tránh ghi trùng.
+1. **All-or-nothing**: roll back the entire batch transaction when a single row fails.
+2. **Best-effort per chunk**: roll back the failing chunk, route bad rows to dead-letter/quarantine, continue with remaining chunks.
+3. **Idempotent retry**: use natural/unique keys and checkpoints to prevent duplicate writes.
 
-Không để ngoại lệ vô tình quyết định chính sách nghiệp vụ.
+Never let unhandled exceptions dictate business policy by accident.
 
-## 17. Flush khác commit; stateless không miễn phí transaction
+## 17. Flush differs from commit; stateless does not make transactions free
 
-Trong stateful Session, `flush()` gửi pending changes nhưng không commit.
+In stateful Session, `flush()` sends pending changes without committing.
 
-Trong StatelessSession, lệnh `insert`/`update` thông thường được thực hiện trực tiếp khi gọi; không cần flush để “đánh thức” dirty checking. Nhưng:
+In StatelessSession, normal `insert`/`update` commands execute directly upon invocation; there is no flush needed to "wake up" dirty checking. Yet:
 
-- Transaction vẫn giữ locks và rollback state đến commit.
-- Driver/database vẫn phải xử lý WAL/redo, index, foreign keys.
-- `setJdbcBatchSize()` có thể trì hoãn statement execution khi automatic batching được bật.
-- Một explicit multi-operation method có thể thực thi theo lô trong phạm vi call.
+- The transaction still holds locks and rollback state until commit.
+- The driver/database still processes WAL/redo, indexes, and foreign keys.
+- `setJdbcBatchSize()` can defer statement execution when automatic batching is enabled.
+- Explicit multi-operation methods can execute in batches within the call scope.
 
-**Đừng đo thời gian riêng từng `insert` rồi kết luận tất cả đã durable**. Muốn đo throughput chính xác, tính cả commit, batch execution và DB synchronization theo policy.
+**Do not time `insert` calls alone and conclude everything is durable.** To measure throughput accurately, include commit, batch execution, and DB synchronization per policy.
 
-## 18. Batching trong Hibernate 6.x: đọc đúng giới hạn tài liệu
+## 18. Batching in Hibernate 6.x: read documentation boundaries carefully
 
-Trong Hibernate 6.x, stateless API truyền thống có `insert`, `update`, `delete`, `get` và từ 6.3 có `upsert` (incubating). Bộ method `insertMultiple`/`updateMultiple`/`deleteMultiple` được ghi là **Since 7.0**, nên không dùng chúng trong code muốn tương thích 6.6.
+In Hibernate 6.x, the traditional stateless API has `insert`, `update`, `delete`, `get`, and from 6.3 `upsert` (incubating). The `insertMultiple`/`updateMultiple`/`deleteMultiple` suite is marked **Since 7.0**, so do not use them in code targeting 6.6 compatibility.
 
-Các đoạn Javadocs/User Guide 6.6 nhấn mạnh command thường chạy đồng bộ và trực tiếp. Tuy nhiên, cấu hình batching chi tiết của stateless trong dòng 6.x, gồm ảnh hưởng của `hibernate.jdbc.batch_size` và `setJdbcBatchSize` trong một môi trường cụ thể, cần xác nhận bằng tài liệu/version/SQL trace của chính runtime. Hibernate 7.0 Migration Guide nói rõ behavior đã thay đổi ở 7.0; **không nên suy ngược rằng mọi bản 6.x có batching y hệt nhau**.
+6.6 Javadocs/User Guide passages emphasize commands normally run synchronously and directly. However, exact stateless batching configuration details in the 6.x line—including the effect of `hibernate.jdbc.batch_size` and `setJdbcBatchSize` in a given environment—must be verified via documentation/version/SQL traces of your runtime. The Hibernate 7.0 Migration Guide explicitly states behavior changed in 7.0; **do not extrapolate backward that every 6.x release shares identical batching**.
 
-### Một vòng lặp 6.6
+### A 6.6 loop
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -690,29 +690,29 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Đo:
+Measure:
 
-- N statement executions hay ít hơn?
-- Hibernate có dùng JDBC `addBatch/executeBatch` không?
-- Round trips thế nào?
-- Có statement bị execute ngay do ID generation hay khác SQL shape?
-- Batch size và update counts có đúng kỳ vọng không?
+- N statement executions or fewer?
+- Does Hibernate call JDBC `addBatch/executeBatch`?
+- What are the round trips?
+- Are statements executed immediately due to ID generation or varying SQL shapes?
+- Do batch sizes and update counts match expectations?
 
-Nếu muốn chắc chắn một mô hình tương thích 6.x có bulk JDBC behavior, có thể cân nhắc stateful Session với batching hoặc JDBC trực tiếp; đừng giả định loop stateless tự biến thành batch.
+If you need guaranteed bulk JDBC behavior in a 6.x-compatible model, consider stateful Session with batching or direct JDBC; never assume a stateless loop turns into a batch automatically.
 
-## 19. Hibernate 7.x: hibernate.jdbc.batch_size không tác động stateless
+## 19. Hibernate 7.x: `hibernate.jdbc.batch_size` does not affect stateless
 
-**Thay đổi chính thức từ Hibernate 7.0:** `hibernate.jdbc.batch_size` **không có tác dụng với StatelessSession**.
+**Official change from Hibernate 7.0:** `hibernate.jdbc.batch_size` **has no effect on StatelessSession**.
 
-Điều này không phủ nhận cấu hình ấy còn quan trọng đối với **stateful Session batching**. Nó chỉ nói về đường thực thi stateless ở Hibernate 7.x.
+This does not diminish that property's importance for **stateful Session batching**. It pertains specifically to the stateless execution path in Hibernate 7.x.
 
-Ví dụ cấu hình:
+Example config:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-Không được đọc configuration này rồi kết luận:
+Do not read that configuration and assume:
 
 ```java
 for (OrderArchive entity : entities) {
@@ -720,18 +720,18 @@ for (OrderArchive entity : entities) {
 }
 ```
 
-sẽ tự nhóm thành JDBC batches theo kích thước 50 khi dùng StatelessSession 7.x.
+will automatically group into JDBC batches of 50 when using Hibernate 7.x StatelessSession.
 
-### Hai lựa chọn Hibernate 7.x
+### Two options in Hibernate 7.x
 
-1. **Ưu tiên explicit multiple operations** `insertMultiple`, `updateMultiple`, `deleteMultiple`.
-2. Nếu thật sự cần automatic batching, **chủ động** gọi `ss.setJdbcBatchSize(n)`, đồng thời chấp nhận semantics deferred execution.
+1. **Prefer explicit multiple operations** `insertMultiple`, `updateMultiple`, `deleteMultiple`.
+2. If automatic batching is truly needed, **explicitly** call `ss.setJdbcBatchSize(n)`, accepting deferred execution semantics.
 
-Javadocs mô tả explicit multi-methods là phương án **preferred**; automatic batching có thể làm các operation vốn synchronous trở nên trì hoãn thực thi, khiến việc suy luận lỗi và thứ tự khó hơn.
+Javadocs describe the explicit multi-methods as the **preferred** approach; automatic batching turns normally synchronous operations into deferred execution, making error diagnosis and ordering harder to reason about.
 
 ## 20. Hibernate 7.x: insertMultiple(), updateMultiple(), deleteMultiple()
 
-Từ Hibernate 7.0:
+From Hibernate 7.0:
 
 ```java
 import org.hibernate.StatelessSession;
@@ -750,7 +750,7 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Theo Javadocs 7.x, các method này thực hiện nhiều record operations dựa trên list được truyền vào:
+Per 7.x Javadocs, these methods execute multiple record operations based on the passed list:
 
 ```java
 ss.insertMultiple(toInsert);
@@ -758,50 +758,50 @@ ss.updateMultiple(toUpdate);
 ss.deleteMultiple(toDelete);
 ```
 
-Các API được đánh dấu `@Incubating` ở một số phiên bản 7.x; cần kiểm tra API stability khi nâng cấp.
+These APIs are marked `@Incubating` in several 7.x versions; verify API stability on upgrades.
 
-### Những điều KHÔNG được suy luận
+### Things you MUST NOT infer
 
-- Một `insertMultiple(list)` **không bảo đảm một SQL INSERT duy nhất**.
-- Không bảo đảm một lần gọi JDBC hay một round-trip duy nhất.
-- Không bảo đảm tự commit sau method.
-- Không bảo đảm cascade relationship graph.
-- Không bảo đảm mọi callback stateful đều chạy.
-- Không bảo đảm không gặp vấn đề ID generation/DB constraints.
+- One `insertMultiple(list)` **does not guarantee a single SQL INSERT**.
+- Does not guarantee a single JDBC call or single round trip.
+- Does not guarantee auto-commit after the method.
+- Does not guarantee cascading the relationship graph.
+- Does not guarantee all stateful callbacks run.
+- Does not guarantee immunity from ID generation/DB constraint issues.
 
-**Danh sách nhiều entity** là phạm vi explicit operation; các statement thực tế và cách batching do Hibernate/driver/dialect quyết định.
+**A list of entities** defines the explicit operation scope; actual statements and batching mechanics are governed by Hibernate/driver/dialect.
 
-### Thứ tự trong list
+### Order within the list
 
-Javadocs mô tả xử lý theo thứ tự entity trong list. Nhưng cần phân biệt **thứ tự lập trình** và **thứ tự record visible giữa các transaction**. DB concurrency, triggers, retries và isolation vẫn có thể ảnh hưởng kết quả quan sát.
+Javadocs state processing follows the order of entities in the list. However, distinguish **programmatic execution order** from **record visibility order across transactions**. DB concurrency, triggers, retries, and isolation can still influence observed outcomes.
 
-Nếu parent/child cần thứ tự insert vì foreign key, nên tách phases có chủ đích và kiểm chứng SQL/constraints.
+If parent/child require insertion order for foreign keys, separate phases intentionally and verify SQL/constraints.
 
-## 21. Hibernate 7.x: upsertMultiple() và các trường hợp khác
+## 21. Hibernate 7.x: upsertMultiple() and other cases
 
-Javadocs 7.4 còn có:
+7.4 Javadocs also include:
 
 ```java
 ss.upsert(entity);
 ss.upsertMultiple(entities);
 ```
 
-`upsertMultiple` được ghi từ 7.0. `upsert` là operation với semantics insert-or-update theo database/dialect, không giống `merge` của stateful Session.
+`upsertMultiple` is documented since 7.0. `upsert` is an operation with database/dialect-dependent insert-or-update semantics, unlike stateful Session `merge`.
 
-Điểm cần lưu ý:
+Points to watch:
 
-- `upsert` không thực hiện generated-ID creation trong đường này và yêu cầu identifier được gán phù hợp.
-- Không xem upsert là cơ chế optimistic concurrency tự động.
-- Cần bảo đảm unique key/ID và conflict policy đúng.
-- Một DB có thể dùng SQL `MERGE` hoặc cú pháp tương đương theo dialect.
-- Khi dữ liệu nhập có duplicate business keys, xác định rõ “last wins”, reject hay merge theo trường.
-- Triggers và constraints DB vẫn áp dụng.
+- `upsert` does not perform generated-ID creation in this path and requires assigned identifiers.
+- Do not treat upsert as an automatic optimistic concurrency mechanism.
+- Ensure proper unique keys/IDs and conflict policies.
+- A DB may use SQL `MERGE` or dialect-equivalent syntax.
+- When imported data contains duplicate business keys, define whether "last wins", reject, or field merge applies.
+- DB triggers and constraints still apply.
 
-Không dùng `upsertMultiple` để bỏ qua thiết kế idempotency; nó chỉ là primitive data operation.
+Do not use `upsertMultiple` to skip idempotency design; it is merely a primitive data operation.
 
-## 22. Automatic batching bằng setJdbcBatchSize(): đánh đổi tính đồng bộ
+## 22. Automatic batching via setJdbcBatchSize(): trading off synchronicity
 
-Hibernate 7.x Javadocs cho phép bật automatic JDBC batching tường minh:
+Hibernate 7.x Javadocs allow explicitly enabling automatic JDBC batching:
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -820,34 +820,34 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Mẫu này **khác** ví dụ bình thường ở cách gửi SQL:
+This pattern **differs** from the normal example in how SQL is dispatched:
 
 ```text
-Không automatic batching:
+Without automatic batching:
   insert(a) -> execute SQL a
   insert(b) -> execute SQL b
   insert(c) -> execute SQL c
 
-Có automatic batching:
+With automatic batching:
   insert(a) -> queue JDBC params
   insert(b) -> queue JDBC params
   insert(c) -> queue JDBC params
   ...
-  executeBatch khi đủ điều kiện/đóng batch/transaction completion
+  executeBatch when threshold met / batch closed / transaction completion
 ```
 
-Hệ quả:
+Consequences:
 
-- Lỗi SQL của một record có thể xuất hiện **muộn hơn** method `insert(record)` tương ứng.
-- Timing của ID generation, returning values và callbacks cần kiểm chứng.
-- Không suy luận rằng lệnh sau đã nhìn thấy row của lệnh trước trước khi batch thực thi, trừ khi API/DB bảo đảm rõ.
-- Khi debug, có thể khó xác định row gây lỗi nếu batch execution báo lỗi tổng hợp.
+- An SQL error for a record can surface **later** than its `insert(record)` call.
+- Timing of ID generation, returning values, and callbacks must be verified.
+- Do not assume a later command already sees a previous command's row before the batch executes, unless the API/DB explicitly guarantees it.
+- When debugging, identifying the exact failing row can be harder if batch execution reports a composite error.
 
-Vì thế, với Hibernate 7.x, **ưu tiên explicit multi-methods** cho những lô rõ ràng; chỉ bật automatic batching khi đã hiểu semantics và thực nghiệm với driver.
+Therefore, in Hibernate 7.x, **prefer explicit multi-methods** for well-defined batches; enable automatic batching only after understanding its semantics and testing with your driver.
 
-## 23. Cỡ lô JDBC và cỡ transaction là hai số khác nhau
+## 23. JDBC batch size and transaction size are two different numbers
 
-Ví dụ:
+Example:
 
 ```text
 JDBC batch size       = 40 statements
@@ -856,51 +856,51 @@ Transaction chunk     = 2,000 entities
 Import job            = 2,000,000 entities
 ```
 
-Các khái niệm:
+Concepts:
 
-| Kích thước | Tác động |
+| Size | Effect |
 |---|---|
-| JDBC batch size | Số parameter sets/SQL executions tương thích được nhóm |
-| Explicit list size | Số entity đưa vào một `insertMultiple` |
-| Transaction chunk size | Số thao tác commit/rollback cùng nhau |
-| Read fetch size | Gợi ý JDBC driver fetch result rows; **không phải** JDBC write batch |
-| Application queue buffer | Số input rows giữ trong RAM |
+| JDBC batch size | Number of compatible parameter sets/SQL executions grouped |
+| Explicit list size | Number of entities passed into one `insertMultiple` |
+| Transaction chunk size | Number of operations committed/rolled back together |
+| Read fetch size | Hint for JDBC driver fetching result rows; **not** JDBC write batching |
+| Application queue buffer | Number of input rows held in RAM |
 
-Một transaction chứa 2.000 entity có thể gọi 10 lần `insertMultiple(listOf200)`. Điều đó **không có nghĩa 10 commit**. Ngược lại, mỗi chunk 200 entity có thể là một transaction riêng nếu job được thiết kế như vậy.
+A transaction containing 2,000 entities can call `insertMultiple(listOf200)` 10 times. That **does not mean 10 commits**. Conversely, each 200-entity chunk can be a separate transaction if the job is designed that way.
 
-Chọn transaction chunk theo:
+Choose transaction chunk based on:
 
-- Giới hạn rollback/retry.
-- Dung lượng redo/WAL và thời gian lock.
-- Connection pool/timeout.
-- Khả năng checkpoint.
-- Idempotency và consistency của domain.
+- Rollback/retry bounds.
+- Redo/WAL volume and lock duration.
+- Connection pool/timeouts.
+- Checkpointing capability.
+- Domain idempotency and consistency.
 
-Đừng tăng mọi giá trị lên 10.000 chỉ vì muốn ít method calls.
+Do not set every number to 10,000 just to minimize method calls.
 
-## 24. Streaming dữ liệu lớn không cần giữ hết entity trong RAM
+## 24. Streaming large datasets without holding all entities in RAM
 
-StatelessSession loại bỏ first-level cache, **nhưng application vẫn có thể tự giữ quá nhiều object**:
+StatelessSession eliminates the first-level cache, **yet the application itself can still retain too many objects**:
 
 ```java
 List<OrderArchive> all = loadAllTenMillionRows();
 ss.insertMultiple(all);
 ```
 
-Nếu list chứa mười triệu object, memory có thể cạn dù Hibernate không quản lý entity.
+If the list holds ten million objects, memory can run out even though Hibernate does not manage the entities.
 
-Thay vào đó:
+Instead:
 
 ```text
 Source reader
-  -> đọc 200 rows
+  -> read 200 rows
   -> validate/map
   -> insertMultiple(chunk)
   -> clear application list / release references
-  -> đọc 200 rows tiếp
+  -> read next 200 rows
 ```
 
-Mẫu Java:
+Java pattern:
 
 ```java
 List<OrderArchive> chunk = new ArrayList<>(200);
@@ -920,11 +920,11 @@ if (!chunk.isEmpty()) {
 }
 ```
 
-Đoạn này dành cho Hibernate **7.x**, đặt bên trong transaction boundary được quản lý. `sourceRows` cần hỗ trợ đọc incremental; nếu nó đã là List chứa tất cả dữ liệu, lợi ích RAM sẽ giảm. Batch method phải hoàn tất thao tác liên quan đến list trước khi tái sử dụng/clear list; tuân theo hợp đồng của method cụ thể.
+This snippet targets Hibernate **7.x**, placed inside a managed transaction boundary. `sourceRows` must support incremental reading; if it is already a List holding all data, RAM savings drop. The batch method must finish working with the list before reusing/clearing it; obey the specific method's contract.
 
-## 25. Không dùng scroll/stream mà quên đóng JDBC resources
+## 25. Do not use scroll/stream and forget to close JDBC resources
 
-Với một job đọc từ database rồi ghi sau xử lý:
+For a job reading from the database and writing after processing:
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -948,19 +948,19 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Ví dụ mô tả API kiểu Hibernate 6.6 và nên được điều chỉnh nếu phiên bản mới thay đổi `ScrollableResults`/query overload. Trong job lớn, **đọc và ghi vào cùng bảng đang được scroll** có thể có hạn chế driver/lock/cursor visibility; cần test đúng DB.
+This example shows Hibernate 6.6-style APIs and should be adjusted if newer versions alter `ScrollableResults`/query overloads. In large jobs, **reading and writing to the same table being scrolled** can have driver/lock/cursor visibility restrictions; test against the real DB.
 
-Lưu ý:
+Notes:
 
-- Stateless không giữ first-level cache, nhưng JDBC cursor vẫn tiêu thụ connection/resources.
-- `ScrollMode.FORWARD_ONLY` phù hợp đọc tiến nếu driver thực sự hỗ trợ server-side cursor/fetch size.
-- Transaction có thể kéo dài trong suốt quá trình scroll.
-- Không giữ cùng transaction/cursor hàng giờ mà không đánh giá timeout và lock/MVCC impact.
-- Với job có resume/retry, keyset/chunked reads theo stable ID có thể đơn giản hơn giữ một cursor mở lâu.
+- Stateless keeps no first-level cache, yet a JDBC cursor still consumes a connection/resources.
+- `ScrollMode.FORWARD_ONLY` suits forward reading when the driver genuinely supports server-side cursors/fetch size.
+- The transaction can stay open for the entire scroll duration.
+- Do not hold one transaction/cursor open for hours without assessing timeouts and lock/MVCC impact.
+- For jobs needing resume/retry, keyset/chunked reads by stable ID are often simpler than holding a long-lived cursor open.
 
-## 26. ID generation và khả năng batching
+## 26. ID generation and batching capability
 
-Hibernate mapping ID có thể ảnh hưởng hiệu năng ghi lô.
+Hibernate ID mapping can impact batch write performance.
 
 ### 26.1. Assigned ID
 
@@ -969,9 +969,9 @@ Hibernate mapping ID có thể ảnh hưởng hiệu năng ghi lô.
 private Long id;
 ```
 
-Ứng dụng cấp ID trước khi gọi insert; Hibernate không cần đợi database trả ID mới. Đây có thể là điều kiện thuận lợi cho một số batch paths, nhưng cần bảo đảm uniqueness, consistency và ID allocation strategy.
+The application supplies the ID before calling insert; Hibernate does not wait for the database to return a new ID. This can favor certain batch paths, though uniqueness, consistency, and ID allocation strategy must be ensured.
 
-### 26.2. SEQUENCE hoặc pooled generator
+### 26.2. SEQUENCE or pooled generator
 
 ```java
 @Id
@@ -979,7 +979,7 @@ private Long id;
 private Long id;
 ```
 
-Một số sequence/pooled generators có thể cấp nhiều ID hiệu quả hơn, tạo cơ hội batching. Nhưng chi tiết phụ thuộc database dialect, generator mapping và version.
+Certain sequence/pooled generators can allocate multiple IDs efficiently, creating batching opportunities. Details still depend on database dialect, generator mapping, and version.
 
 ### 26.3. IDENTITY
 
@@ -989,13 +989,13 @@ Một số sequence/pooled generators có thể cấp nhiều ID hiệu quả h�
 private Long id;
 ```
 
-Ở một số Hibernate/JDBC paths, cần thực thi INSERT sớm để nhận generated ID; điều này có thể giới hạn batch execution. Các tính năng generated keys, RETURNING và multi-insert phụ thuộc provider/driver.
+In some Hibernate/JDBC paths, INSERTs must execute early to retrieve generated IDs, which can restrict batch execution. Generated keys, RETURNING, and multi-insert capabilities depend on provider/driver.
 
-**Đừng chọn ID strategy chỉ để ép một benchmark JDBC batch tốt hơn** mà bỏ qua uniqueness, DB constraints, scale và migration.
+**Do not pick an ID strategy just to force a better JDBC batch benchmark** while neglecting uniqueness, DB constraints, scale, and migrations.
 
-## 27. Optimistic locking và @Version không phải dirty checking
+## 27. Optimistic locking and `@Version` are not dirty checking
 
-Một entity:
+An entity:
 
 ```java
 @Entity
@@ -1010,28 +1010,28 @@ public class OrderArchive {
 }
 ```
 
-`@Version` là cơ chế concurrency mapping. Nhưng trong StatelessSession:
+`@Version` is a concurrency mapping mechanism. In StatelessSession, however:
 
-- Không có managed snapshot/diff để tự phát hiện field thay đổi.
-- `update(entity)` là command explicit.
-- Update SQL, version checks và generation behavior phụ thuộc mapping/version và operation.
-- Với `upsert`/native/bulk DML, **không giả định** mọi optimistic locking semantics giống update managed entity.
+- There is no managed snapshot/diff to detect modified fields automatically.
+- `update(entity)` is an explicit command.
+- Update SQL, version checks, and generation behavior depend on mapping/version and operation.
+- For `upsert`/native/bulk DML, **do not assume** all optimistic locking semantics match managed entity updates.
 
-### Kịch bản cần test
+### Scenario to test
 
-1. Hai transaction đọc cùng hàng và version.
-2. Transaction A gọi `update(entityA)` và commit.
-3. Transaction B dùng version cũ gọi `update(entityB)`.
-4. Xem Hibernate có phát optimistic locking failure hay không.
-5. Quan sát version của entity sau update và state DB.
+1. Two transactions read the same row and version.
+2. Transaction A calls `update(entityA)` and commits.
+3. Transaction B uses the stale version to call `update(entityB)`.
+4. Check whether Hibernate raises an optimistic locking failure.
+5. Inspect the entity's version after update and DB state.
 
-Nếu use case có invariant “không được ghi đè cập nhật từ transaction khác”, phải đặt yêu cầu đó thành test; không chỉ quan sát có annotation `@Version` rồi kết luận là đủ cho mọi đường đi.
+If a use case has the invariant "must not overwrite updates from another transaction", turn that requirement into an integration test; never see `@Version` and assume it suffices for every code path.
 
-## 28. SQL constraints, triggers và transaction vẫn bảo vệ dữ liệu
+## 28. SQL constraints, triggers, and transactions still protect data
 
-Không có Persistence Context **không có nghĩa bỏ qua database constraints**.
+Lacking a Persistence Context **does not mean bypassing database constraints**.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE archived_orders (
@@ -1042,44 +1042,44 @@ CREATE TABLE archived_orders (
 );
 ```
 
-Các quy tắc database:
+Database rules:
 
 - `PRIMARY KEY`.
 - `UNIQUE`.
 - `NOT NULL`.
 - `CHECK`.
 - `FOREIGN KEY`.
-- Trigger và row-level security khi được cấu hình.
+- Triggers and row-level security when configured.
 
-vẫn áp dụng khi SQL được thực thi qua StatelessSession.
+still apply when SQL executes through StatelessSession.
 
-### Entity validation có thể khác DB validation
+### Entity validation can differ from DB validation
 
-Nếu ứng dụng dựa vào Bean Validation/Jakarta Persistence callback để validate entity trước `persist`, cần xem lại điểm tích hợp khi chuyển sang stateless. **Không mặc định `@NotNull`, `@Valid` và `@PrePersist` sẽ tạo cùng cơ chế auto-validation cho mọi stateless operation và phiên bản**.
+If an application relies on Bean Validation/Jakarta Persistence callbacks to validate entities before `persist`, re-examine those integration points when moving to stateless. **Do not assume `@NotNull`, `@Valid`, and `@PrePersist` provide identical auto-validation across all stateless operations and versions.**
 
-Giải pháp an toàn:
+Safe approach:
 
-- Gọi validator/domain validation tường minh trước lệnh.
-- Duy trì DB constraints cho invariant bắt buộc.
-- Xử lý exception và map lỗi về input record để báo cáo.
+- Invoke validators/domain validation explicitly prior to commands.
+- Maintain DB constraints for mandatory invariants.
+- Handle exceptions and map errors back to input records for reporting.
 
-## 29. Second-level cache: thay đổi lớn từ Hibernate 7.0
+## 29. Second-level cache: a major change from Hibernate 7.0
 
 ### Hibernate 6.x
 
-Theo Javadocs 6.5/6.6, StatelessSession không tương tác với second-level cache.
+Per 6.5/6.6 Javadocs, StatelessSession does not interact with the second-level cache.
 
-Hệ quả truyền thống:
+Traditional implications:
 
-- Tối ưu bulk streaming không phải duy trì entity trong L2 theo đường stateless.
-- Đừng dùng một stateless import để kỳ vọng tự populate mọi cache entity.
-- Nếu cùng lúc có stateful Sessions với cache, cần kiểm tra cache invalidation/staleness của thao tác dữ liệu khác.
+- Optimizing bulk streaming avoids maintaining entities in L2 on the stateless path.
+- Do not expect a stateless import to auto-populate entity caches.
+- If stateful Sessions with caching run concurrently, check cache invalidation/staleness from external data mutations.
 
 ### Hibernate 7.x
 
-**StatelessSession dùng second-level cache mặc định**.
+**StatelessSession uses the second-level cache by default**.
 
-Trong bulk job nếu không muốn tương tác cache:
+In a bulk job where cache interaction is unwanted:
 
 ```java
 try (StatelessSession ss = factory.openStatelessSession()) {
@@ -1088,21 +1088,21 @@ try (StatelessSession ss = factory.openStatelessSession()) {
 }
 ```
 
-Theo migration guide:
+Per the migration guide:
 
-- `CacheMode.IGNORE`: bỏ qua second-level cache theo hướng dẫn migration.
-- `CacheMode.GET`: có thể phù hợp nếu muốn tránh cache puts nhưng vẫn cho phép reads.
-- Các property `jakarta.persistence.cache.retrieveMode` và `jakarta.persistence.cache.storeMode` với `BYPASS` có thể được dùng theo hướng dẫn cache.
+- `CacheMode.IGNORE`: bypasses the second-level cache per migration guidance.
+- `CacheMode.GET`: may fit if you want to avoid cache puts while still allowing reads.
+- `jakarta.persistence.cache.retrieveMode` and `jakarta.persistence.cache.storeMode` with `BYPASS` can be used per cache guides.
 
-### Đừng nhầm các cache mode
+### Do not confuse cache modes
 
-`IGNORE` và `GET` không có cùng mục tiêu. Nếu job cập nhật hàng triệu entity, việc tạo cache entry không cần thiết có thể gây cache churn/memory. Nếu job đọc hàng hot đã cache, bỏ qua cache có thể tăng DB reads.
+`IGNORE` and `GET` do not serve the same goal. If a job updates millions of entities, creating unnecessary cache entries can cause cache churn/memory pressure. If a job reads hot cached rows, skipping the cache can increase DB reads.
 
-Chọn theo throughput và consistency; test với cấu hình L2 thực tế. Đặc biệt nếu ứng dụng trộn stateful và stateless, cần hiểu phạm vi cache invalidation và thứ tự transaction commit.
+Choose based on throughput and consistency; test with real L2 config. Especially if the application mixes stateful and stateless, understand cache invalidation scopes and transaction commit ordering.
 
-## 30. Trộn stateful Session và StatelessSession trong một ứng dụng
+## 30. Mixing stateful Session and StatelessSession in one application
 
-Hoàn toàn có thể dùng cả hai trong một hệ thống, nhưng chúng **không chia sẻ first-level Persistence Context**.
+Using both in one system is completely possible, yet they **do not share a first-level Persistence Context**.
 
 ```java
 OrderArchive managed = statefulSession.find(
@@ -1119,21 +1119,21 @@ imported.setDescription("Updated by import");
 statelessSession.update(imported);
 ```
 
-State của `managed` trong stateful Session **có thể vẫn cũ**. Việc update qua stateless không tự sửa object đã managed ở context khác.
+The state of `managed` in stateful Session **may remain stale**. Updating via stateless does not automatically mutate managed objects in another context.
 
-Nếu tiếp tục dùng `managed`, cần quyết định:
+If `managed` continues to be used, decide between:
 
 - `statefulSession.refresh(managed)`.
-- `statefulSession.clear()` rồi load lại.
-- Tách các unit of work/transactions.
-- Dùng optimistic locking để tránh lost updates.
-- Kiểm tra L2 cache khi bật.
+- `statefulSession.clear()` and reloading.
+- Separating units of work/transactions.
+- Using optimistic locking to prevent lost updates.
+- Checking L2 cache when enabled.
 
-Không khuyến nghị dùng hai Sessions và hai connections mà mặc định cho rằng chúng **cùng transaction**. Nếu muốn transaction chung, phải cấu hình/JTA/connection propagation phù hợp và test.
+Using two Sessions with two connections while assuming they share **the same transaction** is discouraged. If a shared transaction is desired, configure appropriate JTA/connection propagation and test it.
 
-## 31. StatelessSession không biến query thành set-based bulk DML
+## 31. StatelessSession does not turn queries into set-based bulk DML
 
-Nếu muốn đổi trạng thái một triệu rows cùng điều kiện:
+If changing the status of one million rows matching a condition:
 
 ```hql
 update OrderArchive a
@@ -1141,27 +1141,27 @@ set a.status = :status
 where a.createdAt < :cutoff
 ```
 
-thường đáng thử **bulk mutation** trước khi:
+it is usually worth trying a **bulk mutation** before:
 
-1. Load một triệu entity.
-2. Sửa từng Java object.
-3. Gọi `ss.update(entity)` một triệu lần.
+1. Loading one million entities.
+2. Mutating each Java object.
+3. Calling `ss.update(entity)` one million times.
 
-Điểm khác:
+Key difference:
 
-| Bài toán | Lựa chọn cần cân nhắc |
+| Problem | Option to consider |
 |---|---|
- Mọi hàng cùng đổi trạng thái theo predicate | Bulk HQL/native UPDATE |
- Từng hàng cần transformation riêng từ source | StatelessSession hoặc JDBC batching |
- Cần cascade, callback và dirty checking | Stateful Session |
- Cần read + modify + write theo từng record nhưng không muốn identity map lớn | StatelessSession |
- Import siêu lớn cần vendor bulk loader | JDBC COPY/bulk API |
+| All rows undergo the same predicate-based status change | Bulk HQL/native UPDATE |
+| Each row needs custom transformation from a source | StatelessSession or JDBC batching |
+| Need cascades, callbacks, and dirty checking | Stateful Session |
+| Need per-record read + modify + write without huge identity map | StatelessSession |
+| Massive ingestion needing vendor bulk loader | JDBC COPY/bulk API |
 
-StatelessSession thích hợp với **entity-oriented commands** không cần managed lifecycle; không mặc định là nhanh nhất cho mọi loại bulk mutation.
+StatelessSession suits **entity-oriented commands** that do not need a managed lifecycle; do not assume it is fastest for every kind of bulk mutation.
 
-## 32. Batching và transaction/commit performance
+## 32. Batching and transaction/commit performance
 
-Giả sử mỗi transaction commit đúng một INSERT:
+Suppose every transaction commits just one INSERT:
 
 ```text
 INSERT row1; COMMIT
@@ -1170,9 +1170,9 @@ INSERT row3; COMMIT
 ...
 ```
 
-Dù dùng StatelessSession, throughput có thể kém vì commit overhead rất lớn.
+Even with StatelessSession, throughput will suffer from heavy commit overhead.
 
-Với chunk transactions:
+With chunked transactions:
 
 ```text
 BEGIN
@@ -1182,15 +1182,15 @@ BEGIN
 COMMIT
 ```
 
-Thao tác trên giảm số transaction boundaries. Nhưng transaction quá lớn có thể:
+This reduces transaction boundary overhead. Yet overly large transactions can:
 
-- Giữ locks lâu.
-- Tạo WAL/redo lớn.
-- Tăng rollback cost.
-- Tăng thời gian chờ các transaction khác.
-- Khó retry một phần.
+- Hold locks too long.
+- Generate huge WAL/redo.
+- Increase rollback costs.
+- Increase wait times for other transactions.
+- Make partial retries hard.
 
-Với import cần tiếp tục sau lỗi, chọn kích thước chunk và checkpoint:
+For imports requiring resumption after failure, choose chunk sizes and checkpoints:
 
 ```text
 chunk 001 -> COMMIT -> checkpoint 001
@@ -1199,13 +1199,13 @@ chunk 003 -> ROLLBACK -> retry/quarantine
 chunk 004 -> ...
 ```
 
-Checkpoint chỉ được đánh dấu thành công **sau commit thật sự**, không chỉ sau khi gọi `insertMultiple` xong. Nếu checkpoint ở hệ thống ngoài DB, cần cơ chế idempotency để xử lý crash giữa commit và checkpoint.
+Checkpoints must be marked successful **only after actual commit**, not right after `insertMultiple` returns. If the checkpoint lives outside the DB, an idempotency mechanism is needed to handle crashes between commit and checkpoint.
 
-## 33. Import có retry và duplicate dữ liệu
+## 33. Retrying imports and duplicate data
 
-Một job có thể được chạy lại vì timeout/crash.
+A job may rerun due to timeout/crash.
 
-Nếu nhập:
+If importing:
 
 ```text
 source id = EXT-1001
@@ -1213,69 +1213,69 @@ source id = EXT-1002
 source id = EXT-1003
 ```
 
-rồi job retry toàn chunk, cần tránh duplicate.
+and the job retries the entire chunk, duplicates must be prevented.
 
-Cách làm:
+How:
 
-1. Định nghĩa unique business key/ID trên database.
-2. Xác định insert-only, reject duplicate hay upsert.
-3. Kiểm tra payload khi cùng key nhưng dữ liệu khác.
-4. Dùng transaction chunk rõ ràng.
-5. Có retry policy cho deadlocks/transient errors.
-6. Dùng checkpoint và idempotency key khi tích hợp message queue.
+1. Define a unique business key/ID in the database.
+2. Decide on insert-only, reject duplicate, or upsert.
+3. Check payload when the same key carries different data.
+4. Use clear transaction chunks.
+5. Have a retry policy for deadlocks/transient errors.
+6. Use checkpoints and idempotency keys when integrating with message queues.
 
-Không xem `ss.upsert()`/`ss.upsertMultiple()` là đủ cho mọi trường hợp. Upsert có thể giải quyết row existence, nhưng không tự quyết định conflict policy, external side effects hoặc thứ tự sự kiện.
+Do not treat `ss.upsert()`/`ss.upsertMultiple()` as sufficient for every case. Upsert resolves row existence, yet does not automatically decide conflict policy, external side effects, or event ordering.
 
-## 34. Đồng thời và thứ tự ghi: những bảo đảm không nên suy diễn
+## 34. Concurrency and write ordering: guarantees you must not infer
 
-StatelessSession không có identity map hoặc dirty checker, nhưng database vẫn có concurrency control.
+StatelessSession lacks an identity map or dirty checker, yet the database still enforces concurrency control.
 
-Không suy luận:
+Do not infer:
 
-- Cứ gọi `insert(A)` trước `insert(B)` thì người dùng transaction khác luôn nhìn thấy A trước B.
-- Dùng `insertMultiple(list)` đồng nghĩa record thứ 1 đã commit khi record thứ 2 bắt đầu.
-- Batch luôn ghi đúng thứ tự callback/DB trigger ở mọi driver tối ưu.
-- Không có first-level cache nghĩa là không thể có lost updates.
-- Không có auto rollback nghĩa là sau mọi lỗi có thể tiếp tục transaction.
+- Calling `insert(A)` before `insert(B)` guarantees users in other transactions always see A before B.
+- Using `insertMultiple(list)` means the 1st record has committed when the 2nd starts.
+- Batches always write in exact callback/DB trigger order under every optimizing driver.
+- Having no first-level cache means lost updates cannot occur.
+- Having no auto-rollback means you can continue the transaction after any error.
 
-Nếu thứ tự là invariant nghiệp vụ, diễn đạt bằng:
+If order is a business invariant, express it with:
 
 - Foreign key / unique constraints.
-- Explicit transaction/order of commands.
-- Sequence number hoặc monotonic event version.
-- Optimistic/pessimistic concurrency phù hợp.
-- Integration tests với nhiều transaction.
+- Explicit transaction/command ordering.
+- Sequence numbers or monotonic event versions.
+- Appropriate optimistic/pessimistic concurrency.
+- Multi-transaction integration tests.
 
-Không dựa vào thời gian callback hoặc log output làm bằng chứng về committed ordering.
+Never use callback timing or log output as proof of committed ordering.
 
-## 35. Bảo mật, tenant và filters khi xử lý stateless
+## 35. Security, tenancy, and filters in stateless processing
 
-Một import job thường có quyền ghi nhiều dữ liệu hơn HTTP request thông thường.
+An import job often has broader write privileges than a normal HTTP request.
 
-Kiểm tra:
+Verify:
 
-- Tenant identifier có được truyền vào SessionFactory/session context đúng không?
-- Schema/database routing có đúng không?
-- Các Hibernate filters hoặc `@SQLRestriction` được áp vào query/load/mutation cụ thể không?
-- Có row-level security ở database không?
-- Job có dùng elevated service account không?
-- Có audit đối với những thay đổi phải truy vết không?
+- Is the tenant identifier passed properly into SessionFactory/session context?
+- Is schema/database routing right?
+- Do Hibernate filters or `@SQLRestriction` apply to specific queries/loads/mutations?
+- Is database row-level security enabled?
+- Does the job run under an elevated service account?
+- Is there auditing for changes requiring traceability?
 
-StatelessSession không phải cách bỏ qua toàn bộ mapping restrictions một cách có chủ đích. Nhưng cũng **không được giả định mọi automatic filter/authorization của một repository stateful đều áp dụng y hệt** cho từng stateless command và bulk SQL.
+StatelessSession is not intended to bypass all mapping restrictions. At the same time, **never assume all automatic filters/authorizations of a stateful repository apply identically** to every stateless command and bulk SQL.
 
-Với hệ thống multi-tenant, nên:
+In multi-tenant systems:
 
-1. Chỉ lấy tenant từ nguồn tin cậy.
-2. Xác định session/connection tenant context.
-3. Seed dữ liệu hai tenant và test không đọc/ghi chéo.
-4. Test delete/update bằng ID trùng logic giữa tenants nếu schema cho phép.
-5. Xem SQL thật thay vì chỉ tin API naming.
+1. Obtain tenant only from a trusted source.
+2. Set session/connection tenant context explicitly.
+3. Seed two tenants' data and test against cross-tenant reads/writes.
+4. Test delete/update with identical logical IDs across tenants if the schema allows it.
+5. Inspect actual SQL rather than trusting API names.
 
-DB constraints/RLS có thể tạo lớp bảo vệ độc lập nếu được cấu hình đúng.
+DB constraints/RLS provide an independent safeguard when properly configured.
 
-## 36. Chọn cách xử lý validation và audit khi không muốn phụ thuộc callback
+## 36. Handling validation and auditing without relying on callbacks
 
-Mẫu ingest tách hai bước:
+Two-step ingest pattern:
 
 ```java
 public OrderArchive mapValidated(
@@ -1294,7 +1294,7 @@ public OrderArchive mapValidated(
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 List<OrderArchive> entities = rows.stream()
@@ -1304,20 +1304,20 @@ List<OrderArchive> entities = rows.stream()
 ss.insertMultiple(entities); // Hibernate 7.x
 ```
 
-Nếu audit bắt buộc gồm `who/when/sourceJobId`, truyền các field rõ ràng hoặc ghi audit/outbox record trong cùng DB transaction. Không đặt mọi invariant vào `@PrePersist` rồi giả định StatelessSession sẽ luôn gọi nó.
+If auditing requires `who/when/sourceJobId`, populate those fields explicitly or write an audit/outbox record inside the same DB transaction. Do not place mandatory invariants inside `@PrePersist` assuming StatelessSession will always fire it.
 
-### Tại sao cũng không chỉ dựa vào DB defaults?
+### Why not rely solely on DB defaults either?
 
-DB defaults/trigger bảo vệ row, nhưng business validation vẫn cần thông báo lỗi có ý nghĩa cho từng input record. Kết hợp:
+DB defaults/triggers protect rows, yet business validation still needs meaningful error messages per input record. Combine:
 
-- Application validation: lỗi gần nguồn.
-- DB constraints: lớp bảo vệ cuối.
-- Transaction: tính nguyên tử.
-- Audit/outbox: khả năng truy vết và side effects.
+- Application validation: errors caught near the source.
+- DB constraints: final line of defense.
+- Transactions: atomicity.
+- Audit/outbox: traceability and side effects.
 
-## 37. Kiểm thử batching bằng JDBC thay vì chỉ đếm câu log SQL
+## 37. Testing batching via JDBC instead of just counting SQL log lines
 
-Một log:
+A log showing:
 
 ```text
 insert into archived_orders (...) values (...)
@@ -1325,53 +1325,53 @@ insert into archived_orders (...) values (...)
 insert into archived_orders (...) values (...)
 ```
 
-không tự chứng minh driver đã/không batch: một số logger ghi statement khi chuẩn bị/bind, không thể hiện số `executeBatch()` chính xác.
+does not prove whether the driver batched: some loggers print statements on prepare/bind without reflecting exact `executeBatch()` calls.
 
-Muốn xác nhận, cần theo dõi:
+To verify, inspect:
 
-- JDBC `addBatch` và `executeBatch` calls (DataSource proxy/driver metrics phù hợp).
-- Số prepared statement executions và round trips.
-- Hibernate statistics ở mức có ý nghĩa, nhưng hiểu phạm vi từng counter.
-- Database-side execution/latency/rows affected.
-- Driver properties (ví dụ chế độ rewrite batched statements nếu DB driver hỗ trợ).
-- SQL generated keys/RETURNING và error behavior.
+- JDBC `addBatch` and `executeBatch` calls (via an appropriate DataSource proxy/driver metrics).
+- Number of prepared statement executions and round trips.
+- Hibernate statistics where meaningful, understanding each counter's scope.
+- Database-side executions/latency/rows affected.
+- Driver properties (e.g., rewrite batched statements mode if supported by DB driver).
+- SQL generated keys/RETURNING and error behavior.
 
-### Phân biệt batch size và throughput
+### Distinguishing batch size from throughput
 
-Batch size 100 không chắc nhanh hơn 25:
+Batch size 100 is not guaranteed faster than 25:
 
-- Driver có thể giới hạn packets/parameters.
-- Câu SQL phức tạp có thể làm batch chậm.
-- Index/foreign keys/triggers quyết định phần lớn DB time.
-- Hàng quá rộng làm bộ nhớ và network packet tăng.
-- Transaction chunk lớn có thể làm lock contention tăng.
+- Drivers may limit packets/parameters.
+- Complex SQL can make large batches slow.
+- Indexes/foreign keys/triggers dominate most DB time.
+- Wide rows inflate memory and network packets.
+- Large transaction chunks increase lock contention.
 
-Hãy benchmark ở ít nhất một số giá trị đại diện như 20, 50, 100 trên database mục tiêu.
+Benchmark at representative sizes such as 20, 50, and 100 on the target database.
 
-## 38. Test hồi quy khi nâng cấp từ 6.x sang 7.x
+## 38. Regression testing when upgrading from 6.x to 7.x
 
-Do 7.0 thay đổi `hibernate.jdbc.batch_size` và second-level cache, cần test những điều sau:
+Because 7.0 changes `hibernate.jdbc.batch_size` and second-level caching, test the following:
 
-| Tình huống | Test cần thiết |
+| Scenario | Required test |
 |---|---|
-| `hibernate.jdbc.batch_size=50` với stateless loop | Xác nhận thực tế batching không còn do property này điều khiển |
-| Chuyển sang `insertMultiple` | Xác nhận SQL count, rows, transaction boundaries |
-| Dùng `setJdbcBatchSize` | Xác nhận deferred execution và timing lỗi |
-| Có `@PostPersist`/`@PostUpdate` | Xác nhận callback thực tế trên version mới |
-| Có `@PrePersist` | Không mặc định được gọi; test và chuyển validation bắt buộc ra ngoài |
-| Có custom `Interceptor` | Xác nhận callback stateless, không chỉ stateful |
-| Bật second-level cache | Kiểm tra puts/gets/evictions và staleness |
-| Trộn Session và StatelessSession | Xác nhận managed state/cache được refresh đúng |
-| Entity có `@Version` | Test concurrent updates và stale version |
-| IDENTITY/SEQUENCE | Test generated keys và batching eligibility |
-| Parent/child cascade | Xác nhận không tự cascade từ stateless command |
-| Lỗi trong chunk | Xác nhận rollback/checkpoint/retry |
+| `hibernate.jdbc.batch_size=50` with stateless loop | Confirm batching is no longer governed by this property |
+| Switching to `insertMultiple` | Verify SQL counts, rows, transaction boundaries |
+| Using `setJdbcBatchSize` | Verify deferred execution and error timing |
+| Having `@PostPersist`/`@PostUpdate` | Verify actual callback behavior on new version |
+| Having `@PrePersist` | Do not assume invocation; test and move mandatory validation out |
+| Having custom `Interceptor` | Verify stateless callbacks, not just stateful ones |
+| L2 cache enabled | Inspect puts/gets/evictions and staleness |
+| Mixing Session and StatelessSession | Verify managed state/cache refreshes properly |
+| Entity with `@Version` | Test concurrent updates and stale versions |
+| IDENTITY/SEQUENCE | Test generated keys and batching eligibility |
+| Parent/child cascades | Confirm no automatic cascade from stateless commands |
+| Errors mid-chunk | Verify rollback/checkpoint/retry |
 
-Đặc biệt cần đối chiếu hiệu năng **trước và sau nâng cấp** vì cache mặc định và batching có thể thay đổi cả DB I/O lẫn memory footprint.
+In particular, compare performance **before and after upgrade** because default caching and batching can alter both DB I/O and memory footprint.
 
-## 39. Một phương án import bằng Session stateful
+## 39. Alternative import approach using stateful Session
 
-Nếu cần callback/cascade đầy đủ, stateful Session với batch là lựa chọn đáng cân nhắc:
+If full callbacks/cascades are needed, stateful Session with batching is worth considering:
 
 ```java
 try (Session session = factory.openSession()) {
@@ -1397,21 +1397,21 @@ try (Session session = factory.openSession()) {
 }
 ```
 
-Khi cấu hình phù hợp, stateful Session có thể dùng `hibernate.jdbc.batch_size` và những batching optimizations khác. Sau mỗi 50 entities, `flush/clear` giới hạn số managed objects.
+When configured properly, stateful Session can leverage `hibernate.jdbc.batch_size` and related batching optimizations. Every 50 entities, `flush/clear` bounds managed object count.
 
-### Những trade-off
+### Trade-offs
 
-- Entity callbacks và cascades theo stateful lifecycle.
-- Identity map và dirty checking khi cần.
-- Memory phải được quản lý bằng flush/clear.
-- ID generation và entity relationships ảnh hưởng thứ tự/batch.
-- Không miễn trừ transaction/DB errors.
+- Entity callbacks and cascades run per stateful lifecycle.
+- Identity map and dirty checking when needed.
+- Memory must be managed with flush/clear.
+- ID generation and entity relationships affect ordering/batching.
+- Not exempt from transaction/DB errors.
 
-**Không chọn StatelessSession chỉ để tránh viết `flush/clear`**, nếu use case thực sự phụ thuộc những bảo đảm stateful.
+**Do not pick StatelessSession just to avoid writing `flush/clear`**, if the use case genuinely depends on stateful guarantees.
 
-## 40. Khi nào chọn bulk HQL/native SQL thay vì StatelessSession?
+## 40. When to choose bulk HQL/native SQL instead of StatelessSession?
 
-Giả sử cần cập nhật tất cả OrderArchive quá hạn:
+Suppose all expired OrderArchives need updating:
 
 ```hql
 update OrderArchive a
@@ -1420,7 +1420,7 @@ where a.status = :active
   and a.createdAt < :cutoff
 ```
 
-Một set-based statement có thể xử lý rất nhiều rows hiệu quả hơn:
+A set-based statement can process massive rows far more efficiently than:
 
 ```java
 List<OrderArchive> all = ...;
@@ -1430,153 +1430,153 @@ for (OrderArchive entity : all) {
 }
 ```
 
-Tuy nhiên bulk HQL/native cũng bypass phần lớn managed entity lifecycle và phải xử lý:
+However, bulk HQL/native also bypasses most of the managed entity lifecycle and must handle:
 
-- First-level cache và L2/cache invalidation.
+- First-level cache and L2/cache invalidation.
 - `@Version`/optimistic concurrency.
-- Callbacks per entity không được thực hiện như managed update.
+- Per-entity callbacks not running like managed updates.
 - Database constraints/triggers.
-- Audit và outbox nghiệp vụ.
+- Business auditing and outbox.
 
-Kết luận: chọn **bulk set-based** cho phép biến đổi thống nhất và không cần xử lý từng object; chọn **StatelessSession** khi cần ORM mapping và xử lý riêng từng entity mà không muốn giữ Persistence Context.
+Conclusion: choose **set-based bulk** for uniform transformations that do not need per-object handling; choose **StatelessSession** when you need ORM mapping and individual entity processing without keeping a Persistence Context.
 
-## 41. Những hiểu nhầm thường gặp
+## 41. Common misconceptions
 
-### “StatelessSession không có transaction”
+### "StatelessSession has no transactions"
 
-Sai. Nó vẫn có thể tham gia JDBC/JTA transaction; phải begin/commit/rollback theo transaction manager.
+False. It can still participate in JDBC/JTA transactions; you must begin/commit/roll back per transaction manager.
 
-### “StatelessSession luôn bỏ qua mọi callback”
+### "StatelessSession always skips every callback"
 
-Không đúng xuyên phiên bản. Javadocs 6.5 nêu bypass; 6.6 và 7.x mô tả một số Post callbacks và Interceptor stateless.
+Not true across versions. 6.5 Javadocs state bypass; 6.6 and 7.x document certain Post callbacks and stateless Interceptor methods.
 
-### “Có @PostPersist thì chắc chắn có @PrePersist”
+### "If `@PostPersist` runs, `@PrePersist` definitely runs"
 
-Không suy ra được. Test riêng từng callback.
+Cannot be inferred. Test each callback separately.
 
-### “PostPersist chạy nghĩa là dữ liệu đã commit”
+### "PostPersist running means data committed"
 
-Không. Callback có thể xảy ra trước transaction commit; rollback vẫn có thể xảy ra.
+No. Callbacks can fire before transaction commit; rollback can still occur.
 
-### “StatelessSession update khi tôi sửa field rồi commit”
+### "StatelessSession updates when I mutate a field and commit"
 
-Không. Cần `update(entity)` tường minh.
+No. Explicit `update(entity)` is required.
 
-### “StatelessSession thực hiện cascade = ALL”
+### "StatelessSession executes `cascade = ALL`"
 
-Không. Entity operation không tự cascade; phải thao tác child explicit hoặc dựa vào DB cascade có chủ đích.
+No. Entity operations do not auto-cascade; handle children explicitly or rely intentionally on DB cascades.
 
-### “StatelessSession không bao giờ dùng L2 cache”
+### "StatelessSession never uses L2 cache"
 
-Không còn đúng từ Hibernate 7.0: L2 cache được dùng mặc định.
+No longer true as of Hibernate 7.0: L2 cache is used by default.
 
-### “hibernate.jdbc.batch_size=100 sẽ batch stateless ở Hibernate 7”
+### "`hibernate.jdbc.batch_size=100` will batch stateless in Hibernate 7"
 
-Không. Từ 7.0 property này không tác động StatelessSession.
+No. Since 7.0 this property has no effect on StatelessSession.
 
-### “insertMultiple là một SQL statement”
+### "insertMultiple is a single SQL statement"
 
-Không có bảo đảm như vậy. Nó là API nhiều entity operations.
+There is no such guarantee. It is a multi-entity operation API.
 
-### “Tăng JDBC batch size đồng nghĩa tăng transaction size”
+### "Increasing JDBC batch size increases transaction size"
 
-Không. Đó là hai kích thước độc lập.
+No. Those are two independent sizes.
 
-### “Không có Persistence Context thì không có stale data”
+### "Without a Persistence Context, there is no stale data"
 
-Không. Một stateful Session khác có thể giữ object cũ; cùng một StatelessSession có thể trả nhiều instance độc lập đại diện một row.
+False. Another stateful Session may hold stale objects; the same StatelessSession can return independent instances representing one row.
 
-### “Không tự mark rollback là có thể tiếp tục sau mọi lỗi”
+### "Not auto-marking rollback means you can continue after any error"
 
-Không. Database/transaction manager vẫn có thể buộc rollback; ứng dụng phải có failure policy.
+False. The database/transaction manager can still force rollback; the application needs a failure policy.
 
-### “insertMultiple tự validate toàn bộ entity và gửi audit”
+### "insertMultiple auto-validates every entity and emits audits"
 
-Không được mặc định. Validation/callback/side effects theo phiên bản và tích hợp riêng.
+Do not assume that. Validation/callbacks/side effects vary by version and explicit integration.
 
-## 42. Bài thực hành 1: xác nhận detached behavior
+## 42. Lab 1: verify detached behavior
 
-Tạo entity `OrderArchive` với `id` và `description`.
+Create an `OrderArchive` entity with `id` and `description`.
 
-1. Mở StatelessSession và transaction.
+1. Open a StatelessSession and transaction.
 2. `get(OrderArchive.class, 1L)`.
-3. Sửa `description` nhưng **không gọi update**; commit.
-4. Đọc từ Session mới, xác nhận DB không thay đổi.
-5. Lặp lại với `ss.update(entity)`.
-6. Gọi hai lần `get` cùng ID và so sánh Java identity.
+3. Mutate `description` **without calling update**; commit.
+4. Read from a fresh Session, verifying the DB did not change.
+5. Repeat with `ss.update(entity)`.
+6. Call `get` twice for the same ID and compare Java identity.
 
-Giải thích vì sao không có dirty checking và identity map.
+Explain why there is no dirty checking and no identity map.
 
-## 43. Bài thực hành 2: callback matrix theo phiên bản
+## 43. Lab 2: callback matrix across versions
 
-Chạy cùng entity/listener test trên hai bản Hibernate mà dự án hỗ trợ (ví dụ một bản 6.x và 7.x), mỗi lần dùng database tương thích.
+Run the same entity/listener test across two Hibernate versions supported by your project (e.g., a 6.x and a 7.x release), each against a compatible database.
 
-Ghi bảng:
+Fill out the table:
 
 | Event | 6.x test result | 7.x test result |
 |---|---|---|
-| @PrePersist | Đo thực tế | Đo thực tế |
-| @PostPersist | Đo thực tế | Đo thực tế |
-| @PreUpdate | Đo thực tế | Đo thực tế |
-| @PostUpdate | Đo thực tế | Đo thực tế |
-| @PreRemove | Đo thực tế | Đo thực tế |
-| @PostRemove | Đo thực tế | Đo thực tế |
-| @PostLoad | Đo thực tế | Đo thực tế |
-| Interceptor onInsert | Đo thực tế | Đo thực tế |
-| Interceptor onUpdate | Đo thực tế | Đo thực tế |
+| `@PrePersist` | Measure empirically | Measure empirically |
+| `@PostPersist` | Measure empirically | Measure empirically |
+| `@PreUpdate` | Measure empirically | Measure empirically |
+| `@PostUpdate` | Measure empirically | Measure empirically |
+| `@PreRemove` | Measure empirically | Measure empirically |
+| `@PostRemove` | Measure empirically | Measure empirically |
+| `@PostLoad` | Measure empirically | Measure empirically |
+| Interceptor `onInsert` | Measure empirically | Measure empirically |
+| Interceptor `onUpdate` | Measure empirically | Measure empirically |
 
-Mục tiêu: chứng minh vì sao **không thể viết một câu “StatelessSession bỏ qua callback” cho mọi phiên bản**.
+Goal: prove why **you cannot write a blanket rule "StatelessSession ignores callbacks" for every version**.
 
-## 44. Bài thực hành 3: benchmark batching
+## 44. Lab 3: batching benchmark
 
-Seed 20.000 input rows và so sánh:
+Seed 20,000 input rows and compare:
 
-1. Hibernate 6.6 stateless loop `insert`.
-2. Hibernate 7.x stateless loop `insert` với `hibernate.jdbc.batch_size=50`.
-3. Hibernate 7.x `insertMultiple` với các list size 25, 50, 100.
-4. Hibernate 7.x `setJdbcBatchSize(50)` + loop `insert`.
-5. Stateful Session với `hibernate.jdbc.batch_size=50`, flush/clear.
-6. JDBC PreparedStatement batch nếu được phép.
+1. Hibernate 6.6 stateless `insert` loop.
+2. Hibernate 7.x stateless `insert` loop with `hibernate.jdbc.batch_size=50`.
+3. Hibernate 7.x `insertMultiple` with list sizes 25, 50, 100.
+4. Hibernate 7.x `setJdbcBatchSize(50)` + `insert` loop.
+5. Stateful Session with `hibernate.jdbc.batch_size=50`, flush/clear.
+6. Direct JDBC PreparedStatement batch if permitted.
 
-Đo:
+Measure:
 
-- Tổng thời gian (bao gồm commit).
+- Total duration (including commit).
 - JDBC addBatch/executeBatch counts.
-- Số statement và DB round trips.
-- Heap/GC peak.
-- Số row insert thành công.
-- Hành vi khi hàng thứ 501 vi phạm constraint.
-- Hành vi generated ID.
+- Number of statements and DB round trips.
+- Peak heap/GC.
+- Number of successfully inserted rows.
+- Behavior when row 501 violates a constraint.
+- Generated ID behavior.
 
-Không so sánh chỉ dựa vào SQL logger. Dùng driver/DB thực tế và schema/index tương đương.
+Do not compare based solely on SQL loggers. Use the real driver/DB and equivalent schemas/indexes.
 
-## 45. Bài thực hành 4: kiểm tra L2 cache sau khi nâng cấp
+## 45. Lab 4: verify L2 cache after upgrading
 
-1. Bật L2 cache cho OrderArchive.
-2. Nạp OrderArchive bằng stateful Session để tạo cache entry.
-3. Đọc/update qua StatelessSession 6.x theo hệ test.
-4. Đọc/update qua StatelessSession 7.x.
-5. Lặp lại với `ss.setCacheMode(CacheMode.IGNORE)`.
-6. Đo cache puts/gets/misses/evictions và kiểm tra state sau commit.
-7. Mở một Session mới và xem DB/cache trả dữ liệu đúng không.
+1. Enable L2 cache for OrderArchive.
+2. Load OrderArchive with stateful Session to populate a cache entry.
+3. Read/update via StatelessSession 6.x in your test harness.
+4. Read/update via StatelessSession 7.x.
+5. Repeat with `ss.setCacheMode(CacheMode.IGNORE)`.
+6. Measure cache puts/gets/misses/evictions and check state after commit.
+7. Open a new Session and verify whether DB/cache return accurate data.
 
-Chú ý: `CacheMode.IGNORE` là lựa chọn rõ cho bulk job muốn bypass cache trong 7.x. Không kết luận CacheMode chỉ ảnh hưởng hiệu năng mà bỏ qua consistency.
+Note: `CacheMode.IGNORE` is an explicit choice for bulk jobs wanting to bypass cache in 7.x. Do not assume CacheMode affects only performance while ignoring consistency.
 
-## 46. Bài thực hành 5: xử lý lỗi, rollback và checkpoint
+## 46. Lab 5: error handling, rollback, and checkpoints
 
-Tạo 1.000 ImportRow, trong đó row 501 trùng unique business key.
+Create 1,000 ImportRows where row 501 duplicates a unique business key.
 
-Yêu cầu:
+Requirements:
 
-1. Chính sách all-or-nothing: tất cả 1.000 rows cùng một transaction.
-2. Quan sát exception và rollback.
-3. Chính sách chunked 200 rows: khi chunk chứa row 501 lỗi, rollback chunk đó.
-4. Ghi quarantine record cho row lỗi và retry những row hợp lệ bằng policy rõ.
-5. Chỉ ghi checkpoint cho chunk sau commit.
-6. Restart job và xác nhận không import duplicate.
-7. Nếu dùng automatic batching, quan sát lỗi có thể phát sinh muộn hơn khi executeBatch.
+1. All-or-nothing policy: all 1,000 rows in one transaction.
+2. Observe exception and rollback.
+3. 200-row chunked policy: when the chunk containing row 501 fails, roll back that chunk.
+4. Write a quarantine record for the failing row and retry valid rows under an explicit policy.
+5. Write the chunk checkpoint only after commit.
+6. Restart the job and verify no duplicate imports.
+7. If using automatic batching, observe errors surfacing later at executeBatch.
 
-Từ đó thiết kế API import trả:
+From there, design an import API returning:
 
 ```java
 public record ImportResult(
@@ -1587,72 +1587,72 @@ public record ImportResult(
 ) {}
 ```
 
-Không dùng `received == committed` nếu job có policy partial success.
+Do not assume `received == committed` when the job supports partial success.
 
-## 47. Bài thực hành 6: cascade và validation
+## 47. Lab 6: cascades and validation
 
-Tạo `ImportBatch` chứa `ImportItem` với `cascade = CascadeType.ALL` và database foreign key.
+Create `ImportBatch` containing `ImportItem` with `cascade = CascadeType.ALL` and a database foreign key.
 
-1. Chạy `session.persist(batch)` bằng Session stateful.
-2. So sánh `ss.insert(batch)` bằng StatelessSession.
-3. Kiểm tra child rows tồn tại không.
-4. Viết code insert children tường minh.
-5. Thêm `@PrePersist` điền field bắt buộc, so sánh behavior hai đường.
-6. Đổi sang set field trước lệnh + DB `NOT NULL` constraint.
-7. Test DB `ON DELETE CASCADE` riêng và xác nhận đó không phải ORM cascade.
+1. Run `session.persist(batch)` using stateful Session.
+2. Compare against `ss.insert(batch)` using StatelessSession.
+3. Check whether child rows exist.
+4. Write code to insert children explicitly.
+5. Add `@PrePersist` populating a mandatory field, comparing behavior across both paths.
+6. Switch to setting the field before the command + DB `NOT NULL` constraint.
+7. Test DB `ON DELETE CASCADE` separately and verify it is not an ORM cascade.
 
-Mục tiêu phân biệt ba lớp: **mapping cascade, application validation và database constraints**.
+Goal: distinguish the three layers: **mapping cascades, application validation, and database constraints**.
 
-## 48. Checklist trước khi đưa StatelessSession vào production
+## 48. Pre-production checklist for StatelessSession
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 |---|---|
-| Version | Runtime thực tế là Hibernate 6.x hay 7.x? |
-| API | `insertMultiple/updateMultiple/deleteMultiple` có sẵn chưa? |
-| Dirty checking | Job có gọi `update` explicit cho mọi thay đổi cần lưu không? |
-| Entity graph | Có phụ thuộc cascade hoặc orphanRemoval không? |
-| Callback | `@Pre...`, `@Post...`, interceptor nào thật sự chạy? |
-| Validation | Invariant bắt buộc đã có application validation + DB constraints chưa? |
-| Cache | 7.x có cần `CacheMode.IGNORE`/GET không? |
-| Batch setting | Có nhầm `hibernate.jdbc.batch_size` với stateless 7.x không? |
-| JDBC execution | Đã đo addBatch/executeBatch/round trips chưa? |
-| IDs | Identifier generator có ảnh hưởng batching không? |
-| Optimistic lock | `@Version` có được kiểm thử bằng conflict thực tế không? |
-| Transaction | Rollback policy và chunk boundaries rõ chưa? |
-| Exception | Nếu DB transaction failed, có retry trong context mới không? |
-| Duplicate rows | Có unique key/idempotency không? |
-| Resource lifetime | Cursor, Session, transaction được đóng đúng không? |
-| Tenant/security | Tenant/filter/RLS có đúng với stateless commands không? |
-| Audit/outbox | Có phụ thuộc callback sau SQL như thể đã commit không? |
-| Migration | Đã chạy regression tests khi đổi 6.x → 7.x chưa? |
-| Performance | Có benchmark với DB/version/schema thật không? |
+| Version | Is the actual runtime Hibernate 6.x or 7.x? |
+| API | Are `insertMultiple/updateMultiple/deleteMultiple` available? |
+| Dirty checking | Does the job call explicit `update` for every change to save? |
+| Entity graph | Does it depend on cascades or orphanRemoval? |
+| Callbacks | Which `@Pre...`, `@Post...`, interceptors actually fire? |
+| Validation | Are mandatory invariants backed by application validation + DB constraints? |
+| Cache | Does 7.x need `CacheMode.IGNORE`/GET? |
+| Batch setting | Is `hibernate.jdbc.batch_size` confused with stateless 7.x? |
+| JDBC execution | Have addBatch/executeBatch/round trips been measured? |
+| IDs | Does the identifier generator affect batching? |
+| Optimistic lock | Has `@Version` been tested with real conflicts? |
+| Transactions | Are rollback policies and chunk boundaries clear? |
+| Exceptions | If DB transaction failed, does retry open a new context? |
+| Duplicate rows | Are unique keys/idempotency in place? |
+| Resource lifetime | Are cursors, Sessions, and transactions closed properly? |
+| Tenant/security | Do tenancy/filters/RLS hold under stateless commands? |
+| Audit/outbox | Are post-SQL callbacks mistakenly treated as committed? |
+| Migration | Have regression tests run when moving 6.x → 7.x? |
+| Performance | Benchmarked on real DB/version/schema? |
 
-## 49. Nguyên tắc cần ghi nhớ
+## 49. Principles to remember
 
-1. **StatelessSession là command-oriented API không có Persistence Context**, không phải stateful Session với một cờ “bật tốc độ”.
-2. **Không có first-level cache, identity map, dirty checking hay transactional write-behind như Session.** Ghi/sửa/xóa cần các command tường minh.
-3. **Không tự cascade và không theo dõi thay đổi collection**; cần chủ động xử lý child entities và foreign key order.
-4. **Callback behavior có khác biệt theo phiên bản và tài liệu.** 6.5 mô tả bypass; 6.6/7.x Javadocs mô tả một số `@Post...` callbacks và stateless Interceptor methods. Test riêng từng callback.
-5. **@PostPersist không phải after-commit**; side effects như gửi email cần outbox/after-commit policy phù hợp.
-6. **Từ Hibernate 7.0, `hibernate.jdbc.batch_size` không tác động StatelessSession.** Ưu tiên `insertMultiple`, `updateMultiple`, `deleteMultiple`, với API có thể được đánh dấu incubating.
-7. **`setJdbcBatchSize` có thể bật automatic batching ở 7.x, nhưng làm thay đổi tính đồng bộ thông thường của commands.** Phải kiểm tra thời điểm SQL/error.
-8. **JDBC batch size, list size và transaction chunk size là những khái niệm độc lập**; đừng lẫn batching với commit.
-9. **Hibernate 7.x tương tác second-level cache mặc định**; bulk jobs cần chủ động chọn cache mode, ví dụ `CacheMode.IGNORE`.
-10. **Database constraints/transaction vẫn có hiệu lực.** Nhưng exception không tự quyết định failure policy; ứng dụng phải rollback/retry/checkpoint đúng.
-11. **StatelessSession có nguy cơ data aliasing**, và nếu trộn với stateful Session phải xử lý stale managed instances cùng cache.
-12. **Không phải bulk workload nào cũng cần StatelessSession.** Set-based HQL/native UPDATE hoặc JDBC bulk loader có thể phù hợp hơn khi không cần từng entity object.
-13. **Benchmark trên đúng version và DB/driver mục tiêu.** Kiểm chứng callbacks, JDBC batching và cache bằng test chứ không suy luận từ tên API.
+1. **StatelessSession is a command-oriented API without a Persistence Context**, not a stateful Session with a "speed flag" turned on.
+2. **No first-level cache, identity map, dirty checking, or stateful transactional write-behind.** Writes/updates/deletes require explicit commands.
+3. **No automatic cascades or collection change tracking**; child entities and foreign key order must be handled explicitly.
+4. **Callback behavior differs by version and documentation.** 6.5 describes bypass; 6.6/7.x Javadocs document certain `@Post...` callbacks and stateless Interceptor methods. Test each callback individually.
+5. **`@PostPersist` is not after-commit**; side effects like sending emails require an outbox/after-commit policy.
+6. **From Hibernate 7.0 onward, `hibernate.jdbc.batch_size` does not affect StatelessSession.** Prefer `insertMultiple`, `updateMultiple`, `deleteMultiple`, noting APIs may carry `@Incubating`.
+7. **`setJdbcBatchSize` can enable automatic batching in 7.x, yet alters the normal synchronous nature of commands.** SQL/error timing must be verified.
+8. **JDBC batch size, list size, and transaction chunk size are independent concepts**; never confuse batching with commit.
+9. **Hibernate 7.x interacts with the second-level cache by default**; bulk jobs should actively select a cache mode such as `CacheMode.IGNORE`.
+10. **Database constraints/transactions remain active.** Yet exceptions do not automatically set failure policy; the application must roll back/retry/checkpoint properly.
+11. **StatelessSession carries data aliasing risks**, and mixing it with stateful Session requires managing stale managed instances and caches.
+12. **Not every bulk workload needs StatelessSession.** Set-based HQL/native UPDATE or JDBC bulk loaders may fit better when per-entity objects are unneeded.
+13. **Benchmark on your exact version and target DB/driver.** Verify callbacks, JDBC batching, and caching via tests rather than inferring from API names.
 
-Khi thiết kế một job ghi hàng loạt, hãy phân biệt **“cần bảo đảm lifecycle nào?”, “thực tế SQL được batch ra sao?”, và “transaction/commit và cache hoạt động theo version nào?”**. Chỉ khi trả lời được ba câu hỏi ấy mới có thể dùng `StatelessSession` vừa nhanh, vừa đúng, mà không đánh mất những invariant nghiệp vụ đã được stateful Session đảm nhiệm trước đó.
+When designing a batch write job, distinguish **"which lifecycle guarantees are needed?", "how is SQL actually batched?", and "how do transactions/commits and caches behave in this version?"**. Only after answering all three can `StatelessSession` be used both fast and safely without losing business invariants previously upheld by stateful Session.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-specific references
 
 - [Hibernate ORM 6.5 Javadocs — StatelessSession](https://docs.hibernate.org/orm/6.5/javadocs/org/hibernate/StatelessSession.html)
 - [Hibernate ORM 6.6 Javadocs — StatelessSession](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/StatelessSession.html)
 - [Hibernate ORM 6.6 Javadocs — Interceptor](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Interceptor.html)
-- [Hibernate ORM 6.6 User Guide — StatelessSession và batching](https://docs.hibernate.org/orm/6.6/userguide/html_single/#batch-stateless-session)
+- [Hibernate ORM 6.6 User Guide — StatelessSession and batching](https://docs.hibernate.org/orm/6.6/userguide/html_single/#batch-stateless-session)
 - [Hibernate ORM 7.0 Migration Guide — StatelessSession behavior](https://docs.hibernate.org/orm/7.0/migration-guide/#stateless-session-behavior)
-- [Hibernate ORM 7.0 What's New — Batch operations và L2 cache](https://docs.hibernate.org/orm/7.0/whats-new/)
+- [Hibernate ORM 7.0 What's New — Batch operations and L2 cache](https://docs.hibernate.org/orm/7.0/whats-new/)
 - [Hibernate ORM 7.4 Javadocs — StatelessSession](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/StatelessSession.html)
 - [Hibernate ORM 7.4 Javadocs — Interceptor](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/Interceptor.html)
 - [Hibernate ORM User Guide — Batching](https://docs.hibernate.org/orm/7.4/userguide/html_single/#batch)

@@ -1,107 +1,107 @@
-# Kiểm tra cấu hình có hiệu lực thay vì chỉ đọc giá trị khai báo
+# Verifying Effective Runtime Configuration Instead of Just Reading Declared Values
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một giá trị xuất hiện trong XML hoặc file cấu hình chưa chứng minh MyBatis đang sử dụng giá trị đó. File có thể chưa được nạp, property có thể bị ghi đè, Mapper có thể thuộc một factory khác, hoặc một statement đã khai báo thiết lập riêng thay cho mặc định toàn cục.
+Seeing a value in XML or a config file does not prove MyBatis is actively using that value. The file may not have been loaded, a property may have been overridden, a Mapper may belong to a different factory, or a statement may declare its own setting overriding the global default.
 
-Bài thuộc chương **Cấu hình** của module **MYBATIS**. Mục tiêu là xác minh cấu hình thực sự chi phối việc chủ động viết SQL, bind tham số và ánh xạ kết quả, đồng thời chuẩn bị cách chẩn đoán giao dịch, cache, batch, `TypeHandler`, kiểm thử và tích hợp Spring Boot.
+This lesson belongs to the **Configuration** chapter of the **MYBATIS** module. Its goal is to verify the configuration actually governing explicit SQL authoring, parameter binding, and result mapping, while preparing diagnostics for transactions, caching, batching, `TypeHandler`, testing, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giá trị khai báo, giá trị trong đối tượng runtime và hành vi thực thi.
-- Kiểm tra đúng `SqlSessionFactory`, `Configuration`, `MappedStatement` và `BoundSql`.
-- Xác minh nguồn dữ liệu và một số trạng thái trên connection thực tế.
-- Giải thích vì sao cấu hình mặc định có thể khác thiết lập của một statement hoặc session.
-- Thiết kế phép kiểm tra nhỏ có kết quả dự kiến rõ ràng để chứng minh hành vi.
-- Ghi nhận cấu hình phục vụ chẩn đoán mà không đưa bí mật ra log.
+- Distinguish declared values, runtime object state, and observed execution behavior.
+- Inspect the right `SqlSessionFactory`, `Configuration`, `MappedStatement`, and `BoundSql`.
+- Verify the active data source and selected states on an actual connection.
+- Explain why global defaults can differ from an individual statement or session's settings.
+- Design small, controlled checks with clear expected outcomes to prove behavior.
+- Record diagnostic configuration details without exposing secrets in logs.
 
-## 1. Ba mức bằng chứng về cấu hình
+## 1. Three Levels of Evidence About Configuration
 
-Giả sử bạn thấy:
+Suppose you see:
 
 ```xml
 <setting name="mapUnderscoreToCamelCase" value="true"/>
 ```
 
-Có ba câu hỏi riêng:
+There are three distinct questions:
 
-1. **Khai báo:** file nào chứa dòng này và file đó có thuộc artifact đang chạy không?
-2. **Runtime:** `Configuration` của factory đang phục vụ Mapper có giá trị `true` không?
-3. **Hành vi:** truy vấn cụ thể có tự ánh xạ cột `display_name` sang thuộc tính `displayName` như mong đợi không?
+1. **Declaration:** which file contains this line, and is that file packaged in the running artifact?
+2. **Runtime:** does the `Configuration` of the factory serving the Mapper report `true`?
+3. **Behavior:** does the specific query map column `display_name` to property `displayName` as expected?
 
-| Mức bằng chứng | Ví dụ | Điều chưa chứng minh được |
+| Level of Evidence | Example | What It Does Not Yet Prove |
 |---|---|---|
-| Nội dung khai báo | Dòng XML có giá trị `true` | File đã được nạp và không bị ghi đè |
-| Đối tượng runtime | Getter trong `Configuration` trả `true` | Truy vấn cụ thể đang dùng đúng đường ánh xạ và có dữ liệu phù hợp |
-| Hành vi quan sát | Đối tượng nhận đúng `displayName` trong phép thử có kiểm soát | Mọi truy vấn khác đều đúng hoặc hiệu năng đã tốt |
+| Declared content | XML line has value `true` | That the file was loaded and not overridden |
+| Runtime object | Getter on `Configuration` returns `true` | That the specific query uses that mapping path and has matching data |
+| Observed behavior | Object receives `displayName` in a controlled test | That every other query is right or performance is good |
 
-Ba mức bổ sung cho nhau. Nếu chỉ nhìn log đầu ra mà không biết cấu hình và dữ liệu, cũng có thể kết luận sai. Ví dụ, alias SQL hoặc `resultMap` tường minh có thể làm ánh xạ đúng ngay cả khi không dựa vào quy tắc underscore-to-camel-case.
+All three levels complement one another. Looking only at output logs without knowing configuration and data can also mislead. For instance, an SQL alias or explicit `resultMap` can produce the right mapping even without relying on underscore-to-camelCase.
 
-## 2. Truy vết từ nguồn khai báo đến lần thực thi
+## 2. Tracing from Declared Source to Execution
 
 ```mermaid
 flowchart TD
-    A[XML, properties, mã Java, cấu hình tích hợp] --> B[Quá trình hợp nhất và khởi tạo]
-    B --> C[SqlSessionFactory đang được sử dụng]
-    C --> D[Configuration runtime]
-    D --> E[MappedStatement của phương thức]
-    P[Tham số lần gọi] --> F[BoundSql]
+    A[XML, properties, Java code, integration config] --> B[Merge and initialization process]
+    B --> C[Active SqlSessionFactory]
+    C --> D[Runtime Configuration]
+    D --> E[Method's MappedStatement]
+    P[Invocation parameters] --> F[BoundSql]
     E --> F
-    C --> S[Session và lựa chọn executor]
-    S --> G[Statement JDBC và connection]
+    C --> S[Session and executor selection]
+    S --> G[JDBC statement and connection]
     F --> G
-    G --> H[Hành vi tại hệ quản trị và kết quả Java]
+    G --> H[DBMS behavior and Java result]
 ```
 
-Ở mỗi bước có thể có một lựa chọn làm thay đổi kết quả:
+At every step, a choice can alter the outcome:
 
-- Properties từ mã Java có thể ghi đè thuộc tính đọc từ file.
-- Một customizer hoặc đoạn cấu hình Java có thể thay đổi setting trước khi factory được dùng.
-- Mapper có thể được gắn với một factory khác trong ứng dụng nhiều nguồn dữ liệu.
-- Statement có timeout hoặc fetch size riêng.
-- SQL động tạo câu lệnh khác theo tham số.
-- Một session có thể chọn executor khác mặc định.
-- Driver hoặc hệ quản trị có quy tắc riêng đối với timeout, fetch size, khóa và kiểu dữ liệu.
+- Properties from Java code can override values read from files.
+- A customizer or Java config block can alter settings before the factory is used.
+- A Mapper may be bound to a different factory in a multi-datasource app.
+- A statement may specify its own timeout or fetch size.
+- Dynamic SQL generates different statements based on parameters.
+- A session may select an executor other than the default.
+- The driver or DBMS has its own rules for timeouts, fetch size, locks, and data types.
 
-Vì vậy, “cấu hình có hiệu lực” cần được gắn với một câu hỏi cụ thể: hiệu lực ở factory nào, statement nào, session nào và lần gọi nào?
+Thus, "effective configuration" must be tied to specific questions: effective on which factory, which statement, which session, and which invocation?
 
-## 3. Bắt đầu bằng đúng factory
+## 3. Start with the Right Factory
 
-### 3.1. Cùng một dự án có thể có nhiều cấu hình
+### 3.1. One Project Can Have Multiple Configurations
 
-Ví dụ:
+Example:
 
 ```text
 customerFactory → customerDataSource → CustomerMapper
 reportFactory   → reportDataSource   → ReportMapper
 ```
 
-Sửa cấu hình của `customerFactory` không có nghĩa `ReportMapper` thay đổi. Trong ứng dụng Spring, việc inject được một `SqlSessionFactory` chưa chứng minh đó là factory mà Mapper đang dùng.
+Changing `customerFactory`'s configuration does not mean `ReportMapper` changes. In a Spring app, injecting a `SqlSessionFactory` does not prove it is the factory a given Mapper actually uses.
 
-Thông tin nên xác định trước:
+Facts to establish first:
 
-- Factory nào được tạo từ file hoặc đoạn Java nào.
-- Mapper được đăng ký và gắn với factory nào.
-- Factory sử dụng `Environment` và `DataSource` nào.
-- Artifact và cấu hình triển khai nào đang chạy.
+- Which factory was built from which file or Java configuration.
+- Which Mappers are registered and bound to which factory.
+- Which `Environment` and `DataSource` the factory uses.
+- Which artifact and deployment configuration are running.
 
-Trong MyBatis thuần, truyền factory vào thành phần sử dụng giúp quan hệ này rõ ràng. Trong MyBatis–Spring, kiểm tra cấu hình scanner, tham chiếu factory/template và cách phân giải bean khi có nhiều nguồn dữ liệu.
+In plain MyBatis, passing the factory into consuming components keeps this relationship clear. In MyBatis–Spring, inspect scanner config, factory/template references, and bean wiring when multiple data sources exist.
 
-### 3.2. Không tạo factory mới chỉ để kiểm tra
+### 3.2. Do Not Build a New Factory Just to Inspect
 
-Đọc lại XML rồi build một factory khác có thể cho biết file hợp lệ, nhưng không kiểm tra đối tượng đang phục vụ request hiện tại.
+Re-reading XML to build another factory checks whether the file is valid, yet does not inspect the object currently serving requests.
 
-Cách nên làm là lấy chính factory của đường thực thi đang chẩn đoán:
+Instead, obtain the exact factory on the execution path you are diagnosing:
 
 ```java
 Configuration configuration = activeFactory.getConfiguration();
 ```
 
-Trong ví dụ này, `activeFactory` phải là factory đã được ứng dụng chọn cho công việc đó. Tên biến không tự bảo đảm quan hệ; cần truy từ nơi mở session hoặc nơi tích hợp tạo Mapper.
+Here, `activeFactory` must be the factory actually chosen by the application for that workload. A variable name guarantees nothing; trace from where sessions are opened or where the integration layer constructs Mappers.
 
-## 4. Đọc snapshot của Configuration runtime
+## 4. Reading a Snapshot of Runtime Configuration
 
-Ví dụ sau nhận một factory đã khởi tạo và chỉ in một tập thông tin có chọn lọc:
+The example below takes an initialized factory and prints a selective set of metadata:
 
 ```java
 import javax.sql.DataSource;
@@ -147,45 +147,45 @@ public class MyBatisConfigurationSnapshot {
 }
 ```
 
-Snapshot nên được lấy sau khi cấu hình đã hoàn tất và trước hoặc trong giai đoạn chẩn đoán cần thiết. Nó không phải đề xuất in cấu hình ở mọi request.
+Take this snapshot after configuration completes and before or during needed diagnostics. This is not a recommendation to print configuration on every request.
 
-### Cách diễn giải một số giá trị
+### How to Interpret Selected Values
 
-| Giá trị | Có thể kết luận | Không nên kết luận ngay |
+| Value | What Can Be Concluded | What Should Not Be Concluded Immediately |
 |---|---|---|
-| `defaultStatementTimeout=10` | Cấu hình toàn cục có timeout mặc định 10 giây | Mọi thao tác sẽ kết thúc chính xác sau 10 giây |
-| `defaultExecutorType=SIMPLE` | Factory có mặc định executor SIMPLE | Mọi session đều được mở với SIMPLE |
-| `cacheEnabled=true` | Cấu hình cho phép cơ chế cache cấp hai theo cách MyBatis áp dụng | Mọi Mapper đều có cache cấp hai và mọi truy vấn đều cache hit |
-| `localCacheScope=STATEMENT` | Phạm vi local cache được cấu hình ở mức statement | Không còn cache ở bất kỳ lớp nào |
-| `lazyLoadingEnabled=true` | Có mặc định lazy loading toàn cục | Mọi thuộc tính của mọi đối tượng đều được tải lười |
-| `dataSourceType` là một wrapper | Nguồn dữ liệu phía ngoài có kiểu đó | Đã biết chính xác pool hoặc endpoint phía trong |
+| `defaultStatementTimeout=10` | Global config has a 10-second default timeout | Every operation stops at exactly 10 seconds |
+| `defaultExecutorType=SIMPLE` | Factory defaults to `SIMPLE` executor | Every session opens with `SIMPLE` |
+| `cacheEnabled=true` | Config permits second-level caching per MyBatis rules | Every Mapper has a second-level cache and every query hits cache |
+| `localCacheScope=STATEMENT` | Local cache scope is set to statement level | No caching exists at any layer |
+| `lazyLoadingEnabled=true` | Global lazy loading default is enabled | Every property of every object loads lazily |
+| `dataSourceType` is a wrapper | Outer data source has that wrapper class | You already know the inner pool or endpoint |
 
-Một wrapper có thể bọc pool hoặc nguồn định tuyến. Không ép kiểu hoặc unwrap tùy tiện chỉ dựa vào tên lớp; sử dụng API quản lý của nguồn dữ liệu và quyền sở hữu tài nguyên trong hệ thống.
+A wrapper can wrap a pool or routing data source. Never cast or unwrap arbitrarily based on class name alone; use the system's data-source management APIs and resource ownership contracts.
 
-## 5. Kiểm tra properties nhưng không nhầm chúng với trạng thái cuối cùng
+## 5. Inspecting Properties Without Confusing Them with Final State
 
-Nếu cấu hình dùng properties:
+If the configuration uses properties:
 
 ```java
 Properties variables = factory.getConfiguration().getVariables();
 ```
 
-có thể kiểm tra những khóa cần thiết hoặc trạng thái đã cấp giá trị. Trong cơ chế MyBatis core, property con trong XML có ưu tiên thấp hơn file ngoài, và `Properties` truyền vào builder có ưu tiên cao hơn hai nguồn đó đối với khóa trùng nhau.
+you can verify required keys or confirm values were supplied. In MyBatis core, XML child properties have lower precedence than external files, and `Properties` passed to the builder have higher precedence than both for matching keys.
 
-Tuy nhiên, `getVariables()` không phải một ảnh chụp hoàn chỉnh của mọi thiết lập runtime:
+However, `getVariables()` is not a complete snapshot of all runtime settings:
 
-- Một setting có thể được đặt trực tiếp bằng mã Java, không qua property.
-- `DataSource` có thể được tạo bên ngoài rồi gắn vào cấu hình.
-- Tập variables không lưu đầy đủ lịch sử nguồn nào đã cung cấp từng khóa.
-- Những placeholder đã được thay thế có thể đã trở thành giá trị trong các đối tượng khác.
+- Settings can be configured directly via Java code without properties.
+- `DataSource` can be created externally and attached to configuration.
+- The variables set does not track the full history of which source supplied each key.
+- Substituted placeholders may already have been baked into other objects.
 
-Nếu cần biết nguồn gốc, ứng dụng nên ghi nhận nhãn nguồn tại bước hợp nhất, chẳng hạn “db.url đến từ cấu hình triển khai”, thay vì cố suy ngược từ chuỗi cuối cùng.
+If provenance is needed, have the application record source labels during merging—such as "db.url came from deployment config"—rather than trying to reverse-engineer it from the final string.
 
-Không in nguyên `variables`, đối tượng cấu hình hoặc URL chưa che thông tin nhạy cảm. Tập này có thể chứa mật khẩu, token và các tham số kết nối riêng.
+Never log raw `variables`, configuration objects, or unmasked URLs containing sensitive info. This set may hold passwords, tokens, and private connection parameters.
 
-## 6. Kiểm tra Mapper và MappedStatement cụ thể
+## 6. Inspecting Specific Mappers and MappedStatements
 
-Một setting toàn cục chưa chắc là giá trị cuối cho statement. Hãy lấy statement theo định danh đầy đủ:
+A global setting is not necessarily the final value for a statement. Retrieve the statement by its fully qualified ID:
 
 ```java
 import org.apache.ibatis.mapping.MappedStatement;
@@ -195,7 +195,7 @@ Configuration configuration = factory.getConfiguration();
 String statementId = "example.mapper.CustomerMapper.search";
 
 if (!configuration.hasStatement(statementId)) {
-    throw new IllegalStateException("Thiếu statement: " + statementId);
+    throw new IllegalStateException("Missing statement: " + statementId);
 }
 
 MappedStatement statement = configuration.getMappedStatement(statementId);
@@ -212,11 +212,11 @@ System.out.println("hasAssociatedCache=" + (statement.getCache() != null));
 System.out.println("databaseId=" + statement.getDatabaseId());
 ```
 
-Đoạn mã giả định `factory` là factory của đường thực thi đang kiểm tra và statement đã được khai báo. Định danh ngắn như `search` dễ mơ hồ khi nhiều namespace có cùng tên phương thức; ưu tiên định danh đầy đủ.
+This assumes `factory` is the factory for the execution path under inspection and the statement is registered. Short names like `search` are ambiguous when multiple namespaces share method names; prefer fully qualified IDs.
 
-### 6.1. Timeout và fetch size riêng
+### 6.1. Per-Statement Timeout and Fetch Size
 
-Ví dụ:
+Example:
 
 ```xml
 <settings>
@@ -225,7 +225,7 @@ Ví dụ:
 </settings>
 ```
 
-Một statement có thể khai báo:
+A statement may declare:
 
 ```xml
 <select id="exportCustomers"
@@ -238,21 +238,21 @@ Một statement có thể khai báo:
 </select>
 ```
 
-Đối với statement này, cần xem metadata timeout/fetch size riêng thay vì chỉ báo rằng ứng dụng “đang dùng timeout 10 và fetch size 100”.
+For this statement, inspect its statement-level timeout/fetch-size metadata instead of assuming the app "uses timeout 10 and fetch size 100."
 
-Khi metadata riêng không cung cấp giá trị, luồng chuẩn bị statement có thể dùng giá trị mặc định từ `Configuration`. Timeout giao dịch, driver, khả năng hủy câu lệnh và giới hạn phía hệ quản trị cũng có thể ảnh hưởng hành vi quan sát.
+When per-statement metadata has no override, statement preparation can fall back to `Configuration` defaults. Transaction timeout, driver behavior, cancellation support, and DBMS limits can also affect observed behavior.
 
-Fetch size là chỉ dẫn cho quá trình lấy dữ liệu JDBC theo hỗ trợ của driver. Nó không phải số dòng tối đa của truy vấn và không tự tạo phân trang SQL.
+Fetch size is a hint for JDBC row retrieval as supported by the driver. It is not the query's maximum row count and does not add SQL pagination.
 
-### 6.2. Metadata nguồn giúp truy đúng nơi khai báo
+### 6.2. Source Metadata Helps Trace the Exact Declaration
 
-`getResource()` có thể chỉ ra nguồn cấu hình của statement. Nó hữu ích khi nghi ngờ cùng namespace xuất hiện ở nhiều tài nguyên hoặc ứng dụng đang dùng một XML khác bản bạn vừa sửa.
+`getResource()` can identify where a statement was configured. It helps when you suspect the same namespace appears in multiple resources or the app is loading a different XML file than the one you edited.
 
-Giá trị này không phải lúc nào cũng là đường dẫn file hệ thống có thể mở trực tiếp. Với annotation hoặc cơ chế tích hợp, nó có thể là thông tin mô tả nguồn. Hãy dùng nó làm manh mối, không coi đó là bằng chứng duy nhất về toàn bộ đường đóng gói.
+This value is not always a directly openable filesystem path. For annotations or integration mechanisms, it may be a descriptive source label. Use it as a clue, not sole proof of the entire packaging path.
 
-### 6.3. ResultMap và TypeHandler cũng cần kiểm tra theo truy vấn
+### 6.3. ResultMap and TypeHandler Also Require Per-Query Inspection
 
-Nếu mục tiêu là ánh xạ kết quả, xem các result map của statement:
+When diagnosing result mapping, inspect the statement's result maps:
 
 ```java
 statement.getResultMaps().forEach(resultMap -> {
@@ -261,11 +261,11 @@ statement.getResultMaps().forEach(resultMap -> {
 });
 ```
 
-Một `resultMap` tường minh hoặc `TypeHandler` riêng có thể quyết định hành vi mà setting tự động toàn cục không thể giải thích đầy đủ. Sau bước metadata, vẫn cần kiểm tra giá trị Java thực tế được tạo ra.
+An explicit `resultMap` or custom `TypeHandler` can govern behavior that global auto-mapping settings cannot explain. After checking metadata, still verify the actual Java values produced.
 
-## 7. Kiểm tra SQL sau khi xử lý động bằng BoundSql
+## 7. Inspecting Dynamic SQL Output with BoundSql
 
-XML khai báo:
+XML declaration:
 
 ```xml
 <select id="search" resultType="example.CustomerRow">
@@ -281,7 +281,7 @@ XML khai báo:
 </select>
 ```
 
-Để biết lần gọi cụ thể tạo SQL nào:
+To see which SQL a specific invocation generates:
 
 ```java
 import java.util.HashMap;
@@ -303,7 +303,7 @@ for (ParameterMapping mapping : boundSql.getParameterMappings()) {
 }
 ```
 
-Với statement `search` ở trên, SQL về ý nghĩa là:
+For `search` above, the SQL effectively is:
 
 ```sql
 SELECT id, email
@@ -312,23 +312,23 @@ WHERE tenant_id = ? AND status = ?
 ORDER BY id
 ```
 
-Nếu `status = null`, điều kiện trạng thái và mapping tương ứng bị bỏ. Chỉ đọc XML chưa cho biết nhánh nào có mặt trong lời gọi đang chậm hoặc đang trả kết quả sai.
+If `status = null`, the status condition and its parameter mapping are omitted. Reading XML alone does not tell you which branches appeared in a slow or misbehaving call.
 
-### Giới hạn của phép kiểm tra
+### Limitations of This Check
 
-- Gọi thẳng `getBoundSql` cần tự chuẩn bị đối tượng tham số có cấu trúc và tên đúng như statement mong đợi.
-- Nó không tự thực hiện đầy đủ bước bọc tham số của Mapper proxy trong mọi tình huống.
-- Giá trị từ `foreach` hoặc `bind` có thể được giữ trong additional parameters hay cơ chế binding liên quan; không chỉ đọc đối tượng gốc rồi kết luận tham số bị thiếu.
-- SQL và mapping hợp lệ về mặt dựng câu lệnh chưa chứng minh hệ quản trị chấp nhận SQL.
-- Nếu plugin sửa SQL trong đường thực thi, `BoundSql` tự dựng bên ngoài đường đó có thể chưa phản ánh thay đổi của plugin.
+- Calling `getBoundSql` directly requires assembling a parameter object whose structure and keys match what the statement expects.
+- It does not perform all parameter-wrapping steps that a Mapper proxy does in every situation.
+- Values from `foreach` or `bind` may live in additional parameters or related binding structures; do not inspect only the root parameter object and assume parameters are missing.
+- Valid generated SQL and parameter mappings do not prove the DBMS will accept the SQL.
+- If a plugin rewrites SQL during execution, a `BoundSql` built outside that execution chain may not reflect the plugin's changes.
 
-Ví dụ trên in SQL có placeholder và chỉ dùng dữ liệu bind. Trong truy vấn có chèn văn bản `${...}`, SQL đầu ra vẫn có thể chứa dữ liệu nhạy cảm. Cần chọn lọc và che nội dung log theo câu lệnh thực tế.
+The example prints SQL with placeholders and uses bound data. In queries containing `${...}` text interpolation, the output SQL can still contain sensitive data. Filter and mask logged SQL according to the actual statement.
 
-## 8. Xác minh DataSource và connection thực tế
+## 8. Verifying the Actual DataSource and Connection
 
-Một property URL không chứng minh chính connection của thao tác đang trỏ tới endpoint dự kiến. DataSource có thể là wrapper, nguồn định tuyến hoặc được cấp từ bên ngoài MyBatis.
+A URL property does not prove the active operation's connection targets the expected endpoint. The DataSource may be a wrapper, a routing source, or supplied outside MyBatis.
 
-Trong MyBatis thuần, có thể lấy connection từ session đang kiểm tra:
+In plain MyBatis, you can inspect the connection from a test session:
 
 ```java
 import java.sql.Connection;
@@ -350,58 +350,58 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-Connection do session quản lý trong ví dụ không được đóng riêng bằng một khối `try` khác. Đóng session theo quyền sở hữu tài nguyên để tránh trả connection về pool khi session vẫn đang sử dụng nó.
+Do not wrap the session-managed connection in its own separate closing `try` block here. Close the session according to resource ownership so you do not return the connection to the pool while the session is still using it.
 
-### 8.1. Kiểm tra endpoint và schema cẩn thận
+### 8.1. Checking Endpoint and Schema Carefully
 
-`DatabaseMetaData.getURL()`, catalog hoặc schema có thể hữu ích khi xác định đích kết nối, nhưng không nên in thẳng ra log chung. URL có thể chứa thông tin nhạy cảm và không phải driver nào cũng thể hiện mọi chi tiết theo cùng cách.
+`DatabaseMetaData.getURL()`, catalog, or schema can help identify the connection target, yet should not be printed raw into shared logs. URLs can contain sensitive details, and drivers do not all expose every detail uniformly.
 
-Có thể xây dựng phép kiểm tra chỉ trả nhãn database hoặc schema đã được cho phép ghi nhận. Nếu dùng truy vấn riêng để hỏi database/schema hiện tại, chọn cú pháp phù hợp hệ quản trị.
+Build checks that report only approved database or schema labels. When using a probe query for current database/schema, pick syntax compatible with your DBMS.
 
-Một metadata về sản phẩm như PostgreSQL chưa đủ phân biệt hai database cùng sản phẩm. Cần bằng chứng gắn với đúng endpoint hoặc định danh môi trường mà tổ chức cho phép ghi nhận.
+Product metadata such as PostgreSQL cannot distinguish two separate PostgreSQL databases. You need evidence tied to the actual endpoint or an organization-approved environment identifier.
 
-### 8.2. Đúng thời điểm mới có đúng trạng thái
+### 8.2. Timing Matters for Accurate State
 
-Một connection mượn trực tiếp từ pool có thể có `autoCommit` khác trạng thái sau khi session hoặc transaction manager thiết lập giao dịch.
+A connection borrowed directly from a pool can have a different `autoCommit` state than after a session or transaction manager starts a transaction.
 
-Nếu chẩn đoán giao dịch Spring, kiểm tra trong phạm vi thực thi giao dịch được quản lý và trên tài nguyên tham gia giao dịch đó. Không tự mở một session độc lập rồi dùng trạng thái của nó để kết luận về giao dịch Spring đang chạy ở nơi khác.
+When diagnosing Spring transactions, inspect inside the managed transaction scope and on the resource enlisted in that transaction. Never open a separate standalone session and use its state to draw conclusions about a Spring transaction running elsewhere.
 
-Tương tự, `readOnly=true` có thể là một chỉ dẫn với hành vi phụ thuộc cơ chế quản lý, driver và hệ quản trị. Không dùng riêng cờ này làm bằng chứng rằng mọi lệnh ghi chắc chắn bị ngăn chặn.
+Similarly, `readOnly=true` can be a hint whose enforcement depends on the manager, driver, and DBMS. Never rely solely on that flag as proof that all writes are blocked.
 
-## 9. Mặc định executor khác với lựa chọn khi mở session
+## 9. Default Executor Differs from Session-Opening Choice
 
-Giả sử:
+Suppose:
 
 ```java
 configuration.setDefaultExecutorType(ExecutorType.SIMPLE);
 ```
 
-Ứng dụng vẫn có thể mở session:
+The application can still open a session with:
 
 ```java
 try (SqlSession session = factory.openSession(ExecutorType.BATCH, false)) {
-    // Các thao tác ở đây dùng lựa chọn BATCH của session này.
+    // Operations here use this session's BATCH choice.
 }
 ```
 
-Getter `getDefaultExecutorType()` vẫn mô tả giá trị mặc định trong `Configuration`; nó không tự biến thành một báo cáo executor của mọi session đã mở.
+`getDefaultExecutorType()` still reports the default in `Configuration`; it does not turn into a report of which executor every open session used.
 
-Vì vậy, muốn giải thích hành vi batch cần xác minh:
+To explain batch behavior, verify:
 
-- Session/template được tạo bằng lựa chọn nào.
-- Các thao tác có thực sự đi qua session đó không.
-- Khi nào flush xảy ra và lỗi được quan sát ở giai đoạn nào.
-- Driver và SQL có hỗ trợ cách thực hiện được mong đợi không.
+- Which option created the session or template.
+- Whether operations actually executed through that session.
+- When flush occurred and at which stage errors appeared.
+- Whether the driver and SQL support the expected execution behavior.
 
-Không dùng số dòng trả về ngay từ mỗi lời gọi batch theo cách diễn giải của cập nhật SIMPLE nếu chưa hiểu cơ chế batch. Cấu hình có hiệu lực phải đi cùng ngữ nghĩa API đang sử dụng.
+Never interpret immediate return values from batch calls the same way as `SIMPLE` updates unless you understand batch semantics. Effective configuration must be read alongside the API semantics in use.
 
-Trong tích hợp Spring, lựa chọn executor của template và quan hệ với giao dịch cần được kiểm tra theo cấu hình tích hợp, thay vì suy từ một setting core duy nhất.
+In Spring integration, verify the template's executor choice and its relationship with transactions in integration config rather than inferring from a single core setting.
 
-## 10. Chứng minh hành vi bằng phép thử có kiểm soát
+## 10. Proving Behavior with Controlled Checks
 
-### 10.1. Tự ánh xạ underscore-to-camel-case
+### 10.1. Underscore-to-CamelCase Auto-Mapping
 
-Giả sử JavaBean có thuộc tính `displayName`, có getter/setter phù hợp và dữ liệu thử nghiệm có giá trị khác null:
+Suppose a JavaBean has property `displayName` with proper getter/setter and test data has a non-null value:
 
 ```xml
 <select id="findDisplayName" resultType="example.CustomerNameRow">
@@ -411,160 +411,160 @@ Giả sử JavaBean có thuộc tính `displayName`, có getter/setter phù hợ
 </select>
 ```
 
-Phép kiểm tra nên:
+The check should:
 
-1. Dùng factory cần xác minh.
-2. Đọc `isMapUnderscoreToCamelCase()` và `getAutoMappingBehavior()`.
-3. Xác nhận truy vấn không dùng alias `displayName` hoặc result map tường minh để thay thế cơ chế cần thử.
-4. Gọi Mapper trên một bản ghi đã biết.
-5. Kiểm tra `displayName` nhận đúng giá trị.
+1. Use the factory being verified.
+2. Read `isMapUnderscoreToCamelCase()` and `getAutoMappingBehavior()`.
+3. Confirm the query does not use alias `displayName` or an explicit result map masking the setting under test.
+4. Call the Mapper on a known record.
+5. Verify `displayName` receives the expected value.
 
-Nếu dùng `SELECT display_name AS displayName`, kết quả đúng chưa chứng minh setting underscore đang tạo ra khác biệt, vì SQL đã đổi tên cột để khớp thuộc tính.
+If the query uses `SELECT display_name AS displayName`, a passing result does not prove the underscore setting made any difference, because SQL already renamed the column to match the property.
 
-### 10.2. Rollback một đơn vị công việc
+### 10.2. Rolling Back a Unit of Work
 
-Để chứng minh giao dịch:
-
-```text
-Chuẩn bị khóa dữ liệu thử nghiệm riêng
-    → mở đơn vị công việc
-    → ghi dữ liệu
-    → gây lỗi có chủ đích trước commit
-    → rollback và kết thúc session/giao dịch
-    → dùng một phiên làm việc mới để đọc lại
-    → kiểm tra dữ liệu không tồn tại ngoài dự kiến
-```
-
-Đọc thấy dữ liệu ngay trong session vừa ghi chưa chứng minh dữ liệu đã commit. Một giao dịch có thể đọc thấy thay đổi chưa commit của chính nó.
-
-Trong Spring, lỗi phải thực sự đi qua cơ chế giao dịch và thuộc quy tắc rollback được cấu hình. Tự tạo một đoạn `try/catch` nuốt lỗi có thể khiến kết quả khác với giả định “cứ có exception là rollback”.
-
-### 10.3. Local cache và cache cấp hai
-
-Muốn biết một truy vấn có đi tới cơ sở dữ liệu không, cần quan sát số lần thực thi JDBC hoặc bằng chứng tương đương, cùng ngữ cảnh session/giao dịch.
-
-| Câu hỏi | Dữ kiện cần thêm |
-|---|---|
-| Tại sao đọc hai lần chỉ thấy một SQL? | Có cùng session, cùng tham số và local cache không? |
-| Vì sao `cacheEnabled=true` mà vẫn truy vấn? | Mapper có cache liên kết không, statement có dùng cache không, cache có bị xóa không? |
-| Tại sao session mới vẫn thấy kết quả cũ? | Cache cấp hai, nguồn đọc, giao dịch đọc và các lớp cache khác có tham gia không? |
-
-Chỉ nhìn `cacheEnabled` không phân biệt được local cache với cache cấp hai. Phép thử phải chỉ rõ đang kiểm tra lớp nào và có một sự kiện làm mới dữ liệu được kiểm soát.
-
-### 10.4. Timeout và fetch size
-
-Một phép thử timeout cần câu lệnh và điều kiện môi trường có kiểm soát, tránh giữ khóa hoặc tải nặng lên nguồn dữ liệu dùng chung. Kết quả phải được đọc cùng loại timeout: chờ pool, mạng, statement hay giao dịch.
-
-Với fetch size, kiểm tra hành vi driver và cách ứng dụng tiêu thụ kết quả. Không dùng việc Java nhận một danh sách đầy đủ để suy rằng fetch size không có hiệu lực; ứng dụng vẫn có thể gom tất cả kết quả sau nhiều lần lấy dữ liệu.
-
-## 11. Quan sát logging và plugin đúng phạm vi
-
-Log SQL có thể cung cấp statement đang chạy, thời điểm, tham số và số dòng tùy logging implementation và mức log. Tuy nhiên:
-
-- Không thấy SQL có thể do mức log, cache hoặc đường thực thi khác, chưa đủ kết luận câu lệnh không chạy.
-- Thấy câu SQL chưa chứng minh commit đã thành công.
-- Một tổng thời gian có thể bao gồm chờ connection, khóa, mạng và ánh xạ.
-- Log tham số có thể chứa bí mật hoặc dữ liệu cá nhân.
-
-Nếu có plugin can thiệp statement, phân trang, tenant hoặc timeout, cần quan sát ở điểm sau khi plugin đã áp dụng thay đổi cần kiểm tra. Snapshot của `Configuration` hay `BoundSql` tự dựng có thể chỉ mô tả phần trước can thiệp.
-
-Không thêm một plugin sửa SQL chỉ để in cấu hình khi đã có API đọc metadata đủ dùng. Một công cụ chẩn đoán nên hạn chế thay đổi hành vi của hệ thống đang được kiểm tra.
-
-## 12. Cách áp dụng trong Spring Boot
-
-Trong Boot, cấu hình có thể đến từ nhiều nguồn rồi được tích hợp chuyển vào `SqlSessionFactoryBean`, `Configuration`, DataSource hoặc template. Cần kiểm tra đối tượng được tạo ra sau quá trình đó.
-
-Một trình tự có ích:
-
-1. Xác định Mapper bean đang dùng template/factory nào.
-2. Lấy `Configuration` của đúng factory đó sau khởi tạo.
-3. Kiểm tra statement của phương thức đang gặp vấn đề.
-4. Xem DataSource thực sự được gắn với factory, bao gồm wrapper nếu có.
-5. Kiểm tra trong đúng ngữ cảnh giao dịch hoặc định tuyến của request.
-6. Đối chiếu với SQL và hành vi quan sát được.
-
-Nếu dùng một file config MyBatis và đồng thời khai báo các property cấu hình khác trong tích hợp, cần xem cách phiên bản tích hợp xử lý tổ hợp đó. Không suy rằng tất cả nguồn đều được hợp nhất hoặc ưu tiên theo cùng quy tắc của `<properties>` trong MyBatis core.
-
-Các customizer hoặc bean do ứng dụng tự định nghĩa cũng có thể làm auto-configuration thay đổi hoặc không áp dụng theo dự kiến. Giá trị trong file cấu hình chỉ là đầu vào; factory và DataSource sau khởi tạo mới là đối tượng cần xem xét.
-
-Không tạo session độc lập để “kiểm tra Spring” rồi coi đó là bằng chứng cho template được Spring quản lý. Phép kiểm tra phải đi qua đường thực thi có liên quan.
-
-## 13. Quy trình chẩn đoán một sự cố cụ thể
-
-Giả sử báo cáo: “Đã bật mapUnderscoreToCamelCase nhưng trường displayName vẫn null”.
-
-### Bước 1: xác định lời gọi
-
-Ghi nhận method Mapper, định danh statement, factory và bộ dữ liệu thử nghiệm. Tránh bắt đầu từ việc tìm mọi file có chứa tên setting rồi sửa tất cả.
-
-### Bước 2: đọc trạng thái runtime
-
-Đọc getter setting trên factory đó. Nếu giá trị khác dự kiến, truy quá trình nạp file, hợp nhất và customizer.
-
-Nếu getter đúng, không tiếp tục thay cùng setting ở nhiều nơi. Chuyển sang kiểm tra statement và ánh xạ cụ thể.
-
-### Bước 3: kiểm tra SQL và kết quả nguồn
-
-Xem `BoundSql` của tham số phù hợp, các cột thật trả về, tên cột/label và dữ liệu khác null. Kiểm tra truy vấn có trả dòng nào không.
-
-### Bước 4: kiểm tra đối tượng đích
-
-Xem `resultType`, `resultMap`, setter/constructor, kiểu thuộc tính và khả năng một cấu hình riêng đã tắt hoặc thay đổi tự ánh xạ.
-
-### Bước 5: chạy một phép thử tối thiểu
-
-Chọn bản ghi đã biết, chỉ lấy những cột liên quan, dùng đường thực thi như ứng dụng thật. Kiểm tra trực tiếp thuộc tính kết quả.
-
-### Bước 6: ghi lại kết luận có bằng chứng
-
-Ví dụ:
+To prove transaction behavior:
 
 ```text
-Factory customerFactory có mapUnderscoreToCamelCase=true.
-Statement findDisplayName đang dùng resultMap tường minh không ánh xạ
-cột display_name vào thuộc tính displayName theo cách dự kiến.
-Phép thử trên bản ghi đã chuẩn bị tái hiện lỗi.
+Prepare isolated test key
+    → open unit of work
+    → write data
+    → trigger intentional error before commit
+    → roll back and end session/transaction
+    → read back using a new session
+    → confirm unexpected data does not exist
 ```
 
-Kết luận tốt chỉ ra nơi sai và điều kiện tái hiện. “MyBatis bỏ qua cấu hình” là mô tả quá rộng nếu chưa truy được các mức trên.
+Reading data back inside the same write session does not prove data committed. A transaction can see its own uncommitted writes.
 
-## 14. Bảng đối chiếu nhanh
+In Spring, the exception must pass through the transaction proxy and match configured rollback rules. A `try/catch` swallowing exceptions can produce behavior different from "every exception rolls back."
 
-| Điều muốn xác minh | Bằng chứng nên dùng |
+### 10.3. Local Cache and Second-Level Cache
+
+To verify whether a query hits the database, observe JDBC execution counts or equivalent evidence alongside session/transaction context.
+
+| Question | Additional Facts Needed |
 |---|---|
-| Setting toàn cục đã được nạp | Getter trên `Configuration` của đúng factory |
-| Property nào thắng sau hợp nhất | Tập variables cùng nhãn nguồn đã ghi ở bước khởi tạo |
-| Mapper interface đã đăng ký | `Configuration.hasMapper(...)` |
-| Statement đã có và đến từ đâu | `hasStatement`, `getMappedStatement`, `getResource` |
-| Timeout/fetch size của câu lệnh | Metadata statement, mặc định global và đường chuẩn bị JDBC |
-| SQL động tạo ra câu nào | `BoundSql` với đúng tham số, xét thêm plugin nếu có |
-| Kết nối tới đích nào | Metadata và truy vấn nhận diện được cho phép trên connection thực tế |
-| Executor nào được chọn | Nơi mở session hoặc cấu hình template thực sự dùng |
-| Mapping cho kết quả đúng | Phép thử dữ liệu có kiểm soát và kiểm tra đối tượng Java |
-| Rollback đúng | Gây lỗi trong đúng giao dịch, kết thúc rồi đọc bằng phiên mới |
-| Cache có tránh JDBC không | Quan sát thực thi trong ngữ cảnh session/cache được xác định |
-| Thay đổi cấu hình đã áp dụng sau triển khai | Snapshot runtime mới cùng artifact và phép thử tương ứng |
+| Why do two reads emit only one SQL? | Same session, identical parameters, and local cache? |
+| Why does `cacheEnabled=true` still query DB? | Does Mapper declare `<cache/>`, does statement use cache, was cache flushed? |
+| Why does a new session still see stale results? | Are second-level cache, read replica, transaction isolation, or external caches involved? |
 
-Không sửa trực tiếp `Configuration` đang được nhiều luồng sử dụng chỉ để “xem thay đổi có tác dụng không”. Khi cần thay cấu hình, thực hiện qua quy trình khởi tạo hoặc cơ chế reload đã được thiết kế, với việc quản lý tài nguyên phù hợp.
+Looking only at `cacheEnabled` cannot distinguish local cache from second-level cache. Tests must specify which cache layer is being tested and include a controlled data-refresh event.
 
-## 15. Tự kiểm tra
+### 10.4. Timeout and Fetch Size
 
-1. Vì sao build một factory mới từ XML vừa sửa chưa chứng minh request hiện tại dùng cấu hình mới?
-2. `getDefaultExecutorType()` trả SIMPLE nhưng một công việc chạy batch. Có nhất thiết là MyBatis sai không?
-3. Vì sao `defaultStatementTimeout=10` không đủ để kết luận mọi SQL bị hủy sau đúng 10 giây?
-4. Một resultMap tường minh ánh xạ đúng `display_name`. Kết quả này có chứng minh underscore-to-camel-case đang có hiệu lực không?
-5. Khi `BoundSql` đúng nhưng SQL thực thi khác dự kiến, cần kiểm tra thêm lớp nào?
-6. Vì sao đọc `autoCommit` từ một connection ngoài giao dịch chưa đủ để kết luận về giao dịch Spring?
-7. `cacheEnabled=true` có chứng minh một Mapper cụ thể sử dụng cache cấp hai không?
+A timeout test needs controlled statements and test conditions without holding locks or overloading shared data sources. Interpret results alongside the exact timeout type: pool wait, network, statement, or transaction.
 
-### Gợi ý trả lời
+For fetch size, inspect driver behavior and how the application consumes rows. Receiving a complete Java list does not prove fetch size had no effect; the app may simply collect all batches into one list.
 
-1. Factory mới có thể không phải đối tượng đang phục vụ Mapper của request; cần kiểm tra đúng factory đang được dùng.
-2. Không. Session hoặc template có thể chọn BATCH tường minh thay cho mặc định.
-3. Statement có thiết lập riêng, timeout giao dịch và hành vi driver/hệ quản trị còn ảnh hưởng; các loại timeout cũng khác nhau.
-4. Không. Result map tường minh đã cung cấp quy tắc ánh xạ nên chưa cô lập tác động của setting tự động.
-5. Plugin/interceptor và điểm quan sát trong đường chuẩn bị, bind và thực thi JDBC.
-6. Trạng thái connection phụ thuộc thời điểm, session và transaction manager; phải xem tài nguyên tham gia đúng giao dịch cần kiểm tra.
-7. Không. Cần cache liên kết, thiết lập statement và bằng chứng hành vi phù hợp.
+## 11. Observing Logging and Plugins in the Proper Scope
 
-Cấu hình chỉ có ý nghĩa thực tế khi được truy đến đúng đối tượng và lời gọi đang chạy. Bắt đầu từ factory, kiểm tra metadata theo từng mức rồi dùng một phép thử rõ ràng sẽ giúp phân biệt lỗi nạp cấu hình, lỗi SQL, lỗi ánh xạ và khác biệt hành vi của driver hoặc hệ quản trị.
+SQL logs can reveal the running statement, timing, parameters, and row counts depending on logging implementation and level. However:
+
+- Seeing no SQL can stem from log level, caching, or another execution path—not proof the query did not run.
+- Seeing an SQL line does not prove commit succeeded.
+- Elapsed time may include connection wait, locks, network, and mapping.
+- Parameter logs can expose secrets or personal data.
+
+If plugins intercept statements, pagination, tenancy, or timeouts, observe after plugins have applied their modifications. Snapshots of `Configuration` or self-constructed `BoundSql` may only show the pre-plugin state.
+
+Do not add an SQL-modifying plugin just to print configuration when metadata APIs already suffice. Diagnostic tools should minimize altering the behavior of the system under inspection.
+
+## 12. Applying This in Spring Boot
+
+In Boot, configuration can originate from multiple sources and be wired by integration into `SqlSessionFactoryBean`, `Configuration`, DataSource, or templates. Inspect the resulting objects built after that wiring.
+
+A useful sequence:
+
+1. Identify which template/factory a Mapper bean uses.
+2. Obtain `Configuration` from that exact factory after initialization.
+3. Inspect the `MappedStatement` of the problematic method.
+4. Inspect the DataSource attached to the factory, including wrappers if present.
+5. Check within the request's actual transaction or routing context.
+6. Correlate with observed SQL and runtime behavior.
+
+If using a MyBatis config file alongside other integration properties, check how your integration version handles that combination. Never assume all sources merge or prioritize under the same `<properties>` rules as MyBatis core.
+
+Application-defined customizers or beans can also alter or suppress auto-configuration. Values in config files are just inputs; the post-startup factory and DataSource are what you must inspect.
+
+Never create a standalone session to "test Spring" and treat it as proof for a Spring-managed template. Verification must traverse the relevant execution path.
+
+## 13. Workflow for Diagnosing a Specific Issue
+
+Suppose a report states: "mapUnderscoreToCamelCase is enabled yet displayName is still null."
+
+### Step 1: Identify the Call
+
+Record the Mapper method, statement ID, factory, and test dataset. Avoid starting by grepping for the setting name and editing every file.
+
+### Step 2: Read Runtime State
+
+Check the setting getter on that factory. If the value differs from expected, trace file loading, merging, and customizers.
+
+If the getter is right, stop tweaking the same setting elsewhere. Move on to inspect the statement and concrete mapping.
+
+### Step 3: Inspect SQL and Source Result
+
+Inspect `BoundSql` for appropriate parameters, actual returned columns, column names/labels, and non-null source values. Verify whether the query returns any rows at all.
+
+### Step 4: Inspect Target Object
+
+Check `resultType`, `resultMap`, setters/constructors, property types, and whether a local setting disabled or altered auto-mapping.
+
+### Step 5: Run a Minimal Reproducer
+
+Pick a known record, select only relevant columns, and invoke through the same path as the real app. Inspect the resulting object property directly.
+
+### Step 6: Document an Evidence-Backed Conclusion
+
+Example:
+
+```text
+Factory customerFactory has mapUnderscoreToCamelCase=true.
+Statement findDisplayName uses an explicit resultMap that does not map
+column display_name to property displayName as intended.
+Test run on prepared record reproduces the missing value.
+```
+
+A strong conclusion pinpoints the fault and reproduction conditions. "MyBatis ignores configuration" is too broad until you trace across these levels.
+
+## 14. Quick Reference Table
+
+| What to Verify | Evidence to Use |
+|---|---|
+| Global setting was loaded | Getter on `Configuration` of the right factory |
+| Which property won after merge | Variables map paired with source labels recorded at startup |
+| Mapper interface is registered | `Configuration.hasMapper(...)` |
+| Statement exists and its origin | `hasStatement`, `getMappedStatement`, `getResource` |
+| Statement timeout/fetch size | Statement metadata, global defaults, JDBC preparation path |
+| Exact SQL generated by dynamic SQL | `BoundSql` with matching parameters, accounting for plugins |
+| Which target is connected | Metadata and allowed probe query on the active connection |
+| Which executor is selected | Where the session opens or active template configuration |
+| Mapping produces right results | Controlled data test and Java object inspection |
+| Rollback works properly | Trigger error inside the right transaction, finish, read in new session |
+| Cache avoids JDBC | Observe execution in defined session/cache context |
+| Config change took effect after deploy | New runtime snapshot with artifact and matching check |
+
+Never mutate a `Configuration` actively shared across threads just to "see if a change works." When configuration must change, use the initialization flow or a designed reload mechanism with proper resource management.
+
+## 15. Self-Check
+
+1. Why does building a new factory from an edited XML file not prove live requests use the new config?
+2. `getDefaultExecutorType()` returns `SIMPLE`, yet a job runs in batch mode. Is MyBatis necessarily broken?
+3. Why is `defaultStatementTimeout=10` insufficient to conclude every SQL statement cancels at exactly 10 seconds?
+4. An explicit `resultMap` maps `display_name` properly. Does that prove underscore-to-camelCase is active?
+5. When `BoundSql` looks right yet executed SQL differs, what other layer should you inspect?
+6. Why is reading `autoCommit` from an out-of-transaction connection insufficient to draw conclusions about Spring transactions?
+7. Does `cacheEnabled=true` prove a specific Mapper uses second-level cache?
+
+### Suggested Answers
+
+1. The newly built factory may not be the instance serving Mappers on live requests; verify the active factory in use.
+2. No. A session or template may explicitly specify `BATCH` overriding the default.
+3. Per-statement overrides, transaction timeouts, and driver/DBMS behavior also apply; timeout types also differ.
+4. No. The explicit result map already supplies the mapping rule, so it does not isolate the effect of the auto-mapping setting.
+5. Plugins/interceptors and observation points along JDBC preparation, binding, and execution.
+6. Connection state depends on timing, session, and transaction manager; inspect the resource participating in the target transaction.
+7. No. Check whether the Mapper declares a cache, statement settings, and actual behavioral evidence.
+
+Configuration only matters in practice when traced to the active objects and live invocations. Starting from the factory, verifying metadata level by level, and running a clear test separates config-loading errors, SQL errors, mapping errors, and driver or DBMS behavior differences.

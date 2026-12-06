@@ -1,258 +1,258 @@
-# Xác định người cần biết, người cần quyết định và người cần hành động
+# Identifying Who Needs to Know, Who Needs to Decide, and Who Needs to Act
 
-09:17 UTC. Một lỗi ở luồng xác nhận thanh toán khiến một nhóm giao dịch bị treo. Incident Commander (IC) đăng thông báo vào kênh kỹ thuật với nội dung “Payment API đang lỗi, mọi người kiểm tra giúp”. Mười lăm người đọc tin nhưng không ai được giao kiểm tra hàng đợi. Business Owner không biết mình cần quyết định có tạm dừng retry hay không. Nhóm Customer Support nhận được ba ETA khác nhau từ ba kỹ sư. Lãnh đạo hỏi liệu có cần thông báo khách hàng, nhưng chưa ai tổng hợp phạm vi ảnh hưởng và mức độ chắc chắn của dữ kiện.
+09:17 UTC. A bug in the payment confirmation flow leaves a group of transactions stuck. The Incident Commander (IC) posts a message in the engineering channel saying, “Payment API is failing, everyone please check.” Fifteen people read the message, but no one is assigned to check the queue. The Business Owner does not know they need to decide whether to pause retries. The Customer Support team receives three different ETAs from three engineers. Leadership asks whether customers need to be notified, but no one has compiled the impact scope and the certainty level of the facts.
 
-Vấn đề không nằm ở việc thiếu người trong nhóm chat. Vấn đề là thông tin chưa được gửi đúng người, yêu cầu chưa gắn với quyền quyết định, và hành động chưa có owner chịu trách nhiệm. Một thông báo gửi cho quá nhiều người có thể vẫn bỏ sót người có quyền chốt. Một người được CC không có nghĩa là họ đã nhận trách nhiệm. Một người có chuyên môn không nhất thiết có quyền chấp thuận rủi ro kinh doanh.
+The problem is not a lack of people in the chat group. The problem is that information has not been sent to the right people, requests are not tied to decision authority, and actions do not have an accountable owner. A message sent to too many people can still miss the person authorized to finalize a decision. Someone being CC'd does not mean they have accepted responsibility. Someone having technical expertise does not necessarily have the authority to accept business risk.
 
-Trong quản lý sự cố, mỗi thông điệp nội bộ cần trả lời ba câu hỏi: **ai cần biết để hiểu tình hình; ai có thẩm quyền quyết định; ai phải thực hiện hành động cụ thể?** Ba nhóm có thể giao nhau, nhưng không được mặc định là một. Phân biệt đúng ba nhóm giúp Incident Command giảm độ trễ, tránh thông báo tràn lan và giữ trách nhiệm rõ ràng trong suốt vòng đời sự cố.
+In incident management, every internal message must answer three questions: **who needs to know in order to understand the situation; who has the authority to decide; and who must perform a specific action?** The three groups may overlap, but they must never be assumed to be the same. Properly distinguishing these three groups helps Incident Command reduce delays, avoid broadcast noise, and keep accountability clear throughout the incident lifecycle.
 
-Bài học thuộc chương **Truyền thông nội bộ** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào việc xác định audience và quyền hạn trước khi soạn thông điệp, để mỗi người nhận biết rõ mình cần hiểu, cần chốt hay cần làm gì.
+This lesson belongs to the **Internal Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization to investigation, mitigation, and recovery verification, while also practicing emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on identifying the audience and authority before drafting a message, so every recipient clearly knows what they need to understand, finalize, or do.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt người cần biết, người cần quyết định và người cần hành động trong một major incident.
-2. Xác định stakeholder từ phạm vi dịch vụ, dependency, tác động kinh doanh và trách nhiệm vận hành.
-3. Lập stakeholder map theo vai trò, quyền hạn, mức ảnh hưởng, kênh liên hệ và người thay thế.
-4. Xác định decision owner theo từng loại quyết định, không suy quyền từ chức danh hoặc mức độ senior.
-5. Viết yêu cầu quyết định có câu hỏi rõ, lựa chọn, tác động, khuyến nghị và deadline.
-6. Giao action với một accountable owner, đầu ra, thời hạn, điều kiện dừng và cách xác nhận hoàn thành.
-7. Điều chỉnh mức chi tiết, kênh và nhịp cập nhật theo audience.
-8. Thiết lập escalation khi người có quyền quyết định không phản hồi hoặc không có mặt.
-9. Duy trì một nguồn thông tin chuẩn, tránh nhiều phiên bản status và các cam kết mâu thuẫn.
-10. Đo lường độ phủ audience, thời gian quyết định, tỷ lệ ACK và chất lượng bàn giao để cải tiến quy trình.
+1. Distinguish who needs to know, who needs to decide, and who needs to act during a major incident.
+2. Identify stakeholders from service scope, dependencies, business impact, and operational responsibilities.
+3. Build a stakeholder map by role, authority, impact level, contact channel, and backup.
+4. Identify the decision owner by decision type, without inferring authority from job titles or seniority.
+5. Write a decision request with a clear question, options, impact, recommendation, and deadline.
+6. Assign an action with one accountable owner, expected output, deadline, stop condition, and completion verification method.
+7. Adjust the level of detail, channel, and update cadence to the audience.
+8. Establish escalation when a decision authority does not respond or is unavailable.
+9. Maintain a single source of truth, avoiding multiple status versions and conflicting commitments.
+10. Measure audience coverage, decision latency, ACK rate, and handoff quality to improve the process.
 
-## 2. Ba nhóm audience và ba mục đích giao tiếp
+## 2. Three Audience Groups and Three Communication Purposes
 
-### 2.1. Người cần biết — Need to know
+### 2.1. Need to Know
 
-Đây là người cần thông tin đủ để hiểu tình hình và thực hiện trách nhiệm giám sát, chuẩn bị hoặc phối hợp của họ. Họ không nhất thiết phải quyết định hay trực tiếp thực hiện một task kỹ thuật.
+These are people who need enough information to understand the situation and carry out their oversight, preparation, or coordination responsibilities. They do not necessarily have to make a decision or directly execute a technical task.
 
-Ví dụ:
-- Quản lý vận hành cần biết một dịch vụ đang degraded để điều phối ca trực.
-- Bộ phận hỗ trợ khách hàng cần biết nhóm khách hàng nào bị ảnh hưởng và script đã được duyệt.
-- Chủ sở hữu một dịch vụ phụ thuộc cần biết có nguy cơ ảnh hưởng dây chuyền.
-- Lãnh đạo đơn vị cần biết tác động, xu hướng và khi nào cần can thiệp.
+Examples:
+- Operations managers need to know a service is degraded in order to coordinate shifts.
+- Customer support needs to know which customer cohort is affected and which script has been approved.
+- Owners of a dependent service need to know there is a risk of cascading impact.
+- Business unit leaders need to know the impact, trend, and when intervention is needed.
 
-Một người thuộc nhóm này cần biết:
-- Sự cố nào, dịch vụ nào và mức độ hiện tại.
-- Tác động đã xác minh, phạm vi còn chưa rõ.
-- Điều gì đang được thực hiện ở mức phù hợp với vai trò.
-- Họ có cần thay đổi hoạt động, chuẩn bị nguồn lực hoặc chuyển tiếp câu hỏi không.
-- Lần cập nhật tiếp theo và nơi xem thông tin chuẩn.
+Someone in this group needs to know:
+- Which incident, which service, and the current severity/status.
+- Verified impact and what scope remains unclear.
+- What is being done, at a level appropriate to their role.
+- Whether they need to change operations, prepare resources, or route questions.
+- The next update time and where to view the canonical information.
 
-Không đưa toàn bộ log, giả thuyết kỹ thuật hay thông tin cá nhân vào thông báo chỉ để chứng minh rằng người nhận đã được cập nhật.
+Do not include full logs, technical hypotheses, or personal information in an update just to prove that recipients are being kept informed.
 
-### 2.2. Người cần quyết định — Need to decide
+### 2.2. Need to Decide
 
-Đây là người có thẩm quyền được giao để chấp thuận, từ chối hoặc lựa chọn giữa các phương án có ảnh hưởng đến dịch vụ, khách hàng, kinh doanh, bảo mật hoặc nguồn lực.
+This is the person with delegated authority to approve, reject, or choose among options that affect the service, customers, business, security, or resources.
 
-Ví dụ:
-- Business Owner quyết định tạm dừng một luồng nghiệp vụ hoặc áp dụng workaround có ảnh hưởng khách hàng.
-- Service/Technical Owner chấp thuận rollback hoặc thay đổi cấu hình thuộc phạm vi chịu trách nhiệm.
-- Security Incident Lead quyết định biện pháp containment theo quy trình bảo mật.
-- Người có thẩm quyền kinh doanh chấp thuận mức rủi ro hoặc kích hoạt continuity plan.
-- Executive Sponsor phê duyệt huy động nguồn lực đặc biệt hoặc chấp nhận rủi ro vượt ngưỡng ủy quyền.
+Examples:
+- The Business Owner decides whether to pause a business flow or apply a workaround that affects customers.
+- The Service/Technical Owner approves a rollback or configuration change within their area of accountability.
+- The Security Incident Lead decides containment measures under the security procedure.
+- An authorized business leader accepts a risk level or activates a continuity plan.
+- The Executive Sponsor approves special resource mobilization or accepts risk beyond delegated thresholds.
 
-Một yêu cầu quyết định phải nói rõ:
-- Câu hỏi nào cần chốt?
-- Ai là decision owner theo policy?
-- Các lựa chọn thực tế và hệ quả?
-- Dữ kiện đã xác minh, giả thuyết và unknowns?
-- Khuyến nghị của nhóm chuyên môn?
-- Deadline và lý do deadline?
-- Nếu chưa có quyết định thì phương án an toàn tạm thời là gì?
-- Quyết định sẽ được ghi ở đâu và ai thông báo cho các nhóm bị ảnh hưởng?
+A decision request must state clearly:
+- What question needs to be finalized?
+- Who is the decision owner under policy?
+- What are the realistic options and their consequences?
+- What are the verified facts, hypotheses, and unknowns?
+- What is the specialist team's recommendation?
+- What is the deadline and why that deadline?
+- If no decision is made yet, what is the temporary safe measure?
+- Where will the decision be recorded and who will notify affected teams?
 
-Không gửi một câu “FYI” rồi kỳ vọng người nhận tự hiểu rằng cần phê duyệt. Cũng không hỏi toàn bộ kênh “mọi người thấy sao?” khi chỉ một vai trò có quyền chốt.
+Do not send an “FYI” and expect the recipient to infer that approval is needed. Likewise, do not ask the entire channel “what does everyone think?” when only one role has the authority to finalize.
 
-### 2.3. Người cần hành động — Need to act
+### 2.3. Need to Act
 
-Đây là người hoặc nhóm được giao thực hiện một việc cụ thể nhằm giảm tác động, điều tra, khôi phục hoặc hỗ trợ người bị ảnh hưởng.
+This is the person or group assigned to carry out a specific task to reduce impact, investigate, recover, or support affected parties.
 
-Ví dụ:
-- Database on-call kiểm tra replication lag và báo evidence.
-- Network engineer xác minh route hoặc packet loss.
-- Service owner thực hiện rollback theo change procedure.
-- Support lead áp dụng script đã được duyệt và tổng hợp số case.
-- Scribe cập nhật timeline và decision register.
-- Vendor Liaison mở case theo hợp đồng và theo dõi phản hồi.
+Examples:
+- Database on-call checks replication lag and reports evidence.
+- A network engineer verifies routes or packet loss.
+- The service owner executes a rollback per the change procedure.
+- The support lead applies the approved script and compiles case counts.
+- The Scribe updates the timeline and decision register.
+- The Vendor Liaison opens a case under the contract and tracks the response.
 
-Một action request phải có:
-- Một owner chịu trách nhiệm cập nhật.
-- Đầu ra có thể kiểm chứng.
-- Deadline hoặc thời điểm cập nhật tiếp theo.
-- Dependency và quyền truy cập cần thiết.
-- Điều kiện dừng/escalation.
-- Nơi ghi kết quả và cách báo hoàn tất.
+An action request must have:
+- One owner accountable for updates.
+- A verifiable output.
+- A deadline or next checkpoint time.
+- Required dependencies and access.
+- Stop/escalation conditions.
+- Where to record the result and how to report completion.
 
-“Team Platform kiểm tra” là một yêu cầu yếu nếu không có người nhận cụ thể. Có thể nhiều người cùng thực hiện, nhưng phải có một owner chịu trách nhiệm điều phối và báo kết quả.
+“Platform team check this” is a weak request if there is no specific assignee. Multiple people may work on it together, but one owner must be accountable for coordinating and reporting the result.
 
-### 2.4. Một người có thể thuộc nhiều nhóm
+### 2.4. One Person Can Belong to Multiple Groups
 
-Ba nhóm là ba mục đích giao tiếp, không phải ba danh sách nhân sự loại trừ nhau.
+The three groups represent three communication purposes, not mutually exclusive rosters of people.
 
-| Vai trò | Cần biết | Cần quyết định | Cần hành động |
+| Role | Need to Know | Need to Decide | Need to Act |
 | --- | --- | --- | --- |
-| Incident Commander | Trạng thái, impact, blockers | Ưu tiên điều phối, severity/escalation theo authority | Kích hoạt command, phân công liaison, giữ cadence |
-| Technical Lead | Impact và các workstream liên quan | Quyết định kỹ thuật trong phạm vi được ủy quyền | Điều phối điều tra và mitigation |
-| Business Owner | Ảnh hưởng quy trình và khách hàng | Chấp thuận workaround/chính sách nghiệp vụ | Huy động đơn vị nghiệp vụ, xác nhận tiêu chí kinh doanh |
-| Security Lead | Dấu hiệu và phạm vi security | Containment/security response theo policy | Điều tra, bảo vệ evidence, phối hợp khắc phục |
-| Communications Lead | Facts, audience, approved decisions | Phê duyệt nội dung theo authority được giao | Soạn, phát và theo dõi thông điệp |
-| Support Lead | Impact và hướng dẫn đã duyệt | Có thể quyết định phân bổ nhân lực trong phạm vi | Điều phối agent, ghi nhận case |
-| Executive Sponsor | Business impact và xu hướng | Nguồn lực, risk acceptance hoặc continuity theo delegation | Gỡ blocker cấp tổ chức |
-| Scribe | Mọi quyết định/action cần ghi | Không mặc nhiên có quyền chốt | Duy trì timeline, decision và action register |
+| Incident Commander | Status, impact, blockers | Coordination priorities, severity/escalation per authority | Activate command, assign liaisons, maintain cadence |
+| Technical Lead | Impact and related workstreams | Technical decisions within delegated authority | Coordinate investigation and mitigation |
+| Business Owner | Process and customer impact | Approve business workarounds/policies | Mobilize business units, confirm business criteria |
+| Security Lead | Security indicators and scope | Containment/security response per policy | Investigate, preserve evidence, coordinate remediation |
+| Communications Lead | Facts, audience, approved decisions | Approve content within granted authority | Draft, publish, and track messages |
+| Support Lead | Impact and approved guidance | May decide staffing allocation within scope | Coordinate agents, log cases |
+| Executive Sponsor | Business impact and trend | Resources, risk acceptance, or continuity per delegation | Clear organization-level blockers |
+| Scribe | All decisions/actions to record | Does not inherently hold decision authority | Maintain timeline, decision, and action register |
 
-Bảng là ví dụ. Authority thật phải dựa vào incident policy, delegation, service ownership và quy trình bảo mật/kinh doanh của tổ chức.
+This table is illustrative. Real authority must be grounded in the organization's incident policy, delegation, service ownership, and security/business procedures.
 
-### 2.5. Phân biệt thông báo, yêu cầu quyết định và yêu cầu hành động
+### 2.5. Distinguishing Informing, Decision Requests, and Action Requests
 
-| Loại thông điệp | Câu hỏi cần trả lời | Ví dụ |
+| Message Type | Question to Answer | Example |
 | --- | --- | --- |
-| Thông báo (inform) | Người nhận cần biết điều gì? | “Checkout đang degraded ở region A; next update lúc 09:45 UTC.” |
-| Yêu cầu quyết định (decide) | Ai phải chọn phương án nào trước thời điểm nào? | “Business Owner xác nhận có tạm dừng retry giao dịch pending trước 09:35 UTC.” |
-| Yêu cầu hành động (act) | Ai làm việc gì, đầu ra và deadline? | “Payments Lead kiểm tra trạng thái reconciliation của cohort X và báo evidence trước 09:30 UTC.” |
-| Tham vấn (consult) | Cần chuyên môn nào trước khi quyết định? | “Security đánh giá liệu log này có chứa dữ liệu nhạy cảm trước khi chia sẻ cho provider.” |
-| Xác nhận (acknowledge) | Người nhận đã tiếp nhận và hiểu trách nhiệm chưa? | “Reply ACK + owner + ETA; nếu không thể nhận task, báo ngay để reassign.” |
+| Inform | What does the recipient need to know? | “Checkout is degraded in region A; next update at 09:45 UTC.” |
+| Decision request (decide) | Who must choose which option by when? | “Business Owner to confirm whether to pause pending transaction retries before 09:35 UTC.” |
+| Action request (act) | Who does what, with what output and deadline? | “Payments Lead to check reconciliation status for cohort X and report evidence before 09:30 UTC.” |
+| Consult | What expertise is needed before deciding? | “Security to assess whether this log contains sensitive data before sharing with the provider.” |
+| Acknowledge | Has the recipient received and understood the responsibility? | “Reply ACK + owner + ETA; if unable to take the task, report immediately to reassign.” |
 
-Đừng dùng ACK thay cho approval. “Đã đọc” không có nghĩa là “đồng ý”. “Đã nhận task” không có nghĩa là “đã hoàn thành”.
+Do not use ACK in place of approval. “Read” does not mean “agreed.” “Accepted the task” does not mean “completed.”
 
-## 3. Xác định stakeholder từ impact và dependency
+## 3. Identifying Stakeholders from Impact and Dependencies
 
-### 3.1. Bắt đầu từ dịch vụ và luồng nghiệp vụ
+### 3.1. Start from the Service and Business Flow
 
-Đừng bắt đầu bằng cách gửi thông báo cho toàn bộ mailing list của phòng ban. Bắt đầu từ những câu hỏi:
-1. Dịch vụ hoặc capability nào đang bị ảnh hưởng?
-2. Người dùng, khách hàng, nhân viên hay hệ thống nào phụ thuộc vào dịch vụ?
-3. Quy trình kinh doanh nào bị gián đoạn hoặc có nguy cơ?
-4. Dịch vụ downstream/upstream nào có thể bị ảnh hưởng?
-5. Ai sở hữu các quyết định vận hành, nghiệp vụ, security và truyền thông?
-6. Ai đang trực và ai là người thay thế nếu primary không phản hồi?
+Do not start by broadcasting a notice to an entire department mailing list. Start from these questions:
+1. Which service or capability is affected?
+2. Which users, customers, employees, or systems depend on that service?
+3. Which business processes are disrupted or at risk?
+4. Which downstream/upstream services could be affected?
+5. Who owns operational, business, security, and communications decisions?
+6. Who is on call and who is the backup if the primary does not respond?
 
-Sử dụng các nguồn được tổ chức quản lý như service catalog, ownership registry, on-call schedule, dependency map, business continuity contact và escalation policy. Sơ đồ tổ chức có thể giúp tìm đầu mối, nhưng không đủ để xác định ai có quyền quyết định trong incident.
+Use organization-maintained sources such as the service catalog, ownership registry, on-call schedule, dependency map, business continuity contacts, and escalation policy. An org chart can help locate contacts, but it is not enough to determine who has decision authority during an incident.
 
-### 3.2. Xét nhiều chiều tác động
+### 3.2. Examine Multiple Dimensions of Impact
 
-| Chiều tác động | Câu hỏi | Nhóm thường cần tham gia |
+| Impact Dimension | Question | Teams Typically Needed |
 | --- | --- | --- |
-| Khách hàng/người dùng | Ai không đăng nhập, mua hàng, truy cập hoặc hoàn thành tác vụ? | Business Owner, Support, Product |
-| Tài chính/giao dịch | Có giao dịch pending, duplicate, thất thoát hoặc reconciliation risk? | Payments/Finance Owner, Business Owner |
-| Vận hành nội bộ | Nhân viên hoặc quy trình nội bộ nào bị chặn? | Operations Manager, Workplace/IT |
-| An toàn/bảo mật | Có dấu hiệu truy cập trái phép, mất dữ liệu hoặc integrity risk? | Security, Privacy, Legal theo policy |
-| Phụ thuộc kỹ thuật | Database, identity, network, queue, provider nào liên quan? | Service Owner, Technical Leads |
-| Hợp đồng/đối tác | SLA, support tier hoặc nghĩa vụ phối hợp nào bị kích hoạt? | Vendor/Partner Liaison, Procurement/Legal khi cần |
-| Quy định/tuân thủ | Có nghĩa vụ báo cáo hoặc lưu bằng chứng? | Compliance, Privacy, Legal theo quy trình |
-| Nguồn lực | Có cần mở rộng ca trực, chuyên gia hoặc continuity? | Incident Commander, Executive Sponsor |
+| Customer/user | Who cannot log in, purchase, access, or complete tasks? | Business Owner, Support, Product |
+| Financial/transactional | Are there pending, duplicate, or lost transactions, or reconciliation risk? | Payments/Finance Owner, Business Owner |
+| Internal operations | Which employees or internal processes are blocked? | Operations Manager, Workplace/IT |
+| Safety/security | Are there signs of unauthorized access, data loss, or integrity risk? | Security, Privacy, Legal per policy |
+| Technical dependencies | Which databases, identity, network, queues, or providers are involved? | Service Owner, Technical Leads |
+| Contracts/partners | Which SLAs, support tiers, or coordination obligations are triggered? | Vendor/Partner Liaison, Procurement/Legal as needed |
+| Regulatory/compliance | Are there reporting or evidence preservation obligations? | Compliance, Privacy, Legal per procedure |
+| Resources | Do we need shift expansion, specialists, or continuity measures? | Incident Commander, Executive Sponsor |
 
-Không phải mọi incident đều cần mọi vai trò. Kích hoạt theo bằng chứng, phạm vi, severity và policy; ghi rõ vai trò nào chưa cần và trigger nào sẽ bổ sung họ.
+Not every incident requires every role. Activate roles based on evidence, scope, severity, and policy; clearly record which roles are not yet needed and what triggers will bring them in.
 
-### 3.3. Mức độ ảnh hưởng quyết định độ rộng audience
+### 3.3. Impact Level Determines Audience Breadth
 
-Severity cao thường cần mở rộng nhóm cần biết và tăng nhịp cập nhật. Tuy nhiên, severity không tự động cấp quyền quyết định cho mọi người được thêm vào bridge.
+High severity usually requires expanding the need-to-know group and increasing update cadence. However, severity does not automatically grant decision authority to everyone added to the bridge.
 
-| Tình trạng | Need to know | Need to decide | Need to act |
+| Situation | Need to Know | Need to Decide | Need to Act |
 | --- | --- | --- | --- |
-| Một component nội bộ degraded, workaround sẵn có | On-call, service owner, nhóm phụ thuộc trực tiếp | Domain owner nếu thay đổi/risk vượt ngưỡng | Nhóm kỹ thuật được giao |
-| Nhiều người dùng không truy cập được | Command team, Business Owner, Support lead, service owners liên quan | Business/Technical owners cho workaround và mitigation | Incident workstreams, Support |
-| Major incident ảnh hưởng nhiều dịch vụ/vùng | Executive liaison, Security/Legal nếu có trigger, các đơn vị phụ thuộc trọng yếu | Người có delegation về continuity, risk, customer/business policy | Các workstream, business operations, communications |
-| Suspected security/privacy incident | Security và các vai trò bắt buộc theo policy; hạn chế audience chi tiết | Security/Privacy/Legal owners theo thẩm quyền | Incident responders được Security cho phép |
+| Single internal component degraded, workaround available | On-call, service owner, direct dependent teams | Domain owner if change/risk exceeds threshold | Assigned technical team |
+| Many users unable to access | Command team, Business Owner, Support lead, relevant service owners | Business/Technical owners for workarounds and mitigation | Incident workstreams, Support |
+| Major incident affecting multiple services/regions | Executive liaison, Security/Legal if triggered, critical dependent units | Holders of delegation for continuity, risk, customer/business policy | Workstreams, business operations, communications |
+| Suspected security/privacy incident | Security and mandatory roles per policy; restrict detailed audience | Security/Privacy/Legal owners per authority | Incident responders authorized by Security |
 
-Đây là định hướng, không phải severity policy thay thế. Dùng định nghĩa severity và escalation của tổ chức.
+This is guidance, not a replacement for severity policy. Use the organization's severity definitions and escalation rules.
 
-### 3.4. Không suy diễn audience từ tên nhóm
+### 3.4. Do Not Infer Audience from Group Names
 
-Một group có tên “All Engineering” có thể chứa hàng trăm người nhưng thiếu đúng service owner. Một mailing list “Leadership” có thể gồm nhiều lãnh đạo không có delegation cho quyết định đang cần. Một người trong Support có thể là người cần hành động, còn Support Director chỉ cần biết xu hướng và nguồn lực.
+A group named “All Engineering” may contain hundreds of people yet miss the actual service owner. A “Leadership” mailing list may include many leaders without delegation for the decision needed. One person in Support may need to act, while the Support Director only needs to know trends and resourcing.
 
-Luôn kiểm tra role và authority cụ thể. Khi chưa biết người đúng, gửi yêu cầu tìm owner qua đầu mối được quản lý và giao một người chịu trách nhiệm xác nhận.
+Always verify the specific role and authority. When the right person is not yet known, send an owner-lookup request through a managed point of contact and assign one person to confirm.
 
-## 4. Stakeholder map: biến danh sách người thành bản đồ trách nhiệm
+## 4. Stakeholder Map: Turning a People List into an Accountability Map
 
-### 4.1. Trường thông tin tối thiểu
+### 4.1. Minimum Fields
 
-Một stakeholder map có thể gồm:
+A stakeholder map can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Stakeholder ID | Mã role/group ổn định trong incident |
-| Role/team | Vai trò thực tế, không chỉ chức danh |
-| Service/business scope | Dịch vụ hoặc quy trình họ sở hữu |
+| Stakeholder ID | Stable role/group identifier during the incident |
+| Role/team | Actual operational role, not just job title |
+| Service/business scope | Service or process they own |
 | Audience purpose | Know / Decide / Act / Consult |
-| Decision authority | Loại quyết định được phép chốt và giới hạn |
-| Action responsibility | Task/workstream có thể nhận |
-| Impact relevance | Vì sao họ cần tham gia |
-| Primary contact | Contact/on-call đã được xác minh |
-| Backup/delegate | Người thay thế và điều kiện kích hoạt |
-| Preferred approved channel | Kênh được phép sử dụng |
-| Classification/access | Mức dữ liệu được phép nhận |
-| ACK/status | Chưa gửi, sent, delivered, acknowledged, accepted, unavailable |
-| Last verified | Thời điểm kiểm tra contact/authority |
-| Owner of mapping | Người cập nhật bản đồ trong incident |
+| Decision authority | Types of decisions authorized to finalize and limits |
+| Action responsibility | Tasks/workstreams they can take on |
+| Impact relevance | Why they need to be involved |
+| Primary contact | Verified contact/on-call |
+| Backup/delegate | Substitute and activation condition |
+| Preferred approved channel | Approved communication channel |
+| Classification/access | Data sensitivity level permitted |
+| ACK/status | Not sent, sent, delivered, acknowledged, accepted, unavailable |
+| Last verified | Time contact/authority was verified |
+| Owner of mapping | Person updating the map during the incident |
 
-Không đưa số điện thoại cá nhân, dữ liệu nhạy cảm hoặc thông tin xác thực vào tài liệu mở. Tham chiếu đến contact registry được bảo vệ.
+Do not put personal phone numbers, sensitive data, or credentials into open documents. Reference a protected contact registry.
 
-### 4.2. Ví dụ stakeholder map
+### 4.2. Example Stakeholder Map
 
-| Role | Purpose | Cần nhận thông tin | Có thể quyết định | Có thể hành động |
+| Role | Purpose | Needs to Receive | Can Decide | Can Act |
 | --- | --- | --- | --- | --- |
-| IC | Know + Decide + Act | Impact, severity, blockers, status | Ưu tiên và điều phối theo policy | Kích hoạt command, phân công |
-| Payments Owner | Know + Decide + Act | Pending/failed transactions, reconciliation risk | Retry/hold policy trong delegation | Điều phối reconciliation |
-| Database Lead | Know + Decide + Act | DB health, replication, write path | Mitigation DB trong phạm vi | Kiểm tra và thực hiện action |
-| Support Lead | Know + Act | Cohort ảnh hưởng, script, case volume | Phân bổ agent theo quyền | Điều phối support và báo số liệu |
-| Security Lead | Know + Decide + Act khi có trigger | Dấu hiệu compromise, evidence | Containment theo policy | Bảo toàn evidence, điều tra |
-| Executive Sponsor | Know + Decide khi escalation | Business impact, options, risk | Nguồn lực/risk/continuity theo delegation | Gỡ blocker tổ chức |
-| Communications Lead | Know + Act | Facts, audience, approved decision | Duyệt nội dung theo authority | Phát thông báo và theo dõi ACK |
+| IC | Know + Decide + Act | Impact, severity, blockers, status | Priorities and coordination per policy | Activate command, assign work |
+| Payments Owner | Know + Decide + Act | Pending/failed transactions, reconciliation risk | Retry/hold policy within delegation | Coordinate reconciliation |
+| Database Lead | Know + Decide + Act | DB health, replication, write path | DB mitigation within scope | Inspect and execute actions |
+| Support Lead | Know + Act | Affected cohort, script, case volume | Allocate agents within authority | Coordinate support and report metrics |
+| Security Lead | Know + Decide + Act when triggered | Compromise indicators, evidence | Containment per policy | Preserve evidence, investigate |
+| Executive Sponsor | Know + Decide on escalation | Business impact, options, risk | Resources/risk/continuity per delegation | Clear organizational blockers |
+| Communications Lead | Know + Act | Facts, audience, approved decision | Approve content within authority | Publish updates and track ACK |
 
-### 4.3. Quy trình lập map trong 5 bước
+### 4.3. Five-Step Mapping Process
 
-1. **Xác định capability bị ảnh hưởng:** service, region, tenant, operation và business process.
-2. **Liệt kê owner theo dependency:** service owner, technical owner, business owner, security owner, vendor liaison.
-3. **Gắn mục đích audience:** mỗi role cần biết, quyết định, hành động hay tham vấn điều gì.
-4. **Xác minh người và backup:** on-call schedule, delegate, contact path, timezone và quyền truy cập.
-5. **Review theo thay đổi impact:** thêm/bớt audience khi scope thay đổi; ghi lý do và thời điểm.
+1. **Identify affected capabilities:** service, region, tenant, operation, and business process.
+2. **List owners by dependency:** service owner, technical owner, business owner, security owner, vendor liaison.
+3. **Tag audience purpose:** what each role needs to know, decide, act on, or be consulted on.
+4. **Verify people and backups:** on-call schedule, delegate, contact path, timezone, and access permissions.
+5. **Review as impact changes:** add/remove audiences when scope shifts; record the reason and timestamp.
 
-Stakeholder map là tài liệu sống trong incident. Không nên giữ nguyên danh sách ban đầu nếu phạm vi tác động mở rộng hoặc thu hẹp.
+The stakeholder map is a living document during an incident. Do not keep the initial list static if the blast radius expands or narrows.
 
-## 5. Xác định ai có quyền quyết định
+## 5. Determining Who Has Decision Authority
 
-### 5.1. Quyền quyết định gắn với loại quyết định
+### 5.1. Decision Authority Is Tied to Decision Type
 
-Không tồn tại một “người quyết định tất cả” trong mọi incident. IC điều phối và duy trì command; domain owner chịu trách nhiệm quyết định chuyên môn trong phạm vi; Business Owner chốt chính sách nghiệp vụ; Security owner quản lý các quyết định security theo policy; executive có thể chấp thuận nguồn lực hoặc rủi ro vượt ngưỡng delegation.
+There is no single “decider of everything” in every incident. The IC coordinates and maintains command; domain owners own specialist decisions within scope; the Business Owner finalizes business policy; the Security owner manages security decisions per policy; executives may approve resources or risks exceeding delegated thresholds.
 
-| Loại quyết định | Decision owner thường gặp | Người cần tham vấn | Ví dụ |
+| Decision Type | Common Decision Owner | Roles to Consult | Example |
 | --- | --- | --- | --- |
-| Severity, command cadence, escalation | IC theo incident policy | Technical/Business Liaisons | Nâng severity, mở thêm workstream |
-| Rollback/mitigation kỹ thuật | Service/Technical Owner theo change authority | IC, SRE, Security nếu liên quan | Rollback release, disable feature |
-| Thay đổi nghiệp vụ/workaround | Business Owner | Product, Support, Finance, Legal khi cần | Tạm dừng retry, xử lý đơn pending |
-| Security containment | Security Incident Lead theo policy | Service Owner, IC, Privacy/Legal | Cô lập credential/endpoint |
-| Privacy/legal notification assessment | Privacy/Legal/Compliance authority | Security, Business Owner | Đánh giá nghĩa vụ thông báo |
-| Huy động nguồn lực/continuity | Executive hoặc continuity authority | IC, Business Owner | Gọi thêm chuyên gia, kích hoạt BCP |
-| Nội dung thông báo | Communications approver được chỉ định | Domain owners, Legal/Security nếu cần | Phát staff update |
+| Severity, command cadence, escalation | IC per incident policy | Technical/Business Liaisons | Upgrade severity, open another workstream |
+| Technical rollback/mitigation | Service/Technical Owner per change authority | IC, SRE, Security if relevant | Roll back release, disable feature |
+| Business change/workaround | Business Owner | Product, Support, Finance, Legal as needed | Pause retries, handle pending orders |
+| Security containment | Security Incident Lead per policy | Service Owner, IC, Privacy/Legal | Isolate credential/endpoint |
+| Privacy/legal notification assessment | Privacy/Legal/Compliance authority | Security, Business Owner | Assess notification obligations |
+| Resource mobilization/continuity | Executive or continuity authority | IC, Business Owner | Call in additional specialists, activate BCP |
+| Update content | Designated communications approver | Domain owners, Legal/Security if needed | Publish staff update |
 
-Các vai trò và ranh giới phải khớp policy nội bộ. Khi quyền hạn chưa rõ, dừng trước hành động có tác động cao, escalation tới authority đã định và chọn biện pháp tạm thời an toàn trong phạm vi được phép.
+Roles and boundaries must match internal policy. When authority is unclear, pause before high-impact actions, escalate to defined authority, and choose a safe temporary measure within permitted bounds.
 
-### 5.2. Phân biệt IC, approver, executor và verifier
+### 5.2. Distinguishing IC, Approver, Executor, and Verifier
 
-- **IC:** giữ bức tranh tổng thể, xác định ưu tiên, điều phối và theo dõi quyết định.
-- **Approver/Decision Owner:** chấp thuận lựa chọn trong phạm vi authority.
-- **Executor/Action Owner:** thực hiện hành động và báo kết quả.
-- **Verifier:** kiểm tra bằng chứng cho thấy kết quả đạt tiêu chí.
-- **Scribe:** ghi lại nội dung, thời điểm, authority và evidence reference.
+- **IC:** holds the overall picture, sets priorities, coordinates, and tracks decisions.
+- **Approver/Decision Owner:** approves an option within authority.
+- **Executor/Action Owner:** executes the action and reports the outcome.
+- **Verifier:** checks evidence showing the result meets criteria.
+- **Scribe:** records content, timestamp, authority, and evidence reference.
 
-Một người có thể giữ nhiều vai trò trong sự cố nhỏ, nhưng phải nói rõ vai trò họ đang thực hiện. Người thực hiện thay đổi không nên tự coi hành động của mình đã được phê duyệt chỉ vì họ là chuyên gia kỹ thuật. Nếu policy yêu cầu kiểm tra độc lập, phải có verifier riêng.
+One person may hold multiple roles in a small incident, but they must state clearly which role they are acting in. An executor must not treat their own change as approved merely because they are a technical specialist. If policy requires independent verification, a separate verifier must be assigned.
 
-### 5.3. Không có phản hồi không có nghĩa là được chấp thuận
+### 5.3. No Response Does Not Mean Approval
 
-Im lặng, đã xem tin, emoji hoặc ACK không phải approval trừ khi policy quy định rõ. Khi người có quyền không phản hồi:
-1. Nhắc lại decision request với deadline và impact của việc chậm.
-2. Liên hệ delegate/backup đã xác định.
-3. Escalate tới authority tiếp theo.
-4. Duy trì biện pháp tạm thời an toàn đã được cho phép.
-5. Ghi rõ quyết định chưa được đưa ra và rủi ro còn lại.
+Silence, read receipts, emoji, or ACK are not approval unless policy explicitly defines them as such. When the decision authority does not respond:
+1. Re-send the decision request with the deadline and impact of delay.
+2. Contact the identified delegate/backup.
+3. Escalate to the next authority.
+4. Maintain an authorized safe interim measure.
+5. Record explicitly that the decision has not been made and note the remaining risk.
 
-Không tự biến “không có câu trả lời” thành quyền tự chấp thuận thay đổi.
+Never turn “no answer” into self-approval of a change.
 
-### 5.4. Decision brief mẫu
+### 5.4. Sample Decision Brief
 
 ~~~text
 [DECISION REQUEST]
@@ -276,50 +276,50 @@ Recorded by / timestamp UTC:
 Who must be informed:
 ~~~
 
-Brief nên ngắn đủ để người có quyền đọc và chốt trong thời gian phù hợp. Tài liệu phân tích chi tiết có thể đính kèm qua kho được phép, nhưng phần câu hỏi và hệ quả phải xuất hiện ngay trong thông điệp.
+The brief should be short enough for the authority to read and decide within the available time. Detailed analysis documents can be attached via an approved repository, but the question and consequences must appear directly in the message.
 
-## 6. Giao hành động và xác nhận ownership
+## 6. Assigning Actions and Confirming Ownership
 
-### 6.1. Một action, một accountable owner
+### 6.1. One Action, One Accountable Owner
 
-Action tốt không phải một câu “điều tra nguyên nhân”. Nó xác định:
-- Động từ và đối tượng cụ thể.
-- Phạm vi, cohort, region hoặc component.
-- Bằng chứng/đầu ra mong đợi.
-- Owner chịu trách nhiệm.
-- Deadline hoặc checkpoint UTC.
-- Dependency, access và người cần hỗ trợ.
-- Stop condition và escalation trigger.
-- Cách xác nhận hoàn tất.
+A good action is not “investigate root cause.” It specifies:
+- Concrete verb and object.
+- Scope, cohort, region, or component.
+- Expected evidence/output.
+- Accountable owner.
+- Deadline or UTC checkpoint.
+- Dependencies, access, and supporting people.
+- Stop condition and escalation trigger.
+- How completion will be verified.
 
-Ví dụ yếu:
-> Platform team xem lại queue.
+Weak example:
+> Platform team look into the queue.
 
-Ví dụ rõ:
-> Queue On-call (owner: Linh/role Payments Queue On-call) kiểm tra oldest-message age và consumer lag của queue checkout-prod trong 5 phút gần nhất; gửi hai metric, timestamp UTC và nhận định backlog có tiếp tục tăng hay không trước 09:32 UTC. Nếu backlog vượt ngưỡng vận hành, báo IC ngay và không purge/replay message khi chưa có approval của Payments Owner.
+Clear example:
+> Queue On-call (owner: Linh / role Payments Queue On-call) check oldest-message age and consumer lag on queue checkout-prod over the last 5 minutes; post both metrics, UTC timestamp, and assessment of whether backlog is still growing before 09:32 UTC. If backlog exceeds the operational threshold, notify IC immediately and do not purge/replay messages without Payments Owner approval.
 
-Ví dụ dùng role thay tên cá nhân trong tài liệu học. Trong incident thật, dùng danh tính từ on-call registry và kênh được duyệt.
+Examples use roles instead of personal names in learning materials. In a real incident, use identities from the on-call registry and approved channels.
 
-### 6.2. Action lifecycle
+### 6.2. Action Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["IC / Lead tạo action"] --> B["Chỉ định một owner"]
-    B --> C["Owner ACK và xác nhận scope"]
-    C --> D{"Có thể nhận task?"}
-    D -- "Không" --> E["Báo blocker, reassign/escalate"]
+    A["IC / Lead creates action"] --> B["Assign one owner"]
+    B --> C["Owner ACKs and confirms scope"]
+    C --> D{"Can take the task?"}
+    D -- "No" --> E["Report blocker, reassign/escalate"]
     E --> B
-    D -- "Có" --> F["Thực hiện và cập nhật evidence"]
-    F --> G{"Đạt acceptance criteria?"}
-    G -- "Chưa" --> H["Báo kết quả/risks, đề xuất next action"]
+    D -- "Yes" --> F["Execute and update evidence"]
+    F --> G{"Acceptance criteria met?"}
+    G -- "Not yet" --> H["Report results/risks, propose next action"]
     H --> F
-    G -- "Đạt" --> I["Verifier/Lead xác nhận"]
-    I --> J["Scribe đóng action và liên kết evidence"]
+    G -- "Met" --> I["Verifier/Lead confirms"]
+    I --> J["Scribe closes action and links evidence"]
 ~~~
 
-ACK cần thể hiện owner đã nhận trách nhiệm và hiểu scope. Nếu owner không đủ quyền hoặc năng lực, phải nói rõ để reassign; không để action nằm ở trạng thái “assigned” nhưng không ai thực sự nhận.
+An ACK must show that the owner has accepted accountability and understands the scope. If the owner lacks authority or capacity, they must state it clearly so it can be reassigned; do not leave an action in “assigned” state when no one has actually taken it.
 
-### 6.3. Action request mẫu
+### 6.3. Sample Action Request
 
 ~~~text
 [ACTION REQUEST]
@@ -336,118 +336,118 @@ ACK requested by:
 Status: PENDING / ACCEPTED / IN_PROGRESS / BLOCKED / DONE / VERIFIED
 ~~~
 
-### 6.4. Trạng thái không được đánh đồng
+### 6.4. Statuses That Must Not Be Conflated
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| SENT | Thông điệp đã được gửi từ hệ thống |
-| DELIVERED | Hệ thống báo đã chuyển tới thiết bị/tài khoản |
-| ACKNOWLEDGED | Người nhận xác nhận đã đọc/nhận |
-| ACCEPTED | Owner nhận trách nhiệm thực hiện task |
-| IN_PROGRESS | Công việc đang diễn ra |
-| BLOCKED | Có blocker được nêu rõ và cần xử lý |
-| DONE | Owner báo đã hoàn thành |
-| VERIFIED | Evidence/acceptance criteria đã được người có trách nhiệm xác nhận |
+| SENT | Message was dispatched by the system |
+| DELIVERED | System reports delivery to device/account |
+| ACKNOWLEDGED | Recipient confirmed reading/receiving |
+| ACCEPTED | Owner accepted responsibility for executing the task |
+| IN_PROGRESS | Work is underway |
+| BLOCKED | A clear blocker exists and needs handling |
+| DONE | Owner reports completion |
+| VERIFIED | Evidence/acceptance criteria confirmed by responsible verifier |
 
-Delivered không chứng minh người đã đọc. Acknowledged không chứng minh task được nhận. Done không chứng minh service đã phục hồi. Dùng trạng thái phù hợp để IC biết cần follow-up gì.
+Delivered does not prove read. Acknowledged does not prove task acceptance. Done does not prove service recovery. Use accurate statuses so the IC knows what follow-up is required.
 
-## 7. Ma trận audience theo vai trò và loại thông điệp
+## 7. Audience Matrix by Role and Message Type
 
-### 7.1. Ví dụ ma trận truyền thông nội bộ
+### 7.1. Example Internal Communications Matrix
 
-| Audience | Mục tiêu | Nội dung cần nhận | Thông điệp/nhịp phù hợp | Phản hồi cần có |
+| Audience | Objective | Information Needed | Appropriate Message/Cadence | Response Needed |
 | --- | --- | --- | --- | --- |
-| Core Incident Command | Điều phối chung | Impact, facts, unknowns, decisions, actions, risks | Bridge/workspace liên tục theo cadence incident | ACK, decision, action status |
-| Technical workstreams | Điều tra/mitigation | Component, evidence, hypothesis, task, stop condition | Workstream channel và checkpoint | Evidence, blockers, next ETA |
-| Business Owner/Operations | Giữ hoạt động nghiệp vụ | Cohort, transaction state, workaround, customer impact | Decision brief khi cần chốt; status theo mốc | Approval/decline, business impact |
-| Customer Support | Hướng dẫn người dùng | Affected cohort, approved script, escalation path | Bản hướng dẫn có version; update khi thay đổi | ACK, case trend, confusing cases |
-| Security/Privacy/Legal | Quản lý rủi ro chuyên biệt | Facts liên quan, evidence reference, scope, uncertainty | Restricted channel theo policy | Assessment, containment/notification decision |
-| Executive Sponsor | Quyết định cấp tổ chức | Business impact, options, risk, resource need, trend | Brief ngắn tại trigger và checkpoint | Decision/resource commitment |
-| Managers của nhóm liên quan | Điều phối nhân sự | Vai trò cần trực, workload, expected duration nếu có căn cứ | Role-based update, tránh broadcast chi tiết | Staffing/backup ACK |
-| Scribe/Incident Coordinator | Bảo đảm records | Tất cả decision/action và timestamp | Source of truth | Record completeness, handoff |
+| Core Incident Command | Overall coordination | Impact, facts, unknowns, decisions, actions, risks | Continuous bridge/workspace per incident cadence | ACK, decision, action status |
+| Technical workstreams | Investigation/mitigation | Component, evidence, hypothesis, task, stop condition | Workstream channel and checkpoints | Evidence, blockers, next ETA |
+| Business Owner/Operations | Maintain business operations | Cohort, transaction state, workaround, customer impact | Decision brief when needed; milestone status | Approval/decline, business impact |
+| Customer Support | Guide users | Affected cohort, approved script, escalation path | Versioned guidance; update on change | ACK, case trend, confusing cases |
+| Security/Privacy/Legal | Manage specialized risk | Relevant facts, evidence reference, scope, uncertainty | Restricted channel per policy | Assessment, containment/notification decision |
+| Executive Sponsor | Organization-level decisions | Business impact, options, risk, resource need, trend | Short brief at triggers and checkpoints | Decision/resource commitment |
+| Managers of involved teams | Staffing coordination | Roles needed on duty, workload, expected duration if evidenced | Role-based update, avoid detailed broadcasts | Staffing/backup ACK |
+| Scribe/Incident Coordinator | Ensure records | All decisions/actions and timestamps | Source of truth | Record completeness, handoff |
 
-### 7.2. Điều chỉnh thông điệp theo audience
+### 7.2. Tailoring the Message to the Audience
 
-Cùng một sự kiện có thể cần nhiều cách diễn đạt:
-- Kỹ sư cần component, metric, query/evidence reference và action.
-- Business Owner cần transaction/customer impact, lựa chọn và risk.
-- Executive cần xu hướng, mức ảnh hưởng, quyết định và nguồn lực cần thiết.
-- Support cần ai bị ảnh hưởng, điều gì được phép nói và khi nào escalates.
-- Security cần evidence, phạm vi truy cập, integrity và chain of custody theo policy.
+The same event may require different framing:
+- Engineers need component, metrics, query/evidence references, and actions.
+- Business Owners need transaction/customer impact, options, and risk.
+- Executives need trend, impact level, decisions, and resources required.
+- Support needs who is affected, what may be said, and when to escalate.
+- Security needs evidence, access scope, integrity, and chain of custody per policy.
 
-Không làm thay đổi sự thật giữa các phiên bản. Chỉ thay đổi độ sâu, ngôn ngữ và câu hỏi dành cho từng audience.
+Do not alter the facts across versions. Change only the depth, language, and questions directed to each audience.
 
-### 7.3. Need-to-know không có nghĩa là giấu thông tin cần thiết
+### 7.3. Need-to-Know Does Not Mean Withholding Necessary Information
 
-Nguyên tắc need-to-know giúp giới hạn dữ liệu theo vai trò và mục đích, đặc biệt với PII, credentials, security findings hoặc thông tin pháp lý. Nó không được dùng để loại một owner có trách nhiệm ra khỏi quyết định hoặc ngăn responder nhận evidence cần thiết.
+The need-to-know principle restricts data by role and purpose, especially for PII, credentials, security findings, or legal information. It must not be used to exclude an accountable owner from a decision or block responders from receiving needed evidence.
 
-Nếu chưa chắc người nhận có quyền xem dữ liệu:
-- Gửi thông báo tối thiểu với Incident ID và mô tả không nhạy cảm.
-- Tham chiếu evidence trong kho hạn chế quyền.
-- Xin xác nhận từ Data/Security Owner theo policy.
-- Ghi lại ai được cấp quyền, mục đích và thời điểm.
+If unsure whether a recipient is authorized to view certain data:
+- Send a minimal notice with the Incident ID and a non-sensitive description.
+- Reference evidence in an access-restricted store.
+- Request confirmation from the Data/Security Owner per policy.
+- Record who was granted access, for what purpose, and when.
 
-## 8. Nhịp cập nhật và điều kiện mở rộng audience
+## 8. Update Cadence and Audience Expansion Conditions
 
-### 8.1. Thiết lập cadence theo tốc độ incident
+### 8.1. Set Cadence by Incident Pace
 
-Không có một chu kỳ cập nhật duy nhất cho mọi sự cố. Cadence phụ thuộc severity, tốc độ thay đổi impact, nhu cầu quyết định và policy nội bộ.
+There is no single update interval for all incidents. Cadence depends on severity, rate of impact change, decision needs, and internal policy.
 
-Cần xác định:
+Define:
 - Core command checkpoint.
 - Workstream update cadence.
 - Business/executive update cadence.
-- Support/staff update trigger.
-- Sự kiện khiến phải cập nhật ngay, không chờ checkpoint.
-- Người chịu trách nhiệm gửi và ghi nhận ACK.
+- Support/staff update triggers.
+- Events that require an immediate update without waiting for the checkpoint.
+- Person responsible for sending and recording ACKs.
 
-Trigger cập nhật ngay có thể gồm:
-- Severity tăng/giảm.
-- Impact mở rộng sang region, tenant hoặc business process khác.
-- Phát hiện dữ kiện làm thay đổi giả thuyết chính.
-- Mitigation bắt đầu, thất bại hoặc gây side effect.
-- Cần quyết định trước một deadline.
-- Có thay đổi về customer guidance hoặc workaround.
-- Phát hiện security/privacy concern.
-- Khôi phục được xác nhận hoặc xuất hiện regression.
+Immediate update triggers may include:
+- Severity increase/decrease.
+- Impact expanding to another region, tenant, or business process.
+- Discovery of a fact that changes the primary hypothesis.
+- Mitigation starting, failing, or causing side effects.
+- A decision needed before a deadline.
+- A change in customer guidance or workaround.
+- Discovery of a security/privacy concern.
+- Verified recovery or occurrence of a regression.
 
-### 8.2. Khi nào thêm hoặc bỏ audience?
+### 8.2. When to Add or Remove an Audience
 
-Thêm audience khi:
-- Một dependency mới bị ảnh hưởng.
-- Scope vượt qua boundary dịch vụ hoặc đơn vị.
-- Cần authority mới để quyết định.
-- Có trigger security, privacy, compliance hoặc continuity.
-- Một nhóm phải thay đổi hoạt động hoặc hướng dẫn người dùng.
+Add an audience when:
+- A new dependency is affected.
+- Scope crosses a service or organizational boundary.
+- A new decision authority is needed.
+- A security, privacy, compliance, or continuity trigger occurs.
+- A team must change its operations or user guidance.
 
-Bỏ khỏi cadence chi tiết khi:
-- Vai trò không còn cần hành động hoặc quyết định.
-- Scope đã thu hẹp và họ chỉ cần final/periodic status.
-- Workstream đã bàn giao và owner mới ACK.
-- Dữ liệu chi tiết không còn cần chia sẻ.
+Remove from detailed cadence when:
+- The role no longer needs to act or decide.
+- Scope has narrowed and they only need final/periodic status.
+- A workstream has handed off and the new owner has ACK'd.
+- Detailed data no longer needs to be shared.
 
-Không xóa người khỏi records hoặc che giấu lịch sử. Điều chỉnh subscription/attendance và ghi lý do.
+Do not delete people from records or hide history. Adjust subscriptions/attendance and record the reason.
 
-### 8.3. Không để người nhận tự đoán deadline
+### 8.3. Do Not Make Recipients Guess Deadlines
 
-Nếu yêu cầu phản hồi trước 09:35 UTC, ghi rõ timezone. Nếu deadline phụ thuộc sự kiện, nêu trigger. Nếu chỉ cần biết, nói “FYI, không yêu cầu hành động”. Nếu cần quyết định, dùng từ “DECISION REQUIRED”. Nếu cần action, ghi owner và acceptance criteria.
+If a response is needed before 09:35 UTC, state the timezone explicitly. If a deadline is event-dependent, state the trigger. If it is informational only, state “FYI, no action required.” If a decision is needed, use “DECISION REQUIRED.” If an action is needed, state the owner and acceptance criteria.
 
-## 9. Cấu trúc thông điệp nội bộ có thể hành động
+## 9. Actionable Internal Message Structures
 
-### 9.1. Status update tối thiểu
+### 9.1. Minimum Status Update
 
-Một status update hữu ích có:
-1. Incident ID, severity, timestamp UTC.
-2. Dịch vụ và phạm vi ảnh hưởng đã xác minh.
-3. Facts, unknowns và confidence.
-4. Mitigation/action đang diễn ra.
-5. Decision cần chốt hoặc action cần nhận.
-6. Owner và deadline/checkpoint.
-7. Next update time và source of truth.
+A useful status update includes:
+1. Incident ID, severity, UTC timestamp.
+2. Affected service and verified impact scope.
+3. Facts, unknowns, and confidence.
+4. Ongoing mitigation/actions.
+5. Decisions to finalize or actions to accept.
+6. Owner and deadline/checkpoint.
+7. Next update time and source of truth.
 
-Không đưa ETA phục hồi nếu chưa có evidence đủ tin cậy. Có thể nói rõ “chưa có ETA đáng tin cậy” và cho biết mốc cập nhật tiếp theo.
+Do not provide a recovery ETA if there is not sufficiently reliable evidence. State clearly “no reliable ETA yet” and give the next update milestone.
 
-### 9.2. Mẫu thông báo cho người cần biết
+### 9.2. Template for Need-to-Know Update
 
 ~~~text
 [INTERNAL INCIDENT UPDATE — FYI]
@@ -463,7 +463,7 @@ Next update:
 Source of truth:
 ~~~
 
-### 9.3. Mẫu yêu cầu quyết định
+### 9.3. Template for Decision Request
 
 ~~~text
 [DECISION REQUIRED]
@@ -480,7 +480,7 @@ If no response:
 Decision record location:
 ~~~
 
-### 9.4. Mẫu yêu cầu hành động
+### 9.4. Template for Action Request
 
 ~~~text
 [ACTION REQUIRED]
@@ -496,7 +496,7 @@ ACK required:
 Update location:
 ~~~
 
-### 9.5. Mẫu cập nhật cho lãnh đạo
+### 9.5. Template for Executive Update
 
 ~~~text
 [EXECUTIVE BRIEF]
@@ -512,7 +512,7 @@ Next update:
 Incident Commander / liaison:
 ~~~
 
-### 9.6. Mẫu bàn giao audience và trách nhiệm
+### 9.6. Template for Audience and Responsibility Handoff
 
 ~~~text
 [COMMUNICATION HANDOFF]
@@ -529,74 +529,74 @@ Incoming owner ACK:
 Scribe record reference:
 ~~~
 
-## 10. RACI và decision/action register
+## 10. RACI and Decision/Action Registers
 
-### 10.1. RACI minh họa
+### 10.1. Illustrative RACI
 
-RACI dùng để làm rõ trách nhiệm cho một hoạt động. Nó không thay thế delegation hoặc incident policy. Mỗi hoạt động nên có một accountable role rõ ràng; có thể có nhiều người Responsible, Consulted hoặc Informed tùy cấu trúc.
+RACI clarifies responsibilities for an activity. It does not replace delegation or incident policy. Each activity should have one clear accountable role; there may be multiple Responsible, Consulted, or Informed roles depending on structure.
 
-| Hoạt động | IC | Technical Lead | Business Owner | Security Lead | Comms Lead | Scribe |
+| Activity | IC | Technical Lead | Business Owner | Security Lead | Comms Lead | Scribe |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định severity/command cadence | A/R | C | C | C khi có trigger | I | R ghi nhận |
-| Điều tra kỹ thuật | I | A | I | C | I | I |
-| Mitigation kỹ thuật | C | A/R theo authority | C nếu ảnh hưởng nghiệp vụ | C/A nếu security scope | I | R ghi nhận |
-| Chọn workaround nghiệp vụ | C | C | A/R | C khi liên quan | C | R ghi nhận |
-| Security containment | C | C | I/C | A/R theo policy | I/C | R ghi nhận |
-| Executive escalation | A/R điều phối | C | C | C | I | R ghi nhận |
-| Soạn staff update | C | C xác minh facts | C xác minh business impact | C khi liên quan | A/R | I |
-| Giao/đóng action | A về điều phối | R theo workstream | R theo business task | R theo security task | R theo comms task | R ghi nhận |
+| Determine severity/command cadence | A/R | C | C | C when triggered | I | R record |
+| Technical investigation | I | A | I | C | I | I |
+| Technical mitigation | C | A/R per authority | C if business impact | C/A if security scope | I | R record |
+| Select business workaround | C | C | A/R | C when relevant | C | R record |
+| Security containment | C | C | I/C | A/R per policy | I/C | R record |
+| Executive escalation | A/R coordinate | C | C | C | I | R record |
+| Draft staff update | C | C verify facts | C verify business impact | C when relevant | A/R | I |
+| Assign/close actions | A for coordination | R by workstream | R by business task | R by security task | R by comms task | R record |
 
-RACI không có nghĩa IC có thể phê duyệt mọi thay đổi kỹ thuật, hoặc Communications Lead có thể tự công bố mọi nội dung. Kiểm tra policy cho từng quyết định có rủi ro cao.
+RACI does not mean the IC can approve every technical change, or that the Communications Lead can publish any content unilaterally. Check policy for every high-risk decision.
 
-### 10.2. Decision register mẫu
+### 10.2. Sample Decision Register
 
-| Decision ID | Câu hỏi | Owner/authority | Deadline UTC | Trạng thái | Kết quả/điều kiện |
+| Decision ID | Question | Owner/authority | Deadline UTC | Status | Outcome/conditions |
 | --- | --- | --- | --- | --- | --- |
-| D-01 | Có tạm dừng retry cohort pending? | Payments Business Owner | 09:35 | PENDING | Chờ reconciliation evidence |
-| D-02 | Có rollback release mới? | Service Owner | 09:40 | APPROVED | Rollback theo change procedure |
-| D-03 | Có kích hoạt Security Incident? | Security Lead | 09:30 | UNDER_ASSESSMENT | Chờ kiểm tra access evidence |
+| D-01 | Pause retry for pending cohort? | Payments Business Owner | 09:35 | PENDING | Awaiting reconciliation evidence |
+| D-02 | Roll back new release? | Service Owner | 09:40 | APPROVED | Rollback per change procedure |
+| D-03 | Declare Security Incident? | Security Lead | 09:30 | UNDER_ASSESSMENT | Awaiting access evidence check |
 
-Đây là ví dụ minh họa. Mọi record thực tế cần Incident ID, timestamp, người chốt, scope, rationale và người được thông báo.
+This is an illustrative example. Every real record needs Incident ID, timestamp, decider, scope, rationale, and who was informed.
 
-### 10.3. Action register mẫu
+### 10.3. Sample Action Register
 
 | Action ID | Task | Owner | Due UTC | ACK | Status/evidence |
 | --- | --- | --- | --- | --- | --- |
-| A-01 | Đo queue backlog và consumer lag | Payments Queue On-call | 09:32 | Yes | IN_PROGRESS |
-| A-02 | Đối chiếu trạng thái giao dịch pending | Payments Operations | 09:35 | Yes | PENDING |
-| A-03 | Xác minh rollback readiness | Service Owner | 09:38 | Yes | IN_PROGRESS |
-| A-04 | Chuẩn bị Support script theo decision | Support Lead | 09:42 | No | WAITING_ACK |
+| A-01 | Measure queue backlog and consumer lag | Payments Queue On-call | 09:32 | Yes | IN_PROGRESS |
+| A-02 | Reconcile pending transaction state | Payments Operations | 09:35 | Yes | PENDING |
+| A-03 | Verify rollback readiness | Service Owner | 09:38 | Yes | IN_PROGRESS |
+| A-04 | Prepare Support script per decision | Support Lead | 09:42 | No | WAITING_ACK |
 
-Action register phải có owner chịu trách nhiệm và evidence. Không dùng bảng này để thay thế ticketing lâu dài nếu tổ chức yêu cầu hệ thống quản lý công việc chính thức.
+An action register must have an accountable owner and evidence. Do not use this table to replace long-term ticketing if the organization requires an official work management system.
 
-## 11. Escalation khi thiếu owner, thiếu ACK hoặc chậm quyết định
+## 11. Escalation When Owner Is Missing, ACK Is Missing, or Decisions Are Delayed
 
-### 11.1. Ba loại blocker
+### 11.1. Three Types of Blockers
 
-- **Không tìm được đúng owner:** service/dependency ownership chưa rõ hoặc contact registry cũ.
-- **Owner không ACK/không nhận task:** không liên lạc được, thiếu quyền, quá tải hoặc không thuộc phạm vi.
-- **Decision bị chậm:** authority đã nhận yêu cầu nhưng chưa chốt, hoặc chưa xác định được người có quyền.
+- **Cannot find the right owner:** service/dependency ownership is unclear or contact registry is stale.
+- **Owner does not ACK / does not accept task:** unreachable, lacks authority, overloaded, or out of scope.
+- **Decision is delayed:** authority received the request but has not finalized, or the authorized person has not been identified.
 
-Mỗi blocker cần một người điều phối follow-up và deadline. Không để câu “đang chờ phản hồi” tồn tại mà không có escalation path.
+Each blocker needs a follow-up coordinator and deadline. Never leave “waiting for response” sitting without an escalation path.
 
-### 11.2. Escalation path
+### 11.2. Escalation Path
 
-1. Gửi tới primary role/contact qua kênh đã đăng ký.
-2. Nếu không ACK trong ngưỡng theo severity, gọi backup/delegate.
-3. Nếu backup không khả dụng hoặc authority không rõ, escalate theo service/incident policy tới manager hoặc duty authority.
-4. IC đánh giá impact của việc chậm, ghi risk và biện pháp tạm thời trong phạm vi được phép.
-5. Khi decision owner xuất hiện, trình bày lại câu hỏi, facts, deadline và trạng thái hiện tại; không giả định họ đã đọc lịch sử.
-6. Scribe ghi thời điểm escalation, người nhận và kết quả.
+1. Send to primary role/contact through the registered channel.
+2. If no ACK within the severity threshold, page backup/delegate.
+3. If backup is unavailable or authority is unclear, escalate per service/incident policy to manager or duty authority.
+4. IC assesses the impact of delay, records the risk, and applies an authorized interim measure.
+5. When the decision owner arrives, restate the question, facts, deadline, and current state; do not assume they read the history.
+6. Scribe records escalation time, recipient, and outcome.
 
-### 11.3. Khi không có người quyết định
+### 11.3. When No Decision Maker Is Available
 
-- Không tự nâng quyền cho người đang có mặt.
-- Xác định delegation hoặc emergency authority đã được phê duyệt.
-- Chọn biện pháp tạm thời có thể đảo ngược trong phạm vi quyền hiện có.
-- Nếu không có phương án an toàn được ủy quyền, escalate và nêu rõ rủi ro của việc chờ.
-- Ghi decision gap như một vấn đề governance cần cải tiến sau incident.
+- Do not unilaterally promote authority for someone present.
+- Identify approved delegation or emergency authority.
+- Choose a reversible interim measure within existing authority.
+- If no safe authorized option exists, escalate and state clearly the risk of waiting.
+- Log the decision gap as a governance issue to improve post-incident.
 
-### 11.4. Escalation message mẫu
+### 11.4. Sample Escalation Message
 
 ~~~text
 [ESCALATION — OWNER / DECISION UNAVAILABLE]
@@ -613,167 +613,167 @@ Requested response:
 Escalated by / timestamp:
 ~~~
 
-## 12. Quản lý tính nhất quán, bảo mật và lượng thông tin
+## 12. Managing Consistency, Confidentiality, and Information Volume
 
-### 12.1. Một source of truth
+### 12.1. One Source of Truth
 
-Status có thể được phát qua nhiều kênh, nhưng nội dung chuẩn cần có một nơi được chỉ định:
-- Incident record hoặc workspace chính.
+Status can be distributed across multiple channels, but canonical content needs one designated location:
+- Main incident record or workspace.
 - Decision register.
 - Action register.
 - Timeline.
 - Approved stakeholder update.
 
-Nếu kênh chat chỉ dùng để thông báo, hãy liên kết tới record có quyền truy cập phù hợp. Không để một bản brief trong email, một bản trong chat và một bản trong spreadsheet có severity hoặc ETA khác nhau.
+If chat channels are only for notifications, link to the record with appropriate access controls. Do not let an email brief, a chat message, and a spreadsheet show different severities or ETAs.
 
-### 12.2. Facts, hypotheses và unknowns
+### 12.2. Facts, Hypotheses, and Unknowns
 
-Dùng nhãn rõ:
-- **CONFIRMED:** được kiểm chứng từ evidence.
-- **HYPOTHESIS:** giải thích có thể đúng, đang kiểm tra.
-- **UNKNOWN:** chưa đủ dữ liệu.
-- **DECIDED:** đã có authority chốt.
-- **ACTION IN PROGRESS:** đang thực hiện.
-- **VERIFIED RECOVERY:** đã đạt recovery criteria và được xác nhận.
+Use clear labels:
+- **CONFIRMED:** verified from evidence.
+- **HYPOTHESIS:** plausible explanation being tested.
+- **UNKNOWN:** insufficient data.
+- **DECIDED:** finalized by authority.
+- **ACTION IN PROGRESS:** currently executing.
+- **VERIFIED RECOVERY:** recovery criteria met and confirmed.
 
-Không chuyển một giả thuyết trong kênh kỹ thuật thành thông tin chắc chắn khi gửi executive hoặc Support.
+Do not turn a hypothesis in an engineering channel into a certainty when sending to executives or Support.
 
-### 12.3. Phân loại và tối thiểu hóa dữ liệu
+### 12.3. Classification and Data Minimization
 
-- Chia sẻ đúng mức dữ liệu mà audience cần để thực hiện trách nhiệm.
-- Không gửi password, MFA code, token hoặc secret trong incident message.
-- Không đưa PII, payment details hoặc dữ liệu khách hàng vào broadcast.
-- Với Security/Privacy/Legal, dùng restricted channel và evidence reference theo policy.
-- Kiểm tra người nhận, group membership, guest access và retention trước khi gửi file.
-- Ghi lại việc cấp quyền ngoại lệ nếu policy cho phép.
+- Share the right level of data needed for the audience to perform its role.
+- Do not send passwords, MFA codes, tokens, or secrets in incident messages.
+- Do not put PII, payment details, or customer data into broadcasts.
+- For Security/Privacy/Legal, use restricted channels and evidence references per policy.
+- Check recipients, group membership, guest access, and retention before sending files.
+- Log exceptional access grants if policy allows.
 
-### 12.4. Tránh notification fatigue
+### 12.4. Avoiding Notification Fatigue
 
-- Dùng một update có cấu trúc thay vì nhiều tin ngắn không có nội dung mới.
-- Chỉ tag đúng role cần phản hồi.
-- Phân biệt FYI với DECISION REQUIRED và ACTION REQUIRED.
-- Không nhắc toàn bộ người nhận ở mỗi dòng trao đổi kỹ thuật.
-- Dùng digest hoặc checkpoint cho audience không trực tiếp xử lý.
-- Phát update ngay khi impact/decision thay đổi trọng yếu; không gửi lặp chỉ để tạo cảm giác đang làm việc.
+- Use one structured update instead of many short messages with no new content.
+- Tag only the roles that need to respond.
+- Distinguish FYI from DECISION REQUIRED and ACTION REQUIRED.
+- Do not notify every recipient on every line of technical discussion.
+- Use digests or checkpoints for audiences not directly handling the incident.
+- Send an immediate update when impact/decisions change materially; do not repeat updates just to appear busy.
 
-## 13. Tình huống xuyên suốt: thanh toán pending và nguy cơ retry trùng
+## 13. End-to-End Scenario: Pending Payments and Duplicate Retry Risk
 
-Tình huống này hoàn toàn giả định. Tên role, thời gian và số liệu chỉ dùng để học cách phân nhóm audience.
+This scenario is entirely fictional. Role names, times, and figures are used solely for learning how to segment audiences.
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-09:17 UTC, monitoring phát hiện tỷ lệ timeout của Payment Confirmation tăng. Một số giao dịch đã được gửi tới provider nhưng response nội bộ chưa được ghi nhận. Có nguy cơ người dùng thử lại và tạo giao dịch trùng, nhưng chưa có bằng chứng rằng mọi giao dịch pending đều bị charge.
+At 09:17 UTC, monitoring detects an elevated timeout rate in Payment Confirmation. Some transactions were sent to the provider, but the internal response was not recorded. There is a risk that users will retry and create duplicate charges, though there is not yet evidence that all pending transactions were charged.
 
-IC mở major incident. Các nhóm cần phối hợp gồm Payments Engineering, Database, Business Operations, Customer Support, Security và lãnh đạo đơn vị.
+The IC declares a major incident. Teams that need to coordinate include Payments Engineering, Database, Business Operations, Customer Support, Security, and business leadership.
 
-### 13.2. Stakeholder map ban đầu
+### 13.2. Initial Stakeholder Map
 
-| Role | Audience | Thông tin/yêu cầu |
+| Role | Audience | Information/Request |
 | --- | --- | --- |
-| IC | Know + Decide + Act | Tổng hợp impact, phân workstream, escalation |
-| Payments Technical Lead | Know + Decide + Act | Xác minh timeout, queue, provider response |
-| Payments Business Owner | Know + Decide | Quyết định tạm dừng retry và xử lý pending |
-| Database On-call | Act | Kiểm tra transaction state và replication |
-| Support Lead | Know + Act | Chuẩn bị script, theo dõi case; chưa tự hướng dẫn retry |
-| Security Lead | Know + Consult/Decide nếu có trigger | Đánh giá dấu hiệu integrity/access bất thường |
-| Executive Sponsor | Know; Decide khi vượt authority | Nhận impact/risk, quyết định nguồn lực nếu cần |
-| Communications Lead | Know + Act | Soạn nội dung theo quyết định đã duyệt |
-| Scribe | Know + Act | Ghi timeline, decision và action |
+| IC | Know + Decide + Act | Synthesize impact, assign workstreams, escalate |
+| Payments Technical Lead | Know + Decide + Act | Verify timeouts, queue, provider response |
+| Payments Business Owner | Know + Decide | Decide on pausing retries and handling pending transactions |
+| Database On-call | Act | Check transaction state and replication |
+| Support Lead | Know + Act | Prepare script, track cases; do not advise retries on their own |
+| Security Lead | Know + Consult/Decide if triggered | Assess indicators of integrity/access anomalies |
+| Executive Sponsor | Know; Decide if exceeding authority | Receive impact/risk, decide resources if needed |
+| Communications Lead | Know + Act | Draft content per approved decisions |
+| Scribe | Know + Act | Record timeline, decisions, and actions |
 
-### 13.3. Ba thông điệp khác nhau từ cùng một bộ facts
+### 13.3. Three Different Messages from the Same Set of Facts
 
-**Cho người cần biết — Support Lead**
+**For Need to Know — Support Lead**
 
 ~~~text
 [INTERNAL FYI]
 INC-EXAMPLE-017 | Major
 09:25 UTC
-Payment Confirmation đang timeout; một nhóm giao dịch có trạng thái pending chưa được reconciliation.
-Chưa xác nhận có giao dịch bị charge trùng.
-Tạm thời không hướng dẫn khách hàng tự retry giao dịch pending.
-Support Lead: ACK hướng dẫn này và báo số case liên quan trước 09:35 UTC.
+Payment Confirmation is timing out; a group of transactions is in pending state and not yet reconciled.
+Duplicate charges have not been confirmed.
+Temporarily do not instruct customers to manually retry pending transactions.
+Support Lead: ACK this guidance and report related case volume before 09:35 UTC.
 Next update: 09:35 UTC.
 ~~~
 
-**Cho người cần quyết định — Payments Business Owner**
+**For Need to Decide — Payments Business Owner**
 
 ~~~text
 [DECISION REQUIRED]
 INC-EXAMPLE-017 | D-01
-Cần chốt trước 09:30 UTC: có tạm dừng retry tự động cho cohort giao dịch pending không?
-Facts: provider request có thể đã được nhận; response nội bộ timeout; reconciliation chưa hoàn tất.
-Option A: hold retry cho cohort bị ảnh hưởng, giảm nguy cơ duplicate nhưng có thể tăng giao dịch chậm.
-Option B: tiếp tục retry theo policy hiện tại, giảm pending time nhưng giữ nguyên duplicate risk.
-Recommendation: hold retry có giới hạn cho cohort đã xác định, chờ reconciliation evidence.
+Decision needed before 09:30 UTC: pause automatic retries for the pending transaction cohort?
+Facts: provider request may have been received; internal response timed out; reconciliation not yet complete.
+Option A: hold retries for the affected cohort, reducing duplicate risk but potentially extending transaction delay.
+Option B: continue retries per current policy, reducing pending time but keeping duplicate risk.
+Recommendation: bounded retry hold for the identified cohort while awaiting reconciliation evidence.
 Decision owner: Payments Business Owner.
-Nếu chưa chốt: IC tiếp tục biện pháp tạm thời đã được policy cho phép và escalate theo authority.
+If not finalized: IC maintains interim measure permitted by policy and escalates per authority.
 ~~~
 
-**Cho người cần hành động — Database On-call**
+**For Need to Act — Database On-call**
 
 ~~~text
 [ACTION REQUIRED]
 INC-EXAMPLE-017 | A-02
 Owner: Database On-call
-Task: kiểm tra trạng thái transaction record và replication lag cho cohort được Payments Lead cung cấp.
-Output: số record pending, số record đã commit, timestamp UTC, query/evidence reference.
+Task: check transaction record state and replication lag for the cohort provided by Payments Lead.
+Output: pending record count, committed record count, UTC timestamp, query/evidence reference.
 Due: 09:28 UTC.
-Không sửa dữ liệu hoặc replay giao dịch trong task này.
-Nếu thấy inconsistency hoặc access anomaly, dừng và báo IC/Security ngay.
-ACK nhận task trong bridge.
+Do not modify data or replay transactions in this task.
+If inconsistency or access anomaly is observed, stop and notify IC/Security immediately.
+ACK task acceptance in the bridge.
 ~~~
 
-Ba thông điệp khác nhau về độ chi tiết và yêu cầu, nhưng phải dùng cùng một bộ facts và cùng trạng thái đã xác minh.
+The three messages differ in detail and request, yet must use the exact same set of facts and verified state.
 
-### 13.4. Timeline quyết định và hành động
+### 13.4. Decision and Action Timeline
 
-| UTC | Sự kiện | Audience/owner | Kết quả |
+| UTC | Event | Audience/Owner | Outcome |
 | --- | --- | --- | --- |
-| 09:17 | Alert timeout tăng | IC, Payments On-call | Incident được mở |
-| 09:20 | Xác định payment confirmation pending | Technical Lead | Tạo workstream |
-| 09:23 | Chưa rõ giao dịch đã được provider xử lý hay chưa | Payments Business Owner | Gửi D-01 |
-| 09:25 | Support nhận hướng dẫn tạm thời | Support Lead | ACK và theo dõi case |
-| 09:28 | Database cung cấp evidence | Database On-call | Cập nhật transaction state |
-| 09:30 | Business Owner chốt hold retry có giới hạn | Payments Business Owner | D-01 APPROVED |
-| 09:32 | Kỹ thuật triển khai mitigation theo change authority | Payments Technical Lead | A-05 IN_PROGRESS |
-| 09:38 | Support nhận script đã duyệt | Communications/Support | Version 2 phát hành |
-| 09:45 | Impact giảm, reconciliation tiếp tục | IC, Business Owner | Status update |
-| Sau khôi phục | Xác nhận giao dịch và action còn mở | Owners/Verifier | Handoff và postmortem |
+| 09:17 | Elevated timeout alert | IC, Payments On-call | Incident declared |
+| 09:20 | Payment confirmation pending identified | Technical Lead | Workstream created |
+| 09:23 | Unclear whether provider processed transactions | Payments Business Owner | Sent D-01 |
+| 09:25 | Support receives interim guidance | Support Lead | ACK and monitor cases |
+| 09:28 | Database provides evidence | Database On-call | Transaction state updated |
+| 09:30 | Business Owner finalizes bounded retry hold | Payments Business Owner | D-01 APPROVED |
+| 09:32 | Engineering deploys mitigation per change authority | Payments Technical Lead | A-05 IN_PROGRESS |
+| 09:38 | Support receives approved script | Communications/Support | Version 2 published |
+| 09:45 | Impact drops, reconciliation continues | IC, Business Owner | Status update |
+| Post-recovery | Verify transactions and open actions | Owners/Verifier | Handoff and postmortem |
 
-### 13.5. Điểm học từ tình huống
+### 13.5. Lessons from the Scenario
 
-- Support cần biết điều gì được phép hướng dẫn; không cần toàn bộ query kỹ thuật.
-- Business Owner cần một câu hỏi có lựa chọn và deadline, không chỉ một status dài.
-- Database On-call cần task có scope và acceptance criteria; không được giao chung chung “kiểm tra”.
-- Security được đưa vào khi evidence hoặc policy tạo trigger, không phải broadcast toàn bộ chi tiết nhạy cảm.
-- Executive nhận impact, trend, risk và resource request khi có nhu cầu quyết định cấp tổ chức.
-- IC điều phối nhưng không thay domain owner quyết định chính sách thanh toán.
-- Scribe ghi ai chốt, ai làm, ai xác minh và ai đã được thông báo.
+- Support needs to know what guidance is permitted; it does not need all technical queries.
+- The Business Owner needs a question with options and a deadline, not just a long status dump.
+- Database On-call needs a task with scope and acceptance criteria, not a vague “check.”
+- Security is brought in when evidence or policy creates a trigger, rather than broadcasting sensitive details broadly.
+- Executives receive impact, trend, risk, and resource requests when organization-level decisions are needed.
+- The IC coordinates but does not replace the domain owner on payment policy decisions.
+- The Scribe records who decided, who acted, who verified, and who was informed.
 
-## 14. Các lỗi phổ biến và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gửi một thông điệp giống nhau cho mọi người | Người nhận thiếu hoặc thừa thông tin | Phân audience theo know/decide/act |
-| CC lãnh đạo nhưng không nêu decision owner | Không ai chốt hoặc nhiều người chốt khác nhau | Nêu role có authority và deadline |
-| Giao việc cho cả team | Không có accountable owner | Chỉ định một owner, có backup |
-| Nhầm ACK với approval | Thay đổi có thể bị coi là đã duyệt sai | Dùng trạng thái và từ ngữ riêng |
-| Nhầm delivered với read/accepted | IC tưởng đã có người xử lý | Theo dõi ACK và ownership acceptance |
-| Dùng chức danh senior để suy quyền | Quyết định vượt delegation | Kiểm tra authority matrix |
-| Gửi toàn bộ technical log cho business | Khó hiểu, có nguy cơ lộ dữ liệu | Tóm tắt impact và evidence reference |
-| Không cập nhật Support sau quyết định | Hướng dẫn cũ tiếp tục được dùng | Communications Lead phát version mới và thu ACK |
-| Không có backup decision owner | Quyết định bị treo khi primary vắng mặt | Xác định delegate trong runbook |
-| Không có deadline | Yêu cầu trôi trong chat | Ghi deadline UTC và escalation trigger |
-| Mỗi workstream đưa ETA khác nhau | Mất niềm tin và gây nhầm lẫn | Một source of truth, ETA có owner/evidence |
-| Không phân biệt fact và hypothesis | Lan truyền thông tin sai | Gắn nhãn và cập nhật confidence |
-| Không mở rộng audience khi impact lan | Nhóm phụ thuộc không chuẩn bị | Trigger-based stakeholder review |
-| Giữ quá nhiều người trong bridge | Nhiễu, lộ thông tin | Core command nhỏ; liaison cho audience rộng |
-| Bỏ audience quá sớm | Người cần tiếp tục hành động bị bỏ sót | Chỉ giảm cadence sau handoff/ACK |
-| Dùng FYI để yêu cầu quyết định | Không ai nhận ra cần phản hồi | Gắn DECISION REQUIRED hoặc ACTION REQUIRED |
-| Không ghi người chốt và điều kiện | Không truy nguyên được trách nhiệm | Decision register có authority, scope, rationale |
-| Không kiểm tra người nhận và quyền truy cập | Lộ thông tin | Xác minh group, role và classification |
+| Sending the same message to everyone | Recipients miss or are flooded with information | Segment audience by know/decide/act |
+| CC'ing leadership without naming decision owner | No one decides or multiple people decide differently | State role with authority and deadline |
+| Assigning tasks to a whole team | No accountable owner | Assign one owner, with backup |
+| Confusing ACK with approval | Changes may be treated as wrongly approved | Use distinct statuses and wording |
+| Confusing delivered with read/accepted | IC thinks someone is handling it | Track ACK and ownership acceptance |
+| Inferring authority from senior titles | Decisions exceed delegation | Check authority matrix |
+| Sending full technical logs to business | Hard to read, risk of data exposure | Summarize impact and link evidence reference |
+| Failing to update Support after a decision | Old guidance stays in use | Communications Lead publishes new version and collects ACK |
+| No backup decision owner | Decision stalls when primary is away | Define delegate in runbook |
+| No deadline | Requests drift in chat | Include UTC deadline and escalation trigger |
+| Each workstream gives a different ETA | Loss of trust and confusion | One source of truth; ETA has owner/evidence |
+| Not separating fact and hypothesis | Misinformation spreads | Label and update confidence |
+| Not expanding audience as impact spreads | Dependent teams unprepared | Trigger-based stakeholder review |
+| Keeping too many people on the bridge | Noise, information leaks | Small core command; liaisons for broader audiences |
+| Dropping an audience too early | People who still need to act are missed | Reduce cadence only after handoff/ACK |
+| Using FYI to request a decision | No one realizes a response is needed | Tag DECISION REQUIRED or ACTION REQUIRED |
+| Not recording decider and conditions | Accountability untraceable | Decision register with authority, scope, rationale |
+| Not checking recipients and access | Information leak | Verify groups, roles, and classification |
 
-## 15. Runbook: xác định và quản lý audience trong major incident
+## 15. Runbook: Identifying and Managing Audiences in a Major Incident
 
 ~~~markdown
 # Internal incident audience and ownership runbook
@@ -837,149 +837,148 @@ Ba thông điệp khác nhau về độ chi tiết và yêu cầu, nhưng phải
 - Scribe record reference:
 ~~~
 
-### 15.1. Checklist cho Incident Commander
+### 15.1. Incident Commander Checklist
 
-**Khi kích hoạt**
-- [ ] Xác định service, business capability và phạm vi ảnh hưởng.
-- [ ] Xác định core command và các owner trực tiếp.
-- [ ] Phân biệt audience cần biết, quyết định, hành động và tham vấn.
-- [ ] Xác minh primary/backup contact và authority.
-- [ ] Chỉ định Scribe, Communications Liaison và workstream leads.
-- [ ] Thiết lập source of truth và next checkpoint.
+**At Activation**
+- [ ] Identify affected service, business capability, and scope.
+- [ ] Identify core command and direct owners.
+- [ ] Separate audiences who need to know, decide, act, and be consulted.
+- [ ] Verify primary/backup contacts and authority.
+- [ ] Assign Scribe, Communications Liaison, and workstream leads.
+- [ ] Establish source of truth and next checkpoint.
 
-**Trong quá trình xử lý**
-- [ ] Mỗi decision request có đúng authority, câu hỏi và deadline.
-- [ ] Mỗi action có một owner, đầu ra và acceptance criteria.
-- [ ] ACK, accepted, done và verified được phân biệt.
-- [ ] Mở rộng/thu hẹp audience khi impact thay đổi.
-- [ ] Thông điệp phân biệt confirmed, hypothesis và unknown.
-- [ ] Support/Business/Executive nhận đúng mức chi tiết.
-- [ ] Escalate khi owner vắng mặt hoặc decision bị trễ.
-- [ ] Ghi lại decision, rationale, scope và người được thông báo.
+**During Response**
+- [ ] Every decision request has the right authority, question, and deadline.
+- [ ] Every action has one owner, output, and acceptance criteria.
+- [ ] ACK, accepted, done, and verified are kept distinct.
+- [ ] Expand/narrow audience when impact changes.
+- [ ] Messages separate confirmed, hypothesis, and unknown.
+- [ ] Support/Business/Executives receive the right level of detail.
+- [ ] Escalate when an owner is absent or a decision is delayed.
+- [ ] Record decisions, rationale, scope, and who was informed.
 
-**Khi bàn giao/khôi phục**
-- [ ] Các decision/action còn mở có incoming owner ACK.
-- [ ] Audience nhận status phù hợp và hướng dẫn hiện hành.
-- [ ] Các cam kết update tiếp theo có owner.
-- [ ] Source of truth được cập nhật.
-- [ ] Thu hồi quyền truy cập tạm thời nếu có theo policy.
-- [ ] Ghi bài học về audience, authority, contact và cadence.
+**At Handoff/Recovery**
+- [ ] Open decisions/actions have incoming owner ACK.
+- [ ] Audiences receive appropriate status and current guidance.
+- [ ] Next update commitments have owners.
+- [ ] Source of truth is updated.
+- [ ] Revoke temporary access grants per policy if any.
+- [ ] Record lessons on audience, authority, contact, and cadence.
 
-## 16. Đo lường và cải tiến
+## 16. Measurement and Improvement
 
-### 16.1. Metrics hữu ích
+### 16.1. Useful Metrics
 
-| Metric | Cách hiểu | Câu hỏi cải tiến |
+| Metric | How to Understand | Improvement Question |
 | --- | --- | --- |
-| Critical audience coverage | Tỷ lệ role bắt buộc được xác định và liên hệ | Có bỏ sót owner hoặc backup không? |
-| Time to identify decision owner | Thời gian từ lúc phát sinh decision need đến lúc xác định đúng authority | Ownership registry có rõ không? |
-| Decision latency | Thời gian từ decision request đủ thông tin đến quyết định | Brief, deadline và escalation có hiệu quả? |
-| Action acceptance latency | Thời gian từ assign đến owner ACK/accept | Task có rõ và owner có sẵn sàng? |
-| Critical action ownership coverage | Tỷ lệ action quan trọng có một owner | Có task nào chỉ giao cho team? |
-| Audience ACK rate | Tỷ lệ người/role bắt buộc xác nhận đã nhận | Kênh, contact hoặc cadence có vấn đề? |
-| Update timeliness | Tỷ lệ update phát đúng checkpoint/trigger | Có thiếu Communications Owner? |
-| Stale recipient rate | Tỷ lệ contact/group không còn đúng | Contact registry cần rà soát? |
-| Over-notification rate | Tỷ lệ thông điệp broadcast không tạo hiểu biết/decision/action cần thiết | Audience có quá rộng? |
-| Handoff completeness | Tỷ lệ decision/action/commitment có incoming owner ACK | Bàn giao có đầy đủ? |
+| Critical audience coverage | Proportion of mandatory roles identified and contacted | Were any owners or backups missed? |
+| Time to identify decision owner | Time from decision need arising to identifying correct authority | Is the ownership registry clear? |
+| Decision latency | Time from complete decision request to decision | Are brief, deadline, and escalation effective? |
+| Action acceptance latency | Time from assignment to owner ACK/accept | Are tasks clear and owners available? |
+| Critical action ownership coverage | Proportion of critical actions with a single owner | Are any tasks assigned only to a team? |
+| Audience ACK rate | Proportion of required roles/people confirming receipt | Are channel, contact, or cadence broken? |
+| Update timeliness | Proportion of updates sent on checkpoint/trigger | Is a Communications Owner missing? |
+| Stale recipient rate | Proportion of contacts/groups no longer valid | Does the contact registry need review? |
+| Over-notification rate | Proportion of broadcasts not creating needed understanding/decision/action | Is the audience too broad? |
+| Handoff completeness | Proportion of decisions/actions/commitments with incoming owner ACK | Are handoffs complete? |
 
-Định nghĩa metric cần nêu rõ denominator, event timestamps, loại incident và cách xử lý missing data. Không dùng ACK rate đơn lẻ để đánh giá cá nhân; người nhận có thể không ACK vì contact sai, ca trực quá tải hoặc công cụ không chuyển được tin. Hãy tìm nguyên nhân hệ thống và cải tiến không đổ lỗi.
+Metric definitions must state denominator, event timestamps, incident type, and handling of missing data. Do not use ACK rate alone to judge individuals; a recipient might not ACK due to wrong contact info, shift overload, or tool delivery failures. Look for systemic causes and improve blamelessly.
 
-### 16.2. Hậu kiểm truyền thông
+### 16.2. Communications Retrospective
 
-Sau incident, hỏi:
-- Có ai cần biết nhưng bị bỏ sót? Tác động nào khiến họ cần tham gia?
-- Có người được gửi thông tin nhưng không cần biết chi tiết đó?
-- Decision request có đến đúng authority và đủ facts/options/deadline?
-- Có quyết định nào bị chậm vì không có delegate?
-- Action nào không có owner hoặc acceptance criteria?
-- Có nhầm ACK với approval hoặc done với verified?
-- Support/Business có nhận được hướng dẫn đúng version?
-- Có nhiều ETA/status khác nhau không? Vì sao?
-- Handoff có chuyển cả responsibility và context?
-- Contact/authority registry, runbook hoặc training nào cần cập nhật?
+After an incident, ask:
+- Was anyone who needed to know missed? What impact required their involvement?
+- Did anyone receive information who did not need those details?
+- Did decision requests reach the right authority with sufficient facts/options/deadline?
+- Was any decision delayed due to missing a delegate?
+- Did any action lack an owner or acceptance criteria?
+- Were ACK and approval, or done and verified, confused?
+- Did Support/Business receive the right guidance version?
+- Were there multiple conflicting ETAs/statuses? Why?
+- Did handoffs transfer both responsibility and context?
+- Which contact/authority registry, runbook, or training needs updating?
 
-### 16.3. Action item tốt sau postmortem
+### 16.3. Good Postmortem Action Items
 
-| Finding | Improvement | Owner role | Acceptance criteria |
+| Finding | Improvement | Owner Role | Acceptance Criteria |
 | --- | --- | --- | --- |
-| Không tìm được Payments decision owner | Cập nhật service ownership và delegation | Payments Service Owner | Tabletop tìm đúng primary và backup trong mục tiêu |
-| Support nhận hướng dẫn chậm | Tạo audience template và approval path | Support/Comms Lead | Exercise phát đúng script và ACK |
-| Action không có owner | Thêm owner + due + acceptance vào action template | Incident Program Owner | Audit sample không còn task critical thiếu owner |
-| Executive nhận quá nhiều log | Chuẩn hóa decision brief | Executive Liaison | Tabletop chốt được quyết định từ brief |
-| Contact list cũ | Rà soát theo lịch và khi đổi on-call | Continuity Owner | Contact drill xác nhận primary/backup |
-| Status khác nhau giữa các nhóm | Chuẩn hóa source of truth và update version | Incident Coordinator | Drill không phát hiện ETA mâu thuẫn |
+| Could not find Payments decision owner | Update service ownership and delegation | Payments Service Owner | Tabletop locates primary and backup within target |
+| Support received guidance late | Create audience template and approval path | Support/Comms Lead | Exercise issues script and captures ACK |
+| Action lacked owner | Add owner + due + acceptance to action template | Incident Program Owner | Audit sample shows zero critical tasks missing owner |
+| Executives received too many logs | Standardize decision brief | Executive Liaison | Tabletop finalizes decision from brief |
+| Stale contact list | Review on schedule and on-call changes | Continuity Owner | Contact drill verifies primary/backup |
+| Conflicting status across teams | Standardize source of truth and update version | Incident Coordinator | Drill detects no conflicting ETAs |
 
-## 17. Bài tập thực hành và đáp án gợi ý
+## 17. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Ai cần biết?
+### Exercise 1 — Who Needs to Know?
 
-Một lỗi DNS làm một API nội bộ chập chờn. Chỉ nhóm triển khai và hai dịch vụ phụ thuộc bị ảnh hưởng; chưa có customer impact.
+A DNS bug causes intermittent failures in an internal API. Only the deploying team and two dependent services are affected; there is no customer impact yet.
 
-**Yêu cầu:** Xác định nhóm cần biết và nhóm chưa cần nhận chi tiết.
+**Task:** Identify who needs to know and who does not yet need details.
 
-**Đáp án gợi ý:** IC/on-call, DNS/network owner, service owner, technical owner của hai dependency và người trực vận hành liên quan cần biết. Business Owner có thể nhận FYI nếu quy trình kinh doanh bị ảnh hưởng hoặc có risk trigger. Không cần broadcast toàn công ty hay gửi log DNS cho mọi manager.
+**Suggested Answer:** IC/on-call, DNS/network owner, service owner, technical owners of the two dependencies, and relevant operations on-call need to know. The Business Owner may receive an FYI if a business process is affected or a risk trigger is met. Do not broadcast company-wide or send DNS logs to every manager.
 
-### Bài tập 2 — Ai có quyền quyết định?
+### Exercise 2 — Who Has Decision Authority?
 
-Một rollback có thể làm mất một feature nhưng khôi phục luồng đăng nhập. Technical Lead đề xuất rollback; Product Manager và Service Owner có ý kiến khác nhau.
+A rollback may lose a feature but restores the login flow. The Technical Lead recommends rollback; the Product Manager and Service Owner disagree.
 
-**Yêu cầu:** Xác định authority cần kiểm tra và nội dung decision brief.
+**Task:** Identify which authority to check and what the decision brief should contain.
 
-**Đáp án gợi ý:** Kiểm tra change authority và service ownership. Technical/Service Owner chốt kỹ thuật trong delegation; Product/Business Owner đánh giá impact feature; IC điều phối và ghi nhận. Brief nêu impact login, trade-off feature, rollback risk, options, recommendation, deadline và stop condition. Chức danh cao hơn không tự động thay policy.
+**Suggested Answer:** Check change authority and service ownership. Technical/Service Owner finalizes the technical decision within delegation; Product/Business Owner assesses feature impact; IC coordinates and records. The brief states login impact, feature trade-off, rollback risk, options, recommendation, deadline, and stop condition. Higher title does not automatically override policy.
 
-### Bài tập 3 — Ai cần hành động?
+### Exercise 3 — Who Needs to Act?
 
-Queue backlog tăng. Trong chat có câu “Platform team investigate”.
+Queue backlog is growing. Chat says “Platform team investigate.”
 
-**Yêu cầu:** Viết lại action.
+**Task:** Rewrite the action.
 
-**Đáp án gợi ý:** Chỉ định Queue On-call làm owner, nêu queue/environment, metric cần trả, khoảng thời gian, deadline UTC, nơi báo kết quả và trigger cần escalate. Nếu cần thay đổi consumer concurrency, tách thành decision/action riêng với approver.
+**Suggested Answer:** Assign Queue On-call as owner, state queue/environment, metrics to report, time window, UTC deadline, where to report results, and escalation trigger. If consumer concurrency needs changing, split into a separate decision/action with an approver.
 
-### Bài tập 4 — Không có ACK
+### Exercise 4 — Missing ACK
 
-Decision Owner không phản hồi trong thời gian yêu cầu; backup đang offline. Incident impact tăng.
+The Decision Owner does not respond within the required time; the backup is offline. Incident impact is growing.
 
-**Yêu cầu:** Nêu bước tiếp theo.
+**Task:** State the next steps.
 
-**Đáp án gợi ý:** Xác minh request đã tới đúng contact; gọi backup qua path đã đăng ký; escalate theo authority matrix; IC ghi risk và dùng biện pháp tạm thời đã được phép. Không mặc định im lặng là approval.
+**Suggested Answer:** Verify the request reached the right contact; page backup through the registered path; escalate per authority matrix; IC records risk and uses an authorized interim measure. Do not treat silence as approval.
 
-### Bài tập 5 — Audience thay đổi
+### Exercise 5 — Audience Changes
 
-Ban đầu chỉ một region bị lỗi, sau đó lỗi lan sang hai region và ảnh hưởng Support volume.
+Initially only one region failed; later the failure spreads to two regions and affects Support volume.
 
-**Yêu cầu:** Những role nào cần thêm và thông tin nào cần cập nhật?
+**Task:** Which roles must be added and what must be updated?
 
-**Đáp án gợi ý:** Thêm Business/Operations owner của các region, Support lead và executive liaison nếu severity/escalation trigger yêu cầu. Cập nhật scope, trend, customer impact, staffing need, decision requests và next update. Không phát lại toàn bộ technical logs.
+**Suggested Answer:** Add Business/Operations owners for the regions, Support lead, and executive liaison if severity/escalation triggers require. Update scope, trend, customer impact, staffing needs, decision requests, and next update. Do not re-broadcast full technical logs.
 
-### Bài tập 6 — Need-to-know và Security
+### Exercise 6 — Need-to-Know and Security
 
-Một log chứa email khách hàng và session identifier. Support cần biết cohort bị ảnh hưởng nhưng không cần giá trị định danh.
+A log contains customer emails and session identifiers. Support needs to know the affected cohort, not the identifiers.
 
-**Yêu cầu:** Cách chia sẻ.
+**Task:** How to share.
 
-**Đáp án gợi ý:** Chia sẻ cohort, số lượng, thời gian và hướng dẫn xử lý đã làm sạch; lưu log trong restricted evidence store; chỉ cấp quyền cho Security/authorized responders. Không gửi log gốc vào broadcast.
+**Suggested Answer:** Share sanitized cohort, count, time range, and handling guidance; store the log in a restricted evidence store; grant access only to Security/authorized responders. Do not send raw logs in broadcasts.
 
-### Bài tập 7 — Handoff
+### Exercise 7 — Handoff
 
-Ca trực sắp kết thúc. Có hai action đang chạy, một decision đang chờ và Support đang dùng script version 2.
+A shift is ending. Two actions are in progress, one decision is pending, and Support is using script version 2.
 
-**Yêu cầu:** Thông tin bắt buộc trong handoff.
+**Task:** Mandatory handoff information.
 
-**Đáp án gợi ý:** Incoming IC/owners, severity/impact, facts/unknowns, open decisions + deadline, actions + owner/status/evidence, script version và audience đã nhận, next checkpoint, risk/stop conditions. Incoming owner phải ACK.
+**Suggested Answer:** Incoming IC/owners, severity/impact, facts/unknowns, open decisions + deadlines, actions + owner/status/evidence, script version and informed audience, next checkpoint, risks/stop conditions. Incoming owner must ACK.
 
-### Bài tập 8 — Đo lường
+### Exercise 8 — Measurement
 
-Trong một incident, 100% message được gửi nhưng chỉ 40% critical roles ACK. Có nhiều group alias cũ.
+In an incident, 100% of messages were sent, but only 40% of critical roles ACK'd. Several group aliases are outdated.
 
-**Yêu cầu:** Đề xuất metric và cải tiến.
+**Task:** Propose metrics and improvements.
 
-**Đáp án gợi ý:** Đo delivery, ACK và action acceptance riêng; phân tích theo role/channel/shift; đo stale recipient rate và time to identify owner. Cập nhật contact registry, kiểm thử backup và xác định phương thức callback. Không kết luận người nhận thiếu trách nhiệm chỉ từ ACK rate.
+**Suggested Answer:** Measure delivery, ACK, and action acceptance separately; segment by role/channel/shift; measure stale recipient rate and time to identify owner. Update the contact registry, test backups, and define callback methods. Do not conclude recipients are irresponsible solely from ACK rate.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Truyền thông nội bộ trong incident hiệu quả khi mỗi người nhận hiểu rõ vai trò của mình. Người cần biết cần một status chính xác và hành động cần thiết cho vai trò; người cần quyết định cần một câu hỏi, authority, lựa chọn, trade-off và deadline; người cần hành động cần owner, scope, đầu ra, acceptance criteria và điều kiện dừng.
+Internal incident communication is effective when every recipient clearly understands their role. Those who need to know need an accurate status and role-specific actions; those who need to decide need a clear question, authority, options, trade-offs, and a deadline; those who need to act need an owner, scope, expected output, acceptance criteria, and stop conditions.
 
-Hãy bắt đầu từ impact và dependency, xác minh ownership và delegation, lập stakeholder map, rồi mới chọn audience và soạn thông điệp. Dùng một source of truth, phân biệt facts với hypotheses, ACK với approval, assigned với accepted, done với verified. Khi thiếu owner hoặc quyết định bị chậm, kích hoạt backup/escalation đã định và ghi rõ rủi ro. Mỗi lần thay đổi impact, audience hoặc quyết định phải được xem xét lại. Sau incident, dùng evidence để cải thiện contact registry, decision rights, action template và cadence.
+Start from impact and dependencies, verify ownership and delegation, build a stakeholder map, and then select audiences and draft messages. Use one source of truth, and distinguish facts from hypotheses, ACK from approval, assigned from accepted, and done from verified. When an owner is missing or a decision is delayed, trigger the defined backup/escalation and document the risk. Whenever impact changes, revisit audience and decisions. After the incident, use evidence to improve the contact registry, decision rights, action templates, and cadence.
 
-Mục tiêu không phải gửi nhiều thông báo hơn. Mục tiêu là để đúng người nhận đúng thông tin, đúng người chốt đúng quyết định và đúng owner thực hiện đúng hành động vào đúng thời điểm.
-
+The goal is not to send more notifications. The goal is for the right people to receive the right information, the right authority to finalize the right decision, and the right owner to execute the right action at the right time.

@@ -1,74 +1,74 @@
-# flowExecutionUrl và việc tạo liên kết cho view
+# flowExecutionUrl and Creating Links for Views
 
-Trong Spring Web Flow, một view đang hiển thị thường thuộc về một **flow execution** cụ thể. Khi người dùng nhấn “Tiếp tục”, “Quay lại” hoặc gửi biểu mẫu, request cần quay về đúng execution đang chạy để framework khôi phục trạng thái và phát event tương ứng. Nếu tự ghép URL hoặc tự quản lý execution key, ứng dụng dễ tạo liên kết sai, gửi event tới một execution đã hết hạn hoặc làm mất ngữ cảnh của hành trình.
+In Spring Web Flow, a rendered view typically belongs to a specific **flow execution**. When the user clicks "Continue", "Back", or submits a form, the request must return to the active execution so the framework can restore state and fire the matching event. Manually assembling URLs or managing execution keys makes it easy to generate broken links, send events to expired executions, or lose journey context.
 
-Spring Web Flow cung cấp biến **flowExecutionUrl** cho view hiện tại. Giá trị này là URL dùng để gửi request trở lại flow execution đang hoạt động. View có thể dùng nó làm đích cho form hoặc gắn event parameter để tạo liên kết điều hướng. Framework chịu trách nhiệm tạo URL gắn với execution hiện tại, nhờ đó view không cần tự tìm và ghép execution key.
+Spring Web Flow provides the **flowExecutionUrl** variable to the current view. This value is the URL used to send requests back to the active flow execution. Views can use it as the target for a form or append event parameters to create navigation links. The framework is responsible for generating the URL tied to the current execution, sparing the view from locating and concatenating execution keys manually.
 
-Bài học thuộc chương **Biểu thức** của module **Spring Web Flow**. Module này hướng dẫn mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên, tích hợp Spring MVC, kiểm thử và phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Expressions** chapter of the **Spring Web Flow** module. The module teaches modeling multi-step web journeys using states, events, transitions, and subflows; practicing form binding, validation, scope and session management, Spring MVC integration, testing, and flow error recovery.
 
-## 1. flowExecutionUrl là gì?
+## 1. What Is flowExecutionUrl?
 
-Khi một flow được khởi chạy, Spring Web Flow tạo một flow execution để theo dõi lần chạy cụ thể đó. Execution chứa trạng thái thực thi, chẳng hạn state hiện tại và dữ liệu trong các scope. Qua mỗi request, framework cần xác định execution nào phải được tiếp tục.
+When a flow launches, Spring Web Flow creates a flow execution to track that specific run. The execution holds runtime state, such as the current state and scope data. On every subsequent request, the framework must determine which execution to resume.
 
-**flowExecutionUrl** là URL mà view hiện tại sử dụng để gửi request về đúng flow execution đó. Web Flow đưa biến này vào ngữ cảnh view khi render view-state. Giá trị URL được tạo dựa trên cấu hình tích hợp web và định danh execution hiện tại.
+**flowExecutionUrl** is the URL the current view uses to submit requests back to that exact flow execution. Web Flow populates this variable in the view context when rendering a `view-state`. The URL value is built from the web integration configuration and the current execution identifier.
 
-Ví dụ về cách dùng trong JSP:
+Example usage in JSP:
 
 ~~~jsp
-<a href="${flowExecutionUrl}&amp;_eventId=cancel">Hủy</a>
+<a href="${flowExecutionUrl}&amp;_eventId=cancel">Cancel</a>
 ~~~
 
-Liên kết gửi một request tới URL của execution hiện tại và yêu cầu flow xử lý event có tên **cancel**. Tên event phải khớp với transition được khai báo trong flow definition.
+The link sends a request to the current execution's URL and asks the flow to handle an event named **cancel**. The event name must match a transition declared in the flow definition.
 
-Có thể hình dung chu trình như sau:
+The lifecycle can be pictured as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant M as Spring MVC
     participant W as FlowExecutor
     participant R as FlowExecutionRepository
     participant F as Flow execution
 
-    U->>M: Request tới URL của flow
-    M->>W: Chuyển request cho FlowExecutor
-    W->>R: Khôi phục execution hiện tại
-    R-->>W: Execution và trạng thái đã lưu
-    W->>F: Phát event từ request
-    F-->>W: Xử lý state và transition
-    W-->>M: Kết quả xử lý / view tiếp theo
-    M-->>U: Render view cùng flowExecutionUrl mới
+    U->>M: Request to flow URL
+    M->>W: Dispatch request to FlowExecutor
+    W->>R: Restore current execution
+    R-->>W: Execution and saved state
+    W->>F: Fire event from request
+    F-->>W: Process state and transition
+    W-->>M: Processing result / next view
+    M-->>U: Render view with new flowExecutionUrl
 ~~~
 
-Sơ đồ mô tả trách nhiệm ở mức khái niệm. Cách định tuyến URL, tham số execution và lưu trữ execution phụ thuộc cấu hình Spring Web Flow của ứng dụng.
+The diagram depicts conceptual responsibilities. URL routing, execution parameters, and execution storage depend on your application's Spring Web Flow configuration.
 
-flowExecutionUrl là URL tiếp tục một execution đã được tạo. Nó không phải URL khởi chạy một flow hoàn toàn mới, cũng không phải URL tùy ý để điều hướng sang controller khác.
+`flowExecutionUrl` is a URL for continuing an already-created execution. It is neither a URL for launching a brand-new flow nor an arbitrary URL for navigating to another controller.
 
-## 2. Phân biệt URL khởi chạy flow và URL của flow execution
+## 2. Distinguishing the Flow Launch URL and the Flow Execution URL
 
-Một ứng dụng thường có ít nhất hai loại URL liên quan đến Web Flow:
+An application typically has at least two types of URLs related to Web Flow:
 
-| Loại URL | Mục đích | Thời điểm sử dụng |
+| URL Type | Purpose | When Used |
 |---|---|---|
-| URL khởi chạy flow | Yêu cầu framework bắt đầu một flow mới hoặc xử lý một entry point của flow | Khi người dùng bắt đầu hành trình |
-| flowExecutionUrl | Tiếp tục flow execution đang tồn tại và gửi event tới execution đó | Khi view-state đã được render trong một execution |
+| Flow launch URL | Asks the framework to start a new flow or handle a flow entry point | When the user begins the journey |
+| flowExecutionUrl | Resumes an existing flow execution and sends events to it | Once a `view-state` has rendered inside an execution |
 
-Ví dụ, một flow đặt lịch có thể được ánh xạ tới URL **/booking**. Khi người dùng chọn “Đặt lịch”, trình duyệt truy cập URL này để khởi chạy flow. Sau khi flow bắt đầu và render view chọn thời gian, view nhận được flowExecutionUrl. Các nút và liên kết trong màn hình đó sử dụng URL được cung cấp để gửi event như **continue** hoặc **cancel**.
+For example, a booking flow might map to **/booking**. When the user clicks "Book now", the browser navigates to this URL to launch the flow. After the flow starts and renders the time-slot view, the view receives `flowExecutionUrl`. Buttons and links on that screen use the provided URL to send events like **continue** or **cancel**.
 
-Không nên dùng URL khởi chạy flow làm đích cho mọi nút trong các view-state. Làm vậy có thể tạo một execution mới thay vì tiếp tục hành trình hiện tại. Ngược lại, không dùng flowExecutionUrl cũ để bắt đầu một hành trình mới sau khi execution đã kết thúc.
+Do not use the flow launch URL as the target for buttons inside view-states. Doing so can create a new execution instead of continuing the current journey. Conversely, do not reuse an old `flowExecutionUrl` to start a new journey after an execution has finished.
 
-## 3. Tạo liên kết gửi event bằng flowExecutionUrl
+## 3. Creating Event-Triggering Links with flowExecutionUrl
 
-Một liên kết điều hướng có thể gửi event bằng cách nối tham số **_eventId** vào URL của execution:
+A navigation link can trigger an event by appending the **_eventId** parameter to the execution URL:
 
 ~~~jsp
 <nav>
-    <a href="${flowExecutionUrl}&amp;_eventId=back">Quay lại</a>
-    <a href="${flowExecutionUrl}&amp;_eventId=cancel">Hủy hành trình</a>
+    <a href="${flowExecutionUrl}&amp;_eventId=back">Back</a>
+    <a href="${flowExecutionUrl}&amp;_eventId=cancel">Cancel journey</a>
 </nav>
 ~~~
 
-Trong flow definition, các event này cần có transition tương ứng:
+In the flow definition, these events need matching transitions:
 
 ~~~xml
 <view-state id="chooseSlot" view="booking/choose-slot">
@@ -78,46 +78,46 @@ Trong flow definition, các event này cần có transition tương ứng:
 </view-state>
 ~~~
 
-Khi người dùng nhấn liên kết **back**, request mang event **back** được gửi tới execution hiện tại. Flow engine tìm transition có event phù hợp và chuyển sang state **chooseService**.
+When the user clicks the **back** link, a request carrying event **back** goes to the active execution. The flow engine finds the matching transition and moves to state **chooseService**.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Tên event trong _eventId phải trùng với giá trị on của transition.
-- Liên kết phải dùng flowExecutionUrl được cung cấp cho view hiện tại.
-- Trong HTML, dấu phân cách query parameter nên được viết thành &amp; để markup hợp lệ. Trình duyệt sẽ gửi ký tự & trong request.
-- Không tự thêm một execution key giả định hoặc sao chép URL từ một view-state khác.
-- Nếu event không có transition phù hợp, flow có thể không xử lý được request theo cách mong muốn; cần kiểm tra event và flow definition.
+- The event name in `_eventId` must match the transition's `on` attribute.
+- Links must use the `flowExecutionUrl` supplied to the current view.
+- In HTML, the query parameter separator should be written as `&amp;` for valid markup. The browser will send `&` in the request.
+- Never fabricate a guessed execution key or copy a URL from another `view-state`.
+- If an event lacks a matching transition, the flow may fail to process the request as intended; check both the event and the flow definition.
 
-Tên event nên mô tả ý định điều hướng hoặc hành động của người dùng, chẳng hạn **back**, **cancel**, **continue** hoặc **showDetails**. Tránh dùng tên chung chung như **action1**, vì khó đọc và khó bảo trì khi flow có nhiều state.
+Event names should describe user navigation intent or actions, such as **back**, **cancel**, **continue**, or **showDetails**. Avoid generic names like **action1**, which become hard to read and maintain as a flow grows.
 
-## 4. Dùng flowExecutionUrl cho form
+## 4. Using flowExecutionUrl for Forms
 
-Với dữ liệu nhập từ người dùng, form thường là lựa chọn phù hợp. Form gửi dữ liệu và event tới execution hiện tại trong cùng request.
+For user-entered data, forms are usually the right choice. A form sends both input data and an event to the active execution in the same request.
 
-Ví dụ JSP dùng Spring form tag:
+JSP example using Spring form tags:
 
 ~~~jsp
 <form:form modelAttribute="bookingForm"
            action="${flowExecutionUrl}"
            method="post">
 
-    <label for="guestName">Họ tên</label>
+    <label for="guestName">Full Name</label>
     <form:input path="guestName" id="guestName" />
 
     <label for="guestEmail">Email</label>
     <form:input path="guestEmail" id="guestEmail" />
 
     <button type="submit" name="_eventId_continue">
-        Tiếp tục
+        Continue
     </button>
 
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ~~~
 
-Flow definition có thể xử lý các event tương ứng:
+The flow definition can handle the corresponding events:
 
 ~~~xml
 <view-state id="enterGuest" view="booking/enter-guest"
@@ -129,114 +129,114 @@ Flow definition có thể xử lý các event tương ứng:
 </view-state>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Thuộc tính action trỏ tới flowExecutionUrl, vì vậy form gửi request về execution đang hoạt động.
-- method="post" dùng cho thao tác gửi dữ liệu.
-- Tên nút name="_eventId_continue" yêu cầu Web Flow phát event **continue**.
-- Nút hủy gửi event **cancel** trong cùng execution.
-- Model form được binding theo cấu hình view-state; service kiểm tra dữ liệu trước khi flow đi tiếp.
+- The `action` attribute points to `flowExecutionUrl`, so the form submits back to the running execution.
+- `method="post"` is used for data submission.
+- Button name `name="_eventId_continue"` tells Web Flow to fire event **continue**.
+- The cancel button sends event **cancel** within the same execution.
+- The form model is bound per `view-state` configuration; the service validates data before advancing.
 
-Cách đặt tên _eventId_<eventName> là quy ước submit event trong form của Web Flow. Với liên kết thông thường, dùng tham số _eventId=<eventName>. Hai cách này phục vụ cùng mục đích nhưng nằm trong ngữ cảnh HTML khác nhau.
+Naming submit buttons `_eventId_<eventName>` is Web Flow's form event submission convention. For standard links, use the `_eventId=<eventName>` parameter. Both serve the same purpose in different HTML contexts.
 
-Nếu form có nhiều nút submit, mỗi nút có thể đại diện một event khác nhau. Hãy đặt tên nút rõ ràng và bảo đảm flow definition có transition tương ứng. Với dữ liệu quan trọng, cần kiểm tra validation và quyền ở server trước khi thực hiện nghiệp vụ.
+If a form has multiple submit buttons, each can represent a distinct event. Name buttons clearly and ensure the flow definition has matching transitions. For critical data, enforce validation and authorization on the server before performing business logic.
 
-## 5. flowExecutionUrl trong các view technology
+## 5. flowExecutionUrl Across View Technologies
 
-Biến flowExecutionUrl được Web Flow cung cấp trong ngữ cảnh view. Cú pháp thể hiện giá trị biến phụ thuộc công nghệ render:
+`flowExecutionUrl` is supplied by Web Flow in the view context. The syntax for rendering it depends on the view technology:
 
-| Công nghệ view | Ví dụ sử dụng | Lưu ý |
+| View Technology | Usage Example | Notes |
 |---|---|---|
-| JSP với EL | ${flowExecutionUrl} | Phổ biến trong các ứng dụng Spring MVC dùng JSP |
-| Thymeleaf | Dùng biểu thức view để lấy giá trị biến flowExecutionUrl | Cần giữ quy tắc URL expression và escaping của Thymeleaf |
-| View technology khác | Đọc biến từ model/request context mà Web Flow cung cấp | Xác nhận cách truy cập biến trong integration tương ứng |
+| JSP with EL | `${flowExecutionUrl}` | Common in Spring MVC applications using JSP |
+| Thymeleaf | Use view expression to retrieve `flowExecutionUrl` | Follow Thymeleaf's URL expression and escaping rules |
+| Other view technologies | Read variable from model/request context exposed by Web Flow | Verify variable access conventions in the corresponding integration |
 
-Với JSP, có thể dùng biến trực tiếp trong thuộc tính href hoặc action. Nếu cần in URL trong nội dung HTML, hãy dùng cơ chế escape phù hợp của view technology. Đừng ghép chuỗi HTML thủ công từ dữ liệu người dùng.
+With JSP, you can use the variable directly in `href` or `action` attributes. If printing the URL inside HTML body content, use the view technology's escaping mechanism. Never manually assemble HTML strings from user input.
 
-Ví dụ JSP:
+JSP example:
 
 ~~~jsp
 <c:out value="${flowExecutionUrl}" />
 ~~~
 
-Đoạn trên chỉ hiển thị URL đã escape trong nội dung trang. Để tạo liên kết có event, đặt URL trong thuộc tính href và thêm event parameter đúng cách như các ví dụ trước.
+This snippet only prints the escaped URL in page content. To create an event link, place the URL in an `href` attribute and append event parameters properly as shown earlier.
 
-Cú pháp cụ thể trong Thymeleaf hoặc một view engine khác phụ thuộc cách integration đưa biến vào context. Nguyên tắc vẫn giống nhau: lấy URL execution hiện tại từ context do Web Flow cung cấp, sau đó để view engine xử lý URL và HTML escaping.
+Exact syntax in Thymeleaf or another view engine depends on how the integration exposes context variables. The principle remains identical: obtain the current execution URL from Web Flow's context, then let the view engine handle URL construction and HTML escaping.
 
-## 6. URL encoding và tham số bổ sung
+## 6. URL Encoding and Additional Parameters
 
-URL của execution thường đã chứa thông tin cần thiết để framework định vị execution. Vì vậy, khi tạo liên kết, chỉ thêm event hoặc tham số thực sự cần thiết. Không tự phân tích chuỗi URL để đoán tên tham số nội bộ hoặc tự thay execution key.
+The execution URL typically already contains the parameters Web Flow needs to locate the execution. Therefore, when building links, append only the event or parameters genuinely required. Never parse the URL string to guess internal parameter names or replace execution keys manually.
 
-Nếu cần truyền một tham số bổ sung, hãy bảo đảm giá trị được URL-encode. Ví dụ, một tham số **tab** có giá trị do ứng dụng kiểm soát có thể được nối vào query string theo đúng quy tắc URL:
+If an extra parameter must be passed, ensure its value is URL-encoded. For example, an application-controlled **tab** parameter can be appended to the query string following URL rules:
 
 ~~~jsp
 <a href="${flowExecutionUrl}&amp;_eventId=showDetails&amp;tab=summary">
-    Xem tóm tắt
+    View Summary
 </a>
 ~~~
 
-Nếu giá trị tham số được tạo động từ dữ liệu người dùng, cần dùng API hoặc cơ chế URL builder của view framework để encode giá trị. Không nối trực tiếp chuỗi tùy ý vào URL, vì ký tự &, =, #, khoảng trắng hoặc ký tự Unicode có thể làm sai cấu trúc query string.
+If parameter values are built dynamically from user data, use the view framework's URL builder or encoding API. Never concatenate arbitrary strings directly into URLs, as characters like `&`, `=`, `#`, spaces, or Unicode characters can corrupt query string structure.
 
-Đối với dữ liệu nghiệp vụ như email, địa chỉ, lựa chọn thanh toán hoặc thông tin hồ sơ, ưu tiên form binding và model của flow. Không nên biến query string thành nơi chứa toàn bộ dữ liệu form. URL thường xuất hiện trong lịch sử trình duyệt, log truy cập và hệ thống giám sát; tránh đưa dữ liệu nhạy cảm vào đó.
+For business data such as emails, addresses, payment selections, or profile details, favor form binding and flow models. Do not turn query strings into carriers for full form payloads. URLs appear in browser history, access logs, and monitoring systems; avoid placing sensitive data in them.
 
-Ngoài URL encoding, cần chú ý HTML escaping. Trong thuộc tính HTML, dấu & được biểu diễn bằng &amp;. Đây là quy tắc của markup; nó không thay đổi ý nghĩa tham số mà trình duyệt gửi tới server.
+Besides URL encoding, remember HTML escaping. Inside HTML attributes, `&` is written as `&amp;`. That is a markup rule; it does not alter the parameter names or values the browser sends to the server.
 
-## 7. Liên kết điều hướng và thao tác thay đổi dữ liệu
+## 7. Navigation Links vs. State-Changing Operations
 
-Liên kết GET thường phù hợp với điều hướng nhẹ như quay lại, mở một vùng thông tin hoặc chuyển tới state hiển thị. Với thao tác tạo, cập nhật, xác nhận hoặc xóa dữ liệu nghiệp vụ, nên dùng form POST và áp dụng bảo vệ CSRF theo cấu hình Spring Security của ứng dụng.
+GET links generally fit lightweight navigation such as going back, opening an info tab, or switching to a display state. For creating, updating, confirming, or deleting business data, use POST forms and enforce CSRF protection per your Spring Security setup.
 
-Ví dụ:
+Examples:
 
-| Tương tác | Cách gửi phù hợp | Lý do |
+| Interaction | Appropriate Submission | Reason |
 |---|---|---|
-| Mở phần chi tiết trên cùng flow | Liên kết event GET nếu event chỉ điều hướng | Không gửi payload form |
-| Quay lại bước trước | Liên kết event GET hoặc nút form tùy thiết kế | Điều hướng tới state khác |
-| Gửi thông tin người tham gia | Form POST | Có dữ liệu cần binding và validation |
-| Xác nhận đặt lịch hoặc tạo đơn | Form POST | Có tác động nghiệp vụ cần bảo vệ và kiểm tra |
-| Hủy một bản ghi đã tồn tại | Form POST với xác thực và xác nhận | Tránh thay đổi dữ liệu qua một liên kết GET dễ bị kích hoạt ngoài ý muốn |
+| Open details panel in same flow | GET event link if event only navigates | No form payload submitted |
+| Go back to previous step | GET event link or form button depending on design | Navigates to another state |
+| Submit participant details | POST form | Contains data requiring binding and validation |
+| Confirm booking or place order | POST form | Has business impact needing protection and verification |
+| Cancel an existing record | POST form with authentication and confirmation | Prevents mutating data via a GET link easily triggered accidentally |
 
-Một event GET vẫn có thể làm flow thay đổi state. Tuy nhiên, không nên dùng liên kết GET để thực hiện tác động nghiệp vụ không an toàn. Các hành động như thanh toán, tạo đơn hoặc xóa dữ liệu cần được bảo vệ ở tầng HTTP và nghiệp vụ.
+A GET event can still change flow state. Even so, never use GET links to execute unsafe business side effects. Actions such as payments, order creation, or deletions must be protected at both HTTP and business layers.
 
-## 8. flowExecutionUrl và vòng đời execution
+## 8. flowExecutionUrl and the Execution Lifecycle
 
-flowExecutionUrl chỉ có ý nghĩa trong ngữ cảnh execution hiện tại. Trong quá trình xử lý request, Web Flow có thể lưu trạng thái mới và cung cấp URL tiếp tục tương ứng khi render view tiếp theo. Vì vậy, mỗi view nên dùng biến flowExecutionUrl mà nó nhận được tại lần render đó.
+`flowExecutionUrl` is valid only within the context of the current execution. While processing a request, Web Flow may save new state and produce a new continuation URL when rendering the next view. Consequently, every view should use the `flowExecutionUrl` it received for that specific render.
 
-Một số tình huống có thể làm URL cũ không còn dùng được:
+Several situations can invalidate an old URL:
 
-- Flow execution đã kết thúc.
-- Session chứa execution đã hết hạn.
-- Người dùng gửi lại một URL cũ sau khi execution đã tiến tới trạng thái khác.
-- Người dùng mở nhiều tab và gửi request từ một trang có trạng thái execution đã lỗi thời.
-- Execution không còn được repository lưu giữ hoặc không thể khôi phục.
+- The flow execution has already ended.
+- The session holding the execution has expired.
+- The user resubmits an old URL after the execution has moved forward to another state.
+- The user opens multiple tabs and submits from a page whose execution state is stale.
+- The execution is no longer retained by the repository or cannot be restored.
 
-Không nên lưu URL của execution vào database để dùng như định danh nghiệp vụ lâu dài. URL này phục vụ việc tiếp tục một tương tác Web Flow cụ thể. Nếu cần khôi phục một hồ sơ sau khi phiên kết thúc, hãy lưu dữ liệu nghiệp vụ bằng ID bền vững và khởi chạy flow mới sau khi xác thực người dùng.
+Never persist an execution URL in a database as a long-term business identifier. This URL serves only to continue a specific Web Flow interaction. If a record must be resumed after a session expires, save business data under a durable ID and launch a fresh flow after authenticating the user.
 
-Khi execution không còn tồn tại, ứng dụng cần xử lý lỗi hết hạn bằng một trang hoặc thông báo dễ hiểu, có hướng dẫn bắt đầu lại hoặc tải lại bản nháp đã lưu. Không hiển thị stack trace hay chi tiết nội bộ của execution cho người dùng.
+When an execution no longer exists, handle expiration with a clear page or message guiding the user to restart or reload their saved draft. Never expose stack traces or internal execution details to users.
 
-## 9. Những lỗi thường gặp khi tạo liên kết
+## 9. Common Mistakes When Building Links
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng URL khởi chạy flow cho nút trong một execution đang chạy | Có thể tạo execution mới và mất ngữ cảnh hiện tại | Dùng flowExecutionUrl trong view |
-| Tự ghép execution key | URL sai hoặc trỏ tới execution khác | Dùng URL do Web Flow cung cấp |
-| Nối ? vào URL đã có query string | Query string bị sai cấu trúc | Dùng &amp; trong HTML khi thêm tham số |
-| Event name không khớp transition | Flow không tìm được transition mong muốn | Đối chiếu _eventId với thuộc tính on |
-| Dùng GET để xác nhận thanh toán hoặc xóa dữ liệu | Hành động có thể bị kích hoạt ngoài ý muốn | Dùng POST và bảo vệ CSRF |
-| Nối dữ liệu người dùng trực tiếp vào URL | Sai encoding hoặc lộ dữ liệu qua URL/log | Dùng URL builder và form binding |
-| Tái sử dụng URL từ tab cũ | Request có thể trỏ tới execution key đã lỗi thời | Render và dùng URL mới nhất của view hiện tại |
-| Coi execution URL là ID hồ sơ | Khó phục hồi sau khi session hết hạn | Dùng định danh nghiệp vụ bền vững |
+| Using the flow launch URL for buttons inside a running execution | May start a new execution and lose current context | Use `flowExecutionUrl` in the view |
+| Manually constructing execution keys | Broken URL or points to another execution | Use the URL provided by Web Flow |
+| Appending `?` to a URL that already has a query string | Malformed query string | Use `&amp;` in HTML when adding parameters |
+| Event name mismatches transition | Flow cannot find desired transition | Match `_eventId` against the `on` attribute |
+| Using GET to confirm payment or delete records | Action may trigger unintentionally | Use POST and CSRF protection |
+| Concatenating user input directly into URLs | Broken encoding or data leaked in URLs/logs | Use URL builders and form binding |
+| Reusing URLs from an old tab | Request may reference a stale execution key | Render and use the latest URL of the current view |
+| Treating execution URLs as record IDs | Hard to recover once session expires | Use durable business identifiers |
 
-## 10. Quy trình tạo và kiểm tra liên kết
+## 10. Workflow for Creating and Testing Links
 
-Khi xây dựng view-state, hãy thực hiện theo trình tự:
+When building a `view-state`, follow these steps:
 
-1. Xác định flow execution hiện tại và bảo đảm view được render bởi Web Flow.
-2. Dùng flowExecutionUrl được cung cấp trong context làm đích cho form hoặc liên kết event.
-3. Với liên kết, thêm _eventId tương ứng; với form, dùng name="_eventId_<eventName>" trên nút submit.
-4. Đối chiếu event name với transition trong flow definition.
-5. Dùng POST cho thao tác gửi dữ liệu hoặc thay đổi trạng thái nghiệp vụ; kiểm tra CSRF và quyền truy cập.
-6. Escape HTML và encode các giá trị URL động.
-7. Kiểm thử cả trường hợp URL cũ, session hết hạn, nhiều tab và flow đã kết thúc.
-8. Với nhu cầu bắt đầu lại hoặc phục hồi hồ sơ, dùng URL khởi chạy flow cùng ID nghiệp vụ đã được xác thực, không tái sử dụng URL execution đã hết hạn.
+1. Identify the active flow execution and confirm the view is rendered by Web Flow.
+2. Use the context-provided `flowExecutionUrl` as the target for forms or event links.
+3. For links, append `_eventId`; for forms, use `name="_eventId_<eventName>"` on submit buttons.
+4. Cross-check event names with transitions in the flow definition.
+5. Use POST for data submission or business state mutations; verify CSRF and access permissions.
+6. HTML-escape markup and URL-encode dynamic values.
+7. Test stale URLs, expired sessions, multiple tabs, and completed flows.
+8. When restarting or recovering records, use the flow launch URL with an authenticated business ID rather than reusing an expired execution URL.
 
-flowExecutionUrl kết nối view với flow execution đang hoạt động. Khi dùng URL do Web Flow cung cấp, gửi đúng event parameter và chọn GET/POST theo bản chất thao tác, các liên kết trong view có thể tiếp tục hành trình một cách nhất quán, đồng thời giảm lỗi do ghép URL thủ công hoặc sử dụng execution key đã cũ.
+`flowExecutionUrl` connects views to the active flow execution. By using Web Flow's generated URL, sending exact event parameters, and choosing GET or POST based on the nature of the operation, view links continue journeys consistently while preventing bugs caused by manual URL assembly or stale execution keys.

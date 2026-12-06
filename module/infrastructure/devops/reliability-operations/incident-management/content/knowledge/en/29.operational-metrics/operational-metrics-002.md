@@ -1,79 +1,79 @@
-# Đo thời gian phát hiện và độ trễ nhận biết sự cố
+# Measuring Detection Time and Incident Recognition Latency
 
-Một dịch vụ bắt đầu trả lỗi lúc 10:00. Hệ thống monitoring lấy mẫu mỗi phút, rule chỉ phát cảnh báo khi lỗi kéo dài năm phút, alert manager chờ thêm một khoảng để nhóm cảnh báo, notification tới on-call lúc 10:07 và responder acknowledge lúc 10:10. Nếu báo cáo chỉ ghi “phát hiện lúc 10:07”, ta không biết ba phút đầu nằm ở đâu: telemetry chưa quan sát, rule chờ đủ điều kiện, pipeline xử lý chậm hay notification bị trễ.
+A service begins returning errors at 10:00. Monitoring samples every minute, the alerting rule only fires when errors persist for five minutes, the alert manager waits an extra interval to group alerts, the notification reaches on-call at 10:07, and the responder acknowledges at 10:10. If a report simply states "detected at 10:07", we cannot tell where the first three minutes went: telemetry had not observed it yet, the rule was waiting for qualification, the pipeline processed slowly, or notification delivery lagged.
 
-Đo thời gian phát hiện giúp trả lời một câu hỏi cốt lõi: **từ lúc tác động bắt đầu tới lúc hệ thống hoặc con người nhận biết được sự cố một cách đủ tin cậy để hành động, đã mất bao lâu?** Độ trễ nhận biết không chỉ nằm ở một rule alert. Nó có thể tích lũy qua sampling, scrape, aggregation window, rule evaluation, pending duration, event ingestion, alert grouping, routing, notification delivery và acknowledgement.
+Measuring detection time answers one core question: **from the moment impact begins until a system or human recognizes the incident reliably enough to act, how long did it take?** Recognition latency does not live in a single alert rule. It can accumulate across sampling, scraping, aggregation windows, rule evaluation, pending duration, event ingestion, alert grouping, routing, notification delivery, and acknowledgement.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **đo thời gian phát hiện và độ trễ nhận biết sự cố** để đội vận hành tìm được điểm nghẽn trong toàn bộ đường đi từ impact tới tín hiệu actionable và người ứng cứu.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **measuring detection time and incident recognition latency** so operations teams can pinpoint bottlenecks along the entire path from impact to actionable signal and responder.
 
-> **Nguyên tắc:** Phân biệt thời điểm impact bắt đầu, tín hiệu đầu tiên xuất hiện, detection event hợp lệ, alert firing, notification delivery và acknowledgement. Chúng liên quan nhưng không phải cùng một timestamp. Metric phải chỉ rõ đang đo đoạn nào.
+> **Principle:** Distinguish when impact began, when the first signal appeared, a valid detection event, alert firing, notification delivery, and acknowledgement. They are related, not identical timestamps. A metric must specify which segment it measures.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt impact onset, first observable signal, detection, alert firing, notification delivery và acknowledgement.
-2. Định nghĩa time to detect/MTTD và các metric độ trễ theo từng chặng.
-3. Phân rã độ trễ qua instrumentation, sampling, scrape, aggregation, rule evaluation, pending, routing và delivery.
-4. Chọn nguồn dữ liệu và event boundary phù hợp cho từng loại detection.
-5. Đo detection coverage, alert precision, false positive, missed detection và detection source mix.
-6. Phân biệt metric-level alert, log-based alert, trace-based detection, synthetic monitoring và customer report.
-7. Xác định ảnh hưởng của evaluation window, threshold, burn rate, grouping, silence, inhibition và deduplication.
-8. Xử lý clock skew, event time, ingestion time, missing data, late event và uncertainty.
-9. Phân đoạn detection latency theo service, severity, region, journey, cohort và detection source.
-10. Thiết kế dashboard, runbook và Game Day để cải thiện detection mà không làm tăng alert fatigue.
+1. Distinguish impact onset, first observable signal, detection, alert firing, notification delivery, and acknowledgement.
+2. Define time to detect/MTTD and segment-level latency metrics.
+3. Decompose latency across instrumentation, sampling, scrape, aggregation, rule evaluation, pending duration, routing, and delivery.
+4. Select appropriate data sources and event boundaries for each detection type.
+5. Measure detection coverage, alert precision, false positives, missed detections, and detection source mix.
+6. Distinguish metric-level alerts, log-based alerts, trace-based detection, synthetic monitoring, and customer reports.
+7. Quantify the effects of evaluation windows, thresholds, burn rates, grouping, silences, inhibition, and deduplication.
+8. Handle clock skew, event time, ingestion time, missing data, late events, and uncertainty.
+9. Segment detection latency by service, severity, region, journey, cohort, and detection source.
+10. Design dashboards, runbooks, and Game Days to improve detection without increasing alert fatigue.
 
-## 1. Các mốc trong đường đi từ impact tới response
+## 1. Milestones on the Path from Impact to Response
 
-Một sự cố có nhiều mốc thời gian. Cần đặt tên nhất quán để tránh dùng “detected” cho mọi giai đoạn.
+An incident spans multiple timestamps. Consistent naming avoids using "detected" for every stage.
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 | --- | --- | --- |
-| **Impact began** | Tác động thực tế bắt đầu theo định nghĩa nghiệp vụ/SLI. | Request đầu tiên trong cohort bị lỗi. |
-| **Signal occurred** | Dữ liệu thô bắt đầu thể hiện điều kiện bất thường. | Error counter bắt đầu tăng. |
-| **Signal observed** | Monitor/agent lấy mẫu và nhìn thấy điều kiện. | Scrape thấy error ratio vượt baseline. |
-| **Detection qualified** | Logic phát hiện đủ bằng chứng để coi là điều kiện actionable. | Rule vượt threshold và đủ evaluation window. |
-| **Alert fired** | Alert engine phát sự kiện cảnh báo. | Alert manager ghi firing event. |
-| **Notification delivered** | Notification được gửi thành công tới đích. | On-call platform ghi delivered. |
-| **Acknowledged** | Responder nhận trách nhiệm theo semantics của công cụ. | Primary on-call acknowledge. |
-| **Response started** | Hoạt động ứng cứu có ý nghĩa bắt đầu. | Responder kiểm tra impact, gọi TL hoặc thực hiện runbook. |
-| **Incident declared** | Incident được khai báo theo quy trình. | IC mở incident record. |
+| **Impact began** | Actual impact starts per business/SLI definition. | First request in the cohort fails. |
+| **Signal occurred** | Raw telemetry starts reflecting the abnormal condition. | Error counter begins rising. |
+| **Signal observed** | Monitor/agent samples and sees the condition. | Scrape sees error ratio exceed baseline. |
+| **Detection qualified** | Detection logic has sufficient evidence to treat as actionable. | Rule breaches threshold for the evaluation window. |
+| **Alert fired** | Alert engine emits the alert event. | Alert manager logs firing event. |
+| **Notification delivered** | Notification is successfully sent to destination. | On-call platform logs delivered. |
+| **Acknowledged** | Responder accepts responsibility per tool semantics. | Primary on-call acknowledges. |
+| **Response started** | Meaningful response activity begins. | Responder checks impact, pages TL, or runs runbook. |
+| **Incident declared** | Incident is opened under formal process. | IC opens incident record. |
 
-Detection không nhất thiết luôn là alert fired. Một kỹ sư có thể phát hiện qua dashboard trước khi rule firing; support có thể báo vấn đề trước monitoring; synthetic test có thể tìm thấy lỗi mà aggregate metrics chưa thể hiện. Metric contract phải xác định event nào được tính là detection hợp lệ.
+Detection is not always an alert firing. An engineer might spot an issue on a dashboard before a rule fires; support might report a problem before monitoring; a synthetic check might catch an error masked by aggregate metrics. The metric contract must specify what qualifies as a valid detection event.
 
-## 2. Định nghĩa time to detect và các metric liên quan
+## 2. Defining Time to Detect and Related Metrics
 
-### Time to detect / MTTD
+### Time to Detect / MTTD
 
-Time to detect đo khoảng từ impact onset tới detection event đầu tiên được xác nhận theo contract.
+Time to detect measures the elapsed time from impact onset to the first confirmed detection event per the contract.
 
-**Time to detect = detected_at − impact_started_at**
+**Time to detect = `detected_at` − `impact_started_at`**
 
-Nếu tính trên nhiều incidents:
-- mean time to detect: trung bình thời gian của các incident hợp lệ;
-- median time to detect: trung vị;
-- p90/p95: tail latency của detection;
-- detection coverage: tỷ lệ incident thuộc population có detection event hợp lệ.
+When calculated across multiple incidents:
+- mean time to detect: arithmetic average across valid incidents;
+- median time to detect: midpoint value;
+- p90/p95: tail latency of detection;
+- detection coverage: fraction of in-scope incidents with a valid detection event.
 
-Cần ghi rõ MTTD là mean time to detect hay một biến thể khác. Một số tổ chức dùng MTTD cho mean time to discover; tránh so sánh nếu định nghĩa khác nhau.
+Specify whether MTTD means mean time to detect or another variant. Some organizations use MTTD for mean time to discover; avoid comparing numbers when definitions differ.
 
-### Các metric không nên gộp vào MTTD
+### Metrics That Should Not Be Folded into MTTD
 
-| Metric | Start | End | Câu hỏi |
+| Metric | Start | End | Question |
 | --- | --- | --- | --- |
-| **Time to detect** | Impact began | First valid detection | Mất bao lâu để nhận ra tác động? |
-| **Time to alert** | Impact began | Alert fired | Bao lâu rule tạo alert? |
-| **Alert delivery latency** | Alert fired | Notification delivered | Alert đi tới on-call mất bao lâu? |
-| **Time to acknowledge / MTTA** | Notification delivered | Acknowledged | Người trực nhận cảnh báo mất bao lâu? |
-| **Time to engage** | Detection hoặc delivery theo contract | First meaningful response action | Bao lâu response thực sự bắt đầu? |
-| **Time to declare** | Detection | Incident declared | Bao lâu sự cố được đưa vào quy trình chính thức? |
-| **Time to diagnose** | Detection | Diagnosis confirmed | Bao lâu xác định được nguyên nhân/miền lỗi? |
+| **Time to detect** | Impact began | First valid detection | How long to recognize the impact? |
+| **Time to alert** | Impact began | Alert fired | How long until the rule fired an alert? |
+| **Alert delivery latency** | Alert fired | Notification delivered | How long did the alert take to reach on-call? |
+| **Time to acknowledge / MTTA** | Notification delivered | Acknowledged | How long for on-call to acknowledge? |
+| **Time to engage** | Detection or delivery per contract | First meaningful response action | How long until response truly started? |
+| **Time to declare** | Detection | Incident declared | How long until formally entered into incident workflow? |
+| **Time to diagnose** | Detection | Diagnosis confirmed | How long to identify the cause/fault domain? |
 
-Một đội có thể có MTTD thấp nhưng MTTA cao; hoặc alert delivery nhanh nhưng detection chậm vì rule evaluation window quá dài. Cần xem từng đoạn.
+A team can have low MTTD yet high MTTA; or fast alert delivery yet slow detection due to long rule evaluation windows. Inspect each segment independently.
 
-## 3. Phân rã detection latency
+## 3. Decomposing Detection Latency
 
-Đường đi điển hình của automated detection:
+Typical automated detection pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -88,187 +88,187 @@ flowchart LR
     I --> J["Response action"]
 ~~~
 
-Có thể mô hình hóa tổng thời gian từ impact tới notification như:
+Total time from impact to notification can be modeled as:
 
 **T_notify = T_observe + T_collect + T_evaluate + T_pending + T_route + T_delivery**
 
-Trong đó:
-- T_observe: từ impact tới khi metric/log/trace/synthetic phản ánh sự kiện;
-- T_collect: chờ scrape, polling hoặc export;
-- T_evaluate: chờ query/rule evaluation;
-- T_pending: thời gian điều kiện phải duy trì trước khi firing;
-- T_route: grouping, inhibition, deduplication và routing;
-- T_delivery: provider/channel gửi notification tới đích.
+Where:
+- `T_observe`: from impact until metric/log/trace/synthetic reflects the event;
+- `T_collect`: waiting for scrape, polling, or export;
+- `T_evaluate`: waiting for query/rule evaluation;
+- `T_pending`: duration the condition must persist before firing;
+- `T_route`: grouping, inhibition, deduplication, and routing;
+- `T_delivery`: provider/channel delivering notification to target.
 
-Đây là mô hình phân tích, không phải mọi hệ thống có các bước tách biệt hoàn toàn. Một số nền tảng xử lý song song, dùng event push hoặc tính thời gian theo window. Hãy dùng timestamp thực tế khi có.
+This is an analytical model; not every system has strictly separated stages. Some platforms process in parallel, push events directly, or evaluate by windows. Use actual timestamps whenever available.
 
-### Ví dụ phân rã
+### Decomposition Example
 
-Giả sử:
-- impact bắt đầu 10:00:00;
-- probe phát hiện ở lần chạy 10:00:30;
-- collector ingest 10:00:34;
-- rule evaluation hoàn tất 10:01:00;
-- pending duration kết thúc 10:03:00;
-- alert firing 10:03:02;
-- notification delivered 10:03:08;
-- responder acknowledge 10:05:10.
+Suppose:
+- impact begins 10:00:00;
+- probe detects on its 10:00:30 run;
+- collector ingests at 10:00:34;
+- rule evaluation completes at 10:01:00;
+- pending duration finishes at 10:03:00;
+- alert fires at 10:03:02;
+- notification delivered at 10:03:08;
+- responder acknowledges at 10:05:10.
 
-Khi đó:
-- impact tới signal observed: khoảng 30 giây;
-- signal tới ingestion: 4 giây;
-- ingestion tới rule firing: 2 phút 28 giây;
-- firing tới delivery: 6 giây;
-- delivery tới acknowledgement: 2 phút 02 giây;
-- impact tới alert firing: 3 phút 02 giây;
-- impact tới notification delivery: 3 phút 08 giây.
+Then:
+- impact to signal observed: ~30 seconds;
+- signal to ingestion: 4 seconds;
+- ingestion to rule firing: 2 minutes 28 seconds;
+- firing to delivery: 6 seconds;
+- delivery to acknowledgement: 2 minutes 2 seconds;
+- impact to alert firing: 3 minutes 2 seconds;
+- impact to notification delivery: 3 minutes 8 seconds.
 
-Không gọi 3 phút 08 giây là “MTTD” nếu contract định nghĩa detection tại first valid signal observed lúc 10:00:30. Đây là time to notify.
+Do not call 3 minutes 8 seconds "MTTD" if the contract defines detection at the first valid signal observed at 10:00:30. That 3m 08s figure is time to notify.
 
-## 4. Xác định impact onset
+## 4. Determining Impact Onset
 
-MTTD chỉ có ý nghĩa nếu start boundary phản ánh lúc tác động bắt đầu, không phải lúc alert được tạo.
+MTTD is only meaningful if the start boundary reflects when impact began, not when the alert was created.
 
-### Các nguồn để xác định impact began
+### Sources for Determining Impact Began
 
 - First failed business transaction;
-- first SLI breach theo contract;
-- synthetic journey đầu tiên thất bại;
-- customer cohort bắt đầu không hoàn thành thao tác;
-- provider hoặc dependency ghi nhận lỗi ảnh hưởng consumer;
-- support/customer report có timestamp đáng tin.
+- first SLI breach per contract;
+- first failing synthetic journey;
+- customer cohort starting to fail operations;
+- provider or dependency logging errors affecting consumers;
+- support/customer report with reliable timestamp.
 
-### Impact onset có thể là một khoảng
+### Impact Onset Can Be an Interval
 
-Nếu synthetic probe chạy mỗi 60 giây:
-- probe cuối cùng thành công: 10:00;
-- probe đầu tiên thất bại: 10:01.
+If a synthetic probe runs every 60 seconds:
+- last successful probe: 10:00;
+- first failing probe: 10:01.
 
-Impact có thể bắt đầu trong khoảng (10:00, 10:01]. Không khẳng định 10:01 là thời điểm bắt đầu chính xác. Có thể:
-- lưu lower bound và upper bound;
-- dùng midpoint/ước lượng nếu metric cần scalar;
-- đánh dấu estimated;
-- báo độ không chắc chắn.
+Impact could have begun anywhere in (10:00, 10:01]. Do not assert 10:01 as the exact start time. You can:
+- store lower bound and upper bound;
+- use a midpoint/estimate if the metric requires a scalar;
+- flag as estimated;
+- report uncertainty.
 
-### Không dùng trigger time thay impact time
+### Never Substitute Trigger Time for Impact Time
 
-Deploy lúc 09:55 không có nghĩa impact bắt đầu 09:55. Nếu lỗi xuất hiện lúc 10:00, metric cần phản ánh evidence về impact. Trigger/change time là một event khác, hữu ích cho causal analysis.
+Deploying at 09:55 does not mean impact started at 09:55. If errors appeared at 10:00, the metric must reflect impact evidence. Trigger/change time is a separate event, useful for causal analysis.
 
-## 5. Khi nào một tín hiệu được coi là detection?
+## 5. When Does a Signal Count as Detection?
 
-Một raw signal không phải lúc nào cũng là detection. CPU tăng 5% có thể không phải incident; một log exception đơn lẻ có thể là lỗi đã được retry thành công; một alert có thể bị suppress hoặc chưa actionable.
+A raw signal is not always a detection. A 5% CPU uptick may not be an incident; a single log exception may have succeeded on retry; an alert may be suppressed or not yet actionable.
 
-### Detection event hợp lệ nên có
+### A Valid Detection Event Should Have
 
-- signal liên quan đến user/service impact hoặc risk được định nghĩa;
-- điều kiện/threshold và evaluation logic đã biết;
-- event timestamp và source có thể truy vết;
-- scope/service/cohort đủ để điều tra;
-- alert hoặc observer có thể hành động;
-- false-positive policy rõ.
+- signal tied to a defined user/service impact or risk;
+- known condition/threshold and evaluation logic;
+- traceable event timestamp and source;
+- sufficient scope/service/cohort context to investigate;
+- actionable alert or observer;
+- clear false-positive policy.
 
-### Các cấp độ
+### Tiers
 
-| Cấp | Mô tả | Có nên dùng làm detection end? |
+| Tier | Description | Use as Detection End? |
 | --- | --- | --- |
-| Raw telemetry | Counter/log/span ghi nhận bất thường. | Chỉ nếu metric contract định nghĩa như vậy. |
-| Observed anomaly | Monitor nhận ra tín hiệu vượt baseline. | Có thể, nếu đủ actionable. |
-| Qualified alert | Rule đạt điều kiện và firing. | Thường phù hợp cho automated alert detection. |
-| Human discovery | Người đủ thẩm quyền xác định vấn đề cần điều tra. | Có thể, nếu ghi event đáng tin. |
-| Incident declared | Quy trình incident chính thức bắt đầu. | Không nên mặc định là detection; thường muộn hơn. |
+| Raw telemetry | Counter/log/span records an anomaly. | Only if the metric contract defines it so. |
+| Observed anomaly | Monitor sees signal exceed baseline. | Possible, if sufficiently actionable. |
+| Qualified alert | Rule meets conditions and fires. | Usually appropriate for automated alert detection. |
+| Human discovery | Authorized person identifies an issue needing investigation. | Possible, if reliably logged. |
+| Incident declared | Formal incident workflow begins. | Should not default to detection; usually occurs later. |
 
-Một metric nên ghi rõ detection source và detection class. Nếu một incident được phát hiện từ nhiều nguồn, dùng earliest valid detection theo quy tắc deduplication, đồng thời giữ toàn bộ detection events để phân tích.
+Metrics should record detection source and detection class. If an incident is detected by multiple sources, use the earliest valid detection per deduplication rules while preserving all detection events for analysis.
 
-## 6. Scrape, polling và sampling interval
+## 6. Scrape, Polling, and Sampling Intervals
 
-Độ trễ có thể xuất hiện trước cả rule evaluation.
+Latency can creep in even before rule evaluation.
 
-### Pull-based collection
+### Pull-Based Collection
 
-Monitor kéo metrics theo chu kỳ:
-- scrape interval 15 giây có thể chờ gần 15 giây mới lấy mẫu được;
-- target không reachable có thể tạo scrape timeout;
-- collector queue/backpressure làm sample đến backend trễ;
-- relabel/filter có thể loại bỏ series cần thiết.
+Monitors pull metrics periodically:
+- a 15-second scrape interval can wait nearly 15 seconds to sample;
+- unreachable targets can cause scrape timeouts;
+- collector queues/backpressure delay samples reaching the backend;
+- relabeling/filtering can drop required series.
 
 ### Polling
 
-Một integration kiểm tra provider/API theo chu kỳ:
-- poll mỗi 5 phút có thể bỏ lỡ hoặc phát hiện trễ một incident ngắn;
-- provider rate limit có thể kéo dài chu kỳ thực tế;
-- poll job có thể chết nhưng dashboard không cảnh báo về chính poller.
+An integration checks an external provider/API periodically:
+- polling every 5 minutes can miss or delay detection of short incidents;
+- provider rate limits can stretch the actual interval;
+- a poll job can die silently if the dashboard does not alert on the poller itself.
 
-### Push/stream
+### Push/Stream
 
-Agent hoặc event source gửi dữ liệu:
-- event có thể được buffer khi network gián đoạn;
-- queue có thể backlog;
-- retry có thể gửi duplicate;
-- clock của source có thể lệch;
-- ingestion pipeline có thể nhận trễ.
+Agents or event sources emit data:
+- events may buffer during network disruptions;
+- queues can back up;
+- retries may create duplicates;
+- source clocks may drift;
+- ingestion pipelines may experience lag.
 
-### Đánh đổi interval
+### Interval Trade-Offs
 
-Interval ngắn hơn có thể giảm detection delay nhưng tăng:
-- chi phí telemetry và cardinality;
-- load lên target/endpoint;
-- noise do transient spikes;
-- lượng dữ liệu và chi phí lưu trữ;
-- nguy cơ probe tạo tải hoặc gây side effects.
+Shorter intervals can reduce detection delay but increase:
+- telemetry and cardinality cost;
+- load on target/endpoints;
+- noise from transient spikes;
+- data volume and storage cost;
+- risk of probes adding load or causing side effects.
 
-Chọn interval theo criticality, expected failure duration, SLO và chi phí. Không giảm mọi scrape interval xuống mức thấp nhất mà không đo tác động.
+Select intervals based on criticality, expected failure duration, SLOs, and cost. Never crank every scrape interval down to the minimum without measuring impact.
 
-## 7. Rule evaluation, window và pending duration
+## 7. Rule Evaluation, Windows, and Pending Duration
 
-Một rule có thể cần nhiều sample hoặc một khoảng thời gian vượt threshold trước khi firing.
+A rule may require multiple samples or a sustained breach period before firing.
 
-### Các thành phần
+### Components
 
-- **Evaluation interval:** tần suất rule được tính lại.
-- **Range window:** khoảng dữ liệu dùng để tính expression.
-- **Threshold:** điều kiện được coi là bất thường.
-- **Pending/for duration:** thời gian điều kiện phải liên tục đúng trước khi alert firing.
-- **Lookback:** khoảng dữ liệu hệ thống có thể dùng khi đánh giá.
-- **No-data behavior:** cách xử lý khi không có sample.
-- **Recovery threshold/hysteresis:** điều kiện trở về bình thường.
+- **Evaluation interval:** how often the rule is recalculated.
+- **Range window:** data span used to compute the expression.
+- **Threshold:** condition considered abnormal.
+- **Pending/for duration:** how long the condition must hold continuously before firing.
+- **Lookback:** how far back the system looks during evaluation.
+- **No-data behavior:** handling when samples are absent.
+- **Recovery threshold/hysteresis:** condition to return to normal.
 
-### Độ trễ do pending duration
+### Delay from Pending Duration
 
-Pending 5 phút giúp tránh alert cho spike ngắn, nhưng làm detection chậm ít nhất khoảng 5 phút sau khi condition bắt đầu thỏa, cộng evaluation/collection delay. Với SEV-1, một pending duration quá dài có thể không phù hợp.
+A 5-minute pending duration prevents paging on brief spikes, but delays detection by at least ~5 minutes after the condition first holds, plus evaluation/collection delay. For SEV-1, an overly long pending duration may be unsuitable.
 
-### Không xóa pending duration một cách tùy tiện
+### Do Not Arbitrarily Remove Pending Duration
 
-Pending duration quá ngắn làm false positives và alert fatigue tăng. Chọn theo:
-- mức độ nguy hiểm;
-- transient behavior bình thường;
-- tốc độ lan rộng của failure;
-- khả năng rollback/mitigate;
+Too short a pending duration increases false positives and alert fatigue. Choose based on:
+- severity of impact;
+- normal transient behavior;
+- failure propagation speed;
+- ability to roll back/mitigate;
 - SLO burn rate;
-- có alert nhanh và alert chậm theo nhiều tầng hay không.
+- whether multi-tier fast and slow alerts exist.
 
-## 8. Threshold, baseline và anomaly detection
+## 8. Thresholds, Baselines, and Anomaly Detection
 
-### Static threshold
+### Static Thresholds
 
-Ví dụ error ratio > 5% trong 3 phút. Dễ giải thích, nhưng có thể không phù hợp traffic thấp hoặc seasonality.
+Example: error ratio > 5% for 3 minutes. Easy to explain, but may fail under low traffic or seasonality.
 
-### Relative/baseline threshold
+### Relative/Baseline Thresholds
 
-So sánh với baseline theo giờ/ngày/season. Có thể phát hiện lệch bất thường nhưng phụ thuộc chất lượng baseline và dữ liệu lịch sử.
+Compares against hourly/daily/seasonal baselines. Can catch unusual deviations, but depends on baseline quality and historical data.
 
-### Anomaly detection
+### Anomaly Detection
 
-Dùng model hoặc thuật toán phát hiện deviation. Cần hiểu:
+Uses models or algorithms to spot deviations. Requires understanding:
 - training window;
 - seasonality;
 - cold start;
-- model update;
+- model updates;
 - false-positive behavior;
-- explainability và fallback.
+- explainability and fallbacks.
 
-### Multi-window/multi-burn-rate
+### Multi-Window / Multi-Burn-Rate
 
-SLO burn-rate alert có thể dùng cửa sổ ngắn và dài để cân bằng phát hiện nhanh với độ tin cậy. Cần ghi rõ:
+SLO burn-rate alerts pair short and long windows to balance fast detection with high confidence. Specify:
 - SLO target;
 - eligible event denominator;
 - burn-rate threshold;
@@ -276,100 +276,100 @@ SLO burn-rate alert có thể dùng cửa sổ ngắn và dài để cân bằng
 - notification severity;
 - evaluation cadence.
 
-Không copy threshold từ service khác mà không xét traffic, SLO và failure mode.
+Never copy thresholds from another service without accounting for traffic, SLOs, and failure modes.
 
-## 9. Alert grouping, deduplication, inhibition và silence
+## 9. Alert Grouping, Deduplication, Inhibition, and Silence
 
-Alert đã firing chưa chắc đã tạo notification riêng cho từng event.
+An alert firing does not guarantee an individual notification for each event.
 
-| Cơ chế | Mục đích | Rủi ro với detection latency |
+| Mechanism | Purpose | Detection Latency Risk |
 | --- | --- | --- |
-| **Grouping** | Gom nhiều alert cùng nhóm thành một notification. | Có thể chờ group interval trước khi gửi. |
-| **Deduplication** | Gộp event lặp theo fingerprint/key. | Key quá rộng có thể che incident mới. |
-| **Inhibition** | Suppress alert phụ khi alert cấp cao hơn firing. | Rule sai có thể suppress cảnh báo cần thiết. |
-| **Silence** | Tạm ngừng notification theo matcher/time. | Silence hết hạn/selector sai có thể che alert. |
-| **Routing** | Chọn team/receiver theo labels. | Route không match hoặc fallback chậm. |
-| **Repeat interval** | Gửi lại notification chưa resolve. | Không nên nhầm repeat với detection ban đầu. |
+| **Grouping** | Bundle related alerts into one notification. | May wait for group interval before sending. |
+| **Deduplication** | Collapse repeated events by fingerprint/key. | Overly broad keys can hide new incidents. |
+| **Inhibition** | Suppress secondary alerts when a higher-level alert fires. | Faulty rules can suppress critical alerts. |
+| **Silence** | Pause notifications by matcher/time. | Expired silences or broad selectors can mask alerts. |
+| **Routing** | Select team/receiver by labels. | Unmatched routes or slow fallbacks. |
+| **Repeat interval** | Re-send notifications for unresolved alerts. | Do not confuse repeats with initial detection. |
 
-Metric cần phân biệt alert firing time với notification delivery time. Kiểm tra cả suppressed/ silenced alerts trong incident review để biết hệ thống đã phát hiện nhưng không thông báo.
+Metrics must distinguish alert firing time from notification delivery time. Always inspect suppressed or silenced alerts during incident reviews to see whether the system detected the fault without notifying humans.
 
-## 10. Notification delivery và acknowledgement
+## 10. Notification Delivery and Acknowledgement
 
-### Delivery latency
+### Delivery Latency
 
-Alert firing tới notification delivered. Nguồn có thể là alert manager, paging platform, SMS/email/chat provider hoặc mobile push.
+From alert firing to notification delivered. Sources include the alert manager, paging platform, SMS/email/chat providers, or mobile push.
 
-### Acknowledgement latency
+### Acknowledgement Latency
 
-Notification delivered tới responder acknowledgement. Nó phản ánh quy trình on-call, routing, coverage và semantics của ack tool.
+From notification delivered to responder acknowledgement. Reflects on-call workflows, routing, coverage, and tool ack semantics.
 
-### Những trường hợp cần phân biệt
+### States to Distinguish
 
-- delivered: provider xác nhận gửi;
-- accepted: receiver endpoint nhận request;
-- viewed: người trực mở notification;
-- acknowledged: responder nhận ownership;
-- engaged: responder bắt đầu hành động;
-- escalated: alert chuyển sang target khác.
+- delivered: provider confirms dispatch;
+- accepted: receiver endpoint accepted the request;
+- viewed: on-call opened the notification;
+- acknowledged: responder took ownership;
+- engaged: responder began acting;
+- escalated: alert moved to another target.
 
-Email gửi thành công không chứng minh người trực đã đọc. Chat message xuất hiện không chứng minh có người nhận xử lý.
+An email delivered successfully does not prove the on-call engineer read it. A chat message appearing does not prove someone claimed it.
 
-## 11. Detection qua metrics, logs, traces, synthetic và business signals
+## 11. Detection Across Metrics, Logs, Traces, Synthetics, and Business Signals
 
-| Detection source | Mạnh ở đâu | Hạn chế |
+| Detection Source | Strengths | Limitations |
 | --- | --- | --- |
-| **Metrics** | Trend, rate, saturation, SLO burn và aggregation. | Sampling/window; ít ngữ cảnh request cụ thể. |
-| **Logs** | Error details, exception và event context. | Volume, parsing, sampling, log delay. |
-| **Traces** | End-to-end dependency path và latency breakdown. | Sampling có thể bỏ sót; instrumentation coverage. |
-| **Synthetic** | User journey chủ động, kể cả khi không có traffic thật. | Probe không đại diện mọi user/cohort; side effect. |
-| **Business events** | Payment/order/completion và data correctness. | Event có thể đến trễ; cần privacy và domain semantics. |
-| **Customer/support report** | Phát hiện vấn đề thực tế theo cohort. | Phụ thuộc user báo; timestamp thường ước lượng. |
-| **Provider signals** | Dependency/API ngoài và integration failures. | Provider visibility/notification có thể trễ. |
+| **Metrics** | Trends, rates, saturation, SLO burn, aggregation. | Sampling/windows; limited per-request context. |
+| **Logs** | Error details, exceptions, event context. | Volume, parsing, sampling, log delay. |
+| **Traces** | End-to-end dependency path and latency breakdown. | Sampling may drop rare errors; instrumentation coverage. |
+| **Synthetics** | Proactive user journeys even with zero real traffic. | Probes do not cover all users/cohorts; side effects. |
+| **Business events** | Payment/order/completion and data correctness. | Events can lag; requires privacy and domain semantics. |
+| **Customer/support reports** | Catches real-world issues in specific cohorts. | Depends on users reporting; timestamps often estimated. |
+| **Provider signals** | External dependencies/APIs and integration failures. | Provider visibility/notifications can lag. |
 
-Không có một nguồn detection bao phủ mọi failure mode. Dùng nhiều lớp bổ sung nhau, nhưng tránh tạo nhiều alert trùng nhau không có owner.
+No single detection source covers every failure mode. Layer complementary detectors, while avoiding overlapping duplicate alerts with unclear owners.
 
-## 12. Detection coverage và observability gaps
+## 12. Detection Coverage and Observability Gaps
 
-Detection coverage đo tỷ lệ incidents trong population có detection source phù hợp theo contract.
+Detection coverage measures the proportion of in-scope incidents caught by an eligible detection source per contract.
 
 **Detection coverage = incidents with valid detection / total known incidents in scope**
 
-Cần định nghĩa:
-- total known incidents đến từ incident review, support, audit hay business records;
-- incident nào thuộc scope;
-- automated detection có tách khỏi human/customer detection không;
-- duplicate incidents và merged incidents được xử lý thế nào;
-- missing start/detection timestamp có tính vào coverage không.
+Define:
+- whether total known incidents come from incident reviews, support, audits, or business records;
+- which incidents are in scope;
+- whether automated detection is tracked separately from human/customer detection;
+- how duplicate and merged incidents are handled;
+- whether incidents missing start/detection timestamps count toward coverage.
 
-### Observability gap
+### Observability Gaps
 
-Một incident có thể chỉ được phát hiện khi khách hàng gọi support. Điều đó không có nghĩa hoàn toàn không có telemetry; có thể metric chưa được instrument, threshold quá cao, alert bị suppress hoặc cohort không được segment.
+An incident might only be discovered when a customer calls support. That does not necessarily mean zero telemetry existed; the metric might lack instrumentation, the threshold might be too high, the alert might be suppressed, or the cohort unsegmented.
 
-Phân loại gap:
+Classify gaps:
 - missing instrumentation;
 - missing collection;
 - query/threshold gap;
 - alert routing/delivery gap;
 - missing business signal;
 - no owner/runbook;
-- alert noise khiến signal bị bỏ qua.
+- alert noise causing signals to be ignored.
 
-## 13. Alert precision, false positives và missed detections
+## 13. Alert Precision, False Positives, and Missed Detections
 
-Detection nhanh nhưng quá nhiều false alerts có thể làm responder bỏ qua cảnh báo quan trọng.
+Fast detection accompanied by excessive false alerts trains responders to ignore critical pages.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **True positive** | Alert đúng với điều kiện cần hành động theo definition. |
-| **False positive** | Alert firing nhưng không có condition cần action theo policy. |
-| **False negative** | Incident thuộc scope không được detection mechanism phát hiện. |
-| **True negative** | Không có incident và detector không phát alert; khó đo trực tiếp nếu không có ground truth. |
-| **Precision** | True positive / all positive alerts được đánh giá. |
-| **Recall** | True positive / all known positive incidents trong population. |
+| **True positive** | Alert accurately reflects an actionable condition per definition. |
+| **False positive** | Alert fires without an actionable condition per policy. |
+| **False negative** | In-scope incident missed by the detection mechanism. |
+| **True negative** | No incident occurred and detector did not alert; hard to measure directly without ground truth. |
+| **Precision** | True positives / all evaluated positive alerts. |
+| **Recall** | True positives / all known positive incidents in the population. |
 
-Precision/recall phụ thuộc nhãn ground truth và cách gom alert thành incident. Một alert có thể hữu ích để cảnh báo rủi ro trước impact; không nên gọi false positive chỉ vì incident không được khai báo.
+Precision/recall depend on ground-truth labels and how alerts map to incidents. An alert warning of risk before impact occurs can still be valuable; do not label it a false positive solely because no formal incident was declared.
 
-### Chỉ số cân bằng
+### Balancing Metrics
 
 - detection coverage;
 - precision/actionability;
@@ -382,52 +382,52 @@ Precision/recall phụ thuộc nhãn ground truth và cách gom alert thành inc
 - acknowledgement latency;
 - responder feedback.
 
-Tối ưu MTTD bằng cách giảm threshold vô điều kiện có thể làm precision giảm và fatigue tăng. Cần xem cả chất lượng.
+Optimizing MTTD by blindly lowering thresholds reduces precision and drives up fatigue. Track quality alongside speed.
 
-## 14. Detection theo SLO burn rate
+## 14. Detection via SLO Burn Rate
 
-SLO-based alerting giúp phát hiện khi service đang tiêu thụ error budget nhanh hơn mức chấp nhận.
+SLO-based alerting detects when a service is consuming its error budget faster than allowed.
 
-### Khái niệm
+### Concepts
 
-- SLI đo tỷ lệ request/event đạt điều kiện.
-- SLO đặt mục tiêu trong một window.
-- Error budget là phần không đạt mục tiêu được phép.
-- Burn rate là tốc độ tiêu thụ error budget so với tốc độ cho phép.
+- SLI measures the proportion of qualifying requests/events.
+- SLO sets the target over a window.
+- Error budget is the permitted failure allowance.
+- Burn rate is the rate of budget consumption relative to the sustainable baseline pace.
 
-Burn-rate alert thường kết hợp:
-- cửa sổ ngắn để phản ứng nhanh;
-- cửa sổ dài để tránh transient spike;
-- nhiều severity/route theo mức burn;
-- denominator đủ lớn để tránh sample noise.
+Burn-rate alerts typically combine:
+- a short window for fast reaction;
+- a long window to filter transient spikes;
+- multiple severities/routes by burn tier;
+- a denominator large enough to avoid sample noise.
 
-### Điều cần tránh
+### Pitfalls to Avoid
 
-- SLO denominator không đại diện user journey;
-- low traffic khiến ratio dao động mạnh;
-- retry làm numerator/denominator bị hiểu sai;
-- synthetic traffic trộn vào production traffic;
-- alert chỉ nhìn aggregate, bỏ sót tenant/region;
-- threshold không có owner hoặc không review sau thay đổi SLO.
+- SLO denominator does not represent the user journey;
+- low traffic causes wide ratio swings;
+- retries distort numerator/denominator semantics;
+- synthetic traffic mixed into production traffic;
+- alerts watching only aggregates, missing tenant/region outages;
+- thresholds without owners or unreviewed after SLO updates.
 
-## 15. Synthetic detection: cadence, coverage và probe health
+## 15. Synthetic Detection: Cadence, Coverage, and Probe Health
 
-Synthetic probe tạo traffic giả lập để kiểm tra availability hoặc journey.
+Synthetic probes generate controlled traffic to test availability or journeys.
 
-### Các câu hỏi thiết kế
+### Design Questions
 
-- Probe chạy ở region/zone nào?
-- Interval bao lâu?
-- Có kiểm tra login, read, write hay transaction end-to-end?
-- Test account/tenant có đúng entitlement không?
-- Probe có thể gây side effect?
-- Probe runner và dependency của probe có được monitor riêng?
-- Có đủ điểm quan sát để phát hiện regional issue?
-- Failure được xác nhận từ một probe hay nhiều location?
+- Which regions/zones do probes run from?
+- What is the execution interval?
+- Does it test login, read, write, or end-to-end transactions?
+- Do test accounts/tenants carry accurate entitlements?
+- Could probes cause side effects?
+- Are probe runners and their dependencies monitored separately?
+- Are there enough vantage points to catch regional issues?
+- Is failure confirmed from one probe or multiple locations?
 
-### Probe health
+### Probe Health
 
-Nếu probe agent chết, dashboard có thể im lặng và bị hiểu nhầm là service healthy. Cần metric về:
+If the probe agent dies, dashboards can go silent and look falsely healthy. Track metrics for:
 - probe execution count;
 - last successful run;
 - runner availability;
@@ -435,48 +435,48 @@ Nếu probe agent chết, dashboard có thể im lặng và bị hiểu nhầm l
 - result ingestion delay;
 - missing probe runs.
 
-Một probe không chạy không phải probe pass.
+A probe that did not run is not a passing probe.
 
-## 16. Detection từ customer report và support
+## 16. Detection from Customer Reports and Support
 
-Customer report là một detection source thực tế, đặc biệt khi telemetry thiếu hoặc lỗi chỉ xuất hiện trên một cohort.
+Customer reports are a real detection source, especially when telemetry is incomplete or issues are cohort-specific.
 
-### Ghi nhận có cấu trúc
+### Structured Recording
 
 - report received time;
-- customer-reported onset (estimated nếu cần);
+- customer-reported onset (estimated if necessary);
 - service/journey/operation;
 - affected cohort/region/client;
 - evidence/reference;
-- first known failed transaction nếu có;
+- first known failed transaction if available;
 - duplicate report linkage;
 - detection source = customer/support/partner.
 
-Không lấy report received time làm impact start. Không gộp nhiều customer reports thành nhiều incidents nếu cùng một failure mode; cần quy tắc incident correlation.
+Do not treat report received time as impact start. Do not split multiple customer reports into separate incidents if they share a failure mode; apply incident correlation rules.
 
-### Customer-detected latency
+### Customer-Detected Latency
 
-Có thể đo từ impact onset tới first customer report. Metric này giúp thấy detection gap và trải nghiệm người dùng, nhưng chịu ảnh hưởng của hành vi báo cáo và support channel.
+You can measure from impact onset to first customer report. This highlights detection gaps and user experience, though it is influenced by reporting behavior and support channels.
 
-## 17. Severity-aware detection
+## 17. Severity-Aware Detection
 
-Không phải mọi lỗi đều cần cùng detection latency hoặc cùng notification path.
+Not all failures require the same detection latency or notification path.
 
-| Mức tác động | Ví dụ chiến lược detection |
+| Impact Level | Example Detection Strategy |
 | --- | --- |
-| Critical / SEV-1 | Fast burn, synthetic critical journey, paging ngay theo policy. |
-| High / SEV-2 | Multi-window alert, route on-call và escalation có thời hạn. |
-| Moderate / SEV-3 | Dashboard/ticket/working-hours alert hoặc alert có threshold phù hợp. |
-| Low / SEV-4 | Trend/report, backlog hoặc scheduled review. |
+| Critical / SEV-1 | Fast burn, critical-journey synthetics, immediate paging per policy. |
+| High / SEV-2 | Multi-window alerts, on-call routing, time-bound escalation. |
+| Moderate / SEV-3 | Dashboard/ticket/working-hours alert or appropriately tuned threshold. |
+| Low / SEV-4 | Trend/report, backlog, or scheduled review. |
 
-SEV phải dựa trên impact, không chỉ metric value. Một lỗi bảo mật/data integrity có thể cần escalation dù request error rate thấp. Detection policy cần bao phủ cả availability, correctness, security và compliance signals.
+SEV must reflect impact, not just a metric value. A security or data-integrity issue may demand escalation even when request error rates are low. Detection policies must cover availability, correctness, security, and compliance signals.
 
-## 18. Segmentation: đừng để aggregate che mất incident
+## 18. Segmentation: Do Not Let Aggregates Mask Incidents
 
-Một service có 99,9% success overall vẫn có thể làm một region hoặc tenant mất dịch vụ hoàn toàn.
+A service with 99.9% overall success can still leave one region or tenant completely down.
 
-Phân đoạn detection theo:
-- service và operation;
+Segment detection by:
+- service and operation;
 - region/zone;
 - tenant/customer cohort;
 - client version/platform;
@@ -488,11 +488,11 @@ Phân đoạn detection theo:
 - detection source;
 - time of day/release/config version.
 
-Giữ cardinality có kiểm soát và privacy. Dùng dimensions đã được chuẩn hóa; không gắn raw user identifiers vào metric labels.
+Keep cardinality bounded and protect privacy. Use standardized dimensions; never attach raw user identifiers to metric labels.
 
-## 19. Clock, timestamp và uncertainty trong detection
+## 19. Clocks, Timestamps, and Uncertainty in Detection
 
-Các timestamp liên quan:
+Relevant timestamps:
 - impact occurred time;
 - signal event time;
 - monitor observed time;
@@ -502,72 +502,72 @@ Các timestamp liên quan:
 - notification delivery time;
 - acknowledgement time.
 
-Lưu UTC và giữ raw timestamp/offset nếu có. Kiểm tra NTP/chrony và clock uncertainty. Precision nhiều chữ số không đồng nghĩa accuracy tương ứng.
+Store in UTC and preserve raw timestamps/offsets when available. Check NTP/chrony and clock uncertainty. Multi-digit precision does not guarantee matching accuracy.
 
-Nếu event đến trễ:
-- event time dùng cho impact/detection chronology khi đáng tin;
-- ingestion time dùng đo pipeline delay;
-- processing time dùng đo stream/query delay;
-- report time dùng freshness.
+When events arrive late:
+- use event time for impact/detection chronology when reliable;
+- use ingestion time to measure pipeline delay;
+- use processing time to measure stream/query delay;
+- use report time for freshness.
 
-Không sort mọi event chỉ theo ingestion timestamp để dựng incident timeline.
+Never build an incident timeline by sorting every event solely by ingestion timestamp.
 
-## 20. Dữ liệu thiếu, duplicate và event bị suppress
+## 20. Missing Data, Duplicates, and Suppressed Events
 
-### Missing telemetry
+### Missing Telemetry
 
-Nếu target ngừng scrape, cần phân biệt:
+When a target stops scraping, distinguish:
 - service down;
 - exporter down;
 - network partition;
-- scrape config sai;
-- series bị stale;
-- backend ingestion lỗi.
+- misconfigured scrape target;
+- stale series;
+- backend ingestion failure.
 
-“No data” không đồng nghĩa “healthy”. Rule cần có cách phát hiện telemetry pipeline chết.
+"No data" does not mean "healthy". Rules need a way to detect a dead telemetry pipeline.
 
-### Duplicate alert
+### Duplicate Alerts
 
-Deduplicate bằng stable fingerprint và incident correlation logic. Giữ event count để phân tích noise; không xóa duplicate evidence.
+Deduplicate using stable fingerprints and incident correlation logic. Retain event counts to analyze noise; do not discard duplicate evidence.
 
-### Suppressed alert
+### Suppressed Alerts
 
-Ghi rõ alert bị:
+Explicitly log whether an alert was:
 - silenced;
 - inhibited;
 - grouped;
-- dropped do route/config;
+- dropped due to route/config;
 - throttled/rate-limited;
 - delivery failed.
 
-Một alert suppressed có thể vẫn là detection ở tầng rule nhưng không phải notification tới người trực. Metric phải phân biệt.
+A suppressed alert may still count as rule-level detection, though not as a delivered notification to on-call. Metrics must keep them separate.
 
-## 21. Detection latency dashboard
+## 21. Detection Latency Dashboard
 
-Dashboard cần giúp tìm đoạn trễ, không chỉ hiển thị MTTD tổng.
+Dashboards should pinpoint where delay happens, not just display total MTTD.
 
-### Panel gợi ý
+### Suggested Panels
 
-1. MTTD median/p90/p95 theo service và severity.
+1. MTTD median/p90/p95 by service and severity.
 2. Impact-to-first-signal.
 3. Signal-to-ingestion latency.
 4. Ingestion-to-alert-fired latency.
 5. Fired-to-delivered latency.
 6. Delivered-to-acknowledged latency.
-7. Detection coverage và unknown impact start count.
-8. Precision/actionability và false-positive rate.
-9. Customer-detected vs monitoring-detected mix.
-10. Alert suppressed/silenced/undelivered count.
-11. Probe execution coverage và last successful run.
-12. Data freshness và collector lag.
+7. Detection coverage and unknown impact start count.
+8. Precision/actionability and false-positive rate.
+9. Customer-detected vs. monitoring-detected mix.
+10. Suppressed/silenced/undelivered alert count.
+11. Probe execution coverage and last successful run.
+12. Data freshness and collector lag.
 
-### Dashboard annotation
+### Dashboard Annotations
 
-Ghi deploy, config changes, rule changes, silence windows, on-call schedule changes, collector incidents và provider outages. Nếu threshold đổi, annotation giúp tránh so sánh trước/sau như cùng một detector.
+Annotate deploys, config changes, rule changes, silence windows, on-call schedule changes, collector incidents, and provider outages. If thresholds change, annotations prevent misleading before/after comparisons.
 
-## 22. Ví dụ phân tích độ trễ từ một incident
+## 22. Incident Latency Breakdown Example
 
-Timeline giả định:
+Hypothetical timeline:
 
 | Event | Time |
 | --- | --- |
@@ -582,32 +582,32 @@ Timeline giả định:
 | Responder acknowledged | 10:05:10 |
 | First response action | 10:05:40 |
 
-Có thể tính:
-- Impact-to-first metric observation = 18 giây;
-- observed-to-ingested = 6 giây;
-- ingestion-to-alert-fired = 2 phút 26 giây;
-- fired-to-delivered = 6 giây;
-- delivered-to-ack = 2 phút 02 giây;
-- impact-to-alert-fired = 2 phút 50 giây;
-- impact-to-notification = 2 phút 56 giây;
-- impact-to-response action = 3 phút 28 giây.
+Calculations:
+- Impact-to-first metric observation = 18 seconds;
+- observed-to-ingested = 6 seconds;
+- ingestion-to-alert-fired = 2 minutes 26 seconds;
+- fired-to-delivered = 6 seconds;
+- delivered-to-ack = 2 minutes 2 seconds;
+- impact-to-alert-fired = 2 minutes 50 seconds;
+- impact-to-notification = 2 minutes 56 seconds;
+- impact-to-response action = 3 minutes 28 seconds.
 
-Last known healthy probe lúc 10:00 và first failed business request lúc 10:00:12 cung cấp evidence start cụ thể cho ví dụ. Trong thực tế cần kiểm tra probe/request clocks và correlation.
+The last healthy probe at 10:00 and first failed business request at 10:00:12 provide concrete start evidence here. In practice, verify probe/request clocks and correlation.
 
-## 23. Ví dụ: MTTD giảm nhưng detection quality xấu đi
+## 23. Example: MTTD Drops While Detection Quality Degrades
 
-Trước thay đổi:
-- MTTD median 4 phút;
+Before the change:
+- median MTTD 4 minutes;
 - precision 90%;
-- 8 pages mỗi ca trực.
+- 8 pages per on-call shift.
 
-Sau khi giảm pending duration và hạ threshold:
-- MTTD median 1 phút;
+After shortening pending duration and lowering thresholds:
+- median MTTD 1 minute;
 - precision 45%;
-- 50 pages mỗi ca;
-- responder bắt đầu bỏ qua cảnh báo.
+- 50 pages per shift;
+- responders start ignoring alerts.
 
-Không thể kết luận detection tốt hơn chỉ từ MTTD. Đánh giá cả:
+You cannot conclude detection improved from MTTD alone. Also evaluate:
 - incident coverage;
 - missed incidents;
 - alert actionability;
@@ -616,55 +616,55 @@ Không thể kết luận detection tốt hơn chỉ từ MTTD. Đánh giá cả
 - responder workload;
 - user impact duration.
 
-Mục tiêu là phát hiện đủ sớm và đủ tin cậy để hành động, không phải tạo alert nhanh nhất bằng mọi giá.
+The goal is detecting early enough and reliably enough to act—not firing the fastest possible alert at any cost.
 
-## 24. Runbook điều tra detection delay
+## 24. Runbook for Investigating Detection Delays
 
-1. Chọn incident và xác định affected service/journey/cohort.
-2. Xác định impact start từ evidence; ghi interval/confidence nếu chưa chính xác.
-3. Xác định first valid detection event và source.
-4. Lấy raw signal timestamp, observed timestamp và ingestion timestamp.
-5. Kiểm tra scrape/poll interval, missing samples và collector health.
-6. Kiểm tra rule expression, range window, evaluation interval và pending duration.
-7. Kiểm tra alert firing, grouping, dedupe, inhibition và silence.
-8. Kiểm tra route match, notification delivery/retry và provider status.
-9. Kiểm tra on-call delivery, escalation và acknowledgement.
-10. Tính latency từng đoạn và tổng.
-11. Phân loại bottleneck: instrumentation, collection, rule, routing, delivery hay human response.
-12. So với các incident tương tự và severity/cohort.
-13. Đề xuất thay đổi threshold/cadence/route có owner và guardrail.
-14. Thử nghiệm detector bằng replay/synthetic/game day.
-15. Theo dõi precision, coverage, MTTD và alert fatigue sau thay đổi.
+1. Select the incident and identify affected service/journey/cohort.
+2. Establish impact start from evidence; record interval/confidence if imprecise.
+3. Identify first valid detection event and source.
+4. Retrieve raw signal timestamp, observed timestamp, and ingestion timestamp.
+5. Check scrape/poll intervals, missing samples, and collector health.
+6. Inspect rule expression, range window, evaluation interval, and pending duration.
+7. Check alert firing, grouping, dedupe, inhibition, and silences.
+8. Check route matching, notification delivery/retries, and provider status.
+9. Check on-call delivery, escalation, and acknowledgement.
+10. Compute segment-by-segment and total latencies.
+11. Classify the bottleneck: instrumentation, collection, rule, routing, delivery, or human response.
+12. Compare against similar incidents and severity/cohort baselines.
+13. Propose threshold/cadence/route changes with owners and guardrails.
+14. Test the detector via replay, synthetics, or Game Day.
+15. Monitor precision, coverage, MTTD, and alert fatigue post-change.
 
-## 25. Incident Command và trách nhiệm detection
+## 25. Incident Command and Detection Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Incident Commander** | Đánh giá impact, severity, response và quyết định escalation. |
-| **Technical Lead** | Xác định detector, signal, rule và điểm nghẽn kỹ thuật. |
-| **Observability Owner** | Telemetry pipeline, rule evaluation, alert quality và dashboard. |
-| **On-call Owner** | Routing, schedule, notification delivery và acknowledgement. |
-| **Service Owner** | SLI, business journey, critical signals và detector coverage. |
-| **Business Owner** | Xác nhận impact onset và user-visible failure khi cần. |
-| **Communications Lead** | Cập nhật stakeholder về trạng thái đã xác minh. |
-| **Scribe** | Timeline, source, timestamps, confidence và decisions. |
+| **Incident Commander** | Assesses impact, severity, response, and escalation decisions. |
+| **Technical Lead** | Identifies detectors, signals, rules, and technical bottlenecks. |
+| **Observability Owner** | Telemetry pipeline, rule evaluation, alert quality, and dashboards. |
+| **On-call Owner** | Routing, schedules, notification delivery, and acknowledgement. |
+| **Service Owner** | SLIs, business journeys, critical signals, and detector coverage. |
+| **Business Owner** | Confirms impact onset and user-visible failures when needed. |
+| **Communications Lead** | Updates stakeholders on verified status. |
+| **Scribe** | Timeline, sources, timestamps, confidence, and decisions. |
 
-Detection improvement thường cần phối hợp Service, Observability và On-call. Không quy mọi delay cho responder nếu alert chưa được route hoặc telemetry chưa xuất hiện.
+Improving detection usually requires collaboration across Service, Observability, and On-call teams. Do not blame responders for delays if alerts failed to route or telemetry never arrived.
 
-## 26. Truyền thông khi detection chậm
+## 26. Communicating During Slow Detection
 
-### Thông báo ban đầu
+### Initial Notice
 
 ~~~text
-[INC-512] 10:08 ICT — Đang điều tra
-Đội vận hành vừa xác nhận một số yêu cầu checkout đã bị ảnh hưởng.
-Tín hiệu monitoring đầu tiên và phản ánh người dùng đang được đối chiếu
-để xác định phạm vi và thời điểm bắt đầu. Đội đang đánh giá ảnh hưởng
-và phương án giảm thiểu.
-Cập nhật tiếp theo: 10:25 ICT.
+[INC-512] 10:08 ICT — Investigating
+Operations has confirmed that some checkout requests have been impacted.
+Initial monitoring signals and user reports are being correlated to
+determine scope and onset time. The team is assessing impact and
+mitigation options.
+Next update: 10:25 ICT.
 ~~~
 
-### Cập nhật nội bộ về detection gap
+### Internal Update on Detection Gap
 
 ~~~text
 10:20 ICT | Detection timeline
@@ -677,233 +677,233 @@ Cập nhật tiếp theo: 10:25 ICT.
 Owner: Observability + On-call. Next checkpoint: 10:40 ICT.
 ~~~
 
-Không đổ lỗi cho on-call trước khi xác minh alert đã tới đúng người, đúng kênh và đúng thời điểm. Nếu impact start chỉ là estimated, nói rõ mức độ chắc chắn.
+Do not blame on-call before verifying that alerts reached the right person, via the right channel, at the right time. If impact start is only estimated, state the certainty level clearly.
 
-## 27. Tình huống 1 — Scrape interval quá dài
+## 27. Scenario 1 — Scrape Interval Too Long
 
-Một service có scrape interval 5 phút. Lỗi chỉ kéo dài 3 phút rồi tự hết, không bao giờ xuất hiện trong sample. Khách hàng báo giao dịch thất bại.
+A service has a 5-minute scrape interval. An outage lasts 3 minutes and resolves itself, never appearing in a sample. Customers report failed transactions.
 
-### Điều tra
+### Investigation
 
-- So request/business event với scrape timestamps;
-- kiểm tra scrape interval, timeout và missing samples;
-- xem metric counter có thể dùng rate/increase window phù hợp không;
-- thêm synthetic/business event nếu luồng quan trọng;
-- đánh giá cost/load khi tăng sampling frequency.
+- Compare request/business events against scrape timestamps;
+- check scrape interval, timeouts, and missing samples;
+- verify whether counter metrics can use an appropriate rate/increase window;
+- add synthetic/business events for critical flows;
+- evaluate cost/load of increasing sampling frequency.
 
-Không chỉ giảm interval; cần xác định failure duration, service load và tín hiệu phù hợp.
+Do not just shrink intervals blindly; consider failure duration, service load, and the right signal type.
 
-## 28. Tình huống 2 — Pending duration làm alert chậm
+## 28. Scenario 2 — Pending Duration Delays Alert
 
-Rule phát hiện error ratio > 5%, nhưng phải giữ 10 phút mới firing. Incident SEV-1 ảnh hưởng checkout toàn vùng.
+A rule detects error ratio > 5%, but requires holding for 10 minutes before firing. A SEV-1 incident disrupts regional checkout.
 
-### Điều tra và cải tiến
+### Investigation and Improvement
 
-- So impact start, first sample, condition met và alert firing;
-- xem transient false-positive history;
-- dùng fast-burn alert ngắn cho critical impact và slower alert dài để xác nhận;
-- route severity phù hợp;
-- game day để kiểm tra detection/false-positive tradeoff.
+- Compare impact start, first sample, condition met, and alert firing;
+- review transient false-positive history;
+- pair a short fast-burn alert for critical impact with a slower confirmation alert;
+- route severities appropriately;
+- run a Game Day to test the detection/false-positive trade-off.
 
-Không xóa pending duration cho tất cả alert; thay đổi theo severity và failure mode.
+Do not remove pending durations from all alerts; tune them by severity and failure mode.
 
-## 29. Tình huống 3 — Alert firing nhưng không được route
+## 29. Scenario 3 — Alert Fires Without Routing
 
-Rule đã firing lúc 11:00, nhưng notification không tới on-call do label service không match route.
+The rule fired at 11:00, yet no notification reached on-call because the `service` label did not match any route.
 
-### Điều tra
+### Investigation
 
-- alert labels và route matcher;
+- alert labels and route matchers;
 - default receiver/fallback;
-- routing config change/audit;
+- routing config changes/audit;
 - notification delivery logs;
-- silence/inhibition;
+- silences/inhibition;
 - schedule/target availability.
 
-Metric time to detect có thể tốt nếu detection end là alert firing; time to notify/on-call lại xấu. Cần sửa route và test end-to-end.
+Time to detect may look good if detection ends at alert firing, while time to notify/on-call is poor. Fix the route and test end-to-end.
 
-## 30. Tình huống 4 — Alert bị silence kéo dài
+## 30. Scenario 4 — Overly Long Silence
 
-Một maintenance silence có matcher rộng vẫn hoạt động sau khi maintenance kết thúc. Sự cố production bắt đầu trong khoảng silence.
+A maintenance silence with a broad matcher remained active after maintenance finished. A production incident began during the silence window.
 
-### Điều tra
+### Investigation
 
-- silence owner, creation/expiry và matcher;
+- silence owner, creation/expiry, and matchers;
 - alert firing/suppressed history;
-- maintenance scope và change record;
-- alert coverage cho service/region bị ảnh hưởng;
-- policy review và expiry guard.
+- maintenance scope and change records;
+- alert coverage for affected services/regions;
+- policy reviews and expiry guards.
 
-Cải tiến bằng bounded silence, owner, reason, expiry, review và cảnh báo silence sắp hết/quá hạn. Không bỏ mọi silence nếu chúng cần thiết cho maintenance hợp lệ.
+Improve via bounded silences, mandatory owners, reasons, expirations, reviews, and alerts for expiring/overdue silences. Do not ban all silences if needed for valid maintenance.
 
-## 31. Tình huống 5 — Customer report trước monitoring
+## 31. Scenario 5 — Customer Report Precedes Monitoring
 
-Một tenant enterprise dùng phiên bản client cũ gặp lỗi 100%, nhưng traffic tổng chỉ chiếm 0,2%. Aggregate error ratio không vượt threshold; support ticket là detection đầu tiên.
+An enterprise tenant on an older client version experiences 100% errors, representing only 0.2% of total traffic. Aggregate error ratio never breaches threshold; a support ticket is the first detection.
 
-### Điều tra
+### Investigation
 
-- segment theo tenant/client version/region;
-- business journey success và denominator theo cohort;
-- synthetic coverage cho client/tenant-specific paths;
-- threshold/alert theo critical cohort;
-- support report timestamp và impact estimate.
+- segment by tenant/client version/region;
+- track business journey success and denominator by cohort;
+- add synthetic coverage for client/tenant-specific paths;
+- set thresholds/alerts for critical cohorts;
+- record support report timestamp and impact estimate.
 
-Không nâng alert theo aggregate threshold đơn thuần. Cần detector cho critical cohort mà vẫn kiểm soát privacy/cardinality.
+Do not rely solely on aggregate thresholds. Build critical-cohort detectors while keeping privacy and cardinality under control.
 
-## 32. Tình huống 6 — Telemetry pipeline chết nhưng dashboard im lặng
+## 32. Scenario 6 — Telemetry Pipeline Dies While Dashboard Stays Quiet
 
-Collector ngừng ingest metrics. Dashboard giữ giá trị cuối hoặc hiển thị no data; team tưởng service vẫn khỏe.
+The collector stops ingesting metrics. Dashboards freeze at the last value or show no data; the team assumes the service is healthy.
 
-### Điều tra
+### Investigation
 
 - last sample timestamp;
 - collector/agent health;
 - scrape target health;
 - ingestion queue lag;
 - backend freshness;
-- no-data alert và dead-man signal;
-- độc lập của monitoring path với service path.
+- no-data alerts and dead-man signals;
+- independence of the monitoring path from the service path.
 
-Tạo health check cho telemetry pipeline và cảnh báo khi data freshness vượt ngưỡng. No data cần được biểu diễn khác với zero errors.
+Add health checks for the telemetry pipeline and alert when data freshness exceeds thresholds. "No data" must be visually distinct from zero errors.
 
-## 33. Tình huống 7 — Detection nhanh nhưng responder không nhận
+## 33. Scenario 7 — Fast Detection, Unreachable Responder
 
-Alert firing đúng lúc, nhưng primary on-call đang bị schedule sai; fallback không được cấu hình. Notification retry sau 8 phút.
+The alert fires on time, but primary on-call is mis-scheduled with no fallback configured. Notifications retry for 8 minutes.
 
-### Điều tra
+### Investigation
 
 - alert firing/delivery/ack timestamps;
-- routing schedule và escalation policy;
+- routing schedules and escalation policies;
 - delivery provider health;
-- fallback target và retry behavior;
+- fallback targets and retry behavior;
 - on-call roster/ownership;
-- test paging channel.
+- test the paging channel.
 
-Đây là notification/response delay, không nhất thiết là detection delay. Cần metric riêng và test escalation định kỳ.
+This is a notification/response delay, not necessarily a detection delay. Track separate metrics and test escalations periodically.
 
-## 34. Tình huống 8 — Duplicate alerts gây alert fatigue
+## 34. Scenario 8 — Duplicate Alerts Cause Alert Fatigue
 
-Một incident tạo 200 alerts từ nhiều replicas, mỗi alert có fingerprint khác nhau. On-call nhận nhiều notification và bỏ lỡ alert critical.
+One incident spawns 200 alerts from multiple replicas, each with a distinct fingerprint. On-call is flooded with notifications and misses a critical alert.
 
-### Điều tra
+### Investigation
 
-- grouping labels/fingerprint;
+- grouping labels/fingerprints;
 - alert cardinality;
 - dedupe behavior;
-- root-cause vs symptom alerts;
+- root-cause vs. symptom alerts;
 - notification grouping interval;
 - critical alert inhibition/routing.
 
-Thiết kế grouping theo incident/service/region có kiểm soát, giữ alert critical độc lập và không suppress root cause. Đo pages per incident, actionable rate và time to acknowledge.
+Design controlled grouping by incident/service/region, keep critical alerts isolated, and avoid suppressing root causes. Measure pages per incident, actionable rate, and time to acknowledge.
 
-## 35. Game Day: đo trọn đường đi detection
+## 35. Game Day: Measuring the Full Detection Path
 
-Phân vai Incident Commander, Service Owner, Observability, On-call, Business Owner và Scribe. Dùng môi trường test/sandbox và inject theo thời gian:
+Assign roles: Incident Commander, Service Owner, Observability, On-call, Business Owner, and Scribe. Use a test/sandbox environment with timed injects:
 
-1. **Phút 0:** Một business journey bắt đầu fail ở một tenant.
-2. **Phút 2:** Metric signal xuất hiện nhưng scrape interval chưa lấy mẫu.
-3. **Phút 4:** Collector nhận sample trễ do queue backlog.
-4. **Phút 6:** Rule condition đúng nhưng pending duration chưa hết.
-5. **Phút 8:** Alert firing nhưng grouping chờ notification interval.
-6. **Phút 10:** Notification route không match primary on-call.
-7. **Phút 12:** Fallback delivery thành công.
-8. **Phút 14:** Responder acknowledge và xác định impact cohort.
-9. **Phút 18:** Synthetic critical journey xác nhận scope.
-10. **Phút 22:** Team áp dụng mitigation test.
-11. **Phút 26:** Detection timeline được dựng từ raw timestamps và ingestion timestamps.
-12. **Phút 30:** IC yêu cầu báo MTTD, time-to-alert, delivery latency, MTTA, confidence và bottleneck.
+1. **Minute 0:** A business journey starts failing for one tenant.
+2. **Minute 2:** Metric signal appears, but scrape interval has not sampled yet.
+3. **Minute 4:** Collector receives the sample late due to queue backlog.
+4. **Minute 6:** Rule condition matches, but pending duration has not elapsed.
+5. **Minute 8:** Alert fires, but grouping waits for the notification interval.
+6. **Minute 10:** Notification route fails to match primary on-call.
+7. **Minute 12:** Fallback delivery succeeds.
+8. **Minute 14:** Responder acknowledges and identifies the impacted cohort.
+9. **Minute 18:** Synthetic critical journey confirms scope.
+10. **Minute 22:** Team applies a test mitigation.
+11. **Minute 26:** Detection timeline is reconstructed from raw and ingestion timestamps.
+12. **Minute 30:** IC requests MTTD, time-to-alert, delivery latency, MTTA, confidence, and bottleneck analysis.
 
-### Đánh giá
+### Evaluation
 
-- Có phân biệt impact start với first observed signal?
-- Có nhận ra collector lag và rule pending delay?
-- Có phát hiện route mismatch và fallback?
-- Có giữ alert firing khác notification delivery?
-- Có phân loại detection delay khác acknowledgement delay?
-- Có đo detection coverage theo tenant/cohort?
-- Có ghi uncertainty và source cho mỗi timestamp?
+- Did the team separate impact start from first observed signal?
+- Did they catch collector lag and rule pending delay?
+- Did they detect route mismatch and fallback?
+- Did they keep alert firing distinct from notification delivery?
+- Did they separate detection delay from acknowledgement delay?
+- Did they measure detection coverage by tenant/cohort?
+- Did they record uncertainty and source for every timestamp?
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Proper Practice |
 | --- | --- | --- |
-| Gọi alert delivered là detection time. | Che thời gian telemetry/rule trước đó. | Định nghĩa first valid detection riêng. |
-| Gọi raw metric spike là detection. | Đếm tín hiệu chưa actionable. | Ghi signal observed và qualified detection. |
-| Gộp MTTD với MTTA. | Không biết lỗi nằm ở detector hay on-call. | Đo impact-to-detect và delivered-to-ack riêng. |
-| Giảm pending duration cho mọi rule. | False positives và alert fatigue. | Severity-aware thresholds và fast/slow alerts. |
-| Chỉ đo aggregate service metrics. | Bỏ sót tenant/region/client cohort. | Segment theo critical journeys/cohorts. |
-| Không cảnh báo telemetry pipeline. | Monitoring chết nhưng dashboard im lặng. | Dead-man/no-data/freshness checks. |
-| Silence không owner/expiry. | Alert bị suppress ngoài dự kiến. | Bounded silence, audit và expiry alert. |
-| Grouping quá rộng. | Alert critical bị chờ hoặc gộp mất. | Group theo service/impact, giữ critical path. |
-| Dùng customer report time làm impact start. | Đánh giá thấp impact duration. | Ghi report time và estimated impact onset riêng. |
-| Chỉ tối ưu MTTD. | Detection nhanh nhưng precision thấp. | Cân bằng coverage, precision, fatigue và impact. |
-| Không lưu raw timestamp. | Không điều tra được clock/ingestion delay. | Lưu raw + normalized + source metadata. |
+| Calling alert delivered the detection time. | Masks prior telemetry/rule delays. | Define first valid detection separately. |
+| Calling a raw metric spike detection. | Counts unactionable signals. | Record signal observed vs. qualified detection. |
+| Merging MTTD and MTTA. | Obscures whether the gap is in detector or on-call. | Measure impact-to-detect and delivered-to-ack separately. |
+| Reducing pending duration for all rules. | False positives and alert fatigue. | Severity-aware thresholds and fast/slow alerts. |
+| Measuring only aggregate service metrics. | Misses tenant/region/client cohorts. | Segment by critical journeys/cohorts. |
+| Not alerting on the telemetry pipeline. | Monitoring dies while dashboards look calm. | Dead-man/no-data/freshness checks. |
+| Silences without owner/expiry. | Alerts suppressed unexpectedly. | Bounded silences, audits, and expiry alerts. |
+| Overly broad grouping. | Critical alerts delayed or swallowed. | Group by service/impact; preserve critical paths. |
+| Using customer report time as impact start. | Underestimates impact duration. | Record report time and estimated onset separately. |
+| Optimizing only MTTD. | Fast detection with low precision. | Balance coverage, precision, fatigue, and impact. |
+| Not storing raw timestamps. | Unable to investigate clock/ingestion delays. | Keep raw + normalized + source metadata. |
 
-## 37. Checklist đánh giá detection
+## 37. Detection Assessment Checklist
 
-### Impact và event
+### Impact and Events
 
-- [ ] Impact start có evidence và confidence.
-- [ ] First signal/observed time được ghi.
-- [ ] Qualified detection event có định nghĩa.
-- [ ] Detection source và scope/cohort rõ.
-- [ ] Alert firing, delivery, acknowledgement và response action tách riêng.
+- [ ] Impact start has evidence and confidence.
+- [ ] First signal/observed time is recorded.
+- [ ] Qualified detection event is defined.
+- [ ] Detection source and scope/cohort are clear.
+- [ ] Alert firing, delivery, acknowledgement, and response action are separated.
 
 ### Pipeline
 
-- [ ] Instrumentation và sampling coverage đủ.
-- [ ] Scrape/poll/export interval và lag được đo.
-- [ ] Rule evaluation/window/pending duration có owner.
-- [ ] Grouping/dedupe/inhibition/silence được kiểm tra.
-- [ ] Route match/fallback/escalation hoạt động.
-- [ ] Notification provider delivery được theo dõi.
-- [ ] Telemetry pipeline có dead-man/no-data checks.
+- [ ] Instrumentation and sampling coverage are sufficient.
+- [ ] Scrape/poll/export intervals and lag are measured.
+- [ ] Rule evaluation/window/pending duration have an owner.
+- [ ] Grouping/dedupe/inhibition/silences are audited.
+- [ ] Route matching/fallbacks/escalation work.
+- [ ] Notification provider delivery is monitored.
+- [ ] Telemetry pipeline has dead-man/no-data checks.
 
-### Metric và cải tiến
+### Metrics and Improvement
 
-- [ ] MTTD, time-to-alert, delivery latency và MTTA có contract.
-- [ ] Detection coverage, precision và missed incidents được xem.
-- [ ] Dashboard có median/p90, count, cohort và quality flags.
-- [ ] Thay đổi detector có test/rollout/rollback.
-- [ ] Alert fatigue và responder workload được theo dõi.
-- [ ] Postmortem có owner/deadline và phép thử lại.
+- [ ] MTTD, time-to-alert, delivery latency, and MTTA have contracts.
+- [ ] Detection coverage, precision, and missed incidents are tracked.
+- [ ] Dashboards show median/p90, counts, cohorts, and quality flags.
+- [ ] Detector changes have test/rollout/rollback plans.
+- [ ] Alert fatigue and responder workload are monitored.
+- [ ] Postmortems assign owners/deadlines and retests.
 
-## 38. Postmortem và cải tiến detection system
+## 38. Postmortems and Improving the Detection System
 
-Postmortem nên xác định đoạn trễ thực sự nằm ở đâu, thay vì chỉ ghi “alert đến muộn”.
+Postmortems should pinpoint exactly where latency occurred rather than simply writing "alert arrived late".
 
-### Câu hỏi hậu kiểm
+### Post-Incident Review Questions
 
-1. Impact bắt đầu lúc nào và evidence nào hỗ trợ?
-2. First signal xuất hiện lúc nào?
-3. Monitor quan sát được tín hiệu lúc nào?
-4. Collector ingest và rule evaluation có trễ không?
-5. Pending duration có phù hợp severity?
-6. Alert firing có bị grouping/inhibition/silence?
-7. Route có match đúng owner và fallback?
-8. Notification provider có delivery delay?
-9. Responder acknowledge và bắt đầu action lúc nào?
-10. Detector có bỏ sót cohort/region/operation?
-11. Precision/false positives có làm responder fatigue?
-12. Telemetry pipeline có được monitor độc lập?
-13. Metric có phân biệt detection, notification và acknowledgement?
-14. Thay đổi nào có thể kiểm chứng trong Game Day?
+1. When did impact begin, and what evidence supports it?
+2. When did the first signal appear?
+3. When did monitoring observe the signal?
+4. Did collector ingestion or rule evaluation lag?
+5. Was pending duration appropriate for the severity?
+6. Was the fired alert affected by grouping, inhibition, or silences?
+7. Did the route match the right owner and fallback?
+8. Did the notification provider experience delivery delays?
+9. When did the responder acknowledge and start acting?
+10. Did the detector miss a cohort, region, or operation?
+11. Did low precision/false positives cause responder fatigue?
+12. Is the telemetry pipeline monitored independently?
+13. Do metrics distinguish detection, notification, and acknowledgement?
+14. What changes can be verified in a Game Day?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Scrape interval quá dài. | Điều chỉnh cadence cho critical SLI và kiểm tra cost. | Inject failure ngắn hơn interval cũ. |
-| Pending duration làm SEV-1 chậm. | Fast-burn alert song song slow confirmation. | Game Day transient vs sustained error. |
-| Route mismatch. | Default route, owner validation và fallback. | Test alert cho từng service label. |
-| Silence kéo dài. | Owner, reason, expiry và silence review. | Inject alert trong maintenance boundary. |
-| Tenant-specific issue bị aggregate che. | Cohort synthetic/business signals. | Test tenant-only failure. |
-| Collector pipeline lag. | Ingestion freshness alert và dead-man signal. | Queue backlog/collector stop drill. |
-| Duplicate alerts. | Fingerprint/grouping và actionable alert review. | Simulate replica-wide symptom. |
-| On-call delivery chậm. | Escalation/fallback schedule và provider monitoring. | Test page delivery ngoài giờ. |
+| Scrape interval too long. | Tune cadence for critical SLIs and check cost. | Inject failure shorter than the old interval. |
+| Pending duration slows SEV-1. | Fast-burn alert alongside slow confirmation. | Game Day transient vs. sustained errors. |
+| Route mismatch. | Default route, owner validation, and fallback. | Test alerts for each service label. |
+| Lingering silence. | Owner, reason, expiry, and silence review. | Inject alert across maintenance boundary. |
+| Tenant-specific issue hidden by aggregate. | Cohort synthetic/business signals. | Test tenant-only failure. |
+| Collector pipeline lag. | Ingestion freshness alert and dead-man signal. | Queue backlog/collector stop drill. |
+| Duplicate alerts. | Fingerprints/grouping and actionable alert review. | Simulate replica-wide symptoms. |
+| Slow on-call delivery. | Escalation/fallback schedules and provider monitoring. | Off-hours test page delivery. |
 
-Mỗi action cần owner, deadline, tiêu chí hoàn thành và phép thử lại. Không đổ lỗi cho responder vì acknowledge chậm khi notification chưa đến; hãy cải thiện detector, pipeline, routing, coverage và quy trình trực.
+Every action needs an owner, deadline, completion criteria, and retest. Never blame responders for slow acknowledgement when notifications never arrived; fix the detector, pipeline, routing, coverage, and on-call workflow.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đo thời gian phát hiện phải bắt đầu từ impact onset và kết thúc tại detection event được định nghĩa rõ; alert firing, notification delivery và acknowledgement là các mốc khác nhau.** Phân rã độ trễ qua instrumentation, sampling/scrape, collection, rule evaluation, pending, grouping, routing và delivery để tìm đúng bottleneck. Đo đồng thời MTTD, time-to-alert, delivery latency, MTTA, detection coverage và alert precision; MTTD thấp không đủ nếu false positives và alert fatigue tăng. Bảo đảm no-data/telemetry pipeline được giám sát, segment theo journey/cohort và giữ raw timestamp cùng ingestion time. **Detection tốt là nhận biết đủ sớm, đủ tin cậy và tới đúng người có thể hành động**, với metric contract, source, confidence và phép kiểm chứng rõ ràng.
+**Measuring detection time must start at impact onset and end at a clearly defined detection event; alert firing, notification delivery, and acknowledgement are distinct milestones.** Decompose latency across instrumentation, sampling/scraping, collection, rule evaluation, pending duration, grouping, routing, and delivery to locate the true bottleneck. Track MTTD, time-to-alert, delivery latency, MTTA, detection coverage, and alert precision together; low MTTD is insufficient if false positives and alert fatigue climb. Ensure no-data/telemetry pipelines are monitored, segment by journey/cohort, and store raw timestamps alongside ingestion times. **Good detection recognizes issues early enough, reliably enough, and delivers them to the right person who can act**, backed by clear metric contracts, sources, confidence levels, and verification tests.

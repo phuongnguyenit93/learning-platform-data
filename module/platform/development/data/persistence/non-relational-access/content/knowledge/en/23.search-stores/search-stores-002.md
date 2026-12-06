@@ -1,57 +1,57 @@
-# Phân biệt chỉ mục dẫn xuất với nguồn dữ liệu gốc
+# Distinguishing a Derived Index from the Source of Truth
 
-## 1. Một đơn hàng đã tồn tại nhưng tìm kiếm không thấy: lỗi ở đâu?
+## 1. An Order Exists, Yet Search Cannot Find It: Where Is the Bug?
 
-Giả sử ứng dụng Java xử lý đơn hàng `O-1024` của tenant `T-01`. `Order Service` đã lưu trạng thái `PAID` vào MongoDB và trả phản hồi thành công. Ngay sau đó, người dùng gõ tên sản phẩm trên màn hình tìm kiếm nhưng không thấy đơn. Vài giây sau kết quả mới xuất hiện.
+Suppose a Java application processes order `O-1024` for tenant `T-01`. `Order Service` saves the `PAID` status into MongoDB and returns success. Immediately afterward, the user searches by product name and does not see the order. A few seconds later, the result appears.
 
-Có ít nhất ba trạng thái khác nhau:
+There are at least three distinct states:
 
-1. **Nguồn dữ liệu gốc (source of truth):** MongoDB đã commit đơn hàng và đang giữ trạng thái nghiệp vụ có thẩm quyền.
-2. **Chỉ mục tìm kiếm (derived index):** Elasticsearch hoặc OpenSearch có thể vẫn giữ tài liệu cũ, chưa nhận event hoặc chưa refresh bản ghi mới để phục vụ search.
-3. **Giao diện người dùng:** kết quả tìm kiếm là một **read model tối ưu cho truy vấn văn bản**, không nhất thiết biểu diễn chính xác nguồn tại cùng thời điểm.
+1. **Source of truth:** MongoDB has committed the order and holds the authoritative business state.
+2. **Derived index:** Elasticsearch or OpenSearch may still hold an older document, not have received the event yet, or not have refreshed the new record for search.
+3. **User interface:** search results are a **read model optimized for text queries**, not necessarily an instantaneous mirror of the source.
 
-Nếu một developer thấy đơn bị thiếu trong search rồi **tạo lại Order từ thông tin trong Elasticsearch**, thiết kế đã đảo ngược trách nhiệm dữ liệu. Nếu developer lại bắt mọi lệnh lưu MongoDB phải đợi Elasticsearch refresh trước khi trả success, họ có thể làm chậm command path mà vẫn chưa tạo được giao dịch ACID xuyên hai kho.
+If a developer sees an order missing from search and **recreates the Order from Elasticsearch data**, the design has inverted data ownership. Conversely, if the developer forces every MongoDB save to wait for an Elasticsearch refresh before returning success, they slow down the command path without actually achieving an ACID transaction across both stores.
 
-**Thông điệp trung tâm:** *chỉ mục dẫn xuất là một bản chiếu được tạo từ dữ liệu có thẩm quyền; được phép tái tạo và có thể tạm thời chậm hơn nguồn. Nó không tự động trở thành nguồn dữ liệu gốc chỉ vì hỗ trợ tìm kiếm nhanh.*
+**Core message:** *a derived index is a projection built from authoritative data; it may be rebuilt and may temporarily lag behind the source. It does not become the source of truth simply because it makes searching fast.*
 
-Bài thuộc chương **Kho tìm kiếm** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, nơi học Java truy cập các mô hình NoSQL gồm MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng, xử lý lỗi và cách chọn driver. Elasticsearch/OpenSearch được dùng như ví dụ cho kho tìm kiếm chuyên dụng để làm rõ sự khác biệt giữa chỉ mục dẫn xuất và nguồn dữ liệu gốc, **không phải như thành phần bắt buộc của mọi ứng dụng**.
+This lesson belongs to the **Search Stores** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, where you learn how Java accesses NoSQL models including MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while evaluating indexes, consistency, transactions, scaling, error handling, and driver selection. Elasticsearch/OpenSearch serves as an example of a dedicated search store to clarify the boundary between a derived index and a source of truth, **not as a mandatory component of every application**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Xác định đâu là **nguồn có thẩm quyền**, đâu là **chỉ mục dẫn xuất** và đâu là cache/materialized view.
-- Diễn giải vòng đời **command → source commit → outbox/CDC → indexer → refresh → search**.
-- Thiết kế search document theo nhu cầu tìm kiếm nhưng vẫn giữ định danh và phiên bản từ nguồn.
-- Hiểu **near real-time search**, refresh lag, projection lag, reindex và độ mới của kết quả.
-- Làm cho việc ghi lại event, update đến sai thứ tự và xóa dữ liệu **idempotent**, có đối soát.
-- Thiết kế Java search adapter/indexer, xử lý bulk failures, pagination, tenant authorization và giám sát.
-- Dựng lại chỉ mục từ nguồn khi mapping/analyzer thay đổi hoặc index bị hỏng mà không mất tính đúng nghiệp vụ.
+- Identify what is the **authoritative source**, what is a **derived index**, and what is a cache/materialized view.
+- Explain the **command → source commit → outbox/CDC → indexer → refresh → search** lifecycle.
+- Design search documents tailored for search queries while retaining source identifiers and versions.
+- Understand **near-real-time search**, refresh lag, projection lag, reindexing, and result freshness.
+- Make event replay, out-of-order updates, and deletions **idempotent** and reconcilable.
+- Design Java search adapters/indexers, handling bulk failures, pagination, tenant authorization, and observability.
+- Rebuild an index from the source when mappings/analyzers change or the index is corrupted without compromising business correctness.
 
-## 2. Phân biệt bốn loại nơi lưu dữ liệu
+## 2. Distinguishing Four Types of Data Stores
 
-| Vai trò | Tính chất | Ví dụ trong hệ thống | Có được xem là dữ liệu gốc? |
+| Role | Nature | System Example | Considered Source of Truth? |
 |---|---|---|---|
-| **Nguồn có thẩm quyền** | Quyết định trạng thái hợp lệ, invariant và transaction nghiệp vụ | MongoDB `orders` của Order Service | **Có**, nếu kiến trúc chỉ định nó là owner |
-| **Chỉ mục dẫn xuất** | Tối ưu full-text, relevance, facet/filter, search pagination | Elasticsearch/OpenSearch `orders-search` | **Không**, khi dữ liệu được projection từ Order |
-| **Cache** | Giảm độ trễ truy cập, có eviction/TTL/miss | Redis `order:{id}` | **Không**, nếu cache-aside/read-through |
-| **Read model khác** | Tối ưu một dạng truy vấn cụ thể | Cassandra timeline, Neo4j quan hệ khách–sản phẩm | **Không**, khi chúng được tạo từ event của Order |
+| **Authoritative source** | Enforces valid states, invariants, and business transactions | Order Service's MongoDB `orders` | **Yes**, when designated as owner by architecture |
+| **Derived index** | Optimized for full-text, relevance, facets/filters, search pagination | Elasticsearch/OpenSearch `orders-search` | **No**, when projected from Order |
+| **Cache** | Reduces read latency, subject to eviction/TTL/misses | Redis `order:{id}` | **No**, if cache-aside/read-through |
+| **Other read models** | Optimized for specific query shapes | Cassandra timelines, Neo4j customer–product graphs | **No**, when derived from Order events |
 
-Không có quy tắc tuyệt đối “MongoDB luôn là nguồn còn search luôn là bản sao”. Với một hệ log/search chuyên dụng, search store có thể là nơi lưu dữ liệu gốc **nếu ứng dụng chủ động thiết kế nó như vậy**, có retention, backup, ghi/khôi phục và consistency contract tương ứng. Nhưng khi **một owner service đã lưu Order ở MongoDB**, không được tùy tiện chuyển quyền quyết định đơn hàng sang search index.
+There is no absolute rule that "MongoDB is always the source and search is always a replica." In a dedicated log/analytics system, a search store can be the source of truth **if the application intentionally designs it that way** with matching retention, backups, write/recovery flows, and consistency contracts. However, once **an owner service stores Orders in MongoDB**, you must not casually shift order authority to the search index.
 
-### 2.1. Dấu hiệu nhận diện source of truth
+### 2.1. Signs for Identifying the Source of Truth
 
-Hãy hỏi:
+Ask:
 
-1. Ai được quyền **tạo/sửa/xóa** Order và phê duyệt business transition?
-2. Hệ thống sẽ **khôi phục trạng thái nghiệp vụ** từ đâu nếu mất một kho?
-3. Ai thực thi invariant “không thanh toán hai lần”, “version chỉ tiến” và authorization?
-4. Khi dữ liệu ở hai kho khác nhau, **kho nào thắng** trong đối soát?
-5. Tính đúng của API `GET /orders/{id}` và command `POST /orders` dựa vào kho nào?
+1. Who has the authority to **create/update/delete** an Order and approve business transitions?
+2. From where will the system **recover business state** if one store is lost?
+3. Who enforces invariants like "no double payment," "version only advances," and authorization?
+4. When two stores disagree, **which store wins** during reconciliation?
+5. Which store backs the correctness of `GET /orders/{id}` and `POST /orders`?
 
-Nếu câu trả lời là Order Service/MongoDB, Elasticsearch/OpenSearch là **index dẫn xuất**, dù tài liệu search có đầy đủ tên, giá và trạng thái.
+If the answer is Order Service/MongoDB, Elasticsearch/OpenSearch is a **derived index**, even if the search document contains full names, prices, and statuses.
 
-## 3. Search index lưu cái gì mà database gốc không lưu theo cùng cách?
+## 3. What Does a Search Index Store That the Primary Database Does Not Store the Same Way?
 
-Một search document có thể lấy thông tin từ nhiều nguồn và **denormalize** để phục vụ query:
+A search document can aggregate data from multiple sources and **denormalize** it for queries:
 
 ~~~json
 {
@@ -71,33 +71,33 @@ Một search document có thể lấy thông tin từ nhiều nguồn và **deno
 }
 ~~~
 
-Document này có thể chứa `customerDisplayName` và `searchText` **là dữ liệu tổng hợp hoặc chuẩn hóa**. Nó phục vụ:
+This document may include `customerDisplayName` and `searchText` **as aggregated or normalized fields**. It serves:
 
-- Tìm kiếm từ khóa trên `productNames` và `searchText`.
-- Lọc theo `tenantId`, `status` hoặc thời gian.
-- Sắp xếp theo `createdAt` và kết hợp relevance score.
-- Tổng hợp số lượng theo status/category khi dữ liệu và quyền cho phép.
+- Keyword search across `productNames` and `searchText`.
+- Filtering by `tenantId`, `status`, or time range.
+- Sorting by `createdAt` combined with relevance scores.
+- Aggregating counts by status/category when data and permissions allow.
 
-Trong khi đó MongoDB Order có thể lưu line items, payment references, định danh nghiệp vụ và trạng thái chuẩn hóa riêng. **Không cần sao chép nguyên toàn bộ bản ghi nguồn** sang search; giảm tài liệu nhạy cảm, tránh duplicate bí mật và giảm chi phí index.
+Meanwhile, MongoDB `Order` may store line items, payment references, business identifiers, and normalized internal states separately. **There is no need to copy the entire source record** into search; minimizing sensitive fields avoids duplicating secrets and lowers indexing cost.
 
-### 3.1. Mapping search không đồng nghĩa schema nguồn
+### 3.1. Search Mapping Is Not the Same as Source Schema
 
-| Trường | Mục đích search | Kiểu mapping gợi ý |
+| Field | Search Purpose | Suggested Mapping Type |
 |---|---|---|
-| `tenantId`, `orderId` | Filter chính xác, identity | `keyword` |
-| `status`, `currency` | Filter/aggregation | `keyword` |
-| `productNames` | Full-text | `text`, analyzer phù hợp ngôn ngữ |
-| `customerDisplayName` | Full-text và hiển thị khi được phép | `text` hoặc multi-field |
+| `tenantId`, `orderId` | Exact filtering, identity | `keyword` |
+| `status`, `currency` | Filtering/aggregation | `keyword` |
+| `productNames` | Full-text search | `text`, language-appropriate analyzer |
+| `customerDisplayName` | Full-text search and permitted display | `text` or multi-field |
 | `createdAt` | Range/sort | `date` |
-| `totalAmount` | Filter/range/sort | `long` khi lưu đơn vị nguyên nhỏ nhất hoặc `scaled_float` có quy tắc |
-| `sourceVersion` | Đối soát/ordering | `long` |
-| `schemaVersion` | Quản lý phiên bản projection | `integer` |
+| `totalAmount` | Filter/range/sort | `long` (minor units) or `scaled_float` with clear rules |
+| `sourceVersion` | Reconciliation/ordering | `long` |
+| `schemaVersion` | Projection schema versioning | `integer` |
 
-`text` thường dùng analyzer/tokenization và relevance scoring; `keyword` phục vụ **exact match/filter/aggregation/sort**. Việc chọn analyzer, synonym, normalizer, nested/object, multi-field ảnh hưởng kết quả tìm kiếm nhưng **không đổi business truth**.
+`text` typically uses analyzers/tokenization and relevance scoring; `keyword` serves **exact match, filtering, aggregation, and sorting**. Choices of analyzers, synonyms, normalizers, nested/object types, and multi-fields shape search behavior without **altering business truth**.
 
-Nếu mục tiêu là tìm tiếng Việt có dấu/không dấu, cần kiểm nghiệm analyzer/normalization bằng dữ liệu thật. Không hứa một analyzer sẽ xử lý mọi cách gõ/tiếng lóng/tên riêng đúng nếu chưa đo.
+If the goal is accented/unaccented Vietnamese search, validate analyzers/normalization on real data. Never promise an analyzer handles every spelling variant, slang, or proper name before measuring it.
 
-## 4. Sơ đồ dữ liệu: một owner, nhiều bản chiếu
+## 4. Data Flow: One Owner, Multiple Projections
 
 ~~~mermaid
 flowchart LR
@@ -114,18 +114,18 @@ flowchart LR
     DetailAPI["Order Detail API"] --> O
 ~~~
 
-Mối quan hệ:
+Relationships:
 
-- **Command path:** thao tác nghiệp vụ được xác thực, ghi và commit ở **source owner**.
-- **Projection path:** event đã commit dẫn tới cập nhật các read models **bất đồng bộ**.
-- **Search path:** UI gửi query tới index và nhận `hits`, có thể chứa dữ liệu chậm hơn nguồn.
-- **Detail path:** với trường hợp cần chính xác/đủ quyền, lấy chi tiết từ service có thẩm quyền bằng IDs trả từ index.
+- **Command path:** business operations are validated, written, and committed in the **source owner**.
+- **Projection path:** committed events drive **asynchronous** updates to read models.
+- **Search path:** the UI queries the index and receives `hits`, which may lag behind the source.
+- **Detail path:** when accuracy or authorization checks are required, fetch details from the authoritative service using IDs returned by the index.
 
-Trong một hệ thống khác, owner có thể dùng PostgreSQL/Cassandra/DynamoDB. Nguyên tắc **nguồn duy nhất được chỉ định và chỉ mục có thể dựng lại** vẫn áp dụng, dù adapter/CDC công nghệ khác nhau.
+In another system, the owner might be PostgreSQL, Cassandra, or DynamoDB. The principle of **a single designated owner and rebuildable indexes** still applies, even though CDC adapters differ.
 
-## 5. Hợp đồng dữ liệu giữa source và indexer
+## 5. Data Contract Between Source and Indexer
 
-Một event đáng tin cần có **identity, thứ tự phiên bản, loại thay đổi và dữ liệu đủ để tái dựng projection**:
+A reliable event needs **identity, version ordering, change type, and enough data to rebuild the projection**:
 
 ~~~json
 {
@@ -144,18 +144,18 @@ Một event đáng tin cần có **identity, thứ tự phiên bản, loại tha
 }
 ~~~
 
-**Định nghĩa rõ:**
+**Clear definitions:**
 
-- `eventId`: ID bền của sự kiện, giữ nguyên qua retry/redelivery.
-- `aggregateId` + `tenantId`: ID ổn định của đối tượng nghiệp vụ; được dùng để tính search document ID.
-- `aggregateVersion`: version tăng theo **một aggregate** tại source, giúp bỏ event cũ.
-- `eventType`: upsert/update/delete hoặc một domain fact có ý nghĩa.
-- `schemaVersion`: phiên bản cấu trúc event; **khác** version của Order và version của search mapping.
-- `occurredAt`: thời gian nguồn, không thay cho thứ tự transaction chắc chắn nếu clock có thể lệch.
+- `eventId`: durable event ID, preserved across retries and redeliveries.
+- `aggregateId` + `tenantId`: stable business identifier used to derive the search document ID.
+- `aggregateVersion`: version incremented per **single aggregate** at the source, allowing stale events to be discarded.
+- `eventType`: upsert/update/delete or meaningful domain fact.
+- `schemaVersion`: event payload schema version; **distinct** from Order's aggregate version and the search mapping version.
+- `occurredAt`: source timestamp; does not replace strict transaction ordering if clocks can skew.
 
-### 5.1. Document ID phải ổn định và không trùng tenant
+### 5.1. Document IDs Must Be Deterministic and Tenant-Isolated
 
-Ví dụ `_id = "T-01::O-1024"`. Tất cả các sự kiện của cùng Order **phải tác động cùng _id** để replay không tạo nhiều documents. Nếu tenantId/orderId có thể chứa dấu phân cách, cần encoding rõ hoặc một hàm hash canonical có kiểm soát va chạm; **không ghép chuỗi mơ hồ**.
+For example `_id = "T-01::O-1024"`. All events for the same Order **must target the same `_id`** so replay never creates duplicate documents. If `tenantId` or `orderId` may contain the delimiter, use unambiguous encoding or a collision-checked canonical hash; **never concatenate strings ambiguously**.
 
 ~~~java
 record OrderKey(String tenantId, String orderId) {
@@ -166,40 +166,40 @@ record OrderKey(String tenantId, String orderId) {
 }
 ~~~
 
-`OrderKey` chỉ là value object demo. Trong production, nên dùng cùng thư viện encoding/contract giữa projector, rebuild và delete paths. Không dùng MongoDB `ObjectId` riêng lẻ khi ứng dụng multi-tenant có identity trùng theo phạm vi khác.
+`OrderKey` is only a demo value object. In production, share the exact same encoding library/contract across projector, rebuild, and delete paths. Do not use MongoDB's `ObjectId` alone if a multi-tenant application can have colliding identities across scopes.
 
-### 5.2. Một event không luôn đủ để tạo tài liệu tìm kiếm
+### 5.2. One Event Is Not Always Enough to Build a Search Document
 
-Event `OrderPaid` có thể chỉ mang status và version; search document còn cần tên sản phẩm/khách. Có hai hướng:
+An `OrderPaid` event might carry only `status` and `version`, while the search document also needs product or customer names. Two approaches exist:
 
-1. **Event carries projection snapshot:** outbox lưu dữ liệu đủ cho search, đã xử lý PII và schema compatibility.
-2. **Indexer loads canonical snapshot:** từ service/source owner bằng `(tenantId,orderId)`, sau đó dựng document bằng một snapshot có version.
+1. **Event carries projection snapshot:** the outbox stores sufficient data for search, already sanitized for PII and schema compatibility.
+2. **Indexer loads canonical snapshot:** from the owner service/source using `(tenantId, orderId)`, then constructs the document from a versioned snapshot.
 
-Nếu chọn cách 2, event có thể đến v7 nhưng việc đọc snapshot thấy v8. Projector phải ghi **version của snapshot thực sự đã index**, không tự đặt `sourceVersion=7` dựa trên envelope rồi index nội dung v8. Nếu source read có nhiều câu lệnh không cùng snapshot, cần thiết kế consistency của việc dựng view để không trộn dữ liệu các version.
+With approach 2, an event might arrive for v7 while the snapshot read sees v8. The projector must record **the version of the snapshot actually indexed**, rather than stamping `sourceVersion=7` from the envelope onto v8 content. If reading the source requires multiple queries without snapshot isolation, design view construction carefully so versions do not mix.
 
-## 6. Tại sao dual-write từ command handler rất mong manh?
+## 6. Why Dual-Writing from a Command Handler Is Fragile
 
-**Phản ví dụ:**
+**Anti-pattern:**
 
 ~~~java
-// PSEUDOCODE: không dùng như một transaction xuyên kho.
+// PSEUDOCODE: do not treat as a cross-store transaction.
 orderMongoRepository.save(order);
 searchIndexClient.index(toSearchDocument(order));
 return Success.INSTANCE;
 ~~~
 
-Có ít nhất bốn failure windows:
+There are at least four failure windows:
 
-| Tình huống | MongoDB | Search | Hậu quả |
+| Situation | MongoDB | Search | Consequence |
 |---|---|---|---|
-| Mongo commit, JVM crash trước index | Đã ghi | Chưa ghi | Index thiếu/đọc cũ |
-| Search ghi thành công, response mất | Đã ghi | Outcome chưa rõ | Retry có thể ghi lặp/sai version |
-| Mongo rollback sau khi search đã ghi trong workflow sai | Chưa commit | Có document | Search chứa “ghost item” |
-| Search outage kéo dài | Mongo hoạt động | Không cập nhật | Command bị phụ thuộc khả dụng search |
+| Mongo commits, JVM crashes before index | Written | Not written | Index missing/stale reads |
+| Search writes, response lost | Written | Unknown outcome | Retries may duplicate or mis-order versions |
+| Mongo rolls back after search write in a flawed workflow | Not committed | Document exists | Search contains a "ghost item" |
+| Prolonged search outage | Mongo healthy | Not updated | Commands become coupled to search availability |
 
-Một `try/catch` hoặc nhiều lần retry trong HTTP handler **không tạo atomic commit giữa MongoDB và Elasticsearch**. Ngay cả khi ứng dụng trả error, MongoDB có thể đã commit; client retry có thể nhân side effect nếu không có command idempotency.
+A `try/catch` or retries inside the HTTP handler **do not create an atomic commit across MongoDB and Elasticsearch**. Even if the application returns an error, MongoDB may have already committed; client retries can multiply side effects without command idempotency.
 
-### 6.1. Transactional outbox: tách commit nguồn và indexing
+### 6.1. Transactional Outbox: Decoupling Source Commit from Indexing
 
 ~~~mermaid
 sequenceDiagram
@@ -222,17 +222,17 @@ sequenceDiagram
     I->>B: ACK only after effect verified
 ~~~
 
-Trong MongoDB, outbox và cập nhật Order cần nằm trong **cùng transaction có hỗ trợ của deployment**, hoặc dùng một pattern atomic tương ứng (ví dụ embedded outbox nếu nghiệp vụ/collection model cho phép). Không chỉ “ghi order rồi ghi outbox trong hai lệnh rời” và gọi đó là transactional outbox.
+In MongoDB, the outbox write and Order update must reside in **the same transaction supported by the deployment**, or use an equivalent atomic pattern (e.g., an embedded outbox if the business/collection model allows). Do not "write order then write outbox in two separate operations" and call it a transactional outbox.
 
-Broker/CDC/consumer có thể giao event **nhiều lần**. Thiết kế at-least-once + idempotent indexer thực tế hơn giả định “mỗi event đúng một lần trên toàn hệ thống”.
+Brokers, CDC, and consumers can deliver events **more than once**. Designing for at-least-once delivery + an idempotent indexer is more realistic than assuming "every event is delivered exactly once system-wide."
 
-### 6.2. Khi nào đồng bộ trực tiếp có thể chấp nhận?
+### 6.2. When Can Direct Synchronization Be Acceptable?
 
-Một tác vụ quản trị nhỏ, offline import hoặc test integration có thể gọi source rồi index đồng bộ nếu đã có reconciliation/retry và contract cho phép. Nhưng với **command nghiệp vụ quan trọng**, không dùng sync dual-write như giải pháp duy nhất bảo vệ tính đúng. Nếu bắt buộc search thấy thay đổi trước phản hồi, phải ghi rõ **SLO/đường chờ và fallback**, không giả làm distributed transaction.
+Small admin tasks, offline imports, or integration tests may update the source and index synchronously if reconciliation/retries exist and the contract permits it. For **critical business commands**, never rely on synchronous dual-write as the sole correctness mechanism. If search visibility is strictly required before returning a response, document the **SLO, wait path, and fallback**, rather than faking a distributed transaction.
 
-## 7. Near real-time search khác với source commit
+## 7. Near-Real-Time Search Differs from Source Commit
 
-Elasticsearch/OpenSearch dựa trên Lucene, ghi document và cập nhật khả năng tìm kiếm theo cơ chế **refresh**. Một indexing request thành công không nhất thiết có nghĩa document đã **searchable ngay** bởi `_search`.
+Elasticsearch/OpenSearch are built on Lucene, writing documents and updating searchability through **refresh**. A successful indexing request does not guarantee the document is **immediately searchable** via `_search`.
 
 ~~~text
 T0: MongoDB commits Order v8
@@ -243,25 +243,25 @@ T4: Refresh makes v8 visible to search
 T5: User search sees v8
 ~~~
 
-Khoảng thời gian T0→T5 là **độ trễ end-to-end của projection/search visibility**, khác với thời gian T2→T3 của một request index. Thời gian thực còn phụ thuộc broker backlog, retries, mapping refresh policy, hot shards và cluster health.
+The interval T0→T5 is **end-to-end projection/search visibility latency**, distinct from T2→T3 for a single index call. Actual time also depends on broker backlog, retries, refresh policy, hot shards, and cluster health.
 
-### 7.1. Refresh parameter không sửa vấn đề outbox lag
+### 7.1. The refresh Parameter Does Not Fix Outbox Lag
 
-Ở Elasticsearch, các API Index/Update/Delete/Bulk có `refresh` policy:
+In Elasticsearch, Index/Update/Delete/Bulk APIs accept a `refresh` policy:
 
-- Mặc định: không ép refresh ngay; document sẽ searchable sau refresh thích hợp.
-- `refresh=wait_for`: đợi refresh làm thay đổi của request được nhìn thấy, **không tự ép refresh ngay**.
-- `refresh=true`: yêu cầu refresh tức thì trên shard liên quan, có thể tốn tài nguyên nếu áp dụng tràn lan.
+- Default: does not force an immediate refresh; the document becomes searchable after a scheduled/subsequent refresh.
+- `refresh=wait_for`: waits until a refresh makes this request's changes visible, **without forcing an immediate refresh itself**.
+- `refresh=true`: triggers an immediate refresh on involved shards, which can be resource-intensive if used indiscriminately.
 
-**Nhưng:** nếu MongoDB đã commit mà indexer chưa nhận event, `refresh=wait_for` trong một lệnh chưa được gửi **không có gì để đợi**. Cần phân biệt **projection lag** và **refresh lag**. Không dùng refresh force cho mọi document như một “giải pháp nhất quán toàn hệ”.
+**However:** if MongoDB committed but the indexer has not received the event yet, `refresh=wait_for` on an unsent call **has nothing to wait on**. Distinguish **projection lag** from **refresh lag**. Never force refresh on every document as a "system-wide consistency fix."
 
-### 7.2. GET by ID và SEARCH khác semantics
+### 7.2. GET by ID and SEARCH Have Different Semantics
 
-Một số search engines có API GET document theo ID với đặc tính real-time khác `_search`; vì vậy có thể xảy ra “GET _doc thấy nhưng `_search` chưa tìm ra” cho tới refresh. Không coi hai API là chứng minh cùng một độ mới. Trong kiến trúc source-owned, cả hai vẫn không thay thế **Order Service** cho quyết định nghiệp vụ.
+Some search engines provide a GET-by-ID API with different real-time behavior than `_search`; thus you can observe "GET `_doc` sees it while `_search` does not" until refresh. Do not treat both APIs as proving identical freshness. In a source-owned architecture, neither replaces **Order Service** for business decisions.
 
-## 8. Event đến sai thứ tự: index phải biết bản nào mới hơn
+## 8. Out-of-Order Events: The Index Must Know Which Version Is Newer
 
-Broker và các consumer song song có thể đưa sự kiện `OrderPaid v8` tới indexer **trước** `OrderCreated v7`. Nếu indexer đơn giản ghi đè toàn document theo thứ tự nhận, `v7` có thể xóa mất trạng thái `PAID` của `v8`.
+Brokers and parallel consumers can deliver `OrderPaid v8` to the indexer **before** `OrderCreated v7`. If the indexer blindly overwrites the full document in arrival order, `v7` wipes out `v8`'s `PAID` status.
 
 ~~~text
 Source Order O-1024:
@@ -273,18 +273,18 @@ Indexer observes:
    t2: v7 -> search.status=PAYMENT_PENDING   ❌
 ~~~
 
-**Quy tắc:** mọi lần xây projection phải có cách chứng minh **version đang áp dụng không cũ hơn version đã lưu**. Các lựa chọn:
+**Rule:** every projection write must prove **the incoming version is no older than the stored version**. Options include:
 
-1. **Per-aggregate serial processing:** broker partition theo `(tenantId,orderId)`, consumer áp dụng theo thứ tự và vẫn có idempotency/repair khi restart.
-2. **External versioning của search store:** yêu cầu chỉ index phiên bản nguồn cao hơn (cần hiểu semantics engine và delete).
-3. **Guard bằng một revision ledger/receipt có thẩm quyền:** giữ highest applied version trong state store, bảo vệ theo CAS/transaction phù hợp.
-4. **Read latest snapshot at owner:** event chỉ kích hoạt việc đọc snapshot có version mới nhất rồi xây lại document, có giới hạn tải và consistency hợp lệ.
+1. **Per-aggregate serial processing:** partition the broker by `(tenantId, orderId)`, apply serially in consumers, and retain idempotency/repair on restarts.
+2. **Search store external versioning:** reject writes unless the supplied version is higher (requires understanding engine and delete semantics).
+3. **Authoritative revision ledger/receipt guard:** store the highest applied version in a state store protected by CAS/transactions.
+4. **Read latest snapshot at owner:** events simply trigger reading the latest versioned snapshot to rebuild the document, with load bounds and valid consistency.
 
-Không dùng `indexedAt` hoặc đồng hồ Java làm “sourceVersion” vì hai indexers có thể chạy ở máy khác nhau, network delay và retry làm đảo thời gian nhận so với thứ tự business.
+Never use `indexedAt` or Java wall-clock time as `sourceVersion`, because separate indexer hosts, network jitter, and retries reorder arrival times relative to business order.
 
-### 8.1. External versioning của Elasticsearch/OpenSearch
+### 8.1. External Versioning in Elasticsearch/OpenSearch
 
-Khi index một document, một số phiên bản API của Elasticsearch/OpenSearch hỗ trợ `version_type=external`. Engine chỉ chấp nhận tài liệu có **version được cung cấp lớn hơn version đang lưu**; version cũ hoặc bằng sẽ trả **version conflict**.
+When indexing a document, compatible Elasticsearch/OpenSearch APIs support `version_type=external`. The engine accepts the document only if the **supplied version is strictly greater than the stored version**; equal or older versions return a **version conflict**.
 
 ~~~http
 PUT /orders-search-v3/_doc/T-01%3A%3AO-1024?version=8&version_type=external
@@ -298,9 +298,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ là **REST minh họa**, với document ID percent-encoded tương ứng `T-01::O-1024`. Trước khi dùng trong SDK/cluster cụ thể, kiểm tra phiên bản server/Java client và endpoint/API tương thích.
+This is an **illustrative REST request**, with the document ID percent-encoded for `T-01::O-1024`. Before using in a specific SDK/cluster, verify server/Java client versions and endpoint compatibility.
 
-Nếu sau đó sự kiện v7 đến:
+If event v7 arrives later:
 
 ~~~http
 PUT /orders-search-v3/_doc/T-01%3A%3AO-1024?version=7&version_type=external
@@ -309,66 +309,66 @@ Content-Type: application/json
 {"tenantId":"T-01","orderId":"O-1024","status":"PAYMENT_PENDING","sourceVersion":7}
 ~~~
 
-Engine có thể trả conflict do `7 < 8`. **Đây có thể là kết quả đúng** (stale event), không phải lỗi cần retry vô hạn.
+The engine returns a conflict because `7 < 8`. **This can be the expected correct outcome** (stale event), not an error to retry forever.
 
-### 8.2. Vì sao không tùy tiện dùng external_gte?
+### 8.2. Why Not Use external_gte Indiscriminately?
 
-`version_type=external_gte` có thể cho phép ghi khi incoming version **bằng hoặc lớn hơn** version hiện có. Điều này chỉ an toàn nếu **cùng version bảo đảm cùng nội dung được chuẩn hóa**. Nếu hai workers tạo hai payload khác nhau cho cùng v8 và dùng `external_gte`, một bản có thể ghi đè bản kia dù không phải bản chính xác. Tài liệu Elastic cũng cảnh báo sử dụng `external_gte` không đúng có thể gây mất dữ liệu.
+`version_type=external_gte` allows writes when the incoming version is **equal to or greater than** the stored version. This is safe only when **identical versions guarantee identical normalized content**. If two workers produce different payloads for v8 under `external_gte`, one can overwrite the other incorrectly. Elastic's documentation also warns that misusing `external_gte` can cause data loss.
 
-Với `external` strict, replay đúng version có thể trả conflict; adapter cần phân biệt:
+With strict `external`, replaying the same version returns a conflict; the adapter must distinguish:
 
-- Incoming version nhỏ hơn đã áp dụng → **STALE_EVENT**.
-- Incoming version bằng và payload trùng sau một lần commit bị mất ACK → **ALREADY_APPLIED** sau khi xác minh.
-- Incoming version bằng nhưng checksum/payload khác → **DATA_CONFLICT** và đối soát.
+- Incoming version < stored → **STALE_EVENT**.
+- Incoming version == stored and payload matches after a lost ACK → **ALREADY_APPLIED** after verification.
+- Incoming version == stored but checksum/payload differs → **DATA_CONFLICT** requiring reconciliation.
 
-**Không kết luận mọi HTTP 409 là lỗi hạ tầng.**
+**Do not treat every HTTP 409 as an infrastructure failure.**
 
-### 8.3. Một version phải tương ứng một snapshot nhất quán
+### 8.3. One Version Must Correspond to One Consistent Snapshot
 
-Nếu Order v8 có status mới nhưng tên khách được lấy từ dịch vụ profile ở revision khác, cần định nghĩa snapshot search biểu diễn thời điểm nào. Có thể dùng nguồn sự kiện chứa dữ liệu đủ; hoặc dùng các revision/cập nhật riêng cho từng projection component. Không gọi một tài liệu có dữ liệu trộn tùy ý là “snapshot v8” chỉ vì đặt số v8 lên `sourceVersion`.
+If Order v8 has a new status while the customer name is fetched from a profile service at a different revision, define what point in time the search snapshot represents. Either include self-sufficient data in source events or track component-level revisions/updates. Do not label a document mixing arbitrary versions as "snapshot v8" merely by stamping `8` onto `sourceVersion`.
 
-## 9. Xóa ở nguồn, xóa ở index và nguy cơ “hồi sinh” tài liệu
+## 9. Source Deletion, Index Deletion, and Document Resurrection Risk
 
-Khi Order bị xóa hoặc không còn đủ điều kiện tìm kiếm, index phải bỏ tài liệu tương ứng. Nhưng thứ tự event có thể đảo:
+When an Order is deleted or becomes ineligible for search, the index must remove its document. Yet event order can invert:
 
 ~~~text
 Source:  v8 = PAID → v9 = DELETED
 Indexer: process v9 DELETE
          process delayed v8 UPSERT
-Result nếu không có guard: O-1024 xuất hiện trở lại! ❌
+Result without guard: O-1024 reappears! ❌
 ~~~
 
-### 9.1. Đừng phụ thuộc một lệnh DELETE đơn giản để chống replay mãi mãi
+### 9.1. Do Not Rely on a Plain DELETE to Block Replays Forever
 
-Search engine có thể giữ **delete tombstone/version metadata** trong một khoảng thời gian để xử lý version conflict. Thời hạn/lifecycle của metadata này không phải một bảng “không bao giờ cho resurrect” do ứng dụng quản lý. Nếu event cũ đến rất lâu sau khi tombstone bị loại bỏ, một lệnh index có thể **tạo lại document** nếu không có nguồn xác minh.
+Search engines may retain **delete tombstone/version metadata** for a bounded window to catch version conflicts. That metadata lifecycle is not an application-managed "never resurrect" ledger. If an old event arrives long after tombstones are garbage-collected, an index call can **recreate the document** without source verification.
 
-Do đó, các hệ thống có yêu cầu chống hồi sinh mạnh cần một trong:
+Systems requiring strong anti-resurrection guarantees need one of:
 
-- **Deletion ledger/receipt** bền với `(tenantId,id,deleteVersion)` ngoài search, có độ giữ phù hợp.
-- Projector luôn truy vấn source snapshot/tombstone trước khi index nếu event đến ngoài cửa sổ bảo vệ.
-- Chỉ chấp nhận event từ một stream có cursor/progress được bảo vệ và có cơ chế rebuild/repair.
-- Thiết kế soft-delete flag tối thiểu **khi chính sách bảo mật/retention cho phép**, kết hợp filter và cleanup; không để PII “đã xóa” mãi trong index.
+- A durable **deletion ledger/receipt** storing `(tenantId, id, deleteVersion)` outside search with suitable retention.
+- Projectors querying source snapshots/tombstones before indexing if an event arrives outside the protection window.
+- Accepting events only from cursor/progress-protected streams paired with rebuild/repair.
+- A minimal soft-delete flag **when security/retention policies allow**, combined with filters and cleanup—never leaving "deleted" PII in the index indefinitely.
 
-### 9.2. Xóa vì quyền riêng tư cần đầy đủ hơn “ẩn khỏi kết quả”
+### 9.2. Privacy Erasure Requires More Than "Hiding from Results"
 
-Nếu có yêu cầu xóa dữ liệu cá nhân:
+For personal data erasure requests:
 
-1. Source owner quyết định deletion và phát event/receipt bền.
-2. Indexer xóa hoặc biến đổi document theo yêu cầu.
-3. Tài liệu phải biến mất khỏi các **aliases/index generations** đang được truy vấn, không chỉ index hiện tại.
-4. Kiểm tra bản sao, snapshots/backups, log, cache, read replicas, DLQ và kế hoạch retention theo chính sách.
-5. Rebuild trong tương lai phải **tôn trọng deletion ledger/source tombstone**, không đưa dữ liệu cũ bị xóa quay trở lại.
-6. Quan sát thời gian xử lý deletion và escalation khi vượt SLA.
+1. The source owner decides deletion and emits a durable event/receipt.
+2. The indexer deletes or transforms the document as required.
+3. The document must disappear from all active **aliases/index generations**, not only the current index.
+4. Check replicas, snapshots/backups, logs, caches, read replicas, DLQs, and retention schedules per policy.
+5. Future rebuilds must **honor the deletion ledger/source tombstones** so deleted data is never brought back.
+6. Monitor deletion latency and escalate SLA breaches.
 
-Không xem indexer phản hồi `DELETE acknowledged` là bằng chứng mọi bản sao và snapshot đã được dọn theo mọi nghĩa; phạm vi xóa thực tế phụ thuộc engine, cluster và chính sách bảo quản dữ liệu.
+Do not treat `DELETE acknowledged` from the indexer as proof that every replica and snapshot has been purged in all senses; actual erasure scope depends on the engine, cluster, and data retention policies.
 
-### 9.3. Delete và search visibility
+### 9.3. Deletion and Search Visibility
 
-Một DELETE request thành công không có nghĩa search result sẽ lập tức không hiển thị trước refresh phù hợp. Trong API có yêu cầu loại nội dung ngay vì quyền truy cập, **không chỉ dựa vào độ mới của index**: application có thể kiểm tra authorization/source trạng thái tại lúc lấy chi tiết hoặc dùng denylist/epoch policy khẩn cấp. Khi revoke quyền, tìm kiếm không được phép phơi dữ liệu cũ trong khoảng lag.
+A successful DELETE request does not mean search results stop showing the document before a refresh completes. For APIs requiring immediate removal due to access revocation, **do not rely solely on index freshness**: check current authorization/source status when fetching details, or apply an urgent denylist/epoch policy. When permissions are revoked, search must not expose stale restricted data during the lag window.
 
-## 10. Bulk indexing: một HTTP request không có nghĩa mọi item thành công
+## 10. Bulk Indexing: One HTTP Request Does Not Mean Every Item Succeeded
 
-Bulk API giúp giảm overhead network/transport khi project nhiều events. Nhưng một **bulk response có thể thành công ở mức HTTP** trong khi **một số operations bên trong thất bại** do version conflict, invalid mapping, throttling, shard unavailable hoặc payload quá lớn.
+The Bulk API reduces network/transport overhead when projecting multiple events. However, a **bulk response can succeed at the HTTP level** while **some inner operations fail** due to version conflicts, invalid mappings, throttling, unavailable shards, or oversized payloads.
 
 ~~~http
 POST /_bulk
@@ -380,44 +380,44 @@ Content-Type: application/x-ndjson
 {"tenantId":"T-01","orderId":"O-1025","status":"PENDING","sourceVersion":3}
 ~~~
 
-NDJSON có **một dòng action + một dòng document** cho operation index, và mỗi dòng kết thúc bằng newline. Ví dụ dùng payload tối giản; production cần version/concurrency policy riêng, không đơn thuần `index` vô điều kiện như đoạn minh họa.
+NDJSON places **one action line + one document line** per index operation, ending every line with a newline. This snippet uses minimal payloads; production requires explicit versioning/concurrency policies rather than blind `index` calls.
 
-### 10.1. State machine của mỗi item
+### 10.1. Per-Item State Machine
 
-| Kết quả item | Diễn giải | Hành động |
+| Item Outcome | Interpretation | Action |
 |---|---|---|
-| Success | Document/operation được chấp nhận | Ghi progress/ACK theo contract |
-| Version conflict | Có thể là event cũ/trùng/xung đột | Kiểm tra sourceVersion, checksum, loại event |
-| Mapping/validation error | Schema không tương thích | Quarantine/DLQ + sửa transform/migration |
-| 429 hoặc lỗi tạm thời | Cluster quá tải | Bounded retry, backoff/jitter, admission |
-| Timeout/connection lost | Outcome chưa xác định | Đối soát theo _id/version, retry idempotent có hạn |
-| Authorization/index missing | Cấu hình/triển khai | Dừng/alert, không loop retry vô hạn |
+| Success | Document/operation accepted | Record progress/ACK per contract |
+| Version conflict | Could be stale/duplicate/conflicting event | Check `sourceVersion`, checksum, and event type |
+| Mapping/validation error | Incompatible schema | Quarantine/DLQ + fix transform/migration |
+| 429 or transient error | Cluster overloaded | Bounded retry, backoff/jitter, admission control |
+| Timeout/connection lost | Unknown outcome | Reconcile by `_id`/version, bounded idempotent retry |
+| Authorization/missing index | Config/deployment error | Halt/alert; do not loop retries indefinitely |
 
-**Không ACK cả batch chỉ vì HTTP status 200.** Đọc cờ errors và từng item response, ghi nhận successes, retry **chỉ những records cần retry**; khi gặp lỗi vĩnh viễn, đưa vào workflow sửa/không phát lại vô hạn. Retry nguyên batch thiếu version guard có thể ghi đè records mới hơn.
+**Never ACK an entire batch just because HTTP status is 200.** Inspect the `errors` flag and every item response, record successes, retry **only retryable items**, and route permanent errors to a repair workflow without infinite replay. Re-sending an entire unguarded batch can overwrite newer records.
 
-### 10.2. Sizing và backpressure
+### 10.2. Sizing and Backpressure
 
-Một indexer có thể giới hạn:
+An indexer should bound:
 
-- Số documents/bytes trong mỗi batch.
-- Số bulk requests **in-flight** trên mỗi instance.
-- Thời gian giữ event trước khi flush và queue capacity.
-- Số attempts và tổng retry deadline.
-- Tốc độ nạp vào cluster so với indexing throughput ổn định.
+- Document count and bytes per batch.
+- Number of **in-flight** bulk requests per instance.
+- Event buffering time before flush and queue capacity.
+- Retry attempts and total retry deadlines.
+- Ingestion rate relative to steady-state cluster indexing throughput.
 
-Lệnh `BulkRequest` lớn không tự tốt hơn một batch vừa phải: có thể tăng heap, timeout, reject từ thread pools hoặc hotspot. Chọn ngưỡng bằng benchmark với mapping, analyzer, payload và shard distribution thật.
+A giant `BulkRequest` is not automatically better than a moderate batch: it can spike heap usage, timeouts, thread-pool rejections, or hotspots. Pick thresholds by benchmarking with real mappings, analyzers, payloads, and shard distributions.
 
-## 11. Query ở search store có những bảo đảm gì?
+## 11. What Guarantees Do Search Store Queries Provide?
 
-Search engine tối ưu **truy vấn thông tin**, không thực thi toàn bộ invariant nghiệp vụ của Order.
+Search engines optimize **information retrieval**, not all business invariants of an Order.
 
-### 11.1. Relevance score không phải thứ tự thời gian hoặc business priority
+### 11.1. Relevance Score Is Not Chronological Order or Business Priority
 
-Một query full-text có thể trả `_score` theo matching/analyzer, sau đó thêm sort `createdAt` hay secondary tie-break. Nếu UI cần thứ tự “mới nhất trước”, phải **định nghĩa rõ sort**, không mặc định `match` trả theo thời gian. Khi nhiều documents cùng timestamp, dùng một **tie-break ổn định** tương thích index để pagination không lặp/bỏ sót.
+A full-text query computes `_score` from matching/analyzers, then applies secondary sorts such as `createdAt`. If the UI needs "newest first," **specify the sort explicitly** rather than expecting `match` to return chronological order. When multiple documents share a timestamp, add a **stable tie-breaker** supported by the index so pagination does not duplicate or skip items.
 
-### 11.2. Filter và ranking mang nghĩa khác nhau
+### 11.2. Filtering and Ranking Have Different Meanings
 
-Ví dụ DSL:
+DSL example:
 
 ~~~json
 {
@@ -440,27 +440,27 @@ Ví dụ DSL:
 }
 ~~~
 
-**Giải thích:** `term`/`terms` thường phù hợp với các fields kiểu `keyword`, còn `match` tìm theo analyzer của field `text`. Mẫu truy vấn này là ví dụ có filter tenant và status; nếu orderId không unique trên toàn index, tie-break cần bổ sung tenant/canonical ID. Mapping phải hỗ trợ sorting trên field không analyzed phù hợp.
+**Explanation:** `term`/`terms` typically suit `keyword` fields, while `match` analyzes queries against `text` fields. This sample filters by tenant and status; if `orderId` is not globally unique across the index, include tenant/canonical ID in the tie-breaker. Mapping must support sorting on non-analyzed fields.
 
-### 11.3. Không dùng kết quả search để quyết định quyền/độ tồn tại tuyệt đối
+### 11.3. Never Use Search Results to Decide Permissions or Absolute Existence
 
-Nếu một tài liệu chưa được index do lag, `hits.total=0` chỉ có nghĩa **không có document phù hợp trong trạng thái search hiện được quan sát**, không chứng minh Order không tồn tại ở nguồn. Nếu một document cũ còn trong index sau revoke quyền, không có nghĩa user vẫn được xem chi tiết.
+If a document is not yet indexed due to lag, `hits.total=0` means only **no matching document in the currently observed search state**, not that the Order does not exist at the source. Conversely, if an old document lingers after access revocation, the user is not thereby permitted to view details.
 
-Đối với thao tác thanh toán, xác nhận giao hàng, hoàn tiền hoặc truy xuất PII, **gọi owner service/authorization**. Có thể dùng search để tìm IDs, nhưng command phải xác minh lại trạng thái mới nhất và invariant ở nguồn.
+For payments, delivery confirmation, refunds, or PII access, **call the owner service/authorization layer**. Search can supply candidate IDs, but commands must re-verify latest state and invariants at the source.
 
-## 12. Hợp đồng API tìm kiếm: phân biệt “không thấy” và “chưa được index”
+## 12. Search API Contracts: Distinguishing "Not Found" from "Not Yet Indexed"
 
-Một API search có thể có các mức độ hứa:
+A search API can offer varying levels of guarantees:
 
-| Contract | Kỳ vọng | Cách triển khai |
+| Contract | Expectation | Implementation |
 |---|---|---|
-| **Eventual search** | Kết quả có thể trễ nguồn, search hoạt động khi index sẵn sàng | Query search index, hiển thị freshness nếu cần |
-| **Search-after-accepted-index** | Khi indexer đã xác nhận và refresh phù hợp, query thấy thay đổi | Ack pipeline/refresh policy, không thay source commit |
-| **Read-your-order-write** | User vừa sửa Order phải thấy trạng thái ngay ở màn hình chi tiết | Đọc lại Order owner trực tiếp; search có thể trễ |
-| **Wait-for-projection-version** | Chờ một document cụ thể đạt `sourceVersion≥v` | Projector progress/GET by ID có kiểm chứng, bounded deadline |
-| **Strong business read** | Quyết định theo trạng thái mới nhất hợp lệ | Đọc source owner/transaction contract, không dựa duy nhất search |
+| **Eventual search** | Results may lag source; works when index is healthy | Query search index; expose freshness if needed |
+| **Search-after-accepted-index** | Once indexer ACKs and refresh completes, query sees change | Ack pipeline/refresh policy; does not replace source commit |
+| **Read-your-order-write** | User who just edited an Order sees it immediately on detail view | Read directly from Order owner; search may lag |
+| **Wait-for-projection-version** | Wait for a specific doc to reach `sourceVersion >= v` | Projector progress/verified GET by ID with bounded deadline |
+| **Strong business read** | Decisions based on latest valid state | Read source owner/transaction contract, never search alone |
 
-### 12.1. Một response có thể mang thông tin độ mới
+### 12.1. Responses Can Carry Freshness Metadata
 
 ~~~json
 {
@@ -474,20 +474,20 @@ Một API search có thể có các mức độ hứa:
 }
 ~~~
 
-Các fields `searchAsOf`/`projectionLagHintSeconds` là **thiết kế API minh họa**, không được Elasticsearch tự cung cấp như một business watermark hoàn hảo. Muốn công bố chúng phải đo **có nguồn gốc**. Một `indexedAt` nằm trong một document chỉ nói mốc của **document đó**, không chứng minh toàn bộ index đã bắt kịp đến thời điểm ấy.
+`searchAsOf` and `projectionLagHintSeconds` are **illustrative API fields**, not an automatic business watermark provided by Elasticsearch. Publishing them requires **source-backed measurement**. An `indexedAt` field inside one document only describes **that document**, not that the entire index has caught up to that timestamp.
 
-### 12.2. Khi index outage, API nên làm gì?
+### 12.2. What Should the API Do During an Index Outage?
 
-- Một tính năng search tùy chọn có thể trả **503/search unavailable** mà không làm các command ghi Order dừng.
-- Không fallback thành **Scan toàn MongoDB** cho mọi người dùng chỉ để tránh 503: dễ đánh sập source vào lúc index yếu.
-- Với một số query cần exact ID, có thể fallback **GetById ở Order owner** và ghi rõ không phải full-text search.
-- Không trả một danh sách “rỗng” như thể không có kết quả nếu thực tế search backend timeout.
+- An optional search feature can return **503/search unavailable** without halting Order write commands.
+- Never fall back to **full-collection MongoDB scans** for all users just to avoid 503: that can take down the primary source while the index is already degraded.
+- For exact-ID lookups, you may fall back to **GetById on the Order owner**, clearly indicating it is not full-text search.
+- Never return an "empty" list pretending zero matches exist when the search backend timed out.
 
-Sự tách biệt này là lợi ích lớn của kiến trúc **source + projection**, nhưng chỉ hiệu quả khi API/SDK thực sự không gắn availability của source vào search store.
+This isolation is a major payoff of **source + projection** architecture, but only holds if the API/SDK truly decouples source availability from the search store.
 
-## 13. Java adapter: giấu search engine khỏi business domain
+## 13. Java Adapter: Hiding the Search Engine from the Business Domain
 
-Không để `ElasticsearchClient`, `SearchResponse` hay Lucene query DSL rò vào domain. Một kiến trúc ports/adapters:
+Do not leak `ElasticsearchClient`, `SearchResponse`, or Lucene query DSL into domain code. A ports/adapters layout:
 
 ~~~mermaid
 flowchart TD
@@ -500,7 +500,7 @@ flowchart TD
     INDEXER --> ES
 ~~~
 
-Ví dụ port:
+Port example:
 
 ~~~java
 import java.util.List;
@@ -530,9 +530,9 @@ interface OrderSearchPort {
 }
 ~~~
 
-**Lưu ý:** `cursor` là một opaque handle do API phát hành; không được tin nội dung raw do client gửi. Port không hứa “mọi Order được tạo đều đã có ngay trong index”. Một lớp `OrderCommandPort` độc lập vẫn xử lý thanh toán/cập nhật ở source owner và không phụ thuộc search adapter.
+**Note:** `cursor` is an opaque API-issued handle; never trust raw client-provided contents. The port does not promise "every created Order is already in the index." A separate `OrderCommandPort` handles payments/updates on the source owner without depending on the search adapter.
 
-### 13.1. Search document DTO khác domain Order
+### 13.1. Search Document DTO Differs from Domain Order
 
 ~~~java
 import java.time.Instant;
@@ -551,13 +551,13 @@ record OrderSearchDocument(
 ) {}
 ~~~
 
-Không dùng một `Order` domain entity có payment tokens, address bí mật hoặc metadata nội bộ làm JSON search document chỉ vì object mapper serialize được. Hãy **chỉ định whitelist** các fields có nhu cầu search. Những fields cần bảo mật phải có policy phân loại, encryption/redaction và authorization rõ.
+Never index an `Order` domain entity holding payment tokens, private addresses, or internal metadata just because an object mapper can serialize it. **Explicitly whitelist** searchable fields. Sensitive fields require clear classification, encryption/redaction, and authorization policies.
 
-## 14. Java Elasticsearch API Client: index từ projection đã chuẩn hóa
+## 14. Java Elasticsearch API Client: Indexing Normalized Projections
 
-Elasticsearch cung cấp **Java API Client** chính thức với các lớp trong namespace `co.elastic.clients.elasticsearch`, request/response có kiểu và builder DSL. Nhánh client cần **phù hợp với major/minor Elasticsearch server** đang chạy. OpenSearch có **OpenSearch Java Client** riêng trong namespace khác; **không dùng lẫn** vì API/truyền tải/phương thức xác thực và version compatibility có thể khác.
+Elasticsearch provides the official **Java API Client** under `co.elastic.clients.elasticsearch` with typed requests/responses and builder DSLs. The client branch must **match the running Elasticsearch major/minor version**. OpenSearch provides its own **OpenSearch Java Client** in a different namespace; **do not mix them**, as APIs, transports, authentication, and version compatibility differ.
 
-### 14.1. Ghi document với ID và sourceVersion ổn định
+### 14.1. Writing Documents with Deterministic IDs and sourceVersion
 
 ~~~java
 import java.io.IOException;
@@ -592,13 +592,13 @@ final class ElasticsearchOrderProjector {
 }
 ~~~
 
-Đoạn này dùng **Elasticsearch Java API Client** và một **alias chỉ tới write index** đã được cấu hình ở cluster. Để serialize Java `record`, cần JSON mapper tương thích (ví dụ Jackson hỗ trợ records). SDK/client **không tự tạo alias, mapping hay connection credentials** từ đoạn code này.
+This snippet uses the **Elasticsearch Java API Client** and a **cluster-configured write alias**. Serializing a Java `record` requires a compatible JSON mapper (such as Jackson with record support). The SDK/client **does not automatically create aliases, mappings, or connection credentials** from this code.
 
-**Đảm bảo cụ thể:** `VersionType.External` yêu cầu version cao hơn version index đang biết. Nếu event đã áp dụng trước đó và bị replay cùng version, client có thể nhận HTTP 409; xử lý thành `ALREADY_APPLIED` **chỉ sau khi xác minh** ID/version/payload theo contract. Nếu event source dùng version âm hoặc một số cho nhiều lần thay đổi khác nhau, cần chuẩn hóa version thay vì ép engine chấp nhận sai.
+**Specific guarantee:** `VersionType.External` requires a version strictly higher than what the index holds. Replaying an already-applied event with the same version can trigger HTTP 409; classify it as `ALREADY_APPLIED` **only after verifying** ID, version, and payload per contract. If the event source uses negative versions or reuses one number across distinct changes, normalize versions rather than forcing the engine to accept bad ordering.
 
-Đối với sự kiện `DELETED`, phải có **đường delete riêng** và deletion/replay policy phần 9. Không index một bản Order đầy đủ khi source đã báo xóa và không được phép lưu PII.
+For `DELETED` events, implement a **dedicated delete path** following the section 9 deletion/replay policy. Do not index a full Order document after the source deletes it or when PII retention forbids it.
 
-### 14.2. Đọc bằng Search API: luôn filter tenant
+### 14.2. Reading via Search API: Always Filter by Tenant
 
 ~~~java
 import java.io.IOException;
@@ -643,43 +643,43 @@ final class ElasticsearchOrderSearcher {
 }
 ~~~
 
-**Bảo mật:** `authorizedTenantId` phải được suy từ **principal đã được xác thực và phân quyền** tại server, không nhận vô điều kiện từ HTTP query `tenantId` của client. Filter tenant trong DSL vẫn phải kết hợp backend security (role/index/document-level security khi có), resource authorization và DTO whitelist. Không hứa một filter là toàn bộ biện pháp cô lập tenant.
+**Security:** `authorizedTenantId` must come from an **authenticated and authorized server-side principal**, never blindly from a client HTTP `tenantId` parameter. Tenant filters in DSL still must pair with backend security (role/index/document-level security where available), resource authorization, and DTO whitelisting. Never claim one filter alone constitutes complete tenant isolation.
 
-Ví dụ làm rõ API typed client, **chưa có phân trang, timeout, field-level redaction, query sanitization, retry hoặc index alias management**. Các phần đó thuộc adapter thực.
+This example illustrates typed client usage and **omits pagination, timeouts, field-level redaction, query sanitization, retries, and alias management**, which belong in a full adapter.
 
-### 14.3. Search indexing không được gọi từ command transaction callback
+### 14.3. Never Call Search Indexing Inside a Command Transaction Callback
 
 ~~~java
-// PHẢN VÍ DỤ: không gọi index bên trong MongoDB
-// transaction callback rồi nghĩ MongoDB có thể rollback search.
+// ANTI-PATTERN: do not call indexing inside a MongoDB
+// transaction callback expecting MongoDB to roll back search.
 mongoTransaction(() -> {
     updateOrder();
     elasticsearchProjector.indexSnapshot(snapshot);
 });
 ~~~
 
-`mongoTransaction` và `updateOrder` là pseudo API minh họa. Nếu MongoDB transaction retry/abort, side effect tại Elasticsearch **không tự rollback**. Ghi outbox trong transaction nguồn, publish sau commit và gọi indexer từ projection pipeline.
+`mongoTransaction` and `updateOrder` are illustrative pseudo-APIs. If MongoDB retries or aborts the transaction, side effects in Elasticsearch **do not roll back**. Write to an outbox inside the source transaction, publish post-commit, and invoke the indexer in the projection pipeline.
 
-## 15. Elasticsearch và OpenSearch: cùng khái niệm, khác client và triển khai
+## 15. Elasticsearch and OpenSearch: Shared Concepts, Different Clients and Implementations
 
-Elasticsearch và OpenSearch có nhiều khái niệm REST gần nhau như `_index`, `_id`, `_search`, `_bulk`, mapping và alias. Nhưng không thể giả định **mọi API, plugin, vector/analysis feature, compatibility matrix và Java SDK** là đồng nhất.
+Elasticsearch and OpenSearch share many REST concepts such as `_index`, `_id`, `_search`, `_bulk`, mappings, and aliases. Still, you cannot assume **all APIs, plugins, vector/analysis features, compatibility matrices, and Java SDKs** are identical.
 
-| Khía cạnh | Elasticsearch | OpenSearch |
+| Aspect | Elasticsearch | OpenSearch |
 |---|---|---|
-| Java SDK chính | Elasticsearch Java API Client (`co.elastic.clients...`) | OpenSearch Java Client (`org.opensearch.client.opensearch...`) |
-| REST/JSON search DSL | Query DSL theo phiên bản Elasticsearch | OpenSearch DSL theo phiên bản OpenSearch |
-| Authentication/TLS | Phụ thuộc Elastic deployment, API key/user/role | Phụ thuộc OpenSearch/Security plugin/service, IAM/SigV4 trên AWS khi phù hợp |
-| Mapping/analyzers | Cấu hình tại index/template | Cấu hình tại index/template |
-| Index refresh/bulk | Có NRT refresh và bulk per-item results | Có NRT refresh và bulk per-item results |
-| Migration | Kiểm tra server/client/feature compatibility | Kiểm tra server/client/feature compatibility |
+| Primary Java SDK | Elasticsearch Java API Client (`co.elastic.clients...`) | OpenSearch Java Client (`org.opensearch.client.opensearch...`) |
+| REST/JSON search DSL | Query DSL per Elasticsearch version | OpenSearch DSL per OpenSearch version |
+| Authentication/TLS | Depends on Elastic deployment, API keys/users/roles | Depends on OpenSearch/Security plugin/service, IAM/SigV4 on AWS where applicable |
+| Mapping/analyzers | Configured on index/template | Configured on index/template |
+| Index refresh/bulk | NRT refresh and bulk per-item results | NRT refresh and bulk per-item results |
+| Migration | Verify server/client/feature compatibility | Verify server/client/feature compatibility |
 
-**Đừng copy nguyên import ElasticsearchClient sang project dùng OpenSearchClient** hoặc trộn artifacts một cách tùy ý. Hãy khoanh mỗi engine trong một infrastructure adapter thực hiện cùng `OrderSearchPort`/`SearchProjectionPort`. Tầng application biết **kết quả/tính đúng nghiệp vụ**, không phụ thuộc DTO riêng của engine.
+**Do not blindly copy `ElasticsearchClient` imports into an OpenSearch project** or mix artifacts carelessly. Isolate each engine behind an infrastructure adapter implementing the same `OrderSearchPort`/`SearchProjectionPort`. The application layer handles **business results and correctness**, independent of engine-specific DTOs.
 
-### 15.1. Adapter có thể đổi engine, nhưng không đảm bảo kết quả giống hệt
+### 15.1. Adapters Can Swap Engines, but Results Will Not Be Identical
 
-Ngay cả với cùng documents, phân tích từ/tokenization, BM25, synonym mapping, tokenizer tiếng Việt, scoring, permission plugins và default settings có thể cho **rankings khác nhau**. Migration phải có benchmark relevance và test semantic cases, không chỉ so tổng số documents.
+Even with identical documents, tokenization, BM25 parameters, synonym mappings, Vietnamese tokenizers, scoring, permission plugins, and defaults can yield **different rankings**. Migration requires relevance benchmarks and semantic test cases, not just matching document counts.
 
-### 15.2. Java dependency và client lifecycle
+### 15.2. Java Dependencies and Client Lifecycle
 
 ~~~text
 Elasticsearch:
@@ -689,15 +689,15 @@ OpenSearch:
   org.opensearch.client:opensearch-java:<compatible-version>
 ~~~
 
-Ví dụ notation dependencies, không phải lệnh build đã chạy. Chọn release tương thích server, định nghĩa transport/JSON mapper/TLS/auth/timeout, tái sử dụng client theo vòng đời service và đóng resource khi shutdown. Đừng tạo client/socket pool mới cho mỗi `GET /search`.
+These are dependency coordinate examples, not executed build commands. Pick server-compatible releases, configure transport/JSON mapper/TLS/auth/timeouts, reuse the client across the service lifecycle, and close resources on shutdown. Never create a new client or socket pool per `GET /search`.
 
-## 16. Reindex từ nguồn: quyền năng của một derived index
+## 16. Reindexing from the Source: The Power of a Derived Index
 
-Vì search index là **derived** nên có thể dựng lại khi mapping `text`/`keyword` sai, cần analyzer mới, thiếu một batch event, cần đổi shard count hoặc muốn đổi engine. **Khả năng rebuild từ nguồn là phép thử quan trọng:** nếu không thể dựng lại vì không còn dữ liệu gốc, index đã vô tình trở thành nơi duy nhất giữ một thông tin — cần sửa lại ownership hoặc backup contract.
+Because a search index is **derived**, it can be rebuilt when `text`/`keyword` mappings are wrong, a new analyzer is needed, a batch of events was missed, shard counts need changing, or you switch engines. **Rebuildability from the source is a key litmus test:** if you cannot rebuild because original data no longer exists, the index has accidentally become the sole store for some information—fix ownership or backup contracts accordingly.
 
-### 16.1. Blue–green index generations
+### 16.1. Blue–Green Index Generations
 
-Giả sử alias đọc hiện là `orders-search-read` → `orders-search-v2` và muốn tạo `orders-search-v3`.
+Suppose the read alias currently points `orders-search-read` → `orders-search-v2` and you want to create `orders-search-v3`.
 
 ~~~mermaid
 flowchart TD
@@ -706,28 +706,28 @@ flowchart TD
     EVENTS["CDC/outbox events since watermark"] --> REPLAY["Replay + version guard"]
     REPLAY --> V3
     V2[("orders-search-v2")] --> ALIAS["orders-search-read alias"]
-    V3 -. "Sau validation, atomic alias swap" .-> ALIAS
+    V3 -. "After validation, atomic alias swap" .-> ALIAS
     ALIAS --> API["Java Search API"]
 ~~~
 
-Các bước triển khai:
+Deployment steps:
 
-1. Tạo `orders-search-v3` với **mapping, analyzer, settings và index template** đã thiết kế; không để dynamic mapping tự suy diễn mọi field.
-2. Lưu **snapshot/watermark** đáng tin cậy của source events để xác định phần nào cần replay.
-3. Quét **dữ liệu nguồn có thẩm quyền** theo pages/batches giới hạn; build document v3 có stable ID, version, deletion/retention rules và không đưa record bị xóa vào.
-4. Đồng thời thu các thay đổi mới từ outbox/CDC, tránh khoảng trống giữa snapshot và end of scan.
-5. Replay cho tới khi bắt kịp mốc mục tiêu; áp dụng **update và delete**, không chỉ create.
-6. Kiểm chứng counts theo tenant/status, sample IDs/versions, checksum, missing/deleted docs, relevance queries, ACL, p95/p99 và throughput.
-7. Chuyển **read alias** bằng một lệnh aliases API atomic add/remove, sau khi new index sẵn sàng.
-8. Theo dõi errors sau cutover; chỉ gỡ v2 sau khi có kế hoạch rollback, không xóa ngay khi chưa chắc.
+1. Create `orders-search-v3` with reviewed **mappings, analyzers, settings, and index templates**; avoid leaving dynamic mapping open to guess every field.
+2. Record a reliable source **snapshot/watermark** to bound what events must be replayed.
+3. Scan the **authoritative source** in bounded pages/batches; build v3 documents with stable IDs, versions, deletion/retention rules, and exclude deleted records.
+4. Concurrently capture new outbox/CDC changes so no gap opens between snapshot start and scan completion.
+5. Replay until caught up to the target offset; apply **both updates and deletes**, not only creates.
+6. Verify counts per tenant/status, sample IDs/versions, checksums, missing/deleted docs, relevance queries, ACLs, p95/p99 latency, and throughput.
+7. Switch the **read alias** atomically with an aliases API add/remove call once the new index is ready.
+8. Monitor errors post-cutover; keep v2 around under a rollback plan rather than deleting it immediately.
 
-### 16.2. Vì sao không chỉ gọi _reindex từ index cũ?
+### 16.2. Why Not Just Call _reindex from the Old Index?
 
-Elasticsearch `_reindex` có thể **copy documents từ index cũ sang index mới** (với `_source` và mapping đích phù hợp), nhưng **không tự phát hiện các Order chưa từng được index**, không sửa wrong sourceVersion hay phục hồi dữ liệu đã mất khỏi index cũ.
+Elasticsearch `_reindex` can **copy documents from an old index to a new one** (given `_source` and compatible target mapping), yet **cannot discover Orders that were never indexed**, fix wrong `sourceVersion` values, or recover data lost from the old index.
 
-Nếu mục tiêu là **rebuild correctness từ nguồn**, phải đọc canonical snapshot/event log. `_reindex` có ích trong một số migration khi **index cũ được chấp nhận là input hợp lệ**, nhưng không thay thế reconciliation với MongoDB.
+When the goal is **rebuild correctness from the source**, read canonical snapshots/event logs. `_reindex` helps in migrations where **the old index is an acceptable valid input**, but does not replace MongoDB reconciliation.
 
-### 16.3. Alias swap không có nghĩa v3 đã bắt kịp dữ liệu
+### 16.3. Swapping an Alias Does Not Mean v3 Has Caught Up
 
 ~~~http
 POST /_aliases
@@ -741,67 +741,67 @@ Content-Type: application/json
 }
 ~~~
 
-Alias update chuyển **target của truy vấn** nhất quán ở cấp metadata. Nhưng nó không chứng minh v3 đã đủ documents; đó là trách nhiệm của backfill/catch-up/validation. Nếu indexer vẫn ghi v2 sau khi alias đọc chuyển v3, kết quả mới **có thể bị thiếu**. Cần phối hợp **write alias, dual-project có kiểm soát hoặc CDC fan-out** khi cutover.
+An alias update atomically switches the **query target** at the metadata level. It does not prove v3 has all documents; backfill, catch-up, and validation must establish that. If the indexer keeps writing only to v2 after the read alias flips to v3, new updates **will be missing**. Coordinate **write aliases, controlled dual-projection, or CDC fan-out** during cutover.
 
-### 16.4. Rollback cũng cần catch-up
+### 16.4. Rollback Also Requires Catch-Up
 
-Nếu v3 nhận event mới mà v2 không nhận, rollback alias đọc về v2 có thể trả **kết quả cũ**. Kế hoạch rollback phải nêu cách duy trì hoặc catch up v2, không chỉ ghi “đổi alias lại”. Lệnh alias chỉ có ý nghĩa sau khi **kiểm chứng độ mới và các invariants** của target index.
+If v3 receives new events that v2 does not, rolling the read alias back to v2 serves **stale results**. A rollback plan must explain how v2 stays current or catches up, not merely say "flip the alias back." Alias commands are meaningful only after **verifying freshness and invariants** of the target index.
 
-### 16.5. Mapping/analyzer thường cần dựng index mới
+### 16.5. Mapping/Analyzer Changes Usually Require a New Index
 
-Ví dụ field `productNames` ban đầu map `keyword`, nay muốn `text` với analyzer tiếng Việt. Inverted index và tokenization đã tạo ảnh hưởng dữ liệu cũ; không phải mọi thay đổi field type/analyzer đều có thể áp dụng trực tiếp cho documents hiện hữu. **Index generation mới + rebuild** cho phép thử nghiệm song song, so chất lượng search và rollback.
+For instance, `productNames` was mapped as `keyword` and now needs `text` with a Vietnamese analyzer. Already-built inverted indexes and tokens remain attached to existing documents; not every field type or analyzer change can be applied in-place. **A new index generation + rebuild** enables parallel testing, search quality comparison, and safe rollback.
 
-## 17. Vì sao cần snapshot + change log, không chỉ quét nguồn rồi bật indexer?
+## 17. Why Snapshot + Change Log Are Needed Instead of Scan-Then-Start-Indexer
 
-Giả sử backfill quét MongoDB trong 30 phút:
+Suppose a backfill scans MongoDB for 30 minutes:
 
 ~~~text
-09:00  Bắt đầu snapshot scan
-09:10  Quét Order O-1024 ở version 7
-09:12  Nguồn cập nhật Order O-1024 lên version 8
-09:30  Quét xong, chuyển alias sang index mới
+09:00  Start snapshot scan
+09:10  Scan Order O-1024 at version 7
+09:12  Source updates Order O-1024 to version 8
+09:30  Scan finishes, swap alias to new index
 ~~~
 
-Nếu không phát/replay event version 8 từ lúc snapshot bắt đầu, index mới **chỉ có v7** dù MongoDB là v8. Một scan “đã đọc hết mọi Order” vẫn có thể bỏ qua **thay đổi trong lúc đang scan**.
+Without replaying version 8 events emitted since snapshot start, the new index **holds only v7** while MongoDB is at v8. Even a scan that "read every Order" misses **changes occurring during the scan**.
 
-### 17.1. Protocol có watermark
+### 17.1. Watermark Protocol
 
-Một hướng làm:
+One approach:
 
-1. Chọn **source snapshot/stream offset/watermark** đáng tin cậy từ nguồn/CDC.
-2. Bắt đầu thu sự kiện từ mốc đó; đảm bảo retention/resume cho backlog.
-3. Scan nguồn rồi index snapshots có version; xử lý event chồng lên scan bằng version guard.
-4. Replay tới offset mục tiêu và kiểm tra lag trong ngưỡng SLO.
-5. Reconcile/validate và chuyển alias; tiếp tục consume sau cutover.
+1. Capture a reliable **source snapshot/stream offset/watermark** from the source/CDC.
+2. Start collecting events from that watermark; ensure retention/resume capacity for the backlog.
+3. Scan the source and index versioned snapshots; handle overlapping events with version guards.
+4. Replay up to the target offset and verify lag is within SLO.
+5. Reconcile/validate and swap the alias; continue consuming after cutover.
 
-**Không chỉ lấy timestamp của JVM để làm stream offset chính xác.** Một event có thể commit sau khi đọc một partition nhưng mang thời gian nghiệp vụ sớm hơn vì clock skew/delay. Dùng resume token/sequence/transactional watermark phù hợp với MongoDB/outbox/CDC, và hiểu mức snapshot consistency của lựa chọn đó.
+**Do not use JVM timestamps as exact stream offsets.** An event can commit after reading a partition while carrying an earlier business timestamp due to clock skew or delay. Use resume tokens, sequences, or transactional watermarks native to MongoDB/outbox/CDC, understanding their snapshot consistency guarantees.
 
-### 17.2. Reindex phải có resource budget
+### 17.2. Reindexing Must Have a Resource Budget
 
-- Scan theo pages/partitions và có checkpoint để resume.
-- Hạn chế bulk bytes, in-flight operations, source reads và tốc độ ghi search.
-- Quarantine documents lỗi mapping/schema, không bỏ qua trong im lặng.
-- Đo lag, heap, disk I/O, indexing pressure, shard merge, bulk rejection.
-- Không để rebuild chiếm hết capacity khiến search/command đường chính bị ảnh hưởng.
+- Scan in pages/partitions with resumable checkpoints.
+- Limit bulk bytes, in-flight operations, source read rates, and search write throughput.
+- Quarantine schema/mapping errors rather than silently dropping documents.
+- Track lag, heap, disk I/O, indexing pressure, shard merges, and bulk rejections.
+- Prevent rebuild traffic from starving primary search and command paths.
 
-### 17.3. Search document lấy nhiều nguồn: càng cần policy
+### 17.3. Multi-Source Search Documents Need Clearer Policies
 
-Nếu tài liệu tìm kiếm lấy Order từ MongoDB và tên Product từ service khác, một snapshot chỉ của Order **không đủ** để tái hiện đúng view tại một revision chung. Có thể:
+If a search document pulls Order data from MongoDB and product names from another service, an Order-only snapshot **cannot reconstruct the full view at one joint revision**. Options:
 
-- Gắn dữ liệu hiển thị cần thiết vào event/snapshot của owner.
-- Dùng event `ProductRenamed` và projector fan-out cập nhật những Order có liên quan.
-- Theo dõi version/watermark của **mỗi thành phần** enrichment.
-- Đọc dữ liệu phụ tại thời điểm projection với contract “best available” đã công bố.
+- Embed required display fields in owner events/snapshots.
+- Consume `ProductRenamed` events and fan out projector updates to affected Orders.
+- Track revisions/watermarks per enrichment **component**.
+- Fetch secondary data at projection time under an explicitly documented "best available" contract.
 
-Khi Product đổi tên mà Order không thay đổi, search document vẫn phải cập nhật nếu UI tìm theo tên mới. Đây là **projection dependency** cần chủ sở hữu, không phải lỗi mà inverted index tự giải quyết.
+When a Product renames while its Order stays unchanged, search documents must still update if users search by the new product name. This is a **projection dependency** requiring explicit ownership, not something an inverted index solves automatically.
 
-## 18. Phân trang kết quả: search_after, PIT và giới hạn của snapshot
+## 18. Paginating Results: search_after, PIT, and Snapshot Limits
 
-Một API `from=100000&size=20` không phải cách tốt để duyệt sâu: search engine phải giữ/xếp nhiều hits và thường có giới hạn result window. Các cập nhật index giữa các trang cũng có thể làm người dùng nhìn thấy trùng/bỏ sót kết quả.
+`from=100000&size=20` is poorly suited for deep pagination: the search engine must track and sort deep windows and enforces configurable result-window limits. Concurrent index updates between pages can also cause duplicates or skipped items.
 
-### 18.1. search_after và sort có tie-break
+### 18.1. search_after with Tie-Break Sorting
 
-Ví dụ DSL:
+DSL example:
 
 ~~~json
 {
@@ -820,17 +820,17 @@ Ví dụ DSL:
 }
 ~~~
 
-Mẫu cần mapping có `documentId.keyword` hoặc một **tie-break field duy nhất và có doc values** trong phạm vi truy vấn. Nếu document ID không được lưu làm field sortable, chỉ dùng `_id` tùy tiện có thể không phù hợp để sort trên một số engine/versions. `search_after` phải giữ **đúng sort fields và kiểu sort values** của hit cuối, không tự chuyển format date/number.
+This pattern requires `documentId.keyword` or another **unique tie-break field with `doc_values`** within query scope. If the document ID is not stored as a sortable field, sorting directly on `_id` may be inefficient or unsupported depending on engine/version. `search_after` must preserve the **exact sort fields and types** from the last hit without reformatting dates or numbers.
 
-### 18.2. Point-in-time (PIT) giữ một view của index để phân trang
+### 18.2. Point-in-Time (PIT) Holds an Index View for Pagination
 
-Elasticsearch và một số phiên bản OpenSearch hỗ trợ **point-in-time** (PIT) giúp nhiều lệnh `search_after` nhìn vào cùng một trạng thái index trong một thời gian ngắn. Nếu không có PIT, refresh giữa các pages có thể thay đổi tập hit.
+Elasticsearch and compatible OpenSearch versions support **point-in-time (PIT)** so consecutive `search_after` calls read the same index state briefly. Without PIT, refreshes between pages can shift the result set.
 
-**PIT không phải snapshot MongoDB nguồn** và không sửa projection lag. Nó phản ánh trạng thái **đã searchable của index** khi mở PIT, với keep-alive/cost/lifetime riêng. Cần đóng/hết hạn theo API, giới hạn số PIT đang mở và kiểm thử khi index generation/alias đổi.
+**PIT is not a primary MongoDB snapshot** and does not eliminate projection lag. It reflects the **already-searchable state of the index** when opened, with its own keep-alive, cost, and lifetime. Close/expire PITs via API, cap open PITs, and test behavior across index generation/alias swaps.
 
-### 18.3. Bảo vệ cursor cho nhiều tenant
+### 18.3. Securing Cursors Across Multiple Tenants
 
-Một API cursor không nên cho client sửa raw PIT ID, sort values hoặc tenantId rồi truy vấn tenant khác. Dùng signed/opaque handle hoặc lưu server-side:
+An API cursor must not allow clients to tamper with raw PIT IDs, sort values, or `tenantId` to query another tenant. Use signed/opaque handles or server-side storage:
 
 ~~~text
 Cursor scope = {tenantId, principal/permissions,
@@ -838,54 +838,54 @@ Cursor scope = {tenantId, principal/permissions,
                 pitHandle?, pageSize, issuedAt, expiresAt}
 ~~~
 
-Đó là **cấu trúc logic**, không phải cú pháp token thực. Phải có integrity/expiry/size limits; không công khai raw token trong log. Số page và tổng dữ liệu trả phải có giới hạn để tránh long-lived PIT/expensive deep search gây quá tải.
+This is a **logical structure**, not literal wire syntax. Enforce integrity, expiration, and size bounds; never log raw tokens. Cap page counts and total fetched data so long-lived PITs or deep scans cannot exhaust resources.
 
-## 19. Multi-tenant, phân quyền và nguy cơ lộ dữ liệu qua index
+## 19. Multi-Tenancy, Authorization, and Index Exposure Risks
 
-Một search index thường lưu dữ liệu **denormalize nhiều nguồn**, nên nó mở rộng bề mặt rò rỉ thông tin. Cần xử lý cả đường đọc, đường ghi, reindex và snapshots.
+Because search indexes often store **denormalized data from multiple sources**, they widen the attack surface for leaks. Secure the read, write, reindex, and snapshot paths.
 
-### 19.1. Filter tenant bắt buộc nhưng chưa đủ
+### 19.1. Tenant Filters Are Mandatory but Insufficient Alone
 
-Với một query Java, service phải:
+For every Java query, the service must:
 
-1. Xác thực caller và tính các tenant/resources mà họ được phép truy cập **tại thời điểm đọc**.
-2. Gắn filter tenant **từ server-side auth context**, không tin tenantId do client tự gửi.
-3. Bổ sung role/index/document-level security phù hợp với engine/edition/plugin đang dùng.
-4. Chỉ trả fields trong DTO allowlist; không serialize nguyên `_source` có PII hoặc payment metadata.
-5. Khi hiển thị chi tiết hoặc thực hiện command, kiểm tra quyền lại tại **authoritative service**.
+1. Authenticate the caller and resolve permitted tenants/resources **at read time**.
+2. Inject the tenant filter **from server-side auth context**, never trusting client-supplied `tenantId`.
+3. Add role, index, or document-level security supported by your engine/edition/plugins.
+4. Return only DTO-allowlisted fields; never serialize raw `_source` containing PII or payment metadata.
+5. Re-verify permissions at the **authoritative service** when viewing details or executing commands.
 
-Trong shared index, thiếu một `tenantId` filter có thể làm lộ dữ liệu tenant khác. Một index/tenant hoặc một cluster/tenant đôi khi phù hợp với yêu cầu cô lập, nhưng có chi phí shard/quản trị; không mặc định tách hàng nghìn index là miễn phí.
+In a shared index, omitting one `tenantId` filter leaks cross-tenant data. Index-per-tenant or cluster-per-tenant models sometimes fit strict isolation requirements, but introduce shard and management overhead—do not assume thousands of separate indexes are free.
 
-### 19.2. Quyền bị thu hồi nhanh hơn projection
+### 19.2. Permissions Can Be Revoked Faster Than Projections Update
 
-Admin thu hồi quyền đọc Order lúc 10:00 nhưng search index tới 10:05 mới nhận event ACL. Nếu API dựa **duy nhất vào ACL field cũ của index**, user có thể đọc nội dung lẽ ra bị chặn. Với security-sensitive reads, dùng **authoritative authorization check** hoặc một cơ chế deny/epoch được áp dụng đồng bộ hơn, theo threat model.
+Suppose an admin revokes Order read access at 10:00, and the search index receives the ACL event at 10:05. If the API relies **solely on stale ACL fields in the index**, the user could read restricted data. For security-sensitive reads, perform **authoritative authorization checks** or apply a more synchronous deny/epoch check per your threat model.
 
-**Eventual search freshness không làm nhẹ yêu cầu bảo mật và bảo vệ dữ liệu.**
+**Eventual search freshness never relaxes security or data-protection requirements.**
 
-### 19.3. Kiểm soát đường ghi và vận hành
+### 19.3. Securing Writes and Operations
 
-- Indexer có service identity/role chỉ được ghi vào các indexes/write aliases phù hợp; Search API thường chỉ cần read.
-- TLS, certificate validation, key/secret rotation và quyền quản trị alias/delete-by-query được tách biệt.
-- Không log nguyên payload/search query chứa PII, raw auth tokens hay thông tin thanh toán.
-- Audit việc đổi alias, tạo index mapping, reindex và xóa theo quy định.
-- Snapshots/backups của index cũng phải tuân theo retention/xóa dữ liệu, dù index là dẫn xuất.
+- Grant indexers a service identity/role limited to designated indexes/write aliases; the Search API typically needs read-only access.
+- Enforce TLS, certificate validation, key/secret rotation, and separation of admin privileges for alias swaps and delete-by-query.
+- Never log raw payloads or search queries with PII, raw auth tokens, or payment details.
+- Audit alias swaps, mapping creation, reindexing, and deletions per policy.
+- Index snapshots/backups must follow data retention and erasure policies even though the index is derived.
 
-## 20. Đối soát: chứng minh search vẫn bám theo nguồn
+## 20. Reconciliation: Proving Search Stays Aligned with the Source
 
-Indexer ACK một batch không chứng minh toàn bộ index đúng; một document có thể bị bỏ vì lỗi mapping, một delete bị mất hoặc một rename chưa được áp dụng.
+Indexer batch ACKs do not prove the entire index is accurate; documents can drop on mapping errors, deletes can be missed, or renames may go unapplied.
 
-### 20.1. Những lớp kiểm tra
+### 20.1. Verification Layers
 
-| Lớp | Kiểm tra | Giới hạn |
+| Layer | Checks | Limitations |
 |---|---|---|
-| **Pipeline** | Last processed offset, retry, DLQ, lag | Không chứng minh search document đúng |
-| **Per-document** | `_id`, `sourceVersion`, checksum projected fields | Cần nguồn canonical để đối chiếu |
-| **Aggregate** | Counts theo tenant/status/time bucket | Đúng counts vẫn có thể sai danh tính |
-| **Sampling** | Chọn IDs từ MongoDB rồi so search | Có thể bỏ sót lỗi hiếm |
-| **Full reconcile** | So source snapshot và index theo watermark | Tốn tài nguyên, phải kiểm soát retention |
-| **Search semantics** | Relevance, synonyms, sort/filter, ACL | Không thay data consistency |
+| **Pipeline** | Last processed offset, retries, DLQ, lag | Does not prove search document contents are right |
+| **Per-document** | `_id`, `sourceVersion`, checksum of projected fields | Requires canonical source for comparison |
+| **Aggregate** | Counts by tenant/status/time bucket | Matching counts can still hide mismatched identities |
+| **Sampling** | Select IDs from MongoDB and compare against search | Can miss rare bugs |
+| **Full reconcile** | Compare source snapshot and index at watermark | Resource-intensive; must control retention/load |
+| **Search semantics** | Relevance, synonyms, sort/filter, ACLs | Does not substitute for data consistency |
 
-### 20.2. Một reconciliation loop có checkpoint
+### 20.2. A Checkpointed Reconciliation Loop
 
 ~~~text
 Input: authoritative source snapshot + deletion ledger
@@ -902,34 +902,34 @@ For index-only documents:
 Persist checkpoint, failures and metrics; retry bounded.
 ~~~
 
-Đây là **pseudocode của tác vụ hậu kiểm**, không phải lệnh tự ý xóa production. Khi thấy index-only document, phân biệt **source đã xóa**, **query sai tenant** và **source read chưa đủ quyền hoặc consistency** trước khi xóa.
+This is **auditing/repair pseudocode**, not a command to blindly delete production data. When finding index-only documents, distinguish **deleted at source**, **wrong tenant query**, and **source read permission/consistency issues** before deleting.
 
-### 20.3. Cùng version nhưng khác payload vẫn có vấn đề
+### 20.3. Same Version with Different Payloads Still Indicates a Bug
 
-Nếu hai documents đều có `sourceVersion=8` mà status khác nhau, “version bằng” không đủ chứng minh nhất quán. So canonical projection signature/checksum theo **schemaVersion** và normalize timestamp, thứ tự danh sách để tránh false positives. Khi conflict, xác minh nguồn có thẩm quyền và event lineage, không chọn document có `indexedAt` mới hơn rồi cho là đúng.
+If two documents both report `sourceVersion=8` yet differ in `status`, matching version numbers alone does not prove consistency. Compare canonical projection signatures/checksums per **schemaVersion**, normalizing timestamps and list ordering to avoid false positives. On conflict, inspect the authoritative source and event lineage rather than trusting whichever document has a newer `indexedAt`.
 
-## 21. Lỗi indexer và search API: taxonomy rõ ràng thay vì catch-all
+## 21. Indexer and Search API Errors: Explicit Taxonomy Instead of Catch-All
 
-Search và indexing có nhiều kiểu thất bại khác nhau; không thể đơn giản `catch (Exception) { return List.of(); }`.
+Search and indexing fail in distinct ways; never simply do `catch (Exception) { return List.of(); }`.
 
-| Lỗi / trạng thái | Nguyên nhân có thể | Hành động |
+| Error / State | Possible Cause | Action |
 |---|---|---|
-| Search trả 0 hits | Không có document match **trong index hiện tại** | EMPTY_SEARCH, không tự chứng minh Order không tồn tại |
-| Search timeout | Query nặng, cluster chậm hoặc lỗi mạng | SEARCH_UNAVAILABLE/TIMEOUT, không giả làm empty |
-| Index version conflict | Event cũ, replay, payload conflict | Đọc/check version/receipt; phân loại |
-| Bulk một số items lỗi | Mapping, throttling, shard unavailable | Retry riêng item tạm thời; quarantine lỗi vĩnh viễn |
-| Mapping parse error | Sai type/format, schema evolution | Sửa transformer/mapping; DLQ có owner |
-| 429/throttle | Indexing/search overload | Backoff, jitter, giảm in-flight, bảo vệ SLO |
-| Cluster/index/alias không tồn tại | Rollout hoặc config sai | Dừng và alert; không retry vô hạn |
-| Forbidden/unauthorized | Credential/role sai | Không retry như lỗi network |
-| Delete được xử lý nhưng document còn trong search | Refresh lag hoặc alternate index generation | Kiểm tra refresh/alias/retention |
-| Source v8 nhưng index v7 | Projection lag/event miss/version conflict | So offset, DLQ, reconcile |
-| Client timeout sau index/delete | Outcome chưa rõ | Xác minh theo ID/version và retry idempotent có hạn |
+| Search returns 0 hits | No matching document **in current index** | `EMPTY_SEARCH`; does not prove Order is absent |
+| Search timeout | Heavy query, slow cluster, or network fault | `SEARCH_UNAVAILABLE`/`TIMEOUT`; never fake empty |
+| Index version conflict | Stale event, replay, payload conflict | Inspect version/receipt; classify |
+| Partial bulk failures | Mapping error, throttling, shard unavailable | Retry transient items individually; quarantine permanent errors |
+| Mapping parse error | Type/format mismatch, schema drift | Fix transformer/mapping; route to owned DLQ |
+| 429/throttling | Indexing/search overload | Backoff, jitter, reduce in-flight, protect SLO |
+| Missing cluster/index/alias | Bad rollout or misconfiguration | Halt and alert; do not retry forever |
+| Forbidden/unauthorized | Wrong credentials/role | Never retry as a network error |
+| Delete processed yet hit remains | Refresh lag or wrong index generation | Check refresh/aliases/retention |
+| Source v8 vs. index v7 | Projection lag, missed event, version conflict | Check offsets, DLQ, reconcile |
+| Client timeout after index/delete | Unknown outcome | Verify by ID/version, bounded idempotent retry |
 
-### 21.1. Pseudocode xử lý index event
+### 21.1. Event-Handling Pseudocode
 
 ~~~java
-// Mẫu logic, không phải mã Java có đủ dependency.
+// Logic pattern, not standalone compilable Java.
 void handleProjectionEvent(OrderEvent event) {
     validateIdentityAndSchema(event);
     SourceSnapshot snapshot = owner.loadCanonical(event.key());
@@ -947,49 +947,49 @@ void handleProjectionEvent(OrderEvent event) {
 }
 ~~~
 
-Trong ví dụ này, `OrderEvent`/`SourceSnapshot` và các method là **pseudocode APIs**. Quan trọng là chuỗi quyết định: identity → canonical snapshot/guard → index/delete → phân loại outcome → ACK. Không ACK “thành công” nếu mapping error dẫn đến vứt bỏ event; cũng không retry vô hạn những events luôn không hợp lệ.
+In this sketch, `OrderEvent`/`SourceSnapshot` and helper methods are **pseudocode APIs**. The key is the decision chain: identity → canonical snapshot/guard → index/delete → outcome classification → ACK. Never ACK "success" if a mapping error caused an event to be dropped, and never retry permanently invalid events endlessly.
 
-### 21.2. Backpressure và fallback khi search yếu
+### 21.2. Backpressure and Fallbacks When Search Degrades
 
-Một chiến lược:
+Strategy:
 
-- **Indexer chậm:** giữ sự kiện trong broker/outbox có retention phù hợp, giảm poll/prefetch/bulk concurrency; theo dõi backlog.
-- **Search API chậm:** timeout, circuit breaker hoặc fail fast có kiểm soát; với exact ID mới fallback owner khi được phép.
-- **Mapping deploy lỗi:** dừng projector cho index generation đó, quarantine events, không gửi tài liệu không đúng schema.
-- **Rebuild backlog dài:** ưu tiên realtime events hoặc chia capacity; công bố độ trễ/giảm chức năng search theo SLO.
+- **Slow indexer:** keep events in the broker/outbox with adequate retention, lower poll/prefetch/bulk concurrency, and watch backlog.
+- **Slow Search API:** enforce timeouts, circuit breakers, or controlled fail-fast; fall back to the owner only for permitted exact-ID lookups.
+- **Broken mapping rollout:** pause the projector for that index generation, quarantine events, and avoid sending invalid documents.
+- **Long rebuild backlog:** prioritize real-time events or partition capacity; communicate lag/degraded search per SLO.
 
-Không để worker gửi 10.000 retries trong vài giây khi cluster trả 429. Cũng không mở đường scan toàn source cho mỗi search request khi Elasticsearch down, vì có thể làm **hệ có thẩm quyền** quá tải.
+Never let workers fire 10,000 retries in a few seconds when the cluster returns 429. Likewise, never fall back to scanning the entire primary source on every search request when Elasticsearch is down, or you risk overloading the **authoritative system**.
 
-## 22. Metrics cần đo từ source commit đến search visibility
+## 22. Metrics to Measure from Source Commit to Search Visibility
 
-Chỉ đo latency của lệnh `client.index(...)` sẽ bỏ qua phần lớn độ trễ. Một dashboard có ích cần xem **đường end-to-end và sức khỏe index**.
+Measuring only `client.index(...)` latency misses most end-to-end delay. A useful dashboard covers the **full pipeline and index health**.
 
-| Metric đề xuất | Mục đích |
+| Suggested Metric | Purpose |
 |---|---|
-| `source_to_index_lag_seconds` | Từ commit ở nguồn tới index ack cho event |
-| `source_to_search_visible_lag_seconds` | Độ trễ tới lúc document searchable, khi đo được |
-| `outbox_oldest_unprocessed_age_seconds` | Phát hiện relay/consumer tụt lại |
-| `projector_processed_events_total` | Throughput phân theo event type |
-| `projector_retry_total` | Phân biệt retry tạm thời/version conflict |
-| `projector_dlq_count` | Lỗi vĩnh viễn cần xử lý |
-| `bulk_item_errors_total` | Thành công một phần trong bulk |
-| `search_document_version_gap` | Mức chênh version với source theo sample/aggregate |
-| `search_missing_documents_sampled` | Missing index từ đối soát |
-| `search_orphan_documents_sampled` | Index-only docs từ đối soát |
-| `search_request_p95/p99` | Độ trễ của query theo shape |
-| `search_timeout_total` | Không nhầm timeout với empty |
-| `search_refresh_wait_seconds` | Chi phí chờ refresh khi có policy này |
-| `search_unauthorized_query_total` | Phát hiện quyền hoặc input bất thường |
-| `reindex_catchup_lag_seconds` | V3 còn cách nguồn bao xa trước cutover |
-| `delete_event_sla_breaches_total` | Độ trễ xóa vượt yêu cầu |
+| `source_to_index_lag_seconds` | Source commit to index ACK for an event |
+| `source_to_search_visible_lag_seconds` | Delay until document is searchable, when measurable |
+| `outbox_oldest_unprocessed_age_seconds` | Detects lagging relay/consumer |
+| `projector_processed_events_total` | Throughput broken down by event type |
+| `projector_retry_total` | Distinguishes transient retries vs. version conflicts |
+| `projector_dlq_count` | Permanent errors requiring action |
+| `bulk_item_errors_total` | Partial bulk failures |
+| `search_document_version_gap` | Version delta vs. source via sampling/aggregates |
+| `search_missing_documents_sampled` | Missing index docs found by reconciliation |
+| `search_orphan_documents_sampled` | Index-only docs found by reconciliation |
+| `search_request_p95/p99` | Query latency by query shape |
+| `search_timeout_total` | Distinguishes timeouts from empty results |
+| `search_refresh_wait_seconds` | Cost of waiting on refresh where enabled |
+| `search_unauthorized_query_total` | Detects permission bugs or suspicious inputs |
+| `reindex_catchup_lag_seconds` | How far v3 lags behind source before cutover |
+| `delete_event_sla_breaches_total` | Deletions exceeding latency limits |
 
-Đây là **tên metric do ứng dụng đề xuất**, không khẳng định Elasticsearch/OpenSearch cung cấp y nguyên tất cả. Với một số metric như “search visible”, đo bằng test/synthetic query hoặc sampling có giới hạn; **index ack time không tự đồng nghĩa visibility time**.
+These are **application-defined metric names**, not guaranteed built-in metrics from Elasticsearch/OpenSearch. Some metrics like "search visible" require synthetic probes or bounded sampling; **index ACK time does not automatically equal visibility time**.
 
-### 22.1. Tách query shape và tránh label cardinality cao
+### 22.1. Separate Query Shapes and Avoid High-Cardinality Labels
 
-Theo dõi `query_type=product_keyword`, `tenant_tier=large`, `result=success/timeout` thay vì biến mọi `orderId`, email, customerId hoặc raw search text thành Prometheus label. Dùng trace/correlation ID, sampling và log redaction khi điều tra một document cụ thể.
+Tag metrics with `query_type=product_keyword`, `tenant_tier=large`, `result=success/timeout` instead of turning every `orderId`, email, `customerId`, or raw search string into a Prometheus label. Use trace/correlation IDs, sampling, and redacted logs when debugging individual documents.
 
-### 22.2. Một “freshness SLO” thực dụng
+### 22.2. A Pragmatic "Freshness SLO"
 
 ~~~text
 Goal: p99 (source commit -> searchable) < chosen threshold
@@ -1003,127 +1003,127 @@ Report:
   projection correctness incidents
 ~~~
 
-Ngưỡng phải được chọn theo yêu cầu sản phẩm và đo thực tế; không bịa một SLA phổ quát 100 ms hay 5 giây cho mọi index/cluster. Cũng phải lưu ý **mốc p99 trên sample** có thể bỏ sót một số documents không bao giờ được index; chỉ latency của successes là chưa đủ.
+Choose thresholds from product needs and real measurements rather than inventing a universal 100 ms or 5 s SLA for every cluster. Remember that **sampled p99 latency** can hide documents that never get indexed at all; measuring successful latencies alone is insufficient.
 
-## 23. Runbook: “Order đã lưu nhưng không tìm thấy”
+## 23. Runbook: "Order Saved, Yet Search Cannot Find It"
 
 ~~~mermaid
 flowchart TD
-    A["User không tìm thấy Order O-1024"] --> B{"Owner MongoDB đã commit?"}
-    B -- "Không" --> C["Xử lý lỗi/độ trễ nguồn; không sửa search trước"]
-    B -- "Có" --> D{"Outbox event tồn tại và được relay?"}
-    D -- "Không" --> E["Kiểm tra transaction, CDC resume, relay lag"]
-    D -- "Có" --> F{"Indexer đã xử lý và ACK an toàn?"}
-    F -- "Không" --> G["Kiểm tra queue, DLQ, mapping, bulk per-item"]
-    F -- "Có" --> H{"Document ID/sourceVersion đúng?"}
-    H -- "Không" --> I["Reconcile key/version/replay/delete"]
-    H -- "Có" --> J{"Search alias/mapping/refresh/query/ACL đúng?"}
-    J -- "Không" --> K["Kiểm tra index generation, refresh, analyzer, filters"]
-    J -- "Có" --> L["Kiểm tra yêu cầu và eligibility theo domain"]
+    A["User cannot find Order O-1024"] --> B{"Did MongoDB owner commit?"}
+    B -- "No" --> C["Fix source error/latency; do not patch search first"]
+    B -- "Yes" --> D{"Outbox event exists and relayed?"}
+    D -- "No" --> E["Check transaction, CDC resume, relay lag"]
+    D -- "Yes" --> F{"Indexer processed and safely ACKed?"}
+    F -- "No" --> G["Check queue, DLQ, mapping, bulk per-item errors"]
+    F -- "Yes" --> H{"Document ID / sourceVersion correct?"}
+    H -- "No" --> I["Reconcile key/version/replay/delete"]
+    H -- "Yes" --> J{"Search alias/mapping/refresh/query/ACL correct?"}
+    J -- "No" --> K["Check index generation, refresh, analyzer, filters"]
+    J -- "Yes" --> L["Verify domain eligibility requirements"]
 ~~~
 
-**Thứ tự điều tra:**
+**Investigation sequence:**
 
-1. Từ `tenantId/orderId` xác minh trạng thái ở **owner service**, không dựa vào search.
-2. Kiểm tra eventId, aggregateVersion, outbox commit và offset relay.
-3. Xác minh consumer có nhận event, có báo bulk per-item failure, DLQ hoặc retry pending.
-4. Kiểm tra stable `_id` và `sourceVersion` hiện có trong write index/alias, tránh dùng nhầm generation.
-5. Nếu index có document mới mà `_search` chưa thấy, xem **refresh visibility, mapping, analyzer, filters, auth và sort**.
-6. Nếu một document được thấy ở old index nhưng không có ở v3, xem **rebuild watermark/catch-up/deletes**.
-7. Sửa bằng pipeline/reconciliation idempotent có log, không dùng manual index document để “chữa cháy” mà không cập nhật cơ chế nguồn.
+1. Using `tenantId/orderId`, verify state in the **owner service**, not search.
+2. Check `eventId`, `aggregateVersion`, outbox commit, and relay offset.
+3. Verify whether the consumer received the event, or hit bulk per-item errors, DLQ, or pending retries.
+4. Inspect the stable `_id` and `sourceVersion` in the write index/alias, checking for wrong index generations.
+5. If the index holds the new document yet `_search` misses it, inspect **refresh visibility, mappings, analyzers, filters, auth, and sorting**.
+6. If present in the old index but missing in v3, inspect **rebuild watermarks, catch-up, and deletes**.
+7. Fix via idempotent logged pipelines/reconciliation rather than ad-hoc manual indexing that leaves the root cause broken.
 
-### 23.1. Không dùng “đợi 2 giây rồi thử lại” làm hợp đồng chính
+### 23.1. Do Not Use "Sleep 2 Seconds and Retry" as a Core Contract
 
 ~~~java
-// PHẢN VÍ DỤ.
+// ANTI-PATTERN.
 source.save(order);
 Thread.sleep(2000);
 return search.search(order.getProductName());
 ~~~
 
-`sleep` cố định vừa tăng latency vừa **không bảo đảm** indexer/refresh đã chạy; khi backlog hơn 2 giây vẫn đọc cũ. Nếu workflow cần đợi projection, dùng **mốc tiến độ có thẩm quyền và timeout có giới hạn**; nếu cần trạng thái Order ngay, đọc từ owner.
+A fixed `sleep` both increases latency and **provides no guarantee** that the indexer and refresh ran; whenever backlog exceeds 2 seconds, reads are still stale. When workflows must wait on a projection, use **authoritative progress tracking with bounded timeouts**; when current Order state is needed immediately, read from the owner.
 
-## 24. Kiểm thử tích hợp và thử lỗi phân tán
+## 24. Integration Testing and Distributed Fault Testing
 
-### 24.1. Những gì unit test có thể chứng minh
+### 24.1. What Unit Tests Can Prove
 
-- `OrderSearchDocument` chỉ gồm whitelist fields và stable _id.
-- `sourceVersion` được bảo toàn, không dùng `indexedAt` để thay version.
-- Mapping/normalizer tạo query đúng tenant và phân biệt text/keyword.
-- Projector phân loại replay, outdated event và unknown outcome.
-- Port phân biệt `EMPTY_SEARCH`, `SEARCH_UNAVAILABLE` và `STALE_PROJECTION`.
+- `OrderSearchDocument` includes only whitelisted fields and a stable `_id`.
+- `sourceVersion` is preserved without substituting `indexedAt`.
+- Mappers/normalizers build tenant-scoped queries and distinguish `text` vs. `keyword`.
+- The projector classifies replays, stale events, and unknown outcomes.
+- Ports distinguish `EMPTY_SEARCH`, `SEARCH_UNAVAILABLE`, and `STALE_PROJECTION`.
 
-Unit test **không chứng minh** refresh NRT, outbox transactional delivery, OpenSearch/Elasticsearch mapping hay bulk partial errors trên cluster thật.
+Unit tests **cannot prove** NRT refresh behavior, transactional outbox delivery, real Elasticsearch/OpenSearch mappings, or partial bulk errors on a real cluster.
 
-### 24.2. Ma trận kiểm thử tích hợp
+### 24.2. Integration Test Matrix
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What Must Be Proven |
 |---|---|
-| Source commit nhưng indexer tạm dừng | Command đúng; search có thể tạm chưa thấy |
-| Index event v8 rồi v7 | Không ghi lùi status |
-| Event v8 phát hai lần | Một document theo stable ID, không nhân side effect |
-| Cùng v8 nhưng payload khác | Phân loại conflict/đối soát |
-| Index response mất ACK | Không kết luận write thất bại chắc chắn |
-| MongoDB transaction abort | Không tạo ghost search document |
-| Broker deliver lại sau crash trước ACK | Indexer xử lý idempotent |
-| Event DELETE v9 rồi event v8 đến muộn | Không hồi sinh tài liệu |
-| Delete sau thời gian giữ tombstone | Có ledger/reconcile bảo vệ |
-| Source xóa vì privacy | Search/aliases/generations và restore rules không tái lộ |
-| Bulk 100 items, 3 failures | Chỉ retry 3 items phù hợp, không ACK hết |
-| Mapping đổi String → Number | Quarantine và migration, không silently cast |
-| Search ngay sau index ack nhưng trước refresh | Có thể chưa thấy; contract đúng |
-| `refresh=wait_for` | Đợi refresh của request này, không thay outbox lag |
-| Query thiếu filter tenant | Test fail/security policy chặn chéo tenant |
-| Revoke quyền khi index chưa cập nhật | API không phơi PII nhờ auth owner/deny policy |
-| Backfill khi source liên tục cập nhật | Không mất event giữa snapshot và CDC |
-| Blue–green alias swap | Query chuyển v2→v3 và indexer tiếp tục ghi đúng |
-| Rollback khi v2 cũ hơn v3 | Không mặc định dữ liệu vẫn mới |
-| PIT/search_after | Không trùng/bỏ sót do sort thiếu tie-break trong tập thử |
-| Search cluster outage | Command source vẫn chạy; search fail rõ |
-| Reconcile source→index | Phát hiện missing/stale/orphan docs |
+| Source commits while indexer paused | Command succeeds; search may temporarily lag |
+| Index event v8 then v7 | Status does not regress |
+| Event v8 delivered twice | Single document at stable ID; no duplicate side effects |
+| Same v8 with different payload | Classified as conflict/reconcile |
+| Index response ACK lost | Write is not assumed definitely failed |
+| MongoDB transaction aborts | No ghost search document created |
+| Broker redelivers after crash pre-ACK | Indexer handles idempotently |
+| Event DELETE v9 then late v8 | Document does not resurrect |
+| Delete beyond tombstone retention | Ledger/reconciliation still protects |
+| Source privacy deletion | Search, aliases, generations, and restores do not re-expose |
+| Bulk 100 items, 3 failures | Retry only eligible 3 items; do not ACK whole batch |
+| Mapping changes String → Number | Quarantined and migrated, not silently cast |
+| Search right after index ACK pre-refresh | May not appear yet; contract honored |
+| `refresh=wait_for` | Waits on this request's refresh; does not fix outbox lag |
+| Query missing tenant filter | Test fails / security policy blocks cross-tenant access |
+| Permission revoked before index updates | API does not leak PII thanks to owner/deny check |
+| Backfill during live updates | No lost events between snapshot and CDC |
+| Blue–green alias swap | Queries flip v2→v3 and indexer keeps writing correctly |
+| Rollback when v2 lags behind v3 | Does not blindly assume v2 is fresh |
+| PIT/`search_after` | No duplicates/gaps from missing tie-breakers in test set |
+| Search cluster outage | Source commands keep running; search fails explicitly |
+| Source→index reconciliation | Detects missing, stale, and orphan docs |
 
-### 24.3. Test có dữ liệu thật và phiên bản tương thích
+### 24.3. Testing with Realistic Data and Compatible Versions
 
-Với Java, chạy integration tests trên Elasticsearch/OpenSearch phiên bản triển khai, mapping thật, index aliases và analyzer đang sử dụng. Một test trên **single-node với 10 records** không mô phỏng shards/replication, bulk throttle, failover, nhiều consumer hoặc refresh lag dưới tải.
+In Java, run integration tests against the deployed Elasticsearch/OpenSearch version, real mappings, index aliases, and analyzers. A **single-node test with 10 records** fails to exercise shards, replication, bulk throttling, failover, parallel consumers, or refresh lag under load.
 
-Trong môi trường QA:
+In QA:
 
-1. Dùng dataset có Unicode tiếng Việt, nhiều tenant, document IDs và timestamps trùng.
-2. Bật consumer redelivery/out-of-order có kiểm soát.
-3. Thử tắt indexer/broker/cluster rồi phục hồi.
-4. Dùng synthetic updates/deletes để chứng minh không resurrection.
-5. So kết quả với MongoDB canonical snapshot bằng watermark.
-6. Đo freshness p95/p99 và lỗi vĩnh viễn, không chỉ throughput thành công.
+1. Seed datasets with Vietnamese Unicode, multiple tenants, duplicate IDs, and colliding timestamps.
+2. Inject controlled consumer redeliveries and out-of-order events.
+3. Pause and restart the indexer, broker, and cluster.
+4. Run synthetic updates/deletes to verify zero resurrection.
+5. Compare results against MongoDB canonical snapshots using watermarks.
+6. Measure p95/p99 freshness and permanent error counts, not only peak throughput.
 
-Không chạy `DELETE index`, `delete-by-query`, bulk phá hủy hoặc chaos network trên production nếu chưa có quy trình được cho phép và giới hạn rõ.
+Never run `DELETE index`, `delete-by-query`, destructive bulk jobs, or network chaos on production without explicit authorization and strict blast-radius limits.
 
-## 25. Bài tập thực hành: Order Search và nguồn dữ liệu gốc
+## 25. Hands-On Exercises: Order Search and the Source of Truth
 
-**Bối cảnh:** Java Order Service lưu Order trong MongoDB, dùng Redis cho cache, Cassandra cho timeline, Neo4j cho graph quan hệ và Elasticsearch/OpenSearch làm chỉ mục full-text. Người dùng có thể tìm đơn theo sản phẩm/tên khách và lọc theo status/thời gian. Events từ outbox có thể giao nhiều lần, đến sai thứ tự và indexer đôi khi bị chậm.
+**Context:** Java Order Service stores Orders in MongoDB, uses Redis for caching, Cassandra for timelines, Neo4j for relationship graphs, and Elasticsearch/OpenSearch as a full-text index. Users search orders by product/customer name and filter by status/date. Outbox events can arrive multiple times, out of order, and the indexer occasionally lags.
 
-### Bài A — Xác định ownership
+### Exercise A — Identifying Ownership
 
-Một yêu cầu thanh toán Order O-1024 trả success từ MongoDB. Search API chỉ thấy Order O-1024 ở status PENDING. Developer đề xuất:
+An Order `O-1024` payment succeeds in MongoDB. The Search API still shows `O-1024` as `PENDING`. Developers propose:
 
-1. “Ghi thẳng `status=PAID` vào search rồi coi đã sửa đơn.”
-2. “Rollback MongoDB vì Elasticsearch chưa thấy PAID.”
-3. “Đọc trạng thái mới từ Order owner, để indexer bắt kịp, công bố freshness contract.”
+1. "Write `status=PAID` directly into search and treat the order as fixed."
+2. "Roll back MongoDB because Elasticsearch doesn't show PAID yet."
+3. "Read current status from the Order owner, let the indexer catch up, and publish a freshness contract."
 
-**Yêu cầu:** chọn phương án đúng, giải thích nguồn có thẩm quyền, giao dịch, read-your-writes và khi nào Search API có thể trả eventual results. Thiết kế response khi search backend unavailable mà Order owner vẫn hoạt động.
+**Task:** pick the right option, explain authoritative ownership, transactions, read-your-writes, and when the Search API may return eventual results. Design the API response when the search backend is unavailable while the Order owner remains healthy.
 
-### Bài B — Vẽ nguồn → index
+### Exercise B — Mapping Source → Index
 
-Viết sơ đồ `Order Service → MongoDB transaction + outbox → relay → broker → indexer → search index`. Nêu rõ:
+Diagram `Order Service → MongoDB transaction + outbox → relay → broker → indexer → search index`. Specify:
 
-- Event được tạo ở đâu và khi nào được phép publish?
-- Consumer ACK khi nào?
-- Nếu crash sau khi Elasticsearch commit nhưng trước ACK, chuyện gì xảy ra?
-- Khi MongoDB rollback thì index có được chứa document mới không?
-- Một rename của Product ảnh hưởng các Orders trong index ra sao?
+- Where are events created and when may they be published?
+- When does the consumer ACK?
+- What happens if it crashes after Elasticsearch commits but before ACK?
+- If MongoDB rolls back, may the index hold the new document?
+- How does a Product rename affect indexed Orders?
 
-### Bài C — Out-of-order và version conflict
+### Exercise C — Out-of-Order Events and Version Conflicts
 
-Các events cho cùng Order:
+Events for the same Order:
 
 ~~~json
 [
@@ -1133,143 +1133,143 @@ Các events cho cùng Order:
 ]
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính stable document ID.
-2. Áp dụng `version_type=external` và phân loại từng kết quả.
-3. Tại sao một replay e8 có thể báo 409 dù document vẫn đúng?
-4. Nếu event e8 thứ ba có status CANCELLED thay vì PAID, có được bỏ qua như duplicate không?
-5. So sánh strict external với external_gte, nêu rủi ro data loss.
+1. Compute the deterministic document ID.
+2. Apply `version_type=external` and classify each outcome.
+3. Why can a replay of `e8` return 409 even when the document is correct?
+4. If the third `e8` event carries `CANCELLED` instead of `PAID`, should it be ignored as a duplicate?
+5. Compare strict `external` vs. `external_gte`, noting data-loss risks.
 
-### Bài D — DELETE rồi document “hồi sinh”
+### Exercise D — DELETE Followed by Document Resurrection
 
-Source xóa Order ở v9. Indexer xử lý DELETE v9 rồi sau một thời gian nhận lại UPSERT v8.
+The source deletes an Order at v9. The indexer processes DELETE v9, then later receives UPSERT v8.
 
-**Yêu cầu:** giải thích vì sao chỉ dựa vào search delete tombstone/version metadata là rủi ro lâu dài; thiết kế deletion ledger/authoritative snapshot check, retention và cách không tái lộ dữ liệu bị xóa khi reindex.
+**Task:** explain why relying on search delete tombstones/version metadata alone is risky long-term; design a deletion ledger or authoritative snapshot check, retention policy, and safeguards so reindexing does not re-expose deleted data.
 
-### Bài E — Bulk indexing thành công một phần
+### Exercise E — Partial Bulk Indexing Failures
 
-Một bulk có 100 actions, HTTP status thành công nhưng response cho biết 2 records lỗi mapping, 1 record throttle, 3 records version conflict.
+A bulk request has 100 actions; HTTP succeeds, yet the response reports 2 mapping errors, 1 throttle, and 3 version conflicts.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Có được ACK cả batch không?
-- Items nào retry với backoff, items nào cần DLQ/repair và items nào cần xác minh version/payload?
-- Làm thế nào tránh nhân retry attempts khi search cluster bị throttled?
-- Nếu broker không hỗ trợ ACK từng item trong một message, cần tách đơn vị event/commit như thế nào?
+- May the entire batch be ACKed?
+- Which items should be retried with backoff, which routed to DLQ/repair, and which verified for version/payload?
+- How do you prevent retry amplification while the search cluster is throttled?
+- If the broker cannot ACK individual items within one batch message, how should event/commit units be structured?
 
-### Bài F — Reindex analyzer tiếng Việt
+### Exercise F — Reindexing with a Vietnamese Analyzer
 
-Search index v2 lưu `productNames` dạng keyword, v3 muốn hỗ trợ tìm có dấu/không dấu và từ đồng nghĩa.
+Search index v2 stores `productNames` as `keyword`; v3 must support accented/unaccented search and synonyms.
 
-**Yêu cầu:** thiết kế mapping/analyzer thử nghiệm, tạo v3, snapshot MongoDB, CDC catch-up, validation, alias swap và rollback. Nêu vì sao chỉ dùng `_reindex` từ v2 **không sửa được dữ liệu v2 thiếu**.
+**Task:** design and test mappings/analyzers, create v3, snapshot MongoDB, run CDC catch-up, validate, swap aliases, and plan rollback. Explain why running `_reindex` from v2 alone **cannot recover data missing from v2**.
 
-### Bài G — Cần gì khi user vừa tạo Order và lập tức tìm kiếm?
+### Exercise G — When Users Create an Order and Search Immediately
 
-UI cần hiển thị Order mới ngay sau khi tạo nhưng search index có thể trễ.
+The UI wants newly created Orders visible immediately while search may lag.
 
-**Yêu cầu:** đề xuất ít nhất hai giao diện: một giao diện **chi tiết đọc source** ngay, một giao diện **full-text search eventual**. Khi cần đợi index, phân biệt `refresh=wait_for` với outbox/CDC progress; thiết kế deadline/fallback tránh block command path vô hạn.
+**Task:** propose at least two UI paths: a **source-backed detail view** and **eventual full-text search**. When waiting on the index, distinguish `refresh=wait_for` from outbox/CDC progress; design deadlines and fallbacks so command paths never block indefinitely.
 
-### Bài H — Query và phân quyền
+### Exercise H — Queries and Authorization
 
-Cho index có dữ liệu các tenants T-01 và T-02. Client gọi `GET /search?tenantId=T-02&q=java` nhưng JWT của họ chỉ được phép T-01.
+An index holds data for tenants T-01 and T-02. A client calls `GET /search?tenantId=T-02&q=java`, while their JWT allows only T-01.
 
-**Yêu cầu:** xác định tenant filter từ context nào, cơ chế index permission/DTO whitelist, nguy cơ lộ PII do index lag sau revoke, và khi nào phải hỏi lại owner service trước khi trả chi tiết.
+**Task:** identify where the tenant filter must come from, index permissions and DTO whitelisting, PII leakage risks when revocation outpaces index lag, and when the owner service must be queried before returning details.
 
-### Bài I — PIT và cursor
+### Exercise I — PIT and Cursors
 
-Một UI duyệt 200.000 hits theo `createdAt DESC`; trong lúc duyệt có nhiều Order mới được index.
+A UI pages through 200,000 hits ordered by `createdAt DESC` while new Orders are continuously indexed.
 
-**Yêu cầu:** giải thích lỗi của offset pagination sâu, dùng `search_after`, tie-break, PIT và cursor có hạn dùng. Nêu rõ vì sao PIT **không chứng minh** tất cả thay đổi trong MongoDB đã được phản ánh.
+**Task:** explain why deep offset pagination breaks, use `search_after`, tie-breakers, PIT, and expiring cursors. Clarify why PIT **does not prove** all MongoDB changes are included.
 
-### Bài J — Java ports/adapters
+### Exercise J — Java Ports and Adapters
 
-Thiết kế `OrderSearchPort` cho query và `OrderSearchProjectorPort` cho index/delete operations. Tầng domain có được import `ElasticsearchClient` không? Nếu chuyển sang OpenSearch, lớp nào phải sửa? Viết một test giả lập `SEARCH_TIMEOUT` và khẳng định controller không trả danh sách rỗng như thể search thành công.
+Design `OrderSearchPort` for queries and `OrderSearchProjectorPort` for index/delete operations. May the domain layer import `ElasticsearchClient`? If migrating to OpenSearch, which classes change? Write a test simulating `SEARCH_TIMEOUT` and assert the controller does not return an empty list masquerading as success.
 
-### Hướng giải tham khảo
+### Reference Solutions
 
-| Bài | Ý chính |
+| Exercise | Key Takeaways |
 |---|---|
-| A | MongoDB Order owner quyết định trạng thái; search chỉ là read model có lag |
-| B | Commit source + outbox atomic; delivery có thể lặp; consumer idempotent và có ACK policy |
-| C | Stable _id, strict external version; 409 có thể stale/replay; cùng version khác payload là conflict |
-| D | Cần deletion ledger/source tombstone; không lệ thuộc tombstone ngắn hạn của search để chống replay mãi mãi |
-| E | Bulk per-item handling; retry tạm thời, quarantine validation, kiểm tra conflict; không ACK toàn batch mù |
-| F | Blue–green v3 từ nguồn, CDC catch-up, kiểm tra relevance và ACL; alias swap có điều kiện |
-| G | Owner read cho read-your-writes; `refresh=wait_for` không làm outbox tự chạy |
-| H | Tenant từ principal server-side, quyền chi tiết kiểm tra tại owner khi cần |
-| I | PIT/search_after cho ổn định pagination, không phải MongoDB snapshot |
-| J | Domain chỉ biết port/DTO và outcome; Elasticsearch/OpenSearch là adapter thay thế được về kỹ thuật, nhưng relevance cần test |
+| A | MongoDB Order owner decides state; search is only a lagging read model |
+| B | Commit source + outbox atomically; delivery can repeat; consumer must be idempotent with safe ACK policy |
+| C | Stable `_id`, strict external version; 409 can be stale/replay; same version with differing payload is a conflict |
+| D | Requires deletion ledger/source tombstone; never depend solely on short-lived search tombstones against old replays |
+| E | Per-item bulk handling; retry transient items, quarantine validation errors, inspect conflicts; never blindly ACK batch |
+| F | Blue–green v3 from source, CDC catch-up, verify relevance & ACLs; conditional alias swap |
+| G | Owner reads for read-your-writes; `refresh=wait_for` does not advance the outbox |
+| H | Derive tenant from server-side principal; check detailed permissions at owner when required |
+| I | PIT/`search_after` stabilizes pagination over index state, not a MongoDB snapshot |
+| J | Domain knows only ports/DTOs/outcomes; Elasticsearch/OpenSearch adapters are swappable structurally, though relevance needs testing |
 
-## 26. Ma trận quyết định: nơi nào trả lời câu hỏi nào?
+## 26. Decision Matrix: Which Store Answers Which Question?
 
-| Người dùng/công việc hỏi | Nơi nên hỏi đầu tiên | Có cần index? |
+| Question / Task | Where to Ask First | Index Needed? |
 |---|---|---|
-| “Thanh toán này đã hoàn tất chưa?” | Order/Payment owner có thẩm quyền | Không dùng search làm nguồn quyết định |
-| “Tìm mọi đơn có sản phẩm tên gần giống ‘java’” | Elasticsearch/OpenSearch | **Có thể**, khi cần full-text/relevance |
-| “Tra Order O-1024 bằng exact ID và cần dữ liệu mới” | Order owner | Không nhất thiết |
-| “20 sự kiện mới nhất của Order” | Cassandra timeline nếu là read model đã thiết kế | Không liên quan full-text |
-| “Khách nào mua sản phẩm liên quan?” | Neo4j graph projection | Search có thể hỗ trợ tìm tên trước |
-| “Đọc nhanh status tạm thời” | Redis cache, fallback owner | Search không phải cache thay thế |
-| “Tạo/cập nhật Order” | Command owner + transaction | Indexer xử lý sau commit |
-| “Chỉ mục thiếu một ngày dữ liệu” | Outbox/source snapshot + reconcile/reindex | Index là đối tượng được sửa/dựng lại |
-| “Xóa thông tin cá nhân khỏi mọi bản sao” | Owner điều phối deletion policy + các projections | Search phải xử lý và chứng minh deletion |
-| “Tìm kết quả relevance cao nhất” | Search engine với analyzer/scoring đã test | Có, nhưng ranking không là business truth |
+| "Has this payment completed?" | Authoritative Order/Payment owner | Never use search as decision authority |
+| "Find all orders with products matching 'java'" | Elasticsearch/OpenSearch | **Yes**, for full-text/relevance |
+| "Look up Order O-1024 by exact ID needing fresh data" | Order owner | Not necessarily |
+| "Last 20 events for an Order" | Cassandra timeline (if designed read model) | Unrelated to full-text |
+| "Which customers bought related products?" | Neo4j graph projection | Search may assist finding names first |
+| "Fast temporary status read" | Redis cache, falling back to owner | Search is not a cache replacement |
+| "Create/update Order" | Command owner + transaction | Indexer runs post-commit |
+| "Index is missing a day of data" | Outbox/source snapshot + reconcile/reindex | Index is the artifact repaired/rebuilt |
+| "Erase personal data from every copy" | Owner coordinating deletion policy + projections | Search must execute and prove deletion |
+| "Find highest-relevance matches" | Search engine with tested analyzer/scoring | Yes, though ranking is not business truth |
 
-**Nguyên tắc:** chọn kho theo **câu hỏi và yêu cầu nhất quán**, không chọn một kho để trả lời mọi loại câu hỏi chỉ vì nó đã có bản sao của dữ liệu.
+**Principle:** pick stores based on **query shape and consistency requirements**, not by routing every question to a single store simply because it holds a copy of the data.
 
-## 27. Checklist thiết kế và review production
+## 27. Production Design and Review Checklist
 
-1. **Owner:** đã viết rõ hệ nào quyết định tạo/sửa/xóa từng aggregate?
-2. **Derivation:** có thể dựng search index lại từ nguồn đáng tin khi mất toàn bộ index?
-3. **Field selection:** chỉ đưa fields cần cho search, không copy bí mật/PII không cần thiết?
-4. **Query inventory:** full-text/filter/sort/facet/pagination đã xác định cùng SLO và tenant scope?
-5. **Document identity:** `_id` ổn định theo tenant+aggregate, không va chạm và không thay đổi khi retry?
-6. **Version:** có `aggregateVersion`/`sourceVersion` từ owner, khác `indexedAt` và search `_version` nội bộ?
-7. **Event contract:** eventId, aggregateId, eventType, schemaVersion, timestamp và identity được định nghĩa rõ?
-8. **Outbox:** source commit + outbox atomic ở đúng owner; CDC có resume/checkpoint?
-9. **At-least-once:** consumer xử lý replay/redelivery mà không nhân records/tác dụng phụ?
-10. **Out-of-order:** không cho v7 ghi đè v8, cả khi nhiều workers chạy đồng thời?
-11. **Version conflicts:** phân biệt stale event, replay same payload và conflict same version khác payload?
-12. **Delete:** xử lý delete event, tombstone lifetime, replay cũ và privacy deletion có chứng minh?
-13. **NRT:** phân biệt index ack, refresh visibility và total source→search lag?
-14. **Strong reads:** chi tiết/command quan trọng được xác minh ở owner, không dựa duy nhất vào search?
-15. **API contract:** kết quả search rỗng không bị diễn giải thành source không tồn tại?
-16. **Availability:** search outage không làm transaction nguồn phải rollback hoặc scan toàn owner dưới tải?
-17. **Bulk:** kiểm tra per-item errors, retry có backoff và DLQ có owner?
-18. **Capacity:** bounded batches/in-flight/queue/timeout, không retry storm?
-19. **Java boundary:** domain chỉ dùng search port/DTO, engine SDK ở infrastructure?
-20. **Client compatibility:** Java client version hợp engine/cluster, TLS/auth/transport/mapper có lifecycle đúng?
-21. **Index schema:** mapping/analyzer/settings/index templates có version và test relevance tiếng Việt?
-22. **Reindex:** snapshot/watermark + CDC catch-up, không chỉ sao chép từ index cũ đang sai?
-23. **Aliases:** read/write aliases, atomic switch, rollback/catch-up và writer routing đã thiết kế?
-24. **Pagination:** `search_after`/PIT/cursor ràng buộc query, tenant, sort, lifetime và index generation?
-25. **Authorization:** tenant/server-side auth, document/field security, revoke propagation và detail owner checks?
-26. **Retention:** search index, snapshots, logs, DLQ và reindex không tái lộ dữ liệu đã bị xóa?
-27. **Reconciliation:** so source snapshot với index theo IDs, versions, checksums và orphan/deletes?
-28. **Observability:** đo source→search visibility, lag, retry, DLQ, bulk errors, p95/p99 và missing docs?
-29. **Testing:** đã test replay, out-of-order, missing event, bulk partial failure, alias cutover và failover?
-30. **Rollout:** có kế hoạch migration, capacity, rollback, owner review và cảnh báo khi index stale quá SLO?
+1. **Owner:** is it documented which system owns create/update/delete for each aggregate?
+2. **Derivation:** can the search index be rebuilt from reliable sources if completely lost?
+3. **Field selection:** are only search-needed fields indexed, excluding unnecessary secrets/PII?
+4. **Query inventory:** are full-text/filter/sort/facet/pagination patterns defined with SLOs and tenant scope?
+5. **Document identity:** is `_id` stable per tenant+aggregate, collision-free, and invariant across retries?
+6. **Version:** does each document carry owner-issued `aggregateVersion`/`sourceVersion`, distinct from `indexedAt` and search's internal `_version`?
+7. **Event contract:** are `eventId`, `aggregateId`, `eventType`, `schemaVersion`, timestamps, and identity explicitly specified?
+8. **Outbox:** are source commit + outbox atomic on the owner, and does CDC support resume/checkpoints?
+9. **At-least-once:** do consumers handle replays/redeliveries without duplicating records or side effects?
+10. **Out-of-order:** is v7 prevented from overwriting v8, even across concurrent workers?
+11. **Version conflicts:** are stale events, identical-payload replays, and same-version payload conflicts distinguished?
+12. **Delete:** are deletes, tombstone lifetimes, old replays, and verifiable privacy deletions handled?
+13. **NRT:** are index ACKs, refresh visibility, and total source→search lag clearly separated?
+14. **Strong reads:** are critical details and commands verified at the owner rather than relying solely on search?
+15. **API contract:** are empty search results prevented from being interpreted as source non-existence?
+16. **Availability:** do search outages avoid rolling back source transactions or scanning the entire owner under load?
+17. **Bulk:** are per-item errors inspected, with backoff retries and an owned DLQ?
+18. **Capacity:** are batches, in-flight requests, queues, and timeouts bounded to prevent retry storms?
+19. **Java boundary:** does the domain depend only on search ports/DTOs while engine SDKs stay in infrastructure?
+20. **Client compatibility:** do Java client versions match the cluster, with proper TLS/auth/transport/mapper lifecycles?
+21. **Index schema:** are mappings, analyzers, settings, and templates versioned and tested for Vietnamese relevance?
+22. **Reindex:** does migration use snapshot/watermark + CDC catch-up rather than blindly copying from a potentially flawed old index?
+23. **Aliases:** are read/write aliases, atomic swaps, rollback/catch-up, and writer routing designed?
+24. **Pagination:** are `search_after`/PIT/cursors bound to query, tenant, sort, lifetime, and index generation?
+25. **Authorization:** are server-side tenant auth, document/field security, revocation propagation, and detail owner checks enforced?
+26. **Retention:** do search indexes, snapshots, logs, DLQs, and reindexes avoid re-exposing deleted data?
+27. **Reconciliation:** are source snapshots compared to the index by IDs, versions, checksums, and orphan/delete checks?
+28. **Observability:** are source→search visibility, lag, retries, DLQs, bulk errors, p95/p99, and missing docs tracked?
+29. **Testing:** have replays, out-of-order delivery, missing events, partial bulk failures, alias cutover, and failovers been tested?
+30. **Rollout:** are migration steps, capacity, rollback, owner review, and staleness alerts established?
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-**Nguồn dữ liệu gốc** là nơi có thẩm quyền quyết định trạng thái và invariant của nghiệp vụ. **Chỉ mục dẫn xuất** là một bản chiếu tối ưu cho truy vấn, có thể **trễ, bị thiếu dữ liệu, phải dựng lại hoặc thay đổi mapping**. Một search document có thể đầy đủ các trường để hiển thị nhưng **không tự trở thành dữ liệu có thẩm quyền**.
+**The source of truth** is the authority deciding business state and invariants. **A derived index** is a query-optimized projection that may **lag, miss data, require rebuilding, or change mappings**. Even a search document holding every display field **never automatically becomes authoritative data**.
 
-Trong Java, hãy viết command ở owner và dùng **transactional outbox/CDC** để tạo search projection sau commit. Dùng **stable document ID, sourceVersion, xử lý replay/out-of-order, delete ledger, bulk per-item error handling, retry có giới hạn và reconciliation**. Search API cần công bố eventual consistency, tách `EMPTY_SEARCH` khỏi `SEARCH_UNAVAILABLE` và không dùng `_search` làm bằng chứng Order không tồn tại.
+In Java, process commands at the owner and use **transactional outbox/CDC** to build search projections post-commit. Combine **stable document IDs, `sourceVersion`, replay/out-of-order handling, deletion ledgers, per-item bulk error handling, bounded retries, and reconciliation**. Search APIs must advertise eventual consistency, separate `EMPTY_SEARCH` from `SEARCH_UNAVAILABLE`, and never treat `_search` misses as proof an Order does not exist.
 
-Khi mapping/analyzer thay đổi, **dựng index thế hệ mới từ nguồn** và đồng bộ CDC cho tới khi bắt kịp, xác minh rồi chuyển alias có kiểm soát. Cân nhắc PIT và `search_after` cho pagination, nhưng **PIT không phải snapshot nguồn**. Quyền truy cập, xóa dữ liệu cá nhân và quyết định nghiệp vụ vẫn phải được bảo vệ bởi những thành phần có thẩm quyền.
+When mappings or analyzers change, **build a new index generation from the source**, sync CDC until caught up, verify, and swap aliases under control. Use PIT and `search_after` for pagination, remembering **PIT is not a primary-source snapshot**. Access permissions, personal data erasure, and business decisions must always be enforced by their authoritative owners.
 
-Một hệ thống NoSQL đa kho đáng tin không cố làm tất cả dữ liệu xuất hiện đồng thời ở mọi nơi. Nó **định nghĩa ai sở hữu sự thật, các bản chiếu được cập nhật thế nào, mức trễ chấp nhận được và cách phát hiện–sửa những lúc chúng lệch nhau**.
+A reliable polyglot NoSQL system does not try to make every piece of data appear everywhere instantaneously. It **defines who owns truth, how projections stay updated, what lag is acceptable, and how discrepancies are detected and repaired**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Elastic — Elasticsearch Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java)
 - [Elastic — Indexing single documents with Java](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/indexing)
 - [Elastic — Searching for documents with Java](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/searching)
-- [Elastic — Index API và external versioning](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index)
-- [Elastic — Refresh parameter và search visibility](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter)
+- [Elastic — Index API and external versioning](https://www.elastic.co/docs/api/elasticsearch/operation/operation-index)
+- [Elastic — Refresh parameter and search visibility](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter)
 - [Elastic — Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases)
 - [Elastic — Reindex documents](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex)
 - [OpenSearch — Java Client](https://docs.opensearch.org/latest/clients/java/)
 - [OpenSearch — Bulk API](https://docs.opensearch.org/latest/api-reference/document-apis/bulk/)
-- [OpenSearch — Index document và refresh/versioning](https://docs.opensearch.org/latest/api-reference/document-apis/index-document/)
+- [OpenSearch — Index document and refresh/versioning](https://docs.opensearch.org/latest/api-reference/document-apis/index-document/)

@@ -1,34 +1,34 @@
-# Ánh xạ hệ phân cấp bằng TABLE_PER_CLASS
+# Mapping a Hierarchy with TABLE_PER_CLASS
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Kế thừa
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Inheritance
 
-Trong Java, kế thừa giúp mô hình hóa những đối tượng có thuộc tính và hành vi chung. Ví dụ, hệ thống quản lý phương tiện có lớp cha `Vehicle` và các lớp con `Car`, `Motorcycle`. Cả hai đều có mã tài sản và tên hiển thị, nhưng ô tô có số chỗ ngồi, còn xe máy có dung tích động cơ.
+In Java, inheritance helps model objects that share common attributes and behaviors. For example, a vehicle management system has a parent class `Vehicle` and child classes `Car` and `Motorcycle`. Both have an asset code and display name, while a car has a seat count and a motorcycle has an engine displacement.
 
-Khi các lớp đó là **entity JPA**, câu hỏi không chỉ là “Java class nào kế thừa class nào?”, mà còn là **dữ liệu của từng loại được lưu trong những bảng nào**. Một trong ba chiến lược ánh xạ hệ phân cấp entity là `InheritanceType.TABLE_PER_CLASS`: **mỗi lớp entity cụ thể (*concrete entity class*) có một bảng riêng chứa cả các cột kế thừa lẫn cột riêng của lớp đó**.
+When those classes are **JPA entities**, the question is not just "which Java class extends which class?", but also **which tables store the data of each type**. One of the three entity hierarchy mapping strategies is `InheritanceType.TABLE_PER_CLASS`: **each concrete entity class has its own table containing both inherited columns and its own columns**.
 
-Chiến lược này có ưu điểm là mỗi bảng tự chứa dữ liệu đầy đủ cho một loại cụ thể, nhưng phải đánh đổi bằng sự trùng lặp schema, cách sinh ID cần được thiết kế cẩn thận, và truy vấn đa hình thường phải kết hợp dữ liệu từ nhiều bảng. Bài học trình bày cơ chế, ví dụ code và các quyết định thiết kế thực tế để sử dụng `TABLE_PER_CLASS` đúng mục đích.
+This strategy has the advantage that each table self-contains complete data for one concrete type, at the trade-off of schema duplication, carefully designed ID generation, and polymorphic queries often needing to combine data from multiple tables. This lesson presents the mechanics, code examples, and practical design decisions to use `TABLE_PER_CLASS` for the right purpose.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ngữ nghĩa của `@Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)`.
-2. Phân biệt **lớp cha Java**, **entity cha trừu tượng** và **`@MappedSuperclass`** trong JPA.
-3. Ánh xạ một hệ phân cấp bằng `@Entity` trên lớp cha và các lớp con, dùng `@Table` cho từng lớp cụ thể.
-4. Vẽ schema mà mỗi bảng con chứa **các cột được kế thừa** cùng **các cột riêng**.
-5. Hiểu vì sao truy vấn JPQL trên kiểu cha có thể cần `UNION`/`UNION ALL`.
-6. Viết các thao tác `persist`, `find` và truy vấn cho kiểu con, cũng như truy vấn đa hình trên kiểu cha.
-7. Chọn chiến lược sinh khóa phù hợp, đặc biệt là **sequence dùng chung** để tránh xung đột định danh trong hệ phân cấp.
-8. Nhận biết khó khăn khi một bảng khác cần **foreign key đến kiểu cha đa hình**.
-9. So sánh `TABLE_PER_CLASS` với `SINGLE_TABLE`, `JOINED` và `@MappedSuperclass`.
-10. Nhận biết tác động đến index, constraint, schema migration, hiệu năng, optimistic locking và mở rộng hệ phân cấp.
+1. Explain the semantics of `@Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)`.
+2. Distinguish a **Java superclass**, an **abstract parent entity**, and **`@MappedSuperclass`** in JPA.
+3. Map a hierarchy using `@Entity` on the parent and child classes, with `@Table` for each concrete class.
+4. Sketch a schema where each child table contains **inherited columns** alongside **subtype-specific columns**.
+5. Understand why JPQL queries on the parent type may require `UNION`/`UNION ALL`.
+6. Write `persist`, `find`, and query operations for subtypes, as well as polymorphic queries on the parent type.
+7. Choose a suitable key generation strategy, especially a **shared sequence** to avoid identifier collisions across the hierarchy.
+8. Recognize the difficulty when another table needs a **foreign key to the polymorphic parent type**.
+9. Compare `TABLE_PER_CLASS` with `SINGLE_TABLE`, `JOINED`, and `@MappedSuperclass`.
+10. Recognize impacts on indexes, constraints, schema migrations, performance, optimistic locking, and hierarchy expansion.
 
-## 2. Từ mô hình Java đến mô hình quan hệ
+## 2. From the Java model to the relational model
 
-### 2.1. Mô hình đối tượng
+### 2.1. Object model
 
-Giả sử miền nghiệp vụ quản lý phương tiện:
+Suppose a vehicle management domain:
 
 ```text
               Vehicle
@@ -38,25 +38,25 @@ Giả sử miền nghiệp vụ quản lý phương tiện:
     Car                  Motorcycle
   - seatCount            - engineCc
 
-Thuộc tính chung của Vehicle:
+Shared attributes of Vehicle:
   - id
   - assetCode
   - displayName
   - version
 ```
 
-Trong Java:
+In Java:
 
 ```java
 Vehicle first = new Car("CAR-001", "Sedan A", 5);
 Vehicle second = new Motorcycle("BIKE-001", "Bike B", 150);
 ```
 
-Cả hai có thể được dùng qua biến kiểu `Vehicle`. Tuy nhiên, thông tin loại cụ thể quyết định những thuộc tính riêng nào tồn tại và thao tác nào hợp lệ.
+Both can be used through a `Vehicle`-typed variable. However, the concrete type determines which specific attributes exist and which operations are valid.
 
-### 2.2. Mô hình bảng với TABLE_PER_CLASS
+### 2.2. Table model with TABLE_PER_CLASS
 
-Nếu chọn `TABLE_PER_CLASS`, schema có thể là:
+If `TABLE_PER_CLASS` is chosen, the schema can be:
 
 ```text
 cars
@@ -74,14 +74,14 @@ motorcycles
 +----+------------+--------------+---------+-----------+
 ```
 
-**Không bắt buộc có bảng `vehicles` riêng** khi `Vehicle` là một entity cha **abstract** và chỉ hai lớp con cụ thể mới có bản ghi. Mỗi bảng chứa:
+**A separate `vehicles` table is not required** when `Vehicle` is an **abstract** parent entity and only the two concrete subclasses have records. Each table contains:
 
-- Các cột được kế thừa từ `Vehicle`: `id`, `asset_code`, `display_name`, `version`.
-- Các cột đặc thù của lớp con: `seat_count` hoặc `engine_cc`.
+- Columns inherited from `Vehicle`: `id`, `asset_code`, `display_name`, `version`.
+- Subclass-specific columns: `seat_count` or `engine_cc`.
 
-Đây chính là ý nghĩa “table per concrete class”.
+This is the meaning of "table per concrete class".
 
-### 2.3. So với JOINED trong một hình
+### 2.3. Compared with JOINED in one diagram
 
 ```text
 TABLE_PER_CLASS
@@ -93,7 +93,7 @@ cars                      motorcycles
   version                   version
   seat_count                engine_cc
 
-Không phải JOIN với bảng cha để đọc đầy đủ một Car.
+No JOIN with a parent table needed to read a full Car.
 
 
 JOINED
@@ -105,53 +105,53 @@ cars                      motorcycles
   id (PK + FK)              id (PK + FK)
   seat_count                engine_cc
 
-Đọc đầy đủ một Car thường cần JOIN vehicles + cars.
+Reading a full Car usually needs JOIN vehicles + cars.
 ```
 
-`TABLE_PER_CLASS` lặp các cột chung ở nhiều bảng. `JOINED` tách phần chung thành bảng cha. Hai thiết kế khác nhau cả về schema, foreign key và chi phí truy vấn.
+`TABLE_PER_CLASS` repeats shared columns across multiple tables. `JOINED` separates the shared part into a parent table. The two designs differ in schema, foreign keys, and query costs.
 
-## 3. Quy tắc ánh xạ cốt lõi của TABLE_PER_CLASS
+## 3. Core mapping rules of TABLE_PER_CLASS
 
-Chọn chiến lược ở **root của hệ phân cấp entity**:
+Select the strategy at the **root of the entity hierarchy**:
 
 ```java
 @Entity
 @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
 public abstract class Vehicle {
-    // Các thuộc tính chung.
+    // Shared attributes.
 }
 ```
 
-Sau đó, mỗi lớp con cụ thể khai báo `@Entity` và bảng riêng:
+Then, each concrete subclass declares `@Entity` and its own table:
 
 ```java
 @Entity
 @Table(name = "cars")
 public class Car extends Vehicle {
-    // Các thuộc tính chỉ có ở Car.
+    // Attributes belonging only to Car.
 }
 
 @Entity
 @Table(name = "motorcycles")
 public class Motorcycle extends Vehicle {
-    // Các thuộc tính chỉ có ở Motorcycle.
+    // Attributes belonging only to Motorcycle.
 }
 ```
 
-Có một số điểm cần hiểu đúng:
+Several points must be understood clearly:
 
-- `@Inheritance` đặt tại root entity để quyết định chiến lược cho hệ phân cấp.
-- Lớp cha vẫn là `@Entity`, dù được khai báo `abstract`. Vì vậy nó có thể đóng vai trò **kiểu entity đa hình** trong JPQL, theo khả năng hỗ trợ của provider.
-- Các lớp con có `@Entity` riêng, nhưng **không khai báo lại `@Id`** nếu định danh đã được thừa kế từ root.
-- Mỗi lớp con cụ thể có bảng chứa cả field inherited và field riêng.
-- Nếu root là **concrete** (có thể tạo instance của chính root), root cũng thuộc nhóm concrete entity và cần bảng tương ứng.
-- `TABLE_PER_CLASS` không có nghĩa database sử dụng tính năng “table inheritance” riêng của PostgreSQL hoặc hệ quản trị cụ thể. Nó là **chiến lược ORM**, có thể được triển khai trên các bảng quan hệ thông thường.
+- `@Inheritance` is placed at the root entity to decide the hierarchy's strategy.
+- The parent class remains an `@Entity`, even when declared `abstract`. Thus, it can serve as a **polymorphic entity type** in JPQL, depending on provider support.
+- Subclasses have their own `@Entity`, yet **do not redeclare `@Id`** if the identifier is inherited from the root.
+- Each concrete subclass has a table containing both inherited fields and its own fields.
+- If the root is **concrete** (instances of the root itself can be created), the root is also a concrete entity and needs a corresponding table.
+- `TABLE_PER_CLASS` does not mean the database uses the proprietary "table inheritance" feature of PostgreSQL or a specific RDBMS. It is an **ORM strategy**, implementable on standard relational tables.
 
-**Lưu ý tính tương thích:** mức độ hỗ trợ và tối ưu `TABLE_PER_CLASS` có thể khác nhau giữa các JPA provider. Hibernate ORM hỗ trợ mô hình này, nhưng cách dựng SQL, sinh khóa và giới hạn một số truy vấn/association phụ thuộc provider và phiên bản. Hãy kiểm tra với stack thực tế trước khi dùng một hành vi provider-specific làm giả định thiết kế.
+**Compatibility note:** support level and optimization of `TABLE_PER_CLASS` can vary among JPA providers. Hibernate ORM supports this model, yet how SQL is built, key generation, and limitations on certain queries/associations depend on the provider and version. Verify against your actual stack before making provider-specific behavior a design assumption.
 
-## 4. Ví dụ hoàn chỉnh: lớp cha Vehicle
+## 4. Complete example: superclass Vehicle
 
-Ta dùng Jakarta Persistence với ID `Long` được sinh bằng **một sequence dùng chung**. Việc dùng sequence chung là lựa chọn có chủ đích: mọi lớp con dùng một dải ID để tránh việc hai bảng tự sinh những ID trùng nhau khi truy vấn và tham chiếu đa hình.
+We use Jakarta Persistence with a `Long` ID generated by a **shared sequence**. Using a shared sequence is deliberate: all subclasses draw from one ID range to avoid two tables generating colliding IDs during polymorphic queries and references.
 
 File `Vehicle.java`:
 
@@ -197,7 +197,7 @@ public abstract class Vehicle {
     private long version;
 
     protected Vehicle() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     protected Vehicle(String assetCode, String displayName) {
@@ -238,16 +238,16 @@ public abstract class Vehicle {
 }
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `Vehicle` là abstract entity, không phải `@MappedSuperclass`.
-2. `@Inheritance(TABLE_PER_CLASS)` chỉ ra chiến lược mapping cho các subclass entity.
-3. `@Id` nằm tại root; `Car` và `Motorcycle` thừa kế định nghĩa ID.
-4. `@SequenceGenerator` đặt ở root để các subtype sử dụng **cùng một sequence** trong ví dụ.
-5. `allocationSize = 1` giúp việc minh họa cấp ID đơn giản; trong hệ thống ghi nhiều cần cân nhắc cấp phát theo nhóm tương thích với sequence/database và provider.
-6. `@Version` cũng được kế thừa. Mỗi bảng concrete chứa một cột version để phục vụ optimistic locking trên bản ghi của subtype đó.
-7. `rename` là hành vi chung của Vehicle; khi gọi trên managed `Car` hoặc `Motorcycle`, provider sẽ cập nhật bảng của lớp cụ thể.
-8. Trường `id` không có setter công khai. Không tự sửa định danh của managed entity.
+1. `Vehicle` is an abstract entity, not `@MappedSuperclass`.
+2. `@Inheritance(TABLE_PER_CLASS)` specifies the mapping strategy for entity subclasses.
+3. `@Id` resides at the root; `Car` and `Motorcycle` inherit the ID definition.
+4. `@SequenceGenerator` is placed at the root so subtypes use **the same sequence** in the example.
+5. `allocationSize = 1` keeps illustrating ID assignment simple; in write-heavy systems, consider batch allocation compatible with the sequence/database and provider.
+6. `@Version` is also inherited. Each concrete table holds a version column for optimistic locking on records of that subtype.
+7. `rename` is shared Vehicle behavior; when called on a managed `Car` or `Motorcycle`, the provider updates that concrete class's table.
+8. The `id` field has no public setter. Never manually edit the identifier of a managed entity.
 
 ### 4.1. Entity Car
 
@@ -299,7 +299,7 @@ public class Car extends Vehicle {
 }
 ```
 
-`Car` chỉ khai báo field `seatCount`. JPA vẫn ánh xạ các field inherited từ `Vehicle` vào **cùng bảng `cars`**. Không cần định nghĩa lại `assetCode`, `displayName` hoặc `id` ở `Car`.
+`Car` only declares the `seatCount` field. JPA still maps the fields inherited from `Vehicle` into the **same `cars` table**. There is no need to redefine `assetCode`, `displayName`, or `id` in `Car`.
 
 ### 4.2. Entity Motorcycle
 
@@ -351,11 +351,11 @@ public class Motorcycle extends Vehicle {
 }
 ```
 
-Cả hai subtype kế thừa Java behavior và persistent attributes từ `Vehicle`, nhưng dữ liệu được lưu ở **hai bảng vật lý khác nhau**.
+Both subtypes inherit Java behavior and persistent attributes from `Vehicle`, while their data is stored in **two different physical tables**.
 
-## 5. Schema và sequence được tạo như thế nào?
+## 5. How are the schema and sequence created?
 
-Một schema minh họa cho H2/PostgreSQL có thể là:
+An illustrative schema for H2/PostgreSQL might be:
 
 ```sql
 CREATE SEQUENCE vehicle_id_seq
@@ -383,22 +383,22 @@ CREATE TABLE motorcycles (
 );
 ```
 
-DDL này phục vụ mục đích minh họa: cú pháp sequence, cách khai báo constraint và kiểu dữ liệu phụ thuộc database. Trên hệ thống thật, migration phải tạo sequence và bảng đúng với cấu hình provider.
+This DDL is for illustrative purposes: sequence syntax, constraint declarations, and data types depend on the database. In a real system, migrations must create the sequence and tables matching provider configuration.
 
-Các điểm quan trọng:
+Key points:
 
-- **Không có bảng `vehicles` trong ví dụ.** Root abstract chỉ định nghĩa mapping và kiểu đa hình.
-- `cars.id` và `motorcycles.id` là PK của **từng bảng**.
-- Mỗi bảng chứa đầy đủ cột chung `asset_code`, `display_name`, `version`.
-- Cột chuyên biệt chỉ có ở bảng subtype tương ứng.
-- `vehicle_id_seq` là một đối tượng sinh khóa dùng chung, không phải bảng chứa dữ liệu Vehicle.
-- Không có DB-level FK từ `cars.id` hoặc `motorcycles.id` về `vehicles.id` vì không tồn tại bảng cha ở thiết kế này.
+- **There is no `vehicles` table in the example.** The abstract root only defines mappings and the polymorphic type.
+- `cars.id` and `motorcycles.id` are PKs of **each respective table**.
+- Each table contains all shared columns `asset_code`, `display_name`, `version`.
+- Specialized columns exist only on the corresponding subtype table.
+- `vehicle_id_seq` is a shared key generator object, not a table holding Vehicle data.
+- There is no DB-level FK from `cars.id` or `motorcycles.id` to `vehicles.id` because no parent table exists in this design.
 
-### 5.1. Vì sao mỗi bảng đều lặp cột chung?
+### 5.1. Why does each table repeat shared columns?
 
-`TABLE_PER_CLASS` ưu tiên **mỗi loại concrete có dữ liệu tự chứa**, nên đọc một Car không phải JOIN với bảng Vehicle. Đổi lại, nếu muốn thêm một thuộc tính chung mới như `registeredAt`, bạn thường phải thêm cột đó vào **mọi bảng concrete**.
+`TABLE_PER_CLASS` prioritizes **each concrete type having self-contained data**, so reading a Car does not require JOINing with a Vehicle table. In return, if you want to add a new shared attribute such as `registeredAt`, you typically must add that column to **every concrete table**.
 
-Ví dụ khi yêu cầu mới thêm `registered_at` vào `Vehicle`:
+For example, when a new requirement adds `registered_at` to `Vehicle`:
 
 ```sql
 ALTER TABLE cars
@@ -408,39 +408,39 @@ ALTER TABLE motorcycles
 ADD COLUMN registered_at DATE;
 ```
 
-Với hệ phân cấp có 20 subtype, việc thay đổi một field chung có thể đòi hỏi cập nhật 20 bảng, index, migration và dữ liệu cũ. Đây là một trong những chi phí kiến trúc quan trọng của `TABLE_PER_CLASS`.
+With a hierarchy of 20 subtypes, changing one shared field can require updating 20 tables, indexes, migrations, and existing data. This is one of the major architectural costs of `TABLE_PER_CLASS`.
 
-### 5.2. Không tự động có constraint unique xuyên tất cả bảng
+### 5.2. No automatic unique constraint across all tables
 
-Giả sử domain yêu cầu `assetCode` duy nhất **trên toàn bộ hệ phân cấp**, tức không được có:
+Suppose the domain requires `assetCode` to be unique **across the entire hierarchy**, meaning you must not have:
 
 ```text
 cars.asset_code = "X-001"
 motorcycles.asset_code = "X-001"
 ```
 
-Đặt:
+Placing:
 
 ```sql
 UNIQUE (asset_code)
 ```
 
-riêng trên bảng `cars` và riêng trên `motorcycles` **chỉ ngăn trùng trong từng bảng**. Nó không tự kiểm tra uniqueness giữa hai bảng.
+separately on `cars` and separately on `motorcycles` **only prevents duplicates within each table**. It does not automatically check uniqueness between the two tables.
 
-Nếu tính duy nhất toàn hệ phân cấp là invariant quan trọng, cần cơ chế khác, chẳng hạn một bảng registry chung quản lý mã, policy cấp mã với constraint phù hợp, hoặc chọn `SINGLE_TABLE`/`JOINED` để có một nơi dùng chung cho định danh. Không kỳ vọng `TABLE_PER_CLASS` tự tạo global unique constraint từ một annotation trên root.
+If hierarchy-wide uniqueness is a critical invariant, another mechanism is needed—such as a shared registry table managing codes, a code-issuing policy with suitable constraints, or choosing `SINGLE_TABLE`/`JOINED` to have a single shared place for identifiers. Do not expect `TABLE_PER_CLASS` to automatically create a global unique constraint from an annotation on the root.
 
-## 6. Persist một instance: chỉ ghi bảng concrete
+## 6. Persisting an instance: writes only to the concrete table
 
-Một đối tượng có kiểu runtime `Car`:
+An object with runtime type `Car`:
 
 ```java
 Car car = new Car("CAR-001", "Sedan A", 5);
 em.persist(car);
 ```
 
-được lưu trong bảng `cars`. JPA không lưu một hàng chung vào bảng `vehicles` vì root của ví dụ không có bảng.
+is stored in the `cars` table. JPA does not insert a shared row into a `vehicles` table because the root in this example has no table.
 
-Dòng dữ liệu:
+Data flow:
 
 ```text
 Java:
@@ -453,18 +453,18 @@ Java:
 JPA:
     persist(car)
       |
-      +-- Lấy ID từ shared sequence
-      +-- INSERT vào cars
+      +-- Obtain ID from shared sequence
+      +-- INSERT into cars
       |
       v
 Database:
     cars(id, asset_code, display_name, version, seat_count)
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
--- Tùy dialect/provider, cú pháp lấy sequence có thể khác.
+-- Depending on dialect/provider, sequence retrieval syntax may differ.
 SELECT NEXT VALUE FOR vehicle_id_seq;
 
 INSERT INTO cars (
@@ -475,7 +475,7 @@ VALUES (
 );
 ```
 
-Một `Motorcycle` tương tự được INSERT vào `motorcycles`, không vào `cars`:
+A `Motorcycle` is similarly INSERTed into `motorcycles`, not `cars`:
 
 ```sql
 INSERT INTO motorcycles (
@@ -486,11 +486,11 @@ VALUES (
 );
 ```
 
-`SELECT NEXT VALUE` chỉ là SQL mô phỏng; PostgreSQL có thể dùng `nextval(...)`, database khác dùng cú pháp khác. Hibernate có thể cấp phát ID theo một thuật toán tối ưu, chứ không nhất thiết phát một câu SELECT cho mỗi entity nếu cấu hình generator cho phép.
+`SELECT NEXT VALUE` is only simulated SQL; PostgreSQL may use `nextval(...)`, while other databases use different syntax. Hibernate may allocate IDs using an optimized algorithm rather than necessarily issuing one SELECT per entity if the generator configuration allows it.
 
-### 6.1. Một chương trình Java SE hoàn chỉnh
+### 6.1. A complete Java SE program
 
-Giả sử persistence unit có tên `vehiclePU`, khai báo cả ba entity trong package `demo.domain`, dùng provider tương thích cùng JDBC driver. Chương trình có thể tạo hai loại Vehicle trong một transaction:
+Suppose the persistence unit is named `vehiclePU`, declaring all three entities in package `demo.domain`, using a compatible provider and JDBC driver. The program can create two Vehicle types in one transaction:
 
 ```java
 package demo;
@@ -576,13 +576,13 @@ public class VehicleDemo {
 }
 ```
 
-Với một Hibernate configuration phổ biến, danh sách `all` gồm cả `Car` và `Motorcycle`, vì JPQL trên root entity `Vehicle` có tính đa hình. Thứ tự `order by v.id` là yêu cầu sắp xếp kết quả; nó không chứng minh ID tăng tương ứng thứ tự commit trong hệ thống đồng thời.
+With a typical Hibernate configuration, the `all` list includes both `Car` and `Motorcycle`, because JPQL on the root entity `Vehicle` is polymorphic. The `order by v.id` clause is a result ordering request; it does not prove IDs increase according to commit order in concurrent systems.
 
-Mọi thao tác ghi cần transaction phù hợp. `EntityManager` được đóng ở từng phương thức; `EntityManagerFactory` chỉ đóng khi ứng dụng kết thúc.
+All write operations need a suitable transaction. `EntityManager` is closed in each method; `EntityManagerFactory` is only closed when the application exits.
 
-### 6.2. persistence.xml tham khảo
+### 6.2. Reference persistence.xml
 
-File `src/main/resources/META-INF/persistence.xml`, dùng Hibernate ORM và H2 cho bài thực hành:
+File `src/main/resources/META-INF/persistence.xml`, using Hibernate ORM and H2 for practice:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -610,7 +610,7 @@ File `src/main/resources/META-INF/persistence.xml`, dùng Hibernate ORM và H2 c
             <property name="jakarta.persistence.jdbc.password"
                       value=""/>
 
-            <!-- Chỉ dùng với database thử nghiệm. -->
+            <!-- Only use with test databases. -->
             <property name="hibernate.hbm2ddl.auto"
                       value="create-drop"/>
             <property name="hibernate.show_sql"
@@ -622,15 +622,15 @@ File `src/main/resources/META-INF/persistence.xml`, dùng Hibernate ORM và H2 c
 </persistence>
 ```
 
-Dự án phải có Jakarta Persistence API, Hibernate ORM và H2 driver tương thích. `hibernate.*` là cấu hình của Hibernate, không phải thuộc tính chuẩn cho mọi JPA provider.
+The project must include compatible Jakarta Persistence API, Hibernate ORM, and H2 driver dependencies. `hibernate.*` are Hibernate settings, not standard properties across all JPA providers.
 
-Cấu hình `create-drop` có thể xóa dữ liệu thử nghiệm; **không dùng tùy tiện với database thật**. Môi trường production cần schema migration được quản lý và phải tạo sequence `vehicle_id_seq` cùng các bảng tương ứng.
+`create-drop` can wipe test data; **do not use it carelessly with a real database**. Production environments require managed schema migrations creating `vehicle_id_seq` and the corresponding tables.
 
-## 7. Truy vấn đa hình: vì sao SQL có thể cần UNION?
+## 7. Polymorphic queries: why might SQL need UNION?
 
-Đây là điểm khác biệt lớn nhất về hiệu năng và cách vận hành của `TABLE_PER_CLASS`.
+This is the largest difference in performance and operation for `TABLE_PER_CLASS`.
 
-Giả sử query JPQL:
+Suppose the JPQL query:
 
 ```java
 List<Vehicle> vehicles = em.createQuery(
@@ -638,9 +638,9 @@ List<Vehicle> vehicles = em.createQuery(
 ).getResultList();
 ```
 
-Ứng dụng chỉ yêu cầu danh sách `Vehicle`, nhưng dữ liệu thực tế nằm ở **hai bảng không có bảng cha chung**. Provider cần kết hợp các hàng từ cả `cars` lẫn `motorcycles`.
+The application only requests a list of `Vehicle`, yet actual data lives across **two tables with no shared parent table**. The provider needs to combine rows from both `cars` and `motorcycles`.
 
-Một SQL minh họa về mặt ý tưởng:
+A conceptual illustrative SQL:
 
 ```sql
 SELECT x.id,
@@ -673,16 +673,16 @@ FROM (
 ) x;
 ```
 
-**Đây không phải SQL cố định mà JPA cam kết phát ra.** Hibernate có thể tạo một dạng subquery UNION với mã phân biệt loại tổng hợp; provider khác có thể dùng cách khác. Ví dụ cho thấy logic cần thiết:
+**This is not fixed SQL that JPA guarantees to emit.** Hibernate may generate a UNION subquery with a synthetic type-discriminating code; other providers may use another approach. The example shows the required logic:
 
-1. Cột chung xuất hiện ở cả hai nhánh query.
-2. Cột riêng của Car không tồn tại trong bảng Motorcycle, nên nhánh Motorcycle có thể đưa giá trị `NULL` được cast sang kiểu phù hợp.
-3. Provider cần biết mỗi hàng đại diện `Car` hay `Motorcycle` để tạo đúng object.
-4. `UNION ALL` chỉ kết hợp hàng mà không tự loại trùng; cách lựa chọn `UNION`/`UNION ALL` tùy implementation và ngữ nghĩa SQL được provider đảm bảo.
+1. Shared columns appear in both query branches.
+2. A Car-specific column does not exist in the Motorcycle table, so the Motorcycle branch can supply a `NULL` cast to the matching type.
+3. The provider needs to know whether each row represents a `Car` or a `Motorcycle` to instantiate the right object.
+4. `UNION ALL` combines rows without deduplicating; choosing `UNION`/`UNION ALL` depends on the implementation and SQL semantics guaranteed by the provider.
 
-### 7.1. Đọc subtype trực tiếp thường đơn giản hơn
+### 7.1. Reading subtypes directly is usually simpler
 
-Nếu use case chỉ cần Car, hãy truy vấn đúng entity subtype:
+If a use case only needs Cars, query the subtype entity directly:
 
 ```java
 List<Car> cars = em.createQuery(
@@ -693,9 +693,9 @@ List<Car> cars = em.createQuery(
 .getResultList();
 ```
 
-Với schema ví dụ, provider thường chỉ cần truy cập bảng `cars` vì không phải tìm Motorcycle. Đây là lợi thế của `TABLE_PER_CLASS` khi **đường đọc chủ yếu theo từng subtype cụ thể**.
+With the sample schema, the provider usually only accesses the `cars` table because it does not have to search Motorcycles. This is the advantage of `TABLE_PER_CLASS` when **read paths are primarily per specific subtype**.
 
-### 7.2. Query root với điều kiện chung
+### 7.2. Root query with a shared condition
 
 ```java
 List<Vehicle> matches = em.createQuery(
@@ -707,18 +707,18 @@ List<Vehicle> matches = em.createQuery(
 .getResultList();
 ```
 
-Dù dữ liệu phù hợp hiện chỉ nằm trong bảng Car, query gõ kiểu root có thể vẫn phải thực hiện một kế hoạch kết hợp dữ liệu các bảng. Provider/optimizer có thể đẩy predicate hoặc loại nhánh trong một số điều kiện, nhưng **không nên mặc định** rằng SQL chỉ đọc một bảng chỉ vì prefix trông giống một subtype.
+Even if matching rows currently reside only in the Car table, a root-typed query may still have to execute a plan combining table data. The provider/optimizer may push down predicates or prune branches under some conditions, yet **you should not assume** SQL will only read one table merely because the prefix looks like a subtype.
 
-Nếu nghiệp vụ biết chắc subtype cần tìm, truy vấn trực tiếp theo subtype có thể đơn giản và dễ tối ưu hơn.
+If the domain knows for sure which subtype is sought, querying by subtype directly can be simpler and easier to optimize.
 
-### 7.3. TYPE và TREAT trong JPQL
+### 7.3. TYPE and TREAT in JPQL
 
-JPQL có các công cụ phục vụ truy vấn hệ phân cấp:
+JPQL has tools for querying hierarchies:
 
-- `TYPE(v)` biểu diễn kiểu entity của object trong query.
-- `TREAT(...)` cho phép diễn đạt truy cập thuộc tính của subtype khi đang dùng biến ở kiểu cha, theo cú pháp và hỗ trợ của provider.
+- `TYPE(v)` represents the entity type of the object in the query.
+- `TREAT(...)` allows expressing access to subtype attributes when using a parent-typed variable, subject to provider syntax and support.
 
-Ví dụ lọc theo loại:
+Example filtering by type:
 
 ```java
 List<Vehicle> carsOnly = em.createQuery(
@@ -727,7 +727,7 @@ List<Vehicle> carsOnly = em.createQuery(
 ).getResultList();
 ```
 
-Với thuộc tính chuyên biệt của Car, một cách rõ ràng và thường dễ tối ưu là truy vấn trực tiếp:
+For Car-specific attributes, a clearer and usually easier-to-optimize approach is querying directly:
 
 ```java
 List<Car> familyCars = em.createQuery(
@@ -738,11 +738,11 @@ List<Car> familyCars = em.createQuery(
 .getResultList();
 ```
 
-Các truy vấn dùng `TYPE` hoặc `TREAT` trên `TABLE_PER_CLASS` có thể được provider chuyển thành SQL phức tạp hoặc bị giới hạn ở một số trường hợp. Khi query đa hình là đường quan trọng, hãy kiểm tra cú pháp JPQL và SQL sinh ra trên đúng phiên bản provider.
+Queries using `TYPE` or `TREAT` on `TABLE_PER_CLASS` may be translated into complex SQL by the provider or face limitations in some cases. When polymorphic queries are a critical path, inspect the JPQL syntax and generated SQL on the exact provider version.
 
-### 7.4. ORDER BY, GROUP BY và phân trang trên query đa hình
+### 7.4. ORDER BY, GROUP BY, and pagination on polymorphic queries
 
-Khi query các subtype cùng lúc:
+When querying subtypes together:
 
 ```java
 List<Vehicle> page = em.createQuery(
@@ -754,13 +754,13 @@ List<Vehicle> page = em.createQuery(
 .getResultList();
 ```
 
-Provider có thể cần sắp xếp một tập dữ liệu kết hợp từ nhiều bảng rồi mới chọn trang. Nếu hệ thống có hàng triệu Vehicle phân bổ qua nhiều bảng, việc phân trang đa hình có thể tốn tài nguyên hơn so với phân trang trên một bảng có index phù hợp.
+The provider may have to sort a combined dataset across multiple tables before slicing the page. If the system has millions of Vehicles distributed across many tables, polymorphic pagination can consume more resources than paginating over a single properly indexed table.
 
-Các thao tác aggregate như `count(v)`, `group by` hoặc lọc theo field chung cũng có thể yêu cầu tổng hợp qua nhiều bảng. Hãy quan sát query plan của SQL thực tế, không dự đoán hiệu năng chỉ từ cú pháp JPQL ngắn.
+Aggregate operations such as `count(v)`, `group by`, or filtering by shared fields may also require aggregating across multiple tables. Inspect the query plan of the actual SQL rather than predicting performance solely from short JPQL syntax.
 
-## 8. Cơ chế sinh ID: vì sao phải đặc biệt cẩn thận?
+## 8. ID generation mechanism: why must you be especially careful?
 
-Giả sử mỗi bảng tự tăng ID riêng bằng IDENTITY:
+Suppose each table auto-increments its own ID using IDENTITY:
 
 ```text
 cars
@@ -772,13 +772,13 @@ motorcycles
   id=2 -> Motorcycle B
 ```
 
-Từng bảng có PK hợp lệ, nhưng trong một hệ phân cấp entity đa hình, `Vehicle#1` **không còn là một định danh đủ rõ ràng** nếu loại concrete không được xét cùng. Điều này gây khó cho polymorphic identity, lookup và những association tới root.
+Each table has a valid PK, yet within a polymorphic entity hierarchy, `Vehicle#1` **is no longer a clear enough identifier** unless the concrete type is also considered. This creates trouble for polymorphic identity, lookups, and associations to the root.
 
-Với Hibernate và chiến lược table-per-class/union-subclass, **identity generator trên từng bảng thường không phù hợp** vì ID cần được xử lý trên toàn hệ phân cấp. Nhiều cấu hình Hibernate từ chối dùng `GenerationType.IDENTITY` cho kiểu inheritance này.
+With Hibernate and table-per-class/union-subclass, **per-table identity generators are usually unsuitable** because IDs need to be handled across the entire hierarchy. Many Hibernate configurations reject `GenerationType.IDENTITY` for this inheritance type.
 
-### 8.1. Dùng một sequence chung
+### 8.1. Using a shared sequence
 
-Trong ví dụ chính:
+In the main example:
 
 ```java
 @SequenceGenerator(
@@ -793,7 +793,7 @@ Trong ví dụ chính:
 private Long id;
 ```
 
-Các subtype cùng xin ID từ `vehicle_id_seq`:
+Subtypes request IDs together from `vehicle_id_seq`:
 
 ```text
 vehicle_id_seq
@@ -804,19 +804,19 @@ vehicle_id_seq
     +-- Motorcycle -> id=4
 ```
 
-Dải ID cấp ra là chung, nên một ID không bị cấp hai lần cho hai subtype trong quá trình cấp phát bình thường theo cấu hình này.
+The generated ID range is shared, so an ID is not issued twice to two subtypes during normal allocation under this configuration.
 
-**Giới hạn quan trọng:** sequence chung giúp tổ chức việc cấp khóa nhưng **không tự tạo một database UNIQUE constraint xuyên hai bảng**. Nếu dữ liệu được import thủ công, sửa ID ngoài ứng dụng hoặc nhiều hệ thống dùng generator khác nhau, vẫn có nguy cơ hai bảng chứa cùng ID. Cần chính sách nhất quán cho tất cả đường ghi.
+**Important limitation:** a shared sequence organizes key assignment but **does not automatically create a database UNIQUE constraint across two tables**. If data is imported manually, IDs are edited outside the application, or multiple systems use different generators, there is still a risk of two tables containing the same ID. Enforce a consistent policy across all write paths.
 
-### 8.2. allocationSize và schema sequence
+### 8.2. allocationSize and sequence schema
 
-`allocationSize` là cấu hình cấp phát khóa ở phía JPA. Khi dùng `allocationSize > 1`, provider có thể áp dụng thuật toán tối ưu cấp ID theo nhóm. Cách phối hợp giữa cấu hình generator và increment của database phụ thuộc provider/phiên bản, và không nên đoán chỉ từ một thuộc tính.
+`allocationSize` is a key-allocation setting on the JPA side. When `allocationSize > 1`, the provider can apply a pooled ID allocation optimization algorithm. Coordination between generator settings and database increment depends on the provider/version and should not be guessed from a single attribute.
 
-Với bài học, `allocationSize = 1` và sequence tăng từng đơn vị giúp dễ theo dõi. Nếu ứng dụng ghi hàng loạt, có thể chọn cấu hình cấp phát lớn hơn, nhưng cần tạo/migrate sequence tương thích và đo SQL thực tế.
+For the lesson, `allocationSize = 1` and a sequence incrementing by 1 makes tracing easy. If the app writes in bulk, you can pick a larger allocation size, provided you create/migrate a compatible sequence and measure actual SQL.
 
-### 8.3. ID do ứng dụng cấp cũng là lựa chọn
+### 8.3. Application-assigned IDs are also an option
 
-Một thiết kế khác là cấp khóa bất biến ngay khi tạo object, ví dụ UUID:
+Another design is assigning an immutable key at object creation, such as UUID:
 
 ```java
 @Id
@@ -824,17 +824,17 @@ Một thiết kế khác là cấp khóa bất biến ngay khi tạo object, ví
 private UUID id;
 ```
 
-Nếu ứng dụng cấp UUID trước khi persist và bảo đảm không thay đổi, định danh ít phụ thuộc database. Tuy nhiên, phải thiết kế constructor/factory, độ dài/kiểu cột, index, cách truyền ID và xử lý dữ liệu cũ tương ứng. Không được vừa tự gán ID vừa giữ cấu hình `@GeneratedValue(strategy=IDENTITY)` rồi giả định provider sẽ chấp nhận.
+If the application assigns a UUID before persist and guarantees immutability, identity depends less on the database. However, you must design constructors/factories, column lengths/types, indexes, ID passing, and legacy data handling accordingly. Never assign an ID manually while keeping `@GeneratedValue(strategy=IDENTITY)` and assuming the provider will accept it.
 
-### 8.4. Vì sao không dựa mù quáng vào AUTO?
+### 8.4. Why not blindly rely on AUTO?
 
-`GenerationType.AUTO` để provider chọn cách sinh khóa phù hợp. Với `TABLE_PER_CLASS`, lựa chọn thực tế có thể phụ thuộc dialect/provider, và không nên giả định nó sẽ dùng shared sequence theo mong muốn của hệ thống.
+`GenerationType.AUTO` lets the provider pick a suitable key generation method. With `TABLE_PER_CLASS`, the actual choice can depend on dialect/provider, and you should not assume it will use a shared sequence as desired by the system.
 
-Nếu dải ID chung là một ràng buộc kiến trúc, khai báo generator rõ ràng và kiểm tra schema sẽ dễ kiểm soát hơn.
+If a shared ID range is an architectural constraint, declaring the generator explicitly and checking the schema makes control much easier.
 
-## 9. EntityManager quản lý identity và lifecycle ra sao?
+## 9. How does EntityManager manage identity and lifecycle?
 
-Dù mỗi subtype lưu ở bảng riêng, `Car` và `Motorcycle` vẫn là entity JPA. Chúng tuân theo các trạng thái persistence thông thường:
+Even though each subtype is stored in its own table, `Car` and `Motorcycle` are still JPA entities. They follow standard persistence states:
 
 ```text
 new/transient
@@ -845,29 +845,29 @@ managed
     |
     | flush / commit
     v
-dữ liệu nằm trong bảng concrete
+data resides in concrete table
     |
     | em.detach(...) / em.close()
     v
 detached
 ```
 
-### 9.1. Tìm theo subtype
+### 9.1. Finding by subtype
 
 ```java
 Car car = em.find(Car.class, carId);
 Motorcycle motorcycle = em.find(Motorcycle.class, motorcycleId);
 ```
 
-Đây là các lookup rõ loại entity, thường có thể dùng trực tiếp bảng subtype tương ứng.
+These are lookups with a known entity type, typically able to directly query the corresponding subtype table.
 
-### 9.2. Tìm qua kiểu cha
+### 9.2. Finding via parent type
 
-Khi dùng kiểu cha entity `Vehicle`, provider hỗ trợ TABLE_PER_CLASS có thể thực hiện query/lookup đa hình. Nhưng vì các hàng ở nhiều bảng, truy xuất theo root thường phức tạp hơn. Đừng dựa vào một tên bảng `vehicles` không tồn tại.
+When using the parent entity type `Vehicle`, providers supporting TABLE_PER_CLASS can perform polymorphic queries/lookups. Because rows reside across multiple tables, lookups via the root are generally more complex. Do not rely on a non-existent `vehicles` table name.
 
-Trong ứng dụng, nếu đã biết subtype từ nghiệp vụ hoặc API, dùng `em.find(Car.class, id)` có thể đơn giản hơn việc cần phân giải subtype qua root.
+In the application, if the subtype is already known from business logic or the API, calling `em.find(Car.class, id)` can be simpler than resolving the subtype via the root.
 
-### 9.3. Cập nhật thuộc tính inherited
+### 9.3. Updating inherited attributes
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -890,7 +890,7 @@ try {
 }
 ```
 
-`rename` được định nghĩa trong `Vehicle`, nhưng SQL sẽ cập nhật **bảng `cars`**:
+`rename` is defined in `Vehicle`, yet the SQL updates the **`cars` table**:
 
 ```sql
 UPDATE cars
@@ -898,9 +898,9 @@ SET display_name = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-SQL này minh họa ngữ nghĩa optimistic locking; cú pháp thực tế, thứ tự field và giá trị version tùy provider. `@Version` đặt ở lớp cha nhưng cột version hiện diện trong từng bảng concrete.
+This SQL illustrates optimistic locking semantics; actual syntax, field order, and version values depend on the provider. `@Version` is placed on the parent class, yet the version column is present in each concrete table.
 
-### 9.4. Xóa một subtype
+### 9.4. Deleting a subtype
 
 ```java
 Car car = em.find(Car.class, carId);
@@ -910,33 +910,33 @@ if (car != null) {
 }
 ```
 
-Sau flush/commit thành công, hàng tương ứng ở `cars` bị xóa. Không có hàng cha trong `vehicles` phải xóa cùng. Tuy nhiên, các FK/association khác có thể ngăn việc xóa nếu còn tham chiếu và không có chính sách cascade phù hợp.
+After successful flush/commit, the corresponding row in `cars` is deleted. There is no parent row in `vehicles` to delete alongside it. However, other FKs/associations may block deletion if references still exist without an appropriate cascade policy.
 
-### 9.5. Không dùng chuyển kiểu Java để “đổi subtype” của một hàng
+### 9.5. Do not use Java casting to "change subtype" of a row
 
-Ví dụ ứng dụng muốn chuyển một chiếc Car thành Motorcycle. Đây **không phải** một thao tác cập nhật field đơn giản:
+Suppose the application wants to turn a Car into a Motorcycle. This **is not** a simple field update operation:
 
 ```java
 Vehicle vehicle = em.find(Car.class, id);
 
-// Không thể biến instance Car đang managed
-// thành instance Motorcycle chỉ bằng cast hoặc setter.
+// Cannot turn a managed Car instance
+// into a Motorcycle instance just via cast or setter.
 ```
 
-Trong TABLE_PER_CLASS, hai loại có **bảng khác nhau**. Nếu nghiệp vụ thực sự cho phép thay loại, thường phải thiết kế một quy trình tạo entity loại mới, chuyển dữ liệu và liên kết, xử lý identity/history và xóa/khóa entity cũ theo transaction. Điều này khác với đổi một thuộc tính như `displayName`.
+In TABLE_PER_CLASS, the two types have **different tables**. If the business truly permits changing types, you usually must design a workflow to create a new entity of the new type, migrate data and links, handle identity/history, and delete/lock the old entity within a transaction. This differs from changing an attribute like `displayName`.
 
-## 10. Association trỏ tới kiểu cha: hạn chế về foreign key
+## 10. Associations pointing to the parent type: foreign key limitations
 
-Đây là một trong những vấn đề khó nhất của `TABLE_PER_CLASS`.
+This is one of the hardest problems of `TABLE_PER_CLASS`.
 
-Giả sử muốn thêm entity `MaintenanceRecord` với một thuộc tính:
+Suppose you want to add a `MaintenanceRecord` entity with an attribute:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 private Vehicle vehicle;
 ```
 
-Về domain, điều này hợp lý: một bản ghi bảo trì có thể thuộc Car **hoặc** Motorcycle. Nhưng về database, cột `maintenance_records.vehicle_id` phải tham chiếu bảng nào?
+In the domain, this makes sense: a maintenance record can belong to a Car **or** a Motorcycle. But in the database, which table must the `maintenance_records.vehicle_id` column reference?
 
 ```text
 maintenance_records.vehicle_id
@@ -946,82 +946,82 @@ maintenance_records.vehicle_id
        +----> motorcycles.id   ?
 ```
 
-RDBMS thường yêu cầu một constraint `FOREIGN KEY` trỏ đến **một bảng đích xác định**. Không có bảng `vehicles` chung để một FK tiêu chuẩn tham chiếu tất cả subtype.
+RDBMSs normally require a `FOREIGN KEY` constraint to point to **one specific target table**. There is no shared `vehicles` table for a standard FK to reference all subtypes.
 
-### 10.1. Hệ quả thực tế
+### 10.1. Practical consequences
 
-- Một association đa hình đến root có thể được provider hỗ trợ về mặt ORM, nhưng **ràng buộc FK database chuẩn** đến nhiều bảng concrete không thể diễn đạt như một FK đơn giản.
-- Hibernate hoặc provider khác có thể dùng SQL phức tạp, union hoặc chiến lược riêng cho association đa hình.
-- Tự tạo bảng có cột `vehicle_id` mà không có FK kiểm chứng loại đích sẽ làm giảm mức bảo đảm toàn vẹn tham chiếu.
-- Nếu các bảng subtype dùng ID trùng nhau, một cột `vehicle_id` đơn càng mơ hồ.
-- Một mô hình cần rất nhiều association đến root thường không phù hợp với TABLE_PER_CLASS bằng một mô hình có **bảng cha dùng chung**.
+- A polymorphic association to the root may be supported by the provider at the ORM level, yet a **standard database FK constraint** to multiple concrete tables cannot be expressed as a simple FK.
+- Hibernate or other providers may use complex SQL, unions, or proprietary strategies for polymorphic associations.
+- Manually creating a table with a `vehicle_id` column without a FK validating the target type weakens referential integrity guarantees.
+- If subtype tables use overlapping IDs, a single `vehicle_id` column becomes even more ambiguous.
+- A model needing many associations to the root generally fits TABLE_PER_CLASS less well than a model with a **shared parent table**.
 
-### 10.2. Các phương án thiết kế
+### 10.2. Design options
 
-**Phương án A — Chuyển sang JOINED**
+**Option A — Switch to JOINED**
 
-Giữ một bảng `vehicles` chứa ID chung, để các bảng như `maintenance_records` có thể FK đến `vehicles(id)`. Các subtype lưu field riêng trong bảng con.
+Keep a `vehicles` table holding shared IDs so tables like `maintenance_records` can FK to `vehicles(id)`. Subtypes store their own fields in child tables.
 
-**Phương án B — Chuyển sang SINGLE_TABLE**
+**Option B — Switch to SINGLE_TABLE**
 
-Toàn bộ Vehicle nằm trong một bảng có discriminator. FK đơn trỏ tới `vehicles(id)`, nhưng bảng có các cột chỉ thích hợp với từng subtype.
+All Vehicles reside in one table with a discriminator. A single FK points to `vehicles(id)`, though the table has columns relevant only to individual subtypes.
 
-**Phương án C — Quan hệ theo subtype cụ thể**
+**Option C — Relationship to a specific subtype**
 
-Nếu MaintenanceRecord chỉ áp dụng cho Car, khai báo `@ManyToOne Car` và FK đến `cars(id)`. Không cần đa hình khi nghiệp vụ chỉ cần một subtype.
+If MaintenanceRecord only applies to Car, declare `@ManyToOne Car` and FK to `cars(id)`. Do not use polymorphism when the domain only needs one subtype.
 
-**Phương án D — Mô hình tham chiếu riêng có kiểm soát**
+**Option D — Controlled custom reference model**
 
-Nếu buộc giữ các bảng concrete, ứng dụng có thể dùng một bảng registry chung cho identity, hoặc cơ chế polymorphic reference riêng của provider. Phương án này yêu cầu thiết kế transaction/constraint và thường kém portable; không nên chọn chỉ để tránh thay đổi inheritance strategy.
+If forced to keep separate concrete tables, the application can use a shared identity registry table, or a provider-specific polymorphic reference mechanism. This option requires designing transactions/constraints and is usually less portable; do not choose it just to avoid changing the inheritance strategy.
 
-**Nguyên tắc:** nếu DB-level FK từ nhiều module đến một superclass là yêu cầu quan trọng, `JOINED` hoặc `SINGLE_TABLE` thường thuận tiện hơn `TABLE_PER_CLASS`.
+**Principle:** if DB-level FKs from multiple modules to a superclass are an important requirement, `JOINED` or `SINGLE_TABLE` is usually more convenient than `TABLE_PER_CLASS`.
 
-## 11. So sánh ba chiến lược kế thừa entity JPA
+## 11. Comparing the three JPA entity inheritance strategies
 
-JPA thường trình bày ba chiến lược chính:
+JPA typically presents three main strategies:
 
 - `InheritanceType.SINGLE_TABLE`
 - `InheritanceType.JOINED`
 - `InheritanceType.TABLE_PER_CLASS`
 
-| Tiêu chí | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Criterion | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Số bảng của hierarchy | Một bảng | Bảng cha + bảng con | Mỗi concrete entity một bảng |
-| Dữ liệu field chung | Một lần trong bảng chung | Một lần trong bảng cha | Lặp ở mỗi bảng concrete |
-| Dữ liệu field riêng | Cột subtype trong bảng chung | Bảng subtype | Bảng subtype |
-| Phân biệt subtype | Discriminator | JOIN/metadata, tùy mapping | Bảng concrete/UNION |
-| Đọc một subtype | Thường một bảng | Thường JOIN cha + con | Thường một bảng concrete |
-| Đọc đa hình trên root | Thường một bảng | Có thể cần JOIN các subtype | Thường phải kết hợp nhiều bảng/UNION |
-| Cột không áp dụng cho subtype khác | Có thể nhiều cột NULL | Ít cột không áp dụng | Không cần cột subtype khác |
-| Thêm field chung | Một bảng | Một bảng cha | Mọi bảng concrete |
-| FK từ bảng khác đến root | Thuận tiện | Thuận tiện | Khó có FK chuẩn đến nhiều bảng |
-| Global UNIQUE trên field chung | Dễ đặt ở một bảng | Dễ đặt ở bảng cha | Không tự bảo đảm xuyên bảng |
-| Nguy cơ SQL đa hình phức tạp | Thường thấp | Trung bình, tùy hierarchy | Cao hơn khi nhiều subtype |
-| Khi phù hợp | Đọc đa hình thường xuyên; chấp nhận cột phân loại | Cần chuẩn hóa và FK root rõ ràng | Subtype tương đối độc lập, đọc theo subtype |
+| Number of tables in hierarchy | One table | Parent table + child tables | One table per concrete entity |
+| Shared field data | Once in shared table | Once in parent table | Repeated in each concrete table |
+| Specific field data | Subtype columns in shared table | Subtype table | Subtype table |
+| Subtype distinction | Discriminator | JOIN/metadata, depending on mapping | Concrete table/UNION |
+| Reading one subtype | Usually one table | Usually JOIN parent + child | Usually one concrete table |
+| Polymorphic read on root | Usually one table | May need JOINing subtypes | Usually must combine multiple tables/UNION |
+| Columns inapplicable to other subtypes | Potentially many NULL columns | Few inapplicable columns | No columns from other subtypes needed |
+| Adding a shared field | One table | One parent table | Every concrete table |
+| FK from another table to root | Convenient | Convenient | Hard to have standard FK to multiple tables |
+| Global UNIQUE on shared field | Easy to place on one table | Easy to place on parent table | Not automatically guaranteed cross-table |
+| Risk of complex polymorphic SQL | Usually low | Moderate, depending on hierarchy | Higher with many subtypes |
+| When suitable | Frequent polymorphic reads; classification columns acceptable | Need normalization and clear root FKs | Relatively independent subtypes, subtype-focused reads |
 
-### 11.1. Khi nào chọn SINGLE_TABLE?
+### 11.1. When to choose SINGLE_TABLE?
 
-Phù hợp khi truy vấn đa hình rất thường xuyên và muốn một bảng dữ liệu chính. Ví dụ nhiều loại thông báo cùng được hiển thị trong một timeline.
+Suitable when polymorphic queries are very frequent and a single primary data table is desired. For instance, multiple notification types displayed together in one timeline.
 
-Đổi lại, các cột chỉ dành cho subtype có thể phải để nullable, và constraint đặc thù từng subtype cần được thiết kế cẩn thận.
+In return, subtype-only columns may need to remain nullable, and subtype-specific constraints need careful design.
 
-### 11.2. Khi nào chọn JOINED?
+### 11.2. When to choose JOINED?
 
-Phù hợp khi domain có identity chung rõ ràng, nhiều association trỏ đến root và muốn chuẩn hóa các field chung. Một bảng root hỗ trợ constraint và FK chung.
+Suitable when the domain has clear shared identity, many associations pointing to the root, and normalized shared fields are desired. One root table supports shared constraints and FKs.
 
-Đổi lại, đọc đầy đủ subtype thường cần JOIN, và hierarchy sâu có thể tạo truy vấn phức tạp.
+In return, reading a full subtype usually needs a JOIN, and deep hierarchies can create complex queries.
 
-### 11.3. Khi nào chọn TABLE_PER_CLASS?
+### 11.3. When to choose TABLE_PER_CLASS?
 
-Phù hợp hơn khi các subtype tương đối độc lập, có nhu cầu truy vấn cụ thể theo loại cao, ít association đa hình đến root, và việc lặp cấu trúc cột chung được chấp nhận.
+Better suited when subtypes are relatively independent, demand for type-specific queries is high, polymorphic associations to the root are few, and duplicating shared column structures is acceptable.
 
-Đổi lại, các query trên root có thể cần UNION nhiều bảng, migration field chung phải áp dụng nhiều lần và constraint cross-table khó biểu diễn.
+In return, root queries may require UNIONing multiple tables, migrations of shared fields must apply multiple times, and cross-table constraints are hard to express.
 
-**Không có chiến lược tối ưu trong mọi bối cảnh.** Sự lựa chọn phụ thuộc cách dữ liệu được truy cập và những ràng buộc phải bảo đảm ở database.
+**No strategy is optimal in every context.** The choice depends on how data is accessed and which constraints must be guaranteed at the database layer.
 
-## 12. TABLE_PER_CLASS khác @MappedSuperclass
+## 12. TABLE_PER_CLASS differs from @MappedSuperclass
 
-Hai mô hình có thể tạo **các bảng concrete chứa cột chung**, nhưng semantics JPA rất khác.
+Both models can produce **concrete tables containing shared columns**, yet JPA semantics differ greatly.
 
 ### 12.1. @MappedSuperclass
 
@@ -1048,12 +1048,12 @@ public class Motorcycle extends VehicleBase {
 }
 ```
 
-`VehicleBase` là nơi chia sẻ metadata mapping và code, **không phải một entity type**. Do đó:
+`VehicleBase` is a place to share mapping metadata and code, **not an entity type**. Consequently:
 
-- Không query `select v from VehicleBase v` như query một entity root.
-- Không dùng `EntityManager.find(VehicleBase.class, id)` như tìm một entity.
-- Không có entity inheritance polymorphism chuẩn của JPA trên VehicleBase.
-- Việc có hai bảng cùng cột `id`/`assetCode` chỉ là tái sử dụng mapping.
+- Cannot query `select v from VehicleBase v` like querying a root entity.
+- Cannot use `EntityManager.find(VehicleBase.class, id)` like finding an entity.
+- No standard JPA entity inheritance polymorphism on VehicleBase.
+- Having two tables sharing `id`/`assetCode` columns is merely mapping reuse.
 
 ### 12.2. @Entity + TABLE_PER_CLASS
 
@@ -1066,29 +1066,29 @@ public abstract class Vehicle {
 }
 ```
 
-`Vehicle` là một **entity root** và các subtype thuộc cùng hệ phân cấp entity. Provider có thể triển khai truy vấn polymorphic trên root bằng cách kết hợp các bảng concrete.
+`Vehicle` is an **entity root** and subtypes belong to the same entity hierarchy. The provider can execute polymorphic queries on the root by combining concrete tables.
 
-| Câu hỏi | @MappedSuperclass | TABLE_PER_CLASS với @Entity root |
+| Question | @MappedSuperclass | TABLE_PER_CLASS with @Entity root |
 |---|---|---|
-| Lớp cha là entity? | Không | Có |
-| Có kế thừa field mapping? | Có | Có |
-| Có bảng riêng cho abstract root? | Không | Thường không |
-| Query root polymorphic? | Không | Có theo hỗ trợ của provider |
-| Association đến root như entity target? | Không | Có thể ánh xạ ORM nhưng FK database khó |
-| Có chiến lược entity inheritance? | Không | Có |
+| Is the parent class an entity? | No | Yes |
+| Are field mappings inherited? | Yes | Yes |
+| Does an abstract root have its own table? | No | Usually no |
+| Polymorphic root queries? | No | Yes, per provider support |
+| Associations to root as entity target? | No | Mappable in ORM, though DB FKs are difficult |
+| Has an entity inheritance strategy? | No | Yes |
 
-Nếu chỉ muốn **tái sử dụng field** mà không cần kiểu root đa hình, `@MappedSuperclass` thường đơn giản hơn. Nếu cần root thật sự tham gia JPQL hoặc mô hình association, phải dùng entity hierarchy; khi đó vẫn cần chọn inheritance strategy phù hợp.
+If you only want to **reuse fields** without needing a polymorphic root type, `@MappedSuperclass` is usually simpler. If you need a real root participating in JPQL or association models, you must use an entity hierarchy and still choose the right inheritance strategy.
 
-## 13. Discriminator và TYPE: không nhầm với SINGLE_TABLE
+## 13. Discriminator and TYPE: do not confuse with SINGLE_TABLE
 
-Với `SINGLE_TABLE`, discriminator column giúp phân biệt hàng thuộc subtype nào trong **một bảng chung**:
+With `SINGLE_TABLE`, a discriminator column distinguishes which subtype a row belongs to within **one shared table**:
 
 ```text
 vehicles:
   id | dtype | asset_code | seat_count | engine_cc
 ```
 
-Với `TABLE_PER_CLASS`:
+With `TABLE_PER_CLASS`:
 
 ```text
 cars:
@@ -1098,15 +1098,15 @@ motorcycles:
   id | asset_code | engine_cc
 ```
 
-Loại entity thường được biết từ **bảng concrete chứa hàng**, không nhất thiết cần một cột discriminator vật lý.
+The entity type is usually known from the **concrete table holding the row**, so a physical discriminator column is not strictly required.
 
-Provider có thể tạo **cột phân biệt loại tổng hợp trong SQL UNION** để dựng đúng instance Java; cột này không đồng nghĩa một cột `dtype` tồn tại trong mỗi bảng. Vì vậy, không nên mặc định phải đặt `@DiscriminatorColumn` hoặc `@DiscriminatorValue` giống cách thiết kế SINGLE_TABLE.
+The provider can generate a **synthetic type-discriminating column in SQL UNION** to instantiate the right Java class; this column does not imply a `dtype` column exists in each table. Thus, do not assume you must place `@DiscriminatorColumn` or `@DiscriminatorValue` the same way as in a SINGLE_TABLE design.
 
-Nếu đang chuyển một hierarchy cũ từ SINGLE_TABLE sang TABLE_PER_CLASS, cần xem xét lại DDL, dữ liệu discriminator, cách migrates rows và SQL truy vấn, chứ không chỉ đổi giá trị enum trong `@Inheritance`.
+If migrating an old hierarchy from SINGLE_TABLE to TABLE_PER_CLASS, you must review DDL, discriminator data, how rows migrate, and query SQL, rather than merely changing the enum value in `@Inheritance`.
 
-## 14. Ảnh hưởng đến hiệu năng
+## 14. Performance implications
 
-### 14.1. Ưu điểm: truy vấn cụ thể theo subtype
+### 14.1. Advantage: subtype-specific queries
 
 ```java
 List<Car> cars = em.createQuery(
@@ -1114,11 +1114,11 @@ List<Car> cars = em.createQuery(
 ).getResultList();
 ```
 
-Nếu phần lớn request chỉ liên quan `Car`, việc đọc bảng `cars` với đầy đủ cột thường đơn giản. Không cần JOIN với bảng cha để lấy `assetCode`, `displayName` và `seatCount`.
+If most requests concern only `Car`, reading the `cars` table with all columns is straightforward. No JOIN with a parent table is needed to fetch `assetCode`, `displayName`, and `seatCount`.
 
-### 14.2. Nhược điểm: truy vấn đa hình nhiều nhánh
+### 14.2. Drawback: multi-branch polymorphic queries
 
-Khi subtype tăng từ 2 lên 30:
+When subtypes grow from 2 to 30:
 
 ```text
 select v from Vehicle v
@@ -1128,16 +1128,16 @@ select v from Vehicle v
     +-- trucks
     +-- bicycles
     +-- ...
-    +-- 30 bảng concrete
+    +-- 30 concrete tables
 ```
 
-SQL tổ hợp có thể rất dài, phải cân bằng kiểu dữ liệu giữa các nhánh, và thực hiện sort/aggregate trên tập kết quả hợp nhất. Cộng thêm phân trang, index và concurrency, chi phí query đa hình có thể lớn.
+The combined SQL can become very long, must align data types across branches, and performs sorting/aggregation over the merged result set. Combined with pagination, indexes, and concurrency, polymorphic query costs can be substantial.
 
-Không nhất thiết mỗi query đều tốn như nhau: database optimizer có thể áp dụng predicate pushdown, pruning hoặc các kế hoạch khác tùy điều kiện truy vấn. Nhưng **cấu trúc nhiều bảng là chi phí phải xem xét từ đầu**.
+Not every query necessarily costs the same: the database optimizer may apply predicate pushdown, pruning, or other plans depending on query conditions. Still, **the multi-table structure is a cost to consider upfront**.
 
-### 14.3. Thêm subtype làm thay đổi nhiều truy vấn root
+### 14.3. Adding a subtype alters many root queries
 
-Khi bổ sung:
+When adding:
 
 ```java
 @Entity
@@ -1147,11 +1147,11 @@ public class Truck extends Vehicle {
 }
 ```
 
-provider phải tính đến subtype mới trong các truy vấn polymorphic trên `Vehicle`. Việc thêm bảng `trucks` không chỉ ảnh hưởng code dùng `Truck`, mà còn có thể ảnh hưởng thống kê, query plan và thời gian phản hồi của mọi màn hình truy vấn danh sách Vehicle đa loại.
+the provider must account for the new subtype in polymorphic queries on `Vehicle`. Adding the `trucks` table affects not just code using `Truck`, but can also affect statistics, query plans, and response times of every screen querying mixed Vehicle lists.
 
-### 14.4. Index và thống kê bảng
+### 14.4. Indexes and table statistics
 
-Nếu truy vấn subtype thường tìm theo `assetCode`:
+If subtype queries often search by `assetCode`:
 
 ```sql
 CREATE INDEX idx_cars_asset_code
@@ -1161,36 +1161,36 @@ CREATE INDEX idx_motorcycles_asset_code
     ON motorcycles (asset_code);
 ```
 
-Với TABLE_PER_CLASS, cần cân nhắc index tương tự **trên từng bảng concrete**. Không có một index chung trên bảng root vì bảng root không tồn tại.
+With TABLE_PER_CLASS, similar indexes must be considered **on each concrete table**. There is no single shared index on a root table because no root table exists.
 
-Nếu root query thường sắp xếp theo `displayName`, hãy đo xem index của các bảng con có được optimizer sử dụng hiệu quả trong phép UNION/ORDER BY hay không. Không nên phỏng đoán rằng mỗi bảng có index là query đa hình sẽ luôn nhanh.
+If root queries frequently sort by `displayName`, measure whether child table indexes are used effectively by the optimizer during UNION/ORDER BY. Do not guess that having an index on each table ensures polymorphic queries will always be fast.
 
-### 14.5. Tối ưu bằng cách hỏi use case trước
+### 14.5. Optimize by asking about the use case first
 
-Các câu hỏi quan trọng:
+Important questions:
 
-- 90% truy vấn là `Car` cụ thể hay `Vehicle` đa hình?
-- Bao nhiêu subtype sẽ tồn tại trong vài năm tới?
-- Có thường xuyên thêm field chung vào root không?
-- Có cần phân trang trên hàng triệu record thuộc nhiều subtype không?
-- Có nhiều relation đến superclass từ module khác không?
-- Việc unique mã nghiệp vụ cần được bảo đảm xuyên các bảng không?
-- Database/provider có tạo query plan tốt với UNION không?
+- Are 90% of queries for a specific `Car` or polymorphic `Vehicle`?
+- How many subtypes will exist in the next few years?
+- Are shared fields frequently added to the root?
+- Is pagination over millions of records across multiple subtypes needed?
+- Are there many relations to the superclass from other modules?
+- Must business code uniqueness be guaranteed across tables?
+- Does the database/provider generate good query plans with UNION?
 
-Câu trả lời giúp chọn strategy có cơ sở hơn việc chỉ thấy một bảng subtype dễ đọc rồi quyết định TABLE_PER_CLASS.
+The answers provide a more grounded basis for choosing a strategy than seeing an easy-to-read subtype table and picking TABLE_PER_CLASS.
 
-## 15. Schema migration và khả năng tiến hóa hệ phân cấp
+## 15. Schema migration and hierarchy evolution
 
-### 15.1. Thêm một field ở root
+### 15.1. Adding a field on the root
 
-Giả sử thêm thuộc tính:
+Suppose we add an attribute:
 
 ```java
 @Column(name = "registered_at")
 private LocalDate registeredAt;
 ```
 
-vào `Vehicle`. Với TABLE_PER_CLASS, mọi bảng concrete cần cột `registered_at`:
+to `Vehicle`. With TABLE_PER_CLASS, every concrete table needs the `registered_at` column:
 
 ```sql
 ALTER TABLE cars
@@ -1200,53 +1200,53 @@ ALTER TABLE motorcycles
 ADD COLUMN registered_at DATE;
 ```
 
-Nếu field bắt buộc, migration còn phải backfill dữ liệu cũ trước khi thêm `NOT NULL`, hoặc có default thích hợp. Không thể chỉ thêm cột ở một bảng root không tồn tại.
+If the field is required, the migration must also backfill existing data before adding `NOT NULL`, or supply an appropriate default. You cannot just add a column to a non-existent root table.
 
-### 15.2. Thêm một subtype mới
+### 15.2. Adding a new subtype
 
-Thêm `Truck` sẽ cần:
+Adding `Truck` will require:
 
-1. Tạo class `Truck extends Vehicle` có `@Entity`.
-2. Tạo bảng `trucks` có **tất cả cột chung** từ Vehicle và field riêng của Truck.
-3. Sử dụng **cùng chính sách sinh ID** để không tạo xung đột.
-4. Thêm index/constraint tương thích với các bảng khác.
-5. Cập nhật query, API serialization và business rules nếu có xử lý theo subtype.
-6. Kiểm tra truy vấn JPQL đa hình, vì tập type kết quả được mở rộng.
-7. Kiểm tra schema migration trong mọi môi trường triển khai.
+1. Creating class `Truck extends Vehicle` with `@Entity`.
+2. Creating table `trucks` containing **all shared columns** from Vehicle plus Truck-specific fields.
+3. Using the **same ID generation policy** to avoid collisions.
+4. Adding indexes/constraints compatible with the other tables.
+5. Updating queries, API serialization, and business rules if there is subtype-specific handling.
+6. Verifying polymorphic JPQL queries, as the result type set expands.
+7. Testing schema migrations across all deployment environments.
 
-Nếu ứng dụng dùng schema tự sinh trong môi trường thử nghiệm, vẫn phải hiểu các thay đổi cần thiết ở migration production.
+Even if the application uses auto-generated schemas in test environments, you still need to understand the changes required in production migrations.
 
-### 15.3. Xóa một subtype
+### 15.3. Removing a subtype
 
-Khi một loại Vehicle không còn được hỗ trợ, không được xóa class hoặc bảng ngay nếu vẫn có dữ liệu lịch sử và các association đến nó. Cần quyết định archive, read-only, migration sang subtype khác hoặc mô hình lịch sử riêng.
+When a Vehicle type is no longer supported, do not immediately delete the class or table if historical data and associations to it still exist. Decide whether to archive, make read-only, migrate to another subtype, or use a separate history model.
 
-Điều này nhắc lại rằng inheritance mapping là **quyết định cấu trúc lưu trữ dài hạn**, không chỉ cách giảm trùng lặp code Java.
+This reinforces that inheritance mapping is a **long-term storage structure decision**, not merely a way to reduce Java code duplication.
 
-### 15.4. Đổi inheritance strategy không phải một annotation edit đơn giản
+### 15.4. Changing inheritance strategy is not a simple annotation edit
 
-Ví dụ đổi từ TABLE_PER_CLASS sang JOINED:
+For example, switching from TABLE_PER_CLASS to JOINED:
 
-- Cần tạo bảng `vehicles` và chuyển cột chung từ mỗi bảng concrete vào đó.
-- Cần bảo đảm ID toàn hierarchy nhất quán.
-- Cần tạo PK/FK giữa parent và subtype table.
-- Cần migrate dữ liệu hiện có và các association cũ.
-- Cần kiểm tra tính toàn vẹn, rollback của migration và query performance.
+- Requires creating a `vehicles` table and moving shared columns from each concrete table into it.
+- Requires ensuring IDs across the whole hierarchy are consistent.
+- Requires creating PK/FK between parent and subtype tables.
+- Requires migrating existing data and old associations.
+- Requires testing integrity, migration rollback, and query performance.
 
-Vì thế nên chọn strategy dựa trên hướng phát triển domain, thay vì chỉ dựa trên dữ liệu mẫu rất nhỏ lúc đầu.
+Therefore, choose the strategy based on how the domain will evolve, rather than solely on tiny initial sample data.
 
-## 16. Equality, hashCode và ID trên entity kế thừa
+## 16. Equality, hashCode, and IDs on inherited entities
 
-`Vehicle` là entity, không phải value object. Hai object `Car` có cùng tên không nhất thiết là cùng entity; một `Car` và một `Motorcycle` có cùng `assetCode` cũng không nên mặc nhiên được xem là cùng thực thể.
+`Vehicle` is an entity, not a value object. Two `Car` objects with the same name are not necessarily the same entity; a `Car` and a `Motorcycle` with the same `assetCode` should also not be assumed to be the same entity.
 
-Nếu ứng dụng cần so sánh entity identity qua hai persistence context, `equals()/hashCode()` phải được thiết kế cẩn thận:
+If the application needs to compare entity identity across two persistence contexts, `equals()/hashCode()` must be designed carefully:
 
-- ID do database hoặc sequence cấp có thể ban đầu là `null`.
-- Hai transient entity khác nhau không được coi là bằng nhau chỉ vì cùng `id == null`.
-- Hash không nên thay đổi khi entity đã nằm trong `HashSet`.
-- Phải xử lý **loại entity** nhất quán với hierarchy và proxy của provider.
-- Không đưa association lazy hoặc các field nghiệp vụ mutable vào hash một cách tùy tiện.
+- An ID assigned by a database or sequence may initially be `null`.
+- Two distinct transient entities must not be treated as equal just because both have `id == null`.
+- The hash should not change once an entity is inside a `HashSet`.
+- **Entity type** must be handled consistently with the hierarchy and provider proxies.
+- Do not arbitrarily include lazy associations or mutable business fields in the hash.
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 @Override
@@ -1255,13 +1255,13 @@ public int hashCode() {
 }
 ```
 
-Khi entity mới được thêm vào `Set` trước `persist`, ID thay đổi từ null sang một giá trị, làm hash thay đổi và lookup có thể sai. Với hệ phân cấp, chính sách equality nên xác định **ID có nghĩa trong toàn hierarchy hay trong từng subtype**, đồng thời bảo đảm hợp đồng đối xứng và thống nhất với các proxy.
+When a new entity is added to a `Set` before `persist`, its ID changes from null to a value, changing the hash and potentially breaking lookups. In a hierarchy, equality policy should clarify **whether IDs are meaningful across the entire hierarchy or per subtype**, while ensuring a symmetric contract consistent with proxies.
 
-Không có yêu cầu JPA bắt buộc mọi entity phải override `equals/hashCode`. Nếu chỉ cần identity theo Java reference trong một persistence context, mặc định `Object.equals/hashCode` có thể đủ. Hãy đưa ra lựa chọn dựa trên cách entity được dùng trong Set, Map, detached graph và quan hệ nghiệp vụ.
+There is no JPA mandate that every entity must override `equals/hashCode`. If only Java reference identity within a single persistence context is needed, default `Object.equals/hashCode` may suffice. Make the choice based on how entities are used in Sets, Maps, detached graphs, and business relationships.
 
-## 17. Optimistic locking với @Version được kế thừa
+## 17. Optimistic locking with inherited @Version
 
-Trong ví dụ, `Vehicle` có:
+In the example, `Vehicle` has:
 
 ```java
 @Version
@@ -1269,40 +1269,40 @@ Trong ví dụ, `Vehicle` có:
 private long version;
 ```
 
-Khi một Car được quản lý, `version` của nó nằm trong bảng `cars`. Khi một Motorcycle được quản lý, version nằm trong `motorcycles`. Provider sử dụng version để phát hiện một số cập nhật đồng thời trên cùng entity.
+When a Car is managed, its `version` resides in `cars`. When a Motorcycle is managed, its version resides in `motorcycles`. The provider uses version to detect certain concurrent updates on the same entity.
 
-Ví dụ:
+Example:
 
 ```text
-Transaction A đọc Car#1, version=3
-Transaction B đọc Car#1, version=3
+Transaction A reads Car#1, version=3
+Transaction B reads Car#1, version=3
 
-A đổi displayName, commit -> version=4
+A changes displayName, commits -> version=4
 
-B đổi seatCount, commit
-  -> version đã thay đổi
-  -> có thể nhận OptimisticLockException
+B changes seatCount, commits
+  -> version has changed
+  -> may receive OptimisticLockException
 ```
 
-Điều này tương tự các chiến lược inheritance khác, nhưng cột version **được lặp ở từng bảng concrete**.
+This resembles other inheritance strategies, except the version column **is repeated in each concrete table**.
 
-Nếu hệ thống có các thao tác bulk JPQL/SQL hoặc trigger sửa dữ liệu trực tiếp, hãy nhớ rằng chúng có thể không đi qua toàn bộ cơ chế entity lifecycle và version tracking như một thay đổi managed entity thông thường. Cần chính sách locking phù hợp với các đường ghi đó.
+If the system has bulk JPQL/SQL operations or triggers modifying data directly, remember they may bypass the full entity lifecycle and version tracking of normal managed entity updates. Apply an appropriate locking policy for those write paths.
 
-## 18. Những sai lầm và hiểu nhầm thường gặp
+## 18. Common mistakes and misconceptions
 
-### 18.1. Nghĩ TABLE_PER_CLASS tạo một bảng cha và các bảng con
+### 18.1. Thinking TABLE_PER_CLASS creates a parent table and child tables
 
-Điều đó mô tả `JOINED`, không phải TABLE_PER_CLASS. Với abstract root và mỗi subtype concrete một bảng, root thường không có bảng vật lý.
+That describes `JOINED`, not TABLE_PER_CLASS. With an abstract root and one table per concrete subtype, the root usually has no physical table.
 
-### 18.2. Chỉ đặt @Entity trên lớp con, quên root là entity
+### 18.2. Putting @Entity only on subclasses, forgetting the root is an entity
 
-Nếu muốn query `Vehicle` đa hình, root phải là entity type được ánh xạ. `@MappedSuperclass` chỉ tái sử dụng metadata, không cung cấp entity root cho JPQL.
+If you want to query `Vehicle` polymorphically, the root must be a mapped entity type. `@MappedSuperclass` only reuses metadata and does not provide an entity root for JPQL.
 
-### 18.3. Dùng IDENTITY độc lập trên từng bảng
+### 18.3. Using independent IDENTITY per table
 
-Nếu Car#1 và Motorcycle#1 cùng tồn tại, các luồng xử lý đa hình và association đến Vehicle có thể gặp vấn đề nhận diện. Hibernate TABLE_PER_CLASS thường không phù hợp với identity generator. Chọn cơ chế cấp ID chung như sequence hoặc ID ứng dụng quản lý, rồi kiểm tra schema.
+If both Car#1 and Motorcycle#1 exist, polymorphic workflows and associations to Vehicle can run into identification issues. Hibernate TABLE_PER_CLASS is generally incompatible with identity generators. Choose a shared ID assignment mechanism like a sequence or application-managed ID, and verify the schema.
 
-### 18.4. Quên tạo sequence hoặc dùng sai tên sequence
+### 18.4. Forgetting to create the sequence or using the wrong sequence name
 
 Mapping:
 
@@ -1313,188 +1313,188 @@ Mapping:
 )
 ```
 
-phải khớp một sequence có thể truy cập trong database. `name` là tên generator ở phía JPA, còn `sequenceName` là tên sequence vật lý. Hai thuộc tính không cùng vai trò.
+must match an accessible sequence in the database. `name` is the generator name on the JPA side, whereas `sequenceName` is the physical sequence name. The two attributes do not play the same role.
 
-### 18.5. Tin rằng @Column(unique=true) ở root đảm bảo unique toàn hierarchy
+### 18.5. Believing @Column(unique=true) on the root guarantees hierarchy-wide uniqueness
 
-Với TABLE_PER_CLASS, một unique constraint được tạo ở từng bảng concrete không thể tự bảo đảm uniqueness **giữa các bảng**. Nếu `assetCode` cần unique toàn cục, phải thiết kế cơ chế database khác.
+With TABLE_PER_CLASS, a unique constraint created on each concrete table cannot automatically enforce uniqueness **between tables**. If `assetCode` needs global uniqueness, another database mechanism must be designed.
 
-### 18.6. Cho rằng query root chỉ đọc một bảng
+### 18.6. Assuming root queries read only one table
 
-`select v from Vehicle v` có thể kết hợp nhiều bảng concrete. Khi số subtype tăng, query đa hình có thể đắt hơn query subtype.
+`select v from Vehicle v` may combine multiple concrete tables. As the number of subtypes grows, polymorphic queries can become costlier than subtype queries.
 
-### 18.7. Cho rằng subtype không cần cột inherited
+### 18.7. Assuming subtypes do not need inherited columns
 
-`Car extends Vehicle` thừa kế `assetCode`/`displayName` và các persistent fields, nên bảng `cars` phải chứa cột cho chúng. Nếu migration chỉ tạo `cars(id, seat_count)`, mapping không khớp.
+`Car extends Vehicle` inherits `assetCode`/`displayName` and persistent fields, so the `cars` table must contain columns for them. If a migration only creates `cars(id, seat_count)`, the mapping will not match.
 
-### 18.8. Nghĩ có thể đặt FK chuẩn từ bảng khác đến root mà không có bảng root
+### 18.8. Thinking a standard FK can point from another table to the root without a root table
 
-FK quan hệ truyền thống cần một bảng đích. Khi mỗi subtype nằm ở bảng riêng, không có `vehicles(id)` để tham chiếu. Kiến trúc liên kết đến root phải được xem xét ngay khi chọn strategy.
+Traditional relational FKs need a single target table. When each subtype sits in its own table, there is no `vehicles(id)` to reference. Architecture for links to the root must be evaluated as soon as you choose the strategy.
 
-### 18.9. Dùng @DiscriminatorColumn như thể là SINGLE_TABLE
+### 18.9. Using @DiscriminatorColumn as if it were SINGLE_TABLE
 
-Discriminator là cơ chế quan trọng của SINGLE_TABLE; với TABLE_PER_CLASS, subtype được phân biệt qua bảng và/hoặc SQL tổng hợp do provider tạo. Không tự tạo `dtype` ở mọi bảng chỉ vì có `@Inheritance`.
+Discriminators are a key mechanism of SINGLE_TABLE; with TABLE_PER_CLASS, subtypes are distinguished via tables and/or synthetic SQL generated by the provider. Do not manually create `dtype` in every table just because `@Inheritance` is present.
 
-### 18.10. Không xem xét migration khi thêm field chung
+### 18.10. Overlooking migrations when adding a shared field
 
-Mỗi field chung mới có thể yêu cầu thêm cột ở mọi bảng concrete. Nếu migration thiếu một bảng, query hoặc persist subtype đó có thể lỗi khi truy cập.
+Every new shared field may require adding a column to every concrete table. If a migration misses one table, querying or persisting that subtype can fail when accessing it.
 
-### 18.11. Dùng một query đa hình khổng lồ để phân trang mọi subtype
+### 18.11. Using one giant polymorphic query to paginate all subtypes
 
-UNION, sort và pagination có thể tạo chi phí lớn. Khi workload chủ yếu truy cập subtype cụ thể, truy vấn subtype là lựa chọn dễ tối ưu hơn.
+UNION, sorting, and pagination can incur high overhead. When workloads mainly access specific subtypes, subtype queries are easier to optimize.
 
-### 18.12. Tưởng @Inheritance tự xử lý mọi khác biệt provider
+### 18.12. Assuming @Inheritance handles all provider differences
 
-Các behavior như generated-ID strategy, polymorphic association, JPQL TREAT và SQL UNION có thể khác theo implementation. Hãy kiểm tra khả năng hỗ trợ của provider/version trước khi thiết kế hệ thống phụ thuộc mạnh vào các tính năng này.
+Behaviors such as generated-ID strategies, polymorphic associations, JPQL TREAT, and SQL UNION can differ by implementation. Verify provider/version support before designing a system heavily reliant on these features.
 
-## 19. Thực hành: chứng minh cơ chế TABLE_PER_CLASS trên database
+## 19. Practice: proving TABLE_PER_CLASS behavior on a database
 
-Bài thực hành nên chạy với một JPA provider hỗ trợ strategy, ví dụ Hibernate ORM, trên H2 cho môi trường học hoặc database quan hệ đang dùng trong dự án.
+This lab should be run with a JPA provider supporting the strategy, such as Hibernate ORM, on H2 for learning or the relational database used in your project.
 
-### Phần A — Tạo hierarchy và schema
+### Part A — Creating the hierarchy and schema
 
-1. Tạo `Vehicle` abstract entity có `@Inheritance(TABLE_PER_CLASS)`.
-2. Tạo `Car`, `Motorcycle` với `@Entity` và `@Table` riêng.
-3. Khai báo một sequence chung cho ID.
-4. Tạo migration với bảng `cars`, `motorcycles` và `vehicle_id_seq`.
-5. Bật SQL log ở môi trường học.
-6. Chạy ứng dụng và kiểm tra **không cần bảng `vehicles`** với mô hình abstract root này.
-7. Xem cả hai bảng có `asset_code`, `display_name`, `version`.
+1. Create an abstract `Vehicle` entity with `@Inheritance(TABLE_PER_CLASS)`.
+2. Create `Car` and `Motorcycle` with `@Entity` and separate `@Table`s.
+3. Declare a shared sequence for IDs.
+4. Create a migration with `cars`, `motorcycles`, and `vehicle_id_seq`.
+5. Enable SQL logging in the learning environment.
+6. Run the app and verify **no `vehicles` table is needed** with this abstract root model.
+7. Confirm both tables have `asset_code`, `display_name`, and `version`.
 
-### Phần B — Persist và truy vấn subtype
+### Part B — Persisting and querying subtypes
 
-1. Persist một Car và một Motorcycle trong cùng transaction.
-2. Commit rồi đọc lại ID.
-3. Dùng `em.find(Car.class, carId)`.
-4. Dùng `em.find(Motorcycle.class, motorcycleId)`.
-5. Quan sát bảng nào được truy vấn.
-6. Kiểm tra ID đã cấp từ cùng một nguồn và không bị trùng trong dữ liệu mới tạo.
+1. Persist one Car and one Motorcycle in the same transaction.
+2. Commit and read back the IDs.
+3. Call `em.find(Car.class, carId)`.
+4. Call `em.find(Motorcycle.class, motorcycleId)`.
+5. Observe which tables are queried.
+6. Verify IDs were issued from the same source with no duplicates in newly created data.
 
-### Phần C — Truy vấn đa hình
+### Part C — Polymorphic queries
 
-1. Chạy `select v from Vehicle v`.
-2. Ghi các kiểu Java thực tế được trả về.
-3. Quan sát SQL và tìm các nhánh kết hợp dữ liệu từ `cars`, `motorcycles`.
-4. So sánh với `select c from Car c`.
-5. Thêm điều kiện `where v.assetCode like :prefix` và xem query plan.
-6. Thử sắp xếp/phân trang `order by v.assetCode`, ghi thời gian trên tập dữ liệu đủ lớn.
+1. Run `select v from Vehicle v`.
+2. Record the actual Java types returned.
+3. Inspect the SQL and locate the branches combining data from `cars` and `motorcycles`.
+4. Compare with `select c from Car c`.
+5. Add a condition `where v.assetCode like :prefix` and inspect the query plan.
+6. Try sorting/paginating `order by v.assetCode`, recording timing on a sufficiently large dataset.
 
-### Phần D — Thêm subtype mới
+### Part D — Adding a new subtype
 
-1. Tạo `Truck extends Vehicle` với field `payloadKg`.
-2. Tạo bảng `trucks` chứa tất cả các cột chung và field riêng.
-3. Dùng cùng sequence `vehicle_id_seq`.
+1. Create `Truck extends Vehicle` with field `payloadKg`.
+2. Create table `trucks` containing all shared columns and Truck-specific fields.
+3. Use the same `vehicle_id_seq` sequence.
 4. Persist Truck.
-5. Chạy lại query `select v from Vehicle v`.
-6. Quan sát query đa hình thay đổi ra sao và kết quả có thêm Truck.
+5. Re-run `select v from Vehicle v`.
+6. Observe how the polymorphic query changes and results now include Truck.
 
-### Phần E — Thêm field chung
+### Part E — Adding a shared field
 
-1. Thêm `registeredAt` vào `Vehicle`.
-2. Thử migration chỉ thêm cột ở `cars` mà quên `motorcycles` trong database thử nghiệm.
-3. Quan sát mismatch nếu provider cần cột trên Motorcycle.
-4. Sửa migration đầy đủ cho mọi bảng concrete.
-5. Ghi lại checklist schema khi đổi root entity trong TABLE_PER_CLASS.
+1. Add `registeredAt` to `Vehicle`.
+2. Try a migration adding the column only to `cars` while forgetting `motorcycles` in a test database.
+3. Observe the mismatch if the provider expects the column on Motorcycle.
+4. Fix the migration completely across all concrete tables.
+5. Write a schema checklist for modifying the root entity in TABLE_PER_CLASS.
 
-### Phần F — Optimistic locking
+### Part F — Optimistic locking
 
-1. Persist một Car có version.
-2. Mở hai persistence context để đọc cùng bản ghi.
-3. Sửa ở context A và commit.
-4. Sửa ở context B dựa trên version cũ, commit.
-5. Quan sát optimistic locking conflict theo provider/configuration.
-6. Giải thích vì sao version được lưu trong `cars`, không phải bảng root.
+1. Persist a Car with a version.
+2. Open two persistence contexts to read the same record.
+3. Edit in context A and commit.
+4. Edit in context B based on the old version, commit.
+5. Observe the optimistic locking conflict according to provider/configuration.
+6. Explain why version is stored in `cars`, not a root table.
 
-### Phần G — Đánh giá association tới root
+### Part G — Evaluating associations to the root
 
-1. Thiết kế entity `MaintenanceRecord` có thuộc tính liên kết đến Vehicle.
-2. Vẽ FK cần có trong database.
-3. Phân tích vì sao một cột FK không thể tham chiếu trực tiếp hai bảng concrete.
-4. Đề xuất phương án dùng `JOINED` hoặc `SINGLE_TABLE` nếu cần DB-level FK bảo vệ toàn vẹn.
-5. Thảo luận tác động đến API nếu vẫn chọn TABLE_PER_CLASS và tham chiếu đa hình theo cơ chế riêng.
+1. Design a `MaintenanceRecord` entity with a property linking to Vehicle.
+2. Sketch the FK needed in the database.
+3. Analyze why one FK column cannot directly reference two concrete tables.
+4. Propose using `JOINED` or `SINGLE_TABLE` if DB-level FK integrity protection is needed.
+5. Discuss API impact if TABLE_PER_CLASS is retained with custom polymorphic references.
 
-**Ghi chép thực nghiệm:**
+**Lab log:**
 
-| Tác vụ | SQL/bảng có khả năng liên quan | Điều cần quan sát |
+| Task | Likely SQL/tables involved | What to observe |
 |---|---|---|
-| Persist Car | Shared sequence + `cars` | ID và INSERT vào bảng Car |
-| Persist Motorcycle | Shared sequence + `motorcycles` | ID và INSERT vào bảng Motorcycle |
-| Query Car | `cars` | Truy vấn subtype cụ thể |
-| Query Vehicle | `cars` và `motorcycles` | SQL đa hình, UNION/chiến lược provider |
-| Rename Car | `cars` | UPDATE field inherited trong bảng concrete |
-| Thêm field chung | Mọi bảng concrete | Migration phải đầy đủ |
-| Thêm Truck | `trucks` + query root | Hệ phân cấp mở rộng |
-| Query root nhiều dữ liệu | Nhiều bảng + sort/aggregate | Query plan và thời gian |
-| Xóa Car | `cars` | DELETE theo entity subtype |
+| Persist Car | Shared sequence + `cars` | ID and INSERT into Car table |
+| Persist Motorcycle | Shared sequence + `motorcycles` | ID and INSERT into Motorcycle table |
+| Query Car | `cars` | Specific subtype query |
+| Query Vehicle | `cars` and `motorcycles` | Polymorphic SQL, UNION/provider strategy |
+| Rename Car | `cars` | UPDATE of inherited field in concrete table |
+| Add shared field | All concrete tables | Migration must be complete |
+| Add Truck | `trucks` + root query | Expanded hierarchy |
+| Large root query | Multiple tables + sort/aggregate | Query plan and timing |
+| Delete Car | `cars` | DELETE by subtype entity |
 
-Bảng trên là khung quan sát; không khẳng định câu SQL chính xác đã chạy trong một dự án cụ thể. Khi tối ưu, cần dùng SQL log, JDBC metrics và `EXPLAIN`/execution plan từ database thật.
+The table above is an observation framework; it does not assert exact SQL run in a specific project. When optimizing, use SQL logs, JDBC metrics, and `EXPLAIN`/execution plans from a real database.
 
-## 20. Bài tập thiết kế: hệ thống nhiều loại tài sản
+## 20. Design exercise: multi-asset-type system
 
-Một công ty có các loại tài sản:
+A company has asset types:
 
-- `Laptop`: mã tài sản, tên, cấu hình CPU/RAM.
-- `Printer`: mã tài sản, tên, số trang/phút.
-- `OfficeDesk`: mã tài sản, tên, kích thước.
-- Một màn hình riêng quản lý từng loại.
-- Một màn hình tổng hợp tất cả tài sản.
-- Bản ghi bảo trì có thể tham chiếu đến bất kỳ loại tài sản nào.
-- Mã tài sản phải duy nhất trong toàn công ty.
-- Hệ thống dự kiến tăng từ 3 lên 20 loại tài sản.
+- `Laptop`: asset code, name, CPU/RAM specs.
+- `Printer`: asset code, name, pages per minute.
+- `OfficeDesk`: asset code, name, dimensions.
+- A dedicated screen managing each type.
+- An aggregate screen listing all assets.
+- Maintenance records can reference any asset type.
+- Asset codes must be unique company-wide.
+- The system expects to grow from 3 to 20 asset types.
 
-Hãy trả lời:
+Answer:
 
-1. Nếu dùng TABLE_PER_CLASS, cần những bảng nào?
-2. Những cột nào phải lặp ở mỗi bảng?
-3. Mỗi bảng riêng có `UNIQUE(asset_code)` đã đủ bảo đảm unique toàn cục chưa?
-4. Câu query tổng hợp mọi tài sản có thể dùng chiến lược SQL gì?
-5. Một bảng `maintenance_records` sẽ tạo FK đến tài sản đa hình ra sao?
-6. Khi thêm một field chung `purchaseDate`, cần bao nhiêu migration cột?
-7. Shared sequence hoặc application-assigned ID giải quyết được phần nào của bài toán?
-8. Trong ba strategy SINGLE_TABLE/JOINED/TABLE_PER_CLASS, lựa chọn nào phù hợp với ràng buộc bảo trì và global uniqueness?
-9. Nếu vẫn chọn TABLE_PER_CLASS, cần những cơ chế bổ sung để bảo vệ toàn vẹn dữ liệu?
-10. Nếu chỉ có màn hình riêng cho từng loại và không có association root, TABLE_PER_CLASS trở nên hấp dẫn hơn ở điểm nào?
+1. If using TABLE_PER_CLASS, which tables are needed?
+2. Which columns must be repeated in each table?
+3. Does `UNIQUE(asset_code)` on each separate table suffice to guarantee global uniqueness?
+4. Which SQL strategy might the aggregate query across all assets use?
+5. How would a `maintenance_records` table create a FK to polymorphic assets?
+6. When adding a shared `purchaseDate` field, how many column migrations are needed?
+7. Which part of the problem does a shared sequence or application-assigned ID solve?
+8. Among SINGLE_TABLE/JOINED/TABLE_PER_CLASS, which choice fits the maintenance constraints and global uniqueness?
+9. If TABLE_PER_CLASS is still chosen, what additional mechanisms are needed to protect data integrity?
+10. If there were only type-specific screens and no root associations, how does TABLE_PER_CLASS become more attractive?
 
-Bài tập không yêu cầu một câu trả lời duy nhất. Mục tiêu là chứng minh bạn phân biệt được **tính tiện lợi của query subtype** và **chi phí của polymorphism/foreign key/schema chung**.
+This exercise does not demand a single answer. The goal is to show you distinguish **subtype query convenience** from the **cost of polymorphism/foreign keys/shared schemas**.
 
-## 21. Câu hỏi ôn tập
+## 21. Review questions
 
-1. `InheritanceType.TABLE_PER_CLASS` tạo một bảng cho mỗi lớp Java bất kỳ, hay cho mỗi lớp entity concrete?
-2. Với root entity abstract, có bắt buộc tồn tại bảng root không?
-3. Vì sao field của superclass xuất hiện trong bảng `cars` và `motorcycles`?
-4. Khi persist `new Car(...)`, SQL INSERT đi vào bảng nào?
-5. Vì sao `select v from Vehicle v` thường phức tạp hơn `select c from Car c`?
-6. Hibernate có thể dùng `UNION ALL` theo cách nào để tạo kết quả polymorphic?
-7. Khi bổ sung subtype mới, những query nào có thể bị ảnh hưởng?
-8. Vì sao dùng IDENTITY độc lập cho mỗi bảng có thể gây vấn đề?
-9. Sequence chung giải quyết được vấn đề nào, và không tự tạo được constraint nào?
-10. Vì sao `@Column(unique=true)` trên field chung không đương nhiên tạo uniqueness giữa nhiều bảng?
-11. `TABLE_PER_CLASS` khác `JOINED` ở cấu trúc bảng và cách đọc subtype ra sao?
-12. `@MappedSuperclass` có cho phép JPQL query trên chính superclass không?
-13. Vì sao foreign key từ bảng khác đến abstract root khó thiết kế trong TABLE_PER_CLASS?
-14. Nếu thêm một field vào root, migration phải thay đổi những bảng nào?
-15. Có cần một cột discriminator vật lý như SINGLE_TABLE không?
-16. `@Version` kế thừa được lưu ở đâu trong TABLE_PER_CLASS?
-17. Những yếu tố nào khiến TABLE_PER_CLASS phù hợp hoặc không phù hợp với một hệ thống thực tế?
+1. Does `InheritanceType.TABLE_PER_CLASS` create a table for any Java class, or for each concrete entity class?
+2. With an abstract root entity, is a root table mandatory?
+3. Why do superclass fields appear in the `cars` and `motorcycles` tables?
+4. When persisting `new Car(...)`, which table does the SQL INSERT go into?
+5. Why is `select v from Vehicle v` usually more complex than `select c from Car c`?
+6. How might Hibernate use `UNION ALL` to produce polymorphic results?
+7. When adding a new subtype, which queries can be affected?
+8. Why can using independent IDENTITY per table cause problems?
+9. Which problem does a shared sequence solve, and which constraint does it fail to create automatically?
+10. Why does `@Column(unique=true)` on a shared field not automatically create uniqueness across multiple tables?
+11. How does `TABLE_PER_CLASS` differ from `JOINED` in table structure and how subtypes are read?
+12. Does `@MappedSuperclass` allow JPQL queries on the superclass itself?
+13. Why is a foreign key from another table to an abstract root hard to design in TABLE_PER_CLASS?
+14. If a field is added to the root, which tables must the migration modify?
+15. Is a physical discriminator column needed like in SINGLE_TABLE?
+16. Where is inherited `@Version` stored in TABLE_PER_CLASS?
+17. What factors make TABLE_PER_CLASS suitable or unsuitable for a real system?
 
-## 22. Tóm tắt quyết định kỹ thuật
+## 22. Technical decision summary
 
-| Nếu yêu cầu chính là… | Nhận xét về TABLE_PER_CLASS |
+| If the primary requirement is… | Notes on TABLE_PER_CLASS |
 |---|---|
-| Mỗi subtype có bảng và tập dữ liệu độc lập | Phù hợp để cân nhắc |
-| Đọc subtype riêng chiếm đa số | Có thể đơn giản hơn JOINED ở truy vấn subtype |
-| Truy vấn root đa hình rất thường xuyên | Cần đánh giá chi phí UNION qua nhiều bảng |
-| Có rất nhiều subtype, tiếp tục tăng | Cần tính chi phí migration và SQL đa hình |
-| Field chung thay đổi thường xuyên | Mỗi bảng concrete cần cập nhật schema |
-| Có FK từ nhiều module đến root | Thường bất tiện vì không có bảng root chung |
-| Cần global UNIQUE trên field chung | Cần cơ chế bổ sung hoặc chiến lược khác |
-| Dùng generated ID | Nên có generator thống nhất như shared sequence |
-| Muốn chỉ tái sử dụng field, không cần entity root | Cân nhắc `@MappedSuperclass` |
-| Cần bảng chung để giữ identity và FK | Cân nhắc `JOINED` |
-| Muốn query đa hình đơn giản trên một bảng | Cân nhắc `SINGLE_TABLE` |
-| Có workload lớn | Benchmark trên provider/database thực tế |
+| Each subtype has an independent table and dataset | Worth considering |
+| Subtype-specific reads dominate | Can be simpler than JOINED for subtype queries |
+| Polymorphic root queries are very frequent | Need to evaluate UNION cost across multiple tables |
+| Very many subtypes, continuing to grow | Must account for migration and polymorphic SQL costs |
+| Shared fields change frequently | Every concrete table needs schema updates |
+| FKs from multiple modules point to root | Usually inconvenient due to lacking a shared root table |
+| Global UNIQUE needed on shared fields | Needs supplementary mechanism or a different strategy |
+| Using generated IDs | Should have a unified generator like a shared sequence |
+| Only want field reuse, no entity root needed | Consider `@MappedSuperclass` |
+| Need a shared table to hold identity and FKs | Consider `JOINED` |
+| Want simple polymorphic queries on one table | Consider `SINGLE_TABLE` |
+| Heavy workload | Benchmark on actual provider/database |
 
-### Ghi nhớ bằng một sơ đồ
+### Remember with one diagram
 
 ```text
 Java:
@@ -1515,18 +1515,17 @@ Database:
     seat_count    engine_cc
 
 Generator:
-  vehicle_id_seq --> cấp ID cho cả hai bảng
+  vehicle_id_seq --> assigns IDs to both tables
 
 Query:
-  select c from Car c        --> thường một bảng
-  select v from Vehicle v    --> kết hợp các bảng concrete
+  select c from Car c        --> usually one table
+  select v from Vehicle v    --> combines concrete tables
 
 Trade-off:
-  + subtype tự chứa; không cần JOIN bảng cha
-  - lặp cột; thay đổi schema nhiều nơi
-  - polymorphic query có thể cần UNION
-  - FK/global constraint xuyên hierarchy khó
+  + self-contained subtypes; no JOIN to parent table needed
+  - repeated columns; schema changes in multiple places
+  - polymorphic queries may need UNION
+  - cross-hierarchy FKs/global constraints are hard
 ```
 
-**Nguyên tắc cuối cùng:** `TABLE_PER_CLASS` là chiến lược ánh xạ **mỗi entity concrete vào một bảng chứa đầy đủ cả thuộc tính kế thừa**. Nó phát huy lợi thế khi các subtype tương đối độc lập và thường được truy vấn riêng. Ngược lại, nếu hệ thống cần truy vấn đa hình liên tục, khóa ngoại đến superclass hoặc constraint chung xuyên nhiều subtype, phải đánh giá kỹ chi phí của UNION, dải ID, schema trùng lặp và giới hạn toàn vẹn quan hệ trước khi chọn chiến lược này.
-
+**Final rule:** `TABLE_PER_CLASS` is the strategy mapping **each concrete entity into a table containing all inherited attributes as well**. It excels when subtypes are relatively independent and usually queried separately. Conversely, if the system needs constant polymorphic queries, foreign keys to the superclass, or shared constraints across multiple subtypes, carefully weigh the costs of UNION, ID ranges, duplicated schemas, and relational integrity limits before choosing this strategy.

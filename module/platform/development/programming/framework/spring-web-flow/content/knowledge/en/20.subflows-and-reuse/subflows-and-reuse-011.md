@@ -1,65 +1,65 @@
-# Kiểm thử flow cha với subflow giả
+# Testing a Parent Flow with a Stub Subflow
 
-## 1. Vì sao cần kiểm thử flow cha độc lập với subflow?
+## 1. Why Test a Parent Flow Independently of Its Subflow?
 
-Trong Spring Web Flow, flow cha có thể gọi một subflow để thực hiện một phần hành trình có thể tái sử dụng, chẳng hạn chọn địa chỉ, xác minh khách hàng hoặc chọn phương thức thanh toán. Khi subflow kết thúc, flow cha nhận event kết thúc và tiếp tục theo transition tương ứng. Nếu kiểm thử flow cha bằng toàn bộ subflow thật, một lỗi ở bên trong subflow có thể làm bài kiểm thử flow cha thất bại dù logic điều phối của flow cha vẫn đúng.
+In Spring Web Flow, a parent flow can call a subflow to execute a reusable part of a journey, such as selecting an address, verifying a customer, or choosing a payment method. When the subflow ends, the parent flow receives the completion event and continues along the matching transition. If you test the parent flow using the entire real subflow, a bug inside the subflow can break parent flow tests even when the parent's orchestration logic is completely right.
 
-Dùng **subflow giả** giúp kiểm thử ranh giới tích hợp một cách có kiểm soát. Thay vì chạy toàn bộ nghiệp vụ con, test đăng ký một flow thay thế có cùng định danh và hợp đồng mà flow cha mong đợi. Flow thay thế có thể kết thúc ngay với event `selected`, `cancelled` hoặc một kết quả đã định trước.
+Using a **stub subflow** lets you test the integration boundary in a controlled way. Instead of running the entire child business workflow, the test registers a substitute flow with the same ID and contract expected by the parent flow. The substitute flow can terminate immediately with `selected`, `cancelled`, or another predetermined outcome.
 
-Cách làm này giúp trả lời các câu hỏi quan trọng:
+This approach answers crucial questions:
 
-- Flow cha có truyền đúng input cho subflow không?
-- Flow cha có nhận đúng event kết thúc và chọn đúng transition không?
-- Nếu subflow trả về dữ liệu, flow cha có nhận và sử dụng đúng output không?
-- Nhánh hủy hoặc kết quả khác có được xử lý đúng không?
-- Flow cha có giữ dữ liệu và state của nó sau khi subflow kết thúc không?
+- Does the parent flow pass the right inputs to the subflow?
+- Does the parent flow receive the right end event and pick the right transition?
+- If the subflow returns data, does the parent flow receive and use the outputs properly?
+- Are cancellation or alternate outcome branches handled properly?
+- Does the parent flow preserve its own data and state after the subflow ends?
 
-Bài học này thuộc chương **Subflow và tái sử dụng** của module **SPRING_WEB_FLOW**. Với những hành trình nhiều bước được mô hình hóa bằng state, event, transition và subflow, kiểm thử flow cha với subflow giả giúp tách trách nhiệm, giảm phụ thuộc giữa các bài kiểm thử và phát hiện sớm lỗi ở hợp đồng tích hợp.
+This lesson belongs to the **Subflows and Reuse** chapter of the **SPRING_WEB_FLOW** module. For multi-step journeys modeled with states, events, transitions, and subflows, testing a parent flow with a stub subflow separates responsibilities, reduces coupling between test suites, and catches integration contract mismatches early.
 
-## 2. Phân biệt stub subflow, mock service và subflow thật
+## 2. Distinguishing Stub Subflows, Mock Services, and Real Subflows
 
-Có ba cách kiểm thử thường gặp, mỗi cách có mục tiêu riêng:
+There are three common testing styles, each with its own purpose:
 
-| Cách kiểm thử | Thành phần được thay thế | Mục tiêu |
+| Testing Approach | Component Replaced | Goal |
 | --- | --- | --- |
-| Subflow giả (stub flow) | Flow definition được gọi bởi flow cha | Kiểm tra điều phối, input/output và event kết thúc của flow cha |
-| Mock service trong subflow | Service mà subflow gọi | Kiểm tra logic của subflow mà không gọi hệ thống bên ngoài |
-| Subflow thật | Không thay thế flow con | Kiểm tra tích hợp end-to-end giữa flow cha và flow con |
+| Stub subflow (stub flow) | Flow definition invoked by parent flow | Verify parent orchestration, inputs/outputs, and completion events |
+| Mock service inside subflow | Services called by the subflow | Test subflow logic without calling external systems |
+| Real subflow | Nothing replaced in child flow | Verify end-to-end integration between parent and child flows |
 
-Trong bài này, trọng tâm là stub flow. Đây là một flow definition nhỏ, đăng ký trong test registry dưới đúng ID mà flow cha dùng. Stub giữ hợp đồng bên ngoài giống subflow thật nhưng có phần thực thi tối giản và kết quả xác định.
+In this lesson, the focus is on stub flows. A stub flow is a small flow definition registered in a test registry under the exact ID used by the parent flow. The stub preserves the external contract of the real subflow while keeping execution minimal and deterministic.
 
-Ví dụ, flow cha gọi `address/select`. Trong môi trường kiểm thử, registry có thể ánh xạ ID đó tới một flow fixture kết thúc ngay bằng event `selected`. Khi chạy ứng dụng thật, registry production ánh xạ cùng ID tới flow chọn địa chỉ đầy đủ.
+For example, the parent flow invokes `address/select`. In the test environment, the registry can map that ID to a fixture flow that ends immediately with event `selected`. When running the real application, the production registry maps that same ID to the full address-selection flow.
 
-Không nên nhầm stub flow với việc mock trực tiếp `FlowExecutor` hoặc bỏ qua cơ chế subflow. Mục tiêu của bài kiểm thử là xác nhận Spring Web Flow thực sự khởi chạy subflow theo registry, truyền dữ liệu và xử lý event kết thúc. Vì vậy, thay flow definition trong registry thường sát với hành vi tích hợp hơn việc giả lập toàn bộ engine.
+Do not confuse a stub flow with directly mocking `FlowExecutor` or bypassing the subflow mechanism. The goal of the test is to confirm Spring Web Flow actually launches the subflow from the registry, passes data, and processes the completion event. Therefore, swapping the flow definition in the registry mirrors real integration behavior much more faithfully than mocking out the entire engine.
 
-## 3. Xác định hợp đồng giữa flow cha và subflow
+## 3. Identifying the Contract Between Parent Flow and Subflow
 
-Trước khi viết stub, hãy ghi lại hợp đồng mà flow cha yêu cầu. Hợp đồng thường gồm:
+Before writing a stub, write down the contract required by the parent flow. The contract typically includes:
 
-1. **Subflow ID:** tên flow cha dùng để tra cứu flow con.
-2. **Input:** tên, kiểu và ý nghĩa dữ liệu flow cha truyền vào.
-3. **Output:** dữ liệu flow cha cần nhận lại, nếu có.
-4. **End-state ID:** các kết quả mà flow cha xử lý như event.
-5. **Vòng đời:** subflow bắt đầu và kết thúc trong phạm vi conversation nào.
-6. **Điều kiện lỗi hoặc hủy:** kết quả nào cần quay lại, thử lại hoặc kết thúc hành trình.
+1. **Subflow ID:** the name the parent flow uses to look up the child flow.
+2. **Inputs:** name, type, and semantics of data passed by the parent flow.
+3. **Outputs:** data the parent flow expects back, if any.
+4. **End-state IDs:** outcomes that the parent flow handles as events.
+5. **Lifecycle:** the conversation scope in which the subflow starts and ends.
+6. **Error or cancel conditions:** outcomes requiring going back, retrying, or ending the journey.
 
-Ví dụ, flow checkout gọi subflow chọn địa chỉ:
+For example, a checkout flow calling an address-selection subflow:
 
-| Hợp đồng | Giá trị minh họa |
+| Contract Element | Illustrative Value |
 | --- | --- |
 | Subflow ID | `address/select` |
 | Input | `customerId` |
 | Output | `selectedAddressId` |
-| Kết quả thành công | `selected` |
-| Kết quả hủy | `cancelled` |
+| Success outcome | `selected` |
+| Cancel outcome | `cancelled` |
 
-Tên input và output phải thống nhất giữa flow cha, flow con và stub. Event kết thúc cũng là một phần của hợp đồng: nếu flow cha chờ `selected` nhưng stub kết thúc bằng `success`, transition mong đợi sẽ không được kích hoạt.
+Input and output names must align across the parent flow, child flow, and stub. End events are also part of the contract: if the parent waits for `selected` while the stub ends with `success`, the expected transition will not fire.
 
-Hãy xem hợp đồng này như API giữa hai flow. Flow cha nên phụ thuộc vào các input, output và event công khai, không phụ thuộc vào state nội bộ, view hoặc service cụ thể bên trong subflow.
+Treat this contract as an API between two flows. The parent flow should depend only on public inputs, outputs, and events, never on internal states, views, or specific services inside the subflow.
 
-## 4. Ví dụ flow cha gọi subflow
+## 4. Example Parent Flow Calling a Subflow
 
-Giả sử flow cha có state `selectAddress`, gọi subflow `address/select`, rồi chuyển tới `review` nếu địa chỉ được chọn hoặc quay về `shipping` nếu người dùng hủy.
+Suppose the parent flow has state `selectAddress`, invokes subflow `address/select`, and then moves to `review` if an address is chosen or returns to `shipping` if the user cancels.
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -89,9 +89,9 @@ Giả sử flow cha có state `selectAddress`, gọi subflow `address/select`, r
 </flow>
 ~~~
 
-Flow cha chỉ cần biết subflow có thể kết thúc với `selected` hoặc `cancelled`. Nó không cần biết subflow hiển thị bao nhiêu màn hình, gọi service nào hay sử dụng những state nội bộ nào.
+The parent flow only needs to know the subflow can end with `selected` or `cancelled`. It does not need to know how many screens the subflow renders, which services it calls, or which internal states it uses.
 
-Stub thành công có thể là một flow XML tối giản:
+A success stub can be a minimal XML flow:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -101,9 +101,9 @@ Stub thành công có thể là một flow XML tối giản:
 </flow>
 ~~~
 
-Stub này nhận input `customerId` và kết thúc ngay với event `selected`. Nó đủ để kiểm tra flow cha chuyển tới `review` sau khi subflow hoàn tất.
+This stub accepts input `customerId` and ends immediately with event `selected`. It is enough to test that the parent flow transitions to `review` once the subflow finishes.
 
-Để kiểm tra nhánh hủy, dùng một fixture khác có cùng input nhưng kết thúc bằng `cancelled`:
+To test the cancellation branch, use another fixture with the same input that ends with `cancelled`:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -113,46 +113,46 @@ Stub này nhận input `customerId` và kết thúc ngay với event `selected`.
 </flow>
 ~~~
 
-Hai fixture giữ cùng hợp đồng input và chỉ khác kết quả kết thúc. Có thể chọn fixture phù hợp bằng cấu hình registry của test. Không cần sửa flow cha chỉ để đổi kết quả giả lập.
+Both fixtures preserve the same input contract and differ only in their end outcome. The appropriate fixture can be selected via the test's registry configuration. There is no need to modify the parent flow just to swap simulated outcomes.
 
-## 5. Đăng ký subflow giả trong test registry
+## 5. Registering the Stub Subflow in the Test Registry
 
-Flow cha tìm subflow bằng ID thông qua `FlowDefinitionRegistry` mà `FlowExecutor` sử dụng. Trong kiểm thử, tạo registry riêng cho test, đăng ký flow cha và đăng ký stub dưới đúng ID mà thuộc tính `subflow` tham chiếu.
+The parent flow locates the subflow by ID through the `FlowDefinitionRegistry` used by `FlowExecutor`. In tests, create a test-specific registry, register the parent flow, and register the stub under the exact ID referenced by the `subflow` attribute.
 
-Mô hình cấu hình:
-
-~~~text
-Test FlowDefinitionRegistry
-    |
-    +-- checkout/checkout  -> flow cha cần kiểm thử
-    |
-    +-- address/select     -> stub flow thành công
-~~~
-
-Khi chạy test nhánh hủy, thay fixture `address/select` bằng stub kết thúc `cancelled`:
+Configuration model:
 
 ~~~text
 Test FlowDefinitionRegistry
     |
-    +-- checkout/checkout  -> cùng flow cha
+    +-- checkout/checkout  -> parent flow under test
     |
-    +-- address/select     -> stub flow hủy
+    +-- address/select     -> success stub flow
 ~~~
 
-Đây là sơ đồ cấu hình, không phải cú pháp đăng ký cụ thể của một phiên bản Spring Web Flow. Tùy cách dự án khởi tạo registry, có thể đăng ký fixture bằng XML resource, builder hoặc cấu hình Java. Điều cần giữ nguyên là:
+When running the cancellation branch test, swap the `address/select` fixture with the stub ending at `cancelled`:
 
-- Flow cha được nạp từ định nghĩa cần kiểm thử.
-- Stub được đăng ký bằng đúng ID subflow mà flow cha tham chiếu.
-- `FlowExecutor` của test sử dụng registry này.
-- Registry test tách khỏi registry production để không làm thay đổi cấu hình ứng dụng.
+~~~text
+Test FlowDefinitionRegistry
+    |
+    +-- checkout/checkout  -> same parent flow
+    |
+    +-- address/select     -> cancel stub flow
+~~~
 
-Không đăng ký hai flow definition cùng ID trong cùng registry rồi trông đợi engine tự chọn bản mong muốn. Mỗi test nên tạo cấu hình registry rõ ràng, chỉ có một định nghĩa cho ID subflow đang dùng.
+This is a configuration diagram, not the exact registration syntax of a specific Spring Web Flow version. Depending on how your project builds its registry, fixtures can be registered via XML resources, builders, or Java configuration. What must stay consistent is:
 
-## 6. Kiểm tra input được truyền sang subflow
+- The parent flow is loaded from the definition under test.
+- The stub is registered under the exact subflow ID referenced by the parent flow.
+- The test `FlowExecutor` uses this registry.
+- The test registry is separate from the production registry so application configuration is never altered.
 
-Một stub tối giản chỉ kết thúc ngay có thể xác nhận flow cha khởi chạy được subflow, nhưng chưa chứng minh giá trị input được truyền đúng. Để kiểm tra input mapping, có thể dùng một test fixture có action hoặc probe bean ghi nhận giá trị nhận được.
+Do not register two flow definitions with the same ID in the same registry and expect the engine to pick the one you want. Each test should create a clean registry configuration with only one definition for the active subflow ID.
 
-Ví dụ, stub gọi một probe trong môi trường test:
+## 6. Verifying Inputs Passed to the Subflow
+
+A minimal stub that terminates immediately proves the parent flow can launch the subflow, but does not prove input values were passed accurately. To verify input mapping, use a test fixture containing an action or probe bean that records the received values.
+
+For example, the stub invokes a probe in the test environment:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -167,54 +167,54 @@ Ví dụ, stub gọi một probe trong môi trường test:
 </flow>
 ~~~
 
-`subflowProbe` là bean chỉ được đăng ký trong test. Phương thức `capture` ghi lại `customerId` và trả về kết quả action phù hợp để flow tiếp tục. Cách cài đặt probe và kiểu kết quả action cần khớp phiên bản Web Flow đang dùng.
+`subflowProbe` is a bean registered only in tests. Its `capture` method records `customerId` and returns an action result allowing the flow to proceed. How the probe is implemented and what action return type is expected must match your Web Flow version.
 
-Trong test, đặt `customerId` của flow cha thành một giá trị dễ nhận biết, khởi chạy flow, gửi event để tới `selectAddress` và xác nhận probe đã nhận đúng giá trị. Không cần truy cập trực tiếp state hoặc biến nội bộ của flow con.
+In the test, set the parent flow's `customerId` to an easily recognizable value, start the flow, send events to reach `selectAddress`, and assert the probe received the exact value. There is no need to inspect internal states or variables of the child flow directly.
 
-Một số điều cần kiểm tra:
+Things to verify:
 
-- Input mapping dùng đúng tên thuộc tính.
-- Biểu thức đọc đúng scope của flow cha.
-- Giá trị có kiểu tương thích với input khai báo ở subflow.
-- Giá trị không bị thay bằng dữ liệu mặc định hoặc dữ liệu của execution khác.
+- The input mapping uses the exact attribute name.
+- The expression reads from the right parent flow scope.
+- The value has a type compatible with the input declared on the subflow.
+- The value is not replaced by a default or data from another execution.
 
-Nếu input là một đối tượng lớn, cân nhắc truyền ID hoặc một DTO nhỏ thay vì truyền toàn bộ entity. Subflow có thể truy vấn dữ liệu cần thiết qua service sau khi kiểm tra quyền.
+If an input is a large object, consider passing an ID or small DTO instead of an entire entity. The subflow can fetch needed details via a service after checking authorization.
 
-## 7. Kiểm tra output và event kết thúc
+## 7. Verifying Outputs and Completion Events
 
-Subflow có thể trả kết quả cho flow cha, ví dụ `selectedAddressId`. Khi đó, test cần xác nhận cả hai phần: event kết thúc được xử lý đúng và output được chuyển đúng nơi.
+A subflow may return results to the parent flow, such as `selectedAddressId`. In that case, tests must assert both parts: the completion event is handled properly and the output is stored in the right destination.
 
-Hợp đồng output cần thống nhất:
+The output contract must align on:
 
-- Tên output do flow con công bố.
-- Biểu thức hoặc scope mà flow con dùng để tạo giá trị.
-- Đích nhận output trong flow cha.
-- State hoặc action tiếp theo sử dụng giá trị đó.
+- Output name published by the child flow.
+- Expression or scope used by the child flow to produce the value.
+- Target destination receiving the output in the parent flow.
+- Next state or action consuming that value.
 
-Có thể tạo stub thành công có một giá trị cố định trong flow scope rồi kết thúc bằng `selected`. Cấu hình output mapping của subflow-state trong flow cha phải tương ứng với cách flow con công bố output. Trong bài kiểm thử, xác nhận flow cha nhận được đúng ID cố định và state tiếp theo có thể sử dụng giá trị đó.
+You can build a success stub with a fixed value in flow scope and terminate with `selected`. The output mapping on the parent flow's `subflow-state` must match how the child flow publishes its outputs. In the test, assert that the parent flow received the exact fixed ID and that subsequent states can read it.
 
-Không nên chỉ khẳng định flow đã tới `review` rồi kết luận output mapping đúng. Event kết thúc có thể điều hướng đúng ngay cả khi output bị thiếu hoặc ánh xạ sai. Hãy kiểm tra giá trị đầu ra độc lập.
+Do not merely assert that the flow reached `review` and assume output mapping worked. The completion event can route correctly even when outputs are missing or mapped wrongly. Assert output values independently.
 
-Nếu subflow trả về nhiều kết quả, nên dùng tên end-state thể hiện ý nghĩa nghiệp vụ, ví dụ `selected`, `cancelled`, `notAvailable`. Tránh dùng một event chung như `done` cho nhiều kết quả khác nhau nếu flow cha cần xử lý các nhánh khác nhau.
+If a subflow returns multiple outcomes, use end-state names that express business meaning, such as `selected`, `cancelled`, or `notAvailable`. Avoid a generic `done` event for different outcomes when the parent flow needs to take different branches.
 
-## 8. Bộ ca kiểm thử cho flow cha
+## 8. Test Suite for the Parent Flow
 
-Với ví dụ chọn địa chỉ, có thể xây dựng ma trận sau:
+For the address-selection example, you can build this test matrix:
 
-| Tình huống | Stub subflow | Kết quả cần xác nhận ở flow cha |
+| Scenario | Stub Subflow | Expected Result in Parent Flow |
 | --- | --- | --- |
-| Chọn địa chỉ thành công | Kết thúc `selected` | Flow cha chuyển tới `review` |
-| Người dùng hủy | Kết thúc `cancelled` | Flow cha quay về `shipping` |
-| Input mapping đúng | Probe ghi nhận `customerId` | Giá trị nhận đúng với flow cha |
-| Output mapping đúng | Stub trả `selectedAddressId` cố định | Flow cha nhận đúng ID |
-| Kết quả không được flow cha hỗ trợ | Stub kết thúc bằng event ngoài hợp đồng | Flow xử lý lỗi không khớp theo thiết kế |
-| Hai execution độc lập | Cùng stub nhưng input khác nhau | Dữ liệu của hai execution không bị trộn |
+| Address selected successfully | Ends with `selected` | Parent flow transitions to `review` |
+| User cancels | Ends with `cancelled` | Parent flow returns to `shipping` |
+| Accurate input mapping | Probe captures `customerId` | Received value matches parent flow |
+| Accurate output mapping | Stub returns fixed `selectedAddressId` | Parent flow receives exact ID |
+| Outcome unsupported by parent | Stub ends with out-of-contract event | Flow handles mismatch error as designed |
+| Two independent executions | Same stub with different inputs | Data between executions does not mix |
 
-Một test thành công không thay thế các test nhánh hủy. Tương tự, test event không khớp không nên bị bỏ qua chỉ vì production subflow hiện tại chưa phát event đó. Hợp đồng giữa hai flow có thể thay đổi trong tương lai; test giúp phát hiện khi một bên đổi tên kết quả mà bên còn lại chưa được cập nhật.
+One passing test does not replace cancellation branch tests. Similarly, testing an unexpected event should not be skipped just because the current production subflow does not emit it yet. Contracts between two flows can evolve over time; tests catch when one side renames an outcome before the other side is updated.
 
-## 9. Ví dụ cấu trúc bài kiểm thử
+## 9. Example Test Structure
 
-Các tiện ích kiểm thử Spring Web Flow thường cho phép khởi chạy flow, gửi event qua external context giả lập và xác nhận state hiện tại. Tên lớp hoặc helper cụ thể có thể khác theo phiên bản và cách dự án cấu hình test. Dưới đây là mã giả thể hiện trình tự kiểm thử:
+Spring Web Flow testing utilities generally let you start a flow, dispatch events through a mock external context, and assert the active state. Specific class names and helper methods vary by version and project test setup. Below is pseudocode illustrating the test sequence:
 
 ~~~java
 @Test
@@ -246,63 +246,62 @@ void cancelledAddressSelectionReturnsToShipping() {
 }
 ~~~
 
-`TestFlowSession`, `start`, `sendEvent`, `assertState` và các hàm tạo fixture trong ví dụ là tên minh họa cho helper của bộ test, không phải API chuẩn được bảo đảm của Spring Web Flow. Khi triển khai, có thể dùng test support của phiên bản dự án, chẳng hạn các lớp kiểm thử flow XML và external context giả lập, rồi ánh xạ các bước trên sang helper thực tế.
+`TestFlowSession`, `start`, `sendEvent`, `assertState`, and the fixture builders in this snippet are illustrative test-helper names, not guaranteed standard Spring Web Flow APIs. When implementing, use the test support for your project's version—such as XML flow test base classes and mock external contexts—and map the steps above to actual helpers.
 
-Một test nên tập trung vào một hành vi quan sát được. Nếu test thành công đồng thời kiểm tra input, output, hủy, session và lỗi service, khi thất bại sẽ khó xác định nguyên nhân. Hãy chia thành các test nhỏ theo hợp đồng.
+Each test should focus on one observable behavior. If a single success test simultaneously verifies inputs, outputs, cancellation, sessions, and service errors, pinpointing the cause when it fails becomes difficult. Split tests into small, contract-focused cases.
 
-## 10. Giữ ranh giới giữa test flow cha và test subflow
+## 10. Keeping Boundaries Clear Between Parent Flow Tests and Subflow Tests
 
-Stub flow giúp kiểm thử flow cha nhanh và ổn định, nhưng không chứng minh logic bên trong subflow thật hoạt động đúng. Cần có bộ test riêng cho subflow.
+Stub flows make parent flow tests fast and stable, but they do not prove the internal logic of the real subflow works. You need a separate test suite for the subflow itself.
 
-| Bộ test | Thành phần chạy thật | Thành phần thay thế |
+| Test Suite | Real Components Executed | Replaced Components |
 | --- | --- | --- |
-| Test flow cha | Flow cha, engine, transition và scope của cha | Subflow bằng stub |
-| Test subflow | Flow con, state, action và validation của con | Service/gateway bên ngoài bằng mock hoặc fake |
-| Test tích hợp | Flow cha và flow con thật | Chỉ thay hệ thống bên ngoài nếu cần |
-| Test end-to-end | Cả ứng dụng qua HTTP và view thật | Thường không thay flow nội bộ |
+| Parent flow tests | Parent flow, engine, transitions, parent scope | Subflow replaced with stub |
+| Subflow tests | Child flow, states, actions, child validation | External services/gateways mocked or faked |
+| Integration tests | Real parent flow and real child flow | External systems replaced only if needed |
+| End-to-end tests | Full application over HTTP and real views | Usually no internal flows replaced |
 
-Không nên đưa mọi trường hợp nghiệp vụ bên trong subflow vào test flow cha. Flow cha chỉ cần biết hợp đồng công khai. Các quy tắc như kiểm tra địa chỉ hợp lệ, lọc địa chỉ theo vùng hoặc lưu địa chỉ thuộc trách nhiệm của subflow và service liên quan.
+Do not stuff every subflow business case into parent flow tests. The parent flow only needs to know the public contract. Rules such as validating address fields, filtering addresses by region, or saving an address belong to the subflow and its services.
 
-Mặt khác, không nên chỉ có test cha với stub mà không có test tích hợp nào chạy subflow thật. Stub có thể vô tình giữ hợp đồng cũ trong khi flow con đã đổi input, output hoặc end-state. Một số test tích hợp giúp phát hiện sự lệch hợp đồng này.
+On the other hand, do not rely solely on stubbed parent tests without any integration test running the real subflow. A stub can accidentally preserve an outdated contract while the real child flow has changed its inputs, outputs, or end-states. A focused set of integration tests catches this contract drift.
 
-## 11. Các lỗi thường gặp khi dùng subflow giả
+## 11. Common Pitfalls When Using Stub Subflows
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Flow cha không tìm thấy subflow | Stub không được đăng ký hoặc ID khác với thuộc tính `subflow` | Đăng ký đúng ID trong test registry |
-| Flow cha dừng ở subflow-state | End-state ID của stub không khớp event mà transition chờ | Dùng đúng tên kết quả trong hợp đồng |
-| Input của stub rỗng | Thiếu input mapping hoặc sai tên thuộc tính | Kiểm tra tên input, biểu thức và kiểu dữ liệu |
-| Flow cha tới đúng state nhưng dữ liệu output sai | Output mapping không được kiểm tra hoặc sai tên | Xác nhận giá trị output riêng với state đích |
-| Test chạy được khi đơn lẻ nhưng thất bại khi chạy cả suite | Registry hoặc fixture dùng chung bị thay đổi giữa test | Tạo registry độc lập hoặc khôi phục cấu hình sau mỗi test |
-| Test cha thất bại do lỗi service của flow con | Đang chạy flow con thật trong bài test điều phối cha | Thay flow definition bằng stub; kiểm thử service ở bộ test phù hợp |
-| Stub luôn trả thành công | Chỉ có một fixture cho mọi tình huống | Tạo fixture cho hủy, không khả dụng và các kết quả cần thiết |
-| Test không phát hiện flow con đổi hợp đồng | Stub không được đồng bộ với input/output/end-state công khai | Bổ sung contract test hoặc test tích hợp chạy flow thật |
+| Parent flow cannot find subflow | Stub not registered or ID differs from `subflow` attribute | Register the exact ID in the test registry |
+| Parent stalls at `subflow-state` | Stub's end-state ID does not match transition event | Use the exact outcome name from the contract |
+| Stub input is null | Missing input mapping or wrong attribute name | Check input name, expression, and data type |
+| Parent reaches target state but output data is missing | Output mapping unchecked or misnamed | Assert output values separately from target state |
+| Test passes alone but fails in full suite | Shared registry or fixture mutated between tests | Create isolated registries or reset config per test |
+| Parent test fails due to child service error | Running real child flow in parent orchestration test | Swap flow definition with stub; test service in its own suite |
+| Stub always returns success | Only one fixture used for all scenarios | Create fixtures for cancel, unavailable, and other outcomes |
+| Tests miss child contract changes | Stub drifted out of sync with public inputs/outputs/end-states | Add contract tests or integration tests running the real flow |
 
-## 12. Quy trình tạo subflow giả có thể bảo trì
+## 12. Maintainable Workflow for Creating Stub Subflows
 
-Khi kiểm thử một flow cha mới, hãy thực hiện theo trình tự:
+When testing a new parent flow, follow these steps:
 
-1. **Đọc hợp đồng subflow.** Ghi lại ID, input, output và end-state mà flow cha sử dụng.
-2. **Tạo test registry riêng.** Đăng ký flow cha cần kiểm thử và fixture subflow dưới đúng ID.
-3. **Tạo stub tối thiểu.** Stub chỉ thực hiện phần cần để tạo kết quả xác định.
-4. **Kiểm thử nhánh thành công.** Xác nhận flow cha nhận event và tới đúng state.
-5. **Kiểm thử nhánh hủy hoặc kết quả thay thế.** Xác nhận transition tương ứng hoạt động.
-6. **Kiểm tra input/output.** Dùng giá trị dễ nhận biết và probe test khi cần.
-7. **Kiểm tra cô lập execution.** Chạy nhiều execution với dữ liệu khác nhau để phát hiện rò rỉ trạng thái.
-8. **Giữ test subflow riêng.** Kiểm thử flow con thật và thêm một số test tích hợp để xác nhận hợp đồng giữa hai flow vẫn tương thích.
+1. **Read the subflow contract.** Record the ID, inputs, outputs, and end-states used by the parent flow.
+2. **Create an isolated test registry.** Register the parent flow under test and the subflow fixture under the exact ID.
+3. **Create a minimal stub.** The stub should do only what is needed to yield a deterministic outcome.
+4. **Test the success branch.** Verify the parent flow receives the event and reaches the right state.
+5. **Test cancellation or alternate outcomes.** Verify the matching transitions work.
+6. **Verify inputs and outputs.** Use recognizable values and a test probe when needed.
+7. **Verify execution isolation.** Run multiple executions with distinct data to catch state leaks.
+8. **Maintain separate subflow tests.** Test the real child flow and add integration tests to confirm the contract between both flows remains compatible.
 
-Stub không nên chứa logic nghiệp vụ thật. Nếu phải thêm nhiều state, nhiều điều kiện hoặc truy vấn dữ liệu vào stub, có thể đang kiểm thử quá nhiều trách nhiệm trong một fixture. Hãy giữ stub nhỏ và để test subflow đảm nhiệm các quy tắc nội bộ.
+Stubs should not contain real business logic. If you find yourself adding multiple states, conditions, or data queries into a stub, you may be testing too many responsibilities in a single fixture. Keep stubs small and let subflow tests cover internal rules.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-- Vì sao nên dùng stub subflow khi kiểm thử flow cha? Để cô lập điều phối của flow cha khỏi logic nội bộ của flow con.
-- Stub cần đăng ký dưới ID nào? Đúng ID mà thuộc tính `subflow` của parent flow tham chiếu.
-- End-state ID của subflow có ý nghĩa gì? Nó trở thành event mà flow cha dùng để chọn transition sau khi subflow kết thúc.
-- Chỉ kiểm tra state đích có đủ chứng minh output mapping đúng không? Không. Phải kiểm tra giá trị output riêng.
-- Mock service và stub flow có giống nhau không? Không. Mock service thay thế dependency của một flow; stub flow thay thế flow definition được gọi.
-- Stub có chứng minh subflow thật hoạt động đúng không? Không. Cần test riêng cho flow con và một số test tích hợp.
-- Vì sao registry test cần độc lập? Để thay thế flow definition trong phạm vi test mà không làm thay đổi cấu hình production hoặc ảnh hưởng test khác.
-- Có nên đưa toàn bộ logic nghiệp vụ vào stub không? Không. Stub chỉ tạo kết quả xác định theo hợp đồng công khai.
+- Why use a stub subflow when testing a parent flow? To isolate parent flow orchestration from internal child flow logic.
+- Under which ID must the stub be registered? The exact ID referenced by the parent flow's `subflow` attribute.
+- What is the role of a subflow's end-state ID? It becomes the event the parent flow uses to select a transition after the subflow finishes.
+- Is checking only the target state enough to prove output mapping works? No. Output values must be asserted separately.
+- Are a mock service and a stub flow the same thing? No. A mock service replaces a flow's dependency; a stub flow replaces the invoked flow definition.
+- Does a stub prove the real subflow works properly? No. Dedicated child flow tests and integration tests are still required.
+- Why must the test registry be isolated? To swap flow definitions within test scope without altering production configuration or affecting other tests.
+- Should real business logic be put inside a stub? No. A stub only produces deterministic outcomes matching the public contract.
 
-Kiểm thử flow cha với subflow giả giúp xác nhận ranh giới tích hợp bằng những kết quả rõ ràng và lặp lại được. Khi kết hợp test cha với stub, test riêng cho subflow và một số test tích hợp chạy flow thật, ứng dụng Spring Web Flow có thể tái sử dụng hành trình mà vẫn giữ được khả năng kiểm thử và bảo trì.
-
+Testing a parent flow with a stub subflow verifies integration boundaries with clear, repeatable outcomes. Combining stubbed parent tests, isolated subflow tests, and targeted integration tests with real flows lets Spring Web Flow applications reuse journeys while staying testable and maintainable.

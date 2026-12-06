@@ -1,51 +1,51 @@
-# Kiểm tra khả năng truy cập từ host, container khác và máy bên ngoài
+# Verifying Reachability from Host, Other Containers, and External Machines
 
-Trong chương **Cổng và truy cập** của module **DEVOPS_DOCKER_COMPOSE**, câu hỏi “service đã chạy rồi, vì sao không truy cập được?” chỉ có thể trả lời chính xác khi biết **ai đang gọi service từ đâu**. Một web server chạy trên cổng 80 trong container có thể truy cập được bằng `web:80` từ container khác, bằng `127.0.0.1:8088` từ máy chạy Docker, nhưng **không thể mặc nhiên** truy cập được từ một laptop khác trong mạng nội bộ hoặc từ Internet.
+In the **Ports and Access** chapter of the **DEVOPS_DOCKER_COMPOSE** module, the question “the service is already running, why can't I reach it?” can only be answered accurately when you know **who is calling the service from where**. A web server listening on port 80 inside a container may be reachable at `web:80` from another container, at `127.0.0.1:8088` from the machine running Docker, yet **not automatically** reachable from another laptop on the local network or from the Internet.
 
-Bài học xây dựng quy trình kiểm tra theo **ba vị trí xuất phát**: (1) máy host, (2) container khác cùng Docker network, (3) máy bên ngoài host. Bạn sẽ sử dụng Docker Compose để dựng stack nhiều service có network, volume, environment và healthcheck; sau đó kiểm tra port mapping, DNS, địa chỉ bind, firewall và các tình huống lỗi phổ biến.
+This lesson builds a verification workflow organized by **three caller vantage points**: (1) the host machine, (2) another container on the same Docker network, and (3) a machine outside the host. You will use Docker Compose to launch a multi-service stack with networks, volumes, environment variables, and healthchecks, then verify port mappings, DNS, bind addresses, firewalls, and common failure modes.
 
-## 1. Ba nơi gọi, ba đường kết nối khác nhau
+## 1. Three Callers, Three Different Connection Paths
 
-Giả sử Compose có service `web` chạy Nginx lắng nghe cổng **80 trong container**. Khi dùng `ports` để publish sang cổng **8088 trên host**, ta có hai đường đi chính:
+Suppose Compose runs a `web` service with Nginx listening on port **80 inside the container**. When `ports` publishes it to port **8088 on the host**, there are two primary paths:
 
 ```mermaid
 flowchart LR
-    R["Máy khác trong LAN / mạng bên ngoài"] -->|"HOST_IP:8088 nếu được cho phép"| H["Docker host: cổng 8088"]
-    B["Trình duyệt / curl trên Docker host"] -->|"127.0.0.1:8088"| H
-    H -->|"port publishing / NAT / proxy"| W["web container: cổng 80"]
-    C["probe container cùng network"] -->|"DNS web:80"| W
-    D["cache container: Redis 6379"] <-.->|"network nội bộ"| C
+    R["Another machine on LAN / external network"] -->|"HOST_IP:8088 if permitted"| H["Docker host: port 8088"]
+    B["Browser / curl on Docker host"] -->|"127.0.0.1:8088"| H
+    H -->|"port publishing / NAT / proxy"| W["web container: port 80"]
+    C["probe container on same network"] -->|"DNS web:80"| W
+    D["cache container: Redis 6379"] <-.->|"internal network"| C
 ```
 
-**Hai địa chỉ không hoán đổi cho nhau:**
+**Two addresses that are not interchangeable:**
 
-- `web:80`: tên service và **cổng container**, dành cho container cùng một network Compose mà DNS có thể phân giải `web`.
-- `127.0.0.1:8088`: địa chỉ loopback và **cổng host được publish**, dành cho tiến trình chạy **trên chính Docker host** (hoặc môi trường Docker Desktop có chức năng forwarding tương ứng).
-- `HOST_IP:8088`: địa chỉ IP **của máy/endpoint đang publish cổng**, dành cho máy khác **khi** địa chỉ có thể định tuyến đến và quy tắc bind/firewall cho phép.
+- `web:80`: service name and **container port**, for containers on a shared Compose network where DNS resolves `web`.
+- `127.0.0.1:8088`: loopback address and **published host port**, for processes running **on the Docker host itself** (or Docker Desktop environments with matching forwarding).
+- `HOST_IP:8088`: IP address **of the machine/endpoint publishing the port**, for other machines **when** that address is routable and binding/firewall rules allow it.
 
-`localhost` luôn gắn với **ngữ cảnh mạng nơi tiến trình gọi đang chạy**: `localhost` trong container `probe` chính là `probe`, không phải container `web` và cũng không tự động là Docker host.
+`localhost` is always tied to the **network context where the calling process runs**: `localhost` inside container `probe` is `probe` itself, not container `web` and not automatically the Docker host.
 
-### Bảng kiểm tra nhanh
+### Quick Reference Table
 
-| Nơi gọi | Đích nên sử dụng trong ví dụ | Điều kiện |
+| Caller location | Target to use in example | Condition |
 |---|---|---|
-| Từ Docker host | `http://127.0.0.1:8088` | Service publish `127.0.0.1:8088:80` hoặc bind phù hợp. |
-| Từ container `probe` cùng network | `http://web:80` | Container `probe` và `web` cùng network; Nginx lắng nghe cổng 80. |
-| Từ container `probe` gọi `localhost:80` | **Không phải Nginx `web`** | `localhost` trỏ về container `probe`. |
-| Từ laptop khác trong LAN | `http://<HOST_LAN_IP>:8088` | Host bind trên địa chỉ LAN/phạm vi thích hợp; route, firewall và các lớp mạng đều cho phép. |
-| Từ Internet | Địa chỉ public/DNS và cổng qua đường mạng đã cấu hình | Có thể cần firewall, NAT/port forwarding, load balancer, proxy; không mặc nhiên hoạt động. |
+| From Docker host | `http://127.0.0.1:8088` | Service publishes `127.0.0.1:8088:80` or equivalent bind. |
+| From container `probe` on same network | `http://web:80` | `probe` and `web` share a network; Nginx listens on port 80. |
+| From container `probe` calling `localhost:80` | **Not Nginx `web`** | `localhost` points to container `probe`. |
+| From another laptop on LAN | `http://<HOST_LAN_IP>:8088` | Host binds on LAN address/suitable scope; routing, firewall, and network layers permit. |
+| From the Internet | Public address/DNS and port via configured network path | May require firewalls, NAT/port forwarding, load balancers, proxies; does not work automatically. |
 
-**Cảnh báo bảo mật:** Publish dịch vụ ra địa chỉ có thể truy cập từ mạng ngoài làm tăng bề mặt tấn công. Chỉ thử mở rộng phạm vi trong lab được phép, ưu tiên ứng dụng không chứa dữ liệu nhạy cảm; các ứng dụng thật cần xác thực, TLS và kiểm soát truy cập phù hợp.
+**Security warning:** Publishing services to addresses reachable from external networks expands the attack surface. Only test widening bind scope in authorized labs, preferably with apps holding no sensitive data; real applications require authentication, TLS, and proper access controls.
 
-## 2. Hiểu đúng container port, host port và địa chỉ bind
+## 2. Understanding Container Port, Host Port, and Bind Address
 
-Trong Compose, `ports` dạng chuỗi thường theo quy tắc:
+In Compose, string-form `ports` follows:
 
 ```text
 [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL]
 ```
 
-Dấu ngoặc vuông biểu thị phần tùy chọn, không phải ký tự cần nhập. Ví dụ:
+Square brackets denote optional parts, not literal characters to type. Example:
 
 ```yaml
 services:
@@ -55,32 +55,32 @@ services:
       - "127.0.0.1:8088:80"
 ```
 
-Dòng này yêu cầu Docker publish **TCP** cổng 80 của container `web` ra **127.0.0.1:8088** trên host. Trình duyệt trên host dùng `http://127.0.0.1:8088`; container khác cùng network vẫn dùng `http://web:80`.
+This asks Docker to publish **TCP** port 80 of container `web` to **127.0.0.1:8088** on the host. A browser on the host uses `http://127.0.0.1:8088`; another container on the same network still uses `http://web:80`.
 
-| Cấu hình port | Ý nghĩa thông thường | Lưu ý |
+| Port configuration | Typical meaning | Note |
 |---|---|---|
-| `"127.0.0.1:8088:80"` | Publish cổng 8088 trên loopback IPv4 của host tới cổng 80 container. | Không chủ đích mở trên mọi interface; vẫn kiểm tra phiên bản Docker, firewall và môi trường thực tế. |
-| `"0.0.0.0:8088:80"` | Publish cổng 8088 trên tất cả địa chỉ IPv4 host mà cơ chế Docker hỗ trợ. | Có thể mở truy cập từ LAN và thậm chí Internet nếu host có địa chỉ/cấu hình tương ứng. |
-| `"8088:80"` | Publish cổng host 8088, không chỉ định IP bind cụ thể. | Địa chỉ bind mặc định phụ thuộc thiết lập Docker/Compose; không nên coi là chỉ loopback. |
-| `"80"` | Yêu cầu Docker tự gán một cổng host khả dụng cho cổng 80 container. | Dùng `docker compose port web 80` để biết cổng host thực tế. |
-| `expose: ["80"]` | Khai báo cổng nội bộ để tài liệu hóa cấu hình. | **Không** publish cổng ra host và **không** phải tường lửa chặn các cổng khác. |
-| Không khai báo `ports` hoặc `expose` | Service vẫn có thể được truy cập trên cổng nó đang lắng nghe từ container có network chung. | Không có đường host→container tự động chỉ vì service đang chạy. |
+| `"127.0.0.1:8088:80"` | Publishes port 8088 on host IPv4 loopback to container port 80. | Not intended to open on all interfaces; still verify Docker version, firewall, and environment. |
+| `"0.0.0.0:8088:80"` | Publishes port 8088 on all host IPv4 addresses supported by Docker. | Can expose access to LAN and even Internet if the host has matching addresses/routing. |
+| `"8088:80"` | Publishes host port 8088 without specifying a bind IP. | Default bind address depends on Docker/Compose settings; do not assume loopback-only. |
+| `"80"` | Asks Docker to assign an available host port to container port 80. | Run `docker compose port web 80` to find the actual host port. |
+| `expose: ["80"]` | Documents an internal port in config. | **Does not** publish to host and is **not** a firewall blocking other ports. |
+| Neither `ports` nor `expose` declared | Service can still be reached on ports it listens on from containers sharing a network. | No automatic host→container path exists just because the service runs. |
 
-**`EXPOSE` trong Dockerfile và `expose` của Compose không thay thế `ports`.** Ngược lại, `ports` không cần thiết để hai service cùng network gọi nhau qua cổng container. Để hạn chế bề mặt tấn công, không publish database/queue chỉ nhằm phục vụ kết nối nội bộ.
+**`EXPOSE` in a Dockerfile and `expose` in Compose do not replace `ports`.** Conversely, `ports` is unnecessary for two services on the same network to call each other via container ports. To limit attack surface, do not publish databases/queues meant solely for internal connections.
 
-Đối với UDP, phải nêu giao thức (ví dụ `/udp`) và dùng công cụ kiểm tra đúng giao thức. Bài thực hành sau dùng HTTP/TCP để dễ quan sát.
+For UDP, specify the protocol (e.g., `/udp`) and use a matching protocol tool to test. The lab below uses HTTP/TCP for easy observation.
 
-## 3. Dựng stack thực hành gồm web, Redis và container kiểm tra
+## 3. Build a Practice Stack with Web, Redis, and a Probe Container
 
-Ta dùng ba service:
+We use three services:
 
-- `web`: Nginx phục vụ trang mặc định trên cổng 80 trong container; publish ra host loopback theo mặc định.
-- `cache`: Redis chạy cổng 6379 **không publish ra host**, bật lưu trữ AOF lên named volume và có healthcheck.
-- `probe`: Alpine chạy nền, có các tiện ích cơ bản để gọi `web` và kiểm tra cổng Redis **từ container khác**.
+- `web`: Nginx serving the default page on port 80 inside the container; published to host loopback by default.
+- `cache`: Redis running on port 6379 **unpublished to the host**, with AOF persistence enabled on a named volume and a healthcheck.
+- `probe`: Alpine running in the background with basic utilities to call `web` and test the Redis port **from another container**.
 
-### 3.1. Tạo file compose.yaml
+### 3.1. Create `compose.yaml`
 
-Tạo thư mục `reachability-lab`, trong đó đặt `compose.yaml`:
+Create directory `reachability-lab` containing `compose.yaml`:
 
 ```yaml
 name: reachability-lab
@@ -126,22 +126,22 @@ volumes:
   redis_data:
 ```
 
-Không cần tạo riêng network bằng `docker network create`: Compose tạo network `app_net` cho project và nối ba service vào đó. Khi dùng project name `reachability-lab`, tên Docker network thông thường là `reachability-lab_app_net`. `redis_data` là volume lưu dữ liệu, **không ảnh hưởng đến việc publish cổng**.
+No manual `docker network create` is needed: Compose creates `app_net` for the project and attaches all three services. With project name `reachability-lab`, the Docker network name is normally `reachability-lab_app_net`. `redis_data` is a data volume and **has no effect on port publishing**.
 
-File `.env` là tùy chọn. Để ghi rõ cấu hình khởi đầu, có thể đặt:
+`.env` is optional. To make initial values explicit, write:
 
 ```dotenv
 BIND_IP=127.0.0.1
 WEB_PORT=8088
 ```
 
-Các biến `BIND_IP` và `WEB_PORT` dùng cho **nội suy Compose** trước khi container được tạo. Nếu biến trùng tên đã được đặt trong shell, giá trị môi trường shell có thể được ưu tiên hơn `.env`. Các biến `WEB_URL`, `REDIS_HOST` và `REDIS_PORT` dưới `environment:` được truyền vào container `probe`.
+`BIND_IP` and `WEB_PORT` are used for **Compose interpolation** before containers are created. If variables with the same names are already set in the shell, shell environment values may take precedence over `.env`. `WEB_URL`, `REDIS_HOST`, and `REDIS_PORT` under `environment:` are passed into the `probe` container.
 
-**Về readiness:** `depends_on: condition: service_healthy` giúp `probe` được khởi chạy sau khi Redis đạt healthcheck ban đầu; nó không bảo đảm Redis hoặc Nginx luôn sẵn sàng về sau. Ứng dụng thật vẫn cần cơ chế retry/backoff. Ví dụ Redis này chỉ dành cho lab mạng nội bộ không tin cậy từ bên ngoài; hệ thống thực cần authentication và secrets phù hợp.
+**Regarding readiness:** `depends_on: condition: service_healthy` starts `probe` after Redis passes its initial healthcheck; it does not guarantee Redis or Nginx stays ready later. Real apps still need retry/backoff logic. This Redis example is solely for an untrusted-external internal lab network; real systems require authentication and proper secrets.
 
-### 3.2. Kiểm tra rồi khởi chạy
+### 3.2. Validate and Launch
 
-Tại thư mục chứa `compose.yaml`:
+In the directory containing `compose.yaml`:
 
 ```bash
 docker compose version
@@ -152,45 +152,45 @@ docker compose ps --all
 docker compose port web 80
 ```
 
-Khi cấu hình bind đang là `127.0.0.1` và port 8088 chưa bị chiếm, `docker compose port web 80` thường hiển thị `127.0.0.1:8088`. Cột PORTS từ `docker compose ps` cũng giúp nhận diện port đã publish.
+When bind is `127.0.0.1` and port 8088 is free, `docker compose port web 80` normally prints `127.0.0.1:8088`. The `PORTS` column of `docker compose ps` also shows published ports.
 
-Nếu không thấy service `probe` chạy, xem `docker compose logs cache`: có thể healthcheck của Redis chưa đạt. Nếu port 8088 đang được tiến trình khác dùng, Compose có thể báo lỗi bind; chuyển sang một cổng host khác qua `WEB_PORT` rồi chạy lại `up -d`.
+If `probe` is not running, inspect `docker compose logs cache`: Redis's healthcheck may not have passed yet. If port 8088 is already in use by another process, Compose will report a bind error; switch to another host port via `WEB_PORT` and run `up -d` again.
 
-## 4. Kiểm tra từ chính host: gọi host port được publish
+## 4. Test from the Host Itself: Calling the Published Host Port
 
-Đây là đường **host → Docker port publishing → web container**.
+This is the path **host → Docker port publishing → web container**.
 
-Trên terminal **của chính máy đang chạy Docker host**, dùng:
+In a terminal **on the machine running the Docker host itself**, run:
 
 ```bash
 curl -I http://127.0.0.1:8088
 curl http://127.0.0.1:8088
 ```
 
-Ở PowerShell trên Windows, dùng `curl.exe` nếu muốn gọi chương trình curl thực sự, tránh nhầm với alias của Windows PowerShell cũ:
+In Windows PowerShell, use `curl.exe` to invoke the real curl binary and avoid older Windows PowerShell aliases:
 
 ```powershell
 curl.exe -I http://127.0.0.1:8088
 ```
 
-`-I` gửi yêu cầu HEAD và thường trả về `HTTP/1.1 200 OK` đối với trang mặc định Nginx; lệnh thứ hai lấy nội dung HTML. Nếu thấy `404` từ ứng dụng khác, cần xác minh đúng endpoint; `404` không đồng nghĩa mạng không thông.
+`-I` sends a HEAD request and normally returns `HTTP/1.1 200 OK` for Nginx's default page; the second command retrieves HTML content. If another app returns `404`, verify the endpoint; `404` does not mean the network is disconnected.
 
-**Phép thử này xác nhận gì?** Host có thể kết nối tới cổng đã publish và Nginx trả lời HTTP. Nó **không xác nhận** rằng thiết bị bên ngoài host có thể truy cập cùng cổng.
+**What does this test confirm?** The host can connect to the published port and Nginx responds over HTTP. It **does not confirm** that devices outside the host can reach the same port.
 
-### Host port có nhất thiết bằng container port?
+### Does Host Port Have to Equal Container Port?
 
-Không. Với `127.0.0.1:8088:80`:
+No. With `127.0.0.1:8088:80`:
 
-- `8088` là cổng máy host.
-- `80` là cổng Nginx **trong container**.
-- Trình duyệt host gọi `127.0.0.1:8088`.
-- Container khác gọi `web:80`.
+- `8088` is the host port.
+- `80` is Nginx's port **inside the container**.
+- Host browser calls `127.0.0.1:8088`.
+- Another container calls `web:80`.
 
-Nếu đổi `WEB_PORT=8090` trong `.env` và chạy `docker compose up -d`, Compose có thể tái tạo container `web` để áp dụng port mapping mới. `docker compose restart web` đơn thuần không có nhiệm vụ cập nhật cổng publish đã gắn khi tạo container.
+If you change `WEB_PORT=8090` in `.env` and run `docker compose up -d`, Compose may recreate container `web` to apply the new port mapping. `docker compose restart web` alone does not update published ports attached at container creation.
 
-### Nếu Docker Engine ở máy khác thì sao?
+### What If the Docker Engine Runs on Another Machine?
 
-Lệnh `docker compose` có thể nói chuyện với **Docker Engine từ xa** qua Docker context hoặc `DOCKER_HOST`. Khi đó `127.0.0.1` trong terminal của máy chạy CLI **không nhất thiết** là host chứa container. Hãy kiểm tra:
+`docker compose` can talk to a **remote Docker Engine** via a Docker context or `DOCKER_HOST`. In that setup, `127.0.0.1` in the CLI machine's terminal **is not necessarily** the host holding the containers. Check:
 
 ```bash
 docker context show
@@ -198,32 +198,32 @@ docker compose ps
 docker compose port web 80
 ```
 
-Kết quả của `docker compose port` mô tả publish trên **Docker host/Engine đích**; để thử từ máy CLI khác host, cần dùng endpoint có thể định tuyến tới máy đích. Tương tự, với Docker Desktop, container có thể chạy trong môi trường ảo hóa và Docker Desktop cung cấp forwarding riêng; không suy luận địa chỉ mạng VM từ một IP ngẫu nhiên trong `docker inspect`.
+`docker compose port` output describes publishing on the **target Docker host/Engine**; to test from a CLI machine separate from the host, use an endpoint routable to the target machine. Similarly, on Docker Desktop, containers may run inside a virtualized environment where Docker Desktop provides its own forwarding; do not infer VM network addresses from an arbitrary IP inside `docker inspect`.
 
-## 5. Kiểm tra từ container khác: dùng tên service và container port
+## 5. Test from Another Container: Using Service Name and Container Port
 
-Đây là đường **probe container → app_net → web container**, không qua cổng 8088 của host.
+This is the path **probe container → app_net → web container**, bypassing host port 8088.
 
-### Kiểm tra DNS
+### Check DNS
 
 ```bash
 docker compose exec probe nslookup web
 docker compose exec probe nslookup cache
 ```
 
-Trên network do Compose quản lý, Docker cung cấp khả năng phân giải tên service. Lệnh `nslookup` từ `probe` thường trả về IP endpoint hiện tại của `web` và `cache`. Đây là IP để Docker định tuyến trong network đó, **không nên ghi cứng** vào ứng dụng.
+On Compose-managed networks, Docker provides service-name resolution. `nslookup` from `probe` normally returns the current endpoint IPs of `web` and `cache`. These are Docker routing IPs inside that network—**never hardcode them** into applications.
 
-### Kiểm tra HTTP và TCP thật
+### Check Live HTTP and TCP
 
 ```bash
 docker compose exec probe wget -qO- http://web:80
 docker compose exec probe nc -z -w 3 cache 6379
 ```
 
-- `wget` thực hiện yêu cầu HTTP tới Nginx qua **service name `web`, cổng container 80**. Output thành công thường chứa HTML trang mặc định.
-- `nc -z -w 3` là phép thử kết nối **TCP** tới cổng Redis 6379 từ container `probe`. Trên bản Alpine/BusyBox tương thích, mã thoát 0 thường nghĩa là TCP connect được; đây **chưa** phải một phiên làm việc Redis đã xác thực và thực hiện nghiệp vụ. Nếu image không có tiện ích `nc` phù hợp, dùng toolbox có công cụ tương ứng hoặc Redis client để thử giao thức thực tế.
+- `wget` sends an HTTP request to Nginx via **service name `web`, container port 80**. Successful output contains the default HTML page.
+- `nc -z -w 3` tests a **TCP** connection to Redis port 6379 from `probe`. On compatible Alpine/BusyBox builds, exit code 0 means TCP connected; this is **not yet** an authenticated Redis session performing real commands. If an image lacks a suitable `nc`, use a toolbox image with the right utility or a Redis client to test the real protocol.
 
-Quan sát các biến environment được truyền vào `probe`:
+Inspect the environment variables passed into `probe`:
 
 ```bash
 docker compose exec probe printenv WEB_URL
@@ -231,36 +231,36 @@ docker compose exec probe printenv REDIS_HOST
 docker compose exec probe printenv REDIS_PORT
 ```
 
-Kết quả dự kiến là `http://web:80`, `cache`, `6379`. Trong hệ thống thật, ứng dụng có thể đọc chính các biến này để xác định service đích mà không biết IP container.
+Expected values are `http://web:80`, `cache`, and `6379`. In real systems, applications read these exact variables to locate target services without knowing container IPs.
 
-### Vì sao localhost bên trong probe không gọi được web?
+### Why Can `localhost` Inside `probe` Not Reach `web`?
 
-Thử trong lab:
+Try inside the lab:
 
 ```bash
 docker compose exec probe wget -qO- http://127.0.0.1:80
 ```
 
-Lệnh này **dự kiến thất bại** vì container `probe` không chạy web server ở cổng 80. `127.0.0.1` ở đây là loopback của `probe`, không phải loopback của `web`. Đổi đích thành `web:80` là cách phù hợp vì hai service cùng network.
+This command **is expected to fail** because container `probe` is not running a web server on port 80. `127.0.0.1` here is `probe`'s loopback, not `web`'s loopback. Switching the target to `web:80` works because both services share a network.
 
-Tương tự, `http://web:8088` thường **không đúng**: Nginx đang lắng nghe cổng container 80, trong khi 8088 chỉ là cổng host được publish. Các container cùng network không cần đi vòng qua host port.
+Likewise, `http://web:8088` is normally **wrong**: Nginx listens on container port 80, while 8088 is only the published host port. Containers on the same network do not loop out through the host port.
 
-### Nếu container không có network chung?
+### What If Containers Share No Network?
 
-Tên service không được phân giải tùy ý giữa mọi container trên Docker Engine. Nếu `probe` nằm trên network khác hoàn toàn với `web`, nó sẽ không tự tìm được `web` qua DNS của network hiện tại. Cần cấu hình network membership đúng thay vì cố thêm `ports` hoặc hard-code IP; publish cổng không tự tạo một network chung.
+Service names do not resolve arbitrarily across every container on a Docker Engine. If `probe` sits on a completely separate network from `web`, it will not discover `web` via its current network's DNS. Configure network membership properly instead of adding `ports` or hardcoding IPs; publishing a port does not create a shared network.
 
-## 6. Kiểm tra từ máy bên ngoài: mở đúng địa chỉ bind và đường mạng
+## 6. Test from an External Machine: Opening the Right Bind Address and Network Path
 
-Với `BIND_IP=127.0.0.1`, cổng host được publish trên **loopback IPv4**. Một laptop khác trong LAN **không thể dùng `localhost:8088`** để truy cập Nginx của Docker host: `localhost` trên laptop đó chỉ về chính laptop.
+With `BIND_IP=127.0.0.1`, the host port is published on **IPv4 loopback**. Another laptop on the LAN **cannot use `localhost:8088`** to reach the Docker host's Nginx: `localhost` on that laptop refers to the laptop itself.
 
-Nếu bạn có quyền thử nghiệm trong một **LAN/VPN được phép**, có thể mở rộng bind IPv4 của `web` bằng cách sửa `.env`:
+If you are authorized to test within an **approved LAN/VPN**, you can widen `web`'s IPv4 bind by editing `.env`:
 
 ```dotenv
 BIND_IP=0.0.0.0
 WEB_PORT=8088
 ```
 
-Sau đó áp dụng cấu hình:
+Then apply the configuration:
 
 ```bash
 docker compose config --quiet
@@ -269,68 +269,68 @@ docker compose port web 80
 docker compose ps --all
 ```
 
-`0.0.0.0` ở đây là **địa chỉ để Docker lắng nghe trên các interface IPv4 của host**, **không phải IP đích mà laptop khác gõ vào trình duyệt**. Từ laptop khác, dùng **địa chỉ LAN có thể định tuyến tới Docker host**, chẳng hạn:
+`0.0.0.0` here is the **address for Docker to listen on across the host's IPv4 interfaces**, **not a target IP another laptop types into a browser**. From another laptop, use a **LAN address routable to the Docker host**, such as:
 
 ```text
 http://<HOST_LAN_IP>:8088
 ```
 
-Thay `<HOST_LAN_IP>` bằng IP thật của máy host trong LAN/VPN. Dấu ngoặc nhọn trong ví dụ là ký hiệu chỗ cần điền, không phải chuỗi địa chỉ hợp lệ. Trên máy khác có curl:
+Replace `<HOST_LAN_IP>` with the host machine's real LAN/VPN IP. Angle brackets indicate a placeholder, not valid address syntax. From another machine with curl:
 
 ```bash
 curl -I http://<HOST_LAN_IP>:8088
 ```
 
-Lệnh trên cũng là **mẫu**: thay placeholder bằng IP thật, ví dụ IP được quản trị mạng cấp cho máy. Không sử dụng `0.0.0.0` làm đích và không thay bằng IP nội bộ `172.x.x.x` của container lấy từ `docker inspect`.
+That command is also a **template**: substitute a real IP, such as one assigned to the machine by network administration. Never use `0.0.0.0` as the target and never substitute a container's internal `172.x.x.x` IP from `docker inspect`.
 
-### Điều kiện để máy ngoài truy cập thành công
+### Conditions for External Machines to Connect Successfully
 
-| Lớp | Cần xác nhận | Nếu sai thường thấy gì? |
+| Layer | What to confirm | What usually happens if wrong? |
 |---|---|---|
-| Cấu hình Compose | `ports` publish đúng cổng container; IP bind cho phép kết nối tới interface host mong muốn. | Connection refused hoặc chỉ host tự truy cập được. |
-| Tiến trình trong container | Nginx chạy và lắng nghe `0.0.0.0:80` bên trong container. | Port publish tồn tại nhưng ứng dụng không trả lời. |
-| Địa chỉ đích | Laptop dùng **IP/DNS của Docker host**, không phải `localhost` của laptop hay IP container. | Kết nối nhầm máy hoặc sai endpoint. |
-| Đường mạng | Laptop và host có đường định tuyến; không bị client isolation/VLAN/VPN policy chặn. | Timeout hoặc không tới được host. |
-| Firewall của host | Cho phép TCP 8088 từ mạng/nguồn dự định; Docker Desktop/daemon có thể có quy tắc mạng riêng. | Host tự gọi được nhưng máy ngoài timeout/refused. |
-| NAT, cloud hoặc proxy | Nếu truy cập qua mạng khác, cần cấu hình forward/security group/load balancer phù hợp. | LAN có thể hoạt động nhưng từ ngoài LAN vẫn không tới. |
-| Bảo mật ứng dụng | TLS, authentication và giới hạn nguồn truy cập nếu dịch vụ có dữ liệu nhạy cảm. | Mạng thông nhưng thao tác không an toàn hoặc bị ứng dụng từ chối. |
+| Compose config | `ports` publishes the right container port; bind IP allows the desired host interface. | Connection refused or reachable only from host itself. |
+| Process inside container | Nginx is running and listening on `0.0.0.0:80` inside the container. | Published port exists yet the app does not reply. |
+| Target address | Laptop uses the **Docker host's IP/DNS**, not laptop `localhost` or container IP. | Connects to the wrong machine or invalid endpoint. |
+| Network path | Laptop and host have routing; not blocked by client isolation/VLAN/VPN policy. | Timeout or host unreachable. |
+| Host firewall | Permits TCP 8088 from the intended network/source; Docker Desktop/daemon may have separate network rules. | Host reaches it itself while external machine times out or gets refused. |
+| NAT, cloud, or proxy | Cross-network access needs proper forwarding, security groups, or load balancers. | LAN works yet traffic outside the LAN never arrives. |
+| Application security | TLS, authentication, and source access restrictions if the service holds sensitive data. | Network connects yet actions are unsafe or rejected by app. |
 
-**Không nên mở cổng thử nghiệm Nginx hoặc Redis trực tiếp ra Internet chỉ để chứng minh một câu lệnh hoạt động.** Nếu cần truy cập từ ngoài LAN, ưu tiên reverse proxy/TLS, VPN hoặc kênh kiểm thử được quản trị và giới hạn nguồn truy cập theo chính sách. Không hướng dẫn bypass firewall của tổ chức.
+**Never expose test Nginx or Redis ports directly to the Internet just to prove a command works.** When access from outside the LAN is needed, prefer a reverse proxy with TLS, a VPN, or a managed testing channel with policy-compliant source limits. Never bypass organizational firewalls.
 
-### Khi 0.0.0.0 vẫn chưa đủ
+### When `0.0.0.0` Is Still Not Enough
 
-Cấu hình `0.0.0.0:8088:80` chỉ yêu cầu publish lên các interface IPv4 phù hợp; **nó không tự mở đường qua** NAT của router, firewall host/cloud, security group, reverse proxy hoặc mạng ảo của Docker Desktop. Đặc biệt, truy cập từ Internet thường cần một endpoint public được cấu hình và bảo vệ riêng. Đừng lấy khả năng gọi từ host làm bằng chứng cho mọi nguồn truy cập.
+`0.0.0.0:8088:80` only asks Docker to publish on applicable IPv4 interfaces; **it does not open a path through** router NAT, host/cloud firewalls, security groups, reverse proxies, or Docker Desktop virtual networking. In particular, Internet access normally requires a properly configured and secured public endpoint. Never treat host reachability as proof for every caller source.
 
-Cũng không nên đánh đồng kiểm thử IPv4 với IPv6: địa chỉ bind, mapping và hành vi IPv6 phụ thuộc cấu hình Docker/host. Bài này cố ý minh họa IPv4 cho rõ.
+Nor should IPv4 testing be equated with IPv6: bind addresses, mappings, and IPv6 behavior depend on Docker/host configuration. This lesson intentionally uses IPv4 for clarity.
 
-## 7. Sơ đồ quyết định khi không truy cập được
+## 7. Decision Flowchart When Unreachable
 
 ```mermaid
 flowchart TD
-    A["Không truy cập được service"] --> B{"Bạn đang gọi từ đâu?"}
-    B -->|"Container cùng network"| C["Dùng tên service + container port"]
-    C --> D{"DNS phân giải được?"}
-    D -->|Không| E["Kiểm tra networks, service name, project"]
-    D -->|Có| F["Kiểm tra listener, logs, healthcheck, TCP/protocol"]
-    B -->|"Docker host"| G["Kiểm tra docker compose port và ports"]
-    G --> H["Dùng 127.0.0.1:HOST_PORT nếu bind phù hợp"]
-    B -->|"Máy bên ngoài"| I["Dùng IP/DNS của Docker host"]
-    I --> J["Kiểm tra bind, route, firewall, NAT/VPN"]
-    H --> K["Thử HTTP / kiểm tra log"]
+    A["Cannot reach service"] --> B{"Where are you calling from?"}
+    B -->|"Container on same network"| C["Use service name + container port"]
+    C --> D{"Does DNS resolve?"}
+    D -->|No| E["Check networks, service name, project"]
+    D -->|Yes| F["Check listener, logs, healthcheck, TCP/protocol"]
+    B -->|"Docker host"| G["Check docker compose port and ports"]
+    G --> H["Use 127.0.0.1:HOST_PORT if bind fits"]
+    B -->|"External machine"| I["Use Docker host IP/DNS"]
+    I --> J["Check bind, route, firewall, NAT/VPN"]
+    H --> K["Test HTTP / inspect logs"]
     J --> K
 ```
 
-Một cách chẩn đoán hiệu quả là **thử từ gần đến xa**:
+An effective diagnostic pattern is **testing from near to far**:
 
-1. Kiểm tra container `web` có chạy, service lắng nghe cổng 80 không.
-2. Gọi từ `probe` qua `web:80`. Nếu thất bại, tập trung vào Docker network, DNS, process và cổng container.
-3. Gọi từ Docker host qua `127.0.0.1:8088`. Nếu bước 2 thành công nhưng bước 3 lỗi, xem `ports`, bind IP và cổng host.
-4. Khi host truy cập tốt, mới thử từ máy khác qua host LAN IP. Nếu bước này thất bại, tập trung vào bind interface, đường mạng và firewall, không vội sửa DNS của Docker network.
-5. Nếu chỉ lỗi khi truy cập từ Internet, kiểm tra riêng NAT/cloud/edge proxy và chính sách bảo mật; đừng mặc nhiên mở thêm cổng.
+1. Check that container `web` is running and the service listens on port 80.
+2. Call `web:80` from `probe`. If that fails, focus on Docker network, DNS, process, and container port.
+3. Call `127.0.0.1:8088` from the Docker host. If step 2 succeeds yet step 3 fails, inspect `ports`, bind IP, and host port.
+4. Only after the host connects cleanly, test from another machine via host LAN IP. If this fails, focus on bind interface, network routing, and firewalls rather than editing Docker network DNS.
+5. If only Internet access fails, inspect NAT/cloud/edge proxy and security policies separately; never blindly open more ports.
 
-## 8. Bộ lệnh chẩn đoán theo từng lớp
+## 8. Layer-by-Layer Diagnostic Command Set
 
-### 8.1. Xác minh service và cấu hình Compose
+### 8.1. Verify Services and Compose Configuration
 
 ```bash
 docker compose config --quiet
@@ -340,9 +340,9 @@ docker compose port web 80
 docker compose logs --tail=100 web
 ```
 
-Không có output từ `config --quiet` khi thành công nghĩa là Compose phân tích được cấu hình, **không chứng minh** dịch vụ healthy hoặc firewall mở. Nếu lệnh `port web 80` không trả về ánh xạ mong đợi, xem `ports`, `.env` và các biến môi trường shell đang ghi đè `.env`.
+No output from `config --quiet` on success means Compose parsed the configuration; **it does not prove** the service is healthy or firewalls are open. If `port web 80` does not return the expected mapping, inspect `ports`, `.env`, and shell environment variables overriding `.env`.
 
-### 8.2. Xác minh network và container endpoint
+### 8.2. Verify Networks and Container Endpoints
 
 ```bash
 docker network ls --filter "label=com.docker.compose.project=reachability-lab"
@@ -351,43 +351,43 @@ docker compose exec probe nslookup web
 docker compose exec probe wget -qO- http://web:80
 ```
 
-Địa chỉ IP endpoint trong output network có thể thay đổi sau khi container được tái tạo. Hãy cấu hình ứng dụng dùng **tên service**; tránh lấy IP này điền vào `.env`, source code hoặc firewall của host như thể đó là địa chỉ public ổn định.
+Endpoint IPs in network inspection output can change when containers are recreated. Configure applications to use **service names**; avoid copying these IPs into `.env`, source code, or host firewalls as if they were stable public addresses.
 
-### 8.3. Phân biệt loại lỗi
+### 8.3. Distinguish Error Types
 
-| Triệu chứng | Diễn giải sơ bộ | Hành động |
+| Symptom | Initial interpretation | Action |
 |---|---|---|
-| `Connection refused` | Đích có thể định tuyến được nhưng không có listener phù hợp hoặc kết nối bị từ chối. | Kiểm tra cổng, bind, trạng thái container, tiến trình bên trong và chính sách mạng. |
-| `Connection timed out` | Gói tin/đường mạng không nhận phản hồi kịp thời. | Kiểm tra route, firewall, NAT, VPN, security group, địa chỉ host. |
-| `Could not resolve host: web` từ container | DNS/service name không tìm được trong network hiện tại. | Kiểm tra tên service và network membership. |
-| HTTP `404` | Đã tới một HTTP server nhưng tài nguyên URL không được tìm thấy. | Kiểm tra đường dẫn, virtual host, proxy và cấu hình ứng dụng. |
-| HTTP `401/403` | HTTP server phản hồi nhưng từ chối xác thực/ủy quyền. | Kiểm tra credential, header, ACL; không coi là lỗi publish port. |
-| TLS/certificate error | Kết nối mạng có thể đã thiết lập nhưng xác thực chứng chỉ hoặc giao thức thất bại. | Kiểm tra hostname, SAN, CA, reverse proxy và HTTPS; không tắt xác minh TLS để “sửa” lỗi. |
-| `bind: address already in use` | Cổng host hoặc địa chỉ bind đã được sử dụng. | Chọn cổng host khác hoặc giải quyết tiến trình hiện chiếm cổng một cách có kiểm soát. |
+| `Connection refused` | Target is reachable yet no matching listener exists or connection was rejected. | Check port, bind, container state, internal process, and network policy. |
+| `Connection timed out` | Packets/network path receive no timely reply. | Check routing, firewalls, NAT, VPN, security groups, and host address. |
+| `Could not resolve host: web` from container | DNS/service name not found on current network. | Check service name and network membership. |
+| HTTP `404` | Reached an HTTP server, yet requested URL resource was not found. | Check paths, virtual hosts, proxy, and app config. |
+| HTTP `401/403` | HTTP server responded yet denied authentication/authorization. | Check credentials, headers, ACLs; do not treat as port publishing error. |
+| TLS/certificate error | Network connection may be established yet certificate validation or protocol failed. | Check hostname, SANs, CA, reverse proxy, and HTTPS; never disable TLS verification to “fix” it. |
+| `bind: address already in use` | Host port or bind address is already taken. | Choose another host port or address the process holding the port safely. |
 
-**Một service có healthcheck healthy vẫn có thể không truy cập được từ máy bên ngoài** vì healthcheck thường thực thi trong container và chỉ kiểm tra một điều kiện nội bộ. Ngược lại, nếu truy cập HTTP được thì chức năng nghiệp vụ yêu cầu database/secret vẫn có thể lỗi.
+**A service with a passing healthcheck can still be unreachable from external machines** because healthchecks usually execute inside the container and test only an internal condition. Conversely, HTTP reachability can succeed while business features needing databases or secrets still fail.
 
-## 9. Mạng khác project, network_mode và các ngoại lệ
+## 9. Cross-Project Networks, `network_mode`, and Exceptions
 
-### Hai project Compose khác nhau
+### Two Different Compose Projects
 
-Một tên service `web` trong project `qa-a` thông thường chỉ có ý nghĩa với container đang nằm trên network của `qa-a`. Container ở `qa-b` không tự động phân giải tên `web` của `qa-a`. Nếu muốn giao tiếp qua mạng nội bộ giữa các project, cần một network chia sẻ được cấu hình có chủ đích hoặc một endpoint được publish/bảo vệ phù hợp.
+A service name `web` in project `qa-a` normally only resolves for containers on `qa-a`'s network. A container in `qa-b` does not automatically resolve `web` from `qa-a`. For internal cross-project communication, configure an intentional shared network or an appropriately published/secured endpoint.
 
-Đồng thời, **hai project khác nhau vẫn dùng chung cổng host trên một Docker Engine**. Nếu cả `qa-a` và `qa-b` đều publish `127.0.0.1:8088:80`, một trong hai có thể lỗi do cổng host bị chiếm. Hãy đổi `WEB_PORT` theo từng project khi chạy đồng thời.
+At the same time, **two different projects still share host ports on one Docker Engine**. If both `qa-a` and `qa-b` publish `127.0.0.1:8088:80`, one may fail due to an occupied host port. Assign distinct `WEB_PORT` values per project when running concurrently.
 
-### Các cấu hình không theo network bridge thông thường
+### Setups Not Using Standard Bridge Networking
 
-Nếu một service dùng `network_mode: host` (trên môi trường hỗ trợ), giả định port mapping bridge và namespace mạng riêng của container có thể không còn đúng; `ports` không dùng chung theo cách đã minh họa. Với container dùng `network_mode: none`, không có đường mạng thông thường để truy cập service khác. Khi troubleshooting, đọc cấu hình network thực tế trước khi áp dụng các quy tắc của default bridge network.
+If a service uses `network_mode: host` (where supported), assumptions around bridge port mappings and isolated container network namespaces no longer apply; `ports` is not used in the manner illustrated here. With `network_mode: none`, no standard network path exists to reach other services. When troubleshooting, read the actual network configuration before applying default bridge network rules.
 
-Một service khai báo network tường minh chỉ được nối vào các network đã chọn; Compose không mặc nhiên thêm network mặc định. `expose` không tạo đường kết nối giữa hai network vốn tách biệt.
+A service explicitly declaring `networks:` joins only the listed networks; Compose does not automatically attach the default network. `expose` creates no bridge between otherwise separate networks.
 
-### Reverse proxy và ingress
+### Reverse Proxies and Ingress
 
-Khi ứng dụng có nhiều web service, thay vì publish từng container ra Internet, có thể đặt reverse proxy trên ranh giới mạng, publish một hoặc vài cổng được quản lý và chuyển tiếp đến backend qua service DNS trên network nội bộ. Cách này không thay thế authentication, TLS, giới hạn nguồn, phân quyền hay theo dõi log, nhưng làm rõ **điểm truy cập từ bên ngoài** so với các endpoint nội bộ.
+When an app has multiple web services, rather than publishing every container to the Internet, place a reverse proxy at the network boundary, publish one or a few managed ports, and forward to backends via service DNS on an internal network. This does not replace authentication, TLS, source restrictions, authorization, or log monitoring, yet it cleanly separates **external entry points** from internal endpoints.
 
-## 10. Kiểm tra dữ liệu bền vững và secrets khi thao tác
+## 10. Checking Persistent Data and Secrets During Operations
 
-Network/port và volume có vòng đời khác nhau. Ví dụ `cache` dùng volume `redis_data` và không publish Redis:
+Networks/ports and volumes have separate lifecycles. For example, `cache` uses volume `redis_data` and does not publish Redis:
 
 ```bash
 docker compose exec cache redis-cli SET lesson:port retained
@@ -397,42 +397,42 @@ docker compose up -d
 docker compose exec cache redis-cli GET lesson:port
 ```
 
-Redis có thể giữ dữ liệu nhờ AOF trên named volume sau `down` rồi `up -d`. Việc thay `BIND_IP` hay `WEB_PORT` chỉ liên quan đến đường host→Nginx, không cần xóa volume Redis. **Không dùng `down --volumes` để xử lý lỗi truy cập web**, vì nó có thể xóa dữ liệu của database/cache trong stack.
+Redis preserves data via AOF on the named volume across `down` and `up -d`. Changing `BIND_IP` or `WEB_PORT` affects only the host→Nginx path and does not require deleting the Redis volume. **Never run `down --volumes` to troubleshoot web reachability errors**, as it can wipe database/cache data in the stack.
 
-Nếu một ứng dụng cần token, mật khẩu hoặc chứng chỉ, hãy quản lý bằng cơ chế secret phù hợp và kiểm soát log. **Kết nối TCP được không đồng nghĩa có quyền truy cập**; không mở port Redis/PostgreSQL ra host hoặc Internet chỉ để thử khả năng giao tiếp giữa các service.
+When an app needs tokens, passwords, or certificates, manage them with proper secret mechanisms and control logs. **TCP connectivity does not equal access permission**; never open Redis/PostgreSQL ports to the host or Internet just to test inter-service communication.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Practice Exercises
 
-**Bài 1 — Ba vị trí gọi.** Với `ports: "127.0.0.1:8088:80"`, hãy cho biết địa chỉ dùng từ (a) host, (b) container `probe` cùng network, (c) laptop khác trong LAN. Vì sao (c) chưa truy cập trực tiếp được khi vẫn bind loopback?
+**Exercise 1 — Three Caller Positions.** With `ports: "127.0.0.1:8088:80"`, state the address used from (a) the host, (b) container `probe` on the same network, and (c) another laptop on the LAN. Why can (c) not connect directly while still bound to loopback?
 
-**Bài 2 — Port host khác port container.** Chạy `docker compose port web 80` rồi `docker compose exec probe wget -qO- http://web:80`. Vì sao `probe` không cần biết host port 8088? Nếu đổi host port thành 8090, địa chỉ dùng từ `probe` có thay đổi không?
+**Exercise 2 — Host Port vs. Container Port.** Run `docker compose port web 80` and then `docker compose exec probe wget -qO- http://web:80`. Why does `probe` not need to know host port 8088? If you change the host port to 8090, does the address `probe` uses change?
 
-**Bài 3 — Kiểm tra DNS, TCP, HTTP.** Dùng `nslookup web`, `nc -z -w 3 cache 6379` và `wget -qO- http://web:80` từ `probe`. Mỗi lệnh xác nhận lớp nào? Vì sao TCP connect thành công chưa chứng minh Redis đã hoàn thành một thao tác được xác thực?
+**Exercise 3 — DNS, TCP, and HTTP Checks.** Run `nslookup web`, `nc -z -w 3 cache 6379`, and `wget -qO- http://web:80` from `probe`. Which layer does each command verify? Why does a successful TCP connect not prove Redis has completed an authenticated operation?
 
-**Bài 4 — localhost ở đâu?** Từ `probe`, chạy `wget` tới `127.0.0.1:80` rồi tới `web:80`. Giải thích hai kết quả khác nhau, không cần hard-code IP container.
+**Exercise 4 — Where Is `localhost`?** From `probe`, run `wget` to `127.0.0.1:80` and then to `web:80`. Explain the two different results without hardcoding container IPs.
 
-**Bài 5 — Thử từ một máy LAN có quyền.** Sửa `BIND_IP=0.0.0.0` và chạy `docker compose up -d`. Từ laptop khác, gọi `http://<HOST_LAN_IP>:8088`. Nếu host truy cập được nhưng laptop timeout, liệt kê các điểm phải kiểm tra trước khi sửa Compose.
+**Exercise 5 — Test from an Authorized LAN Machine.** Set `BIND_IP=0.0.0.0` and run `docker compose up -d`. From another laptop, call `http://<HOST_LAN_IP>:8088`. If the host succeeds yet the laptop times out, list what to check before editing Compose.
 
-**Bài 6 — Phân biệt lỗi.** Nếu `curl` trả 404, 403 hoặc lỗi chứng chỉ HTTPS, hãy giải thích vì sao đây không nhất thiết là lỗi publish port; nêu vị trí cần xem trong ứng dụng, reverse proxy và cơ chế xác thực.
+**Exercise 6 — Distinguish Errors.** If `curl` returns 404, 403, or an HTTPS certificate error, explain why this is not necessarily a port publishing failure; name where to look in the app, reverse proxy, and authentication layer.
 
-**Bài 7 — Giữ dữ liệu khi dọn môi trường.** Sau khi lưu Redis key, chạy `docker compose down` rồi `up -d`. Vì sao dữ liệu trên volume vẫn tồn tại? Tại sao `down --volumes` không phải giải pháp cho lỗi kết nối HTTP?
+**Exercise 7 — Preserve Data During Cleanup.** After saving a Redis key, run `docker compose down` and then `up -d`. Why does the volume data remain? Why is `down --volumes` not a fix for HTTP connection failures?
 
-**Bài 8 — Mở rộng sang CI.** Hai job cùng Engine dùng hai project nhưng cùng cổng host 8088. Hãy nêu hai cách thiết kế tránh xung đột (ví dụ cấp cổng host riêng cho từng job, hoặc không publish khi các test chạy từ container cùng network). Cách nào phù hợp hơn nếu bộ integration test chỉ cần gọi service nội bộ?
+**Exercise 8 — Extend to CI.** Two jobs on the same Engine use separate projects yet share host port 8088. Propose two design approaches to avoid conflicts (e.g., distinct host ports per job, or omitting publishing when tests run from containers on the same network). Which fits better if the integration test suite only calls services internally?
 
-### Dọn stack thử nghiệm
+### Clean Up the Test Stack
 
-Khi xong, nếu đã đổi `BIND_IP=0.0.0.0`, đưa về loopback hoặc dừng stack:
+When done, if you switched to `BIND_IP=0.0.0.0`, revert to loopback or stop the stack:
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định giữ named volume. Chỉ xóa volume khi đã chủ động quyết định không cần dữ liệu và hiểu phạm vi xóa. Không để cổng test bind trên mọi interface sau khi bài thực hành kết thúc.
+`down` preserves named volumes by default. Delete volumes only after explicitly deciding the data is no longer needed and confirming the deletion scope. Never leave test ports bound on all interfaces after finishing the lab.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Container khác cùng network:** dùng `service_name:CONTAINER_PORT`, chẳng hạn `web:80`; không cần publish cổng host.
-- **Từ Docker host:** dùng địa chỉ và **host port** đã publish, ví dụ `127.0.0.1:8088`; xác minh bằng `docker compose port` và `curl`.
-- **Từ máy bên ngoài:** dùng **IP/DNS của Docker host**, bind thích hợp cùng đường mạng/firewall/NAT được cho phép. `0.0.0.0` là địa chỉ **bind**, không phải địa chỉ đích.
-- **`localhost` phụ thuộc nơi đang gọi**. Trong container `probe`, nó không trỏ đến container `web`.
-- **Truy cập được cổng chưa đủ để chứng minh ứng dụng khỏe hoặc an toàn**. Kiểm tra DNS, TCP, HTTP, readiness, authentication, TLS và dữ liệu bền vững ở đúng lớp.
+- **Another container on the same network:** use `service_name:CONTAINER_PORT`, such as `web:80`; no host port publishing needed.
+- **From the Docker host:** use the published address and **host port**, such as `127.0.0.1:8088`; verify with `docker compose port` and `curl`.
+- **From an external machine:** use the **Docker host's IP/DNS** with proper binding and allowed network/firewall/NAT paths. `0.0.0.0` is a **bind** address, not a client target address.
+- **`localhost` depends on where you call from**. Inside container `probe`, it does not point to container `web`.
+- **An open port is not enough to prove an app is healthy or secure**. Verify DNS, TCP, HTTP, readiness, authentication, TLS, and persistent data at the appropriate layers.

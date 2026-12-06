@@ -1,55 +1,55 @@
-# Xác minh quyền thực thi, kết nối, hạn mức và tài nguyên dự phòng
+# Verifying Execution Permissions, Connectivity, Quotas, and Capacity Headroom
 
-## 1. Chuẩn bị triển khai là một cổng quyết định
+## 1. Deployment Preparation Is a Decision Gate
 
-Trước khi phát hành một phiên bản, đội vận hành cần chứng minh rằng pipeline và workload có đủ quyền để thực hiện thay đổi, các thành phần phụ thuộc có thể kết nối, nền tảng còn đủ hạn mức và cluster/cloud có tài nguyên để duy trì dịch vụ trong lúc chuyển đổi. Đây là **preflight deployment**: tập hợp kiểm tra trước khi cho phép bắt đầu rollout hoặc chuyển traffic.
+Before releasing a new version, the operations team must prove that the pipeline and workload have sufficient permissions to execute changes, dependencies are reachable, the platform has adequate quotas, and the cluster/cloud has capacity to sustain the service during the transition. This is **deployment preflight**: the set of checks run before allowing a rollout or traffic shift to begin.
 
-Một image đã build thành công chưa chứng minh hệ thống sẵn sàng triển khai. Ví dụ, Deployment có thể được cập nhật nhưng Pod không kéo được image do thiếu quyền registry; Pod có thể ở trạng thái Running nhưng readiness probe không truy cập được database do NetworkPolicy; Rolling Update có thể bị kẹt vì cluster không đủ CPU cho Pod surge; Blue-Green có thể tạo được nhóm mới nhưng load balancer không đủ quota để tạo target hoặc listener mới.
+An image that built successfully does not prove the system is ready to deploy. For example, a Deployment may update while Pods fail to pull the image due to missing registry permissions; Pods may reach Running status while readiness probes fail to reach the database due to a NetworkPolicy; a Rolling Update may stall because the cluster lacks CPU for surge Pods; or Blue-Green may create the new group only for the load balancer to hit a quota limit when adding new targets or listeners.
 
-Có thể xem quyết định phát hành là bốn cổng cần cùng đạt:
+The release decision can be viewed as four gates that must all pass:
 
-| Cổng kiểm tra | Câu hỏi cần trả lời | Bằng chứng nên lưu |
+| Check Gate | Question to Answer | Evidence to Store |
 | --- | --- | --- |
-| **Quyền thực thi** | Đúng danh tính nào được phép thay Deployment, route, cấu hình, schema và secret? | Identity, RBAC/IAM policy, kết quả kiểm tra quyền, phạm vi namespace/project |
-| **Kết nối** | Pipeline, Pod và người dùng có đi được tới registry, API, database, queue, gateway và hệ thống quan sát không? | DNS/TLS/connectivity test, endpoint, NetworkPolicy/firewall, smoke test |
-| **Hạn mức** | Quota API, IP, load balancer, storage, CPU, memory và số tài nguyên có đủ không? | ResourceQuota, cloud quota, limit, mức sử dụng và ngưỡng cảnh báo |
-| **Tài nguyên dự phòng** | Có đủ capacity để chạy đồng thời các nhóm phiên bản, giữ replica sẵn sàng và chịu tải khi chuyển traffic không? | Ước tính surge/overlap, node allocatable, requests, HPA, PDB, kế hoạch capacity |
+| **Execution Permissions** | Which exact identities are allowed to modify Deployments, routes, configuration, schemas, and secrets? | Identities, RBAC/IAM policies, permission check results, namespace/project scope |
+| **Connectivity** | Can the pipeline, Pods, and users reach the registry, APIs, databases, queues, gateways, and observability systems? | DNS/TLS/connectivity tests, endpoints, NetworkPolicies/firewalls, smoke tests |
+| **Quotas** | Are API, IP, load balancer, storage, CPU, memory, and resource count quotas sufficient? | ResourceQuotas, cloud quotas, limits, current utilization, and alert thresholds |
+| **Capacity Headroom** | Is there enough capacity to run version groups concurrently, keep replicas available, and handle load during traffic shifts? | Surge/overlap estimates, node allocatable, requests, HPA, PDB, capacity plan |
 
-Chỉ chuyển sang triển khai khi cả bốn cổng đạt hoặc có ngoại lệ được người chịu trách nhiệm chấp thuận, ghi rõ phạm vi và phương án xử lý. Không dùng trạng thái “Pod Running” hay “pipeline xanh” thay cho toàn bộ đánh giá.
+Proceed to deployment only when all four gates pass or have an exception approved by the accountable owner with a clearly documented scope and remediation plan. Never use "Pods Running" or "green pipeline" as a substitute for the full assessment.
 
-## 2. Xác định phạm vi và danh tính thực thi
+## 2. Defining Scope and Execution Identities
 
-### 2.1. Lập danh sách những gì bản phát hành sẽ chạm tới
+### 2.1. List Everything the Release Will Touch
 
-Trước tiên, xác định chính xác:
+First, identify accurately:
 
-- Cluster, cloud account/project/subscription, region, namespace và môi trường đích.
-- Deployment/StatefulSet, Service, Ingress/Gateway, service mesh route và autoscaler liên quan.
-- Registry, image digest, ConfigMap, Secret và service account mà workload sử dụng.
-- Database/schema migration, queue/topic, cache, object storage và dịch vụ bên ngoài.
-- Dashboard, alert, log, trace, synthetic check và người có quyền quyết định dừng/tiếp tục.
+- Cluster, cloud account/project/subscription, region, namespace, and target environment.
+- Relevant Deployments/StatefulSets, Services, Ingress/Gateways, service mesh routes, and autoscalers.
+- Registry, image digest, ConfigMaps, Secrets, and the service account used by the workload.
+- Database/schema migrations, queues/topics, caches, object storage, and external services.
+- Dashboards, alerts, logs, traces, synthetic checks, and who holds authority to halt or proceed.
 
-Mỗi thay đổi cần có chủ sở hữu và cách xác minh sau khi áp dụng. Điều này giúp phát hiện các quyền hoặc kết nối bị bỏ quên, đặc biệt khi Blue-Green/Canary thêm route hoặc khi migration chạy bằng một identity riêng với identity triển khai ứng dụng.
+Every change needs an owner and a post-apply verification method. This catches overlooked permissions or connections—especially when Blue-Green/Canary adds routes or when migrations run under a different identity than the application deployer.
 
-### 2.2. Kiểm tra quyền theo đúng identity sẽ chạy
+### 2.2. Check Permissions Using the Exact Identity That Will Run
 
-Phân biệt ba loại danh tính:
+Distinguish three types of identities:
 
-1. **Người vận hành:** tài khoản của người phê duyệt hoặc thao tác khẩn cấp.
-2. **Pipeline/deployer:** service account, workload identity hoặc cloud role dùng để cập nhật tài nguyên.
-3. **Workload runtime:** Kubernetes ServiceAccount hoặc cloud identity mà Pod dùng khi truy cập database, queue, secret và dịch vụ khác.
+1. **Operator:** account belonging to an approver or emergency responder.
+2. **Pipeline/deployer:** service account, workload identity, or cloud role used to update resources.
+3. **Workload runtime:** Kubernetes ServiceAccount or cloud identity used by Pods when accessing databases, queues, secrets, and other services.
 
-Ba danh tính này có quyền khác nhau. Việc kỹ sư chạy được lệnh cập nhật bằng tài khoản cá nhân không chứng minh pipeline có cùng quyền. Tương tự, deployer có quyền tạo Deployment không có nghĩa Pod được phép đọc Secret hay gọi cloud API.
+These three identities have different permissions. An engineer running an update command with a personal account does not prove the pipeline has the same permissions. Likewise, a deployer having permission to create a Deployment does not mean the Pod is allowed to read Secrets or call cloud APIs.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- **Phạm vi:** quyền chỉ áp dụng cho cluster, project, namespace và tài nguyên cần thiết.
-- **Hành động:** chỉ cấp các verb cần thiết như get/list/watch, create/update/patch hoặc quyền quản lý route khi chiến lược yêu cầu.
-- **Tài nguyên nhạy cảm:** đọc Secret, đổi IAM, tạo credential, sửa policy mạng và chạy migration cần được tách quyền, kiểm soát và audit phù hợp.
-- **Admission/policy:** kiểm tra quy tắc ký image, image registry được phép, Pod Security, policy về resource request/limit, label và security context.
-- **Quyền gián tiếp:** service account của Pod, quyền kéo image của kubelet/node, quyền truy cập registry và cloud role gắn với workload.
+- **Scope:** permissions apply strictly to the required cluster, project, namespace, and resources.
+- **Actions:** grant only required verbs such as get/list/watch, create/update/patch, or route-management permissions when required by the strategy.
+- **Sensitive resources:** reading Secrets, modifying IAM, creating credentials, editing network policies, and running migrations must be separated, controlled, and audited appropriately.
+- **Admission/policies:** check image signing rules, allowed image registries, Pod Security, resource request/limit policies, labels, and security contexts.
+- **Indirect permissions:** Pod service account, kubelet/node image pull permissions, registry access, and cloud roles bound to the workload.
 
-Với Kubernetes, các lệnh đọc sau giúp kiểm tra context và RBAC:
+For Kubernetes, the following read-only commands help verify context and RBAC:
 
 ~~~bash
 kubectl config current-context
@@ -61,9 +61,9 @@ kubectl auth can-i get secrets -n prod
 kubectl auth can-i --list -n prod
 ~~~
 
-Chạy kiểm tra bằng đúng kubeconfig/identity của pipeline hoặc một danh tính được ủy quyền tương đương. Các câu hỏi can-i chỉ kiểm tra quyết định RBAC tại thời điểm đó; chúng không bảo đảm admission webhook, quota, API server hay cloud API sẽ chấp nhận thao tác thực tế. Nếu cần kiểm tra quyền của một ServiceAccount cụ thể, có thể dùng cờ impersonate với danh tính dạng system:serviceaccount:prod:deployer khi người gọi có quyền impersonate; không tự ý mượn hoặc mở rộng quyền để làm phép thử.
+Run checks using the pipeline's exact kubeconfig/identity or an equivalent authorized identity. `can-i` queries only evaluate RBAC decisions at that moment; they do not guarantee that admission webhooks, quotas, the API server, or cloud APIs will accept the real operation. To inspect a specific ServiceAccount's permissions, use the `--as` impersonation flag (e.g., `system:serviceaccount:prod:deployer`) if the caller has impersonation rights; never borrow or escalate permissions just to run a test.
 
-Với cloud, xác nhận account/project/subscription và role đang hoạt động bằng công cụ của nhà cung cấp, sau đó kiểm tra policy ở đúng scope. Ví dụ:
+For cloud environments, confirm the active account/project/subscription and role using provider tools, then check policies at the right scope. Examples:
 
 ~~~bash
 # AWS
@@ -77,83 +77,83 @@ gcloud config get-value project
 az account show
 ~~~
 
-Các lệnh này nhận diện context; chúng không tự chứng minh toàn bộ quyền. Tiếp tục đối chiếu role assignment/policy và quyền trên tài nguyên cụ thể như cluster, load balancer, registry, database, secret store và network.
+These commands identify the context; they do not prove full permissions on their own. Continue by inspecting role assignments/policies and permissions on specific resources such as clusters, load balancers, registries, databases, secret stores, and networks.
 
-### 2.3. Quyền cần có thay đổi theo chiến lược triển khai
+### 2.3. Required Permissions Vary by Deployment Strategy
 
-| Chiến lược | Thao tác điều phối chính | Điểm quyền cần xác minh |
+| Strategy | Primary Orchestration Actions | Permission Checkpoints |
 | --- | --- | --- |
-| **Recreate** | Cập nhật workload để thay nhóm Pod cũ bằng nhóm mới | Deployer được cập nhật workload; workload runtime mới có quyền dùng secret, registry và dịch vụ phụ thuộc |
-| **Rolling Update** | Cập nhật Pod template và theo dõi rollout | Quyền patch/update Deployment hoặc workload tương ứng; đọc trạng thái Pod/ReplicaSet/event để quan sát |
-| **Blue-Green** | Tạo nhóm mới, kiểm tra rồi chuyển Service selector hoặc gateway route | Quyền tạo/cập nhật nhóm workload và quyền đổi Service, Ingress, Gateway hoặc load balancer route |
-| **Canary** | Tạo nhóm canary và điều chỉnh trọng số traffic qua ingress/mesh/cloud LB | Quyền quản lý subset/route/weight; đọc metrics và quyền rollback route về stable |
+| **Recreate** | Update workload to replace the old Pod group with the new group | Deployer can update the workload; new workload runtime can access secrets, registry, and dependencies |
+| **Rolling Update** | Update Pod template and monitor rollout | Patch/update permissions on the Deployment or equivalent workload; read status of Pods/ReplicaSets/events to observe |
+| **Blue-Green** | Create new group, verify, then switch Service selector or gateway route | Create/update workload groups and modify Service, Ingress, Gateway, or load balancer routes |
+| **Canary** | Create canary group and adjust traffic weights via ingress/mesh/cloud LB | Manage subsets/routes/weights; read metrics and revert routes back to stable |
 
-Quyền chạy migration database nên được xem là một quyền riêng. Không cấp quyền DDL rộng cho mọi Pod chỉ vì pipeline cần triển khai ứng dụng. Có thể dùng một job migration có identity, thời điểm chạy, log và kiểm soát riêng; xác minh migration hoàn tất trước khi mở tính năng phụ thuộc vào schema mới.
+Permission to run database migrations should be treated as a separate privilege. Never grant broad DDL permissions to every Pod just because the pipeline deploys the application. Use a dedicated migration job with its own identity, execution window, logging, and controls; confirm migration completion before enabling features that depend on the new schema.
 
-## 3. Xác minh kết nối từ đúng vị trí chạy
+## 3. Verifying Connectivity from the Real Execution Location
 
-### 3.1. Vẽ đường đi của request và đường đi của deployment
+### 3.1. Map the Request Path and the Deployment Path
 
-Có ít nhất hai luồng cần kiểm tra:
+At least two paths require verification:
 
-**Luồng triển khai:** CI/CD runner → cloud/Kubernetes API → registry → admission/controller → node kéo image → Pod khởi động.
+**Deployment path:** CI/CD runner → cloud/Kubernetes API → registry → admission/controller → node image pull → Pod startup.
 
-**Luồng phục vụ:** client → DNS → CDN/WAF/load balancer/Ingress/Gateway → Service/mesh → Pod → database, queue, cache và dịch vụ phụ thuộc.
+**Serving path:** client → DNS → CDN/WAF/load balancer/Ingress/Gateway → Service/mesh → Pod → database, queue, cache, and dependent services.
 
-Ngoài ra còn có luồng quan sát: Pod/agent → metrics, logs, traces, alert manager. Nếu thiếu luồng này, bản mới có thể phục vụ traffic nhưng đội vận hành không nhận ra lỗi.
+There is also an **observability path:** Pod/agent → metrics, logs, traces, alert manager. If this path is broken, the new version may serve traffic while the operations team remains blind to failures.
 
-### 3.2. Kiểm tra theo lớp
+### 3.2. Layer-by-Layer Verification
 
-| Lớp | Điều cần xác minh | Dấu hiệu lỗi thường gặp |
+| Layer | What to Verify | Common Failure Symptoms |
 | --- | --- | --- |
-| DNS | Tên dịch vụ nội bộ và hostname ngoài phân giải đúng ở môi trường đích | NXDOMAIN, phân giải sai IP, cache DNS cũ |
-| Routing | Route, subnet, peering, NAT, ingress/egress và security group/firewall đúng | Timeout, route blackhole, không tới được endpoint |
-| NetworkPolicy | Namespace/Pod được phép nói chuyện với DNS, registry proxy, database, queue và telemetry | Pod chạy nhưng kết nối bị drop |
-| TCP/TLS | Port mở, chứng chỉ hợp lệ, hostname/SNI và CA trust đúng | Connection refused, handshake error, certificate expired |
-| Identity | Workload identity, token audience, IAM và quyền dịch vụ phụ thuộc đúng | 401/403, token không hợp lệ, permission denied |
-| Ứng dụng | API, schema, protocol, timeout, retry và connection pool tương thích | 4xx/5xx, timeout, retry storm, lỗi parse dữ liệu |
-| Quan sát | Metrics/log/trace được gửi và gắn nhãn release | Không thấy dữ liệu hoặc không phân biệt được stable/canary |
+| DNS | Internal service names and external hostnames resolve properly in target environment | NXDOMAIN, wrong IP resolution, stale DNS cache |
+| Routing | Routes, subnets, peering, NAT, ingress/egress, and security groups/firewalls are correct | Timeouts, route blackholes, unreachable endpoints |
+| NetworkPolicy | Namespace/Pods are permitted to talk to DNS, registry proxy, DB, queue, and telemetry | Pods run, but connections are silently dropped |
+| TCP/TLS | Ports are open, certificates valid, hostname/SNI and CA trust correct | Connection refused, handshake errors, expired certificates |
+| Identity | Workload identity, token audience, IAM, and dependency permissions are valid | 401/403, invalid token, permission denied |
+| Application | APIs, schemas, protocols, timeouts, retries, and connection pools are compatible | 4xx/5xx, timeouts, retry storms, data parsing errors |
+| Observability | Metrics/logs/traces are emitted and tagged with release labels | Missing data or inability to distinguish stable/canary |
 
-Kiểm tra từ đúng network namespace hoặc một Pod kiểm thử được phê duyệt trong namespace đích. Kiểm tra từ laptop có thể đi qua VPN, proxy và quyền khác nên không đại diện cho đường đi của Pod. Tránh đưa token, password, connection string đầy đủ hoặc nội dung Secret vào log và kết quả terminal.
+Test from the exact network namespace or an approved test Pod in the target namespace. Testing from a laptop may traverse different VPNs, proxies, and permissions and does not represent the Pod's path. Avoid printing tokens, passwords, full connection strings, or Secret values to logs and terminal outputs.
 
-Ví dụ các phép thử cơ bản từ một môi trường đã có công cụ phù hợp:
+Examples of basic checks from an environment equipped with suitable tools:
 
 ~~~bash
-# Kiểm tra DNS
+# Check DNS
 nslookup orders-db.prod.svc.cluster.local
 
-# Kiểm tra TCP tới port dịch vụ
+# Check TCP to service port
 nc -vz orders-db.prod.svc.cluster.local 5432
 
-# Kiểm tra TLS/HTTP của endpoint health
+# Check TLS/HTTP on health endpoint
 curl -fsS https://orders.internal.example/health/ready
 ~~~
 
-Tên host và port chỉ là ví dụ. Chọn endpoint thực tế, dùng chứng thư/identity đúng, không bỏ qua xác minh TLS để làm cho phép thử “xanh”. Một kết nối TCP thành công chỉ chứng minh bắt tay mạng; nó chưa chứng minh xác thực, quyền truy cập schema, tính đúng của truy vấn hoặc khả năng chịu tải.
+Hostnames and ports are illustrative only. Use real endpoints, valid certificates/identities, and never bypass TLS verification just to make a check pass. A successful TCP connection only proves the network handshake; it does not prove authentication, schema permissions, query correctness, or load capacity.
 
-### 3.3. Những kết nối đặc biệt cần chú ý khi rollout
+### 3.3. Critical Connections During Rollout
 
-- **Registry:** node có thể kéo đúng image digest và xác thực registry; kiểm tra cả image pull secret hoặc quyền registry của node/workload.
-- **Kubernetes API và admission:** pipeline tới đúng cluster/context; webhook và policy controller sẵn sàng; API version trong manifest còn được hỗ trợ.
-- **Ingress/Gateway/service mesh:** controller đang hoạt động, route được nhận cấu hình, certificate và backend health hợp lệ.
-- **Database:** cả v1 và v2 truy cập được schema trong giai đoạn chồng lấn; connection pool và giới hạn kết nối chịu được hai nhóm Pod.
-- **Queue/event bus:** producer và consumer cùng hiểu contract; ACL, topic và consumer group sẵn sàng.
-- **Secret store:** workload lấy được secret mới; cơ chế rotation không thu hồi credential mà Pod cũ vẫn cần trong cửa sổ rollback.
-- **Telemetry:** metrics, log và trace có nhãn version/release/config revision; dashboard có thể so sánh stable và phiên bản mới.
+- **Registry:** nodes can pull the exact image digest and authenticate with the registry; check image pull secrets or node/workload registry permissions.
+- **Kubernetes API and admission:** pipeline reaches the right cluster/context; webhooks and policy controllers are ready; API versions in manifests remain supported.
+- **Ingress/Gateway/service mesh:** controllers are healthy, routes accept configuration, certificates and backend health are valid.
+- **Database:** both v1 and v2 can access the schema during overlap; connection pools and max connection limits handle both Pod groups.
+- **Queue/event bus:** producers and consumers understand the contract; ACLs, topics, and consumer groups are ready.
+- **Secret store:** workloads fetch new secrets; rotation does not revoke credentials still needed by old Pods during the rollback window.
+- **Telemetry:** metrics, logs, and traces include version/release/config revision labels; dashboards separate stable from the new version.
 
-Blue-Green cần đường kết nối và health check cho cả hai nhóm trước khi chuyển traffic. Canary cần route có trọng số hoạt động thật và telemetry tách được canary. Rolling Update cần bảo đảm phiên bản cũ và mới có thể cùng kết nối các dependency trong thời gian rollout.
+Blue-Green requires working connectivity and health checks for both groups before shifting traffic. Canary requires functional weighted routing and version-isolated telemetry. Rolling Update requires both old and new versions to connect simultaneously to dependencies throughout the rollout.
 
-## 4. Kiểm tra quota và tài nguyên dự phòng
+## 4. Checking Quotas and Capacity Headroom
 
-### 4.1. Phân biệt quota, limit và capacity
+### 4.1. Distinguishing Quotas, Limits, and Capacity
 
-- **Quota** là hạn mức được nền tảng cho phép sử dụng, ví dụ số LoadBalancer, số IP, số volume, CPU/memory quota theo project hoặc ResourceQuota trong namespace.
-- **Limit** là giới hạn áp lên một container, Pod hoặc workload, ví dụ CPU/memory limit, storage limit hay số kết nối.
-- **Capacity** là tài nguyên thực sự còn có thể cấp phát ở thời điểm lập lịch: CPU/memory allocatable trên node, IP trong subnet, dung lượng storage và khả năng phục vụ của dependency.
+- **Quota** is the maximum allocation permitted by the platform, such as number of LoadBalancers, IPs, volumes, project CPU/memory quotas, or namespace ResourceQuotas.
+- **Limit** is the ceiling enforced on a container, Pod, or workload, such as CPU/memory limits, storage limits, or connection caps.
+- **Capacity** is the actual allocatable resources available at scheduling time: allocatable CPU/memory on nodes, free subnet IPs, storage space, and dependency serving capacity.
 
-Một namespace còn ResourceQuota không có nghĩa cluster còn node capacity. Cluster có CPU trống nhưng cloud account hết quota IP hoặc load balancer cũng không tạo được endpoint mới. Cần kiểm tra cả ba lớp.
+Available ResourceQuota in a namespace does not guarantee free node capacity in the cluster. A cluster with spare CPU still cannot create a new endpoint if the cloud account has exhausted its IP or load balancer quota. Check all three layers.
 
-### 4.2. Kiểm tra quota và tình trạng cluster
+### 4.2. Checking Quotas and Cluster Health
 
 ~~~bash
 kubectl -n prod get resourcequota
@@ -168,67 +168,67 @@ kubectl -n prod get hpa
 kubectl -n prod get events --sort-by=.lastTimestamp
 ~~~
 
-kubectl top cần Metrics Server hoặc nguồn metrics tương ứng. Số liệu CPU/memory đang sử dụng chỉ là một phần của đánh giá; scheduler đặt Pod dựa trên resource **requests** và allocatable còn lại, không đơn thuần dựa vào mức sử dụng trung bình nhìn thấy trên dashboard.
+`kubectl top` requires Metrics Server or an equivalent metrics source. Current CPU/memory usage is only part of the picture; the scheduler places Pods based on resource **requests** and remaining allocatable capacity, not simply average utilization seen on dashboards.
 
-Kiểm tra thêm:
+Check additionally:
 
-- Tổng requests của Pod hiện có và Pod dự kiến; node allocatable còn lại theo từng loại node.
-- Taints/tolerations, node selector, affinity/anti-affinity, topology spread và zone capacity.
-- HPA có thể tăng replicas cùng lúc với rollout; PDB có thể giới hạn số Pod được phép gián đoạn.
-- Ephemeral storage, inode, volume attach limit, CSI capacity, IP address, conntrack và giới hạn process/file descriptor nếu phù hợp.
-- Cloud quota của load balancer, target group/backend, listener, reserved IP, disk/volume, instance, managed database, NAT gateway và API rate limit.
-- Capacity của database/queue/dịch vụ ngoài: connection, throughput, partition, consumer, IOPS và giới hạn request.
+- Total requests of existing and planned Pods; remaining node allocatable per node type.
+- Taints/tolerations, node selectors, affinity/anti-affinity, topology spread, and zone capacity.
+- HPA may scale up replicas concurrently with the rollout; PDBs may restrict how many Pods can be disrupted.
+- Ephemeral storage, inodes, volume attach limits, CSI capacity, IP addresses, conntrack, and process/file descriptor limits where applicable.
+- Cloud quotas for load balancers, target groups/backends, listeners, reserved IPs, disks/volumes, instances, managed databases, NAT gateways, and API rate limits.
+- Dependency capacity for databases/queues/external services: connections, throughput, partitions, consumers, IOPS, and request limits.
 
-Quota cần được kiểm tra tại đúng account/region/cluster. Một môi trường staging còn quota không chứng minh production còn quota.
+Quotas must be checked in the exact target account/region/cluster. Remaining quota in staging proves nothing about quota in production.
 
-### 4.3. Tính trước phần tài nguyên tăng thêm
+### 4.3. Calculating Additional Resource Overhead in Advance
 
-Với một Deployment có **N** replica hiện tại, mỗi Pod yêu cầu **CPU = c** và **memory = m**:
+For a Deployment currently running **N** replicas, with each Pod requesting **CPU = c** and **memory = m**:
 
-- Rolling Update với **maxSurge = S** có thể cần tối đa khoảng **N + S** Pod trong giai đoạn cập nhật; phần request tăng thêm tối thiểu theo kế hoạch là **S × c CPU** và **S × m memory**.
-- Nếu **maxUnavailable = U**, số Pod available tối thiểu theo cấu hình rollout có thể giảm tới **N − U** trong quá trình cập nhật. Cần đánh giá xem mức này có đáp ứng tải và SLO không.
-- Blue-Green thường cần capacity cho hai nhóm gần bằng nhau; nếu nhóm cũ có N Pod và nhóm mới có N Pod thì phần capacity bổ sung xấp xỉ **N × c CPU** và **N × m memory**, chưa tính hệ thống phụ trợ.
-- Canary cần capacity cho nhóm canary và mức tải nó nhận. Không mặc định 5% traffic tương đương 5% tài nguyên: traffic có thể lệch theo key/session, request canary có thể nặng hơn hoặc Pod mới có hiệu năng thấp hơn.
-- Recreate thường không cần chạy đồng thời hai nhóm ứng dụng, nhưng vẫn cần capacity để tạo lại nhóm mới sau khi nhóm cũ dừng. Chiến lược này đánh đổi khoảng downtime và không có nhóm cũ để phục vụ trong lúc khởi động.
+- Rolling Update with **maxSurge = S** may require up to roughly **N + S** Pods during the update; the planned minimum extra request overhead is **S × c CPU** and **S × m memory**.
+- With **maxUnavailable = U**, minimum available Pods by rollout configuration may drop to **N − U** during the update. Assess whether that level still satisfies load and SLOs.
+- Blue-Green typically requires capacity for two nearly equal groups; if the old group has N Pods and the new group has N Pods, extra capacity is approximately **N × c CPU** and **N × m memory**, excluding supporting systems.
+- Canary requires capacity for the canary group and the load it receives. Never assume 5% traffic equals 5% resources: traffic may skew by key/session, canary requests may be heavier, or new Pods may perform worse.
+- Recreate typically avoids running two application groups simultaneously, yet still needs capacity to recreate the new group after stopping the old one. This strategy trades a downtime window and the absence of an active old group during startup.
 
-**Ví dụ:** Deployment orders đang có 6 replica; mỗi Pod requests 500m CPU và 1 GiB memory. Rolling Update đặt **maxSurge: 2**, **maxUnavailable: 0**. Kế hoạch cần khả năng cấp thêm khoảng 1 CPU và 2 GiB memory cho hai Pod surge, ngoài requests đang được cấp cho workload. Nếu chọn Blue-Green với 6 Pod mới chạy song song, phần capacity ứng dụng mới xấp xỉ 3 CPU và 6 GiB memory. Các con số này chưa bao gồm daemonset, sidecar, overhead hệ thống, HPA, cache warm-up, job migration, tải tăng đột biến và các giới hạn theo node/zone.
+**Example:** Deployment `orders` currently runs 6 replicas; each Pod requests 500m CPU and 1 GiB memory. Rolling Update sets **maxSurge: 2**, **maxUnavailable: 0**. The plan needs capacity for roughly 1 extra CPU and 2 GiB memory for the two surge Pods, on top of existing workload requests. Choosing Blue-Green with 6 new Pods running in parallel requires roughly 3 CPU and 6 GiB memory for the new application group. These figures exclude DaemonSets, sidecars, system overhead, HPA, cache warm-up, migration jobs, traffic spikes, and per-node/zone constraints.
 
-Không chỉ cộng tổng CPU/memory toàn cluster. Một Pod có thể không schedule được dù tổng tài nguyên còn đủ nếu requests không khớp node, thiếu node ở zone yêu cầu, vướng taint/affinity, thiếu IP hoặc volume không attach được. Nên tính theo từng node pool, zone và nhóm workload.
+Do not simply sum cluster-wide CPU/memory. A Pod may fail to schedule despite ample total cluster resources if its requests don't fit individual nodes, a required zone lacks nodes, taints/affinity block placement, IPs run out, or volumes fail to attach. Calculate per node pool, zone, and workload group.
 
-### 4.4. PDB, HPA và headroom có thể làm thay đổi kết quả
+### 4.4. PDBs, HPA, and Headroom Can Change the Outcome
 
-- **PodDisruptionBudget (PDB)** kiểm soát gián đoạn tự nguyện như drain node; nó không phải cơ chế thay thế **maxUnavailable** của Deployment và không bảo đảm Pod mới sẽ schedule được.
-- **HPA** có thể thay đổi replica count trong lúc rollout. Dự báo tài nguyên cần dùng mức replicas có thể đạt trong cửa sổ triển khai, không chỉ số replicas hiện tại.
-- **Node autoscaler** có thể bổ sung node nhưng cần thời gian, quota cloud, subnet IP và khả năng khởi động node. Không xem autoscaling là capacity tức thời nếu chưa đo thời gian đáp ứng.
-- **Topology spread/anti-affinity** có thể yêu cầu Pod mới nằm ở zone hoặc node khác. Headroom chỉ nằm ở một zone không đủ nếu chính sách yêu cầu phân tán.
-- **Readiness và minReadySeconds** ảnh hưởng thời điểm Pod được xem là available; Pod đã tạo nhưng chưa ready vẫn tiêu thụ tài nguyên mà chưa giúp duy trì traffic.
+- **PodDisruptionBudget (PDB)** governs voluntary disruptions such as node drains; it does not replace Deployment **maxUnavailable** and does not guarantee new Pods can schedule.
+- **HPA** can change replica counts mid-rollout. Resource forecasts must account for the maximum replicas reachable during the deployment window, not merely current replicas.
+- **Node autoscalers** can add nodes, but require time, cloud quota, subnet IPs, and node startup capacity. Never treat autoscaling as instantaneous capacity unless response times are measured.
+- **Topology spread/anti-affinity** may require new Pods to land in different zones or nodes. Headroom concentrated in one zone is insufficient when spread policies demand distribution.
+- **Readiness and minReadySeconds** determine when a Pod counts as available; newly created Pods that are not yet ready consume resources without serving traffic.
 
-Đặt một ngưỡng headroom vận hành theo tải, thời gian mở rộng node và mức rủi ro chấp nhận. Ngưỡng phải có số liệu và người sở hữu; không dùng một tỷ lệ dự phòng cố định cho mọi cluster.
+Set operational headroom thresholds based on load, node scale-out latency, and acceptable risk. Thresholds must have numbers and owners; never apply one fixed reserve percentage to every cluster.
 
-## 5. Dùng kết quả preflight để chọn chiến lược triển khai
+## 5. Using Preflight Results to Choose a Deployment Strategy
 
-| Chiến lược | Downtime dự kiến | Nhu cầu overlap/capacity | Điều kiện preflight quan trọng | Rủi ro khi điều kiện thiếu |
+| Strategy | Expected Downtime | Overlap / Capacity Need | Critical Preflight Conditions | Risk When Conditions Are Missing |
 | --- | --- | --- | --- | --- |
-| **Recreate** | Có gián đoạn khi nhóm cũ dừng và nhóm mới khởi động, kiểm tra | Thấp hơn vì không cần duy trì hai nhóm ứng dụng cùng lúc | Quyền cập nhật workload; image/config/dependency mới sẵn sàng; downtime được chấp nhận; có kiểm tra health trước khi mở traffic | Dịch vụ không có backend phục vụ; nếu bản mới lỗi, thời gian khôi phục kéo dài |
-| **Rolling Update** | Có thể rất thấp nếu đủ replica, readiness, capacity và graceful shutdown | Cần headroom theo maxSurge; v1/v2 cùng chạy | Quyền cập nhật Deployment; registry/network/DB dùng được cho hai phiên bản; đủ requests và Pod IP | Rollout bị kẹt, thiếu Pod available, lỗi tương thích chỉ xuất hiện ở một phần request |
-| **Blue-Green** | Thường rất thấp khi route chuyển thành công; có thể có gián đoạn ngắn do kết nối/session | Cao, thường gần gấp đôi capacity ứng dụng trong thời gian overlap | Quyền tạo nhóm mới và đổi Service/gateway/LB; đủ quota route/target/IP; cả hai nhóm healthy; schema tương thích | Không tạo được nhóm mới hoặc route; chuyển traffic đồng loạt sang nhóm chưa đủ capacity |
-| **Canary** | Thường rất thấp khi chuyển traffic theo tỷ trọng và có thể đưa về stable | Cần capacity canary cộng headroom cho stable; có thể cần thêm gateway/mesh resource | Quyền chỉnh weighted route; telemetry phân biệt version; dependency chịu tải thử nghiệm; cơ chế tăng/giảm weight hoạt động | Không quan sát được lỗi theo phiên bản; canary quá tải hoặc side effect ghi dữ liệu ảnh hưởng toàn hệ thống |
+| **Recreate** | Disruption while old group stops and new group starts and is verified | Lower, since two app groups do not run concurrently | Workload update permissions; new image/config/dependencies ready; downtime approved; health checks before opening traffic | Service has no healthy backends; if new version fails, recovery takes longer |
+| **Rolling Update** | Very low if sufficient replicas, readiness, capacity, and graceful shutdown exist | Requires headroom per maxSurge; v1/v2 coexist | Deployment update permissions; registry/network/DB support both versions; sufficient requests and Pod IPs | Rollout stalls, insufficient available Pods, compatibility bugs affect a subset of requests |
+| **Blue-Green** | Typically very low on successful route switch; brief drops possible for open connections/sessions | High, often near double app capacity during overlap | Permissions to create new group and switch Service/gateway/LB; sufficient route/target/IP quota; both groups healthy; schema compatible | Cannot create new group or route; all traffic switches to an under-provisioned group |
+| **Canary** | Very low when shifting traffic by weight with ability to revert to stable | Requires canary capacity plus stable headroom; may need extra gateway/mesh resources | Permissions to adjust weighted routes; per-version telemetry; dependencies handle test load; weight increase/decrease works | Cannot observe version-specific errors; canary overloads or data-write side effects impact whole system |
 
-Chọn chiến lược theo SLO downtime, mức tài nguyên dự phòng, khả năng điều phối traffic và mức chấp nhận rủi ro. Nếu quota hoặc capacity không đủ cho Blue-Green, cần bổ sung capacity, giảm quy mô nhóm mới có kiểm soát hoặc chọn chiến lược khác sau khi đánh giá downtime. Không giảm requests tùy tiện để ép Pod schedule vì có thể gây throttling/OOM và làm mất mục tiêu an toàn.
+Select the strategy based on downtime SLOs, capacity headroom, traffic orchestration capabilities, and risk tolerance. If quotas or capacity are insufficient for Blue-Green, add capacity, scale down the new group in a controlled manner, or select another strategy after evaluating downtime. Never arbitrarily slash resource requests to force Pods to schedule, as that causes CPU throttling/OOMs and defeats safety goals.
 
-## 6. Xác minh health trước khi chuyển traffic
+## 6. Verifying Health Before Shifting Traffic
 
-### 6.1. Phân biệt các phép kiểm tra
+### 6.1. Distinguishing Health Check Types
 
-- **Startup probe:** cho phép ứng dụng có đủ thời gian khởi động; trong thời gian startup chưa thành công, Kubernetes chưa chạy liveness/readiness theo cách thông thường.
-- **Readiness probe:** xác định Pod có đủ điều kiện nhận traffic hay chưa. Pod chưa ready sẽ không được đưa vào endpoint phục vụ thông thường của Service.
-- **Liveness probe:** xác định tiến trình có cần khởi động lại hay không. Probe quá nhạy hoặc kiểm tra dependency ngoài có thể gây restart dây chuyền.
-- **Smoke test:** gửi một số request nghiệp vụ có kiểm soát qua đường truy cập dự kiến để kiểm tra tích hợp thực tế.
-- **Synthetic/telemetry gate:** đo lỗi, latency và tín hiệu nghiệp vụ trong một cửa sổ đủ mẫu trước khi tăng tỷ trọng traffic.
+- **Startup probe:** gives slow-starting applications time to initialize; until startup succeeds, Kubernetes suspends normal liveness/readiness checks.
+- **Readiness probe:** determines whether a Pod is ready to receive traffic. Unready Pods are excluded from normal Service endpoints.
+- **Liveness probe:** determines whether the process must be restarted. Overly sensitive probes or checks tied to external dependencies can trigger cascading restarts.
+- **Smoke test:** sends controlled business requests through the intended access path to test real integration.
+- **Synthetic/telemetry gate:** measures errors, latency, and business signals across a sufficient sample window before raising traffic weights.
 
-Health check nên phản ánh khả năng phục vụ của ứng dụng, không chỉ việc process còn sống. Đồng thời không nên biến mọi dependency tùy chọn thành điều kiện readiness cứng; một dịch vụ phân tích không thiết yếu bị lỗi không nhất thiết phải rút toàn bộ API đơn hàng khỏi traffic.
+Health checks should reflect the application's ability to serve requests, not merely that a process is alive. Likewise, do not make every optional dependency a hard readiness condition; a non-critical analytics service failing should not pull the entire orders API out of traffic.
 
-### 6.2. Kiểm tra trạng thái và endpoint Kubernetes
+### 6.2. Checking Kubernetes Status and Endpoints
 
 ~~~bash
 kubectl -n prod rollout status deployment/orders --timeout=5m
@@ -239,26 +239,26 @@ kubectl -n prod get endpointslice -l kubernetes.io/service-name=orders
 kubectl -n prod get events --sort-by=.lastTimestamp
 ~~~
 
-Đọc Ready, Available, restart count, probe failure, image digest, scheduling event và endpoint thực tế. Không chuyển traffic chỉ vì Deployment đã cập nhật observedGeneration; cần xác nhận replica mới ready, endpoint được publish và request qua gateway thành công.
+Inspect Ready, Available, restart counts, probe failures, image digests, scheduling events, and live endpoints. Do not shift traffic merely because Deployment `observedGeneration` updated; confirm new replicas are Ready, endpoints are published, and requests through the gateway succeed.
 
-### 6.3. Tiêu chí health gate
+### 6.3. Health Gate Criteria
 
-Trước khi bắt đầu, xác định ngưỡng cho:
+Before starting, define thresholds for:
 
-- Tỷ lệ Pod ready và số replica available.
-- HTTP 5xx, timeout, error rate và p95/p99 latency.
-- Tỷ lệ nghiệp vụ thành công, đơn trùng, giao dịch thất bại hoặc message vào dead-letter.
-- Database connection, lock, slow query, CPU/IOPS và migration progress.
-- Queue lag, retry, circuit breaker và lỗi dịch vụ phụ thuộc.
-- CPU/memory, throttling, OOMKilled, restart và autoscaler activity.
+- Ready Pod ratio and Available replica count.
+- HTTP 5xx, timeouts, error rates, and p95/p99 latency.
+- Business success rate, duplicate orders, failed transactions, or dead-lettered messages.
+- Database connections, locks, slow queries, CPU/IOPS, and migration progress.
+- Queue lag, retries, circuit breakers, and downstream errors.
+- CPU/memory, throttling, OOMKilled events, restarts, and autoscaler activity.
 
-Ví dụ nhóm triển khai đặt yêu cầu: toàn bộ Pod canary phải ready, smoke test tạo/đọc đơn thành công, tỷ lệ 5xx không vượt ngưỡng SLO và p95 không tăng đáng kể so với stable trong một cửa sổ đủ mẫu. Ngưỡng số cụ thể phải được chọn theo baseline và SLO của dịch vụ; không sao chép máy móc một con số từ hệ thống khác.
+For example, the deployment team may require: all canary Pods Ready, order create/read smoke tests passing, 5xx rate within SLO, and p95 showing no significant regression over stable within a sufficient sample window. Specific numeric thresholds must match the service's baseline and SLO; never copy numbers mechanically from another system.
 
-## 7. Diễn tập chuyển traffic và đường rollback
+## 7. Rehearsing Traffic Shifts and Rollback Paths
 
 ### 7.1. Rolling Update
 
-Rolling Update dùng Deployment controller để thay Pod theo từng đợt. Ví dụ cấu hình:
+Rolling Update uses the Deployment controller to replace Pods in batches. Example configuration:
 
 ~~~yaml
 spec:
@@ -270,133 +270,133 @@ spec:
       maxUnavailable: 0
 ~~~
 
-Preflight phải chứng minh cluster đủ requests cho Pod surge, các dependency chấp nhận v1/v2 cùng lúc và readiness probe đúng. Trong rollout, theo dõi rollout status, số Pod available, endpoint và telemetry. Nếu Pod mới không ready, dừng tiến trình, tìm nguyên nhân ở image/config/permission/network/capacity trước khi quyết định rollback.
+Preflight must prove the cluster has enough requests for surge Pods, dependencies accept v1/v2 simultaneously, and readiness probes are accurate. During the rollout, watch rollout status, available Pods, endpoints, and telemetry. If new Pods fail to become Ready, pause progress and diagnose image/config/permission/network/capacity causes before deciding to roll back.
 
 ### 7.2. Blue-Green
 
-Blue-Green duy trì nhóm blue đang phục vụ và nhóm green mới. Trước khi chuyển route:
+Blue-Green maintains the active blue group alongside the new green group. Before switching routes:
 
-1. Xác minh green đủ replica, đúng image digest và config revision.
-2. Chạy health check và smoke test vào green bằng một đường truy cập chỉ dành cho kiểm tra.
-3. Xác minh quota/capacity đủ cho tải dự kiến khi green nhận toàn bộ traffic.
-4. Kiểm tra Service selector, gateway hoặc load balancer target có thể chuyển và quan sát trạng thái sau chuyển.
-5. Giữ blue sẵn sàng trong cửa sổ rollback, miễn là schema và dữ liệu vẫn tương thích.
+1. Verify green has full replicas, exact image digest, and config revision.
+2. Run health checks and smoke tests against green via a test-only access path.
+3. Verify quota/capacity is adequate for full load once green takes 100% traffic.
+4. Confirm Service selector, gateway, or load balancer target switching works and post-switch state is observable.
+5. Keep blue ready throughout the rollback window, provided schemas and data remain compatible.
 
-Với Kubernetes, chuyển selector Service là một cách điều phối đơn giản; với cloud có thể chuyển target group hoặc backend pool. Cần xác nhận connection draining, session affinity, DNS/cache và kết nối lâu dài vì không phải request đang mở nào cũng chuyển ngay lập tức.
+In Kubernetes, switching a Service selector is a straightforward orchestration method; in cloud environments, you may switch target groups or backend pools. Account for connection draining, session affinity, DNS/caching, and long-lived connections, as in-flight requests do not switch instantaneously.
 
 ### 7.3. Canary
 
-Canary đưa một phần traffic đến nhóm mới, ví dụ 5%, rồi tăng dần khi health gate đạt. Kubernetes Service selector thông thường không chia tỷ trọng chính xác; cần ingress controller, service mesh hoặc cloud load balancer có weighted routing. Preflight phải xác minh quyền sửa route, controller hoạt động, hai backend healthy, metrics phân biệt stable/canary và capacity đáp ứng khi tỷ trọng thay đổi.
+Canary directs a portion of traffic to the new group—for instance 5%—and ramps up as health gates pass. Standard Kubernetes Service selectors do not split traffic weights accurately; an ingress controller, service mesh, or cloud load balancer supporting weighted routing is required. Preflight must verify route-editing permissions, controller health, healthy backends on both sides, version-split metrics, and capacity as weights change.
 
-Không tăng traffic theo lịch cố định nếu tín hiệu chưa đạt. Khi lỗi vượt ngưỡng, giảm weight về 0 hoặc route về stable, xác nhận traffic thực sự rời canary rồi mới phân tích. Canary giảm phạm vi request, nhưng không cô lập hoàn toàn side effect nếu cả hai phiên bản dùng chung database, queue hoặc dịch vụ ngoài.
+Never increase traffic on a fixed timer if signals haven't passed. When errors cross thresholds, reduce weight to 0 or route back to stable, confirm traffic genuinely leaves canary, and then analyze. Canary limits request blast radius, but it does not completely isolate side effects if both versions share the same database, queue, or external services.
 
-### 7.4. Rollback là một bài kiểm tra preflight
+### 7.4. Rollback Is a Preflight Check
 
-Trước khi phát hành, cần trả lời:
+Before releasing, answer:
 
-- Có thể đưa traffic về phiên bản cũ bằng thao tác nào và identity nào được quyền thực hiện?
-- Image, cấu hình, secret và route cũ có còn sẵn sàng không?
-- Phiên bản cũ có chạy được với schema và dữ liệu do phiên bản mới tạo ra không?
-- Credential, certificate, API contract hoặc topic cũ có bị thu hồi trong cửa sổ rollback không?
-- Nếu migration không thể đảo, ai quyết định roll forward và có phương án sửa dữ liệu nào?
-- Bản sao lưu/PITR có được kiểm tra khả năng phục hồi và thời gian phục hồi không?
+- By what action can traffic be reverted to the old version, and which identity holds permission to run it?
+- Are the old image, configuration, secrets, and routes still available?
+- Can the old version run against the schema and data created by the new version?
+- Will old credentials, certificates, API contracts, or topics be revoked during the rollback window?
+- If a migration is irreversible, who authorizes roll forward and what data repair plan exists?
+- Have backups/PITR been tested for restorability and restore duration?
 
-Lệnh rollback Deployment chỉ khôi phục Pod template revision của Deployment khi revision còn trong lịch sử. Nó không hoàn tác database migration, message đã phát, dữ liệu đã ghi hay thay đổi cloud route/config độc lập. Với dữ liệu đã thay đổi không tương thích, roll forward có thể an toàn hơn rollback ứng dụng. Dùng mô hình Expand–Migrate–Contract: mở rộng schema tương thích trước, chuyển đổi dữ liệu có kiểm soát, chỉ loại bỏ cấu trúc cũ sau khi hết nhu cầu chạy phiên bản cũ.
+Deployment rollback commands only restore the Deployment's Pod template revision if that revision remains in history. They do not undo database migrations, emitted messages, written data, or independent cloud route/config changes. When data has changed incompatibly, rolling forward may be safer than rolling back the application. Use the Expand–Migrate–Contract pattern: expand the schema compatibly first, migrate data in a controlled manner, and remove old structures only after the need to run the old version has passed.
 
-## 8. Quy trình Go/No-Go có bằng chứng
+## 8. Evidence-Based Go/No-Go Process
 
-Một preflight thực tế có thể tổ chức thành các bước sau:
+A practical preflight can be structured into the following phases:
 
-| Giai đoạn | Việc thực hiện | Điều kiện PASS |
+| Phase | Action | PASS Condition |
 | --- | --- | --- |
-| 1. Chốt release | Ghi image digest, config revision, migration, namespace/cluster và chiến lược | Tất cả thành phần và owner được định danh |
-| 2. Kiểm tra quyền | Xác nhận pipeline identity, runtime identity và quyền route/migration | Không thiếu quyền cần thiết; scope đúng |
-| 3. Kiểm tra kết nối | Kiểm tra registry, API, DNS, TLS, DB, queue, gateway, telemetry | Các đường đi bắt buộc hoạt động từ đúng môi trường |
-| 4. Kiểm tra quota | Đối chiếu namespace quota, cloud quota, IP/LB/storage và API limit | Còn hạn mức cho tài nguyên dự kiến và phần dự phòng |
-| 5. Kiểm tra capacity | Tính surge/overlap, requests, node/zone placement, HPA/PDB | Pod mới có thể schedule mà vẫn giữ SLO |
-| 6. Kiểm tra dữ liệu | Xác nhận migration và tương thích v1/v2, backup/restore, side effect | Có đường rollback hoặc roll forward khả thi |
-| 7. Kiểm tra health/traffic | Probe, smoke test, route weight và dashboard | Có thể xác minh phiên bản mới trước và sau khi nhận traffic |
-| 8. Quyết định | Ghi PASS/FAIL, ngoại lệ, người chịu trách nhiệm và thời điểm | Người có thẩm quyền chấp thuận bắt đầu phát hành |
+| 1. Lock release | Record image digest, config revision, migration, namespace/cluster, and strategy | All components and owners identified |
+| 2. Check permissions | Verify pipeline identity, runtime identity, and route/migration permissions | No missing required permissions; accurate scope |
+| 3. Check connectivity | Test registry, API, DNS, TLS, DB, queue, gateway, telemetry | Required paths work from the target environment |
+| 4. Check quotas | Reconcile namespace quotas, cloud quotas, IP/LB/storage, and API limits | Quota available for planned resources plus headroom |
+| 5. Check capacity | Calculate surge/overlap, requests, node/zone placement, HPA/PDB | New Pods can schedule while maintaining SLOs |
+| 6. Check data | Verify migrations and v1/v2 compatibility, backup/restore, side effects | Viable rollback or roll-forward path exists |
+| 7. Check health/traffic | Probes, smoke tests, route weights, and dashboards | New version verifiable before and after receiving traffic |
+| 8. Decision | Record PASS/FAIL, exceptions, accountable owner, and timestamp | Authorized owner approves release start |
 
-**NO-GO** khi thiếu quyền bắt buộc, không tới được dependency thiết yếu, quota/capacity không đủ, Pod không thể schedule, health gate không đo được hoặc chưa có đường xử lý dữ liệu khi rollback. Ghi lại bằng chứng và owner khắc phục; không tiếp tục chỉ vì cửa sổ phát hành sắp kết thúc.
+**NO-GO** when required permissions are missing, essential dependencies are unreachable, quotas/capacity are insufficient, Pods cannot schedule, health gates cannot be measured, or no data-handling path exists for rollback. Document evidence and remediation owners; never proceed simply because the release window is about to close.
 
-## 9. Bài thực hành: preflight cho dịch vụ orders
+## 9. Hands-On Lab: Preflight for the Orders Service
 
-**Bối cảnh:** dịch vụ orders chạy 4 replica trong namespace prod. Nhóm chuẩn bị phát hành v2, cân nhắc Rolling Update, Blue-Green hoặc Canary. v2 dùng ConfigMap mới, cần truy cập database và queue; đội vận hành có dashboard theo version.
+**Scenario:** The `orders` service runs 4 replicas in the `prod` namespace. The team plans to release v2 and is considering Rolling Update, Blue-Green, or Canary. v2 uses a new ConfigMap, accesses a database and queue, and operations has per-version dashboards.
 
-### Phần A – Kiểm tra identity và quyền
+### Part A – Checking Identities and Permissions
 
-1. Xác nhận kube context và namespace đích.
-2. Chạy kubectl auth can-i bằng identity deployer để kiểm tra quyền đọc/patch Deployment và quyền cập nhật Service hoặc route nếu chọn Blue-Green/Canary.
-3. Xác minh runtime ServiceAccount của Pod đọc được secret cần thiết và workload identity có quyền gọi dependency.
-4. Lập bảng ai được chạy migration và ai được chuyển traffic.
+1. Confirm the kube context and target namespace.
+2. Run `kubectl auth can-i` using the deployer identity to check Deployment read/patch permissions and Service/route update permissions if choosing Blue-Green/Canary.
+3. Verify the Pod's runtime ServiceAccount can read required secrets and the workload identity has permission to call dependencies.
+4. Build a table of who is authorized to run migrations and who is authorized to shift traffic.
 
-**Kết quả cần ghi:** identity, scope, quyền đạt/thiếu, bằng chứng và người chịu trách nhiệm.
+**Required output:** identity, scope, passing/missing permissions, evidence, and accountable owner.
 
-### Phần B – Kiểm tra kết nối
+### Part B – Checking Connectivity
 
-1. Từ namespace đích, kiểm tra DNS và TLS tới endpoint database/queue.
-2. Kiểm tra image v2 được node kéo từ registry.
-3. Xác minh Ingress/Gateway/service mesh route và certificate.
-4. Gửi smoke test vào backend mới mà không mở traffic người dùng.
-5. Xác nhận metrics/log/trace xuất hiện với nhãn version v2.
+1. From the target namespace, test DNS and TLS to database and queue endpoints.
+2. Verify nodes can pull the v2 image from the registry.
+3. Verify Ingress/Gateway/service mesh routes and certificates.
+4. Send smoke tests to the new backend without opening user traffic.
+5. Confirm metrics/logs/traces appear with the `v2` version label.
 
-**Kết quả cần ghi:** endpoint, phương thức kiểm tra, kết quả, lỗi và hướng khắc phục; không lưu secret/token vào báo cáo.
+**Required output:** endpoints, verification methods, results, errors, and remediation steps; do not save secrets/tokens in reports.
 
-### Phần C – Tính quota và capacity
+### Part C – Calculating Quotas and Capacity
 
-1. Thu thập requests CPU/memory của Pod và allocatable theo node/zone.
-2. Kiểm tra ResourceQuota, LimitRange, PDB, HPA và events.
-3. Với Rolling Update maxSurge bằng 1, ước tính headroom cho một Pod.
-4. Với Blue-Green 4 Pod mới, ước tính capacity nhóm green chạy song song.
-5. Với Canary 1 Pod, kiểm tra khả năng nhận tải thử nghiệm và khả năng tăng lên tỷ trọng kế tiếp.
-6. Xác minh cloud quota/IP/LB/storage và capacity database/queue.
+1. Gather Pod CPU/memory requests and per-node/zone allocatable capacity.
+2. Inspect ResourceQuotas, LimitRanges, PDBs, HPA, and events.
+3. For Rolling Update with `maxSurge: 1`, estimate headroom for one Pod.
+4. For Blue-Green with 4 new Pods, estimate capacity for the green group running in parallel.
+5. For Canary with 1 Pod, evaluate its ability to absorb test load and scale to subsequent traffic weights.
+6. Verify cloud quotas/IPs/LBs/storage and database/queue capacity.
 
-**Kết quả cần ghi:** số liệu hiện tại, nhu cầu phát sinh, phần dự phòng, ràng buộc scheduling và kết luận PASS/FAIL.
+**Required output:** current figures, incremental demand, headroom, scheduling constraints, and PASS/FAIL conclusion.
 
-### Phần D – Diễn tập chuyển traffic và rollback
+### Part D – Rehearsing Traffic Shifts and Rollback
 
-1. Triển khai v2 trong môi trường lab hoặc nhóm không nhận traffic người dùng.
-2. Chờ startup/readiness, chạy smoke test và so sánh telemetry.
-3. Chuyển một phần traffic bằng weighted route nếu hạ tầng hỗ trợ; xác minh tỷ trọng quan sát được.
-4. Mô phỏng lỗi v2, giảm traffic về stable và xác nhận request thành công trở lại.
-5. Kiểm tra dữ liệu v2 đã ghi và xác định rollback ứng dụng có còn tương thích không.
-6. Ghi thời gian phát hiện, thời gian chuyển route, thời gian phục hồi và điểm cần cải thiện.
+1. Deploy v2 in a lab environment or a group not receiving live user traffic.
+2. Wait for startup/readiness, run smoke tests, and compare telemetry.
+3. Shift a portion of traffic via weighted routing if supported; verify observed traffic ratios.
+4. Simulate a v2 failure, dial traffic back to stable, and confirm requests succeed again.
+5. Inspect data written by v2 and determine whether application rollback remains compatible.
+6. Record detection time, route-switch time, recovery time, and improvement items.
 
-**Tiêu chí hoàn thành:** người học đưa ra được quyết định Go/No-Go có bằng chứng; giải thích quyền, kết nối, quota và headroom cần cho từng chiến lược; chứng minh health gate và traffic shift hoạt động; nêu được giới hạn của rollback khi dữ liệu đã thay đổi.
+**Completion criteria:** learners deliver an evidence-backed Go/No-Go decision; explain permissions, connectivity, quotas, and headroom required for each strategy; prove health gates and traffic shifting work; and articulate rollback limitations once data has changed.
 
-## 10. Checklist trước khi bấm Deploy
+## 10. Pre-Deploy Button Checklist
 
-### Quyền
+### Permissions
 
-- [ ] Đã xác nhận đúng cluster/account/project/namespace.
-- [ ] Pipeline identity có đúng quyền cập nhật workload và đọc trạng thái rollout.
-- [ ] Đã kiểm tra quyền đổi Service/Ingress/Gateway/weighted route theo chiến lược.
-- [ ] Workload identity, registry pull và secret access đã được xác minh.
-- [ ] Quyền migration được tách riêng, có owner và audit.
+- [ ] Target cluster/account/project/namespace confirmed.
+- [ ] Pipeline identity has exact permissions to update workloads and read rollout status.
+- [ ] Permissions to switch Service/Ingress/Gateway/weighted routes verified for the chosen strategy.
+- [ ] Workload identity, registry pull, and secret access verified.
+- [ ] Migration permissions separated, owned, and audited.
 
-### Kết nối
+### Connectivity
 
-- [ ] DNS, routing, firewall/security group và NetworkPolicy phù hợp.
-- [ ] Registry và Kubernetes/cloud API truy cập được từ pipeline/node.
-- [ ] Database, queue, cache và dịch vụ phụ thuộc kết nối được từ Pod đích.
-- [ ] TLS/certificate, token và IAM hoạt động đúng.
-- [ ] Health endpoint, gateway/route và telemetry có thể quan sát.
+- [ ] DNS, routing, firewall/security groups, and NetworkPolicies are accurate.
+- [ ] Registry and Kubernetes/cloud APIs are reachable from pipeline/nodes.
+- [ ] Database, queue, cache, and dependent services are reachable from target Pods.
+- [ ] TLS/certificates, tokens, and IAM work properly.
+- [ ] Health endpoints, gateways/routes, and telemetry are observable.
 
-### Quota và tài nguyên
+### Quotas and Resources
 
-- [ ] ResourceQuota, LimitRange và cloud quota còn đủ.
-- [ ] Requests/allocatable đã được tính theo node pool và zone.
-- [ ] Đã tính maxSurge hoặc phần overlap Blue-Green/Canary.
-- [ ] HPA, PDB, topology spread, IP, volume và autoscaler đã được xem xét.
-- [ ] Database/queue và dependency còn capacity cho tải tăng trong rollout.
+- [ ] ResourceQuota, LimitRange, and cloud quotas are sufficient.
+- [ ] Requests/allocatable calculated per node pool and zone.
+- [ ] `maxSurge` or Blue-Green/Canary overlap overhead calculated.
+- [ ] HPA, PDB, topology spread, IPs, volumes, and autoscalers evaluated.
+- [ ] Database/queue and dependencies have capacity for elevated load during rollout.
 
-### Health và khôi phục
+### Health and Recovery
 
-- [ ] Startup/readiness/liveness probe có ngữ nghĩa đúng.
-- [ ] Smoke test và tiêu chí dừng/tăng traffic đã xác định.
-- [ ] Dashboard so sánh được stable và release mới.
-- [ ] Schema và dữ liệu tương thích trong cửa sổ rollback.
-- [ ] Đã xác định thao tác rollback/roll forward, người thực hiện và điều kiện kích hoạt.
+- [ ] Startup/readiness/liveness probes have accurate semantics.
+- [ ] Smoke tests and traffic pause/increase criteria defined.
+- [ ] Dashboards compare stable and new release separately.
+- [ ] Schema and data compatible throughout the rollback window.
+- [ ] Rollback/roll-forward actions, operators, and trigger conditions defined.
 
-**Ghi nhớ:** quyền cho phép hành động, kết nối cho phép hành động đi tới đúng đích, quota cho phép tạo tài nguyên và capacity cho phép hệ thống vận hành trong giai đoạn chuyển tiếp. Cả bốn điều kiện phải được kiểm chứng trước khi chọn và thực hiện Recreate, Rolling Update, Blue-Green hay Canary. Chuẩn bị triển khai tốt biến một lần phát hành thành chuỗi bước có thể đo, có thể dừng và có thể khôi phục.
+**Key takeaway:** permissions allow the action, connectivity lets the action reach the right destination, quotas allow creating the resources, and capacity keeps the system operating through the transition. All four conditions must be verified before selecting and executing Recreate, Rolling Update, Blue-Green, or Canary. Thorough deployment preparation turns a release into a sequence of steps that are measurable, stoppable, and recoverable.

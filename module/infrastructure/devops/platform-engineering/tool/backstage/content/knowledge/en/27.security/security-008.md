@@ -1,52 +1,52 @@
-# Rà soát thư viện, plugin và image trong chuỗi cung ứng phần mềm
+# Auditing Libraries, Plugins, and Images in the Software Supply Chain
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Bảo mật** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Security** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Mô tả các điểm rủi ro trong chuỗi cung ứng từ source code, package dependency, Backstage plugin, build pipeline đến container image và deployment.
-2. Kiểm kê thư viện trực tiếp, thư viện bắc cầu, lockfile và package được cài trong các workspace của Backstage.
-3. Đánh giá dependency theo lỗ hổng đã biết, khả năng khai thác, phạm vi sử dụng, license, nguồn phát hành và tình trạng bảo trì.
-4. Thẩm định Backstage plugin trước khi cài đặt, bao gồm mã nguồn, maintainer, quyền truy cập, dependency và khả năng xử lý dữ liệu nhạy cảm.
-5. Quét container image, Dockerfile, package hệ điều hành, application dependency, secret và cấu hình không an toàn.
-6. Tạo Software Bill of Materials (SBOM), xác minh chữ ký image và kiểm tra build provenance.
-7. Đưa kết quả rà soát vào CI/CD để ngăn dependency hoặc image không đạt chính sách được phát hành.
-8. Dùng Software Catalog, Scaffolder và TechDocs để liên kết bằng chứng bảo mật với owner và quy trình remediation.
-9. Xây dựng chính sách ngoại lệ có thời hạn, theo dõi rủi ro còn tồn tại và kiểm tra lại sau khi nâng cấp.
-10. Thiết kế quy trình vận hành có thể kiểm toán cho DEVOPS_BACKSTAGE và các service được quản lý qua portal.
+1. Describe supply chain risk points from source code, package dependencies, Backstage plugins, and build pipelines to container images and deployments.
+2. Inventory direct dependencies, transitive dependencies, lockfiles, and packages installed across Backstage workspaces.
+3. Evaluate dependencies by known vulnerabilities, exploitability, usage scope, license, release origin, and maintenance status.
+4. Vet Backstage plugins prior to installation, including source code, maintainers, access privileges, dependencies, and sensitive data handling.
+5. Scan container images, Dockerfiles, OS packages, application dependencies, secrets, and insecure configurations.
+6. Generate Software Bills of Materials (SBOMs), verify image signatures, and validate build provenance.
+7. Integrate audit results into CI/CD to prevent non-compliant dependencies or images from being released.
+8. Use the Software Catalog, Scaffolder, and TechDocs to link security evidence with owners and remediation workflows.
+9. Establish time-bound exception policies, track residual risks, and re-verify after upgrades.
+10. Design an auditable operational workflow for DEVOPS_BACKSTAGE and services managed through the portal.
 
-## 1. Vì sao phải rà soát chuỗi cung ứng phần mềm?
+## 1. Why Audit the Software Supply Chain?
 
-Một ứng dụng không chỉ gồm mã nguồn do team viết. Nó còn phụ thuộc vào thư viện bên ngoài, plugin, công cụ build, GitHub Actions, image nền, package hệ điều hành, container registry và hệ thống triển khai.
+An application does not consist solely of code written by your team. It also depends on external libraries, plugins, build tools, GitHub Actions, base images, OS packages, container registries, and deployment systems.
 
-Một thành phần bị xâm phạm hoặc chứa lỗ hổng có thể đi vào production qua một thay đổi tưởng như bình thường:
+A compromised or vulnerable component can enter production via an apparently routine change:
 
-- Một package mới có tên gần giống thư viện phổ biến được thêm vào package.json.
-- Một dependency bắc cầu có CVE nhưng team chỉ rà soát dependency trực tiếp.
-- Một Backstage plugin cộng đồng có mã độc hoặc xử lý credential không an toàn.
-- Một GitHub Action được tham chiếu bằng tag có thể bị thay nội dung.
-- Một base image chứa package hệ điều hành đã lỗi thời.
-- Một image được đẩy lên registry mà không xác minh digest, chữ ký hoặc nguồn build.
-- Một SBOM được tạo nhưng không được liên kết với image thực sự được deploy.
+- A new package with a name similar to a popular library is added to `package.json`.
+- A transitive dependency contains a CVE while the team audits only direct dependencies.
+- A community Backstage plugin contains malicious code or handles credentials unsafely.
+- A GitHub Action referenced by tag has its contents swapped.
+- A base image contains outdated OS packages.
+- An image is pushed to a registry without verifying digest, signature, or build origin.
+- An SBOM is generated yet not tied to the image actually deployed.
 
-Rà soát chuỗi cung ứng cần trả lời bốn câu hỏi:
+Supply chain auditing must answer four questions:
 
-1. **Thành phần nào đang được sử dụng?** Có inventory chính xác và đủ dependency bắc cầu không?
-2. **Thành phần đến từ đâu?** Nguồn phát hành, maintainer và build process có đáng tin cậy không?
-3. **Thành phần có rủi ro gì?** Có CVE, license conflict, secret, cấu hình yếu hoặc hành vi không phù hợp không?
-4. **Bằng chứng có gắn với artifact được chạy không?** SBOM, scan report, digest, signature và provenance có cùng trỏ tới một image cụ thể không?
+1. **Which components are in use?** Is there an accurate inventory covering transitive dependencies?
+2. **Where do components come from?** Are release sources, maintainers, and build processes trustworthy?
+3. **What risks do components carry?** Are there CVEs, license conflicts, secrets, weak configurations, or inappropriate behaviors?
+4. **Is evidence bound to the running artifact?** Do the SBOM, scan report, digest, signature, and provenance all point to the exact same image?
 
-### 1.1. Phạm vi của ba nhóm thành phần
+### 1.1. Scope of Three Component Categories
 
-| Nhóm | Ví dụ | Rủi ro cần rà soát |
+| Category | Examples | Risks to audit |
 | --- | --- | --- |
-| Thư viện | npm package, package hệ điều hành, thư viện bắc cầu | CVE, package giả mạo, dependency confusion, license, maintainer và install scripts |
-| Backstage plugin | Frontend plugin, backend plugin, backend module, custom plugin | Mã thực thi, quyền truy cập, API endpoint, secret, dependency và tình trạng bảo trì |
-| Container image | Base image, runtime image, image ứng dụng | CVE OS/application, cấu hình container, secret, nguồn build, digest và chữ ký |
+| Libraries | npm packages, OS packages, transitive dependencies | CVEs, typosquatting packages, dependency confusion, licenses, maintainers, and install scripts |
+| Backstage plugins | Frontend plugins, backend plugins, backend modules, custom plugins | Executable code, access privileges, API endpoints, secrets, dependencies, and maintenance status |
+| Container images | Base images, runtime images, application images | OS/application CVEs, container configuration, secrets, build origin, digests, and signatures |
 
-Các nhóm có quan hệ với nhau. Một plugin có thể thêm thư viện vào dependency graph; các thư viện đó được đóng gói vào backend image; image được ký và phát hành qua registry. Chỉ quét một lớp sẽ để lại điểm mù ở những lớp còn lại.
+These categories are interconnected. A plugin adds libraries to the dependency graph; those libraries are packaged into the backend image; the image is signed and published via a registry. Scanning only one layer leaves blind spots in the others.
 
-## 2. Bản đồ chuỗi cung ứng và các điểm kiểm soát
+## 2. Supply Chain Map and Control Points
 
 ~~~mermaid
 flowchart TD
@@ -66,424 +66,424 @@ flowchart TD
     CATALOG -.-> RUN
 ~~~
 
-Có thể đặt các kiểm soát ở bốn thời điểm:
+Controls can be placed at four stages:
 
-| Thời điểm | Kiểm soát | Kết quả mong muốn |
+| Stage | Controls | Desired outcome |
 | --- | --- | --- |
-| Khi thêm hoặc cập nhật dependency/plugin | Review nguồn, lockfile, vulnerability, license và quyền | Không đưa thành phần không được duyệt vào repository |
-| Khi mở Pull Request | Dependency review, SCA, secret scan, IaC/Dockerfile scan | Phát hiện rủi ro trước khi merge |
-| Khi build và phát hành | Image scan, SBOM, signature và provenance | Artifact có danh tính, thành phần và nguồn build có thể xác minh |
-| Khi deploy và vận hành | Kiểm tra digest, chữ ký, policy, runtime findings và owner | Chỉ chạy artifact đạt chính sách và có thể xử lý khi phát hiện rủi ro |
+| When adding or updating dependencies/plugins | Review source, lockfile, vulnerabilities, license, and permissions | No unapproved components enter the repository |
+| On Pull Request | Dependency review, SCA, secret scan, IaC/Dockerfile scan | Risks detected before merge |
+| During build and release | Image scan, SBOM, signature, and provenance | Artifact has verifiable identity, composition, and build origin |
+| During deploy and operation | Check digest, signature, policies, runtime findings, and owner | Only policy-compliant artifacts run, and findings are actionable |
 
-## 3. Vai trò của Backstage trong chuỗi cung ứng
+## 3. Backstage's Role in the Supply Chain
 
-Backstage cung cấp developer portal, Software Catalog, Software Templates, TechDocs và khả năng tích hợp công cụ. Backstage có thể giúp team tìm thấy:
+Backstage provides a developer portal, Software Catalog, Software Templates, TechDocs, and tool integrations. Backstage helps teams discover:
 
-- Component nào đang dùng thư viện hoặc plugin có rủi ro.
-- Ai là owner chịu trách nhiệm xử lý.
-- Image digest nào đang được phát hành cho service.
-- Báo cáo SBOM, vulnerability scan và provenance nằm ở đâu.
-- Quy trình remediation hoặc hướng dẫn nâng cấp nào cần thực hiện.
+- Which Components use a vulnerable library or plugin.
+- Which owner is responsible for remediation.
+- Which image digest is released for a service.
+- Where SBOM, vulnerability scan, and provenance reports reside.
+- Which remediation procedures or upgrade guides apply.
 
-Backstage không tự thay thế SCA scanner, image scanner, registry, signing system hoặc deployment admission controller. CI/CD và nền tảng triển khai phải thực thi policy. Catalog cung cấp ngữ cảnh và ownership để các kết quả không bị bỏ quên.
+Backstage does not replace SCA scanners, image scanners, registries, signing systems, or deployment admission controllers. CI/CD and the deployment platform must enforce policies. The Catalog provides context and ownership so findings are not forgotten.
 
-### 3.1. Hiểu trust model của Backstage
+### 3.1. Understanding the Backstage Trust Model
 
-Đây là điểm quan trọng khi thẩm định plugin: Backstage Threat Model xem builder và plugin là thành phần có mức tin cậy cao. Plugin cài trên cùng host không được Backstage sandbox để giới hạn quyền như một ứng dụng không tin cậy. Plugin có thể truy cập cấu hình, secret và tài nguyên dùng chung mà backend được cấp quyền truy cập.
+This is a key point when vetting plugins: the Backstage Threat Model treats builders and plugins as highly trusted components. Plugins installed on the same host are not sandboxed by Backstage to restrict privileges like untrusted apps. Plugins can access configuration, secrets, and shared resources granted to the backend.
 
-Vì vậy:
+Therefore:
 
-- Coi plugin bên thứ ba như một package mã nguồn cần thẩm định trước khi cài.
-- Review mã nguồn, dependency và hành vi runtime trước khi cho phép plugin chạy.
-- Đặc biệt thận trọng với backend plugin có quyền gọi API nội bộ, đọc database hoặc sử dụng credential.
-- Kiểm tra plugin có ghi log dữ liệu nhạy cảm, gửi dữ liệu tới host ngoài hoặc cho phép truy cập endpoint không cần thiết không.
-- Nếu cần ranh giới tin cậy mạnh, cân nhắc tách workload/plugin sang deployment hoặc service riêng với credential và database riêng.
+- Treat third-party plugins as source packages requiring vetting prior to installation.
+- Review source code, dependencies, and runtime behavior before allowing a plugin to run.
+- Be especially cautious with backend plugins authorized to call internal APIs, read databases, or use credentials.
+- Check whether a plugin logs sensitive data, sends data to external hosts, or exposes unnecessary endpoints.
+- When strong trust boundaries are required, consider isolating workloads/plugins into separate deployments or services with separate credentials and databases.
 
-Không xem một plugin là an toàn chỉ vì nó xuất hiện trong Plugin Directory hoặc có nhiều lượt sử dụng.
+Never assume a plugin is safe solely because it appears in the Plugin Directory or has many users.
 
-### 3.2. Phân biệt plugin active với plugin đã được thẩm định
+### 3.2. Distinguishing Active Plugins from Vetted Plugins
 
-Backstage Plugin Directory có nhắc rõ rằng các plugin cộng đồng chưa được core Backstage team thẩm định đầy đủ. Trạng thái active/inactive là tín hiệu về hoạt động cập nhật package theo quy trình audit của Directory; ví dụ, plugin không có bản cập nhật npm trong thời gian dài có thể bị chuyển sang inactive.
+The Backstage Plugin Directory explicitly notes that community plugins have not been thoroughly vetted by the core Backstage team. Active/inactive status reflects package update activity per the Directory's audit workflow; for instance, plugins lacking npm updates for an extended period may be marked inactive.
 
-Trạng thái đó không chứng minh:
+That status does not prove:
 
-- Mã nguồn đã được audit bảo mật.
-- Plugin không có CVE.
-- Maintainer có quy trình release an toàn.
-- Backend plugin không truy cập quá mức.
-- License phù hợp với tổ chức.
-- Plugin tương thích với phiên bản Backstage hiện tại.
+- Source code passed a security audit.
+- The plugin has no CVEs.
+- Maintainers follow secure release practices.
+- Backend plugins do not over-access resources.
+- The license fits organizational policy.
+- The plugin is compatible with the current Backstage version.
 
-Hãy dùng Directory để khám phá lựa chọn, sau đó tự thực hiện quy trình review nội bộ.
+Use the Directory to discover options, then execute your own internal review process.
 
-## 4. Kiểm kê thư viện và dependency
+## 4. Inventorying Libraries and Dependencies
 
-### 4.1. Đọc đúng dependency graph
+### 4.1. Reading the Dependency Graph Properly
 
-Trong Backstage monorepo, dependency có thể được khai báo ở nhiều workspace:
+In a Backstage monorepo, dependencies can be declared across multiple workspaces:
 
 - Root workspace.
-- packages/app.
-- packages/backend.
-- plugins/*.
-- Package common hoặc package nội bộ.
+- `packages/app`.
+- `packages/backend`.
+- `plugins/*`.
+- Common or internal packages.
 - Build/test tooling.
 
-Cần phân biệt:
+Distinguish among:
 
-- **Direct dependency:** package được khai báo trực tiếp trong manifest.
-- **Transitive dependency:** package được một dependency khác kéo vào.
-- **Development dependency:** package phục vụ build, test, lint hoặc tooling.
-- **Production dependency:** package được đóng gói hoặc cần khi ứng dụng chạy.
-- **Optional/peer dependency:** package được dùng theo điều kiện hoặc do consumer cung cấp.
+- **Direct dependency:** package declared directly in a manifest.
+- **Transitive dependency:** package pulled in by another dependency.
+- **Development dependency:** package serving build, test, lint, or tooling.
+- **Production dependency:** package bundled or required at runtime.
+- **Optional/peer dependency:** package used conditionally or supplied by the consumer.
 
-Không chỉ rà package.json. Lockfile mới mô tả phiên bản thực tế được phân giải, bao gồm nhiều dependency bắc cầu.
+Do not inspect only `package.json`. The lockfile describes actual resolved versions, including numerous transitive dependencies.
 
-### 4.2. Giữ lockfile và cài đặt tái lập
+### 4.2. Keeping Lockfiles and Reproducible Installs
 
-Với Yarn hiện đại, dùng lockfile được review và cài đặt immutable trong CI:
+With modern Yarn, keep reviewed lockfiles and run immutable installs in CI:
 
 ~~~bash
 yarn install --immutable
 ~~~
 
-Lệnh này giúp CI thất bại nếu quá trình install cần thay đổi lockfile. Không xóa lockfile để giải quyết xung đột dependency mà không review lại toàn bộ graph.
+This command causes CI to fail if installing would modify the lockfile. Never delete the lockfile to resolve dependency conflicts without reviewing the entire graph again.
 
-Quy tắc nên áp dụng:
+Rules to enforce:
 
-- Commit yarn.lock cùng thay đổi dependency.
-- Không cập nhật package bằng cách sửa lockfile thủ công.
-- Review thay đổi phiên bản trực tiếp và bắc cầu trong Pull Request.
-- Dùng registry nội bộ hoặc registry được tổ chức cho phép nếu có.
-- Kiểm soát package manager và phiên bản Node/Yarn.
-- Kiểm tra script cài đặt của package trước khi thêm dependency mới.
-- Không dùng wildcard hoặc range quá rộng cho package nhạy cảm nếu chính sách yêu cầu phiên bản được kiểm soát.
+- Commit `yarn.lock` alongside dependency changes.
+- Never update packages by manually editing the lockfile.
+- Review both direct and transitive version diffs in Pull Requests.
+- Use an internal or organization-approved registry when available.
+- Pin package manager and Node/Yarn versions.
+- Inspect package install scripts before adding new dependencies.
+- Avoid wildcards or overly broad version ranges for sensitive packages when policy requires controlled versions.
 
-### 4.3. Audit dependency bằng Yarn
+### 4.3. Auditing Dependencies with Yarn
 
-Yarn Modern có lệnh audit:
+Yarn Modern includes an audit command:
 
 ~~~bash
 yarn npm audit --all --recursive
 ~~~
 
-Có thể đặt ngưỡng hiển thị từ mức high trở lên:
+You can filter by severity threshold from `high` upward:
 
 ~~~bash
 yarn npm audit --all --recursive --severity high
 ~~~
 
-Ý nghĩa:
+Flags:
 
-- --all kiểm tra tất cả workspace.
-- --recursive mở rộng sang dependency bắc cầu.
-- --severity high giới hạn báo cáo theo mức độ severity đã chọn.
+- `--all` checks all workspaces.
+- `--recursive` expands into transitive dependencies.
+- `--severity high` filters reports to the selected severity threshold and above.
 
-Yarn audit truy vấn advisory từ registry. Kết quả có thể gồm package có lỗ hổng nhưng không phải mọi advisory đều có thể khai thác trong ứng dụng thực tế. Cần đọc đường dẫn dependency, phiên bản bị ảnh hưởng, phiên bản đã sửa và ngữ cảnh sử dụng.
+Yarn audit queries registry advisories. Results may include vulnerable packages where not every advisory is exploitable in the actual application. Inspect the dependency path, affected versions, fixed versions, and usage context.
 
-Nếu dự án đang dùng Yarn Classic 1.x, cú pháp audit khác. Xác định phiên bản package manager bằng yarn --version và dùng tài liệu đúng phiên bản trước khi đưa lệnh vào CI.
+If the project uses Yarn Classic 1.x, the audit syntax differs. Check the package manager version with `yarn --version` and consult the matching documentation before placing commands in CI.
 
-### 4.4. Truy vết dependency bắc cầu
+### 4.4. Tracing Transitive Dependencies
 
-Khi scanner báo package bị ảnh hưởng, tìm package cha kéo nó vào:
+When a scanner reports an affected package, find the parent packages pulling it in:
 
 ~~~bash
 yarn why PACKAGE_NAME
 ~~~
 
-Ví dụ cần trả lời:
+Questions to answer:
 
-- Package nào khai báo dependency trực tiếp?
-- Có nhiều đường dẫn kéo cùng package vào không?
-- Package có nằm trong runtime bundle hay chỉ trong test tooling?
-- Có phiên bản an toàn tương thích với dependency cha không?
-- Nâng cấp package cha có làm thay đổi nhiều package khác không?
+- Which package declares the direct dependency?
+- Do multiple paths pull the same package in?
+- Is the package in the runtime bundle or only in test tooling?
+- Is there a safe version compatible with the parent dependency?
+- Does upgrading the parent package alter many other packages?
 
-Nếu package chỉ là transitive dependency, ưu tiên nâng cấp package cha hoặc dùng bản upstream đã sửa. Chỉ dùng resolutions/overrides khi hiểu rõ compatibility và có test xác nhận.
+If the package is purely a transitive dependency, prefer upgrading the parent package or adopting a patched upstream release. Use `resolutions`/`overrides` only when compatibility is understood and verified by tests.
 
-### 4.5. Kiểm tra package có hành vi cài đặt
+### 4.5. Checking Packages with Install-Time Behavior
 
-Package JavaScript có thể thực thi script trong quá trình cài đặt hoặc build. Khi review package mới:
+JavaScript packages can execute scripts during installation or build. When reviewing new packages:
 
-- Kiểm tra scripts trong package manifest.
-- Kiểm tra package có tải binary hoặc mã thực thi từ host ngoài không.
-- Kiểm tra script có đọc environment variable hoặc secret không.
-- Kiểm tra dependency được kéo vào có thực sự cần thiết không.
-- Xác minh repository và publisher khớp với package mong đợi.
-- Kiểm tra package có bị đổi tên, chuyển quyền sở hữu hoặc bị bỏ maintainer không.
+- Check `scripts` in the package manifest.
+- Check whether the package downloads binaries or executable code from external hosts.
+- Check whether scripts read environment variables or secrets.
+- Verify pulled dependencies are genuinely necessary.
+- Confirm repository links and publishers match the expected package.
+- Check for package renames, ownership transfers, or abandoned maintainers.
 
-Yarn có cơ chế kiểm soát postinstall scripts. Không bật script toàn cục chỉ để một dependency hoạt động mà chưa đánh giá tác động.
+Yarn provides controls for postinstall scripts. Never enable scripts globally just to get one dependency working without assessing impact.
 
-## 5. Đánh giá lỗ hổng thư viện
+## 5. Evaluating Library Vulnerabilities
 
-### 5.1. Đọc kết quả vulnerability scanner
+### 5.1. Reading Vulnerability Scanner Findings
 
-Một finding thường có:
+A finding typically includes:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Package và phiên bản | Chính xác package nào bị ảnh hưởng? |
-| CVE/advisory | Lỗ hổng được mô tả ở đâu và có điều kiện khai thác gì? |
-| Severity/CVSS | Mức độ kỹ thuật của lỗ hổng là bao nhiêu? |
-| Fixed version | Phiên bản nào đã có bản sửa? |
-| Dependency path | Package được kéo vào từ dependency nào? |
-| Direct/transitive | Team có khai báo trực tiếp package này không? |
-| Reachability | Code dễ bị ảnh hưởng có thể được gọi trong ứng dụng không? |
-| Runtime exposure | Package có nằm trong production image hoặc runtime process không? |
-| Exploit status | Có bằng chứng khai thác thực tế hoặc exploit công khai không? |
+| Package and version | Exactly which package is affected? |
+| CVE/advisory | Where is the vulnerability described and what are exploitation conditions? |
+| Severity/CVSS | What is the technical severity of the vulnerability? |
+| Fixed version | Which version contains the fix? |
+| Dependency path | Which dependency pulls the package in? |
+| Direct/transitive | Does the team declare this package directly? |
+| Reachability | Can the vulnerable code be invoked in the application? |
+| Runtime exposure | Is the package inside the production image or runtime process? |
+| Exploit status | Is there active exploitation or a public exploit? |
 
-Không xếp ưu tiên chỉ bằng CVSS. Một CVE high ở package không được đưa vào production có thể có mức ưu tiên khác một CVE medium trong endpoint công khai xử lý dữ liệu nhạy cảm.
+Do not prioritize solely by CVSS. A High CVE in a package not shipped to production may carry different priority than a Medium CVE in a public endpoint handling sensitive data.
 
-### 5.2. Ma trận ưu tiên xử lý
+### 5.2. Remediation Priority Matrix
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Critical/High, có exploit thực tế, service public hoặc dữ liệu nhạy cảm | Ưu tiên xử lý ngay; xem xét chặn release hoặc giảm exposure |
-| High, có fixed version và package nằm trong runtime | Lập PR nâng cấp khẩn, kiểm thử regression và phát hành bản vá |
-| Medium, package runtime nhưng chưa có exploit hoặc khả năng khai thác thấp | Đưa vào backlog có deadline và theo dõi |
-| Finding chỉ ở dev tooling | Xem xét ảnh hưởng tới build pipeline, runner và developer workstation; không tự động bỏ qua |
-| Không có fixed version | Tìm workaround, thay package, giảm exposure và lập exception có thời hạn |
-| False positive có bằng chứng | Ghi nhận lý do, phiên bản, đường dẫn và người phê duyệt; đặt lịch xem lại |
+| Critical/High, active exploit, public service or sensitive data | Prioritize immediately; consider blocking release or reducing exposure |
+| High, fixed version available and package in runtime | Open urgent upgrade PR, run regression tests, and release patch |
+| Medium, runtime package without exploit or low exploitability | Schedule in backlog with SLA deadline and track |
+| Finding strictly in dev tooling | Assess impact on build pipelines, runners, and developer workstations; do not auto-ignore |
+| No fixed version available | Identify workarounds, replace package, reduce exposure, and file time-bound exception |
+| Verified false positive with evidence | Document rationale, versions, paths, and approver; schedule re-review |
 
-Một package trong devDependencies vẫn có thể chạy trong CI với quyền truy cập repository và secret. Không coi dev dependency là vô hại.
+A package in `devDependencies` can still execute in CI with access to repositories and secrets. Never assume dev dependencies are harmless.
 
-### 5.3. Dùng reachability và ngữ cảnh khai thác
+### 5.3. Using Reachability and Exploitation Context
 
-Khi có dữ liệu, kết hợp:
+When data is available, combine:
 
-- CVSS để hiểu mức độ kỹ thuật.
-- EPSS hoặc thông tin exploit để ước lượng khả năng bị khai thác.
-- Reachability để xác định code bị ảnh hưởng có thể được gọi không.
-- Dependency scope để biết package có chạy ở production không.
-- Exposure của service và mức nhạy cảm của dữ liệu.
-- Fixed version và mức độ thay đổi khi nâng cấp.
+- CVSS to understand technical severity.
+- EPSS or exploit intelligence to estimate likelihood of exploitation.
+- Reachability to check whether affected code is callable.
+- Dependency scope to see if the package runs in production.
+- Service exposure and data sensitivity.
+- Fixed versions and breaking-change impact of upgrading.
 
-Reachability không chứng minh package an toàn nếu scanner không tìm thấy đường gọi. Kết quả âm tính có thể do giới hạn ngôn ngữ, framework, dynamic loading hoặc thiếu thông tin build.
+Negative reachability does not prove safety when scanners miss call paths. False negatives can occur due to language quirks, frameworks, dynamic loading, or missing build metadata.
 
-### 5.4. Quy trình nâng cấp dependency
+### 5.4. Dependency Upgrade Workflow
 
-1. Xác định package cha và toàn bộ đường dẫn dependency.
-2. Chọn phiên bản upstream đã sửa hoặc phương án thay thế.
-3. Tạo branch và cập nhật manifest bằng package manager.
-4. Cập nhật lockfile qua Yarn.
-5. Chạy typecheck, unit test, integration test và build.
-6. Chạy lại SCA để xác nhận finding đã được xử lý.
-7. Kiểm tra package mới có phát sinh finding/license conflict khác không.
-8. Review diff lockfile và merge theo quy trình bảo vệ branch.
-9. Build lại image và scan artifact mới.
-10. Theo dõi production sau deploy.
+1. Identify the parent package and all dependency paths.
+2. Select a patched upstream version or alternative.
+3. Create a branch and update the manifest via the package manager.
+4. Update the lockfile through Yarn.
+5. Run typecheck, unit tests, integration tests, and build.
+6. Re-run SCA to confirm the finding is resolved.
+7. Check whether new packages introduce other findings or license conflicts.
+8. Review lockfile diffs and merge per branch protection rules.
+9. Rebuild images and scan new artifacts.
+10. Monitor production after deployment.
 
-Không chạy lệnh auto-fix trên toàn repository rồi merge mà không đọc diff. Một lần nâng cấp có thể đổi API, behavior, license hoặc dependency graph lớn.
+Never run repo-wide auto-fix commands and merge without reading the diff. A single upgrade can change APIs, behavior, licenses, or large parts of the dependency graph.
 
-## 6. Đánh giá license và nguồn phát hành
+## 6. Evaluating Licenses and Release Provenance
 
-Bảo mật chuỗi cung ứng không chỉ là CVE. Package có thể không phù hợp với chính sách license hoặc nguồn phát hành.
+Supply chain security is not only about CVEs. Packages may also violate organizational license or origin policies.
 
-### 6.1. License review
+### 6.1. License Review
 
-Kiểm tra:
+Check:
 
-- License của package trực tiếp và bắc cầu.
-- Notice/attribution có cần đưa vào distribution không.
-- Điều kiện phân phối lại hoặc cung cấp source code.
-- Package không có license rõ ràng.
-- License có tương thích với chính sách của tổ chức không.
-- License của plugin có khác license của Backstage core không.
+- Licenses of direct and transitive packages.
+- Whether notices/attributions must accompany distributions.
+- Redistribution or source-disclosure obligations.
+- Packages lacking clear licenses.
+- Compatibility with organizational policy.
+- Whether a plugin's license differs from Backstage core's license.
 
-Không suy ra license từ tên repository hoặc README. Kiểm tra file LICENSE, package metadata và thông tin của phiên bản thực tế được phân phối.
+Never infer licenses from repository names or READMEs. Inspect the `LICENSE` file, package metadata, and the actual distributed version's information.
 
-### 6.2. Nguồn phát hành và package identity
+### 6.2. Release Origin and Package Identity
 
-Đối với package mới, xác minh:
+For new packages, verify:
 
-- Tên package chính xác, tránh typosquatting.
-- Publisher/organization đúng với dự án.
-- Repository link dẫn tới source code thực.
-- Release được phát hành từ repository đáng tin.
-- Package version và release tag có khớp không.
-- Package có provenance hoặc registry signature khi ecosystem hỗ trợ không.
-- Maintainer và quyền publish có hợp lý không.
+- Exact package name to avoid typosquatting.
+- Publisher/organization matches the project.
+- Repository link points to real source code.
+- Releases are published from a trusted repository.
+- Package versions align with release tags.
+- Whether packages carry provenance or registry signatures where supported by the ecosystem.
+- Whether maintainers and publish permissions look reasonable.
 
-Nếu registry hỗ trợ signature/provenance, dùng chức năng xác minh của registry hoặc package manager. Không xem provenance là thay thế cho code review hoặc vulnerability scan.
+When registries support signatures/provenance, use registry or package manager verification features. Never treat provenance as a substitute for code review or vulnerability scanning.
 
-## 7. Thẩm định Backstage plugin trước khi cài
+## 7. Vetting Backstage Plugins Before Installation
 
-### 7.1. Lập hồ sơ plugin
+### 7.1. Building a Plugin Dossier
 
-Trước khi thêm package vào packages/app hoặc packages/backend, lập hồ sơ:
+Before adding packages to `packages/app` or `packages/backend`, document a dossier:
 
-| Nội dung | Cần ghi nhận |
+| Item | Information to record |
 | --- | --- |
-| Tên và package | Frontend, backend, common, module |
-| Phiên bản | Phiên bản cài và phiên bản mới nhất được hỗ trợ |
-| Source repository | URL repository và commit/release tương ứng |
-| Maintainer | Tổ chức/cá nhân chịu trách nhiệm |
-| Release history | Tần suất release, changelog và tương thích Backstage |
-| Dependency | Direct/transitive packages và CVE |
-| License | SPDX identifier hoặc trạng thái chưa xác định |
-| Backend permissions | Endpoint, authentication policy, permission checks |
-| Secrets | Credential plugin đọc và nơi lưu |
-| Data access | Catalog, database, external APIs, filesystem hoặc cache |
-| Network | Host/endpoint plugin gọi ra ngoài |
-| Data handling | Dữ liệu gửi ra ngoài, log và retention |
-| Owner nội bộ | Nhóm phê duyệt và chịu trách nhiệm nâng cấp |
+| Name and packages | Frontend, backend, common, module |
+| Version | Installed version and latest supported version |
+| Source repository | Repository URL and corresponding commit/release |
+| Maintainer | Responsible organization/individuals |
+| Release history | Release cadence, changelog, and Backstage compatibility |
+| Dependencies | Direct/transitive packages and CVEs |
+| License | SPDX identifier or undetermined status |
+| Backend permissions | Endpoints, authentication policy, permission checks |
+| Secrets | Credentials read by the plugin and storage locations |
+| Data access | Catalog, database, external APIs, filesystem, or cache |
+| Network | Outbound hosts/endpoints called by the plugin |
+| Data handling | Outbound data, logging, and retention |
+| Internal owner | Approving team responsible for upgrades |
 
-### 7.2. Kiểm tra Plugin Directory
+### 7.2. Checking the Plugin Directory
 
-Dùng Backstage Plugin Directory để khám phá plugin theo nhóm Security, Catalog, CI/CD, Infrastructure hoặc các lĩnh vực khác.
+Use the Backstage Plugin Directory to discover plugins by Security, Catalog, CI/CD, Infrastructure, or other categories.
 
-Sau khi tìm thấy plugin:
+Once a plugin is identified:
 
-1. Mở repository source code.
-2. Kiểm tra package.json và dependency graph.
-3. Đọc README, security policy và changelog.
-4. Kiểm tra release gần nhất và compatibility range.
-5. Tìm issue bảo mật, issue chưa xử lý và PR tồn đọng.
-6. Xác minh license.
-7. Kiểm tra package được publish từ repository nào.
-8. Chạy scanner trên dependency của plugin.
-9. Đọc code backend và API integration.
-10. Ghi quyết định approve/reject cùng lý do.
+1. Open the source code repository.
+2. Inspect `package.json` and the dependency graph.
+3. Read the README, security policy, and changelog.
+4. Check recent releases and compatibility ranges.
+5. Search for security advisories, open issues, and stale PRs.
+6. Verify the license.
+7. Check which repository publishes the package.
+8. Run scanners over the plugin's dependencies.
+9. Read the backend code and API integrations.
+10. Record the approve/reject decision along with its rationale.
 
-Plugin Directory phân biệt active và inactive dựa trên hoạt động cập nhật package theo quy trình audit của họ. Active không có nghĩa đã qua security review; inactive không tự động chứng minh plugin có lỗ hổng. Hãy coi đây là một tín hiệu maintenance để điều tra thêm.
+The Plugin Directory distinguishes active and inactive plugins based on package update activity per their audit process. Active does not mean it passed a security review; inactive does not automatically mean it is vulnerable. Treat this as a maintenance signal prompting deeper investigation.
 
-### 7.3. Review frontend plugin
+### 7.3. Reviewing Frontend Plugins
 
-Frontend plugin chạy trong browser context của người dùng. Review:
+Frontend plugins run inside the user's browser context. Review:
 
-- Plugin có đưa secret vào frontend bundle hoặc local storage không?
-- API request có gửi dữ liệu tới host ngoài không?
-- Có xử lý URL, HTML, markdown hoặc dữ liệu do user cung cấp không?
-- Có render nội dung không được sanitize không?
-- Có dùng package dễ bị XSS hoặc prototype pollution không?
-- Có yêu cầu quyền truy cập API mà user không cần không?
-- Có lưu token hoặc dữ liệu nhạy cảm lâu hơn cần thiết không?
+- Does the plugin place secrets into the frontend bundle or local storage?
+- Do API requests send data to external hosts?
+- Does it process user-supplied URLs, HTML, Markdown, or data?
+- Does it render unsanitized content?
+- Does it rely on packages prone to XSS or prototype pollution?
+- Does it request API permissions users do not need?
+- Does it persist tokens or sensitive data longer than necessary?
 
-Frontend bundle được tải về browser; không đặt backend API key, private token hoặc dữ liệu bí mật vào code frontend.
+Frontend bundles are downloaded to the browser; never place backend API keys, private tokens, or confidential data in frontend code.
 
-### 7.4. Review backend plugin
+### 7.4. Reviewing Backend Plugins
 
-Backend plugin cần được thẩm định kỹ vì có thể truy cập:
+Backend plugins demand rigorous vetting because they can access:
 
-- Backend configuration và secrets.
-- Database service.
-- Network nội bộ và external APIs.
-- Filesystem, cache và các service khác.
-- Credential dùng để truy cập SCM, cloud hoặc registry.
+- Backend configuration and secrets.
+- Database services.
+- Internal networks and external APIs.
+- Filesystems, caches, and other services.
+- Credentials used to access SCM, cloud, or registries.
 
-Kiểm tra:
+Check:
 
-- Route có authentication policy phù hợp không?
-- Endpoint nào thực sự cần unauthenticated?
-- Có dùng permission framework để giới hạn hành động không?
-- Request có validate input và giới hạn kích thước không?
-- Có SSRF risk khi nhận URL từ Catalog entity hoặc user không?
-- Có giới hạn host outbound và timeout không?
-- Log có che token và dữ liệu nhạy cảm không?
-- Database query có được phân quyền và validate không?
+- Do routes have appropriate authentication policies?
+- Which endpoints truly require unauthenticated access?
+- Is the permission framework used to restrict actions?
+- Do requests validate inputs and cap payload sizes?
+- Are there SSRF risks when accepting URLs from Catalog entities or users?
+- Are outbound hosts and timeouts restricted?
+- Do logs redact tokens and sensitive data?
+- Are database queries authorized and validated?
 
-Backstage đã chuyển sang mô hình secure by default cho backend plugin từ các phiên bản mới, nhưng plugin vẫn cần khai báo policy phù hợp. Không giả định mọi route trong plugin đều an toàn chỉ vì framework có authentication mặc định.
+Recent Backstage versions shifted backend plugins to a secure-by-default model, yet plugins still must declare proper policies. Never assume every plugin route is safe merely because the framework enforces default authentication.
 
-### 7.5. Review quyền và dữ liệu
+### 7.5. Reviewing Privileges and Data Exposure
 
-Plugin có thể hiển thị dữ liệu từ GitHub, cloud, CI/CD, vulnerability scanner hoặc secret manager. Hãy xác định:
+Plugins may display data from GitHub, cloud, CI/CD, vulnerability scanners, or secret managers. Determine:
 
-- Dữ liệu được đọc bằng service token hay user token?
-- Service token có quyền rộng hơn người dùng không?
-- Backend có lọc kết quả theo identity/ownership không?
-- Permission policy được kiểm tra ở API hay chỉ ẩn nút trên frontend?
-- Có cache dữ liệu theo user hoặc team không?
-- Có nguy cơ trả dữ liệu của team này cho team khác không?
+- Is data read using a service token or a user token?
+- Does the service token have broader privileges than the user?
+- Does the backend filter results by identity/ownership?
+- Are permission policies enforced at the API rather than just hiding UI buttons?
+- Is data cached per user or per team?
+- Is there risk of returning one team's data to another team?
 
-Ẩn một tab hoặc navigation item không phải là authorization. Quyền phải được kiểm tra ở backend/API và hệ thống nguồn khi phù hợp.
+Hiding a tab or navigation item is not authorization. Permissions must be enforced on the backend/API and at source systems where appropriate.
 
-### 7.6. Quyết định cài, fork hay từ chối
+### 7.6. Deciding to Install, Fork, or Reject
 
-| Kết quả review | Hướng xử lý |
+| Review outcome | Next step |
 | --- | --- |
-| Mã nguồn rõ, maintainer đáng tin, dependency sạch, quyền tối thiểu | Có thể approve theo quy trình nội bộ |
-| Plugin hữu ích nhưng thiếu tính năng permission hoặc có lỗi nhỏ | Fork/patch nội bộ, review và theo dõi upstream |
-| Plugin không tương thích Backstage hoặc không còn maintainer | Tìm plugin thay thế hoặc tự xây integration có scope rõ |
-| Plugin yêu cầu credential quá rộng hoặc gửi dữ liệu tới host không rõ | Từ chối hoặc yêu cầu sửa thiết kế |
-| Không xác định được source, license hoặc publisher | Không đưa vào production cho tới khi làm rõ |
+| Clear source, trusted maintainer, clean dependencies, minimal privileges | Approve via internal governance process |
+| Useful plugin lacking permission features or having minor bugs | Fork/patch internally, review, and track upstream |
+| Plugin incompatible with Backstage or unmaintained | Find alternative plugin or build a scoped custom integration |
+| Plugin demands overly broad credentials or calls unknown hosts | Reject or require redesign |
+| Source, license, or publisher cannot be verified | Block from production until clarified |
 
-Nếu fork plugin, cần có owner nội bộ, quy trình merge upstream security fixes và lịch cập nhật dependency. Fork không loại bỏ trách nhiệm bảo trì.
+When forking a plugin, assign an internal owner, maintain a process to merge upstream security fixes, and schedule dependency updates. Forking does not remove maintenance obligations.
 
-## 8. Rà soát container image
+## 8. Auditing Container Images
 
-Container image là artifact chứa ứng dụng, runtime, package hệ điều hành và cấu hình. Image có thể mang theo lỗ hổng ngay cả khi source code đã sạch.
+Container images package the application, runtime, OS packages, and configuration. Images can carry vulnerabilities even when source code is clean.
 
-### 8.1. Chọn base image đáng tin cậy
+### 8.1. Choosing Trusted Base Images
 
-Ưu tiên:
+Prefer:
 
-- Official image hoặc image từ publisher đã xác minh.
-- Base image nhỏ, có vòng đời hỗ trợ rõ ràng.
-- Image có lịch cập nhật security patch.
-- Runtime image chỉ chứa thành phần cần thiết.
-- Image phù hợp kiến trúc CPU và môi trường triển khai.
+- Official images or images from verified publishers.
+- Minimal base images with clear support lifecycles.
+- Images receiving regular security patches.
+- Runtime images containing only required components.
+- Images matching target CPU architectures and deployment environments.
 
-Tránh dùng image không rõ publisher hoặc image đã hết hỗ trợ. Image nhỏ có thể giảm attack surface nhưng không tự động an toàn; vẫn phải scan và cập nhật.
+Avoid images from unknown publishers or end-of-life images. Smaller images reduce attack surface yet are not automatically secure; they must still be scanned and updated.
 
-### 8.2. Pin image bằng digest
+### 8.2. Pinning Images by Digest
 
-Tag image có thể thay đổi nội dung. Khi cần tái lập build và audit, pin digest:
+Image tags are mutable. When reproducible builds and auditability are needed, pin digests:
 
 ~~~dockerfile
-# Fragment minh họa cách pin hai base image riêng cho build và runtime.
+# Illustrative fragment pinning separate build and runtime base images.
 FROM node:22-bookworm-slim@sha256:APPROVED_BUILD_DIGEST AS build
-# Cài dependency, kiểm thử và build ứng dụng tại stage này.
+# Install dependencies, run tests, and build the app in this stage.
 
 FROM node:22-bookworm-slim@sha256:APPROVED_RUNTIME_DIGEST AS runtime
-# Chỉ copy artifact và production dependencies theo cách đóng gói của ứng dụng.
+# Copy only built artifacts and production dependencies per application packaging.
 USER node
 ~~~
 
-Đây là fragment minh họa, không phải Dockerfile hoàn chỉnh. Với Backstage, cần copy đúng backend bundle, production dependencies và các file runtime theo quy trình đóng gói của phiên bản ứng dụng.
+This is an illustrative fragment, not a complete Dockerfile. For Backstage, copy the exact backend bundle, production dependencies, and runtime files required by your application's packaging workflow.
 
-Các chuỗi digest trong ví dụ là placeholder, cần thay bằng digest đã xác minh từ registry. Không copy nguyên placeholder vào Dockerfile production.
+The digest strings above are placeholders; replace them with verified digests from the registry. Never copy placeholders verbatim into production Dockerfiles.
 
-Pin digest tăng tính tái lập nhưng cũng có thể giữ lại image cũ đã có security patch mới. Kết hợp digest pin với Dependabot hoặc quy trình cập nhật base image có review và scan lại.
+Digest pinning improves reproducibility yet can hold an older image after new security patches arrive. Pair digest pinning with Dependabot or a scheduled base-image update workflow with reviews and re-scans.
 
-### 8.3. Dùng multi-stage build
+### 8.3. Using Multi-Stage Builds
 
-Tách build stage và runtime stage:
+Separate build stages from runtime stages:
 
-- Build stage chứa compiler, package manager, test tools và dependency cần cho build.
-- Runtime stage chỉ chứa artifact và runtime dependency.
-- Không copy node_modules dev hoặc toolchain không cần thiết vào production.
-- Không để file .npmrc, token hoặc credential trong image layer.
-- Dùng .dockerignore để loại .git, cache, local secrets, test output và file không cần thiết.
-- Chạy process bằng user không phải root nếu ứng dụng hỗ trợ.
-- Giới hạn package cài thêm trong image.
-- Dùng exec form cho ENTRYPOINT/CMD khi phù hợp.
+- The build stage contains compilers, package managers, test tools, and build dependencies.
+- The runtime stage holds only built artifacts and runtime dependencies.
+- Never copy dev `node_modules` or unnecessary toolchains into production.
+- Never leave `.npmrc`, tokens, or credentials in image layers.
+- Use `.dockerignore` to exclude `.git`, caches, local secrets, test outputs, and unneeded files.
+- Run processes as a non-root user if supported by the application.
+- Minimize additional packages installed in the image.
+- Use exec form for `ENTRYPOINT`/`CMD` where appropriate.
 
-### 8.4. Không đưa secret vào Dockerfile hoặc image layer
+### 8.4. Never Bake Secrets into Dockerfiles or Image Layers
 
-Không dùng ARG/ENV để truyền credential build nếu giá trị có thể bị lưu vào image metadata hoặc layer.
+Never pass build credentials via `ARG`/`ENV` if values could persist in image metadata or layers.
 
-Dùng secret mount của BuildKit hoặc cơ chế secret injection của build platform. Sau build, kiểm tra image config và layers để chắc chắn không còn token, private key, .npmrc hoặc file cấu hình nhạy cảm.
+Use BuildKit secret mounts or your build platform's secret injection mechanism. After building, inspect image configs and layers to ensure no tokens, private keys, `.npmrc` files, or sensitive configs remain.
 
-### 8.5. Rebuild image thường xuyên
+### 8.5. Rebuild Images Regularly
 
-Image là snapshot của base image và dependency tại thời điểm build. Khi có security patch, image cũ không tự thay đổi.
+An image is a snapshot of its base image and dependencies at build time. When security patches are released, existing images do not update automatically.
 
-Cần:
+Ensure you:
 
-- Theo dõi base image update.
-- Tạo PR cập nhật digest.
-- Rebuild image sau khi cập nhật OS package.
-- Scan image mới.
-- Lưu digest mới trong release metadata.
-- Deploy lại theo rollout policy.
+- Monitor base image updates.
+- Open PRs updating digests.
+- Rebuild images after OS package updates.
+- Scan newly built images.
+- Record new digests in release metadata.
+- Redeploy according to rollout policies.
 
-Không chỉ scan image lúc tạo lần đầu. Image đang chạy cần được rà soát lại khi vulnerability database hoặc advisory thay đổi.
+Do not scan images only at initial build time. Running images must be re-evaluated whenever vulnerability databases or advisories change.
 
-## 9. Quét thư viện và image bằng Trivy
+## 9. Scanning Libraries and Images with Trivy
 
-Trivy hỗ trợ quét filesystem, container image, dependency, misconfiguration, secret, license và tạo SBOM.
+Trivy supports scanning filesystems, container images, dependencies, misconfigurations, secrets, licenses, and generating SBOMs.
 
-### 9.1. Quét repository
+### 9.1. Scanning a Repository
 
 ~~~bash
 trivy fs \
@@ -494,9 +494,9 @@ trivy fs \
   .
 ~~~
 
-Lệnh minh họa quét dependency và các file cấu hình trong repository. --include-dev-deps giúp đưa development dependencies vào kết quả ở các ecosystem được hỗ trợ. Nếu dự án có cấu hình ignore, hãy review file ignore để tránh che finding thật.
+This command illustrates scanning dependencies and configuration files in a repository. `--include-dev-deps` includes development dependencies in supported ecosystems. If the project uses ignore files, review them carefully so real findings are not masked.
 
-### 9.2. Quét container image
+### 9.2. Scanning Container Images
 
 ~~~bash
 trivy image \
@@ -507,9 +507,9 @@ trivy image \
   IMAGE_REF
 ~~~
 
-Thay IMAGE_REF bằng image name kèm tag hoặc digest. Trong release pipeline, ưu tiên quét image theo digest đã build và push.
+Replace `IMAGE_REF` with the image name and tag or digest. In release pipelines, prefer scanning built and pushed images by digest.
 
-### 9.3. Tạo SBOM CycloneDX
+### 9.3. Generating a CycloneDX SBOM
 
 ~~~bash
 trivy image \
@@ -518,42 +518,42 @@ trivy image \
   IMAGE_REF
 ~~~
 
-Trivy có thể tạo SBOM cho container image và hỗ trợ SPDX hoặc CycloneDX tùy định dạng. SBOM là inventory thành phần tại thời điểm build/scan; nó không phải chứng nhận rằng artifact không có lỗ hổng.
+Trivy can generate SBOMs for container images in SPDX or CycloneDX format. An SBOM is a component inventory at build/scan time; it is not certification that the artifact is vulnerability-free.
 
-Lưu SBOM cùng release metadata hoặc đính kèm vào registry/artifact store theo chính sách tổ chức. Gắn SBOM với digest của image để tránh nhầm giữa hai bản build cùng tag.
+Store SBOMs alongside release metadata or attach them to registries/artifact stores per organizational policy. Tie SBOMs to the image digest so two builds sharing a tag cannot be confused.
 
-### 9.4. Cấu hình ngưỡng fail
+### 9.4. Configuring Failure Thresholds
 
-Trivy mặc định có thể trả exit code 0 ngay cả khi phát hiện vấn đề. Đặt --exit-code phù hợp để CI thực sự fail khi policy bị vi phạm.
+By default, Trivy may exit with code `0` even when issues are found. Set `--exit-code` appropriately so CI actually fails on policy violations.
 
-Không nên chặn mọi finding ở mọi mức ngay từ ngày đầu nếu chưa có quy trình xử lý. Có thể bắt đầu bằng HIGH/CRITICAL, sau đó mở rộng policy theo độ trưởng thành của team.
+Do not block every finding of every severity on day one without a triage process. Start with `HIGH`/`CRITICAL`, then tighten policies as team maturity grows.
 
-### 9.5. Quản lý ignore có kiểm soát
+### 9.5. Controlled Ignore Management
 
-Nếu cần bỏ qua finding:
+When suppressing a finding:
 
-- Ghi rõ CVE/advisory và package/image digest bị ảnh hưởng.
-- Ghi lý do false positive hoặc lý do chấp nhận rủi ro.
-- Ghi owner phê duyệt.
-- Ghi biện pháp giảm thiểu.
-- Đặt ngày hết hạn.
-- Review lại khi scanner database hoặc package version thay đổi.
+- Record the exact CVE/advisory and affected package/image digest.
+- Document the false-positive justification or risk-acceptance rationale.
+- Record the approving owner.
+- Document compensating mitigations.
+- Set an expiration date.
+- Re-review when scanner databases or package versions change.
 
-Không thêm CVE vào ignore file chỉ để CI xanh. Ignore rule quá rộng có thể che lỗ hổng mới.
+Never add CVEs to an ignore file just to make CI green. Broad ignore rules can mask new vulnerabilities.
 
-## 10. SBOM, chữ ký và build provenance
+## 10. SBOMs, Signatures, and Build Provenance
 
-Ba bằng chứng này giải quyết các câu hỏi khác nhau.
+These three artifacts answer different questions.
 
-| Bằng chứng | Trả lời câu hỏi | Không chứng minh điều gì? |
+| Evidence | Question answered | What it does NOT prove |
 | --- | --- | --- |
-| SBOM | Artifact chứa những package/thành phần nào? | Không chứng minh artifact sạch hoặc an toàn |
-| Signature | Artifact có đúng digest và được ký bởi identity được tin cậy không? | Không chứng minh mã không có lỗ hổng |
-| Provenance | Artifact được tạo từ source, input và build process nào? | Không tự chứng minh mọi dependency đều an toàn |
+| SBOM | Which packages/components are inside the artifact? | Does not prove the artifact is clean or safe |
+| Signature | Does the artifact match its digest and was it signed by a trusted identity? | Does not prove the code lacks vulnerabilities |
+| Provenance | Which source, inputs, and build process produced the artifact? | Does not automatically prove every dependency is safe |
 
-### 10.1. Xác minh chữ ký bằng Cosign
+### 10.1. Verifying Signatures with Cosign
 
-Với image ký keyless qua OIDC, xác minh signature bằng identity và issuer mong đợi:
+For images signed keylessly via OIDC, verify signatures against expected identity and issuer:
 
 ~~~bash
 cosign verify \
@@ -562,45 +562,45 @@ cosign verify \
   --certificate-oidc-issuer EXPECTED_OIDC_ISSUER
 ~~~
 
-EXPECTED_CERTIFICATE_IDENTITY và EXPECTED_OIDC_ISSUER phải là giá trị được tổ chức tin cậy, chẳng hạn identity của workflow release đã được kiểm soát. Không dùng wildcard identity chỉ để làm cho lệnh verify thành công.
+`EXPECTED_CERTIFICATE_IDENTITY` and `EXPECTED_OIDC_ISSUER` must be organization-trusted values, such as the identity of a controlled release workflow. Never use wildcard identities just to make verification pass.
 
-Cosign kiểm tra chữ ký và digest claim của image. Nếu digest image thay đổi, signature cũ không còn chứng minh image mới là artifact đã được ký.
+Cosign verifies the signature and the image's digest claim. If the image digest changes, the old signature no longer validates the new image.
 
-### 10.2. Xác minh provenance
+### 10.2. Verifying Provenance
 
-Build provenance mô tả artifact được tạo từ source, build type, input và builder nào. SLSA v1.2 tổ chức các yêu cầu theo Build Track và Source Track.
+Build provenance describes which source, build type, inputs, and builder produced an artifact. SLSA v1.2 organizes requirements into Build Track and Source Track.
 
-Ở mức khái quát:
+At a high level:
 
-- Build L1 yêu cầu provenance tồn tại.
-- Build L2 yêu cầu hosted build platform tạo và ký provenance, consumer có thể xác minh tính xác thực.
-- Build L3 bổ sung các biện pháp hardening để build run không ảnh hưởng lẫn nhau và secret ký provenance được bảo vệ khỏi build step do người dùng kiểm soát.
+- Build L1 requires provenance to exist.
+- Build L2 requires a hosted build platform to generate and sign provenance, verifiable by consumers.
+- Build L3 adds hardening so build runs cannot interfere with one another and provenance signing secrets are protected from user-controlled build steps.
 
-Chọn mục tiêu SLSA theo khả năng của build platform. Không tuyên bố đạt một level chỉ vì pipeline có file provenance; phải đáp ứng các yêu cầu của level tương ứng.
+Choose SLSA targets matching your build platform's capabilities. Never claim compliance with a level simply because a pipeline emits a provenance file; all requirements of that level must be met.
 
-### 10.3. Kiểm tra artifact theo digest
+### 10.3. Verifying Artifacts by Digest
 
-Không deploy image bằng tag mutable như latest khi cần audit. Release record nên giữ:
+Avoid deploying images by mutable tags such as `latest` when auditability is required. Release records should preserve:
 
 - Image repository.
 - Immutable digest.
-- SBOM reference và digest của SBOM.
-- Scan report và thời điểm scan.
+- SBOM reference and SBOM digest.
+- Scan report and scan timestamp.
 - Signature identity/issuer.
 - Provenance reference.
 - Source commit.
 - Build run ID.
-- Người hoặc workflow phát hành.
+- Releasing user or workflow.
 
-Deployment nên dùng cùng digest đã scan, ký và phê duyệt. Nếu tag được resolve thành digest khác sau kiểm tra, phải chạy lại policy.
+Deployments should reference the exact digest that was scanned, signed, and approved. If a tag resolves to a different digest after checks, re-run policies.
 
-## 11. Kiểm soát GitHub Actions và build pipeline
+## 11. Controlling GitHub Actions and Build Pipelines
 
-Workflow là một phần của chuỗi cung ứng. Một action bên thứ ba có thể đọc repository và secret được cấp cho job.
+Workflows are part of the supply chain. A third-party action can access the repository and secrets granted to its job.
 
-### 11.1. Pin GitHub Actions
+### 11.1. Pinning GitHub Actions
 
-Ưu tiên workflow dependency lockfile nếu tổ chức áp dụng. Nếu chưa có, pin action vào full-length commit SHA đã xác minh từ repository chính thức.
+Prefer workflow dependency lockfiles if adopted by your organization. Otherwise, pin actions to verified full-length commit SHAs from official repositories:
 
 ~~~yaml
 steps:
@@ -613,37 +613,37 @@ steps:
       node-version: 22
 ~~~
 
-VERIFIED_FULL_COMMIT_SHA là placeholder. Hãy thay bằng SHA đầy đủ đã kiểm tra trong repository gốc. Không dùng tag ngắn hoặc nhánh main làm bằng chứng về tính bất biến.
+`VERIFIED_FULL_COMMIT_SHA` is a placeholder. Replace it with the full SHA verified in the upstream repository. Never treat short tags or the `main` branch as proof of immutability.
 
-### 11.2. Giới hạn permissions
+### 11.2. Scoping Permissions
 
-Chỉ cấp GitHub Actions permissions cần thiết cho từng job. Ví dụ:
+Grant GitHub Actions only the permissions needed by each job. Example:
 
 ~~~yaml
 permissions:
   contents: read
 ~~~
 
-Job phát hành có thể cần thêm quyền ghi package hoặc tạo attestation. Hãy cấp quyền đó riêng cho job cần thiết thay vì dùng quyền write rộng cho toàn workflow.
+Release jobs may require additional rights to write packages or create attestations. Grant those rights strictly to the specific job needing them rather than applying broad write permissions workflow-wide.
 
-### 11.3. Tách job test, scan và publish
+### 11.3. Separating Test, Scan, and Publish Jobs
 
-Một pipeline nên có các giai đoạn:
+A pipeline should progress through stages:
 
-1. Checkout source và cài dependency theo lockfile.
-2. Chạy test, lint và build.
-3. Audit dependency và license.
-4. Quét secret, Dockerfile và IaC.
+1. Check out source and install dependencies via lockfile.
+2. Run tests, lint, and build.
+3. Audit dependencies and licenses.
+4. Scan secrets, Dockerfiles, and IaC.
 5. Build image.
-6. Scan image theo digest.
-7. Tạo SBOM và provenance.
-8. Ký image.
+6. Scan image by digest.
+7. Generate SBOM and provenance.
+8. Sign image.
 9. Publish artifact.
-10. Deploy sau khi policy xác minh thành công.
+10. Deploy after policy verification succeeds.
 
-Job release không nên chạy với pull request từ fork nếu cần secret ký hoặc quyền ghi registry. Tách quyền theo event và environment.
+Release jobs must never run on pull requests from forks when signing secrets or registry write rights are exposed. Separate privileges by event and environment.
 
-### 11.4. Ví dụ job kiểm tra dependency
+### 11.4. Example Dependency Review Job
 
 ~~~yaml
 name: supply-chain-review
@@ -677,17 +677,17 @@ jobs:
             .
 ~~~
 
-Đây là skeleton để minh họa thứ tự kiểm tra. Hãy pin tất cả action theo SHA đã xác minh, cài Trivy từ nguồn tin cậy, cấu hình database/update policy và dùng version của Yarn tương thích với repository.
+This skeleton illustrates the verification sequence. Pin all actions by verified SHA, install Trivy from a trusted source, configure database/update policies, and use a Yarn version matching the repository.
 
-Có thể bổ sung GitHub Dependency Review Action để kiểm tra dependency được thêm hoặc cập nhật trong Pull Request. Dependency Review cung cấp thông tin về thay đổi dependency, vulnerability và license. Bật branch protection để bắt buộc check này pass trước khi merge.
+GitHub Dependency Review Action can be added to check added or updated dependencies in Pull Requests. Dependency Review surfaces dependency changes, vulnerabilities, and licenses. Enable branch protection to require this check to pass before merging.
 
-## 12. Đưa bằng chứng bảo mật vào Software Catalog
+## 12. Bringing Security Evidence into the Software Catalog
 
-Software Catalog là nơi liên kết kết quả bảo mật với service owner. Nó không thay scanner hoặc policy engine.
+The Software Catalog connects security findings with service owners. It does not replace scanners or policy engines.
 
-### 12.1. Gắn owner chính xác
+### 12.1. Assigning Accurate Owners
 
-Một Component cần có owner:
+Every Component needs an owner:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -703,21 +703,21 @@ spec:
   owner: group:default/payments
 ~~~
 
-Owner giúp xác định team xử lý vulnerability, nâng cấp dependency hoặc thay base image. Không dùng một group chung cho mọi service nếu tổ chức có ownership thực tế theo team.
+Ownership identifies which team remediates vulnerabilities, upgrades dependencies, or updates base images. Never use one generic group for all services when the organization has distinct team ownership.
 
-### 12.2. Liên kết report và artifact
+### 12.2. Linking Reports and Artifacts
 
-Có thể dùng metadata.links hoặc annotation theo quy ước nội bộ để liên kết:
+Use `metadata.links` or custom internal annotations to link:
 
-- Dependency graph.
-- SBOM.
-- Vulnerability report.
-- Container registry.
-- Signature verification report.
+- Dependency graphs.
+- SBOMs.
+- Vulnerability reports.
+- Container registries.
+- Signature verification reports.
 - Provenance.
-- Security exception record.
+- Security exception records.
 
-Ví dụ custom annotations:
+Example custom annotations:
 
 ~~~yaml
 metadata:
@@ -728,302 +728,301 @@ metadata:
     acme.example.com/provenance: https://artifacts.example.internal/payments-api/provenance.json
 ~~~
 
-Các annotation acme.example.com là quy ước riêng của tổ chức, không phải annotation chuẩn của Backstage. Hãy định nghĩa schema, owner, format và cách cập nhật trong provider hoặc pipeline. Không đưa token, password hoặc thông tin xác thực vào annotation.
+`acme.example.com` annotations are organizational conventions, not standard Backstage annotations. Define schemas, owners, formats, and update mechanisms in providers or pipelines. Never put tokens, passwords, or authentication secrets in annotations.
 
-### 12.3. Hiển thị trạng thái có thời điểm
+### 12.3. Displaying Point-in-Time Status
 
-Nếu tích hợp scanner vào entity page, cần thể hiện:
+If scanner results are surfaced on entity pages, display:
 
-- Severity và số finding theo mức.
-- Image digest hoặc commit được scan.
-- Thời điểm scan.
-- Scanner/database version nếu cần audit.
-- Trạng thái pass/fail theo policy.
-- Link tới finding chi tiết.
-- Owner và trạng thái remediation.
+- Severity and finding counts by level.
+- Scanned image digest or commit.
+- Scan timestamp.
+- Scanner/database version if required for auditing.
+- Policy pass/fail status.
+- Links to detailed findings.
+- Owner and remediation status.
 
-Không hiển thị một số liệu scan cũ như trạng thái hiện tại. Nếu report quá hạn hoặc không còn khớp với digest đang deploy, hãy đánh dấu stale.
+Never present stale scan metrics as current status. If a report is outdated or no longer matches the deployed digest, mark it stale.
 
-### 12.4. Không để Catalog thành nơi lưu dữ liệu bí mật
+### 12.4. Do Not Turn the Catalog into Confidential Data Storage
 
-Catalog entity có thể được nhiều developer truy cập. Chỉ lưu identifier và link đã được kiểm soát. Báo cáo chi tiết có thể nằm ở security platform có authorization riêng.
+Catalog entities may be accessible to many developers. Store only controlled identifiers and links. Detailed reports can reside in a security platform with separate authorization.
 
-Nếu backend plugin đọc report từ hệ thống bên ngoài bằng service token, hãy kiểm tra permission ở backend và không vô tình trả dữ liệu rộng hơn quyền của người dùng.
+If a backend plugin fetches reports from an external system using a service token, enforce permissions on the backend and avoid returning data exceeding the user's privileges.
 
-## 13. Dùng Scaffolder để tạo service theo chuẩn an toàn
+## 13. Using Scaffolder to Create Services with Secure Baselines
 
-Software Templates có thể đưa quy tắc chuỗi cung ứng vào ngay từ lúc tạo repository.
+Software Templates can bake supply chain standards into newly created repositories from day one.
 
-Một template chuẩn cho DEVOPS_BACKSTAGE nên tạo:
+A standard template for DEVOPS_BACKSTAGE should generate:
 
-- catalog-info.yaml có owner, lifecycle và metadata.
-- package manifest và lockfile.
-- Dockerfile dùng base image đã được phê duyệt.
-- CI workflow có dependency audit và secret scan.
-- Dependency Review và branch protection guidance.
-- Trivy filesystem/image scan.
-- SBOM generation và lưu artifact.
-- Image digest và provenance metadata.
-- CODEOWNERS hoặc review ownership.
-- TechDocs hướng dẫn xử lý finding.
+- `catalog-info.yaml` with owner, lifecycle, and metadata.
+- Package manifest and lockfile.
+- Dockerfile using an approved base image.
+- CI workflow with dependency audits and secret scanning.
+- Dependency Review and branch protection guidance.
+- Trivy filesystem/image scans.
+- SBOM generation and artifact storage.
+- Image digest and provenance metadata.
+- `CODEOWNERS` or review ownership.
+- TechDocs guidance on handling findings.
 
-### 13.1. Kiểm soát input template
+### 13.1. Controlling Template Inputs
 
-Không cho user tùy ý nhập:
+Do not allow users to enter arbitrary:
 
-- Image registry không được duyệt.
-- Base image từ nguồn không rõ.
-- Package registry không được phép.
-- URL build script tùy ý.
-- Secret trực tiếp trong form.
-- Scaffolder action có quyền ghi rộng không cần thiết.
+- Unapproved image registries.
+- Base images from unknown sources.
+- Disallowed package registries.
+- Arbitrary build script URLs.
+- Secrets directly in forms.
+- Scaffolder actions with unnecessary broad write rights.
 
-Dùng lựa chọn allowlist và validation trong template hoặc backend action. Scaffolder action là code thực thi trong backend nên cũng cần review như plugin.
+Use allowlist selections and validation in templates or backend actions. Because Scaffolder actions run in the backend, review them like plugins.
 
-### 13.2. Template không thay thế CI enforcement
+### 13.2. Templates Do Not Replace CI Enforcement
 
-Một repository được tạo từ template có thể bị sửa Dockerfile hoặc xóa workflow sau đó. Do đó:
+Repositories created from templates can have their Dockerfiles edited or workflows deleted later. Therefore:
 
-- Dùng branch protection và required checks.
-- Dùng organization ruleset để bắt buộc workflow bảo mật.
-- Kiểm tra image ở registry/admission stage.
-- Theo dõi drift giữa template baseline và repository thực tế.
-- Cập nhật template và tạo PR nâng cấp cho repository cũ khi policy thay đổi.
+- Enforce branch protection and required checks.
+- Use organization rulesets to mandate security workflows.
+- Validate images at registry/admission stages.
+- Track drift between template baselines and live repositories.
+- Update templates and open upgrade PRs for existing repositories when policies evolve.
 
-## 14. Chính sách chặn release và xử lý ngoại lệ
+## 14. Release-Blocking Policies and Exceptions
 
-Một policy cần nói rõ finding nào chặn merge, finding nào chặn image publish và finding nào chặn production deployment.
+Policies must clarify which findings block merges, which block image publishing, and which block production deployments.
 
-### 14.1. Ví dụ policy theo giai đoạn
+### 14.1. Example Staged Policy
 
-| Kiểm soát | Pull Request | Release image | Production deploy |
+| Control | Pull Request | Release image | Production deploy |
 | --- | --- | --- | --- |
-| Dependency vulnerability | Chặn High/Critical mới được thêm | Audit toàn dependency graph | Không deploy artifact có finding vượt ngưỡng policy |
-| License | Chặn license bị denylist | Tạo license report | Giữ evidence và kiểm tra lại khi dependency đổi |
-| Plugin | Chỉ cài package trong allowlist | Scan dependency của plugin | Xác minh permission và backend auth |
-| Image vulnerability | Scan image ứng viên | Chặn High/Critical theo policy | Re-scan theo digest và advisory mới |
-| SBOM | Có thể tạo sớm | Bắt buộc có SBOM gắn digest | Kiểm tra SBOM đúng artifact |
-| Signature | Không nhất thiết ở PR | Ký artifact release | Verify signature identity/issuer |
-| Provenance | Có thể tạo từ build | Lưu provenance | Verify source/builder theo policy |
+| Dependency vulnerability | Block newly introduced High/Critical | Audit full dependency graph | Never deploy artifacts with findings exceeding policy thresholds |
+| License | Block denylisted licenses | Generate license report | Retain evidence and re-check on dependency changes |
+| Plugin | Install only allowlisted packages | Scan plugin dependencies | Verify permissions and backend auth |
+| Image vulnerability | Scan candidate image | Block High/Critical per policy | Re-scan by digest and updated advisories |
+| SBOM | Optional early generation | Mandatory SBOM bound to digest | Verify SBOM matches artifact |
+| Signature | Not required at PR | Sign release artifact | Verify signature identity/issuer |
+| Provenance | Optional at build | Store provenance | Verify source/builder per policy |
 
-### 14.2. Exception phải có giới hạn
+### 14.2. Exceptions Must Be Bounded
 
-Một ngoại lệ nên chứa:
+An exception record should include:
 
 - Finding ID/CVE.
-- Package hoặc image digest.
-- Service và owner.
-- Lý do chưa thể sửa.
-- Mức độ rủi ro và điều kiện khai thác.
-- Biện pháp giảm thiểu.
-- Người phê duyệt.
-- Ngày hết hạn.
-- Điều kiện đóng ngoại lệ.
+- Affected package or image digest.
+- Service and owner.
+- Rationale why remediation is not yet feasible.
+- Risk severity and exploitation conditions.
+- Mitigations in place.
+- Approver.
+- Expiration date.
+- Closure criteria.
 
-Không dùng một ignore rule vô thời hạn cho toàn package hoặc toàn repository. Khi package được nâng cấp hoặc image digest đổi, đánh giá lại exception.
+Never apply indefinite ignore rules across an entire package or repository. Re-evaluate exceptions whenever packages are upgraded or image digests change.
 
-### 14.3. Không nhầm scan pass với an toàn tuyệt đối
+### 14.3. Do Not Mistake Passing Scans for Absolute Safety
 
-Scanner chỉ phát hiện những vấn đề có trong database/rule set và những thành phần nó phân tích được. Một kết quả không có finding không chứng minh:
+Scanners detect only issues present in their databases/rule sets and components they can parse. A clean scan does not prove:
 
-- Không có zero-day.
-- Không có mã độc chưa được nhận diện.
-- Không có logic flaw trong ứng dụng.
-- Không có lỗ hổng cấu hình runtime.
-- Build platform không bị xâm phạm.
-- Artifact thực sự được deploy là artifact đã scan.
+- Zero-days do not exist.
+- Undetected malware is absent.
+- Application logic flaws are absent.
+- Runtime configuration vulnerabilities are absent.
+- The build platform is uncompromised.
+- The deployed artifact is the exact artifact that was scanned.
 
-Cần kết hợp review, test, threat modeling, signature/provenance và runtime controls.
+Combine scanning with code reviews, testing, threat modeling, signatures/provenance, and runtime controls.
 
-## 15. Vận hành và phản ứng khi phát hiện rủi ro
+## 15. Operations and Incident Response Upon Risk Detection
 
-### 15.1. Theo dõi chỉ số
+### 15.1. Metrics to Track
 
-| Nhóm | Chỉ số |
+| Area | Metrics |
 | --- | --- |
-| Dependency | Số finding theo severity, tuổi finding, tỷ lệ package có lockfile |
-| Plugin | Plugin được approve, plugin inactive, số dependency có CVE, thời điểm review gần nhất |
-| Image | Image digest đang chạy, finding theo severity, base image age |
-| SBOM | Tỷ lệ release có SBOM, SBOM có gắn đúng digest |
-| Signature | Tỷ lệ image có signature hợp lệ |
-| Provenance | Tỷ lệ release có provenance và mức xác minh |
-| Remediation | Mean time to remediate, finding quá SLA, exception sắp hết hạn |
-| Ownership | Component thiếu owner hoặc thiếu security evidence |
+| Dependency | Findings by severity, finding age, percentage of packages with lockfiles |
+| Plugin | Approved plugins, inactive plugins, dependencies with CVEs, last review date |
+| Image | Running image digests, findings by severity, base image age |
+| SBOM | Percentage of releases with SBOMs, SBOMs bound to exact digests |
+| Signature | Percentage of images with valid signatures |
+| Provenance | Percentage of releases with provenance and verification level |
+| Remediation | Mean time to remediate, findings past SLA, expiring exceptions |
+| Ownership | Components missing owners or missing security evidence |
 
-### 15.2. Khi phát hiện CVE mới trong production
+### 15.2. When a New CVE Affects Production
 
-1. Xác định package/image digest đang bị ảnh hưởng.
-2. Tìm Component và owner trong Catalog.
-3. Kiểm tra advisory, exploit status và fixed version.
-4. Xác định service có đang chạy code bị ảnh hưởng không.
-5. Đánh giá exposure và dữ liệu có thể bị tác động.
-6. Chọn upgrade, rebuild, disable feature hoặc mitigation tạm thời.
-7. Build image mới và chạy lại scanner.
-8. Tạo SBOM/provenance mới và ký artifact.
-9. Deploy digest đã được xác minh.
-10. Đóng finding và cập nhật evidence trong Catalog.
+1. Identify affected packages/image digests.
+2. Locate the Component and owner in the Catalog.
+3. Review the advisory, exploit status, and fixed version.
+4. Determine whether services execute the vulnerable code.
+5. Assess exposure and potentially impacted data.
+6. Choose upgrade, rebuild, feature disablement, or temporary mitigation.
+7. Build new images and re-run scanners.
+8. Generate new SBOM/provenance and sign the artifact.
+9. Deploy the verified digest.
+10. Close the finding and update evidence in the Catalog.
 
-### 15.3. Khi phát hiện plugin có hành vi bất thường
+### 15.3. When a Plugin Exhibits Anomalous Behavior
 
-- Ngừng rollout plugin mới hoặc phiên bản mới.
-- Xác định host/backend và credential plugin có thể truy cập.
-- Kiểm tra outbound network, log, database và secret access.
-- Thu hồi hoặc rotate credential có nguy cơ bị lộ.
-- Gỡ hoặc cô lập plugin theo quy trình change.
-- Xác định dữ liệu đã được đọc hoặc gửi ra ngoài.
-- Review các plugin khác cùng host hoặc dùng chung database.
-- Ghi lại phiên bản, package integrity và thời gian sự cố.
+- Halt rollouts of the new plugin or version.
+- Identify hosts/backends and credentials accessible to the plugin.
+- Inspect outbound network traffic, logs, databases, and secret accesses.
+- Revoke or rotate potentially exposed credentials.
+- Remove or isolate the plugin per change procedures.
+- Determine what data was read or exfiltrated.
+- Review sibling plugins sharing the same host or database.
+- Record package version, integrity, and incident timeline.
 
-Vì plugin có thể chạy với quyền cao trong Backstage host, incident response cần xem xét cả secrets và shared resources mà host có quyền truy cập.
+Because plugins can run with high privileges inside the Backstage host, incident response must cover secrets and shared resources reachable by that host.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| yarn npm audit không thấy dependency bắc cầu | Thiếu flag recursive hoặc chỉ audit workspace hiện tại | Dùng --all --recursive và kiểm tra lockfile |
-| CVE xuất hiện ở package không khai báo trực tiếp | Dependency bắc cầu | Dùng yarn why để tìm package cha |
-| Audit fail nhưng không có fixed version | Upstream chưa phát hành bản sửa | Mitigate, thay package hoặc exception có hạn |
-| Dependency review không hiển thị một package | Dependency graph chưa có snapshot hoặc ecosystem chưa được hỗ trợ | Kiểm tra manifest/lockfile và dependency submission |
-| Plugin Directory đánh dấu active nhưng review không đạt | Active chỉ là tín hiệu cập nhật, không phải security approval | Review source, permission, dependency và license |
-| Plugin backend cần token admin | Integration thiết kế quyền quá rộng | Tạo service account read-only hoặc thay integration |
-| Backend plugin truy cập được dữ liệu team khác | Thiếu permission/authorization ở backend | Thêm permission check và lọc theo identity |
-| Trivy không tìm thấy package trong image | Package manager hoặc file format không được phân tích, image multi-stage khác | Kiểm tra SBOM, filesystem và final image |
-| Trivy báo nhiều OS CVE | Base image cũ hoặc package OS chưa cập nhật | Cập nhật digest, rebuild và scan lại |
-| Image scan pass nhưng runtime vẫn có finding | Image được deploy khác digest hoặc scanner database khác thời điểm | So sánh digest và scan đúng artifact đang chạy |
-| SBOM không khớp image | SBOM tạo từ build khác hoặc tag mutable | Gắn SBOM với image digest và rebuild evidence |
-| Cosign verify thất bại | Identity/issuer sai, signature thiếu hoặc digest khác | Xác minh signer identity, OIDC issuer và registry artifact |
-| Provenance không thể xác minh | Build platform không tạo provenance hoặc policy không tin builder | Kiểm tra builder identity, predicate và verification policy |
-| Docker digest pin khiến image không nhận patch | Digest không được cập nhật | Dùng Dependabot hoặc lịch cập nhật base image |
-| Workflow dùng action tag mutable | Action reference không bất biến | Pin full-length commit SHA hoặc dùng workflow dependency lockfile |
-| CI vẫn xanh dù Trivy có finding | Chưa đặt exit-code khác 0 hoặc scanner bị ignore | Kiểm tra CLI flags, config và ignore policy |
-| Finding bị bỏ qua quá lâu | Exception không có expiry hoặc owner | Bắt buộc owner, deadline và review định kỳ |
+| `yarn npm audit` misses transitive dependencies | Missing `--recursive` flag or auditing only current workspace | Use `--all --recursive` and check lockfile |
+| CVE appears in undeclared package | Transitive dependency | Run `yarn why` to trace parent package |
+| Audit fails without a fixed version | Upstream has not released a fix | Mitigate, replace package, or file time-bound exception |
+| Dependency review hides a package | Dependency graph snapshot missing or unsupported ecosystem | Check manifests/lockfiles and dependency submission |
+| Plugin Directory marks active yet review fails | Active reflects update cadence, not security approval | Review source, permissions, dependencies, and licenses |
+| Backend plugin demands admin token | Overly broad integration design | Create read-only service account or replace integration |
+| Backend plugin accesses other teams' data | Missing backend permission/authorization checks | Add permission checks and identity filtering |
+| Trivy misses packages inside image | Package manager/format unsupported or multi-stage layout differs | Inspect SBOM, filesystem, and final image |
+| Trivy reports numerous OS CVEs | Old base image or unpatched OS packages | Update digest, rebuild, and re-scan |
+| Image scan passes yet runtime still shows findings | Deployed image digest differs or scanner DB changed | Compare digests and scan the actual running artifact |
+| SBOM does not match image | SBOM built from different run or mutable tag | Bind SBOM to image digest and regenerate evidence |
+| Cosign verify fails | Wrong identity/issuer, missing signature, or digest mismatch | Verify signer identity, OIDC issuer, and registry artifact |
+| Provenance verification fails | Build platform lacks provenance or policy doesn't trust builder | Check builder identity, predicates, and verification policy |
+| Docker digest pinning blocks patches | Digest never updated | Use Dependabot or scheduled base image updates |
+| Workflow uses mutable action tags | Non-immutable action reference | Pin full-length commit SHAs or use workflow lockfiles |
+| CI passes despite Trivy findings | Missing non-zero `--exit-code` or overly broad ignore rules | Check CLI flags, config, and ignore policy |
+| Findings ignored indefinitely | Exceptions lack expiry or owner | Enforce owner, deadline, and periodic reviews |
 
-## 17. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 17. Hands-On Exercise for DEVOPS_BACKSTAGE
 
-Platform team muốn chuẩn hóa chuỗi cung ứng cho Component payments-api. Repository dùng Yarn workspaces, có một Backstage integration plugin nội bộ và build thành container image.
+The Platform team wants to standardize the supply chain for Component `payments-api`. The repository uses Yarn workspaces, includes an internal Backstage integration plugin, and builds into a container image.
 
-Hãy thực hiện trong môi trường staging:
+Execute in staging:
 
-1. Kiểm kê manifest và lockfile ở root, packages/app, packages/backend và plugin nội bộ.
-2. Chạy yarn npm audit --all --recursive và phân loại direct/transitive dependency.
-3. Dùng yarn why để truy vết ít nhất một finding.
-4. Review license, maintainer, source repository và install scripts của một package mới.
-5. Lập hồ sơ plugin nội bộ: permission, endpoint, secret, network và data access.
-6. Kiểm tra plugin backend có authentication và authorization phù hợp.
-7. Review Dockerfile, base image, multi-stage build, user và secret handling.
-8. Pin base image theo digest đã xác minh và tạo quy trình cập nhật digest.
-9. Quét repository bằng Trivy filesystem scanner.
-10. Build image, scan image theo digest và tạo SBOM CycloneDX.
-11. Ký image bằng Cosign và xác minh identity/issuer.
-12. Tạo hoặc thu thập build provenance và xác minh builder/source.
-13. Cập nhật Catalog entity với owner và link tới SBOM, scan report, image digest và provenance.
-14. Tạo Scaffolder template mới có dependency audit, Dockerfile baseline và security workflow.
-15. Thiết lập required checks để ngăn merge/release khi policy thất bại.
-16. Tạo một exception có expiry cho finding chưa thể sửa và xác định người phê duyệt.
-17. Thử thay image tag nhưng giữ metadata cũ; xác minh policy phát hiện digest không khớp.
-18. Ghi nhận thời gian remediation và trạng thái evidence trong Catalog.
+1. Inventory manifests and lockfiles across root, `packages/app`, `packages/backend`, and the internal plugin.
+2. Run `yarn npm audit --all --recursive` and classify direct/transitive dependencies.
+3. Run `yarn why` to trace at least one finding.
+4. Review license, maintainer, source repository, and install scripts of a new package.
+5. Document a dossier for the internal plugin: permissions, endpoints, secrets, network, and data access.
+6. Verify the backend plugin enforces authentication and authorization properly.
+7. Review the Dockerfile, base image, multi-stage build, user, and secret handling.
+8. Pin base images by verified digests and establish a digest update workflow.
+9. Scan the repository with Trivy filesystem scanner.
+10. Build the image, scan it by digest, and generate a CycloneDX SBOM.
+11. Sign the image with Cosign and verify identity/issuer.
+12. Generate or collect build provenance and verify builder/source.
+13. Update the Catalog entity with owner and links to SBOM, scan report, image digest, and provenance.
+14. Create a new Scaffolder template including dependency audits, baseline Dockerfile, and security workflows.
+15. Configure required checks to block merges/releases on policy failures.
+16. Create a time-bound exception for an unfixable finding and assign an approver.
+17. Swap an image tag while keeping old metadata; verify policies catch the digest mismatch.
+18. Record remediation times and evidence statuses in the Catalog.
 
-**Gợi ý đối chiếu:**
+**Verification hints:**
 
-- Lockfile là nguồn quan trọng để xác định phiên bản dependency thực tế.
-- Audit cần bao gồm workspace và dependency bắc cầu.
-- Plugin Backstage cần được review như package mã nguồn có quyền cao.
-- Plugin Directory active không có nghĩa đã qua security audit.
-- Image nên dùng base image đáng tin cậy, nhỏ và được rebuild định kỳ.
-- Digest pin tăng khả năng tái lập nhưng phải có quy trình cập nhật security patch.
-- SBOM là inventory, không phải chứng nhận an toàn.
-- Signature xác minh artifact/digest và signer identity; provenance mô tả nguồn và build process.
-- Backstage Catalog giúp gắn finding với owner; CI/CD và deployment platform phải thực thi policy.
+- Lockfiles are key to determining actual resolved dependency versions.
+- Audits must span workspaces and transitive dependencies.
+- Backstage plugins must be reviewed like high-privilege source packages.
+- Plugin Directory `active` status is not a security certification.
+- Images should use trusted, minimal, regularly rebuilt base images.
+- Digest pinning aids reproducibility but requires a scheduled patch update workflow.
+- SBOMs are inventories, not security guarantees.
+- Signatures verify artifact/digest and signer identity; provenance describes source and build process.
+- Backstage Catalog links findings to owners; CI/CD and deployment platforms enforce policies.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-### Dependency và thư viện
+### Dependencies and Libraries
 
-- [ ] Tất cả workspace có manifest và lockfile được quản lý.
-- [ ] CI dùng immutable install.
-- [ ] Audit bao gồm direct và transitive dependencies.
-- [ ] Dependency được truy vết tới package cha khi có finding.
-- [ ] Có quy trình cập nhật và kiểm thử package.
-- [ ] License được review theo chính sách tổ chức.
-- [ ] Package mới có source, publisher và maintainer xác minh được.
-- [ ] Install scripts và registry được kiểm soát.
-- [ ] GitHub Actions được pin theo SHA đầy đủ hoặc workflow lockfile.
-- [ ] Exception có owner, lý do và expiry.
+- [ ] All workspaces have managed manifests and lockfiles.
+- [ ] CI uses immutable installs.
+- [ ] Audits cover direct and transitive dependencies.
+- [ ] Dependencies with findings are traced to parent packages.
+- [ ] Package update and testing workflows exist.
+- [ ] Licenses are reviewed against organizational policy.
+- [ ] New packages have verified sources, publishers, and maintainers.
+- [ ] Install scripts and registries are controlled.
+- [ ] GitHub Actions are pinned by full SHA or workflow lockfile.
+- [ ] Exceptions have owners, rationales, and expirations.
 
-### Backstage plugin
+### Backstage Plugins
 
-- [ ] Plugin có repository source và release history rõ.
-- [ ] Maintainer và tình trạng bảo trì đã được review.
-- [ ] Dependency graph đã được scan.
-- [ ] License đã được xác minh.
-- [ ] Frontend/backend package và module được kiểm kê.
-- [ ] Backend endpoint có authentication policy phù hợp.
-- [ ] Permission được kiểm tra ở backend/API.
-- [ ] Secret được lưu ngoài frontend bundle và log.
-- [ ] Outbound network và data access có phạm vi rõ.
-- [ ] Plugin có owner nội bộ và kế hoạch nâng cấp.
-- [ ] Plugin có rủi ro cao được cô lập khi cần.
+- [ ] Plugins have clear source repositories and release histories.
+- [ ] Maintainers and maintenance health are reviewed.
+- [ ] Dependency graphs are scanned.
+- [ ] Licenses are verified.
+- [ ] Frontend/backend packages and modules are inventoried.
+- [ ] Backend endpoints enforce proper authentication policies.
+- [ ] Permissions are checked on the backend/API.
+- [ ] Secrets are kept out of frontend bundles and logs.
+- [ ] Outbound network and data access scopes are clear.
+- [ ] Plugins have internal owners and upgrade plans.
+- [ ] High-risk plugins are isolated where needed.
 
-### Container image và artifact
+### Container Images and Artifacts
 
-- [ ] Base image từ publisher tin cậy và còn được hỗ trợ.
-- [ ] Base image được pin bằng digest.
-- [ ] Có quy trình tự động hoặc định kỳ cập nhật digest.
-- [ ] Dockerfile dùng multi-stage khi phù hợp.
-- [ ] Runtime image không chứa toolchain không cần thiết.
-- [ ] Container chạy non-root nếu ứng dụng hỗ trợ.
-- [ ] Không có secret trong Dockerfile, layer hoặc image config.
-- [ ] Image được scan vulnerability, misconfiguration và secret.
-- [ ] SBOM được tạo và gắn với image digest.
-- [ ] Image được ký và signature được xác minh.
-- [ ] Provenance được lưu và xác minh theo policy.
-- [ ] Deployment dùng đúng digest đã scan và phê duyệt.
+- [ ] Base images come from trusted publishers and remain supported.
+- [ ] Base images are pinned by digest.
+- [ ] Automated or scheduled digest update processes exist.
+- [ ] Dockerfiles use multi-stage builds where appropriate.
+- [ ] Runtime images exclude unneeded toolchains.
+- [ ] Containers run non-root when supported by the app.
+- [ ] No secrets appear in Dockerfiles, layers, or image configs.
+- [ ] Images are scanned for vulnerabilities, misconfigurations, and secrets.
+- [ ] SBOMs are generated and bound to image digests.
+- [ ] Images are signed and signatures verified.
+- [ ] Provenance is stored and verified per policy.
+- [ ] Deployments use exact scanned and approved digests.
 
-### Backstage governance và vận hành
+### Backstage Governance and Operations
 
-- [ ] Catalog entity có owner chính xác.
-- [ ] Security evidence có link và timestamp.
-- [ ] Finding có owner, SLA và trạng thái remediation.
-- [ ] Scaffolder template tạo baseline bảo mật.
-- [ ] Required checks được bảo vệ bằng branch rules.
-- [ ] Exception có thời hạn và review.
-- [ ] Có alert cho finding mới và image stale.
-- [ ] Có quy trình incident response khi package/plugin bị xâm phạm.
-- [ ] Có audit trail cho quyết định approve/reject plugin và dependency.
+- [ ] Catalog entities have accurate owners.
+- [ ] Security evidence includes links and timestamps.
+- [ ] Findings have owners, SLAs, and remediation statuses.
+- [ ] Scaffolder templates establish secure baselines.
+- [ ] Required checks are protected by branch rules.
+- [ ] Exceptions have expirations and reviews.
+- [ ] Alerts exist for new findings and stale images.
+- [ ] Incident response workflows exist for compromised packages/plugins.
+- [ ] Audit trails exist for plugin and dependency approve/reject decisions.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Chuỗi cung ứng phần mềm gồm source, dependency, plugin, build tools, image, registry và deployment.
-- Lockfile giúp biết chính xác dependency được phân giải; audit cần bao gồm dependency bắc cầu.
-- CVSS không phải tín hiệu ưu tiên duy nhất; cần xem exploitability, reachability và exposure.
-- Backstage plugin chạy trong môi trường có quyền cao và không được sandbox như mã không tin cậy.
-- Plugin Directory giúp khám phá plugin; trạng thái active không phải security certification.
-- Base image cần đáng tin cậy, tối thiểu và được cập nhật.
-- Pin digest giúp xác định artifact chính xác nhưng phải có lịch cập nhật patch.
-- Trivy có thể quét dependency, image, misconfiguration, secret và license.
-- SBOM mô tả thành phần; signature xác minh digest/signer; provenance mô tả nguồn và cách build.
-- Catalog gắn finding với owner và bằng chứng; CI/CD và deployment policy thực thi quyết định.
-- Scaffolder giúp tạo baseline an toàn, nhưng branch protection và runtime policy mới duy trì chuẩn.
-- Mọi exception cần owner, biện pháp giảm thiểu và ngày hết hạn.
+- Software supply chains span source, dependencies, plugins, build tools, images, registries, and deployments.
+- Lockfiles determine exact resolved dependencies; audits must include transitive dependencies.
+- CVSS is not the sole prioritization signal; assess exploitability, reachability, and exposure.
+- Backstage plugins run in a high-privilege environment and are not sandboxed like untrusted code.
+- Plugin Directory aids discovery; `active` status is not security certification.
+- Base images must be trusted, minimal, and kept updated.
+- Digest pinning pinpoints exact artifacts but requires a scheduled patching cadence.
+- Trivy scans dependencies, images, misconfigurations, secrets, and licenses.
+- SBOMs describe composition; signatures verify digest/signer; provenance describes source and build process.
+- Catalog ties findings to owners and evidence; CI/CD and deployment policies enforce decisions.
+- Scaffolder establishes secure baselines, while branch protection and runtime policies sustain standards.
+- Every exception needs an owner, mitigations, and an expiration date.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/) — trust model, trách nhiệm operator, plugin không được sandbox và quản lý dependency.
-2. [Backstage — Plugin Directory](https://backstage.io/plugins/) — khám phá plugin và lưu ý các plugin cộng đồng chưa được core team vetting đầy đủ.
-3. [Backstage — Plugin Directory Audit](https://backstage.io/docs/next/plugins/plugin-directory-audit/) — quy trình active/inactive theo hoạt động cập nhật package.
-4. [Backstage — Permissions Overview](https://backstage.io/docs/permissions/overview/) — tích hợp permission và authorization cho plugin.
-5. [Backstage — Backend Plugins](https://backstage.io/docs/plugins/backend-plugin/) — secure-by-default, auth policy và dependency injection trong backend plugin.
-6. [Yarn — npm audit](https://yarnpkg.com/cli/npm/audit) — audit workspace, dependency bắc cầu, severity và báo cáo JSON.
-7. [Yarn — Security](https://yarnpkg.com/features/security) — audit, postinstall scripts và cơ chế bảo mật của Yarn.
-8. [GitHub — Dependency Review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review) — xem thay đổi dependency, vulnerability và license trong Pull Request.
-9. [GitHub — Dependabot Alerts](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-dependabot-alerts) — phát hiện dependency vulnerable và giới hạn của cảnh báo.
-10. [GitHub — Secure Use Reference](https://docs.github.com/en/actions/reference/security/secure-use) — pin GitHub Actions theo full-length commit SHA và bảo vệ workflow.
-11. [Docker — Building Best Practices](https://docs.docker.com/build/building/best-practices/) — base image tin cậy, multi-stage, rebuild, digest pin và Dockerfile hygiene.
-12. [Trivy — Filesystem Scanning](https://trivy.dev/docs/latest/guide/target/filesystem/) — quét dependency, misconfiguration, secret và license.
-13. [Trivy — Container Image Scanning](https://trivy.dev/docs/latest/guide/target/container_image/) — quét image và SBOM.
-14. [Trivy — SBOM](https://trivy.dev/docs/latest/guide/supply-chain/sbom/) — tạo và sử dụng SBOM SPDX/CycloneDX.
-15. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/) — xác minh chữ ký image và identity/issuer.
-16. [Sigstore — Signing Containers](https://docs.sigstore.dev/cosign/signing/signing_with_containers/) — ký image và tạo attestation.
-17. [SLSA v1.2 — Build Track Basics](https://slsa.dev/spec/v1.2/build-track-basics) — các mức đảm bảo của build provenance.
-18. [SLSA v1.2 — Build Provenance](https://slsa.dev/spec/v1.2/build-provenance) — cấu trúc provenance và thông tin về input, builder, output artifact.
-
+1. [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/) — trust model, operator responsibilities, unsandboxed plugins, and dependency management.
+2. [Backstage — Plugin Directory](https://backstage.io/plugins/) — discovering plugins and caveats that community plugins are not fully vetted by the core team.
+3. [Backstage — Plugin Directory Audit](https://backstage.io/docs/next/plugins/plugin-directory-audit/) — active/inactive process based on package update activity.
+4. [Backstage — Permissions Overview](https://backstage.io/docs/permissions/overview/) — integrating permissions and authorization for plugins.
+5. [Backstage — Backend Plugins](https://backstage.io/docs/plugins/backend-plugin/) — secure-by-default, auth policies, and dependency injection in backend plugins.
+6. [Yarn — npm audit](https://yarnpkg.com/cli/npm/audit) — auditing workspaces, transitive dependencies, severity, and JSON reports.
+7. [Yarn — Security](https://yarnpkg.com/features/security) — auditing, postinstall scripts, and Yarn security mechanisms.
+8. [GitHub — Dependency Review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review) — reviewing dependency changes, vulnerabilities, and licenses in Pull Requests.
+9. [GitHub — Dependabot Alerts](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-dependabot-alerts) — detecting vulnerable dependencies and alert limitations.
+10. [GitHub — Secure Use Reference](https://docs.github.com/en/actions/reference/security/secure-use) — pinning GitHub Actions by full-length commit SHA and hardening workflows.
+11. [Docker — Building Best Practices](https://docs.docker.com/build/building/best-practices/) — trusted base images, multi-stage builds, rebuilding, digest pinning, and Dockerfile hygiene.
+12. [Trivy — Filesystem Scanning](https://trivy.dev/docs/latest/guide/target/filesystem/) — scanning dependencies, misconfigurations, secrets, and licenses.
+13. [Trivy — Container Image Scanning](https://trivy.dev/docs/latest/guide/target/container_image/) — scanning images and SBOMs.
+14. [Trivy — SBOM](https://trivy.dev/docs/latest/guide/supply-chain/sbom/) — generating and using SPDX/CycloneDX SBOMs.
+15. [Sigstore — Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/) — verifying image signatures and identity/issuer.
+16. [Sigstore — Signing Containers](https://docs.sigstore.dev/cosign/signing/signing_with_containers/) — signing images and creating attestations.
+17. [SLSA v1.2 — Build Track Basics](https://slsa.dev/spec/v1.2/build-track-basics) — build provenance assurance levels.
+18. [SLSA v1.2 — Build Provenance](https://slsa.dev/spec/v1.2/build-provenance) — provenance structure and input, builder, and output artifact metadata.

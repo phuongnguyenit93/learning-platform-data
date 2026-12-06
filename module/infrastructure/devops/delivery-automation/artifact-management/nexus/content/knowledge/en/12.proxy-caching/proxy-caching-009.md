@@ -1,291 +1,291 @@
-# Cân bằng độ mới dữ liệu với số lần gọi upstream
+# Balancing Data Freshness Against Upstream Call Volume
 
-> **Chương:** Proxy và cache  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, quyền truy cập, chính sách lưu giữ, tích hợp CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Proxy and Cache  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and govern artifacts across build and release pipelines, covering hosted/proxy/group repositories, Maven, npm, Docker registries, access control, retention policies, CI/CD integration, backups, and incident handling.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **độ mới dữ liệu (freshness)**, **cache hit/miss**, **thời gian sống/tuổi cache**, **negative cache** và yêu cầu kiểm tra lại nguồn upstream trong Nexus proxy repository.
-2. Phân biệt cache **metadata** với cache **artifact/component** và các lớp cache khác ở Maven, npm, Docker client, proxy ngược hoặc registry phía trước.
-3. Chọn chiến lược TTL/hết hạn cho dependency release, snapshot, npm dist-tag và Docker tag/digest dựa trên mức độ biến động, mục tiêu độ mới và giới hạn lưu lượng upstream.
-4. Lượng hóa sơ bộ sự đánh đổi giữa **staleness window** và số request/bytes từ upstream bằng một mô hình đo đạc có giả định rõ ràng.
-5. Thực hiện kiểm thử lab: warm/cold cache, thay đổi metadata tại upstream, 404 được cache, upstream gián đoạn, rồi xác định lúc nào nên invalidation.
-6. Chẩn đoán hiện tượng artifact mới chưa xuất hiện hoặc client vẫn tải bản cũ mà không tùy tiện xóa blob store, nới quyền hay hạ thấp kiểm soát chuỗi cung ứng.
+1. Explain **data freshness**, **cache hits/misses**, **cache lifetime/age**, **negative cache**, and upstream revalidation requirements in a Nexus proxy repository.
+2. Distinguish **metadata** caching from **artifact/component** caching and other caching layers in Maven, npm, Docker clients, reverse proxies, or upstream registries.
+3. Choose TTL/expiration strategies for release dependencies, snapshots, npm dist-tags, and Docker tags/digests based on volatility, freshness targets, and upstream traffic limits.
+4. Roughly quantify the trade-off between **staleness windows** and upstream requests/bytes using a measurement model with explicit assumptions.
+5. Execute lab tests covering warm/cold caches, upstream metadata updates, cached 404s, upstream interruptions, and determine when invalidation is appropriate.
+6. Diagnose why new artifacts have not appeared or why clients still pull old builds without arbitrarily deleting blob stores, loosening permissions, or weakening supply chain controls.
 
-## 1. Bài toán: nhanh, ổn định hay mới nhất?
+## 1. The Problem: Fast, Stable, or Freshest?
 
-Nexus Repository có ba loại repository quen thuộc:
+Nexus Repository offers three familiar repository types:
 
-- **Hosted:** lưu artifact nội bộ do CI publish, ví dụ Maven JAR, npm package hoặc Docker image.
-- **Proxy:** đại diện cho một upstream cùng định dạng và có thể lưu nội dung/metadata đã tải để phục vụ yêu cầu sau.
-- **Group:** cung cấp endpoint đọc hợp nhất từ các hosted/proxy **cùng format**; các request của group được phân giải qua thành viên phù hợp.
+- **Hosted:** stores internal artifacts published by CI, such as Maven JARs, npm packages, or Docker images.
+- **Proxy:** fronts a same-format upstream and can store fetched content/metadata to serve future requests.
+- **Group:** provides a unified read endpoint over **same-format** hosted/proxy repos; group requests resolve across the appropriate members.
 
-Khi 200 runner cùng tải thư viện Maven từ một Nexus group, proxy có thể giảm đáng kể các lần truy cập Maven Central nhờ dùng chung cache. Nhưng cache tạo ra một câu hỏi: **nếu upstream vừa xuất hiện version mới hoặc metadata vừa thay đổi, khi nào người dùng Nexus nhìn thấy?**
+When 200 runners download a Maven library through a Nexus group, the proxy dramatically cuts Maven Central hits by sharing a common cache. Yet caching introduces a question: **when a new version appears or metadata changes upstream, how soon do Nexus users see it?**
 
-Ngược lại, nếu mọi request đều kiểm tra upstream, người dùng có thể thấy thông tin mới sớm hơn nhưng phải trả giá bằng:
+Conversely, if every request hits the upstream, users see updates sooner at the cost of:
 
-- Nhiều request mạng ra ngoài, độ trễ và lỗi phụ thuộc đường truyền/upstream.
-- Nguy cơ chạm rate limit, quota hoặc chi phí egress của registry.
-- Tăng số lần trao đổi metadata dù nội dung artifact bất biến.
-- Gia tăng blast radius khi upstream chậm, bảo trì hoặc gặp sự cố.
+- Higher outbound network traffic, latency, and transient network/upstream errors.
+- Risk of hitting registry rate limits, quotas, or egress charges.
+- Repeated metadata exchanges even for immutable artifact content.
+- Larger blast radius when the upstream is slow, under maintenance, or failing.
 
-**Cân bằng tốt không có nghĩa luôn chọn TTL thấp nhất hoặc cao nhất.** Mục tiêu là đặt chính sách theo đặc tính artifact, hậu quả của dữ liệu cũ và khả năng chịu tải, rồi chứng minh bằng quan sát thực tế.
+**A good balance does not mean always picking the shortest or longest TTL.** The goal is aligning policies with artifact characteristics, the cost of stale data, and load capacity, then validating with real measurements.
 
-## 2. Trước tiên phân biệt bốn lớp cache
+## 2. First Distinguish Four Cache Layers
 
-Một yêu cầu tải package không phải lúc nào cũng đi thẳng từ client đến upstream. Ví dụ:
+A package download request rarely travels straight from client to upstream. For example:
 
 ~~~mermaid
 flowchart LR
     C["Maven / npm / Docker client"] --> L["Client local cache / lockfile"]
-    L -->|"Cần truy cập remote"| G["Nexus group (endpoint đọc)"]
+    L -->|"Needs remote access"| G["Nexus group (read endpoint)"]
     G --> P["Nexus proxy repository"]
     G --> H["Nexus hosted repository"]
     P --> M["Metadata cache"]
     P --> B["Cached components / blobs"]
     P --> N["Negative cache"]
-    P -->|"Khi cần kiểm tra / tải"| U["Registry upstream"]
+    P -->|"When recheck / fetch needed"| U["Upstream registry"]
 ~~~
 
-**Lưu ý:** Các ô metadata/component/negative trong sơ đồ chỉ biểu diễn trách nhiệm logic của cache; không khẳng định Nexus lưu chúng trong ba thư mục hay truy vấn theo thứ tự cố định. Cách triển khai bên trong và hành vi theo từng format có thể thay đổi theo phiên bản/edition.
+**Note:** The metadata/component/negative boxes in the diagram depict logical cache responsibilities; they do not assert Nexus stores them in three separate directories or queries them in a fixed sequence. Internal implementation and per-format behavior vary by version and edition.
 
-| Lớp | Dữ liệu được giữ | Vì sao cần quan tâm? |
+| Layer | Data Held | Why Does It Matter? |
 | --- | --- | --- |
-| **Client local cache** | JAR/POM trong `~/.m2/repository`, npm cache/lockfile, local Docker images | Client có thể không gọi Nexus dù Nexus đã có dữ liệu mới |
-| **Nexus metadata cache** | Thông tin mô tả version/package/tag hoặc chỉ mục từ proxy, theo khả năng format | Metadata cũ có thể khiến version mới chưa được phát hiện |
-| **Nexus component/content cache** | Nội dung nhị phân đã được proxy tải về như JAR, tarball, manifest/layer | Giảm bandwidth và tăng khả năng phục vụ khi cần tải lại |
-| **Nexus negative cache** | Kết quả xác định nội dung **không tìm thấy** trên upstream trong một thời hạn | Giảm các request lặp cho path/package không tồn tại; cũng có thể tạm che nội dung vừa được publish |
+| **Client local cache** | JAR/POM in `~/.m2/repository`, npm cache/lockfile, local Docker images | Client may never call Nexus even after Nexus has new data |
+| **Nexus metadata cache** | Version/package/tag listings or proxy indexes per format capability | Stale metadata can prevent discovering newly published versions |
+| **Nexus component/content cache** | Binary payloads fetched by the proxy (JARs, tarballs, manifests/layers) | Saves bandwidth and improves availability on repeat pulls |
+| **Nexus negative cache** | Records confirming content was **not found** upstream for a set period | Reduces repeated queries for missing paths/packages; can temporarily hide newly published content |
 
-Ngoài ra có thể có DNS cache, corporate HTTP proxy, CDN, reverse proxy hoặc các tầng cache của chính upstream. **Thấy artifact cũ không đủ để kết luận do Nexus** nếu chưa phân biệt những tầng này.
+DNS caches, corporate HTTP proxies, CDNs, reverse proxies, and upstream's own cache layers may also sit in the path. **Seeing an old artifact is not proof that Nexus is at fault** until these layers are separated.
 
-### Cache hit và cache miss
+### Cache Hit and Cache Miss
 
-- **Hit:** dữ liệu cần thiết đã có và còn được phục vụ theo chính sách; không cần tải lại toàn bộ nội dung từ upstream.
-- **Miss:** proxy chưa có dữ liệu cần dùng hoặc không thể sử dụng cache hiện tại; cần lấy/kiểm tra upstream nếu chính sách cho phép.
-- **Revalidation:** proxy cần kiểm tra upstream để xác định metadata/nội dung cache còn phù hợp. Một số giao thức hỗ trợ yêu cầu có điều kiện; không giả định tất cả format đều dùng cùng một cơ chế.
-- **Negative hit:** proxy trả kết quả không tồn tại dựa trên thông tin thiếu đã cache, thay vì hỏi upstream ở mỗi lần.
+- **Hit:** needed data is present and servable under policy; no full payload re-download from upstream is needed.
+- **Miss:** the proxy lacks the needed data or cannot use the existing cache entry; must fetch/query upstream if policy allows.
+- **Revalidation:** the proxy queries upstream to check whether cached metadata/content remains current. Some protocols support conditional requests; do not assume all formats share the exact same mechanism.
+- **Negative hit:** the proxy returns not-found using a cached negative result instead of asking upstream every time.
 
-Một request đã được proxy phục vụ nhanh **không đồng nghĩa** upstream đang khỏe hoặc tất cả metadata đều mới nhất.
+A fast proxy response **does not mean** the upstream is healthy or that every metadata entry is up to date.
 
-## 3. Thành phần nào cần “mới”? Metadata khác artifact bytes
+## 3. Which Part Needs to Be “Fresh”? Metadata Differs from Artifact Bytes
 
-Khi nói “cache mới”, phải chỉ rõ đang nói đến **danh sách phiên bản, thông tin tag, manifest hay bytes gói**.
+When saying “fresh cache,” specify whether you mean **version lists, tag mappings, manifests, or package bytes**.
 
-### 3.1. Metadata có thể thay đổi thường xuyên
+### 3.1. Metadata Can Change Frequently
 
-Ví dụ:
+Examples:
 
-- **Maven:** `maven-metadata.xml` ghi danh sách version và thông tin snapshot; metadata của SNAPSHOT có thể cập nhật liên tục.
-- **npm:** package metadata có danh sách versions và dist-tags như `latest`, `next`; dist-tag có thể trỏ sang version khác mà không thay bytes của các version đã publish.
-- **Docker:** tag `image:stable` có thể được gán lại cho một manifest khác; việc resolve tag qua registry API có thể cho digest khác theo thời điểm.
+- **Maven:** `maven-metadata.xml` lists versions and snapshot info; SNAPSHOT metadata can update continuously.
+- **npm:** package metadata holds version lists and dist-tags such as `latest` and `next`; a dist-tag can move to another version without altering bytes of existing published versions.
+- **Docker:** tag `image:stable` can be reassigned to a different manifest; resolving the tag via the registry API can yield a different digest over time.
 
-Những dữ liệu này thường cần chính sách kiểm tra lại phù hợp với mức thay đổi mong đợi.
+Such metadata usually needs revalidation policies matched to its expected change frequency.
 
-### 3.2. Nội dung theo định danh bất biến thay đổi ít hơn
+### 3.2. Content Identified Immutably Changes Rarely
 
-Một bản Maven release được quản lý chặt theo GAV, npm package version không tái sử dụng và image theo **digest** thường có ý nghĩa ổn định hơn một alias động.
+Strictly managed Maven release GAVs, non-reused npm package versions, and **digest-pinned** images are far more stable than mutable aliases.
 
-| Yêu cầu | Tính biến động | Tư duy cache |
+| Request | Volatility | Cache Mindset |
 | --- | --- | --- |
-| Maven JAR release `com.example:lib:1.2.0` | Kỳ vọng gần như bất biến nếu repository chặn redeploy | Ưu tiên cache hiệu quả và kiểm tra checksum; không đánh đổi tính toàn vẹn |
-| Maven snapshot `1.3.0-SNAPSHOT` | Metadata/build cụ thể có thể cập nhật nhiều lần | Metadata cần độ mới cao hơn release tùy pipeline |
-| npm `@example/ui-kit@2.4.0` | Version cố định theo hợp đồng phát hành | Giữ nguyên bản đã xác minh; pin bằng lockfile/integrity |
-| npm dist-tag `@example/ui-kit@next` | Alias có thể chuyển thường xuyên | Theo dõi thay đổi metadata và cache ở npm client |
-| Docker `inventory-api:latest` | Tag có thể chuyển đến digest khác | Không coi tag là artifact immutable |
-| Docker `inventory-api@sha256:...` | Digest định danh nội dung manifest | Phù hợp để ghim bản deploy; vẫn cần registry giữ dữ liệu |
+| Maven release JAR `com.example:lib:1.2.0` | Expected immutable if repo blocks redeployments | Prioritize efficient caching and checksum checks; never trade away integrity |
+| Maven snapshot `1.3.0-SNAPSHOT` | Metadata/specific builds can update many times | Metadata needs higher freshness than releases depending on pipeline |
+| npm `@example/ui-kit@2.4.0` | Fixed version per release contract | Keep verified copy intact; pin via lockfile/integrity |
+| npm dist-tag `@example/ui-kit@next` | Alias that can move often | Watch metadata updates and npm client cache |
+| Docker `inventory-api:latest` | Tag can point to different digests | Never treat a tag as an immutable artifact |
+| Docker `inventory-api@sha256:...` | Digest identifies exact manifest content | Ideal for pinning deployments; registry still needs to retain the data |
 
-**Quan trọng:** “Kỳ vọng bất biến” là **hợp đồng vận hành**, không phải bằng chứng mọi upstream đều ngăn ghi đè. Nếu một upstream thay bytes dưới cùng tọa độ/version, cache có thể khiến các client nhận các bản khác nhau; đó là vấn đề toàn vẹn và quản trị release, không nên giải quyết chỉ bằng cách giảm TTL.
+**Important:** “Expected immutability” is an **operational contract**, not proof that every upstream prevents overwrites. If an upstream alters bytes under the same coordinates/version, caching can leave clients holding different copies; that is an integrity and release-governance issue, not something to fix solely by lowering TTLs.
 
-## 4. Các nhóm cấu hình cache cần biết trong Nexus
+## 4. Cache Configuration Groups to Know in Nexus
 
-Với proxy repository, Nexus Repository 3 thường cung cấp những tùy chọn theo format/recipe. Tên và sự hiện diện của trường có thể thay đổi theo **phiên bản/edition**; luôn kiểm tra UI hoặc schema REST API của instance thực tế.
+For proxy repositories, Nexus Repository 3 exposes options per format/recipe. Field names and availability can vary by **version/edition**; always check the UI or REST API schema of your live instance.
 
-| Khái niệm cấu hình | Vai trò | Tác động nếu đặt quá thấp | Tác động nếu đặt quá cao |
+| Configuration Concept | Role | Impact If Set Too Low | Impact If Set Too High |
 | --- | --- | --- | --- |
-| **Maximum metadata age** | Thời gian tối đa dữ liệu metadata được xem là đủ mới trước khi cần kiểm tra lại, theo cơ chế format | Nhiều lần kiểm tra upstream, tăng độ trễ/rate-limit | Metadata version/tag có thể cũ lâu hơn |
-| **Maximum component age** | Tuổi cache liên quan nội dung/component trước khi Nexus có thể cần đánh giá lại, tùy recipe | Tăng hoạt động upstream, có thể làm chậm tải | Khó phát hiện thay đổi bất thường tại upstream nếu nội dung mutable |
-| **Negative cache / TTL** | Trong bao lâu kết quả “không tìm thấy” được ghi nhớ | Lặp 404 cho cùng đường dẫn, tăng upstream requests | Package/version vừa xuất hiện có thể vẫn trả 404 một thời gian |
-| **Remote storage URL** | Địa chỉ upstream thật của proxy | — | Sai URL khiến cache miss không thể tải đúng nội dung |
-| **HTTP/HTTPS, credentials, trust** | Cách Nexus kết nối và xác thực với upstream | Không phải biến freshness thuần túy | Lỗi auth/TLS dễ bị nhầm với lỗi cache |
-| **Blob store, cleanup** | Vị trí lưu nội dung và vòng đời nội dung đã cache | Cache bị dọn thường xuyên → tăng miss/download | Cache phình to, tốn dung lượng |
+| **Maximum metadata age** | Max time metadata is considered fresh enough before rechecking per format rules | Frequent upstream checks, higher latency/rate-limit risk | Version/tag metadata stays stale longer |
+| **Maximum component age** | Cache age for content/components before Nexus may re-evaluate, per recipe | Higher upstream activity, slower downloads | Hard to detect unexpected upstream changes if content is mutable |
+| **Negative cache / TTL** | How long “not found” results are remembered | Repeated 404s for the same path, higher upstream requests | Newly published packages/versions keep returning 404 temporarily |
+| **Remote storage URL** | Actual upstream address of the proxy | — | Wrong URL breaks cache-miss downloads |
+| **HTTP/HTTPS, credentials, trust** | How Nexus connects and authenticates to upstream | Not a pure freshness variable | Auth/TLS errors easily mistaken for cache bugs |
+| **Blob store, cleanup** | Storage location and cached content lifecycle | Frequent cleanup purges → more misses/re-downloads | Cache bloats, consuming disk space |
 
-Các trường “Maximum ... age” là cấu hình **chính sách thời gian** chứ không phải cam kết “đến giây thứ N mọi client lập tức nhận bản mới”. Độ mới thực tế còn phụ thuộc lúc request tiếp theo xuất hiện, Maven/npm/Docker client caching, proxy/group, upstream và việc revalidation thành công.
+“Maximum ... age” fields are **time-based policies**, not guarantees that “at second N every client instantaneously sees the new build.” Real freshness also depends on when the next request arrives, Maven/npm/Docker client caching, proxy/group rules, upstream behavior, and successful revalidation.
 
-**Không lấy TTL làm cơ chế bắt buộc kiểm tra bảo mật.** Security scanning, signature verification, SBOM và provenance là các lớp khác, cần tích hợp riêng.
+**Never use TTLs as a security enforcement mechanism.** Security scanning, signature verification, SBOMs, and provenance are separate layers that must be integrated independently.
 
-### 4.1. Một lần tải đi qua cache như thế nào?
+### 4.1. How a Download Traverses the Cache
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu asset / metadata"] --> B{"Nexus proxy có thể phục vụ từ cache?"}
-    B -->|"Có, còn phù hợp"| C["Trả dữ liệu từ cache"]
-    B -->|"Chưa có hoặc cần kiểm tra lại"| D{"Remote upstream truy cập được?"}
-    D -->|Có| E["Kiểm tra / tải theo giao thức format"]
-    E --> F{"Upstream trả nội dung?"}
-    F -->|Có| G["Cập nhật cache, trả kết quả"]
-    F -->|Không tìm thấy| H["Trả 404, có thể ghi negative cache"]
-    D -->|Không| I["Trả lỗi hoặc xử lý theo cơ chế cache/format hiện có"]
+    A["Client requests asset / metadata"] --> B{"Can Nexus proxy serve from cache?"}
+    B -->|"Yes, still eligible"| C["Return data from cache"]
+    B -->|"Absent or must recheck"| D{"Is remote upstream reachable?"}
+    D -->|Yes| E["Check / fetch per format protocol"]
+    E --> F{"Upstream returns content?"}
+    F -->|Yes| G["Update cache, return result"]
+    F -->|Not found| H["Return 404, may record negative cache"]
+    D -->|No| I["Return error or handle per active cache/format mechanism"]
 ~~~
 
-Sơ đồ là mô hình tư duy. Nexus **không bảo đảm** rằng một yêu cầu chưa có nội dung sẽ thành công trong lúc upstream lỗi; kết quả đối với nội dung đã cache nhưng cần revalidation cũng phụ thuộc phiên bản, format và trạng thái. Hãy **thử nghiệm outage** trong lab thay vì giả định có fallback offline tự động.
+This diagram is a mental model. Nexus **does not guarantee** an uncached request succeeds during an upstream failure; behavior for cached items needing revalidation also depends on version, format, and status. **Run outage tests** in a lab instead of assuming automatic offline fallback.
 
-### 4.2. Sự đánh đổi freshness và availability
+### 4.2. The Freshness vs. Availability Trade-Off
 
-Một cấu hình cache lâu có thể giúp nhiều request trúng cache và giảm phụ thuộc upstream, nhưng:
+Long cache lifetimes yield higher hit ratios and lower upstream dependence, yet:
 
-- Metadata mới hoặc tag vừa thay đổi có thể đến client chậm.
-- Một package vừa publish có thể bị 404 tạm thời nếu negative cache còn hiệu lực.
-- Cache không thay thế mirror bất biến, backup hay kế hoạch khôi phục sau sự cố.
+- New metadata or moved tags reach clients more slowly.
+- Newly published packages can temporarily return 404 while negative cache remains valid.
+- Cache is not a substitute for immutable mirrors, backups, or disaster recovery plans.
 
-Một cấu hình quá ngắn có thể phát hiện thay đổi nhanh hơn nhưng khi upstream trục trặc, request cần kiểm tra lại có thể thất bại. **Độ bền vận hành cần được thiết kế trên nhiều lớp**: hosted cho artifact nội bộ, pin version/digest, cache phù hợp, retry có giới hạn và giám sát upstream.
+Very short lifetimes spot changes sooner, yet whenever the upstream glitches, revalidation requests may fail. **Operational resilience requires multiple layers**: hosted repos for internal artifacts, pinned versions/digests, well-tuned caches, bounded retries, and upstream monitoring.
 
-## 5. Chọn chính sách theo đặc tính Maven, npm và Docker
+## 5. Choosing Policies for Maven, npm, and Docker Characteristics
 
-Không có một con số TTL tối ưu cho mọi định dạng. Bảng sau chỉ là **định hướng quyết định**, không phải giá trị mặc định hoặc khuyến nghị số phút cố định của Sonatype.
+There is no single optimal TTL across all formats. The table below is **decision guidance**, not default settings or fixed minute counts recommended by Sonatype.
 
-| Workload | Freshness quan trọng nhất | Cách thiết kế |
+| Workload | Most Critical Freshness | Design Approach |
 | --- | --- | --- |
-| **Maven Central release proxy** | Version mới xuất hiện trong metadata; release JAR đã có kỳ vọng bất biến | Cache component hiệu quả; metadata đủ mới theo tốc độ phát hành và SLO của CI |
-| **Maven snapshot proxy** (nếu thực sự proxy nguồn SNAPSHOT được hỗ trợ) | `maven-metadata.xml` và timestamped snapshots | Đặt mục tiêu cập nhật metadata ngắn hơn; đo tải và xác minh client update policy |
-| **npm public proxy** | Danh sách version và dist-tag `latest`/`next` | Đo độ trễ nhận version mới; không dùng dist-tag biến động trong release build |
-| **Docker registry proxy** | Mapping tag → manifest/digest; layers theo digest ít thay đổi | Pin digest cho CD; tính rate-limit, TLS/auth và endpoint Registry API |
-| **Build artifact nội bộ** | Bản vừa CI publish lên hosted có sẵn | Đọc trực tiếp hosted hoặc qua group; không cần vòng qua proxy upstream công cộng |
-| **Release/production CI** | Tính tái lập và truy vết hơn “luôn mới nhất” | Pin GAV/version/digest/lockfile; không thay đổi dependency tùy thời điểm |
+| **Maven Central release proxy** | New versions appearing in metadata; cached release JARs expected immutable | Cache components effectively; keep metadata fresh enough for release cadence and CI SLO |
+| **Maven snapshot proxy** (if actually proxying a supported SNAPSHOT source) | `maven-metadata.xml` and timestamped snapshots | Target shorter metadata updates; measure load and verify client update policies |
+| **npm public proxy** | Version lists and `latest`/`next` dist-tags | Measure new-version discovery lag; avoid mutable dist-tags in release builds |
+| **Docker registry proxy** | Tag → manifest/digest mapping; digest-addressed layers rarely change | Pin digests for CD; account for rate limits, TLS/auth, and Registry API endpoints |
+| **Internal build artifacts** | CI-published builds available immediately in hosted | Read directly from hosted or group; avoid routing through external proxy upstreams |
+| **Release/production CI** | Reproducibility and traceability over “always latest” | Pin GAV/version/digest/lockfiles; avoid time-dependent dependency resolution |
 
-### 5.1. Maven: client cache có thể che thay đổi của Nexus
+### 5.1. Maven: Client Cache Can Mask Nexus Changes
 
-Maven dùng local repository ở `~/.m2/repository` và **update policy** cho metadata/snapshot. Dù Nexus đã kiểm tra upstream và thấy version mới, Maven client vẫn có thể không yêu cầu lại metadata ngay theo chính sách client.
+Maven uses a local repository at `~/.m2/repository` and an **update policy** for metadata/snapshots. Even if Nexus rechecked upstream and sees a new version, the Maven client may still skip requesting metadata under its own client policy.
 
-Ví dụ một phiên bản snapshot được cập nhật nhưng CI vẫn dùng bản cũ. Khi điều tra cần kiểm tra **cả hai phía**:
+For example, a snapshot updates yet CI keeps using the old build. Investigate **both sides**:
 
-- Maven `settings.xml` và repository/mirror/group thực tế.
-- Local cache, update policy, `maven-metadata.xml` và một lần thử `mvn -U` trên runner **sạch**.
-- Metadata của proxy/hosted trên Nexus, tuổi cache, upstream URL và thành viên group.
-- Tọa độ GAV, timestamped snapshot cụ thể và checksum.
+- Maven `settings.xml` and active repositories/mirrors/groups.
+- Local cache, update policy, `maven-metadata.xml`, and a `mvn -U` run on a **clean** runner.
+- Nexus proxy/hosted metadata, cache age, upstream URL, and group members.
+- GAV coordinates, specific timestamped snapshot, and checksums.
 
-**Không tăng hoặc giảm Nexus metadata TTL vô điều kiện** khi nguyên nhân là local Maven cache hoặc một group không chứa repo cần thiết.
+**Do not blindly raise or lower Nexus metadata TTLs** when the root cause is a local Maven cache or a group missing the required repository.
 
-### 5.2. npm: dist-tag là alias, không phải version
+### 5.2. npm: Dist-Tags Are Aliases, Not Versions
 
-Giả sử `@example/ui-kit@2.4.0-dev.16` đã publish, nhưng dist-tag `next` trên upstream vừa đổi sang `2.4.0-dev.17`. Nexus npm proxy có thể chưa thấy metadata mới; npm client cũng có cache và lockfile ảnh hưởng kết quả.
+Suppose `@example/ui-kit@2.4.0-dev.16` is published, and the upstream `next` dist-tag just moved to `2.4.0-dev.17`. The Nexus npm proxy might not reflect the new metadata yet, while the npm client also has its own cache and lockfiles affecting resolution.
 
-Để build ổn định, ưu tiên version cụ thể và dùng `npm ci` với lockfile. Không hiểu nhầm việc `npm view ... dist-tags` chưa thay đổi là package tarball bị hỏng; có thể **metadata alias** đang cũ trong một tầng cache.
+For stable builds, pin exact versions and use `npm ci` with lockfiles. Do not mistake an unchanged `npm view ... dist-tags` output for a corrupt package tarball; the **metadata alias** may simply be stale in one cache layer.
 
-### 5.3. Docker: tag khác digest
+### 5.3. Docker: Tags Differ from Digests
 
-Các yêu cầu theo tag như `example/api:stable` có thể trả tới manifest khác sau khi upstream đổi tag. Bản theo digest `example/api@sha256:...` dùng định danh nội dung cụ thể hơn.
+Tag-based pulls such as `example/api:stable` can resolve to a different manifest after upstream moves the tag. Digest references like `example/api@sha256:...` bind strictly to specific content.
 
-Docker client thường cần một **registry endpoint** theo host/port/connector/reverse proxy riêng, không phải endpoint Maven tại `/repository/maven-public/`. Nếu proxy registry được cấu hình sai host, token realm, TLS hoặc Docker Registry API, request lỗi có thể không liên quan đến TTL.
+Docker clients also require a dedicated **registry endpoint** via host/port/connector/reverse proxy rather than a Maven endpoint like `/repository/maven-public/`. If the registry proxy has wrong hostnames, token realms, TLS, or Registry API routing, errors may have nothing to do with TTLs.
 
-**Đề xuất cho CD:** ghi digest sau build/push, triển khai theo digest và giữ đúng image đó đủ lâu để rollback. Cache freshness của tag vẫn hữu ích cho người dùng/dev muốn cập nhật, nhưng không phải nguồn quyết định artifact production.
+**CD recommendation:** record digests after build/push, deploy by digest, and retain those exact images long enough for rollbacks. Tag freshness remains convenient for dev exploration, not for governing production artifacts.
 
-## 6. Định lượng sự đánh đổi: mô hình request đến upstream
+## 6. Quantifying the Trade-Off: Upstream Request Model
 
-Giả sử **ví dụ giả định trong lab**:
+Assume a **hypothetical lab example**:
 
-- 50 client độc lập yêu cầu **cùng một metadata key** một lần mỗi phút.
-- Tổng thời gian quan sát là 60 phút.
-- Nếu không có cache chung, mỗi yêu cầu sẽ đi tới upstream.
-- Nếu Nexus proxy dùng một TTL metadata 10 phút và liên tục nhận traffic, một lần kiểm tra thành công có thể phục vụ các lần yêu cầu sau trong một cửa sổ.
-- Giả định đơn giản không có race/concurrent revalidation, cache eviction, client cache hay biến động cấu hình.
+- 50 independent clients query **the same metadata key** once per minute.
+- Total observation window is 60 minutes.
+- Without a shared cache, every request hits the upstream.
+- If the Nexus proxy uses a 10-minute metadata TTL under steady traffic, one successful check serves subsequent requests within each window.
+- Simplifying assumptions: no concurrent revalidation races, no cache eviction, no client caches, no configuration changes.
 
-Khi **không có cache**:
+**Without caching**:
 
 ~~~text
-50 clients × 60 requests/client/hour = 3.000 upstream requests/hour
+50 clients × 60 requests/client/hour = 3,000 upstream requests/hour
 ~~~
 
-Với **cache chung có TTL lý tưởng 10 phút**:
+**With a shared cache and an idealized 10-minute TTL**:
 
 ~~~text
 60 minutes / 10 minutes ≈ 6 revalidations/hour/key
 
-Độ giảm số request trong ví dụ:
-1 - (6 / 3.000) = 99,8%
+Request reduction in this example:
+1 - (6 / 3,000) = 99.8%
 ~~~
 
-**Đây là ước lượng mô hình, không phải số đo Nexus thực tế.** Hành vi Nexus còn phụ thuộc TTL thực sự, concurrency, các key khác nhau, client-side caching, upstream conditional request và lỗi. Dữ liệu thực phải lấy từ Nexus logs/metrics, reverse proxy/egress logs hoặc upstream registry nếu có quyền quan sát.
+**This is a model estimate, not a live Nexus measurement.** Actual Nexus behavior depends on real TTLs, concurrency, distinct keys, client caching, upstream conditional requests, and errors. Real data must come from Nexus logs/metrics, reverse proxy/egress logs, or upstream registry telemetry where visible.
 
-### 6.1. TTL dài hơn đem lại điều gì?
+### 6.1. What Does a Longer TTL Trade Off?
 
-Trong mô hình đơn giản, nếu request được phân bố đều theo thời gian và không có invalidation chủ động:
+In this simplified model, with steady requests and no manual invalidation:
 
-- Cửa sổ có thể quan sát metadata cũ sau khi upstream thay đổi **tối đa xấp xỉ TTL** kể từ lần cache hợp lệ cuối, *nếu* tầng upstream/client không thêm trễ và lần revalidation thành công.
-- TTL 5 phút → nhiều lần xác minh upstream hơn, nhưng metadata mới có thể được phát hiện sớm hơn.
-- TTL 30 phút → ít lần xác minh hơn, nhưng thời gian chậm cập nhật có thể dài hơn.
-- TTL bằng 0 (nếu được recipe hỗ trợ với ý nghĩa tương ứng) không mặc nhiên bảo đảm *mỗi* request đều đến upstream hoặc không cache ở tầng client.
+- The window during which stale metadata may be observed after an upstream change is **roughly up to the TTL** from the last valid cache check, *assuming* upstream/clients add no extra delay and revalidation succeeds.
+- 5-minute TTL → more frequent upstream checks, yet new metadata is discovered sooner.
+- 30-minute TTL → fewer upstream checks, yet update lag can last longer.
+- TTL of 0 (if supported with corresponding semantics by the recipe) does not automatically ensure *every* client request hits upstream or bypasses client caches.
 
-Độ trễ thấy bản mới có thể gồm:
+Total delay to see a new build can include:
 
 ~~~text
-Thời gian từ lúc upstream đổi đến khi client thấy
-  ≈ chờ Nexus cần revalidate
-  + chờ client yêu cầu lại / hết cache local
-  + độ trễ upstream / CDN / propagation
-  + thời gian retry khi một tầng có lỗi
+Time from upstream change to client visibility
+  ≈ wait for Nexus revalidation window
+  + wait for client re-request / local cache expiry
+  + upstream / CDN / propagation delay
+  + retry delays when a layer errors
 ~~~
 
-Các thành phần có thể chồng lấp thay vì cộng tuyến tính; công thức chỉ nhấn mạnh **không có một TTL duy nhất quyết định toàn bộ freshness**.
+Components can overlap rather than sum linearly; the formula simply highlights that **no single TTL governs end-to-end freshness**.
 
-### 6.2. Một bài toán chi phí khác: bytes khác số request
+### 6.2. Another Cost Dimension: Bytes vs. Request Counts
 
-Một metadata revalidation nhỏ có thể ít tốn bandwidth hơn tải nguyên Docker layer lớn. Vì vậy đừng chỉ tối ưu **tổng số request** mà quên:
+A tiny metadata revalidation costs far less bandwidth than downloading a massive Docker layer. Therefore, do not optimize **total request count** alone while overlooking:
 
-- Request upstream nào là metadata/manifest, request nào tải blob lớn?
-- Cache hit byte ratio so với request hit ratio?
-- Độ trễ p95/p99 của lần cold miss và revalidation?
-- Những request bị `429 Too Many Requests`, `5xx` hoặc timeout?
-- Cache có làm đầy ổ đĩa dẫn tới cleanup thường xuyên và tải lại không?
+- Which upstream requests are metadata/manifests vs. large blob downloads?
+- Byte hit ratio vs. request hit ratio?
+- P95/p99 latency for cold misses vs. revalidations?
+- Requests hitting `429 Too Many Requests`, `5xx`, or timeouts?
+- Whether cache growth fills disks and triggers frequent cleanups and re-downloads?
 
-Một thiết kế tốt giảm request/bytes ở nơi có ích trong khi vẫn đạt **SLO độ mới** của nghiệp vụ.
+A sound design trims requests and bytes where it matters while meeting the business **freshness SLO**.
 
-## 7. Quy trình cấu hình trong Nexus (không phụ thuộc ảnh UI)
+## 7. Configuration Workflow in Nexus (Without Depending on UI Screenshots)
 
-Tên menu có thể khác giữa các bản phát hành. Với một Maven/npm/Docker **proxy repository** đã được phê duyệt:
+Menu labels can vary across releases. For an approved Maven/npm/Docker **proxy repository**:
 
-1. Kiểm tra **format + type**: proxy phải đúng hệ sinh thái client; group đọc phải chứa member cùng format.
-2. Xác nhận **remote storage URL**, TLS, credential upstream (nếu cần), proxy HTTP/firewall và khả năng truy cập.
-3. Xem mục **Caching** của repository: nhận diện trường tương đương **Maximum metadata age** và **Maximum component age** nếu recipe cung cấp.
-4. Xem **Negative Cache**, trạng thái bật/tắt và TTL tương ứng nếu có.
-5. Ghi lại **đơn vị thời gian do phiên bản UI/API hiển thị**, mặc định hiện hành và giới hạn hợp lệ; đừng đoán rằng mọi giá trị đều tính theo giây hoặc phút.
-6. Xác định blob store, cleanup/retention, quyền đọc và lịch theo dõi dung lượng.
-7. Thay **một tham số mỗi lần** trong môi trường lab; đo request/bytes upstream, thời gian phát hiện version/tag mới và lỗi cache miss.
-8. Áp dụng lên production bằng change record có rollback, giám sát sau thay đổi và lịch kiểm tra.
+1. Verify **format + type**: the proxy must match the client ecosystem; the read group must include same-format members.
+2. Confirm **remote storage URL**, TLS, upstream credentials (if needed), HTTP proxy/firewall, and reachability.
+3. Inspect the repository's **Caching** section: locate fields equivalent to **Maximum metadata age** and **Maximum component age** if provided by the recipe.
+4. Check **Negative Cache**, enabled state, and corresponding TTL if present.
+5. Record the **time unit shown in the live UI/API**, current defaults, and valid bounds; never guess whether a field uses seconds or minutes.
+6. Verify blob store, cleanup/retention, read permissions, and capacity monitoring schedule.
+7. Change **one parameter at a time** in a lab; measure upstream requests/bytes, discovery time for new versions/tags, and cache-miss errors.
+8. Roll out to production with a change record, rollback plan, post-change monitoring, and review schedule.
 
-### Ma trận policy minh họa (không phải số mặc định)
+### Illustrative Policy Matrix (Not Default Numbers)
 
-| Workload | Mục tiêu freshness do đội đặt | Quyết định cần kiểm chứng |
+| Workload | Team Freshness Target | Decision to Validate |
 | --- | --- | --- |
-| Snapshot Maven nội bộ | “CI nhận metadata mới trong vài phút” | Có thật sự cần proxy? Nếu hosted đã có bản mới, xem Maven client/group trước; nếu proxy nguồn snapshot, thử metadata age ngắn |
-| Maven release công cộng | “Build reproducible và ít tải upstream” | Pin version, cho cache component hiệu quả; metadata age theo tốc độ release mới cần phát hiện |
-| npm `next` trong lab | “Thấy dist-tag đổi trong khoảng thời gian chấp nhận” | Điều chỉnh metadata policy nếu có, đồng thời loại ảnh hưởng npm cache/lockfile |
-| Docker production | “Dùng đúng image đã duyệt” | Dùng digest; TTL tag không phải tiêu chí bảo vệ chính |
-| Khoan dung khi upstream lỗi | “Những artifact quan trọng vẫn phân phối được” | Đo cache warm, backup/mirror dự phòng, thử outage; không mặc định cache bảo đảm offline |
+| Internal Maven snapshots | “CI gets new metadata within minutes” | Is a proxy really needed? If hosted holds the build, check Maven client/group first; if proxying a snapshot source, test short metadata age |
+| Public Maven releases | “Reproducible builds with low upstream load” | Pin versions, cache components effectively; align metadata age with release discovery needs |
+| npm `next` in lab | “See dist-tag changes within an acceptable window” | Tune metadata policy if available, while isolating npm local cache/lockfiles |
+| Production Docker | “Run the exact approved image” | Use digests; tag TTL is not the primary safety control |
+| Resilience during upstream faults | “Critical artifacts stay distributable” | Measure warm cache, standby mirrors/backups, run outage tests; never assume cache guarantees offline builds |
 
-**Không bịa giá trị mặc định chung.** Các thông số cần dựa vào bản Nexus thực tế, upstream rate-limit, số request và yêu cầu phát hành của tổ chức.
+**Do not invent universal defaults.** Choose parameters based on your live Nexus version, upstream rate limits, request volumes, and release requirements.
 
-## 8. Kiểm thử cache từ client trên môi trường lab
+## 8. Testing Cache from Clients in a Lab Environment
 
-Mục tiêu là quan sát **thay đổi của upstream và từng tầng cache** mà không tác động repository production. Có thể dùng upstream/registry thử nghiệm do nhóm kiểm soát để tạo version/tag mới có chủ đích. Tránh thử bằng cách ghi đè một release thật.
+The goal is observing **upstream updates and each cache layer** without touching production repositories. Use a team-controlled test upstream/registry to publish intentional new versions/tags. Avoid testing by overwriting a real release.
 
-### 8.1. Các giai đoạn của một test case
+### 8.1. Stages of a Test Case
 
 ~~~text
-T0:    Cache chưa có key thử nghiệm; client yêu cầu -> cold miss
-T1:    Client yêu cầu lại -> có thể là hit/được phục vụ từ cache
-T2:    Upstream publish version/tag mới hoặc tạo key trước đó chưa tồn tại
-T3:    Client hỏi lại khi TTL chưa hết -> có thể vẫn thấy metadata/404 cũ
-T4:    Đến lượt revalidation hợp lệ -> kỳ vọng thấy dữ liệu mới nếu upstream ổn
-T5:    Ghi request count, bytes, status, latency, thời điểm thấy bản mới
+T0:    Cache lacks test key; client requests -> cold miss
+T1:    Client repeats request -> likely hit / served from cache
+T2:    Upstream publishes new version/tag or creates previously absent key
+T3:    Client re-queries before TTL expires -> may still see old metadata/404
+T4:    Revalidation window reached -> expects new data if upstream is healthy
+T5:    Record request counts, bytes, statuses, latency, and time new build appeared
 ~~~
 
-Các mốc là mô hình, không giả định Nexus sẽ trả 304 hay có cùng HTTP status ở mọi format. Thử bằng **client thật** và chỉ dùng phép kiểm tra HTTP bổ sung khi cần.
+Milestones are conceptual; do not assume Nexus returns 304 or identical HTTP status codes across all formats. Test using **real clients**, adding raw HTTP checks only when needed.
 
-### 8.2. Maven: thử từ local repository cô lập
+### 8.2. Maven: Testing from an Isolated Local Repository
 
-Đặt Maven group URL đúng môi trường trong file settings riêng của lab:
+Configure the environment-appropriate Maven group URL in a dedicated lab settings file:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -299,237 +299,237 @@ Các mốc là mô hình, không giả định Nexus sẽ trả 304 hay có cùn
 </settings>
 ~~~
 
-Nếu group riêng tư, bổ sung `server` cùng ID `nexus-lab` với credential lấy từ CI secret; không ghi token vào Git.
+If the group is private, add a `server` with matching ID `nexus-lab` and credentials injected from CI secrets; never commit tokens to Git.
 
-Trên Linux/macOS, từ một dự án Maven lab:
+On Linux/macOS, from a lab Maven workspace:
 
 ~~~bash
 SETTINGS_FILE=/secure/path/nexus-lab-settings.xml
 LOCAL_REPO="$(mktemp -d)"
 
-# Mỗi key thử nghiệm phải tồn tại trên một thành viên group/upstream được kiểm soát.
+# Every test key must exist in a controlled group member/upstream.
 mvn -B -ntp -U -s "$SETTINGS_FILE" \
   -Dmaven.repo.local="$LOCAL_REPO" \
   org.apache.maven.plugins:maven-dependency-plugin:3.7.1:get \
   -Dartifact=com.example.lab:cache-demo:1.0.0
 ~~~
 
-- Lần đầu: local cache rỗng; Maven gọi Nexus nếu mọi config đúng.
-- Lần sau với **cùng local repo**: Maven có thể không gọi Nexus vì cache local. Đó là **client hit**, không chứng minh proxy hit.
-- Muốn so hai request Nexus, dùng **hai local repo mới** hoặc client HTTP phù hợp và quan sát log Nexus; không xóa kho mặc định `~/.m2`.
-- Với version SNAPSHOT, kiểm tra Maven update policy, timestamped metadata và `-U`; nếu chỉ một client cache bản cũ, thay Nexus TTL có thể không giải quyết vấn đề.
+- First run: local cache is empty; Maven calls Nexus if config is valid.
+- Next run with the **same local repo**: Maven may skip Nexus due to local caching. That is a **client hit**, not proof of a proxy hit.
+- To compare two Nexus requests, use **two fresh local repos** or a suitable HTTP client while watching Nexus logs; never wipe default `~/.m2`.
+- For SNAPSHOT versions, check Maven update policy, timestamped metadata, and `-U`; if only one client caches an old build, changing Nexus TTLs will not fix it.
 
-Để quan sát 404 negative cache, chọn một **tọa độ chưa tồn tại ở lab**, thử resolve và ghi timestamp/status. Publish tọa độ đó lên upstream kiểm soát được rồi thử từ local repo mới theo các mốc. Chú ý Maven còn cache kết quả tải thất bại trong `.lastUpdated`; dùng local repo mới để phân biệt với negative cache của Nexus.
+To observe 404 negative caching, pick **nonexistent lab coordinates**, attempt resolution, and log timestamp/status. Publish those coordinates to your controlled upstream, then retest from fresh local repos over time. Remember Maven also caches failed downloads in `.lastUpdated`; use fresh local repos to separate that from Nexus negative cache.
 
-### 8.3. npm: phân biệt package version và dist-tag
+### 8.3. npm: Distinguishing Package Version from Dist-Tag
 
-Giả sử upstream lab có gói `@example/cache-demo`:
+Suppose the lab upstream hosts package `@example/cache-demo`:
 
 ~~~bash
-# Xem metadata dist-tags qua Nexus group/proxy.
+# View dist-tags metadata via Nexus group/proxy.
 npm view @example/cache-demo dist-tags \
   --registry=https://nexus.example.com/repository/npm-all/
 
-# Xem version cố định theo nguồn đọc Nexus.
+# View fixed version via Nexus read endpoint.
 npm view @example/cache-demo@1.0.0 version \
   --registry=https://nexus.example.com/repository/npm-all/
 ~~~
 
-Thực hiện các lệnh từ client lab, với registry/token đã cấu hình đúng quyền. Sau khi upstream thay `next` hoặc publish `1.0.1`, so sánh kết quả qua Nexus và trực tiếp upstream **chỉ khi tổ chức cho phép**. Không dùng cùng một `npm install` với lockfile đã ghim để kết luận dist-tag đã được cập nhật: lockfile có thể khiến npm không cần hỏi lại alias.
+Run commands from a lab client with appropriately scoped registry/token permissions. After upstream moves `next` or publishes `1.0.1`, compare Nexus responses directly against upstream **only if organizational policy permits**. Never run `npm install` with a pinned lockfile to test whether a dist-tag updated: the lockfile keeps npm from re-resolving the alias.
 
-### 8.4. Docker: so sánh tag và digest
+### 8.4. Docker: Comparing Tag and Digest
 
-Với Docker proxy endpoint đã cấu hình TLS/auth:
+With a TLS/auth-configured Docker proxy endpoint:
 
 ~~~bash
 docker login docker-proxy.example.com
 
-# Quan sát manifest qua registry endpoint đã được triển khai cho lab.
+# Inspect manifest via the lab registry endpoint.
 docker buildx imagetools inspect docker-proxy.example.com/lab/cache-demo:stable
 ~~~
 
-Nếu Buildx không có sẵn, dùng công cụ OCI/Docker tương thích theo tiêu chuẩn nhóm vận hành. Khi upstream đổi mapping tag `stable` trong lab, ghi thời điểm Nexus thấy digest mới. Với bản `@sha256:...`, kiểm tra có thể kéo đúng digest cũ khi dữ liệu vẫn được giữ.
+If Buildx is unavailable, use an OCI/Docker tool approved by your ops team. Once the lab upstream reassigns `stable`, record when Nexus exposes the new digest. For `@sha256:...` references, confirm the old digest remains pullable while retained.
 
-Lưu ý Docker Registry API, auth/token, reverse proxy và remote registry có nhiều hành vi riêng; lỗi `401`, `429` hoặc TLS có thể không phải lỗi TTL.
+Remember Docker Registry APIs, token auth, reverse proxies, and remote registries introduce distinct behaviors; `401`, `429`, or TLS errors may not be TTL issues.
 
-## 9. Negative cache: vì sao package vừa publish vẫn trả 404?
+## 9. Negative Cache: Why Does a Newly Published Package Still Return 404?
 
-Đây là tình huống đặc biệt dễ gây hiểu lầm:
+This scenario is especially prone to misinterpretation:
 
-1. Lúc 10:00, CI runner hỏi phiên bản `cache-demo:1.0.1` **chưa tồn tại** trên remote.
-2. Nexus proxy nhận phản hồi không tìm thấy và có thể **lưu kết quả âm tính** theo policy.
-3. Lúc 10:02, upstream publish `1.0.1`.
-4. Lúc 10:03, runner mới hỏi lại qua Nexus nhưng vẫn có thể nhận 404 từ negative cache.
-5. Khi negative entry hết hạn, được invalidation đúng cách hoặc chính sách cho phép kiểm tra lại, request sau mới thấy artifact mới.
+1. At 10:00, a CI runner queries `cache-demo:1.0.1` which **does not yet exist** on the remote.
+2. The Nexus proxy receives not found and can **store a negative result** per policy.
+3. At 10:02, upstream publishes `1.0.1`.
+4. At 10:03, a new runner queries through Nexus and still receives 404 from negative cache.
+5. Only after the negative entry expires, is properly invalidated, or policy permits rechecking will subsequent requests see the new artifact.
 
-**Chẩn đoán theo thứ tự:**
+**Diagnose in order:**
 
-- Artifact **thật sự đã publish và truy cập được trên upstream** chưa? Kiểm tra path và metadata, không chỉ nhìn tên pipeline “success”.
-- Client có dùng đúng proxy/group member và đúng GAV/package/version không?
-- Lỗi 404 đến từ **Nexus negative cache**, từ **Maven/npm local cache**, hay từ **upstream**/remote auth?
-- TTL negative cache được cấu hình bao lâu và lần request đầu tiên xảy ra lúc nào?
-- Có cần **invalidation có mục tiêu** trong lab hay nên chờ hết thời hạn để tránh tăng upstream load?
+- Is the artifact **genuinely published and reachable upstream**? Check paths and metadata, not just a green pipeline status.
+- Is the client hitting the right proxy/group member with the right GAV/package/version?
+- Is the 404 coming from **Nexus negative cache**, **Maven/npm local cache**, or **upstream**/remote auth?
+- What is the configured negative cache TTL, and when did the first request occur?
+- Is **targeted invalidation** warranted in the lab, or should you wait out the window to spare upstream load?
 
-**Không tắt negative cache toàn bộ chỉ để giải quyết một package lab.** Với nhiều CI job yêu cầu version sai hoặc do dependency graph lỗi, negative cache là lớp bảo vệ upstream khỏi hàng nghìn request vô ích.
+**Never disable negative caching globally just to fix one lab package.** When many CI jobs query misspelled versions or broken dependency graphs, negative caching shields the upstream from thousands of wasted requests.
 
-Nếu upstream trả `401`, `403`, `429`, `5xx` hoặc response lỗi không chuẩn, không được mặc định Nexus sẽ cache nó giống 404. Đọc log và xác minh hành vi của format/phiên bản cụ thể.
+If an upstream returns `401`, `403`, `429`, `5xx`, or malformed error responses, do not assume Nexus caches them identically to 404. Read logs and verify behavior for your exact format and version.
 
-## 10. Khi nào invalidation cache là lựa chọn đúng?
+## 10. When Is Cache Invalidation the Right Choice?
 
-**Cache invalidation** làm Nexus xem một phần trạng thái cache là cần kiểm tra lại; tùy thao tác và phiên bản, nó có thể ảnh hưởng metadata/negative entries và làm tăng request tiếp theo. **Không được đồng nhất invalidation với xóa toàn bộ blob store hoặc thực hiện cleanup.**
+**Cache invalidation** tells Nexus to mark parts of its cache state for revalidation; depending on action and version, it affects metadata/negative entries and increases subsequent upstream queries. **Never equate invalidation with deleting the blob store or running cleanup.**
 
-| Tình huống | Hành động ưu tiên | Khi nào cân nhắc invalidation? |
+| Scenario | Priority Action | When to Consider Invalidation? |
 | --- | --- | --- |
-| Upstream vừa publish một version hoàn toàn mới, Nexus còn 404 | Xác minh upstream và client local cache trước | Khi freshness SLO quan trọng và negative cache thực sự là nguyên nhân |
-| npm dist-tag vừa đổi, Nexus còn metadata cũ | Kiểm tra alias/URL/client cache và metadata age | Khi có căn cứ metadata đang stale trên proxy |
-| Docker tag trả digest cũ | Kiểm tra Docker client/registry endpoint và policy tag | Khi cần cập nhật mapping tag trong môi trường phù hợp; CD production vẫn dùng digest pin |
-| Lỗi TLS hoặc upstream `401/429` | Sửa certificate, credential, quota hoặc timeout | Invalidation không chữa lỗi upstream |
-| Blob store sắp đầy | Cleanup/retention qua Nexus theo quy trình được hỗ trợ | Invalidation không thay tác vụ dọn blob |
-| Có thông tin artifact release bị ghi đè ở upstream | Dừng, điều tra integrity và provenance | Không chỉ invalidation để “nhận bytes mới”; xem xét sự cố chuỗi cung ứng |
+| Upstream just published a brand-new version, Nexus still 404s | Verify upstream and client local cache first | When freshness SLO matters and negative cache is confirmed as the cause |
+| npm dist-tag moved, Nexus still serves old metadata | Check alias/URL/client cache and metadata age | When evidence confirms proxy metadata is stale |
+| Docker tag returns old digest | Check Docker client/registry endpoint and tag policy | When tag mapping must update in a fitting environment; production CD still pins digests |
+| TLS errors or upstream `401/429` | Fix certificates, credentials, quotas, or timeouts | Invalidation cannot fix upstream errors |
+| Blob store nearing full | Cleanup/retention via supported Nexus tasks | Invalidation cannot replace blob cleanup |
+| Suspected release artifact overwritten upstream | Halt, investigate integrity and provenance | Do not merely invalidate to “get new bytes”; treat as a supply chain incident |
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Chụp log/metrics, ghi repository, format, path/GAV, timestamp và trạng thái upstream.
-2. Xác định chính xác tầng stale: client, proxy metadata, negative cache, Docker tag hay một CDN khác.
-3. Xem chức năng tương đương **Invalidate cache** trong Nexus cho đúng repository, hoặc REST API phù hợp phiên bản khi được hỗ trợ. Thao tác có thể có tác dụng trên phạm vi rộng; đánh giá blast radius trước.
-4. Nếu bắt buộc thực hiện, làm trong cửa sổ phù hợp và giám sát upstream requests/rate limit sau đó.
-5. Thử lại từ **client mới**, kiểm tra đúng version, checksum/digest và cập nhật tài liệu vận hành.
+1. Capture logs/metrics, recording repository, format, path/GAV, timestamp, and upstream status.
+2. Pinpoint the exact stale layer: client, proxy metadata, negative cache, Docker tag, or another CDN.
+3. Use Nexus's equivalent of **Invalidate cache** on the exact repository, or the version-supported REST API. Be aware of scope; assess blast radius beforehand.
+4. When necessary, run during an appropriate window and watch upstream request rates/rate limits afterward.
+5. Retest from a **fresh client**, verify exact version, checksum/digest, and update operational docs.
 
-**Không xóa trực tiếp file trong blob store hoặc database** để ép Nexus quên một artifact; như vậy có thể làm metadata và bytes mất tính nhất quán. Không chạy nhiều thao tác invalidation lặp liên tục khi upstream đang outage.
+**Never delete files directly in the blob store or database** to force Nexus to forget an artifact; doing so corrupts metadata-to-bytes consistency. Avoid running repeated invalidations during an upstream outage.
 
-## 11. Quan sát và đo hiệu quả cache
+## 11. Observing and Measuring Cache Effectiveness
 
-Một policy tốt phải đo được. Trước khi chỉnh TTL, thu thập ít nhất một chu kỳ build/ngày làm baseline, có phân tách theo định dạng và repo.
+A sound policy must be measurable. Before changing TTLs, collect at least one representative build cycle/day as a baseline, broken down by format and repository.
 
-| Chỉ số | Điều muốn biết | Cảnh báo/điều tra khi |
+| Metric | What You Want to Know | Alert / Investigate When |
 | --- | --- | --- |
-| **Lượng request đến upstream** (request/phút, theo host/format) | Nexus giảm áp lực upstream được bao nhiêu? | Tăng bất thường sau thay TTL/cleanup |
-| **Bytes tải từ upstream** | Proxy tiết kiệm bandwidth được bao nhiêu? | Cold miss lặp tải large blob |
-| **Cache hit/miss** (nếu có telemetry phù hợp) | Nội dung có thường được phục vụ lại không? | Hit ratio giảm khi workload không đổi |
-| **Metadata freshness lag** | Từ lúc upstream thay đổi đến khi client thấy qua Nexus mất bao lâu? | Vượt SLO do đội đặt |
-| **Negative cache hit / repeated 404** | Có spam path sai hay đang chặn version mới? | 404 kéo dài sau publish đã xác minh |
-| **Upstream error/429/5xx/latency** | Remote có chậm hoặc từ chối không? | Rate limit hoặc p95/p99 tăng |
-| **Nexus blob store và filesystem** | Cache có làm đầy đĩa không? | Dung lượng/inode thấp; cleanup tăng |
-| **CI build failures by GAV/repository** | Lỗi phụ thuộc thực tế có giảm không? | Nhiều job fail vì metadata cũ/thiếu |
-| **Thời gian cold vs warm download** | Lợi ích latency của cache | Warm nhanh nhưng cold liên tục thất bại |
+| **Upstream request rate** (req/min by host/format) | How much upstream pressure does Nexus absorb? | Spikes abnormally after TTL/cleanup changes |
+| **Bytes downloaded from upstream** | How much bandwidth does the proxy save? | Repeated cold misses re-downloading large blobs |
+| **Cache hit/miss** (if telemetry available) | Is content actually being reused? | Hit ratio drops while workload stays constant |
+| **Metadata freshness lag** | How long from upstream change until clients see it via Nexus? | Exceeds team-defined SLO |
+| **Negative cache hits / repeated 404s** | Are bad paths spamming or is a new version blocked? | Persistent 404s after verified publish |
+| **Upstream errors / 429 / 5xx / latency** | Is the remote slow or throttling? | Rate limits or p95/p99 spikes |
+| **Nexus blob store and filesystem** | Is cache filling disks? | Low free space/inodes; aggressive cleanups |
+| **CI build failures by GAV/repository** | Are dependency errors decreasing? | Multiple jobs failing due to stale/missing metadata |
+| **Cold vs. warm download time** | Latency benefit of caching | Warm fast while cold consistently fails |
 
-Không phải mọi metric đều được Nexus expose sẵn với cùng tên ở mọi edition. Có thể tổng hợp từ access log, request log, reverse proxy, CI telemetry, network egress và chức năng quan sát của phiên bản Nexus đang dùng. Tránh ghi credentials hoặc private token ra các log dùng để đo.
+Not every metric is exposed under identical names across all Nexus editions. Combine access logs, request logs, reverse proxies, CI telemetry, network egress data, and your Nexus version's built-in monitoring. Never log credentials or private tokens into measurement pipelines.
 
-### 11.1. Đặt SLO có thể kiểm chứng
+### 11.1. Setting Verifiable SLOs
 
-Ví dụ **mục tiêu nội bộ giả định**:
+Example **hypothetical internal targets**:
 
-- Version npm mới trong registry lab được nhìn thấy qua Nexus trong vòng **15 phút** ở 95% bài thử.
-- Maven release build **không** dùng version ranges hay SNAPSHOT không pin khi vào production.
-- Upstream rate limit **không** gây thất bại hàng loạt trong giờ CI cao điểm.
-- Proxy có đủ dung lượng và cleanup không làm xóa những artifact cần để build/rollback theo quy trình.
+- New npm versions in the lab registry become visible through Nexus within **15 minutes** in 95% of tests.
+- Maven release builds **do not** use version ranges or unpinned SNAPSHOTs in production.
+- Upstream rate limits **do not** cause mass failures during peak CI hours.
+- Proxies hold enough capacity and cleanup never removes artifacts required for builds or rollbacks.
 
-Sau khi định SLO, thay từng tham số (metadata age, negative TTL, cleanup cadence), lặp phép thử và so sánh: **freshness lag, upstream requests, bytes, p95 latency, error rate**.
+Once SLOs are set, change one parameter at a time (metadata age, negative TTL, cleanup cadence), repeat tests, and compare **freshness lag, upstream requests, bytes, p95 latency, and error rates**.
 
-### 11.2. Bài toán tối ưu nhiều mục tiêu
+### 11.2. A Multi-Objective Optimization Problem
 
-Không chỉ nhìn cache hit ratio. Một TTL quá dài có thể đạt hit ratio cao nhưng dữ liệu cũ; TTL quá ngắn có thể có độ mới cao hơn nhưng làm upstream bị `429`, khiến CI lỗi.
+Do not optimize cache hit ratio in isolation. Too long a TTL achieves high hit ratios with stale data; too short a TTL improves freshness while risking upstream `429` throttling that breaks CI.
 
-Một đánh giá đơn giản:
+A simple evaluation:
 
 ~~~text
-Policy A: metadata TTL ngắn
-  + Phát hiện version/tag mới sớm hơn trong thử nghiệm
-  - Tăng revalidation và phụ thuộc upstream
+Policy A: Short metadata TTL
+  + Spots new versions/tags sooner in testing
+  - Increases revalidation and upstream dependency
 
-Policy B: metadata TTL dài
-  + Ít lần gọi upstream hơn
-  - Có thể làm chậm nhận biết thay đổi metadata
+Policy B: Long metadata TTL
+  + Fewer upstream calls
+  - Delays visibility of metadata updates
 
-Policy C: TTL phân hóa theo format/nguồn + pin version cho production
-  + Dành độ mới cho metadata cần thiết, giữ build ổn định
-  + Giảm phụ thuộc alias/tag biến động trong CD
-  - Cần đo đạc và vận hành cấu hình có chủ đích
+Policy C: Differentiated TTLs by format/source + pinned versions for production
+  + Allocates freshness where metadata needs it while keeping builds stable
+  + Cuts reliance on mutable aliases/tags in CD
+  - Requires intentional measurement and config governance
 ~~~
 
-Đây là khung đánh đổi, không phải bảng xếp hạng tuyệt đối; độ tốt phụ thuộc workload, khả năng hỗ trợ của Nexus version và upstream.
+This is a trade-off framework, not an absolute ranking; optimal choices depend on workload, Nexus version capabilities, and upstream behavior.
 
-## 12. An toàn chuỗi cung ứng và tính tái lập
+## 12. Supply Chain Safety and Reproducibility
 
-Cache bảo vệ hiệu năng, **không tự xác minh nguồn artifact đáng tin**.
+Caching protects performance, **not artifact origin trustworthiness**.
 
-- **Upstream trust:** chỉ proxy tới registry được phê duyệt. Kiểm tra HTTPS/certificate và credential; tránh dùng endpoint HTTP hoặc bỏ xác minh TLS chỉ để tăng khả năng cache.
-- **Dependency confusion:** khi group gồm hosted nội bộ và proxy công cộng, cần quy tắc namespace và quản trị thứ tự/khả năng phân giải artifact trùng tên. Không giả định “cache đã có” là đủ để tránh package từ nguồn ngoài chiếm tên nội bộ.
-- **Immutability:** với release Maven/npm, dùng version cụ thể, write policy không cho ghi đè nơi phù hợp, checksum/lockfile/signature theo chính sách; với Docker, triển khai bằng digest.
-- **Security response:** nếu upstream thu hồi artifact hoặc công bố sự cố, TTL dài có thể giữ bytes cũ; cần quy trình thu hồi/kiểm soát khẩn cấp và thông báo consumer. Giảm TTL không thay quét CVE, SBOM hay signature verification.
-- **Reproducibility:** lockfile, dependency graph, Maven GAV, checksum/digest và build provenance nên đi cùng CI. Đừng yêu cầu “luôn version mới nhất” cho production nếu mục tiêu là tái lập bản đã kiểm thử.
-- **Offline availability:** cache chỉ chứa những gì đã được tải và giữ. Bảo vệ artifact cốt lõi bằng hosted, retention, backup/restore và kế hoạch dự phòng thay vì dựa vào proxy đã warm một cách tình cờ.
+- **Upstream trust:** proxy only approved registries. Enforce HTTPS/certificates and credentials; never fall back to plain HTTP or skip TLS checks just to boost cache hits.
+- **Dependency confusion:** when groups combine internal hosted repos and public proxies, enforce namespace rules, ordering, and resolution controls for overlapping names. Do not assume “already cached” prevents external name-squatting.
+- **Immutability:** for Maven/npm releases, pin exact versions, disable redeployments where appropriate, and enforce checksums/lockfiles/signatures per policy; for Docker, deploy by digest.
+- **Security response:** if an upstream yanks a compromised artifact, long TTLs can retain old bytes; maintain emergency revocation/quarantine and consumer notification procedures. Lowering TTLs is no substitute for CVE scanning, SBOMs, or signature verification.
+- **Reproducibility:** pair CI with lockfiles, dependency graphs, Maven GAVs, checksums/digests, and build provenance. Never ask production to fetch “always latest” when the goal is reproducing a tested release.
+- **Offline availability:** a cache only holds what was downloaded and retained. Protect core artifacts with hosted repos, retention rules, tested backup/restore, and contingency plans rather than relying on an accidentally warmed proxy.
 
-Đặc biệt với Nexus lưu Maven/npm/Docker artifact cho CI/CD, một policy cache phù hợp phải hỗ trợ **cả tốc độ build lẫn khả năng giải thích chính xác điều gì đã được build/deploy**.
+Especially when Nexus serves Maven/npm/Docker artifacts for CI/CD, a good cache policy must support **both fast builds and exact auditability of what was built and deployed**.
 
-## 13. Bài thực hành: điều chỉnh TTL theo SLO thực nghiệm
+## 13. Hands-On Exercise: Tuning TTLs Against Empirical SLOs
 
-**Bối cảnh:** Công ty có Nexus phục vụ nhiều CI runner. Maven group tổng hợp releases nội bộ và Maven Central proxy; npm group tổng hợp hosted và npm proxy; Docker proxy được dùng cho base images. Team nhận phản ánh “package vừa publish không thấy” trong khi upstream request/rate limit tăng cao.
+**Context:** A company runs Nexus serving many CI runners. A Maven group combines internal releases and a Maven Central proxy; an npm group combines hosted and an npm proxy; a Docker proxy serves base images. Teams report “newly published packages aren't showing up” while upstream requests and rate limits are spiking.
 
-### Nhiệm vụ A — lập bản đồ dữ liệu
+### Task A — Map the Data Flows
 
-Lập bảng cho từng yêu cầu:
+Create a table covering each request type:
 
-| Yêu cầu | Cache/nguồn cần kiểm tra | Artifact/metadata cần quan sát |
+| Request | Caches / Sources to Inspect | Artifacts / Metadata to Observe |
 | --- | --- | --- |
-| Maven build cần release mới | Maven local, Nexus group, Maven proxy metadata | GAV, POM/JAR, danh sách version |
-| npm `next` vừa chuyển | npm local/lockfile, Nexus npm proxy/group | Package metadata, dist-tag và tarball version |
-| Docker `stable` vừa đổi | Local image, Docker proxy, upstream registry | Tag mapping, manifest/index digest |
-| Một GAV trước đó 404 nay đã publish | Maven local failure cache, Nexus negative cache | Request timestamp, 404, phiên bản/đường dẫn mới |
-| Docker CD cần đúng bản production | Registry và release manifest | Digest cụ thể, không phải alias `latest` |
+| Maven build needs new release | Maven local, Nexus group, Maven proxy metadata | GAV, POM/JAR, version list |
+| npm `next` just moved | npm local/lockfile, Nexus npm proxy/group | Package metadata, dist-tag, and tarball version |
+| Docker `stable` just changed | Local images, Docker proxy, upstream registry | Tag mapping, manifest/index digest |
+| Previously 404 GAV now published | Maven local failure cache, Nexus negative cache | Request timestamp, 404, new version/path |
+| Docker CD needs exact production build | Registry and release manifest | Exact digest, never the `latest` alias |
 
-### Nhiệm vụ B — đo baseline
+### Task B — Measure Baseline
 
-1. Xác định proxy lab đang dùng **format/type**, remote URL, metadata/component age và negative cache TTL hiện có; ghi **đơn vị** theo UI thật.
-2. Chuẩn bị upstream lab kiểm soát được và hai client độc lập để loại trừ client cache.
-3. Thực hiện ít nhất một lần cold miss rồi nhiều lần warm request cùng key; ghi request count, bytes và latency qua Nexus/upstream.
-4. Publish một version mới ở upstream hoặc cập nhật một alias/tag **chỉ ở lab**, đo thời gian tới khi Nexus thấy thay đổi.
-5. Thử một key chưa tồn tại trước, publish key đó sau; đo thời gian negative cache không còn trả 404.
-6. Thử outage giả lập của upstream lab, ghi yêu cầu nào còn được phục vụ và yêu cầu nào lỗi; không khẳng định cache bảo đảm offline khi chưa đo.
+1. Inspect the lab proxy's **format/type**, remote URL, current metadata/component age, and negative cache TTL; record **exact units** shown in the UI.
+2. Prepare a controllable lab upstream and two independent clients to eliminate client-cache bias.
+3. Run at least one cold miss followed by multiple warm requests for the same key; log request counts, bytes, and latency at Nexus/upstream.
+4. Publish a new version or update an alias/tag **in the lab only**, measuring how long until Nexus surfaces the change.
+5. Query a nonexistent key first, then publish it later; measure how long negative caching keeps returning 404.
+6. Simulate an upstream outage in the lab, recording which requests still succeed vs. fail; never claim offline guarantees without testing.
 
-### Nhiệm vụ C — thay policy có kiểm soát
+### Task C — Change Policy Under Control
 
-- Chọn hai cấu hình thử nghiệm có metadata age khác nhau và **giữ nguyên các biến khác**.
-- Lặp test cùng số client, cùng nhóm artifact và cùng thời gian quan sát.
-- So sánh tốc độ phát hiện nội dung mới, số upstream requests/bytes, thời gian tải và lỗi.
-- Thử thay **negative cache TTL riêng** nếu bài toán chính là 404 trước khi package được publish.
-- Đề xuất cấu hình cho Maven release, npm metadata và Docker tag, kèm SLO, điểm đánh đổi và kế hoạch rollback.
+- Pick two test configurations differing in metadata age while **holding all other variables constant**.
+- Repeat tests with identical client counts, artifact sets, and observation windows.
+- Compare discovery speed for new content, upstream request counts/bytes, download durations, and errors.
+- Test changing **negative cache TTL separately** if the primary issue is 404s prior to publishing.
+- Propose configurations for Maven releases, npm metadata, and Docker tags with SLOs, trade-offs, and rollback plans.
 
-### Mẫu biên bản
+### Record Template
 
-| Trường | Giá trị cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thật được dùng trong thử nghiệm |
-| Proxy repository | Name, format, remote URL, member group |
-| Policy | Metadata age, component age, negative TTL, đơn vị |
-| Client | Maven/npm/Docker version, cấu hình local cache |
+| Nexus version/edition | Exact version tested |
+| Proxy repository | Name, format, remote URL, parent group |
+| Policy | Metadata age, component age, negative TTL, units |
+| Client | Maven/npm/Docker version, local cache configuration |
 | Key | GAV/package/dist-tag/image:tag/digest |
-| Thời điểm | T0 yêu cầu đầu, T1 publish upstream, T2 phát hiện qua Nexus |
-| Hiệu năng | Upstream request count/bytes, hit/miss nếu đo được, p95 latency |
-| Kết quả | Freshness lag, error rate, ngưỡng SLO đạt/không đạt |
-| Hành động | Giữ/chỉnh policy, invalidation có mục tiêu, rollback |
+| Timestamps | T0 first query, T1 upstream publish, T2 visible via Nexus |
+| Performance | Upstream request counts/bytes, hit/miss if measurable, p95 latency |
+| Results | Freshness lag, error rate, SLO met/missed |
+| Action | Keep/tune policy, targeted invalidation, rollback |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một Maven dependency vừa được publish nhưng Maven client không thấy **chưa chắc** do Nexus TTL?
-2. Negative cache có tác dụng gì và vì sao nó có thể khiến một package mới vẫn trả 404?
-3. Tại sao không nên đặt metadata age rất ngắn cho tất cả repository chỉ để “luôn mới nhất”?
-4. Khác nhau giữa cache metadata version/tag và cache JAR, npm tarball, Docker layer là gì?
-5. Vì sao một npm dist-tag `latest` thay đổi không có nghĩa package version cũ đã đổi bytes?
-6. Docker image theo tag và theo digest khác nhau thế nào khi dùng cho CD production?
-7. Nếu upstream đang trả 429, invalidation toàn bộ proxy có thể làm tình hình xấu đi ra sao?
-8. Nếu hit ratio cao nhưng CI vẫn tải package cũ, metric nào cần đo thêm?
-9. Vì sao xóa file blob trực tiếp để làm “cache mới” là nguy hiểm?
-10. Khi một release bị upstream ghi đè, TTL thấp có đủ giải quyết vấn đề toàn vẹn không?
-11. Cache warm có phải backup không? Khi upstream mất, những request nào có thể vẫn thất bại?
-12. Vì sao phải phân biệt số request upstream với bytes tải upstream?
+1. Why might a newly published Maven dependency not appear to a Maven client **even when Nexus TTL is not the cause**?
+2. What purpose does negative cache serve, and why can it cause a new package to keep returning 404?
+3. Why should you not set a tiny metadata age on every repository just to stay “always up to date”?
+4. What is the difference between caching version/tag metadata and caching JARs, npm tarballs, or Docker layers?
+5. Why does moving an npm `latest` dist-tag not change the bytes of older package versions?
+6. How do tag-based and digest-based Docker pulls differ for production CD?
+7. If an upstream is returning 429, how can invalidating an entire proxy make matters worse?
+8. If hit ratio is high yet CI still pulls old packages, what additional metrics should you inspect?
+9. Why is directly deleting blob files to “refresh cache” dangerous?
+10. When an upstream overwrites a release, is a low TTL enough to solve the integrity issue?
+11. Is a warm cache a backup? When upstream disconnects, which requests can still fail?
+12. Why must you track upstream bytes transferred separately from upstream request counts?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Freshness** và **upstream traffic** là hai mục tiêu cần cân bằng. TTL dài giảm kiểm tra lại nhưng có thể làm metadata/tag chậm cập nhật; TTL ngắn tăng độ mới kỳ vọng nhưng có thể gây tải/rate limit.
-- **Metadata, component và negative cache phục vụ mục đích khác nhau.** Một bản 404 có thể được nhớ trong negative cache ngay cả sau khi upstream xuất hiện package mới.
-- **Maven, npm, Docker đều có cache client riêng.** Phải xác định tầng stale trước khi sửa tham số Nexus.
-- **Không có TTL tối ưu dùng chung.** Đặt SLO theo workload và phiên bản Nexus, đo upstream requests/bytes, freshness lag và tỷ lệ lỗi trước khi thay đổi.
-- **Pin version/digest cho phát hành:** Maven release GAV, npm lockfile/integrity, Docker digest giúp bảo vệ tính tái lập ngay cả khi metadata hoặc alias thay đổi.
-- **Invalidate có mục tiêu**, tránh xóa blob/database, không kỳ vọng invalidation giải quyết lỗi credential/TLS/rate limit hoặc thay backup.
-- Một chiến lược cache có giá trị khi **CI/CD vừa đủ nhanh và ổn định, vừa xác định được chính xác artifact đã được tải và triển khai**.
+- **Freshness** and **upstream traffic** are competing goals that must be balanced. Long TTLs cut rechecks yet delay metadata/tag updates; short TTLs improve freshness yet risk load and rate limits.
+- **Metadata, component, and negative caches serve distinct purposes.** A 404 can remain cached in negative cache even after the upstream publishes the new package.
+- **Maven, npm, and Docker each maintain separate client caches.** Pinpoint the stale layer before modifying Nexus parameters.
+- **There is no universal optimal TTL.** Set workload SLOs matched to your Nexus version, and measure upstream requests/bytes, freshness lag, and error rates before making changes.
+- **Pin versions/digests for releases:** Maven release GAVs, npm lockfiles/integrity, and Docker digests protect reproducibility even as metadata or aliases shift.
+- **Use targeted invalidation**, never delete blobs/databases directly, and never expect invalidation to fix credential/TLS/rate-limit faults or replace backups.
+- A caching strategy is successful when **CI/CD is both fast and reliable while knowing with precision which artifacts were downloaded and deployed**.

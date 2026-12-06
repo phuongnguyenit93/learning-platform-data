@@ -1,24 +1,24 @@
-# Kết hợp cleanup.policy=compact,delete và các đánh đổi
+# Combining cleanup.policy=compact,delete and Its Trade-Offs
 
-Kafka hỗ trợ hai cách dọn dữ liệu chính cho topic: xóa các segment đã vượt giới hạn lưu giữ (`delete`) và nén log theo key (`compact`). Khi cấu hình `cleanup.policy=compact,delete`, broker áp dụng cả hai cơ chế: log cleaner loại bỏ các phiên bản cũ của cùng key, còn cơ chế retention có thể xóa các segment đã quá hạn hoặc vượt giới hạn dung lượng.
+Kafka supports two primary ways to clean up topic data: deleting segments that exceed retention limits (`delete`) and compacting logs by key (`compact`). When configured with `cleanup.policy=compact,delete`, the broker applies both mechanisms: the log cleaner removes older versions of the same key, while the retention mechanism can delete segments that exceed age or size limits.
 
-Cấu hình kết hợp phù hợp với luồng vừa cần giữ trạng thái mới nhất theo key, vừa cần giới hạn thời gian hoặc dung lượng lưu trữ. Ví dụ topic `customer-state` có thể giữ phiên bản hồ sơ mới nhất của mỗi khách hàng trong khoảng thời gian vận hành đã chọn. Tuy nhiên, đây không phải một bảng key-value tồn tại vĩnh viễn: `delete` vẫn có thể loại bỏ cả segment chứa phiên bản mới nhất nếu segment vượt retention. Người thiết kế cần cân nhắc thời gian replay, dung lượng, tombstone và khả năng phục hồi consumer trước khi chọn chính sách.
+The combined configuration suits streams that need both the latest state per key and a bound on retention duration or storage size. For example, a `customer-state` topic can retain each customer's latest profile version over a chosen operational window. However, this is not a permanent key-value table: `delete` can still remove an entire segment containing the latest version if that segment exceeds retention. Designers must weigh replay duration, storage capacity, tombstones, and consumer recovery before choosing this policy.
 
-Bài này giải thích cách hai cơ chế tương tác trong KAFKA, cách cấu hình bằng Kafka CLI và Java/Spring Kafka, cách xử lý bản ghi xóa (tombstone), và cách chọn chính sách cho từng loại dữ liệu. Người học sẽ biết chính xác dữ liệu nào có thể còn lại, dữ liệu nào có thể bị loại bỏ, cũng như các giới hạn cần kiểm tra khi consumer đọc lại log.
+This lesson explains how the two mechanisms interact in KAFKA, how to configure them via Kafka CLI and Java/Spring Kafka, how to handle delete records (tombstones), and how to choose policies for different data categories. Learners will know exactly what data can remain, what can be removed, and what limits to check when consumers re-read the log.
 
-## 1. Hai cơ chế cleanup của Kafka
+## 1. Kafka's Two Cleanup Mechanisms
 
-Topic Kafka lưu record thành log được chia thành các segment trong từng partition. Chính sách cleanup quyết định broker có thể loại bỏ dữ liệu cũ bằng cách nào.
+A Kafka topic stores records as a log divided into segments within each partition. The cleanup policy determines how the broker can remove old data.
 
-| Chính sách | Cách hoạt động | Mục đích thường gặp |
+| Policy | How it works | Common use cases |
 |---|---|---|
-| `delete` | Xóa segment khi dữ liệu vượt giới hạn thời gian hoặc dung lượng | Event log, log ứng dụng, telemetry có thời hạn lưu |
-| `compact` | Giữ lại phiên bản mới nhất theo key và loại bỏ phiên bản cũ khi log cleaner chạy | Topic biểu diễn trạng thái hiện tại theo key |
-| `compact,delete` | Vừa compact theo key, vừa xóa segment theo retention | Topic trạng thái có thời hạn lưu hoặc giới hạn dung lượng |
+| `delete` | Deletes segments when data exceeds time or size limits | Event logs, application logs, telemetry with a retention period |
+| `compact` | Keeps the latest version per key and removes older versions when the log cleaner runs | Topics representing current state by key |
+| `compact,delete` | Both compacts by key and deletes segments by retention | State topics with a retention duration or size limit |
 
-`delete` và `compact` hoạt động ở cấp log của từng partition. Một topic có nhiều partition sẽ có log và quá trình cleanup riêng cho từng partition. Compaction không tạo một bảng duy nhất cho toàn topic, cũng không sắp xếp record giữa các partition.
+`delete` and `compact` operate at the log level of each partition. A topic with multiple partitions has separate logs and cleanup processes per partition. Compaction does not build a single table across the whole topic, nor does it sort records across partitions.
 
-Ví dụ topic `customer-state` nhận các thay đổi hồ sơ:
+Example `customer-state` topic receiving profile updates:
 
 | Offset | Key | Value |
 |---:|---|---|
@@ -28,97 +28,97 @@ Ví dụ topic `customer-state` nhận các thay đổi hồ sơ:
 | 3 | `CUS-03` | `{"name":"Chi","tier":"silver"}` |
 | 4 | `CUS-02` | `{"name":"Binh","tier":"gold"}` |
 
-Sau khi compaction hoàn tất trên các segment đủ điều kiện, bản ghi cũ của `CUS-01` và `CUS-02` có thể được loại bỏ; bản ghi mới nhất của mỗi key còn lại. Offset không được đánh số lại: việc loại bỏ record không làm thay đổi offset của các record khác và consumer có thể thấy khoảng trống offset.
+Once compaction completes on eligible segments, the older records for `CUS-01` and `CUS-02` can be removed; the latest record for each key remains. Offsets are not renumbered: removing records does not change the offsets of other records, and consumers may see offset gaps.
 
-## 2. Cách hoạt động của log compaction
+## 2. How Log Compaction Works
 
-Kafka dùng key để nhận biết những record biểu diễn cùng một thực thể. Trong một partition, record mới hơn theo offset có cùng key sẽ thay thế giá trị cũ về mặt trạng thái. Log cleaner chạy nền, đọc các segment đủ điều kiện và tạo lại segment đã compact bằng cách loại bỏ những phiên bản cũ không còn cần thiết.
+Kafka uses the key to identify records representing the same entity. Within a partition, a record with a higher offset and the same key supersedes older values as the current state. The log cleaner runs in the background, reads eligible segments, and produces compacted segments by discarding obsolete older versions.
 
 ```mermaid
 flowchart TB
-    A[Partition log trước compaction] --> B[Log cleaner quét các segment đủ điều kiện]
-    B --> C{Có key mới hơn trong log?}
-    C -- Có --> D[Loại phiên bản cũ]
-    C -- Không --> E[Giữ phiên bản hiện hành]
-    D --> F[Segment đã compact]
+    A[Partition log before compaction] --> B[Log cleaner scans eligible segments]
+    B --> C{Newer key exists in log?}
+    C -- Yes --> D[Discard older version]
+    C -- No --> E[Keep current version]
+    D --> F[Compacted segment]
     E --> F
 ```
 
-Compaction là bất đồng bộ. Khi producer ghi một phiên bản mới, record cũ không biến mất ngay lập tức. Consumer có thể đọc nhiều phiên bản của cùng key trước khi cleaner xử lý xong. Ứng dụng tiêu thụ topic compact nên xử lý record theo kiểu cập nhật trạng thái: mỗi record mới ghi đè trạng thái trước đó của cùng key.
+Compaction is asynchronous. When a producer writes a new version, the old record does not disappear immediately. Consumers may read multiple versions of the same key before the cleaner finishes processing. Applications consuming a compacted topic should process records as state updates: each new record overwrites the previous state for that key.
 
-Compaction có một số đặc điểm quan trọng:
+Compaction has several important characteristics:
 
-- So sánh key trong phạm vi từng partition. Các record cùng key cần được định tuyến vào cùng partition để compaction có thể nhận ra chúng là các phiên bản của cùng thực thể.
-- Key `null` không có danh tính để compaction gom phiên bản; không nên dựa vào compact để dọn các record không có key.
-- Cleaner chỉ xử lý các segment đủ điều kiện. Segment đang hoạt động (active segment) thường chưa được compact cho đến khi được đóng/roll.
-- Offset được giữ nguyên, vì vậy log sau compact có thể có khoảng trống offset.
-- Compaction không đảm bảo một record duy nhất cho mỗi key tại mọi thời điểm. Trước khi cleaner hoàn tất, consumer vẫn có thể đọc các phiên bản cũ và mới.
+- Keys are compared within each partition. Records with the same key must be routed to the same partition so compaction can recognize them as versions of the same entity.
+- A `null` key has no identity for compaction to group versions; do not rely on compaction to clean up keyless records.
+- The cleaner only processes eligible segments. The active segment generally is not compacted until it is closed/rolled.
+- Offsets are preserved, so compacted logs can contain offset gaps.
+- Compaction does not guarantee a single record per key at all times. Before the cleaner finishes, consumers can still read both old and new versions.
 
-Nếu ứng dụng cần giữ thứ tự thay đổi của một khách hàng, hãy dùng `customerId` làm record key. Khi đó các thay đổi của khách hàng thường được ghi vào cùng partition và compaction có thể giữ phiên bản mới nhất của key đó. Nếu cùng một khách hàng bị gửi vào nhiều partition do thay đổi key/partitioner hoặc producer chỉ định partition khác nhau, compaction không thể hợp nhất các bản ghi giữa những partition.
+If an application needs to preserve the order of changes for a customer, use `customerId` as the record key. Then customer changes are typically written to the same partition and compaction can retain the latest version of that key. If the same customer is sent to multiple partitions due to key/partitioner changes or explicit partition targeting, compaction cannot merge records across those partitions.
 
-## 3. Cách hoạt động của delete retention
+## 3. How Delete Retention Works
 
-Với `delete`, Kafka xóa segment đã vượt giới hạn retention. Hai cấu hình chính là:
+With `delete`, Kafka deletes segments that exceed retention limits. The two main configurations are:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `retention.ms` | Thời gian lưu giữ log trước khi segment đủ điều kiện bị xóa |
-| `retention.bytes` | Giới hạn dung lượng log theo từng partition; khi vượt ngưỡng, segment cũ có thể bị xóa |
+| `retention.ms` | Duration to retain logs before segments become eligible for deletion |
+| `retention.bytes` | Log size limit per partition; when exceeded, older segments can be deleted |
 
-Retention hoạt động theo segment, không phải đồng hồ TTL chính xác trên từng record. Một segment cần được roll trước khi có thể bị xóa; do đó thời điểm xóa thực tế có thể trễ so với mốc retention cấu hình. `segment.bytes` và `segment.ms` ảnh hưởng đến kích thước/thời điểm roll segment và vì thế ảnh hưởng đến độ hạt của retention.
+Retention operates per segment, not as an exact per-record TTL clock. A segment must roll before it can be deleted; thus actual deletion timing can lag behind the configured retention mark. `segment.bytes` and `segment.ms` influence segment size and roll timing, and therefore affect retention granularity.
 
-`retention.bytes` được áp dụng cho từng partition, không phải một giới hạn tổng duy nhất cho toàn topic. Với topic có nhiều partition, tổng dung lượng thực tế có thể lớn hơn giá trị cấu hình nhân một partition. Nếu cần giới hạn tổng dung lượng cluster, cần tính đến số partition, replication factor và dung lượng bản sao trên các broker.
+`retention.bytes` applies per partition, not as a single total cap for the entire topic. For topics with many partitions, actual total size can exceed the configured value times one partition. To bound total cluster storage, account for partition count, replication factor, and replica sizes across brokers.
 
-Ví dụ `retention.ms=604800000` tương đương bảy ngày. Với topic có `retention.bytes=1073741824`, mỗi partition có giới hạn retention dung lượng khoảng 1 GiB. Khi vượt giới hạn, Kafka có thể xóa các segment cũ để đưa log về mức phù hợp.
+For example, `retention.ms=604800000` equals seven days. For a topic with `retention.bytes=1073741824`, each partition has a size retention limit of roughly 1 GiB. When exceeded, Kafka can delete older segments to bring the log back within bounds.
 
-## 4. Kết hợp compact và delete: điều gì được giữ lại?
+## 4. Combining `compact` and `delete`: What Gets Kept?
 
-Khi `cleanup.policy=compact,delete`, log cleaner vẫn loại bỏ các phiên bản cũ theo key, đồng thời retention có quyền xóa segment quá cũ hoặc vượt giới hạn dung lượng. Hai cơ chế bổ sung cho nhau nhưng tạo ra một đánh đổi quan trọng: bản ghi mới nhất của một key cũng có thể bị xóa khi segment chứa nó vượt `retention.ms` hoặc `retention.bytes`.
+When `cleanup.policy=compact,delete`, the log cleaner still removes older versions per key, while retention retains the right to delete segments that are too old or exceed the size limit. These two mechanisms complement each other but introduce an important trade-off: the latest record of a key can also be deleted when the segment containing it exceeds `retention.ms` or `retention.bytes`.
 
-Ví dụ:
+Example:
 
-1. Ngày 1, `CUS-01` được tạo và ghi vào segment A.
-2. Ngày 2, hồ sơ được cập nhật; phiên bản mới được ghi vào segment B.
-3. Log cleaner compact segment A và loại phiên bản cũ nếu phiên bản mới hơn đã được nhận biết.
-4. Khi segment B đủ cũ hoặc log vượt giới hạn dung lượng, chính sách `delete` có thể xóa segment B.
-5. Khi đó topic không còn phiên bản nào của `CUS-01`, dù trước đây đây là giá trị mới nhất.
+1. Day 1: `CUS-01` is created and written into segment A.
+2. Day 2: The profile is updated; the new version is written into segment B.
+3. The log cleaner compacts segment A and removes the old version once the newer version is recognized.
+4. Once segment B ages out or the log exceeds the size limit, the `delete` policy can delete segment B.
+5. At that point, the topic holds no version of `CUS-01`, even though it was previously the latest value.
 
 ```mermaid
 flowchart LR
     A[Segment A<br/>CUS-01 = basic] --> C[Compaction]
     B[Segment B<br/>CUS-01 = gold] --> C
-    C --> D[Giữ phiên bản gold]
-    D --> E{Segment B vượt retention?}
-    E -- Không --> F[Giữ gold]
-    E -- Có --> G[Delete xóa segment B]
-    G --> H[Không còn key CUS-01]
+    C --> D[Retain gold version]
+    D --> E{Segment B exceeds retention?}
+    E -- No --> F[Keep gold]
+    E -- Yes --> G[Delete removes segment B]
+    G --> H[Key CUS-01 no longer present]
 ```
 
-Do đó, `compact,delete` phù hợp khi trạng thái mới nhất chỉ cần tồn tại trong một cửa sổ thời gian hoặc ngân sách dung lượng. Nếu yêu cầu nghiệp vụ là giữ trạng thái mới nhất của mọi key vô thời hạn, hãy đánh giá `compact` không kèm `delete`, hoặc dùng một kho snapshot/database được thiết kế cho yêu cầu lưu trữ đó.
+Consequently, `compact,delete` fits cases where the latest state only needs to exist within a time window or storage budget. If the business requirement is to preserve the latest state of every key indefinitely, evaluate `compact` without `delete`, or use a snapshot store/database built for that retention requirement.
 
-Khi retention theo thời gian và theo dung lượng cùng được đặt, segment có thể bị xóa khi một trong các giới hạn áp dụng yêu cầu xóa. Không nên dựa vào một giá trị `retention.ms` dài để đảm bảo dữ liệu tồn tại nếu `retention.bytes` quá thấp so với tốc độ phát sinh dữ liệu.
+When both time-based and size-based retention are set, a segment can be deleted when either applicable limit triggers deletion. Do not rely on a long `retention.ms` to guarantee data survival if `retention.bytes` is too low relative to data generation rates.
 
-## 5. Tombstone: biểu diễn thao tác xóa một key
+## 5. Tombstones: Representing Key Deletion
 
-Trong topic compact, producer biểu diễn việc xóa một thực thể bằng một record có key và value bằng `null`. Record này gọi là *tombstone*. Tombstone cho log cleaner biết rằng key tương ứng đã bị xóa; khi compaction xử lý, các giá trị cũ của key có thể được loại bỏ cùng tombstone sau thời gian lưu tombstone.
+In a compacted topic, a producer represents deleting an entity with a record that has a key and a `null` value. This record is called a *tombstone*. A tombstone tells the log cleaner that the corresponding key has been deleted; during compaction, older values of the key can be removed along with the tombstone after tombstone retention expires.
 
-Ví dụ lịch sử của `CUS-01`:
+Example history of `CUS-01`:
 
-| Offset | Key | Value | Ý nghĩa |
+| Offset | Key | Value | Meaning |
 |---:|---|---|---|
-| 10 | `CUS-01` | `{"tier":"gold"}` | Hồ sơ hiện tại |
-| 15 | `CUS-01` | `{"tier":"platinum"}` | Cập nhật hồ sơ |
-| 21 | `CUS-01` | `null` | Xóa hồ sơ |
+| 10 | `CUS-01` | `{"tier":"gold"}` | Current profile |
+| 15 | `CUS-01` | `{"tier":"platinum"}` | Updated profile |
+| 21 | `CUS-01` | `null` | Deleted profile |
 
-Tombstone không có nghĩa xóa ngay toàn bộ dữ liệu trên broker. Nó là một marker trong log. Consumer đọc từ đầu topic cần nhìn thấy tombstone để xóa key khỏi state store của chính nó. Sau khi tombstone tồn tại đủ lâu và cleaner xử lý, Kafka có thể loại tombstone và các giá trị cũ của key khỏi log compacted.
+A tombstone does not immediately erase all data on the broker. It is a marker in the log. Consumers reading from the start of the topic need to observe the tombstone to remove the key from their own state stores. Once the tombstone has persisted long enough and the cleaner runs, Kafka can remove both the tombstone and older values of the key from the compacted log.
 
-`delete.retention.ms` điều khiển khoảng thời gian tombstone được giữ lại để consumer có thời gian đọc và nhận biết thao tác xóa. Nếu một consumer phục hồi từ offset quá cũ sau khi tombstone đã bị loại bỏ, nó có thể không nhìn thấy marker xóa đó. Vì vậy, cần bảo đảm thời gian consumer có thể bị offline và thời gian cần bootstrap state không vượt quá giới hạn tombstone, hoặc có quy trình snapshot/rebuild khác.
+`delete.retention.ms` controls how long tombstones are retained so consumers have time to read and recognize deletions. If a consumer recovers from an offset old enough that the tombstone has already been removed, it may miss that delete marker. Therefore, ensure maximum consumer offline time plus state bootstrap duration does not exceed the tombstone limit, or have an alternative snapshot/rebuild workflow.
 
-Tombstone chỉ có ý nghĩa cho record có key. Một record value `null` nhưng key cũng `null` không thể biểu diễn việc xóa một thực thể xác định trong topic compact.
+Tombstones only apply to keyed records. A record with a `null` value and a `null` key cannot represent deleting a specific entity in a compacted topic.
 
-## 6. Cấu hình cleanup.policy=compact,delete
+## 6. Configuring `cleanup.policy=compact,delete`
 
-Ví dụ tạo topic `customer-state` có sáu partition, replication factor ba, cleanup kết hợp và retention bảy ngày:
+Example creating topic `customer-state` with six partitions, replication factor three, combined cleanup, and seven-day retention:
 
 ```bash
 kafka-topics.sh \
@@ -134,9 +134,9 @@ kafka-topics.sh \
   --config min.compaction.lag.ms=60000
 ```
 
-Trong ví dụ, dữ liệu có retention theo thời gian bảy ngày, không đặt giới hạn dung lượng theo partition, tombstone được giữ tối thiểu theo cấu hình một ngày và record mới cần tồn tại ít nhất một phút trước khi đủ điều kiện compact. Các giá trị là ví dụ học tập; cần điều chỉnh theo tốc độ ghi, thời gian phục hồi consumer và dung lượng cluster. Với cluster ít hơn ba broker, replication factor phải giảm xuống mức không vượt số broker.
+In this example, data has a seven-day time retention, no per-partition size limit, tombstones retained per a one-day configuration, and new records must exist for at least one minute before becoming eligible for compaction. These values are learning examples; adjust according to write rates, consumer recovery times, and cluster capacity. On clusters with fewer than three brokers, reduce replication factor so it does not exceed the broker count.
 
-Kiểm tra cấu hình topic:
+Inspect topic configuration:
 
 ```bash
 kafka-configs.sh \
@@ -146,7 +146,7 @@ kafka-configs.sh \
   --describe
 ```
 
-Có thể thay đổi cấu hình topic đã tồn tại:
+Modify configuration of an existing topic:
 
 ```bash
 kafka-configs.sh \
@@ -157,11 +157,11 @@ kafka-configs.sh \
   --add-config 'cleanup.policy=compact\,delete,retention.ms=604800000,delete.retention.ms=86400000'
 ```
 
-Khi chạy CLI, hãy kiểm tra cú pháp của phiên bản Kafka đang dùng và xác nhận kết quả bằng lệnh `--describe`. Thay đổi cleanup policy ảnh hưởng đến dữ liệu đang lưu; chuyển từ `delete` sang `compact` không thể khôi phục các record đã bị retention xóa trước đó.
+When running CLI commands, check the syntax for your Kafka version and verify the result with `--describe`. Changing the cleanup policy affects stored data; switching from `delete` to `compact` cannot restore records already purged by retention earlier.
 
-## 7. Cấu hình topic trong Java và Spring Kafka
+## 7. Topic Configuration in Java and Spring Kafka
 
-Có thể khai báo topic bằng Spring Kafka `TopicBuilder`. Ví dụ dưới đây tạo topic `customer-state` với chính sách cleanup kết hợp:
+Topics can be declared using Spring Kafka's `TopicBuilder`. The example below creates `customer-state` with the combined cleanup policy:
 
 ```java
 package com.example.kafkalab.config;
@@ -189,11 +189,11 @@ public class CustomerStateTopicConfig {
 }
 ```
 
-Spring Kafka dùng Kafka Admin để tạo topic khi ứng dụng khởi động nếu topic chưa tồn tại. Nếu topic đã tồn tại, bean `NewTopic` không tự động thay thế toàn bộ cấu hình hiện có. Dùng công cụ quản trị để kiểm tra và cập nhật cấu hình topic theo quy trình vận hành.
+Spring Kafka uses Kafka Admin to create the topic on application startup if it does not yet exist. If the topic already exists, the `NewTopic` bean does not automatically replace all existing settings. Use administrative tools to inspect and update topic configurations per operational procedures.
 
-Ví dụ cấu hình dùng sáu partition và ba replica cần cluster có ít nhất ba broker. Trong lab một broker, hãy giảm `replicas(3)` xuống `replicas(1)`; replication factor không thể lớn hơn số broker có thể lưu replica.
+The example config using six partitions and three replicas requires a cluster with at least three brokers. In a single-broker lab, lower `replicas(3)` to `replicas(1)`; replication factor cannot exceed the number of brokers available to hold replicas.
 
-Ví dụ event biểu diễn trạng thái khách hàng:
+Example event representing customer state:
 
 ```java
 package com.example.kafkalab.event;
@@ -208,7 +208,7 @@ public record CustomerState(
 }
 ```
 
-Producer dùng `customerId` làm key để mọi phiên bản của cùng khách hàng đi vào cùng partition:
+The producer uses `customerId` as the key so all versions for the same customer go to the same partition:
 
 ```java
 package com.example.kafkalab.producer;
@@ -240,7 +240,7 @@ public class CustomerStatePublisher {
 }
 ```
 
-Consumer phải coi value `null` là thao tác xóa state tương ứng:
+The consumer must treat a `null` value as deleting the corresponding state:
 
 ```java
 package com.example.kafkalab.consumer;
@@ -259,88 +259,88 @@ public class CustomerStateListener {
         CustomerState state = record.value();
 
         if (state == null) {
-            // Xóa customerId khỏi state store/database của consumer.
+            // Delete customerId from the consumer's state store/database.
             return;
         }
 
-        // Upsert trạng thái mới nhất của customerId.
+        // Upsert the latest state of customerId.
     }
 }
 ```
 
-Ví dụ trên tập trung vào ý nghĩa key/value và tombstone. Ứng dụng thực tế cần cấu hình serializer/deserializer JSON phù hợp, bảo đảm consumer có thể deserialize record tombstone (value null), và xử lý cập nhật state theo hướng idempotent. Nếu consumer ghi sang database ngoài Kafka, cần cân nhắc transaction hoặc cơ chế inbox/outbox phù hợp để đồng bộ offset với tác động nghiệp vụ.
+The examples above focus on key/value and tombstone semantics. Production applications need appropriate JSON serializer/deserializer settings, must ensure the consumer can deserialize tombstone records (`null` value), and should apply state updates idempotently. If the consumer writes to an external database, consider transactions or inbox/outbox patterns to keep offsets synchronized with business side effects.
 
-## 8. Các tham số compaction cần hiểu
+## 8. Compaction Parameters to Understand
 
-| Tham số | Phạm vi | Ý nghĩa |
+| Parameter | Scope | Meaning |
 |---|---|---|
-| `cleanup.policy` | Topic | Chọn `delete`, `compact` hoặc kết hợp |
-| `min.compaction.lag.ms` | Topic | Thời gian tối thiểu record phải tồn tại trước khi có thể được compact |
-| `max.compaction.lag.ms` | Topic | Giới hạn thời gian tối đa để record chưa compact trở nên đủ điều kiện; cần xem cùng hành vi cleaner và phiên bản |
-| `min.cleanable.dirty.ratio` | Topic | Tỷ lệ phần log chưa compact so với tổng phần log được xét để cleaner chọn log cần compact |
-| `delete.retention.ms` | Topic | Thời gian giữ tombstone để consumer có cơ hội nhìn thấy thao tác xóa |
-| `segment.bytes` | Topic | Kích thước segment trước khi roll theo dung lượng |
-| `segment.ms` | Topic | Thời gian tối đa trước khi roll segment theo tuổi |
-| `log.cleaner.threads` | Broker | Số luồng cleaner xử lý compaction trên broker |
-| `log.cleaner.dedupe.buffer.size` | Broker | Bộ nhớ cleaner dùng cho quá trình deduplication |
+| `cleanup.policy` | Topic | Choose `delete`, `compact`, or combined |
+| `min.compaction.lag.ms` | Topic | Minimum time a record must remain before it can be compacted |
+| `max.compaction.lag.ms` | Topic | Maximum time an uncompacted record stays ineligible before becoming eligible; check alongside cleaner behavior and version |
+| `min.cleanable.dirty.ratio` | Topic | Ratio of uncompacted log to total considered log required for the cleaner to select the log for compaction |
+| `delete.retention.ms` | Topic | Duration to retain tombstones so consumers have an opportunity to observe deletions |
+| `segment.bytes` | Topic | Segment size before rolling by size |
+| `segment.ms` | Topic | Maximum time before rolling a segment by age |
+| `log.cleaner.threads` | Broker | Number of cleaner threads handling compaction on the broker |
+| `log.cleaner.dedupe.buffer.size` | Broker | Memory used by the cleaner for key deduplication |
 
-`min.compaction.lag.ms` hữu ích khi cần giữ lịch sử thay đổi trong một khoảng ngắn trước khi cleaner loại phiên bản cũ. `min.cleanable.dirty.ratio` ảnh hưởng đến thời điểm cleaner chọn log để xử lý: tỷ lệ thấp có thể làm cleaner chạy thường xuyên hơn, tiêu tốn I/O; tỷ lệ cao có thể tiết kiệm tài nguyên nhưng khiến dữ liệu cũ tồn tại lâu hơn.
+`min.compaction.lag.ms` is useful when preserving a brief change history before the cleaner removes older versions. `min.cleanable.dirty.ratio` influences when the cleaner selects logs to process: a low ratio can make the cleaner run more frequently, consuming I/O; a high ratio saves resources, but allows old data to remain longer.
 
-Các cấu hình `log.cleaner.*` là cấu hình broker, không phải cấu hình riêng của một topic. Nếu cleaner bị tắt, thiếu thread hoặc thiếu bộ nhớ dedupe, compaction có thể chậm hoặc không diễn ra như mong đợi. Cần theo dõi cleaner backlog, I/O và disk throughput khi vận hành topic compact với lưu lượng lớn.
+`log.cleaner.*` settings are broker configurations, not per-topic settings. If the cleaner is disabled, lacks threads, or lacks dedupe memory, compaction may lag or fail to progress as expected. Monitor cleaner backlog, I/O, and disk throughput when operating high-traffic compacted topics.
 
-## 9. Đánh đổi về dung lượng, replay và phục hồi
+## 9. Trade-Offs in Storage, Replay, and Recovery
 
-Kết hợp `compact,delete` mang lại trạng thái gọn hơn theo key và giới hạn lưu trữ, nhưng phải cân bằng các yêu cầu:
+Combining `compact,delete` provides leaner state by key and bounded storage, but requires balancing requirements:
 
-| Yêu cầu | Lợi ích của compact | Rủi ro/đánh đổi khi thêm delete |
+| Requirement | Benefit of compact | Risk/trade-off when adding delete |
 |---|---|---|
-| Giữ trạng thái mới nhất | Loại phiên bản cũ của cùng key | Segment chứa giá trị mới nhất cũng có thể bị xóa theo retention |
-| Replay để dựng state | Consumer có thể đọc log đã compact để tái tạo trạng thái trong phạm vi dữ liệu còn lại | Dữ liệu cũ hơn cửa sổ retention không còn để dựng lại |
-| Tiết kiệm dung lượng | Loại bỏ các phiên bản bị thay thế | Xóa segment theo thời gian/dung lượng làm mất cả lịch sử và state cũ |
-| Xử lý xóa key | Tombstone cho biết key đã bị xóa | Tombstone hết hạn có thể khiến consumer quá chậm bỏ lỡ thao tác xóa |
-| Audit lịch sử | Có thể còn một số phiên bản gần đây trước khi cleaner chạy | Không phù hợp nếu cần lưu đầy đủ mọi thay đổi lâu dài |
+| Keep latest state | Removes older versions of the same key | Segment containing the latest value can also be deleted by retention |
+| Replay to build state | Consumers can read compacted log to reconstruct state within retained data | Data older than the retention window is no longer available to rebuild |
+| Save disk space | Eliminates superseded versions | Time/size segment deletion removes both history and old state |
+| Handle key deletion | Tombstones signal key removal | Expired tombstones can cause overly slow consumers to miss deletions |
+| History auditing | Some recent versions may remain before cleaner runs | Unsuitable when full long-term history of all changes is required |
 
-Nếu cần cả state hiện tại và lịch sử đầy đủ, nên tách mục đích lưu trữ: một topic compacted hoặc compact-delete để phát trạng thái, một topic append-only với retention phù hợp hoặc một kho lưu trữ chuyên dụng để audit. Không nên dùng một topic `compact,delete` như nguồn lịch sử pháp lý nếu chính sách cleanup có thể loại bỏ phiên bản cũ.
+If both current state and full history are needed, separate storage purposes: one `compact` or `compact,delete` topic to publish state, and one append-only topic with suitable retention—or a dedicated store—for auditing. Do not use a `compact,delete` topic as a legal audit history when cleanup can remove older versions.
 
-Khi thiết kế thời gian replay, hãy tính cả thời gian consumer offline, thời gian khởi động lại, tốc độ đọc bù và `delete.retention.ms`. Nếu consumer phải dựng state từ đầu sau sự cố, retention phải đủ dài để chứa toàn bộ dữ liệu cần thiết; với topic compact, consumer vẫn phải xử lý tombstone và các bản ghi có thể xuất hiện lặp theo key.
+When planning replay duration, account for consumer offline time, startup time, catch-up read speed, and `delete.retention.ms`. If a consumer must rebuild state from scratch after an incident, retention must be long enough to retain all required data; with compacted topics, consumers must still handle tombstones and potentially duplicate key appearances.
 
-## 10. Chọn chính sách theo loại dữ liệu
+## 10. Choosing a Policy by Data Type
 
-| Loại dữ liệu | Chính sách thường phù hợp | Lý do |
+| Data type | Typically suitable policy | Reason |
 |---|---|---|
-| Event log cần replay trong 14 ngày | `delete` | Giữ từng event trong cửa sổ thời gian |
-| Trạng thái cấu hình mới nhất theo service ID, cần giữ lâu dài | `compact` | Giữ giá trị mới nhất theo key, kể cả khi key không phát sinh update thường xuyên |
-| Trạng thái phiên hoặc cache có vòng đời tối đa 7 ngày | `compact,delete` | Giữ bản mới nhất trong cửa sổ cần thiết rồi cho phép xóa dữ liệu cũ |
-| Audit trail cần mọi phiên bản | `delete` với retention được thiết kế phù hợp hoặc lưu trữ chuyên dụng | Compaction có thể loại bỏ lịch sử trung gian |
-| Metric/telemetry không cần key | `delete` | Compaction không đem lại lợi ích đáng kể cho record không có key |
+| Event log needing 14-day replay | `delete` | Preserves every event within the time window |
+| Latest configuration state by service ID, kept long-term | `compact` | Preserves latest value per key, even if keys receive infrequent updates |
+| Session or cache state with a 7-day maximum lifecycle | `compact,delete` | Keeps latest version within the required window, then allows old data deletion |
+| Audit trail needing every version | `delete` with tailored retention or dedicated storage | Compaction can discard intermediate history |
+| Keyless metrics/telemetry | `delete` | Compaction yields no meaningful benefit for keyless records |
 
-Trước khi chọn `compact,delete`, hãy trả lời ba câu hỏi: ứng dụng cần giữ state mới nhất trong bao lâu, consumer có thể offline tối đa bao lâu, và có cần dựng lại state từ đầu sau khi mất database hay không. Các câu trả lời này quyết định retention, tombstone retention, dung lượng và có cần snapshot ngoài Kafka hay không.
+Before choosing `compact,delete`, answer three questions: how long the application needs to keep the latest state, what is the maximum duration consumers can be offline, and whether state must be rebuilt from scratch after database loss. Those answers govern retention, tombstone retention, disk capacity, and whether external snapshots outside Kafka are required.
 
-## 11. Kiểm tra và xử lý vấn đề thường gặp
+## 11. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Topic vẫn có nhiều phiên bản cùng key | Cleaner chưa chạy, segment còn active hoặc dirty ratio chưa đạt ngưỡng | Kiểm tra segment roll, cleaner metrics và `min.cleanable.dirty.ratio` |
-| Key biến mất sau một thời gian | Segment chứa phiên bản mới nhất đã vượt retention delete | Kiểm tra `retention.ms`, `retention.bytes` và tuổi segment |
-| Consumer phục hồi không thấy tombstone | Consumer bắt đầu đọc sau khi tombstone hết `delete.retention.ms` | Đối chiếu thời gian offline với tombstone retention; dựng lại state từ snapshot phù hợp |
-| Dung lượng disk không giảm ngay sau compaction | Cleaner chạy nền và segment đủ điều kiện chưa được xử lý | Theo dõi cleaner backlog, active segment và disk usage theo thời gian |
-| Consumer thấy offset bị nhảy | Compaction hoặc deletion đã loại record nhưng offset không được đánh số lại | Xử lý offset như vị trí log, không giả định liên tục |
-| Compaction không gộp cùng một thực thể | Key khác nhau hoặc cùng key bị ghi vào nhiều partition | Kiểm tra producer key, partitioner và số partition |
-| Cleaner tiêu tốn nhiều I/O | Quá nhiều log dirty, ratio thấp hoặc thiếu tài nguyên | Theo dõi I/O, cleaner thread và dedupe buffer; điều chỉnh có đo lường |
-| Topic compact-delete giữ ít dữ liệu hơn dự kiến | `retention.bytes` giới hạn theo partition hoặc tốc độ ghi làm segment hết hạn sớm | Tính dung lượng theo partition, replication factor và throughput thực tế |
+| Topic still has multiple versions of the same key | Cleaner has not run, segment is still active, or dirty ratio has not reached threshold | Check segment rolling, cleaner metrics, and `min.cleanable.dirty.ratio` |
+| Keys disappear after some time | Segment containing latest version exceeded delete retention | Check `retention.ms`, `retention.bytes`, and segment age |
+| Recovering consumer misses tombstones | Consumer started reading after tombstones expired past `delete.retention.ms` | Compare offline time against tombstone retention; rebuild state from an appropriate snapshot |
+| Disk space does not drop immediately after compaction | Cleaner runs in background and eligible segments have not been processed yet | Monitor cleaner backlog, active segments, and disk usage over time |
+| Consumer observes jumped offsets | Compaction or deletion removed records, yet offsets are not renumbered | Treat offsets as log positions; do not assume contiguity |
+| Compaction fails to merge the same entity | Different keys or same key written to multiple partitions | Check producer keys, partitioner, and partition count |
+| Cleaner consumes high I/O | Too much dirty log, low dirty ratio, or resource scarcity | Monitor I/O, cleaner threads, and dedupe buffer; tune based on measurements |
+| `compact,delete` topic holds less data than expected | `retention.bytes` applies per partition or write rate ages out segments early | Calculate capacity per partition, replication factor, and actual throughput |
 
-Các bước kiểm tra cơ bản:
+Basic inspection steps:
 
-1. Dùng `kafka-configs.sh --describe` để xác nhận cleanup policy và retention của topic.
-2. Dùng `kafka-topics.sh --describe` để kiểm tra partition, replica và leader.
-3. Kiểm tra `retention.ms`, `retention.bytes`, `delete.retention.ms`, `segment.ms`, `segment.bytes` và các tham số compaction.
-4. Xem metric/log cleaner trên broker chứa replica của partition.
-5. Kiểm tra key và partition của record ở producer; xác nhận consumer xử lý tombstone.
-6. So sánh consumer lag và thời gian offline với cửa sổ retention trước khi thực hiện replay.
+1. Use `kafka-configs.sh --describe` to confirm the topic's cleanup policy and retention.
+2. Use `kafka-topics.sh --describe` to inspect partitions, replicas, and leaders.
+3. Check `retention.ms`, `retention.bytes`, `delete.retention.ms`, `segment.ms`, `segment.bytes`, and compaction parameters.
+4. Check cleaner metrics/logs on brokers hosting partition replicas.
+5. Check producer keys and partitions; confirm consumers handle tombstones.
+6. Compare consumer lag and offline duration against the retention window before replaying.
 
-## 12. Thực hành kiểm chứng compact,delete
+## 12. Hands-On Verification of `compact,delete`
 
-Trong cluster lab có thể tạo topic với một partition để dễ quan sát. Với replication factor một, lệnh sau dùng được trên broker lab một node:
+In a lab cluster, you can create a single-partition topic for easy observation. With replication factor one, the following command works on a single-node lab broker:
 
 ```bash
 kafka-topics.sh \
@@ -356,7 +356,7 @@ kafka-topics.sh \
   --config min.cleanable.dirty.ratio=0.1
 ```
 
-Gửi nhiều record có cùng key, sau đó gửi tombstone:
+Send multiple records with the same key, then send a tombstone:
 
 ```bash
 kafka-console-producer.sh \
@@ -366,7 +366,7 @@ kafka-console-producer.sh \
   --property key.separator=:
 ```
 
-Nhập các dòng sau, mỗi dòng là một record:
+Enter these lines, each as one record:
 
 ```text
 CUS-01:{"tier":"basic"}
@@ -374,7 +374,7 @@ CUS-02:{"tier":"basic"}
 CUS-01:{"tier":"gold"}
 ```
 
-Console producer ở ví dụ này dùng để gửi các phiên bản value có key. Một dòng có value rỗng không nên được mặc định xem là tombstone: value rỗng và value `null` là hai trường hợp khác nhau. Để tạo tombstone chắc chắn, dùng Java producer và truyền `null` làm value:
+Console producer in this example sends keyed value versions. An empty-value line should not be assumed to represent a tombstone: an empty value and a `null` value are two distinct cases. To reliably produce a tombstone, use a Java producer and pass `null` as the value:
 
 ```java
 Properties properties = new Properties();
@@ -391,9 +391,9 @@ try (KafkaProducer<String, String> producer = new KafkaProducer<>(properties)) {
 }
 ```
 
-Đoạn mã trên yêu cầu các import `KafkaProducer`, `ProducerConfig`, `ProducerRecord`, `StringSerializer` và `Properties` từ Kafka Java client/JDK. Sau khi gửi tombstone, consumer sẽ nhận record có key `CUS-01` và value `null`.
+The snippet above requires imports for `KafkaProducer`, `ProducerConfig`, `ProducerRecord`, `StringSerializer`, and `Properties` from the Kafka Java client/JDK. After sending the tombstone, the consumer will receive a record with key `CUS-01` and value `null`.
 
-Đọc log từ đầu:
+Read the log from the beginning:
 
 ```bash
 kafka-console-consumer.sh \
@@ -405,9 +405,9 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Ngay sau khi gửi, có thể vẫn thấy nhiều phiên bản của `CUS-01` và tombstone vì compaction chạy nền. Chờ cleaner xử lý các segment đủ điều kiện rồi đọc lại để quan sát log compacted. Với lab có lưu lượng nhỏ, active segment có thể chưa được roll và compaction chưa diễn ra; có thể tạo thêm dữ liệu hoặc chờ `segment.ms` đủ điều kiện. Không dùng lệnh xóa dữ liệu để ép kết quả vì sẽ làm sai mục đích thực hành.
+Right after sending, you may still see multiple versions of `CUS-01` and the tombstone because compaction runs in the background. Wait for the cleaner to process eligible segments and read again to observe the compacted log. In a low-traffic lab, the active segment may not have rolled yet and compaction may not have run; generate additional data or wait for `segment.ms` to qualify. Do not run commands to delete data manually to force the outcome, as that defeats the purpose of the exercise.
 
-Kiểm tra cấu hình topic sau khi thử:
+Verify topic config after testing:
 
 ```bash
 kafka-configs.sh \
@@ -417,19 +417,19 @@ kafka-configs.sh \
   --describe
 ```
 
-Ghi nhận các quan sát: trước compaction có bao nhiêu phiên bản cho mỗi key, sau compaction còn lại record nào, tombstone được giữ bao lâu, offset có liên tục hay không và dữ liệu thay đổi thế nào khi retention được rút ngắn. Thực hành này giúp phân biệt cleanup theo key với xóa segment theo thời gian/dung lượng.
+Record your observations: how many versions per key existed before compaction, which records remain after compaction, how long tombstones are retained, whether offsets remain contiguous, and how data changes when retention is shortened. This practice clarifies the difference between key-based cleanup and time/size-based segment deletion.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| `delete` | Xóa segment theo retention thời gian/dung lượng |
-| `compact` | Giữ phiên bản mới nhất theo key trong từng partition |
-| `compact,delete` | Kết hợp compact theo key với xóa segment theo retention |
-| Tombstone | Record có key và value null, biểu diễn xóa key |
-| `delete.retention.ms` | Thời gian giữ tombstone để consumer kịp nhận biết thao tác xóa |
-| `min.compaction.lag.ms` | Thời gian tối thiểu record tồn tại trước khi có thể compact |
-| `retention.ms` | Cửa sổ lưu giữ segment theo thời gian |
-| `retention.bytes` | Giới hạn dung lượng theo từng partition |
+| `delete` | Deletes segments based on time/size retention |
+| `compact` | Retains latest version per key within each partition |
+| `compact,delete` | Combines key-based compaction with retention-based segment deletion |
+| Tombstone | Record with a key and `null` value representing key deletion |
+| `delete.retention.ms` | Duration tombstones are retained so consumers can observe deletions |
+| `min.compaction.lag.ms` | Minimum time records remain before becoming eligible for compaction |
+| `retention.ms` | Time-based segment retention window |
+| `retention.bytes` | Size limit per partition |
 
-`compact,delete` giúp topic vừa giữ trạng thái mới nhất theo key vừa giới hạn tuổi hoặc dung lượng log. Đổi lại, trạng thái mới nhất cũng có thể bị xóa khi segment hết retention; consumer có thể bỏ lỡ tombstone nếu phục hồi quá muộn. Hãy thiết kế retention, tombstone và quy trình snapshot/replay theo đúng thời gian phục hồi và yêu cầu lưu trữ của nghiệp vụ.
+`compact,delete` lets a topic both retain the latest state per key and cap log age or size. In exchange, the latest state can also be deleted once a segment exceeds retention, and consumers may miss tombstones if they recover too late. Design retention, tombstones, and snapshot/replay workflows around your actual recovery windows and business storage requirements.

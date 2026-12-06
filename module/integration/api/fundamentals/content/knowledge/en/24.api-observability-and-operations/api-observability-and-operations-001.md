@@ -1,52 +1,52 @@
-# Phân biệt log, metric, trace và dữ liệu kiểm toán
+# Distinguishing Logs, Metrics, Traces, and Audit Data
 
-Một đối tác gọi `POST /v1/orders` để tạo đơn hàng. Sau đó họ báo: “Tôi gửi request lúc 10:15, nhận lỗi timeout và không biết đơn đã được tạo chưa”. Đội vận hành phải trả lời nhiều câu hỏi khác nhau:
+A partner calls `POST /v1/orders` to create an order. Afterward, they report: "I sent a request at 10:15, got a timeout error, and don't know whether the order was created." The operations team must answer several different questions:
 
-- **Tại sao** request chậm, bị timeout hoặc nhận `503`?
-- **Có bao nhiêu** request bị lỗi trong 5 phút gần đây, latency p95 đang tăng tới đâu?
-- Request này đã đi qua **API gateway, Orders service, database và Payment service** theo đường nào?
-- **Ai** đã yêu cầu tạo đơn, hệ thống đã chấp nhận và thực hiện hành động nghiệp vụ gì, có tạo đơn trùng hoặc đổi trạng thái ngoài quyền không?
+- **Why** was the request slow, timed out, or returned `503`?
+- **How many** requests failed in the last 5 minutes, and how high is p95 latency climbing?
+- Which path did this request take across **the API gateway, Orders service, database, and Payment service**?
+- **Who** requested order creation, what business action did the system accept and execute, and did it create a duplicate order or change state without authorization?
 
-Không có một loại dữ liệu duy nhất trả lời tốt tất cả. **Log**, **metric**, **trace** và **dữ liệu kiểm toán (audit data/audit trail)** đều ghi nhận một phần sự thật, nhưng khác nhau về **mục tiêu, hình thức, chi phí thu thập, độ tin cậy, thời gian lưu, quyền truy cập và mức bảo đảm**.
+No single data type answers all of these well. **Logs**, **metrics**, **traces**, and **audit data (audit trail)** each record part of the truth, but differ in **purpose, format, collection cost, reliability, retention period, access permissions, and level of assurance**.
 
-Bài học thuộc chương **Khả năng quan sát và vận hành API**, nằm trong module `INTEGRATION_API_FUNDAMENTALS`. Module hướng tới thiết kế API như hợp đồng giữa các hệ thống từ HTTP request-response, dữ liệu, lỗi và phiên bản đến bảo mật, độ tin cậy, hiệu năng. Trong bối cảnh đó, observability không chỉ phục vụ debug: nó giúp **kiểm tra API có thực hiện đúng hợp đồng và bảo vệ quyền của phía gọi hay không**.
+This lesson belongs to the **API Observability and Operations** chapter in the `INTEGRATION_API_FUNDAMENTALS` module. The module focuses on designing APIs as contracts between systems—from HTTP request-response, data, errors, and versioning to security, reliability, and performance. In that context, observability is not just for debugging: it helps **verify whether the API honors its contract and protects the caller's rights**.
 
-> Quy ước: Các tên endpoint, bản ghi, chính sách retention, ngưỡng SLO và số liệu đều là **ví dụ học tập**. Chúng không phải yêu cầu áp dụng chung cho mọi API hoặc thay thế chính sách bảo mật, kiểm toán và pháp lý của tổ chức.
+> Convention: Endpoint names, records, retention policies, SLO thresholds, and metrics are **illustrative examples**. They are not universal requirements for every API or substitutes for an organization's security, audit, and legal policies.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **log – metric – distributed trace – audit record** theo câu hỏi mà từng loại giải quyết.
-2. Thiết kế **correlation** giữa HTTP request, trace, span, operation nghiệp vụ và audit event mà không trộn lẫn định danh.
-3. Quyết định trường dữ liệu nào nên xuất hiện ở log/traces/metrics và trường nào **không được** ghi.
-4. Diễn giải **rate, latency percentile, error rate, saturation** và những hạn chế của metric tổng hợp.
-5. Hiểu trace propagation, sampling, span boundaries và bẫy **HTTP timeout không bằng business failure**.
-6. Thiết kế dữ liệu kiểm toán có **actor, action, resource, tenant, outcome, timestamp, integrity** và phân quyền truy cập phù hợp.
-7. Đo đúng một tác vụ gồm **retry, idempotency, queue, job bất đồng bộ và webhook**.
-8. Tổ chức tra cứu sự cố, kiểm thử instrumentation, retention và checklist triển khai.
+1. Distinguish **log – metric – distributed trace – audit record** by the questions each addresses.
+2. Design **correlation** across HTTP requests, traces, spans, business operations, and audit events without mixing up identifiers.
+3. Decide which data fields should appear in logs/traces/metrics and which fields **must not** be recorded.
+4. Interpret **rate, latency percentiles, error rate, saturation**, and the limitations of aggregated metrics.
+5. Understand trace propagation, sampling, span boundaries, and the trap that **HTTP timeout does not equal business failure**.
+6. Design audit data with **actor, action, resource, tenant, outcome, timestamp, integrity**, and appropriate access control.
+7. Properly measure a workflow involving **retries, idempotency, queues, asynchronous jobs, and webhooks**.
+8. Organize incident lookup, instrumentation testing, retention, and deployment checklists.
 
-## 2. Bốn loại dữ liệu: bảng đối chiếu nhanh
+## 2. The Four Data Types: Quick Comparison Table
 
-| Loại | Câu hỏi điển hình | Đơn vị | Điểm mạnh | Giới hạn |
+| Type | Typical question | Unit | Strengths | Limitations |
 |---|---|---|---|---|
-| **Log** | “Tại thời điểm này service đã ghi nhận lỗi gì?” | Một bản ghi sự kiện kỹ thuật hoặc nghiệp vụ | Chi tiết có ngữ cảnh, hỗ trợ debug | Khối lượng lớn, thiếu toàn cảnh nếu log rời rạc |
-| **Metric** | “Tỷ lệ 5xx và p95 latency tăng thế nào?” | Giá trị đo/tổng hợp theo thời gian | Dashboard, alert, xu hướng, SLO | Mất chi tiết từng request; cardinality cần kiểm soát |
-| **Trace** | “Request này mất thời gian ở các bước nào?” | Một trace gồm nhiều spans | Liên kết luồng qua dịch vụ, thấy critical path | Sampling và propagation có thể làm trace thiếu |
-| **Audit data** | “Ai/đối tượng nào đã làm gì, với quyền nào, kết quả nào?” | Bản ghi hành động có ý nghĩa truy cứu | Trách nhiệm, điều tra, đối soát, kiểm soát truy cập | Đòi độ đầy đủ/toàn vẹn/quản trị chặt, khác debug logs |
+| **Log** | "What error did the service record at this point in time?" | A technical or business event record | Rich contextual detail, aids debugging | High volume, lacks big picture if logs are scattered |
+| **Metric** | "How are the 5xx rate and p95 latency trending?" | Measured/aggregated value over time | Dashboards, alerts, trends, SLOs | Loses per-request detail; cardinality must be controlled |
+| **Trace** | "Which steps took time in this request?" | A trace composed of multiple spans | Connects flows across services, reveals critical path | Sampling and propagation gaps can leave traces incomplete |
+| **Audit data** | "Who/what actor did what, under what permissions, with what result?" | Record of an accountable action | Accountability, investigation, reconciliation, access control | Requires strict completeness/integrity/governance, unlike debug logs |
 
-**Tất cả có thể có timestamp, ID và field trùng nhau**, nhưng không vì thế chúng là cùng một lớp dữ liệu. Một dòng “order created” trong log **chưa chắc** đáp ứng tiêu chí của audit trail. Một trace có 200 spans **không tự chứng minh** đã có một thanh toán duy nhất.
+**All of them may share timestamps, IDs, and overlapping fields**, but that does not make them the same layer of data. A line saying "order created" in a log **does not necessarily** meet audit trail criteria. A trace with 200 spans **does not by itself prove** that only a single payment occurred.
 
-### Ví dụ một hiện tượng, bốn góc nhìn
+### Example: One Phenomenon, Four Perspectives
 
 - Log: `payment provider returned timeout after 800ms`.
-- Metric: `payment_dependency_timeout_total` tăng 120 trong 10 phút.
-- Trace: span `POST /provider/capture` kéo dài 800 ms, chiếm phần lớn request.
+- Metric: `payment_dependency_timeout_total` increased by 120 over 10 minutes.
+- Trace: span `POST /provider/capture` lasted 800 ms, accounting for most of the request.
 - Audit: `actor=service-order, action=PAYMENT_CAPTURE_REQUESTED, operation=cap_81, outcome=PENDING_RECONCILIATION`.
 
-**Log cho chi tiết, metric cho xu hướng, trace cho quan hệ nhân quả kỹ thuật, audit cho trách nhiệm hành động nghiệp vụ.**
+**Logs provide details, metrics show trends, traces capture technical causality, and audit data establishes business action accountability.**
 
-## 3. Một request có thể tạo dữ liệu ở nhiều tầng
+## 3. A Single Request Can Generate Data Across Multiple Layers
 
 ```mermaid
 flowchart TD
@@ -71,28 +71,28 @@ flowchart TD
     DB -.-> A
 ```
 
-Sơ đồ mang tính khái niệm. Trong triển khai thực tế, việc ghi audit có thể nằm **trong cùng transaction với thay đổi nghiệp vụ**, hoặc đi qua outbox/event ledger phù hợp; không nên xem mũi tên tới audit store như một network call không đáng tin rồi tuyên bố đã bảo đảm toàn vẹn.
+This diagram is conceptual. In actual implementation, writing audit records may occur **within the same transaction as the business change**, or go through an appropriate outbox/event ledger; one should not treat an arrow to an audit store as an unreliable network call and still claim integrity is guaranteed.
 
-### Sự khác nhau giữa request và operation
+### Difference Between Request and Operation
 
-Một **HTTP attempt** có thể bị retry, nhưng cùng một **business operation** chỉ được phép tạo một hiệu ứng theo hợp đồng idempotency. Vì vậy:
+An **HTTP attempt** can be retried, but the same **business operation** may only produce one effect under the idempotency contract. Therefore:
 
-- Một operation có thể xuất hiện ở **nhiều request logs**.
-- Một operation có thể gắn với **nhiều trace IDs** vì retry/queue.
-- Metric đếm **attempts** có thể lớn hơn metric đếm **successful business effects**.
-- Audit phải phản ánh **đúng số hành động nghiệp vụ**, không cộng thêm một lần chỉ vì HTTP retry.
+- One operation may appear across **multiple request logs**.
+- One operation may be associated with **multiple trace IDs** due to retries or queues.
+- Metrics counting **attempts** can be larger than metrics counting **successful business effects**.
+- Audit records must reflect the **exact number of business actions**, not add another entry merely because of an HTTP retry.
 
-## 4. Log là gì?
+## 4. What Is a Log?
 
-**Log** là bản ghi một sự kiện hoặc trạng thái quan sát được trong quá trình phần mềm chạy. Log phù hợp để trả lời câu hỏi cụ thể: *service nào nhận yêu cầu, xử lý qua nhánh nào, trả lỗi gì và có điều gì bất thường?*
+A **log** is a record of an observable event or state while software is running. Logs are suited to answering concrete questions: *which service received the request, which branch did processing follow, what error was returned, and what anomalies occurred?*
 
-Một log có thể là text tự do:
+A log can be free-form text:
 
 ```text
 2026-11-27T10:15:03Z ERROR order creation failed
 ```
 
-Nhưng trong hệ thống API nhiều dịch vụ, **structured logging** hữu ích hơn:
+However, in a multi-service API system, **structured logging** is far more useful:
 
 ```json
 {
@@ -111,92 +111,92 @@ Nhưng trong hệ thống API nhiều dịch vụ, **structured logging** hữu 
 }
 ```
 
-Bản ghi minh họa. `retryable:false` ở đây không có nghĩa operation chắc chắn thất bại; nó có thể nói **không được tự động retry như lệnh mới khi trạng thái thanh toán chưa rõ**.
+This is an illustrative record. `retryable:false` here does not mean the operation definitely failed; it can mean **do not automatically retry as a new command while the payment status is uncertain**.
 
-### Ưu điểm của structured log
+### Advantages of Structured Logs
 
-- Máy có thể lọc theo `service`, `event`, `trace_id`, `error.code`.
-- Tránh phải parse thông báo tiếng Việt/tiếng Anh để điều khiển alert.
-- Dễ liên kết log với trace và request.
-- Có thể đặt schema, validate và redaction theo field.
-- Phân biệt HTTP route pattern với URI cụ thể.
+- Machines can filter by `service`, `event`, `trace_id`, `error.code`.
+- Avoids having to parse Vietnamese/English messages to drive alerts.
+- Easy to correlate logs with traces and requests.
+- Supports schema definition, validation, and field-level redaction.
+- Distinguishes HTTP route patterns from concrete URIs.
 
-**Không nên để mọi ngữ cảnh trong một chuỗi `message` tự do**, đặc biệt khi cần phân tích lỗi theo code.
+**Do not put all context into a single free-form `message` string**, especially when errors need to be analyzed by code.
 
-## 5. Những trường log API nên công bố nội bộ
+## 5. API Log Fields to Publish Internally
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `timestamp` | Thời điểm sự kiện quan sát được | RFC 3339 + timezone; clock synchronization |
-| `severity` | DEBUG/INFO/WARN/ERROR… | Định nghĩa nhất quán |
-| `service.name` | Nguồn phát | Không phụ thuộc tên instance tạm |
-| `deployment.environment` | Production/staging | Phân biệt lỗi môi trường |
-| `event.name` | Loại sự kiện ổn định | Tốt hơn parse message |
-| `http.request.method` | Method | Tránh ghi request body |
-| `http.route` | Route template như `/orders/{id}` | Không dùng path chứa PII làm metric label |
-| `http.response.status_code` | HTTP outcome | Không tự đồng nghĩa business outcome |
-| `duration_ms` | Thời gian xử lý | Ghi rõ measured boundary |
-| `trace_id` / `span_id` | Liên kết phân tán | Không phải dữ liệu xác thực |
-| `request_id` | Theo dõi một HTTP attempt | Header client cấp có thể không đáng tin |
-| `operation_id` | Theo dõi ý định nghiệp vụ | Không dùng làm public auth token |
-| `error.code` | Nhóm lỗi ổn định | Không ghi stack trace lộ secrets |
-| `tenant_scope` | Tách vùng vận hành | Hash/alias/pseudonymization tùy chính sách |
+| `timestamp` | Time the event was observed | RFC 3339 + timezone; clock synchronization |
+| `severity` | DEBUG/INFO/WARN/ERROR… | Consistent definitions |
+| `service.name` | Emission source | Do not rely solely on ephemeral instance names |
+| `deployment.environment` | Production/staging | Distinguish environment errors |
+| `event.name` | Stable event type | Better than parsing messages |
+| `http.request.method` | Method | Avoid logging request body |
+| `http.route` | Route template such as `/orders/{id}` | Do not use paths containing PII as metric labels |
+| `http.response.status_code` | HTTP outcome | Not automatically synonymous with business outcome |
+| `duration_ms` | Processing time | Clearly document measured boundary |
+| `trace_id` / `span_id` | Distributed correlation | Not authentication data |
+| `request_id` | Track a single HTTP attempt | Client-supplied headers may be untrusted |
+| `operation_id` | Track business intent | Do not use as a public auth token |
+| `error.code` | Stable error category | Do not log stack traces that leak secrets |
+| `tenant_scope` | Operational isolation | Hash/alias/pseudonymization per policy |
 
-Có thể dùng quy ước tên field của OpenTelemetry hoặc quy ước nội bộ; điều quan trọng là **thống nhất ý nghĩa và có schema version**. Tên chính xác không tự biến log thành một nguồn dữ liệu kiểm toán đáng tin.
+OpenTelemetry field naming conventions or internal conventions can be used; what matters is **consistent semantics and having a schema version**. Accurate field names alone do not turn logs into a trustworthy audit data source.
 
-## 6. Mức độ log và cách tránh “log mọi thứ”
+## 6. Log Levels and Avoiding "Log Everything"
 
-Các mức thường gặp:
+Common levels:
 
-- **DEBUG:** chi tiết nhánh xử lý, chỉ bật có giới hạn và kiểm soát dữ liệu.
-- **INFO:** sự kiện vận hành dự kiến như service startup, request summary.
-- **WARN:** retry, degraded dependency, input bất thường đã xử lý.
-- **ERROR:** thao tác không hoàn thành theo đường kỹ thuật đã công bố.
-- **FATAL/CRITICAL:** sự cố không thể tiếp tục phục vụ, tùy convention.
+- **DEBUG:** processing branch details, enabled only within limits and with data controls.
+- **INFO:** expected operational events such as service startup, request summaries.
+- **WARN:** retries, degraded dependencies, handled anomalous input.
+- **ERROR:** an operation did not complete along the published technical path.
+- **FATAL/CRITICAL:** an unrecoverable condition preventing continued service, depending on convention.
 
-Không nên tạo một ERROR log cho mỗi lần client gửi `404` bình thường; điều này có thể tạo noise và chi phí. Ngược lại, một `200` chứa **per-item business errors** trong batch có thể cần cảnh báo nghiệp vụ dù không có 5xx.
+Do not generate an ERROR log for every routine client `404`; this creates noise and cost. Conversely, a `200` containing **per-item business errors** in a batch may require business alerting even with zero 5xx responses.
 
-### Khối lượng và độ chi tiết
+### Volume and Granularity
 
-Nếu hệ thống xử lý 50.000 requests/phút, ghi toàn bộ headers/body cho mỗi request vừa tốn tiền vừa nguy hiểm. Các chiến lược:
+If a system handles 50,000 requests/minute, logging full headers/bodies for every request is both expensive and dangerous. Strategies:
 
-- Summary log cho request với **route, status, duration, trace ID**.
-- Log chi tiết cho lỗi có ngữ cảnh nhưng **redact secrets/PII**.
-- Sampling hoặc giảm mức log cho đường high-volume.
-- Dynamic log level có TTL, audit ai đã thay cấu hình.
-- Giới hạn dung lượng/truncate có kiểm soát, không làm hỏng JSON.
-- Tách các luồng log nhạy cảm và quyền đọc.
+- Summary logs per request with **route, status, duration, trace ID**.
+- Detailed contextual logs on errors while **redacting secrets/PII**.
+- Sampling or lowering log levels on high-volume paths.
+- Dynamic log levels with TTL, auditing who changed the configuration.
+- Controlled size limits/truncation without breaking JSON.
+- Separating sensitive log streams and read permissions.
 
-**Debug logs có thể được sampling hoặc xóa theo retention. Vì vậy không dùng debug log làm bằng chứng kiểm toán bắt buộc.**
+**Debug logs may be sampled or deleted according to retention. Therefore, do not use debug logs as mandatory audit evidence.**
 
-## 7. Event logs và audit logs không đồng nghĩa
+## 7. Event Logs and Audit Logs Are Not Synonymous
 
-Một dòng log:
+A log line:
 
 ```json
 {"event":"order_cancelled","orderId":"ord_2048"}
 ```
 
-có thể phù hợp để debug, nhưng **không đủ** trả lời ai đã hủy đơn, vì sao được phép, trạng thái trước/sau, transaction đã commit chưa, sự kiện có bị ghi trùng/thiếu hay không.
+may be fine for debugging, but is **insufficient** to answer who cancelled the order, why it was permitted, what the before/after states were, whether the transaction committed, or whether the event was duplicated or missed.
 
-Audit record cần tối thiểu:
+An audit record needs at minimum:
 
-- **Actor:** user/service đã xác thực, acting-on-behalf-of nếu có.
-- **Action:** hành động nghiệp vụ hoặc thay đổi quyền rõ tên.
-- **Target:** loại tài nguyên và ID.
-- **Scope:** tenant/organization, phạm vi quản lý.
-- **Outcome:** attempted/denied/committed/failed/unknown theo policy.
-- **Time:** thời điểm có nghĩa nghiệp vụ và thời điểm ghi nhận.
+- **Actor:** authenticated user/service, plus acting-on-behalf-of if applicable.
+- **Action:** clearly named business action or permission change.
+- **Target:** resource type and ID.
+- **Scope:** tenant/organization, administrative scope.
+- **Outcome:** attempted/denied/committed/failed/unknown per policy.
+- **Time:** business-meaningful time and recording time.
 - **Correlation:** request/operation/trace ID.
-- **Integrity and governance:** cách lưu, chống sửa, retention, truy cập và đối soát.
+- **Integrity and governance:** storage method, tamper resistance, retention, access, and reconciliation.
 
-**Audit trail cần thiết kế riêng như một capability đáng tin**, không chỉ bật log level INFO cho các method POST.
+**An audit trail must be designed separately as a trustworthy capability**, not merely by enabling INFO-level logging on POST methods.
 
-## 8. Metric là gì?
+## 8. What Is a Metric?
 
-**Metric** là phép đo số học được tổng hợp để theo dõi **tốc độ, độ trễ, lỗi, tải và mức độ bão hòa theo thời gian**.
+A **metric** is an aggregated numerical measurement used to track **rate, latency, errors, load, and saturation over time**.
 
-Ví dụ các dòng đo lường được minh họa dưới dạng Prometheus exposition:
+Example metric lines illustrated in Prometheus exposition format:
 
 ```text
 # HELP api_http_requests_total Number of HTTP requests observed.
@@ -209,22 +209,22 @@ api_http_requests_total{service="orders-api",route="/v1/orders",method="POST",st
 api_inflight_requests{service="orders-api"} 18
 ```
 
-Đây là ví dụ biểu diễn các chuỗi metric, không phải lời khuyên dùng nguyên tên/label; hệ thống đo có thể dùng format khác.
+This is an example representation of metric series, not a recommendation to use these exact names/labels; a monitoring system may use another format.
 
-### Những kiểu metric thường dùng
+### Commonly Used Metric Types
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Examples |
 |---|---|---|
-| **Counter** | Tổng số tăng dần (có thể reset khi process restart) | Requests, retries, errors |
-| **Gauge** | Giá trị tại một thời điểm, có thể tăng/giảm | Queue depth, in-flight operations |
-| **Histogram** | Phân phối phép đo theo buckets | Latency, response bytes, DB query time |
-| **Summary/quantile aggregate** | Thống kê trên một tập mẫu theo cách exporter định nghĩa | Latency quantiles, tùy hệ thống |
+| **Counter** | Monotonically increasing total (may reset on process restart) | Requests, retries, errors |
+| **Gauge** | Point-in-time value that can go up or down | Queue depth, in-flight operations |
+| **Histogram** | Distribution of measurements across buckets | Latency, response bytes, DB query time |
+| **Summary/quantile aggregate** | Statistics over a sample set as defined by the exporter | Latency quantiles, system-dependent |
 
-**Không cộng thẳng giá trị raw counter qua reset** để tính request rate. Nên dùng hàm tính rate/increase của hệ thống quan sát với khoảng thời gian đủ phù hợp.
+**Do not add raw counter values directly across resets** to compute request rates. Use the observability system's rate/increase functions over an appropriate time window.
 
-## 9. Metric labels: ít và ổn định
+## 9. Metric Labels: Few and Stable
 
-Các chiều an toàn tương đối để tổng hợp:
+Relatively safe dimensions for aggregation:
 
 ```text
 service=orders-api
@@ -236,7 +236,7 @@ api.version=v1
 client.tier=standard
 ```
 
-Các chiều nguy hiểm nếu dùng làm metric labels:
+Dangerous dimensions if used as metric labels:
 
 ```text
 order_id=ord_2048
@@ -247,73 +247,73 @@ user_email=...
 raw_url=/orders/ord_2048?token=...
 ```
 
-Lý do: mỗi giá trị mới tạo thêm **time series**; cardinality cao làm tốn bộ nhớ, lưu trữ và tài nguyên query. Bên cạnh đó còn có nguy cơ lộ dữ liệu khách hàng.
+Reason: every new value creates another **time series**; high cardinality consumes memory, storage, and query resources. In addition, there is the risk of exposing customer data.
 
-### Cardinality là phép nhân
+### Cardinality Is Multiplicative
 
-Nếu một metric dùng 10 routes, 5 HTTP methods, 6 status groups và 3 environments, số tổ hợp lý thuyết tới:
+If a metric uses 10 routes, 5 HTTP methods, 6 status groups, and 3 environments, the theoretical number of combinations reaches:
 
 ```text
 10 × 5 × 6 × 3 = 900 series
 ```
 
-Thêm `request_id` duy nhất cho mỗi request có thể đẩy số series lên hàng triệu. **Không nên hy sinh an toàn và độ ổn định của metric store chỉ để truy từng request bằng label**. Dùng logs/traces với correlation IDs cho mục tiêu đó.
+Adding a unique `request_id` per request can push the series count into the millions. **Do not sacrifice the safety and stability of the metric store just to look up individual requests by label.** Use logs/traces with correlation IDs for that goal.
 
-## 10. Từ metric đến SLI, SLO và alert
+## 10. From Metrics to SLI, SLO, and Alerts
 
-**SLI** là một chỉ số cho biết mức dịch vụ được quan sát, **SLO** là mục tiêu cho SLI trong một khoảng thời gian và điều kiện cụ thể. Ví dụ:
+An **SLI** is an indicator showing the observed service level, and an **SLO** is a target for an SLI over a specific window and set of conditions. For example:
 
-- Availability SLI: tỷ lệ yêu cầu hợp lệ được phục vụ thành công theo định nghĩa.
-- Latency SLI: tỷ lệ yêu cầu hoàn tất dưới 300 ms, hoặc p95 theo workload.
-- Correctness SLI: tỷ lệ operations không tạo double effect/không sai trạng thái.
-- Freshness SLI: độ trễ đồng bộ read model/queue.
-- Saturation: số công việc đang xử lý, queue lag, DB pool utilization.
+- Availability SLI: fraction of valid requests served successfully as defined.
+- Latency SLI: fraction of requests completing under 300 ms, or p95 by workload.
+- Correctness SLI: fraction of operations without double effects or incorrect state.
+- Freshness SLI: synchronization delay of read models/queues.
+- Saturation: in-flight work count, queue lag, DB pool utilization.
 
-### Ví dụ định nghĩa
+### Definition Example
 
 ```text
 Service: Orders API
 Workload: GET /v1/orders/{id}, authenticated clients
-Good event: valid request được trả kết quả đúng theo contract
-             trong <= 300ms
+Good event: valid request returns correct contract result
+            within <= 300ms
 Window: rolling 28 days
-Objective (ví dụ): >= 99.5% good events
+Objective (example): >= 99.5% good events
 ```
 
-Mục tiêu chỉ minh họa. Nếu tính tất cả `4xx` do input client sai vào server downtime, availability SLI có thể gây hiểu lầm. Nhưng **không thể bỏ qua mọi 4xx**: `429` khi API tự đặt quota quá thấp hoặc auth failures do server bug có thể ảnh hưởng trải nghiệm và cần SLI riêng.
+The target is illustrative only. Counting all client-input `4xx` errors as server downtime can make an availability SLI misleading. However, **not all 4xx can be ignored**: `429` when an API sets quotas too low or auth failures due to a server bug can impact user experience and require a separate SLI.
 
-**Metric cho biết mức độ và xu hướng**, nhưng metric 5xx giảm không chứng minh mọi operation được thực hiện đúng: business effect sai có thể xảy ra sau HTTP 200.
+**Metrics indicate magnitude and trends**, but a falling 5xx metric does not prove every operation executed correctly: an incorrect business effect can occur behind an HTTP 200.
 
-## 11. Histogram và percentile: đừng chỉ đo trung bình
+## 11. Histograms and Percentiles: Do Not Measure Only Averages
 
-Hai hệ thống cùng latency trung bình 100 ms có thể trải nghiệm khác nhau:
+Two systems with the same 100 ms average latency can deliver very different experiences:
 
-- A: gần như mọi request 100 ms.
-- B: phần lớn 20 ms, một số ít timeout 2 giây.
+- A: nearly every request takes 100 ms.
+- B: most take 20 ms, a few time out at 2 seconds.
 
-Người dùng B thấy ứng dụng thỉnh thoảng treo; trung bình che khuất. Do đó nên đo **p50, p95, p99**, histogram và error rate.
+Users of B see the application occasionally hang; the average hides it. Therefore, measure **p50, p95, p99**, histograms, and error rates.
 
-### Lưu ý toán học quan trọng
+### Important Mathematical Caveats
 
-- Percentile từ histogram phụ thuộc bucket/resolution.
-- **Không lấy trung bình cộng p95 của các instance để có p95 toàn hệ thống**. Muốn tổng hợp cần phân phối/histogram tương thích.
-- p99 với rất ít samples dễ nhiễu, cần số lượng mẫu đủ và khoảng thời gian hợp lý.
-- Endpoint có workload khác nhau không nên gộp hết thành một p95 rồi mất tín hiệu.
-- `client-observed latency` có thể gồm network/gateway/SDK retries, còn `server duration` đo ranh giới khác.
+- Percentiles derived from histograms depend on bucket resolution.
+- **Do not take the arithmetic mean of per-instance p95s to obtain system-wide p95.** Aggregating requires compatible distributions/histograms.
+- p99 with very few samples is noisy; sufficient sample size and an appropriate time window are needed.
+- Endpoints with different workloads should not all be lumped into a single p95 that loses signal.
+- `client-observed latency` may include network/gateway/SDK retries, while `server duration` measures a different boundary.
 
-Ví dụ **latency API server 80 ms** nhưng client phải retry hai lần và tổng thời gian 2 giây. Cả hai phép đo đều có ích nhưng trả lời câu hỏi khác nhau.
+For example, **API server latency is 80 ms**, yet the client has to retry twice and total time is 2 seconds. Both measurements are useful, but they answer different questions.
 
-## 12. Trace là gì?
+## 12. What Is a Trace?
 
-**Distributed trace** mô tả một chuỗi xử lý liên quan qua nhiều service và process. Nó thường gồm các **spans**, mỗi span mô tả một hoạt động có:
+A **distributed trace** describes a related chain of processing across multiple services and processes. It typically consists of **spans**, each describing an activity with:
 
-- `trace_id`: định danh của trace.
-- `span_id`: định danh một span.
-- Parent/links để diễn đạt quan hệ.
+- `trace_id`: identifier of the trace.
+- `span_id`: identifier of a span.
+- Parent/links to express relationships.
 - Start/end timestamps, duration, status, attributes.
-- Events gắn với span (khi phù hợp).
+- Events attached to the span (when appropriate).
 
-Ví dụ một request:
+Example of one request:
 
 ```text
 Trace 4f3c10ea27b14288bba9610fea0930df
@@ -326,22 +326,22 @@ Trace 4f3c10ea27b14288bba9610fea0930df
       Outbox publish                           10 ms
 ```
 
-Các span có thể overlap nên **không cộng duration của tất cả spans để suy tổng latency**. Dùng critical path và parent-child relationships.
+Spans can overlap, so **do not sum the durations of all spans to deduce total latency**. Use the critical path and parent-child relationships.
 
-### Trace trả lời điều gì tốt?
+### What Do Traces Answer Well?
 
-- Service nào là điểm nghẽn?
-- Chậm ở DB, network, payment provider hay queue?
-- Một request tạo bao nhiêu downstream calls?
-- Retry ở gateway/SDK có tạo nhiều attempts không?
-- Những nhánh xử lý nào xảy ra khi `503` tăng?
-- Sự khác nhau giữa một request thường và một request chậm?
+- Which service is the bottleneck?
+- Is slowness in the DB, network, payment provider, or queue?
+- How many downstream calls does one request generate?
+- Do retries at the gateway/SDK create multiple attempts?
+- Which processing branches occur when `503` rises?
+- What is the difference between a normal request and a slow request?
 
-**Trace không thay audit**: sampling có thể bỏ trace, attributes bị redaction và thời gian lưu có thể ngắn.
+**Traces do not replace audits**: sampling can drop traces, attributes undergo redaction, and retention may be short.
 
-## 13. Trace context: nhận diện và truyền qua HTTP
+## 13. Trace Context: Identification and HTTP Propagation
 
-Một cơ chế phổ biến là W3C Trace Context với `traceparent`:
+A common mechanism is W3C Trace Context using `traceparent`:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -352,37 +352,37 @@ traceparent: 00-4f3c10ea27b14288bba9610fea0930df-2cf6a5d3a947b812-01
 {"cartId":"cart_71"}
 ```
 
-Trong `traceparent`, các thành phần minh họa chứa version, trace ID, parent span ID và flags. **Không được coi traceparent là credential hay bằng chứng caller có quyền**.
+In `traceparent`, the illustrated components contain version, trace ID, parent span ID, and flags. **Never treat `traceparent` as a credential or proof that the caller has permissions.**
 
-Khi Orders API gọi Payments service, nó có thể tạo child span và truyền context tiếp. Mỗi hop cần propagation/instrumentation đúng, nếu không trace chỉ dừng ở gateway.
+When Orders API calls the Payments service, it can create a child span and propagate context onward. Each hop needs proper propagation/instrumentation; otherwise the trace stops at the gateway.
 
-### Trust boundary
+### Trust Boundary
 
-Header trace do client không tin cậy gửi có thể gây:
+Trace headers sent by untrusted clients can cause:
 
-- Trace ID collision hoặc poisoning nếu không validate.
-- Abuse qua trace baggage/attributes lớn.
-- Lộ metadata nếu nhận nguyên baggage do bên ngoài gửi.
-- Sampling có thể bị thao túng nếu tin cờ client tùy tiện.
+- Trace ID collisions or poisoning if unvalidated.
+- Abuse via oversized trace baggage/attributes.
+- Metadata leakage if externally supplied baggage is accepted verbatim.
+- Sampling manipulation if client flags are trusted blindly.
 
-Ở ingress cần **validate, limit và sanitise trace context**, đặt sampling policy phía server và không dựa vào trace ID để authorize hoặc quyết định ownership.
+At ingress, **validate, limit, and sanitize trace context**, enforce sampling policy server-side, and never rely on a trace ID to authorize or determine ownership.
 
-## 14. Request ID, trace ID, operation ID, event ID khác nhau
+## 14. Request ID, Trace ID, Operation ID, and Event ID Are Different
 
-| ID | Phạm vi | Tình huống |
+| ID | Scope | Scenario |
 |---|---|---|
-| `request_id` | Một HTTP request/attempt | Retry tạo request ID mới |
-| `trace_id` | Một luồng xử lý được instrument | Có thể nối spans trong một trace; retry có thể trace khác |
-| `span_id` | Một đoạn công việc | HTTP server span, DB query span |
-| `operation_id` | Một logical business operation | Retry cùng intent giữ operation identity |
-| `idempotency_key` | Khóa chống xử lý lại cùng request semantics | Không tự là operation ID toàn hệ thống |
-| `event_id` | Một business event occurrence | Webhook retries giữ cùng event ID |
-| `delivery_id` | Một delivery/attempt | Mỗi lần gửi webhook có thể khác |
-| `audit_event_id` | Một audit record duy nhất | Phục vụ truy xuất/đối soát theo policy |
+| `request_id` | One HTTP request/attempt | Retries generate a new request ID |
+| `trace_id` | One instrumented execution flow | Connects spans within a trace; retries may have different traces |
+| `span_id` | One unit of work | HTTP server span, DB query span |
+| `operation_id` | One logical business operation | Retries of the same intent keep operation identity |
+| `idempotency_key` | Key preventing reprocessing of identical request semantics | Not by itself a system-wide operation ID |
+| `event_id` | One business event occurrence | Webhook retries keep the same event ID |
+| `delivery_id` | One delivery/attempt | May differ per webhook send |
+| `audit_event_id` | One unique audit record | Used for lookup/reconciliation per policy |
 
-**Không dùng một ID cho tất cả** chỉ để correlation đơn giản. Mỗi ID có lifecycle và mức tin cậy riêng. Có thể lưu liên kết giữa IDs như thuộc tính để điều tra nhiều bước.
+**Do not use a single ID for everything** just for simple correlation. Each ID has its own lifecycle and trust level. Links between IDs can be stored as attributes for multi-step investigation.
 
-### Ví dụ ba lần thử một operation
+### Example: Three Attempts for One Operation
 
 ```text
 logical create-order operation: op_81
@@ -392,46 +392,46 @@ logical create-order operation: op_81
 
 Business order created: 1
 HTTP attempts: 3
-Audit record for committed creation: 1 (theo policy)
+Audit record for committed creation: 1 (per policy)
 ```
 
-Thực tế có thể có audit records cho **các hành động từ chối/nhận yêu cầu** ngoài một record commit, nhưng **không được đếm mỗi retry như một lần tạo đơn thành công**.
+In practice, there may be audit records for **rejected/accepted request actions** in addition to a commit record, but **do not count each retry as a separate successful order creation**.
 
-## 15. Trace sampling và giới hạn quan sát
+## 15. Trace Sampling and Observation Limits
 
-Lấy trace ở mọi request rất tốn chi phí. Các cách:
+Capturing a trace on every request is expensive. Approaches:
 
-- **Head sampling:** quyết định sớm khi request bắt đầu.
-- **Tail sampling:** giữ trace dựa trên thông tin thu được cuối luồng (cần buffer/điều phối).
-- **Rule-based sampling:** giữ tỉ lệ cao hơn cho lỗi hoặc operations quan trọng.
-- **Adaptive sampling:** điều chỉnh dựa trên traffic/resource budgets.
+- **Head sampling:** decides early when the request starts.
+- **Tail sampling:** retains traces based on information collected at the end of the flow (requires buffering/coordination).
+- **Rule-based sampling:** retains higher rates for errors or critical operations.
+- **Adaptive sampling:** adjusts based on traffic/resource budgets.
 
-Điểm cốt lõi: **trace bị sample out không có nghĩa request không xảy ra**.
+Core point: **a trace being sampled out does not mean the request never happened**.
 
-### Một bẫy khi điều tra
+### An Investigation Trap
 
-Nếu 1% traces được lưu và bạn tìm trace cho request của khách hàng mà không thấy, không thể kết luận client không gọi API. Cần xem request log/metric/audit theo scope và retention phù hợp.
+If 1% of traces are stored and you look for a trace for a customer's request and find none, you cannot conclude the client did not call the API. Check request logs/metrics/audit according to appropriate scope and retention.
 
-Tail sampling cũng có thể thiếu dữ liệu nếu collector crash hoặc buffer đầy. Vì vậy **không dùng trace sampling làm cơ chế lưu trữ bằng chứng kiểm toán bắt buộc**.
+Tail sampling can also lose data if a collector crashes or buffers fill up. Therefore, **do not use trace sampling as a storage mechanism for mandatory audit evidence**.
 
-## 16. Audit data khác biệt ở mục đích và mức cam kết
+## 16. Audit Data Differs in Purpose and Level of Commitment
 
-**Audit trail** phục vụ khả năng giải trình: **actor nào, trong vai trò/quyền nào, đã tác động tới tài nguyên nào, hành động gì, lúc nào, kết quả gì, và bản ghi có đáng tin khi điều tra hay không**.
+An **audit trail** serves accountability: **which actor, in which role/permission, acted on which resource, what action was taken, when, with what outcome, and whether the record is trustworthy during an investigation**.
 
-Nó có thể dùng cho:
+It can be used for:
 
-- Điều tra thay đổi quyền, cấu hình hoặc dữ liệu nhạy cảm.
-- Truy vết ai duyệt đơn, hoàn tiền hoặc hủy giao dịch.
-- Đối soát sự kiện nghiệp vụ với ledger/outbox.
-- Phát hiện thao tác trái phép.
-- Cung cấp bằng chứng nội bộ/đối tác theo thỏa thuận và pháp luật áp dụng.
-- Xác minh thao tác khẩn cấp/break-glass.
+- Investigating changes to permissions, configuration, or sensitive data.
+- Tracing who approved an order, refund, or transaction cancellation.
+- Reconciling business events against a ledger/outbox.
+- Detecting unauthorized operations.
+- Providing internal/partner evidence per agreements and applicable laws.
+- Verifying emergency/break-glass operations.
 
-**Audit có yêu cầu khác nhau theo ngành và quy định cụ thể**. Không thể suy “mọi API phải giữ audit 7 năm”; retention, quyền xem, bất biến và yêu cầu bằng chứng phải theo luật/chính sách hiện hành của tổ chức.
+**Audit requirements vary by industry and specific regulations.** One cannot assume "every API must retain audits for 7 years"; retention, viewing permissions, immutability, and evidentiary requirements must follow the organization's applicable laws and policies.
 
-## 17. Một audit record tốt trông như thế nào?
+## 17. What Does a Good Audit Record Look Like?
 
-Ví dụ hủy đơn:
+Order cancellation example:
 
 ```json
 {
@@ -467,20 +467,20 @@ Ví dụ hủy đơn:
 }
 ```
 
-Chỉ là **schema minh họa**. Tổ chức phải cân nhắc **không lưu toàn bộ before/after** nếu chứa PII, mật khẩu, token hoặc dữ liệu được hạn chế. Có thể lưu **field names, redacted diffs, hashes, references, actor pseudonyms** theo mục đích kiểm toán.
+This is an **illustrative schema** only. Organizations should consider **not storing full before/after payloads** if they contain PII, passwords, tokens, or restricted data. Instead, **field names, redacted diffs, hashes, references, and actor pseudonyms** can be stored according to audit objectives.
 
-### Thời điểm trong audit
+### Timestamps in Audit
 
-- `occurredAt`: thời điểm hành động có nghĩa nghiệp vụ/commit (theo contract).
-- `recordedAt`: thời điểm hệ thống ghi nhận record vào audit store.
-- `receivedAt`: nếu cần, thời điểm request/event tới.
-- `publishedAt`: nếu audit được phát qua một kênh sau commit.
+- `occurredAt`: when the action took business/commit effect (per contract).
+- `recordedAt`: when the system wrote the record into the audit store.
+- `receivedAt`: if needed, when the request/event arrived.
+- `publishedAt`: if audit events are emitted over a post-commit channel.
 
-Các thời điểm này không phải một và có thể lệch khi queue/backfill. Nếu điều tra yêu cầu thứ tự chắc chắn, timestamp một mình có thể không đủ: cần **sequence/version/transaction ID** phù hợp.
+These timestamps are not identical and can diverge during queuing or backfills. If an investigation requires strict ordering, timestamps alone may not suffice: appropriate **sequence/version/transaction IDs** are needed.
 
-## 18. Audit: “đã thử” khác “đã commit”
+## 18. Audit: "Attempted" Differs from "Committed"
 
-Một request có thể qua các trạng thái:
+A request can transition through states:
 
 ```mermaid
 stateDiagram-v2
@@ -494,26 +494,26 @@ stateDiagram-v2
     UNKNOWN --> RECONCILED_FAILURE
 ```
 
-**Không ghi audit event “ORDER_CANCELLED” chỉ vì server bắt đầu xử lý** nếu transaction sau đó rollback. Có thể ghi **ORDER_CANCEL_REQUESTED**, rồi ghi **ORDER_CANCEL_COMMITTED** sau commit, hoặc thiết kế các outcome records tường minh.
+**Do not record an "ORDER_CANCELLED" audit event just because the server began processing** if the transaction later rolls back. You can record **ORDER_CANCEL_REQUESTED**, then **ORDER_CANCEL_COMMITTED** after commit, or design explicit outcome records.
 
-Tương tự, khi payment provider timeout sau khi nhận yêu cầu, audit nên phản ánh `UNKNOWN`/`PENDING_RECONCILIATION` chứ không tự tuyên bố “failed” hay “paid” khi chưa có bằng chứng.
+Similarly, when a payment provider times out after accepting a request, the audit record should reflect `UNKNOWN`/`PENDING_RECONCILIATION` rather than declaring "failed" or "paid" without evidence.
 
-### Cần kiểm toán các yêu cầu bị từ chối?
+### Should Denied Requests Be Audited?
 
-Tùy policy. Những hành động nhạy cảm như thay quyền, đọc dữ liệu hạn chế, đăng nhập quản trị, break-glass có thể cần lưu **DENIED** events, nhưng cần tránh lưu raw payload/PII. Audit denied attempts và audit committed changes **có mục tiêu và độ bền khác nhau**; định nghĩa riêng.
+Depending on policy. Sensitive actions such as permission changes, reading restricted data, admin logins, and break-glass actions may require storing **DENIED** events, while avoiding storing raw payloads/PII. Auditing denied attempts and auditing committed changes **have different goals and durability requirements**; define them separately.
 
-## 19. Vì sao audit thường cần gắn với transaction?
+## 19. Why Audits Often Need to Be Tied to Transactions
 
-Giả sử code:
+Consider the code:
 
 ```typescript
 await database.updateOrderStatus(orderId, "cancelled");
 await auditService.write("ORDER_CANCELLED");
 ```
 
-Nếu ứng dụng crash sau lệnh đầu, **đơn đã hủy nhưng không có audit record**. Nếu đảo thứ tự, có thể ghi “đã hủy” rồi transaction thất bại.
+If the application crashes after the first statement, **the order is cancelled without an audit record**. If the order is reversed, "cancelled" could be recorded and then the transaction fails.
 
-Với thay đổi cần audit đầy đủ, có thể ghi **business state + audit/outbox record trong cùng database transaction**:
+For changes requiring complete auditing, **business state + audit/outbox record can be written within the same database transaction**:
 
 ```sql
 BEGIN;
@@ -526,7 +526,7 @@ WHERE id = :order_id
   AND status = 'confirmed'
   AND revision = :expected_revision;
 
--- Kiểm tra affected rows và quyền trước khi commit.
+-- Check affected rows and permissions before committing.
 INSERT INTO audit_outbox (
   event_id, tenant_id, operation_id, event_type, payload
 ) VALUES (
@@ -540,26 +540,26 @@ INSERT INTO audit_outbox (
 COMMIT;
 ```
 
-Đây là **SQL phác thảo**, chưa có constraints, affected-row checks, schema, transaction isolation hay quy trình outbox relay. Nguyên tắc quan trọng: **nếu operation commit, bản ghi cần thiết để tái tạo audit cũng phải commit theo**, trong cùng ranh giới consistency khả thi.
+This is **sketch SQL**, omitting constraints, affected-row checks, schema, transaction isolation, and the outbox relay process. Key principle: **if the operation commits, the record needed to reconstruct the audit must also commit**, within the same feasible consistency boundary.
 
-Sau đó relay có thể gửi audit outbox tới audit store với **at-least-once delivery + dedupe by auditEventId**. Nếu relay retry, không được biến một business change thành hai audit events có nghĩa “hai lần hủy”.
+Afterward, a relay can send the audit outbox to the audit store using **at-least-once delivery + deduplication by `auditEventId`**. If the relay retries, it must not turn one business change into two audit events meaning "cancelled twice."
 
-## 20. Tính toàn vẹn của audit không chỉ là “không cho sửa UI”
+## 20. Audit Integrity Is More Than "Disabling Edits in the UI"
 
-Để audit có giá trị, cần xét:
+For audits to have value, consider:
 
-- **Append-oriented/immutable storage policy**: hạn chế update/delete trực tiếp.
-- **Least privilege**: API runtime chỉ được ghi, không có quyền xóa/sửa lịch sử.
-- **Independent administration**: phân tách người vận hành ứng dụng và người duyệt audit khi cần.
-- **Integrity controls**: checksum/chữ ký/hash chain/WORM theo rủi ro.
-- **Durability and backups**: chống mất dữ liệu khi storage lỗi.
-- **Completeness and reconciliation**: phát hiện thiếu bản ghi so với business transaction/ledger.
-- **Retention/disposal**: lưu và xóa theo chính sách; không coi immutable là giữ vô hạn.
-- **Access audit**: người đọc/xuất audit data cũng có thể cần được kiểm toán.
+- **Append-oriented/immutable storage policy**: restrict direct updates/deletes.
+- **Least privilege**: the API runtime only has write permissions, not delete/modify history permissions.
+- **Independent administration**: separate application operators from audit reviewers when needed.
+- **Integrity controls**: checksums/signatures/hash chains/WORM according to risk.
+- **Durability and backups**: prevent data loss when storage fails.
+- **Completeness and reconciliation**: detect missing records relative to business transactions/ledgers.
+- **Retention/disposal**: retain and delete per policy; do not treat immutability as indefinite retention.
+- **Access audit**: who reads/exports audit data may itself need auditing.
 
-### Hash chain: có ích nhưng không phải phép màu
+### Hash Chains: Useful, Not Magic
 
-Một thiết kế:
+One design:
 
 ```text
 recordHash_i = SHA-256(
@@ -567,28 +567,28 @@ recordHash_i = SHA-256(
 )
 ```
 
-Chữ ký/hash chain giúp **phát hiện việc sửa chuỗi** nếu có **anchor/chứng cứ tin cậy lưu ngoài phạm vi người tấn công**. Nếu kẻ tấn công có quyền viết lại toàn bộ record và tái tính mọi hash, không có anchor, chain đơn thuần **không bảo đảm chống gian lận**.
+Signatures/hash chains help **detect chain tampering** if there is a **trusted anchor/evidence stored outside the attacker's reach**. If an attacker has permission to rewrite all records and recompute every hash without an external anchor, a bare chain **does not guarantee tamper resistance**.
 
-Cần key management, trusted timestamp hoặc external attestation khi rủi ro yêu cầu; chỉ claim mức toàn vẹn đã được thiết kế và kiểm thử thực sự.
+Key management, trusted timestamps, or external attestation are needed when risk requires it; only claim the level of integrity that has actually been designed and tested.
 
-## 21. Audit trail, event sourcing và CDC không phải một thứ
+## 21. Audit Trail, Event Sourcing, and CDC Are Not the Same Thing
 
-| Khái niệm | Mục tiêu chính | Lưu ý |
+| Concept | Primary goal | Notes |
 |---|---|---|
-| **Audit trail** | Giải trình ai làm gì và kết quả | Actor/context/quyền/outcome có thể là bắt buộc |
-| **Domain events** | Truyền thông sự kiện nghiệp vụ cho consumers | Có thể thiếu actor/auth context |
-| **Event sourcing** | Lưu diễn biến trạng thái như nguồn sự thật | Không tự đáp ứng mọi yêu cầu audit |
-| **CDC** | Ghi nhận thay đổi data store | Có thể không biết ai/ý định nghiệp vụ |
-| **Access logs** | Lưu requests truy cập | Không chứng minh state đã commit |
-| **Security logs** | Tìm dấu hiệu tấn công/quyền bất thường | Có thể riêng với audit pháp lý |
+| **Audit trail** | Accountability for who did what and the result | Actor/context/permissions/outcome may be mandatory |
+| **Domain events** | Communicate business events to consumers | May lack actor/auth context |
+| **Event sourcing** | Store state transitions as the source of truth | Does not automatically satisfy all audit requirements |
+| **CDC** | Capture data store changes | May not know who acted or business intent |
+| **Access logs** | Record access requests | Does not prove state committed |
+| **Security logs** | Find signs of attack/anomalous permissions | May be separate from legal/compliance audits |
 
-Có thể tái sử dụng hạ tầng, nhưng **đừng đồng nhất semantics**. Một CDC row cho `orders.status` không nói ai phê duyệt hủy đơn. Một domain event `order.cancelled` cũng có thể không đủ bằng chứng về actor, authorization policy và idempotency outcome.
+Infrastructure can be shared, but **do not equate semantics**. A CDC row for `orders.status` does not say who approved cancelling the order. A domain event `order.cancelled` may also lack sufficient evidence regarding the actor, authorization policy, and idempotency outcome.
 
-**Tốt hơn: xác định nghĩa vụ audit trước, rồi chọn nguồn dữ liệu đáp ứng chúng**.
+**Better approach: define audit obligations first, then choose data sources that satisfy them.**
 
-## 22. Ghép bốn loại dữ liệu vào một transaction nghiệp vụ
+## 22. Putting the Four Data Types Together on a Business Transaction
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -600,109 +600,109 @@ traceparent: 00-4f3c10ea27b14288bba9610fea0930df-2cf6a5d3a947b812-01
 {"cartId":"cart_71"}
 ```
 
-Một request thành công có thể tạo dữ liệu:
+A successful request can produce data across sources:
 
-| Nguồn | Ví dụ bản ghi | Ý nghĩa |
+| Source | Example record | Meaning |
 |---|---|---|
-| Log | `order_create_started`, `order_create_finished` với `request_id` | Handler chạy qua các nhánh nào |
-| Metric | `api_http_requests_total{route="/v1/orders",status_class="2xx"} += 1` | Một HTTP attempt kết thúc 2xx |
-| Trace | Spans gateway, authorization, DB transaction, outbox | Latency đến từ đâu |
-| Audit | `ORDER_CREATED` cho `op_81`, outcome `COMMITTED` | Một hành động tạo đơn thực sự |
-| Business metric | `orders_created_total += 1` | Một business effect được ghi nhận |
+| Log | `order_create_started`, `order_create_finished` with `request_id` | Which branches the handler executed |
+| Metric | `api_http_requests_total{route="/v1/orders",status_class="2xx"} += 1` | One HTTP attempt ended in 2xx |
+| Trace | Spans for gateway, authorization, DB transaction, outbox | Where latency came from |
+| Audit | `ORDER_CREATED` for `op_81`, outcome `COMMITTED` | One actual order creation action |
+| Business metric | `orders_created_total += 1` | One business effect recorded |
 
-Nếu response 201 mất và client retry:
+If the 201 response is lost and the client retries:
 
-- **Request metric** có thể đếm thêm lần thử.
-- **Log/trace** có thể có thêm request ID, trace ID mới.
-- **Audit ORDER_CREATED** không nên xuất hiện hai lần như thể tạo hai đơn.
-- **Business metric** không nên tăng lần thứ hai nếu request được replay.
-- Cần biết response sau retry có replay bản ghi cũ hay chỉ trả status theo contract.
+- **Request metrics** may count an additional attempt.
+- **Logs/traces** may have a new request ID and trace ID.
+- **Audit `ORDER_CREATED`** should not appear twice as if two orders were created.
+- **Business metrics** should not increment a second time if the request is replayed.
+- It must be clear whether the post-retry response replays the old record or returns status per contract.
 
-### Bài học về cách đếm
+### Lesson on Counting
 
-“HTTP 201 count” là số response trả 201, **không nhất thiết** là số đơn mới. Khi replay idempotency trả lại 201, cùng đơn có thể góp vào nhiều HTTP responses. Muốn đo số đơn thực sự đã tạo, cần **event/ledger/domain state** làm nguồn xác nhận và dedupe đúng.
+"HTTP 201 count" is the number of 201 responses returned, **not necessarily** the number of new orders. When idempotency replay returns 201 again, the same order can contribute to multiple HTTP responses. To measure orders actually created, use **events/ledgers/domain state** as the authoritative source with proper deduplication.
 
-## 23. Một bài toán, câu hỏi nào dùng nguồn nào?
+## 23. One Problem: Which Source for Which Question?
 
-| Câu hỏi điều tra | Nguồn ưu tiên | Nguồn bổ sung |
+| Investigation question | Primary source | Supplementary source |
 |---|---|---|
-| “p99 latency tăng từ khi nào?” | Metric histogram | Trace samples, deploy logs |
-| “Request `req_7e82` qua services nào?” | Trace theo trace ID | Logs theo request/correlation |
-| “Tại sao payment provider trả timeout?” | Span latency + structured logs | Dependency metrics |
-| “Đã xảy ra bao nhiêu retries?” | Attempt/retry metrics | Logs/trace |
-| “Một đơn được hủy lúc nào và bởi ai?” | Durable audit | Domain DB, request logs |
-| “Có ai thử sửa tài nguyên ngoài tenant không?” | Security/audit denied records theo policy | Authorization logs/metrics |
-| “Đơn đã thật sự bị hủy chưa?” | Canonical domain state + audit committed | Outbox events |
-| “Một webhook có giao lại nhiều lần không?” | Delivery logs/metrics | Event ID + audit of effects |
-| “Tại sao client nhận 429?” | Quota metrics + response log | Gateway trace, tenant budget |
-| “Có bằng chứng rằng 100% các thanh toán được audit?” | Reconciliation giữa ledger và audit | Audit delivery metrics |
-| “Một actor có xem dữ liệu riêng tư không?” | Access audit theo policy | API access logs, authorization decisions |
-| “Một lỗi ảnh hưởng bao nhiêu khách hàng?” | Aggregated metrics + scope-safe metadata | Authorized incident reports |
+| "When did p99 latency start increasing?" | Metric histogram | Trace samples, deploy logs |
+| "Which services did request `req_7e82` pass through?" | Trace by trace ID | Logs by request/correlation |
+| "Why did the payment provider return a timeout?" | Span latency + structured logs | Dependency metrics |
+| "How many retries occurred?" | Attempt/retry metrics | Logs/traces |
+| "When was an order cancelled and by whom?" | Durable audit | Domain DB, request logs |
+| "Did anyone try to modify a cross-tenant resource?" | Security/audit denied records per policy | Authorization logs/metrics |
+| "Was the order actually cancelled?" | Canonical domain state + committed audit | Outbox events |
+| "Was a webhook delivered multiple times?" | Delivery logs/metrics | Event ID + audit of effects |
+| "Why did the client receive 429?" | Quota metrics + response log | Gateway trace, tenant budget |
+| "Is there proof that 100% of payments were audited?" | Reconciliation between ledger and audit | Audit delivery metrics |
+| "Did an actor view private data?" | Access audit per policy | API access logs, authorization decisions |
+| "How many customers did an error affect?" | Aggregated metrics + scope-safe metadata | Authorized incident reports |
 
-**Đừng dùng chỉ số sai cho câu hỏi đúng**: một biểu đồ 2xx không chứng minh 100% money captures đúng, và một audit record không cho thấy p99 của service đang tăng.
+**Do not use the wrong signal for the right question:** a 2xx chart does not prove 100% of money captures are correct, and an audit record does not show whether a service's p99 is rising.
 
-## 24. An toàn dữ liệu: loại gì không nên ghi vào telemetry?
+## 24. Data Safety: What Should Not Be Written to Telemetry?
 
-Observability có thể trở thành một kênh rò rỉ nếu đội phát triển ghi raw request/response.
+Observability can become a leak channel if developers log raw requests/responses.
 
-Những thứ thường cần tránh ghi nguyên dạng:
+Items generally to avoid logging verbatim:
 
-- `Authorization` bearer token, API key, cookie, session ID, CSRF token.
-- Mật khẩu, OTP, reset token, private key, webhook signing secret.
-- Full payment card/bank details và dữ liệu định danh không cần thiết.
-- Địa chỉ, email, điện thoại, hồ sơ sức khỏe và dữ liệu riêng tư khi không cần cho mục tiêu vận hành.
-- `Idempotency-Key` nếu chứa business identifiers hoặc dữ liệu caller tạo nhạy cảm.
-- Raw request/response bodies trong lỗi validation của tài nguyên riêng tư.
-- Full URI chứa query parameter nhạy cảm như `?access_token=...`.
-- Raw stack traces lộ internal paths, SQL parameters hoặc secrets.
+- `Authorization` bearer tokens, API keys, cookies, session IDs, CSRF tokens.
+- Passwords, OTPs, reset tokens, private keys, webhook signing secrets.
+- Full payment card/bank details and unnecessary identifying data.
+- Addresses, emails, phone numbers, health records, and private data when not needed for operational goals.
+- `Idempotency-Key` if it contains business identifiers or sensitive caller-generated data.
+- Raw request/response bodies in validation errors of private resources.
+- Full URIs containing sensitive query parameters such as `?access_token=...`.
+- Raw stack traces exposing internal paths, SQL parameters, or secrets.
 
-**Không thể định nghĩa một danh sách cố định hợp lệ cho mọi hệ thống**. Dữ liệu có thể ghi hay không phụ thuộc phân loại dữ liệu, mục đích, consent và luật/chính sách áp dụng.
+**No fixed list is valid for every system.** Whether data may be logged depends on data classification, purpose, consent, and applicable laws/policies.
 
-### Thực hành giảm dữ liệu
+### Data Minimization Practices
 
-1. Dùng **allowlist fields** được ghi thay vì chỉ blacklist một số từ khóa.
-2. Thay resource ID nhạy cảm bằng **pseudonym/opaque reference** nếu đủ dùng.
-3. Giới hạn độ dài nội dung và áp redact trước khi xuất khỏi service.
-4. Tách log nhạy cảm khỏi log dùng cho dashboard rộng.
-5. Cấu hình sampling/retention theo nhu cầu và mức độ nhạy cảm.
-6. Kiểm thử lỗi parser/exception middleware vì chúng thường ghi raw body.
-7. Không cấp quyền truy cập log/traces/audit cho mọi developer theo mặc định.
-8. Có cơ chế phát hiện secrets trong telemetry pipeline.
+1. Use an **allowlist of fields** to log rather than only blocklisting a few keywords.
+2. Replace sensitive resource IDs with **pseudonyms/opaque references** if sufficient.
+3. Bound content length and apply redaction before leaving the service.
+4. Separate sensitive logs from logs used on broad dashboards.
+5. Configure sampling/retention based on need and sensitivity.
+6. Test parser/exception middleware errors because they often log raw bodies.
+7. Do not grant access to logs/traces/audits to all developers by default.
+8. Have mechanisms to detect secrets in the telemetry pipeline.
 
-**Hash không tự biến PII thành vô hại**: email/phone có không gian giá trị nhỏ có thể bị đoán bằng dictionary attack. Cần đánh giá pseudonymization, salt/HMAC và quyền truy cập đúng.
+**Hashing does not automatically render PII harmless**: emails/phones have small value spaces susceptible to dictionary attacks. Evaluate pseudonymization, salts/HMAC, and proper access controls.
 
-## 25. Quyền truy cập và retention khác nhau theo từng nguồn
+## 25. Access Permissions and Retention Differ by Source
 
-Một chính sách minh họa:
+An illustrative policy:
 
-| Nguồn | Retention ví dụ | Người được xem | Mục tiêu |
+| Source | Example retention | Who can view | Purpose |
 |---|---|---|---|
-| High-volume DEBUG logs | Vài giờ tới vài ngày | SRE/dev on-call được phân quyền | Debug tạm thời |
-| Structured application logs | 14–30 ngày | SRE/security theo phạm vi | Điều tra vận hành |
-| Aggregated metrics | 30–90 ngày chi tiết; dài hơn sau tổng hợp | Ops, dashboard đã giới hạn | Trend/SLO |
-| Sampled traces | 3–14 ngày | On-call/troubleshooting | Root cause, latency |
-| Audit records nhạy cảm | Theo pháp lý/chính sách từng loại | Compliance/security, reviewer được chỉ định | Truy cứu, đối soát |
-| Audit access logs | Theo policy riêng | Security/compliance | Ai đã xem/xuất audit records |
+| High-volume DEBUG logs | Hours to days | Authorized on-call SRE/dev | Temporary debugging |
+| Structured application logs | 14–30 days | Scoped SRE/security | Operational investigation |
+| Aggregated metrics | 30–90 days detailed; longer aggregated | Ops, restricted dashboards | Trends/SLOs |
+| Sampled traces | 3–14 days | On-call/troubleshooting | Root cause, latency |
+| Sensitive audit records | Per legal/policy per category | Compliance/security, designated reviewers | Accountability, reconciliation |
+| Audit access logs | Per separate policy | Security/compliance | Who viewed/exported audit records |
 
-**Thời hạn chỉ là ví dụ**, không phải khuyến nghị phổ quát. Audit có thể yêu cầu retention lâu hơn hoặc xóa sớm hơn tùy mục đích/quy định. Ngược lại, logs chứa PII không nên được giữ vô thời hạn chỉ vì tiện debug.
+**Retention periods are examples only**, not universal recommendations. Audits may require longer retention or earlier deletion depending on purpose/regulations. Conversely, logs containing PII should not be retained indefinitely just for debugging convenience.
 
-### Vòng đời dữ liệu
+### Data Lifecycle
 
-Dữ liệu cần được quản lý khi:
+Data must be managed during:
 
-- Ghi nhận.
-- Chuẩn hóa/sanitization.
-- Truyền giữa agents/collectors.
-- Lưu trữ, indexing và truy vấn.
-- Export cho đối tác, công cụ hỗ trợ, incident report.
-- Sao lưu, archival và xóa theo retention.
-- Thực thi quyền truy cập/correction/erasure theo quy định hiện hành.
+- Ingestion/recording.
+- Normalization/sanitization.
+- Transit between agents/collectors.
+- Storage, indexing, and querying.
+- Export to partners, support tools, incident reports.
+- Backup, archival, and deletion per retention.
+- Exercising access/correction/erasure rights under applicable regulations.
 
-**Observability và audit không được tạo ra một bản sao dữ liệu nhạy cảm nằm ngoài hệ thống quản trị quyền riêng tư.**
+**Observability and audits must not create a shadow copy of sensitive data outside privacy governance.**
 
-## 26. OpenTelemetry giúp chuẩn hóa đường quan sát nhưng không định nghĩa nghiệp vụ
+## 26. OpenTelemetry Standardizes Telemetry Pipelines, Not Business Semantics
 
-OpenTelemetry là một hệ sinh thái API/SDK/instrumentation/collector và quy ước để thu **traces, metrics, logs**. Một kiến trúc khái niệm:
+OpenTelemetry is an ecosystem of APIs/SDKs/instrumentation/collectors and conventions for collecting **traces, metrics, and logs**. A conceptual architecture:
 
 ```mermaid
 flowchart LR
@@ -715,21 +715,21 @@ flowchart LR
   H --> I["Audit query/control plane"]
 ```
 
-Các collector có thể nhận, biến đổi, lọc và gửi dữ liệu. Chúng **không tự giải quyết**:
+Collectors can receive, transform, filter, and route data. They **do not automatically solve**:
 
-- Định nghĩa `ORDER_CREATED`/`PAYMENT_CAPTURED`.
-- Phân quyền tenant cho audit events.
-- Tính đầy đủ của audit khi service crash.
-- Idempotency của business effect.
-- Retention theo nghĩa vụ pháp lý.
-- Quyết định SLI “good event” của sản phẩm.
-- Kiểm tra PII trong mọi attribute.
+- Defining `ORDER_CREATED`/`PAYMENT_CAPTURED`.
+- Tenant authorization for audit events.
+- Audit completeness when a service crashes.
+- Idempotency of business effects.
+- Retention under legal obligations.
+- Deciding the product's "good event" SLI.
+- Checking PII across every attribute.
 
-**Instrument SDK không phải thiết kế audit schema.** Có thể tái sử dụng context/format, nhưng mức bền và quyền truy cập cần được xác định độc lập.
+**Instrumentation SDKs are not audit schema design.** Context/formats can be reused, but durability and access permissions must be defined independently.
 
-## 27. Các bước đo latency: chọn ranh giới đo đúng
+## 27. Latency Measurement Steps: Choosing the Right Measurement Boundary
 
-Một HTTP request có thể có:
+An HTTP request can involve:
 
 ```text
 Client sends request
@@ -744,22 +744,22 @@ Client sends request
 Client receives response
 ```
 
-Nếu metric `http_server_duration` chỉ đo từ vào handler đến response, nó có thể không bao gồm gateway queue/network. Khi client nói “mất 5 giây”, server metric có thể nói “50 ms”.
+If `http_server_duration` only measures from handler entry to response, it may exclude gateway queuing and network time. When a client says "it took 5 seconds," server metrics might say "50 ms."
 
-Để giải thích cần:
+Explaining this requires:
 
-- **Client-observed latency** (gồm mạng, retries, parsing nếu đo).
-- **Gateway end-to-end** latency theo boundary cụ thể.
+- **Client-observed latency** (including network, retries, parsing if measured).
+- **Gateway end-to-end** latency at a defined boundary.
 - **Service server span**.
 - **Dependency spans**/metrics.
-- **Queue wait time** và time in worker.
-- **Async job completion time** độc lập với thời gian nhận 202.
+- **Queue wait time** and time in worker.
+- **Async job completion time** independent of the time to receive 202.
 
-**Không cộng các duration chồng nhau** và không đánh đồng time-to-first-byte với thời gian hoàn tất job.
+**Do not add overlapping durations** and do not equate time-to-first-byte with job completion time.
 
-## 28. Span attributes, events và lỗi
+## 28. Span Attributes, Events, and Errors
 
-Một span ví dụ:
+An example span:
 
 ```json
 {
@@ -783,21 +783,21 @@ Một span ví dụ:
 }
 ```
 
-Đây là **hình minh họa ý niệm**, không phải OTLP wire format chuẩn. Một span có thể chứa events, status và links theo tracing system; bảo vệ attributes khỏi dữ liệu nhạy cảm và high-cardinality.
+This is a **conceptual illustration**, not standard OTLP wire format. A span can hold events, status, and links depending on the tracing system; protect attributes from sensitive data and high cardinality.
 
-### Lỗi nên thể hiện thế nào?
+### How Should Errors Be Represented?
 
-- HTTP server span có thể được đánh dấu error khi request thất bại theo semantic convention đang dùng.
-- Một client `4xx` không tự là lỗi server; instrumentation cần quy tắc.
-- Một dependency span timeout có thể lỗi trong khi root HTTP response vẫn `202 Accepted`.
-- Một batch trả `200` có thể chứa per-item errors cần metric/business outcome riêng.
-- Khi trace bị sampling, **metrics/logs quan trọng vẫn phải hỗ trợ vận hành**.
+- An HTTP server span can be marked error when a request fails according to the semantic convention in use.
+- A client `4xx` is not automatically a server error; instrumentation needs rules.
+- A dependency span timeout may error while the root HTTP response is still `202 Accepted`.
+- A batch returning `200` may contain per-item errors requiring separate metrics/business outcomes.
+- When traces are sampled, **critical metrics/logs must still support operations**.
 
-**Không suy “span status OK = nghiệp vụ đã commit”** khi API nhận job bất đồng bộ hoặc mới chấp nhận một lệnh.
+**Do not infer "span status OK = business committed"** when an API accepts an asynchronous job or merely acknowledges a command.
 
-## 29. Async jobs: một HTTP trace không bao trùm toàn bộ vòng đời
+## 29. Async Jobs: A Single HTTP Trace Does Not Cover the Full Lifecycle
 
-`POST /v1/export-jobs` có thể trả `202` trong 20 ms, còn job chạy nhiều phút.
+`POST /v1/export-jobs` may return `202` in 20 ms, while the job runs for several minutes.
 
 ```mermaid
 sequenceDiagram
@@ -816,23 +816,23 @@ sequenceDiagram
   A-->>C: completed / result link
 ```
 
-Những quan sát cần tách:
+Observations that need to be separated:
 
-| Nguồn | Cần đo |
+| Source | What to measure |
 |---|---|
-| HTTP metric | Request nhận job, status 202, thời gian admission |
+| HTTP metric | Job intake requests, status 202, admission duration |
 | Queue metric | Backlog, oldest message age, retries/DLQ |
 | Worker metric | Jobs running, completed, failed, processing duration |
-| Trace | Admission trace, worker trace liên kết bằng context/links |
+| Trace | Admission trace, worker trace linked via context/links |
 | Log | Job started, step failed, artifact upload errors |
-| Audit | Ai tạo/hủy/download job, ai thực hiện tác vụ nhạy cảm |
+| Audit | Who created/cancelled/downloaded the job, who performed sensitive actions |
 | Domain status | `jobId`, progress, final outcome, retention |
 
-**Không giữ một trace mở nhiều giờ chỉ để diễn tả job đã kéo dài**; có thể dùng separate traces/spans và span links/correlation ID. Trace structure cụ thể phụ thuộc sampling và instrumentation.
+**Do not keep a single trace open for hours just to depict a long-running job**; separate traces/spans and span links/correlation IDs can be used. Specific trace structure depends on sampling and instrumentation.
 
-## 30. Queue, outbox và correlation qua ranh giới bất đồng bộ
+## 30. Queues, Outbox, and Correlation Across Async Boundaries
 
-Một queue message nên mang **business identifiers** và, khi an toàn, propagation context:
+A queue message should carry **business identifiers** and, when safe, propagation context:
 
 ```json
 {
@@ -848,56 +848,56 @@ Một queue message nên mang **business identifiers** và, khi an toàn, propag
 }
 ```
 
-Bản ghi chỉ minh họa; không nên đưa sensitive tokens/PII vào queue chỉ vì trace.
+This record is illustrative only; sensitive tokens/PII should not be placed on a queue solely for tracing.
 
-### Một event, nhiều deliveries
+### One Event, Multiple Deliveries
 
 ```text
 Logical event: evt_71
   delivery attempt 1: del_A, trace_T1 -> timeout
   delivery attempt 2: del_B, trace_T2 -> 200 ACK
-  delivery attempt 3: (không cần nếu đã ACK)
+  delivery attempt 3: (unnecessary once ACKed)
 ```
 
-- **Delivery metric** có thể đếm 2 attempts.
-- **Event business count** đếm một event occurrence.
-- **Audit** của consumer nên phản ánh một business effect nếu đã dedupe.
-- **Logs/traces** có thể có hai lần gửi với contexts khác.
-- Dùng event ID để inbox dedupe; delivery ID để debug từng lần.
+- **Delivery metrics** may count 2 attempts.
+- **Business event count** counts one event occurrence.
+- **Consumer audit** should reflect one business effect once deduplicated.
+- **Logs/traces** may have two deliveries with different contexts.
+- Use event ID for inbox deduplication; delivery ID for debugging each attempt.
 
-Nếu webhook consumer trả ACK trước khi commit inbox rồi crash, có thể mất effect; nếu commit rồi ACK mất, provider retry sẽ giao lại. **At-least-once delivery cần consumer idempotency**.
+If a webhook consumer returns ACK before committing to its inbox and then crashes, an effect can be lost; if it commits and the ACK is lost, the provider retries and redelivers. **At-least-once delivery requires consumer idempotency.**
 
-## 31. Retry, idempotency và metric nào phải đếm?
+## 31. Retries, Idempotency, and Which Metrics to Count
 
-Giả sử:
+Suppose:
 
 ```text
-Attempt 1: req_A -> timeout, order đã commit
+Attempt 1: req_A -> timeout, order committed
 Attempt 2: req_B -> replay stored result 201
-Attempt 3: req_C -> không cần
+Attempt 3: req_C -> unnecessary
 ```
 
-Các bộ đếm hữu ích:
+Useful counters:
 
-| Counter | Giá trị đúng trong ví dụ | Lưu ý |
+| Counter | Correct value in example | Notes |
 |---|---:|---|
-| HTTP attempts | 2 | Bao gồm retry |
-| Client retries | 1 | Cần biết retry owner |
-| Idempotency replay | 1 | Server không tạo effect mới |
-| Orders created | 1 | Lấy từ commit nghiệp vụ |
-| Committed create audit | 1 | Không đếm replay như create mới |
-| Timeout responses | Tùy điểm đo | Client timeout không nhất thiết server gửi 504 |
-| Distinct traces | Có thể 1 hoặc 2 | Không dùng trace count làm requests metric |
+| HTTP attempts | 2 | Includes retries |
+| Client retries | 1 | Need to know retry owner |
+| Idempotency replay | 1 | Server did not create a new effect |
+| Orders created | 1 | Derived from business commit |
+| Committed create audit | 1 | Do not count replay as a new creation |
+| Timeout responses | Depends on measurement point | Client timeout does not necessarily mean server sent 504 |
+| Distinct traces | May be 1 or 2 | Do not use trace count as a request metric |
 
-Nếu implementation tăng `orders_created_total` **trong HTTP handler trước commit**, nó có thể đếm operation bị rollback. Với metric nghiệp vụ cần định nghĩa **điểm ghi sau commit** hoặc dùng ledger/outbox để phát counter đã dedupe phù hợp.
+If an implementation increments `orders_created_total` **in the HTTP handler before commit**, it can count rolled-back operations. Business metrics need a **post-commit recording point** or use a ledger/outbox to emit properly deduplicated counters.
 
-### Một cảnh báo với metrics và restart
+### A Caveat About Metrics and Restarts
 
-Counters có thể được phát lại/đọc sai nếu service restart hoặc exporter retry. Muốn **đối soát tài chính chính xác**, không dựa chỉ trên metric counter; dùng domain ledger/audit/transaction records làm nguồn dữ liệu đáng tin.
+Counters can be re-emitted or misread if a service restarts or an exporter retries. For **accurate financial reconciliation**, do not rely solely on metric counters; use the domain ledger/audit/transaction records as the trustworthy data source.
 
-## 32. HTTP status codes và business outcomes cần hai góc nhìn
+## 32. HTTP Status Codes and Business Outcomes Need Two Perspectives
 
-Một response có thể có `HTTP 200` nhưng chứa:
+A response can have `HTTP 200` yet contain:
 
 ```json
 {
@@ -909,9 +909,9 @@ Một response có thể có `HTTP 200` nhưng chứa:
 }
 ```
 
-Đây là **hợp đồng JSON batch minh họa**, không phải HTTP status thực cho từng request con.
+This is an **illustrative batch JSON contract**, not an actual HTTP status per sub-request.
 
-Metric `http.server.requests{status=200}` chỉ nói batch envelope xử lý thành công theo HTTP. Để biết chất lượng nghiệp vụ còn cần:
+Metric `http.server.requests{status=200}` only says the batch envelope succeeded at the HTTP level. To know business quality, you also need:
 
 ```text
 batch_items_succeeded_total
@@ -920,111 +920,111 @@ batch_items_unknown_total
 batch_partial_result_total
 ```
 
-Audit `ORDER_CANCELLED` chỉ nên ghi cho item thật sự commit. Nếu một item `UNKNOWN` là refund gửi tới PSP, audit cần trạng thái đối soát chứ không ghi refund thất bại chắc chắn.
+Audit `ORDER_CANCELLED` should only be written for items that truly committed. If an `UNKNOWN` item is a refund sent to a PSP, the audit record needs a reconciliation state rather than recording the refund as definitively failed.
 
-**Ranh giới đo cần được ghi trong metric definition**, để dashboard không đưa ra tỷ lệ thành công 100% khi client nhận nhiều lỗi trong body.
+**Measurement boundaries must be documented in the metric definition**, so dashboards do not report a 100% success rate when clients receive multiple errors in the body.
 
-## 33. Rate limiting: 429 là một tín hiệu, không phải toàn bộ sức khỏe hệ thống
+## 33. Rate Limiting: 429 Is One Signal, Not Overall System Health
 
-Một API nhận `429 Too Many Requests` có thể vì:
+An API receives `429 Too Many Requests` possibly because:
 
-- Caller vượt quota công bố.
-- Quota work units thay vì request count.
-- Hết concurrency slot theo tenant.
-- Hệ thống thực hiện load shedding để bảo vệ capacity.
+- Caller exceeded published quota.
+- Work-unit quota rather than request count.
+- Per-tenant concurrency slots exhausted.
+- System performing load shedding to protect capacity.
 
-Còn `503 Service Unavailable` có thể do dependency hoặc service quá tải tạm thời.
+Meanwhile, `503 Service Unavailable` may be caused by a dependency or temporary service overload.
 
-Quan sát nên có:
+Signals to have:
 
-| Tín hiệu | Điều đo |
+| Signal | What it measures |
 |---|---|
-| `api_rate_limit_rejected_total` | Số request bị chặn theo policy |
-| `api_work_budget_rejected_total` | Chi phí quá budget |
-| `api_inflight_requests` | Concurrency thực |
-| `api_queue_wait_seconds` | Độ trễ chờ |
+| `api_rate_limit_rejected_total` | Requests blocked by policy |
+| `api_work_budget_rejected_total` | Cost exceeded budget |
+| `api_inflight_requests` | Actual concurrency |
+| `api_queue_wait_seconds` | Wait latency |
 | `dependency_error_total` | Downstream failures |
-| `retry_attempts_total` | Tải retry khuếch đại |
-| `client_visible_429_total` | Tác động tới caller |
-| `client_visible_503_total` | Sự cố capacity |
+| `retry_attempts_total` | Retry amplification load |
+| `client_visible_429_total` | Impact on callers |
+| `client_visible_503_total` | Capacity incidents |
 
-Log/trace giúp tìm request cụ thể; metric cho biết tỷ lệ 429 theo **route/tier/version**. Audit chỉ cần được dùng nếu quota policy changes hoặc administrative actions có ý nghĩa kiểm toán.
+Logs/traces help find specific requests; metrics show the 429 rate by **route/tier/version**. Audits are only needed if quota policy changes or administrative actions carry audit significance.
 
-**Không log raw token hay toàn bộ quota state của tenant khác trong lỗi công khai.**
+**Do not log raw tokens or another tenant's full quota state in public errors.**
 
-## 34. Security observability và audit là các mục tiêu liên quan nhưng khác nhau
+## 34. Security Observability and Audit Are Related Goals, Yet Distinct
 
-Khi phát hiện một user cố đọc đơn ngoài tenant, cần:
+When detecting a user attempting to read an order outside their tenant, you need:
 
-- **Authorization decision event**: hành động, resource scope, actor, DENY, policy/version.
-- **Security metric**: tỷ lệ `authorization_denied_total` theo route và lý do low-cardinality.
-- **Security log**: ngữ cảnh request, nguồn, anomaly signals sau redaction.
-- **Trace**: nếu sampled, xem đường request tới policy engine.
-- **Audit**: lưu denied action theo mức cần cho điều tra/chính sách.
+- **Authorization decision event**: action, resource scope, actor, DENY, policy/version.
+- **Security metric**: `authorization_denied_total` rate by route and low-cardinality reason.
+- **Security log**: request context, source, anomaly signals after redaction.
+- **Trace**: if sampled, inspect the request path to the policy engine.
+- **Audit**: store denied actions to the extent required for investigation/policy.
 
-Không nên trả về response cho caller chứa thông tin “đơn này thuộc tenant B” nếu policy yêu cầu che sự tồn tại. **Telemetry nội bộ cũng cần tách quyền truy cập**: audit record có thể chứa actor/resource pseudonym nhưng không được trở thành công cụ xem dữ liệu khách hàng ngoài quyền.
+Do not return a response to the caller containing information like "this order belongs to tenant B" if policy requires hiding existence. **Internal telemetry also requires separated access permissions**: audit records may contain actor/resource pseudonyms, but must not become a tool for viewing customer data without authorization.
 
-### Cẩn trọng với `403` và `404`
+### Caution with `403` and `404`
 
-Một API có thể cố ý trả `404 RESOURCE_UNAVAILABLE` cho đối tượng tồn tại nhưng caller không có quyền. Security/audit nội bộ vẫn có thể ghi `DENIED` sau khi kiểm tra, nhưng **không phải mọi người đọc log đều được quyền thấy existence của resource ấy**.
+An API may intentionally return `404 RESOURCE_UNAVAILABLE` for an existing object that the caller lacks permission to access. Internal security/audit may still record `DENIED` after checking, but **not everyone reading logs should be allowed to see that the resource exists**.
 
-## 35. Một runbook thực tế: người dùng báo “POST bị timeout”
+## 35. Practical Runbook: User Reports "POST Timed Out"
 
-Quy trình:
+Procedure:
 
-1. **Xác minh phạm vi:** request ID/operation ID, approximate time, API version, tenant scope, không yêu cầu gửi access token.
-2. **Metric:** xem rate 5xx/504, p95/p99, upstream timeouts, retry attempts, dependency saturation.
-3. **Log:** tìm request summary theo request ID trong khoảng thời gian/retention.
-4. **Trace:** tìm trace ID nếu còn, xem gateway, auth, DB commit, downstream calls.
-5. **Domain status:** xác minh order/payment operation thật sự có commit không.
-6. **Audit:** đối chiếu action đã cam kết, actor, tenant, operation ID và outcome.
-7. **Idempotency:** kiểm tra replay/mismatch/in-progress với công cụ được phân quyền.
-8. **Đối soát external provider:** nếu payment outcome UNKNOWN, chờ reconciliation thay vì tạo capture mới.
-9. **Hỗ trợ client:** hướng dẫn retry cùng key hoặc GET operation status theo API contract.
-10. **Hậu kiểm:** sửa lỗi kỹ thuật và bổ sung metric/test/tài liệu ngăn tái diễn.
+1. **Verify scope:** request ID/operation ID, approximate time, API version, tenant scope; do not ask for access tokens.
+2. **Metrics:** check 5xx/504 rates, p95/p99, upstream timeouts, retry attempts, dependency saturation.
+3. **Logs:** find the request summary by request ID within the time window/retention.
+4. **Traces:** look up the trace ID if retained; inspect gateway, auth, DB commit, downstream calls.
+5. **Domain status:** verify whether the order/payment operation actually committed.
+6. **Audit:** cross-check committed action, actor, tenant, operation ID, and outcome.
+7. **Idempotency:** check replay/mismatch/in-progress using authorized tools.
+8. **External provider reconciliation:** if payment outcome is UNKNOWN, wait for reconciliation instead of creating a new capture.
+9. **Client support:** guide them to retry with the same key or GET operation status per the API contract.
+10. **Post-incident review:** fix technical bugs and add metrics/tests/documentation to prevent recurrence.
 
-**Đừng kết luận “chưa tạo đơn” chỉ vì không tìm thấy trace sampled**. Và đừng truy cập audit data rộng hơn mức cần thiết cho incident.
+**Do not conclude "no order was created" simply because a sampled trace was not found.** And do not access audit data more broadly than needed for the incident.
 
-### Luồng quyết định khi không có trace
+### Decision Flow When No Trace Exists
 
 ```mermaid
 flowchart TD
   A["Client reports timeout"] --> B["Search request summary logs"]
   B --> C{"Found matching trace ID?"}
-  C -->|Có| D["Inspect spans/dependencies"]
-  C -->|Không| E["Trace may be sampled/missing"]
+  C -->|Yes| D["Inspect spans/dependencies"]
+  C -->|No| E["Trace may be sampled/missing"]
   D --> F["Check canonical domain outcome"]
   E --> F
   F --> G{"Operation committed?"}
-  G -->|Có| H["Return/replay existing result"]
-  G -->|Không| I["Confirm known failure and recovery"]
-  G -->|Chưa rõ| J["Reconcile external effect; avoid new intent"]
+  G -->|Yes| H["Return/replay existing result"]
+  G -->|No| I["Confirm known failure and recovery"]
+  G -->|Uncertain| J["Reconcile external effect; avoid new intent"]
   H --> K["Compare audit and metrics"]
   I --> K
   J --> K
 ```
 
-## 36. Một runbook khác: p99 latency tăng nhưng 5xx không tăng
+## 36. Another Runbook: p99 Latency Increases While 5xx Does Not
 
-Điều tra:
+Investigation:
 
-- Xem latency histogram theo endpoint, version và client tier (low cardinality).
-- Kiểm tra DB pool, queue wait, CPU, memory, GC và network.
-- Tìm sampled slow traces, so critical path giữa before/after deployment.
-- Kiểm tra `GET` chậm do pagination `OFFSET` lớn hay filter/index thay đổi.
-- Xem có retry trong SDK làm client-perceived latency tăng mà server latency giữ nguyên không.
-- Kiểm tra cache hit rate/freshness và batch fan-out.
-- So số HTTP requests với **item work units**.
-- Kiểm tra các thay đổi feature flags/deployments tương ứng thời điểm.
-- Đánh giá error budget/SLO và cân nhắc rollback khi dữ liệu vẫn tương thích.
+- Check latency histograms by endpoint, version, and client tier (low cardinality).
+- Check DB pool, queue wait, CPU, memory, GC, and network.
+- Find sampled slow traces, compare critical paths before/after deployment.
+- Check whether `GET` is slow due to large `OFFSET` pagination or filter/index changes.
+- Check whether SDK retries increased client-perceived latency while server latency stayed unchanged.
+- Check cache hit rate/freshness and batch fan-out.
+- Compare HTTP request count against **item work units**.
+- Check feature flag/deployment changes around that time.
+- Evaluate error budget/SLO and consider rollback while data remains compatible.
 
-Không dùng audit logs để đếm p99; audit phù hợp khi thay đổi cấu hình/query permissions hoặc operation đặc biệt cần truy cứu.
+Do not use audit logs to calculate p99; audits are appropriate for configuration/permission query changes or special accountable operations.
 
-## 37. Định nghĩa sự kiện nhất quán trước khi vẽ dashboard
+## 37. Define Events Consistently Before Drawing Dashboards
 
-Nếu đội A dùng `requests_total` đếm mọi HTTP attempt, đội B dùng `operations_total` đếm business commits, dashboard gộp hai số và suy “success rate”, kết luận có thể sai.
+If Team A uses `requests_total` to count every HTTP attempt and Team B uses `operations_total` to count business commits, and a dashboard divides/combines the two to infer "success rate," conclusions will be wrong.
 
-Nên có **metric/log/audit dictionary**:
+Maintain a **metric/log/audit dictionary**:
 
 ```text
 Metric: api_http_requests_total
@@ -1053,75 +1053,75 @@ Dedupe: unique auditEventId / business operation
 Retention/access: per approved audit policy
 ```
 
-**Tên metric không đủ**, phải định nghĩa đơn vị, ranh giới, loại trừ và cách tránh double-counting.
+**Metric names are not enough**; units, boundaries, exclusions, and ways to avoid double-counting must be defined.
 
-## 38. Log/metric/trace/audit phải cùng xử lý versioning
+## 38. Logs, Metrics, Traces, and Audits Must Handle Versioning Together
 
-API v1/v2 có thể trả representation khác nhau nhưng dùng cùng domain operation. Instrumentation cần:
+API v1/v2 may return different representations while using the same domain operation. Instrumentation must:
 
-- Tag `api.version` với cardinality thấp.
-- Không lưu full route path hay PII trong metric labels.
-- Giữ correlation qua API adapters và domain.
-- Định nghĩa business effect count **xuyên versions** theo unique operation.
-- Audit actor/action/resource theo **ý nghĩa nghiệp vụ**, không phụ thuộc serializer v1/v2.
-- Khi audit schema cần đổi, có version và cơ chế đọc lịch sử.
-- Thay đổi error code/status phải được phản ánh trong dashboard và alert policy.
-- Khi v2 tạo async job, phân biệt HTTP admission metrics với job completion metrics.
+- Tag `api.version` with low cardinality.
+- Avoid storing full route paths or PII in metric labels.
+- Preserve correlation across API adapters and domain logic.
+- Define business effect counts **across versions** per unique operation.
+- Audit actor/action/resource by **business semantics**, independent of v1/v2 serializers.
+- When an audit schema must change, version it and support reading historical records.
+- Reflect changes in error codes/statuses in dashboards and alert policies.
+- When v2 creates an async job, distinguish HTTP admission metrics from job completion metrics.
 
-### Sự cố versioning ẩn
+### Hidden Versioning Issue
 
-Nếu controller v2 trả `202 Accepted` cho job và metric chung vẫn gắn `outcome=success` khi chưa hoàn tất, dashboard sẽ báo “100% exports succeeded”. Cần metric riêng cho **jobs completed/failed**, và audit theo hành động tạo/hủy/export.
+If a v2 controller returns `202 Accepted` for a job and a shared metric still tags `outcome=success` before completion, the dashboard will report "100% exports succeeded." Separate metrics for **jobs completed/failed** and audits for creation/cancellation/export actions are needed.
 
-## 39. Kiểm thử instrumentation: không chỉ test response
+## 39. Testing Instrumentation: Do Not Test Only Responses
 
-Một ma trận:
+A test matrix:
 
-| Tình huống | Log | Metric | Trace | Audit |
+| Scenario | Log | Metric | Trace | Audit |
 |---|---|---|---|---|
-| GET hợp lệ thành công | Summary tối thiểu | Request success + latency | Request/dependency spans nếu sampled | Thường không cần business audit, tùy policy |
-| POST tạo đơn commit | Correlation log | HTTP + orders_created | Spans tới DB/outbox | Một committed action |
-| POST response mất rồi retry | Hai attempts | Retry/replay counts | Hai traces hoặc linked spans | Không thêm committed create |
-| POST validation 422 | Input code không raw body | 4xx class/count | Error context nếu sampled | Thường không cần committed audit |
-| Authz DENY tài nguyên nhạy cảm | Security log đã redact | Deny counter | Policy span nếu sampled | Denied action theo policy |
-| PSP timeout, outcome unknown | Upstream timeout log | Dependency timeout counter | Slow/failed dependency span | PENDING_RECONCILIATION |
-| Batch 200 nhưng 1 item fail | Summary + per-item sanitized error | Outer 200 + item fail count | Fan-out spans | Chỉ item commit có audit |
-| Webhook retry 2 lần | 2 delivery logs | 2 attempts + 1 logical event | 2 attempts traces | 1 effect nếu consumer dedupe |
-| Job 202 rồi hoàn tất | Admission/worker logs | HTTP 202 + completed job | Admission + worker traces | Tạo job và tác động nghiệp vụ theo policy |
-| Collector/tracing backend outage | Instrumentation error counters | Telemetry dropped rate | Có thể thiếu spans | Audit vẫn phải bảo đảm theo chính sách |
-| Audit outbox relay retry | Relay attempts logs | Delivery retry count | Relay trace | Không tạo event có nghĩa trùng |
-| Audit storage lỗi | Error/alert theo mức nhạy cảm | Audit backlog/failed counters | Ingestion trace nếu có | Policy rõ fail-closed/queue/recovery |
+| Valid GET succeeds | Minimal summary | Request success + latency | Request/dependency spans if sampled | Usually no business audit needed, per policy |
+| POST create order commits | Correlation log | HTTP + `orders_created` | Spans to DB/outbox | One committed action |
+| POST response lost then retried | Two attempts | Retry/replay counts | Two traces or linked spans | No additional committed create |
+| POST validation 422 | Input code, no raw body | 4xx class/count | Error context if sampled | Usually no committed audit needed |
+| Authz DENY on sensitive resource | Redacted security log | Deny counter | Policy span if sampled | Denied action per policy |
+| PSP timeout, outcome unknown | Upstream timeout log | Dependency timeout counter | Slow/failed dependency span | `PENDING_RECONCILIATION` |
+| Batch 200 with 1 item failure | Summary + sanitized per-item error | Outer 200 + item fail count | Fan-out spans | Audit only for committed items |
+| Webhook retried twice | 2 delivery logs | 2 attempts + 1 logical event | 2 attempt traces | 1 effect if consumer deduplicates |
+| Job 202 then completes | Admission/worker logs | HTTP 202 + completed job | Admission + worker traces | Job creation and business impact per policy |
+| Collector/tracing backend outage | Instrumentation error counters | Telemetry dropped rate | Spans may be missing | Audit must still be guaranteed per policy |
+| Audit outbox relay retry | Relay attempt logs | Delivery retry count | Relay trace | Must not create semantically duplicate events |
+| Audit storage failure | Error/alert by sensitivity | Audit backlog/failed counters | Ingestion trace if available | Clear fail-closed/queue/recovery policy |
 
-### Test thiếu telemetry
+### Testing Missing Telemetry
 
-Chủ động làm collector/network mất kết nối để biết:
+Deliberately disconnect the collector/network to verify:
 
-- Request còn phục vụ được không?
-- Logs/traces/metrics bị mất trong phạm vi nào và có metric dropped không?
-- Audit bắt buộc vẫn durable không?
-- Audit buffer/outbox có tràn không, giới hạn backlog và cách khôi phục?
-- Có phản hồi sai “business committed” khi audit required record không được ghi không?
+- Can requests still be served?
+- To what extent are logs/traces/metrics lost, and is there a dropped metric?
+- Do mandatory audits remain durable?
+- Does the audit buffer/outbox overflow, what are backlog limits, and how does it recover?
+- Does the system falsely report "business committed" when a required audit record was not written?
 
-Không được tự suy **“mọi telemetry fail thì fail-closed”**. Với log/tracing có thể degraded để giữ availability; với audit hành động nhạy cảm, mức fail-closed/queue được quyết định theo mục tiêu an toàn và hợp đồng.
+Never assume **"any telemetry failure should fail-closed."** Logs/tracing may degrade to preserve availability; for sensitive-action audits, fail-closed/queuing behavior is decided by safety objectives and contracts.
 
-## 40. Kiểm soát missing data: không có record không chứng minh không có hành động
+## 40. Controlling Missing Data: Absence of a Record Does Not Prove Absence of an Action
 
-Có thể không tìm thấy log/trace vì:
+Logs/traces may not be found due to:
 
-- Sampling hoặc log level.
-- Collector mất kết nối, queue quá tải.
-- Clock skew làm lọc sai khoảng thời gian.
-- Retention đã hết.
-- Service crash trước flush.
-- Request đi qua instance chưa instrument.
-- Correlation ID bị mất khi qua queue/webhook.
-- Access permission không cho xem dữ liệu cần thiết.
-- Dữ liệu được lưu ở environment hoặc region khác.
+- Sampling or log level.
+- Collector disconnected, queue overloaded.
+- Clock skew filtering the wrong time range.
+- Retention expired.
+- Service crashed before flushing.
+- Request routed through an uninstrumented instance.
+- Correlation ID lost across a queue/webhook.
+- Access permissions disallow viewing the required data.
+- Data stored in another environment or region.
 
-Với audit **được thiết kế để đầy đủ**, sự vắng mặt một record phải được điều tra bằng **reconciliation, monitoring của audit pipeline và nguồn sự thật domain**, không tự kết luận hành động không xảy ra.
+For audits **designed to be complete**, a missing record must be investigated via **reconciliation, audit pipeline monitoring, and the domain source of truth**, rather than assuming the action never occurred.
 
-### Completeness metric
+### Completeness Metric
 
-Có thể đối chiếu:
+One can reconcile:
 
 ```text
 Committed orders in canonical ledger during window: 10,000
@@ -1129,36 +1129,36 @@ Distinct ORDER_CREATED committed audit events:       9,999
 Gap: 1 operation needs investigation
 ```
 
-Phép so sánh phải cùng window/tenant/event semantics, xử lý delivery lag, dedupe và late events trước khi kết luận thiếu. **Metric là tín hiệu cảnh báo; nguồn đối soát chi tiết vẫn là transaction/audit records**.
+Comparisons must align windows/tenants/event semantics, accounting for delivery lag, deduplication, and late events before concluding data is missing. **Metrics are alert signals; the detailed reconciliation source remains transaction/audit records.**
 
-## 41. Performance và chi phí quan sát
+## 41. Performance and Observability Cost
 
-Instrumentation cũng tiêu tốn tài nguyên:
+Instrumentation also consumes resources:
 
-- Log serialization và format.
+- Log serialization and formatting.
 - Exporter batch buffers/memory/network.
 - Trace span allocation/sampling.
-- Metric label cardinality và histogram buckets.
-- Audit writes và outbox relay.
-- Truy vấn tìm kiếm log/trace, retention dài.
-- Alert fatigue khi quá nhiều cảnh báo vô nghĩa.
+- Metric label cardinality and histogram buckets.
+- Audit writes and outbox relays.
+- Log/trace search queries, long retention.
+- Alert fatigue from too many meaningless alerts.
 
-### Nguyên tắc điều tiết
+### Moderation Principles
 
-1. Không bật DEBUG full payload ở production vô thời hạn.
-2. Ưu tiên structured fields cần thiết và hạn chế high-cardinality.
-3. Dùng sampling có mục đích cho trace, **không sampling audit bắt buộc**.
-4. Dùng bounded queues, backpressure và dropped telemetry counters.
-5. Tách audit durability khỏi trace collector best-effort.
-6. Tính chi phí tracing/metrics vào capacity plans và load tests.
-7. Đo overhead trước/sau instrumentation, đặc biệt ở hot paths.
-8. Tối ưu dashboard query và storage retention.
+1. Do not leave DEBUG full-payload logging enabled in production indefinitely.
+2. Prefer necessary structured fields and limit high cardinality.
+3. Use purposeful sampling for traces; **do not sample mandatory audits**.
+4. Use bounded queues, backpressure, and dropped telemetry counters.
+5. Separate audit durability from best-effort trace collectors.
+6. Include tracing/metrics overhead in capacity plans and load tests.
+7. Measure overhead before/after instrumentation, especially on hot paths.
+8. Optimize dashboard queries and storage retention.
 
-**Một hệ thống quan sát giúp vận hành nhưng tự gây quá tải hoặc lộ dữ liệu là thiết kế chưa đạt.**
+**An observability system that helps operations yet causes overload or leaks data is an inadequate design.**
 
-## 42. Privacy by design khi ghi nhật ký truy cập
+## 42. Privacy by Design in Access Logging
 
-Ví dụ sai:
+Bad example:
 
 ```json
 {
@@ -1169,7 +1169,7 @@ Ví dụ sai:
 }
 ```
 
-Ví dụ tốt hơn:
+Better example:
 
 ```json
 {
@@ -1186,146 +1186,146 @@ Ví dụ tốt hơn:
 }
 ```
 
-Đừng ghi access token, payment number, shipping address hoặc email chỉ để debug. Nếu điều tra cần định danh một bản ghi, dùng **reference có kiểm soát**, tra cứu trên hệ thống phân quyền phù hợp và audit việc truy cập.
+Do not log access tokens, payment numbers, shipping addresses, or emails just for debugging. If an investigation needs to identify a record, use a **controlled reference**, look it up on an appropriately authorized system, and audit the access.
 
-**Không có một quy tắc “log mọi request là hợp pháp” cho mọi môi trường.** Hãy xác định mục đích, data minimization, retention và quyền truy cập.
+**There is no rule saying "logging every request is legal" in every environment.** Define purpose, data minimization, retention, and access controls.
 
-## 43. Các anti-pattern thường gặp
+## 43. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Coi log = audit | Thiếu completeness/integrity/actor | Durable audit trail riêng |
-| Dùng metric để điều tra một request ID | Không có chi tiết per-request | Logs/traces theo correlation |
-| Dùng trace làm nguồn xác nhận thanh toán | Sampling, mất spans | Domain ledger + audit |
-| Đếm HTTP 201 là số đơn mới | Replay idempotency làm đếm trùng | Committed business operation metric |
-| Dùng raw URL làm metric label | Cardinality và lộ ID | Route template |
-| Đưa Idempotency-Key vào label | Cardinality/PII | Low-cardinality reason/action |
-| Ghi toàn bộ body/headers | Secrets, chi phí, vi phạm privacy | Allowlist/redaction |
-| Dùng traceparent làm user identity | Spoofing/correlation poisoning | Auth actor độc lập |
-| Không truyền context qua queue | Trace đứt | Propagate/link an toàn |
-| Root HTTP 202 gắn job completed | Sai SLA tác vụ dài | Job completion metrics riêng |
-| Audit “committed” trước DB commit | Ghi sai sự thật | Transactional outbox |
-| Ghi audit qua HTTP call sau commit | Crash gây thiếu record | Cùng transaction/outbox |
-| Hash chain không có anchor | Có thể viết lại cả chain | Trusted anchor/key governance |
-| Sampler bỏ trace rồi kết luận không có request | Kết luận sai | Đối chiếu logs/metrics/domain |
-| Chỉ đo avg latency | Che p99 chậm | Histograms và percentiles |
-| Trung bình cộng p95 từng instance | Sai phân phối toàn hệ thống | Merge histograms đúng |
-| Thay tên error code mà không cập nhật alert | Dashboard mất tín hiệu | Stable code dictionary/versioning |
-| Không tách quyền xem audit với logs | Rò sensitive action/history | RBAC/ABAC, access audit |
-| Audit không retention policy | Giữ dư hoặc xóa thiếu | Governance theo nghĩa vụ |
-| Khi collector down, bỏ luôn audit | Mất bằng chứng | Durable audit pipeline độc lập |
-| Mọi `404` ghi ERROR và alert | Noise/alert fatigue | Severity policy + error budgets |
+| Treating logs = audits | Lacks completeness/integrity/actor | Separate durable audit trail |
+| Using metrics to debug a single request ID | No per-request detail | Correlated logs/traces |
+| Using traces as proof of payment | Sampling, dropped spans | Domain ledger + audit |
+| Counting HTTP 201s as new orders | Idempotency replay double-counts | Committed business operation metric |
+| Using raw URLs as metric labels | Cardinality and ID leakage | Route templates |
+| Putting `Idempotency-Key` in labels | Cardinality/PII | Low-cardinality reason/action |
+| Logging full bodies/headers | Secrets, cost, privacy violations | Allowlist/redaction |
+| Using `traceparent` as user identity | Spoofing/correlation poisoning | Independent auth actor |
+| Not propagating context across queues | Broken traces | Safe propagation/links |
+| Attaching HTTP 202 root to job completed | Wrong SLA for long tasks | Separate job completion metrics |
+| Writing "committed" audit before DB commit | False record | Transactional outbox |
+| Writing audit via HTTP call after commit | Crash causes missing record | Same transaction/outbox |
+| Hash chain without an anchor | Entire chain can be rewritten | Trusted anchor/key governance |
+| Sampler drops trace, concluding no request | Wrong conclusion | Cross-check logs/metrics/domain |
+| Measuring only avg latency | Hides slow p99 | Histograms and percentiles |
+| Averaging per-instance p95s | Distorts system-wide distribution | Merge histograms properly |
+| Renaming error codes without updating alerts | Dashboards lose signal | Stable code dictionary/versioning |
+| Not separating audit view permissions from logs | Leaks sensitive action/history | RBAC/ABAC, access audit |
+| Audits with no retention policy | Over-retention or missing deletion | Obligation-based governance |
+| Dropping audits when collector goes down | Loss of evidence | Independent durable audit pipeline |
+| Logging every `404` as ERROR and alerting | Noise/alert fatigue | Severity policy + error budgets |
 
-## 44. Bài tập tình huống
+## 44. Case Exercises
 
-Cho tình huống Orders API với `POST /v1/orders`, Orders service, Payment service, DB và webhook worker. Hệ thống có HTTP request logs, metric store, traces được sampling, và audit outbox giao về kho audit.
+Consider an Orders API scenario with `POST /v1/orders`, Orders service, Payment service, DB, and a webhook worker. The system has HTTP request logs, a metric store, sampled traces, and an audit outbox delivering to an audit store.
 
-**Câu 1.** Người vận hành muốn xem p95 latency và tỷ lệ `5xx` tăng từ mấy giờ. Nên bắt đầu bằng nguồn nào?
+**Question 1.** Operations wants to see at what hour p95 latency and the `5xx` rate started rising. Which source should they start with?
 
-**Câu 2.** Một đối tác đưa `trace_id` và muốn biết request đi qua những service nào. Nguồn nào trả lời tốt nhất?
+**Question 2.** A partner provides a `trace_id` and wants to know which services the request passed through. Which source answers best?
 
-**Câu 3.** Đơn `ord_2048` bị hủy trái phép. Để biết ai, lúc nào, dựa trên quyền nào và có commit không, cần gì?
+**Question 3.** Order `ord_2048` was cancelled without authorization. To know who did it, when, under what permissions, and whether it committed, what is needed?
 
-**Câu 4.** Log có dòng `"order cancelled"`, có thể coi là bằng chứng duy nhất rằng transaction commit không?
+**Question 4.** A log has the line `"order cancelled"`; can it be treated as sole proof that the transaction committed?
 
-**Câu 5.** Metrics đếm 10.000 responses 201, trong đó 500 là idempotency replay. Có thể suy 10.000 đơn đã được tạo không?
+**Question 5.** Metrics count 10,000 `201` responses, of which 500 are idempotency replays. Can we infer 10,000 orders were created?
 
-**Câu 6.** Client timeout một POST; không tìm thấy trace do head sampling chỉ giữ 1%. Có thể nói request chưa tới API không?
+**Question 6.** A client times out on a POST; no trace is found because head sampling retains only 1%. Can we say the request never reached the API?
 
-**Câu 7.** Một metric gắn label `order_id` cho mỗi HTTP request. Rủi ro gì?
+**Question 7.** A metric attaches an `order_id` label to every HTTP request. What is the risk?
 
-**Câu 8.** Hai instance có p95 là 100 ms và 400 ms. Có được lấy trung bình 250 ms làm p95 của toàn API không?
+**Question 8.** Two instances have p95s of 100 ms and 400 ms. Can we take the average 250 ms as the API-wide p95?
 
-**Câu 9.** Trace cho thấy Orders API mất 900 ms, Payment span mất 820 ms. Có thể nói payment là điểm nghi ngờ chậm không?
+**Question 9.** A trace shows Orders API took 900 ms and the Payment span took 820 ms. Can we say payment is the prime suspect for slowness?
 
-**Câu 10.** Khi POST timeout sau DB commit, client retry cùng key. Metric HTTP attempts và audit ORDER_CREATED nên đếm thế nào?
+**Question 10.** When POST times out after DB commit, the client retries with the same key. How should HTTP attempts metrics and `ORDER_CREATED` audits be counted?
 
-**Câu 11.** `traceparent` do client gửi có thể được dùng làm bằng chứng caller thuộc tenant A không?
+**Question 11.** Can client-sent `traceparent` be used as proof that the caller belongs to tenant A?
 
-**Câu 12.** Webhook `evt_71` retry hai lần do ACK mất. Nên đếm bao nhiêu business events và bao nhiêu delivery attempts?
+**Question 12.** Webhook `evt_71` retries twice due to a lost ACK. How many business events and how many delivery attempts should be counted?
 
-**Câu 13.** Service ghi audit event bằng HTTP call **sau** khi commit order. App crash giữa hai lệnh. Rủi ro nào xuất hiện?
+**Question 13.** The service writes an audit event via an HTTP call **after** committing the order. The app crashes between the two calls. What risk arises?
 
-**Câu 14.** Một audit store chỉ dùng hash chain nhưng không anchor ngoài và admin có thể sửa mọi record. Đã chống sửa được chưa?
+**Question 14.** An audit store only uses a hash chain with no external anchor, and an admin can modify any record. Is it tamper-resistant?
 
-**Câu 15.** Audit ghi `ORDER_CANCELLED` trước khi transaction bắt đầu, nhưng transaction rollback. Lỗi gì?
+**Question 15.** Audit writes `ORDER_CANCELLED` before the transaction starts, then the transaction rolls back. What error is this?
 
-**Câu 16.** `POST /export-jobs` trả 202 trong 20 ms, job chạy 15 phút. HTTP latency metric có thể đại diện thời gian hoàn tất export không?
+**Question 16.** `POST /export-jobs` returns 202 in 20 ms; the job runs for 15 minutes. Can the HTTP latency metric represent export completion time?
 
-**Câu 17.** API trả HTTP 200 cho batch có 2 item lỗi. Metric `http_2xx_total` có đo đầy đủ business success không?
+**Question 17.** The API returns HTTP 200 for a batch with 2 failed items. Does `http_2xx_total` fully measure business success?
 
-**Câu 18.** Log hệ thống chứa Authorization bearer token để tiện debug. Có nên tiếp tục không?
+**Question 18.** System logs contain Authorization bearer tokens for easy debugging. Should this continue?
 
-**Câu 19.** Collector bị mất kết nối; traces không còn. Audit bắt buộc có được bỏ mất theo không?
+**Question 19.** The collector loses connectivity; traces disappear. Can mandatory audits be dropped along with them?
 
-**Câu 20.** Audit và domain ledger lệch một ORDER_CREATED record. Nên bỏ qua vì metric 2xx vẫn đẹp không?
+**Question 20.** The audit store and domain ledger differ by one `ORDER_CREATED` record. Should this be ignored because the 2xx metric looks good?
 
-**Câu 21.** Có thể dùng audit log làm nguồn duy nhất tính p99 latency không?
+**Question 21.** Can audit logs be used as the sole source for calculating p99 latency?
 
-**Câu 22.** API dùng `/v1` và `/v2`, một logical payment operation được retry qua hai version. Nên chống double business effect ở đâu?
+**Question 22.** The API serves `/v1` and `/v2`, and a logical payment operation is retried across both versions. Where should double business effects be prevented?
 
-**Câu 23.** `404` vì caller không được biết resource tồn tại. Telemetry có thể ghi `DENIED` không, cần lưu ý gì?
+**Question 23.** `404` is returned so the caller cannot learn a resource exists. Can telemetry record `DENIED`, and what must be watched?
 
-**Câu 24.** Một log message có `status=SUCCESS` vì handler đã gửi request tới PSP, nhưng kết quả PSP còn UNKNOWN. Có phải business success không?
+**Question 24.** A log message has `status=SUCCESS` because the handler sent the request to the PSP, yet the PSP outcome is still UNKNOWN. Is this business success?
 
-**Câu 25.** Hệ thống không log mỗi GET để giảm chi phí. Nên làm sao vẫn có tín hiệu SLO và điều tra khi cần?
+**Question 25.** The system does not log every GET to reduce cost. How should it still maintain SLO signals and investigate when needed?
 
-**Câu 26.** Metric requests_total giảm sau khi gộp 40 GET thành 1 batch, DB CPU lại tăng. Có thể kết luận đã cải thiện hiệu năng không?
+**Question 26.** `requests_total` drops after merging 40 GETs into 1 batch, while DB CPU rises. Can we conclude performance improved?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Metrics**, cụ thể request rate/error rate và histogram latency theo route/version.
-2. **Distributed trace** cùng logs có correlation ID; trace có thể bị sampling nên cần phương án dự phòng.
-3. **Audit records** có actor/action/target/outcome/auth policy, đối chiếu domain state.
-4. **Không.** Log có thể được ghi trước commit, thất lạc, sampling hoặc không có integrity; cần audit/domain commit.
-5. **Không.** Có replay cùng result; nên dùng business committed order count/deduped audit.
-6. **Không.** Sampled-out trace không chứng minh request không xảy ra; đối chiếu logs, metrics, domain/audit.
-7. **High cardinality, tốn tài nguyên và rò ID**; dùng route template và correlation qua logs/traces.
-8. **Không.** Percentile không tổng hợp bằng trung bình percentiles; cần merge phân phối/histograms đúng.
-9. **Có, là tín hiệu mạnh**, nhưng kiểm tra critical path, overlap, queue và downstream behavior trước khi khẳng định root cause.
-10. HTTP attempts tăng theo số lần gửi; **committed audit ORDER_CREATED** chỉ phản ánh một lần tạo đơn.
-11. **Không.** Header trace không phải chứng thực danh tính/quyền, cần auth token/policy verified.
-12. **Một logical event, hai delivery attempts**; consumer phải dedupe business effect.
-13. **Thiếu audit sau commit** khi crash; cần ghi audit/outbox trong transaction hoặc cơ chế bền tương đương.
-14. **Chưa.** Admin có thể viết lại chain và tính lại hashes; cần trusted anchor/quản trị khóa/độc lập kiểm chứng.
-15. **Audit sai outcome**; phân biệt attempted và committed, tạo event committed sau transaction thành công.
-16. **Không.** Admission latency khác job completion latency; cần worker/job metrics riêng.
-17. **Không.** Outer HTTP 200 có thể chứa per-item outcomes; cần item success/fail/unknown metrics.
-18. **Không.** Gỡ/redact secrets, rotate credential nếu bị lộ và kiểm soát retention/access.
-19. **Không nên.** Audit cần durability độc lập theo chính sách; tracing có thể degraded nhưng audit bắt buộc cần bảo vệ.
-20. **Không.** Điều tra reconciliation gap, late events/dedupe/retention, sửa pipeline và bảo vệ completeness.
-21. **Không phù hợp.** Histogram/trace/log latency có boundary rõ mới phục vụ p99; audit cho trách nhiệm nghiệp vụ.
-22. **Domain/business operation identity** và unique effect xuyên version, không chỉ request idempotency từng endpoint.
-23. **Có thể theo security/audit policy**, nhưng quyền xem telemetry phải tránh rò sự tồn tại của resource.
-24. **Không.** Đã gửi request không bằng PSP commit; outcome có thể UNKNOWN, cần reconciliation.
-25. **Metrics luôn được thu theo policy**, sample trace hợp lý, giữ error logs và dynamic logging có kiểm soát.
-26. **Không.** HTTP count chỉ là một chiều; phải đo items/s, DB work, p95/p99 và saturation.
+1. **Metrics**, specifically request rate/error rate and latency histograms by route/version.
+2. **Distributed trace** together with logs bearing the correlation ID; traces may be sampled, so have fallback options.
+3. **Audit records** with actor/action/target/outcome/auth policy, reconciled against domain state.
+4. **No.** Logs may be written before commit, lost, sampled, or lack integrity; audit/domain commit is needed.
+5. **No.** There are replays returning the same result; use committed business order count/deduplicated audits.
+6. **No.** A sampled-out trace does not prove a request did not occur; cross-check logs, metrics, and domain/audit.
+7. **High cardinality, resource exhaustion, and ID leakage**; use route templates and correlation via logs/traces.
+8. **No.** Percentiles do not aggregate by averaging percentiles; merge distributions/histograms properly.
+9. **Yes, it is a strong signal**, but inspect the critical path, overlap, queuing, and downstream behavior before confirming root cause.
+10. HTTP attempts increase with each send; **committed `ORDER_CREATED` audit** reflects only one order creation.
+11. **No.** Trace headers are not identity/permission proof; verified auth tokens/policies are required.
+12. **One logical event, two delivery attempts**; the consumer must deduplicate the business effect.
+13. **Missing post-commit audit** on crash; write audit/outbox inside the transaction or an equivalent durable mechanism.
+14. **Not yet.** An admin can rewrite the chain and recompute hashes; a trusted anchor/key governance/independent verification is needed.
+15. **Auditing the wrong outcome**; distinguish attempted vs. committed, emitting the committed event after transaction success.
+16. **No.** Admission latency differs from job completion latency; separate worker/job metrics are needed.
+17. **No.** Outer HTTP 200 can contain per-item outcomes; per-item success/fail/unknown metrics are needed.
+18. **No.** Remove/redact secrets, rotate exposed credentials, and control retention/access.
+19. **Should not.** Audits require independent durability per policy; tracing can degrade, but mandatory audits must be protected.
+20. **No.** Investigate the reconciliation gap, late events/dedupe/retention, fix the pipeline, and protect completeness.
+21. **Not suitable.** Latency histograms/traces/logs with clear boundaries serve p99; audits are for business accountability.
+22. **Domain/business operation identity** and unique effects across versions, not just per-endpoint request idempotency.
+23. **Possible under security/audit policy**, but telemetry viewing permissions must avoid leaking resource existence.
+24. **No.** Sending a request does not equal PSP commit; the outcome may be UNKNOWN and requires reconciliation.
+25. **Always collect metrics per policy**, sample traces reasonably, keep error logs, and use controlled dynamic logging.
+26. **No.** HTTP count is only one dimension; measure items/s, DB work, p95/p99, and saturation.
 
-## 45. Checklist thiết kế hệ thống observability và audit cho API
+## 45. API Observability and Audit System Design Checklist
 
-- [ ] Phân biệt rõ **logs, metrics, traces và audit records** về mục đích, độ tin cậy và retention.
-- [ ] Mỗi loại có schema/field dictionary và người sở hữu.
-- [ ] Structured logs có event name, service, route, status, duration, correlation ID và error code.
-- [ ] Không ghi secrets/PII/raw bodies ngoài mục đích cho phép; có redaction allowlist.
-- [ ] Không dùng raw IDs, token hoặc trace IDs làm metric labels.
-- [ ] Counter/gauge/histogram được dùng đúng; không tổng hợp p95 sai cách.
-- [ ] SLI/SLO nêu rõ numerator/denominator, boundary, scope và thời gian.
-- [ ] Traces propagate an toàn qua gateway, service và ranh giới queue.
-- [ ] Sampling policy được công bố nội bộ; không dùng thiếu trace làm chứng minh request không tồn tại.
-- [ ] `request_id`, `trace_id`, `span_id`, `operation_id`, `event_id` và `audit_event_id` không bị lẫn nghĩa.
-- [ ] HTTP attempt metrics được phân biệt với committed business effect metrics.
-- [ ] Batch per-item failures và async job outcomes có metrics riêng.
-- [ ] Audit xác định actor/action/target/tenant/outcome/occurredAt/recordedAt và correlation.
-- [ ] Audit events đã commit không được ghi trước commit; dùng transactional outbox khi phù hợp.
-- [ ] Audit đảm bảo durability/completeness theo chính sách và có reconciliation với nguồn nghiệp vụ.
-- [ ] Audit access bị giới hạn, được giám sát; không coi immutable là được giữ vô hạn.
-- [ ] Có cơ chế phát hiện chỉnh sửa/thiếu record; hash chain có anchor tin cậy nếu cần.
-- [ ] Access denied events/security logs theo chính sách không tiết lộ resource ngoài quyền.
-- [ ] Truy vết retry/idempotency/webhook dựa vào logical operation và delivery IDs riêng.
-- [ ] Có kiểm thử collector outage, missing telemetry, clock skew, queue lag và audit relay retry.
-- [ ] Có dashboards cho latency/error/traffic/saturation cùng workflow đối soát nghiệp vụ.
-- [ ] Có incident runbooks cho timeout, p99 tăng, 429/503, double effects và nghi vấn truy cập sai quyền.
-- [ ] Retention, data minimization, backup, deletion và access control có tài liệu/kiểm tra thực tế.
-- [ ] Kiểm tra overhead và chi phí instrumentation để không gây quá tải hệ thống.
+- [ ] Clearly distinguish **logs, metrics, traces, and audit records** in purpose, reliability, and retention.
+- [ ] Each type has a schema/field dictionary and an owner.
+- [ ] Structured logs include event name, service, route, status, duration, correlation ID, and error code.
+- [ ] Do not log secrets/PII/raw bodies outside permitted purposes; maintain a redaction allowlist.
+- [ ] Do not use raw IDs, tokens, or trace IDs as metric labels.
+- [ ] Counters/gauges/histograms are used properly; p95 is not aggregated incorrectly.
+- [ ] SLIs/SLOs specify numerator/denominator, boundaries, scope, and window.
+- [ ] Traces propagate safely across gateways, services, and queue boundaries.
+- [ ] Sampling policy is documented internally; never use missing traces as proof a request did not happen.
+- [ ] `request_id`, `trace_id`, `span_id`, `operation_id`, `event_id`, and `audit_event_id` are not conflated.
+- [ ] HTTP attempt metrics are distinguished from committed business effect metrics.
+- [ ] Batch per-item failures and async job outcomes have dedicated metrics.
+- [ ] Audits identify actor/action/target/tenant/outcome/`occurredAt`/`recordedAt` and correlation.
+- [ ] Committed audit events are not written before commit; use a transactional outbox where appropriate.
+- [ ] Audits guarantee durability/completeness per policy and are reconciled with business sources.
+- [ ] Audit access is restricted and monitored; immutability does not mean infinite retention.
+- [ ] Mechanisms exist to detect tampering/missing records; hash chains use trusted anchors if needed.
+- [ ] Access denied events/security logs per policy do not disclose unauthorized resources.
+- [ ] Tracing retries/idempotency/webhooks relies on separate logical operation and delivery IDs.
+- [ ] Tested for collector outages, missing telemetry, clock skew, queue lag, and audit relay retries.
+- [ ] Dashboards cover latency/error/traffic/saturation alongside business reconciliation workflows.
+- [ ] Incident runbooks exist for timeouts, p99 spikes, 429/503, double effects, and suspected unauthorized access.
+- [ ] Retention, data minimization, backup, deletion, and access control are documented and verified in practice.
+- [ ] Instrumentation overhead and cost are checked so as not to overload the system.
 
-**Kết luận:** **Log, metric, trace và dữ liệu kiểm toán không phải bốn tên gọi của cùng một nhật ký**. Log giúp xem sự kiện kỹ thuật cụ thể; metric giúp thấy xu hướng, SLI/SLO và độ bão hòa; trace liên kết đường xử lý giữa các thành phần; audit cung cấp bản ghi có trách nhiệm về **ai đã làm gì, với quyền nào và kết quả nghiệp vụ nào đã xảy ra**. Trong tích hợp API, phải gắn các nguồn qua **định danh phù hợp**, nhưng không trộn HTTP attempts với business effects, không biến sampled traces thành bằng chứng đầy đủ, và không coi debug logs là audit bất biến. Khi kết hợp instrument đúng, bảo vệ dữ liệu, giới hạn chi phí, audit bền và đối soát, hệ thống vừa có thể được vận hành hiệu quả vừa có cơ sở kiểm tra tính đúng và bảo mật của hợp đồng API.
+**Conclusion:** **Logs, metrics, traces, and audit data are not four names for the same log.** Logs show specific technical events; metrics show trends, SLIs/SLOs, and saturation; traces link execution paths across components; audits provide accountable records of **who did what, under what permissions, and what business outcome occurred**. In API integrations, these sources must be linked via **appropriate identifiers**, without mixing HTTP attempts with business effects, turning sampled traces into complete proof, or treating debug logs as immutable audits. Combining proper instrumentation, data protection, cost bounds, durable audits, and reconciliation allows the system both to operate effectively and to verify the correctness and security of the API contract.

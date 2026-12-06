@@ -1,39 +1,39 @@
-# Sinh lớp Java từ XSD và quản lý mã đầu ra được tạo tự động
+# Generating Java Classes from XSD and Managing Auto-Generated Output
 
-Trong tích hợp SOAP theo hướng **contract-first**, các bên thống nhất trước cấu trúc thông điệp XML bằng **XSD** và giao diện dịch vụ bằng **WSDL**. Lập trình viên Java sau đó cần đọc/ghi các thông điệp đó một cách an toàn và có kiểu dữ liệu rõ ràng. **JAXB (Jakarta XML Binding)** giải quyết phần ánh xạ XML ↔ đối tượng Java; công cụ sinh mã **XJC** giúp tạo các lớp Java từ hợp đồng XSD mà không cần viết thủ công từng annotation XML.
+In **contract-first** SOAP integration, parties agree upfront on the XML message structure via **XSD** and the service interface via **WSDL**. Java developers then need to read and write those messages safely with strong typing. **JAXB (Jakarta XML Binding)** solves the XML ↔ Java object mapping; the **XJC** code generation tool creates Java classes from the XSD contract without having to write every XML annotation manually.
 
-Sinh mã chỉ là một nửa bài toán. Nửa còn lại là **quản lý nguồn sinh mã, đầu ra được tạo tự động, phiên bản plugin/runtime, namespace và quá trình tái sinh mã** để mỗi lần build cho kết quả có thể dự đoán. Nếu chỉnh trực tiếp lớp được sinh, bỏ sót schema import, trộn `javax` với `jakarta` hoặc giữ lại mã cũ sau khi XSD thay đổi, ứng dụng vẫn có thể biên dịch nhưng không còn tuân thủ SOAP contract với đối tác.
+Code generation is only half the problem. The other half is **managing code generation sources, auto-generated output, plugin/runtime versions, namespaces, and the regeneration workflow** so every build yields predictable results. If you edit generated classes directly, miss schema imports, mix `javax` with `jakarta`, or leave stale code behind after the XSD changes, the application may still compile yet no longer conform to the partner SOAP contract.
 
-Bài thuộc chương **Sinh mã JAXB** của module **SPRING_WEB_SERVICES**. Nó đặt JAXB vào toàn bộ chuỗi XSD/WSDL → SOAP endpoint/client → SOAP Fault/interceptor → XML security/WS-Security/chứng chỉ → kiểm thử tương thích, nhưng tập trung sâu vào việc **sinh lớp Java từ XSD và quản lý generated sources**.
+This lesson belongs to the **JAXB Code Generation** chapter of the **SPRING_WEB_SERVICES** module. It situates JAXB within the full chain of XSD/WSDL → SOAP endpoint/client → SOAP Faults/interceptors → XML security/WS-Security/certificates → compatibility testing, while focusing deeply on **generating Java classes from XSD and managing generated sources**.
 
-## 1. XSD là nguồn sự thật, Java là sản phẩm được sinh
+## 1. XSD Is the Source of Truth; Java Is a Generated Artifact
 
-Ở cách tiếp cận contract-first:
+In the contract-first approach:
 
 ~~~mermaid
 flowchart LR
-    X["XSD đã phê duyệt<br/>global elements/types"] --> G["XJC / JAXB code generation"]
+    X["Approved XSD<br/>global elements/types"] --> G["XJC / JAXB code generation"]
     G --> J["Java classes<br/>ObjectFactory / package-info"]
     J --> M["JAXB marshal / unmarshal"]
-    M --> S["Spring-WS endpoint<br/>và SOAP client"]
+    M --> S["Spring-WS endpoint<br/>and SOAP client"]
     W["WSDL<br/>operation / binding / port"] --> S
 ~~~
 
-**XSD** quy định XML hợp lệ. **XJC** đọc XSD, tạo lớp Java và metadata binding. **JAXB runtime** đọc các annotation/metadata đó để biến XML thành object graph và ngược lại. **Spring-WS** sử dụng các đối tượng này để làm việc với payload SOAP.
+**XSD** defines valid XML. **XJC** reads the XSD and generates Java classes and binding metadata. The **JAXB runtime** reads those annotations/metadata to turn XML into an object graph and vice versa. **Spring-WS** uses these objects to work with SOAP payloads.
 
-| Thành phần | Trách nhiệm | Điều nó không tự làm |
+| Component | Responsibility | What It Does Not Do Automatically |
 | --- | --- | --- |
-| **XSD** | Định nghĩa QName, kiểu dữ liệu, phần tử bắt buộc, thứ tự, tập giá trị | Không thực hiện nghiệp vụ hay gửi SOAP |
-| **XJC** | Tạo Java source từ XSD và quy tắc binding | Không thay thế SOAP endpoint hoặc SOAP client transport |
-| **JAXB API/runtime** | Marshal/unmarshal XML ↔ đối tượng Java | Không tự quyết định operation WSDL hoặc xử lý WS-Security |
-| **WSDL** | Mô tả service, operation, message, binding và endpoint | Không phải lớp Java triển khai nghiệp vụ |
-| **Spring-WS** | Nhận/gửi SOAP, định tuyến endpoint, interceptor và SOAP Fault | Không có nghĩa tất cả payload được validate XSD tự động |
+| **XSD** | Defines QNames, data types, required elements, ordering, and value sets | Does not execute business logic or send SOAP |
+| **XJC** | Generates Java sources from XSD and binding rules | Does not replace a SOAP endpoint or SOAP client transport |
+| **JAXB API/runtime** | Marshals/unmarshals XML ↔ Java objects | Does not resolve WSDL operations or handle WS-Security |
+| **WSDL** | Describes service, operations, messages, bindings, and endpoints | Is not a Java business implementation class |
+| **Spring-WS** | Receives/sends SOAP, routes endpoints, runs interceptors and SOAP Faults | Does not automatically XSD-validate every payload |
 
-Sinh JAXB **từ XSD** khác với sinh một SOAP client đầy đủ **từ WSDL**. Các công cụ WSDL-to-Java có thể sinh thêm service/port/proxy và cũng sinh JAXB types; còn XJC thuần túy chỉ xử lý phần hợp đồng XML Schema.
+Generating JAXB **from XSD** differs from generating a full SOAP client **from WSDL**. WSDL-to-Java tools can generate additional service/port/proxy artifacts alongside JAXB types, whereas standalone XJC handles only the XML Schema contract.
 
-## 2. Ví dụ XSD: hợp đồng truy vấn đơn hàng
+## 2. XSD Example: Order Query Contract
 
-Giả sử đối tác gửi `GetOrderRequest` để lấy trạng thái đơn hàng. Tệp `src/main/resources/xsd/orders.xsd`:
+Suppose a partner sends `GetOrderRequest` to fetch order status. File `src/main/resources/xsd/orders.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,14 +69,14 @@ Giả sử đối tác gửi `GetOrderRequest` để lấy trạng thái đơn h
 </xs:schema>
 ~~~
 
-Trong schema này:
+In this schema:
 
-- `GetOrderRequest` và `GetOrderResponse` là **global elements** thuộc namespace `urn:example:orders:v1`.
-- Các local elements `orderId` và `status` cũng thuộc namespace đó vì `elementFormDefault="qualified"`.
-- `OrderStatusType` hạn chế `status` vào ba giá trị; JAXB thường sinh enum tương ứng.
-- `xs:sequence` yêu cầu `orderId` đứng trước `status` trong response.
+- `GetOrderRequest` and `GetOrderResponse` are **global elements** in the `urn:example:orders:v1` namespace.
+- Local elements `orderId` and `status` also belong to that namespace because `elementFormDefault="qualified"`.
+- `OrderStatusType` restricts `status` to three values; JAXB typically generates a corresponding enum.
+- `xs:sequence` requires `orderId` to appear before `status` in the response.
 
-Payload request hợp schema:
+Schema-valid request payload:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -84,11 +84,11 @@ Payload request hợp schema:
 </ord:GetOrderRequest>
 ~~~
 
-Việc thay tiền tố `ord` bằng `o` không làm đổi QName nếu cùng namespace URI; nhưng bỏ namespace của `orderId` hoặc thay namespace v1 bằng v2 sẽ làm XML không khớp schema ví dụ.
+Replacing the prefix `ord` with `o` does not change the QName as long as the namespace URI is the same; however, omitting the namespace on `orderId` or switching namespace v1 to v2 makes the XML invalid against the example schema.
 
-## 3. Một lần sinh mã JAXB tạo những gì?
+## 3. What Does a Single JAXB Code Generation Pass Produce?
 
-Tùy phiên bản XJC, cấu trúc schema và tùy chỉnh binding, kết quả có thể có dạng:
+Depending on the XJC version, schema structure, and binding customizations, the output may look like:
 
 ~~~text
 target/generated-sources/jaxb/
@@ -100,14 +100,14 @@ target/generated-sources/jaxb/
     └── package-info.java
 ~~~
 
-Đường dẫn và tên package trên **chỉ là minh họa**; XJC có quy tắc suy package từ namespace và có thể được cấu hình package khác. Không nên suy luận package chỉ từ tên thư mục XSD hoặc từ prefix `ord`.
+The path and package names above are **illustrative only**; XJC has rules for deriving packages from namespaces and can be configured with different package names. Do not infer the package solely from the XSD folder name or the `ord` prefix.
 
-### Lớp payload
+### Payload Class
 
-Một lớp được sinh từ `GetOrderRequest` có thể trông giống ví dụ rút gọn:
+A class generated from `GetOrderRequest` might resemble this abbreviated example:
 
 ~~~java
-// MINH HỌA kết quả XJC; không sửa trực tiếp file generated.
+// ILLUSTRATION of XJC output; do not edit generated files directly.
 @XmlAccessorType(XmlAccessType.FIELD)
 @XmlType(name = "", propOrder = {"orderId"})
 @XmlRootElement(name = "GetOrderRequest")
@@ -120,7 +120,7 @@ public class GetOrderRequest {
 }
 ~~~
 
-Các annotation minh họa cách JAXB biết **tên phần tử**, **thứ tự field** và **cách truy cập**. Namespace của root và local elements cũng có thể được khai báo thông qua `package-info.java`:
+The annotations show how JAXB knows the **element name**, **field order**, and **access strategy**. The namespace of root and local elements can also be declared through `package-info.java`:
 
 ~~~java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -130,11 +130,11 @@ Các annotation minh họa cách JAXB biết **tên phần tử**, **thứ tự 
 package org.example.orders.v1;
 ~~~
 
-Đừng sao chép lớp minh họa thành “mã chuẩn”: việc XJC sinh `@XmlRootElement`, `@XmlElementRef` hay `JAXBElement` phụ thuộc phần tử và kiểu của XSD. **File sinh thực tế là kết quả ràng buộc của công cụ và schema cụ thể.**
+Do not copy the illustrative class as "standard code": whether XJC generates `@XmlRootElement`, `@XmlElementRef`, or `JAXBElement` depends on the XSD's elements and types. **The actual generated file is the binding result of the specific tool and schema.**
 
-### Enum được sinh từ enumeration
+### Enum Generated from Enumeration
 
-XJC có thể ánh xạ `OrderStatusType` thành một enum:
+XJC can map `OrderStatusType` to an enum:
 
 ~~~java
 @XmlType(name = "OrderStatusType")
@@ -144,32 +144,32 @@ public enum OrderStatusType {
 }
 ~~~
 
-Ví dụ giả định đã import các annotation Jakarta JAXB. Tên hằng và các annotation bổ sung phụ thuộc bộ sinh; nếu tên XML không hợp lệ làm identifier Java, công cụ có thể dùng `@XmlEnumValue` để giữ nguyên giá trị XML.
+The example assumes Jakarta JAXB annotations are imported. Constant names and extra annotations depend on the generator; if an XML value is not a valid Java identifier, the tool can use `@XmlEnumValue` to preserve the original XML value.
 
-### `ObjectFactory` và `package-info.java`
+### `ObjectFactory` and `package-info.java`
 
-- **`ObjectFactory`** thường chứa các phương thức factory và có thể chứa `@XmlElementDecl` để mô tả **global XML elements** bằng `JAXBElement<T>`.
-- **`package-info.java`** có thể chứa `@XmlSchema` để định nghĩa namespace mặc định và chính sách qualified/unqualified cho các lớp cùng package.
-- **Lớp type riêng** được sinh cho named complex type/simple type; một global element sử dụng named type đôi khi được biểu diễn qua `JAXBElement<T>` thay vì một class có `@XmlRootElement`.
+- **`ObjectFactory`** typically holds factory methods and may contain `@XmlElementDecl` annotations to describe **global XML elements** using `JAXBElement<T>`.
+- **`package-info.java`** may contain `@XmlSchema` to define the default namespace and qualified/unqualified rules for classes in the package.
+- **Separate type classes** are generated for named complex/simple types; a global element referencing a named type is sometimes represented via `JAXBElement<T>` instead of a class annotated with `@XmlRootElement`.
 
-Vì thế, khi không thấy `@XmlRootElement` trên lớp type, đừng tự thêm annotation vào file sinh; hãy kiểm tra `ObjectFactory` và cách marshalling mà schema yêu cầu.
+Therefore, if `@XmlRootElement` is absent on a type class, do not manually add annotations to generated files; check `ObjectFactory` and the marshalling approach required by the schema.
 
-## 4. Chọn đúng hệ JAXB cho phiên bản Spring
+## 4. Choosing the Right JAXB Ecosystem for Your Spring Version
 
-Có hai họ namespace Java dễ nhầm:
+There are two Java namespace families that are easy to confuse:
 
-| Ngăn xếp thường gặp | API JAXB trong mã Java | Hướng lựa chọn công cụ sinh |
+| Common Stack | JAXB API in Java Code | Code Generation Tool Direction |
 | --- | --- | --- |
-| Ứng dụng Java EE / Jakarta EE cũ, nhiều dự án dùng Spring Boot 2 | `javax.xml.bind.*` | XJC/JAXB API và runtime thuộc hệ `javax` tương thích |
-| Ứng dụng Jakarta hiện đại, nhiều dự án dùng Spring Boot 3 và Spring Framework 6 | `jakarta.xml.bind.*` | XJC/JAXB API và runtime thuộc hệ `jakarta` tương thích |
+| Legacy Java EE / Jakarta EE apps, many Spring Boot 2 projects | `javax.xml.bind.*` | Compatible `javax`-based XJC/JAXB API and runtime |
+| Modern Jakarta apps, many Spring Boot 3 and Spring Framework 6 projects | `jakarta.xml.bind.*` | Compatible `jakarta`-based XJC/JAXB API and runtime |
 
-**Không trộn lẫn hai hệ trên.** Mã được sinh chứa annotation `javax.xml.bind.annotation.*` không trở thành JAXB Jakarta chỉ nhờ đổi dependency runtime sang `jakarta.xml.bind-api`. Ngược lại, một endpoint Spring-WS dùng ngăn xếp Jakarta có thể không ánh xạ được đúng các classes được sinh bởi XJC Javax cũ.
+**Do not mix these two ecosystems.** Generated code containing `javax.xml.bind.annotation.*` annotations does not become Jakarta JAXB merely by changing the runtime dependency to `jakarta.xml.bind-api`. Conversely, a Spring-WS endpoint on the Jakarta stack may fail to map classes generated by an older Javax XJC.
 
-Từ JDK 11, JAXB/XJC **không còn được cung cấp sẵn trong JDK** như cách một số dự án Java 8 từng sử dụng. Hãy khai báo rõ **plugin/code-generation tool** ở build time và **JAXB API + runtime** phù hợp ở application runtime. Không dựa vào `xjc` có sẵn trong `JAVA_HOME/bin`.
+Since JDK 11, JAXB/XJC are **no longer bundled with the JDK** as some Java 8 projects relied upon. Explicitly declare the **plugin/code-generation tool** at build time and the matching **JAXB API + runtime** at application runtime. Do not rely on a preinstalled `xjc` in `JAVA_HOME/bin`.
 
-### Phụ thuộc Maven theo ứng dụng Jakarta
+### Maven Dependencies for a Jakarta Application
 
-Ví dụ khai báo dependencies (phiên bản có thể do dependency management của dự án quản lý):
+Example dependency declaration (versions may be managed by the project's dependency management):
 
 ~~~xml
 <dependencies>
@@ -184,19 +184,19 @@ Ví dụ khai báo dependencies (phiên bản có thể do dependency management
 </dependencies>
 ~~~
 
-Đoạn này giả định BOM/parent đã cung cấp version. Nếu không có dependency management, Maven sẽ yêu cầu pin version tương thích rõ ràng. **Phụ thuộc runtime không tự tạo lớp từ XSD**; cần một plugin sinh mã riêng.
+This snippet assumes a BOM/parent provides the versions. Without dependency management, Maven requires explicitly pinning compatible versions. **Runtime dependencies do not generate classes from XSD**; a dedicated code generation plugin is required.
 
-## 5. Tự động sinh mã trong Maven: nguyên tắc triển khai
+## 5. Automating Code Generation in Maven: Implementation Principles
 
-Một cấu hình build đáng tin cậy phải xác định:
+A reliable build configuration must define:
 
-1. **Nguồn vào:** XSD gốc và toàn bộ import/include của nó; không chọn nhầm các schema khác không thuộc contract.
-2. **Phiên bản tool:** plugin và XJC tương thích với runtime Jakarta/Javax của ứng dụng.
-3. **Đầu ra:** một thư mục generated sources dưới `target/` hoặc output build tương đương.
-4. **Thời điểm chạy:** generate trước `compile`, ví dụ phase `generate-sources`.
-5. **Tính lặp lại:** sau `clean` và chạy build trên CI, cùng hợp đồng + cấu hình phải tạo mã đúng như dự kiến.
+1. **Inputs:** The root XSD and all of its imports/includes; avoid picking up unrelated schemas outside the contract.
+2. **Tool versions:** Plugin and XJC versions compatible with the application's Jakarta/Javax runtime.
+3. **Output:** A generated sources directory under `target/` or an equivalent build output folder.
+4. **Execution phase:** Run before `compile`, such as the `generate-sources` phase.
+5. **Reproducibility:** After `clean` and when running on CI, the same contract and configuration must produce the expected code.
 
-Ví dụ cho dự án **Jakarta JAXB** sử dụng Maven và họ plugin XJC của JAXB Tools:
+Example for a **Jakarta JAXB** project using Maven and the JAXB Tools XJC plugin family:
 
 ~~~xml
 <build>
@@ -228,48 +228,48 @@ Ví dụ cho dự án **Jakarta JAXB** sử dụng Maven và họ plugin XJC c�
 </build>
 ~~~
 
-Đây là **cấu hình minh họa cho một họ plugin và phiên bản được pin cụ thể**; plugin, các tham số và phiên bản XJC cần được đối chiếu với tài liệu của phiên bản dự án đang dùng trước khi đưa vào pipeline thật. Ví dụ chỉ chọn **XSD root `orders.xsd`**; schema được root include/import phải được công cụ resolve theo `schemaLocation` hoặc resolver. Không sinh cùng một định nghĩa nhiều lần chỉ vì nó xuất hiện dưới nhiều XSD phụ thuộc.
+This is an **illustrative configuration for a specific plugin family and pinned version**; the plugin, parameters, and XJC version should be checked against the documentation for the version your project uses before adopting it in a production pipeline. This example selects only the **root XSD `orders.xsd`**; schemas included or imported by the root must be resolved by the tool via `schemaLocation` or a resolver. Do not generate the same definitions multiple times just because they appear across multiple dependent XSDs.
 
-Khi plugin thêm `target/generated-sources/jaxb` vào compile source roots, Maven sẽ biên dịch generated classes trong bước compile. Hãy xác nhận điều này bằng output build/IDE; không sao chép chúng bằng tay sang `src/main/java` để IDE “nhìn thấy” lớp.
+When the plugin registers `target/generated-sources/jaxb` in compile source roots, Maven compiles the generated classes during the compile phase. Verify this via build output or your IDE; never copy generated files manually into `src/main/java` just to make the IDE "see" the classes.
 
-Ở một số dự án, việc chọn **package mặc định cho mọi schema** làm các namespace khác nhau bị gom vào một package và có thể trùng tên lớp. Khi schema có nhiều namespace, trước tiên nên để tool tạo mapping package tương ứng hoặc sử dụng file binding (`.xjb`) có kiểm soát.
+In some projects, setting a **single default package for all schemas** lumps different namespaces into one package and can cause class name collisions. When a schema spans multiple namespaces, prefer letting the tool derive package mappings per namespace or using a controlled binding file (`.xjb`).
 
-### Chạy build và biết điều gì phải xuất hiện
+### Running the Build and Knowing What Must Appear
 
-Trong thư mục dự án Maven (lệnh minh họa, không thực thi trong bài này):
+In the Maven project directory (illustrative commands, not executed in this lesson):
 
 ~~~bash
 mvn clean generate-sources
 mvn test
 ~~~
 
-Sau `generate-sources`, cần xác nhận tệp Java được sinh vào thư mục đã cấu hình, chứa annotation của đúng họ JAXB và được đưa vào classpath biên dịch. Khi XJC báo không tìm thấy XSD dependency, sửa **schemaLocation, base URI, resolver/catalog**; không đổi `targetNamespace` của hợp đồng chỉ để vượt lỗi tải file.
+After `generate-sources`, verify that Java files were generated in the configured directory, contain annotations from the correct JAXB family, and are included on the compilation classpath. When XJC reports missing XSD dependencies, fix the **schemaLocation, base URI, or resolver/catalog**; do not change the contract's `targetNamespace` just to bypass file-loading errors.
 
-> **Ranh giới trách nhiệm:** mã nguồn do con người viết ở `src/main/java`; mã do XJC tạo ở thư mục generated sources. Việc tổ chức này giúp xoá và tái tạo generated output an toàn qua `clean`.
+> **Boundary of responsibility:** Human-authored source code lives in `src/main/java`; XJC-generated code lives in the generated sources directory. This separation lets you safely delete and recreate generated output via `clean`.
 
-## 6. Mapping XML Schema sang Java: các quy tắc cần chú ý
+## 6. Mapping XML Schema to Java: Rules to Watch
 
-| XSD | Kiểu Java thường gặp | Điểm cần thẩm định |
+| XSD | Common Java Type | Points to Verify |
 | --- | --- | --- |
-| `xs:string` | `String` | Pattern, length, enumeration không tự thành mọi phép kiểm tra nghiệp vụ |
-| `xs:int`, `xs:long` | primitive hoặc wrapper Java | Optional/nillable và binding có thể ảnh hưởng lựa chọn |
-| `xs:decimal` | `BigDecimal` | Dùng kiểu thập phân chính xác cho tiền; không ép sang `double` tùy tiện |
-| `xs:dateTime` | `XMLGregorianCalendar` theo mặc định phổ biến | Timezone, XML lexical form, các custom binding sang `java.time` |
-| `xs:boolean` | `boolean` hoặc `Boolean` | Phân biệt “vắng mặt” với false khi schema cho phép |
-| `xs:base64Binary` | `byte[]` hoặc kiểu tùy binding/attachment | Cần kiểm tra payload lớn và MTOM nếu có |
-| `xs:enumeration` | `enum` hoặc ánh xạ khác tùy cấu trúc | Client cũ có thể không biết giá trị enum bổ sung |
-| `maxOccurs="unbounded"` | `List<T>` | Thường là live list; có thể không có setter cho toàn bộ danh sách |
-| `xs:choice` | Nhiều biến thể binding như `JAXBElement`/`@XmlElements` | Cần kiểm tra các nhánh hợp lệ |
-| `minOccurs="0"` và `nillable` | Có thể là nullable hoặc `JAXBElement<T>` | **Absent**, **nil** và **empty** không đồng nghĩa |
+| `xs:string` | `String` | Patterns, lengths, and enumerations do not automatically enforce all business checks |
+| `xs:int`, `xs:long` | Java primitive or wrapper | Optional/nillable and bindings can influence the choice |
+| `xs:decimal` | `BigDecimal` | Use exact decimal types for money; never cast arbitrarily to `double` |
+| `xs:dateTime` | `XMLGregorianCalendar` by common default | Timezones, XML lexical form, and custom bindings to `java.time` |
+| `xs:boolean` | `boolean` or `Boolean` | Distinguish "absent" from `false` when the schema permits omission |
+| `xs:base64Binary` | `byte[]` or type determined by binding/attachment | Watch large payloads and MTOM if applicable |
+| `xs:enumeration` | `enum` or other mapping depending on structure | Legacy clients may not recognize newly added enum values |
+| `maxOccurs="unbounded"` | `List<T>` | Often a live list; a setter for the entire list may not exist |
+| `xs:choice` | Multiple binding variants like `JAXBElement`/`@XmlElements` | Verify all valid branches |
+| `minOccurs="0"` and `nillable` | Nullable field or `JAXBElement<T>` | **Absent**, **nil**, and **empty** are not synonymous |
 
-Generated classes chỉ phản ánh một phần ràng buộc. Ví dụ `orderId` dùng `String` dù XSD có `xs:pattern`; gọi `setOrderId("invalid")` **không mặc định ném lỗi ngay**. Muốn xác nhận XML đầu ra hợp XSD, phải cấu hình schema validation và kiểm thử.
+Generated classes only reflect part of the constraints. For instance, `orderId` uses `String` even if the XSD defines `xs:pattern`; calling `setOrderId("invalid")` **does not throw an error immediately by default**. To guarantee outgoing XML conforms to XSD, configure schema validation and tests.
 
-### Danh sách JAXB thường là live list
+### JAXB Lists Are Usually Live Lists
 
-Với `maxOccurs="unbounded"`, XJC thường sinh getter dạng:
+With `maxOccurs="unbounded"`, XJC typically generates a getter like:
 
 ~~~java
-// Minh họa generated style:
+// Illustration of generated style:
 public List<OrderItem> getItem() {
     if (item == null) {
         item = new ArrayList<>();
@@ -278,14 +278,14 @@ public List<OrderItem> getItem() {
 }
 ~~~
 
-Người gọi thêm phần tử bằng `request.getItem().add(item)`, thay vì chờ setter `setItem(List<...>)` không phải lúc nào cũng được sinh. Vì trả về danh sách có thể chỉnh sửa trực tiếp, tránh chia sẻ một đối tượng JAXB mutable giữa nhiều request/thread.
+Callers add elements via `request.getItem().add(item)`, rather than expecting a `setItem(List<...>)` setter which is not always generated. Because it returns a directly mutable list, avoid sharing a mutable JAXB object across multiple requests or threads.
 
-### Absent, nil và empty
+### Absent, Nil, and Empty
 
-Ba trường hợp sau có thể khác nhau:
+These three cases can differ:
 
 ~~~xml
-<!-- 1. Không có phần tử -->
+<!-- 1. Element omitted -->
 
 <ord:note xmlns:ord="urn:example:orders:v1"/>
 
@@ -294,15 +294,15 @@ Ba trường hợp sau có thể khác nhau:
           xsi:nil="true"/>
 ~~~
 
-- **Absent:** hợp lệ khi khai báo cho phép vắng mặt (ví dụ `minOccurs="0"`).
-- **Empty:** phần tử tồn tại với nội dung rỗng; có thể hợp lệ hoặc sai kiểu dữ liệu.
-- **Nil:** phần tử tồn tại và đánh dấu nil; chỉ hợp lệ khi khai báo `nillable="true"`.
+- **Absent:** valid when the declaration allows omission (such as `minOccurs="0"`).
+- **Empty:** the element is present with empty content; may be valid or invalid depending on the data type.
+- **Nil:** the element is present and marked nil; only valid when `nillable="true"` is declared.
 
-Nếu ứng dụng phải phân biệt cả ba trạng thái, kiểm tra chính xác mapping XJC/JAXB sinh ra (có thể cần `JAXBElement<T>` cùng trạng thái nil). Không coi mọi giá trị Java `null` là một kiểu XML giống nhau trong mọi schema.
+If the application must distinguish all three states, inspect the exact XJC/JAXB mapping generated (which may require `JAXBElement<T>` with its nil flag). Do not treat every Java `null` as representing the same XML form across every schema.
 
-## 7. Generated package, namespace và `ObjectFactory`
+## 7. Generated Packages, Namespaces, and `ObjectFactory`
 
-Một project có thể cần nhiều namespace XSD:
+A project may require multiple XSD namespaces:
 
 ~~~text
 urn:example:orders:v1       → ...orders.v1
@@ -310,14 +310,14 @@ urn:example:common:v1       → ...common.v1
 urn:example:billing:v1      → ...billing.v1
 ~~~
 
-Khi root XSD dùng `xs:include` (cùng namespace) hoặc `xs:import` (khác namespace), XJC phải thấy **toàn bộ graph dependency**. Công cụ có thể sinh nhiều package Java; **Java package không phải QName của XML**. Có thể đổi Java package mà vẫn giữ namespace XML nếu binding được cấu hình đúng và lớp sinh giữ metadata phù hợp.
+When the root XSD uses `xs:include` (same namespace) or `xs:import` (different namespace), XJC must see the **entire dependency graph**. The tool may generate multiple Java packages; **the Java package is not the XML QName**. You can change Java package names while preserving XML namespaces if bindings are properly configured and generated classes retain the right metadata.
 
-### Khi thiếu `@XmlRootElement`
+### When `@XmlRootElement` Is Missing
 
-Với một named complex type được gắn vào global element, công cụ có thể tạo class mô tả type và một factory method cho global element. Khi đó cần marshal **`JAXBElement<T>`**:
+For a named complex type bound to a global element, the tool may generate a class describing the type and a factory method for the global element. In that case, you must marshal **`JAXBElement<T>`**:
 
 ~~~java
-// Minh họa cho schema/toolchain sinh factory tương ứng.
+// Illustration for schemas/toolchains generating the corresponding factory.
 ObjectFactory factory = new ObjectFactory();
 GetOrderRequest request = new GetOrderRequest();
 request.setOrderId("ORD-1024");
@@ -327,22 +327,22 @@ JAXBElement<GetOrderRequest> root =
 marshaller.marshal(root, outputStream);
 ~~~
 
-Không mặc định mọi XSD đều sinh phương thức factory với tên trên. Hãy xem **`ObjectFactory` thực tế**. Nếu class đã có `@XmlRootElement` phù hợp, có thể marshal trực tiếp class. Mục tiêu là bảo đảm root element được xuất đúng **QName**, không phải ép công cụ sinh ra đúng một dạng Java theo sở thích.
+Do not assume every XSD generates a factory method with that exact name. Inspect the **actual `ObjectFactory`**. If the class already has an appropriate `@XmlRootElement`, you can marshal the class directly. The goal is to ensure the root element is emitted with the correct **QName**, not to force the generator into one preferred Java shape.
 
-### Dùng file `.xjb` để tùy chỉnh, thay vì sửa Java sinh mã
+### Using `.xjb` Files for Customizations Instead of Editing Generated Java
 
-Trong trường hợp cần đổi Java package, tên property trùng từ khóa Java hoặc ánh xạ kiểu thời gian, hãy cân nhắc **external binding file**. Quy tắc binding nên được lưu, review và version cùng XSD; plugin được cấu hình đọc file đó trước khi sinh mã.
+When you need to change Java package names, resolve property names colliding with Java keywords, or map date/time types, consider an **external binding file**. Binding rules should be stored, reviewed, and versioned alongside the XSD, with the plugin configured to read that file before code generation.
 
-Điểm cần thận trọng:
+Points for caution:
 
-- Cú pháp và namespace của binding file khác giữa JAXB/XJC `javax` đời cũ và Jakarta đời mới.
-- Tùy chỉnh package hoặc property name **không được âm thầm đổi QName** của hợp đồng công bố.
-- Với hai schema khác namespace, gom vào cùng package có thể tạo trùng tên `ObjectFactory`, `package-info` hoặc classes.
-- Khi thay công cụ sinh mã, kiểm thử cả mã sinh, XML runtime và compatibility; không chỉ dựa vào việc build Java thành công.
+- Binding file syntax and namespaces differ between legacy `javax` JAXB/XJC and modern Jakarta versions.
+- Package or property name customizations **must not silently alter the QName** of the published contract.
+- With two schemas in different namespaces, forcing them into the same package can cause collisions for `ObjectFactory`, `package-info`, or class names.
+- When changing code generation tools, test the generated code, runtime XML, and compatibility—not just whether Java compiles.
 
-## 8. Tích hợp JAXB classes với Spring-WS endpoint
+## 8. Integrating JAXB Classes with a Spring-WS Endpoint
 
-Giả sử các lớp JAXB đã được sinh tương ứng với XSD ở phần 2 và endpoint Spring-WS được cấu hình hỗ trợ JAXB payload:
+Suppose the JAXB classes have been generated from the XSD in Section 2 and the Spring-WS endpoint is configured to support JAXB payloads:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -370,22 +370,22 @@ public class OrderEndpoint {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `@PayloadRoot` tìm method theo **namespace + local name của root XML trong SOAP Body**, không theo package Java.
-2. JAXB binding biến request payload thành đối tượng Java để endpoint xử lý.
-3. Service nghiệp vụ quyết định trạng thái đơn hàng, tách khỏi lớp JAXB được sinh.
-4. Response được marshal thành XML theo schema và cấu hình JAXB; application phải bảo đảm dữ liệu hợp lệ, không chỉ gán được vào setter.
+1. `@PayloadRoot` matches the method by the **namespace + local name of the root XML element inside the SOAP Body**, not by the Java package.
+2. JAXB binding turns the request payload into a Java object for the endpoint to handle.
+3. The business service determines the order status, decoupled from the generated JAXB classes.
+4. The response is marshalled into XML according to the schema and JAXB configuration; the application must ensure valid data, not merely that setters succeed.
 
-Mã là ví dụ rút gọn: chưa có dependency, imports cho generated classes, cấu hình schema validation, servlet, WSDL, SOAP Fault và security interceptor.
+This snippet is abbreviated: it omits dependencies, imports for generated classes, schema validation config, servlet setup, WSDL, SOAP Faults, and security interceptors.
 
-### JAXB không thay thế WSDL
+### JAXB Does Not Replace WSDL
 
-Ngay cả khi XML được tạo bởi lớp `GetOrderRequest`, client vẫn cần biết **operation và binding SOAP**, `SOAPAction` nếu hợp đồng yêu cầu, địa chỉ endpoint, SOAP version và các header bảo mật. Những thông tin đó thuộc **WSDL và chính sách tích hợp**, không được XJC từ XSD đơn lẻ tạo ra đầy đủ.
+Even when XML is produced by `GetOrderRequest`, clients still need to know the **operation and SOAP binding**, `SOAPAction` if required by the contract, endpoint URL, SOAP version, and security headers. Those details belong to **WSDL and integration policies**, which cannot be fully generated by XJC from a standalone XSD.
 
-## 9. Dùng `Jaxb2Marshaller` trong SOAP client
+## 9. Using `Jaxb2Marshaller` in a SOAP Client
 
-Spring-WS cung cấp `Jaxb2Marshaller` để tích hợp JAXB vào Spring. Ví dụ minh họa trong ứng dụng Jakarta đã có generated package `org.example.orders.v1`:
+Spring-WS provides `Jaxb2Marshaller` to integrate JAXB into Spring. Example in a Jakarta application with the generated package `org.example.orders.v1`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -413,9 +413,9 @@ public class SoapClientConfig {
 }
 ~~~
 
-`setContextPath` phù hợp khi generated package có metadata JAXB như `ObjectFactory`. Nếu dùng cách scan package hoặc nhiều namespace, cần cấu hình đúng các package/classes mà runtime hiểu; không nên đặt context path thành namespace URI của XSD vì hai khái niệm khác nhau.
+`setContextPath` works well when the generated package includes JAXB metadata such as `ObjectFactory`. If scanning packages or multiple namespaces, configure the exact packages/classes the runtime recognizes; never set the context path to an XSD namespace URI, as the two concepts are completely different.
 
-Gửi request (giả định generated root dùng `@XmlRootElement`):
+Sending a request (assuming the generated root uses `@XmlRootElement`):
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
@@ -425,17 +425,17 @@ GetOrderResponse result = (GetOrderResponse)
     ordersTemplate.marshalSendAndReceive(request);
 ~~~
 
-Nếu root phải được biểu diễn bằng `JAXBElement`, hãy tạo request qua `ObjectFactory` và xử lý kiểu giá trị phản hồi theo binding thực tế; kiểu Java trả về có thể là `JAXBElement<GetOrderResponse>`. Khi cần SOAPAction trong SOAP 1.1, gửi callback thích hợp (ví dụ `SoapActionCallback`) theo WSDL.
+If the root must be represented with `JAXBElement`, construct the request via `ObjectFactory` and handle the response type according to the actual binding; the returned Java type may be `JAXBElement<GetOrderResponse>`. When SOAP 1.1 requires `SOAPAction`, pass the appropriate callback (such as `SoapActionCallback`) per the WSDL.
 
-**`WebServiceTemplate` xử lý gửi SOAP, còn JAXB xử lý payload XML**; cả hai đều cần cấu hình bảo mật và transport riêng cho những dịch vụ dùng TLS/mTLS, WS-Security, timeout hoặc chứng chỉ.
+**`WebServiceTemplate` handles sending SOAP, while JAXB handles the XML payload**; both require dedicated security and transport configuration for services using TLS/mTLS, WS-Security, timeouts, or certificates.
 
-## 10. Quy tắc quản lý generated sources
+## 10. Rules for Managing Generated Sources
 
-Đây là nguyên tắc cốt lõi của bài:
+This is the core principle of the lesson:
 
-> **Không sửa trực tiếp file Java do XJC sinh ra.** Mọi thay đổi hợp đồng phải bắt đầu từ XSD hoặc binding configuration, sau đó sinh lại mã.
+> **Never directly edit Java files generated by XJC.** Every contract change must start in the XSD or binding configuration, followed by regenerating the code.
 
-Mô hình thư mục thường dùng:
+Typical directory layout:
 
 ~~~text
 project/
@@ -447,26 +447,26 @@ project/
 │   └── test/
 │       └── ...
 └── target/
-    └── generated-sources/jaxb/...  # Do build tạo; không sửa tay
+    └── generated-sources/jaxb/...  # Build-generated; do not edit manually
 ~~~
 
-**Tệp cần version control:** XSD/WSDL gốc, binding (`.xjb`) nếu có, build plugin/config, code Java tự viết, tests và mẫu SOAP XML đã được kiểm tra. **Thư mục đầu ra `target/`:** thường là build artifact, không commit.
+**Files to version control:** Source XSD/WSDL, bindings (`.xjb`) if any, build plugins/configs, hand-written Java code, tests, and verified SOAP XML samples. **The `target/` output folder:** typically a build artifact, not committed.
 
-### Commit generated code hay không?
+### Whether to Commit Generated Code?
 
-| Chiến lược | Lợi ích | Rủi ro/cách kiểm soát |
+| Strategy | Benefit | Risks / Controls |
 | --- | --- | --- |
-| **Không commit generated Java** (ưu tiên khi build tái sinh được) | Tránh diff lớn và bất đồng giữa XSD với Java | CI phải có plugin/dependencies; mọi developer phải sinh được |
-| **Commit generated Java** khi có ràng buộc phân phối/toolchain | Người dùng không cần chạy XJC để tiêu thụ source | Phải có quy trình regeneration và kiểm tra diff; tránh sửa thủ công |
-| **Phát hành JAR model riêng** chứa classes JAXB | Nhiều ứng dụng dùng cùng artifact đã versioned | Quản lý version API, JAXB runtime và XML namespace, không dùng chung tùy tiện giữa v1/v2 |
+| **Do not commit generated Java** (preferred when builds regenerate reliably) | Avoids noisy diffs and XSD-to-Java mismatches | CI must have plugins/dependencies; every developer must be able to generate |
+| **Commit generated Java** when distribution/toolchain constraints exist | Consumers do not need to run XJC to use the sources | Must have a regeneration workflow and diff checks; prevent manual edits |
+| **Publish a dedicated model JAR** containing JAXB classes | Multiple applications share the same versioned artifact | Manage API versions, JAXB runtime, and XML namespaces; never share v1/v2 carelessly |
 
-Không có chính sách duy nhất cho mọi tổ chức. Nhưng nếu commit mã được sinh, phải xác định một **quy trình authoritative**: ai thay đổi XSD, cách regenerate, phiên bản tool và bước CI xác nhận mã sinh không bị lệch.
+There is no single policy for every organization. However, if you commit generated code, you must establish an **authoritative workflow**: who modifies XSDs, how regeneration runs, tool versions, and a CI check verifying generated code is not out of sync.
 
-### Tách model JAXB khỏi domain model
+### Separating the JAXB Model from the Domain Model
 
-JAXB class thường có getter/setter mutable, annotation XML và cấu trúc phụ thuộc trực tiếp vào schema của đối tác. Không nên để các lớp này lan rộng thành domain model hoặc DTO REST của toàn hệ thống.
+JAXB classes typically have mutable getters/setters, XML annotations, and structures tied directly to a partner's schema. Do not let these classes spread across the system as domain models or REST DTOs.
 
-Ví dụ:
+Example:
 
 ~~~text
 SOAP XML
@@ -482,58 +482,58 @@ GetOrderResponse (generated contract model)
 SOAP XML
 ~~~
 
-Khi đối tác thêm một trường optional vào SOAP response, adapter có thể đổi nhưng thuật toán nghiệp vụ và API nội bộ không nhất thiết đổi theo. Điều này đặc biệt hữu ích khi doanh nghiệp duy trì song song nhiều phiên bản SOAP contract.
+When a partner adds an optional field to the SOAP response, the adapter can be updated while business algorithms and internal APIs do not necessarily have to change. This is especially valuable when an enterprise maintains multiple SOAP contract versions in parallel.
 
-## 11. Quy trình tái sinh mã khi XSD thay đổi
+## 11. Code Regeneration Workflow When XSD Changes
 
-Khi contract được cập nhật, đừng mở class generated để sửa annotation hoặc setter:
+When the contract is updated, do not open generated classes to tweak annotations or setters:
 
-1. **Xác định thay đổi ở XSD/WSDL**: đổi QName, thêm phần tử, đổi type, thay enum hay nillable/optional.
-2. **Đánh giá tương thích** với client hiện hữu; nhận diện thay đổi có thể phá vỡ contract trước khi codegen.
-3. **Cập nhật XSD và binding file** theo quy trình phê duyệt; đảm bảo mọi `xs:include`/`xs:import` resolve được.
-4. **Chạy clean generation** bằng toolchain đã pin (JDK, plugin, XJC), không ghép mã cũ với mã mới.
-5. **Kiểm tra generated diff**: tên class, namespace, `ObjectFactory`, `@XmlType(propOrder)`, enum, type Java, nullability.
-6. **Sửa adapter/service code tự viết** để thích ứng với thay đổi hợp đồng; không chỉnh file trong `target/generated-sources`.
-7. **Kiểm thử XML thực tế và client tương thích**, sau đó version/publish cùng XSD/WSDL.
+1. **Identify changes in XSD/WSDL**: QName changes, added elements, type changes, enum updates, or nillable/optional changes.
+2. **Assess compatibility** with existing clients; catch breaking contract changes before codegen.
+3. **Update the XSD and binding files** through the approval workflow; ensure all `xs:include`/`xs:import` references resolve.
+4. **Run a clean generation** with the pinned toolchain (JDK, plugin, XJC) instead of mixing old and new code.
+5. **Inspect the generated diff**: class names, namespaces, `ObjectFactory`, `@XmlType(propOrder)`, enums, Java types, and nullability.
+6. **Update hand-written adapter/service code** to accommodate contract changes; do not edit files under `target/generated-sources`.
+7. **Test actual XML and client compatibility**, then version/publish alongside the XSD/WSDL.
 
-### Tránh file “mồ côi” sau khi đổi tên type
+### Avoiding "Orphaned" Files After Renaming Types
 
-Giả sử XSD v1 sinh `OldOrderType.java`, sau đó v2 đổi thành `OrderType.java`. Nếu XJC sinh chồng vào thư mục cũ mà không xóa output, lớp `OldOrderType` có thể vẫn nằm đó và được biên dịch dù contract mới không còn type này.
+Suppose XSD v1 generates `OldOrderType.java`, and v2 renames it to `OrderType.java`. If XJC writes into the existing directory without clearing old output, `OldOrderType` may remain on disk and still compile even though the new contract no longer has that type.
 
-Vì vậy, pipeline nên sinh vào **đầu ra sạch** hoặc dùng cơ chế clear output của plugin một cách có chủ đích. Không xóa nhầm thư mục chứa mã tự viết. Bước `mvn clean generate-sources` trong ví dụ Maven giúp phát hiện tình trạng mã cũ còn sót.
+Therefore, pipelines should generate into a **clean output** or intentionally use the plugin's clear-output option. Never accidentally wipe directories containing hand-written code. Running `mvn clean generate-sources` in Maven helps catch leftover stale code.
 
-### XJC cùng version vẫn có thể phụ thuộc môi trường
+### Even the Same XJC Version Can Depend on the Environment
 
-Để build lặp lại, nên pin:
+For reproducible builds, pin:
 
-- JDK/toolchain và Maven wrapper hoặc môi trường build tương đương.
-- Phiên bản plugin, XJC và dependencies cần thiết.
-- XSD/WSDL, external binding files, resolver/catalog và đường dẫn import/include.
-- Cài đặt tạo tên package, encoding, thông số sinh mã và các plugin XJC mở rộng.
+- JDK/toolchain and Maven wrapper or equivalent build environment.
+- Plugin, XJC, and required dependency versions.
+- XSD/WSDL files, external binding files, resolvers/catalogs, and import/include paths.
+- Package naming settings, character encoding, codegen options, and XJC extension plugins.
 
-Khi kiểm tra diff, chú ý những header hoặc metadata có timestamp do phiên bản công cụ tạo ra. Nếu công cụ có tùy chọn suppress timestamp/header, có thể sử dụng để giữ output ổn định; phải xác nhận tính năng và tên tham số của plugin thực tế.
+When reviewing diffs, watch out for tool-generated headers or timestamps. If the tool supports suppressing timestamps/headers, use that option to keep output stable; verify the exact capability and parameter name for your plugin.
 
-## 12. Nhiều namespace, package collision và quản lý phiên bản
+## 12. Multiple Namespaces, Package Collisions, and Version Management
 
-Đây là một số trường hợp thường gặp:
+Common scenarios include:
 
-| Thay đổi/đặc điểm XSD | Rủi ro JAXB | Cách xử lý |
+| XSD Change / Characteristic | JAXB Risk | Mitigation |
 | --- | --- | --- |
-| Hai namespace cùng định nghĩa `StatusType` | Đụng tên nếu ép chung package | Tách package theo namespace hoặc external binding rõ ràng |
-| `xs:include` cùng namespace | Sinh lặp định nghĩa khi cấu hình cả root và included file như hai input độc lập | Sinh từ root, xác nhận import/include graph |
-| `xs:import` đến namespace chung | Thiếu class khi schemaLocation/resolver không tìm được | Đóng gói đủ dependency và kiểm thử codegen từ môi trường sạch |
-| Thay `urn:example:orders:v1` thành v2 | `package-info`/QName và endpoint mapping có thể đổi | Quản lý version, không thay namespace tùy ý |
-| Bổ sung enum value | Client đã sinh enum cũ không nhận biết giá trị mới | Kiểm thử backward compatibility, có thể cần contract v2 |
-| Đổi field từ required sang optional hoặc nillable | Kiểu Java/`JAXBElement` và cách marshal có thể đổi | Kiểm thử absent/nil/empty; cập nhật mapper |
-| Đổi XML type `xs:decimal` sang `xs:double` | Mất độ chính xác khi dùng tiền | Đánh giá hợp đồng và quy tắc nghiệp vụ |
+| Two namespaces both define `StatusType` | Name collision if forced into the same package | Separate packages by namespace or use explicit external bindings |
+| `xs:include` within the same namespace | Duplicate generation if root and included files are both configured as independent inputs | Generate from root and verify the import/include graph |
+| `xs:import` to a shared namespace | Missing classes when schemaLocation/resolver fails to locate dependencies | Package all dependencies and test codegen in a clean environment |
+| Changing `urn:example:orders:v1` to v2 | `package-info`/QName and endpoint mappings may change | Manage versions properly; do not alter namespaces arbitrarily |
+| Adding an enum value | Clients with old generated enums do not recognize the new value | Test backward compatibility; a v2 contract may be necessary |
+| Changing a field from required to optional or nillable | Java type/`JAXBElement` and marshalling behavior may shift | Test absent/nil/empty cases; update mappers |
+| Changing XML type `xs:decimal` to `xs:double` | Loss of precision for monetary values | Review the contract and business rules |
 
-Tránh giải pháp “thêm annotation bằng tay vào generated class để client chạy được”. Lỗi QName nên được sửa ở XSD/binding/toolchain hoặc adapter phù hợp, rồi **tái sinh và kiểm chứng**.
+Avoid "manually adding annotations to generated classes so the client works" as a workaround. QName errors must be fixed in the XSD, binding, toolchain, or appropriate adapter, followed by **regeneration and verification**.
 
-## 13. Schema validation, kiểm thử JAXB và SOAP interoperability
+## 13. Schema Validation, JAXB Testing, and SOAP Interoperability
 
-**JAXB unmarshal thành công không có nghĩa XML đã hợp lệ với XSD.** Mặc định, nhiều tình huống unmarshalling không tự áp dụng toàn bộ ràng buộc schema. Một lớp có `@XmlElement(required = true)` không bảo đảm setter sẽ từ chối `null`.
+**Successful JAXB unmarshalling does not mean the XML is valid against the XSD.** By default, many unmarshalling setups do not enforce all schema constraints. A class with `@XmlElement(required = true)` does not guarantee setters will reject `null`.
 
-Với JAXB trực tiếp, có thể cấu hình `Unmarshaller` dùng `Schema`:
+With JAXB directly, you can configure the `Unmarshaller` with a `Schema`:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -551,104 +551,104 @@ public class JAXBValidationExample {
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-        // Minh họa schema độc lập không có xs:include/xs:import
-        // cần truy cập tài nguyên bên ngoài.
+        // Illustrates a standalone schema without xs:include/xs:import
+        // requiring access to external resources.
         Schema schema = factory.newSchema(schemaPath.toFile());
         JAXBContext context = JAXBContext.newInstance(
                 "org.example.orders.v1");
         Unmarshaller unmarshaller = context.createUnmarshaller();
         unmarshaller.setSchema(schema);
 
-        // Khi dùng input không tin cậy, parse với SAX/StAX/DOM
-        // được cấu hình chống XXE, và giới hạn kích thước payload.
+        // For untrusted input, parse using SAX/StAX/DOM configured
+        // against XXE, and enforce payload size limits.
         return unmarshaller.unmarshal(xmlPath.toFile());
     }
 }
 ~~~
 
-Đây là ví dụ **khái niệm**, dùng XML file trong môi trường được kiểm soát, không phải parser production cho payload không tin cậy. Với schema có include/import, phải dùng resolver/catalog hoặc cấu hình quyền truy cập phù hợp để nạp dependency đáng tin cậy, thay vì mở mọi URL bên ngoài. Với input untrusted, cần bảo vệ parser thực sự đọc XML (DOCTYPE, external entities, DTD), giới hạn kích thước và chi phí xử lý. Cũng cần cấu hình `Marshaller` hoặc schema-validating interceptor khi muốn kiểm tra XML **đi ra**.
+This is a **conceptual** example reading an XML file in a controlled environment—not a production parser for untrusted payloads. For schemas with includes/imports, use a resolver/catalog or appropriately scoped access to load trusted dependencies rather than opening arbitrary external URLs. For untrusted input, harden the actual parser reading the XML (blocking DOCTYPE, external entities, DTDs) and limit payload size and processing cost. Also configure the `Marshaller` or a schema-validating interceptor if you want to validate **outgoing** XML.
 
-### Ma trận kiểm thử nên có
+### Recommended Test Matrix
 
-| Nhóm | Ví dụ | Mục tiêu |
+| Category | Example | Objective |
 | --- | --- | --- |
-| **Codegen** | XJC chạy từ XSD root trong clean build | Sinh đầy đủ class, `ObjectFactory`, metadata package |
-| **Marshal** | Java request `ORD-1024` → XML | Root QName, namespace, element order khớp XSD |
-| **Unmarshal** | XML mẫu → `GetOrderRequest` | Các giá trị được đọc đúng |
-| **Round trip** | Object → XML → Object | Dữ liệu không bị mất; không dùng round trip thay schema validation |
-| **Sai schema** | Thiếu `orderId`, `status=UNKNOWN`, namespace v2 | Validator từ chối |
-| **Optional/nil** | Vắng `note`, `note/`, `xsi:nil="true"` | Java binding phân biệt đúng nếu hợp đồng yêu cầu |
-| **Multi-namespace** | Payload tham chiếu type từ XSD import | QName và generated package đúng |
-| **SOAP endpoint** | `MockWebServiceClient` gửi SOAP Body | Dispatch đúng `@PayloadRoot`, response/Fault đúng |
-| **SOAP client** | `MockWebServiceServer` kiểm tra request | Marshal đúng, SOAPAction khi cần, đọc phản hồi/Fault |
-| **Interop** | Client Java và .NET/ESB từ WSDL đã phát hành | Các bên hiểu giống nhau về XML và SOAP binding |
-| **Security** | SOAP Body ký, chứng chỉ sai, header bị thay | WS-Security interceptor áp dụng đúng; JAXB không phá chữ ký |
+| **Codegen** | XJC runs from root XSD in a clean build | Generates all classes, `ObjectFactory`, and package metadata |
+| **Marshal** | Java request `ORD-1024` → XML | Root QName, namespace, and element order match XSD |
+| **Unmarshal** | Sample XML → `GetOrderRequest` | Values are read accurately |
+| **Round trip** | Object → XML → Object | No data loss; do not substitute round-trip tests for schema validation |
+| **Invalid schema** | Missing `orderId`, `status=UNKNOWN`, v2 namespace | Validator rejects the payload |
+| **Optional/nil** | Absent `note`, `note/`, `xsi:nil="true"` | Java binding distinguishes them correctly if required by the contract |
+| **Multi-namespace** | Payload references types from imported XSDs | QNames and generated packages are correct |
+| **SOAP endpoint** | `MockWebServiceClient` sends SOAP Body | Dispatches to the right `@PayloadRoot`, produces valid response/Fault |
+| **SOAP client** | `MockWebServiceServer` inspects request | Marshals properly, includes `SOAPAction` when needed, handles response/Fault |
+| **Interop** | Java and .NET/ESB clients generated from published WSDL | All parties interpret XML and SOAP bindings identically |
+| **Security** | Signed SOAP Body, invalid certificate, tampered header | WS-Security interceptors enforce policy; JAXB does not break signatures |
 
-Không nên chỉ so sánh XML byte-by-byte vì prefix và thứ tự thuộc tính không luôn quyết định tính tương đương XML. Hãy đối chiếu **QName, giá trị, schema validation và behavior thực tế**. Riêng chữ ký SOAP cần dùng chuẩn canonicalization và chính sách WS-Security tương ứng; không đơn giản hóa thành phép so sánh chuỗi.
+Do not rely strictly on byte-by-byte XML comparison, because prefixes and attribute ordering do not always determine XML equivalence. Compare **QNames, values, schema validation results, and runtime behavior**. Specifically, SOAP signatures require canonicalization standards and matching WS-Security policies—never reduce verification to plain string comparison.
 
-## 14. Hiệu năng và an toàn khi dùng JAXB generated classes
+## 14. Performance and Safety When Using JAXB-Generated Classes
 
-- **`JAXBContext`** thường tốn chi phí tạo và có thể tái sử dụng có kiểm soát. `Marshaller` và `Unmarshaller` thông thường **không thread-safe**; tạo instance riêng cho luồng/giao dịch hoặc dùng cơ chế quản lý phù hợp.
-- **Generated classes thường mutable**. Không giữ một request object làm singleton rồi tái sử dụng giữa nhiều SOAP request.
-- **Payload XML lớn** có thể gây chi phí bộ nhớ khi tạo object graph; cần giới hạn kích thước, kiểm tra attachment/MTOM và bảo vệ parser.
-- **Dữ liệu từ XML bên ngoài không đáng tin cậy**. XSD validation, schema/DTD resolver an toàn và kiểm tra nghiệp vụ là những lớp kiểm soát khác nhau.
-- **WS-Security** được xử lý bằng SOAP security stack/interceptor (ví dụ giải pháp WSS4J khi áp dụng), không phải bằng annotation JAXB. Nếu cần ký/mã hóa, hoàn thiện nội dung SOAP message trước các bước bảo mật phù hợp.
-- **Chứng chỉ TLS/mTLS** và chứng chỉ ký SOAP message là cấu hình vận hành/bảo mật riêng; generated Java model không chứa private key hay thay thế truststore.
+- **`JAXBContext`** is typically expensive to create and can be reused safely with proper control. `Marshaller` and `Unmarshaller` instances are normally **not thread-safe**; create separate instances per thread/transaction or use an appropriate pooling/factory mechanism.
+- **Generated classes are usually mutable**. Never hold a request object as a singleton and reuse it across concurrent SOAP requests.
+- **Large XML payloads** can incur high memory overhead when constructing object graphs; enforce size limits, consider attachments/MTOM, and harden parsers.
+- **Data from external XML is untrusted**. XSD validation, safe schema/DTD resolvers, and business validation are separate defense layers.
+- **WS-Security** is handled by the SOAP security stack/interceptors (such as WSS4J where applicable), not by JAXB annotations. When signing or encrypting, finalize the SOAP message content before applying security steps.
+- **TLS/mTLS certificates** and SOAP message signing certificates are separate operational/security configurations; generated Java models neither store private keys nor replace truststores.
 
-Khi nâng cấp JAXB runtime, plugin hoặc bộ công cụ XJC, hãy kiểm thử từ schema tới SOAP message thực tế. Tương thích ở mức chữ ký method Java **không đủ** để khẳng định XML contract và WS-Security vẫn tương thích.
+When upgrading the JAXB runtime, plugins, or XJC toolchains, test end-to-end from schemas to live SOAP messages. Compatibility at the Java method-signature level is **not enough** to guarantee XML contract and WS-Security compatibility.
 
-## 15. Lỗi thường gặp và hướng chẩn đoán
+## 15. Common Errors and Diagnostic Approach
 
-| Hiện tượng | Nguyên nhân khả dĩ | Bước kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 | --- | --- | --- |
-| `package jakarta.xml.bind.annotation does not exist` | Thiếu Jakarta JAXB API khi compile | Dependency management / API runtime |
-| `package javax.xml.bind.annotation does not exist` | Generated classes thuộc hệ Javax nhưng app dùng Jakarta | Phiên bản XJC và stack Spring/JAXB đang dùng |
-| `JAXBException: class ... is not known to this context` | Context path/packages/classes chưa bao gồm generated type | `ObjectFactory`, `@XmlRegistry`, JAXBContext và cấu hình marshaller |
-| `unable to marshal ... missing @XmlRootElement` | Class không định nghĩa global element root trực tiếp | Dùng `ObjectFactory`/`JAXBElement` đúng QName |
-| `Cannot find the declaration of element ...` | XML root sai namespace hoặc schema không nạp dependency | QName runtime, XSD root và import/include |
-| `Two declarations cause a collision in the ObjectFactory class` | Mô hình XSD dẫn đến trùng tên factory/package | Binding customizations, schema namespace |
-| Generated code vẫn có lớp đã bị xóa khỏi XSD | Đầu ra sinh mã không được dọn | Clean generated directory rồi codegen |
-| Mã build được nhưng `@PayloadRoot` không dispatch | Namespace/localPart của payload khác endpoint mapping | SOAP Body QName so với XSD và `@PayloadRoot` |
-| JAXB marshal ra `xsi:nil` khác kỳ vọng | Optional/nillable hoặc JAXBElement được xử lý sai | XSD declaration, binding code và test XML |
-| Client đối tác từ chối response enum mới | XSD thay enum, client cũ chưa tương thích | Contract version và kiểm thử interop |
-| Generate thành công local nhưng CI báo thiếu XSD | Phụ thuộc vào absolute path, catalog hoặc file chưa commit | Schema graph và nguồn artifact đầu vào |
+| `package jakarta.xml.bind.annotation does not exist` | Missing Jakarta JAXB API at compile time | Dependency management / API runtime |
+| `package javax.xml.bind.annotation does not exist` | Generated classes belong to Javax while the app uses Jakarta | XJC version and Spring/JAXB stack in use |
+| `JAXBException: class ... is not known to this context` | Context path/packages/classes exclude generated types | `ObjectFactory`, `@XmlRegistry`, `JAXBContext`, and marshaller config |
+| `unable to marshal ... missing @XmlRootElement` | Class does not directly define a global root element | Use `ObjectFactory`/`JAXBElement` with the proper QName |
+| `Cannot find the declaration of element ...` | XML root has the wrong namespace or schema failed to load dependencies | Runtime QName, root XSD, and imports/includes |
+| `Two declarations cause a collision in the ObjectFactory class` | XSD structure causes duplicate factory/package names | Binding customizations and schema namespaces |
+| Generated code still retains classes deleted from XSD | Generation output directory was not cleaned | Clean the generated directory and rerun codegen |
+| Code compiles, but `@PayloadRoot` fails to dispatch | Payload namespace/localPart differs from endpoint mapping | SOAP Body QName vs. XSD and `@PayloadRoot` |
+| JAXB marshals unexpected `xsi:nil` | Optional/nillable or `JAXBElement` handled incorrectly | XSD declaration, binding code, and XML tests |
+| Partner client rejects response with new enum | XSD changed enum; legacy client is incompatible | Contract versioning and interop testing |
+| Generation succeeds locally, but CI reports missing XSD | Relies on absolute paths, catalogs, or uncommitted files | Schema graph and input artifact sources |
 
-### Những sai lầm dễ tránh
+### Easily Avoidable Mistakes
 
-1. **Sửa generated Java rồi commit:** lần sinh kế tiếp sẽ ghi đè; cần sửa hợp đồng hoặc external binding và tái sinh.
-2. **Sinh Java theo XSD mới nhưng phát hành WSDL cũ:** client sinh từ WSDL có thể không khớp payload server phát thực tế.
-3. **Ép mọi namespace vào cùng package:** dễ trùng tên và tạo mapping khó hiểu.
-4. **Trộn `javax` và `jakarta`:** annotation/serializer không thuộc cùng ngăn xếp.
-5. **Cho rằng `@XmlElement(required=true)` là validation đầy đủ:** phải kiểm tra theo XSD và quy tắc nghiệp vụ.
-6. **Dùng XJC như một SOAP client:** XJC sinh model XML; SOAP transport và binding cần client stack phù hợp.
-7. **Cho rằng test getter/setter đủ bảo đảm tương thích:** cần kiểm tra XML trên dây, SOAP binding, Fault và security.
+1. **Editing generated Java and committing it:** the next generation run overwrites it; change the contract or external binding and regenerate instead.
+2. **Generating Java from a new XSD while publishing an old WSDL:** clients generated from the WSDL will mismatch actual server payloads.
+3. **Forcing all namespaces into a single package:** invites name collisions and confusing mappings.
+4. **Mixing `javax` and `jakarta`:** annotations and serializers belong to different stacks.
+5. **Assuming `@XmlElement(required=true)` provides full validation:** always enforce XSD and business rules explicitly.
+6. **Treating XJC as a SOAP client:** XJC only generates XML models; SOAP transport and bindings require a proper client stack.
+7. **Assuming getter/setter unit tests guarantee compatibility:** verify over-the-wire XML, SOAP bindings, Faults, and security.
 
-## 16. Bài thực hành tự kiểm tra
+## 16. Self-Check Practical Exercise
 
-Với `orders.xsd` ở phần 2, hãy thực hiện các bước sau trên một dự án Maven nhỏ đã chọn đúng thế hệ JAXB:
+Using `orders.xsd` from Section 2, perform the following steps in a small Maven project configured with the right JAXB generation:
 
-1. Cấu hình XJC để đọc `orders.xsd` và sinh Java vào `target/generated-sources/jaxb`; xác định những file đã được tạo và phân biệt `ObjectFactory` với `package-info.java`.
-2. Kiểm tra generated class cho `GetOrderRequest`: QName root đến từ đâu? Khi nào cần `JAXBElement<GetOrderRequest>`?
-3. Viết một đoạn marshal request và unmarshal response; kiểm tra `orderId` và `status` giữ nguyên giá trị.
-4. Đổi enum `OrderStatusType` bằng cách thêm `REFUNDED` vào XSD, chạy codegen sạch và so sánh generated diff. Giải thích vì sao client cũ có thể bị ảnh hưởng dù Java server đã compile.
-5. Thêm phần tử optional `note` và thử ba dạng absent, empty, nil (nếu cấu hình XSD cho phép). Xác minh Java binding và XML marshal.
-6. Chuyển namespace `urn:example:orders:v1` sang `urn:example:orders:v2` trong bản thử riêng; kiểm tra `package-info`, root QName, endpoint `@PayloadRoot` và WSDL phải thay đổi những gì.
-7. Cố tình sinh mã Javax rồi dùng trong ứng dụng Jakarta; ghi lại lỗi và cách sửa bằng cách chọn đúng toolchain thay vì sửa annotations thủ công.
-8. Thêm một `xs:import` sang namespace tài chính; bảo đảm XJC resolve được dependency trong clean CI và không sinh class trùng tên.
-9. Kiểm thử request qua Spring-WS endpoint và SOAP client, gồm SOAP Fault, WS-Security khi hợp đồng yêu cầu và XML schema validation.
+1. Configure XJC to read `orders.xsd` and generate Java into `target/generated-sources/jaxb`; inspect which files were created and distinguish `ObjectFactory` from `package-info.java`.
+2. Inspect the generated class for `GetOrderRequest`: where does the root QName come from? When is `JAXBElement<GetOrderRequest>` needed?
+3. Write a snippet to marshal a request and unmarshal a response; verify `orderId` and `status` preserve their values.
+4. Modify the `OrderStatusType` enum by adding `REFUNDED` in the XSD, run a clean codegen, and inspect the generated diff. Explain why legacy clients can be affected even though the Java server compiles.
+5. Add an optional `note` element and test the three forms: absent, empty, and nil (if allowed by XSD configuration). Verify Java binding and marshalled XML.
+6. Change namespace `urn:example:orders:v1` to `urn:example:orders:v2` in an isolated test branch; inspect what changes in `package-info`, root QName, endpoint `@PayloadRoot`, and WSDL.
+7. Intentionally generate Javax code and use it in a Jakarta application; document the error and how to fix it by selecting the right toolchain rather than manually editing annotations.
+8. Add an `xs:import` to a finance namespace; ensure XJC resolves the dependency in a clean CI build without generating duplicate class names.
+9. Test requests through a Spring-WS endpoint and SOAP client, including SOAP Faults, WS-Security if required by the contract, and XML schema validation.
 
-## 17. Quy tắc áp dụng vào dự án Spring Web Services
+## 17. Rules for Applying This in a Spring Web Services Project
 
-Một dự án SOAP contract-first có thể vận hành lâu dài nếu giữ được chuỗi trách nhiệm:
+A contract-first SOAP project remains maintainable long-term if it preserves this chain of responsibility:
 
 ~~~mermaid
 flowchart TD
-    A["XSD/WSDL versioned<br/>+ optional binding files"] --> B["XJC cố định phiên bản<br/>generated Java vào build output"]
-    B --> C["JAXB model<br/>đúng QName và type"]
+    A["Versioned XSD/WSDL<br/>+ optional binding files"] --> B["Version-pinned XJC<br/>generated Java in build output"]
+    B --> C["JAXB model<br/>correct QNames and types"]
     C --> D["Application adapter / service"]
     D --> E["Spring-WS endpoint / client"]
-    E --> F["SOAP XML kiểm thử contract<br/>Fault + security + interop"]
-    F -->|"Phát hiện sai lệch"| A
+    E --> F["Contract-tested SOAP XML<br/>Fault + security + interop"]
+    F -->|"Mismatch detected"| A
 ~~~
 
-**XSD/WSDL là hợp đồng công bố, còn Java do XJC sinh là sản phẩm của quy trình build.** Hãy version hóa nguồn sinh và cấu hình, tái sinh mã khi hợp đồng thay đổi, kiểm thử XML thực tế và giữ mã nghiệp vụ bên ngoài lớp generated. Đó là cách dùng JAXB hiệu quả để triển khai dịch vụ **SPRING_WEB_SERVICES** có SOAP endpoint/client ổn định, xử lý đúng SOAP Fault, interceptor và chính sách WS-Security/chứng chỉ, đồng thời giảm rủi ro lệch hợp đồng giữa các hệ thống doanh nghiệp.
+**XSD/WSDL is the published contract, while XJC-generated Java is an artifact of the build process.** Version-control the generation inputs and configuration, regenerate code whenever the contract changes, test real XML payloads, and keep business code outside generated classes. That is how to apply JAXB effectively to build **SPRING_WEB_SERVICES** services with stable SOAP endpoints and clients, accurate SOAP Fault handling, interceptors, and WS-Security/certificate policies, while minimizing contract drift across enterprise systems.

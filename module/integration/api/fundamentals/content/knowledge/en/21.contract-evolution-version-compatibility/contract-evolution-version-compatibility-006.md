@@ -1,8 +1,8 @@
-# Thay đổi status code, mã lỗi, thứ tự và cách phân trang
+# Changing Status Codes, Error Codes, Ordering, and Pagination
 
-## 1. Một thay đổi “rất nhỏ” có thể phá vỡ cả luồng tích hợp
+## 1. A "very small" change can break the entire integration flow
 
-Một API đơn hàng ban đầu có hợp đồng:
+An orders API initially has the contract:
 
 ```http
 GET /v1/orders?limit=2&page=1 HTTP/1.1
@@ -25,110 +25,110 @@ Content-Type: application/json
 }
 ```
 
-Đối tác đã viết một job: tăng `page` từ 1 đến khi `items` rỗng, xử lý theo thứ tự thời gian giảm dần và retry khi HTTP `5xx`. Một lần nâng cấp API sau đó đồng thời thay:
+A partner wrote a job: increment `page` from 1 until `items` is empty, process in descending chronological order, and retry on HTTP `5xx`. A subsequent API upgrade simultaneously changes:
 
-- Trả `204 No Content` thay cho `200 {"items":[]}` ở trang rỗng.
-- Đổi lỗi hết quota từ `429 RATE_LIMIT_EXCEEDED` thành `403 QUOTA_EXCEEDED`.
-- Không bảo đảm thứ tự mặc định nữa; dựa vào thứ tự scan của database.
-- Thay `page` bằng `cursor`, nhưng vẫn giữ URL cũ và chỉ bỏ qua tham số `page`.
+- Returning `204 No Content` instead of `200 {"items":[]}` on an empty page.
+- Changing quota-exhausted errors from `429 RATE_LIMIT_EXCEEDED` to `403 QUOTA_EXCEEDED`.
+- Dropping the default ordering guarantee; relying on database scan order.
+- Replacing `page` with `cursor`, while keeping the old URL and silently ignoring the `page` parameter.
 
-Mọi thay đổi có thể có lý do triển khai: tiết kiệm bytes, thống nhất lỗi, tối ưu index hoặc dùng keyset pagination. Tuy nhiên, **consumer hiện hữu có thể vỡ**: SDK gọi `response.json()` trên body rỗng, retry không đúng, xử lý trùng/mất orders, hoặc lặp mãi trang đầu.
+Every change might have an implementation rationale: saving bytes, standardizing errors, optimizing indexes, or adopting keyset pagination. However, **existing consumers can break**: SDKs calling `response.json()` on an empty body, retrying incorrectly, duplicating/dropping orders, or looping endlessly on page one.
 
-Trong chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích** của module `INTEGRATION_API_FUNDAMENTALS`, chúng ta học cách xác định những cam kết thực sự của một API và cách thay đổi **HTTP status code, mã lỗi ứng dụng, thứ tự kết quả và cách phân trang** mà không vô tình thay đổi ý định của client. Chủ đề gắn với request-response, hợp đồng dữ liệu, bảo mật, độ tin cậy, hiệu năng và tích hợp giữa các hệ thống.
+In the chapter **Contract Evolution, Versioning, and Compatibility** of the `INTEGRATION_API_FUNDAMENTALS` module, we learn how to identify an API's real commitments and how to change **HTTP status codes, application error codes, result ordering, and pagination** without inadvertently altering client intent. This topic connects request-response, data contracts, security, reliability, performance, and cross-system integration.
 
-**Thông điệp chính:** **Tính tương thích không chỉ là JSON còn parse được.** Nếu consumer thay đổi quyết định nghiệp vụ, hướng retry, điều kiện kết thúc hoặc thứ tự xử lý do thay đổi contract, đó có thể là **breaking change** dù tên endpoint và schema hầu như không đổi.
+**Key message:** **Compatibility is not just whether JSON can still be parsed.** If consumers alter business decisions, retry paths, termination conditions, or processing order because of a contract change, that can be a **breaking change** even if endpoint names and schemas stay largely unchanged.
 
-## 2. Tương thích có nhiều lớp, không chỉ “cũ có gọi được không?”
+## 2. Compatibility has multiple layers, not just "can old callers still call it?"
 
-Hãy phân tách các lớp sau:
+Let us separate the following layers:
 
-| Lớp | Câu hỏi | Ví dụ thay đổi |
+| Layer | Question | Example change |
 | --- | --- | --- |
-| **Wire/protocol** | HTTP status, headers, media type, body có còn tuân thủ giao thức? | `200` → `204`; thêm `Retry-After`. |
-| **Syntactic/schema** | Client có parse và validate response được? | `items` array → `data` object; xóa `total`. |
-| **Semantic** | Cùng một field/status còn cùng ý nghĩa? | `total` đổi từ chính xác sang ước lượng; `succeeded` đổi ý nghĩa. |
-| **Behavioral** | Client có còn thực hiện cùng công việc đúng không? | Thứ tự kết quả đổi; page numbers bị bỏ qua. |
-| **Operational** | Retry, cache, rate limits, timeout, SLA có còn hợp lý? | `429` đổi thành `503`; cursor hết hạn nhanh hơn. |
-| **Security/privacy** | Caller có còn được đúng quyền và mức thông tin? | `404` đổi thành `403` làm lộ resource tồn tại. |
-| **Temporal/concurrency** | Hành vi trong lúc dữ liệu thay đổi có còn như cũ? | Offset pages có thể bị dịch bởi insert; token snapshot hết hạn. |
+| **Wire/protocol** | Do HTTP statuses, headers, media types, and bodies still conform to the protocol? | `200` → `204`; adding `Retry-After`. |
+| **Syntactic/schema** | Can clients parse and validate responses? | `items` array → `data` object; removing `total`. |
+| **Semantic** | Do the same fields/statuses retain the same meaning? | `total` shifts from exact to estimated; `succeeded` changes meaning. |
+| **Behavioral** | Can clients still perform the same job properly? | Result order changes; page numbers ignored. |
+| **Operational** | Do retries, caching, rate limits, timeouts, and SLAs remain reasonable? | `429` changed to `503`; cursors expire faster. |
+| **Security/privacy** | Do callers keep the right permissions and information scope? | `404` changed to `403` leaks resource existence. |
+| **Temporal/concurrency** | Does behavior while data mutates remain as before? | Offset pages shift on inserts; snapshot tokens expire. |
 
-Một thay đổi có thể **compatible ở một lớp nhưng breaking ở lớp khác**. Thêm `nextCursor` vào body thường không gây lỗi JSON cho client tolerant, nhưng nếu provider đồng thời thay **quy tắc kết thúc trang** từ `items.length < limit` sang `nextCursor == null` thì job cũ vẫn có thể bỏ dữ liệu.
+A change can be **compatible at one layer yet breaking at another**. Adding `nextCursor` to the body usually causes no JSON error for tolerant clients, yet if the provider simultaneously changes the **pagination stop rule** from `items.length < limit` to `nextCursor == null`, old jobs can still drop data.
 
-### 2.1. “Consumer-driven” nghĩa là phải biết clients dùng điều gì
+### 2.1. "Consumer-driven" means knowing what clients rely on
 
-Không phải mọi chi tiết response đều là cam kết:
+Not every response detail is a commitment:
 
-- Nếu tài liệu nói `items` **không có thứ tự mặc định**, một client vô tình dựa vào thứ tự DB là đang dựa vào behavior không được hứa.
-- Nếu tài liệu đã cam kết `createdAt desc, id desc`, việc thay mặc định thành `id asc` là **thay contract**, dù JSON schema không đổi.
-- Nếu contract nói `error.code` là machine-readable stable identifier, việc đổi mã thành tên mới là breaking với clients có switch theo mã.
-- Nếu `detail` được ghi rõ chỉ dành cho người đọc và có thể được bản địa hóa, client parse tiếng Anh trong `detail` là integration fragile; tuy nhiên, provider vẫn nên đánh giá ảnh hưởng thực tế và công bố thay đổi.
+- If documentation states `items` has **no default ordering**, a client relying on DB order depends on unpromised behavior.
+- If documentation committed to `createdAt desc, id desc`, changing the default to `id asc` **changes the contract**, even if the JSON schema stays identical.
+- If the contract states `error.code` is a stable machine-readable identifier, renaming the code breaks clients switching on that code.
+- If `detail` is explicitly marked human-readable and localizable, a client parsing English prose in `detail` is a fragile integration; even so, the provider should assess real impact and announce changes.
 
-Phân biệt **cam kết chính thức** và **phụ thuộc thực tế đã được quan sát**. Một hệ thống vận hành lâu có thể có “de facto contracts” dù tài liệu cũ thiếu sót; nên đo logs, SDK, contract tests và phối hợp đối tác trước khi dỡ bỏ.
+Distinguish **formal commitments** from **observed actual dependencies**. A long-lived system may have "de facto contracts" despite gaps in old docs; inspect logs, SDKs, and contract tests, and coordinate with partners before dismantling them.
 
-## 3. Phân loại thay đổi: an toàn, có điều kiện, breaking
+## 3. Classifying changes: safe, conditional, breaking
 
-| Thay đổi | Đánh giá ban đầu | Vì sao / điều kiện |
+| Change | Initial assessment | Why / conditions |
 | --- | --- | --- |
-| Thêm field optional `nextCursor`, vẫn giữ `page` | Thường tương thích | Nếu client bỏ qua unknown fields, không đổi điều kiện kết thúc. |
-| Thêm một error code mới cho tình huống **mới** | Có điều kiện | Client phải có fallback cho mã không biết. |
-| Sửa chính tả `detail` | Thường tương thích về máy | Trừ clients đang parse text hoặc UI phụ thuộc chính xác. |
-| Đổi `404` thành `403` | Có thể breaking | Ảnh hưởng security, retry, hướng xử lý. |
-| Đổi `200` body rỗng thành `204` | Thường breaking | Client chờ JSON body, cache/status branches khác. |
-| Đổi `200` tạo kết quả ngay thành `202` job async | Breaking | Client phải theo dõi operation thay vì dùng result trực tiếp. |
-| Đổi mã `INSUFFICIENT_STOCK` thành `OUT_OF_STOCK` | Breaking nếu code được cam kết | Clients switch theo code cũ mất branch. |
-| Đổi default sort | Thường breaking | Client đọc trang/merge theo thứ tự giả định. |
-| Thêm sort tie-breaker duy nhất nhưng **giữ thứ tự đã cam kết** | Thường an toàn về ý nghĩa | Chỉ khi hợp đồng cũ không hứa thứ tự ties khác; phải test cursor. |
-| Tăng max page size | Có điều kiện | Có thể tăng tải, thay numeric/cost limits của clients. |
-| Giảm max page size hoặc đổi default limit | Có thể breaking | Client có thể thiếu dữ liệu hoặc tạo thêm requests. |
-| Thay `page` bằng `cursor` và bỏ `page` | Breaking | Client không thể tiếp tục giao thức cũ. |
-| Cho phép cursor mới **song song** với page cũ | Thường chuyển đổi an toàn hơn | Hai chế độ phải có semantics rõ, không trộn token. |
-| Xóa `total`, đổi exact sang estimated | Thường breaking | UI, pagination loop và báo cáo cần semantics của count. |
+| Add optional `nextCursor` field while keeping `page` | Usually compatible | If clients ignore unknown fields and stop condition stays intact. |
+| Add a new error code for a **new** scenario | Conditional | Clients must have a fallback for unrecognized codes. |
+| Fix typo in `detail` | Usually machine-compatible | Unless clients parse text or UI relies on exact wording. |
+| Change `404` to `403` | Can be breaking | Affects security, retries, and handling paths. |
+| Change `200` empty body to `204` | Usually breaking | Clients expect a JSON body; cache/status branches differ. |
+| Change sync `200` to async `202` job | Breaking | Clients must poll operations instead of using results immediately. |
+| Rename `INSUFFICIENT_STOCK` to `OUT_OF_STOCK` | Breaking if code is committed | Clients switching on old code lose their branch. |
+| Change default sort | Usually breaking | Clients page/merge assuming a fixed order. |
+| Add unique sort tie-breaker while **preserving committed order** | Usually semantically safe | Only if old contract promised no other tie order; test cursors. |
+| Increase max page size | Conditional | Can raise load and alter client numeric/cost limits. |
+| Decrease max page size or change default limit | Can be breaking | Clients may miss data or generate extra requests. |
+| Replace `page` with `cursor` and drop `page` | Breaking | Clients cannot continue using the old protocol. |
+| Support new cursor **alongside** old page | Usually safer transition | Both modes need clear semantics; never mix tokens. |
+| Remove `total`, or change exact to estimated | Usually breaking | UI, pagination loops, and reports rely on count semantics. |
 
-Đừng biến bảng này thành luật máy móc “additive luôn an toàn”. Thêm field có thể phá SDK deserializer strict, tăng payload lớn, làm lộ dữ liệu hoặc tạo xung đột với tên field extensions của client. Hãy kiểm bằng **contract đã cam kết + consumer behavior + hệ thống thực tế**.
+Do not turn this table into a mechanical rule that "additive is always safe". Adding a field can break strict SDK deserializers, bloat payloads, expose data, or collide with client extension field names. Verify using **committed contracts + consumer behavior + real systems**.
 
-## 4. HTTP status code là một phần của hợp đồng hành vi
+## 4. HTTP status codes are part of the behavioral contract
 
-HTTP status không chỉ để hiển thị màu xanh/đỏ. Nó ảnh hưởng:
+HTTP statuses do more than show green or red. They affect:
 
-- **Parser**: có body JSON hay không, ví dụ `204` không có content.
-- **Retry**: `429`/`503` có thể đợi và thử lại, `400` thường cần sửa input.
-- **Cache**: một số statuses có thể cache trong điều kiện HTTP; `304` liên quan revalidation.
-- **Redirects**: `301`/`302`/`307`/`308` khác nhau về semantics của method.
-- **Monitor/SDK**: library có thể ném exception với non-2xx, hoặc nhánh riêng `404`/`409`/`412`.
-- **Bảo mật**: `403` so với `404` có thể tiết lộ tồn tại resource.
-- **Nghiệp vụ**: `202` là “đã chấp nhận xử lý”, không phải đã hoàn tất business effect.
+- **Parsers**: whether a JSON body exists, e.g., `204` has no content.
+- **Retries**: `429`/`503` may wait and retry, whereas `400` usually requires fixing inputs.
+- **Caching**: some statuses are cacheable under HTTP rules; `304` governs revalidation.
+- **Redirects**: `301`/`302`/`307`/`308` differ in method semantics.
+- **Monitors/SDKs**: libraries may throw on non-2xx or branch specially on `404`/`409`/`412`.
+- **Security**: `403` vs `404` can reveal resource existence.
+- **Business state**: `202` means "accepted for processing", not completed business effects.
 
-### 4.1. Đừng chia status thành “2xx tốt, 4xx lỗi client, 5xx server” rồi dừng
+### 4.1. Do not stop at "2xx good, 4xx client error, 5xx server error"
 
-Mô hình lớp mã giúp định hướng, nhưng **ngữ nghĩa cụ thể** mới quyết định hành vi đúng:
+Class buckets give orientation, yet **specific semantics** govern proper behavior:
 
-| Status | Ý nghĩa ví dụ | Phản ứng của consumer |
+| Status | Example meaning | Consumer reaction |
 | --- | --- | --- |
-| `200 OK` | Request thành công với representation. | Parse body theo `Content-Type`/schema. |
-| `201 Created` | Resource được tạo. | Kiểm `Location`/resource ID và state cụ thể. |
-| `202 Accepted` | Request được nhận để xử lý, chưa hoàn tất. | Theo dõi operation, không kết luận business success. |
-| `204 No Content` | Thành công, không có response content. | Không gọi `response.json()` trên body trống. |
-| `206 Partial Content` | HTTP range response hợp lệ. | Ghép bytes đúng `Content-Range`/validator. |
-| `304 Not Modified` | Conditional request/cache validation. | Dùng cached representation đúng variant; không parse JSON body. |
-| `400 Bad Request` | Request không parse/không hợp lệ theo contract. | Sửa request; không retry mù. |
-| `401 Unauthorized` | Thiếu credential xác thực hợp lệ. | Thực hiện auth flow được phép, không tự lặp vô hạn. |
-| `403 Forbidden` | Caller không được phép. | Không cố tăng quyền bằng thay ID/token vô cớ. |
-| `404 Not Found` | Target không tồn tại hoặc không được tiết lộ theo policy. | Xem lại resource/reference; chú ý privacy. |
-| `409 Conflict` | Xung đột trạng thái hiện tại/resource. | Lấy state mới, giải quyết xung đột nghiệp vụ. |
-| `412 Precondition Failed` | HTTP precondition như `If-Match` không thỏa. | Re-fetch validator, xem thay đổi trước khi cập nhật. |
-| `422 Unprocessable Content` | Content đúng syntax nhưng sai semantic theo API. | Sửa business fields. |
-| `428 Precondition Required` | API yêu cầu precondition nhưng client thiếu. | Bổ sung conditional header theo contract. |
-| `429 Too Many Requests` | Caller vượt rate/quota. | Delay theo `Retry-After` nếu có; retry budget. |
-| `503 Service Unavailable` | Dịch vụ tạm không sẵn sàng/overload. | Backoff và idempotency, tránh retry storm. |
-| `504 Gateway Timeout` | Gateway không nhận phản hồi upstream kịp thời. | Với POST, trạng thái commit có thể chưa rõ. |
+| `200 OK` | Request succeeded with representation. | Parse body per `Content-Type`/schema. |
+| `201 Created` | Resource created. | Inspect `Location`/resource ID and specific state. |
+| `202 Accepted` | Request accepted for processing, not yet complete. | Track operation; do not conclude business success. |
+| `204 No Content` | Succeeded, no response content. | Do not call `response.json()` on empty body. |
+| `206 Partial Content` | Valid HTTP range response. | Assemble bytes per `Content-Range`/validator. |
+| `304 Not Modified` | Conditional request/cache validation. | Use cached representation for matching variant; do not parse JSON body. |
+| `400 Bad Request` | Unparseable or invalid request per contract. | Fix request; do not retry blindly. |
+| `401 Unauthorized` | Missing valid authentication credentials. | Run permitted auth flow; do not loop infinitely. |
+| `403 Forbidden` | Caller not permitted. | Do not try escalating access by guessing IDs/tokens. |
+| `404 Not Found` | Target does not exist or is hidden per policy. | Check resource/reference; mind privacy. |
+| `409 Conflict` | Conflict with current resource/business state. | Fetch fresh state; resolve business conflict. |
+| `412 Precondition Failed` | HTTP precondition like `If-Match` failed. | Re-fetch validator, inspect changes before updating. |
+| `422 Unprocessable Content` | Valid syntax yet semantically invalid per API. | Fix business fields. |
+| `428 Precondition Required` | API requires a precondition client omitted. | Include conditional header per contract. |
+| `429 Too Many Requests` | Caller exceeded rate/quota. | Delay per `Retry-After` if provided; respect retry budget. |
+| `503 Service Unavailable` | Service temporarily unavailable/overloaded. | Apply backoff and idempotency; avoid retry storms. |
+| `504 Gateway Timeout` | Gateway received no timely upstream response. | For POSTs, commit status may be indeterminate. |
 
-Status chỉ là **tầng đầu**. Một `409` có thể do duplicate business reference, state conflict, idempotency key reuse hay operation đang xử lý. Client thường cần error code/Problem Details để phân biệt.
+Status is only the **first layer**. A `409` could stem from a duplicate business reference, state conflict, idempotency key reuse, or an in-flight operation. Clients usually need error codes/Problem Details to tell them apart.
 
-## 5. Thay đổi nhóm 2xx: `200`, `201`, `202` và `204`
+## 5. Changes within 2xx: `200`, `201`, `202`, and `204`
 
-### 5.1. `200` → `204` khi collection rỗng
+### 5.1. `200` → `204` on empty collections
 
-Hợp đồng ban đầu:
+Initial contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -137,19 +137,19 @@ Content-Type: application/json
 {"items":[],"nextCursor":null}
 ```
 
-Muốn tối ưu vài bytes, provider đổi thành:
+To save a few bytes, the provider switches to:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Thay đổi này thường là **breaking** nếu client luôn parse `items`, dùng `nextCursor` để dừng hoặc SDK trả kiểu `Page<Order>`. `204` không chứa content và không thể “ngầm” mang JSON array rỗng. Một hệ thống có thể chọn `204` ngay từ đầu cho một operation không cần body, nhưng **thay đổi semantics sau khi consumers triển khai phải được quản trị**.
+This change is usually **breaking** if clients always parse `items`, check `nextCursor` to stop, or use SDKs returning `Page<Order>`. `204` carries no content and cannot "implicitly" hold an empty JSON array. A system may choose `204` from day one for bodyless operations, yet **changing semantics after consumers deploy must be governed**.
 
-**Cách ít rủi ro:** Giữ `200 {"items":[], "nextCursor":null}` cho paged collection theo contract cũ; chỉ dùng `204` cho operation mới/phiên bản mới khi đã có consumer support và lý do rõ.
+**Lower-risk approach:** Keep `200 {"items":[], "nextCursor":null}` for paged collections under the old contract; use `204` only for new operations/versions with consumer support and clear rationale.
 
-### 5.2. `200` đồng bộ → `202` bất đồng bộ
+### 5.2. Synchronous `200` → asynchronous `202`
 
-Ban đầu:
+Initially:
 
 ```http
 POST /v1/report-exports HTTP/1.1
@@ -165,7 +165,7 @@ Content-Type: application/json
 {"downloadUrl":"/v1/reports/R-42"}
 ```
 
-Phiên bản tối ưu sau:
+Optimized version later:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -175,25 +175,25 @@ Content-Type: application/json
 {"operationId":"OP-42","status":"queued"}
 ```
 
-Client cũ chờ `downloadUrl` để tải ngay sẽ lỗi. Đây không chỉ là thay response schema mà còn **thay cam kết hoàn tất**. Có thể hỗ trợ hai operation paths (`/reports:sync` và `/report-exports`) hoặc API versions để migrate, nhưng phải có giới hạn công suất phù hợp, không duy trì sync handler quá tải vô thời hạn.
+Old clients expecting `downloadUrl` for immediate download will fail. This changes not only the response schema, but also the **completion commitment**. You can support two operation paths (`/reports:sync` and `/report-exports`) or API versions to migrate, provided capacity limits are enforced rather than maintaining an overloaded sync handler forever.
 
-### 5.3. `200`/`201` không nói mọi business workflow đã hoàn thành
+### 5.3. `200`/`201` does not mean every business workflow finished
 
-`201 Created` xác nhận **một resource đã được tạo**, chẳng hạn job resource với `status:"queued"`. Nó không có nghĩa báo cáo đã hoàn tất. Nếu API đổi `202` thành `201` do thay mô hình task thành resource, hãy kiểm consumer hiểu **thành công của resource nào** và hậu điều kiện nào đã đạt.
+`201 Created` confirms **a resource was created**, such as a job resource with `status:"queued"`. It does not mean the report is finished. If an API switches from `202` to `201` because it models tasks as resources, verify consumers understand **which resource succeeded** and which postconditions hold.
 
-### 5.4. `206` không phải status chuẩn cho một trang JSON thông thường
+### 5.4. `206` is not the standard status for ordinary JSON pages
 
-`206 Partial Content` gắn với HTTP range semantics (`Range`, `Content-Range`), không tự nhiên đồng nghĩa “đây là page 2 trong collection”. Một response:
+`206 Partial Content` belongs to HTTP range semantics (`Range`, `Content-Range`), and does not naturally mean "this is page 2 of a collection". A response to:
 
 ```http
 GET /v1/orders?limit=50&cursor=abc HTTP/1.1
 ```
 
-thường trả `200` cùng page metadata/cursor. Đổi sang `206` chỉ vì “chưa trả hết tất cả orders” có thể phá clients, caches và range-aware intermediaries, đồng thời không triển khai semantics byte ranges. **Phân trang ở tầng ứng dụng khác với HTTP Partial Content**.
+normally returns `200` with page metadata/cursor. Switching to `206` merely because "not all orders were returned" can break clients, caches, and range-aware intermediaries while failing to implement byte-range semantics. **Application-layer pagination differs from HTTP Partial Content.**
 
-## 6. Thay đổi `404`, `403` và biểu diễn tập kết quả rỗng
+## 6. Changing `404`, `403`, and representing empty result sets
 
-Một collection query trả không có phần tử thường là một **kết quả hợp lệ**:
+A collection query returning zero elements is usually a **valid result**:
 
 ```http
 GET /v1/orders?status=cancelled HTTP/1.1
@@ -207,7 +207,7 @@ Content-Type: application/json
 {"items":[],"nextCursor":null}
 ```
 
-Nó khác với:
+It differs from:
 
 ```http
 GET /v1/orders/ORD-DOES-NOT-EXIST HTTP/1.1
@@ -220,52 +220,52 @@ Content-Type: application/problem+json
 
 {
   "type":"https://api.shop.example/problems/order-not-found",
-  "title":"Không tìm thấy đơn hàng",
+  "title":"Order not found",
   "status":404,
   "code":"ORDER_NOT_FOUND"
 }
 ```
 
-**Đổi `200 []` thành `404` khi query không có matches** làm consumer nhầm giữa “không có kết quả” và “endpoint/resource không tồn tại hoặc không được tiết lộ”. Điều đó có thể khiến UI thông báo lỗi, SDK bỏ response và retry/alert sai.
+**Changing `200 []` to `404` when a query has no matches** confuses consumers between "no results" and "endpoint/resource does not exist or is hidden". That can cause UI error banners, SDK failures, and wrong retries/alerts.
 
-### 6.1. `403` ↔ `404` có ranh giới bảo mật
+### 6.1. `403` ↔ `404` carries a security boundary
 
-Provider có thể trả `404` thay cho một `403` cụ thể để **không tiết lộ resource tồn tại**, đặc biệt với ID thuộc tenant khác. Nhưng nếu trước đây `404` không tiết lộ, đổi sang `403` với body `"You cannot access order ORD-42"` có thể làm lộ trạng thái/resource của người khác. Hợp đồng cần định nghĩa error policy theo authorization context.
+A provider may return `404` instead of a specific `403` to **avoid disclosing resource existence**, especially for IDs belonging to another tenant. Yet if `404` previously hid existence, switching to `403` with body `"You cannot access order ORD-42"` leaks another user's resource/state. Contracts must define error policies by authorization context.
 
-### 6.2. `410 Gone` và xóa dữ liệu có chủ đích
+### 6.2. `410 Gone` and intentional data deletion
 
-`410 Gone` có thể phù hợp khi server **biết** tài nguyên đã không còn và muốn công bố điều đó. Không mặc định mọi `404` trên dữ liệu bị xóa phải đổi thành `410`: lý do xóa, retention và bảo mật có thể khiến provider không muốn khẳng định sự tồn tại trước đây.
+`410 Gone` can fit when the server **knows** a resource is permanently gone and intends to communicate that. Never assume every `404` on deleted data should become `410`: deletion reasons, retention, and security may lead the provider to avoid confirming prior existence.
 
-## 7. Thay đổi lỗi trạng thái: `400`, `422`, `409`, `412`, `428`
+## 7. Changing state errors: `400`, `422`, `409`, `412`, `428`
 
-Một API từng trả `400 INVALID_UPDATE` cho mọi update sai. Sau đó tách thành:
+An API previously returned `400 INVALID_UPDATE` for every invalid update. Later it splits them:
 
-| Trường hợp | Mã phù hợp thường cân nhắc | Tại sao |
+| Case | Commonly considered code | Why |
 | --- | --- | --- |
-| JSON không parse được | `400` | Syntax lỗi. |
-| `quantity` âm hoặc currency không hỗ trợ | `422` hoặc `400` theo contract | Semantic validation. |
-| Đơn đã `delivered` mà muốn `cancel` | `409` | Business state conflict. |
-| `If-Match` cũ | `412` | HTTP precondition thất bại. |
-| API yêu cầu `If-Match` nhưng client không gửi | `428` | Thiếu precondition được yêu cầu. |
-| Cùng idempotency key nhưng payload khác | `409` theo contract | Logical operation conflict, không phải retry hợp lệ. |
+| Unparseable JSON | `400` | Syntax error. |
+| Negative `quantity` or unsupported currency | `422` or `400` per contract | Semantic validation. |
+| Order already `delivered` when requesting `cancel` | `409` | Business state conflict. |
+| Stale `If-Match` | `412` | HTTP precondition failed. |
+| API requires `If-Match` yet client omitted it | `428` | Required precondition missing. |
+| Same idempotency key with different payload | `409` per contract | Logical operation conflict, not a valid retry. |
 
-Việc tách mã có thể **hợp lý hơn về ngữ nghĩa**, nhưng nếu client cũ dựa trên status `400` để hiển thị validation errors và coi `409` là retryable, behavior có thể đổi sai. Cần giữ error code cũ tương thích khi có thể, hỗ trợ enum mới ở SDK, hoặc version hóa behavior.
+Splitting codes may be **semantically cleaner**, yet if old clients rely on `400` to render validation errors and treat `409` as retryable, behavior breaks. Keep old error codes compatible where possible, support new enums in SDKs, or version the behavior.
 
-### 7.1. Không coi `409` là “retry luôn”
+### 7.1. Do not treat `409` as "always retry"
 
-`409 INSUFFICIENT_STOCK` không tự hết sau 100 ms. `409 OPERATION_IN_PROGRESS` có thể cần đợi/check operation. Cả hai cùng status nhưng client hành động khác nhau. Vì vậy **status + type/code + documented recovery** nên đồng bộ; chỉ đổi một trong ba mà không cập nhật phần còn lại là thiếu contract.
+`409 INSUFFICIENT_STOCK` does not resolve itself after 100 ms. `409 OPERATION_IN_PROGRESS` may require waiting/checking the operation. Both share the same status while requiring different client actions. Therefore, **status + type/code + documented recovery** should stay synchronized; changing one without updating the others leaves the contract incomplete.
 
-### 7.2. `412` không tự nói request đã từng thành công
+### 7.2. `412` does not automatically prove an earlier request succeeded
 
-Nếu `If-Match` không khớp, server thường không thực hiện update được bảo vệ bởi precondition. Nhưng client vẫn phải kiểm response thực tế, vì lỗi mạng trước response có thể tạo tình huống mơ hồ khác. Không tự thay ETag cũ bằng một chuỗi đoán để ép ghi đè.
+If `If-Match` mismatches, the server normally skips the precondition-guarded update. Still, the client must inspect actual state, because network failures before receiving an earlier response create other ambiguities. Never replace a stale ETag with a guessed string to force an overwrite.
 
-### 7.3. Default validation semantics cũng là hợp đồng
+### 7.3. Default validation semantics are also part of the contract
 
-Một hệ API đổi yêu cầu từ `200` cho payload thiếu field (server tự đặt default) sang `422` bắt buộc field là **thay đổi precondition**, không thể coi là “chỉ sửa status”. Việc nới/làm chặt validation phải được đánh giá riêng với thay đổi cách map status.
+Switching an endpoint from returning `200` on a missing field (server supplies default) to `422` requiring the field is a **precondition change**, not "just a status tweak". Tightening/loosening validation must be assessed separately from status mapping changes.
 
-## 8. `429`, `503`, timeout và thay đổi hướng retry
+## 8. `429`, `503`, timeouts, and changing retry guidance
 
-Giả sử API ban đầu trả:
+Suppose the API initially returns:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -279,27 +279,27 @@ Content-Type: application/problem+json
 }
 ```
 
-Sau nâng cấp gateway, cùng tình huống thành `503 Service Unavailable`, không có `Retry-After`. Một middleware client chỉ retry `5xx` sẽ đột nhiên **tạo nhiều attempts hơn**, còn client vốn đợi theo quota hết hạn lại mất tín hiệu.
+After a gateway upgrade, the same condition becomes `503 Service Unavailable` without `Retry-After`. Client middleware that retries only `5xx` will suddenly **generate more attempts**, while clients that waited for quota reset lose their signal.
 
-### 8.1. Khác nguồn lỗi
+### 8.1. Different failure sources
 
-- **`429`:** caller vượt giới hạn được áp theo scope/quota; không có nghĩa service tổng thể bị hỏng.
-- **`503`:** service tạm thời không thể đáp ứng vì tải/bảo trì, ngay cả khi caller còn quota.
-- **`504` hoặc network timeout:** không chứng minh business operation đã thất bại hay chưa commit.
+- **`429`:** caller exceeded a quota/limit on their scope; does not mean the overall service is broken.
+- **`503`:** service is temporarily unable to handle requests due to overload/maintenance, even if the caller still has quota.
+- **`504` or network timeout:** does not prove whether the business operation failed or committed.
 
-Đổi status phải xuất phát từ **nguyên nhân thực và semantics được công bố**, không chỉ vì muốn retry middleware đi theo nhánh khác.
+Changing status codes must reflect **actual root causes and published semantics**, not merely a desire to steer retry middleware down a different branch.
 
-### 8.2. Với POST có side effect
+### 8.2. For POSTs with side effects
 
-Nếu client mất response sau `POST /payments`, server có thể đã commit payment. Việc đổi error status hay thêm `retryable:true` vào body không tạo ra idempotency. Cần **operation ID**, cùng `Idempotency-Key` theo scope/TTL/payload, khả năng đối soát và retry budget. Một bản nâng cấp API chuyển 503 sang 429 không được làm client tự đổi key mỗi lần thử.
+If a client loses the response after `POST /payments`, the server may have committed the payment. Changing the error status or adding `retryable:true` to the body does not create idempotency. You need an **operation ID**, consistent `Idempotency-Key` scoping/TTL/payload rules, reconciliation capability, and retry budgets. An API upgrade changing 503 to 429 must never cause clients to rotate keys on every attempt.
 
-### 8.3. Retry-After là tín hiệu không phải reservation
+### 8.3. `Retry-After` is a hint, not a reservation
 
-`Retry-After` có thể là **delay-seconds** hoặc **HTTP-date** theo RFC 9110; không phải lời hứa chắc chắn sau mốc đó request sẽ thành công. Nếu đổi cách phát header, hãy cập nhật SDK, test parser, clock-skew behavior và backoff có jitter, không tạo thundering herd.
+`Retry-After` can be **delay-seconds** or an **HTTP-date** per RFC 9110; it is not a guarantee that retrying after that mark will succeed. If you change how the header is emitted, update SDKs, test parsers, verify clock-skew handling, and apply jittered backoff to avoid thundering herds.
 
-## 9. Error contract: từ thông báo tiếng người sang mã máy ổn định
+## 9. Error contracts: from human messages to stable machine codes
 
-Một lỗi có cấu trúc kiểu **Problem Details (RFC 9457)**:
+A structured error using **Problem Details (RFC 9457)**:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -309,33 +309,33 @@ X-Request-ID: req-77aa
 
 {
   "type": "https://api.shop.example/problems/order-state-conflict",
-  "title": "Không thể thay đổi đơn hàng ở trạng thái hiện tại",
+  "title": "Cannot modify order in current state",
   "status": 409,
-  "detail": "Đơn hàng không thể bị hủy sau khi giao.",
+  "detail": "Order cannot be cancelled after delivery.",
   "code": "ORDER_STATE_CONFLICT",
   "operation": "cancel_order"
 }
 ```
 
-Trong đó:
+Here:
 
-- `type` nhận diện loại lỗi, có thể là machine-readable discriminator nếu hợp đồng cam kết ổn định.
-- `title` là mô tả ngắn cho người đọc; **không** nên dùng làm khóa logic.
-- `status` phản chiếu HTTP status; nên nhất quán với status thật.
-- `detail` diễn giải một occurrence cụ thể, có thể thay đổi/được địa phương hóa.
-- `code` và `operation` là **extensions do API tự định nghĩa**, không phải members bắt buộc trong RFC 9457.
-- `X-Request-ID` là convention chẩn đoán, không được dùng làm quyền truy cập.
+- `type` identifies the problem type and can act as a machine-readable discriminator if promised stable by the contract.
+- `title` is a short human-readable summary; **never** use it as a logic key.
+- `status` mirrors the HTTP status; it should stay consistent with the actual HTTP status.
+- `detail` explains a specific occurrence and may change or be localized.
+- `code` and `operation` are **API-defined extensions**, not required members in RFC 9457.
+- `X-Request-ID` is a diagnostic convention, never an authorization token.
 
-### 9.1. Lý do không switch theo chuỗi thông điệp
+### 9.1. Why not switch on message strings
 
 ```typescript
-// Anti-pattern: phụ thuộc nội dung người đọc.
+// Anti-pattern: depends on human-readable text.
 if (problem.detail === "Order is already delivered") {
   showCannotCancel();
 }
 ```
 
-Khi đổi ngôn ngữ hoặc biên tập câu văn, nhánh client ngừng hoạt động. Dùng `type` hoặc `code` đã cam kết, kết hợp HTTP status:
+When language changes or copy is edited, the client branch breaks. Use committed `type` or `code` combined with HTTP status:
 
 ```typescript
 if (response.status === 409 &&
@@ -344,13 +344,13 @@ if (response.status === 409 &&
 }
 ```
 
-### 9.2. Không coi code là bí mật hoặc dữ liệu nội bộ
+### 9.2. Do not treat codes as secrets or internal dumps
 
-Mã lỗi phải **ổn định và có ý nghĩa công khai**, nhưng không nên chứa DB table name, WAF rule ID, access token, tenant khác hoặc logic chống abuse nhạy cảm. Có thể giữ chi tiết debug riêng trong logs/traces được phân quyền, dùng correlation ID đã lọc để đội hỗ trợ điều tra.
+Error codes must be **stable and publicly meaningful**, yet should not expose DB table names, WAF rule IDs, access tokens, other tenants, or sensitive anti-abuse logic. Keep detailed debug context in access-controlled logs/traces, returning a sanitized correlation ID for support investigation.
 
-## 10. Khi thay đổi hoặc chia tách error codes
+## 10. When changing or splitting error codes
 
-Một contract cũ có code `ORDER_INVALID`. Sau đó đội phát triển muốn tách:
+An old contract had code `ORDER_INVALID`. Later the team wants to split it into:
 
 ```text
 ORDER_NOT_CANCELLABLE
@@ -359,51 +359,51 @@ ORDER_VERSION_CONFLICT
 ORDER_BLOCKED_BY_PAYMENT
 ```
 
-Những codes mới có thể hữu ích cho client biết cách phục hồi, nhưng **không tự tương thích** nếu client cũ chỉ biết `ORDER_INVALID` và xử lý unknown codes thành lỗi chương trình.
+The new codes help clients pick recovery actions, yet **are not automatically compatible** if old clients recognize only `ORDER_INVALID` and treat unrecognized codes as program bugs.
 
-### 10.1. Ba chiến lược chuyển đổi
+### 10.1. Three transition strategies
 
-| Chiến lược | Cách làm | Lợi ích | Rủi ro |
+| Strategy | Approach | Benefits | Risks |
 | --- | --- | --- | --- |
-| **Giữ mã cũ, thêm field chi tiết optional** | `code:"ORDER_INVALID"`, `reason:"ALREADY_SHIPPED"` | Ít phá client switch theo `code`. | Client mới phải xét hai cấp; taxonomy có thể lộn xộn. |
-| **Dùng type/code mới trên phiên bản API mới** | `/v2` hoặc media type/contract version riêng. | Ranh giới hành vi rõ, có thể tách semantics. | Cần duy trì hai contract, migration và telemetry. |
-| **Chuyển đổi có giai đoạn** | Thêm support/fallback trong SDK, thông báo rồi mới thay code sau window. | Giảm rủi ro consumer; đo adoption. | Nếu clients không upgrade kịp, vẫn breaking khi cutover. |
+| **Keep old code, add optional detail field** | `code:"ORDER_INVALID"`, `reason:"ALREADY_SHIPPED"` | Minimal disruption to `code` switches. | New clients must inspect two levels; taxonomy can get messy. |
+| **Use new types/codes in a new API version** | `/v2` or separate media type/contract version. | Clear behavioral boundary; clean semantic separation. | Requires maintaining two contracts, migration, and telemetry. |
+| **Phased rollout** | Add support/fallbacks in SDKs, notify, then swap codes after window. | Reduces consumer risk; measures adoption. | If clients miss the upgrade window, cutover still breaks them. |
 
-Không có một chiến lược đúng cho mọi hệ thống; cần cân nhắc mức độ kiểm soát consumer, nhịp release, bảo mật và nhu cầu buộc nâng cấp.
+No single strategy fits every system; weigh consumer control, release cadence, security, and upgrade urgency.
 
-### 10.2. Stable code có nghĩa ổn định về *nghĩa*
+### 10.2. Stable code means stable in *meaning*
 
-Giữ `ORDER_INVALID` nhưng đổi từ “không được hủy” sang “user chưa xác thực” không phải compatible chỉ vì string không đổi. Cùng một code phải gắn với một **nhóm điều kiện và hướng phục hồi đã công bố**. Nếu semantics thay thật, nên tạo code khác và deprecate code cũ có kế hoạch.
+Keeping `ORDER_INVALID` while changing its meaning from "cannot cancel" to "user unauthenticated" is not compatible just because the string stayed identical. One code must map to a **published set of conditions and recovery actions**. If semantics truly change, introduce a new code and deprecate the old one on a schedule.
 
-### 10.3. Không thay mọi exception bằng một mã chung
+### 10.3. Do not collapse every exception into one generic code
 
-`INTERNAL_ERROR` cho tất cả trường hợp khiến client không thể phân biệt lỗi có thể sửa, conflict, quota và server failure. Ngược lại, bùng nổ hàng nghìn codes nội bộ không cần thiết cũng gây coupling. Thiết kế **taxonomy vừa đủ**: code ổn định ở boundary, category rõ, diagnostics chi tiết nằm bên trong.
+`INTERNAL_ERROR` for everything prevents clients from telling fixable input errors, conflicts, quotas, and server failures apart. Conversely, leaking thousands of internal codes creates tight coupling. Design a **right-sized taxonomy**: stable codes at the boundary, clear categories, detailed diagnostics kept internal.
 
-## 11. Thứ tự collection là một phần của hợp đồng
+## 11. Collection ordering is part of the contract
 
-Giả sử `GET /v1/orders` trước đây luôn trả **đơn mới nhất trước**, vì query hiện tại có `ORDER BY created_at DESC`. Sau khi thêm index mới, database chọn execution plan khác và kết quả ra theo `id ASC`. Nếu tài liệu không công bố sort, đây có thể là behavior ngoài hợp đồng, nhưng khách hàng vẫn có thể bị tác động thực tế.
+Suppose `GET /v1/orders` previously always returned **newest orders first**, because the query used `ORDER BY created_at DESC`. After adding a new index, the database picks a different execution plan and returns rows in `id ASC` order. Even if docs never promised a sort order, customers can still suffer real impact.
 
-### 11.1. Ba cách định nghĩa thứ tự
+### 11.1. Three ways to define ordering
 
-| Cách | Ví dụ | Khi nào thích hợp? |
+| Approach | Example | When appropriate? |
 | --- | --- | --- |
-| **Không cam kết thứ tự** | `items` là một tập không có ordering guarantee. | Consumer chỉ xử lý từng ID độc lập; không dùng “phần tử đầu”. |
-| **Thứ tự mặc định có cam kết** | `createdAt desc, id desc` khi thiếu `sort`. | UI, đồng bộ thời gian, phân trang cần tính ổn định. |
-| **Thứ tự do consumer chọn** | `sort=createdAt:desc,id:desc`. | API hỗ trợ nhiều mục đích và có thể tối ưu truy vấn rõ. |
+| **No ordering guaranteed** | `items` is an unordered set. | Consumers process each ID independently; never rely on "first item". |
+| **Committed default ordering** | `createdAt desc, id desc` when `sort` is omitted. | UIs, chronological sync, pagination needing stability. |
+| **Consumer-selected ordering** | `sort=createdAt:desc,id:desc`. | API serves multiple use cases with explicitly indexed queries. |
 
-Nếu API thật sự không cam kết thứ tự, phải **nói rõ**; không dùng câu “sắp xếp tùy DB” như một bảo đảm cho pagination. Với một collection phân trang, provider cần chọn một quy tắc **tái lập được** để khách không gặp các trang chồng chéo bất thường ngay cả khi database không đổi.
+If an API truly does not guarantee ordering, **state that explicitly**; never use "depends on DB ordering" as a pagination guarantee. For a paginated collection, the provider should choose a **reproducible** ordering so callers do not encounter erratic overlapping pages even on static data.
 
-### 11.2. Thêm trường vào query không tự giải quyết order
+### 11.2. Filtering does not automatically define ordering
 
-Một filter như `status=paid` chỉ giới hạn tập kết quả; nó **không tự định nghĩa thứ tự**. Một SQL query thiếu `ORDER BY` không có thứ tự được bảo đảm, ngay cả khi kết quả ở môi trường thử nghiệm thường “tình cờ” tăng theo primary key.
+A filter such as `status=paid` only restricts the result set; it **does not define sort order**. A SQL query lacking `ORDER BY` has no guaranteed order, even if test environments happen to return rows sorted by primary key.
 
-### 11.3. Đổi default sort là thay đổi semantics
+### 11.3. Changing default sort is a semantic change
 
-API từng mặc định `createdAt DESC` rồi đổi thành `updatedAt DESC`. Đối tác đồng bộ theo “các đơn mới nhất” có thể bắt đầu thấy một đơn cũ vừa sửa xuất hiện lên đầu, khiến các đơn khác dịch trang. Nếu business intent muốn theo dõi thay đổi, có thể thiết kế **change feed** hoặc sort theo update version riêng, nhưng không nên thay lặng lẽ ý nghĩa của endpoint “orders by creation time”.
+An API defaulted to `createdAt DESC` and switched to `updatedAt DESC`. Partners syncing "newest orders" suddenly see an old edited order jump to page one, pushing other orders down across pages. If business intent needs tracking updates, design a **change feed** or separate update-version sort instead of silently changing the meaning of a creation-ordered list.
 
-## 12. Stable sorting cần tie-breaker và khóa sắp xếp xác định
+## 12. Stable sorting needs a tie-breaker and deterministic sort keys
 
-Một ordering chỉ dùng `createdAt DESC` có thể có nhiều records cùng timestamp:
+Ordering solely by `createdAt DESC` can yield multiple records with identical timestamps:
 
 | ID | createdAt |
 | --- | --- |
@@ -411,9 +411,9 @@ Một ordering chỉ dùng `createdAt DESC` có thể có nhiều records cùng 
 | `ORD-103` | `2026-11-27T09:00:00Z` |
 | `ORD-104` | `2026-11-27T09:00:00Z` |
 
-Database được phép trả ba rows có timestamp bằng nhau theo các thứ tự khác nhau giữa các queries nếu chỉ `ORDER BY created_at DESC`.
+A database is free to return three tied rows in varying orders across queries when sorting only by `ORDER BY created_at DESC`.
 
-Hãy tạo **total order** bằng tie-breaker xác định, thường là khóa duy nhất:
+Create a **total order** with a deterministic tie-breaker, typically a unique key:
 
 ```sql
 SELECT id, created_at, status
@@ -423,100 +423,100 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ```
 
-Nếu sort key `createdAt` trùng, `id` quyết định vị trí. Tuy vậy:
+When `createdAt` ties, `id` decides placement. Even then:
 
-- `id` phải có thứ tự so sánh **ổn định và xác định** trong storage/collation.
-- Không mặc định ID dạng chuỗi `ORD-10` luôn lớn hơn `ORD-9` theo numeric order; lexical order có thể khác. Nếu cần numeric semantics, dùng sortable key hoặc column phù hợp.
-- Nếu business key có thể thay đổi, không nên dùng nó làm tie-breaker của cursor đang lưu dài hạn.
-- Tie-breaker bảo đảm **thứ tự xác định cho cùng tập dữ liệu**, không tự bảo đảm snapshot consistency khi dữ liệu liên tục insert/delete/update.
+- `id` must have a **stable, deterministic** comparison order in storage/collation.
+- Never assume string IDs like `ORD-10` sort greater than `ORD-9` numerically; lexical order differs. Use a sortable key or numeric column if numeric semantics are needed.
+- If a business key is mutable, avoid using it as the tie-breaker for long-lived cursors.
+- A tie-breaker guarantees **deterministic order for a fixed dataset**, not snapshot consistency while concurrent inserts/deletes/updates happen.
 
-### 12.1. Thay đổi tie-breaker cũng có thể ảnh hưởng client
+### 12.1. Changing tie-breakers can also affect clients
 
-Nếu API từng công bố `createdAt desc, externalOrderId asc`, chuyển sang `createdAt desc, id desc` dù cùng timestamp có thể làm đổi thứ tự và nội dung page boundaries. Nên coi là thay đổi contract và quản lý cursor/compatibility. Nếu trước đây chỉ cam kết `createdAt desc` và **ties không có thứ tự cố định**, thêm tie-breaker thường là cải thiện an toàn, nhưng vẫn cần đo đối tác đang dựa vào behavior nào.
+If an API previously published `createdAt desc, externalOrderId asc` and switches to `createdAt desc, id desc`, tied timestamps will reorder and page boundaries will shift. Treat that as a contract change and manage cursors/compatibility. If previously only `createdAt desc` was promised with **unspecified tie order**, adding a tie-breaker is usually a safe improvement—still verify what partners actually rely on.
 
-## 13. Contract của `sort`: cú pháp, khóa hợp lệ và hướng sắp xếp
+## 13. The `sort` contract: syntax, allowed keys, and direction
 
-Ví dụ endpoint:
+Endpoint example:
 
 ```http
 GET /v1/orders?sort=createdAt:desc,id:desc&limit=50 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Tài liệu cần nêu:
+Documentation should specify:
 
-| Quy tắc | Ví dụ được cam kết |
+| Rule | Committed example |
 | --- | --- |
-| **Tên tham số** | `sort` là chuỗi gồm danh sách field:direction ngăn bởi dấu phẩy. |
-| **Fields cho phép** | `createdAt`, `updatedAt`, `totalMinor`; `id` có thể luôn là tie-breaker do server thêm. |
-| **Directions** | `asc` hoặc `desc`, có/không phân biệt hoa thường theo contract. |
-| **Default** | Khi thiếu `sort`: `createdAt:desc,id:desc`. |
-| **Ưu tiên nhiều field** | So sánh field đầu trước, ties dùng field tiếp theo. |
-| **Null ordering** | `NULLS LAST` cho cả hướng nếu server hỗ trợ và đã công bố. |
-| **Data types** | Tiền là numeric, thời gian là instant, ID là opaque với ordering cụ thể. |
-| **Invalid sort** | `400` hoặc `422` kèm `INVALID_SORT`; không âm thầm bỏ field. |
-| **Cursor binding** | Cursor chỉ hợp lệ với cùng filter, sort, tenant và page-policy tương ứng. |
+| **Parameter name** | `sort` is a comma-separated list of `field:direction`. |
+| **Allowed fields** | `createdAt`, `updatedAt`, `totalMinor`; `id` may always be appended as server tie-breaker. |
+| **Directions** | `asc` or `desc`, case-sensitivity specified by contract. |
+| **Default** | When `sort` omitted: `createdAt:desc,id:desc`. |
+| **Multi-field precedence** | Compare first field; ties use subsequent fields. |
+| **Null ordering** | `NULLS LAST` in both directions if supported and published. |
+| **Data types** | Money is numeric, time is instant, IDs are opaque with defined ordering. |
+| **Invalid sort** | `400` or `422` with `INVALID_SORT`; never silently drop fields. |
+| **Cursor binding** | Cursors are valid only with matching filter, sort, tenant, and page policy. |
 
-Đừng dùng trực tiếp `sort` từ request để nối vào SQL identifier tự do. Field và direction phải được **map từ allowlist** để phòng injection; phân quyền theo field cũng ảnh hưởng field được sắp xếp. Không cho user sort theo cột bí mật (ví dụ internal risk score) nếu kết quả có thể làm lộ giá trị qua thứ tự.
+Never interpolate `sort` directly from requests into SQL identifiers. Map fields and directions via an **allowlist** to prevent injection; field-level authorization also restricts sortable fields. Never let users sort by secret columns (e.g., internal risk scores) if result order could leak values.
 
-### 13.1. Sort theo giá trị tính toán
+### 13.1. Sorting by computed values
 
-Thêm `sort=relevance`, `sort=distance` hoặc `sort=stockAvailable` có thể tốn CPU/DB và làm trang thay đổi nhanh. Hợp đồng cần nêu semantics, precision, nulls, secondary key, rate/cost limits và **khả năng hỗ trợ cursor**. Không hứa keyset pagination cho một sort không ổn định mà không có version/checkpoint phù hợp.
+Adding `sort=relevance`, `sort=distance`, or `sort=stockAvailable` can be CPU/DB-heavy and cause rapidly shifting pages. Contracts must specify semantics, precision, nulls, secondary keys, rate/cost limits, and **cursor supportability**. Do not promise keyset pagination on an unstable sort without an appropriate version/checkpoint.
 
-### 13.2. Locale, collation và case sensitivity
+### 13.2. Locale, collation, and case sensitivity
 
-Một danh sách khách hàng sắp xếp theo `name` có thể đổi vị trí khi nâng cấp Unicode/ICU, cấu hình collation hoặc locale:
+A customer list sorted by `name` can reorder after Unicode/ICU upgrades, collation changes, or locale changes:
 
 ```text
-name ASC theo collation tiếng Việt
-name ASC theo binary code-point
-name ASC theo case-insensitive collation
+name ASC under Vietnamese collation
+name ASC under binary code-point order
+name ASC under case-insensitive collation
 ```
 
-Các kết quả không luôn giống nhau. Nếu order theo tên là cam kết tương thích, hãy mô tả collation/locale/version khi cần, hoặc chỉ cam kết business order không phụ thuộc cấu hình hệ thống. **Đừng dùng normalized display name làm ID bất biến**; hai tên có thể trùng sau normalize.
+Results are not always identical. If alphabetical ordering by name is a compatibility promise, document collation/locale/version when needed, or commit only to system-independent business ordering. **Never use a normalized display name as an immutable ID**; two names can collide after normalization.
 
-## 14. Sort theo thời gian, null và độ chính xác
+## 14. Sorting by time, nulls, and precision
 
-Với timestamp, cần phân biệt:
+For timestamps, distinguish:
 
-- `createdAt`: thời điểm tài nguyên được tạo theo server.
-- `updatedAt`: thời điểm thay đổi cuối, có thể được cập nhật liên tục.
-- `eventOccurredAt`: thời điểm sự kiện bên ngoài khai báo, có thể trễ/lệch giờ.
-- `ingestedAt`: thời điểm service nhận sự kiện.
+- `createdAt`: server time when the resource was created.
+- `updatedAt`: time of last modification, continuously updated.
+- `eventOccurredAt`: externally reported event time, potentially delayed or skewed.
+- `ingestedAt`: time the service received the event.
 
-### 14.1. Sort theo time instant, không sort string tùy tiện
+### 14.1. Sort by time instant, not arbitrary strings
 
 ```text
 2026-11-27T10:00:00+07:00
 2026-11-27T03:00:00Z
 ```
 
-Hai chuỗi biểu diễn **cùng một instant**. Nếu API sort theo timestamp, contract nên định nghĩa so sánh theo instant chuẩn hóa, không dùng lexical comparison của các chuỗi có offsets khác nhau. Nếu sort theo local wall time vì business requirement, phải định nghĩa timezone và ambiguity lúc DST.
+Both strings represent **the same instant**. When sorting by timestamp, contracts should define comparison by normalized instant, not lexical string comparison across differing offsets. If business requirements demand sorting by local wall time, define timezones and DST ambiguity handling.
 
-### 14.2. Null ordering và field không có
+### 14.2. Null ordering and absent fields
 
-Nếu `shippedAt` chưa có, đặt `NULLS FIRST` hay `NULLS LAST` có thể khiến một order chuyển từ trang cuối lên trang đầu khi được ship. Việc thay chính sách null ordering từ `nulls last` sang `nulls first` có thể làm thay đổi dữ liệu mỗi page, dù chỉ là đổi default. Nhất quán giữa SQL, cursor encoding và client behavior.
+If `shippedAt` is unset, switching between `NULLS FIRST` and `NULLS LAST` can move an order from the last page to the first page once shipped. Changing the null-ordering policy from `nulls last` to `nulls first` alters page contents even if it is "just a default change". Keep SQL, cursor encoding, and client expectations aligned.
 
 ### 14.3. Precision
 
-Nếu API từng dùng seconds rồi tăng precision lên milliseconds, nhiều orders trước đây có cùng timestamp nay có thứ tự khác. Đây có thể là thay đổi **chính đáng nhưng ảnh hưởng tie-breakers và cursor**, nhất là nếu client lưu checkpoint timestamp không có ID. Khi đổi precision/format, cần kế hoạch tương thích và test các records ở ranh giới thời gian.
+If an API used seconds and upgrades to milliseconds, orders that previously tied now have distinct orders. This may be a **valid improvement yet affects tie-breakers and cursors**, especially if clients checkpoint timestamps without IDs. Plan compatibility and test records at time boundaries when changing precision/format.
 
-## 15. Offset/page pagination: đơn giản nhưng có giới hạn
+## 15. Offset/page pagination: simple yet limited
 
-Một API có thể dùng:
+An API may use:
 
 ```http
 GET /v1/orders?page=3&limit=50&sort=createdAt:desc,id:desc HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Nếu `page` bắt đầu từ 1, offset của page 3 là:
+If `page` is 1-based, the offset of page 3 is:
 
 ```text
 offset = (page - 1) × limit = (3 - 1) × 50 = 100
 ```
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 SELECT id, created_at, status
@@ -526,41 +526,41 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-### 15.1. Contract phải nêu rõ
+### 15.1. Contracts must state clearly
 
-- `page` bắt đầu **0 hay 1**; `offset` là record count, không phải page number.
-- `limit` mặc định, tối thiểu/tối đa, điều gì xảy ra khi vượt max (reject hay clamp).
-- Default sort và tie-breaker.
-- Semantics của `total`: exact, approximate, hay snapshot count?
-- Trang cuối, page rỗng, offset vượt dữ liệu, trang sau xóa dữ liệu.
-- Filters, tenant scope, authorization và invalid parameters.
-- Quy tắc nhất quán khi collection thay đổi giữa các requests.
+- Whether `page` starts at **0 or 1**; `offset` is record count, not page number.
+- Default, minimum, and maximum `limit`, and what happens when exceeded (reject or clamp).
+- Default sort and tie-breaker.
+- Semantics of `total`: exact, approximate, or snapshot count?
+- Last page, empty page, offset past end, and paging after deletions.
+- Filters, tenant scope, authorization, and invalid parameters.
+- Consistency rules when the collection changes between requests.
 
-### 15.2. Offset sâu có thể tốn chi phí
+### 15.2. Deep offsets can be expensive
 
-Với một số database/index plans, `OFFSET 1000000` buộc engine bỏ qua rất nhiều records trước khi trả page nhỏ. Mức tốn cụ thể phụ thuộc query planner, indexes, filters và storage. Không hứa latency ổn định cho page sâu nếu chưa benchmark.
+With many database/index plans, `OFFSET 1000000` forces the engine to scan and discard huge numbers of rows before returning a small page. Exact cost depends on query planner, indexes, filters, and storage. Never promise constant latency for deep pages without benchmarking.
 
-### 15.3. Nguy cơ dữ liệu đổi giữa các trang
+### 15.3. Risk of data shifting between pages
 
-Client đọc page 1 theo newest-first:
+Client reads page 1 newest-first:
 
 ```text
 Page 1 (limit=3): [A, B, C]
-Page 2 dự kiến:   [D, E, F]
+Expected Page 2:  [D, E, F]
 ```
 
-Trước page 2, một order mới `X` được insert lên đầu:
+Before page 2, a new order `X` is inserted at the top:
 
 ```text
-Danh sách mới: [X, A, B, C, D, E, F]
-Page 2 offset=3: [C, D, E]    // C bị lặp
+New list:        [X, A, B, C, D, E, F]
+Page 2 offset=3: [C, D, E]    // C is duplicated
 ```
 
-Nếu một phần tử ở đầu bị xóa, client có thể **bỏ sót** phần tử từng đứng ở đầu trang kế. Đây là **hệ quả của mutable collection + offset**, không phải bug SQL đơn thuần.
+If an item at the front is deleted, the client can **skip** the item that used to sit at the start of the next page. This is an **inherent consequence of mutable collections + offset**, not merely a SQL bug.
 
-## 16. Cursor/keyset pagination: chuyển điểm tiếp tục từ số trang sang vị trí
+## 16. Cursor/keyset pagination: shifting continuation from page numbers to positions
 
-Với sort `createdAt DESC, id DESC`, cursor có thể biểu diễn khóa của phần tử cuối đã trả:
+With sort `createdAt DESC, id DESC`, a cursor can encode the key of the last returned item:
 
 ```http
 GET /v1/orders?limit=3&sort=createdAt:desc,id:desc HTTP/1.1
@@ -584,18 +584,18 @@ Content-Type: application/json
 }
 ```
 
-Trang tiếp:
+Next page:
 
 ```http
 GET /v1/orders?limit=3&sort=createdAt:desc,id:desc&cursor=opaque-cursor-example HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Cursor là một **continuation token**: server định nghĩa nơi bắt đầu, thuật toán tie-breaker, filter/scope và thời hạn hiệu lực. Consumer không nên tự sửa hoặc đoán token từ `id` nếu contract bảo nó opaque.
+A cursor is a **continuation token**: the server defines where to resume, the tie-breaker algorithm, filter/scope binding, and validity lifetime. Consumers must not edit or guess tokens from `id` if the contract marks them opaque.
 
-### 16.1. Keyset SQL minh họa
+### 16.1. Illustrative keyset SQL
 
-Nếu timestamp và ID cùng sort giảm dần:
+When both timestamp and ID sort descending:
 
 ```sql
 SELECT id, created_at, status
@@ -612,65 +612,65 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ```
 
-Điều kiện này cần **cùng collation, kiểu timestamp, null policy và sort semantics** giữa phần tạo cursor và query kế tiếp. Đây là mẫu cho **một ordering cụ thể**, không thể copy nguyên khi sort theo `amount ASC` hoặc nhiều fields khác.
+This predicate requires the **exact same collation, timestamp type, null policy, and sort semantics** between cursor creation and subsequent queries. This template fits **one specific ordering**; do not copy it blindly for `amount ASC` or other multi-field sorts.
 
-`:limit_plus_one` thường là `limit+1` để server biết còn phần tử sau page và trả đúng `hasNextPage`; không nên tiết lộ phần tử dư hoặc tính sai khi áp quyền/filter.
+`:limit_plus_one` is typically `limit+1` so the server knows whether more items follow and sets `hasNextPage` accurately; never expose the extra item or miscalculate when authorization/filters apply.
 
-### 16.2. Cursor không phải phép thuật snapshot
+### 16.2. Cursors are not snapshot magic
 
-Keyset có thể giảm rủi ro duplicate khi có record mới được insert phía trước cursor và thường hiệu quả hơn offset sâu trên index phù hợp. Nhưng **không tự bảo đảm mọi bản ghi được nhìn đúng một lần** nếu sort keys bị sửa, records bị xóa hay dữ liệu được tạo ở vị trí trước cursor.
+Keyset pagination reduces duplicate risk when new rows insert ahead of the cursor and is usually more efficient than deep offset on matching indexes. However, it **does not automatically guarantee every record is seen exactly once** if sort keys mutate, records delete, or rows are inserted before the cursor position.
 
-Muốn quét tập dữ liệu bất biến theo một mốc, cần snapshot/as-of version, change feed hoặc một consistency protocol riêng.
+To scan an immutable dataset as of a point in time, you need snapshots/as-of versions, change feeds, or a dedicated consistency protocol.
 
-## 17. Đổi từ page/offset sang cursor: breaking ở đâu?
+## 17. Switching from page/offset to cursor: where does it break?
 
-| Khía cạnh | API cũ | API cursor | Điều phải giữ/chuyển |
+| Aspect | Old API | Cursor API | What must be preserved/migrated |
 | --- | --- | --- | --- |
-| Request | `page=4&limit=50` | `cursor=...&limit=50` | Old clients phải có con đường tiếp tục. |
-| Position | Số trang/offset. | Opaque token theo order/filter. | Không âm thầm bỏ `page`. |
-| Sort | Có thể default theo createdAt. | Thường cần stable total order. | Định nghĩa tie-breaker và defaults. |
-| Response | `items,page,total`. | `items,pageInfo.nextCursor`. | SDK cần đọc đúng schema và điều kiện kết thúc. |
-| Deep navigation | Nhảy trực tiếp tới page 100 nếu hỗ trợ. | Thường đi tiếp tuần tự từ cursor. | UI “đi đến trang N” có thể cần thiết kế khác. |
-| Consistency | Có thể bị dịch khi insert/delete. | Giảm một số dịch chuyển nhưng vẫn có biến động. | Tài liệu hóa snapshot guarantees. |
-| Retention | Offset không cần token version. | Cursor có thể expire. | TTL, error code và recovery. |
-| Count | Thường trả `total`. | Có thể không có total exact. | UI và consumer phải thay. |
+| Request | `page=4&limit=50` | `cursor=...&limit=50` | Old clients need a continuation path. |
+| Position | Page number/offset. | Opaque token bound to order/filter. | Never silently drop `page`. |
+| Sort | Might default to createdAt. | Usually requires stable total order. | Define tie-breakers and defaults. |
+| Response | `items,page,total`. | `items,pageInfo.nextCursor`. | SDKs must read new schema and stop rule. |
+| Deep navigation | Jump directly to page 100 if supported. | Usually sequential forward from cursor. | "Go to page N" UIs may need redesign. |
+| Consistency | Can shift on inserts/deletes. | Fewer shifts yet still mutable. | Document snapshot guarantees. |
+| Retention | Offsets need no token version. | Cursors can expire. | TTLs, error codes, and recovery. |
+| Count | Often returns `total`. | May omit exact total. | UIs and consumers must adapt. |
 
-### 17.1. Anti-pattern: nhận tham số cũ rồi lặng lẽ bỏ qua
+### 17.1. Anti-pattern: accepting the old parameter and silently ignoring it
 
 ```http
 GET /v1/orders?page=20&limit=50 HTTP/1.1
 ```
 
-Server mới bỏ qua `page` và luôn trả page 1. Client vòng lặp có thể nhận cùng 50 orders vô hạn, tạo xử lý trùng và tiêu quota. **Đừng đổi semantics tham số cũ mà không thông báo**; nếu không hỗ trợ, trả lỗi có cấu trúc hoặc duy trì handler v1 đúng như đã hứa.
+The new server ignores `page` and always returns page 1. A looping client receives the same 50 orders infinitely, creating duplicate processing and burning quota. **Never change old parameter semantics unannounced**; if unsupported, return a structured error or maintain the promised v1 handler.
 
-### 17.2. Hai lựa chọn migrate
+### 17.2. Two migration options
 
-**Lựa chọn A — Hỗ trợ song song trên cùng phiên bản:**
+**Option A — Parallel support on the same version:**
 
 ```text
-GET /v1/orders?page=3&limit=50        → page/offset legacy
+GET /v1/orders?page=3&limit=50        → legacy page/offset
 GET /v1/orders?cursor=abc&limit=50     → keyset cursor
 GET /v1/orders?page=3&cursor=abc       → 400 INVALID_PAGINATION_MODE
 ```
 
-Yêu cầu semantics rõ khi thiếu cả hai, quy tắc sort và response schema cho mỗi mode. Không kết hợp im lặng `page` và `cursor` làm một vị trí không thể giải thích.
+Requires clear semantics when both are omitted, plus explicit sorting and response schemas per mode. Never silently combine `page` and `cursor` into an unexplainable position.
 
-**Lựa chọn B — Phiên bản endpoint mới:**
+**Option B — New endpoint version:**
 
 ```text
-GET /v1/orders?page=3&limit=50        → giữ legacy contract
+GET /v1/orders?page=3&limit=50        → keeps legacy contract
 GET /v2/orders?cursor=abc&limit=50     → cursor-first contract
 ```
 
-Rõ ràng hơn khi response và semantics thay mạnh, nhưng có chi phí duy trì, migration và policy khác nhau trong thời gian overlap.
+Clearer when response shapes and semantics shift substantially, though it carries maintenance, migration, and dual-policy costs during overlap.
 
-### 17.3. Không thể tùy tiện “đổi offset thành cursor” trên client
+### 17.3. Clients cannot arbitrarily "convert offset into cursor"
 
-Muốn nhảy tới page 100 theo cursor, client thường không thể suy cursor từ số 100 mà phải đi qua các pages, hoặc cần endpoint hỗ trợ “seek”/index riêng. Không bán migration như “chỉ thay tên query parameter”.
+To jump to page 100 with cursors, clients normally cannot compute a cursor from the number 100 and must walk pages or call a separate "seek"/indexed endpoint. Do not market this migration as "just renaming a query parameter".
 
-## 18. Cursor opaque: binding, expiry, encoding và bảo mật
+## 18. Opaque cursors: binding, expiry, encoding, and security
 
-Một continuation token có thể bao gồm **thông tin nội bộ**:
+A continuation token may hold **internal state**:
 
 ```json
 {
@@ -686,23 +686,23 @@ Một continuation token có thể bao gồm **thông tin nội bộ**:
 }
 ```
 
-**Đây là bản minh họa nội dung logic, không phải token nên trả nguyên văn.** Cursor public nên opaque, không chứa PII/secret khi decode. Base64 chỉ là **encoding**, không phải encryption hoặc xác thực. Nếu token chứa dữ liệu nhạy cảm, cần mã hóa thích hợp hoặc giữ state server-side; nếu client có thể sửa token, cần HMAC/signature hoặc validation có thẩm quyền tùy threat model.
+**This illustrates logical content, not a token to return raw.** Public cursors should be opaque and reveal no PII/secrets if decoded. Base64 is **encoding**, not encryption or authentication. If tokens carry sensitive state, encrypt appropriately or store state server-side; if clients could tamper with tokens, add HMAC/signatures or authoritative validation per threat model.
 
-### 18.1. Những gì cursor nên được ràng buộc
+### 18.1. What a cursor should bind to
 
-1. **Identity/tenant scope** từ authentication, không tin `tenantId` do caller tự khai.
-2. **Resource/endpoint**: cursor của `/orders` không tự dùng được cho `/customers`.
-3. **Filter/query semantics**: `status=paid` khác `status=cancelled`.
-4. **Sort field/direction/collation**: cursor `createdAt desc` không dùng cho `amount asc`.
-5. **Page-size policy** khi contract yêu cầu limit cố định (hoặc cho đổi có quy tắc).
-6. **Snapshot/watermark**, nếu API cam kết snapshot.
-7. **Version/TTL/key rotation** để provider có thể nâng thuật toán an toàn.
+1. **Identity/tenant scope** from authentication, never trusting caller-supplied `tenantId`.
+2. **Resource/endpoint**: a `/orders` cursor cannot be reused on `/customers`.
+3. **Filter/query semantics**: `status=paid` differs from `status=cancelled`.
+4. **Sort field/direction/collation**: a `createdAt desc` cursor cannot serve `amount asc`.
+5. **Page-size policy** when the contract fixes limits (or permits changes by rule).
+6. **Snapshot/watermark**, if the API promises snapshots.
+7. **Version/TTL/key rotation** so the provider can upgrade algorithms safely.
 
-### 18.2. Sửa cursor không phải quyền mở rộng tập dữ liệu
+### 18.2. Modifying a cursor does not grant broader access
 
-Nếu token chứa `tenantId` ở dạng Base64 chưa ký, attacker có thể đổi sang tenant khác. Backend **luôn** phải ràng buộc query/authorization với principal tin cậy, không chỉ xác minh rằng token parse được. HMAC làm token khó giả mạo nhưng **không thay authorization**.
+If a token holds an unsigned Base64 `tenantId`, an attacker can swap in another tenant. The backend must **always** bind queries/authorization to the trusted principal, not merely verify that a token parses. HMACs hinder tampering yet **never replace authorization**.
 
-### 18.3. Cursor expired/invalid là lỗi có semantics
+### 18.3. Expired/invalid cursor errors carry semantics
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -710,63 +710,63 @@ Content-Type: application/problem+json
 
 {
   "type":"https://api.shop.example/problems/invalid-cursor",
-  "title":"Cursor không hợp lệ",
+  "title":"Invalid cursor",
   "status":400,
   "code":"INVALID_CURSOR"
 }
 ```
 
-Với token hết hạn, API có thể dùng một `code:"CURSOR_EXPIRED"` riêng và status theo contract (ví dụ `400` hoặc `410` nếu mô hình tài nguyên/expiry phù hợp). **Không có HTTP status bắt buộc chung cho mọi cursor hết hạn.** Quan trọng là client có hướng hồi phục: bắt đầu lại scan, lấy snapshot mới hoặc đối soát checkpoint mà không bỏ/multiplicate business effects.
+For expired tokens, an API may emit a distinct `code:"CURSOR_EXPIRED"` and status per contract (e.g., `400`, or `410` if resource/expiry semantics fit). **There is no single mandatory HTTP status for all expired cursors.** What matters is giving clients a recovery path: restart scanning, acquire a new snapshot, or reconcile checkpoints without dropping or duplicating business effects.
 
-### 18.4. Token có thể là dữ liệu nhạy cảm
+### 18.4. Tokens can be sensitive data
 
-Không log nguyên văn cursor nếu nó chứa thông tin định vị/filters/tenant state. URL query strings có thể lọt vào access logs, analytics, browser history và referrer. Cân nhắc TTL, encoding/mã hóa, redaction và `Referrer-Policy` phù hợp; đừng đưa access token vào cursor hoặc dùng cursor như credential thay auth.
+Do not log raw cursors if they contain positioning, filter, or tenant state. URL query strings can leak into access logs, analytics, browser histories, and referrers. Consider TTLs, encoding/encryption, redaction, and `Referrer-Policy`; never embed access tokens inside cursors or treat cursors as auth credentials.
 
-## 19. Pagination dưới biến động dữ liệu: duplicate, missing và điểm kiểm chứng
+## 19. Pagination under data mutation: duplicates, misses, and checkpoints
 
-Ba tình huống khác nhau:
+Three distinct scenarios:
 
-### 19.1. Insert mới trước vị trí đã quét
+### 19.1. New inserts ahead of the scanned position
 
-Offset có thể lặp phần tử ở page trước. Keyset theo `createdAt desc,id desc` với cursor sau `C` thường **không lặp A/B/C** do record mới chen lên đầu, nhưng record mới `X` ở trước cursor **không nằm trong phần còn lại của đợt quét**. Nếu mục tiêu “mọi record tồn tại đến lúc kết thúc”, phải có cơ chế khác.
+Offset may repeat items from the prior page. Keyset on `createdAt desc,id desc` after `C` usually **does not repeat A/B/C** when a new record inserts at the head, yet the new record `X` ahead of the cursor **is absent from the rest of the scan**. If the goal is "every record existing by completion time", a different mechanism is required.
 
-### 19.2. Update sort key của bản ghi chưa quét
+### 19.2. Updating the sort key of an unscanned record
 
-Nếu sort theo `updatedAt desc`, một record ở page 5 có thể được cập nhật và nhảy lên đầu trước khi client tới page 5. Keyset cursor tiếp tục từ vị trí cũ có thể **bỏ qua** record đó trong đợt quét. Trong sync, nên dùng **change log/cursor theo sequence** hoặc snapshot/version thay vì giả định keyset trên mutable sort key sẽ đầy đủ.
+If sorting by `updatedAt desc`, a record on page 5 may be updated and jump to the top before the client reaches page 5. A keyset cursor resuming from the old position can **skip** that record entirely. For syncing, use a **sequence-ordered change log/cursor** or snapshots/versions instead of assuming keyset over a mutable sort key is complete.
 
-### 19.3. Delete và visibility thay đổi
+### 19.3. Deletions and visibility changes
 
-Một record bị xóa hoặc bị thu hồi quyền đọc giữa các pages có thể biến mất. Nếu quyền của caller bị thu hẹp, pagination tuyệt đối không được tiếp tục phát record ngoài quyền chỉ vì snapshot cũ từng bao gồm record đó; policy phải định nghĩa quyền tại mỗi request và consistency trade-off.
+A deleted record or one whose read access was revoked between pages can disappear. If caller permissions narrow, pagination must never continue serving unauthorized records just because an older snapshot included them; policies must define per-request authorization and consistency trade-offs.
 
-### 19.4. “Exactly once” cần scope rõ
+### 19.4. "Exactly once" requires a clear scope
 
-Một cursor giúp đi tiếp, nhưng không tự cam kết exactly-once business processing. Client có thể timeout **sau khi xử lý page nhưng trước khi lưu checkpoint**, rồi retry và nhận lại page cũ. Consumer phải **dedup theo stable resource ID/event ID** và lưu checkpoint atomically với business effect hoặc có phương án đối soát.
+A cursor advances traversal, yet does not promise exactly-once business processing. A client can time out **after processing a page yet before saving its checkpoint**, then retry and receive the same page again. Consumers must **deduplicate by stable resource ID/event ID** and store checkpoints atomically with business effects or reconcile.
 
-## 20. Snapshot, watermark và change feed: chọn bảo đảm đúng bài toán
+## 20. Snapshots, watermarks, and change feeds: pick guarantees matching the problem
 
-| Mô hình | Mục tiêu | Cam kết/giới hạn |
+| Model | Goal | Guarantees/limits |
 | --- | --- | --- |
-| **Best-effort live pagination** | Duyệt dữ liệu đang thay đổi. | Có thể gặp chèn/xóa/trượt vị trí; công bố mức đảm bảo. |
-| **Snapshot pagination** | Quét cùng một tập kết quả nhất quán tại mốc chọn. | Cần snapshot ID/retention hoặc storage hỗ trợ, thêm cost. |
-| **Watermark + keyset** | Quét dữ liệu có upper bound thời gian/sequence. | Record đến muộn/chỉnh timestamp có thể cần reconciliation. |
-| **Change feed / event cursor** | Đồng bộ thay đổi theo sequence/version. | Cần ordering, retention, replay và xử lý delete/tombstone. |
-| **Export job** | Tạo artifact lớn, có manifest/digest/version. | Có độ trễ trước khi tải, storage và quyền truy cập riêng. |
+| **Best-effort live pagination** | Browse mutating data. | May encounter inserts/deletes/position shifts; publish guarantee level. |
+| **Snapshot pagination** | Scan a consistent dataset as of a point. | Needs snapshot ID/retention or storage support; adds cost. |
+| **Watermark + keyset** | Scan data bounded by upper time/sequence. | Late-arriving or updated timestamps may need reconciliation. |
+| **Change feed / event cursor** | Sync changes by sequence/version. | Needs ordering, retention, replay, and delete/tombstone handling. |
+| **Export job** | Produce large artifact with manifest/digest/version. | Has latency before download, plus storage and access controls. |
 
-### 20.1. Snapshot consistency có giá
+### 20.1. Snapshot consistency has a cost
 
-Giữ một DB transaction snapshot sống rất lâu chỉ để client duyệt hàng triệu rows qua HTTP có thể gây chi phí MVCC, giữ locks/version history hoặc timeout. Một giải pháp khác là tạo **snapshot/export artifact** và cho client phân trang/tải trên tập ổn định; hoặc lưu snapshot token/state trong hệ thống có TTL. Hãy tính CPU/storage/retention thay vì hứa snapshot vô hạn.
+Holding a DB transaction snapshot open while a client pages through millions of rows over HTTP incurs MVCC overhead, retains locks/version history, or risks timeouts. Alternatively, generate a **snapshot/export artifact** for stable paging/downloading, or persist snapshot tokens/state with TTLs. Budget CPU/storage/retention instead of promising infinite snapshots.
 
-### 20.2. Watermark là mốc có định nghĩa, không phải “bây giờ” tùy ý
+### 20.2. Watermarks have defined meanings, not arbitrary "now"
 
-`asOf=2026-11-27T09:00:00Z` có thể nghĩa dữ liệu tồn tại/hiệu lực lúc thời điểm đó, hoặc dữ liệu đã được ingest trước mốc đó. Với events đến muộn, hai nghĩa khác nhau. Contract cần xác định **clock/sequence authority**, timezone, tie-breaker và cách xử lý bản ghi có cùng timestamp.
+`asOf=2026-11-27T09:00:00Z` could mean data effective at that instant, or data ingested before that cutoff. With late events, those differ. Contracts must specify **clock/sequence authority**, timezones, tie-breakers, and handling of identical timestamps.
 
-### 20.3. Không dùng `total` như bằng chứng snapshot
+### 20.3. Do not treat `total` as proof of a snapshot
 
-Ngay cả response có `total:125`, pages tiếp theo vẫn có thể được tính trên tập dữ liệu thay đổi. `total` chỉ là count ở **một thời điểm/điều kiện cụ thể**, không chứng minh mọi page dùng cùng snapshot. Nếu count exact cho snapshot, cần snapshot identifier và quy tắc truy vấn nhất quán.
+Even if a response includes `total:125`, subsequent pages may execute over changing data. `total` is merely a count at **one moment/condition**, not proof every page shares one snapshot. For exact snapshot counts, pair with a snapshot identifier and consistent query rules.
 
-## 21. Page size, tổng số phần tử và điều kiện kết thúc
+## 21. Page size, total count, and termination conditions
 
-Một paged response tốt không chỉ trả `items`:
+A well-designed paged response returns more than `items`:
 
 ```json
 {
@@ -786,39 +786,39 @@ Một paged response tốt không chỉ trả `items`:
 }
 ```
 
-Ở đây `total` là object để phân biệt **ước lượng** với số chính xác. Đó là một **schema mới minh họa**; nếu API cũ trả `total:1245` dạng integer, đổi sang object là breaking và cần migration.
+Here `total` is an object distinguishing **estimated** from exact counts. That is an **illustrative new schema**; if an old API returned integer `total:1245`, changing it to an object is breaking and needs migration.
 
-### 21.1. Dừng theo `nextCursor` hay `items.length`?
+### 21.1. Stop on `nextCursor` or `items.length`?
 
-Không luôn đúng rằng `items.length < limit` nghĩa đã hết dữ liệu. Một server có thể trả ít phần tử hơn limit vì filtering sau authorization, adaptive page size hoặc quota, dù còn trang sau. Với cursor API, consumer nên **dựa vào `hasNextPage`/`nextCursor` theo contract**, không dựa vào độ dài array nếu chưa được cam kết.
+`items.length < limit` does not always mean the end of data. A server may return fewer items than `limit` due to post-auth filtering, adaptive page sizing, or quotas, while more pages remain. With cursor APIs, consumers should **rely on `hasNextPage`/`nextCursor` per contract**, not array length unless promised.
 
-### 21.2. Cursor cuối thường là null, nhưng phải quy định rõ
+### 21.2. Final cursor is often null, but must be specified clearly
 
 ```json
 {"items":[],"pageInfo":{"hasNextPage":false,"nextCursor":null}}
 ```
 
-Nếu API trước đây **bỏ hẳn field** khi hết trang, đổi thành `null` có thể gây lỗi với strict deserializers hoặc client kiểm `"nextCursor" in response`. Có thể làm field optional/null theo OpenAPI với thiết kế tương thích, nhưng đừng mặc định hai cách giống nhau trong mọi SDK.
+If an API previously **omitted the field** on the last page, switching to `null` can break strict deserializers or `"nextCursor" in response` checks. You can make the field optional/nullable in OpenAPI with compatible design, yet never assume both behave identically across all SDKs.
 
-### 21.3. Giới hạn page size và default
+### 21.3. Page size limits and defaults
 
-Giảm max `limit` từ 500 xuống 100 có thể:
+Lowering max `limit` from 500 to 100 can:
 
-- Làm một client nhận `400` ở request cũ.
-- Khi server clamp âm thầm, làm client tưởng đã nhận đủ 500 và kết thúc sớm.
-- Tăng số round-trips/quota của job quét đầy đủ.
+- Cause old requests to receive `400`.
+- When silently clamped by the server, trick clients checking `items.length == 500` into stopping early and **dropping data**.
+- Increase round trips/quota consumption for full-scan jobs.
 
-Nên công bố `min`/`max`/default, behavior khi vượt max, số lượng thực được áp trong response, và hướng nâng cấp. Một thay đổi resource protection cần cân bằng **fairness, compatibility và safety**; không giữ ngưỡng gây mất dịch vụ chỉ vì client từng dựa vào nó.
+Publish `min`/`max`/default, over-limit behavior, applied count in responses, and upgrade guidance. Resource protection changes must balance **fairness, compatibility, and safety**; do not keep outage-inducing thresholds just because clients used them.
 
-### 21.4. Count exact, estimated hay không có
+### 21.4. Exact, estimated, or omitted counts
 
-`COUNT(*)` trên bảng lớn có filters/row-level auth có thể đắt hoặc lộ kích thước dữ liệu ngoài quyền. Cursor API có thể bỏ total hoặc trả estimated count với label đúng. **Không đổi `total:1000` từ exact sang estimated mà giữ nguyên lời hứa cũ**; UI phân trang đến “trang cuối” hoặc reconciliation có thể sai.
+`COUNT(*)` on huge tables with filters/row-level auth can be expensive or leak unauthorized dataset sizes. Cursor APIs may omit totals or return clearly labeled estimates. **Never switch `total:1000` from exact to estimated while keeping the old promise**; "last page" UIs or reconciliations will break.
 
-## 22. Trang rỗng, trang cuối, `206` và cách mô tả liên kết
+## 22. Empty pages, last pages, `206`, and link descriptions
 
-Một API phân trang cần định nghĩa **kết quả của request GET hợp lệ** khác với **lỗi tại tầng transport hoặc business contract**.
+A paginated API must separate **valid GET query results** from **transport or business contract errors**.
 
-### 22.1. Collection rỗng không đồng nghĩa tài nguyên không tồn tại
+### 22.1. An empty collection does not mean resource not found
 
 ```http
 GET /v2/orders?limit=3&status=shipped HTTP/1.1
@@ -835,9 +835,9 @@ Content-Type: application/json
 }
 ```
 
-Một response `200` với collection rỗng là hợp lệ; `404` nên dành cho trường hợp target không tồn tại/không được tiết lộ theo policy. Đổi `200 []` sang `404` cho filter “không có match” dễ làm job coi đây là lỗi, thay vì kết thúc truy vấn.
+A `200` with an empty collection is valid; `404` belongs to missing targets or targets hidden per policy. Changing `200 []` to `404` for "no matching filters" makes jobs treat normal completion as an error.
 
-### 22.2. Trang cuối không phải lỗi và không bắt buộc rỗng
+### 22.2. The last page is not an error and need not be empty
 
 ```json
 {
@@ -846,15 +846,15 @@ Một response `200` với collection rỗng là hợp lệ; `404` nên dành ch
 }
 ```
 
-Ngay cả khi `limit=50` và trả 1 item, trang cuối là **một trang dữ liệu thành công**, không cần trả `204`, `206` hoặc `416`. Đừng phụ thuộc vào việc server sẽ phát trang rỗng kế tiếp để biết đã hết.
+Even when `limit=50` and 1 item returns, the final page is a **successful data page**, needing neither `204`, `206`, nor `416`. Never force clients to fetch one extra empty page to learn they reached the end.
 
-### 22.3. `206 Partial Content` khác page ở tầng ứng dụng
+### 22.3. `206 Partial Content` differs from application-layer pages
 
-`206` dùng cho HTTP range requests trên selected representation, với semantics của `Range`/`Content-Range`. API cursor trả một page logic của một collection qua `GET /orders?cursor=...` thường vẫn `200`; **không đổi 200 thành 206 chỉ vì còn nhiều pages**.
+`206` is for HTTP range requests on a selected representation using `Range`/`Content-Range` semantics. A cursor API returning one logical page of a collection via `GET /orders?cursor=...` normally returns `200`; **never switch 200 to 206 just because more pages exist**.
 
-### 22.4. Link header và body metadata
+### 22.4. `Link` headers and body metadata
 
-Nếu API muốn công bố next page qua HTTP link relations, có thể dùng:
+To advertise the next page via HTTP link relations:
 
 ```http
 HTTP/1.1 200 OK
@@ -864,20 +864,20 @@ Link: </v2/orders?limit=50&cursor=opaque-next>; rel="next"
 {"items":[{"id":"ORD-1"}],"pageInfo":{"hasNextPage":true,"nextCursor":"opaque-next"}}
 ```
 
-**`Link` theo RFC 8288** mô tả quan hệ liên kết. Hợp đồng phải nêu `Link`, `pageInfo` hay cả hai là nguồn canonical; nếu trả cả hai, chúng phải **cùng trỏ đến một continuation**. Nếu link absolute, client cần kiểm trusted origin khi gửi credential, không tự forward token sang host lạ.
+**`Link` per RFC 8288** expresses link relations. Contracts must specify whether `Link`, `pageInfo`, or both are canonical; if both appear, they must **point to the exact same continuation**. For absolute links, clients must verify trusted origins before sending credentials, never forwarding tokens to untrusted hosts.
 
-## 23. Cache, ETag và version của một trang dữ liệu
+## 23. Caching, ETag, and versioning a data page
 
-Pagination có tương tác phức tạp với caching:
+Pagination interacts subtly with caching:
 
-- Page 1 thay đổi khi thêm record mới; ETag/cached body có thể khác.
-- Page theo cursor có thể chứa snapshot/watermark và TTL.
-- Filters, sort, tenant và authorization ảnh hưởng representation.
-- Cache variants theo `Accept`/`Accept-Encoding` và các request headers được dùng để chọn representation.
+- Page 1 changes when new records arrive; ETags/cached bodies change.
+- Cursor pages may carry snapshots/watermarks and TTLs.
+- Filters, sorts, tenants, and authorization affect representations.
+- Cache variants depend on `Accept`/`Accept-Encoding` and any selection headers.
 
-### 23.1. Ví dụ cache công khai vs dữ liệu riêng
+### 23.1. Public cache vs private data example
 
-Một catalog public ổn định có thể cho cache:
+A stable public catalog may allow caching:
 
 ```http
 HTTP/1.1 200 OK
@@ -886,7 +886,7 @@ ETag: "catalog-page-1-v18"
 Cache-Control: public, max-age=120
 ```
 
-Đơn hàng theo user/tenant thì cần policy riêng:
+User/tenant-scoped orders require stricter policy:
 
 ```http
 HTTP/1.1 200 OK
@@ -895,11 +895,11 @@ ETag: "orders-tenant-page-v27"
 Cache-Control: private, no-store
 ```
 
-`private` không cho shared cache tái sử dụng response; `no-store` yêu cầu cache không lưu response. Với auth-sensitive dữ liệu, không nghĩ chỉ cần `Vary: Authorization` là đã có đầy đủ quyền truy cập. Cache layer vẫn phải được kiểm tra quyền và cấu hình không lẫn tenants.
+`private` forbids shared caches from reusing responses; `no-store` forbids caching altogether. For auth-sensitive data, never assume `Vary: Authorization` alone guarantees safe access control. Verify cache-layer permissions and tenant isolation.
 
-### 23.2. ETag có gắn với snapshot/page representation
+### 23.2. ETags bind to snapshot/page representations
 
-Một client gửi:
+A client sends:
 
 ```http
 GET /v2/orders?cursor=abc&limit=50 HTTP/1.1
@@ -907,72 +907,72 @@ Authorization: Bearer <access-token>
 If-None-Match: "orders-page-abc-v27"
 ```
 
-Nếu representation tương ứng chưa đổi và cache policy phù hợp, server có thể trả `304 Not Modified`; `304` không mang body JSON mới. Nhưng việc response rỗng vì `304` **khác** với một page `items:[]`. Client phải giữ đúng cached page variant, user scope và cursor. Không trả `304` cho tenant khác chỉ vì ETag string tình cờ trùng.
+If the representation is unchanged and cache policy permits, the server may return `304 Not Modified`; `304` carries no JSON body. Yet an empty `304` **differs** from a `200` page with `items:[]`. Clients must match the right cached page variant, user scope, and cursor. Never return `304` across tenants because an ETag string happens to collide.
 
-### 23.3. Vary không giải quyết mọi query variation
+### 23.3. `Vary` does not cover query variations
 
-Query string (`filter`, `sort`, `cursor`) là một phần của target URI và thường tham gia cache key; `Vary` mô tả khác biệt do **request header fields**. Một gateway tự canonicalize query params không đúng có thể khiến `?sort=asc` và `?sort=desc` dùng chung cache entry — đây là lỗi nghiêm trọng. Cần kiểm cache key thực tế, percent encoding, repeated query parameters và security scope.
+Query strings (`filter`, `sort`, `cursor`) belong to the target URI and normally form part of the cache key; `Vary` describes differences from **request header fields**. A gateway mis-canonicalizing query params could make `?sort=asc` and `?sort=desc` share a cache entry—a severe bug. Verify actual cache keys, percent encoding, repeated query parameters, and security scopes.
 
-### 23.4. Cursor hết hạn có thể khiến cached page khó dùng tiếp
+### 23.4. Expiring cursors can break cached pages
 
-Một cached page vẫn còn fresh trong 5 phút nhưng `nextCursor` hết hạn sau 1 phút có thể làm consumer mắc kẹt khi chuyển trang. Nếu publish TTL của cursor, cần phối hợp policy caching hoặc hướng khởi động lại/đối soát. Không hứa “cache 1 giờ” cho chuỗi pages mà continuation token chỉ sống 30 giây nếu không có cách phục hồi.
+A cached page fresh for 5 minutes whose `nextCursor` expires after 1 minute traps consumers mid-scan. If publishing cursor TTLs, coordinate caching policies or restart/reconciliation guidance. Never promise "1-hour cache" for a page chain whose continuation tokens live 30 seconds without recovery support.
 
-## 24. API versioning: khi nào cần tách phiên bản?
+## 24. API versioning: when must versions be separated?
 
-Version là **công cụ tổ chức breaking changes**, không phải vật thay thế cho compatibility analysis. Những cơ chế thường gặp:
+Versioning is a **tool for organizing breaking changes**, not a substitute for compatibility analysis. Common mechanisms:
 
-| Cách | Ví dụ | Lợi ích | Đánh đổi |
+| Method | Example | Benefit | Trade-off |
 | --- | --- | --- | --- |
-| **Path** | `/v1/orders` và `/v2/orders` | Dễ nhìn, dễ route/tài liệu hóa. | URLs mới, có nguy cơ nhân đôi tài nguyên endpoint. |
-| **Media type parameter** | `Accept: application/vnd.shop.orders+json;version=2` | Có thể giữ path, biểu diễn version qua content negotiation. | SDK/proxy/cache cần thương lượng chính xác và `Vary`. |
-| **Header contract version** | `Api-Version: 2026-11-27` theo quy ước provider. | Giữ URI; linh hoạt với date versions. | Header custom phải được client/gateway hiểu; logs/cache/SDK cần lưu version. |
-| **Operation-specific endpoint** | `/orders/export-jobs` thay cho sync export. | Diễn đạt behavior mới có domain semantics khác. | Có thêm tài nguyên/operations và migration logic. |
-| **Parallel opt-in feature** | `pagination=cursor` với `page` legacy vẫn hỗ trợ. | Chuyển đổi dần có telemetry. | Hệ thống phải duy trì hai modes một thời gian. |
+| **Path** | `/v1/orders` and `/v2/orders` | Easy to spot, route, and document. | New URLs, risk of endpoint duplication. |
+| **Media type parameter** | `Accept: application/vnd.shop.orders+json;version=2` | Keeps paths stable, uses content negotiation. | SDKs/proxies/caches need exact negotiation and `Vary`. |
+| **Header contract version** | `Api-Version: 2026-11-27` per provider convention. | Preserves URIs; flexible for date versions. | Custom header must be understood by clients/gateways; logs/caches/SDKs must track it. |
+| **Operation-specific endpoint** | `/orders/export-jobs` instead of sync export. | Expresses new behavior with distinct domain semantics. | Additional resources/operations and migration logic. |
+| **Parallel opt-in feature** | `pagination=cursor` while legacy `page` stays supported. | Gradual migration with telemetry. | System maintains two modes for a period. |
 
-**Không có cách versioning bắt buộc do HTTP hoặc REST áp đặt.** Một API có thể chọn path version cho các breaking changes lớn, vẫn cho phép additive changes trong phiên bản hiện tại. Cũng không nhất thiết tăng version chỉ vì thêm error code cho một lỗi mới vốn được hợp đồng cũ cho phép.
+**HTTP and REST impose no single mandatory versioning style.** An API may choose path versioning for major breaking changes while allowing additive changes within a version. Nor is a version bump required merely for adding an error code for a new failure condition already allowed by the old contract.
 
-### 24.1. Điều gì nên đi cùng một ranh giới phiên bản?
+### 24.1. What belongs together across a version boundary?
 
-Nếu đổi đồng thời:
+If simultaneously changing:
 
-1. `200` → `202` cho export.
+1. `200` → `202` for exports.
 2. `page`/`total` → `cursor`/`pageInfo`.
-3. Error codes từ `ORDER_INVALID` sang nhóm mã chi tiết.
-4. Default sort từ `createdAt desc` sang `updatedAt desc`.
+3. Error codes from `ORDER_INVALID` to detailed codes.
+4. Default sort from `createdAt desc` to `updatedAt desc`.
 
-thì đổi version có thể giúp consumer biết **tập contract hoàn chỉnh**. Nhưng bundle quá nhiều thay đổi cũng làm migration khó: hãy cân nhắc tách theo operations, hỗ trợ chuyển đổi từng phần và công bố behavior matrix.
+versioning helps consumers adopt a **coherent contract bundle**. Still, bundling too many changes slows migration: consider splitting by operation, supporting incremental migration, and publishing a behavior matrix.
 
-### 24.2. Đừng dùng version để né việc sửa lỗi bảo mật
+### 24.2. Never use versioning to postpone security fixes
 
-Nếu v1 vô tình lộ cross-tenant data, không nên duy trì lỗ hổng đến khi mọi client nâng cấp v2. Cần sửa security invariant và phối hợp khách hàng, kể cả khi hành vi phản hồi v1 bị thay đổi; gọi rõ đó là **security fix** và cung cấp hướng khắc phục.
+If v1 leaks cross-tenant data, never keep the vulnerability open until every client upgrades to v2. Fix the security invariant and coordinate with customers even if v1 behavior changes; label it clearly as a **security fix** and provide remediation guidance.
 
-### 24.3. Version phải xuất hiện ở nơi consumer có thể kiểm chứng
+### 24.3. Versions must be verifiable where consumers look
 
-Nếu client gửi `Api-Version: 2` nhưng gateway xóa header, origin xử lý v1, rất khó debug. Hợp đồng nên có phản hồi/diagnostic version khi cần, contract tests qua đúng đường route và log version không chứa PII. Với cache/shared proxy, phải phân tách cache entries theo cách version được chọn.
+If a client sends `Api-Version: 2`, the gateway strips the header, and origin executes v1, debugging becomes painful. Contracts should expose response/diagnostic versions where helpful, run contract tests through the real routing path, and log versions without PII. Shared caches/proxies must partition cache entries by the selected version.
 
-## 25. Deprecation, Sunset và lịch chuyển đổi
+## 25. Deprecation, Sunset, and migration timelines
 
-Một breaking change có thể cần kế hoạch **công bố → chạy song song → cảnh báo → cắt chuyển → ngừng hỗ trợ**.
+A breaking change may follow **announce → run in parallel → warn → cut over → retire**.
 
 ```mermaid
 flowchart LR
-    A["Công bố thay đổi và semantics"] --> B["Cho consumer thử v2 / cursor"]
+    A["Announce changes and semantics"] --> B["Let consumers test v2 / cursor"]
     B --> C["SDK + contract tests + telemetry"]
-    C --> D["Giai đoạn song song"]
-    D --> E["Cảnh báo clients còn dùng legacy"]
-    E --> F["Sunset theo lịch nếu được phép"]
-    F --> G["Ngừng hỗ trợ có kiểm soát"]
+    C --> D["Parallel support period"]
+    D --> E["Warn clients still on legacy"]
+    E --> F["Sunset on schedule if eligible"]
+    F --> G["Controlled retirement"]
 ```
 
-### 25.1. Deprecation khác removal
+### 25.1. Deprecation differs from removal
 
-- **Deprecated**: operation/field/mode cũ vẫn có thể hoạt động nhưng không nên tích hợp mới; có kế hoạch thay.
-- **Sunset**: nhà cung cấp dự kiến không còn phục vụ tài nguyên/hành vi tại thời điểm đã công bố.
-- **Removed**: contract cũ không còn; client phải chuyển.
+- **Deprecated**: old operation/field/mode still works, yet new integrations should avoid it; replacement is planned.
+- **Sunset**: provider expects to stop serving the resource/behavior at a published timestamp.
+- **Removed**: old contract is gone; clients must have migrated.
 
-RFC 9745 mô tả field HTTP `Deprecation` để truyền thông tin việc tài nguyên/ngữ cảnh bị deprecated; RFC 8594 mô tả `Sunset`. Việc đưa headers không tự giúp consumer tương thích: cần docs, SDK, notifications, deadline và hỗ trợ migration.
+RFC 9745 defines the HTTP `Deprecation` field to signal resource/context deprecation; RFC 8594 defines `Sunset`. Adding headers alone does not make consumers compatible: you also need docs, SDKs, notices, deadlines, and migration support.
 
-Ví dụ minh họa khi provider đã chọn mốc:
+Illustrative example once a provider chooses dates:
 
 ```http
 HTTP/1.1 200 OK
@@ -981,26 +981,26 @@ Sunset: Fri, 31 Dec 2027 23:59:59 GMT
 Link: <https://api.shop.example/docs/migrate-pagination-v2>; rel="deprecation"
 ```
 
-`Deprecation` dùng cú pháp Structured Field Date (`@` + Unix seconds), còn `Sunset` sử dụng HTTP-date theo chuẩn tương ứng. **Các mốc chỉ là ví dụ**, phải kiểm tra đúng timestamp/timezone, tính hiệu lực và tài liệu chuẩn khi triển khai. `Link` trong ví dụ chỉ đưa URL tài liệu di chuyển; nếu server dùng quan hệ link tùy convention, cần công bố chính xác.
+`Deprecation` uses Structured Field Date syntax (`@` + Unix seconds), whereas `Sunset` uses HTTP-date per its specification. **Dates are examples only**; verify exact timestamps/timezones, validity, and specifications when implementing. `Link` here points to migration docs; if custom link relations are used, document them accurately.
 
-### 25.2. Kế hoạch migration phải định nghĩa hành động cụ thể
+### 25.2. Migration plans must define concrete actions
 
-Một thông báo “v1 ngừng năm sau” chưa đủ. Nên có:
+A notice saying "v1 retires next year" is insufficient. Include:
 
-- Bảng điểm khác nhau về HTTP status/errors/sort/pagination.
-- Endpoint/SDK mẫu cho v2, migration code và hướng thử.
-- Tình huống cần đối soát dữ liệu khi checkpoint cũ không còn hợp lệ.
-- Thời gian hỗ trợ v1 song song, contact và quy trình xin gia hạn.
-- Metrics adoption, lưu lượng theo version/client và rollback triggers.
-- Quy tắc khi vừa chạy v1 vừa v2 trên **cùng business resources**.
+- Mapping table of differences in HTTP statuses/errors/sorting/pagination.
+- Sample v2 endpoints/SDKs, migration code, and testing instructions.
+- Reconciliation procedures when old checkpoints become invalid.
+- Parallel v1 support duration, contacts, and extension request process.
+- Adoption metrics, traffic by version/client, and rollback triggers.
+- Rules while v1 and v2 operate concurrently on **the same business resources**.
 
-### 25.3. Không cắt chuyển chỉ dựa vào một mốc thời gian
+### 25.3. Never cut over on calendar date alone
 
-Đến hạn Sunset nhưng 30% payment integrations trọng yếu chưa nâng cấp thì có thể phải trì hoãn có kiểm soát, làm adapter hoặc cung cấp cơ chế an toàn khác. Ngược lại, nếu phiên bản cũ gây mất bảo mật, không thể kéo dài vô điều kiện. Quyết định phải dựa trên rủi ro, khách hàng, khả năng hỗ trợ và chính sách công ty.
+If Sunset arrives while 30% of critical payment integrations have not upgraded, controlled postponement, adapters, or other safe mitigations may be necessary. Conversely, if an old version breaks security, it cannot linger indefinitely. Decide based on risk, customers, support capacity, and company policy.
 
-## 26. Một contract mới nhất quán: OpenAPI 3.1
+## 26. A consistent new contract: OpenAPI 3.1
 
-Ví dụ sau mô tả **collection phiên bản cursor-first** với sort mặc định, `200` cho trang rỗng, error codes và cursor-invalid handling. Nó **không** mô tả v1 legacy; v1 nên có đặc tả riêng và kiểm thử riêng nếu vẫn hỗ trợ.
+The example below specifies a **cursor-first collection** with default sort, `200` for empty pages, error codes, and invalid-cursor handling. It does **not** describe legacy v1; keep a separate v1 spec and test suite while v1 remains supported.
 
 ```yaml
 openapi: 3.1.0
@@ -1021,7 +1021,7 @@ components:
       properties:
         id:
           type: string
-          description: Opaque ID; không suy sorting từ định dạng ID.
+          description: Opaque ID; do not infer sorting from ID format.
         createdAt:
           type: string
           format: date-time
@@ -1038,7 +1038,7 @@ components:
           type: [string, "null"]
           description: >
             Opaque cursor bound to caller, filter, sort and policy.
-            Null khi không còn trang tiếp theo theo contract.
+            Null when no next page remains per contract.
         limit:
           type: integer
           minimum: 1
@@ -1071,7 +1071,7 @@ components:
 paths:
   /orders:
     get:
-      summary: Liệt kê orders theo cursor
+      summary: List orders by cursor
       description: >
         Default sorting: createdAt DESC, id DESC.
         Sorting is deterministic for a fixed authorized result set;
@@ -1118,60 +1118,60 @@ paths:
             across tenants, filters, sorts or endpoint versions.
       responses:
         "200":
-          description: Một trang, bao gồm trang rỗng.
+          description: A page of orders, including empty pages.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderPage"
         "400":
-          description: Invalid sort, limit hoặc cursor.
+          description: Invalid sort, limit, or cursor.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "401":
-          description: Credential không hợp lệ hoặc vắng mặt.
+          description: Missing or invalid credentials.
         "403":
-          description: Không đủ quyền để thực hiện query.
+          description: Insufficient permissions for this query.
         "429":
           description: Rate quota exceeded.
           headers:
             Retry-After:
               schema:
                 type: string
-              description: Optional; delay-seconds hoặc HTTP-date.
+              description: Optional; delay-seconds or HTTP-date.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "503":
-          description: Dịch vụ tạm không sẵn sàng.
+          description: Service temporarily unavailable.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
 ```
 
-### 26.1. OpenAPI không thể tự thực thi toàn bộ contract
+### 26.1. OpenAPI cannot enforce the entire contract automatically
 
-Schema kiểm types/ranges/codes nhưng không tự bảo đảm:
+Schemas check types/ranges/codes, yet cannot guarantee on their own that:
 
-- Query có `ORDER BY createdAt DESC, id DESC` thật.
-- Cursor cryptographically signed hoặc bound với tenant/filter.
-- Không leak cross-tenant rows/counts/cache.
-- Limit đúng trong presence của authorization filters.
-- Client không bị mất dữ liệu khi concurrently cập nhật theo snapshot promises.
-- HTTP gateway luôn trả body Problem Details như application muốn.
+- Queries actually run `ORDER BY createdAt DESC, id DESC`.
+- Cursors are cryptographically signed or bound to tenant/filter.
+- Cross-tenant rows/counts/caches never leak.
+- Limits hold accurately under authorization filtering.
+- Clients lose no data under concurrent updates per snapshot promises.
+- HTTP gateways always return Problem Details bodies as the application intends.
 
-Những điều đó cần **contract tests, integration tests, security tests và observability**.
+Those require **contract tests, integration tests, security tests, and observability**.
 
-### 26.2. Với v1 và v2 cùng chạy
+### 26.2. While v1 and v2 run concurrently
 
-Không chỉ đổi `info.version` từ `1.0.0` sang `2.0.0` trên một file rồi loại `page`. Cần lưu/duy trì hai contract artifacts hoặc một mô tả rõ cho từng version/mode, và bảo đảm routing/SDK generation không tráo schema giữa versions. Nếu API dùng version header, tài liệu phải nói giá trị, default/fallback, `Vary`/cache và cách xử lý version không hỗ trợ.
+Do not merely change `info.version` from `1.0.0` to `2.0.0` in one file and delete `page`. Maintain two contract artifacts or explicit version/mode specs, ensuring routing and SDK generation never mix schemas across versions. For header-versioned APIs, document values, defaults/fallbacks, `Vary`/caching, and unsupported-version handling.
 
-## 27. Client SDK phải phân nhánh theo trạng thái và hợp đồng, không đoán
+## 27. Client SDKs must branch by status and contract, not guess
 
-Một helper TypeScript minh họa để đọc response an toàn:
+An illustrative TypeScript helper for safely reading responses:
 
 ```typescript
 type Problem = {
@@ -1195,7 +1195,7 @@ async function readMaybeProblem(response: Response): Promise<Problem> {
 }
 
 async function fetchOrderPage(url: string, token: string) {
-  // Token chỉ được gửi tới HTTPS API origin đã tin cậy.
+  // Token may only be sent to trusted HTTPS API origin.
   const trustedOrigin = new URL("https://api.shop.example").origin;
   const target = new URL(url, trustedOrigin);
   if (target.protocol !== "https:" || target.origin !== trustedOrigin) {
@@ -1219,14 +1219,14 @@ async function fetchOrderPage(url: string, token: string) {
   }
 
   if (response.status === 204) {
-    // Contract v2 không hứa 204 cho collection.
-    // Không cố response.json() trên body không tồn tại.
+    // Contract v2 does not promise 204 for collections.
+    // Do not call response.json() on an absent body.
     throw new Error("Unexpected 204 in v2 listOrders");
   }
 
   const problem = await readMaybeProblem(response);
   if (response.status === 429 || response.status === 503) {
-    // Production cần parse Retry-After, budget, jitter, deadline.
+    // Production needs Retry-After parsing, budget, jitter, deadline.
     throw new Error("Deferred: " + (problem.code ?? response.status));
   }
   if (response.status === 400 && problem.code === "CURSOR_EXPIRED") {
@@ -1239,20 +1239,20 @@ async function fetchOrderPage(url: string, token: string) {
 }
 ```
 
-**Đây là ví dụ đọc hợp đồng, chưa phải SDK production.** Nó thiếu request timeouts, error taxonomy đầy đủ, structured exceptions, retry scheduler và pagination loop. Tính tương thích cần được quyết định dựa trên **version đã gọi**, không phải “nếu body có field X thì tự suy là v2”.
+**This is a contract-reading illustration, not a production SDK.** It omits request timeouts, full error taxonomy, structured exceptions, retry schedulers, and pagination loops. Compatibility decisions must follow the **invoked version**, not "if the body has field X, assume it is v2".
 
-### 27.1. Xử lý unknown error codes
+### 27.1. Handling unknown error codes
 
-SDK nên có:
+SDKs should include:
 
-- Nhánh đã biết theo `HTTP status + problem type/code`.
-- Nhánh fallback giữ nguyên status, code unknown, request ID và diagnostics đã lọc.
-- Hướng retry **cẩn trọng**: không tự retry non-idempotent POST vì một code chưa biết.
-- Không văng exception parser vô nghĩa chỉ vì provider thêm một extension optional.
+- Known branches by `HTTP status + problem type/code`.
+- A fallback branch preserving status, unknown code, request ID, and sanitized diagnostics.
+- **Cautious** retry behavior: never auto-retry non-idempotent POSTs on an unrecognized code.
+- No spurious parser crash merely because the provider added an optional extension.
 
-Không có nghĩa SDK phải chấp nhận mọi thay đổi tùy tiện; fallback tránh hỏng hoàn toàn và cho phép telemetry phát hiện contract drift.
+This does not mean accepting arbitrary changes blindly; fallbacks prevent total crashes and feed telemetry to catch contract drift.
 
-### 27.2. Pagination consumer dùng continuation, không tự cộng cursor
+### 27.2. Pagination consumers use continuations, never incrementing cursors
 
 ```typescript
 async function readAllOrders(
@@ -1263,7 +1263,7 @@ async function readAllOrders(
   const seen = new Set<string>();
   const items: Array<{ id: string }> = [];
   let url = firstUrl;
-  const maxPages = 1000; // Bảo vệ runaway loop.
+  const maxPages = 1000; // Guard against runaway loops.
 
   for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
     const page = await fetchOrderPage(url, token);
@@ -1279,107 +1279,107 @@ async function readAllOrders(
     if (typeof cursor !== "string" || cursor.length === 0) {
       throw new Error("Invalid continuation contract");
     }
-    url = buildNextUrl(cursor); // Giữ nguyên filter/sort/scope.
+    url = buildNextUrl(cursor); // Keep same filter/sort/scope.
   }
   throw new Error("Exceeded safe pagination limit");
 }
 ```
 
-Ví dụ dùng memory chứa toàn bộ items để ngắn gọn; với dữ liệu rất lớn, consumer nên **stream records ra storage**, lưu checkpoint có thẩm quyền và dedup bền vững, không giữ triệu IDs trong RAM. Không tự tạo `buildNextUrl` bằng string concatenation thiếu URL encoding hoặc tin absolute link không kiểm origin.
+This example keeps all items in memory for brevity; for huge datasets, **stream records to storage**, persist authoritative checkpoints, and deduplicate durably instead of holding millions of IDs in RAM. Never construct `buildNextUrl` via unencoded string concatenation or trust absolute links without origin checks.
 
-### 27.3. Dedup theo ID chưa đủ để xử lý mọi update
+### 27.3. Deduplicating by ID alone does not handle updates
 
-Nếu một record thay đổi giữa hai pages, chỉ dedup theo ID có thể bỏ qua **phiên bản mới của cùng record**. Đồng bộ đúng thường cần `(id, version)` hoặc change sequence, watermark, event ID và nghiệp vụ “last write wins/merge” được định nghĩa. Đây là vấn đề riêng với việc đi qua một collection mà không bị lặp ID.
+If a record changes between two pages, deduplicating solely by ID misses **the newer version of that record**. Proper syncing usually requires `(id, version)` or change sequences, watermarks, event IDs, and defined "last write wins/merge" rules. That is distinct from paging through a collection without repeating IDs.
 
-## 28. Chuỗi triển khai an toàn từ phiên bản cũ sang mới
+## 28. Safe deployment sequence from old version to new
 
-Thay bốn loại contract cùng lúc nên đi qua một **migration plan có quan sát**:
+Changing all four contract surfaces at once requires an **observable migration plan**:
 
-1. **Bước 1 — Chụp hợp đồng v1.** Lưu examples/status/error codes, default sort, tie-breaker, page numbering, total semantics và các assumptions thực tế của consumers. Viết golden contract tests cho behavior hiện hành.
-2. **Bước 2 — Định nghĩa v2 bằng tình huống.** Viết bảng “request → HTTP status/body/headers/client action” và data consistency guarantees. Làm rõ old/new status và mapping codes.
-3. **Bước 3 — Cung cấp thử nghiệm sớm.** API preview/staging/sandbox với fixtures ổn định, dữ liệu lỗi và pagination mutation tests; SDK mới chạy song song.
-4. **Bước 4 — Opt-in/parallel run.** Giữ v1 route/mode, bật v2 cho đối tác đã sẵn sàng. Không chuyển mặc định toàn bộ callers trong một đêm.
-5. **Bước 5 — Đo adoption và regression.** Theo dõi 204 parse errors, 4xx/5xx retries, duplicate pages, cursor expiry, skipped records và helpdesk tickets theo client/version.
-6. **Bước 6 — Thông báo deprecated/sunset.** Công bố tài liệu, mốc, fallback, rollback và support; xử lý exceptions cho clients chưa chuyển trước khi ngừng v1.
-7. **Bước 7 — Cắt chuyển có kiểm soát.** Kiểm tra SLO, bảo mật, tính đầy đủ dữ liệu, checkpoint migration và đường rollback không làm nhân đôi side effects.
+1. **Step 1 — Capture the v1 contract.** Record examples/statuses/error codes, default sorts, tie-breakers, page numbering, total semantics, and real consumer assumptions. Write golden contract tests for current behavior.
+2. **Step 2 — Define v2 by scenarios.** Write a "request → HTTP status/body/headers/client action" table and data consistency guarantees. Clarify old/new status and code mappings.
+3. **Step 3 — Offer early testing.** Preview/staging/sandbox APIs with stable fixtures, error data, and pagination mutation tests; run new SDKs in parallel.
+4. **Step 4 — Opt-in/parallel run.** Keep v1 routes/modes while enabling v2 for ready partners. Never flip all callers overnight by default.
+5. **Step 5 — Measure adoption and regressions.** Track 204 parse errors, 4xx/5xx retries, duplicate pages, cursor expiry, skipped records, and helpdesk tickets per client/version.
+6. **Step 6 — Announce deprecation/sunset.** Publish docs, dates, fallbacks, rollbacks, and support; resolve exceptions for un-migrated clients before shutting down v1.
+7. **Step 7 — Controlled cutover.** Verify SLOs, security, data completeness, checkpoint migration, and rollback paths without duplicating side effects.
 
-Không phải API nhỏ nào cũng cần full parallel environment, nhưng **không nên bỏ qua tính đúng dữ liệu khi có consumer thực**. Đặc biệt, đổi pagination một lần có thể khiến job đồng bộ ngừng ở trang đầu mà không xuất hiện HTTP error nào.
+Small APIs may not need full parallel environments, yet **must never compromise data correctness when real consumers exist**. In particular, breaking pagination can stall sync jobs on page one with zero HTTP errors.
 
-### 28.1. Chuyển checkpoint cũ sang cursor mới
+### 28.1. Migrating old checkpoints to new cursors
 
-Nếu client đang ở `page=103` của v1, không thể luôn suy một `nextCursor` tương đương khi dữ liệu đã thay đổi. Các phương án:
+If a client is on v1 `page=103`, you cannot always derive an equivalent `nextCursor` while data is mutating. Options:
 
-- Cho client hoàn tất đợt scan hiện tại bằng v1 rồi bắt đầu scan mới bằng v2.
-- Cung cấp endpoint “seek after resource ID/time” nếu có thể đảm bảo semantics.
-- Chụp snapshot và phát một cursor từ snapshot đã biết.
-- Khởi động lại v2 với dedup + reconciliation thay vì giả rằng hai vị trí là giống nhau.
+- Let the client finish its current scan on v1 and start its next scan on v2.
+- Provide a "seek after resource ID/time" endpoint if semantics can be preserved.
+- Take a snapshot and issue a cursor anchored to that known snapshot.
+- Restart on v2 with deduplication + reconciliation instead of pretending the two positions match.
 
-**Không được đổi checkpoint im lặng** nếu có nguy cơ mất giao dịch/sự kiện. Với financial sync, nên có business reference/sequence và đối soát số lượng/amounts sau migration.
+**Never alter checkpoints silently** if transactions/events risk getting dropped. For financial sync, keep business references/sequences and reconcile counts/amounts post-migration.
 
-### 28.2. Giảm rủi ro bằng adapter
+### 28.2. Reducing risk with adapters
 
-Một adapter v1 có thể tiếp tục trả `page`/`total` cho khách hàng cũ và bên trong gọi v2, nhưng việc **mô phỏng random-access offset bằng cursor tuần tự** có thể rất đắt và không giữ snapshot. Không quảng bá adapter là tương đương nếu không đáp ứng guarantees cũ; có thể giới hạn offset sâu, cung cấp export thay thế hoặc giữ implementation legacy trong thời gian chuyển đổi.
+A v1 adapter can keep returning `page`/`total` to legacy callers by querying v2 internally, yet **emulating random-access offsets over sequential cursors** can be very costly and lose snapshots. Never advertise an adapter as equivalent unless it upholds old guarantees; cap deep offsets, offer an export alternative, or retain legacy implementations during transition.
 
-## 29. Kiểm thử tương thích: thử hành vi, không chỉ so JSON Schema
+## 29. Compatibility testing: test behavior, not just JSON Schema diffs
 
-Một contract test tốt phải trả lời **“cùng request, consumer còn quyết định đúng không?”** Chỉ snapshot response JSON chưa phát hiện được một lần đổi sort, một client retry trùng payment hay một cursor dùng sai filter.
+A good contract test answers **"for the same request, does the consumer still make the right decision?"** JSON response snapshots alone miss sort changes, duplicate payment retries, or filter mismatches in cursors.
 
-### 29.1. Ma trận test HTTP status và mã lỗi
+### 29.1. HTTP status and error code test matrix
 
-| Tình huống | Contract cũ / thay đổi | Kỳ vọng kiểm thử |
+| Scenario | Old contract / change | Test expectation |
 | --- | --- | --- |
-| Collection rỗng | `200` + `items:[]` | V1 giữ body hợp lệ, không đổi thành `204` bất ngờ. |
-| Update không cần response body | `204` được cam kết | Không trả JSON body trên `204`; SDK không parse body. |
-| Tạo resource | `201` + `Location` | Định nghĩa resource đã được tạo và state nghiệp vụ. |
-| Chuyển sync sang async | `200` → `202` trên v2 | V2 có operation ID/monitor và client theo dõi terminal outcome; v1 không bị đổi lặng lẽ. |
-| Trang collection | `200` page logic | Không dùng `206` nhầm với HTTP byte range. |
-| Không tìm thấy item | `404` | Không lẫn với `200 []` của collection không có kết quả. |
-| Cross-tenant item | `403`/`404` theo security policy | Không tiết lộ existence/state/tenant ngoài quyền. |
-| Invalid JSON | `400` | Client biết đây là request lỗi, không retry vô hạn. |
-| Validation semantics | `400`/`422` theo contract | Mã lỗi, error schema và SDK branch thống nhất. |
-| State conflict | `409` + code | Không retry mù; trả hướng sửa workflow. |
-| ETag cũ | `412` | `If-Match` không thỏa, không commit update. |
-| Thiếu precondition | `428` | Client biết cần gửi `If-Match`. |
-| Hết quota | `429`/`Retry-After` | Client backoff, không chuyển sang lỗi auth `403` mà không có kế hoạch. |
-| Overload | `503` | Client xử lý tạm thời theo policy, không coi là quota cá nhân. |
-| Timeout POST | `504` hoặc mất response | Idempotency/operation lookup ngăn side effect trùng. |
-| Problem Details | `type`, `title`, `status`, extensions | Code/type ổn định; text có thể dịch mà client không lỗi. |
-| Error code unknown | Code mới | SDK có fallback an toàn, không coi lỗi mới là business success. |
-| Gateway-generated errors | Reverse proxy trả `502/503/504` HTML/plaintext | SDK không giả định mọi lỗi là JSON Problem Details. |
+| Empty collection | `200` + `items:[]` | V1 retains valid body; does not unexpectedly return `204`. |
+| Bodyless update | Promised `204` | Returns no JSON body on `204`; SDK does not parse body. |
+| Resource creation | `201` + `Location` | Defines created resource and business state. |
+| Sync to async switch | `200` → `202` on v2 | V2 provides operation ID/monitoring and clients poll terminal outcome; v1 unchanged. |
+| Collection page | `200` logical page | Never misuses `206` HTTP byte range. |
+| Item not found | `404` | Never confused with `200 []` on empty queries. |
+| Cross-tenant item | `403`/`404` per security policy | Leaks neither existence, state, nor unauthorized tenant. |
+| Invalid JSON | `400` | Client recognizes invalid request; no infinite retries. |
+| Semantic validation | `400`/`422` per contract | Error codes, error schemas, and SDK branches align. |
+| State conflict | `409` + code | No blind retries; returns workflow resolution hint. |
+| Stale ETag | `412` | `If-Match` fails; update not committed. |
+| Missing precondition | `428` | Client learns `If-Match` is required. |
+| Quota exhausted | `429`/`Retry-After` | Client backs off; does not switch to auth `403` unannounced. |
+| Overload | `503` | Client handles as transient per policy, not personal quota. |
+| POST timeout | `504` or lost response | Idempotency/operation lookup prevents duplicate side effects. |
+| Problem Details | `type`, `title`, `status`, extensions | Stable `type`/`code`; text localizable without breaking clients. |
+| Unknown error code | New code | SDK falls back safely; never treats unknown errors as business success. |
+| Gateway-generated errors | Reverse proxy returns HTML/plaintext `502/503/504` | SDK does not assume every error is JSON Problem Details. |
 
-### 29.2. Ma trận test sort và phân trang
+### 29.2. Sort and pagination test matrix
 
-| Trường hợp | Điều kiện | Kỳ vọng |
+| Case | Condition | Expectation |
 | --- | --- | --- |
-| Default sort | Không truyền `sort` | Kết quả đúng default đã công bố, kể cả sau đổi index/DB plan. |
-| Tie-breaker | Nhiều records cùng `createdAt` | Thứ tự xác định theo ID secondary key. |
-| ASC/DESC | Sort khác hướng | Cursor query/keyset predicate tương ứng. |
-| Invalid sort | `sort=privateRiskScore` | Từ chối hoặc xử lý theo allowlist, không SQL injection/leak. |
-| Nulls | Nhiều `shippedAt=null` | Null ordering đúng hợp đồng. |
-| Time offsets | Hai timestamp cùng instant khác timezone | Sort theo instant nếu contract quy định. |
-| Page numbering | `page=0`/`page=1` | Đúng quy tắc 0-based/1-based, không lệch một trang. |
-| Deep offset | `page=10000` | Hiệu năng, giới hạn và lỗi được công bố rõ. |
-| Default limit | Không truyền `limit` | Áp đúng default, response metadata phản ánh đúng. |
-| Max limit | `limit` vượt max | Reject hoặc clamp **đúng cách được công bố**, không âm thầm thiếu data. |
-| Empty page | Không có results | `200` + `items:[]` + continuation terminal theo v2. |
-| Last page non-empty | Chỉ một record còn lại | `hasNextPage:false` không cần gọi thêm trang rỗng. |
-| Cursor continuation | Filter/sort giữ nguyên | Không mất/trùng records khi tập dữ liệu cố định. |
-| Cursor vs filter | Thay `status=paid` khi dùng cursor cũ | Token bị từ chối hoặc explicit reset theo contract. |
-| Cursor vs sort | Thay direction giữa chừng | Không dùng token sai thứ tự. |
-| Cursor vs tenant | Token của A dùng ở B | Không rò data/counts, kiểm auth và token binding. |
-| Cursor tampering | Sửa Base64 payload | Không tự tăng quyền hoặc lấy records ngoài scope. |
-| Cursor expired | Qua TTL đã công bố | Lỗi có code ổn định và đường phục hồi rõ. |
-| Insert before page | Insert record mới vào đầu | Quan sát rủi ro offset và behavior của keyset; không hứa snapshot sai. |
-| Update sort key | Thay `updatedAt` của record chưa quét | Phát hiện missing nếu contract hứa snapshot; nếu live, test/document limit. |
-| Delete during scan | Xóa record giữa pages | Phản ứng theo consistency policy và quyền truy cập. |
-| Total count | Exact/estimated/none | Field/schema/accuracy đúng và không lộ count ngoài quyền. |
-| Cache variant | Tenant/filter/sort/cursor/encoding khác | Không dùng nhầm cached page; đúng validators. |
-| Link vs body | Có cả `Link rel=next` và `nextCursor` | Hai nguồn chỉ cùng continuation khi API hứa. |
-| Legacy parameter | V1 gửi `page=8` | Không bị server mới bỏ qua để trả page 1. |
+| Default sort | `sort` omitted | Matches published default even after index/DB plan changes. |
+| Tie-breaker | Multiple records share `createdAt` | Deterministic order via secondary ID key. |
+| ASC/DESC | Opposite sort directions | Cursor queries/keyset predicates match direction. |
+| Invalid sort | `sort=privateRiskScore` | Rejected or handled via allowlist; no SQL injection/leakage. |
+| Nulls | Multiple `shippedAt=null` | Null ordering matches contract. |
+| Time offsets | Same instant in different timezones | Sorted by instant if contract specifies. |
+| Page numbering | `page=0`/`page=1` | Accurate 0-based/1-based indexing, no off-by-one. |
+| Deep offset | `page=10000` | Performance, limits, and errors clearly published. |
+| Default limit | `limit` omitted | Applies default; response metadata reflects it accurately. |
+| Max limit | `limit` exceeds max | Rejected or clamped **exactly as published**, no silent data loss. |
+| Empty page | No results | `200` + `items:[]` + terminal continuation per v2. |
+| Non-empty last page | Single remaining record | `hasNextPage:false` without extra empty-page call. |
+| Cursor continuation | Filter/sort unchanged | No dropped/duplicated records on static dataset. |
+| Cursor vs filter | Change `status=paid` with old cursor | Token rejected or explicitly reset per contract. |
+| Cursor vs sort | Change direction mid-scan | Rejects mismatched token order. |
+| Cursor vs tenant | Tenant A's token used by B | Leaks no data/counts; auth and token binding enforced. |
+| Cursor tampering | Modify Base64 payload | Cannot escalate access or read out-of-scope records. |
+| Cursor expired | Past published TTL | Error carries stable code and clear recovery path. |
+| Insert ahead of page | Insert new record at top | Observes offset risk vs keyset behavior; never promises false snapshots. |
+| Sort key updated | Update `updatedAt` of unscanned row | Catches skips if snapshot promised; documents limits if live. |
+| Delete during scan | Delete record between pages | Reacts per consistency policy and permissions. |
+| Total count | Exact/estimated/none | Accurate field/schema/accuracy; leaks no unauthorized counts. |
+| Cache variant | Different tenant/filter/sort/cursor/encoding | Never serves wrong cached page; validators match. |
+| Link vs body | Both `Link rel=next` and `nextCursor` | Both point to same continuation when API promises both. |
+| Legacy parameter | V1 sends `page=8` | Not ignored by new server to return page 1. |
 
-### 29.3. Golden tests cho version đã hứa
+### 29.3. Golden tests for promised versions
 
-Một bộ fixtures v1 cố định:
+A fixed v1 fixture set:
 
 ```text
 Order rows:
@@ -1400,32 +1400,32 @@ Contract v1:
   → HTTP 200, items [], page=3, limit=2, total=4
 ```
 
-Nếu v1 thật sự cam kết kết quả này, test phải tiếp tục pass trong giai đoạn song song. V2 có thể có contract khác với cursor; không nên sửa golden fixture v1 để “cho xanh” khi API đã vô tình đổi behavior.
+If v1 truly promises these outcomes, tests must stay green during parallel support. V2 may define a different cursor contract; never edit v1 golden fixtures "just to pass" when the API accidentally broke old behavior.
 
-### 29.4. Property-based và concurrency tests
+### 29.4. Property-based and concurrency tests
 
-Sinh nhiều records cùng timestamp, thay đổi insert/delete ở giữa hai trang, thử filter/sort combinations và kiểm properties:
+Generate rows sharing timestamps, inject inserts/deletes between pages, test filter/sort combinations, and verify properties:
 
 ```text
-Trong một snapshot bất biến:
-  mỗi record đã được cấp quyền xuất hiện đúng một lần khi đi hết pages;
-  thứ tự ghép từ các pages tuân theo comparator đã cam kết;
-  nextCursor cuối là null, hasNextPage=false;
-  client không bị lặp cursor vô hạn.
+In an immutable snapshot:
+  every authorized record appears exactly once across full pagination;
+  concatenated order across pages obeys the committed comparator;
+  final nextCursor is null, hasNextPage=false;
+  clients never enter an infinite cursor loop.
 
-Trong live pagination:
-  không hứa các properties snapshot nếu contract không có;
-  kiểm điều kiện bảo mật, bounded work và behavior đã công bố;
-  đo duplicate/missing theo workload dự kiến.
+In live pagination:
+  do not promise snapshot properties absent from the contract;
+  verify security invariants, bounded work, and published behavior;
+  measure duplicates/misses under expected workloads.
 ```
 
-Với đồng bộ quan trọng, cần **kiểm database/business state sau khi consumer chạy**, không chỉ đếm responses `200`.
+For critical sync jobs, **inspect database/business state after the consumer finishes**, not merely `200` response counts.
 
-## 30. Case study: đối tác mất đơn sau migration status và phân trang
+## 30. Case study: partner drops orders after status and pagination migration
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một nền tảng vận chuyển đồng bộ đơn đặt hàng với đối tác logistics. Hợp đồng v1:
+A shipping platform syncs orders with a logistics partner. Contract v1:
 
 ```text
 GET /v1/orders?page=N&limit=100
@@ -1435,7 +1435,7 @@ Empty page: HTTP 200 + items=[]
 Error: HTTP 429 + code RATE_LIMIT_EXCEEDED + Retry-After
 ```
 
-Đối tác có worker theo thuật toán:
+The partner runs a worker using:
 
 ```text
 page = 1
@@ -1450,185 +1450,185 @@ while true:
   page += 1
 ```
 
-### 30.2. Nâng cấp thiếu tương thích
+### 30.2. Incompatible upgrade
 
-Đội API muốn tối ưu performance và thêm các hành vi:
+The API team wants to optimize performance and introduces:
 
-1. Server trả `204` khi page không có records.
-2. Error code đổi sang `QUOTA_EXHAUSTED` và HTTP `403` vì “gói đã hết”.
-3. Default order đổi sang `updatedAt DESC` để “đơn thay đổi gần nhất” lên đầu.
-4. Router mới bỏ qua `page`, chỉ còn `cursor`, nhưng không reject query legacy.
+1. Returning `204` when a page has zero records.
+2. Changing error code to `QUOTA_EXHAUSTED` and HTTP `403` because "plan exhausted".
+3. Changing default order to `updatedAt DESC` to put "recently modified orders" first.
+4. New router ignores `page`, keeping only `cursor`, without rejecting legacy queries.
 
-Điều gì xảy ra?
+What happens?
 
 ```text
 GET page=1 → HTTP 200, orders [A, B, C, ...]
-GET page=2 → HTTP 200, vẫn orders [A, B, C, ...] (page bị bỏ qua)
-Client tiếp tục tăng page, xử lý trùng; tải API tăng.
-Một đêm khác: page không có records → HTTP 204, parser body JSON lỗi.
-Khi chạm quota: HTTP 403, client hiểu nhầm thiếu quyền,
-không chờ theo Retry-After nữa.
-Các order đã có từ trước nhưng vừa update bị xếp lên trước,
-đẩy các records chưa xử lý ra các trang khác.
+GET page=2 → HTTP 200, still orders [A, B, C, ...] (page ignored)
+Client keeps incrementing page, reprocessing duplicates; API load climbs.
+Another night: empty page → HTTP 204, JSON body parser crashes.
+On hitting quota: HTTP 403, client misreads as permission denial,
+stops waiting for Retry-After.
+Previously processed orders that get updated jump to the front,
+pushing unprocessed records onto other pages.
 ```
 
-Nhìn vào server logs chỉ có nhiều HTTP `200`, nên lỗi dữ liệu có thể không được phát hiện ngay. Đây là bài học rằng **health của endpoint không đồng nghĩa đúng về hợp đồng của consumer**.
+Server logs show plenty of HTTP `200`s, hiding the data corruption initially. This proves **endpoint health does not equal consumer contract correctness**.
 
-### 30.3. Phân tích rủi ro
+### 30.3. Risk analysis
 
-| Thay đổi | Lỗi tích hợp | Mức độ nghiêm trọng |
+| Change | Integration failure | Severity |
 | --- | --- | --- |
-| `200 []` → `204` | JSON parse exception hoặc không nhận biết hết trang. | Cao nếu job cần quét đầy đủ. |
-| `429` → `403` | Client dừng thay vì backoff; automation ngưng nhiều giờ. | Cao với tích hợp batch. |
-| Default sort đổi | Duplicate, missing, cursor logic sai hoặc UI thứ tự khác. | Rất cao nếu không đối soát. |
-| Bỏ qua `page` | Vòng lặp vô hạn, xử lý trùng, cạn quota. | Rất cao. |
+| `200 []` → `204` | JSON parse exception or failure to detect end of pages. | High if job requires full scan. |
+| `429` → `403` | Client aborts instead of backing off; automation halts for hours. | High for batch integrations. |
+| Default sort changed | Duplicates, misses, broken cursor logic, or altered UI order. | Very high without reconciliation. |
+| Ignore `page` | Infinite loop, duplicate processing, quota exhaustion. | Very high. |
 
-### 30.4. Thiết kế migration an toàn hơn
+### 30.4. Safer migration design
 
 **Provider:**
 
-1. Đóng băng v1 contract đã công bố: `200` cho collection rỗng, `429` cho rate limit, `page` và sort mặc định đúng semantics.
-2. Tạo v2 cursor-first với `items`, `pageInfo`, `nextCursor` và documented ordering `createdAt desc, id desc`.
-3. Nếu muốn đồng bộ theo cập nhật, cung cấp **change feed** với sequence/checkpoint; không thay ý nghĩa mặc định của order creation list.
-4. Công bố error taxonomy v2, status/error mapping, fallback và behavior của `Retry-After`.
-5. Cấp sandbox/test fixtures, SDK mới và tài liệu chuyển checkpoint.
-6. Theo dõi adoption, aborted loops, cursor expiry, số requests/page và client support.
-7. Deprecate v1 có lịch phù hợp, không tự cắt khi các đối tác trọng yếu chưa sẵn sàng hoặc chưa có lối thoát an toàn.
+1. Freeze published v1 contract: `200` for empty collections, `429` for rate limits, `page` and default sort preserving semantics.
+2. Introduce cursor-first v2 with `items`, `pageInfo`, `nextCursor`, and documented `createdAt desc, id desc` ordering.
+3. To sync updates, offer a **change feed** with sequences/checkpoints instead of altering the default meaning of the order-creation list.
+4. Publish v2 error taxonomy, status/error mapping, fallbacks, and `Retry-After` behavior.
+5. Provide sandbox/test fixtures, new SDKs, and checkpoint migration guides.
+6. Monitor adoption, aborted loops, cursor expiry, requests/page, and client support.
+7. Deprecate v1 on an appropriate schedule; never shut down before key partners are ready or have safe exits.
 
 **Consumer:**
 
-1. Dùng đúng endpoint/version đã đăng ký, không trộn `v1` và `v2` continuation.
-2. Nhận next page theo `nextCursor`/`hasNextPage` của v2, không tăng `page` nữa.
-3. Có maxPages/deadline/retry budget để ngăn runaway loops.
-4. Dùng stable ID + version/event ID và checkpoint/dedup ở storage khi đồng bộ.
-5. Phân biệt `429/503` với `403/404`, đọc `problem.code` nhưng fallback an toàn.
-6. Kiểm `total` exact/estimated và reconcile với hệ thống nguồn khi cần.
-7. Không tự động retry POST/side effects không có idempotency nếu đổi status xảy ra ở workflow khác.
+1. Call the exact registered endpoint/version; never mix `v1` and `v2` continuations.
+2. Advance pages via v2 `nextCursor`/`hasNextPage`; stop incrementing `page`.
+3. Enforce maxPages/deadlines/retry budgets to prevent runaway loops.
+4. Use stable ID + version/event ID and persistent checkpoints/dedup during sync.
+5. Distinguish `429/503` from `403/404`; read `problem.code` with a safe fallback.
+6. Check exact/estimated `total` and reconcile with the source system when needed.
+7. Never auto-retry non-idempotent POSTs/side effects if status changes happen in another workflow.
 
-### 30.5. Chứng minh không mất đơn sau migration
+### 30.5. Proving zero lost orders after migration
 
-Một acceptance test nên dùng dataset snapshot có các orders cùng createdAt, order vừa update, orders mới insert và một số bị hủy. Chạy hai consumers v1 và v2 trên dữ liệu tương đương trong môi trường được kiểm soát, so sánh **tập IDs và versions đã xử lý**, không chỉ so số pages, số requests hay tổng count.
+An acceptance test should use a snapshot dataset with tied `createdAt` orders, newly updated orders, newly inserted orders, and cancelled orders. Run both v1 and v2 consumers over equivalent data in a controlled environment, comparing **sets of processed IDs and versions**, not merely page counts, request counts, or totals.
 
-Nếu mục tiêu là incremental sync, kiểm thêm **tombstones/deletes, late events và out-of-order updates**. Không nói “đã tương thích” chỉ vì cả hai SDK đều trả HTTP 200.
+For incremental sync, also test **tombstones/deletes, late events, and out-of-order updates**. Never claim "compatible" solely because both SDKs got HTTP 200.
 
-## 31. Bài tập vận dụng
+## 31. Practice exercises
 
-**Bài 1 — Breaking change.** Vì sao đổi `200 {"items":[]}` thành `204` có thể breaking dù cả hai thuộc nhóm 2xx?
+**Exercise 1 — Breaking change.** Why can changing `200 {"items":[]}` to `204` be breaking even though both are 2xx?
 
-**Bài 2 — HTTP Partial Content.** Một endpoint trả trang 2 của collection bằng `206` vì chỉ trả 50 trong 1000 orders. Cách làm này có tự đúng HTTP range semantics không?
+**Exercise 2 — HTTP Partial Content.** An endpoint returns page 2 of a collection with `206` because it returns only 50 of 1000 orders. Does this naturally conform to HTTP range semantics?
 
-**Bài 3 — Accepted không phải completed.** API tạo báo cáo từng trả `200 + downloadUrl`, nay trả `202 + operationId`. Consumer cần thay những gì?
+**Exercise 3 — Accepted is not completed.** A report-export API used to return `200 + downloadUrl`, and now returns `202 + operationId`. What must consumers update?
 
-**Bài 4 — Privacy.** Trước đây GET order của tenant khác trả `404`, sau nâng cấp trả `403 ORDER_ALREADY_SHIPPED`. Rủi ro gì?
+**Exercise 4 — Privacy.** Previously GETting another tenant's order returned `404`; after upgrading it returns `403 ORDER_ALREADY_SHIPPED`. What is the risk?
 
-**Bài 5 — 400/422/409.** Request hủy order có JSON hợp lệ nhưng state đã `delivered`. Vì sao `409` có thể hợp lý hơn `400`/`422`?
+**Exercise 5 — 400/422/409.** A cancel-order request has valid JSON, yet the order state is already `delivered`. Why is `409` more fitting than `400`/`422`?
 
-**Bài 6 — Preconditions.** Client gửi `If-Match: "order-v5"`, server đang ở version 6. Nên chọn `412` hay `409` nếu lỗi do HTTP precondition?
+**Exercise 6 — Preconditions.** Client sends `If-Match: "order-v5"`, while the server is on version 6. Should it return `412` or `409` if the failure is an HTTP precondition mismatch?
 
-**Bài 7 — Retry.** Gateway đổi `429 + Retry-After` thành `503` cho cùng quota theo caller. Tác động nào cần đánh giá?
+**Exercise 7 — Retries.** Gateway changes `429 + Retry-After` to `503` for caller-level quota limits. What impacts need evaluation?
 
-**Bài 8 — Stable error code.** Provider đổi `ORDER_INVALID` thành `ORDER_ALREADY_SHIPPED`, SDK cũ chỉ switch `ORDER_INVALID`. Những cách chuyển đổi nào an toàn hơn?
+**Exercise 8 — Stable error codes.** Provider changes `ORDER_INVALID` to `ORDER_ALREADY_SHIPPED`, while old SDKs only switch on `ORDER_INVALID`. What transition options are safer?
 
-**Bài 9 — Human-readable.** Client parse `detail==="Order cannot be cancelled"`. Provider dịch detail sang tiếng Việt. Lỗi nằm ở thiết kế nào?
+**Exercise 9 — Human-readable text.** Client parses `detail==="Order cannot be cancelled"`. Provider translates `detail` to Vietnamese. Where does the design flaw lie?
 
-**Bài 10 — SQL order.** Vì sao `SELECT ... LIMIT 50` không có `ORDER BY` có thể tạo kết quả pagination không ổn định?
+**Exercise 10 — SQL ordering.** Why can `SELECT ... LIMIT 50` without `ORDER BY` produce unstable pagination results?
 
-**Bài 11 — Tie-breaker.** Nhiều orders có cùng `createdAt`. Nếu chỉ sort `createdAt DESC`, cursor tiếp theo có thể gặp lỗi gì?
+**Exercise 11 — Tie-breaker.** Many orders share `createdAt`. If sorting only by `createdAt DESC`, what bug can hit the next cursor?
 
-**Bài 12 — Timestamp.** Hai chuỗi `10:00+07:00` và `03:00Z` cùng ngày có cùng instant không? Nếu sort theo instant, có nên so lexical strings?
+**Exercise 12 — Timestamps.** Do `10:00+07:00` and `03:00Z` on the same day represent the same instant? When sorting by instant, should you sort strings lexically?
 
-**Bài 13 — Offset duplicate.** Page 1 trả `[A,B,C]`, trước page 2 insert `X` lên đầu. Page 2 với `offset=3` có thể trả gì?
+**Exercise 13 — Offset duplicates.** Page 1 returns `[A,B,C]`; before page 2, `X` inserts at the top. What can page 2 with `offset=3` return?
 
-**Bài 14 — Keyset.** Với sort `createdAt DESC, id DESC`, cursor cuối là `(T, ORD-10)`. Hãy nêu predicate khái quát cho trang sau.
+**Exercise 14 — Keyset.** With sort `createdAt DESC, id DESC`, the last cursor is `(T, ORD-10)`. State the general predicate for the next page.
 
-**Bài 15 — Mutable sort.** Nếu sort theo `updatedAt DESC`, một record ở trang chưa quét được cập nhật và nhảy lên đầu, keyset có tự bảo đảm record đó vẫn được quét không?
+**Exercise 15 — Mutable sort.** When sorting by `updatedAt DESC`, a record on an unscanned page gets updated and jumps to the top; does keyset automatically guarantee that record gets scanned?
 
-**Bài 16 — Opaque cursor.** Vì sao Base64 không đủ bảo vệ cursor chứa tenant ID và checkpoint? Cần ràng buộc với những gì?
+**Exercise 16 — Opaque cursors.** Why is Base64 insufficient to protect a cursor containing tenant ID and checkpoint? What must it bind to?
 
-**Bài 17 — Cursor expired.** Client nhận `CURSOR_EXPIRED` ở giữa đợt sync. Có nên cứ retry cùng cursor 1000 lần không? Hướng phục hồi hợp lý?
+**Exercise 17 — Expired cursors.** Client gets `CURSOR_EXPIRED` mid-sync. Should it retry the same cursor 1000 times? What is a sound recovery path?
 
-**Bài 18 — Unknown code.** SDK nhận `HTTP 409` với `code:"NEW_CONFLICT"` chưa từng biết. Có nên mặc định retry POST không có idempotency?
+**Exercise 18 — Unknown codes.** SDK receives `HTTP 409` with an unrecognized `code:"NEW_CONFLICT"`. Should it retry non-idempotent POSTs by default?
 
-**Bài 19 — Total count.** Provider giữ field `total` integer nhưng đổi từ exact sang estimated. UI/consumer có thể gặp vấn đề nào?
+**Exercise 19 — Total count.** Provider keeps integer `total` yet switches from exact to estimated. What issues can UI/consumers hit?
 
-**Bài 20 — Stop condition.** Cursor API trả `items.length=20`, `limit=50`, `hasNextPage=true`. Client nên dừng theo items length không?
+**Exercise 20 — Stop condition.** A cursor API returns `items.length=20`, `limit=50`, `hasNextPage=true`. Should the client stop based on items length?
 
-**Bài 21 — Migration.** Client đang ở `page=103` khi provider chuyển sang cursor. Vì sao không thể luôn tạo cursor tương đương chỉ bằng phép tính từ 103?
+**Exercise 21 — Migration.** A client is at `page=103` when the provider switches to cursors. Why can you not always compute an equivalent cursor purely from the number 103?
 
-**Bài 22 — Parallel versions.** Provider giữ `/v1/orders` và thêm `/v2/orders`. Các trường hợp nào phải test để chứng minh v1 không bị thay behavior?
+**Exercise 22 — Parallel versions.** Provider keeps `/v1/orders` and adds `/v2/orders`. Which cases must be tested to prove v1 behavior did not change?
 
-**Bài 23 — Cache.** CDN cache hai trang giống URL nhưng khác token/tenant hoặc sort do cấu hình normalize query sai. Rủi ro là gì?
+**Exercise 23 — Caching.** A CDN caches two pages sharing the same URL yet differing in token/tenant or sort due to misconfigured query normalization. What is the risk?
 
-**Bài 24 — Security migration.** Nếu v1 đang lộ dữ liệu cross-tenant, có nên giữ bug cho đến khi tất cả clients upgrade không?
+**Exercise 24 — Security migration.** If v1 leaks cross-tenant data, should the bug be kept until all clients upgrade?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-1. `204` không chứa body, client parse `items`/`nextCursor` sẽ thất bại; status semantics, caching và điểm kết thúc cũng khác.
-2. Không. `206` gắn với HTTP range semantics, không tự định nghĩa page logic của query; dùng `200` với metadata thường phù hợp.
-3. Lưu operation ID, theo dõi status tới terminal, lấy result sau khi thật sự hoàn thành, cập nhật errors/idempotency/timeouts và UI.
-4. Có thể làm lộ resource tồn tại, thậm chí state của tenant khác. Cần object-level auth và policy `403`/`404` nhất quán.
-5. Request hợp lệ về syntax/input nhưng xung đột với state hiện tại; `409` + error code rõ phản ánh conflict.
-6. `412 Precondition Failed` khi `If-Match` không thỏa; `409` dùng cho conflict nghiệp vụ khác.
-7. Client retry pattern, jitter/Retry-After, load amplification, HTTP status branching và nguồn lỗi quota so với overload bị thay.
-8. Giữ mã cũ + reason optional, version hóa code mới hoặc chuẩn bị SDK/fallback, song song và thông báo migration trước cutover.
-9. Client dùng text người đọc làm machine identifier. Nên dùng stable `type`/`code` và xử lý detail thay đổi/localization.
-10. SQL không bảo đảm row order thiếu ORDER BY, plan/index có thể đổi, làm records lặp/bị bỏ giữa pages.
-11. Các records timestamp bằng nhau có thể xuất hiện ở thứ tự không xác định, keyset predicate chỉ timestamp có thể bỏ sót ties. Thêm tie-breaker unique.
-12. Cùng instant. Nên so timestamp đã chuẩn hóa theo instant/storage temporal type; lexical ISO strings với offsets khác có thể sắp xếp sai.
-13. `[C,D,E]`: C bị lặp do insert mới dịch offset.
-14. `createdAt < T OR (createdAt = T AND id < ORD-10)` theo comparator/order đã định nghĩa; luôn kết hợp auth/filter và đúng collation.
-15. Không. Record có thể nhảy trước cursor; cần snapshot/change feed/reconciliation phù hợp.
-16. Base64 chỉ encoding. Token cần integrity/tamper detection hoặc state server-side; bind tenant/identity, endpoint, filter, sort, policy, expiry/snapshot, không thay auth.
-17. Không. Dừng retry mù, lấy checkpoint/snapshot mới hoặc bắt đầu scan lại và dedup/reconcile theo contract.
-18. Không. Dùng fallback có kiểm soát và tra cứu operation/business state; retry POST không idempotent có thể nhân đôi side effect.
-19. UI hiển thị số trang sai, stop/limit logic lệch, báo cáo reconciliation kết luận sai. Cần schema/accuracy semantics và migration.
-20. Không. Nếu contract nói còn trang, dùng `hasNextPage`/`nextCursor`; số items nhỏ hơn limit không đồng nghĩa hết.
-21. Position offset phụ thuộc tập dữ liệu/snapshot/sort và các inserts/deletes xảy ra; cursor cần khóa của record cuối hoặc snapshot có thẩm quyền.
-22. Status/errors/empty page/default order/tie-breaker/page numbering/total semantics/rate-limit behavior, concurrency, auth, cache, SDK cũ.
-23. Lộ dữ liệu cross-tenant, trả sai records hoặc cursor, cache poisoning. Cần tenant isolation và cache-key/query normalization đúng.
-24. Không. Sửa security invariant kịp thời, hỗ trợ migration/notification và kiểm regression, không coi hành vi lộ dữ liệu là cam kết hợp lệ.
+1. `204` carries no body, causing clients parsing `items`/`nextCursor` to fail; status semantics, caching, and stop conditions also differ.
+2. No. `206` belongs to HTTP range semantics, not query-level logical paging; `200` with metadata is normally appropriate.
+3. Store operation ID, poll status until terminal, fetch results after true completion, and update errors/idempotency/timeouts and UI.
+4. Can leak resource existence, and even another tenant's state. Enforce object-level auth and a consistent `403`/`404` policy.
+5. The request is syntactically/input-valid yet conflicts with current state; `409` + clear error code reflects the conflict.
+6. `412 Precondition Failed` when `If-Match` fails; `409` is used for other business conflicts.
+7. Client retry patterns, jitter/Retry-After, load amplification, HTTP status branching, and mixing caller quota with service overload.
+8. Keep old code + optional reason, version the new code, or prepare SDKs/fallbacks in parallel and announce migration before cutover.
+9. Client used human-readable prose as a machine identifier. Use stable `type`/`code` and handle localized/evolving details.
+10. SQL guarantees no row order without ORDER BY; plans/indexes can change, repeating or skipping rows across pages.
+11. Rows sharing timestamps can appear in non-deterministic order, and a timestamp-only keyset predicate can drop ties. Add a unique tie-breaker.
+12. Same instant. Compare timestamps normalized to instant/storage temporal types; lexical ISO strings with differing offsets can sort wrongly.
+13. `[C,D,E]`: C is duplicated because the new insert shifted offsets.
+14. `createdAt < T OR (createdAt = T AND id < ORD-10)` matching the defined comparator/order; always combine with auth/filters and matching collation.
+15. No. The record can jump ahead of the cursor; use appropriate snapshots/change feeds/reconciliation.
+16. Base64 is only encoding. Tokens need integrity/tamper protection or server-side state; bind tenant/identity, endpoint, filters, sort, policy, expiry/snapshot, and never replace auth.
+17. No. Stop blind retries, acquire a fresh checkpoint/snapshot or restart scanning, and deduplicate/reconcile per contract.
+18. No. Use controlled fallbacks and query operation/business state; retrying non-idempotent POSTs can duplicate side effects.
+19. UI displays wrong page counts, stop/limit logic breaks, reconciliation reports fail. Needs clear schema/accuracy semantics and migration.
+20. No. While the contract says more pages exist, follow `hasNextPage`/`nextCursor`; fewer items than limit does not mean the end.
+21. Offset positions depend on dataset/snapshot/sort and intervening inserts/deletes; cursors need the last record's key or an authoritative snapshot.
+22. Statuses/errors/empty pages/default order/tie-breakers/page numbering/total semantics/rate-limit behavior, concurrency, auth, caching, and old SDKs.
+23. Cross-tenant data leaks, wrong records or cursors returned, cache poisoning. Enforce tenant isolation and accurate cache-key/query normalization.
+24. No. Fix security invariants promptly, support migration/notices, and check regressions; never treat data leaks as valid commitments.
 
 </details>
 
-## 32. Checklist thay đổi status code, error code, sort và pagination
+## 32. Checklist for changing status codes, error codes, sorting, and pagination
 
-1. **Inventory:** liệt kê toàn bộ status, error types/codes, default sort, tie-breaker, page mode và count semantics v1?
-2. **Thực tế consumer:** có biết client versions, SDK assumptions và de facto dependencies không?
-3. **Wire semantics:** `200/201/202/204` đổi gì về body và thời điểm operation hoàn tất?
-4. **Range:** có phân biệt `206/416` cho HTTP byte range với application pagination?
-5. **Error taxonomy:** `400/422/409/412/428/429/503` có đúng nguyên nhân và hướng phục hồi?
-6. **Problem Details:** `type`/`code` ổn định, `title`/`detail` không bị dùng làm machine ID?
-7. **Unknown errors:** SDK có fallback an toàn, không tự retry non-idempotent side effects?
-8. **Privacy:** `403`/`404` và metadata lỗi không tiết lộ resource/tenant ngoài quyền?
-9. **Sort default:** có mô tả trường, direction, null/locale/collation và timestamp semantics?
-10. **Total order:** có tie-breaker duy nhất/ổn định, không dựa vào query không ORDER BY?
-11. **Offset:** page 0/1-based, limit default/max, deep-offset cost và mutable collection đã rõ?
-12. **Cursor:** opaque token, bound với endpoint/tenant/filter/sort/page policy, TTL/version và integrity?
-13. **Consistency:** live, snapshot, watermark/change feed hoặc export mode có hứa đúng mức bảo đảm?
-14. **Result completeness:** có stop condition theo `nextCursor`/`hasNextPage`, không dựa sai vào page length?
-15. **Total:** exact/estimated/omitted có được nói rõ và tương thích kiểu dữ liệu?
-16. **Empty page:** trả `200 items:[]` theo contract, không tự đổi `204`/`404`?
-17. **Caching:** `ETag`, `304`, cache keys, auth/tenant, `Vary` và cursor TTL có phối hợp?
-18. **Versioning:** có ranh giới rõ cho breaking semantics và mô tả v1/v2 riêng?
-19. **Migration:** chạy song song/opt-in, SDK docs, checkpoint migration và consumer adoption telemetry?
-20. **Deprecation/Sunset:** mốc, thông báo, fallback/support, security exceptions và rollback plan?
-21. **Testing:** golden v1/v2, concurrent insert/delete, tie-breakers, cursor tamper/expiry, errors và gateway variants?
-22. **Observability:** phát hiện repeated pages, skipped records, retry storms, error code drift và cross-tenant issues?
-23. **Business integrity:** đồng bộ tài chính/đơn hàng có dedup/checkpoint/reconciliation, không chỉ HTTP success?
-24. **Review:** những thay đổi không được hứa chính thức nhưng clients đang phụ thuộc có được đánh giá và xử lý minh bạch?
+1. **Inventory:** listed all v1 statuses, error types/codes, default sort, tie-breakers, page mode, and count semantics?
+2. **Consumer reality:** know client versions, SDK assumptions, and de facto dependencies?
+3. **Wire semantics:** do `200/201/202/204` alter body presence or operation completion timing?
+4. **Ranges:** distinguished `206/416` for HTTP byte ranges from application pagination?
+5. **Error taxonomy:** do `400/422/409/412/428/429/503` accurately reflect root causes and recovery paths?
+6. **Problem Details:** are `type`/`code` stable, with `title`/`detail` never used as machine IDs?
+7. **Unknown errors:** do SDKs have safe fallbacks without auto-retrying non-idempotent side effects?
+8. **Privacy:** do `403`/`404` and error metadata avoid revealing out-of-scope resources/tenants?
+9. **Default sort:** documented fields, directions, null/locale/collation, and timestamp semantics?
+10. **Total order:** enforced unique/stable tie-breaker instead of queries lacking ORDER BY?
+11. **Offsets:** 0/1-based paging, default/max limits, deep-offset cost, and mutable collections clarified?
+12. **Cursors:** opaque tokens, bound to endpoint/tenant/filter/sort/page policy, with TTL/version/integrity?
+13. **Consistency:** live, snapshot, watermark/change feed, or export modes promising accurate guarantees?
+14. **Result completeness:** stop condition follows `nextCursor`/`hasNextPage`, not mistakenly page length?
+15. **Total:** exact/estimated/omitted clearly specified and type-compatible?
+16. **Empty pages:** return `200 items:[]` per contract, never silently swapping to `204`/`404`?
+17. **Caching:** `ETag`, `304`, cache keys, auth/tenant, `Vary`, and cursor TTLs aligned?
+18. **Versioning:** clear boundaries for breaking semantics and separate v1/v2 specifications?
+19. **Migration:** parallel/opt-in runs, SDK docs, checkpoint migration, and consumer adoption telemetry?
+20. **Deprecation/Sunset:** milestones, notices, fallback/support, security exceptions, and rollback plans?
+21. **Testing:** golden v1/v2, concurrent inserts/deletes, tie-breakers, cursor tampering/expiry, errors, and gateway variants?
+22. **Observability:** detects repeated pages, skipped records, retry storms, error code drift, and cross-tenant issues?
+23. **Business integrity:** financial/order sync includes dedup/checkpoints/reconciliation, not just HTTP success?
+24. **Review:** undocumented behaviors clients rely on evaluated and handled transparently?
 
-## 33. Tài liệu tham khảo và kết luận
+## 33. References and conclusion
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status `200/201/202/204/206`, `400/403/404/409/412/422/503`, conditional requests, `ETag`, `Range`, `If-Match` và `Retry-After`.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` và `429 Too Many Requests`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, `type`, `title`, `status`, `detail` và extension members.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache keys, `Cache-Control`, `Vary`, revalidation và `304`.
-- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288): HTTP `Link` relations như `rel="next"` khi API lựa chọn công bố continuation links.
-- [RFC 9745 — The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745): thông báo deprecation của tài nguyên/hành vi với `Deprecation`.
-- [RFC 8594 — The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594): thông báo thời điểm Sunset dự kiến theo HTTP-date.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả parameter schemas, response statuses, error representation và API contracts.
-- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): Broken Object Level Authorization, unrestricted resource consumption, API inventory và security risks khi thay đổi endpoints.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): tham khảo về ordering, concurrency, snapshots, data consistency và mô hình đồng bộ phân tán.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): statuses `200/201/202/204/206`, `400/403/404/409/412/422/503`, conditional requests, `ETag`, `Range`, `If-Match`, and `Retry-After`.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` and `429 Too Many Requests`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, `type`, `title`, `status`, `detail`, and extension members.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache keys, `Cache-Control`, `Vary`, revalidation, and `304`.
+- [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288): HTTP `Link` relations like `rel="next"` when APIs publish continuation links.
+- [RFC 9745 — The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745): signaling resource/behavior deprecation via `Deprecation`.
+- [RFC 8594 — The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594): signaling expected Sunset timestamp as HTTP-date.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing parameter schemas, response statuses, error representations, and API contracts.
+- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): Broken Object Level Authorization, unrestricted resource consumption, API inventory, and security risks when changing endpoints.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): reference on ordering, concurrency, snapshots, data consistency, and distributed sync models.
 
-**Điểm ghi nhớ:** **Đổi HTTP status code** có thể đổi body parsing, retry, cache hoặc thời điểm hoàn tất nghiệp vụ. **Đổi error type/code** có thể phá nhánh xử lý trong SDK, dù response vẫn hợp lệ. **Đổi thứ tự mặc định hoặc tie-breaker** có thể làm collection xuất hiện khác đi; **đổi page/offset sang cursor** thay đổi cả mô hình tiếp tục, tính nhất quán, TTL và điều kiện kết thúc. Để tiến hóa hợp đồng API an toàn, hãy định nghĩa chính xác **điều consumer đang được bảo đảm**, giữ phiên bản cũ hoạt động đúng trong giai đoạn chuyển đổi, triển khai version/opt-in khi thật sự breaking, kiểm thử bằng dữ liệu biến động và đối soát kết quả nghiệp vụ chứ không chỉ dựa vào HTTP 2xx.
+**Key takeaway:** **Changing HTTP status codes** can alter body parsing, retries, caching, or business completion timing. **Changing error types/codes** can break SDK handling branches even when responses remain valid. **Changing default sorts or tie-breakers** alters how collections appear; **switching page/offset to cursors** changes continuation models, consistency, TTLs, and stop conditions. To evolve API contracts safely, define precisely **what consumers are guaranteed**, keep old versions working accurately during transition, introduce versioning/opt-in when genuinely breaking, test against mutating data, and reconcile business outcomes rather than relying solely on HTTP 2xx.

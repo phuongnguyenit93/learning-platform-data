@@ -1,52 +1,52 @@
-# Phối hợp tốc độ đọc, xử lý và ghi bằng áp lực ngược
+# Coordinating Read, Processing, and Write Rates with Backpressure
 
-## 1. Vấn đề khi xử lý dữ liệu JSON quy mô lớn
+## 1. The Problem When Processing Large-Scale JSON Data
 
-Một pipeline xử lý JSON thường có ba công đoạn:
+A JSON processing pipeline typically has three stages:
 
-1. **Đọc (read):** lấy byte từ file, socket hoặc HTTP request; parser chuyển nội dung thành token hoặc bản ghi.
-2. **Xử lý (process):** kiểm tra, chuyển đổi, lọc, bổ sung hoặc tính toán trên từng bản ghi.
-3. **Ghi (write):** serialize kết quả thành JSON rồi chuyển đến file, socket, database hoặc dịch vụ khác.
+1. **Read:** obtain bytes from a file, socket, or HTTP request; the parser converts content into tokens or records.
+2. **Process:** validate, transform, filter, enrich, or compute over each record.
+3. **Write:** serialize the result into JSON and send it to a file, socket, database, or another service.
 
-Ba công đoạn này hiếm khi có cùng tốc độ. Parser có thể đọc nhanh hơn nhiều so với một bước xử lý cần truy vấn dữ liệu; hoặc xử lý xong nhanh nhưng ổ đĩa đích ghi chậm. Nếu cứ đọc liên tục rồi xếp mọi bản ghi vào bộ nhớ để chờ, ứng dụng có thể dùng hết RAM dù bản thân từng bản ghi nhỏ.
+These three stages rarely operate at the same speed. A parser may read much faster than a processing step that needs to query data; or processing finishes quickly while the destination disk writes slowly. If the application keeps reading continuously and queuing every record in memory to wait, it can exhaust RAM even when each individual record is small.
 
-**Áp lực ngược (backpressure)** là cơ chế khiến công đoạn phía trước giảm hoặc tạm dừng việc tạo dữ liệu khi công đoạn phía sau chưa thể tiếp nhận thêm. Nhờ đó, tốc độ đọc, xử lý và ghi được phối hợp theo khả năng thực tế của toàn pipeline.
+**Backpressure** is a mechanism that causes an upstream stage to slow down or pause data production when a downstream stage cannot accept more. As a result, read, processing, and write rates are coordinated according to the actual capacity of the entire pipeline.
 
-Trong Jackson, điều này đặc biệt quan trọng khi dùng Streaming API. JsonParser đọc JSON theo kiểu pull: ứng dụng chủ động yêu cầu token kế tiếp. JsonGenerator ghi token ra đích theo thứ tự. Nếu tổ chức vòng lặp hợp lý, ứng dụng có thể chỉ giữ một bản ghi hoặc một lượng dữ liệu giới hạn trong bộ nhớ.
+In Jackson, this is especially important when using the Streaming API. `JsonParser` reads JSON in a pull model: the application actively requests the next token. `JsonGenerator` writes tokens to the target in order. With a well-structured loop, the application can keep only a single record or a bounded amount of data in memory.
 
-## 2. Tốc độ của từng công đoạn và điểm nghẽn
+## 2. Stage Speeds and Bottlenecks
 
-Gọi:
+Let:
 
-- R là tốc độ đọc, tính bằng bản ghi/giây.
-- P là tốc độ xử lý, tính bằng bản ghi/giây.
-- W là tốc độ ghi, tính bằng bản ghi/giây.
+- R be the read rate, in records/second.
+- P be the processing rate, in records/second.
+- W be the write rate, in records/second.
 
-Trong một pipeline tuần tự, throughput dài hạn không thể vượt quá công đoạn chậm nhất:
+In a sequential pipeline, long-term throughput cannot exceed the slowest stage:
 
     T = min(R, P, W)
 
-Ví dụ:
+Example:
 
-| Công đoạn | Khả năng xử lý |
+| Stage | Processing capacity |
 |---|---:|
-| Đọc JSON | 25.000 bản ghi/giây |
-| Xử lý nghiệp vụ | 4.000 bản ghi/giây |
-| Ghi kết quả | 3.000 bản ghi/giây |
+| Read JSON | 25,000 records/second |
+| Business processing | 4,000 records/second |
+| Write results | 3,000 records/second |
 
-Throughput tối đa của pipeline xấp xỉ 3.000 bản ghi/giây. Đọc nhanh hơn không làm kết quả được ghi nhanh hơn; nó chỉ tạo thêm dữ liệu đang chờ.
+Maximum pipeline throughput is approximately 3,000 records/second. Reading faster does not make results get written faster; it only creates more pending data.
 
-Nếu pipeline có hàng đợi giữa các công đoạn, gọi Q(t) là số phần tử đang chờ tại thời điểm t. Khi tốc độ đến lớn hơn tốc độ phục vụ:
+If the pipeline has a queue between stages, let Q(t) be the number of queued items at time t. When the arrival rate exceeds the service rate:
 
     dQ/dt ≈ R_in - R_out > 0
 
-Hàng đợi sẽ tăng dần. Nếu hàng đợi không có giới hạn, lượng bộ nhớ sử dụng có thể tăng đến khi tiến trình bị hệ điều hành dừng hoặc phát sinh OutOfMemoryError. Nếu hàng đợi có giới hạn, khi đầy nó có thể chặn producer, từ chối thêm dữ liệu hoặc kích hoạt một chính sách điều tiết khác. Đây là điểm backpressure xuất hiện.
+The queue will grow continuously. If the queue is unbounded, memory usage can climb until the process is killed by the OS or throws `OutOfMemoryError`. If the queue is bounded, once full it can block the producer, reject additional data, or trigger another throttling policy. This is where backpressure takes effect.
 
-## 3. Jackson Streaming API tạo backpressure tự nhiên như thế nào?
+## 3. How Does Jackson's Streaming API Create Natural Backpressure?
 
-JsonParser là parser kiểu pull. Ứng dụng gọi nextToken() để yêu cầu token tiếp theo. Parser không cần đọc và dựng toàn bộ tài liệu JSON thành một cây trước khi chương trình bắt đầu xử lý.
+`JsonParser` is a pull-style parser. The application calls `nextToken()` to request the next token. The parser does not need to read and build the entire JSON document into a tree before the program begins processing.
 
-Một vòng lặp có thứ tự:
+An ordered loop:
 
     while (parser.nextToken() != JsonToken.END_ARRAY) {
         JsonNode record = mapper.readTree(parser);
@@ -54,33 +54,33 @@ Một vòng lặp có thứ tự:
         mapper.writeTree(generator, result);
     }
 
-Vòng lặp chỉ yêu cầu bản ghi tiếp theo sau khi bản ghi hiện tại đã được đọc, xử lý và ghi. Nếu process(...) chậm, parser không gọi nextToken() trong thời gian đó. Nếu thao tác ghi bị chậm hoặc OutputStream bị chặn, vòng lặp cũng chưa thể quay lại bước đọc tiếp theo.
+The loop only requests the next record after the current record has been read, processed, and written. If `process(...)` is slow, the parser does not call `nextToken()` during that time. If the write operation is slow or `OutputStream` blocks, the loop cannot return to the next read step either.
 
-Đây là backpressure đồng bộ: tốc độ của toàn vòng lặp bị giới hạn bởi công đoạn chậm nhất. Không cần một hàng đợi riêng, không cần đồng bộ giữa nhiều thread và bộ nhớ cho mỗi bản ghi được giải phóng trước khi đọc bản ghi kế tiếp.
+This is synchronous backpressure: the speed of the whole loop is bounded by the slowest stage. No separate queue is needed, no synchronization across multiple threads is needed, and memory for each record is released before reading the next one.
 
-### Sơ đồ xử lý đồng bộ
+### Synchronous Processing Diagram
 
-    Nguồn JSON
+    JSON source
         |
         v
     JsonParser.nextToken()
         |
         v
-    Đọc một bản ghi
+    Read one record
         |
         v
-    Xử lý bản ghi
+    Process record
         |
         v
-    JsonGenerator ghi kết quả
+    JsonGenerator writes result
         |
-        +---- quay lại đọc bản ghi tiếp theo
+        +---- return to read next record
 
-Nếu bước ghi chậm, luồng điều khiển dừng ở bước ghi. Parser chưa được yêu cầu đọc thêm nên dữ liệu không tiếp tục dồn vào bộ nhớ ứng dụng.
+If the write step is slow, control flow pauses at the write step. Because the parser has not been asked to read more, data does not continue piling up in application memory.
 
-## 4. Ví dụ: chuyển đổi một mảng JSON lớn theo kiểu streaming
+## 4. Example: Transforming a Large JSON Array in Streaming Style
 
-Giả sử đầu vào là một JSON array chứa hàng triệu object:
+Suppose the input is a JSON array containing millions of objects:
 
     [
       {"id": 1, "name": "Lan"},
@@ -88,7 +88,7 @@ Giả sử đầu vào là một JSON array chứa hàng triệu object:
       {"id": 3, "name": "An"}
     ]
 
-Không nên gọi readTree(input) cho toàn bộ tài liệu nếu mục tiêu là xử lý từng bản ghi với bộ nhớ giới hạn. Có thể đọc từng phần tử rồi ghi từng phần tử ra output:
+Do not call `readTree(input)` for the entire document if the goal is processing record by record with bounded memory. You can read element by element and write element by element to the output:
 
     import com.fasterxml.jackson.core.JsonGenerator;
     import com.fasterxml.jackson.core.JsonParser;
@@ -128,7 +128,7 @@ Không nên gọi readTree(input) cho toàn bộ tài liệu nếu mục tiêu l
                     ObjectNode result = ((ObjectNode) record).deepCopy();
                     result.put("processed", true);
 
-                    // Ghi xong bản ghi hiện tại rồi mới yêu cầu bản ghi tiếp theo.
+                    // Finish writing the current record before requesting the next one.
                     mapper.writeTree(generator, result);
                 }
 
@@ -137,37 +137,37 @@ Không nên gọi readTree(input) cho toàn bộ tài liệu nếu mục tiêu l
         }
     }
 
-Ví dụ giữ tối đa một cây bản ghi đang được xử lý trong mã ứng dụng. Bộ nhớ vẫn cần cho buffer nội bộ của parser/generator và cho chính bản ghi hiện tại, nhưng không tăng theo tổng số phần tử trong array. Nếu một object riêng lẻ rất lớn, kích thước của object đó vẫn là yếu tố cần quản lý.
+This example keeps at most one record tree under processing in application code. Memory is still needed for internal parser/generator buffers and for the current record itself, but does not grow with the total number of elements in the array. If an individual object is very large, that object's size remains a factor to manage.
 
-mapper.readTree(parser) bắt đầu tại token hiện tại và đọc node JSON tương ứng. Với input là array object, vòng lặp lấy token bắt đầu của phần tử kế tiếp rồi đọc trọn node đó. Khi xử lý và ghi hoàn tất, lần gọi parser.nextToken() tiếp theo mới lấy phần tử kế.
+`mapper.readTree(parser)` starts at the current token and reads the corresponding JSON node. When input is an array of objects, the loop advances to the start token of the next element and reads that whole node. Once processing and writing complete, the next `parser.nextToken()` call retrieves the following element.
 
-Ví dụ giả định mỗi phần tử array là object. Nếu schema cho phép string, number, boolean hoặc null ở cấp phần tử, cần thay kiểm tra isObject() bằng logic xử lý từng kiểu JSON.
+The example assumes every array element is an object. If the schema allows strings, numbers, booleans, or `null` at the element level, replace the `isObject()` check with logic handling each JSON type.
 
-## 5. Khi nào cần hàng đợi giữa các công đoạn?
+## 5. When Is a Queue Needed Between Stages?
 
-Xử lý đồng bộ đơn giản và tiết kiệm bộ nhớ, nhưng có thể không tận dụng được nhiều lõi CPU nếu bước xử lý độc lập và nặng CPU. Khi muốn tách đọc, xử lý và ghi thành các thread khác nhau, thường đặt một hàng đợi giữa producer và consumer:
+Synchronous processing is simple and memory-efficient, but may underutilize multiple CPU cores if the processing step is independent and CPU-heavy. When separating reading, processing, and writing onto different threads, a queue is usually placed between producer and consumer:
 
-    Producer đọc JSON
+    Producer reads JSON
           |
           v
-    Hàng đợi có giới hạn
+    Bounded queue
           |
           v
-    Worker xử lý
+    Processing workers
           |
           v
-    Hàng đợi kết quả có giới hạn
+    Bounded result queue
           |
           v
-    Consumer ghi JSON
+    Consumer writes JSON
 
-Hàng đợi phải có dung lượng hữu hạn. Nếu dùng hàng đợi không giới hạn, producer vẫn có thể đọc nhanh hơn consumer và tích lũy vô hạn bản ghi. Backpressure chỉ có tác dụng khi có một giới hạn thực sự và khi trạng thái đầy được truyền ngược về phía producer.
+The queue must have a finite capacity. Using an unbounded queue allows the producer to read faster than the consumer and accumulate records without bound. Backpressure only works when there is a real bound and when a full state propagates back to the producer.
 
-Với Java, ArrayBlockingQueue hoặc LinkedBlockingQueue có capacity hữu hạn có thể dùng làm buffer. queue.put(item) sẽ chờ nếu queue đã đầy; queue.take() sẽ chờ nếu queue đang rỗng.
+In Java, `ArrayBlockingQueue` or `LinkedBlockingQueue` with finite capacity can serve as buffers. `queue.put(item)` blocks if the queue is full; `queue.take()` blocks if the queue is empty.
 
-## 6. Ví dụ producer-consumer với hàng đợi có giới hạn
+## 6. Producer-Consumer Example with a Bounded Queue
 
-Đoạn mã sau minh họa phần phối hợp giữa producer và consumer. Producer chỉ đọc tiếp sau khi đã đưa bản ghi hiện tại vào queue. Khi queue đầy, put chặn producer; consumer lấy bớt phần tử và giải phóng chỗ trống.
+The following code illustrates coordination between producer and consumer. The producer only continues reading after placing the current record into the queue. When the queue is full, `put` blocks the producer; the consumer removes items and frees space.
 
     import com.fasterxml.jackson.core.JsonParser;
     import com.fasterxml.jackson.core.JsonToken;
@@ -185,7 +185,7 @@ Với Java, ArrayBlockingQueue hoặc LinkedBlockingQueue có capacity hữu h�
             ObjectMapper mapper = new ObjectMapper();
             BlockingQueue<JsonNode> queue = new ArrayBlockingQueue<>(CAPACITY);
 
-            // Producer: chạy ở thread đọc.
+            // Producer: runs on the reader thread.
             Thread producer = new Thread(() -> {
                 try (JsonParser parser = mapper.getFactory()
                         .createParser("input.json")) {
@@ -195,18 +195,18 @@ Với Java, ArrayBlockingQueue hoặc LinkedBlockingQueue có capacity hữu h�
 
                     while (parser.nextToken() != JsonToken.END_ARRAY) {
                         JsonNode item = mapper.readTree(parser);
-                        queue.put(item); // Queue đầy thì producer phải chờ.
+                        queue.put(item); // Producer waits when the queue is full.
                     }
                 } catch (Exception error) {
                     throw new RuntimeException(error);
                 }
             });
 
-            // Consumer: chạy ở thread xử lý/ghi.
+            // Consumer: runs on the processing/writing thread.
             Thread consumer = new Thread(() -> {
                 try {
                     while (true) {
-                        JsonNode item = queue.take(); // Queue rỗng thì chờ.
+                        JsonNode item = queue.take(); // Waits when the queue is empty.
                         processAndWrite(item);
                     }
                 } catch (InterruptedException interrupted) {
@@ -219,15 +219,15 @@ Với Java, ArrayBlockingQueue hoặc LinkedBlockingQueue có capacity hữu h�
         }
 
         private static void processAndWrite(JsonNode item) {
-            // Thay bằng xử lý và ghi kết quả thực tế.
+            // Replace with actual processing and writing logic.
         }
     }
 
-Đây là đoạn minh họa cơ chế chặn của queue, chưa phải một chương trình hoàn chỉnh để quản lý vòng đời pipeline: một triển khai thực tế cần thông báo kết thúc, truyền lỗi producer sang consumer, chờ cả hai thread hoàn tất và đóng parser/generator đúng lúc. Không nên dùng vòng lặp consumer vô hạn như ví dụ nếu không có giao thức kết thúc.
+This snippet demonstrates the blocking mechanism of a queue, not a complete program for managing a pipeline lifecycle: a real implementation needs end-of-stream signaling, propagating producer errors to the consumer, waiting for both threads to finish, and closing parser/generator properly. Do not use an infinite consumer loop like the example without a termination protocol.
 
-### Sentinel báo kết thúc
+### Sentinel for Signaling Completion
 
-Một cách phổ biến là dùng một thông điệp kết thúc (sentinel) có kiểu riêng. Ví dụ, thay vì queue trực tiếp JsonNode, định nghĩa một wrapper:
+A common approach is using a typed termination message (sentinel). For example, instead of queuing `JsonNode` directly, define a wrapper:
 
     record WorkItem(JsonNode value, boolean end) {
         static WorkItem data(JsonNode value) {
@@ -239,75 +239,75 @@ Một cách phổ biến là dùng một thông điệp kết thúc (sentinel) c
         }
     }
 
-Producer đưa WorkItem.endMarker() vào queue sau khi đọc xong. Consumer thoát vòng lặp khi nhận marker. Vì queue không nhận Java null, wrapper này cũng cho phép phân biệt một bản ghi JSON null hợp lệ với thông điệp kết thúc.
+The producer puts `WorkItem.endMarker()` into the queue after finishing reading. The consumer exits the loop upon receiving the marker. Because queues do not accept Java `null`, this wrapper also distinguishes a valid JSON `null` record from the end-of-stream signal.
 
-Nếu có nhiều consumer, cần một marker cho mỗi consumer hoặc một cơ chế điều phối kết thúc tương đương. Nếu producer gặp lỗi, nó vẫn phải thông báo lỗi và đánh thức consumer; nếu không, consumer có thể chờ vô hạn.
+If there are multiple consumers, one marker per consumer or an equivalent shutdown coordination mechanism is needed. If the producer fails with an error, it must still report the error and wake up the consumer; otherwise, the consumer could wait indefinitely.
 
-## 7. Vì sao queue phải có giới hạn?
+## 7. Why Must Queues Be Bounded?
 
-Giả sử mỗi bản ghi sau khi parse chiếm trung bình 8 KB và queue giữ 10.000 bản ghi. Riêng dữ liệu trong queue đã xấp xỉ:
+Suppose each parsed record takes an average of 8 KB and the queue holds 10,000 records. The data inside the queue alone is roughly:
 
-    8 KB × 10.000 ≈ 80 MB
+    8 KB × 10,000 ≈ 80 MB
 
-Con số thực tế có thể lớn hơn do object header, reference, cấu trúc node, chuỗi và overhead của collection. Nếu queue không giới hạn và tốc độ đọc vượt tốc độ ghi trong thời gian dài, mức sử dụng heap sẽ tiếp tục tăng.
+The actual figure can be higher due to object headers, references, node structures, strings, and collection overhead. If the queue is unbounded and the read rate exceeds the write rate over a long period, heap usage will keep growing.
 
-Với queue capacity C và kích thước trung bình S, bộ nhớ dữ liệu đang chờ có thể ước lượng sơ bộ:
+With queue capacity C and average size S, pending data memory can be roughly estimated as:
 
     M_queue ≈ C × S
 
-Đây chỉ là ước lượng. JSON record có kích thước thay đổi đáng kể; một queue 100 phần tử có thể chứa 100 object nhỏ hoặc 100 object nhiều megabyte. Với dữ liệu biến thiên lớn, giới hạn theo số lượng phần tử chưa đủ để bảo đảm giới hạn byte.
+This is only an estimate. JSON records vary considerably in size; a 100-item queue might hold 100 tiny objects or 100 multi-megabyte objects. For highly variable data, bounding by item count alone is insufficient to guarantee a byte bound.
 
-Các lựa chọn để kiểm soát bộ nhớ:
+Options to control memory:
 
-- Giới hạn số bản ghi trong queue.
-- Giới hạn kích thước request hoặc record ở tầng đầu vào.
-- Dùng semaphore hoặc bộ đếm byte để giới hạn tổng kích thước dữ liệu đang chờ.
-- Không giữ đồng thời cả chuỗi JSON gốc, cây node và bản serialize mới nếu không cần thiết.
-- Giải phóng tham chiếu tới bản ghi sau khi ghi xong.
+- Bound the number of records in the queue.
+- Bound request or record size at the input layer.
+- Use a semaphore or byte counter to bound total bytes waiting.
+- Avoid holding the original JSON string, node tree, and new serialized form simultaneously when unnecessary.
+- Release references to records after writing completes.
 
-## 8. Chọn capacity và kích thước batch
+## 8. Choosing Capacity and Batch Size
 
-Queue quá nhỏ có thể làm producer và consumer liên tục chặn/đánh thức, giảm khả năng tận dụng CPU. Queue quá lớn lại tăng bộ nhớ và làm độ trễ khi dữ liệu nằm chờ cao hơn.
+A queue that is too small can cause producer and consumer to block and wake repeatedly, reducing CPU utilization. A queue that is too large increases memory usage and increases queueing latency.
 
-Một cách bắt đầu là đo:
+One way to start is measuring:
 
-- thời gian trung bình và percentile của bước parse;
-- thời gian xử lý mỗi record;
-- thời gian ghi mỗi record hoặc mỗi batch;
-- số phần tử chờ trung bình và cực đại;
-- heap usage và garbage collection.
+- Average and percentile times of the parse step.
+- Processing time per record.
+- Write time per record or per batch.
+- Average and peak number of queued items.
+- Heap usage and garbage collection.
 
-Sau đó chọn capacity vừa đủ hấp thụ dao động ngắn hạn. Queue nên làm bộ đệm, không nên trở thành nơi lưu backlog dài hạn. Nếu queue liên tục đầy, đó là dấu hiệu consumer không theo kịp hoặc downstream đang chậm; tăng capacity chỉ trì hoãn thời điểm đầy và tăng bộ nhớ.
+Then choose a capacity just large enough to absorb short-term fluctuations. A queue should act as a buffer, not a long-term backlog store. If the queue is constantly near full, that signals the consumer cannot keep up or downstream is slow; increasing capacity only delays filling up and increases memory.
 
-Nếu ghi theo batch, cần cân bằng:
+If writing in batches, balance:
 
-- Batch lớn giảm số lần gọi I/O và có thể tăng throughput.
-- Batch lớn tăng bộ nhớ tạm và thời gian chờ trước khi dữ liệu được flush.
-- Batch nhỏ giảm độ trễ nhưng có thể tạo nhiều thao tác I/O nhỏ.
+- Larger batches reduce I/O calls and can increase throughput.
+- Larger batches increase temporary memory and wait time before data is flushed.
+- Smaller batches reduce latency but can generate many small I/O operations.
 
-Batch cũng cần giới hạn theo byte hoặc thời gian, không chỉ theo số record, khi kích thước record không đồng đều.
+Batches should also be bounded by bytes or time, not solely by record count, when record sizes are uneven.
 
-## 9. Các cách truyền áp lực ngược
+## 9. Ways to Propagate Backpressure
 
-Backpressure có thể được thực hiện theo nhiều cách, tùy kiến trúc:
+Backpressure can be implemented in several ways depending on architecture:
 
-| Cơ chế | Cách hoạt động | Khi phù hợp |
+| Mechanism | How it works | When suitable |
 |---|---|---|
-| Đồng bộ theo vòng lặp | Chỉ đọc phần tiếp theo sau khi xử lý và ghi xong phần hiện tại | Pipeline đơn giản, bộ nhớ thấp, xử lý không cần song song |
-| Blocking queue hữu hạn | Producer bị chặn khi queue đầy | Producer/consumer chạy ở các thread khác nhau |
-| Demand/request-N | Consumer thông báo số phần tử sẵn sàng nhận; producer chỉ phát trong giới hạn demand | Reactive Streams hoặc pipeline bất đồng bộ |
-| Pause/resume | Tạm dừng nguồn đọc khi buffer vượt ngưỡng, tiếp tục khi queue giảm | Nguồn hỗ trợ điều khiển flow như socket hoặc message consumer |
-| Reject/drop | Từ chối hoặc loại dữ liệu khi không còn capacity | Chỉ dùng khi hợp đồng cho phép mất hoặc từ chối message |
+| Synchronous in-loop | Read the next item only after processing and writing the current one | Simple pipelines, low memory, no parallel processing needed |
+| Bounded blocking queue | Producer blocks when the queue is full | Producer/consumer running on different threads |
+| Demand/request-N | Consumer signals how many items it is ready to receive; producer emits only within demand | Reactive Streams or asynchronous pipelines |
+| Pause/resume | Pause reading the source when buffers exceed threshold, resume when queue drains | Sources supporting flow control like sockets or message consumers |
+| Reject/drop | Reject or drop data when capacity is exhausted | Only when the contract permits dropping or rejecting messages |
 
-Không phải ứng dụng nào cũng được phép drop dữ liệu. Với giao dịch, đơn hàng hoặc sự kiện audit, bỏ bản ghi để giảm tải thường không chấp nhận được. Khi đó cần block, giảm tốc độ nhận, ghi vào durable queue hoặc trả lỗi để bên gửi retry theo chính sách.
+Not every application is allowed to drop data. For transactions, orders, or audit events, dropping records to shed load is usually unacceptable. Instead, you must block, slow down ingestion, write to a durable queue, or return an error for the sender to retry per policy.
 
-## 10. Backpressure với Reactive Streams
+## 10. Backpressure with Reactive Streams
 
-Reactive Streams mô hình hóa backpressure bằng demand. Subscriber gọi request(n) để báo rằng nó sẵn sàng nhận tối đa n phần tử. Publisher chỉ được phát trong phạm vi demand đã được yêu cầu.
+Reactive Streams models backpressure using demand. The subscriber calls `request(n)` to indicate it is ready to receive at most n items. The publisher may emit only within the requested demand.
 
-Trong Java, java.util.concurrent.Flow cung cấp các interface tương ứng từ Java 9. Các thư viện như Reactor hoặc RxJava cũng triển khai mô hình demand/backpressure. Jackson Core tự nó không phải Reactive Streams publisher; ứng dụng cần một adapter để chuyển dữ liệu từ parser pull thành publisher hoặc chuyển dữ liệu từ publisher thành generator.
+In Java, `java.util.concurrent.Flow` provides the corresponding interfaces since Java 9. Libraries such as Reactor or RxJava also implement demand/backpressure models. Jackson Core itself is not a Reactive Streams publisher; the application needs an adapter to turn pull-based parser output into a publisher or feed publisher items into a generator.
 
-Một pipeline reactive có thể có hình dạng khái niệm:
+A reactive pipeline might conceptually look like:
 
     Byte stream
         |
@@ -326,20 +326,20 @@ Một pipeline reactive có thể có hình dạng khái niệm:
         v
     JsonGenerator sink
 
-Khi sink ghi chậm, nó giảm demand. Các stage trước phát ít phần tử hơn; adapter chỉ tiếp tục parse khi downstream có nhu cầu. Cần kiểm tra cách thư viện adapter quản lý buffer: một pipeline có toán tử bất đồng bộ với queue nội bộ không giới hạn vẫn có thể mất khả năng backpressure thực tế.
+When the sink writes slowly, it reduces demand. Upstream stages emit fewer items; the adapter continues parsing only when downstream has demand. Check how adapter libraries manage internal buffers: a pipeline with async operators using unbounded internal queues can still lose effective backpressure.
 
-Nếu dùng Reactor, các toán tử giới hạn concurrency và prefetch ảnh hưởng đến số phần tử được yêu cầu trước. Không nên chọn giá trị prefetch lớn tùy tiện; nó là một phần của ngân sách bộ nhớ toàn pipeline.
+If using Reactor, concurrency limits and prefetch settings affect how many items are requested ahead. Do not pick an arbitrarily large prefetch value; it forms part of the entire pipeline's memory budget.
 
-## 11. Song song hóa xử lý mà vẫn giữ thứ tự
+## 11. Parallelizing Processing While Preserving Order
 
-Đọc và ghi JSON thường có một luồng điều khiển tuần tự, nhưng phần xử lý từng record có thể song song nếu các record độc lập. Khi đó cần tính đến hai vấn đề:
+Reading and writing JSON usually have a sequential control flow, while per-record processing can run in parallel if records are independent. Two issues must be considered:
 
-1. **Giới hạn số công việc đang chạy:** không gửi vô hạn task vào executor có queue không giới hạn.
-2. **Giữ thứ tự đầu ra:** worker hoàn thành không theo thứ tự nhận; nếu JSON đầu ra phải giữ thứ tự đầu vào, cần sequence number và cơ chế sắp xếp lại có giới hạn.
+1. **Bounding in-flight work:** do not submit unlimited tasks to an executor with an unbounded queue.
+2. **Preserving output order:** workers finish out of arrival order; if output JSON must preserve input order, a sequence number and a bounded reordering mechanism are needed.
 
-Ví dụ, parser phát record số 1, 2, 3; worker xử lý record 3 xong trước record 1. Nếu ghi ngay khi worker hoàn tất, thứ tự đầu ra sẽ thành 3, 1, 2. Nếu phải giữ thứ tự, consumer cần chờ kết quả kế tiếp theo sequence number. Điều này có thể tạo thêm backlog, vì vậy buffer reorder cũng phải có giới hạn.
+For example, the parser emits records 1, 2, 3; a worker finishes record 3 before record 1. If written immediately upon worker completion, the output order becomes 3, 1, 2. If order must be preserved, the consumer must wait for the next result by sequence number. This can build up additional backlog, so the reorder buffer must also be bounded.
 
-Một thiết kế có thể dùng:
+One usable design:
 
     Parser
       |
@@ -355,63 +355,63 @@ Một thiết kế có thể dùng:
       v
     Single JsonGenerator writer
 
-Chỉ một thread nên sở hữu một JsonGenerator tại một thời điểm. Không chia sẻ generator giữa nhiều worker để ghi đồng thời; việc này có thể làm token đan xen và JSON hỏng. Worker trả kết quả về queue; một writer duy nhất ghi chúng theo thứ tự cần thiết.
+Only one thread should own a `JsonGenerator` at any time. Never share a generator across multiple workers writing concurrently; that can interleave tokens and corrupt JSON. Workers return results to a queue; a single writer writes them in the required order.
 
-Nếu không cần giữ thứ tự, có thể ghi theo thứ tự hoàn tất, nhưng hợp đồng dữ liệu phải cho phép điều đó. Với array JSON, thứ tự phần tử thường có ý nghĩa nên cần quyết định rõ.
+If order does not need to be preserved, results can be written in completion order, provided the data contract allows it. For JSON arrays, element order often carries meaning, so decide explicitly.
 
-## 12. Xử lý lỗi và hủy pipeline
+## 12. Error Handling and Pipeline Cancellation
 
-Một pipeline nhiều stage phải có cách lan truyền lỗi theo cả hai hướng:
+A multi-stage pipeline must propagate errors in both directions:
 
-- Parser gặp JSON sai cú pháp hoặc lỗi I/O: ngừng phát record, thông báo cho worker/writer và đóng tài nguyên.
-- Worker gặp lỗi nghiệp vụ: chính sách có thể dừng toàn pipeline, ghi lỗi cho record rồi tiếp tục, hoặc đưa record vào dead-letter store.
-- Generator gặp lỗi ghi: dừng việc đọc thêm càng sớm càng tốt; nếu tiếp tục parse mà không thể ghi, chỉ làm tăng dữ liệu đang chờ.
-- Thread bị interrupt: khôi phục trạng thái interrupt khi thích hợp và giải phóng tài nguyên.
+- Parser hits malformed JSON or an I/O error: stop emitting records, notify workers/writer, and close resources.
+- Worker hits a business error: policy may stop the whole pipeline, record the error for that record and continue, or send the record to a dead-letter store.
+- Generator hits a write error: stop reading further as soon as possible; continuing to parse when unable to write only builds up pending data.
+- Thread is interrupted: restore the interrupt flag when appropriate and release resources.
 
-Với queue hữu hạn, lỗi consumer cần đánh thức producer đang bị chặn ở put. Có thể dùng Future.cancel(true), interruption, cancellation token hoặc cơ chế đóng pipeline chung. Producer kết thúc bình thường cần gửi end marker; producer kết thúc bất thường cần truyền cả nguyên nhân lỗi, không chỉ gửi marker bình thường.
+With bounded queues, consumer failure needs to wake a producer blocked on `put`. You can use `Future.cancel(true)`, interruption, a cancellation token, or a shared pipeline shutdown mechanism. A producer finishing normally must send an end marker; a producer failing abnormally must propagate the error cause, not merely send a normal marker.
 
-Nếu đầu ra là file, ghi trực tiếp vào file đích có thể để lại JSON chưa hoàn chỉnh khi pipeline thất bại. Một chiến lược an toàn hơn là ghi vào file tạm, chỉ đổi tên sang file đích sau khi toàn bộ JSON được đóng và ghi thành công. Với output stream mạng, không thể rollback byte đã gửi; API cần định nghĩa cách retry hoặc đánh dấu kết quả không hoàn chỉnh.
+If output is a file, writing directly to the destination file can leave incomplete JSON when the pipeline fails. A safer strategy is writing to a temporary file and renaming to the destination only after the entire JSON has been closed and written successfully. For network output streams, already-sent bytes cannot be rolled back; the API must define how to retry or mark incomplete results.
 
-## 13. Điều tiết theo thời gian và giới hạn downstream
+## 13. Time-Based Throttling and Downstream Limits
 
-Một số hệ thống downstream có giới hạn request/giây hoặc giới hạn kết nối. Khi đó, backpressure không chỉ phụ thuộc queue mà còn phụ thuộc quota.
+Some downstream systems enforce requests/second or connection limits. In those cases, backpressure depends not only on queues, but also on quotas.
 
-Ví dụ:
+For example:
 
-- Nếu dịch vụ đích chỉ nhận 100 request/giây, worker cần giới hạn tốc độ gửi.
-- Nếu database chỉ cho phép 20 transaction đồng thời, giới hạn concurrency ở tầng ghi.
-- Nếu HTTP response stream bị chậm, writer bị block; producer cần giảm tốc độ parse.
+- If the target service accepts only 100 requests/second, workers must rate-limit sending.
+- If the database allows only 20 concurrent transactions, limit concurrency at the write layer.
+- If an HTTP response stream slows down, the writer blocks; the producer must slow down parsing.
 
-Có thể dùng token bucket hoặc rate limiter để điều tiết. Rate limiter đặt giới hạn tốc độ trung bình; bounded queue giới hạn số công việc đang chờ. Hai cơ chế giải quyết hai vấn đề khác nhau và thường cần phối hợp.
+Token buckets or rate limiters can be used to throttle. A rate limiter caps average rate; a bounded queue caps pending work. The two mechanisms solve different problems and often need to be combined.
 
-Không nên xử lý downstream chậm bằng cách tăng số worker vô hạn. Điều đó có thể làm tăng số kết nối, tăng contention, khiến downstream càng quá tải và làm latency xấu hơn.
+Do not handle a slow downstream by spawning unlimited workers. Doing so increases connections and contention, overloading downstream even further and worsening latency.
 
-## 14. Theo dõi sức khỏe pipeline
+## 14. Monitoring Pipeline Health
 
-Để biết backpressure đang hoạt động và xác định bottleneck, nên đo riêng từng stage:
+To verify backpressure is working and locate bottlenecks, measure each stage separately:
 
-| Chỉ số | Điều nó cho biết |
+| Metric | What it tells you |
 |---|---|
-| Records parsed/second | Tốc độ parser đọc bản ghi |
-| Records processed/second | Năng lực xử lý nghiệp vụ |
-| Records written/second | Tốc độ sink nhận kết quả |
-| Queue depth | Số phần tử đang chờ |
-| Queue wait time | Producer/consumer phải chờ bao lâu ở queue |
-| Processing latency | Thời gian xử lý một record |
-| Write latency | Thời gian ghi một record hoặc batch |
-| Bytes read/written | Thông lượng theo byte, hữu ích khi record có kích thước khác nhau |
-| Heap usage và GC pause | Áp lực bộ nhớ và tác động của garbage collection |
-| Error/retry count | Số lỗi, retry và record bị từ chối |
+| Records parsed/second | Parser reading speed |
+| Records processed/second | Business processing capacity |
+| Records written/second | Sink acceptance speed |
+| Queue depth | Number of items waiting |
+| Queue wait time | How long producer/consumer waits on the queue |
+| Processing latency | Time to process a single record |
+| Write latency | Time to write a record or batch |
+| Bytes read/written | Byte throughput, useful when record sizes vary |
+| Heap usage and GC pauses | Memory pressure and garbage collection impact |
+| Error/retry count | Number of errors, retries, and rejected records |
 
-Một queue thường xuyên gần đầy cho thấy downstream đang không theo kịp. Queue luôn rỗng có thể cho thấy consumer nhanh hơn producer, hoặc producer bị giới hạn bởi nguồn vào. Nếu queue dao động quanh một mức ổn định và latency trong ngưỡng cho phép, capacity có thể đang phù hợp.
+A queue that is frequently nearly full indicates downstream cannot keep up. A queue that is always empty may show the consumer is faster than the producer, or the producer is bottlenecked by the input source. If the queue fluctuates around a steady level and latency stays within thresholds, capacity is likely well matched.
 
-Nên ghi cả số liệu trung bình lẫn percentile như p95/p99. Trung bình thấp có thể che giấu một số record rất lớn hoặc một downstream thỉnh thoảng bị chậm kéo dài.
+Record both averages and percentiles such as p95/p99. A low average can hide a few huge records or occasional long downstream stalls.
 
-## 15. Backpressure không thay thế giới hạn kích thước đầu vào
+## 15. Backpressure Does Not Replace Input Size Limits
 
-Backpressure giới hạn số lượng dữ liệu đang chờ giữa các stage, nhưng không tự động giới hạn kích thước một token hoặc một record riêng lẻ. Một JSON string đơn lẻ dài hàng gigabyte vẫn có thể cần lượng bộ nhớ lớn nếu ứng dụng yêu cầu parser dựng nó thành một Java String.
+Backpressure limits the amount of data waiting between stages, but does not automatically limit the size of a single token or individual record. A single JSON string gigabytes long can still require massive memory if the application asks the parser to materialize it as a Java `String`.
 
-Với Jackson Core phiên bản hỗ trợ, có thể cấu hình StreamReadConstraints để đặt giới hạn cho độ sâu lồng nhau, độ dài string và độ dài number. Ví dụ:
+With Jackson Core versions that support it, configure `StreamReadConstraints` to set limits for nesting depth, string length, and number length. Example:
 
     import com.fasterxml.jackson.core.JsonFactory;
     import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -429,22 +429,22 @@ Với Jackson Core phiên bản hỗ trợ, có thể cấu hình StreamReadCons
 
     ObjectMapper mapper = new ObjectMapper(factory);
 
-Các giới hạn cần chọn theo hợp đồng dữ liệu và phiên bản Jackson đang dùng. Ngoài parser constraint, tầng HTTP/file upload cũng nên giới hạn tổng kích thước body. Tổng dung lượng tài liệu và kích thước từng token là hai giới hạn riêng.
+Limits must be chosen according to the data contract and the Jackson version in use. In addition to parser constraints, the HTTP/file upload layer should also limit total body size. Total document size and individual token size are two separate limits.
 
-## 16. Chọn mô hình theo yêu cầu
+## 16. Choosing a Model by Requirement
 
-| Tình huống | Thiết kế thường phù hợp |
+| Scenario | Typically suitable design |
 |---|---|
-| Đọc file lớn, xử lý nhẹ, ghi file tuần tự | Một vòng lặp JsonParser → process → JsonGenerator |
-| Xử lý CPU nặng và độc lập theo record | Parser + bounded input queue + worker pool + bounded output queue |
-| Cần giữ thứ tự array | Gắn sequence number và bounded reorder buffer trước writer đơn |
-| Downstream có quota | Rate limiter kết hợp queue hữu hạn |
-| Nguồn và sink bất đồng bộ | Reactive Streams với demand rõ ràng và buffer có giới hạn |
-| Mỗi record có kích thước rất khác nhau | Giới hạn theo byte hoặc trọng lượng thay vì chỉ đếm phần tử |
-| JSON có token đơn lẻ rất lớn | Stream nội dung con nếu có thể và đặt StreamReadConstraints phù hợp |
+| Reading large file, light processing, sequential file write | Single `JsonParser` → `process` → `JsonGenerator` loop |
+| CPU-heavy processing independent per record | Parser + bounded input queue + worker pool + bounded output queue |
+| Array order must be preserved | Attach sequence numbers and bounded reorder buffer before a single writer |
+| Downstream has a quota | Rate limiter combined with bounded queue |
+| Asynchronous source and sink | Reactive Streams with explicit demand and bounded buffers |
+| Highly variable record sizes | Bound by bytes or weight instead of item count alone |
+| JSON contains huge individual tokens | Stream sub-content if possible and set appropriate `StreamReadConstraints` |
 
-Không có một capacity hoặc số worker đúng cho mọi ứng dụng. Hãy bắt đầu với mô hình đơn giản, đo throughput và latency, sau đó chỉ thêm concurrency khi đã xác định được công đoạn cần song song hóa.
+There is no single capacity or worker count right for every application. Start with the simplest model, measure throughput and latency, and add concurrency only after identifying the stage that needs parallelization.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Backpressure phối hợp tốc độ đọc, xử lý và ghi bằng cách giới hạn lượng dữ liệu được phép đi trước công đoạn chậm. Với Jackson, vòng lặp pull dùng JsonParser rồi xử lý và ghi bằng JsonGenerator đã tạo backpressure đồng bộ tự nhiên: parser chỉ đọc tiếp khi chương trình yêu cầu. Khi tách stage thành nhiều thread, cần dùng queue có giới hạn hoặc demand-based flow; queue đầy phải làm producer chờ hoặc áp dụng chính sách được hợp đồng cho phép. Giới hạn queue, kích thước record, concurrency và batch cần được đo cùng throughput, latency và bộ nhớ. Nhờ đó, pipeline có thể xử lý dữ liệu lớn ổn định mà không biến tốc độ đọc cao thành một backlog không giới hạn trong heap.
+Backpressure coordinates read, processing, and write rates by limiting how far data is allowed to get ahead of a slow stage. With Jackson, a pull loop using `JsonParser`, processing, and writing with `JsonGenerator` already creates natural synchronous backpressure: the parser only reads further when the program requests it. When splitting stages across multiple threads, use bounded queues or demand-based flow; a full queue must make the producer wait or apply a contract-approved policy. Queue limits, record sizes, concurrency, and batches must be measured alongside throughput, latency, and memory. As a result, the pipeline can process large data stably without turning high read speed into an unbounded backlog in the heap.

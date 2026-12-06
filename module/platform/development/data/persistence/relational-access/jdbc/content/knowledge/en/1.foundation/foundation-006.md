@@ -1,24 +1,24 @@
-# Các kiến thức SQL và giao dịch cần có trước khi học JDBC
+# Essential SQL and Transaction Concepts Before Learning JDBC
 
-**JDBC (Java Database Connectivity)** là API Java dùng để kết nối và làm việc với cơ sở dữ liệu quan hệ. Để sử dụng `Connection`, `PreparedStatement` và `ResultSet` hiệu quả, người học cần hiểu dữ liệu được tổ chức như thế nào, câu SQL thực hiện công việc gì và lúc nào thay đổi dữ liệu được xác nhận hoặc hoàn tác.
+**JDBC (Java Database Connectivity)** is the Java API used to connect to and work with relational databases. To use `Connection`, `PreparedStatement`, and `ResultSet` effectively, you need to understand how data is organized, what SQL statements do, and when data changes are confirmed or undone.
 
-Trong chương **Nền tảng**, bài này hệ thống hóa các kiến thức SQL và giao dịch cần dùng khi viết chương trình JDBC. Các ví dụ SQL minh họa cú pháp phổ biến; giữa PostgreSQL, MySQL, SQL Server, Oracle, H2 và các hệ quản trị khác có thể có khác biệt về kiểu dữ liệu, từ khóa và hành vi giao dịch.
+In the **Foundation** chapter, this lesson systematizes the SQL and transaction concepts needed when writing JDBC programs. The SQL examples illustrate standard syntax; PostgreSQL, MySQL, SQL Server, Oracle, H2, and other DBMSs may differ in data types, keywords, and transaction behavior.
 
-## 1. Cơ sở dữ liệu quan hệ: bảng, dòng, cột và khóa
+## 1. Relational Databases: Tables, Rows, Columns, and Keys
 
-Một **bảng** (*table*) tập hợp các dòng (*row*) có cùng cấu trúc. Mỗi **cột** (*column*) có tên và kiểu dữ liệu. Chẳng hạn, hệ thống bán hàng lưu khách hàng trong bảng `customers` và đơn hàng trong bảng `orders`.
+A **table** groups **rows** that share the same structure. Each **column** has a name and a data type. For instance, a sales system stores customers in the `customers` table and orders in the `orders` table.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Bảng | Tập hợp các bản ghi cùng cấu trúc | `customers` |
-| Dòng | Một bản ghi cụ thể | Khách hàng có mã `1` |
-| Cột | Thuộc tính của bản ghi | `email` |
-| Kiểu dữ liệu | Miền giá trị có thể lưu | `BIGINT`, `VARCHAR`, `DECIMAL`, `TIMESTAMP` |
-| Khóa chính (PK) | Định danh duy nhất từng dòng | `customers.customer_id` |
-| Khóa ngoại (FK) | Tham chiếu đến khóa của bảng khác | `orders.customer_id` |
-| Ràng buộc | Quy tắc bảo vệ tính hợp lệ dữ liệu | `NOT NULL`, `UNIQUE`, `CHECK` |
+| Table | Collection of records with the same structure | `customers` |
+| Row | A specific record | Customer with ID `1` |
+| Column | Attribute of a record | `email` |
+| Data type | Domain of values that can be stored | `BIGINT`, `VARCHAR`, `DECIMAL`, `TIMESTAMP` |
+| Primary key (PK) | Uniquely identifies each row | `customers.customer_id` |
+| Foreign key (FK) | References a key in another table | `orders.customer_id` |
+| Constraint | Rule protecting data validity | `NOT NULL`, `UNIQUE`, `CHECK` |
 
-Ví dụ tạo hai bảng (DDL):
+Example creating two tables (DDL):
 
 ```sql
 CREATE TABLE customers (
@@ -38,30 +38,30 @@ CREATE TABLE orders (
 );
 ```
 
-Đây là quan hệ **một khách hàng – nhiều đơn hàng**: một `customers.customer_id` có thể xuất hiện ở nhiều dòng `orders`, nhưng mỗi `orders.customer_id` phải tham chiếu khách hàng hợp lệ.
+This is a **one customer – many orders** relationship: one `customers.customer_id` can appear in many `orders` rows, while every `orders.customer_id` must reference a valid customer.
 
-Một số điểm cần biết trước khi thao tác từ Java:
+Several points to know before interacting from Java:
 
-- `BIGINT` thường dùng cho ID số nguyên lớn; `VARCHAR(n)` lưu chuỗi có độ dài giới hạn; `DECIMAL(p, s)` phù hợp với giá trị tiền cần độ chính xác thập phân.
-- `PRIMARY KEY` không chấp nhận giá trị trùng và không được `NULL`; `FOREIGN KEY` giúp bảo đảm tính toàn vẹn tham chiếu.
-- `NOT NULL` yêu cầu có giá trị, `UNIQUE` hạn chế giá trị trùng, còn `CHECK` kiểm tra điều kiện. Cách xử lý `NULL` trong `UNIQUE` và hỗ trợ một số ràng buộc có thể khác nhau giữa các DBMS.
-- `DEFAULT 'NEW'` được áp dụng khi lệnh chèn bỏ qua cột `status`. Nó không đồng nghĩa việc chủ động truyền giá trị `NULL`.
-- `TIMESTAMP` là kiểu thời gian của SQL. Cách biểu diễn múi giờ phụ thuộc kiểu cụ thể và DBMS; khi sang Java cần chọn kiểu ngày giờ phù hợp.
+- `BIGINT` is commonly used for large integer IDs; `VARCHAR(n)` stores variable-length strings up to a limit; `DECIMAL(p, s)` suits monetary amounts requiring decimal precision.
+- `PRIMARY KEY` rejects duplicate values and cannot be `NULL`; `FOREIGN KEY` enforces referential integrity.
+- `NOT NULL` requires a value, `UNIQUE` prevents duplicate values, and `CHECK` validates conditions. How `NULL` is treated in `UNIQUE` and support for certain constraints can vary across DBMSs.
+- `DEFAULT 'NEW'` applies when an insert omits the `status` column. It does not apply when you explicitly pass `NULL`.
+- `TIMESTAMP` is SQL's date-time type. Time zone representation depends on the exact column type and DBMS; on the Java side, choose the matching date-time type.
 
-> Trong ứng dụng thật, ID thường được sinh bằng identity, sequence hoặc cơ chế khác của DBMS. Ví dụ dùng ID nhập tường minh để tập trung vào cách đọc SQL.
+> In real applications, IDs are typically generated via identity columns, sequences, or another DBMS mechanism. The examples pass explicit IDs to keep the focus on reading SQL.
 
-## 2. Bốn nhóm lệnh SQL thường gặp
+## 2. Four Common Groups of SQL Statements
 
-| Nhóm | Mục đích | Ví dụ |
+| Group | Purpose | Examples |
 |---|---|---|
-| DDL (*Data Definition Language*) | Định nghĩa hoặc thay đổi cấu trúc | `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` |
-| DML (*Data Manipulation Language*) | Thêm, sửa, xóa dữ liệu | `INSERT`, `UPDATE`, `DELETE` |
-| Truy vấn dữ liệu | Đọc dữ liệu từ bảng | `SELECT` |
-| Điều khiển giao dịch | Xác nhận hoặc hoàn tác thay đổi | `COMMIT`, `ROLLBACK`, `SAVEPOINT` |
+| DDL (*Data Definition Language*) | Define or alter structure | `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` |
+| DML (*Data Manipulation Language*) | Insert, update, delete data | `INSERT`, `UPDATE`, `DELETE` |
+| Data querying | Read data from tables | `SELECT` |
+| Transaction control | Confirm or undo changes | `COMMIT`, `ROLLBACK`, `SAVEPOINT` |
 
-Một số tài liệu xếp `SELECT` vào DQL (*Data Query Language*) và tách DCL (*Data Control Language*) cho `GRANT`/`REVOKE`. Đây là cách phân nhóm để học, không thay đổi cú pháp mà JDBC gửi đến cơ sở dữ liệu.
+Some references classify `SELECT` under DQL (*Data Query Language*) and separate DCL (*Data Control Language*) for `GRANT`/`REVOKE`. That is a learning taxonomy and does not alter the syntax JDBC sends to the database.
 
-### 2.1. INSERT – thêm dòng
+### 2.1. INSERT – Adding Rows
 
 ```sql
 INSERT INTO customers (customer_id, full_name, email)
@@ -77,9 +77,9 @@ INSERT INTO orders (order_id, customer_id, total_amount, status, created_at)
 VALUES (102, 1, 125000.00, 'PAID', CURRENT_TIMESTAMP);
 ```
 
-Nên nêu **danh sách cột** trong `INSERT`. Điều này giúp câu lệnh ít phụ thuộc vào thứ tự cột của bảng và dễ kiểm tra khi schema thay đổi.
+Always specify the **column list** in `INSERT`. This makes the statement less sensitive to table column order and easier to inspect when the schema evolves.
 
-### 2.2. SELECT – đọc và lọc dữ liệu
+### 2.2. SELECT – Reading and Filtering Data
 
 ```sql
 SELECT order_id, total_amount, status
@@ -89,16 +89,16 @@ WHERE customer_id = 1
 ORDER BY total_amount DESC, order_id ASC;
 ```
 
-Các thành phần:
+Clauses:
 
-- `SELECT` chọn những cột cần lấy, tránh `SELECT *` khi ứng dụng chỉ cần vài trường.
-- `FROM` xác định bảng hoặc nguồn dữ liệu.
-- `WHERE` lọc từng dòng bằng điều kiện.
-- `ORDER BY` xác định thứ tự trả về. **Nếu thiếu `ORDER BY`, không có bảo đảm về thứ tự dòng.**
+- `SELECT` picks which columns to retrieve; avoid `SELECT *` when the application only needs a few fields.
+- `FROM` identifies the table or data source.
+- `WHERE` filters each row by condition.
+- `ORDER BY` specifies return order. **Without `ORDER BY`, there is no guarantee on row order.**
 
-Các toán tử phổ biến là `=`, `<>`, `>`, `>=`, `<`, `<=`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN` và `LIKE`. Khi kết hợp `AND` và `OR`, nên dùng ngoặc để biểu đạt rõ ý định.
+Common operators include `=`, `<>`, `>`, `>=`, `<`, `<=`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, and `LIKE`. When combining `AND` and `OR`, use parentheses to express intent clearly.
 
-### 2.3. UPDATE – thay đổi dòng hiện có
+### 2.3. UPDATE – Modifying Existing Rows
 
 ```sql
 UPDATE orders
@@ -107,22 +107,22 @@ WHERE order_id = 101
   AND status = 'NEW';
 ```
 
-Điều kiện `WHERE` giới hạn tập dòng bị sửa. Trong JDBC, `executeUpdate()` trả về số dòng chịu tác động, giúp nhận biết thao tác có tìm thấy bản ghi và đáp ứng điều kiện mong đợi hay không.
+The `WHERE` clause restricts which rows are modified. In JDBC, `executeUpdate()` returns the number of affected rows, indicating whether the operation found the record and satisfied the expected condition.
 
-**Đặc biệt cẩn thận:** `UPDATE orders SET status = 'PAID'` không có `WHERE` sẽ tác động đến tất cả dòng mà DBMS cho phép cập nhật.
+**Be especially careful:** `UPDATE orders SET status = 'PAID'` without a `WHERE` clause will modify every row the DBMS permits updating.
 
-### 2.4. DELETE – xóa dòng
+### 2.4. DELETE – Deleting Rows
 
 ```sql
 DELETE FROM orders
 WHERE order_id = 102;
 ```
 
-Không có `WHERE`, lệnh `DELETE FROM orders` cố gắng xóa mọi dòng của bảng. Ràng buộc khóa ngoại có thể ngăn một lệnh `DELETE`; cơ chế `ON DELETE CASCADE` nếu được định nghĩa có thể khiến các dòng liên quan cũng bị xóa.
+Without `WHERE`, `DELETE FROM orders` attempts to delete every row in the table. Foreign key constraints may block a `DELETE`; an `ON DELETE CASCADE` rule, if defined, may also delete related rows.
 
-## 3. JOIN, tổng hợp dữ liệu và NULL
+## 3. JOINs, Aggregations, and NULL
 
-### 3.1. JOIN nối dữ liệu giữa các bảng
+### 3.1. JOIN Combines Data Across Tables
 
 ```sql
 SELECT o.order_id,
@@ -135,7 +135,7 @@ INNER JOIN customers AS c
 WHERE o.status = 'PAID';
 ```
 
-`INNER JOIN` chỉ trả về những cặp dòng khớp điều kiện nối. `LEFT JOIN` giữ mọi dòng ở phía trái, kể cả khi phía phải không có dòng khớp:
+`INNER JOIN` returns only row pairs matching the join condition. `LEFT JOIN` keeps every row from the left side, even when there is no matching row on the right:
 
 ```sql
 SELECT c.customer_id,
@@ -146,11 +146,11 @@ LEFT JOIN orders AS o
     ON o.customer_id = c.customer_id;
 ```
 
-Với khách hàng chưa có đơn, các cột lấy từ `orders` có thể là `NULL`. Nếu mỗi khách hàng có nhiều đơn, kết quả `JOIN` có thể có nhiều dòng cho một khách hàng; đây không phải là bản ghi bị nhân đôi trong bảng gốc.
+For customers with no orders, columns from `orders` can be `NULL`. If a customer has multiple orders, the `JOIN` result can contain multiple rows for that customer; this does not mean duplicate records exist in the base table.
 
-### 3.2. GROUP BY và HAVING
+### 3.2. GROUP BY and HAVING
 
-Muốn tính tổng tiền đơn hàng của từng khách hàng:
+To calculate the total order amount per customer:
 
 ```sql
 SELECT c.customer_id,
@@ -164,79 +164,79 @@ GROUP BY c.customer_id, c.full_name
 HAVING COUNT(o.order_id) >= 1;
 ```
 
-- `COUNT(o.order_id)` đếm các dòng có mã đơn không `NULL`, khác với `COUNT(*)` khi dùng `LEFT JOIN`.
-- `SUM`, `AVG`, `MIN`, `MAX` là các hàm tổng hợp thông dụng.
-- `GROUP BY` tạo nhóm; `HAVING` lọc sau khi tổng hợp, còn `WHERE` lọc dòng trước khi tổng hợp.
-- `COALESCE(SUM(...), 0)` thay kết quả tổng rỗng bằng 0. Ở ví dụ có `HAVING`, khách hàng không có đơn bị loại khỏi kết quả.
+- `COUNT(o.order_id)` counts rows with a non-`NULL` order ID, unlike `COUNT(*)` when using `LEFT JOIN`.
+- `SUM`, `AVG`, `MIN`, and `MAX` are common aggregate functions.
+- `GROUP BY` forms groups; `HAVING` filters after aggregation, whereas `WHERE` filters rows before aggregation.
+- `COALESCE(SUM(...), 0)` replaces an empty sum with 0. In the example with `HAVING`, customers without orders are excluded from the result.
 
-### 3.3. NULL không phải 0 hoặc chuỗi rỗng
+### 3.3. NULL Is Neither 0 Nor an Empty String
 
-`NULL` biểu thị giá trị thiếu hoặc chưa xác định. Không dùng phép so sánh `= NULL` để tìm dòng:
+`NULL` represents a missing or unknown value. Do not use `= NULL` to search for rows:
 
 ```sql
--- Đúng: tìm khách hàng chưa có địa chỉ email.
+-- Correct: find customers without an email address.
 SELECT customer_id, full_name
 FROM customers
 WHERE email IS NULL;
 
--- Đúng: tìm khách hàng đã có email.
+-- Correct: find customers who have an email.
 SELECT customer_id, full_name
 FROM customers
 WHERE email IS NOT NULL;
 ```
 
-SQL dùng **logic ba giá trị**: `TRUE`, `FALSE`, `UNKNOWN`. Khi so sánh với `NULL` bằng các toán tử như `=` hoặc `<>`, kết quả thường là `UNKNOWN`; `WHERE` chỉ giữ những dòng có điều kiện đánh giá thành `TRUE`. Điều này ảnh hưởng đến truy vấn, nhất là khi có `NOT` hoặc `NOT IN`.
+SQL uses **three-valued logic**: `TRUE`, `FALSE`, and `UNKNOWN`. When comparing with `NULL` using operators like `=` or `<>`, the result is usually `UNKNOWN`; `WHERE` keeps only rows where the predicate evaluates to `TRUE`. This affects queries, especially with `NOT` or `NOT IN`.
 
-Khi đọc dữ liệu qua JDBC, một cột SQL `NULL` thường được ánh xạ thành `null` khi dùng `ResultSet.getObject(...)`; với getter trả về kiểu nguyên thủy như `getInt(...)`, cần kiểm tra `wasNull()` nếu muốn phân biệt SQL `NULL` với số 0.
+When reading data through JDBC, a SQL `NULL` column typically maps to `null` via `ResultSet.getObject(...)`; with primitive getters such as `getInt(...)`, check `wasNull()` to distinguish SQL `NULL` from 0.
 
-## 4. Kiểu dữ liệu và ràng buộc cần chú ý
+## 4. Data Types and Constraints to Watch
 
-| Kiểu SQL điển hình | Dữ liệu thường lưu | Java thường dùng |
+| Typical SQL Type | Data Commonly Stored | Common Java Type |
 |---|---|---|
-| `INTEGER` / `BIGINT` | ID, số lượng | `int` / `long` hoặc wrapper nếu cho phép `NULL` |
-| `VARCHAR` / `CHAR` | Tên, mã, email | `String` |
-| `DECIMAL(p, s)` | Giá tiền, số cần độ chính xác thập phân | `BigDecimal` |
-| `BOOLEAN` | Giá trị đúng/sai | `boolean` / `Boolean` |
-| `DATE` | Ngày không kèm giờ | `LocalDate` |
-| `TIME` | Giờ trong ngày | `LocalTime` |
-| `TIMESTAMP` | Ngày giờ | `LocalDateTime` hoặc kiểu có offset phù hợp |
-| `BLOB` / kiểu nhị phân | Dữ liệu nhị phân | `byte[]`, `InputStream` |
+| `INTEGER` / `BIGINT` | IDs, quantities | `int` / `long`, or wrappers if `NULL` is allowed |
+| `VARCHAR` / `CHAR` | Names, codes, emails | `String` |
+| `DECIMAL(p, s)` | Prices, numbers requiring decimal precision | `BigDecimal` |
+| `BOOLEAN` | True/false flags | `boolean` / `Boolean` |
+| `DATE` | Calendar date without time | `LocalDate` |
+| `TIME` | Time of day | `LocalTime` |
+| `TIMESTAMP` | Date and time | `LocalDateTime` or an offset type as appropriate |
+| `BLOB` / binary types | Binary data | `byte[]`, `InputStream` |
 
-Đây là ánh xạ gợi ý, không phải quy tắc áp dụng cho mọi driver. Ví dụ, các loại timestamp có hay không có thông tin múi giờ cần được xử lý đúng với DBMS và ngữ nghĩa dữ liệu của hệ thống.
+These are suggested mappings, not universal rules across all drivers. For example, timestamps with or without time zone information must be handled consistently with your DBMS and data semantics.
 
-**Tính toàn vẹn dữ liệu** nên được bảo vệ cả trong Java lẫn tại cơ sở dữ liệu: ứng dụng kiểm tra đầu vào để trả lỗi rõ ràng, còn `PRIMARY KEY`/`FOREIGN KEY`/`CHECK`/`UNIQUE` giúp phòng ngừa trạng thái không hợp lệ kể cả khi có nhiều ứng dụng cùng ghi.
+**Data integrity** should be protected both in Java and in the database: the application validates input to return clear errors, while `PRIMARY KEY`/`FOREIGN KEY`/`CHECK`/`UNIQUE` guard against invalid states even when multiple applications write concurrently.
 
-Chỉ mục (**index**) giúp tăng tốc các truy vấn phù hợp, nhất là các điều kiện `WHERE` và `JOIN`; tuy nhiên chỉ mục cũng tốn dung lượng và làm tăng công việc của thao tác ghi. Không suy luận rằng mọi điều kiện lọc đều tự động nhanh: hiệu năng còn phụ thuộc thống kê, kích thước bảng và kế hoạch thực thi của DBMS.
+**Indexes** speed up suitable queries, especially `WHERE` and `JOIN` conditions; however, indexes also consume storage and add overhead to writes. Do not assume every filter condition is automatically fast: performance also depends on statistics, table size, and the DBMS execution plan.
 
-## 5. Transaction là gì?
+## 5. What Is a Transaction?
 
-**Giao dịch** (*transaction*) là một đơn vị công việc gồm một hay nhiều câu SQL cần được quản lý cùng nhau. Thao tác **`COMMIT`** xác nhận thay đổi trong giao dịch; **`ROLLBACK`** yêu cầu hoàn tác những thay đổi chưa được commit.
+A **transaction** is a unit of work consisting of one or more SQL statements managed together. **`COMMIT`** confirms changes within the transaction; **`ROLLBACK`** undoes uncommitted changes.
 
-Ví dụ chuyển 100.000 đồng từ tài khoản A sang B phải thực hiện cả hai bước:
+For example, transferring 100,000 VND from account A to account B must perform both steps:
 
-1. Trừ 100.000 khỏi số dư A.
-2. Cộng 100.000 vào số dư B.
+1. Subtract 100,000 from A's balance.
+2. Add 100,000 to B's balance.
 
-Nếu bước trừ thành công nhưng bước cộng thất bại, ứng dụng phải hoàn tác bước trừ. Hai câu `UPDATE` cần nằm trong **cùng một transaction** và dùng cùng kết nối giao dịch.
+If the debit succeeds but the credit fails, the application must undo the debit. Both `UPDATE` statements must run inside **the same transaction** using the same transactional connection.
 
 ```text
-Giao dịch bắt đầu
+Transaction starts
     |
-    +-- UPDATE accounts: trừ tiền A
+    +-- UPDATE accounts: debit A
     |
-    +-- UPDATE accounts: cộng tiền B
+    +-- UPDATE accounts: credit B
     |
-    +-- Cả hai thành công? ---- Có ---> COMMIT
+    +-- Both succeeded? ---- Yes ---> COMMIT
                     |
-                   Không
+                    No
                     |
                  ROLLBACK
 ```
 
-Một cách mô tả luồng SQL là:
+One way to describe the SQL flow is:
 
 ```sql
--- Cú pháp bắt đầu transaction có thể khác nhau theo DBMS.
+-- Syntax for starting a transaction varies by DBMS.
 BEGIN;
 
 UPDATE accounts
@@ -251,28 +251,28 @@ WHERE account_id = 2;
 COMMIT;
 ```
 
-**Chưa nên dùng trực tiếp đoạn SQL này trong nghiệp vụ thực tế:** cần kiểm tra số dòng thay đổi của **cả hai** lệnh, bảo đảm tài khoản tồn tại, và `ROLLBACK` nếu bất kỳ bước nào thất bại. `BEGIN` là cú pháp thường gặp; JDBC có cách điều khiển giao dịch bằng `Connection` phù hợp hơn cho mã Java.
+**Do not use this SQL snippet directly in production logic:** you must check the affected row counts of **both** statements, verify the accounts exist, and `ROLLBACK` if any step fails. `BEGIN` is common syntax; JDBC provides transaction control on `Connection` that fits Java code better.
 
-### 5.1. Bốn tính chất ACID
+### 5.1. The Four ACID Properties
 
-| Tính chất | Ý nghĩa thực hành |
+| Property | Practical Meaning |
 |---|---|
-| **Atomicity** (nguyên tử) | Các thay đổi của transaction cùng thành công hoặc cùng được hoàn tác theo ranh giới giao dịch. |
-| **Consistency** (nhất quán) | Giao dịch phải đưa dữ liệu từ trạng thái hợp lệ này sang trạng thái hợp lệ khác, theo những ràng buộc và quy tắc đã định nghĩa. |
-| **Isolation** (cô lập) | Các transaction đồng thời nhìn thấy và tác động lên nhau theo mức cô lập do hệ quản trị cung cấp. |
-| **Durability** (bền vững) | Thay đổi đã commit được hệ quản trị bảo toàn theo cam kết độ bền của hệ thống. |
+| **Atomicity** | Changes in a transaction either all succeed together or are all rolled back within the transaction boundary. |
+| **Consistency** | A transaction moves data from one valid state to another, respecting all defined constraints and rules. |
+| **Isolation** | Concurrent transactions observe and affect each other according to the isolation level provided by the DBMS. |
+| **Durability** | Committed changes are preserved by the DBMS according to the system's durability guarantees. |
 
-ACID không tự động chứng minh rằng mọi quy tắc nghiệp vụ đều được kiểm tra đúng. Chẳng hạn, nếu ứng dụng quên kiểm tra số dư không âm thì tính nguyên tử vẫn có thể được bảo đảm, nhưng dữ liệu có thể không thỏa yêu cầu nghiệp vụ.
+ACID does not automatically verify that all business rules were checked properly. For instance, if an application forgets to check for a non-negative balance, atomicity may still hold while the data violates business requirements.
 
-### 5.2. Auto-commit và ranh giới giao dịch trong JDBC
+### 5.2. Auto-commit and Transaction Boundaries in JDBC
 
-Theo mặc định JDBC, kết nối mới thường ở chế độ **auto-commit**: mỗi câu SQL riêng lẻ được commit khi hoàn tất theo quy tắc của JDBC và driver. Muốn nhóm nhiều thao tác trong cùng giao dịch, ứng dụng tắt auto-commit:
+By default in JDBC, a new connection starts in **auto-commit** mode: each individual SQL statement is committed upon completion according to JDBC and driver rules. To group multiple operations in one transaction, the application disables auto-commit:
 
 ```java
 connection.setAutoCommit(false);
 
 try {
-    // Thực hiện các câu SQL cần thành công cùng nhau.
+    // Execute SQL statements that must succeed together.
     connection.commit();
 } catch (SQLException e) {
     connection.rollback();
@@ -280,31 +280,31 @@ try {
 }
 ```
 
-Khi bật auto-commit, việc gọi từng `UPDATE` riêng lẻ không tạo ra giao dịch bao trùm hai lệnh. Khi tắt auto-commit, phải có đường kết thúc rõ ràng: `commit()` hoặc `rollback()`, kể cả lúc phát sinh ngoại lệ.
+When auto-commit is on, calling separate `UPDATE` statements does not create a transaction spanning both statements. When auto-commit is off, there must be a clear termination path: `commit()` or `rollback()`, including when exceptions occur.
 
-**Không bật lại auto-commit trước khi kết thúc transaction:** theo hợp đồng JDBC, thay đổi `setAutoCommit(...)` từ `false` sang `true` trong lúc giao dịch đang hoạt động có thể khiến giao dịch được commit.
+**Do not re-enable auto-commit before finishing the transaction:** under the JDBC contract, toggling `setAutoCommit(...)` from `false` to `true` while a transaction is active can trigger a commit.
 
-## 6. Isolation: các transaction đồng thời thấy gì?
+## 6. Isolation: What Do Concurrent Transactions See?
 
-Nhiều người dùng có thể đọc và cập nhật cùng bảng cùng thời điểm. Nếu không quản lý đồng thời hợp lý, ứng dụng dễ gặp các tình huống sau:
+Multiple users can read and update the same table simultaneously. Without proper concurrency management, applications easily encounter:
 
-- **Dirty read:** transaction A đọc thay đổi chưa commit của B; sau đó B rollback nên dữ liệu A đã đọc chưa từng được xác nhận.
-- **Non-repeatable read:** trong một transaction, A đọc lại cùng một dòng và thấy giá trị khác vì transaction khác đã commit thay đổi.
-- **Phantom read:** trong một transaction, A chạy lại truy vấn theo điều kiện và thấy tập dòng khác do transaction khác đã thêm, xóa hoặc thay đổi các dòng phù hợp.
-- **Lost update:** hai luồng cùng đọc một giá trị cũ rồi ghi đè thay đổi của nhau vì không có cơ chế kiểm soát xung đột phù hợp.
+- **Dirty read:** transaction A reads uncommitted changes from B; B later rolls back, so the data A read was never confirmed.
+- **Non-repeatable read:** within one transaction, A reads the same row twice and sees different values because another transaction committed a change in between.
+- **Phantom read:** within one transaction, A re-runs a predicate query and sees a different set of rows because another transaction inserted, deleted, or modified matching rows.
+- **Lost update:** two threads read the same stale value and overwrite each other's updates without proper conflict control.
 
-SQL và JDBC thường đề cập bốn mức cô lập sau (hành vi thực tế tùy DBMS):
+SQL and JDBC commonly refer to four isolation levels (actual behavior depends on the DBMS):
 
-| Isolation level | Bảo đảm cốt lõi và điều cần nhớ |
+| Isolation Level | Core Guarantee and Notes |
 |---|---|
-| `READ_UNCOMMITTED` | Mức yếu nhất theo mô hình chuẩn; có thể cho phép dirty read. Một số DBMS không thực sự cung cấp dirty read dù chọn mức này. |
-| `READ_COMMITTED` | Không đọc dữ liệu chưa commit; giá trị có thể đổi khi đọc lại và có thể xuất hiện phantom. |
-| `REPEATABLE_READ` | Ngăn non-repeatable read theo ngữ nghĩa chuẩn; cách xử lý phantom và xung đột ghi khác nhau giữa các DBMS. |
-| `SERIALIZABLE` | Yêu cầu kết quả thực thi tương đương một thứ tự chạy tuần tự hợp lệ; có thể phải chờ, deadlock hoặc báo lỗi để ứng dụng thử lại. |
+| `READ_UNCOMMITTED` | Weakest standard level; may allow dirty reads. Some DBMSs do not actually expose dirty reads even at this level. |
+| `READ_COMMITTED` | Never reads uncommitted data; values can change on re-read and phantoms can appear. |
+| `REPEATABLE_READ` | Prevents non-repeatable reads per standard semantics; phantom handling and write conflicts differ across DBMSs. |
+| `SERIALIZABLE` | Requires execution results equivalent to a valid serial schedule; may block, deadlock, or raise serialization errors for the application to retry. |
 
-Chọn isolation cao hơn có thể thay đổi mức độ tranh chấp và thông lượng, nhưng không có một mức tối ưu cho mọi hệ thống. Phải xét nghiệp vụ, loại truy vấn, hỗ trợ thực tế của DBMS và cách xử lý retry.
+Choosing higher isolation can impact contention and throughput, and there is no single optimal level for all systems. You must evaluate business rules, query types, actual DBMS behavior, and retry handling.
 
-JDBC cung cấp các hằng:
+JDBC defines these constants:
 
 ```java
 Connection.TRANSACTION_READ_UNCOMMITTED
@@ -313,7 +313,7 @@ Connection.TRANSACTION_REPEATABLE_READ
 Connection.TRANSACTION_SERIALIZABLE
 ```
 
-Kiểm tra và thiết lập mức cô lập trên kết nối:
+Checking and setting the isolation level on a connection:
 
 ```java
 int currentLevel = connection.getTransactionIsolation();
@@ -321,25 +321,25 @@ boolean supported = connection.getMetaData().supportsTransactionIsolationLevel(
         Connection.TRANSACTION_READ_COMMITTED);
 
 if (supported) {
-    // Thiết lập trước khi thực thi các câu SQL của transaction.
+    // Set before executing SQL statements in the transaction.
     connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
 }
 ```
 
-Việc thay đổi isolation giữa lúc transaction đang hoạt động có thể bị từ chối hoặc có tác động đặc thù theo DBMS; nên thiết lập trước khi bắt đầu công việc trong transaction, và khi dùng connection pool cần thống nhất cách phục hồi cấu hình.
+Changing isolation mid-transaction may be rejected or have DBMS-specific side effects; set it before starting work in the transaction, and when using a connection pool, standardize how configuration is restored.
 
-## 7. Khóa, ghi đồng thời và kiểm soát mất cập nhật
+## 7. Locks, Concurrent Writes, and Preventing Lost Updates
 
-Hệ quản trị dùng khóa và/hoặc cơ chế đa phiên bản (*MVCC*) để điều phối truy cập đồng thời. Khóa không chỉ xuất hiện khi ứng dụng viết `SELECT ... FOR UPDATE`; ngay cả `UPDATE` và `DELETE` cũng có thể giữ khóa cho đến khi transaction kết thúc, tùy DBMS.
+DBMSs use locks and/or multi-version concurrency control (*MVCC*) to coordinate concurrent access. Locks do not appear only when you write `SELECT ... FOR UPDATE`; even `UPDATE` and `DELETE` can hold locks until the transaction ends, depending on the DBMS.
 
-Một tình huống dễ sai:
+An error-prone scenario:
 
-1. Giao dịch A đọc số lượng tồn kho = 10.
-2. Giao dịch B cũng đọc = 10.
-3. A tính và ghi 9.
-4. B tính và ghi 8 hoặc 9 dựa trên số cũ.
+1. Transaction A reads stock quantity = 10.
+2. Transaction B also reads = 10.
+3. A computes and writes 9.
+4. B computes and writes 8 or 9 based on the stale read.
 
-Cách an toàn hơn trong nhiều trường hợp là để cơ sở dữ liệu thực hiện phép trừ có điều kiện ngay trong `UPDATE`:
+A safer approach in many cases is letting the database perform a conditional subtraction directly in `UPDATE`:
 
 ```sql
 UPDATE inventory
@@ -348,9 +348,9 @@ WHERE product_id = 42
   AND quantity >= 1;
 ```
 
-Ứng dụng phải kiểm tra **số dòng được cập nhật**. Nếu bằng 0, sản phẩm không tồn tại hoặc không còn đủ hàng; không được coi là đặt hàng thành công.
+The application must inspect the **updated row count**. If it is 0, the product does not exist or lacks sufficient stock; it must not be treated as a successful order.
 
-Với **optimistic locking**, bảng có thể có cột `version`, và lệnh cập nhật dùng cả phiên bản đã đọc:
+With **optimistic locking**, a table can include a `version` column, and the update checks the version that was read:
 
 ```sql
 UPDATE inventory
@@ -359,26 +359,26 @@ WHERE product_id = ?
   AND version = ?;
 ```
 
-Nếu có giao dịch khác đã thay đổi phiên bản, lệnh có thể trả về 0 dòng; ứng dụng cần đọc lại dữ liệu và quyết định retry hoặc báo xung đột. Với **pessimistic locking**, ứng dụng yêu cầu khóa trước khi sửa, nhưng cú pháp và hành vi như `SELECT ... FOR UPDATE` khác nhau giữa các DBMS.
+If another transaction already incremented the version, the statement returns 0 rows; the application must re-read and decide whether to retry or report a conflict. With **pessimistic locking**, the application acquires a lock before modifying, though syntax and behavior such as `SELECT ... FOR UPDATE` vary across DBMSs.
 
-Giữ giao dịch ngắn, truy cập tài nguyên theo thứ tự nhất quán và xử lý được lỗi deadlock/timeout giúp hạn chế tranh chấp. Không giữ một transaction mở trong lúc chờ người dùng nhập liệu hoặc gọi dịch vụ bên ngoài kéo dài.
+Keeping transactions short, accessing resources in a consistent order, and handling deadlock/timeout errors help reduce contention. Never hold a transaction open while waiting on user input or lengthy external service calls.
 
-## 8. Liên hệ SQL với API JDBC
+## 8. Mapping SQL Needs to the JDBC API
 
-| Nhu cầu trong SQL | Công cụ JDBC thường dùng |
+| SQL Need | Typical JDBC Tool |
 |---|---|
-| Mở phiên làm việc với DB | `DataSource.getConnection()` hoặc `DriverManager.getConnection(...)` |
-| Chạy `SELECT` có tham số | `PreparedStatement.executeQuery()` và `ResultSet` |
-| Chạy `INSERT`/`UPDATE`/`DELETE` | `PreparedStatement.executeUpdate()` |
-| Chạy câu SQL khác, không biết trước dạng kết quả | `Statement.execute()` / `PreparedStatement.execute()` |
-| Truyền giá trị động vào SQL | `PreparedStatement.setLong(...)`, `setString(...)`, `setBigDecimal(...)`... |
-| Điều khiển transaction | `Connection.setAutoCommit(false)`, `commit()`, `rollback()` |
-| Chọn isolation | `Connection.setTransactionIsolation(...)` |
-| Giải phóng tài nguyên | `try-with-resources` cho `Connection`, `Statement`, `ResultSet` |
+| Open a DB session | `DataSource.getConnection()` or `DriverManager.getConnection(...)` |
+| Run parameterized `SELECT` | `PreparedStatement.executeQuery()` and `ResultSet` |
+| Run `INSERT`/`UPDATE`/`DELETE` | `PreparedStatement.executeUpdate()` |
+| Run other SQL with unknown result shape | `Statement.execute()` / `PreparedStatement.execute()` |
+| Pass dynamic values into SQL | `PreparedStatement.setLong(...)`, `setString(...)`, `setBigDecimal(...)`... |
+| Control transactions | `Connection.setAutoCommit(false)`, `commit()`, `rollback()` |
+| Set isolation level | `Connection.setTransactionIsolation(...)` |
+| Release resources | `try-with-resources` for `Connection`, `Statement`, `ResultSet` |
 
-### 8.1. Dùng PreparedStatement để truyền tham số
+### 8.1. Using PreparedStatement to Pass Parameters
 
-Ví dụ lấy đơn hàng của một khách hàng, chỉ lấy những đơn có tổng tiền đạt mức tối thiểu:
+Example retrieving a customer's orders above a minimum total amount:
 
 ```java
 String sql = """
@@ -399,20 +399,20 @@ try (Connection connection = dataSource.getConnection();
             long id = result.getLong("order_id");
             BigDecimal amount = result.getBigDecimal("total_amount");
             String status = result.getString("status");
-            System.out.printf("Đơn %d, tiền %s, trạng thái %s%n",
+            System.out.printf("Order %d, amount %s, status %s%n",
                     id, amount, status);
         }
     }
 }
 ```
 
-Đoạn mã dùng Java 15+ cho text block và giả định đã có `DataSource dataSource`, biến `long customerId`, cùng các import `java.sql.*` và `java.math.BigDecimal`. Với Java cũ hơn, có thể nối chuỗi SQL thông thường.
+This snippet uses Java 15+ for text blocks and assumes `DataSource dataSource`, `long customerId`, and imports from `java.sql.*` and `java.math.BigDecimal`. On older Java versions, use ordinary string concatenation for SQL.
 
-**Vì sao không nối chuỗi giá trị vào SQL?** Xây dựng truy vấn từ chuỗi nhập của người dùng dễ tạo lỗ hổng SQL injection và gây lỗi escape, định dạng ngày giờ hoặc số. `?` là vị trí tham số cho **giá trị**, không thay thế trực tiếp tên bảng/cột hoặc từ khóa SQL.
+**Why not concatenate values into SQL strings?** Building queries from user-supplied strings opens SQL injection vulnerabilities and introduces escaping, date/time, and number formatting bugs. `?` is a parameter slot for **values**, not a substitute for table/column names or SQL keywords.
 
-### 8.2. Ví dụ transaction JDBC đầy đủ: chuyển tiền
+### 8.2. Complete JDBC Transaction Example: Money Transfer
 
-Giả sử có bảng:
+Suppose you have the table:
 
 ```sql
 CREATE TABLE accounts (
@@ -421,7 +421,7 @@ CREATE TABLE accounts (
 );
 ```
 
-Ví dụ sau thực hiện hai câu `UPDATE` trong **một transaction**, kiểm tra số dòng của từng bước và hoàn tác toàn bộ nếu có lỗi:
+The following example executes two `UPDATE` statements in **one transaction**, checks the row count of each step, and rolls back everything on failure:
 
 ```java
 import javax.sql.DataSource;
@@ -437,7 +437,7 @@ public final class MoneyTransferExample {
                                 long toId,
                                 BigDecimal amount) throws SQLException {
         if (amount == null || amount.signum() <= 0 || fromId == toId) {
-            throw new IllegalArgumentException("Thông tin chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer details");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -459,7 +459,7 @@ public final class MoneyTransferExample {
                         debited = statement.executeUpdate();
                     }
                     if (debited != 1) {
-                        throw new SQLException("Tài khoản nguồn không tồn tại hoặc thiếu tiền");
+                        throw new SQLException("Source account not found or insufficient funds");
                     }
 
                     int credited;
@@ -472,7 +472,7 @@ public final class MoneyTransferExample {
                         credited = statement.executeUpdate();
                     }
                     if (credited != 1) {
-                        throw new SQLException("Tài khoản đích không tồn tại");
+                        throw new SQLException("Destination account not found");
                     }
 
                     connection.commit();
@@ -487,8 +487,8 @@ public final class MoneyTransferExample {
                     throw error;
                 }
             } finally {
-                // Chỉ phục hồi auto-commit sau commit/rollback thành công.
-                // Bật auto-commit quá sớm có thể commit phần việc còn dở.
+                // Only restore auto-commit after commit/rollback succeeds.
+                // Enabling auto-commit too early could commit partial work.
                 if (transactionFinished) {
                     connection.setAutoCommit(originalAutoCommit);
                 }
@@ -498,59 +498,59 @@ public final class MoneyTransferExample {
 }
 ```
 
-Điều cần quan sát trong ví dụ:
+Things to observe in this example:
 
-1. Cả hai `UPDATE` dùng **cùng một `Connection`**.
-2. Điều kiện `balance >= ?` ngăn việc trừ tiền khi số dư không đủ; số dòng cập nhật là tín hiệu kiểm tra.
-3. Nếu tài khoản đích không tồn tại, ngoại lệ khiến `rollback()` hoàn tác cả phần đã trừ ở nguồn.
-4. Chỉ sau khi hai thao tác đều hợp lệ, chương trình mới gọi `commit()`.
-5. `try-with-resources` đóng `PreparedStatement` và `Connection`; cấu hình auto-commit chỉ được phục hồi nếu giao dịch đã kết thúc thành công bằng commit hoặc rollback. Nếu rollback cũng thất bại, kết nối cần được xem là không an toàn để tái sử dụng.
+1. Both `UPDATE` statements use **the same `Connection`**.
+2. The `balance >= ?` predicate prevents overdrawing when balance is insufficient; the updated row count acts as the check signal.
+3. If the destination account does not exist, the exception triggers `rollback()`, undoing the source debit as well.
+4. Only after both operations succeed does the program call `commit()`.
+5. `try-with-resources` closes `PreparedStatement` and `Connection`; auto-commit is restored only if the transaction finished cleanly via commit or rollback. If rollback itself fails, the connection should be treated as unsafe for reuse.
 
-Đây là ví dụ học tập về tính nguyên tử. Nghiệp vụ tiền thật cần thêm kiểm soát idempotency, giới hạn giao dịch, quyền truy cập, quy tắc ghi sổ, retry khi lỗi đồng thời và phương án xử lý khi không biết chắc kết quả `commit()` do mất kết nối.
+This is a learning example for atomicity. Real financial workflows also require idempotency controls, transaction limits, authorization, ledger accounting, retries on concurrency failures, and reconciliation when `commit()` outcome is uncertain due to connection drops.
 
-## 9. Savepoint và rollback một phần
+## 9. Savepoints and Partial Rollback
 
-Khi giao dịch gồm nhiều bước mà một bước **không bắt buộc**, JDBC cho phép đặt **savepoint** trước bước đó:
+When a multi-step transaction includes an **optional** step, JDBC allows setting a **savepoint** before that step:
 
 ```java
 connection.setAutoCommit(false);
 
-// Thực hiện phần bắt buộc A.
+// Execute mandatory part A.
 Savepoint beforeOptionalStep = connection.setSavepoint("before_optional");
 
 try {
-    // Thực hiện phần tùy chọn B.
+    // Execute optional part B.
 } catch (SQLException expectedOptionalError) {
     connection.rollback(beforeOptionalStep);
-    // Chỉ tiếp tục nếu nghiệp vụ cho phép bỏ qua B.
+    // Continue only if business rules allow skipping B.
 }
 
-// Tiếp tục phần bắt buộc C, rồi commit nếu mọi điều kiện hợp lệ.
+// Continue mandatory part C, then commit if all conditions hold.
 connection.commit();
 ```
 
-Savepoint có tên qua `setSavepoint("name")` hoặc không tên qua `setSavepoint()` đều trả về đối tượng `Savepoint`. `rollback(savepoint)` quay về mốc trong **cùng** transaction, còn `rollback()` không tham số hoàn tác toàn bộ transaction. Savepoint không tự commit, và cần được DBMS/driver hỗ trợ. Đoạn mã trên minh họa ý tưởng, chưa phải khuôn mẫu xử lý đầy đủ mọi ngoại lệ.
+Named savepoints via `setSavepoint("name")` or unnamed ones via `setSavepoint()` return a `Savepoint` object. `rollback(savepoint)` reverts to that mark within the **same** transaction, whereas parameterless `rollback()` rolls back the entire transaction. Savepoints do not commit on their own and require DBMS/driver support. The snippet above illustrates the concept rather than full exception handling.
 
-## 10. Những sai lầm thường gặp trước khi viết JDBC
+## 10. Common Mistakes Before Writing JDBC
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nối trực tiếp dữ liệu người dùng vào chuỗi SQL | SQL injection, lỗi dấu nháy, ép kiểu | Truyền giá trị bằng `PreparedStatement` và tham số `?` |
-| Quên `WHERE` trong `UPDATE`/`DELETE` | Thay đổi quá nhiều dòng | Rà soát điều kiện và kiểm tra số dòng cập nhật |
-| Tin rằng `SELECT` luôn trả về dòng theo thứ tự cố định | Kết quả hiển thị/trang dữ liệu không ổn định | Dùng `ORDER BY` với khóa phụ phù hợp |
-| Dùng `= NULL` | Điều kiện không hoạt động như mong đợi | Dùng `IS NULL` / `IS NOT NULL` |
-| Dùng `double` để tính tiền | Sai số nhị phân không mong muốn | Dùng `DECIMAL` ở SQL và `BigDecimal` ở Java |
-| Thực hiện nhiều bước phụ thuộc nhau trong auto-commit | Bước đầu đã commit dù bước sau thất bại | Tắt auto-commit, quản lý `commit()/rollback()` |
-| Quên xem `executeUpdate()` trả về bao nhiêu dòng | Có thể coi cập nhật 0 dòng là thành công | Kiểm tra theo điều kiện nghiệp vụ |
-| Mở transaction quá lâu | Khóa lâu, tăng nguy cơ tranh chấp | Giữ công việc DB ngắn và có điểm kết thúc rõ |
-| Giả định mọi DBMS hỗ trợ isolation/savepoint giống nhau | Khác biệt kết quả và lỗi khi triển khai | Kiểm tra driver/metadata và thử nghiệm trên DBMS đích |
-| Dùng một `Connection` giao dịch đồng thời ở nhiều luồng | Ranh giới transaction và dữ liệu có thể bị can thiệp | Dùng kết nối riêng theo đơn vị công việc |
+| Concatenating user input directly into SQL strings | SQL injection, quote errors, casting issues | Pass values via `PreparedStatement` and `?` parameters |
+| Forgetting `WHERE` in `UPDATE`/`DELETE` | Modifies too many rows | Review predicates and check updated row counts |
+| Assuming `SELECT` always returns rows in fixed order | Unstable UI or pagination results | Use `ORDER BY` with an appropriate tie-breaker key |
+| Using `= NULL` | Predicate does not behave as expected | Use `IS NULL` / `IS NOT NULL` |
+| Using `double` for money calculations | Unwanted binary floating-point rounding errors | Use `DECIMAL` in SQL and `BigDecimal` in Java |
+| Running multiple interdependent steps under auto-commit | Early steps commit even if later steps fail | Disable auto-commit and manage `commit()/rollback()` |
+| Ignoring `executeUpdate()` return count | 0-row updates mistakenly treated as success | Assert expected row count per business rules |
+| Holding transactions open too long | Long locks, higher contention | Keep DB work short with clear boundaries |
+| Assuming every DBMS supports identical isolation/savepoints | Divergent outcomes and runtime errors | Check driver/metadata and test against the target DBMS |
+| Using one transactional `Connection` concurrently across threads | Transaction boundaries and data can be corrupted | Use a dedicated connection per unit of work |
 
-Một lưu ý quan trọng: cách DDL tương tác với transaction khác nhau giữa các DBMS. Một số hệ quản trị tự động commit hoặc không cho rollback một số lệnh DDL. Đừng áp dụng ví dụ rollback dữ liệu cho thao tác thay đổi schema nếu chưa kiểm chứng trên hệ cơ sở dữ liệu đang dùng.
+Important note: how DDL interacts with transactions varies across DBMSs. Some systems implicitly commit or disallow rolling back certain DDL commands. Do not apply data rollback examples to schema changes without verifying behavior on your target database.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 – SQL cơ bản.** Viết câu SQL liệt kê `order_id`, `total_amount` của các đơn thuộc khách hàng `1` có trạng thái `PAID`, sắp theo `order_id` giảm dần.
+**Exercise 1 – Basic SQL.** Write a SQL query listing `order_id` and `total_amount` for orders belonging to customer `1` with status `PAID`, ordered by descending `order_id`.
 
 ```sql
 SELECT order_id, total_amount
@@ -559,19 +559,19 @@ WHERE customer_id = 1 AND status = 'PAID'
 ORDER BY order_id DESC;
 ```
 
-**Bài 2 – Hiểu NULL.** Vì sao `WHERE email = NULL` không tìm thấy khách hàng thiếu email?  
-**Gợi ý đáp án:** Phép so sánh với `NULL` cho kết quả `UNKNOWN`; phải dùng `WHERE email IS NULL`.
+**Exercise 2 – Understanding NULL.** Why does `WHERE email = NULL` fail to find customers without an email?  
+**Suggested answer:** Comparing with `NULL` yields `UNKNOWN`; you must use `WHERE email IS NULL`.
 
-**Bài 3 – Transaction.** Một ứng dụng trừ tiền tài khoản A, sau đó cộng tiền tài khoản B, nhưng bước cộng bị lỗi. Khi dùng một transaction và chưa commit, cần gọi gì?  
-**Gợi ý đáp án:** Gọi `connection.rollback()` để hoàn tác cả bước trừ, sau đó xử lý hoặc ném lại lỗi.
+**Exercise 3 – Transactions.** An application debits account A, then credits account B, and the credit fails. While inside one uncommitted transaction, what should be called?  
+**Suggested answer:** Call `connection.rollback()` to undo the debit as well, then handle or rethrow the error.
 
-**Bài 4 – Dòng cập nhật.** Lệnh `UPDATE orders SET status = 'PAID' WHERE order_id = 999` trả về 0 dòng cập nhật. Điều này chứng minh điều gì?  
-**Gợi ý đáp án:** Không có dòng nào được cập nhật; cần kiểm tra ID và các điều kiện khác trước khi kết luận nghiệp vụ thành công.
+**Exercise 4 – Updated rows.** `UPDATE orders SET status = 'PAID' WHERE order_id = 999` returns 0 updated rows. What does this prove?  
+**Suggested answer:** No rows were updated; you must verify the ID and other conditions before considering the business operation successful.
 
-**Bài 5 – Isolation.** Tại sao mức `READ_COMMITTED` có thể chưa đủ nếu nghiệp vụ yêu cầu đọc một dòng hai lần trong cùng transaction và phải thấy giá trị nhất quán?  
-**Gợi ý đáp án:** Mức này có thể cho phép **non-repeatable read**; cần chọn cơ chế cô lập hoặc khóa phù hợp với DBMS và yêu cầu nghiệp vụ.
+**Exercise 5 – Isolation.** Why might `READ_COMMITTED` be insufficient if a business flow reads the same row twice within a transaction and must observe consistent values?  
+**Suggested answer:** That level can permit **non-repeatable reads**; choose an isolation level or locking mechanism suited to the DBMS and business requirements.
 
-**Bài 6 – PreparedStatement.** Trong câu `SELECT * FROM orders WHERE customer_id = ?`, dấu `?` dùng làm gì? Có dùng `?` thay tên bảng `orders` được không?  
-**Gợi ý đáp án:** Dùng để bind giá trị đầu vào theo thứ tự tham số; không thay trực tiếp định danh SQL như tên bảng.
+**Exercise 6 – PreparedStatement.** In `SELECT * FROM orders WHERE customer_id = ?`, what is `?` used for? Can `?` replace the table name `orders`?  
+**Suggested answer:** It binds an input value by parameter index; it cannot directly substitute for SQL identifiers such as table names.
 
-Khi đã nắm vững bảng, khóa, ràng buộc, `SELECT`/`INSERT`/`UPDATE`/`DELETE`, `JOIN`, `NULL` và ranh giới transaction, bạn có thể học JDBC theo một chuỗi rõ ràng: **mở kết nối → chuẩn bị SQL có tham số → thực thi → đọc kết quả/số dòng → commit hoặc rollback → đóng tài nguyên**.
+Once you have mastered tables, keys, constraints, `SELECT`/`INSERT`/`UPDATE`/`DELETE`, `JOIN`, `NULL`, and transaction boundaries, you can learn JDBC in a clear sequence: **open connection → prepare parameterized SQL → execute → read results/row count → commit or roll back → close resources**.

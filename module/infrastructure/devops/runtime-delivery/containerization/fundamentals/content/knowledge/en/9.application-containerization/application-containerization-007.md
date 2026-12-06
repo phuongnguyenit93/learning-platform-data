@@ -1,188 +1,188 @@
-# Xác định thư mục tạm và đường dẫn ứng dụng cần quyền ghi
+# Identifying Temporary Directories and Application Paths Requiring Write Permissions
 
-Trong chương **Chuẩn bị ứng dụng để chạy đúng trong container**, ứng dụng cần được cấu hình để chỉ ghi dữ liệu vào những vị trí đã được xác định rõ. Khi container chạy với filesystem chỉ đọc, user không đặc quyền hoặc volume được mount riêng, các đường dẫn ghi không phù hợp có thể khiến ứng dụng khởi động thất bại, không tạo được cache hoặc mất dữ liệu khi container bị thay thế.
+In the chapter **Preparing Applications to Run Properly in Containers**, applications must be configured to write data only to clearly defined locations. When containers run with a read-only filesystem, an unprivileged user, or separately mounted volumes, improper write paths can cause the application to fail on startup, fail to create caches, or lose data when the container is replaced.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào việc phân loại thư mục tạm, dữ liệu ứng dụng cần lưu giữ và đường dẫn cần quyền ghi; sau đó ánh xạ chúng vào writable layer, tmpfs, bind mount hoặc volume.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on classifying temporary directories, persistent application data, and paths requiring write permissions; then mapping them to the writable layer, tmpfs, bind mounts, or volumes.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thư mục tạm, cache, log, dữ liệu trạng thái và file cấu hình.
-- Xác định các đường dẫn ứng dụng có thể cần ghi khi chạy.
-- Hiểu vai trò của TMPDIR, /tmp, /var/tmp, /run, /var/cache và thư mục dữ liệu ứng dụng.
-- Thiết lập owner, group và permission phù hợp với UID/GID chạy ứng dụng.
-- Chuẩn bị Dockerfile để tạo thư mục cần ghi và chạy bằng user không đặc quyền.
-- Cấu hình --read-only, --tmpfs, bind mount và volume theo vòng đời dữ liệu.
-- Kiểm tra lỗi permission và xác minh ứng dụng hoạt động khi root filesystem chỉ đọc.
+- Distinguish temporary directories, caches, logs, stateful data, and configuration files.
+- Identify paths an application may need to write to at run time.
+- Understand the roles of TMPDIR, /tmp, /var/tmp, /run, /var/cache, and application data directories.
+- Set owner, group, and permissions appropriate for the UID/GID running the application.
+- Prepare a Dockerfile to create writable directories and run as an unprivileged user.
+- Configure --read-only, --tmpfs, bind mounts, and volumes according to data lifecycle.
+- Troubleshoot permission errors and verify application operation with a read-only root filesystem.
 
-## 1. Vì sao phải xác định đường dẫn ghi trước khi đóng gói?
+## 1. Why Must Write Paths Be Identified Before Packaging?
 
-Ứng dụng thường được phát triển trên máy cá nhân với quyền ghi rộng. Khi chạy trong container, filesystem, user và mount có thể khác môi trường phát triển:
+Applications are typically developed on personal machines with broad write permissions. When running in a container, the filesystem, user, and mounts may differ from the development environment:
 
-- Image cung cấp các layer filesystem dùng chung ở chế độ chỉ đọc.
-- Container thường có writable layer riêng, nhưng dữ liệu trong đó gắn với vòng đời container.
-- Ứng dụng có thể chạy bằng UID/GID không phải root.
-- Một số triển khai đặt root filesystem ở chế độ chỉ đọc.
-- Thư mục cụ thể có thể được mount từ host, volume hoặc tmpfs và che khuất nội dung đã có trong image.
+- The image provides shared filesystem layers in read-only mode.
+- The container typically has its own writable layer, but data inside it is tied to the container's lifecycle.
+- The application may run under a non-root UID/GID.
+- Some deployments set the root filesystem to read-only.
+- Specific directories may be mounted from the host, a volume, or tmpfs, obscuring content already in the image.
 
-Nếu ứng dụng cố ghi vào một đường dẫn không có quyền, hệ điều hành trả lỗi như Permission denied hoặc Read-only file system. Lỗi có thể xuất hiện lúc khởi động, khi nhận request đầu tiên hoặc chỉ khi một chức năng hiếm được sử dụng.
+If the application attempts to write to a path without permission, the operating system returns errors such as Permission denied or Read-only file system. Errors may surface at startup, upon receiving the first request, or only when a rarely used feature is exercised.
 
-Trước khi tạo image, cần trả lời ba câu hỏi:
+Before creating the image, answer three questions:
 
-1. Ứng dụng cần ghi những loại dữ liệu nào?
-2. Mỗi loại dữ liệu cần tồn tại bao lâu và có cần giữ sau khi container bị xóa không?
-3. Tiến trình chạy bằng UID/GID nào và mount nào cung cấp quyền ghi cho đường dẫn đó?
+1. What types of data does the application need to write?
+2. How long does each type of data need to persist, and must it survive container removal?
+3. Which UID/GID does the process run under, and which mount grants write permissions to that path?
 
-Việc phân loại đúng giúp tránh ghi dữ liệu bền vững vào vị trí tạm thời, đồng thời giảm quyền ghi trên filesystem của ứng dụng.
+Proper classification helps avoid writing durable data into temporary locations while minimizing write access on the application's filesystem.
 
-## 2. Phân loại dữ liệu theo vòng đời
+## 2. Classifying Data by Lifecycle
 
-Không phải mọi file do ứng dụng tạo ra đều có cùng yêu cầu lưu trữ. Có thể chia thành các nhóm sau:
+Not every file created by an application has the same storage requirements. They can be divided into the following groups:
 
-| Loại dữ liệu | Ví dụ | Vòng đời phù hợp | Vị trí thường dùng |
+| Data Type | Examples | Suitable Lifecycle | Common Location |
 |---|---|---|---|
-| Tệp tạm | File upload đang xử lý, file trung gian | Ngắn, có thể xóa sau thao tác | /tmp, thư mục tạm riêng hoặc tmpfs |
-| Runtime state | PID file, Unix socket, thông tin phiên runtime | Gắn với tiến trình hoặc lần chạy | /run hoặc thư mục runtime riêng |
-| Cache | Cache package, cache tính toán | Có thể tái tạo | /var/cache hoặc cache mount |
-| Log | Log ứng dụng, audit log | Cần thu thập theo chính sách | stdout/stderr hoặc volume/log service |
-| Dữ liệu trạng thái | Database file, tệp người dùng, dữ liệu nghiệp vụ | Cần giữ qua lần thay container | Volume hoặc dịch vụ lưu trữ ngoài |
-| Cấu hình | File cấu hình, chứng thư public | Thường đọc, có thể thay theo môi trường | Image hoặc read-only mount |
-| Secret | Token, private key, password | Cấp theo môi trường và thu hồi được | Secret manager hoặc secret mount |
+| Temporary files | In-flight upload files, intermediate files | Short, deletable after operation | /tmp, dedicated temp directory, or tmpfs |
+| Runtime state | PID files, Unix sockets, runtime session info | Tied to process or run | /run or dedicated runtime directory |
+| Cache | Package cache, computation cache | Regenerable | /var/cache or cache mount |
+| Logs | Application logs, audit logs | Collected per policy | stdout/stderr or volume/log service |
+| Stateful data | Database files, user files, business data | Must survive container replacement | Volume or external storage service |
+| Configuration | Config files, public certificates | Usually read-only, varies by environment | Image or read-only mount |
+| Secrets | Tokens, private keys, passwords | Provisioned per environment and revocable | Secret manager or secret mount |
 
-Một nguyên tắc hữu ích là: **dữ liệu có thể tái tạo nên được xem là tạm thời; dữ liệu nghiệp vụ cần tồn tại phải có nơi lưu trữ với vòng đời độc lập với container**.
+A useful principle is: **regenerable data should be treated as temporary; business data that must persist must have storage with a lifecycle independent of the container**.
 
-Không nên ghi database, file người dùng hoặc dữ liệu quan trọng vào writable layer với kỳ vọng chúng sẽ tồn tại sau khi container được thay thế. Tương tự, không nên dùng volume lâu dài cho mọi file tạm vì điều đó có thể tích lũy dữ liệu không cần thiết.
+Do not write databases, user files, or critical data into the writable layer expecting them to survive container replacement. Likewise, do not use persistent volumes for every temporary file, as that can accumulate unnecessary data.
 
-## 3. Những thư mục tạm thường gặp trên Linux
+## 3. Common Temporary Directories on Linux
 
 ### /tmp
 
-/tmp là vị trí phổ biến cho file tạm. Ứng dụng, thư viện hoặc công cụ hệ thống có thể dùng nó để tạo file trung gian, socket hoặc nội dung chỉ cần trong thời gian ngắn.
+/tmp is the standard location for temporary files. Applications, libraries, or system tools may use it to create intermediate files, sockets, or short-lived content.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Nhiều user có thể cần tạo file trong thư mục này.
-- Quyền thư mục thường là 1777: mọi user có quyền tạo file, còn sticky bit hạn chế việc user xóa hoặc đổi tên file của user khác.
-- Dữ liệu có thể bị dọn theo chính sách của hệ điều hành hoặc môi trường runtime.
-- Không nên giả định file trong /tmp được giữ qua lần khởi động hoặc lần tạo container tiếp theo.
+- Multiple users may need to create files in this directory.
+- Directory permissions are typically 1777: all users can create files, while the sticky bit prevents users from deleting or renaming another user's files.
+- Data may be cleaned up according to OS or runtime environment policy.
+- Never assume files in /tmp survive restarts or subsequent container creations.
 
-Trong container, /tmp có thể nằm trên writable layer nếu không được mount riêng. Có thể mount tmpfs vào /tmp để dữ liệu tạm nằm trong bộ nhớ của host/VM và không được ghi vào writable layer theo cách thông thường.
+In a container, /tmp may reside on the writable layer if not mounted separately. You can mount tmpfs at /tmp so temporary data lives in the host/VM memory and is not written to the writable layer in the usual way.
 
 ### /var/tmp
 
-/var/tmp thường dành cho file tạm có thể cần tồn tại lâu hơn /tmp. Tuy nhiên, chính sách dọn dẹp cụ thể phụ thuộc hệ điều hành và cách image được cấu hình.
+/var/tmp is typically meant for temporary files that may need to persist longer than /tmp. However, exact cleanup policies depend on the OS and how the image is configured.
 
-Trong container, /var/tmp cũng không tự động trở thành vùng lưu trữ bền vững. Nếu thư mục nằm trên writable layer, dữ liệu vẫn mất khi container bị xóa. Nếu ứng dụng cần giữ file qua lần thay container, hãy mount volume hoặc dùng hệ thống lưu trữ phù hợp.
+In a container, /var/tmp does not automatically become persistent storage either. If the directory sits on the writable layer, data is still lost when the container is removed. If the application needs files to survive container replacement, mount a volume or use an appropriate storage system.
 
 ### /run
 
-/run thường chứa dữ liệu runtime như PID file, Unix socket, trạng thái dịch vụ hoặc thông tin chỉ có ý nghĩa trong lần khởi động hiện tại. Trên nhiều hệ thống Linux, /run của host là filesystem tạm, nhưng bên trong container vị trí này phụ thuộc image và cấu hình mount của runtime.
+/run typically holds runtime data such as PID files, Unix sockets, service state, or information valid only for the current boot/run. On many Linux systems, the host's /run is a temporary filesystem, but inside a container this location depends on the image and runtime mount configuration.
 
-Không nên mặc định /run trong mọi container đã được mount tmpfs. Hãy kiểm tra mount thực tế. Các file trong /run thường không phải dữ liệu nghiệp vụ cần sao lưu.
+Do not assume /run in every container is already mounted as tmpfs. Inspect the actual mounts. Files in /run are generally not business data requiring backup.
 
 ### /var/cache
 
-/var/cache thường dành cho cache do ứng dụng hoặc package quản lý. Cache có thể giúp tăng tốc nhưng thường có thể tái tạo.
+/var/cache is typically meant for caches managed by applications or packages. Caches improve speed but can usually be regenerated.
 
-Nếu cache lớn, có thể đặt nó trên volume riêng có chính sách dọn dẹp hoặc dùng cache mount trong giai đoạn build. Không nên để cache tăng vô hạn trong writable layer của container.
+If a cache is large, it can be placed on a dedicated volume with a cleanup policy or use a cache mount during build time. Avoid letting caches grow unboundedly in the container's writable layer.
 
-### Thư mục tạm riêng của ứng dụng
+### Dedicated Application Temporary Directory
 
-Một ứng dụng có thể dùng thư mục riêng như /var/tmp/myapp, /tmp/myapp hoặc đường dẫn được cấu hình qua TMPDIR.
+An application may use a dedicated directory such as /var/tmp/myapp, /tmp/myapp, or a path configured via TMPDIR.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENV TMPDIR=/tmp/myapp
 RUN install -d -o 10001 -g 10001 -m 0700 /tmp/myapp
 ~~~
 
-Khi ứng dụng chạy bằng user không đặc quyền, cần bảo đảm user đó có quyền tạo file trong thư mục. Nếu thư mục chỉ phục vụ một user ứng dụng, mode 0700 có thể phù hợp hơn quyền mở rộng của /tmp.
+When the application runs as an unprivileged user, ensure that user has permission to create files in the directory. If the directory serves only one application user, mode 0700 may be more appropriate than the broad permissions of /tmp.
 
-## 4. Biến môi trường điều khiển thư mục tạm
+## 4. Environment Variables Controlling Temporary Directories
 
-Nhiều runtime và thư viện sử dụng biến môi trường để xác định nơi tạo file tạm:
+Many runtimes and libraries use environment variables to determine where temporary files are created:
 
-- TMPDIR thường được nhiều chương trình Unix và thư viện sử dụng.
-- TMP và TEMP thường gặp trong một số runtime hoặc công cụ đa nền tảng.
-- Một số framework có cấu hình riêng cho upload temp, cache hoặc file trung gian.
+- TMPDIR is commonly used by many Unix programs and libraries.
+- TMP and TEMP are common in certain runtimes or cross-platform tools.
+- Some frameworks have separate settings for upload temp, cache, or intermediate files.
 
-Không phải mọi chương trình đều tuân theo cùng một biến môi trường. Cần kiểm tra runtime, framework và thư viện mà ứng dụng đang dùng.
+Not every program honors the same environment variables. Check the runtime, framework, and libraries your application uses.
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ~~~dockerfile
 ENV TMPDIR=/tmp/app-tmp
 RUN install -d -o 10001 -g 10001 -m 0700 /tmp/app-tmp
 ~~~
 
-Nếu thư mục tạm được mount bằng tmpfs khi chạy, mount phải đúng đường dẫn /tmp/app-tmp. Nếu không, ứng dụng có thể tiếp tục ghi vào đường dẫn nằm trên writable layer.
+If the temporary directory is mounted using tmpfs at run time, the mount must target the exact path /tmp/app-tmp. Otherwise, the application may continue writing to the path on the writable layer.
 
-Khi dùng tmpfs, cần chọn dung lượng đủ cho workload. Nếu file tạm vượt quá giới hạn, thao tác ghi có thể thất bại. Dữ liệu trong tmpfs cũng tiêu thụ tài nguyên bộ nhớ của môi trường container.
+When using tmpfs, choose a size sufficient for the workload. If temporary files exceed the limit, write operations can fail. Data in tmpfs also consumes memory resources of the container environment.
 
-## 5. Xác định các đường dẫn ứng dụng cần ghi
+## 5. Identifying Paths the Application Needs to Write To
 
-Để tìm các đường dẫn cần quyền ghi, hãy kiểm tra ứng dụng theo từng chức năng thay vì chỉ nhìn Dockerfile.
+To find paths needing write permissions, inspect the application feature by feature rather than looking only at the Dockerfile.
 
-Các vị trí thường cần xem:
+Common places to examine:
 
-- Thư mục upload hoặc export file.
-- Thư mục cache của framework, runtime hoặc package.
-- Thư mục tạo file tạm trong quá trình xử lý request.
-- Thư mục log nếu ứng dụng ghi log ra file.
-- Thư mục chứa database embedded hoặc dữ liệu trạng thái.
-- Thư mục runtime chứa socket, PID file hoặc file khóa.
-- Home directory nếu thư viện ghi cấu hình, cache hoặc credential vào đó.
-- Thư mục làm việc hiện tại nếu ứng dụng dùng đường dẫn tương đối.
+- File upload or export directories.
+- Framework, runtime, or package cache directories.
+- Directories for temporary files created during request processing.
+- Log directories if the application writes logs to files.
+- Directories containing embedded databases or stateful data.
+- Runtime directories holding sockets, PID files, or lock files.
+- Home directory if libraries write configs, caches, or credentials there.
+- Current working directory if the application uses relative paths.
 
-Có thể kiểm tra trong môi trường phát triển:
+You can inspect in the development environment:
 
 ~~~bash
 grep -R -nE '(/tmp|/var/tmp|/var/cache|/var/lib|/run|HOME|TMPDIR)' .
 ~~~
 
-Lệnh tìm kiếm chỉ là gợi ý ban đầu; đường dẫn có thể được tạo động hoặc cấu hình từ biến môi trường. Hãy kiểm tra log, tài liệu runtime và chạy thử các chức năng có ghi file.
+This search command is only an initial hint; paths may be generated dynamically or configured from environment variables. Check logs, runtime documentation, and test features that write files.
 
-Một cách thực tế là chạy ứng dụng với filesystem chỉ đọc trong môi trường kiểm thử. Khi chức năng cố ghi vào vị trí chưa được cấp quyền, lỗi sẽ lộ ra rõ ràng. Sau đó bổ sung đúng mount hoặc điều chỉnh đường dẫn.
+A practical approach is running the application with a read-only filesystem in a test environment. When a feature attempts to write to an unauthorized location, the error surfaces clearly. Then add the right mount or adjust the path.
 
-## 6. Quyền sở hữu và permission của thư mục
+## 6. Directory Ownership and Permissions
 
-Linux kiểm soát quyền truy cập file dựa trên UID, GID, mode bits và các cơ chế bổ sung như ACL. Việc một thư mục tồn tại không có nghĩa tiến trình ứng dụng có thể ghi vào đó.
+Linux controls file access based on UID, GID, mode bits, and additional mechanisms like ACLs. A directory existing does not mean the application process can write to it.
 
-### UID và GID
+### UID and GID
 
-Container có thể chạy tiến trình bằng user được khai báo trong Dockerfile:
+A container can run its process using a user declared in the Dockerfile:
 
 ~~~dockerfile
 USER 10001:10001
 ~~~
 
-UID 10001 và GID 10001 là ví dụ số nhận diện user/group. Image không nhất thiết phải có tên user tương ứng trong /etc/passwd để kernel áp dụng quyền file dựa trên UID/GID, nhưng một số ứng dụng cần tra cứu username hoặc home directory nên có thể yêu cầu tạo user/group trong image.
+UID 10001 and GID 10001 are example numeric user/group identifiers. The image does not strictly need a matching username in /etc/passwd for the kernel to enforce file permissions based on UID/GID, though some applications need to look up a username or home directory and may require creating the user/group in the image.
 
-Quyền sở hữu thư mục phải khớp với user thực tế chạy tiến trình. Nếu thư mục thuộc root và chỉ có quyền ghi cho owner, tiến trình UID 10001 sẽ không thể tạo file.
+Directory ownership must match the actual user running the process. If the directory belongs to root and only grants write permission to the owner, a UID 10001 process cannot create files there.
 
-### Mode bits
+### Mode Bits
 
-Các quyền cơ bản:
+Basic permissions:
 
-- r cho phép đọc.
-- w cho phép ghi nội dung file; với thư mục, quyền ghi kết hợp quyền execute cho phép tạo, xóa hoặc đổi tên entry.
-- x cho phép thực thi file; với thư mục, cho phép đi xuyên qua và truy cập entry khi có quyền phù hợp.
+- r permits reading.
+- w permits writing file contents; for directories, write combined with execute permits creating, deleting, or renaming entries.
+- x permits executing files; for directories, permits traversing and accessing entries when permissions allow.
 
-Một số mode thường dùng:
+Commonly used modes:
 
-| Mode | Ý nghĩa thường gặp |
+| Mode | Common Meaning |
 |---|---|
-| 0755 | Owner đọc/ghi/thực thi; group và others đọc/thực thi |
-| 0750 | Owner toàn quyền; group đọc/thực thi; others không có quyền |
-| 0700 | Chỉ owner có quyền |
-| 0770 | Owner và group có quyền |
-| 1777 | Mọi user có thể tạo file; sticky bit hạn chế xóa file của user khác |
+| 0755 | Owner read/write/execute; group and others read/execute |
+| 0750 | Owner full access; group read/execute; others no access |
+| 0700 | Owner only |
+| 0770 | Owner and group have access |
+| 1777 | Any user can create files; sticky bit restricts deleting others' files |
 
-Không nên đặt 0777 cho mọi thư mục chỉ để tránh lỗi permission. Hãy cấp quyền tối thiểu theo user/group thực sự cần truy cập.
+Do not set 0777 on every directory simply to avoid permission errors. Grant least privilege to the UID/GID or group that actually needs access.
 
-### Tạo thư mục với owner và mode rõ ràng
+### Creating Directories with Explicit Owner and Mode
 
-Có thể chuẩn bị thư mục trong Dockerfile:
+Directories can be prepared in the Dockerfile:
 
 ~~~dockerfile
 RUN install -d \
@@ -193,9 +193,9 @@ RUN install -d \
     /var/log/myapp
 ~~~
 
-Lệnh install -d tạo thư mục và đặt owner, group, mode. Cần bảo đảm lệnh được thực thi ở stage có quyền thay đổi owner, thường là trước khi chuyển sang user không đặc quyền.
+The install -d command creates directories and sets owner, group, and mode. Ensure the command executes at a stage that has permission to change ownership, usually before switching to an unprivileged user.
 
-Một cách khác là dùng mkdir và chown:
+Another approach uses mkdir and chown:
 
 ~~~dockerfile
 RUN mkdir -p /var/lib/myapp /var/log/myapp \
@@ -203,11 +203,11 @@ RUN mkdir -p /var/lib/myapp /var/log/myapp \
     && chmod 0750 /var/lib/myapp /var/log/myapp
 ~~~
 
-Tránh chown -R trên toàn bộ filesystem hoặc thư mục lớn không cần thiết. Chỉ thay đổi owner cho những đường dẫn ứng dụng cần ghi.
+Avoid running chown -R across the entire filesystem or large unnecessary directories. Change ownership only on paths the application needs to write to.
 
-## 7. Thiết kế Dockerfile cho ứng dụng chạy bằng user không đặc quyền
+## 7. Designing a Dockerfile for an Application Running as an Unprivileged User
 
-Một Dockerfile có thể tạo thư mục cần ghi trước, sau đó chuyển sang user không đặc quyền:
+A Dockerfile can create required writable directories first, then switch to an unprivileged user:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -229,30 +229,30 @@ USER 10001:10001
 CMD ["python", "app.py"]
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Mã ứng dụng trong /app thuộc root và không cần được sửa khi chạy.
-- Dữ liệu trạng thái được ghi vào /var/lib/myapp.
-- Log file, nếu ứng dụng thật sự cần ghi file, được đặt ở /var/log/myapp.
-- File tạm của ứng dụng được đặt ở /tmp/myapp.
-- Home directory được khai báo rõ ràng.
-- Tiến trình chạy bằng UID/GID 10001.
+- Application code in /app is owned by root and does not need to be modified at run time.
+- Stateful data is written to /var/lib/myapp.
+- Log files, if the application truly must write files, are placed in /var/log/myapp.
+- Application temporary files are placed in /tmp/myapp.
+- The home directory is explicitly declared.
+- The process runs as UID/GID 10001.
 
-Nếu ứng dụng ghi log ra stdout/stderr, có thể bỏ thư mục log riêng và để hệ thống thu thập log. Cấu hình cuối cùng phải dựa trên hành vi thực tế của ứng dụng.
+If the application writes logs to stdout/stderr, the separate log directory can be omitted and handled by the log collection system. The final configuration must reflect the application's actual behavior.
 
-### Dùng COPY --chown
+### Using COPY --chown
 
-COPY --chown đặt owner/group cho file được sao chép:
+COPY --chown sets owner/group for copied files:
 
 ~~~dockerfile
 COPY --chown=10001:10001 ./public /app/public
 ~~~
 
-Điều này hữu ích khi ứng dụng cần đọc hoặc ghi một thư mục được copy vào image. Tuy nhiên, không nên cho ứng dụng quyền ghi toàn bộ mã nguồn nếu không cần. Mã ứng dụng và dữ liệu runtime nên được tách thành các đường dẫn riêng.
+This is useful when the application needs to read or write a directory copied into the image. However, avoid granting the application write access to all source code unnecessarily. Application code and runtime data should be separated into distinct paths.
 
-## 8. Chạy với root filesystem chỉ đọc
+## 8. Running with a Read-Only Root Filesystem
 
-Tùy chọn --read-only khiến root filesystem của container ở chế độ chỉ đọc:
+The --read-only option sets the container's root filesystem to read-only mode:
 
 ~~~bash
 docker run -d \
@@ -261,9 +261,9 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Ứng dụng vẫn có thể cần ghi dữ liệu. Khi đó, cần cung cấp mount ghi được cho đúng đường dẫn.
+The application may still need to write data. In that case, supply writable mounts for the exact paths needed.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -274,36 +274,36 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Root filesystem của container chỉ đọc.
-- /tmp là tmpfs có dung lượng giới hạn và quyền phù hợp cho thư mục tạm dùng chung.
-- /var/lib/myapp là volume có thể giữ dữ liệu qua lần thay container.
+- The container's root filesystem is read-only.
+- /tmp is a size-limited tmpfs with permissions suitable for a shared temp directory.
+- /var/lib/myapp is a volume that can persist data across container replacements.
 
-Nếu ứng dụng cần ghi vào /run, /var/cache/myapp hoặc một đường dẫn khác, cần xác định rõ vòng đời rồi mount tmpfs hoặc volume phù hợp. Không nên mở quyền ghi toàn bộ root filesystem chỉ vì một thư viện cần tạo file tạm.
+If the application needs to write to /run, /var/cache/myapp, or another path, determine its lifecycle clearly and mount an appropriate tmpfs or volume. Do not make the entire root filesystem writable just because a library needs to create temporary files.
 
-Read-only root filesystem giúp hạn chế thay đổi ngoài dự kiến và giảm khả năng ghi file trong các đường dẫn hệ thống. Nó không tự bảo vệ dữ liệu trên volume hoặc bind mount; những mount đó vẫn cần quyền và chính sách bảo mật riêng.
+A read-only root filesystem helps limit unexpected modifications and reduces the ability to write files in system paths. It does not automatically protect data on volumes or bind mounts; those mounts still need their own permissions and security policies.
 
-## 9. Chọn tmpfs, writable layer, bind mount hay volume
+## 9. Choosing tmpfs, Writable Layer, Bind Mount, or Volume
 
-Mỗi loại lưu trữ có vòng đời và cách quản lý khác nhau:
+Each storage mechanism has a different lifecycle and management model:
 
-| Cơ chế | Đặc điểm | Phù hợp với |
+| Mechanism | Characteristics | Suitable For |
 |---|---|---|
-| Writable layer | Gắn với container; thay đổi mất khi xóa container | Thử nghiệm hoặc dữ liệu tạm không cần giữ |
-| tmpfs | Lưu trong bộ nhớ của môi trường host/VM; không bền vững qua vòng đời phù hợp | File tạm, dữ liệu nhạy cảm ngắn hạn, runtime scratch |
-| Bind mount | Ánh xạ đường dẫn cụ thể từ host vào container | Mã nguồn phát triển, file do host quản lý, dữ liệu có đường dẫn cố định |
-| Named volume | Docker quản lý vòng đời và vị trí lưu trữ | Dữ liệu ứng dụng cần tồn tại qua lần thay container |
+| Writable layer | Tied to container; changes lost when container is removed | Experimentation or temporary data not needing retention |
+| tmpfs | Stored in host/VM memory; not persistent across appropriate lifecycle boundaries | Temporary files, short-lived sensitive data, runtime scratch |
+| Bind mount | Maps a specific host path into the container | Development source code, host-managed files, fixed-path data |
+| Named volume | Docker manages lifecycle and storage location | Application data needing to survive container replacements |
 
-### Writable layer
+### Writable Layer
 
-Writable layer tiện lợi vì không cần khai báo mount. Tuy nhiên, dữ liệu gắn với container. Nếu container bị xóa và tạo lại từ image, những thay đổi trong layer cũ không tự chuyển sang container mới.
+The writable layer is convenient because no mounts need to be declared. However, data is tied to the container. If the container is removed and recreated from the image, changes in the old layer do not carry over to the new container.
 
 ### tmpfs
 
-tmpfs phù hợp với dữ liệu tạm thời. Dữ liệu thường được lưu trong bộ nhớ và không tồn tại như dữ liệu volume lâu dài. Dung lượng tmpfs cần được giới hạn; nếu ứng dụng tạo file lớn, cần tính đến mức tiêu thụ bộ nhớ và nguy cơ ghi đầy.
+tmpfs is suited for temporary data. Data is usually stored in memory and does not persist like long-lived volume data. tmpfs size should be capped; if the application creates large files, account for memory consumption and the risk of running out of space.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -311,11 +311,11 @@ docker run --rm \
   myapp:1.0
 ~~~
 
-Đường dẫn mount phải khớp với cấu hình TMPDIR hoặc đường dẫn mà ứng dụng thực sự sử dụng. Nếu ứng dụng cần chạy file thực thi từ thư mục tạm, tùy chọn noexec có thể làm thao tác đó thất bại; chỉ thêm noexec khi tương thích với ứng dụng.
+The mount path must match TMPDIR or the path the application actually uses. If the application needs to execute binaries from the temp directory, the noexec option will cause that operation to fail; add noexec only when compatible with the application.
 
-### Bind mount
+### Bind Mount
 
-Bind mount lấy đường dẫn từ host:
+A bind mount takes a path from the host:
 
 ~~~bash
 docker run --rm \
@@ -323,13 +323,13 @@ docker run --rm \
   myapp:1.0
 ~~~
 
-Tiến trình trong container truy cập dữ liệu tại /var/lib/myapp, nhưng dữ liệu thực tế nằm ở /srv/myapp-data trên host. UID/GID và permission trên host phải cho phép UID/GID của container truy cập.
+Processes inside the container access data at /var/lib/myapp, while actual data resides at /srv/myapp-data on the host. Host UID/GID and permissions must allow the container's UID/GID to access it.
 
-Bind mount có thể che khuất nội dung đã có tại đường dẫn đích trong image. Nếu image tạo sẵn /var/lib/myapp với owner 10001 nhưng mount một thư mục host thuộc root vào đó, quyền ghi của ứng dụng có thể thay đổi. Cần chuẩn bị owner/mode của thư mục nguồn trên host.
+A bind mount can obscure content already present at the destination path in the image. If the image pre-creates /var/lib/myapp with owner 10001, mounting a host directory owned by root onto it can change the application's write permissions. Prepare the source directory's owner/mode on the host.
 
-### Named volume
+### Named Volume
 
-Named volume có vòng đời độc lập với container:
+A named volume has a lifecycle independent of containers:
 
 ~~~bash
 docker volume create myapp-data
@@ -339,38 +339,38 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Volume thích hợp cho dữ liệu cần giữ qua lần thay container. Tuy nhiên, quyền sở hữu trong volume vẫn phải phù hợp với user chạy ứng dụng. Cần có kế hoạch backup, restore, migration và retention cho dữ liệu quan trọng.
+Volumes are appropriate for data that must survive container replacements. However, ownership inside the volume must still match the user running the application. Plan backups, restores, migrations, and retention for important data.
 
-## 10. Permission khi mount volume và bind mount
+## 10. Permissions When Mounting Volumes and Bind Mounts
 
-Một lỗi phổ biến là Dockerfile tạo thư mục với owner 10001, nhưng khi chạy lại mount một volume hoặc bind mount vào đúng đường dẫn đó. Mount có thể làm nội dung trong image tại đường dẫn đích không còn được nhìn thấy, và quyền truy cập phụ thuộc dữ liệu của mount.
+A common mistake is creating a directory with owner 10001 in the Dockerfile, but then mounting a volume or bind mount onto that exact path at run time. The mount can hide the image's contents at the destination path, and access permissions depend on the mounted data.
 
-Với bind mount:
+With bind mounts:
 
-- Kiểm tra owner/group của thư mục host.
-- Đối chiếu UID/GID của tiến trình container.
-- Kiểm tra mode bits, ACL và chính sách bảo mật của host.
-- Không mặc định username bên trong container có cùng UID với username trên host.
+- Check owner/group of the host directory.
+- Compare against the container process's UID/GID.
+- Check mode bits, ACLs, and host security policies.
+- Do not assume a username inside the container has the same UID as that username on the host.
 
-Với named volume:
+With named volumes:
 
-- Volume mới có thể được khởi tạo từ nội dung thư mục trong image tùy hành vi Docker và cấu hình mount.
-- Volume đã có dữ liệu giữ lại owner/mode hiện tại.
-- Không nên giả định mỗi lần mount volume Docker sẽ tự sửa quyền theo USER trong Dockerfile.
-- Có thể cần quy trình khởi tạo quyền riêng, nhưng tránh chạy container với quyền root rộng hơn mức cần thiết chỉ để thay owner.
+- A new volume may be initialized from the image directory's contents depending on Docker behavior and mount options.
+- An existing volume with data preserves its current owner/mode.
+- Do not assume Docker automatically resets permissions to match Dockerfile USER on every volume mount.
+- A dedicated permission initialization step may be needed, while avoiding running containers with broader root privileges than necessary just to change ownership.
 
-Trong môi trường rootless Docker hoặc user namespace remapping, UID/GID bên trong container có thể được ánh xạ sang UID/GID khác trên host. Khi điều tra permission, cần xem cả danh tính bên trong container và cách runtime ánh xạ ra host.
+In rootless Docker or user namespace remapping environments, container UID/GID may map to a different UID/GID on the host. When troubleshooting permissions, examine both the identity inside the container and how the runtime maps it to the host.
 
-## 11. Home directory và các file cấu hình runtime
+## 11. Home Directory and Runtime Configuration Files
 
-Nhiều thư viện ghi cache hoặc cấu hình vào home directory. Nếu Dockerfile chuyển sang user không đặc quyền nhưng không tạo home directory hoặc không đặt HOME, ứng dụng có thể:
+Many libraries write caches or configuration into the home directory. If a Dockerfile switches to an unprivileged user without creating a home directory or setting HOME, the application may:
 
-- Không tìm thấy đường dẫn home.
-- Không tạo được cache hoặc file cấu hình.
-- Ghi vào vị trí mặc định không mong muốn.
-- Thất bại khi thư viện cố tạo thư mục con.
+- Fail to locate a home path.
+- Fail to create caches or config files.
+- Write to an unintended default location.
+- Fail when a library attempts to create subdirectories.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN install -d -o 10001 -g 10001 -m 0750 /home/myapp
@@ -378,34 +378,34 @@ ENV HOME=/home/myapp
 USER 10001:10001
 ~~~
 
-Nếu ứng dụng không cần ghi vào home, có thể đặt home thành một vị trí chỉ đọc hoặc cấu hình cache vào thư mục riêng. Không nên cấp quyền ghi toàn bộ /home hoặc /root chỉ để giải quyết một lỗi thư viện.
+If the application does not need to write to home, HOME can be set to a read-only location or caches configured into a separate directory. Do not grant write permission across all of /home or /root merely to resolve a single library error.
 
-Secret và credential cần được cấp bằng cơ chế phù hợp theo runtime hoặc nền tảng, không nên lưu trong home directory của image. Nếu ứng dụng cần file cấu hình nhạy cảm, dùng secret mount hoặc secret manager và kiểm soát quyền đọc.
+Secrets and credentials should be supplied via appropriate runtime or platform mechanisms, not stored in the image's home directory. If the application needs sensitive config files, use a secret mount or secret manager and restrict read permissions.
 
-## 12. Log và dữ liệu chẩn đoán
+## 12. Logs and Diagnostic Data
 
-Trong container, cách đơn giản để thu thập log là ghi ra stdout và stderr. Docker logging driver hoặc nền tảng điều phối có thể thu thập các luồng này.
+In containers, the simplest way to collect logs is writing to stdout and stderr. The Docker logging driver or orchestration platform can collect these streams.
 
-Nếu ứng dụng bắt buộc ghi log ra file:
+If the application is forced to log to files:
 
-- Chọn một thư mục log riêng.
-- Cấp quyền ghi cho đúng UID/GID.
-- Quy định cách rotate và giới hạn dung lượng.
-- Mount volume hoặc dùng log collector nếu cần giữ file.
-- Tránh ghi log vào thư mục mã nguồn hoặc root filesystem chỉ đọc.
+- Choose a dedicated log directory.
+- Grant write permissions to the exact UID/GID.
+- Define rotation and size limits.
+- Mount a volume or use a log collector if files must be preserved.
+- Avoid writing logs into the source code directory or a read-only root filesystem.
 
-File crash dump, profile hoặc trace cũng cần được phân loại. Một số file chỉ cần trong thời gian điều tra; một số khác phải được giữ để phân tích sau khi container kết thúc. Hãy chọn tmpfs, volume hoặc cơ chế thu thập artifact theo yêu cầu đó.
+Crash dumps, profiles, or trace files must also be classified. Some files are only needed during an investigation; others must be retained for post-mortem analysis after the container stops. Choose tmpfs, volumes, or artifact collection mechanisms accordingly.
 
-## 13. Thực hành: chạy ứng dụng với các đường dẫn ghi được kiểm soát
+## 13. Hands-On: Running an Application with Controlled Write Paths
 
-Giả sử ứng dụng cần:
+Suppose an application needs to:
 
-- Đọc mã từ /app.
-- Tạo file tạm trong /tmp/myapp.
-- Ghi dữ liệu nghiệp vụ trong /var/lib/myapp.
-- Chạy bằng UID/GID 10001.
+- Read code from /app.
+- Create temporary files in /tmp/myapp.
+- Write business data in /var/lib/myapp.
+- Run under UID/GID 10001.
 
-Dockerfile minh họa:
+Illustrative Dockerfile:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -423,13 +423,13 @@ USER 10001:10001
 CMD ["python", "app.py"]
 ~~~
 
-Build image:
+Build the image:
 
 ~~~bash
 docker build -t myapp:1.0 .
 ~~~
 
-Chạy với root filesystem chỉ đọc và mount dữ liệu:
+Run with a read-only root filesystem and data mounts:
 
 ~~~bash
 docker volume create myapp-data
@@ -441,9 +441,9 @@ docker run -d \
   myapp:1.0
 ~~~
 
-Trong môi trường thực tế, cần bảo đảm volume myapp-data có quyền ghi phù hợp với UID/GID 10001. Nếu volume đã tồn tại và owner không đúng, cần xử lý dữ liệu và quyền theo quy trình an toàn trước khi chạy ứng dụng.
+In a real environment, ensure the myapp-data volume has write permissions matching UID/GID 10001. If the volume already exists with incorrect ownership, handle data and permissions through a safe procedure before running the application.
 
-Kiểm tra user và các đường dẫn:
+Verify the user and paths:
 
 ~~~bash
 docker exec myapp id
@@ -451,9 +451,9 @@ docker exec myapp sh -c 'printf test > "$TMPDIR/probe"'
 docker exec myapp sh -c 'printf test > "$APP_DATA_DIR/probe"'
 ~~~
 
-Các lệnh kiểm tra cần shell trong image. Nếu image runtime không có shell, hãy dùng công cụ chẩn đoán riêng hoặc thêm một target debug có công cụ cần thiết. Không cần thêm shell vào image production chỉ để phục vụ một lần kiểm tra.
+These check commands require a shell in the image. If the runtime image lacks a shell, use dedicated diagnostic tools or add a debug target with the necessary utilities. Do not add a shell to the production image solely for a one-off check.
 
-Kiểm tra dữ liệu có được giữ sau khi thay container:
+Verify data persists across container replacement:
 
 ~~~bash
 docker rm -f myapp
@@ -465,22 +465,22 @@ docker run -d \
   myapp:1.0
 ~~~
 
-File trong /var/lib/myapp nằm trên named volume nên có thể còn sau khi thay container. File trong /tmp/myapp thuộc tmpfs và không được xem là dữ liệu bền vững.
+Files in /var/lib/myapp reside on a named volume and can survive container replacement. Files in /tmp/myapp belong to tmpfs and are not treated as durable data.
 
-## 14. Phương pháp tìm lỗi permission
+## 14. Methodology for Debugging Permission Errors
 
-Khi ứng dụng báo Permission denied hoặc Read-only file system, hãy kiểm tra theo thứ tự:
+When an application reports Permission denied or Read-only file system, check in order:
 
-1. Đọc log để xác định chính xác đường dẫn đang được ghi.
-2. Xác định UID/GID thực tế của tiến trình.
-3. Kiểm tra owner, group và mode của thư mục đích.
-4. Kiểm tra đường dẫn có phải mount point không và mount là read-only hay read-write.
-5. Xác định dữ liệu cần tạm thời hay cần giữ lâu dài.
-6. Kiểm tra TMPDIR, HOME, working directory và cấu hình framework.
-7. Kiểm tra user namespace, rootless mode, ACL hoặc chính sách bảo mật nếu permission thông thường có vẻ đúng.
-8. Chạy lại đúng chức năng gây lỗi sau khi thay đổi cấu hình.
+1. Read logs to identify the exact path being written to.
+2. Identify the actual UID/GID of the process.
+3. Inspect owner, group, and mode of the target directory.
+4. Check whether the path is a mount point and whether the mount is read-only or read-write.
+5. Determine whether the data should be temporary or persistent.
+6. Check TMPDIR, HOME, working directory, and framework configuration.
+7. Check user namespaces, rootless mode, ACLs, or security policies if standard permissions appear valid.
+8. Re-run the exact failing feature after changing configuration.
 
-Một số lệnh chẩn đoán:
+Useful diagnostic commands:
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' myapp
@@ -490,45 +490,45 @@ docker exec myapp ls -ld /tmp /tmp/myapp /var/lib/myapp
 docker exec myapp printenv HOME TMPDIR APP_DATA_DIR
 ~~~
 
-Các lệnh docker exec chỉ dùng được khi container đang chạy và image có các công cụ tương ứng. Nếu container đã dừng, dùng docker inspect, docker logs hoặc tạo môi trường debug phù hợp.
+`docker exec` commands only work when the container is running and the image contains the corresponding tools. If the container has stopped, use `docker inspect`, `docker logs`, or create an appropriate debug environment.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“Container có writable layer nên ứng dụng có thể ghi ở mọi nơi.”** Quyền ghi còn phụ thuộc owner, permission, mount và trạng thái read-only của filesystem.
+**"Containers have a writable layer, so applications can write anywhere."** Write access still depends on owner, permissions, mounts, and read-only filesystem settings.
 
-**“/tmp luôn được giữ qua lần restart.”** /tmp là nơi chứa dữ liệu tạm. Dữ liệu có thể bị dọn hoặc mất khi container bị xóa, đặc biệt khi mount tmpfs.
+**"/tmp is always preserved across restarts."** /tmp holds temporary data. Data can be cleaned up or lost when the container is removed, especially when mounted with tmpfs.
 
-**“/var/tmp luôn là volume bền vững.”** Tên thư mục không quyết định vòng đời dữ liệu. Nếu nằm trong writable layer, dữ liệu vẫn gắn với container.
+**"/var/tmp is always a persistent volume."** Directory names do not determine data lifecycle. If located in the writable layer, data remains tied to the container.
 
-**“Đặt USER là đủ để ứng dụng chạy được.”** Cần chuẩn bị home directory, thư mục tạm và các đường dẫn ghi với owner/mode phù hợp trước khi chuyển user.
+**"Setting USER is enough for the application to run."** Home directories, temp directories, and writable paths must be prepared with appropriate owner/mode before switching users.
 
-**“COPY --chown làm volume được mount sau đó có cùng owner.”** COPY --chown chỉ đặt owner cho file trong image. Bind mount hoặc volume có dữ liệu riêng và có thể che khuất nội dung tại đường dẫn đích.
+**"COPY --chown makes subsequently mounted volumes have the same owner."** COPY --chown only sets ownership for files in the image. Bind mounts or volumes carry their own data and can obscure content at the destination path.
 
-**“Dùng chmod 777 giải quyết permission an toàn.”** Quyền mở rộng cho mọi user làm tăng rủi ro. Hãy cấp quyền cho UID/GID hoặc group cần thiết.
+**"Using chmod 777 is a safe fix for permissions."** Broad permissions for all users increase risk. Grant permissions only to the required UID/GID or group.
 
-**“--read-only làm ứng dụng không thể ghi bất kỳ dữ liệu nào.”** Root filesystem chỉ đọc, nhưng các mount được cấu hình read-write như tmpfs hoặc volume vẫn có thể ghi.
+**"--read-only prevents the application from writing any data."** The root filesystem is read-only, while mounts configured as read-write such as tmpfs or volumes remain writable.
 
-**“tmpfs là nơi lưu dữ liệu lâu dài.”** tmpfs phù hợp với dữ liệu tạm và tiêu thụ tài nguyên bộ nhớ. Dữ liệu cần giữ phải được đặt trên volume hoặc hệ thống lưu trữ bền vững.
+**"tmpfs is a place to store long-term data."** tmpfs suits temporary data and consumes memory resources. Data requiring retention must go on volumes or durable storage systems.
 
-## 16. Kiểm tra mức độ hiểu bài
+## 16. Comprehension Check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or walk through the following scenarios:
 
-1. Ứng dụng chạy bằng UID 10001 nhưng không tạo được file trong /var/lib/app. Cần kiểm tra những thuộc tính nào của thư mục?
-2. Một ứng dụng ghi file upload tạm vào /tmp, sau đó chuyển file sang /var/lib/app. Nên mount hai đường dẫn này bằng cơ chế nào nếu file upload chỉ cần tồn tại trong thời gian xử lý còn dữ liệu cuối phải được giữ?
-3. Dockerfile tạo /var/lib/app với owner 10001, nhưng khi chạy bind mount từ host vào cùng đường dẫn thì ứng dụng bị permission denied. Vì sao?
-4. Vì sao TMPDIR cần khớp với đường dẫn tmpfs được mount?
-5. Ứng dụng chạy tốt khi root filesystem ghi được nhưng lỗi với --read-only. Cách nào giúp xác định các đường dẫn còn cần ghi?
-6. Một container bị xóa rồi tạo lại. Dữ liệu nào có thể còn trong named volume và dữ liệu nào mất nếu chỉ nằm trong writable layer hoặc tmpfs?
-7. Khi dùng rootless Docker hoặc user namespace remapping, vì sao UID/GID hiển thị trong container có thể khác cách host nhìn thấy owner?
-8. Vì sao không nên dùng chmod 777 cho toàn bộ thư mục ứng dụng để xử lý lỗi permission?
+1. An application runs as UID 10001 but cannot create files in /var/lib/app. Which directory attributes should be checked?
+2. An application writes temporary upload files to /tmp, then moves them to /var/lib/app. Which mechanisms should mount these two paths if upload files are only needed during processing while final data must persist?
+3. The Dockerfile creates /var/lib/app with owner 10001, but running with a host bind mount onto the same path causes permission denied. Why?
+4. Why must TMPDIR match the mounted tmpfs path?
+5. An application runs fine with a writable root filesystem but fails with --read-only. How do you identify which paths still require write access?
+6. A container is removed and recreated. Which data remains in a named volume and which data is lost if stored only in the writable layer or tmpfs?
+7. When using rootless Docker or user namespace remapping, why can the UID/GID visible inside the container differ from the owner seen by the host?
+8. Why should chmod 777 not be applied across the entire application directory to fix permission errors?
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- Phân loại file tạm, runtime state, cache, log và dữ liệu nghiệp vụ theo vòng đời trước khi chọn đường dẫn ghi.
-- /tmp, /var/tmp, /run và /var/cache có mục đích khác nhau; tên thư mục không tự quyết định dữ liệu có bền vững hay không.
-- Kiểm tra TMPDIR, HOME, working directory và cấu hình riêng của runtime/framework để xác định vị trí ứng dụng ghi file.
-- UID/GID, owner, group, mode và mount options phải cho phép đúng user ứng dụng ghi vào đúng đường dẫn.
-- Tạo thư mục và đặt owner/mode trong Dockerfile trước khi chuyển sang user không đặc quyền; chỉ cấp quyền ghi tối thiểu cần thiết.
-- Dùng tmpfs cho dữ liệu tạm, volume cho dữ liệu cần giữ và bind mount khi host quản lý đường dẫn nguồn.
-- --read-only khóa root filesystem nhưng các mount read-write vẫn có thể ghi; cần kiểm tra quyền và vòng đời dữ liệu của từng mount.
+- Classify temporary files, runtime state, caches, logs, and business data by lifecycle before selecting write paths.
+- /tmp, /var/tmp, /run, and /var/cache serve different purposes; directory names do not themselves dictate data persistence.
+- Check TMPDIR, HOME, working directory, and runtime/framework-specific settings to locate where the application writes files.
+- UID/GID, owner, group, mode, and mount options must allow the right application user to write to the right path.
+- Create directories and set owner/mode in the Dockerfile before switching to an unprivileged user; grant only the minimum required write permissions.
+- Use tmpfs for temporary data, volumes for data that must persist, and bind mounts when the host manages the source path.
+- --read-only locks the root filesystem while read-write mounts remain writable; verify permissions and data lifecycles for every mount.

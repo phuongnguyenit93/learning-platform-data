@@ -1,54 +1,54 @@
-# Kiểm tra default auth policy và các endpoint được miễn xác thực
+# Reviewing the Default Auth Policy and Unauthenticated Endpoints
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích default auth policy của Backstage backend mới và các loại credential được chấp nhận.
-- Phân biệt route được bảo vệ mặc định, route cho phép anonymous, route dùng user cookie và endpoint của giao thức đăng nhập.
-- Xác định các endpoint health check ở cấp backend và các ngoại lệ do từng plugin khai báo.
-- Sử dụng HttpRouterService để miễn xác thực cho đúng một route cần thiết.
-- Kiểm tra cấu hình proxy, external service token và tùy chọn vô hiệu hóa default auth policy.
-- Kiểm thử endpoint bằng HTTP request và rà soát các điểm truy cập public trong portal DEVOPS_BACKSTAGE.
+- Explain the default auth policy of the new Backstage backend and the accepted credential types.
+- Distinguish default-protected routes, anonymous-allowed routes, user-cookie routes, and sign-in protocol endpoints.
+- Identify backend-level health check endpoints and exceptions declared by individual plugins.
+- Use `HttpRouterService` to exempt only the specific route that requires unauthenticated access.
+- Audit proxy settings, external service tokens, and the option that disables the default auth policy.
+- Test endpoints with HTTP requests and audit public access points in the **DEVOPS_BACKSTAGE** portal.
 
-## 1. Default auth policy là gì?
+## 1. What Is the Default Auth Policy?
 
-Backstage backend mới được thiết kế theo nguyên tắc **bảo vệ route mặc định**. Khi một plugin đăng ký HTTP route qua coreServices.httpRouter, framework yêu cầu request phải có credential Backstage hợp lệ trước khi request được chuyển tới handler của plugin.
+The new Backstage backend is designed on a **secure-by-default** principle for routes. When a plugin registers HTTP routes through `coreServices.httpRouter`, the framework requires requests to carry valid Backstage credentials before forwarding them to the plugin's handler.
 
-Chính sách này được gọi là **default auth policy**. Mặc định, request phải được xác thực bằng một trong hai loại credential:
+This policy is called the **default auth policy**. By default, requests must be authenticated with one of two credential types:
 
-- **User credentials:** request được thực hiện dưới danh tính một người dùng Backstage.
-- **Service credentials:** request được thực hiện bởi một backend plugin hoặc một hệ thống dịch vụ đã được cấp credential hợp lệ.
+- **User credentials:** requests executed under the identity of a Backstage user.
+- **Service credentials:** requests executed by a backend plugin or a service system granted valid credentials.
 
-Default auth policy không chấp nhận limited-access user token theo cơ chế mặc định. Những token giới hạn này được dùng trong một số luồng cookie-based access; plugin cần khai báo chính sách user-cookie và cho phép limited access khi đọc credential.
+The default auth policy does not accept limited-access user tokens by default. Those restricted tokens are used in certain cookie-based access flows; plugins must explicitly declare a `user-cookie` policy and allow limited access when reading credentials.
 
 ```mermaid
 flowchart TD
-    A[HTTP request tới plugin route] --> B{Có Backstage credential?}
-    B -->|User token hợp lệ| C[Default auth policy cho phép]
-    B -->|Service token hợp lệ| C
-    B -->|Không có token| D[401 Unauthorized]
-    B -->|Token sai hoặc hết hạn| D
-    B -->|Limited-access token| E[Không được chấp nhận theo mặc định]
+    A[HTTP request to plugin route] --> B{Has Backstage credential?}
+    B -->|Valid user token| C[Default auth policy allows]
+    B -->|Valid service token| C
+    B -->|No token| D[401 Unauthorized]
+    B -->|Invalid or expired token| D
+    B -->|Limited-access token| E[Not accepted by default]
     C --> F[Plugin route handler]
     E --> D
 ```
 
-Ví dụ, nếu plugin catalog có route GET /entities, đường dẫn đầy đủ thường là:
+For example, if the `catalog` plugin exposes `GET /entities`, the full path is typically:
 
 ```text
 /api/catalog/entities
 ```
 
-Trong backend mới, request không có credential hợp lệ sẽ bị chặn ở lớp HTTP auth trước khi logic xử lý entity của plugin chạy. Điều này áp dụng ngay cả khi handler Express không tự viết middleware xác thực.
+In the new backend, requests lacking valid credentials are blocked at the HTTP auth layer before the plugin's entity-handling logic runs. This applies even if the Express handler writes no authentication middleware of its own.
 
-### 1.1. Phạm vi phiên bản
+### 1.1. Version Scope
 
-Backstage bắt đầu triển khai mô hình backend bảo vệ mặc định cùng hệ thống auth service mới trong dòng phát hành 1.24. Các plugin sử dụng backend system mới được bảo vệ bởi default auth policy. Tài liệu plugin hiện hành mô tả mô hình secure-by-default từ các bản 1.25.
+Backstage began rolling out this secure-by-default backend model alongside the new auth service in the 1.24 release line. Plugins using the new backend system are protected by the default auth policy. Current plugin documentation describes the secure-by-default model from 1.25 onward.
 
-Điều kiện quan trọng là ứng dụng đang sử dụng **new backend system**. Một ứng dụng cũ vẫn dùng backend system legacy có thể đang dựa trên middleware hoặc cách bảo vệ API riêng; không được mặc định rằng các route legacy đã có cùng chính sách.
+A key condition is that the application uses the **new backend system**. An older application still on the legacy backend system may rely on custom middleware or legacy API guards; never assume legacy routes share the same policy.
 
-Trong backend mới, điểm khởi tạo thường có dạng:
+In the new backend, initialization typically looks like:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -59,86 +59,86 @@ backend.add(import('@backstage/plugin-catalog-backend'));
 backend.start();
 ```
 
-Nếu repository vẫn sử dụng cách khởi tạo backend legacy, hãy kiểm tra middleware xác thực hiện có và kế hoạch migration theo tài liệu của đúng phiên bản.
+If a repository still uses legacy backend initialization, inspect existing authentication middleware and follow the migration plan in the documentation for your version.
 
-## 2. Default auth policy áp dụng ở phạm vi nào?
+## 2. Where Does the Default Auth Policy Apply?
 
-HttpRouterService gắn chính sách xác thực vào các route do backend plugin đăng ký. Một route plugin thông thường được mount dưới:
+`HttpRouterService` attaches authentication policies to routes registered by backend plugins. A typical plugin route is mounted under:
 
 ```text
 /api/<plugin-id>/<route>
 ```
 
-Ví dụ:
+Examples:
 
-| Plugin ID | Route khai báo trong plugin | URL đầy đủ |
+| Plugin ID | Route Declared in Plugin | Full URL |
 | --- | --- | --- |
 | catalog | /entities | /api/catalog/entities |
 | scaffolder | /tasks | /api/scaffolder/tasks |
 | inventory | /health | /api/inventory/health |
 | inventory | /items/:id | /api/inventory/items/<id> |
 
-Chính sách mặc định bảo vệ route plugin, không phụ thuộc handler có gọi httpAuth.credentials() hay không. Handler vẫn cần dùng Auth/HttpAuth service để đọc danh tính và phân biệt user/service khi nghiệp vụ yêu cầu, nhưng lớp bảo vệ mặc định đã chặn request chưa được xác thực trước đó.
+The default policy protects plugin routes regardless of whether the handler calls `httpAuth.credentials()`. Handlers still use Auth/HttpAuth services to read identity and distinguish users from services when business logic requires it, while the default barrier blocks unauthenticated requests beforehand.
 
-### 2.1. Default auth policy không phải permission policy
+### 2.1. Default Auth Policy Is Not a Permission Policy
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 | --- | --- | --- |
-| **Authentication / default auth policy** | Request có danh tính hoặc credential Backstage hợp lệ không? | Có user token hoặc service token hợp lệ. |
-| **Authorization / Permission Framework** | Danh tính đó được phép thực hiện hành động nào? | User có quyền tạo Software Template hoặc đọc một tài nguyên cụ thể không. |
+| **Authentication / default auth policy** | Does the request carry a valid Backstage identity or credential? | Has a valid user token or service token. |
+| **Authorization / Permission Framework** | What actions is that identity allowed to perform? | Whether the user may execute a Software Template or read a specific resource. |
 
-Một request có user token hợp lệ có thể vượt qua default auth policy nhưng vẫn bị permission policy từ chối. Ngược lại, nếu route được cho phép anonymous, request vẫn có thể bị permission policy từ chối vì principal là unauthenticated.
+A request with a valid user token can pass the default auth policy yet still be denied by a permission policy. Conversely, if a route allows anonymous access, requests can still be denied by a permission policy because the principal is unauthenticated.
 
-Khi Permission Framework được bật, request không xác thực được xem đúng là một unauthenticated identity; policy quyết định các quyền nào được phép cho danh tính đó. Việc khai báo route public không tự động cấp mọi permission.
+When the Permission Framework is enabled, unauthenticated requests are represented accurately as an unauthenticated identity; the policy decides which permissions, if any, are allowed for that identity. Marking a route public does not automatically grant all permissions.
 
-### 2.2. Backend API và frontend bundle là hai phạm vi khác nhau
+### 2.2. Backend APIs and Frontend Bundles Are Different Scopes
 
-Default auth policy bảo vệ HTTP route của backend plugin. Nó không tự biến toàn bộ file JavaScript/CSS của frontend thành nội dung riêng tư. Người vận hành cần đánh giá riêng cách frontend app được phục vụ, CDN/reverse proxy và các cơ chế public entry point nếu yêu cầu bảo vệ cả giao diện tĩnh.
+The default auth policy protects backend plugin HTTP routes. It does not automatically make frontend JavaScript/CSS files private. Operators must separately evaluate how the frontend app is served, CDN/reverse proxy controls, and public entry point mechanisms if static UI assets also need protection.
 
-Không nên suy luận rằng bật default auth policy đồng nghĩa mọi byte của portal đều chỉ có thể tải sau đăng nhập. Hãy kiểm tra threat model và cấu hình frontend/backend tương ứng.
+Do not assume enabling the default auth policy means every byte of the portal can only be downloaded after sign-in. Review your threat model and corresponding frontend/backend configurations.
 
-## 3. Những nhóm endpoint cần nhận diện
+## 3. Endpoint Categories to Identify
 
-Khi rà soát endpoint, hãy phân biệt các nhóm sau:
+When auditing endpoints, distinguish these categories:
 
-| Nhóm endpoint | Ví dụ | Có cần Backstage bearer token trước request? | Cơ chế kiểm soát |
+| Endpoint Category | Example | Needs Backstage Bearer Token Before Request? | Control Mechanism |
 | --- | --- | --- | --- |
-| Plugin API thông thường | /api/catalog/entities | Có | Default auth policy |
-| Root health check | /.backstage/health/v1/readiness | Thường không | Root Health / Root HTTP Router và ingress |
-| Auth provider flow | /api/auth/github/start, /handler/frame | Không cần Backstage token có sẵn để bắt đầu luồng | Auth backend, OAuth/OIDC state, callback/origin validation và provider |
-| Plugin route được miễn xác thực | /api/inventory/health | Không | httpRouter.addAuthPolicy với unauthenticated |
-| Plugin route dùng user cookie | /api/techdocs/static/:id | Không cần bearer token đầy đủ; cần cookie hợp lệ | user-cookie và limited-access handling |
-| Proxy endpoint công khai | /api/proxy/public-status | Không, nếu cấu hình dangerously-allow-unauthenticated | Proxy config và kiểm soát của upstream |
-| API cho hệ thống tự động | /api/events/... | Có service credential hoặc static external token | backend.auth.externalAccess và access restrictions |
+| Standard plugin API | /api/catalog/entities | Yes | Default auth policy |
+| Root health check | /.backstage/health/v1/readiness | Typically no | Root Health / Root HTTP Router and ingress |
+| Auth provider flow | /api/auth/github/start, /handler/frame | No pre-existing Backstage token needed to start flow | Auth backend, OAuth/OIDC state, callback/origin validation, and provider |
+| Exempted plugin route | /api/inventory/health | No | `httpRouter.addAuthPolicy` with `unauthenticated` |
+| Cookie-based plugin route | /api/techdocs/static/:id | Full bearer token not needed; valid cookie required | `user-cookie` and limited-access handling |
+| Public proxy endpoint | /api/proxy/public-status | No, if configured `dangerously-allow-unauthenticated` | Proxy config and upstream controls |
+| API for automated systems | /api/events/... | Requires service credential or static external token | `backend.auth.externalAccess` and access restrictions |
 
-Không có một danh sách cố định áp dụng cho mọi Backstage installation. Tập endpoint được miễn xác thực phụ thuộc phiên bản, plugin được cài, cách plugin khai báo auth policy và cấu hình proxy của ứng dụng.
+There is no single fixed list for every Backstage installation. The set of unauthenticated endpoints depends on the version, installed plugins, how each plugin declares auth policies, and proxy configuration.
 
-## 4. Root health check endpoints
+## 4. Root Health Check Endpoints
 
-Backstage cung cấp **Root Health Service** cho các health check ở cấp backend. Với cấu hình mặc định, rootHttpRouter công bố hai endpoint:
+Backstage provides the **Root Health Service** for backend-level health checks. With default configuration, `rootHttpRouter` exposes two endpoints:
 
 ```text
 /.backstage/health/v1/liveness
 /.backstage/health/v1/readiness
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **Liveness:** cho biết tiến trình/backend còn sống và có thể tiếp tục chạy hay không.
-- **Readiness:** cho biết backend đã sẵn sàng nhận traffic theo trạng thái của các service health check.
+- **Liveness:** indicates whether the backend process is alive and able to continue running.
+- **Readiness:** indicates whether the backend is ready to receive traffic based on registered service health checks.
 
-Đây là các endpoint ở root backend, không nằm dưới /api/<plugin-id>. Chúng được phục vụ bởi Root Health Service và thường được dùng bởi Kubernetes probes, load balancer hoặc hệ thống giám sát.
+These endpoints live at the backend root, not under `/api/<plugin-id>`. They are served by the Root Health Service and are typically used by Kubernetes probes, load balancers, or monitoring systems.
 
-Ví dụ kiểm tra local:
+Local check examples:
 
 ```bash
 curl -i http://localhost:7007/.backstage/health/v1/liveness
 curl -i http://localhost:7007/.backstage/health/v1/readiness
 ```
 
-Phản hồi thành công thường là HTTP 200 cùng JSON payload thể hiện trạng thái. Nếu backend đang khởi động, shutdown hoặc một service chưa sẵn sàng, readiness có thể trả trạng thái lỗi để nền tảng triển khai ngừng chuyển traffic tới instance đó.
+Successful responses usually return HTTP 200 with a JSON status payload. While the backend is starting, shutting down, or if a service is unready, readiness can return an error status so the deployment platform stops routing traffic to that instance.
 
-Có thể thêm header riêng cho health response:
+Custom headers can be added to health responses:
 
 ```yaml
 backend:
@@ -147,13 +147,13 @@ backend:
       service-name: devops-backstage
 ```
 
-Header giúp hệ thống kiểm tra phân biệt đúng service trong môi trường nhiều backend. Health endpoint không nên trả token, thông tin kết nối database, stack trace hoặc chi tiết cấu hình nhạy cảm.
+Headers help monitoring tools distinguish services in multi-backend environments. Health endpoints should never return tokens, database connection info, stack traces, or sensitive configuration details.
 
-**Lưu ý triển khai:** root health endpoint là route phục vụ kiểm tra hạ tầng. Reverse proxy, ingress hoặc network policy bên ngoài Backstage vẫn có thể giới hạn nguồn gọi. Hãy xác minh đường đi thực tế từ health probe tới backend.
+**Deployment note:** root health endpoints are infrastructure health routes. Reverse proxies, ingress controllers, or network policies outside Backstage may still restrict caller sources. Verify the actual network path from health probes to the backend.
 
-## 5. Endpoint của Authentication Provider
+## 5. Authentication Provider Endpoints
 
-Authentication Provider phải có thể tiếp nhận request khởi tạo sign-in trước khi người dùng có Backstage user token. Auth backend tạo các route theo provider ID. Với provider github, các endpoint thường gặp gồm:
+Authentication Providers must accept sign-in initiation requests before a user has a Backstage user token. The auth backend exposes routes keyed by provider ID. For the `github` provider, common endpoints include:
 
 ```text
 /api/auth/github/start
@@ -162,41 +162,41 @@ Authentication Provider phải có thể tiếp nhận request khởi tạo sign
 /api/auth/github/logout
 ```
 
-Provider có thể hỗ trợ thêm method hoặc endpoint theo implementation. Các route có vai trò:
+Providers may support additional methods or endpoints depending on their implementation. Route roles:
 
-| Endpoint | Vai trò |
+| Endpoint | Role |
 | --- | --- |
-| /start | Bắt đầu luồng đăng nhập, thường chuyển hướng popup tới IdP. |
-| /handler/frame | Nhận callback/kết quả xác thực và gửi thông điệp về cửa sổ frontend. |
-| /refresh | Làm mới hoặc kiểm tra phiên provider theo khả năng hỗ trợ. |
-| /logout | Xử lý đăng xuất provider/session theo implementation. |
+| /start | Initiates login flow, typically redirecting a popup to the IdP. |
+| /handler/frame | Receives callback/auth result and posts a message back to the frontend window. |
+| /refresh | Refreshes or checks the provider session per supported capability. |
+| /logout | Handles provider/session logout per implementation. |
 
-Ví dụ kiểm tra luồng GitHub ở môi trường development:
+Example checking the GitHub flow in development:
 
 ```bash
 curl -i "http://localhost:7007/api/auth/github/start?env=development"
 ```
 
-Khi provider đã được cấu hình đúng, endpoint start thường trả redirect HTTP 302 với header Location trỏ tới nhà cung cấp đăng nhập. Callback URL phải khớp với cấu hình OAuth app của GitHub.
+When configured properly, the start endpoint typically returns HTTP 302 with a `Location` header pointing to the login provider. The callback URL must match the GitHub OAuth app settings.
 
-Các endpoint này là bề mặt public-facing có chủ đích của giao thức xác thực. Chúng không yêu cầu người dùng đã có Backstage bearer token trước khi bắt đầu đăng nhập; auth backend vẫn phải thực hiện kiểm tra origin, state, redirect URI, callback và quy tắc của provider. Không coi việc endpoint auth có thể được gọi từ trình duyệt là lý do để miễn xác thực cho các API nghiệp vụ khác.
+These endpoints are an intentional public-facing surface of the authentication protocol. They do not require users to already possess a Backstage bearer token prior to signing in; the auth backend still enforces origin, state, redirect URI, callback, and provider checks. Never treat the browser reachability of auth endpoints as justification for exempting business APIs from authentication.
 
-Không tự thêm policy unauthenticated rộng cho toàn bộ /api/auth nếu auth backend đã quản lý luồng của nó. Hãy giữ cấu hình provider và các kiểm soát bảo mật theo tài liệu auth backend.
+Do not add broad `unauthenticated` policies across `/api/auth` when the auth backend already manages its own flows. Keep provider configurations and security controls aligned with auth backend documentation.
 
-## 6. Miễn xác thực cho route cụ thể bằng addAuthPolicy
+## 6. Exempting Specific Routes with `addAuthPolicy`
 
-### 6.1. Khi nào cần miễn xác thực?
+### 6.1. When Is Exemption Needed?
 
-Một số route cần được truy cập trước khi người dùng đăng nhập hoặc bởi hệ thống probe không có Backstage credential. Ví dụ:
+Some routes must be reachable before users sign in or by probes lacking Backstage credentials. Examples:
 
-- Health endpoint tối giản của plugin.
-- Một endpoint trả metadata công khai, không chứa dữ liệu nội bộ.
-- Một webhook endpoint có cơ chế xác thực riêng như chữ ký HMAC.
-- Tài nguyên tĩnh mà plugin chủ động công bố công khai.
+- A minimal plugin health endpoint.
+- An endpoint returning public metadata without internal data.
+- A webhook endpoint with its own verification mechanism such as an HMAC signature.
+- Static assets intentionally published publicly by a plugin.
 
-Plugin phải chủ động khai báo ngoại lệ qua httpRouter.addAuthPolicy(). Chính sách này chỉ áp dụng trong phạm vi router của plugin đó.
+Plugins must explicitly declare exemptions via `httpRouter.addAuthPolicy()`. This policy applies only within that plugin's router scope.
 
-### 6.2. Ví dụ khai báo health endpoint công khai
+### 6.2. Example Declaring a Public Health Endpoint
 
 ```ts
 import {
@@ -231,15 +231,15 @@ export const inventoryPlugin = createBackendPlugin({
 });
 ```
 
-Với pluginId inventory, URL đầy đủ là:
+With `pluginId` set to `inventory`, the full URL is:
 
 ```text
 /api/inventory/health
 ```
 
-path trong addAuthPolicy là đường dẫn **tương đối với plugin router**, không phải URL đầy đủ có /api/<plugin-id>. Nó phải khớp với path đã đăng ký trong Express router, bao gồm các placeholder nếu có.
+`path` in `addAuthPolicy` is **relative to the plugin router**, not the full URL including `/api/<plugin-id>`. It must match the path registered on the Express router, including parameter placeholders if present.
 
-Ví dụ, nếu route là /public/:id, policy tương ứng phải dùng cùng pattern:
+For example, if the route is `/public/:id`, the policy must use the same pattern:
 
 ```ts
 httpRouter.addAuthPolicy({
@@ -248,25 +248,25 @@ httpRouter.addAuthPolicy({
 });
 ```
 
-Không khai báo path /api/inventory/public/:id ở đây vì prefix plugin đã được framework quản lý.
+Do not declare `/api/inventory/public/:id` here because the framework manages the plugin prefix.
 
-### 6.3. Miễn xác thực không đồng nghĩa bỏ kiểm soát đầu vào
+### 6.3. Unauthenticated Does Not Mean Unvalidated Input
 
-Khi một route được đặt allow: unauthenticated, request anonymous có thể đi tới handler. Plugin phải tự chịu trách nhiệm kiểm tra mọi điều kiện còn lại:
+When a route sets `allow: 'unauthenticated'`, anonymous requests reach the handler. The plugin bears full responsibility for all remaining controls:
 
-- Chỉ trả dữ liệu thực sự công khai.
-- Validate path parameter, query, body và content type.
-- Giới hạn HTTP method; không mở POST/DELETE nếu không cần.
-- Áp dụng rate limit phù hợp để giảm spam và denial-of-service.
-- Không trả stack trace, thông tin nội bộ hoặc dữ liệu người dùng.
-- Nếu là webhook, xác minh chữ ký, timestamp, replay protection và nguồn gửi.
-- Nếu route gọi hệ thống ngoài, dùng credential phía backend và giới hạn quyền truy cập.
+- Return only genuinely public data.
+- Validate path parameters, query strings, bodies, and content types.
+- Restrict HTTP methods; do not expose POST/DELETE unnecessarily.
+- Apply appropriate rate limiting to mitigate spam and denial-of-service.
+- Never return stack traces, internal details, or user data.
+- For webhooks, verify signatures, timestamps, replay protection, and sender origin.
+- If the route calls external systems, use backend-scoped credentials with minimal permissions.
 
-Không nên miễn xác thực cho route có thể đọc entity nội bộ, kích hoạt deployment, tạo resource cloud hoặc thay đổi quyền người dùng chỉ vì muốn frontend gọi API thuận tiện.
+Never exempt routes that read internal entities, trigger deployments, provision cloud resources, or alter user permissions merely to make frontend calls convenient.
 
-## 7. user-cookie không phải anonymous
+## 7. `user-cookie` Is Not Anonymous
 
-Backstage hỗ trợ một số luồng cookie-based access. Plugin có thể khai báo:
+Backstage supports certain cookie-based access flows. Plugins can declare:
 
 ```ts
 httpRouter.addAuthPolicy({
@@ -275,11 +275,11 @@ httpRouter.addAuthPolicy({
 });
 ```
 
-user-cookie cho phép request dùng limited-access user credential được phát hành qua cookie. Request vẫn gắn với danh tính người dùng; nó không trở thành anonymous request.
+`user-cookie` permits requests using limited-access user credentials issued via cookies. Requests remain tied to a user identity; they do not become anonymous requests.
 
-Khi handler đọc credential, cần cho phép limited access:
+When the handler reads credentials, it must allow limited access:
 
-Ví dụ dưới đây giả định `httpAuth` đã được inject từ `coreServices.httpAuth` khi khởi tạo plugin.
+The example below assumes `httpAuth` was injected from `coreServices.httpAuth` during plugin initialization.
 
 ```ts
 router.get('/static/:id', async (req, res) => {
@@ -288,28 +288,28 @@ router.get('/static/:id', async (req, res) => {
     allowLimitedAccess: true,
   });
 
-  // Dùng credentials đã xác minh để xử lý request.
+  // Use verified credentials to process the request.
   res.status(200).end();
 });
 ```
 
-Nếu plugin dùng auth.authenticate() trực tiếp với token giới hạn, cũng cần bật tùy chọn allowLimitedAccess: true theo API phù hợp. Không bật tùy chọn này cho route thông thường nếu không có yêu cầu cookie-based access.
+If a plugin calls `auth.authenticate()` directly on limited tokens, `allowLimitedAccess: true` must also be enabled via the appropriate API. Do not enable this option on regular routes lacking cookie-based access requirements.
 
-| Chính sách | Có yêu cầu Backstage user identity? | Có cho request không có credential? | Mục đích |
+| Policy | Requires Backstage User Identity? | Allows Credential-Less Requests? | Purpose |
 | --- | --- | --- | --- |
-| Default | Có user hoặc service credential hợp lệ | Không | API plugin thông thường |
-| unauthenticated | Không | Có | Endpoint public/anonymous có chủ đích |
-| user-cookie | Có user identity qua limited cookie token | Không | Một số route phục vụ truy cập bằng cookie |
+| Default | Valid user or service credential | No | Standard plugin APIs |
+| unauthenticated | No | Yes | Intentional public/anonymous endpoints |
+| user-cookie | User identity via limited cookie token | No | Specific routes served via cookie access |
 
-## 8. Proxy endpoint và tùy chọn dangerously-allow-unauthenticated
+## 8. Proxy Endpoints and `dangerously-allow-unauthenticated`
 
-Proxy backend có cơ chế credential riêng trong app-config.yaml. Mặc định, proxy endpoint yêu cầu Backstage user hoặc service credential. Có thể chọn:
+The proxy backend has its own credential configuration in `app-config.yaml`. By default, proxy endpoints require Backstage user or service credentials. Options include:
 
-- require: yêu cầu Backstage credential; không forward credential đó tới upstream.
-- forward: yêu cầu Backstage credential và forward credential tới upstream theo cấu hình.
-- dangerously-allow-unauthenticated: cho phép gọi proxy mà không cần Backstage credential.
+- `require`: requires Backstage credentials; does not forward them upstream.
+- `forward`: requires Backstage credentials and forwards them upstream per configuration.
+- `dangerously-allow-unauthenticated`: allows calling the proxy without Backstage credentials.
 
-Ví dụ endpoint chỉ đọc dữ liệu status công khai:
+Example endpoint reading only public status data:
 
 ```yaml
 proxy:
@@ -321,21 +321,21 @@ proxy:
         - GET
 ```
 
-Đường dẫn proxy đầy đủ thường là:
+The full proxy path is typically:
 
 ```text
 /api/proxy/public-status
 ```
 
-Tùy chọn dangerously-allow-unauthenticated khiến Backstage proxy không còn ngăn caller anonymous truy cập upstream. Upstream vẫn có thể áp dụng xác thực riêng, nhưng không được dựa vào Backstage để chặn caller trong trường hợp này.
+Setting `dangerously-allow-unauthenticated` stops the Backstage proxy from blocking anonymous callers to the upstream target. The upstream service may still apply its own authentication, but Backstage cannot be relied upon to block callers in this configuration.
 
-Chỉ mở các method cần thiết, ưu tiên GET cho dữ liệu công khai và không forward header Authorization nếu không có lý do rõ ràng. Tránh tạo proxy public tới API nội bộ, endpoint quản trị hoặc hệ thống có khả năng thay đổi dữ liệu.
+Enable only necessary HTTP methods, prefer `GET` for public data, and avoid forwarding `Authorization` headers without an explicit need. Avoid creating public proxies to internal APIs, admin endpoints, or mutating systems.
 
-Nếu backend.auth.dangerouslyDisableDefaultAuthPolicy được bật, cấu hình credentials của proxy không còn có tác dụng như khi default policy hoạt động; proxy sẽ hành xử như các endpoint được cho phép anonymous. Vì vậy, không bật global bypass để xử lý một route proxy đơn lẻ.
+If `backend.auth.dangerouslyDisableDefaultAuthPolicy` is enabled, proxy credential settings no longer protect endpoints as they do under the default policy; the proxy behaves like anonymous-allowed endpoints. Never enable the global bypass to accommodate a single proxy route.
 
-## 9. Tắt default auth policy toàn cục
+## 9. Disabling the Default Auth Policy Globally
 
-Backstage có cấu hình:
+Backstage provides the setting:
 
 ```yaml
 backend:
@@ -343,24 +343,24 @@ backend:
     dangerouslyDisableDefaultAuthPolicy: true
 ```
 
-Khi bật, backend không còn chặn request thiếu credential ở lớp default auth policy; request được chuyển tiếp tới plugin dưới dạng unauthenticated. Các handler, permission policy và middleware riêng vẫn có thể từ chối request, nhưng lớp bảo vệ mặc định đã bị vô hiệu hóa.
+When enabled, the backend stops blocking credential-less requests at the default auth policy layer; requests reach plugins as unauthenticated. Individual handlers, permission policies, and custom middleware may still reject requests, but the default safety net is disabled.
 
-Tên cấu hình có từ dangerously để nhấn mạnh mức độ rủi ro. Tài liệu migration cũng lưu ý cơ chế này dự kiến bị loại bỏ trong tương lai và khuyến nghị chuyển sang auth service mới cùng các policy theo từng route.
+The prefix `dangerously` highlights the risk level. Migration documentation also notes that this mechanism is slated for eventual removal and recommends migrating to the new auth service with per-route policies.
 
-Không nên dùng cấu hình này để:
+Never use this setting to:
 
-- Làm cho mọi endpoint hoạt động với curl không có token.
-- Khắc phục lỗi auth của một plugin chưa migration.
-- Cho phép frontend gọi API nội bộ mà không cần thiết kế quyền.
-- Thay thế việc cấu hình user/service token cho các lời gọi backend-to-backend.
+- Make every endpoint work with unauthenticated `curl` calls.
+- Work around auth errors in an unmigrated plugin.
+- Allow the frontend to call internal APIs without designing permissions.
+- Replace user/service token configuration for backend-to-backend calls.
 
-Nếu một plugin legacy chưa khai báo policy cần thiết, hãy nâng cấp/migration plugin hoặc cài module bổ sung policy hẹp cho plugin đó. Giữ default auth policy hoạt động trên toàn bộ backend mới.
+If a legacy plugin has not declared needed policies, upgrade/migrate the plugin or install a module adding narrow policies for that plugin. Keep the default auth policy active across the entire new backend.
 
-## 10. External service token không phải endpoint miễn xác thực
+## 10. External Service Tokens Are Not Unauthenticated Endpoints
 
-Một hệ thống CI/CD, webhook processor hoặc script bên ngoài có thể cần gọi Backstage backend. Thay vì mở route anonymous, có thể cấp **static external access token** qua backend.auth.externalAccess.
+An external CI/CD system, webhook processor, or script may need to call the Backstage backend. Instead of opening an anonymous route, issue a **static external access token** via `backend.auth.externalAccess`.
 
-Ví dụ:
+Example:
 
 ```yaml
 backend:
@@ -374,7 +374,7 @@ backend:
           - plugin: events
 ```
 
-Caller gửi token:
+Caller sends the token:
 
 ```bash
 curl -i \
@@ -382,75 +382,75 @@ curl -i \
   http://localhost:7007/api/events/http/incoming
 ```
 
-Đây vẫn là request được xác thực bằng **service credential**, không phải request anonymous. accessRestrictions giới hạn token vào plugin được chỉ định. Nếu không khai báo giới hạn, access method có thể có quyền truy cập rộng tới chức năng của các plugin; vì vậy nên đặt restriction cụ thể.
+This is still a request authenticated with a **service credential**, not an anonymous request. `accessRestrictions` confines the token to the designated plugin. Without restrictions, an access method can gain broad access across plugins; always set explicit restrictions.
 
-Token phải đủ dài, được lưu trong secret manager/CI secret store, không commit vào repository, không đưa vào log và có quy trình rotate/revoke. Tạo token riêng theo caller hoặc workload để dễ kiểm toán.
+Tokens must be sufficiently long, stored in a secret manager/CI secret store, never committed to repositories, omitted from logs, and covered by rotation/revocation procedures. Issue separate tokens per caller or workload for clean auditing.
 
-## 11. Kiểm tra default auth policy trong thực tế
+## 11. Auditing the Default Auth Policy in Practice
 
-Không nên chỉ đọc app-config.yaml rồi kết luận endpoint nào public. Hãy kiểm tra cả code plugin, cấu hình proxy, backend type và kết quả HTTP thực tế.
+Never read `app-config.yaml` alone and assume which endpoints are public. Inspect plugin code, proxy config, backend type, and live HTTP responses.
 
-### 11.1. Tìm các cấu hình có ảnh hưởng đến auth policy
+### 11.1. Searching Configurations Affecting Auth Policy
 
-Từ thư mục gốc Backstage repository, có thể tìm:
+From the root of the Backstage repository, search with:
 
 ```bash
 rg -n "addAuthPolicy|dangerouslyDisableDefaultAuthPolicy|dangerously-allow-unauthenticated|user-cookie|externalAccess" .
 ```
 
-Kết quả giúp tìm:
+Results reveal:
 
-- Plugin nào gọi addAuthPolicy.
-- Route nào cho phép unauthenticated.
-- Route nào dùng user-cookie.
-- Cấu hình global có tắt default auth policy không.
-- Proxy endpoint nào được đánh dấu dangerously-allow-unauthenticated.
-- External access token và access restriction được cấu hình ở đâu.
+- Which plugins call `addAuthPolicy`.
+- Which routes allow `unauthenticated`.
+- Which routes use `user-cookie`.
+- Whether global configuration disables the default auth policy.
+- Which proxy endpoints are marked `dangerously-allow-unauthenticated`.
+- Where external access tokens and access restrictions are configured.
 
-Đọc từng kết quả cùng route handler tương ứng. Chỉ nhìn thấy addAuthPolicy chưa đủ; cần xác định path tương đối plugin, URL đầy đủ, HTTP method và dữ liệu mà handler trả về.
+Inspect each match alongside its route handler. Seeing `addAuthPolicy` alone is insufficient; verify the plugin-relative path, full URL, HTTP methods, and data returned by the handler.
 
-### 11.2. Lập bảng endpoint inventory
+### 11.2. Building an Endpoint Inventory Table
 
-Nên ghi lại tối thiểu các cột:
+Record at minimum these columns:
 
-| Trường | Nội dung cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Plugin/root service | catalog, auth, proxy, root health hoặc plugin nội bộ. |
-| HTTP method | GET, POST, PUT, DELETE, v.v. |
-| Path tương đối | Ví dụ /health, /static/:id, /entities. |
-| URL đầy đủ | Ví dụ /api/inventory/health. |
-| Auth policy | Default, unauthenticated, user-cookie, proxy credentials. |
-| Caller hợp lệ | User, service, cookie-based user, anonymous hoặc health probe. |
-| Dữ liệu/hành động | Public status, entity metadata, tạo task, thay đổi tài nguyên. |
-| Kiểm soát bổ sung | Permission, HMAC, rate limit, validation, network restriction. |
-| Owner | Nhóm chịu trách nhiệm duy trì endpoint và policy. |
+| Plugin/root service | `catalog`, `auth`, `proxy`, root health, or internal plugin. |
+| HTTP method | `GET`, `POST`, `PUT`, `DELETE`, etc. |
+| Relative path | E.g., `/health`, `/static/:id`, `/entities`. |
+| Full URL | E.g., `/api/inventory/health`. |
+| Auth policy | Default, `unauthenticated`, `user-cookie`, proxy credentials. |
+| Allowed callers | User, service, cookie-based user, anonymous, or health probe. |
+| Data/action | Public status, entity metadata, task creation, resource mutation. |
+| Additional controls | Permissions, HMAC, rate limit, validation, network restrictions. |
+| Owner | Team responsible for maintaining the endpoint and policy. |
 
-### 11.3. Thử request không có credential
+### 11.3. Testing Requests Without Credentials
 
-Giả sử plugin inventory có:
+Suppose the `inventory` plugin has:
 
-- GET /health được khai báo unauthenticated.
-- GET /items dùng default auth policy.
+- `GET /health` declared `unauthenticated`.
+- `GET /items` using the default auth policy.
 
-Kiểm tra:
+Test:
 
 ```bash
 curl -i http://localhost:7007/api/inventory/health
 curl -i http://localhost:7007/api/inventory/items
 ```
 
-Kết quả mong đợi trong ví dụ:
+Expected results in the example:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Outcome |
 | --- | --- |
-| /api/inventory/health | HTTP 200 nếu handler đang hoạt động. |
-| /api/inventory/items | HTTP 401 nếu không gửi credential và default auth policy đang bật. |
+| /api/inventory/health | HTTP 200 if the handler is healthy. |
+| /api/inventory/items | HTTP 401 when sent without credentials and default auth policy is active. |
 
-HTTP 401 cho thấy request chưa được xác thực. HTTP 403 thường cho thấy request đã đi qua một phần xác thực nhưng bị từ chối bởi quyền hoặc policy ở lớp sau; cần đọc response body và backend log để xác định chính xác.
+HTTP 401 indicates the request is unauthenticated. HTTP 403 typically indicates the request passed authentication partly or fully but was denied by downstream permissions or policies; read the response body and backend logs to confirm.
 
-### 11.4. Thử với user/service credential
+### 11.4. Testing with User/Service Credentials
 
-Khi có token hợp lệ từ sign-in flow hoặc external access config, gửi:
+With a valid token from a sign-in flow or external access config, send:
 
 ```bash
 curl -i \
@@ -458,11 +458,11 @@ curl -i \
   http://localhost:7007/api/inventory/items
 ```
 
-Default auth policy chấp nhận user và service credential hợp lệ. Sau đó, plugin vẫn có thể áp dụng permission check và logic nghiệp vụ. Vì vậy, token hợp lệ không bảo đảm request sẽ nhận HTTP 200.
+The default auth policy accepts valid user and service credentials. Afterward, the plugin may still enforce permission checks and business logic. Therefore, a valid token does not guarantee HTTP 200.
 
-Không ghi token thật vào tài liệu, shell history dùng chung hoặc log CI. Khi chia sẻ ví dụ, chỉ dùng placeholder như <BACKSTAGE_TOKEN>.
+Never record real tokens in documentation, shared shell history, or CI logs. When sharing examples, use placeholders like `<BACKSTAGE_TOKEN>`.
 
-### 11.5. Kiểm tra root health và Auth provider
+### 11.5. Checking Root Health and Auth Providers
 
 ```bash
 curl -i http://localhost:7007/.backstage/health/v1/liveness
@@ -470,64 +470,64 @@ curl -i http://localhost:7007/.backstage/health/v1/readiness
 curl -i "http://localhost:7007/api/auth/github/start?env=development"
 ```
 
-Root health endpoints thường trả HTTP 200 khi backend đạt trạng thái tương ứng. Auth start endpoint chỉ hoạt động khi provider github được cài và cấu hình; phản hồi redirect cho thấy luồng bắt đầu được xử lý. Nếu provider không được cấu hình, hãy xem log Auth backend thay vì coi đó là lỗi default auth policy.
+Root health endpoints typically return HTTP 200 when the backend reaches the corresponding state. The Auth start endpoint works only when the `github` provider is installed and configured; a redirect response shows the start flow was handled. If the provider is unconfigured, inspect Auth backend logs rather than treating it as a default auth policy bug.
 
-### 11.6. Kiểm tra từ bên ngoài môi trường local
+### 11.6. Testing Outside Local Environments
 
-Khi chạy sau ingress, reverse proxy hoặc API gateway, cần kiểm tra cả hai đường:
+When running behind an ingress, reverse proxy, or API gateway, test both paths:
 
-1. Gọi trực tiếp backend service trong mạng nội bộ.
-2. Gọi qua URL công khai của portal.
+1. Calling the backend service directly inside the internal network.
+2. Calling through the portal's public URL.
 
-Nếu kết quả khác nhau, lớp ingress/gateway có thể đang thêm Basic Auth, OIDC proxy, allowlist IP hoặc rewrite path. Ghi rõ lớp nào thực hiện kiểm soát để tránh hiểu nhầm đó là chính sách do Backstage plugin áp dụng.
+If results differ, the ingress/gateway layer may be adding Basic Auth, an OIDC proxy, IP allowlists, or path rewrites. Document which layer enforces each control so you do not mistake gateway behavior for a Backstage plugin policy.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Request API plugin trả 401 dù route handler không có middleware auth | Default auth policy của backend mới đang bảo vệ route. | Gửi user/service token hoặc khai báo policy hẹp nếu route thực sự cần public. |
-| Route /health vẫn trả 401 | Chưa gọi addAuthPolicy, khai báo sai path hoặc policy được gắn cho plugin khác. | Kiểm tra pluginId, path tương đối và route thực tế. |
-| Đã khai báo policy nhưng URL public vẫn 401 | Path có prefix /api/<plugin-id> bị ghi nhầm trong policy hoặc route pattern không khớp. | Dùng path đúng như trong Express router, không thêm prefix plugin. |
-| Request có token vẫn trả 401 | Token sai, hết hạn, issuer/key không đúng hoặc token là limited-access token. | Lấy token mới, kiểm tra loại principal và cấu hình auth; chỉ cho limited token vào route user-cookie phù hợp. |
-| Request có token trả 403 | Permission policy hoặc logic plugin từ chối. | Kiểm tra permission policy, ownership và log của plugin. |
-| Health probe Kubernetes thất bại | Probe gọi nhầm /api/<plugin>/health, sai port/path hoặc readiness đang báo chưa sẵn sàng. | Dùng root health path mặc định hoặc cấu hình probe theo endpoint thực tế; kiểm tra readiness payload. |
-| OAuth login không bắt đầu được | Provider chưa được cài/cấu hình, thiếu client ID/secret hoặc sai environment. | Kiểm tra module provider, biến môi trường, auth.providers và backend logs. |
-| Auth callback lỗi origin/redirect | app.baseUrl, callback URL hoặc allowed origin không khớp. | Đồng bộ URL frontend/backend và OAuth redirect URI; không mở wildcard quá rộng. |
-| Proxy endpoint trước đây gọi được nay trả 401 | Proxy mới yêu cầu credential theo mặc định. | Gửi user/service token hoặc chỉ cấu hình dangerously-allow-unauthenticated cho endpoint public thực sự. |
-| Static token bị từ chối | Token không được nạp, sai header hoặc access restriction không cho plugin đích. | Kiểm tra backend.auth.externalAccess, secret injection và plugin restriction. |
-| Mọi route đều cho request không token | dangerouslyDisableDefaultAuthPolicy: true hoặc một lớp proxy đang bỏ kiểm tra. | Kiểm tra config và ingress; khôi phục default policy rồi thêm ngoại lệ theo route. |
-| Cookie route trả lỗi limited access | Policy chưa đặt user-cookie hoặc handler không bật allowLimitedAccess. | Đồng bộ policy và cách đọc credential theo cookie flow. |
+| Plugin API request returns 401 even though handler has no auth middleware | New backend default auth policy is protecting the route. | Supply a user/service token or declare a narrow policy if the route genuinely needs public access. |
+| `/health` route still returns 401 | `addAuthPolicy` not called, wrong path, or policy attached to another plugin. | Check `pluginId`, relative path, and actual route. |
+| Policy declared yet public URL returns 401 | `/api/<plugin-id>` prefix mistakenly included in policy or route pattern mismatch. | Use the exact Express router path without the plugin prefix. |
+| Request with token still returns 401 | Invalid/expired token, wrong issuer/key, or limited-access token. | Obtain a fresh token, verify principal type and auth config; allow limited tokens only on `user-cookie` routes. |
+| Request with token returns 403 | Denied by permission policy or plugin logic. | Inspect permission policy, ownership, and plugin logs. |
+| Kubernetes health probe fails | Probe hits `/api/<plugin>/health` mistakenly, wrong port/path, or readiness reports unready. | Use default root health paths or match actual endpoint; inspect readiness payload. |
+| OAuth login fails to start | Provider not installed/configured, missing client ID/secret, or wrong environment. | Check provider module, environment variables, `auth.providers`, and backend logs. |
+| Auth callback fails with origin/redirect error | `app.baseUrl`, callback URL, or allowed origin mismatch. | Align frontend/backend URLs and OAuth redirect URI; avoid broad wildcards. |
+| Proxy endpoint previously worked, now returns 401 | Newer proxy requires credentials by default. | Supply user/service token or configure `dangerously-allow-unauthenticated` only for truly public endpoints. |
+| Static token rejected | Token not loaded, wrong header, or access restriction excludes target plugin. | Check `backend.auth.externalAccess`, secret injection, and plugin restrictions. |
+| Every route allows unauthenticated requests | `dangerouslyDisableDefaultAuthPolicy: true` or a proxy layer bypassing checks. | Check config and ingress; restore default policy and add per-route exemptions. |
+| Cookie route returns limited-access error | Policy not set to `user-cookie` or handler missing `allowLimitedAccess`. | Align policy and credential reading for the cookie flow. |
 
-## 13. Bài thực hành: audit public endpoint cho DEVOPS_BACKSTAGE
+## 13. Hands-On Exercise: Auditing Public Endpoints for DEVOPS_BACKSTAGE
 
-### Đề bài
+### Prompt
 
-Portal nội bộ DEVOPS_BACKSTAGE có backend mới với các thành phần:
+An internal **DEVOPS_BACKSTAGE** portal runs the new backend with:
 
-1. Root health check phục vụ Kubernetes readiness/liveness.
-2. Plugin inventory cung cấp dữ liệu danh mục tài sản.
-3. Plugin auth cung cấp đăng nhập GitHub.
-4. Proxy endpoint gọi dịch vụ status công khai.
-5. Một pipeline CI cần gửi sự kiện vào Events plugin.
+1. Root health checks for Kubernetes readiness/liveness.
+2. An `inventory` plugin serving asset catalog data.
+3. The `auth` plugin providing GitHub sign-in.
+4. A proxy endpoint calling a public status service.
+5. A CI pipeline needing to send events to the Events plugin.
 
-Hãy lập endpoint inventory, xác định route nào cần user/service token, route nào cần public, và kiểm tra cấu hình không vô tình mở rộng quyền anonymous.
+Build an endpoint inventory, determine which routes require user/service tokens vs. public access, and verify the configuration does not inadvertently widen anonymous access.
 
-### Bước 1. Xác định các endpoint
+### Step 1. Identify Endpoints
 
-| Endpoint | Caller dự kiến | Policy/cơ chế |
+| Endpoint | Expected Caller | Policy / Mechanism |
 | --- | --- | --- |
 | /.backstage/health/v1/liveness | Liveness probe | Root Health endpoint |
 | /.backstage/health/v1/readiness | Readiness probe | Root Health endpoint |
-| /api/inventory/items | Người dùng portal hoặc backend service | Default auth policy |
-| /api/inventory/health | Health probe nếu plugin cần endpoint riêng | unauthenticated cho đúng path |
-| /api/auth/github/start | Browser bắt đầu đăng nhập | Auth provider protocol |
+| /api/inventory/items | Portal users or backend services | Default auth policy |
+| /api/inventory/health | Health probe if plugin needs its own endpoint | `unauthenticated` for that exact path |
+| /api/auth/github/start | Browser initiating login | Auth provider protocol |
 | /api/auth/github/handler/frame | OAuth callback | Auth provider protocol |
-| /api/proxy/public-status | Browser đọc status công khai | dangerously-allow-unauthenticated, GET only |
-| /api/events/http/incoming | Pipeline CI | Static service token, giới hạn plugin events |
+| /api/proxy/public-status | Browser reading public status | `dangerously-allow-unauthenticated`, GET only |
+| /api/events/http/incoming | CI pipeline | Static service token, restricted to `events` plugin |
 
-### Bước 2. Khai báo health route của plugin
+### Step 2. Declare the Plugin Health Route
 
-Trong plugin inventory, tạo handler chỉ trả trạng thái tối giản và khai báo:
+In the `inventory` plugin, create a handler returning minimal status and declare:
 
 ```ts
 httpRouter.addAuthPolicy({
@@ -536,9 +536,9 @@ httpRouter.addAuthPolicy({
 });
 ```
 
-Không miễn xác thực cho /items, /admin, /sync hoặc toàn bộ router chỉ để health probe hoạt động.
+Never exempt `/items`, `/admin`, `/sync`, or the entire router just to make a health probe work.
 
-### Bước 3. Cấu hình proxy public có giới hạn
+### Step 3. Configure a Restricted Public Proxy
 
 ```yaml
 proxy:
@@ -550,9 +550,9 @@ proxy:
         - GET
 ```
 
-Xác nhận upstream chỉ trả dữ liệu công khai và không nhận header credential nhạy cảm từ trình duyệt.
+Verify the upstream returns only public data and does not receive sensitive browser credential headers.
 
-### Bước 4. Cấp service token cho pipeline
+### Step 4. Issue a Service Token for the Pipeline
 
 ```yaml
 backend:
@@ -566,68 +566,68 @@ backend:
           - plugin: events
 ```
 
-Pipeline gửi token qua Authorization header. Kiểm tra token không truy cập được các plugin khác.
+The pipeline sends the token in the `Authorization` header. Verify the token cannot access any other plugin.
 
-### Bước 5. Kiểm thử
+### Step 5. Test
 
-- Gọi hai root health endpoint không kèm token.
-- Gọi /api/inventory/health không token và xác nhận nhận HTTP 200.
-- Gọi /api/inventory/items không token và xác nhận nhận HTTP 401.
-- Gọi /api/inventory/items với user/service token hợp lệ và xác nhận qua được lớp authentication.
-- Mở GitHub sign-in và xác nhận auth flow redirect/callback hoạt động.
-- Gọi proxy status bằng GET không token; thử POST và xác nhận method bị giới hạn.
-- Gọi Events plugin với static token; thử cùng token vào plugin khác và xác nhận bị từ chối.
+- Call both root health endpoints without a token.
+- Call `/api/inventory/health` without a token and confirm HTTP 200.
+- Call `/api/inventory/items` without a token and confirm HTTP 401.
+- Call `/api/inventory/items` with a valid user/service token and confirm it passes authentication.
+- Open GitHub sign-in and confirm the auth redirect/callback flow succeeds.
+- Call the status proxy with GET and no token; test POST and confirm the method is restricted.
+- Call the Events plugin with the static token; try the same token on another plugin and confirm rejection.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Giải thích được default auth policy và phạm vi áp dụng.
-- [ ] Phân biệt root health endpoint với plugin health route.
-- [ ] Chỉ ra được route plugin được miễn xác thực qua addAuthPolicy.
-- [ ] Phân biệt unauthenticated và user-cookie.
-- [ ] Nhận diện được auth provider endpoints và vai trò của auth backend.
-- [ ] Phân biệt proxy public endpoint với service token endpoint.
-- [ ] Không bật global dangerouslyDisableDefaultAuthPolicy trong production.
-- [ ] Có bảng endpoint inventory và kết quả kiểm thử tương ứng.
+- [ ] Able to explain the default auth policy and its scope.
+- [ ] Distinguish root health endpoints from plugin health routes.
+- [ ] Identify plugin routes exempted via `addAuthPolicy`.
+- [ ] Distinguish `unauthenticated` from `user-cookie`.
+- [ ] Recognize auth provider endpoints and the auth backend's role.
+- [ ] Distinguish public proxy endpoints from service token endpoints.
+- [ ] Confirm global `dangerouslyDisableDefaultAuthPolicy` is not enabled in production.
+- [ ] Produce an endpoint inventory table and corresponding test results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Trong backend mới, route plugin có mặc định cho anonymous request không?**
+**1. In the new backend, do plugin routes allow anonymous requests by default?**
 
-Không. Default auth policy yêu cầu user hoặc service credential hợp lệ, trừ khi route có policy khác được khai báo.
+No. The default auth policy requires valid user or service credentials unless a route explicitly declares another policy.
 
-**2. httpRouter.addAuthPolicy với path /health và allow unauthenticated mở URL nào?**
+**2. Which URL does `httpRouter.addAuthPolicy` with path `/health` and `allow: 'unauthenticated'` open?**
 
-Nó mở route /health tương đối với plugin router. Nếu plugin ID là inventory, URL đầy đủ là /api/inventory/health.
+It opens the `/health` route relative to the plugin router. If the plugin ID is `inventory`, the full URL is `/api/inventory/health`.
 
-**3. user-cookie có nghĩa là không cần xác thực không?**
+**3. Does `user-cookie` mean no authentication is required?**
 
-Không. Request vẫn cần user cookie/limited-access credential hợp lệ. Handler phải cho phép limited access khi đọc credential.
+No. Requests still require a valid user cookie / limited-access credential. Handlers must allow limited access when reading credentials.
 
-**4. Root readiness endpoint có phải route của Catalog plugin không?**
+**4. Is the root readiness endpoint a route of the Catalog plugin?**
 
-Không. /.backstage/health/v1/readiness là endpoint của Root Health Service ở cấp backend.
+No. `/.backstage/health/v1/readiness` is a backend-level endpoint of the Root Health Service.
 
-**5. Static token cho CI có phải miễn xác thực không?**
+**5. Is a static token for CI unauthenticated?**
 
-Không. Static external token là service credential. Caller vẫn phải cung cấp token và có thể bị giới hạn vào một plugin.
+No. A static external token is a service credential. Callers must still present the token and can be restricted to a single plugin.
 
-**6. Có nên đặt dangerouslyDisableDefaultAuthPolicy: true để sửa lỗi 401?**
+**6. Should `dangerouslyDisableDefaultAuthPolicy: true` be set to fix 401 errors?**
 
-Không nên. Hãy xác định endpoint nào cần public và khai báo policy hẹp cho endpoint đó; giữ mặc định bảo vệ cho phần còn lại.
+No. Identify which specific endpoints need public access and declare narrow policies for them; keep the rest protected by default.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): default auth policy, addAuthPolicy, unauthenticated và user-cookie.
-- [Backstage — Auth Service](https://backstage.io/docs/backend-system/core-services/auth/): user/service credentials, limited-access token và auth service.
-- [Backstage — Migrating to New Auth Services](https://backstage.io/docs/tutorials/auth-service-migration/): secure-by-default backend, global bypass và migration plugin.
-- [Backstage — Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): liveness/readiness endpoints và health response.
-- [Backstage — Root Http Router Service](https://backstage.io/docs/backend-system/core-services/root-http-router/): root routes và vị trí health router.
-- [Backstage — Contributing New Auth Provider Modules](https://backstage.io/docs/auth/add-auth-provider/): các endpoint start, callback, refresh và logout của provider.
-- [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): kiểm tra sign-in flow và provider endpoints.
-- [Backstage — Proxying](https://backstage.io/docs/plugins/proxying/): credentials modes và public proxy endpoint.
-- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): service credentials và static external access token.
-- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): giới hạn bảo vệ của authentication và frontend exposure.
+- [Backstage — Http Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): default auth policy, `addAuthPolicy`, `unauthenticated`, and `user-cookie`.
+- [Backstage — Auth Service](https://backstage.io/docs/backend-system/core-services/auth/): user/service credentials, limited-access tokens, and auth service.
+- [Backstage — Migrating to New Auth Services](https://backstage.io/docs/tutorials/auth-service-migration/): secure-by-default backend, global bypass, and plugin migration.
+- [Backstage — Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/): liveness/readiness endpoints and health responses.
+- [Backstage — Root Http Router Service](https://backstage.io/docs/backend-system/core-services/root-http-router/): root routes and health router placement.
+- [Backstage — Contributing New Auth Provider Modules](https://backstage.io/docs/auth/add-auth-provider/): provider start, callback, refresh, and logout endpoints.
+- [Backstage — Troubleshooting Auth](https://backstage.io/docs/auth/troubleshooting/): checking sign-in flows and provider endpoints.
+- [Backstage — Proxying](https://backstage.io/docs/plugins/proxying/): credential modes and public proxy endpoints.
+- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): service credentials and static external access tokens.
+- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): protection boundaries of authentication and frontend exposure.
 
-## Kết luận
+## Conclusion
 
-Trong Backstage backend mới, default auth policy yêu cầu user hoặc service credential hợp lệ cho các plugin route. Các ngoại lệ phải được hiểu theo đúng lớp: Root Health Service cung cấp readiness/liveness ở cấp backend; Auth backend cung cấp các route giao thức đăng nhập; plugin có thể khai báo unauthenticated hoặc user-cookie cho path cụ thể; proxy có chế độ public riêng; hệ thống CI nên dùng service token có giới hạn. Kiểm kê và kiểm thử từng endpoint giúp DEVOPS_BACKSTAGE giữ được bề mặt public nhỏ, đồng thời bảo đảm health probe, đăng nhập và tích hợp tự động vẫn hoạt động đúng.
+In the new Backstage backend, the default auth policy requires valid user or service credentials on plugin routes. Exemptions must be understood at the proper layer: Root Health Service provides backend-level readiness/liveness; Auth backend exposes login protocol routes; plugins can declare `unauthenticated` or `user-cookie` for specific paths; proxies have dedicated public modes; and CI systems should use restricted service tokens. Inventorying and testing each endpoint keeps **DEVOPS_BACKSTAGE**'s public surface minimal while ensuring health probes, sign-in, and automated integrations work reliably.

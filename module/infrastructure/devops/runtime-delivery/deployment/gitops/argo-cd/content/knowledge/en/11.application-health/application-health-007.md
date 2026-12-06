@@ -1,95 +1,95 @@
-# Kiểm thử quy tắc health tùy chỉnh và tránh báo khỏe sai
+# Testing Custom Health Rules and Avoiding False Positives
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể xây dựng bộ tình huống kiểm thử cho Lua health check, phát hiện Ready cũ không thuộc generation hiện tại và kiểm chứng trạng thái lỗi/thiếu dữ liệu. Bạn cũng sẽ phân biệt test fixture với bằng chứng rule đang được cài và hoạt động đúng trên Argo CD.
+After this lesson, you will be able to build test suites for Lua health checks, detect stale Ready conditions not belonging to the current generation, and verify error or missing-data states. You will also distinguish test fixtures from evidence that a rule is installed and working properly in Argo CD.
 
-Bài thuộc chương **Sức khỏe ứng dụng** của module `DEVOPS_ARGO_CD`. Ví dụ dùng kind giả định để làm rõ hợp đồng và test; nó không phải CRD có sẵn hoặc health check dùng chung cho mọi operator.
+This lesson belongs to the **Application Health** chapter of module `DEVOPS_ARGO_CD`. Examples use a hypothetical kind to clarify contracts and tests; it is neither an existing CRD nor a generic health check for every operator.
 
-## 1. Bắt đầu từ những trường hợp tuyệt đối không được báo Healthy
+## 1. Start with cases that must never report Healthy
 
-Một health check có thể chạy không lỗi nhưng trả kết quả sai. Trường hợp nguy hiểm là báo Healthy khi controller chưa xử lý spec mới hoặc resource đã có điều kiện thất bại.
+A health check can execute cleanly without errors yet return the wrong result. The dangerous failure mode is reporting Healthy when the controller has not processed a new spec or when the resource already has a failure condition.
 
-Ví dụ:
+Example:
 
 ```text
 metadata.generation = 8
 status.observedGeneration = 7
-Ready=True vẫn mô tả generation 7
-→ Chưa có bằng chứng generation 8 đã khỏe
+Ready=True still describes generation 7
+→ No evidence yet that generation 8 is healthy
 ```
 
-Nếu script chỉ tìm bất kỳ Ready=True rồi trả ngay, một pipeline có thể đi tiếp quá sớm. Test tốt phải chủ động tạo những tình huống dễ bị báo khỏe sai, thay vì chỉ đưa một resource Healthy vào và kiểm tra script trả Healthy.
+If a script simply searches for any `Ready=True` and returns immediately, a pipeline may proceed prematurely. Good tests intentionally construct scenarios prone to false positives, rather than passing only one Healthy resource and checking that the script returns Healthy.
 
-Tài liệu Argo CD khuyến nghị hiểu hợp đồng status của controller và xét observedGeneration nếu API sử dụng field đó đúng. [Custom Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#custom-health-checks).
+Argo CD documentation advises understanding the controller's status contract and checking `observedGeneration` if the API uses that field properly. [Custom Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#custom-health-checks).
 
-## 2. Viết hợp đồng trước khi viết Lua
+## 2. Write the contract before writing Lua
 
-Với kind giả định `demo.example.com/Widget`, bài đặt một hợp đồng riêng:
+For the hypothetical kind `demo.example.com/Widget`, this lesson defines a custom contract:
 
-| Dữ liệu | Ý nghĩa trong ví dụ |
+| Data | Meaning in example |
 | --- | --- |
-| metadata.generation | Thế hệ spec đang được yêu cầu |
-| status.observedGeneration | Thế hệ mà controller đã xử lý để ghi status |
-| conditions[].observedGeneration | Thế hệ mà condition đó mô tả |
-| Ready=True hiện tại | Điều kiện sẵn sàng do controller xác nhận |
-| Failed=True hiện tại | Thất bại theo hợp đồng ví dụ |
-| Reconciling=True hiện tại | Controller còn xử lý, chưa chấp nhận Healthy |
-| Suspended=True hiện tại | Controller xác nhận trạng thái tạm dừng |
+| `metadata.generation` | Requested spec generation |
+| `status.observedGeneration` | Generation processed by controller to write status |
+| `conditions[].observedGeneration` | Generation described by that condition |
+| Current `Ready=True` | Readiness condition confirmed by controller |
+| Current `Failed=True` | Failure under example contract |
+| Current `Reconciling=True` | Controller still processing; do not accept Healthy yet |
+| Current `Suspended=True` | Controller confirmed suspended state |
 
-Bài yêu cầu generation là số, conditions có status dạng chuỗi Kubernetes như `"True"`, và các condition type được dùng có ý nghĩa như bảng. Operator thật có thể dùng schema hoặc semantics khác; phải thay hợp đồng và test tương ứng.
+This lesson requires numeric generations, Kubernetes string-typed condition statuses like `"True"`, and the condition types defined above. Real operators may use different schemas or semantics; substitute contracts and tests accordingly.
 
-Không suy rằng Ready=False luôn là lỗi vĩnh viễn. Trong hợp đồng bài này, chưa Ready mà không có Failed=True được xem là còn chờ. Nếu API thật phân biệt lỗi bằng reason/phase khác, cần đưa bằng chứng đó vào quyết định.
+Do not assume `Ready=False` always means permanent failure. Under this lesson's contract, unready without `Failed=True` is treated as waiting. If a real API distinguishes failure via another reason or phase, include that evidence in the decision logic.
 
-## 3. Chọn thứ tự quyết định rõ ràng
+## 3. Choose an explicit decision order
 
-Một cây quyết định minh họa:
+An illustrative decision tree:
 
 ```mermaid
 flowchart TD
-    D[Đang xóa?] -->|Có| P[Progressing]
-    D -->|Không| G[Generation/status hiện tại hợp lệ?]
-    G -->|Không| P
-    G -->|Có| F[Failed=True hiện tại?]
-    F -->|Có| E[Degraded]
-    F -->|Không| S[Suspended=True hiện tại?]
-    S -->|Có| U[Suspended]
-    S -->|Không| R[Reconciling=True hiện tại?]
-    R -->|Có| P
-    R -->|Không| H[Đúng một Ready=True hiện tại?]
-    H -->|Có| O[Healthy]
-    H -->|Không| P
+    D[Deleting?] -->|Yes| P[Progressing]
+    D -->|No| G[Current generation/status valid?]
+    G -->|No| P
+    G -->|Yes| F[Current Failed=True?]
+    F -->|Yes| E[Degraded]
+    F -->|No| S[Current Suspended=True?]
+    S -->|Yes| U[Suspended]
+    S -->|No| R[Current Reconciling=True?]
+    R -->|Yes| P
+    R -->|No| H[Exactly one current Ready=True?]
+    H -->|Yes| O[Healthy]
+    H -->|No| P
 ```
 
-Quyết định không dựa vào condition nào đứng trước trong list. Nếu Ready=True và Failed=True cùng tồn tại cho thế hệ hiện tại, ví dụ ưu tiên lỗi. Nếu controller còn Reconciling, không dùng một Ready=True có thể mâu thuẫn để báo hoàn tất.
+The decision does not depend on which condition appears first in the list. If `Ready=True` and `Failed=True` coexist for the current generation, the example prioritizes failure. If the controller is still `Reconciling`, it does not use a potentially conflicting `Ready=True` to report completion.
 
-Đây là chính sách của bài để minh họa kiểm thử, không thay cho hợp đồng của mọi controller. Với một API cho phép Ready=True trong khi một phần đang reconcile mà dịch vụ vẫn đủ điều kiện release, nhóm có thể cần tiêu chí khác và test chứng minh khác biệt đó.
+This is the lesson's policy to illustrate testing, not a substitute for every controller's contract. For an API allowing `Ready=True` while partial reconciliation occurs and the service remains releasable, a team may need different criteria and tests proving that distinction.
 
-## 4. Thiết kế ma trận fixture trước khi tối ưu script
+## 4. Design a fixture matrix before optimizing the script
 
-| Nhóm tình huống | Kết quả theo hợp đồng bài |
+| Scenario group | Outcome per lesson contract |
 | --- | --- |
-| Resource mới chưa có status | Progressing |
-| observedGeneration cũ | Progressing |
-| Top-level generation khớp nhưng Ready condition cũ | Progressing |
-| Ready=True hiện tại, không có điều kiện chặn | Healthy |
-| Failed=True hiện tại, kể cả có Ready=True | Degraded |
-| Reconciling=True hiện tại | Progressing |
-| Suspended=True hiện tại | Suspended |
-| Ready=False, Unknown hoặc thiếu Ready | Progressing |
-| Ready có boolean true thay vì chuỗi | Không được Healthy |
-| Thiếu/malformed metadata hoặc status | Không được crash hoặc báo Healthy |
-| Đang có deletionTimestamp | Không được Healthy |
-| Đảo thứ tự conditions | Kết quả không đổi |
-| Trùng condition Ready hiện tại | Không tự chọn một bản để báo Healthy |
+| New resource without status | Progressing |
+| Stale `observedGeneration` | Progressing |
+| Top-level generation matches but Ready condition is stale | Progressing |
+| Current `Ready=True`, no blocking conditions | Healthy |
+| Current `Failed=True`, even with `Ready=True` | Degraded |
+| Current `Reconciling=True` | Progressing |
+| Current `Suspended=True` | Suspended |
+| `Ready=False`, `Unknown`, or missing Ready | Progressing |
+| Ready uses boolean `true` instead of string | Must not be Healthy |
+| Missing/malformed metadata or status | Must not crash or report Healthy |
+| `deletionTimestamp` present | Must not be Healthy |
+| Reordered conditions | Outcome unchanged |
+| Duplicate current Ready conditions | Must not arbitrarily pick one to report Healthy |
 
-Các test này kiểm tra ranh giới ý nghĩa. Không cần test mọi dòng code riêng lẻ, nhưng mỗi điều kiện để chấp nhận Healthy phải có trường hợp bị vi phạm.
+These tests verify semantic boundaries. You do not need to test every single line in isolation, but every condition required to accept Healthy should have a negative case violating it.
 
-Nếu hợp đồng có status.suspend, phase hoặc reason khác, thêm tình huống theo API thực tế. Tránh mở rộng script sang nhiều kiểu resource bằng phỏng đoán mà không có fixture tương ứng.
+If a contract includes `status.suspend`, phases, or additional reasons, add cases matching the real API. Avoid guessing extensions for other resource shapes without corresponding fixtures.
 
-## 5. Lua minh họa dùng giá trị mặc định còn chờ
+## 5. Illustrative Lua defaulting to waiting
 
-File `health.lua` cho Widget giả định:
+File `health.lua` for hypothetical Widget:
 
 ```lua
 local hs = {
@@ -158,13 +158,13 @@ end
 return hs
 ```
 
-Script không mặc định Healthy khi không tìm thấy lỗi. Nó chỉ trả Healthy khi có bằng chứng dương tính đủ điều kiện. Các message cố định trong bài giúp test rõ nhánh; với API thật, có thể bổ sung reason/message đã được kiểm soát và tránh lộ dữ liệu nhạy cảm.
+The script does not default to Healthy when no failure is found. It only returns Healthy with positive qualifying evidence. Fixed messages here make branches easy to test; for real APIs, you can include controlled reason/message text while avoiding sensitive data leaks.
 
-Ví dụ chủ động chặt chẽ với kiểu dữ liệu và generation theo hợp đồng giả định. Không thêm ép kiểu rộng để một fixture malformed cũng trông hợp lệ; cần quyết định rõ schema nào được hỗ trợ.
+The example intentionally enforces strict types and generations per the hypothetical contract. Do not add loose type coercions so malformed fixtures look valid; explicitly decide which schema is supported.
 
-## 6. Tổ chức test theo cấu trúc của Argo CD
+## 6. Organizing tests using Argo CD's structure
 
-Trong một checkout source Argo CD dành cho kiểm thử, cấu trúc minh họa:
+In an Argo CD source checkout used for testing, the illustrative layout is:
 
 ```text
 resource_customizations/
@@ -179,13 +179,13 @@ resource_customizations/
             └── no-status.yaml
 ```
 
-Đây là workspace kiểm thử của Argo CD, không phải thư mục manifest ứng dụng đang được một Application sync. Không đưa testdata vào nguồn triển khai rồi apply như các resource thật.
+This is an Argo CD test workspace, not an application manifest directory synced by an Application. Do not place `testdata` into deployment sources and apply them like real resources.
 
-Argo CD cung cấp test harness đọc health.lua, fixture và kết quả kỳ vọng. Ví dụ bundled của Rollout cho thấy các trường hợp status/generation và trạng thái khác nhau được khai báo thành test riêng. [Ví dụ health_test.yaml](https://github.com/argoproj/argo-cd/blob/v3.6.3/resource_customizations/argoproj.io/Rollout/health_test.yaml).
+Argo CD provides a test harness that loads `health.lua`, fixtures, and expected results. The bundled Rollout example shows how different status/generation scenarios and states are declared as separate test cases. [Example health_test.yaml](https://github.com/argoproj/argo-cd/blob/v3.6.3/resource_customizations/argoproj.io/Rollout/health_test.yaml).
 
-Với rule thực tế, lấy fixture từ cluster có controller thật và giữ đầy đủ status cần thiết. Chỉ ẩn/thay dữ liệu nhạy cảm theo cách không thay ý nghĩa logic; ghi nguồn phiên bản controller và tình huống đã quan sát.
+For real rules, capture fixtures from a cluster running the real controller and preserve full needed status. Mask/replace sensitive fields only in ways that do not alter logic semantics; document the controller version and observed scenario.
 
-## 7. Bốn fixture đầy đủ cho luồng cơ bản của ví dụ
+## 7. Four complete fixtures for the example's core flow
 
 File `testdata/healthy.yaml`:
 
@@ -225,7 +225,7 @@ status:
       observedGeneration: 7
 ```
 
-Fixture thứ hai chủ động giữ top-level observedGeneration hiện tại nhưng Ready cũ. Nó kiểm tra script không chỉ xét một dấu mốc rồi tin mọi condition bên dưới đều mới.
+The second fixture deliberately keeps top-level `observedGeneration` current while Ready is stale. It verifies the script does not check only one top-level marker and trust every nested condition to be fresh.
 
 File `testdata/failed-with-ready.yaml`:
 
@@ -262,9 +262,9 @@ spec:
   profile: lab
 ```
 
-Đây là các fixture tổng hợp dành riêng cho hợp đồng bài, không phải dữ liệu chứng minh một operator có thật. Chúng không yêu cầu cài CRD hoặc chạy controller để test hàm Lua bằng harness.
+These are synthetic fixtures tailored to the lesson contract, not evidence of a real operator. They do not require installing CRDs or running a controller to test the Lua function with the harness.
 
-## 8. Khai báo cả status và message kỳ vọng
+## 8. Declaring both expected status and message
 
 File `health_test.yaml`:
 
@@ -288,94 +288,94 @@ tests:
       message: Waiting for current generation
 ```
 
-Status là phần chính của quyết định; message giúp người vận hành hiểu đang chờ generation, Ready hay gặp Failed. Test message làm thay đổi cách giải thích cũng được review.
+Status is the core decision; message helps operators understand whether it is waiting on generation, Ready, or encountering Failed. Testing messages also ensures explanation changes get reviewed.
 
-Bốn test trên mới là bộ tối thiểu có file cụ thể trong bài. Để áp dụng rule thực tế, mở rộng theo ma trận: top-level generation cũ, Reconciling/Suspended, Ready=False/Unknown, kiểu dữ liệu sai, deletion và condition trùng.
+The four tests above are only the minimal set given concrete files in this lesson. For production rules, expand across the matrix: stale top-level generation, `Reconciling`/`Suspended`, `Ready=False`/`Unknown`, wrong data types, deletion, and duplicate conditions.
 
-Không ghi rằng “đã có mọi test lỗi” chỉ vì harness báo bốn case đều đạt. Cần biết mỗi case đang phủ ranh giới nào và những điều chưa được kiểm chứng.
+Do not report "all failure tests exist" simply because the harness passed these four cases. Know which boundary each case covers and what remains untested.
 
-## 9. Chạy harness tại đúng checkout và kiểm tra test thật sự được chọn
+## 9. Running the harness in the right checkout and verifying test selection
 
-Từ root checkout source Argo CD đã chọn đúng phiên bản, dùng môi trường Go và dependency theo yêu cầu repository:
+From the root of an Argo CD source checkout matching your version, using the Go toolchain and dependencies required by that repository, run:
 
 ```bash
 go test -v ./util/lua/
 ```
 
-Đây là lệnh được hướng dẫn để kiểm thử các custom health checks trong source Argo CD. Nó không phải lệnh chạy từ thư mục repository ứng dụng bất kỳ. [Testing custom health checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#way-2-contribute-a-custom-health-check).
+This is the documented command to test custom health checks in Argo CD source. It is not run from an arbitrary application repository directory. [Testing custom health checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#way-2-contribute-a-custom-health-check).
 
-Ở mốc v3.6.3, harness TestLuaHealthScript đọc thư mục customizations và so kết quả với health_test.yaml. Có thể dùng bộ lọc Go test phù hợp nếu muốn tập trung, nhưng phải kiểm tra output có subtest của demo.example.com/Widget và đúng bốn fixture. [Test harness v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/util/lua/health_test.go).
+At baseline v3.6.3, `TestLuaHealthScript` reads the customizations directory and compares outputs against `health_test.yaml`. You can use an appropriate Go test filter to focus, but verify output contains subtests for `demo.example.com/Widget` and all four fixtures. [Test harness v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/util/lua/health_test.go).
 
-Một lệnh thành công mà báo không có test phù hợp không chứng minh rule đạt. Cũng không chấp nhận test đang đọc một health.lua bundled khác với script bạn định đưa vào argocd-cm.
+A passing command reporting no matching tests does not prove the rule passed. Nor is a test valid if it reads a bundled `health.lua` different from the script you plan to put into `argocd-cm`.
 
-Lưu phiên bản source, script và kết quả test để người review tái hiện. Bài mô tả quy trình; việc tạo tài liệu này không đồng nghĩa đã chạy các test trên một controller của bạn.
+Record the source version, script, and test output so reviewers can reproduce it. This lesson describes the process; creating this document does not imply tests were executed against your controller.
 
-## 10. Kiểm tra sandbox runtime riêng với test fixture
+## 10. Check the runtime sandbox separately from fixture tests
 
-Một khác biệt quan trọng ở harness minh họa v3.6.3: VM trong test fixture được khởi tạo với UseOpenLibs=true. Trong runtime Argo CD, khả năng mở thư viện phụ thuộc cấu hình và mặc định không giống một môi trường Lua tùy ý.
+An important difference in the illustrative v3.6.3 harness: the VM in fixture tests is initialized with `UseOpenLibs=true`. In Argo CD's live runtime, library access depends on configuration and by default differs from an unrestricted Lua environment.
 
-Vì vậy, test đạt trong harness chưa tự chứng minh script không phụ thuộc một thư viện bị tắt khi cài vào hệ thống. Nếu script dùng thư viện bổ sung, cần kiểm thử điều kiện VM tương đương hoặc xác minh ở môi trường Argo CD thử nghiệm. [Lua runtime và health overrides](https://github.com/argoproj/argo-cd/blob/v3.6.3/util/lua/lua.go).
+Therefore, passing in the test harness does not automatically prove a script avoids libraries disabled in production. If a script uses extra libraries, test under matching VM constraints or verify in a staging Argo CD environment. [Lua runtime and health overrides](https://github.com/argoproj/argo-cd/blob/v3.6.3/util/lua/lua.go).
 
-Ví dụ bài chỉ dùng các thao tác cơ bản như type, ipairs và truy cập field. Không cần gọi shell, mạng hoặc đồng hồ để tính health.
+This lesson's example uses only basic operations such as `type`, `ipairs`, and field access. Calculating health requires no shell, network, or clock calls.
 
-Chỉ chạy một Lua interpreter trên laptop cũng không xác nhận cách Argo CD truyền obj, validate kết quả hoặc chọn script. Khi test lệch runtime, đọc khác biệt cụ thể thay vì mở thư viện rộng để làm mất lỗi chưa hiểu.
+Running a local Lua interpreter on a laptop also fails to validate how Argo CD passes `obj`, validates outputs, or selects scripts. When runtime diverges from tests, inspect the concrete difference instead of opening libraries broadly to hide poorly understood errors.
 
-## 11. Test khả năng chống báo khỏe sai bằng biến thể nhỏ
+## 11. Testing false-positive resistance via small mutations
 
-Từ fixture Healthy, thay đúng một điều kiện mỗi lượt:
+Starting from the Healthy fixture, change exactly one condition per run:
 
-| Biến thể | Điều muốn chứng minh |
+| Mutation | What it proves |
 | --- | --- |
-| generation tăng, status chưa đổi | Ready cũ không được chấp nhận |
-| Chỉ condition Ready còn generation cũ | Top-level status mới chưa đủ |
-| Ready status thành boolean true | Không nhầm dữ liệu sai schema với chuỗi True |
-| Thêm Failed=True hiện tại | Lỗi thắng một Ready mâu thuẫn |
-| Thêm Reconciling=True hiện tại | Không báo hoàn tất khi còn xử lý theo hợp đồng |
-| Đảo vị trí Ready/Failed | Không phụ thuộc thứ tự list |
-| Nhân đôi Ready hiện tại | Không chọn tùy tiện một condition trùng |
-| Thêm deletionTimestamp | Tình trạng xóa không thành Healthy |
+| Increment generation without updating status | Stale Ready is rejected |
+| Only Ready condition keeps old generation | Top-level status freshness alone is insufficient |
+| Change Ready status to boolean `true` | Schema violation is not confused with string `"True"` |
+| Add current `Failed=True` | Failure beats a conflicting Ready |
+| Add current `Reconciling=True` | Does not report done while still reconciling per contract |
+| Swap Ready/Failed order | Independent of list order |
+| Duplicate current Ready | Does not arbitrarily choose among duplicate conditions |
+| Add `deletionTimestamp` | Terminating state does not become Healthy |
 
-Một cách kiểm chứng test có giá trị là thử bỏ điều kiện generation hoặc đổi mặc định thành Healthy trong một bản thử riêng rồi xác nhận test âm tính bắt được lỗi. Không đưa phiên bản cố tình sai vào cấu hình triển khai.
+A worthwhile way to verify test quality is temporarily removing the generation check or switching the default to Healthy in a separate scratch test and confirming negative tests catch the bug. Never put an intentionally broken version into deployment config.
 
-Test nên bảo vệ yêu cầu, không chỉ sao lại từng nhánh implementation. Nếu script và expected đều được suy từ cùng một giả định sai về operator, nhiều test vẫn có thể cùng sai; cần hợp đồng/controller và fixture thật làm đối chứng.
+Tests should guard requirements rather than merely mirroring implementation branches. If both script and expected outputs derive from the same wrong assumption about an operator, many tests can still pass together wrongly; anchor against the real controller contract and live fixtures.
 
-## 12. Kiểm thử chuyển trạng thái theo thời gian
+## 12. Testing state transitions over time
 
-Fixture độc lập kiểm tra snapshot. Một chuỗi trạng thái còn giúp thấy lần triển khai mới không được giữ Healthy từ bản trước:
+Independent fixtures test single snapshots. A state sequence also confirms a new rollout cannot inherit Healthy from the prior revision:
 
 ```text
-Generation 8: Ready hiện tại                    → Healthy
-Spec đổi sang generation 9, status còn ở 8      → Progressing
-Generation 9 đang reconcile                    → Progressing
-Generation 9 có Failed=True                    → Degraded
-Generation 9 được xử lý lại và Ready phù hợp    → Healthy
+Generation 8: current Ready                     → Healthy
+Spec moves to generation 9, status still at 8   → Progressing
+Generation 9 reconciling                        → Progressing
+Generation 9 has Failed=True                    → Degraded
+Generation 9 reprocessed and properly Ready     → Healthy
 ```
 
-Thứ tự này là tình huống bài để xây test, không phải khẳng định mọi controller tự retry hoặc hồi phục theo cùng cách. API thật có thể có condition/phase khác cần phản ánh.
+This sequence is a lesson scenario for building tests, not a claim that every controller auto-retries or recovers identically. Real APIs may have other conditions or phases to model.
 
-Kiểm tra cả trường hợp lỗi cũ còn trong status nhưng condition hiện tại đã thay. Không để một condition cũ mãi chặn hồi phục nếu hợp đồng nói nó không còn hiệu lực; cũng không bỏ qua lỗi hiện tại vì condition Ready cũ xuất hiện trước.
+Also test when an old failure remains in status while current conditions have moved on. Do not let a stale error block recovery forever if the contract says it no longer applies; conversely, do not ignore a current error because an earlier stale Ready appeared first.
 
-Nếu controller không cung cấp dữ liệu đủ phân biệt thế hệ, health script không tự truy vấn mọi tài nguyên con để bù. Cần cải thiện hợp đồng status hoặc nêu rõ giới hạn tín hiệu mà rule có thể xác nhận.
+If a controller lacks fields to distinguish generations, a health script cannot query arbitrary child resources to compensate. Either improve the status contract or document the limits of what the rule can confirm.
 
-## 13. Cài đúng rule và xác minh bên nhận cấu hình
+## 13. Installing the rule cleanly and verifying the receiver
 
-Với kind giả định của bài, key cấu hình có dạng:
+For the lesson's hypothetical kind, the configuration key takes the form:
 
 ```yaml
 data:
   resource.customizations.health.demo.example.com_Widget: |
-    # Nội dung health.lua đã được kiểm thử
+    # Tested health.lua contents
 ```
 
-Comment là chỗ minh họa, không phải một script đầy đủ để apply. Khi cài thật, nội dung phải chính xác là phiên bản đã review/test; giữ mọi cấu hình argocd-cm hiện có và sửa tại nguồn sở hữu như Helm values, Operator hoặc Git self-management.
+The comment is a placeholder, not a complete script to apply. In real installation, the content must match the reviewed/tested version verbatim; preserve all existing `argocd-cm` configuration and edit at the authoritative source such as Helm values, Operator CR, or self-managed Git manifests.
 
-Kiểm tra group/kind, case và pattern. Không dùng một wildcard toàn bộ API group nếu test chỉ chứng minh logic của một kind. Cũng xác minh có customization khác hoặc bundled check nào đang được chọn/thay thế.
+Verify group/kind, casing, and pattern. Do not apply a wildcard across an entire API group if tests only cover one kind. Also verify whether other customizations or bundled checks are selected or overridden.
 
-Không cần cài CRD Widget giả vào môi trường thật để hoàn thành bài fixture. Đối với kiểm tra tích hợp, dùng CR/operator có thật trong lab, hợp đồng đúng và rule được thiết kế riêng cho nó.
+You do not need to install a fake Widget CRD into a real cluster to complete the fixture exercise. For integration checks, use a real CR/operator in the lab with an accurate contract and a rule tailored to it.
 
-## 14. Kiểm tra tích hợp trên Application thử nghiệm
+## 14. Integration checks on a test Application
 
-Sau khi rule thật được cài trong môi trường kiểm tra đã chuẩn bị, dùng Application/resource có thật để quan sát:
+Once a real rule is installed in a prepared test environment, use an actual Application/resource to observe:
 
 ```bash
 argocd app get health-rule-lab --refresh
@@ -383,48 +383,48 @@ argocd app get health-rule-lab -o tree=detailed
 argocd app get health-rule-lab --show-operation
 ```
 
-Đọc cả live resource với status/conditions và log lỗi health nếu có. Kiểm tra những điểm không thuộc phạm vi fixture đơn thuần:
+Read both the live resource with status/conditions and any health error logs. Check aspects outside unit fixtures:
 
-- Rule chính xác đã được nạp/chọn cho resource chưa?
-- Snapshot runtime có đúng schema và kiểu dữ liệu đã test không?
-- Thay đổi spec có làm health chờ generation mới như thiết kế không?
-- Resource có tham gia tổng hợp Application hay bị ignore/hook/ngoại lệ liên quan?
-- Một resource khác có đang quyết định trạng thái tổng thể không?
+- Was the right rule loaded and selected for the resource?
+- Does the runtime snapshot match the schema and types tested?
+- Does a spec change make health wait for the new generation as designed?
+- Does the resource participate in Application aggregation, or is it affected by ignore/hook/exception rules?
+- Is another resource determining overall Application health?
 
-Raw Lua trả Healthy chưa chắc đồng nghĩa lớp health engine cuối cùng giữ nguyên kết quả trong mọi tình huống, ví dụ xử lý resource đang xóa. Đọc message và cơ chế phiên bản thật để giải thích kết quả cuối.
+Raw Lua returning Healthy does not guarantee the outer health engine keeps that result in every situation, such as terminating resources. Read messages and actual version behavior to explain final results.
 
-Không sửa status thủ công trên CR production để tạo fixture. Quan sát một luồng lab được kiểm soát hoặc dùng dữ liệu thu thập đã bảo vệ.
+Do not manually patch status on production CRs to manufacture fixtures. Observe a controlled lab flow or use sanitized captured data.
 
-## 15. Health đạt vẫn cần một giới hạn kết luận
+## 15. Even passing health checks need scoped conclusions
 
-Một test suite đạt cho biết script cho kết quả kỳ vọng trên những đầu vào đã kiểm tra. Nó chưa chứng minh controller luôn cập nhật status đúng, ứng dụng phục vụ request hoặc mọi dữ liệu đã an toàn.
+A passing test suite means the script yields expected results on tested inputs. It does not prove the controller always updates status correctly, the app serves requests, or data is safe.
 
-Báo cáo thay đổi nên nêu:
+A change report should state:
 
 ```text
-Hợp đồng API và phiên bản controller được hỗ trợ
-Điều kiện cần để báo Healthy và các trạng thái còn lại
-Fixture thật/tổng hợp, nguồn và những ca âm tính đã kiểm tra
-Kết quả harness và điều kiện sandbox/runtime
-Phạm vi group/kind của cấu hình được cài
-Bằng chứng tích hợp và giới hạn còn lại
-Cách khôi phục customization cũ nếu tín hiệu sai
+Supported API contract and controller versions
+Criteria required for Healthy and remaining statuses
+Real/synthetic fixtures, sources, and negative cases tested
+Harness results and sandbox/runtime conditions
+Group/kind scope of installed configuration
+Integration evidence and remaining limitations
+How to revert to prior customization if signals misbehave
 ```
 
-Khi nâng operator/CRD/Argo CD, chạy lại fixture và xem schema/semantics có đổi không. Một field được rename hoặc manager đổi cách ghi observedGeneration có thể làm rule cũ chờ mãi hoặc báo khỏe sai.
+When upgrading the operator, CRD, or Argo CD, rerun fixtures and check whether schemas or semantics changed. A renamed field or a manager changing how `observedGeneration` is written can make an old rule stall forever or emit false positives.
 
-Không giải quyết một test đỏ bằng cách đổi expected thành Healthy chỉ vì muốn pipeline đi tiếp. Hỏi lại dữ liệu nào chứng minh resource đã đạt hợp đồng và thêm bằng chứng cần thiết.
+Do not fix a red test by flipping expected status to Healthy just to unblock a pipeline. Ask which data proves the resource satisfied the contract and collect the required evidence.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-Một rule trả Healthy ngay khi gặp condition Ready=True. Test duy nhất dùng generation 1 với Ready=True. Khi spec lên generation 2, controller còn ghi status cũ nhưng pipeline đã nhận Healthy. Một người đề nghị thêm default Healthy để tránh lỗi khi status chưa có.
+A rule returns Healthy as soon as it sees `Ready=True`. The sole test uses generation 1 with `Ready=True`. When spec increments to generation 2, the controller still holds old status, yet the pipeline receives Healthy. Someone proposes defaulting to Healthy to avoid errors when status is absent.
 
-Hãy đề xuất:
+Propose:
 
-1. Hợp đồng generation/conditions nào phải được xác minh với controller?
-2. Những fixture âm tính nào bắt được lỗi Ready cũ và thiếu status?
-3. Vì sao thứ tự conditions không nên quyết định nguồn lỗi hay Ready thắng?
-4. Harness đạt còn cần kiểm tra sandbox/cấu hình runtime nào?
-5. Bằng chứng tích hợp và kiểm tra chức năng nào còn cần trước khi dùng health làm cổng release?
+1. Which generation/conditions contract must be verified with the controller?
+2. Which negative fixtures catch stale Ready and missing status bugs?
+3. Why should condition ordering never decide whether failure or Ready wins?
+4. Beyond passing the harness, what sandbox/runtime settings need checking?
+5. What integration evidence and functional checks are still required before using health as a release gate?
 
-Hoàn thành bài khi bạn chứng minh được **rule chấp nhận Healthy chỉ với dữ liệu đủ điều kiện, từ chối những tình huống chưa rõ/lỗi và hoạt động đúng ở runtime đã chọn**. Health tùy chỉnh khi đó là một tín hiệu được kiểm thử, thay vì một điều kiện thuận tiện làm hệ thống báo xanh.
+You complete this lesson when you demonstrate **a rule that accepts Healthy only on qualifying data, rejects unclear or failing states, and runs properly in the target runtime**. Custom health then serves as a tested signal rather than a convenient green checkmark.

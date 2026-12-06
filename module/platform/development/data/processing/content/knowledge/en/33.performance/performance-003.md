@@ -1,389 +1,389 @@
-# Khoanh vùng nút thắt CPU, bộ nhớ, I/O và mạng
+# Isolating CPU, Memory, I/O, and Network Bottlenecks
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **triệu chứng hiệu năng** với **tài nguyên hoặc công đoạn thực sự giới hạn thông lượng** của pipeline.
-2. Thiết lập phép đo có thể lặp lại cho thông lượng, độ trễ, hàng đợi, CPU, bộ nhớ, GC, I/O và mạng.
-3. Khoanh vùng công đoạn chậm trong luồng chuẩn hóa, lọc, biến đổi, join, gom nhóm, tổng hợp và xuất bản dữ liệu.
-4. Diễn giải bằng chứng từ Java Flight Recorder (JFR), thread dump, số liệu JVM và hệ điều hành mà không nhầm “thời gian chờ” với “thời gian tính toán”.
-5. Thiết kế phép thử thay đổi **một biến tại một thời điểm**, chứng minh nút thắt đã dịch chuyển và kiểm tra tính đúng đắn của kết quả sau tối ưu.
-6. Áp dụng cách chẩn đoán cho Java Collections và Stream API, rồi mở rộng sang batch, streaming và xử lý phân tán.
+1. Distinguish **performance symptoms** from the **resource or stage actually limiting pipeline throughput**.
+2. Establish repeatable measurements for throughput, latency, queues, CPU, memory, GC, I/O, and network.
+3. Isolate slow stages across normalization, filtering, transformation, joining, grouping, aggregation, and data publication.
+4. Interpret evidence from Java Flight Recorder (JFR), thread dumps, JVM metrics, and OS metrics without confusing "wait time" with "compute time."
+5. Design experiments changing **one variable at a time**, prove the bottleneck shifted, and verify result correctness after optimization.
+6. Apply this diagnostic approach to Java Collections and the Stream API, then extend it to batch, streaming, and distributed processing.
 
-## 1. Vấn đề thực tế: pipeline chậm chưa chắc vì CPU
+## 1. The real-world problem: a slow pipeline is not necessarily CPU-bound
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa kiểu, lọc và loại trùng, join với thông tin tham chiếu, nhóm/tổng hợp bằng Java Collections hoặc Stream API, rồi ghi kết quả. Khi độ trễ tăng, dễ kết luận ngay rằng “Java chậm” và thử tăng số thread, thêm `parallelStream()` hoặc nâng bộ nhớ JVM. Những điều chỉnh này đôi khi không có tác dụng, thậm chí làm hàng đợi, retry và áp lực GC lớn hơn.
+In the **DATA_PROCESSING** module, a pipeline may read data, normalize types, filter and deduplicate, join with reference data, group/aggregate using Java Collections or the Stream API, and write results. When latency rises, it is tempting to immediately conclude "Java is slow" and try adding threads, switching to `parallelStream()`, or increasing JVM memory. Those adjustments sometimes have no effect and can even worsen queues, retries, and GC pressure.
 
-Giả sử pipeline nhận 8.000 sự kiện/giây nhưng chỉ công bố được 4.500 sự kiện/giây. Có ít nhất bốn giả thuyết khác nhau:
+Suppose a pipeline receives 8,000 events/second yet publishes only 4,500 events/second. There are at least four different hypotheses:
 
-- **CPU:** bước phân tích JSON, regex, chuẩn hóa thời gian hoặc phép biến đổi sử dụng hết năng lực tính toán hiện có.
-- **Bộ nhớ:** tốc độ cấp phát lớn, nhiều đối tượng sống lâu, GC hoặc paging làm giảm thời gian xử lý hữu ích.
-- **I/O lưu trữ:** đọc file, truy vấn cơ sở dữ liệu, ghi batch hoặc `fsync` khiến công đoạn chờ lâu.
-- **Mạng:** dịch vụ enrichment, kết nối tới broker/sink, DNS, TCP hoặc giới hạn kết nối làm request chậm.
+- **CPU:** JSON parsing, regex matching, timestamp normalization, or transformation operations consume all available compute capacity.
+- **Memory:** high allocation rate, many long-lived objects, GC, or paging reduce useful processing time.
+- **Storage I/O:** file reads, database queries, batch writes, or `fsync` keep a stage waiting.
+- **Network:** enrichment services, broker/sink connections, DNS, TCP, or connection limits slow down requests.
 
-Các giả thuyết có thể đồng thời đúng. **Nút thắt** là giới hạn đang chi phối kết quả ở tải và cấu hình hiện tại. Tài nguyên có mức sử dụng cao chỉ là một dấu hiệu; cần nối dấu hiệu đó với hàng đợi, thời gian chờ và năng lực hoàn tất của công đoạn.
+Multiple hypotheses can be true simultaneously. The **bottleneck** is the constraint dominating results under the current load and configuration. High utilization of a resource is only a clue; you must link that clue to queue buildup, wait time, and stage completion capacity.
 
-### 1.1. Bốn khái niệm cần tách biệt
+### 1.1. Four concepts to keep separate
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Triệu chứng** | Điều người dùng/hệ thống nhận thấy | `p99` độ trễ tăng lên 3 giây. |
-| **Chỉ báo** | Số đo cho thấy điểm bất thường | Hàng đợi trước bước join tăng liên tục. |
-| **Giả thuyết** | Nguyên nhân cần kiểm chứng | Pool kết nối tới kho tham chiếu bị bão hòa. |
-| **Nút thắt đã xác nhận** | Tăng khả năng phục vụ tại đây làm cải thiện chỉ tiêu đích dưới phép thử có kiểm soát | Batching 100 khóa/lượt giảm số request và làm hàng đợi ngừng tăng. |
+| **Symptom** | What users or systems observe | `p99` latency climbs to 3 seconds. |
+| **Indicator** | Measurement pointing to an anomaly | The queue before the join step grows continuously. |
+| **Hypothesis** | Cause to be verified | The connection pool to the reference store is saturated. |
+| **Confirmed bottleneck** | Increasing service capacity here improves target metrics under controlled testing | Batching 100 keys per call reduces requests and stops queue growth. |
 
-Không đồng nhất “stage có thời gian lớn nhất” với “stage giới hạn thông lượng” khi các stage chạy song song hoặc chồng lấp. Phải quan sát **mức sử dụng năng lực, nhịp nhập/xuất và sự hình thành hàng đợi** theo cùng khoảng thời gian.
+Do not equate "the stage with the longest duration" with "the throughput-limiting stage" when stages run in parallel or overlap. Observe **capacity utilization, input/output rates, and queue formation** over the same time window.
 
-## 2. Phác họa đường đi và ranh giới đo
+## 2. Sketching the data path and measurement boundaries
 
-Một sơ đồ tối thiểu giúp định vị nơi phát sinh hàng đợi:
+A minimal diagram helps pinpoint where queues form:
 
 ```text
-                  nguồn dữ liệu
+                  data source
                        |
                        v
-           [đọc / giải mã]          (CPU + file/network I/O)
+           [read / decode]           (CPU + file/network I/O)
                        | q1
                        v
-           [chuẩn hóa / lọc]        (CPU + cấp phát bộ nhớ)
+           [normalize / filter]      (CPU + memory allocation)
                        | q2
                        v
-           [khử trùng / join]       (CPU + state + database/network)
+           [dedup / join]            (CPU + state + database/network)
                        | q3
                        v
-           [gom nhóm / tổng hợp]    (CPU + heap + state)
+           [group / aggregate]       (CPU + heap + state)
                        | q4
                        v
-           [batch ghi / xuất bản]   (file/network I/O + ACK/commit)
+           [batch write / publish]   (file/network I/O + ACK/commit)
                        |
                        v
-                     đích
+                    destination
 ```
 
-`q1`–`q4` tượng trưng cho hàng đợi hoặc ranh giới bàn giao; không phải pipeline nào cũng có hàng đợi thật giữa mọi bước. Với `stream().map(...).filter(...).collect(...)` chạy tuần tự, các phép toán trung gian thường được thực hiện *lazy* và hợp nhất trong một lần duyệt; cần tự đặt mốc đo hoặc tách workload khi muốn đo chi phí của từng biến đổi.
+`q1`–`q4` represent queues or handoff boundaries; not every pipeline has an explicit queue between every step. With sequential `stream().map(...).filter(...).collect(...)`, intermediate operations are typically *lazy* and fused into a single pass; you must place timers yourself or split workloads when measuring individual transformation costs.
 
-Ở mỗi ranh giới nên thống nhất:
+At each boundary, agree on:
 
-- **Input:** số bản ghi, số byte, lô/partition/cửa sổ, phiên bản schema.
-- **Output:** accepted, filtered, rejected, duplicate, số bản ghi được commit; định nghĩa đơn vị đếm.
-- **Thời gian:** thời gian xếp hàng, thời gian xử lý công đoạn, thời gian chờ I/O, thời gian từ nguồn đến kết quả.
-- **Tài nguyên:** CPU core/quota, heap và GC, RSS/native memory, đọc/ghi file, network RTT/throughput, số kết nối.
-- **Trạng thái:** queue depth, in-flight requests, retry, checkpoint age, watermark lag, số key đang giữ.
-- **Tính đúng:** đối soát số lượng, khóa, tổng theo nhóm và chính sách khử trùng/idempotency.
+- **Input:** record count, byte count, batch/partition/window, schema version.
+- **Output:** accepted, filtered, rejected, duplicate, committed record counts; defined counting unit.
+- **Time:** queue wait time, stage service time, I/O wait time, source-to-result time.
+- **Resources:** CPU cores/quota, heap and GC, RSS/native memory, file reads/writes, network RTT/throughput, connection counts.
+- **State:** queue depth, in-flight requests, retries, checkpoint age, watermark lag, number of held keys.
+- **Correctness:** reconciling counts, keys, group totals, and deduplication/idempotency policies.
 
-Nếu mỗi stage biến đổi số lượng bản ghi, **thông lượng đầu vào và thông lượng đầu ra cần được ghi riêng**. Bước lọc có thể nhận 10.000 bản ghi/giây và chỉ xuất 2.000 bản ghi/giây mà vẫn hoạt động hoàn toàn đúng.
+When a stage changes record counts, **input throughput and output throughput must be recorded separately**. A filter stage may receive 10,000 records/second and output only 2,000 records/second while working completely correctly.
 
-## 3. Chọn chỉ tiêu đích trước khi tối ưu
+## 3. Choosing target metrics before optimizing
 
-### 3.1. Throughput, latency và độ trễ backlog
+### 3.1. Throughput, latency, and backlog delay
 
-- **Throughput đầu vào:** bản ghi hoặc byte đọc được mỗi giây, thường ghi kèm `source`.
-- **Throughput đầu ra:** bản ghi/nhóm/lô được công bố thành công mỗi giây, không tính retry như kết quả mới.
-- **Latency công đoạn:** thời gian từ lúc bắt đầu đến lúc hoàn tất stage; có thể gồm cả chờ I/O.
-- **Queueing delay:** thời gian nằm trong hàng đợi trước khi được một worker nhận xử lý.
-- **End-to-end latency:** thời gian từ một mốc nguồn xác định (ví dụ ingest) đến lúc đích commit. Cần ghi rõ đó là event-time-to-commit hay ingest-time-to-commit.
-- **Lag/backlog:** phần công việc chưa hoàn tất; hữu ích với streaming và batch job có lịch chạy.
+- **Input throughput:** records or bytes read per second, usually tagged with `source`.
+- **Output throughput:** records/groups/batches successfully published per second, without counting retries as new results.
+- **Stage latency:** time from stage start to stage completion; may include I/O waits.
+- **Queueing delay:** time spent in a queue before a worker picks up the work.
+- **End-to-end latency:** time from a defined source milestone (e.g., ingest) until target commit. Specify whether it is event-time-to-commit or ingest-time-to-commit.
+- **Lag/backlog:** unfinished work; useful for streaming and scheduled batch jobs.
 
-Không lấy trung bình làm đại diện cho đuôi độ trễ. Cần xem ít nhất `p50`, `p95`, `p99`, tỷ lệ timeout và độ lớn mẫu; `p99` chỉ có ý nghĩa khi số quan sát đủ nhiều và cách đo không làm rơi các request thất bại.
+Do not use averages to represent tail latency. Inspect at least `p50`, `p95`, `p99`, timeout rate, and sample size; `p99` is meaningful only when observations are numerous enough and failed requests are not dropped from measurement.
 
-Ví dụ mục tiêu được đội vận hành thống nhất:
+Example target agreed upon by an operations team:
 
 ```text
-Nguồn:          8.000 sự kiện/giây (bao gồm cả bản ghi lỗi)
-Đầu ra:         >= 7.800 quyết định xử lý/giây (accepted + rejected)
-p99 ingest->ACK: < 800 ms ở tải đã cam kết
-Backlog:        không tăng liên tục sau giai đoạn khởi động
-Đúng đắn:       đủ số đếm, không ghi trùng, tổng và khóa đúng
+Source:           8,000 events/second (including malformed records)
+Output:           >= 7,800 processing decisions/second (accepted + rejected)
+p99 ingest->ACK:  < 800 ms at committed load
+Backlog:          no sustained growth after warm-up phase
+Correctness:      exact counts, no duplicate writes, accurate totals and keys
 ```
 
-Các ngưỡng này chỉ để minh họa. **SLO cần đo trên cùng môi trường, tải, phiên bản và định nghĩa kết quả**; nếu không, so sánh trước/sau không có giá trị.
+These thresholds are illustrative only. **SLOs must be measured under identical environments, loads, versions, and result definitions**; otherwise, before/after comparisons are invalid.
 
-### 3.2. Công thức định hướng, không thay thế phép đo
+### 3.2. Guiding formulas, not replacements for measurement
 
-Với hệ thống đủ ổn định, định luật Little cho quan hệ xấp xỉ:
+In a sufficiently stable system, Little's Law gives the approximate relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang nằm trong hệ thống, `λ` là tốc độ hoàn tất trung bình và `W` là thời gian trung bình trong hệ thống. Nếu hệ thống có tải đến cao hơn năng lực phục vụ trong thời gian dài, queue sẽ tăng và độ trễ cũng có xu hướng tăng.
+Where `L` is the average number of work items in the system, `λ` is the average completion rate, and `W` is the average time in the system. If incoming load exceeds serving capacity for an extended period, queues grow and latency tends to rise as well.
 
-Ví dụ khi thông lượng ổn định `λ = 1.000 request/s`, thời gian trung bình `W = 0,2 s` thì số request trung bình trong hệ thống khoảng `200`. Công thức này **không xác định trực tiếp nguyên nhân chậm** và không được áp dụng như một đẳng thức tĩnh khi backlog tăng mãi, sample bị mất hoặc dùng sai phạm vi.
+For example, at steady throughput `λ = 1,000 requests/s` and average duration `W = 0.2 s`, average in-system requests are roughly `200`. This formula **does not directly identify the cause of slowness** and must not be applied as a static identity when backlog grows indefinitely, samples are lost, or scopes mismatch.
 
-Với một pipeline tuần tự, thời gian trên đường đi của **một bản ghi** có thể phân rã gần đúng:
+For a sequential pipeline, the path duration of **a single record** can be roughly decomposed as:
 
 \[
 T_{e2e} \approx T_{queue} + T_{CPU} + T_{I/O-wait} + T_{network-wait} + T_{commit}
 \]
 
-Phân rã chỉ để nhận diện các nhóm thời gian. Với pipeline đa luồng, async hoặc nhiều nhánh xử lý song song, tổng thời gian của mọi stage **không bằng** thời gian e2e; một phần thời gian trùng nhau. Hãy đo critical path hoặc trace theo bản ghi/lô.
+This decomposition only identifies time categories. In multithreaded, async, or parallel-branch pipelines, the sum of all stage durations **does not equal** e2e time; intervals overlap. Measure the critical path or trace per record/batch.
 
-## 4. Ma trận nhận diện CPU, bộ nhớ, I/O và mạng
+## 4. Diagnostic matrix for CPU, memory, I/O, and network
 
-| Giới hạn nghi vấn | Dấu hiệu hỗ trợ | Phép đo/xác nhận | Cách hiểu sai thường gặp |
+| Suspected limit | Supporting signs | Measurement / confirmation | Common misconceptions |
 | --- | --- | --- | --- |
-| **CPU** | CPU tiến sát quota/khả năng cấp phát, run queue tăng; JFR có nhiều execution samples ở parse/regex/aggregation. | CPU time/thread, JFR CPU profile, throughput theo số core, CPU throttling. | Tổng CPU thấp nghĩa là không có thread nào bị nghẽn CPU: có thể chỉ một core nóng. |
-| **Heap/GC** | Allocation rate cao, GC pause hoặc GC CPU lớn, old-gen tăng, throughput giảm theo thời gian. | JFR allocation/GC, heap usage after GC, GC logs, live-set, số đối tượng, RSS. | Heap dùng nhiều là memory leak; cache hoạt động bình thường cũng dùng nhiều heap. |
-| **Native memory/paging** | RSS cao dù heap nhỏ, page fault/swap, direct buffers, thread stacks hoặc metaspace lớn. | RSS/cgroup, Native Memory Tracking nếu đã bật, direct buffer metrics, swap. | Chỉ tăng `-Xmx` là giải quyết mọi lỗi OOM. |
-| **I/O lưu trữ** | Thời gian đọc/ghi hoặc fsync cao, throughput disk chạm ngưỡng, nhiều task chờ DB/file. | Latency I/O, số byte, IOPS, `iostat`, JFR FileRead/FileWrite, pool DB. | CPU `iowait` cao tự nó chứng minh disk của tiến trình Java là nút thắt. |
-| **Mạng/dịch vụ ngoài** | Socket read/connect chậm, timeout/retry tăng, connection pool bão hòa, RTT hoặc retransmit tăng. | JFR SocketRead/SocketWrite, tracing RPC, pool, network bytes, RTT, status code. | Network interface chưa đầy băng thông nên dịch vụ ngoài không thể chậm. |
+| **CPU** | CPU nears quota/allocation limit, run queue grows; JFR shows many execution samples in parse/regex/aggregation. | CPU time/thread, JFR CPU profile, throughput vs. core count, CPU throttling. | Low total CPU means no thread is CPU-bound: a single core might be hot. |
+| **Heap/GC** | High allocation rate, long GC pauses or high GC CPU, old-gen grows, throughput degrades over time. | JFR allocation/GC, heap usage after GC, GC logs, live-set, object counts, RSS. | High heap usage equals a memory leak; healthy caches also use substantial heap. |
+| **Native memory/paging** | High RSS despite small heap, page faults/swap, large direct buffers, thread stacks, or metaspace. | RSS/cgroup, Native Memory Tracking if enabled, direct buffer metrics, swap. | Simply raising `-Xmx` fixes every OOM error. |
+| **Storage I/O** | High read/write or fsync duration, disk throughput hits limit, many tasks waiting on DB/files. | I/O latency, byte counts, IOPS, `iostat`, JFR FileRead/FileWrite, DB pool. | High CPU `iowait` by itself proves the Java process's disk is the bottleneck. |
+| **Network/external services** | Slow socket read/connect, rising timeouts/retries, saturated connection pool, rising RTT or retransmits. | JFR SocketRead/SocketWrite, RPC tracing, pool metrics, network bytes, RTT, status codes. | Because the NIC bandwidth isn't full, an external service cannot be slow. |
 
-Một số tài nguyên liên quan chặt chẽ: trả JSON lớn làm **mạng**, **cấp phát**, **GC** và **CPU parse** cùng tăng. Cần đo theo request/bản ghi và thử từng giả thuyết.
+Several resources are tightly coupled: returning large JSON payloads increases **network**, **allocation**, **GC**, and **CPU parsing** together. Measure per request/record and test each hypothesis.
 
-### 4.1. Dấu hiệu quan sát khác bằng chứng nhân quả
+### 4.1. Observational signals vs. causal evidence
 
-Một thread `WAITING` có thể đang đợi công việc mới, khóa, `Future` hoặc mạng; không mặc định đó là nút thắt. Một thread `RUNNABLE` trong thread dump cũng không đảm bảo đang tiêu thụ CPU vì có thể ở lời gọi native. Tập hợp **CPU samples + wall-clock waits + queue + lưu lượng** mới cho nhận định vững hơn.
+A `WAITING` thread may be waiting for new work, a lock, a `Future`, or the network; do not assume it is the bottleneck. A `RUNNABLE` thread in a thread dump is likewise not guaranteed to be burning CPU, as it may be blocked inside a native call. Combining **CPU samples + wall-clock waits + queues + traffic volume** yields far stronger conclusions.
 
-## 5. Quy trình khoanh vùng theo từng vòng thực nghiệm
+## 5. Iterative isolation workflow
 
-### Bước 1. Cố định mục tiêu và điều kiện thử
+### Step 1. Fix targets and test conditions
 
-Ghi phiên bản ứng dụng và JDK, cấu hình heap/GC, số worker, CPU quota, dataset, dữ liệu tham chiếu, mức concurrency, batch size, cấu hình sink và môi trường mạng.
+Record application and JDK versions, heap/GC settings, worker count, CPU quota, dataset, reference data, concurrency level, batch size, sink settings, and network environment.
 
-- Có giai đoạn khởi động đủ để JIT, connection pool và cache ổn định nếu định đo trạng thái chạy lâu.
-- Có lần đo cold-start riêng nếu khởi động nhanh là yêu cầu.
-- Tải thử phản ánh phân phối thực: tỷ lệ bản ghi sai, trùng khóa, hot key, kích thước payload và tỷ lệ join miss.
-- Ghi cả tỷ lệ lỗi và timeout; bỏ các request lỗi khỏi phép đo sẽ làm latency trông đẹp giả.
+- Include a warm-up phase long enough for JIT, connection pools, and caches to stabilize when measuring steady state.
+- Run a separate cold-start measurement if fast startup is a requirement.
+- Test loads must mirror real distributions: malformed record rate, duplicate keys, hot keys, payload sizes, and join miss rate.
+- Record error and timeout rates; excluding failed requests makes latency look artificially good.
 
-### Bước 2. Lập baseline đầu cuối
+### Step 2. Establish an end-to-end baseline
 
-Trong cùng khoảng thời gian, ghi throughput, p50/p95/p99, queue depth, CPU, heap/GC, disk và network. Ghi **input và committed output**. Nếu tải đầu vào thay đổi, dùng đơn vị bản ghi/giây cùng kích thước payload thay vì chỉ so tổng thời gian.
+Over the same time window, record throughput, p50/p95/p99, queue depth, CPU, heap/GC, disk, and network. Record **input and committed output**. If input rate varies, use records/second at fixed payload size rather than comparing only total duration.
 
-### Bước 3. Tìm hàng đợi đang tăng hoặc công đoạn cạn năng lực
+### Step 3. Find growing queues or exhausted stage capacity
 
-Nếu đầu vào của stage lớn hơn đầu ra trong nhiều khoảng thời gian liên tiếp, backlog phía trước stage có thể tăng. Theo dõi hàng đợi **trước và sau** stage để xác định điểm bắt đầu tăng trễ. Với pipeline không có hàng đợi riêng, đo thời gian từng stage và thời gian toàn lô; xem biến động theo kích thước input.
+If a stage's input rate exceeds its output rate over consecutive intervals, backlog ahead of that stage will grow. Monitor queues **before and after** each stage to pinpoint where latency starts rising. For pipelines without separate queues, measure per-stage duration and total batch duration; examine scaling across input sizes.
 
-Kiểm tra CPU có bị giới hạn bởi core/quota, hay worker bị chặn bởi pool kết nối, semaphore, disk hoặc broker. Trong pipeline phân tán, đo per-partition/per-worker để tránh số trung bình che một partition nóng.
+Check whether CPU is constrained by cores/quota, or workers are blocked by connection pools, semaphores, disk, or brokers. In distributed pipelines, measure per-partition/per-worker so averages do not hide one hot partition.
 
-### Bước 4. Dùng bằng chứng cấp thấp theo giả thuyết
+### Step 4. Gather low-level evidence per hypothesis
 
-- Nghi CPU → JFR ExecutionSample, CPU time theo thread, flame graph.
-- Nghi heap/GC → allocation profile, GC logs, retained heap và kích thước cấu trúc dữ liệu.
-- Nghi disk/DB → FileRead/FileWrite, I/O latency histogram, connection pool, truy vấn chậm.
-- Nghi mạng → socket latency, network bytes/RTT, pool chờ kết nối, response từ downstream.
+- Suspected CPU → JFR ExecutionSample, per-thread CPU time, flame graph.
+- Suspected heap/GC → allocation profile, GC logs, retained heap, and data structure sizes.
+- Suspected disk/DB → FileRead/FileWrite, I/O latency histogram, connection pool, slow queries.
+- Suspected network → socket latency, network bytes/RTT, pool wait times, downstream responses.
 
-### Bước 5. Thử một thay đổi có giới hạn
+### Step 5. Test one bounded change
 
-Chẳng hạn: tăng batch size **một mức**, bật cache reference với TTL, thêm index DB, giảm tạo đối tượng tạm, giới hạn số request concurrent, hay thay cấu trúc dữ liệu. Đo lại trong cùng điều kiện. Khi tối ưu một stage, nút thắt có thể chuyển sang stage khác.
+For instance: increase batch size **by one step**, enable a TTL-bounded reference cache, add a DB index, reduce temporary object creation, cap concurrent requests, or swap a data structure. Re-measure under identical conditions. Optimizing one stage may shift the bottleneck to another stage.
 
-### Bước 6. Kiểm tra đúng đắn và khả năng phục hồi
+### Step 6. Verify correctness and resilience
 
-Đảm bảo accepted/filtered/rejected, số nhóm, tổng, tính duy nhất, watermark, số commit, retry và idempotency không đổi ngoài chủ ý nghiệp vụ. Giải pháp “nhanh hơn” nhờ bỏ kiểm tra dữ liệu hoặc ghi thiếu bản ghi không phải tối ưu hợp lệ.
+Ensure accepted/filtered/rejected counts, group counts, totals, uniqueness, watermarks, commit counts, retries, and idempotency do not change unintentionally. Becoming "faster" by skipping data validation or dropping records is not a valid optimization.
 
-## 6. Khoanh vùng nút thắt CPU
+## 6. Isolating CPU bottlenecks
 
-CPU-bound có nghĩa là **tốc độ hoàn thành bị giới hạn bởi khả năng tính toán sẵn có** dưới tải đang xét.
+CPU-bound means **completion rate is limited by available compute capacity** under the tested load.
 
-### 6.1. Thao tác thường ăn CPU trong DATA_PROCESSING
+### 6.1. Common CPU-heavy operations in DATA_PROCESSING
 
-- Phân tích và chuẩn hóa hàng triệu chuỗi, ngày/giờ, số thập phân, JSON/CSV.
-- Sắp xếp toàn bộ `sorted()` hoặc `distinct()` với số lượng lớn, đặc biệt khi comparator phức tạp.
-- Băm, so sánh khóa trong `HashMap`, `groupingBy`, `toMap`; khóa có `equals/hashCode` tốn kém.
-- Regex áp dụng nhiều lần, nhất là regex có rủi ro backtracking.
-- Nén, mã hóa, ký số, serialization/deserialization cho dữ liệu lớn.
-- Join bằng vòng lặp lồng nhau độ phức tạp gần `O(N×M)` thay vì dùng chỉ mục băm cho quan hệ phù hợp.
-- Tính lại dữ liệu giống nhau, ví dụ parse timestamp hai lần ở hai stage.
+- Parsing and normalizing millions of strings, dates/times, decimals, JSON/CSV.
+- Full sorting with `sorted()` or `distinct()` at large scale, especially with complex comparators.
+- Hashing and key comparison in `HashMap`, `groupingBy`, `toMap`; keys with expensive `equals/hashCode`.
+- Repeated regex evaluation, particularly regexes prone to backtracking.
+- Compression, encryption, signing, serialization/deserialization of large payloads.
+- Nested-loop joins with near `O(N×M)` complexity instead of using a hash index where appropriate.
+- Recomputing identical values, such as parsing the same timestamp twice in two stages.
 
-### 6.2. Bằng chứng cần ghép
+### 6.2. Evidence to correlate
 
-1. Throughput không tăng khi tải vào tăng, CPU theo **quota** đã chạm giới hạn hoặc có một core/thread nóng.
-2. JFR CPU profile cho thấy phần lớn samples tập trung vào một số stack của pipeline.
-3. Ít thời gian chờ kết nối/disk hơn so với thời gian CPU ở critical path.
-4. Cải thiện phép tính nóng làm giảm CPU time mỗi bản ghi và tăng output hợp lệ trong cùng tải.
+1. Throughput stops scaling as input load increases, CPU **quota** is maxed out, or a single core/thread is pegged.
+2. JFR CPU profile shows most samples concentrated in specific pipeline stacks.
+3. Wait time on connections/disk is smaller than CPU time on the critical path.
+4. Improving the hot computation reduces CPU time per record and increases valid output under the same load.
 
-Ví dụ: container được cấp **2 vCPU**; dashboard host hiển thị 15% CPU trên máy 16 core không có nghĩa là ứng dụng rảnh. Cần xem giới hạn CPU cgroup và tỷ lệ bị throttling. Với workload một luồng, dù máy có 32 core, chỉ một luồng tính toán nóng vẫn có thể giới hạn năng lực.
+For example, a container allocated **2 vCPUs**: a host dashboard showing 15% CPU on a 16-core machine does not mean the app is idle. Inspect cgroup CPU limits and throttling rates. For single-threaded workloads, even on a 32-core host, a single hot compute thread can cap capacity.
 
-### 6.3. Tối ưu theo chứng cứ
+### 6.3. Evidence-based optimizations
 
-- Dùng `Map` được xây trước cho join theo khóa khi phù hợp cardinality và bộ nhớ, thay vì quét danh sách tham chiếu cho từng bản ghi.
-- Tránh `sorted()` trên toàn bộ đầu vào khi chỉ cần top-K; dùng cấu trúc bounded heap nếu được phép về nghiệp vụ.
-- Tránh parse/chuyển đổi lặp, cache dữ liệu bất biến có giới hạn; không cache vô thời hạn cho dữ liệu có phiên bản.
-- Xem xét vòng lặp có biến cục bộ và primitive streams khi boxing, lambda allocation hoặc collector thực sự xuất hiện trong profile.
-- Chỉ thử `parallelStream()` khi phép biến đổi độc lập, CPU đủ core, chi phí phân chia đáng kể và kết quả hợp nhất đúng. Parallelism có thể tăng contention, memory và I/O load; không phải nút chữa chung.
+- Use a prebuilt `Map` for key-based joins when cardinality and memory allow, instead of scanning the reference list per record.
+- Avoid `sorted()` over the entire input when only top-K is needed; use a bounded heap if business semantics allow.
+- Avoid redundant parsing/conversions and apply bounded caching for immutable data; never cache versioned data indefinitely.
+- Consider local-variable loops and primitive streams when boxing, lambda allocation, or collectors actually show up in profiles.
+- Try `parallelStream()` only when transformations are independent, sufficient CPU cores exist, split cost is justified, and result merging is correct. Parallelism can raise contention, memory usage, and I/O load; it is not a universal fix.
 
-## 7. Khoanh vùng nút thắt heap, GC và native memory
+## 7. Isolating heap, GC, and native memory bottlenecks
 
-Bộ nhớ có hai vai trò: **dung lượng chứa trạng thái** và **chi phí cấp phát/thu gom**. Heap cao không tự động là lỗi; phải xem heap sau GC, allocation rate, thời gian GC và ảnh hưởng tới thông lượng.
+Memory plays two roles: **state capacity** and **allocation/collection cost**. High heap usage alone is not a bug; inspect heap after GC, allocation rate, GC duration, and throughput impact.
 
-### 7.1. Những điểm gây áp lực bộ nhớ
+### 7.1. Sources of memory pressure
 
-| Cấu trúc/thói quen | Rủi ro |
+| Pattern / construct | Risk |
 | --- | --- |
-| `Files.readAllLines(...)` với file lớn | Toàn bộ dữ liệu và các chuỗi nằm trong heap cùng lúc. |
-| `stream().toList()` qua nhiều stage | Giữ nhiều danh sách trung gian sống đồng thời. |
-| `groupingBy` trên khóa cardinality rất lớn | Bản đồ nhóm lớn, áp lực heap và GC. |
-| `distinct()`/join giữ tất cả key | State tăng theo số lượng khóa khác nhau. |
-| Cache tham chiếu không giới hạn | Giữ bản ghi cũ làm live-set tăng. |
-| Executor queue không giới hạn | Công việc đến nhanh hơn khả năng xử lý, giữ payload trong RAM. |
-| Batch gom quá lớn | Tăng peak heap, payload serialization và retry cost. |
-| Direct buffers, thread stacks, native libraries | RSS tăng ngoài `-Xmx`. |
+| `Files.readAllLines(...)` on large files | Entire file data and strings reside on heap simultaneously. |
+| `stream().toList()` across many stages | Multiple intermediate lists stay live simultaneously. |
+| `groupingBy` on very high-cardinality keys | Huge group maps causing heap and GC pressure. |
+| `distinct()`/joins retaining all keys | State grows with the number of distinct keys. |
+| Unbounded reference caches | Retaining stale entries grows the live set. |
+| Unbounded executor queues | Work arrives faster than it completes, buffering payloads in RAM. |
+| Oversized batches | Raises peak heap, serialization payloads, and retry costs. |
+| Direct buffers, thread stacks, native libraries | RSS grows beyond `-Xmx`. |
 
-### 7.2. Phân biệt allocation pressure với memory leak
+### 7.2. Distinguishing allocation pressure from memory leaks
 
-- **Allocation pressure:** cấp phát đối tượng tạm rất nhiều, sau GC live-set có thể ổn định; CPU/GC vẫn cao.
-- **Live-set lớn hợp lệ:** trạng thái dedup/window hoặc cache thực sự cần thiết; dữ liệu sau GC lớn nhưng tương ứng số khóa và TTL đã công bố.
-- **Memory leak:** live-set/retained objects tăng không giải thích được bởi workload hoặc không giảm sau khi dữ liệu hết vòng đời; cần so sánh ở tải và trạng thái tương đương.
-- **Native memory/RSS:** `-Xmx=2g` không có nghĩa tiến trình chỉ dùng 2 GiB. Còn metaspace, code cache, buffer trực tiếp, thread stacks và vùng native khác.
+- **Allocation pressure:** heavy temporary object creation while post-GC live set stays flat; CPU/GC remains high.
+- **Legitimate large live set:** necessary deduplication/window state or caches; post-GC heap is large yet aligns with key count and configured TTL.
+- **Memory leak:** live set/retained objects grow unexplained by workload or fail to drop after data expires; compare under equivalent load and state.
+- **Native memory/RSS:** `-Xmx=2g` does not mean the process uses only 2 GiB. Metaspace, code cache, direct buffers, thread stacks, and other native regions also count.
 
-Với streaming, kiểm tra TTL, cleanup state, watermark tiến, số cửa sổ đang mở, số key duy nhất và kích thước checkpoint. Nếu watermark dừng, state có thể không được giải phóng dù tốc độ nhận sự kiện không tăng.
+In streaming, check TTLs, state cleanup, watermark progression, open window count, unique keys, and checkpoint size. If watermarks stall, state may stop being evicted even without an input-rate spike.
 
-### 7.3. Kiểm chứng đúng cách
+### 7.3. Verifying properly
 
-Theo dõi heap sau GC, số lượng/lượng dữ liệu trong state, allocation rate theo class/stage, pause distribution và RSS/container limit. Nếu thay `toList()` bằng xử lý từng chunk giảm đỉnh heap nhưng throughput không đổi, đó vẫn là cải thiện quan trọng cho độ ổn định; không nên tự báo rằng CPU đã nhanh hơn.
+Track post-GC heap, state item/byte counts, allocation rate by class/stage, pause distribution, and RSS/container limits. If replacing `toList()` with chunked processing lowers peak heap without changing throughput, that is still an important stability improvement; just do not claim CPU got faster.
 
-Với heap dump, chú ý kích thước, ảnh hưởng lên tiến trình, quyền truy cập vì có thể chứa dữ liệu khách hàng. Trên môi trường production, cân nhắc snapshot có kiểm soát và các công cụ ít xâm lấn trước.
+For heap dumps, watch out for dump size, process freeze impact, and access permissions since dumps can contain customer data. In production, prefer controlled snapshots and lower-overhead tools first.
 
-## 8. Khoanh vùng nút thắt I/O lưu trữ và cơ sở dữ liệu
+## 8. Isolating storage and database I/O bottlenecks
 
-I/O-bound có nghĩa là thời gian hoàn tất bị chi phối bởi **đọc/ghi hoặc chờ hệ thống lưu trữ** hơn là tính toán.
+I/O-bound means completion time is dominated by **reading/writing or waiting on storage** rather than computation.
 
-### 8.1. Những vị trí cần kiểm tra
+### 8.1. Places to check
 
-- Đọc file nhỏ lẻ so với đọc tuần tự theo block; số lần gọi hệ thống và kích thước mỗi lần.
-- Ghi lẻ từng bản ghi so với ghi batch; thời gian `flush`, commit, `fsync` và độ bền mong đợi.
-- Truy vấn N+1 khi enrich từng record; số lượng query và pool connection.
-- Thiếu index hoặc query scan toàn bảng; chờ khóa, transaction, I/O của database.
-- Checkpoint/state snapshot quá lớn và chồng lấp với hoạt động xử lý chính.
-- Mức độ concurrency vượt IOPS/dịch vụ, gây hàng đợi và tăng tail latency.
+- Small random file reads vs. sequential block reads; syscall count and read size.
+- Row-by-row writes vs. batched writes; `flush`, commit, `fsync` durations, and expected durability.
+- N+1 queries when enriching each record; query count and connection pool saturation.
+- Missing indexes or full-table scans; lock waits, transactions, and database I/O.
+- Oversized checkpoints/state snapshots overlapping with main processing.
+- Concurrency exceeding storage IOPS/service limits, causing queueing and tail-latency spikes.
 
-### 8.2. Quan sát
+### 8.2. Observations
 
-| Dấu hiệu | Bằng chứng cần tìm |
+| Symptom | Evidence to seek |
 | --- | --- |
-| Read latency tăng | Histogram read p95/p99, bytes và request size, JFR file read hoặc DB trace. |
-| Write throughput thấp | Bytes written/s, số batch/s, commit latency, số lần flush/fsync. |
-| Nhiều task đang chờ connection | Pool active/idle/waiting và wait duration, không chỉ nhìn CPU thấp. |
-| Disk queue dài | IOPS, latency, `%util` theo thiết bị, giới hạn storage của container/VM. |
-| DB CPU cao và query chậm | Query plan, rows scanned, lock wait; không gọi tất cả là “disk”. |
+| Rising read latency | Read latency p95/p99 histogram, bytes and request size, JFR file reads or DB traces. |
+| Low write throughput | Bytes written/s, batches/s, commit latency, flush/fsync counts. |
+| Many tasks waiting for connections | Pool active/idle/waiting counts and wait duration, not just low CPU. |
+| Long disk queues | IOPS, latency, `%util` per device, container/VM storage limits. |
+| High DB CPU and slow queries | Query plans, rows scanned, lock waits; do not blame everything on "disk." |
 
-`iowait` phản ánh thời gian CPU chờ I/O trong một số bối cảnh hệ điều hành; nó không gắn riêng cho tiến trình Java và không đủ để chứng minh disk của ứng dụng là nút thắt. Dùng thêm metrics từ filesystem, database và instrumentation của stage.
+`iowait` reflects CPU time waiting on I/O in certain OS contexts; it is not tied solely to the Java process and does not prove the application's disk is the bottleneck. Add filesystem, database, and stage-level instrumentation.
 
-### 8.3. Thử nghiệm xác nhận
+### 8.3. Confirmation experiment
 
-Đo khi tăng batch size từ 1 lên 50, trong giới hạn transaction và bộ nhớ. Nếu số round-trip giảm, output throughput tăng, latency commit giảm và số đếm/độ bền không đổi, giả thuyết chi phí gọi I/O lặp lại được ủng hộ. Nếu batch lớn gây p99 tăng hoặc mất nhiều dữ liệu khi retry, cần xác định tradeoff dựa trên SLO.
+Measure while raising batch size from 1 to 50 within transaction and memory limits. If round-trips drop, output throughput rises, commit latency drops, and counts/durability stay intact, the repeated-I/O-overhead hypothesis is supported. If large batches raise p99 or increase retry blast radius, weigh the tradeoff against the SLO.
 
-## 9. Khoanh vùng nút thắt mạng và downstream
+## 9. Isolating network and downstream bottlenecks
 
-Mạng có thể giới hạn do **băng thông**, **độ trễ mỗi round-trip**, **kết nối**, **dịch vụ bên nhận** hoặc **chính sách giới hạn**. Các nguyên nhân này dẫn đến giải pháp khác nhau.
+Network limits can stem from **bandwidth**, **per-round-trip latency**, **connections**, **downstream services**, or **rate-limit policies**. Each points to a different fix.
 
-### 9.1. Các trường hợp hay gặp
+### 9.1. Common scenarios
 
-1. Enrichment gọi REST cho từng sự kiện: 10.000 sự kiện tạo 10.000 request, chi phí RTT áp đảo.
-2. Pool HTTP/JDBC tối đa 8 kết nối: thêm 100 thread chỉ làm hàng đợi chờ pool tăng.
-3. Broker/sink trả ACK chậm hoặc bị rate limit: in-flight đạt trần, retry/backoff chiếm thời gian.
-4. DNS/TLS handshake lặp do không tái sử dụng kết nối.
-5. Payload lớn và serialization nặng: tốn network bytes lẫn CPU và heap.
-6. Mạng giữa node khi shuffle/join phân tán: serialization và data skew làm một số partition chậm.
+1. Per-event REST enrichment: 10,000 events generate 10,000 requests, making RTT overhead dominant.
+2. HTTP/JDBC pool capped at 8 connections: adding 100 threads merely lengthens the pool wait queue.
+3. Slow ACKs or rate limits from broker/sink: in-flight hits its cap, and retries/backoff eat time.
+4. Repeated DNS/TLS handshakes due to lack of connection reuse.
+5. Large payloads and heavy serialization: costing network bytes as well as CPU and heap.
+6. Inter-node networking during distributed shuffle/join: serialization and data skew slow specific partitions.
 
-### 9.2. Phân biệt nguyên nhân
+### 9.2. Separating causes
 
-| Quan sát | Giả thuyết tiếp theo |
+| Observation | Next hypothesis |
 | --- | --- |
-| Latency trước khi lấy connection cao | Pool quá nhỏ, rò rỉ connection, giới hạn admission hoặc request quá chậm. |
-| Connection có sẵn nhưng chờ phản hồi lâu | RTT, server downstream, query chậm, rate limit hoặc lỗi mạng. |
-| Throughput mạng tiến sát giới hạn NIC | Bandwidth, payload size, compression tradeoff. |
-| Nhiều retransmission/timeouts | Loss/congestion hoặc sức khỏe đường truyền; đối chiếu cả hai đầu. |
-| HTTP 429/503 tăng | Rate limit/overload; kiểm tra retry có giới hạn, backoff và circuit breaker. |
-| SocketRead dài nhưng CPU Java thấp | Thời gian chờ nhận dữ liệu; đo service bên nhận và pool. |
+| High latency before acquiring a connection | Pool too small, connection leak, admission limits, or overly slow requests. |
+| Connection acquired quickly, slow response | RTT, downstream server, slow query, rate limit, or network issues. |
+| Network throughput near NIC limit | Bandwidth, payload size, compression tradeoff. |
+| Frequent retransmissions/timeouts | Packet loss/congestion or link health; inspect both ends. |
+| Rising HTTP 429/503 | Rate limiting/overload; verify bounded retries, backoff, and circuit breakers. |
+| Long SocketRead with low Java CPU | Waiting to receive data; measure downstream service and pools. |
 
-Một server có RTT 50 ms, xử lý tuần tự một request/lần có trần lý thuyết khoảng 20 request/s (chưa tính server time); tăng concurrency có thể che latency nhưng phải tôn trọng giới hạn server/pool và bộ nhớ. Con số này chỉ là mô hình đơn giản; HTTP multiplexing, batching và concurrency thay đổi bài toán.
+A server with 50 ms RTT handling one sequential request at a time has a theoretical ceiling around 20 requests/s (excluding server time); raising concurrency can hide latency but must respect server/pool limits and memory. This is a simplified model; HTTP multiplexing, batching, and concurrency change the math.
 
-**Cảnh báo đo lường:** thời gian `HttpClient.send()` trong một thread bao gồm đợi connection, DNS/TLS, network và server. Không gọi toàn bộ đó là “network transit”. Để phân rã, cần tracing và metric từ client, pool, gateway và downstream.
+**Measurement warning:** `HttpClient.send()` duration in one thread includes connection wait, DNS/TLS, network, and server processing. Do not label that whole span "network transit." To break it down, use tracing and metrics from client, pool, gateway, and downstream.
 
-## 10. Công cụ điều tra Java/JVM và hệ điều hành
+## 10. Java/JVM and OS investigation tools
 
-Các lệnh dưới đây là ví dụ thao tác trên một môi trường có quyền tương ứng. Không cần chạy tất cả cho mỗi sự cố; bắt đầu từ giả thuyết cụ thể. Tên event, cách bật JFR và quyền attach phụ thuộc phiên bản JDK/cấu hình runtime.
+The commands below are examples for an environment with appropriate permissions. You do not need to run all of them for every incident; start from a concrete hypothesis. Event names, JFR flags, and attach permissions depend on JDK version and runtime configuration.
 
 ### 10.1. Java Flight Recorder
 
-JFR giúp liên hệ CPU samples, allocation, GC, thread park và những sự kiện I/O hỗ trợ trên runtime:
+JFR correlates CPU samples, allocations, GC, thread parking, and supported I/O events on the runtime:
 
 ```bash
-# Bắt đầu ghi 120 giây cho một tiến trình Java đang chạy.
+# Start a 120-second recording on a running Java process.
 jcmd <PID> JFR.start name=DataProcessingDiag settings=profile \
     duration=120s filename=processing-diag.jfr
 
-# Xem danh sách/bản ghi đã tạo sau khi hoàn tất.
+# Inspect summary/recorded events once complete.
 jfr summary processing-diag.jfr
 
-# Chỉ in những loại event đã được ghi trong file.
+# Print only the event types recorded in the file.
 jfr print --events jdk.ExecutionSample,jdk.GarbageCollection,jdk.SocketRead,jdk.FileRead \
     processing-diag.jfr
 ```
 
-`settings=profile` thường thu nhiều thông tin hơn `default`, cũng có thêm overhead. Không phải mọi event đều được bật hoặc có mẫu trong một file; `jfr summary` cho biết dữ liệu thực sự hiện diện. Có thể dùng **Java Mission Control (JMC)** hoặc công cụ phân tích JFR thích hợp để xem hot methods, allocation và call stacks.
+`settings=profile` generally captures more detail than `default`, with somewhat higher overhead. Not every event is enabled or sampled in every file; `jfr summary` shows what data is actually present. Use **Java Mission Control (JMC)** or another suitable JFR analyzer to inspect hot methods, allocations, and call stacks.
 
-Với truy vấn theo thời điểm, đồng bộ timestamp và cửa sổ lấy mẫu với biểu đồ throughput/lag để tránh so dữ liệu ở hai đợt tải khác nhau.
+For point-in-time queries, align timestamps and sampling windows with throughput/lag charts so you do not compare data from two different load phases.
 
-### 10.2. Thread dump, heap và GC
+### 10.2. Thread dumps, heap, and GC
 
 ```bash
-# Xem thread stack và trạng thái.
+# Inspect thread stacks and states.
 jcmd <PID> Thread.print
 
-# Thông tin heap (tùy collector/JDK).
+# Heap details (varies by collector/JDK).
 jcmd <PID> GC.heap_info
 
-# Tóm tắt GC định kỳ trong 10 lần, mỗi lần cách 1 giây.
+# Periodic GC summary: 10 samples, 1 second apart.
 jstat -gcutil <PID> 1000 10
 ```
 
-Nếu cần theo dõi GC lâu dài, có thể bật unified GC logging khi khởi động, ví dụ Java 17:
+For long-term GC monitoring, enable unified GC logging at startup, e.g., on Java 17:
 
 ```bash
 java -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags \
      -jar data-processing.jar
 ```
 
-Lệnh khởi động này là ví dụ cấu hình logging, không chỉ dẫn thay thế lệnh chạy của dự án. Thread dump là một **ảnh chụp**; muốn kết luận thread nóng hoặc đang chờ kéo dài phải đối chiếu nhiều mẫu và CPU/time metrics.
+This startup command is a logging configuration example, not an instruction to replace your project's launch command. A thread dump is a **snapshot**; concluding a thread is hot or stuck waiting requires comparing multiple samples alongside CPU/time metrics.
 
-### 10.3. Chỉ số hệ điều hành
+### 10.3. OS metrics
 
-Ví dụ trên Linux khi có các tiện ích tương ứng:
+Examples on Linux when the corresponding utilities are installed:
 
 ```bash
-# Theo dõi CPU, bộ nhớ, đĩa của tiến trình.
+# Monitor CPU, memory, and disk for the process.
 pidstat -u -r -d -p <PID> 1
 
-# Độ trễ/độ bận thiết bị lưu trữ.
+# Storage device latency and utilization.
 iostat -xz 1
 
-# CPU run queue, bộ nhớ, swap, block I/O toàn máy.
+# System-wide CPU run queue, memory, swap, block I/O.
 vmstat 1
 
-# Trạng thái TCP và thông tin RTT nếu hệ thống cung cấp.
+# TCP state and RTT information if exposed by the system.
 ss -tin
 ```
 
-`pidstat`, `iostat` thường thuộc gói `sysstat`; chúng có thể chưa được cài. Trong Kubernetes/container, đối chiếu thêm `cpu.max`, `cpu.stat`, `memory.current`/`memory.events` của cgroup tương ứng, dashboard container và giới hạn pod. Cấu trúc tệp phụ thuộc phiên bản cgroup/host.
+`pidstat` and `iostat` usually belong to the `sysstat` package and may not be installed by default. In Kubernetes/containers, also inspect `cpu.max`, `cpu.stat`, and `memory.current`/`memory.events` in the relevant cgroup, container dashboards, and pod limits. Exact file layout depends on cgroup/host version.
 
-### 10.4. Cần quan sát cả thứ bị giới hạn trước JVM
+### 10.4. Observe limits before the JVM
 
-Dù stack profiler không có điểm CPU nóng, ứng dụng vẫn có thể bị chặn bởi:
+Even when a stack profiler shows no hot CPU spots, the application may be throttled by:
 
-- Semaphore/limiter hoặc `ThreadPoolExecutor` max active tasks.
-- HTTP connection pool, JDBC pool.
-- Queue capacity và cơ chế backpressure.
-- Rate-limit từ broker, database, API.
-- Thread bị chờ `Future.get()`/`join()`, lock, condition.
-- CPU throttling trong container dù CPU tổng của host thấp.
+- Semaphores/limiters or `ThreadPoolExecutor` max active tasks.
+- HTTP connection pools, JDBC pools.
+- Queue capacity and backpressure mechanisms.
+- Rate limits from brokers, databases, or APIs.
+- Threads waiting on `Future.get()`/`join()`, locks, or conditions.
+- CPU throttling inside containers even when host total CPU is low.
 
-Phép đo thời gian chờ admission/pool/queue phải có nhãn riêng, nếu không sẽ đổ nhầm mọi latency vào stage nghiệp vụ.
+Admission/pool/queue wait times must carry separate labels; otherwise all latency gets misattributed to the business stage.
 
-## 11. Java 17: đo từng stage và đối soát kết quả
+## 11. Java 17: measuring stages and reconciling results
 
-Một cách bắt đầu đơn giản là đo **wall-clock thời gian một công đoạn batch** bằng `System.nanoTime()`, đồng thời ghi kích thước đầu vào/đầu ra. Ví dụ dưới đây thực hiện một pipeline dữ liệu trong bộ nhớ:
+A simple starting point is measuring **wall-clock duration per batch stage** with `System.nanoTime()` while recording input/output counts. The example below runs an in-memory data pipeline:
 
-- Chuẩn hóa số tiền và mã vùng.
-- Lọc chỉ đơn hàng `PAID`.
-- Join với danh sách vùng tham chiếu bằng `Map`.
-- Tổng hợp doanh thu theo nhóm vùng bằng Stream API.
-- Kiểm tra kết quả trước khi diễn giải số liệu hiệu năng.
+- Normalizes amounts and region codes.
+- Filters for `PAID` orders only.
+- Joins against a reference region list via a `Map`.
+- Aggregates revenue by region using the Stream API.
+- Reconciles output before interpreting performance numbers.
 
-Các mốc đo này **chưa tách CPU time khỏi GC hay wait time**; chúng là bằng chứng ở tầng stage. Ví dụ không giả lập disk/network để tránh đánh đồng thời gian `sleep` với hiệu năng thực.
+These timers **do not separate CPU time from GC or wait time**; they provide stage-level evidence. The example avoids simulating disk/network so `sleep` durations are not confused with real performance.
 
-Lưu thành `PipelineStageProbeDemo.java` trong môi trường thực hành Java 17.
+Save as `PipelineStageProbeDemo.java` in a Java 17 practice environment.
 
 ```java
 import java.math.BigDecimal;
@@ -474,7 +474,7 @@ public class PipelineStageProbeDemo {
     }
 
     public static void main(String[] args) {
-        // Fixture được tạo ngoài thời gian các stage; không tính là I/O nguồn.
+        // Fixture is built outside stage timings; not counted as source I/O.
         List<RawOrder> input = fixture(20_000);
 
         Map<String, String> regionCatalog = Map.of(
@@ -569,7 +569,7 @@ public class PipelineStageProbeDemo {
 }
 ```
 
-Dạng đầu ra mong đợi (**thời gian đo thay đổi theo máy và lần chạy**):
+Expected output format (**measured durations vary by machine and run**):
 
 ```text
 accepted=15000
@@ -582,21 +582,21 @@ aggregate  input= 15000 output=     3 wallMs= ...
 CHECKS=PASS
 ```
 
-Lưu ý các số `input`/`output` trong stage `aggregate` có **đơn vị khác nhau**: input là số bản ghi, output là số nhóm. `elapsedNanos` là thời gian đồng hồ bao gồm cả khả năng bị scheduler tạm dừng, JIT và GC. Ví dụ này chỉ có một lần đo, nên **không thể dùng để tuyên bố stage nào chắc chắn nhanh/chậm hơn**. Để benchmark cần warmup, nhiều lần lặp, kiểm soát workload và profiler/JMH phù hợp.
+Note that `input`/`output` in the `aggregate` stage use **different units**: input is record count, output is group count. `elapsedNanos` is wall-clock time including potential scheduler pauses, JIT, and GC. This example performs only a single run, so it **cannot be used to declare one stage definitively faster or slower**. Benchmarking requires warm-up, multiple iterations, controlled workloads, and proper profilers/JMH.
 
-Trong sản phẩm thực, nên đóng gói phép đo thành abstraction stage riêng, xử lý cả trường hợp stage ném lỗi và thống kê phân vị latency nếu các batch có kích thước đa dạng. Không giữ vô hạn toàn bộ trace hay nhãn `eventId` trên metrics.
+In production, wrap measurement in a dedicated stage abstraction, handle stage exceptions as well, and track latency percentiles when batch sizes vary. Never retain unbounded traces or put `eventId` labels on metrics.
 
-### 11.1. Cách biến số đo thành giả thuyết
+### 11.1. Turning measurements into hypotheses
 
-Giả sử sau nhiều lần đo với dataset tương đương, thời gian `normalize` tăng gần tuyến tính theo số dòng, CPU quota luôn đầy và JFR cho thấy nhiều sample tại `BigDecimal(String)`. Có cơ sở thử tối ưu input schema/parse hoặc giảm chuyển đổi lặp.
+Suppose across repeated runs with equivalent datasets, `normalize` duration scales nearly linearly with row count, CPU quota is consistently full, and JFR shows heavy sampling inside `BigDecimal(String)`. There is solid evidence to test optimizing the input schema/parser or reducing redundant conversions.
 
-Nếu `join` tăng mạnh nhưng CPU thấp, trong ví dụ trên nó chỉ tra `Map` nội bộ; cần kiểm tra GC và dữ liệu/`HashMap` hơn là kết luận “network”. Trong pipeline thật nếu join gọi API/DB, phải đo riêng **queue chờ pool**, **thời gian request**, **thời gian xử lý phản hồi**.
+If `join` climbs sharply while CPU stays low, in the example above it only queries an in-memory `Map`; check GC and data/`HashMap` behavior rather than blaming "network." In a real pipeline where joins call APIs/DBs, measure **pool wait**, **request duration**, and **response handling** separately.
 
-## 12. Đo I/O và network theo cùng khung thời gian
+## 12. Measuring I/O and network in the same timeframe
 
-Khi stage có thao tác bất đồng bộ, thời gian bắt đầu gọi API chưa phải thời gian hoàn tất request. Cần đặt dấu thời gian ở **thời điểm hoàn tất thành công/thất bại**, đồng thời ghi queue/admission riêng nếu có.
+When a stage performs async operations, API invocation time is not request completion time. Record timestamps at **completion (success or failure)**, and log queue/admission waits separately if present.
 
-Ví dụ ý tưởng instrument với `HttpClient.sendAsync`:
+Conceptual instrumentation example using `HttpClient.sendAsync`:
 
 ```java
 long start = System.nanoTime();
@@ -610,185 +610,185 @@ java.util.concurrent.CompletableFuture<
 
 future.whenComplete((response, error) -> {
     long elapsedNanos = System.nanoTime() - start;
-    // Ghi elapsedNanos + status/exception + request type.
-    // Không đặt event ID làm nhãn metric cardinality cao.
-    // Không đồng nhất tổng thời gian này với TCP transit time.
+    // Record elapsedNanos + status/exception + request type.
+    // Do not put event IDs in high-cardinality metric labels.
+    // Do not equate this total duration with TCP transit time.
 });
 ```
 
-Các biến `client`, `request` ở đây đại diện đối tượng đã khởi tạo trong ứng dụng thực, nên đây là **mẫu instrument**, không phải chương trình độc lập. Tùy định nghĩa, phải tách thời gian từ enqueue đến khi request bắt đầu, từ request đến response, và từ response đến commit. Với API có retry, ghi cả `attempt` và `logicalRequestId` theo hệ thống truy vết (tránh đưa ID vào nhãn metric).
+`client` and `request` here represent initialized objects in a real application, making this an **instrumentation snippet**, not a standalone program. Depending on your definitions, separate time from enqueue to request start, request to response, and response to commit. For APIs with retries, record both `attempt` and `logicalRequestId` in your tracing system (avoid putting IDs in metric labels).
 
-Với file đọc/ghi: ghi byte count, thời gian open/read/write/flush/close nếu cần; với database: ghi `connectionAcquireMs`, `queryMs`, `rowsReturned`, transaction/commit time. Tracing distributed nên dùng span cho ranh giới gọi service, propagation context và sampling phù hợp.
+For file I/O: record byte counts and open/read/write/flush/close times if needed; for databases: record `connectionAcquireMs`, `queryMs`, `rowsReturned`, and transaction/commit time. Distributed tracing should use spans across service boundaries with context propagation and appropriate sampling.
 
-## 13. Phân tích tình huống: throughput giảm vì enrichment
+## 13. Case analysis: throughput drops due to enrichment
 
-Giả sử kết quả quan sát sau khi hệ thống ổn định ở tải cao là:
+Suppose observations after the system stabilizes under high load are:
 
-| Số đo (minh họa) | Quan sát |
+| Metric (illustrative) | Observation |
 | --- | --- |
-| Ingest | 8.000 event/s |
-| Committed output | 4.500 event/s |
-| CPU theo quota | 35% |
-| GC CPU | Khoảng 2% |
-| Hàng đợi trước enrichment | Tăng liên tục |
-| Hàng đợi sau enrichment | Gần như trống |
-| HTTP connection pool | 8/8 kết nối bận, nhiều request chờ |
+| Ingest | 8,000 events/s |
+| Committed output | 4,500 events/s |
+| CPU vs. quota | 35% |
+| GC CPU | Around 2% |
+| Queue before enrichment | Growing continuously |
+| Queue after enrichment | Nearly empty |
+| HTTP connection pool | 8/8 connections busy, many requests waiting |
 | p95 enrichment request | 110 ms |
-| Tỷ lệ lỗi từ downstream | Thấp, nhưng tail latency tăng khi tải cao |
+| Downstream error rate | Low, though tail latency rises under high load |
 
-**Phân tích:**
+**Analysis:**
 
-1. Hàng đợi tăng trước enrichment cho thấy stage này chưa tiêu thụ kịp tải đến.
-2. CPU/GC còn dư năng lực, nên không có bằng chứng CPU/heap là giới hạn chính ở thời điểm đo.
-3. Pool 8/8 bận cùng độ trễ request cao làm nổi bật khả năng giới hạn ở pool hoặc dịch vụ từ xa.
-4. Cần đo riêng `connectionAcquireMs` và request time. Nếu thời gian đợi pool lớn, tăng pool có thể giúp **nếu downstream còn năng lực**. Nếu request bên nhận đã chậm, tăng kết nối có thể làm tình hình xấu thêm.
-5. Một giả thuyết tối ưu khác là cache kết quả tham chiếu theo phiên bản, batch nhiều khóa/lượt và giảm số request. Kiểm tra tỷ lệ hit/miss, TTL, tính đúng của join, backlog và p99 sau thay đổi.
+1. Queue growth before enrichment shows this stage cannot consume incoming load fast enough.
+2. CPU/GC still have headroom, so there is no evidence CPU/heap is the primary limit at measurement time.
+3. An 8/8 busy pool combined with high request latency points to the pool or the remote service as the likely limit.
+4. Measure `connectionAcquireMs` and request time separately. If pool wait is large, enlarging the pool may help **only if downstream has spare capacity**. If downstream requests are already slow, adding connections can worsen matters.
+5. Another optimization hypothesis is caching versioned reference results, batching multiple keys per call, and reducing request counts. Verify hit/miss rates, TTL, join correctness, backlog, and p99 afterward.
 
-Không được kết luận “network bandwidth bị nghẽn” chỉ vì HTTP chậm. Nút thắt có thể là mức concurrency, database của downstream hoặc rate limit.
+Do not conclude "network bandwidth is saturated" solely because HTTP is slow. The bottleneck could be concurrency limits, downstream's database, or rate limiting.
 
-### 13.1. Phản chứng quan trọng
+### 13.1. A crucial counter-check
 
-Nếu thay downstream bằng mock có độ trễ rất thấp khiến throughput tăng rõ trong cùng tải, giả thuyết giới hạn ở đường enrichment được củng cố; tuy nhiên kết quả **chưa phân biệt** hạn chế pool, network, gateway hoặc service. Cần quan sát thêm từng thành phần trước khi chọn giải pháp production.
+If replacing downstream with a very low-latency mock clearly raises throughput under the same load, the enrichment-path bottleneck hypothesis is strengthened; however, that result **does not yet distinguish** pool, network, gateway, or service limits. Inspect each component further before choosing a production fix.
 
-Sau tối ưu enrichment, CPU chuẩn hóa có thể lên 90% quota và trở thành nút thắt mới. Việc nút thắt **dịch chuyển** là điều bình thường.
+After optimizing enrichment, normalization CPU might climb to 90% of quota and become the new bottleneck. Bottleneck **shifting** is normal.
 
-## 14. Phân tích tình huống: memory và GC che khuất CPU
+## 14. Case analysis: memory and GC masking CPU
 
-Một batch đọc 2 triệu bản ghi bằng `readAllLines()`, tạo nhiều danh sách `toList()`, rồi `groupingBy` trên hàng trăm nghìn khóa. Ban đầu thông lượng cao; cuối batch chậm rõ, heap sau GC tăng và có những đợt GC dài.
+A batch reads 2 million records via `readAllLines()`, creates several `toList()` lists, and runs `groupingBy` across hundreds of thousands of keys. Initially throughput is high; late in the batch it slows sharply, post-GC heap climbs, and long GC pauses appear.
 
-Các giả thuyết nên kiểm tra:
+Hypotheses to test:
 
-- Có phải dữ liệu gốc và nhiều bản sao trung gian cùng sống tới cuối batch?
-- `groupingBy` giữ quá nhiều nhóm vì khóa có cardinality lớn?
-- Checkpoint hoặc cache giữ reference sau khi batch kết thúc?
-- `-Xmx` và RSS có sát giới hạn container, có paging/OOM kill?
-- CPU profiler thực sự cho thấy CPU do thuật toán hay GC chiếm chủ yếu?
+- Are raw data and multiple intermediate copies all staying live until the end of the batch?
+- Is `groupingBy` holding too many groups due to high key cardinality?
+- Does a checkpoint or cache retain references after the batch finishes?
+- Are `-Xmx` and RSS near container limits, causing paging or OOM kills?
+- Does a CPU profiler show CPU spent mainly in algorithms or in GC?
 
-Hướng thử: xử lý dữ liệu theo chunk, tổng hợp tăng dần vào map (nếu hợp đồng cho phép), giải phóng các danh sách trung gian, dùng streaming I/O và giới hạn số task chờ. Nhưng chunking có thể ảnh hưởng thứ tự, khử trùng và tổng chính xác nếu gộp không đúng; phải kiểm tra **partial aggregate có tính kết hợp**, chính sách làm tròn và dữ liệu trùng qua ranh giới chunk.
+Experiment direction: process data in chunks, aggregate incrementally into a map (if the contract allows), drop intermediate lists, use streaming I/O, and bound pending tasks. Note that chunking can affect ordering, deduplication, and exact sums if merged improperly; verify **associative partial aggregates**, rounding policies, and duplicates across chunk boundaries.
 
-Một heap nhỏ có thể làm GC nhiều hơn nhưng ổn định hơn về RSS, còn heap lớn có thể giảm GC nhưng tăng rủi ro OOM trong container. Lựa chọn phải dựa trên throughput, p99, GC pauses, giới hạn bộ nhớ và dữ liệu thực.
+A smaller heap may trigger more frequent GC yet remain more stable in RSS, while a larger heap may cut GC frequency yet risk container OOMs. Decide based on throughput, p99, GC pauses, memory limits, and real data.
 
-## 15. Tối ưu ở cấp Java Collections và Stream API
+## 15. Optimizing at the Java Collections and Stream API level
 
-| Tình huống | Điều cần đo | Can thiệp có thể thử | Rủi ro cần kiểm tra |
+| Scenario | What to measure | Interventions to try | Risks to check |
 | --- | --- | --- | --- |
-| `sorted()` toàn bộ để chọn top-K | CPU time, peak heap, input N | Bounded heap `O(N log K)` khi hợp đồng cho phép | Tie-breaker, ổn định thứ tự, dữ liệu bằng nhau. |
-| `distinct()` trên đối tượng lớn | Số khóa duy nhất, heap state, `equals/hashCode` | Dùng khóa nghiệp vụ và state dedup có phạm vi rõ | Va chạm phiên bản, cập nhật/replay. |
-| Join lồng nhau | CPU và độ phức tạp theo N/M | Index tham chiếu bằng `Map` nếu cardinality đúng | Thiếu/trùng khóa, memory của index. |
-| `groupingBy` nhiều nhóm | Heap, allocation, thời gian merge | Incremental aggregate, pre-size khi có cơ sở | Merge associativity, hot key, đơn vị tiền tệ. |
-| Boxing trong stream | Allocation samples, CPU hotspot | Primitive stream hoặc vòng lặp | Độ rõ ràng, overflow và khác biệt ngữ nghĩa. |
-| `parallelStream()` | CPU utilization, merge contention, output order | Chỉ tăng parallelism với workload CPU-bound phù hợp | ForkJoinPool chung, I/O blocking, state dùng chung. |
-| Đọc toàn bộ file | RSS, GC, I/O latency | Stream/chunk input, đóng resource đúng | File handle, backpressure, thứ tự, replay. |
-| Quá nhiều request remote | In-flight, RTT, p99, pool wait | Cache có hạn, batch, concurrency bounded | Dữ liệu stale, quota, fail/retry/idempotency. |
-| Ghi từng hàng | Số transaction, commit p99 | Batch insert/write | Khối lượng rollback, memory, durability. |
+| Full `sorted()` to pick top-K | CPU time, peak heap, input N | Bounded heap `O(N log K)` when contract permits | Tie-breakers, ordering stability, equal keys. |
+| `distinct()` on large objects | Distinct key count, heap state, `equals/hashCode` | Use business key and bounded-scope dedup state | Version collisions, updates/replays. |
+| Nested-loop join | CPU and scaling across N/M | Reference `Map` index when cardinality permits | Missing/duplicate keys, index memory. |
+| High-cardinality `groupingBy` | Heap, allocation, merge time | Incremental aggregation, presizing where justified | Merge associativity, hot keys, currency units. |
+| Boxing in streams | Allocation samples, CPU hotspots | Primitive streams or loops | Readability, overflow, semantic differences. |
+| `parallelStream()` | CPU utilization, merge contention, output order | Raise parallelism only for suitable CPU-bound workloads | Shared `ForkJoinPool`, blocking I/O, shared state. |
+| Reading whole files | RSS, GC, I/O latency | Stream/chunk input, close resources properly | File handles, backpressure, ordering, replay. |
+| Too many remote requests | In-flight, RTT, p99, pool wait | Bounded cache, batching, bounded concurrency | Stale data, quotas, failures/retries/idempotency. |
+| Row-by-row writes | Transaction count, commit p99 | Batch inserts/writes | Rollback scope, memory, durability. |
 
-Đừng so một phiên bản Java Stream với một vòng lặp chỉ bằng thời gian một lần chạy. Khi chênh lệch nhỏ, noise do JIT, GC, hệ điều hành hoặc cache thường lớn hơn lợi ích giả định. Dùng JMH cho microbenchmark và đo end-to-end riêng để tránh tối ưu một hàm ít ảnh hưởng tới mục tiêu tổng thể.
+Never compare a Java Stream version against a loop using a single run's timing. When differences are small, noise from JIT, GC, OS, or caches outweighs assumed gains. Use JMH for microbenchmarks and run separate end-to-end tests to avoid optimizing a function with minimal impact on the whole system.
 
-## 16. Hiệu năng trong batch, streaming và xử lý phân tán
+## 16. Performance in batch, streaming, and distributed processing
 
 ### 16.1. Batch
 
-Batch thường bị giới hạn bởi tổng thời gian hoàn thành và mức tài nguyên cao nhất trong lô. Cần tách **thời gian đọc**, **chuẩn hóa**, **join**, **grouping**, **ghi** và **checkpoint**. Test file nhỏ và file lớn, tệp rỗng, bản ghi lỗi, số khóa duy nhất tăng và giới hạn heap.
+Batches are typically constrained by total completion time and peak resource usage within the run. Separate **read**, **normalize**, **join**, **grouping**, **write**, and **checkpoint** times. Test small and large files, empty files, malformed records, growing distinct key counts, and heap limits.
 
-Nếu nhiều stage được thực hiện nối tiếp, tổng thời gian gần tổng stage times; nếu đọc trước, xử lý và ghi chồng lấp theo chunk, cần phân biệt throughput pipeline với tổng latency của từng chunk.
+If stages run sequentially, total time approximates the sum of stage times; if reading, processing, and writing overlap by chunk, distinguish pipeline throughput from single-chunk latency.
 
 ### 16.2. Streaming
 
-Stream xử lý liên tục có vấn đề riêng:
+Continuous streams carry distinct challenges:
 
-- **Arrival rate** biến động và burst; queue tăng dù mức trung bình cả giờ vẫn thấp.
-- **Backpressure** làm upstream chậm lại; xác định stage gây áp lực trước khi tăng buffer.
-- **Window/state** có thể chiếm heap/RocksDB/disk; watermark và TTL ảnh hưởng giải phóng state.
-- **Late events** và update/retraction làm thay đổi số output, không thể chỉ đếm emitted records.
-- **Checkpoint duration** tăng có thể làm lag, gián đoạn hoặc tăng thời gian phục hồi.
-- **Retry/duplicates** làm số lần xử lý khác số bản ghi logic và số commit.
+- **Arrival rate** fluctuates and bursts; queues grow even when hourly averages look low.
+- **Backpressure** slows upstream; identify the pressuring stage before enlarging buffers.
+- **Windows/state** can consume heap/RocksDB/disk; watermarks and TTL govern state eviction.
+- **Late events** and updates/retractions change output counts; do not count only emitted records.
+- **Checkpoint duration** growth can trigger lag, stalls, or longer recovery times.
+- **Retries/duplicates** make processing attempt counts differ from logical record and commit counts.
 
-Với xử lý bất đồng bộ, đo `inFlight`, queue, timeouts, completion latency và concurrency. Không gọi `future.join()` sớm trên thread cần giải phóng năng lực tiếp nhận khi chưa cân nhắc thiết kế.
+For async processing, measure `inFlight`, queues, timeouts, completion latency, and concurrency. Do not call `future.join()` prematurely on threads needed to maintain intake capacity without evaluating the design.
 
-### 16.3. Phân tán
+### 16.3. Distributed
 
-Bottleneck có thể nằm trên **một partition** dù cluster còn nhiều CPU nhàn rỗi. Theo dõi:
+A bottleneck can sit on **a single partition** even when the cluster has plenty of idle CPU. Monitor:
 
-- Throughput, lag, CPU, heap, state bytes và shuffle bytes **theo partition/task**.
-- Khóa nóng (*hot key*), dữ liệu lệch, độ lớn nhóm không đồng đều.
-- Network shuffle và serialization giữa node; số request tới remote state store.
-- Số lần rebalance/recovery, task retry và tác động lên tính đúng của kết quả.
-- Độ trễ từng task, đặc biệt straggler ở bước cuối batch.
+- Throughput, lag, CPU, heap, state bytes, and shuffle bytes **per partition/task**.
+- *Hot keys*, data skew, uneven group sizes.
+- Network shuffle and serialization between nodes; remote state-store request counts.
+- Rebalances/recoveries, task retries, and their effect on result correctness.
+- Per-task latency, especially tail stragglers at the end of a batch.
 
-Tăng số worker không tự giải quyết hot key không thể chia nhỏ theo hợp đồng. Có thể phải thiết kế partial aggregation theo key có phép gộp kết hợp, song phải giữ đúng thứ tự/phiên bản/trạng thái và idempotency.
+Adding workers will not split an unpartitionable hot key under the contract. You may need local partial aggregation for associative operations while preserving ordering, versioning, state, and idempotency.
 
-## 17. Đo hiệu năng đáng tin cậy và tránh ngụy kết luận
+## 17. Reliable performance measurement and avoiding false conclusions
 
-### 17.1. Phân biệt microbenchmark và thử nghiệm hệ thống
+### 17.1. Distinguish microbenchmarks from system tests
 
-- **Microbenchmark:** đo một thao tác nhỏ, ví dụ `BigDecimal` parse, comparator hay lookup `Map`. Dùng JMH khi phù hợp, có warmup, nhiều lần đo/fork và kiểm soát tối ưu hóa của JIT.
-- **Stage benchmark:** đo một công đoạn với input/metadata đại diện; bao gồm thời gian chuẩn bị cần thiết nếu xuất hiện trong hệ thống thật.
-- **End-to-end test:** đo từ ingest tới commit, chịu ảnh hưởng network, DB, queue, GC, checkpoint và policy lỗi.
-- **Load/soak test:** giữ tải đủ lâu để phát hiện tăng state, leak, backlog và tail latency.
+- **Microbenchmark:** measures a small operation, such as `BigDecimal` parsing, a comparator, or a `Map` lookup. Use JMH where appropriate with warm-up, multiple iterations/forks, and JIT optimization guards.
+- **Stage benchmark:** measures one stage with representative input/metadata; includes necessary setup costs if present in production.
+- **End-to-end test:** measures ingest to commit, reflecting network, DB, queues, GC, checkpoints, and error policies.
+- **Load/soak test:** sustains load long enough to expose state growth, leaks, backlog, and tail latency.
 
-Một tối ưu làm `map()` nhanh 30% không có nghĩa cả pipeline nhanh 30%. Nếu stage đó chiếm ít thời gian trong đường đi tổng thể, lợi ích e2e có thể rất nhỏ (tư duy theo định luật Amdahl).
+Making `map()` 30% faster does not make the whole pipeline 30% faster. If that stage is a small slice of the total path, end-to-end gains will be tiny (Amdahl's Law thinking).
 
-### 17.2. Quy tắc thực nghiệm
+### 17.2. Experimental rules
 
-1. Dùng cùng dữ liệu hoặc phân phối dữ liệu, cấu hình và mức tải khi so sánh.
-2. Ghi cả throughput, latency phân vị, lỗi, CPU, GC, heap/RSS, queue và commit.
-3. Tách warmup và đo ổn định; ghi kết quả của nhiều lần chạy thay vì một số duy nhất.
-4. Thay một thông số chính mỗi vòng; nếu thay nhiều thông số, không thể quy nguyên nhân một cách tự tin.
-5. Kiểm tra độ lớn tác động vượt noise đo lường; xem cả tình huống burst và dữ liệu sai.
-6. Chạy lại hợp đồng chất lượng, phép đối soát và replay/idempotency sau tối ưu.
-7. Nếu thử trên production, giới hạn phạm vi/canary và có điểm dừng khi p99, lỗi hoặc backlog xấu đi.
+1. Use identical data or data distributions, configurations, and load levels when comparing.
+2. Record throughput, latency percentiles, errors, CPU, GC, heap/RSS, queues, and commits.
+3. Separate warm-up from steady-state measurement; record multiple runs rather than one number.
+4. Vary one main parameter per round; changing multiple parameters prevents confident attribution.
+5. Check whether effect size exceeds measurement noise; test bursts and malformed inputs too.
+6. Re-run quality contracts, reconciliations, and replay/idempotency checks after optimizing.
+7. If testing in production, scope/canary tightly and define abort criteria if p99, errors, or backlog worsen.
 
-### 17.3. Những dấu hiệu “nhanh hơn” nhưng kết quả sai
+### 17.3. Signs of being "faster" yet wrong
 
-- Bỏ qua validation hoặc record bị lỗi mà không ghi `rejected`.
-- Loại bỏ khóa trùng bằng chính sách không phù hợp, mất cập nhật phiên bản.
-- `parallelStream()` thay đổi thứ tự khi nghiệp vụ yêu cầu ổn định.
-- Ghi output chưa commit nhưng đếm là đã công bố.
-- Batch lớn làm tăng retry duplication hoặc thay đổi thời điểm đóng cửa sổ.
-- Tối ưu join làm nhân dòng vì bảng tra cứu không unique.
-- Cộng số tiền khác currency hoặc thay `BigDecimal` bằng `double` gây sai tổng.
+- Skipping validation or malformed records without recording `rejected`.
+- Deduplicating with the wrong policy, losing version updates.
+- `parallelStream()` altering ordering when business rules require stability.
+- Counting uncommitted outputs as published.
+- Large batches inflating retry duplication or shifting window close timing.
+- Join optimizations duplicating rows because lookup tables are non-unique.
+- Summing multi-currency amounts or replacing `BigDecimal` with `double`, corrupting totals.
 
-Hiệu năng của DATA_PROCESSING phải được đánh giá cùng **độ chính xác dữ liệu, khả năng phục hồi và resource budget**.
+DATA_PROCESSING performance must be judged alongside **data accuracy, recoverability, and resource budgets**.
 
-## 18. Checklist chẩn đoán tại hiện trường
+## 18. Field diagnostic checklist
 
-- [ ] Mục tiêu tối ưu đã rõ: throughput input/committed output, p95/p99 latency, backlog hoặc chi phí tài nguyên.
-- [ ] Cùng cửa sổ đo và tải: phiên bản, dữ liệu, tỷ lệ lỗi, số lượng partition, concurrency, batch size, CPU quota.
-- [ ] Phân biệt latency stage với thời gian chờ queue/pool và thời gian e2e.
-- [ ] Có thông lượng theo stage và đúng đơn vị đo (`records`, `bytes`, `groups`, `commits`).
-- [ ] Xác định hàng đợi đầu tiên tăng liên tục và stage không theo kịp tốc độ đến.
-- [ ] Đối chiếu CPU core/quota/throttling và JFR CPU samples; không suy từ host CPU tổng.
-- [ ] Đối chiếu allocation rate, heap sau GC, GC pauses, RSS/native memory và state size.
-- [ ] Đo latency/throughput của disk, DB, transaction, commit và pool connection.
-- [ ] Đo socket/HTTP/remote latency, in-flight, retry, downstream status và RTT khi cần.
-- [ ] Kiểm tra hot key/straggler và tài nguyên từng partition trong xử lý phân tán.
-- [ ] Có phép thử giả thuyết thay một biến và kết quả đo trước/sau.
-- [ ] Kiểm tra bất biến accepted/filtered/rejected, tổng, dedup, window, checkpoint và idempotency.
-- [ ] Ghi nhận nút thắt mới sau thay đổi, không cho rằng sửa một stage là xong toàn bộ hệ thống.
-- [ ] Có kết quả runbook: nguyên nhân được xác nhận, bằng chứng, thay đổi, tác động và cách rollback nếu cần.
+- [ ] Optimization target is clear: input/committed output throughput, p95/p99 latency, backlog, or resource cost.
+- [ ] Same measurement window and load: version, dataset, error rate, partition count, concurrency, batch size, CPU quota.
+- [ ] Stage latency separated from queue/pool waits and e2e duration.
+- [ ] Per-stage throughput uses proper units (`records`, `bytes`, `groups`, `commits`).
+- [ ] Identified the first continuously growing queue and the stage falling behind arrival rate.
+- [ ] Checked CPU cores/quota/throttling and JFR CPU samples; not inferred from host-wide CPU.
+- [ ] Checked allocation rate, post-GC heap, GC pauses, RSS/native memory, and state size.
+- [ ] Measured disk, DB, transaction, commit, and connection-pool latencies/throughputs.
+- [ ] Measured socket/HTTP/remote latency, in-flight, retries, downstream statuses, and RTT where relevant.
+- [ ] Checked hot keys/stragglers and per-partition resources in distributed runs.
+- [ ] Performed single-variable hypothesis testing with before/after numbers.
+- [ ] Verified invariants for accepted/filtered/rejected, totals, dedup, windows, checkpoints, and idempotency.
+- [ ] Recorded the newly exposed bottleneck after changes rather than assuming one stage fix completes the job.
+- [ ] Documented runbook findings: confirmed root cause, evidence, change, impact, and rollback plan.
 
-## Bài tập thực hành
+## Practice exercises
 
-### Bài tập 1: Bóc tách bằng chứng CPU
+### Exercise 1: Separating CPU evidence
 
-Chạy `PipelineStageProbeDemo` với các kích thước `2_000`, `20_000`, `200_000` bản ghi trên môi trường có đủ bộ nhớ. Ghi thời gian từng stage nhiều lần sau warmup, CPU usage và GC; giải thích vì sao không thể kết luận từ một lần đo. Khi tăng input mười lần, xem có stage nào tăng nhanh hơn tương ứng và đặt giả thuyết cho nguyên nhân.
+Run `PipelineStageProbeDemo` with sizes `2_000`, `20_000`, and `200_000` records in an environment with sufficient memory. Record per-stage durations multiple times after warm-up alongside CPU usage and GC; explain why a single run cannot support conclusions. When scaling input tenfold, check whether any stage grows disproportionately and form a hypothesis for why.
 
-### Bài tập 2: Đổi phép join
+### Exercise 2: Changing the join
 
-Tạo phép join bằng vòng lặp quét toàn bộ catalog cho mỗi đơn hàng; sau đó thay bằng `Map` lookup. Kiểm tra mọi khóa tham chiếu unique và tất cả bản ghi nối đúng. So sánh throughput, CPU time và peak heap; nêu trường hợp catalog quá lớn khiến `Map` không đủ bộ nhớ.
+Implement a join that scans the entire catalog in a loop for each order; then replace it with a `Map` lookup. Verify all reference keys are unique and every matching record joins accurately. Compare throughput, CPU time, and peak heap; explain when a catalog becomes too large for an in-memory `Map`.
 
-### Bài tập 3: Memory và chunk
+### Exercise 3: Memory and chunking
 
-Chuyển pipeline xử lý tất cả bản ghi thành pipeline chia chunk nhỏ. Sau mỗi chunk, gộp tổng theo vùng vào bản đồ chung. Kiểm tra tổng cuối và số accepted bằng phiên bản ban đầu; theo dõi heap peak, GC và tổng thời gian. Giải thích tại sao chunk không tự xử lý đúng dedup toàn cục nếu không có state liên chunk.
+Convert an all-in-memory pipeline into a small-chunk pipeline. After each chunk, merge regional totals into a shared map. Verify final totals and accepted counts match the original version; observe peak heap, GC, and total duration. Explain why chunking alone does not handle global deduplication correctly without cross-chunk state.
 
-### Bài tập 4: HTTP enrichment
+### Exercise 4: HTTP enrichment
 
-Trong một service thử nghiệm có thể kiểm soát, mô phỏng downstream với độ trễ cố định, concurrency limit và response 429 theo tỷ lệ xác định. Thêm `connectionAcquireMs`, `requestMs`, `queueDepth`, `inFlight`, `timeoutTotal`. Đo khi tăng concurrency, xác định điểm saturation và tối ưu bằng batching/cache có TTL. Đảm bảo source record IDs vẫn truy vết được khi một batch request lỗi.
+In a controllable test service, simulate a downstream with fixed latency, a concurrency limit, and deterministic 429 responses. Add `connectionAcquireMs`, `requestMs`, `queueDepth`, `inFlight`, and `timeoutTotal`. Measure while raising concurrency, locate the saturation point, and optimize with batching or a TTL cache. Ensure source record IDs remain traceable when a batch request fails.
 
-### Bài tập 5: Chẩn đoán streaming và hot key
+### Exercise 5: Streaming and hot-key diagnosis
 
-Sinh 90% sự kiện về một khóa và 10% cho nhiều khóa khác. So sánh lag, state size và throughput từng partition với dữ liệu phân bố đều. Thử partial aggregation hợp lệ nếu phép toán cho phép; kiểm tra tổng, replay sau checkpoint và xử lý sự kiện muộn.
+Generate 90% of events on one key and 10% across many others. Compare per-partition lag, state size, and throughput against a uniform distribution. Try valid partial aggregation if the operation allows; verify totals, post-checkpoint replay, and late-event handling.
 
-## Kết luận
+## Conclusion
 
-**Khoanh vùng nút thắt CPU, bộ nhớ, I/O và mạng** bắt đầu bằng việc xác định mục tiêu, đánh dấu ranh giới stage, đo thông lượng/hàng đợi/độ trễ và thu bằng chứng tại tài nguyên có khả năng giới hạn nhất. Với Java Collections và Stream API, cần quan sát cả độ phức tạp thuật toán, cấp phát, GC và cấu trúc dữ liệu. Khi pipeline mở rộng sang batch, streaming hoặc phân tán, cần tính thêm queue, backpressure, state, window, checkpoint, network shuffle và commit. Mỗi tối ưu chỉ có giá trị khi **chỉ tiêu đích thực sự cải thiện và kết quả xử lý vẫn đúng**.
+**Isolating CPU, memory, I/O, and network bottlenecks** begins by defining targets, marking stage boundaries, measuring throughput/queues/latency, and gathering evidence at the most likely constrained resource. With Java Collections and the Stream API, examine algorithmic complexity, allocations, GC, and data structures together. As pipelines scale to batch, streaming, or distributed execution, factor in queues, backpressure, state, windows, checkpoints, network shuffles, and commits. An optimization has value only when **target metrics truly improve and processed results remain accurate**.

@@ -1,135 +1,135 @@
-# Hiểu tác động của độ trễ lưu trữ lên tải lên và tải xuống trong Nexus Repository
+# Understanding the Impact of Storage Latency on Uploads and Downloads in Nexus Repository
 
-## 1. Bối cảnh: vì sao kho artifact có thể chậm dù mạng nhanh?
+## 1. Context: Why Can an Artifact Repository Be Slow Even on a Fast Network?
 
-Trong chuỗi build và phát hành, **Sonatype Nexus Repository** nhận artifact từ CI/CD, lưu chúng vào blob store và phục vụ hàng loạt lượt tải xuống của Maven, npm hoặc Docker. Khi một pipeline deploy thư viện JAR mất vài chục giây, một lượt `npm install` kéo dài bất thường hoặc lệnh `docker pull` bị treo, nhiều người chỉ kiểm tra băng thông mạng. Tuy nhiên, thời gian còn phụ thuộc vào **độ trễ lưu trữ**: mỗi lần Nexus cần ghi, đọc, tìm hoặc xác nhận dữ liệu, hệ thống lưu trữ và metadata đều có thể thêm thời gian chờ.
+In the build and release pipeline, **Sonatype Nexus Repository** receives artifacts from CI/CD, saves them to a blob store, and serves massive waves of Maven, npm, or Docker downloads. When a pipeline deploying a JAR takes tens of seconds, an `npm install` drags unusually long, or `docker pull` stalls, many engineers only check network bandwidth. However, duration also depends heavily on **storage latency**: every time Nexus writes, reads, searches, or confirms data, the storage and metadata systems can add wait time.
 
-Một hệ thống đạt tốc độ đọc tuần tự cao vẫn có thể phản hồi kém khi phải xử lý **rất nhiều file nhỏ**. Ngược lại, file Docker image lớn có thể bị giới hạn chủ yếu bởi băng thông và khả năng xử lý streaming, ngay cả khi thời gian bắt đầu đọc từ blob store rất thấp.
+A system achieving high sequential read throughput can still respond poorly when handling **huge numbers of small files**. Conversely, a large Docker image file may be bottlenecked primarily by bandwidth and streaming capacity even when the initial read latency from the blob store is very low.
 
-Bài thuộc chương **Lưu trữ** của module vận hành Nexus Repository, với trọng tâm là **tác động của độ trễ lưu trữ lên upload và download**. Mục tiêu là giúp người vận hành xác định đúng điểm nghẽn thay vì chỉ tăng CPU, bộ nhớ hoặc đường mạng khi chưa có bằng chứng.
+This lesson belongs to the **Storage** chapter of the Nexus Repository operations module, focusing on **the impact of storage latency on uploads and downloads**. The goal is to help operators pinpoint the real bottleneck instead of blindly throwing CPU, memory, or network bandwidth at the problem without evidence.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **latency**, **throughput**, **IOPS**, **queue depth** và **tail latency** trong ngữ cảnh artifact repository.
-2. Mô tả các bước khiến upload/download phải chờ blob store, metadata/database, upstream hoặc reverse proxy.
-3. Giải thích vì sao Maven/npm với nhiều asset nhỏ có đặc điểm khác Docker layer lớn và vì sao cache hit khác cache miss.
-4. Thiết kế phép đo có kiểm soát để xác định điểm chậm nằm ở client, proxy, Nexus, metadata, blob store hay upstream.
-5. Lựa chọn biện pháp tối ưu phù hợp, cùng kiểm chứng kết quả bằng p95/p99, thời gian tải và tỷ lệ lỗi.
+1. Distinguish **latency**, **throughput**, **IOPS**, **queue depth**, and **tail latency** in the context of an artifact repository.
+2. Describe the steps where uploads/downloads wait on the blob store, metadata/database, upstream, or reverse proxy.
+3. Explain why Maven/npm with many small assets behave differently from large Docker layers and why cache hits differ from cache misses.
+4. Design controlled measurements to determine whether slowness stems from the client, proxy, Nexus, metadata, blob store, or upstream.
+5. Select appropriate optimizations and verify results via p95/p99, download times, and error rates.
 
-> Ví dụ URL, tốc độ, độ trễ và số liệu trong bài đều **mang tính minh họa**. Hành vi của Nexus, metadata store, blob store filesystem hoặc object storage có thể thay đổi theo phiên bản, cấu hình và môi trường triển khai. Cần đo trên hệ thống thật trước khi quyết định nâng cấp hoặc thay đổi kiến trúc.
+> Example URLs, speeds, latencies, and figures in this lesson are **illustrative**. Behavior of Nexus, metadata stores, blob store filesystems, or object storage varies with version, configuration, and deployment environment. Measure on your real system before committing to upgrades or architectural changes.
 
-## 2. Những đại lượng quan trọng
+## 2. Key Quantities
 
-### 2.1. Độ trễ (latency) khác tốc độ truyền (throughput)
+### 2.1. Latency vs. Throughput
 
-| Đại lượng | Ý nghĩa | Cách hiểu khi dùng Nexus |
+| Quantity | Meaning | How to Interpret in Nexus |
 | --- | --- | --- |
-| **Latency** | Thời gian một thao tác hoặc request phải chờ hoàn tất, thường đo ms | Mất bao lâu để lấy metadata, mở blob hoặc ghi nhận nội dung |
-| **Throughput** | Lượng dữ liệu hoặc số tác vụ xử lý trong một đơn vị thời gian | MiB/s tải gói, request/s, artifact/s |
-| **IOPS** | Số thao tác I/O mỗi giây mà hệ thống xử lý | Quan trọng khi có nhiều truy cập nhỏ, metadata hoặc file nhỏ |
-| **Queue depth** | Số thao tác đang chờ hoặc đang được lưu trữ xử lý | Hàng đợi lớn khiến latency tăng khi hệ thống bận |
-| **p50, p95, p99** | Phân vị thời gian phản hồi; p95 là ngưỡng mà 95% phép đo không vượt quá | Giúp phát hiện nhóm request chậm nhất bị che bởi giá trị trung bình |
-| **TTFB** | Time To First Byte: từ lúc bắt đầu request đến byte phản hồi đầu tiên theo cách đo của client | Phân biệt chậm trước khi stream dữ liệu với chậm khi đang stream |
-| **Durability** | Mức bảo đảm dữ liệu vẫn tồn tại sau lỗi theo cam kết của backend | Không nên tăng tốc bằng cách đánh đổi khả năng lưu an toàn mà chưa đánh giá |
+| **Latency** | Time an operation or request waits to complete, usually in ms | How long it takes to look up metadata, open a blob, or commit content |
+| **Throughput** | Amount of data or operations processed per unit time | MiB/s downloading packages, requests/s, artifacts/s |
+| **IOPS** | Number of I/O operations per second the storage handles | Critical under heavy small-request, metadata, or small-file workloads |
+| **Queue depth** | Number of operations queued or actively serviced by storage | Deep queues drive latency up when the system is busy |
+| **p50, p95, p99** | Response-time percentiles; p95 is the threshold 95% of samples stay under | Exposes the slowest tail requests hidden by averages |
+| **TTFB** | Time To First Byte: from request start until the first response byte as measured by the client | Separates pre-stream wait time from streaming speed |
+| **Durability** | Guarantee that data survives faults per backend commitments | Never trade away safe persistence for speed without evaluating risk |
 
-**Latency thấp không bảo đảm throughput cao**, vì throughput còn phụ thuộc băng thông, kích thước payload, mức song song và giới hạn CPU. Ngược lại, băng thông mạng lớn cũng không xóa được nhiều lượt chờ nối tiếp do metadata hoặc các asset nhỏ.
+**Low latency does not guarantee high throughput**, because throughput also depends on bandwidth, payload size, concurrency, and CPU limits. Conversely, ample network bandwidth cannot erase many sequential round-trip waits caused by metadata or small assets.
 
-### 2.2. Một công thức ước lượng có giới hạn
+### 2.2. A Bounded Estimation Model
 
-Với một request đơn giản, có thể hình dung:
+For a single simple request, picture:
 
 ~~~text
-Thời gian client cảm nhận
-  ≈ DNS + TCP/TLS + thời gian chờ xử lý
-    + thời gian đến byte đầu tiên
-    + thời gian truyền phần còn lại
+Client-perceived duration
+  ≈ DNS + TCP/TLS + processing wait
+    + time to first byte
+    + transfer time for remaining body
 ~~~
 
-Không nên cộng TTFB thêm một lần nữa nếu công cụ đo đã tính DNS, TCP/TLS và thời gian server xử lý vào TTFB. Để ước lượng một request theo các **thành phần không chồng lặp**, có thể dùng:
+Do not double-count TTFB if your measurement tool already includes DNS, TCP/TLS, and server processing inside TTFB. To approximate a request with **non-overlapping components**:
 
 ~~~text
 T_total ≈ T_connect_and_TLS + T_wait_before_body + T_transfer
 ~~~
 
-Còn phía Nexus, một request có thể chờ qua nhiều công đoạn:
+On the Nexus side, a request may wait across multiple stages:
 
 ~~~text
 T_service ≈ T_auth + T_metadata + T_blob_IO
             + T_other_processing + T_queue
 ~~~
 
-Đây chỉ là **mô hình tư duy**. Các công đoạn có thể chạy song song, streaming chồng lấp I/O với network và cache có thể bỏ qua vài bước; vì vậy không được cộng các metric có phần thời gian trùng nhau rồi tuyên bố đó là một phép đo chính xác.
+This is strictly a **mental model**. Stages can overlap in parallel, streaming overlaps I/O with network transfer, and caches may skip steps; therefore, never sum metrics with overlapping intervals and claim it as an exact measurement.
 
-### 2.3. Ví dụ về số lượng thao tác nhỏ
+### 2.3. Example of Many Small Operations
 
-Giả sử một lượt build cần **2.000 asset nhỏ**, mỗi asset tạo thêm trung bình **12 ms chờ lưu trữ nằm trên đường xử lý nối tiếp**:
-
-~~~text
-2.000 × 12 ms = 24.000 ms = 24 giây
-~~~
-
-Đây là phần thời gian chờ **lý thuyết khi xử lý tuần tự**, chưa tính cache, tải song song hoặc việc nhiều thao tác được gộp lại. Nếu Maven/npm tải nhiều asset song song, tổng thời gian có thể giảm; nếu bị giới hạn concurrency hoặc queue depth, tail latency lại có thể tăng.
-
-Một file 500 MiB trên đường truyền hiệu dụng 100 MiB/s cần tối thiểu khoảng:
+Suppose one build requires **2,000 small assets**, each incurring an average **12 ms of storage wait on a serialized path**:
 
 ~~~text
-500 MiB / 100 MiB/s = 5 giây truyền dữ liệu
+2,000 × 12 ms = 24,000 ms = 24 seconds
 ~~~
 
-Thêm 20 ms độ trễ mở blob không nhất thiết làm tổng thời gian tăng nhiều. Nhưng nếu throughput của blob store chỉ còn 20 MiB/s, riêng phần đọc có thể chiếm khoảng 25 giây. Điều quan trọng là **xác định bước nào đang chiếm tỷ trọng lớn nhất**.
+This is **theoretical sequential wait**, excluding caching, parallel downloads, or batched operations. If Maven/npm downloads multiple assets in parallel, total duration drops; if concurrency limits or queue depth saturate, tail latency can surge instead.
 
-## 3. Nexus truy cập dữ liệu ở đâu?
+A 500 MiB file over an effective 100 MiB/s path takes at least roughly:
 
-Nexus quản lý metadata về repository/component/asset và nội dung thực của artifact. Đường đi khái quát:
+~~~text
+500 MiB / 100 MiB/s = 5 seconds of data transfer
+~~~
+
+Adding 20 ms to open the blob barely affects the total. Yet if blob store throughput drops to 20 MiB/s, reading alone takes around 25 seconds. What matters is **identifying which step dominates the total**.
+
+## 3. Where Does Nexus Access Data?
+
+Nexus manages repository/component/asset metadata and actual artifact contents. High-level path:
 
 ~~~mermaid
 flowchart LR
   C["CI / Maven / npm / Docker"] -->|"HTTPS"| P["Reverse proxy / ingress"]
   P --> N["Nexus Repository"]
-  N <-->|"Tra cứu, cập nhật"| M["Metadata / database"]
-  N <-->|"Đọc và ghi nội dung"| B["Blob store"]
-  N <-->|"Cache miss qua proxy repo"| U["Upstream registry"]
+  N <-->|"Lookups, updates"| M["Metadata / database"]
+  N <-->|"Read and write content"| B["Blob store"]
+  N <-->|"Cache miss via proxy repo"| U["Upstream registry"]
   N -->|"Response"| P
 ~~~
 
-Các bước thực hiện cụ thể tùy định dạng, loại repository, chính sách cache và phiên bản Nexus. Không giả định một request sẽ luôn đi qua tất cả nhánh trên, cũng không suy ra thứ tự ghi metadata/blob trong mọi trường hợp.
+Exact execution steps vary by format, repository type, cache policy, and Nexus version. Do not assume every request traverses all branches above, nor infer a universal metadata/blob write order across all cases.
 
-### 3.1. Vai trò của metadata/database
+### 3.1. Role of Metadata/Database
 
-Metadata giúp Nexus biết component thuộc repository nào, version gì, asset nằm ở đâu, chính sách và trạng thái tham chiếu của nó. Truy vấn và cập nhật metadata có thể tạo nhiều I/O nhỏ hoặc truy vấn database.
+Metadata tells Nexus which repository holds a component, its version, where assets live, and applicable policies and references. Querying and updating metadata can generate many small I/O operations or database queries.
 
-Nếu database có độ trễ cao, hàng đợi lớn hoặc thiếu tài nguyên, hiện tượng thường thấy là **nhiều request đều chậm ngay từ bước tìm kiếm/xác định asset**, kể cả khi đọc từng blob lớn vẫn đạt tốc độ tốt trong phép thử độc lập.
+If the database suffers high latency, deep queues, or resource starvation, the classic symptom is **many requests stalling right at asset lookup/resolution**, even though isolated large-blob reads still benchmark fast.
 
-Vì vậy, cần tách **độ trễ metadata/database** với **độ trễ blob store** khi chẩn đoán. Hai hệ thống có thể nằm cùng hoặc khác hạ tầng và có chỉ số giám sát riêng.
+Therefore, separate **metadata/database latency** from **blob store latency** during diagnosis. The two systems may run on the same or separate infrastructure and carry independent monitoring metrics.
 
-### 3.2. Vai trò của blob store
+### 3.2. Role of the Blob Store
 
-**Blob store** là nơi Nexus quản lý nội dung file/package: Maven JAR/POM, npm tarball hoặc các nội dung Docker image. Tùy bản triển khai có thể sử dụng backend lưu file hoặc object storage được hỗ trợ. Các tính năng và tùy chọn cụ thể cần kiểm tra trong tài liệu của phiên bản đang sử dụng.
+The **blob store** is where Nexus manages file/package contents: Maven JARs/POMs, npm tarballs, or Docker image contents. Depending on deployment, it may use a file backend or supported object storage. Exact options and features must be checked in documentation for your running version.
 
-Đặc tính lưu trữ quan trọng gồm:
+Key storage characteristics include:
 
-- **Độ trễ mỗi thao tác đọc/ghi**, đặc biệt với nhiều object nhỏ.
-- **Throughput tuần tự** cho artifact lớn hoặc nhiều luồng song song.
-- **IOPS và concurrency** khi nhiều pipeline publish/resolve đồng thời.
-- **Giới hạn, throttling hoặc retry** của backend lưu trữ từ xa.
-- **Khả năng lưu bền vững** và phương pháp backup/restore nhất quán cùng metadata.
+- **Per-operation read/write latency**, especially across many small objects.
+- **Sequential throughput** for large artifacts or multiple parallel streams.
+- **IOPS and concurrency** when many pipelines publish/resolve simultaneously.
+- **Limits, throttling, or retries** on remote storage backends.
+- **Durability** and backup/restore methods consistent with metadata.
 
-Không nên xem blob store như một thư mục tự do có thể sao chép, đổi tên, dọn dẹp bằng tay. Nội dung blob và metadata do Nexus quản lý phải được giữ nhất quán.
+Never treat the blob store as an arbitrary directory you can copy, rename, or clean manually. Blobs and metadata managed by Nexus must stay consistent.
 
-### 3.3. Loại repository có làm thay đổi đường I/O không?
+### 3.3. Does Repository Type Change the I/O Path?
 
-| Repository type | Đường đọc phổ biến | Tác động độ trễ đáng chú ý |
+| Repository Type | Typical Read Path | Notable Latency Impact |
 | --- | --- | --- |
-| **Hosted** | Tra cứu asset rồi đọc blob nội bộ | Blob store và metadata ở đường đọc; nếu không có cache phù hợp, mỗi tải có thể tác động backend |
-| **Proxy: cache hit** | Phục vụ nội dung đã cache | Không cần tải toàn bộ từ upstream ở lượt này; vẫn có thể cần kiểm tra cache/metadata |
-| **Proxy: cache miss** | Liên hệ upstream, tải nội dung, cập nhật cache rồi phục vụ client | Có thêm RTT và throughput upstream, xử lý cache và I/O blob |
-| **Group** | Chọn repository thành viên phù hợp để đáp ứng request | Có thể phát sinh logic tìm kiếm qua các thành viên; nội dung nằm ở hosted/proxy thành viên |
+| **Hosted** | Resolve asset then read internal blob | Blob store and metadata sit on the read path; without upstream caches, each fetch hits the backend |
+| **Proxy: cache hit** | Serve cached content | Avoids full upstream fetch on this turn; still may check cache/metadata |
+| **Proxy: cache miss** | Contact upstream, download content, update cache, then serve client | Adds upstream RTT and throughput, cache handling, and blob I/O |
+| **Group** | Select appropriate member repository to fulfill request | Can incur lookup logic across members; actual content lives in hosted/proxy members |
 
-Nexus không tự biến mọi download qua group thành bản sao của artifact trong group. Với proxy, việc một gói có trên upstream không chứng minh nó đã được cache. Một response chậm lần đầu rồi nhanh hơn ở lần kế tiếp có thể do **cold cache → warm cache**, nhưng cũng có thể do OS page cache, DNS/TLS reuse hoặc tải nền thay đổi; phải kiểm tra thêm.
+Nexus does not automatically duplicate artifacts inside a group for every download. For a proxy, a package existing upstream does not prove it is cached locally. A slow first response followed by a faster repeat can come from **cold cache → warm cache**, or from OS page cache, DNS/TLS reuse, or shifting background load; verify further before concluding.
 
-## 4. Đường upload: độ trễ lưu trữ phát sinh ở những bước nào?
+## 4. Upload Path: Where Does Storage Latency Occur?
 
-Giả sử pipeline CI phát hành `com.example.platform:billing-client:1.4.0` vào Maven hosted `maven-releases`:
+Suppose a CI pipeline publishes `com.example.platform:billing-client:1.4.0` to Maven hosted `maven-releases`:
 
 ~~~mermaid
 sequenceDiagram
@@ -138,52 +138,52 @@ sequenceDiagram
   participant NX as Nexus
   participant DB as Metadata
   participant BS as Blob store
-  CI->>RP: HTTP request upload
-  RP->>NX: Chuyển request và dữ liệu
-  NX->>NX: Kiểm tra xác thực, quyền, repository policy
-  NX->>BS: Ghi nội dung asset
-  BS-->>NX: Kết quả I/O
-  NX->>DB: Cập nhật metadata liên quan
-  DB-->>NX: Kết quả cập nhật
-  NX-->>RP: Response upload
-  RP-->>CI: Kết quả publish
+  CI->>RP: HTTP upload request
+  RP->>NX: Forward request and payload
+  NX->>NX: Check auth, permissions, repository policy
+  NX->>BS: Write asset content
+  BS-->>NX: I/O result
+  NX->>DB: Update related metadata
+  DB-->>NX: Update result
+  NX-->>RP: Upload response
+  RP-->>CI: Publish result
 ~~~
 
-Sơ đồ là **diễn giải logic để phân tích**, không mô tả thứ tự commit, cơ chế buffering hoặc transaction bắt buộc ở mọi bản Nexus. Ở thực tế, một số bước có thể chồng lấp, lặp lại hoặc cần thao tác bổ sung.
+This diagram is a **logical illustration for analysis**, not a guarantee of commit order, buffering, or transaction boundaries across every Nexus release. In practice, steps may overlap, repeat, or require extra operations.
 
-### 4.1. Tác động với file nhỏ và file lớn
+### 4.1. Impact on Small Files vs. Large Files
 
-**Với Maven:** Một phiên bản có thể có POM, JAR, sources, Javadoc, metadata và checksum. Khi quá trình publish thực hiện nhiều request, **độ trễ cố định trên từng request** sẽ tích lũy đáng kể. Nếu mỗi request phải chờ metadata và blob store, số asset nhiều có thể khiến tổng thời gian deploy dài dù kích thước payload nhỏ.
+**For Maven:** One version may include POMs, JARs, sources, Javadoc, metadata, and checksums. When publishing issues many requests, **fixed per-request latency** accumulates quickly. If every request waits on metadata and the blob store, high asset counts make deployment slow even for small payloads.
 
-**Với npm:** Một gói npm thường có package metadata và tarball. Thời gian publish chịu ảnh hưởng bởi kích thước package, xác thực, metadata, streaming và trạng thái backend. Không nên giả định số lần thao tác giống Maven.
+**For npm:** An npm package typically includes package metadata and a tarball. Publish time depends on package size, authentication, metadata, streaming, and backend health. Do not assume the operation count mirrors Maven.
 
-**Với Docker:** Push image gồm tương tác API Registry V2, manifest và các layer; những layer đã tồn tại có thể không cần upload lại theo hành vi client/registry. Layer lớn làm nổi bật throughput và khả năng xử lý request dài; nhiều layer nhỏ hoặc đồng thời có thể đẩy IOPS, hàng đợi và concurrency lên cao.
+**For Docker:** Pushing an image involves Registry V2 API interactions, manifests, and layers; existing layers may be skipped depending on client/registry behavior. Large layers stress throughput and long-running request handling; many small or parallel layers drive up IOPS, queuing, and concurrency.
 
-### 4.2. Một bảng quan sát upload
+### 4.2. Upload Observation Table
 
-| Biểu hiện | Giả thuyết có thể | Bằng chứng cần tìm |
+| Symptom | Possible Hypothesis | Evidence to Gather |
 | --- | --- | --- |
-| Mỗi file Maven nhỏ upload chậm tương tự nhau | Latency cố định ở metadata/blob hoặc proxy/network RTT | Thời gian từng request, latency database/storage, RTT |
-| Upload nhỏ nhanh, upload Docker layer lớn rất chậm | Throughput mạng, blob store hoặc giới hạn proxy | Tốc độ MiB/s, CPU, disk/network throughput, timeout |
-| Upload nhanh khi ít job, chậm khi CI chạy đồng loạt | Hàng đợi I/O, giới hạn concurrency/connection pool | p95/p99, queue depth, disk await, throttling |
-| CI báo thành công sau thời gian xử lý cuối request kéo dài | Chờ backend hoàn tất công đoạn ghi/xác nhận/metadata | Server-side timing, log, metric blob/DB |
-| Upload hay bị HTTP 413 hoặc 504 | Giới hạn request body/timeout hoặc gateway không kết nối được | Reverse proxy error log và cấu hình tải lên |
-| Trả 401/403 ngay lập tức | Credential hoặc privilege, không nhất thiết là storage | Auth log và quyền của tài khoản publish |
+| Every small Maven file uploads equally slowly | Fixed latency in metadata/blob or proxy/network RTT | Per-request timing, database/storage latency, RTT |
+| Small uploads are fast, large Docker layers are very slow | Network/blob store throughput or proxy limits | MiB/s rate, CPU, disk/network throughput, timeouts |
+| Fast when jobs are few, slow when CI runs in bursts | I/O queuing, concurrency/connection pool limits | p95/p99, queue depth, disk await, throttling |
+| CI succeeds after a long pause at the end of the request | Waiting for backend write finalization/verification/metadata | Server-side timing, logs, blob/DB metrics |
+| Uploads frequently fail with HTTP 413 or 504 | Request body/timeout limit or gateway cannot reach backend | Reverse proxy error logs and upload config |
+| Returns 401/403 immediately | Credentials or privileges, not storage latency | Auth logs and publisher account permissions |
 
-HTTP `400`, `405` hay `409` cũng có thể xuất phát từ loại repository, deployment policy hoặc version đã tồn tại. Đừng đưa chúng vào nhóm “ổ đĩa chậm” chỉ vì xảy ra trong lúc upload.
+HTTP `400`, `405`, or `409` can also stem from repository type, deployment policy, or an existing version. Never bucket them under "slow disk" just because they appeared during an upload.
 
-### 4.3. Chậm khi commit khác chậm khi truyền
+### 4.3. Slow to Commit vs. Slow to Transfer
 
-Hãy phân biệt hai kịch bản:
+Distinguish two scenarios:
 
-1. **Trong suốt quá trình upload, tốc độ truyền thấp:** cần kiểm tra mạng client-proxy-Nexus, việc backend ghi song song, giới hạn throughput và tác động của backpressure.
-2. **Dữ liệu gần như gửi xong nhưng response trả về muộn:** có thể có thao tác xử lý, ghi nhận metadata, xác nhận lưu trữ, checksum hoặc hàng đợi phía server.
+1. **Transfer rate stays low throughout the upload:** inspect client–proxy–Nexus network, parallel backend writes, throughput caps, and backpressure.
+2. **Payload finishes sending quickly, then the response hangs:** suspect server-side processing, metadata persistence, storage flush/commit, checksum verification, or server queuing.
 
-Không thể suy ra chắc chắn chỉ từ thanh tiến trình của công cụ CLI. Cần đối chiếu timestamp phía client và server, độ trễ I/O, truy vấn metadata và log reverse proxy để biết lúc nào request bắt đầu, dữ liệu được nhận và lúc nào response kết thúc.
+You cannot reliably distinguish these from a CLI progress bar alone. Compare client and server timestamps, I/O latency, metadata queries, and reverse proxy logs to see when the request arrived, when bytes finished transferring, and when the response completed.
 
-## 5. Đường download: tại sao TTFB và tốc độ truyền cùng quan trọng?
+## 5. Download Path: Why Both TTFB and Transfer Rate Matter
 
-Một consumer Maven yêu cầu file JAR có sẵn trong hosted:
+A Maven consumer requests a JAR stored in hosted:
 
 ~~~mermaid
 sequenceDiagram
@@ -194,24 +194,24 @@ sequenceDiagram
   participant B as Blob store
   C->>P: GET asset
   P->>N: GET asset
-  N->>M: Xác định asset / quyền
-  M-->>N: Thông tin asset
-  N->>B: Đọc blob
-  B-->>N: Dữ liệu
+  N->>M: Resolve asset / permissions
+  M-->>N: Asset details
+  N->>B: Read blob
+  B-->>N: Data
   N-->>P: Stream response
-  P-->>C: Stream dữ liệu
+  P-->>C: Stream data
 ~~~
 
-Trong trường hợp này có thể phân tích:
+Here you can analyze:
 
-- **TTFB cao:** client chờ lâu trước khi nhận byte đầu, có thể do DNS/TLS, xác thực, metadata, chờ mở blob, hàng đợi hoặc upstream.
-- **TTFB thấp nhưng tốc độ sau đó thấp:** khả năng đọc tuần tự từ backend, băng thông, backpressure, CPU/TLS hoặc giới hạn client có thể là nguyên nhân.
-- **Tốc độ tốt ban đầu rồi giảm:** xem xét cache nóng/lạnh, contention, giới hạn băng thông, throttling hoặc độ trễ theo tải.
-- **Có response 404:** cần kiểm tra tọa độ/version, URL repository, group member và proxy cache; không mặc định quy cho I/O chậm.
+- **High TTFB:** client waits long before the first byte, pointing to DNS/TLS, auth, metadata, blob open wait, queuing, or upstream.
+- **Low TTFB followed by slow transfer:** sequential backend read speed, bandwidth, backpressure, CPU/TLS, or client limits are likely culprits.
+- **Fast start then slowdown:** check warm/cold caching, contention, bandwidth caps, throttling, or load-dependent latency.
+- **404 responses:** check coordinates/version, repository URL, group members, and proxy cache; do not blame slow I/O by default.
 
-### 5.1. Download qua proxy: thêm phụ thuộc upstream
+### 5.1. Proxy Downloads: Adding Upstream Dependencies
 
-Với proxy repository, ví dụ `maven-central`, request có thể đi theo hai đường:
+With a proxy repository such as `maven-central`, requests take one of two paths:
 
 ~~~text
 Cache hit:
@@ -219,136 +219,136 @@ Client → Nexus group/proxy → metadata/cache/blob → Client
 
 Cache miss:
 Client → Nexus group/proxy → upstream registry
-       → nhận nội dung → ghi/cache theo cơ chế Nexus → Client
+       → receive content → write/cache per Nexus mechanism → Client
 ~~~
 
-Lần cache miss có thể phải chịu RTT, timeout hoặc throughput của upstream, thêm công việc cache, đồng thời chịu tài nguyên của Nexus. Một cache hit vẫn có thể chậm nếu đọc blob store nội bộ chậm hoặc metadata có vấn đề.
+A cache miss can incur upstream RTT, timeouts, or throughput caps, plus cache write work and Nexus resources. A cache hit can still be slow if local blob reads drag or metadata has contention.
 
-**Không nên** diễn giải “cache hit ratio cao” là bằng chứng download luôn nhanh. Nếu p99 của blob store tăng, ngay cả các request cache hit cũng có thể chậm.
+**Do not** interpret "high cache hit ratio" as proof downloads are always fast. If blob store p99 latency spikes, even cache-hit requests can stall.
 
-### 5.2. Maven/npm: nhiều asset nhỏ
+### 5.2. Maven/npm: Many Small Assets
 
-Một lượt build Maven có thể tải POM, metadata, JAR, plugin và nhiều dependency bắc cầu. npm có thể cần metadata/tarball của nhiều package, đặc biệt với cache client chưa có dữ liệu. Mỗi request có chi phí khởi tạo, tra cứu và nhận byte đầu.
+A Maven build may fetch POMs, metadata, JARs, plugins, and deep transitive dependencies. npm may pull metadata/tarballs for many packages, especially with an empty client cache. Each request pays setup, lookup, and first-byte costs.
 
-Nếu lưu trữ hoặc metadata mất thêm vài mili giây cho mỗi request, tổng thời gian có thể tăng rất mạnh khi nhiều request **nằm trên đường phụ thuộc tuần tự**. Client có tải song song hay không, dùng keep-alive, connection pooling hay cache cục bộ còn quyết định tác động thực tế.
+If storage or metadata adds a few milliseconds per request, total build time can explode when many requests sit **on a sequential dependency chain**. Whether the client fetches in parallel, uses keep-alive, pools connections, or caches locally determines real impact.
 
-### 5.3. Docker: layer lớn và độ song song
+### 5.3. Docker: Large Layers and Parallelism
 
-Image có thể gồm nhiều layer và manifest. Một số layer đã có ở client hoặc registry nên không cần truyền lại. Để phân tích `docker pull`, cần biết:
+An image consists of manifests and layers. Layers already on the client or registry do not re-transfer. To analyze `docker pull`, determine:
 
-- Có bao nhiêu layer thực sự phải tải mới?
-- Layer nào lớn, layer nào nhỏ?
-- Client và Nexus đang truyền bao nhiêu luồng đồng thời?
-- Tốc độ đọc blob store có giảm khi các luồng song song không?
-- Tốc độ qua reverse proxy/TLS và mạng có tương ứng với throughput backend không?
-- Cache/upstream có tham gia vào đường tải không?
+- How many layers actually require downloading?
+- Which layers are huge vs. tiny?
+- How many concurrent streams are client and Nexus using?
+- Does blob store read throughput degrade under parallel streams?
+- Do reverse proxy/TLS and network speeds keep up with backend throughput?
+- Are cache/upstream fetches involved in the pull path?
 
-Chỉ nhìn **tổng kích thước image** hoặc tổng thời gian `docker pull` là chưa đủ. Một lần pull trên máy đã có hầu hết layer sẽ không so sánh trực tiếp được với lần pull trên runner mới.
+Looking only at **total image size** or total `docker pull` wall time is insufficient. A pull on a host already holding most layers cannot be compared directly with a pull on a fresh runner.
 
-## 6. Storage backend và ảnh hưởng tới độ trễ
+## 6. Storage Backends and Their Latency Impact
 
-### 6.1. File blob store trên ổ đĩa
+### 6.1. File Blob Stores on Disk
 
-Backend kiểu file chịu tác động của filesystem, tầng block storage và hệ điều hành. Tùy triển khai, có thể thấy khác biệt giữa:
+File-based backends are shaped by the filesystem, block storage layer, and OS. Depending on deployment, behavior differs across:
 
-- SSD/NVMe cục bộ có độ trễ thấp;
-- network-attached block storage hoặc ổ ảo có giới hạn IOPS/throughput;
-- storage dùng chung có nhiều workload cạnh tranh;
-- tầng cache RAM/page cache của OS.
+- Low-latency local SSD/NVMe;
+- network-attached block storage or virtual disks with IOPS/throughput caps;
+- shared storage contending with noisy-neighbor workloads;
+- OS RAM/page cache layers.
 
-Trong hệ thống chịu nhiều request nhỏ, **IOPS và latency đuôi** có thể quan trọng hơn chỉ số đọc tuần tự tối đa từ bảng thông số của ổ đĩa.
+Under heavy small-request workloads, **IOPS and tail latency** can matter far more than datasheet maximum sequential read figures.
 
-Khi đo, phân biệt cổng mạng ra client với kết nối nội bộ tới storage, đồng thời quan sát disk utilization, độ trễ I/O và hàng đợi dưới tải thực tế. Nếu ổ đĩa liên tục chờ lâu, tăng bandwidth WAN cho client có thể không giúp gì.
+When measuring, separate client-facing network links from internal storage paths while monitoring disk utilization, I/O await, and queue depth under real load. If disks continuously queue deeply, widening WAN bandwidth to clients will not help.
 
-### 6.2. Object storage hoặc backend từ xa
+### 6.2. Object Storage or Remote Backends
 
-Khi bản Nexus và kiến trúc hỗ trợ blob store trên object storage, thao tác có thể đi qua mạng tới dịch vụ lưu trữ từ xa. Mỗi request/object operation có **network RTT**, khả năng retry, giới hạn API, throttling và đặc tính throughput riêng. Với rất nhiều asset nhỏ, độ trễ mỗi thao tác có thể ảnh hưởng đáng kể; với blob lớn, throughput hoặc cơ chế stream/transfer mới là yếu tố chính.
+When your Nexus version and architecture support an object storage blob store, operations traverse the network to a remote storage service. Each object operation incurs **network RTT**, potential retries, API limits, throttling, and distinct throughput traits. With thousands of small assets, per-operation latency dominates; with large blobs, streaming/transfer throughput dominates.
 
-Không nên khẳng định mọi object store luôn chậm hơn local SSD hoặc mọi file backend luôn nhanh hơn object storage. Hiệu quả phụ thuộc kích thước, mức song song, khoảng cách mạng, cache, chi phí và backend thực tế. Cũng không nên tự thay đổi số luồng hoặc cấu hình retry mà chưa đo p95/p99 và tỷ lệ lỗi.
+Avoid sweeping claims that object storage is always slower than local SSD or file backends are always faster than object storage. Actual performance depends on object size, concurrency, network distance, caching, cost, and the specific backend. Also avoid tuning thread counts or retry settings blindly without measuring p95/p99 and error rates.
 
-### 6.3. Đừng bỏ quên metadata
+### 6.3. Do Not Overlook Metadata
 
-Có thể gặp tình huống blob store đọc 500 MiB rất nhanh nhưng thao tác tải một asset nhỏ lại chậm bất thường. Khi đó hãy xem metadata/database latency, connection pool, lock/contention và CPU/GC của Nexus.
+Sometimes the blob store reads 500 MiB smoothly while loading a tiny asset stalls unusually long. Look at metadata/database latency, connection pools, locks/contention, and Nexus CPU/GC.
 
-Ngược lại, metadata tra cứu nhanh nhưng dữ liệu truyền chậm cần chú ý blob throughput, reverse proxy, network và khả năng stream. **Đo tách từng lớp** giúp tránh đầu tư sai thành phần.
+Conversely, fast metadata lookups paired with slow byte transfers point toward blob throughput, reverse proxies, networking, and streaming bottlenecks. **Measuring layer by layer** prevents investing in the wrong component.
 
-| Dấu hiệu | Nghi ngờ ưu tiên | Phép đo hỗ trợ |
+| Clue | Top Suspect | Supporting Measurement |
 | --- | --- | --- |
-| Nhiều GET nhỏ có TTFB cao, ổ đọc chưa bận | Metadata, authentication hoặc CPU/GC | Timing phía server, DB latency, CPU/GC |
-| TTFB hợp lý, stream file lớn chậm | Blob throughput hoặc mạng | MiB/s backend, NIC, client transfer speed |
-| Chỉ cache miss chậm | Upstream hoặc việc ghi cache | Thời gian upstream, cache status, proxy log |
-| Chỉ giờ cao điểm chậm | Queue/concurrency/throttling | p95/p99 theo thời gian, active requests, queue depth |
-| Mọi endpoint chậm, kể cả giao diện | Nexus/proxy/database/host tổng thể | CPU, memory/GC, connection pool, proxy timing |
+| Many small GETs have high TTFB, disks mostly idle | Metadata, authentication, or CPU/GC | Server-side timing, DB latency, CPU/GC |
+| Reasonable TTFB, slow large-file streaming | Blob throughput or network | Backend MiB/s, NIC, client transfer speed |
+| Only cache misses are slow | Upstream or cache writes | Upstream timing, cache status, proxy logs |
+| Slow only during peak hours | Queuing/concurrency/throttling | Time-series p95/p99, active requests, queue depth |
+| Every endpoint including the UI is slow | Overall Nexus/proxy/database/host saturation | CPU, memory/GC, connection pools, proxy timing |
 
-## 7. Phân tích latency với công thức và ví dụ
+## 7. Analyzing Latency with Formulas and Examples
 
-### 7.1. Định lượng phần chi phí trên mỗi asset
+### 7.1. Quantifying Per-Asset Overhead
 
-Giả sử một build có **800 asset** mà các lượt đọc hữu hiệu lần lượt phải chờ **8 ms** ở một bước I/O không được chồng lấp:
-
-~~~text
-Chi phí chờ ở kịch bản tuần tự:
-800 × 8 ms = 6,4 giây
-~~~
-
-Nếu độ trễ tăng lên **30 ms**:
+Suppose a build performs **800 effective asset reads**, each waiting **8 ms** sequentially on a non-overlapped I/O step:
 
 ~~~text
-800 × 30 ms = 24 giây
-
-Tăng thêm trong kịch bản tuần tự:
-24 - 6,4 = 17,6 giây
+Sequential wait cost:
+800 × 8 ms = 6.4 seconds
 ~~~
 
-Đây là ước lượng minh họa để thấy **latency tăng nhỏ × số request lớn** có thể làm build chậm rõ rệt. Không được áp dụng trực tiếp phép nhân này cho workload có tải song song, cache hoặc I/O chồng lấp; phải đo thời gian thực và mức concurrency.
+If latency rises to **30 ms**:
 
-### 7.2. Định lượng stream file lớn
+~~~text
+800 × 30 ms = 24 seconds
 
-Giả sử CI tải một artifact kích thước **1 GiB** (1.024 MiB). Thời gian truyền tối thiểu theo throughput hiệu dụng:
+Added time in the sequential scenario:
+24 - 6.4 = 17.6 seconds
+~~~
 
-| Throughput hiệu dụng | Thời gian truyền lý thuyết |
+This illustrative estimate shows how **small latency increases × high request counts** noticeably slow builds. Never apply this simple multiplication directly to workloads with parallel downloads, caching, or overlapped I/O; measure real wall time and concurrency.
+
+### 7.2. Quantifying Large-File Streaming
+
+Suppose CI downloads a **1 GiB** (1,024 MiB) artifact. Theoretical minimum transfer time by effective throughput:
+
+| Effective Throughput | Theoretical Transfer Time |
 | --- | --- |
-| 200 MiB/s | Khoảng 5,1 giây |
-| 100 MiB/s | Khoảng 10,2 giây |
-| 40 MiB/s | Khoảng 25,6 giây |
-| 20 MiB/s | Khoảng 51,2 giây |
+| 200 MiB/s | ~5.1 seconds |
+| 100 MiB/s | ~10.2 seconds |
+| 40 MiB/s | ~25.6 seconds |
+| 20 MiB/s | ~51.2 seconds |
 
-Các giá trị bỏ qua handshake, kiểm tra, xử lý metadata, congestion, retry và scheduling. Khi đo từ client chỉ đạt 20 MiB/s, cần so với thông số thực ở các chặng Nexus→blob store và Nexus→client trước khi kết luận backend lưu trữ là nguyên nhân.
+These numbers ignore handshakes, validation, metadata work, congestion, retries, and scheduling. When a client measures only 20 MiB/s, compare real throughput across Nexus→blob store and Nexus→client legs before blaming storage.
 
-### 7.3. Độ song song giúp đến đâu?
+### 7.3. How Much Does Parallelism Help?
 
-Nếu một request chờ I/O 20 ms, chạy tuần tự 100 request có thể mất ít nhất khoảng 2 giây ở phần chờ. Một mức concurrency hợp lý có thể chồng lấp nhiều thao tác và giảm thời gian tổng. Nhưng nếu backend chỉ chịu được ít IOPS hoặc có giới hạn connection pool, tăng concurrency quá mức làm hàng đợi dài và p99 xấu hơn.
+If a single request waits 20 ms on I/O, running 100 requests serially spends at least ~2 seconds waiting. Moderate concurrency overlaps operations and cuts total time. Yet if the backend has limited IOPS or tight connection pools, excessive concurrency lengthens queues and worsens p99.
 
-Nguyên tắc:
+Rule of thumb:
 
 ~~~text
-Concurrency thấp  → Có thể chưa khai thác hết khả năng backend
-Concurrency vừa   → Có thể cải thiện throughput
-Concurrency quá cao → Hàng đợi, timeout, throttling, tail latency tăng
+Low concurrency       → May underutilize backend capacity
+Moderate concurrency  → Often improves aggregate throughput
+Excessive concurrency → Queuing, timeouts, throttling, tail latency spike
 ~~~
 
-Đây không phải quy tắc về một giá trị thread cụ thể. Cần đo throughput và latency theo từng mức tải rồi chọn điểm ổn định, tránh tối ưu bằng cách đặt mọi ngưỡng lên mức tối đa.
+This is not a rule for any single magic thread count. Measure throughput and latency across load steps to find the stable operating point rather than cranking every limit to maximum.
 
-## 8. Thiết kế phép đo đáng tin cậy
+## 8. Designing Reliable Measurements
 
-Chỉ đo “một lần `mvn deploy` mất bao nhiêu phút” không đủ để xác định storage latency. Cần đo **từ client, phía Nexus và từ backend** trong cùng khoảng thời gian.
+Merely timing "how many minutes `mvn deploy` took" cannot isolate storage latency. Measure **client-side, Nexus-side, and backend-side** within the same time window.
 
-### 8.1. Xác định câu hỏi và đường đi
+### 8.1. Define the Question and Path
 
-Trước khi đo, ghi lại:
+Before measuring, record:
 
-- **Repository**: hosted, proxy hay group; format Maven/npm/Docker.
-- **Hành động**: upload, download, cache hit hoặc cache miss.
-- **Artifact**: tọa độ, version, kích thước, số asset hoặc số layer.
-- **Client**: runner CI tại vùng mạng nào, có cache local hay không.
-- **Tải hiện tại**: số job build, số kết nối đồng thời, giờ cao điểm/thấp điểm.
-- **Thay đổi gần đây**: storage tier, backup task, cleanup, reverse proxy, DB hoặc cấu hình Nexus.
+- **Repository:** hosted, proxy, or group; Maven/npm/Docker format.
+- **Action:** upload, download, cache hit, or cache miss.
+- **Artifact:** coordinates, version, size, asset count, or layer count.
+- **Client:** which network zone the CI runner sits in, and whether local caching is active.
+- **Current load:** build job count, concurrent connections, peak vs. off-peak hours.
+- **Recent changes:** storage tier, backup jobs, cleanup, reverse proxy, DB, or Nexus config.
 
-Có thể chọn một phép đo **small asset** và một phép đo **large artifact** để so sánh. Sử dụng asset thật sự tồn tại; không lấy request vào thư mục gốc rồi coi HTTP 404 là benchmark đọc blob.
+Pick one **small asset** benchmark and one **large artifact** benchmark for comparison. Use artifacts that truly exist; never hit a root directory and treat HTTP 404 as a blob read benchmark.
 
-### 8.2. Đo download bằng curl
+### 8.2. Measuring Downloads with curl
 
-Ví dụ một Maven POM đã tồn tại trong group, với URL minh họa:
+Example using an existing Maven POM in a group, with an illustrative URL:
 
 ~~~bash
 curl --fail --location --silent --show-error \
@@ -357,319 +357,319 @@ curl --fail --location --silent --show-error \
   'https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom'
 ~~~
 
-**Lưu ý khi đọc các trường curl:** các thời điểm `time_namelookup`, `time_connect`, `time_appconnect` và `time_starttransfer` là mốc thời gian tích lũy tính từ đầu request, không phải các khoảng độc lập để cộng. Khoảng gần đúng từ hoàn tất TLS tới byte đầu có thể ước lượng bằng hiệu của hai mốc khi kết nối thực sự trải qua TLS mới. `time_total - time_starttransfer` gần với thời gian nhận phần còn lại, nhưng còn chịu buffering/client behavior.
+**Reading curl fields accurately:** `time_namelookup`, `time_connect`, `time_appconnect`, and `time_starttransfer` are cumulative timestamps from request start, not independent segments to sum. Approximate server/network wait from TLS completion to first byte can be estimated as the difference between those two milestones when a fresh TLS handshake occurs. `time_total - time_starttransfer` approximates remaining body transfer time, though buffering and client behavior also play a role.
 
-Ví dụ không có redirect, kết quả:
+Example without redirects:
 
 ~~~text
 dns=0.002s connect=0.006s tls=0.018s
 ttfb=0.120s total=0.155s size=... speed=...
 ~~~
 
-Không được kết luận 120 ms đều là storage latency. TTFB đã gồm thời gian kết nối và xử lý các tầng trước khi client nhận byte, cần log/metric phía Nexus để phân rã tiếp.
+Do not assume all 120 ms is storage latency. TTFB includes connection establishment and every intervening layer before the client sees the first byte; inspect Nexus logs/metrics to decompose further.
 
-Với kho yêu cầu xác thực, sử dụng cơ chế credential an toàn của môi trường (ví dụ cấu hình riêng với quyền hạn chế), tránh đưa token thẳng vào command shell history hoặc log. Với Windows PowerShell, dùng `curl.exe` để tránh khác biệt của alias shell; đường dẫn loại bỏ dữ liệu đầu ra sẽ cần chuyển thành `NUL` hoặc cơ chế tương đương thay `/dev/null`.
+For authenticated repositories, use your environment's secure credential mechanism (such as a restricted config file) rather than leaking tokens into shell history or logs. On Windows PowerShell, invoke `curl.exe` to avoid shell alias differences, and replace `/dev/null` with `NUL` or an equivalent sink.
 
-### 8.3. Đo upload trong môi trường thử nghiệm
+### 8.3. Measuring Uploads in a Test Environment
 
-Để đo upload chính xác, dùng **client của đúng định dạng** vào một hosted repository thử nghiệm được cấp quyền:
+To measure uploads accurately, use the **native client for that format** against a permitted test hosted repository:
 
-| Format | Kịch bản đo | Quan sát |
+| Format | Measurement Scenario | What to Observe |
 | --- | --- | --- |
-| Maven | `mvn deploy` của thư viện mẫu với version thử nghiệm mới | Tổng thời gian, số asset, HTTP/CI logs, policy release/snapshot |
-| npm | `npm publish` package mẫu vào npm-hosted thử nghiệm | Tarball size, thời gian response, lỗi xác thực hoặc policy |
-| Docker | `docker push` image thử nghiệm vào Docker hosted | Layer mới thực sự được upload, thời gian mỗi layer, tốc độ và retry |
+| Maven | `mvn deploy` of a sample library with a fresh test version | Total time, asset count, HTTP/CI logs, release/snapshot policy |
+| npm | `npm publish` of a sample package to test npm-hosted | Tarball size, response time, auth or policy errors |
+| Docker | `docker push` of a test image to Docker hosted | Which new layers actually upload, per-layer time, speed, retries |
 
-Nên tạo **version/tag mới** cho mỗi lượt đo phù hợp policy; không cố ghi đè release bất biến để “đo nhiều lần”. Không đưa dữ liệu thử vào kho production khi chưa có quy trình phù hợp. Sau phép đo, dọn artifact mẫu theo retention/owner được ủy quyền, tránh xóa bằng tay khỏi blob store.
+Use a **new version/tag** on each test run matching repository policy; never attempt to overwrite immutable releases just to "repeat a measurement." Avoid pushing test artifacts into production repositories without an approved process. Afterward, clean up test artifacts via authorized retention/owners rather than manually deleting from the blob store.
 
-Thực hiện nhiều lần trong cùng điều kiện, ghi **median/p95** và biến động, không báo cáo một con số đơn lẻ như một SLO.
+Repeat runs under identical conditions and record **median/p95** plus variance; never report a single sample as an SLO.
 
-### 8.4. So sánh warm cache và cold cache
+### 8.4. Comparing Warm Cache vs. Cold Cache
 
-Thực hành hữu ích là so sánh:
+Useful comparison steps:
 
-1. Lần tải **đã có nội dung trong proxy cache Nexus**.
-2. Lần tải **chưa có trong proxy cache** qua upstream, nếu có môi trường thử nghiệm phù hợp.
-3. Lần tải **client đã có trong cache local** và lần client cần tải thật sự.
+1. Download **content already in the Nexus proxy cache**.
+2. Download **content not yet in the proxy cache** via upstream, in an appropriate test setup.
+3. Compare runs where the **client already holds a local cache** vs. clean client fetches.
 
-Để thử cache miss, dùng một package/version chưa được cache theo kịch bản được kiểm soát. **Không xóa toàn bộ proxy cache của môi trường production** chỉ để tái tạo cold cache. Khi so sánh, ghi rõ trạng thái DNS/TLS reuse, OS page cache và mức tải để tránh đánh đồng mọi phần khác biệt với blob store.
+To test a cache miss, pick a controlled uncached package/version. **Never purge the entire production proxy cache** just to manufacture a cold cache. When comparing, record DNS/TLS reuse, OS page cache state, and load levels so you don't misattribute every difference to the blob store.
 
-### 8.5. Ma trận phép đo tối thiểu
+### 8.5. Minimum Measurement Matrix
 
-| Kịch bản | Kích thước | Nguồn | Mục tiêu |
+| Scenario | Size | Source | Purpose |
 | --- | --- | --- | --- |
-| Maven POM/JAR nhỏ | KiB tới vài MiB | Hosted hoặc group | Latency cố định, metadata, nhiều request |
-| Maven JAR lớn | Hàng chục/hàng trăm MiB | Hosted | Throughput đọc/ghi blob |
-| npm package | Metadata + tarball | Group và hosted | Sự khác nhau giữa resolve và publish |
-| Docker image | Nhiều layer, có layer lớn | Hosted/group | Streaming và concurrency |
-| Proxy warm | Gói đã cache | Proxy/group | Khả năng phục vụ từ Nexus |
-| Proxy cold | Gói chưa cache | Proxy/group | Chi phí upstream + cache write |
-| Đồng thời nhiều runner | Cùng loại workload | Cùng Nexus | Queue depth, p95/p99 và giới hạn tải |
+| Small Maven POM/JAR | KiB to a few MiB | Hosted or group | Fixed latency, metadata, high request counts |
+| Large Maven JAR | Tens/hundreds of MiB | Hosted | Blob read/write throughput |
+| npm package | Metadata + tarball | Group and hosted | Difference between resolve and publish |
+| Docker image | Multiple layers, including large ones | Hosted/group | Streaming and concurrency |
+| Proxy warm | Cached package | Proxy/group | Serving performance from Nexus |
+| Proxy cold | Uncached package | Proxy/group | Upstream cost + cache write |
+| Concurrent runners | Identical workload | Same Nexus | Queue depth, p95/p99, and load limits |
 
-Thực hiện phép đo ở ít nhất một khung giờ ít tải và một khung giờ đại diện tải thực tế. Không kiểm tra tải cực lớn trên production nếu chưa có mức tải và cửa sổ vận hành được chấp thuận.
+Measure during at least one low-load window and one representative peak window. Never run extreme load tests on production without approved load limits and an operational window.
 
-## 9. Quan sát từng lớp: phải thu những metric nào?
+## 9. Layer-by-Layer Observability: Which Metrics to Collect?
 
-### 9.1. Phía client và reverse proxy
+### 9.1. Client and Reverse Proxy Side
 
-Ghi log có timestamp cho từng request hoặc pipeline step, bao gồm URL/repository, method, status, response time và bytes transferred. Kết hợp với:
+Log timestamped details per request or pipeline step: URL/repository, method, status, response time, and bytes transferred. Pair with:
 
-- DNS/connect/TLS/TTFB/total time từ client.
-- Tốc độ MiB/s và số request/layer.
-- Thời gian nhận request, upstream response time, status 413/502/504 từ proxy.
-- Dấu hiệu retry, timeout, reset connection và số kết nối đồng thời.
+- Client DNS/connect/TLS/TTFB/total timings.
+- MiB/s transfer rate and request/layer count.
+- Proxy request timing, upstream response time, and 413/502/504 statuses.
+- Retries, timeouts, connection resets, and active concurrent connections.
 
-Nếu proxy chờ backend lâu nhưng client kết nối/TLS nhanh, tiếp tục kiểm tra Nexus và storage. Nếu backend phản hồi nhanh nhưng client nhận chậm, ưu tiên xem mạng cuối, giới hạn băng thông hoặc buffering proxy.
+If the proxy waits long on the backend while client connect/TLS are fast, inspect Nexus and storage next. If the backend responds rapidly yet clients receive data slowly, inspect the client-side network, bandwidth caps, or proxy buffering.
 
-### 9.2. Phía Nexus
+### 9.2. Nexus Side
 
-Tùy phiên bản và hệ thống giám sát, thu thập các nhóm chỉ số:
+Depending on version and monitoring stack, gather:
 
-| Nhóm | Điều cần quan sát |
+| Group | What to Observe |
 | --- | --- |
-| Request | Rate, latency p50/p95/p99, HTTP 4xx/5xx, endpoint/repository chịu tải |
-| Runtime | CPU, memory, GC pauses, thread pool, connection pool, queue |
-| Metadata/database | Query latency, connections, disk I/O, lock/contention nếu có |
-| Blob store | Read/write latency, request count, throughput, lỗi I/O/retry/throttling |
-| Repository proxy | Upstream latency/error, cache hit/miss theo khả năng đo |
-| Scheduled tasks | Cleanup, compaction, backup, integrity check hoặc job nền liên quan |
+| Request | Rate, p50/p95/p99 latency, HTTP 4xx/5xx, busiest endpoints/repositories |
+| Runtime | CPU, memory, GC pauses, thread pools, connection pools, queues |
+| Metadata/database | Query latency, connections, disk I/O, locks/contention if exposed |
+| Blob store | Read/write latency, request counts, throughput, I/O errors/retries/throttling |
+| Proxy repository | Upstream latency/errors, cache hit/miss where observable |
+| Scheduled tasks | Cleanup, compaction, backup, integrity checks, or related background jobs |
 
-Một số metric không được Nexus công bố trực tiếp trên mọi bản cài; khi thiếu, có thể dùng log, exporter phù hợp hoặc số liệu từ hạ tầng/monitoring. Không suy đoán một tên metric cụ thể là có sẵn nếu chưa xác minh cấu hình.
+Some metrics are not exposed natively in every Nexus build; where absent, rely on logs, appropriate exporters, or infrastructure telemetry. Never assume a specific metric name exists without verifying configuration.
 
-### 9.3. Phía hệ điều hành và storage
+### 9.3. OS and Storage Side
 
-Với Linux host có công cụ tương ứng, lệnh đọc quan sát ví dụ:
+On Linux hosts with standard utilities, read-only observation examples:
 
 ~~~bash
-# Xem mức sử dụng, thời gian chờ và hàng đợi thiết bị theo chu kỳ.
+# Inspect device utilization, await times, and queue depth periodically.
 iostat -xz 1 10
 
-# Xem dung lượng filesystem; không phải phép đo latency.
+# Check filesystem space; not a latency measurement.
 df -h
 ~~~
 
-`iostat` phụ thuộc gói tiện ích và kiểu backend; các trường như `await`, `aqu-sz`, `%util` cần được diễn giải theo thiết bị, loại lưu trữ và workload. Với object storage, số liệu disk của máy Nexus **không phản ánh trực tiếp** độ trễ dịch vụ lưu trữ từ xa; xem API latency, throughput, request throttling và network telemetry của backend.
+`iostat` availability and columns depend on packages and storage drivers; metrics like `await`, `aqu-sz`, and `%util` must be interpreted according to device type, storage architecture, and workload. With object storage, Nexus host disk metrics **do not directly reflect** remote object service latency; inspect backend API latency, throughput, throttling, and network telemetry.
 
-Đồng thời theo dõi I/O trên database, không chỉ trên phân vùng blob store. Nếu lưu trữ hoặc metadata nằm trên dịch vụ ngoài, cần có telemetry từ dịch vụ đó.
+Monitor I/O on the database as well, not just the blob store partition. If storage or metadata runs on an external managed service, pull telemetry from that service.
 
-### 9.4. Ghép dữ liệu theo cùng cửa sổ thời gian
+### 9.4. Correlating Data Across the Same Time Window
 
-Ví dụ trong lúc p95 download tăng từ 150 ms lên 1,8 giây:
+Example during a spike where p95 download latency jumped from 150 ms to 1.8 seconds:
 
 ~~~text
-09:00 - 09:05  Client p95 GET asset: tăng cao
-09:00 - 09:05  Reverse proxy upstream time: tăng tương ứng
-09:00 - 09:05  Nexus CPU: bình thường
-09:00 - 09:05  Blob read latency p95: tăng mạnh
-09:00 - 09:05  Storage queue depth: cao
+09:00 - 09:05  Client p95 GET asset: spiked sharply
+09:00 - 09:05  Reverse proxy upstream time: rose proportionally
+09:00 - 09:05  Nexus CPU: normal
+09:00 - 09:05  Blob read latency p95: spiked sharply
+09:00 - 09:05  Storage queue depth: high
 ~~~
 
-Khi các chỉ số biến động đồng thời, giả thuyết blob store contention có căn cứ hơn. Tuy nhiên, **tương quan chưa đủ chứng minh nguyên nhân**: cần tìm workload cạnh tranh, kiểm tra một thay đổi phù hợp, rồi đo lại.
+When metrics move in lockstep, the blob store contention hypothesis gains strong backing. Still, **correlation alone does not prove causation**: find the competing workload, test one controlled change, and re-measure.
 
-## 10. Các tình huống chẩn đoán thường gặp
+## 10. Common Diagnostic Scenarios
 
-### Tình huống A — Maven mất nhiều thời gian với hàng nghìn asset nhỏ
+### Scenario A — Maven Slow on Thousands of Small Assets
 
-**Hiện tượng:** một runner sạch mất nhiều phút để resolve dependencies, trong khi tổng kích thước tải không quá lớn. TTFB của nhiều asset tăng đồng đều trong giờ cao điểm.
+**Symptom:** A clean runner spends several minutes resolving dependencies despite modest total download bytes. TTFB rises uniformly across many assets during peak hours.
 
-**Giả thuyết:** chi phí metadata/blob per-request, mức song song, thiếu cache local, hàng đợi storage hoặc upstream chậm.
+**Hypotheses:** Per-request metadata/blob overhead, low parallelism, missing local cache, storage queuing, or slow upstream.
 
-**Thử nghiệm:** so sánh asset đã cache và chưa cache; so sánh p95 TTFB từ cùng client; kiểm tra độ trễ DB và blob read, cùng số request thực tế. Nếu độ trễ blob tăng đồng thời với queue depth, xem xét IOPS và workload cạnh tranh. Nếu chỉ cache miss chậm, phân tích upstream trước khi đổi ổ đĩa.
+**Test:** Compare cached vs. uncached assets; compare p95 TTFB from the same client; inspect DB and blob read latency alongside request counts. If blob latency spikes alongside queue depth, check IOPS and competing workloads. If only cache misses are slow, analyze upstream before swapping disks.
 
-**Kết luận có điều kiện:** tối ưu loại storage/metadata phù hợp với nhiều I/O nhỏ, giảm thao tác thừa, dùng proxy/cache hợp lý và giữ dependency version ổn định khi có yêu cầu tái lập build.
+**Conditional takeaway:** Match storage/metadata tier to heavy small-I/O demand, cut redundant fetches, leverage proxies/caches properly, and pin dependency versions where reproducible builds apply.
 
-### Tình huống B — Docker push layer lớn chậm, Maven POM bình thường
+### Scenario B — Large Docker Layer Push Is Slow, Maven POMs Are Normal
 
-**Hiện tượng:** Maven POM/JAR nhỏ upload nhanh, nhưng Docker layer hàng trăm MiB mất lâu; TTFB không cao đáng kể.
+**Symptom:** Small Maven POMs/JARs upload briskly, whereas multi-hundred-MiB Docker layers crawl without notably high TTFB.
 
-**Giả thuyết:** throughput mạng hoặc blob write thấp, proxy buffering, giới hạn request body, backend throttling hoặc các upload đồng thời gây contention.
+**Hypotheses:** Low network or blob write throughput, proxy buffering, body-size limits, backend throttling, or concurrent upload contention.
 
-**Thử nghiệm:** đo tốc độ MiB/s từ runner, reverse proxy và backend; kiểm tra timeout/413/504 và log ghi blob. Thử với một mức concurrency hợp lý trong lab, so tốc độ trên đường đọc và ghi. Không kết luận do metadata nếu thời gian chủ yếu nằm trong streaming layer.
+**Test:** Measure MiB/s across runner, reverse proxy, and backend; check timeouts/413/504 and blob write logs. Test moderate concurrency in a lab and compare read vs. write speeds. Do not blame metadata if nearly all time is spent streaming layers.
 
-### Tình huống C — Proxy cache miss chậm, lần tải sau nhanh
+### Scenario C — Proxy Cache Miss Is Slow, Subsequent Downloads Fast
 
-**Hiện tượng:** `npm install` lần đầu với package chưa tải kéo dài; lần lặp lại nhanh hơn nhiều.
+**Symptom:** First `npm install` of an uncached package drags; repeat runs finish much faster.
 
-**Giả thuyết:** thời gian đến upstream và tạo cache; hoặc cache của chính npm client/OS.
+**Hypotheses:** Upstream fetch plus cache population time, or local npm/OS caching on the client.
 
-**Thử nghiệm:** kiểm soát cache local của client, xác nhận package có/không trong Nexus cache theo cách hỗ trợ; đối chiếu upstream latency và request count. Không xóa cache production để tạo tình huống thử nghiệm.
+**Test:** Control local client cache, verify via supported means whether the package was in Nexus cache, and compare upstream latency and request counts. Never wipe production caches to stage this test.
 
-### Tình huống D — Sau khi chuyển blob store sang backend từ xa, p99 tăng
+### Scenario D — After Moving Blob Store to Remote Backend, p99 Spikes
 
-**Hiện tượng:** p50 gần giống trước nhưng p99 download nhiều asset nhỏ tăng; tổng throughput file lớn vẫn tốt.
+**Symptom:** p50 resembles the old baseline, yet p99 across many small-asset downloads climbs while large-file throughput remains strong.
 
-**Giả thuyết:** tail latency của object operations, network RTT/retry, throttling hoặc mức concurrency chưa phù hợp.
+**Hypotheses:** Object-operation tail latency, network RTT/retries, throttling, or suboptimal concurrency.
 
-**Thử nghiệm:** đo latency theo kích thước object và percentile; đồng thời kiểm tra API errors, retry và network. Nếu đúng là tail latency backend, đánh giá kiến trúc lưu trữ, vị trí kết nối, cache, giới hạn và khả năng mở rộng. Không vội di chuyển dữ liệu hay tăng concurrency mà thiếu phép thử phục hồi và tính nhất quán.
+**Test:** Measure latency by object size and percentile alongside API errors, retries, and network health. If backend tail latency is confirmed, evaluate storage architecture, network locality, caching, limits, and scaling. Never rush into migrating data or cranking concurrency without testing recoverability and consistency.
 
-### Tình huống E — Cả Browse/Search và download đều chậm
+### Scenario E — Both Browse/Search and Downloads Are Slow
 
-**Hiện tượng:** mở giao diện duyệt component và API metadata cũng chậm, trong khi kiểm tra lưu trữ tuần tự vẫn tốt.
+**Symptom:** Opening the UI component browser and metadata APIs stalls too, while sequential storage tests remain healthy.
 
-**Giả thuyết:** metadata/database, CPU/GC hoặc ứng dụng Nexus bị quá tải hơn là throughput blob.
+**Hypotheses:** Metadata/database, CPU/GC, or the Nexus application overall is overloaded rather than blob throughput.
 
-**Thử nghiệm:** đo query latency, connection pool, CPU/GC, request queue và phản hồi API; so với p95 của chỉ số blob read. Nếu DB chậm, giải quyết nghẽn DB trước khi chi tiền tăng tốc blob storage.
+**Test:** Measure query latency, connection pools, CPU/GC, request queues, and API latency vs. blob read p95. If the DB is bottlenecked, fix DB contention before spending money on faster blob storage.
 
-## 11. Quy trình khoanh vùng theo quyết định
+## 11. Decision-Driven Isolation Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Upload/download chậm"] --> B{"Lỗi HTTP rõ ràng?"}
-  B -->|"401/403/404/409"| C["Kiểm tra quyền, endpoint, version và policy"]
-  B -->|"413/502/504"| D["Kiểm tra proxy, timeout, kích thước và backend"]
-  B -->|"Không"| E{"TTFB cao?"}
-  E -->|"Có"| F{"Chỉ proxy cache miss chậm?"}
-  F -->|"Có"| G["Upstream / DNS / proxy cache"]
-  F -->|"Không"| H["Metadata, auth, CPU/GC, blob-open latency"]
-  E -->|"Không"| I{"Throughput dữ liệu thấp?"}
-  I -->|"Có"| J["Network, blob throughput, throttling, backpressure"]
-  I -->|"Không"| K["Xem số request, concurrency, retry và thời gian tổng"]
-  H --> L["Đối chiếu metric cùng khoảng thời gian"]
+  A["Slow upload/download"] --> B{"Clear HTTP error?"}
+  B -->|"401/403/404/409"| C["Check permissions, endpoint, version, and policy"]
+  B -->|"413/502/504"| D["Check proxy, timeouts, size limits, and backend"]
+  B -->|"No"| E{"High TTFB?"}
+  E -->|"Yes"| F{"Only proxy cache misses slow?"}
+  F -->|"Yes"| G["Upstream / DNS / proxy cache"]
+  F -->|"No"| H["Metadata, auth, CPU/GC, blob-open latency"]
+  E -->|"No"| I{"Low data throughput?"}
+  I -->|"Yes"| J["Network, blob throughput, throttling, backpressure"]
+  I -->|"No"| K["Check request count, concurrency, retries, and total time"]
+  H --> L["Correlate metrics in the same time window"]
   J --> L
   G --> L
   K --> L
-  L --> M["Thay đổi một biến trong lab và đo lại"]
+  L --> M["Change one variable in lab and re-measure"]
 ~~~
 
-Lưu ý: HTTP 404 có thể là gói không tồn tại hoặc proxy trả lỗi; trong một số trường hợp backend timeout có thể biểu hiện qua mã lỗi khác. Sơ đồ chỉ là **thứ tự kiểm tra**, không phải phân loại nguyên nhân chắc chắn dựa vào một HTTP status.
+Note: HTTP 404 can reflect a missing package or a proxy error; backend timeouts can occasionally surface under other status codes. This chart is an **investigation sequence**, not rigid root-cause classification from a single HTTP status.
 
-Một bản điều tra nên có đủ năm phần:
+Every investigation write-up should cover five elements:
 
-1. **Triệu chứng:** job, command, artifact, phiên bản và thời điểm.
-2. **Phạm vi:** chỉ upload hay download, hosted/proxy/group nào, định dạng nào, một hay nhiều runner.
-3. **Bằng chứng:** latency phân vị, throughput, HTTP status, backend metrics.
-4. **Giả thuyết và phép thử:** có thể bác bỏ, thay đổi ít biến và đo có đối chứng.
-5. **Kết quả:** cải thiện được bao nhiêu, rủi ro còn lại và người phụ trách.
+1. **Symptom:** job, command, artifact, version, and timestamp.
+2. **Scope:** upload vs. download, which hosted/proxy/group, which format, single vs. many runners.
+3. **Evidence:** latency percentiles, throughput, HTTP statuses, backend metrics.
+4. **Hypotheses and tests:** falsifiable, changing few variables with controlled baselines.
+5. **Outcome:** measured improvement, remaining risks, and owner.
 
-## 12. Giảm tác động độ trễ một cách có kiểm chứng
+## 12. Verifiably Reducing Latency Impact
 
-### 12.1. Ưu tiên tối ưu đúng chỗ
+### 12.1. Optimize at the Proven Bottleneck
 
-| Phát hiện từ phép đo | Hướng xử lý phù hợp | Cách chứng minh |
+| Measurement Finding | Appropriate Remediation | How to Prove It Worked |
 | --- | --- | --- |
-| Nhiều I/O nhỏ, latency cao trên block storage | Xem xét tier lưu trữ có IOPS/latency phù hợp, giảm contention | p95 asset nhỏ, queue depth, request/s |
-| Chậm chủ yếu ở metadata/database | Tối ưu tài nguyên/connection/storage DB theo hỗ trợ phiên bản | DB query latency và TTFB |
-| Cache miss proxy chậm | Kiểm tra upstream, route network, cache policy và khả năng truy cập | Cold/warm comparison, upstream timing |
-| Blob streaming lớn chậm | Kiểm tra bandwidth, giới hạn backend, proxy/ingress và contention | MiB/s theo client và storage |
-| Đồng thời quá nhiều upload | Điều chỉnh concurrency, phân phối lịch CI và năng lực backend | Throughput cao hơn mà p95/p99 và lỗi ổn định |
-| Client lặp lại tải dependency không đổi | Dùng cache client/CI hợp lệ và lockfile/version cố định | Network request count, thời gian build sạch/lặp lại |
-| Proxy/TLS tạo overhead lớn | Kiểm tra keep-alive, routing, timeout và cấu hình theo khả năng hỗ trợ | Timing ở từng chặng, không chỉ total time |
+| High small-I/O latency on block storage | Move to storage tier with suitable IOPS/latency; cut contention | Small-asset p95, queue depth, requests/s |
+| Slowness concentrated in metadata/database | Tune DB resources/connections/storage per version guidance | DB query latency and TTFB |
+| Slow proxy cache misses | Check upstream, network routes, cache policy, reachability | Cold/warm comparison, upstream timing |
+| Slow large-blob streaming | Inspect bandwidth, backend caps, proxy/ingress, contention | Client and storage MiB/s |
+| Too many simultaneous uploads | Tune concurrency, stagger CI schedules, scale backend | Higher aggregate throughput with stable p95/p99 and errors |
+| Clients re-fetching unchanged dependencies | Use valid client/CI caches and pinned lockfiles/versions | Network request counts, clean vs. repeat build duration |
+| Heavy proxy/TLS overhead | Check keep-alive, routing, timeouts, supported tuning | Per-hop timings, not just total time |
 
-Không phải mọi hướng tối ưu đều áp dụng được như một checkbox trong UI Nexus. Nhiều việc thuộc storage, database, CI, network và reverse proxy.
+Not every optimization is a checkbox in the Nexus UI. Many live in storage, database, CI, networking, and reverse proxies.
 
-### 12.2. Trade-off giữa latency, chi phí, tính an toàn
+### 12.2. Trade-Offs Between Latency, Cost, and Safety
 
-Một số tối ưu có rủi ro nếu thực hiện thiếu kiểm soát:
+Certain optimizations carry risks if applied recklessly:
 
-- **Tăng cache/giữ artifact lâu hơn** giảm phụ thuộc upstream nhưng tăng dung lượng và chi phí.
-- **Tăng concurrency** có thể cải thiện throughput tới một điểm, rồi làm tail latency và timeout tệ đi.
-- **Chọn storage nhanh hơn** có thể tốn chi phí, nhưng thường tốt hơn tăng CPU nếu bằng chứng cho thấy I/O là nút thắt.
-- **Rút ngắn thời gian commit/đẩy bộ đệm** có thể ảnh hưởng durability nếu thay đổi cơ chế lưu trữ; cần tuân theo cấu hình được Nexus và backend hỗ trợ.
-- **Dọn cleanup không đúng** có thể mất release cần rollback và làm tăng cache miss sau đó.
-- **Chuyển backend lưu trữ** cần kế hoạch migration, backup/restore và kiểm thử nhất quán metadata với blob store.
+- **Increasing cache/retention times** lowers upstream reliance but increases storage footprint and cost.
+- **Raising concurrency** improves throughput up to a point, then degrades tail latency and timeouts.
+- **Choosing faster storage** costs more, yet beats adding CPU if evidence shows I/O is the bottleneck.
+- **Shortening commit/flush durability paths** can jeopardize data safety if underlying persistence mechanisms change; adhere strictly to Nexus- and backend-supported settings.
+- **Over-aggressive cleanup** can delete releases needed for rollback and trigger cache-miss storms afterward.
+- **Changing storage backends** requires a migration plan, backup/restore, and metadata–blob consistency testing.
 
-Không tối ưu bằng cách sửa trực tiếp file trong blob store hoặc xóa thủ công metadata. Những hành động này có thể làm Nexus không còn ánh xạ đúng asset.
+Never optimize by editing files inside the blob store or deleting metadata manually. Such actions can break Nexus's asset mappings.
 
-### 12.3. Chọn chỉ tiêu vận hành
+### 12.3. Defining Operational Targets
 
-Ví dụ đặt mục tiêu nội bộ cho một workload đã định nghĩa:
+Example internal target for a well-defined workload:
 
 ~~~text
-Workload: GET Maven JAR 10 MiB, hosted, cache client trống
-Client: CI runner trong cùng vùng mạng
+Workload: GET 10 MiB Maven JAR, hosted, empty client cache
+Client: CI runner in same network zone
 Concurrency: 10 requests
-SLO minh họa: p95 total download < 2 s
-Điều kiện: HTTP 200, checksum đúng, không có retry
+Illustrative SLO: p95 total download < 2 s
+Conditions: HTTP 200, valid checksum, zero retries
 ~~~
 
-Con số `2 s` là **ví dụ thiết lập**, không phải khuyến nghị chung hay cam kết của Nexus. Phải đo baseline trước, lựa chọn mục tiêu phù hợp nhu cầu build/phát hành và theo dõi cảnh báo khi lệch đáng kể.
+`2 s` is an **illustrative target**, not a universal recommendation or Nexus guarantee. Measure a baseline first, choose targets fitting build/release needs, and alert on meaningful drift.
 
-Chỉ tiêu khác có thể là p95 upload Maven release, throughput Docker layer lớn, thời gian `npm install` trên runner sạch, tỷ lệ lỗi 5xx và mức tăng dung lượng blob store. Luôn định nghĩa rõ **định dạng, kích thước, trạng thái cache, concurrency, vị trí client** để các phép đo có thể so sánh.
+Other targets may cover p95 Maven release upload, large Docker layer throughput, clean-runner `npm install` time, 5xx error rates, and blob store growth. Always specify **format, size, cache state, concurrency, and client locality** so measurements stay comparable.
 
-## 13. Kết nối storage latency với retention, backup và CI/CD
+## 13. Connecting Storage Latency to Retention, Backups, and CI/CD
 
-Độ trễ lưu trữ không chỉ là câu chuyện về phần cứng:
+Storage latency is never purely a hardware topic:
 
-**CI/CD:** Những khoảng publish/pull đồng thời lúc bắt đầu ca làm việc hoặc đợt deploy có thể tạo đỉnh I/O. Sắp xếp lịch CI và hiểu mức tải giúp tránh hàng đợi kéo dài mà không cần giảm chất lượng kiểm thử.
+**CI/CD:** Simultaneous publish/pull waves at shift start or release cutovers create I/O spikes. Staggering CI schedules and understanding load profiles avoids long queues without sacrificing test quality.
 
-**Cleanup và retention:** SNAPSHOT, npm package thử nghiệm và Docker image cũ có thể khiến blob store lớn dần. Cleanup policy cần xét artifact đang dùng và khả năng rollback. Tác vụ dọn dữ liệu/compact hoặc các công việc bảo trì có thể tiêu thụ I/O, nên ghi thời điểm chạy để đối chiếu p95/p99.
+**Cleanup and retention:** SNAPSHOTs, test npm packages, and stale Docker images bloat blob stores over time. Cleanup policies must respect active artifacts and rollback needs. Compaction/cleanup and maintenance tasks consume I/O too, so log their run windows when comparing p95/p99.
 
-**Backup:** Sao lưu dữ liệu lớn có thể cạnh tranh I/O với upload/download trên một số hạ tầng. Backup đúng cần tính nhất quán giữa blob store và metadata/database theo hướng dẫn triển khai; không được bỏ qua backup chỉ để tăng tốc tạm thời.
+**Backups:** Backing up large datasets can contend with upload/download I/O on shared infrastructure. Proper backups preserve consistency between the blob store and metadata/database per deployment docs; never skip backups for temporary speed gains.
 
-**Disaster recovery:** Sau khôi phục, phải xác minh metadata và blob store khớp nhau, repository đúng và client Maven/npm/Docker tải được artifact bằng checksum/digest. Một môi trường restore có storage tier, vùng mạng hoặc cache khác có thể có latency khác production; kiểm chứng hiệu năng đại diện sau restore là cần thiết.
+**Disaster recovery:** After restoring, verify metadata and blob store match, repositories behave properly, and Maven/npm/Docker clients download artifacts with valid checksums/digests. A restored environment on a different storage tier, network zone, or cache state may exhibit different latency from production; validate representative performance post-restore.
 
-**Access control:** 401/403 thường xuất phát từ auth/privilege; không nên xử lý bằng tối ưu I/O. Dùng tài khoản CI có quyền tối thiểu và secret manager. Khi đo một endpoint private, xác nhận credential hợp lệ để tránh ghi nhầm lỗi auth thành latency storage.
+**Access control:** 401/403 responses usually trace to auth/privileges, not I/O tuning. Use least-privilege CI accounts and a secret manager. When benchmarking private endpoints, verify valid credentials so auth failures are not misrecorded as storage latency.
 
-## 14. Bài thực hành: tìm nguyên nhân Nexus download chậm
+## 14. Practical Exercise: Diagnosing Slow Nexus Downloads
 
-### 14.1. Kịch bản
+### 14.1. Scenario
 
-Một công ty dùng Nexus với:
+A company operates Nexus with:
 
 - Maven hosted `maven-releases`, Maven group `maven-public`.
-- npm group `npm-public` kết hợp hosted và proxy.
-- Docker hosted `docker-hosted` để publish image từ CI.
-- Nexus chạy sau HTTPS reverse proxy, blob store nằm trên storage được cấp cho dịch vụ.
+- npm group `npm-public` combining hosted and proxy.
+- Docker hosted `docker-hosted` for CI image publishing.
+- Nexus behind an HTTPS reverse proxy, with its blob store on service-allocated storage.
 
-Nhóm Java báo một lượt resolve 600 asset mất lâu; nhóm Docker nói push layer 800 MiB cũng chậm. Bạn được giao xác định hai vấn đề có cùng nguyên nhân không.
+The Java team reports resolving 600 assets takes far too long; the Docker team reports pushing an 800 MiB layer is also slow. You are asked to determine whether both issues share a root cause.
 
-### 14.2. Bộ số liệu giả lập
+### 14.2. Simulated Dataset
 
-| Chỉ số | Trước giờ cao điểm | Trong giờ cao điểm |
+| Metric | Off-Peak | Peak Hours |
 | --- | ---: | ---: |
 | Maven asset GET p95 TTFB | 90 ms | 780 ms |
-| Maven total download p95, asset nhỏ | 120 ms | 850 ms |
-| Docker push throughput hiệu dụng | 80 MiB/s | 25 MiB/s |
+| Maven total download p95, small asset | 120 ms | 850 ms |
+| Effective Docker push throughput | 80 MiB/s | 25 MiB/s |
 | Blob storage read p95 | 18 ms | 260 ms |
 | Blob storage write p95 | 25 ms | 310 ms |
 | Database query p95 | 20 ms | 24 ms |
-| Storage queue depth trung bình | 2 | 48 |
+| Average storage queue depth | 2 | 48 |
 | Nexus CPU | 35% | 39% |
-| Reverse proxy 5xx | Gần 0 | Tăng khi tải đồng thời |
+| Reverse proxy 5xx | Near 0 | Rises under concurrent load |
 
-Bảng số liệu là **dữ liệu giả lập phục vụ suy luận**, không phải benchmark Nexus.
+This table is **simulated data for reasoning practice**, not a Nexus benchmark.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Chỉ số nào cho thấy độ trễ **blob storage** có thể là yếu tố chung?
-2. Vì sao database query p95 gần như ổn định giúp giảm ưu tiên giả thuyết “DB là nút thắt”, nhưng chưa loại trừ DB hoàn toàn?
-3. Tại sao Docker push throughput giảm có thể do blob write hoặc mạng? Cần lấy số liệu nào để phân biệt?
-4. Bạn sẽ chọn một phép thử **ít thay đổi nhất** như thế nào để xác nhận contention?
-5. Nên báo cáo p95, p99, throughput và lỗi ở khung thời gian nào để thể hiện hiệu quả khắc phục?
+1. Which metrics suggest **blob storage latency** could be a shared factor?
+2. Why does a mostly flat database query p95 lower priority on the "DB is the bottleneck" hypothesis without ruling out the DB completely?
+3. Why could Docker push throughput drop due to either blob writes or networking? Which metrics distinguish them?
+4. How would you pick a **minimal-change** test to confirm contention?
+5. Over which time windows should you report p95, p99, throughput, and errors to demonstrate remediation?
 
-### 14.3. Hướng giải và tiêu chí kiểm chứng
+### 14.3. Suggested Solution and Verification Criteria
 
-Một hướng phân tích hợp lý:
+A sound analytical path:
 
-- Độ trễ read/write của blob store tăng mạnh cùng queue depth trong giờ cao điểm, trong khi CPU và database query p95 tương đối ổn định. Điều này **ủng hộ giả thuyết storage contention**.
-- Vẫn cần kiểm tra số byte/s thực ở storage, NIC, HTTP proxy timing và p95/p99 theo endpoint để biết Docker đang bị giới hạn đọc/ghi blob hay đường truyền.
-- Tìm workload cạnh tranh đúng thời điểm: CI publish đồng loạt, backup, cleanup, object-storage throttling hoặc storage dùng chung với tác vụ khác.
-- Chọn một can thiệp có thể đảo ngược trong lab hoặc cửa sổ phù hợp, ví dụ giảm số job publish chạy đồng thời, rồi đo lại p95 GET, upload MiB/s, storage queue depth và HTTP 5xx.
-- Chỉ khuyến nghị thay loại storage hoặc đổi kiến trúc sau khi so sánh được baseline và kết quả thử nghiệm, tính cả chi phí, durability, backup/restore và ảnh hưởng người dùng.
+- Both blob store read and write latencies jump sharply alongside queue depth during peak hours, while CPU and database query p95 stay relatively stable. This **supports the storage contention hypothesis**.
+- Still check actual bytes/s at storage, NICs, HTTP proxy timings, and per-endpoint p95/p99 to confirm whether Docker is constrained by blob I/O or network bandwidth.
+- Identify concurrent competing workloads during those exact minutes: simultaneous CI publishes, backups, cleanup, object-storage throttling, or noisy-neighbor jobs sharing storage.
+- Choose one reversible intervention in a lab or approved window—such as capping concurrent publish jobs—and re-measure GET p95, upload MiB/s, storage queue depth, and HTTP 5xx.
+- Recommend changing storage tiers or architectures only after comparing baseline vs. experimental metrics alongside cost, durability, backup/restore, and user impact.
 
-### 14.4. Checklist nghiệm thu
+### 14.4. Acceptance Checklist
 
-| Hạng mục | Bằng chứng phải thu |
+| Item | Evidence to Collect |
 | --- | --- |
-| Phân biệt latency và throughput | Biết đơn vị ms, IOPS, MiB/s, p95/p99 |
-| Có bản đồ upload/download | Xác định client, proxy, Nexus, metadata, blob, upstream |
-| Dữ liệu đo rõ điều kiện | Artifact size, concurrency, cache, thời điểm, địa điểm runner |
-| TTFB và total time được hiểu đúng | Không cộng chồng các mốc đo tích lũy |
-| Thử được hosted, proxy cache hit/miss | Không dùng kết quả cache local làm proxy cache hit giả |
-| Tách lỗi auth/policy khỏi hiệu năng | HTTP 401/403/404/409 được điều tra đúng lớp |
-| Xác định I/O bottleneck bằng nhiều chỉ số | Client, proxy, Nexus, database, blob và network |
-| Có phép thử đối chứng | Một thay đổi rõ ràng, đo lại cùng điều kiện |
-| Có phương án vận hành bền vững | Retention, backup, monitoring, ownership và rollback |
+| Distinguish latency vs. throughput | Correct use of ms, IOPS, MiB/s, p95/p99 |
+| Map upload/download paths | Identified client, proxy, Nexus, metadata, blob, upstream |
+| Document measurement conditions | Artifact size, concurrency, cache state, timestamp, runner location |
+| Understand TTFB and total time | Never double-sum cumulative timestamps |
+| Test hosted, proxy cache hit/miss | Never mistake local client cache for a Nexus cache hit |
+| Separate auth/policy from performance | HTTP 401/403/404/409 investigated at the right layer |
+| Isolate I/O bottlenecks across metrics | Client, proxy, Nexus, database, blob, and network |
+| Controlled comparison test | One clear change, re-measured under matching conditions |
+| Sustainable operational plan | Retention, backups, monitoring, ownership, and rollback |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một hệ thống lưu trữ đọc tuần tự rất nhanh vẫn có thể làm Maven resolve nhiều asset nhỏ chậm?
-2. TTFB cao có luôn chứng minh blob store chậm không? Những thành phần nào khác có thể tác động?
-3. Sự khác nhau giữa download từ hosted, proxy cache hit và proxy cache miss là gì?
-4. Tại sao tăng concurrency có lúc giúp throughput nhưng cũng có thể làm p99 tăng mạnh?
-5. Khi Docker layer lớn tải chậm, bạn cần đo thêm gì ngoài thời gian tổng của `docker pull`?
-6. Những tín hiệu nào cho phép nghi ngờ database/metadata hơn blob store?
-7. Vì sao không nên xóa proxy cache production để “kiểm tra cold cache”?
-8. Làm thế nào chứng minh cải thiện storage latency thực sự làm CI nhanh hơn mà không phá tính toàn vẹn artifact?
+1. Why can storage with fast sequential reads still cause slow Maven resolution across many small assets?
+2. Does high TTFB always prove the blob store is slow? What other components can contribute?
+3. What distinguishes downloads from hosted, proxy cache hit, and proxy cache miss?
+4. Why can raising concurrency improve throughput at first yet eventually spike p99?
+5. When large Docker layers pull slowly, what else must you measure beyond total `docker pull` wall time?
+6. Which signals point toward database/metadata rather than the blob store?
+7. Why shouldn't you purge a production proxy cache just to "test a cold cache"?
+8. How do you prove a storage latency improvement genuinely speeds up CI without breaking artifact integrity?
 
-**Tiêu chí hoàn thành:** người học có thể giải thích bằng số liệu và sơ đồ vì sao storage latency ảnh hưởng upload/download của Nexus; đo được TTFB, total time, throughput và latency backend; phân biệt bottleneck của metadata, blob store, network, upstream; đồng thời đề xuất một thay đổi được kiểm chứng phù hợp với độ an toàn của dịch vụ artifact dùng chung.
+**Completion criterion:** Learners can explain with metrics and diagrams why storage latency affects Nexus uploads and downloads; measure TTFB, total time, throughput, and backend latency; separate metadata, blob store, network, and upstream bottlenecks; and propose a verified, safe change for a shared artifact service.

@@ -1,86 +1,86 @@
-# Triển khai cuốn chiếu và tương thích giữa hai phiên bản ứng dụng
+# Rolling Deployments and Compatibility Between Two Application Versions
 
-Triển khai cuốn chiếu (rolling deployment) thay từng nhóm instance của phiên bản cũ bằng instance phiên bản mới trong khi hệ thống vẫn nhận traffic. Trong một khoảng thời gian, nhiều client và server khác phiên bản cùng hoạt động. Với RSocket, điều này cần được tính đến ở cả hợp đồng payload, route, metadata, connection dài hạn và dữ liệu lưu trong database.
+Rolling deployment replaces batches of old-version instances with new-version instances while the system keeps receiving traffic. For a period, multiple clients and servers of different versions operate concurrently. With RSocket, this must be accounted for across payload contracts, routes, metadata, long-lived connections, and data stored in the database.
 
-Một bản phát hành an toàn phải bảo đảm các phiên bản có thể giao tiếp trong suốt giai đoạn chuyển tiếp. Server mới thường cần tiếp tục phục vụ client cũ; client mới cần có khả năng gọi server cũ cho tới khi toàn bộ fleet đã được nâng cấp. Chỉ sau khi không còn thành phần cũ sử dụng hợp đồng cũ, nhóm phát triển mới nên loại bỏ route, field hoặc cấu trúc dữ liệu cũ.
+A safe release must ensure versions can communicate throughout the transition period. New servers typically need to continue serving old clients; new clients must be capable of calling old servers until the entire fleet is upgraded. Only after no legacy component relies on the old contract should the engineering team remove legacy routes, fields, or data structures.
 
-## 1. Vì sao rolling deployment tạo ra bài toán tương thích?
+## 1. Why Do Rolling Deployments Create Compatibility Problems?
 
-Giả sử hệ thống Order có client C1 và server S1. Bản phát hành mới thêm trường deliveryWindow vào yêu cầu tạo đơn hàng và thay đổi cách tính trạng thái:
+Suppose the Order system has client C1 and server S1. A new release adds a `deliveryWindow` field to the order creation request and changes how status is computed:
 
-- C1 gửi payload theo schema cũ.
-- C2 gửi payload theo schema mới.
-- S1 chỉ hiểu schema cũ.
-- S2 hiểu schema mới và vẫn hỗ trợ schema cũ trong giai đoạn chuyển tiếp.
+- C1 sends payloads matching the old schema.
+- C2 sends payloads matching the new schema.
+- S1 only understands the old schema.
+- S2 understands the new schema and still supports the old schema during the transition window.
 
-Trong khi rollout diễn ra, có thể tồn tại đồng thời C1, C2, S1 và S2. Một request có thể đi từ C2 tới S1 nếu load balancer chọn instance cũ. Một event do S2 phát ra có thể tới consumer C1 chưa được nâng cấp.
+While the rollout progresses, C1, C2, S1, and S2 may all exist simultaneously. A request may travel from C2 to S1 if the load balancer picks an old instance. An event emitted by S2 may reach an un-upgraded consumer C1.
 
-Với RSocket, load balancer thường chọn backend khi thiết lập transport connection. Các interaction sau đó trên cùng connection tiếp tục tới instance đã nhận connection. Vì vậy, C2 có thể mở một connection mới tới S1 trong lúc rollout, hoặc có thể giữ connection tới S1 đã mở từ trước; không nên hình dung load balancer chọn Pod lại cho từng route trên cùng socket.
+With RSocket, load balancers typically choose a backend when establishing the transport connection. Subsequent interactions on the same connection continue to the instance that accepted the connection. Therefore, C2 might open a new connection to S1 during rollout, or hold an already-opened connection to S1; do not picture the load balancer re-selecting a Pod per route on the same socket.
 
-| Thành phần gửi | Thành phần nhận | Điều cần bảo đảm |
+| Sender | Receiver | What Must Be Guaranteed |
 | --- | --- | --- |
-| Client cũ | Server cũ | Hành vi hiện tại tiếp tục hoạt động. |
-| Client cũ | Server mới | Server mới vẫn đọc route và payload cũ. |
-| Client mới | Server cũ | Client mới còn dùng hợp đồng cũ hoặc biết fallback. |
-| Client mới | Server mới | Có thể dùng hợp đồng mới sau khi xác nhận capability. |
-| Producer cũ | Consumer mới | Consumer mới tiếp tục đọc event cũ. |
-| Producer mới | Consumer cũ | Producer chưa phát schema mới cho tới khi consumer cũ không còn nhận traffic, hoặc payload vẫn tương thích. |
+| Old client | Old server | Existing behavior continues working. |
+| Old client | New server | New server still reads old routes and payloads. |
+| New client | Old server | New client still uses the old contract or knows how to fall back. |
+| New client | New server | Can use the new contract after confirming capabilities. |
+| Old producer | New consumer | New consumer continues reading old events. |
+| New producer | Old consumer | Producer does not emit the new schema until old consumers receive no traffic, or the payload remains compatible. |
 
-Không thể giả định mọi instance được nâng cấp cùng một thời điểm. Kubernetes tạo Pod mới, đợi readiness rồi mới giảm Pod cũ; trong giai đoạn đó cả hai phiên bản có thể nhận kết nối.
+You cannot assume every instance upgrades at the exact same instant. Kubernetes creates new Pods, waits for readiness, and only then scales down old Pods; during that window both versions can accept connections.
 
-## 2. Phân biệt phiên bản RSocket protocol và phiên bản API ứng dụng
+## 2. Distinguishing RSocket Protocol Version from Application API Version
 
-RSocket có version major/minor ở tầng protocol. Client truyền phiên bản protocol mà nó hỗ trợ trong SETUP; server quyết định có chấp nhận phiên bản client hay không. Theo protocol specification hiện tại, thay đổi major hoặc minor của RSocket protocol được coi là không tương thích ngược. Cơ chế này độc lập với phiên bản Java library, phiên bản Spring Boot và phiên bản API nghiệp vụ.
+RSocket has a major/minor version at the protocol layer. The client sends the protocol version it supports in SETUP; the server decides whether to accept the client's version. Under the current protocol specification, changes to RSocket's major or minor protocol version are considered backward-incompatible. This mechanism is independent of the Java library version, Spring Boot version, and business API version.
 
-Ở tầng ứng dụng, các thành phần sau do hệ thống tự định nghĩa:
+At the application layer, the system defines its own components:
 
-- Route, ví dụ orders.v1.create và orders.v2.create.
-- Schema của data payload, ví dụ CreateOrderV1 và CreateOrderV2.
-- Schema của metadata, ví dụ authentication, tenant context hoặc capability.
-- Event type và event schema version.
-- Quy tắc nghiệp vụ, quyền truy cập và ý nghĩa của từng field.
+- Routes, such as `orders.v1.create` and `orders.v2.create`.
+- Data payload schemas, such as `CreateOrderV1` and `CreateOrderV2`.
+- Metadata schemas, such as authentication, tenant context, or capabilities.
+- Event types and event schema versions.
+- Business rules, permissions, and field semantics.
 
-Không dùng việc nâng version thư viện RSocket để thay thế cho versioning của payload nghiệp vụ. Một ứng dụng có thể giữ nguyên wire protocol RSocket nhưng thay đổi route hoặc DTO qua nhiều lần phát hành.
+Do not use upgrading the RSocket library version as a substitute for versioning business payloads. An application can keep the exact same RSocket wire protocol while evolving routes or DTOs across many releases.
 
-### MIME type trong SETUP có phạm vi connection
+### MIME Types in SETUP Are Connection-Scoped
 
-SETUP khai báo data MIME type và metadata MIME type cho connection. Các MIME type này áp dụng cho các request trên connection đó. Vì vậy, không nên giả định có thể thay data MIME type tùy ý cho từng request để giải quyết tương thích trong một connection dùng chung.
+SETUP declares the data MIME type and metadata MIME type for the connection. These MIME types apply to requests on that connection. Therefore, do not assume you can freely switch data MIME types per request to solve compatibility over a shared connection.
 
-Với ứng dụng cần nhiều schema trong cùng connection, có thể:
+For applications needing multiple schemas over the same connection, you can:
 
-- Giữ MIME type ổn định, chẳng hạn JSON, rồi đưa schema version vào route hoặc envelope của payload.
-- Dùng metadata entry có MIME type riêng cho một extension đã được hai phía thống nhất.
-- Mở connection riêng nếu hai nhóm client/server thực sự cần hợp đồng encoding khác nhau.
+- Keep the MIME type stable, such as JSON, and carry the schema version in the route or payload envelope.
+- Use a metadata entry with its own MIME type for an extension agreed upon by both sides.
+- Open a separate connection if two client/server groups genuinely require different encoding contracts.
 
-Composite Metadata cho phép route và các metadata entry cùng tồn tại. Tuy nhiên, nó không tự version hóa DTO hoặc kiểm tra rằng responder hiểu schema của data.
+Composite Metadata allows routes and multiple metadata entries to coexist. However, it does not automatically version DTOs or verify that the responder understands the data schema.
 
-## 3. Nguyên tắc tương thích ngược và tương thích xuôi
+## 3. Backward and Forward Compatibility Principles
 
-Một thay đổi tương thích ngược cho phép phiên bản server mới tiếp tục phục vụ client cũ. Một thay đổi tương thích xuôi cho phép client mới giao tiếp với server cũ trong phạm vi hợp đồng mà server cũ hiểu.
+A backward-compatible change lets a new server version continue serving old clients. A forward-compatible change lets a new client communicate with an old server within the contract the old server understands.
 
-Các thay đổi payload thường an toàn hơn khi:
+Payload changes are generally safer when:
 
-- Thêm field optional có default rõ ràng.
-- Giữ nguyên tên, kiểu và ý nghĩa của field đang dùng.
-- Consumer bỏ qua field chưa biết nếu serializer được cấu hình cho phép.
-- Producer chỉ gửi field mới khi đã biết consumer hỗ trợ.
-- Giữ nguyên route cũ trong suốt thời gian chuyển đổi.
+- Adding optional fields with clear defaults.
+- Preserving names, types, and meanings of existing fields.
+- Consumers ignore unknown fields when the serializer is configured to allow it.
+- Producers send new fields only when consumers are known to support them.
+- Keeping legacy routes intact throughout the transition period.
 
-Các thay đổi có nguy cơ phá vỡ tương thích:
+Changes likely to break compatibility:
 
-- Xóa hoặc đổi tên field đang được consumer sử dụng.
-- Đổi kiểu dữ liệu, ví dụ số thành chuỗi.
-- Thay đổi ý nghĩa của field mà không đổi schema version.
-- Đổi field optional thành bắt buộc.
-- Thêm enum value nhưng consumer cũ xử lý enum theo kiểu exhaustive và lỗi khi gặp giá trị lạ.
-- Thay đổi thứ tự hoặc semantics của stream.
-- Xóa route cũ ngay khi server mới được triển khai.
+- Removing or renaming fields used by consumers.
+- Changing data types, such as number to string.
+- Changing a field's meaning without changing the schema version.
+- Changing an optional field to required.
+- Adding an enum value when old consumers handle enums exhaustively and fail on unknown values.
+- Changing stream ordering or semantics.
+- Deleting old routes immediately when deploying the new server.
 
-Ví dụ: thêm deliveryWindow dưới dạng optional thường ít rủi ro hơn việc đổi deliveryDate từ ngày giao dự kiến thành ngày giao thực tế. Thay đổi ý nghĩa của field là breaking change ngay cả khi kiểu Java không đổi.
+For example, adding `deliveryWindow` as optional is usually far less risky than changing `deliveryDate` from expected delivery date to actual delivery date. Changing a field's meaning is a breaking change even if the Java type remains unchanged.
 
-## 4. Version hóa route và payload RSocket
+## 4. Versioning RSocket Routes and Payloads
 
-Route là metadata theo từng request, do đó có thể dùng route version để giữ nhiều hợp đồng song song:
+Routes are per-request metadata, so route versions can keep multiple contracts active in parallel:
 
 ~~~java
 public record CreateOrderV1(
@@ -104,7 +104,7 @@ public record OrderViewV2(
 ) {}
 ~~~
 
-Server giữ cả hai handler:
+The server keeps both handlers:
 
 ~~~java
 @Controller
@@ -145,9 +145,9 @@ public class OrderRSocketController {
 }
 ~~~
 
-Hai handler gọi cùng application service và dùng chung mô hình domain nội bộ. Route version chỉ biểu diễn hợp đồng ở ranh giới mạng; không nhất thiết phải tạo hai bộ logic nghiệp vụ độc lập.
+Both handlers call the same application service and share the internal domain model. Route versions only represent contracts at the network boundary; two independent sets of business logic are not required.
 
-Ở client:
+On the client:
 
 ~~~java
 Mono<OrderViewV1> createOrderV1(
@@ -161,11 +161,11 @@ Mono<OrderViewV1> createOrderV1(
 }
 ~~~
 
-Khi phát hành V2, client mới có thể gọi route V2 sau khi xác nhận server hỗ trợ. Giữ route V1 trong S2 để C1 tiếp tục hoạt động trong thời gian rollout và trong cửa sổ rollback.
+Upon releasing V2, new clients can invoke route V2 after confirming server support. Keep route V1 in S2 so C1 keeps working during the rollout and rollback window.
 
-### Dùng schema version trong envelope
+### Using Schema Versions in an Envelope
 
-Nếu nhiều event dùng chung một route, có thể đặt version trong envelope:
+If multiple events share one route, place the version in an envelope:
 
 ~~~java
 public record EventEnvelope(
@@ -176,7 +176,7 @@ public record EventEnvelope(
 ) {}
 ~~~
 
-Consumer kiểm tra schemaVersion và chọn decoder/handler tương ứng:
+The consumer checks `schemaVersion` and chooses the matching decoder/handler:
 
 ~~~java
 Mono<Void> consume(EventEnvelope event) {
@@ -190,11 +190,11 @@ Mono<Void> consume(EventEnvelope event) {
 }
 ~~~
 
-Ví dụ này dùng JSON tree để minh họa việc chọn decoder theo version. Nếu dùng serializer khác, cần định nghĩa rõ schema registry hoặc decoder tương ứng. Không deserialize trực tiếp vào DTO mới rồi giả định mọi payload cũ đều tự tương thích.
+This example uses a JSON tree to illustrate version-based decoder selection. When using another serializer, explicitly define the corresponding schema registry or decoders. Never deserialize directly into a new DTO assuming all legacy payloads are automatically compatible.
 
-## 5. Capability negotiation giữa client và server
+## 5. Capability Negotiation Between Client and Server
 
-Client mới không nên gửi route V2 tới server cũ chỉ dựa trên phiên bản client. Một cách rõ ràng là cung cấp route capability:
+New clients should not send route V2 to old servers based solely on the client version. A clean approach is exposing a capability route:
 
 ~~~java
 public record ApiCapabilities(
@@ -215,7 +215,7 @@ public class CapabilityController {
 }
 ~~~
 
-Client gọi system.capabilities, sau đó chọn version cao nhất nằm trong tập giao giữa version client hỗ trợ và server công bố:
+The client calls `system.capabilities`, then selects the highest version in the intersection between client-supported versions and server-advertised versions:
 
 ~~~text
 client supports: {1, 2}
@@ -224,53 +224,53 @@ intersection:    {1}
 selected route: orders.v1.create
 ~~~
 
-Capability negotiation là hợp đồng ứng dụng do hệ thống xây dựng; RSocket không tự thực hiện việc chọn phiên bản DTO hoặc route nghiệp vụ.
+Capability negotiation is an application contract built by your system; RSocket does not automatically negotiate DTO or business route versions.
 
-Trong rolling deployment, mỗi RSocket connection thường gắn với một backend instance đã nhận SETUP. Capability nhận được trên connection đó phản ánh server phía bên kia của connection. Không cache capability của một connection rồi dùng cho connection khác có thể được route tới instance khác.
+During a rolling deployment, each RSocket connection typically pins to the backend instance that accepted SETUP. Capabilities received on that connection reflect the server at the other end of that connection. Do not cache capabilities from one connection and reuse them for another connection that may route to a different instance.
 
-Nếu server cũ chưa có route system.capabilities, client mới cần fallback về V1 theo chính sách rõ ràng. Một cách khác là client luôn dùng V1 cho tới khi feature flag bật V2 sau khi server fleet đã được nâng cấp.
+If an old server lacks `system.capabilities`, the new client must fall back to V1 according to a clear policy. An alternative is having the client stay on V1 until a feature flag enables V2 once the server fleet is upgraded.
 
-## 6. Trình tự rollout server trước client
+## 6. Server-Before-Client Rollout Order
 
-Với thay đổi cần thêm route hoặc field mới, trình tự an toàn thường là:
+For changes adding new routes or fields, the safe sequence is typically:
 
-1. Chuẩn bị database schema theo expand-contract nếu thay đổi có liên quan.
-2. Triển khai server mới hỗ trợ cả V1 và V2.
-3. Xác minh tất cả server instance mới sẵn sàng và route V1 vẫn hoạt động.
-4. Triển khai client mới nhưng tiếp tục gọi V1 mặc định.
-5. Bật V2 cho một nhóm canary hoặc một tỷ lệ nhỏ client.
-6. Quan sát lỗi decode, route not found, latency và tỷ lệ fallback.
-7. Tăng dần traffic V2 khi các chỉ số ổn định.
-8. Chờ client cũ, connection cũ và event cũ hết vòng đời.
-9. Phát hành riêng một bản loại bỏ V1 sau khi xác nhận không còn consumer sử dụng.
+1. Prepare the database schema using expand-contract if the change involves persistence.
+2. Deploy the new server supporting both V1 and V2.
+3. Verify all new server instances are ready and route V1 still works.
+4. Deploy new clients while continuing to call V1 by default.
+5. Enable V2 for a canary group or small percentage of clients.
+6. Monitor decode errors, route-not-found errors, latency, and fallback rates.
+7. Gradually increase V2 traffic once metrics stabilize.
+8. Wait for old clients, old connections, and old events to age out.
+9. Ship a separate release removing V1 after confirming zero remaining consumer usage.
 
-Nếu client được triển khai trước server, client phải tiếp tục gọi V1 trong lúc server fleet còn instance cũ. Không bật V2 chỉ vì một vài Pod mới đã sẵn sàng.
+If clients deploy before servers, clients must keep calling V1 while old instances remain in the server fleet. Do not enable V2 merely because a few new Pods are ready.
 
-### Ví dụ ma trận tương thích
+### Compatibility Matrix Example
 
-Giả sử:
+Suppose:
 
-- C1 chỉ hỗ trợ V1.
-- C2 hỗ trợ V1 và V2.
-- S1 chỉ cung cấp V1.
-- S2 cung cấp V1 và V2.
+- C1 supports only V1.
+- C2 supports V1 and V2.
+- S1 provides only V1.
+- S2 provides V1 and V2.
 
 | Client / Server | S1 | S2 |
 | --- | --- | --- |
 | C1 | V1 | V1 |
-| C2 khi chưa bật V2 | V1 | V1 |
-| C2 sau capability negotiation | V1 | V1 hoặc V2 tùy capability |
+| C2 before enabling V2 | V1 | V1 |
+| C2 after capability negotiation | V1 | V1 or V2 depending on capability |
 
-Ma trận này cho phép C2 tồn tại trong fleet trước khi mọi server được nâng cấp. S2 không xóa V1 trong cùng release triển khai V2.
+This matrix lets C2 exist in the fleet before every server is upgraded. S2 does not delete V1 in the same release that introduces V2.
 
-## 7. Triển khai cuốn chiếu trên Kubernetes
+## 7. Rolling Deployments on Kubernetes
 
-Kubernetes Deployment hỗ trợ chiến lược RollingUpdate. Hai thông số quan trọng:
+Kubernetes Deployments support the `RollingUpdate` strategy. Two key parameters:
 
-- maxUnavailable: số Pod tối đa được phép không sẵn sàng trong quá trình cập nhật.
-- maxSurge: số Pod bổ sung tối đa vượt quá replica mong muốn.
+- `maxUnavailable`: maximum number of Pods allowed to be unavailable during the update.
+- `maxSurge`: maximum extra Pods allowed above the desired replica count.
 
-Ví dụ có bốn replica, cho phép tạo thêm một Pod mới và không giảm số Pod khả dụng trong quá trình rollout:
+Example with four replicas, allowing one extra Pod to be created without reducing available Pods during rollout:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -315,7 +315,7 @@ spec:
             failureThreshold: 30
 ~~~
 
-Để probe sử dụng cổng management riêng, cấu hình ứng dụng tương ứng:
+To serve probes on a dedicated management port, configure the application accordingly:
 
 ~~~yaml
 management:
@@ -331,39 +331,39 @@ management:
         enabled: true
 ~~~
 
-Manifest là ví dụ minh họa; cần điều chỉnh image, port, probe và tài nguyên theo ứng dụng. maxUnavailable: 0 yêu cầu cluster có đủ capacity để tạo Pod surge. Nếu node không đủ tài nguyên hoặc quota không cho phép Pod bổ sung, rollout có thể chờ thay vì giảm Pod cũ.
+This manifest is illustrative; adjust images, ports, probes, and resources for your application. `maxUnavailable: 0` requires the cluster to have enough capacity to schedule the surge Pod. If nodes lack resources or quotas prohibit extra Pods, the rollout may stall waiting rather than terminating old Pods.
 
-Readiness probe giúp Kubernetes ngừng chọn Pod chưa sẵn sàng làm endpoint mới. Nó không tự đóng các TCP connection RSocket đã được thiết lập trước đó.
+Readiness probes help Kubernetes stop choosing unready Pods for new endpoints. They do not automatically close previously established RSocket TCP connections.
 
-## 8. Connection RSocket dài hạn và quá trình drain Pod
+## 8. Long-Lived RSocket Connections and Pod Draining
 
-HTTP request thường kết thúc sau một response. RSocket connection có thể tồn tại lâu và mang nhiều interaction trên cùng transport. Load balancer hoặc Kubernetes Service thường chọn backend khi connection được tạo; các request tiếp theo trên connection đó tiếp tục đi qua cùng socket.
+HTTP requests normally end after one response. RSocket connections can live long and carry many interactions on the same transport. Load balancers or Kubernetes Services typically select a backend when the connection is created; subsequent requests on that connection continue over the same socket.
 
-Điều này tạo ra một tình huống đặc biệt khi rolling deployment:
+This creates a specific scenario during rolling deployments:
 
-1. Pod cũ bị đánh dấu không còn readiness.
-2. Kubernetes ngừng đưa connection mới tới Pod đó sau khi endpoint cập nhật.
-3. Các client đang giữ connection tới Pod cũ vẫn có thể tiếp tục gửi request trên connection đã mở.
-4. Khi Pod cũ bị terminate, connection hiện hữu bị đóng.
-5. Client cần reconnect hoặc resume theo cấu hình, sau đó tiếp tục interaction theo chính sách ứng dụng.
+1. The old Pod is marked unready.
+2. Kubernetes stops routing new connections to that Pod once endpoints update.
+3. Clients holding connections to the old Pod can still send requests over their open connections.
+4. When the old Pod terminates, existing connections close.
+5. Clients must reconnect or resume per configuration, then continue interactions per application policy.
 
-Vì vậy, readiness chỉ giải quyết việc chọn endpoint cho kết nối mới. Nó không phải cơ chế drain đầy đủ cho RSocket.
+Thus, readiness only solves endpoint selection for new connections. It is not a complete draining mechanism for RSocket.
 
-### Quy trình drain gợi ý
+### Suggested Drain Workflow
 
-1. Đưa Pod vào trạng thái REFUSING_TRAFFIC để readiness thất bại.
-2. Chờ endpoint controller và load balancer cập nhật.
-3. Ngừng nhận connection RSocket mới ở listener hoặc gateway tương ứng.
-4. Cho các interaction đang chạy một khoảng grace period để hoàn tất.
-5. Thông báo hoặc đóng các connection còn lại theo chính sách client/server.
-6. Đợi client reconnect sang instance còn sẵn sàng.
-7. Đóng server transport và process trước khi hết termination grace period.
+1. Transition the Pod to `REFUSING_TRAFFIC` so readiness fails.
+2. Wait for the endpoint controller and load balancer to update.
+3. Stop accepting new RSocket connections at the listener or gateway.
+4. Give in-flight interactions a grace period to finish.
+5. Notify or close remaining connections per client/server policy.
+6. Wait for clients to reconnect to healthy instances.
+7. Close server transports and exit the process before the termination grace period expires.
 
-Ứng dụng cần tự quản lý bước drain cho RSocket TCP/WebSocket. Graceful shutdown của embedded HTTP server trong Spring Boot không nên được mặc định coi là đã drain mọi RSocket server transport độc lập.
+The application must manage draining for RSocket TCP/WebSocket itself. Graceful shutdown of Spring Boot's embedded HTTP server should not be assumed to drain every standalone RSocket server transport.
 
-### Spring Boot graceful shutdown
+### Spring Boot Graceful Shutdown
 
-Spring Boot hỗ trợ graceful shutdown cho embedded web server:
+Spring Boot supports graceful shutdown for embedded web servers:
 
 ~~~yaml
 server:
@@ -374,52 +374,52 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Thiết lập này giúp web server từ chối request mới và cho request đang xử lý hoàn tất trong thời gian shutdown. Với RSocket TCP server riêng, cần bổ sung lifecycle quản lý listener, active connection và thời gian drain phù hợp.
+This setting makes the web server reject new requests and let in-flight requests finish during shutdown. For a standalone RSocket TCP server, add lifecycle management for the listener, active connections, and an appropriate drain timeout.
 
-Không đặt timeout drain dài hơn terminationGracePeriodSeconds. Nếu thời gian kết thúc Pod ngắn hơn grace period của ứng dụng, Kubernetes có thể gửi SIGKILL trước khi connection được đóng có kiểm soát.
+Never set the drain timeout longer than `terminationGracePeriodSeconds`. If Pod termination is shorter than the application's grace period, Kubernetes may send SIGKILL before connections close cleanly.
 
-## 9. Phục hồi client khi server instance bị thay thế
+## 9. Client Recovery When Server Instances Are Replaced
 
-Client RSocket cần xác định rõ hành vi khi transport đóng:
+RSocket clients must define clear behavior when the transport closes:
 
-- Nếu resume được bật và server còn session state, client có thể resume interaction cũ.
-- Nếu resume bị từ chối hoặc server instance mới không có session state, client phải tạo SETUP mới.
-- Với Request-Stream hoặc Request-Channel, client có thể tạo interaction mới từ cursor/sequence nghiệp vụ.
-- Với command có side effect, client cần idempotency key trước khi retry.
+- If resume is enabled and the server still holds session state, the client can resume old interactions.
+- If resume is rejected or the new server instance lacks session state, the client must perform a fresh SETUP.
+- For Request-Stream or Request-Channel, the client can open a new interaction from a business cursor/sequence.
+- For commands with side effects, the client needs an idempotency key before retrying.
 
-Một reconnect strategy nên có:
+A reconnect strategy should include:
 
-- Exponential backoff và jitter.
-- Giới hạn thời gian retry.
-- Phân biệt lỗi tạm thời với lỗi authentication hoặc protocol không tương thích.
-- Cập nhật metadata xác thực nếu token đã hết hạn.
-- Resubscribe stream theo cursor sau khi tạo connection mới.
-- Metric cho reconnect, resume, resume rejection và thời gian phục hồi.
+- Exponential backoff and jitter.
+- Retry duration or attempt limits.
+- Distinguishing transient errors from authentication or protocol incompatibility errors.
+- Refreshing authentication metadata if tokens expired.
+- Resubscribing streams by cursor after creating a new connection.
+- Metrics for reconnects, resumes, resume rejections, and recovery time.
 
-Không retry vô hạn một route không tồn tại hoặc payload bị server từ chối do schema. Đây thường là lỗi tương thích cần xử lý bằng fallback hoặc rollback.
+Do not infinitely retry a nonexistent route or a payload rejected due to schema mismatch. Those are compatibility failures requiring fallback or rollback.
 
-## 10. Expand-contract cho database schema
+## 10. Expand-Contract for Database Schemas
 
-Rolling deployment không chỉ ảnh hưởng đến RSocket route. Nhiều thay đổi API đi kèm thay đổi database. Trong lúc rollout, code cũ và code mới có thể cùng truy cập một schema database.
+Rolling deployments do not affect RSocket routes alone. Many API changes accompany database changes. During rollout, old code and new code may access the same database schema concurrently.
 
-Expand-contract chia một thay đổi phá vỡ tương thích thành các lần phát hành nhỏ:
+Expand-contract splits a breaking change into small releases:
 
-### Giai đoạn 1 — Expand
+### Phase 1 — Expand
 
-Thêm cấu trúc mới nhưng chưa xóa cấu trúc cũ. Ví dụ thêm cột delivery_window nullable:
+Add new structures without deleting old ones. For example, add a nullable `delivery_window` column:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN delivery_window VARCHAR(80);
 ~~~
 
-Code cũ vẫn đọc và ghi các cột hiện tại. Cột mới không bắt buộc trong giai đoạn đầu.
+Old code continues reading and writing existing columns. The new column is optional in this initial phase.
 
-### Giai đoạn 2 — Migrate behavior
+### Phase 2 — Migrate Behavior
 
-Triển khai code có thể ghi cả cột cũ và mới trong cùng transaction. Backfill dữ liệu lịch sử bằng batch có giới hạn. Sau khi dữ liệu đã được chuyển, code mới bắt đầu đọc từ cột mới và có thể fallback sang cột cũ khi cần.
+Deploy code that writes both old and new columns within the same transaction. Backfill historical rows in bounded batches. Once data is migrated, new code starts reading from the new column while falling back to the old column if needed.
 
-Nếu code phải ghi đồng thời hai cột, hãy thực hiện hai thao tác trong cùng transaction database. Theo dõi số bản ghi chưa backfill và chênh lệch giữa hai cột trước khi chuyển read path.
+If code dual-writes both columns, perform both writes in the same database transaction. Monitor un-backfilled row counts and discrepancies between the two columns before switching the read path.
 
 ~~~sql
 UPDATE orders
@@ -427,24 +427,24 @@ SET delivery_window = legacy_delivery_slot
 WHERE delivery_window IS NULL;
 ~~~
 
-Lệnh backfill thực tế cần chia batch nếu bảng lớn, theo dõi lock, replication lag và tải database.
+Real backfill commands must run in batches on large tables while monitoring locks, replication lag, and database load.
 
-### Giai đoạn 3 — Contract
+### Phase 3 — Contract
 
-Chỉ sau khi tất cả instance cũ đã ngừng chạy, mọi consumer đã chuyển sang cấu trúc mới và rollback window đã kết thúc, mới xóa cột cũ:
+Only after all old instances have stopped running, all consumers have migrated to the new structure, and the rollback window has closed should you drop the old column:
 
 ~~~sql
 ALTER TABLE orders
 DROP COLUMN legacy_delivery_slot;
 ~~~
 
-Không gộp expand và contract trong cùng release. Nếu rollback ứng dụng về phiên bản cũ, schema đã contract có thể khiến phiên bản cũ không khởi động hoặc không ghi được dữ liệu.
+Never combine expand and contract in the same release. If the application rolls back to an old version, a contracted schema can prevent the old version from starting or writing data.
 
-## 11. Tương thích event và consumer
+## 11. Event and Consumer Compatibility
 
-RSocket có thể truyền event qua Request-Stream hoặc Request-Channel. Nếu producer và consumer được triển khai độc lập, thời gian tồn tại của event có thể dài hơn thời gian rollout.
+RSocket can stream events via Request-Stream or Request-Channel. When producers and consumers deploy independently, event lifetimes can exceed rollout durations.
 
-Ví dụ event envelope:
+Example event envelope:
 
 ~~~json
 {
@@ -459,176 +459,176 @@ Ví dụ event envelope:
 }
 ~~~
 
-Consumer mới nên đọc được các schema version còn được phát trong thời gian chuyển đổi. Producer mới chỉ nên phát schema version mới khi mọi consumer nhận event đã hỗ trợ version đó hoặc có routing riêng theo capability.
+New consumers should read schema versions still emitted during the transition. New producers should emit a new schema version only once all receiving consumers support it or capability-based routing separates them.
 
-Nếu event được lưu trong outbox hoặc broker, giữ decoder cũ ít nhất lâu hơn thời gian retention và replay. Một event cũ có thể được phát lại sau nhiều ngày khi vận hành khôi phục hoặc rebuild projection.
+If events are stored in an outbox or broker, keep old decoders at least longer than retention and replay windows. Old events may be replayed days later during operational recovery or projection rebuilds.
 
-Quy tắc hữu ích:
+Useful rules:
 
-- Thêm field optional trước khi producer bắt đầu ghi field đó.
-- Consumer hỗ trợ schema mới trước khi producer phát schema mới.
-- Không đổi ý nghĩa event type đang tồn tại.
-- Dùng event type mới khi semantics nghiệp vụ thay đổi.
-- Giữ event ID ổn định khi retry.
-- Consumer idempotent để xử lý event replay.
-- Theo dõi số consumer còn đọc schema cũ trước khi xóa decoder cũ.
+- Add optional fields before producers start populating them.
+- Consumers support new schemas before producers emit them.
+- Never alter the meaning of an existing event type.
+- Introduce a new event type when business semantics change.
+- Keep event IDs stable across retries.
+- Make consumers idempotent to handle event replays.
+- Monitor how many consumers still read old schemas before removing old decoders.
 
-## 12. Thay đổi metadata và authentication
+## 12. Metadata and Authentication Changes
 
-Metadata cũng là hợp đồng. Một phiên bản server mới có thể cần thêm tenant context, correlation ID hoặc authentication claim. Trong thời gian rollout:
+Metadata is also a contract. A new server version might add tenant context, correlation IDs, or authentication claims. During rollout:
 
-- Giữ các metadata entry cũ mà client cũ còn gửi.
-- Server mới có thể chấp nhận cả metadata cũ và mới trong thời gian chuyển đổi.
-- Không đổi MIME type hoặc cấu trúc entry đang dùng mà không có kế hoạch tương thích.
-- Không yêu cầu một metadata entry mới trước khi tất cả client đã gửi nó.
-- Không coi metadata thiếu là hợp lệ nếu nó liên quan đến authorization; hãy định nghĩa fallback an toàn.
-- Không đưa credential vào data payload chỉ để tránh thay đổi metadata.
+- Keep legacy metadata entries still sent by old clients.
+- New servers can accept both old and new metadata during transition.
+- Do not change an in-use MIME type or entry structure without a compatibility plan.
+- Do not require a new metadata entry before all clients send it.
+- Do not treat missing authorization-related metadata as valid; define safe fallbacks.
+- Never move credentials into the data payload just to avoid changing metadata.
 
-MIME type data và metadata được khai báo ở SETUP cho connection. Metadata entry theo request có thể bổ sung route, tracing hoặc authentication context nhưng cần được decoder phía nhận hỗ trợ. Hãy kiểm thử cả client cũ và client mới với server cũ và mới.
+Data and metadata MIME types are declared in SETUP for the connection. Per-request metadata entries can carry route, tracing, or authentication context, yet must be supported by the receiver's decoders. Test both old and new clients against both old and new servers.
 
-## 13. Canary và feature flag
+## 13. Canaries and Feature Flags
 
-Canary release triển khai phiên bản mới cho một nhóm traffic nhỏ trước khi mở rộng. Với RSocket, có thể chọn canary theo:
+Canary releases roll out a new version to a small slice of traffic before expanding. With RSocket, canaries can target by:
 
-- Nhóm client hoặc tenant.
-- Phiên bản ứng dụng client.
-- Route V2 chỉ bật cho một nhóm caller.
-- Connection được định tuyến tới một pool server canary.
-- Feature flag tại gateway hoặc service client.
+- Client group or tenant.
+- Client application version.
+- V2 route enabled for a subset of callers.
+- Connections routed to a canary server pool.
+- Feature flags at the gateway or client service.
 
-Không chỉ dựa vào tỷ lệ Pod mới để kết luận tỷ lệ traffic V2. Một connection RSocket có thể tồn tại lâu và tiếp tục gửi nhiều interaction tới cùng một Pod. Hãy đo số connection và số request thực tế theo phiên bản.
+Do not rely solely on new Pod percentage to estimate V2 traffic percentage. One RSocket connection can stay open long and keep sending interactions to the same Pod. Measure actual connection counts and request counts by version.
 
-Feature flag nên có giá trị mặc định an toàn. Khi phát hiện lỗi decode hoặc latency tăng, có thể tắt V2 để client quay về V1 trong khi server vẫn giữ cả hai route.
+Feature flags should have safe defaults. If decode errors or latency spikes appear, disable V2 so clients revert to V1 while servers retain both routes.
 
-## 14. Rollback và tương thích dữ liệu
+## 14. Rollbacks and Data Compatibility
 
-Rollback ứng dụng không đồng nghĩa rollback mọi thay đổi dữ liệu. Nếu bản mới đã ghi payload V2 hoặc cột database mới, phiên bản cũ phải vẫn đọc được dữ liệu đó hoặc hệ thống cần có bước chuyển đổi an toàn.
+Rolling back the application does not roll back every data change. If the new version wrote V2 payloads or new database columns, the old version must still read that data or the system needs a safe conversion step.
 
-Trước khi rollout, xác định:
+Before rolling out, verify:
 
-1. Có thể quay lại image cũ trong bao lâu?
-2. Phiên bản cũ có đọc được schema database sau expand không?
-3. Server mới có giữ route cũ khi client rollback không?
-4. Producer mới có phát event mà consumer cũ không hiểu không?
-5. Có thể tắt V2 bằng feature flag không?
-6. Cần replay hoặc backfill dữ liệu nào nếu rollback?
+1. How long can you revert to the old image?
+2. Can the old version read the database schema after expand?
+3. Does the new server keep old routes if clients roll back?
+4. Does the new producer emit events that old consumers cannot parse?
+5. Can V2 be disabled via a feature flag?
+6. What data replay or backfill is needed on rollback?
 
-Không xóa route V1, cột cũ hoặc decoder cũ trong cùng lần phát hành đưa V2 vào production. Contract là một thay đổi riêng sau khi rollback window đóng và số liệu xác nhận không còn traffic cũ.
+Never delete V1 routes, old columns, or old decoders in the same release that ships V2 to production. Contracting is a separate change after the rollback window closes and metrics confirm zero legacy traffic.
 
-## 15. Kiểm thử tương thích trước khi rollout
+## 15. Compatibility Testing Before Rollout
 
-Test suite nên kiểm tra ma trận phiên bản thay vì chỉ test phiên bản mới nhất:
+Test suites should verify the version matrix instead of testing only the latest version:
 
-| Client | Server | Payload | Kết quả |
+| Client | Server | Payload | Outcome |
 | --- | --- | --- | --- |
-| C1 | S1 | V1 | Thành công. |
-| C1 | S2 | V1 | Thành công. |
-| C2 | S1 | V1 fallback | Thành công. |
-| C2 | S2 | V1 | Thành công. |
-| C2 | S2 | V2 | Thành công khi capability cho phép. |
-| C1 consumer | Producer mới | Event cũ | Consumer tiếp tục xử lý. |
-| Consumer mới | Producer cũ | Event cũ | Consumer mới đọc được schema cũ. |
-| Consumer cũ | Producer mới | Event mới | Chỉ cho phép nếu schema mới đã được chứng minh tương thích; nếu không, producer phải giữ V1. |
+| C1 | S1 | V1 | Succeeds. |
+| C1 | S2 | V1 | Succeeds. |
+| C2 | S1 | V1 fallback | Succeeds. |
+| C2 | S2 | V1 | Succeeds. |
+| C2 | S2 | V2 | Succeeds when capabilities permit. |
+| C1 consumer | New producer | Old event | Consumer continues processing. |
+| New consumer | Old producer | Old event | New consumer parses old schema. |
+| Old consumer | New producer | New event | Allowed only if the new schema is proven compatible; otherwise, producer must keep V1. |
 
-Các test quan trọng:
+Critical tests:
 
-- Contract test route và DTO cho từng version.
-- Serialization/deserialization test với payload lưu từ bản phát hành trước.
-- Test enum value không biết trước và field optional bị thiếu.
-- Test server mới nhận client cũ.
-- Test client mới fallback khi server chưa hỗ trợ route V2.
-- Test nhiều Pod cũ/mới sau khi load balancer tạo connection.
-- Test reconnect khi Pod bị drain.
-- Test stream resubscribe bằng cursor sau khi connection bị đóng.
-- Test database rollback sau giai đoạn expand.
-- Test event replay sau khi consumer được nâng cấp.
+- Route and DTO contract tests for every version.
+- Serialization/deserialization tests against saved payload fixtures from prior releases.
+- Tests for unknown enum values and missing optional fields.
+- Tests for new server accepting old clients.
+- Tests for new client falling back when the server lacks route V2.
+- Tests with mixed old/new Pods after load balancer connection establishment.
+- Reconnect tests when a Pod drains.
+- Stream resubscribe by cursor after connection closure.
+- Database rollback tests after the expand phase.
+- Event replay tests after consumer upgrades.
 
-Lưu fixture payload của các phiên bản đã phát hành để kiểm tra tương thích theo thời gian. Chỉ kiểm tra DTO mới serialize rồi deserialize lại chính DTO đó là chưa đủ.
+Archive payload fixtures from released versions to verify compatibility over time. Testing that a new DTO serializes and deserializes itself is insufficient.
 
-## 16. Theo dõi rollout
+## 16. Monitoring Rollouts
 
-Trong rollout, theo dõi các chỉ số theo application version, route version và instance:
+During rollouts, track metrics by application version, route version, and instance:
 
-| Metric / log field | Mục đích |
+| Metric / Log Field | Purpose |
 | --- | --- |
-| active_connections | Số connection RSocket theo Pod và phiên bản. |
-| active_interactions | Số request/stream/channel đang hoạt động. |
-| requests_by_route_version | Traffic V1 và V2. |
-| decode_errors | Payload không tương thích hoặc schema không hợp lệ. |
-| route_not_found | Client gọi route chưa được server hỗ trợ. |
-| reconnect_total | Số lần client tạo lại connection. |
-| resume_success / resume_rejected | Kết quả phục hồi connection. |
-| stream_resubscribe_total | Số lần tạo lại stream ở tầng ứng dụng. |
-| event_schema_version | Số event theo schema version. |
-| pod_ready_duration | Thời gian Pod mới trở thành Ready. |
+| `active_connections` | RSocket connections per Pod and version. |
+| `active_interactions` | Running requests/streams/channels. |
+| `requests_by_route_version` | V1 and V2 traffic split. |
+| `decode_errors` | Incompatible payloads or invalid schemas. |
+| `route_not_found` | Client called a route unsupported by the server. |
+| `reconnect_total` | Client connection recreations. |
+| `resume_success` / `resume_rejected` | Connection recovery outcomes. |
+| `stream_resubscribe_total` | Application-layer stream recreations. |
+| `event_schema_version` | Event volume by schema version. |
+| `pod_ready_duration` | Time for a new Pod to become Ready. |
 
-Không dùng customer ID, connection token hoặc request ID làm metric label có cardinality cao. Những giá trị này phù hợp hơn với log hoặc trace.
+Do not use customer IDs, connection tokens, or request IDs as high-cardinality metric labels. Those values belong in logs or traces.
 
-Đặt ngưỡng dừng rollout trước khi phát hành, ví dụ tỷ lệ decode error, route not found, request failure và p95 latency. Nếu vượt ngưỡng, pause rollout hoặc tắt feature flag V2 để điều tra.
+Set rollout stop thresholds before releasing, such as decode error rates, route-not-found counts, request failure rates, and p95 latency. If thresholds breach, pause the rollout or toggle off the V2 feature flag to investigate.
 
-## 17. Ví dụ trình tự phát hành V1 sang V2
+## 17. Example V1-to-V2 Release Sequence
 
-Giả sử V2 thêm deliveryWindow và thay đổi response:
+Suppose V2 adds `deliveryWindow` and updates the response:
 
 ~~~text
-Thời gian  | Server fleet        | Client fleet        | Database
+Time       | Server fleet        | Client fleet        | Database
 -----------|---------------------|---------------------|----------------
-T0         | S1 (V1)             | C1 (V1)             | schema cũ
+T0         | S1 (V1)             | C1 (V1)             | old schema
 T1         | S1 + S2 (V1,V2)     | C1 (V1)             | expand
 T2         | S2 (V1,V2)          | C1 + C2 (V1)        | dual write
 T3         | S2 (V1,V2)          | C2 canary (V2)      | backfill
 T4         | S2 (V1,V2)          | C2 (V2)             | read new
-T5         | S2 (V2, V1 retained)| C2 (V2)             | contract sau rollback window
-T6         | S3 (V2 only)        | C2 (V2)             | schema mới
+T5         | S2 (V2, V1 retained)| C2 (V2)             | contract after rollback window
+T6         | S3 (V2 only)        | C2 (V2)             | new schema
 ~~~
 
-Ở T5, route V1 chỉ được loại bỏ khi không còn client cũ và event cũ trong thời hạn replay. Database contract có thể diễn ra muộn hơn thời điểm client chuyển V2 để bảo đảm rollback an toàn.
+At T5, route V1 is removed only when no old clients or old events within the replay window remain. Database contraction can happen later than client migration to V2 to keep rollbacks safe.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Client mới thỉnh thoảng gặp route not found | Một số Pod server cũ chưa có route V2. | Giữ client ở V1 cho tới khi fleet hỗ trợ V2 hoặc capability negotiation/fallback. |
-| Server mới lỗi khi nhận payload cũ | Handler mới chỉ deserialize DTO mới. | Giữ decoder và handler V1. |
-| Consumer cũ lỗi khi nhận event mới | Producer chuyển schema trước consumer. | Triển khai consumer trước và chỉ bật producer sau. |
-| Rollback ứng dụng thất bại | Bản mới đã xóa field/route hoặc contract database quá sớm. | Tách expand và contract thành các release riêng. |
-| Readiness thành công nhưng request vẫn tới Pod cũ | Connection RSocket hiện hữu vẫn mở. | Drain connection, không chỉ đánh dấu Pod unready. |
-| Rollout xong nhưng traffic V1 vẫn còn | Client hoặc connection cũ tồn tại lâu. | Đo active connection và thời gian sống client; giữ V1 cho tới khi hết traffic. |
-| Capability negotiation chọn sai version | Capability được cache giữa các connection hoặc không phản ánh instance thực tế. | Đọc capability theo connection và fallback an toàn. |
-| Event replay thất bại | Decoder cũ bị xóa trước khi hết retention. | Giữ decoder theo thời hạn replay và lịch sử event. |
+| New client intermittently gets route not found | Some old server Pods lack route V2. | Keep client on V1 until the fleet supports V2, or use capability negotiation/fallback. |
+| New server errors on old payloads | New handler only deserializes the new DTO. | Retain V1 decoders and handlers. |
+| Old consumer errors on new events | Producer switched schemas before consumers. | Upgrade consumers first and enable new producer schemas afterward. |
+| Application rollback fails | New release removed old fields/routes or contracted DB too early. | Separate expand and contract into distinct releases. |
+| Readiness passes yet requests hit old Pods | Existing RSocket connections remain open. | Drain connections, do not rely solely on marking Pods unready. |
+| Rollout finishes yet V1 traffic persists | Old clients or connections stay open long. | Measure active connections and client lifetimes; keep V1 until traffic drains. |
+| Capability negotiation picks wrong version | Capabilities cached across connections or not reflecting actual instance. | Query capabilities per connection and fall back safely. |
+| Event replay fails | Old decoder removed before retention expired. | Retain decoders through the full replay and event history window. |
 
-## 19. Checklist triển khai cuốn chiếu
+## 19. Rolling Deployment Checklist
 
-- [ ] Tách version RSocket wire protocol khỏi version API/payload ứng dụng.
-- [ ] Giữ MIME type SETUP ổn định trong giai đoạn rollout.
-- [ ] Định nghĩa rõ route version hoặc schema version cho payload.
-- [ ] Bảo đảm server mới hỗ trợ hợp đồng cũ.
-- [ ] Bảo đảm client mới fallback khi server chưa hỗ trợ hợp đồng mới.
-- [ ] Triển khai consumer trước producer khi thay đổi event schema.
-- [ ] Dùng expand-contract cho database migration.
-- [ ] Triển khai server mới trước, sau đó mới bật client V2.
-- [ ] Canary V2 và theo dõi route, decode error, latency, reconnect.
-- [ ] Dùng readiness và maxSurge/maxUnavailable để điều tiết Pod rollout.
-- [ ] Drain connection RSocket dài hạn trước khi terminate Pod.
-- [ ] Cấu hình reconnect/resume và application-level cursor/idempotency.
-- [ ] Giữ route, decoder và cột cũ trong rollback window.
-- [ ] Chỉ contract sau khi không còn client, consumer hoặc event cũ.
-- [ ] Lưu payload fixture và chạy contract test giữa các version.
+- [ ] Separate RSocket wire protocol version from application API/payload versions.
+- [ ] Keep SETUP MIME types stable during rollouts.
+- [ ] Explicitly define route versions or payload schema versions.
+- [ ] Ensure new servers support legacy contracts.
+- [ ] Ensure new clients fall back when servers do not support new contracts.
+- [ ] Deploy consumers before producers when changing event schemas.
+- [ ] Use expand-contract for database migrations.
+- [ ] Deploy new servers first, then enable V2 on clients.
+- [ ] Canary V2 and monitor routes, decode errors, latency, and reconnects.
+- [ ] Use readiness and `maxSurge`/`maxUnavailable` to pace Pod rollouts.
+- [ ] Drain long-lived RSocket connections before terminating Pods.
+- [ ] Configure reconnect/resume and application-level cursors/idempotency.
+- [ ] Retain old routes, decoders, and columns throughout the rollback window.
+- [ ] Contract only after no old clients, consumers, or events remain.
+- [ ] Archive payload fixtures and run cross-version contract tests.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- Rolling deployment tạo giai đoạn mixed-version; client và server khác phiên bản phải cùng tồn tại an toàn.
-- RSocket protocol version trong SETUP khác với version route và schema payload do ứng dụng định nghĩa.
-- Data MIME type và metadata MIME type được khai báo ở SETUP và áp dụng cho connection; không dùng chúng như version DTO theo từng request.
-- Route V1/V2 hoặc schema version trong envelope giúp duy trì nhiều hợp đồng trong giai đoạn chuyển đổi.
-- Triển khai server hỗ trợ cả V1 và V2 trước khi client bắt đầu gửi V2.
-- Capability negotiation là hợp đồng ứng dụng; RSocket không tự chọn version payload nghiệp vụ.
-- Expand-contract giữ schema database tương thích khi code cũ và mới cùng chạy.
-- Readiness ngăn kết nối mới tới Pod không sẵn sàng nhưng không tự đóng connection RSocket đã tồn tại.
-- RSocket connection dài hạn cần drain và reconnect/resume hoặc resubscribe theo cursor.
-- Chỉ xóa route, field và decoder cũ sau khi hết client cũ, event cũ và rollback window.
+- Rolling deployments create a mixed-version phase; different client and server versions must coexist safely.
+- The RSocket protocol version in SETUP differs from application-defined route and payload schema versions.
+- Data MIME type and metadata MIME type are declared in SETUP per connection; do not treat them as per-request DTO versioning.
+- V1/V2 routes or envelope schema versions allow multiple contracts to run side by side during transitions.
+- Deploy servers supporting both V1 and V2 before clients start sending V2.
+- Capability negotiation is an application contract; RSocket does not choose business payload versions automatically.
+- Expand-contract keeps database schemas compatible while old and new code run simultaneously.
+- Readiness stops new connections from hitting unready Pods but does not close existing RSocket connections.
+- Long-lived RSocket connections require draining and reconnect/resume or cursor-based resubscription.
+- Remove legacy routes, fields, and decoders only after old clients, old events, and the rollback window have passed.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Versioning, SETUP, Data and Metadata](https://rsocket.io/about/protocol/)
 - [Kubernetes — Deployments and Rolling Updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)

@@ -1,292 +1,292 @@
-# Bàn giao rủi ro và biện pháp tạm thời cho đội vận hành
+# Handing Off Risks and Temporary Mitigations to Operations
 
-Khi dịch vụ đã ổn định sau một incident, công việc chưa kết thúc. Một số biện pháp giảm thiểu có thể vẫn đang bật; dữ liệu có thể còn cần đối soát; một dependency có thể đang chạy với capacity thấp; một feature có thể bị tắt; hoặc một bước xử lý thủ công có thể đang được dùng để bảo vệ khách hàng. Nếu đội ứng cứu rời đi mà không bàn giao rõ ràng, đội vận hành sẽ phải tự tìm hiểu vì sao các giới hạn tồn tại, khi nào được gỡ, dấu hiệu nào cần escalation và ai có quyền chấp nhận rủi ro còn lại.
+Once a service stabilizes after an incident, work is not finished. Temporary mitigations may still be active; data may still need reconciliation; a dependency may be running at reduced capacity; a feature may remain off; or manual steps may still protect customers. If responders leave without a structured handoff, operations teams are left guessing why limits exist, when they can come off, which signals require escalation, and who holds authority to accept remaining risk.
 
-Bài thuộc chương **Phục hồi dịch vụ** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn chuẩn bị và thực hiện bàn giao rủi ro cùng biện pháp tạm thời cho đội vận hành sau incident. Trọng tâm là phân biệt service recovery, incident resolution và operational acceptance; lập residual risk register; quản lý temporary mitigation có owner, expiry, rollback và guardrails; cập nhật runbook/monitoring/access/change records; tổ chức handoff; xác nhận acceptance; xử lý partial/rejected handoff; và duy trì theo dõi tới khi rủi ro được loại bỏ hoặc chấp nhận chính thức.
+This lesson belongs to the **Service Recovery** chapter of **DEVOPS_INCIDENT_MANAGEMENT**. It covers preparing and executing handoffs of residual risks and temporary mitigations to operations post-incident—focusing on separating service recovery, incident resolution, and operational acceptance; building residual risk registers; managing temporary mitigations with owners, expiries, rollbacks, and guardrails; updating runbooks/monitoring/access/change records; running handoff meetings; confirming acceptance; handling partial/rejected handoffs; and maintaining Day-2 tracking until risks are eliminated or formally accepted.
 
-> **Nguyên tắc:** Bàn giao không phải là chuyển một danh sách việc còn dang dở sang đội khác. Đó là quá trình chuyển giao có kiểm chứng về bối cảnh, quyền hạn, rủi ro, hành động và trách nhiệm. Mỗi biện pháp tạm thời phải có người sở hữu, mục tiêu, phạm vi, dấu hiệu thất bại, thời hạn xem xét và cách rollback. Đội nhận phải hiểu và xác nhận phần trách nhiệm họ có thể đảm nhiệm.
+> **Principle:** A handoff is not tossing a list of unfinished tasks to another team. It is a verified transfer of context, authority, risks, actions, and accountability. Every temporary mitigation needs an owner, goal, scope, failure indicators, review deadline, and rollback path. The receiving team must understand and confirm what they can actually take on.
 
-Các vai trò, thời hạn và ví dụ trong bài mang tính đào tạo. Tổ chức cần áp dụng incident policy, risk acceptance authority, change management, security/privacy và operational readiness criteria hiện hành. Không tự đặt thời hạn hoặc chấp nhận rủi ro thay người có thẩm quyền.
+Roles, deadlines, and examples here are for training. Organizations must follow active incident policies, risk acceptance authorities, change management, security/privacy, and operational readiness criteria. Never set deadlines or accept risks on behalf of someone lacking authority.
 
-## 1. Phân biệt phục hồi dịch vụ, kết thúc incident và bàn giao vận hành
+## 1. Distinguishing Service Recovery, Incident Closure, and Operational Handoff
 
-Ba mốc này liên quan nhưng không nhất thiết xảy ra cùng lúc:
+These three milestones are related yet need not occur simultaneously:
 
-| Mốc | Ý nghĩa | Bằng chứng |
+| Milestone | Meaning | Evidence |
 |---|---|---|
-| **Service recovery** | Service/journey trở lại tiêu chí hoạt động đã định trong phạm vi xác minh | SLI, synthetic journey, error/latency, functional checks |
-| **Incident resolution/closure** | Incident Commander xác nhận response đạt điều kiện kết thúc theo policy | Resolution summary, timeline, decision, monitoring window |
-| **Operational handoff/acceptance** | Đội vận hành nhận bối cảnh, ownership, residual risk và temporary controls | Handoff package, named owner, acceptance record |
+| **Service recovery** | Service/journeys meet operating criteria within verified scope | SLIs, synthetic journeys, errors/latency, functional checks |
+| **Incident resolution / closure** | Incident Commander confirms response meets policy closure rules | Resolution summary, timeline, decisions, monitoring window |
+| **Operational handoff / acceptance** | Operations receives context, ownership, residual risks, and temporary controls | Handoff package, named owners, acceptance record |
 
-Service có thể phục hồi trong khi temporary mitigation vẫn còn. Incident có thể được resolve theo policy nhưng postmortem actions và residual risk vẫn mở. Bàn giao có thể diễn ra trước khi incident đóng nếu cần chuyển ca hoặc chuyển ownership, nhưng phải ghi rõ phần nào đã nhận và phần nào còn thuộc response team.
+A service can recover while temporary mitigations remain live. An incident can resolve per policy while postmortem actions and residual risks stay open. Handoffs can happen before incident closure for shift swaps or ownership transfers, provided accepted versus retained parts are logged clearly.
 
-Không dùng một trạng thái “resolved” để ngụ ý mọi rủi ro đã được loại bỏ.
+Never use a "resolved" label to imply zero risk remains.
 
-## 2. Mục tiêu của handoff
+## 2. Goals of a Handoff
 
-Một handoff hoàn chỉnh giúp đội vận hành trả lời được:
+A complete handoff enables operations to answer:
 
-1. Điều gì đã xảy ra, tác động tới ai và trong khoảng thời gian nào?
-2. Service hiện ở trạng thái nào; phạm vi nào đã được xác minh?
-3. Biện pháp tạm thời nào đang tồn tại và tại sao cần giữ?
-4. Rủi ro còn lại là gì, khả năng/tác động ra sao và dấu hiệu nào cho thấy rủi ro đang tăng?
-5. Ai sở hữu từng mitigation, risk, follow-up và quyết định?
-6. Runbook, dashboard, alert, access và change record ở đâu?
-7. Khi nào cần review, rollback, remove hoặc escalate?
-8. Ai có thẩm quyền chấp nhận residual risk?
-9. Điều kiện nào khiến incident phải mở lại hoặc kích hoạt response mới?
+1. What happened, who was impacted, and over what timeframe?
+2. What state is the service in now, and what scope was verified?
+3. Which temporary mitigations remain active, and why must they stay?
+4. What residual risks remain, what are their likelihood/impact, and what signals show rising risk?
+5. Who owns each mitigation, risk, follow-up, and decision?
+6. Where are runbooks, dashboards, alerts, access controls, and change records?
+7. When should controls be reviewed, rolled back, removed, or escalated?
+8. Who holds authority to accept residual risk?
+9. What triggers reopening the incident or starting a new response?
 
-Nếu người nhận không thể trả lời các câu hỏi này từ hồ sơ và buổi bàn giao, package chưa đủ.
+If receivers cannot answer these from documentation and the handoff session, the package is incomplete.
 
-## 3. Vai trò và trách nhiệm
+## 3. Roles and Responsibilities
 
-### 3.1. Các vai trò chính
+### 3.1. Key Roles
 
-| Vai trò | Trách nhiệm trong handoff |
+| Role | Responsibility in Handoff |
 |---|---|
-| **Incident Commander (IC)** | Xác nhận trạng thái incident, quyết định response exit/handoff và unresolved risks |
-| **Technical/Operations Lead** | Giải thích kiến trúc, mitigation, rollback, telemetry và failure modes |
-| **Service Owner** | Chịu trách nhiệm về service health, backlog và operational ownership |
-| **Receiving Operations Lead** | Xác nhận năng lực tiếp nhận, staffing, runbook, monitoring và escalation |
-| **Risk Owner** | Theo dõi residual risk, review date và risk treatment |
-| **Risk Acceptance Authority** | Chấp nhận rủi ro trong phạm vi thẩm quyền |
-| **Security/Data/Business Owner** | Xác nhận các yêu cầu thuộc domain của họ |
-| **Scribe/Incident Coordinator** | Ghi handoff, action, owner, due date và acceptance evidence |
+| **Incident Commander (IC)** | Confirms incident state, exit/handoff decisions, and unresolved risks |
+| **Technical / Operations Lead** | Explains architecture, mitigations, rollbacks, telemetry, and failure modes |
+| **Service Owner** | Owns service health, backlogs, and ongoing operational accountability |
+| **Receiving Operations Lead** | Confirms readiness to absorb: staffing, runbooks, monitoring, and escalation |
+| **Risk Owner** | Tracks residual risks, review dates, and risk treatments |
+| **Risk Acceptance Authority** | Formally accepts risks within granted governance scope |
+| **Security / Data / Business Owner** | Confirms domain-specific requirements |
+| **Scribe / Incident Coordinator** | Logs handoff details, actions, owners, due dates, and acceptance evidence |
 
-Một người có thể giữ nhiều vai trò, nhưng phải ghi rõ vai trò và quyền quyết định tại thời điểm bàn giao.
+One person may wear multiple hats, provided exact roles and decision authorities at handoff time are documented.
 
-### 3.2. RACI minh họa
+### 3.2. Illustrative RACI
 
-| Hoạt động | IC | Technical lead | Service owner | Ops lead | Risk authority |
+| Activity | IC | Technical Lead | Service Owner | Ops Lead | Risk Authority |
 |---|---|---|---|---|---|
-| Tóm tắt incident | A | R | C | C | I |
-| Giải thích mitigation/rollback | A | R | C | C | I |
-| Xác nhận runbook/monitoring | C | R | A | R | I |
-| Nhận operational ownership | C | C | A | R | I |
-| Theo dõi residual risk | C | C | R | R | A |
-| Chấp nhận risk vượt ngưỡng | C | C | R | C | A |
+| Summarize incident | A | R | C | C | I |
+| Explain mitigations / rollback | A | R | C | C | I |
+| Verify runbooks / monitoring | C | R | A | R | I |
+| Accept operational ownership | C | C | A | R | I |
+| Track residual risks | C | C | R | R | A |
+| Accept risk above threshold | C | C | R | C | A |
 
-R = thực hiện; A = chịu trách nhiệm cuối cùng; C = tham vấn; I = được thông báo. RACI thực tế cần khớp với governance của tổ chức.
+R = Responsible; A = Accountable; C = Consulted; I = Informed. Production RACI must match organizational governance.
 
-## 4. Chuẩn bị trước khi bàn giao
+## 4. Preparing Before Handoff
 
-Không đợi tới phút cuối mới gom thông tin. Ngay khi mitigation được áp dụng, ghi lại:
+Do not wait until the last minute to gather details. Whenever a mitigation is applied, log:
 
-- Lý do và người phê duyệt;
-- Phạm vi service/region/tenant/journey;
-- Thời điểm bật và trạng thái hiện tại;
-- Metric hoặc điều kiện chứng minh nó đang giúp;
-- Side effects và giới hạn;
-- Rollback/disable procedure;
-- Owner và review/expiry time;
-- Alert/dashboard/runbook liên quan;
-- Change/config/feature flag reference;
-- Dependency và các action đang mở.
+- Rationale and approver;
+- Service/region/tenant/journey scope;
+- Activation time and current state;
+- Metrics/conditions proving it helps;
+- Side effects and limitations;
+- Rollback / disable procedure;
+- Owner and review/expiry timestamp;
+- Linked alerts, dashboards, and runbooks;
+- Change / config / feature flag references;
+- Dependencies and open actions.
 
-Nếu các thông tin này được ghi trong incident timeline khi thao tác xảy ra, handoff sẽ chính xác hơn việc tái dựng từ trí nhớ.
+Capturing these in the incident timeline when actions happen produces far cleaner handoffs than reconstructing from memory.
 
-## 5. Điều kiện sẵn sàng bàn giao
+## 5. Handoff Readiness Criteria
 
-### 5.1. Service readiness
+### 5.1. Service Readiness
 
-- Critical user journeys đã được kiểm tra trong phạm vi đã xác định;
-- Error rate, latency, traffic và saturation ổn định qua monitoring window theo policy;
-- Queue/backlog/replication lag ở mức có owner và kế hoạch;
-- Data integrity/reconciliation đã xác minh hoặc residual được ghi riêng;
-- Degraded mode và feature limitations được thông báo;
-- Dependency/provider health được đánh giá.
+- Critical user journeys verified within defined scope;
+- Error rates, latency, traffic, and saturation stable across policy monitoring windows;
+- Queues, backlogs, and replication lag have owners and plans;
+- Data integrity/reconciliation verified or residuals logged separately;
+- Degraded modes and feature limits communicated;
+- Dependency/provider health assessed.
 
-### 5.2. Operational readiness
+### 5.2. Operational Readiness
 
-- Có service owner và receiving operations owner cụ thể;
-- On-call route và escalation path hoạt động;
-- Runbook đủ để người trực thực hiện kiểm tra/rollback an toàn;
-- Dashboard/alert có link đúng scope và freshness;
-- Access/permissions cần thiết đã được cấp theo least privilege;
-- Temporary mitigation có owner, expiry và rollback;
-- Open tasks có owner, deadline và acceptance criteria;
-- Handoff meeting hoặc acknowledgement đã được ghi nhận.
+- Named service owner and receiving operations owner assigned;
+- On-call rotations and escalation paths active;
+- Runbooks sufficient for on-call to check status and roll back safely;
+- Dashboards/alerts linked with accurate scope and freshness;
+- Required access/permissions provisioned under least privilege;
+- Temporary mitigations have owners, expiries, and rollbacks;
+- Open tasks have owners, deadlines, and acceptance criteria;
+- Handoff meeting or read-back acknowledgement recorded.
 
-### 5.3. Khi chưa đạt readiness
+### 5.3. When Readiness Is Incomplete
 
-Không che giấu gap để đạt trạng thái handoff. Có thể thực hiện partial handoff nếu receiving team chấp nhận rõ phần đã nhận và phần chưa nhận; hoặc giữ response ownership, kéo dài monitoring và escalation. Mỗi gap cần owner, next checkpoint và điều kiện thoát.
+Never hide gaps just to push a handoff through. Execute a partial handoff where the receiving team explicitly accepts covered portions while rejecting gaps; or retain response ownership and extend monitoring/escalation. Every gap needs an owner, next checkpoint, and exit criteria.
 
-## 6. Phân loại residual risk
+## 6. Classifying Residual Risk
 
-Residual risk là rủi ro còn tồn tại sau khi mitigation/recovery đã được thực hiện. Có thể phân loại:
+Residual risk is risk remaining after mitigation/recovery actions. Categories:
 
-| Loại | Ví dụ | Cách quản lý |
+| Category | Example | Management |
 |---|---|---|
-| **Known and treated** | Rate limit đang bảo vệ dependency | Giữ control, theo dõi hiệu quả |
-| **Known and untreated** | Capacity chưa được khôi phục | Owner, due date, escalation |
-| **Accepted temporarily** | Feature bị tắt trong thời gian chờ fix | Risk authority, expiry/review |
-| **Uncertain/unknown** | Một số giao dịch chưa đối soát | Điều tra, containment, checkpoint |
-| **Transferred/owned elsewhere** | Provider đang xử lý một lỗi upstream | Named contact, evidence, escalation |
-| **Deferred improvement** | Alert/runbook cần nâng cấp | Remediation backlog và risk review |
+| **Known and treated** | Rate limit shielding dependency | Keep control active; track effectiveness |
+| **Known and untreated** | Capacity not yet restored | Assign owner, due date, escalation |
+| **Accepted temporarily** | Feature disabled pending permanent fix | Risk authority sign-off, expiry/review |
+| **Uncertain / unknown** | Some transactions unreconciled | Investigate, contain, checkpoint |
+| **Transferred / owned elsewhere** | Provider resolving upstream defect | Named contact, evidence, escalation |
+| **Deferred improvement** | Alerts/runbooks need upgrades | Remediation backlog and risk review |
 
-Không dùng “accepted” nếu chưa có người có thẩm quyền, lý do, phạm vi và thời hạn. Không gọi risk là transferred chỉ vì đã gửi email cho một team khác.
+Never label a risk "accepted" without authorized sign-off, rationale, scope, and expiry. Never mark a risk "transferred" just because you emailed another team.
 
-## 7. Đánh giá residual risk có cấu trúc
+## 7. Structured Residual Risk Assessment
 
-Mỗi risk record nên có:
+Every risk record should include:
 
-- Risk ID và incident reference;
-- Mô tả điều có thể xảy ra;
-- Root condition hoặc exposure đang tồn tại;
-- Service/domain/region/tenant bị ảnh hưởng;
-- Likelihood và impact theo risk framework;
-- Existing controls và control gaps;
-- Indicators/alerts;
-- Risk owner và treatment owner;
-- Acceptance authority nếu chấp nhận;
-- Treatment plan, due date và dependency;
-- Review/expiry date;
-- Trigger để escalate/reopen;
-- Evidence và decision history.
+- Risk ID and incident reference;
+- Description of potential failure;
+- Remaining root condition or exposure;
+- Affected services, domains, regions, or tenants;
+- Likelihood and impact per organizational risk framework;
+- Existing controls and control gaps;
+- Leading indicators / alerts;
+- Risk owner and treatment owner;
+- Acceptance authority if formally accepted;
+- Treatment plan, due date, and dependencies;
+- Review / expiry date;
+- Escalation / reopen triggers;
+- Evidence and decision history.
 
-Likelihood/impact phải theo thang đánh giá của tổ chức. Nếu chưa đủ dữ liệu, ghi uncertainty và kế hoạch xác minh thay vì tự gán điểm chính xác giả tạo.
+Likelihood and impact must follow organizational scales. Where evidence lacks, document uncertainty and verification plans instead of inventing false precision.
 
-## 8. Temporary mitigation register
+## 8. Temporary Mitigation Register
 
-### 8.1. Vì sao cần register riêng?
+### 8.1. Why Maintain a Dedicated Register?
 
-Temporary mitigation có thể nằm rải rác trong feature flags, config, traffic routing, queue controls, manual procedures hoặc provider settings. Một register giúp vận hành biết control nào còn bật, ai sở hữu và khi nào cần review.
+Temporary mitigations scatter across feature flags, configs, traffic routing, queue throttles, manual workarounds, and provider settings. A register keeps track of which controls remain active, who owns them, and when they need review.
 
-### 8.2. Trường bắt buộc
+### 8.2. Required Fields
 
-| Field | Câu hỏi |
+| Field | Question |
 |---|---|
-| Mitigation ID | Định danh duy nhất? |
-| Purpose | Giảm symptom/risk nào? |
-| Scope | Service, region, tenant, journey nào? |
+| Mitigation ID | Unique identifier? |
+| Purpose | Which symptom/risk does it reduce? |
+| Scope | Which service, region, tenant, journey? |
 | State | Proposed, active, validating, rolled back, removed? |
-| Activated at/by | Khi nào, ai thực hiện? |
-| Approved by | Ai cho phép? |
-| Owner | Ai theo dõi sau handoff? |
-| Success indicators | Metric/journey nào chứng minh control có tác dụng? |
-| Side effects | Điều gì bị giới hạn hoặc có thể hỏng? |
-| Rollback | Cách tắt/hoàn tác và điều kiện? |
-| Expiry/review | Khi nào phải xem xét lại? |
+| Activated at / by | When and by whom? |
+| Approved by | Who authorized it? |
+| Owner | Who monitors post-handoff? |
+| Success indicators | Which metrics/journeys prove it helps? |
+| Side effects | What is limited or could break? |
+| Rollback | How and when to revert/disable? |
+| Expiry / review | When must it be reassessed? |
 | Change reference | Change/config/flag ID? |
-| Escalation | Khi nào gọi lại IC/on-call? |
+| Escalation | When to page IC/on-call? |
 
-### 8.3. Không để mitigation trở thành cấu hình vĩnh viễn ngoài ý muốn
+### 8.3. Prevent Temporary Controls from Becoming Accidental Permanent Config
 
-Mỗi temporary control cần expiry hoặc review date. Nếu hết hạn mà chưa có quyết định, tạo escalation; không tự tắt control quan trọng nếu điều đó có thể làm tái phát incident. Việc gia hạn phải có owner, lý do, đánh giá risk và approval theo policy.
+Every temporary control needs an expiry or review date. If expiry passes without a decision, escalate—never auto-disable a critical safeguard if doing so could re-trigger the outage. Extensions require an owner, rationale, risk assessment, and policy-compliant approval.
 
-## 9. Các loại biện pháp tạm thời thường gặp
+## 9. Common Temporary Mitigations
 
-| Mitigation | Mục tiêu | Rủi ro/side effect cần bàn giao |
+| Mitigation | Goal | Risks / Side Effects to Hand Off |
 |---|---|---|
-| Rate limit/throttle | Giảm tải dependency | Request bị từ chối hoặc tăng latency |
-| Feature flag off | Tắt đường code gây lỗi | Mất chức năng hoặc trải nghiệm giảm |
-| Traffic shift/canary hold | Tránh vùng/version lỗi | Capacity ở pool còn lại bị tăng |
-| Read-only mode | Bảo vệ data integrity | Người dùng không thể ghi |
-| Queue pause/DLQ | Ngăn xử lý sai hoặc lan rộng | Backlog, age và replay risk |
-| Retry reduction/circuit breaker | Giảm retry storm | Request fail-fast hoặc delayed |
-| Manual reconciliation | Xử lý giao dịch uncertain | Sai sót thao tác và backlog |
-| Capacity override | Bù thiếu tài nguyên | Chi phí và dependency saturation |
-| Temporary access restriction | Giới hạn exposure | Người dùng/đội bị khóa ngoài |
-| Provider fallback | Dùng dependency khác | Data divergence hoặc behavior khác |
+| Rate limit / throttle | Reduce dependency load | Rejected requests or higher latency |
+| Feature flag off | Bypass faulty code path | Lost functionality or degraded UX |
+| Traffic shift / canary hold | Avoid faulty region/version | Higher load on remaining pools |
+| Read-only mode | Protect data integrity | Users blocked from writes |
+| Queue pause / DLQ | Halt bad processing or spread | Backlog growth, aging, replay risk |
+| Retry cap / circuit breaker | Curb retry storms | Fail-fast errors or delayed completion |
+| Manual reconciliation | Resolve uncertain transactions | Operator errors and manual backlog |
+| Capacity override | Compensate for resource shortfalls | Cost spikes and downstream saturation |
+| Temporary access restriction | Limit exposure | Blocked users or support teams |
+| Provider fallback | Route to backup dependency | Data divergence or differing behavior |
 
-Với từng control, giải thích mục tiêu và giới hạn cụ thể của service đang bàn giao; không chỉ ghi tên kỹ thuật.
+For each active control, explain the exact service-specific goals and constraints—never just generic technical names.
 
-## 10. Guardrails, rollback và expiry
+## 10. Guardrails, Rollback, and Expiry
 
 ### 10.1. Guardrails
 
-Temporary mitigation cần có:
+Temporary mitigations require:
 
-- Scope rõ, tránh tác động rộng hơn cần thiết;
-- Metric/alert để phát hiện side effect;
-- Limit/rate/capacity phù hợp;
-- Kill switch hoặc rollback procedure;
-- Approval/change reference;
-- Owner theo dõi;
-- Review/expiry time;
-- Audit cho mọi thay đổi.
+- Tight scope avoiding unnecessary blast radius;
+- Metrics/alerts catching side effects;
+- Bounded limits/rates/capacities;
+- Kill switches or rollback procedures;
+- Approval/change references;
+- Monitoring owners;
+- Review/expiry timestamps;
+- Audits on every modification.
 
-### 10.2. Rollback không phải lúc nào cũng là lựa chọn an toàn
+### 10.2. Rollback Is Not Always Safe
 
-Ví dụ bật lại feature có thể làm duplicate payment; resume queue có thể phát lại side effect; gỡ rate limit có thể làm dependency quá tải. Runbook phải nêu preconditions, validation và rollback consequences.
+Re-enabling a feature might trigger duplicate payments; resuming a queue can re-emit side effects; lifting rate limits can re-saturate dependencies. Runbooks must document preconditions, validations, and rollback consequences.
 
-### 10.3. Expiry decision
+### 10.3. Expiry Decisions
 
-Trước expiry, owner phải chọn một trong các kết quả:
+Before expiry, the owner must choose one outcome:
 
-1. Remove control sau khi permanent fix và validation đạt;
-2. Extend có thời hạn, lý do và approval;
-3. Replace bằng control khác;
-4. Escalate vì risk chưa được xử lý;
-5. Reopen incident nếu symptom/impact tái xuất hiện.
+1. Remove control after permanent fix and validation pass;
+2. Extend with bounded timeframe, rationale, and approval;
+3. Replace with an alternate control;
+4. Escalate unresolved risk;
+5. Reopen incident if symptoms/impact resurface.
 
-Không để expiry trôi qua mà không có người quyết định.
+Never let an expiry date pass unreviewed.
 
-## 11. Runbook phải đủ để vận hành sau khi response team rời đi
+## 11. Runbooks Must Support Operations After Responders Leave
 
-Runbook handoff nên bao gồm:
+Handoff runbooks should cover:
 
-- Mục đích, service scope và owner;
-- Symptom/alert liên quan;
-- Prechecks và access prerequisites;
+- Purpose, service scope, and owner;
+- Linked symptoms/alerts;
+- Prechecks and access prerequisites;
 - Dashboard/log/trace links;
-- Current mitigation và cách kiểm tra trạng thái;
-- Điều kiện giữ, mở rộng, thu hẹp hoặc rollback;
-- Các lệnh/thao tác đã được duyệt và expected output;
-- Failure modes và stop conditions;
-- Escalation contact/rotation;
-- Recovery/data validation;
-- Temporary controls, expiry và review;
-- Known gaps và manual workaround.
+- Active mitigations and how to verify their state;
+- Criteria to hold, expand, narrow, or roll back;
+- Approved commands/procedures and expected output;
+- Failure modes and stop conditions;
+- Escalation contacts/rotations;
+- Recovery/data validation checks;
+- Temporary controls, expiries, and reviews;
+- Known gaps and manual workarounds.
 
-Các lệnh thay đổi production cần approval và context. Nếu thao tác có thể phá hủy dữ liệu hoặc tạo side effect, nêu rõ precondition và yêu cầu dual control theo policy.
+Production-mutating commands require approvals and context. For destructive or side-effecting steps, highlight preconditions and dual-control requirements per policy.
 
-## 12. Monitoring và alert ownership sau handoff
+## 12. Post-Handoff Monitoring and Alert Ownership
 
-### 12.1. Alert phải theo dõi cả service và mitigation
+### 12.1. Alerts Must Watch Both the Service and the Mitigation
 
-Ngoài SLI chính, cân nhắc alert cho:
+Beyond core SLIs, consider alerting on:
 
-- Temporary flag/rate limit vẫn bật quá hạn;
-- Capacity override hoặc traffic imbalance;
-- Queue age/backlog tăng;
+- Temporary flags/rate limits active past expiry;
+- Capacity overrides or traffic imbalances;
+- Growing queue age/backlogs;
 - Replication/CDC/reconciliation lag;
 - Failed/uncertain transactions;
-- Circuit breaker liên tục mở;
-- Error rate tăng sau rollback/feature enable;
-- Manual task quá hạn;
-- Evidence/telemetry stale hoặc mất.
+- Repeatedly open circuit breakers;
+- Rising error rates post-rollback/feature re-enable;
+- Overdue manual tasks;
+- Stale or missing telemetry/evidence.
 
-### 12.2. Owner và response path
+### 12.2. Owners and Routing Paths
 
-Mỗi alert có service/team owner, severity, runbook, paging route và escalation. Alert mới tạo ra trong incident không nên route về channel đã archive hoặc người không còn trực.
+Every alert needs a service/team owner, severity, runbook, paging route, and escalation path. Alerts spun up mid-incident must not route to archived channels or responders rotating off-shift.
 
-### 12.3. Kiểm tra alert sau handoff
+### 12.3. Test Alerts Post-Handoff
 
-Thử alert rule bằng test/synthetic hoặc controlled signal theo policy. Xác nhận notification tới đúng on-call và link/runbook mở được. Không coi alert tồn tại trong repository là bằng chứng nó hoạt động.
+Verify alert rules via safe tests/synthetics or controlled signals per policy. Confirm pages reach the right on-call and runbook links open cleanly. Merely having alert rules committed in a repo does not prove they fire properly.
 
-## 13. Access, credentials và quyền vận hành
+## 13. Access, Credentials, and Operational Permissions
 
-Đội nhận cần đủ quyền để quan sát và xử lý, nhưng không nên kế thừa quyền rộng của incident responders một cách tự động.
+Receiving teams need enough access to observe and respond safely, without automatically inheriting broad incident-responder privileges.
 
-Handoff cần xác nhận:
+Verify at handoff:
 
-- Read access tới dashboard/log/trace;
-- Quyền xem incident và change records;
-- Quyền quản lý feature flag/config trong phạm vi;
-- Quyền thực hiện rollback hoặc escalation;
-- Break-glass process;
-- Credential/service identity owner;
-- Secret rotation/expiry nếu có;
-- Audit trail và separation of duties.
+- Read access to dashboards/logs/traces;
+- Access to incident and change records;
+- Scoped permission to manage feature flags/configs;
+- Authority to execute rollbacks or escalations;
+- Break-glass procedures;
+- Credential / service identity owners;
+- Secret rotations/expiries where applicable;
+- Audit trails and separation of duties.
 
-Không chia sẻ token hoặc secret trong handoff document/chat. Dùng vault reference và quy trình cấp quyền. Thu hồi temporary elevated access khi không còn cần thiết.
+Never paste tokens or secrets into handoff docs or chat. Reference vaults and access workflows, and revoke temporary elevated responder access once unneeded.
 
-## 14. Change management và permanent remediation
+## 14. Change Management and Permanent Remediation
 
-Temporary mitigation có thể yêu cầu change để duy trì hoặc gỡ. Permanent fix cần đi qua code/config/schema/infrastructure review, test, approval, rollout, validation và rollback plan.
+Temporary mitigations may require change tickets to maintain or remove. Permanent fixes follow code/config/schema/infra reviews, testing, approvals, rollouts, validation, and rollback plans.
 
-Liên kết rõ:
+Maintain traceability:
 
 - Incident → mitigation/change;
 - Mitigation → owner/expiry;
@@ -296,153 +296,153 @@ Liên kết rõ:
 - Residual risk → risk treatment task;
 - Postmortem → corrective action.
 
-Task DONE hoặc deployment success không tự chứng minh risk đã được loại bỏ. Cần kiểm tra outcome trong môi trường và phạm vi liên quan.
+A ticket marked DONE or a successful deploy does not prove risk is gone. Verify outcomes in the relevant live environment and scope.
 
-## 15. Handoff package
+## 15. Handoff Package
 
-Một package có thể gồm các phần sau:
+A complete package typically contains:
 
-1. Incident summary và severity history;
-2. Impact/scope đã xác minh, time window và unknowns;
-3. Current service state và recovery evidence;
+1. Incident summary and severity history;
+2. Verified impact/scope, timeframe, and unknowns;
+3. Current service state and recovery evidence;
 4. Mitigation register;
 5. Residual risk register;
-6. Runbook và operational procedures;
-7. Monitoring/alerts/dashboard;
-8. Open tasks, owners, due dates và dependencies;
-9. Access/permissions và break-glass path;
+6. Runbooks and operational procedures;
+7. Monitoring/alerts/dashboards;
+8. Open tasks, owners, due dates, and dependencies;
+9. Access/permissions and break-glass paths;
 10. Change/deployment references;
-11. Escalation contacts và trigger;
-12. Handoff decision, acceptance và review date.
+11. Escalation contacts and triggers;
+12. Handoff decision, acceptance, and review date.
 
-Package cần có version/as-of timestamp. Link phải mở được với quyền của receiving team; không chỉ gửi URL mà không kiểm tra permission.
+Version and timestamp packages with as-of times. Confirm links open under the receiving team's permissions—never send URLs blindly without checking access.
 
-## 16. Handoff meeting: agenda đề xuất
+## 16. Handoff Meeting: Suggested Agenda
 
-Một buổi handoff ngắn nên đi theo trình tự:
+A concise handoff session should follow:
 
 1. **Context:** incident, impact, timeline, severity history;
-2. **Current state:** service/data status và recovery validation;
-3. **Mitigations:** từng control, scope, owner, expiry, rollback;
+2. **Current state:** service/data status and recovery verification;
+3. **Mitigations:** each control, scope, owner, expiry, rollback;
 4. **Residual risks:** likelihood/impact, indicators, acceptance authority;
-5. **Operations:** runbook, dashboard, alerts, on-call, access;
-6. **Open work:** remediation, dependency, deadline;
-7. **Escalation:** điều kiện reopen/page và ai cần gọi;
-8. **Read-back:** đội nhận nhắc lại risk, owner, action và next review;
-9. **Acceptance:** ghi người nhận, thời gian, phạm vi và phần chưa nhận.
+5. **Operations:** runbooks, dashboards, alerts, on-call, access;
+6. **Open work:** remediation, dependencies, deadlines;
+7. **Escalation:** reopen/paging triggers and contacts;
+8. **Read-back:** receiving team repeats back key risks, owners, actions, and next review;
+9. **Acceptance:** record receiver, timestamp, accepted scope, and excluded items.
 
-Read-back giúp kiểm tra hiểu biết thực tế. Chỉ gửi tài liệu rồi yêu cầu “ack” mà không xác nhận nội dung có thể để lại gap quan trọng.
+Read-backs test true comprehension. Simply sending a doc and asking for "ack" leaves critical gaps unnoticed.
 
-## 17. Operational acceptance và risk acceptance
+## 17. Operational Acceptance vs. Risk Acceptance
 
-### 17.1. Hai loại chấp nhận khác nhau
+### 17.1. Two Distinct Acceptances
 
-- **Operational acceptance:** đội vận hành xác nhận họ nhận ownership, có runbook, access, monitoring, staffing và escalation phù hợp.
-- **Risk acceptance:** người có thẩm quyền chấp nhận residual risk trong giới hạn được giao, với rationale, scope và expiry/review.
+- **Operational acceptance:** operations confirms taking ownership with adequate runbooks, access, monitoring, staffing, and escalation.
+- **Risk acceptance:** an authorized authority accepts residual risk within granted bounds, recording rationale, scope, and expiry/review.
 
-Receiving operations team không tự động trở thành risk acceptance authority. IC cũng không thể chấp nhận rủi ro vượt thẩm quyền chỉ vì incident cần đóng.
+The receiving operations team does not automatically become the risk acceptance authority. Nor can the IC accept out-of-bounds risk just to close an incident.
 
-### 17.2. Acceptance record
+### 17.2. Acceptance Record
 
-Ghi:
+Record:
 
-- Incident ID và handoff version;
-- Receiving team/individual và vai trò;
-- Scope đã nhận;
+- Incident ID and handoff version;
+- Receiving team/individual and role;
+- Accepted scope;
 - Mitigation/risk IDs;
-- Những phần chưa nhận hoặc có điều kiện;
+- Excluded or conditional items;
 - Operational readiness gaps;
-- Risk acceptance reference/authority nếu có;
+- Risk acceptance reference/authority if granted;
 - Acceptance timestamp;
 - Next review/expiry;
 - Escalation contacts.
 
-### 17.3. Không ép nhận khi thiếu điều kiện
+### 17.3. Never Force Acceptance When Conditions Lack
 
-Nếu receiving team không có quyền, người trực, runbook hoặc khả năng quan sát, họ có thể từ chối hoặc nhận một phần. Ghi rõ lý do và owner xử lý gap. Giữ response ownership hoặc escalated duty manager cho đến khi có phương án được chấp thuận.
+If receivers lack permissions, staffing, runbooks, or observability, they can reject or accept partially. Log reasons and gap owners, retaining response ownership or escalating to a duty manager until an approved plan exists.
 
-## 18. Partial handoff, rejected handoff và escalation
+## 18. Partial Handoffs, Rejected Handoffs, and Escalation
 
-### 18.1. Partial handoff
+### 18.1. Partial Handoffs
 
-Có thể bàn giao service monitoring nhưng giữ risk/data reconciliation ở response team hoặc domain owner. Tách từng workstream, owner và state. Không ghi một trạng thái accepted chung cho mọi phần.
+Operations may accept routine service monitoring while data reconciliation stays with the response team or domain owner. Track each workstream, owner, and state separately—never record one blanket "accepted" status.
 
-### 18.2. Rejected handoff
+### 18.2. Rejected Handoffs
 
-Các lý do phổ biến:
+Common rejection triggers:
 
-- Không có owner hoặc staffing;
-- Runbook thiếu bước an toàn;
-- Alert/paging không hoạt động;
-- Access chưa cấp;
-- Mitigation không có expiry/rollback;
-- Residual risk vượt appetite;
-- Evidence không đủ để xác nhận recovery;
-- Data/security validation còn thiếu.
+- Missing owner or staffing;
+- Runbook lacks safe steps;
+- Broken alerts/paging;
+- Missing access permissions;
+- Mitigations lacking expiry/rollback;
+- Residual risk above appetite;
+- Insufficient recovery verification evidence;
+- Missing data/security validation.
 
-Mỗi rejection cần reason, owner, next action và checkpoint.
+Every rejection needs a reason, owner, next action, and checkpoint.
 
 ### 18.3. Escalation
 
-Nếu không thể đạt handoff trước khi response team kết thúc ca, escalate tới service owner/duty manager/incident governance theo policy. Không để trách nhiệm rơi vào khoảng trống giữa hai team.
+If handoff cannot complete before responder shifts end, escalate to the service owner, duty manager, or incident governance per policy. Never let accountability fall into a gap between teams.
 
-## 19. Theo dõi sau handoff
+## 19. Post-Handoff Tracking
 
-### 19.1. Day-2 operations
+### 19.1. Day-2 Operations
 
-Trong giai đoạn sau bàn giao, theo dõi:
+Post-handoff, track:
 
-- SLI/SLO và customer journey;
-- Temporary mitigation state;
+- SLIs/SLOs and customer journeys;
+- Temporary mitigation states;
 - Expiry/review dates;
-- Queue/backlog/reconciliation;
-- Capacity/dependency health;
+- Queues, backlogs, and reconciliations;
+- Capacity and dependency health;
 - Open remediation tasks;
-- Alert noise và paging quality;
-- Access/credential expiry;
+- Alert noise and paging quality;
+- Access/credential expiries;
 - Residual risk indicators.
 
-### 19.2. Review cadence
+### 19.2. Review Cadence
 
-Review theo mức risk và policy. Risk cao hoặc mitigation có side effect cần review thường xuyên hơn. Lịch review phải có owner và reminder/escalation. Không dùng một cadence chung cho mọi risk.
+Match review cadence to risk level and policy. High risks or side-effecting mitigations require tighter reviews. Reviews need named owners and reminder/escalation hooks—never apply one generic cadence to all risks.
 
-### 19.3. Loại bỏ mitigation
+### 19.3. Removing Mitigations
 
-Chỉ remove khi permanent fix đã được triển khai, validation đạt, rollback plan sẵn sàng, impact được theo dõi và owner phê duyệt. Tháo từng control có kiểm soát, quan sát kết quả rồi mới tháo bước tiếp theo nếu các control phụ thuộc nhau.
+Remove controls only once permanent fixes deploy, validation passes, rollback plans stand ready, impact is monitored, and owners approve. Remove coupled controls one at a time, watching outcomes before lifting the next.
 
-## 20. Khi nào phải mở lại incident hoặc kích hoạt response mới?
+## 20. When to Reopen an Incident or Trigger a New Response
 
-Các trigger có thể gồm:
+Triggers may include:
 
-- Symptom vượt lại threshold;
-- Critical journey thất bại;
-- Data mismatch hoặc uncertain transactions tăng;
-- Temporary mitigation hết hạn hoặc bị vô hiệu;
-- Rollback gây impact;
-- Blast radius mở rộng;
-- Residual risk vượt ngưỡng đã chấp nhận;
-- Alert/paging không tới đúng owner;
-- Security/privacy indicator mới;
-- Handoff assumptions không còn đúng.
+- Symptoms re-breaching thresholds;
+- Critical journeys failing;
+- Data mismatches or uncertain transactions climbing;
+- Temporary mitigations expiring or failing;
+- Rollbacks causing impact;
+- Expanding blast radius;
+- Residual risk exceeding accepted thresholds;
+- Alerts/pages failing to reach owners;
+- New security/privacy indicators;
+- Broken handoff assumptions.
 
-Ghi trigger, source, threshold, owner và response path. Không tự reopen chỉ vì task follow-up quá hạn nếu chưa có service impact; dùng escalation/risk workflow tương ứng.
+Log triggers, sources, thresholds, owners, and response paths. Do not reopen an operational incident solely because a follow-up ticket slipped if service impact is absent—route through risk/escalation workflows instead.
 
-## 21. Tự động hóa handoff có kiểm soát
+## 21. Controlled Handoff Automation
 
-Automation có thể:
+Automation can helpfully:
 
-- Tạo handoff package từ incident record;
-- Tổng hợp mitigation/risk registers;
-- Kiểm tra field bắt buộc, owner và expiry;
-- Kiểm tra link/permission;
-- Tạo work items và reminders;
-- Lên lịch review và expiry notifications;
-- Ghi acceptance event và audit;
-- Tạo escalation khi owner không phản hồi.
+- Assemble handoff packages from incident records;
+- Aggregate mitigation/risk registers;
+- Validate mandatory fields, owners, and expiries;
+- Check link permissions;
+- Generate work items and reminders;
+- Schedule review and expiry notifications;
+- Log acceptance events and audits;
+- Escalate when owners fail to respond.
 
-Không tự đánh dấu accepted, risk accepted hoặc remove mitigation chỉ dựa trên việc tài liệu đã được tạo hay người nhận mở link.
+Never auto-mark handoffs accepted, auto-accept risks, or auto-remove mitigations solely because a doc was generated or a receiver clicked a link.
 
-### 21.1. Kiến trúc tham khảo
+### 21.1. Reference Architecture
 
 ```mermaid
 flowchart TD
@@ -462,13 +462,13 @@ flowchart TD
     L --> M["Remove control / treat risk / reopen"]
 ```
 
-### 21.2. Idempotency và versioning
+### 21.2. Idempotency and Versioning
 
-Dùng incident ID + handoff generation + package version làm khóa. Nếu handoff được cập nhật, append version mới và diff các risk/mitigation changes. Không ghi đè acceptance cũ hoặc xóa history.
+Key records on incident ID + handoff generation + package version. When updating a handoff, append a new version and diff risk/mitigation changes rather than overwriting old acceptances or deleting history.
 
-## 22. Ví dụ residual risk và mitigation register
+## 22. Example Residual Risk and Mitigation Register
 
-YAML minh họa:
+Illustrative YAML:
 
 ```yaml
 incident_id: INC-2026-042
@@ -534,9 +534,9 @@ handoff:
   next_review_at: "2026-12-01T14:00:00Z"
 ```
 
-Đây là ví dụ cấu trúc. Thang likelihood/impact, timestamp, team/role và approval phải theo hệ thống thật; không xem trạng thái pending là risk accepted.
+This illustrates structure only. Likelihood/impact scales, timestamps, team/role names, and approvals must fit your real governance; never treat pending state as risk accepted.
 
-## 23. Mẫu biên bản handoff
+## 23. Handoff Record Template
 
 ```markdown
 # Operational Handoff — INC-2026-042
@@ -582,112 +582,112 @@ handoff:
 - Next review:
 ```
 
-## 24. Tám tình huống luyện tập
+## 24. Eight Practice Scenarios
 
-### Tình huống A — Service ổn định nhưng traffic restriction còn bật
+### Scenario A — Service Stable While Traffic Restriction Stays On
 
-**Quan sát:** Error rate bình thường trong canary; pool capacity còn giảm.
+**Observation:** Error rate is normal in canary; pool capacity remains reduced.
 
-**Xử lý:** Ghi mitigation owner, capacity risk, monitoring indicator, review time và rollback preconditions. Không remove control chỉ vì metric ngắn hạn xanh.
+**Handling:** Record mitigation owner, capacity risk, monitoring indicators, review timestamp, and rollback preconditions. Never remove the control just because short-term metrics look green.
 
-### Tình huống B — Đội vận hành chưa có quyền rollback
+### Scenario B — Operations Lacks Rollback Permissions
 
-**Quan sát:** Runbook yêu cầu chỉnh traffic routing nhưng receiving team chỉ có read access.
+**Observation:** Runbook requires editing traffic routing while the receiving team holds read-only access.
 
-**Xử lý:** Ghi readiness gap, xác định approver/access owner, cấp quyền theo least privilege hoặc giữ response ownership cho tới khi có phương án.
+**Handling:** Log the readiness gap, identify the access owner/approver, provision least-privilege access, or retain response ownership until resolved.
 
-### Tình huống C — Residual payment transactions chưa đối soát
+### Scenario C — Unreconciled Residual Payment Transactions
 
-**Quan sát:** Service đã phục hồi nhưng một số payment intent còn uncertain.
+**Observation:** Service recovered while several payment intents remain uncertain.
 
-**Xử lý:** Tách data risk khỏi service state; giao data/payment owner, reconciliation procedure, customer/support guidance và escalation trigger.
+**Handling:** Separate data risk from service state; assign data/payment owner, reconciliation workflow, customer/support guidance, and escalation triggers.
 
-### Tình huống D — Mitigation không có expiry
+### Scenario D — Mitigation Without an Expiry
 
-**Quan sát:** Feature flag bị tắt từ incident trước nhưng không có review date.
+**Observation:** A feature flag was disabled during a prior incident with no review date.
 
-**Xử lý:** Tạo mitigation record, xác định side effect, owner, expiry/review, permanent fix và quy trình bật lại có kiểm soát.
+**Handling:** Create a mitigation record documenting side effects, owner, expiry/review, permanent fix, and controlled re-enable workflow.
 
-### Tình huống E — Receiving team từ chối nhận
+### Scenario E — Receiving Team Rejects Handoff
 
-**Quan sát:** Alert route sai và runbook thiếu rollback validation.
+**Observation:** Alerts route to the wrong channel and the runbook lacks rollback validation.
 
-**Xử lý:** Ghi rejection reason, assign gap owners, giữ response ownership/escalate duty manager, đặt checkpoint và criteria để thử handoff lại.
+**Handling:** Log rejection reasons, assign gap owners, keep response ownership / escalate to duty manager, and set checkpoints/criteria for retrying handoff.
 
-### Tình huống F — Temporary mitigation hết hạn ngoài giờ
+### Scenario F — Temporary Mitigation Expires Off-Hours
 
-**Quan sát:** Rate limit có expiry trong khi dependency vẫn chưa ổn định.
+**Observation:** A rate limit hits expiry while the dependency remains unstable.
 
-**Xử lý:** Dùng reminder/escalation trước expiry; chỉ gia hạn hoặc remove theo approval và evidence. Không để scheduler tự tắt control nguy hiểm.
+**Handling:** Fire reminders/escalations before expiry; extend or remove only with approvals and evidence. Never let a scheduler auto-disable critical safeguards blindly.
 
-### Tình huống G — Task remediation DONE nhưng risk còn tồn tại
+### Scenario G — Remediation Task Marked DONE While Risk Remains
 
-**Quan sát:** Code đã merge nhưng chưa rollout/verify.
+**Observation:** Code merged, yet has not rolled out or passed verification.
 
-**Xử lý:** Work item status là implemented; risk vẫn open cho tới khi deployment và validation đạt, risk owner cập nhật acceptance.
+**Handling:** Work item status is implemented; risk stays open until deployment and validation clear and the risk owner updates acceptance.
 
-### Tình huống H — Symptom tái phát sau handoff
+### Scenario H — Symptoms Recur Post-Handoff
 
-**Quan sát:** Error rate vượt trigger và traffic restriction không còn đủ hiệu quả.
+**Observation:** Error rates breach triggers and traffic restrictions no longer contain load.
 
-**Xử lý:** Page theo response policy, kích hoạt reopen/new incident decision, giữ mitigation history và thông báo receiving/response owners.
+**Handling:** Page per response policy, trigger reopen/new incident decisions, preserve mitigation history, and notify receiving/response owners.
 
-## 25. Diễn tập và postmortem
+## 25. Drills and Postmortems
 
-### 25.1. Sáu bài tabletop
+### 25.1. Six Tabletop Exercises
 
-**Bài tập A — Handoff khi mitigation còn active.** Nhóm lập register, xác định owner, expiry, side effect và rollback.
+**Exercise A — Handoff with active mitigations.** Team builds the register, assigning owners, expiries, side effects, and rollbacks.
 
-**Bài tập B — Risk acceptance vượt thẩm quyền.** Nhóm phân biệt operational acceptance với risk acceptance, tìm đúng authority và ghi pending state.
+**Exercise B — Out-of-authority risk acceptance.** Team separates operational acceptance from risk acceptance, locates the right authority, and logs pending status.
 
-**Bài tập C — Partial handoff.** Nhóm bàn giao service monitoring nhưng giữ data reconciliation ở domain owner, ghi scope riêng.
+**Exercise C — Partial handoff.** Team hands off service monitoring while keeping data reconciliation with domain owners under distinct scopes.
 
-**Bài tập D — Missing runbook/access.** Nhóm phát hiện readiness gap, tạo action và quyết định giữ response ownership.
+**Exercise D — Missing runbooks / access.** Team spots readiness gaps, assigns action items, and retains response ownership.
 
-**Bài tập E — Expiry/rollback.** Nhóm đánh giá control hết hạn, preconditions, approval và hậu quả nếu remove.
+**Exercise E — Expiry / rollback.** Team evaluates an expiring control, preconditions, approvals, and removal consequences.
 
-**Bài tập F — Recurrence sau handoff.** Nhóm kích hoạt alert/reopen, nối lại timeline và cập nhật risk/mitigation owner.
+**Exercise F — Post-handoff recurrence.** Team fires alerts/reopens, links timelines, and updates risk/mitigation owners.
 
-### 25.2. Câu hỏi postmortem
+### 25.2. Postmortem Questions
 
-- Service recovery, incident closure và operational acceptance có bị gộp thành một mốc?
-- Residual risks có owner, impact, indicator, treatment và review date?
-- Temporary mitigations có purpose, scope, approval, expiry và rollback?
-- Runbook có được thử bởi receiving team?
-- Dashboard, alert và escalation route có hoạt động?
-- Receiving team có đủ staffing/access/authority?
-- Risk acceptance có đúng người và giới hạn thẩm quyền?
-- Partial/rejected handoff có được ghi và escalate?
-- Open work items có owner, due date và acceptance criteria?
-- Expiry/removal có guardrails và notification?
-- Reopen trigger có rõ và có người nhận page?
-- Có metric đo thời gian tồn tại của temporary controls và overdue risk?
+- Were service recovery, incident closure, and operational acceptance collapsed into one milestone?
+- Did residual risks list owners, impact, indicators, treatments, and review dates?
+- Did temporary mitigations capture purpose, scope, approvals, expiries, and rollbacks?
+- Was the runbook tested by the receiving team?
+- Did dashboards, alerts, and escalation paths actually work?
+- Did the receiving team have adequate staffing, access, and authority?
+- Was risk acceptance granted by the right authority within bounds?
+- Were partial/rejected handoffs logged and escalated?
+- Did open work items list owners, due dates, and acceptance criteria?
+- Did expiry/removal enforce guardrails and notifications?
+- Were reopen triggers clear with active paging recipients?
+- Do metrics track temporary-control lifetimes and overdue risks?
 
-Hành động cải tiến cần owner, deadline và tiêu chí nghiệm thu: mitigation registry, risk register, runbook review, access readiness, operational acceptance checklist, expiry alerts, escalation route và handoff tabletop định kỳ. Tập trung cải tiến quy trình và hệ thống, không quy lỗi cho cá nhân.
+Improvements need owners, deadlines, and acceptance criteria: mitigation registries, risk registers, runbook reviews, access readiness, operational acceptance checklists, expiry alerts, escalation paths, and periodic handoff tabletops. Focus on system and process improvements rather than blaming individuals.
 
-## 26. Checklist bàn giao cho đội vận hành
+## 26. Operational Handoff Checklist
 
-- [ ] Incident summary, severity history, impact và recovery evidence đầy đủ.
-- [ ] Service state và data state được ghi riêng khi cần.
-- [ ] Known facts, unknowns và residual risks được phân biệt.
-- [ ] Mỗi risk có owner, impact/likelihood, indicators, treatment và review date.
-- [ ] Mỗi temporary mitigation có ID, purpose, scope, state và approval.
-- [ ] Mitigation có success indicators, side effects, rollback và expiry/review.
-- [ ] Không có temporary control vô chủ hoặc tự hết hạn không kiểm soát.
-- [ ] Runbook mô tả prechecks, thao tác, stop conditions và escalation.
-- [ ] Dashboard/alerts đúng scope, fresh và có owner.
-- [ ] On-call route, staffing và escalation path đã được kiểm tra.
-- [ ] Receiving team có access tối thiểu cần thiết và break-glass path.
-- [ ] Change/config/feature flag/deployment references được liên kết.
-- [ ] Open tasks có owner, due date, dependency và acceptance criteria.
-- [ ] Risk acceptance do đúng authority phê duyệt, có scope và expiry.
-- [ ] Operational acceptance có người nhận, thời gian và phạm vi.
-- [ ] Partial/rejected items có owner và checkpoint.
-- [ ] Handoff meeting có read-back và record.
-- [ ] Trigger reopen/escalation được ghi và kiểm thử.
-- [ ] Review reminders và expiry alerts có hoạt động.
-- [ ] Retention/audit/access policy được tuân thủ.
-- [ ] Package có version/as-of time và link được xác minh.
-- [ ] Sau handoff có lịch review cho tới khi mitigation được gỡ và risk được xử lý.
+- [ ] Incident summary, severity history, impact, and recovery evidence complete.
+- [ ] Service state and data state recorded separately where needed.
+- [ ] Known facts, unknowns, and residual risks distinguished.
+- [ ] Every risk lists owner, impact/likelihood, indicators, treatment, and review date.
+- [ ] Every temporary mitigation records ID, purpose, scope, state, and approval.
+- [ ] Mitigations record success indicators, side effects, rollback, and expiry/review.
+- [ ] Zero unowned temporary controls or uncontrolled auto-expiries.
+- [ ] Runbooks document prechecks, commands, stop conditions, and escalation.
+- [ ] Dashboards/alerts match scope, stay fresh, and have owners.
+- [ ] On-call routes, staffing, and escalation paths verified.
+- [ ] Receiving team holds least-privilege required access and break-glass paths.
+- [ ] Change/config/feature flag/deployment references linked.
+- [ ] Open tasks list owners, due dates, dependencies, and acceptance criteria.
+- [ ] Risk acceptance signed by proper authority with scope and expiry.
+- [ ] Operational acceptance records receiver, timestamp, and scope.
+- [ ] Partial/rejected items have owners and checkpoints.
+- [ ] Handoff meeting completed read-back and logged record.
+- [ ] Reopen/escalation triggers documented and tested.
+- [ ] Review reminders and expiry alerts functioning.
+- [ ] Retention, audit, and access policies followed.
+- [ ] Package carries version/as-of timestamp with verified accessible links.
+- [ ] Post-handoff review cadence scheduled until mitigations clear and risks resolve.
 
-**Ghi nhớ:** Bàn giao thành công khi đội vận hành biết dịch vụ đang ở trạng thái nào, biện pháp tạm thời nào còn hiệu lực, rủi ro nào còn tồn tại, ai sở hữu từng việc và khi nào cần hành động tiếp. Operational acceptance và risk acceptance phải được ghi riêng; temporary mitigation phải có owner, guardrails, expiry và rollback. Nếu thiếu người nhận, quyền, runbook hoặc bằng chứng, hãy ghi rõ phần chưa sẵn sàng và tiếp tục escalation cho tới khi trách nhiệm được xác lập.
+**Key Takeaway:** A handoff succeeds when operations knows the exact service state, which temporary mitigations remain active, which residual risks persist, who owns every item, and when to act next. Operational acceptance and risk acceptance must stay distinct; temporary mitigations need owners, guardrails, expiries, and rollbacks. Whenever receivers, access, runbooks, or evidence lack, record unreadiness explicitly and escalate until accountability is established.

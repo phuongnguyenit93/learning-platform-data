@@ -1,144 +1,144 @@
-# Phân biệt AWX và Automation Controller trong Ansible Automation Platform
+# Distinguishing AWX and Automation Controller in Ansible Automation Platform
 
-Một playbook Ansible có thể chạy thành công từ terminal của kỹ sư nhưng việc vận hành hàng trăm máy, phân quyền giữa nhiều nhóm, cấp credential an toàn, đặt lịch, theo dõi lịch sử và phê duyệt triển khai cần thêm một lớp điều phối. **AWX** và **Automation Controller** cùng giải quyết nhiều bài toán đó, nhưng **không phải hai tên gọi hoàn toàn đồng nghĩa**. Một bên là dự án nguồn mở cộng đồng; bên kia là thành phần sản phẩm được Red Hat cung cấp trong **Red Hat Ansible Automation Platform (AAP)**, với hệ sinh thái, vòng đời và phạm vi hỗ trợ của sản phẩm doanh nghiệp.
+An Ansible playbook can run successfully from an engineer's terminal, but operating hundreds of machines, managing permissions across multiple teams, provisioning credentials securely, scheduling, tracking history, and approving deployments require an additional orchestration layer. **AWX** and **Automation Controller** solve many of these problems, yet they are **not completely synonymous names**. One is a community open-source project; the other is a product component provided by Red Hat in **Red Hat Ansible Automation Platform (AAP)**, with the ecosystem, lifecycle, and support scope of an enterprise product.
 
-Bài thuộc chương **AWX và Controller** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible: quản lý inventory, kết nối, playbook, module, biến Jinja2, roles và collections, bảo vệ bí mật bằng Vault, kiểm tra thay đổi trước khi chạy và triển khai nhất quán trên nhiều máy. Trọng tâm là **phân biệt khái niệm, năng lực chung, khác biệt về vận hành và cách lựa chọn**, không coi UI hay khả năng tạo Job Template là sự thay thế cho kiến thức Ansible nền tảng.
+This lesson belongs to the **AWX and Controller** chapter in the Ansible infrastructure configuration automation track: managing inventory, connections, playbooks, modules, Jinja2 variables, roles and collections, protecting secrets with Vault, checking changes before running, and deploying consistently across multiple hosts. The focus is on **distinguishing concepts, shared capabilities, operational differences, and selection criteria**, rather than treating the UI or the ability to create Job Templates as a substitute for foundational Ansible knowledge.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối quan hệ giữa **ansible-core/ansible-playbook**, **AWX**, **Automation Controller** và **Ansible Automation Platform**.
-- Phân biệt upstream nguồn mở với thành phần sản phẩm doanh nghiệp, bao gồm vòng đời phát hành, hỗ trợ và khả năng triển khai.
-- Mô tả các khái niệm chung như **Organization, Project, Inventory, Credential, Execution Environment, Job Template, Job, Workflow, Schedule và RBAC**.
-- Thiết kế một luồng chạy playbook có kiểm soát qua giao diện/API/CI, từ Git project và inventory đến kết quả job và hậu kiểm.
-- Nhận biết rủi ro khi đưa AWX sang Automation Controller, hoặc khi giả định tính tương thích API và phiên bản.
-- Chọn nền tảng phù hợp với yêu cầu lab, nhóm nhỏ và hệ thống cần hỗ trợ doanh nghiệp.
+- Explain the relationship between **ansible-core/ansible-playbook**, **AWX**, **Automation Controller**, and **Ansible Automation Platform**.
+- Distinguish an open-source upstream project from an enterprise product component, including release lifecycle, support, and deployment capabilities.
+- Describe shared concepts such as **Organization, Project, Inventory, Credential, Execution Environment, Job Template, Job, Workflow, Schedule, and RBAC**.
+- Design a controlled playbook execution flow via UI/API/CI, from a Git project and inventory to job results and post-checks.
+- Recognize risks when migrating from AWX to Automation Controller, or when assuming API and version compatibility.
+- Choose the right platform for labs, small teams, and systems requiring enterprise support.
 
-## 2. Bản đồ khái niệm: cái gì là công cụ chạy, cái gì là nền tảng điều phối?
+## 2. Concept map: what is the execution tool, what is the orchestration platform?
 
 ~~~text
-                Người vận hành / CI/CD / API
+                 Operator / CI/CD / API
                            |
-                  Chọn template, cấp quyền,
-                  lên lịch, theo dõi kết quả
+                 Select template, grant permissions,
+                 schedule, monitor results
                            |
              +-------------+-------------+
              |                           |
              v                           v
       AWX (upstream)            Red Hat Ansible
-      dự án cộng đồng           Automation Platform
+     community project         Automation Platform
              |                           |
              |                   Automation Controller
-             |                    + các thành phần AAP
+             |                    + AAP components
              |                           |
              +-------------+-------------+
                            |
                   Job + Inventory + Credential
                        + Project + EE
                            |
-                  ansible-core và collections
+                  ansible-core and collections
                            |
                    SSH / WinRM / API /
                      network_cli / ...
                            |
                  Linux, Windows, Network,
-                   cloud, ứng dụng, API
+                   cloud, apps, APIs
 ~~~
 
-Sơ đồ chỉ thể hiện **vai trò logic**, không đồng nghĩa AWX và AAP chia sẻ cùng một hệ thống thực thi hoặc cùng một phiên bản mã. Cách các job được phân phối đến execution node, container và control plane phụ thuộc kiến trúc cũng như phiên bản từng sản phẩm.
+The diagram only illustrates **logical roles**; it does not mean AWX and AAP share the same execution system or the same code version. How jobs are distributed to execution nodes, containers, and the control plane depends on the architecture and version of each product.
 
 ### 2.1. Ansible CLI / ansible-core
 
-`ansible-core` chứa engine và các công cụ như `ansible-playbook` để thực thi automation. Một kỹ sư có thể chạy:
+`ansible-core` contains the engine and tools like `ansible-playbook` to execute automation. An engineer can run:
 
 ~~~bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/configure.yml \
   --check --diff
 ~~~
 
-Lệnh này cần playbook, inventory, biến và khả năng xác thực/kết nối phù hợp. CLI không tự cung cấp một cổng web chung với hệ thống người dùng, Job Template, RBAC theo tổ chức, lịch chạy, audit hay workflow approval như một nền tảng điều phối.
+This command requires a playbook, inventory, variables, and appropriate authentication/connectivity. The CLI does not by itself provide a shared web portal with a user system, Job Templates, organization-based RBAC, schedules, auditing, or workflow approvals like an orchestration platform does.
 
-**Điểm cốt lõi:** AWX/Automation Controller **không thay thế ngôn ngữ và module Ansible**. Chúng điều phối cách nạp project, lấy inventory/credential, chọn môi trường thực thi, chạy automation và lưu kết quả.
+**Core takeaway:** AWX/Automation Controller **do not replace the Ansible language and modules**. They orchestrate how projects are loaded, how inventories/credentials are retrieved, how execution environments are selected, how automation runs, and how results are stored.
 
-### 2.2. AWX là gì?
+### 2.2. What is AWX?
 
-**AWX** là dự án nguồn mở upstream trong hệ sinh thái Ansible, cung cấp giao diện web, REST API và khả năng điều phối công việc Ansible. Nó thường được dùng để thử nghiệm các luồng điều phối, quản lý job, lịch, workflow và phân quyền; AWX có cộng đồng và nhịp phát triển riêng.
+**AWX** is the open-source upstream project in the Ansible ecosystem, providing a web UI, REST API, and Ansible job orchestration capabilities. It is often used to experiment with orchestration flows, job management, schedules, workflows, and access control; AWX has its own community and development cadence.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **Nguồn mở, phát triển theo cộng đồng:** có mã nguồn và hệ sinh thái đóng góp upstream; không đồng nghĩa có hợp đồng hỗ trợ doanh nghiệp.
-- **Triển khai:** các kiến trúc AWX hiện đại thường dùng **AWX Operator** trên Kubernetes/OpenShift, kèm các thành phần vận hành cần thiết; chi tiết theo tài liệu của phiên bản AWX/Operator được chọn.
-- **Tính năng, API và phiên bản:** một tính năng trong nhánh AWX không nhất thiết xuất hiện y hệt trong bản Automation Controller đã phát hành, hoặc ngược lại.
-- **Vòng đời:** nhịp thay đổi cộng đồng có thể khác hoàn toàn chính sách phát hành, bảo trì, bảo mật và hỗ trợ của Red Hat AAP.
+- **Open-source, community-driven:** has source code and an upstream contributor ecosystem; does not equate to an enterprise support contract.
+- **Deployment:** modern AWX architectures commonly use **AWX Operator** on Kubernetes/OpenShift, along with required operational components; specifics follow the documentation of the chosen AWX/Operator version.
+- **Features, APIs, and versions:** a feature in an AWX branch does not necessarily appear identically in a released Automation Controller version, or vice versa.
+- **Lifecycle:** the community change cadence may differ completely from Red Hat AAP's release, maintenance, security, and support policies.
 
-Không nên diễn giải AWX là «bản dùng thử bị giới hạn tính năng» của Automation Controller. Nó là **dự án upstream** có mục đích và cách vận hành riêng.
+AWX should not be interpreted as a "feature-limited trial version" of Automation Controller. It is an **upstream project** with its own purpose and operational model.
 
-### 2.3. Automation Controller là gì?
+### 2.3. What is Automation Controller?
 
-**Automation Controller** là thành phần điều phối job trong **Red Hat Ansible Automation Platform**, trước đây dòng sản phẩm liên quan thường được biết với tên **Ansible Tower**. Controller cung cấp các khái niệm điều phối quen thuộc như project, inventory, credential, job template, workflow, scheduling, RBAC, API và lịch sử thực thi trong khuôn khổ nền tảng doanh nghiệp.
+**Automation Controller** is the job orchestration component in **Red Hat Ansible Automation Platform**; previously, the related product line was commonly known as **Ansible Tower**. Controller provides familiar orchestration concepts such as projects, inventories, credentials, job templates, workflows, scheduling, RBAC, API, and execution history within an enterprise platform framework.
 
-Các điểm khác AWX:
+Differences from AWX:
 
-- Được phát hành, tài liệu hóa và hỗ trợ theo **phiên bản AAP** cũng như quyền lợi subscription được áp dụng.
-- Có yêu cầu và tùy chọn **triển khai, nâng cấp, vận hành** theo kiến trúc hỗ trợ chính thức của phiên bản AAP đã chọn.
-- Phối hợp với các thành phần khác của AAP như **private automation hub**, **execution environments**, **automation mesh** và các chức năng nền tảng liên quan tùy release.
-- Có quy trình bảo trì, cập nhật bảo mật, tương thích và hỗ trợ theo chính sách sản phẩm, không dựa vào mức độ tương đồng của source code upstream.
+- Released, documented, and supported according to the **AAP version** as well as the applicable subscription entitlements.
+- Has **deployment, upgrade, and operational** requirements and options aligned with the officially supported architecture of the chosen AAP version.
+- Integrates with other AAP components such as **private automation hub**, **execution environments**, **automation mesh**, and related platform capabilities depending on the release.
+- Follows maintenance, security update, compatibility, and support processes governed by product policy, rather than relying on source code similarity to upstream.
 
-Trong các phiên bản AAP mới, người dùng có thể đi qua **platform gateway/giao diện nền tảng hợp nhất** trước khi đến các tính năng điều phối Controller. Vì vậy, **URL, cách đăng nhập và đường dẫn API** có thể khác so với bài hướng dẫn AWX/Tower đời trước. Không giả định mọi màn hình của AWX và Automation Controller phải giống nhau.
+In newer AAP versions, users may pass through a **platform gateway / unified platform UI** before reaching Controller orchestration features. Therefore, **URLs, login methods, and API paths** may differ from older AWX/Tower guides. Do not assume every screen in AWX and Automation Controller looks the same.
 
-### 2.4. Ansible Automation Platform lớn hơn Automation Controller
+### 2.4. Ansible Automation Platform is larger than Automation Controller
 
-**Red Hat Ansible Automation Platform (AAP)** là **nền tảng sản phẩm**, còn **Automation Controller** là **một thành phần** của nền tảng. Những phần khác có thể bao gồm:
+**Red Hat Ansible Automation Platform (AAP)** is the **product platform**, while **Automation Controller** is **one component** of the platform. Other parts may include:
 
-- **Execution Environments (EE):** image/container chứa ansible-core, collections và dependency cần cho job, giúp ổn định môi trường thực thi.
-- **Private Automation Hub:** quản lý/phân phối nội dung automation và collection được tổ chức phê duyệt.
-- **Automation Mesh / execution nodes:** cung cấp năng lực thực thi ở nhiều vùng mạng và kiểm soát cách job được phân phối.
-- **Event-Driven Ansible:** xử lý rulebook và sự kiện để kích hoạt hành động, theo các thành phần và kiến trúc được hỗ trợ.
-- **Các chức năng quản trị nền tảng:** danh tính, vận hành, quan sát, phân quyền và tích hợp khác tùy phiên bản AAP.
+- **Execution Environments (EE):** container images containing ansible-core, collections, and dependencies needed for jobs, helping stabilize the execution runtime.
+- **Private Automation Hub:** manages/distributes organization-approved automation content and collections.
+- **Automation Mesh / execution nodes:** provides execution capacity across multiple network zones and controls how jobs are distributed.
+- **Event-Driven Ansible:** processes rulebooks and events to trigger actions, according to supported components and architectures.
+- **Platform administration capabilities:** identity, operations, observability, access control, and other integrations depending on the AAP version.
 
-Do đó câu «đã có Controller nên đã có toàn bộ AAP» thường **không chính xác**. Cần hỏi bạn đang nói tới **sản phẩm toàn bộ**, **component Controller**, **một deployment**, hay **quyền sử dụng cụ thể** trong tổ chức.
+Therefore, saying "having Controller means having all of AAP" is usually **inaccurate**. You need to clarify whether you are referring to the **entire product**, the **Controller component**, **a specific deployment**, or **specific usage entitlements** in the organization.
 
-## 3. Bảng so sánh AWX và Automation Controller
+## 3. Comparison table: AWX vs. Automation Controller
 
-| Tiêu chí | AWX | Automation Controller trong AAP |
+| Criterion | AWX | Automation Controller in AAP |
 | --- | --- | --- |
-| Bản chất | Dự án upstream nguồn mở | Thành phần sản phẩm thương mại của Red Hat AAP |
-| Động lực phát triển | Cộng đồng và upstream contributors | Lộ trình phát hành, kiểm thử và hỗ trợ của sản phẩm |
-| Giấy phép/quyền sử dụng | Theo giấy phép nguồn mở của dự án và dependencies | Theo điều khoản subscription/quyền lợi AAP áp dụng |
-| Hỗ trợ khi gặp sự cố | Tài liệu/cộng đồng; hỗ trợ bên thứ ba nếu tự thỏa thuận | Hỗ trợ chính thức theo gói và phạm vi được Red Hat công bố |
-| Cách triển khai | Phổ biến qua AWX Operator/Kubernetes, tùy bản phát hành | Các phương thức triển khai được AAP phiên bản đó hỗ trợ |
-| Nâng cấp | Theo tài liệu AWX/Operator, cộng đồng chịu trách nhiệm vận hành | Theo tài liệu nâng cấp và khả năng hỗ trợ của AAP |
-| Job Template, Inventory, Credential, API | Có các khái niệm điều phối tương ứng | Có, trong sản phẩm Controller |
-| EE và dependency | Có thể dùng EE tùy kiến trúc và release | EE là phần quan trọng trong mô hình vận hành AAP |
-| Governance | Tự xây dựng tiêu chuẩn, audit, backup, chính sách | Có cơ chế quản trị nền tảng và quy trình doanh nghiệp tùy release |
-| Phù hợp điển hình | Lab, học tập, thử nghiệm cộng đồng, môi trường tự vận hành | Tổ chức cần cam kết hỗ trợ, lifecycle, compliance và mở rộng có kiểm soát |
-| Mức độ tương thích | Không bảo đảm tương đương mọi release | Không phải «AWX đổi logo» hay upgrade AWX trực tiếp |
+| Nature | Open-source upstream project | Commercial product component of Red Hat AAP |
+| Development driver | Community and upstream contributors | Product release roadmap, testing, and support |
+| License / usage rights | Under the project's and dependencies' open-source licenses | Under applicable AAP subscription/entitlement terms |
+| Incident support | Docs/community; third-party support if separately contracted | Official support per Red Hat's published tier and scope |
+| Deployment method | Commonly via AWX Operator/Kubernetes, depending on release | Deployment methods supported by that AAP version |
+| Upgrades | Per AWX/Operator docs; community/operator handles operations | Per AAP upgrade docs and support matrix |
+| Job Template, Inventory, Credential, API | Has corresponding orchestration concepts | Present, within the Controller product |
+| EE and dependencies | Can use EE depending on architecture and release | EE is a core part of the AAP operational model |
+| Governance | Self-built standards, auditing, backups, policies | Platform governance mechanisms and enterprise processes depending on release |
+| Typical fit | Labs, learning, community testing, self-operated environments | Organizations needing support commitments, lifecycle, compliance, and controlled scaling |
+| Compatibility level | No guarantee of parity across every release | Not "AWX with a different logo" or a direct AWX upgrade |
 
-**Cảnh báo về phiên bản:** Bảng mô tả bản chất chung, không phải ma trận hỗ trợ chính thức của một release. Khi triển khai thật phải đối chiếu tài liệu **đúng phiên bản AWX, Automation Controller, AAP, ansible-core, collection và nền tảng OS/Kubernetes**.
+**Version warning:** This table describes general nature, not an official support matrix for a specific release. For real deployments, cross-check the documentation for the **exact versions of AWX, Automation Controller, AAP, ansible-core, collections, and OS/Kubernetes platform**.
 
-## 4. Điểm giống nhau trong trải nghiệm điều phối
+## 4. Similarities in the orchestration experience
 
-Người đã dùng AWX thường gặp các khái niệm quen thuộc trong Automation Controller. Tuy nhiên, vị trí menu, phạm vi quyền, trường cấu hình và quy trình xác thực có thể thay đổi theo version.
+Users familiar with AWX often encounter familiar concepts in Automation Controller. However, menu locations, permission scopes, configuration fields, and authentication flows may change by version.
 
-| Khái niệm | Dùng để làm gì? | Câu hỏi khi thiết kế |
+| Concept | What is it used for? | Design question |
 | --- | --- | --- |
-| **Organization** | Phân nhóm đối tượng quản trị/đơn vị vận hành | Nhóm nào quản lý project, inventory, credential? |
-| **User / Team / Role** | Xác định ai được xem, sửa, chạy hoặc quản lý | Ai được launch production, ai được duyệt? |
-| **Project** | Lấy automation content từ Git/SCM hoặc nguồn hỗ trợ | Revision nào được chạy? Repo nào được tin cậy? |
-| **Inventory** | Xác định host, nhóm, biến và inventory source | Chạy vào staging hay production? |
-| **Credential** | Cấp phương thức xác thực cho SCM, host, cloud/API | Secret được cất và cấp khi nào? |
-| **Execution Environment** | Cung cấp runtime cho job | Image và collection version nào được dùng? |
-| **Job Template** | Đóng gói cấu hình một lần chạy có thể tái sử dụng | Playbook, inventory, credential, limit, EE là gì? |
-| **Job** | Một lần launch cụ thể với trạng thái/log | Ai chạy, lúc nào, với revision và biến nào? |
-| **Workflow Job Template** | Nối nhiều job/approval/nhánh điều kiện | Gate nào phải đạt trước deploy production? |
-| **Schedule** | Khởi chạy theo lịch | Công việc nào lặp lại và ai chịu trách nhiệm? |
-| **Notification** | Thông báo kết quả/sự kiện | Ai cần biết khi job fail? |
-| **API / Webhook** | Cho CI/CD hoặc hệ thống khác điều khiển workflow | Quyền token, nguồn event và audit ra sao? |
+| **Organization** | Group administrative objects / operational units | Which team manages projects, inventories, and credentials? |
+| **User / Team / Role** | Define who can view, edit, run, or manage | Who can launch production, who can approve? |
+| **Project** | Pull automation content from Git/SCM or supported sources | Which revision is run? Which repo is trusted? |
+| **Inventory** | Define hosts, groups, variables, and inventory sources | Running against staging or production? |
+| **Credential** | Provide authentication for SCM, hosts, cloud/APIs | How and when are secrets stored and injected? |
+| **Execution Environment** | Provide the runtime for jobs | Which image and collection versions are used? |
+| **Job Template** | Package a reusable configuration for a run | What are the playbook, inventory, credential, limit, and EE? |
+| **Job** | A specific launch instance with status/logs | Who ran it, when, with which revision and variables? |
+| **Workflow Job Template** | Chain multiple jobs/approvals/conditional branches | Which gates must pass before production deployment? |
+| **Schedule** | Trigger runs on a schedule | Which tasks recur and who owns them? |
+| **Notification** | Report results/events | Who needs to know when a job fails? |
+| **API / Webhook** | Let CI/CD or external systems control workflows | What are the token permissions, event sources, and audit trail? |
 
-Một **Job Template** là cấu hình có thể chạy nhiều lần; **Job** là kết quả của **một lần thực thi cụ thể**. Thay template không làm thay đổi lịch sử job đã chạy. Tương tự, **Workflow Job Template** là đồ thị quy trình, còn **workflow job** là một lượt chạy của đồ thị ấy.
+A **Job Template** is a configuration that can be run multiple times; a **Job** is the result of **one specific execution**. Modifying a template does not alter the history of past jobs. Similarly, a **Workflow Job Template** is the process graph, while a **workflow job** is one run of that graph.
 
-## 5. Luồng công việc từ Git đến một job
+## 5. Workflow from Git to a job
 
 ~~~text
               Git repository
@@ -173,23 +173,23 @@ Một **Job Template** là cấu hình có thể chạy nhiều lần; **Job** l
            Job events + logs + status
 ~~~
 
-Trình tự vận hành thường gồm:
+The operational sequence typically includes:
 
-1. **Đồng bộ project:** hệ thống đọc playbook/role từ nguồn SCM với quyền truy cập phù hợp. Nội dung nào được lấy phụ thuộc cấu hình project, branch/revision và thời điểm sync.
-2. **Xác định inventory:** chọn đúng host/nhóm và các biến cần có. Inventory động có thể cần refresh từ cloud/CMDB trước khi chạy.
-3. **Cấp credential:** chọn đúng kết nối SSH/WinRM/cloud/API hoặc Vault credential, không paste mật khẩu vào extra vars.
-4. **Chọn EE:** image chứa ansible-core, collections và thư viện cần thiết cho module đang chạy.
-5. **Cấu hình template:** playbook, project, inventory, credentials, EE, limit, tags, verbosity, các input được phép.
-6. **Launch:** bằng UI, lịch hoặc API; hệ thống tạo một job với thông tin lần chạy.
-7. **Thu thập kết quả:** theo dõi trạng thái, stdout/events, host failures, changed tasks và kiểm tra nghiệp vụ sau job.
+1. **Sync project:** the system reads playbooks/roles from the SCM source with appropriate access. Which content is pulled depends on project settings, branch/revision, and sync timing.
+2. **Determine inventory:** select the right hosts/groups and required variables. Dynamic inventories may need refreshing from cloud/CMDB before running.
+3. **Provide credentials:** select the appropriate SSH/WinRM/cloud/API or Vault credential; do not paste passwords into extra vars.
+4. **Select EE:** the image containing ansible-core, collections, and libraries needed for the running modules.
+5. **Configure template:** playbook, project, inventory, credentials, EE, limit, tags, verbosity, and allowed inputs.
+6. **Launch:** via UI, schedule, or API; the system creates a job with the run details.
+7. **Collect results:** monitor status, stdout/events, host failures, changed tasks, and perform post-job business verification.
 
-**Điểm rất quan trọng:** Controller/AWX điều phối **job**; trạng thái `successful` của job không tự bảo đảm ứng dụng, mạng hoặc hạ tầng đang khỏe. Playbook nên chứa các bước kiểm tra chức năng, hoặc workflow phải chạy job hậu kiểm riêng và dừng nếu fail.
+**Crucial point:** Controller/AWX orchestrates **jobs**; a job's `successful` status does not automatically guarantee that the application, network, or infrastructure is healthy. Playbooks should include functional checks, or the workflow must run a separate post-check job and halt if it fails.
 
-## 6. Ví dụ tự chứa: dùng cùng playbook trong AWX hoặc Controller
+## 6. Self-contained example: using the same playbook in AWX or Controller
 
-Giả sử đội vận hành cần xác minh Nginx đã được cài và dịch vụ web trên nhóm máy Linux hoạt động. Mã nguồn sau đây không phụ thuộc AWX hoặc Automation Controller: đây là **Ansible playbook thông thường**.
+Suppose the operations team needs to verify that Nginx is installed and the web service on a Linux host group is working. The following code does not depend on AWX or Automation Controller: it is a **standard Ansible playbook**.
 
-### 6.1. Cấu trúc repository
+### 6.1. Repository structure
 
 ~~~text
 ansible-service-ops/
@@ -201,7 +201,7 @@ ansible-service-ops/
 └── requirements.yml
 ~~~
 
-Ví dụ inventory chỉ dành cho lab:
+Example inventory for lab use only:
 
 ~~~yaml
 # inventories/lab/hosts.yml
@@ -216,14 +216,14 @@ all:
           ansible_host: 192.0.2.32
 ~~~
 
-Hostnames `.invalid` và địa chỉ `192.0.2.0/24` dùng cho tài liệu, không phải hạ tầng thật. Phải thay bằng inventory được phép và cấu hình kết nối/credential phù hợp.
+`.invalid` hostnames and `192.0.2.0/24` addresses are for documentation, not real infrastructure. Replace them with an authorized inventory and appropriate connection/credential settings.
 
-### 6.2. Playbook hậu kiểm dịch vụ
+### 6.2. Service post-check playbook
 
 ~~~yaml
 # playbooks/verify-web.yml
 ---
-- name: Xác minh dịch vụ HTTP trên từng host
+- name: Verify HTTP service on each host
   hosts: web_servers
   gather_facts: false
   become: true
@@ -235,23 +235,23 @@ Hostnames `.invalid` và địa chỉ `192.0.2.0/24` dùng cho tài liệu, khô
     expected_health_body: ready
 
   tasks:
-    - name: Thu thập trạng thái dịch vụ
+    - name: Gather service status
       ansible.builtin.service_facts:
 
-    - name: Xác nhận dịch vụ Nginx đang chạy
+    - name: Confirm Nginx service is running
       ansible.builtin.assert:
         that:
           - "'nginx.service' in ansible_facts.services"
           - "ansible_facts.services['nginx.service'].state == 'running'"
-        fail_msg: "Nginx chưa chạy trên host"
+        fail_msg: "Nginx is not running on host"
 
-    - name: Chờ HTTP listener
+    - name: Wait for HTTP listener
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ web_port }}"
         timeout: 30
 
-    - name: Kiểm tra HTTP status và nội dung
+    - name: Check HTTP status and body
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ web_port }}{{ health_path }}"
         method: GET
@@ -267,9 +267,9 @@ Hostnames `.invalid` và địa chỉ `192.0.2.0/24` dùng cho tài liệu, khô
         (local_health.content | default('') | trim) == expected_health_body
 ~~~
 
-Đoạn mẫu **chỉ đọc/kiểm tra**, không tự cài Nginx hoặc tạo `/health`. Lab phải có Nginx đang chạy trên cổng 8080 và endpoint trả `ready` như hợp đồng minh họa. Trong ứng dụng thật, hãy bổ sung kiểm tra TLS, readiness, version và endpoint nghiệp vụ tại đúng điểm quan sát.
+This sample is **read-only/verification only**; it does not install Nginx or create `/health`. The lab must have Nginx running on port 8080 with an endpoint returning `ready` as the illustrative contract. In real applications, add TLS, readiness, version, and business endpoint checks at the right observation points.
 
-### 6.3. Chạy từ CLI để hiểu phần lõi
+### 6.3. Running from CLI to understand the core
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml playbooks/verify-web.yml \
@@ -278,35 +278,35 @@ ansible-playbook -i inventories/lab/hosts.yml playbooks/verify-web.yml \
 ansible-playbook -i inventories/lab/hosts.yml playbooks/verify-web.yml
 ~~~
 
-Lệnh chạy được khi máy điều khiển có ansible-core, quyền kết nối và inventory thật. Controller/AWX sử dụng **cùng logic playbook**, nhưng cấu hình nguồn project, inventory, credential và EE qua đối tượng của nền tảng thay cho việc ghép mọi tham số bằng CLI.
+The command works when the control node has ansible-core, connection access, and a real inventory. Controller/AWX uses **the same playbook logic**, but configures the project source, inventory, credentials, and EE through platform objects instead of assembling every parameter on the CLI.
 
-### 6.4. Tạo các đối tượng điều phối trong giao diện
+### 6.4. Creating orchestration objects in the UI
 
-Quy trình ở mức khái niệm, dùng cho **cả AWX và Automation Controller**; nhãn menu có thể khác theo phiên bản:
+Conceptual workflow applicable to **both AWX and Automation Controller**; menu labels may vary by version:
 
-1. Tạo hoặc chọn **Organization** phù hợp để gom các tài nguyên quản trị.
-2. Tạo **Project** trỏ đến Git repo chứa `playbooks/verify-web.yml`; cấp SCM credential nếu repo riêng tư. Đồng bộ project và xác nhận đúng revision.
-3. Tạo **Inventory** chứa nhóm `web_servers` hoặc cấu hình inventory source lấy từ nguồn được phép. Đối chiếu số host và địa chỉ quản trị.
-4. Cấp **Machine Credential** cho các host Linux với quyền tối thiểu. Nếu cần `become`, kiểm soát quyền và dữ liệu xác thực; không ghi mật khẩu trong Git.
-5. Chọn **Execution Environment** có ansible-core/collection/phụ thuộc phù hợp với playbook.
-6. Tạo **Job Template**: đặt tên `Verify Web - Lab`, chọn Project, playbook `playbooks/verify-web.yml`, Inventory lab, Credential và EE.
-7. Chỉ cấp quyền **Execute/Launch** cho người hoặc service account cần chạy template.
-8. Launch với giới hạn host thử nghiệm; kiểm tra event stream, trạng thái job, host failures và nội dung hậu kiểm.
+1. Create or select an appropriate **Organization** to group administrative resources.
+2. Create a **Project** pointing to the Git repo containing `playbooks/verify-web.yml`; attach an SCM credential if the repo is private. Sync the project and verify the exact revision.
+3. Create an **Inventory** containing the `web_servers` group or configure an inventory source pulling from an authorized source. Cross-check host count and management addresses.
+4. Provide a **Machine Credential** for Linux hosts with least privilege. If `become` is needed, control privileges and authentication data; never store passwords in Git.
+5. Select an **Execution Environment** with the ansible-core/collections/dependencies matching the playbook.
+6. Create a **Job Template**: name it `Verify Web - Lab`, select the Project, playbook `playbooks/verify-web.yml`, lab Inventory, Credential, and EE.
+7. Grant **Execute/Launch** permissions only to users or service accounts that need to run the template.
+8. Launch with a test host limit; inspect the event stream, job status, host failures, and post-check output.
 
-Nếu có workflow, có thể nối một Job Template **Apply Configuration** với **Verify Web** bằng nhánh chỉ tiếp tục khi apply thành công. Cần lưu ý **apply successful** vẫn chưa đủ cho production; chính job hậu kiểm phải có tiêu chí chức năng rõ ràng.
+If using a workflow, you can chain an **Apply Configuration** Job Template to **Verify Web** via a branch that continues only when apply succeeds. Note that **apply successful** is still insufficient for production; the post-check job itself must have clear functional criteria.
 
-## 7. Execution Environment và vì sao cùng playbook có thể cho kết quả khác nhau
+## 7. Execution Environment and why the same playbook can produce different results
 
-Một playbook có thể chạy trên laptop nhưng lỗi trong Controller/AWX do job chạy ở **Execution Environment** khác:
+A playbook may work on a laptop yet fail in Controller/AWX because the job runs in a different **Execution Environment**:
 
-- Thiếu collection cần cho FQCN, ví dụ `ansible.windows` hoặc `cisco.ios`.
-- Thiếu Python SDK phía controller/EE, ví dụ thư viện client cho cloud provider.
-- Phiên bản ansible-core hoặc collection khác, nên tham số/module thay đổi hành vi.
-- Không tìm thấy `ansible.cfg`, template, file hoặc custom plugin trong project/repository.
-- EE không có chứng chỉ CA, DNS, proxy hoặc đường mạng đến API cần gọi.
-- Inventory và credentials của job không giống lệnh CLI trên laptop.
+- Missing collection required for an FQCN, such as `ansible.windows` or `cisco.ios`.
+- Missing Python SDK on the controller/EE side, such as a cloud provider client library.
+- Different ansible-core or collection versions, causing module parameters or behavior to differ.
+- Missing `ansible.cfg`, templates, files, or custom plugins in the project/repository.
+- The EE lacks CA certificates, DNS, proxy settings, or network routes to the APIs being called.
+- The job's inventory and credentials differ from the laptop CLI command.
 
-Ví dụ một tệp dependency cho project dùng Windows và network (chỉ là minh họa):
+Example dependency file for a project targeting Windows and network devices (illustrative only):
 
 ~~~yaml
 # requirements.yml
@@ -317,29 +317,29 @@ collections:
   - name: cisco.ios
 ~~~
 
-Khi vận hành thật, pin phiên bản collection/EE đã được kiểm thử. Một tệp `requirements.yml` trong repo **không tự bảo đảm** image EE đang chạy đã chứa các collection đó: cần quy trình build/publish EE hoặc cài dependency đúng cơ chế của nền tảng được hỗ trợ.
+In real operations, pin tested collection/EE versions. Having a `requirements.yml` file in the repo **does not automatically guarantee** the running EE image already contains those collections: you need an EE build/publish pipeline or dependency installation via the platform's supported mechanism.
 
-**Nguyên tắc khả năng tái hiện:** ghi lại Git revision, EE image digest hoặc tag được quản lý, phiên bản collection, inventory snapshot/nguồn dữ liệu và các biến đầu vào (không tiết lộ secret). Điều này quan trọng cả ở AWX lẫn Automation Controller.
+**Reproducibility principle:** record the Git revision, EE image digest or managed tag, collection versions, inventory snapshot/data source, and input variables (without exposing secrets). This matters in both AWX and Automation Controller.
 
-## 8. Job Templates, Workflows và CI/CD
+## 8. Job Templates, Workflows, and CI/CD
 
-### 8.1. Job Template phù hợp công việc đơn lẻ
+### 8.1. Job Templates fit single tasks
 
-Ví dụ: một Job Template `Configure NTP - Staging` áp dụng cấu hình NTP, một Job Template `Verify Time Sync` kiểm tra dịch vụ và sai lệch thời gian. Cả hai có thể chạy qua UI hoặc API nếu quyền được cấp.
+For example: a Job Template `Configure NTP - Staging` applies NTP configuration, and a Job Template `Verify Time Sync` checks the service and time drift. Both can run via UI or API if permissions are granted.
 
-Một Job Template nên cố định hoặc giới hạn:
+A Job Template should fix or constrain:
 
-- Project/revision và playbook được phép.
-- Inventory/môi trường, credentials và EE tương ứng.
-- Các input người launch được phép thay đổi (limit, tags, prompt/survey, variables theo policy).
-- Timeout, verbosity và yêu cầu kiểm tra/approval phù hợp.
+- Allowed Project/revision and playbook.
+- Corresponding Inventory/environment, credentials, and EE.
+- Inputs the launcher is allowed to change (limit, tags, prompt/survey, variables per policy).
+- Timeout, verbosity, and appropriate check/approval requirements.
 
-**Không bật quyền sửa tùy ý mọi extra vars hoặc inventory** cho người chỉ có nhiệm vụ chạy automation. Biến override có thể làm thay đổi host, đường dẫn, URL hoặc hành vi task ngoài dự kiến.
+**Do not enable arbitrary extra vars or inventory editing** for users whose sole responsibility is running automation. Variable overrides can unexpectedly alter target hosts, paths, URLs, or task behavior.
 
-### 8.2. Workflow Job Template phù hợp quy trình nhiều bước
+### 8.2. Workflow Job Templates fit multi-step processes
 
 ~~~text
-         Source revision đã review
+         Reviewed source revision
                     |
                     v
              Static checks
@@ -352,41 +352,41 @@ Một Job Template nên cố định hoặc giới hạn:
                     |
                 PASS?
               /       \
-            Không      Có
-             |          |
-             v          v
-        Dừng/báo lỗi  Approval
-                        |
-                        v
-                  Production pre-check
-                        |
-                        v
-                    Canary apply
-                        |
-                        v
-                   Post-check
-                        |
-                        v
-                 Rollout tiếp / dừng
+             No       Yes
+             |         |
+             v         v
+        Stop/alert   Approval
+                       |
+                       v
+                 Production pre-check
+                       |
+                       v
+                   Canary apply
+                       |
+                       v
+                  Post-check
+                       |
+                       v
+                Continue / stop rollout
 ~~~
 
-AWX và Automation Controller đều có các khái niệm workflow, tuy nhiên **node type, approval, inventory/credential prompt, giao diện và hành vi error handling phụ thuộc release**. Quy trình approval còn phụ thuộc chính sách doanh nghiệp; một nút approval trong UI không thay thế kiểm tra quyền, change window và bằng chứng staging.
+Both AWX and Automation Controller have workflow concepts, however **node types, approvals, inventory/credential prompts, UI, and error-handling behavior depend on the release**. Approval processes also depend on enterprise policy; an approval button in the UI does not replace permission checks, change windows, and staging evidence.
 
-### 8.3. Trigger từ CI qua API hoặc webhook
+### 8.3. Triggering from CI via API or webhook
 
-CI/CD có thể yêu cầu AWX/Controller launch một job sau khi commit được duyệt. Tốt nhất là:
+CI/CD can instruct AWX/Controller to launch a job after a commit is approved. Best practices:
 
-1. CI cố định **Git SHA** cần triển khai.
-2. Hệ thống điều phối xác nhận Project/SCM revision đã được sync đúng (hoặc có cách gắn job với revision theo khả năng nền tảng).
-3. CI gọi API/webhook với credential **đủ quyền launch template đó**, không phải admin toàn hệ thống.
-4. CI theo dõi trạng thái **Job** và chỉ tiếp tục nếu hậu kiểm đạt; không coi mã HTTP 2xx khi gửi yêu cầu là job thành công.
-5. Ghi lại Job ID, revision, inventory, EE, approval và status để truy vết.
+1. CI pins the **Git SHA** to be deployed.
+2. The orchestration system confirms the Project/SCM revision has synced accurately (or binds the job to the revision per platform capabilities).
+3. CI calls the API/webhook with a credential having **just enough permission to launch that template**, not system-wide admin.
+4. CI monitors **Job** status and proceeds only if post-checks pass; do not treat an HTTP 2xx on the launch request as job success.
+5. Record Job ID, revision, inventory, EE, approval, and status for traceability.
 
-Ví dụ API trong những triển khai hỗ trợ **Controller-compatible API `/api/v2`**:
+API example in deployments supporting the **Controller-compatible `/api/v2` API**:
 
 ~~~bash
-# Ví dụ giao diện HTTP, chưa phải lệnh hoàn chỉnh cho mọi release
-# AUTH_TOKEN phải được cấp an toàn, không ghi vào Git/log.
+# HTTP interface example, not a complete command for every release
+# AUTH_TOKEN must be provisioned securely, never logged or committed to Git.
 curl --request POST \
   --url "https://controller.example.invalid/api/v2/job_templates/42/launch/" \
   --header "Authorization: Bearer $AUTH_TOKEN" \
@@ -394,183 +394,183 @@ curl --request POST \
   --data '{}'
 ~~~
 
-`42` là **ID minh họa**. API thực tế, loại token và đường dẫn có thể khác theo AWX, Automation Controller hoặc AAP có platform gateway. Cần tra API reference cho đúng release và endpoint mà tổ chức đã triển khai, đồng thời kiểm tra response chứa Job ID/định danh lượt chạy. Không đưa token vào script được commit hoặc log verbose.
+`42` is an **illustrative ID**. Actual APIs, token types, and paths may vary across AWX, Automation Controller, or AAP with a platform gateway. Check the API reference for the exact release and endpoint deployed by your organization, and inspect the response for the Job ID/run identifier. Never put tokens in committed scripts or verbose logs.
 
-## 9. Inventory động, sync và nguy cơ chạy sai phạm vi
+## 9. Dynamic inventory, syncing, and scope drift risks
 
-Một điểm mạnh của các nền tảng điều phối là quản lý nhiều inventory/source và cập nhật từ cloud, CMDB hoặc hệ thống khác. Tuy nhiên dữ liệu nguồn có thể thay đổi giữa lúc review và lúc launch.
+A major strength of orchestration platforms is managing multiple inventories/sources and updating from cloud, CMDB, or other systems. However, source data can change between review and launch.
 
-Ví dụ:
+For example:
 
-- Job hôm qua chạy vào 10 host, hôm nay source sync bổ sung 3 host.
-- Một tag cloud bị gán sai khiến máy production xuất hiện trong inventory staging.
-- Host bị đổi group vars và nhận credential/endpoint không phù hợp.
+- Yesterday's job ran on 10 hosts; today a source sync added 3 hosts.
+- A misapplied cloud tag causes a production machine to appear in the staging inventory.
+- A host's group vars changed and it receives an inappropriate credential/endpoint.
 
-Biện pháp cần thiết:
+Necessary safeguards:
 
-1. Xem **danh sách host cuối cùng** trước khi áp dụng thay đổi rủi ro cao.
-2. Dùng `limit` và canary/batch; xét thêm topology/HA, không chỉ đếm host.
-3. Kiểm soát lịch Project sync và Inventory source sync.
-4. Xác thực host labels, môi trường và các biến quan trọng ở bước pre-check.
-5. Lưu evidence theo lượt Job, gồm thời điểm, revision, inventory source/host scope.
+1. Inspect the **final host list** before applying high-risk changes.
+2. Use `limit` and canary/batches; consider topology/HA, not just host count.
+3. Control schedules for Project syncs and Inventory source syncs.
+4. Validate host labels, environment, and critical variables in a pre-check step.
+5. Store evidence per Job run, including timestamp, revision, and inventory source/host scope.
 
-Một Job Template được cấu hình đúng không có nghĩa inventory luôn đúng: **data của inventory** cũng là đầu vào phát hành cần review.
+A properly configured Job Template does not mean the inventory is always right: **inventory data** is also a release input that requires review.
 
-## 10. Credentials, Vault, RBAC và trách nhiệm bảo mật
+## 10. Credentials, Vault, RBAC, and security responsibilities
 
-AWX/Automation Controller giúp **lưu, cấp và truyền credentials** đến job theo cơ chế nền tảng. Nhưng việc có credential object không tự khiến mọi thao tác trở nên an toàn.
+AWX/Automation Controller help **store, grant, and pass credentials** to jobs using platform mechanisms. However, having a credential object does not automatically make every operation safe.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Người dùng có quyền launch job được phép nạp mã không tin cậy | Hạn chế quyền sửa Project/SCM, review code và ràng buộc template |
-| Mật khẩu SSH/WinRM/Vault xuất hiện trong output | Dùng loại credential phù hợp, `no_log: true` và bảo vệ job log |
-| Job staging dùng credential production | Tách inventory/credential/permission theo môi trường |
-| Token API có quyền quá rộng | Cấp quyền tối thiểu, thời hạn phù hợp, lưu trong secret manager |
-| Sửa extra vars để thay scope | Giới hạn survey/prompts và xác thực biến đầu vào |
-| Backup Controller chứa dữ liệu nhạy cảm | Mã hóa, phân quyền, kiểm soát retention và thử restore |
-| EE image chứa secret | Không bake secret vào image; cấp tại thời điểm chạy |
-| Worker/execution node ở mạng không an toàn | Bảo vệ transport, runtime, registry và đường kết nối đến host |
+| User with job launch permission can load untrusted code | Restrict Project/SCM edit rights, review code, and lock down templates |
+| SSH/WinRM/Vault passwords appear in output | Use proper credential types, `no_log: true`, and protect job logs |
+| Staging job uses production credentials | Separate inventories/credentials/permissions by environment |
+| API token has overly broad permissions | Grant least privilege, appropriate expiration, store in a secret manager |
+| Modifying extra vars to alter scope | Restrict surveys/prompts and validate input variables |
+| Controller backups contain sensitive data | Encrypt, restrict access, enforce retention, and test restores |
+| EE image contains secrets | Never bake secrets into images; inject at runtime |
+| Worker/execution node in an untrusted network | Secure transport, runtime, registry, and connectivity to target hosts |
 
-### 10.1. Phân biệt credential của nền tảng và Ansible Vault
+### 10.1. Distinguishing platform credentials from Ansible Vault
 
-- **Credential object** của AWX/Controller là cách nền tảng quản lý dữ liệu đăng nhập hoặc token cho một job.
-- **Ansible Vault** là cơ chế mã hóa biến/tệp nhạy cảm trong source of truth; để giải mã khi chạy vẫn cần cung cấp **mật khẩu Vault** đúng.
-- Hai cơ chế có thể **phối hợp**: một credential loại Vault được gắn với Job Template để giải mã dữ liệu được mã hóa.
-- Với nhiều Vault ID, cần cấp đúng các nguồn mật khẩu cho tập bí mật mà job thực sự đọc, theo khả năng cấu hình và phiên bản hệ thống đang dùng.
+- An AWX/Controller **Credential object** is how the platform manages login data or tokens for a job.
+- **Ansible Vault** is a mechanism for encrypting sensitive variables/files in the source of truth; decrypting at runtime still requires providing the right **Vault password**.
+- The two mechanisms can **work together**: a Vault-type credential is attached to a Job Template to decrypt encrypted data.
+- With multiple Vault IDs, supply the correct password sources for the secrets the job actually reads, based on the configuration capabilities and version of the system in use.
 
-Không lưu mật khẩu Vault trong file `group_vars` plaintext chỉ vì job chạy qua giao diện có đăng nhập. Cũng không coi việc có `no_log: true` là bằng chứng mọi đường tiết lộ đã bị chặn: debug, callback, custom module, template, command output và ứng dụng đích vẫn cần được kiểm tra.
+Do not store Vault passwords in plaintext `group_vars` files just because jobs run through an authenticated UI. Likewise, do not treat `no_log: true` as proof that every leak vector is blocked: debug tasks, callbacks, custom modules, templates, command output, and target applications still need scrutiny.
 
-### 10.2. RBAC không đồng nghĩa cách ly tuyệt đối
+### 10.2. RBAC does not mean absolute isolation
 
-RBAC có thể kiểm soát người được sửa project, launch template, quản inventory hoặc cấp credential. Nhưng **job code** vẫn là một biên giới tin cậy quan trọng: nếu ai đó có thể thay playbook được gắn credential có đặc quyền, họ có thể viết task thực hiện hành động vượt ngoài mục tiêu ban đầu hoặc cố làm lộ dữ liệu runtime.
+RBAC can control who edits projects, launches templates, manages inventories, or attaches credentials. However, **job code** remains a critical trust boundary: if someone can modify a playbook attached to a privileged credential, they can write tasks that perform actions beyond the intended goal or attempt to exfiltrate runtime data.
 
-Trong triển khai doanh nghiệp, cần:
+In enterprise deployments, you need to:
 
-- Review và ký duyệt thay đổi SCM, hạn chế branch/tag được dùng cho production.
-- Tách người **viết mã**, người **cấp quyền chạy production** và người **quản lý credential** khi chính sách yêu cầu.
-- Giới hạn automation service account, token và đường truy cập mạng.
-- Giữ nhật ký truy vết có kiểm soát, không trộn credentials của các môi trường.
-- Thử nghiệm các tình huống bị từ chối quyền như một phần kiểm soát an ninh.
+- Review and approve SCM changes; restrict branches/tags used for production.
+- Separate who **writes code**, who **grants permission to run production**, and who **manages credentials** when policy requires.
+- Restrict automation service accounts, tokens, and network access paths.
+- Maintain controlled audit trails; never mix credentials across environments.
+- Test permission-denied scenarios as part of security verification.
 
-## 11. Kiến trúc triển khai và vận hành khác nhau ở đâu?
+## 11. Where do deployment and operational architectures differ?
 
 ### 11.1. AWX
 
-AWX hiện đại thường được triển khai cùng **AWX Operator** lên một cluster Kubernetes/OpenShift. Bạn phải quan tâm đến:
+Modern AWX is typically deployed with **AWX Operator** onto a Kubernetes/OpenShift cluster. You must manage:
 
-- Năng lực và phiên bản cluster, operator và image.
-- Database, persistent storage, secret, ingress/TLS và network policy.
-- Khả năng sao lưu/khôi phục, nâng cấp và cấu hình high availability phù hợp release.
-- Registry chứa EE, quyền pull image và kết nối từ job đến host mục tiêu.
-- Log/monitoring, capacity và quy trình xử lý sự cố trong môi trường tự vận hành.
+- Cluster, operator, and image capacity and versions.
+- Database, persistent storage, secrets, ingress/TLS, and network policies.
+- Backup/restore, upgrades, and high-availability configuration suited to the release.
+- EE registry, image pull permissions, and connectivity from jobs to target hosts.
+- Logging/monitoring, capacity, and incident response processes in a self-operated environment.
 
-**Không xem tutorial AWX của phiên bản cũ như một quy trình cài đặt được hỗ trợ cho release hiện tại.** Phải khớp AWX version, Operator version và nền tảng Kubernetes cùng dependencies. AWX không tự trở thành sản phẩm có SLA Red Hat chỉ vì nó chạy trên OpenShift.
+**Do not treat an old AWX version tutorial as a supported installation procedure for the current release.** Match the AWX version, Operator version, and Kubernetes platform with dependencies. AWX does not automatically gain a Red Hat SLA simply by running on OpenShift.
 
-### 11.2. Automation Controller trong AAP
+### 11.2. Automation Controller in AAP
 
-Khi triển khai AAP, lựa chọn topology/installer/operator phải theo **phương thức được Red Hat hỗ trợ cho phiên bản AAP cụ thể**. Kiến trúc có thể bao gồm gateway, controller, execution nodes/mesh, private automation hub và các thành phần quản trị tùy nhu cầu.
+When deploying AAP, topology/installer/operator choices must follow the **methods supported by Red Hat for the specific AAP version**. The architecture may include gateway, controller, execution nodes/mesh, private automation hub, and management components as needed.
 
-Những yêu cầu thường xuất hiện:
+Common requirements:
 
-- Subscription/quyền sử dụng và phạm vi hỗ trợ được tổ chức phê duyệt.
-- Ma trận OS, database, Kubernetes/OpenShift hoặc nền tảng triển khai được chứng nhận/hỗ trợ.
-- Tách control plane/execution capacity theo vùng mạng và yêu cầu quản trị.
-- Quy trình backup/restore, upgrade, bảo trì bảo mật và giám sát nền tảng.
-- Tích hợp hệ thống danh tính, credential/secret manager và chính sách audit.
-- Đồng nhất EE giữa staging và production; quản nội dung qua registry/hub được kiểm soát.
+- Organization-approved subscriptions/entitlements and support scope.
+- Certified/supported OS, database, Kubernetes/OpenShift, or deployment platform matrix.
+- Separating control plane/execution capacity by network zone and governance requirements.
+- Backup/restore, upgrade, security maintenance, and platform monitoring procedures.
+- Integration with identity systems, credential/secret managers, and audit policies.
+- Consistent EEs between staging and production; managing content through a controlled registry/hub.
 
-Không suy ra cấu hình backup hay tài liệu vận hành của AWX sẽ dùng nguyên văn cho AAP. **Cùng khái niệm Job Template không có nghĩa cùng sơ đồ database, endpoints, cách backup, quy trình upgrade hay chính sách hỗ trợ.**
+Do not assume AWX backup configs or operational docs apply verbatim to AAP. **Sharing the Job Template concept does not mean sharing database schemas, endpoints, backup methods, upgrade procedures, or support policies.**
 
-## 12. So sánh theo nhu cầu tổ chức
+## 12. Comparison by organizational needs
 
-| Câu hỏi ra quyết định | AWX thường phù hợp khi... | Automation Controller/AAP thường phù hợp khi... |
+| Decision question | AWX is usually a fit when... | Automation Controller/AAP is usually a fit when... |
 | --- | --- | --- |
-| Mục tiêu chính | Học, thử nghiệm upstream, phát triển automation tự vận hành | Chuẩn hóa vận hành doanh nghiệp và có quy trình hỗ trợ |
-| Đội vận hành | Có năng lực tự quản Kubernetes/operator và tự xử lý sự cố | Cần sản phẩm, lifecycle và hỗ trợ chính thức theo subscription |
-| Chính sách thay đổi | Chấp nhận nhịp thay đổi cộng đồng với thử nghiệm nội bộ | Cần chu kỳ phát hành/hỗ trợ theo bản đã chọn |
-| Audit/compliance | Có thể tự xây tích hợp và bằng chứng đáp ứng | Cần đánh giá tính năng/quyền lợi AAP và chính sách nội bộ |
-| Nội dung automation | Tự quản collections, images và chất lượng | Muốn dùng hệ sinh thái nội dung, hub và hỗ trợ được cung cấp trong AAP |
-| Hệ thống quan trọng | Chấp nhận rủi ro, tự thiết kế đường phục hồi | Cần cam kết thương mại, kiến trúc được hỗ trợ và SLA tương ứng |
+| Primary goal | Learning, upstream experimentation, self-operated automation | Standardizing enterprise operations with supported processes |
+| Operations team | Capable of self-managing Kubernetes/operator and troubleshooting | Needs a product, lifecycle, and official subscription support |
+| Change policy | Accepts community cadence with internal testing | Requires release/support cycles per selected version |
+| Audit/compliance | Can build integrations and compliance evidence in-house | Needs to evaluate AAP features/entitlements against internal policy |
+| Automation content | Self-manages collections, images, and quality | Wants the content ecosystem, hub, and support provided in AAP |
+| Critical systems | Accepts risk and designs own recovery paths | Needs commercial commitments, supported architecture, and corresponding SLA |
 
-Không có nghĩa AWX **không thể dùng trong production**, cũng không có nghĩa mua AAP sẽ **tự động bảo đảm không có downtime**. Lựa chọn phụ thuộc rủi ro được chấp nhận, năng lực tự vận hành, yêu cầu bảo mật/compliance và giá trị hỗ trợ. Hãy phân biệt **năng lực kỹ thuật** với **cam kết hỗ trợ sản phẩm**.
+This does not mean AWX **cannot be used in production**, nor does buying AAP **automatically guarantee zero downtime**. The choice depends on accepted risk, self-operation capability, security/compliance requirements, and the value of support. Distinguish **technical capability** from **product support commitments**.
 
-## 13. Chuyển từ AWX sang Automation Controller: đừng coi là upgrade một bước
+## 13. Moving from AWX to Automation Controller: do not treat it as a one-step upgrade
 
-Nếu tổ chức đã có nhiều AWX Job Template, inventory và credential rồi muốn chuyển sang AAP, cần lập kế hoạch **migration**, không đơn giản trỏ operator sang một image có tên khác.
+If an organization already has many AWX Job Templates, inventories, and credentials and wants to move to AAP, it needs a **migration** plan—not simply pointing the operator at a differently named image.
 
-### 13.1. Đánh giá nguồn
+### 13.1. Assess the source
 
-Kiểm kê các đối tượng và ràng buộc:
+Inventory objects and constraints:
 
-- Organizations, users/teams, RBAC và hệ thống SSO.
-- Projects, SCM credentials, branch/revision, webhooks.
-- Inventories, inventory sources, host/group vars và cập nhật động.
-- Credentials, Vault IDs và liên kết với secret manager.
-- Job Templates, Workflow Templates, schedules và notifications.
+- Organizations, users/teams, RBAC, and SSO systems.
+- Projects, SCM credentials, branches/revisions, webhooks.
+- Inventories, inventory sources, host/group vars, and dynamic updates.
+- Credentials, Vault IDs, and links to secret managers.
+- Job Templates, Workflow Templates, schedules, and notifications.
 - Execution Environments, registries, collections, custom plugins.
-- API integrations của CI/CD, callback/launch tokens và cách lấy job results.
-- History/log/metadata cần lưu giữ vì yêu cầu vận hành hoặc kiểm toán.
+- CI/CD API integrations, callback/launch tokens, and how job results are fetched.
+- History/logs/metadata required for operational or audit retention.
 
-Một phần có thể tạo lại qua API hoặc công cụ phù hợp, nhưng không mặc định tất cả được export/import hoàn chỉnh, nhất là **secrets**, **job history**, quyền, schema hoặc API của phiên bản khác.
+Parts can be recreated via API or appropriate tools, but do not assume everything exports/imports cleanly—especially **secrets**, **job history**, permissions, schemas, or APIs from a different version.
 
-### 13.2. Đánh giá đích
+### 13.2. Assess the target
 
-Chọn AAP release được hỗ trợ, thiết kế gateway/authentication, Controller topology, EE, inventory source và mô hình credential tương ứng. Tra tài liệu **đúng version** về migration/upgrade, API endpoints, quyền và khả năng tương thích.
+Select a supported AAP release, design the gateway/authentication, Controller topology, EEs, inventory sources, and corresponding credential model. Consult **version-specific** docs on migration/upgrades, API endpoints, permissions, and compatibility.
 
-### 13.3. Thử migration trong môi trường cách ly
+### 13.3. Test migration in an isolated environment
 
-1. Dựng hoặc cấp môi trường Controller thử nghiệm.
-2. Đồng bộ project và inventories vào phạm vi staging/lab, không cấp credential production sớm.
-3. Ánh xạ users, teams, RBAC và secret sources.
-4. Đối chiếu Job Template, các biến được prompt và workflow branch behavior.
-5. Kiểm thử các job đại diện: Linux, Windows, network, cloud, Vault, collection đặc thù.
-6. So sánh kết quả và thời gian chạy với môi trường nguồn; ghi nhận những khác biệt về EE, API và connectivity.
-7. Chuẩn bị cutover plan, freeze, rollback và các bước thu hồi token/credential cũ.
+1. Stand up or provision a test Controller environment.
+2. Sync projects and inventories into staging/lab scope; do not attach production credentials early.
+3. Map users, teams, RBAC, and secret sources.
+4. Cross-check Job Templates, prompted variables, and workflow branch behavior.
+5. Test representative jobs: Linux, Windows, network, cloud, Vault, specialized collections.
+6. Compare outcomes and runtimes with the source environment; document differences in EE, API, and connectivity.
+7. Prepare a cutover plan, freeze, rollback, and steps to revoke old tokens/credentials.
 
-Đừng xóa AWX ngay khi job đầu tiên trên AAP thành công; cần xác nhận các lịch chạy, webhook, thông báo và hệ thống gọi API thực sự đã chuyển đúng. Nếu hai hệ thống cùng tự động hóa một host, cần tránh **đồng thời ghi cấu hình** từ AWX cũ và Controller mới.
+Do not delete AWX the moment the first job on AAP succeeds; verify that schedules, webhooks, notifications, and API callers have genuinely switched over. If both systems automate the same host, prevent **concurrent configuration writes** from the old AWX and the new Controller.
 
-## 14. Những nhầm lẫn phổ biến
+## 14. Common misconceptions
 
-**Nhầm lẫn 1: «AWX là bản miễn phí nhưng y hệt Controller».** Không. AWX là dự án upstream, không bảo đảm đồng bộ phát hành/tính năng/API với bản AAP doanh nghiệp cụ thể.
+**Misconception 1: "AWX is the free version but identical to Controller."** No. AWX is an upstream project without guaranteed release/feature/API parity with a specific enterprise AAP version.
 
-**Nhầm lẫn 2: «Automation Controller chính là toàn bộ Ansible Automation Platform».** Không. AAP bao gồm những thành phần và chức năng khác ngoài Controller.
+**Misconception 2: "Automation Controller is the entire Ansible Automation Platform."** No. AAP includes other components and functions beyond Controller.
 
-**Nhầm lẫn 3: «Có UI là không cần hiểu Ansible».** Sai. Inventory, biến, roles, collections, idempotency, check mode và lỗi module vẫn quyết định tính đúng của job.
+**Misconception 3: "Having a UI means you don't need to understand Ansible."** False. Inventories, variables, roles, collections, idempotency, check mode, and module failures still determine whether a job is correct.
 
-**Nhầm lẫn 4: «Job successful nghĩa là production hoạt động».** Sai. Phải thêm post-check, kiểm tra từ đường người dùng, version, dependency và metrics.
+**Misconception 4: "Job successful means production is working."** False. You must add post-checks, user-path checks, version checks, dependency checks, and metrics.
 
-**Nhầm lẫn 5: «Cùng project và playbook thì chạy đâu cũng giống».** Không. EE, inventory, secret, network, API và thời điểm sync có thể khác.
+**Misconception 5: "The same project and playbook run identically everywhere."** No. EEs, inventories, secrets, networks, APIs, and sync timing can differ.
 
-**Nhầm lẫn 6: «Credential trong Controller tuyệt đối không thể bị lộ».** Sai. RBAC và cơ chế cấp secret giảm rủi ro nhưng code/EE/job/log vẫn nằm trong mô hình tin cậy và cần được bảo vệ.
+**Misconception 6: "Credentials in Controller can never be leaked."** False. RBAC and secret injection reduce risk, but code/EE/jobs/logs are still inside the trust boundary and must be protected.
 
-**Nhầm lẫn 7: «Chuyển AWX sang AAP chỉ cần import database».** Không thể giả định như vậy. Cần kiểm tra khả năng migration, schema, API và phương pháp được phiên bản đích hỗ trợ.
+**Misconception 7: "Moving from AWX to AAP just requires importing the database."** Never assume that. Check migration support, schemas, APIs, and methods supported by the target version.
 
-**Nhầm lẫn 8: «Automation Controller chỉ là lịch chạy cron».** Không. Nó quản tập hợp đối tượng automation, phân quyền, credentials, inventories, workflows, job events, API và các hoạt động điều phối khác.
+**Misconception 8: "Automation Controller is just a cron scheduler."** No. It manages automation objects, access control, credentials, inventories, workflows, job events, APIs, and other orchestration activities.
 
-**Nhầm lẫn 9: «AWX dùng được một tính năng thì AAP bản nào cũng có».** Không. Luôn kiểm tra đúng release, subscription và khả năng hỗ trợ.
+**Misconception 9: "If AWX has a feature, every AAP version has it too."** No. Always check the exact release, subscription, and supportability.
 
-**Nhầm lẫn 10: «Vì có Controller, không cần CI/CD hoặc Git».** Không. Git review, lint, test, version pinning, artifact provenance và approval vẫn là các gate quan trọng của promotion.
+**Misconception 10: "Because we have Controller, we don't need CI/CD or Git."** No. Git review, linting, testing, version pinning, artifact provenance, and approvals remain vital promotion gates.
 
-## 15. Một kịch bản vận hành thực tế
+## 15. A real-world operational scenario
 
-Một nhóm DevOps quản lý 120 host Linux/Windows và một số router. Ban đầu mỗi người dùng máy cá nhân để chạy playbook, nên khó biết ai đã đổi cấu hình, dùng inventory nào và lần chạy có kiểm tra hậu triển khai hay không. Nhóm cân nhắc AWX và Automation Controller.
+A DevOps team manages 120 Linux/Windows hosts and several routers. Initially, everyone runs playbooks from personal laptops, making it hard to tell who changed configs, which inventory was used, and whether post-deployment checks ran. The team evaluates AWX and Automation Controller.
 
-### 15.1. Thử nghiệm với AWX
+### 15.1. Experimenting with AWX
 
-Nhóm dựng AWX trong lab, kết nối Git project, tạo inventories theo nhóm máy, cấp credentials thử nghiệm, cấu hình EE có collections Windows/network và chạy Job Templates. Nhờ đó nhóm học cách:
+The team deploys AWX in a lab, connects a Git project, creates inventories by machine group, provisions test credentials, configures an EE with Windows/network collections, and runs Job Templates. Through this, the team learns how to:
 
-- Quản lý một nguồn playbook dùng chung.
-- Gắn người/team với quyền Execute trên template thử nghiệm.
-- Lưu lịch sử job và kiểm tra host/task bị lỗi.
-- Nối apply và verify thành workflow, thử giới hạn host, báo lỗi và dừng triển khai.
+- Manage a shared playbook source.
+- Assign users/teams Execute permission on test templates.
+- Store job history and inspect failed hosts/tasks.
+- Chain apply and verify into a workflow, test host limits, report errors, and halt rollout.
 
-Nhóm cũng nhận trách nhiệm tự nâng cấp/operator, bảo vệ database, backup, xử lý sự cố và theo dõi các thay đổi release upstream.
+The team also takes responsibility for operator/upgrades, database protection, backups, incident handling, and tracking upstream release changes.
 
-### 15.2. Đánh giá AAP cho vận hành production
+### 15.2. Evaluating AAP for production operations
 
-Khi triển khai toàn tổ chức, nhóm bổ sung yêu cầu hỗ trợ chính thức, bảo trì dài hạn, tuân thủ nội bộ, quản lý image/collections và khả năng mở rộng vùng mạng. Nhóm đánh giá Automation Controller **trong tổng thể AAP**, không chỉ so sánh nút bấm UI. Quyết định cuối còn phụ thuộc license/subscription, kiến trúc hỗ trợ được chọn, phương án vận hành và năng lực của đội.
+When rolling out organization-wide, the team adds requirements for official support, long-term maintenance, internal compliance, image/collection management, and scaling across network zones. They evaluate Automation Controller **within the broader AAP context**, rather than just comparing UI buttons. The final decision also depends on licensing/subscriptions, the chosen supported architecture, operational model, and team capability.
 
-### 15.3. Quy trình chung dù chọn sản phẩm nào
+### 15.3. Common process regardless of product choice
 
 ~~~text
 Review Git change
@@ -591,75 +591,75 @@ Canary job -> verify -> rollout
 Record Job ID + Git SHA + inventory + EE + result
 ~~~
 
-Giá trị chính của AWX/Controller ở đây là **điều phối và quản trị quy trình**; chất lượng triển khai vẫn dựa vào playbook, inventory đúng, credential được cấp đúng, kiểm tra chức năng và phương án phục hồi.
+The main value of AWX/Controller here is **orchestration and process governance**; deployment quality still rests on playbooks, accurate inventories, proper credentials, functional verification, and recovery plans.
 
-## 16. Checklist triển khai thực tế
+## 16. Practical implementation checklist
 
-### 16.1. Chọn công cụ
+### 16.1. Choosing the tool
 
-1. Tổ chức cần dự án upstream tự vận hành hay một component trong sản phẩm AAP có hỗ trợ?
-2. Các yêu cầu audit, compliance, lifecycle, tính sẵn sàng và support response đã được xác định chưa?
-3. Đội có năng lực quản Kubernetes/operator, database, image registry, backup và nâng cấp không?
-4. Phiên bản AWX/AAP dự định dùng có tương thích với OS, cluster, collections, EE và API integrations không?
-5. Các chi phí sở hữu gồm hạ tầng, vận hành, support, đào tạo và thay đổi quy trình đã được đánh giá chưa?
+1. Does the organization need a self-operated upstream project or a supported component within the AAP product?
+2. Have audit, compliance, lifecycle, availability, and support response requirements been defined?
+3. Does the team have the capability to manage Kubernetes/operators, databases, image registries, backups, and upgrades?
+4. Is the planned AWX/AAP version compatible with the OS, cluster, collections, EEs, and API integrations?
+5. Have total costs of ownership—infrastructure, operations, support, training, and process changes—been evaluated?
 
-### 16.2. Chuẩn hóa automation content
+### 16.2. Standardizing automation content
 
-1. Playbook/role/template nằm trong Git; review và test trước khi deploy.
-2. Ghi Git SHA, image digest, collection versions và các đầu vào quan trọng.
-3. Tách inventory staging/production và kiểm soát inventory sync.
-4. Tách credentials/Vault IDs và RBAC theo vai trò/môi trường.
-5. Dùng EE tin cậy, có dependency và kết nối phù hợp.
-6. Định nghĩa Job Template có input validation, limit và verbosity an toàn.
+1. Playbooks/roles/templates live in Git; reviewed and tested before deployment.
+2. Record Git SHA, image digest, collection versions, and critical inputs.
+3. Separate staging/production inventories and control inventory syncs.
+4. Separate credentials/Vault IDs and RBAC by role/environment.
+5. Use trusted EEs with appropriate dependencies and connectivity.
+6. Define Job Templates with input validation, limits, and safe verbosity.
 
-### 16.3. Vận hành và giám sát
+### 16.3. Operations and monitoring
 
-1. Kiểm tra sự kiện Job, host failures, lỗi module và kết quả hậu kiểm.
-2. Cấu hình thông báo fail và người trực theo mức độ tác động.
-3. Bảo vệ log, database, backup và API tokens.
-4. Thử phục hồi Controller/AWX trong môi trường kiểm soát.
-5. Xác minh workflow staging/approval/production và phương án rollback.
-6. Theo dõi năng lực job/execution capacity, network reachability và độ ổn định EE.
+1. Inspect Job events, host failures, module errors, and post-check results.
+2. Configure failure notifications and on-call owners by impact level.
+3. Protect logs, databases, backups, and API tokens.
+4. Test Controller/AWX recovery in a controlled environment.
+5. Verify staging/approval/production workflows and rollback procedures.
+6. Monitor job/execution capacity, network reachability, and EE stability.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-1. **Vẽ sơ đồ khái niệm:** phân biệt `ansible-core`, AWX, Automation Controller, AAP, EE, inventory và credentials; đánh dấu thành phần chạy playbook, thành phần điều phối và thành phần quản trị nền tảng.
-2. **So sánh quyết định chọn:** lập bảng tiêu chí cho một lab 10 host, một startup có 40 host và một tổ chức yêu cầu support/compliance; giải thích lựa chọn thay vì chỉ dựa vào chi phí license.
-3. **Tạo Job Template trong lab:** dùng playbook `verify-web.yml`, project Git, inventory và machine credential thử nghiệm; chạy job và quan sát trạng thái/host events.
-4. **Thử lỗi EE:** dùng một playbook yêu cầu collection chưa cài trong EE thử nghiệm; ghi nhận lỗi rồi đề xuất cách thêm collection và khóa version.
-5. **Phân quyền:** tạo nhóm chỉ được Execute một Job Template staging. Giải thích vì sao không nên đồng thời cấp quyền Edit Project hoặc credential production.
-6. **Thiết kế workflow:** mô tả gate `staging apply → staging verify → approval → production canary → verify`, gồm trạng thái lỗi và cách ngừng rollout.
-7. **Kiểm tra tính tái hiện:** với một Job đã chạy, liệt kê dữ liệu cần ghi để có thể điều tra: commit, EE digest, inventory source, credential type, job ID, kết quả verify và thời điểm.
-8. **Lập kế hoạch migration:** giả sử đang có AWX với hai Organizations, 30 Job Templates và API webhook. Xác định những dữ liệu cần kiểm kê và những điểm phải thử trước khi chuyển sang AAP.
+1. **Draw a concept diagram:** distinguish `ansible-core`, AWX, Automation Controller, AAP, EE, inventory, and credentials; label the playbook execution engine, orchestration component, and platform management component.
+2. **Compare selection criteria:** build a decision table for a 10-host lab, a 40-host startup, and an organization requiring support/compliance; justify the choice beyond license cost alone.
+3. **Create a Job Template in lab:** use the `verify-web.yml` playbook, Git project, inventory, and test machine credential; run the job and inspect status/host events.
+4. **Simulate an EE error:** use a playbook requiring a collection missing from the test EE; record the error and propose how to add the collection and pin its version.
+5. **Access control:** create a group allowed only to Execute a staging Job Template. Explain why you should not simultaneously grant Edit Project or production credentials.
+6. **Design a workflow:** describe the gates `staging apply → staging verify → approval → production canary → verify`, including failure states and how to halt rollout.
+7. **Verify reproducibility:** for an executed Job, list the data needed for investigation: commit, EE digest, inventory source, credential type, job ID, verify result, and timestamp.
+8. **Plan a migration:** suppose an existing AWX has two Organizations, 30 Job Templates, and API webhooks. Identify what must be inventoried and what must be tested before moving to AAP.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Hỏi:** AWX và Automation Controller có phải chỉ là hai giao diện khác tên cho cùng một bản cài đặt không?
+**Q:** Are AWX and Automation Controller just two differently named UIs for the same installation?
 
-**Đáp:** Không. AWX là dự án upstream nguồn mở; Automation Controller là thành phần sản phẩm của Red Hat AAP. Hai hệ thống có khái niệm tương đồng nhưng vòng đời, hỗ trợ, cách triển khai và tính tương thích theo phiên bản không nhất thiết giống nhau.
+**A:** No. AWX is an open-source upstream project; Automation Controller is a product component of Red Hat AAP. Both share similar concepts, but lifecycles, support, deployment methods, and version compatibility are not necessarily identical.
 
-**Hỏi:** Có Automation Controller nghĩa là đã có toàn bộ Ansible Automation Platform?
+**Q:** Does having Automation Controller mean you have the entire Ansible Automation Platform?
 
-**Đáp:** Không. Controller là một thành phần; AAP còn có các thành phần về EE, nội dung, execution topology, event-driven automation và quản trị nền tảng tùy phiên bản.
+**A:** No. Controller is one component; AAP also includes components for EEs, content, execution topology, event-driven automation, and platform administration depending on the version.
 
-**Hỏi:** Một Job Template khác một Job thế nào?
+**Q:** How does a Job Template differ from a Job?
 
-**Đáp:** Job Template là cấu hình cho những lần thực thi có thể tái sử dụng; Job là một lần chạy cụ thể có thời điểm, đầu vào và kết quả riêng.
+**A:** A Job Template is the configuration for reusable executions; a Job is a specific run with its own timestamp, inputs, and result.
 
-**Hỏi:** Vì sao cùng Git playbook chạy từ laptop thành công nhưng chạy trên AWX/Controller lại lỗi?
+**Q:** Why can the same Git playbook succeed from a laptop yet fail on AWX/Controller?
 
-**Đáp:** EE, ansible-core/collections, inventory, credentials, network, CA/proxy hoặc source revision có thể khác nhau. Phải so sánh chính xác môi trường chạy và đầu vào.
+**A:** EE, ansible-core/collections, inventory, credentials, network, CA/proxy, or source revision may differ. You must compare the exact execution environment and inputs.
 
-**Hỏi:** Có nên xem thành công của Job là bằng chứng ứng dụng đã chạy tốt không?
+**Q:** Should a Job's success be treated as proof that the application is healthy?
 
-**Đáp:** Không đủ. Nên kiểm tra service, port, readiness, version, API chức năng và đường đi người dùng theo yêu cầu ứng dụng.
+**A:** Not enough. You should verify services, ports, readiness, versions, functional APIs, and user paths according to application requirements.
 
-**Hỏi:** Có thể chuyển trực tiếp database AWX sang AAP và coi đó là một nâng cấp được hỗ trợ không?
+**Q:** Can you directly import an AWX database into AAP and treat it as a supported upgrade?
 
-**Đáp:** Không được giả định. Phải dựa vào hướng dẫn migration/upgrade của phiên bản đích, đánh giá tương thích của dữ liệu, quyền, credentials, API và EE.
+**A:** Never assume that. You must follow the migration/upgrade guide for the target version and evaluate compatibility of data, permissions, credentials, APIs, and EEs.
 
-**Hỏi:** RBAC và credential store có loại bỏ nhu cầu kiểm tra playbook từ Git không?
+**Q:** Do RBAC and a credential store eliminate the need to review playbooks in Git?
 
-**Đáp:** Không. Người có thể sửa code thực thi với credential mạnh vẫn có thể tạo thay đổi hoặc rò rỉ ngoài mục tiêu. Code review, giới hạn quyền và phân tách môi trường luôn quan trọng.
+**A:** No. Anyone able to modify code executing with privileged credentials can still cause unintended changes or data leaks. Code review, least privilege, and environment separation always matter.
 
-**Ghi nhớ:** **AWX là dự án upstream nguồn mở về điều phối Ansible; Automation Controller là thành phần điều phối trong Red Hat Ansible Automation Platform**, với vòng đời và hỗ trợ sản phẩm doanh nghiệp. Cả hai xây dựng trên các khái niệm playbook, inventory, credential, EE, Job Template và Job, nhưng việc chọn công cụ phải dựa trên **yêu cầu vận hành, hỗ trợ, bảo mật, khả năng tái hiện và kiểm tra kết quả**, không chỉ sự giống nhau của giao diện.
+**Key takeaway:** **AWX is the open-source upstream project for Ansible orchestration; Automation Controller is the orchestration component in Red Hat Ansible Automation Platform**, with enterprise product lifecycle and support. Both build on playbooks, inventories, credentials, EEs, Job Templates, and Jobs, but choosing between them must rest on **operational, support, security, reproducibility, and verification requirements**, not just UI similarity.

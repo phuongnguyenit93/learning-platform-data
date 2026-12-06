@@ -1,26 +1,26 @@
-# Projection, aggregation và phân trang theo khả năng truy vấn
+# Projection, Aggregation, and Query-Capability-Driven Pagination
 
-## 1. Một truy vấn MongoDB cần trả đúng dữ liệu, đúng hình dạng và đúng phạm vi
+## 1. A MongoDB Query Must Return the Right Data, Shape, and Scope
 
-Một ứng dụng Java sử dụng Spring Data MongoDB thường bắt đầu bằng `MongoRepository<OrderDocument, String>` với các phương thức `findBy...`. Khi dữ liệu tăng, cách trả toàn bộ `OrderDocument` cho mọi màn hình sẽ dần không còn phù hợp: trang danh sách chỉ cần vài trường, dashboard cần số liệu tổng hợp, còn màn hình cuộn lịch sử không cần đếm toàn bộ đơn hàng ở mỗi request.
+A Java application using Spring Data MongoDB often starts with `MongoRepository<OrderDocument, String>` and `findBy...` methods. As data grows, returning the entire `OrderDocument` for every screen becomes unsuitable: list pages only need a few fields, dashboards need aggregated numbers, and history scrolling views do not need a total order count on every request.
 
-Trong chương **Spring Data MongoDB**, thuộc module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, mục tiêu rộng của dịch vụ là thực hành truy cập các kho NoSQL bằng Java, lựa chọn cách đọc/ghi và đánh giá index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này đi sâu vào câu hỏi:
+In the **Spring Data MongoDB** chapter, part of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, the broader service goal is practicing Java access to NoSQL stores, choosing read/write patterns, and evaluating indexes, consistency, transactions, scalability, and error handling. This lesson dives into the question:
 
-> Khi nào dùng **projection**, khi nào dùng **aggregation**, và khi nào dùng **Page**, **Slice** hoặc **Window/keyset** để trả kết quả phù hợp với khả năng truy vấn thực tế của MongoDB?
+> When should we use **projection**, when should we use **aggregation**, and when should we use **Page**, **Slice**, or **Window/keyset** to return results aligned with MongoDB's actual query capabilities?
 
-Ba khái niệm xử lý những việc khác nhau:
+These three concepts address different concerns:
 
-- **Projection:** chọn hoặc biến đổi các trường cần trả, ví dụ từ document đơn hàng rất lớn chỉ lấy mã, ngày tạo, trạng thái và tổng tiền.
-- **Aggregation:** chạy pipeline `match → unwind/group → project/sort` để tổng hợp, tính toán hoặc đổi cấu trúc dữ liệu.
-- **Pagination/scrolling:** giới hạn và tiếp tục duyệt tập kết quả theo thứ tự, tránh trả cả triệu document một lần.
+- **Projection:** selecting or transforming fields to return—for example, taking only code, creation date, status, and total amount from a very large order document.
+- **Aggregation:** running a `match → unwind/group → project/sort` pipeline to summarize, compute, or reshape data.
+- **Pagination/scrolling:** bounding and continuing traversal of an ordered result set instead of returning millions of documents at once.
 
-Một API dùng đúng `Pageable` nhưng filter sai vẫn có thể trả dữ liệu ngoài tenant; một projection chỉ trả ít field nhưng aggregation quét toàn bộ collection vẫn có thể chậm; một cursor không mang đủ sort keys có thể bỏ sót dữ liệu. Vì vậy phải thiết kế **ngữ nghĩa truy vấn, hình dạng kết quả, chỉ mục và tính nhất quán** như một hợp đồng thống nhất.
+An API using `Pageable` correctly can still leak cross-tenant data if its filter is wrong; a projection returning few fields can still be slow if an aggregation scans the whole collection; a cursor missing sort keys can skip records. Therefore, **query semantics, result shape, indexes, and consistency** must be designed as a unified contract.
 
-Sau bài học, bạn sẽ có khả năng xây repository projections và DTOs, viết pipeline với `MongoTemplate` hoặc `@Aggregation`, lựa chọn `Page`/`Slice`/`Window` đúng theo nhu cầu, xử lý sorting/index, triển khai Java service có validation và kiểm thử kết quả khi dữ liệu thay đổi giữa các trang.
+After this lesson, you will be able to build repository projections and DTOs, write pipelines with `MongoTemplate` or `@Aggregation`, pick `Page`/`Slice`/`Window` properly, handle sorting/indexing, implement validated Java services, and test behavior when data changes between pages.
 
-## 2. Bài toán mẫu và MongoDB document
+## 2. Sample Problem and MongoDB Document
 
-Giả sử nền tảng bán hàng phục vụ nhiều cửa hàng (tenant). Mỗi document trong collection `orders` chứa:
+Suppose a commerce platform serves multiple stores (tenants). Each document in the `orders` collection contains:
 
 ```javascript
 {
@@ -58,23 +58,23 @@ Giả sử nền tảng bán hàng phục vụ nhiều cửa hàng (tenant). M�
 }
 ```
 
-Document minh họa có một phần trường nhạy cảm hoặc không cần thiết cho trang danh sách: email, ghi chú nội bộ và toàn bộ dòng hàng. Nếu client chỉ hiển thị `orderId, createdAt, status, totalAmount`, trả toàn bộ document không những tốn mạng mà còn tăng nguy cơ lộ dữ liệu.
+This illustrative document contains sensitive or unnecessary fields for a list view: email, internal notes, and all order lines. If the client only displays `orderId, createdAt, status, totalAmount`, returning the entire document both wastes bandwidth and increases data exposure risk.
 
-Ví dụ ba use case độc lập:
+Three independent use cases:
 
-| Use case | Đơn vị dữ liệu cần trả | Khả năng truy vấn đề xuất |
+| Use Case | Unit of Data to Return | Recommended Query Capability |
 | --- | --- | --- |
-| Danh sách 20 đơn mới nhất của một tenant | Một **order card**/đơn, có ID và trường hiển thị | Filter + sort + projection + giới hạn và cursor |
-| Dashboard số đơn và doanh thu theo trạng thái | Một **dòng tổng hợp** cho mỗi trạng thái | Aggregation `$match` + `$group` + `$project` |
-| Danh sách đơn có ít nhất một dòng SKU chỉ định | Một đơn hoặc từng **order line**, tùy UI | `$elemMatch` để lọc document; `$filter`/`unwind` nếu cần biến đổi mảng |
-| Trang quản trị cần nhảy tới trang số và tổng trang | Danh sách đơn + count | `Page<T>` nếu tổng thật sự cần |
-| Infinite scroll theo ngày tạo | Trang tiếp theo, không cần count | `Slice<T>` hoặc `Window<T>` keyset |
+| List of 20 newest orders for a tenant | One **order card**/order with ID and display fields | Filter + sort + projection + limit and cursor |
+| Dashboard of order count and revenue by status | One **summary row** per status | Aggregation `$match` + `$group` + `$project` |
+| Orders containing at least one line with a target SKU | One order or individual **order lines**, per UI | `$elemMatch` to filter documents; `$filter`/`unwind` if array transformation is needed |
+| Admin page needing page jump and total pages | Order list + count | `Page<T>` if total count is genuinely needed |
+| Infinite scroll by creation date | Next page, no total count needed | `Slice<T>` or keyset `Window<T>` |
 
-Trước khi viết code, xác định **nguồn xác thực tenant**: `tenantId` từ security principal được kiểm tra ở server, không lấy tin tưởng từ một khóa do người dùng có thể sửa trong cursor.
+Before coding, identify the **authoritative tenant source**: `tenantId` comes from the server-verified security principal, never trusting a user-editable key inside a cursor.
 
-### 2.1. Mapping domain cho Spring Data MongoDB
+### 2.1. Domain Mapping for Spring Data MongoDB
 
-Ví dụ Java 17+ dùng Spring Data MongoDB:
+Java 17+ example with Spring Data MongoDB:
 
 ```java
 import java.math.BigDecimal;
@@ -104,8 +104,8 @@ public class OrderDocument {
     private List<String> internalNotes;
     private long version;
 
-    // Constructors, getters/setters hoặc mapping configuration
-    // phải phù hợp với chiến lược materialization của dự án.
+    // Constructors, getters/setters, or mapping configuration
+    // must match the project's materialization strategy.
 }
 
 public record Customer(
@@ -124,19 +124,19 @@ public record OrderLine(
 ) {}
 ```
 
-Đây là mô hình minh họa, chưa phải ứng dụng hoàn chỉnh. Khi sử dụng `BigDecimal`, cần kiểm tra cách cấu hình/annotation để ánh xạ BSON Decimal128 như dữ liệu mẫu; nếu bỏ qua, kiểu BSON được ghi có thể khác kỳ vọng. Với `Instant`, hãy thống nhất vùng giờ và độ phân giải khi tạo sort key/cursor. Không mặc định mọi ngày tháng hoặc số thập phân đã lưu đều có kiểu đúng khi dữ liệu đến từ nhiều nguồn.
+This is an illustrative model, not a complete application. When using `BigDecimal`, verify configuration/annotations to map to BSON Decimal128 like the sample data; otherwise, the written BSON type may differ from expectations. For `Instant`, standardize timezone and precision when constructing sort keys/cursors. Do not assume all stored dates or decimals share consistent types if data originates from multiple sources.
 
-Nếu mô hình có field name khác tên Java (ví dụ `@Field("created_at")`), Spring Data mapping sẽ cần xử lý alias. Những pipeline tự viết bằng raw BSON phải đặc biệt chú ý **tên Java property khác tên field trong MongoDB**.
+If the model uses field names differing from Java names (e.g., `@Field("created_at")`), Spring Data mapping handles aliasing. Pipelines authored with raw BSON must pay special attention when **Java property names differ from MongoDB field names**.
 
-## 3. Ba tầng kết quả: document, view và aggregate
+## 3. Three Result Layers: Document, View, and Aggregate
 
-Nên giữ ba khái niệm tách biệt:
+Keep these three concepts separate:
 
-1. **Document model** (`OrderDocument`): ánh xạ cấu trúc đang lưu; phục vụ những use case cần đọc/ghi aggregate với ranh giới rõ.
-2. **Read projection** (`OrderCard`, `OrderHeaderView`): mang các field cần thiết của một màn hình; có thể không chứa toàn bộ document.
-3. **Aggregation result** (`RevenueByStatus`): đại diện cho kết quả tính toán từ nhiều document, không nhất thiết là một document gốc để save ngược lại.
+1. **Document model** (`OrderDocument`): maps the stored structure; serves use cases needing full aggregate reads/writes with clear boundaries.
+2. **Read projection** (`OrderCard`, `OrderHeaderView`): carries only fields needed by a screen; may exclude parts of the document.
+3. **Aggregation result** (`RevenueByStatus`): represents computed values across multiple documents, not a source document to save back.
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -156,27 +156,27 @@ public record RevenueByStatus(
 ) {}
 ```
 
-Một lỗi dễ mắc là dùng `OrderDocument` để đọc projection thiếu trường, rồi gọi `save` với object không đủ dữ liệu. Việc lưu lại một entity chỉ có một phần field **có thể ghi đè hoặc làm mất dữ liệu không được tải**, tùy thao tác và mapping. Projection nên được coi là mô hình **read-only**; khi sửa ghi chú/trạng thái dùng lệnh update có điều kiện trên những field cần thay đổi, không dùng full replacement trên một partial entity.
+A common mistake is using `OrderDocument` to read a partial projection, then calling `save` with the incomplete object. Saving an entity with only a subset of fields **can overwrite or erase unloaded data**, depending on the operation and mapping. Projections should be treated as **read-only** models; to modify notes/status, use conditional updates on the specific fields rather than full replacement via a partial entity.
 
-### 3.1. Chọn thành phần Spring Data
+### 3.1. Choosing Spring Data Components
 
-| Nhu cầu | Công cụ thích hợp | Lưu ý |
+| Need | Suitable Tool | Note |
 | --- | --- | --- |
-| Query cố định, lọc theo tên property | Repository query methods (`findBy...`) | Dễ đọc, nhưng method name dài khi filter phức tạp |
-| Chỉ trả một tập property | Closed interface hoặc DTO projection | Cần hiểu khả năng tối ưu field selection |
-| View có logic tính trên getter | Open projection với `@Value`/SpEL | Tính toán ở ứng dụng, không đồng nghĩa aggregation chạy tại MongoDB |
-| Projection thay đổi theo caller | Dynamic projection `Class<T>` | Kiểm soát type được phép, tránh API trả tùy ý dữ liệu nhạy cảm |
-| Filter/projection/sort linh hoạt | `MongoTemplate` + `Query`/`Criteria` | Dùng cho query phức tạp và adapter được kiểm soát |
-| Nhóm, tính tổng, biến đổi mảng | `Aggregation` + `MongoTemplate` hoặc `@Aggregation` | Kiểm tra thứ tự stage và shape đầu ra |
-| Cần tổng trang | `Page<T>` | Có thể cần thêm count query |
-| Chỉ cần “còn trang sau?” | `Slice<T>` | Không cần tổng; vẫn là offset khi dùng `Pageable` |
-| Duyệt trang sâu trên sort ổn định | `Window<T>` + `KeysetScrollPosition` hoặc keyset adapter | Sort keys không được null và phải có trong projection |
+| Fixed query filtering by property names | Repository query methods (`findBy...`) | Readable, though method names grow long for complex filters |
+| Returning a subset of properties | Closed interface or DTO projection | Understand actual field-selection optimization behavior |
+| View with computed getter logic | Open projection with `@Value`/SpEL | Computed in app memory, not server-side MongoDB aggregation |
+| Caller-selected projection | Dynamic projection `Class<T>` | Restrict allowed types; avoid exposing sensitive data |
+| Flexible filter/projection/sort | `MongoTemplate` + `Query`/`Criteria` | For complex queries and controlled adapters |
+| Grouping, summing, array transformation | `Aggregation` + `MongoTemplate` or `@Aggregation` | Verify stage order and output shape |
+| Need total pages | `Page<T>` | May incur an extra count query |
+| Only need "is there a next page?" | `Slice<T>` | Skips total count; still offset-based with `Pageable` |
+| Deep scrolling on stable sort | `Window<T>` + `KeysetScrollPosition` or keyset adapter | Sort keys must be non-null and present in projection |
 
-Không phải mọi tổ hợp đều hỗ trợ giống nhau: **repository method với `@Aggregation` không hỗ trợ trực tiếp return type `Page<T>`**, dù `Pageable` có thể được dùng với `Slice`. Khi thực sự cần page kèm tổng cho pipeline, phải thiết kế count riêng hoặc một pipeline có cấu trúc phù hợp.
+Not all combinations work identically: **repository methods with `@Aggregation` do not directly support a `Page<T>` return type**, though `Pageable` can be used with `Slice`. If a pipeline genuinely needs a total page count, design a dedicated count query or structured pipeline.
 
-## 4. Interface-based projection: chọn view có trường rõ ràng
+## 4. Interface-Based Projections: Selecting Views with Clear Fields
 
-Spring Data cho phép khai báo interface projection. Một **closed projection** chỉ tham chiếu property có trong domain type, giúp framework có thể tối ưu các trường cần đọc theo khả năng của query.
+Spring Data lets you declare interface projections. A **closed projection** references only properties existing on the domain type, allowing the framework to optimize fetched fields based on query capabilities.
 
 ```java
 import java.math.BigDecimal;
@@ -208,19 +208,19 @@ public interface OrderRepository
 }
 ```
 
-Phương thức trên mang ý định: tìm document theo tenant và trạng thái, trả view giới hạn các field, có thông tin tổng trang theo `Page`. Tầng service vẫn phải:
+This method expresses the intent: find documents by tenant and status, return a field-restricted view, and include pagination totals via `Page`. The service layer must still:
 
-- Xác định tenant từ identity context.
-- Giới hạn `pageSize` và sort được phép.
-- Kiểm tra `Page` có phù hợp với SLA/chi phí count không.
-- Không cho controller tùy ý dùng tên field nhạy cảm để sort/filter.
-- Định nghĩa các hành vi null/field thiếu khi ánh xạ projection.
+- Derive the tenant from the identity context.
+- Cap `pageSize` and allowed sort fields.
+- Check whether `Page` fits SLA/count costs.
+- Prevent controllers from sorting/filtering on arbitrary sensitive fields.
+- Define null/missing-field behavior during projection mapping.
 
-Framework có thể tối ưu field selection cho closed projections, nhưng mức tối ưu thực tế phụ thuộc cách khai báo và các property lồng nhau; **không mặc định truy vấn chắc chắn chỉ đọc đúng từng byte trong Java getter**.
+The framework can optimize field selection for closed projections, yet actual optimization depends on declaration structure and nested properties; **do not assume the query reads strictly only the bytes behind Java getters**.
 
-### 4.1. Projection lồng nhau
+### 4.1. Nested Projections
 
-Nếu muốn xem thành phố giao hàng:
+To include the delivery city:
 
 ```java
 public interface DeliveryView {
@@ -234,11 +234,11 @@ public interface OrderWithCityView {
 }
 ```
 
-Spring Data có thể tạo projection lồng nhau khi đọc một `OrderDocument`. Nhưng một nested projection có thể đòi đọc cả property con/embedded document theo mức hỗ trợ cụ thể; việc dùng nested projection **không tự hứa** truy vấn index-only hoặc tối ưu mọi trường con. Đo field projection thực tế và plan.
+Spring Data can create nested projections when reading an `OrderDocument`. However, a nested projection may require reading the entire nested sub-property/embedded document depending on support level; using a nested projection **does not promise** an index-only query or minimal sub-field reads. Measure actual projected fields and query plans.
 
-Đặc biệt với `items` là mảng embedded documents, một getter projection trả `List<OrderLineView>` không có nghĩa MongoDB tự lọc các **phần tử mảng** theo điều kiện query. Muốn chỉ lấy những item thỏa SKU/quantity, cần projection mảng thích hợp hoặc aggregation `$filter`.
+Especially for `items` (an array of embedded documents), a projection getter returning `List<OrderLineView>` does not mean MongoDB automatically filters **array elements** by query predicates. To return only items matching a SKU/quantity, use appropriate array projection or `$filter` aggregation.
 
-### 4.2. Open projection dùng SpEL
+### 4.2. Open Projections Using SpEL
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -252,17 +252,17 @@ public interface OrderLabelView {
 }
 ```
 
-Open projection dùng biểu thức có thể truy cập nhiều property hơn những getter khai báo. Framework thường **không thể suy ra một tập field tối thiểu** như closed projection. Ngoài ra, `getLabel()` được tính phía Java từ target, **không có nghĩa database đã thực hiện `$concat` trên server**.
+Open projections using expressions can access more properties than declared getters. The framework generally **cannot deduce a minimal field set** as with closed projections. Furthermore, `getLabel()` is computed in Java on `target`—it **does not mean the database executed `$concat` server-side**.
 
-Hãy dùng open projection cho logic hiển thị rất nhẹ và phù hợp; với lượng dữ liệu lớn hoặc tính toán tổng hợp, ưu tiên DTO/projection đơn giản và aggregation ở database. Không dùng biểu thức SpEL tùy ý do người dùng gửi để xây query.
+Use open projections only for lightweight display formatting; for large datasets or aggregate calculations, prefer simple DTO/projections and database-side aggregation. Never build queries using user-supplied SpEL expressions.
 
-### 4.3. Projection không phải cơ chế phân quyền
+### 4.3. Projections Are Not an Authorization Mechanism
 
-Một `OrderHeaderView` có ít field hơn entity giúp giảm dữ liệu vô tình đưa ra ngoài, nhưng **không thay thế** kiểm tra tenant/authorization. Nếu developer lỡ trả entity ở một endpoint khác hoặc phép query không gắn tenant, hệ thống vẫn có thể lộ dữ liệu. Phân quyền phải được áp dụng khi chọn document và tại tầng ứng dụng/API.
+An `OrderHeaderView` with fewer fields than the entity reduces accidental exposure, yet **does not replace** tenant/authorization checks. If a developer accidentally returns the full entity on another endpoint or omits the tenant filter, data still leaks. Authorization must be enforced during document selection and at the application/API layer.
 
-## 5. DTO projection bằng record và dynamic projection
+## 5. DTO Projections with Records and Dynamic Projections
 
-Nếu kết quả được dùng nhiều tầng, một Java `record` bất biến có thể thuận tiện hơn interface proxy:
+When results cross multiple layers, an immutable Java `record` can be cleaner than an interface proxy:
 
 ```java
 import java.math.BigDecimal;
@@ -276,9 +276,9 @@ public record OrderListRow(
 ) {}
 ```
 
-Spring Data hỗ trợ class-based projection/DTO và dùng constructor để ánh xạ các property. Record phù hợp cho DTO vì có primary constructor rõ ràng và value semantics. Nhưng nếu tên tham số/field không khớp, kết quả có thể null hoặc không materialize được; cần integration test với mapping thực.
+Spring Data supports class/DTO-based projections using constructors to map properties. Records suit DTOs well thanks to clear primary constructors and value semantics. However, if parameter/field names mismatch, fields may become null or fail to materialize; verify with integration tests on real mappings.
 
-### 5.1. Dynamic projection
+### 5.1. Dynamic Projections
 
 ```java
 import java.util.List;
@@ -293,7 +293,7 @@ public interface ProjectingOrderRepository
 }
 ```
 
-Ứng dụng có thể gọi:
+The application can call:
 
 ```java
 List<OrderHeaderView> cards =
@@ -305,23 +305,23 @@ List<OrderListRow> rows =
         tenantId, "PAID", OrderListRow.class);
 ```
 
-Một dynamic projection giúp tái sử dụng filter nhưng **không nên để client quyết định trực tiếp `Class<T>` hoặc tên class**. Chọn một tập type an toàn từ server code. Nếu API cần các field nhạy cảm và công khai khác nhau, có thể tách hẳn repository method theo quyền để giảm rủi ro.
+Dynamic projections help reuse filters, yet **clients must never directly choose `Class<T>` or class names**. Select from a server-controlled safe set of types. If an API exposes different sensitive vs. public fields, separating repository methods by privilege level can reduce risk.
 
-### 5.2. DTO projection và thay đổi schema
+### 5.2. DTO Projections and Schema Evolution
 
-MongoDB document có thể không đồng nhất hoàn toàn, nhất là sau nhiều phiên bản phần mềm. Một record có primitive `long` có thể không biểu diễn được `null` hoặc trường thiếu một cách an toàn, trong khi boxed `Long` hoặc một model giải mã có trạng thái sẽ phù hợp hơn khi field tùy chọn.
+MongoDB documents may not be completely uniform, especially across multiple software releases. A record using primitive `long` cannot safely represent `null` or missing fields, whereas boxed `Long` or a stateful decoding model handles optional fields cleanly.
 
-Nếu DTO cần một property lồng nhau mà field đó bị thiếu, test phải xác định:
-- Có được dùng giá trị mặc định không?
-- Có cần phân biệt “missing” với “null” không?
-- Có cần từ chối document sai kiểu?
-- API phải đánh dấu dữ liệu thiếu thay vì suy đoán không?
+If a DTO expects a nested property that is missing, tests must clarify:
+- Is a default value allowed?
+- Must "missing" be distinguished from "null"?
+- Should documents with wrong types be rejected?
+- Should the API flag missing data instead of guessing?
 
-Một DTO ngắn không tự đảm bảo dữ liệu đầu ra hợp lệ.
+A concise DTO does not automatically guarantee valid output data.
 
-## 6. `@Query(fields=...)` và phân biệt filter với projection
+## 6. `@Query(fields=...)` and Separating Filter from Projection
 
-Repository có thể khai báo query MongoDB tường minh:
+Repositories can declare explicit MongoDB queries:
 
 ```java
 import java.util.List;
@@ -342,17 +342,17 @@ public interface OrderSearchRepository
 }
 ```
 
-Trong annotation:
+In this annotation:
 
-- `value` quyết định **document nào được lọc**.
-- `fields` quyết định **field nào được trả**.
-- Return projection interface/DTO quyết định **cách Java ánh xạ kết quả**.
+- `value` determines **which documents are filtered**.
+- `fields` determines **which fields are returned**.
+- The return projection interface/DTO determines **how Java maps results**.
 
-Không dùng `fields` để đặt điều kiện nghiệp vụ, ví dụ “chỉ trả item có quantity ≥ 3” nếu filter vẫn chọn document theo tiêu chí khác. Với embedded array, projection của các field bên trong mảng có thể giữ **nhiều phần tử không match**. Nếu cần filter một array, phải chọn aggregation hoặc toán tử projection mảng phù hợp.
+Do not use `fields` to enforce business conditions, such as "only return items with quantity ≥ 3", if the filter still selects documents by other criteria. For embedded arrays, projecting inner fields can retain **many non-matching elements**. To filter an array, choose aggregation or an appropriate array projection operator.
 
-### 6.1. Cạm bẫy dot notation trên array
+### 6.1. Dot-Notation Pitfall on Arrays
 
-Xét:
+Consider:
 
 ```json
 {
@@ -363,7 +363,7 @@ Xét:
 }
 ```
 
-Truy vấn:
+The query:
 
 ```javascript
 {
@@ -372,7 +372,7 @@ Truy vấn:
 }
 ```
 
-có thể match vì **SKU và quantity nằm ở hai phần tử khác nhau**. Nếu bài toán là “một dòng BOOK-02 có ít nhất 3 sản phẩm”, cần:
+can match because **SKU and quantity appear in two different elements**. If the requirement is "a single BOOK-02 line with at least 3 units", use:
 
 ```javascript
 {
@@ -385,7 +385,7 @@ có thể match vì **SKU và quantity nằm ở hai phần tử khác nhau**. N
 }
 ```
 
-Spring Data `Criteria` tương đương:
+Equivalent Spring Data `Criteria`:
 
 ```java
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -396,11 +396,11 @@ Criteria sameLine = Criteria.where("items").elemMatch(
 );
 ```
 
-Khi filter document bằng `elemMatch`, **document trả về vẫn có thể chứa toàn bộ mảng items**. Để lấy **tất cả phần tử mảng** thỏa điều kiện, sử dụng `$filter` trong aggregation. Để trả một phần tử đầu tiên match, có thể nghiên cứu toán tử `$elemMatch` ở vị trí projection; hai trách nhiệm không nên trộn lẫn.
+When filtering documents with `elemMatch`, **the returned document can still include the entire items array**. To return **all array elements** matching the condition, use `$filter` in an aggregation. To return just the first matching element, explore `$elemMatch` in the projection position; do not conflate those two responsibilities.
 
-## 7. Chọn `MongoTemplate` cho truy vấn linh hoạt nhưng kiểm soát được
+## 7. Choosing `MongoTemplate` for Flexible Yet Controlled Queries
 
-Khi số điều kiện thay đổi theo màn hình (trạng thái, khoảng ngày, tổng tiền, thành phố, SKU) và cần lập chỉ mục/quan sát query, một adapter dùng `MongoTemplate` có thể rõ ràng hơn hàng chục phương thức repository tên dài.
+When conditions vary by screen (status, date range, total amount, city, SKU) and queries need indexing/observability, an adapter using `MongoTemplate` can be cleaner than dozens of long-named repository methods.
 
 ```java
 import java.time.Instant;
@@ -451,7 +451,7 @@ final class OrderCardReader {
 
         List<OrderListRow> output = new ArrayList<>();
         for (Document d : docs) {
-            // Mapping minh họa: phải kiểm thử kiểu BSON thực tế.
+            // Illustrative mapping: verify actual BSON types in tests.
             output.add(new OrderListRow(
                 d.getString("_id"),
                 d.getDate("createdAt").toInstant(),
@@ -466,20 +466,20 @@ final class OrderCardReader {
 }
 ```
 
-Ví dụ dùng `Document` để minh họa field projection và chuyển `Decimal128` theo dữ liệu mẫu. Nó cố ý **không** giả định dùng `OrderDocument` đã thiếu field như một entity đầy đủ. Khi BSON lưu `totalAmount` dạng string/number hoặc `createdAt` là null/sai kiểu, cách map cần xử lý đúng schema, không để một `NullPointerException` trở thành kết quả rỗng.
+This example uses `Document` to demonstrate field projection and converting `Decimal128` per sample data. It intentionally avoids treating a field-stripped `OrderDocument` as a full entity. When BSON stores `totalAmount` as string/number or `createdAt` is null/mistyped, mapping must handle schema rules properly instead of letting a `NullPointerException` turn into an empty result.
 
-Với `MongoTemplate` dùng typed mapping, tên Java property và tên field lưu trữ có thể được ánh xạ theo entity metadata. Khi dùng `Document.class` và chuỗi field, tên field thường bám tên vật lý; nếu schema dùng `@Field("created_at")`, cần kiểm tra mapping thực tế và test. Đừng dùng raw query string do client nhập làm filter.
+When `MongoTemplate` uses typed mapping, Java property names map to stored field names via entity metadata. When using `Document.class` and field strings, names usually track physical BSON names; if the schema uses `@Field("created_at")`, verify actual mapping and test. Never accept raw client query strings as filters.
 
-### 7.1. DTO read model không phải entity ghi
+### 7.1. Read-Model DTOs Are Not Write Entities
 
-Đối với query projection, không nên gọi:
+For projection queries, avoid:
 
 ```java
-OrderDocument partial = ...; // chỉ có id, status, createdAt
-repository.save(partial);     // Có thể thay thế data chưa đọc!
+OrderDocument partial = ...; // only has id, status, createdAt
+repository.save(partial);     // Can overwrite unread data!
 ```
 
-Thay vào đó, khi cần đổi trạng thái, dùng thao tác có điều kiện:
+Instead, when changing status, use a conditional update:
 
 ```java
 import org.springframework.data.mongodb.core.query.Update;
@@ -500,13 +500,13 @@ var result = mongoTemplate.updateFirst(
 );
 ```
 
-Kiểm tra `matchedCount` và xử lý cạnh tranh. Nếu timeout sau lệnh ghi, **không** suy là “không có thay đổi”; kết quả có thể chưa xác định và cần idempotency/đối soát theo use case.
+Check `matchedCount` and handle concurrency. If a write times out, **do not** assume "nothing changed"; the outcome may be unknown and require idempotency/reconciliation per use case.
 
-## 8. Aggregation pipeline: thay đổi đơn vị và hình dạng dữ liệu
+## 8. Aggregation Pipelines: Changing Data Unit and Shape
 
-MongoDB Aggregation Framework xử lý các stage nối tiếp. Spring Data cung cấp `Aggregation` và `AggregationResults` để diễn đạt pipeline qua `MongoTemplate`.
+The MongoDB Aggregation Framework processes sequential stages. Spring Data provides `Aggregation` and `AggregationResults` to express pipelines via `MongoTemplate`.
 
-Ví dụ dashboard cần, với từng `status` trong một tenant, tổng số đơn và tổng tiền:
+Suppose a dashboard needs, per `status` in a tenant, the total order count and total amount:
 
 ```javascript
 db.orders.aggregate([
@@ -530,17 +530,17 @@ db.orders.aggregate([
 ]);
 ```
 
-Ở đây **một dòng kết quả không còn tương ứng với một document Order ban đầu**, mà là một nhóm đơn. Một số khác biệt với `find`:
+Here **one result row no longer corresponds to one original Order document**, but to a group of orders. Key differences from `find`:
 
-- `$match` giảm tập document đầu vào.
-- `$group` nhóm theo khóa và tính toán trên nhiều document.
-- `$project` tạo schema đầu ra mới.
-- `$sort` sắp xếp **các dòng tổng hợp** (nếu đứng sau `$group`).
-- Một pipeline có `$unwind` còn có thể tăng số document trung gian, vì một document mảng tạo ra nhiều dòng pipeline.
+- `$match` narrows the input document set.
+- `$group` groups by key and computes across multiple documents.
+- `$project` builds a new output schema.
+- `$sort` orders **aggregated rows** (when placed after `$group`).
+- A pipeline with `$unwind` can expand intermediate documents, because one document with an array yields multiple pipeline rows.
 
-Chọn đúng thứ tự stage ảnh hưởng cả **ngữ nghĩa** và **chi phí**. Ví dụ muốn tổng tiền cho **mọi đơn trong tenant**, hãy tính tổng trước; nếu đặt `$limit: 20` ở đầu pipeline rồi mới `$group`, bạn chỉ thống kê 20 đơn được lấy vào, không phải toàn bộ tenant.
+Choosing the right stage order affects both **semantics** and **cost**. For example, to sum revenue across **all orders in a tenant**, compute the sum first; putting `$limit: 20` at the start before `$group` summarizes only 20 sampled orders, not the whole tenant.
 
-### 8.1. Dùng builder của `Aggregation` với MongoTemplate
+### 8.1. Using the `Aggregation` Builder with MongoTemplate
 
 ```java
 import java.util.List;
@@ -581,17 +581,17 @@ final class RevenueStatisticsReader {
 }
 ```
 
-Kết quả được map vào `RevenueByStatus` từ các trường được pipeline tạo ra. Cần kiểm thử alias `status`, kiểu `Decimal128` được map sang `BigDecimal` và hành vi khi giá trị thiếu/null. Nếu pipeline dùng typed aggregation với entity có `@Field` alias, phải kiểm tra ánh xạ và phạm vi nghiêm ngặt của field validation theo phiên bản Spring Data.
+Results are mapped into `RevenueByStatus` from fields produced by the pipeline. Test the `status` alias, `Decimal128` mapping to `BigDecimal`, and missing/null handling. If a pipeline uses typed aggregation on an entity with `@Field` aliases, check mapping and field-validation strictness for your Spring Data version.
 
-### 8.2. Dữ liệu tiền và số lượng
+### 8.2. Monetary Data and Quantities
 
-Không dùng `double` cho tiền nếu ứng dụng cần tính toán chính xác theo đơn vị tiền tệ. Dùng một quy ước lưu `Decimal128`/`BigDecimal` nhất quán và xác định cách làm tròn, thuế, hoàn tiền. Trong aggregation, `$sum` trên trường số và dữ liệu sai kiểu có thể không cho kết quả nghiệp vụ mong muốn; validation ở biên ghi quan trọng hơn việc “sửa” bằng phép convert ngầm trong báo cáo.
+Never use `double` for money when exact decimal currency calculations are required. Use a consistent `Decimal128`/`BigDecimal` storage convention and define rounding, tax, and refund policies. In aggregations, `$sum` over mixed or wrong field types may produce unexpected business figures; write-boundary validation matters more than hiding errors behind implicit conversions in reports.
 
-Nếu một tenant có nhiều loại tiền tệ, **group theo `status` duy nhất để tính tổng doanh thu là sai nghiệp vụ**. Khi đó, cần group theo cả `status` và `currency`, hoặc chuyển đổi theo tỷ giá và thời điểm được quy định rõ.
+If a tenant handles multiple currencies, **grouping only by `status` to sum total revenue is a business bug**. Group by both `status` and `currency`, or convert using explicitly defined exchange rates and reference timestamps.
 
-## 9. `$unwind`, `$filter` và vì sao số dòng tổng hợp dễ bị nhân lên
+## 9. `$unwind`, `$filter`, and Why Aggregated Row Counts Multiply Easily
 
-Giả sử cần tổng `quantity` theo SKU của những đơn đã thanh toán trong một tenant:
+Suppose you need total `quantity` per SKU for paid orders within a tenant:
 
 ```javascript
 db.orders.aggregate([
@@ -614,9 +614,9 @@ db.orders.aggregate([
 ]);
 ```
 
-Sau `$unwind`, **mỗi dòng hàng** trở thành một document trung gian. Nếu `Order` có 5 dòng, nó có thể đóng góp 5 lần vào các nhóm SKU. Đây là điều đúng khi tính số lượng bán theo SKU, nhưng sẽ sai nếu bạn muốn đếm số **đơn hàng** mà lại dùng `$sum: 1` sau `$unwind` mà không loại trùng ID đơn.
+After `$unwind`, **each order line** becomes an intermediate document. If an `Order` has 5 lines, it can contribute 5 times across SKU groups. That is right for summing quantities sold per SKU, yet wrong if you want to count **orders** and run `$sum: 1` after `$unwind` without deduplicating order IDs.
 
-### 9.1. Spring Data builder cho mảng
+### 9.1. Spring Data Builder for Arrays
 
 ```java
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
@@ -637,11 +637,11 @@ Aggregation soldPerSku = newAggregation(
 );
 ```
 
-Khi kết quả cần giữ SKU để phân xử thứ tự ổn định, có thể thêm sort theo SKU ở cuối để tránh hai nhóm có cùng `soldQuantity` bị tráo vị trí giữa các request. Việc bổ sung sort phụ cần kiểm tra operator builder theo kiểu `Sort` hoặc dùng một `sort(Sort.by(...))` thích hợp.
+When results need SKU for stable tie-breaking, add a secondary sort by SKU at the end so two groups with identical `soldQuantity` do not flip order between requests. Adding secondary sorts requires checking operator builders supporting `Sort` or using `sort(Sort.by(...))`.
 
-### 9.2. Chỉ trả phần tử trong mảng thỏa điều kiện
+### 9.2. Returning Only Matching Array Elements
 
-Nếu cần trả mỗi đơn với `matchingItems` chỉ gồm các dòng `sku = "BOOK-02"` và `quantity ≥ 3`, có thể dùng aggregation `$filter`:
+If you need each order with `matchingItems` containing only lines where `sku = "BOOK-02"` and `quantity ≥ 3`, use aggregation `$filter`:
 
 ```javascript
 db.orders.aggregate([
@@ -677,22 +677,22 @@ db.orders.aggregate([
 ]);
 ```
 
-`$elemMatch` trong **filter** chọn document có ít nhất một phần tử đạt điều kiện; `$filter` trong **aggregation projection** giữ **tất cả phần tử phù hợp** cho response. Nếu thay bằng projection `$elemMatch` ở `find`, chỉ phần tử đầu tiên phù hợp có thể được trả về. Những khác biệt này liên quan trực tiếp tới hợp đồng API.
+`$elemMatch` in **filter** selects documents with at least one matching element; `$filter` in **aggregation projection** keeps **all matching elements** in the response. Substituting `$elemMatch` projection in `find` would return only the first matching element. These differences directly affect the API contract.
 
-### 9.3. Trường mảng thiếu/null và bẫy tính tổng
+### 9.3. Missing/Null Array Fields and Summation Pitfalls
 
-Với dữ liệu không đồng nhất:
+With heterogeneous data:
 
-- `$unwind` có quy tắc riêng cho mảng rỗng, thiếu/null và tùy chọn `preserveNullAndEmptyArrays`.
-- `$filter` yêu cầu input là mảng, hoặc xử lý null theo ngữ nghĩa expression; input không phải mảng hợp lệ có thể gây lỗi.
-- Nếu `quantity` được lưu sai kiểu (ví dụ `"3"` thay vì số), một phép `$sum` có thể bỏ qua hoặc xử lý khác kỳ vọng; không tự coi báo cáo đúng.
-- Khi hiển thị số đơn có SKU, cần đếm **order ID duy nhất** sau unwind nếu một đơn có nhiều dòng cùng SKU.
+- `$unwind` has specific rules for empty, missing/null arrays and the `preserveNullAndEmptyArrays` option.
+- `$filter` requires an array input, or handles null per expression semantics; non-array inputs can error.
+- If `quantity` was stored with the wrong type (e.g., `"3"` instead of a number), `$sum` may skip or treat it unexpectedly; never assume reports are correct automatically.
+- When reporting how many orders contain a SKU, count **distinct order IDs** after unwind if one order can have multiple lines with the same SKU.
 
-Nên đặt phép thử phản ví dụ: một đơn có hai dòng `BOOK-02 ×2` nhưng không có dòng nào `BOOK-02 ×3`. Yêu cầu “một dòng tối thiểu 3” phải loại đơn; yêu cầu “tổng SKU tối thiểu 3” có thể chọn nó. Đây là hai nghiệp vụ khác nhau.
+Design a counterexample test: an order with two lines of `BOOK-02 ×2` and no line of `BOOK-02 ×3`. "One line with at least 3" must exclude that order; "total SKU quantity at least 3" might include it. Those are two different business rules.
 
-## 10. `@Aggregation` trong repository và giới hạn của return type
+## 10. `@Aggregation` in Repositories and Return Type Limits
 
-Với pipeline đơn giản, cố định và dễ đọc, khai báo `@Aggregation` trên repository có thể tiết kiệm code adapter.
+For simple, fixed, readable pipelines, declaring `@Aggregation` on a repository saves adapter boilerplate.
 
 ```java
 import java.util.List;
@@ -718,51 +718,50 @@ public interface OrderCountByStatusView {
 }
 ```
 
-Đoạn annotation dùng tham số bind `?0` cho `tenantId`; không ghép chuỗi trực tiếp từ HTTP request. Nếu pipeline cần stage động, nhiều nhánh tùy filter, tổng hợp phức tạp, index hint hoặc options đặc thù, `MongoTemplate` thường rõ ràng và dễ test hơn.
+The annotation binds parameter `?0` for `tenantId`; never concatenate HTTP request strings directly. When a pipeline needs dynamic stages, optional filter branches, complex aggregations, index hints, or custom options, `MongoTemplate` is usually clearer and easier to test.
 
-**Giới hạn quan trọng:** tài liệu Spring Data MongoDB nêu phương thức repository gắn `@Aggregation` **không hỗ trợ return type `Page<T>` trực tiếp**. Có thể truyền `Pageable` để thêm `skip/limit/sort` theo khả năng được hỗ trợ và dùng `Slice<T>`. Nếu cần `totalElements` đúng với pipeline, phải xây query đếm tương ứng một cách chủ đích, không mặc định framework tự biết cách đếm các nhóm sau `$group`.
+**Important limitation:** Spring Data MongoDB documentation notes that repository methods annotated with `@Aggregation` **do not directly support returning `Page<T>`**. You can pass `Pageable` to append `skip/limit/sort` where supported and return `Slice<T>`. If an accurate `totalElements` is required for a pipeline, construct the corresponding count query intentionally rather than assuming the framework knows how to count post-`$group` buckets.
 
-### 10.1. Sort sau aggregation phải dựa trên schema kết quả
+### 10.1. Post-Aggregation Sorting Must Target the Output Schema
 
-Một pipeline:
+A pipeline:
 
 ```text
 match → group(status) → project(status, orderCount) → sort
 ```
 
-đã thay đổi field ở các stage trước. Khi dùng `Sort` được framework thêm **sau pipeline**, sort phải tham chiếu field của **output**, không mặc định là tên property của input `OrderDocument`.
+reshapes fields in earlier stages. When applying `Sort` appended **after the pipeline** by the framework, sorting must reference **output** fields, not assume original `OrderDocument` input properties still exist.
 
-Nếu pipeline có `status` từ `_id` nhóm, hoặc có alias như `orderCount`, cần test bản pipeline BSON thực sự được gửi tới MongoDB. Spring Data mapping có thể xử lý property name và alias khác nhau theo context và return type. Không dựa vào tên method Java để suy rằng mọi field ở mọi stage vẫn tồn tại.
+If a pipeline exposes `status` from the grouped `_id` or uses aliases like `orderCount`, test the actual BSON pipeline sent to MongoDB. Spring Data mapping may handle property names and aliases differently depending on context and return type. Never assume from Java method names that input fields survive all stages.
 
-### 10.2. Chọn `@Aggregation` hay `MongoTemplate`
+### 10.2. Choosing `@Aggregation` vs. `MongoTemplate`
 
-| Tiêu chí | `@Aggregation` | `MongoTemplate.aggregate(...)` |
+| Criterion | `@Aggregation` | `MongoTemplate.aggregate(...)` |
 | --- | --- | --- |
-| Pipeline cố định, ít stage | Gọn, dễ đọc ngay ở repository | Có thể dài hơn |
-| Filter được cấu hình động | Khó quản lý nếu nhiều nhánh | Xây `Criteria`/stage có điều kiện |
-| Tái sử dụng stage, options | Hạn chế hơn | Linh hoạt với `AggregationOptions` |
-| Kiểm thử pipeline tạo ra | Cần integration test annotation/bind | Có thể xây pipeline có kiểm soát và test |
-| Pagination có count đúng sau group | Không tự có Page return | Có thể xây count/Facet theo semantics |
-| Đội muốn domain port ít phụ thuộc framework | Repository Spring trực tiếp | Đóng gói logic trong adapter |
+| Fixed pipeline, few stages | Concise, readable right in repository | Slightly more verbose |
+| Dynamically configured filters | Hard to manage across branches | Conditional `Criteria`/stage construction |
+| Stage reuse, options | More limited | Flexible with `AggregationOptions` |
+| Testing generated pipeline | Needs annotation/binding integration tests | Controlled pipeline construction and testing |
+| Pagination with accurate post-group count | No direct Page return | Can build count/Facet per semantics |
+| Team wants domain ports framework-light | Direct Spring repository | Encapsulates logic inside adapter |
 
-Không nên chọn `@Aggregation` chỉ vì ít dòng code nếu nó làm mờ chi phí hoặc che việc `Pageable` đang phân trang **kết quả nhóm**, không phải document gốc.
+Never choose `@Aggregation` solely for fewer lines if it obscures cost or hides that `Pageable` is paginating **grouped rows**, not source documents.
 
+## 11. `Page`, `Slice`, or `List`: Do Not Compute Totals When the Screen Does Not Need Them
 
-## 11. `Page`, `Slice` hay `List`: đừng trả tổng khi màn hình không cần
+Spring Data provides several return types for queries taking `Pageable`. With the same tenant/status filter, each type promises a different amount of metadata.
 
-Spring Data cung cấp nhiều kiểu kết quả cho một truy vấn có `Pageable`. Cùng bộ lọc tenant/trạng thái nhưng mỗi kiểu hứa một lượng metadata khác nhau.
-
-| Kiểu trả | Có danh sách phần tử? | Có biết còn trang sau? | Có tổng số phần tử/trang? | Chi phí cần cân nhắc |
+| Return Type | Has Item List? | Knows If Next Page Exists? | Has Total Elements/Pages? | Cost to Consider |
 | --- | --- | --- | --- | --- |
-| `List<T>` cùng `Pageable` | Có | Không tự bảo đảm metadata | Không | Chỉ đọc một phần kết quả, caller tự biết ngữ cảnh |
-| `Slice<T>` | Có | Có, qua `hasNext()` | Không | Thường lấy thêm một phần tử để biết còn dữ liệu |
-| `Page<T>` | Có | Có | Có `totalElements`, `totalPages` | Có thể cần thêm count query |
-| `Window<T>` | Có | Có, theo cửa sổ/scroll position | Không | Offset hoặc keyset; phụ thuộc sort, index và khả năng tiếp tục |
-| `Stream<T>` | Duyệt dần kết quả | Theo cursor của lần query | Không | Quản lý resource/cursor; không phải API pagination thay thế |
+| `List<T>` with `Pageable` | Yes | Not automatically guaranteed | No | Reads a slice; caller tracks context |
+| `Slice<T>` | Yes | Yes, via `hasNext()` | No | Usually fetches one extra item to detect more data |
+| `Page<T>` | Yes | Yes | Yes: `totalElements`, `totalPages` | May require an extra count query |
+| `Window<T>` | Yes | Yes, per window/scroll position | No | Offset or keyset; depends on sort, index, continuation |
+| `Stream<T>` | Iterates incrementally | Per query cursor | No | Resource/cursor management; not an API pagination substitute |
 
-Vì `Page<T>` phải cung cấp tổng số phần tử, framework có thể cần thêm truy vấn đếm. Một số tình huống có thể tối ưu hoặc suy ra count mà không truy vấn riêng, nhưng **không nên giả định count hoàn toàn miễn phí**. Với bộ lọc phức tạp hoặc dữ liệu lớn, `countDocuments()` cùng điều kiện có thể là phần tốn kém nhất của endpoint.
+Because `Page<T>` must report total element counts, the framework may run an additional count query. Some situations can optimize or infer the count without a separate query, yet **count should never be assumed free**. With complex filters or huge datasets, `countDocuments()` under the same predicate can be the costliest part of the endpoint.
 
-### 11.1. Ví dụ repository trả `Page`
+### 11.1. Repository Returning `Page` Example
 
 ```java
 import org.springframework.data.domain.Page;
@@ -778,13 +777,13 @@ public interface OrderPageRepository
 }
 ```
 
-Service gọi:
+Service call:
 
 ```java
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 
-int pageIndex = 0; // Spring Data đánh số trang từ 0.
+int pageIndex = 0; // Spring Data uses 0-based page numbering.
 int pageSize = 20;
 
 var sort = Sort.by(
@@ -801,11 +800,11 @@ System.out.println(page.getTotalPages());
 System.out.println(page.hasNext());
 ```
 
-Trong `OrderDocument`, property Java `id` được ánh xạ tới `_id` trong MongoDB. Khi truy vấn qua một `Document.class` tự do không dùng mapping entity, hãy kiểm tra dùng tên field vật lý `_id` thay vì tên property `id`. Sort không khớp field có thể tạo thứ tự sai hoặc query plan không mong muốn.
+In `OrderDocument`, Java property `id` maps to `_id` in MongoDB. When querying through an unmapped `Document.class` without entity metadata, use the physical field `_id` instead of property `id`. Mismatched sort fields can yield wrong orders or unexpected query plans.
 
-`PageRequest.of(0, 20, ...)` là **trang đầu**, không phải trang số một nếu backend dùng index bắt đầu từ zero. Với API nhận page number từ người dùng bắt đầu từ 1, phải chuyển đổi và validate ở ranh giới API.
+`PageRequest.of(0, 20, ...)` is the **first page**, not page one when backend uses 0-based indexing. For APIs receiving 1-based page numbers from users, convert and validate at the API boundary.
 
-### 11.2. Ví dụ repository trả `Slice`
+### 11.2. Repository Returning `Slice` Example
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -821,7 +820,7 @@ public interface OrderSliceRepository
 }
 ```
 
-Đây là interface ví dụ **thay thế** cho `OrderPageRepository`, không cần định nghĩa hai phương thức cùng tên/cùng tham số nhưng khác kiểu trả trong một interface.
+This is an **alternative** interface to `OrderPageRepository`—no need to declare two methods with the same name/parameters and different return types in one interface.
 
 ```java
 Slice<OrderHeaderView> slice =
@@ -839,25 +838,25 @@ List<OrderHeaderView> items = slice.getContent();
 boolean canContinue = slice.hasNext();
 ```
 
-`Slice` tránh yêu cầu phải biết tổng số trang; nó thích hợp với “Xem thêm” khi trang đầu/trang hai không quá sâu. Tuy nhiên, **Slice + Pageable vẫn thường là phân trang theo offset**. Nó giảm chi phí đếm, không giải quyết chi phí `skip` rất lớn khi người dùng cuộn qua hàng chục nghìn kết quả.
+`Slice` avoids calculating total pages; it fits "Load more" when browsing shallow pages. Still, **`Slice + Pageable` is typically still offset pagination**. It saves counting cost, not the high cost of `skip` when scrolling past tens of thousands of results.
 
-### 11.3. Khi nào phải trả `Page`?
+### 11.3. When Must `Page` Be Returned?
 
-Dùng `Page` khi **sản phẩm cần thật sự** hiển thị `“Trang 7/103”`, tổng số mục hoặc cho nhảy đến trang theo số. Cần chấp nhận hoặc quản lý:
+Use `Page` when **the product genuinely needs** to show `"Page 7/103"`, total item count, or numeric page jumping. You must accept or manage:
 
-- Count query theo đúng bộ lọc tenant/permission.
-- Dữ liệu có thể đổi giữa query lấy items và query đếm total.
-- Sort xác định với khóa phá hòa khi nhiều document có cùng timestamp.
-- Giới hạn `pageIndex`, `size` và tổng offset; tránh người dùng gửi số page cực lớn gây tải.
-- Kết quả count có thể đắt với filter bao gồm mảng hoặc pipeline aggregation.
+- A count query matching the exact tenant/permission filter.
+- Data potentially changing between the items query and the total count query.
+- Deterministic sorting with a tie-breaker when timestamps collide.
+- Capping `pageIndex`, `size`, and maximum offset; preventing users from requesting huge page numbers that overload the DB.
+- Count queries potentially becoming expensive on array filters or aggregation pipelines.
 
-Nếu UX không cần tổng số trang, `Slice` hoặc `Window` có thể đơn giản và hiệu quả hơn.
+If UX does not require total page counts, `Slice` or `Window` is simpler and more efficient.
 
-## 12. Offset pagination: đúng về API nhưng có thể đắt trên tập lớn
+## 12. Offset Pagination: API-Convenient Yet Expensive on Large Sets
 
-Với `PageRequest.of(500, 20)`, offset logic là `500 × 20 = 10.000` document trước khi lấy 20 kết quả tiếp theo. Trong MongoDB, `skip` sâu có thể khiến server phải đi qua nhiều index entries hoặc document, dù trang trả về nhỏ.
+With `PageRequest.of(500, 20)`, the logical offset is `500 × 20 = 10,000` documents before taking the next 20 results. In MongoDB, deep `skip` forces the server to walk past many index entries or documents even for a tiny page.
 
-Ví dụ MongoDB Shell:
+MongoDB Shell example:
 
 ```javascript
 db.orders.find(
@@ -869,7 +868,7 @@ db.orders.find(
 .limit(20);
 ```
 
-Chỉ mục:
+Index:
 
 ```javascript
 db.orders.createIndex({
@@ -880,46 +879,46 @@ db.orders.createIndex({
 });
 ```
 
-có thể giúp filter và sort theo trường đã khai báo; nhưng index không tự biến việc bỏ qua 10.000 mục thành miễn phí. Khi dữ liệu nhiều, hãy đo `totalKeysExamined`, `totalDocsExamined`, `nReturned` và latency bằng `explain("executionStats")`.
+can support filtering and sorting on those fields; however, an index does not make skipping 10,000 items free. At scale, measure `totalKeysExamined`, `totalDocsExamined`, `nReturned`, and latency using `explain("executionStats")`.
 
-### 12.1. Thứ tự phải xác định
+### 12.1. Ordering Must Be Deterministic
 
-Nếu chỉ sort theo `createdAt` và hàng trăm đơn có timestamp giống nhau, hai request có thể trả các document có cùng timestamp theo thứ tự khác. Khi phân trang, điều đó gây lặp/bỏ sót không mong muốn.
+If sorting only by `createdAt` and hundreds of orders share identical timestamps, two requests may return tied documents in different orders. Across pages, that causes unwanted duplicates or skipped rows.
 
-Một sort đáng khảo sát:
+An order worth inspecting:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-`id` là khóa duy nhất, không đổi. Trong MongoDB field vật lý là `_id` khi sử dụng `@Id` mặc định. Với sort mixed direction, quan hệ so sánh ranh giới cần điều chỉnh tương ứng; không dùng công thức của hai field giảm dần cho một field tăng dần.
+`id` is a unique, immutable key. In MongoDB the physical field is `_id` under default `@Id`. With mixed sort directions, boundary comparisons must adjust accordingly; never apply an all-descending formula when one field is ascending.
 
-### 12.2. Offset không tự cung cấp snapshot
+### 12.2. Offsets Do Not Provide a Snapshot
 
-Giả sử trang đầu trả:
+Suppose page one returns:
 
 ```text
 A, B, C
 ```
 
-Sau đó có document `X` mới, đứng trước `A`. Trang sau dùng offset=3 có thể trả:
+Then a new document `X` arrives ahead of `A`. The next page with offset=3 may return:
 
 ```text
 C, D, E
 ```
 
-`C` bị lặp. Nếu một document trước ranh giới bị xóa, có thể bỏ sót phần tử chưa đọc. Spring Data `Pageable` không tự khóa toàn bộ kết quả qua nhiều HTTP request; chọn read concern hoặc transaction snapshot phải được đánh giá riêng nếu nghiệp vụ cần cùng một ảnh chụp dữ liệu.
+`C` is duplicated. If a document before the boundary is deleted, unread elements can be skipped. Spring Data `Pageable` does not lock results across HTTP requests; snapshot reads or read concerns must be evaluated separately if business logic needs a point-in-time snapshot.
 
-## 13. Scrolling bằng `Window` và keyset khi cần đi sâu
+## 13. Scrolling with `Window` and Keyset When Deep Traversal Is Needed
 
-Spring Data hỗ trợ scrolling với `Window<T>` và `ScrollPosition`. Có hai kiểu:
+Spring Data supports scrolling via `Window<T>` and `ScrollPosition`. There are two kinds:
 
-- **Offset scrolling:** tiếp tục theo vị trí số lượng bản ghi, vẫn có hạn chế `skip`.
-- **Keyset scrolling:** tiếp tục từ **khóa sort của phần tử cuối**, giúp query có thể dùng điều kiện range và index phù hợp để lấy phần tiếp.
+- **Offset scrolling:** resumes by record count position, retaining `skip` limitations.
+- **Keyset scrolling:** resumes from **the sort keys of the last element**, letting queries use range conditions and suitable indexes to fetch the next slice.
 
-Với MongoDB, keyset thường phù hợp cho màn hình infinite scroll theo `createdAt DESC`, đặc biệt khi danh sách lớn. Khác với `Page`, `Window` không tự cung cấp tổng số mục.
+With MongoDB, keyset typically suits infinite scroll on `createdAt DESC`, especially for large lists. Unlike `Page`, `Window` does not automatically provide total counts.
 
-### 13.1. Thiết kế repository window
+### 13.1. Designing a Window Repository
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -938,7 +937,7 @@ public interface OrderScrollRepository
 }
 ```
 
-Ví dụ dùng:
+Usage example:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -965,49 +964,49 @@ if (!window.isEmpty() && !window.isLast()) {
 }
 ```
 
-`position` chỉ là state nội bộ tại tầng Java, không nên gửi nguyên đối tượng framework vào public API. Với API HTTP, chuyển nó thành **opaque token** có chữ ký hoặc dùng một kiểu token ứng dụng có schema rõ và được bảo vệ; ràng buộc tenant, filter, sort và expiration.
+`position` is internal Java-layer state; never expose raw framework objects directly in public APIs. For HTTP APIs, encode it as a signed **opaque token** or a well-defined, protected application token bound to tenant, filter, sort, and expiration.
 
-### 13.2. Điều kiện quan trọng của keyset
+### 13.2. Key Prerequisites for Keyset Scrolling
 
-Keyset cần:
+Keyset requires:
 
-1. **Sort ổn định**: `createdAt` nên là giá trị bất biến sau khi tạo đơn; `id` duy nhất để phá hòa.
-2. **Không có null ở key sort**: các property tham gia sort keyset phải được lưu có giá trị so sánh được; xử lý dữ liệu cũ có field thiếu/null trước.
-3. **Projection chứa đủ sort keys**: `OrderHeaderView` cần có `createdAt` và `id`, ngay cả khi UI không hiển thị ID.
-4. **Index phù hợp**: ví dụ `(tenantId, status, createdAt DESC, _id DESC)`, kiểm chứng query plan.
-5. **Filter không đổi giữa các lần tiếp tục**: đổi status hoặc tenant thì phải khởi tạo lại.
-6. **Đồng nhất kiểu BSON**: thời gian phải có độ phân giải và kiểu được mapping thống nhất.
-7. **Hạn chế thay đổi sort field**: bản ghi đổi sort key có thể xuất hiện hai lần hoặc bị bỏ qua.
+1. **Stable sort**: `createdAt` should be immutable after creation; `id` is unique to break ties.
+2. **No nulls in sort keys**: properties participating in keyset sorting must store comparable values; handle legacy missing/null data beforehand.
+3. **Projection includes all sort keys**: `OrderHeaderView` must contain `createdAt` and `id`, even if the UI hides the ID.
+4. **Matching index**: e.g., `(tenantId, status, createdAt DESC, _id DESC)`, verified via query plans.
+5. **Unchanged filters across continuations**: changing status or tenant must restart pagination.
+6. **Consistent BSON types**: timestamps must share consistent precision and mapping.
+7. **Minimize sort-field mutations**: records whose sort key changes can appear twice or be skipped.
 
-Spring Data keyset có thể tự thêm primary key vào sort để đạt thứ tự duy nhất, nhưng **không bỏ qua yêu cầu phải trả đủ các field sort/primary key trong projection**. Một projection chỉ lấy `status` mà bỏ `createdAt` hoặc ID có thể làm keyset reconstruction thất bại.
+Spring Data keyset can automatically append the primary key to the sort for uniqueness, yet **does not waive the requirement to return sort/primary key fields in the projection**. A projection returning only `status` without `createdAt` or ID can break keyset reconstruction.
 
-### 13.3. Hiểu `ScrollPosition` là ranh giới loại trừ
+### 13.3. Understanding `ScrollPosition` as an Exclusive Boundary
 
-Scroll position được dùng theo ngữ nghĩa **exclusive**: trang sau bắt đầu **sau** phần tử đã ghi trong position. Ví dụ `ScrollPosition.offset()` biểu diễn **vị trí bắt đầu**, khác với `ScrollPosition.offset(0)` là vị trí của phần tử đầu và lần sau sẽ bỏ qua phần tử đó.
+Scroll positions operate with **exclusive** semantics: the next page begins **after** the element recorded in the position. For example, `ScrollPosition.offset()` represents **the starting position**, unlike `ScrollPosition.offset(0)` which points to the first element and causes the next fetch to skip that element.
 
-Sự khác biệt nhỏ này gây lỗi mất item đầu nếu dùng nhầm initial offset. Với keyset, bắt đầu bằng `ScrollPosition.keyset()` theo API đã tài liệu hóa thay vì tự chế một map rỗng không rõ kiểu.
+This subtle difference causes missing the first item if an initial offset is used wrongly. For keyset, start with `ScrollPosition.keyset()` per documented APIs rather than inventing an untyped empty map.
 
-Một vòng lặp sử dụng window phải dừng khi `isLast()` hoặc `isEmpty()` để tránh gọi tiếp vô hạn khi không có dữ liệu. Nếu cần duyệt rất dài trong batch, đánh giá `WindowIterator` có sẵn trong Spring Data và xử lý tải/giới hạn tài nguyên.
+Any loop consuming windows must stop on `isLast()` or `isEmpty()` to prevent infinite calls when data runs out. For long batch scans, consider Spring Data's `WindowIterator` and manage load/resource limits.
 
-### 13.4. Keyset không thay thế snapshot
+### 13.4. Keyset Does Not Replace Snapshots
 
-Nếu một order bị **xóa**, cursor lưu sort key cuối có thể tiếp tục mà không cần đọc lại order đã xóa. Nhưng nếu `createdAt` hoặc trường sort thay đổi, một document có thể đi qua ranh giới; hoặc nếu dữ liệu bị chèn **phía sau ranh giới**, một bản ghi mới có thể xuất hiện trong các cửa sổ tiếp theo.
+If an order is **deleted**, a cursor holding the last sort key can proceed without rereading deleted orders. However, if `createdAt` or a sort field mutates, a document can cross boundaries; or if data is inserted **behind the boundary**, new records can appear in subsequent windows.
 
-Do đó không hứa “đúng một lần mọi bản ghi trong tập thay đổi liên tục” chỉ từ việc dùng `KeysetScrollPosition`. Với báo cáo kiểm toán và xuất toàn bộ dữ liệu, cần hợp đồng snapshot, high-water mark, hoặc quy trình checkpoint phù hợp.
+Therefore, never promise "exactly once over a continuously changing set" purely from `KeysetScrollPosition`. For audit reports and full exports, design snapshots, high-water marks, or checkpointed workflows.
 
-## 14. `@Aggregation` + `Pageable`: phân trang trên output, không phải input
+## 14. `@Aggregation` + `Pageable`: Paginating Output, Not Input
 
-Một pipeline tổng hợp:
+An aggregation pipeline:
 
 ```text
 match tenant → group status → project summary → sort → skip/limit
 ```
 
-được dùng để lấy **các nhóm**. Nếu Spring Data thêm `$skip/$limit` vào cuối pipeline khi nhận `Pageable`, ta đang phân trang **những dòng sau group**, không phải đơn hàng gốc.
+produces **groups**. When Spring Data appends `$skip/$limit` to the end of the pipeline upon receiving `Pageable`, you are paginating **the post-group rows**, not the source orders.
 
-Ví dụ có 2 triệu đơn nhưng chỉ 4 trạng thái. Query group tạo 4 dòng; phân trang 20 dòng gần như không có ý nghĩa. Ngược lại, một báo cáo group theo SKU/warehouse/day có thể tạo hàng trăm nghìn dòng, nên phân trang kết quả tổng hợp cần được thiết kế rõ.
+For instance, 2 million orders might yield only 4 statuses. The group query yields 4 rows; paginating 20 rows barely matters. Conversely, grouping by SKU/warehouse/day can yield hundreds of thousands of rows, so paginating aggregated output must be intentionally designed.
 
-**Điểm cần nhớ:** repository `@Aggregation` không hỗ trợ trực tiếp `Page<T>`, nhưng có thể dùng `Pageable` với kiểu `Slice<T>` trong các trường hợp được hỗ trợ.
+**Key takeaway:** repository `@Aggregation` does not directly support `Page<T>`, though `Pageable` can be used with `Slice<T>` in supported cases.
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -1032,11 +1031,11 @@ interface StatusSummaryRepository
 }
 ```
 
-Khi dùng `Pageable` với `@Aggregation`, cần xác minh thứ tự các stage do framework thêm và **sort field sau `project`**, vì pipeline có thể đã đổi tên field. Không đặt `sort` và `skip` tùy tiện trước `$group`: làm vậy có thể tính thống kê trên một tập input bị cắt, thay vì trên toàn bộ dữ liệu.
+When passing `Pageable` to `@Aggregation`, verify the stage order added by the framework and **sort on post-`project` fields**, since the pipeline may have renamed fields. Never casually put `sort` and `skip` before `$group`: doing so computes statistics over a truncated input slice rather than the full dataset.
 
-### 14.1. `Slice` của aggregation vẫn có thể đắt
+### 14.1. Aggregation `Slice` Can Still Be Expensive
 
-Giả sử pipeline:
+Consider:
 
 ```javascript
 db.orders.aggregate([
@@ -1048,20 +1047,20 @@ db.orders.aggregate([
 ]);
 ```
 
-Dù chỉ trả 20 dòng, MongoDB vẫn phải xử lý các document cần thiết để tính toán `group` và sort theo metric tổng hợp; `skip` sâu trên các nhóm cũng có chi phí. `Slice` chỉ tránh yêu cầu tổng count tại API, **không biến phép group trên toàn bộ tenant thành truy vấn rẻ**.
+Even though only 20 rows return, MongoDB still must process all matching documents to compute `group` and sort by the aggregated metric; deep `skip` across groups also carries cost. `Slice` only omits the total count at the API level; it **does not turn tenant-wide grouping into a cheap query**.
 
-Khi dashboard có tải truy cập cao và dữ liệu lớn, cân nhắc **materialized read model** được cập nhật từ nguồn, có watermark/lag và cơ chế rebuild. Chỉ dùng projection bất đồng bộ nếu nghiệp vụ chấp nhận độ trễ; không gọi số liệu cũ là thời gian thực.
+For high-traffic dashboards on large data, consider a **materialized read model** updated from the source, complete with watermarks/lag tracking and rebuild mechanisms. Only use asynchronous projections if the business tolerates staleness; never label stale metrics as real-time.
 
-## 15. Cần tổng số nhóm: `count` phải có cùng ngữ nghĩa với pipeline
+## 15. Needing Total Group Count: `count` Must Match Pipeline Semantics
 
-Một lỗi thường gặp là dùng `mongoTemplate.count(Query(...), OrderDocument.class)` để tạo `Page<RevenueByStatus>`. Count đó trả **số đơn hàng**, trong khi page chứa **số nhóm trạng thái**, hoàn toàn không cùng đơn vị.
+A frequent bug is calling `mongoTemplate.count(Query(...), OrderDocument.class)` to construct `Page<RevenueByStatus>`. That count returns the **number of orders**, whereas the page contains **status groups**—completely mismatched units.
 
-Nếu phải trả totalGroups, có hai hướng:
+When `totalGroups` is truly required, there are two options:
 
-1. **Hai query:** query thứ nhất tính trang kết quả nhóm, query thứ hai áp dụng cùng filter/group logic rồi đếm số **nhóm**; đơn vị và filter phải tương ứng.
-2. **Một aggregation có `$facet`:** pipeline tạo các nhóm, sau đó tách nhánh lấy items và nhánh đếm tổng nhóm.
+1. **Two queries:** one computes the page of grouped results, the second applies identical filter/group logic and counts **groups**; units and filters must match.
+2. **One aggregation with `$facet`:** the pipeline builds groups, then splits into an items branch and a group-counting branch.
 
-Ví dụ MongoDB Shell:
+MongoDB Shell example:
 
 ```javascript
 db.orders.aggregate([
@@ -1087,21 +1086,21 @@ db.orders.aggregate([
 ]);
 ```
 
-Ở đây `totalGroups` là số **customer groups** sau khi lọc tenant, không phải số đơn và cũng không phải tổng customer ở tất cả tenant. Pipeline `$facet` có thể hạn chế việc lệch ngữ nghĩa giữa trang và total; song nó vẫn phải xử lý các nhóm trước khi trả kết quả, có giới hạn memory/chi phí riêng và không phải cách mặc định cho mọi endpoint.
+Here `totalGroups` is the count of **customer groups** after tenant filtering, not order count and not total customers across all tenants. A `$facet` pipeline avoids semantic drift between page items and total; however, it still must compute all groups upfront, carries memory/cost limits, and should not be the default for every endpoint.
 
-### 15.1. Không đếm nếu không cần
+### 15.1. Do Not Count If Unnecessary
 
-Nếu UI chỉ có nút “Xem thêm nhóm khách hàng”, hãy trả kết quả và continuation phù hợp thay vì chạy `$count` chỉ để biết tổng số trang. Với tập nhóm lớn và sort theo metric thay đổi thường xuyên, keyset theo `orderCount` cũng có nguy cơ đảo vị trí khi dữ liệu cập nhật; cần xác định chính sách snapshot hoặc tính toán theo chu kỳ.
+If the UI only has a "Load more customer groups" button, return the items and continuation token instead of running `$count` solely for total page numbers. For large group sets sorted by frequently changing metrics, keyset pagination on `orderCount` also risks rank shifting as data updates; define snapshot policies or periodic calculation accordingly.
 
-### 15.2. Tổng và dữ liệu trang có thể không thuộc cùng thời điểm
+### 15.2. Totals and Page Items May Not Share a Point in Time
 
-Nếu đọc items và count trong hai query độc lập, các ghi mới có thể xảy ra giữa chúng. Vì thế có thể xuất hiện trang trả 20 items nhưng total trước/sau không khớp trực giác. `Page<T>` không tự chứng minh có cùng snapshot across queries.
+If items and count run as two independent queries, writes can occur in between. Thus a page can return 20 items while total before/after appears inconsistent. `Page<T>` does not guarantee a shared snapshot across queries.
 
-Nếu hợp đồng đòi cả dữ liệu và tổng phản ánh một mốc duy nhất, phải đánh giá snapshot read/transaction hoặc materialized result theo khả năng và chi phí thực tế. Không lặng lẽ khẳng định `totalElements` là chính xác tại thời điểm cùng mọi page qua nhiều HTTP request.
+If a contract mandates that both data and total reflect a single point in time, evaluate snapshot reads/transactions or materialized results given real capabilities and cost. Never silently claim `totalElements` is strictly consistent across multiple HTTP page requests.
 
-## 16. Triển khai một Page bằng MongoTemplate khi thật sự cần count
+## 16. Building a `Page` Manually with MongoTemplate When Count Is Genuinely Needed
 
-Khi lọc động và cần tổng số đơn, có thể kiểm soát cả query nội dung và count trong một adapter:
+With dynamic filters requiring a total order count, an adapter can control both the content query and the count query:
 
 ```java
 import java.util.ArrayList;
@@ -1166,15 +1165,15 @@ final class ManualOrderPageReader {
 }
 ```
 
-Ví dụ này minh họa **hai query có cùng tiêu chí lọc**; cần validate `Pageable` ở service và bảo đảm sort thực tế có trường ID để phân xử. Query `Document.class` không có domain metadata tự động cho tên Java property: nếu sort từ API chứa `"id"`, phải ánh xạ sang field BSON `"_id"` hoặc dùng một mô hình mapping thống nhất.
+This example shows **two queries sharing the same filter criteria**; validate `Pageable` in the service and ensure actual sorting includes an ID tie-breaker. Querying `Document.class` lacks automatic domain metadata for Java property names: if an API sort specifies `"id"`, map it to BSON `"_id"` or use a unified mapping model.
 
-Có thể dùng `PageableExecutionUtils.getPage(...)` để giảm count query trong một số trường hợp khi framework có đủ thông tin suy ra tổng. Nhưng phép tối ưu ấy không thay đổi ý nghĩa `Page` hoặc loại bỏ chi phí đếm ở mọi tình huống; cần test khi nhiều filter và phân trang biến đổi.
+`PageableExecutionUtils.getPage(...)` can omit the count query in certain cases where the framework can deduce the total. Yet that optimization does not change `Page` semantics or remove counting cost in all situations; test across varying filters and pages.
 
-Không map dữ liệu sai kiểu thành giá trị mặc định để tránh exception: một trang “thành công” nhưng tổng tiền bị chuyển từ Decimal128 sang null/0 là lỗi tính đúng đắn. Hãy phân loại schema mismatch riêng.
+Never convert mistyped fields into defaults to suppress exceptions: a "successful" page where monetary totals silently turn from Decimal128 into null/0 is a correctness bug. Classify schema mismatches separately.
 
-## 17. Index và `explain`: projection nhỏ không đảm bảo query rẻ
+## 17. Indexes and `explain`: Small Projections Do Not Guarantee Cheap Queries
 
-Phần lớn đường đọc danh sách ở bài này có filter theo tenant và trạng thái, sort theo ngày tạo và ID:
+Most list read paths in this lesson filter by tenant and status, sorting by creation date and ID:
 
 ```javascript
 db.orders.find(
@@ -1183,7 +1182,7 @@ db.orders.find(
 ).sort({ createdAt: -1, _id: -1 }).limit(20);
 ```
 
-Ứng viên index:
+Index candidate:
 
 ```javascript
 db.orders.createIndex({
@@ -1194,11 +1193,11 @@ db.orders.createIndex({
 });
 ```
 
-Query planner có thể dùng index để filter/sort; nhưng **projection nhỏ không bảo đảm covered query**. Nếu field `totalAmount` không có trong index hoặc kế hoạch cần đọc document để trả field khác, `FETCH` có thể vẫn xuất hiện. Thêm mọi field vào index để tránh FETCH làm index to và tăng chi phí ghi; hãy thử nghiệm trước khi chọn.
+The query planner can use this index for filtering/sorting; however, **a small projection does not guarantee a covered query**. If `totalAmount` is not in the index or the plan needs to read the document for other fields, `FETCH` can still occur. Stuffing every field into indexes to avoid FETCH enlarges indexes and slows writes; benchmark before deciding.
 
-### 17.1. Multikey khi lọc `items`
+### 17.1. Multikey Indexes When Filtering `items`
 
-Nếu phải lọc theo SKU của một dòng hàng:
+If filtering by an order line's SKU:
 
 ```javascript
 db.orders.createIndex({
@@ -1207,11 +1206,11 @@ db.orders.createIndex({
 });
 ```
 
-Index có thể trở thành **multikey** vì path đi qua mảng. Một order có hàng trăm items có thể tạo nhiều index entries và làm tăng chi phí update.
+This index becomes **multikey** because the path traverses an array. An order with hundreds of items creates many index entries and raises update costs.
 
-Khi có hai điều kiện trên **cùng phần tử** (SKU và quantity), dùng `$elemMatch` thay vì hai filter dot notation độc lập. Về index, MongoDB có quy tắc riêng cho compound multikey: những field cùng mảng `items` có thể được xét khác với việc index đồng thời hai mảng độc lập (ví dụ `tags` và `items`), vốn có thể vi phạm giới hạn parallel arrays. Không tạo compound index theo suy đoán.
+When two conditions apply to the **same element** (SKU and quantity), use `$elemMatch` rather than two separate dot-notation filters. Regarding indexes, MongoDB enforces specific rules for compound multikey indexes: fields within the same `items` array differ from indexing two independent arrays simultaneously (e.g., `tags` and `items`), which violates parallel-array limits. Never guess compound index behavior.
 
-### 17.2. Kiểm tra kế hoạch thực thi bằng dữ liệu đại diện
+### 17.2. Inspecting Execution Plans with Representative Data
 
 ```javascript
 db.orders.find({
@@ -1222,62 +1221,62 @@ db.orders.find({
   .explain("executionStats");
 ```
 
-Quan sát:
+Examine:
 
-| Tín hiệu | Điều cần kết luận cẩn trọng |
+| Signal | Careful Interpretation Needed |
 | --- | --- |
-| `IXSCAN` | Có quét index nào, trên bounds nào? |
-| `COLLSCAN` | Có quét collection do index không phù hợp không? |
-| `FETCH` | Truy vấn cần đọc document để kiểm tra/trả field nào? |
-| `SORT` | Có sort trung gian thay vì thứ tự từ index không? |
-| `totalKeysExamined` | Số index entries phải xem xét, tăng theo offset hay multikey? |
-| `totalDocsExamined` | Số document cần truy cập, lớn so với `nReturned` không? |
-| `nReturned` | Bao nhiêu kết quả, có đúng đơn vị sau group/unwind? |
-| `executionTimeMillis` | Đo tại điều kiện test, không thay p95 toàn API |
+| `IXSCAN` | Which index is scanned, and across what bounds? |
+| `COLLSCAN` | Is a collection scan happening due to a missing/unusable index? |
+| `FETCH` | Which fields require reading full documents to check/return? |
+| `SORT` | Is there an in-memory/blocking sort instead of index order? |
+| `totalKeysExamined` | Number of index entries examined—growing with offset or multikey? |
+| `totalDocsExamined` | Number of documents accessed—large relative to `nReturned`? |
+| `nReturned` | Result count—matching expected unit after group/unwind? |
+| `executionTimeMillis` | Measured under test conditions; does not replace full API p95 |
 
-Đối với aggregation, cũng cần xem stage `$match` có thể dùng index trước `$group`, `$sort` có thể đẩy xuống index hay không, mức dữ liệu trung gian sau `$unwind` và trường hợp `allowDiskUse` khi pipeline cần tài nguyên lớn. **Bật `allowDiskUse` không sửa được pipeline thiếu chỉ mục hoặc group sai ngữ nghĩa**.
+For aggregations, verify whether `$match` uses an index before `$group`, whether `$sort` can leverage an index, intermediate document counts after `$unwind`, and `allowDiskUse` behavior for resource-heavy pipelines. **Enabling `allowDiskUse` does not fix an unindexed pipeline or a semantically wrong group.**
 
-### 17.3. Tăng throughput với projection, nhưng đừng đo mỗi latency
+### 17.3. Boosting Throughput with Projections—Without Measuring Only Latency
 
-Một benchmark tốt cần có document 1/10/100 dòng items, tenant lớn/nhỏ, trạng thái phổ biến/hiếm, dữ liệu timestamp trùng, dữ liệu stale do replication và đồng thời có ghi.
+A thorough benchmark includes documents with 1/10/100 item lines, large/small tenants, common/rare statuses, tied timestamps, replication staleness, and concurrent writes.
 
-Đo `p50/p95/p99` end-to-end từ Java API, throughput, CPU/IO/network, kích thước response, số key/doc examined, lượng memory, số round-trip, thời gian count, và tỷ lệ exception. Một endpoint trả 20 card nhanh nhưng chạy count toàn collection mỗi lần vẫn có thể làm tải hệ thống tăng mạnh khi nhiều người dùng.
+Measure end-to-end `p50/p95/p99` from the Java API, throughput, CPU/IO/network, response size, keys/docs examined, memory, round-trips, count duration, and exception rate. An endpoint returning 20 cards quickly while running a collection-wide count every time can still saturate the cluster under load.
 
-## 18. Độ mới, tính nhất quán và thao tác ghi: ba lớp không nên đánh đồng
+## 18. Freshness, Consistency, and Writes: Three Layers Not to Conflate
 
-Projection là **cách biểu diễn kết quả query**, không phải bản sao dữ liệu theo nghĩa consistency. Một interface projection đọc trực tiếp MongoDB có cùng read preference/read concern/transaction context với query đang chạy; nó không tự làm dữ liệu mới hơn hoặc cũ hơn.
+A projection is **a representation of query output**, not a separate data copy in the consistency sense. An interface projection querying MongoDB directly inherits the active query's read preference/read concern/transaction context; it does not make data fresher or staler on its own.
 
-Ngược lại, một **materialized projection** được cập nhật qua event ở collection hoặc database khác là **bản sao bất đồng bộ**; có replication lag và yêu cầu replay/rebuild riêng. Cần phân biệt hai khái niệm cùng tên “projection”:
+Conversely, a **materialized projection** updated via events in another collection or database is an **asynchronous replica**; it exhibits replication lag and needs dedicated replay/rebuild logic. Distinguish the meanings sharing the word "projection":
 
-| Khái niệm | Ý nghĩa | Vấn đề nhất quán |
+| Concept | Meaning | Consistency Considerations |
 | --- | --- | --- |
-| Spring Data projection | Chọn/mapping một số field của query đang đọc | Phụ thuộc read concern và nguồn đọc của query |
-| MongoDB `$project` stage | Biến đổi hình dạng document trong pipeline đang chạy | Phụ thuộc ngữ nghĩa đọc của pipeline |
-| Materialized read model | Dữ liệu được lưu riêng, cập nhật từ nguồn hoặc sự kiện | Có thể trễ, cần watermark/version và đối soát |
+| Spring Data projection | Selects/maps a subset of fields from a live query | Depends on the query's read concern and read target |
+| MongoDB `$project` stage | Reshapes documents inside a running pipeline | Depends on the pipeline's read semantics |
+| Materialized read model | Separately stored data updated from source or events | Can lag; requires watermarks/versions and reconciliation |
 
-Nếu người dùng vừa xác nhận thanh toán rồi đọc lại, một `OrderHeaderView` trên secondary chậm có thể vẫn thấy trạng thái cũ. Projection DTO không giải quyết read-your-writes. Cần chọn read preference/read concern/session phù hợp và kiểm tra mức version tối thiểu theo yêu cầu nghiệp vụ.
+If a user confirms a payment and immediately reads back, an `OrderHeaderView` hitting a lagging secondary may still show the old status. Projection DTOs do not solve read-your-writes. Configure suitable read preferences/read concerns/sessions and enforce minimum version checks when business rules require them.
 
-### 18.1. Phân trang và thay đổi dữ liệu
+### 18.1. Pagination and Concurrent Data Changes
 
-Khi ghi xảy ra giữa `Page`/`Slice` hoặc giữa hai `Window`, các kết quả có thể khác mốc thời gian. Những vấn đề điển hình:
+When writes happen between `Page`/`Slice` requests or between `Window` calls, results may span different timestamps. Typical symptoms:
 
-- Bản ghi mới xuất hiện trước ranh giới, gây dịch vị trí offset.
-- Bản ghi bị xóa, làm count giảm giữa các request.
-- Sort key thay đổi, khiến keyset có thể lặp hoặc bỏ sót.
-- Bộ lọc `status` thay đổi khi đơn chuyển từ PAID sang REFUNDED.
-- Cache hoặc secondary khác nhau ở mỗi lần gọi, tạo cảm giác danh sách đi lùi.
+- New records appear ahead of the boundary, shifting offsets.
+- Deleted records reduce total counts between requests.
+- Mutated sort keys cause keyset cursors to duplicate or miss records.
+- Filtered `status` changes when an order moves from PAID to REFUNDED.
+- Different caches or secondaries answer consecutive calls, making lists appear to jump backward.
 
-Nếu sản phẩm cần “chỉ xem luồng sống”, hiển thị trạng thái cập nhật và cho reset cursor có thể phù hợp. Nếu cần xuất báo cáo tài chính chính xác, phải thiết kế snapshot/read model theo một mốc xác định, không dựa vào hai trang HTTP độc lập.
+If the product wants a "live stream view", showing refreshed state with a cursor reset is appropriate. For exact financial exports, design a snapshot/read model pinned to a defined point in time instead of combining independent HTTP pages.
 
-### 18.2. Partial projection không được dùng để cập nhật entity
+### 18.2. Partial Projections Must Never Be Used to Update Entities
 
-Đọc thiếu field rồi `save` toàn bộ entity là rủi ro mất dữ liệu. Với các thao tác cập nhật trạng thái hoặc mảng, dùng `Update` có điều kiện về version, tenant, `arrayFilters` khi cần và kiểm tra matched/modified count.
+Reading a subset of fields and calling `save` on the full entity risks data loss. For status or array updates, use `Update` conditioned on version, tenant, and `arrayFilters` as needed, and check matched/modified counts.
 
-Nếu MongoDB timeout sau lệnh `updateFirst` hoặc commit transaction, kết quả có thể **chưa xác định**. Không trả `false` để khẳng định không ghi; nếu thao tác có side effect nghiệp vụ, cần operation ID/idempotency và đối soát trên nguồn có thẩm quyền.
+If MongoDB times out after `updateFirst` or transaction commit, the outcome may be **indeterminate**. Never return `false` asserting nothing was written; if the operation has business side effects, use operation IDs/idempotency and reconcile against the authoritative store.
 
-## 19. Thiết kế bảo mật và giới hạn đầu vào cho query động
+## 19. Security Design and Input Bounds for Dynamic Queries
 
-Cho người dùng tự chọn filter/sort hoặc projection thông qua API có thể cần thiết, nhưng phải có danh sách được phép:
+Letting users pick filters, sorts, or projections via an API may be needed, yet must strictly enforce allowlists:
 
 ```java
 import java.util.Set;
@@ -1305,23 +1304,23 @@ final class OrderQueryPolicy {
 }
 ```
 
-Trong ứng dụng thật cần whitelist cả hướng sort, filter fields, số lượng giá trị trong `$in`, khoảng ngày tối đa, số page, cardinality của group và mức phức tạp của aggregation. Đừng nhận một JSON pipeline do client đưa rồi chạy nguyên văn trên MongoDB dưới tài khoản service có quyền rộng.
+In real applications, allowlist sort directions, filter fields, `$in` element counts, maximum date spans, page numbers, group cardinality, and aggregation complexity. Never accept a client-supplied JSON pipeline and execute it verbatim against MongoDB under a broadly privileged service account.
 
-Những ràng buộc cần có:
+Essential safeguards:
 
-- `tenantId` lấy từ principal được xác thực; không tin vào query param hoặc token do client có thể sửa.
-- Không trả `customer.email`, `internalNotes` và fields nhạy cảm trong projection công khai.
-- Không cho sort/filter trên những field chưa được phép hoặc không có index trong API có tải lớn.
-- Giới hạn page size và offset depth; đặt deadline và timeout cho query.
-- Cursor có phiên bản, hạn dùng, chữ ký xác thực toàn vẹn và ràng buộc filter/tenant/sort.
-- Không ghi nguyên query chứa PII/secret vào log công khai hoặc metric labels có cardinality cao.
-- Kiểm tra quyền khi xem aggregated statistics; tổng hợp không có nghĩa không thể lộ thông tin qua các nhóm quá nhỏ.
+- Take `tenantId` from the authenticated principal; never trust editable query params or client tokens.
+- Never return `customer.email`, `internalNotes`, or sensitive fields in public projections.
+- Disallow sorting/filtering on unauthorized or unindexed fields in high-traffic APIs.
+- Bound page sizes and offset depths; enforce query deadlines and timeouts.
+- Version cursors, expire them, sign them for integrity, and bind them to filter/tenant/sort.
+- Avoid logging raw queries containing PII/secrets or emitting high-cardinality metric labels.
+- Enforce authorization on aggregated statistics; aggregation does not preclude leaking info through tiny groups.
 
-### 19.1. Truy vấn rỗng không phải lỗi database
+### 19.1. Empty Results Are Not Database Errors
 
-Khi một query không match document, repository có thể trả `Page.empty()`, `Slice` rỗng hoặc danh sách rỗng theo contract. Đó là kết quả **thành công nhưng không có dữ liệu**.
+When a query matches no documents, a repository returns `Page.empty()`, an empty `Slice`, or an empty list per contract. That is a **successful execution with no data**.
 
-Nếu MongoDB trả timeout, lỗi server selection, thiếu quyền, lỗi mapping BSON hoặc lỗi pipeline, **không** biến exception thành danh sách rỗng:
+If MongoDB returns a timeout, server selection error, authorization failure, BSON mapping error, or pipeline error, **never** convert the exception into an empty list:
 
 ```java
 // Anti-pattern:
@@ -1330,44 +1329,44 @@ try {
         tenantId, status, pageable
     );
 } catch (Exception ex) {
-    return Page.empty(pageable); // Che lỗi thực sự.
+    return Page.empty(pageable); // Masks real failure.
 }
 ```
 
-Spring Data cung cấp exception translation ở tầng dữ liệu, nhưng adapter/service vẫn cần phân loại những lỗi có thể retry, lỗi đầu vào, lỗi schema và lỗi hạ tầng, với deadline và circuit breaker phù hợp. Không retry vô hạn aggregation quét lớn chỉ vì một lỗi tạm thời.
+Spring Data translates data-layer exceptions, yet adapters/services still need to distinguish retryable faults, invalid input, schema errors, and infrastructure failures with proper deadlines and circuit breakers. Never infinitely retry massive scan aggregations on transient failures.
 
-## 20. Kiểm thử ba lớp: projection, aggregation và pagination
+## 20. Testing Across Three Layers: Projection, Aggregation, and Pagination
 
-Unit test đơn lẻ dễ bỏ qua khác biệt giữa query ở Java và pipeline MongoDB thực tế. Nên có **integration test** với MongoDB thử nghiệm, dữ liệu có trường lồng nhau, mảng, kiểu số và nhiều tenant.
+Unit tests alone easily miss discrepancies between Java queries and real MongoDB pipelines. Run **integration tests** against a test MongoDB with nested fields, arrays, numeric types, and multiple tenants.
 
-### 20.1. Ma trận test chức năng
+### 20.1. Functional Test Matrix
 
-| ID | Dữ liệu/điều kiện | Kết quả cần kiểm tra |
+| ID | Data / Condition | Assertion Required |
 | --- | --- | --- |
-| P1 | Order chứa email/ghi chú nội bộ | Public projection không trả những fields không cho phép |
-| P2 | Closed interface projection | Getter khớp field mong muốn, có ID và sort key |
-| P3 | DTO record projection | Constructor mapping đúng BSON Date, Decimal128 và null policy |
-| P4 | Open projection SpEL | Giá trị label đúng; không giả định được push xuống server |
-| P5 | Dynamic projection | Chỉ type được server cho phép; tenant filter không bị bỏ qua |
-| A1 | Group theo status trong một tenant | `orderCount` đúng đơn vị đơn hàng |
-| A2 | Group doanh thu khi có hai loại tiền tệ | Không cộng VND và USD trực tiếp |
-| A3 | `$unwind` một đơn có nhiều dòng cùng SKU | Số lượng dòng/tổng theo SKU đúng, không đếm nhầm số đơn |
-| A4 | `$elemMatch` cùng SKU + quantity | Không match hai điều kiện trên hai dòng khác nhau |
-| A5 | `$filter` trong aggregation | Trả tất cả dòng match, không chỉ dòng đầu |
-| A6 | `@Aggregation` và `Pageable` | Phân trang **sau group**, sort theo output field và không dùng Page return |
-| A7 | Group + `$facet` có count | `totalGroups` là số nhóm, không phải số document gốc |
-| PG1 | `Page` trang 0 và 1 | Trang đúng 0-based, total/count đúng filter tenant |
-| PG2 | `Slice` cuối danh sách | `hasNext` false, không yêu cầu totalElements |
-| PG3 | Hai đơn trùng `createdAt` | ID phá hòa, không mất phần tử qua keyset |
-| PG4 | Keyset projection thiếu sort field | Test phát hiện lỗi extraction hoặc thiết kế không hợp lệ |
-| PG5 | Sort key null/missing | Có chính sách migration/loại dữ liệu, không cho cursor sai |
-| PG6 | Cursor đổi filter hoặc tenant | Bị từ chối, không truy cập chéo tenant |
-| PG7 | Chèn/xóa giữa hai trang | Hành vi đúng theo chính sách live list, không hứa snapshot giả |
-| E1 | Query timeout/mapper error | Không trả trang rỗng như thành công |
-| E2 | Đọc partial entity rồi update | Không được mất các field không được tải |
-| I1 | `explain` với index ghép và dữ liệu lớn | Đo keys/docs examined, sort và latency |
+| P1 | Order with email/internal notes | Public projection omits disallowed fields |
+| P2 | Closed interface projection | Getters match expected fields, including ID and sort keys |
+| P3 | DTO record projection | Constructor maps BSON Date, Decimal128, and null policy |
+| P4 | SpEL open projection | Label values accurate; not assumed pushed down to server |
+| P5 | Dynamic projection | Only server-allowed types; tenant filter enforced |
+| A1 | Group by status within one tenant | `orderCount` counts orders accurately |
+| A2 | Group revenue with two currencies | Does not add VND and USD directly |
+| A3 | `$unwind` order with multiple lines of same SKU | Line quantities/totals by SKU accurate; order count not inflated |
+| A4 | `$elemMatch` SKU + quantity | Does not match conditions split across two lines |
+| A5 | `$filter` in aggregation | Returns all matching lines, not only the first |
+| A6 | `@Aggregation` and `Pageable` | Paginates **post-group**, sorts on output fields, no Page return |
+| A7 | Group + `$facet` with count | `totalGroups` counts groups, not raw documents |
+| PG1 | `Page` page 0 and 1 | 0-based paging accurate, total/count scoped to tenant |
+| PG2 | `Slice` at end of list | `hasNext` false, no totalElements required |
+| PG3 | Two orders sharing `createdAt` | ID tie-breaker prevents lost items during keyset scroll |
+| PG4 | Keyset projection missing sort field | Test catches extraction failure or invalid design |
+| PG5 | Null/missing sort key | Migration/exclusion policy handles without breaking cursor |
+| PG6 | Cursor with altered filter or tenant | Rejected, no cross-tenant access |
+| PG7 | Insert/delete between pages | Matches live-list policy, does not claim false snapshot |
+| E1 | Query timeout/mapper error | Never returns empty page as success |
+| E2 | Read partial entity then update | Does not erase unloaded fields |
+| I1 | `explain` with compound index and large dataset | Inspect keys/docs examined, sort stages, and latency |
 
-### 20.2. Dữ liệu tối thiểu để test keyset
+### 20.2. Minimal Dataset for Testing Keyset Pagination
 
 ```text
 tenant SHOP-A, status PAID:
@@ -1383,90 +1382,90 @@ Window size = 2:
   Window 3: ORD-001
 ```
 
-Nếu cursor chỉ giữ `lastCreatedAt=10:04` rồi yêu cầu `createdAt < 10:04`, `ORD-003` sẽ bị bỏ qua. Cách keyset của framework cần có ID để phá hòa; nếu tự triển khai seek query, phải dùng điều kiện trên **cặp khóa**.
+If a cursor stored only `lastCreatedAt=10:04` and filtered `createdAt < 10:04`, `ORD-003` would be skipped. Framework keyset relies on ID tie-breaking; custom seek queries must express conditions over the **composite key pair**.
 
-### 20.3. Kiểm thử integration thay vì mock tất cả
+### 20.3. Integration Testing Instead of Mocking Everything
 
-Mock `MongoTemplate.aggregate(...)` có thể kiểm tra service gọi đúng method, nhưng không chứng minh:
+Mocking `MongoTemplate.aggregate(...)` checks which method the service called, yet cannot verify:
 
-- Pipeline stage order đúng khi chạy trên MongoDB.
-- `@Aggregation` bind đúng tham số.
-- DTO projection map đúng `_id`/alias/Decimal128.
-- `$unwind` xử lý mảng rỗng như kỳ vọng.
-- Compound multikey index có thể được tạo với schema thực.
-- Sort và keyset không bỏ sót khi timestamp trùng.
+- Whether pipeline stages are ordered properly on MongoDB.
+- Whether `@Aggregation` binds parameters accurately.
+- Whether DTO projections map `_id`/aliases/Decimal128 properly.
+- Whether `$unwind` handles empty arrays as expected.
+- Whether compound multikey indexes can be created with the real schema.
+- Whether sorting and keyset pagination avoid skipping tied timestamps.
 
-Nên chạy trên MongoDB thử nghiệm có phiên bản tương thích deployment, dùng `@DataMongoTest` nếu ứng dụng Spring Boot và cấu hình môi trường phù hợp, hoặc integration test container/instance được phép. Không gắn test vào database production. Với benchmark, số liệu cần đủ đại diện; test vài document chỉ kiểm tra tính đúng, không chứng minh hiệu năng production.
+Run against a test MongoDB matching the deployment version—using `@DataMongoTest` in Spring Boot where configured, or approved test containers/instances. Never point tests at production databases. For benchmarks, use representative volumes; small-dataset tests verify correctness, not production performance.
 
-## 21. Một kế hoạch triển khai tối ưu có kiểm soát
+## 21. A Controlled Optimization Rollout Plan
 
-Có thể làm tuần tự, tránh tối ưu mù:
+Proceed step-by-step instead of blindly optimizing:
 
-1. **Chốt hợp đồng API**: màn hình cần dữ liệu nào, có cần tổng số không, sắp xếp theo field nào, dữ liệu có thể cũ bao lâu.
-2. **Xác định schema, kiểu BSON và trường nhạy cảm**: entity mapping, alias, null/missing.
-3. **Chọn read projection**: closed interface/DTO cho danh sách; tránh entity đầy đủ nếu không dùng.
-4. **Xác định nhu cầu aggregation**: tổng/nhóm/biến đổi mảng có cần không; chọn đúng đơn vị kết quả.
-5. **Chọn phân trang**: Page khi cần total, Slice cho trang không sâu, Window keyset cho duyệt sâu theo sort ổn định.
-6. **Thiết kế index ứng viên**: filter equality → range/sort → các field array, kiểm tra hạn chế multikey.
-7. **Xem query plan và đo tải**: explain, keys/docs examined, p95/p99 và count cost.
-8. **Bảo vệ đầu vào**: tenant từ principal, whitelist filter/sort, limit/offset/deadline và cursor.
-9. **Kiểm thử tính đúng**: hai dòng mảng khác nhau, tiền theo currency, timestamp trùng, sort key null, schema cũ.
-10. **Kiểm thử vận hành**: replication lag, timeout, ghi đồng thời, thay đổi dữ liệu giữa trang và phục hồi lỗi.
+1. **Lock down the API contract**: what data does the screen need, is total count required, which fields sort, how stale can data be.
+2. **Define schema, BSON types, and sensitive fields**: entity mapping, aliases, null/missing policies.
+3. **Choose read projections**: closed interfaces/DTOs for lists; avoid full entities when unneeded.
+4. **Assess aggregation needs**: are sums/groups/array transforms needed; verify output unit.
+5. **Choose pagination**: Page when total is essential, Slice for shallow pages, keyset Window for deep stable traversal.
+6. **Design candidate indexes**: equality filters → range/sort → array fields, checking multikey constraints.
+7. **Inspect query plans and measure load**: explain, keys/docs examined, p95/p99, count costs.
+8. **Harden inputs**: tenant from principal, filter/sort allowlists, limit/offset/deadline caps, signed cursors.
+9. **Test correctness**: multi-line arrays, multi-currency sums, tied timestamps, null sort keys, legacy schemas.
+10. **Test operations**: replication lag, timeouts, concurrent writes, mid-pagination mutations, error recovery.
 
-Điều kiện kết thúc không phải “đã dùng đủ ba API `projection`, `aggregation`, `pagination`”, mà là **query trả đúng nghĩa với chi phí phù hợp SLO và có thể kiểm chứng**.
+The exit criterion is not "used all three APIs `projection`, `aggregation`, `pagination`", but **"queries return accurate results within SLOs and are verifiable"**.
 
-## 22. Bài thực hành: từ màn hình đơn hàng đến dashboard theo tenant
+## 22. Practical Exercise: From Order List Screen to Per-Tenant Dashboard
 
-Một hệ thống quản lý đơn có:
+An order management system has:
 
-- Collection `orders` với `tenantId`, `customer`, `items`, `createdAt`, `status`, `totalAmount`, `currency`, `version`.
-- Một trang danh sách cho nhân viên, infinite scroll mặc định, mỗi lần 20 đơn mới nhất.
-- Một trang quản trị cần lọc trạng thái và xem tổng số đơn, có thể nhảy trang số.
-- Một dashboard cần thống kê số đơn và tổng tiền theo trạng thái, loại tiền.
-- Một màn hình kho cần tìm những đơn có **một dòng** SKU `BOOK-02` số lượng từ 3 trở lên.
-- Một công việc batch duyệt một lượng lớn đơn theo ngày tạo để đối soát.
+- Collection `orders` with `tenantId`, `customer`, `items`, `createdAt`, `status`, `totalAmount`, `currency`, `version`.
+- A staff list page with infinite scroll by default, 20 newest orders per load.
+- An admin page filtering by status, showing total order count, and jumping to specific page numbers.
+- A dashboard summarizing order counts and total revenue by status and currency.
+- A warehouse screen finding orders with **a single line** of SKU `BOOK-02` having quantity 3 or higher.
+- A batch job scanning large numbers of orders by creation date for reconciliation.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thiết kế `OrderDocument` với kiểu BSON/Java và mapping hợp lệ; nêu cách đọc Decimal128, Instant và trường thiếu.
-2. Viết closed projection `OrderHeaderView` hoặc record `OrderListRow` chỉ chứa những trường thật sự cần.
-3. Chỉ ra vì sao open projection với SpEL không phải giải pháp tính tổng doanh thu tại database.
-4. Tạo repository `Page<OrderHeaderView>` và `Slice<OrderHeaderView>` ở các interface riêng; giải thích count cost.
-5. Tạo `Window<OrderHeaderView>` dùng keyset và sort theo `createdAt`, ID; xác định cách bảo vệ cursor ngoài HTTP API.
-6. Viết `MongoTemplate` aggregation `match → group(status,currency) → project → sort`; đối chiếu kết quả bằng MongoDB Shell.
-7. Viết `@Aggregation` trả kết quả nhóm đơn giản; giải thích giới hạn khi cần `Page<T>` và khi `Pageable` được thêm vào pipeline.
-8. Viết một truy vấn có `$elemMatch` cho SKU/quantity cùng phần tử; dùng `$filter` nếu API cần toàn bộ dòng match.
-9. Đề xuất ít nhất hai chỉ mục, kiểm tra ràng buộc multikey, dùng `explain("executionStats")` để so sánh.
-10. Lập 10 test case về tenant isolation, currency, mảng hai dòng, tổng nhóm, timestamp trùng, count, null sort key, query timeout và data drift.
+1. Design `OrderDocument` with Java/BSON types and valid mapping; document how Decimal128, Instant, and missing fields are read.
+2. Write closed projection `OrderHeaderView` or record `OrderListRow` containing only strictly needed fields.
+3. Explain why an open projection with SpEL is not a solution for computing revenue totals in the database.
+4. Create `Page<OrderHeaderView>` and `Slice<OrderHeaderView>` repositories in separate interfaces; explain count cost.
+5. Create `Window<OrderHeaderView>` using keyset scrolling sorted by `createdAt`, ID; specify how to protect the cursor over HTTP APIs.
+6. Write a `MongoTemplate` aggregation `match → group(status,currency) → project → sort`; verify results via MongoDB Shell.
+7. Write an `@Aggregation` returning simple group results; explain limits around `Page<T>` and `Pageable` placement.
+8. Write a query using `$elemMatch` for same-element SKU/quantity; use `$filter` if the API needs all matching lines.
+9. Propose at least two indexes, check multikey constraints, and compare using `explain("executionStats")`.
+10. Design 10 test cases covering tenant isolation, currency, two-line arrays, group totals, tied timestamps, counts, null sort keys, query timeouts, and data drift.
 
-**Tiêu chí đạt:** giải pháp phải tách đúng **hình dạng dữ liệu** (projection), **phép tính trên dữ liệu** (aggregation) và **chiến lược duyệt kết quả** (pagination). Các phép tổng/đếm phải đúng đơn vị sau `$group`; cursor phải dựa vào sort không null, có ID phá hòa và được bảo vệ khỏi sửa/đổi tenant.
+**Passing criteria:** the solution cleanly separates **data shape** (projection), **data computation** (aggregation), and **traversal strategy** (pagination). Sums/counts must match post-`$group` units; cursors must rely on non-null sort keys with ID tie-breaking and protection against tampering or tenant switching.
 
-## 23. Checklist và tài liệu tham khảo
+## 23. Checklist and References
 
-Trước khi phát hành một API Spring Data MongoDB:
+Before releasing a Spring Data MongoDB API:
 
-1. **Đơn vị kết quả đúng:** document, dòng mảng, nhóm thống kê hay read model?
-2. **Projection tối thiểu:** không trả email/ghi chú nội bộ khi UI không cần; không dùng partial entity để `save`.
-3. **Đúng loại projection:** closed interface/DTO/dynamic hay open SpEL, hiểu chi phí mapping.
-4. **Aggregation có thứ tự stage đúng:** không `$limit` trước `$group` nếu cần tổng toàn bộ tập.
-5. **Đếm đúng thứ được phân trang:** số order khác số group hoặc số line sau unwind.
-6. **Chọn Page/Slice/Window có lý do:** total thật sự cần mới dùng Page; offset sâu cần được đo.
-7. **Sort toàn phần và keyset an toàn:** sort key không null, ID được trả trong projection, filter không đổi.
-8. **Index hỗ trợ truy vấn:** filter/sort, compound multikey, không mắc parallel arrays.
-9. **Có explain và benchmark:** số docs/keys examined, chi phí count và aggregation, p95/p99.
-10. **Scope/tenant hợp lệ:** query và token không cho phép truy cập ngoài quyền.
-11. **Tính nhất quán được công bố:** dữ liệu thay đổi giữa trang có gây lặp/bỏ sót không, có cần snapshot?
-12. **Error handling không che lỗi:** trang rỗng khác timeout, lỗi mapping BSON và lỗi pipeline.
-13. **Integration test chạy trên MongoDB thật của môi trường test:** query, alias, Decimal128, array và index.
-14. **Giới hạn tài nguyên:** page size, offset sâu, deadline, memory/disk aggregation, kết quả mảng lớn và response size.
+1. **Right result unit:** document, array line, summary group, or read model?
+2. **Minimal projection:** omit email/internal notes when UI doesn't need them; never `save` partial entities.
+3. **Right projection type:** closed interface/DTO/dynamic vs. open SpEL, understanding mapping costs.
+4. **Proper aggregation stage order:** never `$limit` before `$group` when summarizing the whole set.
+5. **Count matches paginated unit:** order count differs from group count or post-unwind line count.
+6. **Justified Page/Slice/Window choice:** use Page only when total is truly needed; measure deep offsets.
+7. **Complete sort and safe keyset:** non-null sort keys, ID included in projection, invariant filters.
+8. **Indexes support queries:** filter/sort, compound multikey, no parallel-array violations.
+9. **Verified with explain and benchmarks:** docs/keys examined, count and aggregation costs, p95/p99.
+10. **Valid tenant/scope:** queries and tokens cannot access unauthorized data.
+11. **Consistency documented:** can mid-pagination writes cause duplicates/skips; is a snapshot required?
+12. **Error handling never masks failures:** empty pages differ from timeouts, BSON mapping errors, and pipeline errors.
+13. **Integration tests run on real test MongoDB:** queries, aliases, Decimal128, arrays, and indexes.
+14. **Resource caps:** page size, deep offsets, deadlines, aggregation memory/disk, large arrays, response size.
 
-Tài liệu chính thức nên tra theo phiên bản đang sử dụng:
+Official documentation to consult per your active version:
 
-- [Spring Data MongoDB — Repository Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html): repository query, aggregation, scrolling, fluent queries.
-- [Spring Data — Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html): interface, DTO/record, dynamic và open projections.
-- [Spring Data MongoDB — Aggregation Framework](https://docs.spring.io/spring-data/mongodb/reference/mongodb/aggregation-framework.html): `Aggregation`, `MongoTemplate`, typed mapping và stages.
-- [Spring Data — Query Methods Details](https://docs.spring.io/spring-data/mongodb/reference/repositories/query-methods-details.html): `Page`, `Slice`, `Window`, `Pageable` và giới hạn pagination.
-- [MongoDB — Aggregation Pipeline](https://www.mongodb.com/docs/manual/core/aggregation-pipeline/): stages và hành vi ở database.
-- [MongoDB — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/): plan và thống kê thực thi.
+- [Spring Data MongoDB — Repository Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html): repository queries, aggregation, scrolling, fluent queries.
+- [Spring Data — Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html): interface, DTO/record, dynamic, and open projections.
+- [Spring Data MongoDB — Aggregation Framework](https://docs.spring.io/spring-data/mongodb/reference/mongodb/aggregation-framework.html): `Aggregation`, `MongoTemplate`, typed mapping, and stages.
+- [Spring Data — Query Methods Details](https://docs.spring.io/spring-data/mongodb/reference/repositories/query-methods-details.html): `Page`, `Slice`, `Window`, `Pageable`, and pagination limits.
+- [MongoDB — Aggregation Pipeline](https://www.mongodb.com/docs/manual/core/aggregation-pipeline/): stages and database behavior.
+- [MongoDB — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/): execution plans and statistics.
 
-**Kết luận:** `Projection` giúp trả đúng những trường cần thiết; `aggregation` giải quyết biến đổi và tính toán theo đúng đơn vị dữ liệu; còn `Page`, `Slice` và `Window` cho phép chọn cách duyệt theo yêu cầu UX và đặc tính của MongoDB. Một thiết kế Spring Data MongoDB tốt không chọn API vì tiện nhất, mà dựa trên **ngữ nghĩa query, chỉ mục, chi phí count/skip, độ ổn định của sort và khả năng kiểm thử khi dữ liệu thay đổi**.
+**Conclusion:** `Projection` returns only needed fields; `aggregation` transforms and computes on the right data unit; and `Page`, `Slice`, and `Window` let you choose traversal strategies aligned with UX needs and MongoDB behavior. Good Spring Data MongoDB design does not pick the most convenient API, but relies on **query semantics, indexes, count/skip costs, sort stability, and testability under concurrent mutations**.

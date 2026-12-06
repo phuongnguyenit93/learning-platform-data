@@ -1,28 +1,28 @@
-# Metadata xác thực, truy vết và thông tin ngữ cảnh
+# Authentication, Tracing, and Contextual Metadata
 
-Trong một ứng dụng RSocket, payload mang dữ liệu của thao tác, còn metadata mang thông tin mô tả cách thao tác đó cần được xử lý. Metadata có thể cho biết ai đang gọi, request thuộc tenant nào, cần áp dụng chính sách bảo mật nào hoặc phải nối vào trace nào. Nhờ vậy, cùng một payload nghiệp vụ có thể đi qua nhiều lớp hạ tầng mà không phải nhồi các thông tin vận hành vào cấu trúc dữ liệu của domain.
+In an RSocket application, the payload carries the operation's data, while metadata carries information describing how that operation should be processed. Metadata can indicate who is calling, which tenant the request belongs to, which security policy applies, or which trace the request should join. This allows the same business payload to pass through multiple infrastructure layers without stuffing operational fields into domain data structures.
 
-Metadata chỉ hữu ích khi hai phía thống nhất cách mã hóa, MIME type và ý nghĩa của từng trường. Một chuỗi mang tên người dùng không tự trở thành bằng chứng xác thực; một trace ID không tự tạo ra distributed tracing; và một tenant ID do client gửi không tự chứng minh client được quyền truy cập tenant đó. Bài này trình bày cách thiết kế metadata cho xác thực, truy vết và ngữ cảnh trong RSocket, với ví dụ Java và Spring Boot.
+Metadata is only useful when both sides agree on the encoding, MIME type, and meaning of each field. A string carrying a username does not automatically become proof of authentication; a trace ID does not automatically create distributed tracing; and a client-sent tenant ID does not automatically prove the client has permission to access that tenant. This lesson explains how to design metadata for authentication, tracing, and context in RSocket, with Java and Spring Boot examples.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt data và metadata trong một RSocket payload, cũng như metadata lúc thiết lập kết nối và metadata theo từng request.
-- Giải thích vai trò của MIME type và composite metadata.
-- Truyền thông tin xác thực và dùng danh tính đã được server xác minh để phân quyền.
-- Mang trace context và correlation ID qua các request-response, request-stream và request-channel.
-- Chọn thông tin ngữ cảnh phù hợp để đặt trong metadata, đồng thời giới hạn kích thước và bảo vệ dữ liệu.
-- Tổ chức metadata extractor và handler trong Spring RSocket.
+- Distinguish data from metadata in an RSocket payload, as well as connection-setup metadata from per-request metadata.
+- Explain the role of MIME types and composite metadata.
+- Transmit authentication credentials and use a server-verified identity for authorization.
+- Propagate trace context and correlation IDs across request-response, request-stream, and request-channel interactions.
+- Select appropriate contextual information for metadata while limiting size and protecting data.
+- Organize metadata extractors and handlers in Spring RSocket.
 
-## 1. Data và metadata trong RSocket
+## 1. Data and Metadata in RSocket
 
-Một RSocket payload có hai phần độc lập:
+An RSocket payload has two independent parts:
 
-- **Data** chứa nội dung nghiệp vụ mà handler cần xử lý, ví dụ lệnh tạo đơn hàng, truy vấn giá hoặc một bản ghi cảm biến.
-- **Metadata** chứa thông tin đi kèm để định tuyến, xác thực, truy vết hoặc áp dụng ngữ cảnh xử lý.
+- **Data** contains the business content that the handler needs to process, such as an order-creation command, a price query, or a sensor reading.
+- **Metadata** contains accompanying information for routing, authentication, tracing, or applying processing context.
 
-Ví dụ, khi tìm đơn hàng, data có thể chỉ chứa mã đơn:
+For example, when looking up an order, data might contain only the order ID:
 
 ~~~json
 {
@@ -30,57 +30,57 @@ Ví dụ, khi tìm đơn hàng, data có thể chỉ chứa mã đơn:
 }
 ~~~
 
-Metadata của cùng request có thể chứa route, thông tin tenant và trace context. Nhờ vậy, cấu trúc OrderQuery không cần chứa token truy cập, trace ID hay locale chỉ để phục vụ hạ tầng.
+The metadata for the same request can carry the route, tenant info, and trace context. Thus, the OrderQuery structure does not need to hold access tokens, trace IDs, or locales solely for infrastructure purposes.
 
-Metadata không thay thế data. Nếu một giá trị là một phần của nghiệp vụ, cần được lưu, kiểm tra hoặc hiển thị như dữ liệu domain, hãy đặt nó trong data. Nếu giá trị chỉ hướng dẫn cách request được xác thực, theo dõi hoặc xử lý ở nhiều tầng, metadata thường phù hợp hơn.
+Metadata does not replace data. If a value is part of the business domain and needs to be stored, validated, or displayed as domain data, place it in data. If the value only guides how the request is authenticated, traced, or handled across layers, metadata is usually a better fit.
 
-### 1.1. Metadata ở cấp kết nối và cấp request
+### 1.1. Connection-Level vs. Request-Level Metadata
 
-RSocket có thể mang metadata trong hai phạm vi:
+RSocket can carry metadata in two scopes:
 
-| Phạm vi | Thời điểm truyền | Ví dụ | Vòng đời |
+| Scope | When Transmitted | Examples | Lifecycle |
 |---|---|---|---|
-| Setup metadata | Khi client thiết lập RSocket connection | Thông tin xác thực ban đầu, khả năng hoặc ngữ cảnh kết nối | Gắn với kết nối cho đến khi kết nối kết thúc |
-| Request metadata | Trong payload của một interaction | Route, trace context, tenant context, request ID | Gắn với request hoặc message mang metadata đó |
+| Setup metadata | When client establishes an RSocket connection | Initial authentication credentials, capabilities, or connection context | Tied to the connection until the connection closes |
+| Request metadata | Inside an interaction's payload | Route, trace context, tenant context, request ID | Tied to the request or message carrying that metadata |
 
-Setup metadata hữu ích khi một kết nối đại diện cho một client hoặc một phiên đã xác thực. Request metadata phù hợp với dữ liệu thay đổi theo từng thao tác, chẳng hạn trace context, deadline hoặc khóa idempotency.
+Setup metadata is useful when a connection represents a single authenticated client or session. Request metadata suits data that varies per operation, such as trace context, deadlines, or idempotency keys.
 
-Một kết nối RSocket có thể tồn tại lâu hơn một request. Vì vậy, không nên giả định mọi thông tin ở setup đều còn đúng trong toàn bộ vòng đời kết nối. Token có thể hết hạn hoặc bị thu hồi, người dùng có thể đổi tenant đang thao tác, và mỗi request có thể thuộc một trace khác nhau. Hệ thống cần xác định rõ thông tin nào là thuộc tính của kết nối và thông tin nào phải được kiểm tra lại ở từng request.
+An RSocket connection can outlive a single request. Therefore, do not assume all setup information remains valid for the entire connection lifetime. Tokens can expire or be revoked, users can switch active tenants, and each request can belong to a different trace. The system must clearly define which information is a connection property and which must be re-validated on every request.
 
-### 1.2. MIME type mô tả metadata
+### 1.2. MIME Types Describing Metadata
 
-RSocket sử dụng MIME type để cho bên nhận biết cách diễn giải metadata. Một số MIME type được dùng phổ biến:
+RSocket uses MIME types to tell the receiver how to interpret metadata. Commonly used MIME types include:
 
-| MIME type | Mục đích |
+| MIME Type | Purpose |
 |---|---|
-| **message/x.rsocket.composite-metadata.v0** | Đóng gói nhiều metadata entry trong một metadata section |
-| **message/x.rsocket.routing.v0** | Thông tin route để chọn handler |
-| **message/x.rsocket.authentication.v0** | Nhóm metadata xác thực |
-| **message/x.rsocket.authentication.simple.v0** | Thông tin xác thực dạng username/password |
+| **message/x.rsocket.composite-metadata.v0** | Wraps multiple metadata entries in one metadata section |
+| **message/x.rsocket.routing.v0** | Route information for selecting a handler |
+| **message/x.rsocket.authentication.v0** | Authentication metadata category |
+| **message/x.rsocket.authentication.simple.v0** | Username/password authentication credentials |
 | **message/x.rsocket.authentication.bearer.v0** | Bearer token |
-| **message/x.rsocket.tracing-zipkin.v0** | Metadata tracing theo định dạng Zipkin của RSocket |
+| **message/x.rsocket.tracing-zipkin.v0** | RSocket tracing metadata in Zipkin format |
 
-Tên MIME type và định dạng nội dung phải khớp với thư viện hoặc extension mà hai phía sử dụng. Không nên tự tạo một MIME type trùng với loại đã được chuẩn hóa.
+MIME type names and content formats must match the libraries or extensions used by both sides. Do not invent a custom MIME type that collides with a standardized one.
 
-Nếu cần mang nhiều loại metadata trong cùng một payload, client và server thường chọn composite metadata làm metadata MIME type của kết nối. Mỗi entry bên trong composite metadata lại có MIME type riêng để xác định cách giải mã. Ví dụ, một payload có thể chứa routing metadata, authentication metadata và metadata ngữ cảnh do ứng dụng định nghĩa.
+When multiple types of metadata must travel in the same payload, client and server typically select composite metadata as the connection's metadata MIME type. Each entry inside composite metadata then has its own MIME type specifying how to decode it. For example, one payload can hold routing metadata, authentication metadata, and application-defined contextual metadata.
 
-Composite metadata là một định dạng nhị phân có cấu trúc, không phải một chuỗi JSON tùy ý. Hãy dùng codec hoặc API metadata của RSocket/Spring để tạo và đọc entry; tránh tự nối chuỗi hoặc tự cắt byte theo giả định riêng.
+Composite metadata is a structured binary format, not an arbitrary JSON string. Use RSocket/Spring metadata codecs or APIs to construct and read entries; avoid concatenating strings or slicing bytes based on ad-hoc assumptions.
 
-## 2. Metadata xác thực và danh tính
+## 2. Authentication and Identity Metadata
 
-Xác thực trả lời câu hỏi **ai đang gọi**. Phân quyền trả lời câu hỏi **người gọi đó được phép làm gì**. Hai bước có liên quan nhưng không thể thay thế cho nhau.
+Authentication answers **who is calling**. Authorization answers **what that caller is allowed to do**. The two steps are related, but neither replaces the other.
 
-### 2.1. Truyền thông tin xác thực
+### 2.1. Transmitting Authentication Credentials
 
-Client có thể gửi thông tin xác thực bằng metadata theo định dạng mà server hỗ trợ. Với bearer token, RSocket định nghĩa MIME type:
+The client can send authentication info using metadata in a format supported by the server. For bearer tokens, RSocket defines the MIME type:
 
 ~~~text
 message/x.rsocket.authentication.bearer.v0
 ~~~
 
-Token có thể được gửi trong setup metadata để xác thực kết nối hoặc trong request metadata nếu cơ chế bảo mật và vòng đời token yêu cầu xác thực theo từng thao tác. Server phải xác minh chữ ký hoặc tra cứu token theo cơ chế đã chọn, kiểm tra thời hạn, issuer, audience và các điều kiện liên quan trước khi tạo danh tính đã xác thực.
+A token can be sent in setup metadata to authenticate the connection, or in request metadata if the security mechanism and token lifecycle require per-operation authentication. The server must verify the signature or look up the token according to the chosen mechanism, checking expiration, issuer, audience, and related conditions before constructing an authenticated identity.
 
-Ví dụ dùng Spring RSocket requester với bearer metadata ở thời điểm kết nối:
+Example using a Spring RSocket requester with bearer metadata at connection time:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -100,9 +100,9 @@ RSocketRequester requester = RSocketRequester.builder()
         .block();
 ~~~
 
-Ví dụ này minh họa cách gửi token trong setup metadata. Ứng dụng cần cấu hình Spring Security RSocket ở phía server và cung cấp cơ chế xác minh token phù hợp. Nếu token được làm mới trong khi connection vẫn mở, hãy xác định cách cập nhật danh tính hoặc thiết lập lại kết nối; không mặc định rằng token mới trong bộ nhớ client sẽ tự thay thế token đã gửi ở setup.
+This example illustrates sending a token in setup metadata. The application must configure Spring Security RSocket on the server side and supply an appropriate token verification mechanism. If a token is refreshed while the connection remains open, define how identity is updated or how the connection is re-established; never assume a new token in client memory automatically replaces the token sent at setup.
 
-Nếu xác thực theo từng request, có thể đính kèm metadata trong request:
+If authenticating per request, metadata can be attached to the request:
 
 ~~~java
 MimeType bearerMimeType =
@@ -117,13 +117,13 @@ Mono<Order> result = requester.route("orders.find")
         .retrieveMono(Order.class);
 ~~~
 
-Việc có được phép gửi bearer metadata theo từng request hay không phụ thuộc vào security interceptor và cấu hình của server. Chỉ chọn một mô hình rõ ràng: xác thực gắn với connection, xác thực từng request, hoặc kết hợp cả hai với quy tắc ưu tiên và thời hạn cụ thể.
+Whether sending bearer metadata per request is permitted depends on the server's security interceptors and configuration. Choose one explicit model: connection-bound authentication, per-request authentication, or a combination with clear precedence and expiration rules.
 
-### 2.2. Xác minh và phân quyền ở phía server
+### 2.2. Server-Side Verification and Authorization
 
-Server không được coi dữ liệu do client tự khai là danh tính đã xác minh. Ví dụ, các trường **userId**, **role** hoặc **isAdmin** trong metadata tùy chỉnh không thể được dùng trực tiếp để cấp quyền. Kẻ gọi có thể sửa chúng trước khi gửi request.
+The server must never treat self-declared client data as a verified identity. For instance, fields like **userId**, **role**, or **isAdmin** in custom metadata cannot be used directly to grant permissions. A caller can modify them before sending the request.
 
-Với Spring Security RSocket, cấu hình security interceptor để xác thực metadata và áp dụng quy tắc cho route:
+With Spring Security RSocket, configure a security interceptor to authenticate metadata and enforce route rules:
 
 ~~~java
 import org.springframework.security.config.Customizer;
@@ -143,9 +143,9 @@ PayloadSocketAcceptorInterceptor rsocketSecurity(
 }
 ~~~
 
-Ví dụ trên chọn JWT và giả định ứng dụng đã cấu hình reactive JWT decoder. Nếu dùng username/password hoặc authentication manager riêng, thay phần cấu hình JWT bằng cơ chế xác thực tương ứng. Chỉ thêm quy tắc authorization là chưa đủ nếu chưa có thành phần xác minh credential và tạo Authentication.
+The example above selects JWT and assumes the application has configured a reactive JWT decoder. If using username/password or a custom authentication manager, replace the JWT configuration with the corresponding authentication mechanism. Adding authorization rules alone is insufficient without a component that validates credentials and creates an Authentication.
 
-Sau khi security layer xác thực thành công, handler có thể nhận Principal:
+Once the security layer authenticates successfully, the handler can receive the Principal:
 
 ~~~java
 @Controller
@@ -170,34 +170,34 @@ public class OrderController {
 }
 ~~~
 
-Service dùng danh tính do security layer cung cấp để kiểm tra quyền truy cập đơn hàng. Không lấy **userId** từ metadata tự khai để thay thế **principal.getName()**.
+The service uses the identity provided by the security layer to check access permissions for the order. Never take **userId** from self-declared metadata as a substitute for **principal.getName()**.
 
-### 2.3. Tenant context không phải bằng chứng phân quyền
+### 2.3. Tenant Context Is Not Proof of Authorization
 
-Một request có thể cần tenant ID để chọn schema, database hoặc phạm vi dữ liệu. Client có thể gửi tenant đang muốn thao tác, nhưng server phải xác minh người dùng đã đăng nhập có quyền truy cập tenant đó.
+A request may require a tenant ID to choose a schema, database, or data scope. A client can send the tenant it intends to operate on, but the server must verify that the logged-in user is permitted to access that tenant.
 
-Luồng kiểm tra nên có dạng:
+The verification flow should look like this:
 
-1. Xác thực credential và tạo Principal.
-2. Đọc tenant context từ metadata của request.
-3. Kiểm tra Principal có quyền sử dụng tenant đó.
-4. Tạo context nội bộ đã được xác minh để gọi service hoặc repository.
-5. Áp dụng điều kiện tenant ở mọi truy vấn dữ liệu cần thiết.
+1. Verify credentials and construct the Principal.
+2. Read the tenant context from request metadata.
+3. Verify that the Principal has permission to use that tenant.
+4. Build a verified internal context before calling services or repositories.
+5. Enforce tenant filtering on all necessary data queries.
 
-Không dùng tenant metadata làm điều kiện duy nhất để giới hạn truy vấn. Nếu bỏ qua bước liên kết tenant với Principal, client có thể sửa tenant ID để đọc dữ liệu của tenant khác.
+Do not use tenant metadata as the sole condition for scoping queries. Skipping the step of binding the tenant to the Principal allows a client to tamper with the tenant ID to read another tenant's data.
 
-## 3. Metadata truy vết request
+## 3. Request Tracing Metadata
 
-Một request realtime có thể đi qua client, gateway, RSocket server, service và database. Khi xảy ra lỗi hoặc độ trễ tăng, đội vận hành cần nối các log và span thuộc cùng một hành trình. Distributed tracing giải quyết vấn đề này bằng cách truyền trace context qua các ranh giới dịch vụ.
+A realtime request can traverse a client, gateway, RSocket server, service, and database. When errors or latency spikes occur, operations teams need to correlate logs and spans belonging to the same journey. Distributed tracing solves this by propagating trace context across service boundaries.
 
-### 3.1. Trace ID, span ID và correlation ID
+### 3.1. Trace ID, Span ID, and Correlation ID
 
-- **Trace ID** định danh toàn bộ hành trình của một thao tác phân tán.
-- **Span ID** định danh một đoạn công việc trong trace, ví dụ xử lý một request tại RSocket server.
-- **Parent span ID** liên kết span hiện tại với công việc đã gọi nó.
-- **Correlation ID** là mã ứng dụng dùng để tìm các log hoặc sự kiện liên quan. Nó có thể trùng với một mã request nhưng không thay thế mô hình trace/span.
+- **Trace ID** identifies the entire journey of a distributed operation.
+- **Span ID** identifies a unit of work within a trace, such as handling a request at an RSocket server.
+- **Parent span ID** links the current span to the upstream work that invoked it.
+- **Correlation ID** is an application identifier used to find related logs or events. It may match a request ID, but does not replace the trace/span model.
 
-Một trace thường có nhiều span:
+A trace typically consists of multiple spans:
 
 ~~~mermaid
 flowchart LR
@@ -206,15 +206,15 @@ flowchart LR
     C --> D["Database span"]
 ~~~
 
-Mỗi service tạo span của riêng mình và truyền context sang service kế tiếp. Không tạo một trace ID mới ở mỗi hop nếu đó vẫn là cùng một thao tác nghiệp vụ.
+Each service creates its own span and propagates context to the next service. Do not generate a new trace ID at every hop if it is still part of the same business operation.
 
-### 3.2. Truyền trace context qua metadata
+### 3.2. Propagating Trace Context via Metadata
 
-RSocket có extension tracing Zipkin với MIME type **message/x.rsocket.tracing-zipkin.v0**. Nếu toàn bộ stack hỗ trợ extension này, hãy dùng định dạng tương ứng thay vì tự diễn giải byte metadata.
+RSocket has a Zipkin tracing extension with MIME type **message/x.rsocket.tracing-zipkin.v0**. If the entire stack supports this extension, use that format rather than manually interpreting metadata bytes.
 
-Một lựa chọn khác là truyền W3C Trace Context (**traceparent**, **tracestate**) bằng metadata tùy chỉnh. Cách này phù hợp khi hệ thống đã dùng OpenTelemetry hoặc cần liên thông với HTTP/gRPC. MIME type tùy chỉnh phải được thống nhất giữa hai phía và có phiên bản rõ ràng.
+Another option is propagating W3C Trace Context (**traceparent**, **tracestate**) via custom metadata. This works well when the system already uses OpenTelemetry or needs interoperability with HTTP/gRPC. Custom MIME types must be agreed upon by both sides and explicitly versioned.
 
-Ví dụ mô hình hóa metadata tracing ở cấp ứng dụng:
+Example modeling tracing metadata at the application level:
 
 ~~~java
 public record TraceContextMetadata(
@@ -223,14 +223,14 @@ public record TraceContextMetadata(
 }
 ~~~
 
-Định nghĩa MIME type riêng cho metadata này:
+Define a dedicated MIME type for this metadata:
 
 ~~~java
 private static final MimeType TRACE_CONTEXT_MIME_TYPE =
         MimeType.valueOf("message/vnd.acme.trace-context.v1");
 ~~~
 
-Khi gửi request, lấy context hiện tại từ tracing API của ứng dụng rồi mã hóa thành metadata:
+When sending a request, capture the current context from the application's tracing API and encode it as metadata:
 
 ~~~java
 TraceContextMetadata traceMetadata =
@@ -242,9 +242,9 @@ Mono<Order> response = requester.route("orders.find")
         .retrieveMono(Order.class);
 ~~~
 
-**traceContextProvider** đại diện cho lớp tích hợp với OpenTelemetry hoặc tracing framework mà ứng dụng đang dùng. Không tự tạo traceparent bằng cách ghép các chuỗi tùy ý; hãy để tracing SDK sinh và xác thực định dạng context.
+**traceContextProvider** represents the integration layer with OpenTelemetry or whichever tracing framework the application uses. Never construct traceparent by concatenating arbitrary strings; let the tracing SDK generate and validate the context format.
 
-Ở phía server, đăng ký metadata extractor để chuyển entry thành header của message:
+On the server side, register a metadata extractor to turn the entry into a message header:
 
 ~~~java
 @Configuration
@@ -259,14 +259,14 @@ class RSocketMetadataConfiguration {
                                 TraceContextMetadata.class,
                                 "traceContext"
                         ))
-                // Đăng ký encoder/decoder cho TraceContextMetadata
-                // nếu codec mặc định của ứng dụng chưa hỗ trợ kiểu này.
+                // Register encoder/decoder for TraceContextMetadata
+                // if the application's default codecs do not support it yet.
                 .build();
     }
 }
 ~~~
 
-Handler có thể nhận metadata đã được giải mã:
+The handler can receive the decoded metadata:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -278,11 +278,11 @@ public Mono<Order> find(
 }
 ~~~
 
-Ví dụ trên tập trung vào ranh giới metadata. Để trace thực sự tiếp tục qua các service, ứng dụng phải trích xuất context vào tracing SDK trước khi tạo span xử lý, sau đó inject context mới khi gửi request tiếp theo. Chỉ đọc traceparent vào một biến hoặc ghi nó vào log chưa đủ để tạo distributed trace.
+The example above focuses on the metadata boundary. For the trace to actually continue across services, the application must extract the context into the tracing SDK before starting the processing span, then inject the new context when sending downstream requests. Merely reading traceparent into a variable or logging it is not enough to produce a distributed trace.
 
-### 3.3. Correlation ID cho log và phản hồi lỗi
+### 3.3. Correlation ID for Logs and Error Responses
 
-Correlation ID hữu ích khi cần tìm log của một request mà không triển khai toàn bộ distributed tracing. Ví dụ, client tạo một request ID duy nhất và gửi nó trong metadata:
+A correlation ID is useful when you need to find logs for a request without deploying full distributed tracing. For example, the client generates a unique request ID and sends it in metadata:
 
 ~~~java
 private static final MimeType CORRELATION_ID_MIME_TYPE =
@@ -294,29 +294,29 @@ Mono<Order> response = requester.route("orders.find")
         .retrieveMono(Order.class);
 ~~~
 
-Server ghi correlation ID vào log cùng route, kết quả xử lý và mã lỗi. Nếu client gọi lại request, hãy quyết định request ID mới hay giữ ID cũ theo mục đích quan sát. Với retry, có thể dùng một correlation ID cho cả hành trình retry và tạo attempt ID riêng cho từng lần thử.
+The server logs the correlation ID alongside the route, processing outcome, and error code. If the client retries a request, decide whether to assign a new request ID or retain the old ID based on observability goals. For retries, you can use one correlation ID for the entire retry journey and create a separate attempt ID per retry attempt.
 
-Correlation ID là dữ liệu do client cung cấp nên cần giới hạn độ dài và loại ký tự trước khi đưa vào log. Không đưa trực tiếp chuỗi chưa kiểm soát vào log format hoặc câu truy vấn.
+A correlation ID is client-supplied data, so restrict its length and allowed characters before writing it to logs. Never feed an unchecked string directly into log formats or queries.
 
-## 4. Metadata ngữ cảnh của request
+## 4. Request Contextual Metadata
 
-Metadata có thể truyền các giá trị xuyên qua nhiều tầng mà không phải lặp lại trong mọi DTO nghiệp vụ. Những giá trị thường gặp gồm:
+Metadata can carry values across layers without repeating them in every business DTO. Common values include:
 
-| Thông tin | Ví dụ | Lưu ý |
+| Information | Example | Notes |
 |---|---|---|
-| Tenant context | **tenant-42** | Server phải kiểm tra quyền truy cập tenant |
-| Locale | **vi-VN** | Chỉ là gợi ý định dạng/ngôn ngữ; không dùng làm quy tắc bảo mật |
-| Client version | **mobile-5.4.1** | Hữu ích cho tương thích và quan sát |
-| Deadline | Thời điểm request hết hạn | Server cần giới hạn deadline tối đa |
-| Idempotency key | **create-order-8f...** | Phải gắn với phạm vi người dùng/tenant và lưu trạng thái xử lý |
-| Correlation ID | **req-...** | Dùng nối log; cần kiểm tra độ dài |
-| Trace context | **traceparent**, **tracestate** | Phải được tracing SDK xử lý đúng chuẩn |
+| Tenant context | **tenant-42** | Server must verify tenant access permissions |
+| Locale | **vi-VN** | Formatting/language hint only; never use for security rules |
+| Client version | **mobile-5.4.1** | Useful for compatibility and observability |
+| Deadline | Request expiration timestamp | Server should cap the maximum allowed deadline |
+| Idempotency key | **create-order-8f...** | Must be scoped to user/tenant and persist processing state |
+| Correlation ID | **req-...** | Used to link logs; length must be validated |
+| Trace context | **traceparent**, **tracestate** | Must be handled properly by the tracing SDK |
 
-Không nên đưa mọi thông tin có thể nghĩ ra vào metadata. Mỗi entry tạo thêm chi phí mã hóa, truyền tải, giải mã và kiểm tra. Chỉ truyền giá trị cần thiết cho request hiện tại.
+Do not put every conceivable detail into metadata. Every entry adds encoding, transmission, decoding, and validation overhead. Only pass values necessary for the current request.
 
-### 4.1. Tách domain data khỏi context
+### 4.1. Separating Domain Data from Context
 
-Giả sử API tạo đơn hàng:
+Consider an order-creation API:
 
 ~~~java
 public record CreateOrderCommand(
@@ -325,7 +325,7 @@ public record CreateOrderCommand(
 }
 ~~~
 
-Data chỉ chứa thông tin cần để tạo đơn hàng. Tenant, locale, trace context và idempotency key được truyền riêng qua metadata:
+Data contains only what is required to create the order. Tenant, locale, trace context, and idempotency key are passed separately via metadata:
 
 ~~~java
 requester.route("orders.create")
@@ -337,7 +337,7 @@ requester.route("orders.create")
         .retrieveMono(Order.class);
 ~~~
 
-Ở server, các metadata entry được giải mã thành header. Một lớp ở biên ứng dụng có thể xác minh và tổng hợp chúng thành context nội bộ:
+On the server, metadata entries are decoded into headers. A boundary layer in the application can verify and assemble them into an internal context:
 
 ~~~java
 public record RequestContext(
@@ -348,31 +348,31 @@ public record RequestContext(
 }
 ~~~
 
-Context nội bộ nên được tạo sau khi xác thực và kiểm tra quyền. Không nên chuyển thẳng object metadata chưa xác minh vào mọi service như thể nó đã đáng tin cậy.
+The internal context should be built after authentication and authorization checks. Never pass an unverified metadata object directly into every service as if it were already trusted.
 
-### 4.2. Deadline và timeout
+### 4.2. Deadlines and Timeouts
 
-Timeout phía client giúp caller ngừng chờ, nhưng không tự động bảo đảm server dừng công việc. Với chuỗi nhiều service, có thể truyền deadline hoặc thời gian còn lại trong metadata để các tầng phía sau tránh tiếp tục xử lý một request đã hết hạn.
+Client-side timeouts let the caller stop waiting, but do not automatically ensure the server stops working. Across a multi-service chain, you can propagate a deadline or remaining time in metadata so downstream layers avoid continuing work on an already-expired request.
 
-Khi nhận deadline, server cần:
+When receiving a deadline, the server should:
 
-- Kiểm tra định dạng và đơn vị thời gian.
-- Giới hạn thời gian tối đa mà client được yêu cầu.
-- Tính thời gian còn lại dựa trên đồng hồ phù hợp, có xét đến sai lệch clock nếu truyền timestamp tuyệt đối.
-- Kết hợp deadline với timeout cục bộ và cancellation của reactive pipeline.
-- Không để một client gửi deadline rất xa nhằm giữ tài nguyên vô hạn.
+- Validate the format and time unit.
+- Cap the maximum duration a client is allowed to request.
+- Compute remaining time using an appropriate clock, accounting for clock skew if passing absolute timestamps.
+- Combine the deadline with local timeouts and reactive pipeline cancellation.
+- Prevent a client from sending a far-future deadline to hold resources indefinitely.
 
-Nếu truyền thời gian còn lại thay vì timestamp tuyệt đối, mỗi service cần trừ thời gian đã tiêu thụ trước khi chuyển tiếp. Nếu truyền timestamp, các máy phải đồng bộ đồng hồ đủ tốt và áp dụng giới hạn an toàn.
+If passing remaining duration instead of an absolute timestamp, each service must subtract elapsed time before forwarding. If passing timestamps, machines must have sufficiently synchronized clocks and apply safety bounds.
 
-### 4.3. Idempotency key
+### 4.3. Idempotency Keys
 
-RSocket có thể được dùng trong môi trường mạng không ổn định, nơi client không biết server đã xử lý xong request hay chưa khi connection bị ngắt. Với thao tác tạo đơn hàng hoặc thanh toán, client có thể gửi idempotency key để server nhận biết các lần gửi lại cùng một ý định.
+RSocket may be used over unstable networks where the client does not know whether the server finished processing a request when the connection drops. For operations like creating an order or processing a payment, the client can send an idempotency key so the server recognizes retries of the same intent.
 
-Server nên kết hợp key với danh tính đã xác thực và phạm vi tenant, lưu trạng thái xử lý cùng kết quả, đồng thời xử lý an toàn các request đến đồng thời. Một key do client gửi không tự tạo ra idempotency; server phải thực thi quy tắc chống xử lý trùng.
+The server should combine the key with the authenticated identity and tenant scope, persist the processing state and outcome, and safely handle concurrent arrivals. A client-sent key does not create idempotency by itself; the server must enforce deduplication rules.
 
-## 5. Cấu hình composite metadata trong Spring RSocket
+## 5. Configuring Composite Metadata in Spring RSocket
 
-Khi một request cần nhiều metadata entry, requester phải sử dụng metadata MIME type tương thích với composite metadata:
+When a request needs multiple metadata entries, the requester must use a metadata MIME type compatible with composite metadata:
 
 ~~~java
 MimeType compositeMimeType =
@@ -384,7 +384,7 @@ RSocketRequester requester = RSocketRequester.builder()
         .block();
 ~~~
 
-Sau đó, mỗi request có thể thêm nhiều entry với MIME type tương ứng:
+Then each request can add multiple entries with their corresponding MIME types:
 
 ~~~java
 requester.route("orders.find")
@@ -395,7 +395,7 @@ requester.route("orders.find")
         .retrieveMono(Order.class);
 ~~~
 
-Phía server cần đăng ký metadata extractor cho từng MIME type ứng dụng muốn chuyển thành message header:
+On the server side, register metadata extractors for each MIME type the application wants converted into message headers:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -413,11 +413,11 @@ RSocketStrategies strategies = RSocketStrategies.builder()
                     String.class,
                     "correlationId");
         })
-        // Bổ sung encoder/decoder cho các kiểu metadata tùy chỉnh.
+        // Add encoders/decoders for custom metadata types.
         .build();
 ~~~
 
-Tên header (**tenant**, **traceContext**, **correlationId**) là tên ứng dụng lựa chọn. Handler dùng các tên này để nhận metadata:
+The header names (**tenant**, **traceContext**, **correlationId**) are chosen by the application. Handlers use these names to receive metadata:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -437,22 +437,22 @@ public Mono<Order> find(
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc tích hợp. Các record metadata tùy chỉnh cần codec tương ứng được đăng ký trong **RSocketStrategies**; client và server phải dùng cùng định dạng dữ liệu và MIME type. Với correlation ID dạng chuỗi, hãy bảo đảm decoder hỗ trợ MIME type tùy chỉnh hoặc dùng một metadata codec rõ ràng thay vì dựa vào giả định về codec mặc định.
+This example illustrates the integration structure. Custom metadata records need matching codecs registered in **RSocketStrategies**; client and server must use the same data format and MIME types. For a string correlation ID, make sure a decoder supports the custom MIME type or use an explicit metadata codec rather than relying on assumptions about default codecs.
 
-## 6. Metadata trong các interaction model
+## 6. Metadata Across Interaction Models
 
-Metadata đi cùng payload nên có thể được sử dụng với các interaction model của RSocket. Tuy nhiên, vị trí và tần suất truyền cần phù hợp với semantics của từng model.
+Metadata travels with payloads and can therefore be used across RSocket interaction models. However, placement and transmission frequency should fit each model's semantics.
 
-| Interaction | Cách dùng metadata thường gặp |
+| Interaction | Common Metadata Usage |
 |---|---|
-| Fire-and-forget | Metadata xác thực, tenant, correlation ID hoặc idempotency key của lệnh |
-| Request-response | Metadata xác thực, route, trace context và deadline của một request |
-| Request-stream | Metadata khởi tạo stream như filter, tenant và trace context; cân nhắc metadata trên từng message nếu giao thức ứng dụng cần |
-| Request-channel | Metadata ở payload đầu tiên để khởi tạo channel; các payload tiếp theo có thể mang metadata riêng nếu từng message cần context riêng |
+| Fire-and-forget | Authentication metadata, tenant, correlation ID, or command idempotency key |
+| Request-response | Authentication metadata, route, trace context, and request deadline |
+| Request-stream | Stream-initialization metadata such as filter, tenant, and trace context; consider per-message metadata if the application protocol requires it |
+| Request-channel | Metadata on the first payload to initialize the channel; subsequent payloads can carry separate metadata if each message needs its own context |
 
-Với stream dài hạn, cần phân biệt metadata khởi tạo stream với metadata của từng phần tử. Ví dụ, tenant và bộ lọc có thể cố định cho cả stream, trong khi correlation ID hoặc sequence number có thể thay đổi theo từng message. Đừng gửi lại token hoặc toàn bộ context lớn trên mọi phần tử nếu không cần thiết.
+For long-lived streams, distinguish stream-initialization metadata from per-element metadata. For example, tenant and filter may remain fixed for the entire stream, whereas correlation ID or sequence number may vary per message. Avoid resending tokens or large full context on every element unnecessarily.
 
-Một sơ đồ request-response điển hình:
+A typical request-response flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -463,47 +463,47 @@ sequenceDiagram
     participant D as Domain service
     C->>S: SETUP (metadata MIME type, setup auth)
     C->>S: REQUEST_RESPONSE (data + composite metadata)
-    S->>A: Xác minh credential
-    A-->>S: Principal đã xác thực
+    S->>A: Verify credentials
+    A-->>S: Authenticated Principal
     S->>H: Payload + metadata headers + Principal
-    H->>D: Kiểm tra quyền và xử lý domain
-    D-->>H: Kết quả
+    H->>D: Check permissions and process domain logic
+    D-->>H: Result
     H-->>C: PAYLOAD (data response)
 ~~~
 
-Metadata có thể không xuất hiện trong mọi response. Nếu client cần correlation ID hoặc trace context ở chiều trả về, ứng dụng phải xác định rõ cách phản hồi hoặc inject context vào tracing framework; không giả định server tự động sao chép metadata request sang response.
+Metadata may not appear in every response. If the client expects a correlation ID or trace context on the return path, the application must explicitly specify how responses carry it or inject context via the tracing framework; do not assume the server automatically copies request metadata onto responses.
 
-## 7. Bảo vệ metadata
+## 7. Protecting Metadata
 
-Metadata có thể chứa credential, tenant context và thông tin vận hành. Hãy coi nó là dữ liệu đầu vào từ mạng và áp dụng chính sách bảo vệ như với payload.
+Metadata can contain credentials, tenant context, and operational details. Treat it as network input and apply the same protective policies as for payloads.
 
-### 7.1. Bảo vệ đường truyền
+### 7.1. Transport Protection
 
-Bearer token và metadata nhạy cảm phải được truyền qua kết nối được bảo vệ bằng TLS, ví dụ RSocket qua TCP có TLS hoặc RSocket qua WebSocket bảo mật (**wss**). Nếu dùng plaintext, người có khả năng quan sát đường truyền có thể đọc credential và dữ liệu.
+Bearer tokens and sensitive metadata must be transmitted over TLS-protected connections, such as RSocket over TLS TCP or RSocket over Secure WebSocket (**wss**). Over plaintext, anyone able to observe traffic on the wire can read credentials and data.
 
-TLS bảo vệ đường truyền giữa hai đầu kết nối. Nó không thay thế xác thực, phân quyền, kiểm tra tenant hoặc bảo vệ dữ liệu trong log và hệ thống quan sát.
+TLS protects the transport channel between endpoints. It does not replace authentication, authorization, tenant verification, or protecting data in logs and observability systems.
 
-### 7.2. Không ghi credential vào log
+### 7.2. Do Not Log Credentials
 
-Không log bearer token, password, session secret hoặc toàn bộ metadata section. Log chỉ nên chứa các trường đã được chọn lọc và làm sạch, chẳng hạn route, correlation ID đã kiểm tra, tenant ID sau khi xác minh và trạng thái xác thực.
+Do not log bearer tokens, passwords, session secrets, or entire metadata sections. Logs should only contain selected, sanitized fields such as route, validated correlation ID, verified tenant ID, and authentication status.
 
-Nếu cần debug metadata, hãy ghi tên MIME type, kích thước entry và trạng thái giải mã. Không dump byte hoặc chuỗi credential vào log.
+If debugging metadata is necessary, log the MIME type name, entry size, and decode status. Never dump raw bytes or credential strings to logs.
 
-### 7.3. Giới hạn kích thước và kiểm tra đầu vào
+### 7.3. Size Limits and Input Validation
 
-Metadata được truyền trong frame nên tiêu tốn băng thông và bộ nhớ. Server cần giới hạn:
+Metadata is sent inside frames and consumes bandwidth and memory. The server must limit:
 
-- Tổng kích thước metadata và kích thước từng entry.
-- Độ dài tenant ID, correlation ID và các chuỗi định danh.
-- Số lượng metadata entry được chấp nhận.
-- Định dạng, charset và phiên bản schema.
-- Các giá trị deadline, locale và client version.
+- Total metadata size and individual entry sizes.
+- Lengths of tenant IDs, correlation IDs, and identifier strings.
+- Maximum number of accepted metadata entries.
+- Format, charset, and schema version.
+- Deadline, locale, and client version values.
 
-Từ chối metadata sai định dạng hoặc vượt giới hạn càng sớm càng tốt. Tránh parse metadata không giới hạn trước khi xác thực hoặc tạo buffer có kích thước tùy ý từ giá trị client gửi.
+Reject malformed or oversized metadata as early as possible. Avoid unbounded metadata parsing prior to authentication or allocating arbitrarily sized buffers from client-supplied values.
 
-### 7.4. Phiên bản hóa MIME type tùy chỉnh
+### 7.4. Versioning Custom MIME Types
 
-Đối với metadata do ứng dụng định nghĩa, nên dùng MIME type có namespace và phiên bản:
+For application-defined metadata, use namespaced and versioned MIME types:
 
 ~~~text
 message/vnd.acme.tenant.v1
@@ -511,43 +511,43 @@ message/vnd.acme.trace-context.v1
 message/vnd.acme.correlation-id.v1
 ~~~
 
-Khi thay đổi cấu trúc không tương thích, phát hành phiên bản mới hoặc có quy tắc tương thích rõ ràng. Không âm thầm thay đổi ý nghĩa của cùng một MIME type vì client và server có thể được triển khai ở thời điểm khác nhau.
+When making incompatible structural changes, release a new version or define explicit compatibility rules. Never silently alter the meaning of an existing MIME type, because clients and servers may be deployed at different times.
 
-### 7.5. Không biến metadata thành nơi chứa mọi thứ
+### 7.5. Do Not Turn Metadata into a Dumping Ground
 
-Metadata nên nhỏ, có cấu trúc và có mục đích rõ ràng. Tệp lớn, danh sách nghiệp vụ, ảnh hoặc nội dung domain thuộc data hoặc một kênh lưu trữ phù hợp. Đưa dữ liệu lớn vào metadata làm tăng chi phí parse và có thể vượt giới hạn frame.
+Metadata should be small, structured, and purposeful. Large files, business lists, images, or domain content belong in data or an appropriate storage channel. Putting large payloads into metadata increases parsing overhead and can exceed frame limits.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Mistakes and How to Handle Them
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Hai phía dùng MIME type khác nhau | Metadata không được giải mã hoặc bị bỏ qua | Thống nhất MIME type và codec |
-| Gửi nhiều entry nhưng không dùng composite metadata | Bên nhận không biết cách phân tách entry | Cấu hình composite metadata ở cả hai phía |
-| Dùng tenant ID từ client như danh tính | Truy cập chéo tenant | Liên kết tenant với Principal đã xác thực |
-| Log toàn bộ metadata | Lộ token hoặc dữ liệu nhạy cảm | Chỉ log trường đã chọn lọc và làm sạch |
-| Tạo trace ID mới ở mỗi service | Trace bị đứt thành nhiều phần | Extract và inject context bằng tracing SDK |
-| Chỉ truyền correlation ID rồi kỳ vọng có span | Không có distributed trace đầy đủ | Dùng tracing SDK và tạo span ở từng service |
-| Gửi context lớn trên mọi message stream | Tăng băng thông và chi phí giải mã | Chỉ gửi context thay đổi theo message |
-| Dùng setup metadata cho dữ liệu thay đổi từng request | Context cũ có thể bị dùng sai | Đưa dữ liệu biến động vào request metadata |
-| Bỏ qua version của custom metadata | Khó nâng cấp client/server độc lập | Version hóa MIME type và codec |
+| Both sides use different MIME types | Metadata is not decoded or is ignored | Align MIME types and codecs |
+| Sending multiple entries without composite metadata | Receiver cannot split entries | Configure composite metadata on both sides |
+| Treating client-sent tenant ID as identity | Cross-tenant access | Bind tenant to the authenticated Principal |
+| Logging entire metadata | Exposure of tokens or sensitive data | Log only selected, sanitized fields |
+| Creating a new trace ID at every service | Trace breaks into disconnected fragments | Extract and inject context with the tracing SDK |
+| Passing only correlation ID and expecting spans | No full distributed trace | Use the tracing SDK and create spans at each service |
+| Sending large context on every stream message | Increased bandwidth and decoding cost | Send only context that changes per message |
+| Using setup metadata for per-request changing data | Stale context may be applied incorrectly | Move varying data into request metadata |
+| Ignoring custom metadata versioning | Difficult to upgrade client/server independently | Version MIME types and codecs |
 
-## 9. Checklist thiết kế metadata
+## 9. Metadata Design Checklist
 
-Trước khi đưa metadata vào production, hãy xác nhận:
+Before shipping metadata to production, confirm:
 
-1. Mỗi metadata entry có mục đích, MIME type và schema rõ ràng.
-2. Setup metadata và request metadata được dùng đúng phạm vi vòng đời.
-3. Credential được xác minh ở server; authorization dựa trên Principal đã xác thực.
-4. Tenant context do client gửi được kiểm tra quyền trước khi truy cập dữ liệu.
-5. Trace context được extract/inject bằng tracing SDK, không chỉ được ghi vào log.
-6. Correlation ID và các chuỗi client gửi được giới hạn độ dài và làm sạch.
-7. Metadata nhạy cảm đi qua TLS và không bị ghi vào log.
-8. Tổng kích thước metadata, số entry và schema đều có giới hạn.
-9. Custom MIME type có namespace và version để hỗ trợ triển khai độc lập.
-10. Với stream dài hạn, xác định rõ context nào cố định cho stream và context nào thay đổi theo message.
+1. Every metadata entry has a clear purpose, MIME type, and schema.
+2. Setup metadata and request metadata are used within their proper lifecycle scopes.
+3. Credentials are verified on the server; authorization relies on the authenticated Principal.
+4. Client-sent tenant context is checked for authorization before accessing data.
+5. Trace context is extracted/injected via the tracing SDK, not merely written to logs.
+6. Correlation IDs and client-supplied strings are length-limited and sanitized.
+7. Sensitive metadata travels over TLS and is never logged.
+8. Total metadata size, entry count, and schemas are bounded.
+9. Custom MIME types are namespaced and versioned to support independent deployments.
+10. For long-lived streams, it is clear which context is fixed for the stream and which varies per message.
 
-## 10. Tổng kết
+## 10. Summary
 
-RSocket payload tách data nghiệp vụ khỏi metadata dùng để định tuyến, xác thực, truy vết và mang ngữ cảnh. Setup metadata phù hợp với thông tin gắn với connection; request metadata phù hợp với thông tin thay đổi theo từng interaction. Composite metadata cho phép nhiều entry với MIME type riêng trong cùng payload.
+RSocket payloads separate business data from metadata used for routing, authentication, tracing, and carrying context. Setup metadata fits connection-scoped information; request metadata fits information that varies per interaction. Composite metadata allows multiple entries with distinct MIME types inside a single payload.
 
-Đối với bảo mật, server phải xác minh credential và phân quyền dựa trên danh tính đã xác thực. Đối với tracing, cần truyền trace context và để tracing SDK tạo span qua từng service. Đối với context, tenant, deadline, locale, correlation ID và idempotency key phải có schema, giới hạn và quy tắc tin cậy rõ ràng. Khi thiết kế metadata nhỏ gọn, có phiên bản và được kiểm tra ở biên hệ thống, RSocket có thể mang đủ ngữ cảnh vận hành mà vẫn giữ data model nghiệp vụ rõ ràng.
+For security, the server must verify credentials and authorize based on the authenticated identity. For tracing, propagate trace context and let the tracing SDK create spans across services. For context, tenant, deadline, locale, correlation ID, and idempotency key must have explicit schemas, limits, and trust rules. When metadata is kept compact, versioned, and validated at system boundaries, RSocket can carry full operational context while keeping business data models clean.

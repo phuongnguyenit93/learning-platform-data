@@ -1,58 +1,58 @@
-# Trạng thái mong muốn, vòng điều khiển và cơ chế đối soát
+# Desired State, Control Loops, and Reconciliation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Kubernetes, một Deployment có thể khai báo ba bản sao nhưng tại một thời điểm cluster chỉ chạy hai bản sao. Nếu một Pod biến mất, hệ thống có thể tạo Pod khác mà không cần người vận hành ra lệnh `run` lại. Những hành vi này xuất phát từ **trạng thái mong muốn** (*desired state*), **vòng điều khiển** (*control loop*) và **cơ chế đối soát/hòa giải** (*reconciliation*).
+In Kubernetes, a Deployment may declare three replicas while at a given moment the cluster runs only two. If a Pod disappears, the system can create another Pod without an operator re-running a `run` command. These behaviors stem from **desired state**, **control loops**, and **reconciliation**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trạng thái mong muốn, trạng thái được quan sát và trạng thái thực sự của workload.
-- Đọc ý nghĩa của `spec`, `status`, `metadata.generation`, `status.observedGeneration` và các `conditions` trong phạm vi đối tượng hỗ trợ.
-- Giải thích tại sao controller lặp lại việc quan sát, so sánh, tác động và kiểm tra, thay vì chỉ thực hiện một lần khi nhận yêu cầu.
-- Theo dõi chuỗi đối soát từ Deployment đến ReplicaSet, Pod, scheduler, kubelet và Service.
-- Dự đoán phản ứng của Kubernetes khi Pod bị xóa, số bản sao thay đổi, image không kéo được hoặc Node thiếu tài nguyên.
-- Sử dụng `kubectl` để phân biệt “đang hội tụ”, “chưa hội tụ” và “không thể hội tụ nếu chưa sửa nguyên nhân”.
-- Áp dụng tư duy điều phối theo trạng thái mong muốn khi triển khai, cập nhật, giám sát và khắc phục sự cố workload an toàn.
+- Distinguish desired state, observed state, and actual workload state.
+- Interpret `spec`, `status`, `metadata.generation`, `status.observedGeneration`, and `conditions` where supported by the object.
+- Explain why controllers repeat observing, comparing, acting, and re-checking rather than executing once upon receiving a request.
+- Follow the reconciliation chain from Deployment to ReplicaSet, Pod, scheduler, kubelet, and Service.
+- Predict how Kubernetes reacts when a Pod is deleted, replica count changes, an image cannot be pulled, or a Node lacks resources.
+- Use `kubectl` to distinguish “converging,” “not yet converged,” and “unable to converge without fixing the root cause.”
+- Apply desired-state orchestration thinking to safely deploy, update, monitor, and troubleshoot workloads.
 
-**Ngữ cảnh:** Đây là phần nền tảng của module điều phối Kubernetes, trước khi đi sâu vào Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling. Các ví dụ giả định bạn đã biết container, YAML và cấu trúc cơ bản của một cluster.
+**Context:** This is foundational material for the Kubernetes orchestration module, before diving deeper into Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. Examples assume familiarity with containers, YAML, and basic cluster structure.
 
-## 1. Từ lệnh chạy container đến khai báo trạng thái
+## 1. From Container Run Commands to State Declarations
 
-Giả sử dịch vụ `orders-api` cần **3 bản sao** để phục vụ đơn hàng. Một phương án thủ công là lần lượt chọn máy chủ, chạy 3 container, kiểm tra chúng và viết script khởi động lại nếu có lỗi. Khi một máy bị mất kết nối, script phải quyết định container có cần được tạo lại trên máy khác không, nơi nào còn CPU và RAM, và địa chỉ mới được các dịch vụ khác tìm thấy thế nào.
+Suppose the `orders-api` service needs **3 replicas** to process orders. A manual approach picks hosts one by one, starts 3 containers, monitors them, and writes scripts to restart on failure. When a host disconnects, the script must decide whether containers need to be recreated elsewhere, where CPU and RAM remain available, and how other services discover the new addresses.
 
-Kubernetes thay đổi điểm xuất phát. Người quản trị khai báo:
+Kubernetes changes the starting point. The administrator declares:
 
-> Tôi muốn có ba bản sao `orders-api` sử dụng image phiên bản được chỉ định, với điều kiện tài nguyên và sức khỏe đã cấu hình.
+> I want three replicas of `orders-api` using the specified image version, with the configured resource requirements and health checks.
 
-Đây là một **mục tiêu cần duy trì**, không phải lệnh chạy container một lần. Kubernetes lưu khai báo dưới dạng đối tượng thông qua API, quan sát thực tế và dùng nhiều thành phần điều khiển để đưa hệ thống tiến gần mục tiêu.
+This is a **target to maintain**, not a one-off container launch command. Kubernetes stores the declaration as an API object, observes reality, and uses multiple control components to steer the system toward the target.
 
-| Cách tiếp cận | Ví dụ | Điều xảy ra sau khi thao tác ban đầu kết thúc |
+| Approach | Example | What happens after the initial action finishes |
 |---|---|---|
-| Mệnh lệnh (*imperative*) | “Khởi động thêm một container trên máy A” | Tác vụ được thực hiện; việc tiếp tục duy trì số lượng và vị trí cần cơ chế riêng |
-| Khai báo (*declarative*) | “Deployment `orders-api` cần 3 replica” | Kubernetes tiếp tục cố gắng duy trì kết quả đã khai báo, kể cả khi có thay đổi sau đó |
+| Imperative | “Start one more container on host A” | The task runs once; ongoing maintenance of count and placement requires separate tooling |
+| Declarative | “Deployment `orders-api` requires 3 replicas” | Kubernetes continuously tries to maintain the declared result, even through subsequent disruptions |
 
-Kubernetes vẫn có nhiều lệnh mang tính mệnh lệnh như `kubectl scale` hoặc `kubectl set image`. Điểm quan trọng là các lệnh này **thường thay đổi trạng thái mong muốn của đối tượng qua API**; các controller sau đó chịu trách nhiệm tác động lên các tài nguyên liên quan.
+Kubernetes still provides imperative-style commands like `kubectl scale` or `kubectl set image`. Crucially, these commands **usually modify the object's desired state via the API**; controllers then act on the underlying resources.
 
-### Ví dụ dễ nhớ: bộ điều nhiệt
+### Easy analogy: a thermostat
 
-Bộ điều nhiệt có nhiệt độ đặt trước là 25°C và cảm biến đọc được 29°C. Bộ điều khiển so sánh hai giá trị, bật làm mát, đo lại và tiếp tục cho đến khi gần 25°C. Nếu cửa phòng mở, hệ thống có thể khó đạt mục tiêu dù bộ điều khiển vẫn hoạt động.
+A thermostat has a target setpoint of 25°C and its sensor reads 29°C. The controller compares the two values, turns on cooling, measures again, and continues until near 25°C. If a room door is left open, the system may struggle to reach the target even while the controller keeps working.
 
-Trong Kubernetes:
+In Kubernetes:
 
-- Nhiệt độ đặt trước tương ứng với **desired state**.
-- Số đo cảm biến tương ứng với **observed state**.
-- Việc bật/tắt làm mát tương ứng với **reconciliation action**.
-- Cảm biến, bộ điều khiển và thiết bị tác động tương ứng với các thành phần cung cấp thông tin, quyết định và thực thi.
+- The target temperature corresponds to **desired state**.
+- The sensor reading corresponds to **observed state**.
+- Turning cooling on/off corresponds to a **reconciliation action**.
+- Sensors, controller, and actuators correspond to components supplying status, making decisions, and executing changes.
 
-So sánh này giúp hiểu phản hồi liên tục, nhưng Kubernetes phức tạp hơn: nhiều controller độc lập cùng hoạt động, trạng thái được cập nhật bất đồng bộ, tài nguyên đôi khi không đủ và các quy tắc không đơn giản như “bằng đúng một con số”.
+This analogy illustrates continuous feedback, though Kubernetes is more complex: many independent controllers operate simultaneously, status updates asynchronously, resources can be exhausted, and rules are richer than matching a single number.
 
-## 2. Ba khái niệm không được đánh đồng
+## 2. Three Concepts Not to Equate
 
-### 2.1. Trạng thái mong muốn (*desired state*)
+### 2.1. Desired state
 
-Trạng thái mong muốn là cấu hình hệ thống được yêu cầu đạt tới. Với Deployment, một số giá trị mong muốn bao gồm số `replicas`, image, mẫu Pod, chiến lược cập nhật và cách lựa chọn các Pod do nó quản lý.
+Desired state is the configuration the system is asked to achieve. For a Deployment, desired values include `replicas`, image, Pod template, update strategy, and how managed Pods are selected.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apps/v1
@@ -74,11 +74,11 @@ spec:
           image: example.com/orders-api:2.3.0
 ```
 
-Đây là manifest **minh họa cấu trúc**; `example.com/orders-api:2.3.0` là địa chỉ giả, không dùng để triển khai thực tế. Con số 3 có nghĩa “muốn duy trì 3 bản sao Pod theo mẫu”, không có nghĩa “ngay khi áp dụng, 3 Pod đã chạy và sẵn sàng”.
+This is a **structural illustration** manifest; `example.com/orders-api:2.3.0` is a placeholder address, not for real deployment. The number 3 means “strive to maintain 3 Pod replicas matching the template,” not “immediately upon applying, 3 Pods are running and ready.”
 
-### 2.2. Trạng thái được quan sát (*observed state*)
+### 2.2. Observed state
 
-Đó là những gì Kubernetes và các thành phần thực thi **đã ghi nhận được** về đối tượng. Ví dụ Deployment có thể báo:
+This is what Kubernetes and execution components **have recorded** about the object. For instance, a Deployment may report:
 
 ```yaml
 status:
@@ -89,75 +89,75 @@ status:
   observedGeneration: 7
 ```
 
-Đoạn này minh họa phần `status`, không phải manifest hoàn chỉnh. Nó cho thấy đã có ba replica của phiên bản được cập nhật, nhưng chỉ hai replica sẵn sàng/khả dụng theo tiêu chí hiện hành. Những trường này có **định nghĩa riêng**, không được sử dụng thay thế lẫn nhau:
+This snippet illustrates the `status` block, not a full manifest. It indicates three replicas exist on the updated template, yet only two are ready/available under current criteria. These fields have **distinct definitions** and must not be used interchangeably:
 
-| Trường thường thấy ở Deployment | Ý nghĩa thực tế |
+| Common Deployment field | Practical meaning |
 |---|---|
-| `spec.replicas` | Số bản sao Pod mong muốn trong cấu hình hiện hành |
-| `status.replicas` | Tổng số replica mà Deployment báo cáo theo trạng thái quan sát |
-| `status.updatedReplicas` | Số replica đã dùng mẫu Pod mới nhất |
-| `status.readyReplicas` | Số replica có Pod ở trạng thái Ready |
-| `status.availableReplicas` | Số replica đã Available theo điều kiện Deployment, bao gồm `minReadySeconds` nếu có |
-| `metadata.generation` | Số thế hệ cấu hình mong muốn; thường tăng khi `spec` thay đổi |
-| `status.observedGeneration` | Thế hệ mà controller báo đã xử lý/quan sát, khi loại tài nguyên có hỗ trợ trường này |
+| `spec.replicas` | Desired Pod replica count in current configuration |
+| `status.replicas` | Total replicas reported by the Deployment from observed state |
+| `status.updatedReplicas` | Replicas running the latest Pod template |
+| `status.readyReplicas` | Replicas whose Pods are in the Ready condition |
+| `status.availableReplicas` | Replicas meeting Available criteria for the Deployment, including `minReadySeconds` if set |
+| `metadata.generation` | Generation counter of desired config; typically increments when `spec` changes |
+| `status.observedGeneration` | Generation the controller reports having processed/observed, when supported by the resource |
 
-**Lưu ý:** `status` là báo cáo tại một thời điểm của hệ thống bất đồng bộ; dữ liệu có thể trễ hơn thực tế. Không phải mọi loại tài nguyên đều có cùng các trường `status` hoặc `observedGeneration`. Khi phân tích, cần biết mình đang đọc loại đối tượng nào và controller nào cập nhật nó.
+**Note:** `status` is a point-in-time report in an asynchronous system; it can lag behind reality. Not every resource type exposes the same `status` fields or `observedGeneration`. When analyzing, know which object type you are reading and which controller updates it.
 
-### 2.3. Trạng thái thực tế (*actual state*)
+### 2.3. Actual state
 
-Là tình hình đang diễn ra trên Node và trong ứng dụng: container có thật sự chạy không, tiến trình có trả HTTP thành công không, dữ liệu có thể ghi được không, client có kết nối được không, v.v. Kubernetes quan sát một phần trạng thái thực tế thông qua kubelet, container runtime, probe, CNI, CSI và các bộ điều khiển; còn nhiều tín hiệu nghiệp vụ cần hệ thống giám sát hoặc ứng dụng cung cấp.
+This is what is truly happening on the Node and inside the application: is the container actually running, is the process returning HTTP success, can data be persisted, can clients connect, and so on. Kubernetes observes part of actual state through kubelet, the container runtime, probes, CNI, CSI, and controllers; many business signals still require monitoring tools or application instrumentation.
 
-Ví dụ container đang chạy và Pod là `Ready` vẫn có thể phục vụ sai kết quả nghiệp vụ. **Controller chỉ có thể tự động sửa những sai lệch nằm trong phạm vi tín hiệu và hành động mà nó được thiết kế để xử lý.**
+For instance, a running container in a `Ready` Pod can still return incorrect business results. **Controllers can only auto-correct discrepancies within the signals and actions they were built to handle.**
 
-## 3. Vòng điều khiển (*control loop*) hoạt động ra sao?
+## 3. How Does a Control Loop Work?
 
-Một vòng điều khiển Kubernetes thường thực hiện logic:
+A Kubernetes control loop typically follows this logic:
 
-1. **Observe – Quan sát:** đọc cấu hình mong muốn và trạng thái những tài nguyên liên quan từ Kubernetes API/cơ chế cache.
-2. **Compare – So sánh:** tìm khác biệt giữa điều muốn có và điều đang quan sát.
-3. **Act – Tác động:** tạo, sửa, xóa hoặc điều chỉnh đối tượng/tài nguyên cần thiết; không làm gì nếu chúng đã phù hợp.
-4. **Reobserve – Quan sát lại:** đợi thông tin phản hồi, xử lý sự kiện hoặc lần đối soát tiếp theo rồi đánh giá lại.
+1. **Observe:** read desired configuration and the state of related resources from the Kubernetes API/caches.
+2. **Compare:** identify differences between what is wanted and what is observed.
+3. **Act:** create, modify, delete, or adjust needed objects/resources; do nothing if they already match.
+4. **Reobserve:** wait for feedback, process events, or trigger the next reconciliation pass and evaluate again.
 
 ```mermaid
 flowchart LR
-    D["Desired state<br/>spec.replicas = 3"] --> C["Controller<br/>quan sát và so sánh"]
-    O["Observed state<br/>chỉ có 2 replica"] --> C
-    C --> Q{"Đã đạt mục tiêu<br/>chưa?"}
-    Q -->|Chưa| A["Ghi thay đổi qua API<br/>yêu cầu thêm replica"]
-    A --> N["Các thành phần thực thi<br/>tạo / chạy Pod"]
-    N --> S["Status, events,<br/>thông tin quan sát mới"]
+    D["Desired state<br/>spec.replicas = 3"] --> C["Controller<br/>observes and compares"]
+    O["Observed state<br/>only 2 replicas"] --> C
+    C --> Q{"Target reached?"}
+    Q -->|No| A["Write change via API<br/>request additional replica"]
+    A --> N["Execution components<br/>create / run Pod"]
+    N --> S["Status, events,<br/>new observations"]
     S --> O
-    Q -->|Đã đạt trong phạm vi quản lý| W["Không cần hành động;<br/>tiếp tục theo dõi"]
+    Q -->|Reached within managed scope| W["No action needed;<br/>continue watching"]
     W -.-> C
 ```
 
-Đây là mô hình khái niệm, không có một “vòng lặp trung tâm” thực hiện mọi việc. Kubernetes có **nhiều controller chuyên trách**; mỗi controller theo dõi tập đối tượng của mình. Controller có thể phản ứng với sự kiện/watch, xử lý hàng đợi công việc và đối soát lại khi cần. Không nên hiểu vòng điều khiển như việc toàn bộ cluster bị quét theo một chu kỳ cố định duy nhất.
+This is a conceptual model; there is no single “central loop” doing everything. Kubernetes runs **many specialized controllers**, each watching its own set of objects. Controllers react to events/watches, process work queues, and re-reconcile when needed. Do not picture control loops as a single fixed-interval scan over the entire cluster.
 
-### 3.1. Đối soát là một quá trình liên tục
+### 3.1. Reconciliation is a continuous process
 
-Một thay đổi trạng thái thường không hoàn thành trong cùng một lệnh API. Lúc bạn áp dụng một Deployment, API server có thể nhận và lưu đối tượng trước khi controller tạo ReplicaSet, ReplicaSet tạo Pod, scheduler gán Node, kubelet chạy container và probe đánh dấu Ready.
+A state change rarely finishes within a single API call. When you apply a Deployment, the API server accepts and stores the object before the controller creates the ReplicaSet, the ReplicaSet creates Pods, the scheduler assigns Nodes, kubelet launches containers, and probes mark them Ready.
 
-Ví dụ chuỗi thời gian giả định:
+Illustrative timeline example:
 
-| Thời điểm | Desired state | Trạng thái quan sát | Hành động/diễn biến |
+| Time | Desired state | Observed state | Action / progression |
 |---|---|---|---|
-| T0 | 3 Pod | Chưa có Deployment | Người vận hành gửi manifest |
-| T1 | 3 Pod | Deployment đã lưu, 0 Pod | Deployment controller tạo/điều chỉnh ReplicaSet |
-| T2 | 3 Pod | ReplicaSet yêu cầu 3, mới có 1 Pod | ReplicaSet controller tạo thêm Pod |
-| T3 | 3 Pod | 3 Pod đã tạo, 1 Pod chưa có Node | Scheduler tìm Node phù hợp |
-| T4 | 3 Pod | 3 Pod `Running`, 2 Pod `Ready` | kubelet/probe tiếp tục cập nhật tình trạng |
-| T5 | 3 Pod | 3 Pod `Ready` | Deployment đạt điều kiện sẵn sàng theo cấu hình |
-| T6 | 3 Pod | Một Pod bị xóa | ReplicaSet controller tạo Pod thay thế, chu kỳ tiếp diễn |
+| T0 | 3 Pods | No Deployment yet | Operator submits manifest |
+| T1 | 3 Pods | Deployment saved, 0 Pods | Deployment controller creates/adjusts ReplicaSet |
+| T2 | 3 Pods | ReplicaSet targets 3, 1 Pod exists | ReplicaSet controller creates more Pods |
+| T3 | 3 Pods | 3 Pods created, 1 Pod unassigned | Scheduler picks an eligible Node |
+| T4 | 3 Pods | 3 Pods `Running`, 2 Pods `Ready` | kubelet/probes continue updating status |
+| T5 | 3 Pods | 3 Pods `Ready` | Deployment meets configured availability criteria |
+| T6 | 3 Pods | One Pod deleted | ReplicaSet controller creates replacement Pod; cycle continues |
 
-Các bước thực tế có thể xảy ra đồng thời, xen kẽ, lặp lại hoặc thất bại; bảng chỉ để minh họa hướng hội tụ.
+In reality, steps may overlap, interleave, repeat, or fail; the table merely illustrates convergence direction.
 
-### 3.2. Đối soát không phải là thực thi lệnh đúng một lần
+### 3.2. Reconciliation is not “execute once”
 
-Hệ thống phân tán có thể nhận lại sự kiện, mất kết nối tạm thời, gặp xung đột phiên bản hoặc đọc dữ liệu từ cache chậm hơn API server. Vì vậy, logic controller cần hướng tới **idempotence**: xử lý lại cùng một trạng thái vẫn cho kết quả ổn định và không tạo dư tài nguyên ngoài ý muốn.
+Distributed systems can redeliver events, suffer transient disconnects, hit optimistic concurrency conflicts, or read caches slightly behind the API server. Therefore, controller logic aims for **idempotence**: processing the same state again yields a stable outcome without creating unwanted duplicate resources.
 
-Ví dụ ReplicaSet có mục tiêu 3 và đang quan sát 3 Pod phù hợp thì không cần tạo Pod thứ tư. Nếu thấy 2 Pod, nó tìm cách tạo thêm 1 Pod. Nếu yêu cầu tạo thất bại vì API tạm thời không sẵn sàng, controller có thể thử lại. Việc đã gửi yêu cầu API chưa đồng nghĩa yêu cầu đã thành công hoặc Pod đã sẵn sàng.
+For example, if a ReplicaSet targets 3 and observes 3 matching Pods, it does not create a fourth. If it sees 2 Pods, it attempts to create 1 more. If the creation request fails because the API is temporarily unavailable, the controller can retry. Submitting an API request does not guarantee the request succeeded or that the Pod is already ready.
 
-Một mô hình giả lập đơn giản:
+Simple conceptual pseudocode:
 
 ```text
 reconcile(resourceKey):
@@ -176,71 +176,71 @@ reconcile(resourceKey):
     retryOrRequeueWhenNeeded()
 ```
 
-Đây là **mã giả** minh họa ý tưởng, không phải source code của một controller Kubernetes cụ thể. Một số controller điều chỉnh tài nguyên bên ngoài qua API riêng, một số dùng informer/work queue và mỗi loại có logic, điều kiện retry và chiến lược lỗi khác nhau.
+This is **pseudocode** illustrating the concept, not the source code of a specific Kubernetes controller. Some controllers adjust external resources via separate APIs, some rely on informers/work queues, and each has distinct logic, retry conditions, and error strategies.
 
-## 4. Những thành phần tham gia cơ chế đối soát
+## 4. Components Participating in Reconciliation
 
 ```mermaid
 flowchart TB
-    User["Người vận hành / CI-CD / GitOps"] -->|Gửi khai báo| API["kube-apiserver"]
-    API <-->|Lưu và đọc dữ liệu| ETCD[("etcd")]
-    API -. "Sự kiện/trạng thái" .-> DC["Deployment controller"]
-    DC -->|Quản lý ReplicaSet qua API| API
-    API -. "Theo dõi ReplicaSet/Pod" .-> RC["ReplicaSet controller"]
-    RC -->|Tạo/xóa Pod qua API| API
-    API -. "Pod chưa có Node" .-> SCH["kube-scheduler"]
-    SCH -->|Ghi Node được chọn qua API| API
-    API -. "Pod đã được gán" .-> KL["kubelet trên Node"]
+    User["Operator / CI-CD / GitOps"] -->|Submit declaration| API["kube-apiserver"]
+    API <-->|Persist and read data| ETCD[("etcd")]
+    API -. "Events/status" .-> DC["Deployment controller"]
+    DC -->|Manage ReplicaSet via API| API
+    API -. "Watch ReplicaSet/Pod" .-> RC["ReplicaSet controller"]
+    RC -->|Create/delete Pods via API| API
+    API -. "Unassigned Pods" .-> SCH["kube-scheduler"]
+    SCH -->|Write selected Node via API| API
+    API -. "Assigned Pods" .-> KL["kubelet on Node"]
     KL --> CR["Container runtime"]
-    CR --> P["Container đang chạy"]
-    KL -. "Trạng thái Pod" .-> API
+    CR --> P["Running container"]
+    KL -. "Pod status" .-> API
 ```
 
-| Thành phần | Vai trò trong quá trình hội tụ | Không chịu trách nhiệm trực tiếp về |
+| Component | Role in convergence | Not directly responsible for |
 |---|---|---|
-| `kube-apiserver` | Cổng truy cập các đối tượng Kubernetes; xác thực, kiểm tra quyền/admission và nhận cập nhật | Tự thực thi container trên Node |
-| `etcd` | Lưu trạng thái đối tượng quan trọng của cluster | Quyết định số Pod cần tạo |
-| Deployment controller | Quản lý ReplicaSet theo chiến lược và mẫu Pod của Deployment | Tự tải image hoặc chạy tiến trình |
-| ReplicaSet controller | Duy trì số Pod phù hợp với ReplicaSet | Cân bằng HTTP tới Pod |
-| `kube-scheduler` | Gán Pod chưa có Node tới Node phù hợp | Khởi động container trong Pod |
-| `kubelet` | Theo dõi Pod đã được gán vào Node, yêu cầu runtime chạy và báo cáo trạng thái | Quyết định tổng số replica của Deployment |
-| CNI, CSI và thành phần mạng/lưu trữ | Cung cấp khả năng mạng, volume theo triển khai cluster | Sửa logic ứng dụng |
-| EndpointSlice controller/các thành phần Service | Phản ánh các backend của Service vào EndpointSlice và hỗ trợ định tuyến lưu lượng | Tạo thêm Pod chỉ vì Service thiếu backend |
+| `kube-apiserver` | Gateway to Kubernetes objects; authentication, authorization/admission, and accepting updates | Executing containers on Nodes itself |
+| `etcd` | Persists critical cluster object state | Deciding how many Pods to create |
+| Deployment controller | Manages ReplicaSets per Deployment strategy and Pod template | Pulling images or running processes itself |
+| ReplicaSet controller | Maintains Pod count matching the ReplicaSet | Load-balancing HTTP traffic to Pods |
+| `kube-scheduler` | Binds unassigned Pods to eligible Nodes | Starting containers inside Pods |
+| `kubelet` | Watches Pods assigned to its Node, tells runtime to run them, and reports status | Deciding a Deployment's total replica count |
+| CNI, CSI, network/storage components | Provide networking and volumes per cluster setup | Fixing application logic |
+| EndpointSlice controller / Service components | Reflect Service backends into EndpointSlices and assist traffic routing | Creating more Pods just because a Service lacks backends |
 
-**Quan hệ chính:** Deployment controller điều khiển **ReplicaSet**, ReplicaSet controller điều khiển **Pod**; scheduler và kubelet tiếp tục xử lý việc đặt/chạy Pod. Đó là chuỗi nhiều vòng điều khiển phối hợp qua API, không phải một tác vụ khởi tạo container chạy thẳng từ lệnh `kubectl apply`.
+**Key relationship:** Deployment controller manages **ReplicaSets**, ReplicaSet controller manages **Pods**; the scheduler and kubelet handle placing and running Pods. It is a chain of multiple control loops coordinating through the API—not a direct container-launch script triggered straight from `kubectl apply`.
 
-Trong triển khai thực tế, nhiều controller chạy bên trong `kube-controller-manager`; controller mở rộng cũng có thể chạy riêng dưới dạng operator. Mỗi thành phần chỉ nên sửa những trường/tài nguyên thuộc phạm vi quản lý của mình. Nhiều vòng điều khiển độc lập dựa vào trạng thái chung được công bố qua API.
+In practice, many controllers run inside `kube-controller-manager`; extension controllers can also run separately as operators. Each component should only update fields/resources within its ownership scope. Many independent control loops rely on shared state published through the API.
 
-## 5. `spec`, `status`, `generation` và điều kiện hội tụ
+## 5. `spec`, `status`, `generation`, and Convergence Criteria
 
-### 5.1. `spec` biểu thị ý định, `status` ghi nhận quan sát
+### 5.1. `spec` expresses intent, `status` records observations
 
-Với những tài nguyên hỗ trợ hai nhánh:
+For resources supporting both sections:
 
-- `spec` mô tả phần cấu hình người dùng/controller khác yêu cầu hệ thống thực hiện.
-- `status` là báo cáo do thành phần chịu trách nhiệm cập nhật về điều đã quan sát. Nhiều tài nguyên có **status subresource** để việc ghi trạng thái tách biệt khỏi cập nhật `spec`.
-- `metadata` chứa các thông tin định danh và quản lý như `name`, `namespace`, `uid`, `resourceVersion`, `generation`, `labels` và `ownerReferences`.
+- `spec` describes the configuration requested by users or higher-level controllers for the system to achieve.
+- `status` is the report updated by the responsible component reflecting what has been observed. Many resources expose a **status subresource** so status writes stay separate from `spec` updates.
+- `metadata` holds identity and management fields such as `name`, `namespace`, `uid`, `resourceVersion`, `generation`, `labels`, and `ownerReferences`.
 
-Khi viết manifest, thường khai báo `spec` và các metadata cần thiết; **không nên coi việc tự đặt `status.readyReplicas: 3` là cách làm ba Pod sẵn sàng**. Trạng thái sẵn sàng phải đến từ những quan sát thực của hệ thống.
+When authoring manifests, you normally declare `spec` and necessary metadata; **do not assume manually setting `status.readyReplicas: 3` makes three Pods ready**. Readiness must come from actual system observations.
 
-### 5.2. `metadata.generation` và `status.observedGeneration`
+### 5.2. `metadata.generation` and `status.observedGeneration`
 
-Giả sử bạn đổi `spec.replicas` từ 3 thành 5. Ở nhiều tài nguyên như Deployment, `metadata.generation` tăng vì cấu hình mong muốn thay đổi. Controller có thể chưa xử lý thế hệ mới ngay lập tức; lúc đó `status.observedGeneration` còn cũ.
+Suppose you change `spec.replicas` from 3 to 5. On many resources like Deployment, `metadata.generation` increments because desired configuration changed. The controller may not have processed the new generation yet; until it does, `status.observedGeneration` reflects an older number.
 
-| Trường hợp | Có thể suy ra |
+| Case | What you can infer |
 |---|---|
-| `observedGeneration < generation` | Controller chưa xác nhận đã quan sát thế hệ mong muốn mới nhất trong báo cáo hiện tại |
-| `observedGeneration = generation` | Controller đã ghi nhận thế hệ mới; **chưa chứng minh** workload đã sẵn sàng |
-| `readyReplicas < spec.replicas` | Chưa đủ số replica Ready theo trạng thái mới nhất được báo |
-| `observedGeneration` không có | Không thể dùng phép so sánh này; phải dựa vào cơ chế/status của loại đối tượng tương ứng |
+| `observedGeneration < generation` | The controller has not yet confirmed observing the latest desired generation in its current status report |
+| `observedGeneration = generation` | The controller has recorded the new generation; **does not prove** the workload is ready |
+| `readyReplicas < spec.replicas` | Not enough Ready replicas according to the latest reported state |
+| `observedGeneration` absent | Cannot use this comparison; rely on status fields/mechanisms specific to that resource type |
 
-**Cực kỳ quan trọng:** generation khớp không có nghĩa quá trình rollout hoàn thành. Controller có thể đã quan sát `spec` mới nhưng Pod vẫn đang kéo image, chờ scheduler hoặc thất bại readiness.
+**Critical point:** matching generations does not mean the rollout is complete. The controller may have observed the new `spec` while Pods are still pulling images, awaiting scheduling, or failing readiness.
 
-`metadata.resourceVersion` là giá trị dùng để theo dõi phiên bản lưu trữ và kiểm soát cập nhật cạnh tranh đối tượng qua API. Nó **khác** `generation`; đừng dùng nó như bộ đếm thay đổi cấu hình `spec` hoặc so sánh giá trị giữa những tài nguyên để suy ra thứ tự toàn cục của cluster.
+`metadata.resourceVersion` tracks storage concurrency and optimistic locking on API updates. It is **different** from `generation`; do not use it as a `spec`-change counter or compare values across different resources to infer global cluster ordering.
 
-### 5.3. `conditions` mô tả tình hình có ý nghĩa
+### 5.3. `conditions` describe meaningful status
 
-Nhiều tài nguyên ghi nhận danh sách điều kiện trong `status.conditions`. Với Deployment, ví dụ:
+Many resources record a list of conditions under `status.conditions`. For a Deployment, for example:
 
 ```yaml
 status:
@@ -253,166 +253,166 @@ status:
       reason: NewReplicaSetAvailable
 ```
 
-Đây là **đoạn minh họa**, không phải trạng thái bảo đảm cho mọi Deployment. `type`, `status`, `reason`, `message` và thời điểm chuyển trạng thái giúp giải thích tình hình của controller. Một Deployment có thể báo `Progressing=True` trong quá trình cập nhật nhưng vẫn thiếu số Pod Ready mong muốn ở một thời điểm. Sau khi vượt quá `progressDeadlineSeconds` mà không đạt tiến triển cần thiết, điều kiện `Progressing` có thể chuyển `False` với lý do `ProgressDeadlineExceeded`.
+This is an **illustrative snippet**, not a guaranteed state for every Deployment. `type`, `status`, `reason`, `message`, and transition timestamps help explain controller status. A Deployment can report `Progressing=True` during an update while still lacking the desired count of Ready Pods at that instant. After exceeding `progressDeadlineSeconds` without making required progress, `Progressing` may transition to `False` with reason `ProgressDeadlineExceeded`.
 
-Không nên suy ra rằng mọi loại tài nguyên có cùng điều kiện, cùng cách đo hoặc cùng ý nghĩa của `Available`. Chẳng hạn Pod có các condition riêng như `Ready`; Deployment có `Progressing` và `Available`.
+Do not assume every resource type shares the same conditions, measurement rules, or meaning of `Available`. For instance, Pods have conditions like `Ready`; Deployments have `Progressing` and `Available`.
 
-### 5.4. Khi nào có thể coi workload hội tụ?
+### 5.4. When can a workload be considered converged?
 
-Với ví dụ Deployment đơn giản, nên kiểm tra kết hợp:
+For a simple Deployment example, inspect a combination of signals:
 
-1. Controller đã quan sát cấu hình mới nhất (nếu đối tượng hỗ trợ `observedGeneration`).
-2. Rollout đạt trạng thái thành công theo `kubectl rollout status`.
-3. `updatedReplicas`, `readyReplicas` và `availableReplicas` phù hợp với số replica và chiến lược yêu cầu.
-4. Pod không có sự kiện lỗi chưa được giải quyết; Service có endpoint sẵn sàng nếu workload cần phục vụ qua mạng.
-5. Ứng dụng vượt qua kiểm tra chức năng và metric vận hành cần thiết.
+1. The controller has observed the latest configuration (if the object supports `observedGeneration`).
+2. The rollout succeeds according to `kubectl rollout status`.
+3. `updatedReplicas`, `readyReplicas`, and `availableReplicas` align with desired replicas and strategy.
+4. Pods show no unresolved error events; the Service has ready endpoints if the workload serves network traffic.
+5. The application passes functional checks and meets required operational metrics.
 
-Điều kiện 1–4 cho biết mức độ hội tụ ở Kubernetes; điều kiện 5 xác nhận chất lượng dịch vụ thực tế. **Không có một số duy nhất trong `status` đủ chứng minh mọi thứ hoạt động đúng.**
+Criteria 1–4 indicate Kubernetes convergence; criterion 5 confirms actual service quality. **No single field in `status` proves everything works properly.**
 
-## 6. Một ví dụ xuyên suốt: Deployment cần ba Pod
+## 6. End-to-End Example: A Deployment Needing Three Pods
 
-Giả sử Deployment `web` khai báo `replicas: 3`, với nhãn Pod `app: web` và readiness probe ở cổng 80.
+Suppose Deployment `web` declares `replicas: 3`, with Pod label `app: web` and a readiness probe on port 80.
 
-### 6.1. Khi chưa có Pod nào
+### 6.1. When no Pods exist yet
 
-Deployment controller tạo/điều chỉnh ReplicaSet với mục tiêu 3. ReplicaSet controller tạo Pod; scheduler tìm Node; kubelet yêu cầu runtime khởi chạy container. Pod có thể chuyển từ `Pending` sang `Running` rồi `Ready`. Điều kiện sức khỏe và khởi động quyết định thời điểm Pod trở thành endpoint có thể phục vụ, không chỉ sự tồn tại của container.
+Deployment controller creates/adjusts a ReplicaSet with target 3. ReplicaSet controller creates Pods; scheduler picks Nodes; kubelet tells the runtime to start containers. Pods can transition from `Pending` to `Running` and then `Ready`. Health and startup conditions determine when a Pod becomes a servable endpoint, not mere container existence.
 
-### 6.2. Khi một Pod bị xóa
+### 6.2. When a Pod is deleted
 
-Giả sử lúc T1 có ba Pod. Người vận hành xóa một Pod của Deployment:
+Suppose three Pods exist at T1. An operator deletes one Deployment Pod:
 
 ```text
-Trước:  Desired = 3   Observed = 3   Ready = 3
-Xóa:    Desired = 3   Observed = 2   Ready = 2
-Đối soát: ReplicaSet controller yêu cầu tạo 1 Pod mới
-Trong lúc chờ: Desired = 3   Observed = 3   Ready = 2
-Sau khởi động: Desired = 3   Observed = 3   Ready = 3
+Before:   Desired = 3   Observed = 3   Ready = 3
+Deleted:  Desired = 3   Observed = 2   Ready = 2
+Reconcile: ReplicaSet controller requests creating 1 new Pod
+Waiting:  Desired = 3   Observed = 3   Ready = 2
+Started:  Desired = 3   Observed = 3   Ready = 3
 ```
 
-Các con số là ví dụ diễn tiến logic; thời điểm báo trạng thái thực tế có thể khác vì các thành phần cập nhật bất đồng bộ. Pod mới có thể có tên, IP và Node khác. **Đó là lý do ứng dụng nên truy cập qua Service, không dựa vào IP tĩnh của Pod.**
+The numbers illustrate logical progression; actual reported timings vary because components update asynchronously. The replacement Pod may have a different name, IP, and Node. **That is why applications should connect through a Service rather than relying on static Pod IPs.**
 
-Nếu xóa một **Pod độc lập** không thuộc controller duy trì Pod, Kubernetes không có lý do để tự sinh bản sao tương ứng. Cơ chế khôi phục phụ thuộc vào loại controller và ý định đã khai báo.
+If you delete a **standalone Pod** not managed by a Pod-maintaining controller, Kubernetes has no directive to recreate a replica. Recovery behavior depends on the controller type and declared intent.
 
-### 6.3. Khi thay đổi từ ba lên năm bản sao
+### 6.3. When scaling from three to five replicas
 
-Nếu người quản trị chạy:
+If an administrator runs:
 
 ```bash
 kubectl scale deployment/web --replicas=5
 ```
 
-thì câu lệnh thay đổi **`spec.replicas` của Deployment** qua API. Desired state lúc này là 5. ReplicaSet controller sẽ cố tạo thêm hai Pod (thông qua ReplicaSet được Deployment quản lý). Nó không cần chờ người quản trị chọn máy để chạy từng container.
+the command updates **`spec.replicas` on the Deployment** via the API. Desired state is now 5. The ReplicaSet controller will attempt to create two more Pods (via the Deployment-managed ReplicaSet) without waiting for the admin to choose hosts for each container.
 
-Nếu hai Pod mới không có Node đủ tài nguyên, cả hai có thể vẫn `Pending`. Kubernetes đã tiếp nhận mục tiêu nhưng **chưa thực hiện được** vì scheduling không có lời giải hợp lệ.
+If no Nodes have sufficient resources for the two new Pods, both may remain `Pending`. Kubernetes accepted the goal, yet **cannot fulfill it** because scheduling has no valid solution.
 
-### 6.4. Khi đổi image
+### 6.4. When updating the image
 
-Với một Deployment, cập nhật mẫu Pod (ví dụ image) thường dẫn đến việc Deployment controller tạo ReplicaSet cho revision mới và tiến hành rollout theo chiến lược khai báo.
+With a Deployment, updating the Pod template (such as the image) typically causes the Deployment controller to create a ReplicaSet for the new revision and roll out according to the declared strategy.
 
 ```mermaid
 flowchart TD
-    D["Deployment web: version B, replicas 3"] --> Old["ReplicaSet cũ: version A"]
-    D --> New["ReplicaSet mới: version B"]
-    Old --> OP["Pod version A còn phục vụ"]
-    New --> NP["Pod version B đang tạo/khởi động"]
-    NP --> R{"Readiness đạt?"}
-    R -->|Có| AV["Pod version B có thể nhận lưu lượng"]
-    R -->|Không| WAIT["Chưa Ready; controller tiếp tục theo dõi"]
-    AV --> Down["Giảm replica cũ theo chiến lược rollout"]
+    D["Deployment web: version B, replicas 3"] --> Old["Old ReplicaSet: version A"]
+    D --> New["New ReplicaSet: version B"]
+    Old --> OP["Version A Pods still serving"]
+    New --> NP["Version B Pods creating/starting"]
+    NP --> R{"Readiness passed?"}
+    R -->|Yes| AV["Version B Pods can receive traffic"]
+    R -->|No| WAIT["Not Ready; controller keeps watching"]
+    AV --> Down["Scale down old replicas per rollout strategy"]
 ```
 
-Nếu image không tải được, Pod mới không thể Ready. Controller có thể tiếp tục theo dõi, ghi điều kiện thất bại tiến triển, trong khi bản cũ được giữ lại tùy `maxUnavailable`, `maxSurge` và trạng thái cluster. **Kubernetes không tự tạo ra một image hợp lệ, không tự sửa lỗi ứng dụng và không mặc định rollback chỉ vì rollout không tiến triển.** Việc sửa image hoặc quyết định rollback cần người vận hành/hệ thống tự động hóa có cấu hình tương ứng.
+If the image cannot be pulled, new Pods cannot become Ready. The controller can keep watching and record a progress failure condition while old replicas remain running depending on `maxUnavailable`, `maxSurge`, and cluster state. **Kubernetes cannot conjure a valid image, fix application bugs, or roll back by default simply because a rollout stalls.** Fixing the image or triggering a rollback requires an operator or explicitly configured automation.
 
-### 6.5. Khi HPA tham gia
+### 6.5. When HPA gets involved
 
-Horizontal Pod Autoscaler (HPA) là một controller khác có thể điều chỉnh số replica của đối tượng mục tiêu theo metric. Khi HPA hoạt động, số `spec.replicas` có thể được HPA cập nhật qua subresource `scale`.
+Horizontal Pod Autoscaler (HPA) is another controller that adjusts the replica count of a target object based on metrics. When HPA is active, `spec.replicas` may be updated by HPA via the `scale` subresource.
 
-Nếu bạn tự `kubectl scale` Deployment trong khi HPA đang điều khiển cùng workload, HPA có thể thay đổi lại số replica trong lần tính toán tiếp theo. Tình huống này khác với việc ReplicaSet “không nghe lệnh”: có **hai nguồn cùng thay đổi desired state ở các tầng khác nhau**.
+If you manually `kubectl scale` a Deployment while HPA governs the same workload, HPA may overwrite the replica count on its next evaluation cycle. This is not the ReplicaSet “ignoring commands”: **two sources are writing desired state at different layers**.
 
-HPA **không tạo thêm Node**. Nếu metrics cho biết cần 10 Pod nhưng cluster chỉ xếp được 6, số Pod mới có thể vẫn chờ. Autoscaler dành cho Node, nếu được tích hợp, là cơ chế riêng với điều kiện và giới hạn riêng.
+HPA **does not create additional Nodes**. If metrics indicate 10 Pods are needed but the cluster can only fit 6, the new Pods may stay `Pending`. Node autoscaling, if integrated, is a separate mechanism with its own rules and limits.
 
-## 7. Đối soát qua nhiều tầng và các nguồn sự thật
+## 7. Multi-Layer Reconciliation and Sources of Truth
 
-Điều phối Kubernetes là sự hợp tác của nhiều vòng điều khiển:
+Kubernetes orchestration is the collaboration of multiple control loops:
 
 ```mermaid
 flowchart TB
-    Git["Git / quy trình phát hành: manifest kỳ vọng"] -->|Công cụ CD/GitOps nếu được triển khai| APISpec["API: Deployment spec"]
+    Git["Git / release pipeline: expected manifests"] -->|CD/GitOps tool if deployed| APISpec["API: Deployment spec"]
     APISpec --> DC["Deployment controller"]
     DC --> RS["ReplicaSet spec/status"]
     RS --> RC["ReplicaSet controller"]
-    RC --> Pods["Các đối tượng Pod"]
+    RC --> Pods["Pod objects"]
     Pods --> SCH["Scheduler / kubelet / runtime"]
-    SCH --> Actual["Container và readiness thực tế"]
-    Actual -. "Báo cáo trạng thái" .-> Pods
-    Pods -. "Quan sát Pod" .-> RC
-    RS -. "Quan sát ReplicaSet" .-> DC
+    SCH --> Actual["Actual containers and readiness"]
+    Actual -. "Report status" .-> Pods
+    Pods -. "Observe Pods" .-> RC
+    RS -. "Observe ReplicaSet" .-> DC
 ```
 
-**Một đối tượng có thể là trạng thái mong muốn của vòng này nhưng là kết quả được quan sát của vòng khác.** Ví dụ ReplicaSet là kết quả Deployment controller tạo ra; đối với ReplicaSet controller, `ReplicaSet.spec.replicas` chính là mục tiêu cần thực thi thông qua Pod.
+**An object can be the desired state for one loop while being the observed output of another.** For example, a ReplicaSet is created by the Deployment controller; to the ReplicaSet controller, `ReplicaSet.spec.replicas` is the target to enforce via Pods.
 
-### 7.1. API hiện tại và cấu hình khai báo bên ngoài
+### 7.1. Current API state vs. external declarative configs
 
-Trong Kubernetes thuần túy, controller thực thi dựa trên cấu hình đối tượng **hiện được API server chấp nhận**. Tệp YAML đang nằm trong thư mục của bạn không tự khiến cluster thay đổi cho đến khi một tác nhân áp dụng nó.
+In plain Kubernetes, controllers act on the object configuration **currently accepted by the API server**. A YAML file sitting in your local folder does not change the cluster until an actor applies it.
 
-Giả sử Git lưu `replicas: 3` nhưng người vận hành chạy `kubectl scale ... --replicas=5`:
+Suppose Git stores `replicas: 3`, yet an operator runs `kubectl scale ... --replicas=5`:
 
-- API nhận giá trị `spec.replicas=5`; Deployment/ReplicaSet cố gắng đạt 5.
-- Sự khác biệt giữa Git (3) và API (5) là **configuration drift giữa nguồn khai báo ngoài cluster và trạng thái hiện hành**.
-- Chỉ khi có công cụ/quy trình GitOps hoặc một thao tác áp dụng cấu hình có quản lý trường tương ứng thì API mới có thể được đưa về 3. Việc áp dụng lại manifest và kết quả cuối còn phụ thuộc cơ chế quản lý field, quyền và xung đột cập nhật.
+- The API holds `spec.replicas=5`; Deployment/ReplicaSet work to reach 5.
+- The mismatch between Git (3) and the API (5) is **configuration drift between the external declarative source and live cluster state**.
+- Only when a GitOps tool or an apply workflow managing that field runs can the API be converged back to 3. Reapplying manifests and the final outcome depend on field management, permissions, and update conflicts.
 
-Đừng giả định Kubernetes tự đọc file Git hoặc tự ưu tiên tệp YAML cũ hơn yêu cầu vừa ghi qua API.
+Never assume Kubernetes automatically reads Git files or favors an old YAML file over a more recent API write.
 
-### 7.2. Khi hai controller cùng tác động một trường
+### 7.2. When two controllers fight over one field
 
-Nếu hai hệ thống liên tục ghi các giá trị khác nhau vào cùng một trường, chúng có thể tạo vòng lặp cập nhật qua lại (*controller fight*). Ví dụ, automation A yêu cầu 3 replica trong khi automation B cố giữ 5 replica. Đây là vấn đề quyền sở hữu và thiết kế điều khiển, không phải lỗi ngẫu nhiên của scheduler.
+If two systems repeatedly write conflicting values to the same field, they can trigger a back-and-forth update loop (*controller fight*). For example, automation A asks for 3 replicas while automation B enforces 5 replicas. This is an ownership and control-design flaw, not a random scheduler bug.
 
-Giảm xung đột bằng cách:
+Reduce conflicts by:
 
-1. Xác định nguồn chịu trách nhiệm quản lý mỗi nhóm trường/cấu hình.
-2. Để HPA quản lý replica theo đúng chính sách khi có HPA; tránh automation khác liên tục ghi đè số bản sao.
-3. Kiểm tra `managedFields`, event và lịch sử thay đổi khi thấy cấu hình bị “tự đổi”.
-4. Cấp quyền RBAC đủ dùng để giảm khả năng cập nhật ngoài quy trình.
+1. Defining which source owns each group of fields/configurations.
+2. Letting HPA manage replicas per policy when HPA is active; avoid other automations overwriting replica counts.
+3. Inspecting `managedFields`, events, and change history when configurations appear to “change by themselves.”
+4. Granting least-privilege RBAC to limit out-of-band updates.
 
-### 7.3. Operator cũng là controller
+### 7.3. Operators are controllers too
 
-**Operator** thường mở rộng Kubernetes bằng CustomResourceDefinition (CRD) và controller riêng, ví dụ quản lý một hệ thống database. Người dùng khai báo một tài nguyên mới như `DatabaseCluster`, operator quan sát cấu hình, tạo StatefulSet, Service, PVC hoặc tương tác với API khác để đáp ứng ý định.
+An **Operator** commonly extends Kubernetes with CustomResourceDefinitions (CRDs) and a custom controller—for example, to manage a database system. Users declare a custom resource like `DatabaseCluster`, and the operator watches it, creating StatefulSets, Services, PVCs, or calling other APIs to fulfill intent.
 
-Nhưng operator chỉ làm được những gì nó được thiết kế để làm, có quyền thực hiện và có hạ tầng hỗ trợ. Không nên suy luận “có operator” đồng nghĩa hệ thống bảo đảm dữ liệu nhất quán hoặc khôi phục được mọi lỗi.
+However, an operator can only do what it was designed to do, granted permissions for, and supported by the underlying infrastructure. Never infer that “having an operator” guarantees data consistency or recovery from every failure.
 
-## 8. Vì sao trạng thái mong muốn không luôn đạt ngay?
+## 8. Why Desired State Is Not Always Reached Immediately
 
-Kubernetes là hệ thống **bất đồng bộ** và thường đạt **nhất quán cuối cùng** (*eventual consistency*) khi điều kiện phù hợp. Các yếu tố gây chậm hoặc cản trở:
+Kubernetes is an **asynchronous** system and typically achieves **eventual consistency** when conditions permit. Factors causing delays or blockers include:
 
-- **Độ trễ quan sát:** sự kiện/watch, cache, lệnh gọi API và báo cáo trạng thái cần thời gian.
-- **Giới hạn tài nguyên:** không Node nào đủ CPU/RAM requests, hết quota, hết IP Pod, volume chưa được gắn hoặc chưa có Node thỏa topology.
-- **Lỗi hạ tầng:** Node `NotReady`, registry không truy cập được, plugin CNI/CSI lỗi, API server không sẵn sàng.
-- **Lỗi ứng dụng:** image sai, tiến trình crash, cấu hình không hợp lệ, probe thất bại.
-- **Chính sách và quyền:** RBAC từ chối hành động, admission policy từ chối Pod, image policy chặn image.
-- **Các bộ điều khiển xung đột:** nhiều nguồn cùng ghi desired state không tương thích.
-- **Phụ thuộc bên ngoài:** hệ thống database, DNS, dịch vụ mạng hoặc backend lưu trữ không đáp ứng.
+- **Observation lag:** events/watches, caches, API calls, and status reports take time.
+- **Resource limits:** no Node has enough CPU/RAM requests, quotas exhausted, Pod IPs exhausted, volumes unattached, or no Node satisfies topology constraints.
+- **Infrastructure failures:** Node `NotReady`, unreachable registry, CNI/CSI plugin errors, API server unavailability.
+- **Application errors:** bad image, crashing processes, invalid config, failing probes.
+- **Policies and permissions:** RBAC denies actions, admission policies reject Pods, image policies block images.
+- **Conflicting controllers:** multiple sources writing incompatible desired states.
+- **External dependencies:** databases, DNS, network services, or storage backends failing to respond.
 
-### “Hội tụ” phụ thuộc vào điều kiện, không phải lời hứa thời gian
+### “Convergence” depends on conditions, not a time promise
 
-Một số Pod vẫn `Pending` trong nhiều giờ nếu thiếu tài nguyên; một Deployment có thể báo `ProgressDeadlineExceeded` nếu không có tiến triển đủ theo cấu hình. Kubernetes cố tiếp tục đối soát trong khả năng của nó nhưng **không bảo đảm** mọi mục tiêu đều đạt được. Người vận hành phải nhận biết các nguyên nhân cần can thiệp.
+Some Pods stay `Pending` for hours if resources are lacking; a Deployment can report `ProgressDeadlineExceeded` if configured progress is not achieved. Kubernetes keeps trying to reconcile within its capabilities, but **never guarantees** every target will succeed. Operators must recognize when human intervention is needed.
 
-### Cơ chế thử lại và trạng thái `CrashLoopBackOff`
+### Retry behavior and `CrashLoopBackOff`
 
-Container lỗi có thể được kubelet khởi động lại theo chính sách `restartPolicy` của Pod và thuật toán backoff. Trạng thái `CrashLoopBackOff` biểu thị một nguyên nhân/độ trễ khởi động lại đã được quan sát; không đồng nghĩa Deployment controller liên tục tạo một Pod mới mỗi lần tiến trình crash. Cùng Pod có thể trải qua nhiều lần container restart.
+Failing containers can be restarted by kubelet per the Pod's `restartPolicy` and an exponential backoff algorithm. `CrashLoopBackOff` reflects an observed restart delay/reason; it does not mean the Deployment controller creates a brand-new Pod on every process crash. The same Pod can undergo many container restarts.
 
-Phân biệt:
+Distinguish:
 
-- **Pod bị xóa/không còn tồn tại:** controller quản lý số Pod có thể tạo Pod khác.
-- **Container trong Pod bị crash:** kubelet có thể restart container theo chính sách.
-- **Node không còn đáp ứng:** cơ chế phát hiện, taint/eviction và controller có thể tham gia tạo Pod thay thế, tùy tình hình và thời gian cấu hình.
+- **Pod deleted / no longer exists:** the Pod-managing controller can create another Pod.
+- **Container inside Pod crashes:** kubelet can restart the container according to policy.
+- **Node stops responding:** node health detection, taints/eviction, and controllers may coordinate replacement Pods depending on state and configured timeouts.
 
-## 9. Thực hành: quan sát một vòng đối soát có thật
+## 9. Hands-On: Observing a Real Reconciliation Loop
 
-Thực hành sau chạy trên cluster lab. Tất cả tài nguyên nằm trong Namespace `reconcile-lab`; chỉ thực hiện trên môi trường mà bạn được phép tạo và xóa tài nguyên.
+The following lab runs on a test cluster. All resources reside in Namespace `reconcile-lab`; execute only in an environment where you are permitted to create and delete resources.
 
-### 9.1. Điều kiện và kiểm tra context
+### 9.1. Prerequisites and context check
 
-Bạn cần `kubectl` đã cấu hình, cluster có Node đủ tài nguyên, quyền tạo Namespace/Deployment/Service và khả năng tải image NGINX từ registry.
+You need `kubectl` configured, a cluster with Nodes holding enough resources, permissions to create Namespaces/Deployments/Services, and ability to pull NGINX images from a registry.
 
 ```bash
 kubectl config current-context
@@ -420,11 +420,11 @@ kubectl cluster-info
 kubectl get nodes
 ```
 
-Kiểm tra chắc chắn context không phải cluster production hoặc cluster chia sẻ có quy định hạn chế trước khi tiếp tục.
+Verify the context is not a production cluster or a restricted shared cluster before proceeding.
 
-### 9.2. Tạo file `reconcile-demo.yaml`
+### 9.2. Create `reconcile-demo.yaml`
 
-Lưu nội dung sau nguyên vẹn:
+Save the exact contents below:
 
 ```yaml
 apiVersion: v1
@@ -490,52 +490,52 @@ spec:
   type: ClusterIP
 ```
 
-Phân tích mục đích:
+Purpose breakdown:
 
-| Cấu hình | Vai trò với đối soát |
+| Configuration | Role in reconciliation |
 |---|---|
-| `Deployment.spec.replicas: 3` | Đặt mục tiêu số Pod cần duy trì |
-| `selector.matchLabels` | Chỉ rõ tập Pod Deployment/ReplicaSet quản lý, kết hợp label trên mẫu Pod |
-| `template.spec.containers` | Đặt mục tiêu cấu hình container cho các Pod mới |
-| `readinessProbe` | Cung cấp tín hiệu Pod sẵn sàng nhận lưu lượng qua Service |
-| `requests` | Cho scheduler thông tin để chọn Node phù hợp |
-| `strategy.rollingUpdate` | Quy định cách đối soát khi có phiên bản mẫu Pod mới |
-| `Service.spec.selector` | Xác định Pod nào là ứng viên backend của Service |
+| `Deployment.spec.replicas: 3` | Sets the target number of Pods to maintain |
+| `selector.matchLabels` | Identifies the Pod set managed by Deployment/ReplicaSet, paired with template labels |
+| `template.spec.containers` | Sets target container configuration for new Pods |
+| `readinessProbe` | Signals when a Pod is ready to receive Service traffic |
+| `requests` | Gives the scheduler information to pick an appropriate Node |
+| `strategy.rollingUpdate` | Governs reconciliation behavior when a new Pod template version arrives |
+| `Service.spec.selector` | Identifies which Pods are backend candidates for the Service |
 
-Đây là ứng dụng phục vụ trang mặc định NGINX, không lưu trạng thái nghiệp vụ. Image/tag chỉ phục vụ lab; ở production cần chọn image được duy trì, kiểm tra nguồn và cân nhắc pin bằng digest. `maxUnavailable: 0` hỗ trợ chiến lược cập nhật có kiểm soát nhưng không bảo đảm tuyệt đối không có lỗi dịch vụ.
+This app serves the default NGINX page without persisting business state. The image/tag is for lab use only; production requires maintained images, source verification, and considering digest pinning. `maxUnavailable: 0` supports a controlled update strategy without guaranteeing zero service errors.
 
-### 9.3. Gửi desired state và quan sát tiến triển
+### 9.3. Submit desired state and observe progress
 
 ```bash
-# Kiểm tra cú pháp và kết quả dựng đối tượng phía client trước khi ghi
+# Validate client-side syntax and object rendering before persisting
 kubectl apply --dry-run=client -f reconcile-demo.yaml
 
-# Tạo các đối tượng
+# Create objects
 kubectl apply -f reconcile-demo.yaml
 
-# Quan sát Deployment, ReplicaSet, Pod và Service
+# Observe Deployment, ReplicaSet, Pod, and Service
 kubectl -n reconcile-lab get deployments,replicasets,pods,services -o wide
 
-# Theo dõi rollout với thời gian chờ giới hạn
+# Watch rollout with a timeout
 kubectl -n reconcile-lab rollout status deployment/web --timeout=180s
 
-# Quan sát trạng thái Deployment được Kubernetes báo cáo
+# Inspect Deployment status reported by Kubernetes
 kubectl -n reconcile-lab get deployment web -o yaml
 ```
 
-Namespace `reconcile-lab` chưa tồn tại trước lần áp dụng đầu tiên. Vì vậy, ví dụ dùng `--dry-run=client` để kiểm tra trước khi tạo; `--dry-run=server` trên cả tập manifest lúc này có thể bị từ chối với tài nguyên nằm trong Namespace chưa được tạo. Sau khi Namespace tồn tại, bạn có thể dùng server-side dry-run để kiểm tra thêm các ràng buộc của API/admission trước những lần thay đổi tiếp theo.
+Namespace `reconcile-lab` does not exist prior to the initial apply. Hence the example uses `--dry-run=client` to validate beforehand; `--dry-run=server` on the combined manifest could be rejected for resources scoped to an uncreated Namespace. Once the Namespace exists, you can use server-side dry-run to test additional API/admission constraints before subsequent updates.
 
-Trong output của `get deployment web -o yaml`, hãy tìm:
+In the `get deployment web -o yaml` output, look for:
 
-- `spec.replicas`: điều bạn yêu cầu.
-- `metadata.generation`: thế hệ cấu hình hiện tại.
-- `status.observedGeneration`: thế hệ đã được controller ghi nhận.
-- `status.replicas`, `updatedReplicas`, `readyReplicas`, `availableReplicas`: các dạng tiến độ khác nhau.
-- `status.conditions`: controller nói gì về tính sẵn sàng và tiến triển.
+- `spec.replicas`: what you requested.
+- `metadata.generation`: current configuration generation.
+- `status.observedGeneration`: generation acknowledged by the controller.
+- `status.replicas`, `updatedReplicas`, `readyReplicas`, `availableReplicas`: different progress counters.
+- `status.conditions`: what the controller reports about availability and progression.
 
-**Kết quả dự kiến khi thành công:** ba Pod `Ready`, Deployment đạt rollout thành công và Service có backend phù hợp. Nếu vẫn `Pending` hoặc `ImagePullBackOff`, ghi nhận chính xác lý do trước khi thay đổi manifest.
+**Expected outcome when successful:** three `Ready` Pods, Deployment rollout completes, and Service has matching backends. If stuck in `Pending` or `ImagePullBackOff`, note the exact reason before modifying the manifest.
 
-Bạn cũng có thể xem trạng thái gọn:
+You can also view concise status:
 
 ```bash
 kubectl -n reconcile-lab get deployment web
@@ -544,60 +544,60 @@ kubectl -n reconcile-lab get endpointslices \
   -l kubernetes.io/service-name=web
 ```
 
-### 9.4. Quan sát phản ứng khi một Pod biến mất
+### 9.4. Observe the reaction when a Pod disappears
 
-Lấy tên một Pod thật từ output:
+Fetch a real Pod name from the output:
 
 ```bash
 kubectl -n reconcile-lab get pods -l app=web
 ```
 
-Trong terminal thứ nhất, theo dõi:
+In a first terminal, watch:
 
 ```bash
 kubectl -n reconcile-lab get pods -l app=web -w
 ```
 
-Trong terminal thứ hai, xóa **một Pod thuộc lab**:
+In a second terminal, delete **one lab Pod**:
 
 ```bash
 kubectl -n reconcile-lab delete pod <ten-pod-trong-lab>
 ```
 
-Thay `<ten-pod-trong-lab>` bằng tên được lấy ở bước trước; không sao chép nguyên dấu ngoặc nhọn. Bạn sẽ thấy Pod cũ biến mất/đi vào `Terminating` rồi một Pod mới được tạo. Đợi Pod mới Ready để thấy số bản sao quay về mục tiêu.
+Replace `<ten-pod-trong-lab>` with the name retrieved earlier; do not copy angle brackets literally. You will see the old Pod disappear/`Terminating` and a new Pod created. Wait for the new Pod to become Ready to observe replica count returning to target.
 
-Giải thích kết quả:
+Explaining the result:
 
-1. Bạn thay đổi **observed state** bằng cách xóa Pod, nhưng **`spec.replicas` vẫn bằng 3**.
-2. ReplicaSet controller phát hiện thiếu Pod thuộc quyền quản lý.
-3. Nó yêu cầu API tạo Pod thay thế.
-4. Scheduler/kubelet xử lý phần gán Node, tạo container và báo readiness.
-5. Deployment status dần phản ánh số bản sao quan sát được.
+1. You altered **observed state** by deleting a Pod, while **`spec.replicas` remained 3**.
+2. ReplicaSet controller detected a missing Pod under its management.
+3. It requested the API to create a replacement Pod.
+4. Scheduler/kubelet handled Node binding, container creation, and readiness reporting.
+5. Deployment status gradually reflected the observed replica count.
 
-Đây là minh chứng cụ thể của đối soát. Việc xóa một Pod trong lab là để quan sát cơ chế; không dùng xóa Pod liên tục để che giấu nguyên nhân lỗi ứng dụng.
+This is a concrete demonstration of reconciliation. Deleting a Pod in the lab is for observing the mechanism; do not repeatedly delete Pods to mask underlying application errors.
 
-### 9.5. Đổi desired state và xem controller phản ứng
+### 9.5. Change desired state and watch controller reaction
 
 ```bash
-# Đổi mục tiêu từ 3 lên 5
+# Change target from 3 to 5
 kubectl -n reconcile-lab scale deployment/web --replicas=5
 kubectl -n reconcile-lab get deployment web
 kubectl -n reconcile-lab get pods -l app=web
 kubectl -n reconcile-lab rollout status deployment/web --timeout=180s
 
-# Đưa mục tiêu về 3
+# Return target to 3
 kubectl -n reconcile-lab scale deployment/web --replicas=3
 kubectl -n reconcile-lab get deployment web
 kubectl -n reconcile-lab get pods -l app=web
 ```
 
-Hãy so sánh `metadata.generation`, `status.observedGeneration` và số bản sao trước/sau. Khác với xóa Pod, lệnh `scale` **thay đổi giá trị mong muốn**; vì thế controller chủ động bổ sung hoặc thu hẹp số bản sao thay vì duy trì giá trị cũ.
+Compare `metadata.generation`, `status.observedGeneration`, and replica counts before and after. Unlike deleting a Pod, `scale` **changes the desired value**; therefore the controller proactively adds or removes replicas instead of preserving the prior count.
 
-Nếu không có đủ Node/CPU/RAM, lệnh yêu cầu 5 replica vẫn có thể được API chấp nhận, nhưng kết quả chưa đạt 5 Pod `Ready`. Đây là tình huống phù hợp để chuyển sang bước khắc phục sự cố, không nên tiếp tục tăng replica.
+If Nodes lack CPU/RAM, requesting 5 replicas can still be accepted by the API, yet never reach 5 `Ready` Pods. That is the cue to move to troubleshooting rather than continuing to bump replicas.
 
-### 9.6. Thử một rollout không thể hội tụ (tùy chọn)
+### 9.6. Try a non-converging rollout (optional)
 
-Chỉ thực hiện trên lab, sau khi đã hoàn thành các bước trên. Cố tình đặt image tag không tồn tại:
+Run only in the lab after completing the steps above. Intentionally specify a non-existent image tag:
 
 ```bash
 kubectl -n reconcile-lab set image deployment/web nginx=nginx:tag-khong-ton-tai
@@ -606,9 +606,9 @@ kubectl -n reconcile-lab describe deployment web
 kubectl -n reconcile-lab rollout status deployment/web --timeout=60s
 ```
 
-Bạn có thể thấy Pod mới không kéo được image và rollout status kết thúc không thành công sau timeout. Controller có thể tiếp tục thử, nhưng không thể làm tag sai biến thành image hợp lệ. Tùy chiến lược, các Pod cũ có thể tiếp tục chạy để phục vụ lưu lượng.
+You will see the new Pod fail to pull the image and rollout status fail after the timeout. The controller may keep retrying, yet it cannot turn a bad tag into a valid image. Depending on strategy, old Pods may continue running to serve traffic.
 
-Khôi phục về revision trước:
+Restore the previous revision:
 
 ```bash
 kubectl -n reconcile-lab rollout undo deployment/web
@@ -616,11 +616,11 @@ kubectl -n reconcile-lab rollout status deployment/web --timeout=180s
 kubectl -n reconcile-lab get pods -l app=web
 ```
 
-**Rollback sửa mẫu Pod được triển khai**, không tự hoàn tác dữ liệu, thay đổi schema hoặc tác động bên ngoài của ứng dụng. Một hệ thống thật cần kiểm tra tương thích và kế hoạch rollback riêng.
+**Rollback reverts the deployed Pod template**, not application data, schema changes, or external side effects. Real systems require compatibility verification and dedicated rollback plans.
 
-### 9.7. Dọn dẹp
+### 9.7. Cleanup
 
-Chỉ xóa khi bạn chắc chắn Namespace `reconcile-lab` được tạo riêng cho bài học và không chứa tài nguyên của người khác:
+Delete only when you are certain Namespace `reconcile-lab` was created solely for this lesson and holds no resources belonging to others:
 
 ```bash
 kubectl config current-context
@@ -628,93 +628,93 @@ kubectl -n reconcile-lab get all
 kubectl delete namespace reconcile-lab
 ```
 
-Xóa Namespace sẽ xóa các tài nguyên thuộc namespace theo vòng đời xóa Kubernetes. Không thực hiện với Namespace dùng chung.
+Deleting a Namespace removes all resources within it per the Kubernetes deletion lifecycle. Never run this on a shared Namespace.
 
-## 10. Chẩn đoán khi vòng đối soát chưa đạt mục tiêu
+## 10. Diagnosing When a Reconciliation Loop Fails to Reach Target
 
-Để tìm nguyên nhân, hãy lần lượt hỏi: **desired state là gì → controller nào chịu trách nhiệm → controller đã quan sát phiên bản mới chưa → nó đã tạo đối tượng trung gian chưa → khâu thực thi nào thất bại?**
+To find the root cause, ask sequentially: **what is desired state → which controller owns it → has the controller observed the new version → has it created intermediate objects → which execution step failed?**
 
-### 10.1. Quy trình kiểm tra theo tầng
+### 10.1. Layer-by-layer inspection workflow
 
 ```bash
-# Mục tiêu và tiến độ của Deployment
+# Deployment target and progress
 kubectl -n reconcile-lab get deployment web -o yaml
 kubectl -n reconcile-lab describe deployment web
 kubectl -n reconcile-lab rollout status deployment/web --timeout=60s
 
-# ReplicaSet nào được tạo, số Pod thực tế ra sao?
+# Which ReplicaSet was created, what is actual Pod status?
 kubectl -n reconcile-lab get replicasets,pods -o wide
 
-# Tìm sự kiện về scheduling, image, probe và volume
+# Inspect events for scheduling, image, probe, and volume issues
 kubectl -n reconcile-lab get events --sort-by=.metadata.creationTimestamp
 kubectl -n reconcile-lab describe pod <ten-pod-trong-lab>
 
-# Đọc log khi container đã từng khởi chạy
+# Read logs when container has started at least once
 kubectl -n reconcile-lab logs <ten-pod-trong-lab> -c nginx --tail=100
 kubectl -n reconcile-lab logs <ten-pod-trong-lab> -c nginx --previous --tail=100
 
-# Kiểm tra endpoint mà Service thấy
+# Inspect endpoints seen by the Service
 kubectl -n reconcile-lab get service web
 kubectl -n reconcile-lab get endpointslices \
   -l kubernetes.io/service-name=web
 ```
 
-`--previous` chỉ đọc được log nếu container đã có lần chạy trước đó. Nếu container chưa bao giờ khởi động, cần dựa vào sự kiện kéo image/scheduling; lỗi “previous terminated container not found” không chứng minh API lỗi.
+`--previous` only reads logs if a previous container run existed. If the container never started, rely on image pull/scheduling events; an error like “previous terminated container not found” does not mean the API is broken.
 
-### 10.2. Nối triệu chứng với vòng điều khiển liên quan
+### 10.2. Mapping symptoms to the relevant control loop
 
-| Triệu chứng | Thành phần/tầng cần kiểm tra trước | Nguyên nhân có thể xảy ra và hướng xử lý |
+| Symptom | Component/layer to inspect first | Potential root causes and actions |
 |---|---|---|
-| `spec.replicas=5` nhưng chỉ có 3 Pod | Deployment/ReplicaSet, Events | Chưa tạo được Pod, quota/admission từ chối, lỗi controller hoặc đang chờ cập nhật |
-| 5 Pod tồn tại nhưng 2 Pod `Pending` | Scheduler, Node, PVC, Events | Thiếu tài nguyên, taint/toleration, affinity không phù hợp, volume chưa cấp được |
-| Pod `ImagePullBackOff` | kubelet/runtime, registry | Tag sai, quyền kéo image, mạng tới registry; sửa image/credentials |
-| Pod `CrashLoopBackOff` | kubelet, container/app | Tiến trình thoát, cấu hình sai, OOM, liveness quá gắt; xem log và restart count |
-| Pod `Running` nhưng `Ready=False` | Readiness, kết nối app | HTTP probe không đạt hoặc app chưa sẵn sàng; kiểm tra cổng và endpoint |
-| Deployment không hoàn thành rollout | Deployment condition, ReplicaSet mới, Events | Pod mẫu mới không Ready, thiếu tài nguyên hoặc bị chính sách chặn |
-| Service không có endpoint sẵn sàng | Service selector, Pod labels, readiness, EndpointSlice | Label không khớp, Pod không Ready, hoặc thiếu workload |
-| Replica liên tục thay đổi không theo mong đợi | HPA, GitOps, field ownership, automation | Nhiều nguồn thay đổi `spec.replicas` |
-| Controller đã quan sát generation mới nhưng không đạt Ready | Pod, Node, runtime, ứng dụng | Đã nhận yêu cầu nhưng còn lỗi thực thi; đừng nhầm “observed” với “succeeded” |
+| `spec.replicas=5` but only 3 Pods exist | Deployment/ReplicaSet, Events | Pods not yet created, quota/admission rejection, controller error, or pending update |
+| 5 Pods exist but 2 Pods `Pending` | Scheduler, Node, PVC, Events | Insufficient resources, taints/tolerations, unmet affinity, unprovisioned volume |
+| Pod `ImagePullBackOff` | kubelet/runtime, registry | Bad tag, pull credentials, registry network access; fix image/credentials |
+| Pod `CrashLoopBackOff` | kubelet, container/app | Process exited, bad config, OOM, overly strict liveness; inspect logs and restart count |
+| Pod `Running` yet `Ready=False` | Readiness, app connectivity | HTTP probe failing or app unready; check port and endpoint |
+| Deployment not finishing rollout | Deployment conditions, new ReplicaSet, Events | New template Pods not Ready, insufficient resources, or policy block |
+| Service has no ready endpoints | Service selector, Pod labels, readiness, EndpointSlice | Label mismatch, unready Pods, or missing workload |
+| Replicas fluctuate unexpectedly | HPA, GitOps, field ownership, automation | Multiple actors modifying `spec.replicas` |
+| Controller observed new generation but Pods aren't Ready | Pod, Node, runtime, application | Request accepted, execution failing; do not confuse “observed” with “succeeded” |
 
-### 10.3. Tránh suy luận sai khi xử lý
+### 10.3. Common false inferences to avoid
 
-**Sai:** “`kubectl apply` thành công nghĩa là Deployment có đủ Pod chạy.”  
-**Đúng:** API đã tiếp nhận thay đổi; kiểm tra rollout, trạng thái Pod và readiness để xác nhận hậu quả của thay đổi.
+**False:** “`kubectl apply` succeeded, so the Deployment has enough running Pods.”  
+**True:** The API accepted the change; inspect rollout, Pod status, and readiness to confirm the outcome.
 
-**Sai:** “`status.observedGeneration = metadata.generation` nghĩa là ứng dụng ổn định.”  
-**Đúng:** Controller đã quan sát thế hệ mới; ứng dụng vẫn có thể chưa Ready hoặc đang lỗi.
+**False:** “`status.observedGeneration = metadata.generation` means the app is stable.”  
+**True:** The controller observed the new generation; the application may still be unready or failing.
 
-**Sai:** “Pod có container restart nên ReplicaSet phải tạo Pod mới.”  
-**Đúng:** kubelet có thể restart container trong cùng Pod; ReplicaSet chủ yếu duy trì số Pod thuộc quyền quản lý.
+**False:** “A Pod's container restarted, so the ReplicaSet must create a new Pod.”  
+**True:** kubelet can restart containers inside the same Pod; ReplicaSet primarily maintains the number of owned Pods.
 
-**Sai:** “Cluster có HPA là tự chữa được mọi thiếu hụt tài nguyên.”  
-**Đúng:** HPA tăng số replica mong muốn; scheduler và năng lực Node quyết định Pod có được chạy hay không.
+**False:** “Having HPA in the cluster automatically solves resource shortages.”  
+**True:** HPA increases desired replicas; the scheduler and Node capacity determine whether Pods can run.
 
-**Sai:** “Kubernetes sẽ tự rollback nếu cập nhật image bị lỗi.”  
-**Đúng:** rollout có thể dừng tiến triển và báo điều kiện; rollback chỉ diễn ra khi người vận hành hoặc automation có thiết kế thực hiện.
+**False:** “Kubernetes automatically rolls back if an image update fails.”  
+**True:** rollouts can pause/stall progress and set conditions; rollback occurs only when an operator or configured automation triggers it.
 
-**Sai:** “Một Pod `Running` bảo đảm Service có thể chuyển request đến nó.”  
-**Đúng:** cần kiểm tra readiness, selector, endpoint, network policy, cổng ứng dụng và cơ chế Service.
+**False:** “A `Running` Pod guarantees the Service can forward requests to it.”  
+**True:** you must verify readiness, selectors, endpoints, network policies, application ports, and Service routing.
 
-## 11. Liên hệ với vận hành an toàn trên cluster
+## 11. Connecting to Safe Cluster Operations
 
-Hiểu cơ chế đối soát giúp phân biệt **điều nên khai báo** với **điều cần xác minh**. Với workload thực tế:
+Understanding reconciliation distinguishes **what to declare** from **what to verify**. For real workloads:
 
-1. **Khai báo rõ mục tiêu:** lưu manifest có phiên bản, đặt CPU/memory requests hợp lý, dùng readiness/liveness/startup probes phù hợp hành vi ứng dụng và quy định chiến lược rollout.
-2. **Xác định nguồn quản lý:** tránh để GitOps, HPA và script thủ công cùng liên tục sửa một trường không có quy ước.
-3. **Theo dõi cả spec và status:** quan sát `generation`, số replica mong muốn/Ready/Available, conditions, events, log và các chỉ số nghiệp vụ.
-4. **Giới hạn blast radius:** thao tác trong Namespace phù hợp, kiểm tra context, cấu hình RBAC theo nguyên tắc đủ dùng, dùng quota và policy khi cần.
-5. **Coi storage và mạng là điều kiện hội tụ:** Pod cần PVC, CNI, DNS, endpoint hoặc backend bên ngoài đều có thể không Ready dù Deployment/ReplicaSet đang hoạt động đúng.
-6. **Xác định tiêu chí rollout thành công:** một Deployment Available không thay thế kiểm tra API nghiệp vụ, latency, tỷ lệ lỗi, khả năng tương thích schema và hoạt động đọc/ghi dữ liệu.
-7. **Dự liệu sự cố không thể tự phục hồi:** Node hết chỗ, registry lỗi, DB không nhất quán hoặc mất dữ liệu cần cảnh báo, runbook, backup và phương án khôi phục riêng.
-8. **Thiết kế độ sẵn sàng thực sự:** nhiều replica, topology spread, PodDisruptionBudget, graceful shutdown và giám sát phù hợp có thể hỗ trợ, nhưng không loại bỏ hoàn toàn gián đoạn.
+1. **Declare clear targets:** store versioned manifests, set sensible CPU/memory requests, use startup/readiness/liveness probes matching app behavior, and define rollout strategies.
+2. **Establish ownership:** avoid letting GitOps, HPA, and manual scripts overwrite the same field without clear conventions.
+3. **Monitor both spec and status:** watch `generation`, desired/Ready/Available replicas, conditions, events, logs, and business metrics.
+4. **Limit blast radius:** operate inside appropriate Namespaces, verify context, configure least-privilege RBAC, and apply quotas/policies where needed.
+5. **Treat storage and networking as convergence prerequisites:** Pods needing PVCs, CNI, DNS, endpoints, or external backends can fail readiness even when Deployment/ReplicaSet work fine.
+6. **Define rollout success criteria:** an Available Deployment does not replace business API verification, latency, error rates, schema compatibility, and read/write integrity.
+7. **Plan for non-self-healing failures:** exhausted Nodes, registry outages, inconsistent databases, or data loss require alerts, runbooks, backups, and dedicated recovery plans.
+8. **Design real availability:** multiple replicas, topology spread, PodDisruptionBudgets, graceful shutdown, and proper monitoring help, though they never eliminate disruptions entirely.
 
-Controller giúp thực thi mục tiêu bạn nêu. Nếu mục tiêu không chính xác (ví dụ đặt `replicas: 0` cho API đang cần hoạt động) thì controller vẫn có thể làm chính xác việc “đưa về 0”; đây là lý do review cấu hình và kiểm soát thay đổi quan trọng.
+Controllers enforce the target you specify. If your target is wrong (such as setting `replicas: 0` on a live API), controllers will diligently execute “converge to 0”—which is why configuration review and change control matter.
 
-## 12. Bài tập suy luận và tự kiểm tra
+## 12. Reasoning and Self-Check Exercises
 
-### Bài 1 — Phân biệt điều muốn và điều có
+### Exercise 1 — Distinguish what is desired from what exists
 
-Một Deployment báo:
+A Deployment reports:
 
 ```text
 spec.replicas              = 4
@@ -725,61 +725,61 @@ metadata.generation        = 9
 status.observedGeneration  = 9
 ```
 
-Hãy trả lời:
+Answer:
 
-- Controller đã quan sát thế hệ mới nhất chưa?
-- Đã đủ bốn replica Ready chưa?
-- Từ các trường trên có thể kết luận Service phục vụ đủ lưu lượng hay chưa?
-- Ba lệnh bạn sẽ chạy tiếp để điều tra là gì?
+- Has the controller observed the latest generation?
+- Are four replicas Ready yet?
+- Can you conclude from these fields alone that the Service handles full traffic?
+- Which three commands would you run next to investigate?
 
-**Gợi ý hướng giải:** generation đã khớp, nhưng readiness mới đạt 2/4. Cần xem Pod, readiness probe, event/log, endpoint và metric ứng dụng; trạng thái trên không đủ để khẳng định mức đáp ứng của Service.
+**Suggested solution:** Generation matches, yet readiness is only 2/4. Inspect Pods, readiness probes, events/logs, endpoints, and app metrics; the status fields alone are insufficient to confirm Service capacity.
 
-### Bài 2 — Điều gì sẽ được Kubernetes “sửa”?
+### Exercise 2 — What will Kubernetes “fix”?
 
-Cho Deployment quản lý 3 Pod; đánh giá Kubernetes có thể tự đưa số bản sao về 3 hay cần con người can thiệp:
+Given a Deployment managing 3 Pods, evaluate whether Kubernetes can automatically bring replicas back to 3 or requires human intervention:
 
-| Sự kiện | Dự đoán có căn cứ |
+| Event | Evidence-based prediction |
 |---|---|
-| Bạn xóa một Pod đang hoạt động | ReplicaSet controller có thể tạo Pod thay thế nếu điều kiện cluster cho phép |
-| Bạn sửa Deployment `spec.replicas` thành 2 | Mục tiêu mới chính là 2; controller sẽ cố thu hẹp xuống 2 |
-| Tất cả Pod dùng sai image tag | Controller vẫn cố thực thi nhưng không thể tự sửa tag sai |
-| Scheduler không có Node đủ tài nguyên | Pod có thể `Pending` cho đến khi điều kiện tài nguyên thay đổi |
-| App trả HTTP 500 dù readiness probe chỉ kiểm tra `/healthz` trả 200 | Kubernetes có thể coi Pod Ready; cần tín hiệu/kiểm tra nghiệp vụ phù hợp |
-| HPA được cấu hình tăng replica theo metric | HPA có thể đổi desired replica; việc chạy Pod mới còn phụ thuộc scheduler/Node |
+| You delete a running Pod | ReplicaSet controller can create a replacement Pod if cluster conditions allow |
+| You edit Deployment `spec.replicas` to 2 | The new target is 2; the controller will scale down to 2 |
+| All Pods use a nonexistent image tag | The controller keeps trying to execute but cannot fix an invalid tag |
+| Scheduler finds no Node with enough resources | Pods may stay `Pending` until resource conditions change |
+| App returns HTTP 500 while readiness probe only checks `/healthz` returning 200 | Kubernetes marks Pods Ready; proper business checks/signals are required |
+| HPA is configured to scale replicas based on a metric | HPA can update desired replicas; running new Pods still depends on scheduler/Node |
 
-### Bài 3 — Chẩn đoán một vòng điều khiển “đứng yên”
+### Exercise 3 — Diagnose a “stalled” control loop
 
-Hãy vẽ chuỗi:
+Sketch the chain:
 
 ```text
 Deployment.spec
     -> ReplicaSet.spec
-    -> Pod đã tạo
-    -> Pod đã được scheduler gán Node
-    -> Container chạy
+    -> Pod created
+    -> Pod assigned a Node by scheduler
+    -> Container running
     -> Pod Ready
-    -> Service có endpoint sẵn sàng
+    -> Service has ready endpoints
 ```
 
-Tại mỗi mũi tên, ghi **một bằng chứng** có thể thu thập bằng `kubectl get`, `describe`, `logs` hoặc `get events`. Mục tiêu là tìm được mắt xích thất bại đầu tiên thay vì xóa/tạo lại tất cả tài nguyên mà không hiểu nguyên nhân.
+At each arrow, note **one piece of evidence** you can gather with `kubectl get`, `describe`, `logs`, or `get events`. The goal is to find the first broken link rather than deleting and recreating everything blindly.
 
-### Câu hỏi ghi nhớ
+### Review questions
 
-1. Vì sao Kubernetes cần nhiều vòng điều khiển liên tục thay vì một lệnh triển khai đồng bộ?
-2. Desired state của ReplicaSet controller được lấy từ đối tượng nào khi Deployment quản lý nó?
-3. Sự khác biệt giữa `metadata.generation` và `status.observedGeneration` là gì?
-4. Vì sao một Deployment có `replicas = 3` nhưng chưa có đủ Pod Ready không nhất thiết chứng minh controller bị hỏng?
-5. Khi một Pod bị xóa và khi một container trong Pod crash, thành phần nào thường chịu trách nhiệm khôi phục?
-6. HPA, scheduler và Node autoscaler (nếu có) giải quyết ba vấn đề khác nhau ra sao?
-7. Tại sao Git lưu `replicas: 3` nhưng API có `replicas: 5` không tự động bị Kubernetes đưa về 3?
-8. Khi nào phải xử lý sự cố ứng dụng/dữ liệu dù mọi controller Kubernetes đều đang hoạt động như thiết kế?
+1. Why does Kubernetes need continuous control loops rather than a single synchronous deploy command?
+2. Which object provides the ReplicaSet controller's desired state when a Deployment manages it?
+3. What is the difference between `metadata.generation` and `status.observedGeneration`?
+4. Why does a Deployment with `replicas = 3` lacking enough Ready Pods not necessarily indicate a broken controller?
+5. When a Pod is deleted versus when a container inside a Pod crashes, which component typically handles recovery?
+6. How do HPA, the scheduler, and a Node autoscaler (if installed) solve three distinct problems?
+7. Why does Git storing `replicas: 3` while the API holds `replicas: 5` not automatically revert to 3 in plain Kubernetes?
+8. When must you troubleshoot application/data failures even when every Kubernetes controller is working as designed?
 
-## 13. Tổng kết kiến thức trọng tâm
+## 13. Core Takeaways
 
-**Trạng thái mong muốn** là mục tiêu được lưu trong các đối tượng Kubernetes, thường ở `spec`. **Trạng thái quan sát** được phản ánh một phần qua `status`, Pod, event, probe và các tín hiệu khác. **Vòng điều khiển** đọc chênh lệch, thực hiện hành động phù hợp và đánh giá lại. **Đối soát** là quá trình lặp lại đó, thông qua nhiều controller và thành phần thực thi, nhằm đưa cluster tiến về trạng thái đã khai báo.
+**Desired state** is the target persisted in Kubernetes objects, typically under `spec`. **Observed state** is partially reflected through `status`, Pods, events, probes, and other signals. A **control loop** detects drift, takes appropriate action, and re-evaluates. **Reconciliation** is that repeated process across multiple controllers and execution components to converge the cluster toward declared state.
 
-Hãy ghi nhớ ba quy tắc vận hành:
+Remember three operational rules:
 
-- **API chấp nhận cấu hình không đồng nghĩa workload đã chạy đúng.** Cần kiểm tra rollout, readiness, endpoint và chức năng ứng dụng.
-- **Controller không tự giải quyết những điều kiện bất khả thi.** Thiếu tài nguyên, sai image, sai chính sách, lỗi mạng/lưu trữ hoặc lỗi nghiệp vụ vẫn cần điều tra và sửa nguyên nhân.
-- **Khai báo đúng và xác minh liên tục là một cặp không tách rời.** Khi hiểu controller nào chịu trách nhiệm cho từng tầng, bạn có thể triển khai, cập nhật, giám sát, autoscale và khắc phục sự cố Kubernetes một cách có căn cứ và an toàn hơn.
+- **API acceptance does not mean the workload is running properly.** Check rollout, readiness, endpoints, and application functionality.
+- **Controllers cannot resolve impossible conditions on their own.** Resource exhaustion, bad images, blocking policies, network/storage failures, or business bugs still require investigating and fixing root causes.
+- **Accurate declarations and continuous verification are an inseparable pair.** When you understand which controller owns each layer, you can deploy, update, monitor, autoscale, and troubleshoot Kubernetes systematically and safely.

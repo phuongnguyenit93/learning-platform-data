@@ -1,14 +1,14 @@
-# Tái sử dụng serializer chuẩn cho các thành phần bên trong
+# Reusing Standard Serializers for Inner Components
 
-Khi viết custom serializer cho một lớp Java, ứng dụng thường chỉ cần thay đổi cách biểu diễn một vài phần của object. Những thành phần còn lại vẫn nên được serialize theo quy tắc Jackson đã biết: getter, annotation, naming strategy, module, custom serializer đã đăng ký và xử lý kiểu generic.
+When writing a custom serializer for a Java class, an application often only needs to change how a few parts of the object are represented. The remaining parts should still be serialized according to rules Jackson already knows: getters, annotations, naming strategies, modules, registered custom serializers, and generic type handling.
 
-Jackson cung cấp `SerializerProvider` để custom serializer ủy quyền việc serialize các giá trị con cho serializer phù hợp. Thay vì tự viết lại logic cho mọi field, ta có thể dùng `defaultSerializeValue()` hoặc `defaultSerializeField()` để tái sử dụng serializer chuẩn trong cùng cấu hình `ObjectMapper`.
+Jackson provides `SerializerProvider` so a custom serializer can delegate serialization of child values to appropriate serializers. Instead of rewriting logic for every field, you can use `defaultSerializeValue()` or `defaultSerializeField()` to reuse standard serializers under the same `ObjectMapper` configuration.
 
-Kỹ thuật này giúp custom serializer tập trung vào phần định dạng đặc biệt, đồng thời giữ hành vi nhất quán cho các object lồng nhau, collection, map, kiểu ngày giờ và các kiểu đã có serializer riêng.
+This technique lets the custom serializer focus on special formatting while preserving consistent behavior for nested objects, collections, maps, date/time types, and types that already have their own serializers.
 
-## 1. Custom serializer không cần tự serialize mọi field
+## 1. Custom serializers do not need to serialize every field manually
 
-Giả sử một hóa đơn có các thành phần:
+Suppose an invoice has these components:
 
 ```java
 public class Invoice {
@@ -17,13 +17,13 @@ public class Invoice {
     private List<InvoiceLine> lines;
     private Money total;
 
-    // Constructor, getter và setter
+    // Constructor, getters and setters
 }
 ```
 
-Jackson đã biết cách serialize `Customer`, `InvoiceLine`, `List` và `Money` thông qua serializer mặc định hoặc serializer do ứng dụng đăng ký. Nếu custom serializer của `Invoice` chỉ muốn đổi tên field, thêm metadata hoặc thay đổi cấu trúc ngoài, không cần tự viết lại cách serialize từng object con.
+Jackson already knows how to serialize `Customer`, `InvoiceLine`, `List`, and `Money` via default serializers or application-registered serializers. If the custom serializer for `Invoice` only wants to rename fields, add metadata, or alter the outer structure, there is no need to rewrite how each nested object is serialized.
 
-Một custom serializer thường mở object, ghi các field cần điều khiển, rồi ủy quyền các giá trị lồng nhau cho `SerializerProvider`:
+A custom serializer typically opens the object, writes the fields it controls, and delegates nested values to `SerializerProvider`:
 
 ```java
 public class InvoiceSerializer extends StdSerializer<Invoice> {
@@ -49,21 +49,21 @@ public class InvoiceSerializer extends StdSerializer<Invoice> {
 }
 ```
 
-Ở đây serializer tự quyết định tên field `invoice_number`, còn các giá trị `customer`, `items` và `total` được serialize bằng cơ chế Jackson hiện tại. Nếu `Money` có custom serializer, serializer đó vẫn được dùng khi ghi `total`.
+Here the serializer explicitly decides the field name `invoice_number`, while `customer`, `items`, and `total` are serialized using Jackson's active mechanisms. If `Money` has a custom serializer, that serializer is still invoked when writing `total`.
 
-## 2. Vai trò của SerializerProvider
+## 2. Role of SerializerProvider
 
-`SerializerProvider` là ngữ cảnh serialize mà Jackson truyền vào custom serializer. Nó cung cấp dịch vụ tìm serializer, xử lý null, contextualization và các cấu hình liên quan đến lần serialize hiện tại.
+`SerializerProvider` is the serialization context Jackson passes into a custom serializer. It provides serializer lookup, null handling, contextualization, and settings associated with the current serialization pass.
 
-Những trách nhiệm thường gặp:
+Common responsibilities:
 
-- Tìm serializer cho kiểu Java của giá trị cần ghi.
-- Dùng serializer đã đăng ký trong module hoặc được Jackson tạo từ introspection.
-- Áp dụng serializer dành cho kiểu con trong collection, map hoặc object lồng nhau.
-- Ghi giá trị null bằng null serializer phù hợp.
-- Cung cấp các API để custom serializer không phải tự quản lý một `ObjectMapper` khác.
+- Finding the serializer for the Java type of a value to be written.
+- Using serializers registered in modules or built by Jackson via introspection.
+- Applying serializers for nested element types in collections, maps, or nested objects.
+- Writing null values with the appropriate null serializer.
+- Providing APIs so a custom serializer never has to manage another `ObjectMapper`.
 
-Jackson truyền provider vào phương thức `serialize()`:
+Jackson passes the provider into `serialize()`:
 
 ```java
 @Override
@@ -71,57 +71,57 @@ public void serialize(
         Invoice value,
         JsonGenerator generator,
         SerializerProvider provider) throws IOException {
-    // Dùng generator và provider tại đây
+    // Use generator and provider here
 }
 ```
 
-Hãy dùng chính provider được truyền vào. Nó thuộc serialization context hiện tại và biết các serializer, module, mix-in cùng cấu hình mà mapper đã thiết lập.
+Use the exact provider passed in. It belongs to the active serialization context and knows all serializers, modules, mix-ins, and settings configured on the mapper.
 
-## 3. Hai API ủy quyền thường dùng
+## 3. Two commonly used delegation APIs
 
 ### 3.1. defaultSerializeValue()
 
-`defaultSerializeValue(value, generator)` serialize một giá trị vào vị trí hiện tại của generator. Phương thức không ghi tên field; caller phải bảo đảm generator đang ở trạng thái chờ một JSON value.
+`defaultSerializeValue(value, generator)` serializes a value at the generator's current position. It does not write a field name; the caller must ensure the generator is expecting a JSON value.
 
 ```java
 generator.writeFieldName("customer");
 provider.defaultSerializeValue(value.getCustomer(), generator);
 ```
 
-Nếu `customer` là POJO, Jackson tìm serializer phù hợp cho kiểu runtime của nó. Nếu là collection, Jackson dùng collection serializer và serializer của từng phần tử. Nếu là kiểu có custom serializer đã đăng ký, custom serializer đó được gọi.
+If `customer` is a POJO, Jackson finds the serializer matching its runtime type. If it is a collection, Jackson uses the collection serializer and element serializers. If it is a type with a registered custom serializer, that custom serializer is invoked.
 
-Phương thức này hữu ích khi code cần kiểm soát chính xác thời điểm ghi tên field hoặc đang ghi một phần tử trong array.
+This method is useful when code needs exact control over when the field name is written or when writing an element inside an array.
 
 ### 3.2. defaultSerializeField()
 
-`defaultSerializeField(fieldName, value, generator)` ghi tên field rồi serialize giá trị tương ứng:
+`defaultSerializeField(fieldName, value, generator)` writes a field name and then serializes the corresponding value:
 
 ```java
 provider.defaultSerializeField("customer", value.getCustomer(), generator);
 ```
 
-Đoạn này tương đương về ý tưởng với:
+Conceptually, this is equivalent to:
 
 ```java
 generator.writeFieldName("customer");
 provider.defaultSerializeValue(value.getCustomer(), generator);
 ```
 
-API này ngắn gọn khi custom serializer đang ghi một object và muốn ủy quyền cả tên field lẫn giá trị.
+This API is concise when a custom serializer is writing an object and wants to delegate both the field name and value.
 
-### 3.3. So sánh nhanh
+### 3.3. Quick comparison
 
-| API | Ghi tên field? | Ghi value? | Trường hợp dùng |
+| API | Writes field name? | Writes value? | Use case |
 |---|---|---|---|
-| `defaultSerializeValue(value, gen)` | Không | Có | Ghi value tại vị trí hiện tại, ví dụ trong array hoặc sau `writeFieldName()` |
-| `defaultSerializeField(name, value, gen)` | Có | Có | Ghi một property hoàn chỉnh trong object |
-| `defaultSerializeNull(gen)` | Không | Ghi JSON `null` | Ghi null tường minh ở vị trí value |
+| `defaultSerializeValue(value, gen)` | No | Yes | Write a value at the current position, e.g., inside an array or after `writeFieldName()` |
+| `defaultSerializeField(name, value, gen)` | Yes | Yes | Write a complete property inside an object |
+| `defaultSerializeNull(gen)` | No | Writes JSON `null` | Write explicit null at a value position |
 
-Không gọi `defaultSerializeField()` khi generator đang ở trong array và không chờ tên field. Trong array, mỗi phần tử là một JSON value; hãy dùng `defaultSerializeValue()`.
+Do not call `defaultSerializeField()` when the generator is inside an array and not expecting a field name. Inside an array, every element is a JSON value; use `defaultSerializeValue()`.
 
-## 4. Ví dụ đầy đủ: custom serializer chỉ thay đổi cấu trúc ngoài
+## 4. Complete example: custom serializer changing only the outer structure
 
-Giả sử các kiểu con đã có getter/setter thông thường:
+Suppose the nested types have ordinary getters and setters:
 
 ```java
 public class Customer {
@@ -149,7 +149,7 @@ public class Invoice {
     private Customer customer;
     private List<InvoiceLine> lines;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
@@ -179,7 +179,7 @@ public class InvoiceSerializer extends StdSerializer<Invoice> {
 }
 ```
 
-Đăng ký serializer:
+Registering the serializer:
 
 ```java
 SimpleModule module = new SimpleModule("invoice-module");
@@ -189,9 +189,9 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Khi serialize `Invoice`, custom serializer điều khiển tên `type`, `number`, `bill_to` và `line_items`. Các field bên trong `Customer` và từng `InvoiceLine` vẫn được xử lý bằng serializer tương ứng của chúng.
+When serializing `Invoice`, the custom serializer controls the names `type`, `number`, `bill_to`, and `line_items`. The fields inside `Customer` and each `InvoiceLine` are still processed by their respective serializers.
 
-JSON có dạng:
+The JSON looks like:
 
 ```json
 {
@@ -210,13 +210,13 @@ JSON có dạng:
 }
 ```
 
-Nếu sau này `Customer` đổi naming strategy hoặc có thêm annotation, serializer của `Invoice` không cần biết chi tiết đó. Nó chỉ ủy quyền giá trị con cho provider.
+If `Customer` later changes naming strategy or gains annotations, `Invoice`'s serializer does not need to know those details. It simply delegates child values to the provider.
 
-## 5. Tái sử dụng custom serializer đã đăng ký cho kiểu con
+## 5. Reusing custom serializers registered for child types
 
-“Serializer chuẩn” ở đây không nhất thiết là serializer mặc định do Jackson tự sinh. Nó có thể là custom serializer của ứng dụng đã đăng ký trong cùng mapper.
+"Standard serializer" here does not strictly mean a Jackson-generated default serializer. It can also be an application custom serializer registered in the same mapper.
 
-Ví dụ `Money` có định dạng JSON riêng:
+For example, `Money` has its own JSON format:
 
 ```java
 public class Money {
@@ -233,7 +233,7 @@ public class Money {
 }
 ```
 
-Custom serializer của `Money`:
+Custom serializer for `Money`:
 
 ```java
 public class MoneySerializer extends StdSerializer<Money> {
@@ -255,7 +255,7 @@ public class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-Đăng ký cả hai serializer:
+Register both serializers:
 
 ```java
 SimpleModule module = new SimpleModule("billing-module");
@@ -266,13 +266,13 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Khi `InvoiceSerializer` gọi:
+When `InvoiceSerializer` calls:
 
 ```java
 provider.defaultSerializeField("total", value.getTotal(), generator);
 ```
 
-provider tìm `MoneySerializer` đã đăng ký và dùng nó cho property `total`. Output có thể là:
+the provider finds the registered `MoneySerializer` and uses it for the `total` property. The output can be:
 
 ```json
 {
@@ -283,29 +283,29 @@ provider tìm `MoneySerializer` đã đăng ký và dùng nó cho property `tota
 }
 ```
 
-Như vậy, custom serializer cấp ngoài có thể phối hợp với nhiều serializer cấp trong theo đúng cấu hình của mapper.
+Thus, an outer custom serializer can compose with multiple inner serializers according to the mapper's configuration.
 
-## 6. Tái sử dụng serializer cho collection, array và Map
+## 6. Reusing serializers for collections, arrays, and Maps
 
-Khi một property là collection hoặc map, thường chỉ cần ủy quyền cả container:
+When a property is a collection or map, delegating the entire container is usually sufficient:
 
 ```java
 provider.defaultSerializeField("items", value.getItems(), generator);
 provider.defaultSerializeField("attributes", value.getAttributes(), generator);
 ```
 
-Jackson chọn serializer cho kiểu container và tiếp tục chọn serializer phù hợp cho từng phần tử hoặc value.
+Jackson selects the serializer for the container type and continues selecting appropriate serializers for each element or value.
 
-### 6.1. Collection chứa POJO
+### 6.1. Collections containing POJOs
 
 ```java
 List<InvoiceLine> lines = value.getLines();
 provider.defaultSerializeField("items", lines, generator);
 ```
 
-Jackson ghi JSON array và serialize từng `InvoiceLine`. Nếu `InvoiceLine` có custom serializer, serializer đó được gọi cho mỗi phần tử.
+Jackson writes a JSON array and serializes each `InvoiceLine`. If `InvoiceLine` has a custom serializer, that serializer is called for each element.
 
-Nếu cần kiểm soát từng phần tử, có thể tự ghi array nhưng vẫn ủy quyền từng value:
+If you need per-element control, you can write the array manually while still delegating each value:
 
 ```java
 generator.writeArrayFieldStart("items");
@@ -315,17 +315,17 @@ for (InvoiceLine line : value.getLines()) {
 generator.writeEndArray();
 ```
 
-Cách này hữu ích khi muốn bỏ một số phần tử theo quy tắc nghiệp vụ hoặc chèn giá trị bổ sung vào array. Nếu không có yêu cầu như vậy, serialize cả collection bằng `defaultSerializeField()` ngắn gọn hơn.
+This is useful when you want to filter out certain elements based on business rules or insert extra values into the array. If no such requirement exists, serializing the whole collection with `defaultSerializeField()` is more concise.
 
-### 6.2. Map chứa object
+### 6.2. Maps containing objects
 
-Có thể ủy quyền cả map:
+You can delegate the whole map:
 
 ```java
 provider.defaultSerializeField("metadata", value.getMetadata(), generator);
 ```
 
-Jackson dùng map serializer và serializer cho từng value. Nếu muốn ghi map theo thứ tự hoặc cấu trúc tùy chỉnh, có thể duyệt entry:
+Jackson uses the map serializer and the serializer for each value. If you want to write the map in a custom order or structure, you can iterate over entries:
 
 ```java
 generator.writeObjectFieldStart("metadata");
@@ -336,29 +336,29 @@ for (Map.Entry<String, Object> entry : value.getMetadata().entrySet()) {
 generator.writeEndObject();
 ```
 
-Hãy bảo đảm key map hợp lệ cho JSON object. JSON object dùng tên property dạng chuỗi; Jackson có key serializer riêng cho map key nếu dùng cách serialize cả map.
+Ensure map keys are valid for JSON objects. JSON objects use string property names; Jackson has dedicated key serializers for map keys when serializing the entire map.
 
-### 6.3. Mảng Java
+### 6.3. Java arrays
 
-Mảng cũng có thể được ủy quyền trực tiếp:
+Arrays can also be delegated directly:
 
 ```java
 provider.defaultSerializeField("scores", value.getScores(), generator);
 ```
 
-Jackson ghi array và serialize từng phần tử theo kiểu tương ứng. Không cần tự lặp qua mảng trừ khi muốn thay đổi cấu trúc hoặc chính sách lọc.
+Jackson writes an array and serializes each element according to its type. There is no need to loop over the array manually unless you want to alter the structure or filtering policy.
 
-## 7. Null và chính sách bỏ qua thành phần bên trong
+## 7. Null and omission policies for inner components
 
-`defaultSerializeValue()` và `defaultSerializeField()` xử lý null thông qua null serializer của provider. Khi value null, kết quả thông thường là JSON `null`.
+`defaultSerializeValue()` and `defaultSerializeField()` handle null through the provider's null serializer. When the value is null, the typical result is JSON `null`.
 
 ```java
 provider.defaultSerializeField("customer", value.getCustomer(), generator);
 ```
 
-Nếu `getCustomer()` trả null, output có field `"customer": null` trong trường hợp thông thường.
+If `getCustomer()` returns null, the output normally includes `"customer": null`.
 
-Nếu hợp đồng yêu cầu bỏ hẳn field khi null, custom serializer phải quyết định trước khi ghi:
+If the contract requires omitting the field when null, the custom serializer must check before writing:
 
 ```java
 if (value.getCustomer() != null) {
@@ -366,7 +366,7 @@ if (value.getCustomer() != null) {
 }
 ```
 
-Tương tự, có thể bỏ collection rỗng:
+Similarly, you can omit empty collections:
 
 ```java
 if (value.getLines() != null && !value.getLines().isEmpty()) {
@@ -374,11 +374,11 @@ if (value.getLines() != null && !value.getLines().isEmpty()) {
 }
 ```
 
-### 7.1. Không tự động giả định @JsonInclude trên field cha được áp dụng
+### 7.1. Do not assume @JsonInclude on parent fields applies automatically
 
-Khi custom serializer ghi field bằng tay, nó đang tự quyết định field nào được ghi. `@JsonInclude` đặt trên property của bean cha thường được áp dụng bởi bean serializer chuẩn khi serializer đó xử lý property. Nếu custom serializer bỏ qua bean serializer và gọi `defaultSerializeField()` trực tiếp, không nên giả định annotation property-level của field cha sẽ tự động được áp dụng như trong bean serializer.
+When a custom serializer writes fields manually, it takes over deciding which fields are written. `@JsonInclude` placed on a parent bean's property is normally enforced by the standard bean serializer when that serializer processes the property. If a custom serializer bypasses the bean serializer and calls `defaultSerializeField()` directly, do not assume property-level annotations on the parent field will automatically apply as they would in the bean serializer.
 
-Ví dụ:
+For example:
 
 ```java
 public class Invoice {
@@ -387,19 +387,19 @@ public class Invoice {
 }
 ```
 
-Nếu `InvoiceSerializer` luôn gọi:
+If `InvoiceSerializer` unconditionally calls:
 
 ```java
 provider.defaultSerializeField("customer", value.getCustomer(), generator);
 ```
 
-thì code custom serializer đang chủ động ghi field. Để bỏ field null một cách chắc chắn trong custom serializer, hãy kiểm tra null và chỉ ghi khi phù hợp.
+then the custom serializer code is explicitly writing the field. To omit null fields reliably inside a custom serializer, check for null and write only when appropriate.
 
-Các annotation trên object con, chẳng hạn `@JsonInclude` đặt trên property bên trong `Customer`, vẫn được xử lý khi provider gọi serializer chuẩn của `Customer`.
+Annotations on nested objects, such as `@JsonInclude` placed on properties inside `Customer`, are still processed when the provider invokes `Customer`'s standard serializer.
 
-## 8. Giữ serializer của kiểu con có polymorphic type information
+## 8. Preserving child serializers with polymorphic type information
 
-Một object con có thể được serialize đa hình. Ví dụ:
+A nested object may be serialized polymorphically. For example:
 
 ```java
 public abstract class PaymentMethod {
@@ -407,16 +407,16 @@ public abstract class PaymentMethod {
 
 public class CardPayment extends PaymentMethod {
     private String last4;
-    // Getter và setter
+    // Getters and setters
 }
 
 public class BankTransfer extends PaymentMethod {
     private String iban;
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Base type có cấu hình type information:
+The base type configures type information:
 
 ```java
 @JsonTypeInfo(
@@ -432,33 +432,33 @@ public abstract class PaymentMethod {
 }
 ```
 
-Custom serializer của invoice chỉ cần ủy quyền:
+The invoice custom serializer only needs to delegate:
 
 ```java
 provider.defaultSerializeField("payment", value.getPaymentMethod(), generator);
 ```
 
-Provider dùng cơ chế serializer phù hợp cho runtime value và type information đã cấu hình. Nếu cần kiểm soát trực tiếp typed serializer, provider có API `findTypedValueSerializer()`; tuy nhiên, với phần lớn custom serializer, `defaultSerializeValue()` hoặc `defaultSerializeField()` là lựa chọn ít lỗi hơn.
+The provider uses the serializer matching the runtime value and configured type information. If direct control over a typed serializer is needed, the provider has `findTypedValueSerializer()`; however, for most custom serializers, `defaultSerializeValue()` or `defaultSerializeField()` is less error-prone.
 
-Không tự gọi serializer thuần của subtype rồi giả định type id sẽ được ghi. Khi tự tìm serializer và gọi `serialize()` trực tiếp, có thể bỏ qua typed serializer/type serializer mà Jackson dùng để thêm discriminator. Hãy ưu tiên API ủy quyền mặc định nếu muốn giữ polymorphic behavior.
+Do not manually look up a subtype's plain serializer and assume type IDs will be written. When looking up a serializer yourself and calling `serialize()` directly, you can bypass the typed serializer/type serializer Jackson uses to add the discriminator. Prefer default delegation APIs if you want to preserve polymorphic behavior.
 
-## 9. Contextual serializer và metadata riêng của property
+## 9. Contextual serializers and property-specific metadata
 
-Serializer có thể phụ thuộc property mà nó đang serialize. Ví dụ, cùng kiểu `Money` nhưng một property cần hiển thị số tiền theo đơn vị nhỏ, property khác cần định dạng đã làm tròn. Jackson hỗ trợ contextual serializer để serializer nhận metadata của property.
+A serializer can depend on the property it is serializing. For example, the same `Money` type might need minor units on one property and rounded formatting on another. Jackson supports contextual serializers so a serializer can receive property metadata.
 
-Khi custom serializer cha gọi `provider.defaultSerializeField("total", value.getTotal(), generator)`, provider tìm serializer theo kiểu runtime của giá trị và serialization context hiện tại. Tuy nhiên, code đang ghi field thủ công không tự mang theo toàn bộ metadata của `BeanProperty` mà bean serializer chuẩn có thể dùng, chẳng hạn annotation `@JsonSerialize(using = ...)` chỉ đặt trên property của lớp cha.
+When a parent custom serializer calls `provider.defaultSerializeField("total", value.getTotal(), generator)`, the provider finds a serializer based on the value's runtime type and the active serialization context. However, manual field-writing code does not automatically carry all `BeanProperty` metadata that the standard bean serializer would use, such as `@JsonSerialize(using = ...)` placed only on the parent class's property.
 
-Nếu cần tôn trọng serializer hoặc converter riêng của một property cụ thể, có thể:
+If you need to honor a property-specific serializer or converter, you can:
 
-- Để bean serializer chuẩn xử lý property đó thay vì tự ghi field.
-- Thiết kế custom serializer để nhận metadata property và contextualize serializer phù hợp.
-- Dùng `SerializerProvider.findValueSerializer(type, property)` hoặc `findTypedValueSerializer(...)` khi thực sự cần lấy serializer gắn với `BeanProperty`.
+- Let the standard bean serializer handle that property instead of writing the field manually.
+- Design the custom serializer to inspect property metadata and contextualize the child serializer appropriately.
+- Use `SerializerProvider.findValueSerializer(type, property)` or `findTypedValueSerializer(...)` when you genuinely need the serializer bound to a `BeanProperty`.
 
-Việc gọi serializer trực tiếp đòi hỏi hiểu rõ typed serialization và null handling. Không nên dùng API tìm serializer thủ công chỉ để thay thế một lời gọi `defaultSerializeField()` đơn giản.
+Invoking serializers directly requires careful handling of typed serialization and nulls. Do not use manual serializer lookup APIs merely to replace a simple `defaultSerializeField()` call.
 
-## 10. Tìm serializer thủ công khi cần kiểm soát nâng cao
+## 10. Manual serializer lookup for advanced control
 
-`SerializerProvider` cung cấp API tìm serializer. Ví dụ:
+`SerializerProvider` exposes serializer lookup APIs. For example:
 
 ```java
 JsonSerializer<Object> serializer = provider.findValueSerializer(
@@ -468,9 +468,9 @@ JsonSerializer<Object> serializer = provider.findValueSerializer(
 serializer.serialize(value.getCustomer(), generator, provider);
 ```
 
-Đây là ví dụ tối giản cho một giá trị khác null. Nó hữu ích khi custom serializer cần giữ một tham chiếu serializer để gọi nhiều lần hoặc cần thực hiện logic trước/sau khi gọi serializer.
+This is a minimal example for a non-null value. It is useful when a custom serializer needs to hold a serializer reference for repeated calls or run logic before/after invoking the serializer.
 
-Tuy nhiên, cách gọi trực tiếp `JsonSerializer.serialize()` không tự xử lý mọi trường hợp như API ủy quyền mặc định. Cần tự xử lý null, và nếu kiểu cần polymorphic type id, phải dùng typed serializer thích hợp. Khi cần serializer có type information:
+However, calling `JsonSerializer.serialize()` directly does not automatically handle all cases the way default delegation APIs do. You must handle nulls yourself, and if the type requires polymorphic type IDs, you must use an appropriate typed serializer. When a serializer with type information is needed:
 
 ```java
 JsonSerializer<Object> serializer = provider.findTypedValueSerializer(
@@ -482,11 +482,11 @@ JsonSerializer<Object> serializer = provider.findTypedValueSerializer(
 serializer.serialize(value.getCustomer(), generator, provider);
 ```
 
-Các overload có thể nhận `JavaType` và `BeanProperty` để mô tả kiểu generic hoặc ngữ cảnh property. Hãy dùng chúng khi yêu cầu thực sự cần thiết; nếu chỉ muốn serialize object con theo mapper hiện tại, `defaultSerializeValue()` dễ hiểu và an toàn hơn.
+Overloads can accept `JavaType` and `BeanProperty` to describe generic types or property context. Use them when actually required; if you just want to serialize a child object under the current mapper, `defaultSerializeValue()` is clearer and safer.
 
-## 11. Tránh tạo ObjectMapper mới bên trong custom serializer
+## 11. Avoid creating a new ObjectMapper inside a custom serializer
 
-Một lỗi thường gặp là tạo mapper mới trong mỗi lần serialize object con:
+A common mistake is instantiating a new mapper each time a child object is serialized:
 
 ```java
 @Override
@@ -500,39 +500,39 @@ public void serialize(
 }
 ```
 
-Cách này có nhiều vấn đề:
+This approach has several issues:
 
-- Mapper mới có thể không có module đã đăng ký trong ứng dụng.
-- Naming strategy, mix-in, serializer tùy chỉnh và inclusion config có thể khác.
-- Khởi tạo mapper lặp lại gây chi phí không cần thiết.
-- Dễ tạo recursion nếu mapper mới lại dùng serializer của kiểu đang xử lý.
-- Có thể làm việc kiểm soát output và exception phức tạp hơn.
+- The new mapper may lack modules registered in the application.
+- Naming strategies, mix-ins, custom serializers, and inclusion configs may differ.
+- Repeated mapper initialization incurs unnecessary cost.
+- Easy to trigger recursion if the new mapper also uses the serializer of the type being handled.
+- Can complicate output control and exception handling.
 
-Hãy dùng:
+Use instead:
 
 ```java
 provider.defaultSerializeValue(value.getCustomer(), generator);
 ```
 
-Provider thuộc đúng mapper đang serialize `Invoice`, nên object con được xử lý trong cùng cấu hình.
+The provider belongs to the exact mapper serializing `Invoice`, so child objects are processed under the same configuration.
 
-## 12. Tránh recursion khi serialize chính kiểu hiện tại
+## 12. Avoid recursion when serializing the current type
 
-Giả sử custom serializer đang xử lý `Invoice`. Đoạn sau là sai:
+Suppose a custom serializer handles `Invoice`. The following is wrong:
 
 ```java
 provider.defaultSerializeValue(value, generator);
 ```
 
-Giá trị `value` vẫn là `Invoice`, vì vậy provider tìm lại `InvoiceSerializer`. Serializer lại gọi `defaultSerializeValue(value, generator)`, tạo vòng lặp đệ quy cho đến khi lỗi stack overflow hoặc lỗi liên quan.
+`value` is still an `Invoice`, so the provider looks up `InvoiceSerializer` again. The serializer calls `defaultSerializeValue(value, generator)` again, creating an infinite recursive loop until a stack overflow or related error occurs.
 
-Trong custom serializer, hãy ủy quyền cho **các thành phần bên trong** như `Customer`, `List<InvoiceLine>` hoặc `Money`, không gọi lại chính object đang được serialize.
+Inside a custom serializer, delegate **inner components** such as `Customer`, `List<InvoiceLine>`, or `Money`—do not re-invoke serialization on the object currently being serialized.
 
-Nếu mục tiêu là giữ serializer bean mặc định của cùng một lớp nhưng chỉ sửa một vài property, hãy cân nhắc `BeanSerializerModifier`, `BeanPropertyWriter` hoặc custom serializer dạng delegate được xây dựng có chủ đích. Không dùng provider để gọi lại serializer hiện tại một cách trực tiếp.
+If the goal is to keep the default bean serializer for the same class while modifying only a few properties, consider `BeanSerializerModifier`, `BeanPropertyWriter`, or an intentionally designed delegating custom serializer. Do not use the provider to call the active serializer recursively.
 
-## 13. Kết hợp custom serializer với module và mapper
+## 13. Combining custom serializers with modules and mappers
 
-Đăng ký serializer trong `SimpleModule` trước khi mapper được sử dụng:
+Register serializers in `SimpleModule` before the mapper is used:
 
 ```java
 SimpleModule module = new SimpleModule("invoice-module");
@@ -544,28 +544,28 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Sau khi mapper được cấu hình, mọi lần serialize `Invoice` qua mapper này sẽ dùng `InvoiceSerializer`; các object `Money` lồng bên trong sẽ dùng `MoneySerializer` khi được provider ủy quyền.
+Once configured, any `Invoice` serialized through this mapper uses `InvoiceSerializer`; nested `Money` objects use `MoneySerializer` when delegated through the provider.
 
-Trong ứng dụng có dependency injection, hãy cấu hình mapper/module ở composition root hoặc dùng mapper do framework cung cấp. Không tạo mapper riêng trong từng service nếu mục tiêu là chia sẻ cùng hợp đồng JSON.
+In applications with dependency injection, configure mappers/modules at the composition root or use the framework-provided mapper. Do not create separate mappers inside individual services if the goal is to share a common JSON contract.
 
-### 13.1. Không đăng ký module sau khi mapper đã hoạt động
+### 13.1. Do not register modules after the mapper is in use
 
-Mapper và serializer provider có cache serializer. Hãy đăng ký module, mix-in và các cấu hình cần thiết trước khi mapper được chia sẻ cho nhiều thread. Việc thay đổi cấu hình muộn có thể gây hành vi khó đoán hoặc không nhất quán giữa các lần serialize.
+Mappers and serializer providers cache serializers. Register modules, mix-ins, and required configurations before sharing the mapper across threads. Late configuration changes can cause unpredictable or inconsistent behavior across serializations.
 
-### 13.2. Tái sử dụng ObjectWriter khi cần cấu hình đầu ra riêng
+### 13.2. Reuse ObjectWriter when separate output configs are needed
 
-Nếu cùng một mapper cần nhiều cấu hình serialize, có thể tạo `ObjectWriter` bất biến:
+If the same mapper needs multiple serialization configurations, create immutable `ObjectWriter` instances:
 
 ```java
 ObjectWriter invoiceWriter = mapper.writerFor(Invoice.class);
 String json = invoiceWriter.writeValueAsString(invoice);
 ```
 
-`ObjectWriter` không thay thế `SerializerProvider` bên trong custom serializer. Nó là API ở tầng gọi để giữ kiểu gốc và cấu hình writer; provider vẫn là cơ chế để custom serializer ủy quyền object con.
+`ObjectWriter` does not replace `SerializerProvider` inside a custom serializer. It is a caller-side API for fixing the root type and writer configuration; the provider remains the mechanism for a custom serializer to delegate child objects.
 
-## 14. Ví dụ JUnit kiểm tra việc tái sử dụng serializer con
+## 14. JUnit example testing child serializer reuse
 
-Có thể xác nhận serializer con được gọi bằng cách kiểm tra cấu trúc JSON mà nó tạo ra.
+You can verify that a child serializer is invoked by inspecting the JSON structure it produces.
 
 ```java
 class InvoiceSerializerTest {
@@ -594,9 +594,9 @@ class InvoiceSerializerTest {
 }
 ```
 
-Test này xác nhận field `total` được serialize bằng định dạng do `MoneySerializer` định nghĩa. Nếu `InvoiceSerializer` tự ghi `Money` thành chuỗi hoặc map thủ công, test sẽ phát hiện cấu trúc khác mong muốn.
+This test confirms the `total` field is serialized in the format defined by `MoneySerializer`. If `InvoiceSerializer` manually wrote `Money` as a string or map, the test would catch the unexpected structure.
 
-Một test khác có thể xác nhận null policy của custom serializer:
+Another test can verify the custom serializer's null policy:
 
 ```java
 @Test
@@ -609,41 +609,41 @@ void omitsCustomerWhenCustomSerializerChoosesToSkipNull() throws Exception {
 }
 ```
 
-Test này chỉ đúng nếu `InvoiceSerializer` có điều kiện bỏ field null. Nếu serializer luôn gọi `defaultSerializeField()`, JSON có thể chứa `"customer": null`.
+This test only holds if `InvoiceSerializer` conditionally omits null fields. If the serializer always calls `defaultSerializeField()`, the JSON may contain `"customer": null`.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-**Tự viết lại serializer cho mọi object con.** Việc này lặp logic Jackson, dễ bỏ sót module, annotation hoặc custom serializer. Dùng `SerializerProvider` để ủy quyền.
+**Rewriting serializers for every child object.** This duplicates Jackson logic and easily misses modules, annotations, or custom serializers. Use `SerializerProvider` to delegate.
 
-**Gọi `writeString()` với JSON đã serialize thành chuỗi.** Nếu muốn object lồng nhau, hãy ghi field name rồi gọi `defaultSerializeValue()` hoặc `defaultSerializeField()`. Ghi JSON dưới dạng string sẽ tạo một JSON string, không phải object.
+**Calling `writeString()` with pre-serialized JSON strings.** For nested objects, write the field name and call `defaultSerializeValue()` or `defaultSerializeField()`. Writing JSON as a string produces a JSON string, not an object.
 
-**Tạo `ObjectMapper` mới trong custom serializer.** Mapper mới có thể mất cấu hình và gây recursion. Dùng provider được truyền vào.
+**Instantiating a new `ObjectMapper` inside a custom serializer.** A new mapper can lose configuration and cause recursion. Use the passed-in provider.
 
-**Gọi provider với chính object đang serialize.** Điều này có thể gọi lại custom serializer vô hạn. Chỉ ủy quyền cho các thành phần con hoặc dùng một delegate được thiết kế riêng.
+**Calling the provider with the object currently being serialized.** This can invoke the custom serializer infinitely. Only delegate inner components or use a specially designed delegate.
 
-**Dùng `defaultSerializeField()` trong array.** Array không có tên field; dùng `defaultSerializeValue()` cho từng phần tử.
+**Using `defaultSerializeField()` inside an array.** Arrays have no field names; use `defaultSerializeValue()` for each element.
 
-**Quên xử lý null theo hợp đồng output.** Provider thường ghi JSON null. Nếu muốn bỏ property, kiểm tra null trước khi ghi.
+**Forgetting to handle null per the output contract.** The provider usually writes JSON null. If a property must be omitted, check for null before writing.
 
-**Cho rằng annotation trên field cha tự động chạy khi custom serializer ghi field bằng tay.** Custom serializer phải tự áp dụng chính sách inclusion hoặc ủy quyền bean property theo cách phù hợp.
+**Assuming parent field annotations automatically run when a custom serializer writes fields manually.** Custom serializers must enforce inclusion policies or delegate bean properties appropriately.
 
-**Tự tìm serializer rồi gọi `serialize()` mà quên type information.** Với polymorphic value, ưu tiên `defaultSerializeValue()`/`defaultSerializeField()` hoặc typed serializer.
+**Looking up a serializer manually and calling `serialize()` without type information.** For polymorphic values, prefer `defaultSerializeValue()`/`defaultSerializeField()` or typed serializers.
 
-**Đăng ký module sau khi mapper đã dùng.** Cấu hình mapper và serializer trước khi chia sẻ mapper.
+**Registering modules after the mapper is already in use.** Configure mappers and serializers before sharing the mapper.
 
-## 16. Quy trình viết custom serializer có ủy quyền
+## 16. Process for writing a delegating custom serializer
 
-1. Xác định phần JSON thực sự cần định dạng đặc biệt.
-2. Liệt kê các thành phần con đã có serializer chuẩn hoặc custom serializer được đăng ký.
-3. Dùng `JsonGenerator` để ghi cấu trúc ngoài và scalar cần kiểm soát.
-4. Dùng `defaultSerializeField()` cho property trong object; dùng `defaultSerializeValue()` cho value ở vị trí hiện tại hoặc phần tử array.
-5. Để provider chọn serializer cho POJO, collection, map, kiểu Java Time và các kiểu con.
-6. Quyết định rõ cách ghi null, bỏ field và xử lý collection rỗng trong custom serializer.
-7. Tránh gọi lại serializer của chính object hiện tại.
-8. Chỉ tìm serializer thủ công khi cần property context, typed serializer hoặc tối ưu có chủ đích.
-9. Đăng ký module trên mapper dùng trong ứng dụng trước khi mapper được chia sẻ.
-10. Viết test xác nhận serializer con đã đăng ký được sử dụng và JSON có đúng cấu trúc mong đợi.
+1. Identify which parts of the JSON actually require custom formatting.
+2. List the inner components that already have standard or registered custom serializers.
+3. Use `JsonGenerator` to write the outer structure and scalars you need to control.
+4. Use `defaultSerializeField()` for properties inside objects; use `defaultSerializeValue()` for values at the current position or array elements.
+5. Let the provider select serializers for POJOs, collections, maps, Java Time types, and nested types.
+6. Decide explicitly how nulls, omitted fields, and empty collections are handled inside the custom serializer.
+7. Avoid re-invoking the serializer of the current object.
+8. Look up serializers manually only when you need property context, typed serializers, or intentional optimization.
+9. Register the module on the application's mapper before sharing the mapper.
+10. Write tests confirming that registered child serializers are used and the JSON has the expected structure.
 
-## Kết luận
+## Conclusion
 
-Custom serializer có thể kiểm soát phần JSON đặc biệt mà vẫn tái sử dụng toàn bộ serializer của Jackson cho các thành phần bên trong. `SerializerProvider.defaultSerializeValue()` ghi một giá trị tại vị trí hiện tại; `defaultSerializeField()` ghi tên field và giá trị. Provider tìm serializer phù hợp trong cùng serialization context, bao gồm serializer mặc định, serializer đã đăng ký cho kiểu con và serializer của collection/map. Hãy dùng provider thay vì tạo mapper mới, xử lý null và inclusion có chủ đích khi ghi field thủ công, đồng thời tránh gọi lại serializer của chính object đang xử lý để không tạo recursion.
+A custom serializer can control specialized JSON sections while still reusing all of Jackson's serializers for inner components. `SerializerProvider.defaultSerializeValue()` writes a value at the current position; `defaultSerializeField()` writes both field name and value. The provider locates the appropriate serializer in the same serialization context, including default serializers, registered child-type serializers, and collection/map serializers. Use the provider instead of creating new mappers, handle nulls and inclusion intentionally when writing fields manually, and avoid calling back into the serializer of the object currently being processed so you do not trigger recursion.

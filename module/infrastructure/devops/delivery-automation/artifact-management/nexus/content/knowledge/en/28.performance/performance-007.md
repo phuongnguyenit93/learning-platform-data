@@ -1,216 +1,216 @@
-# Tránh chạy tác vụ bảo trì nặng vào thời điểm tải cao
+# Avoiding Heavy Maintenance Tasks During Peak Load Windows
 
-## 1. Bài toán vận hành
+## 1. Operational Problem
 
-Một Nexus Repository instance phục vụ hàng trăm pipeline trong giờ làm việc. Developer tải dependency, CI publish package, proxy repository lấy dữ liệu từ upstream và Docker registry phân phối image. Đội vận hành đồng thời cần chạy cleanup, compact blob store, rebuild search index, backup database và các tác vụ sửa chữa.
+A Nexus Repository instance serves hundreds of pipelines during business hours. Developers download dependencies, CI publishes packages, proxy repositories fetch from upstreams, and the Docker registry distributes images. At the same time, the operations team needs to run cleanup, blob store compaction, search index rebuilds, database backups, and repair tasks.
 
-Nếu các tác vụ này chạy đồng thời vào giờ build cao điểm, chúng có thể tranh chấp CPU, memory, disk I/O, database connection, network bandwidth và object storage API quota. Hậu quả có thể là dependency resolution chậm, upload timeout, queue tăng, proxy auto-block do upstream timeout, hoặc tác vụ bảo trì kéo dài hơn dự kiến.
+If these tasks run concurrently during peak build hours, they can contend for CPU, memory, disk I/O, database connections, network bandwidth, and object storage API quotas. The consequences can include slow dependency resolution, upload timeouts, growing queues, proxy auto-blocking due to upstream timeouts, or maintenance tasks taking longer than expected.
 
-Đội vận hành cần xác định:
-- Tác vụ nào tiêu thụ nhiều tài nguyên?
-- Tác vụ nào chỉ cần chạy theo sự kiện hoặc khi có lỗi?
-- Có thể chạy hai compact task đồng thời không?
-- Backup database và blob store cần phối hợp thế nào?
-- Khi nào nên rebuild repository search index?
-- Vì sao không chạy reconcile component database từ blob store theo lịch định kỳ?
-- Làm sao xác định maintenance window phù hợp với traffic thực tế?
-- Khi latency tăng hoặc disk queue cao, nên hoãn, dừng hay để tác vụ chạy tiếp?
-- Làm sao xác minh task thành công mà không chỉ nhìn status Success?
+The operations team must determine:
+- Which tasks consume significant resources?
+- Which tasks only need to run on events or when errors occur?
+- Can two compaction tasks run concurrently?
+- How should database and blob store backups be coordinated?
+- When should a repository search index be rebuilt?
+- Why shouldn't reconciling the component database from the blob store be scheduled periodically?
+- How do you determine a maintenance window aligned with actual traffic?
+- When latency rises or disk queues grow, should a task be deferred, stopped, or allowed to continue?
+- How do you verify task success beyond just seeing a Success status?
 
-Bài tập trung vào nguyên tắc **xếp lịch bảo trì theo mức độ tác động và tải thực tế**. Một lịch tốt tách task thường kỳ khỏi repair task, tránh chồng nhiều tác vụ I/O/database nặng, có giới hạn đồng thời theo Nexus version/backend, theo dõi trước-trong-sau maintenance và chuẩn bị điều kiện dừng/rollback.
+This lesson focuses on the principle of **scheduling maintenance based on impact level and actual load**. A good schedule separates routine tasks from repair tasks, avoids stacking multiple heavy I/O/database operations, respects concurrency limits per Nexus version/backend, monitors before-during-after maintenance, and prepares stop/rollback criteria.
 
-Bài thuộc chương **Hiệu năng** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **tránh chạy tác vụ bảo trì nặng vào thời điểm tải cao**.
+This lesson belongs to the **Performance** chapter in the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts in build/release pipelines. The direct topic is **avoiding heavy maintenance tasks during peak load windows**.
 
-Sau bài này, bạn có thể:
-1. Nhận diện nguồn tranh chấp tài nguyên khi Nexus chạy maintenance tasks.
-2. Phân biệt routine cleanup, compaction, backup, indexing và repair tasks.
-3. Đặt maintenance window dựa trên request rate, latency, CPU, memory, disk và database.
-4. Không chạy repair task định kỳ nếu không có điều kiện phục hồi cụ thể.
-5. Lập lịch cleanup và compact blob store theo từng blob store.
-6. Kiểm tra concurrency constraint theo Nexus version và repository format.
-7. Phối hợp backup database và blob store để giảm sai khác khi restore.
-8. Xử lý H2 backup task có thời gian tạm ngưng database writes.
-9. Theo dõi task queue, task log và SLO trong maintenance.
-10. Thiết kế runbook hoãn, dừng và phục hồi task an toàn.
+After this lesson, you will be able to:
+1. Identify sources of resource contention when Nexus runs maintenance tasks.
+2. Distinguish routine cleanup, compaction, backup, indexing, and repair tasks.
+3. Set maintenance windows based on request rates, latency, CPU, memory, disk, and database metrics.
+4. Avoid running repair tasks on a schedule without specific recovery conditions.
+5. Schedule cleanup and blob store compaction per blob store.
+6. Check concurrency constraints by Nexus version and repository format.
+7. Coordinate database and blob store backups to minimize restore discrepancies.
+8. Handle the H2 backup task that temporarily suspends database writes.
+9. Monitor task queues, task logs, and SLOs during maintenance.
+10. Design runbooks for safely deferring, stopping, and recovering tasks.
 
-> Endpoint, task name, concurrency behavior và UI phụ thuộc Nexus Repository version, edition, database và blob store backend. Tài liệu Sonatype hiện hành được tham khảo ngày 30/11/2026. Ví dụ maintenance window và ngưỡng cảnh báo trong bài là mẫu để xây dựng theo SLO nội bộ, không phải giá trị mặc định của Sonatype.
+> Endpoints, task names, concurrency behavior, and UI depend on Nexus Repository version, edition, database, and blob store backend. Current Sonatype documentation referenced as of 30/11/2026. Example maintenance windows and alert thresholds in this lesson are templates to adapt to internal SLOs, not Sonatype defaults.
 
-## 2. Vì sao maintenance tasks ảnh hưởng hiệu năng?
+## 2. Why Do Maintenance Tasks Affect Performance?
 
-### 2.1. Nexus có nhiều loại tải cùng sử dụng tài nguyên
+### 2.1. Multiple Workload Types Share Resources in Nexus
 
-Trong thời gian bình thường, Nexus xử lý đồng thời:
-- Request metadata và dependency từ Maven/npm/NuGet/PyPI.
-- Pull manifest, layer và image từ Docker registry.
-- Upload artifact từ CI.
-- Proxy fetch và cache dữ liệu từ upstream.
-- Search, Browse và REST API.
-- Cleanup, compaction và metadata/index operations.
-- Backup và telemetry.
+During normal operation, Nexus simultaneously handles:
+- Metadata and dependency requests from Maven/npm/NuGet/PyPI.
+- Manifest, layer, and image pulls from the Docker registry.
+- Artifact uploads from CI.
+- Proxy fetches and caching from upstream.
+- Search, Browse, and REST APIs.
+- Cleanup, compaction, and metadata/index operations.
+- Backups and telemetry.
 
-Các công việc dùng chung CPU, heap, garbage collector, thread pool, database, filesystem, network và blob store. Một task có thể không tạo nhiều HTTP request nhưng vẫn tiêu thụ I/O hoặc database resources đáng kể.
+These operations share CPU, heap, garbage collection, thread pools, database, filesystem, network, and blob stores. A task may generate few HTTP requests yet still consume substantial I/O or database resources.
 
-### 2.2. Những điểm tranh chấp thường gặp
+### 2.2. Common Contention Points
 
-| Tài nguyên | Tác vụ có thể gây tải | Dấu hiệu |
+| Resource | Tasks Likely to Generate Load | Symptoms |
 | --- | --- | --- |
-| CPU | Search index rebuild, checksum/metadata processing, compression | CPU cao, request latency tăng |
-| Heap/memory | Indexing, nhiều task song song, request burst | GC pause, heap pressure, OOM |
-| Disk I/O | Compact blob store, cleanup, backup, index rebuild | I/O wait, queue depth, storage latency |
-| Database | Component/asset metadata operations, backup, reconciliation | Query latency, connection saturation, lock/wait |
-| Network | Backup ra remote storage, blob access, proxy fetch | Throughput tăng, timeout hoặc packet loss |
+| CPU | Search index rebuilds, checksum/metadata processing, compression | High CPU, rising request latency |
+| Heap/memory | Indexing, multiple parallel tasks, request bursts | GC pauses, heap pressure, OOM |
+| Disk I/O | Blob store compaction, cleanup, backup, index rebuild | I/O wait, queue depth, storage latency |
+| Database | Component/asset metadata operations, backup, reconciliation | Query latency, connection saturation, locks/waits |
+| Network | Backups to remote storage, blob access, proxy fetches | Elevated throughput, timeouts, or packet loss |
 | Object storage API | S3/Azure compaction, backup, restore | Throttling, 429/5xx, request latency |
-| Thread pool | Nhiều request cộng maintenance worker | Queueing, rejected/slow requests |
+| Thread pool | High request load plus maintenance workers | Queuing, rejected/slow requests |
 
-Một task nặng không nhất thiết làm CPU lên cao. Với storage latency, Nexus có thể chậm dù CPU còn thấp vì worker đang đợi disk hoặc object store.
+A heavy task does not necessarily drive CPU high. With storage latency, Nexus can become slow even when CPU is low because workers are waiting on disk or object storage.
 
-### 2.3. Tác động không chỉ xuất hiện trên Nexus
+### 2.3. Impact Extends Beyond Nexus
 
-Khi Nexus phản hồi chậm, hệ thống downstream có thể khuếch đại tải:
-- Nhiều pipeline retry cùng dependency.
-- Build job bị kéo dài và chiếm runner lâu hơn.
-- Upstream bị nhận nhiều request lặp.
-- Proxy auto-block nếu remote không reachable.
-- Developer tăng số lần refresh hoặc retry.
-- CI queue tăng vì job không kết thúc.
+When Nexus responds slowly, downstream systems can amplify the load:
+- Multiple pipelines retry the same dependencies.
+- Build jobs take longer and occupy runners longer.
+- Upstreams receive repeated requests.
+- Proxies auto-block if remotes appear unreachable.
+- Developers refresh or retry more frequently.
+- CI queues back up because jobs do not finish.
 
-Vì vậy, maintenance planning cần xem cả Nexus SLO lẫn build queue, upstream rate limit và thời gian phát hành.
+Therefore, maintenance planning must look at Nexus SLOs alongside build queues, upstream rate limits, and release schedules.
 
-## 3. Phân loại task trước khi lập lịch
+## 3. Classifying Tasks Before Scheduling
 
-### 3.1. Routine maintenance
+### 3.1. Routine Maintenance
 
-Đây là những tác vụ có thể được lập lịch sau khi hiểu policy và tải:
+These tasks can be scheduled once policies and load are understood:
 - Cleanup repositories using their associated policies.
-- Cleanup unused asset blobs theo format/repository.
+- Cleanup unused asset blobs per format/repository.
 - Compact blob store.
-- Các tác vụ metadata định kỳ được format yêu cầu.
-- Backup theo chiến lược backup đã được kiểm thử.
+- Periodic metadata tasks required by specific formats.
+- Backups following a tested backup strategy.
 
-Không phải tất cả đều phải chạy mỗi ngày. Tần suất phụ thuộc repository growth, retention, I/O capacity, database và yêu cầu phục hồi.
+Not all need to run daily. Frequency depends on repository growth, retention, I/O capacity, database load, and recovery requirements.
 
-### 3.2. Repair tasks
+### 3.2. Repair Tasks
 
-Repair task giải quyết sự cố hoặc trạng thái không nhất quán. Không dùng chúng như lịch bảo trì thông thường chỉ vì task xuất hiện trong danh sách.
+Repair tasks fix incidents or inconsistent states. Do not schedule them as routine maintenance merely because they appear in the task list.
 
-Ví dụ:
-- Repair - Rebuild repository search: rebuild index tìm kiếm cho repository; tác vụ có thể kéo dài. Nếu bị cancel, search index có thể mới chỉ được rebuild một phần.
-- Repair - Rebuild repository browse: tái tạo dữ liệu browse tree từ database.
-- Repair - Recalculate blob store storage: tác vụ chạy lâu để sửa số liệu storage size không chính xác; Sonatype khuyến nghị dùng thận trọng.
-- Repair - Reconcile component database from blob store: phục hồi component metadata bị mất từ blob store trong tình huống recovery; không chạy trong hoạt động bình thường.
-- Rebuild metadata của format: chỉ dùng khi metadata tương ứng bị hỏng hoặc có điều kiện phục hồi cụ thể.
+Examples:
+- `Repair - Rebuild repository search`: rebuilds the search index for a repository; can run for a long time. If canceled, the search index may only be partially rebuilt.
+- `Repair - Rebuild repository browse`: regenerates browse tree data from the database.
+- `Repair - Recalculate blob store storage`: long-running task to fix inaccurate storage size metrics; Sonatype advises using it with caution.
+- `Repair - Reconcile component database from blob store`: recovers lost component metadata from the blob store in recovery scenarios; do not run during normal operations.
+- Format-specific metadata rebuilds: use only when the corresponding metadata is corrupted or specific recovery conditions apply.
 
-Nguồn: [Sonatype Tasks](https://help.sonatype.com/en/tasks.html).
+Source: [Sonatype Tasks](https://help.sonatype.com/en/tasks.html).
 
-### 3.3. Không schedule repair task để “phòng ngừa”
+### 3.3. Never Schedule Repair Tasks "Preventatively"
 
-Ví dụ, không nên:
-- Rebuild search index hằng đêm nếu index đang hoạt động bình thường.
-- Reconcile component DB mỗi tuần.
-- Recalculate blob storage size mỗi giờ.
-- Clear proxy cache theo lịch để làm cache “sạch”.
-- Chạy nhiều repair tasks cùng lúc mà chưa xác định dependency.
+For instance, do not:
+- Rebuild search indexes nightly when search is working properly.
+- Reconcile the component DB weekly.
+- Recalculate blob storage size hourly.
+- Clear proxy caches on a schedule to keep caches "clean."
+- Run multiple repair tasks simultaneously without checking dependencies.
 
-Các tác vụ repair có thể làm tăng tải và khiến trạng thái cần phục hồi trở nên phức tạp hơn. Dùng đúng task cho đúng sự cố, giữ nguyên log và điều tra nguyên nhân trước.
+Repair tasks can increase load and complicate the state needing recovery. Use the right task for the right incident, preserve logs, and investigate root causes first.
 
-### 3.4. Ma trận phân loại tham khảo
+### 3.4. Reference Classification Matrix
 
-| Task/nhóm task | Mục tiêu | Lịch khuyến nghị về nguyên tắc | Mức tác động cần lưu ý |
+| Task / Task Group | Purpose | Principled Scheduling Recommendation | Key Impact to Watch |
 | --- | --- | --- | --- |
-| Cleanup policy | Soft-delete component đủ điều kiện | Theo retention và tốc độ tăng trưởng | Database/metadata |
-| Cleanup unused asset blobs | Xử lý asset blob không còn cần | Theo format/task và cleanup workflow | Blob metadata/storage |
-| Compact blob store | Hard-delete blob đã soft-delete | Sau cleanup, theo từng blob store | Disk/object storage I/O |
-| H2 database backup task | Backup H2 database | Ngoài giờ cao điểm | Tạm dừng database writes trong lúc export |
-| Backup DB/blob store khác | Tạo bản backup nhất quán | Theo RPO và dung lượng | I/O, network, storage |
-| Rebuild search index | Phục hồi index | Chỉ khi cần repair | Có thể dài, ảnh hưởng search |
-| Rebuild browse tree | Phục hồi browse data | Chỉ khi cần | Database/CPU |
-| Recalculate blob store storage | Sửa số liệu storage size | Chỉ khi số liệu sai và cần sửa | Slow-running |
-| Reconcile component DB from blob store | Phục hồi metadata sau restore | Recovery window có kiểm soát | Không chạy routine |
-| Docker garbage collection | Dọn manifest/layer không dùng | Theo cleanup và format | Chỉ một task trên repository tại một thời điểm theo giới hạn hiện hành |
+| Cleanup policy | Soft-delete eligible components | Per retention and growth rate | Database/metadata |
+| Cleanup unused asset blobs | Process asset blobs no longer needed | Per format/task and cleanup workflow | Blob metadata/storage |
+| Compact blob store | Hard-delete soft-deleted blobs | After cleanup, per blob store | Disk/object storage I/O |
+| H2 database backup task | Back up H2 database | Off-peak hours | Temporarily suspends database writes during export |
+| Other DB/blob store backups | Create consistent backup | Per RPO and capacity | I/O, network, storage |
+| Rebuild search index | Recover index | Only when repair is needed | Can be long, affects search |
+| Rebuild browse tree | Recover browse data | Only when needed | Database/CPU |
+| Recalculate blob store storage | Fix storage size metrics | Only when metrics are wrong and need fixing | Slow-running |
+| Reconcile component DB from blob store | Recover metadata after restore | Controlled recovery window | Do not run routinely |
+| Docker garbage collection | Clean unused manifests/layers | Per cleanup and format | Only one task per repository at a time per current limits |
 
-Đây là khung phân loại, không phải lịch schedule áp dụng cho mọi instance.
+This is a classification framework, not a universal schedule for every instance.
 
-## 4. Xác định maintenance window
+## 4. Determining the Maintenance Window
 
-### 4.1. Đo tải trước khi chọn giờ
+### 4.1. Measure Load Before Picking Hours
 
-Thu thập ít nhất một chu kỳ workload đại diện:
-- Request rate theo giờ/ngày.
+Collect at least one representative workload cycle:
+- Hourly/daily request rates.
 - p50/p95/p99 response latency.
-- Số upload/download đồng thời.
-- CI job count và queue duration.
-- Proxy outbound requests và upstream latency.
-- CPU, heap, GC pause và thread usage.
-- Disk latency, IOPS, throughput và queue depth.
-- Database connections, query latency và storage usage.
-- Blob store growth và object storage throttling.
+- Concurrent uploads/downloads.
+- CI job counts and queue durations.
+- Proxy outbound requests and upstream latency.
+- CPU, heap, GC pauses, and thread usage.
+- Disk latency, IOPS, throughput, and queue depth.
+- Database connections, query latency, and storage usage.
+- Blob store growth and object storage throttling.
 
-Không chỉ nhìn dashboard tổng hợp. Phân tích riêng giờ chạy release, giờ developer bắt đầu làm việc, batch build ban đêm và ngày cuối sprint.
+Do not rely only on aggregate dashboards. Separately analyze release hours, developer workday starts, nightly batch builds, and sprint-end days.
 
-### 4.2. Chọn giờ theo tác động, không theo timezone tiện cho operator
+### 4.2. Pick Hours by Impact, Not Operator Timezone Convenience
 
-Maintenance window nên là khoảng tải repository thấp nhất có thể xác định từ dữ liệu. Với tổ chức toàn cầu, giờ thấp điểm của một khu vực có thể là giờ cao điểm của khu vực khác.
+A maintenance window should be the lowest repository-load period supported by data. In global organizations, one region's off-peak is another region's peak.
 
-Ví dụ:
-- Pipeline build ở châu Á chạy cao điểm 08:00–11:00.
-- Team châu Âu bắt đầu build khi châu Á gần kết thúc ngày.
-- Nightly integration test chạy 23:00–02:00.
-- Release deployment diễn ra cuối tuần.
+For example:
+- Asian build pipelines peak at 08:00–11:00.
+- European teams start building as Asia nears end-of-day.
+- Nightly integration tests run 23:00–02:00.
+- Release deployments happen over weekends.
 
-Cần chọn window dựa trên toàn bộ workload, không giả định 02:00 là giờ thấp điểm.
+Select the window based on total workload rather than assuming 02:00 is quiet.
 
-### 4.3. Dành khoảng đệm
+### 4.3. Leave Buffer Margins
 
-Đừng đặt cleanup, compaction, backup và index repair nối tiếp sát nhau nếu task trước có thể kéo dài vượt dự kiến. Tạo khoảng đệm để:
-- Task kết thúc và storage queue ổn định.
-- Xác minh log/status.
-- Dừng lịch task tiếp theo nếu SLO đã xấu.
-- Cho on-call xử lý trước khi bắt đầu job nặng khác.
+Do not stack cleanup, compaction, backup, and index repair back-to-back if an earlier task might overrun. Leave buffers so that:
+- Tasks complete and storage queues stabilize.
+- Logs/statuses are verified.
+- Subsequent scheduled tasks can be halted if SLOs degrade.
+- On-call engineers can intervene before another heavy job starts.
 
-### 4.4. Có maintenance calendar
+### 4.4. Maintain a Maintenance Calendar
 
-Calendar nên gồm:
-- Task name và repository/blob store scope.
-- Frequency, start time và timezone.
-- Estimated duration từ lịch sử.
+The calendar should include:
+- Task name and repository/blob store scope.
+- Frequency, start time, and timezone.
+- Historical estimated duration.
 - Resource class.
-- Dependency/ordering.
+- Dependencies/ordering.
 - Owner/on-call.
-- Change window và blackout windows.
-- Điều kiện hoãn và điều kiện abort.
-- Liên kết runbook, dashboard, backup reference.
+- Change windows and blackout windows.
+- Deferral criteria and abort criteria.
+- Links to runbooks, dashboards, and backup references.
 
-Không chỉ dựa vào tên hiển thị của task; ghi task ID/configuration và Nexus version vì các version có thể thay đổi task behavior.
+Do not rely solely on display names; record task IDs/configurations and the Nexus version because versions can alter task behavior.
 
-## 5. Lập lịch cleanup và compaction
+## 5. Scheduling Cleanup and Compaction
 
-### 5.1. Cleanup và compaction là hai giai đoạn
+### 5.1. Cleanup and Compaction Are Two Distinct Phases
 
-Cleanup Policy đánh dấu component/asset đủ điều kiện soft-delete. Compact blob store xử lý blob đã soft-delete để hard-delete và thu hồi dung lượng. Vì vậy, compaction cần được đặt lịch sau cleanup và có thời gian giữ đủ theo retention policy.
+Cleanup Policies mark eligible components/assets as soft-deleted. Compact Blob Store processes soft-deleted blobs to hard-delete them and reclaim disk space. Thus, compaction must be scheduled after cleanup and with enough retention delay per policy.
 
-Nguồn: [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html).
+Source: [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html).
 
-### 5.2. Theo từng blob store
+### 5.2. Per Blob Store
 
-Một Nexus instance có thể có nhiều repository dùng chung một blob store. Compaction task được cấu hình cho blob store cụ thể. Tạo task cho đúng từng blob store cần cleanup; đừng nghĩ một task compact mặc nhiên xử lý mọi blob store.
+A Nexus instance may have multiple repositories sharing one blob store. Compaction tasks are configured for a specific blob store. Create tasks for each blob store needing cleanup; do not assume one compact task automatically covers every blob store.
 
-Nexus documentation cũng lưu ý có nhiều blob store làm các query, cleanup và indexing tasks phân tán theo blob store, ảnh hưởng hiệu năng vận hành.
+Nexus documentation also notes that having many blob stores scatters queries, cleanup, and indexing tasks per blob store, affecting operational performance.
 
-Nguồn: [Storage Guide](https://help.sonatype.com/en/storage-guide.html).
+Source: [Storage Guide](https://help.sonatype.com/en/storage-guide.html).
 
-### 5.3. Không chồng compaction trên cùng resource nếu chưa xác minh support
+### 5.3. Do Not Overlap Compaction on the Same Resource Without Verifying Support
 
-Compaction tiêu thụ disk/object-storage I/O. Mặc định vận hành nên tránh cho hai compact task cùng tranh chấp một blob store hoặc storage backend nếu chưa kiểm tra version có hỗ trợ concurrency và đã đo tải.
+Compaction consumes disk/object-storage I/O. As an operational default, avoid having two compact tasks contend for the same blob store or storage backend without confirming version concurrency support and measuring load.
 
-Release notes Nexus 3.88.0–3.88.2 ghi nhận compact blob store tasks có thể chạy đồng thời trên các blob store khác nhau. Đây là khả năng có version cụ thể; không suy ra mọi Nexus version cho phép nhiều compact task đồng thời, và không có nghĩa hai task trên cùng blob store luôn an toàn.
+Nexus 3.88.0–3.88.2 release notes record that compact blob store tasks can run concurrently across different blob stores. This is a version-specific capability; do not assume every Nexus version allows multiple concurrent compact tasks, nor that two tasks on the same blob store are ever safe.
 
-Với Docker, chỉ một Docker garbage collection task có thể chạy tại một repository tại một thời điểm theo release notes hiện hành.
+For Docker, only one Docker garbage collection task can run per repository at a time per current release notes.
 
-Nguồn: [Nexus Repository 3.88.0–3.88.2 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-88-0-release-notes.html).
+Source: [Nexus Repository 3.88.0–3.88.2 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-88-0-release-notes.html).
 
-### 5.4. Thiết kế thứ tự
+### 5.4. Designing the Sequence
 
-Một chuỗi có kiểm soát:
+A controlled sequence:
 
 ~~~text
 Preview cleanup policy
@@ -231,111 +231,111 @@ Check task log and storage metrics
 Verify consumer downloads and SLO
 ~~~
 
-Nếu cleanup policy chạy trong ngày, compaction có thể chạy ở maintenance window sau đó. Không cần ép cả hai vào một khung nếu Blobs Older Than hoặc backend retention yêu cầu chờ lâu hơn.
+If cleanup policies run during the day, compaction can run in a later maintenance window. Do not force both into one window if "Blobs Older Than" or backend retention requires waiting longer.
 
-### 5.5. Đo trước và sau
+### 5.5. Measure Before and After
 
-Ghi:
-- Component/asset count trước cleanup.
-- Số component được policy chọn và soft-delete.
-- Blob store used size trước/sau.
-- Compact task duration và log.
+Record:
+- Component/asset counts before cleanup.
+- Number of components matched and soft-deleted by policy.
+- Blob store used size before/after.
+- Compact task duration and logs.
 - Storage backend bytes/requests.
-- Repository request latency trong window.
-- Số download lỗi hoặc timeout.
+- Repository request latency during the window.
+- Download errors or timeouts.
 
-Dung lượng object storage có thể cập nhật trễ so với Nexus task; so sánh đúng metric và timestamp.
+Object storage capacity metrics may lag behind Nexus tasks; compare matching metrics and timestamps.
 
-## 6. Backup không được làm lệch database và blob store
+## 6. Backups Must Not Desynchronize Database and Blob Store
 
-### 6.1. Database và repository data là hai phần của backup
+### 6.1. Database and Repository Data Are Two Halves of a Backup
 
-Nexus lưu repository content trong blob stores và metadata/configuration trong database. Backup cần có cả hai. Sonatype khuyến nghị database và repository/blob store backups được thực hiện xấp xỉ cùng thời điểm để giảm khác biệt giữa trạng thái database và blob storage khi restore.
+Nexus stores repository content in blob stores and metadata/configuration in the database. Backups require both. Sonatype recommends performing database and repository/blob store backups at approximately the same time to minimize discrepancies between database and blob storage states upon restore.
 
-Nguồn: [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html).
+Source: [Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html).
 
-### 6.2. Backup có thể cạnh tranh I/O
+### 6.2. Backups Can Contend for I/O
 
-Backup file-based blob store lớn hoặc object storage có thể tạo throughput cao, đọc nhiều file và network traffic. Database export/backup cũng dùng CPU, disk và locks/snapshot resources. Nếu chạy cùng compaction hoặc search rebuild trong giờ cao điểm, tổng tải có thể tăng đáng kể.
+Backing up large file-based blob stores or object stores can generate high throughput, heavy file reads, and network traffic. Database exports/backups also use CPU, disk, and lock/snapshot resources. Running alongside compaction or search rebuilds during peak hours can raise total load substantially.
 
-Lập lịch:
-1. Chọn window tải thấp.
-2. Đo dung lượng và thời gian backup các lần trước.
-3. Đồng bộ thời điểm database và blob store backup.
-4. Tránh chạy với compaction/index rebuild nặng trừ khi backup architecture đã được kiểm chứng.
-5. Xác minh backup xong và kiểm tra restore định kỳ.
+Scheduling:
+1. Pick a low-load window.
+2. Measure size and duration from prior backups.
+3. Align timestamps of database and blob store backups.
+4. Avoid overlapping with heavy compaction/index rebuilds unless the backup architecture is proven for it.
+5. Verify backup completion and test restores periodically.
 
-### 6.3. H2 backup task có thể tạm dừng ghi
+### 6.3. H2 Backup Task Can Suspend Writes
 
-Với Nexus deployment dùng H2, Admin - Backup H2 Database task có thể tạm ngưng database writes trong lúc tạo backup. Sonatype khuyến nghị schedule ngoài giờ khi phù hợp. Một phương án khác là offline backup database files khi Nexus đã dừng; không copy database file đang thay đổi rồi coi là backup nhất quán.
+For Nexus deployments using H2, the `Admin - Backup H2 Database` task can temporarily suspend database writes while creating the backup. Sonatype recommends scheduling it during off-hours when appropriate. Another option is an offline backup of database files while Nexus is stopped; never copy actively changing database files and treat them as a consistent backup.
 
-Nguồn: [Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html).
+Source: [Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html).
 
-### 6.4. Test restore là một phần của backup
+### 6.4. Restore Testing Is Part of Backup
 
-Chỉ có file backup không đủ. Định kỳ:
-- Restore database và blob store trong environment cô lập.
-- Kiểm tra repository browse/search.
-- Download component/asset đại diện.
-- Xác minh checksum.
-- Kiểm tra cấu hình, security realms và certificates theo quy trình.
-- Ghi RPO/RTO thực tế.
+Having backup files alone is insufficient. Periodically:
+- Restore the database and blob store in an isolated environment.
+- Test repository browse/search.
+- Download representative components/assets.
+- Verify checksums.
+- Check configuration, security realms, and certificates per procedure.
+- Record actual RPO/RTO.
 
-Sonatype Infrastructure Best Practices khuyến nghị kiểm thử backup/recovery ít nhất hằng năm và quarterly là mức nên hướng tới.
+Sonatype Infrastructure Best Practices recommends testing backup/recovery at least annually, with quarterly as a target to aim for.
 
-Nguồn: [Infrastructure-based Best Practices](https://help.sonatype.com/en/infrastructure-based-best-practices.html).
+Source: [Infrastructure-based Best Practices](https://help.sonatype.com/en/infrastructure-based-best-practices.html).
 
-## 7. Search/index tasks: chỉ rebuild khi cần
+## 7. Search/Index Tasks: Rebuild Only When Needed
 
-### 7.1. Rebuild search index có thể kéo dài
+### 7.1. Rebuilding Search Indexes Can Take a Long Time
 
-Repair - Rebuild repository search task kiểm tra component và asset thật trong repository để tái tạo search index. Task có thể mất thời gian với repository lớn. Nếu task bị cancel, index có thể chỉ mới được rebuild một phần.
+The `Repair - Rebuild repository search` task inspects actual components and assets in a repository to regenerate the search index. It can take significant time on large repositories. If canceled, the index may be left only partially rebuilt.
 
-Do đó:
-- Không schedule rebuild hàng đêm khi search hoạt động bình thường.
-- Xác định phạm vi repository cần repair.
-- Thực hiện ngoài giờ cao điểm.
-- Không chạy một loạt repository rebuild cùng lúc nếu chưa đo tải.
-- Không cancel chỉ vì task mất thời gian mà chưa kiểm tra impact; nếu buộc dừng, chấp nhận cần đánh giá index state và kế hoạch chạy lại.
+Therefore:
+- Do not schedule nightly rebuilds when search is healthy.
+- Scope precisely to the repository needing repair.
+- Execute outside peak hours.
+- Do not launch rebuilds across a batch of repositories simultaneously without measuring load.
+- Do not cancel solely because it is taking time without assessing impact; if forced to stop, accept that index state must be evaluated and re-run planned.
 
-Nguồn: [Sonatype Tasks](https://help.sonatype.com/en/tasks.html).
+Source: [Sonatype Tasks](https://help.sonatype.com/en/tasks.html).
 
-### 7.2. Rebuild browse tree khác rebuild search index
+### 7.2. Rebuilding Browse Tree Differs from Rebuilding Search Index
 
-Repair - Rebuild repository browse tạo lại browsing tree data từ database. Đây cũng là repair task; không dùng thay cho search index rebuild hoặc schedule định kỳ theo thói quen.
+`Repair - Rebuild repository browse` regenerates browsing tree data from the database. This is also a repair task; do not use it in place of a search index rebuild or schedule it routinely out of habit.
 
-Xác định triệu chứng:
-- Browse UI mất cấu trúc nhưng search vẫn hoạt động: xem browse task.
-- Search không trả kết quả đúng: xem search/index condition.
-- Artifact không resolve qua direct path: có thể không phải index issue.
+Match the symptom:
+- Browse UI loses structure while search still works: consider the browse task.
+- Search fails to return expected results: check search/index condition.
+- Artifact fails to resolve via direct path: likely not an index issue.
 
-Không dùng repair task để giải quyết mọi triệu chứng repository.
+Do not use repair tasks as a catch-all cure for every repository symptom.
 
-### 7.3. Recalculate blob store storage
+### 7.3. Recalculating Blob Store Storage
 
-Repair - Recalculate blob store storage là tác vụ slow-running dùng để sửa số liệu storage size không chính xác. Sonatype khuyến nghị dùng thận trọng.
+`Repair - Recalculate blob store storage` is a slow-running task used to fix inaccurate storage size metrics. Sonatype recommends using it with caution.
 
-Trước khi chạy:
-1. Xác định metric sai và mức sai lệch.
-2. Xác minh task áp dụng cho blob store nào.
-3. Thu thập support data.
-4. Chọn maintenance window.
-5. Chạy một phạm vi có kiểm soát.
-6. So kết quả với filesystem/object-storage provider.
+Before running:
+1. Identify the wrong metric and degree of discrepancy.
+2. Verify which blob store the task applies to.
+3. Collect support data.
+4. Pick a maintenance window.
+5. Run with controlled scope.
+6. Compare results against the filesystem/object-storage provider.
 
-Không chạy task này theo cron để “refresh” số liệu.
+Do not run this task via cron just to "refresh" numbers.
 
-### 7.4. Reconcile component database from blob store là recovery task
+### 7.4. Reconcile Component Database from Blob Store Is a Recovery Task
 
-Repair - Reconcile component database from blob store dùng để phục hồi component metadata bị mất từ blob store khi restore làm database và blob store không đồng bộ. Sonatype nói rõ không chạy task này trong hoạt động bình thường.
+`Repair - Reconcile component database from blob store` is used to recover lost component metadata from the blob store when a restore leaves the database and blob store out of sync. Sonatype explicitly states not to run this task during normal operations.
 
-Đây không phải task tối ưu hiệu năng hoặc check định kỳ. Chạy sai thời điểm có thể thay đổi metadata lớn và gây tác động đáng kể tới database. Chỉ dùng theo runbook recovery/vendor guidance khi đã xác định database metadata cần phục hồi.
+This is not a performance optimization task or routine check. Running it at the wrong time can alter large amounts of metadata and heavily impact the database. Only use it per recovery/vendor runbooks when database metadata recovery is confirmed necessary.
 
-## 8. Đặt concurrency và thứ tự tác vụ
+## 8. Setting Task Concurrency and Ordering
 
-### 8.1. Không chạy mọi task cùng lúc
+### 8.1. Do Not Run Every Task at Once
 
-Một lịch sai thường gom tất cả công việc vào 01:00:
+A common misconfiguration stacks everything at 01:00:
 - Cleanup policy.
 - Compact blob store.
 - Search index rebuild.
@@ -343,228 +343,228 @@ Một lịch sai thường gom tất cả công việc vào 01:00:
 - Docker garbage collection.
 - Blob storage reconciliation.
 
-Các task có thể cùng quét metadata hoặc đọc/ghi storage. Dù từng task riêng lẻ hoàn tất nhanh, chạy đồng thời có thể làm latency tăng và kéo dài toàn bộ maintenance window.
+These tasks may scan metadata or read/write storage simultaneously. Even if each task finishes quickly in isolation, running them concurrently can spike latency and stretch the entire maintenance window.
 
-### 8.2. Nhóm task theo resource
+### 8.2. Grouping Tasks by Resource
 
-| Resource class | Task ví dụ | Lưu ý |
+| Resource Class | Example Tasks | Notes |
 | --- | --- | --- |
-| Database/metadata write | Cleanup, metadata repair, H2 backup | Theo dõi DB latency và write availability |
-| Blob store I/O | Compact, blob cleanup, backup | Không chồng trên cùng backend nếu chưa kiểm chứng |
-| Search/index CPU + I/O | Rebuild search/browse | Chạy riêng, ngoài giờ cao điểm |
-| Object storage/API | S3/Azure backup/compact | Theo dõi throttling và request latency |
-| Docker registry maintenance | Docker garbage collection | Tôn trọng giới hạn một task/repository |
-| Recovery/repair | Reconcile database from blob store | Change window riêng, không routine |
+| Database/metadata writes | Cleanup, metadata repair, H2 backup | Monitor DB latency and write availability |
+| Blob store I/O | Compaction, blob cleanup, backup | Do not overlap on the same backend without verification |
+| Search/index CPU + I/O | Rebuild search/browse | Run standalone, off-peak |
+| Object storage/API | S3/Azure backup/compaction | Watch throttling and request latency |
+| Docker registry maintenance | Docker garbage collection | Respect one-task-per-repository limit |
+| Recovery/repair | Reconcile database from blob store | Dedicated change window, never routine |
 
-### 8.3. Giới hạn đồng thời ban đầu
+### 8.3. Initial Concurrency Limits
 
-Một nguyên tắc triển khai an toàn là bắt đầu với:
-- Một task I/O nặng trên mỗi storage backend.
-- Một repair/index rebuild trên mỗi instance trừ khi có test chứng minh khả năng chạy đồng thời.
-- Không chạy database repair cùng backup.
-- Không chạy compaction khi đang migration/restore/repair trên cùng blob store.
-- Không chạy nhiều Docker GC cho cùng repository.
-- Chỉ tăng concurrency sau benchmark trên staging hoặc maintenance rehearsal.
+A safe operational baseline starts with:
+- One heavy I/O task per storage backend.
+- One repair/index rebuild per instance unless tests prove safe concurrency.
+- No database repairs alongside backups.
+- No compaction during migrations/restores/repairs on the same blob store.
+- Never multiple Docker GC tasks for the same repository.
+- Increase concurrency only after staging benchmarks or maintenance rehearsals.
 
-Đây là baseline vận hành thận trọng, không phải giới hạn sản phẩm bắt buộc. Các khả năng concurrency có thể thay đổi theo release.
+This is a cautious operational baseline, not a hard product restriction. Concurrency capabilities may evolve across releases.
 
-### 8.4. Dependency giữa task
+### 8.4. Dependencies Between Tasks
 
-Thứ tự phổ biến:
-- Cleanup policy trước compact.
-- Component metadata repair trước index rebuild nếu repair làm thay đổi metadata và vendor runbook yêu cầu.
-- Backup database và blob store theo một kế hoạch đồng bộ.
-- Không compact trước khi backup/recovery window yêu cầu giữ soft-deleted blobs kết thúc.
-- Chỉ chạy validation sau khi task trước hoàn tất và dữ liệu ổn định.
+Common ordering:
+- Cleanup policy before compaction.
+- Component metadata repair before index rebuild if repair changes metadata and vendor runbooks require it.
+- Database and blob store backups aligned under one coordinated plan.
+- Do not compact before backup/recovery windows requiring soft-deleted blobs have closed.
+- Run validation only after the prior task completes and data settles.
 
-Với task repair, thứ tự cần dựa trên triệu chứng và hướng dẫn của Sonatype, không áp dụng một chuỗi cố định cho mọi lỗi.
+For repair tasks, ordering must follow symptoms and Sonatype guidance rather than a fixed sequence for all failures.
 
-## 9. Performance baseline và điều kiện hoãn
+## 9. Performance Baseline and Deferral Criteria
 
-### 9.1. Baseline cần ghi
+### 9.1. Baseline to Capture
 
-Trước maintenance, chụp:
-- HTTP request rate và p95/p99 latency.
-- Số request 4xx/5xx và timeout.
-- CI queue và build duration.
-- CPU/memory/heap/GC pause.
-- Thread pool/connection pool.
+Before maintenance, snapshot:
+- HTTP request rate and p95/p99 latency.
+- 4xx/5xx counts and timeouts.
+- CI queues and build durations.
+- CPU/memory/heap/GC pauses.
+- Thread pools/connection pools.
 - Database latency/connections.
-- Disk IOPS, throughput, latency và queue.
+- Disk IOPS, throughput, latency, and queues.
 - Blob store used size.
 - Object storage requests/throttling.
-- Proxy outbound requests và remote latency.
+- Proxy outbound requests and remote latency.
 
-### 9.2. Điều kiện không bắt đầu task nặng
+### 9.2. Conditions Not to Start Heavy Tasks
 
-Hoãn maintenance khi:
-- Nexus đang có incident hoặc degradation.
-- CI backlog đang cao bất thường.
-- Upstream quan trọng đang lỗi.
-- Disk space quá sát capacity hoặc I/O latency đã cao.
-- Database connection pool gần bão hòa.
-- Blob store đang unhealthy.
-- Backup gần nhất chưa xác minh được.
-- Có migration, upgrade, restore hoặc repair khác đang chạy.
-- Không có on-call/owner cho change.
+Defer maintenance when:
+- Nexus is experiencing an active incident or degradation.
+- CI backlogs are abnormally high.
+- Critical upstreams are failing.
+- Disk space is too close to capacity or I/O latency is already elevated.
+- Database connection pools are near saturation.
+- A blob store is unhealthy.
+- The most recent backup has not been verified.
+- Another migration, upgrade, restore, or repair is running.
+- No on-call/owner is assigned for the change.
 
-### 9.3. Điều kiện tạm dừng hoặc rollback
+### 9.3. Pause or Rollback Criteria
 
-Trong quá trình chạy, đánh giá:
-- p95/p99 vượt SLO trong nhiều cửa sổ liên tiếp.
-- 5xx/timeout tăng vượt error budget.
-- Disk latency/queue tăng đến mức request bị ảnh hưởng.
-- Heap/GC hoặc thread saturation.
-- Database lock/wait kéo dài.
+During execution, evaluate:
+- p95/p99 breaching SLO across multiple consecutive windows.
+- 5xx/timeouts exceeding error budgets.
+- Disk latency/queues rising enough to impact requests.
+- Heap/GC or thread saturation.
+- Prolonged database locks/waits.
 - Object storage throttling.
-- Task log có lỗi lặp hoặc tiến độ không thay đổi.
+- Task logs showing repeated errors or stalled progress.
 
-Không đặt ngưỡng số tùy tiện. Dùng SLO, baseline và capacity plan của instance. Với task không thể cancel an toàn hoặc cancel gây index partial, cần tham khảo semantics của task trước khi quyết định dừng.
+Do not invent arbitrary numeric thresholds. Use your instance's SLOs, baselines, and capacity plan. For tasks that cannot cancel cleanly or where cancellation leaves partial indexes, consult task semantics before stopping.
 
-## 10. Lập lịch mẫu
+## 10. Sample Schedules
 
-### 10.1. Mô hình theo workload
+### 10.1. Workload-Based Model
 
-| Nhóm workload | Cửa sổ gợi ý | Lý do |
+| Workload Group | Suggested Window | Rationale |
 | --- | --- | --- |
-| Cleanup policy | Cửa sổ tải thấp, theo retention | Giảm metadata load khi ít build |
-| Compact blob store | Sau cleanup và khi blob đủ tuổi | Hạn chế I/O cạnh tranh |
-| Backup DB/blob store | Maintenance window riêng, phối hợp gần nhau | Bảo đảm nhất quán và giảm contention |
-| Search/browse repair | Khi có triệu chứng, window riêng | Repair task có thể kéo dài |
-| Recalculate storage metrics | Khi phát hiện số liệu sai | Slow-running |
-| Reconcile component DB | Recovery window có approval | Chỉ dùng khi DB/blob metadata lệch |
-| Docker garbage collection | Sau cleanup policy, ít Docker pulls | Tránh contention ở registry |
+| Cleanup policy | Low-load window, per retention | Reduces metadata load when builds are light |
+| Compact blob store | After cleanup and once blobs age sufficiently | Limits I/O contention |
+| DB/blob store backup | Dedicated maintenance window, closely coordinated | Ensures consistency and reduces contention |
+| Search/browse repair | On symptom, dedicated window | Repair tasks can run long |
+| Recalculate storage metrics | When inaccurate metrics detected | Slow-running |
+| Reconcile component DB | Approved recovery window | Only when DB/blob metadata diverge |
+| Docker garbage collection | After cleanup policy, low Docker pulls | Avoids registry contention |
 
-### 10.2. Lịch tuần minh họa
+### 10.2. Illustrative Weekly Schedule
 
-Giả sử tải thấp vào khoảng 01:00–05:00 UTC và release freeze từ thứ Năm:
-- Hằng ngày: thu metrics/logs; task cleanup nhẹ nếu policy và growth yêu cầu.
-- Một hoặc hai window trong tuần: compact blob store theo backend và age criteria.
-- Cuối tuần: backup theo RPO/RTO, đồng bộ DB/blob store.
-- Khi có sự cố: repair task được change riêng, không thêm vào lịch thường kỳ.
-- Trước release peak: freeze maintenance nặng và xác minh storage capacity.
+Assuming low traffic around 01:00–05:00 UTC and a release freeze starting Thursday:
+- Daily: collect metrics/logs; light cleanup tasks if retention policies and growth require.
+- One or two windows per week: compact blob stores per backend and age criteria.
+- Weekends: backups per RPO/RTO, synchronizing DB/blob store.
+- On incident: repair tasks under separate change records, never in routine schedules.
+- Before release peaks: freeze heavy maintenance and verify storage capacity.
 
-Các mốc chỉ là ví dụ. Chọn thời gian theo telemetry thật, timezone của toàn bộ consumer và thời hạn retention.
+These times are illustrative only. Pick times using actual telemetry, all consumer timezones, and retention periods.
 
-### 10.3. Tránh backup và compaction chồng nhau
+### 10.3. Avoiding Backup and Compaction Overlap
 
-Backup đọc blob store trong khi compaction có thể xóa blob đủ điều kiện. Nếu backup và compaction chạy đồng thời, kết quả phụ thuộc kiến trúc backup, snapshot consistency và backend.
+Backups read the blob store while compaction can delete eligible blobs. If backup and compaction run concurrently, outcomes depend on backup architecture, snapshot consistency, and backend.
 
-Lập lịch tuần tự để:
-1. Chốt trạng thái cleanup/retention.
-2. Hoàn tất backup theo chiến lược nhất quán.
-3. Thực hiện compaction theo policy và backup window đã thiết kế.
-4. Kiểm tra restore assumptions.
+Schedule sequentially so that:
+1. Cleanup/retention state is settled.
+2. Backups complete per a consistent strategy.
+3. Compaction runs according to designed policies and backup windows.
+4. Restore assumptions are validated.
 
-Nếu kiến trúc backup dùng snapshot phối hợp/quiesce được hỗ trợ, tài liệu hóa rõ và test trước.
+If your backup architecture uses supported coordinated snapshots/quiescing, document it clearly and test beforehand.
 
-## 11. Sizing và kiến trúc hỗ trợ hiệu năng
+## 11. Sizing and Architecture Supporting Performance
 
-### 11.1. Storage latency quan trọng
+### 11.1. Storage Latency Matters
 
-Sonatype khuyến nghị dùng storage nhanh, hiệu năng cao cho sonatype-work directory; blob stores có thể nằm trên network hoặc object storage chậm hơn tùy workload. Vị trí blob store nên có latency thấp nhất có thể cho nhu cầu của instance.
+Sonatype recommends fast, high-performance storage for the `sonatype-work` directory; blob stores may reside on slower network or object storage depending on workload. Blob store placement should offer the lowest practical latency for instance needs.
 
-Đừng coi dung lượng trống là chỉ số storage duy nhất. Một volume đủ dung lượng nhưng latency cao có thể làm cleanup/index/upload chậm.
+Do not treat free capacity as the sole storage metric. A volume with ample free space yet high latency can slow down cleanup/indexing/uploads.
 
-Nguồn: [Infrastructure-based Best Practices](https://help.sonatype.com/en/infrastructure-based-best-practices.html), [Storage Guide](https://help.sonatype.com/en/storage-guide.html).
+Sources: [Infrastructure-based Best Practices](https://help.sonatype.com/en/infrastructure-based-best-practices.html), [Storage Guide](https://help.sonatype.com/en/storage-guide.html).
 
-### 11.2. Không tạo quá nhiều blob store tùy tiện
+### 11.2. Do Not Create Excessive Blob Stores Arbitrarily
 
-Storage Guide lưu ý số lượng blob store lớn ảnh hưởng hiệu năng vì query, cleanup và indexing tasks có phạm vi theo blob store. Thiết kế blob store cần cân bằng:
-- Separation theo retention/security.
+The Storage Guide notes that a large number of blob stores impacts performance because queries, cleanup, and indexing tasks are scoped per blob store. Blob store design should balance:
+- Separation by retention/security.
 - Backend performance/cost.
-- Số lượng repository.
+- Repository counts.
 - Task scheduling.
 - Backup/restore complexity.
-- Growth và quota.
+- Growth and quotas.
 
-Không tạo blob store mới cho từng repository nhỏ nếu không có lý do vận hành rõ.
+Do not create a new blob store for every small repository without a clear operational reason.
 
-### 11.3. Scale read traffic bằng proxy nodes
+### 11.3. Scaling Read Traffic with Proxy Nodes
 
-Nếu read load lớn, kiến trúc proxy nodes có thể offload read requests khỏi primary. Load balancer phân phối traffic tới proxy nodes; repository structure tương ứng cần được duy trì.
+If read load is heavy, a proxy-node architecture can offload read requests from the primary. A load balancer distributes traffic to proxy nodes; corresponding repository structures must be maintained.
 
-Proxy node mới có cache trống nên cache miss tăng trong giai đoạn warm-up. Việc thêm node không tự động làm latency giảm ngay. Có phương án clone proxy node đã warm qua backup/restore hoặc VM/storage snapshot, nhưng cloud blob store cần bucket riêng và cấu hình override phù hợp để hai instance không cùng dùng một bucket ngoài thiết kế.
+New proxy nodes start with empty caches, raising cache misses during warm-up. Adding a node does not immediately drop latency. Warm proxy nodes can be cloned via backup/restore or VM/storage snapshots, though cloud blob stores require separate buckets and appropriate override settings so two instances do not unintentionally share one bucket outside design specs.
 
-Nguồn: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
+Source: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
 
-### 11.4. Tách workload theo vai trò
+### 11.4. Separating Workloads by Role
 
-Tùy kiến trúc, cân nhắc:
-- Primary xử lý hosted writes/administration.
-- Proxy nodes nhận read-heavy traffic.
-- Reverse proxy/load balancer xử lý TLS termination và phân phối request.
-- Blob store đặt ở backend có latency phù hợp.
-- Prometheus/log platform thu thập metrics ngoài giờ maintenance.
+Depending on architecture, consider:
+- Primary handling hosted writes/administration.
+- Proxy nodes serving read-heavy traffic.
+- Reverse proxy/load balancer handling TLS termination and request routing.
+- Blob stores on backends with suitable latency.
+- Prometheus/log platforms collecting metrics outside maintenance bottlenecks.
 
-Không áp dụng kiến trúc phân tán nếu chưa có backup/restore, repository consistency và failover design đã được kiểm chứng.
+Do not adopt distributed architectures without verified backup/restore, repository consistency, and failover designs.
 
-## 12. Troubleshooting khi maintenance ảnh hưởng hiệu năng
+## 12. Troubleshooting When Maintenance Impacts Performance
 
-| Triệu chứng | Khả năng | Cách xác minh và xử lý |
+| Symptom | Likely Cause | Verification and Remediation |
 | --- | --- | --- |
-| Build chậm đúng giờ cleanup | Cleanup tạo database/metadata load | Đối chiếu task start, repository latency và DB metrics |
-| Download chậm trong compaction | Blob store I/O contention | Kiểm tra disk/object latency, giảm concurrent task |
-| Search chậm sau khi cancel rebuild | Index có thể chỉ rebuild một phần | Kiểm tra search/browse và lên kế hoạch rebuild hoàn chỉnh |
-| Backup H2 làm upload tạm dừng | Database writes tạm suspend | Chuyển task sang off-hours, kiểm tra H2 task log |
-| Compact task kéo dài | Blob store lớn hoặc backend throttle | Kiểm tra task log, IOPS, object storage API |
-| Search index rebuild chạy mãi | Dataset lớn hoặc storage/CPU chậm | Kiểm tra progress/log, không tạo thêm rebuild cùng repository |
-| Component database mất metadata | Inconsistent restore hoặc data issue | Dùng recovery runbook; không schedule reconcile thường kỳ |
-| Storage size metric sai | Blob store metrics stale/inaccurate | Cân nhắc recalculate task có kiểm soát |
-| Docker GC không bắt đầu | Task khác đang chạy trên repository | Xác minh chỉ một GC task/repository |
-| Hai compact task gây queue | Version/backend không hỗ trợ concurrency đó | Giảm concurrency, xem release notes |
-| Nexus vẫn chậm sau task success | Disk queue, GC hoặc request backlog chưa hồi phục | Theo dõi metric sau task; không kết luận chỉ từ task state |
-| Disk usage không giảm | Soft delete chưa compact hoặc backend retention | Kiểm tra cleanup state, Blobs Older Than, storage provider |
-| Proxy auto-block trong maintenance | Upstream/network hoặc worker contention | Phân biệt remote failure với Nexus resource pressure |
-| Task bị cancel để giảm tải nhưng lỗi phụ | Task không hỗ trợ cancel sạch; index partial | Đọc task semantics và chạy repair theo hướng dẫn |
+| Builds slow down right at cleanup hour | Cleanup generating database/metadata load | Correlate task start, repository latency, and DB metrics |
+| Downloads slow during compaction | Blob store I/O contention | Check disk/object latency, reduce concurrent tasks |
+| Search slow after canceling rebuild | Index may be only partially rebuilt | Check search/browse and plan a complete rebuild |
+| H2 backup pauses uploads | Database writes temporarily suspended | Move task to off-hours, inspect H2 task log |
+| Compaction runs very long | Large blob store or backend throttling | Check task logs, IOPS, object storage APIs |
+| Search index rebuild runs endlessly | Large dataset or slow storage/CPU | Check progress/logs; do not start another rebuild on the same repo |
+| Component database missing metadata | Inconsistent restore or data issue | Use recovery runbook; do not schedule routine reconcile |
+| Storage size metrics inaccurate | Stale/inaccurate blob store metrics | Consider controlled recalculate task |
+| Docker GC fails to start | Another task already running on repository | Confirm only one GC task/repository |
+| Two compact tasks cause queuing | Version/backend lacks concurrency support | Reduce concurrency, check release notes |
+| Nexus remains slow after task Success | Disk queues, GC, or request backlog not yet drained | Monitor post-task metrics; do not conclude from task state alone |
+| Disk usage does not drop | Soft deletes not yet compacted or backend retention | Check cleanup state, Blobs Older Than, storage provider |
+| Proxy auto-blocks during maintenance | Upstream/network or worker contention | Separate remote failures from Nexus resource pressure |
+| Task canceled to relieve load causes side effects | Task lacks clean cancel; partial index | Read task semantics and run guided repair |
 
-### 12.1. Runbook xử lý task gây degradation
+### 12.1. Runbook for Tasks Causing Degradation
 
-1. Xác định task ID, type, repository/blob store scope, start time và owner.
-2. So sánh latency/throughput trước và sau thời điểm task bắt đầu.
-3. Kiểm tra CPU, heap/GC, database, disk và object storage.
-4. Kiểm tra request.log, nexus.log và task log.
-5. Xác định task có thể cancel an toàn không theo tài liệu task.
-6. Nếu task không cần thiết và có thể hoãn, dừng/hoãn theo change procedure.
-7. Không bắt đầu thêm repair/compact task để “chữa” task đang chậm.
-8. Xác minh Nexus SLO và CI queue hồi phục.
-9. Ghi incident timeline, task state và dữ liệu bị ảnh hưởng.
-10. Điều chỉnh maintenance calendar/concurrency sau postmortem.
+1. Identify task ID, type, repository/blob store scope, start time, and owner.
+2. Compare latency/throughput before and after the task started.
+3. Inspect CPU, heap/GC, database, disk, and object storage.
+4. Check `request.log`, `nexus.log`, and task logs.
+5. Determine whether the task can be safely canceled per task documentation.
+6. If unnecessary and deferrable, stop/defer per change procedure.
+7. Do not launch extra repair/compact tasks to "fix" a slow-running task.
+8. Verify Nexus SLOs and CI queues recover.
+9. Record incident timeline, task state, and affected data.
+10. Revise the maintenance calendar/concurrency after postmortem.
 
-### 12.2. Sau task bị lỗi hoặc cancel
+### 12.2. After a Failed or Canceled Task
 
-- Search index rebuild bị cancel có thể để index partial; xác minh search behavior.
-- Backup lỗi phải được đánh dấu unusable cho đến khi xác minh file và thử restore.
-- Compaction lỗi cần xem task log và blob store health trước khi chạy lại.
-- Repair/reconcile không chạy lại mù quáng; lưu output và yêu cầu support nếu dữ liệu không nhất quán.
-- Nếu database/blob store có dấu hiệu lệch, ngừng các maintenance task khác cho đến khi có kế hoạch recovery.
+- Canceled search index rebuilds may leave partial indexes; verify search behavior.
+- Failed backups must be marked unusable until files are verified and restores tested.
+- Failed compactions require checking task logs and blob store health before retrying.
+- Do not blindly re-run repair/reconcile tasks; save outputs and request support if data is inconsistent.
+- If database/blob store show signs of divergence, pause other maintenance tasks until a recovery plan exists.
 
-## 13. Bài thực hành: xây maintenance calendar và chạy rehearsal
+## 13. Hands-On Lab: Building a Maintenance Calendar and Running a Rehearsal
 
-### 13.1. Bối cảnh lab
+### 13.1. Lab Context
 
-Một Nexus lab có:
+A Nexus lab with:
 - Maven hosted/proxy/group.
 - npm proxy.
 - Docker hosted/proxy.
-- Hai blob store với backend khác nhau.
-- Prometheus/Grafana và access tới task logs.
-- Database phù hợp với deployment.
+- Two blob stores on different backends.
+- Prometheus/Grafana and access to task logs.
+- Database matching the deployment.
 
-Có lịch build giả lập và một maintenance window thấp điểm.
+Includes simulated build schedules and an off-peak maintenance window.
 
-### 13.2. Phần A — Xây baseline
+### 13.2. Part A — Build a Baseline
 
-1. Thu thập request rate và p95/p99 latency qua một chu kỳ workload.
-2. Ghi CPU, memory, GC, database latency/connections.
-3. Ghi disk latency/IOPS và blob store size.
-4. Ghi CI queue và upstream traffic.
-5. Xác định các khoảng cao điểm/thấp điểm.
-6. Đặt SLO và ngưỡng hoãn maintenance.
+1. Collect request rates and p95/p99 latency across one workload cycle.
+2. Record CPU, memory, GC, and database latency/connections.
+3. Record disk latency/IOPS and blob store sizes.
+4. Record CI queues and upstream traffic.
+5. Identify peak and off-peak intervals.
+6. Set SLOs and maintenance deferral thresholds.
 
-### 13.3. Phần B — Phân loại task
+### 13.3. Part B — Classify Tasks
 
-Lập inventory task:
+Build a task inventory:
 - Cleanup policy.
 - Cleanup unused asset blobs.
 - Compact blob store.
@@ -574,49 +574,49 @@ Lập inventory task:
 - Reconcile component DB.
 - Docker garbage collection.
 
-Gán mỗi task vào routine, conditional repair hoặc recovery-only. Ghi impact, owner, scope, dependency và concurrency rule.
+Assign each task to routine, conditional repair, or recovery-only. Document impact, owner, scope, dependencies, and concurrency rules.
 
-### 13.4. Phần C — Rehearsal cleanup/compact
+### 13.4. Part C — Cleanup/Compact Rehearsal
 
-1. Tạo artifact lab đủ tuổi và policy match.
-2. Preview trước khi cleanup.
-3. Chạy cleanup trong window giả lập thấp điểm.
-4. Xác minh soft-delete.
-5. Đợi Blobs Older Than nếu cấu hình.
-6. Chạy compact blob store phù hợp.
-7. Theo dõi disk I/O, task duration và consumer latency.
-8. So dung lượng trước/sau.
+1. Create lab artifacts meeting age and policy match criteria.
+2. Preview before running cleanup.
+3. Run cleanup in a simulated off-peak window.
+4. Verify soft-deletes.
+5. Wait for "Blobs Older Than" if configured.
+6. Run the appropriate compact blob store task.
+7. Monitor disk I/O, task duration, and consumer latency.
+8. Compare capacity before/after.
 
-### 13.5. Phần D — Backup window
+### 13.5. Part D — Backup Window
 
-1. Xác định database type.
-2. Với H2, đọc tác động write suspension và chọn window riêng.
-3. Phối hợp database backup và blob store backup gần cùng thời điểm theo backup plan.
-4. Không chồng compaction trong rehearsal ban đầu.
-5. Kiểm tra backup artifact và metadata.
-6. Restore vào environment cô lập.
-7. Download component và verify checksum.
+1. Identify the database type.
+2. For H2, review write-suspension impact and pick a dedicated window.
+3. Coordinate database backup and blob store backup close in time per the backup plan.
+4. Do not overlap compaction during initial rehearsals.
+5. Inspect backup artifacts and metadata.
+6. Restore into an isolated environment.
+7. Download components and verify checksums.
 
-### 13.6. Phần E — Repair task tabletop
+### 13.6. Part E — Repair Task Tabletop
 
-Không cần cố ý làm hỏng index/database production. Trong lab hoặc tabletop:
-- Phân tích khi nào rebuild search index được phép.
-- Mô phỏng task bị cancel và kế hoạch xác minh partial index.
-- Xác định điều kiện duy nhất cho phép reconcile component database.
-- Viết change approval và backup requirement cho repair.
-- Chỉ ra task nào tuyệt đối không đưa vào daily cron.
+Do not intentionally corrupt production indexes/databases. In a lab or tabletop:
+- Analyze when rebuilding the search index is permitted.
+- Simulate task cancellation and plan partial-index verification.
+- Define the sole condition allowing component database reconciliation.
+- Document change approval and backup requirements for repairs.
+- Call out which tasks must never be put into daily crons.
 
-### 13.7. Phần F — Đánh giá concurrency
+### 13.7. Part F — Evaluate Concurrency
 
-1. Xem Nexus version và release notes.
-2. Kiểm tra compact concurrency theo blob store.
-3. Xác nhận chỉ một Docker GC task/repository.
-4. Đo một task nặng riêng lẻ.
-5. Chỉ thử concurrency ở staging/lab.
-6. So latency, I/O, DB và task duration.
-7. Chọn mức đồng thời có SLO còn đảm bảo.
+1. Check Nexus version and release notes.
+2. Check compaction concurrency per blob store.
+3. Confirm only one Docker GC task/repository.
+4. Measure one heavy task in isolation.
+5. Test concurrency only in staging/lab.
+6. Compare latency, I/O, DB, and task duration.
+7. Pick a concurrency level where SLOs remain met.
 
-### 13.8. Phiếu bằng chứng
+### 13.8. Evidence Sheet
 
 ~~~text
 Nexus version/edition/deployment:
@@ -648,42 +648,42 @@ Owner/on-call:
 Reviewer:
 ~~~
 
-### 13.9. Checklist nghiệm thu
+### 13.9. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Baseline tải | Có request, latency, CPU, DB, disk và CI queue |
-| Maintenance window | Dựa dữ liệu và timezone consumer |
-| Task classification | Routine/repair/recovery-only rõ ràng |
-| Cleanup/compact | Có thứ tự và blob store scope |
-| Concurrency | Có version-specific evidence |
-| Backup | Database/blob store coordinated |
-| H2 | Write suspension được đưa vào lịch nếu dùng H2 |
-| Search repair | Không chạy định kỳ khi không cần |
-| Reconcile | Chỉ dùng trong recovery |
-| Docker GC | Một task/repository tại một thời điểm |
-| SLO guardrail | Có điều kiện hoãn/dừng |
-| Observability | Có task log, metrics và dashboard |
-| Restore test | Có evidence tải artifact và checksum |
-| Runbook | Có owner, stop/abort và escalation |
-| Calendar | Có lịch, dependency và change blackout |
+| Load baseline | Includes requests, latency, CPU, DB, disk, and CI queue |
+| Maintenance window | Backed by data and consumer timezones |
+| Task classification | Clear routine/repair/recovery-only separation |
+| Cleanup/compact | Ordered with explicit blob store scope |
+| Concurrency | Version-specific evidence documented |
+| Backup | Coordinated database/blob store timing |
+| H2 | Write suspension accounted for if using H2 |
+| Search repair | Not scheduled routinely when unnecessary |
+| Reconcile | Used strictly for recovery |
+| Docker GC | One task/repository at a time |
+| SLO guardrails | Deferral/stop criteria defined |
+| Observability | Task logs, metrics, and dashboards present |
+| Restore test | Evidence of artifact downloads and checksums |
+| Runbook | Includes owner, stop/abort, and escalation |
+| Calendar | Includes schedule, dependencies, and change blackouts |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao maintenance task có thể làm dependency resolution chậm?
-2. Những tài nguyên nào thường tranh chấp khi compact blob store?
-3. Cleanup Policy và Compact blob store khác nhau thế nào về tác động?
-4. Vì sao phải xác định đúng blob store trước khi tạo compact task?
-5. Rebuild search index có nên chạy hằng đêm không? Vì sao?
-6. Nếu rebuild search bị cancel, trạng thái index có thể ra sao?
-7. Reconcile component database from blob store được dùng trong trường hợp nào?
-8. Vì sao không schedule reconcile như routine maintenance?
-9. H2 backup task có thể ảnh hưởng database writes thế nào?
-10. Database và blob store backup cần phối hợp thời điểm ra sao?
-11. Vì sao hai compact task đồng thời có thể phụ thuộc Nexus version?
-12. Docker garbage collection có giới hạn concurrency nào theo repository?
-13. Vì sao proxy node mới làm cache miss tăng tạm thời?
-14. Dữ liệu nào cần dùng để chọn maintenance window?
-15. Những điều kiện nào khiến on-call nên hoãn hoặc tạm dừng maintenance?
+1. Why can maintenance tasks slow down dependency resolution?
+2. Which resources commonly face contention during blob store compaction?
+3. How do Cleanup Policy and Compact Blob Store differ in impact?
+4. Why must the exact blob store be identified before creating a compact task?
+5. Should search index rebuilds run nightly? Why or why not?
+6. If a search rebuild is canceled, what state might the index be in?
+7. In what situation is `Reconcile component database from blob store` used?
+8. Why shouldn't reconcile be scheduled as routine maintenance?
+9. How can the H2 backup task affect database writes?
+10. How should database and blob store backups be timed together?
+11. Why can running two concurrent compact tasks depend on Nexus version?
+12. What per-repository concurrency limit applies to Docker garbage collection?
+13. Why does a new proxy node cause a temporary spike in cache misses?
+14. What data is needed to choose a maintenance window?
+15. Under what conditions should on-call defer or pause maintenance?
 
-**Tiêu chí hoàn thành:** người học phân loại đúng routine/repair/recovery tasks, lập maintenance window dựa trên telemetry và SLO, xếp lịch cleanup–compact–backup theo dependency, tôn trọng concurrency theo version/backend, tránh chạy repair task định kỳ, và chứng minh hệ thống vẫn phục vụ trong maintenance rehearsal bằng metrics, logs, task output cùng restore evidence.
+**Completion criteria:** Learners correctly classify routine/repair/recovery tasks, establish maintenance windows using telemetry and SLOs, sequence cleanup–compaction–backup by dependencies, respect version/backend concurrency rules, avoid scheduling repair tasks routinely, and prove the system remains healthy during a maintenance rehearsal using metrics, logs, task outputs, and restore evidence.

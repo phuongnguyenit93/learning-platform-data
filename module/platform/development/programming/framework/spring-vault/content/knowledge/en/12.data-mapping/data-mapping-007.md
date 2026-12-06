@@ -1,59 +1,59 @@
-# Versioned và việc giữ metadata tách khỏi giá trị
+# Versioned and Keeping Metadata Separate from Values
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Với HashiCorp Vault KV v2, mỗi lần ghi secret có thể tạo một **phiên bản lưu trữ** mới. Ứng dụng Java dùng **Spring Vault** không chỉ cần lấy được các trường nghiệp vụ như `api_key` hoặc `jdbc_url`; đôi khi nó còn cần biết dữ liệu thuộc phiên bản nào, được tạo khi nào, có bị đánh dấu xóa hay không, hoặc cần bảo vệ thao tác cập nhật trước các bản ghi cạnh tranh.
+With HashiCorp Vault KV v2, every secret write can create a new **storage version**. A Java application using **Spring Vault** needs more than just business fields such as `api_key` or `jdbc_url`; sometimes it also needs to know which version the data belongs to, when it was created, whether it was marked deleted, or how to guard an update against concurrent writers.
 
-Spring Vault cung cấp kiểu `Versioned<T>` và API `VaultVersionedKeyValueOperations` để mô hình hóa trường hợp này. Mấu chốt là **giữ phần giá trị `T` tách khỏi version và metadata**: credential của ứng dụng không phải metadata của Vault, còn số phiên bản lưu trữ không phải thuộc tính nghiệp vụ của một credential.
+Spring Vault provides the `Versioned<T>` type and the `VaultVersionedKeyValueOperations` API to model this case. The key principle is **keeping the value `T` separate from version and metadata**: an application credential is not Vault metadata, and a storage version number is not a business property of a credential.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt KV v1 và KV v2 về phiên bản, đồng thời nhận biết những lớp `data`/`metadata` trong JSON của KV v2.
-2. Giải thích vai trò của `Versioned<T>`, `VaultVersionedKeyValueOperations` và sự khác nhau với `VaultResponse`/`VaultResponseSupport<T>`.
-3. Đọc secret KV v2 theo kiểu có phiên bản, lấy riêng giá trị nghiệp vụ, phiên bản và metadata khi cần.
-4. Xác định ranh giới DTO: các trường cần để chạy ứng dụng thuộc giá trị `T`, thông tin version thuộc lớp quản lý trạng thái/nguồn dữ liệu.
-5. Phân biệt **KV storage version**, **schema version**, **thời điểm tạo dữ liệu** và **thời hạn lease/token**.
-6. Hiểu cách version hỗ trợ kiểm tra cạnh tranh ghi (*compare-and-set*, CAS), kiểm thử, giám sát và chẩn đoán lỗi mà không lộ secrets.
+1. Distinguish KV v1 and KV v2 regarding versioning, and recognize the `data`/`metadata` layers in KV v2 JSON.
+2. Explain the role of `Versioned<T>`, `VaultVersionedKeyValueOperations`, and how they differ from `VaultResponse`/`VaultResponseSupport<T>`.
+3. Read KV v2 secrets in a versioned manner, retrieving business values, versions, and metadata separately when needed.
+4. Define DTO boundaries: fields required to run the application belong to `T`, while version details belong to the state/source management layer.
+5. Distinguish **KV storage version**, **schema version**, **data creation time**, and **lease/token lifetime**.
+6. Understand how versions support concurrent write checks (*compare-and-set*, CAS), testing, monitoring, and error diagnostics without leaking secrets.
 
-> **Bối cảnh:** Bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**. Module hướng đến ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate`/`VaultOperations`, xác thực theo workload và giới hạn quyền bằng Vault policy, đồng thời thực hành KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Ví dụ ở đây giả định kết nối, workload authentication và quyền đọc KV đã được thiết lập; nội dung tập trung vào cách ánh xạ dữ liệu và metadata phiên bản.
+> **Context:** This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module. The module covers Java applications accessing HashiCorp Vault through `VaultTemplate`/`VaultOperations`, workload authentication, and policy scoping, as well as KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. Examples here assume connectivity, workload authentication, and KV read permissions are already configured; the focus is on mapping data and version metadata.
 
-## 1. Vì sao cần quan tâm đến phiên bản khi đọc secrets?
+## 1. Why Care About Versions When Reading Secrets?
 
-Giả sử một ứng dụng thanh toán lưu tại KV v2 mount `secret`, path logic `payments/gateway`:
+Suppose a payment application stores at KV v2 mount `secret`, logical path `payments/gateway`:
 
 ```json
 {
-  "api_key": "<gia-tri-bi-mat>",
+  "api_key": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "timeout_seconds": 15
 }
 ```
 
-Ban đầu, secret ở **storage version 6**. Sau khi hệ thống xoay vòng `api_key`, Vault ghi một giá trị mới tại **storage version 7**, trong khi cấu trúc JSON không thay đổi. Một worker khác có thể vẫn giữ cấu hình ở version 6 trong bộ nhớ. Khi điều tra sự cố, việc biết một bản cấu hình đã được đọc từ version nào có thể giúp xác định worker đã nạp secret mới hay chưa.
+Initially, the secret is at **storage version 6**. After the system rotates `api_key`, Vault writes a new value at **storage version 7** while the JSON structure stays identical. Another worker may still hold the version 6 configuration in memory. When investigating an incident, knowing which version a configuration instance came from helps determine whether a worker has loaded the new secret.
 
-Trong một trường hợp khác, một công cụ tự động và một người vận hành cùng định sửa secret. Nếu cả hai đọc version 7 rồi ghi dựa trên dữ liệu cũ, một bản ghi có thể làm mất thay đổi của bên kia. KV v2 cung cấp cơ chế kiểm tra điều kiện theo phiên bản (*check-and-set*) để giảm rủi ro ghi đè do cạnh tranh.
+In another scenario, an automated tool and an operator attempt to edit the secret simultaneously. If both read version 7 and write based on stale data, one write can overwrite the other's changes. KV v2 provides version-based conditional writes (*check-and-set*) to reduce lost-update risks.
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-- **Giá trị là gì?** Dữ liệu nghiệp vụ mà application client cần sử dụng: `api_key`, `endpoint`, `timeout_seconds`.
-- **Giá trị đó thuộc trạng thái lưu trữ nào?** Phiên bản KV, dấu thời gian và trạng thái phiên bản. Thông tin này phục vụ kiểm soát đọc/ghi, quan sát và vòng đời.
+- **What is the value?** The business data an application client needs: `api_key`, `endpoint`, `timeout_seconds`.
+- **What storage state does that value belong to?** The KV version, timestamps, and version status. This information serves read/write control, observability, and lifecycle management.
 
-Không nên làm cho mọi service phụ thuộc vào cấu trúc metadata chỉ để lấy một endpoint hoặc khóa API.
+Do not force every service to depend on metadata structures just to obtain an endpoint or API key.
 
-### 1.1. Luồng dữ liệu hợp lý
+### 1.1. Sound Data Flow
 
 ```text
 Vault KV v2
    │
-   ├── Giá trị secret (object JSON)
+   ├── Secret value (JSON object)
    │       ├── api_key
    │       ├── endpoint
    │       └── timeout_seconds
    │
-   └── Thông tin phiên bản lưu trữ
+   └── Storage version info
            ├── version
            ├── created_time
-           ├── deletion_time (nếu có)
+           ├── deletion_time (if any)
            └── destroyed
                  │
                  ▼
@@ -61,48 +61,48 @@ Vault KV v2
                  ├── data: T
                  │    └── GatewaySecretDto
                  └── version/metadata
-                      └── lớp tích hợp và quản lý cấu hình
+                      └── integration and config management layer
 ```
 
-Đây là mô hình khái niệm, không phải cam kết mọi bản phát hành Spring Vault đều biểu diễn tất cả trường metadata theo cùng một tập accessor. Hãy kiểm tra API đúng phiên bản thư viện đang sử dụng khi cần trường chuyên biệt.
+This is a conceptual model, not a promise that every Spring Vault release exposes all metadata fields through the same set of accessors. Check the API reference for your exact library version when specialized fields are needed.
 
-## 2. KV v1 và KV v2 khác nhau ở khả năng lưu phiên bản
+## 2. How KV v1 and KV v2 Differ on Versioning
 
-| Khía cạnh | KV v1 | KV v2 |
+| Aspect | KV v1 | KV v2 |
 |---|---|---|
-| Lưu nhiều phiên bản mỗi secret | Không cung cấp lịch sử phiên bản ở mức engine như KV v2 | Có lịch sử các phiên bản theo cấu hình |
-| Đường dẫn HTTP để đọc | Ví dụ `legacy-kv/payments/gateway` | Ví dụ `secret/data/payments/gateway` |
-| Phần dữ liệu phản hồi | `data` chứa trực tiếp các field nghiệp vụ | `data` của phản hồi chứa `data` nghiệp vụ và `metadata` của phiên bản |
-| Đọc phiên bản cụ thể | Không theo mô hình KV v2 | Có khi phiên bản còn khả dụng và có quyền đọc |
-| Chống ghi cạnh tranh theo version (CAS) | Không có semantics CAS theo version KV v2 | Có cơ chế CAS do engine hỗ trợ |
-| Xóa mềm, hủy phiên bản | Không theo mô hình lưu nhiều phiên bản KV v2 | Có trạng thái xóa/hủy theo phiên bản và chính sách retention |
+| Stores multiple versions per secret | Does not provide engine-level version history like KV v2 | Maintains configurable version history |
+| HTTP path for reading | e.g., `legacy-kv/payments/gateway` | e.g., `secret/data/payments/gateway` |
+| Response data payload | `data` directly contains business fields | Response `data` contains business `data` and version `metadata` |
+| Reading a specific version | Not supported under the KV v2 model | Supported when the version remains available and policy permits reads |
+| Concurrent write protection via version (CAS) | No KV v2 version-based CAS semantics | Engine-supported CAS mechanism |
+| Soft delete, version destroy | Not part of the KV v2 multi-version model | Per-version deletion/destruction state and retention policies |
 
-Trong Spring Vault, API `VaultKeyValueOperations` giúp ẩn khác biệt đường dẫn KV v1/KV v2 khi chỉ cần đọc/ghi dữ liệu logic. Khi ứng dụng cần thao tác có ý thức về **phiên bản KV v2**, sử dụng `VaultVersionedKeyValueOperations`.
+In Spring Vault, `VaultKeyValueOperations` hides KV v1/KV v2 path differences when you only need logical data reads and writes. When your application needs to operate with awareness of **KV v2 versions**, use `VaultVersionedKeyValueOperations`.
 
-### 2.1. Đường dẫn logic khác đường dẫn HTTP
+### 2.1. Logical Paths Differ from HTTP Paths
 
-Giả sử mount KV v2 là `secret`:
+Suppose the KV v2 mount is `secret`:
 
 ```text
-Path logic trong API Spring Vault:     payments/gateway
-Path HTTP để đọc dữ liệu KV v2:        secret/data/payments/gateway
-Path HTTP để đọc metadata KV v2:       secret/metadata/payments/gateway
+Logical path in Spring Vault API:     payments/gateway
+HTTP path to read KV v2 data:         secret/data/payments/gateway
+HTTP path to read KV v2 metadata:     secret/metadata/payments/gateway
 ```
 
-Không truyền `"data/payments/gateway"` vào phương thức mức cao đã nhận mount `secret`: đoạn `data/` thuộc cấu trúc API HTTP của engine KV v2, không thuộc tên secret logic.
+Do not pass `"data/payments/gateway"` to high-level methods that already accept the `secret` mount: the `data/` segment belongs to KV v2's HTTP API structure, not the logical secret name.
 
-Vault policy cho KV v2 thường được thiết kế theo **đường dẫn HTTP** có `data/` hoặc `metadata/` tùy hành động; việc Java gọi path logic không làm thay đổi policy đã cấp.
+Vault policies for KV v2 are typically written against **HTTP paths** containing `data/` or `metadata/` depending on the action; calling logical paths from Java does not alter granted policies.
 
-## 3. Quan sát phản hồi KV v2 trực tiếp
+## 3. Inspecting a Raw KV v2 Response Directly
 
-Phản hồi HTTP rút gọn từ endpoint dữ liệu KV v2 có thể như sau:
+An abbreviated HTTP response from a KV v2 data endpoint looks like this:
 
 ```json
 {
   "request_id": "request-example",
   "data": {
     "data": {
-      "api_key": "<gia-tri-bi-mat>",
+      "api_key": "<secret-value>",
       "endpoint": "https://payments.internal.example",
       "timeout_seconds": 15
     },
@@ -116,20 +116,20 @@ Phản hồi HTTP rút gọn từ endpoint dữ liệu KV v2 có thể như sau:
 }
 ```
 
-Từ JSON này, có **ba khu vực** cần phân biệt:
+In this JSON, there are **three regions** to distinguish:
 
-1. **Các trường bao ngoài phản hồi Vault**: `request_id` và những trường phản hồi HTTP khác tùy endpoint.
-2. **Phần `data.data`**: đối tượng do bên ghi secret quyết định, dùng để cấu hình dịch vụ hoặc lấy credential.
-3. **Phần `data.metadata`**: metadata của **phiên bản KV v2** mà lần đọc này trả về, ví dụ version, thời điểm tạo và trạng thái xóa/hủy.
+1. **Vault response envelope fields**: `request_id` and other HTTP response fields depending on the endpoint.
+2. **The `data.data` section**: the object defined by the secret writer, used to configure a service or obtain credentials.
+3. **The `data.metadata` section**: metadata for the **KV v2 version** returned by this read, such as version, creation timestamp, and deletion/destruction status.
 
-Nếu gọi API tổng quát:
+When calling the generic API:
 
 ```java
 VaultResponse raw =
         vaultOperations.read("secret/data/payments/gateway");
 
 if (raw == null || raw.getData() == null) {
-    throw new IllegalStateException("Không có dữ liệu ở path yêu cầu");
+    throw new IllegalStateException("No data at the requested path");
 }
 
 Map<String, Object> outerData = raw.getRequiredData();
@@ -137,23 +137,23 @@ Object business = outerData.get("data");
 Object versionMetadata = outerData.get("metadata");
 ```
 
-Ở đây:
+Here:
 
-- `outerData` có các key `data` và `metadata` của KV v2.
-- `business` chưa được kiểm tra kiểu; trước khi dùng phải xác nhận nó là `Map<?, ?>` hoặc chuyển đổi theo DTO mong đợi.
-- `versionMetadata` chưa được kiểm tra kiểu; không ép sang DTO nghiệp vụ.
+- `outerData` holds KV v2's `data` and `metadata` keys.
+- `business` has not been type-checked; before using it, verify it is `Map<?, ?>` or convert it to the expected DTO.
+- `versionMetadata` has not been type-checked; do not cast it to a business DTO.
 
-**Không dùng `raw.getData().get("api_key")` ở cách đọc thẳng này**: khóa `api_key` thuộc `data` lồng bên trong. Đừng nhầm `metadata` nội bộ KV v2 với mọi metadata bao ngoài mà kiểu phản hồi Spring Vault có thể hỗ trợ.
+**Do not call `raw.getData().get("api_key")` in this direct read**: `api_key` belongs inside the nested `data` map. Never confuse KV v2's internal `metadata` with envelope metadata supported by Spring Vault response types.
 
-### 3.1. Metadata không được coi là “không nhạy cảm tuyệt đối”
+### 3.1. Metadata Must Not Be Treated as "Completely Non-Sensitive"
 
-Thông tin version, thời gian ghi và trạng thái xóa thường không phải giá trị secret; tuy nhiên tên path, custom metadata, thông tin người ghi hay ngữ cảnh vận hành vẫn có thể tiết lộ cấu trúc hệ thống. Chỉ log những trường metadata có nhu cầu thực tế, theo chính sách truy cập log phù hợp.
+Version numbers, write timestamps, and deletion states are generally not secret values; however, path names, custom metadata, writer identities, and operational context can still reveal internal system structure. Log only metadata fields that serve a real need under an appropriate log-access policy.
 
-## 4. `Versioned<T>`: ghép giá trị có kiểu với thông tin phiên bản
+## 4. `Versioned<T>`: Pairing a Typed Value with Version Info
 
-Spring Vault hỗ trợ `org.springframework.vault.support.Versioned<T>` để biểu diễn một giá trị `T` cùng version và thông tin phiên bản liên quan. Đối với KV v2, API `VaultVersionedKeyValueOperations` cho phép làm việc với giá trị này.
+Spring Vault provides `org.springframework.vault.support.Versioned<T>` to represent a value `T` together with its version and related version info. For KV v2, `VaultVersionedKeyValueOperations` lets you work with this type.
 
-Hình dung:
+Mental model:
 
 ```text
 Versioned<GatewaySecretDto>
@@ -161,24 +161,24 @@ Versioned<GatewaySecretDto>
 │     ├── apiKey
 │     ├── endpoint
 │     └── timeoutSeconds
-├── getVersion()    → định danh version KV
-└── getMetadata()   → metadata phiên bản (nếu có)
+├── getVersion()    → KV version identifier
+└── getMetadata()   → version metadata (if present)
 ```
 
-Khác với `VaultResponseSupport<T>`, `Versioned<T>` được thiết kế quanh **phiên bản của giá trị**. Không nên mặc định `Versioned<T>` chứa đầy đủ mọi trường HTTP response như request ID hoặc auth payload.
+Unlike `VaultResponseSupport<T>`, `Versioned<T>` is designed around **the version of a value**. Do not assume `Versioned<T>` carries all HTTP response fields such as request ID or auth payloads.
 
-| Kiểu | Dữ liệu chính | Bối cảnh sử dụng |
+| Type | Primary Data | Usage Context |
 |---|---|---|
-| `VaultResponse` | `Map<String, Object>` | Đọc response chưa định kiểu hoặc thao tác API tổng quát |
-| `VaultResponseSupport<T>` | `T` | Đọc dữ liệu nghiệp vụ có kiểu kèm thông tin phản hồi thông thường |
-| `Versioned<T>` | `T` và version/metadata | Đọc giá trị KV v2 khi cần biết phiên bản lưu trữ |
-| `GatewaySecretDto` (do ứng dụng viết) | Các field secret nghiệp vụ | Tầng ánh xạ dữ liệu ứng dụng, không phụ thuộc version của Vault |
+| `VaultResponse` | `Map<String, Object>` | Untyped response reads or generic API calls |
+| `VaultResponseSupport<T>` | `T` | Typed business data reads with standard response info |
+| `Versioned<T>` | `T` and version/metadata | Reading KV v2 values when storage version matters |
+| `GatewaySecretDto` (application-defined) | Business secret fields | Application data mapping layer, independent of Vault version |
 
-Một hệ thống có thể dùng `VaultResponseSupport<GatewaySecretDto>` khi chỉ cần giá trị, và chuyển sang API versioned khi cần pin version hoặc theo dõi thay đổi. **Không cần nhét `version` vào DTO để thu được khả năng này**.
+A system can use `VaultResponseSupport<GatewaySecretDto>` when only the value is needed, and switch to the versioned API when pinning versions or tracking changes. **You do not need to cram `version` into the DTO to gain this capability.**
 
-## 5. Đọc secret KV v2 dưới dạng `Versioned<Map<String, Object>>`
+## 5. Reading a KV v2 Secret as `Versioned<Map<String, Object>>`
 
-Đoạn Java dưới đây minh họa cách lấy một secret theo path logic. `vaultOperations` là biến đã được ứng dụng cung cấp:
+The Java snippet below shows how to read a secret by logical path, where `vaultOperations` is provided by the application:
 
 ```java
 import java.util.Map;
@@ -194,7 +194,7 @@ Versioned<Map<String, Object>> result =
         versionedKv.get("payments/gateway");
 
 if (result == null || result.getData() == null) {
-    throw new IllegalStateException("Thiếu secret payments/gateway");
+    throw new IllegalStateException("Missing secret payments/gateway");
 }
 
 Map<String, Object> businessData = result.getData();
@@ -202,49 +202,49 @@ var storageVersion = result.getVersion();
 var metadata = result.getMetadata();
 ```
 
-Ý nghĩa từng dòng:
+Line-by-line meaning:
 
-- `opsForVersionedKeyValue("secret")` chọn mount KV v2 mà Spring Vault thao tác theo mô hình có phiên bản.
-- `get("payments/gateway")` đọc secret bằng path logic tương đối với mount.
-- `result.getData()` là dữ liệu nghiệp vụ đã được bóc khỏi lớp bao KV v2; nếu đọc dạng Map, phải kiểm tra từng key/giá trị.
-- `result.getVersion()` biểu diễn **version của giá trị được đọc**, thích hợp cho kiểm soát thay đổi, so sánh trạng thái hoặc chẩn đoán.
-- `result.getMetadata()` biểu diễn thông tin metadata phiên bản khi API trả về; cần xử lý khả năng không có một số trường trong phản hồi.
+- `opsForVersionedKeyValue("secret")` selects the KV v2 mount that Spring Vault operates on with versioning.
+- `get("payments/gateway")` reads the secret using the logical path relative to the mount.
+- `result.getData()` is the business data already unwrapped from the KV v2 envelope; when reading as a Map, validate each key/value.
+- `result.getVersion()` represents the **version of the value read**, useful for change control, state comparison, or diagnostics.
+- `result.getMetadata()` represents version metadata when returned by the API; handle the possibility that some fields may be absent.
 
-**Lưu ý:** Sử dụng `var` (Java 10+) ở hai biến cuối để ví dụ không giả định metadata hay version là một số nguyên trực tiếp. Khi viết mã production, dùng đúng kiểu/accessor của phiên bản Spring Vault đã chọn; không ép `storageVersion` sang `int` khi chưa hiểu API kiểu version.
+**Note:** `var` (Java 10+) is used for the last two variables so the example does not assume metadata or version is a plain integer directly. In production code, use the exact types and accessors of your Spring Vault version; do not force `storageVersion` to `int` without checking the version API type.
 
-### 5.1. Đọc Map vẫn cần kiểm tra schema
+### 5.1. Map Reads Still Require Schema Validation
 
-Giả sử `businessData` chứa những giá trị đã nêu ở đầu bài. Cách lấy giá trị an toàn:
+Suppose `businessData` holds the values shown at the start of the lesson. Safe extraction:
 
 ```java
 Object apiKey = businessData.get("api_key");
 Object timeout = businessData.get("timeout_seconds");
 
 if (!(apiKey instanceof String key) || key.isBlank()) {
-    throw new IllegalArgumentException("api_key không hợp lệ");
+    throw new IllegalArgumentException("Invalid api_key");
 }
 if (!(timeout instanceof Number)) {
-    throw new IllegalArgumentException("timeout_seconds phải là number");
+    throw new IllegalArgumentException("timeout_seconds must be a number");
 }
 ```
 
-Với timeout, tiếp tục xác thực tính nguyên và phạm vi `1..120` trước khi cấu hình HTTP client. Không được log `businessData`, `key` hay toàn bộ `result` nếu có chứa secrets.
+For timeout, continue validating integrality and range `1..120` before configuring the HTTP client. Never log `businessData`, `key`, or the entire `result` if it contains secrets.
 
-`Versioned<Map<String, Object>>` cung cấp metadata phiên bản; nó **không** biến dữ liệu `Map` thành schema có kiểu hoặc mặc định xác thực các giá trị.
+`Versioned<Map<String, Object>>` provides version metadata; it does **not** turn `Map` data into a typed schema or validate values by default.
 
-## 6. Đọc `Versioned<T>` với DTO nghiệp vụ
+## 6. Reading `Versioned<T>` with a Business DTO
 
-Nếu schema ổn định, có thể đọc trực tiếp sang một kiểu DTO cụ thể. JSON nghiệp vụ ví dụ:
+When the schema is stable, read directly into a concrete DTO type. Example business JSON:
 
 ```json
 {
-  "apiKey": "<gia-tri-bi-mat>",
+  "apiKey": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "timeoutSeconds": 15
 }
 ```
 
-DTO dạng JavaBean:
+JavaBean DTO:
 
 ```java
 public class GatewaySecretDto {
@@ -282,7 +282,7 @@ public class GatewaySecretDto {
 }
 ```
 
-Mã đọc (khi dùng overload `get(path, Class<T>)` của API versioned):
+Reading code (using the versioned API's `get(path, Class<T>)` overload):
 
 ```java
 VaultVersionedKeyValueOperations versionedKv =
@@ -292,49 +292,49 @@ Versioned<GatewaySecretDto> result =
         versionedKv.get("payments/gateway", GatewaySecretDto.class);
 
 if (result == null || result.getData() == null) {
-    throw new IllegalStateException("Thiếu cấu hình gateway");
+    throw new IllegalStateException("Missing gateway configuration");
 }
 
 GatewaySecretDto dto = result.getData();
 var version = result.getVersion();
 
 if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
-    throw new IllegalStateException("Gateway apiKey không hợp lệ");
+    throw new IllegalStateException("Invalid gateway apiKey");
 }
 if (dto.getEndpoint() == null || dto.getEndpoint().isBlank()) {
-    throw new IllegalStateException("Gateway endpoint không hợp lệ");
+    throw new IllegalStateException("Invalid gateway endpoint");
 }
 if (dto.getTimeoutSeconds() == null
         || dto.getTimeoutSeconds() < 1
         || dto.getTimeoutSeconds() > 120) {
-    throw new IllegalStateException("Gateway timeout không hợp lệ");
+    throw new IllegalStateException("Invalid gateway timeout");
 }
 ```
 
-Kết quả:
+Result:
 
-- `dto` chứa **chỉ dữ liệu cấu hình** mà bên ghi KV lưu.
-- `version` được giữ riêng để theo dõi phiên bản lưu trữ nếu cần.
-- Metadata về ngày tạo, xóa hoặc hủy phiên bản, nếu được trả về và cần dùng, nên được xử lý tại adapter hoặc một lớp quản lý trạng thái của secret.
+- `dto` holds **only the configuration data** stored by the KV writer.
+- `version` is kept separate to track the storage version when needed.
+- Metadata such as creation time, deletion, or destruction, if returned and needed, should be handled in the adapter or a dedicated secret-state component.
 
-Ở ví dụ này DTO dùng `camelCase`. Nếu key trong Vault là `snake_case` như `api_key`, cần áp dụng quy tắc ánh xạ tên phù hợp (ví dụ `@JsonProperty` hoặc `@JsonNaming` với bộ chuyển đổi tương ứng). **Versioned không tự giải quyết mismatch tên trường**.
+In this example, the DTO uses `camelCase`. If Vault keys use `snake_case` such as `api_key`, apply an appropriate name-mapping rule (such as `@JsonProperty` or `@JsonNaming` with the corresponding converter). **`Versioned` does not resolve field name mismatches automatically.**
 
-### 6.1. Tại sao dùng `Integer` thay vì `int`?
+### 6.1. Why Use `Integer` Instead of `int`?
 
-Nếu JSON thiếu `timeoutSeconds`, field `Integer` cho phép biểu diễn `null` và validator có thể từ chối. Dùng `int` sẽ khiến thuộc tính có giá trị mặc định `0` trong JavaBean, dễ nhầm với dữ liệu được cấp. Với field có tác động đến an toàn hay kết nối, cần validation tường minh cho cả “thiếu” và “sai phạm vi”.
+If JSON omits `timeoutSeconds`, an `Integer` field represents `null` so the validator can reject it. Using `int` gives the JavaBean property a default of `0`, which can be mistaken for a supplied value. For fields affecting security or connectivity, enforce explicit validation for both "missing" and "out of range".
 
-### 6.2. Không phải mọi giá trị có kiểu đều hợp lệ
+### 6.2. Not Every Typed Value Is Valid
 
-DTO có thể deserialize thành công nhưng `apiKey` là chuỗi trắng, `endpoint` là URI HTTP, timeout bằng 0 hoặc một collection rỗng. Nếu schema yêu cầu HTTPS, hãy chuyển `String` thành `URI` và kiểm tra scheme, host, userinfo và allowlist phù hợp. Nếu DTO có list nested objects, kiểm tra từng phần tử trước khi đưa ra service.
+A DTO can deserialize cleanly while `apiKey` is whitespace, `endpoint` is an HTTP URI, timeout is 0, or a collection is empty. When the schema requires HTTPS, parse the `String` as a `URI` and check scheme, host, userinfo, and an allowlist as appropriate. If the DTO contains lists of nested objects, validate every element before passing it to services.
 
-## 7. Tách value, version và metadata trong kiến trúc ứng dụng
+## 7. Separating Value, Version, and Metadata in Application Architecture
 
-Một ứng dụng có thể tổ chức hai lớp dữ liệu:
+An application can organize two data layers:
 
-1. **Giá trị cấu hình đã kiểm tra**: những trường cần cho client nghiệp vụ, với kiểu Java thích hợp.
-2. **Trạng thái nguồn**: version và metadata chọn lọc dùng để phát hiện thay đổi hoặc hỗ trợ vận hành, không lan sang mọi thành phần nghiệp vụ.
+1. **Validated configuration values:** the fields needed by business clients, using appropriate Java types.
+2. **Source state:** version and selected metadata used to detect changes or support operations, kept out of general business components.
 
-Sơ đồ:
+Diagram:
 
 ```text
                      Vault KV v2
@@ -354,36 +354,36 @@ Sơ đồ:
               │                        │
               ▼                        ▼
     GatewaySettings              SecretSourceState
-       (nghiệp vụ)                (vận hành/refresh)
+      (business)                (ops/refresh)
               │                        │
               └──────────┬─────────────┘
                          ▼
-                Adapter/API nội bộ
+                Internal Adapter/API
                          │
                     PaymentClient
-                  chỉ nhận Settings
+                 receives only Settings
 ```
 
-Ở đây `GatewaySettings` và `SecretSourceState` là các **kiểu do ứng dụng thiết kế**, không phải class bắt buộc của Spring Vault. Nếu hệ thống rất nhỏ và không cần metadata, adapter có thể chỉ trả `GatewaySettings` mà không tạo `SecretSourceState`.
+Here `GatewaySettings` and `SecretSourceState` are **application-designed types**, not mandatory Spring Vault classes. In very small systems that do not need metadata, the adapter can return `GatewaySettings` directly without creating `SecretSourceState`.
 
-### 7.1. DTO không nên có field `vaultVersion` chỉ để đọc metadata
+### 7.1. A DTO Should Not Declare a `vaultVersion` Field Just to Read Metadata
 
-Tránh thiết kế:
+Avoid this design:
 
 ```java
-// Ví dụ cấu trúc gây nhầm ngữ nghĩa.
+// Example structure causing semantic confusion.
 public class GatewaySecretDto {
     String apiKey;
     String endpoint;
-    int vaultVersion; // Không tự được điền từ metadata KV v2.
+    int vaultVersion; // Not automatically populated from KV v2 metadata.
 }
 ```
 
-Vì payload nghiệp vụ của KV v2 không tự có key `vaultVersion`, trình ánh xạ DTO sẽ không tự lấy `data.metadata.version` vào field này. Nếu bên ghi thực sự lưu một key `vaultVersion` trong `data` thì đó lại chỉ là **giá trị nghiệp vụ tự đặt tên**, không phải nguồn chân lý của storage version.
+Because KV v2's business payload does not automatically contain a `vaultVersion` key, the DTO mapper will not pull `data.metadata.version` into this field. If a writer actually stores a `vaultVersion` key inside `data`, that is merely an **application-named business value**, not the source of truth for storage version.
 
-### 7.2. Đối tượng cấu hình đã được chuẩn hóa
+### 7.2. Normalized Configuration Object
 
-Ví dụ dùng Java record để biểu đạt cấu hình:
+Example using a Java record to represent configuration:
 
 ```java
 import java.net.URI;
@@ -401,38 +401,38 @@ public record GatewaySettings(
 }
 ```
 
-Và helper chuyển DTO:
+And a DTO conversion helper:
 
 ```java
 static GatewaySettings validateAndMap(GatewaySecretDto dto) {
     if (dto == null) {
-        throw new IllegalArgumentException("Gateway DTO không tồn tại");
+        throw new IllegalArgumentException("Gateway DTO is missing");
     }
     String token = dto.getApiKey();
     if (token == null || token.isBlank()) {
-        throw new IllegalArgumentException("apiKey bắt buộc");
+        throw new IllegalArgumentException("apiKey is required");
     }
     if (dto.getTimeoutSeconds() == null
             || dto.getTimeoutSeconds() < 1
             || dto.getTimeoutSeconds() > 120) {
-        throw new IllegalArgumentException("timeoutSeconds ngoài phạm vi");
+        throw new IllegalArgumentException("timeoutSeconds is out of range");
     }
 
     String endpointText = dto.getEndpoint();
     if (endpointText == null || endpointText.isBlank()) {
-        throw new IllegalArgumentException("endpoint bắt buộc");
+        throw new IllegalArgumentException("endpoint is required");
     }
 
     URI endpoint;
     try {
         endpoint = URI.create(endpointText);
     } catch (IllegalArgumentException ex) {
-        throw new IllegalArgumentException("endpoint không phải URI hợp lệ");
+        throw new IllegalArgumentException("endpoint is not a valid URI");
     }
     if (!"https".equalsIgnoreCase(endpoint.getScheme())
             || endpoint.getHost() == null
             || endpoint.getUserInfo() != null) {
-        throw new IllegalArgumentException("endpoint phải là HTTPS URL");
+        throw new IllegalArgumentException("endpoint must be an HTTPS URL");
     }
 
     return new GatewaySettings(
@@ -442,58 +442,58 @@ static GatewaySettings validateAndMap(GatewaySecretDto dto) {
 }
 ```
 
-Hàm minh họa giả định được đặt trong một utility/service cùng phạm vi với DTO và các import đã khai báo. Nó phân biệt endpoint bị thiếu với endpoint sai định dạng; mã production còn cần kiểm tra các ràng buộc cụ thể như allowlist host, port và path.
+This illustrative helper assumes it resides in a utility or service sharing scope with the DTO and declared imports. It distinguishes a missing endpoint from a malformed one; production code also needs domain-specific checks such as host allowlists, ports, and paths.
 
-`GatewaySettings` chỉ giữ cấu hình cần cho ứng dụng; storage version không nằm trong record. Tránh ghi record hoặc serialize tự động thành JSON công khai, bởi `apiKey()` vẫn là một accessor chứa dữ liệu nhạy cảm ngay cả khi `toString()` đã che.
+`GatewaySettings` holds only the configuration needed by the application; storage version stays outside the record. Avoid logging the record or auto-serializing it to public JSON, because `apiKey()` remains a sensitive accessor even when `toString()` is redacted.
 
-## 8. Storage version khác schema version, secret rotation và lease
+## 8. Storage Version vs. Schema Version, Secret Rotation, and Leases
 
-Đây là bốn khái niệm rất dễ nhầm:
+These four concepts are very easy to confuse:
 
-| Khái niệm | Ví dụ | Trả lời câu hỏi nào? | Có tự đảm bảo secret còn hợp lệ không? |
+| Concept | Example | Question It Answers | Does It Guarantee the Secret Is Still Valid? |
 |---|---|---|---|
-| **KV storage version** | Version 7 | Đây là lần ghi nào của bản ghi KV v2? | Không |
-| **Schema version** | `"schema_version": 2` trong `data` | Dữ liệu tuân theo hợp đồng JSON nghiệp vụ nào? | Không |
-| **Rotation time** | Lần thay `api_key` | Khi nào giá trị credential thay đổi? | Không |
-| **Lease/token lifecycle** | Dynamic credential có lease hoặc auth token hết hạn | Quyền/credential còn thời hạn, có thể renew/revoke không? | Cần cơ chế quản lý riêng |
+| **KV storage version** | Version 7 | Which write revision of the KV v2 record is this? | No |
+| **Schema version** | `"schema_version": 2` inside `data` | Which business JSON contract does the payload follow? | No |
+| **Rotation time** | When `api_key` was replaced | When did the credential value change? | No |
+| **Lease/token lifecycle** | Dynamic credential with lease or expiring auth token | Is the permission/credential still active, renewable, or revocable? | Requires dedicated management |
 
-### 8.1. Storage version không phải số phiên bản schema
+### 8.1. Storage Version Is Not Schema Version
 
-Ví dụ:
+Example:
 
 ```text
-KV version 5 → data có schema_version = 1
-KV version 6 → xoay vòng api_key, schema_version vẫn = 1
-KV version 7 → đổi tên field, schema_version = 2
-KV version 8 → tiếp tục xoay vòng api_key, schema_version vẫn = 2
+KV version 5 → data has schema_version = 1
+KV version 6 → rotate api_key, schema_version remains 1
+KV version 7 → rename field, schema_version = 2
+KV version 8 → rotate api_key again, schema_version remains 2
 ```
 
-Mỗi lần ghi KV có thể tăng version, trong khi schema chỉ đổi khi hợp đồng dữ liệu thay đổi. Do đó **không viết điều kiện kiểu `if (kvVersion >= 7) schemaV2()`** nếu chưa thiết kế sự tương ứng cố định, được kiểm thử và được kiểm soát ở mọi môi trường.
+Every KV write can increment the storage version, whereas the schema changes only when the data contract changes. Therefore, **never write conditions like `if (kvVersion >= 7) schemaV2()`** unless a fixed, tested correspondence is enforced across all environments.
 
-Nếu cần, lưu `schema_version` như **một field trong dữ liệu nghiệp vụ** và validate theo các phiên bản ứng dụng hỗ trợ:
+When needed, store `schema_version` as **a field inside the business data** and validate it against supported application versions:
 
 ```json
 {
   "schema_version": 2,
-  "api_key": "<gia-tri-bi-mat>",
+  "api_key": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "timeout_seconds": 15
 }
 ```
 
-Khi đó DTO/mapper có thể đọc `schema_version`, còn `Versioned<T>` giữ storage version ở lớp ngoài. Tránh gán hai trường này thành một ý nghĩa.
+The DTO/mapper can then read `schema_version`, while `Versioned<T>` retains the storage version on the outer wrapper. Avoid collapsing these two fields into a single meaning.
 
-### 8.2. KV v2 không tạo lease cho mọi secret tĩnh
+### 8.2. KV v2 Does Not Create Leases for All Static Secrets
 
-Phần lớn dữ liệu KV không có lease động gia hạn được như credentials do database secrets engine cấp. `created_time` của một version không có nghĩa credential đó tự hết hạn sau một khoảng cố định; ngược lại, version mới hơn cũng không chứng minh API key được bên thứ ba chấp nhận.
+Most KV data does not carry a renewable dynamic lease like credentials issued by the database secrets engine. A version's `created_time` does not mean that credential automatically expires after a fixed interval; conversely, a newer version does not prove an external third party still accepts the API key.
 
-Ứng dụng cần cơ chế xoay vòng và cập nhật client, theo chính sách hệ thống. Token dùng để xác thực **vào Vault** có vòng đời riêng với API key được lưu **trong Vault**. Đừng nhầm `Versioned.getVersion()` với token version hoặc lease ID.
+Applications need their own rotation and client-refresh mechanisms aligned with system policy. The token used to authenticate **to Vault** has a separate lifecycle from an API key stored **inside Vault**. Never confuse `Versioned.getVersion()` with a token version or lease ID.
 
-## 9. Đọc version cụ thể: snapshot có thể tái lập
+## 9. Reading a Specific Version: Reproducible Snapshots
 
-Một ứng dụng bình thường đọc **phiên bản mới nhất đang khả dụng**. Tuy nhiên, khi kiểm thử hồi quy hoặc điều tra một lần triển khai, đôi khi cần đọc một version KV v2 xác định.
+Normally, an application reads **the latest available version**. During regression testing or deployment investigation, however, you sometimes need to read a specific KV v2 version.
 
-API versioned của Spring Vault hỗ trợ yêu cầu version cụ thể thông qua đối tượng version theo chữ ký của bản thư viện đang dùng. Luồng khái niệm:
+Spring Vault's versioned API supports requesting a specific version via a version object matching your library version's method signature. Conceptual flow:
 
 ```text
 Input: mount = "secret"
@@ -506,127 +506,127 @@ VaultVersionedKeyValueOperations
              │
              ▼
 Versioned<GatewaySecretDto>
-  ├── data của version 6
-  └── metadata/version của version 6
+  ├── data of version 6
+  └── metadata/version of version 6
 ```
 
-Vì chữ ký overload đọc version có thể khác nhau theo bản Spring Vault, hãy lấy từ API reference của dependency đang dùng thay vì đoán thứ tự tham số. Điều quan trọng về mặt thiết kế là **request version** được truyền qua API versioned, không bằng cách thêm một field `version` vào DTO nghiệp vụ hoặc sửa path logic thành `data/...`.
+Because versioned read overloads can vary across Spring Vault releases, consult the API reference for your exact dependency rather than guessing parameter order. The key design point is that the **requested version** is passed through the versioned API—not by adding a `version` field to the business DTO or rewriting the logical path to `data/...`.
 
-### 9.1. Những giới hạn khi “pin” version
+### 9.1. Limitations When Pinning a Version
 
-- Version cũ có thể đã bị **soft delete**, **destroy**, hoặc bị loại theo cấu hình giới hạn lịch sử, khi đó không thể coi nó luôn đọc được.
-- Vault policy của workload và trạng thái phiên bản quyết định khả năng truy cập.
-- Việc đọc version cũ **không phục hồi** credential đã bị hệ thống ngoài thu hồi; một API key ở version 6 có thể đã vô hiệu sau rotation.
-- Pin một version quá lâu có thể làm dịch vụ giữ cấu hình lỗi thời. Nếu cần pin cho mục đích tái lập, hãy đặt giới hạn và cách quay lại phiên bản mới nhất.
+- Older versions may be **soft-deleted**, **destroyed**, or pruned by history retention limits, so they cannot be assumed always readable.
+- The workload's Vault policy and the version's state determine readability.
+- Reading an older version **does not reactivate** a credential revoked by an external system; an API key in version 6 may already be invalid after rotation.
+- Pinning a version for too long can leave a service running with stale configuration. When pinning for reproducibility, set bounds and a plan to return to the latest version.
 
-### 9.2. Metadata phiên bản và metadata của toàn bộ key
+### 9.2. Version Metadata vs. Key-Level Metadata
 
-KV v2 có thể cung cấp nhiều tầng metadata:
+KV v2 exposes multiple metadata layers:
 
-| Nguồn thông tin | Ví dụ | Phạm vi |
+| Information Source | Example | Scope |
 |---|---|---|
-| Metadata đi cùng một lần đọc dữ liệu KV v2 | `version`, `created_time`, `deletion_time`, `destroyed` | Phiên bản cụ thể được đọc |
-| API metadata riêng cho một key KV v2 | `current_version`, `oldest_version`, `max_versions`, `cas_required`, phiên bản đã lưu và custom metadata | Toàn bộ lịch sử/chính sách áp dụng cho key |
-| Metadata phản hồi HTTP Vault | `request_id` và trường điều phối request | Lần gọi HTTP hiện tại |
-| Field `schema_version` trong `data` | `schema_version = 2` | Hợp đồng do ứng dụng quy định |
+| Metadata returned with a KV v2 data read | `version`, `created_time`, `deletion_time`, `destroyed` | The specific version read |
+| Dedicated KV v2 key metadata API | `current_version`, `oldest_version`, `max_versions`, `cas_required`, stored versions, custom metadata | Entire history and policy governing the key |
+| Vault HTTP response metadata | `request_id` and request coordination fields | Current HTTP call |
+| `schema_version` field inside `data` | `schema_version = 2` | Application-defined contract |
 
-Không suy từ `getMetadata()` của một giá trị có version rằng nó luôn chứa **toàn bộ cấu hình/hàng loạt version** của metadata endpoint. Khi cần lịch sử đầy đủ hoặc thuộc tính cấu hình của key, hãy dùng API metadata KV v2 phù hợp và Vault policy cho phép, thay vì cố lấy chúng từ DTO dữ liệu.
+Do not assume `getMetadata()` on a versioned value always contains **all settings and version entries** from the metadata endpoint. When you need full history or key configuration attributes, use the appropriate KV v2 metadata API with matching Vault policies rather than trying to extract them from a data DTO.
 
-## 10. CAS: phiên bản giúp tránh mất cập nhật khi nhiều bên cùng ghi
+## 10. CAS: How Versions Prevent Lost Updates Under Concurrent Writes
 
-Giả sử hai tác nhân cùng sửa dữ liệu:
+Suppose two actors edit the same secret concurrently:
 
 ```text
-Thời điểm    Writer A                          Writer B
+Time         Writer A                          Writer B
 ─────────    ───────────────────────────────   ───────────────────────────────
-t0           Đọc version 7                     Đọc version 7
-t1           Sửa retry_policy                  Sửa endpoint
-t2           Ghi với CAS mong đợi = 7
-t3                                             Ghi với CAS mong đợi = 7
+t0           Read version 7                    Read version 7
+t1           Modify retry_policy               Modify endpoint
+t2           Write with expected CAS = 7
+t3                                             Write with expected CAS = 7
 
-Kết quả:     A thành công, tạo version 8.       B bị từ chối CAS vì version
-                                                hiện tại đã thay đổi.
+Result:      A succeeds, creating version 8.   B is rejected by CAS because the
+                                               current version has changed.
 ```
 
-CAS (*check-and-set*) yêu cầu **phiên bản hiện tại ở thời điểm ghi** phải khớp phiên bản mà bên ghi mong đợi. Nó giúp phát hiện cạnh tranh thay vì âm thầm ghi đè.
+CAS (*check-and-set*) requires the **current version at write time** to match the version expected by the writer. It detects contention instead of silently overwriting changes.
 
-Một quy trình an toàn về mặt khái niệm:
+A conceptually safe workflow:
 
-1. Đọc dữ liệu cùng storage version hiện tại (ví dụ 7).
-2. Tạo bản dữ liệu cập nhật và kiểm tra schema, không xóa nhầm các key khác.
-3. Ghi với điều kiện `cas = 7` bằng API KV v2 phù hợp.
-4. Nếu Vault từ chối điều kiện, **đọc lại** version mới nhất, giải quyết xung đột và cân nhắc ghi lại.
-5. Không retry cùng payload mù quáng với CAS mới vì có thể ghi đè thay đổi hợp lệ của bên khác.
+1. Read the data along with its current storage version (e.g., 7).
+2. Build the updated payload and validate its schema without accidentally dropping unrelated keys.
+3. Write with `cas = 7` via the appropriate KV v2 API.
+4. If Vault rejects the precondition, **re-read** the latest version, resolve conflicts, and decide whether to write again.
+5. Never blindly retry the exact same payload with the new CAS, as that could overwrite another writer's valid changes.
 
-**Lưu ý:** Các phương thức ghi và cách truyền CAS phụ thuộc API Spring Vault/phiên bản được dùng. Bài này mô tả semantics CAS, không giả định một overload Java không được xác nhận. Nếu cần viết thao tác ghi cụ thể, hãy tra `VaultVersionedKeyValueOperations`/API KV v2 của đúng dependency và kiểm thử bằng Vault thử nghiệm.
+**Note:** Exact write methods and how CAS is passed depend on the Spring Vault API/version in use. This lesson describes CAS semantics without assuming an unverified Java overload. When implementing writes, consult `VaultVersionedKeyValueOperations`/KV v2 docs for your exact dependency and test against a test Vault instance.
 
-### 10.1. CAS không giải quyết mọi vấn đề dữ liệu
+### 10.1. CAS Does Not Solve Every Data Problem
 
-CAS bảo vệ khỏi một số **lost updates**, nhưng không bảo đảm payload mới đúng schema hay credential còn dùng được. Bên ghi vẫn phải kiểm tra:
+CAS guards against certain **lost updates**, but does not ensure the new payload matches the schema or that credentials still work. Writers must still verify:
 
-- Danh sách field được giữ lại nếu thao tác ghi là **thay toàn bộ**.
-- Semantics `put` so với `patch` trong KV v2, đặc biệt khi có field mới hoặc null.
-- Đồng bộ nhiều writer và chính sách ưu tiên khi thay đổi cùng field.
-- Quy tắc rotation, thời điểm cập nhật client và giới hạn giữ phiên bản cũ.
-- Quyền ghi, sửa metadata và CAS requirement của mount/key.
+- Which fields are preserved if the write performs a **full replacement**.
+- `put` vs. `patch` semantics in KV v2, especially with new fields or nulls.
+- Multi-writer coordination and precedence rules when modifying the same field.
+- Rotation rules, client refresh timing, and old-version retention limits.
+- Write permissions, metadata permissions, and mount/key `cas_required` settings.
 
-Metadata version giúp đưa ra **quyết định cạnh tranh ghi**, chứ không nên bị chuyển thành một field mật khẩu hoặc endpoint của ứng dụng.
+Version metadata drives **write-concurrency decisions**; it should never become a password or endpoint field inside the application.
 
-## 11. Xử lý trạng thái xóa mềm, hủy phiên bản và lỗi đọc
+## 11. Handling Soft Deletes, Destroyed Versions, and Read Errors
 
-Một cách xử lý yếu thường gặp là:
+A common weak pattern looks like this:
 
 ```java
 try {
     return loadFromVault();
 } catch (Exception ex) {
-    return defaultCredentials(); // Sai: che lỗi quyền, kết nối và dữ liệu.
+    return defaultCredentials(); // Wrong: hides permission, connection, and data errors.
 }
 ```
 
-Cần phân biệt:
+Distinguish these cases clearly:
 
-| Tình huống | Dấu hiệu có thể gặp | Cách tiếp cận |
+| Scenario | Possible Symptoms | Recommended Approach |
 |---|---|---|
-| Secret path không tồn tại | API trả giá trị không có hoặc lỗi not found theo API | Kiểm tra path/mount và xử lý secret bắt buộc |
-| Đọc yêu cầu version không tồn tại | Version chưa từng có hoặc đã ngoài phạm vi lịch sử | Báo version không khả dụng, không tự lấy bản bất kỳ |
-| Version bị soft delete | Không có dữ liệu đọc được ở version đó theo trạng thái engine | Không mặc định giá trị cũ có thể được dùng |
-| Version đã bị destroy | Dữ liệu version bị hủy vĩnh viễn theo semantics của engine | Không lập kế hoạch khôi phục từ chính version đã hủy |
-| Workload không có quyền | Vault từ chối theo policy | Kiểm tra danh tính, policy và path API tương ứng |
-| Token Vault hết hạn | Yêu cầu bị lỗi xác thực | Sửa cơ chế token lifecycle; version không thay thế authentication |
-| Mạng/TLS/server không khả dụng | HTTP/I/O exception | Retry có giới hạn và giám sát theo chính sách |
-| Dữ liệu trong version thiếu `api_key` | DTO/Map không hợp lệ | Validator báo lỗi schema, không điền credential mặc định |
-| CAS ghi không khớp | Ghi bị từ chối vì version hiện tại khác dự kiến | Đọc lại, giải quyết xung đột, ghi lại có kiểm soát |
+| Secret path does not exist | API returns absent value or not-found error depending on API | Check path/mount and handle missing required secret |
+| Requested version does not exist | Version never existed or was pruned from history | Report version unavailable; do not silently pick another |
+| Version is soft-deleted | No readable data at that version per engine state | Do not assume the old value is still usable |
+| Version is destroyed | Version data is permanently destroyed per engine semantics | Do not plan recovery from the destroyed version itself |
+| Workload lacks permission | Vault denies per policy | Check identity, policy, and corresponding API path |
+| Vault token expired | Authentication error on request | Fix token lifecycle management; version does not replace authentication |
+| Network/TLS/server unavailable | HTTP/I/O exception | Apply bounded retries and monitoring per policy |
+| Data in version is missing `api_key` | Invalid DTO/Map | Validator reports schema error; never fill a default credential |
+| Write CAS mismatch | Write rejected because current version differs from expected | Re-read, resolve conflicts, and write deliberately |
 
-Không chuyển lỗi 403 thành `null` rồi tự đọc một version khác. Một số lỗi không tồn tại/version bị xóa có thể được SDK diễn giải khác nhau tùy phương thức và bản Spring Vault; cần kiểm thử các trạng thái thực tế của engine thay vì chỉ dựa vào một giả định HTTP status duy nhất.
+Never turn a 403 error into `null` and silently fall back to reading another version. Nonexistent paths and deleted versions may be surfaced differently across SDK methods and Spring Vault releases; test real engine states rather than relying on a single assumed HTTP status code.
 
-## 12. Logging và giám sát phiên bản an toàn
+## 12. Safe Version Logging and Monitoring
 
-Khi hệ thống cần biết phiên bản nào đã được nạp, có thể đo các thông tin không nhạy cảm trong giới hạn chính sách:
+When the system needs visibility into which version was loaded, measure non-sensitive details within policy boundaries:
 
-- Kết quả đọc thành công/thất bại, độ trễ, loại lỗi.
-- Version KV được đọc nếu có nhu cầu chẩn đoán rollout/rotation.
-- Tỷ lệ lỗi CAS hoặc số lần phải đọc lại do xung đột.
-- Thời điểm refresh cấu hình ở ứng dụng, khi không làm lộ giá trị secret.
+- Read success/failure counts, latency, and error category.
+- KV version read, if needed for rollout/rotation diagnostics.
+- CAS failure rates or conflict re-read counts.
+- Application configuration refresh timestamps, without exposing secret values.
 
-**Không log**:
+**Never log**:
 
-- Toàn bộ `Versioned<T>`, `getData()`, `VaultResponse` hoặc DTO chứa `api_key`, mật khẩu, token hay private key.
-- `record.toString()` tự sinh hoặc JSON serializer tự động của DTO nhạy cảm.
-- Raw response, payload exception của converter, stack trace chứa trích đoạn dữ liệu hoặc header xác thực khi chưa kiểm soát nội dung.
-- Custom metadata hoặc tên path có thể tiết lộ cấu trúc nội bộ, nếu chưa được đánh giá về nhạy cảm.
+- Entire `Versioned<T>`, `getData()`, `VaultResponse`, or DTOs containing `api_key`, passwords, tokens, or private keys.
+- Auto-generated `record.toString()` or automatic JSON serialization of sensitive DTOs.
+- Raw responses, converter exception payloads, stack traces containing data snippets, or auth headers without sanitization.
+- Custom metadata or path names that could expose internal structure unless reviewed for sensitivity.
 
-Một cấu hình có version mới hơn cũng không bảo đảm mọi worker đang dùng nó; khi cần quan sát rotation, phải hiểu chiến lược cache/refresh và thời điểm client được dựng lại. Không suy từ việc KV tăng version rằng kết nối cũ đã đóng hoặc credential cũ bị thu hồi.
+A newer version number also does not prove every worker is actively using it; to observe rotation, account for caching/refresh strategies and when clients are rebuilt. Never infer from an incremented KV version that old connections closed or old credentials were revoked.
 
-### 12.1. Tránh metadata có cardinality cao trong metric
+### 12.1. Avoid High-Cardinality Metadata in Metrics
 
-Đưa từng tên path/secret động hoặc request ID vào nhãn metric có thể tạo nhiều tổ hợp nhãn, khó giám sát và tiềm ẩn rò rỉ thông tin. Có thể dùng nhóm secret hoặc tên adapter ổn định theo chính sách observability; request ID nên nằm ở log/tracing được kiểm soát khi cần truy vết.
+Putting dynamic path/secret names or request IDs into metric labels can cause label explosion, hinder monitoring, and leak information. Use coarse secret groups or stable adapter names per observability policy; keep request IDs in controlled logs/traces when tracing is needed.
 
-## 13. Kiểm thử có ý thức về version
+## 13. Version-Aware Testing
 
-### 13.1. Kiểm thử đơn vị: giữ metadata tách khỏi validation
+### 13.1. Unit Testing: Keep Metadata Separate from Value Validation
 
-Ví dụ, validator cho giá trị secret chỉ kiểm tra thuộc tính nghiệp vụ:
+For instance, a validator for the secret value inspects only business properties:
 
 ```java
 import java.net.URI;
@@ -638,35 +638,35 @@ public final class GatewaySecretValidator {
 
     public static void validate(GatewaySecretDto dto) {
         if (dto == null) {
-            throw new IllegalArgumentException("Không có Gateway DTO");
+            throw new IllegalArgumentException("Missing Gateway DTO");
         }
         if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
-            throw new IllegalArgumentException("apiKey bắt buộc");
+            throw new IllegalArgumentException("apiKey is required");
         }
         if (dto.getEndpoint() == null || dto.getEndpoint().isBlank()) {
-            throw new IllegalArgumentException("endpoint bắt buộc");
+            throw new IllegalArgumentException("endpoint is required");
         }
         try {
             URI uri = URI.create(dto.getEndpoint());
             if (!"https".equalsIgnoreCase(uri.getScheme())
                     || uri.getHost() == null
                     || uri.getUserInfo() != null) {
-                throw new IllegalArgumentException("endpoint phải là HTTPS");
+                throw new IllegalArgumentException("endpoint must be HTTPS");
             }
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException(
-                    "endpoint không hợp lệ");
+                    "Invalid endpoint");
         }
         if (dto.getTimeoutSeconds() == null
                 || dto.getTimeoutSeconds() < 1
                 || dto.getTimeoutSeconds() > 120) {
-            throw new IllegalArgumentException("timeoutSeconds ngoài phạm vi");
+            throw new IllegalArgumentException("timeoutSeconds is out of range");
         }
     }
 }
 ```
 
-Lớp `GatewaySecretValidator` chỉ phụ thuộc `GatewaySecretDto`, không phụ thuộc `Versioned<T>` hay API truy cập Vault. Vì vậy có thể kiểm thử ngay cả khi Vault không chạy:
+`GatewaySecretValidator` depends only on `GatewaySecretDto`, not on `Versioned<T>` or Vault access APIs. It can therefore be unit-tested without running Vault:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -719,50 +719,50 @@ class GatewaySecretValidatorTest {
 }
 ```
 
-Các test này xác nhận dữ liệu nghiệp vụ được kiểm tra độc lập; nó không khẳng định metadata/version do Vault trả về đã được ánh xạ đúng.
+These tests verify business-data validation independently; they do not confirm that Vault-returned metadata/versions are mapped properly.
 
-### 13.2. Kiểm thử tích hợp với KV v2
+### 13.2. Integration Testing with KV v2
 
-Trong Vault thử nghiệm, không dùng credentials sản xuất. Nên có những ca:
+In a test Vault instance, never use production credentials. Include cases such as:
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Ghi secret giả lần đầu rồi đọc versioned | Có `data` đúng, có version lưu trữ tương ứng |
-| Ghi thay giá trị mà schema không đổi | Version tăng, DTO vẫn cùng hợp đồng |
-| Đọc một version cụ thể còn tồn tại | Nhận dữ liệu của đúng version yêu cầu |
-| Đọc version đã xóa mềm | Không sử dụng như một secret đang khả dụng |
-| Đọc version đã destroy | Không thể phục hồi payload bằng cách đọc version đó |
-| Ghi với CAS đúng | Ghi thành công, version tiếp theo được tạo |
-| Ghi với CAS cũ | Vault từ chối cập nhật; không làm mất thay đổi mới |
-| Cố đọc khi không có policy | Lỗi truy cập được phân biệt với missing data |
-| JSON đổi `timeoutSeconds` sang object | Mapping/validation thất bại |
-| Tạo `schema_version` khác với storage version | Hai trường được xử lý riêng, không đồng nhất |
+| Write dummy secret initially and perform versioned read | Returns accurate `data` and matching storage version |
+| Overwrite with a new value using the same schema | Version increments while DTO contract stays unchanged |
+| Read a specific existing version | Receives data for the exact requested version |
+| Read a soft-deleted version | Not treated as an active available secret |
+| Read a destroyed version | Payload cannot be recovered by reading that version |
+| Write with matching CAS | Succeeds and creates the next version |
+| Write with stale CAS | Vault rejects the update without losing newer changes |
+| Attempt read without policy permission | Access error kept distinct from missing data |
+| JSON changes `timeoutSeconds` to an object | Mapping/validation fails |
+| Set `schema_version` distinct from storage version | Both fields handled independently, never conflated |
 
-Thử cả đường đọc mức cao và endpoint raw (nếu cần) để hiểu lớp `data.data`/`data.metadata`. Nếu ứng dụng dùng `VaultVersionedKeyValueOperations` nhưng chạy trên mount KV v1, kiểm tra điều kiện lỗi thực tế và cấu hình mount; tránh giả định API tự biến KV v1 thành KV v2.
+Try both high-level reads and raw endpoint reads (when needed) to understand the `data.data`/`data.metadata` layers. If the application uses `VaultVersionedKeyValueOperations` against a KV v1 mount, check actual failure behavior and mount configuration; never assume the API turns KV v1 into KV v2.
 
-### 13.3. Test rollout/refresh với secret version thay đổi
+### 13.3. Testing Rollout/Refresh When Secret Versions Change
 
-Một ca hữu ích là:
+A useful test flow:
 
-1. Khởi tạo ứng dụng đọc version 4 trong môi trường thử nghiệm.
-2. Ghi version 5 với API key giả mới.
-3. Xác minh adapter có thể đọc version mới và validator chấp nhận dữ liệu.
-4. Nếu ứng dụng cache cấu hình, xác minh cơ chế refresh tải được bản mới theo chính sách.
-5. Kiểm tra client cũ không tiếp tục dùng credential lỗi thời ngoài thời gian cho phép.
+1. Start the application reading version 4 in a test environment.
+2. Write version 5 with a new dummy API key.
+3. Verify the adapter reads the new version and the validator accepts the data.
+4. If the application caches configuration, verify the refresh mechanism loads the new version according to policy.
+5. Verify older clients do not continue using stale credentials past the allowed window.
 
-Test này cần cơ chế quản lý refresh/rotation riêng của ứng dụng; `Versioned<T>` chỉ cho biết bản dữ liệu được đọc ở version nào.
+This test exercises the application's own refresh/rotation mechanism; `Versioned<T>` only indicates which version was read.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Phân tách giá trị và metadata
+### Exercise 1 — Separating Values and Metadata
 
-Cho phản hồi KV v2:
+Given the KV v2 response:
 
 ```json
 {
   "data": {
     "data": {
-      "api_key": "<gia-tri-bi-mat>",
+      "api_key": "<secret-value>",
       "region": "ap-southeast-1"
     },
     "metadata": {
@@ -774,49 +774,49 @@ Cho phản hồi KV v2:
 }
 ```
 
-Hãy chỉ rõ:
+Identify:
 
-1. Trường nào nên nằm trong DTO `GatewaySecretDto`?
-2. Trường nào thuộc metadata phiên bản KV v2?
-3. Nếu đọc bằng `vaultOperations.read(...)`, cần đi qua mấy cấp `data`?
-4. Nếu đọc bằng `VaultVersionedKeyValueOperations`, nên lấy value ở đâu và version ở đâu?
-5. Vì sao `created_time` không tự động biểu diễn thời hạn lease?
+1. Which fields belong in `GatewaySecretDto`?
+2. Which fields belong to KV v2 version metadata?
+3. If reading with `vaultOperations.read(...)`, how many `data` levels must be traversed?
+4. If reading with `VaultVersionedKeyValueOperations`, where do you retrieve the value and where do you retrieve the version?
+5. Why does `created_time` not automatically represent a lease duration?
 
-### Bài tập 2 — Hai phiên bản có cùng schema
+### Exercise 2 — Two Versions Sharing the Same Schema
 
-Version 9 lưu `api_key = K1` và `timeout_seconds = 15`. Version 10 xoay vòng `api_key = K2`, giữ nguyên timeout và schema. Ứng dụng lưu `schema_version = 3` trong cả hai.
+Version 9 stores `api_key = K1` and `timeout_seconds = 15`. Version 10 rotates `api_key = K2`, keeping timeout and schema unchanged. The application stores `schema_version = 3` in both.
 
-Giải thích vì sao storage version khác schema version. Nếu một worker tiếp tục sử dụng K1, bạn cần kiểm tra thêm những cơ chế nào ngoài `getVersion()`?
+Explain why storage version differs from schema version. If a worker keeps using K1, what mechanisms beyond `getVersion()` must you inspect?
 
-### Bài tập 3 — CAS và cập nhật cạnh tranh
+### Exercise 3 — CAS and Concurrent Updates
 
-Writer A và B cùng đọc version 10. A sửa `retry_policy` và ghi thành version 11. B sửa `endpoint` nhưng vẫn muốn ghi với CAS = 10.
+Writers A and B both read version 10. A edits `retry_policy` and writes version 11. B edits `endpoint` and tries to write with CAS = 10.
 
-- Vault nên phản hồi thế nào với ghi của B?
-- B nên làm gì trước khi ghi lại?
-- Vì sao không nên tự động đổi CAS thành 11 rồi gửi nguyên payload cũ?
-- Nếu B đang dùng API `put` thay vì `patch`, cần chú ý điều gì về các field do A thêm?
+- How should Vault respond to B's write?
+- What should B do before retrying the write?
+- Why should B not automatically bump CAS to 11 and resubmit its old payload?
+- If B uses a `put` API instead of `patch`, what must be watched regarding fields added by A?
 
-### Bài tập 4 — Trường hợp version không khả dụng
+### Exercise 4 — Unavailable Version Scenarios
 
-Thiết kế một hàm đọc cấu hình được yêu cầu version 5. Hãy liệt kê hành vi cho version còn đọc được, version bị soft delete, version bị destroy, không có quyền đọc và lỗi mạng. Không sử dụng credential mặc định khi không đọc được dữ liệu bắt buộc.
+Design a function that reads configuration for a requested version 5. List expected behavior for: readable version, soft-deleted version, destroyed version, missing read permission, and network error. Never fall back to default credentials when required data cannot be read.
 
-**Định hướng:** xử lý trạng thái phiên bản theo semantics của KV v2, giữ lỗi quyền/kết nối tách biệt và chỉ chuyển DTO đã hợp lệ sang tầng nghiệp vụ.
+**Guidance:** handle version states per KV v2 semantics, keep permission/connection errors distinct, and pass only validated DTOs to business layers.
 
-## 15. Những điều cần ghi nhớ
+## 15. Key Takeaways
 
-- `Versioned<T>` diễn tả **dữ liệu có kiểu `T`** cùng thông tin phiên bản trong Spring Vault. Với KV v2, dùng `VaultVersionedKeyValueOperations` khi cần biết hoặc yêu cầu một version.
-- `getData()` là dữ liệu nghiệp vụ; version và metadata là thông tin lưu trữ/vận hành. Không nhét chúng vào DTO bí mật chỉ để “đủ trường”.
-- Khi gọi KV v2 qua endpoint HTTP trực tiếp, `data` của phản hồi chứa `data` nghiệp vụ và `metadata` phiên bản. API KV có phiên bản của Spring Vault giúp xử lý lớp bao này.
-- **Storage version**, **schema_version**, **rotation time** và **lease/token lifecycle** là các khái niệm khác nhau.
-- CAS giúp phát hiện một số xung đột ghi nhưng không thay thế kiểm tra schema, merge dữ liệu và kiểm soát quyền.
-- Version cũ có thể bị xóa mềm, hủy hoặc hết lịch sử; không mặc định mọi version đều đọc được hay credential cũ vẫn hợp lệ.
-- Ánh xạ có kiểu vẫn cần validation, kiểm thử tích hợp và cách giám sát an toàn. Không log `Versioned<T>` hoặc DTO chứa secrets.
+- `Versioned<T>` represents **typed data `T`** paired with version information in Spring Vault. For KV v2, use `VaultVersionedKeyValueOperations` when you need to inspect or request a version.
+- `getData()` holds business data; version and metadata are storage/operational details. Do not cram them into secret DTOs just to "have every field".
+- When calling KV v2 directly via its HTTP endpoint, the response `data` contains business `data` and version `metadata`. Spring Vault's versioned KV API handles this wrapper.
+- **Storage version**, **`schema_version`**, **rotation time**, and **lease/token lifecycle** are four distinct concepts.
+- CAS detects certain write conflicts, but does not replace schema validation, data merging, or access control.
+- Old versions can be soft-deleted, destroyed, or pruned from history; never assume every version is readable or that old credentials remain valid.
+- Typed mapping still requires validation, integration testing, and safe observability. Never log `Versioned<T>` or DTOs containing secrets.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — `Versioned<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/Versioned.html): giá trị có version và metadata.
-- [Spring Vault — `VaultVersionedKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): thao tác KV v2 có phiên bản.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/KV v2, đọc version và semantics dữ liệu.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): lớp `data`/`metadata`, CAS, soft delete và destroy.
-- [HashiCorp Vault — KV Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv): mục đích KV engine và khác biệt giữa các phiên bản.
+- [Spring Vault — `Versioned<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/Versioned.html): versioned value and metadata.
+- [Spring Vault — `VaultVersionedKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): versioned KV v2 operations.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/KV v2, version reads, and data semantics.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data`/`metadata` layers, CAS, soft delete, and destroy.
+- [HashiCorp Vault — KV Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv): purpose of the KV engine and differences between versions.

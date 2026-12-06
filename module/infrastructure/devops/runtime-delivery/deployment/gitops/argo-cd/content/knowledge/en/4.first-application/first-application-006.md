@@ -1,73 +1,73 @@
-# Thay manifest trong Git rồi quan sát trạng thái OutOfSync
+# Modifying Manifests in Git and Observing the OutOfSync State
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể tạo một thay đổi có ý nghĩa trong nguồn Git, quan sát Application chuyển từ `Synced` sang `OutOfSync`, đọc diff giữa desired/live và giải thích vì sao commit mới chưa đồng nghĩa tài nguyên trong cluster đã đổi.
+After this lesson, you will be able to make a meaningful change in a Git source, observe an Application transition from `Synced` to `OutOfSync`, read the diff between desired and live state, and explain why a new commit does not automatically mean cluster resources have changed.
 
-Bài thuộc chương **Ứng dụng đầu tiên** của module `DEVOPS_ARGO_CD`. Bài thực hành tập trung vào bước **phát hiện khác biệt**. Để thấy rõ bước này, Application lab sử dụng manual sync và không có automation khác đồng bộ thay bạn trong lúc quan sát.
+This lesson belongs to the **First Application** chapter of the `DEVOPS_ARGO_CD` module. The lab focuses on the **difference detection** step. To observe this step clearly, the lab Application uses manual sync and has no other automation syncing on your behalf while you observe.
 
-## 1. Kết quả cần tạo ra
+## 1. Outcome to Produce
 
-Giả sử ứng dụng demo đang có một replica và nguồn Git cũng khai báo một replica. Bạn đổi Git thành hai replica, đưa thay đổi vào nhánh Application theo dõi, rồi chỉ cập nhật phép so sánh.
+Suppose the demo application currently has one replica and the Git source also declares one replica. You change Git to two replicas, push the change to the branch tracked by the Application, and then refresh only the comparison.
 
-| Thời điểm | Desired từ Git | Live trong cluster | Sync status kỳ vọng |
+| Moment | Desired from Git | Live in Cluster | Expected Sync Status |
 | --- | --- | --- | --- |
-| Trước thay đổi | Một replica | Một replica | `Synced` |
-| Sau khi sửa local, chưa đưa lên nguồn được theo dõi | Vẫn là phiên bản remote cũ | Một replica | Có thể vẫn `Synced` |
-| Sau khi Git có thay đổi và Argo CD đã so sánh | Hai replica | Một replica | `OutOfSync` |
-| Sau một lần sync thành công, nếu thực hiện tiếp | Hai replica | Hai replica | Trở về `Synced` khi không còn khác biệt |
+| Before change | One replica | One replica | `Synced` |
+| After editing locally, before pushing to tracked source | Still old remote version | One replica | May still be `Synced` |
+| After Git has the change and Argo CD has compared | Two replicas | One replica | `OutOfSync` |
+| After a subsequent successful sync, if performed | Two replicas | Two replicas | Returns to `Synced` when no differences remain |
 
-`OutOfSync` cho biết tài nguyên không khớp trạng thái đích theo phép so sánh của Argo CD. Nó không tự có nghĩa ứng dụng đã hỏng. Sync status và health là những tín hiệu riêng. [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+`OutOfSync` indicates that resources do not match the target state under Argo CD's comparison. It does not by itself mean the application is broken. Sync status and health are separate signals. [Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
 ```mermaid
 flowchart LR
-    A[Git và cluster cùng một replica] --> B[Sửa Git thành hai replica]
-    B --> C[Commit và đưa vào revision được theo dõi]
-    C --> D[Argo CD refresh và render]
-    D --> E[Desired hai, live một]
-    E --> F[OutOfSync và diff]
-    F --> G[Quan sát trước khi yêu cầu sync]
+    A[Git and cluster both at one replica] --> B[Edit Git to two replicas]
+    B --> C[Commit and push to tracked revision]
+    C --> D[Argo CD refreshes and renders]
+    D --> E[Desired two, live one]
+    E --> F[OutOfSync and diff]
+    F --> G[Observe before requesting sync]
 ```
 
-## 2. Chuẩn bị lab có thể kiểm soát
+## 2. Prepare a Controllable Lab
 
-Ví dụ dùng các tên sau:
+The example uses the following names:
 
 ```text
 Application: demo-gitops
-Namespace chứa Application: argocd
-Cluster/context lab: kind-argocd-lab
-Namespace workload: demo-app
+Namespace containing Application: argocd
+Lab cluster/context: kind-argocd-lab
+Workload namespace: demo-app
 Deployment: demo-web
-Git branch theo dõi: main
+Tracked Git branch: main
 Source path: manifests/demo
-File cần sửa: manifests/demo/deployment.yaml
+File to edit: manifests/demo/deployment.yaml
 ```
 
-Các tên dùng để minh họa một repository lab của bạn. Nếu đang dùng guestbook hoặc ứng dụng khác, thay đồng bộ Application, namespace, tên Deployment, nhánh và file theo cấu hình thực tế.
+These names illustrate your own lab repository. If you are using guestbook or another application, substitute the Application, namespace, Deployment name, branch, and file consistently according to your actual configuration.
 
-Điều kiện đầu vào:
+Prerequisites:
 
-- Argo CD và đường UI/CLI đang hoạt động.
-- Application đã tồn tại, đã triển khai và đang khớp nguồn ban đầu.
-- Bạn có quyền tạo thay đổi trong repository lab hoặc fork mà Application thực sự đọc.
-- Source chứa manifest Deployment có field `spec.replicas` rõ ràng.
-- Không có HPA hoặc controller khác đang sở hữu field replicas của Deployment này.
-- Không có ignore rule làm phép so sánh bỏ qua replicas.
-- Automated sync chưa bật và không có hệ thống khác tự yêu cầu sync trong lúc làm bài.
+- Argo CD and UI/CLI paths are working.
+- The Application already exists, is deployed, and matches the initial source.
+- You have permission to make changes in the lab repository or fork that the Application actually reads.
+- The source contains a Deployment manifest with an explicit `spec.replicas` field.
+- No HPA or other controller owns this Deployment's `replicas` field.
+- No ignore rule causes the comparison to skip `replicas`.
+- Automated sync is disabled and no other system automatically triggers sync during the exercise.
 
-Nếu Application vẫn trỏ tới repository mẫu mà bạn không có quyền sửa, tạo nguồn lab có quyền ghi và cấu hình Application dùng nguồn đó trước. Thay đổi trong một fork khác không ảnh hưởng Application vẫn theo repository gốc.
+If the Application still points to a sample repository you cannot edit, create a writable lab source and configure the Application to use that source first. Changes in a separate fork do not affect an Application still tracking the upstream repository.
 
-## 3. Xác minh nguồn và sync policy trước khi sửa
+## 3. Verify Source and Sync Policy Before Editing
 
-Đọc thông tin Application:
+Inspect Application details:
 
 ```bash
 argocd app get demo-gitops
 kubectl --context kind-argocd-lab -n argocd get application demo-gitops -o yaml
 ```
 
-Đối chiếu source mong muốn, chẳng hạn:
+Cross-check the expected source, for example:
 
 ```yaml
 spec:
@@ -81,17 +81,17 @@ spec:
   syncPolicy: {}
 ```
 
-Đây là trích đoạn minh họa. URL cần là repository thật của lab. `syncPolicy: {}` không bật automated sync.
+This is an illustrative snippet. The URL must be the actual lab repository. `syncPolicy: {}` does not enable automated sync.
 
-Nếu Application đang dùng auto-sync, Git thay đổi có thể được đồng bộ rất nhanh, khiến cửa sổ `OutOfSync` quá ngắn để quan sát. Chỉ tắt `selfHeal` không đủ cho mục tiêu này: auto-sync vẫn có thể triển khai thay đổi từ Git. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+If the Application uses auto-sync, Git changes may be synced very quickly, making the `OutOfSync` window too brief to observe. Disabling `selfHeal` alone is not enough for this objective: auto-sync can still deploy changes coming from Git. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Thiết lập manual sync ở đúng nguồn quản lý Application. Nếu Application được ApplicationSet sinh, sửa trực tiếp policy ở Application con có thể bị ghi lại theo template. Cần điều phối ở lớp sở hữu cấu hình, không liên tục chỉnh lại trên UI.
+Set manual sync at the authoritative source managing the Application. If the Application is generated by an ApplicationSet, editing the policy directly on the child Application may be overwritten by the template. Coordinate changes at the configuration-owning layer rather than repeatedly editing in the UI.
 
-Kiểm tra chưa có sync operation khác đang chạy. Bài học giả định bạn quan sát một thay đổi độc lập để giải thích được nguyên nhân.
+Verify no other sync operation is currently running. This lesson assumes you observe an isolated change so you can explain its cause.
 
-## 4. Ghi nhận trạng thái ban đầu
+## 4. Record the Initial State
 
-Cập nhật thông tin và đọc live Deployment:
+Refresh information and inspect the live Deployment:
 
 ```bash
 argocd app get demo-gitops --refresh
@@ -99,31 +99,31 @@ kubectl --context kind-argocd-lab -n demo-app get deployment demo-web
 kubectl --context kind-argocd-lab -n demo-app get deployment demo-web -o jsonpath='{.spec.replicas}'
 ```
 
-Kết quả `spec.replicas` kỳ vọng là `1` cho ví dụ này. `get deployment` còn thể hiện tình trạng Ready/Available; hãy ghi nhận cả cấu hình và tình trạng phục vụ.
+The expected `spec.replicas` output is `1` for this example. `get deployment` also shows Ready/Available status; record both configuration and serving status.
 
-Xem diff ban đầu:
+Inspect the initial diff:
 
 ```bash
 argocd app diff demo-gitops
 ```
 
-Nếu đã có khác biệt không liên quan, hãy xác định và xử lý trước hoặc chọn một Application lab sạch hơn. Nếu không có trạng thái nền rõ ràng, bạn khó chứng minh khác biệt sau đó do chính commit của bài học tạo ra.
+If unrelated differences already exist, identify and resolve them first or choose a cleaner lab Application. Without a clear baseline state, it is hard to prove that later differences were caused specifically by this lesson's commit.
 
-Một bản ghi ban đầu có thể là:
+An initial record might look like:
 
 ```text
-Revision đã quan sát: commit A
+Observed revision: commit A
 Sync: Synced
-Health: Healthy theo kiểm tra hiện tại
+Health: Healthy per current check
 Deployment.spec.replicas: 1
-Thay đổi đang chờ: không có
+Pending changes: none
 ```
 
-Đây là ví dụ kết quả cần thu thập, không phải output bảo đảm cho mọi hệ thống.
+This is an example of the data to collect, not guaranteed output for every system.
 
-## 5. Đổi đúng một field trong manifest local
+## 5. Change Exactly One Field in the Local Manifest
 
-Trong clone repository lab, kiểm tra nhánh và trạng thái:
+In your lab repository clone, check branch and status:
 
 ```bash
 git status --short
@@ -131,11 +131,11 @@ git branch --show-current
 git log -1 --oneline
 ```
 
-Làm việc trên nhánh phù hợp với quy trình của repository. Giữ các thay đổi ngoài bài tách khỏi commit này.
+Work on the branch appropriate for your repository workflow. Keep out-of-scope changes separate from this commit.
 
-Mở file `manifests/demo/deployment.yaml` và chỉ đổi `spec.replicas` từ `1` sang `2`. Không thay toàn bộ Deployment bằng một trích đoạn thiếu selector hoặc Pod template.
+Open `manifests/demo/deployment.yaml` and change only `spec.replicas` from `1` to `2`. Do not replace the whole Deployment with a snippet missing the selector or Pod template.
 
-Diff mong muốn:
+Expected diff:
 
 ```diff
  spec:
@@ -143,20 +143,20 @@ Diff mong muốn:
 +  replicas: 2
 ```
 
-Kiểm tra file và các lỗi định dạng dễ thấy:
+Verify the file and catch obvious formatting issues:
 
 ```bash
 git diff -- manifests/demo/deployment.yaml
 git diff --check
 ```
 
-Mục đích của thay đổi replicas là tạo khác biệt rõ ràng, dễ đọc và không yêu cầu một image mới. Đừng dùng việc sửa comment hoặc đổi khoảng trắng để kỳ vọng `OutOfSync`: nếu kết quả manifest không đổi, trạng thái đích vẫn có thể giữ nguyên.
+The purpose of changing replicas is to produce a clear, readable difference without requiring a new image. Do not expect editing comments or whitespace to trigger `OutOfSync`: if the resulting manifests are unchanged, the target state can remain identical.
 
-Nếu source dùng Helm hoặc Kustomize, phải sửa đầu vào có hiệu lực ở kết quả render. Chẳng hạn, base đổi replicas thành hai nhưng overlay vẫn đặt một thì desired cuối cùng chưa chắc thay đổi.
+If the source uses Helm or Kustomize, edit the input that takes effect in the rendered output. For example, changing replicas to two in base while an overlay still sets one may leave the final desired output unchanged.
 
-## 6. Đưa thay đổi vào đúng revision được Application theo dõi
+## 6. Deliver the Change to the Exact Revision Tracked by the Application
 
-Với repository lab cho phép làm trực tiếp trên nhánh `main`, có thể thực hiện:
+For a lab repository allowing direct work on `main`, you can run:
 
 ```bash
 git add manifests/demo/deployment.yaml
@@ -164,65 +164,65 @@ git commit -m "Scale demo-web to two replicas for OutOfSync lab"
 git push origin main
 ```
 
-Các lệnh này giả định bạn thực sự đang commit trên `main` và remote `origin` là nguồn lab phù hợp. Nếu repository dùng pull request, tạo thay đổi trên nhánh làm việc, hoàn tất review rồi merge vào nhánh được Application theo dõi.
+These commands assume you are actually committing on `main` and `origin` is the appropriate lab remote. If the repository uses pull requests, make the change on a working branch, complete review, and merge into the branch tracked by the Application.
 
-Điểm cần kiểm tra là **commit đã nằm trong revision nguồn của Application**. Chỉ tạo commit local chưa đủ; push nhánh feature cũng chưa đủ nếu Application vẫn đọc `main`.
+The key check is that **the commit is in the Application's tracked source revision**. Making a local commit alone is not enough; pushing a feature branch is also not enough if the Application still reads `main`.
 
-Có thể ghi lại commit và đối chiếu remote:
+You can record the commit and check the remote:
 
 ```bash
 git rev-parse HEAD
 git ls-remote origin refs/heads/main
 ```
 
-Nếu quy trình PR tạo merge commit khác, revision trên remote có thể khác SHA commit làm việc. Hãy đối chiếu nội dung và quan hệ commit theo kết quả merge thực tế.
+If the PR workflow creates a different merge commit, the revision on the remote may differ from your working branch commit SHA. Compare content and commit ancestry based on the actual merge result.
 
-Nếu Application pin commit A, push commit B vào main không tự thay `targetRevision` từ A sang B. Khi đó cần cập nhật revision theo quy trình hoặc dùng một Application lab theo nhánh để thực hiện bài này. [Chiến lược theo dõi revision](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+If the Application pins commit A, pushing commit B to `main` does not automatically update `targetRevision` from A to B. In that case, update the revision per your workflow or use a branch-tracking lab Application for this lesson. [Revision Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-## 7. Để Argo CD phát hiện thay đổi rồi refresh khi cần
+## 7. Let Argo CD Detect the Change and Refresh When Needed
 
-Argo CD có thể phát hiện thay đổi nguồn qua cơ chế kiểm tra định kỳ hoặc webhook tùy cấu hình. Không cần giả định thay đổi sẽ xuất hiện tức thì sau `git push`.
+Argo CD can detect source changes via periodic polling or webhooks depending on configuration. Do not assume a change will appear instantaneously after `git push`.
 
-Tài liệu mô tả chu kỳ polling cùng jitter có thể được cấu hình; vì vậy không nên dùng một số giây cố định làm cam kết cho mọi hệ thống. [FAQ về kiểm tra thay đổi Git](https://argo-cd.readthedocs.io/en/stable/faq/).
+The documentation notes a configurable polling interval with jitter; therefore, do not rely on a fixed number of seconds as a guarantee across all systems. [Git Polling FAQ](https://argo-cd.readthedocs.io/en/stable/faq/).
 
-Để chủ động quan sát trong lab:
+To observe proactively in the lab:
 
 ```bash
 argocd app get demo-gitops --refresh
 ```
 
-`--refresh` yêu cầu cập nhật dữ liệu Application. Nếu cần kiểm tra lại cả target manifests cache trong quá trình chẩn đoán, có:
+`--refresh` requests updating the Application's data. If you also need to re-evaluate the cached target manifests during diagnosis, use:
 
 ```bash
 argocd app get demo-gitops --hard-refresh
 ```
 
-Không cần hard refresh lặp liên tục cho một thay đổi Git thông thường. Hãy dùng nó khi có lý do cụ thể, chẳng hạn cần kiểm tra lại kết quả render đã cache sau khi điều tra đầu vào. [Lệnh app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+There is no need to repeatedly run hard refresh for a normal Git change. Use it when there is a specific reason, such as re-checking cached render output while investigating inputs. [app get Command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Refresh và sync có ý nghĩa khác nhau. Refresh giúp biết khác biệt; sync yêu cầu đưa live state về desired. Với bài lab đang manual sync, refresh không phải thao tác tăng replica trong cluster.
+Refresh and sync have different meanings. Refresh reveals differences; sync requests bringing live state to desired state. With this lab using manual sync, refresh is not an operation that increases replicas in the cluster.
 
-Webhook giúp thông báo thay đổi để Argo CD cập nhật sớm hơn theo cấu hình. Nó không tự thay thế sync policy hoặc quyết định cho phép triển khai. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
+Webhooks notify Argo CD of changes so it can update sooner as configured. They do not replace sync policy or deployment authorization decisions. [Webhook Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
 
-## 8. Quan sát OutOfSync trên UI và CLI
+## 8. Observe OutOfSync in the UI and CLI
 
-### Trên UI
+### In the UI
 
-1. Mở Application `demo-gitops`.
-2. Xem revision nguồn hiện được nhận diện.
-3. Dùng thao tác Refresh nếu cần.
-4. Quan sát Sync status.
-5. Chọn Deployment `demo-web` và mở phần diff phù hợp phiên bản UI.
-6. Giữ nguyên trạng thái để đọc bằng chứng trước khi yêu cầu Sync.
+1. Open Application `demo-gitops`.
+2. Check the currently recognized source revision.
+3. Click Refresh if needed.
+4. Observe the Sync status.
+5. Select Deployment `demo-web` and open the diff view appropriate to your UI version.
+6. Leave the state as-is to inspect evidence before requesting Sync.
 
-Kỳ vọng của ví dụ:
+Expected example state:
 
 ```text
 Target/desired replicas: 2
 Live replicas:           1
-Sync status:            OutOfSync
+Sync status:             OutOfSync
 ```
 
-### Trên CLI
+### In the CLI
 
 ```bash
 argocd app get demo-gitops
@@ -230,99 +230,99 @@ argocd app diff demo-gitops
 argocd app manifests demo-gitops
 ```
 
-Đọc tên tài nguyên và nhãn live/target của công cụ diff, thay vì chỉ dựa vào màu hoặc dấu cộng/trừ. Hướng hiển thị có thể phụ thuộc công cụ; ý nghĩa cần xác định là Git đang yêu cầu hai trong khi cluster còn một.
+Read resource names and the diff tool's live/target labels rather than relying solely on colors or plus/minus signs. Display direction can depend on the tool; the key point to confirm is that Git requests two while the cluster still has one.
 
-Lệnh diff có thể trả exit code khác 0 vì tìm thấy khác biệt. Đây không tự đồng nghĩa lỗi kết nối hay render; cần đọc output và quy ước của lệnh. [Lệnh app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+The diff command may return a non-zero exit code because it found differences. This does not automatically mean a connection or render error; check the output and command conventions. [app diff Command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Kiểm tra live vẫn còn một:
+Verify live still has one:
 
 ```bash
 kubectl --context kind-argocd-lab -n demo-app get deployment demo-web -o jsonpath='{.spec.replicas}'
 ```
 
-Nếu Argo CD quản lý cluster khác với cluster đang cài nó, thay context ở lệnh `kubectl` bằng context của đích. Lấy số replica ở nhầm cluster sẽ làm bằng chứng không còn liên hệ với Application đang đọc.
+If Argo CD manages a different cluster than the one it is installed in, replace the context in the `kubectl` command with the destination's context. Reading the replica count from the wrong cluster invalidates the evidence relative to the Application being inspected.
 
-## 9. Vì sao ứng dụng vẫn có thể Healthy?
+## 9. Why Can the Application Still Be Healthy?
 
-Nếu Pod đang chạy với một replica vẫn đáp ứng kiểm tra sức khỏe, Application có thể tiếp tục `Healthy` dù `OutOfSync`. Bản cũ chưa ngừng phục vụ chỉ vì Git vừa thay đổi yêu cầu cấu hình.
+If the Pod running with one replica still passes health checks, the Application can remain `Healthy` despite being `OutOfSync`. The old version does not stop serving simply because Git just changed the requested configuration.
 
-| Tín hiệu | Câu hỏi được trả lời |
+| Signal | Question Answered |
 | --- | --- |
-| Sync status | Live có khớp manifest đích đang được so sánh không? |
-| Health status | Tài nguyên hiện có đạt trạng thái sức khỏe theo đánh giá không? |
-| Sync operation | Một thao tác đồng bộ cụ thể đã thực hiện và kết thúc thế nào? |
+| Sync status | Does live match the desired manifest currently being compared? |
+| Health status | Do existing resources meet the evaluated health state? |
+| Sync operation | How did a specific sync operation execute and finish? |
 
-Không suy ra “có commit mới là ứng dụng đã được triển khai”. Bài học cố ý giữ khoảng cách giữa ba sự kiện:
+Do not infer "a new commit means the application has been deployed." This lesson intentionally preserves the gap between three events:
 
 ```text
-Commit xuất hiện ở nguồn được theo dõi
-                    ↓
-Argo CD nhận và so sánh được trạng thái mới
-                    ↓
-Một thao tác sync thực sự thay đổi live state
+Commit appears in the tracked source
+               ↓
+Argo CD receives and compares the new state
+               ↓
+An actual sync operation modifies live state
 ```
 
-Cũng không suy ra mọi trạng thái lỗi đều nên sửa bằng Sync. Nếu repo-server không render được manifest, cần giải quyết lỗi nguồn/render trước; đó không phải cùng tình huống với một diff replicas hợp lệ.
+Also do not infer that every error state should be fixed by clicking Sync. If the repo-server cannot render manifests, resolve the source/render error first; that is not the same situation as a valid replica diff.
 
-## 10. Nếu không thấy OutOfSync, điều tra theo thứ tự
+## 10. If You Do Not See OutOfSync, Investigate in Order
 
-| Câu hỏi | Ví dụ nguyên nhân |
+| Question | Example Cause |
 | --- | --- |
-| Đúng instance và Application chưa? | UI hoặc CLI đang trỏ một môi trường khác |
-| Đúng repository remote chưa? | Sửa fork nhưng Application đọc repo gốc |
-| Đúng revision chưa? | Commit chỉ ở feature branch hoặc Application pin commit cũ |
-| Thay đổi đã lên remote chưa? | Chỉ save file hoặc commit local |
-| Đúng path và file đầu vào chưa? | Sửa tài liệu hoặc manifest ngoài tập được đọc |
-| Kết quả render có đổi không? | Helm values/overlay/override vẫn đặt replicas về một |
-| Field có được so sánh không? | Ignore rule hoặc quyền sở hữu với controller khác |
-| Argo CD đã nhận revision mới chưa? | Chưa refresh, nguồn lỗi hoặc controller đang chậm |
-| Có auto-sync hoặc tác nhân khác không? | Live đã được cập nhật thành hai trước khi quan sát |
+| Right instance and Application? | UI or CLI is pointing at a different environment |
+| Right Git remote repository? | Edited a fork while the Application reads the upstream repo |
+| Right revision? | Commit is only on a feature branch or Application pins an old commit |
+| Change pushed to remote? | Only saved locally or committed locally |
+| Right path and input file? | Edited documentation or a manifest outside the read set |
+| Did rendered output change? | Helm values/overlay/overrides still force replicas to one |
+| Is the field compared? | Ignore rule or ownership by another controller |
+| Has Argo CD picked up the new revision? | Not refreshed yet, source error, or controller is slow |
+| Is auto-sync or another actor active? | Live was already updated to two before you observed |
 
-### Trường hợp Application tự về Synced rất nhanh
+### If the Application Returns to Synced Very Quickly
 
-Xem sync policy và lịch sử operation. Nếu live đã là hai, auto-sync hoặc một tác nhân khác có thể đã triển khai thay đổi. Kết quả đó không phủ nhận cơ chế phát hiện diff; chỉ là bạn chưa giữ được cửa sổ quan sát như thiết kế bài lab.
+Check the sync policy and operation history. If live is already two, auto-sync or another actor may have deployed the change. That outcome does not contradict diff detection; it only means you did not preserve the observation window as designed in the lab.
 
-Chuẩn bị lại manual sync ở đúng nguồn quản lý rồi chọn một thay đổi tiếp theo có kiểm soát. Đừng làm workload lỗi chỉ để giữ một trạng thái bất thường trên màn hình.
+Re-establish manual sync at the right management source, then pick another controlled change. Do not intentionally break a workload just to keep an abnormal status on screen.
 
-### Trường hợp báo lỗi so sánh hoặc sinh manifest
+### If Comparison or Manifest Generation Reports an Error
 
-Đọc condition/lỗi cụ thể. Ví dụ YAML sai thụt đầu dòng hoặc patch không hợp lệ làm hệ thống không tạo được desired state như dự định. Sửa lỗi cấu hình, đưa thay đổi hợp lệ vào nguồn và kiểm tra lại.
+Read the specific condition/error. For example, invalid YAML indentation or a broken patch prevents the system from producing the intended desired state. Fix the configuration error, push a valid change to the source, and re-check.
 
-Không dùng `ignoreDifferences` rộng chỉ để làm trạng thái trở về Synced; mục tiêu bài học là hiểu khác biệt thực, không che nó.
+Do not use broad `ignoreDifferences` rules just to force status back to `Synced`; the lesson's goal is to understand real differences, not hide them.
 
-## 11. Chứng minh khác biệt do Git thay đổi
+## 11. Prove the Difference Came from a Git Change
 
-Một bằng chứng bài thực hành tốt gồm bốn phần:
+Good lab evidence has four parts:
 
-1. Commit hoặc revision nguồn chứa thay đổi replicas một thành hai.
-2. Manifest mong muốn sau render thực sự có replicas bằng hai.
-3. Live Deployment của đúng cluster/namespace vẫn có replicas bằng một.
-4. Argo CD báo OutOfSync và diff chỉ rõ field liên quan.
+1. The commit or source revision containing the replica change from one to two.
+2. Rendered desired manifests actually showing replicas equal to two.
+3. The live Deployment in the right cluster/namespace still having replicas equal to one.
+4. Argo CD reporting `OutOfSync` with a diff pinpointing the relevant field.
 
-Có thể ghi theo mẫu:
+You can record it using this template:
 
 ```text
 Application: demo-gitops
-Source/revision: ghi nguồn và commit thực tế
-Tài nguyên: apps/Deployment demo-app/demo-web
+Source/revision: record actual source and commit
+Resource: apps/Deployment demo-app/demo-web
 Desired spec.replicas: 2
 Live spec.replicas: 1
-Sync status sau refresh: OutOfSync
-Sync operation mới đã chạy: chưa
-Health: ghi giá trị quan sát thực tế
+Sync status after refresh: OutOfSync
+New sync operation run: no
+Health: record actual observed value
 ```
 
-Ảnh chụp UI có ích nếu thể hiện đúng tài nguyên và revision. Không cần thu credential, token hoặc toàn bộ Secret để chứng minh một diff replicas.
+UI screenshots are helpful if they show the right resource and revision. You do not need to capture credentials, tokens, or full Secrets to prove a replica diff.
 
-Bài này tạo khác biệt bằng cách thay **desired state trong Git**. Một bài khác có thể tạo drift bằng cách sửa trực tiếp **live state trong cluster**. Cả hai đều có thể dẫn tới OutOfSync, nhưng nguyên nhân và cách quyết định thay đổi hợp lệ khác nhau.
+This lesson creates a difference by changing **desired state in Git**. Another lesson may create drift by directly editing **live state in the cluster**. Both can produce `OutOfSync`, but the cause and how valid changes are decided differ.
 
-## 12. Kết thúc lab theo trạng thái mong muốn đã chọn
+## 12. Conclude the Lab in Your Chosen Desired State
 
-Sau khi ghi nhận đủ bằng chứng, bạn có thể hoàn tất theo một trong hai ý định:
+After gathering sufficient evidence, finish according to one of two intents:
 
-### Giữ cấu hình hai replica
+### Keep the Two-Replica Configuration
 
-Nếu quyết định hợp lệ của lab là chạy hai replica, thực hiện sync theo quy trình rồi kiểm tra lại:
+If the valid lab decision is to run two replicas, execute sync per workflow and re-verify:
 
 ```bash
 argocd app sync demo-gitops
@@ -330,25 +330,25 @@ argocd app get demo-gitops
 kubectl --context kind-argocd-lab -n demo-app rollout status deployment/demo-web --timeout=120s
 ```
 
-Khi thao tác hoàn tất và không có khác biệt khác, sync status có thể về Synced; health có thể cần thời gian phản ánh tài nguyên sẵn sàng. Nếu Pod thứ hai Pending do thiếu tài nguyên, đó là vấn đề rollout/capacity cần điều tra tiếp.
+Once the operation completes with no other differences, sync status may return to `Synced`; health may take time to reflect ready resources. If the second Pod is `Pending` due to insufficient resources, that is a rollout/capacity issue to investigate further.
 
-### Quay về cấu hình một replica
+### Return to the One-Replica Configuration
 
-Nếu thay đổi chỉ phục vụ quan sát, tạo commit hoàn tác hoặc cập nhật lại replicas trong Git theo quy trình. Đưa commit vào nguồn được theo dõi rồi refresh. Khi desired trở lại một và live vẫn một, Application có thể về Synced mà không cần một lần triển khai thay đổi replicas.
+If the change was solely for observation, create a revert commit or update replicas back in Git following the workflow. Deliver the commit to the tracked source and refresh. When desired returns to one while live is still one, the Application may return to `Synced` without needing a live replica deployment change.
 
-Giữ lịch sử rõ ràng bằng thay đổi mới trong Git; không cần xóa namespace hoặc làm mất lịch sử nhánh để kết thúc bài. Nếu trước đó đã sync thành hai, cần sync cấu hình hoàn tác để live quay về một.
+Keep history clean with a new commit in Git; do not delete the namespace or rewrite branch history to end the exercise. If you had already synced to two earlier, you will need to sync the reverted configuration so live returns to one.
 
-Chọn một ý định cuối và xác nhận trạng thái thực tế, thay vì để một OutOfSync không được giải thích trong môi trường dùng chung.
+Choose one final intent and confirm the actual state, rather than leaving an unexplained `OutOfSync` in a shared environment.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Sửa một comment rồi push có bắt buộc tạo OutOfSync không?
-2. Vì sao tắt self-heal nhưng vẫn giữ auto-sync có thể không giữ được trạng thái quan sát?
-3. Nếu `targetRevision` pin commit A, commit B trên main có trở thành desired ngay không?
-4. Refresh có làm Deployment tăng replica trong bài manual sync không?
-5. Vì sao OutOfSync và Healthy có thể xuất hiện cùng nhau?
-6. Khi live vẫn một và Git được hoàn tác về một, có bắt buộc phải sync mới về Synced không?
+1. Does editing a comment and pushing necessarily create `OutOfSync`?
+2. Why might disabling `selfHeal` while keeping auto-sync fail to preserve the observation window?
+3. If `targetRevision` pins commit A, does commit B on `main` immediately become desired?
+4. Does refresh increase Deployment replicas in a manual sync exercise?
+5. Why can `OutOfSync` and `Healthy` appear together?
+6. When live is still one and Git is reverted to one, is a sync required to return to `Synced`?
 
-Gợi ý: phép so sánh dựa trên manifest có ý nghĩa; auto-sync có thể xử lý thay đổi Git; pin commit phải được cập nhật; refresh và sync khác nhiệm vụ; sức khỏe phản ánh trạng thái tài nguyên hiện có; nếu desired/live đã khớp và phép so sánh cập nhật thì không cần tạo một thay đổi live vô ích.
+Hint: comparison is based on meaningful manifests; auto-sync can process Git changes; pinned commits must be updated; refresh and sync have different roles; health reflects existing resource state; if desired/live already match and comparison updates, there is no need to trigger an unnecessary live change.
 
-Hoàn thành bài khi bạn chứng minh được chuỗi **thay đổi Git hợp lệ → revision mới được nhận → manifest đích đổi → live chưa đổi → OutOfSync có diff giải thích được**. Đây là nền tảng để tự tin phân biệt phát hiện thay đổi với thực hiện triển khai trong Argo CD.
+You complete the lesson when you can demonstrate the chain **valid Git change → new revision picked up → desired manifests change → live unchanged → OutOfSync with an explainable diff**. This is the foundation for confidently distinguishing change detection from deployment execution in Argo CD.

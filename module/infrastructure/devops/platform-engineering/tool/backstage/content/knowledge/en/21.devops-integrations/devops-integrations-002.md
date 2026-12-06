@@ -1,30 +1,30 @@
-# Hiển thị build và pipeline qua plugin CI được lựa chọn
+# Displaying Builds and Pipelines via a Selected CI Plugin
 
-> **Chương: Tích hợp DevOps.** Trong **DEVOPS_BACKSTAGE**, trang entity của Software Catalog có thể hiển thị build và pipeline từ hệ thống CI mà team đang vận hành. Plugin CI kết nối entity với repository hoặc build definition, truy vấn trạng thái run, rồi trình bày lịch sử và chi tiết thực thi ngay trong Backstage. Bài này hướng dẫn chọn plugin phù hợp, cấu hình ví dụ GitHub Actions, so sánh với Azure Pipelines và Jenkins, đồng thời kiểm soát credential, annotation và quyền thao tác.
+> **Chapter: DevOps Integrations.** In **DEVOPS_BACKSTAGE**, a Software Catalog entity page can display builds and pipelines from the CI system your team operates. A CI plugin connects an entity to a repository or build definition, queries run statuses, and presents execution history and details directly inside Backstage. This lesson guides you through choosing the right plugin, configuring a GitHub Actions example, comparing it with Azure Pipelines and Jenkins, and governing credentials, annotations, and operational permissions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt CI provider, CI plugin frontend, backend integration và entity annotation.
-2. Chọn plugin theo CI platform, chức năng cần hiển thị, mức độ duy trì và frontend system của Backstage.
-3. Liên kết Component trong Catalog với repository hoặc build definition của CI.
-4. Cấu hình GitHub OAuth và cài GitHub Actions plugin.
-5. Thêm tab CI/CD hoặc GitHub Actions vào entity page ở frontend system cũ và mới.
-6. Hiển thị workflow runs, trạng thái, branch, commit, jobs, steps và logs.
-7. Cấu hình Azure Pipelines hoặc Jenkins theo annotation riêng của từng plugin.
-8. Xử lý monorepo, nhiều repository và nhiều CI instance.
-9. Bảo vệ OAuth credentials, API token và quyền retry workflow.
-10. Kiểm chứng dữ liệu build được gắn đúng entity và chẩn đoán lỗi tích hợp.
+1. Distinguish between a CI provider, CI frontend plugin, backend integration, and entity annotation.
+2. Select a plugin based on CI platform, required display capabilities, maintenance status, and Backstage frontend system.
+3. Link a Component in the Catalog to a CI repository or build definition.
+4. Configure GitHub OAuth and install the GitHub Actions plugin.
+5. Add a CI/CD or GitHub Actions tab to an entity page in both the legacy and new frontend systems.
+6. Display workflow runs, statuses, branches, commits, jobs, steps, and logs.
+7. Configure Azure Pipelines or Jenkins using each plugin's specific annotations.
+8. Handle monorepos, multiple repositories, and multiple CI instances.
+9. Protect OAuth credentials, API tokens, and workflow retry permissions.
+10. Verify that build data is bound to the right entity and diagnose integration errors.
 
-## 2. Mô hình tích hợp CI trong Backstage
+## 2. The CI Integration Model in Backstage
 
-Một CI integration thường gồm bốn phần:
+A CI integration typically consists of four parts:
 
-1. **CI provider:** GitHub Actions, Azure Pipelines, Jenkins hoặc một hệ thống build khác. Đây là nơi workflow thực sự chạy.
-2. **Backstage plugin:** frontend component hiển thị thông tin build và backend module nếu plugin cần truy vấn provider qua server.
-3. **Entity annotation:** metadata giúp plugin biết entity tương ứng với repository, project hoặc job nào ở CI provider.
-4. **Credentials và access policy:** thông tin xác thực để plugin đọc build data hoặc thực hiện thao tác được hỗ trợ.
+1. **CI provider:** GitHub Actions, Azure Pipelines, Jenkins, or another build system. This is where workflows actually run.
+2. **Backstage plugin:** a frontend component displaying build information, plus a backend module if the plugin queries the provider through the server.
+3. **Entity annotation:** metadata telling the plugin which repository, project, or job at the CI provider corresponds to the entity.
+4. **Credentials and access policy:** authentication details allowing the plugin to read build data or perform supported actions.
 
 ```mermaid
 flowchart LR
@@ -39,91 +39,91 @@ flowchart LR
   CI -->|Status and commit| SCM["Source repository"]
 ```
 
-Catalog lưu quan hệ giữa Component và repository/CI job. Plugin dùng metadata đó để tìm dữ liệu từ provider. CI provider vẫn là nguồn dữ liệu gốc của trạng thái run, log và kết quả build.
+The Catalog stores the relationship between a Component and a repository/CI job. The plugin uses that metadata to fetch data from the provider. The CI provider remains the source of truth for run statuses, logs, and build results.
 
-### 2.1 Những thông tin có thể hiển thị
+### 2.1 Information That Can Be Displayed
 
-Tùy plugin, entity page có thể hiển thị:
+Depending on the plugin, the entity page can display:
 
-- Trạng thái build: success, failure, cancelled, queued hoặc running.
-- Workflow/pipeline name và run number.
-- Branch, commit SHA, commit message và người khởi chạy.
-- Thời điểm bắt đầu, thời lượng và link tới CI provider.
-- Các job thuộc một workflow run.
-- Các step và log của job.
-- Lịch sử nhiều lần chạy và phân trang.
-- Thao tác retry hoặc mở run ở CI provider nếu plugin hỗ trợ.
+- Build status: success, failure, cancelled, queued, or running.
+- Workflow/pipeline name and run number.
+- Branch, commit SHA, commit message, and triggering user.
+- Start time, duration, and link to the CI provider.
+- Jobs belonging to a workflow run.
+- Job steps and logs.
+- Multi-run history and pagination.
+- Actions to retry or open the run in the CI provider if supported by the plugin.
 
-Không phải plugin nào cũng cung cấp tất cả các trường trên. Hãy đọc feature list, limitations và release status của plugin trước khi thiết kế giao diện.
+Not every plugin provides all of the fields above. Read the plugin's feature list, limitations, and release status before designing the UI.
 
-### 2.2 Build status không phải deployment health
+### 2.2 Build Status Is Not Deployment Health
 
-Một pipeline thành công chỉ chứng minh các bước mà pipeline báo cáo đã hoàn thành. Nó không tự chứng minh workload đang healthy ở production.
+A passing pipeline only proves that the steps reported by the pipeline completed. It does not by itself prove that the workload is healthy in production.
 
-Ví dụ:
+For example:
 
-- Build và unit test thành công nhưng deploy chưa chạy.
-- Pipeline deploy thành công nhưng Pod crash sau đó.
-- Build chạy trên branch feature, không phải phiên bản đang production.
-- Workflow bị huỷ giữa chừng hoặc chỉ chạy một phần job.
+- Build and unit tests pass, but deployment has not run yet.
+- The deployment pipeline succeeds, but the Pod crashes afterward.
+- The build ran on a feature branch, not the version running in production.
+- The workflow was cancelled midway or ran only a subset of jobs.
 
-Nếu cần health sau deploy, kết hợp CI plugin với Kubernetes, Argo CD, monitoring hoặc deployment plugin phù hợp. Không dùng một dấu tick CI để thay thế trạng thái vận hành runtime.
+If you need post-deploy health, combine the CI plugin with Kubernetes, Argo CD, monitoring, or an appropriate deployment plugin. Do not use a CI checkmark as a substitute for runtime operational health.
 
-## 3. Chọn CI plugin phù hợp
+## 3. Selecting the Right CI Plugin
 
-Bắt đầu bằng cách xác định CI platform đang là nguồn sự thật của team. Chọn plugin có annotation khớp với mô hình repository/job và có package được duy trì cho phiên bản Backstage đang sử dụng.
+Start by identifying which CI platform is your team's source of truth. Choose a plugin whose annotations match your repository/job model and whose packages are maintained for your Backstage version.
 
-| CI provider | Plugin tham khảo | Metadata liên kết entity | Đặc điểm cần biết |
+| CI provider | Reference plugin | Entity linking metadata | Key characteristics |
 |---|---|---|---|
-| GitHub Actions | `@backstage-community/plugin-github-actions` | `github.com/project-slug: owner/repository` | Workflow runs, jobs, steps, logs, retry; dùng GitHub OAuth |
-| Azure Pipelines | `@backstage-community/plugin-azure-devops` | `dev.azure.com/project-repo`, có thể thêm `dev.azure.com/build-definition` | Có backend integration; hỗ trợ pipeline builds và một số Azure Repos views |
-| Jenkins | `@backstage-community/plugin-jenkins` và `@backstage-community/plugin-jenkins-backend` | `jenkins.io/job-full-name` | Frontend/backend tách riêng; plugin hiện được đánh dấu Alpha |
-| CircleCI, Buildkite và GitLab CI | Tìm plugin phù hợp trong Backstage Plugin Directory | Phụ thuộc plugin | Kiểm tra package, annotation, provider auth, release và compatibility |
+| GitHub Actions | `@backstage-community/plugin-github-actions` | `github.com/project-slug: owner/repository` | Workflow runs, jobs, steps, logs, retry; uses GitHub OAuth |
+| Azure Pipelines | `@backstage-community/plugin-azure-devops` | `dev.azure.com/project-repo`, optionally `dev.azure.com/build-definition` | Has backend integration; supports pipeline builds and some Azure Repos views |
+| Jenkins | `@backstage-community/plugin-jenkins` and `@backstage-community/plugin-jenkins-backend` | `jenkins.io/job-full-name` | Separate frontend/backend; plugin currently marked Alpha |
+| CircleCI, Buildkite, and GitLab CI | Search for an appropriate plugin in the Backstage Plugin Directory | Plugin-dependent | Verify package, annotations, provider auth, release status, and compatibility |
 
-Plugin catalog và README của từng dự án có thể thay đổi. Không sao chép annotation của một provider sang provider khác; annotation là hợp đồng mà plugin cụ thể đọc để tìm build.
+The plugin catalog and each project's README can change over time. Do not copy annotations from one provider to another; an annotation is a contract read by a specific plugin to locate builds.
 
-### 3.1 Checklist chọn plugin
+### 3.1 Plugin Selection Checklist
 
-Trước khi cài, xác minh:
+Before installing, verify:
 
-- CI provider và cách tổ chức repository/project/job.
-- Plugin hỗ trợ Backstage version đang chạy.
-- Plugin hỗ trợ new frontend system, old frontend system hay cả hai.
-- Có cần frontend package, backend package hoặc cả hai.
-- Annotation chính xác và cách xử lý monorepo.
-- Credential cần OAuth, PAT, service account hay API token.
-- Plugin có permission framework, retry hoặc action ghi dữ liệu không.
-- Plugin đang Stable, Beta, Alpha hay không còn được duy trì.
-- Có hỗ trợ GitHub Enterprise, Azure DevOps Server hoặc Jenkins nhiều instance không.
+- The CI provider and how repositories/projects/jobs are organized.
+- That the plugin supports your running Backstage version.
+- Whether the plugin supports the new frontend system, old frontend system, or both.
+- Whether a frontend package, backend package, or both are required.
+- Exact annotations and how monorepos are handled.
+- Whether credentials require OAuth, PAT, service account, or API token.
+- Whether the plugin integrates with the permission framework, supports retries, or performs write actions.
+- Whether the plugin is Stable, Beta, Alpha, or unmaintained.
+- Whether it supports GitHub Enterprise, Azure DevOps Server, or multiple Jenkins instances.
 
-Không cài đồng thời nhiều plugin chỉ để thử. Hãy chọn một provider làm nguồn chính cho entity, sau đó mở rộng khi có nhu cầu rõ ràng.
+Do not install multiple plugins simultaneously just to experiment. Pick one provider as the primary source for an entity, then expand when a clear need arises.
 
-## 4. Ví dụ chính: hiển thị GitHub Actions
+## 4. Primary Example: Displaying GitHub Actions
 
-GitHub Actions plugin của Backstage Community hiển thị workflow runs cho repository được liên kết với entity. Plugin có thể trình bày dạng bảng hoặc card, mở chi tiết run, xem job/step logs và retry run.
+The Backstage Community GitHub Actions plugin displays workflow runs for the repository linked to an entity. The plugin can render a table or card view, open run details, show job/step logs, and retry runs.
 
-Plugin hiện yêu cầu Backstage UI (BUI); BUI được tích hợp trong Backstage từ phiên bản 1.41.0. Hãy xác minh app của tổ chức đã bật UI layer tương ứng.
+The plugin currently requires Backstage UI (BUI); BUI has been integrated into Backstage since version 1.41.0. Verify that your organization's app has the corresponding UI layer enabled.
 
-### 4.1 Tạo GitHub OAuth App
+### 4.1 Creating a GitHub OAuth App
 
-Trong GitHub Organization, tạo OAuth App cho Backstage và đặt Authorization callback URL theo backend URL:
+In your GitHub Organization, create an OAuth App for Backstage and set the Authorization callback URL to your backend URL:
 
 ```text
 https://backstage.example.com/api/auth/github/handler/frame
 ```
 
-Khi phát triển local, callback có thể dùng `http://localhost:7007/api/auth/github/handler/frame`. Trên production, thay bằng base URL thực của Backstage backend.
+For local development, the callback can use `http://localhost:7007/api/auth/github/handler/frame`. In production, replace it with the actual base URL of your Backstage backend.
 
-Lấy Client ID và Client Secret. Đưa chúng vào secret/environment store của môi trường triển khai, ví dụ:
+Retrieve the Client ID and Client Secret. Store them in your deployment environment's secret/environment store, for example:
 
 ```text
 AUTH_GITHUB_CLIENT_ID
 AUTH_GITHUB_CLIENT_SECRET
 ```
 
-Không commit secret vào repository hoặc đưa secret vào `catalog-info.yaml`.
+Never commit secrets to a repository or place them in `catalog-info.yaml`.
 
-Cấu hình auth provider trong `app-config.yaml`:
+Configure the auth provider in `app-config.yaml`:
 
 ```yaml
 auth:
@@ -134,25 +134,25 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ```
 
-Tên profile `development` là ví dụ cho cấu hình môi trường phát triển; cấu hình production phải dùng profile và callback URL tương ứng với deployment. Nếu Backstage đã dùng GitHub sign-in, provider có thể đã tồn tại. Nếu chưa, cài GitHub auth backend module theo tài liệu Auth Provider của Backstage và đăng ký module vào backend.
+The `development` profile name is an example for development environment configuration; production configuration must use the profile and callback URL matching your deployment. If Backstage already uses GitHub sign-in, the provider may already exist. If not, install the GitHub auth backend module per the Backstage Auth Provider documentation and register the module in the backend.
 
-Tài khoản hoặc tổ chức sở hữu OAuth App quyết định repository nào app có thể truy cập. Hãy dùng organization app được tổ chức phê duyệt, kiểm tra chính sách OAuth của GitHub Organization và chỉ cấp quyền đọc cần thiết cho trải nghiệm hiển thị build.
+The account or organization owning the OAuth App determines which repositories the app can access. Use an organization-approved OAuth App, review your GitHub Organization's OAuth policies, and grant only the read scopes needed to display builds.
 
-### 4.2 Cài frontend plugin
+### 4.2 Installing the Frontend Plugin
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-github-actions
 ```
 
-Nếu GitHub provider chưa được cài ở backend:
+If the GitHub provider is not yet installed on the backend:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-auth-backend-module-github-provider
 ```
 
-Đăng ký auth provider module trong backend nếu chưa có:
+Register the auth provider module in the backend if not already present:
 
 ```ts
 backend.add(
@@ -160,11 +160,11 @@ backend.add(
 );
 ```
 
-Lệnh cài auth provider là phần bổ sung cho cấu hình GitHub authentication. Plugin GitHub Actions dùng OAuth provider để lấy quyền truy cập API; không đưa GitHub Client Secret vào frontend code.
+Installing the auth provider complements the GitHub authentication configuration. The GitHub Actions plugin uses the OAuth provider to obtain API access; never place the GitHub Client Secret in frontend code.
 
-### 4.3 Liên kết Component với GitHub repository
+### 4.3 Linking a Component to a GitHub Repository
 
-Trong `catalog-info.yaml` của Component, thêm annotation `github.com/project-slug` với giá trị `owner/repository`:
+In the Component's `catalog-info.yaml`, add the `github.com/project-slug` annotation with `owner/repository`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -181,13 +181,13 @@ spec:
   owner: group:default/payments-team
 ```
 
-Giá trị `acme/payments-service` phải là đúng owner và repository trên GitHub. Annotation này liên kết entity với repository để plugin tìm workflow runs. Nó không phải GitHub token và không cấp quyền cho user.
+The value `acme/payments-service` must match the exact owner and repository on GitHub. This annotation links the entity to the repository so the plugin can find workflow runs. It is not a GitHub token and does not grant permissions to users.
 
-Sau khi cập nhật descriptor, đảm bảo entity đã được đăng ký hoặc refresh trong Catalog. Kiểm tra annotation xuất hiện trong metadata của entity.
+After updating the descriptor, ensure the entity is registered or refreshed in the Catalog. Verify that the annotation appears in the entity's metadata.
 
-### 4.4 Thêm tab cho old frontend system
+### 4.4 Adding the Tab for the Old Frontend System
 
-Với frontend system cũ, thêm component vào `EntityPage.tsx`:
+In the old frontend system, add the component to `EntityPage.tsx`:
 
 ```tsx
 import {
@@ -197,7 +197,7 @@ import {
 
 const serviceEntityPage = (
   <EntityLayout>
-    {/* Các tab khác */}
+    {/* Other tabs */}
     <EntityLayout.Route
       path="/github-actions"
       title="GitHub Actions"
@@ -209,19 +209,19 @@ const serviceEntityPage = (
 );
 ```
 
-`isGithubActionsAvailable` kiểm tra entity có annotation mà plugin cần hay không. Nhờ vậy tab chỉ xuất hiện cho entity đã được liên kết với repository.
+`isGithubActionsAvailable` checks whether the entity has the annotation required by the plugin. As a result, the tab only appears for entities linked to a repository.
 
-Có thể hiển thị card view thay cho table view:
+You can render a card view instead of the table view:
 
 ```tsx
 <EntityGithubActionsContent view="cards" />
 ```
 
-Dùng table view khi cần so sánh nhiều run; dùng card view khi muốn trình bày gọn và chọn branch nhanh.
+Use the table view when comparing many runs; use the card view when you want a compact layout and quick branch selection.
 
-### 4.5 Bật plugin trong new frontend system
+### 4.5 Enabling the Plugin in the New Frontend System
 
-Nếu Backstage app dùng new frontend system, import alpha export và thêm plugin vào `features`:
+If your Backstage app uses the new frontend system, import the alpha export and add the plugin to `features`:
 
 ```tsx
 import githubActionsPlugin from
@@ -229,17 +229,17 @@ import githubActionsPlugin from
 
 export const app = createApp({
   features: [
-    // Các plugin khác
+    // Other plugins
     githubActionsPlugin,
   ],
 });
 ```
 
-Không thêm đồng thời cả route old frontend và feature new frontend cho cùng một plugin. Chọn đúng cách wiring tương ứng với kiến trúc app hiện tại.
+Do not add both the old frontend route and the new frontend feature for the same plugin simultaneously. Choose the wiring approach that matches your current app architecture.
 
-### 4.6 GitHub Enterprise hoặc GitHub tự host
+### 4.6 GitHub Enterprise or Self-Hosted GitHub
 
-Với GitHub Enterprise Server, cấu hình host và API base URL trong `app-config.yaml`:
+For GitHub Enterprise Server, configure the host and API base URL in `app-config.yaml`:
 
 ```yaml
 integrations:
@@ -248,29 +248,29 @@ integrations:
       apiBaseUrl: https://github.example.com/api/v3
 ```
 
-Giá trị `host` phải khớp host của source location và repository. `apiBaseUrl` phải trỏ tới API endpoint của GitHub Enterprise instance. Kiểm tra TLS certificate, DNS và network route từ Backstage backend tới GitHub Enterprise.
+The `host` value must match the host of the source location and repository. `apiBaseUrl` must point to the GitHub Enterprise instance's API endpoint. Verify TLS certificates, DNS, and network routing from the Backstage backend to GitHub Enterprise.
 
-### 4.7 Dữ liệu xuất hiện trên entity page
+### 4.7 Data Displayed on the Entity Page
 
-Sau khi cài và liên kết entity, plugin có thể hiển thị:
+Once installed and linked to the entity, the plugin can display:
 
-- Danh sách workflow runs gần đây.
-- Trạng thái và branch của từng run.
-- Commit information và thời gian chạy.
-- Chi tiết các jobs của run.
-- Step logs để tìm nguyên nhân thất bại.
-- Link mở run ở GitHub.
-- Retry run nếu plugin version và credential cho phép.
+- A list of recent workflow runs.
+- Status and branch for each run.
+- Commit information and execution timing.
+- Job details for a run.
+- Step logs to diagnose failure causes.
+- A link to open the run in GitHub.
+- Run retry if allowed by the plugin version and credentials.
 
-Plugin GitHub Actions hiện có giới hạn được tài liệu ghi nhận là tối đa 100 apps cho một OAuth client/token pair. Nếu tổ chức có quy mô lớn, kiểm tra giới hạn này cùng với rate limits của GitHub API.
+The GitHub Actions plugin currently has a documented limit of up to 100 apps per OAuth client/token pair. For large organizations, check this limit alongside GitHub API rate limits.
 
-## 5. Tích hợp Azure Pipelines
+## 5. Integrating Azure Pipelines
 
-Nếu CI chính là Azure DevOps, dùng plugin `@backstage-community/plugin-azure-devops`. Plugin hỗ trợ Azure Pipelines builds, Azure Repos pull requests, Git tags và README. Cần cấu hình Azure DevOps backend trước khi thêm frontend.
+If your primary CI is Azure DevOps, use `@backstage-community/plugin-azure-devops`. The plugin supports Azure Pipelines builds, Azure Repos pull requests, Git tags, and READMEs. You must configure the Azure DevOps backend before adding the frontend.
 
-### 5.1 Liên kết entity với project/repository
+### 5.1 Linking an Entity to a Project/Repository
 
-Annotation cơ bản:
+Basic annotation:
 
 ```yaml
 metadata:
@@ -278,9 +278,9 @@ metadata:
     dev.azure.com/project-repo: payments-platform/payments-service
 ```
 
-Trong đó `payments-platform` là Team Project và `payments-service` là repository nằm trong Team Project đó.
+Here, `payments-platform` is the Team Project and `payments-service` is the repository inside that Team Project.
 
-Để xác định build definition cụ thể, đặc biệt khi monorepo có nhiều entity hoặc nhiều pipeline, thêm:
+To specify a particular build definition—especially when a monorepo has multiple entities or pipelines—add:
 
 ```yaml
 metadata:
@@ -289,17 +289,17 @@ metadata:
     dev.azure.com/build-definition: payments-ci
 ```
 
-Nếu pipeline nằm trong project khác với project chứa source repository, có thể cần annotation `dev.azure.com/project` để xác định project chứa build.
+If the pipeline resides in a different project from the source repository, you may need the `dev.azure.com/project` annotation to identify the project containing the build.
 
-### 5.2 Cài frontend và hiển thị pipeline
+### 5.2 Installing the Frontend and Displaying Pipelines
 
-Cài package:
+Install the package:
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-azure-devops
 ```
 
-Thêm content component vào CI/CD section của entity page:
+Add the content component to the CI/CD section of the entity page:
 
 ```tsx
 import {
@@ -316,19 +316,19 @@ const cicdContent = (
 );
 ```
 
-Plugin có các package backend riêng; cài và cấu hình backend theo README của đúng phiên bản. Với new frontend system, dùng alpha export được cung cấp bởi phiên bản plugin đã cài.
+The plugin has separate backend packages; install and configure the backend according to the README for your exact version. For the new frontend system, use the alpha export provided by your installed plugin version.
 
-## 6. Tích hợp Jenkins
+## 6. Integrating Jenkins
 
-Jenkins phù hợp với tổ chức đang vận hành Jenkins controller và muốn hiển thị build theo từng Component. Community plugin hiện chia frontend và backend thành hai package và README đánh dấu plugin Alpha.
+Jenkins fits organizations operating Jenkins controllers that want per-Component build visibility. The community plugin currently splits frontend and backend into two packages, and its README marks the plugin as Alpha.
 
-### 6.1 Cài backend
+### 6.1 Installing the Backend
 
 ```bash
 yarn --cwd packages/backend add @backstage-community/plugin-jenkins-backend
 ```
 
-Đăng ký plugin trong backend:
+Register the plugin in the backend:
 
 ```ts
 backend.add(
@@ -336,11 +336,11 @@ backend.add(
 );
 ```
 
-Backend plugin tìm Jenkins instance và job tương ứng với entity, gọi Jenkins API rồi cung cấp dữ liệu cho frontend.
+The backend plugin locates the Jenkins instance and job matching the entity, calls the Jenkins API, and serves the data to the frontend.
 
-### 6.2 Cấu hình Jenkins credentials
+### 6.2 Configuring Jenkins Credentials
 
-Ví dụ một Jenkins instance:
+Example of a single Jenkins instance:
 
 ```yaml
 jenkins:
@@ -350,11 +350,11 @@ jenkins:
   projectCountLimit: 50
 ```
 
-Dùng service account riêng với quyền đọc build/job cần thiết. API key lấy từ secret store hoặc environment variable. Không lưu API key trực tiếp trong source control.
+Use a dedicated service account with the required build/job read permissions. Read the API key from a secret store or environment variable. Never store API keys directly in source control.
 
-Nếu có nhiều Jenkins controllers, cấu hình `jenkins.instances` với tên instance riêng và tham chiếu instance đó trong entity annotation. Kiểm tra `allowedBaseUrlOverrideRegex` nếu cho phép entity metadata override base URL; không cho phép URL tùy ý vì có thể tạo SSRF hoặc gửi credential tới host không tin cậy.
+If you have multiple Jenkins controllers, configure `jenkins.instances` with distinct instance names and reference that instance in the entity annotation. Check `allowedBaseUrlOverrideRegex` if allowing entity metadata to override the base URL; do not allow arbitrary URLs, as doing so can introduce SSRF or leak credentials to untrusted hosts.
 
-### 6.3 Liên kết entity với Jenkins job
+### 6.3 Linking an Entity to a Jenkins Job
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -369,15 +369,15 @@ spec:
   owner: group:default/payments-team
 ```
 
-`jenkins.io/job-full-name` là annotation hiện được README plugin khuyến nghị. Annotation cũ `jenkins.io/github-folder` được giữ tương thích nhưng đã được thay bằng key mới.
+`jenkins.io/job-full-name` is the annotation currently recommended by the plugin README. The older `jenkins.io/github-folder` annotation is kept for compatibility but has been superseded by the new key.
 
-### 6.4 Cài frontend và hiển thị
+### 6.4 Installing the Frontend and Displaying Data
 
 ```bash
 yarn --cwd packages/app add @backstage-community/plugin-jenkins
 ```
 
-Trong old frontend system, thêm `EntityJenkinsContent` vào CI/CD tab và `EntityLatestJenkinsRunCard` vào overview page:
+In the old frontend system, add `EntityJenkinsContent` to the CI/CD tab and `EntityLatestJenkinsRunCard` to the overview page:
 
 ```tsx
 import {
@@ -406,11 +406,11 @@ const latestBuildCard = (
 );
 ```
 
-Với new frontend system, dùng alpha export và extension tương ứng trong README của bản cài. Do plugin còn Alpha, cần đánh giá mức độ phù hợp với yêu cầu production và kiểm tra thay đổi API trước khi nâng cấp.
+For the new frontend system, use the alpha export and extensions documented in the installed version's README. Because the plugin is still Alpha, evaluate its suitability for production requirements and review API changes before upgrading.
 
-## 7. Monorepo và nhiều pipeline trên một entity
+## 7. Monorepos and Multiple Pipelines per Entity
 
-Một repository có thể chứa nhiều Component. Ví dụ:
+A single repository can contain multiple Components. For example:
 
 ```text
 platform/
@@ -423,190 +423,190 @@ platform/
         └── orders-ci.yml
 ```
 
-Annotation của GitHub Actions `github.com/project-slug` xác định repository. Nếu nhiều entity cùng trỏ vào một repository, plugin có thể truy vấn workflow runs của cùng repository; annotation này không tự định danh một workflow file riêng cho từng Component.
+The GitHub Actions annotation `github.com/project-slug` identifies the repository. If multiple entities point to the same repository, the plugin may query workflow runs for that same repository; this annotation does not by itself identify a separate workflow file per Component.
 
-Để tránh hiển thị sai ngữ cảnh:
+To avoid showing misleading context:
 
-- Thống nhất tên workflow theo service.
-- Tổ chức workflow filter/branch convention rõ ràng.
-- Kiểm tra dữ liệu plugin trả về với entity source location.
-- Nếu cần phân biệt chính xác theo workflow path hoặc subdirectory, xác minh plugin có hỗ trợ filter đó hay cần custom integration.
-- Không giả định một annotation repository có thể phân tách pipeline của nhiều Component.
+- Standardize workflow naming by service.
+- Establish clear workflow filter/branch conventions.
+- Verify plugin-returned data against the entity's source location.
+- If you need exact differentiation by workflow path or subdirectory, verify whether the plugin supports such filtering or requires a custom integration.
+- Do not assume a repository-level annotation can isolate pipelines across multiple Components.
 
-Với Azure DevOps, plugin cung cấp annotation `dev.azure.com/build-definition` để chỉ rõ build definition cho entity. Với Jenkins, annotation job full name trỏ tới job/folder cụ thể.
+For Azure DevOps, the plugin provides `dev.azure.com/build-definition` to pinpoint an entity's build definition. For Jenkins, the full job name annotation points to a specific job/folder.
 
-### 7.1 Một entity có nhiều CI job
+### 7.1 Multiple CI Jobs for One Entity
 
-Nếu một Component có nhiều pipeline độc lập (build, security scan, release), chọn cách biểu diễn được plugin hỗ trợ:
+If a Component has multiple independent pipelines (build, security scan, release), choose a representation supported by your plugin:
 
-- Dùng một plugin có thể gắn nhiều job/definition.
-- Tách pipeline thành nhiều job mà plugin có thể nhóm trong một run.
-- Tạo custom card hiển thị các link trạng thái nếu plugin không hỗ trợ nhiều job.
-- Ghi metadata rõ ràng về pipeline chính và pipeline phụ.
+- Use a plugin capable of attaching multiple jobs/definitions.
+- Structure pipelines into multiple jobs that the plugin can group within one run.
+- Build a custom card displaying status links if the plugin does not support multiple jobs.
+- Document primary and secondary pipelines clearly in metadata.
 
-Không tạo nhiều annotation cùng key trong YAML. Nếu plugin chỉ hỗ trợ một repository hoặc job ref, cần chọn một nguồn chính hoặc mở rộng plugin.
+Never define duplicate annotation keys in YAML. If the plugin only supports a single repository or job reference, select a primary source or extend the plugin.
 
-## 8. Credential, quyền truy cập và an toàn vận hành
+## 8. Credentials, Access Control, and Operational Safety
 
-CI plugin thường đọc dữ liệu nhạy cảm ở mức repository/build logs. Một số plugin còn cho phép retry run. Cấu hình quyền phải phù hợp với dữ liệu và thao tác mà portal cung cấp.
+CI plugins often read sensitive data at the repository/build-log level. Some plugins also allow retrying runs. Permissions must match the data and operations exposed by the portal.
 
-### 8.1 Quản lý credential
+### 8.1 Credential Management
 
-- Lưu OAuth Client Secret, Jenkins API key và Azure credentials trong secret store hoặc environment variable.
-- Dùng service account riêng cho Backstage integration.
-- Cấp quyền tối thiểu theo repository, project và operation.
-- Ưu tiên credential có thể rotate và revoke.
-- Không đặt token vào entity annotation, labels, template parameter công khai hoặc frontend bundle.
-- Không ghi Authorization header hay token vào application logs.
-- Tách credential development, staging và production.
+- Store OAuth Client Secrets, Jenkins API keys, and Azure credentials in a secret store or environment variables.
+- Use a dedicated service account for the Backstage integration.
+- Grant least-privilege permissions per repository, project, and operation.
+- Prefer credentials that can be rotated and revoked.
+- Never place tokens in entity annotations, labels, public template parameters, or frontend bundles.
+- Never log `Authorization` headers or tokens in application logs.
+- Separate credentials across development, staging, and production.
 
-GitHub OAuth App nên thuộc organization quản lý repository. Với Jenkins, dùng API key của bot account. Với Azure DevOps, dùng cơ chế auth được backend plugin hỗ trợ và chỉ cấp quyền đọc pipeline/repository cần thiết.
+A GitHub OAuth App should belong to the organization managing the repositories. For Jenkins, use a bot account's API key. For Azure DevOps, use the auth mechanism supported by the backend plugin and grant only the required pipeline/repository read permissions.
 
-### 8.2 Quyền đọc build và quyền retry là hai việc khác nhau
+### 8.2 Read Access vs. Retry Permissions
 
-Người dùng có thể được phép xem build history nhưng không được phép retry pipeline. Retry có thể kích hoạt workflow, tiêu tốn runner, triển khai hoặc thay đổi trạng thái hệ thống.
+A user may be allowed to view build history without being allowed to retry pipelines. Retrying can trigger workflows, consume runners, deploy code, or alter system state.
 
-Nếu plugin có thao tác retry:
+If a plugin exposes a retry action:
 
-- Xác minh plugin permission framework có hỗ trợ operation đó hay không.
-- Giới hạn quyền theo entity owner/team hoặc role phù hợp.
-- Kiểm tra authorization ở backend trước khi gửi lệnh tới CI provider.
-- Ghi audit actor, entity, workflow/run ID, thời điểm và kết quả.
-- Giữ liên kết tới CI provider để người dùng xem log chi tiết khi cần.
-- Không dựa vào việc ẩn nút ở frontend làm cơ chế bảo vệ duy nhất.
+- Verify whether the plugin integrates with the permission framework for that operation.
+- Restrict permissions by entity owner/team or appropriate role.
+- Enforce authorization on the backend before sending commands to the CI provider.
+- Audit actor, entity, workflow/run ID, timestamp, and outcome.
+- Keep links to the CI provider so users can inspect detailed logs when needed.
+- Never rely on hiding a button in the frontend as the sole protection mechanism.
 
-Với plugin chỉ hiển thị trạng thái, quyền xem vẫn cần xem xét vì log có thể chứa thông tin nội bộ. Hãy kiểm tra access control của provider và cách plugin phân phối dữ liệu qua backend/frontend.
+Even for read-only status plugins, review read permissions because logs can contain internal details. Inspect provider access controls and how the plugin distributes data across backend and frontend.
 
-### 8.3 Build logs và thông tin nhạy cảm
+### 8.3 Build Logs and Sensitive Information
 
-Build logs đôi khi chứa URL nội bộ, tên package, thông tin môi trường hoặc dữ liệu vô tình bị in ra. Hãy:
+Build logs can occasionally contain internal URLs, package names, environment details, or accidentally printed data. Be sure to:
 
-- Bật secret masking tại CI provider.
-- Không để pipeline in env vars hoặc token.
-- Kiểm tra quyền đọc logs ở provider.
-- Không cache logs lâu hơn chính sách.
-- Cân nhắc giới hạn plugin tab cho nhóm entity/user phù hợp.
-- Dùng audit và retention policy của provider.
+- Enable secret masking at the CI provider.
+- Prevent pipelines from printing environment variables or tokens.
+- Verify log read permissions at the provider.
+- Do not cache logs longer than allowed by policy.
+- Consider restricting the plugin tab to appropriate entity/user groups.
+- Rely on the provider's audit and retention policies.
 
-## 9. Kiểm chứng dữ liệu build trên entity page
+## 9. Verifying Build Data on the Entity Page
 
-Sau khi cài plugin, kiểm tra theo từng lớp:
+After installing the plugin, verify layer by layer:
 
-1. **Catalog:** entity có annotation đúng, không sai owner/repository/project/job.
-2. **Frontend:** plugin đã được cài và route/extension xuất hiện.
-3. **Availability check:** `isGithubActionsAvailable`, `isAzureDevOpsAvailable` hoặc `isJenkinsAvailable` trả đúng theo annotation.
-4. **Authentication:** OAuth/provider/backend credentials hoạt động.
-5. **Provider access:** Backstage đọc được repository, job hoặc build definition.
-6. **Build data:** workflow runs hiển thị đúng branch, commit, status và thời gian.
-7. **Details:** mở một run, kiểm tra jobs, steps và logs.
-8. **External link:** link mở đúng run trong provider.
-9. **Permission:** người không có quyền không thể đọc dữ liệu bị giới hạn hoặc retry.
-10. **Freshness:** trạng thái hiển thị đủ mới so với CI provider.
+1. **Catalog:** entity has the correct annotation without a wrong owner/repository/project/job.
+2. **Frontend:** plugin is installed and the route/extension appears.
+3. **Availability check:** `isGithubActionsAvailable`, `isAzureDevOpsAvailable`, or `isJenkinsAvailable` returns the expected result based on the annotation.
+4. **Authentication:** OAuth/provider/backend credentials work.
+5. **Provider access:** Backstage can read the repository, job, or build definition.
+6. **Build data:** workflow runs show the right branch, commit, status, and timestamps.
+7. **Details:** open a run and check jobs, steps, and logs.
+8. **External link:** link opens the exact run in the provider.
+9. **Permission:** unauthorized users cannot read restricted data or trigger retries.
+10. **Freshness:** displayed status is sufficiently up to date compared to the CI provider.
 
-So sánh một run đang chạy, một run thành công và một run thất bại. Điều này giúp phát hiện lỗi mapping trạng thái hoặc sai repository sớm.
+Compare an in-progress run, a successful run, and a failed run. This helps catch status-mapping bugs or wrong-repository bindings early.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không thấy tab CI/CD | Chưa cài frontend plugin hoặc chưa thêm extension/route | Kiểm tra package và EntityPage/App features |
-| Tab không xuất hiện với một entity | Annotation thiếu hoặc sai key | So sánh catalog-info.yaml với README plugin |
-| GitHub Actions không có run | github.com/project-slug sai owner/repo hoặc OAuth không đọc được repo | Kiểm tra slug và organization OAuth approval |
-| GitHub OAuth callback lỗi | Callback URL không khớp backend URL | Cập nhật callback URL chính xác cho môi trường |
-| GitHub Enterprise không kết nối | Thiếu host/apiBaseUrl hoặc backend không có network | Cấu hình integration và kiểm tra DNS/TLS |
-| Azure Pipelines không có build | Thiếu project-repo hoặc build definition không đúng | Kiểm tra Team Project, repo và annotation |
-| Jenkins trả 401 | Username/API key sai hoặc bot không có quyền | Rotate key và cấp quyền đọc cần thiết |
-| Jenkins không tìm thấy job | Job full name/folder path không chính xác | Dùng annotation jenkins.io/job-full-name đúng path |
-| Entity monorepo hiển thị run của service khác | Plugin chỉ map ở repository level | Xác minh workflow filters hoặc dùng annotation/build definition riêng nếu được hỗ trợ |
-| Build status cũ | Provider API rate limit, cache hoặc request lỗi | Kiểm tra backend logs, API quota và refresh |
-| Run hiển thị nhưng không xem được log | Credential thiếu quyền đọc logs hoặc plugin không lấy được job details | Kiểm tra scope/permission ở provider |
-| Retry thất bại | User/plugin không có quyền ghi hoặc provider từ chối | Kiểm tra retry permission và provider policy |
-| Lỗi type/module khi build app | Package version không tương thích Backstage | Kiểm tra peer dependencies và release notes |
-| New frontend system không hiện plugin | Chưa thêm feature hoặc sai alpha export | Theo đúng README của phiên bản plugin |
-| Dùng sai annotation giữa các provider | Sao chép metadata của plugin khác | Kiểm tra key và schema annotation riêng từng plugin |
+| CI/CD tab not visible | Frontend plugin not installed or extension/route not added | Check packages and EntityPage/App features |
+| Tab missing for a specific entity | Missing annotation or wrong key | Compare `catalog-info.yaml` against plugin README |
+| GitHub Actions shows no runs | Wrong owner/repo in `github.com/project-slug` or OAuth cannot read repo | Check slug and organization OAuth approval |
+| GitHub OAuth callback error | Callback URL does not match backend URL | Update callback URL to match the environment |
+| GitHub Enterprise fails to connect | Missing `host`/`apiBaseUrl` or backend lacks network route | Configure integration and verify DNS/TLS |
+| Azure Pipelines shows no builds | Missing `project-repo` or wrong build definition | Check Team Project, repo, and annotations |
+| Jenkins returns 401 | Wrong username/API key or bot lacks permissions | Rotate key and grant required read permissions |
+| Jenkins cannot find job | Incorrect job full name/folder path | Use `jenkins.io/job-full-name` with exact path |
+| Monorepo entity shows runs from other services | Plugin maps only at repository level | Check workflow filters or use dedicated annotation/build definition if supported |
+| Stale build status | Provider API rate limit, caching, or failed requests | Check backend logs, API quota, and refresh |
+| Run shows up but logs fail to load | Credential lacks log read scope or plugin cannot fetch job details | Check provider scopes/permissions |
+| Retry fails | User/plugin lacks write permission or provider rejects request | Check retry permissions and provider policies |
+| Type/module error when building app | Package version incompatible with Backstage | Check peer dependencies and release notes |
+| New frontend system does not show plugin | Feature not added or wrong alpha export | Follow the README for your plugin version |
+| Wrong annotation used across providers | Copied metadata from another plugin | Verify each plugin's specific annotation key and schema |
 
-## 11. Bài thực hành: hiển thị Payments Service pipeline
+## 11. Guided Lab: Displaying the Payments Service Pipeline
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có Component `payments-service` trong Catalog. Repository `acme/payments-service` dùng GitHub Actions để chạy test, build container và deploy staging. Mục tiêu là hiển thị trạng thái pipeline ngay trên entity page.
+DEVOPS_BACKSTAGE has a `payments-service` Component in the Catalog. The `acme/payments-service` repository uses GitHub Actions to run tests, build containers, and deploy to staging. The goal is to display pipeline status directly on the entity page.
 
-### Phần A — Liên kết Catalog
+### Part A — Linking the Catalog
 
-1. Mở `catalog-info.yaml` của Payments Service.
-2. Thêm `github.com/project-slug: acme/payments-service`.
-3. Đảm bảo entity có owner và system phù hợp.
-4. Commit descriptor và refresh entity trong Catalog.
-5. Mở metadata và xác minh annotation.
+1. Open `catalog-info.yaml` for Payments Service.
+2. Add `github.com/project-slug: acme/payments-service`.
+3. Ensure the entity has an appropriate owner and system.
+4. Commit the descriptor and refresh the entity in the Catalog.
+5. Open metadata and verify the annotation.
 
-### Phần B — Cấu hình OAuth
+### Part B — Configuring OAuth
 
-1. Tạo GitHub OAuth App trong organization.
-2. Đặt callback URL tới `/api/auth/github/handler/frame` của Backstage backend.
-3. Lưu Client ID/Secret vào secret store.
-4. Cấu hình GitHub auth provider.
-5. Kiểm tra organization đã phê duyệt OAuth App và repository access.
+1. Create a GitHub OAuth App in the organization.
+2. Set the callback URL to `/api/auth/github/handler/frame` on the Backstage backend.
+3. Save the Client ID/Secret into your secret store.
+4. Configure the GitHub auth provider.
+5. Verify that the organization has approved the OAuth App and repository access.
 
-### Phần C — Cài plugin và gắn UI
+### Part C — Installing the Plugin and Wiring the UI
 
-1. Cài `@backstage-community/plugin-github-actions`.
-2. Nếu cần, cài và đăng ký GitHub auth provider backend module.
-3. Thêm `EntityGithubActionsContent` vào entity page hoặc bật `githubActionsPlugin` trong new frontend system.
-4. Kiểm tra availability condition.
-5. Khởi động app và backend.
+1. Install `@backstage-community/plugin-github-actions`.
+2. If needed, install and register the GitHub auth provider backend module.
+3. Add `EntityGithubActionsContent` to the entity page or enable `githubActionsPlugin` in the new frontend system.
+4. Verify the availability condition.
+5. Start the frontend app and backend.
 
-### Phần D — Xác minh workflow
+### Part D — Verifying the Workflow
 
-1. Mở entity `payments-service`.
-2. Mở tab GitHub Actions.
-3. Xác minh run của repository đúng.
-4. Mở một run thành công và xem job/step.
-5. Mở một run thất bại và xem logs.
-6. Mở link external để so sánh với GitHub.
-7. Chỉ thử retry trên run test/staging khi user có quyền và quy trình cho phép.
+1. Open the `payments-service` entity.
+2. Open the GitHub Actions tab.
+3. Confirm the runs belong to the right repository.
+4. Open a successful run and inspect jobs/steps.
+5. Open a failed run and inspect logs.
+6. Follow the external link to compare with GitHub.
+7. Only test retry on a test/staging run when the user has permission and process allows it.
 
-### Phần E — Kiểm thử quyền và mapping
+### Part E — Testing Permissions and Mapping
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Entity có slug đúng | Hiển thị workflow runs của repo tương ứng |
-| Entity thiếu annotation | Tab không xuất hiện khi dùng availability check |
-| OAuth không được cấp quyền repo | Plugin không đọc được dữ liệu của repository đó |
-| Run thành công | Trạng thái success và link tới run đúng |
-| Run thất bại | Có thể mở chi tiết jobs/steps/logs nếu credential cho phép |
-| User không có quyền retry | Không được kích hoạt retry qua backend/provider |
-| Hai entity dùng cùng repository slug | Có nguy cơ cùng thấy run của repository; cần thiết kế monorepo rõ |
-| Đổi repository | Cập nhật annotation và xác minh dữ liệu mới |
+| Entity has valid slug | Displays workflow runs for the corresponding repo |
+| Entity missing annotation | Tab does not appear when using availability check |
+| OAuth not authorized for repo | Plugin cannot read data for that repository |
+| Successful run | Success status and link to the exact run |
+| Failed run | Job/step/log details can be opened if credentials allow |
+| User lacks retry permission | Cannot trigger retry via backend/provider |
+| Two entities share the same repository slug | Risk of both seeing repo runs; requires clear monorepo design |
+| Repository changed | Update annotation and verify new data |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Chọn được plugin phù hợp với CI provider hiện tại.
-- Hiểu vai trò frontend, backend, annotation và credentials.
-- Entity được liên kết với đúng repository hoặc build definition.
-- Plugin hiển thị build status và run history.
-- Có thể xem chi tiết run, job, step hoặc logs theo khả năng plugin.
-- OAuth/API credentials được bảo vệ và có thể rotate.
-- New/old frontend wiring được cấu hình đúng.
-- Monorepo mapping không làm lẫn pipeline giữa các entity.
-- Quyền đọc và retry được kiểm soát.
-- Biết build status khác runtime deployment health.
+- Able to select a plugin matching the current CI provider.
+- Understand the roles of frontend, backend, annotations, and credentials.
+- Entity is linked to the right repository or build definition.
+- Plugin displays build status and run history.
+- Able to inspect run, job, step, or log details as supported by the plugin.
+- OAuth/API credentials are protected and rotatable.
+- New/old frontend wiring is configured properly.
+- Monorepo mapping does not mix pipelines across entities.
+- Read and retry permissions are controlled.
+- Understand how build status differs from runtime deployment health.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. CI provider và Backstage CI plugin khác nhau như thế nào?
-2. Vì sao entity annotation cần đúng repository/project/job?
-3. `github.com/project-slug` biểu diễn giá trị gì?
-4. GitHub Actions plugin cần OAuth App để làm gì?
-5. Vì sao không đưa OAuth Client Secret vào frontend?
-6. Azure Pipelines cần những annotation nào để xác định build definition?
-7. `jenkins.io/job-full-name` dùng để tìm đối tượng nào?
-8. Vì sao plugin Jenkins Alpha cần được đánh giá kỹ trước production?
-9. Tại sao hai Component trong monorepo có thể thấy cùng workflow runs?
-10. Build thành công có chứng minh service đang healthy không?
-11. Vì sao quyền xem build logs khác quyền retry run?
-12. Khi plugin không hiển thị run, cần kiểm tra những lớp nào?
+1. How does a CI provider differ from a Backstage CI plugin?
+2. Why must entity annotations match the exact repository/project/job?
+3. What value does `github.com/project-slug` represent?
+4. Why does the GitHub Actions plugin need an OAuth App?
+5. Why should OAuth Client Secrets never be placed in the frontend?
+6. Which annotations does Azure Pipelines need to identify a build definition?
+7. What target does `jenkins.io/job-full-name` look up?
+8. Why should an Alpha Jenkins plugin be evaluated carefully before production?
+9. Why might two Components in a monorepo see the same workflow runs?
+10. Does a passing build prove a service is healthy?
+11. Why is permission to view build logs different from permission to retry a run?
+12. When a plugin does not show runs, which layers should you check?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Backstage Community — GitHub Actions Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/github/plugins/github-actions)
 - [Backstage Community — Azure DevOps Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/azure-devops/plugins/azure-devops)
@@ -617,5 +617,4 @@ DEVOPS_BACKSTAGE có Component `payments-service` trong Catalog. Repository `acm
 - [Backstage — GitHub Auth Provider](https://backstage.io/docs/auth/github/provider/)
 - [Backstage Plugin Directory — CI/CD](https://backstage.io/plugins/)
 
-> **Lưu ý phiên bản:** Package, annotation, frontend export, backend module và permission behavior thay đổi theo release của từng plugin. GitHub Actions, Azure DevOps và Jenkins ví dụ ở đây dựa trên tài liệu Community Plugin hiện hành; Jenkins plugin được đánh dấu Alpha. Hãy đối chiếu README và peer dependencies của phiên bản đang cài trước khi nâng cấp. Bài này tập trung vào hiển thị build/pipeline; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** Packages, annotations, frontend exports, backend modules, and permission behaviors vary across plugin releases. The GitHub Actions, Azure DevOps, and Jenkins examples here are based on current Community Plugin documentation; the Jenkins plugin is marked Alpha. Always check the README and peer dependencies for your installed version before upgrading. This lesson focuses on displaying builds/pipelines; a specialist Content QA pass has not yet been performed.

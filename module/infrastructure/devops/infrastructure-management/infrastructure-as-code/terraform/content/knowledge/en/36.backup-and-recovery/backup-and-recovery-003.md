@@ -1,97 +1,97 @@
-# Đánh giá state hỏng, state mất và state không khớp hạ tầng
+# Assessing Corrupted State, Lost State, and State Mismatch with Infrastructure
 
-Terraform dùng state để liên kết các địa chỉ tài nguyên trong cấu hình với những đối tượng thật trên nền tảng đám mây hoặc hệ thống đích. Khi state bị hỏng, bị mất hoặc không còn phản ánh đúng hạ tầng, Terraform có thể đề xuất tạo lại tài nguyên đang tồn tại, bỏ sót thay đổi hoặc tác động nhầm đối tượng. Vì vậy, cần đánh giá tình trạng state trước khi chạy `apply`.
+Terraform uses state to link resource addresses in configuration to real objects on a cloud platform or target system. When state is corrupted, lost, or no longer accurately reflects infrastructure, Terraform may propose recreating existing resources, missing changes, or acting on the wrong objects. Therefore, state health must be assessed before running `apply`.
 
-Bài học này trình bày cách nhận biết ba nhóm sự cố, bảo toàn bằng chứng, khôi phục từ bản sao lưu và đồng bộ lại ánh xạ giữa cấu hình, state và hạ tầng. Các thao tác phục hồi cần được thực hiện có kiểm soát vì state có thể chứa thông tin nhạy cảm và quyết định Terraform sẽ quản lý tài nguyên nào.
+This lesson explains how to identify the three failure categories, preserve evidence, restore from backup, and resynchronize the mapping between configuration, state, and infrastructure. Recovery operations must be performed in a controlled manner because state can contain sensitive information and determines which resources Terraform will manage.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt state bị hỏng, state bị mất và state lệch với hạ tầng thực tế.
-- Đánh giá rủi ro của một Terraform plan khi state có dấu hiệu bất thường.
-- Lựa chọn bản sao lưu phù hợp và phục hồi state có kiểm soát.
-- Dùng refresh-only, import và các lệnh quản lý state để khôi phục ánh xạ tài nguyên.
-- Xác minh kết quả bằng plan, kiểm tra tài nguyên thực tế và quy trình vận hành an toàn.
+- Distinguish corrupted state, lost state, and state drift against actual infrastructure.
+- Assess the risk of a Terraform plan when state shows signs of abnormality.
+- Select an appropriate backup and recover state in a controlled manner.
+- Use refresh-only, import, and state management commands to restore resource mappings.
+- Verify results via plan, actual resource checks, and safe operational procedures.
 
-## 1. State nằm ở đâu trong mô hình Terraform?
+## 1. Where Does State Sit in the Terraform Model?
 
-Terraform làm việc với ba nguồn thông tin có vai trò khác nhau:
+Terraform works with three sources of information that have different roles:
 
-| Thành phần | Nội dung | Câu hỏi cần trả lời |
+| Component | Content | Question to answer |
 |---|---|---|
-| Cấu hình | Các resource, module, biến và thuộc tính mong muốn trong HCL | Ta muốn hệ thống có trạng thái nào? |
-| State | Ánh xạ địa chỉ Terraform với ID và thuộc tính của đối tượng đã quản lý | Terraform đang theo dõi những đối tượng nào? |
-| Hạ tầng thực tế | Máy ảo, mạng, đĩa, quyền, dịch vụ và thuộc tính hiện có trên nền tảng | Hệ thống hiện đang tồn tại ra sao? |
+| Configuration | Resources, modules, variables, and desired attributes in HCL | What state do we want the system to be in? |
+| State | Mapping of Terraform addresses to IDs and attributes of managed objects | Which objects is Terraform currently tracking? |
+| Real infrastructure | VMs, networks, disks, permissions, services, and attributes currently on the platform | How does the system currently exist? |
 
-Ví dụ, cấu hình có `aws_instance.app`, state ánh xạ địa chỉ này tới instance ID `i-0123456789abcdef0`, còn AWS là nơi xác nhận instance đó thực sự tồn tại và đang có trạng thái gì. Ba nguồn có thể không còn khớp nhau sau khi có người xóa tài nguyên ngoài Terraform, thay đổi cấu hình thủ công, khôi phục nhầm state hoặc thao tác đồng thời.
+For example, configuration defines `aws_instance.app`, state maps this address to instance ID `i-0123456789abcdef0`, and AWS confirms whether that instance actually exists and what its status is. The three sources can become out of sync after someone deletes resources outside Terraform, makes manual configuration changes, restores the wrong state, or performs concurrent operations.
 
-State không phải bản sao đầy đủ của hạ tầng và cũng không phải cấu hình mong muốn. Nó lưu thông tin Terraform cần để lập kế hoạch và quản lý vòng đời tài nguyên, bao gồm địa chỉ, định danh, thuộc tính, quan hệ phụ thuộc và metadata. State thường có `lineage` để nhận diện dòng state và `serial` để thể hiện phiên bản tuần tự của state. Hai giá trị này giúp Terraform phát hiện một số thao tác ghi state không an toàn.
+State is neither a full backup of infrastructure nor the desired configuration. It stores information Terraform needs to plan and manage resource lifecycles, including addresses, identifiers, attributes, dependency relationships, and metadata. State typically contains `lineage` to identify the state stream and `serial` to indicate the sequential state version. These two values help Terraform detect certain unsafe state write operations.
 
-## 2. Phân biệt ba nhóm sự cố
+## 2. Distinguishing the Three Failure Categories
 
-### 2.1. State bị hỏng
+### 2.1. Corrupted State
 
-State bị hỏng (*corrupted state*) khi nội dung hoặc cấu trúc state không thể được Terraform đọc an toàn, hoặc dữ liệu đã bị ghi dở, cắt cụt hay thay đổi sai cách. Dấu hiệu thường gặp:
+State is corrupted (*corrupted state*) when its content or structure cannot be safely read by Terraform, or when data has been partially written, truncated, or improperly altered. Common symptoms:
 
-- Terraform báo lỗi phân tích JSON, lỗi định dạng state hoặc không đọc được state từ backend.
-- State có kích thước bất thường, nội dung thiếu phần cuối hoặc không giống phiên bản state hợp lệ trước đó.
-- Một thao tác ghi state bị gián đoạn, backend gặp lỗi lưu trữ hoặc người vận hành chỉnh sửa JSON thủ công.
-- Terraform báo lỗi lineage/serial hoặc phát hiện state đang được dùng không phải bản state dự kiến.
+- Terraform reports JSON parsing errors, state format errors, or cannot read state from the backend.
+- State has an unusual size, is truncated at the end, or does not resemble prior valid state versions.
+- A state write operation was interrupted, the backend suffered a storage failure, or an operator manually edited the JSON.
+- Terraform reports lineage/serial errors or detects that the state in use is not the expected state.
 
-Không phải mọi lỗi backend đều có nghĩa state đã hỏng. Lỗi xác thực, mạng, quyền truy cập, cấu hình workspace hoặc khóa state có thể khiến Terraform không đọc được một state vẫn còn nguyên vẹn. Trước tiên hãy xác định lỗi nằm ở kết nối/backend hay nội dung state.
+Not every backend error means state is corrupted. Authentication, network, permission, workspace configuration, or state locking errors can prevent Terraform from reading an intact state. First determine whether the error lies in connectivity/backend or in the state content itself.
 
-### 2.2. State bị mất
+### 2.2. Lost State
 
-State bị mất (*lost state*) khi Terraform không còn tìm thấy state đang quản lý, trong khi một phần hoặc toàn bộ tài nguyên thật vẫn tồn tại. Nguyên nhân có thể là xóa nhầm file `terraform.tfstate`, xóa object trong remote backend, chọn sai workspace, đổi key/backend hoặc khôi tạo workspace mới mà không phục hồi state cũ.
+State is lost (*lost state*) when Terraform can no longer find the managing state, while part or all of the real resources still exist. Causes can include accidentally deleting `terraform.tfstate`, deleting the object in a remote backend, selecting the wrong workspace, changing the key/backend, or initializing a new workspace without restoring the old state.
 
-Dấu hiệu quan trọng là Terraform coi tài nguyên hiện có như tài nguyên chưa được quản lý. Một `plan` có thể đề xuất tạo mới máy ảo, mạng hoặc cơ sở dữ liệu dù các đối tượng tương ứng vẫn đang chạy. Nếu áp dụng kế hoạch đó, có thể phát sinh tài nguyên trùng, xung đột tên, chi phí ngoài dự kiến hoặc gián đoạn dịch vụ.
+A key symptom is that Terraform treats existing resources as unmanaged. A `plan` may propose creating new VMs, networks, or databases even though the corresponding objects are already running. Applying that plan can produce duplicate resources, naming conflicts, unexpected costs, or service disruption.
 
-State bị mất không đồng nghĩa hạ tầng đã mất. Hãy tìm đúng state và bản sao lưu trước; chỉ tái tạo ánh xạ bằng import khi không thể khôi phục state phù hợp.
+Lost state does not mean infrastructure is lost. Locate the right state and backup first; only rebuild mappings with import when no suitable state can be recovered.
 
-### 2.3. State không khớp hạ tầng
+### 2.3. State Mismatch with Infrastructure
 
-State không khớp hạ tầng (*state drift hoặc state mismatch*) là trường hợp Terraform vẫn đọc được state, nhưng ánh xạ hoặc thuộc tính được ghi nhận không phản ánh đúng tài nguyên hiện tại. Cần phân biệt một số tình huống:
+State mismatch with infrastructure (*state drift or state mismatch*) occurs when Terraform can still read state, but recorded mappings or attributes do not reflect current resources. Several situations must be distinguished:
 
-| Tình huống | Ví dụ | Hướng xử lý ban đầu |
+| Situation | Example | Initial handling direction |
 |---|---|---|
-| Drift thuộc tính | Người vận hành thay kích thước máy hoặc rule mạng ngoài Terraform | Refresh để quan sát, sau đó quyết định đưa hạ tầng về HCL hay cập nhật cấu hình |
-| Tài nguyên bị xóa ngoài Terraform | Instance trong state không còn tồn tại trên cloud | Xác nhận ID và trạng thái thực tế; plan có thể đề xuất tạo lại nếu cấu hình vẫn yêu cầu |
-| Tài nguyên chưa có trong state | Máy được tạo thủ công hoặc bởi một hệ thống khác | Import đối tượng vào địa chỉ Terraform phù hợp nếu muốn Terraform quản lý |
-| Ánh xạ sai địa chỉ | Resource được chuyển module nhưng state chưa được chuyển theo | Dùng `moved` block hoặc `terraform state mv` sau khi kiểm tra địa chỉ nguồn và đích |
-| State thuộc môi trường khác | Workspace hoặc backend key bị chọn nhầm | Dừng thao tác và xác định đúng backend, key, workspace, tài khoản và region |
+| Attribute drift | An operator changed VM size or network rules outside Terraform | Refresh to observe, then decide whether to align infrastructure to HCL or update configuration |
+| Resource deleted outside Terraform | An instance in state no longer exists on the cloud | Confirm ID and actual status; plan may propose recreating if configuration still requires it |
+| Resource not yet in state | Machine created manually or by another system | Import the object into the appropriate Terraform address if Terraform should manage it |
+| Incorrect address mapping | Resource moved into a module without updating state | Use a `moved` block or `terraform state mv` after checking source and target addresses |
+| State belongs to another environment | Wrong workspace or backend key selected | Stop operations and identify the right backend, key, workspace, account, and region |
 
-Drift có thể là thay đổi hợp lệ đã được phê duyệt hoặc thay đổi ngoài quy trình. Không nên tự động ghi đè mọi drift. Trước tiên cần xác định thay đổi nào là chủ đích và nguồn nào sẽ trở thành chuẩn quản lý.
+Drift may be an approved legitimate change or an out-of-band modification. Do not automatically overwrite all drift. First determine which changes were intentional and which source should become the management standard.
 
-## 3. Quy tắc an toàn trước khi phục hồi
+## 3. Safety Rules Before Recovery
 
-Khi phát hiện state bất thường, hãy tạm dừng các pipeline có thể chạy `apply` và thông báo cho những người đang thao tác cùng workspace. Sau đó:
+When abnormal state is detected, pause pipelines that might run `apply` and notify team members working in the same workspace. Then:
 
-1. Ghi nhận lỗi, thời điểm, lệnh vừa chạy, workspace, backend, key, tài khoản cloud và region liên quan.
-2. Xác nhận không còn một lần `apply` hoặc thao tác ghi state nào đang chạy. Không xóa lock chỉ vì chờ lâu; cần kiểm tra tiến trình và người sở hữu lock.
-3. Lưu một bản state hiện tại để điều tra nếu vẫn đọc được, kể cả khi nghi ngờ nó không đúng. Giữ nguyên các bản sao lưu sẵn có.
-4. Thu thập bản sao lưu state, lịch sử phiên bản backend và log thay đổi hạ tầng trong cùng khoảng thời gian.
-5. Xác định đúng cấu hình, provider credentials, backend và workspace trước khi đọc hoặc ghi state.
-6. Chỉ định một người thực hiện thao tác phục hồi và một người rà soát plan trước khi cho phép áp dụng.
+1. Record the error, timestamp, command just run, workspace, backend, key, cloud account, and region involved.
+2. Confirm no `apply` or state write operation is still running. Do not clear a lock just because you have waited a long time; check the process and lock owner.
+3. Save a copy of the current state for investigation if it is still readable, even if you suspect it is incorrect. Preserve available backups intact.
+4. Collect state backups, backend version history, and infrastructure change logs from the same time window.
+5. Confirm the correct configuration, provider credentials, backend, and workspace before reading or writing state.
+6. Assign one person to execute recovery actions and another to review the plan before allowing apply.
 
-Không dùng `-lock=false` để vượt qua lỗi khóa trong quy trình phục hồi thông thường. Không chạy `apply` chỉ để xem điều gì xảy ra. Một plan có nhiều thao tác `create`, `destroy` hoặc `replace` bất thường là tín hiệu phải dừng và tìm nguyên nhân.
+Do not use `-lock=false` to bypass lock errors during normal recovery procedures. Do not run `apply` just to see what happens. A plan containing an unusual number of `create`, `destroy`, or `replace` actions is a signal to stop and find the root cause.
 
-## 4. Sao lưu và tìm bản state có thể phục hồi
+## 4. Backing Up and Finding a Recoverable State
 
-### 4.1. Chọn nguồn bản sao lưu
+### 4.1. Selecting the Backup Source
 
-Với local backend, kiểm tra file state hiện tại và các bản sao lưu do Terraform tạo ra trong các lần ghi state trước. Với remote backend, ưu tiên tính năng lưu phiên bản hoặc snapshot của hệ thống lưu trữ. Ví dụ, object versioning hoặc snapshot của bucket, blob hay dịch vụ quản lý Terraform có thể giúp lấy lại nội dung state tại một thời điểm cụ thể.
+For a local backend, check the current state file and backup files created by Terraform during prior state writes. For a remote backend, prioritize the storage system's versioning or snapshot features. For example, object versioning or snapshots of a bucket, blob, or Terraform management service can retrieve state content at a specific point in time.
 
-Một bản sao lưu hữu ích cần gắn với đúng:
+A useful backup must match the exact:
 
-- Module và thư mục cấu hình đã tạo ra state.
-- Backend, bucket/container, key và workspace.
-- Tài khoản, subscription hoặc project và region tương ứng.
-- Thời điểm, serial, lineage và lần triển khai gần nhất được xác nhận thành công.
+- Module and configuration directory that produced the state.
+- Backend, bucket/container, key, and workspace.
+- Corresponding account, subscription or project, and region.
+- Timestamp, serial, lineage, and latest confirmed successful deployment.
 
-Không chọn bản sao lưu chỉ vì nó mới nhất. Bản mới nhất có thể đã ghi nhận sự cố. Hãy so sánh thời gian với lịch sử pipeline và hoạt động trên hạ tầng để chọn bản state cuối cùng còn nhất quán.
+Do not choose a backup solely because it is the newest. The newest copy may already reflect the incident. Compare timestamps against pipeline history and infrastructure activity to pick the last consistent state.
 
-### 4.2. Lấy bản sao state hiện tại
+### 4.2. Capturing a Copy of the Current State
 
-Nếu backend vẫn đọc được state, có thể xuất state để lưu một bản phục vụ điều tra:
+If the backend can still read state, you can export it to keep a copy for investigation:
 
 ```bash
 terraform init
@@ -99,84 +99,84 @@ terraform workspace show
 terraform state pull
 ```
 
-`terraform state pull` in nội dung state hiện tại ra đầu ra chuẩn. Khi lưu kết quả vào file, hãy dùng vị trí lưu an toàn, giới hạn quyền đọc và tránh đưa nội dung vào log CI/CD. State có thể chứa mật khẩu, token, private endpoint hoặc dữ liệu nhạy cảm khác ngay cả khi một số output được đánh dấu `sensitive`.
+`terraform state pull` prints the current state to standard output. When saving the output to a file, use a secure location, restrict read permissions, and avoid printing the content into CI/CD logs. State can contain passwords, tokens, private endpoints, or other sensitive data even if certain outputs are marked `sensitive`.
 
-Nếu state không đọc được, không cố ghi đè nó bằng một file phỏng đoán. Hãy dùng chức năng version restore của backend để lấy một bản sao ra vùng khôi phục riêng, hoặc dùng bản backup đã được bảo vệ. Giữ nguyên object gốc cho đến khi đã xác minh bản phục hồi.
+If state is unreadable, do not attempt to overwrite it with a guessed file. Use the backend's version restore feature to extract a copy to a separate recovery area, or use a protected backup. Keep the original object intact until the recovered copy has been verified.
 
-### 4.3. Kiểm tra state trước khi dùng
+### 4.3. Inspecting State Before Use
 
-Trước khi phục hồi, so sánh các thông tin sau:
+Before restoring, compare the following details:
 
-- `lineage`: bản sao phải thuộc đúng dòng state của workspace cần khôi phục.
-- `serial`: đối chiếu với các lần ghi state đã biết; serial cao hơn không tự động chứng minh bản đó đúng.
-- Danh sách địa chỉ và ID: kiểm tra các resource quan trọng có ánh xạ tới đúng tài nguyên thật.
-- Outputs và metadata: dùng để đối chiếu ngữ cảnh, không xem đây là bằng chứng duy nhất.
-- Thời điểm tạo backup: đối chiếu với lịch sử apply và thay đổi ngoài Terraform.
+- `lineage`: the copy must belong to the same state lineage as the workspace being recovered.
+- `serial`: cross-check with known state writes; a higher serial does not automatically prove that copy is right.
+- List of addresses and IDs: verify critical resources map to the actual real-world resources.
+- Outputs and metadata: use for context verification, not as sole proof.
+- Backup creation time: correlate with apply history and out-of-band changes.
 
-Nếu lineage khác hoặc serial thấp hơn state hiện tại, Terraform có thể từ chối ghi bản state đó. Đây là hàng rào an toàn, không nên bỏ qua nếu chưa hiểu rõ nguồn gốc và hậu quả.
+If `lineage` differs or `serial` is lower than the current state, Terraform may refuse to write that state. This is a safety guardrail and should not be bypassed without understanding its origin and consequences.
 
-## 5. Phục hồi state bị hỏng hoặc bị mất
+## 5. Recovering Corrupted or Lost State
 
-### 5.1. Khôi phục từ remote backend versioning
+### 5.1. Restoring from Remote Backend Versioning
 
-Khi backend hỗ trợ versioning, quy trình ưu tiên là:
+When the backend supports versioning, the preferred procedure is:
 
-1. Dừng các pipeline ghi state và xác nhận workspace đang được bảo vệ khỏi thao tác đồng thời.
-2. Xác định object/key và phiên bản state cuối cùng được xác nhận tốt.
-3. Khôi phục phiên bản đó theo cơ chế của backend hoặc tải nó ra một vùng phục hồi riêng.
-4. Kiểm tra lineage, serial, resource addresses và ID của các tài nguyên quan trọng.
-5. Đảm bảo Terraform đang dùng đúng backend và workspace; chỉ đưa state đã kiểm tra trở lại vị trí hoạt động.
-6. Chạy plan để xem Terraform nhận diện hạ tầng ra sao. Chưa áp dụng nếu còn thao tác tạo, xóa hoặc thay thế ngoài dự kiến.
+1. Stop state-writing pipelines and confirm the workspace is protected against concurrent operations.
+2. Identify the object/key and the last confirmed good state version.
+3. Restore that version using the backend's mechanism or download it to a separate recovery area.
+4. Check `lineage`, `serial`, resource addresses, and IDs of critical resources.
+5. Ensure Terraform is targeting the right backend and workspace; only place verified state back into active location.
+6. Run `plan` to observe how Terraform recognizes the infrastructure. Do not apply if unexpected create, delete, or replace actions remain.
 
-Ưu điểm của versioning là có thể lấy lại đúng nội dung đã lưu trước sự cố mà không phải tái tạo toàn bộ ánh xạ. Cần tuân thủ cơ chế lock và quy trình ghi của backend để tránh một client khác ghi đè ngay sau khi phục hồi.
+The advantage of versioning is retrieving exact pre-incident content without rebuilding all mappings. Follow backend locking mechanisms and write procedures so another client does not overwrite it right after recovery.
 
-### 5.2. Đẩy một bản state đã xác minh
+### 5.2. Pushing a Verified State
 
-Khi cần nạp một file state backup vào backend, `terraform state push` có thể thực hiện thao tác này:
+When a state backup file must be loaded into the backend, `terraform state push` can perform this operation:
 
 ```bash
 terraform state push ./recovered.tfstate
 ```
 
-Chỉ chạy lệnh sau khi đã xác nhận backend, workspace, lineage, serial và nội dung file. Terraform kiểm tra một số điều kiện để tránh ghi đè state mới hơn hoặc state thuộc lineage khác. Nếu lệnh bị từ chối, hãy dừng lại để hiểu nguyên nhân.
+Run the command only after confirming the backend, workspace, `lineage`, `serial`, and file contents. Terraform checks several conditions to avoid overwriting newer state or state from a different lineage. If the command is rejected, stop to understand why.
 
-Tùy chọn `-force` bỏ qua các kiểm tra an toàn về lineage và serial. Đây là thao tác rủi ro cao, có thể làm mất các cập nhật state hợp lệ đã được ghi sau bản backup. Không dùng `terraform state push -force` như cách sửa lỗi mặc định. Nếu tình huống đặc biệt buộc phải cân nhắc, cần có bản backup hiện tại, bằng chứng về đúng workspace và phê duyệt của người chịu trách nhiệm trước khi thực hiện.
+The `-force` flag bypasses safety checks for `lineage` and `serial`. This is a high-risk operation that can lose valid state updates written after the backup. Do not use `terraform state push -force` as a default fix. If an exceptional situation forces considering it, ensure a current backup, proof of the right workspace, and approval from the responsible owner before proceeding.
 
-### 5.3. Khi không còn bản sao lưu phù hợp
+### 5.3. When No Suitable Backup Remains
 
-Nếu state thực sự mất và không có bản backup đáng tin cậy, cần xây dựng lại ánh xạ giữa cấu hình và tài nguyên. Quy trình tổng quát:
+If state is truly lost and no reliable backup exists, mappings between configuration and resources must be rebuilt. General workflow:
 
-1. Kiểm kê tài nguyên thực tế bằng API hoặc công cụ của nền tảng, bao gồm ID, vùng, thuộc tính và quan hệ phụ thuộc.
-2. Đối chiếu từng tài nguyên với địa chỉ resource/module trong HCL.
-3. Khai báo cấu hình cho các tài nguyên muốn Terraform quản lý.
-4. Import từng đối tượng vào đúng địa chỉ.
-5. Chạy plan và xử lý chênh lệch thuộc tính trước khi apply.
+1. Inventory actual resources using platform APIs or tools, including IDs, regions, attributes, and dependencies.
+2. Match each resource against resource/module addresses in HCL.
+3. Declare configurations for resources that Terraform should manage.
+4. Import each object into its exact address.
+5. Run `plan` and resolve attribute differences before applying.
 
-Không tạo một state rỗng rồi áp dụng cấu hình cũ khi tài nguyên thật vẫn đang tồn tại. Cách làm đó thường khiến Terraform đề xuất tạo trùng hoặc báo xung đột. Import cần được thực hiện có hệ thống; cùng một đối tượng từ xa không nên bị import vào nhiều địa chỉ Terraform khác nhau.
+Do not create an empty state and apply the old configuration while real resources still exist. That typically causes Terraform to propose creating duplicates or fail with conflicts. Imports must be done systematically; the same remote object should never be imported into multiple distinct Terraform addresses.
 
-## 6. Đồng bộ state với hạ tầng thực tế
+## 6. Synchronizing State with Real Infrastructure
 
-### 6.1. Dùng refresh-only để quan sát drift
+### 6.1. Using Refresh-Only to Observe Drift
 
-Khi state đọc được nhưng thuộc tính có thể đã thay đổi ngoài Terraform, dùng chế độ refresh-only để xem những gì provider quan sát được:
+When state is readable but attributes may have changed outside Terraform, use refresh-only mode to see what the provider observes:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Kế hoạch refresh-only cho biết state cần cập nhật ra sao để phản ánh các thuộc tính hiện tại mà provider đọc được. Hãy xem từng thay đổi và đối chiếu với lịch sử vận hành. Nếu thay đổi thực tế hợp lệ và cần được ghi nhận, có thể áp dụng kế hoạch refresh-only:
+A refresh-only plan shows how state would be updated to reflect current attributes read by the provider. Inspect each change and cross-check with operational history. If real changes are valid and should be recorded, you can apply the refresh-only plan:
 
 ```bash
 terraform apply -refresh-only
 ```
 
-Thao tác này cập nhật state theo dữ liệu đọc từ hạ tầng; nó không thay thế hạ tầng để khớp với cấu hình HCL. Sau đó, chạy một `terraform plan` thông thường để xem còn khác biệt nào giữa cấu hình mong muốn và hạ tầng hiện tại.
+This operation updates state based on data read from infrastructure; it does not alter infrastructure to match HCL configuration. Afterward, run a standard `terraform plan` to see any remaining differences between desired configuration and current infrastructure.
 
-Nếu một thay đổi ngoài Terraform không được chấp nhận, không nên refresh-only rồi coi drift đã được xử lý. Hãy giữ cấu hình chuẩn và lập kế hoạch đưa hạ tầng trở lại trạng thái mong muốn sau khi đánh giá ảnh hưởng.
+If an out-of-band change is unacceptable, do not run refresh-only and treat drift as resolved. Keep the standard configuration and plan to bring infrastructure back to the desired state after assessing impact.
 
-### 6.2. Import tài nguyên chưa được quản lý
+### 6.2. Importing Unmanaged Resources
 
-Giả sử bucket đã tồn tại trên AWS nhưng chưa có trong state. Khai báo resource trong HCL:
+Suppose a bucket already exists on AWS but is not yet in state. Declare the resource in HCL:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -184,7 +184,7 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Với Terraform hỗ trợ import block (từ phiên bản 1.5), có thể khai báo việc import trong cấu hình:
+With Terraform supporting `import` blocks (from version 1.5), you can declare the import in configuration:
 
 ```hcl
 import {
@@ -193,19 +193,19 @@ import {
 }
 ```
 
-Sau đó xem kế hoạch:
+Then inspect the plan:
 
 ```bash
 terraform plan
 ```
 
-Nếu kế hoạch cho thấy Terraform sẽ import đúng bucket và các thay đổi sau import đều được hiểu rõ, mới thực hiện `terraform apply` để ghi nhận ánh xạ. Có thể dùng lệnh `terraform import` theo cú pháp CLI trong những quy trình phù hợp, nhưng resource đích phải được khai báo và ID phải đúng theo yêu cầu của provider.
+If the plan shows Terraform will import the right bucket and any post-import changes are clearly understood, run `terraform apply` to record the mapping. You can use the `terraform import` CLI command in appropriate workflows, but the target resource must be declared and the ID must follow provider requirements.
 
-Import chỉ thiết lập liên kết giữa một đối tượng hiện có và một địa chỉ Terraform. Nó không tự động đảm bảo HCL đã mô tả chính xác mọi thuộc tính. Sau import, plan có thể đề xuất thay đổi cấu hình bucket; cần xem kỹ chính sách mã hóa, versioning, lifecycle, public access và các thiết lập bảo mật trước khi áp dụng.
+Import only establishes the link between an existing object and a Terraform address. It does not automatically guarantee HCL accurately describes every attribute. After import, `plan` may propose changing bucket configuration; carefully inspect encryption, versioning, lifecycle, public access, and security settings before applying.
 
-### 6.3. Sửa ánh xạ địa chỉ sau khi refactor
+### 6.3. Fixing Address Mappings After Refactoring
 
-Khi chuyển resource vào module hoặc đổi địa chỉ, state có thể còn lưu địa chỉ cũ. Với thay đổi có thể mô tả trong cấu hình, dùng `moved` block để Terraform hiểu đây là chuyển địa chỉ:
+When moving a resource into a module or renaming an address, state may still store the old address. For changes describable in configuration, use a `moved` block so Terraform recognizes this as an address move:
 
 ```hcl
 moved {
@@ -214,86 +214,86 @@ moved {
 }
 ```
 
-Với thao tác một lần hoặc tình huống cần quản lý trực tiếp, `terraform state mv` có thể chuyển binding giữa hai địa chỉ. Luôn kiểm tra địa chỉ nguồn và đích, sau đó chạy plan để chắc chắn Terraform không định tạo mới hoặc xóa nhầm tài nguyên.
+For one-off operations or cases requiring direct management, `terraform state mv` can transfer the binding between two addresses. Always check source and target addresses, then run `plan` to ensure Terraform does not intend to recreate or mistakenly delete resources.
 
-`terraform state rm` chỉ xóa binding khỏi state; nó không xóa đối tượng thật trên nền tảng. Nếu dùng lệnh này, Terraform sẽ không còn quản lý đối tượng đó cho đến khi được import lại. Không nhầm thao tác bỏ quản lý với thao tác destroy tài nguyên.
+`terraform state rm` only removes the binding from state; it does not delete the actual object on the platform. If used, Terraform will stop managing that object until it is re-imported. Do not confuse removing state management with destroying a resource.
 
-## 7. Quy trình ra quyết định theo loại sự cố
+## 7. Decision Workflow by Failure Type
 
 ```mermaid
 flowchart TD
-    A[Phát hiện Terraform state bất thường] --> B[Dừng apply và bảo toàn bằng chứng]
-    B --> C{Terraform đọc được state?}
-    C -->|Không| D{Backend có version hoặc backup tốt?}
-    D -->|Có| E[Khôi phục bản state đã xác minh]
-    D -->|Không| F[Kiểm kê hạ tầng và chuẩn bị import]
-    C -->|Có| G{Ánh xạ và thuộc tính có khớp?}
-    G -->|Có| H[Kiểm tra plan và tiếp tục theo quy trình]
-    G -->|Không| I[Phân loại drift, thiếu binding hay sai địa chỉ]
-    I --> J[Refresh-only, import hoặc chuyển địa chỉ]
-    E --> K[Plan và đối chiếu với hạ tầng]
-    F --> L[Import từng tài nguyên vào đúng địa chỉ]
+    A[Abnormal Terraform state detected] --> B[Stop apply and preserve evidence]
+    B --> C{Can Terraform read state?}
+    C -->|No| D{Does backend have a good version or backup?}
+    D -->|Yes| E[Restore verified state copy]
+    D -->|No| F[Inventory infrastructure and prepare import]
+    C -->|Yes| G{Do mappings and attributes match?}
+    G -->|Yes| H[Check plan and proceed per workflow]
+    G -->|No| I[Classify drift, missing binding, or wrong address]
+    I --> J[Refresh-only, import, or address move]
+    E --> K[Plan and compare against infrastructure]
+    F --> L[Import each resource into exact address]
     J --> K
     L --> K
-    K --> M{Plan có thay đổi ngoài dự kiến?}
-    M -->|Có| N[Dừng và điều tra tiếp]
-    M -->|Không| O[Rà soát độc lập và mới cho phép apply]
+    K --> M{Does plan have unexpected changes?}
+    M -->|Yes| N[Stop and investigate further]
+    M -->|No| O[Independent review before allowing apply]
 ```
 
-| Dấu hiệu | Hành động ưu tiên | Tránh làm |
+| Symptom | Priority action | Avoid doing |
 |---|---|---|
-| State không đọc được | Kiểm tra backend/quyền/kết nối, sau đó tìm phiên bản backup | Ghi đè state ngay bằng file bất kỳ |
-| State rỗng hoặc không tìm thấy | Xác nhận key/workspace và tìm backup | Apply để Terraform tự tạo lại toàn bộ |
-| Plan đề xuất tạo nhiều tài nguyên đã tồn tại | Dừng, xác minh state và ID thực tế | Chấp nhận plan chỉ vì lệnh plan thành công |
-| Thuộc tính khác do thay đổi ngoài quy trình | Refresh-only để quan sát, quyết định chuẩn mong muốn | Refresh state rồi bỏ qua nguyên nhân drift |
-| Resource có thật nhưng chưa được theo dõi | Khai báo HCL và import đúng địa chỉ | Tạo binding trùng cho cùng một đối tượng |
-| Địa chỉ thay đổi do refactor | Moved block hoặc state mv | Xóa binding cũ rồi apply khi chưa xác minh |
+| State unreadable | Check backend/permissions/connectivity, then locate backup version | Immediately overwrite state with an arbitrary file |
+| State empty or not found | Confirm key/workspace and locate backup | Apply to let Terraform recreate everything |
+| Plan proposes creating many existing resources | Stop, verify state and actual IDs | Accept plan simply because `plan` succeeded |
+| Attributes differ due to out-of-band change | Refresh-only to observe, decide desired standard | Refresh state and ignore cause of drift |
+| Resource exists in reality but untracked | Declare HCL and import to exact address | Create duplicate bindings for the same object |
+| Address changed due to refactoring | `moved` block or `state mv` | Remove old binding and apply without verifying |
 
-## 8. Xác minh sau khi phục hồi
+## 8. Post-Recovery Verification
 
-Không kết thúc phục hồi chỉ vì Terraform đọc được state. Cần chứng minh state đang đại diện cho đúng hạ tầng và plan không còn chứa thay đổi bất ngờ.
+Do not conclude recovery merely because Terraform can read state. You must prove state represents the right infrastructure and `plan` contains no unexpected changes.
 
-Thực hiện các kiểm tra sau:
+Perform these checks:
 
-1. Xác nhận workspace, backend, key, tài khoản và region đang dùng.
-2. Dùng `terraform state list` để kiểm tra danh sách địa chỉ tài nguyên được quản lý.
-3. Dùng `terraform state show` với các tài nguyên quan trọng để đối chiếu ID và thuộc tính nhận diện.
-4. Kiểm tra trực tiếp trên nền tảng rằng các ID đó tồn tại và thuộc đúng môi trường.
-5. Chạy `terraform plan` thông thường, đọc kỹ các thao tác create, update, replace và destroy.
-6. Đảm bảo mọi thay đổi còn lại đều có lý do, được đánh giá tác động và có người rà soát.
-7. Lưu bản state sau phục hồi, log, kế hoạch đã duyệt và biên bản nguyên nhân sự cố ở nơi được kiểm soát truy cập.
+1. Confirm the active workspace, backend, key, account, and region.
+2. Use `terraform state list` to inspect the list of managed resource addresses.
+3. Use `terraform state show` on critical resources to verify IDs and identifying attributes.
+4. Check directly on the platform that those IDs exist and belong to the right environment.
+5. Run a standard `terraform plan`, carefully reviewing create, update, replace, and destroy actions.
+6. Ensure every remaining change has a valid reason, impact assessment, and reviewer.
+7. Store the post-recovery state, logs, approved plan, and incident root-cause report in an access-controlled location.
 
-Một plan không có thay đổi (*no changes*) là tín hiệu tốt khi cấu hình đã phản ánh đúng hạ tầng, nhưng không thay thế việc kiểm tra các tài nguyên quan trọng ngoài Terraform. Provider có thể không đọc được mọi thuộc tính hoặc một số hệ thống có độ trễ nhất định.
+A plan with no changes (*no changes*) is a positive sign when configuration matches infrastructure, but it does not replace verifying critical resources outside Terraform. Providers may not read every attribute, or some systems may exhibit eventual consistency delays.
 
-## 9. Bảo vệ state để giảm nguy cơ tái diễn
+## 9. Protecting State to Reduce Recurrence Risk
 
-State có thể chứa dữ liệu nhạy cảm, vì vậy cần áp dụng kiểm soát tương đương dữ liệu vận hành quan trọng:
+State can contain sensitive data, so apply controls commensurate with critical operational data:
 
-- Dùng remote backend phù hợp cho nhóm, có mã hóa khi lưu trữ và truyền tải, phân quyền tối thiểu và cơ chế khóa state.
-- Bật versioning hoặc snapshot, đặt thời hạn lưu trữ đủ để phục hồi sau khi phát hiện sự cố muộn.
-- Giới hạn người và pipeline được phép ghi state; tránh nhiều quy trình cùng quản lý một workspace.
-- Không commit file state hoặc backup state vào repository công khai. Không gửi state vào ticket, chat hoặc log không được bảo vệ.
-- Dùng danh tính workload và secret manager; tránh lưu credential dài hạn trong HCL, biến đầu vào hoặc metadata máy.
-- Kiểm tra backup định kỳ bằng quy trình khôi phục thử ở môi trường riêng, không thử trực tiếp trên workspace production.
-- Ghi nhận backend, workspace, key, người thực hiện, thời gian và mã pipeline cho mỗi lần phục hồi.
+- Use a team-appropriate remote backend with encryption at rest and in transit, least-privilege access, and state locking.
+- Enable versioning or snapshots with retention long enough to recover from late-detected incidents.
+- Restrict who and which pipelines can write state; avoid multiple workflows managing the same workspace.
+- Never commit state files or state backups to public repositories. Never paste state into tickets, chat, or unprotected logs.
+- Use workload identities and secret managers; avoid long-lived credentials in HCL, input variables, or machine metadata.
+- Test backups periodically via recovery drills in an isolated environment; never test directly on the production workspace.
+- Record backend, workspace, key, operator, timestamp, and pipeline ID for every recovery event.
 
-Thuộc tính `sensitive = true` giúp hạn chế hiển thị một số giá trị trong output và giao diện dòng lệnh, nhưng không mã hóa dữ liệu trong state. Cần bảo vệ chính file state và bản sao lưu của nó.
+The `sensitive = true` attribute restricts display of certain values in output and CLI interfaces, but it does not encrypt data inside state. Protect the state file itself and its backups.
 
-## 10. Tình huống thực hành
+## 10. Practical Scenario
 
-Một nhóm vận hành có workspace `production` dùng remote backend. Sau một lần pipeline lỗi, lần chạy tiếp theo báo rằng state không tồn tại và plan đề xuất tạo mới một cụm máy ứng dụng, security group cùng database subnet. Trên cloud, các tài nguyên vẫn đang hoạt động. Nhóm cũng phát hiện một kỹ sư đã thay đổi thủ công một rule mạng trong cùng buổi.
+An operations team has a `production` workspace using a remote backend. After a failed pipeline run, the next run reports that state does not exist and the plan proposes creating a new cluster of application servers, security groups, and database subnets. On the cloud, those resources are still running. The team also discovers an engineer manually changed a network rule earlier that day.
 
-Hãy xây dựng phương án xử lý theo các câu hỏi:
+Build a response plan answering these questions:
 
-1. Những thao tác nào cần tạm dừng trước tiên? Làm sao xác nhận đúng workspace và backend key?
-2. Cần kiểm tra những nguồn backup nào? Dùng thông tin nào để chọn bản state phù hợp?
-3. Nếu tìm được state trước lần pipeline lỗi, cần đối chiếu lineage, serial, địa chỉ và ID ra sao?
-4. Làm thế nào phân biệt việc state bị mất với việc chọn nhầm workspace hoặc backend key?
-5. Sau khi phục hồi state, nên dùng plan hay refresh-only để đánh giá rule mạng đã thay đổi?
-6. Những điều kiện nào phải đạt trước khi mở lại pipeline apply?
+1. Which operations must be paused first? How do you confirm the right workspace and backend key?
+2. Which backup sources must be checked? What details determine the suitable state version?
+3. If a state prior to the failed pipeline is found, how do you compare `lineage`, `serial`, addresses, and IDs?
+4. How do you distinguish lost state from selecting the wrong workspace or backend key?
+5. After restoring state, should `plan` or `refresh-only` be used to evaluate the changed network rule?
+6. What conditions must be met before re-enabling the apply pipeline?
 
-Một hướng xử lý hợp lý là khóa thay đổi qua pipeline, xác nhận đúng workspace/key và kiểm tra tiến trình đang giữ lock. Nhóm lấy bản state từ versioning, so sánh lineage/serial và đối chiếu ID các tài nguyên với cloud. Sau khi phục hồi state, nhóm chạy plan để xem ánh xạ và thay đổi dự kiến. Rule mạng thủ công được đánh giá riêng: nếu thay đổi được chấp nhận, dùng refresh-only để cập nhật state rồi cập nhật HCL cho nhất quán; nếu không, lập kế hoạch đưa rule về cấu hình mong muốn. Chỉ mở lại pipeline khi plan đã được rà soát và không còn đề xuất tạo mới hoặc thay thế cụm tài nguyên ngoài dự kiến.
+A sound approach is to freeze changes through pipelines, verify the right workspace/key, and check any process holding a lock. The team retrieves the state from versioning, compares `lineage`/`serial`, and cross-checks resource IDs against the cloud. After restoring state, the team runs `plan` to inspect mappings and proposed changes. The manual network rule is evaluated separately: if the change is accepted, use `refresh-only` to update state and then update HCL for consistency; otherwise, plan to revert the rule to the desired configuration. Only re-enable the pipeline once the plan has been reviewed and no longer proposes unexpectedly creating or replacing resource groups.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-State hỏng, state mất và state không khớp hạ tầng là ba tình huống khác nhau, cần cách xử lý khác nhau. Hãy bảo toàn bằng chứng và bản sao lưu trước khi ghi state; xác định đúng backend và workspace; ưu tiên phục hồi bản backup đã xác minh; dùng refresh-only để quan sát và ghi nhận drift; dùng import khi cần khôi phục binding; và luôn rà soát plan trước khi cho phép Terraform thay đổi hạ tầng. `terraform state push -force`, `-lock=false` và việc chỉnh JSON thủ công không phải giải pháp phục hồi thông thường.
+Corrupted state, lost state, and state mismatch with infrastructure are three distinct problems requiring different responses. Preserve evidence and backups before writing state; identify the exact backend and workspace; prioritize restoring verified backups; use refresh-only to observe and record drift; use import when bindings must be restored; and always review `plan` before allowing Terraform to change infrastructure. `terraform state push -force`, `-lock=false`, and manual JSON editing are not routine recovery solutions.

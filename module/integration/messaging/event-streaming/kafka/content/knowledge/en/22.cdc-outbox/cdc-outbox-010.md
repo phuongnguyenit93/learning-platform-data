@@ -1,29 +1,29 @@
-# Khử trùng, replay và dọn dữ liệu outbox
+# Deduplication, Replay, and Outbox Data Cleanup
 
-## Mục tiêu
+## Objectives
 
-Transactional outbox giúp ghi thay đổi nghiệp vụ và event vào cùng một transaction database. CDC connector như Debezium đọc transaction log rồi chuyển outbox event sang Kafka; một polling publisher cũng có thể đọc các hàng pending và gửi event bằng Kafka producer. Cả hai cách đều có thể phát lại event sau lỗi, vì vậy consumer phải xử lý duplicate an toàn. Bảng outbox cũng tăng liên tục, nên cần chiến lược archive và cleanup không làm mất event chưa được chuyển đi hoặc phá vỡ khả năng replay.
+The transactional outbox lets an application write business changes and events within the same database transaction. A CDC connector such as Debezium reads the transaction log and forwards outbox events to Kafka; a polling publisher can also read pending rows and send events via a Kafka producer. Both approaches can re-emit events after failures, so consumers must handle duplicates safely. The outbox table also grows continuously, requiring archival and cleanup strategies that neither lose unforwarded events nor break replay capability.
 
-Bài học này tập trung vào ba phần liên kết với nhau:
+This lesson focuses on three interconnected areas:
 
-- **Khử trùng (deduplication):** nhận diện cùng một event được giao nhiều lần và ngăn side effect lặp.
-- **Replay:** phát lại event từ Kafka, DLT hoặc kho outbox/archive để phục hồi projection và xử lý lỗi.
-- **Cleanup:** dọn outbox/inbox và dữ liệu replay theo watermark, retention và yêu cầu audit.
+- **Deduplication:** identifying the same event delivered multiple times and preventing duplicate side effects.
+- **Replay:** re-emitting events from Kafka, DLTs, or outbox/archives to rebuild projections and recover from errors.
+- **Cleanup:** purging outbox/inbox and replay data according to watermarks, retention, and audit requirements.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế event identity ổn định qua retry, CDC, DLT và replay.
-- Phân biệt producer idempotence với consumer deduplication.
-- Dùng inbox table để commit dedup marker và side effect database trong cùng transaction.
-- Lập kế hoạch replay bằng consumer group riêng hoặc replay topic.
-- Xác định điều kiện an toàn để xóa/archive outbox rows.
-- Phân biệt cleanup của polling outbox với CDC outbox.
-- Tính retention cho inbox/dedup store dựa trên replay horizon.
-- Theo dõi backlog, CDC lag, duplicate rate và cleanup watermark.
+- Design stable event identities across retries, CDC, DLTs, and replays.
+- Distinguish producer idempotence from consumer deduplication.
+- Use an inbox table to commit dedup markers and database side effects in the same transaction.
+- Plan replays using a separate consumer group or replay topic.
+- Determine safe conditions to delete/archive outbox rows.
+- Distinguish polling outbox cleanup from CDC outbox cleanup.
+- Size inbox/dedup store retention based on the replay horizon.
+- Monitor backlogs, CDC lag, duplicate rates, and cleanup watermarks.
 
-## 1. Vòng đời event trong transactional outbox
+## 1. Event Lifecycle in a Transactional Outbox
 
-Trong outbox pattern, service cập nhật dữ liệu nghiệp vụ và thêm một outbox row trong cùng database transaction. Khi transaction commit, cả hai thay đổi cùng tồn tại. Một relay đọc outbox rồi publish event lên Kafka.
+In the outbox pattern, a service updates business data and inserts an outbox row in the same database transaction. When the transaction commits, both changes coexist. A relay reads the outbox and publishes events to Kafka.
 
 ```mermaid
 flowchart TD
@@ -41,15 +41,15 @@ flowchart TD
     K --> L[Commit Kafka offset]
 ```
 
-Outbox giải quyết dual-write giữa database và Kafka ở phía producer. Nó không bảo đảm mỗi consumer chỉ nhận event đúng một lần. Ví dụ relay có thể publish thành công rồi process crash trước khi ghi nhận tiến độ; sau restart, cùng event được gửi lại. Consumer cũng có thể hoàn tất database transaction rồi crash trước khi Kafka offset được commit.
+The outbox resolves dual-write between the database and Kafka on the producer side. It does not guarantee each consumer receives an event strictly once. For instance, a relay may publish successfully and crash before persisting progress; on restart, the same event is sent again. Likewise, a consumer may complete its database transaction and crash before its Kafka offset commits.
 
-Vì vậy thiết kế thực tế thường theo at-least-once delivery và dùng event ID cùng idempotent consumer để side effect chỉ có hiệu lực một lần trong phạm vi nghiệp vụ đã xác định.
+Therefore, practical designs follow at-least-once delivery and rely on event IDs with idempotent consumers so side effects take effect once within the defined business scope.
 
-## 2. Event identity phải ổn định
+## 2. Event Identity Must Be Stable
 
-Mỗi outbox event cần một ID riêng, được tạo khi event nghiệp vụ phát sinh và lưu bền vững trong outbox row. ID không được sinh lại khi relay retry hoặc khi event được replay.
+Every outbox event needs a unique ID, generated when the business event occurs and durably persisted in the outbox row. The ID must never be regenerated when the relay retries or when the event is replayed.
 
-Một schema outbox minh họa:
+Illustrative outbox schema:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -71,24 +71,24 @@ CREATE INDEX ix_outbox_aggregate
     ON outbox_event (aggregate_type, aggregate_id, aggregate_seq);
 ```
 
-Đây là schema minh họa cho PostgreSQL. Tên cột cần khớp với cấu hình Debezium Outbox Event Router hoặc polling relay đang dùng. Nếu hệ thống cần giữ source metadata, tenant, correlation ID hoặc causation ID, bổ sung theo contract đã thống nhất.
+This is an illustrative PostgreSQL schema. Column names must match the Debezium Outbox Event Router or polling relay configuration in use. If the system needs source metadata, tenant, correlation ID, or causation ID, add them per the agreed contract.
 
-### 2.1. Không nhầm các loại ID
+### 2.1. Do Not Confuse ID Types
 
-| Giá trị | Nhận diện điều gì? | Có giữ nguyên khi replay? |
+| Value | What does it identify? | Preserved during replay? |
 |---|---|---|
-| `event_id` | Một event nghiệp vụ cụ thể | Có |
-| `aggregate_id` | Aggregate/domain entity phát event | Có |
-| `aggregate_seq` | Thứ tự event trong aggregate nếu domain cung cấp | Có |
-| Kafka topic/partition/offset | Vị trí của một lần ghi trong Kafka | Không nhất thiết; replay sang topic khác tạo vị trí mới |
-| `replay_run_id` | Một lần chạy replay | Không; mỗi replay run có ID mới |
-| `consumer_name` | Phạm vi dedup của một consumer/projection | Ổn định theo logical consumer, có thể version hóa khi rebuild |
+| `event_id` | A specific business event | Yes |
+| `aggregate_id` | Aggregate/domain entity emitting the event | Yes |
+| `aggregate_seq` | Event order within the aggregate if provided by domain | Yes |
+| Kafka topic/partition/offset | Location of one write in Kafka | Not necessarily; replaying to another topic yields a new location |
+| `replay_run_id` | One replay execution | No; each replay run has a new ID |
+| `consumer_name` | Dedup scope of one consumer/projection | Stable per logical consumer, can be versioned on rebuilds |
 
-Không dùng `aggregate_id` làm `event_id`: một aggregate phát nhiều event hợp lệ. Không dùng Kafka offset làm event ID: offset chỉ có ý nghĩa trong một partition của một topic. Không dùng payload hash làm ID duy nhất nếu hai event giống payload nhưng là hai sự kiện nghiệp vụ khác nhau.
+Never use `aggregate_id` as `event_id`: one aggregate legitimately emits many events. Never use Kafka offset as event ID: offsets only have meaning within one partition of one topic. Never use a payload hash as a unique ID if two events with identical payloads represent two distinct business occurrences.
 
-### 2.2. Tạo ID cùng transaction nghiệp vụ
+### 2.2. Generate IDs in the Business Transaction
 
-Event ID nên được tạo một lần trước khi ghi outbox row và lưu trong cùng transaction với thay đổi nghiệp vụ:
+The event ID should be created once before writing the outbox row and saved in the same transaction as the business change:
 
 ```sql
 BEGIN;
@@ -111,26 +111,26 @@ VALUES (
 COMMIT;
 ```
 
-Nếu transaction rollback, cả update và outbox insert đều rollback. Nếu transaction commit, relay có thể gửi event nhiều lần nhưng luôn dùng cùng `event_id`.
+If the transaction rolls back, both the update and the outbox insert roll back. If it commits, the relay may send the event multiple times but always with the same `event_id`.
 
-## 3. Producer idempotence không thay consumer deduplication
+## 3. Producer Idempotence Does Not Replace Consumer Deduplication
 
-Kafka producer idempotence giúp xử lý retry ở protocol producer để giảm duplicate do retry request trong một producer session. Nó không loại bỏ mọi duplicate phát sinh khi ứng dụng restart, relay đọc lại outbox row hoặc operator replay event vào topic.
+Kafka producer idempotence handles retries at the producer protocol layer to reduce duplicates from request retries within a single producer session. It does not eliminate duplicates arising when applications restart, relays re-read outbox rows, or operators replay events into topics.
 
-| Cơ chế | Bảo vệ phạm vi nào? | Không giải quyết điều gì? |
+| Mechanism | Scope of protection | What it does not solve |
 |---|---|---|
-| Producer idempotence | Retry send trong protocol producer theo producer ID/sequence | Cùng event được publish lại bởi producer session khác hoặc replay tool |
-| Kafka transaction | Atomic giữa các ghi Kafka và consumer offsets được đưa vào transaction | Database/API bên ngoài Kafka; replay nghiệp vụ |
-| Consumer deduplication | Side effect của một consumer đối với cùng event identity | Ordering sai, event bị thiếu hoặc event ID được tạo không ổn định |
-| Inbox pattern | Dedup marker và database side effect trong cùng DB transaction | Side effect ngoài DB nếu không có cơ chế riêng |
+| Producer idempotence | Send retries in producer protocol by producer ID/sequence | Same event republished by another producer session or replay tool |
+| Kafka transactions | Atomicity among Kafka writes and consumer offsets included in the transaction | Databases/APIs outside Kafka; business replays |
+| Consumer deduplication | Side effects of a single consumer for the same event identity | Misordering, missing events, or unstable event IDs |
+| Inbox pattern | Dedup marker and database side effects in the same DB transaction | Off-DB side effects without a dedicated mechanism |
 
-Vì thế, bật `enable.idempotence=true` là cấu hình producer tốt nhưng không đủ để consumer bỏ qua event trùng. Hãy giữ event ID trong payload hoặc metadata được bảo toàn end-to-end và dùng nó tại consumer.
+Hence, enabling `enable.idempotence=true` is good producer configuration, yet insufficient for consumers to ignore duplicates. Preserve the event ID in payloads or metadata end-to-end and enforce it at the consumer.
 
-## 4. Inbox table để deduplicate consumer
+## 4. Inbox Table for Consumer Deduplication
 
-Inbox table lưu event ID đã được consumer xử lý. Unique constraint là hàng rào cuối cùng chống race khi hai lần giao cùng event đến gần nhau.
+An inbox table stores event IDs already processed by a consumer. A unique constraint acts as the final guard against races when two deliveries of the same event arrive closely together.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -144,20 +144,20 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-`consumer_name` tạo phạm vi dedup riêng cho mỗi logical consumer. Hai projection khác nhau có thể xử lý cùng event ID một cách độc lập. Nếu rebuild projection, có thể dùng namespace consumer mới thay vì xóa inbox của projection đang chạy.
+`consumer_name` establishes an isolated dedup scope for each logical consumer. Two distinct projections can independently process the same event ID. When rebuilding a projection, you can use a new consumer namespace instead of deleting the active projection's inbox.
 
-### 4.1. Ghi inbox và side effect trong cùng transaction
+### 4.1. Writing Inbox and Side Effect in the Same Transaction
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Bắt đầu database transaction.
-2. Insert `(consumer_name, event_id)` vào inbox bằng thao tác insert-if-absent.
-3. Nếu insert không tạo row vì unique conflict, event đã được xử lý; kết thúc transaction và bỏ qua side effect.
-4. Nếu insert thành công, cập nhật projection/business tables.
-5. Commit database transaction.
-6. Chỉ sau khi listener xử lý thành công, để container commit Kafka offset.
+1. Start a database transaction.
+2. Insert `(consumer_name, event_id)` into the inbox using an insert-if-absent operation.
+3. If the insert produces no row due to a unique conflict, the event was already processed; finish the transaction and skip side effects.
+4. If the insert succeeds, update projection/business tables.
+5. Commit the database transaction.
+6. Only after the listener finishes successfully, allow the container to commit the Kafka offset.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 BEGIN;
@@ -183,11 +183,11 @@ WHERE order_id = 'ORD-1001'
 COMMIT;
 ```
 
-CTE `accepted` chỉ trả row khi insert inbox thành công. Nếu event đã có trong inbox, CTE rỗng và projection không đổi. Inbox insert và update projection nằm cùng transaction nên nếu update lỗi, inbox insert cũng rollback.
+The `accepted` CTE returns a row only when the inbox insert succeeds. If the event already exists in the inbox, the CTE is empty and the projection stays untouched. Inbox insert and projection update share the same transaction, so if the update fails, the inbox insert rolls back too.
 
-Không dùng mô hình `SELECT exists` rồi mới `INSERT` như hàng rào duy nhất: hai consumer/worker có thể cùng đọc kết quả chưa tồn tại trước khi một bên insert. Unique constraint và `INSERT ... ON CONFLICT DO NOTHING` xử lý race ở database.
+Never rely on `SELECT exists` followed by `INSERT` as your sole guard: two consumers/workers can both read non-existence before either inserts. A unique constraint and `INSERT ... ON CONFLICT DO NOTHING` resolve the race inside the database.
 
-### 4.2. Ví dụ Spring service
+### 4.2. Spring Service Example
 
 ```java
 @Service
@@ -210,7 +210,7 @@ public class OrderProjectionService {
                 source.topic(), source.partition(), source.offset());
 
         if (!firstDelivery) {
-            return false; // Duplicate: transaction không tạo side effect mới.
+            return false; // Duplicate: transaction produces no new side effect.
         }
 
         projectionRepository.markPaid(event.orderId());
@@ -219,9 +219,9 @@ public class OrderProjectionService {
 }
 ```
 
-Listener chỉ acknowledge sau khi service transaction hoàn tất:
+The listener acknowledges only after the service transaction completes:
 
-Với tham số `Acknowledgment`, cấu hình listener container ở `MANUAL` hoặc `MANUAL_IMMEDIATE` và tắt auto commit. Nếu dùng AckMode do container quản lý như `RECORD`, có thể để listener trả về sau khi service transaction hoàn tất để container commit theo mode đó.
+With an `Acknowledgment` parameter, configure the listener container to `MANUAL` or `MANUAL_IMMEDIATE` and disable auto-commit. If using a container-managed `AckMode` such as `RECORD`, let the listener return after the service transaction finishes so the container commits according to that mode.
 
 ```java
 @KafkaListener(topics = "orders.events", groupId = "order-projection")
@@ -235,62 +235,62 @@ public void onOrderPaid(ConsumerRecord<String, OrderPaid> record,
 }
 ```
 
-Ví dụ giả định service được gọi qua Spring proxy để `@Transactional` có hiệu lực. Method trả về sau khi database transaction commit; listener mới acknowledge Kafka. Nếu process crash giữa DB commit và Kafka offset commit, event được giao lại, inbox phát hiện duplicate và side effect không lặp.
+This example assumes the service is invoked through a Spring proxy so `@Transactional` takes effect. The method returns after the database transaction commits; only then does the listener acknowledge Kafka. If the process crashes between DB commit and Kafka offset commit, the event is redelivered, the inbox catches the duplicate, and the side effect does not repeat.
 
-### 4.3. Inbox không làm side effect ngoài DB trở nên atomic
+### 4.3. Inbox Does Not Make Off-DB Side Effects Atomic
 
-Nếu consumer gửi email hoặc gọi REST API rồi mới ghi inbox, crash có thể gửi lặp. Nếu ghi inbox trước rồi gọi API, crash có thể đánh dấu đã xử lý dù API chưa thực hiện. Inbox chỉ atomic với các thao tác nằm trong cùng database transaction.
+If a consumer sends an email or calls a REST API before writing to the inbox, a crash can cause duplicate sends. If it writes to the inbox first and then calls the API, a crash can mark it processed while the API never executed. An inbox is atomic only with operations inside the same database transaction.
 
-Với side effect ngoài DB, dùng idempotency key do dịch vụ đích hỗ trợ, transactional outbox ở phía consumer, hoặc workflow/saga có retry và reconciliation. Đừng tuyên bố exactly-once end-to-end chỉ vì có inbox table.
+For external side effects, use idempotency keys supported by the target service, a consumer-side transactional outbox, or a workflow/saga with retries and reconciliation. Never claim end-to-end exactly-once solely because an inbox table exists.
 
-## 5. Dedupe scope và retention
+## 5. Dedup Scope and Retention
 
-Deduplication chỉ hiệu lực khi marker còn tồn tại. Nếu xóa inbox row sau 7 ngày nhưng vận hành có thể replay event 30 ngày tuổi, replay có thể chạy side effect lần nữa.
+Deduplication only works while the marker remains present. If inbox rows are purged after 7 days while operations may replay 30-day-old events, replays can trigger side effects again.
 
-Thời gian giữ inbox nên ít nhất bằng horizon dài nhất mà event có thể quay lại:
+Inbox retention should be at least as long as the longest horizon over which an event can return:
 
 \[
 T_{inbox} \geq \max(T_{Kafka\ replay}, T_{DLT\ retention}, T_{outbox\ replay}, T_{backup\ restore}) + T_{safety}
 \]
 
-Trong đó:
+Where:
 
-- `T_Kafka replay`: khoảng thời gian operator có thể reset/replay từ topic.
-- `T_DLT retention`: thời gian DLT còn giữ event để redrive.
-- `T_outbox replay`: thời gian event còn trong outbox/archive có thể phát lại.
-- `T_backup restore`: độ tuổi tối đa của dữ liệu có thể được khôi phục và phát lại.
-- `T_safety`: biên an toàn cho sự cố, điều tra và lịch cleanup.
+- `T_Kafka replay`: how far back operators can reset/replay from topics.
+- `T_DLT retention`: how long the DLT retains events for redrive.
+- `T_outbox replay`: how long events remain replayable in the outbox/archive.
+- `T_backup restore`: maximum age of data that may be restored and re-emitted.
+- `T_safety`: safety margin for incidents, investigations, and cleanup schedules.
 
-Nếu hệ thống cho phép replay vô thời hạn từ archive, retention inbox hữu hạn không đủ để bảo đảm dedup tuyệt đối. Khi đó cần giữ dedup ledger lâu dài, hoặc side effect phải idempotent theo business state/sequence để event cũ không thể áp dụng lại sai.
+If the system allows indefinite replays from archives, finite inbox retention cannot guarantee absolute deduplication. In that case, keep a long-term dedup ledger or make side effects idempotent by business state/sequence so stale events cannot be misapplied.
 
-Không xóa inbox theo một lịch cố định chỉ vì bảng lớn. Hãy gắn cleanup với replay policy, retention Kafka/DLT, backup window và khả năng phục hồi đã được thống nhất.
+Never purge the inbox on a fixed schedule just because the table grew large. Tie cleanup to agreed replay policies, Kafka/DLT retention, backup windows, and recovery capabilities.
 
-## 6. Replay là gì và khi nào cần?
+## 6. What Is Replay and When Is It Needed?
 
-Replay là đọc và xử lý lại event đã tồn tại. Nó thường dùng để:
+Replay means reading and reprocessing existing events. It is commonly used to:
 
-- Rebuild read model/search index sau khi thay đổi schema hoặc logic projection.
-- Khôi phục dữ liệu sau lỗi consumer hoặc bug nghiệp vụ đã được sửa.
-- Re-drive record từ DLT sau khi sửa payload/consumer.
-- Chuyển dữ liệu sang pipeline mới.
-- Đối soát dữ liệu sau một sự cố mất đồng bộ.
+- Rebuild read models/search indexes after schema or projection logic changes.
+- Recover data after consumer errors or fixed business logic bugs.
+- Re-drive records from a DLT after fixing payloads/consumers.
+- Migrate data to a new pipeline.
+- Reconcile data after a synchronization incident.
 
-Replay không giống retry. Retry thử lại một lần xử lý thất bại trong cùng workflow; replay là chủ động đọc lại một phạm vi lịch sử, có thể gồm nhiều event đã từng xử lý thành công.
+Replay differs from retry. A retry reattempts a failed execution within the same workflow; replay intentionally re-reads a historical range, potentially including many events previously processed successfully.
 
-Trước khi replay, cần xác định:
+Before replaying, define:
 
-1. Nguồn replay: Kafka topic, DLT, outbox table hay archive.
-2. Phạm vi: toàn topic, partition, offset range, timestamp range hoặc danh sách event ID.
-3. Đích replay: consumer group hiện tại, group mới, replay topic hay projection mới.
-4. Side effect nào được phép chạy lại.
-5. Cách giữ event identity, ordering, rate limit và audit.
-6. Tiêu chí dừng, rollback và đối soát sau replay.
+1. Replay source: Kafka topic, DLT, outbox table, or archive.
+2. Scope: entire topic, partition, offset range, timestamp range, or event ID list.
+3. Replay target: existing consumer group, new group, replay topic, or new projection.
+4. Which side effects are safe to re-execute.
+5. How to preserve event identity, ordering, rate limits, and auditing.
+6. Stop criteria, rollback plan, and post-replay reconciliation.
 
-## 7. Replay từ Kafka bằng consumer group riêng
+## 7. Replaying from Kafka Using a Separate Consumer Group
 
-Cách an toàn để rebuild một projection là chạy consumer group mới từ offset sớm nhất còn được Kafka giữ lại. Group mới có committed offset riêng nên không thay đổi tiến độ của consumer group đang phục vụ production.
+A safe way to rebuild a projection is running a new consumer group from the earliest offset still retained by Kafka. The new group has its own committed offsets so it does not disturb the progress of the consumer group serving production.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 group.id=order-projection-rebuild-20261120
@@ -299,13 +299,13 @@ auto.offset.reset=earliest
 isolation.level=read_committed
 ```
 
-`auto.offset.reset=earliest` chỉ áp dụng khi group chưa có committed offset hoặc offset cũ không còn hợp lệ; nó không tự reset group đã có offset. Consumer mới chỉ đọc dữ liệu còn tồn tại theo retention/compaction của topic. Với compacted topic, replay không nhất thiết khôi phục mọi thay đổi lịch sử; nó có thể chỉ còn trạng thái cuối cùng của key.
+`auto.offset.reset=earliest` applies only when a group has no committed offsets or its existing offset is invalid; it does not reset a group that already has offsets. New consumers only read data still retained under the topic's retention/compaction settings. With compacted topics, replay does not necessarily restore every historical change; it may only contain the latest state per key.
 
-### 7.1. Khi nào reset offset group hiện tại?
+### 7.1. When to Reset Offsets on an Existing Group?
 
-Reset group hiện tại ảnh hưởng consumer đang chạy và có thể làm toàn bộ event trong phạm vi được đọc lại. Chỉ thực hiện khi đã dừng mọi member của group, lưu offset hiện tại, xác định rõ topic/partition/range và có kế hoạch idempotency.
+Resetting an existing group impacts live consumers and can cause all events in the range to be re-read. Do this only after stopping every group member, recording current offsets, defining exact topics/partitions/ranges, and having an idempotency plan.
 
-Dry run trước:
+Dry run first:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -314,35 +314,35 @@ bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --dry-run
 ```
 
-Nếu kết quả đúng, mới chạy `--execute` trong maintenance window đã chuẩn bị. Không reset offset của group production chỉ để kiểm tra replay. Với group mới, không cần reset offset trước khi chạy; dùng `auto.offset.reset=earliest`.
+Once verified, run `--execute` within a prepared maintenance window. Never reset production group offsets just to test a replay. For a new group, no offset reset is needed before starting; use `auto.offset.reset=earliest`.
 
-### 7.2. Rebuild projection không làm gián đoạn production
+### 7.2. Rebuilding Projections Without Disrupting Production
 
-Một quy trình phổ biến:
+A common procedure:
 
-1. Tạo projection table mới, ví dụ `order_projection_v2`.
-2. Tạo consumer group mới `order-projection-v2-rebuild`.
-3. Đọc từ earliest offset còn được giữ và áp dụng event vào projection v2.
-4. Theo dõi lag cho tới khi bắt kịp luồng mới.
-5. Đối soát số lượng, tổng tiền, trạng thái và invariant nghiệp vụ.
-6. Chuyển read traffic sang projection v2 theo cách có thể rollback.
-7. Giữ projection cũ trong thời gian quan sát rồi mới dọn.
+1. Create a new projection table, e.g., `order_projection_v2`.
+2. Create a new consumer group `order-projection-v2-rebuild`.
+3. Read from the earliest retained offset and apply events into projection v2.
+4. Monitor lag until it catches up with live traffic.
+5. Reconcile counts, totals, statuses, and business invariants.
+6. Cut read traffic over to projection v2 in a rollback-safe way.
+7. Retain the old projection for an observation period before decommissioning.
 
-Inbox cho projection mới nên có namespace riêng, ví dụ `order-projection-v2`. Không xóa inbox của projection v1 đang chạy chỉ để v2 có thể đọc lại event.
+The inbox for the new projection should use its own namespace, such as `order-projection-v2`. Never delete the active projection v1's inbox just to let v2 re-read events.
 
-## 8. Replay từ DLT hoặc replay topic
+## 8. Replaying from a DLT or Replay Topic
 
-DLT thường giữ event đã hết retry hoặc không thể xử lý tự động. Sau khi sửa lỗi, operator có thể re-drive record về topic chính hoặc topic replay chuyên dụng.
+DLTs typically hold events that exhausted retries or cannot be processed automatically. After fixing the bug, operators can re-drive records back to the main topic or a dedicated replay topic.
 
-Khi republish:
+When republishing:
 
-- Giữ nguyên `event_id`, `event_type`, `event_version`, `aggregate_id`, `occurred_at` và payload gốc nếu không có bước migration được phê duyệt.
-- Ghi `replay_run_id`, `replayed_at`, nguồn DLT và source coordinates vào header/audit metadata.
-- Giữ Kafka key theo aggregate để duy trì partitioning mong muốn.
-- Consumer vẫn chạy inbox deduplication; event đã xử lý thành công có thể được bỏ qua.
-- Nếu payload cần sửa, lưu bản gốc và ghi nhận migration/version/actor để audit.
+- Preserve the original `event_id`, `event_type`, `event_version`, `aggregate_id`, `occurred_at`, and original payload unless an approved migration step applies.
+- Record `replay_run_id`, `replayed_at`, DLT source, and source coordinates in headers/audit metadata.
+- Keep the Kafka key by aggregate to preserve desired partitioning.
+- Consumers still enforce inbox deduplication; already-succeeded events can be skipped.
+- If payloads need patching, preserve the original and log the migration/version/actor for auditing.
 
-Ví dụ header khi replay:
+Example replay headers:
 
 ```text
 event-id: 01934d4e-9b6a-7c2f-8b1a-6d3c2a7e1001
@@ -354,35 +354,35 @@ original-partition: 2
 original-offset: 1042
 ```
 
-Không thay `event_id` bằng `replay_run_id`. Nếu mỗi lần replay tạo event ID mới, inbox sẽ không nhận ra duplicate và side effect có thể lặp. `replay_run_id` nhận diện lần chạy; `event_id` nhận diện event gốc.
+Never replace `event_id` with `replay_run_id`. Minting a new event ID per replay prevents the inbox from recognizing duplicates and can repeat side effects. `replay_run_id` identifies the execution; `event_id` identifies the original event.
 
-### 8.1. Replay topic có kiểm soát
+### 8.1. Controlled Replay Topics
 
-Một topic như `orders.replay` có thể dùng làm kênh re-drive riêng. Cần định nghĩa rõ consumer nào subscribe, có transform/ACL riêng không, có giữ key gốc không và khi nào xóa dữ liệu replay. Không để consumer production subscribe đồng thời cả topic gốc và replay topic nếu chưa có dedup và ordering strategy.
+A topic like `orders.replay` can serve as a dedicated re-drive channel. Clearly define which consumers subscribe, whether separate transforms/ACLs apply, whether original keys are preserved, and when replay data expires. Do not let production consumers subscribe simultaneously to both the main topic and the replay topic without a dedup and ordering strategy.
 
-Nếu cùng event được đọc từ topic gốc và replay topic đồng thời, hai bản có thể tới consumer theo thứ tự khác nhau. Inbox chống side effect duplicate nhưng không tự sửa thứ tự nghiệp vụ. Với event có sequence, consumer cần kiểm tra sequence/version và xử lý event đến muộn theo policy.
+If the same event is consumed concurrently from both the main topic and replay topic, the two copies can reach the consumer in different orders. The inbox blocks duplicate side effects but does not fix business order by itself. For sequenced events, consumers must check sequence/version and handle late arrivals per policy.
 
-## 9. Replay từ outbox/archive
+## 9. Replaying from Outbox / Archive
 
-Outbox là nguồn event gốc nếu còn lưu payload và metadata đầy đủ. Có thể tạo một replay job đọc phạm vi event đã chọn, rồi publish sang replay topic. Cần tránh để replay job cạnh tranh với relay bình thường trên cùng các hàng pending.
+The outbox serves as an original event source if full payloads and metadata remain stored. A replay job can read a selected event range and publish it to a replay topic. Ensure the replay job does not contend with the regular relay over pending rows.
 
-Với replay từ archive:
+When replaying from an archive:
 
-- Lưu payload gốc, event ID, event type/version, aggregate ID/sequence và timestamp.
-- Lưu metadata nguồn như database/table, thời điểm export và checksum nếu cần kiểm chứng.
-- Chọn range rõ ràng, có manifest về số event và thời gian.
-- Publish với key gốc và event ID gốc.
-- Thêm replay run metadata riêng.
-- Rate limit để không làm nghẽn consumer production hoặc broker.
-- Đối soát số event đọc, gửi, nhận, duplicate và lỗi.
+- Store original payload, event ID, event type/version, aggregate ID/sequence, and timestamp.
+- Store source metadata such as database/table, export time, and checksums for verification.
+- Define a clear range with a manifest recording event counts and timeframe.
+- Publish with original keys and original event IDs.
+- Attach separate replay run metadata.
+- Rate-limit to avoid overwhelming production consumers or brokers.
+- Reconcile read, sent, received, duplicate, and error counts.
 
-Không replay bằng cách copy raw database rows sang Kafka nếu schema/outbox format đã thay đổi mà không có migration. Replay job phải deserialize theo schema/version gốc và áp dụng migration có kiểm soát khi cần.
+Never replay by blindly copying raw database rows to Kafka if schema/outbox formats changed without a migration. Replay jobs must deserialize under the original schema/version and apply controlled migrations where needed.
 
-## 10. Ordering khi replay
+## 10. Ordering During Replay
 
-Kafka bảo đảm thứ tự trong một partition, không bảo đảm thứ tự toàn topic. Nếu event của một aggregate cần được áp dụng theo trình tự, hãy giữ Kafka key là aggregate ID và cân nhắc `aggregate_seq` do domain phát ra.
+Kafka guarantees ordering within a single partition, not across an entire topic. When an aggregate's events must be applied sequentially, preserve the aggregate ID as the Kafka key and consider domain-issued `aggregate_seq`.
 
-Ví dụ:
+Example:
 
 | Aggregate | Sequence | Event |
 |---|---:|---|
@@ -390,35 +390,35 @@ Ví dụ:
 | `ORD-1001` | 2 | `OrderPaid` |
 | `ORD-1001` | 3 | `OrderShipped` |
 
-Consumer có thể kiểm tra sequence:
+Consumers can validate sequence:
 
-- `seq == last_seq + 1`: áp dụng event.
-- `seq <= last_seq`: event cũ/duplicate; bỏ qua hoặc audit theo policy.
-- `seq > last_seq + 1`: phát hiện gap; tạm dừng aggregate, retry hoặc yêu cầu backfill.
+- `seq == last_seq + 1`: apply event.
+- `seq <= last_seq`: stale/duplicate event; skip or audit per policy.
+- `seq > last_seq + 1`: gap detected; pause aggregate, retry, or request backfill.
 
-Đừng dùng timestamp đơn lẻ làm thứ tự tuyệt đối vì clock có thể lệch. Nếu event cũ được replay sau event mới, sequence giúp phát hiện stale event. Nếu business operation có thể được áp dụng lại theo trạng thái hiện tại, cần xác định quy tắc merge/compensation rõ ràng.
+Never rely on timestamps alone for absolute ordering because clocks can skew. If an older event is replayed after a newer event, sequence catches stale events. If a business operation can be reapplied over current state, define explicit merge/compensation rules.
 
-Tăng partition count hoặc thay partitioner có thể làm thay đổi mapping key. Khi replay cần ordering theo aggregate, giữ partitioning strategy phù hợp hoặc chạy migration có kế hoạch.
+Increasing partition count or changing partitioners alters key mappings. When replays require per-aggregate ordering, preserve a compatible partitioning strategy or execute a planned migration.
 
-## 11. Cleanup outbox: phân biệt polling relay và CDC relay
+## 11. Outbox Cleanup: Polling Relay vs. CDC Relay
 
-Không có một câu lệnh cleanup phù hợp cho mọi outbox. Cách xác định row đã được publish phụ thuộc relay.
+No single cleanup query fits every outbox. How rows are confirmed published depends on the relay.
 
-| Mô hình | Dấu hiệu tiến độ | Điều kiện cleanup |
+| Model | Progress signal | Cleanup condition |
 |---|---|---|
-| Polling publisher | Trạng thái row như `PENDING`, `IN_FLIGHT`, `PUBLISHED`, hoặc lease/attempt metadata | Chỉ cleanup row đã publish thành công, qua thời gian giữ audit/replay và không còn lease đang hoạt động |
-| CDC/Debezium | Source offset/log position như LSN, binlog/GTID hoặc SCN; connector/task progress | Chỉ cleanup sau khi connector đã đọc và lưu tiến độ vượt qua transaction chứa insert, đồng thời retention/recovery window vẫn được đáp ứng |
-| Archive + replay | Manifest/archive watermark và checksum | Chỉ xóa bản online sau khi archive được xác minh và replay policy cho phép |
+| Polling publisher | Row status such as `PENDING`, `IN_FLIGHT`, `PUBLISHED`, or lease/attempt metadata | Clean up only rows confirmed published, past audit/replay retention, and holding no active lease |
+| CDC/Debezium | Source offset/log position such as LSN, binlog/GTID, or SCN; connector/task progress | Clean up only after connector has read and persisted progress past the insert transaction, while keeping retention/recovery windows intact |
+| Archive + replay | Manifest/archive watermark and checksum | Delete online copy only after archive is verified and replay policy allows |
 
-Không coi Kafka consumer offset là watermark cleanup của outbox. Consumer offset thuộc topic-partition; CDC source offset thuộc database transaction log; polling publisher có trạng thái riêng trong database.
+Never treat Kafka consumer offsets as the outbox cleanup watermark. Consumer offsets belong to topic-partitions; CDC source offsets belong to the database transaction log; polling publishers maintain their own state in the database.
 
-## 12. Cleanup với polling publisher
+## 12. Cleanup with a Polling Publisher
 
-Polling publisher thường đọc các row chưa publish, gửi Kafka record, rồi cập nhật trạng thái. Thứ tự phải là **Kafka send được xác nhận trước, sau đó mới đánh dấu published**. Nếu đánh dấu published trước khi gửi, crash có thể làm mất event. Nếu send thành công rồi crash trước khi update trạng thái, event có thể được gửi lại; event ID và consumer inbox xử lý duplicate.
+A polling publisher typically reads unpublished rows, sends Kafka records, and updates status. The order must be **Kafka send confirmed first, then mark published**. Marking published before sending risks losing events on crash. Crashing after send succeeds and before status updates may resend the event; event IDs and consumer inboxes handle duplicates.
 
-### 12.1. Schema trạng thái và lease
+### 12.1. Status and Lease Schema
 
-Ví dụ mở rộng bảng outbox cho polling relay:
+Example extension of an outbox table for a polling relay:
 
 ```sql
 ALTER TABLE outbox_event
@@ -432,11 +432,11 @@ CREATE INDEX ix_outbox_pending
     ON outbox_event (delivery_status, created_at);
 ```
 
-CDC outbox thường không cần cập nhật trạng thái delivery trên từng row; phần trạng thái này chủ yếu dành cho polling relay. Nếu dùng Debezium, update `PUBLISHED` có thể tạo thêm change record và tăng write amplification, nên chỉ thêm khi có lý do vận hành cụ thể.
+CDC outboxes usually do not update per-row delivery status; these status columns are mainly for polling relays. With Debezium, updating to `PUBLISHED` generates extra change records and increases write amplification, so add it only for an explicit operational need.
 
-### 12.2. Claim một batch bằng lease
+### 12.2. Claiming a Batch with a Lease
 
-Worker có thể claim row theo batch, commit claim nhanh rồi publish ngoài transaction DB:
+Workers can claim batches in short transactions, commit the claim, and then publish outside the DB transaction:
 
 ```sql
 BEGIN;
@@ -462,7 +462,7 @@ RETURNING o.*;
 COMMIT;
 ```
 
-Sau khi claim commit, worker gửi các record tới Kafka và chờ broker acknowledgment theo producer policy. Với mỗi record gửi thành công, cập nhật:
+Once the claim commits, the worker sends records to Kafka and awaits broker acknowledgement per producer policy. For each succeeded record, update:
 
 ```sql
 UPDATE outbox_event
@@ -475,13 +475,13 @@ WHERE event_id = :event_id
   AND lease_owner = 'relay-03';
 ```
 
-Nếu send thất bại, giải phóng lease hoặc để lease hết hạn để worker khác retry. Nếu worker crash sau Kafka acknowledgment nhưng trước update `PUBLISHED`, row sẽ được claim lại và gửi duplicate. Đây là cửa sổ at-least-once có chủ đích; không đảo thứ tự thành mark-published trước send.
+If sending fails, release the lease or let it expire so another worker retries. If a worker crashes after Kafka acknowledgement yet before updating `PUBLISHED`, the row is reclaimed and resent as a duplicate. This is an intentional at-least-once window; never flip the order to mark-published before send.
 
-Lease phải dài hơn thời gian xử lý batch dự kiến hoặc được gia hạn khi worker vẫn hoạt động. Nếu lease quá ngắn, worker thứ hai có thể claim lại row trong khi worker đầu còn publish. Cần lease owner/token và điều kiện update để worker cũ không ghi đè trạng thái của worker mới.
+Leases must exceed expected batch processing duration or be renewed while the worker stays active. If a lease is too short, a second worker may claim rows while the first is still publishing. Use a lease owner/token and conditional update so an older worker cannot overwrite a newer worker's state.
 
-### 12.3. Cleanup row đã publish
+### 12.3. Cleaning Up Published Rows
 
-Sau khi qua retention/replay window, có thể xóa theo batch. Ví dụ PostgreSQL:
+After the retention/replay window passes, delete in batches. PostgreSQL example:
 
 ```sql
 WITH expired AS (
@@ -497,77 +497,77 @@ USING expired e
 WHERE o.event_id = e.event_id;
 ```
 
-`14 days` và batch size chỉ là ví dụ, phải xuất phát từ replay/audit requirement và tải database. Chỉ xóa row `PUBLISHED`; không xóa `PENDING`, `IN_FLIGHT` còn lease hoặc row có trạng thái không xác định. Nếu event cần replay lâu hơn, archive trước khi xóa.
+`14 days` and the batch size are just examples and must derive from replay/audit requirements and database load. Delete only `PUBLISHED` rows; never delete `PENDING`, actively leased `IN_FLIGHT`, or unknown-status rows. If events need longer replayability, archive before deleting.
 
-Batch delete giúp giới hạn transaction duration và lock. Theo dõi table bloat, vacuum/compaction và write amplification; với volume lớn, partition theo thời gian rồi detach/drop partition đã hết hạn có thể rẻ hơn xóa từng row.
+Batch deletes limit transaction duration and locking. Monitor table bloat, vacuum/compaction, and write amplification; at high volume, time-based partitioning with detaching/dropping expired partitions can be cheaper than row-by-row deletion.
 
-## 13. Cleanup với CDC/Debezium outbox
+## 13. Cleanup with a CDC / Debezium Outbox
 
-Với CDC relay, database transaction log là nguồn tiến độ. Debezium đọc insert event trong WAL/binlog/redo log và ghi source offset để tiếp tục sau restart. Outbox row thường được thiết kế append-only; không cần update `published=true` cho mỗi event.
+With a CDC relay, the database transaction log is the progress source. Debezium reads insert events from WAL/binlog/redo log and writes source offsets to resume after restarts. Outbox rows are typically append-only; there is no need to update `published=true` per event.
 
-Cleanup cần xét ít nhất:
+Cleanup must verify at least:
 
-1. Connector/task đang hoạt động ổn định và không ở trạng thái snapshot/recovery bất thường.
-2. Source offset đã được lưu bền vững vượt qua transaction commit chứa outbox insert cần cleanup.
-3. Thời gian giữ row đáp ứng yêu cầu audit, replay và điều tra.
-4. Database log retention/replication slot/binlog retention đủ để connector phục hồi nếu bị gián đoạn.
-5. Archive hoặc backup có thể phục hồi payload nếu cần replay ngoài thời gian giữ online.
+1. The connector/task is healthy and not in an abnormal snapshot/recovery state.
+2. Source offsets are durably persisted past the transaction commit containing the outbox inserts to purge.
+3. Row retention satisfies audit, replay, and investigation requirements.
+4. Database log retention/replication slot/binlog retention suffices for connector recovery if interrupted.
+5. Archives or backups can restore payloads if replay beyond online retention is needed.
 
-CDC source offset là vị trí trong transaction log, không phải ID hoặc offset của từng outbox row. Không thể suy ra watermark an toàn chỉ bằng `MAX(created_at)` hoặc consumer lag Kafka. Cần kết hợp connector progress, database log position, thời gian outage được hỗ trợ và snapshot strategy.
+CDC source offsets represent positions in the transaction log, not individual outbox row IDs or offsets. A safe watermark cannot be inferred solely from `MAX(created_at)` or Kafka consumer lag. Combine connector progress, database log position, supported outage durations, and snapshot strategies.
 
-### 13.1. Không xóa theo giờ khi connector đang bị lag
+### 13.1. Do Not Delete by Wall-Clock Age While Connector Lags
 
-Nếu connector dừng lâu, outbox row có thể vẫn cần giữ cho audit/snapshot/recovery. Với CDC streaming từ transaction log, delete row trong bảng không xóa ngược change event đã nằm trong WAL/binlog; tuy nhiên, cleanup quá sớm có thể làm mất dữ liệu cần cho snapshot/re-snapshot, archive hoặc replay. Nếu database log bị truncate trước khi connector đọc kịp, connector có thể không phục hồi được từ source offset cũ.
+If a connector stops for a long time, outbox rows may still be needed for audit/snapshot/recovery. With log-based CDC, deleting a table row does not erase a change event already in WAL/binlog; however, premature cleanup can destroy data needed for snapshots/re-snapshots, archives, or replays. If the database log truncates before the connector catches up, the connector may fail to recover from old source offsets.
 
-Đặt cảnh báo khi source lag hoặc replication slot/binlog retention tiến gần ngưỡng. Không chạy cleanup destructive nếu connector đang failed, source offset không rõ, snapshot đang chạy hoặc database log đã có nguy cơ bị mất.
+Alert when source lag or replication slot/binlog retention approaches thresholds. Never run destructive cleanup while the connector is failed, source offsets are unknown, a snapshot is running, or database logs are at risk of loss.
 
-### 13.2. Delete change và Outbox Event Router
+### 13.2. Delete Changes and Outbox Event Router
 
-Xóa row outbox tạo thêm một database change. Tùy connector, phiên bản Debezium và cấu hình Event Router, delete/tombstone không được coi như một event nghiệp vụ mới. Hãy kiểm tra chính xác hành vi delete của connector/SMT đang dùng và xác minh topic đầu ra không nhận nhầm cleanup record thành business event.
+Deleting outbox rows creates additional database changes. Depending on the connector, Debezium version, and Event Router configuration, deletes/tombstones should not be treated as new business events. Verify exact delete behavior for your connector/SMT version and confirm output topics do not mistakenly emit cleanup records as business events.
 
-Không bật một transform/filter chỉ dựa vào giả định chung về mọi phiên bản. Test insert, update (nếu có), delete và tombstone trong môi trường staging trước khi cleanup production. Nếu outbox table chỉ cần append, cân nhắc partition drop sau watermark thay vì phát hàng loạt delete row.
+Never enable transforms/filters based on generic assumptions across versions. Test inserts, updates (if any), deletes, and tombstones in staging before running production cleanup. If the outbox table is append-only, consider dropping partitions past a watermark instead of emitting massive row deletes.
 
-### 13.3. Partitioned outbox
+### 13.3. Partitioned Outbox
 
-Với lượng event lớn, partition bảng theo `created_at` có thể giúp cleanup bằng cách detach/drop partition cũ. Điều kiện là:
+At high event volumes, partitioning the table by `created_at` lets cleanup detach/drop old partitions. Conditions include:
 
-- Partition đã qua CDC safety watermark và replay/audit retention.
-- Không còn transaction đang ghi vào partition đó.
-- Archive/checksum hoàn tất nếu cần lưu lịch sử.
-- Schema/connector vẫn hoạt động đúng khi partition bị detach/drop.
-- Lịch drop không làm mất event thuộc transaction commit muộn hoặc event được backdate.
+- The partition has passed the CDC safety watermark and replay/audit retention.
+- No active transactions are still writing into that partition.
+- Archival/checksums are complete if historical retention is required.
+- Schemas/connectors continue functioning cleanly when partitions detach/drop.
+- Drop schedules do not discard events from late-committing transactions or backdated timestamps.
 
-Không partition chỉ theo ngày nếu event có thể đến trễ hoặc timestamp nghiệp vụ không phản ánh thời điểm commit. Nên dùng timestamp tạo row ở database và quy tắc xử lý late event rõ ràng.
+Never partition solely by day if events can arrive late or business timestamps do not match commit times. Use database row creation timestamps and explicit late-event handling rules.
 
-## 14. Archive trước khi cleanup
+## 14. Archiving Before Cleanup
 
-Nếu cần replay dài hạn hoặc audit, archive outbox event trước khi xóa khỏi database online. Archive có thể là object storage, data lake hoặc một topic retention dài hơn; chọn định dạng có thể đọc lại và kiểm chứng.
+If long-term replay or auditing is needed, archive outbox events before deleting them from the online database. Archives can live in object storage, a data lake, or a longer-retention topic; choose a readable, verifiable format.
 
-Một archive manifest nên lưu:
+An archive manifest should record:
 
-- Source database/table và khoảng thời gian/ID được export.
-- Số lượng event và số lượng theo event type/partition nếu có.
-- Checksum/hash của file hoặc batch.
-- Schema/event version và serializer/encoding.
-- Thời điểm export, job ID và operator/system identity.
-- Trạng thái xác minh sau upload và vị trí object.
+- Source database/table and exported time range/ID range.
+- Event counts and counts per event type/partition if applicable.
+- Checksums/hashes of files or batches.
+- Schema/event versions and serializer/encoding.
+- Export timestamp, job ID, and operator/system identity.
+- Post-upload verification status and object location.
 
-Chỉ cleanup bản online sau khi archive upload thành công, checksum xác minh và restore/replay test định kỳ chứng minh dữ liệu đọc lại được. Một object tồn tại nhưng không thể deserialize không phải archive hữu ích.
+Clean up online copies only after archive upload succeeds, checksums verify, and periodic restore/replay tests prove the data remains deserializable. An existing object that cannot be deserialized is not a usable archive.
 
-Không archive secret hoặc PII vượt quá mục đích lưu trữ. Áp dụng encryption, access control, retention/legal hold và chính sách xóa dữ liệu cá nhân cho archive như đối với database.
+Never archive secrets or PII beyond retention purpose. Apply encryption, access controls, retention/legal holds, and personal data erasure policies to archives just as to databases.
 
-## 15. Cleanup inbox và dedup ledger
+## 15. Cleaning Up Inbox and Dedup Ledgers
 
-Inbox có thể lớn tương đương số event consumer đã xử lý. Có một số cách quản lý:
+An inbox can grow proportionally to the total events processed by consumers. Several management strategies exist:
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When appropriate | Risks |
 |---|---|---|
-| TTL theo `processed_at` | Replay horizon hữu hạn và được kiểm soát | Replay event cũ sau TTL có thể tạo side effect lại |
-| Partition theo thời gian | Inbox rất lớn, cần drop dữ liệu theo kỳ | Phải bảo đảm partition retention không ngắn hơn replay horizon |
-| Giữ marker lâu dài | Side effect không thể lặp và event có thể replay vô hạn | Tăng dung lượng; cần archive/partitioning |
-| Rebuild namespace mới | Tạo projection mới mà projection cũ vẫn hoạt động | Tốn storage trong giai đoạn chạy song song |
+| TTL by `processed_at` | Replay horizon is finite and controlled | Replaying events older than TTL can re-trigger side effects |
+| Time-based partitioning | Very large inbox requiring periodic drops | Partition retention must never be shorter than replay horizon |
+| Long-term marker retention | Side effects must never repeat and events may replay indefinitely | Storage growth; requires archiving/partitioning |
+| New namespace rebuild | Creating a new projection while old stays live | Extra storage during parallel run |
 
-Ví dụ xóa inbox đã hết hạn trong một batch PostgreSQL:
+PostgreSQL batch deletion example for expired inbox rows:
 
 ```sql
 WITH expired AS (
@@ -583,181 +583,181 @@ WHERE i.consumer_name = e.consumer_name
   AND i.event_id = e.event_id;
 ```
 
-`90 days` chỉ là ví dụ. Chỉ chạy khi policy replay, DLT, outbox/archive và backup restore đều có horizon ngắn hơn thời gian giữ inbox cộng safety margin. Nếu không thể chứng minh điều đó, chưa nên xóa dedup marker.
+`90 days` is illustrative. Run cleanup only when replay policies, DLTs, outbox/archives, and backup restores all have horizons shorter than inbox retention plus a safety margin. If that cannot be proven, do not delete dedup markers yet.
 
-## 16. Xử lý crash window và duplicate
+## 16. Handling Crash Windows and Duplicates
 
-Các cửa sổ lỗi cần được thiết kế trước:
+Design for these failure windows up front:
 
-| Thời điểm crash | Điều có thể xảy ra | Cách bảo vệ |
+| Crash timing | What can happen | Safeguard |
 |---|---|---|
-| DB transaction commit trước khi relay đọc | Outbox row còn pending/chưa được CDC đọc | Relay tiếp tục từ trạng thái/offset bền vững |
-| Kafka send thành công, polling relay chưa mark published | Event được gửi lại | Giữ event ID, consumer inbox dedupe |
-| Debezium publish xong nhưng source offset chưa flush | Connector có thể đọc và publish lại sau restart | Consumer dedupe theo event ID |
-| Consumer DB commit xong, Kafka offset chưa commit | Consumer nhận lại event | Inbox và side effect cùng DB transaction |
-| Replay publish xong, replay job chưa ghi checkpoint | Batch replay có thể gửi lại | Event ID ổn định, checkpoint idempotent và audit replay run |
-| Cleanup archive upload xong nhưng chưa xác minh | Bản online vẫn cần giữ | Chỉ cleanup sau checksum/restore verification |
-| Inbox row bị cleanup quá sớm | Replay cũ có thể tạo side effect lại | Retention theo replay horizon, không chỉ theo dung lượng |
+| DB transaction commits before relay reads | Outbox row stays pending/unread by CDC | Relay resumes from durable state/offsets |
+| Kafka send succeeds, polling relay hasn't marked published | Event gets resent | Preserve event ID, consumer inbox dedupes |
+| Debezium publishes, source offset not yet flushed | Connector may re-read and republish on restart | Consumer dedupes by event ID |
+| Consumer DB commits, Kafka offset not yet committed | Consumer receives event again | Inbox and side effect share DB transaction |
+| Replay publishes, replay job hasn't saved checkpoint | Replay batch may resend | Stable event ID, idempotent checkpoint, replay audit |
+| Cleanup archive uploaded but unverified | Online copy must stay | Clean up only after checksum/restore verification |
+| Inbox rows cleaned up too early | Old replay re-executes side effects | Base retention on replay horizon, not table size alone |
 
-At-least-once chấp nhận duplicate để tránh mất event. Mục tiêu là duplicate không tạo side effect sai và operator có thể truy vết mỗi lần phát lại.
+At-least-once accepts duplicates to avoid losing events. The goal is ensuring duplicates cause no unintended side effects and operators can trace every redelivery.
 
-## 17. Replay có giới hạn tốc độ và điểm dừng
+## 17. Rate-Limited and Bounded Replays
 
-Replay có thể cạnh tranh tài nguyên với traffic hiện tại. Cần giới hạn throughput và theo dõi ảnh hưởng đến consumer production.
+Replays can compete for resources with live traffic. Throttle throughput and monitor impact on production consumers.
 
-Các giới hạn có thể áp dụng:
+Limits to apply:
 
-- Records/second và bytes/second.
-- Số partition chạy đồng thời.
-- Số worker/producer in-flight.
-- Bounded queue và pause/resume khi sink chậm.
-- Giới hạn thời gian replay hoặc cửa sổ thời gian mỗi batch.
-- Stop threshold khi error rate, consumer lag hoặc DB load vượt ngưỡng.
+- Records/second and bytes/second.
+- Number of concurrent partitions.
+- Number of in-flight workers/producers.
+- Bounded queues and pause/resume when sinks slow down.
+- Replay duration limits or per-batch time windows.
+- Stop thresholds when error rates, consumer lag, or DB load exceed limits.
 
-Không tăng tốc replay vượt năng lực database đích. Nếu replay cùng consumer group production, replay backlog có thể làm tăng lag và trì hoãn event mới. Với projection rebuild, group mới và bảng đích mới thường dễ kiểm soát hơn.
+Never accelerate replays beyond target database capacity. If replaying into a production consumer group, replay backlog can spike lag and delay fresh events. For projection rebuilds, a new group and new target table are usually easier to control.
 
-Replay job cần checkpoint theo partition hoặc theo source event ID. Checkpoint không thay event ID; nếu job crash sau publish nhưng trước checkpoint, batch được gửi lại và consumer dedupe.
+Replay jobs should checkpoint by partition or source event ID. Checkpoints do not replace event IDs; if a job crashes after publishing and before checkpointing, the batch resends and consumers dedupe.
 
-## 18. Ví dụ quy trình replay DLT
+## 18. DLT Replay Workflow Example
 
-Giả sử `OrderPaid` bị đưa vào `orders.DLT` do consumer lỗi schema. Sau khi deploy consumer hỗ trợ schema mới:
+Suppose `OrderPaid` landed in `orders.DLT` due to a consumer schema bug. After deploying a consumer supporting the new schema:
 
-1. Chọn danh sách DLT record theo thời gian hoặc event ID.
-2. Xác minh nguyên nhân lỗi đã được khắc phục và consumer mới tương thích payload.
-3. Tạo `replay_run_id` và ghi manifest số record dự kiến.
-4. Re-publish payload với key gốc, giữ `event_id` và metadata nghiệp vụ.
-5. Thêm header replay run và source coordinates.
-6. Rate limit và theo dõi consumer lag/error/DLT count.
-7. Đối soát số record đọc, publish, duplicate và success.
-8. Chỉ đánh dấu replay run hoàn tất khi mọi record có kết quả cuối cùng hoặc được đưa vào danh sách exception.
+1. Select DLT records by timestamp or event ID.
+2. Verify the root cause is fixed and the new consumer handles the payload.
+3. Generate `replay_run_id` and record a manifest of expected record counts.
+4. Republish payloads with original keys, preserving `event_id` and business metadata.
+5. Add replay run headers and source coordinates.
+6. Rate-limit and monitor consumer lag/error/DLT counts.
+7. Reconcile counts read, published, deduplicated, and succeeded.
+8. Mark the replay run complete only when every record has a final status or enters an exception list.
 
-Không xóa DLT gốc ngay sau khi replay publish. Giữ DLT theo retention điều tra và xác minh consumer đã xử lý. Nếu replay lỗi, operator cần có thể tiếp tục từ checkpoint hoặc tạo run mới mà không làm mất nguồn gốc.
+Do not purge the original DLT immediately after replay publishing. Keep the DLT for investigation retention and until consumer processing is verified. If a replay fails, operators must be able to resume from checkpoints or start a new run without losing the original source.
 
-## 19. Monitoring và cảnh báo
+## 19. Monitoring and Alerting
 
-| Metric | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert when |
 |---|---|---|
-| Outbox row count | Số event còn trong bảng online | Tăng liên tục hoặc vượt capacity dự kiến |
-| Oldest pending age | Tuổi row chưa được publish ở polling relay | Vượt SLO publish delay |
-| In-flight lease age | Worker giữ row nhưng chưa hoàn tất | Lease hết hạn liên tục hoặc stuck |
-| Publish attempts/failure | Retry và lỗi gửi Kafka | Tăng đột biến hoặc cùng event retry quá lâu |
-| Debezium source lag | Khoảng cách giữa source log position và connector progress | Gần ngưỡng WAL/binlog retention |
-| Kafka consumer lag | Consumer chưa xử lý kịp output | Replay làm lag vượt ngưỡng |
-| Duplicate detection count | Số event bị inbox bỏ qua | Tăng bất thường có thể chỉ ra relay restart/replay loop |
-| Inbox table size/oldest marker | Dung lượng và horizon dedup | Dung lượng gần capacity hoặc cleanup vượt retention policy |
-| Replay throughput/error | Tốc độ và lỗi của replay run | Error/lag/DB load vượt stop threshold |
-| Cleanup rows/latency | Số row xóa và thời gian cleanup | Transaction/lock/bloat tăng bất thường |
+| Outbox row count | Events remaining in online table | Continuously growing or nearing capacity |
+| Oldest pending age | Age of unpublished row in polling relay | Exceeds publish delay SLO |
+| In-flight lease age | Worker holds row without finishing | Leases repeatedly expire or stall |
+| Publish attempts/failures | Retries and Kafka send errors | Spikes or same event retries too long |
+| Debezium source lag | Gap between source log position and connector progress | Approaching WAL/binlog retention limits |
+| Kafka consumer lag | Consumer falling behind output | Replay drives lag past threshold |
+| Duplicate detection count | Events skipped by inbox | Unusual spike indicating relay restart/replay loop |
+| Inbox table size/oldest marker | Storage and dedup horizon | Nearing capacity or cleanup violating retention policy |
+| Replay throughput/errors | Speed and errors of replay run | Errors/lag/DB load exceed stop threshold |
+| Cleanup rows/latency | Deleted row count and cleanup duration | Abnormal transactions/locks/bloat |
 
-Với CDC, theo dõi thêm replication slot retained WAL hoặc binlog age/space, connector task status và source offset persistence. Một connector `RUNNING` không có nghĩa lag đang an toàn; cần xem tiến độ thực tế và xu hướng.
+For CDC, also monitor replication slot retained WAL or binlog age/space, connector task status, and source offset persistence. A `RUNNING` connector does not guarantee safe lag; watch actual progress and trends.
 
-## 20. Thực hành: inbox dedup, replay và cleanup
+## 20. Practice Lab: Inbox Dedup, Replay, and Cleanup
 
-Lab có thể dùng PostgreSQL, Kafka, Debezium Outbox Event Router hoặc polling relay. Mục tiêu là chứng minh duplicate không tạo side effect thứ hai và cleanup không xóa event còn cần thiết.
+Labs can use PostgreSQL, Kafka, and Debezium Outbox Event Router or a polling relay. The goal is proving duplicates do not create a second side effect and cleanup never deletes needed events.
 
-### 20.1. Tạo business row và outbox row
+### 20.1. Create Business Row and Outbox Row
 
-1. Tạo bảng `orders`, `outbox_event` và `consumer_inbox` theo ví dụ.
-2. Trong một transaction, tạo/cập nhật order và insert event với UUID ổn định.
-3. Commit transaction rồi kiểm tra outbox row tồn tại.
-4. Dùng CDC connector hoặc polling relay để đưa event lên topic `orders.events`.
-5. Xác nhận key là `aggregate_id` và payload có `event_id`.
+1. Create `orders`, `outbox_event`, and `consumer_inbox` tables per examples.
+2. In one transaction, create/update an order and insert an event with a stable UUID.
+3. Commit and verify the outbox row exists.
+4. Use a CDC connector or polling relay to emit the event to `orders.events`.
+5. Verify the key is `aggregate_id` and the payload contains `event_id`.
 
-### 20.2. Gửi cùng event hai lần
+### 20.2. Send the Same Event Twice
 
-1. Publish lại cùng payload và cùng `event_id`.
-2. Consumer xử lý lần đầu: inbox insert thành công, projection update commit.
-3. Consumer nhận lần thứ hai: inbox unique constraint báo duplicate, projection không update lần nữa.
-4. Xác nhận duplicate counter tăng và business state không đổi.
+1. Republish the same payload and same `event_id`.
+2. Consumer processes the first delivery: inbox insert succeeds, projection update commits.
+3. Consumer receives the second delivery: inbox unique constraint flags duplicate, projection is not updated again.
+4. Confirm duplicate counter increments and business state stays unchanged.
 
-### 20.3. Crash giữa DB commit và Kafka offset commit
+### 20.3. Crash Between DB Commit and Kafka Offset Commit
 
-1. Dừng listener ngay sau khi service transaction commit nhưng trước acknowledgment/offset commit.
-2. Restart cùng consumer group.
-3. Xác nhận event được giao lại.
-4. Inbox phát hiện event đã xử lý và listener có thể acknowledge mà không lặp side effect.
+1. Stop the listener right after the service transaction commits but before acknowledgment/offset commit.
+2. Restart the same consumer group.
+3. Verify the event is redelivered.
+4. The inbox detects the event was already processed and the listener safely acknowledges without repeating side effects.
 
-### 20.4. Replay bằng group mới
+### 20.4. Replay Using a New Group
 
-1. Tạo projection table và inbox namespace mới.
-2. Chạy consumer group mới từ earliest offset còn được giữ.
-3. Replay event theo key/partition, giới hạn throughput.
-4. Đối soát projection mới với projection hiện tại hoặc nguồn database.
-5. Chuyển read traffic sau khi xác nhận kết quả.
+1. Create a new projection table and inbox namespace.
+2. Run a new consumer group from the earliest retained offset.
+3. Replay events by key/partition with throttled throughput.
+4. Reconcile the new projection against the live projection or source database.
+5. Switch read traffic after verifying results.
 
-### 20.5. Cleanup có watermark
+### 20.5. Watermarked Cleanup
 
-1. Với polling relay, đánh dấu một số event đã publish sau khi Kafka ack thành công.
-2. Archive event cũ và xác minh checksum.
-3. Chỉ cleanup event `PUBLISHED` đã vượt retention.
-4. Với CDC, kiểm tra source connector progress và database log retention trước khi xóa/drop partition.
-5. Giữ inbox marker ít nhất bằng replay horizon đã phê duyệt.
-6. Thử replay một event vẫn còn trong archive để xác minh quy trình hoạt động.
+1. With a polling relay, mark published events after Kafka ack succeeds.
+2. Archive older events and verify checksums.
+3. Clean up only `PUBLISHED` events past retention.
+4. With CDC, verify source connector progress and database log retention before deleting/dropping partitions.
+5. Retain inbox markers for at least the approved replay horizon.
+6. Test replaying an event still in the archive to verify the workflow works.
 
-Ghi lại số row trước/sau cleanup, watermark, connector source position, replay manifest, duplicate count và kết quả đối soát.
+Record row counts before/after cleanup, watermarks, connector source positions, replay manifests, duplicate counts, and reconciliation results.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sinh event ID mới mỗi lần relay retry | Consumer coi cùng event là event mới | Lưu ID trong outbox và giữ nguyên khi retry |
-| Dùng producer idempotence thay inbox | Duplicate từ process restart/replay vẫn tạo side effect | Dedup theo event ID ở consumer |
-| Ghi inbox sau side effect trong transaction khác | Crash có thể lặp side effect | Inbox và DB side effect cùng transaction |
-| Dùng `SELECT exists` làm dedup guard | Race giữa các worker | Unique constraint + insert-if-absent |
-| Xóa inbox theo TTL ngắn hơn replay horizon | Event cũ replay có thể chạy lại side effect | Tính retention theo mọi nguồn replay và backup |
-| Mark published trước Kafka send | Crash làm mất event | Kafka ack trước rồi mới mark published |
-| Giữ transaction DB mở trong lúc chờ Kafka lâu | Lock và transaction bloat | Claim bằng lease, publish ngoài transaction, cập nhật trạng thái sau ack |
-| Cleanup CDC outbox chỉ theo `created_at` | Xóa dữ liệu cần cho snapshot/recovery/audit | Dùng source progress, log retention và replay/archive policy |
-| Nhầm consumer offset với CDC source offset | Chọn sai watermark cleanup | Theo dõi từng loại offset đúng hệ thống |
-| Replay vào group production không kế hoạch | Duplicate side effect và lag tăng | Group mới hoặc maintenance/reset có dry run |
-| Replay tạo event ID mới | Inbox không nhận diện duplicate | Giữ ID gốc, thêm replay run ID riêng |
-| Replay song song phá ordering | Aggregate nhận event sai thứ tự | Giữ key/sequence và giới hạn concurrency theo partition/aggregate |
-| Drop outbox partition trước archive verification | Mất khả năng replay lịch sử | Archive, checksum và restore test trước cleanup |
+| Minting a new event ID per relay retry | Consumers treat same event as a new one | Store ID in outbox and keep unchanged on retries |
+| Using producer idempotence instead of an inbox | Duplicates from restarts/replays still execute side effects | Deduplicate by event ID at consumers |
+| Writing inbox after side effect in another transaction | Crashes can repeat side effects | Keep inbox and DB side effects in same transaction |
+| Using `SELECT exists` as dedup guard | Races across workers | Unique constraint + insert-if-absent |
+| Purging inbox with TTL shorter than replay horizon | Replaying old events re-triggers side effects | Size retention to all replay and backup sources |
+| Marking published before Kafka send | Crashes lose events | Wait for Kafka ack before marking published |
+| Holding DB transactions open during long Kafka waits | Locks and transaction bloat | Claim with lease, publish outside transaction, update status after ack |
+| Cleaning CDC outbox solely by `created_at` | Deletes data needed for snapshots/recovery/audits | Use source progress, log retention, and replay/archive policies |
+| Confusing consumer offset with CDC source offset | Wrong cleanup watermark chosen | Track each offset type in its proper system |
+| Replaying into live production group unannounced | Duplicate side effects and lag spikes | New group or planned maintenance/reset with dry run |
+| Minting new event IDs during replay | Inbox fails to detect duplicates | Keep original ID, attach separate replay run ID |
+| Parallel replays breaking ordering | Aggregates receive events out of order | Keep key/sequence and cap concurrency per partition/aggregate |
+| Dropping outbox partitions before archive verification | Loses historical replayability | Archive, verify checksums, and test restores before cleanup |
 
-## 22. Checklist production
+## 22. Production Checklist
 
-- [ ] Mỗi event có `event_id` ổn định được tạo cùng transaction nghiệp vụ.
-- [ ] Outbox lưu payload và metadata đủ để replay.
-- [ ] Consumer có unique inbox key theo `(consumer_name, event_id)` hoặc định danh tương đương.
-- [ ] Inbox insert và side effect database nằm trong cùng DB transaction.
-- [ ] Kafka offset chỉ được xác nhận sau khi DB transaction hoàn tất.
-- [ ] Side effect ngoài DB có idempotency key/outbox/saga phù hợp.
-- [ ] Producer idempotence được hiểu đúng phạm vi, không thay consumer dedup.
-- [ ] Replay có source, range, destination, replay run ID, rate limit và stop criteria.
-- [ ] Replay giữ event ID, aggregate key/sequence và timestamp nghiệp vụ.
-- [ ] Rebuild projection dùng group/namespace riêng và có bước đối soát.
-- [ ] Polling relay chỉ mark published sau Kafka acknowledgment.
-- [ ] CDC cleanup dựa trên connector/source progress, log retention và snapshot/recovery policy.
-- [ ] Outbox/archive có manifest, checksum và restore/replay test.
-- [ ] Inbox retention không ngắn hơn replay/DLT/outbox/backup horizon.
-- [ ] Cleanup chạy theo batch/partition, có theo dõi lock, bloat và dung lượng.
-- [ ] Có dashboard cho outbox age, CDC lag, duplicate, inbox size, replay và cleanup.
-- [ ] Đã thử crash ở các điểm giữa DB commit, Kafka publish, offset commit và cleanup.
+- [ ] Every event has a stable `event_id` generated inside the business transaction.
+- [ ] Outbox stores full payload and metadata sufficient for replay.
+- [ ] Consumers enforce a unique inbox key on `(consumer_name, event_id)` or equivalent identifier.
+- [ ] Inbox insert and database side effects share the same DB transaction.
+- [ ] Kafka offsets are committed only after the DB transaction succeeds.
+- [ ] Off-DB side effects use appropriate idempotency keys/outboxes/sagas.
+- [ ] Producer idempotence scope is understood and not substituted for consumer dedup.
+- [ ] Replays define source, range, target, replay run ID, rate limits, and stop criteria.
+- [ ] Replays preserve event ID, aggregate key/sequence, and business timestamps.
+- [ ] Projection rebuilds use a dedicated group/namespace with reconciliation.
+- [ ] Polling relays mark published only after Kafka acknowledgement.
+- [ ] CDC cleanup relies on connector/source progress, log retention, and snapshot/recovery policies.
+- [ ] Outbox/archives maintain manifests, checksums, and restore/replay tests.
+- [ ] Inbox retention is no shorter than replay/DLT/outbox/backup horizons.
+- [ ] Cleanup runs in batches/partitions while monitoring locks, bloat, and disk usage.
+- [ ] Dashboards track outbox age, CDC lag, duplicates, inbox size, replays, and cleanup.
+- [ ] Crash tests cover DB commit, Kafka publish, offset commit, and cleanup boundaries.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao transactional outbox vẫn có thể phát cùng event nhiều lần?
-2. Producer idempotence khác consumer inbox deduplication như thế nào?
-3. Vì sao `event_id` phải được tạo và lưu cùng outbox row?
-4. Tại sao inbox insert và side effect database phải nằm trong cùng transaction?
-5. Vì sao unique constraint an toàn hơn `SELECT exists` trong dedup flow?
-6. Nếu consumer commit DB nhưng chưa commit Kafka offset, điều gì xảy ra khi restart?
-7. Vì sao retention inbox phải dựa trên replay horizon dài nhất?
-8. Rebuild projection bằng consumer group mới có lợi ích gì?
-9. Replay từ DLT cần giữ metadata nào và tạo metadata nào mới?
-10. Vì sao replay cần giữ Kafka key và aggregate sequence?
-11. Cleanup polling outbox khác cleanup CDC outbox ở điểm nào?
-12. Vì sao không dùng Kafka consumer offset làm watermark xóa outbox?
-13. Điều kiện nào cần thỏa trước khi drop partition outbox?
-14. Archive cần manifest/checksum và restore test để làm gì?
-15. Khi nào có thể cleanup inbox marker an toàn?
+1. Why can a transactional outbox still emit the same event multiple times?
+2. How does producer idempotence differ from consumer inbox deduplication?
+3. Why must `event_id` be generated and stored alongside the outbox row?
+4. Why must the inbox insert and database side effect share the same transaction?
+5. Why is a unique constraint safer than `SELECT exists` in a dedup flow?
+6. If a consumer commits to the DB yet crashes before committing its Kafka offset, what happens on restart?
+7. Why must inbox retention cover the longest replay horizon?
+8. What are the benefits of rebuilding projections with a new consumer group?
+9. Which metadata must a DLT replay preserve and which metadata should it add anew?
+10. Why must replays preserve Kafka keys and aggregate sequences?
+11. How does polling outbox cleanup differ from CDC outbox cleanup?
+12. Why shouldn't Kafka consumer offsets serve as the watermark for deleting outbox rows?
+13. What conditions must be met before dropping an outbox partition?
+14. Why do archives need manifests/checksums and restore tests?
+15. When can inbox markers be safely cleaned up?
 
-## Tài liệu tham khảo
+## References
 
-- [Debezium — Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html): cấu hình Outbox Event Router, event ID, aggregate key và payload.
-- [Debezium — PostgreSQL Connector](https://debezium.io/documentation/reference/stable/connectors/postgresql.html): logical decoding, replication slot, source offsets và WAL retention.
-- [Debezium — MySQL Connector](https://debezium.io/documentation/reference/stable/connectors/mysql.html): binlog, GTID và recovery của CDC connector.
-- [Apache Kafka — Producer Configurations](https://kafka.apache.org/documentation/#producerconfigs): idempotent producer và delivery settings.
-- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): atomic write và consume-transform-produce trong Kafka.
-- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `auto.offset.reset`, committed offsets và isolation level.
+- [Debezium — Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html): Outbox Event Router config, event ID, aggregate key, and payload.
+- [Debezium — PostgreSQL Connector](https://debezium.io/documentation/reference/stable/connectors/postgresql.html): logical decoding, replication slots, source offsets, and WAL retention.
+- [Debezium — MySQL Connector](https://debezium.io/documentation/reference/stable/connectors/mysql.html): binlog, GTID, and CDC connector recovery.
+- [Apache Kafka — Producer Configurations](https://kafka.apache.org/documentation/#producerconfigs): idempotent producer and delivery settings.
+- [Apache Kafka — Transactions](https://kafka.apache.org/documentation/#transactions): atomic writes and consume-transform-produce in Kafka.
+- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): `auto.offset.reset`, committed offsets, and isolation level.
 
-> Outbox bảo đảm business change và event được ghi cùng database transaction; inbox bảo vệ side effect consumer trước duplicate. Replay phải giữ event identity và ordering, còn cleanup chỉ được chạy khi source progress, replay horizon và archive đã đủ an toàn.
+> The outbox ensures business changes and events are written in the same database transaction; the inbox protects consumer side effects from duplicates. Replays must preserve event identity and ordering, and cleanup should only run once source progress, replay horizons, and archives are verified safe.

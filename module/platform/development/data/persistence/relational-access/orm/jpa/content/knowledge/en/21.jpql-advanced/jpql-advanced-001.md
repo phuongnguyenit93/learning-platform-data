@@ -1,16 +1,16 @@
-# Tổng hợp dữ liệu bằng COUNT, SUM, AVG, MIN và MAX trong JPQL
+# Aggregating Data with COUNT, SUM, AVG, MIN, and MAX in JPQL
 
-Trong ứng dụng Java Persistence API (JPA), không phải truy vấn nào cũng cần tải toàn bộ entity rồi duyệt bằng Java. Những câu hỏi như “có bao nhiêu đơn hàng?”, “doanh thu của mỗi khách hàng là bao nhiêu?”, “giá trị đơn hàng trung bình là bao nhiêu?” hoặc “đơn gần nhất được đặt lúc nào?” nên thường được tính ở **database** bằng các **hàm tổng hợp** (*aggregate functions*).
+In Java Persistence API (JPA) applications, not every query needs to load entire entities and iterate over them in Java. Questions such as "how many orders are there?", "what is each customer's revenue?", "what is the average order value?", or "when was the most recent order placed?" should usually be computed in the **database** using **aggregate functions**.
 
-JPQL (*Jakarta Persistence Query Language*) hỗ trợ năm hàm tổng hợp nền tảng:
+JPQL (*Jakarta Persistence Query Language*) supports five foundational aggregate functions:
 
-- **`COUNT`** — đếm số phần tử/kết quả đáp ứng điều kiện.
-- **`SUM`** — tính tổng các giá trị số.
-- **`AVG`** — tính trung bình cộng các giá trị số.
-- **`MIN`** — tìm giá trị nhỏ nhất theo thứ tự so sánh phù hợp.
-- **`MAX`** — tìm giá trị lớn nhất.
+- **`COUNT`** — counts the number of elements/results that satisfy the condition.
+- **`SUM`** — computes the sum of numeric values.
+- **`AVG`** — computes the arithmetic mean of numeric values.
+- **`MIN`** — finds the smallest value according to the appropriate comparison order.
+- **`MAX`** — finds the largest value.
 
-Điểm khác biệt với SQL là JPQL truy vấn **entity và persistent attributes** của mô hình Java. Ví dụ:
+The difference from SQL is that JPQL queries **entities and persistent attributes** of the Java model. For example:
 
 ```jpql
 select count(o)
@@ -18,13 +18,13 @@ from SalesOrder o
 where o.status = :status
 ```
 
-`SalesOrder` là tên entity, `o.status` là thuộc tính của entity; provider ánh xạ chúng sang bảng/cột vật lý và thực thi SQL phù hợp. Không dùng tên bảng `sales_order` hoặc cột `order_status` ngay trong câu JPQL chỉ vì database dùng các tên đó.
+`SalesOrder` is the entity name, `o.status` is an attribute of the entity; the provider maps them to physical tables/columns and executes the appropriate SQL. Do not use table names like `sales_order` or column names like `order_status` directly in a JPQL query just because the database uses those names.
 
-Bài học thuộc chương **JPQL nâng cao** của module *Data Persistence Relational Access ORM JPA*. Ngoài cú pháp từng hàm, chúng ta sẽ phân tích **kiểu Java của kết quả**, **giá trị NULL**, **nhóm rỗng**, **JOIN làm nhân bản dòng**, **GROUP BY/HAVING**, **DTO projection**, **truy vấn con**, **phân trang kết quả tổng hợp**, và cách tránh tính sai tổng khi kết hợp nhiều quan hệ.
+This lesson belongs to the **Advanced JPQL** chapter of the *Data Persistence Relational Access ORM JPA* module. Beyond the syntax of each function, we will analyze **Java return types of results**, **NULL values**, **empty groups**, **JOIN row duplication**, **GROUP BY/HAVING**, **DTO projection**, **subqueries**, **paginating aggregated results**, and how to avoid miscalculating sums when combining multiple relationships.
 
-## 1. Vì sao tổng hợp ở database thay vì đọc entity rồi tính bằng Java?
+## 1. Why Aggregate in the Database Instead of Reading Entities and Computing in Java?
 
-Một cách làm ngây thơ:
+A naive approach:
 
 ```java
 List<SalesOrder> orders = em.createQuery(
@@ -39,15 +39,15 @@ BigDecimal total = orders.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Với vài phần tử, cách này dễ hiểu. Nhưng khi bảng có hàng triệu đơn hàng:
+With a few elements, this approach is easy to understand. However, when the table has millions of orders:
 
-1. Database có thể phải trả rất nhiều dòng và cột qua mạng.
-2. JPA provider phải tạo các entity instances, áp dụng mapping và duy trì persistence context.
-3. Bộ nhớ heap tăng theo số entity được tải.
-4. Ứng dụng phải lặp và tính toán thay vì tận dụng query optimizer.
-5. Nếu truy cập association lazy trong quá trình duyệt, có thể phát sinh nhiều truy vấn bổ sung (*N+1*).
+1. The database may have to return a huge number of rows and columns over the network.
+2. The JPA provider has to instantiate entity instances, apply mappings, and maintain the persistence context.
+3. Heap memory grows with the number of loaded entities.
+4. The application has to iterate and compute instead of leveraging the query optimizer.
+5. If lazy associations are accessed during iteration, many additional queries (*N+1*) can be triggered.
 
-Truy vấn tổng hợp:
+An aggregate query:
 
 ```java
 Long count = em.createQuery(
@@ -61,20 +61,20 @@ BigDecimal total = em.createQuery(
 ).getSingleResult();
 ```
 
-Database thường chỉ trả **một giá trị kết quả** cho mỗi query tổng hợp không phân nhóm. Không cần materialize mọi `SalesOrder` chỉ để lấy số lượng hoặc tổng.
+The database usually returns only **a single result value** for each ungrouped aggregate query. There is no need to materialize every `SalesOrder` just to get a count or a sum.
 
-**Lưu ý:** Đây là lợi ích điển hình, không bảo đảm mọi aggregate query đều nhanh. `COUNT(DISTINCT ...)`, join qua nhiều bảng hoặc lọc không có index có thể vẫn tốn kém. Tối ưu phải dựa trên SQL thực tế, query plan và dữ liệu thật.
+**Note:** This is a typical benefit, not a guarantee that every aggregate query is fast. `COUNT(DISTINCT ...)`, joins across many tables, or unindexed filtering can still be expensive. Optimization must be based on actual SQL, query plans, and real data.
 
-## 2. Mô hình thực hành xuyên suốt: Customer, SalesOrder, OrderLine
+## 2. Running Practice Model: Customer, SalesOrder, OrderLine
 
-Giả sử một cửa hàng có:
+Suppose a store has:
 
-- `Customer` — khách hàng.
-- `SalesOrder` — đơn hàng của khách hàng.
-- `OrderLine` — dòng hàng thuộc một đơn.
-- `OrderStatus` — trạng thái đơn hàng.
+- `Customer` — customer.
+- `SalesOrder` — a customer's sales order.
+- `OrderLine` — a line item belonging to an order.
+- `OrderStatus` — order status.
 
-Sơ đồ:
+Diagram:
 
 ```text
 +-------------------+          +--------------------+
@@ -103,7 +103,7 @@ Sơ đồ:
                                 +---------------------+
 ```
 
-### 2.1. Entity Customer
+### 2.1. Customer Entity
 
 ```java
 package com.example.shop.persistence;
@@ -142,7 +142,7 @@ public class Customer {
 }
 ```
 
-### 2.2. Enum và entity SalesOrder
+### 2.2. Enum and SalesOrder Entity
 
 ```java
 package com.example.shop.persistence;
@@ -212,7 +212,7 @@ public class SalesOrder {
 }
 ```
 
-### 2.3. Entity OrderLine
+### 2.3. OrderLine Entity
 
 ```java
 package com.example.shop.persistence;
@@ -247,21 +247,21 @@ public class OrderLine {
 }
 ```
 
-Ở đây:
+Here:
 
-- `SalesOrder` là **entity name** dùng trong JPQL.
-- `sales_order` là **table name** dùng trong SQL.
-- `o.totalAmount` là **persistent attribute** Java; SQL column là `total_amount`.
-- `o.customer` là association tới Customer, thay vì tự viết `customer_id`.
-- `o.lines` là collection của các OrderLine, có thể làm tăng số dòng khi JOIN.
+- `SalesOrder` is the **entity name** used in JPQL.
+- `sales_order` is the **table name** used in SQL.
+- `o.totalAmount` is a Java **persistent attribute**; the SQL column is `total_amount`.
+- `o.customer` is the association to Customer, rather than manually writing `customer_id`.
+- `o.lines` is a collection of OrderLine items, which can increase the row count when joined.
 
-### 2.4. Dữ liệu mẫu để tự tính và đối chiếu
+### 2.4. Sample Data for Manual Calculation and Verification
 
-Giả sử database chứa:
+Suppose the database contains:
 
 **Customer**
 
-| ID | Khách hàng |
+| ID | Customer |
 |---:|---|
 | 1 | An |
 | 2 | Bình |
@@ -276,39 +276,39 @@ Giả sử database chứa:
 | 103 | 1 | NEW | 150.00 | 0.00 |
 | 104 | 2 | PAID | 200.00 | 20.00 |
 
-Khách hàng Chi chưa có đơn hàng. Giả sử mỗi đơn có số dòng hàng như sau:
+Customer Chi does not have any orders yet. Suppose each order has the following number of order lines:
 
-| Order ID | Số OrderLine |
+| Order ID | Number of OrderLines |
 |---:|---:|
 | 101 | 2 |
 | 102 | 1 |
 | 103 | 2 |
 | 104 | 3 |
 
-Kỳ vọng khi tính trên **SalesOrder, chưa JOIN lines**:
+Expected results when computing on **SalesOrder, without joining lines**:
 
-- Tổng số đơn: **4**.
-- Số đơn `PAID`: **3**.
-- Tổng `totalAmount` của tất cả đơn: **650.00**.
-- Tổng `totalAmount` của các đơn `PAID`: **500.00**.
-- Trung bình giá trị tất cả đơn: **162.5**.
+- Total number of orders: **4**.
+- Number of `PAID` orders: **3**.
+- Total `totalAmount` across all orders: **650.00**.
+- Total `totalAmount` of `PAID` orders: **500.00**.
+- Average value across all orders: **162.5**.
 - Min/Max `totalAmount`: **100.00 / 200.00**.
-- Số đơn của An/Bình/Chi: **3 / 1 / 0**.
-- Tổng đơn của An/Bình/Chi: **450.00 / 200.00 / NULL** nếu dùng `LEFT JOIN` và `SUM` không có giá trị cho Chi.
-- Số hàng OrderLine trên tất cả đơn: **8**, nhưng số đơn vẫn chỉ là **4**.
+- Number of orders for An/Bình/Chi: **3 / 1 / 0**.
+- Order sum for An/Bình/Chi: **450.00 / 200.00 / NULL** when using `LEFT JOIN` and `SUM` has no values for Chi.
+- Number of OrderLine rows across all orders: **8**, while the number of orders is still **4**.
 
-Những giá trị này sẽ giúp thấy rõ các bẫy về `NULL`, nhóm không có phần tử và JOIN làm tăng số dòng.
+These values will make the pitfalls regarding `NULL`, empty groups, and row multiplication from JOINs clear.
 
-## 3. COUNT: đếm entity hoặc giá trị không NULL
+## 3. COUNT: Counting Entities or Non-NULL Values
 
-Câu đơn giản nhất:
+The simplest query:
 
 ```jpql
 select count(o)
 from SalesOrder o
 ```
 
-Thực thi:
+Execution:
 
 ```java
 Long orderCount = em.createQuery(
@@ -317,7 +317,7 @@ Long orderCount = em.createQuery(
 ).getSingleResult();
 ```
 
-`COUNT` trong JPQL chuẩn trả về **`Long`**. Không khai báo `Integer.class` chỉ vì bảng có ít dòng, và đừng ép sang `int` nếu không kiểm soát overflow.
+`COUNT` in standard JPQL returns **`Long`**. Do not declare `Integer.class` just because the table has few rows, and do not cast to `int` without controlling for overflow.
 
 ### 3.1. COUNT(entity variable)
 
@@ -327,7 +327,7 @@ from SalesOrder o
 where o.status = :status
 ```
 
-`COUNT(o)` đếm các lần xuất hiện của entity `o` trong kết quả logic của truy vấn sau FROM/JOIN/WHERE. Nếu query không JOIN collection làm nhân bản đơn, đó là số đơn phù hợp.
+`COUNT(o)` counts the occurrences of entity `o` in the logical result of the query after FROM/JOIN/WHERE. If the query does not join a collection that duplicates orders, that is the number of matching orders.
 
 Java:
 
@@ -344,46 +344,46 @@ Long paidCount = em.createQuery(
 .getSingleResult();
 ```
 
-Với dữ liệu mẫu: `paidCount == 3L`.
+With the sample data: `paidCount == 3L`.
 
-### 3.2. COUNT(attribute) bỏ qua NULL
+### 3.2. COUNT(attribute) Ignores NULL
 
 ```jpql
 select count(o.discountAmount)
 from SalesOrder o
 ```
 
-Câu này **không đếm tất cả SalesOrder**. Nó đếm những dòng có `discountAmount` **khác NULL**.
+This query **does not count all SalesOrder entities**. It counts those rows where `discountAmount` is **not NULL**.
 
-Theo dữ liệu mẫu:
+According to the sample data:
 
 - `COUNT(o)` = 4.
-- `COUNT(o.discountAmount)` = 3 vì một đơn có discountAmount = NULL.
-- `discountAmount = 0.00` vẫn được đếm, vì 0 **khác NULL**.
+- `COUNT(o.discountAmount)` = 3 because one order has discountAmount = NULL.
+- `discountAmount = 0.00` is still counted, because 0 is **not NULL**.
 
-Đó là khác biệt giữa “không có giá trị” và “giá trị bằng không”.
+That is the difference between "having no value" and "having a value equal to zero".
 
-### 3.3. COUNT(*) trong SQL và COUNT(o) trong JPQL
+### 3.3. COUNT(*) in SQL and COUNT(o) in JPQL
 
-Trong SQL thường viết:
+In SQL it is common to write:
 
 ```sql
 SELECT COUNT(*)
 FROM sales_order;
 ```
 
-Khi diễn đạt bằng JPQL hướng entity, cách dễ hiểu và portable là:
+When expressing this in entity-oriented JPQL, the clear and portable approach is:
 
 ```jpql
 select count(o)
 from SalesOrder o
 ```
 
-Đừng máy móc sao chép `SELECT COUNT(*) FROM sales_order` vào `EntityManager.createQuery`. Hãy dùng tên entity và kiểu biểu thức mà JPQL/JPA version của dự án hỗ trợ.
+Do not mechanically copy `SELECT COUNT(*) FROM sales_order` into `EntityManager.createQuery`. Use entity names and expression forms supported by your project's JPQL/JPA version.
 
-### 3.4. COUNT với WHERE
+### 3.4. COUNT with WHERE
 
-Ví dụ đếm đơn được thanh toán trong khoảng thời gian nửa mở:
+For example, counting paid orders within a half-open time interval:
 
 ```jpql
 select count(o)
@@ -393,7 +393,7 @@ where o.status = :status
   and o.placedAt < :endExclusive
 ```
 
-`Instant` nên được bind với `Instant`:
+`Instant` should be bound with `Instant`:
 
 ```java
 Long count = em.createQuery(
@@ -411,11 +411,11 @@ Long count = em.createQuery(
 .getSingleResult();
 ```
 
-Điều kiện nửa mở tránh chồng lặp khi hai khoảng thời gian liền nhau có chung mốc.
+A half-open condition avoids overlap when two adjacent time intervals share a boundary.
 
 ### 3.5. COUNT(DISTINCT ...)
 
-Giả sử muốn đếm **số khách hàng đã phát sinh ít nhất một đơn**, không phải số đơn:
+Suppose you want to count **the number of customers who have placed at least one order**, not the number of orders:
 
 ```jpql
 select count(distinct c.id)
@@ -423,24 +423,24 @@ from SalesOrder o
 join o.customer c
 ```
 
-Với dữ liệu mẫu, kết quả là 2: An và Bình. Chi không có đơn nên không xuất hiện trong nguồn `SalesOrder o`.
+With the sample data, the result is 2: An and Bình. Chi has no orders, so she does not appear in the `SalesOrder o` source.
 
-`DISTINCT` áp dụng trước khi đếm, theo giá trị biểu thức được chọn.
+`DISTINCT` applies before counting, based on the selected expression values.
 
-Nếu muốn đếm số lượng giá trị `totalAmount` khác nhau:
+If you want to count the number of distinct `totalAmount` values:
 
 ```jpql
 select count(distinct o.totalAmount)
 from SalesOrder o
 ```
 
-Dữ liệu mẫu có 100, 150, 200 => kết quả **3**, dù có 4 đơn. Hai đơn khác nhau cùng giá trị 200 chỉ góp một **giá trị phân biệt**.
+The sample data has 100, 150, 200 => result is **3**, even though there are 4 orders. Two different orders with the same value 200 contribute only one **distinct value**.
 
-Không dùng `COUNT(DISTINCT ...)` theo thói quen mà không xác định: **muốn đếm entity, dòng join hay các giá trị khác nhau?**
+Do not use `COUNT(DISTINCT ...)` out of habit without determining: **do you want to count entities, join rows, or distinct values?**
 
-## 4. SUM: tính tổng dữ liệu số
+## 4. SUM: Summing Numeric Data
 
-`SUM` thường dùng cho doanh thu, số lượng, trọng lượng hoặc điểm.
+`SUM` is commonly used for revenue, quantity, weight, or points.
 
 ```jpql
 select sum(o.totalAmount)
@@ -456,11 +456,11 @@ BigDecimal total = em.createQuery(
 ).getSingleResult();
 ```
 
-Với dữ liệu mẫu: `650.00`.
+With the sample data: `650.00`.
 
-### 4.1. SUM theo điều kiện
+### 4.1. Conditional SUM
 
-Chỉ tính đơn đã thanh toán:
+Sum only paid orders:
 
 ```jpql
 select sum(o.totalAmount)
@@ -483,56 +483,56 @@ BigDecimal paidRevenue = em.createQuery(
 .getSingleResult();
 ```
 
-Với dữ liệu mẫu: 100 + 200 + 200 = **500.00**.
+With the sample data: 100 + 200 + 200 = **500.00**.
 
-**Quan trọng về nghiệp vụ:** `SUM(totalAmount)` của đơn PAID không nhất thiết là “doanh thu kế toán”. Có thể cần loại đơn hoàn trả, xử lý phí vận chuyển, chiết khấu, thuế, múi giờ, currency và payment settlement. Hàm SUM thực hiện phép cộng theo dữ liệu lọc, không tự hiểu định nghĩa doanh thu của doanh nghiệp.
+**Important business note:** `SUM(totalAmount)` of PAID orders is not necessarily "accounting revenue". You may need to exclude refunded orders, handle shipping fees, discounts, taxes, timezones, currencies, and payment settlement. The SUM function performs addition on the filtered data; it does not inherently understand the business's definition of revenue.
 
-### 4.2. SUM bỏ qua NULL
+### 4.2. SUM Ignores NULL
 
 ```jpql
 select sum(o.discountAmount)
 from SalesOrder o
 ```
 
-Với dữ liệu mẫu: 10 + 0 + 20 = **30.00**; giá trị NULL bị bỏ qua.
+With the sample data: 10 + 0 + 20 = **30.00**; NULL values are ignored.
 
-Nếu tất cả `discountAmount` là NULL hoặc không có đơn nào phù hợp, `SUM` sẽ trả `null`, không phải mặc định trả `BigDecimal.ZERO`.
+If all `discountAmount` values are NULL or no orders match, `SUM` returns `null`, rather than defaulting to `BigDecimal.ZERO`.
 
-### 4.3. SUM(DISTINCT ...) không phải khử trùng đơn hàng
+### 4.3. SUM(DISTINCT ...) Does Not Deduplicate Orders
 
 ```jpql
 select sum(distinct o.totalAmount)
 from SalesOrder o
 ```
 
-Với các mức 100, 200, 150, 200, truy vấn chỉ cộng **100 + 150 + 200 = 450** do hai giá trị 200 được coi là trùng **về giá trị**.
+With amounts 100, 200, 150, 200, the query adds only **100 + 150 + 200 = 450** because the two 200 values are treated as duplicates **by value**.
 
-Đây **không phải** cách sửa lỗi JOIN làm nhân bản một SalesOrder! Hai đơn hợp lệ có cùng số tiền là hai giao dịch khác nhau và thường đều phải góp vào tổng.
+This is **not** a way to fix a JOIN bug that duplicates a SalesOrder! Two valid orders with the same monetary amount are two separate transactions and usually both must contribute to the total.
 
-**Cảnh báo:** `SUM(DISTINCT amount)` chỉ đúng khi nghiệp vụ thật sự cần cộng mỗi **giá trị amount khác nhau một lần**. Nó không tương đương “cộng mỗi entity một lần”.
+**Warning:** `SUM(DISTINCT amount)` is only correct when the business genuinely needs to add each **distinct amount value once**. It is not equivalent to "add each entity once".
 
-### 4.4. SUM và kiểu số
+### 4.4. SUM and Numeric Types
 
-Nếu thuộc tính là `BigDecimal`, kỳ vọng kết quả `SUM` là `BigDecimal` theo quy tắc kiểu của JPQL. Nếu thuộc tính là `int`/`Integer`/`long`/`Long`, kết quả tổng đối với kiểu integral thông thường là `Long`. Nếu `BigInteger` thì tổng là `BigInteger`; với `float`/`double` thì thường là `Double`.
+If the attribute is `BigDecimal`, expect the `SUM` result to be `BigDecimal` according to JPQL type rules. If the attribute is `int`/`Integer`/`long`/`Long`, the sum result for standard integral types is `Long`. If `BigInteger`, the sum is `BigInteger`; for `float`/`double`, it is typically `Double`.
 
-Chi tiết đầy đủ nằm ở bảng kiểu ở phần sau. Không mặc định mọi SUM trả Double hoặc tất cả numeric aggregate trả BigDecimal.
+Full details are in the type table in a later section. Do not assume every SUM returns Double or all numeric aggregates return BigDecimal.
 
-### 4.5. Có thể SUM(quantity * unitPrice) không?
+### 4.5. Can You Do SUM(quantity * unitPrice)?
 
-Một số provider hỗ trợ tổng hợp trên biểu thức số học, chẳng hạn một biến thể `sum(i.quantity * i.unitPrice)`. Nhưng khi đặt mục tiêu **JPQL portable**, cần lưu ý ngữ pháp aggregate `SUM` của JPA truyền thống tập trung vào **state-valued path expression** — một thuộc tính số đã ánh xạ — và sự hỗ trợ biểu thức tính toán trực tiếp trong aggregate khác nhau theo phiên bản/provider.
+Some providers support aggregating over arithmetic expressions, such as a variant like `sum(i.quantity * i.unitPrice)`. However, when aiming for **portable JPQL**, note that traditional JPA aggregate `SUM` grammar focuses on a **state-valued path expression** — a mapped numeric attribute — and support for arithmetic expressions directly inside aggregates varies across versions/providers.
 
-Hướng dễ bảo trì nếu tính tiền dòng hàng thường xuyên:
+A maintainable approach if line totals are calculated frequently:
 
-- Có thuộc tính được lưu/ánh xạ hợp lệ `lineTotal` và dùng `sum(i.lineTotal)`.
-- Thiết kế query SQL native/Criteria hoặc tính theo cách provider hỗ trợ rõ ràng nếu cần biểu thức động.
-- Nếu `lineTotal` được lưu dư thừa, phải bảo vệ consistency với `quantity` và `unitPrice`.
-- Không giả định `sum(i.quantity * i.unitPrice)` sẽ chạy giống nhau trên mọi JPA implementation.
+- Have a validly stored/mapped `lineTotal` attribute and use `sum(i.lineTotal)`.
+- Design a native SQL/Criteria query or compute in a way explicitly supported by your provider if dynamic expressions are needed.
+- If `lineTotal` is stored redundantly, consistency with `quantity` and `unitPrice` must be protected.
+- Do not assume `sum(i.quantity * i.unitPrice)` will run identically across every JPA implementation.
 
-Điểm học chính của bài này vẫn là `SUM` trên thuộc tính số persistent.
+The main learning point of this lesson remains `SUM` over persistent numeric attributes.
 
-## 5. AVG: trung bình cộng và kiểu trả về Double
+## 5. AVG: Arithmetic Mean and the Double Return Type
 
-Cú pháp:
+Syntax:
 
 ```jpql
 select avg(o.totalAmount)
@@ -548,54 +548,54 @@ Double average = em.createQuery(
 ).getSingleResult();
 ```
 
-Với dữ liệu mẫu: tổng 650 chia 4 = **162.5**.
+With the sample data: sum 650 divided by 4 = **162.5**.
 
-### 5.1. Vì sao AVG(BigDecimal) lại nhận Double?
+### 5.1. Why Does AVG(BigDecimal) Return Double?
 
-Theo quy tắc kiểu tổng hợp của JPQL, **`AVG` trả về `Double`**, kể cả khi thuộc tính đầu vào là kiểu số như `BigDecimal`. Vì vậy kiểu sau là không phù hợp để kỳ vọng portable:
+According to JPQL aggregate type rules, **`AVG` returns `Double`**, even when the input attribute is a numeric type like `BigDecimal`. Therefore, expecting the following type is not portable:
 
 ```java
-// Không nên giả định AVG trên BigDecimal trả BigDecimal.
+// Do not assume AVG on BigDecimal returns BigDecimal.
 BigDecimal avg = em.createQuery(
     "select avg(o.totalAmount) from SalesOrder o",
     BigDecimal.class
 ).getSingleResult();
 ```
 
-Một DTO constructor chứa `avg(o.totalAmount)` cũng nên khai báo trường tương ứng là `Double`, trừ khi truy vấn/provider có chuyển kiểu tường minh phù hợp.
+A DTO constructor containing `avg(o.totalAmount)` should also declare the corresponding field as `Double`, unless the query/provider performs an appropriate explicit type conversion.
 
-### 5.2. AVG loại các giá trị NULL
+### 5.2. AVG Excludes NULL Values
 
-Ví dụ:
+Example:
 
 ```jpql
 select avg(o.discountAmount)
 from SalesOrder o
 ```
 
-Các giá trị là 10.00, NULL, 0.00, 20.00. Trung bình là:
+The values are 10.00, NULL, 0.00, 20.00. The average is:
 
 ```text
 (10.00 + 0.00 + 20.00) / 3 = 10.0
 ```
 
-Mẫu số là **số giá trị không NULL**, không phải tổng số 4 đơn.
+The denominator is **the number of non-NULL values**, not the total of 4 orders.
 
-Đó là lý do `AVG(nullableField)` không tương đương với `SUM(nullableField) / COUNT(allEntities)`.
+That is why `AVG(nullableField)` is not equivalent to `SUM(nullableField) / COUNT(allEntities)`.
 
-### 5.3. Tài chính và precision của AVG
+### 5.3. Finance and AVG Precision
 
-`Double` dùng biểu diễn floating-point nhị phân, có thể không biểu diễn chính xác mọi số thập phân tiền tệ. Nếu kết quả là **số tiền trung bình** cần làm tròn theo quy tắc kế toán, có thể cân nhắc:
+`Double` uses binary floating-point representation, which cannot represent every monetary decimal number exactly. If the result is an **average monetary amount** that needs rounding according to accounting rules, consider:
 
-1. Truy vấn `SUM(o.totalAmount)` nhận `BigDecimal`.
-2. Truy vấn `COUNT(o.totalAmount)` nhận `Long`.
-3. Dùng `BigDecimal.divide` với scale/rounding mode được quy định nghiệp vụ.
+1. Querying `SUM(o.totalAmount)` to receive `BigDecimal`.
+2. Querying `COUNT(o.totalAmount)` to receive `Long`.
+3. Using `BigDecimal.divide` with a business-defined scale/rounding mode.
 
-Ví dụ:
+Example:
 
 ```java
-BigDecimal sum = ...; // SUM trên BigDecimal.
-Long count = ...;     // COUNT field non-null.
+BigDecimal sum = ...; // SUM on BigDecimal.
+Long count = ...;     // COUNT non-null field.
 
 BigDecimal averageMoney = count == 0L
     ? null
@@ -606,9 +606,9 @@ BigDecimal averageMoney = count == 0L
     );
 ```
 
-`RoundingMode` đến từ `java.math`. Đây là **chiến lược tính trung bình theo BigDecimal** ở Java nếu nghiệp vụ cần kiểm soát rounding, không thay đổi hợp đồng `AVG` chuẩn trả Double.
+`RoundingMode` comes from `java.math`. This is a **BigDecimal averaging strategy** in Java when the business needs controlled rounding; it does not change the standard `AVG` contract returning Double.
 
-Có thể lấy cả SUM và COUNT trong **một query** để giảm số lần gọi database:
+Both SUM and COUNT can be fetched in **one query** to reduce database round-trips:
 
 ```jpql
 select sum(o.totalAmount), count(o.totalAmount)
@@ -616,7 +616,7 @@ from SalesOrder o
 where o.status = :status
 ```
 
-Kết quả gồm `BigDecimal` và `Long` trong một dòng `Object[]` hoặc DTO phù hợp.
+The result contains `BigDecimal` and `Long` in a single `Object[]` row or an appropriate DTO.
 
 ### 5.4. AVG(DISTINCT amount)
 
@@ -625,13 +625,13 @@ select avg(distinct o.totalAmount)
 from SalesOrder o
 ```
 
-Đây là trung bình của **các mức amount khác nhau**, không phải trung bình của tất cả đơn. Hai đơn có cùng amount sẽ chỉ đóng góp một mức giá vào tập distinct.
+This is the average of **distinct amount levels**, not the average of all orders. Two orders with the same amount will contribute only one price level to the distinct set.
 
-Chỉ dùng khi đó là ngữ nghĩa mà nghiệp vụ yêu cầu.
+Use this only when that is the semantics the business requires.
 
-## 6. MIN và MAX: nhỏ nhất, lớn nhất
+## 6. MIN and MAX: Smallest, Largest
 
-Cú pháp:
+Syntax:
 
 ```jpql
 select min(o.totalAmount)
@@ -657,33 +657,33 @@ BigDecimal maxAmount = em.createQuery(
 ).getSingleResult();
 ```
 
-Với dữ liệu mẫu: min = **100.00**, max = **200.00**.
+With the sample data: min = **100.00**, max = **200.00**.
 
-### 6.1. MIN/MAX của giá trị thời gian
+### 6.1. MIN/MAX of Temporal Values
 
-Ngoài số, các thuộc tính có kiểu so sánh phù hợp cũng thường dùng với MIN/MAX:
+Besides numbers, attributes with comparable types are also commonly used with MIN/MAX:
 
 ```jpql
 select min(o.placedAt), max(o.placedAt)
 from SalesOrder o
 ```
 
-Đây là cách trả về thời điểm đặt đơn **sớm nhất** và **muộn nhất**, không phải lấy entity Order.
+This returns the **earliest** and **latest** order placement timestamps, not Order entities.
 
-Nếu `placedAt` ánh xạ từ `Instant` trong Jakarta Persistence/provider có hỗ trợ, kết quả thường được đọc theo kiểu Java tương ứng. Cần bảo đảm hệ thống/JPA version có mapping thời gian phù hợp, và dùng timezone/clock thống nhất theo nghiệp vụ.
+If `placedAt` is mapped from `Instant` in a supporting Jakarta Persistence/provider version, the result is typically read as the corresponding Java type. Ensure the system/JPA version has proper temporal mapping, and use a consistent timezone/clock per business rules.
 
-### 6.2. MIN/MAX trả giá trị, không trả cả entity
+### 6.2. MIN/MAX Return Values, Not the Entity Itself
 
-Câu:
+The query:
 
 ```jpql
 select max(o.totalAmount)
 from SalesOrder o
 ```
 
-trả số tiền lớn nhất, **không** trả `SalesOrder` có số tiền đó.
+returns the largest monetary amount, **not** the `SalesOrder` with that amount.
 
-Nếu cần entity có amount lớn nhất, có thể dùng một truy vấn con:
+If you need the entity with the largest amount, you can use a subquery:
 
 ```jpql
 select o
@@ -694,9 +694,9 @@ where o.totalAmount = (
 )
 ```
 
-Cách này có thể trả **nhiều SalesOrder** nếu chúng cùng đạt mức tối đa, ví dụ hai đơn giá 200.00.
+This approach can return **multiple SalesOrder entities** if they tie for the maximum, such as two orders with amount 200.00.
 
-Nếu chỉ cần một đơn nhất theo tiêu chí phụ, sử dụng `ORDER BY` và `setMaxResults(1)`:
+If you only need a single order based on a secondary criterion, use `ORDER BY` and `setMaxResults(1)`:
 
 ```java
 List<SalesOrder> top = em.createQuery(
@@ -711,66 +711,66 @@ List<SalesOrder> top = em.createQuery(
 .getResultList();
 ```
 
-Hai chiến lược khác nhau:
+Two different strategies:
 
-- `MAX` + subquery trả **mọi entity đạt giá trị cực đại**.
-- `ORDER BY ...` + limit trả **một phần tử được chọn theo thứ tự ổn định**.
+- `MAX` + subquery returns **every entity reaching the extreme value**.
+- `ORDER BY ...` + limit returns **one element chosen according to a stable order**.
 
-### 6.3. MIN/MAX bỏ qua NULL
+### 6.3. MIN/MAX Ignore NULL
 
-`MIN(o.discountAmount)` và `MAX(o.discountAmount)` bỏ qua các giá trị NULL. Với 10, NULL, 0, 20:
+`MIN(o.discountAmount)` and `MAX(o.discountAmount)` ignore NULL values. With 10, NULL, 0, 20:
 
 - Min discountAmount = 0.00.
 - Max discountAmount = 20.00.
 
-Nếu tất cả đều NULL, cả MIN và MAX trả `null`.
+If all values are NULL, both MIN and MAX return `null`.
 
-### 6.4. MIN/MAX trên String và thứ tự so sánh
+### 6.4. MIN/MAX on String and Comparison Order
 
-Một số kiểu string/orderable có thể dùng với MIN/MAX khi được JPA/provider hỗ trợ theo kiểu dữ liệu và ngữ nghĩa so sánh. Tuy nhiên, thứ tự chữ cái phụ thuộc **collation** và database. Với tên khách hàng tiếng Việt, không nên mặc định `MIN(customerName)` chính là “tên đứng đầu theo bảng chữ cái tiếng Việt” nếu collation chưa được xác định.
+Certain string/orderable types can be used with MIN/MAX when supported by JPA/provider for the data type and comparison semantics. However, alphabetical order depends on **collation** and the database. For Vietnamese customer names, do not assume `MIN(customerName)` is the "first name in Vietnamese alphabetical order" if the collation has not been verified.
 
-Khi yêu cầu liên quan ngôn ngữ tự nhiên, accent/case, Unicode normalization hay business sorting, cần chọn collation/cơ chế sort có chủ đích.
+When requirements involve natural language, accents/case, Unicode normalization, or business sorting, choose collation/sorting mechanisms intentionally.
 
-## 7. Kiểu Java trả về của năm hàm tổng hợp
+## 7. Java Return Types of the Five Aggregate Functions
 
-Một nguyên nhân thường gặp của lỗi runtime là khai báo sai `TypedQuery<T>` hoặc constructor DTO.
+A common cause of runtime errors is declaring the wrong `TypedQuery<T>` or DTO constructor parameter types.
 
-| Biểu thức JPQL | Kiểu thuộc tính đầu vào | Kiểu kết quả chuẩn thường mong đợi |
+| JPQL Expression | Input Attribute Type | Typical Expected Standard Result Type |
 |---|---|---|
-| `count(o)` | Entity/biểu thức phù hợp | `Long` |
-| `count(o.discountAmount)` | `BigDecimal` nullable | `Long` |
+| `count(o)` | Suitable entity/expression | `Long` |
+| `count(o.discountAmount)` | Nullable `BigDecimal` | `Long` |
 | `sum(o.quantity)` | `int`/`Integer` | `Long` |
 | `sum(o.longQuantity)` | `long`/`Long` | `Long` |
 | `sum(o.bigCount)` | `BigInteger` | `BigInteger` |
 | `sum(o.totalAmount)` | `BigDecimal` | `BigDecimal` |
-| `sum(o.doubleAmount)` | `double`/`Double` hoặc `float` | `Double` |
-| `avg(o.totalAmount)` | Các kiểu numeric phù hợp | `Double` |
+| `sum(o.doubleAmount)` | `double`/`Double` or `float` | `Double` |
+| `avg(o.totalAmount)` | Suitable numeric types | `Double` |
 | `min(o.totalAmount)` | `BigDecimal` | `BigDecimal` |
 | `max(o.totalAmount)` | `BigDecimal` | `BigDecimal` |
-| `min(o.placedAt)` | Thời gian có mapping phù hợp | Kiểu Java tương ứng của thuộc tính |
-| `max(o.placedAt)` | Thời gian có mapping phù hợp | Kiểu Java tương ứng của thuộc tính |
+| `min(o.placedAt)` | Appropriately mapped temporal type | Matching Java type of the attribute |
+| `max(o.placedAt)` | Appropriately mapped temporal type | Matching Java type of the attribute |
 
-`MIN` và `MAX` trả giá trị có kiểu tương ứng với state-valued path expression đầu vào, trong phạm vi loại attribute được hỗ trợ.
+`MIN` and `MAX` return a value whose type corresponds to the input state-valued path expression, within the range of supported attribute types.
 
-### 7.1. Vì sao SUM(int) không trả Integer?
+### 7.1. Why Doesn't SUM(int) Return Integer?
 
-Một cột quantity có từng giá trị nằm trong phạm vi `int` không đồng nghĩa **tổng** của hàng triệu row cũng nằm trong phạm vi `int`. JPA chọn `Long` cho SUM của các integral types thông thường để có không gian biểu diễn rộng hơn.
+A quantity column having individual values within the `int` range does not mean the **sum** of millions of rows also fits in the `int` range. JPA chooses `Long` for SUM of standard integral types to provide a wider representation range.
 
-Nhưng `Long` vẫn có giới hạn. Với khối lượng rất lớn, cần đánh giá database numeric precision và dùng kiểu số/schema/query thích hợp; không coi `Long` là vô hạn.
+Still, `Long` has limits. For very large volumes, evaluate database numeric precision and use appropriate numeric types/schemas/queries; do not treat `Long` as infinite.
 
-### 7.2. Không ép sang Object rồi cast tùy tiện
+### 7.2. Do Not Cast Arbitrarily from Object
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 Object result = em.createQuery(
     "select avg(o.totalAmount) from SalesOrder o"
 ).getSingleResult();
 
-BigDecimal average = (BigDecimal) result; // Có thể ClassCastException.
+BigDecimal average = (BigDecimal) result; // May throw ClassCastException.
 ```
 
-Nên dùng:
+Instead, use:
 
 ```java
 Double average = em.createQuery(
@@ -779,24 +779,24 @@ Double average = em.createQuery(
 ).getSingleResult();
 ```
 
-Nếu provider/driver trả khác vì một extension hoặc native query, cần xử lý dựa trên hợp đồng thực tế. Với JPQL chuẩn, chọn kiểu theo các quy tắc aggregate trước khi viết DTO.
+If a provider/driver returns something different due to an extension or native query, handle it based on the actual contract. With standard JPQL, choose types according to the aggregate rules before writing DTOs.
 
-## 8. Quy tắc NULL của aggregate: điểm cực kỳ quan trọng
+## 8. Aggregate NULL Rules: A Crucial Point
 
-Trong SQL và JPQL, `NULL` không đồng nghĩa với 0. Các hàm aggregate có quy tắc riêng.
+In SQL and JPQL, `NULL` is not synonymous with 0. Aggregate functions follow specific rules.
 
-| Hàm | Các giá trị không NULL | Tập rỗng hoặc tất cả giá trị là NULL |
+| Function | Non-NULL values | Empty set or all values NULL |
 |---|---|---|
-| `COUNT(expression)` | Đếm các giá trị không NULL | **`0L`** |
-| `COUNT(entity)` | Đếm entity xuất hiện trong kết quả | **`0L`** |
-| `SUM(expression)` | Tổng các giá trị không NULL | **`null`** |
-| `AVG(expression)` | Trung bình các giá trị không NULL | **`null`** |
-| `MIN(expression)` | Giá trị nhỏ nhất không NULL | **`null`** |
-| `MAX(expression)` | Giá trị lớn nhất không NULL | **`null`** |
+| `COUNT(expression)` | Counts non-NULL values | **`0L`** |
+| `COUNT(entity)` | Counts entity occurrences in the result | **`0L`** |
+| `SUM(expression)` | Sum of non-NULL values | **`null`** |
+| `AVG(expression)` | Average of non-NULL values | **`null`** |
+| `MIN(expression)` | Smallest non-NULL value | **`null`** |
+| `MAX(expression)` | Largest non-NULL value | **`null`** |
 
-### 8.1. Ví dụ không có đơn CANCELLED
+### 8.1. Example with No CANCELLED Orders
 
-Giả sử dữ liệu mẫu chưa có đơn `CANCELLED`.
+Suppose the sample data has no `CANCELLED` orders yet.
 
 ```java
 Long count = em.createQuery(
@@ -822,18 +822,18 @@ BigDecimal sum = em.createQuery(
 .getSingleResult();
 ```
 
-Kết quả:
+Result:
 
 ```text
 count = 0
 sum   = null
 ```
 
-`SUM` không trả 0 theo mặc định khi không có dữ liệu. Phải tự quyết định **“không có dữ liệu” có nên trình bày là 0 hay không**.
+`SUM` does not return 0 by default when there is no data. You must decide whether **"no data" should be presented as 0 or not**.
 
-### 8.2. COALESCE khi business muốn hiển thị 0
+### 8.2. COALESCE When the Business Wants to Display 0
 
-Có thể dùng `COALESCE` trong JPQL:
+You can use `COALESCE` in JPQL:
 
 ```jpql
 select coalesce(sum(o.totalAmount), :zero)
@@ -841,7 +841,7 @@ from SalesOrder o
 where o.status = :status
 ```
 
-Bind `:zero` là `BigDecimal.ZERO` để thể hiện đúng kiểu mong muốn:
+Bind `:zero` as `BigDecimal.ZERO` to express the exact desired type:
 
 ```java
 BigDecimal total = em.createQuery(
@@ -857,31 +857,31 @@ BigDecimal total = em.createQuery(
 .getSingleResult();
 ```
 
-`COALESCE` trả giá trị đầu tiên khác NULL. Tùy provider/DB, type inference cho các biểu thức phức tạp hoặc literal numeric có thể khác nhau, nên bind đúng kiểu và kiểm thử query trong môi trường thật.
+`COALESCE` returns the first non-NULL value. Depending on the provider/DB, type inference for complex expressions or numeric literals can vary, so bind the exact type and test the query in a real environment.
 
-Trong nhiều trường hợp xử lý ở Java cũng rõ ràng:
+In many cases, handling it in Java is also clear:
 
 ```java
 BigDecimal safeTotal =
     total != null ? total : BigDecimal.ZERO;
 ```
 
-Tuy nhiên, nếu số liệu có ý nghĩa “chưa có dữ liệu đo” khác với “đã đo và bằng 0”, **không nên tự chuyển NULL thành 0** vì có thể làm sai ý nghĩa phân tích.
+However, if a metric distinguishes "no measurement data yet" from "measured as 0", **do not automatically convert NULL to 0** as it may distort the analytical meaning.
 
-### 8.3. AVG và trường hợp không thể chia cho 0
+### 8.3. AVG and Avoiding Division by Zero
 
-Nếu dùng chiến lược tự tính:
+If using a manual calculation strategy:
 
 ```java
 BigDecimal sum = ...;
 Long count = ...;
 ```
 
-hãy xử lý `count == 0` trước khi `sum.divide(...)`. Không dùng `BigDecimal.ZERO` làm mẫu số hoặc giả định `SUM` luôn khác NULL.
+handle `count == 0` before calling `sum.divide(...)`. Do not use `BigDecimal.ZERO` as a divisor or assume `SUM` is always non-NULL.
 
-## 9. Aggregate không GROUP BY: một nhóm duy nhất
+## 9. Aggregates Without GROUP BY: A Single Group
 
-Câu:
+The query:
 
 ```jpql
 select count(o), sum(o.totalAmount), avg(o.totalAmount)
@@ -889,9 +889,9 @@ from SalesOrder o
 where o.status = :status
 ```
 
-là tổng hợp **toàn bộ các row thỏa điều kiện thành một nhóm logic**.
+aggregates **all rows matching the condition into one logical group**.
 
-Nếu không có row phù hợp, truy vấn aggregate không GROUP BY vẫn cho ra **một dòng aggregate** trong trường hợp thông thường:
+If no rows match, an aggregate query without GROUP BY still produces **one aggregate row** in the typical case:
 
 ```text
 COUNT = 0
@@ -899,7 +899,7 @@ SUM   = null
 AVG   = null
 ```
 
-Có thể lấy bằng `getSingleResult()`:
+You can retrieve it with `getSingleResult()`:
 
 ```java
 Object[] row = em.createQuery(
@@ -918,9 +918,9 @@ BigDecimal sum = (BigDecimal) row[1];
 Double avg = (Double) row[2];
 ```
 
-Điều này khác query `SELECT o` không có kết quả: `getSingleResult()` của query entity thông thường có thể ném `NoResultException`.
+This differs from a `SELECT o` query with no results: `getSingleResult()` on a regular entity query throws `NoResultException`.
 
-### 9.1. Query aggregate có GROUP BY nhưng không có nhóm
+### 9.1. Aggregate Query with GROUP BY When No Groups Exist
 
 ```jpql
 select o.status, count(o)
@@ -929,17 +929,17 @@ where o.status = :status
 group by o.status
 ```
 
-Nếu không có đơn nào thỏa `status`, query này có **không nhóm nào**, vì vậy `getResultList()` trả danh sách rỗng. Không có một row giả `(CANCELLED, 0)` được tự tạo.
+If no orders match `status`, this query has **zero groups**, so `getResultList()` returns an empty list. No synthetic `(CANCELLED, 0)` row is created.
 
-Quy tắc nhớ:
+Rules to remember:
 
-- **Global aggregate, không GROUP BY:** thường một result row gồm aggregate; COUNT có thể 0.
-- **GROUP BY:** một result row trên mỗi nhóm thực sự tồn tại; không có nhóm thì không có result row.
-- **LEFT JOIN từ tập parent:** có thể tạo nhóm cho parent không có child (phần sau), nhưng đó là do nguồn parent vẫn có row.
+- **Global aggregate, no GROUP BY:** typically one result row containing aggregates; COUNT can be 0.
+- **GROUP BY:** one result row per existing group; if there are no groups, there are no result rows.
+- **LEFT JOIN from a parent set:** can produce groups for parents without children (next section), because the parent source still supplies rows.
 
-## 10. GROUP BY: tổng hợp theo từng nhóm
+## 10. GROUP BY: Aggregating by Group
 
-Nếu muốn số lượng và tổng tiền **theo trạng thái đơn hàng**:
+If you want the count and total amount **by order status**:
 
 ```jpql
 select
@@ -950,18 +950,18 @@ from SalesOrder o
 group by o.status
 ```
 
-Với dữ liệu mẫu, kết quả logic:
+With the sample data, logical result:
 
 | Status | COUNT(o) | SUM(o.totalAmount) |
 |---|---:|---:|
 | PAID | 3 | 500.00 |
 | NEW | 1 | 150.00 |
 
-Không có hàng `CANCELLED` vì không có nhóm nào trong dữ liệu.
+There is no `CANCELLED` row because no such group exists in the data.
 
-### 10.1. Quy tắc thuộc tính không nằm trong aggregate
+### 10.1. Rule for Attributes Not Inside Aggregates
 
-Một truy vấn như:
+A query such as:
 
 ```jpql
 select o.status, o.orderNumber, count(o)
@@ -969,17 +969,17 @@ from SalesOrder o
 group by o.status
 ```
 
-không phải cách diễn đạt portable để lấy `orderNumber` bất kỳ của mỗi nhóm: `orderNumber` không được tổng hợp và không nằm trong GROUP BY. Một số database có quy tắc nới lỏng dựa trên functional dependency, nhưng không nên dựa vào đó khi viết JPQL chuẩn.
+is not a portable way to pick an arbitrary `orderNumber` per group: `orderNumber` is neither aggregated nor in GROUP BY. Some databases relax this based on functional dependencies, but you should not rely on that when writing standard JPQL.
 
-Hướng đúng là chọn:
+The right approach is to select:
 
-- Chỉ `o.status` và các aggregate.
-- Hoặc thêm những thuộc tính non-aggregate cần thiết vào GROUP BY nếu ngữ nghĩa nhóm phù hợp.
-- Hoặc tạo subquery/DTO hoặc truy vấn khác nếu cần một entity đại diện cho nhóm.
+- Only `o.status` and the aggregates.
+- Or add the necessary non-aggregate attributes to GROUP BY if the grouping semantics fit.
+- Or create a subquery/DTO or another query if a representative entity for the group is needed.
 
-### 10.2. GROUP BY nhiều thuộc tính
+### 10.2. GROUP BY Multiple Attributes
 
-Tổng hợp theo khách hàng và trạng thái:
+Aggregating by customer and status:
 
 ```jpql
 select
@@ -993,7 +993,7 @@ join o.customer c
 group by c.id, c.customerName, o.status
 ```
 
-Có thể có nhóm:
+Groups can be:
 
 ```text
 An, PAID -> count 2, sum 300.00
@@ -1001,21 +1001,21 @@ An, NEW  -> count 1, sum 150.00
 Bình, PAID -> count 1, sum 200.00
 ```
 
-Khách hàng Chi chưa có đơn và không xuất hiện vì query bắt đầu từ `SalesOrder o` và dùng INNER JOIN.
+Customer Chi has no orders yet and does not appear because the query starts from `SalesOrder o` and uses INNER JOIN.
 
-### 10.3. GROUP BY theo entity thay vì field
+### 10.3. GROUP BY Entity Instead of Fields
 
-Một số JPQL cho phép GROUP BY theo entity variable trong giới hạn cụ thể, nhưng mức hỗ trợ và việc entity có các persistent field eager/Lob/serialized có thể làm query phức tạp hoặc khó portable.
+Some JPQL allows GROUP BY on an entity variable within specific limits, but support levels and entities having eager/Lob/serialized persistent fields can make the query complex or less portable.
 
-Khi chỉ cần ID và tên, phương án rõ ràng là:
+When you only need ID and name, the clear approach is:
 
 ```jpql
 group by c.id, c.customerName
 ```
 
-và trả DTO scalar tương ứng, thay vì chọn cả entity `c` mà không thật sự cần managed object.
+and return a corresponding scalar DTO, rather than selecting the entire `c` entity when managed objects are not genuinely needed.
 
-### 10.4. ORDER BY kết quả tổng hợp
+### 10.4. ORDER BY Aggregated Results
 
 ```jpql
 select o.status, count(o)
@@ -1024,17 +1024,17 @@ group by o.status
 order by count(o) desc
 ```
 
-Đây là sắp xếp các **nhóm** theo số đơn giảm dần. Nếu nhiều nhóm cùng count, muốn kết quả ổn định hãy thêm tiêu chí khác:
+This sorts the **groups** by order count descending. If multiple groups have the same count and you want a stable order, add another criterion:
 
 ```jpql
 order by count(o) desc, o.status asc
 ```
 
-Điều kiện ORDER BY vẫn phải hợp lệ theo JPQL và biểu thức/grouping của query.
+The ORDER BY clause must still be valid under JPQL and the query's expressions/grouping.
 
-## 11. HAVING: lọc sau khi đã nhóm
+## 11. HAVING: Filtering After Grouping
 
-Câu hỏi “những khách hàng nào có ít nhất hai đơn?”:
+Question: "which customers have at least two orders?"
 
 ```jpql
 select
@@ -1064,17 +1064,17 @@ List<Object[]> rows = em.createQuery(
 .getResultList();
 ```
 
-Theo dữ liệu mẫu, chỉ khách hàng An có ít nhất 2 đơn.
+According to the sample data, only customer An has at least 2 orders.
 
-### 11.1. WHERE khác HAVING
+### 11.1. WHERE vs HAVING
 
-| Mệnh đề | Lọc cái gì? | Ví dụ |
+| Clause | What does it filter? | Example |
 |---|---|---|
-| `WHERE` | Row/association **trước khi nhóm** | Chỉ lấy đơn PAID |
-| `GROUP BY` | Chia các row còn lại thành nhóm | Gom theo Customer |
-| `HAVING` | Nhóm **sau khi tổng hợp** | Chỉ nhóm có COUNT >= 2 |
+| `WHERE` | Rows/associations **before grouping** | Take only PAID orders |
+| `GROUP BY` | Splits remaining rows into groups | Group by Customer |
+| `HAVING` | Groups **after aggregation** | Only groups with COUNT >= 2 |
 
-Ví dụ “khách có ít nhất hai đơn **PAID**”:
+Example "customers with at least two **PAID** orders":
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1085,13 +1085,13 @@ group by c.id, c.customerName
 having count(o) >= 2
 ```
 
-`WHERE` loại các đơn NEW trước khi COUNT. Khách hàng An còn hai đơn PAID nên thỏa. Bình có một đơn PAID nên không thỏa.
+`WHERE` filters out NEW orders before COUNT. Customer An has two PAID orders left and qualifies. Bình has one PAID order and does not qualify.
 
-Ngược lại, nếu dùng `HAVING count(o) >= 2` nhưng không WHERE status, bạn đang tìm khách có ít nhất hai đơn **mọi trạng thái**, một mục tiêu khác.
+Conversely, if you use `HAVING count(o) >= 2` without WHERE status, you are finding customers with at least two orders of **any status**, a different goal.
 
-### 11.2. HAVING theo SUM
+### 11.2. HAVING with SUM
 
-Tìm khách có tổng giá trị đơn đã thanh toán từ 250:
+Find customers whose paid orders total at least 250:
 
 ```jpql
 select c.id, c.customerName, sum(o.totalAmount)
@@ -1102,26 +1102,26 @@ group by c.id, c.customerName
 having sum(o.totalAmount) >= :minimumRevenue
 ```
 
-Bind `minimumRevenue` là `BigDecimal`:
+Bind `minimumRevenue` as `BigDecimal`:
 
 ```java
 .setParameter("paidStatus", OrderStatus.PAID)
 .setParameter("minimumRevenue", new BigDecimal("250.00"))
 ```
 
-Không ép giá trị tiền thành Double chỉ vì thấy một phép tổng hợp.
+Do not coerce monetary values to Double just because you see an aggregate operation.
 
-### 11.3. Không dùng aggregate trong WHERE của cùng mức query
+### 11.3. Do Not Use Aggregates in WHERE at the Same Query Level
 
 ```jpql
--- Sai ngữ nghĩa dùng aggregate ở WHERE:
+-- Invalid semantics using aggregate in WHERE:
 select c.id, count(o)
 from Customer c join c.orders o
 where count(o) >= 2
 group by c.id
 ```
 
-Sửa bằng `HAVING`:
+Fix with `HAVING`:
 
 ```jpql
 select c.id, count(o)
@@ -1130,13 +1130,13 @@ group by c.id
 having count(o) >= 2
 ```
 
-Nếu cần lọc theo aggregate của một query con độc lập, dùng subquery phù hợp trong WHERE (xem phần truy vấn con).
+If you need to filter by an aggregate from an independent subquery, use an appropriate subquery in WHERE (see the subquery section).
 
-## 12. LEFT JOIN: khách không có đơn vẫn phải xuất hiện
+## 12. LEFT JOIN: Customers Without Orders Must Still Appear
 
-Một báo cáo CRM thường cần hiển thị mọi khách hàng, kể cả người chưa từng đặt đơn.
+A CRM report often needs to display every customer, including those who have never placed an order.
 
-Nếu viết:
+If you write:
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1145,9 +1145,9 @@ join c.orders o
 group by c.id, c.customerName
 ```
 
-`JOIN` mặc định là INNER JOIN. Khách hàng Chi không có order nên **không xuất hiện**.
+`JOIN` defaults to INNER JOIN. Customer Chi has no orders and therefore **does not appear**.
 
-Dùng `LEFT JOIN`:
+Use `LEFT JOIN`:
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1156,7 +1156,7 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-Kết quả:
+Result:
 
 | Customer | COUNT(o) |
 |---|---:|
@@ -1164,11 +1164,11 @@ Kết quả:
 | Bình | 1 |
 | Chi | 0 |
 
-### 12.1. COUNT(o) khác COUNT(c) trong LEFT JOIN
+### 12.1. COUNT(o) Differs from COUNT(c) in LEFT JOIN
 
-Với khách hàng Chi, LEFT JOIN vẫn giữ một joined row về phía `Customer c`, còn `o` là NULL.
+For customer Chi, LEFT JOIN still retains one joined row on the `Customer c` side, while `o` is NULL.
 
-Vì thế:
+Therefore:
 
 ```jpql
 select c.id, count(o), count(c)
@@ -1177,13 +1177,13 @@ left join c.orders o
 group by c.id
 ```
 
-Đối với Chi, `COUNT(o) = 0` nhưng `COUNT(c) = 1` theo ngữ nghĩa joined rows.
+For Chi, `COUNT(o) = 0`, whereas `COUNT(c) = 1` per joined-row semantics.
 
-Nếu mục tiêu là đếm đơn hàng, hãy dùng **`count(o)`** hoặc một thuộc tính Order non-null như `count(o.id)`, không `count(c)`.
+If the goal is to count orders, use **`count(o)`** or a non-null Order attribute such as `count(o.id)`, not `count(c)`.
 
-Nếu một Customer có 3 Order, sau join `count(c)` có thể là 3, không phải “có một customer”. Một bản ghi parent có thể xuất hiện nhiều lần trong kết quả join.
+If a Customer has 3 Orders, after joining `count(c)` can be 3, not "one customer". A parent record can appear multiple times in the joined result.
 
-### 12.2. SUM của khách không có đơn là NULL
+### 12.2. SUM for a Customer Without Orders Is NULL
 
 ```jpql
 select c.id, c.customerName, count(o), sum(o.totalAmount)
@@ -1192,20 +1192,20 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-Với Chi:
+For Chi:
 
 ```text
 COUNT(o)           = 0
 SUM(o.totalAmount) = null
 ```
 
-Nếu dashboard muốn hiển thị `0.00`, có thể dùng `COALESCE` hoặc chuyển `null` ở DTO mapper. Điều cần quyết định là “không có đơn” có được hiểu là “doanh thu 0” trong ngữ cảnh báo cáo không.
+If the dashboard wants to display `0.00`, you can use `COALESCE` or convert `null` in the DTO mapper. What needs to be decided is whether "having no orders" is interpreted as "0 revenue" in the context of the report.
 
-## 13. Bẫy LEFT JOIN + WHERE: biến thành hiệu ứng INNER JOIN
+## 13. The LEFT JOIN + WHERE Trap: Turning into an INNER JOIN Effect
 
-Muốn đếm **số đơn PAID của tất cả Customer**, kể cả người chưa có đơn PAID.
+Suppose you want to count **PAID orders for all Customers**, including those with no PAID orders yet.
 
-Một truy vấn dễ viết nhưng không đúng mục tiêu:
+An easy-to-write query that misses the goal:
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1215,9 +1215,9 @@ where o.status = :paidStatus
 group by c.id, c.customerName
 ```
 
-Do `WHERE o.status = PAID` loại các joined rows có `o = NULL` hoặc order không PAID, khách hàng Chi bị loại khỏi kết quả. Câu này chỉ còn khách có ít nhất một đơn PAID.
+Because `WHERE o.status = PAID` eliminates joined rows where `o = NULL` or the order is not PAID, customer Chi is dropped from the result. This query only keeps customers with at least one PAID order.
 
-Một hướng dùng **association JOIN ... ON**:
+One approach uses **association JOIN ... ON**:
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -1226,9 +1226,9 @@ left join c.orders o on o.status = :paidStatus
 group by c.id, c.customerName
 ```
 
-Với các provider hỗ trợ JPQL `JOIN ... ON` theo phiên bản tương ứng, điều kiện lọc status nằm **trong join**, nên Customer vẫn được giữ nếu không có order PAID.
+With providers supporting JPQL `JOIN ... ON` in the corresponding version, the status filter sits **inside the join**, so Customer is preserved even without PAID orders.
 
-Kết quả:
+Result:
 
 | Customer | COUNT(PAID order) |
 |---|---:|
@@ -1236,15 +1236,15 @@ Kết quả:
 | Bình | 1 |
 | Chi | 0 |
 
-Có thể chọn thiết kế truy vấn con/correlated query khác nếu cần tương thích phiên bản cũ.
+You can choose another subquery/correlated query design if compatibility with older versions is needed.
 
-**Mẹo tư duy:** Với `LEFT JOIN`, điều kiện ở `ON` và `WHERE` không tương đương khi muốn giữ các parent không có child thỏa điều kiện.
+**Rule of thumb:** With `LEFT JOIN`, a condition in `ON` vs `WHERE` is not equivalent when you want to preserve parents that have no matching children.
 
-## 14. JOIN làm nhân bản dòng: bẫy cộng tiền nhiều lần
+## 14. JOIN Duplicating Rows: The Double-Counting Money Trap
 
-Đây là lỗi quan trọng nhất khi sử dụng aggregate với mô hình một-nhiều.
+This is the most critical bug when using aggregates with a one-to-many model.
 
-Giả sử một `SalesOrder` có nhiều `OrderLine`. Truy vấn:
+Suppose a `SalesOrder` has multiple `OrderLine` items. The query:
 
 ```jpql
 select sum(o.totalAmount)
@@ -1252,21 +1252,21 @@ from SalesOrder o
 join o.lines i
 ```
 
-**Không còn chắc trả tổng giá trị đơn đúng.** Vì mỗi order được lặp lại một lần cho mỗi line trong joined rows.
+**is no longer guaranteed to return the correct total order amount.** Because each order is repeated once per line in the joined rows.
 
-Theo dữ liệu mẫu:
+According to the sample data:
 
-| Order | totalAmount | Số lines | totalAmount góp vào SUM sau JOIN |
+| Order | totalAmount | Number of lines | totalAmount contributed to SUM after JOIN |
 |---:|---:|---:|---:|
 | 101 | 100.00 | 2 | 200.00 |
 | 102 | 200.00 | 1 | 200.00 |
 | 103 | 150.00 | 2 | 300.00 |
 | 104 | 200.00 | 3 | 600.00 |
-| **Tổng** | **650.00** | **8** | **1300.00 (sai mục tiêu)** |
+| **Total** | **650.00** | **8** | **1300.00 (wrong target)** |
 
-Câu `SUM(o.totalAmount)` sau join lines cộng **giá trị đơn theo mỗi dòng join**, không phải mỗi order một lần.
+`SUM(o.totalAmount)` after joining lines sums **the order amount per join row**, not once per order.
 
-### 14.1. Đếm đơn có JOIN cũng có thể sai
+### 14.1. Counting Orders with a JOIN Can Also Be Wrong
 
 ```jpql
 select count(o)
@@ -1274,9 +1274,9 @@ from SalesOrder o
 join o.lines i
 ```
 
-Với dữ liệu mẫu và giả định tất cả order đều có lines, kết quả logic là **8** thay vì **4**.
+With the sample data and assuming all orders have lines, the logical result is **8** instead of **4**.
 
-Nếu muốn đếm đơn **có ít nhất một line**, dùng:
+If you want to count orders **that have at least one line**, use:
 
 ```jpql
 select count(distinct o)
@@ -1284,18 +1284,18 @@ from SalesOrder o
 join o.lines i
 ```
 
-Với dữ liệu mẫu: 4.
+With the sample data: 4.
 
-Hoặc không cần JOIN nếu chỉ đếm mọi SalesOrder:
+Or omit the JOIN altogether if just counting all SalesOrders:
 
 ```jpql
 select count(o)
 from SalesOrder o
 ```
 
-### 14.2. Đừng chữa SUM sai bằng SUM(DISTINCT amount)
+### 14.2. Do Not Fix a Wrong SUM with SUM(DISTINCT amount)
 
-Một cách sửa sai phổ biến:
+A common incorrect fix:
 
 ```jpql
 select sum(distinct o.totalAmount)
@@ -1303,24 +1303,24 @@ from SalesOrder o
 join o.lines i
 ```
 
-Đây không khử trùng theo **ID đơn**, mà khử trùng theo **giá trị tiền**. Nếu hai đơn khác nhau cùng amount 200, chỉ một mức 200 được cộng. Kết quả có thể bằng **450.00**, vẫn sai so với 650.00.
+This does not deduplicate by **order ID**, but by **monetary value**. If two different orders both have amount 200, only one 200 is added. The result can be **450.00**, still wrong compared to 650.00.
 
-Quy tắc:
+Rules:
 
-- `COUNT(DISTINCT o)` có thể đếm các entity Order khác nhau.
-- `SUM(DISTINCT o.totalAmount)` cộng **các mức tiền** khác nhau.
-- Không có phép suy diễn đơn giản rằng SUM DISTINCT amount = SUM theo entity identity.
+- `COUNT(DISTINCT o)` can count distinct Order entities.
+- `SUM(DISTINCT o.totalAmount)` sums **distinct monetary amounts**.
+- There is no simple equivalence that SUM DISTINCT amount = SUM by entity identity.
 
-### 14.3. Cách đúng: tổng hợp ở đúng mức hạt dữ liệu
+### 14.3. The Right Way: Aggregate at the Correct Data Grain
 
-Nếu mục tiêu là tổng `SalesOrder.totalAmount` và không cần điều kiện trên lines, **không JOIN lines**:
+If the goal is the sum of `SalesOrder.totalAmount` and no condition on lines is needed, **do not JOIN lines**:
 
 ```jpql
 select sum(o.totalAmount)
 from SalesOrder o
 ```
 
-Nếu mục tiêu là tổng tiền của các đơn **có SKU X**, có thể dùng `EXISTS` thay vì JOIN làm tăng row:
+If the goal is the total amount of orders **containing SKU X**, you can use `EXISTS` instead of a row-multiplying JOIN:
 
 ```jpql
 select sum(o.totalAmount)
@@ -1333,37 +1333,37 @@ where exists (
 )
 ```
 
-Subquery chỉ xác định **order có tồn tại line phù hợp**, không nhân bản mỗi order theo số line. Một order có ba dòng cùng SKU vẫn chỉ đóng góp totalAmount **một lần**.
+The subquery only checks **whether the order has a matching line**, without duplicating each order by its number of lines. An order with three lines of the same SKU still contributes totalAmount **once**.
 
-### 14.4. Nếu cần tổng tiền ở mức OrderLine
+### 14.4. If You Need Totals at the OrderLine Level
 
-Nếu mỗi OrderLine có `lineTotal` đã được ánh xạ/lưu hợp lệ, tổng theo dòng có thể là:
+If each OrderLine has a validly mapped/stored `lineTotal`, the line-level sum can be:
 
 ```jpql
 select sum(i.lineTotal)
 from OrderLine i
 ```
 
-Nhưng mô hình đang dùng `quantity` và `unitPrice`, chưa có `lineTotal`. Để tính tích quantity × unitPrice trên mỗi dòng, cần quyết định cách biểu diễn portable theo JPA/provider, hoặc dùng native SQL phù hợp:
+However, the current model uses `quantity` and `unitPrice` without `lineTotal`. To compute quantity × unitPrice per line, decide on a portable representation per JPA/provider, or use appropriate native SQL:
 
 ```sql
 SELECT SUM(quantity * unit_price)
 FROM sales_order_line;
 ```
 
-Không trộn cú pháp SQL này vào JPQL `createQuery` rồi mặc định mọi provider chấp nhận cùng quy tắc.
+Do not mix this SQL syntax into JPQL `createQuery` and assume every provider accepts the same rules.
 
-## 15. Hai quan hệ collection JOIN: nguy cơ tích Descartes
+## 15. Joining Two Collection Relationships: Cartesian Product Risk
 
-Một entity có nhiều collection, ví dụ:
+An entity has multiple collections, for example:
 
 ```text
 Customer
-  orders        -> 3 đơn
-  addresses     -> 2 địa chỉ
+  orders        -> 3 orders
+  addresses     -> 2 addresses
 ```
 
-Một query:
+A query:
 
 ```jpql
 select count(o)
@@ -1373,26 +1373,26 @@ join c.addresses a
 where c.id = :customerId
 ```
 
-có thể tạo **3 × 2 = 6 joined rows** cho customer đó. `COUNT(o)` có thể thành 6 dù chỉ có 3 orders.
+can produce **3 × 2 = 6 joined rows** for that customer. `COUNT(o)` can become 6 even though there are only 3 orders.
 
-Ngay cả khi hai collection có dữ liệu hợp lệ độc lập, join chúng ở cùng mức có thể nhân bản các tổ hợp. `COUNT(DISTINCT o)` có thể giúp mục tiêu đếm order, nhưng **SUM(amount)** vẫn cần tránh nhân bản theo quan hệ khác.
+Even when both collections hold independent valid data, joining them at the same level multiplies combinations. `COUNT(DISTINCT o)` can help when counting orders, but **SUM(amount)** still needs to avoid multiplication from another relationship.
 
-Hướng xử lý:
+How to handle it:
 
-1. Xác định **grain** của chỉ số: một order, một order line, một customer hay một payment?
-2. Bắt đầu aggregate từ đúng entity grain.
-3. Dùng `EXISTS` nếu chỉ cần kiểm tra một quan hệ thỏa điều kiện.
-4. Tách những aggregate có grain khác nhau thành query riêng khi cần.
-5. Nếu cần analytic nhiều nguồn lớn, cân nhắc SQL native với CTE/subquery được DB hỗ trợ, materialized view hoặc read model được thiết kế riêng.
-6. So sánh kết quả với fixture có nhiều collection elements để không bỏ sót lỗi nhân số.
+1. Identify the **grain** of the metric: one order, one order line, one customer, or one payment?
+2. Start aggregating from the entity at the right grain.
+3. Use `EXISTS` if you only need to check whether a relationship satisfies a condition.
+4. Split aggregates with different grains into separate queries when needed.
+5. For large multi-source analytics, consider native SQL with DB-supported CTEs/subqueries, materialized views, or a dedicated read model.
+6. Verify results against fixtures with multiple collection elements so multiplication bugs are not missed.
 
-**Grain** là khái niệm quan trọng nhất để aggregate đúng: một row logic trong tập nguồn đại diện **cho điều gì**?
+**Grain** is the most important concept for accurate aggregation: what does one logical row in the source set represent?
 
-## 16. Correlated subquery: dùng aggregate để lọc entity
+## 16. Correlated Subquery: Using Aggregates to Filter Entities
 
-Aggregate không nhất thiết chỉ xuất hiện ở SELECT. Có thể dùng nó trong truy vấn con để lọc entity ở query ngoài.
+Aggregates do not only appear in SELECT. They can be used inside a subquery to filter entities in the outer query.
 
-### 16.1. Khách hàng có ít nhất hai đơn
+### 16.1. Customers with at Least Two Orders
 
 ```jpql
 select c
@@ -1404,7 +1404,7 @@ where (
 ) >= :minimumOrders
 ```
 
-Đây là **correlated subquery** vì `o.customer = c` tham chiếu biến `c` từ query ngoài.
+This is a **correlated subquery** because `o.customer = c` references variable `c` from the outer query.
 
 Java:
 
@@ -1424,9 +1424,9 @@ List<Customer> customers = em.createQuery(
 .getResultList();
 ```
 
-Với dữ liệu mẫu, khách hàng An thỏa.
+With the sample data, customer An qualifies.
 
-### 16.2. Đơn có giá trị bằng MAX của khách đó
+### 16.2. Orders Equal to That Customer's MAX
 
 ```jpql
 select o
@@ -1438,11 +1438,11 @@ where o.totalAmount = (
 )
 ```
 
-Truy vấn trả **những đơn có giá trị lớn nhất của từng Customer** trong nhóm các Customer đã có order.
+The query returns **the orders with the highest value for each Customer** among Customers who have orders.
 
-Với An, max là 200.00; với Bình, max cũng là 200.00. Nếu một Customer có nhiều đơn bằng cùng max, câu này có thể trả nhiều đơn cho Customer đó.
+For An, the max is 200.00; for Bình, the max is also 200.00. If a Customer has multiple orders tied at the same max, this query can return multiple orders for that Customer.
 
-### 16.3. Khách không có đơn
+### 16.3. Customers Without Orders
 
 ```jpql
 select c
@@ -1454,7 +1454,7 @@ where (
 ) = 0
 ```
 
-Có thể thay bằng cách trực quan hơn:
+This can be replaced with a more intuitive form:
 
 ```jpql
 select c
@@ -1462,23 +1462,23 @@ from Customer c
 where c.orders is empty
 ```
 
-Hai cách tương tự về ý định trong mô hình này, nhưng SQL và query plan có thể khác. Không nhất thiết phải dùng COUNT khi `NOT EXISTS` hoặc `IS EMPTY` diễn đạt rõ hơn.
+Both have similar intent in this model, though SQL and query plans may differ. You do not necessarily need COUNT when `NOT EXISTS` or `IS EMPTY` expresses the intent more clearly.
 
-### 16.4. Một cảnh báo về tính năng JPQL portable
+### 16.4. A Note on Portable JPQL Features
 
-Subquery trong `WHERE` và `HAVING` là cách phổ biến trong JPQL chuẩn. Khả năng dùng subquery ở **FROM** hoặc các biểu thức analytic phức tạp phụ thuộc phiên bản đặc tả/provider; không sao chép mọi mẫu SQL CTE/derived table vào JPQL mà không kiểm tra khả năng hỗ trợ.
+Subqueries in `WHERE` and `HAVING` are common in standard JPQL. Support for subqueries in **FROM** or complex analytic expressions depends on the specification/provider version; do not copy arbitrary SQL CTE/derived-table patterns into JPQL without checking support.
 
-## 17. DTO projection: một truy vấn trả nhiều aggregate có kiểu rõ ràng
+## 17. DTO Projection: One Query Returning Multiple Strongly Typed Aggregates
 
-Giả sử dashboard cần:
+Suppose a dashboard needs:
 
-- Customer ID và tên.
-- Tổng số đơn.
-- Tổng giá trị đơn.
-- Giá trị đơn trung bình.
-- Đơn nhỏ nhất và lớn nhất.
+- Customer ID and name.
+- Total number of orders.
+- Total order amount.
+- Average order value.
+- Smallest and largest order.
 
-Định nghĩa DTO record:
+Define a DTO record:
 
 ```java
 package com.example.shop.readmodel;
@@ -1537,7 +1537,7 @@ List<CustomerOrderStats> stats = em.createQuery(
 ).getResultList();
 ```
 
-Với dữ liệu mẫu, kết quả logic:
+With the sample data, logical result:
 
 | Customer | count | sum | avg | min | max |
 |---|---:|---:|---:|---:|---:|
@@ -1545,15 +1545,15 @@ Với dữ liệu mẫu, kết quả logic:
 | Bình | 1 | 200.00 | 200.0 | 200.00 | 200.00 |
 | Chi | 0 | NULL | NULL | NULL | NULL |
 
-**Lưu ý:** Các fields `BigDecimal` và `Double` trong record là kiểu reference có thể nhận null. Nếu DTO khai báo primitive `double` cho `averageAmount`, nhóm Chi có thể làm constructor instantiation thất bại vì null không tự chuyển thành primitive an toàn.
+**Note:** The `BigDecimal` and `Double` fields in the record are reference types that can accept null. If the DTO declares primitive `double` for `averageAmount`, Chi's group can cause constructor instantiation to fail because null cannot safely unbox to a primitive.
 
-### 17.1. Không tự đưa entity vào DTO nếu không cần
+### 17.1. Do Not Put Entities Inside DTOs Unnecessarily
 
-`CustomerOrderStats` là **DTO**, không phải managed entity. Thay đổi giá trị DTO không làm database UPDATE. Với API read-only, DTO thường tốt hơn việc tải Customer và toàn bộ orders rồi tính trong Java.
+`CustomerOrderStats` is a **DTO**, not a managed entity. Changing DTO values does not trigger database UPDATEs. For read-only APIs, DTOs are generally better than loading Customer and all orders and computing in Java.
 
-### 17.2. Có nên dùng COALESCE ngay trong constructor?
+### 17.2. Should You Use COALESCE Directly in the Constructor?
 
-Có thể thiết kế một biến thể:
+You can design a variant:
 
 ```jpql
 select new com.example.shop.readmodel.CustomerOrderStats(
@@ -1570,13 +1570,13 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-Bind `zero` là `BigDecimal.ZERO`; lúc đó sum của Chi được hiển thị 0. Tuy nhiên average/min/max của Chi vẫn null theo ngữ nghĩa.
+Bind `zero` to `BigDecimal.ZERO`; then Chi's sum is displayed as 0. However, Chi's average/min/max remain null semantically.
 
-Khi hợp đồng API muốn quy đổi NULL thành 0, cân nhắc thực hiện rõ trong DTO/service để tách **dữ liệu thống kê** khỏi **cách biểu diễn UI**.
+When an API contract expects NULL to be converted to 0, consider doing it explicitly in the DTO/service to separate **statistical data** from **UI presentation**.
 
-## 18. Tuple và Object[]: các cách nhận nhiều aggregate
+## 18. Tuple and Object[]: Ways to Receive Multiple Aggregates
 
-Nếu không muốn tạo DTO ngay, có thể dùng `Object[]`:
+If you do not want to create a DTO immediately, you can use `Object[]`:
 
 ```java
 Object[] row = em.createQuery(
@@ -1592,9 +1592,9 @@ BigDecimal sum = (BigDecimal) row[1];
 Double average = (Double) row[2];
 ```
 
-Nhược điểm là thứ tự cột dễ thay đổi và cast bị sai khi chỉnh query.
+The downside is that column positions easily shift and casts break when editing the query.
 
-Với `Tuple`:
+With `Tuple`:
 
 ```java
 import jakarta.persistence.Tuple;
@@ -1614,9 +1614,9 @@ BigDecimal sum = row.get("totalAmount", BigDecimal.class);
 Double avg = row.get("averageAmount", Double.class);
 ```
 
-`Tuple` giúp truy cập kết quả theo alias và kiểu, nhưng DTO có contract ổn định thường dễ bảo trì hơn khi dữ liệu đi qua nhiều tầng application.
+`Tuple` lets you access results by alias and type, though a DTO with a stable contract is usually easier to maintain when data passes through multiple application layers.
 
-### 18.1. TypedQuery với chỉ một aggregate
+### 18.1. TypedQuery with a Single Aggregate
 
 ```java
 TypedQuery<Long> query = em.createQuery(
@@ -1625,11 +1625,11 @@ TypedQuery<Long> query = em.createQuery(
 );
 ```
 
-Kết quả không thể khai báo `TypedQuery<SalesOrder>` vì `select count(o)` trả `Long`, không trả entity. Đây là lỗi thường gặp khi copy từ query `select o` sang aggregate nhưng không đổi kiểu kết quả.
+The result cannot be declared as `TypedQuery<SalesOrder>` because `select count(o)` returns `Long`, not an entity. This is a common mistake when copying from a `select o` query to an aggregate without changing the result type.
 
-## 19. Phân trang kết quả tổng hợp
+## 19. Paginating Aggregated Results
 
-Một dashboard có hàng chục nghìn khách hàng cần hiển thị top 20 khách theo tổng tiền đơn đã thanh toán.
+A dashboard with tens of thousands of customers needs to display the top 20 customers by total paid order amount.
 
 ```jpql
 select c.id, c.customerName, sum(o.totalAmount)
@@ -1660,29 +1660,29 @@ List<Object[]> topCustomers = em.createQuery(
 .getResultList();
 ```
 
-**`setFirstResult`/`setMaxResults` áp dụng cho số result rows ở cấp query**, ở đây là **các nhóm Customer**, không phải trực tiếp số row SalesOrder.
+**`setFirstResult`/`setMaxResults` apply to the query-level result rows**, which here are **Customer groups**, not directly the SalesOrder rows.
 
-### 19.1. Sắp xếp ổn định
+### 19.1. Stable Sorting
 
-Nếu hai Customer có tổng tiền bằng nhau, chỉ `order by sum(o.totalAmount) desc` không bảo đảm thứ tự giữa hai nhóm đó. Thêm `c.id asc` để tạo tie-breaker ổn định hơn.
+If two Customers have the same total amount, `order by sum(o.totalAmount) desc` alone does not guarantee the order between those two groups. Add `c.id asc` to provide a more stable tie-breaker.
 
-### 19.2. Pagination không đồng nghĩa một truy vấn rẻ
+### 19.2. Pagination Does Not Mean a Cheap Query
 
-Ngay cả khi chỉ lấy 20 nhóm, database có thể phải đọc và tổng hợp một lượng lớn SalesOrder trước khi sắp xếp/top-N. `LIMIT`/`OFFSET` do provider sinh không làm `GROUP BY` trở nên miễn phí.
+Even when retrieving only 20 groups, the database may still have to read and aggregate a large number of SalesOrder rows before sorting/top-N. Provider-generated `LIMIT`/`OFFSET` does not make `GROUP BY` free.
 
-Nên xem index, phân vùng dữ liệu, pre-aggregation hoặc materialized view khi báo cáo có lượng dữ liệu lớn và tần suất đọc cao.
+Consider indexes, data partitioning, pre-aggregation, or materialized views when reports handle large data volumes with high read frequency.
 
-### 19.3. COUNT tổng số nhóm để phân trang
+### 19.3. COUNT Total Groups for Pagination
 
-Để hiển thị “tổng 500 khách hàng thỏa báo cáo”, không dùng trực tiếp:
+To display "total 500 customers matching report", do not directly use:
 
 ```jpql
 select count(o) from SalesOrder o
 ```
 
-vì đó là tổng **đơn**, không phải tổng **khách**.
+because that is the total **orders**, not the total **customers**.
 
-Trong nhiều trường hợp có thể dùng:
+In many cases you can use:
 
 ```jpql
 select count(distinct o.customer.id)
@@ -1690,15 +1690,15 @@ from SalesOrder o
 where o.status = :paidStatus
 ```
 
-để đếm số Customer có ít nhất một đơn PAID. Tuy nhiên, nếu danh sách nhóm có điều kiện `HAVING sum(...) >= :minRevenue`, việc đếm số nhóm thỏa HAVING không phải lúc nào cũng diễn đạt gọn bằng COUNT DISTINCT thông thường; có thể cần query khác/native SQL, hoặc đọc aggregate group keys theo phương án phù hợp.
+to count Customers with at least one PAID order. However, if the group list has a `HAVING sum(...) >= :minRevenue` condition, counting groups matching HAVING cannot always be expressed cleanly with a plain COUNT DISTINCT; you may need another query/native SQL, or fetch aggregated group keys as appropriate.
 
-Đừng nhầm “số dòng gốc” với “số nhóm hiển thị”.
+Do not confuse "number of source rows" with "number of displayed groups".
 
-## 20. Hiệu năng aggregate: chỉ số, lọc và truy vấn thực tế
+## 20. Aggregate Performance: Indexes, Filtering, and Real Queries
 
-Dùng aggregate làm giảm nhu cầu tải entity nhưng không loại bỏ công việc database. Một query `SUM` hoặc `COUNT DISTINCT` có thể phải quét rất nhiều row.
+Using aggregates reduces the need to load entities, but does not eliminate database work. A `SUM` or `COUNT DISTINCT` query may have to scan very many rows.
 
-### 20.1. Lọc trước khi nhóm khi đúng mục tiêu
+### 20.1. Filter Before Grouping When Appropriate
 
 ```jpql
 select o.status, count(o), sum(o.totalAmount)
@@ -1708,11 +1708,11 @@ where o.placedAt >= :start
 group by o.status
 ```
 
-Nếu báo cáo chỉ cần dữ liệu của một tháng, `WHERE` giới hạn tập nguồn trước khi GROUP BY. Khi có index/phân vùng thời gian phù hợp, database có thể giảm lượng dữ liệu phải đọc.
+If the report only needs data for one month, `WHERE` narrows the source set before GROUP BY. With appropriate time indexes/partitioning, the database can reduce the amount of data read.
 
-### 20.2. Index phù hợp truy vấn
+### 20.2. Query-Appropriate Indexes
 
-Một số index có thể cân nhắc tùy workload:
+Some indexes to consider depending on workload:
 
 ```sql
 CREATE INDEX ix_sales_order_status_placed
@@ -1725,43 +1725,43 @@ CREATE INDEX ix_order_line_order_sku
 ON sales_order_line(order_id, product_sku);
 ```
 
-Đây là **gợi ý định hướng**, không phải bộ index nên tạo nguyên xi. Index có chi phí disk, bộ nhớ và UPDATE/INSERT; thứ tự cột cần được đánh giá bằng execution plan trên DB thật.
+These are **directional hints**, not an index set to create verbatim. Indexes carry disk, memory, and UPDATE/INSERT costs; column order must be evaluated using execution plans on a real DB.
 
-### 20.3. DISTINCT có chi phí
+### 20.3. DISTINCT Has a Cost
 
-`COUNT(DISTINCT o)` và `SUM(DISTINCT field)` thường yêu cầu xử lý khử trùng bằng hash/sort hoặc chiến lược DB. Nếu có thể tránh JOIN làm nhân bản ngay từ đầu, đôi khi nhanh và rõ ý nghĩa hơn so với JOIN nhiều row rồi DISTINCT.
+`COUNT(DISTINCT o)` and `SUM(DISTINCT field)` typically require deduplication via hashing/sorting or DB strategies. If row-multiplying JOINs can be avoided from the start, it is often faster and clearer than joining many rows and then applying DISTINCT.
 
-### 20.4. COUNT có thể không phải O(1)
+### 20.4. COUNT May Not Be O(1)
 
-`COUNT(o)` không có nghĩa database luôn trả kết quả ngay mà không quét dữ liệu. Trên các hệ quản trị dùng MVCC, số row nhìn thấy phụ thuộc snapshot/transaction nên COUNT thường cần kiểm tra rows hoặc index phù hợp.
+`COUNT(o)` does not mean the database always returns immediately without scanning data. On MVCC-based DBMSs, visible row counts depend on snapshots/transactions, so COUNT typically needs to inspect rows or suitable indexes.
 
-Tính nhanh hay chậm phải dựa trên thống kê, SQL do provider sinh, index, bộ lọc và isolation.
+Whether it is fast or slow depends on statistics, provider-generated SQL, indexes, filters, and isolation.
 
-### 20.5. Đọc số liệu tổng hợp lặp lại nhiều lần
+### 20.5. Reading Aggregated Metrics Repeatedly
 
-Dashboard refresh mỗi giây trên hàng triệu orders có thể cần:
+A dashboard refreshing every second over millions of orders may require:
 
-- Bảng tổng hợp theo ngày/tháng/khách hàng.
-- Materialized view hoặc read model.
-- Incremental aggregation theo event.
-- Cache với TTL và chiến lược invalidation.
-- Background job tạo báo cáo.
+- Daily/monthly/customer summary tables.
+- Materialized views or read models.
+- Event-driven incremental aggregation.
+- Caching with TTL and an invalidation strategy.
+- Background jobs generating reports.
 
-Đổi từ JPQL sang native SQL không tự bảo đảm giải quyết hoàn toàn chi phí; cần thiết kế hệ thống đọc theo khối lượng dữ liệu và yêu cầu độ tươi.
+Switching from JPQL to native SQL does not guarantee eliminating costs; the read architecture must match data volume and freshness requirements.
 
-## 21. Tính chính xác của số liệu: currency, rounding và trạng thái nghiệp vụ
+## 21. Metric Accuracy: Currency, Rounding, and Business Status
 
-### 21.1. Không cộng trực tiếp nhiều loại tiền khác nhau
+### 21.1. Do Not Directly Sum Across Different Currencies
 
-Giả sử `SalesOrder` có `currency`, một đơn USD và một đơn VND. `SUM(totalAmount)` cho tất cả currency sẽ trả một con số toán học, nhưng nó **không mang ý nghĩa doanh thu hợp lệ**.
+Suppose `SalesOrder` has `currency`, with one USD order and one VND order. `SUM(totalAmount)` across all currencies returns a mathematical number, but it **has no valid revenue meaning**.
 
-Nên:
+Instead:
 
-- `GROUP BY o.currency` để báo tổng theo từng loại tiền.
-- Hoặc quy đổi theo tỷ giá có timestamp/version phù hợp và lưu số liệu dùng để báo cáo.
-- Định nghĩa rõ cách làm tròn, loại phí, điều chỉnh và hoàn tiền.
+- `GROUP BY o.currency` to report totals per currency.
+- Or convert using exchange rates with an appropriate timestamp/version and store the reporting figures.
+- Clearly define rounding, fees, adjustments, and refunds.
 
-Ví dụ nếu entity có persistent attribute `currency`:
+For example, if the entity has persistent attribute `currency`:
 
 ```jpql
 select o.currency, sum(o.totalAmount)
@@ -1770,62 +1770,62 @@ where o.status = :paidStatus
 group by o.currency
 ```
 
-Ví dụ giả định entity được bổ sung `currency`; không thể dùng `o.currency` với entity mẫu ban đầu nếu chưa có attribute này.
+The example assumes `currency` is added to the entity; you cannot use `o.currency` with the initial sample entity if this attribute does not exist yet.
 
-### 21.2. Đừng coi OrderStatus.PAID là revenue đã chốt
+### 21.2. Do Not Treat OrderStatus.PAID as Finalized Revenue
 
-Đơn PAID có thể vẫn được hoàn tiền hoặc hủy sau đó. Nếu hệ thống có các bảng payment/refund riêng, “doanh thu thuần” có thể phải lấy từ ledger/settlement, không chỉ SUM totalAmount theo status.
+A PAID order may still be refunded or cancelled later. If the system has separate payment/refund tables, "net revenue" may need to come from ledger/settlement records rather than just summing totalAmount by status.
 
-Aggregate function thực hiện phép tính trên model đã đưa vào. **Định nghĩa số liệu** phải được xây dựng bởi domain, không do tên hàm quyết định.
+Aggregate functions compute over the modeled input. **Metric definitions** must be established by the domain, not dictated by function names.
 
-### 21.3. BigDecimal và rounding
+### 21.3. BigDecimal and Rounding
 
-Đối với tiền, `BigDecimal` giúp tránh một số lỗi biểu diễn của `double` ở tầng Java. Tuy nhiên:
+For money, `BigDecimal` helps avoid binary representation errors of `double` in Java. However:
 
-- Cột DB phải có precision/scale phù hợp.
-- SUM có thể vượt giới hạn precision nếu dữ liệu rất lớn.
-- AVG trả `Double` theo JPQL; nếu cần average money chính xác, có thể dùng SUM/COUNT và `BigDecimal.divide`.
-- Phải chọn rounding mode được quy định nghiệp vụ, không chỉ `setScale(2)` theo thói quen.
+- DB columns must have appropriate precision/scale.
+- SUM can exceed precision limits if data is very large.
+- AVG returns `Double` in JPQL; if exact decimal average money is required, use SUM/COUNT and `BigDecimal.divide`.
+- Choose the business-prescribed rounding mode rather than `setScale(2)` out of habit.
 
-### 21.4. Thời gian và múi giờ
+### 21.4. Time and Timezones
 
-Nếu thống kê doanh thu theo “ngày”, phải xác định ngày theo timezone nào. `Instant` UTC và giờ địa phương có thể khiến một đơn gần nửa đêm thuộc hai ngày khác nhau.
+If summarizing revenue by "day", specify which timezone defines the day. UTC `Instant` and local time can place an order near midnight on two different days.
 
-Bài toán “tổng theo ngày tại Asia/Ho_Chi_Minh” cần chuyển timezone và tạo khoảng `[start, end)` đúng cách, hoặc dùng cột ngày nghiệp vụ được chuẩn hóa. Không chỉ lấy ngày từ DB bằng hàm vendor-specific mà bỏ qua timezone.
+"Daily totals in Asia/Ho_Chi_Minh" requires converting the timezone and constructing `[start, end)` intervals properly, or using a normalized business-date column. Do not just extract dates in the DB with vendor-specific functions while ignoring timezones.
 
-## 22. Concurrency: kết quả aggregate phản ánh thời điểm đọc
+## 22. Concurrency: Aggregate Results Reflect the Time of Reading
 
-Một câu `COUNT`/`SUM` trả kết quả phù hợp với trạng thái dữ liệu mà transaction/query nhìn thấy theo isolation và database.
+A `COUNT`/`SUM` query returns results consistent with the data state visible to the transaction/query according to isolation and the database.
 
-Giả sử:
+Suppose:
 
-1. Request A query `COUNT(o)` được 100.
-2. Request B tạo thêm order và commit.
-3. Request A query lại `COUNT(o)` có thể thấy 101 hoặc 100 tùy isolation/snapshot.
+1. Request A queries `COUNT(o)` and gets 100.
+2. Request B creates another order and commits.
+3. Request A queries `COUNT(o)` again and may see 101 or 100 depending on isolation/snapshot.
 
-Aggregate không tự khóa các row và ngăn dữ liệu thay đổi. Do đó:
+Aggregates do not automatically lock rows and prevent data changes. Therefore:
 
-- Không dùng `COUNT` rồi `persist` để bảo đảm “tối đa 10 đơn” nếu không có concurrency control.
-- Không dùng `SUM(stock)` ngoài transaction như bảo đảm cuối cùng cho phép trừ tồn kho.
-- Cần transaction isolation/locking/conditional update/constraint phù hợp với invariant.
-- Với báo cáo, có thể chấp nhận eventual consistency và ghi rõ thời điểm snapshot.
-- Với thống kê cần nhất quán giữa nhiều query, xem isolation và đơn vị transaction của các query đó.
+- Do not use `COUNT` followed by `persist` to enforce "at most 10 orders" without concurrency control.
+- Do not use `SUM(stock)` outside a transaction as a final guarantee for deducting inventory.
+- Use transaction isolation/locking/conditional updates/constraints suited to invariants.
+- For reports, eventual consistency may be acceptable while clearly noting the snapshot time.
+- For statistics requiring consistency across multiple queries, review the isolation and transaction boundary of those queries.
 
-**Ví dụ race condition:**
+**Race condition example:**
 
 ```text
 Transaction A                 Transaction B
 --------------------------    --------------------------
 COUNT(order of customer)=9    COUNT(order of customer)=9
-Tạo order thứ 10              Tạo order thứ 10
+Create 10th order             Create 10th order
 COMMIT                        COMMIT
 ```
 
-Cả hai đều vượt qua kiểm tra trước đó. Nếu nghiệp vụ chỉ cho tối đa 10 đơn thì cần cơ chế bảo vệ khác; `COUNT` đơn lẻ không đủ.
+Both pass the earlier check. If the business allows at most 10 orders, another safeguard is required; a standalone `COUNT` is not enough.
 
-## 23. Query aggregate và persistence context: một lưu ý về flush
+## 23. Aggregate Queries and the Persistence Context: A Note on Flushing
 
-Một entity managed bị sửa trong transaction:
+A managed entity modified within a transaction:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, orderId);
@@ -1837,21 +1837,21 @@ BigDecimal sum = em.createQuery(
 ).getSingleResult();
 ```
 
-Ví dụ giả định `SalesOrder` có domain method `changeTotalAmount` hợp lệ. Với flush mode `AUTO`, provider phải bảo đảm kết quả query phù hợp với quy tắc nhìn thấy thay đổi pending; provider có thể flush trước aggregate query hoặc dùng một cách khác.
+The example assumes `SalesOrder` has a valid domain method `changeTotalAmount`. With `AUTO` flush mode, the provider must ensure query results conform to rules for seeing pending changes; the provider may flush before the aggregate query or use another mechanism.
 
-Với `FlushModeType.COMMIT`, tác động của các thay đổi chưa flush lên query trước commit không được quy định hoàn toàn portable.
+With `FlushModeType.COMMIT`, the effect of unflushed changes on queries before commit is not completely portable.
 
-### 23.1. Không dựa vào aggregate như nguồn độc lập khỏi managed changes
+### 23.1. Do Not Rely on Aggregates as Independent of Managed Changes
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Trong transaction ghi, một aggregate query có thể làm provider tự flush các cập nhật khác trong persistence context và từ đó phát sinh constraint violation **ở câu query**, không phải tại `commit()`.
+In a write transaction, an aggregate query may trigger the provider to flush other updates in the persistence context and thus raise a constraint violation **at the query**, rather than at `commit()`.
 
-Đừng kết luận rằng query `SUM` chắc chắn “chỉ đọc” và không bao giờ gây SQL UPDATE nếu context đang có dirty entities cần đồng bộ theo flush mode.
+Do not assume a `SUM` query is strictly "read-only" and never causes SQL UPDATEs if the context holds dirty entities needing synchronization under the flush mode.
 
-### 23.2. Aggregate không trả managed entity
+### 23.2. Aggregates Do Not Return Managed Entities
 
 ```java
 Long count = em.createQuery(
@@ -1860,19 +1860,19 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-`Long` là scalar; nó không được JPA dirty-check. Khác query `select o` trả `SalesOrder` managed instances.
+`Long` is a scalar; it is not dirty-checked by JPA. Unlike `select o`, which returns managed `SalesOrder` instances.
 
-### 23.3. Bulk UPDATE có thể làm số liệu và managed state lệch nhau
+### 23.3. Bulk UPDATE Can Cause Aggregates and Managed State to Diverge
 
-Nếu chạy bulk JPQL update, các entity đã loaded trong persistence context có thể giữ state cũ. Một aggregate query mới có thể đọc database state sau bulk, trong khi một Java entity đã managed còn field cũ. Cần xem `flush`/`clear`/`refresh` và transaction boundary đúng mục đích.
+If a bulk JPQL update runs, entities already loaded in the persistence context may retain stale state. A new aggregate query may read post-bulk database state while a managed Java entity still holds old fields. Manage `flush`/`clear`/`refresh` and transaction boundaries purposefully.
 
-Không tự suy ra chỉ vì cùng EntityManager thì mọi thứ đã đồng bộ tuyệt đối sau bulk DML.
+Do not assume everything in the same EntityManager stays automatically synchronized after bulk DML.
 
-## 24. Multi-tenancy và authorization khi tổng hợp
+## 24. Multi-Tenancy and Authorization When Aggregating
 
-Một thống kê “tổng doanh thu của shop” không chỉ là câu `SUM`. Trong ứng dụng nhiều tenant, phải giới hạn đúng tenant/merchant theo security context.
+A "total shop revenue" statistic is not just a `SUM` query. In multi-tenant applications, you must restrict to the proper tenant/merchant according to the security context.
 
-Giả sử `SalesOrder` có persistent attribute `tenantId`:
+Suppose `SalesOrder` has persistent attribute `tenantId`:
 
 ```jpql
 select sum(o.totalAmount)
@@ -1881,13 +1881,13 @@ where o.tenantId = :authorizedTenantId
   and o.status = :paidStatus
 ```
 
-Không bind `authorizedTenantId` từ một tham số request chưa được xác thực hoặc để thiếu filter khi query aggregate. Kết quả tổng hợp vẫn có thể làm **lộ thông tin nhạy cảm giữa tenant**, dù không trả ra danh sách entity cụ thể.
+Do not bind `authorizedTenantId` from an unverified request parameter or omit the filter in aggregate queries. Aggregated results can still **leak sensitive information across tenants**, even without returning a list of individual entities.
 
-Với hệ thống dùng provider-level filters, row-level security hoặc multi-tenant schema, cần xác định chính xác cơ chế nào được áp dụng với **mọi query**, kể cả native SQL, bulk DML và aggregate.
+For systems using provider-level filters, row-level security, or multi-tenant schemas, verify exactly which mechanism applies to **every query**, including native SQL, bulk DML, and aggregates.
 
-Đừng coi “chỉ trả một con số” là không có rủi ro truy cập dữ liệu.
+Do not treat "returning just one number" as having no data access risk.
 
-## 25. JPQL aggregate so với native SQL
+## 25. JPQL Aggregates vs Native SQL
 
 JPQL:
 
@@ -1898,7 +1898,7 @@ left join c.orders o
 group by c.id
 ```
 
-SQL tương đương khái niệm:
+Conceptually equivalent SQL:
 
 ```sql
 SELECT
@@ -1911,39 +1911,39 @@ LEFT JOIN sales_order o
 GROUP BY c.id;
 ```
 
-JPQL dùng **entity names, Java attributes và associations**; provider sinh SQL theo mapping/dialect. Không trộn table `sales_order` vào `FROM` của `EntityManager.createQuery`.
+JPQL uses **entity names, Java attributes, and associations**; the provider generates SQL per mapping/dialect. Do not mix table `sales_order` into the `FROM` of `EntityManager.createQuery`.
 
-### 25.1. Khi nào native SQL có lợi?
+### 25.1. When Is Native SQL Beneficial?
 
-- Báo cáo sử dụng window functions nâng cao.
-- Derived tables/CTE hoặc recursive SQL cần cú pháp đặc thù.
-- GROUPING SETS, ROLLUP, CUBE theo hệ quản trị.
-- SUM trên biểu thức phức tạp hoặc các phép chuyển đổi database-specific.
-- Pre-aggregation qua materialized view.
-- Cần query plan/hint/index đặc thù.
-- Phân tích đa bảng không được ánh xạ hoặc khó diễn đạt portable trong JPQL version đang dùng.
+- Reports using advanced window functions.
+- Derived tables/CTEs or recursive SQL requiring dialect-specific syntax.
+- `GROUPING SETS`, `ROLLUP`, `CUBE` specific to the DBMS.
+- SUM over complex expressions or database-specific conversions.
+- Pre-aggregation via materialized views.
+- Requiring specific query plans/hints/indexes.
+- Unmapped multi-table analytics or logic hard to express portably in your JPQL version.
 
-Khi đó có thể dùng `createNativeQuery` hoặc JDBC/read-only reporting layer, nhưng phải chấp nhận phụ thuộc tên bảng/cột và kiểu trả về driver.
+In those cases, `createNativeQuery` or a JDBC/read-only reporting layer can be used, accepting dependency on table/column names and driver return types.
 
-### 25.2. Không giả định native SQL trả đúng kiểu JPQL
+### 25.2. Do Not Assume Native SQL Returns Exact JPQL Types
 
-Trong native query, `COUNT(*)` có thể được driver/provider trả dưới một kiểu `Number` khác tùy database. Không copy nguyên kiểu `TypedQuery<Long>` của JPQL sang mọi native query mà không kiểm tra mapping kết quả.
+In native queries, `COUNT(*)` may be returned by the driver/provider as a different `Number` type depending on the database. Do not copy JPQL's `TypedQuery<Long>` blindly to every native query without checking result mapping.
 
-Với JPQL chuẩn, dùng bảng kiểu aggregate ở phần 7. Với native SQL, dựa trên mapping/dialect/`SqlResultSetMapping`/kiểu JDBC thực tế.
+With standard JPQL, follow the aggregate type table in section 7. With native SQL, rely on actual mappings/dialects/`SqlResultSetMapping`/JDBC types.
 
-## 26. Kiểm thử kết quả aggregate trên dữ liệu mẫu
+## 26. Testing Aggregate Results on Sample Data
 
-Một integration test có giá trị nên tạo dữ liệu có:
+A valuable integration test should set up data with:
 
-- Ít nhất một nhóm có nhiều records.
-- Ít nhất một nhóm không có child records.
-- Ít nhất một trường nullable có cả NULL, 0 và giá trị khác 0.
-- Ít nhất hai entity có giá trị amount bằng nhau.
-- Ít nhất một association một-nhiều có nhiều children.
-- Nhiều trạng thái đơn hàng.
-- Những mốc thời gian sát ranh giới kỳ báo cáo.
+- At least one group with multiple records.
+- At least one group without child records.
+- At least one nullable field having NULL, 0, and non-zero values.
+- At least two entities with identical amount values.
+- At least one one-to-many association with multiple children.
+- Multiple order statuses.
+- Timestamps right near reporting period boundaries.
 
-### 26.1. Test COUNT
+### 26.1. Testing COUNT
 
 ```java
 Long count = em.createQuery(
@@ -1954,9 +1954,9 @@ Long count = em.createQuery(
 assertEquals(4L, count);
 ```
 
-Kỳ vọng 4 trên fixture chỉ có bốn orders. Nếu test tạo dữ liệu trong cùng transaction, cần hiểu flush mode và bảo đảm setup được đồng bộ phù hợp trước query.
+Expect 4 on a fixture with four orders. If the test creates data in the same transaction, understand the flush mode and ensure setup is synchronized appropriately before querying.
 
-### 26.2. Test COUNT(field nullable)
+### 26.2. Testing COUNT(nullable field)
 
 ```java
 Long withDiscountValue = em.createQuery(
@@ -1970,9 +1970,9 @@ Long withDiscountValue = em.createQuery(
 assertEquals(3L, withDiscountValue);
 ```
 
-Với fixture có NULL, 0, 10, 20, kỳ vọng 3.
+With fixture values NULL, 0, 10, 20, expect 3.
 
-### 26.3. Test SUM và AVG
+### 26.3. Testing SUM and AVG
 
 ```java
 BigDecimal total = em.createQuery(
@@ -1989,11 +1989,11 @@ assertEquals(0, total.compareTo(new BigDecimal("650.00")));
 assertEquals(162.5, average, 0.000001);
 ```
 
-Với BigDecimal, `compareTo` thường phù hợp khi test **giá trị số** bất kể scale; `equals` còn so sánh scale (ví dụ `650.0` và `650.00` không equals).
+With BigDecimal, `compareTo` is generally appropriate when testing **numeric value** regardless of scale; `equals` also compares scale (for example `650.0` and `650.00` are not equal).
 
-Với Double, dùng tolerance thích hợp thay vì so sánh floating point không có sai số.
+With Double, use an appropriate tolerance rather than exact floating-point equality.
 
-### 26.4. Test MIN/MAX và giá trị NULL
+### 26.4. Testing MIN/MAX and NULL Values
 
 ```java
 BigDecimal min = em.createQuery(
@@ -2007,16 +2007,16 @@ BigDecimal max = em.createQuery(
 ).getSingleResult();
 ```
 
-Kỳ vọng min = 100.00; max = 200.00.
+Expect min = 100.00; max = 200.00.
 
-Thêm test với `where o.status = :cancelled` không có row, xác nhận:
+Add a test with `where o.status = :cancelled` having no rows, verifying:
 
 ```text
 COUNT = 0
 SUM / AVG / MIN / MAX = null
 ```
 
-### 26.5. Test LEFT JOIN và khách hàng không có order
+### 26.5. Testing LEFT JOIN and Customers Without Orders
 
 ```jpql
 select c.id, count(o), sum(o.totalAmount)
@@ -2025,11 +2025,11 @@ left join c.orders o
 group by c.id
 ```
 
-Với Chi, assert count = 0 và sum = null. Đừng chỉ test An/Bình vì lỗi bỏ mất group rỗng có thể không lộ.
+For Chi, assert count = 0 and sum = null. Do not test only An/Bình, or bugs that drop empty groups may stay hidden.
 
-### 26.6. Test JOIN nhân bản
+### 26.6. Testing JOIN Duplication
 
-Chạy:
+Run:
 
 ```jpql
 select count(o)
@@ -2037,7 +2037,7 @@ from SalesOrder o
 join o.lines i
 ```
 
-Với tám OrderLine, truy vấn có thể trả 8. So sánh với:
+With eight OrderLines, the query may return 8. Compare with:
 
 ```jpql
 select count(distinct o)
@@ -2045,125 +2045,125 @@ from SalesOrder o
 join o.lines i
 ```
 
-kỳ vọng 4. Bài test này rất hữu ích để nhắc rằng `COUNT` là đếm **kết quả sau JOIN**, không tự hiểu “đếm order entity duy nhất”.
+expecting 4. This test helps reinforce that `COUNT` counts **post-JOIN results**, not automatically "distinct order entities".
 
-### 26.7. Test với database thật hay H2?
+### 26.7. Testing with a Real Database or H2?
 
-H2 và các database in-memory hữu ích cho test nhanh, nhưng kiểu số, precision, collation, timezone và execution plan có thể khác PostgreSQL/MySQL/Oracle. Với logic doanh thu quan trọng, nên có một lớp integration tests chạy cùng hệ quản trị/dialect như production (ví dụ qua Testcontainers) để kiểm tra mapping và SQL thực tế.
+H2 and in-memory databases are useful for fast tests, but numeric types, precision, collation, timezones, and execution plans can differ from PostgreSQL/MySQL/Oracle. For critical revenue logic, maintain a layer of integration tests running on the same DBMS/dialect as production (for example via Testcontainers) to verify mappings and actual SQL.
 
-## 27. Các lỗi tư duy phổ biến
+## 27. Common Misconceptions
 
-### 27.1. “COUNT trả Integer vì bảng ít dữ liệu”
+### 27.1. "COUNT returns Integer because the table has little data"
 
-**Sai.** JPQL `COUNT` trả `Long`. Không thiết kế result type dựa trên ước lượng số row.
+**False.** JPQL `COUNT` returns `Long`. Do not design result types based on estimated row counts.
 
-### 27.2. “SUM luôn trả Double”
+### 27.2. "SUM always returns Double"
 
-**Sai.** Với `BigDecimal`, SUM trả `BigDecimal`; với kiểu integral thông thường là `Long`. Xem bảng mapping kiểu.
+**False.** With `BigDecimal`, SUM returns `BigDecimal`; with standard integral types it returns `Long`. See the type mapping table.
 
-### 27.3. “AVG(BigDecimal) trả BigDecimal”
+### 27.3. "AVG(BigDecimal) returns BigDecimal"
 
-**Sai theo kiểu JPQL chuẩn.** `AVG` trả `Double`. Nếu tiền trung bình cần chính xác theo decimal, tính SUM/COUNT và chia BigDecimal theo quy tắc rounding.
+**False under standard JPQL.** `AVG` returns `Double`. If average money needs decimal precision, compute SUM/COUNT and divide with BigDecimal using rounding rules.
 
-### 27.4. “COUNT(nullableField) bằng COUNT(entity)”
+### 27.4. "COUNT(nullableField) equals COUNT(entity)"
 
-**Sai.** COUNT(field) bỏ qua NULL; COUNT(entity) đếm sự xuất hiện của entity.
+**False.** COUNT(field) ignores NULL; COUNT(entity) counts entity occurrences.
 
-### 27.5. “0 và NULL giống nhau trong aggregate”
+### 27.5. "0 and NULL are the same in aggregates"
 
-**Sai.** Giá trị 0 vẫn được COUNT/AVG/SUM xử lý; NULL được bỏ qua bởi các aggregate thông thường.
+**False.** Value 0 is processed by COUNT/AVG/SUM; NULL is ignored by standard aggregates.
 
-### 27.6. “SUM không có row trả 0”
+### 27.6. "SUM with no rows returns 0"
 
-**Sai.** Global SUM trên tập rỗng trả `null`; COUNT trả 0.
+**False.** Global SUM on an empty set returns `null`; COUNT returns 0.
 
-### 27.7. “GROUP BY không có nhóm vẫn tạo hàng 0”
+### 27.7. "GROUP BY with no groups still creates a 0 row"
 
-**Sai.** Query GROUP BY chỉ trả các nhóm thực sự tồn tại; không có nhóm thì getResultList rỗng.
+**False.** A GROUP BY query only returns groups that actually exist; if there are no groups, getResultList is empty.
 
-### 27.8. “GROUP BY status có thể SELECT orderNumber tùy ý”
+### 27.8. "GROUP BY status can arbitrarily SELECT orderNumber"
 
-**Không portable/sai ngữ nghĩa.** Non-aggregate expressions cần tương thích với GROUP BY; muốn một order cụ thể thì dùng query/subquery khác.
+**Not portable / semantically invalid.** Non-aggregate expressions must be compatible with GROUP BY; to pick a specific order, use another query/subquery.
 
-### 27.9. “WHERE count(o) > 2 là đúng”
+### 27.9. "WHERE count(o) > 2 is valid"
 
-**Sai.** Dùng `HAVING count(o) > 2` sau GROUP BY hoặc aggregate subquery ở WHERE.
+**False.** Use `HAVING count(o) > 2` after GROUP BY or an aggregate subquery in WHERE.
 
-### 27.10. “LEFT JOIN luôn giữ parent nếu WHERE lọc child”
+### 27.10. "LEFT JOIN always preserves the parent if WHERE filters the child"
 
-**Sai.** Predicate ở WHERE có thể loại joined NULL rows; nếu muốn giữ parent, cân nhắc điều kiện ở ON hoặc thiết kế subquery.
+**False.** A predicate in WHERE can eliminate joined NULL rows; if you want to keep parents, consider an ON condition or subquery design.
 
-### 27.11. “COUNT(c) sau LEFT JOIN là số khách hàng”
+### 27.11. "COUNT(c) after LEFT JOIN is the number of customers"
 
-**Không phải nếu c bị lặp vì join children.** Dùng COUNT child để đếm children, COUNT DISTINCT c nếu cần distinct parents, và hiểu join cardinality.
+**Not if c is repeated by joined children.** Use COUNT child to count children, COUNT DISTINCT c if distinct parents are needed, and understand join cardinality.
 
-### 27.12. “SUM(orderAmount) sau JOIN lines vẫn là tổng tiền đơn”
+### 27.12. "SUM(orderAmount) after JOIN lines is still the order total"
 
-**Sai.** Order có thể bị nhân số lần theo số lines, khiến tổng bị phóng đại.
+**False.** An order can be multiplied by the number of lines, inflating the sum.
 
-### 27.13. “SUM(DISTINCT amount) khử trùng theo order ID”
+### 27.13. "SUM(DISTINCT amount) deduplicates by order ID"
 
-**Sai.** DISTINCT áp dụng cho **giá trị amount**, có thể bỏ sót nhiều order hợp lệ cùng amount.
+**False.** DISTINCT applies to **amount values**, which can drop valid orders that share the same amount.
 
-### 27.14. “MIN/MAX trả entity có giá trị nhỏ nhất/lớn nhất”
+### 27.14. "MIN/MAX return the entity with the smallest/largest value"
 
-**Sai.** Chúng trả **giá trị aggregate**, muốn entity thì dùng subquery hoặc ORDER BY + pagination.
+**False.** They return **aggregate values**; to get entities, use a subquery or ORDER BY + pagination.
 
-### 27.15. “MAX(amount) có nghĩa một order duy nhất”
+### 27.15. "MAX(amount) means a single order"
 
-**Sai.** Nhiều order có thể cùng giá trị max; query tìm entity đạt max có thể trả nhiều row.
+**False.** Multiple orders can tie at the max value; a query finding entities reaching max can return multiple rows.
 
-### 27.16. “Cứ INNER JOIN từ SalesOrder là có mọi Customer”
+### 27.16. "INNER JOIN from SalesOrder includes every Customer"
 
-**Sai.** Customer không có order sẽ không được liệt kê. Muốn mọi Customer, bắt đầu từ Customer và dùng LEFT JOIN phù hợp.
+**False.** Customers without orders will not be listed. To include every Customer, start from Customer and use an appropriate LEFT JOIN.
 
-### 27.17. “COUNT DISTINCT luôn nhanh và không cần xem SQL plan”
+### 27.17. "COUNT DISTINCT is always fast and needs no SQL plan review"
 
-**Sai.** DISTINCT có thể tốn hash/sort và không khắc phục mọi sai lệch grain.
+**False.** DISTINCT can incur hash/sort costs and does not fix all grain mismatches.
 
-### 27.18. “Aggregate JPQL không bao giờ flush dữ liệu pending”
+### 27.18. "JPQL aggregates never flush pending data"
 
-**Sai.** Với FlushMode.AUTO, provider có thể tự flush để bảo đảm query nhìn thấy thay đổi phù hợp.
+**False.** With FlushMode.AUTO, the provider may auto-flush to ensure the query sees relevant changes.
 
-### 27.19. “Một aggregate query luôn trả managed entity”
+### 27.19. "An aggregate query always returns managed entities"
 
-**Sai.** Các scalar Long/BigDecimal/Double/DTO không được JPA quản lý như entity instances.
+**False.** Scalar Long/BigDecimal/Double/DTO values are not managed by JPA like entity instances.
 
-### 27.20. “SUM là doanh thu theo nghiệp vụ mặc định”
+### 27.20. "SUM is business revenue by default"
 
-**Sai.** Phải xác định trạng thái PAID/REFUNDED, currency, thuế, chiết khấu, period và dữ liệu nguồn hợp lệ.
+**False.** You must define PAID/REFUNDED statuses, currency, tax, discount, period, and valid source data.
 
-### 27.21. “Một COUNT trước INSERT bảo đảm quota không bị vượt”
+### 27.21. "A COUNT before INSERT guarantees a quota cannot be exceeded"
 
-**Sai.** Hai transaction có thể cùng đọc COUNT cũ rồi insert. Cần concurrency control thực sự.
+**False.** Two transactions can both read the old COUNT and insert. Real concurrency control is required.
 
-### 27.22. “JPQL dùng trực tiếp table/column SQL”
+### 27.22. "JPQL uses SQL table/column names directly"
 
-**Sai.** `FROM SalesOrder o` và `o.totalAmount` là entity/attribute; `sales_order` và `total_amount` là tên SQL.
+**False.** `FROM SalesOrder o` and `o.totalAmount` are entity/attribute names; `sales_order` and `total_amount` are SQL names.
 
-### 27.23. “Một GROUP BY query có thể phân trang mà không sắp xếp”
+### 27.23. "A GROUP BY query can be paginated without sorting"
 
-**Không nên.** Muốn phân trang ổn định, dùng ORDER BY có tie-breaker phù hợp.
+**Not recommended.** For stable pagination, use ORDER BY with an appropriate tie-breaker.
 
-### 27.24. “Không cần kiểm tra nhóm có 0 children”
+### 27.24. "No need to test groups with 0 children"
 
-**Sai.** Đây là nơi dễ sai nhất của LEFT JOIN, COUNT và SUM NULL; cần fixture nhóm rỗng.
+**False.** That is where LEFT JOIN, COUNT, and SUM NULL bugs most commonly appear; empty-group fixtures are essential.
 
-## 28. Bài tập vận dụng có gợi ý
+## 28. Practice Exercises with Hints
 
-### Bài 1: Đếm tổng số đơn hàng
+### Exercise 1: Count Total Orders
 
-**Yêu cầu:** Đếm tất cả SalesOrder.
+**Requirement:** Count all SalesOrders.
 
 ```jpql
 select count(o) from SalesOrder o
 ```
 
-**Gợi ý:** Kết quả nên nhận bằng `Long.class`, không phải `SalesOrder.class`.
+**Hint:** The result should be retrieved as `Long.class`, not `SalesOrder.class`.
 
-### Bài 2: Đếm đơn đã thanh toán
+### Exercise 2: Count Paid Orders
 
-**Yêu cầu:** Đếm đơn PAID.
+**Requirement:** Count PAID orders.
 
 ```jpql
 select count(o)
@@ -2171,22 +2171,22 @@ from SalesOrder o
 where o.status = :status
 ```
 
-**Gợi ý:** Bind `OrderStatus.PAID`, không nối chuỗi trực tiếp vào JPQL.
+**Hint:** Bind `OrderStatus.PAID`, do not concatenate strings directly into JPQL.
 
-### Bài 3: Giá trị đơn trung bình
+### Exercise 3: Average Order Value
 
-**Yêu cầu:** Tính AVG totalAmount.
+**Requirement:** Compute AVG totalAmount.
 
 ```jpql
 select avg(o.totalAmount)
 from SalesOrder o
 ```
 
-**Gợi ý:** Kiểu Java `Double`. Nếu không có đơn, AVG trả null.
+**Hint:** Java type `Double`. If there are no orders, AVG returns null.
 
-### Bài 4: Tổng tiền theo trạng thái
+### Exercise 4: Total Amount by Status
 
-**Yêu cầu:** Mỗi trạng thái có số đơn và tổng tiền.
+**Requirement:** Order count and total amount for each status.
 
 ```jpql
 select o.status, count(o), sum(o.totalAmount)
@@ -2194,11 +2194,11 @@ from SalesOrder o
 group by o.status
 ```
 
-**Gợi ý:** Không xuất hiện nhóm CANCELLED nếu chưa có đơn CANCELLED.
+**Hint:** No CANCELLED group appears if there are no CANCELLED orders yet.
 
-### Bài 5: Khách hàng chưa có đơn
+### Exercise 5: Customers Without Orders
 
-**Yêu cầu:** Trả mỗi Customer và số đơn, kể cả Chi.
+**Requirement:** Return each Customer and order count, including Chi.
 
 ```jpql
 select c.id, c.customerName, count(o)
@@ -2207,25 +2207,25 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-**Gợi ý:** Chi có COUNT(o) = 0.
+**Hint:** Chi has COUNT(o) = 0.
 
-### Bài 6: COUNT nullable field
+### Exercise 6: COUNT Nullable Field
 
-Các discountAmount là 10, NULL, 0 và 20.
+The discountAmount values are 10, NULL, 0, and 20.
 
-**Câu hỏi:** `COUNT(o.discountAmount)` bằng bao nhiêu?
+**Question:** What is `COUNT(o.discountAmount)`?
 
-**Gợi ý:** 3, vì giá trị 0 được đếm còn NULL bị bỏ qua.
+**Hint:** 3, because 0 is counted while NULL is ignored.
 
-### Bài 7: AVG nullable field
+### Exercise 7: AVG Nullable Field
 
-Cũng với dữ liệu bài 6, `AVG(discountAmount)` bằng bao nhiêu?
+With the same data as Exercise 6, what is `AVG(discountAmount)`?
 
-**Gợi ý:** (10 + 0 + 20) / 3 = 10.0; kiểu kết quả là Double.
+**Hint:** (10 + 0 + 20) / 3 = 10.0; result type is Double.
 
-### Bài 8: SUM theo khách hàng
+### Exercise 8: SUM by Customer
 
-**Yêu cầu:** Tổng giá trị đơn của từng Customer, kể cả người chưa có đơn.
+**Requirement:** Total order amount per Customer, including those without orders.
 
 ```jpql
 select c.id, c.customerName, sum(o.totalAmount)
@@ -2234,11 +2234,11 @@ left join c.orders o
 group by c.id, c.customerName
 ```
 
-**Gợi ý:** Với Chi, SUM trả null. Nếu cần hiển thị 0, dùng COALESCE hoặc DTO mapper.
+**Hint:** For Chi, SUM returns null. To display 0, use COALESCE or a DTO mapper.
 
-### Bài 9: Ít nhất hai đơn PAID
+### Exercise 9: At Least Two PAID Orders
 
-**Yêu cầu:** Chỉ các Customer có >= 2 đơn PAID.
+**Requirement:** Only Customers with >= 2 PAID orders.
 
 ```jpql
 select c.id, count(o)
@@ -2249,19 +2249,19 @@ group by c.id
 having count(o) >= 2
 ```
 
-**Gợi ý:** WHERE lọc PAID trước GROUP BY; HAVING chọn các nhóm thỏa số lượng.
+**Hint:** WHERE filters PAID before GROUP BY; HAVING selects groups meeting the count threshold.
 
-### Bài 10: COUNT sau JOIN
+### Exercise 10: COUNT After JOIN
 
-Có 4 orders với lần lượt 2, 1, 2 và 3 lines.
+There are 4 orders with 2, 1, 2, and 3 lines respectively.
 
-**Câu hỏi:** `COUNT(o)` trong `from SalesOrder o join o.lines i` bằng bao nhiêu?
+**Question:** What is `COUNT(o)` in `from SalesOrder o join o.lines i`?
 
-**Gợi ý:** 8 lần xuất hiện của o trong joined rows, không phải 4 orders.
+**Hint:** 8 occurrences of o in joined rows, not 4 orders.
 
-### Bài 11: Sửa COUNT do JOIN
+### Exercise 11: Fixing COUNT After JOIN
 
-**Yêu cầu:** Đếm các order khác nhau có ít nhất một line.
+**Requirement:** Count distinct orders that have at least one line.
 
 ```jpql
 select count(distinct o)
@@ -2269,19 +2269,19 @@ from SalesOrder o
 join o.lines i
 ```
 
-**Gợi ý:** Kết quả 4 theo fixture nếu tất cả 4 đơn đều có line.
+**Hint:** Result is 4 on the fixture if all 4 orders have lines.
 
-### Bài 12: Vì sao SUM DISTINCT không đúng?
+### Exercise 12: Why Is SUM DISTINCT Incorrect?
 
-Orders có totalAmount: 100, 200, 150, 200.
+Orders have totalAmount: 100, 200, 150, 200.
 
-**Câu hỏi:** `SUM(DISTINCT totalAmount)` bằng bao nhiêu và vì sao không phải doanh thu?
+**Question:** What is `SUM(DISTINCT totalAmount)` and why is it not revenue?
 
-**Gợi ý:** 450; hai order amount 200 hợp lệ nhưng bị distinct gộp theo giá trị.
+**Hint:** 450; two valid orders with amount 200 are deduplicated by value.
 
-### Bài 13: Dùng EXISTS để tránh nhân bản SUM
+### Exercise 13: Using EXISTS to Avoid Duplicating SUM
 
-**Yêu cầu:** Tổng tiền của các order có ít nhất một line SKU `BOOK-01`.
+**Requirement:** Total amount of orders having at least one line with SKU `BOOK-01`.
 
 ```jpql
 select sum(o.totalAmount)
@@ -2293,22 +2293,22 @@ where exists (
 )
 ```
 
-**Gợi ý:** Mỗi order thỏa điều kiện đóng góp totalAmount một lần.
+**Hint:** Each qualifying order contributes its totalAmount once.
 
-### Bài 14: MIN/MAX theo thời gian
+### Exercise 14: Temporal MIN/MAX
 
-**Yêu cầu:** Lấy thời điểm đặt đơn sớm nhất và gần nhất.
+**Requirement:** Get the earliest and latest order placement times.
 
 ```jpql
 select min(o.placedAt), max(o.placedAt)
 from SalesOrder o
 ```
 
-**Gợi ý:** Kết quả là giá trị thời gian, không phải SalesOrder.
+**Hint:** The result consists of timestamp values, not SalesOrder entities.
 
-### Bài 15: Lấy Order có totalAmount lớn nhất
+### Exercise 15: Getting Orders with the Largest totalAmount
 
-**Yêu cầu:** Trả mọi Order cùng đạt mức tiền cao nhất.
+**Requirement:** Return all Orders reaching the highest monetary amount.
 
 ```jpql
 select o
@@ -2319,11 +2319,11 @@ where o.totalAmount = (
 )
 ```
 
-**Gợi ý:** Có thể trả nhiều entity khi đồng hạng.
+**Hint:** Can return multiple entities on ties.
 
-### Bài 16: Sắp xếp nhóm theo SUM
+### Exercise 16: Sorting Groups by SUM
 
-**Yêu cầu:** Top 10 Customer có tổng tiền PAID cao nhất.
+**Requirement:** Top 10 Customers with the highest total PAID amount.
 
 ```jpql
 select c.id, sum(o.totalAmount)
@@ -2333,19 +2333,19 @@ group by c.id
 order by sum(o.totalAmount) desc, c.id asc
 ```
 
-**Gợi ý:** Gọi `setMaxResults(10)`, cẩn thận kiểu của tổng và index phù hợp.
+**Hint:** Call `setMaxResults(10)`, mind the sum type and appropriate indexes.
 
-### Bài 17: Query aggregate tập rỗng
+### Exercise 17: Aggregate Query on an Empty Set
 
-Không có order CANCELLED.
+No CANCELLED orders exist.
 
-**Câu hỏi:** Query không GROUP BY có `COUNT`, `SUM` và `AVG` trả gì?
+**Question:** What does an ungrouped query with `COUNT`, `SUM`, and `AVG` return?
 
-**Gợi ý:** Một row với COUNT = 0, SUM = null, AVG = null.
+**Hint:** One row with COUNT = 0, SUM = null, AVG = null.
 
-### Bài 18: Query GROUP BY tập rỗng
+### Exercise 18: GROUP BY Query on an Empty Set
 
-Không có order CANCELLED.
+No CANCELLED orders exist.
 
 ```jpql
 select o.status, count(o)
@@ -2354,23 +2354,23 @@ where o.status = :cancelled
 group by o.status
 ```
 
-**Câu hỏi:** Có một row `(CANCELLED, 0)` không?
+**Question:** Is there a `(CANCELLED, 0)` row?
 
-**Gợi ý:** Không. Không có nhóm, nên kết quả là danh sách rỗng.
+**Hint:** No. There are no groups, so the result is an empty list.
 
-### Bài 19: Tài chính và AVG
+### Exercise 19: Finance and AVG
 
-Cần giá trị tiền trung bình với rounding mode `HALF_UP` ở 2 chữ số sau dấu phẩy.
+Need average monetary amount with `HALF_UP` rounding mode at 2 decimal places.
 
-**Gợi ý:** Query `SUM(BigDecimal)` và `COUNT` rồi `BigDecimal.divide(count, 2, HALF_UP)`; đừng tự mặc định `AVG` đã cho BigDecimal chính xác theo rounding mode mong muốn.
+**Hint:** Query `SUM(BigDecimal)` and `COUNT`, then `BigDecimal.divide(count, 2, HALF_UP)`; do not assume `AVG` returns BigDecimal exact to the desired rounding mode.
 
-### Bài 20: LEFT JOIN với điều kiện status
+### Exercise 20: LEFT JOIN with Status Condition
 
-Cần đếm số đơn PAID của **mọi** Customer, kể cả Chi.
+Need to count PAID orders for **every** Customer, including Chi.
 
-**Gợi ý:** Đặt status filter ở `ON` của `LEFT JOIN` thay vì `WHERE` để không loại Customer không có đơn PAID, trong những phiên bản JPQL/provider hỗ trợ join ON phù hợp.
+**Hint:** Place the status filter in `ON` of `LEFT JOIN` instead of `WHERE` so Customers without PAID orders are not dropped, in JPQL/provider versions supporting join ON.
 
-### Bài 21: Lỗi TypedQuery
+### Exercise 21: TypedQuery Error
 
 ```java
 TypedQuery<Integer> query = em.createQuery(
@@ -2379,137 +2379,137 @@ TypedQuery<Integer> query = em.createQuery(
 );
 ```
 
-**Câu hỏi:** Vấn đề ở đâu?
+**Question:** Where is the issue?
 
-**Gợi ý:** `COUNT` chuẩn trả `Long`. Dùng `TypedQuery<Long>` và `Long.class`.
+**Hint:** Standard `COUNT` returns `Long`. Use `TypedQuery<Long>` and `Long.class`.
 
-### Bài 22: Bảo mật aggregate nhiều tenant
+### Exercise 22: Multi-Tenant Aggregate Security
 
-Một query thống kê SUM không có điều kiện tenant.
+A SUM statistics query lacks a tenant condition.
 
-**Câu hỏi:** Vì sao vẫn nguy hiểm khi không trả entity cụ thể?
+**Question:** Why is it still dangerous when no specific entity is returned?
 
-**Gợi ý:** Tổng doanh thu có thể lộ dữ liệu của tenant khác. Thêm filter/row-level security theo cơ chế đã được xác thực.
+**Hint:** Total revenue can leak another tenant's data. Add filter/row-level security according to an authenticated mechanism.
 
-### Bài 23: Tính đúng theo kỳ báo cáo
+### Exercise 23: Accurate Reporting Periods
 
-Báo cáo có điều kiện `placedAt between :start and :end`.
+A report uses `placedAt between :start and :end`.
 
-**Câu hỏi:** Vì sao cần quan tâm timezone và ranh giới ngày?
+**Question:** Why must you pay attention to timezones and day boundaries?
 
-**Gợi ý:** Với các kỳ liền nhau, dùng khoảng nửa mở `>= start` và `< end` theo timezone nghiệp vụ rõ ràng, tránh double-count đơn đúng mốc cuối ngày.
+**Hint:** For adjacent periods, use a half-open interval `>= start` and `< end` in an explicit business timezone, avoiding double-counting orders right at day-end.
 
-### Bài 24: Ràng buộc quota
+### Exercise 24: Quota Enforcement
 
-Hai request đều `COUNT(order) = 9` rồi cùng tạo order thứ mười.
+Two requests both get `COUNT(order) = 9` and both create a tenth order.
 
-**Câu hỏi:** COUNT có giữ được quota tối đa 10 không?
+**Question:** Does COUNT maintain a maximum quota of 10?
 
-**Gợi ý:** Không. Cần concurrency control/constraint trong transaction, không chỉ một aggregate query trước insert.
+**Hint:** No. Concurrency control/constraints inside a transaction are required, not just an aggregate query before insert.
 
-## 29. Quy trình chọn aggregate query đúng
+## 29. Process for Choosing the Right Aggregate Query
 
-Khi thiết kế một báo cáo dùng COUNT/SUM/AVG/MIN/MAX:
+When designing a report using COUNT/SUM/AVG/MIN/MAX:
 
-1. **Xác định chỉ số nghiệp vụ.** “Doanh thu” là tổng amount nào, trạng thái nào, currency nào?
-2. **Xác định grain.** Một row logic là một Order, một OrderLine, một Payment hay một Customer?
-3. **Chọn entity nguồn.** Dùng `FROM SalesOrder o` nếu tổng hợp theo order; không JOIN vô cớ.
-4. **Xác định bộ lọc trước aggregate.** Dùng `WHERE` với status, tenant, khoảng thời gian và điều kiện cần thiết.
-5. **Chọn hàm đúng.** COUNT để đếm; SUM để cộng; AVG trung bình; MIN/MAX cực trị.
-6. **Chọn biểu thức.** COUNT(entity) khác COUNT(nullableField); DISTINCT áp dụng cho giá trị của biểu thức.
-7. **Nếu cần nhóm,** thêm GROUP BY với các non-aggregate expressions thích hợp.
-8. **Nếu cần lọc nhóm,** dùng HAVING thay vì dùng aggregate trực tiếp ở WHERE cùng cấp.
-9. **Nếu cần giữ parent không có child,** dùng LEFT JOIN và chú ý COUNT(child), SUM null, điều kiện ON/WHERE.
-10. **Kiểm tra JOIN cardinality.** Một-nhiều và nhiều-nhiều có thể nhân bản rows, làm COUNT/SUM sai.
-11. **Chọn kiểu kết quả Java.** COUNT Long, SUM theo numeric input, AVG Double, MIN/MAX theo input.
-12. **Định nghĩa NULL semantics.** 0 và không có dữ liệu có được xem như nhau trong API không?
-13. **Chọn DTO và sorting/pagination.** Với grouped results, sắp xếp ổn định và không đếm nhầm row gốc thành số nhóm.
-14. **Thiết kế concurrency/consistency.** Thống kê có chấp nhận snapshot tại thời điểm đọc không?
-15. **Kiểm tra hiệu năng.** Quan sát SQL, execution plan, indexes, memory và lượng rows được quét.
-16. **Kiểm thử với fixture khó.** Có nhóm rỗng, NULL, giá trị trùng nhau và entity có nhiều children.
+1. **Define the business metric.** Which amount, which statuses, and which currency make up "revenue"?
+2. **Determine the grain.** Is one logical row an Order, an OrderLine, a Payment, or a Customer?
+3. **Choose the source entity.** Use `FROM SalesOrder o` if aggregating by order; avoid unnecessary JOINs.
+4. **Define pre-aggregate filters.** Use `WHERE` for status, tenant, time range, and required conditions.
+5. **Choose the right function.** COUNT to count; SUM to sum; AVG for mean; MIN/MAX for extremes.
+6. **Choose the expression.** COUNT(entity) differs from COUNT(nullableField); DISTINCT applies to expression values.
+7. **If grouping is needed,** add GROUP BY with appropriate non-aggregate expressions.
+8. **If filtering groups is needed,** use HAVING rather than placing aggregates directly in same-level WHERE.
+9. **If keeping parents without children is needed,** use LEFT JOIN and mind COUNT(child), SUM null, and ON/WHERE placement.
+10. **Check JOIN cardinality.** One-to-many and many-to-many can multiply rows, causing wrong COUNT/SUM.
+11. **Choose Java result types.** Long for COUNT, input-dependent for SUM, Double for AVG, input type for MIN/MAX.
+12. **Define NULL semantics.** Are 0 and missing data treated identically in the API?
+13. **Choose DTO and sorting/pagination.** For grouped results, sort stably and do not mistake source row count for group count.
+14. **Design concurrency/consistency.** Can the statistics accept a read-time snapshot?
+15. **Check performance.** Inspect SQL, execution plans, indexes, memory, and rows scanned.
+16. **Test with tricky fixtures.** Include empty groups, NULLs, duplicate values, and entities with multiple children.
 
-Một sơ đồ lựa chọn:
+A decision diagram:
 
 ```text
-             Cần tính số liệu tổng hợp?
+             Need to compute aggregated metrics?
                        |
                        v
-             Chỉ số ở grain nào?
+             At what grain is the metric?
              /         |         \
          Entity       Child       Payment/ledger
             |           |             |
             v           v             v
-       FROM entity   FROM child   Nguồn nghiệp vụ
-            |           |         phù hợp hơn
+       FROM entity   FROM child   More suitable
+            |           |         business source
             +-----------+-------------+
                         |
                         v
-             Cần lọc row trước?
+             Need to pre-filter rows?
                   /          \
-                 Có          Không
-                  |            |
-                  v            |
-                WHERE          |
-                  +------------+
+                Yes           No
+                 |            |
+                 v            |
+               WHERE          |
+                 +------------+
                         |
                         v
-              Cần tổng hợp theo nhóm?
+             Need grouped aggregation?
                   /           \
-                Không         Có
+                 No           Yes
                   |            |
                   v            v
           Global aggregate    GROUP BY
           COUNT/SUM/...       + COUNT/SUM/...
                   |            |
                   |            v
-                  |          Lọc theo aggregate?
+                  |          Filter by aggregate?
                   |            |
                   |          HAVING
                   |            |
                   +------------+
                         |
                         v
-             JOIN có nhân bản grain?
+             Does JOIN multiply grain?
                   /           \
-                Có            Không
+                Yes            No
                  |              |
                  v              |
-          Bỏ JOIN dư, EXISTS,   |
-          tách query theo grain  |
+          Drop extra JOIN,      |
+          EXISTS, split by grain|
                  |              |
                  +------+-------+
                         |
                         v
-            Kiểm tra NULL + kiểu Java
+            Check NULL + Java types
                         |
                         v
            DTO / ORDER BY / pagination
                         |
                         v
-               Test + đo SQL thật
+              Test + measure real SQL
 ```
 
-## 30. Ghi nhớ cuối bài
+## 30. Final Lesson Takeaways
 
-| Hàm | Ý nghĩa | Kết quả chuẩn cần nhớ | Bẫy chính |
+| Function | Meaning | Standard Result to Remember | Main Pitfalls |
 |---|---|---|---|
-| `COUNT` | Đếm entity/biểu thức phù hợp | `Long`, bằng 0 nếu không có giá trị | COUNT(field) bỏ NULL; JOIN nhân bản |
-| `SUM` | Cộng giá trị số | Phụ thuộc kiểu số, ví dụ BigDecimal hoặc Long | Tập rỗng trả NULL; JOIN làm cộng trùng |
-| `AVG` | Trung bình cộng giá trị số | `Double` | Bỏ NULL; không mặc định chính xác như BigDecimal |
-| `MIN` | Giá trị nhỏ nhất | Kiểu của thuộc tính phù hợp | Không trả entity; tập rỗng NULL |
-| `MAX` | Giá trị lớn nhất | Kiểu của thuộc tính phù hợp | Có thể nhiều entity đồng hạng max |
+| `COUNT` | Count matching entities/expressions | `Long`, equals 0 if no values | COUNT(field) skips NULL; JOIN multiplication |
+| `SUM` | Sum numeric values | Depends on numeric type, e.g. BigDecimal or Long | Empty set returns NULL; JOIN causes double-summing |
+| `AVG` | Arithmetic mean of numeric values | `Double` | Skips NULL; not exact like BigDecimal by default |
+| `MIN` | Smallest value | Type of the matching attribute | Does not return entity; empty set NULL |
+| `MAX` | Largest value | Type of the matching attribute | Multiple entities can tie at max |
 
-Những quy tắc quan trọng nhất:
+Most important rules:
 
-- **JPQL tổng hợp trên persistent attributes**, không trực tiếp trên tên cột SQL.
-- **`GROUP BY` chia dữ liệu thành nhóm; `HAVING` lọc nhóm**, còn `WHERE` lọc dữ liệu trước tổng hợp.
-- **`LEFT JOIN` giúp giữ parent không có child**; dùng `COUNT(child)` để nhận 0, nhưng `SUM(child.amount)` thường là null.
-- **Các aggregate thông thường bỏ qua NULL**; COUNT trên tập rỗng là 0, SUM/AVG/MIN/MAX trên tập rỗng là null.
-- **`AVG` trả Double** trong JPQL; nếu dùng tiền và cần rounding decimal, nên hiểu sự khác biệt với BigDecimal.
-- **JOIN một-nhiều có thể làm COUNT hoặc SUM bị nhân bản**. Hãy xác định grain và đừng chữa SUM sai bằng `SUM(DISTINCT amount)`.
-- **COUNT(DISTINCT entity) khác COUNT(DISTINCT value)**; DISTINCT hoạt động trên biểu thức mà bạn chọn.
-- **Một query aggregate toàn cục có thể trả một row dù không có dữ liệu**, nhưng query có GROUP BY không tạo nhóm rỗng tự động.
-- **MIN/MAX trả giá trị cực trị, không trả entity tương ứng**. Muốn entity, dùng subquery hoặc ORDER BY.
-- **Aggregate không thay business semantics, concurrency control hay access control**. Định nghĩa rõ đơn vị tiền, trạng thái giao dịch, timezone và tenant.
+- **JPQL aggregates over persistent attributes**, not SQL column names directly.
+- **`GROUP BY` partitions data into groups; `HAVING` filters groups**, whereas `WHERE` filters data before aggregation.
+- **`LEFT JOIN` preserves parents without children**; use `COUNT(child)` to get 0, while `SUM(child.amount)` is typically null.
+- **Standard aggregates ignore NULL**; COUNT on an empty set is 0, while SUM/AVG/MIN/MAX on an empty set are null.
+- **`AVG` returns Double** in JPQL; if handling money needing decimal rounding, understand the difference from BigDecimal.
+- **One-to-many JOINs can multiply COUNT or SUM**. Identify the grain and do not fix a wrong SUM with `SUM(DISTINCT amount)`.
+- **COUNT(DISTINCT entity) differs from COUNT(DISTINCT value)**; DISTINCT operates on the expression you choose.
+- **A global aggregate query can return one row even with no data**, whereas a GROUP BY query does not auto-generate empty groups.
+- **MIN/MAX return extreme values, not the corresponding entity**. To get entities, use a subquery or ORDER BY.
+- **Aggregates do not replace business semantics, concurrency control, or access control**. Clearly define currency, transaction status, timezone, and tenant.
 
-**Kết luận:** Các hàm **`COUNT`, `SUM`, `AVG`, `MIN` và `MAX`** giúp JPQL tận dụng khả năng tổng hợp của database mà không phải tải toàn bộ entity để tính bằng Java. Để dùng đúng, điều quan trọng không chỉ là nhớ cú pháp, mà còn là **chọn đúng tập dữ liệu và mức hạt cần tổng hợp**, hiểu **NULL và kiểu trả về**, và kiểm soát **JOIN/GROUP BY/HAVING**. Một câu aggregate ngắn có thể trả số liệu sai nếu relationship làm nhân bản row; ngược lại, một truy vấn JPQL có ngữ nghĩa rõ ràng, DTO phù hợp và kiểm thử dữ liệu biên sẽ là nền tảng đáng tin cậy cho thống kê, dashboard và báo cáo trong ứng dụng JPA.
+**Conclusion:** The **`COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`** functions enable JPQL to leverage database aggregation without loading all entities to compute in Java. To use them correctly, it is important not only to memorize syntax, but also to **choose the right dataset and aggregation grain**, understand **NULLs and return types**, and control **JOIN/GROUP BY/HAVING**. A short aggregate query can return wrong numbers if a relationship multiplies rows; conversely, a JPQL query with clear semantics, an appropriate DTO, and boundary-data tests provides a reliable foundation for statistics, dashboards, and reports in JPA applications.

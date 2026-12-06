@@ -1,51 +1,51 @@
-# Tách migration lược đồ khỏi logic ánh xạ
+# Separating Schema Migrations from Mapping Logic
 
-MyBatis giúp ứng dụng Java chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng. Nó không phải công cụ tự quản lý toàn bộ lịch sử lược đồ cơ sở dữ liệu. Mapper có thể chạy một câu SQL, nhưng việc thay bảng, thêm cột, chuyển đổi dữ liệu và theo dõi phiên bản cần một vòng đời khác với truy vấn nghiệp vụ hằng ngày.
+MyBatis helps Java applications write SQL explicitly and map parameters and results to objects. It is not a tool for managing the full history of a database schema. A Mapper can run a SQL statement, yet creating or altering tables, adding columns, migrating data, and tracking versions require a different lifecycle from daily business queries.
 
-Tách migration khỏi logic ánh xạ giúp biết thay đổi nào đưa database từ trạng thái cũ sang trạng thái mới, còn thay đổi nào mô tả cách ứng dụng đọc và ghi dữ liệu ở trạng thái đó. Hai loại thay đổi phải phối hợp trong cùng kế hoạch phát hành, nhưng không nên bị trộn vào cùng một Mapper.
+Separating migrations from mapping logic clarifies which changes move the database from an old state to a new state and which describe how the application reads and writes data in that state. Both kinds of changes must be coordinated in the same release plan, but they should not be mixed inside the same Mapper.
 
-## 1. Phân biệt hai hợp đồng
+## 1. Distinguish the two contracts
 
-| Khía cạnh | Migration lược đồ và dữ liệu | Mapper và logic ánh xạ MyBatis |
+| Aspect | Schema and data migrations | MyBatis Mappers and mapping logic |
 |---|---|---|
-| Mục tiêu | Chuyển database sang một cấu trúc hoặc trạng thái được xác định | Thực hiện truy vấn, cập nhật nghiệp vụ trên cấu trúc được hỗ trợ |
-| Ví dụ | Tạo bảng, thêm cột, thêm index, backfill dữ liệu | SELECT đơn hàng, INSERT dòng hàng, ánh xạ cột vào DTO |
-| Tần suất | Theo các thay đổi đã được quản lý trong lịch sử triển khai | Theo từng lời gọi ứng dụng |
-| Đầu vào chính | Trạng thái database trước thay đổi và kế hoạch nâng cấp | Tham số của use case |
-| Theo dõi | Lịch sử migration, phiên bản, checksum hoặc cơ chế tương ứng | Mapped statement, log, metric, kết quả truy vấn |
-| Kiểm chứng | Database mới và đường nâng cấp từ trạng thái cũ | SQL, binding, `resultMap`, `TypeHandler`, giao dịch |
+| Goal | Move the database to a defined structure or state | Run business queries and updates against supported structures |
+| Examples | Create table, add column, add index, backfill data | SELECT orders, INSERT order items, map columns to DTOs |
+| Frequency | Per managed change in deployment history | Per application call |
+| Primary input | Prior database state and upgrade plan | Use-case parameters |
+| Tracking | Migration history, versions, checksums, or equivalent | Mapped statements, logs, metrics, query results |
+| Verification | Fresh databases and upgrade paths from older states | SQL, binding, `resultMap`, `TypeHandler`, transactions |
 
-Migration có thể chứa DML, chẳng hạn cập nhật dữ liệu để điền một cột mới. Không phải mọi câu `UPDATE` đều là logic nghiệp vụ chạy theo request.
+Migrations can include DML, such as updating rows to populate a new column. Not every `UPDATE` statement is per-request business logic.
 
-Ngược lại, một Mapper chứa `CREATE TABLE` không tự có được các đặc tính của hệ thống migration: theo dõi lần chạy, thứ tự, kiểm tra lịch sử và điều phối nhiều instance. Đó là những trách nhiệm riêng cần được thiết kế.
+Conversely, placing `CREATE TABLE` inside a Mapper does not give it the properties of a migration system: execution tracking, ordering, history validation, and multi-instance coordination. Those are distinct responsibilities that must be designed intentionally.
 
-## 2. Những gì MyBatis có và không tự suy ra
+## 2. What MyBatis does and does not infer automatically
 
-`resultMap` mô tả cách cột của kết quả trở thành thuộc tính Java. Nó không tạo cột tương ứng trong database.
+`resultMap` describes how result columns become Java properties. It does not create the corresponding columns in the database.
 
-`TypeHandler` mô tả chuyển đổi giữa Java và JDBC. Nó không tự đổi kiểu cột hoặc chuyển toàn bộ dữ liệu đã lưu.
+`TypeHandler` describes conversions between Java and JDBC. It does not alter column types or convert previously stored data.
 
-Mapper interface mô tả các phương thức có thể gọi. Việc đổi tên một getter, một method hoặc một thuộc tính không tự đổi tên cột vật lý.
+Mapper interfaces describe callable methods. Renaming a getter, method, or property does not rename physical database columns.
 
-Ví dụ:
+For example:
 
 ```xml
 <result property="recipientName" column="recipient_name"/>
 ```
 
-Nếu sửa thành:
+If changed to:
 
 ```xml
 <result property="recipientName" column="shipping_recipient_name"/>
 ```
 
-thì ứng dụng bắt đầu mong đợi cột kết quả mới. Database chưa chắc đã có cột đó, và các câu INSERT/UPDATE chưa chắc đã cung cấp dữ liệu cho nó. Chỉ sửa mapping chưa hoàn thành thay đổi lược đồ.
+then the application starts expecting the new result column. The database may not have that column yet, and `INSERT`/`UPDATE` statements may not supply data for it. Editing the mapping alone does not complete a schema change.
 
-Ngược lại, database đã thêm cột không có nghĩa mọi truy vấn bắt buộc phải đổi ngay. Khi các câu SQL liệt kê cột tường minh và không phụ thuộc cấu trúc `SELECT *`, một thay đổi mở rộng tương thích có thể cho phép phiên bản ứng dụng cũ tiếp tục chạy trong giai đoạn chuyển tiếp.
+Conversely, adding a column to the database does not mean every query must change immediately. When SQL statements list columns explicitly and avoid relying on `SELECT *`, a backwards-compatible additive change lets older application versions keep running during the transition period.
 
-## 3. Cấu trúc mã tách biệt nhưng dễ tìm
+## 3. Separate yet easy-to-find code structure
 
-Ví dụ:
+Example:
 
 ```text
 src/main/java/com/example/shop/
@@ -67,9 +67,9 @@ src/main/resources/
         └── OrderMapper.xml
 ```
 
-Các tên `V...__...sql` và vị trí `db/migration` là ví dụ theo quy ước Flyway phổ biến. Dự án dùng Liquibase có thể tổ chức changelog và changeset theo quy ước của công cụ đó. Không nên để hai công cụ độc lập cùng quản lý cùng một lịch sử lược đồ mà không có thiết kế rõ ràng.
+`V...__...sql` filenames and `db/migration` locations follow common Flyway conventions. Projects using Liquibase can organize changelogs and changesets according to that tool's conventions. Do not let two independent tools manage the same schema history without an explicit coordination design.
 
-Mapper XML nằm ở cây resource riêng. Cấu hình Spring Boot minh họa khi dự án đã tích hợp Flyway phù hợp:
+Mapper XML lives in a separate resource tree. Illustrative Spring Boot configuration when Flyway is integrated appropriately:
 
 ```yaml
 spring:
@@ -80,15 +80,15 @@ mybatis:
   mapper-locations: classpath*:mybatis/**/*.xml
 ```
 
-Đoạn cấu hình này không thay thế dependency và các thiết lập datasource cần thiết. Nó chỉ làm rõ hai nhóm resource được xử lý bởi hai cơ chế khác nhau.
+This snippet does not replace required dependencies or datasource settings. It simply clarifies that the two resource groups are processed by two separate mechanisms.
 
-Không đưa migration vào mẫu `mapper-locations`. Cũng không để một service nghiệp vụ quét thư mục migration rồi tự gọi từng script thông qua Mapper.
+Never include migration scripts in the `mapper-locations` pattern. Likewise, do not have a business service scan a migration directory and execute scripts through a Mapper.
 
-## 4. Ví dụ lược đồ ban đầu
+## 4. Initial schema example
 
-Các ví dụ SQL dưới đây dùng PostgreSQL. Dự án dùng database khác cần điều chỉnh cú pháp DDL, cách khóa, khả năng giao dịch và cách vận hành tương ứng.
+The SQL examples below use PostgreSQL. Projects using other databases must adjust DDL syntax, locking behavior, transactional capabilities, and operational practices accordingly.
 
-Migration ban đầu:
+Initial migration:
 
 ```sql
 -- V1__create_orders.sql
@@ -102,7 +102,7 @@ CREATE TABLE orders (
 );
 ```
 
-Mapper đọc tên người nhận:
+Mapper reading the recipient name:
 
 ```xml
 <mapper namespace="com.example.shop.order.persistence.mybatis.OrderMapper">
@@ -121,23 +121,23 @@ Mapper đọc tên người nhận:
 </mapper>
 ```
 
-Một phía tạo cấu trúc lưu trữ. Phía còn lại định nghĩa statement và cách đọc kết quả. Chúng liên quan trực tiếp nhưng có lịch sử thực thi khác nhau.
+One side defines the storage structure. The other defines statements and how results are read. They are directly related yet follow different execution lifecycles.
 
-## 5. Không đổi tên cột ngay khi còn nhiều phiên bản ứng dụng
+## 5. Never rename a column immediately while multiple app versions coexist
 
-Giả sử muốn chuyển cột `recipient_name` thành `shipping_recipient_name` để làm rõ ý nghĩa lưu trữ. Đổi tên trực tiếp có thể khiến các instance cũ lỗi ngay khi SELECT hoặc INSERT.
+Suppose you want to rename `recipient_name` to `shipping_recipient_name` to clarify storage semantics. Renaming it directly can cause older instances to fail immediately on `SELECT` or `INSERT`.
 
-Trong rolling deployment, trong một khoảng thời gian có thể cùng tồn tại:
+During a rolling deployment, for a window of time you may simultaneously have:
 
-- Instance cũ vẫn đọc và ghi cột cũ.
-- Instance mới đã mong đợi cấu trúc mới.
-- Worker nền, batch hoặc ứng dụng tích hợp vẫn dùng SQL cũ.
+- Old instances reading and writing the old column.
+- New instances expecting the new structure.
+- Background workers, batch jobs, or external integrations still using old SQL.
 
-“Đã deploy API mới” chưa đủ để kết luận mọi writer cũ đã biến mất. Cần xét cả các tác nhân ngoài đường request chính.
+"New API deployed" is not enough to conclude all old writers are gone. Consider actors outside the main request path too.
 
-Một kế hoạch mở rộng rồi thu hẹp có thể chia thành nhiều bước có cổng kiểm tra giữa các bước. Công cụ migration thực thi script theo lịch sử; nó không tự hiểu rằng phải chờ toàn bộ fleet ứng dụng qua một phiên bản tương thích.
+An expand-and-contract plan breaks the transition into multiple steps with verification gates between them. Migration tools execute scripts according to history; they do not automatically know they must wait for the entire application fleet to roll through a compatible version.
 
-## 6. Giai đoạn mở rộng: thêm cột mà chưa bắt mọi writer phải biết
+## 6. Expand phase: add the column without forcing every writer to know yet
 
 ```sql
 -- V2__add_shipping_recipient_name.sql
@@ -145,15 +145,15 @@ ALTER TABLE orders
     ADD COLUMN shipping_recipient_name VARCHAR(200);
 ```
 
-Cột mới cho phép null trong giai đoạn đầu vì các instance cũ chưa cung cấp giá trị cho nó. Thêm ngay `NOT NULL` mà không có kế hoạch dữ liệu và writer có thể làm insert từ phiên bản cũ thất bại.
+The new column allows nulls initially because older instances do not supply values for it yet. Adding `NOT NULL` immediately without a data and writer plan can break inserts from older versions.
 
-Một phiên bản ứng dụng tương thích, gọi là R1, có thể:
+A compatible intermediate release, say R1, can:
 
-- Tiếp tục đọc cột cũ làm nguồn chính.
-- Ghi đồng thời cột cũ và cột mới trong cùng câu lệnh hoặc cùng giao dịch phù hợp.
-- Chưa loại bỏ hỗ trợ cấu trúc cũ.
+- Continue reading the old column as the primary source.
+- Write both the old and new columns in the same statement or matching transaction.
+- Retain support for the old structure.
 
-Ví dụ:
+Example:
 
 ```xml
 <update id="updateRecipient">
@@ -165,23 +165,23 @@ Ví dụ:
 </update>
 ```
 
-Các câu INSERT liên quan cũng phải cung cấp cả hai cột. Chỉ sửa UPDATE chưa làm mọi đường ghi trở nên tương thích.
+Related `INSERT` statements must also populate both columns. Updating only `UPDATE` statements does not make every write path compatible.
 
-### Vì sao chưa đọc COALESCE ngay?
+### Why not read COALESCE right away?
 
-Một cách chuyển tiếp thường thấy là:
+A common transitional pattern is:
 
 ```sql
 COALESCE(shipping_recipient_name, recipient_name)
 ```
 
-Nhưng nếu một hàng đã có giá trị ở cột mới, sau đó một instance cũ chỉ cập nhật cột cũ, `COALESCE` vẫn ưu tiên giá trị mới đã cũ. Kết quả không phản ánh cập nhật gần nhất.
+However, if a row already has a value in the new column and an old instance subsequently updates only the old column, `COALESCE` still prefers the now-stale new value. The result fails to reflect the latest update.
 
-Trong kế hoạch đang xét, giữ cột cũ làm nguồn đọc chính cho tới khi mọi writer cũ đã ngừng là cách tránh lỗi này. Nếu chọn một cơ chế khác như trigger đồng bộ, phải thiết kế và kiểm chứng nó riêng, bao gồm xung đột cập nhật và chi phí vận hành.
+In the plan under consideration, keeping the old column as the primary read source until every old writer has stopped avoids this bug. If choosing another mechanism such as synchronization triggers, design and test it separately, including update conflicts and operational cost.
 
-## 7. Chuyển dữ liệu: backfill cần có nguồn chuẩn và thời điểm phù hợp
+## 7. Data migration: backfills need a canonical source and proper timing
 
-Sau khi mọi writer đang hoạt động đều ghi cả hai cột, có thể đồng bộ dữ liệu từ cột cũ sang cột mới:
+Once all active writers populate both columns, you can synchronize data from the old column to the new column:
 
 ```sql
 UPDATE orders
@@ -189,29 +189,29 @@ SET shipping_recipient_name = recipient_name
 WHERE shipping_recipient_name IS DISTINCT FROM recipient_name;
 ```
 
-Cú pháp `IS DISTINCT FROM` của PostgreSQL giúp so sánh có xét null. Trong giai đoạn này, cột cũ được xác định là nguồn chuẩn.
+PostgreSQL's `IS DISTINCT FROM` compares values while handling nulls properly. During this phase, the old column is designated as the canonical source.
 
-Chỉ cập nhật `WHERE shipping_recipient_name IS NULL` có thể không đủ: một lần backfill trước đó có thể đã điền cột mới, rồi writer cũ cập nhật cột cũ. Khi đó cột mới không null nhưng đã sai. Bước đối soát cuối cần phát hiện cả các giá trị khác nhau.
+Updating only `WHERE shipping_recipient_name IS NULL` may not suffice: an earlier backfill might have populated the new column before an old writer updated the old column again. In that case, the new column is non-null yet stale. The final reconciliation pass must detect differing values too.
 
-### Dữ liệu nhỏ và dữ liệu lớn có cách vận hành khác nhau
+### Small and large datasets operate differently
 
-Với bảng nhỏ, một migration có thể thực hiện backfill trong thời gian chấp nhận được. Với bảng lớn, một câu UPDATE toàn bảng có thể tạo giao dịch dài, áp lực log, khóa hoặc độ trễ đáng kể.
+For small tables, a migration may complete the backfill within an acceptable time. For large tables, a single full-table `UPDATE` can create long transactions, log pressure, locking, or noticeable latency.
 
-Có thể cần một tác vụ backfill riêng:
+You may need a dedicated backfill job:
 
-- Chia theo khoảng khóa ổn định hoặc một cơ chế phân lô xác định.
-- Commit từng phần theo kế hoạch.
-- Theo dõi tiến độ và số hàng còn lệch.
-- Có khả năng chạy lại sau lỗi mà không nhân đôi tác động.
-- Duy trì quy ước nguồn chuẩn trong suốt giai đoạn chuyển đổi.
+- Partition work by stable key ranges or another deterministic batching scheme.
+- Commit in planned chunks.
+- Track progress and remaining mismatched rows.
+- Support safe re-runs after failures without duplicating side effects.
+- Preserve the canonical-source rule throughout the transition.
 
-Tác vụ này vẫn thuộc kế hoạch chuyển dữ liệu, không phải một Mapper nghiệp vụ được gọi lại cho mỗi request. Nó có thể dùng JDBC hoặc một cơ chế truy cập dữ liệu phù hợp, nhưng cần được vận hành như một công việc có phạm vi, tiến độ và điều kiện hoàn tất rõ ràng.
+This task still belongs to the data migration plan, not a business Mapper invoked per request. It can use JDBC or an appropriate data-access mechanism, but it must run as a job with clear scope, progress, and completion criteria.
 
-Không tự đưa dữ liệu lịch sử vào một `TypeHandler` với kỳ vọng mỗi lần đọc sẽ âm thầm sửa database. Cách đó khiến tiến độ phụ thuộc lưu lượng đọc và tạo tác dụng phụ khó kiểm soát.
+Never bury historical data migration inside a `TypeHandler` hoping reads will silently fix the database. That ties migration progress to read traffic and introduces hard-to-control side effects.
 
-## 8. Chuyển đọc sang cột mới nhưng giữ hợp đồng Java
+## 8. Switch reads to the new column while preserving the Java contract
 
-Khi dữ liệu đã đồng bộ và các writer cũ đã ngừng, một phiên bản R2 có thể đọc cột mới, vẫn tiếp tục ghi cả hai cột trong giai đoạn tương thích:
+Once data is synchronized and old writers are gone, an R2 release can read from the new column while continuing dual-writes during the compatibility window:
 
 ```xml
 <select id="findDelivery" resultMap="delivery">
@@ -223,146 +223,146 @@ Khi dữ liệu đã đồng bộ và các writer cũ đã ngừng, một phiên
 </select>
 ```
 
-`resultMap` vẫn nhận cột kết quả `recipient_name` và gán vào thuộc tính Java `recipientName`. Alias giúp thay đổi tên vật lý mà không bắt mọi lớp Java phải đổi tên theo.
+`resultMap` still receives the result column `recipient_name` and populates the Java property `recipientName`. Aliasing lets the physical name change without forcing every Java class to rename at the same time.
 
-Một lựa chọn khác là sửa trực tiếp `column` trong `resultMap` thành `shipping_recipient_name`. Hai cách đều có thể hợp lệ; cần nhất quán với SQL và tránh các tên cột trùng gây nhập nhằng.
+Another option is changing `column` in `resultMap` directly to `shipping_recipient_name`. Both approaches can be valid; stay consistent with SQL and avoid duplicate column names causing ambiguity.
 
-Sau khi kiểm tra dữ liệu và writer, có thể thêm ràng buộc phù hợp:
+After verifying data and writers, you can add appropriate constraints:
 
 ```sql
 ALTER TABLE orders
     ALTER COLUMN shipping_recipient_name SET NOT NULL;
 ```
 
-Việc thiết lập ràng buộc có thể cần kiểm tra bảng và lấy khóa tùy database, trạng thái lược đồ và cách thực hiện. Không mặc định mọi `ALTER TABLE` đều có thể chạy tức thời mà không ảnh hưởng lưu lượng.
+Adding constraints may require scanning the table and acquiring locks depending on the database, schema state, and execution method. Never assume every `ALTER TABLE` runs instantaneously without affecting traffic.
 
-Khi cột mới trở thành `NOT NULL`, phiên bản rất cũ chỉ ghi cột cũ không còn là một rollback target tương thích cho insert mới. Kế hoạch rollback phải phản ánh thay đổi đó.
+Once the new column becomes `NOT NULL`, very old versions writing only the old column are no longer valid rollback targets for new inserts. Rollback plans must reflect that boundary.
 
-## 9. Giai đoạn thu hẹp: dừng dùng và bỏ cột cũ
+## 9. Contract phase: stop using and drop the old column
 
-Trước khi ứng dụng dừng ghi cột cũ, cần xem lại các ràng buộc của nó. Trong ví dụ, `recipient_name` ban đầu là `NOT NULL`. Một phiên bản chỉ insert cột mới sẽ lỗi nếu ràng buộc cũ vẫn giữ nguyên.
+Before the application stops writing the old column, review its constraints. In the example, `recipient_name` was originally `NOT NULL`. A release that inserts only the new column will fail if the old constraint stays intact.
 
-Có thể cần một migration tương thích trung gian:
+An intermediate compatibility migration may be needed:
 
 ```sql
 ALTER TABLE orders
     ALTER COLUMN recipient_name DROP NOT NULL;
 ```
 
-Sau đó triển khai phiên bản R3 chỉ đọc và ghi cột mới. Khi chắc chắn:
+Then deploy release R3, which reads and writes only the new column. Only once you confirm:
 
-- Tất cả instance, worker và tích hợp không còn tham chiếu cột cũ.
-- Kiểm thử và quan sát xác nhận hợp đồng mới hoạt động.
-- Cửa sổ rollback về phiên bản cần cột cũ đã được xử lý theo kế hoạch.
-- Dữ liệu cần giữ đã được bảo toàn.
+- No remaining instances, workers, or integrations reference the old column.
+- Tests and observability confirm the new contract works.
+- Any rollback window to versions requiring the old column has passed per plan.
+- Any data that must be retained has been preserved.
 
-thì mới đưa migration xóa cột cũ vào một đợt triển khai phù hợp:
+should you schedule the migration dropping the old column in an appropriate release:
 
 ```sql
 ALTER TABLE orders DROP COLUMN recipient_name;
 ```
 
-Không đóng gói sẵn migration xóa cột trong một artifact sẽ tự chạy ngay trước khi các instance cũ kịp ngừng. Thứ tự số phiên bản migration không thay thế việc chia đợt phát hành và xác nhận điều kiện triển khai.
+Do not bundle the drop-column migration into an artifact that will execute automatically before old instances have finished draining. Migration version numbers do not substitute for staged rollouts and verifying deployment gates.
 
-### Ma trận tương thích giúp tránh suy đoán
+### Compatibility matrix avoids guesswork
 
-| Phiên bản ứng dụng | Đọc | Ghi | Điều kiện quan trọng |
+| Application version | Reads | Writes | Key conditions |
 |---|---|---|---|
-| R0 cũ | Cột cũ | Cột cũ | Chỉ tương thích khi các ràng buộc mới vẫn cho phép writer cũ |
-| R1 chuyển tiếp | Cột cũ | Cả hai | Cột mới đã tồn tại; cột cũ còn là nguồn chuẩn |
-| R2 chuyển đọc | Cột mới | Cả hai | Đã đối soát dữ liệu và không còn writer chỉ ghi cột cũ |
-| R3 mới | Cột mới | Cột mới | Cột cũ không còn bắt buộc cho insert; mọi reader cần cột cũ đã được xử lý |
+| R0 (old) | Old column | Old column | Compatible only while new constraints still allow old writers |
+| R1 (transitional) | Old column | Both | New column exists; old column remains canonical |
+| R2 (read-switched) | New column | Both | Data reconciled and no writers touch only the old column |
+| R3 (new) | New column | New column | Old column no longer required for inserts; all readers needing old column handled |
 
-Không thể chọn tùy ý một phiên bản cũ để rollback trong mọi giai đoạn. Ví dụ sau khi R3 tạo các hàng chỉ có dữ liệu ở cột mới, R1 đọc cột cũ có thể không còn cho kết quả đúng. Sau khi bỏ cột cũ, các phiên bản còn ghi nó sẽ lỗi.
+You cannot arbitrarily roll back to any old version at every stage. For instance, after R3 creates rows populated only in the new column, rolling back to R1 reading the old column will yield incorrect results. Once the old column is dropped, versions still writing it will fail.
 
-## 10. Ai thực thi migration?
+## 10. Who executes migrations?
 
-Có hai cách phổ biến, tùy quy mô và môi trường:
+There are two common options, depending on scale and environment:
 
-### Chạy trong quá trình khởi động ứng dụng
+### Run during application startup
 
-Framework tích hợp công cụ migration trước khi ứng dụng phục vụ các luồng phụ thuộc lược đồ. Cách này đơn giản cho nhiều môi trường phát triển và một số ứng dụng vận hành gọn.
+The framework runs the migration tool before the application serves schema-dependent traffic. This is simple for many development environments and compact operational setups.
 
-Cần hiểu cơ chế điều phối của công cụ khi nhiều instance cùng khởi động, thời gian chờ migration, quyền của tài khoản database và cách startup failure được xử lý. Không tự tạo một đoạn `if table not exists` trong mỗi Mapper để thay cơ chế đó.
+Understand how the tool coordinates concurrent instance startups, migration timeouts, database account privileges, and startup failure handling. Never hand-roll `if table not exists` inside Mappers to replace that mechanism.
 
-### Chạy bằng bước triển khai riêng
+### Run as a dedicated deployment step
 
-Pipeline hoặc job chuyên trách áp dụng migration trước hoặc giữa các đợt triển khai ứng dụng theo kế hoạch tương thích. Cách này cho phép quản lý quyền DDL và thời điểm thay đổi rõ hơn.
+A pipeline or dedicated job applies migrations before or between application rollouts according to the compatibility plan. This separates DDL privileges and timing control more cleanly.
 
-Dù chọn cách nào, cần một nguồn lịch sử lược đồ chính. Không để migration tool, `schema.sql` tự động và một initializer tự viết cùng thực thi DDL chồng lấn mà không có quy tắc phối hợp.
+Either way, maintain a single source of truth for schema history. Never let a migration tool, an automatic `schema.sql`, and a custom initializer run overlapping DDL without coordination rules.
 
-Tài khoản runtime có thể chỉ cần quyền đọc/ghi dữ liệu, còn tài khoản migration có quyền thay đổi lược đồ phù hợp. Đây là lựa chọn phân quyền vận hành, không phải trách nhiệm của `resultMap` hoặc Mapper interface.
+The runtime account may only need data read/write privileges, while the migration account holds privileges to alter the schema. That is an operational privilege boundary, not the job of `resultMap` or Mapper interfaces.
 
-## 11. Lịch sử migration và rollback
+## 11. Migration history and rollbacks
 
-### Không sửa migration đã được áp dụng tùy tiện
+### Do not arbitrarily edit already-applied migrations
 
-Nếu một migration phiên bản đã được chạy ở môi trường dùng chung, sửa nội dung file cũ có thể làm lịch sử hoặc checksum không khớp. Cách thường dùng là thêm migration mới để đưa trạng thái hiện tại sang trạng thái mong muốn.
+Once a versioned migration has run in a shared environment, modifying the old file can break history or checksums. The standard approach is adding a new migration to move from the current state to the desired state.
 
-Cơ chế versioned migration và repeatable migration có hợp đồng khác nhau tùy công cụ. Không dùng một file có thể chạy lại để thực hiện thay đổi phá hủy dữ liệu mà không xem xét rõ ngữ nghĩa của nó.
+Versioned migrations and repeatable migrations have different contracts depending on the tool. Never use a repeatable file for destructive changes without carefully reviewing its semantics.
 
-Nếu database đã tồn tại trước khi bắt đầu dùng công cụ migration, việc thiết lập baseline cần phản ánh đúng lược đồ thực tế. Đánh dấu lịch sử là “đã chạy” không làm những thay đổi chưa có tự xuất hiện.
+If a database predates migration-tool adoption, establishing a baseline must reflect the actual schema. Marking history as "applied" does not cause missing changes to appear magically.
 
-### Rollback mã không tự hoàn tác database
+### Rolling back code does not automatically undo database changes
 
-Triển khai lại một artifact Java cũ không tự phục hồi cột đã bị xóa hoặc dữ liệu đã bị chuyển đổi mất thông tin. Ngay cả công cụ có cơ chế hoàn tác cũng không bảo đảm mọi thao tác dữ liệu đều đảo ngược được.
+Redeploying an older Java artifact does not restore dropped columns or lossy data transformations. Even tools with undo features cannot guarantee every data operation is reversible.
 
-Kế hoạch khắc phục có thể gồm migration sửa tiếp, khôi phục từ nguồn dữ liệu còn giữ hoặc một quy trình phục hồi đã chuẩn bị. Với thay đổi mất thông tin, cần xem xét việc giữ dữ liệu gốc và cửa sổ tương thích trước khi thu hẹp lược đồ.
+Remediation plans may involve forward-fix migrations, restoring from retained data sources, or a prepared recovery procedure. For lossy changes, consider retaining source data and maintaining a compatibility window before contracting the schema.
 
-### DDL không có cùng ngữ nghĩa giao dịch trên mọi database
+### DDL does not share the same transaction semantics across all databases
 
-Không suy luận rằng vì `@Transactional` bao quanh một service nên mọi `ALTER TABLE` qua Mapper sẽ được rollback như DML. Database, câu DDL cụ thể và công cụ thực thi quyết định khả năng giao dịch của thao tác đó.
+Do not assume that because `@Transactional` wraps a service, any `ALTER TABLE` executed through a Mapper will roll back like DML. The database, specific DDL statement, and execution tool govern whether the operation is transactional.
 
-Các yêu cầu đặc biệt như xây index theo một chế độ trực tuyến hoặc chạy ngoài transaction cần được cấu hình theo công cụ và database đang sử dụng, thay vì giấu trong logic nghiệp vụ.
+Special requirements such as building indexes online or running outside transactions must be configured via the migration tool and target database rather than hidden inside business logic.
 
-## 12. Migration index và thay đổi hiệu năng
+## 12. Index migrations and performance changes
 
-Một truy vấn MyBatis mới có thể cần index mới. Index thuộc lược đồ nên được quản lý bằng migration, còn câu truy vấn và mapping vẫn thuộc mapper.
+A new MyBatis query may need a new index. Indexes belong to the schema and should be managed via migrations, while the query and mapping remain with the mapper.
 
-Kế hoạch thường cần xét:
+Plans generally need to consider:
 
-1. Query mới sẽ chạy trên dữ liệu và bộ lọc nào.
-2. Index cần có trước khi bật lưu lượng cho query đó hay không.
-3. Việc tạo index ảnh hưởng khóa, I/O và thời gian triển khai ra sao.
-4. Kế hoạch thực thi sau thay đổi có đáp ứng mục tiêu không.
-5. Index cũ có thực sự không còn được các phiên bản hoặc truy vấn khác sử dụng trước khi bỏ không.
+1. Which data and filters the new query will run against.
+2. Whether the index must exist before enabling traffic for that query.
+3. How index creation impacts locks, I/O, and deployment duration.
+4. Whether post-change execution plans meet goals.
+5. Whether old indexes are truly unused by other versions or queries before dropping them.
 
-Không tạo index từ một method tìm kiếm mỗi khi method được gọi. Cũng không coi việc thêm index là một thay đổi chỉ liên quan đến XML: nó có chi phí ghi, dung lượng và vòng đời riêng.
+Never create indexes inside a search method on every invocation. Nor should you treat adding an index as an XML-only change: it carries write overhead, storage cost, and its own lifecycle.
 
-## 13. Kiểm chứng riêng từng trách nhiệm và cả đường phối hợp
+## 13. Verify each responsibility separately and together
 
-### Database mới
+### Clean database
 
-Tạo database sạch, áp dụng toàn bộ migration được phép của đợt phát hành rồi chạy các mapper tiêu biểu. Điều này phát hiện resource thiếu, lỗi thứ tự và sự khác biệt giữa lược đồ mong đợi với lược đồ thực tế.
+Create a fresh database, apply all release migrations, and run representative mappers. This catches missing resources, ordering bugs, and mismatches between expected and actual schemas.
 
-### Nâng cấp từ trạng thái cũ
+### Upgrading from older states
 
-Chuẩn bị dữ liệu đại diện ở phiên bản lược đồ được hỗ trợ, áp dụng bước nâng cấp rồi kiểm tra dữ liệu và ràng buộc. Chỉ kiểm tra database sạch không chứng minh backfill hoạt động đúng trên dữ liệu đã có.
+Prepare representative data on a supported prior schema version, apply the upgrade steps, and verify data and constraints. Testing only on an empty clean database does not prove backfills work on existing data.
 
-### Tương thích nhiều phiên bản
+### Multi-version compatibility
 
-Với kế hoạch rolling deployment, kiểm tra các cặp ứng dụng và lược đồ trong ma trận được cam kết. Đặc biệt chú ý writer cũ, dữ liệu đã backfill và thời điểm đổi nguồn đọc.
+For rolling deployments, test the committed application-and-schema pairs in the compatibility matrix. Pay special attention to old writers, backfilled rows, and the moment read sources switch.
 
-### Mapper và ánh xạ
+### Mappers and mappings
 
-Kiểm tra binding, `resultMap`, enum/JSON `TypeHandler` nếu có, các giá trị null và các câu INSERT/UPDATE. Cột được đổi tên nhưng alias giữ nguyên vẫn cần được kiểm chứng trên query thật.
+Test binding, `resultMap`, enum/JSON `TypeHandler` implementations if any, null values, and `INSERT`/`UPDATE` statements. Renamed columns kept behind aliases must still be verified with real queries.
 
-### Database đúng loại
+### Right database engine
 
-Một database kiểm thử có dialect khác có thể không tái hiện đúng DDL, khóa, kiểu dữ liệu hoặc cách thực thi của database production. Với thay đổi lược đồ quan trọng, môi trường kiểm thử cần đủ gần để kiểm tra các đặc tính mà thay đổi dựa vào.
+A test database with a different dialect may not reproduce production DDL, locking, data types, or execution behavior. For important schema changes, the test environment must be close enough to exercise the properties the change relies on.
 
-Không cần đưa logic migration vào unit test của service. Service test xác minh nghiệp vụ; migration test xác minh chuyển trạng thái database; mapper integration test xác minh truy vấn và ánh xạ. Một số test phối hợp ở đường triển khai giúp chứng minh các phần làm việc cùng nhau.
+You do not need migration logic in service unit tests. Service tests verify business logic; migration tests verify database state transitions; mapper integration tests verify queries and mappings. Coordinated deployment-path tests verify that the pieces work together.
 
-## 14. Những dấu hiệu đang trộn trách nhiệm
+## 14. Signs responsibilities are getting mixed up
 
-| Dấu hiệu | Hướng tổ chức lại |
+| Symptom | Reorganization direction |
 |---|---|
-| Service tạo bảng khi nhận request đầu tiên | Đưa DDL vào cơ chế khởi tạo/migration có lịch sử rõ ràng |
-| Mapper vừa đổi cột vừa thực hiện nghiệp vụ | Tách bước chuyển lược đồ khỏi statement nghiệp vụ |
-| Đổi `resultMap` nhưng không có kế hoạch database | Bổ sung thay đổi lược đồ và ma trận tương thích |
-| Backfill chạy âm thầm khi đọc từng hàng | Chuyển thành tác vụ chuyển dữ liệu có tiến độ và điều kiện hoàn tất |
-| Chỉ sửa database thủ công rồi chỉnh XML | Ghi nhận đường nâng cấp tái lập được trong lịch sử được quản lý |
-| Contract migration chạy trước khi instance cũ ngừng | Chia đợt triển khai và đặt điều kiện chuyển giai đoạn |
-| Rollback artifact được coi là rollback dữ liệu | Lập kế hoạch phục hồi và tương thích riêng cho database |
+| Service creates tables on first request | Move DDL into a history-tracked initialization/migration mechanism |
+| Mapper both alters columns and runs business logic | Separate schema evolution steps from business statements |
+| `resultMap` changes without a database plan | Add schema migrations and a compatibility matrix |
+| Backfill runs silently row-by-row on reads | Move to a tracked data-migration job with progress and completion criteria |
+| Manual database edits followed by XML tweaks | Record reproducible upgrade paths in managed migration history |
+| Contract migration runs before old instances stop | Split deployment stages and enforce rollout gates |
+| Artifact rollback treated as data rollback | Create separate database compatibility and recovery plans |
 
-Migration sở hữu quá trình database thay đổi theo thời gian. Mapper, `resultMap` và `TypeHandler` sở hữu cách ứng dụng tương tác với một trạng thái lược đồ được hỗ trợ. Giữ hai trách nhiệm tách biệt, đồng thời thiết kế chúng trong một kế hoạch triển khai, giúp SQL vẫn tường minh mà việc nâng cấp dữ liệu không phụ thuộc vào hành vi ngẫu nhiên của ứng dụng.
+Migrations own how the database evolves over time. Mappers, `resultMap`, and `TypeHandler` own how the application interacts with a supported schema state. Keeping these two responsibilities separate while planning them together in a unified release keeps SQL explicit and ensures data upgrades never depend on accidental application behavior.

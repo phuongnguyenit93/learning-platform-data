@@ -1,26 +1,26 @@
-# Aggregation pipeline với lọc, biến đổi, phân nhóm và tổng hợp
+# Aggregation Pipelines with Filtering, Transformation, Grouping, and Summarization
 
-Khi một ứng dụng Java cần trả danh sách đơn hàng theo điều kiện, `find()` thường đủ. Nhưng khi API cần **doanh thu theo khách hàng, số đơn theo ngày, số sản phẩm đã bán, top N hoặc nhiều thống kê trên một tập dữ liệu**, việc tải toàn bộ tài liệu về Java rồi lặp bằng vòng `for` thường làm tăng dữ liệu qua mạng, bộ nhớ và chi phí xử lý. MongoDB cung cấp **aggregation pipeline**: chuỗi các *stage* chạy trên máy chủ để nhận tài liệu, lọc, biến đổi, nhóm, tính toán và trả kết quả.
+When a Java application needs a filtered list of orders, `find()` is usually sufficient. But when an API needs **revenue per customer, daily order counts, units sold per product, top-N leaderboards, or multi-step summaries across a dataset**, pulling every document into Java and looping with `for` increases network traffic, memory pressure, and CPU work. MongoDB provides the **aggregation pipeline**: an ordered sequence of *stages* running on the server to receive documents, filter, reshape, group, compute, and return results.
 
-Bài thuộc chương **Truy vấn MongoDB** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Trọng tâm là hiểu ngữ nghĩa `$match`, `$project`, `$set`, `$unwind`, `$group`, `$sort`, `$limit` và các bước tổng hợp liên quan; áp dụng qua **MongoDB Java Sync Driver**, đọc `explain`, lựa chọn index, kiểm soát bộ nhớ, tính nhất quán và timeout. Đây là một phần của kỹ năng truy cập NoSQL trong Java bên cạnh Redis, Cassandra và Neo4j: không giả định mọi datastore có ngôn ngữ aggregation tương đương.
+This lesson belongs to the **MongoDB Queries** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The focus is on understanding `$match`, `$project`, `$set`, `$unwind`, `$group`, `$sort`, `$limit`, and related aggregation stages; applying them via the **MongoDB Java Sync Driver**; reading `explain`; choosing indexes; and managing memory, consistency, and timeouts. This sits alongside Redis, Cassandra, and Neo4j in Java NoSQL access: never assume every datastore offers an equivalent aggregation language.
 
-## 1. Pipeline là gì? Đầu ra của một stage là đầu vào của stage sau
+## 1. What Is a Pipeline? One Stage's Output Is the Next Stage's Input
 
-Một pipeline là **mảng có thứ tự** các stage. Mỗi stage có dạng một document với toán tử như `$match`, `$group`, `$project`. Đầu vào thường là tập tài liệu từ collection; đầu ra có thể vẫn là tài liệu gốc, tài liệu đã biến đổi, một dòng tóm tắt cho mỗi nhóm hoặc một tập con có thứ tự.
+A pipeline is an **ordered array** of stages. Each stage is a document keyed by an operator such as `$match`, `$group`, or `$project`. Input typically starts from documents in a collection; output may be original documents, reshaped documents, one summary row per group, or an ordered subset.
 
 ```mermaid
 flowchart LR
     A[(orders collection)] --> B["$match<br/>tenant, status, time"]
     B --> C["$group<br/>customerId, sum, count"]
-    C --> D["$project<br/>đặt tên cột"]
-    D --> E["$sort<br/>revenue giảm dần"]
-    E --> F["$limit<br/>20 khách hàng"]
+    C --> D["$project<br/>rename output fields"]
+    D --> E["$sort<br/>revenue descending"]
+    E --> F["$limit<br/>20 customers"]
     F --> G[Java API: report DTO]
 ```
 
-**Thứ tự stage ảnh hưởng cả kết quả lẫn hiệu năng.** Nếu đặt `$limit: 20` *trước* `$group`, ta chỉ tổng hợp 20 đơn hàng đầu vào thay vì toàn bộ đơn đủ điều kiện. Nếu đặt `$match` phù hợp sớm, thường có cơ hội giảm tài liệu đi vào các bước tốn kém sau. MongoDB có bộ tối ưu pipeline và có thể sắp xếp lại một số phép toán **khi không đổi ngữ nghĩa**, nhưng không nên dựa vào optimizer để cứu một pipeline thiết kế sai.
+**Stage order affects both correctness and performance.** Placing `$limit: 20` *before* `$group` aggregates only 20 input orders rather than all qualifying orders. Placing selective `$match` stages early gives MongoDB the chance to shrink documents entering expensive later stages. MongoDB's pipeline optimizer can reorder certain operations **when semantics are preserved**, yet you should never rely on the optimizer to rescue a broken pipeline design.
 
-Trong MongoDB shell:
+In the MongoDB shell:
 
 ```javascript
 db.orders.aggregate([
@@ -31,23 +31,23 @@ db.orders.aggregate([
 ]);
 ```
 
-Đây là truy vấn **đọc và tính toán**. Một số stage đặc biệt như `$merge` hoặc `$out` có thể **ghi dữ liệu**, nên không được coi mọi lời gọi `aggregate()` là thuần đọc.
+This is a **read and compute** query. Special stages such as `$merge` or `$out` **write data**, so never treat every `aggregate()` call as purely read-only.
 
-## 2. Bộ dữ liệu mẫu và hợp đồng nghiệp vụ
+## 2. Sample Dataset and Business Contract
 
-Giả sử collection `orders` lưu một đơn hàng dưới dạng một document. Các trường:
+Suppose `orders` stores one order per document with these fields:
 
-| Trường | Kiểu BSON kỳ vọng | Ý nghĩa |
+| Field | Expected BSON type | Meaning |
 | --- | --- | --- |
-| `_id` | String (mẫu này) | ID đơn hàng duy nhất trong collection |
-| `tenantId` | String | Phạm vi dữ liệu của tổ chức/người dùng thuê |
-| `customerId` | String | ID khách đặt đơn |
+| `_id` | String (this sample) | Unique order ID in the collection |
+| `tenantId` | String | Tenant / organization data boundary |
+| `customerId` | String | Customer placing the order |
 | `status` | String | `PAID`, `CANCELLED`, `REFUNDED`… |
-| `placedAt` | Date | Thời điểm đặt đơn, lưu mốc UTC |
-| `total` | Decimal128 | Tổng tiền đã tính theo quy tắc nghiệp vụ |
-| `items` | Array of documents | Các dòng hàng: SKU, số lượng, đơn giá |
+| `placedAt` | Date | Order placement instant, stored in UTC |
+| `total` | Decimal128 | Total amount computed per business rules |
+| `items` | Array of documents | Line items: SKU, quantity, unit price |
 
-Dữ liệu minh họa trong `mongosh`:
+Sample data in `mongosh`:
 
 ```javascript
 db.orders.insertMany([
@@ -87,13 +87,13 @@ db.orders.insertMany([
 ]);
 ```
 
-Để tránh sai số dấu phẩy động trong ví dụ tiền tệ, dữ liệu dùng `Decimal128` thay vì dựa vào `double`. Khi thiết kế ứng dụng thật, phải thống nhất **đơn vị tiền, loại tiền tệ, quy tắc làm tròn, thuế, phí, hoàn tiền và trạng thái đơn**. Một pipeline cộng `total` của đơn `PAID` chưa tự là “doanh thu kế toán ròng” nếu chưa xử lý refund/discount theo định nghĩa sản phẩm.
+To avoid floating-point rounding errors in monetary examples, the data uses `Decimal128` rather than `double`. In real applications, align on **currency units, currency codes, rounding rules, taxes, fees, refunds, and order statuses**. Summing `total` over `PAID` orders is not automatically "net accounting revenue" unless refunds and discounts match the product definition.
 
-**Dự kiến:** hai đơn `PAID` của `u42` có tổng `155.50`; một đơn `PAID` của `u55` có tổng `70.00`. Đơn `o104` bị hủy **không** được tính khi lọc `PAID`.
+**Expected:** `u42`'s two `PAID` orders sum to `155.50`; `u55`'s one `PAID` order sums to `70.00`. Cancelled order `o104` is **excluded** when filtering `PAID`.
 
-## 3. `$match`: lọc đúng tập dữ liệu ngay từ đầu
+## 3. `$match`: Filtering the Right Data Up Front
 
-`$match` dùng cú pháp điều kiện tương tự `find`, giúp chỉ đưa các tài liệu phù hợp vào các stage sau. Ví dụ lọc đơn đã thanh toán thuộc tenant `t1` trong tháng 11/2026:
+`$match` uses query filter syntax similar to `find`, passing only qualifying documents to subsequent stages. Example filtering paid orders for tenant `t1` in November 2026:
 
 ```javascript
 db.orders.aggregate([
@@ -110,21 +110,21 @@ db.orders.aggregate([
 ]);
 ```
 
-### 3.1. Tại sao dùng khoảng nửa mở `[from, to)`?
+### 3.1. Why Use Half-Open Intervals `[from, to)`?
 
-Điều kiện `$gte` mốc đầu và `$lt` mốc cuối giúp tránh tự đoán độ chính xác mili-giây của BSON Date, không phải viết `23:59:59.999` cho mỗi kỳ. Nếu yêu cầu “tháng theo giờ Việt Nam”, **mốc UTC của đầu/cuối tháng theo Asia/Ho_Chi_Minh** phải được tính đúng ở tầng ứng dụng; không tự dùng `00:00Z` rồi gọi đó là 00:00 giờ địa phương.
+Combining `$gte` start bound and `$lt` end bound avoids guessing BSON Date millisecond granularity or writing `23:59:59.999` per period. If the requirement is "month in Vietnam time", the **UTC instants for the start and end of the month in `Asia/Ho_Chi_Minh`** must be calculated in the application layer; never label `00:00Z` as midnight local time.
 
-Điều kiện ngày phải dùng giá trị BSON Date, không dùng chuỗi `"2026-11-01"` để so sánh với trường Date. Với dữ liệu cũ có thể thiếu `placedAt` hoặc có kiểu khác, cần thống nhất schema và quy tắc xử lý trước khi phân tích.
+Date predicates must use BSON Date values, never comparing `"2026-11-01"` strings against a Date field. For legacy documents missing `placedAt` or having mixed types, standardize schemas and handling rules before aggregating.
 
-### 3.2. Không quên phạm vi tenant và quyền truy cập
+### 3.2. Never Omit Tenant Scope and Access Control
 
-Nếu `tenantId` đến từ **ngữ cảnh xác thực có kiểm chứng**, các stage đọc phải duy trì ràng buộc đó. Không lấy `tenantId` tùy ý từ query string và tin rằng đã phân vùng quyền. Khi `$lookup` sang collection khác, cũng phải kiểm tra quyền/tenant trên dữ liệu join; lọc đơn hàng theo tenant nhưng join user sai tenant có thể làm lộ thông tin.
+When `tenantId` comes from a **verified authentication context**, read stages must preserve that constraint. Never accept an arbitrary `tenantId` from a query string as proof of access. When using `$lookup` into another collection, also enforce tenant/permission checks on the joined data; filtering orders by tenant while joining users across tenants leaks data.
 
-Không phải mọi điều kiện `$match` đều sử dụng index. Khi `$match` xuất hiện ở đầu pipeline hoặc được optimizer đẩy về phía nguồn, MongoDB có thể dùng index phù hợp; khi điều kiện phụ thuộc trường tính mới tạo ở `$set`, nó thường không thể dùng index trực tiếp trên dữ liệu gốc cho biểu thức đó.
+Not every `$match` can use an index. When `$match` sits at the pipeline start—or gets pushed back by the optimizer—MongoDB can use suitable indexes; when a predicate depends on a field computed in `$set`, it generally cannot exploit an index on the raw field for that expression.
 
-### 3.3. Không thể đặt `$match` tùy ý trước mọi stage
+### 3.3. `$match` Cannot Always Sit Before Every Stage
 
-Giả sử cần khách có doanh thu trên 100:
+Suppose you want customers with revenue over 100:
 
 ```javascript
 db.orders.aggregate([
@@ -134,11 +134,11 @@ db.orders.aggregate([
 ]);
 ```
 
-`revenue` **chưa tồn tại** trước `$group`. Do đó, `$match` theo trường này phải đặt **sau** phép tính nhóm. Ngược lại, điều kiện `tenantId` và `status` nên xuất hiện trước để hạn chế đầu vào cho `$group`.
+`revenue` **does not exist** prior to `$group`. Hence the `$match` on `revenue` must come **after** grouping. Conversely, `tenantId` and `status` filters belong ahead of `$group` to shrink its input.
 
-## 4. `$project`: chọn, đổi tên và tính trường đầu ra
+## 4. `$project`: Selecting, Renaming, and Computing Output Fields
 
-`$project` định hình lại mỗi document: giữ một số trường, loại trường không cần thiết, đổi tên hoặc tạo trường tính toán.
+`$project` reshapes each document: keeping specific fields, dropping unneeded ones, renaming fields, or adding computed fields.
 
 ```javascript
 db.orders.aggregate([
@@ -156,26 +156,26 @@ db.orders.aggregate([
 ]);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `_id: 0` loại trường `_id` khỏi đầu ra; mặc định `_id` thường được bao gồm trừ khi bị loại.
-- `orderId: "$_id"` đưa giá trị ID sang tên trường phù hợp DTO API.
-- `customerId: 1` và `total: 1` giữ các trường từ tài liệu nguồn.
-- `isHighValue` là một biểu thức được tính ở thời điểm truy vấn, **không ghi** cờ mới vào collection.
+- `_id: 0` omits `_id` from the output; `_id` is otherwise included by default unless suppressed.
+- `orderId: "$_id"` maps the ID value to a field name matching the API DTO.
+- `customerId: 1` and `total: 1` retain fields from the source document.
+- `isHighValue` is computed at query time and **never written** back to the collection.
 
-Trong cùng một `$project`, MongoDB có quy tắc về việc trộn inclusion và exclusion; nhìn chung không trộn các `1` và `0` cho field tùy ý ngoài ngoại lệ phù hợp của `_id`. Ví dụ chỉ liệt kê các field cần trả, thay vì loại một danh sách rất dài không rõ chủ sở hữu.
+Within a single `$project`, MongoDB restricts mixing inclusion and exclusion; generally do not mix `1` and `0` on arbitrary fields aside from the `_id: 0` exception. Prefer explicitly listing fields to return rather than excluding a long list of fields with unclear ownership.
 
-### 4.1. Projection không thay được authorization
+### 4.1. Projection Does Not Replace Authorization
 
-Loại `email` hoặc `paymentToken` khỏi kết quả là một biện pháp giảm dữ liệu truyền đi, nhưng **không thay thế** kiểm soát quyền ở tầng API. Một pipeline khác hoặc đường đọc trực tiếp vẫn có thể trả trường đó nếu không được hạn chế. Quyết định dùng projection phải được kết hợp với kiểm tra tenant/authorization và schema kết quả.
+Dropping `email` or `paymentToken` reduces bytes on the wire, yet **does not replace** API-level authorization. Another pipeline or direct read path could still expose those fields if access isn't restricted. Always pair projections with tenant/authorization checks and output schema validation.
 
-### 4.2. Loại trường sớm có luôn tối ưu không?
+### 4.2. Is Dropping Fields Early Always Faster?
 
-Không nhất thiết. Bộ tối ưu MongoDB có thể tự xác định trường cần thiết cho pipeline; đôi khi đặt `$project` thật sớm không tạo lợi ích vì optimizer đã làm được. Projection cũng có thể khiến một bước sau thiếu trường cần dùng. Thiết kế pipeline rõ ràng rồi dùng `explain` và số liệu thực tế để xác nhận, không coi “`$project` càng sớm càng tốt” là quy tắc cứng.
+Not necessarily. MongoDB's optimizer automatically tracks which fields later stages need; adding an early `$project` sometimes adds zero benefit because the optimizer already prunes fields. Early projection can also accidentally strip a field needed by a later stage. Design pipelines cleanly and verify with `explain` and measurements rather than treating "put `$project` as early as possible" as a rigid rule.
 
-## 5. `$set`/`$addFields`, `$unset` và biểu thức biến đổi
+## 5. `$set`/`$addFields`, `$unset`, and Transformation Expressions
 
-`$set` là alias của `$addFields`: thêm hoặc thay giá trị một số trường **trong dòng tài liệu đang đi qua pipeline**. `$unset` loại các trường không còn cần ở các bước sau.
+`$set` (an alias for `$addFields`) adds or overwrites fields **on documents flowing through the pipeline**. `$unset` drops fields no longer needed by later stages.
 
 ```javascript
 db.orders.aggregate([
@@ -203,22 +203,22 @@ db.orders.aggregate([
 ]);
 ```
 
-Chú ý:
+Notes:
 
-- `$dateToString` biến ngày thành chuỗi theo timezone; có thể thuận tiện khi trả DTO nhưng nếu dùng chuỗi để nhóm/sắp xếp cần hiểu định dạng.
-- `$ifNull` dùng giá trị thay thế khi biểu thức đầu tiên là `null` hoặc không có trường, theo quy tắc của toán tử. Việc thay thiếu dữ liệu bằng mặc định phải có **ý nghĩa nghiệp vụ**, không làm sai báo cáo.
-- Các stage này **không cập nhật document nguồn**. Muốn ghi kết quả của pipeline, phải dùng cơ chế khác được hỗ trợ, không suy từ tên `$set` rằng nó tương đương `updateOne`.
-- Những phép chuyển `$toInt`/`$toDecimal` có thể thất bại với chuỗi sai định dạng; đối với dữ liệu nhập không chuẩn, cân nhắc `$convert` với `onError`/`onNull` và theo dõi lỗi chất lượng dữ liệu.
+- `$dateToString` formats dates as strings in a timezone; handy for DTO output, though grouping/sorting on strings requires understanding string format semantics.
+- `$ifNull` substitutes a fallback when the first expression evaluates to `null` or is missing, per operator rules. Replacing missing data with defaults must reflect **sound business semantics** rather than distorting reports.
+- These stages **do not modify source documents**. Writing pipeline results requires explicit output mechanisms—never confuse aggregation `$set` with `updateOne`.
+- Conversions like `$toInt`/`$toDecimal` fail on malformed strings; for messy inputs, consider `$convert` with `onError`/`onNull` and monitor data quality errors.
 
-### 5.1. Biến đổi phải giữ nguyên đơn vị và ý nghĩa
+### 5.1. Transformations Must Preserve Units and Meaning
 
-Nếu `total` là Decimal128 tiền VND hoặc USD, không tự ép về Java `double` rồi làm tròn chỉ để tiện tính toán. Chọn schema số đồng nhất, một loại tiền hoặc trường currency rõ ràng; không cộng các đồng tiền khác nhau. Biểu thức như `$multiply`, `$subtract` và `$divide` phải xét null, zero denominator và kiểu số. Cơ chế MongoDB hỗ trợ phép tính nhưng **không định nghĩa sẵn công thức doanh thu hợp lệ**.
+If `total` is `Decimal128` in VND or USD, never cast it to Java `double` and round casually. Keep uniform numeric schemas and explicit currencies; never sum amounts across different currencies. Expressions like `$multiply`, `$subtract`, and `$divide` must handle nulls, zero divisors, and numeric types. MongoDB provides arithmetic operators, yet **does not define your valid revenue formula**.
 
-## 6. `$group`: nhóm theo khóa và sử dụng accumulator
+## 6. `$group`: Grouping by Key and Using Accumulators
 
-`$group` biến nhiều document thành **một document cho mỗi khóa nhóm**. Trường `_id` trong stage `$group` là **group key**, không nhất thiết là `_id` của tài liệu nguồn.
+`$group` collapses multiple documents into **one document per group key**. The `_id` field inside `$group` is the **group key**, not necessarily the source document's `_id`.
 
-Ví dụ tính doanh thu và số đơn `PAID` theo khách:
+Example computing per-customer revenue and `PAID` order count:
 
 ```javascript
 db.orders.aggregate([
@@ -248,34 +248,34 @@ db.orders.aggregate([
 ]);
 ```
 
-Với dữ liệu mẫu:
+On the sample data:
 
 | customerId | paidOrderCount | revenue | averageOrderValue |
 | --- | ---: | ---: | ---: |
 | `u42` | 2 | 155.50 | 77.75 |
 | `u55` | 1 | 70.00 | 70.00 |
 
-`$sum: 1` đếm **số document đi vào nhóm**, không nhất thiết là số khách hàng duy nhất hoặc số item. `$sum: "$total"` cộng trường số của từng document. `$avg` tính trung bình trên các giá trị số phù hợp, không mặc nhiên là trung bình có trọng số theo số lượng item.
+`$sum: 1` counts **documents entering the group**, not necessarily unique customers or line items. `$sum: "$total"` sums numeric field values per document. `$avg` averages numeric values per document, not a per-item weighted average.
 
-### 6.1. Accumulator phổ biến và bẫy ngữ nghĩa
+### 6.1. Common Accumulators and Semantic Traps
 
-| Accumulator | Công dụng | Cảnh báo |
+| Accumulator | Purpose | Warning |
 | --- | --- | --- |
-| `$sum: 1` | Đếm tài liệu thuộc nhóm | Sau `$unwind` có thể đếm số dòng hàng, không còn là số đơn |
-| `$sum: "$total"` | Tổng giá trị số | Giá trị thiếu/không phải số không tự biến thành doanh thu hợp lệ |
-| `$avg: "$total"` | Trung bình các giá trị số | Không phải trung bình của tổng mỗi người nếu nhóm ở mức đơn |
-| `$min`, `$max` | Giá trị nhỏ nhất/lớn nhất theo biểu thức | Với ngày tháng, phụ thuộc timezone chỉ khi biến đổi thời gian |
-| `$first`, `$last` | Giá trị đầu/cuối theo thứ tự document đến stage | Nếu không có thứ tự đầu vào xác định, không dùng để suy “mới nhất” |
-| `$push` | Gom giá trị thành mảng, có thể chứa trùng | Mảng rất lớn làm tăng memory và kích thước document |
-| `$addToSet` | Gom các giá trị phân biệt vào mảng | Không bảo đảm thứ tự của các phần tử; có thể tốn bộ nhớ |
+| `$sum: 1` | Count documents in group | After `$unwind`, counts line items instead of orders |
+| `$sum: "$total"` | Sum numeric values | Missing or non-numeric values do not automatically become valid revenue |
+| `$avg: "$total"` | Average numeric values | Not the average of per-person totals when grouping at order level |
+| `$min`, `$max` | Minimum/maximum of expression | For dates, timezone only matters when transforming into local calendar components |
+| `$first`, `$last` | First/last value in arrival order | Without deterministic input sort, never rely on these for "newest" |
+| `$push` | Collect values into array (allows duplicates) | Huge arrays consume memory and hit document size limits |
+| `$addToSet` | Collect distinct values into array | Does not guarantee element order; can consume heavy memory |
 
-Đặc biệt, **`$group` không bảo đảm thứ tự đầu ra**. Một pipeline có `$group` rồi `$limit: 20` mà không `$sort` không có nghĩa “top 20”. Nếu muốn “đơn mới nhất theo customer”, có thể cần `$sort` theo `placedAt` và tie-breaker `_id` **trước** `$group` rồi `$first`, hoặc một phương án dùng accumulator mới phù hợp phiên bản; sau đó vẫn sắp xếp kết quả theo yêu cầu hiển thị.
+Notably, **`$group` does not preserve output order**. A pipeline with `$group` followed by `$limit: 20` without `$sort` does not yield "top 20". To get "newest order per customer", you may need `$sort` on `placedAt` + `_id` tie-breaker **before** `$group` with `$first` (or newer version-appropriate accumulators), and still sort the final output for display.
 
-### 6.2. Khóa nhóm bị thiếu hoặc bằng null
+### 6.2. Missing or Null Group Keys
 
-Nếu một số đơn thiếu `customerId`, nhóm theo `"$customerId"` có thể tạo một nhóm `_id: null` cho dữ liệu không đầy đủ. Việc hiển thị nhóm đó là “khách hàng thật” là sai. Cần quyết định: loại tài liệu không hợp lệ trong `$match`, nhóm vào nhóm “UNKNOWN” có quy tắc rõ, hoặc báo lỗi chất lượng dữ liệu.
+If some orders lack `customerId`, grouping by `"$customerId"` produces an `_id: null` bucket for incomplete records. Rendering that group as a "real customer" is wrong. Decide explicitly: filter invalid documents in `$match`, bucket into an explicit `"UNKNOWN"` group, or raise a data-quality error.
 
-Đối với hệ thống đa tenant, thường nên nhóm theo **tenant và khách hàng** thay vì chỉ `customerId` khi pipeline có thể bao quát nhiều tenant:
+In multi-tenant systems, prefer grouping by **tenant and customer** rather than `customerId` alone whenever a pipeline spans multiple tenants:
 
 ```javascript
 {
@@ -286,13 +286,13 @@ Nếu một số đơn thiếu `customerId`, nhóm theo `"$customerId"` có th�
 }
 ```
 
-Điều này không thay thế kiểm tra quyền; nó ngăn việc gộp dữ liệu của hai tenant có ID khách hàng trùng nhau nếu truy vấn đã được phép xử lý nhiều tenant.
+This does not replace authorization; it prevents merging records from two tenants that happen to share customer IDs when a pipeline legitimately processes multiple tenants.
 
-## 7. `$sort`, `$skip`, `$limit`: thứ tự và số kết quả
+## 7. `$sort`, `$skip`, `$limit`: Ordering and Bounding Results
 
-`$sort` đặt thứ tự. `$limit` chỉ giới hạn số document **được chuyển tới đầu ra** của stage, không bảo đảm chỉ đọc đúng ngần ấy document. `$skip` bỏ qua một số document trước khi trả trang.
+`$sort` establishes order. `$limit` only caps documents **emitted by that stage**, never guaranteeing only that many documents were read. `$skip` discards a number of leading documents before returning results.
 
-Để lấy top khách hàng theo revenue:
+To fetch top customers by revenue:
 
 ```javascript
 db.orders.aggregate([
@@ -303,9 +303,9 @@ db.orders.aggregate([
 ]);
 ```
 
-Mọi đơn phù hợp vẫn có thể cần được tổng hợp trước khi biết khách nào có doanh thu cao nhất. Index trên `revenue` của đơn hàng **không** giúp trực tiếp sort theo `revenue` vừa tính cho nhóm khách: đó là trường tổng hợp sau `$group`.
+All qualifying orders still generally need aggregation before the highest-revenue customers are known. An index on order amounts **cannot** directly sort by `revenue` computed per customer group: that field is synthesized after `$group`.
 
-Trong ví dụ danh sách đơn có thứ tự theo thời điểm:
+In an order-list pipeline sorted by timestamp:
 
 ```javascript
 db.orders.aggregate([
@@ -316,12 +316,12 @@ db.orders.aggregate([
 ]);
 ```
 
-Khi `$match` và `$sort` được index hỗ trợ phù hợp, database có thể không cần sắp xếp một tập lớn trong bộ nhớ. **Luôn dùng tie-breaker ổn định** như `_id` khi trường sort có thể trùng thời gian.
+When `$match` and `$sort` align with an index, the database can avoid sorting large sets in memory. **Always include a deterministic tie-breaker** like `_id` when timestamps can collide.
 
-### 7.1. Vì sao không đặt `$limit` trước `$group`?
+### 7.1. Why Not Put `$limit` Before `$group`?
 
 ```javascript
-// SAI nếu muốn doanh thu trên TOÀN BỘ đơn PAID:
+// WRONG if you want revenue across ALL PAID orders:
 db.orders.aggregate([
   { $match: { tenantId: "t1", status: "PAID" } },
   { $limit: 20 },
@@ -329,15 +329,15 @@ db.orders.aggregate([
 ]);
 ```
 
-Lệnh chỉ nhóm tối đa 20 document đầu vào. Nếu không `$sort`, 20 document đó cũng không đại diện “20 mới nhất”. Khi business yêu cầu **thống kê trên một mẫu cố định** thì limit trước group có thể có chủ đích, nhưng phải ghi rõ đó là thống kê của mẫu chứ không phải toàn bộ dữ liệu.
+This groups at most 20 incoming documents. Without `$sort`, those 20 documents are not even "the 20 newest". If business rules explicitly call for **stats over a bounded sample**, limiting before grouping can be intentional, provided it is clearly documented as a sample rather than full totals.
 
-### 7.2. Phân trang theo offset hay khóa?
+### 7.2. Offset vs. Keyset Pagination
 
-`$skip` lớn thường phải đi qua nhiều entry/document ở phía trước. Đối với danh sách nguồn có thứ tự ổn định, nên cân nhắc keyset pagination dựa trên cặp `(placedAt, _id)`. Đối với bảng xếp hạng từ `$group`, keyset theo **trường tính toán** không giống keyset trên index nguồn; có thể vẫn phải tính tổng toàn tập cho mỗi trang. Nếu bảng xếp hạng có lượng dữ liệu lớn và được đọc liên tục, cân nhắc materialized read model có quy tắc cập nhật/độ trễ rõ ràng.
+Large `$skip` values typically walk past many preceding entries/documents. For lists ordered directly on source fields, prefer keyset pagination on `(placedAt, _id)`. For `$group` leaderboards, keyset on a **computed field** differs from keyset on a source index; every page may still need to recompute totals across the dataset. For large, high-traffic leaderboards, consider a materialized read model with explicit update and lag SLAs.
 
-## 8. `$unwind`: một document có thể trở thành nhiều dòng
+## 8. `$unwind`: One Document Can Expand into Many Rows
 
-`$unwind` mở rộng một trường array để mỗi phần tử tạo một document đầu ra riêng. Nó phù hợp khi phải tổng hợp theo **mặt hàng** thay vì theo đơn hàng.
+`$unwind` deconstructs an array field so each element produces its own output document. It fits aggregating by **line item** instead of by order.
 
 ```javascript
 db.orders.aggregate([
@@ -358,7 +358,7 @@ db.orders.aggregate([
 ]);
 ```
 
-Với dữ liệu mẫu:
+On the sample data:
 
 | SKU | unitsSold | grossLineValue |
 | --- | ---: | ---: |
@@ -366,25 +366,25 @@ Với dữ liệu mẫu:
 | `C18` | 1 | 20.50 |
 | `C19` | 1 | 35.00 |
 
-Đây là **giá trị dòng hàng gộp theo SKU** trong ví dụ, không mặc nhiên là `total` của đơn sau giảm giá, thuế, hoàn hàng hoặc vận chuyển. Nếu bảng giao dịch có phân bổ discount, phải dùng quy tắc kế toán của sản phẩm.
+This shows **gross line-item value by SKU** in the example, not automatically order `total` after discounts, taxes, refunds, or shipping. If orders allocate discounts across lines, follow your product's accounting rules.
 
-### 8.1. Bẫy đếm trùng sau khi `$unwind`
+### 8.1. Duplicate-Counting Trap After `$unwind`
 
-Giả sử đơn `o101` có hai dòng hàng. Sau `$unwind`, nó đóng góp **hai document**. Nếu dùng:
+Suppose order `o101` has two line items. After `$unwind`, it emits **two documents**. Using:
 
 ```javascript
 { $group: { _id: "$customerId", orderCount: { $sum: 1 } } }
 ```
 
-ngay sau unwind, `orderCount` sẽ đếm **dòng hàng**, không còn đếm đơn. Tùy yêu cầu, có thể:
+immediately after unwind causes `orderCount` to count **order lines**, not orders. Depending on requirements, you can:
 
-- Đếm số đơn **trước** khi unwind.
-- Gom distinct `_id` đơn hàng bằng accumulator/cách nhóm phù hợp, có lưu ý bộ nhớ.
-- Nhóm hai cấp: theo `(customerId, orderId)` rồi theo `customerId` nếu thực sự cần cả số đơn và số item.
+- Count orders **before** unwinding.
+- Collect distinct order `_id`s with an appropriate accumulator/grouping pattern, watching memory usage.
+- Perform two-stage grouping: first by `(customerId, orderId)`, then by `customerId`, if both order count and item stats are needed.
 
-### 8.2. Array rỗng, null và missing
+### 8.2. Empty Arrays, Null, and Missing Fields
 
-`$unwind: "$items"` mặc định **không giữ** document có array rỗng, null hoặc thiếu trường theo semantics tương ứng. Nếu cần giữ các đơn không có items để kiểm tra chất lượng dữ liệu:
+By default, `$unwind: "$items"` **drops** documents where `items` is an empty array, null, or missing per operator semantics. To retain itemless orders for data-quality auditing:
 
 ```javascript
 {
@@ -395,11 +395,11 @@ ngay sau unwind, `orderCount` sẽ đếm **dòng hàng**, không còn đếm đ
 }
 ```
 
-Nhưng khi giữ chúng, không được nhóm `items.sku` trống thành một SKU thực. Cần thêm `$match`/biểu thức kiểm tra sau unwind hoặc nhánh thống kê riêng để xử lý dữ liệu bất thường. `includeArrayIndex` có thể cung cấp vị trí phần tử khi cần, nhưng không biến thứ tự mảng thành khóa nghiệp vụ duy nhất.
+When retaining them, never let empty `items.sku` group into a real SKU bucket. Add a post-unwind `$match`/guard or a separate anomaly branch. `includeArrayIndex` can expose element position when needed, yet never turn array index into a unique business key.
 
-## 9. Nhóm theo ngày và múi giờ bằng `$dateTrunc`
+## 9. Grouping by Day and Timezone with `$dateTrunc`
 
-Báo cáo theo **ngày địa phương** dễ sai nếu lấy trực tiếp ngày UTC. MongoDB hỗ trợ `$dateTrunc` trên các phiên bản tương ứng để đưa timestamp về mốc đầu bucket.
+Reports by **local calendar day** easily go wrong when taking UTC dates directly. MongoDB provides `$dateTrunc` on supported versions to align timestamps to bucket starts.
 
 ```javascript
 db.orders.aggregate([
@@ -421,19 +421,19 @@ db.orders.aggregate([
 ]);
 ```
 
-`_id` trả về là giá trị Date ứng với **mốc bắt đầu ngày trong timezone chỉ định**, biểu diễn theo UTC khi lưu/hiển thị theo BSON. Nếu API cần `"2026-11-29"`, có thể chuyển mốc đó sang chuỗi ngày theo timezone trong `$project` hoặc tại tầng Java. Dùng `timezone` ở bước nhóm không thay thế việc tính **ranh giới lọc `placedAt`** đúng theo timezone sản phẩm.
+The returned `_id` is a Date representing **the start of the day in the specified timezone**, displayed in UTC per BSON storage. If the API expects `"2026-11-29"`, format that instant in the same timezone inside `$project` or in Java. Using `timezone` during grouping does not replace computing **accurate `placedAt` filter bounds** in the product's timezone.
 
-Đừng nhóm theo `$dayOfMonth` đơn lẻ: ngày 29 của tháng 11 và ngày 29 của tháng 12 sẽ bị trộn chung. Tương tự, báo cáo theo tuần/tháng cần xác định tuần bắt đầu ngày nào và timezone nào. Nếu cần hỗ trợ phiên bản MongoDB cũ không có `$dateTrunc`, phải chọn biểu thức hoặc mô hình dữ liệu thay thế được kiểm chứng.
+Never group solely by `$dayOfMonth`: November 29 and December 29 would merge into one bucket. Likewise, weekly/monthly reports must define week-start days and timezones. If supporting older MongoDB versions lacking `$dateTrunc`, pick a tested expression or data model alternative.
 
-### 9.1. Sự kiện đến trễ và tính nhất quán
+### 9.1. Late-Arriving Events and Consistency
 
-Một báo cáo ngày được tính ở thời điểm `T1` có thể khác lần tính ở `T2` nếu đơn hàng được sửa trạng thái, refund hoặc ghi trễ. Aggregation chạy trên một collection không mặc nhiên là một snapshot bất biến phục vụ tất cả lần gọi API. Nếu cần báo cáo đã chốt kỳ, có thể phải đóng sổ, lưu kết quả, sử dụng transaction/read concern phù hợp hoặc mô hình event-time với quy trình đối soát.
+A daily report computed at `T1` can differ from one run at `T2` if orders change status, get refunded, or arrive late. Running an aggregation on a collection does not automatically act as an immutable snapshot across API calls. For closed financial periods, consider closing books, persisting results, using appropriate transactions/read concerns, or adopting an event-time model with reconciliation.
 
-## 10. `$lookup`: ghép dữ liệu giữa collection
+## 10. `$lookup`: Joining Data Across Collections
 
-MongoDB cung cấp `$lookup` để kết hợp document với một collection khác. Điều này **không biến mô hình document thành RDBMS với mọi join đều rẻ**. Chi phí phụ thuộc số document đầu vào, index phía được join, độ lớn kết quả và topology.
+MongoDB provides `$lookup` to combine documents with another collection. This **does not turn a document database into an RDBMS where every join is cheap**. Cost depends on input document count, indexes on the joined collection, result fan-out, and cluster topology.
 
-Ví dụ collection `users` lưu `_id` là ID khách, `tenantId` và `displayName`. Ta muốn gắn tên khách vào tổng doanh thu theo khách:
+Suppose `users` stores customer `_id`, `tenantId`, and `displayName`. We want to attach customer names to per-customer revenue totals:
 
 ```javascript
 db.orders.aggregate([
@@ -477,21 +477,21 @@ db.orders.aggregate([
 ]);
 ```
 
-Phần `let` khai báo biến cho lookup pipeline; trong `$expr`, `$$tenant` và `$$user` tham chiếu các biến đó. Khi dữ liệu khách hàng độc lập theo tenant, điều kiện tenant trong lookup giúp ngăn ghép nhầm một user ID của tenant khác. Tuy nhiên, **authorization vẫn phải được áp dụng**: điều kiện join chỉ là một phần của kiểm soát phạm vi.
+`let` binds variables for the foreign pipeline; inside `$expr`, `$$tenant` and `$$user` reference those variables. When customer records are isolated by tenant, checking tenant inside `$lookup` prevents accidentally joining a matching user ID from another tenant. However, **authorization still applies**: join predicates are only one layer of scope control.
 
-### 10.1. Cần index nào cho `$lookup`?
+### 10.1. Which Indexes Does `$lookup` Need?
 
-Nếu `users._id` có unique index và ID đủ chọn lọc, lookup theo ID có thể tận dụng cấu trúc đó; hiệu quả với `$expr` còn phụ thuộc biểu thức, giới hạn indexability, phiên bản MongoDB và planner. Kiểm tra `explain` của pipeline thật. Một `$lookup` từ hàng trăm nghìn nhóm sang collection không có index phù hợp có thể cực kỳ tốn kém.
+If `users._id` has its unique index and IDs are selective, ID-based lookups can leverage it; `$expr` index usability still depends on the expression, indexability rules, MongoDB version, and planner. Inspect `explain` on the real pipeline. A `$lookup` from hundreds of thousands of groups into an unindexed collection can be prohibitively expensive.
 
-Nếu cần hiển thị tên khách trên mỗi đơn, đôi khi **denormalize một phần tên hiển thị tại thời điểm đơn hàng** có ý nghĩa nghiệp vụ tốt hơn việc join trạng thái tên hiện tại. Lựa chọn phụ thuộc hợp đồng dữ liệu (cần tên lịch sử hay tên hiện hành), không chỉ hiệu năng.
+When displaying a customer's name on an order, **denormalizing a snapshot of the display name at order time** sometimes reflects business reality better than joining current profile names. The choice hinges on the data contract (historical snapshot vs. current state), not performance alone.
 
-### 10.2. Kết quả lookup luôn có dạng array
+### 10.2. `$lookup` Always Outputs an Array
 
-`$lookup` đưa kết quả vào một mảng, kể cả khi nghiệp vụ kỳ vọng chỉ một user. Có thể dùng `$arrayElemAt`, `$first` ở ngữ cảnh phù hợp hoặc `$unwind` với cách xử lý null. Nếu nhiều user khớp do dữ liệu bẩn hoặc khóa join không đủ phân biệt, việc chỉ lấy phần tử đầu sẽ **che lỗi uniqueness**. Với dữ liệu quan trọng, cần unique index và kiểm thử trường hợp không thấy/nhiều kết quả.
+`$lookup` writes matched records into an array, even when business rules expect at most one user. You can extract via `$arrayElemAt`, `$first` in supported contexts, or `$unwind` with null handling. If dirty data or non-unique join keys match multiple users, blindly taking element 0 **hides uniqueness bugs**. For critical data, enforce unique indexes and test both zero-match and multi-match cases.
 
-## 11. `$count`, `$sortByCount`, `$bucket` và `$facet`
+## 11. `$count`, `$sortByCount`, `$bucket`, and `$facet`
 
-### 11.1. Đếm số document sau khi lọc
+### 11.1. Counting Documents After Filtering
 
 ```javascript
 db.orders.aggregate([
@@ -500,9 +500,9 @@ db.orders.aggregate([
 ]);
 ```
 
-Ở dữ liệu mẫu, kết quả là một document có `paidOrderCount: 3`. Nếu không có document đầu vào, `$count` không nhất thiết trả `{ paidOrderCount: 0 }`; kết quả có thể là **không có document đầu ra**. Java phải xử lý cursor rỗng mà không xem đó là lỗi database.
+On the sample data, this returns one document with `paidOrderCount: 3`. When zero documents enter `$count`, it does not return `{ paidOrderCount: 0 }`; it emits **zero output documents**. Java must handle an empty cursor without treating it as a database error.
 
-### 11.2. Đếm theo từng trạng thái
+### 11.2. Counting by Status
 
 ```javascript
 db.orders.aggregate([
@@ -511,9 +511,9 @@ db.orders.aggregate([
 ]);
 ```
 
-`$sortByCount` là cách ngắn gọn để nhóm theo giá trị biểu thức, đếm số document và sắp theo count giảm dần. Nó khác với `$count` trên toàn pipeline.
+`$sortByCount` concisely groups by an expression, counts documents, and sorts descending by count. It differs from a pipeline-wide `$count`.
 
-### 11.3. Chia nhóm theo khoảng giá trị bằng `$bucket`
+### 11.3. Bucketing Numeric Ranges with `$bucket`
 
 ```javascript
 db.orders.aggregate([
@@ -532,11 +532,11 @@ db.orders.aggregate([
 ]);
 ```
 
-Các bucket liên tiếp có dạng **cận dưới bao gồm, cận trên loại trừ**; ví dụ số tiền 70 thuộc bucket bắt đầu tại 50, không phải 0. `default` nhận dữ liệu không khớp các khoảng khi được hỗ trợ. Với tiền tệ, nên xét dùng các giá trị ranh giới có kiểu số/đơn vị phù hợp dữ liệu thực, không trộn ngoại tệ hay các đơn vị khác nhau vào một histogram.
+Consecutive buckets are **lower-bound inclusive, upper-bound exclusive**; e.g., `70` lands in the bucket starting at `50`, not `0`. `default` catches out-of-range values when configured. For monetary fields, align boundary types and units with real stored data, and never mix currencies or units inside one histogram.
 
-### 11.4. `$facet`: nhiều phép thống kê trên một dòng dữ liệu đầu vào
+### 11.4. `$facet`: Multiple Aggregations Over One Input Stream
 
-`$facet` cho phép nhiều nhánh pipeline nhận **cùng tập document đầu vào** rồi trả kết quả vào các trường mảng khác nhau. Ví dụ vừa lấy trang đơn vừa đếm tổng số đơn phù hợp:
+`$facet` runs multiple sub-pipelines over **the same incoming document stream** and outputs each branch into a distinct array field. For example, returning a page of orders alongside a total count:
 
 ```javascript
 db.orders.aggregate([
@@ -557,15 +557,15 @@ db.orders.aggregate([
 ]);
 ```
 
-Kết quả là **một document** có mảng `page` và mảng `total` (chứa một document đếm hoặc có thể rỗng). Vì `$facet` có giới hạn bộ nhớ riêng và document kết quả còn chịu giới hạn BSON, không nhét vô số document vào một facet rồi coi nó như API streaming. `allowDiskUse` không làm `$facet` bỏ qua giới hạn bộ nhớ của stage này; cần giới hạn kích thước kết quả và đo thực tế.
+The output is **one single document** containing a `page` array and a `total` array (with one count object or empty). Because `$facet` has its own memory limits and its single output document must fit within the BSON document size limit, never stuff huge lists into a facet or treat it like a streaming API. `allowDiskUse` does not bypass `$facet` stage memory limits; bound output sizes and measure empirically.
 
-Đặt `$match` trước facet để có cơ hội dùng index, tránh đưa `$facet` lên đầu pipeline khiến dữ liệu phải đi qua lượng lớn đầu vào. Với `$skip` rất lớn, mẫu pagination này vẫn có chi phí cao; cân nhắc phân trang theo khóa hoặc materialized view tùy access pattern.
+Place `$match` before `$facet` so indexes can narrow inputs instead of putting `$facet` first over huge scans. With large `$skip`, this pagination pattern stays expensive; consider keyset pagination or materialized views depending on access patterns.
 
-## 12. Pipeline trong MongoDB Java Sync Driver
+## 12. Pipelines in the MongoDB Java Sync Driver
 
-Java Sync Driver cung cấp các builder như `Aggregates`, `Filters`, `Accumulators`, `Projections` và `Sorts` để tạo `List<Bson>`; có thể dùng document BSON trực tiếp khi cần biểu thức chưa có builder phù hợp.
+The Java Sync Driver offers builders—`Aggregates`, `Filters`, `Accumulators`, `Projections`, and `Sorts`—to assemble `List<Bson>`; raw `Document`s can express operators lacking dedicated builders.
 
-Ví dụ tạo **top 20 khách hàng theo doanh thu đơn `PAID`** trong một khoảng thời gian. `placedAt` lưu BSON Date và `total` lưu Decimal128. Đoạn mã có thể được đặt trong một phương thức sử dụng `MongoCollection<Document> orders` đã tạo bởi `MongoClient` tái sử dụng:
+Example computing the **top 20 customers by `PAID` order revenue** within a date window. `placedAt` stores BSON Date and `total` stores `Decimal128`. This snippet sits in a method using a `MongoCollection<Document> orders` from a shared `MongoClient`:
 
 ```java
 import com.mongodb.client.AggregateIterable;
@@ -589,7 +589,7 @@ import java.util.concurrent.TimeUnit;
 Instant from = Instant.parse("2026-11-01T00:00:00Z");
 Instant until = Instant.parse("2026-12-01T00:00:00Z");
 
-// Đặt tenantId từ ngữ cảnh xác thực đã kiểm tra.
+// Obtain tenantId from verified authentication context.
 String tenantId = "t1";
 
 List<Bson> pipeline = List.of(
@@ -629,31 +629,31 @@ try (MongoCursor<Document> cursor = aggregation.iterator()) {
 
         String customerId = row.getString("customerId");
         Decimal128 revenue = row.get("revenue", Decimal128.class);
-        // Trong schema mẫu, revenue là Decimal128.
-        // Nếu collection thực có kiểu tiền hỗn hợp, cần xử lý trước.
+        // In the sample schema, revenue is Decimal128.
+        // If real data has mixed money types, normalize beforehand.
         resultRows.add(row);
     }
 }
 ```
 
-Những chi tiết quan trọng:
+Important details:
 
-- `List<Bson>` mô tả **đúng thứ tự stage**. Builder giúp giảm nguy cơ ghép BSON sai cấu trúc, nhưng không tự chọn index hay định nghĩa đúng công thức nghiệp vụ.
-- `Aggregates.group("$customerId", …)` đưa group key vào `_id`; sau đó `Projections.computed("customerId", "$_id")` đổi tên ở kết quả.
-- `maxTime(2, TimeUnit.SECONDS)` đặt giới hạn thực thi cho operation ở phía MongoDB theo khả năng hỗ trợ; **không thay thế** timeout chọn server, chờ connection pool, timeout mạng và overall HTTP deadline.
-- `allowDiskUse(true)` cho phép một số stage cần bộ nhớ sử dụng tệp tạm theo phiên bản/cấu hình, **không làm mọi pipeline rẻ hay không giới hạn tài nguyên**.
-- `batchSize(100)` điều chỉnh cách cursor trả kết quả theo batch, không có nghĩa `$group` chỉ đọc 100 đơn mỗi lần.
-- `MongoCursor` cần được đóng; không tích lũy tất cả kết quả lớn vào một `List` nếu API cần streaming/pagination. Ở đây có `limit 20` nên việc chứa kết quả trong bộ nhớ là có giới hạn.
+- `List<Bson>` specifies **exact stage ordering**. Builders prevent malformed BSON syntax, yet do not pick indexes or validate business formulas.
+- `Aggregates.group("$customerId", …)` assigns the group key to `_id`; `Projections.computed("customerId", "$_id")` renames it in the output.
+- `maxTime(2, TimeUnit.SECONDS)` sets a server-side execution limit where supported; it **does not replace** server-selection, pool-wait, network timeouts, or overall HTTP deadlines.
+- `allowDiskUse(true)` permits memory-bound stages to use temporary disk files per version/config, **without making heavy pipelines cheap or unbounded**.
+- `batchSize(100)` tunes cursor batch delivery, not how many orders `$group` reads at a time.
+- Always close `MongoCursor`; avoid accumulating unbounded rows in a `List` when streaming or pagination is needed. Here `limit(20)` bounds memory.
 
-### 12.1. Truyền tham số an toàn và đúng kiểu
+### 12.1. Passing Safe, Properly Typed Parameters
 
-Dùng builder `Filters.eq("tenantId", tenantId)` và các giá trị Date/Decimal128 được chuẩn hóa. Không dựng pipeline từ chuỗi JSON chứa trực tiếp biểu thức người dùng nhập, và **không cho client gửi một pipeline BSON tùy ý** nếu API chỉ định cung cấp báo cáo doanh thu: người gọi có thể truy vấn trường nhạy cảm, tạo biểu thức đắt tiền hoặc tận dụng stage không được phép.
+Use `Filters.eq("tenantId", tenantId)` and normalized `Date`/`Decimal128` values. Never build pipelines from raw JSON strings containing user expressions, and **never let clients supply arbitrary BSON pipelines** when an API is meant to serve a fixed revenue report: callers could read sensitive fields, craft expensive expressions, or invoke forbidden stages.
 
-Hãy xác thực trạng thái đơn hàng nằm trong tập hợp được hỗ trợ, kiểm tra range ngày, `limit` tối đa, phạm vi tenant, deadline và các trường group-by cho phép trước khi gọi driver.
+Validate order status against supported values, bound date ranges, cap `limit`, enforce tenant scope, enforce deadlines, and allowlist group-by fields before calling the driver.
 
-### 12.2. Mapping sang DTO thay vì để lộ `Document`
+### 12.2. Mapping to DTOs Instead of Exposing `Document`
 
-Trong tầng ứng dụng, dùng bản ghi/domain DTO như:
+In the application layer, use domain records or DTOs:
 
 ```java
 import java.math.BigDecimal;
@@ -667,15 +667,15 @@ record CustomerRevenue(
 ) {}
 ```
 
-Kiểu đếm từ accumulator có thể là kiểu BSON số khác nhau theo độ lớn, nên không ép `getInteger` cho mọi báo cáo. Đọc `Number` rồi chuyển hoặc dùng mapping codec phù hợp; ví dụ `((Number) row.get("paidOrderCount")).longValue()` chỉ áp dụng khi giá trị thật là số và đã kiểm tra không null. Với tiền Decimal128, dùng `revenue.bigDecimalValue()`; không chuyển qua `double` nếu cần giữ độ chính xác. Đọc thời điểm `Date` rồi `toInstant()` theo quy ước schema.
+Counts from accumulators can arrive as different BSON integer types depending on magnitude, so never blindly call `getInteger` everywhere. Read `Number` or use an explicit codec; e.g., `((Number) row.get("paidOrderCount")).longValue()` after verifying non-null numeric type. For `Decimal128` money, call `revenue.bigDecimalValue()`; never route through `double` when exact precision matters. Read `Date` and call `toInstant()` per schema convention.
 
-## 13. Chỉ mục, thứ tự stage và `explain`: không chỉ tối ưu ở Java
+## 13. Indexes, Stage Order, and `explain`: Don't Tune Only in Java
 
-Aggregation pipeline giúp giảm dữ liệu chuyển về Java, nhưng **không bảo đảm chi phí thấp** nếu các bước thực thi phải quét nhiều tài liệu hoặc giữ một tập nhóm rất lớn trong bộ nhớ.
+Aggregation pipelines shrink bytes sent to Java, yet **do not guarantee low server cost** if stages scan huge collections or hold massive group tables in memory.
 
-### 13.1. Index cho đường lọc và sort trên collection nguồn
+### 13.1. Indexing Source Filters and Sorts
 
-Ví dụ báo cáo theo `tenantId`, `status` và `placedAt`:
+For reporting by `tenantId`, `status`, and `placedAt`:
 
 ```javascript
 db.orders.createIndex({
@@ -685,7 +685,7 @@ db.orders.createIndex({
 });
 ```
 
-Đây là ứng viên tốt để thu hẹp phạm vi lọc theo hai điều kiện equality và range thời gian. Tuy nhiên, nếu API chủ yếu đọc **đơn mới nhất** theo `placedAt:-1, _id:-1`, một index khác có thể thích hợp hơn:
+This is a strong candidate to narrow two equalities plus a date range. However, if APIs primarily list **newest orders** ordered `placedAt:-1, _id:-1`, a matching descending index may fit better:
 
 ```javascript
 db.orders.createIndex({
@@ -696,11 +696,11 @@ db.orders.createIndex({
 });
 ```
 
-**Không tạo mọi index gợi ý một cách tự động.** Index tăng chi phí ghi/đĩa/RAM, và một số index có thể trùng lặp về prefix hoặc tác dụng. Chọn từ những truy vấn chính được đo, mức phân bố tenant, tỷ lệ dữ liệu theo status và chi phí update.
+**Never create every suggested index automatically.** Indexes raise write, disk, and RAM overhead, and prefixes can overlap. Choose based on measured primary queries, tenant skew, status ratios, and update costs.
 
-Một điểm rất dễ nhầm: index trên `placedAt` có thể hỗ trợ `$match` ở đầu pipeline, **nhưng không hỗ trợ trực tiếp `$sort: { revenue: -1 }`** sau `$group` nếu `revenue` là giá trị tính toán mới. Muốn leaderboard được cập nhật và truy vấn liên tục trên lượng dữ liệu lớn, có thể phải xây read model với số liệu đã cộng theo khóa khách hàng.
+A common pitfall: an index on `placedAt` aids `$match` at the pipeline start, **not `$sort: { revenue: -1 }` after `$group`** when `revenue` is newly computed. For continuously queried large-scale leaderboards, maintain a read model pre-accumulated by customer key.
 
-### 13.2. Dùng `explain("executionStats")` trên pipeline thật
+### 13.2. Running `explain("executionStats")` on Real Pipelines
 
 ```javascript
 db.orders.explain("executionStats").aggregate([
@@ -720,47 +720,47 @@ db.orders.explain("executionStats").aggregate([
 ]);
 ```
 
-Khi đọc kế hoạch thực thi, chú ý:
+When inspecting the execution plan, verify:
 
-| Tín hiệu / đặc điểm | Điều cần xác minh |
+| Signal / attribute | What to verify |
 | --- | --- |
-| `IXSCAN`, `COLLSCAN`, các operator tương ứng theo engine | Nguồn tài liệu có được truy cập qua index phù hợp hay bị quét rộng? |
-| `totalKeysExamined` / `totalDocsExamined` ở các phần thống kê có sẵn | Đã xem bao nhiêu index entry/document để trả kết quả? |
-| `nReturned` hoặc số document giữa stage | `$match` có giảm đủ dữ liệu? `$unwind` làm nở bao nhiêu dòng? |
-| `$sort` có phải xử lý blocking sort? | Có bước sắp xếp trên nhiều nhóm/tài liệu? |
-| `$group` có nhiều group key không? | Có nguy cơ memory pressure/spill? |
-| Disk-spill/used disk metrics khi engine báo | Stage có vượt bộ nhớ cần tệp tạm không? |
-| Shard targeting/merge | Pipeline có phải tổng hợp từ nhiều shard không? |
+| `IXSCAN`, `COLLSCAN`, engine operators | Are source documents accessed via a matching index rather than broadly scanned? |
+| `totalKeysExamined` / `totalDocsExamined` where reported | How many index entries/documents were examined to produce the result? |
+| `nReturned` or inter-stage document counts | Did `$match` prune enough? How much did `$unwind` multiply rows? |
+| Is `$sort` a blocking sort? | Is it sorting large numbers of groups or documents? |
+| Does `$group` have high group-key cardinality? | Risk of memory pressure or spilling? |
+| Disk-spill / `usedDisk` metrics when reported | Did a stage exceed memory and spill to temp files? |
+| Shard targeting / merge | Did the pipeline aggregate across multiple shards? |
 
-Kế hoạch thực thi có cấu trúc khác nhau theo phiên bản MongoDB và query engine; không nên viết parser dựa cứng vào một cây plan duy nhất. Việc chạy `executionStats` trên pipeline rất nặng cũng có chi phí thật: thực hiện ở môi trường có thể chịu tải và giới hạn phạm vi phù hợp.
+Plan structures differ across MongoDB versions and engines; never couple parsers to one rigid plan tree. Running `executionStats` on heavy pipelines also consumes real server work: run it in environments capable of handling the load with tight bounds.
 
-### 13.3. Nút thắt chính không nhất thiết là network
+### 13.3. The Bottleneck Is Not Always the Network
 
-Một pipeline lọc 10 triệu đơn, nhóm theo 2 triệu khách rồi trả top 20 có thể gửi về Java **chỉ 20 dòng** nhưng vẫn tốn rất nhiều CPU/I/O/RAM trên server. Vì thế cần đo cả **độ trễ, tài nguyên máy chủ, số nhóm, số document xét, kích thước kết quả và tải đồng thời**. Projection làm kết quả nhỏ không giải quyết được chi phí group nhiều khóa.
+A pipeline scanning 10 million orders, grouping across 2 million customers, and returning top 20 sends **just 20 rows** to Java while consuming huge server CPU, I/O, and RAM. Measure **latency, server resources, group counts, examined documents, output sizes, and concurrent load**. Small projected responses do not eliminate high-cardinality grouping costs.
 
-## 14. Bộ nhớ, disk spill, kích thước kết quả và sharding
+## 14. Memory, Disk Spill, Result Size, and Sharding
 
-Một số stage cần giữ dữ liệu để biết kết quả cuối cùng: `$group`, `$sort` không được index hỗ trợ, `$bucket` hoặc một số window operation. Chúng được gọi là **blocking** hoặc có phần blocking tùy trường hợp.
+Certain stages must buffer data to produce final outputs: `$group`, unindexed `$sort`, `$bucket`, or certain window operations. These are **blocking** (or partially blocking).
 
-- **Bộ nhớ:** MongoDB có các giới hạn bộ nhớ cho stage xử lý dữ liệu; trong các phiên bản/cấu hình hiện đại, một số stage có thể spill ra disk nếu được cho phép. Giới hạn chính xác và hành vi `allowDiskUseByDefault` phụ thuộc phiên bản server.
-- **BSON document:** document kết quả vẫn phải tuân giới hạn kích thước BSON (thường 16 MiB cho một document). `$group` kèm `$push: "$$ROOT"` để gom hàng trăm nghìn đơn vào **một** document rất dễ chạm giới hạn.
-- **`$facet`:** có giới hạn bộ nhớ stage riêng; `allowDiskUse` không bỏ qua giới hạn đó.
-- **Cursor và batch:** stream kết quả giúp Java không giữ tất cả dòng, nhưng không có nghĩa server không phải xử lý toàn bộ dữ liệu trước khi phát dòng đầu tiên.
-- **Sharding:** một pipeline có thể có phần chạy trên shard và phần hợp nhất trên một nơi; chi phí network/merge và bộ nhớ hợp nhất có thể chi phối. Điều kiện gồm shard key hỗ trợ định tuyến, nhưng index cục bộ và phân vùng shard là hai bài toán riêng.
+- **Memory:** MongoDB enforces per-stage memory limits; in modern versions/configurations, eligible stages can spill to disk when enabled. Exact limits and `allowDiskUseByDefault` vary by server version.
+- **BSON document limit:** output documents must still obey the BSON size limit (typically 16 MiB per document). `$group` with `$push: "$$ROOT"` collecting hundreds of thousands of orders into **one** document quickly hits this cap.
+- **`$facet`:** enforces its own stage memory limit; `allowDiskUse` does not bypass it.
+- **Cursors and batches:** streaming results keeps Java heap bounded, yet does not mean the server avoids processing the entire dataset before emitting row 1.
+- **Sharding:** pipelines can execute partially on shards and merge elsewhere; network/merge and merger memory costs can dominate. Routing depends on shard keys, while local indexes and shard partitioning are separate design concerns.
 
-Cần xác định **giới hạn kích thước input, thời gian, memory, số nhóm, số kết quả và số request đồng thời**, không chỉ bật `allowDiskUse(true)` rồi bỏ mặc. Với pipeline nặng theo thời gian, chạy theo lịch, chia bucket hoặc cập nhật read model gia tăng có thể tốt hơn tính từ đầu trong mọi HTTP request.
+Establish **limits on input range, runtime, memory, group counts, result size, and concurrency**, rather than flipping `allowDiskUse(true)` and walking away. For heavy periodic reports, scheduled jobs, time bucketing, or incremental read models often beat recomputing from scratch on every HTTP request.
 
-### 14.1. Đọc từ replica và consistency của báo cáo
+### 14.1. Replica Reads and Report Consistency
 
-Một aggregation đọc từ secondary có thể thấy dữ liệu chậm hơn primary nếu replication chưa bắt kịp. Ngay cả khi các stage xử lý chính xác, kết quả vẫn có thể **stale**. `readPreference`, `readConcern`, thời điểm snapshot và trạng thái replica phải phù hợp với sản phẩm.
+An aggregation reading from a secondary can observe data lagging behind the primary. Even if every stage computes flawlessly, results may be **stale**. `readPreference`, `readConcern`, snapshot timing, and replica health must match product contracts.
 
-Không được suy rằng một pipeline đơn tự có transaction snapshot cho mọi tài liệu được quét hay tự chặn ghi đồng thời. Nếu cần nhất quán giữa nhiều collection và nhiều bước nghiệp vụ, xem transaction/read concern được triển khai hỗ trợ hoặc cơ chế báo cáo chốt kỳ; lựa chọn này có chi phí và giới hạn riêng.
+Never assume a single pipeline automatically enforces a transactional snapshot across all scanned documents or blocks concurrent writes. When cross-collection or multi-step consistency is required, evaluate supported transactions/read concerns or period-closed reporting mechanisms—each carrying its own costs and constraints.
 
-## 15. Khi nào nên dùng `$merge`/`$out` hoặc read model?
+## 15. When to Use `$merge`/`$out` or a Read Model?
 
-`$merge` và `$out` là những stage đặc biệt có khả năng **ghi kết quả aggregation ra collection**; khác hẳn các pipeline chỉ đọc và trả cursor. Chúng có thể hữu ích để chuẩn bị bảng tổng hợp phục vụ dashboard, nhưng đòi hỏi định nghĩa rõ quy tắc cập nhật.
+`$merge` and `$out` are special stages that **write aggregation output to a collection**, completely unlike read-only cursor pipelines. They help materialize dashboard summary tables when update rules are clearly specified.
 
-Giả sử dashboard thường xuyên yêu cầu doanh thu theo khách. Thay vì mỗi request quét tất cả đơn cũ, hệ thống có thể duy trì collection báo cáo:
+Suppose dashboards constantly request per-customer revenue. Instead of scanning old orders on every HTTP request, maintain a summary collection:
 
 ```text
 customer_revenue_by_month
@@ -771,40 +771,40 @@ customer_revenue_by_month
   sourceCheckpoint
 ```
 
-Có hai cách khái quát:
+Two broad approaches:
 
-1. **Rebuild theo batch:** chạy pipeline tổng hợp từ nguồn chuẩn và thay/cập nhật kết quả. Cần xem tính đồng nhất của lần xây dựng, thời gian chạy, chi phí, lỗi giữa chừng và xử lý dữ liệu vừa phát sinh.
-2. **Incremental projection:** dùng sự kiện đơn hàng và consumer cập nhật số liệu theo `orderId`/`eventId`, có idempotency, version và quy tắc hoàn tiền/hủy. Cần theo dõi checkpoint và độ trễ read model.
+1. **Batch rebuild:** run an aggregation from the authoritative source and merge/replace summaries. Account for rebuild consistency, runtime, cost, mid-run failures, and newly arriving orders.
+2. **Incremental projection:** consume order events and update counters keyed by `orderId`/`eventId`, with idempotency, versioning, and refund/cancellation rules. Monitor checkpoints and read-model lag.
 
-**Không tự viết một `$merge` vào production** chỉ vì muốn “cache kết quả”, vì stage này có side effect và giới hạn riêng về collection đích, trường `on`/unique index, khóa trùng, sharding và hành vi failover. Phải có kế hoạch migration, write concern, xử lý lỗi và đối soát. Với dữ liệu quan trọng, lưu `sourceCheckpoint` hoặc thời điểm cập nhật để người dùng biết báo cáo cũ đến mức nào.
+**Never drop `$merge` into production casually** just to "cache results"—it has side effects and strict rules regarding target collections, `on`/unique indexes, key collisions, sharding, and failover behavior. Plan migrations, write concerns, error handling, and reconciliation. For important reports, store `sourceCheckpoint` or last-updated timestamps so users know data freshness.
 
-So với các mô hình NoSQL khác: Redis sorted set có thể phục vụ bảng xếp hạng được cập nhật bởi ứng dụng, Cassandra thường cần bảng theo access pattern, Neo4j phù hợp khi trọng tâm là duyệt quan hệ, còn MongoDB aggregation thuận tiện để biến đổi document và tổng hợp trên tập đã được lọc. **Không hệ nào miễn phí tính đúng đắn và chi phí đồng bộ giữa nhiều nguồn.**
+Compared with other NoSQL models: Redis sorted sets serve application-updated leaderboards, Cassandra favors query-specific tables by access pattern, Neo4j excels at relationship traversals, and MongoDB aggregation fits document transformations and filtered summaries. **No store gives free correctness or free cross-store synchronization.**
 
-## 16. Lỗi, timeout, retry và bảo vệ nguồn khi chạy pipeline
+## 16. Errors, Timeouts, Retries, and Protecting Sources During Pipelines
 
-Một pipeline đọc có thể chạy lâu vì thiếu index, có group cardinality cao, `$lookup` tốn kém hoặc đang đợi tài nguyên. Java cần phân biệt:
+Read pipelines can run slowly due to missing indexes, high group cardinality, expensive `$lookup`s, or resource contention. Java must distinguish:
 
-| Trường hợp | Ý nghĩa | Cách xử lý |
+| Case | Meaning | Handling |
 | --- | --- | --- |
-| Pipeline trả **0 dòng** | Có thể không có tài liệu phù hợp hoặc `$count` không sinh output khi rỗng | Trả danh sách rỗng / số 0 theo hợp đồng, không tự gán thành lỗi DB |
-| `$group` có `_id: null` | Có tài liệu thiếu khóa nhóm hoặc giá trị null | Xác minh schema, không gọi đó là người dùng hợp lệ |
-| Timeout / giới hạn thực thi | Kết quả chưa có hoặc pipeline quá nặng cho deadline | Tối ưu plan, giảm phạm vi, báo lỗi có thể phục hồi; không mặc định 404 |
-| MongoDB không có node phù hợp | Lỗi mạng/topology/replica hoặc chính sách đọc không đáp ứng | Retry có giới hạn, circuit breaker, readiness theo phụ thuộc |
-| Memory/disk limit | Pipeline đòi quá nhiều tài nguyên hoặc stage không cho spill | Sửa pipeline, giảm group cardinality, chia dữ liệu hoặc read model |
-| `$lookup` thiếu user | Join không tìm thấy đối tượng | Chọn chính sách bỏ qua/gắn null/báo dữ liệu không nhất quán |
-| `$merge` / `$out` lỗi sau khi bắt đầu | Có thể đã tác động một phần dữ liệu đích theo semantics stage | Không retry như truy vấn thuần; phải có kế hoạch đối soát |
+| Pipeline returns **0 rows** | No matching documents, or `$count` emitted nothing when empty | Return empty list / 0 per contract; never treat as a DB error |
+| `$group` produces `_id: null` | Documents missing the group key or holding null | Check schema; never display as a valid customer |
+| Timeout / execution limit | Incomplete within deadline or pipeline too heavy | Tune plan, narrow range, surface recoverable error; never return 404 |
+| No suitable MongoDB node | Network/topology/replica failure or read policy unmet | Bounded retry, circuit breaker, dependency readiness check |
+| Memory / disk limit | Pipeline exceeded resources or non-spillable stage | Fix pipeline, shrink group cardinality, partition, or use read model |
+| `$lookup` misses user | Join found no target | Apply explicit skip / null / data-inconsistency policy |
+| `$merge` / `$out` fails mid-run | Target collection may be partially modified per stage semantics | Do not retry like pure reads; run explicit reconciliation |
 
-Bảo vệ bằng **deadline**, giới hạn số truy vấn aggregation nặng chạy đồng thời (bulkhead), tránh hàng đợi vô hạn và metric riêng cho nhóm báo cáo. Một pipeline tốn 5 giây ở 1 request/giây có thể chấp nhận trong job nền nhưng gây suy thoái nghiêm trọng ở 500 request/giây.
+Protect the database with **deadlines**, concurrency bulkheads for heavy reports, bounded queues, and dedicated report metrics. A 5-second pipeline at 1 req/s may be fine in a background job yet cripple the cluster at 500 req/s.
 
-### 16.1. Retry chỉ an toàn khi hiểu phạm vi và kết quả
+### 16.1. Retries Are Only Safe When Scope and Outcomes Are Understood
 
-Với truy vấn thuần đọc, retry có giới hạn có thể hợp lý nếu lỗi tạm thời và còn thời gian; nhưng retry một pipeline scan lớn trong lúc nguồn đã quá tải có thể làm tình trạng nặng thêm. Nếu pipeline có `$merge`/`$out`, nó là thao tác ghi, cần idempotency/quy tắc thay thế và đối soát riêng. Không đánh đồng `aggregate()` với một lời gọi hoàn toàn không có side effect.
+For pure read pipelines, bounded retries on transient errors while budget remains can make sense—yet retrying heavy scans when the source is overloaded worsens congestion. Pipelines with `$merge`/`$out` perform writes and need idempotency, replacement semantics, and dedicated reconciliation. Never equate `aggregate()` with a guaranteed side-effect-free call.
 
-Một báo cáo quan trọng cũng cần biểu diễn **kỳ thống kê, thời điểm chốt, điều kiện lọc, currency và độ mới dữ liệu** trong response hoặc metadata. Hai kết quả cùng tổng tiền nhưng dùng thời điểm/điều kiện khác nhau không nhất thiết có thể so sánh trực tiếp.
+Important reports should also declare **reporting period, cutoff timestamp, applied filters, currency, and freshness** in responses or metadata. Two identical totals computed over different cutoffs or filters are not directly comparable.
 
-## 17. Bài tập thực hành: dashboard tiến độ học tập
+## 17. Practice Exercise: Learning Progress Dashboard
 
-Một nền tảng học tập Java lưu collection `lesson_events`:
+A Java learning platform stores `lesson_events`:
 
 ```javascript
 {
@@ -820,59 +820,59 @@ Một nền tảng học tập Java lưu collection `lesson_events`:
 }
 ```
 
-Dashboard cần:
+Dashboard requirements:
 
-1. Đếm số `LESSON_COMPLETED` theo `courseId` trong tenant hiện tại và tháng được chọn.
-2. Tính tổng `durationSeconds` theo `userId`; không đếm event không hợp lệ hoặc giá trị âm như thời gian học thật.
-3. Nhóm sự kiện theo ngày ở `Asia/Ho_Chi_Minh` rồi sắp theo ngày tăng dần.
-4. Tìm top 5 tags xuất hiện nhiều nhất trong một course; không nhầm số tag với số event duy nhất.
-5. Lấy `displayName` từ collection `users` khi đã nhóm, kiểm tra cùng tenant và index của khóa join.
-6. Trả cả trang dữ liệu và tổng số dòng phù hợp; cân nhắc `$facet` và giới hạn memory.
-7. Triển khai bằng Java Sync Driver, dùng `List<Bson>`, cursor đóng đúng vòng đời, `maxTime` và DTO kết quả.
-8. Quan sát query plan; không lạm dụng `allowDiskUse` để che quét toàn bộ dữ liệu.
+1. Count `LESSON_COMPLETED` events per `courseId` for the current tenant and selected month.
+2. Sum `durationSeconds` per `userId`; exclude invalid events or negative values from study time.
+3. Group events by calendar day in `Asia/Ho_Chi_Minh` and sort ascending by day.
+4. Find the top 5 most frequent tags in a course; do not confuse tag occurrences with unique events.
+5. Fetch `displayName` from `users` after grouping, verifying same-tenant scope and join key indexing.
+6. Return both the data page and total matching row count; evaluate `$facet` and its memory limits.
+7. Implement with the Java Sync Driver using `List<Bson>`, proper cursor closing, `maxTime`, and result DTOs.
+8. Inspect the query plan; never abuse `allowDiskUse` to hide full collection scans.
 
-**Gợi ý:**
+**Hints:**
 
-- Bắt đầu bằng `$match`: tenant, course, type, khoảng `occurredAt` ở dạng BSON Date.
-- Dùng `$group` cho đếm/tổng, `$dateTrunc` cho bucket ngày và `$sort` cho thứ tự.
-- Muốn top tags, dùng `$unwind: "$tags"` rồi nhóm và đếm, sắp giảm dần, `$limit: 5`. Nếu một event có tag trùng trong cùng array, xác định phải đếm xuất hiện hay đếm event duy nhất.
-- Với người dùng có nhiều event, hãy tránh `$push: "$$ROOT"` thành một document khổng lồ.
-- Index ứng viên cho lọc: `{tenantId:1, courseId:1, type:1, occurredAt:1}`; phải đối chiếu với truy vấn và dữ liệu thật.
-- Nếu kết quả dùng cho xác nhận hoàn thành bài ngay sau khi lưu, cân nhắc read concern/source hoặc causal session để tránh đọc read model/replica cũ.
+- Start with `$match`: tenant, course, type, `occurredAt` interval as BSON Dates.
+- Use `$group` for counts/sums, `$dateTrunc` for daily buckets, and `$sort` for order.
+- For top tags, use `$unwind: "$tags"` then group, count, sort descending, `$limit: 5`. If one event can repeat a tag in its array, clarify whether to count tag occurrences or distinct events.
+- For prolific users, avoid `$push: "$$ROOT"` into giant documents.
+- Candidate filter index: `{tenantId:1, courseId:1, type:1, occurredAt:1}`; verify against real queries and data.
+- If results immediately confirm lesson completion right after saving, evaluate read concern or causal sessions to avoid lagging read models or secondaries.
 
-### 17.1. Kiểm tra lại dữ liệu mẫu đơn hàng
+### 17.1. Double-Check the Sample Order Dataset
 
-Trước khi kết thúc, hãy tự tính tay với `orders` ở phần 2:
+Before finishing, calculate manually on `orders` from Section 2:
 
-| Câu hỏi | Kết quả kỳ vọng |
+| Question | Expected answer |
 | --- | --- |
-| Có bao nhiêu đơn `PAID` của `t1`? | 3 |
-| Doanh thu `PAID` của `u42`? | `120.50 + 35.00 = 155.50` |
-| Doanh thu `PAID` của `u55`? | `70.00` |
-| Có bao nhiêu document sau `$unwind` của ba đơn `PAID`? | 4 dòng hàng |
-| Tổng số unit của SKU `C17`? | 3 |
-| Tổng giá trị dòng hàng `C17`? | `2×50.00 + 1×70.00 = 170.00` |
-| Tổng số đơn của `u42` nếu quên lọc status? | 3, bao gồm đơn `CANCELLED` |
+| How many `PAID` orders for `t1`? | 3 |
+| `PAID` revenue for `u42`? | `120.50 + 35.00 = 155.50` |
+| `PAID` revenue for `u55`? | `70.00` |
+| How many documents after `$unwind` of the three `PAID` orders? | 4 line items |
+| Total units of SKU `C17`? | 3 |
+| Total line value of `C17`? | `2×50.00 + 1×70.00 = 170.00` |
+| Total orders for `u42` if status filter omitted? | 3, including the `CANCELLED` order |
 
-Nếu kết quả khác, hãy kiểm tra thứ tự `$match`, `$unwind`, `$group`, cách xử lý currency/Decimal128, điều kiện tenant và kiểu dữ liệu trước khi nghi ngờ driver.
+If your results differ, check `$match`, `$unwind`, `$group` order, currency/`Decimal128` handling, tenant predicates, and data types before suspecting the driver.
 
-## 18. Checklist cho một aggregation pipeline đáng tin cậy
+## 18. Checklist for a Reliable Aggregation Pipeline
 
-1. **Ý định:** API muốn đọc danh sách gốc, thống kê trên toàn tập, top N hay materialized report?
-2. **Phạm vi:** Có lọc `tenantId`, trạng thái, khoảng thời gian và quyền truy cập tại nguồn không?
-3. **Stage:** Thứ tự `$match`, `$unwind`, `$group`, `$project`, `$sort`, `$limit` có giữ đúng công thức không?
-4. **Đơn vị đếm:** `$sum: 1` đang đếm đơn, dòng hàng, event hay khách hàng? Có phải đếm distinct?
-5. **Số học:** Kiểu Decimal128/currency, giá trị null, dữ liệu sai kiểu, rounding và refund được quy định rõ chưa?
-6. **Thời gian:** Filter và grouping có cùng múi giờ/kỳ báo cáo; có khóa phá hòa cho sort?
-7. **Hiệu năng:** `explain` có index cho filter/sort thích hợp, có quét rộng hoặc sort/group/cardinality lớn không?
-8. **Memory:** Có dùng `$push` mảng khổng lồ, `$facet` quá lớn, `$lookup` thiếu index hay data spill?
-9. **Phân tán:** Shard targeting, read preference/read concern, độ mới replica và snapshot có đáp ứng hợp đồng?
-10. **Java:** Có dùng BSON builder/codec đúng kiểu, cursor đóng, timeout tổng và mapping DTO rõ ràng không?
-11. **Lỗi:** Kết quả rỗng khác timeout; pipeline ghi bằng `$merge`/`$out` cần cách xử lý riêng không?
-12. **Kiểm chứng:** Có test với dữ liệu mẫu và dữ liệu lớn, cả ngày biên timezone, đơn bị hủy, array rỗng, dữ liệu thiếu và tenant khác không?
+1. **Intent:** Does the API need raw lists, full-set stats, top-N, or a materialized report?
+2. **Scope:** Are `tenantId`, status, time window, and access control enforced at the source?
+3. **Stages:** Does the order of `$match`, `$unwind`, `$group`, `$project`, `$sort`, and `$limit` preserve the exact formula?
+4. **Counting unit:** Is `$sum: 1` counting orders, line items, events, or customers? Is distinctness required?
+5. **Arithmetic:** Are `Decimal128`/currency, nulls, malformed types, rounding, and refunds explicitly specified?
+6. **Time:** Do filtering and grouping share the exact timezone/period; do sorts have tie-breakers?
+7. **Performance:** Does `explain` show indexes serving filter/sort, or wide scans and high-cardinality sorts/groups?
+8. **Memory:** Are there giant `$push` arrays, oversized `$facet`s, unindexed `$lookup`s, or disk spills?
+9. **Distribution:** Do shard targeting, read preference/read concern, replica freshness, and snapshots satisfy the contract?
+10. **Java:** Are typed BSON builders/codecs, cursor closing, overall timeouts, and explicit DTO mapping used?
+11. **Errors:** Are empty results distinct from timeouts; do `$merge`/`$out` pipelines have write-safe handling?
+12. **Verification:** Tested on sample and large data, timezone boundaries, cancelled orders, empty arrays, missing fields, and multiple tenants?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**MongoDB aggregation pipeline là một chương trình xử lý dữ liệu theo chuỗi stage, không chỉ là một câu `find` dài hơn.** `$match` chọn tập đầu vào; `$set`/`$project` biến đổi hình dạng và tính trường; `$unwind` thay đơn vị xử lý từ tài liệu sang phần tử mảng; `$group` và accumulator gom giá trị theo khóa; `$sort`/`$limit` chọn thứ tự và lượng kết quả; `$lookup`/`$facet` phục vụ bài toán ghép và nhiều phép tổng hợp khi thật sự cần.
+**A MongoDB aggregation pipeline is a staged data-processing program, not merely a longer `find`.** `$match` selects inputs; `$set`/`$project` reshape documents and compute fields; `$unwind` shifts granularity from document to array element; `$group` and accumulators aggregate by key; `$sort`/`$limit` define order and output bounds; `$lookup`/`$facet` handle joins and multi-branch stats when genuinely needed.
 
-Khi viết Java, hãy bắt đầu bằng **định nghĩa đúng của chỉ số nghiệp vụ**, sau đó xây pipeline từ các stage có phạm vi rõ ràng, đo hiệu năng và gắn chính sách nhất quán/timeout. Một pipeline chỉ trả 20 dòng chưa chắc rẻ; một kết quả cộng tổng chính xác về cú pháp chưa chắc đúng nghiệp vụ nếu tính sai đơn vị, thời gian hoặc tenant. Sự khác biệt giữa một báo cáo chạy được và một truy vấn NoSQL đáng tin cậy nằm ở **ngữ nghĩa được kiểm chứng, đường truy cập hiệu quả và khả năng vận hành khi dữ liệu phát triển**.
+In Java, start from the **exact business metric definition**, assemble clearly scoped stages, measure performance, and attach consistency and timeout policies. A pipeline returning just 20 rows is not automatically cheap; a syntactically valid sum is not business-accurate if it miscounts units, timezones, or tenants. What separates a working report from a dependable NoSQL query is **verified semantics, efficient access paths, and operational resilience as data scales**.

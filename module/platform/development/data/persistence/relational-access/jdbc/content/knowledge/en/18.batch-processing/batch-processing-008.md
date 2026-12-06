@@ -1,23 +1,23 @@
-# Lựa chọn kích thước lô theo bộ nhớ và giới hạn driver trong JDBC
+# Choosing Batch Size Based on Memory and Driver Limits in JDBC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **JDBC**, thay vì gửi từng lệnh `INSERT`, `UPDATE` hoặc `DELETE` riêng lẻ, ứng dụng Java có thể gom nhiều bộ tham số vào một lô (*batch*) rồi gọi `PreparedStatement.executeBatch()`. Cách làm này thường giảm số lượt trao đổi giữa ứng dụng và cơ sở dữ liệu, giúp nhập dữ liệu nhanh hơn. Tuy nhiên, đặt kích thước lô quá lớn có thể làm tăng mức sử dụng heap, lượng dữ liệu do driver giữ, kích thước thông điệp SQL, thời gian giữ khóa và chi phí xử lý lỗi.
+In **JDBC**, rather than sending individual `INSERT`, `UPDATE`, or `DELETE` statements one by one, a Java application can group multiple parameter sets into a *batch* and invoke `PreparedStatement.executeBatch()`. This approach typically reduces round trips between the application and the database, speeding up data ingestion. However, setting the batch size too large can increase heap usage, memory retained by the driver, SQL message size, lock hold durations, and error-handling overhead.
 
-Bài thuộc chương **Xử lý theo lô** giải thích cách lựa chọn `batch size` theo **ngân sách bộ nhớ** và **giới hạn thực tế của driver/DBMS**, đồng thời xác nhận lựa chọn bằng đo đạc. Nội dung sử dụng những API JDBC chuẩn như `DataSource`, `Connection`, `PreparedStatement`, `executeBatch()`, `BatchUpdateException` và các thao tác transaction.
+This lesson in the **Batch Processing** chapter explains how to pick a `batch size` based on **memory budget** and **practical driver/DBMS limits**, and then validate that choice through measurement. The material uses standard JDBC APIs such as `DataSource`, `Connection`, `PreparedStatement`, `executeBatch()`, `BatchUpdateException`, and transaction operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số bản ghi của một **batch JDBC**, số bản ghi trong một **transaction** và số dòng trong nguồn dữ liệu đầu vào.
-- Ước tính ngân sách bộ nhớ từ kích thước hàng, chi phí tham số và cách driver đệm dữ liệu.
-- Tính giới hạn số hàng khi driver viết lại lô thành một câu SQL hoặc khi DBMS giới hạn số tham số, kích thước thông điệp.
-- Cài đặt cách chia lô theo **hai ngưỡng**: số hàng và dung lượng ước tính, với câu SQL tham số hóa.
-- Đo thông lượng, độ trễ, GC và dấu hiệu quá tải để chỉnh kích thước lô theo workload thật.
-- Xử lý lỗi batch và transaction mà không nhầm thực thi thành công với commit thành công.
+- Distinguish the record count in a **JDBC batch**, the record count in a **transaction**, and the row count in the input data source.
+- Estimate a memory budget from row size, parameter overhead, and how drivers buffer data.
+- Calculate row limits when a driver rewrites a batch into a single SQL statement or when a DBMS caps parameter counts or message sizes.
+- Implement batch chunking using **two thresholds**: row count and estimated byte size, with parameterized SQL.
+- Measure throughput, latency, GC, and overload signals to tune batch size for a real workload.
+- Handle batch errors and transactions without confusing successful execution with a successful commit.
 
-## 1. Batch size thực sự đo điều gì?
+## 1. What Does Batch Size Actually Measure?
 
-Một `PreparedStatement` có thể nhận nhiều bộ tham số:
+A `PreparedStatement` can accept multiple parameter sets:
 
 ```java
 String sql = "INSERT INTO event_log(event_id, message) VALUES (?, ?)";
@@ -32,74 +32,74 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Trong ví dụ trên, **batch size** là số lần gọi `addBatch()` được gom lại trước một lần `executeBatch()`. Nếu `events` có 100.000 dòng và chỉ gọi `executeBatch()` một lần, kích thước lô có thể là 100.000. Nếu cứ sau 500 dòng lại thực thi, mỗi lô tối đa 500 dòng.
+In this example, **batch size** is the number of `addBatch()` calls accumulated before one `executeBatch()` call. If `events` has 100,000 rows and `executeBatch()` is called once, the batch size is 100,000. If you execute every 500 rows, each batch holds at most 500 rows.
 
-Cần phân biệt ba phạm vi:
+Distinguish three scopes:
 
-| Phạm vi | Mô tả | Ai điều khiển? |
+| Scope | Description | Who controls it? |
 | --- | --- | --- |
-| **Nguồn đầu vào** | Tổng số hàng cần xử lý, ví dụ 100.000 | Nguồn file, API, `ResultSet`, iterator |
-| **Batch JDBC** | Số bộ tham số chờ một lần `executeBatch()`, ví dụ 500 | Logic `addBatch()` / `executeBatch()` |
-| **Transaction** | Nhóm thay đổi được xác nhận bằng `commit()` hoặc hủy bằng `rollback()` | `autoCommit`, `Connection.commit()` / `rollback()` và DBMS |
+| **Input source** | Total rows to process, e.g., 100,000 | File source, API, `ResultSet`, iterator |
+| **JDBC batch** | Parameter sets awaiting one `executeBatch()` call, e.g., 500 | `addBatch()` / `executeBatch()` logic |
+| **Transaction** | Group of changes confirmed by `commit()` or undone by `rollback()` | `autoCommit`, `Connection.commit()` / `rollback()`, and DBMS |
 
-**Chia 100.000 dòng thành 200 batch không tự chia thành 200 transaction.** Với `connection.setAutoCommit(false)` và chỉ gọi `commit()` ở cuối, tất cả 200 batch vẫn có thể thuộc **một transaction lớn**. Nếu gọi `commit()` sau từng batch, bạn đang chọn nhiều transaction nhỏ hơn, kèm hệ quả về tính nguyên tử và phục hồi khi lỗi.
+**Splitting 100,000 rows into 200 batches does not automatically split them into 200 transactions.** With `connection.setAutoCommit(false)` and a single `commit()` at the end, all 200 batches can still belong to **one large transaction**. Calling `commit()` after each batch chooses many smaller transactions, with corresponding effects on atomicity and failure recovery.
 
 ```mermaid
 flowchart LR
-    A["100.000 hàng nguồn"] --> B["Batch 1: tối đa N hàng"]
-    A --> C["Batch 2: tối đa N hàng"]
-    A --> D["... Batch cuối"]
-    B --> E{"Ranh giới transaction?"}
+    A["100,000 source rows"] --> B["Batch 1: up to N rows"]
+    A --> C["Batch 2: up to N rows"]
+    A --> D["... Final batch"]
+    B --> E{"Transaction boundary?"}
     C --> E
     D --> E
-    E -->|"Commit một lần"| F["Một transaction cho toàn nguồn"]
-    E -->|"Commit từng chunk"| G["Nhiều transaction, có thể thành công một phần"]
+    E -->|"Commit once"| F["One transaction for the entire source"]
+    E -->|"Commit per chunk"| G["Multiple transactions, partial success possible"]
 ```
 
-## 2. Vì sao một con số cố định không phù hợp mọi workload?
+## 2. Why One Fixed Number Does Not Fit Every Workload
 
-Cùng `batchSize = 500`, tác động khác biệt rõ:
+With the same `batchSize = 500`, the impact varies sharply:
 
-- 500 hàng chỉ chứa hai số nguyên có thể tương đối nhỏ.
-- 500 hàng chứa chuỗi vài trăm kilobyte có thể tạo bộ đệm lớn.
-- 500 hàng chứa BLOB hoặc CLOB cỡ megabyte có thể vượt ngân sách bộ nhớ; việc driver nhận `InputStream` không đảm bảo nó luôn truyền dữ liệu mà không đệm.
-- 500 bộ tham số cho câu `INSERT` có 3 cột khác với 500 bộ tham số cho câu `UPDATE` có 50 cột.
-- Driver có thể gửi một lệnh cho mỗi bộ tham số, dùng giao thức batch riêng hoặc **viết lại** nhiều bộ thành SQL dạng nhiều hàng; giới hạn áp dụng cho từng cách khác nhau.
-- Network latency cao có thể làm lô nhỏ kém hiệu quả; nhưng lô quá lớn có thể khiến timeout hoặc khóa database kéo dài.
+- 500 rows containing only two integers can be relatively small.
+- 500 rows containing strings of several hundred kilobytes can create large buffers.
+- 500 rows containing megabyte-sized BLOBs or CLOBs can exceed memory budgets; passing an `InputStream` to the driver does not guarantee it streams without buffering.
+- 500 parameter sets for a 3-column `INSERT` differ from 500 parameter sets for a 50-column `UPDATE`.
+- A driver may send one command per parameter set, use a specialized batch protocol, or **rewrite** multiple sets into multi-row SQL; different limits apply to each strategy.
+- High network latency can make tiny batches inefficient, whereas overly large batches can trigger timeouts or prolonged database locks.
 
-Do đó, batch size tối ưu là **quyết định dựa trên loại hàng, driver, DBMS, cấu hình và yêu cầu nghiệp vụ**, không phải “luôn dùng 1.000” hay “càng lớn càng tốt”.
+Therefore, the optimal batch size is **a decision driven by row shape, driver, DBMS, configuration, and business requirements**—not "always use 1,000" or "bigger is always better."
 
-## 3. Ngân sách bộ nhớ: đừng chỉ đếm số hàng
+## 3. Memory Budget: Do Not Count Rows Alone
 
-Khi gọi `ps.addBatch()`, driver thường cần giữ đủ thông tin tham số để thực thi sau đó. Cách lưu trữ, sao chép dữ liệu, mã hóa chuỗi, giữ tham chiếu và giải phóng bộ đệm là **chi tiết triển khai của driver**.
+When `ps.addBatch()` is called, the driver usually needs to retain enough parameter data for later execution. How it stores, copies, encodes strings, retains references, and frees buffers are **driver implementation details**.
 
-Tổng bộ nhớ liên quan đến một batch có thể gồm:
+Total memory tied to a batch can include:
 
-1. Các đối tượng dữ liệu đầu vào đang còn được ứng dụng giữ.
-2. Các đối tượng tham số và bộ nhớ do driver giữ giữa `addBatch()` và `executeBatch()`.
-3. Bộ đệm mã hóa ký tự hoặc chuyển đổi kiểu dữ liệu.
-4. Bộ đệm mạng, chuỗi SQL được viết lại hay thông điệp của giao thức.
-5. Mảng kết quả `int[]`/`long[]` và ngoại lệ nếu thực thi lỗi.
-6. Các bản sao hoặc hàng đợi trung gian khác, tùy framework, connection pool và driver.
+1. Input data objects still held by the application.
+2. Parameter objects and memory retained by the driver between `addBatch()` and `executeBatch()`.
+3. Character encoding or data-type conversion buffers.
+4. Network buffers, rewritten SQL strings, or protocol messages.
+5. The `int[]`/`long[]` result arrays and exceptions if execution fails.
+6. Other intermediate copies or queues, depending on framework, connection pool, and driver.
 
-Nếu đầu vào là một `List` lớn đã được tải hết vào RAM, chia JDBC batch **không làm biến mất** bộ nhớ mà `List` đang chiếm. Khi khối lượng lớn, nên lấy dữ liệu qua iterator/stream có kiểm soát và giới hạn số hàng còn tồn tại trong ứng dụng cùng lúc.
+If the input is a huge `List` already loaded completely into RAM, splitting JDBC batches **does not eliminate** the memory held by that `List`. For large volumes, read data via controlled iterators/streams and limit how many rows live in the application simultaneously.
 
-### 3.1. Ước tính ban đầu
+### 3.1. Initial Estimation
 
-Đặt:
+Let:
 
-- `M`: ngân sách bộ nhớ dành cho **một batch đang hoạt động**, tính theo byte.
-- `R`: kích thước tham số trung bình của một hàng, tính theo byte; cần chú ý hàng lớn bất thường.
-- `F`: hệ số dự phòng cho đối tượng Java, driver, mã hóa và các bản sao trung gian; phải được **đo hoặc hiệu chỉnh**.
-- `N_memory`: ngưỡng số hàng ước tính từ bộ nhớ.
+- `M`: memory budget reserved for **one active batch**, in bytes.
+- `R`: average parameter size of one row, in bytes; watch out for unusually large rows.
+- `F`: headroom factor for Java objects, driver structures, encoding, and intermediate copies; must be **measured or calibrated**.
+- `N_memory`: estimated row-count threshold from memory.
 
-Một công thức định hướng:
+A guiding formula:
 
 \[
 N_{\text{memory}} \approx \left\lfloor \frac{M}{R \times F} \right\rfloor
 \]
 
-Ví dụ giả định: dành **8 MiB** bộ nhớ đệm hoạt động cho một batch, kích thước tham số trung bình là **8 KiB/hàng**, và tạm dùng hệ số dự phòng **4**:
+Hypothetical example: reserve **8 MiB** of active buffer memory for one batch, with an average parameter size of **8 KiB/row**, and tentatively assume a headroom factor of **4**:
 
 \[
 N_{\text{memory}} \approx
@@ -107,40 +107,40 @@ N_{\text{memory}} \approx
 {8 \times 1024 \times 4}\right\rfloor = 256
 \]
 
-**256 là số tính thử, không phải giá trị tối ưu mặc định**. Hệ số 4 trong ví dụ là giả định để bắt đầu thí nghiệm; không có hệ số chung đúng cho mọi driver. Nếu hàng có kích thước lệch nhiều, tính theo trung bình sẽ che mất nguy cơ từ hàng lớn; nên dùng ngưỡng byte riêng và quan sát phân phối kích thước.
+**256 is a trial calculation, not a default optimal value.** The factor 4 in this example is an initial experimental assumption; there is no universal factor valid across all drivers. If row sizes are heavily skewed, using an average masks the risk of huge rows; use a per-byte cap and inspect the size distribution.
 
-### 3.2. Vì sao cần hai ngưỡng cùng lúc?
+### 3.2. Why You Need Both Thresholds Together
 
-Chỉ giới hạn số hàng, ví dụ `500`, có thể dẫn tới lô bất ngờ rất lớn khi chứa chuỗi dài. Chỉ giới hạn byte ước tính lại có thể khiến số lượng phần tử cực lớn khi mỗi hàng rất nhỏ, gây nhiều metadata và chi phí xử lý.
+Limiting only row count, e.g., `500`, can produce unexpectedly huge batches when rows hold long strings. Limiting only estimated bytes can allow an enormous item count when each row is tiny, creating excessive metadata and processing overhead.
 
-Một chiến lược hữu ích là **xả batch khi đạt một trong hai ngưỡng**:
+A useful strategy is to **flush the batch when either threshold is reached**:
 
-- `maxRows`: số phần tử cao nhất trong một lô.
-- `maxEstimatedBytes`: tổng dung lượng tham số **ước tính** cao nhất trong một lô.
+- `maxRows`: maximum number of elements in a batch.
+- `maxEstimatedBytes`: maximum **estimated** total parameter size in a batch.
 
-Giả sử `maxRows = 200`, `maxEstimatedBytes = 2 MiB`:
+Suppose `maxRows = 200` and `maxEstimatedBytes = 2 MiB`:
 
-| Dữ liệu đầu vào | Ngưỡng có thể chạm trước | Kết quả |
+| Input data | Threshold likely hit first | Result |
 | --- | --- | --- |
-| Hàng nhỏ, mỗi hàng 100 byte ước tính | Số hàng | Xả ở khoảng 200 hàng |
-| Hàng trung bình, mỗi hàng 16 KiB | Byte | Xả trước khi đủ 200 hàng |
-| Một hàng đơn lẻ lớn hơn 2 MiB | Giới hạn một hàng | Từ chối với chính sách rõ ràng hoặc dùng đường xử lý riêng |
-| Kích thước hàng biến thiên liên tục | Ngưỡng chạm trước thay đổi | Batch thực tế có thể khác nhau |
+| Small rows, ~100 estimated bytes each | Row count | Flushes at around 200 rows |
+| Medium rows, 16 KiB each | Bytes | Flushes before reaching 200 rows |
+| A single row larger than 2 MiB | Single-row limit | Reject per explicit policy or route to a separate path |
+| Continuously varying row sizes | Which threshold triggers varies | Actual batch size fluctuates |
 
-Cách tính byte ở phía ứng dụng chỉ là **một bộ ước lượng**. Mỗi driver có cách giữ tham số và đóng gói dữ liệu khác nhau, nên cần quan sát heap/GC và kết quả thực thi để điều chỉnh.
+Application-side byte calculation is only **an estimator**. Each driver stores parameters and packs protocol payloads differently, so monitor heap/GC and execution behavior to tune it.
 
-## 4. Giới hạn driver và DBMS: “batch lớn” có thể mang nhiều nghĩa
+## 4. Driver and DBMS Limits: "Large Batch" Can Mean Different Things
 
-### 4.1. Số tham số khi driver viết lại SQL
+### 4.1. Parameter Count When the Driver Rewrites SQL
 
-Với câu:
+Consider the statement:
 
 ```sql
 INSERT INTO events (event_id, category, payload, created_at)
 VALUES (?, ?, ?, ?);
 ```
 
-Có **4 tham số cho mỗi hàng**. Một số driver/cấu hình có thể tối ưu batch bằng cách viết lại thành câu SQL nhiều nhóm `VALUES`:
+There are **4 parameters per row**. Some drivers/configurations optimize batches by rewriting them into an SQL statement with multiple `VALUES` tuples:
 
 ```sql
 INSERT INTO events (event_id, category, payload, created_at)
@@ -149,7 +149,7 @@ VALUES (?, ?, ?, ?),
        (?, ?, ?, ?);
 ```
 
-Khi việc viết lại diễn ra theo kiểu này, 3 hàng tạo ra 12 dấu `?` trong một câu lệnh. Nếu một DBMS hoặc giao thức có giới hạn số bind parameter trên mỗi câu, số hàng bị chặn bởi giới hạn đó:
+When rewritten this way, 3 rows produce 12 `?` placeholders in one statement. If a DBMS or protocol caps bind parameters per statement, the row count is bounded by that limit:
 
 \[
 N_{\text{params}} =
@@ -157,75 +157,75 @@ N_{\text{params}} =
 {P_{\text{per row}}}\right\rfloor
 \]
 
-Trong đó `P_max` là giới hạn tham số cho câu lệnh **trên đường thực thi thật**, `P_fixed` là số tham số không nhân theo hàng, và `P_per row` là số tham số lặp lại cho mỗi hàng.
+Where `P_max` is the parameter limit for a statement **on the actual execution path**, `P_fixed` is the number of parameters not multiplied per row, and `P_per row` is the number of parameters repeated per row.
 
-**Ví dụ chỉ để tính toán:** nếu hệ thống kiểm thử cho phép tối đa 600 bind parameters trong một câu, mỗi hàng dùng 4 tham số và không có tham số cố định, ngưỡng lý thuyết là `600 / 4 = 150` hàng. Nên để dư địa khi có tham số khác, thay đổi SQL hoặc giới hạn driver.
+**Calculation illustration only:** if a test system allows at most 600 bind parameters per statement, each row uses 4 parameters, and there are no fixed parameters, the theoretical ceiling is `600 / 4 = 150` rows. Leave safety margin for extra parameters, SQL changes, or driver overhead.
 
-**Quan trọng:** không phải mọi `PreparedStatement.addBatch()` đều được viết lại thành một câu SQL. Driver có thể dùng các thông điệp protocol riêng hoặc thực thi nhiều lần; khi đó phép tính giới hạn tham số theo SQL được viết lại **có thể không áp dụng trực tiếp**. Phải kiểm tra driver, phiên bản, cấu hình rewrite và truy vấn thực tế. Không sử dụng các con số giới hạn của DBMS khác như hằng số chung cho JDBC.
+**Important:** not every `PreparedStatement.addBatch()` is rewritten into one SQL statement. A driver may use dedicated protocol messages or execute multiple times; in that case, parameter-limit math based on rewritten SQL **may not apply directly**. Inspect the driver, version, rewrite configuration, and actual queries executed. Do not treat another DBMS's limits as universal JDBC constants.
 
-### 4.2. Kích thước gói tin và câu SQL
+### 4.2. Packet Size and SQL Statement Length
 
-Ngoài số tham số, các giới hạn còn có thể liên quan tới:
+Beyond parameter counts, limits can also apply to:
 
-- Kích thước tối đa của gói tin, thông điệp hoặc câu SQL.
-- Độ dài tối đa cho một giá trị hoặc một hàng.
-- Số lượng bộ tham số mà driver cho phép trong một batch.
-- Bộ nhớ mà driver sử dụng khi xây dựng thông điệp và khả năng streaming LOB.
-- Timeout truy vấn, timeout mạng và giới hạn tài nguyên phía database.
-- Khả năng tách batch tự động thành những phần nhỏ hơn.
+- Maximum packet, protocol message, or SQL statement size.
+- Maximum length for a single value or single row.
+- Maximum number of parameter sets a driver allows in one batch.
+- Memory the driver uses while building messages and whether LOB streaming is supported.
+- Query timeouts, network timeouts, and database-side resource limits.
+- Whether the driver automatically splits oversized batches into smaller pieces.
 
-Các ngưỡng có thể phụ thuộc cả **client và server**, từng phiên bản, giao thức và cấu hình. Một batch thực thi được ở môi trường phát triển chưa chắc có cùng giới hạn với môi trường production.
+Thresholds can depend on both **client and server**, specific versions, protocols, and configuration. A batch that runs cleanly in development may not share the exact same limits as production.
 
-### 4.3. Transaction, khóa và độ bền dữ liệu
+### 4.3. Transactions, Locks, and Durability
 
-Một batch lớn có thể giữ connection bận lâu hơn; một **transaction lớn** có thể giữ khóa, undo/redo/WAL và trạng thái chưa commit lâu hơn. Nhưng kích thước batch và kích thước transaction là hai thông số riêng:
+A large batch keeps a connection busy longer; a **large transaction** holds locks, undo/redo/WAL, and uncommitted state longer. Yet batch size and transaction size are separate knobs:
 
-| Chiến lược | Bộ nhớ chờ `executeBatch()` | Ranh giới commit | Đặc điểm |
+| Strategy | Memory waiting for `executeBatch()` | Commit boundary | Characteristics |
 | --- | --- | --- | --- |
-| Nhiều batch nhỏ, một commit cuối | Được giới hạn theo batch | Một transaction lớn | Có khả năng rollback toàn bộ DML transactional nhưng khóa/log có thể tích lũy |
-| Một batch mỗi transaction | Được giới hạn theo batch | Nhiều transaction | Giảm phạm vi một lần rollback; tiến trình có thể commit một phần |
-| Một batch rất lớn, commit một lần | Có thể rất lớn | Một transaction | Rủi ro heap, thông điệp và timeout cùng tăng |
-| Batch nhỏ trong transaction có savepoint | Giới hạn bộ nhớ; savepoint theo DBMS | Vẫn thuộc transaction bao ngoài | Savepoint không tự commit, vẫn cần đánh giá lỗi và tài nguyên |
+| Many small batches, one final commit | Bounded per batch | One large transaction | Can roll back all transactional DML, though locks/logs accumulate |
+| One batch per transaction | Bounded per batch | Multiple transactions | Limits single-rollback scope; progress may commit partially |
+| One huge batch, single commit | Potentially huge | One transaction | Heap, message-size, and timeout risks rise together |
+| Small batches in a transaction with savepoints | Memory bounded; savepoint per DBMS | Still inside outer transaction | Savepoints do not auto-commit; still assess errors and resources |
 
-Nếu nghiệp vụ bắt buộc **all-or-nothing** trên toàn 100.000 dòng, chia các batch nhỏ nhưng giữ cùng transaction có thể hữu ích cho heap; tuy vậy, một transaction lớn vẫn có chi phí ở DBMS. Nếu chấp nhận nhập từng phần, có thể commit theo chunk, kèm thiết kế checkpoint, idempotency và khả năng nối tiếp sau lỗi.
+If business logic strictly requires **all-or-nothing** across 100,000 rows, splitting into small batches while keeping one transaction helps heap usage, though one huge transaction still carries DBMS cost. If partial ingestion is acceptable, commit per chunk alongside checkpoints, idempotency, and post-failure resumption.
 
-## 5. Kết hợp các giới hạn thành batch size ban đầu
+## 5. Combining Limits Into an Initial Batch Size
 
-Sau khi xác minh driver/DBMS, hãy xem các ngưỡng khả dụng:
+After verifying your driver/DBMS, review available thresholds:
 
-- `N_memory`: theo ngân sách bộ nhớ và kích thước hàng.
-- `N_params`: nếu driver viết lại và thực tế có giới hạn bind.
-- `N_message`: theo payload/thông điệp nếu có thể ước tính.
-- `N_driver`: giới hạn hoặc mức khuyến nghị được kiểm chứng cho driver.
-- `N_latency`: giá trị thực nghiệm đảm bảo thời gian mỗi batch phù hợp.
-- `N_app`: giới hạn vận hành do ứng dụng đặt ra.
+- `N_memory`: from memory budget and row size.
+- `N_params`: if the driver rewrites SQL and a bind limit applies in practice.
+- `N_message`: from payload/message limits if estimable.
+- `N_driver`: verified driver limits or recommendations.
+- `N_latency`: empirical value keeping per-batch execution time acceptable.
+- `N_app`: operational limit imposed by the application.
 
-Chọn một điểm khởi đầu **không vượt các ngưỡng đã xác minh**, rồi thử nghiệm và hiệu chỉnh. Những ngưỡng không áp dụng hoặc chưa biết cần được đánh giá riêng; không tự gán một giá trị tưởng tượng.
+Choose a starting point **within all verified limits**, then test and adjust. Thresholds that do not apply or are unknown should be evaluated separately—never invent arbitrary values.
 
 ```text
-N đề xuất ban đầu
-  = min(ngưỡng bộ nhớ,
-        ngưỡng bind nếu có,
-        ngưỡng message nếu có,
-        ngưỡng driver nếu có,
-        ngưỡng latency đã đo,
-        ngưỡng do ứng dụng đặt)
+Initial suggested N
+  = min(memory threshold,
+        bind threshold if applicable,
+        message threshold if applicable,
+        driver threshold if applicable,
+        measured latency threshold,
+        application-defined threshold)
 ```
 
-### Ví dụ phối hợp
+### Combined Example
 
-Giả sử một đợt nhập dữ liệu có:
+Suppose an ingestion job has:
 
-- Ngân sách heap cho batch dẫn tới `N_memory = 256`.
-- Driver được **quan sát là có rewrite** SQL gồm 4 tham số/hàng; hệ thống giả định giới hạn khoảng `600` bind parameters/câu, suy ra `N_params = 150`.
-- Các phép thử về message/latency cho thấy nên giữ dưới `180` hàng.
-- Nhóm phát triển muốn thử trước các ngưỡng tròn, dễ so sánh.
+- Heap budget for a batch yields `N_memory = 256`.
+- The driver is **observed to rewrite** SQL with 4 parameters/row; the system assumes a limit of around `600` bind parameters/statement, yielding `N_params = 150`.
+- Message/latency trials suggest staying under `180` rows.
+- The team prefers starting with round, easy-to-compare numbers.
 
-Giới hạn chặt nhất trong ví dụ là `150`. **100 hàng/batch** có thể là ứng viên khởi đầu để đo, chứ chưa phải đáp án tối ưu cuối cùng. Nếu driver không rewrite như giả định, giới hạn tham số có thể khác; cần kiểm tra lại phép tính.
+The tightest limit in this example is `150`. **100 rows/batch** is a sensible starting candidate for benchmarking—not the final optimal answer. If the driver does not actually rewrite as assumed, the parameter limit differs and the calculation must be revisited.
 
-## 6. Ví dụ Java hoàn chỉnh: giới hạn cả số hàng lẫn byte ước tính
+## 6. Complete Java Example: Bounding Both Row Count and Estimated Bytes
 
-Đoạn mã sau minh họa cách nhập dữ liệu vào bảng:
+The following snippet illustrates ingesting data into:
 
 ```sql
 CREATE TABLE import_events (
@@ -235,9 +235,9 @@ CREATE TABLE import_events (
 );
 ```
 
-Giả định bảng hỗ trợ transaction. Câu `CREATE TABLE` chỉ mô tả schema chuẩn bị **trước** khi chạy mã nhập, không được đặt vào transaction xử lý dữ liệu nếu chưa kiểm tra DDL theo DBMS.
+Assume the table supports transactions. The `CREATE TABLE` statement only describes the schema prepared **before** running the ingestion code; never place DDL inside a data-processing transaction without checking DBMS DDL behavior.
 
-Mã dùng **Java 17+** (do `record`), `DataSource`, `PreparedStatement.addBatch()`, `executeBatch()` và `clearBatch()`. Nó giữ **một transaction cho toàn bộ dữ liệu đầu vào**, bất kể có bao nhiêu batch; nếu yêu cầu nghiệp vụ cho phép commit từng chunk, hãy áp dụng chiến lược khác như phần 8.
+The code uses **Java 17+** (for `record`), `DataSource`, `PreparedStatement.addBatch()`, `executeBatch()`, and `clearBatch()`. It holds **one transaction for the entire input**, regardless of how many batches run; if business requirements allow committing per chunk, apply a different strategy as discussed in Section 8.
 
 ```java
 import java.math.BigDecimal;
@@ -267,14 +267,14 @@ public final class BoundedBatchImporter {
                           long maxEstimatedBytes) throws SQLException {
         Objects.requireNonNull(source, "source");
         if (maxRows < 1 || maxEstimatedBytes < 1) {
-            throw new IllegalArgumentException("Ngưỡng batch phải dương");
+            throw new IllegalArgumentException("Batch thresholds must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             long importedRows = 0;
 
-            // Phạm vi bắt lỗi này chỉ bao quanh các bước TRƯỚC commit.
+            // This catch scope wraps only steps BEFORE commit.
             try {
                 try (PreparedStatement ps =
                          connection.prepareStatement(INSERT_SQL)) {
@@ -287,13 +287,13 @@ public final class BoundedBatchImporter {
 
                         long rowBytes = estimateRowBytes(row);
                         if (rowBytes > maxEstimatedBytes) {
-                            // Với LOB/hàng rất lớn: xử lý riêng theo chính sách.
+                            // For LOBs/very large rows: handle separately per policy.
                             throw new IllegalArgumentException(
-                                "Một hàng vượt ngân sách byte của batch"
+                                "Single row exceeds batch byte budget"
                             );
                         }
 
-                        // Xả batch TRƯỚC khi thêm hàng gây vượt ngưỡng.
+                        // Flush batch BEFORE adding a row that would exceed limits.
                         if (pendingRows > 0
                             && (pendingRows >= maxRows
                                 || pendingBytes > maxEstimatedBytes - rowBytes)) {
@@ -316,11 +316,11 @@ public final class BoundedBatchImporter {
                         importedRows++;
                     }
 
-                    // Xả lô cuối, kể cả khi chưa chạm một ngưỡng nào.
+                    // Flush the final batch, even if neither threshold was hit.
                     if (pendingRows > 0) {
                         executeChecked(ps, pendingRows);
                     }
-                } // Đóng PreparedStatement trước khi bắt đầu commit.
+                } // Close PreparedStatement before committing.
             } catch (SQLException | RuntimeException error) {
                 try {
                     connection.rollback();
@@ -330,17 +330,17 @@ public final class BoundedBatchImporter {
                 throw error;
             }
 
-            // Commit nằm ngoài catch phía trên. Nếu chính commit()
-            // ném SQLException, kết quả có thể chưa xác định.
+            // Commit sits outside the catch above. If commit() itself
+            // throws SQLException, the outcome may be undetermined.
             connection.commit();
             return importedRows;
         }
     }
 
     private static long estimateRowBytes(ImportRow row) {
-        // CHỈ là một ước lượng bảo thủ cho tham số ứng dụng.
-        // 128 byte giả định cho số/metadata; 4 byte / UTF-16 code unit
-        // của chuỗi. Không đo được mọi bộ đệm của JDBC driver.
+        // ONLY a conservative estimate for application parameters.
+        // Assumed 128 bytes for numbers/metadata; 4 bytes per UTF-16 code unit
+        // for strings. Does not measure all JDBC driver buffers.
         return 128L + 4L * (row.note() == null ? 0 : row.note().length());
     }
 
@@ -349,51 +349,51 @@ public final class BoundedBatchImporter {
         int[] counts = ps.executeBatch();
 
         if (counts.length != expectedRows) {
-            throw new SQLException("Số kết quả batch khác số phần tử đã gửi");
+            throw new SQLException("Batch result count differs from submitted elements");
         }
         for (int count : counts) {
             if (count == Statement.EXECUTE_FAILED) {
-                throw new SQLException("Có phần tử batch thực thi thất bại");
+                throw new SQLException("A batch element failed execution");
             }
-            // SUCCESS_NO_INFO có nghĩa là thành công nhưng không có
-            // số hàng cập nhật cụ thể, không được coi là lỗi.
+            // SUCCESS_NO_INFO means success without a specific updated row count,
+            // and must not be treated as an error.
         }
 
-        // executeBatch() đã thực thi batch; gọi clearBatch()
-        // để làm rõ ý định không giữ lại các phần tử cũ.
+        // executeBatch() has already run the batch; call clearBatch()
+        // to make explicit the intent not to retain old entries.
         ps.clearBatch();
     }
 }
 ```
 
-### 6.1. Những giới hạn của ví dụ cần hiểu đúng
+### 6.1. Limitations of This Example to Understand Properly
 
-**Ước lượng byte chưa phải đo bộ nhớ của driver.** Công thức `128 + 4 × note.length()` cố ý đơn giản và có dự phòng cho chuỗi, nhưng không mô tả đủ `BigDecimal`, đối tượng khác, bộ nhớ driver, charset trên đường truyền, rewrite SQL hoặc message buffer. Giá trị cần điều chỉnh bằng profiling và dữ liệu sản xuất. Vì vậy **hai ngưỡng chỉ hạn chế hàng đang chờ theo bộ đếm của ứng dụng**, không bảo đảm heap thực tế luôn dưới `maxEstimatedBytes`.
+**Byte estimation is not driver memory measurement.** The formula `128 + 4 × note.length()` is intentionally simple with string headroom, yet does not capture `BigDecimal`, other objects, driver internals, wire charset encoding, rewritten SQL, or message buffers. Values must be calibrated via profiling and production-like data. Thus **both thresholds only cap pending rows via application counters**, without guaranteeing actual heap stays below `maxEstimatedBytes`.
 
-**Nguồn dữ liệu cũng tiêu thụ RAM.** Tham số `Iterable<ImportRow>` cho phép nguồn phát dần từng hàng. Nếu người gọi tạo sẵn `List` vài triệu `ImportRow` thì bộ nhớ của danh sách vẫn tồn tại. Muốn xử lý thực sự theo luồng, nguồn đầu vào phải có khả năng đọc tăng dần và đóng tài nguyên khi cần.
+**The input source also consumes RAM.** `Iterable<ImportRow>` allows streaming rows gradually. If the caller pre-loads a `List` of millions of `ImportRow` objects, the list's memory remains regardless. For true streaming, the source must read incrementally and close underlying resources properly.
 
-**Không có `ResultSet` trong câu INSERT.** Truy vấn kiểm tra sau khi commit có thể dùng `PreparedStatement.executeQuery()` và `ResultSet` trên connection mới. Nếu cần đọc một `ResultSet` nguồn rồi ghi batch vào database, phải kiểm soát hai connection, fetch size, lifetime của cursor và khả năng pool cấp đủ kết nối.
+**No `ResultSet` in INSERT statements.** Post-commit verification queries can use `PreparedStatement.executeQuery()` and `ResultSet` on a new connection. If reading from a source `ResultSet` while batch-writing to a database, manage two connections, fetch size, cursor lifetime, and pool sizing carefully.
 
-**Đúng một connection, một transaction.** Nhiều lần `executeBatch()` ở đây không làm thay đổi ranh giới commit. Nếu phần tử đầu tiên của batch thứ mười nghìn lỗi, code thử rollback mọi phần thay đổi **chưa commit** trong transaction (giả định schema và engine có hỗ trợ). Điều đó có thể tốn thời gian và database log; cần đánh giá khi tổng số dòng lớn.
+**Exactly one connection, one transaction.** Multiple `executeBatch()` calls here do not alter the commit boundary. If the first element of the ten-thousandth batch fails, the code attempts to roll back all **uncommitted** changes in the transaction (assuming schema and engine support). That can take time and transaction log space; evaluate this carefully for huge row counts.
 
-**Trả về số hàng đầu vào đã đưa qua `addBatch()` và hoàn tất commit**, không cộng số hàng bị ảnh hưởng từ update counts. Với `INSERT` vào bảng theo giả định, nếu tất cả batch thành công và commit được xác nhận thì đây là số bản ghi yêu cầu đã xử lý. Với `UPDATE` hoặc `DELETE`, số dòng bị ảnh hưởng có thể khác số bộ tham số; phải định nghĩa metric riêng.
+**Returns the count of input rows passed through `addBatch()` and committed**, not a sum of affected rows from update counts. For `INSERT` into the assumed table, if all batches succeed and commit is confirmed, this equals the processed input records. For `UPDATE` or `DELETE`, affected rows may differ from parameter-set counts; define a separate metric.
 
-**Cần có khóa/ngăn trùng khi retry.** Nếu `commit()` ném lỗi mất kết nối, database có thể đã commit dù Java không nhận được xác nhận. Không được tự động chạy lại nguồn bằng các mã yêu cầu mới; cân nhắc khóa duy nhất và đối soát kết quả trước khi retry.
+**Keys/deduplication are needed when retrying.** If `commit()` throws a connection-loss error, the database may already have committed even though Java received no confirmation. Never rerun the source automatically with new request IDs; consider unique keys and reconciliation before retrying.
 
-### 6.2. Trường hợp một hàng vượt ngân sách
+### 6.2. When a Single Row Exceeds the Budget
 
-Ví dụ chủ động ném `IllegalArgumentException` khi một hàng lớn hơn `maxEstimatedBytes`. Trong hệ thống thật có thể chọn:
+The example throws `IllegalArgumentException` if a single row exceeds `maxEstimatedBytes`. In real systems you might choose to:
 
-- Chuyển hàng đó sang đường thực thi **một hàng** với ngân sách riêng và giới hạn rõ ràng.
-- Sử dụng `setBinaryStream` / `setCharacterStream` với driver hỗ trợ streaming và xác minh **driver có thực sự streaming** hay vẫn đệm trước khi gửi.
-- Lưu nội dung lớn ở kho đối tượng độc lập, còn database lưu tham chiếu nếu kiến trúc cho phép.
-- Từ chối hàng quá lớn theo hợp đồng dữ liệu đầu vào và báo lỗi có kiểm soát.
+- Route that row to a **single-row** execution path with its own budget and explicit limits.
+- Use `setBinaryStream` / `setCharacterStream` on drivers supporting streaming, verifying **whether the driver actually streams** or buffers before sending.
+- Store large payloads in separate object storage while storing references in the database, if architecture permits.
+- Reject oversized rows under the input contract with controlled error reporting.
 
-Không được giả định “một hàng thì chắc chắn vừa bộ nhớ” vì bản thân một BLOB có thể vượt giới hạn request hoặc driver.
+Never assume "one row always fits in memory," because a single BLOB can exceed request or driver limits.
 
-## 7. BatchUpdateException và giới hạn lỗi khi xử lý lô lớn
+## 7. `BatchUpdateException` and Error Scope in Large Batches
 
-`executeBatch()` có thể ném `BatchUpdateException`. Ngoại lệ này mang `getUpdateCounts()` hoặc `getLargeUpdateCounts()` và có thể liên kết lỗi bổ sung qua `getNextException()`.
+`executeBatch()` can throw `BatchUpdateException`. This exception carries `getUpdateCounts()` or `getLargeUpdateCounts()` and can chain additional errors via `getNextException()`.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -402,13 +402,13 @@ import java.sql.Statement;
 
 try {
     int[] counts = ps.executeBatch();
-    // Kiểm tra SUCCESS_NO_INFO, EXECUTE_FAILED nếu cần.
+    // Inspect SUCCESS_NO_INFO, EXECUTE_FAILED if needed.
 } catch (BatchUpdateException error) {
     int[] completed = error.getUpdateCounts();
 
     for (int i = 0; i < completed.length; i++) {
         if (completed[i] == Statement.EXECUTE_FAILED) {
-            System.err.println("Batch entry " + i + " thất bại");
+            System.err.println("Batch entry " + i + " failed");
         }
     }
 
@@ -422,140 +422,140 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa bên trong phương thức đã có `PreparedStatement ps`**. Trong mã production, dùng logger có kiểm soát, tránh log tham số SQL hoặc dữ liệu nhạy cảm.
+This is an **illustrative snippet inside a method that already has `PreparedStatement ps`**. In production code, use a controlled logger and avoid logging SQL parameters or sensitive data.
 
-Cách đọc các giá trị đặc biệt:
+How to read special values:
 
-| Giá trị update count | Nghĩa theo JDBC |
+| Update count value | JDBC meaning |
 | --- | --- |
-| `0` hoặc số dương | Số hàng bị ảnh hưởng được báo cáo |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Thực thi thành công nhưng không xác định chính xác số hàng |
-| `Statement.EXECUTE_FAILED` (`-3`) | Phần tử batch được báo cáo thất bại |
+| `0` or positive number | Reported affected row count |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Executed successfully, exact row count unknown |
+| `Statement.EXECUTE_FAILED` (`-3`) | Batch element reported failed |
 
-Driver có thể dừng khi gặp lỗi hoặc tiếp tục xử lý các phần tử còn lại, nên độ dài và ý nghĩa mảng phải được đọc cùng hợp đồng JDBC và hành vi driver. **Một hàng được báo là đã thực thi không có nghĩa là đã commit.** Với transaction thủ công, cần rollback hoặc commit thích hợp; khi chính commit bị mất phản hồi, trạng thái có thể chưa xác định.
+The driver may stop on error or continue processing remaining elements, so array length and meaning must be interpreted alongside the JDBC contract and driver behavior. **A row reported as executed does not mean it is committed.** With manual transactions, roll back or commit appropriately; when `commit()` itself loses its response, state may be unknown.
 
-Batch quá lớn còn làm việc xác định phần tử lỗi khó khăn hơn, tăng kích thước log, số hàng phải tái xử lý và thời gian phục hồi. Đây là một lý do vận hành để giữ batch ở kích thước vừa phải.
+Overly large batches also make pinpointing failing elements harder, swell logs, increase rows needing reprocessing, and lengthen recovery time. That is an operational reason to keep batch sizes moderate.
 
-## 8. Chọn ranh giới commit: toàn lô nhập hay từng chunk?
+## 8. Choosing Commit Boundaries: Entire Import or Per Chunk?
 
-Kích thước lô tối ưu về bộ nhớ không tự trả lời câu hỏi: **nếu lỗi ở giữa 100.000 dòng, dữ liệu đã ghi có được giữ lại không?**
+A memory-optimal batch size does not answer the question: **if an error occurs halfway through 100,000 rows, are previously written rows kept?**
 
-### 8.1. Một transaction cho toàn bộ đầu vào
+### 8.1. One Transaction for the Entire Input
 
-Ưu điểm: nếu tất cả câu SQL thuộc các bảng hỗ trợ transaction, `rollback()` trước commit có thể hủy toàn bộ DML chưa commit. Nhược điểm: transaction kéo dài có thể tạo lượng WAL/undo lớn, giữ khóa và tài nguyên lâu, tăng thời gian rollback khi lỗi.
+Advantage: if all SQL statements target transactional tables, `rollback()` before commit can undo all uncommitted DML. Drawback: long transactions can generate substantial WAL/undo, hold locks and resources long, and lengthen rollback time on error.
 
-Mã phần 6 chọn cách này để minh họa rõ tính nguyên tử và phân biệt ranh giới batch với ranh giới transaction.
+The code in Section 6 takes this approach to illustrate atomicity clearly and separate batch boundaries from transaction boundaries.
 
-### 8.2. Commit sau mỗi chunk
+### 8.2. Commit After Each Chunk
 
-Khi nghiệp vụ chấp nhận hoàn tất một phần, có thể định nghĩa một chunk gồm nhiều batch, rồi commit một lần cho chunk:
+When business logic tolerates partial completion, you can define a chunk spanning multiple batches and commit once per chunk:
 
 ```text
 Chunk 1: batch A, batch B -> COMMIT -> checkpoint 1
 Chunk 2: batch C, batch D -> COMMIT -> checkpoint 2
-Chunk 3: batch E          -> lỗi, ROLLBACK chunk 3
-Kết quả: chunk 1 và 2 đã commit; chunk 3 chưa hoàn tất
+Chunk 3: batch E          -> error, ROLLBACK chunk 3
+Result: chunks 1 and 2 committed; chunk 3 incomplete
 ```
 
-Thiết kế này cần **idempotency**: mỗi hàng hoặc chunk có khóa ổn định, checkpoint chỉ đánh dấu hoàn tất sau khi commit được xác nhận (hoặc sau khi đối soát). Nếu một `commit()` ném lỗi, kết quả của chunk đó có thể chưa biết; không đánh dấu thất bại rồi gửi lại dữ liệu vô điều kiện.
+This design requires **idempotency**: each row or chunk has a stable key, and checkpoints are marked complete only after commit is confirmed (or after reconciliation). If a `commit()` throws an error, that chunk's outcome may be unknown; do not blindly mark it failed and resend data unconditionally.
 
-Đừng đặt `connection.setAutoCommit(true)` trong `finally` để “dọn dẹp” khi transaction còn thay đổi chưa được xác nhận, vì việc chuyển chế độ có thể làm commit ngoài ý muốn. Việc trả connection về pool cũng cần dựa trên contract reset/rollback của pool và driver.
+Do not put `connection.setAutoCommit(true)` in `finally` to "clean up" while a transaction still holds unconfirmed changes, as toggling modes can trigger an unintended commit. Returning connections to a pool must also align with the pool and driver's reset/rollback contract.
 
-### 8.3. Batching không thay thế phân lô ở tầng nghiệp vụ
+### 8.3. Batching Does Not Replace Business-Level Chunking
 
-Một request có 50.000 hàng có thể cần:
+A request with 50,000 rows might need:
 
-- **Batch size 100:** giới hạn dữ liệu gửi mỗi lần `executeBatch()`.
-- **Transaction chunk 2.000 hàng:** sau 20 batch, commit một chunk (nếu nghiệp vụ cho phép).
-- **Checkpoint:** lưu tiến độ cho đầu vào đã commit, thường gắn với ID hoặc offset ổn định.
-- **Retry:** xử lý lại có kiểm tra khóa và trạng thái, tránh nhân bản dữ liệu.
+- **Batch size 100:** bounds data sent per `executeBatch()`.
+- **Transaction chunk 2,000 rows:** after 20 batches, commit one chunk (if business rules permit).
+- **Checkpoint:** persists progress for committed inputs, usually keyed by stable IDs or offsets.
+- **Retry:** reprocesses while checking keys and status, avoiding duplicate data.
 
-Không đồng nhất checkpoint với lần `executeBatch()`: chỉ khi transaction được xác nhận mới có căn cứ ghi nhận phần dữ liệu đã hoàn tất.
+Never equate a checkpoint with an `executeBatch()` call: only once a transaction is confirmed do you have grounds to record a data segment as completed.
 
-## 9. Đo đạc để tìm kích thước lô phù hợp
+## 9. Benchmarking to Find the Right Batch Size
 
-Một giá trị có thể vượt qua mọi giới hạn kỹ thuật nhưng vẫn chậm hơn giá trị nhỏ hơn vì driver phải giữ dữ liệu lâu hoặc database phải xử lý thông điệp quá lớn. Do đó cần benchmark bằng **cùng dữ liệu, cùng DBMS/driver, cùng cấu hình và mức đồng thời tương ứng**.
+A size may stay within every technical limit yet still run slower than a smaller value because the driver buffers data too long or the database processes oversized messages. Therefore, benchmark using **the same data, same DBMS/driver, same configuration, and matching concurrency**.
 
-### 9.1. Cách thiết kế thử nghiệm
+### 9.1. Designing the Experiment
 
-1. Chọn mẫu dữ liệu có kích thước gần thực tế, gồm cả phần tử dài ở percentile cao; ghi lại phân phối kích thước.
-2. Bắt đầu bằng vài ứng viên vừa phải, ví dụ `50, 100, 250, 500` hàng/batch, **sau khi đã loại ứng viên vượt giới hạn được xác minh**.
-3. Giữ nguyên số kết nối đồng thời, isolation, ranh giới commit, indexes, network và schema giữa các lượt thử.
-4. Chạy một lượt warm-up rồi đo nhiều lượt, tránh kết luận từ duy nhất một lần chạy.
-5. Đo throughput, độ trễ theo batch, heap và GC; ghi lỗi, timeout, update counts và trạng thái transaction.
-6. Nếu tăng kích thước lô mà throughput không còn tăng đáng kể hoặc heap/độ trễ xấu đi, dừng mở rộng và chọn giá trị có dự phòng.
+1. Choose a representative data sample, including long entries at high percentiles; record the size distribution.
+2. Start with a few moderate candidates, such as `50, 100, 250, 500` rows/batch, **after eliminating candidates that exceed verified limits**.
+3. Keep concurrent connections, isolation level, commit boundaries, indexes, network, and schema constant across trials.
+4. Run a warm-up pass and then measure multiple runs; avoid concluding from a single run.
+5. Measure throughput, per-batch latency, heap, and GC; record errors, timeouts, update counts, and transaction states.
+6. Once raising batch size no longer improves throughput meaningfully or worsens heap/latency, stop scaling up and pick a value with safety headroom.
 
-### 9.2. Các thước đo nên quan sát
+### 9.2. Metrics to Observe
 
-| Chỉ số | Ý nghĩa | Dấu hiệu đáng chú ý |
+| Metric | Meaning | Warning signs |
 | --- | --- | --- |
-| Hàng/giây **đã commit** | Thông lượng nghiệp vụ thật | Tăng lên rồi chững hoặc giảm |
-| Thời gian `executeBatch()` p50/p95/p99 | Độ trễ xử lý mỗi batch | p95 cao, timeout khi lô lớn |
-| Peak heap và GC pause | Áp lực bộ nhớ JVM | Heap tăng đột biến, GC kéo dài |
-| Kích thước lô thực tế (hàng/byte ước tính) | Biết ngưỡng nào đang kích hoạt | Nhiều lô chạm byte sớm hơn row |
-| Kích thước message và mức sử dụng network | Đánh giá ảnh hưởng payload | Lỗi gói tin lớn, băng thông nghẽn |
-| CPU và bộ nhớ database | Tải phía server | Tăng mạnh nhưng throughput không cải thiện |
-| Lock wait, transaction duration | Tác động đến giao dịch khác | Khóa kéo dài hoặc tranh chấp tăng |
-| Error rate và retry count | Chi phí vận hành | Hàng lỗi khó truy vết, retry nhiều |
+| **Committed** rows/second | True business throughput | Plateaus or drops as size grows |
+| `executeBatch()` p50/p95/p99 time | Per-batch processing latency | High p95 or timeouts on large batches |
+| Peak heap and GC pauses | JVM memory pressure | Heap spikes, prolonged GC pauses |
+| Effective batch size (rows / estimated bytes) | Reveals which threshold triggers | Many batches hit bytes far earlier than rows |
+| Message size and network utilization | Evaluates payload impact | Oversized packet errors, bandwidth saturation |
+| Database CPU and memory | Server-side load | Rises sharply with no throughput gain |
+| Lock wait, transaction duration | Impact on concurrent transactions | Long locks or rising contention |
+| Error rate and retry count | Operational cost | Hard-to-trace failures, frequent retries |
 
-**Chọn throughput gắn với commit**, không chỉ số lần gọi `executeBatch()`. Một chương trình đưa được 10.000 hàng/giây vào driver nhưng transaction liên tục rollback không có thông lượng thành công như mong đợi.
+**Tie throughput to commits**, not just `executeBatch()` call rates. A program pushing 10,000 rows/second into the driver whose transactions keep rolling back delivers none of that throughput as committed work.
 
-### 9.3. Bảng kết quả minh họa
+### 9.3. Illustrative Results Table
 
-Các số sau **chỉ là dữ liệu giả định để minh họa cách quyết định**, không đại diện benchmark của JDBC hoặc một driver cụ thể:
+The following numbers are **hypothetical data solely to illustrate how decisions are made**, not a benchmark of JDBC or any specific driver:
 
-| Batch size | Throughput đã commit (hàng/s) | Peak heap tăng thêm | p95 executeBatch |
+| Batch size | Committed throughput (rows/s) | Peak heap delta | p95 executeBatch |
 | ---: | ---: | ---: | ---: |
-| 50 | 8.000 | 12 MiB | 12 ms |
-| 100 | 13.000 | 17 MiB | 20 ms |
-| 250 | 15.000 | 35 MiB | 46 ms |
-| 500 | 15.200 | 75 MiB | 105 ms |
+| 50 | 8,000 | 12 MiB | 12 ms |
+| 100 | 13,000 | 17 MiB | 20 ms |
+| 250 | 15,000 | 35 MiB | 46 ms |
+| 500 | 15,200 | 75 MiB | 105 ms |
 
-Nếu hệ thống yêu cầu p95 dưới 60 ms và ngân sách heap còn hạn chế, **250** có thể là ứng viên hợp lý hơn **500** trong bộ số liệu minh họa: thông lượng gần tương đương nhưng độ trễ và bộ nhớ thấp hơn nhiều. Đây là kết luận **cho dữ liệu giả định**, không phải khuyến nghị mặc định áp dụng cho mọi ứng dụng.
+If the system requires p95 under 60 ms and has a tight heap budget, **250** may be a better candidate than **500** in this illustrative table: throughput is nearly identical while latency and memory are far lower. This conclusion applies **only to these hypothetical numbers**, not as a universal default for every application.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Cách làm | Vì sao có vấn đề? | Cách sửa |
+| Practice | Why is it problematic? | Fix |
 | --- | --- | --- |
-| Chỉ gọi `executeBatch()` một lần cho hàng triệu bản ghi | Driver có thể giữ quá nhiều tham số/buffer | Xả định kỳ theo hàng và byte |
-| Dùng một `batchSize` bất biến cho mọi loại hàng | Hàng dài và LOB làm bộ nhớ biến động lớn | Phân loại workload, thêm ngưỡng byte |
-| Áp một giới hạn bind parameter cho mọi driver | Driver có thể rewrite hoặc không, cấu hình khác nhau | Xác minh đường thực thi và DBMS/driver đang dùng |
-| Tính byte chỉ theo độ dài chuỗi Java mà coi là chính xác | Bỏ qua mã hóa, driver overhead, copy và buffer | Ước lượng có dự phòng, đo heap/GC |
-| Đọc toàn bộ dữ liệu vào `List` trước khi batch | Bộ nhớ nguồn lớn dù batch đã nhỏ | Iterator/stream có quản lý tài nguyên |
-| Trộn batch size với transaction size | Dùng batch nhỏ nhưng transaction vẫn rất dài | Xác định ranh giới commit riêng |
-| Chọn số lớn nhất không gây exception | Có thể chậm hơn vì GC, timeout và lock | Benchmark throughput cùng p95/heap |
-| Coi `SUCCESS_NO_INFO` là thất bại | JDBC cho phép thành công mà không có row count | Phân biệt các hằng số update count |
-| Coi `executeBatch()` thành công là dữ liệu đã commit | Với `autoCommit=false`, transaction vẫn chờ commit | Đo trạng thái sau xác nhận commit |
-| Retry toàn bộ sau lỗi mạng tại `commit()` | Có nguy cơ ghi trùng nếu DB đã commit | Idempotency và đối soát |
-| Dồn DDL vào cùng lô DML | DDL có thể implicit commit hoặc không hỗ trợ transaction | Quản lý schema migration riêng |
-| Bỏ qua đồng thời nhiều worker | Bộ nhớ tổng và kết nối tăng theo số batch đang chạy | Tính ngân sách theo concurrency |
+| Calling `executeBatch()` once for millions of records | Driver may retain excessive parameters/buffers | Flush periodically by rows and bytes |
+| Using one immutable `batchSize` for every row shape | Long rows and LOBs cause huge memory swings | Classify workloads and add a byte threshold |
+| Applying one bind-parameter limit across all drivers | Drivers vary in rewriting and configuration | Verify actual execution path and DBMS/driver in use |
+| Treating Java string length alone as exact byte size | Ignores encoding, driver overhead, copies, and buffers | Estimate conservatively and profile heap/GC |
+| Loading all data into a `List` before batching | Source memory stays high even with tiny batches | Use resource-managed iterators/streams |
+| Mixing batch size with transaction size | Small batches can still leave a huge transaction | Define commit boundaries separately |
+| Picking the largest size that avoids exceptions | Can run slower due to GC, timeouts, and locks | Benchmark throughput alongside p95 and heap |
+| Treating `SUCCESS_NO_INFO` as failure | JDBC permits success without row counts | Distinguish update count constants |
+| Treating successful `executeBatch()` as committed data | With `autoCommit=false`, transaction still awaits commit | Measure state after commit confirmation |
+| Retrying everything after a network error at `commit()` | Risk of duplicate writes if DB already committed | Use idempotency and reconciliation |
+| Mixing DDL into DML batches | DDL may implicitly commit or lack transaction support | Manage schema migrations separately |
+| Ignoring concurrent workers | Total memory and connections scale with active batches | Budget memory across concurrency |
 
-## 11. Bài luyện tập
+## 11. Practice Exercises
 
-**Bài 1 — Ngưỡng bộ nhớ.** Một batch có ngân sách 6 MiB; tham số trung bình 4 KiB/hàng, hệ số dự phòng giả định 3. Tính `N_memory`.
+**Exercise 1 — Memory threshold.** A batch has a 6 MiB budget; average parameters are 4 KiB/row, with an assumed headroom factor of 3. Compute `N_memory`.
 
-*Gợi ý đáp án:* `6 × 1024 KiB / (4 KiB × 3) = 512` hàng. Đây là ngưỡng lý thuyết để bắt đầu thử.
+*Suggested answer:* `6 × 1024 KiB / (4 KiB × 3) = 512` rows. This is a theoretical threshold to begin testing.
 
-**Bài 2 — Giới hạn bind.** Driver được xác nhận viết lại một câu `INSERT` với 5 tham số/hàng và giao thức đang dùng chấp nhận tối đa 1.000 bind parameter cho câu SQL đó, không có tham số cố định. Ngưỡng theo bind là bao nhiêu?
+**Exercise 2 — Bind limit.** A driver is confirmed to rewrite an `INSERT` with 5 parameters/row, and the active protocol accepts at most 1,000 bind parameters for that SQL statement, with no fixed parameters. What is the bind-based threshold?
 
-*Đáp án:* `floor(1.000 / 5) = 200` hàng; nên có khoảng dự phòng và kiểm tra kích thước message.
+*Answer:* `floor(1,000 / 5) = 200` rows; keep safety headroom and also check message size.
 
-**Bài 3 — Hai ngưỡng.** `maxRows=100`, `maxEstimatedBytes=400 KiB`. Đầu vào gồm nhiều hàng cỡ 10 KiB ước tính. Batch được xả trước ngưỡng nào?
+**Exercise 3 — Dual thresholds.** `maxRows=100`, `maxEstimatedBytes=400 KiB`. Input consists of rows estimated at 10 KiB each. Which threshold flushes the batch first?
 
-*Đáp án:* Ngưỡng byte, tối đa khoảng 40 hàng (và có thể ít hơn khi áp dụng overhead hoặc hàng khác cỡ).
+*Answer:* The byte threshold, at most around 40 rows (and possibly fewer once overhead or uneven row sizes apply).
 
-**Bài 4 — Kết quả lỗi.** `executeBatch()` báo `BatchUpdateException` và `getUpdateCounts()` cho biết nhiều phần tử đã thực thi. Có thể kết luận những dòng đó đã commit không?
+**Exercise 4 — Failed result.** `executeBatch()` throws `BatchUpdateException` and `getUpdateCounts()` indicates many elements executed. Can you conclude those rows committed?
 
-*Đáp án:* Không. Phải xét `autoCommit`, trạng thái transaction, rollback/commit và hành vi driver.
+*Answer:* No. You must evaluate `autoCommit`, transaction state, rollback/commit, and driver behavior.
 
-**Bài 5 — Batch nhỏ, transaction lớn.** 100.000 dòng được gửi qua 200 batch 500 dòng, nhưng chỉ `commit()` một lần ở cuối. Có bao nhiêu transaction do ứng dụng chủ động commit, và những tài nguyên nào vẫn có thể tích lũy?
+**Exercise 5 — Small batches, large transaction.** 100,000 rows are sent across 200 batches of 500 rows, but `commit()` is called once at the end. How many transactions does the application explicitly commit, and what resources can still accumulate?
 
-*Đáp án:* Một transaction nếu không có ranh giới khác; dù bộ nhớ batch được giới hạn, database có thể vẫn giữ lock, WAL/undo và trạng thái transaction trong thời gian dài.
+*Answer:* One transaction if no other boundaries exist; even though batch memory is bounded, the database can still accumulate locks, WAL/undo, and transaction state over the long run.
 
-**Bài 6 — Đọc số liệu benchmark.** Hai kích thước batch có thông lượng gần bằng nhau nhưng một lựa chọn dùng gấp ba heap và p95 cao hơn. Bạn chọn ngưỡng nào khi workload phải đáp ứng SLO về độ trễ?
+**Exercise 6 — Interpreting benchmark numbers.** Two batch sizes deliver nearly equal throughput, yet one uses triple the heap and has higher p95 latency. Which threshold do you choose when the workload has latency SLOs?
 
-*Gợi ý:* Ưu tiên ứng viên đáp ứng đầy đủ SLO và ngân sách tài nguyên với khoảng dự phòng; không tối ưu chỉ theo đỉnh throughput.
+*Suggested answer:* Prefer the candidate that comfortably meets both SLOs and resource budgets with headroom; do not optimize solely for peak throughput.
 
-## Kết luận
+## Conclusion
 
-**Kích thước lô JDBC phải được lựa chọn theo cả số hàng, dung lượng dữ liệu và giới hạn thật của driver/DBMS**, rồi xác nhận bằng đo đạc. `PreparedStatement.addBatch()` giúp gom thao tác, nhưng dữ liệu có thể được giữ trong bộ nhớ cho đến lúc `executeBatch()`. Dùng ngưỡng **maxRows** và **maxEstimatedBytes** để khống chế lượng tham số đang chờ, đồng thời xác minh cách driver viết lại SQL, giới hạn bind, kích thước thông điệp và xử lý LOB. Cuối cùng, phân biệt rõ **batch** với **transaction**: việc xả một lô không đồng nghĩa đã commit. Chọn kích thước có dự phòng, quan sát throughput đã commit cùng heap/GC/độ trễ, và thiết kế rollback, checkpoint, retry an toàn cho nghiệp vụ của bạn.
+**JDBC batch size must be chosen based on row count, data size, and real driver/DBMS limits**, and then validated by measurement. `PreparedStatement.addBatch()` groups operations, but parameter data can remain buffered in memory until `executeBatch()`. Use **maxRows** and **maxEstimatedBytes** thresholds to bound pending parameters while verifying SQL rewriting, bind limits, message sizes, and LOB handling. Finally, keep **batch** and **transaction** distinct: flushing a batch does not mean committing. Pick a size with safety margin, monitor committed throughput alongside heap/GC/latency, and design safe rollbacks, checkpoints, and retries for your business workflow.

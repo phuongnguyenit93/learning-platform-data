@@ -1,45 +1,45 @@
-# Đọc theo khóa và trả về trường hợp không có dữ liệu
+# Reading by Key and Handling Missing Data
 
-## 1. Đọc theo khóa là truy vấn không quá một kết quả
+## 1. Reading by Key Is an At-Most-One-Result Query
 
-Một thao tác CRUD thường gặp là lấy một đối tượng bằng khóa của nó: khách hàng theo ID, đơn hàng theo mã hoặc cấu hình theo một khóa nghiệp vụ duy nhất.
+A common CRUD operation is fetching an object by its key: a customer by ID, an order by code, or a configuration entry by a unique business key.
 
-Trong chương **Câu lệnh CRUD** của module **MYBATIS**, thao tác này cần được thiết kế ở cả hai phía:
+In the **CRUD Statements** chapter of the **MYBATIS** module, this operation must be designed on both sides:
 
-- SQL phải xác định đúng đối tượng, dựa trên một khóa và những điều kiện hiển thị liên quan.
-- Kiểu trả về phải thể hiện được trường hợp không có kết quả phù hợp.
+- The SQL must identify the right object based on a key and relevant visibility conditions.
+- The return type must be able to express the case where no matching record exists.
 
-Khóa chính bảo đảm không có hai hàng cùng khóa, nhưng không bảo đảm hàng ứng với khóa đầu vào luôn tồn tại. Vì vậy, hợp đồng dữ liệu thông thường của truy vấn theo khóa là **0–1 kết quả**.
+A primary key guarantees there are no two rows with the same key, but it does not guarantee a row matching the input key always exists. Therefore, the normal data contract for a lookup-by-key query is **0–1 results**.
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL và ánh xạ tham số, kết quả về object. Ứng dụng cần quyết định rõ “không tìm thấy” là một kết quả bình thường, một lỗi nghiệp vụ hay một nhánh xử lý khác.
+MyBatis lets the Java application explicitly write SQL and map parameters and results back to objects. The application must clearly decide whether "not found" is a normal outcome, a business error, or a different control branch.
 
-## 2. Ba trạng thái phải phân biệt
+## 2. Three States That Must Be Distinguished
 
-| Trạng thái | Ý nghĩa | Cách xử lý điển hình |
+| State | Meaning | Typical Handling |
 | --- | --- | --- |
-| Có một kết quả | Hàng thỏa khóa và các điều kiện truy vấn | Trả object đã ánh xạ |
-| Không có kết quả | Không hàng nào thỏa toàn bộ điều kiện | Trả null/Optional rỗng rồi áp dụng quy tắc nghiệp vụ |
-| Không thực hiện được truy vấn | Lỗi kết nối, SQL, binding, ánh xạ hoặc hệ thống | Giữ lỗi để tầng phù hợp xử lý, không giả thành không tìm thấy |
+| One result | A row satisfies the key and query conditions | Return the mapped object |
+| No result | No row satisfies all conditions | Return null / empty `Optional`, then apply business rules |
+| Query could not execute | Connection, SQL, binding, mapping, or system error | Propagate error to the appropriate layer; do not disguise as not found |
 
-Ngoài ra, nếu truy vấn được thiết kế cho một kết quả nhưng MyBatis tạo ra nhiều object kết quả, đó là lỗi hợp đồng cardinality. Không chọn ngẫu nhiên một object để biến nó thành thành công.
+In addition, if a query is designed for a single result but MyBatis produces multiple result objects, that is a cardinality contract error. Do not randomly pick one object to turn it into a success.
 
 ```mermaid
 flowchart TD
-    A[Nhận khóa đầu vào] --> B[Kiểm tra hợp đồng khóa]
-    B --> C[Thực thi statement đọc theo khóa]
-    C --> D{Kết quả thực thi?}
-    D -->|Một object| E[Trả dữ liệu]
-    D -->|Không có object| F[Trả Optional rỗng hoặc null]
-    D -->|Lỗi| G[Truyền lỗi thực thi]
-    D -->|Nhiều object ngoài hợp đồng| H[Bộc lộ lỗi truy vấn hoặc ánh xạ]
-    F --> I[Tầng nghiệp vụ quyết định nhánh xử lý]
+    A[Receive input key] --> B[Validate key contract]
+    B --> C[Execute key-lookup statement]
+    C --> D{Execution outcome?}
+    D -->|One object| E[Return data]
+    D -->|No object| F[Return empty Optional or null]
+    D -->|Error| G[Propagate execution error]
+    D -->|Multiple objects violating contract| H[Expose query or mapping bug]
+    F --> I[Business layer decides branch]
 ```
 
-## 3. SQL phải dùng đầy đủ khóa cần thiết
+## 3. SQL Must Use All Required Key Parts
 
-### 3.1. Khóa đơn
+### 3.1. Single Key
 
-Nếu bảng có khóa chính là `id`:
+If the table has primary key `id`:
 
 ```sql
 SELECT id, email, display_name
@@ -47,17 +47,17 @@ FROM customer
 WHERE id = ?
 ```
 
-Điều kiện này chọn không quá một hàng của bảng đó. Trong Mapper XML, giá trị được gán bằng placeholder:
+This condition selects at most one row of that table. In Mapper XML, the value is bound via a placeholder:
 
 ```xml
 WHERE id = #{id, jdbcType=BIGINT}
 ```
 
-Không nối trực tiếp ID hoặc chuỗi người dùng vào SQL. `#{...}` biểu diễn một giá trị tham số, không phải một đoạn cú pháp SQL tùy ý.
+Do not concatenate the ID or user strings directly into SQL. `#{...}` represents a parameter value, not an arbitrary SQL syntax fragment.
 
-### 3.2. Khóa ghép
+### 3.2. Composite Key
 
-Trong hệ thống nhiều tenant, ID có thể chỉ duy nhất bên trong từng tenant. Nếu khóa chính là `(tenant_id, id)`, chỉ lọc `id` là chưa đủ.
+In a multi-tenant system, IDs may be unique only within each tenant. If the primary key is `(tenant_id, id)`, filtering only `id` is insufficient.
 
 ```sql
 SELECT tenant_id, id, email, display_name
@@ -66,29 +66,29 @@ WHERE tenant_id = ?
   AND id = ?
 ```
 
-Hai hàng cùng `id=101` ở hai tenant khác nhau là dữ liệu hợp lệ trong schema này. Đổi kiểu trả về sang một object không làm câu SQL thiếu tenant trở nên đúng.
+Two rows with the same `id=101` in two different tenants are valid data in this schema. Changing the return type to a single object does not make SQL missing the tenant filter correct.
 
-### 3.3. Khóa nghiệp vụ phải có ràng buộc tương ứng
+### 3.3. Business Keys Require Corresponding Constraints
 
-Một phương thức tìm theo email chỉ có hợp đồng 0–1 đáng tin cậy nếu phạm vi email thực sự duy nhất theo thiết kế, chẳng hạn unique trong mỗi tenant.
+A lookup-by-email method only has a reliable 0–1 contract if the email scope is genuinely unique by design, such as unique within each tenant.
 
-Một lần chạy trên dữ liệu ít chưa đủ chứng minh tính duy nhất. Đặt ràng buộc phù hợp ở cơ sở dữ liệu để hợp đồng được duy trì cả khi có nhiều luồng ghi đồng thời.
+A single run on sparse data is not enough to prove uniqueness. Place appropriate constraints in the database so the contract holds even under concurrent writes.
 
-## 4. Hai cách biểu diễn không có dữ liệu
+## 4. Two Ways to Represent Missing Data
 
-### 4.1. Trả object nullable
+### 4.1. Returning a Nullable Object
 
 ```java
 Customer findById(@Param("id") long id);
 ```
 
-Với đường truy vấn một object thông thường của MyBatis:
+With MyBatis's standard single-object query path:
 
-- Có một object thì trả object đó.
-- Không có object thì trả null.
-- Có nhiều object thì phát sinh lỗi như TooManyResultsException.
+- One object returns that object.
+- No object returns null.
+- Multiple objects throw an error such as `TooManyResultsException`.
 
-Caller cần kiểm tra null trước khi dùng:
+Callers must check for null before using it:
 
 ```java
 Customer customer = mapper.findById(101L);
@@ -98,51 +98,51 @@ if (customer == null) {
 System.out.println(customer.getEmail());
 ```
 
-Đây là lựa chọn hợp lệ khi quy ước của dự án sử dụng null để biểu diễn không tìm thấy và caller tuân thủ quy ước đó.
+This is a valid option when project conventions use null to represent not found and callers consistently follow that convention.
 
-### 4.2. Trả Optional
+### 4.2. Returning Optional
 
 ```java
 Optional<Customer> findById(@Param("id") long id);
 ```
 
-Trong MyBatis 3 có hỗ trợ Optional cho Mapper, không có kết quả được biểu diễn bằng `Optional.empty()`, còn có một object được bọc trong Optional.
+In MyBatis 3, `Optional` is supported on Mappers: no result is represented by `Optional.empty()`, while a single object is wrapped in `Optional`.
 
-XML vẫn ánh xạ Customer, không đặt resultType thành Optional. Optional là cách thể hiện khả năng vắng mặt ở ranh giới Java.
+The XML still maps `Customer`; do not set `resultType` to `Optional`. `Optional` expresses potential absence at the Java boundary.
 
 ```java
 Optional<Customer> result = mapper.findById(101L);
 result.ifPresent(customer -> System.out.println(customer.getEmail()));
 ```
 
-Nếu nghiệp vụ yêu cầu đối tượng phải tồn tại:
+If business logic requires the object to exist:
 
 ```java
 Customer customer = mapper.findById(101L)
     .orElseThrow(() -> new IllegalStateException("Không tìm thấy khách hàng"));
 ```
 
-Hai chữ ký ở trên là các phương án thay thế. Không thể khai báo cả hai trong cùng interface chỉ khác kiểu trả về.
+The two signatures above are alternatives. You cannot declare both in the same interface differing only by return type.
 
-### 4.3. Optional không che lỗi nhiều kết quả
+### 4.3. Optional Does Not Mask Multi-Result Errors
 
-Optional thể hiện 0–1, không có nghĩa MyBatis tự lấy phần tử đầu nếu SQL trả nhiều object. Nếu điều kiện không duy nhất hoặc join tạo hình dạng kết quả sai, phải sửa truy vấn/ánh xạ hoặc đổi hợp đồng thực sự sang danh sách.
+`Optional` represents 0–1; it does not mean MyBatis automatically takes the first element if SQL returns multiple objects. If conditions are not unique or a join produces the wrong result shape, fix the query/mapping or change the actual contract to a list.
 
-## 5. Ví dụ: đọc khách hàng theo tenant và ID
+## 5. Example: Reading a Customer by Tenant and ID
 
-### 5.1. Quy tắc của ví dụ
+### 5.1. Rules of the Example
 
-Truy vấn chỉ trả khách hàng chưa xóa mềm trong tenant được chỉ định. Trường hợp vắng mặt có thể là:
+The query only returns customers that have not been soft-deleted within the specified tenant. Absence can mean:
 
-- Khóa chưa từng tồn tại.
-- ID tồn tại nhưng thuộc tenant khác.
-- Hàng đã được đánh dấu xóa mềm.
+- The key never existed.
+- The ID exists, but belongs to another tenant.
+- The row has been marked soft-deleted.
 
-Tất cả đều là “không có kết quả phù hợp với truy vấn”, chứ không nhất thiết chứng minh không có một hàng vật lý nào với ID đó trong toàn cơ sở dữ liệu.
+All of these mean "no matching result for the query," which does not necessarily prove there is no physical row with that ID anywhere in the database.
 
-Tenant đầu vào phải được lấy từ ngữ cảnh có quyền phù hợp trong ứng dụng thật. Điều kiện SQL không tự xác thực quyền của caller.
+The input tenant must come from an authorized context in a real application. SQL conditions do not by themselves authenticate the caller's permissions.
 
-### 5.2. Schema và fixture
+### 5.2. Schema and Fixture
 
 ```sql
 CREATE TABLE customer (
@@ -168,20 +168,20 @@ INSERT INTO customer (tenant_id, id, email, display_name, deleted)
 VALUES (7, 103, 'old@example.test', 'Khách hàng cũ', TRUE);
 ```
 
-Ví dụ sử dụng SQL cơ bản có BOOLEAN như H2 hoặc PostgreSQL. Với hệ quản trị biểu diễn boolean khác, điều chỉnh kiểu cột và biểu thức theo driver/schema thực tế.
+The example uses standard SQL with `BOOLEAN` such as H2 or PostgreSQL. For engines representing booleans differently, adjust the column type and expression according to the actual driver/schema.
 
-Bảng kỳ vọng:
+Expected results table:
 
-| Tenant | ID | Kết quả |
+| Tenant | ID | Result |
 | --- | --- | --- |
-| 7 | 101 | Khách hàng Lan |
-| 8 | 101 | Khách hàng Mai |
-| 7 | 102 | Có khách hàng, nhưng displayName null |
-| 7 | 103 | Optional rỗng do đã xóa mềm |
-| 7 | 999 | Optional rỗng do không có hàng phù hợp |
-| 9 | 101 | Optional rỗng trong tenant 9 |
+| 7 | 101 | Customer Lan |
+| 8 | 101 | Customer Mai |
+| 7 | 102 | Customer exists, but `displayName` is null |
+| 7 | 103 | Empty `Optional` because soft-deleted |
+| 7 | 999 | Empty `Optional` because no matching row |
+| 9 | 101 | Empty `Optional` in tenant 9 |
 
-### 5.3. Đối tượng kết quả
+### 5.3. Result Object
 
 ```java
 package com.example.domain;
@@ -203,9 +203,9 @@ public class Customer {
 }
 ```
 
-Đối tượng chứa khóa không-null khi hàng tồn tại. Điều này cũng làm ví dụ phân biệt rõ hàng có tên null với việc không có khách hàng.
+The object contains non-null keys when the row exists. This also makes the example clearly distinguish a row with a null name from having no customer at all.
 
-### 5.4. Mapper interface
+### 5.4. Mapper Interface
 
 ```java
 package com.example.persistence;
@@ -222,7 +222,7 @@ public interface CustomerMapper {
 }
 ```
 
-Tên phương thức nhắc tới phạm vi “visible” để người dùng Mapper biết đây không phải truy vấn mọi hàng vật lý, kể cả hàng đã xóa mềm.
+The method name refers to the "visible" scope so Mapper consumers know this is not querying all physical rows, including soft-deleted ones.
 
 ### 5.5. Mapper XML
 
@@ -249,13 +249,13 @@ Tên phương thức nhắc tới phạm vi “visible” để người dùng M
 </mapper>
 ```
 
-ResultMap mô tả Customer, còn Optional được xử lý ở ranh giới Mapper. Hai annotation `@Param` giữ tên XML tường minh và không phụ thuộc vào việc compiler lưu tên biến Java.
+The `resultMap` describes `Customer`, while `Optional` is handled at the Mapper boundary. The two `@Param` annotations keep the XML parameter names explicit and independent of whether the compiler retains Java parameter names.
 
-Truy vấn chọn rõ các cột cần dùng, bao gồm toàn bộ khóa. Không cần `LIMIT 1` vì khóa chính đã giới hạn không quá một hàng của bảng này.
+The query explicitly selects the needed columns, including the entire key. `LIMIT 1` is unnecessary because the primary key already restricts the table to at most one row.
 
-## 6. Nạp Mapper và gọi truy vấn trong MyBatis thuần
+## 6. Loading the Mapper and Calling the Query in Standalone MyBatis
 
-Đăng ký XML trong cấu hình:
+Register the XML in the configuration:
 
 ```xml
 <mappers>
@@ -263,9 +263,9 @@ Truy vấn chọn rõ các cột cần dùng, bao gồm toàn bộ khóa. Không
 </mappers>
 ```
 
-Giả định `mybatis-config.xml` còn có data source và transaction manager phù hợp, các phụ thuộc MyBatis/JDBC driver đã có và schema được chuẩn bị trong cơ sở dữ liệu kiểm tra.
+This assumes `mybatis-config.xml` also has a suitable data source and transaction manager, MyBatis/JDBC driver dependencies are present, and the schema is prepared in the test database.
 
-Mã dựng factory có thể dùng:
+Factory initialization code can look like:
 
 ```java
 SqlSessionFactory factory;
@@ -275,9 +275,9 @@ try (InputStream input =
 }
 ```
 
-`InputStream` thuộc `java.io`, `Resources` thuộc `org.apache.ibatis.io`, còn các kiểu factory/phiên thuộc `org.apache.ibatis.session`.
+`InputStream` belongs to `java.io`, `Resources` belongs to `org.apache.ibatis.io`, and the factory/session types belong to `org.apache.ibatis.session`.
 
-Lời gọi đọc giữ phiên ngắn hạn:
+Short-lived read session call:
 
 ```java
 Optional<Customer> result;
@@ -294,15 +294,15 @@ if (result.isPresent()) {
 }
 ```
 
-Ví dụ trả một object phẳng đã được nạp đầy đủ, nên caller có thể dùng các thuộc tính đó sau khi phiên đóng. Nếu object có quan hệ lazy hoặc kết quả cần đọc dần, phải xem xét vòng đời riêng thay vì áp dụng máy móc mẫu này.
+The example returns a fully loaded flat object, so callers can access those properties after the session closes. If an object has lazy associations or streamed results, inspect its lifecycle separately rather than applying this pattern mechanically.
 
-Đây là truy vấn chỉ đọc thông thường; không cần commit sau mọi lần tra cứu chỉ để nhận object. Truy vấn khóa hoặc đọc có tác dụng thay đổi dữ liệu là trường hợp khác cần ranh giới giao dịch phù hợp.
+This is a standard read-only query; there is no need to commit after every lookup just to receive an object. Locking reads or reads with side effects that modify data are different cases needing appropriate transaction boundaries.
 
-## 7. Đặt quy tắc “bắt buộc tồn tại” ở tầng nghiệp vụ
+## 7. Placing the "Must Exist" Rule in the Business Layer
 
-Mapper trả Optional rỗng giúp tầng trên chủ động quyết định. Có nơi cần hiển thị “chưa có”, nơi khác phải dừng công việc.
+Having the Mapper return an empty `Optional` lets upper layers decide actively. Some places need to show "not available yet," while others must halt the operation.
 
-Ví dụ ngoại lệ nghiệp vụ:
+Business exception example:
 
 ```java
 package com.example.service;
@@ -315,7 +315,7 @@ public class CustomerNotFoundException extends RuntimeException {
 }
 ```
 
-Service MyBatis thuần:
+Standalone MyBatis service:
 
 ```java
 package com.example.service;
@@ -356,15 +356,15 @@ public final class CustomerReader {
 }
 ```
 
-Điều kiện khóa dương là quy ước đầu vào của ví dụ, không phải một quy tắc tự động của MyBatis cho mọi ID số. Nếu miền dữ liệu cho phép 0, số âm hoặc khóa chuỗi, phải kiểm tra theo hợp đồng tương ứng.
+The positive-key check is an input convention of the example, not an automatic MyBatis rule for all numeric IDs. If the domain allows 0, negative numbers, or string keys, validate according to the corresponding contract.
 
-`findVisible` dành cho caller chấp nhận vắng mặt. `requireVisible` dành cho công việc không thể tiếp tục khi thiếu khách hàng. Cả hai dùng cùng một truy vấn, giữ quy tắc SQL ở một nơi.
+`findVisible` serves callers that tolerate absence. `requireVisible` serves workflows that cannot proceed without a customer. Both share the same query, keeping the SQL rules in one place.
 
-Nếu ID đầu vào là Long có thể null, kiểm tra null trước khi unbox sang long. Không để NullPointerException do unboxing bị nhầm thành một kết quả “không tìm thấy”.
+If an input ID is a nullable `Long`, check for null before unboxing to `long`. Do not let a `NullPointerException` from unboxing be mistaken for a "not found" result.
 
-## 8. Không tạo object giả để thay kết quả thiếu
+## 8. Do Not Create Dummy Objects to Replace Missing Results
 
-Một cách xử lý dễ gây lỗi là:
+An error-prone approach is:
 
 ```java
 Customer customer = mapper.findById(999L);
@@ -373,14 +373,14 @@ if (customer == null) {
 }
 ```
 
-Object trống có thể bị tầng sau hiểu là khách hàng có thật nhưng chưa đủ dữ liệu. Các ID null, email null hoặc giá trị mặc định sẽ xuất hiện muộn, làm nguyên nhân khó tìm hơn.
+An empty object can be interpreted by downstream layers as a real customer with incomplete data. Null IDs, null emails, or default values will surface later, making the root cause harder to trace.
 
-Nếu giao diện cần một trạng thái hiển thị mặc định, biểu diễn trạng thái đó ở tầng phù hợp. Không tự tạo entity giả để làm mất thông tin rằng truy vấn không tìm thấy dữ liệu.
+If the UI needs a default display state, represent that state in the appropriate layer. Do not fabricate dummy entities that erase the fact that the query found no data.
 
-Tương tự, trả một Optional rỗng trong `catch (Exception)` cho mọi lỗi là sai ngữ nghĩa:
+Similarly, returning an empty `Optional` inside `catch (Exception)` for all errors is semantically wrong:
 
 ```java
-// Mẫu sai: lỗi thực thi bị biến thành vắng mặt.
+// Anti-pattern: execution failures are turned into absence.
 try {
     return mapper.findVisibleByKey(tenantId, customerId);
 } catch (Exception failure) {
@@ -388,101 +388,101 @@ try {
 }
 ```
 
-Nếu mất kết nối hoặc SQL lỗi, caller cần biết việc đọc thất bại. Biến lỗi thành “không có khách hàng” có thể khiến ứng dụng tạo dữ liệu trùng, hiển thị sai hoặc bỏ qua một công việc đáng lẽ phải thử lại theo chính sách.
+If the connection drops or SQL fails, the caller needs to know the read failed. Turning errors into "no customer" can cause the application to create duplicate data, display incorrect state, or skip an operation that should be retried by policy.
 
-## 9. Không có hàng khác với một cột có giá trị NULL
+## 9. No Row Differs from a Column Having a NULL Value
 
-Với dữ liệu mẫu:
+In the sample data:
 
-- `(7, 102)` có một hàng và có ID/email, nhưng `display_name` là SQL NULL.
-- `(7, 999)` không có hàng phù hợp.
+- `(7, 102)` has a row with ID and email, but `display_name` is SQL NULL.
+- `(7, 999)` has no matching row.
 
-Mapper trả cả Customer giúp phân biệt hai trường hợp:
+Returning the full `Customer` from the Mapper distinguishes the two cases:
 
 ```java
 Optional<Customer> result = mapper.findVisibleByKey(7L, 102L);
 if (result.isPresent()) {
     Customer customer = result.get();
-    // customer tồn tại; displayName có thể null.
+    // customer exists; displayName may be null.
     System.out.println(customer.getId());
 }
 ```
 
-Nếu chỉ viết truy vấn lấy một cột nullable:
+If you write a query selecting only a single nullable column:
 
 ```java
 String findDisplayNameByKey(...);
 ```
 
-thì null có thể biểu diễn cả “không có hàng” lẫn “có hàng nhưng cột tên null”, tùy đường ánh xạ tương ứng. `Optional<String>` cũng không tự bảo toàn sự khác nhau giữa hai tình huống khi giá trị được ánh xạ là null.
+then null can represent both "no row" and "row exists with a null name column," depending on the mapping path. `Optional<String>` also does not automatically preserve the distinction between the two scenarios when the mapped value is null.
 
-Khi nghiệp vụ cần phân biệt sự tồn tại của hàng, trả một projection có khóa hoặc một object đủ thông tin. Không dùng một cột nullable làm bằng chứng duy nhất về sự tồn tại.
+When business logic needs to distinguish row existence, return a projection with a key or an object carrying sufficient fields. Do not use a single nullable column as the sole proof of existence.
 
-Với resultMap phức tạp, hành vi cho một hàng mà mọi giá trị được ánh xạ đều null còn chịu các thiết lập về tạo object rỗng. Ví dụ theo khóa nên chọn ít nhất khóa không-null và kiểm tra trên dữ liệu thực tế để tránh mơ hồ đó.
+With complex `resultMap`s, behavior for a row where every mapped value is null also depends on empty-object creation settings. Key-based examples should select at least a non-null key and be tested on real data to avoid that ambiguity.
 
-## 10. Đọc theo khóa không nên làm hai truy vấn không cần thiết
+## 10. Reading by Key Should Not Run Two Unnecessary Queries
 
-Một mẫu thường thấy:
+A common pattern is:
 
 ```text
-SELECT COUNT(*) theo khóa
-nếu count > 0:
-    SELECT dữ liệu theo khóa
+SELECT COUNT(*) by key
+if count > 0:
+    SELECT data by key
 ```
 
-Nếu mục tiêu là lấy Customer, truy vấn trả Optional đã cho biết cả dữ liệu lẫn khả năng vắng mặt. Thêm COUNT làm tăng số lần truy cập và không tạo bảo đảm rằng hàng vẫn tồn tại giữa hai câu SQL trong mọi mức cô lập.
+If the goal is to retrieve `Customer`, a query returning `Optional` already communicates both the data and potential absence. Adding `COUNT` increases round-trips and provides no guarantee under every isolation level that the row still exists between the two SQL statements.
 
-Nếu chỉ cần câu trả lời có tồn tại hay không, có thể thiết kế truy vấn tồn tại riêng phù hợp hệ quản trị. Nhưng đừng thực hiện một phép kiểm tra tồn tại chỉ để ngay sau đó lấy lại cùng object mà không có yêu cầu rõ ràng.
+If you only need a yes/no existence answer, you can design a dedicated existence query tailored to the database engine. But do not run an existence check only to immediately fetch the same object afterward without a clear reason.
 
-Tương tự, không lấy toàn bộ danh sách rồi gọi phần tử đầu để giả lập truy vấn theo khóa. SQL phải thể hiện đúng điều kiện, còn hợp đồng một kết quả giúp bộc lộ sai sót khi có nhiều object ngoài dự kiến.
+Likewise, do not fetch a whole list and grab the first element to simulate a key lookup. The SQL must express the exact condition, while the single-result contract exposes bugs when unexpectedly many objects are returned.
 
-## 11. Đọc trước rồi ghi sau vẫn có thể gặp cạnh tranh
+## 11. Read-Then-Write Can Still Face Concurrency
 
-Một truy vấn tìm thấy khách hàng không bảo đảm khách hàng đó sẽ giữ nguyên trạng thái tới lúc một câu ghi sau đó chạy. Một giao dịch khác có thể cập nhật, xóa mềm hoặc xóa hàng giữa các bước tùy isolation và khóa đang dùng.
+A query finding a customer does not guarantee that customer remains unchanged until a subsequent write runs. Another transaction may update, soft-delete, or delete the row between steps depending on the isolation level and locks in use.
 
-Các hệ quả cần xét:
+Consequences to consider:
 
-- Câu UPDATE sau khi đọc vẫn phải có điều kiện đúng và kiểm tra kết quả theo hợp đồng của driver/statement.
-- Nếu dùng optimistic locking, đưa version hoặc trạng thái kỳ vọng vào điều kiện ghi.
-- Nếu cần khóa hàng, chọn `SELECT ... FOR UPDATE` theo hệ quản trị và giữ trong ranh giới giao dịch thích hợp.
-- Không giả định truy vấn khóa luôn khóa được sự vắng mặt của một hàng theo cùng cách ở mọi cơ sở dữ liệu.
+- A subsequent `UPDATE` after reading must still carry proper conditions and check the result according to the driver/statement contract.
+- If using optimistic locking, include the version or expected state in the write condition.
+- If row locking is needed, choose `SELECT ... FOR UPDATE` appropriate for the database engine and keep it within suitable transaction boundaries.
+- Do not assume a locking query locks the absence of a row the same way across every database.
 
-Một mẫu khác có rủi ro là “không thấy thì insert”. Hai luồng có thể cùng nhận kết quả vắng mặt rồi cùng thử tạo hàng. Cần ràng buộc unique và cách xử lý cạnh tranh hoặc upsert phù hợp; Optional rỗng không phải một khóa đồng bộ.
+Another risky pattern is "if not found, insert." Two threads can both observe absence and both attempt to create the row. Unique constraints and appropriate concurrency handling or upsert are required; an empty `Optional` is not a synchronization lock.
 
-Bài học tập trung vào đọc theo khóa. Các lựa chọn khóa và ghi có điều kiện cần được thiết kế theo nghiệp vụ, không thêm FOR UPDATE vào mọi truy vấn chỉ để tránh phải xác định ranh giới.
+This lesson focuses on reading by key. Locking options and conditional writes must be designed according to business needs, rather than adding `FOR UPDATE` to every query just to avoid defining boundaries.
 
-## 12. Cache ảnh hưởng cách quan sát trường hợp vắng mặt
+## 12. Caching Affects How Absence Is Observed
 
-Trong cùng một phiên có local cache SESSION, MyBatis có thể dùng lại kết quả của truy vấn cùng khóa và cùng thông tin thực thi. Kết quả rỗng cũng có thể được tái sử dụng trong cơ chế cache tương ứng.
+Within the same session using `SESSION` local cache, MyBatis can reuse the result of a query with the same key and execution details. Empty results can also be reused within the corresponding cache mechanism.
 
-Ví dụ một phiên đọc chưa thấy khách hàng, trong khi một kết nối khác vừa tạo khách hàng đó. Gọi lại Mapper trong phiên cũ không nên được hiểu mặc định là đã đọc mới từ database.
+For example, one session reads and does not see a customer yet, while another connection just created that customer. Calling the Mapper again in the old session should not by default be assumed to perform a fresh read from the database.
 
-Để chẩn đoán, xác định:
+To diagnose, check:
 
-1. Local cache có phục vụ kết quả không.
-2. Namespace có cache cấp hai và statement có sử dụng nó không.
-3. Giao dịch cơ sở dữ liệu có snapshot khiến lần đọc mới vẫn thấy trạng thái cũ không.
+1. Whether the local cache is serving the result.
+2. Whether the namespace has a second-level cache and the statement uses it.
+3. Whether the database transaction holds a snapshot causing fresh reads to still see old state.
 
-`session.clearCache()` chỉ xóa local cache, không đổi isolation và không xóa mọi cache cấp hai. Mở phiên mới giúp tách local cache nhưng vẫn cần xét các lớp còn lại.
+`session.clearCache()` only clears the local cache; it does not change isolation or clear every second-level cache. Opening a new session separates the local cache, though the remaining layers must still be considered.
 
-Khi kiểm thử “tạo xong thì đọc thấy”, hoàn tất giao dịch tạo và dùng phạm vi xác minh phù hợp. Đừng coi một object trong cùng phiên là bằng chứng rằng dữ liệu đã được commit và có thể đọc từ giao dịch khác.
+When testing "create then read back," complete the creation transaction and use an appropriate verification scope. Do not treat an object in the same session as proof that data is committed and visible from another transaction.
 
-## 13. Khi có JOIN, kiểm tra số object gốc
+## 13. When Using JOINs, Check the Root Object Count
 
-Một SELECT theo khóa có thể được mở rộng bằng join để lấy quan hệ con. Nếu một khách hàng có nhiều đơn hàng, SQL có thể trả nhiều hàng dù chỉ có một khách hàng gốc.
+A key-lookup `SELECT` can be extended with joins to fetch child relationships. If a customer has many orders, SQL can return multiple rows even though there is only one root customer.
 
-Khi đó có hai thiết kế khác nhau:
+There are two distinct designs here:
 
-- Trả Customer với collection đơn hàng, dùng resultMap phù hợp để MyBatis lắp nhiều hàng thành một object gốc.
-- Trả danh sách projection phẳng nếu caller thực sự muốn từng hàng join.
+- Return `Customer` with an orders collection, using an appropriate `resultMap` so MyBatis assembles multiple rows into one root object.
+- Return a flat projection list if the caller genuinely wants each joined row.
 
-Không chọn một hàng ngẫu nhiên hoặc thêm DISTINCT chỉ để làm phương thức một object chạy qua. Cần hiểu số hàng SQL và số object sau ánh xạ không luôn giống nhau.
+Do not pick an arbitrary row or add `DISTINCT` just to make a single-object method pass. Understand that the SQL row count and post-mapping object count are not always identical.
 
-Với luồng đọc theo khóa tối thiểu, nên hoàn tất truy vấn một bảng trước. Sau đó mở rộng quan hệ và kiểm tra riêng việc định danh `<id>`, collection và cardinality.
+For a minimal key-lookup flow, complete the single-table query first. Then expand relationships and verify `<id>` identification, collections, and cardinality separately.
 
-## 14. Tích hợp Spring Boot và tầng trả kết quả
+## 14. Spring Boot Integration and the Result-Returning Layer
 
-Trong ứng dụng dùng MyBatis–Spring, service thường inject Mapper do framework quản lý thay vì tự mở phiên như ví dụ Java thuần.
+In applications using MyBatis–Spring, services typically inject framework-managed Mappers instead of opening sessions manually as in standalone Java examples.
 
 ```java
 @Service
@@ -499,27 +499,27 @@ public class CustomerQueryService {
 }
 ```
 
-Đoạn trích giả định Mapper được quét và gắn đúng factory/data source. Áp dụng kiểm tra đầu vào và ranh giới giao dịch theo quy ước dự án, nhất là nếu truy vấn có quan hệ lazy hoặc nằm trong một công việc nhiều bước.
+This snippet assumes the Mapper is scanned and wired to the right factory/data source. Apply input validation and transaction boundaries per project conventions, especially if the query has lazy relationships or is part of a multi-step operation.
 
-Nếu đây là một API HTTP, tầng giao tiếp có thể chuyển kết quả vắng mặt thành phản hồi phù hợp, chẳng hạn 404 cho tài nguyên không được tìm thấy theo hợp đồng API. Quyết định đó không nằm trong SQL Mapper và phải thống nhất với cách ứng dụng xử lý quyền truy cập, xóa mềm và thông tin được phép công bố.
+If this backs an HTTP API, the transport layer can translate absence into an appropriate response, such as 404 for a resource not found according to the API contract. That decision does not live in the SQL Mapper and must align with how the application handles authorization, soft deletion, and allowed information disclosure.
 
-Không bắt mọi ngoại lệ truy vấn để trả phản hồi “không tìm thấy”. Lỗi thực thi cần được xử lý riêng với trường hợp truy vấn hợp lệ nhưng không có dữ liệu.
+Do not catch all query exceptions to return a "not found" response. Execution failures must be handled separately from valid queries that return no data.
 
-## 15. Kiểm chứng bằng fixture có khả năng phát hiện sai phạm vi
+## 15. Verifying with Fixtures Capable of Catching Scope Bugs
 
-Các tình huống cần kiểm tra cho Mapper ví dụ:
+Cases to test for the example Mapper:
 
-| Trường hợp | Điều phải khẳng định |
+| Case | What Must Be Asserted |
 | --- | --- |
-| Khóa `(7,101)` | Có Customer, ID/tenant/email và tên khớp Lan |
-| Khóa `(8,101)` | Có Customer của tenant 8, không lẫn dữ liệu tenant 7 |
-| Khóa không tồn tại | Optional rỗng, không tạo object giả |
-| Khóa đã xóa mềm | Optional rỗng theo điều kiện visible |
-| Tên hiển thị null | Customer vẫn tồn tại, riêng displayName null |
-| Đầu vào không hợp lệ | Bị từ chối theo hợp đồng đầu vào trước khi truy vấn nếu service quy định |
-| SQL hoặc data source lỗi | Lỗi được bộc lộ, không chuyển thành Optional rỗng |
+| Key `(7,101)` | `Customer` present; ID/tenant/email and name match Lan |
+| Key `(8,101)` | `Customer` belongs to tenant 8, not mixed with tenant 7 data |
+| Non-existent key | Empty `Optional`, no dummy object created |
+| Soft-deleted key | Empty `Optional` per visible condition |
+| Null display name | `Customer` still exists, only `displayName` is null |
+| Invalid input | Rejected per input contract before querying if specified by service |
+| SQL or data source error | Error is exposed, not converted into empty `Optional` |
 
-Một đoạn kiểm tra kết quả có thể là:
+A verification snippet could be:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -545,65 +545,65 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Để kiểm tra trường hợp trả nhiều object, dùng một truy vấn cố ý có điều kiện không duy nhất trong môi trường kiểm tra. Không phá ràng buộc khóa chính của bảng thật để tạo hai hàng cùng khóa rồi coi đó là fixture bình thường.
+To test returning multiple objects, use a query intentionally having non-unique conditions in a test environment. Do not break the real table's primary key constraint to insert two rows with the same key and treat that as a normal fixture.
 
-Với kiểm thử tích hợp, quản lý dữ liệu và giao dịch rõ ràng để mỗi trường hợp có trạng thái ban đầu biết trước. Mock Mapper trả Optional rỗng chỉ kiểm tra logic của caller, không chứng minh SQL theo khóa hoặc ánh xạ MyBatis đã đúng.
+For integration tests, manage data and transactions clearly so each case starts from a known state. Mocking a Mapper to return an empty `Optional` only tests caller logic; it does not prove key-lookup SQL or MyBatis mapping is correct.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Mẫu thiết kế | Vấn đề | Cách sửa theo hợp đồng |
+| Design Pattern | Problem | Contract-Based Fix |
 | --- | --- | --- |
-| Trả Customer nhưng caller không xử lý null | Lỗi xuất hiện muộn khi gọi getter | Kiểm tra vắng mặt hoặc dùng Optional nhất quán |
-| Dùng primitive cho kết quả có thể thiếu | Không biểu diễn được null | Dùng wrapper/object hoặc kiểu mô tả vắng mặt phù hợp |
-| Chọn một cột nullable để suy ra tồn tại | Nhầm cột null với không có hàng | Trả projection có khóa không-null |
-| Bắt mọi Exception rồi trả empty | Che lỗi hệ thống thành dữ liệu thiếu | Tách lỗi thực thi khỏi kết quả vắng mặt |
-| Thêm LIMIT 1 vào truy vấn thiếu khóa | Che lỗi cardinality và phạm vi | Bổ sung đầy đủ khóa hoặc đổi hợp đồng truy vấn |
-| Tạo object rỗng khi không có hàng | Mất thông tin vắng mặt | Giữ null/Optional hoặc lỗi nghiệp vụ rõ ràng |
-| Bỏ tenant hoặc điều kiện xóa mềm | Đọc sai phạm vi dữ liệu | Thể hiện đầy đủ điều kiện trong SQL |
-| COUNT rồi SELECT chỉ để lấy object | Thêm truy vấn và vẫn có thể có cạnh tranh | Đọc trực tiếp theo hợp đồng 0–1 |
+| Return `Customer` without caller handling null | Errors appear later when calling getters | Check for absence or use `Optional` consistently |
+| Use primitive for a potentially missing result | Cannot represent null | Use wrapper/object or suitable absence-capable type |
+| Select a nullable column to infer existence | Confuses null column with no row | Return a projection with a non-null key |
+| Catch all `Exception` and return empty | Hides system errors as missing data | Separate execution errors from absent results |
+| Add `LIMIT 1` to a key-incomplete query | Masks cardinality and scope bugs | Add full key parts or change query contract |
+| Create empty object when no row exists | Loses absence information | Keep null/`Optional` or raise a clear business error |
+| Omit tenant or soft-delete filter | Reads out-of-scope data | Express full conditions in SQL |
+| `COUNT` then `SELECT` just to fetch an object | Extra query and still prone to races | Read directly under the 0–1 contract |
 
-Với truy vấn tổng hợp như COUNT hoặc SUM, “không có hàng nguồn” còn có ngữ nghĩa khác với truy vấn entity theo khóa. Không áp dụng máy móc cách diễn giải null của truy vấn entity cho mọi loại SQL.
+For aggregate queries like `COUNT` or `SUM`, "no source rows" has different semantics from entity key lookups. Do not apply entity-lookup null interpretation mechanically to every kind of SQL.
 
-## 17. Bài tập củng cố
+## 17. Reinforcement Exercises
 
-### Bài tập 1: Đọc khóa ghép
+### Exercise 1: Reading a Composite Key
 
-Bảng có khóa `(tenant_id, id)`, hai tenant cùng có ID 101. Phương thức trả một Customer nhưng SQL chỉ lọc id có đáp ứng hợp đồng đọc theo khóa không?
+A table has key `(tenant_id, id)`, and two tenants both have ID 101. Does a method returning a single `Customer` whose SQL only filters `id` satisfy the key-lookup contract?
 
-**Gợi ý:** không. Thiếu một phần khóa; kiểu trả về không sửa được điều kiện SQL.
+**Hint:** no. Part of the key is missing; the return type cannot fix the SQL condition.
 
-### Bài tập 2: Hiểu Optional rỗng
+### Exercise 2: Understanding Empty Optional
 
-Trong Mapper visible, ID 103 có một hàng vật lý nhưng đã xóa mềm. Optional rỗng có đồng nghĩa hàng không tồn tại trong toàn bộ bảng không?
+In the visible Mapper, ID 103 has a physical row that is soft-deleted. Does an empty `Optional` mean the row does not exist anywhere in the table?
 
-**Gợi ý:** không. Nó chỉ cho biết không có kết quả thỏa toàn bộ điều kiện truy vấn visible.
+**Hint:** no. It only indicates no result satisfies all conditions of the visible query.
 
-### Bài tập 3: Phân biệt null
+### Exercise 3: Distinguishing Nulls
 
-Tìm `(7,102)` và `(7,999)` có gì khác trong dữ liệu trả về?
+How do lookups for `(7,102)` and `(7,999)` differ in the returned data?
 
-**Gợi ý:** trường hợp đầu có object Customer với tên null; trường hợp sau không có object trong Optional.
+**Hint:** the first case has a `Customer` object with a null name; the second case has no object inside `Optional`.
 
-### Bài tập 4: Xử lý lỗi database
+### Exercise 4: Handling Database Errors
 
-Vì sao mất kết nối không nên được chuyển thành Optional.empty trong repository?
+Why should a lost connection not be converted to `Optional.empty` in a repository?
 
-**Gợi ý:** hệ thống chưa xác nhận dữ liệu vắng mặt, mà chưa đọc được dữ liệu. Hai trạng thái dẫn tới quyết định nghiệp vụ và chính sách phục hồi khác nhau.
+**Hint:** the system has not confirmed the data is absent—it failed to read the data. The two states lead to different business decisions and recovery policies.
 
-### Bài tập 5: Kiểm tra tồn tại trước khi tạo
+### Exercise 5: Checking Existence Before Creating
 
-Hai luồng cùng nhận Optional rỗng rồi cùng insert một khóa nghiệp vụ. Optional có bảo đảm chỉ một luồng tạo được không?
+Two threads both receive an empty `Optional` and then both insert the same business key. Does `Optional` guarantee only one thread can create it?
 
-**Gợi ý:** không. Cần ràng buộc unique và chiến lược xử lý ghi cạnh tranh; kết quả đọc không phải một cơ chế khóa.
+**Hint:** no. Unique constraints and concurrent-write handling strategies are needed; a read result is not a locking mechanism.
 
-### Bài tập 6: Đọc lại sau thay đổi
+### Exercise 6: Re-Reading After Changes
 
-Một phiên đọc không thấy hàng, kết nối khác insert và commit, phiên cũ đọc lại vẫn không thấy. Cần kiểm tra những lớp nào trước khi sửa WHERE?
+One session reads and sees no row, another connection inserts and commits, and the old session reads again and still sees nothing. Which layers must be checked before modifying `WHERE`?
 
-**Gợi ý:** local cache, cache cấp hai nếu có và isolation/snapshot của giao dịch.
+**Hint:** local cache, second-level cache if enabled, and transaction isolation/snapshot.
 
-## 18. Những nguyên tắc cần giữ
+## 18. Principles to Keep
 
-Truy vấn theo khóa thường có hợp đồng 0–1: dùng đầy đủ khóa, chọn các cột cần thiết và mô tả vắng mặt rõ ràng bằng null hoặc Optional. Nếu nghiệp vụ bắt buộc có dữ liệu, chuyển vắng mặt thành lỗi ở tầng có trách nhiệm quyết định.
+Key-lookup queries typically carry a 0–1 contract: use full keys, select needed columns, and express absence explicitly via null or `Optional`. If business rules require the data to exist, convert absence into an error at the layer responsible for deciding.
 
-Phân biệt không có hàng, có hàng với cột null và không thực hiện được truy vấn. Kiểm chứng bằng fixture có khóa không tồn tại, khóa khác phạm vi và dữ liệu null để tránh một đường thành công duy nhất che các lỗi quan trọng.
+Distinguish no row, a row with a null column, and an unexecutable query. Verify with fixtures containing non-existent keys, out-of-scope keys, and null data so a single happy path does not hide critical bugs.

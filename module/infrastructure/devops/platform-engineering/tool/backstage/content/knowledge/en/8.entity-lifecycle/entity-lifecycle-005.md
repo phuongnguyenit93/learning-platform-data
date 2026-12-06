@@ -1,36 +1,36 @@
-# Phân biệt hủy đăng ký location với xóa dữ liệu entity
+# Distinguishing Unregistering a Location from Deleting Entity Data
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Vòng đời entity  
-> **Mục tiêu:** Hiểu cách Software Catalog tiếp nhận và duy trì entity từ nguồn dữ liệu có thẩm quyền; lựa chọn đúng thao tác khi cần ngừng theo dõi một location, loại bỏ entity khỏi Catalog hoặc xóa định nghĩa khỏi repository trong hệ sinh thái Backstage.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Entity Lifecycle  
+> **Objective:** Understand how the Software Catalog ingests and maintains entities from authoritative data sources; choose the right operation when needing to stop tracking a location, remove an entity from the Catalog, or delete definitions from a repository in the Backstage ecosystem.
 
-## 1. Vì sao cần phân biệt hai thao tác?
+## 1. Why Distinguish Between These Operations?
 
-Trong Backstage, entity hiển thị ở Software Catalog thường được tạo từ một nguồn dữ liệu bên ngoài: file YAML trong Git, một Location đã đăng ký, cấu hình tĩnh trong app-config.yaml, hoặc một entity provider tích hợp với GitHub, LDAP và hệ thống khác. Catalog liên tục đồng bộ dữ liệu từ những nguồn này để tạo ra biểu diễn entity đã được xử lý và có thể truy vấn.
+In Backstage, an entity displayed in the Software Catalog is typically generated from an external data source: a YAML file in Git, a registered Location, static configuration in `app-config.yaml`, or an entity provider integrated with GitHub, LDAP, or other systems. The Catalog continuously synchronizes data from these sources to build a processed, queryable entity representation.
 
-Khi một component không còn cần xuất hiện trong Catalog, cần xác định mục tiêu thực sự:
+When a component no longer needs to appear in the Catalog, identify the actual goal:
 
-1. Có cần ngừng theo dõi **location** đang đưa dữ liệu vào Catalog không?
-2. Có cần loại bỏ một **entity record** khỏi dữ liệu Catalog không?
-3. Có cần xóa **định nghĩa nguồn** như catalog-info.yaml, repository hoặc tài nguyên thật ở hệ thống khác không?
+1. Do you need to stop tracking the **location** feeding data into the Catalog?
+2. Do you need to remove an **entity record** from Catalog data?
+3. Do you need to delete the **source definition** such as `catalog-info.yaml`, a repository, or an actual resource in another system?
 
-Ba hành động này tác động đến các lớp khác nhau. Hủy đăng ký location thay đổi đăng ký nguồn dữ liệu trong Catalog. Xóa entity loại bỏ một entity record khỏi Catalog. Xóa file định nghĩa tác động tới source of truth trong Git. Xóa repository, database hoặc workload là một thay đổi ở hệ thống ngoài Catalog và cần quy trình riêng.
+These three actions affect different layers. Unregistering a location changes data source registration in the Catalog. Deleting an entity removes an entity record from the Catalog. Deleting a definition file affects the source of truth in Git. Deleting a repository, database, or workload is a change in an external system outside the Catalog and requires its own workflow.
 
-Một thao tác xóa trực tiếp trên entity đang được nguồn khác duy trì thường không bền vững: vòng xử lý tiếp theo có thể đưa entity trở lại. Ngược lại, hủy đăng ký một location gốc có thể loại bỏ nhiều entity con hơn dự kiến nếu tất cả chúng chỉ được sinh ra từ location đó.
+A direct deletion on an entity still maintained by another source is usually not durable: the next processing cycle can bring the entity back. Conversely, unregistering a root location can remove more child entities than expected if all of them were emitted solely by that location.
 
-## 2. Mô hình vòng đời entity trong Software Catalog
+## 2. Entity Lifecycle Model in the Software Catalog
 
-Catalog có thể được hiểu là một **bản chiếu được cập nhật liên tục** từ các nguồn dữ liệu có thẩm quyền. Nó không phải nơi lưu bản gốc duy nhất của mọi metadata.
+The Catalog can be understood as a **continuously updated mirror** from authoritative data sources. It is not the sole original store for all metadata.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ~~~mermaid
 flowchart TD
-  Source["Nguồn có thẩm quyền<br/>Git / app-config / hệ thống ngoài"]
-  Location["Location hoặc Entity Provider"]
-  Ingest["Ingestion<br/>tiếp nhận dữ liệu thô"]
-  Process["Processing<br/>validate, transform,<br/>emit entity và relation"]
-  Stitch["Stitching<br/>ghép entity cuối cùng"]
+  Source["Authoritative source<br/>Git / app-config / external system"]
+  Location["Location or Entity Provider"]
+  Ingest["Ingestion<br/>receive raw data"]
+  Process["Processing<br/>validate, transform,<br/>emit entities and relations"]
+  Stitch["Stitching<br/>assemble final entity"]
   Catalog[("Catalog database")]
   API["Catalog REST API"]
   UI["Catalog UI / Plugin"]
@@ -44,31 +44,31 @@ flowchart TD
   API --> UI
 ~~~
 
-Ba giai đoạn chính:
+Three main stages:
 
-- **Ingestion:** entity provider đưa dữ liệu thô vào Catalog. Provider quản lý tập entity mà chính provider đã phát ra.
-- **Processing:** policy và processor kiểm tra, chuẩn hóa, biến đổi entity, phát sinh relation hoặc entity con, đồng thời ghi nhận lỗi xử lý.
-- **Stitching:** kết hợp entity đã xử lý với relation và trạng thái lỗi để tạo entity cuối cùng mà Catalog API trả về.
+- **Ingestion:** an entity provider brings raw data into the Catalog. The provider manages the set of entities that it emitted.
+- **Processing:** policies and processors validate, normalize, transform entities, emit relations or child entities, and record processing errors.
+- **Stitching:** combines the processed entity with relations and error status to create the final entity returned by the Catalog API.
 
-Một entity chỉ xuất hiện trong API sau khi đã đi qua các giai đoạn xử lý và stitching. Khi file nguồn thay đổi, Catalog xử lý lại để cập nhật bản ghi. Khi nguồn bị gỡ, provider hoặc graph xử lý entity quyết định dữ liệu nào còn được giữ.
+An entity only appears in the API after passing through processing and stitching. When the source file changes, the Catalog reprocesses to update the record. When the source is removed, the provider or entity processing graph determines which data is retained.
 
-### 2.1. Location, Location entity và entity được mô tả
+### 2.1. Location, Location Entity, and Described Entity
 
-Các khái niệm này có liên hệ nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Location registration | Đăng ký một địa chỉ nguồn để Catalog tiếp nhận | URL tới catalog-info.yaml trong Git |
-| Location entity | Entity kind Location mô tả một hoặc nhiều target | File Location có spec.targets |
-| Component/API/Resource entity | Entity phần mềm hoặc tài nguyên được mô tả | component:default/payments-api |
-| Source of truth | Nơi định nghĩa gốc được duy trì | File YAML trong repository hoặc hệ thống nguồn |
-| Catalog record | Bản ghi đã được Catalog ingest, xử lý và stitch | Entity trả về từ Catalog API |
+| Location registration | Registering a source address for the Catalog to ingest | URL to catalog-info.yaml in Git |
+| Location entity | Entity of kind Location describing one or more targets | Location file with spec.targets |
+| Component/API/Resource entity | Described software or resource entity | component:default/payments-api |
+| Source of truth | Where the original definition is maintained | YAML file in repository or source system |
+| Catalog record | Record ingested, processed, and stitched by the Catalog | Entity returned by the Catalog API |
 
-Một URL được đăng ký có thể tạo một Location gốc, sau đó Location entity có thể trỏ tới nhiều file chứa Component, API hoặc Resource. Mỗi entity lại có thể dẫn tới entity khác thông qua processor hoặc graph xử lý.
+A registered URL can create a root Location, and that Location entity can then point to multiple files containing Components, APIs, or Resources. Each entity can in turn lead to other entities via processors or the processing graph.
 
 ~~~mermaid
 flowchart TD
-  Registered["Location registration<br/>URL gốc"]
+  Registered["Location registration<br/>Root URL"]
   Root["Location entity"]
   A["Component<br/>payments-api"]
   B["Component<br/>identity-service"]
@@ -79,25 +79,25 @@ flowchart TD
   A --> C
 ~~~
 
-Các mũi tên trên mô tả quan hệ nguồn phát sinh entity trong pipeline, không phải quan hệ nghiệp vụ dependsOn giữa các component. Graph nguồn này được Catalog dùng để nhận biết entity nào còn được một parent duy trì.
+The arrows above depict source-generation relationships in the pipeline, not business `dependsOn` relationships between components. This source graph is used by the Catalog to know which entities are still retained by a parent.
 
-## 3. Hủy đăng ký location (unregister location)
+## 3. Unregistering a Location
 
-Hủy đăng ký location là loại bỏ một location registration khỏi Catalog. Thao tác này thường phù hợp khi tổ chức không còn muốn Catalog theo dõi một URL hoặc một cây dữ liệu được đưa vào từ location đó.
+Unregistering a location removes a location registration from the Catalog. This operation is typically appropriate when the organization no longer wants the Catalog to monitor a URL or a subtree of data ingested from that location.
 
-Ví dụ: một nhóm đã đăng ký URL tới file catalog-info.yaml trong repository legacy-checkout. Sau khi chuyển ownership sang một hệ thống Catalog provider khác, nhóm muốn ngừng đăng ký URL cũ. Họ có thể unregister location khỏi Catalog.
+Example: a team registered a URL pointing to `catalog-info.yaml` in the `legacy-checkout` repository. After transferring ownership to a different Catalog provider system, the team wants to stop registering the old URL. They can unregister the location from the Catalog.
 
-Điều xảy ra:
+What happens:
 
-- Location registration bị loại bỏ khỏi Catalog.
-- Các entity được provider đưa vào từ location đó được xem xét để xóa.
-- Entity con chỉ bị xóa nếu sau khi gỡ root, chúng không còn parent/source khác duy trì.
-- File catalog-info.yaml trong Git vẫn còn nguyên nếu người dùng không xóa file riêng.
-- Repository, source code, TechDocs source và tài nguyên hạ tầng không bị xóa bởi thao tác unregister.
+- The location registration is removed from the Catalog.
+- Entities brought in by the provider from that location are evaluated for removal.
+- Child entities are deleted only if, after removing the root, no other parent/source retains them.
+- The `catalog-info.yaml` file in Git remains intact unless the user deletes the file separately.
+- Repositories, source code, TechDocs sources, and infrastructure resources are not deleted by unregistering.
 
-### 3.1. Một location có thể tạo nhiều entity
+### 3.1. One Location Can Generate Multiple Entities
 
-Ví dụ repository có cấu trúc:
+Example repository structure:
 
 ~~~text
 commerce-platform/
@@ -111,7 +111,7 @@ commerce-platform/
     └── identity-api.yaml
 ~~~
 
-File gốc có thể khai báo một Location trỏ tới các file con:
+The root file may declare a Location pointing to child files:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -127,13 +127,13 @@ spec:
     - ./apis/identity-api.yaml
 ~~~
 
-Khi đăng ký location gốc, Catalog có thể ingest Location entity và các entity được tham chiếu. Nếu người vận hành unregister root location, cả nhóm entity do root đó phát sinh có thể bị xóa khỏi Catalog nếu không còn root khác giữ chúng.
+When registering the root location, the Catalog can ingest the Location entity and the referenced entities. If an operator unregisters the root location, the entire group of entities emitted by that root may be deleted from the Catalog if no other root keeps them.
 
-Đây là lý do cần xem location như một **điểm vào của cây dữ liệu**, không chỉ là một URL đơn lẻ.
+This is why a location should be viewed as an **entry point of a data tree**, not just a single URL.
 
-### 3.2. Một entity có thể được nhiều nguồn cùng tham chiếu
+### 3.2. An Entity Can Be Referenced by Multiple Sources
 
-Graph nguồn của Catalog có thể có nhiều parent trỏ tới cùng một entity. Ví dụ identity-api được tham chiếu từ hai location khác nhau.
+The Catalog's source graph can have multiple parents pointing to the same entity. For example, `identity-api` is referenced from two different locations.
 
 ~~~mermaid
 flowchart TD
@@ -143,13 +143,13 @@ flowchart TD
   L2 --> API
 ~~~
 
-Nếu chỉ unregister Location A, entity identity-api vẫn có thể được giữ lại vì Location B còn duy trì nó. Catalog chỉ xóa entity khi không còn parent/source khác giữ entity đó.
+If only Location A is unregistered, the `identity-api` entity can still be retained because Location B maintains it. The Catalog only deletes an entity when no other parent/source retains it.
 
-Trước khi unregister một location, hãy xác định các entity con, các location liên quan và khả năng chia sẻ entity giữa nhiều nguồn. Đừng suy luận phạm vi xóa chỉ từ một trang entity.
+Before unregistering a location, identify child entities, related locations, and whether entities are shared across multiple sources. Do not infer deletion scope from a single entity page.
 
-### 3.3. Location khai báo tĩnh trong app-config
+### 3.3. Locations Statically Declared in app-config
 
-Không phải location nào cũng được quản lý qua Locations API. Ví dụ:
+Not every location is managed through the Locations API. Example:
 
 ~~~yaml
 catalog:
@@ -158,68 +158,68 @@ catalog:
       target: https://git.example.com/platform/payments/blob/main/catalog-info.yaml
 ~~~
 
-Các location được khai báo tĩnh trong app-config.yaml không thể bị xóa bằng Locations API. Muốn ngừng theo dõi chúng, cần sửa cấu hình nguồn, bỏ entry tương ứng rồi triển khai lại Backstage theo quy trình cấu hình của tổ chức.
+Locations statically declared in `app-config.yaml` cannot be deleted via the Locations API. To stop tracking them, edit the source configuration, remove the corresponding entry, and redeploy Backstage per the organization's configuration workflow.
 
-Điều này khác với location do người dùng đăng ký qua Catalog UI hoặc API. Hãy xác định nguồn quản lý location trước khi tìm cách unregister.
+This differs from locations registered by users via the Catalog UI or API. Identify the source managing the location before attempting to unregister.
 
-## 4. Xóa entity trực tiếp khỏi Catalog
+## 4. Deleting an Entity Directly from the Catalog
 
-Catalog REST API có endpoint xóa entity theo metadata.uid:
+The Catalog REST API provides an endpoint to delete an entity by `metadata.uid`:
 
 ~~~http
 DELETE /api/catalog/entities/by-uid/{uid}
 ~~~
 
-Endpoint này xóa một entity record theo UID nội bộ của Catalog. Tài liệu Backstage khuyến nghị thao tác này cho entity đã orphan, tức không còn được parent/source duy trì.
+This endpoint deletes an entity record by the Catalog's internal UID. Backstage documentation recommends this operation for orphaned entities—those no longer retained by any parent/source.
 
-**Không nên dùng explicit delete để loại bỏ entity đang được một location hoặc provider cập nhật liên tục.** Nếu nguồn vẫn còn và tiếp tục phát entity đó, Catalog có thể ingest và xử lý lại; entity sẽ xuất hiện trở lại.
+**Do not use explicit delete to remove an entity continuously updated by a location or provider.** If the source remains and keeps emitting that entity, the Catalog can re-ingest and reprocess it; the entity will reappear.
 
-Ví dụ:
+Example:
 
-1. payments-api vẫn được đăng ký từ URL tới catalog-info.yaml trong Git.
-2. Người vận hành gọi DELETE /entities/by-uid/{uid}.
-3. Entity bị xóa khỏi Catalog ở thời điểm đó.
-4. Location vẫn tồn tại và tiếp tục cung cấp file.
-5. Vòng xử lý tiếp theo có thể tạo lại payments-api.
+1. `payments-api` is still registered from a URL pointing to `catalog-info.yaml` in Git.
+2. An operator calls `DELETE /entities/by-uid/{uid}`.
+3. The entity is deleted from the Catalog at that moment.
+4. The location still exists and keeps supplying the file.
+5. The next processing cycle can recreate `payments-api`.
 
-Đây là hành vi dễ gây nhầm lẫn khi người vận hành mong rằng xóa một record sẽ khiến entity biến mất vĩnh viễn.
+This behavior often causes confusion when operators expect deleting a record to make the entity vanish permanently.
 
-### 4.1. UID khác entity reference
+### 4.1. UID vs. Entity Reference
 
-Hai định danh thường gặp:
+Two common identifiers:
 
-| Định danh | Ví dụ | Dùng để |
+| Identifier | Example | Used For |
 | --- | --- | --- |
-| Entity reference | component:default/payments-api | Xác định entity theo kind, namespace và name |
-| metadata.uid | UUID do Catalog gán | Nhận diện entity record trong Catalog API, gồm thao tác DELETE by UID |
+| Entity reference | component:default/payments-api | Identifying an entity by kind, namespace, and name |
+| metadata.uid | Catalog-assigned UUID | Identifying an entity record in the Catalog API, including DELETE by UID |
 
-Không lấy metadata.name hoặc entity reference thay cho UID trong endpoint DELETE /entities/by-uid/{uid}. Trước khi gọi endpoint, đọc entity qua Catalog API để lấy chính xác metadata.uid.
+Do not use `metadata.name` or the entity reference in place of the UID in the `DELETE /entities/by-uid/{uid}` endpoint. Before calling the endpoint, fetch the entity via the Catalog API to get the exact `metadata.uid`.
 
-API trả 204 No Content cho thao tác delete theo UID, kể cả khi UID đó không tồn tại. Vì vậy, status 204 chỉ cho biết request được xử lý theo hợp đồng endpoint; muốn xác nhận entity đã biến mất, hãy query lại Catalog sau khi thao tác.
+The API returns `204 No Content` for a delete-by-UID operation even if that UID does not exist. Thus, a 204 status only indicates the request was processed per the endpoint contract; to confirm the entity is gone, query the Catalog again afterward.
 
-### 4.2. Khi nào explicit delete phù hợp?
+### 4.2. When Is Explicit Delete Appropriate?
 
-Explicit delete thường phù hợp với:
+Explicit delete is typically appropriate for:
 
-- Entity đã orphan và cần dọn khỏi Catalog.
-- Entity do processor tạo ra nhưng nguồn phát sinh đã ngừng phát entity.
-- Entity không còn parent nào tham chiếu và cần được loại bỏ sau khi đã xác minh.
-- Một record tồn dư cần được dọn theo quy trình quản trị Catalog.
+- Entities that are orphaned and need to be cleaned up from the Catalog.
+- Entities created by a processor whose generating source has stopped emitting them.
+- Entities with no remaining parent references that need removal after verification.
+- Leftover records needing cleanup per Catalog governance workflows.
 
-Nếu entity vẫn có parent, hãy sửa nguồn hoặc gỡ parent/reference trước. Sau đó đợi Catalog xử lý để entity chuyển sang trạng thái orphan hoặc bị loại bỏ theo policy, rồi mới explicit delete nếu cần.
+If the entity still has a parent, fix the source or remove the parent/reference first. Then wait for the Catalog to process so the entity becomes orphaned or is removed by policy, before using explicit delete if needed.
 
-## 5. Orphan entity là gì?
+## 5. What Is an Orphaned Entity?
 
-Một entity trở thành orphan khi Catalog không còn thấy quan hệ nguồn từ parent đã phát sinh nó và không còn parent nào khác duy trì entity.
+An entity becomes an orphan when the Catalog no longer sees a source relation from the parent that emitted it and no other parent retains the entity.
 
-Ví dụ:
+Example:
 
-- Location A trỏ tới payments-api.
-- Người quản lý xóa dòng target của payments-api khỏi Location A.
-- Sau khi Catalog xử lý lại Location A, cạnh nguồn tới payments-api bị loại bỏ.
-- Nếu không có location/provider khác tham chiếu payments-api, entity trở thành orphan.
+- Location A points to `payments-api`.
+- A maintainer removes the `payments-api` target line from Location A.
+- After the Catalog reprocesses Location A, the source edge to `payments-api` is removed.
+- If no other location/provider references `payments-api`, the entity becomes an orphan.
 
-Catalog gắn annotation:
+The Catalog attaches the annotation:
 
 ~~~yaml
 metadata:
@@ -227,272 +227,272 @@ metadata:
     backstage.io/orphan: 'true'
 ~~~
 
-Orphan entity không nhất thiết bị xóa ngay tại thời điểm mất parent. Catalog có thể giữ entity cho tới khi explicit delete, tự động cleanup theo cấu hình, hoặc entity được một parent khác tham chiếu trở lại.
+An orphaned entity is not necessarily deleted the instant it loses its parent. The Catalog may keep the entity until explicit delete, automatic cleanup per configuration, or until another parent references the entity again.
 
-### 5.1. Chính sách orphanStrategy
+### 5.1. The `orphanStrategy` Policy
 
-Cấu hình mặc định của Catalog tự động xóa entity orphan. Nếu muốn giữ chúng để điều tra hoặc xử lý thủ công, có thể cấu hình:
+The Catalog's default configuration automatically deletes orphaned entities. If you want to keep them for investigation or manual handling, configure:
 
 ~~~yaml
 catalog:
   orphanStrategy: keep
 ~~~
 
-Với cấu hình keep, entity orphan vẫn tồn tại và có thể được hiển thị với dấu hiệu orphan để người vận hành xử lý. Chính sách này có thể hữu ích trong giai đoạn chuyển đổi nguồn hoặc khi cần điều tra metadata mất liên kết.
+With `keep`, orphaned entities remain present and can be displayed with an orphan indicator for operators to handle. This policy can be useful during source migrations or when investigating unlinked metadata.
 
-Không nên giữ orphan vô thời hạn mà không có quy trình review. Entity cũ có thể làm Catalog hiển thị thông tin không còn đúng, gây nhầm lẫn về owner hoặc dependency.
+Do not keep orphans indefinitely without a review process. Stale entities can cause the Catalog to display outdated information, creating confusion about owners or dependencies.
 
-### 5.2. Orphan và lỗi đọc nguồn là hai trạng thái khác nhau
+### 5.2. Orphans and Source Read Errors Are Two Different States
 
-Nếu file nguồn bị xóa, URL không truy cập được hoặc YAML bị lỗi cú pháp, Catalog có thể ghi nhận lỗi xử lý. Đây không nhất thiết là orphaning.
+If a source file is deleted, a URL is unreachable, or YAML has syntax errors, the Catalog may record processing errors. This is not necessarily orphaning.
 
-| Tình huống | Ý nghĩa | Hành động |
+| Situation | Meaning | Action |
 | --- | --- | --- |
-| Parent không còn emit entity con | Quan hệ nguồn bị cắt; entity có thể orphan | Kiểm tra parent và policy orphan |
-| File nguồn không đọc được | Lỗi ingestion/processing; Catalog có thể giữ trạng thái entity trước đó và báo lỗi | Kiểm tra URL, quyền truy cập, Git integration và cú pháp |
-| Entity được provider phát rồi provider báo xóa | Provider phát sự kiện xóa entity khỏi bucket của nó | Xác định provider và phạm vi entity con bị ảnh hưởng |
-| Entity bị xóa trực tiếp nhưng nguồn còn tồn tại | Catalog có thể tái tạo entity ở vòng xử lý tiếp theo | Xử lý location/source trước |
+| Parent stops emitting child entity | Source edge is cut; entity may become orphaned | Check parent and orphan policy |
+| Source file is unreadable | Ingestion/processing error; Catalog may retain previous entity state and report errors | Check URL, access permissions, Git integration, and syntax |
+| Entity emitted by provider, then provider signals removal | Provider emits a deletion event for the entity from its bucket | Identify the provider and affected child entities |
+| Entity deleted directly while source still exists | Catalog can recreate the entity on the next processing run | Handle the location/source first |
 
-Không dùng thao tác xóa entity để che một lỗi truy cập Git hoặc lỗi parse YAML. Sửa lỗi nguồn để Catalog có thể đồng bộ lại dữ liệu đúng.
+Do not use entity deletion to hide a Git access error or YAML parse error. Fix the source error so the Catalog can resync accurate data.
 
-## 6. Entity provider và processor ảnh hưởng đến xóa như thế nào?
+## 6. How Entity Providers and Processors Affect Deletion
 
-Backstage phân biệt hai cơ chế mở rộng quan trọng:
+Backstage distinguishes two important extension mechanisms:
 
-- **Entity provider** tiếp nhận entity từ nguồn ngoài và quản lý một tập entity riêng. Khi provider phát sự kiện loại bỏ entity khỏi tập của nó, Catalog thực hiện eager deletion đối với entity đó và dữ liệu phụ trợ do quá trình xử lý phát sinh, nếu không còn parent khác giữ chúng.
-- **Processor** xử lý entity đã ingest, có thể biến đổi entity, phát relation hoặc phát entity con. Processor không trực tiếp chịu trách nhiệm xóa/unregister entity; khi parent không còn phát entity con, Catalog có thể đánh dấu entity con orphan.
+- **Entity providers** ingest entities from external sources and manage their own entity set. When a provider emits an event removing an entity from its set, the Catalog performs eager deletion on that entity and auxiliary data produced during processing, if no other parent retains them.
+- **Processors** process ingested entities and can transform entities, emit relations, or emit child entities. Processors are not directly responsible for deleting/unregistering entities; when a parent stops emitting a child entity, the Catalog may mark the child entity as orphaned.
 
-Một số nguồn thường gặp:
+Some common sources:
 
-| Nguồn | Cơ chế phổ biến | Điều cần kiểm tra khi gỡ |
+| Source | Common Mechanism | What to Check When Removing |
 | --- | --- | --- |
-| URL đăng ký thủ công | Location provider | Location ID, cây entity con và nguồn khác cùng tham chiếu |
-| catalog.locations trong app-config | Static location provider | Xóa entry trong config và triển khai lại |
-| GitHub/GitLab discovery | Entity provider của integration | Provider identity, cấu hình discovery và phạm vi bucket |
-| LDAP/SCIM hoặc org discovery | Provider/processor tùy tích hợp | Nguồn danh tính, membership và chính sách orphan |
-| Custom processor | Processing pipeline | Parent/child edges, entity được emit và orphan strategy |
+| Manually registered URL | Location provider | Location ID, child entity tree, and other co-referencing sources |
+| catalog.locations in app-config | Static location provider | Remove config entry and redeploy |
+| GitHub/GitLab discovery | Integration entity provider | Provider identity, discovery config, and bucket scope |
+| LDAP/SCIM or org discovery | Integration-specific provider/processor | Identity source, memberships, and orphan policy |
+| Custom processor | Processing pipeline | Parent/child edges, emitted entities, and orphan strategy |
 
-Nếu một entity provider trước đây đã cung cấp entity nhưng sau đó bị bỏ khỏi cấu hình, Catalog có chính sách tự động loại bỏ entity do provider đó quản lý. Có thể cấu hình orphanProviderStrategy: keep nếu cần giữ các entity đó trong Catalog trong thời gian chuyển đổi:
+If an entity provider previously supplied entities but is later removed from configuration, the Catalog has a policy to automatically remove entities managed by that provider. You can configure `orphanProviderStrategy: keep` if you need to retain those entities in the Catalog during a transition:
 
 ~~~yaml
 catalog:
   orphanProviderStrategy: keep
 ~~~
 
-orphanProviderStrategy áp dụng cho entity thuộc provider không còn được cấu hình. Nó khác orphanStrategy, vốn áp dụng cho entity orphan do mất quan hệ parent trong processing graph. Hai cấu hình này không thay thế lẫn nhau.
+`orphanProviderStrategy` applies to entities belonging to a provider that is no longer configured. It differs from `orphanStrategy`, which applies to entities orphaned by losing parent edges in the processing graph. These two settings are not interchangeable.
 
-## 7. So sánh các thao tác và chọn đúng cách
+## 7. Comparing Operations and Choosing the Right Approach
 
-| Mục tiêu | Thao tác phù hợp | Kết quả trong Catalog | Nguồn bên ngoài |
+| Goal | Appropriate Operation | Result in Catalog | External Source |
 | --- | --- | --- | --- |
-| Ngừng theo dõi một URL đã đăng ký thủ công | Unregister location | Location registration bị gỡ; entity chỉ có root này duy trì có thể bị xóa | File Git vẫn còn |
-| Ngừng theo dõi URL tĩnh trong app-config | Sửa catalog.locations, triển khai lại | Static location không còn được cung cấp | File Git vẫn còn |
-| Xóa một entity orphan | Explicit delete theo UID | Entity record bị xóa khỏi Catalog | File nguồn đã được xử lý riêng |
-| Xóa một component khỏi source of truth | Xóa/sửa descriptor trong Git, cập nhật Location nếu cần | Catalog xử lý lại; entity có thể orphan hoặc bị xóa tùy nguồn/policy | File định nghĩa bị xóa hoặc thay đổi |
-| Xóa repository Git | Dùng Git provider hoặc quy trình quản lý repository | Catalog sẽ nhận thay đổi nguồn theo cơ chế ingest/provider | Repository và nội dung bị xóa theo quyền Git |
-| Xóa database hoặc workload thật | Quy trình của cloud/Kubernetes/database | Catalog không tự xóa tài nguyên runtime | Tài nguyên thật bị xóa ở hệ thống tương ứng |
-| Làm mới entity sau khi nguồn thay đổi | Refresh entity | Catalog được yêu cầu xử lý lại entity | Không xóa location hay file |
+| Stop tracking a manually registered URL | Unregister location | Location registration removed; entities maintained solely by this root may be deleted | Git file remains |
+| Stop tracking a static URL in app-config | Edit catalog.locations, redeploy | Static location is no longer supplied | Git file remains |
+| Remove an orphaned entity | Explicit delete by UID | Entity record deleted from Catalog | Source file handled separately |
+| Remove a component from source of truth | Delete/edit descriptor in Git, update Location if needed | Catalog reprocesses; entity may become orphan or be deleted per source/policy | Definition file deleted or changed |
+| Delete a Git repository | Use Git provider or repository management workflow | Catalog receives source changes per ingest/provider mechanism | Repository and contents deleted per Git permissions |
+| Delete a real database or workload | Cloud/Kubernetes/database workflow | Catalog does not delete runtime resources automatically | Real resource deleted in respective system |
+| Refresh entity after source changes | Refresh entity | Catalog requested to reprocess entity | Does not delete location or files |
 
-Cần ghi nhớ rằng "xóa khỏi Catalog" không đồng nghĩa "xóa khỏi Git", và "xóa khỏi Git" cũng không đồng nghĩa "xóa tài nguyên đang chạy". Catalog quản lý metadata và quan hệ; vòng đời hạ tầng vẫn thuộc hệ thống triển khai và vận hành tương ứng.
+Remember that "deleting from Catalog" does not mean "deleting from Git," and "deleting from Git" does not mean "deleting running resources." The Catalog manages metadata and relations; infrastructure lifecycles remain with their respective deployment and operations systems.
 
-## 8. Kiểm tra location và entity trước khi thao tác
+## 8. Checking Locations and Entities Before Acting
 
-Trước khi unregister hoặc delete, hãy thu thập tối thiểu các thông tin sau:
+Before unregistering or deleting, gather at least the following information:
 
-1. Entity reference: kind:namespace/name.
-2. metadata.uid của entity nếu cần explicit delete.
-3. Location registration đang cung cấp entity.
-4. Loại location: URL, file hoặc nguồn do provider quản lý.
-5. Parent entity và các entity con được phát sinh từ location.
-6. Các location/provider khác có thể cùng cung cấp hoặc tham chiếu entity.
-7. Source of truth của file descriptor và owner chịu trách nhiệm.
-8. Tác động tới Catalog UI, plugin, TechDocs và workflow liên quan.
+1. Entity reference: `kind:namespace/name`.
+2. Entity `metadata.uid` if explicit delete is needed.
+3. Location registration currently providing the entity.
+4. Location type: URL, file, or provider-managed source.
+5. Parent entity and child entities generated from the location.
+6. Other locations/providers that may co-provide or reference the entity.
+7. Source of truth of the descriptor file and responsible owner.
+8. Impact on Catalog UI, plugins, TechDocs, and related workflows.
 
-### 8.1. Liệt kê location
+### 8.1. Listing Locations
 
-Catalog API hỗ trợ:
+The Catalog API supports:
 
 ~~~http
 GET /api/catalog/locations
 ~~~
 
-Response chứa thông tin location như id, target và type. id là định danh dùng khi gọi DELETE /locations/{id}.
+The response includes location details such as `id`, `target`, and `type`. `id` is the identifier used when calling `DELETE /locations/{id}`.
 
-Để tìm location liên quan tới một entity cụ thể, API có endpoint theo entity reference:
+To find locations associated with a specific entity, the API provides an endpoint by entity reference:
 
 ~~~http
 GET /api/catalog/locations/by-entity/{kind}/{namespace}/{name}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/catalog/locations/by-entity/component/default/payments-api
 ~~~
 
-Đường dẫn thực tế có thể khác theo backend.baseUrl và cấu hình triển khai. Các endpoint cần quyền truy cập phù hợp; trong môi trường có permission framework, caller phải được cấp quyền cho hành động tương ứng.
+Actual paths may vary depending on `backend.baseUrl` and deployment configuration. Endpoints require appropriate access permissions; in environments using the permission framework, the caller must be authorized for the corresponding action.
 
-### 8.2. Đọc entity và UID
+### 8.2. Reading an Entity and Its UID
 
-Có thể lấy entity theo UID:
+You can fetch an entity by UID:
 
 ~~~http
 GET /api/catalog/entities/by-uid/{uid}
 ~~~
 
-Hoặc theo entity reference:
+Or by entity reference:
 
 ~~~http
 GET /api/catalog/entities/by-name/component/default/payments-api
 ~~~
 
-Đọc response để kiểm tra:
+Inspect the response to check:
 
-- metadata.uid;
-- metadata.name, metadata.namespace, kind;
-- metadata.annotations, đặc biệt backstage.io/orphan;
-- relations;
-- thông tin nguồn/processing status nếu có trong entity response hoặc UI.
+- `metadata.uid`;
+- `metadata.name`, `metadata.namespace`, `kind`;
+- `metadata.annotations`, especially `backstage.io/orphan`;
+- `relations`;
+- source/processing status information if present in the entity response or UI.
 
-Nếu đang xác định một entity có orphan hay không, có thể truy vấn:
+If checking whether entities are orphaned, you can query:
 
 ~~~http
 GET /api/catalog/entities/by-query?filter=metadata.annotations.backstage.io/orphan=true
 ~~~
 
-Không dựa riêng vào việc entity còn hiển thị trong UI để kết luận nó vẫn được nguồn duy trì. Hãy kiểm tra annotation, ancestry/location và trạng thái xử lý.
+Do not rely solely on an entity still appearing in the UI to conclude it is still retained by a source. Check annotations, ancestry/locations, and processing status.
 
-## 9. Quy trình unregister location an toàn
+## 9. Safe Location Unregister Workflow
 
-Tình huống: nhóm Platform ngừng quản lý một URL Catalog cũ. Các file định nghĩa trong Git vẫn cần được giữ để nhóm có thể đăng ký lại hoặc chuyển sang provider mới.
+Scenario: the Platform team stops managing an old Catalog URL. Definition files in Git must still be kept so the team can re-register or migrate to a new provider.
 
-Quy trình:
+Workflow:
 
-1. Xác định location registration cần gỡ bằng GET /locations.
-2. Xem target, type và location ID.
-3. Tra cứu các entity được location cung cấp.
-4. Xem entity ancestry và các parent/source khác.
-5. Xác nhận owner của từng entity con đã biết việc ngừng theo dõi.
-6. Kiểm tra location có phải static config trong app-config.yaml không.
-7. Nếu là location đăng ký qua API/UI, unregister location theo quy trình quản trị.
-8. Nếu là static location, sửa config và triển khai lại.
-9. Query lại Catalog để xác nhận các entity không còn được nguồn khác duy trì đã biến mất hoặc chuyển sang trạng thái dự kiến.
-10. Kiểm tra các file Git vẫn còn nếu mục tiêu chỉ là ngừng đăng ký.
+1. Identify the location registration to remove using `GET /locations`.
+2. Inspect `target`, `type`, and location ID.
+3. Look up entities provided by the location.
+4. Inspect entity ancestry and other parents/sources.
+5. Confirm with owners of each child entity that they are aware of stopping tracking.
+6. Check whether the location is a static config in `app-config.yaml`.
+7. If registered via API/UI, unregister the location per governance procedures.
+8. If it is a static location, edit the config and redeploy.
+9. Re-query the Catalog to confirm entities no longer retained by other sources have disappeared or reached the expected state.
+10. Verify Git files remain intact if the goal was only to unregister.
 
-### 9.1. Ví dụ API xóa location
+### 9.1. Example Location Deletion API
 
-Sau khi xác nhận đúng location ID, API dùng:
+After confirming the exact location ID, the API uses:
 
 ~~~http
 DELETE /api/catalog/locations/{id}
 ~~~
 
-Endpoint trả 204 No Content khi xử lý thành công. Đây là thao tác thay đổi Catalog; chỉ thực hiện sau khi đã xác minh location và phạm vi entity liên quan. Không dùng UID entity thay cho location ID.
+The endpoint returns `204 No Content` on success. This operation mutates the Catalog; execute it only after verifying the location and scope of affected entities. Do not use the entity UID in place of the location ID.
 
-Nếu location có nhiều entity con, hãy dự kiến việc gỡ root có thể loại bỏ nhiều entity. Nếu entity còn được một root khác duy trì, nó có thể tiếp tục tồn tại.
+If a location has many child entities, expect that removing the root may remove multiple entities. If an entity is still retained by another root, it may continue to exist.
 
-### 9.2. Unregister từ giao diện
+### 9.2. Unregistering from the UI
 
-Trong Catalog UI, thao tác thường bắt đầu từ menu hành động của entity và lựa chọn unregister. Giao diện có thể cho biết entity được cung cấp từ một location gốc và cảnh báo phạm vi tác động. Tên nút và luồng xác nhận có thể thay đổi theo phiên bản Backstage.
+In the Catalog UI, the action typically starts from the entity's action menu by selecting unregister. The UI may indicate that the entity is provided by a root location and warn about the scope of impact. Button names and confirmation flows vary across Backstage versions.
 
-Trước khi xác nhận, đọc thông tin location/root được hiển thị. Nếu mục tiêu chỉ là xóa một entity con, hãy xem xét sửa target trong Location và source descriptor trước khi gỡ cả location gốc.
+Before confirming, read the displayed location/root details. If the goal is only to remove one child entity, consider editing the target in the Location and source descriptor before removing the entire root location.
 
-## 10. Quy trình xóa một entity orphan
+## 10. Workflow for Deleting an Orphaned Entity
 
-Tình huống: repository đã loại bỏ một component khỏi Location, Catalog xử lý lại và entity không còn parent nào tham chiếu. Entity được đánh dấu orphan và cần được dọn.
+Scenario: a repository removed a component from a Location, the Catalog reprocessed it, and the entity no longer has any parent referencing it. The entity is marked orphaned and needs cleanup.
 
-Quy trình:
+Workflow:
 
-1. Query entity theo reference và đọc metadata.uid.
-2. Xác nhận annotation backstage.io/orphan: 'true'.
-3. Kiểm tra parent/location không còn duy trì entity.
-4. Kiểm tra entity không được một provider hoặc location khác cung cấp.
-5. Xác nhận source descriptor đã được xử lý theo quy trình Git.
-6. Kiểm tra policy catalog.orphanStrategy.
-7. Nếu policy giữ orphan (keep), explicit delete sau khi owner xác nhận.
-8. Gọi DELETE /entities/by-uid/{uid} với UID chính xác.
-9. Query lại entity theo reference; xác nhận không còn kết quả.
-10. Kiểm tra log/audit event và thông báo cho owner nếu quy trình tổ chức yêu cầu.
+1. Query the entity by reference and read `metadata.uid`.
+2. Confirm the `backstage.io/orphan: 'true'` annotation.
+3. Verify parents/locations no longer retain the entity.
+4. Verify the entity is not supplied by another provider or location.
+5. Confirm the source descriptor was handled via the Git workflow.
+6. Check the `catalog.orphanStrategy` policy.
+7. If the policy keeps orphans (`keep`), perform explicit delete after owner confirmation.
+8. Call `DELETE /entities/by-uid/{uid}` with the exact UID.
+9. Re-query the entity by reference; confirm no result remains.
+10. Check logs/audit events and notify the owner if organizational policy requires it.
 
-Ví dụ:
+Example:
 
 ~~~http
 DELETE /api/catalog/entities/by-uid/11111111-2222-3333-4444-555555555555
 ~~~
 
-UID trên chỉ là giá trị minh họa, không dùng trong môi trường thật. API trả 204 No Content ngay cả khi entity không tồn tại, nên bước query sau xóa rất quan trọng.
+The UID above is an illustrative placeholder; do not use it in real environments. The API returns `204 No Content` even when the entity does not exist, making the post-delete query critical.
 
-Nếu entity không orphan và vẫn có parent/source cập nhật, hãy xử lý nguồn trước. Gọi explicit delete lặp lại không giải quyết được nguyên nhân khiến entity được tái tạo.
+If the entity is not orphaned and still has an updating parent/source, address the source first. Repeatedly calling explicit delete does not resolve the reason the entity keeps being recreated.
 
-## 11. Xóa định nghĩa nguồn và tác động tới TechDocs, Software Templates
+## 11. Deleting Source Definitions and Impact on TechDocs and Software Templates
 
-### 11.1. Xóa file catalog-info.yaml
+### 11.1. Deleting `catalog-info.yaml`
 
-Nếu mục tiêu là loại bỏ component khỏi hệ thống metadata, cần thay đổi source of truth:
+If the goal is to remove a component from the metadata system, change the source of truth:
 
-- Xóa descriptor trong Git hoặc cập nhật descriptor để loại bỏ entity.
-- Nếu descriptor được tham chiếu bởi Location entity, cập nhật spec.targets tương ứng.
-- Nếu file được provider discovery tự động tìm thấy, kiểm tra quy tắc discovery và chu kỳ đồng bộ.
-- Đợi Catalog ingest/process lại và xác nhận entity đã được gỡ hoặc orphan theo chính sách.
+- Delete the descriptor in Git or update the descriptor to remove the entity.
+- If the descriptor is referenced by a Location entity, update `spec.targets` accordingly.
+- If the file is automatically discovered by a provider, check discovery rules and sync cycles.
+- Wait for the Catalog to re-ingest/reprocess and confirm the entity is removed or orphaned per policy.
 
-Xóa file mà không kiểm tra Location/provider có thể tạo lỗi đọc nguồn thay vì kết quả xóa như mong muốn. Đặc biệt, nếu file không đọc được do quyền Git hoặc lỗi mạng, Catalog có thể hiển thị processing error; đừng nhầm đó với thao tác unregister thành công.
+Deleting the file without checking the Location/provider can cause source read errors rather than the intended removal. In particular, if a file becomes unreadable due to Git permissions or network issues, the Catalog may show processing errors; do not mistake that for a successful unregistration.
 
-### 11.2. TechDocs không bị xóa cùng Catalog entity
+### 11.2. TechDocs Are Not Deleted Along with Catalog Entities
 
-Nếu entity có liên kết TechDocs, unregister location hoặc delete entity chỉ tác động tới Catalog. Tài liệu Markdown trong Git, artifact đã xuất bản và object lưu trong storage của TechDocs không mặc nhiên bị xóa cùng entity.
+If an entity has TechDocs linked, unregistering a location or deleting the entity affects only the Catalog. Markdown documentation in Git, published artifacts, and objects stored in TechDocs storage are not automatically deleted with the entity.
 
-Nếu muốn loại bỏ tài liệu khỏi hệ thống tài liệu, cần kiểm tra riêng:
+If you want to remove documentation from the docs system, check separately:
 
-- nguồn tài liệu trong repository;
-- pipeline TechDocs build/publish;
-- nơi lưu artifact (ví dụ object storage);
-- liên kết và cache tài liệu;
-- quy trình lưu trữ hoặc xóa tài liệu của tổ chức.
+- documentation sources in the repository;
+- TechDocs build/publish pipelines;
+- artifact storage locations (e.g., object storage);
+- documentation links and caches;
+- the organization's documentation archival or deletion workflow.
 
-Một entity biến mất khỏi Catalog có thể khiến đường dẫn điều hướng đến TechDocs không còn xuất hiện, nhưng artifact tài liệu vẫn tồn tại.
+An entity disappearing from the Catalog may cause navigation links to TechDocs to vanish, while documentation artifacts still remain.
 
-### 11.3. Software Templates không xóa sản phẩm đã tạo
+### 11.3. Software Templates Do Not Delete Created Artifacts
 
-Software Template có thể tạo repository, component descriptor, pipeline và các tài nguyên khác. Xóa Template entity khỏi Catalog không tự xóa những repository hoặc tài nguyên đã được tạo từ các lần chạy trước.
+A Software Template can create repositories, component descriptors, pipelines, and other resources. Deleting a Template entity from the Catalog does not automatically delete repositories or resources created from previous runs.
 
-Tương tự, unregister entity của một component không tự động dừng Kubernetes Deployment, xóa database hoặc thu hồi credential. Các hành động đó thuộc workflow teardown/retirement riêng, có kiểm tra owner và chính sách bảo vệ dữ liệu.
+Similarly, unregistering a component entity does not automatically stop Kubernetes Deployments, delete databases, or revoke credentials. Those actions belong to separate teardown/retirement workflows with owner checks and data protection policies.
 
-## 12. Xử lý lỗi và tình huống dễ nhầm
+## 12. Troubleshooting and Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| Xóa entity nhưng entity xuất hiện lại | Location/provider vẫn phát entity | Kiểm tra location, provider và ancestry |
-| Unregister một location nhưng entity vẫn còn | Có parent/source khác cùng duy trì entity hoặc là static location | Tra cứu location khác, provider và app-config |
-| Entity biến mất nhưng file Git vẫn còn | Location registration đã bị gỡ | Đăng ký lại location nếu cần |
-| Entity có annotation orphan | Parent không còn emit entity và không có parent khác | Kiểm tra orphanStrategy và source |
-| Entity báo processing error | File không đọc được, YAML sai hoặc tích hợp lỗi | Kiểm tra URL, quyền Git, parser và log |
-| DELETE trả 204 nhưng entity vẫn còn | Entity được source khác duy trì hoặc đã được ingest lại | Query lại, kiểm tra ancestry và provider |
-| Không xóa được static location qua API | Location đến từ catalog.locations | Sửa app-config và triển khai lại |
-| Gỡ root location làm nhiều component biến mất | Các entity con chỉ được root đó cung cấp | Đăng ký lại location hoặc sửa root theo kế hoạch |
-| TechDocs vẫn truy cập được sau khi entity biến mất | Artifact tài liệu có vòng đời riêng | Kiểm tra pipeline và storage TechDocs |
-| Component biến mất nhưng workload vẫn chạy | Catalog chỉ quản lý metadata | Thực hiện quy trình retirement ở Kubernetes/cloud |
+| Entity deleted, but entity reappears | Location/provider still emits the entity | Check locations, providers, and ancestry |
+| Location unregistered, but entity remains | Another parent/source co-maintains the entity, or it is a static location | Look up other locations, providers, and app-config |
+| Entity disappeared, but Git file remains | Location registration was removed | Re-register the location if needed |
+| Entity has orphan annotation | Parent stopped emitting entity and no other parent exists | Check orphanStrategy and source |
+| Entity reports processing error | Unreadable file, invalid YAML, or integration failure | Check URL, Git permissions, parser, and logs |
+| DELETE returns 204, but entity remains | Entity maintained by another source or already re-ingested | Re-query, inspect ancestry and providers |
+| Cannot delete static location via API | Location comes from catalog.locations | Edit app-config and redeploy |
+| Removing root location causes multiple components to vanish | Child entities were supplied solely by that root | Re-register location or edit root per plan |
+| TechDocs still accessible after entity disappears | Documentation artifacts have an independent lifecycle | Check TechDocs pipeline and storage |
+| Component disappears, but workload still runs | Catalog only manages metadata | Perform retirement workflow in Kubernetes/cloud |
 
-### 12.1. Checklist chẩn đoán entity xuất hiện trở lại
+### 12.1. Checklist for Diagnosing a Reappearing Entity
 
-Khi entity đã bị xóa nhưng sau đó xuất hiện lại:
+When an entity was deleted but later reappears:
 
-1. Tìm location theo entity reference.
-2. Kiểm tra catalog.locations trong cấu hình triển khai.
-3. Kiểm tra entity provider nào đang quản lý entity.
-4. Kiểm tra parent entity có còn emit entity đó không.
-5. Kiểm tra processor/discovery có phát hiện lại entity không.
-6. Đối chiếu thời điểm delete với processing/refresh.
-7. Chọn đúng hành động ở nguồn duy trì, không lặp lại explicit delete.
+1. Look up locations by entity reference.
+2. Check `catalog.locations` in deployment configuration.
+3. Check which entity provider manages the entity.
+4. Check whether a parent entity still emits that entity.
+5. Check whether processors/discovery rediscover the entity.
+6. Compare the deletion timestamp against processing/refresh runs.
+7. Take the right action at the maintaining source instead of repeating explicit deletes.
 
-## 13. Bài thực hành: gỡ một Location nhưng giữ nguyên source repository
+## 13. Hands-on Exercise: Unregistering a Location While Keeping the Source Repository
 
-### Mục tiêu
+### Objective
 
-Tạo một Location gốc trỏ đến hai component trong repository thử nghiệm, sau đó unregister location và quan sát thay đổi ở Catalog. Bài thực hành không xóa repository hoặc workload.
+Create a root Location pointing to two components in a test repository, then unregister the location and observe changes in the Catalog. The exercise does not delete repositories or workloads.
 
-### Bước 1 — Tạo dữ liệu mẫu
+### Step 1 — Create Sample Data
 
-Tạo catalog-info.yaml gốc:
+Create the root `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -506,7 +506,7 @@ spec:
     - ./identity/catalog-info.yaml
 ~~~
 
-Tạo file component payments/catalog-info.yaml:
+Create component file `payments/catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -519,7 +519,7 @@ spec:
   owner: group:default/platform
 ~~~
 
-Tạo file component identity/catalog-info.yaml:
+Create component file `identity/catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -532,73 +532,73 @@ spec:
   owner: group:default/platform
 ~~~
 
-Các đường dẫn tương đối cần phù hợp với loại location và cách Backstage đọc file của repository. Dùng URL tới repository thật trong lab nếu môi trường không hỗ trợ local file location.
+Relative paths must match the location type and how Backstage reads files from the repository. Use a URL to a real repository in the lab if the environment does not support local file locations.
 
-### Bước 2 — Đăng ký location
+### Step 2 — Register the Location
 
-- Mở Catalog Import hoặc dùng endpoint POST /locations theo quyền của lab.
-- Chọn location URL trỏ tới file Location gốc.
-- Có thể dùng ?dryRun=true để phân tích và kiểm tra entity mà location sẽ cung cấp trước khi ghi đăng ký.
-- Xác nhận training-payments và training-identity xuất hiện trong Catalog.
+- Open Catalog Import or use the `POST /locations` endpoint per lab permissions.
+- Choose the location URL pointing to the root Location file.
+- Optionally use `?dryRun=true` to analyze and inspect which entities the location will supply before persisting the registration.
+- Confirm `training-payments` and `training-identity` appear in the Catalog.
 
-### Bước 3 — Ghi nhận quan hệ nguồn
+### Step 3 — Record Source Relationships
 
-- Query GET /locations và lưu lại location ID, target, type.
-- Dùng GET /locations/by-entity/component/default/training-payments để xác định location liên quan.
-- Mở trang entity và kiểm tra ancestry/orphan status nếu giao diện cung cấp.
-- Ghi lại các entity con của Location gốc.
+- Query `GET /locations` and save the location ID, target, and type.
+- Use `GET /locations/by-entity/component/default/training-payments` to identify the associated location.
+- Open the entity page and inspect ancestry/orphan status if exposed by the UI.
+- Record the child entities of the root Location.
 
-### Bước 4 — Unregister location
+### Step 4 — Unregister the Location
 
-- Xác nhận location ID và các entity sẽ bị ảnh hưởng.
-- Gỡ location qua giao diện hoặc DELETE /locations/{id} trong môi trường lab.
-- Query lại Catalog.
-- Kiểm tra các entity chỉ do location này cung cấp đã biến mất.
-- Kiểm tra file YAML trong Git vẫn còn nguyên.
+- Confirm the location ID and affected entities.
+- Remove the location via the UI or `DELETE /locations/{id}` in the lab environment.
+- Re-query the Catalog.
+- Verify entities provided solely by this location have disappeared.
+- Verify YAML files in Git remain intact.
 
-### Bước 5 — Đăng ký lại và thử orphan
+### Step 5 — Re-register and Test Orphaning
 
-- Đăng ký lại location để các component xuất hiện.
-- Sửa file Location, bỏ target training-identity.
-- Chờ Catalog xử lý lại.
-- Quan sát entity training-identity có trở thành orphan hoặc được cleanup theo policy.
-- Nếu lab đặt orphanStrategy: keep, dùng explicit delete theo UID sau khi xác nhận entity đã orphan.
-- Đăng ký lại target để kiểm tra entity có thể được reclaim hay không.
+- Re-register the location so the components appear.
+- Edit the Location file and remove the `training-identity` target.
+- Wait for the Catalog to reprocess.
+- Observe whether the `training-identity` entity becomes orphaned or is cleaned up per policy.
+- If the lab sets `orphanStrategy: keep`, use explicit delete by UID after confirming the entity is orphaned.
+- Re-add the target to test whether the entity can be reclaimed.
 
-### Kết quả mong đợi
+### Expected Results
 
-| Quan sát | Kết quả |
+| Observation | Result |
 | --- | --- |
-| Sau khi đăng ký location | Location và hai Component xuất hiện trong Catalog |
-| Sau khi unregister root | Các entity chỉ được root đó duy trì bị loại khỏi Catalog |
-| Repository sau unregister | Các file descriptor vẫn tồn tại |
-| Sau khi bỏ một target | Entity con có thể chuyển thành orphan |
-| Sau explicit delete entity orphan | Entity record bị loại khỏi Catalog |
-| Sau khi source phát entity trở lại | Entity có thể được ingest và xuất hiện lại |
+| After registering location | Location and both Components appear in the Catalog |
+| After unregistering root | Entities maintained solely by that root are removed from the Catalog |
+| Repository after unregister | Descriptor files still exist |
+| After removing one target | Child entity may become orphaned |
+| After explicit delete of orphaned entity | Entity record is removed from the Catalog |
+| After source emits entity again | Entity can be re-ingested and reappear |
 
-## 14. Checklist trước khi unregister hoặc delete trong môi trường thật
+## 14. Pre-Unregister and Pre-Delete Checklist in Production Environments
 
-- [ ] Xác định mục tiêu là ngừng theo dõi location, xóa entity Catalog hay xóa source/resource.
-- [ ] Xác định loại nguồn: user-registered location, static config, entity provider hay processor.
-- [ ] Ghi nhận location ID, target và entity reference.
-- [ ] Lấy metadata.uid chính xác nếu explicit delete.
-- [ ] Kiểm tra ancestry và tất cả parent/source đang duy trì entity.
-- [ ] Đánh giá phạm vi các entity con có thể bị xóa khi gỡ root.
-- [ ] Kiểm tra entity có được nhiều location/provider cùng tham chiếu hay không.
-- [ ] Xác định owner và thông báo cho đội chịu trách nhiệm.
-- [ ] Kiểm tra orphanStrategy và orphanProviderStrategy.
-- [ ] Phân biệt orphan với lỗi truy cập hoặc parse nguồn.
-- [ ] Không dùng explicit delete cho entity vẫn đang được nguồn cập nhật.
-- [ ] Query lại Catalog sau thao tác để xác minh kết quả.
-- [ ] Kiểm tra riêng TechDocs, repository, Software Template output và tài nguyên runtime nếu mục tiêu retirement bao gồm chúng.
-- [ ] Ghi lại thao tác theo audit/change-management policy của tổ chức.
+- [ ] Determine whether the goal is to stop tracking a location, delete a Catalog entity, or delete source/resources.
+- [ ] Identify the source type: user-registered location, static config, entity provider, or processor.
+- [ ] Record the location ID, target, and entity reference.
+- [ ] Retrieve the exact `metadata.uid` if using explicit delete.
+- [ ] Inspect ancestry and all parents/sources retaining the entity.
+- [ ] Assess the scope of child entities that may be deleted when removing a root.
+- [ ] Check whether the entity is co-referenced by multiple locations/providers.
+- [ ] Identify owners and notify responsible teams.
+- [ ] Check `orphanStrategy` and `orphanProviderStrategy`.
+- [ ] Distinguish orphans from source access or parse errors.
+- [ ] Do not use explicit delete for entities still updated by an active source.
+- [ ] Re-query the Catalog after the operation to verify results.
+- [ ] Inspect TechDocs, repositories, Software Template outputs, and runtime resources separately if retirement includes them.
+- [ ] Log the operation per organizational audit/change-management policies.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, orphaning, implicit deletion và explicit deletion.
-- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): endpoint truy vấn entity, refresh, Locations API và xóa entity theo UID.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): static locations, readonly mode, orphanStrategy và orphanProviderStrategy.
-- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): nguồn metadata và cách đăng ký component.
-- [Backstage — Unregistering and deleting a component](https://backstage.io/docs/next/getting-started/unregister-delete-component/): quy trình UI minh họa unregister và delete.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, orphaning, implicit deletion, and explicit deletion.
+- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): entity query endpoints, refresh, Locations API, and delete entity by UID.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): static locations, readonly mode, `orphanStrategy`, and `orphanProviderStrategy`.
+- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): metadata sources and registering components.
+- [Backstage — Unregistering and deleting a component](https://backstage.io/docs/next/getting-started/unregister-delete-component/): illustrative UI workflow for unregistering and deleting.
 
-> **Lưu ý phiên bản:** Giao diện Catalog, permission và hành vi cụ thể của entity provider/processor có thể thay đổi theo phiên bản Backstage. Các endpoint và cấu hình trong bài dựa trên tài liệu Software Catalog hiện hành; hãy kiểm tra tài liệu của phiên bản mà repository đang khóa trước khi áp dụng vào production.
+> **Version note:** Catalog UI, permissions, and exact entity provider/processor behavior can change across Backstage versions. The endpoints and configurations in this lesson are based on current Software Catalog documentation; check the documentation for the version pinned in your repository before applying in production.

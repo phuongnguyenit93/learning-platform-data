@@ -1,30 +1,30 @@
-# Thực nghiệm dịch vụ quá tải với và không có leasing
+# Experimenting with an overloaded service with and without leasing
 
-Khi nhiều client gửi request cùng lúc, một dịch vụ RSocket có thể nhận nhiều công việc hơn khả năng xử lý. Hàng đợi tăng, thời gian phản hồi kéo dài, số request lỗi tăng và tài nguyên như thread, connection pool hoặc bộ nhớ có thể bị sử dụng quá mức. RSocket cung cấp **Leasing** để responder cấp hạn ngạch request cho requester trong một khoảng thời gian. Nhờ vậy, requester có thể điều tiết số interaction mới được bắt đầu trên kết nối.
+When multiple clients send requests simultaneously, an RSocket service can receive more work than it can process. Queues grow, response times lengthen, error counts climb, and resources such as threads, connection pools, or memory can become overcommitted. RSocket provides **Leasing** so a responder can grant a request quota to a requester for a time period. As a result, the requester can throttle how many new interactions are started on the connection.
 
-Bài học này xây dựng một thử nghiệm có cùng tải đầu vào trong hai chế độ: không bật leasing và bật leasing. Ta quan sát số request được server tiếp nhận, số request bị từ chối, số request đang xử lý, thời gian chờ và thông lượng. Mục tiêu là hiểu leasing bảo vệ dịch vụ ở bước tiếp nhận request như thế nào, đồng thời nhận ra các giới hạn của nó khi hệ thống có nhiều kết nối hoặc request kéo dài.
+This lesson constructs an experiment with the same input load in two modes: leasing disabled and leasing enabled. We observe requests admitted by the server, rejected requests, in-flight requests, wait time, and throughput. The goal is to understand how leasing protects a service at the request-admission step, while recognizing its limitations when the system has many connections or long-running requests.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hiện tượng quá tải và vì sao backpressure theo stream chưa đủ để giới hạn số request mới.
-- Mô tả LEASE frame, TTL, số request được cấp và cờ leasing trong SETUP.
-- Cấu hình RSocket Java và Spring RSocketRequester để sử dụng leasing.
-- Thiết kế thử nghiệm tải có và không có leasing với cùng một workload.
-- Đọc các chỉ số throughput, latency, in-flight, pending và rejected.
-- Kết hợp leasing với giới hạn concurrency, hàng đợi hữu hạn và bảo vệ ở tầng ứng dụng.
+- Explain overload phenomena and why stream-level backpressure alone is insufficient to limit new requests.
+- Describe the LEASE frame, TTL, granted request count, and the leasing flag in SETUP.
+- Configure RSocket Java and Spring RSocketRequester to use leasing.
+- Design load experiments with and without leasing using the same workload.
+- Read throughput, latency, in-flight, pending, and rejected metrics.
+- Combine leasing with concurrency limits, bounded queues, and application-layer protections.
 
-## 1. Dịch vụ quá tải xảy ra như thế nào?
+## 1. How does service overload happen?
 
-Giả sử một dịch vụ có thể xử lý trung bình 120 request mỗi giây. Nếu client gửi 200 request mỗi giây trong một thời gian dài, số request đến nhiều hơn số request hoàn tất. Phần chênh lệch sẽ tích tụ thành hàng đợi hoặc bị từ chối.
+Suppose a service can process an average of 120 requests per second. If clients send 200 requests per second over an extended period, more requests arrive than complete. The surplus accumulates in queues or gets rejected.
 
-Ký hiệu:
+Notation:
 
-- λ: tốc độ request đến, tính bằng request/giây.
-- μ: năng lực xử lý trung bình, tính bằng request/giây.
-- L: số request trung bình đang chờ hoặc đang xử lý.
-- W: thời gian trung bình một request ở trong hệ thống.
+- λ: incoming request rate, measured in requests/second.
+- μ: average processing capacity, measured in requests/second.
+- L: average number of requests waiting or processing.
+- W: average time a request spends in the system.
 
-Khi λ tiến gần hoặc vượt μ, độ trễ và hàng đợi có thể tăng nhanh. Nếu hệ thống không giới hạn hàng đợi, tải tăng có thể kéo theo bộ nhớ tăng và làm các request vốn có khả năng thành công cũng bị chậm.
+As λ approaches or exceeds μ, latency and queues can spike rapidly. If the system does not bound queues, rising load can drive up memory usage and slow down even requests that would otherwise succeed.
 
 ~~~mermaid
 flowchart LR
@@ -37,122 +37,122 @@ flowchart LR
     G --> H[Timeout / rejection / resource pressure]
 ~~~
 
-RSocket hỗ trợ multiplexing nhiều interaction trên một kết nối. Điều đó giúp giảm chi phí mở kết nối, nhưng cũng có nghĩa một kết nối có thể khởi tạo nhiều request đồng thời. Multiplexing tự nó không đặt giới hạn nghiệp vụ cho số request mới.
+RSocket supports multiplexing many interactions over one connection. That reduces connection-establishment overhead, yet also means a single connection can initiate many concurrent requests. Multiplexing itself imposes no business limit on the number of new requests.
 
-### Ví dụ tải vượt năng lực
+### Example of load exceeding capacity
 
-Giả sử một handler mất khoảng 100 ms để xử lý mỗi request và có 12 vị trí xử lý đồng thời. Năng lực lý thuyết xấp xỉ:
+Suppose a handler takes about 100 ms to process each request and has 12 concurrent processing slots. Theoretical capacity is approximately:
 
 \[
-\mu \approx \frac{12}{0.1} = 120 \text{ request/giây}
+\mu \approx \frac{12}{0.1} = 120 \text{ requests/second}
 \]
 
-Nếu client gửi 200 request/giây, trung bình có khoảng 20 request đang cần xử lý cùng lúc. Với giới hạn 12 vị trí, phần request vượt giới hạn phải chờ hoặc bị từ chối.
+If the client sends 200 requests/second, roughly 20 requests on average need processing simultaneously. With a 12-slot limit, requests beyond the limit must wait or be rejected.
 
-Con số này chỉ là mô hình để thiết kế thí nghiệm. Năng lực thực tế còn phụ thuộc CPU, database, network, thời gian xử lý không đồng đều và chi phí serialize/deserialize.
+These numbers are only a model for designing the experiment. Real capacity also depends on CPU, database, network, uneven processing durations, and serialization/deserialization overhead.
 
-## 2. Không có leasing: request được gửi ngay sau SETUP
+## 2. Without leasing: requests are sent right after SETUP
 
-Leasing là tính năng tùy chọn của RSocket. Nếu không bật leasing, sau khi kết nối được thiết lập, requester có thể bắt đầu các interaction mà không cần đợi LEASE frame.
+Leasing is an optional RSocket feature. If leasing is disabled, after the connection is established, the requester can start interactions without waiting for a LEASE frame.
 
-Các loại request khởi tạo interaction gồm:
+Interaction-initiating request types include:
 
 - REQUEST_RESPONSE
 - REQUEST_FNF (fire-and-forget)
 - REQUEST_STREAM
 - REQUEST_CHANNEL
 
-Không có leasing, client vẫn chịu các giới hạn khác như backpressure trong stream, giới hạn kết nối, timeout và chính sách của ứng dụng. Tuy nhiên, giao thức không cấp hạn ngạch theo thời gian cho số interaction mới được khởi tạo.
+Without leasing, the client is still subject to other limits such as stream backpressure, connection limits, timeouts, and application policies. However, the protocol imposes no time-window quota on how many new interactions are initiated.
 
-Ví dụ client tạo RSocketRequester mặc định:
+Example client creating a default RSocketRequester:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-Trong cấu hình mặc định này, builder không yêu cầu sử dụng leasing. Khi có request, requester có thể gửi interaction sau khi kết nối được thiết lập.
+In this default configuration, the builder does not request leasing. When requests arrive, the requester can send interactions as soon as the connection is established.
 
-### Vì sao backpressure chưa giải quyết hết quá tải?
+### Why doesn't backpressure completely solve overload?
 
-Backpressure của Reactive Streams điều tiết số phần tử trong một publisher. Với request-stream, requester dùng demand để thông báo số response payload mà nó sẵn sàng nhận. RSocket chuyển demand thành REQUEST_N.
+Reactive Streams backpressure regulates the number of items in a single publisher. For request-stream, the requester uses demand to signal how many response payloads it is ready to receive. RSocket translates demand into REQUEST_N.
 
-Cơ chế này kiểm soát **số response item trong một stream**. Nó không phải hạn ngạch cho tổng số interaction mới mà client có thể mở.
+This mechanism controls **the number of response items in a stream**. It is not a quota for the total number of new interactions a client can open.
 
-Ví dụ:
+For example:
 
-- Một REQUEST_STREAM mở một interaction và có thể tạo ra hàng nghìn response item.
-- Nhiều REQUEST_RESPONSE độc lập có thể được mở đồng thời trên cùng kết nối.
-- Một REQUEST_FNF không có response nhưng vẫn tiêu thụ công việc ở server.
-- Nhiều client có thể cùng mở các stream dài hạn.
+- One REQUEST_STREAM opens one interaction and can produce thousands of response items.
+- Many independent REQUEST_RESPONSE calls can be opened concurrently on the same connection.
+- A REQUEST_FNF has no response yet still consumes server work.
+- Many clients can open long-lived streams simultaneously.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-| Cơ chế | Điều tiết điều gì? | Phạm vi |
+| Mechanism | What does it throttle? | Scope |
 |---|---|---|
-| REQUEST_N / backpressure | Số response item requester sẵn sàng nhận | Một stream |
-| Leasing | Số interaction mới requester được phép khởi tạo trong thời hạn | Một kết nối |
-| Giới hạn concurrency ở ứng dụng | Số công việc đang thực thi đồng thời | Handler hoặc dịch vụ |
-| Rate limit theo người dùng/tenant | Tốc độ request của một chủ thể nghiệp vụ | Người dùng hoặc tenant |
-| Giới hạn hàng đợi | Số công việc chờ được xử lý | Thành phần tiếp nhận |
+| REQUEST_N / backpressure | Number of response items the requester is ready to receive | One stream |
+| Leasing | Number of new interactions the requester is allowed to initiate within a validity window | One connection |
+| Application concurrency limit | Number of jobs executing simultaneously | Handler or service |
+| Per-user/tenant rate limit | Request rate of a business subject | User or tenant |
+| Queue limit | Number of jobs waiting to be processed | Admission component |
 
-Không có leasing, dịch vụ cần dựa vào giới hạn concurrency, hàng đợi hữu hạn, rate limit, bulkhead và chính sách từ chối để bảo vệ tài nguyên.
+Without leasing, the service must rely on concurrency limits, bounded queues, rate limits, bulkheads, and rejection policies to protect resources.
 
-## 3. Leasing hoạt động như thế nào?
+## 3. How does leasing work?
 
-**Leasing** là cơ chế cấp quyền khởi tạo request trong một khoảng thời gian. Responder gửi LEASE frame cho requester, trong đó có:
+**Leasing** is a mechanism for granting permission to initiate requests over a period of time. The responder sends a LEASE frame to the requester containing:
 
-- **Time-To-Live (TTL):** thời gian lease còn hiệu lực, tính bằng mili giây.
-- **Number of Requests:** số interaction mới tối đa requester được phép gửi trong thời hạn đó.
-- **Metadata tùy chọn:** ngữ cảnh bổ sung nếu ứng dụng cần.
+- **Time-To-Live (TTL):** duration the lease remains valid, in milliseconds.
+- **Number of Requests:** maximum number of new interactions the requester is allowed to send within that duration.
+- **Optional metadata:** extra context if the application needs it.
 
-LEASE frame dùng stream ID bằng 0 vì nó áp dụng ở cấp kết nối. Requester phải tôn trọng hạn ngạch: không được gửi nhiều request hơn số lượng được cấp trong TTL.
+The LEASE frame uses stream ID 0 because it applies at the connection level. The requester must respect the quota: never send more requests than granted within the TTL.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
-    C->>S: SETUP (có cờ L: hỗ trợ leasing)
-    S-->>C: LEASE (TTL = 1 giây, 50 requests)
-    loop Trong thời hạn lease
+    C->>S: SETUP (L flag set: leasing supported)
+    S-->>C: LEASE (TTL = 1 second, 50 requests)
+    loop Within lease validity
         C->>S: REQUEST_RESPONSE / REQUEST_STREAM / REQUEST_FNF
-        S-->>C: PAYLOAD hoặc xử lý request
+        S-->>C: PAYLOAD or process request
     end
-    Note over C: Hết số request hoặc lease hết hạn
-    C->>S: Chờ lease mới trước request tiếp theo
-    S-->>C: LEASE mới
+    Note over C: Requests exhausted or lease expired
+    C->>S: Wait for new lease before next request
+    S-->>C: New LEASE
 ~~~
 
-Cờ L trong SETUP cho biết requester sẵn sàng tuân thủ leasing. Nếu kết nối sử dụng leasing, hai phía phải đợi lease từ peer tương ứng trước khi khởi tạo request theo chiều đó. Trong kịch bản client gọi server, server cấp lease cho client.
+The L flag in SETUP indicates the requester is ready to comply with leasing. If a connection uses leasing, each side must wait for a lease from the corresponding peer before initiating requests in that direction. In a client-calling-server scenario, the server grants leases to the client.
 
-Một LEASE frame mới nhất thay thế giá trị lease trước đó. Không cộng dồn số request còn dư từ lease cũ vào lease mới. Nếu responder nhận một request vượt quá lease mà nó cấp, giao thức quy định responder từ chối interaction bằng ERROR[REJECTED].
+The latest LEASE frame replaces the previous lease value. Do not carry over remaining requests from an old lease into a new lease. If the responder receives a request exceeding the lease it issued, the protocol specifies that the responder rejects the interaction with ERROR[REJECTED].
 
-### Leasing áp dụng cho request nào?
+### Which requests does leasing apply to?
 
-Hạn ngạch đếm số interaction được khởi tạo, không đếm số payload response trong stream:
+The quota counts initiated interactions, not response payloads inside a stream:
 
-| Request type | Cách tính quota |
+| Request type | Quota accounting |
 |---|---|
-| REQUEST_RESPONSE | Mỗi interaction khởi tạo tính một request |
-| REQUEST_FNF | Mỗi interaction khởi tạo tính một request |
-| REQUEST_STREAM | Một request cho toàn bộ stream, không tính từng response item |
-| REQUEST_CHANNEL | Một request khi mở channel; các payload tiếp theo thuộc interaction đó |
+| REQUEST_RESPONSE | Each initiated interaction counts as one request |
+| REQUEST_FNF | Each initiated interaction counts as one request |
+| REQUEST_STREAM | One request for the entire stream, not counting individual response items |
+| REQUEST_CHANNEL | One request when opening the channel; subsequent payloads belong to that interaction |
 
-Điều này rất quan trọng khi dịch vụ có nhiều stream dài hạn. Một request-stream có thể giữ tài nguyên trong nhiều phút nhưng chỉ tiêu thụ một đơn vị quota khi được khởi tạo. Vì vậy leasing không thay thế giới hạn số stream đang hoạt động hoặc giới hạn thời gian sống của stream.
+This is critical when a service has many long-lived streams. A request-stream can hold resources for minutes while consuming only one quota unit upon initiation. Thus, leasing does not replace limits on active stream count or stream lifetime.
 
-### Ai tạo ra lease?
+### Who creates leases?
 
-Protocol không tự tính năng lực xử lý của server. Ứng dụng responder phải quyết định TTL và số request được cấp, rồi cung cấp các lease cho RSocket implementation gửi đi.
+The protocol does not automatically compute server processing capacity. The responder application must decide TTL and granted request count, then supply leases to the RSocket implementation to send.
 
-Điều đó có nghĩa leasing là cơ chế thực thi hạn ngạch ở tầng giao thức; logic tính hạn ngạch vẫn phải dựa trên tình trạng dịch vụ, số kết nối, tenant và năng lực tài nguyên.
+This means leasing is a protocol-layer quota enforcement mechanism; quota calculation logic still must rely on service health, connection count, tenants, and resource capacity.
 
-## 4. Bật leasing bằng RSocket Java
+## 4. Enabling leasing with RSocket Java
 
-Trong RSocket Java, leasing không được bật mặc định. Cả server và requester phải cấu hình sử dụng tính năng này.
+In RSocket Java, leasing is not enabled by default. Both server and requester must configure this feature.
 
-### Cấu hình responder cấp lease
+### Configuring the responder to grant leases
 
-RSocketServer nhận một LeaseSender thông qua LeaseSpec.sender. Ví dụ cấp năm request trong mỗi chu kỳ 100 ms, với TTL 150 ms:
+RSocketServer accepts a LeaseSender via LeaseSpec.sender. Example granting five requests per 100 ms cycle, with a 150 ms TTL:
 
 ~~~java
 RSocketServer server = RSocketServer.create(acceptor)
@@ -172,20 +172,20 @@ RSocketServer server = RSocketServer.create(acceptor)
     .block();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Flux.interval tạo một lease ngay khi subscription bắt đầu, sau đó phát lease mới mỗi 100 ms.
-- Mỗi lease cho phép tối đa năm interaction.
-- TTL 150 ms giúp lease vẫn còn hiệu lực trong một khoảng ngắn nếu lần phát tiếp theo bị trễ.
-- Khi LEASE frame mới đến, giá trị lease trước đó bị thay thế.
+- Flux.interval emits one lease immediately upon subscription, then emits a new lease every 100 ms.
+- Each lease allows at most five interactions.
+- A 150 ms TTL keeps the lease valid briefly if the next emission is slightly delayed.
+- When a new LEASE frame arrives, the previous lease value is replaced.
 
-acceptor là SocketAcceptor đã được cấu hình để xử lý request. Trong ứng dụng Spring, có thể tạo responder từ RSocketMessageHandler rồi cung cấp cho RSocketServer. Với server do Spring Boot quản lý, cần cấu hình leasing ở tầng tạo RSocket server/connection tương ứng; chỉ cấu hình client là chưa đủ để server phát lease.
+acceptor is a SocketAcceptor configured to handle requests. In a Spring application, you can create a responder from RSocketMessageHandler and pass it to RSocketServer. For a Spring Boot-managed server, leasing must be configured at the corresponding RSocket server/connection creation layer; configuring only the client is not enough for the server to emit leases.
 
-Ví dụ trên minh họa chính sách cố định. Hệ thống thực tế nên tạo quota dựa trên năng lực hiện tại và phân bổ ngân sách cho từng kết nối.
+The example above illustrates a fixed policy. Real systems should compute quotas based on current capacity and allocate budgets per connection.
 
-### Cấu hình requester tuân thủ lease
+### Configuring the requester to honor leases
 
-Requester phải bật lease để gửi cờ L trong SETUP và theo dõi quota được cấp:
+The requester must enable leasing to send the L flag in SETUP and track granted quotas:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -197,26 +197,26 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-maxPendingRequests(512) giới hạn số request đang chờ lease ở phía requester. Nó không phải số request được server cấp trong mỗi lease.
+maxPendingRequests(512) bounds how many requests can wait for a lease on the requester side. It is not the number of requests granted by the server in each lease.
 
-Trong RSocket Java 1.1.x, giá trị mặc định của hàng đợi chờ lease là 256. Đặt giá trị bằng 0 khiến request được kết thúc ngay nếu chưa có lease khả dụng. Hãy chọn giới hạn theo khả năng chờ và bộ nhớ của client.
+In RSocket Java 1.1.x, the default size of the lease-wait queue is 256. Setting it to 0 causes requests to terminate immediately if no lease is available. Choose a limit based on client waiting tolerance and memory.
 
-### Cần bật đồng bộ hai phía
+### Both sides must enable leasing consistently
 
-| Server | Client | Kết quả |
+| Server | Client | Outcome |
 |---|---|---|
-| Không bật lease | Không bật lease | Request được gửi sau SETUP, không có quota theo LEASE |
-| Bật lease và phát LEASE | Bật lease | Client tuân thủ TTL và số request được cấp |
-| Bật lease | Client không yêu cầu lease | Client không thực hiện quy trình leasing như hợp đồng đã cấu hình |
-| Không hỗ trợ lease | Client yêu cầu lease | Server có thể từ chối SETUP vì không hỗ trợ cấu hình được yêu cầu |
+| Leasing disabled | Leasing disabled | Requests are sent after SETUP, with no LEASE quota |
+| Leasing enabled and emitting LEASE | Leasing enabled | Client obeys TTL and granted request count |
+| Leasing enabled | Client does not request leasing | Client does not follow the leasing workflow as configured by contract |
+| Leasing unsupported | Client requests leasing | Server may reject SETUP because it does not support the requested configuration |
 
-Không nên bật leasing chỉ ở một phía rồi giả định request đã được điều tiết.
+Do not enable leasing on only one side and assume requests are already throttled.
 
-## 5. Tích hợp với Spring RSocketRequester
+## 5. Integrating with Spring RSocketRequester
 
-Spring RSocketRequester cung cấp API fluent cho request-response, request-stream và các interaction khác. Builder có callback rsocketConnector để cấu hình RSocketConnector bên dưới.
+Spring RSocketRequester offers a fluent API for request-response, request-stream, and other interactions. The builder provides an rsocketConnector callback to configure the underlying RSocketConnector.
 
-Ví dụ requester bật leasing:
+Example requester with leasing enabled:
 
 ~~~java
 RSocketRequester leasedRequester =
@@ -229,7 +229,7 @@ RSocketRequester leasedRequester =
         .tcp("localhost", 7000);
 ~~~
 
-Requester không bật leasing:
+Requester without leasing:
 
 ~~~java
 RSocketRequester unleasedRequester =
@@ -237,7 +237,7 @@ RSocketRequester unleasedRequester =
         .tcp("localhost", 7000);
 ~~~
 
-Handler Spring có thể giữ nguyên:
+The Spring handler can remain unchanged:
 
 ~~~java
 @Controller
@@ -256,13 +256,13 @@ public class WorkController {
 }
 ~~~
 
-Leasing là tính năng ở cấp kết nối. Nó không yêu cầu thay đổi route hay kiểu trả về của handler. Cùng một handler có thể được kiểm tra trong hai chế độ bằng cách thay đổi cấu hình requester và server.
+Leasing is a connection-level feature. It requires no changes to routes or handler return types. The same handler can be tested in both modes by changing requester and server configuration.
 
-## 6. Xây dựng dịch vụ mô phỏng quá tải
+## 6. Building a service to simulate overload
 
-Để thử nghiệm có thể lặp lại, hãy tạo một handler có thời gian xử lý tương đối ổn định và giới hạn số công việc đang chạy.
+For a repeatable experiment, create a handler with relatively steady processing duration and a cap on concurrent jobs.
 
-Ví dụ dịch vụ có 12 vị trí xử lý đồng thời. Mỗi request mất khoảng 100 ms. Nếu không còn vị trí trống, handler từ chối request để mô phỏng overload:
+For instance, a service with 12 concurrent processing slots where each request takes about 100 ms. If no slot is free, the handler rejects the request to simulate overload:
 
 ~~~java
 @Service
@@ -298,21 +298,21 @@ public class WorkService {
 }
 ~~~
 
-Semaphore.tryAcquire không chờ để lấy slot. Nếu dịch vụ đã đủ 12 công việc đang chạy, request mới nhận lỗi ngay. Trong hệ thống thực tế, có thể thay mô phỏng bằng database, downstream API hoặc tác vụ CPU có thời gian xử lý xác định.
+Semaphore.tryAcquire does not wait for a slot. If the service already has 12 running jobs, new requests receive an error immediately. In a real system, the simulation can be replaced by a database, downstream API, or CPU task with deterministic processing time.
 
-doFinally giảm bộ đếm và trả slot khi publisher hoàn tất, gặp lỗi hoặc bị hủy. Nhờ đó, slot không bị giữ mãi khi client hủy request.
+doFinally decrements the counter and returns the slot when the publisher completes, errors, or is canceled. As a result, slots are not leaked when clients cancel requests.
 
-Các trường đo lường cần thu thập:
+Measurements to collect:
 
-- inFlight: số request đang thực thi.
-- rejected: số request bị từ chối do hết slot.
-- completed: số request hoàn tất thành công.
-- latency: thời gian xử lý và thời gian chờ từ client.
-- pending: số request đang chờ lease ở requester.
+- inFlight: number of executing requests.
+- rejected: number of requests rejected because slots ran out.
+- completed: number of successfully completed requests.
+- latency: processing time and client wait time.
+- pending: number of requests waiting for a lease on the requester.
 
-## 7. Tạo workload giống nhau cho hai lần chạy
+## 7. Generating an identical workload for both runs
 
-Dùng cùng một luồng tải để so sánh công bằng. Ví dụ tạo 500 request, phát một request mới mỗi 5 ms, tương đương tốc độ đưa vào khoảng 200 request/giây trong 2,5 giây.
+Use the same load stream for a fair comparison. For example, generate 500 requests, emitting a new request every 5 ms, equivalent to an injection rate of roughly 200 requests/second over 2.5 seconds.
 
 ~~~java
 Flux<LoadOutcome> runLoad(RSocketRequester requester) {
@@ -332,9 +332,9 @@ Flux<LoadOutcome> runLoad(RSocketRequester requester) {
 }
 ~~~
 
-Concurrency 500 cho phép workload tạo đủ request để quan sát sự khác biệt. Trong chế độ leasing, các request chưa có quota có thể phải chờ ở requester. Trong chế độ không leasing, request được gửi ngay và handler có thể từ chối khi hết slot.
+Concurrency of 500 lets the workload generate enough requests to observe differences. In leasing mode, requests without quota yet may wait at the requester. In non-leasing mode, requests are sent immediately and the handler may reject them when slots run out.
 
-Chạy cùng workload với hai requester:
+Run the same workload with both requesters:
 
 ~~~java
 Flux<LoadOutcome> baseline =
@@ -344,122 +344,122 @@ Flux<LoadOutcome> withLease =
     runLoad(leasedRequester);
 ~~~
 
-Hãy chạy từng lượt riêng biệt để tránh hai workload cạnh tranh tài nguyên cùng lúc. Giữ nguyên payload, số request, khoảng phát, server, thời gian xử lý và giới hạn concurrency ở server.
+Run each pass separately so the two workloads do not compete for resources simultaneously. Keep payload, request count, emission interval, server, processing duration, and server concurrency limit identical.
 
-## 8. Thử nghiệm không có leasing
+## 8. Experiment without leasing
 
-Ở lượt đầu:
+In the first pass:
 
-- Server không cấu hình RSocketServer.lease(...).
-- Client không cấu hình RSocketConnector.lease(...).
-- Workload phát 500 request với tốc độ 200 request/giây.
-- Mỗi request cần khoảng 100 ms xử lý.
-- Server có tối đa 12 slot đồng thời.
+- Server does not configure RSocketServer.lease(...).
+- Client does not configure RSocketConnector.lease(...).
+- Workload emits 500 requests at 200 requests/second.
+- Each request needs about 100 ms to process.
+- Server has at most 12 concurrent slots.
 
-Năng lực xử lý lý thuyết của mô hình là khoảng 120 request/giây. Tải đầu vào 200 request/giây vượt năng lực, do đó có thể quan sát:
+The model's theoretical throughput is roughly 120 requests/second. An input load of 200 requests/second exceeds capacity, so you can observe:
 
-1. Nhiều request cùng đến server trong một khoảng ngắn.
-2. inFlight nhanh chóng đạt 12.
-3. Request tiếp theo bị từ chối do không còn slot.
-4. Tỷ lệ lỗi tăng và client nhận kết quả thất bại.
-5. Nếu bỏ giới hạn slot và thay bằng hàng đợi không giới hạn, độ trễ và bộ nhớ có thể tăng theo thời gian.
+1. Many requests arrive at the server within a short window.
+2. inFlight quickly reaches 12.
+3. Subsequent requests are rejected because no slots remain.
+4. Error rate rises and the client receives failed outcomes.
+5. If slot limits were removed and replaced with an unbounded queue, latency and memory could grow over time.
 
-Không có leasing không có nghĩa RSocket không có backpressure. Các stream vẫn tuân thủ demand của Reactive Streams. Điều đang thiếu là hạn ngạch ở bước khởi tạo interaction mới.
+Without leasing does not mean RSocket lacks backpressure. Streams still obey Reactive Streams demand. What is missing is a quota at the step of initiating new interactions.
 
-## 9. Thử nghiệm có leasing
+## 9. Experiment with leasing
 
-Ở lượt thứ hai, giữ nguyên server handler và workload nhưng bật leasing:
+In the second pass, keep the same server handler and workload but enable leasing:
 
-- Server phát năm request cho mỗi lease.
-- Mỗi lease có TTL 150 ms.
-- Lease mới được phát mỗi 100 ms.
-- Client bật leasing và có tối đa 512 request chờ lease.
+- Server issues five requests per lease.
+- Each lease has a 150 ms TTL.
+- A new lease is issued every 100 ms.
+- Client enables leasing and allows up to 512 requests waiting for a lease.
 
-Quota được cấp tương đương khoảng 50 request mới mỗi giây khi các lease được phát đều đặn. Requester phải chờ khi hết quota, thay vì gửi tất cả request đến server cùng lúc.
+Granted quota corresponds to roughly 50 new requests per second when leases are issued steadily. The requester must wait when out of quota instead of sending all requests to the server at once.
 
-Trong điều kiện mô phỏng này, trung bình khoảng năm request bắt đầu mỗi 100 ms. Với thời gian xử lý 100 ms, số request đang thực thi thường thấp hơn giới hạn 12 slot. Các request trong hàng đợi client được gửi dần khi quota mới đến.
+Under these simulation conditions, roughly five requests start every 100 ms on average. With 100 ms processing time, executing requests usually stay below the 12-slot limit. Requests in the client queue are sent gradually as new quota arrives.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Số request bị từ chối tại server giảm mạnh.
-- inFlight thấp hơn và ổn định hơn.
-- Request latency phía client tăng do có thời gian chờ quota.
-- Pending queue ở requester tăng trong lúc workload đến nhanh hơn quota.
-- Tổng thời gian hoàn tất toàn bộ 500 request dài hơn vì server nhận request theo hạn ngạch.
+- Server-side rejected requests drop sharply.
+- inFlight is lower and steadier.
+- Client-side request latency rises due to waiting for quota.
+- The pending queue at the requester grows while workload arrives faster than quota.
+- Total completion time for all 500 requests is longer because the server admits requests by quota.
 
-Leasing không làm biến mất nhu cầu 200 request/giây của workload. Nó chuyển một phần thời gian chờ về phía requester và giúp responder tiếp nhận request theo ngân sách được cấp.
+Leasing does not eliminate the workload's 200 requests/second demand. It shifts part of the wait time to the requester and helps the responder admit requests within its granted budget.
 
-## 10. Đọc và so sánh kết quả
+## 10. Reading and comparing results
 
-Ghi lại số liệu của mỗi lượt trong cùng một khoảng đo:
+Record metrics from each pass over the same measurement window:
 
-| Chỉ số | Không leasing | Có leasing |
+| Metric | Without leasing | With leasing |
 |---|---|---|
-| Offered request rate | Theo workload | Theo workload |
-| Accepted request rate | Có thể vượt năng lực tức thời | Bị giới hạn theo lease |
-| Server rejected | Có thể cao khi quá tải | Thường giảm nếu quota phù hợp |
-| Max in-flight | Dễ chạm giới hạn dịch vụ | Thường ổn định hơn nếu quota và concurrency phù hợp |
-| Client pending | Ít chờ quota ở giao thức | Có thể tăng do chờ lease |
-| End-to-end latency | Có thể cao do reject/retry hoặc queue | Tăng do chờ quota nhưng dễ dự đoán hơn |
-| Completion time | Có thể ngắn với request thành công nhưng nhiều lỗi | Có thể dài hơn do admission có kiểm soát |
+| Offered request rate | Driven by workload | Driven by workload |
+| Accepted request rate | Can exceed instantaneous capacity | Bounded by lease |
+| Server rejected | Can be high under overload | Usually drops if quota is appropriate |
+| Max in-flight | Easily hits service limit | Usually steadier if quota and concurrency align |
+| Client pending | Little protocol-level quota waiting | Can rise due to waiting for leases |
+| End-to-end latency | Can be high due to reject/retry or queueing | Rises from waiting for quota yet more predictable |
+| Completion time | Can be short for successful requests yet many errors | Can be longer due to controlled admission |
 
-Không nên kết luận leasing luôn làm latency thấp hơn. Trong một workload vượt năng lực, leasing có thể làm thời gian chờ phía client tăng lên nhưng giảm lỗi và độ trễ ở phía server. Cần xem cả latency thành công, latency tổng thể và tỷ lệ hoàn tất.
+Do not conclude that leasing always lowers latency. Under an over-capacity workload, leasing can increase client wait time while reducing server-side errors and server-side latency. Inspect successful latency, overall latency, and completion rate together.
 
-Với ví dụ 12 slot và 100 ms mỗi request, năng lực lý thuyết là khoảng 120 request/giây. Cấp khoảng 50 request/giây tạo khoảng đệm cho dao động và các công việc khác. Số liệu thực tế có thể khác do thời gian phát lease, độ trễ mạng và lịch chạy của scheduler.
+With the 12-slot and 100 ms-per-request example, theoretical capacity is about 120 requests/second. Granting around 50 requests/second leaves headroom for variance and other work. Actual numbers may vary due to lease emission timing, network latency, and scheduler execution.
 
-### Bảng kết quả cần ghi
+### Results table to record
 
-| Metric | Không lease | Có lease |
+| Metric | Without lease | With lease |
 |---|---:|---:|
-| Tổng request được tạo | 500 | 500 |
-| Request thành công | Đo thực tế | Đo thực tế |
-| Request bị từ chối ở server | Đo thực tế | Đo thực tế |
-| Pending request cao nhất ở client | Không áp dụng hoặc đo queue ứng dụng | Đo thực tế |
-| In-flight cao nhất ở server | Đo thực tế | Đo thực tế |
-| p50 latency | Đo thực tế | Đo thực tế |
-| p95 latency | Đo thực tế | Đo thực tế |
-| p99 latency | Đo thực tế | Đo thực tế |
-| Tổng thời gian hoàn tất | Đo thực tế | Đo thực tế |
+| Total requests generated | 500 | 500 |
+| Successful requests | Measure in practice | Measure in practice |
+| Server-rejected requests | Measure in practice | Measure in practice |
+| Peak client pending requests | N/A or measure app queue | Measure in practice |
+| Peak server in-flight | Measure in practice | Measure in practice |
+| p50 latency | Measure in practice | Measure in practice |
+| p95 latency | Measure in practice | Measure in practice |
+| p99 latency | Measure in practice | Measure in practice |
+| Total completion time | Measure in practice | Measure in practice |
 
-Không điền số liệu ước đoán vào báo cáo thí nghiệm. Ghi cấu hình, phiên bản thư viện, số kết nối và số liệu đo thực tế để người khác có thể lặp lại.
+Never enter estimated numbers into an experiment report. Record configuration, library versions, connection counts, and measured values so others can reproduce the run.
 
-## 11. Leasing không phải giới hạn concurrency
+## 11. Leasing is not a concurrency limit
 
-Leasing kiểm soát số request mới trong TTL. Nó không giới hạn trực tiếp số request đang chạy hoặc số stream đang mở.
+Leasing controls new requests within a TTL. It does not directly limit running requests or open streams.
 
-Ví dụ server cấp 100 request trong một giây. Requester có thể tiêu thụ quota đó trong một đợt ngắn. Nếu mỗi request mất vài giây, nhiều request có thể vẫn đang chạy khi quota tiếp theo được cấp.
+For example, the server grants 100 requests in one second. The requester can consume that quota in a short burst. If each request takes several seconds, many requests may still be running when the next quota is granted.
 
-Vì vậy cần kết hợp:
+Therefore, combine:
 
-- **Leasing:** giới hạn số interaction mới được khởi tạo.
-- **Concurrency limit:** giới hạn số công việc đang thực thi.
-- **Bounded queue:** giới hạn số công việc đang chờ.
-- **Timeout/deadline:** giới hạn thời gian một request chiếm tài nguyên.
-- **Bulkhead:** tách ngân sách cho các dependency hoặc nhóm nghiệp vụ.
-- **Circuit breaker:** tạm ngừng gọi dependency đang lỗi hoặc quá tải.
+- **Leasing:** limits new initiated interactions.
+- **Concurrency limit:** limits executing jobs.
+- **Bounded queue:** limits waiting jobs.
+- **Timeout/deadline:** limits how long one request holds resources.
+- **Bulkhead:** isolates budgets across dependencies or business groups.
+- **Circuit breaker:** temporarily stops calling failing or overloaded dependencies.
 
-Nếu dữ liệu là request-stream hoặc request-channel, cần thêm giới hạn số stream đang hoạt động và chính sách backpressure cho response item.
+If the interaction is request-stream or request-channel, also add active stream count limits and backpressure policies for response items.
 
-### Quota phải tính trên tổng số kết nối
+### Quota must be calculated across total connections
 
-Lease là hạn ngạch theo kết nối. Nếu server cấp 50 request/giây cho mỗi kết nối và có 100 kết nối, tổng ngân sách có thể lên đến 5.000 request/giây.
+A lease is a per-connection quota. If the server grants 50 requests/second per connection and has 100 connections, the total budget can reach 5,000 requests/second.
 
-Không nên cấp cùng một quota cố định cho mọi kết nối nếu năng lực của server là ngân sách toàn cục. Hãy dùng bộ phân bổ quota có xét đến:
+Do not grant the same fixed quota to every connection when server capacity is a global budget. Use a quota allocator that accounts for:
 
-- Tổng số kết nối đang hoạt động.
-- Số request đang thực thi.
-- Độ sâu hàng đợi.
-- CPU, bộ nhớ và trạng thái connection pool.
-- Nhóm người dùng hoặc tenant.
-- Mức ưu tiên của request.
+- Total active connections.
+- Executing requests.
+- Queue depth.
+- CPU, memory, and connection pool health.
+- User groups or tenants.
+- Request priority levels.
 
-Có thể giảm quota khi hệ thống bận và tăng lại khi tải giảm. Quy tắc phải có giới hạn an toàn để tránh việc nhiều kết nối cùng nhận quota lớn tại một thời điểm.
+Quotas can be lowered when the system is busy and raised again as load drops. Rules must include safety caps to prevent many connections from receiving large quotas simultaneously.
 
-## 12. Hàng đợi chờ lease ở phía requester
+## 12. Lease-wait queue on the requester side
 
-Khi đã bật leasing, requester có thể nhận request từ ứng dụng trong lúc chưa có quota và đưa chúng vào hàng đợi chờ lease, tùy cấu hình và implementation.
+When leasing is enabled, the requester may accept requests from the application while lacking quota and place them into a lease-wait queue, depending on configuration and implementation.
 
-RSocket Java cho phép giới hạn số request chờ bằng:
+RSocket Java lets you bound waiting requests via:
 
 ~~~java
 RSocketConnector.create()
@@ -468,79 +468,78 @@ RSocketConnector.create()
     );
 ~~~
 
-Nếu hàng đợi đầy, request mới có thể thất bại thay vì chờ vô hạn. Cần quyết định rõ ứng dụng sẽ:
+If the queue is full, new requests can fail rather than wait indefinitely. Decide clearly whether the application will:
 
-- Trả lỗi quá tải cho caller.
-- Thử lại sau một khoảng chờ có giới hạn.
-- Hạ tần suất tạo request.
-- Bỏ request cũ nếu đó là cập nhật trạng thái có thể thay thế.
-- Giữ request trong hàng đợi bền vững nếu nghiệp vụ yêu cầu không mất dữ liệu.
+- Return an overload error to the caller.
+- Retry after a bounded wait.
+- Lower request generation rate.
+- Drop older requests if they are replaceable state updates.
+- Persist requests in a durable queue if business rules forbid data loss.
 
-Không tăng maxPendingRequests chỉ để che một server thiếu năng lực. Hàng đợi lớn làm tăng thời gian chờ, bộ nhớ và nguy cơ request hết hạn trước khi được gửi.
+Do not raise maxPendingRequests simply to mask an under-provisioned server. Large queues increase wait times, memory usage, and the risk of requests expiring before being sent.
 
-## 13. Các tình huống cần kiểm thử thêm
+## 13. Additional scenarios to test
 
-Sau thử nghiệm cơ bản, kiểm tra các tình huống sau:
+After the basic experiment, test the following scenarios:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Lease hết TTL trước khi có lease mới | Requester dừng gửi request mới cho đến khi có quota hợp lệ |
-| Đã dùng hết số request trong lease | Request mới chờ hoặc thất bại theo chính sách requester |
-| Lease mới đến trước khi lease cũ hết hạn | Giá trị lease mới thay thế lease cũ |
-| Requester có hàng đợi đầy | Request mới không được xếp hàng vô hạn |
-| Server phát lease bằng 0 request | Requester không có quota để khởi tạo request |
-| Server giảm quota khi CPU cao | Tốc độ request mới giảm theo lease mới |
-| Có nhiều kết nối | Tổng quota không vượt ngân sách toàn server |
-| Request-stream kéo dài | Một lần khởi tạo tiêu thụ quota nhưng stream vẫn giữ tài nguyên |
-| Client không còn nhu cầu | CANCEL giải phóng stream và công việc có thể dừng |
-| Server không hỗ trợ leasing | Client yêu cầu lease phải nhận được kết quả setup phù hợp, không giả định kết nối đã sẵn sàng |
+| Lease TTL expires before new lease | Requester stops sending new requests until valid quota arrives |
+| Lease request count exhausted | New requests wait or fail per requester policy |
+| New lease arrives before old lease expires | New lease values replace the old lease |
+| Requester queue full | New requests are not queued indefinitely |
+| Server emits a 0-request lease | Requester has no quota to initiate requests |
+| Server lowers quota under high CPU | New request rate drops per new lease |
+| Multiple connections | Total quota does not exceed server-wide budget |
+| Long-running request-stream | One initiation consumes quota while stream still holds resources |
+| Client no longer needs data | CANCEL frees the stream and work can stop |
+| Server does not support leasing | Client requesting leasing receives an appropriate setup outcome, not assuming connection is ready |
 
-Nên kiểm thử cả trường hợp request bị từ chối bằng ERROR[REJECTED]. Đây là một hàng rào ở phía responder khi request đến mà không được lease cho phép.
+Also test requests being rejected with ERROR[REJECTED]. This is a responder-side safeguard when requests arrive without lease permission.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Bật leasing là server tự động tính quota | Ứng dụng responder phải tạo và phát các Lease |
-| Lease 100 request nghĩa là 100 request/giây | Chỉ khi TTL được đặt một giây; quota là số request trong TTL |
-| Lease mới cộng thêm quota cũ | LEASE frame mới nhất thay thế giá trị lease trước |
-| Lease giới hạn số response của Flux | Lease đếm interaction khởi tạo; response item được điều tiết bằng demand |
-| Có lease thì không cần giới hạn concurrency | Request có thể được khởi tạo theo burst và chạy lâu |
-| Quota trên một kết nối là quota toàn server | Mỗi kết nối có lease riêng; cần bộ phân bổ ngân sách toàn cục |
-| Client queue càng lớn càng tốt | Queue lớn có thể làm tăng latency, bộ nhớ và request hết hạn |
-| Không leasing nghĩa là không có backpressure | Backpressure theo stream vẫn hoạt động; chỉ thiếu quota cho request mới |
+| Enabling leasing makes the server compute quotas automatically | The responder application must create and emit Leases |
+| A 100-request lease means 100 requests/second | Only if TTL is set to one second; quota is request count within TTL |
+| A new lease adds to the old quota | The latest LEASE frame replaces the previous lease value |
+| Leases limit Flux response count | Leases count initiated interactions; response items are regulated by demand |
+| Having leases removes the need for concurrency limits | Requests can be initiated in bursts and run long |
+| Quota on one connection is server-wide quota | Each connection has its own lease; a global budget allocator is needed |
+| The bigger the client queue, the better | Large queues can raise latency, memory usage, and expired requests |
+| No leasing means no backpressure | Stream backpressure still works; only new-request quotas are absent |
 
-## 15. Quy trình triển khai leasing trong dịch vụ thực tế
+## 15. Procedure for deploying leasing in a real service
 
-1. Đo năng lực xử lý an toàn của dịch vụ với workload đại diện.
-2. Xác định ngân sách request toàn cục và ngân sách dành cho từng kết nối/tenant.
-3. Chọn TTL và số request mỗi lease dựa trên latency, burst và khả năng xử lý.
-4. Bật leasing ở requester và responder; xác nhận SETUP có cờ L và server phát LEASE.
-5. Giới hạn hàng đợi chờ lease ở client.
-6. Giữ giới hạn concurrency, queue và timeout ở server.
-7. Theo dõi lease được cấp, request đã dùng, pending, rejected và latency.
-8. Thử tải với nhiều kết nối và nhiều loại interaction, không chỉ request-response.
-9. Điều chỉnh quota dựa trên metric và kiểm tra lại khi năng lực dependency thay đổi.
+1. Measure the service's safe processing capacity with a representative workload.
+2. Define the global request budget and per-connection/tenant budgets.
+3. Choose TTL and requests per lease based on latency, bursts, and processing capacity.
+4. Enable leasing on requester and responder; verify SETUP carries the L flag and the server emits LEASE.
+5. Bound the client's lease-wait queue.
+6. Maintain concurrency, queue, and timeout limits on the server.
+7. Monitor issued leases, used requests, pending, rejected, and latency.
+8. Load-test with multiple connections and multiple interaction types, not only request-response.
+9. Tune quotas from metrics and re-verify when dependency capacity changes.
 
-Leasing là công cụ admission control hữu ích cho RSocket khi server cần điều tiết số interaction mới từ peer. Khi kết hợp với giới hạn concurrency, hàng đợi hữu hạn và metric phù hợp, dịch vụ có thể phản ứng có kiểm soát trước tải tăng thay vì để request dồn vào các tài nguyên phía server.
+Leasing is a useful admission control tool for RSocket when a server needs to throttle new interactions from peers. Combined with concurrency limits, bounded queues, and proper metrics, the service can respond in a controlled manner to rising load instead of letting requests pile onto server resources.
 
-## Ghi nhớ
+## Takeaways
 
-- Không leasing: requester có thể khởi tạo request sau SETUP mà không có quota theo thời gian.
-- Leasing: responder cấp số request và TTL bằng LEASE frame; requester phải tuân thủ.
-- Cờ L trong SETUP cho biết requester sẽ sử dụng leasing.
-- LEASE áp dụng cho mọi loại interaction; một request-stream tiêu thụ một đơn vị quota khi được mở.
-- LEASE frame mới nhất thay thế lease trước đó.
-- maxPendingRequests giới hạn hàng đợi chờ lease ở requester, không phải quota server cấp.
-- Leasing giới hạn request mới, còn backpressure điều tiết response item trong stream.
-- Vẫn cần giới hạn concurrency, queue, timeout và quota toàn cục cho nhiều kết nối.
+- Without leasing: the requester can initiate requests after SETUP with no time-window quota.
+- With leasing: the responder grants request count and TTL via LEASE frames; the requester must obey.
+- The L flag in SETUP indicates the requester will use leasing.
+- LEASE applies to all interaction types; a request-stream consumes one quota unit when opened.
+- The latest LEASE frame replaces the previous lease.
+- maxPendingRequests bounds the requester's lease-wait queue, not server-granted quota.
+- Leasing limits new requests, while backpressure regulates response items inside a stream.
+- Concurrency limits, queues, timeouts, and global quotas across multiple connections are still required.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol — LEASE frame và Lease Semantics](https://rsocket.io/about/protocol/)
+- [RSocket Protocol — LEASE frame and Lease Semantics](https://rsocket.io/about/protocol/)
 - [RSocket Java — RSocketServer 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [RSocket Java — RSocketConnector 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [RSocket Java — LeaseSpec 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/LeaseSpec.html)
 - [RSocket Java — Lease 1.1.5](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/lease/Lease.html)
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
-

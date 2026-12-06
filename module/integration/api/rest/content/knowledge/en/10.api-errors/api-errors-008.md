@@ -1,70 +1,70 @@
-# Quốc tế hóa thông báo mà không đổi danh tính lỗi
+# Internationalizing Messages Without Changing Error Identity
 
-Một ứng dụng thương mại điện tử phục vụ người dùng tiếng Việt và tiếng Anh. Khi số lượng hàng tồn không đủ, API trả thông báo tiếng Việt **“Số lượng sản phẩm không đủ”** hoặc tiếng Anh **“Insufficient stock”** tùy ngôn ngữ được yêu cầu. Nếu ứng dụng di động nhận diện lỗi bằng cách so sánh nguyên văn thông báo, chỉ cần người dùng đổi ngôn ngữ, ứng dụng có thể ngừng hiển thị nút điều chỉnh giỏ hàng. Một bản dịch được biên tập lại cũng có thể vô tình làm hỏng luồng xử lý lỗi.
+An e-commerce app serves Vietnamese and English users. When inventory is insufficient, the API returns the Vietnamese message **“Số lượng sản phẩm không đủ”** or the English **“Insufficient stock”** depending on the requested language. If a mobile app recognizes errors by matching the message text verbatim, simply having a user switch languages can break the cart-adjustment button. Even editing a translation can accidentally break the error-handling flow.
 
-Giải pháp là **tách danh tính lỗi ổn định dành cho máy** khỏi **thông điệp thay đổi theo ngôn ngữ dành cho con người**. Trong REST API, mã trạng thái HTTP, loại vấn đề (problem type), mã lỗi ứng dụng và các trường dữ liệu có cấu trúc phải giữ nguyên ý nghĩa; phần tiêu đề, mô tả và hướng dẫn được bản địa hóa khi cần.
+The solution is **separating stable machine-readable error identity** from **locale-varying human-facing messages**. In a REST API, HTTP status codes, problem types, application error codes, and structured data fields must keep identical semantics; titles, descriptions, and guidance are localized as needed.
 
-Bài này thuộc chương **Lỗi API** của module **INTEGRATION_API_REST**. Người học thực hành thiết kế hợp đồng lỗi theo HTTP và **Problem Details (RFC 9457)**, dùng **Accept-Language**, **Content-Language**, catalog bản dịch, Java/Spring và OpenAPI; đồng thời kiểm tra ảnh hưởng đến cache, bảo mật, logging, retry và tính tương thích của client.
+This lesson belongs to the **API Errors** chapter of the **INTEGRATION_API_REST** module. Learners practice designing error contracts with HTTP and **Problem Details (RFC 9457)** using **Accept-Language**, **Content-Language**, translation catalogs, Java/Spring, and OpenAPI—while checking impacts on caching, security, logging, retries, and client compatibility.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt rõ **danh tính lỗi**, **trạng thái HTTP**, **nội dung có cấu trúc** và **thông báo cho người dùng**.
-2. Giải thích vì sao một lỗi nghiệp vụ phải giữ nguyên **problem type** và **application error code** ở mọi locale.
-3. Thiết kế content negotiation cho ngôn ngữ bằng **Accept-Language**, ghi ngôn ngữ phản hồi bằng **Content-Language** và xử lý fallback nhất quán.
-4. Tạo response **application/problem+json** có các trường tiêu chuẩn và extension có thể xử lý bằng máy.
-5. Triển khai message catalog, resolver locale và exception handler trong **Spring Boot 3 / Spring Framework 6**.
-6. Quốc tế hóa lỗi validation, liên thông giữa microservice và kiểm thử client mà không phụ thuộc nội dung bản dịch.
+1. Clearly distinguish **error identity**, **HTTP status**, **structured content**, and **user-facing messages**.
+2. Explain why a business error must keep the same **problem type** and **application error code** across all locales.
+3. Design language content negotiation with **Accept-Language**, declare response language with **Content-Language**, and handle fallbacks consistently.
+4. Produce **application/problem+json** responses containing standard fields and machine-processable extensions.
+5. Implement message catalogs, locale resolvers, and exception handlers in **Spring Boot 3 / Spring Framework 6**.
+6. Internationalize validation errors, cross-microservice error flows, and client tests without depending on translated prose.
 
-## 2. “Danh tính lỗi” là gì?
+## 2. What Is “Error Identity”?
 
-Một lỗi có thể được mô tả ở nhiều lớp:
+An error can be described across several layers:
 
-| Lớp | Ví dụ | Có thay đổi theo ngôn ngữ? | Ai sử dụng? |
+| Layer | Example | Changes with language? | Who uses it? |
 |---|---|---|---|
-| **HTTP status** | 409 Conflict | **Không** | HTTP client, retry policy, observability |
-| **Problem type URI** | https://api.example.test/problems/stock-conflict | **Không** | Client phân loại loại vấn đề theo RFC 9457 |
-| **Application error code** | STOCK_CONFLICT | **Không** | Web/mobile SDK, rule xử lý nghiệp vụ, support |
-| **Trường dữ liệu có cấu trúc** | availableQuantity: 2 | Tên trường và ngữ nghĩa **không**; định dạng hiển thị có thể khác | UI, workflow, automation |
-| **Problem title** | Không đủ hàng / Insufficient stock | **Có** | Giao diện người dùng, hỗ trợ |
-| **Problem detail** | Chỉ còn 2 sản phẩm / Only 2 items remain | **Có** | Người dùng và người xử lý sự cố |
-| **HTTP reason phrase** | Conflict | Không dùng làm danh tính ứng dụng | Công cụ/debug; không phải hợp đồng phân loại nghiệp vụ |
-| **Trace/request ID** | 01HZX... | **Không** | Liên kết log, trace và yêu cầu hỗ trợ |
+| **HTTP status** | 409 Conflict | **No** | HTTP clients, retry policies, observability |
+| **Problem type URI** | https://api.example.test/problems/stock-conflict | **No** | Clients classifying problem types per RFC 9457 |
+| **Application error code** | STOCK_CONFLICT | **No** | Web/mobile SDKs, business rules, support |
+| **Structured data fields** | availableQuantity: 2 | Field names and semantics **no**; display formatting may differ | UI, workflows, automation |
+| **Problem title** | Không đủ hàng / Insufficient stock | **Yes** | User interfaces, support |
+| **Problem detail** | Chỉ còn 2 sản phẩm / Only 2 items remain | **Yes** | End users and incident handlers |
+| **HTTP reason phrase** | Conflict | Do not use as app identity | Tools/debugging; not a business contract classifier |
+| **Trace/request ID** | 01HZX... | **No** | Correlating logs, traces, and support tickets |
 
-**Nguyên tắc:** client xử lý theo dữ liệu ổn định như **status + type + code**, sau đó mới hiển thị văn bản. Mô tả tiếng Việt hay tiếng Anh không được quyết định client phải làm gì.
+**Principle:** clients branch on stable data like **status + type + code**, and only then render text. Vietnamese or English descriptions must never dictate what the client does.
 
-Ví dụ, cùng một tình huống **stock conflict** có thể dẫn đến thao tác “giảm số lượng hoặc chọn cửa hàng khác”. Client nên dựa vào mã **STOCK_CONFLICT**, số lượng có cấu trúc và các quyền hợp lệ; không tìm từ “hàng” hoặc “stock” trong chuỗi văn bản.
+For example, the same **stock conflict** scenario can trigger “reduce quantity or pick another store”. The client should rely on **STOCK_CONFLICT**, structured counts, and allowed permissions—never searching for “hàng” or “stock” inside prose strings.
 
-### 2.1. Ba lỗi dễ bị nhầm thành một
+### 2.1. Three concepts commonly conflated into one
 
-- **Trạng thái HTTP:** cho biết ý nghĩa chung của kết quả ở tầng giao thức, ví dụ **400** request không hợp lệ, **404** không tìm thấy resource, **409** xung đột trạng thái hiện tại, **422** nội dung đúng cú pháp nhưng không xử lý được theo điều kiện ngữ nghĩa, **429** vượt hạn mức, **503** tạm không phục vụ được.
-- **Danh tính lỗi ứng dụng:** phân biệt những tình huống có thể cùng HTTP status, ví dụ **ORDER_VERSION_CONFLICT** và **STOCK_CONFLICT** đều có thể được thiết kế dùng 409.
-- **Thông điệp:** cách giải thích lỗi cho một người dùng cụ thể bằng ngôn ngữ dễ hiểu. Câu chữ có thể sửa để thân thiện hoặc phù hợp văn hóa, trong khi hợp đồng máy giữ nguyên.
+- **HTTP status:** conveys the broad protocol outcome—for example, **400** invalid request, **404** resource not found, **409** current-state conflict, **422** syntactically valid content unprocessable under semantic conditions, **429** rate limited, **503** temporarily unavailable.
+- **Application error identity:** distinguishes situations that may share an HTTP status, such as **ORDER_VERSION_CONFLICT** and **STOCK_CONFLICT**, both of which may be designed to use 409.
+- **Message:** an explanation of the error for a particular user in clear prose. Wording can be refined for friendliness or cultural fit while the machine contract stays unchanged.
 
-Không cần tạo một HTTP status mới cho từng lỗi nghiệp vụ; cũng không nên gom mọi lỗi vào HTTP 200 rồi yêu cầu client đọc trường message để biết có lỗi hay không.
+There is no need to invent a new HTTP status for each business error; nor should you lump everything into HTTP 200 and force clients to inspect a message field to tell whether an error occurred.
 
-### 2.2. Danh tính ổn định không đồng nghĩa giữ mã mãi mãi trong mọi trường hợp
+### 2.2. Stable identity does not mean keeping a code forever in every circumstance
 
-Một mã lỗi là **hợp đồng công khai** khi client đã dựa vào nó. Nếu bản chất nghiệp vụ thay đổi đến mức mã cũ không còn đúng, hãy bổ sung mã mới, cập nhật tài liệu và lộ trình tương thích. **Không tái sử dụng cùng mã cho một lỗi khác** chỉ vì tên cũ có vẻ còn tiện. Việc dịch lại một câu chữ **không phải** lý do tạo mã mới.
+An error code is a **public contract** once clients depend on it. If business semantics shift so much that the old code no longer holds true, add a new code, update docs, and provide a compatibility plan. **Never reuse the same code for a different error** merely because the old name seems handy. Rewording a translation is **not** a reason to mint a new code.
 
-## 3. RFC 9457: Problem Details và phần được phép dịch
+## 3. RFC 9457: Problem Details and What May Be Translated
 
-**RFC 9457 — Problem Details for HTTP APIs** chuẩn hóa một dạng payload mô tả lỗi, thường dùng media type **application/problem+json**. Các member tiêu chuẩn thường gặp:
+**RFC 9457 — Problem Details for HTTP APIs** standardizes an error payload format, typically served as **application/problem+json**. Common standard members:
 
-| Member | Ý nghĩa | Quy tắc i18n |
+| Member | Meaning | i18n rule |
 |---|---|---|
-| **type** | URI nhận diện **loại vấn đề** | Giữ một URI ổn định giữa các locale |
-| **title** | Mô tả ngắn, dễ đọc của loại vấn đề | Có thể dịch; theo RFC nên ổn định giữa các lần xảy ra cùng type, **ngoại trừ localization** |
-| **status** | HTTP status dạng số, phản ánh status của phản hồi | Không dịch, phải đồng bộ với status thực |
-| **detail** | Mô tả dễ đọc về lần lỗi cụ thể | Có thể dịch và nội suy dữ liệu đã được phép công khai |
-| **instance** | URI xác định một lần xảy ra lỗi hoặc vị trí liên quan | URI/identifier không bị thay đổi theo câu chữ; tránh rò thông tin |
+| **type** | URI identifying the **problem type** | Keep one stable URI across locales |
+| **title** | Short, readable description of the problem type | Translatable; per the RFC should stay stable across occurrences of the same type, **except for localization** |
+| **status** | Numeric HTTP status matching the response status | Do not translate; keep synchronized with actual status |
+| **detail** | Readable description of the specific occurrence | Translatable and may interpolate publicly permitted data |
+| **instance** | URI identifying a specific occurrence or related location | URI/identifier stays invariant across wording edits; avoid leaks |
 
-Các trường như **code**, **traceId**, **violations**, **currentVersion** là **extension members**, cần được mô tả rõ trong hợp đồng của chính API. Một response không nhất thiết phải có đủ mọi member tiêu chuẩn; đừng tự coi mọi trường trên là bắt buộc của RFC.
+Fields like **code**, **traceId**, **violations**, and **currentVersion** are **extension members**, which must be clearly specified in the API's own contract. A response does not have to contain every standard member; do not assume all fields above are mandated by the RFC.
 
-### 3.1. Cùng lỗi, hai biểu diễn ngôn ngữ
+### 3.1. Same error, two language representations
 
-Client yêu cầu tiếng Việt:
+Client requests Vietnamese:
 
 ~~~http
 POST /v1/reservations HTTP/1.1
@@ -76,7 +76,7 @@ Content-Type: application/json
 {"productId":"p-42","quantity":3}
 ~~~
 
-Giả sử sản phẩm đang xung đột trạng thái giữ hàng, response có thể là:
+Suppose the product hits a reservation stock conflict; the response can be:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -96,7 +96,7 @@ Vary: Accept-Language
 }
 ~~~
 
-Cùng lỗi với người dùng chọn tiếng Anh:
+Same error for a user choosing English:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -116,11 +116,11 @@ Vary: Accept-Language
 }
 ~~~
 
-**Những giá trị không đổi:** 409, URI loại lỗi, code, tên các key JSON, số lượng 2 và ý nghĩa nghiệp vụ. **Những giá trị đổi:** title, detail, Content-Language. Hai response là minh họa cho **cùng điều kiện lỗi**, không ngụ ý một trace ID ngoài thực tế sẽ luôn dùng lại giữa các request khác nhau.
+**What stays unchanged:** 409, error type URI, code, JSON key names, quantity 2, and business semantics. **What changes:** title, detail, Content-Language. The two responses illustrate the **same error condition**; they do not imply that in production the exact same trace ID would ever be reused across separate requests.
 
-### 3.2. Tại sao không dịch problem type URI?
+### 3.2. Why not translate the problem type URI?
 
-Các URI như:
+URIs like:
 
 ~~~text
 https://api.example.test/problems/stock-conflict
@@ -128,78 +128,78 @@ https://api.example.test/vi/loi/khong-du-hang
 https://api.example.test/en/errors/insufficient-stock
 ~~~
 
-nếu cùng được dùng như **type** sẽ khiến client có thể xem thành **ba danh tính khác nhau**. Hãy dùng một type URI duy nhất, ví dụ URI thứ nhất. **Tài liệu tại URI** có thể trả nội dung tiếng Việt hoặc tiếng Anh tùy negotiation, hoặc cung cấp đường dẫn tới tài liệu bản địa hóa. Việc thay ngôn ngữ của trang giải thích không được làm thay đổi giá trị **type** trong API contract.
+if used as **type**, would look like **three distinct identities** to clients. Use one canonical type URI, such as the first one. **The documentation page at that URI** can serve Vietnamese or English via content negotiation, or link to localized docs. Changing the language of the explanatory page must never alter the **type** value in the API contract.
 
-Không nên để nội dung **title** trở thành khóa máy: một bản chỉnh sửa “Không đủ số lượng hàng” thay cho “Không đủ hàng” không được ảnh hưởng tính đúng của ứng dụng.
+Never let **title** text become a machine key: editing “Không đủ số lượng hàng” instead of “Không đủ hàng” must not affect application correctness.
 
-## 4. Chọn ngôn ngữ thông báo bằng HTTP
+## 4. Selecting Message Language with HTTP
 
-### 4.1. Accept-Language là sở thích ngôn ngữ, không phải danh tính lỗi
+### 4.1. Accept-Language is a language preference, not error identity
 
-Client có thể gửi:
+A client can send:
 
 ~~~http
 Accept-Language: vi-VN,vi;q=0.9,en-US;q=0.7,en;q=0.5
 ~~~
 
-Đây là danh sách ưu tiên với **quality values (q)**; mức q cao thường ưu tiên hơn. Ngôn ngữ dùng các tag theo **BCP 47**, ví dụ **vi**, **vi-VN**, **en**, **en-US**. Server nên có chính sách matching/fallback rõ ràng; không được tự đoán ngôn ngữ từ IP và coi đó là hợp đồng bắt buộc.
+This is a preference list with **quality values (q)**; higher q values normally take priority. Languages use **BCP 47** tags such as **vi**, **vi-VN**, **en**, **en-US**. The server should have a clear matching/fallback policy; never guess language from IP addresses and treat that as a hard contract.
 
-Một chính sách giả định của API:
+A hypothetical API policy:
 
-1. Danh mục hỗ trợ tiếng Việt (**vi**) và tiếng Anh (**en**).
-2. Nếu client đề nghị **vi-VN**, chọn bản dịch **vi**; nếu **en-US** hoặc **en-GB**, chọn **en** khi phù hợp.
-3. Nếu header không có hoặc mọi lựa chọn đều không khớp, trả ngôn ngữ mặc định đã công bố, ví dụ **vi**.
-4. Nếu thiếu một bản dịch cụ thể, lấy bản dự phòng có kiểm soát; log/metric thiếu bản dịch nội bộ, không trả tên translation key cho khách.
-5. Gửi **Content-Language** phản ánh ngôn ngữ thực tế đã dùng, ngay cả khi ngôn ngữ khác với mong muốn ban đầu.
+1. The catalog supports Vietnamese (**vi**) and English (**en**).
+2. If the client asks for **vi-VN**, pick **vi** translations; if **en-US** or **en-GB**, pick **en** when appropriate.
+3. If the header is absent or nothing matches, return the published default language, such as **vi**.
+4. If a specific translation key is missing, use a controlled fallback; record missing translations in internal logs/metrics, never returning raw translation keys to callers.
+5. Send **Content-Language** reflecting the language actually used, even when it differs from the caller's initial preference.
 
-Đây là một **chính sách ứng dụng**, không phải thuật toán duy nhất RFC áp đặt. Phạm vi locale, ưu tiên khi nhiều ngôn ngữ có cùng q, xử lý wildcard và fallback theo vùng phải được thống nhất, kiểm thử.
+This is an **application policy**, not a single algorithm mandated by the RFC. Locale scopes, ties across equal q values, wildcard handling, and regional fallbacks must be agreed upon and tested.
 
-### 4.2. Phân biệt Accept, Accept-Language và Content-Language
+### 4.2. Distinguishing Accept, Accept-Language, and Content-Language
 
-| HTTP field | Client/server dùng làm gì? | Ví dụ |
+| HTTP field | What do client/server use it for? | Example |
 |---|---|---|
-| **Accept** | Client nêu media type mong muốn | application/problem+json |
-| **Accept-Language** | Client nêu ngôn ngữ ưu tiên của representation | vi-VN,vi;q=0.9 |
-| **Content-Type** | Server chỉ ra loại dữ liệu response | application/problem+json |
-| **Content-Language** | Server chỉ ra ngôn ngữ người dùng mục tiêu của nội dung trả về | vi |
-| **Vary** | Cho cache biết những request header ảnh hưởng cách chọn representation | Accept-Language |
+| **Accept** | Client states desired media types | application/problem+json |
+| **Accept-Language** | Client states preferred representation languages | vi-VN,vi;q=0.9 |
+| **Content-Type** | Server indicates response data type | application/problem+json |
+| **Content-Language** | Server indicates target audience language of the returned content | vi |
+| **Vary** | Tells caches which request headers affect representation selection | Accept-Language |
 
-**Accept-Language không thay cho Accept.** Một client muốn tiếng Anh nhưng chỉ chấp nhận XML thì server vẫn cần xem xét **media type negotiation** hoặc trả lỗi phù hợp nếu không cung cấp định dạng được yêu cầu. Không tự biến nội dung JSON thành HTML vì tiêu đề đã được dịch.
+**Accept-Language does not replace Accept.** A client wanting English that only accepts XML still requires **media type negotiation** or an appropriate error if the requested format is unavailable. Never turn JSON into HTML just because the title was translated.
 
-### 4.3. Vary và bảo vệ dữ liệu riêng
+### 4.3. Vary and protecting private data
 
-Nếu response có thể được cache dùng lại và nội dung khác nhau theo Accept-Language, **Vary: Accept-Language** giúp cache không tái sử dụng nhầm bản tiếng Việt cho người yêu cầu tiếng Anh. Tuy nhiên, Vary **không phải giải pháp bảo vệ dữ liệu cá nhân**.
+If a response is cacheable and content varies by Accept-Language, **Vary: Accept-Language** prevents caches from accidentally serving a Vietnamese response to an English requester. However, Vary **is not a privacy protection mechanism**.
 
-Đối với lỗi gắn với tài khoản, tồn kho đặt hàng hoặc quyền truy cập, chính sách đơn giản và an toàn thường là **Cache-Control: no-store**. Nếu một API thực sự cache response có bản dịch công khai, phải thiết kế cache key và Vary đúng ở **CDN/gateway/cache của ứng dụng**, kiểm tra cả trường hợp cache tùy biến không tuân theo cơ chế HTTP.
+For errors tied to accounts, order inventory, or access rights, the simplest and safest policy is usually **Cache-Control: no-store**. If an API genuinely caches publicly translated responses, design cache keys and Vary properly across **CDNs/gateways/application caches**, including checking custom caches that may not follow standard HTTP mechanics.
 
-### 4.4. Không lạm dụng header và tham số ngôn ngữ
+### 4.4. Do not abuse language headers and parameters
 
-Header **Accept-Language** do client cung cấp có thể dài, không đúng cú pháp hoặc chứa danh sách nhiều ngôn ngữ. Server cần giới hạn input và chỉ chọn trong danh mục hỗ trợ; không dùng nguyên chuỗi header để tạo đường dẫn file bản dịch hoặc làm nhãn metric có số giá trị không giới hạn.
+Client-supplied **Accept-Language** headers can be overly long, malformed, or list dozens of tags. The server must bound input and pick only from a supported allowlist; never concatenate raw header strings into translation file paths or unbounded metric labels.
 
-Nếu sản phẩm có **ngôn ngữ tài khoản** và **ngôn ngữ thiết bị** khác nhau, cần quyết định thứ tự ưu tiên có chủ đích, ví dụ một ứng dụng đặt ngôn ngữ theo tài khoản, nhưng client vẫn gửi Accept-Language tương ứng. Tránh có nhiều nguồn ưu tiên ngầm khiến web và mobile nhận thông điệp khác nhau.
+If a product has both an **account language** and a **device language**, define an explicit precedence—for instance, app settings follow the account language while clients send matching Accept-Language. Avoid conflicting implicit precedence rules that give web and mobile users inconsistent messages.
 
-## 5. Thiết kế bộ mã lỗi và catalog bản dịch
+## 5. Designing Error Code Sets and Translation Catalogs
 
-### 5.1. Bộ mã lỗi ổn định
+### 5.1. Stable error code set
 
-Một bảng hợp đồng ví dụ:
+Example contract table:
 
-| Code ổn định | Type ổn định | HTTP | Ý nghĩa nghiệp vụ |
+| Stable code | Stable type | HTTP | Business meaning |
 |---|---|---:|---|
-| **STOCK_CONFLICT** | /problems/stock-conflict | 409 | Hàng có thể đặt không đáp ứng yêu cầu |
-| **ORDER_VERSION_CONFLICT** | /problems/order-version-conflict | 409 | Trạng thái đơn thay đổi trong khi người dùng cập nhật |
-| **ORDER_NOT_FOUND** | /problems/order-not-found | 404 | Không tìm thấy đơn thuộc phạm vi có thể truy cập |
-| **VALIDATION_FAILED** | /problems/validation-failed | 400 | Dữ liệu request sai ràng buộc đầu vào |
-| **RATE_LIMITED** | /problems/rate-limited | 429 | Vượt giới hạn request đã định nghĩa |
-| **SERVICE_TEMPORARILY_UNAVAILABLE** | /problems/temporarily-unavailable | 503 | Dịch vụ tạm không phục vụ được |
+| **STOCK_CONFLICT** | /problems/stock-conflict | 409 | Available quantity cannot satisfy the request |
+| **ORDER_VERSION_CONFLICT** | /problems/order-version-conflict | 409 | Order state changed while the user was updating |
+| **ORDER_NOT_FOUND** | /problems/order-not-found | 404 | Order not found within accessible scope |
+| **VALIDATION_FAILED** | /problems/validation-failed | 400 | Request data violates input constraints |
+| **RATE_LIMITED** | /problems/rate-limited | 429 | Defined request quota exceeded |
+| **SERVICE_TEMPORARILY_UNAVAILABLE** | /problems/temporarily-unavailable | 503 | Service temporarily unable to serve |
 
-Trong thực tế, cần chọn status dựa trên **ngữ nghĩa chính xác**: một lỗi “không đủ hàng” có thể là 409 khi xung đột trạng thái resource đang đặt, hoặc một mã khác nếu domain/contract định nghĩa điều kiện khác. Bảng này là một thiết kế nhất quán để học, không phải quy tắc rằng mọi lỗi hết hàng bắt buộc là 409.
+In practice, choose status codes based on **exact semantics**: an “out of stock” failure may be 409 when conflicting with the orderable resource's state, or another code if the domain/contract defines different conditions. This table illustrates one consistent design to learn from, not a rule that all stockouts must be 409.
 
-Với **ORDER_NOT_FOUND**, API cần cân nhắc bảo mật: không cho phép khách phân biệt “đơn của người khác” với “đơn không tồn tại” nếu chính sách yêu cầu che giấu sự tồn tại của resource.
+With **ORDER_NOT_FOUND**, consider security: avoid letting callers distinguish “someone else's order” from “nonexistent order” if policy requires hiding resource existence.
 
-### 5.2. Catalog message tách khỏi code
+### 5.2. Message catalog decoupled from code
 
-Lưu bản dịch theo key có tính tổ chức, không lưu chuỗi tiếng Việt trực tiếp ở enum lỗi:
+Store translations under organized keys rather than hardcoding Vietnamese strings in error enums:
 
 ~~~properties
 # i18n/api-errors_vi.properties
@@ -235,41 +235,41 @@ validation.Size=This field has an invalid length.
 validation.default=Invalid value.
 ~~~
 
-Đây là ví dụ Spring **.properties UTF-8**. Với Java/Spring, phải cấu hình message source phù hợp và kiểm tra encoding khi build/deploy. Không thay đổi **STOCK_CONFLICT** khi biên tập câu tiếng Việt; translation key nội bộ có thể thay đổi khi refactor catalog miễn **contract công khai** không đổi.
+These are Spring **UTF-8 .properties** examples. In Java/Spring, configure the message source appropriately and verify encoding during build/deploy. Never change **STOCK_CONFLICT** when editing Vietnamese prose; internal translation keys can be renamed during catalog refactoring as long as the **public contract** stays intact.
 
-### 5.3. Nội suy tham số mà không làm sai dữ liệu
+### 5.3. Interpolating parameters without corrupting data
 
-Thông điệp có thể có tham số với **cùng message key** trong các file locale:
+Messages can take parameters using the **same message key** across locale files:
 
 ~~~properties
-# Trong catalog vi
+# In vi catalog
 errors.stock.quantity=Chỉ còn {0} sản phẩm.
 
-# Trong catalog en
+# In en catalog
 errors.stock.quantity=Only {0} items remain.
 ~~~
 
-Giá trị **availableQuantity** vẫn nên có trường JSON **dạng số** riêng để client tự render khi cần. Nếu thông điệp có số, ngày, tiền tệ hoặc số nhiều phức tạp, cân nhắc cơ chế định dạng bản địa hóa phù hợp thay vì nối chuỗi thủ công. **MessageFormat** của Java có quy tắc quote/dấu nháy riêng; với thông điệp dài và nhiều quy tắc số nhiều, phải kiểm thử mọi locale.
+**availableQuantity** should still appear as a separate **numeric JSON field** so clients can render it themselves when needed. When messages include numbers, dates, currencies, or complex plural rules, use proper locale-aware formatting rather than manual string concatenation. Java's **MessageFormat** has specific single-quote escaping rules; test long messages and plural rules across every locale.
 
-Tuyệt đối không đưa exception message, SQL, token, email của người khác hoặc dữ liệu chưa được kiểm tra vào template public. Message i18n là **giao diện với người dùng**, không phải log kỹ thuật.
+Never interpolate exception messages, SQL, tokens, other people's emails, or unvalidated data into public templates. i18n messages are **user-facing UI**, not technical logs.
 
-## 6. Giữ cùng lỗi qua vòng đời API
+## 6. Keeping the Same Error Across the API Lifecycle
 
-### 6.1. Không làm mới code do wording thay đổi
+### 6.1. Do not mint a new code when wording changes
 
-Giả sử bản đầu hiển thị **“Đơn hàng đã được cập nhật”**, bản sau sửa thành **“Đơn hàng vừa thay đổi. Hãy tải lại để tiếp tục.”**. Hai thông báo cùng đại diện cho **ORDER_VERSION_CONFLICT** với **409** và cùng type URI. SDK không cần nâng phiên bản chỉ vì câu chữ thay đổi.
+Suppose v1 displays **“The order was updated”** and later changes to **“Order just changed. Please reload to continue.”** Both messages represent **ORDER_VERSION_CONFLICT** with **409** and the same type URI. SDKs do not need a version bump just because copy changed.
 
-### 6.2. Không tái sử dụng code để che hành vi nghiệp vụ mới
+### 6.2. Do not reuse a code to mask new business behavior
 
-Nếu hệ thống chuyển từ “hết hàng” sang “cần xác nhận tuổi người mua”, hành vi client phải khác. Không dùng **STOCK_CONFLICT** với câu chữ mới để tiết kiệm một enum. Hãy bổ sung code/type riêng và xác định status đúng; giữ cách xử lý cũ cho những client còn sử dụng contract cũ nếu cần.
+If the system changes from “out of stock” to “buyer age verification required”, client behavior must change. Do not reuse **STOCK_CONFLICT** with new wording just to save an enum entry. Add a separate code/type and pick the right status; preserve old handling for clients still on the legacy contract if needed.
 
-### 6.3. Một loại lỗi có nhiều lần xảy ra
+### 6.3. One error type has many occurrences
 
-Các lần xảy ra khác nhau có thể có **instance**, **traceId** hoặc giá trị số lượng khác nhau, nhưng vẫn có chung **type** và **code**. Đây là phân biệt quan trọng giữa **problem type** với **problem occurrence** của RFC 9457.
+Different occurrences may vary in **instance**, **traceId**, or numeric quantities, yet still share **type** and **code**. This is the key RFC 9457 distinction between **problem type** and **problem occurrence**.
 
-### 6.4. Không biến bản dịch thành quy tắc điều hướng
+### 6.4. Do not turn translations into routing rules
 
-Client cần phản ứng như sau:
+Clients should react like this:
 
 ~~~text
 if problem.code == "ORDER_VERSION_CONFLICT":
@@ -282,13 +282,13 @@ else:
     showGenericError()
 ~~~
 
-Không so sánh chuỗi **“Không đủ hàng”**, **“Insufficient stock”** hay tìm keyword trong detail. Nếu client không nhận ra code mới, nó vẫn phải có phương án hiển thị lỗi chung an toàn theo HTTP status và nội dung con người được server gửi.
+Never match strings like **“Không đủ hàng”**, **“Insufficient stock”**, or search keywords in detail. If a client sees an unrecognized new code, it must still safely display a generic error based on HTTP status and server-provided human text.
 
-## 7. Triển khai Spring Boot 3: chọn locale và bản dịch
+## 7. Spring Boot 3 Implementation: Resolving Locale and Translations
 
-Ví dụ này dùng **Spring MVC**, **Spring Framework 6**, **ProblemDetail** và **MessageSource**. Các class minh họa nằm cùng package; phần persistence, security, retry và hệ thống quan sát được giản lược để tập trung vào i18n của hợp đồng lỗi.
+This example uses **Spring MVC**, **Spring Framework 6**, **ProblemDetail**, and **MessageSource**. Illustrative classes share a package; persistence, security, retries, and observability are simplified to focus on i18n of the error contract.
 
-### 7.1. Khai báo locale resolver và message source
+### 7.1. Declaring locale resolver and message source
 
 ~~~java
 import java.util.List;
@@ -327,13 +327,13 @@ class ApiLocaleConfig {
 }
 ~~~
 
-Đặt các file **api-errors_vi.properties** và **api-errors_en.properties** từ mục 5 dưới **src/main/resources/i18n/**. Có thể thêm **api-errors.properties** cho bản dự phòng mặc định. Khi đăng ký bean tên **messageSource**, chú ý Spring Boot có cơ chế tự cấu hình MessageSource riêng; dự án nên chọn một cách quản trị catalog thống nhất để tránh vô tình có nhiều nguồn cấu hình khác nhau.
+Place **api-errors_vi.properties** and **api-errors_en.properties** from section 5 under **src/main/resources/i18n/**. You may add **api-errors.properties** as a default fallback. When registering a bean named **messageSource**, keep in mind Spring Boot has its own MessageSource auto-configuration; projects should pick one unified catalog management strategy to avoid conflicting message sources.
 
-**AcceptHeaderLocaleResolver** dựa vào Accept-Language và danh sách locale hỗ trợ. Ở ví dụ, **vi** là ngôn ngữ mặc định; **en** được hỗ trợ, trong khi các biến thể vùng cần được kiểm thử để xác nhận fallback đúng theo phiên bản Spring và chính sách đã chọn. Resolver này không dùng để thay locale của request bằng cách setLocale ở phía server; client cần gửi Accept-Language phù hợp hoặc hệ thống triển khai một chính sách chọn locale khác rõ ràng.
+**AcceptHeaderLocaleResolver** relies on Accept-Language and the supported locale list. Here **vi** is the default language and **en** is supported, while regional variants should be tested to verify fallback under your Spring version and policy. This resolver is not meant for mutating request locales via server-side setLocale; clients send Accept-Language or the system implements another explicit locale selection policy.
 
-Nếu dùng ngôn ngữ tài khoản, không nên để một request tự sửa locale toàn hệ thống. Ngôn ngữ được chọn cho response phải là **giá trị theo request**, không phải một mutable singleton dùng chung cho nhiều người dùng.
+If using account language preferences, never let one request mutate a global system locale. The chosen response language must be **request-scoped**, never a shared mutable singleton across concurrent users.
 
-### 7.2. Enum lỗi giữ type, status và message key
+### 7.2. Error enum holding type, status, and message key
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -393,9 +393,9 @@ class ApiException extends RuntimeException {
 }
 ~~~
 
-Các giá trị enum **STOCK_CONFLICT** và **ORDER_VERSION_CONFLICT**, status và slug type URI thuộc **contract công khai**. Ngược lại, **messagePrefix** chỉ là key nội bộ để tra bản dịch. Có thể tổ chức key khác đi mà không đổi danh tính lỗi.
+Enum values **STOCK_CONFLICT** and **ORDER_VERSION_CONFLICT**, status, and type URI slug belong to the **public contract**. Conversely, **messagePrefix** is an internal translation lookup key that can change without affecting error identity.
 
-Ví dụ một reservation service có thể ném:
+For example, a reservation service can throw:
 
 ~~~java
 if (availableQuantity < requestedQuantity) {
@@ -403,9 +403,9 @@ if (availableQuantity < requestedQuantity) {
 }
 ~~~
 
-Business logic quyết định có thật sự hết hàng hay không. Một lỗi runtime bất ngờ **không được tùy tiện map thành STOCK_CONFLICT** để hiển thị thông báo dễ nghe; sự phân loại sai sẽ làm client xử lý sai nghiệp vụ.
+Business logic determines whether stock is genuinely insufficient. An unexpected runtime failure **must never be arbitrarily mapped to STOCK_CONFLICT** just to show a nicer message; misclassification causes clients to take wrong business actions.
 
-### 7.3. RestControllerAdvice tạo Problem Details đã dịch
+### 7.3. RestControllerAdvice producing translated Problem Details
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -437,7 +437,7 @@ class ApiErrorHandler {
         PublicApiError error = exception.error();
         ProblemDetail problem = createProblem(error, locale);
 
-        // Chỉ đưa đường dẫn vào instance khi phù hợp với policy bảo mật.
+        // Only place the path in instance when permitted by security policy.
         problem.setInstance(URI.create(request.getRequestURI()));
 
         Object traceId = request.getAttribute("trustedTraceId");
@@ -490,21 +490,21 @@ class ApiErrorHandler {
 }
 ~~~
 
-Handler trên giữ **status/type/code** ở cùng một nơi và chỉ lấy **title/detail** từ MessageSource. Trường **trustedTraceId** là thuộc tính minh họa do một filter/trace middleware đáng tin cậy đặt vào request; nếu chưa có cơ chế đó thì trường có thể vắng mặt. Không tự coi một chuỗi trace ID do client gửi là đã được kiểm tra.
+This handler keeps **status/type/code** in one central place and fetches only **title/detail** from MessageSource. **trustedTraceId** is an illustrative attribute placed on the request by a trusted tracing filter/middleware; if absent, the field can be omitted. Never treat a client-sent trace ID string as verified.
 
-Trong ứng dụng thật cần quyết định rõ:
+In a real application, clarify:
 
-- **Locale được chọn:** phản ánh bản dịch thực sự được dùng, kể cả khi thiếu file locale và phải fallback.
-- **Missing translations:** không để client thấy tên key như **errors.stock.title**; ghi metric/log nội bộ và dùng một câu dự phòng được duyệt.
-- **An toàn URI instance:** đường dẫn có thể chứa ID nhạy cảm; cần cân nhắc rút gọn hoặc bỏ trường tùy chính sách.
-- **Đúng status:** không để một exception handler khác bọc response và đổi HTTP status nhưng giữ field status cũ.
-- **Nơi phát lỗi:** gateway/WAF có thể phát 4xx/5xx trước khi vào Spring, vì vậy cần hợp đồng lỗi riêng hoặc chuẩn hóa ở edge nếu muốn nhất quán.
+- **Chosen locale:** reflects the translation actually used, even when falling back due to missing files.
+- **Missing translations:** never let clients see raw keys like **errors.stock.title**; emit internal logs/metrics and fall back to approved safe prose.
+- **Instance URI safety:** request paths may hold sensitive IDs; consider normalizing or omitting the field per policy.
+- **Accurate status:** do not let another exception handler wrap the response and alter the HTTP status while keeping the old body status.
+- **Error origin:** gateways/WAFs can emit 4xx/5xx before reaching Spring, requiring edge standardization or separate error contracts if uniformity is required.
 
-**Giới hạn quan trọng của ví dụ:** truyền Locale vào handler là cách Spring MVC thường cung cấp locale đã resolve. Khi fallback **từng key** sang catalog của ngôn ngữ khác, header Content-Language của ví dụ sẽ vẫn phản ánh locale request; để phản ánh chính xác ngôn ngữ nội dung, cần giải pháp kiểm tra độ đầy đủ catalog hoặc một translation service trả cả **text + effectiveLocale**. Cách đơn giản cho production là **không publish catalog thiếu key** và kiểm tra lúc build/test.
+**Important limitation of this example:** injecting Locale in the handler uses Spring MVC's resolved request locale. When falling back **per key** to another language's catalog, the Content-Language header in this example still reflects the request locale; to report the exact language of the text, verify catalog completeness or have a translation service return both **text + effectiveLocale**. The simplest production rule is **never shipping incomplete catalogs** and checking completeness at build/test time.
 
-### 7.4. Trả lỗi validation với định danh từng vi phạm
+### 7.4. Returning validation errors with per-violation identifiers
 
-Khi request có nhiều trường sai, một mã chung **VALIDATION_FAILED** giúp client nhận dạng loại lỗi, còn danh sách **violations** cho biết lỗi cụ thể theo trường. **Field name** và **reason code** cần ổn định; **message** được dịch.
+When a request has multiple invalid fields, a shared **VALIDATION_FAILED** code identifies the error category while a **violations** list specifies field errors. **Field name** and **reason code** must remain stable; **message** is translated.
 
 ~~~json
 {
@@ -528,9 +528,9 @@ Khi request có nhiều trường sai, một mã chung **VALIDATION_FAILED** gi�
 }
 ~~~
 
-Phiên bản tiếng Anh **giữ nguyên field/reason/code**, chỉ dịch title/detail/message. Nếu frontend muốn đưa lỗi xuống đúng ô nhập liệu, nó dựa vào **field**; nếu muốn chọn biểu tượng/hành động, dùng **reason**. Không tách tên trường bằng cách phân tích câu “Tên người nhận không được bỏ trống”.
+The English version **keeps identical field/reason/code**, translating only title/detail/message. To attach errors to the right form inputs, the frontend uses **field**; to pick icons/actions, it uses **reason**. Never extract field names by parsing sentences like “Contact name must not be blank”.
 
-Minh họa một handler có thể bổ sung vào **ApiErrorHandler** ở trên:
+Illustrative handler method to add inside **ApiErrorHandler** above:
 
 ~~~java
 import java.util.List;
@@ -580,19 +580,19 @@ ResponseEntity<ProblemDetail> onValidation(
 }
 ~~~
 
-Đoạn code ở trên là **một method được đặt bên trong class ApiErrorHandler**, không phải một Java file độc lập. Để dùng thật, cần bổ sung import trong cùng class và mở rộng cho các lỗi validation khác như **HandlerMethodValidationException**, lỗi JSON không đọc được, lỗi kiểu dữ liệu ở path/query, lỗi constraint ở cấp object và lỗi business validation.
+The code above is **a method placed inside the ApiErrorHandler class**, not a standalone Java file. For real use, add imports to the class and extend coverage to other validation failures such as **HandlerMethodValidationException**, unreadable JSON, path/query type mismatches, object-level constraints, and business validation.
 
-Lưu ý **không gửi rejectedValue mặc định** vào response vì có thể chứa mật khẩu, token, thông tin cá nhân hoặc nội dung dài. Khi cần đưa **giới hạn min/max** cho UI, hãy xuất **dữ liệu có cấu trúc** được phép công khai và giữ kiểu dữ liệu đúng.
+Remember **never to return rejectedValue by default** in responses, as it may contain passwords, tokens, PII, or large payloads. When **min/max bounds** are needed by the UI, output approved **structured data** with proper data types.
 
-### 7.5. Kiểm tra nhiều lỗi mà không lẫn bản dịch
+### 7.5. Checking multiple errors without mixing translation languages
 
-Trường hợp người dùng đặt locale tiếng Anh, một validation message có sẵn từ thư viện trong môi trường mặc định tiếng Việt có thể không cùng ngôn ngữ với phần title. Nếu muốn nhất quán, hãy **chọn nguồn translation có kiểm soát** cho các lỗi công khai và map từ validation constraint sang code công khai, thay vì đưa thẳng **exception.getMessage()** hoặc **FieldError.getDefaultMessage()** ra client.
+If a user sets an English locale, default library validation messages running in a Vietnamese server environment might not match the title language. For consistency, **select a controlled translation source** for public errors and map validation constraints to public codes instead of passing **exception.getMessage()** or **FieldError.getDefaultMessage()** straight to clients.
 
-Với câu có biến động số nhiều hoặc giống ngữ pháp khác nhau, cần catalog đủ khả năng biểu diễn điều đó; không ghép một chuỗi tiếng Việt/Anh cố định vào tên field. Một số trường hợp cần hiển thị **tên trường** đã dịch ở UI, nhưng tên trường trong JSON vẫn phải giữ nguyên.
+For sentences with pluralization or grammatical gender variations, ensure the catalog can express them rather than stitching fixed Vietnamese/English strings onto field names. Sometimes UIs need translated **field labels**, yet JSON field names themselves must remain invariant.
 
-## 8. OpenAPI: tài liệu hóa cấu trúc máy và ví dụ bản dịch
+## 8. OpenAPI: Documenting Machine Structure and Translation Examples
 
-OpenAPI nên tài liệu hóa **cùng một response schema** cho mọi ngôn ngữ. Bản tiếng Việt/Anh là ví dụ của cùng cấu trúc, không tạo ra hai loại lỗi riêng biệt.
+OpenAPI should document **one shared response schema** across all languages. Vietnamese/English versions are examples of the same structure, never two separate error types.
 
 ~~~yaml
 openapi: 3.0.3
@@ -684,146 +684,146 @@ components:
           type: string
 ~~~
 
-Các **required** trong schema là **quyết định của API ví dụ**, không phải tất cả member đều bắt buộc theo RFC 9457. Khi dùng OpenAPI 3.0, hỗ trợ **uri-reference** của một số validator hoặc generator cần kiểm chứng; có thể thay bằng mô tả kiểu string nếu công cụ không hiểu format. Mục tiêu là hợp đồng thống nhất, không phụ thuộc vào một tính năng generator chưa được kiểm thử.
+The **required** fields in the schema are **this example API's decision**, not an RFC 9457 rule mandating every member. Under OpenAPI 3.0, verify whether your validator or generator supports **uri-reference**; fall back to plain string descriptions if tooling rejects the format. The goal is a unified contract, not reliance on untested generator features.
 
-**Không dùng schema theo tên bản dịch** như VietnameseError, EnglishError nếu chúng chỉ khác title/detail. SDK cần kiểu **ApiProblem** và bảng **code/type** ổn định. Một số API có nhiều loại extension khác nhau có thể dùng oneOf/discriminator theo **code** khi cần, nhưng không dùng **locale** để phân loại lỗi nghiệp vụ.
+**Never create schemas named per translation** like VietnameseError or EnglishError when they differ only in title/detail. SDKs need one **ApiProblem** type and a stable **code/type** table. APIs with varying extensions can use oneOf/discriminator by **code** when needed, never by **locale** to classify business errors.
 
-### 8.1. Tài liệu mã lỗi có thể version hóa
+### 8.1. Versionable error code documentation
 
-Một bảng công khai nên chứa:
+A public table should cover:
 
-- Mã HTTP, problem type URI, application code, trường cấu trúc và điều kiện phát lỗi.
-- Hành vi client hợp lệ: hiển thị, tải lại tài nguyên, giảm số lượng, chờ, hoặc liên hệ hỗ trợ.
-- Retry policy nếu có, idempotency và khả năng kết quả chưa rõ.
-- Locale được hỗ trợ và fallback; cách xử lý nếu client không gửi Accept-Language.
-- Chính sách tương thích khi thêm code mới, đổi wording hoặc thay cấu trúc.
+- HTTP status, problem type URI, application code, structured fields, and triggering conditions.
+- Valid client behaviors: display, reload resource, reduce quantity, wait, or contact support.
+- Retry policy if any, idempotency, and possibility of uncertain outcomes.
+- Supported locales and fallbacks; handling when Accept-Language is omitted.
+- Compatibility policy for adding new codes, rewording prose, or changing structures.
 
-Việc dịch tài liệu cũng cần tuân theo nguyên tắc này: trang tiếng Anh và tiếng Việt có thể diễn đạt khác nhau, nhưng cùng xác định một contract.
+Translating documentation follows the same principle: English and Vietnamese pages may be phrased differently while specifying the exact same contract.
 
-## 9. Ai chịu trách nhiệm dịch lỗi: server, client hay gateway?
+## 9. Who Is Responsible for Translating Errors: Server, Client, or Gateway?
 
-Trong hệ thống có web, mobile, server-to-server và microservice, một câu hỏi thiết kế quan trọng là **thành phần nào chọn ngôn ngữ và xuất thông điệp cuối cùng**. Không có một câu trả lời tối ưu cho tất cả sản phẩm, nhưng phải có **ranh giới trách nhiệm rõ ràng**.
+In systems spanning web, mobile, server-to-server, and microservices, an important architectural question is **which component selects the language and renders the final message**. There is no universal best answer for every product, yet there must be **clear responsibility boundaries**.
 
-### 9.1. Cách A: server trả title/detail đã dịch
+### 9.1. Approach A: server returns translated title/detail
 
-**Luồng:** client gửi Accept-Language → REST API chọn locale → MessageSource sinh title/detail → client hiển thị.
+**Flow:** client sends Accept-Language → REST API selects locale → MessageSource produces title/detail → client displays.
 
-Phù hợp khi nhiều client cần thông điệp thống nhất, bên thứ ba không có catalog nội bộ hoặc ứng dụng muốn quản lý nội dung hỗ trợ tại một nơi. Nhưng server phải kiểm soát catalog và fallback đầy đủ; một web app nhiều ngôn ngữ vẫn cần quản lý các thông điệp UI của riêng nó.
+Fits well when multiple clients need unified wording, third parties lack internal catalogs, or the app wants centralized support copy management. The server must ensure complete catalogs and fallbacks; multilingual web apps still manage their own UI chrome.
 
-Ưu điểm: API công bố ví dụ phản hồi theo locale; client đơn giản hơn; đối tác có thể hiển thị detail được trả về. Nhược điểm: server phải triển khai, kiểm thử và phát hành bản dịch; thay lời thoại cần quy trình điều phối.
+Pros: API publishes localized response examples; simpler clients; partners can display returned detail directly. Cons: server must deploy, test, and release translations; copy edits require server coordination.
 
-### 9.2. Cách B: server trả code + dữ liệu, client tự dịch
+### 9.2. Approach B: server returns code + data, client translates locally
 
-**Luồng:** REST API trả code/type và biến số có cấu trúc; web/mobile tra catalog của mình, chọn locale của giao diện và render thông điệp.
+**Flow:** REST API returns code/type and structured variables; web/mobile consults its own catalog, picks the UI locale, and renders the message.
 
-Phù hợp khi giao diện cần kiểm soát ngôn từ, bố cục và ngữ pháp phức tạp. Server vẫn nên trả **Problem Details hợp lệ** với title/detail an toàn và có ý nghĩa làm fallback; client có thể ưu tiên bản dịch UI theo code.
+Fits well when the UI needs full control over phrasing, layout, and complex grammar. The server should still return **valid Problem Details** with safe, meaningful fallback title/detail; clients can prioritize UI translations keyed by code.
 
-Ưu điểm: sản phẩm kiểm soát trải nghiệm ngôn ngữ và có thể hoạt động offline. Nhược điểm: mỗi client phải đồng bộ catalog, xử lý mã mới và có thể chênh lệch wording giữa các phiên bản. Không nên chỉ trả một **translation key nội bộ** rồi coi đó là hợp đồng công khai, trừ khi tổ chức chủ động thiết kế và quản trị key đó như một API contract ổn định.
+Pros: product teams control language UX and support offline mode. Cons: every client must synchronize catalogs, handle new codes, and copy can drift across client versions. Never return an **internal translation key** and call it a public contract unless the organization deliberately governs those keys as a stable API contract.
 
-### 9.3. Cách C: kết hợp hai mô hình
+### 9.3. Approach C: combining both models
 
-Trong nhiều REST API, cách thực tế là:
+In many REST APIs, a pragmatic setup is:
 
-1. Server trả **HTTP status + type + code + machine-readable fields + localized title/detail**.
-2. Web/mobile ưu tiên UX copy do sản phẩm quản lý cho một số code đặc biệt, đồng thời có fallback hiển thị detail của server.
-3. Partner/CLI có thể hiển thị nội dung do server trả mà không phải nhân bản toàn bộ catalog.
-4. **Mọi client xử lý logic theo mã ổn định**, độc lập ai là bên render thông báo.
+1. Server returns **HTTP status + type + code + machine-readable fields + localized title/detail**.
+2. Web/mobile prefers product-managed UX copy for specific codes while falling back to server detail.
+3. Partners/CLIs can display server-returned text without duplicating the entire catalog.
+4. **All clients drive logic from stable codes**, regardless of who renders the message.
 
-Đây là cách tách **khả năng vận hành và tính tương thích** khỏi **lựa chọn trình bày**.
+This decouples **operability and compatibility** from **presentation choices**.
 
-### 9.4. Microservice không nên lan truyền message của nhau làm contract
+### 9.4. Microservices should not propagate each other's prose as a contract
 
-Xét:
+Consider:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Khách
+    actor U as Customer
     participant G as Public API / BFF
     participant O as Order Service
     participant I as Inventory Service
     U->>G: POST /orders + Accept-Language: vi
-    G->>O: Lệnh đặt hàng + trace context
+    G->>O: Order command + trace context
     O->>I: Reserve stock
     I-->>O: code=STOCK_CONFLICT, available=2
     O-->>G: code=STOCK_CONFLICT, available=2
-    G-->>U: 409 + Problem Details tiếng Việt
+    G-->>U: 409 + Vietnamese Problem Details
 ~~~
 
-Trong hệ thống nội bộ, Inventory Service có thể giao tiếp bằng **error code và tham số có cấu trúc**. Public API/BFF chọn ngôn ngữ và biểu diễn cuối cùng theo policy của sản phẩm. Nếu mỗi microservice tự chọn một locale khác nhau, client có thể nhận một response pha tiếng Anh, tiếng Việt hoặc tiếng khác trong cùng một lần xử lý.
+Internally, Inventory Service can communicate via **error codes and structured parameters**. The Public API/BFF selects the final language and representation per product policy. If each microservice independently picks a locale, the client could receive mixed English, Vietnamese, or other fragments in a single response.
 
-**Khi downstream là đối tác bên ngoài:** đối tác có thể chỉ trả status và một message không ổn định. Adapter phải **map tình huống đã hiểu** sang mã lỗi nội bộ ổn định, không lấy nguyên văn thông điệp của đối tác làm **code** hoặc đưa vào response công khai mà không kiểm soát. Nếu không đủ bằng chứng để phân loại, trả lỗi dependency chung phù hợp và ghi chi tiết kỹ thuật ở log nội bộ.
+**When downstream is an external partner:** partners may return only a status and unstable prose. The adapter must **map understood situations** into stable internal error codes—never copying partner prose as a **code** or passing it straight to public responses unchecked. When evidence is insufficient to classify, return an appropriate generic dependency error and record technical details in internal logs.
 
-### 9.5. Xử lý tác vụ bất đồng bộ
+### 9.5. Handling asynchronous tasks
 
-Một job chạy nền hoặc webhook đến sau nhiều giờ thường **không còn HTTP Accept-Language của request ban đầu**. Đừng cố suy luận locale từ thread hiện tại. Nếu một thông báo sau này cần được bản địa hóa (email, push, lịch sử sự kiện), có thể:
+A background job or webhook arriving hours later typically **no longer has the original HTTP request's Accept-Language**. Never infer locale from the current thread. If a later notification (email, push, event history) needs localization, you can:
 
-- Lưu **error code và tham số có cấu trúc** trong job/event, sau đó render theo ngôn ngữ hiện tại của người nhận.
-- Hoặc lưu **locale đã được người dùng chọn khi tạo yêu cầu**, khi nghiệp vụ cần cố định ngôn ngữ cho bản ghi/biên nhận.
-- Với email gửi cho nhiều người nhận, chọn locale **theo từng người nhận**, không gắn một chuỗi dịch duy nhất vào sự kiện nghiệp vụ dùng chung.
+- Store the **error code and structured parameters** in the job/event, then render in the recipient's current language.
+- Or persist the **locale chosen by the user at request time**, when business rules fix language per record/receipt.
+- For emails sent to multiple recipients, pick locale **per recipient**, never baking one translated string into a shared business event.
 
-Trong mọi trường hợp, **dữ liệu sự kiện và audit phải giữ mã lỗi ổn định** để có thể phân tích xuyên ngôn ngữ và qua các bản cập nhật bản dịch.
+In all cases, **event records and audits must retain stable error codes** so analytics work across languages and translation updates.
 
-## 10. Bảo mật và quyền riêng tư trong thông báo đa ngôn ngữ
+## 10. Security and Privacy in Multilingual Messages
 
-Một câu văn được dịch đúng vẫn có thể là lỗi bảo mật nếu nó tiết lộ những chi tiết không nên công khai.
+A properly translated sentence can still be a security bug if it discloses information that should stay private.
 
-### 10.1. Phân loại trước khi dịch
+### 10.1. Classify before translating
 
-| Loại thông tin | Có nên đưa vào detail công khai? | Giải thích |
+| Information type | Include in public detail? | Explanation |
 |---|---|---|
-| Mô tả chung về lỗi request | Thường có | Giúp người dùng sửa request |
-| Tên trường được phép chỉnh sửa | Có thể | Tránh lộ những field nội bộ hoặc trường không được quyền xem |
-| Số lượng còn có thể mua | Chỉ khi nghiệp vụ cho phép | Có thể nhạy cảm theo cửa hàng/khách hàng |
-| Stack trace, class, SQL, connection URL | **Không** | Thuộc thông tin nội bộ và có thể rò hạ tầng |
-| Token, mật khẩu, khóa, cookie | **Không** | Không được xuất trong lỗi/log |
-| Email, số điện thoại của người khác | **Không** | Vi phạm phạm vi quyền dữ liệu |
-| ID request/trace được kiểm soát | Có thể | Hỗ trợ điều tra, không làm lộ định danh nhạy cảm |
-| Trạng thái tồn tại của resource không có quyền truy cập | Theo policy che giấu | Có thể cố ý trả 404 nhất quán |
+| General description of request failure | Usually yes | Helps users fix the request |
+| Editable field names | Allowed | Avoid exposing internal fields or unauthorized fields |
+| Remaining purchasable stock | Only when business policy permits | May be sensitive per store/customer |
+| Stack traces, classes, SQL, connection URLs | **No** | Internal info that leaks infrastructure |
+| Tokens, passwords, keys, cookies | **No** | Must never appear in errors/logs |
+| Other users' email, phone numbers | **No** | Violates data access boundaries |
+| Controlled request/trace ID | Allowed | Aids investigation without exposing sensitive IDs |
+| Existence state of unauthorized resources | Per hiding policy | May intentionally return a consistent 404 |
 
-Ví dụ API đăng nhập không nên trả hai loại lỗi chi tiết khác nhau **“Tài khoản không tồn tại”** và **“Sai mật khẩu”** nếu điều đó cho phép dò tìm user account. Đổi sang tiếng Anh không làm thay đổi yêu cầu bảo mật này: cả hai ngôn ngữ phải bảo đảm cùng mức **information disclosure**.
+For example, a login API must not return two distinct errors **“Account does not exist”** and **“Wrong password”** if that allows user enumeration. Switching to English does not alter this security requirement: both languages must guarantee identical **information disclosure** boundaries.
 
-### 10.2. Không truyền exception message vào bản dịch
+### 10.2. Never pass exception messages into translations
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~java
-// Không nên đưa exception message không kiểm soát ra API public.
+// Do not pass unchecked exception messages to the public API.
 problem.setDetail(exception.getMessage());
 ~~~
 
-Thay vào đó, dùng một **public error category** được phê duyệt:
+Instead, use an approved **public error category**:
 
 ~~~java
-// Chỉ public code và message đã được chọn từ catalog.
+// Only public codes and catalog-selected messages.
 problem.setProperty("code", error.name());
 problem.setDetail(safeLocalizedDetail);
-// Stack trace, upstream response, SQL... chỉ có trong log được phân quyền.
+// Stack traces, upstream responses, SQL... stay only in authorized logs.
 ~~~
 
-**Message injection / XSS:** nếu detail chứa tên sản phẩm hoặc giá trị người dùng nhập vào, cần giới hạn độ dài và kiểm tra phạm vi dữ liệu. Frontend phải hiển thị như **text**, không chèn raw HTML vào DOM. Bản dịch không được biến input thành một đoạn HTML được tin cậy.
+**Message injection / XSS:** if detail contains a product name or user-entered value, bound its length and sanitize scope. Frontends must render it as **plain text**, never inserting raw HTML into the DOM. Translation must not convert user input into trusted HTML.
 
-### 10.3. Locale là input không đáng tin cậy
+### 10.3. Locale is untrusted input
 
-Không xây tên file bằng cách nối thẳng toàn bộ chuỗi **Accept-Language** từ request. Chỉ chọn những locale trong danh sách được phép, giới hạn số phần tử/kích thước header, và không chạy logic đặc biệt dựa trên một tag tùy ý. Không dùng locale làm quyền truy cập hoặc dấu hiệu xác minh danh tính người dùng.
+Never construct file paths by concatenating raw **Accept-Language** strings from requests. Select only from an allowlisted set of locales, limit header length/entry count, and never execute special logic from arbitrary tags. Never treat locale as an access right or identity verification signal.
 
-### 10.4. Không dịch máy móc các giá trị dùng cho logic
+### 10.4. Never mechanically translate values used for logic
 
-Tránh dịch:
+Avoid translating:
 
-- Application code, reason code, HTTP status và JSON property names.
-- Enum nghiệp vụ trong payload khi là **dữ liệu máy** (ví dụ **PENDING**, **PAID**).
-- Order ID, transaction ID, trace ID, idempotency key.
-- ISO timestamp trong dữ liệu máy hoặc số lượng dưới dạng JSON number.
+- Application codes, reason codes, HTTP statuses, and JSON property names.
+- Business enums in payloads acting as **machine data** (e.g., **PENDING**, **PAID**).
+- Order IDs, transaction IDs, trace IDs, idempotency keys.
+- ISO timestamps in machine fields or quantities represented as JSON numbers.
 
-UI có thể **định dạng bản địa hóa** khi hiển thị tiền, ngày giờ, tên trạng thái hoặc số thập phân; điều này không làm thay đổi kiểu dữ liệu và ý nghĩa của trường API. Đừng biến **availableQuantity: 2** thành chuỗi tiếng Việt **“2 sản phẩm”** nếu client cần dùng giá trị đó để tính toán.
+The UI can apply **locale-aware formatting** when displaying currency, dates, status labels, or decimals; this never alters the API field's data type or meaning. Never turn **availableQuantity: 2** into the Vietnamese string **“2 sản phẩm”** if clients need that value for arithmetic.
 
-## 11. Observability: theo dõi lỗi xuyên locale
+## 11. Observability: Tracking Errors Across Locales
 
-Tách log/metric kỹ thuật khỏi nội dung hiển thị là yêu cầu vận hành, không chỉ là lựa chọn UX.
+Separating technical logs/metrics from display copy is an operational necessity, not just a UX preference.
 
-### 11.1. Log nên dựa trên code ổn định
+### 11.1. Logs should rely on stable codes
 
-Một sự kiện log rút gọn:
+A condensed log event:
 
 ~~~json
 {
@@ -837,57 +837,57 @@ Một sự kiện log rút gọn:
 }
 ~~~
 
-Nếu một người dùng tiếng Anh nhận cùng loại lỗi, metric **errorCode=STOCK_CONFLICT** vẫn giống hệt. Nhờ vậy có thể thống kê số lần hết hàng mà không phải cộng nhiều chuỗi bản dịch và phiên bản wording khác nhau.
+If an English user encounters the same error, the metric **errorCode=STOCK_CONFLICT** stays identical. This lets teams count stockout failures without summing across multiple translations and copy revisions.
 
-### 11.2. Không dùng title/detail làm metric label
+### 11.2. Never use title/detail as metric labels
 
-Những nhãn có số lượng giá trị thấp và được kiểm soát thường phù hợp:
+Low-cardinality, controlled labels are usually appropriate:
 
 - HTTP status, method, route template.
-- Application error code đã được công bố.
-- Một vài nhóm locale đã chuẩn hóa nếu mục đích phân tích thực sự cần.
+- Published application error code.
+- A small set of normalized locale groups if analysis genuinely needs them.
 
-**Không nên gắn detail đã nội suy**, email, user ID, URL có ID riêng hoặc nguyên chuỗi Accept-Language làm label. Chúng tạo **cardinality rất cao**, tăng chi phí, gây rò dữ liệu và làm dashboard khó dùng.
+**Never attach interpolated detail**, emails, user IDs, URLs with individual IDs, or raw Accept-Language strings as labels. They cause **very high cardinality**, raise costs, leak data, and clutter dashboards.
 
-### 11.3. Cùng code giúp đo hiệu quả bản dịch
+### 11.3. Shared codes help measure translation effectiveness
 
-Có thể đo:
+You can measure:
 
-- Tỷ lệ lỗi theo **code**, không phụ thuộc ngôn ngữ.
-- Tỷ lệ response phải fallback vì thiếu key, theo locale đã biết.
-- Tỷ lệ client không nhận diện được code mới (nếu có telemetry phù hợp).
-- Tỷ lệ người dùng sửa request thành công sau khi thấy thông báo.
-- Tần suất phiên dịch thay đổi copy hoặc khiến giao diện bị cắt dòng.
+- Error rate by **code**, independent of language.
+- Rate of responses falling back due to missing keys, per known locale.
+- Rate of clients failing to recognize new codes (if appropriate telemetry exists).
+- Rate of users successfully fixing requests after viewing a message.
+- Frequency of copy edits or UI line-wrapping issues in translations.
 
-Nếu wording được đổi để người dùng dễ hiểu hơn, đó là **thay đổi nội dung hiển thị**. Nên đánh giá bằng hành vi người dùng; không làm tăng giảm số lượng code hoặc tự thay đổi retry policy.
+Improving wording for clarity is a **presentation change**. Evaluate it through user behavior; it must not alter code counts or silently modify retry policies.
 
-## 12. Kiểm thử hợp đồng và quốc tế hóa
+## 12. Testing Contracts and Internationalization
 
-Test cần chứng minh đồng thời **hai điều**: thông điệp có thể khác nhau giữa các locale, còn **danh tính lỗi và cấu trúc máy vẫn đúng**.
+Tests must prove **both conditions** simultaneously: messages can differ across locales, while **error identity and machine structure remain intact**.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| Kịch bản | Đầu vào | Kết quả mong đợi |
+| Scenario | Input | Expected result |
 |---|---|---|
-| Tiếng Việt | Accept-Language: vi | title/detail tiếng Việt, Content-Language phù hợp |
-| Tiếng Anh | Accept-Language: en | title/detail tiếng Anh, Content-Language phù hợp |
-| Biến thể vùng | Accept-Language: vi-VN hoặc en-US | Chọn locale hỗ trợ theo policy, không đổi code/type |
-| Ưu tiên q | vi;q=0.4,en;q=0.9 | Chọn tiếng Anh nếu danh mục hỗ trợ và negotiation đúng |
-| Thiếu header | Không gửi Accept-Language | Dùng ngôn ngữ mặc định đã công bố |
-| Locale không hỗ trợ | Accept-Language: fr | Fallback an toàn, không trả tên translation key |
-| Missing key | Cố ý bỏ một bản dịch trong test | Build/test báo thiếu hoặc fallback theo policy; không rò key |
-| Validation nhiều field | Gửi request thiếu dữ liệu | field/reason/code ổn định; chỉ message thay đổi |
-| 401/403/404 | Truy cập resource không có quyền | Nội dung hai locale không tiết lộ thêm thông tin |
-| Cache | Gọi cùng URI với vi rồi en qua gateway | Không trả nhầm bản dịch hoặc dữ liệu của người khác |
-| Mã lỗi mới | Client cũ không biết code | Fallback hiển thị chung, không crash |
-| Đồng thời nhiều user | Gửi song song vi/en | Không lẫn locale giữa các request |
-| Job bất đồng bộ | Email/push sau vài giờ | Chọn locale theo policy lưu trên job hoặc người nhận |
+| Vietnamese | Accept-Language: vi | Vietnamese title/detail, matching Content-Language |
+| English | Accept-Language: en | English title/detail, matching Content-Language |
+| Regional variants | Accept-Language: vi-VN or en-US | Picks supported locale per policy, unchanged code/type |
+| q priority | vi;q=0.4,en;q=0.9 | Picks English when supported and negotiation matches |
+| Missing header | No Accept-Language sent | Uses published default language |
+| Unsupported locale | Accept-Language: fr | Safe fallback, never returns raw translation key |
+| Missing key | Intentionally omit a translation in test | Build/test flags missing key or falls back per policy; no key leak |
+| Multi-field validation | Submit request missing fields | Stable field/reason/code; only message changes |
+| 401/403/404 | Access unauthorized resource | Neither locale leaks additional info |
+| Cache | Call same URI with vi then en via gateway | Never serves wrong language or another user's data |
+| New error code | Old client lacks code | Falls back to generic display, does not crash |
+| Concurrent multi-user | Parallel vi/en requests | No cross-request locale leakage |
+| Async job | Email/push hours later | Selects locale per persisted job or recipient policy |
 
-Với bảng này, các yêu cầu thực tế cần có **test data, build version, owner, tiêu chí PASS/FAIL và bằng chứng**; ma trận là hướng dẫn xây bài test chứ không có nghĩa test đã được chạy.
+With this table, real requirements need **test data, build version, owner, PASS/FAIL criteria, and evidence**; the matrix guides test authoring and does not imply tests have already run.
 
-### 12.2. Ví dụ MockMvc kiểm tra hai ngôn ngữ
+### 12.2. MockMvc example testing two languages
 
-Với controller test có thể tạo tình huống ném **ApiException(STOCK_CONFLICT)**, cách kiểm tra:
+Given a controller test able to trigger **ApiException(STOCK_CONFLICT)**:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -939,37 +939,37 @@ class ErrorLocalizationTest {
 }
 ~~~
 
-**Điều kiện để test này chạy:** phải có endpoint **POST /v1/reservations** với service/stub được chuẩn bị để cố ý trả STOCK_CONFLICT cho payload ví dụ; cấu hình LocaleResolver, MessageSource và ApiErrorHandler như các phần trước. Đoạn test là **mẫu**, chưa bao gồm controller/service/stub nên không tự chạy độc lập. Trong dự án thật, nên bổ sung test song song nhiều locale và tình huống fallback/thiếu key.
+**Conditions to run this test:** an endpoint **POST /v1/reservations** with a service/stub prepared to return STOCK_CONFLICT for the sample payload, plus LocaleResolver, MessageSource, and ApiErrorHandler configured as shown earlier. This is a **template test**, omitting the controller/service/stub so it will not run standalone. In a real project, add concurrent multi-locale tests and fallback/missing-key tests.
 
-Test **không nên** dùng sự khác biệt trong title để kết luận đó là hai lỗi khác nhau. Assertion về title chứng minh bản dịch, còn assertion về **code/type/status** chứng minh tính tương thích.
+Tests **must not** treat title differences as implying two distinct error types. Assertions on title verify translation, while assertions on **code/type/status** verify contract compatibility.
 
-### 12.3. Kiểm thử thiếu key trước khi triển khai
+### 12.3. Checking for missing keys before deployment
 
-Một quality gate của quá trình build có thể:
+A build quality gate can:
 
-1. Xác định tập **message keys** bắt buộc từ bảng code lỗi công khai.
-2. So sánh sự hiện diện của từng key trong mỗi locale được hỗ trợ.
-3. Kiểm tra placeholder giống nhau về **số lượng, thứ tự và kiểu tham số**; không để bản tiếng Anh có {1} khi chỉ truyền {0}.
-4. Kiểm tra encoding UTF-8, ký tự đặc biệt, tiếng Việt có dấu và quy tắc MessageFormat.
-5. Chạy contract tests với cả bản dịch và fallback, bao gồm thời điểm response do **gateway** tự phát sinh.
+1. Derive required **message keys** from the public error code catalog.
+2. Verify presence of every key in each supported locale.
+3. Verify placeholders match in **count, order, and parameter types**; never let English have `{1}` when only `{0}` is passed.
+4. Check UTF-8 encoding, special characters, accented Vietnamese characters, and MessageFormat quoting rules.
+5. Run contract tests covering translations and fallbacks, including responses generated by **gateways**.
 
-Không nên chỉ phát hiện key thiếu khi khách hàng lần đầu chọn một ngôn ngữ ít dùng. Với các locale có bản dịch chưa hoàn chỉnh, phải công bố rõ chính sách fallback và không gửi header Content-Language gây hiểu sai.
+Never wait until a customer picks an underused language in production to discover missing keys. For partially translated locales, publish the fallback policy explicitly and avoid emitting misleading Content-Language headers.
 
-### 12.4. Kiểm thử qua đường gateway và CDN
+### 12.4. Testing through gateways and CDNs
 
-@RestControllerAdvice chỉ xử lý lỗi **đã tới Spring**. Ví dụ, một API gateway có thể tự trả **401**, **403**, **429**, **502**, **503** hoặc **504**. Nếu yêu cầu hệ thống là một định dạng Problem Details nhất quán, cần kiểm thử các lỗi do gateway phát sinh:
+`@RestControllerAdvice` only handles errors **that reach Spring**. For instance, an API gateway may directly emit **401**, **403**, **429**, **502**, **503**, or **504**. If the platform requires a consistent Problem Details format, test gateway-generated errors:
 
-- Gateway có giữ **code/type ổn định** giữa locale không?
-- Lỗi do chính gateway tạo có được ánh xạ vào catalog chung hay một public code phù hợp không?
-- Header **Content-Language** và **Cache-Control** có đúng không?
-- Không biến một lỗi **401/403** thành thông tin cho phép đoán người dùng/tài nguyên tồn tại.
-- Client không hiểu một lỗi edge mới có fallback an toàn hay không?
+- Does the gateway preserve **stable code/type** across locales?
+- Are gateway-originated errors mapped to the shared catalog or an appropriate public code?
+- Are **Content-Language** and **Cache-Control** headers accurate?
+- Do **401/403** responses avoid disclosing whether users or resources exist?
+- Do clients handle an unfamiliar edge error with a safe fallback?
 
-Đây là **kiểm thử tích hợp**. Một unit test cho MessageSource không chứng minh CDN hoặc WAF sẽ tuân theo cùng contract.
+This is **integration testing**. A unit test on MessageSource does not prove a CDN or WAF obeys the same contract.
 
-## 13. Chuyển đổi từ API cũ mà không phá vỡ client
+## 13. Migrating Legacy APIs Without Breaking Clients
 
-Giả sử API phiên bản cũ chỉ trả:
+Suppose a legacy API version only returns:
 
 ~~~json
 {
@@ -978,21 +978,21 @@ Giả sử API phiên bản cũ chỉ trả:
 }
 ~~~
 
-Một số client dùng chuỗi **error** để phân loại, số khác hiển thị **message**. Việc đổi ngay cả hai thành tiếng Anh theo Accept-Language có thể làm những client cũ không nhận ra lỗi.
+Some clients match the **error** string to classify errors, while others display **message**. Immediately translating both into English based on Accept-Language can break legacy clients expecting the Vietnamese strings.
 
-### 13.1. Lộ trình migration được khuyến nghị
+### 13.1. Recommended migration path
 
-**Giai đoạn 1 — Thêm danh tính ổn định:** bổ sung **code** và **type**, giữ trường lỗi cũ trong thời gian tương thích đã công bố; cập nhật tài liệu rằng trường legacy không được dùng để phân loại. Chọn HTTP status đúng cho từng trường hợp.
+**Phase 1 — Add stable identity:** add **code** and **type**, retaining legacy error fields during a published compatibility window; document that legacy fields must no longer be used for classification. Select accurate HTTP statuses for each case.
 
-**Giai đoạn 2 — Nâng SDK/client:** chuyển tất cả nhánh xử lý lỗi sang **code/type/status**. Xây fallback khi gặp code chưa biết. Nếu UI cần localized string, sử dụng title/detail hoặc catalog phía client.
+**Phase 2 — Upgrade SDKs/clients:** move all error-handling branches to **code/type/status**. Implement fallbacks for unknown codes. If the UI needs localized strings, use title/detail or a client-side catalog.
 
-**Giai đoạn 3 — Bắt đầu negotiation ngôn ngữ:** chỉ áp dụng khi hợp đồng đã được thông báo và client cũ không còn dựa vào chuỗi tiếng Việt mặc định, hoặc thêm phiên bản/endpoint tương thích tách biệt. Kiểm thử bản dịch và quan sát client theo phiên bản.
+**Phase 3 — Enable language negotiation:** activate only once the contract is announced and old clients no longer rely on default Vietnamese strings, or introduce a separate compatible version/endpoint. Test translations and monitor client versions.
 
-**Giai đoạn 4 — Chuẩn hóa Problem Details:** sử dụng **application/problem+json** cho lỗi theo hợp đồng được version hóa. Nếu thay media type hoặc schema làm client cũ không parse được, phải dùng biện pháp tương thích rõ ràng thay vì giả định rằng mọi client chấp nhận JSON nào cũng giống nhau.
+**Phase 4 — Standardize Problem Details:** serve **application/problem+json** for errors under a versioned contract. If changing media types or schemas breaks old parsers, apply explicit compatibility measures rather than assuming all clients treat every JSON media type identically.
 
-**Giai đoạn 5 — Dọn legacy sau thời hạn:** chỉ loại bỏ trường cũ khi có bằng chứng client đã nâng cấp hoặc chính sách hỗ trợ đã hết hiệu lực; lưu ADR và thông báo thay đổi breaking change.
+**Phase 5 — Retire legacy fields after deadline:** remove old fields only when telemetry proves clients migrated or support windows expired; record an ADR and announce the breaking change.
 
-Một response chuyển tiếp trong giai đoạn đầu có thể là:
+An early transitional response might look like:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -1007,119 +1007,119 @@ Cache-Control: no-store
 }
 ~~~
 
-Không tuyên bố đây là **Problem Details RFC 9457** nếu media type và cấu trúc chưa tuân theo hợp đồng mới. Khi hoàn tất migration, dùng một dạng public contract được tài liệu hóa và kiểm thử thực tế, hạn chế hỗ trợ song song quá nhiều cấu trúc lâu dài.
+Do not claim this is **RFC 9457 Problem Details** if media type and structure do not yet conform to the new contract. Once migration completes, enforce one documented and tested public contract, avoiding long-term maintenance of too many parallel shapes.
 
-### 13.2. Thay đổi nào là breaking?
+### 13.2. Which changes are breaking?
 
-| Thay đổi | Tác động tương thích thường gặp |
+| Change | Typical compatibility impact |
 |---|---|
-| Sửa câu chữ title/detail trong một locale | **Không nên** ảnh hưởng logic client đúng chuẩn; vẫn cần review UX |
-| Thêm locale mới, giữ fallback cũ | Thường tương thích, nhưng phải kiểm tra negotiation/cache |
-| Thêm error code mới cho tình huống mới | Client cần fallback; có thể ảnh hưởng client chỉ xử lý whitelist |
-| Đổi **STOCK_CONFLICT** thành tên khác | **Breaking** nếu client dùng code cũ |
-| Đổi type URI nhưng vẫn cùng lỗi | **Breaking** với client dùng type để nhận diện |
-| Đổi 409 thành 200 hoặc 422 | Có thể **breaking** với retry, exception handling và SDK |
-| Đổi kiểu dữ liệu **availableQuantity** từ number sang localized string | **Breaking** với consumer dùng dữ liệu máy |
-| Đổi media type/schema mà client không hỗ trợ | Có thể **breaking** dù thông điệp vẫn là tiếng Việt |
+| Editing title/detail wording in one locale | **Should not** affect compliant client logic; still review UX |
+| Adding a new locale while keeping old fallback | Usually compatible, though negotiation/cache must be checked |
+| Adding a new error code for a new scenario | Clients need fallbacks; may affect allowlist-only clients |
+| Renaming **STOCK_CONFLICT** | **Breaking** if clients depend on the old code |
+| Changing type URI for the same error | **Breaking** for clients identifying via type |
+| Changing 409 to 200 or 422 | Potentially **breaking** for retries, exception handling, and SDKs |
+| Changing **availableQuantity** type from number to localized string | **Breaking** for machine data consumers |
+| Changing media type/schema unsupported by clients | Potentially **breaking** even if messages remain Vietnamese |
 
-Vì vậy, muốn i18n an toàn phải xác định **đường ranh giữa presentation và contract** trước khi bắt đầu dịch. “Chỉ sửa lời nhắn” sẽ trở thành breaking change nếu hệ thống cũ đã lấy lời nhắn làm khóa nghiệp vụ.
+Therefore, safe i18n requires drawing the **boundary between presentation and contract** before translating anything. “Just fixing a message” becomes a breaking change if the legacy system used the message as a business key.
 
-## 14. Các anti-pattern cần tránh
+## 14. Anti-Patterns to Avoid
 
-### 14.1. So sánh chuỗi thông điệp để xử lý lỗi
+### 14.1. Comparing message strings to handle errors
 
 ~~~javascript
-// Fragile: chỉ cần đổi bản dịch là nhánh xử lý không còn chạy.
+// Fragile: changing a translation stops this branch from running.
 if (error.message === "Không đủ hàng") {
   showAdjustCartDialog();
 }
 
-// Stable: xử lý theo code công khai.
+// Stable: handle via public code.
 if (error.code === "STOCK_CONFLICT") {
   showAdjustCartDialog();
 }
 ~~~
 
-Chủ động thêm lỗi mới vào bảng code hoặc tài liệu; không dùng regex kiểm tra những từ như **invalid**, **expired**, **không hợp lệ** trong detail.
+Proactively add new errors to the code table or docs; never run regexes matching words like **invalid**, **expired**, or **không hợp lệ** inside detail.
 
-### 14.2. Dịch luôn mã lỗi
+### 14.2. Translating the error code itself
 
-Sai:
+Wrong:
 
 ~~~json
 {"code":"KHONG_DU_HANG","message":"Không đủ hàng"}
 ~~~
 
-Nếu cùng lỗi lại trả **INSUFFICIENT_STOCK** cho người dùng tiếng Anh, danh tính không ổn định. Hãy chọn một mã công khai nhất quán và giữ nguyên ở mọi locale:
+If the same failure returns **INSUFFICIENT_STOCK** for English users, identity is unstable. Choose one consistent public code and keep it identical across every locale:
 
 ~~~json
 {"code":"STOCK_CONFLICT","message":"Không đủ hàng"}
 ~~~
 
-### 14.3. Mỗi lần dịch tạo một type URI mới
+### 14.3. Creating a new type URI per translation
 
-Problem type phân loại lỗi. URI dịch theo ngôn ngữ biến một loại lỗi thành nhiều loại và làm SDK/analytics phân mảnh. Tài liệu về type có thể được bản địa hóa, **type URI trong response giữ nguyên**.
+Problem type classifies the error. Language-specific URIs split one error type into many and fragment SDKs/analytics. Documentation at the type URI can be localized, while **the type URI in responses stays unchanged**.
 
-### 14.4. Trả một thông điệp lỗi nội bộ đã dịch nhầm ra ngoài
+### 14.4. Passing translated internal error messages outward
 
-Một thông điệp database như **Duplicate key value violates unique constraint** không phải câu giúp người dùng sửa lỗi, có thể chứa thông tin schema. Cần map sang lỗi công khai có nguyên nhân rõ ràng, ví dụ **ORDER_VERSION_CONFLICT**, hoặc lỗi chung an toàn khi chưa biết.
+A database error like **Duplicate key value violates unique constraint** is neither helpful to users for fixing inputs nor safe from exposing schemas. Map to a clear public error like **ORDER_VERSION_CONFLICT**, or a safe generic error when unknown.
 
-### 14.5. Bản dịch không đầy đủ làm lộ key
+### 14.5. Incomplete translations leaking keys
 
-Nếu một locale thiếu **errors.orderVersion.detail**, đừng trả nguyên key đó trong trường detail. Thiết lập fallback có thông điệp an toàn và kiểm tra catalog trước release. Với response pha nhiều ngôn ngữ, chọn cách báo cáo Content-Language thận trọng và sửa catalog.
+If a locale lacks **errors.orderVersion.detail**, never return that raw key inside detail. Configure safe-prose fallbacks and check catalogs pre-release. For mixed-language fallback responses, set Content-Language carefully and fix the catalog.
 
-### 14.6. Lưu locale trên biến toàn cục chia sẻ giữa request
+### 14.6. Storing locale in a shared global variable across requests
 
-Khi hai request vi và en chạy đồng thời, mutable global có thể làm người dùng nhận ngôn ngữ của nhau. Locale phải gắn **đúng request context** hoặc đúng notification recipient; không lưu thành một giá trị thay đổi được của toàn application.
+When Vietnamese and English requests run concurrently, a mutable global causes users to receive each other's languages. Bind locale strictly to the **request context** or notification recipient; never store it as an application-wide mutable value.
 
-### 14.7. Dùng Vary như một cơ chế phân quyền
+### 14.7. Using Vary as an authorization control
 
-**Vary: Accept-Language** chỉ hỗ trợ lựa chọn representation theo ngôn ngữ tại cache tuân chuẩn. Nó không thay cho **Cache-Control: private/no-store**, kiểm tra authorization, tenant isolation và cơ chế bảo vệ dữ liệu cá nhân.
+**Vary: Accept-Language** only helps compliant caches pick representations by language. It does not substitute for **Cache-Control: private/no-store**, authorization checks, tenant isolation, or PII protection.
 
-### 14.8. Mã lỗi gắn với bản dịch thay vì hành động
+### 14.8. Tying error codes to presentation rather than action
 
-Không thiết kế code như **DISPLAY_RED_TOAST**, **MESSAGE_FOR_VIETNAMESE** hoặc **PLEASE_TRY_AGAIN**. Chúng mô tả giao diện hoặc wording hơn là bản chất lỗi. Một code tốt diễn đạt **điều kiện có thể nhận diện, hành vi nào cần xử lý và phạm vi nghiệp vụ**.
+Do not name codes **DISPLAY_RED_TOAST**, **MESSAGE_FOR_VIETNAMESE**, or **PLEASE_TRY_AGAIN**. They describe UI widgets or prose instead of error nature. Good codes express **the recognizable condition, required handling behavior, and business scope**.
 
-### 14.9. Chỉ quốc tế hóa lỗi từ Spring
+### 14.9. Internationalizing only Spring errors
 
-Lỗi do **API gateway, WAF, proxy** tạo ra có thể đi thẳng tới client mà không qua **@RestControllerAdvice**. Nếu yêu cầu nền tảng là contract lỗi đồng nhất, phải chuẩn hóa ở mọi tầng trả HTTP response hoặc nêu rõ ngoại lệ trong tài liệu.
+Errors emitted by **API gateways, WAFs, and proxies** can reach clients directly without touching **@RestControllerAdvice**. If the platform requires a uniform error contract, standardize across every layer returning HTTP responses or document exceptions clearly.
 
-## 15. Bài tập: thiết kế API lỗi đa ngôn ngữ cho đơn hàng
+## 15. Exercise: Designing a Multilingual Order Error API
 
-Một ứng dụng giao hàng phục vụ **vi**, **en** và dự định mở rộng thêm một ngôn ngữ thứ ba. Hệ thống có ba tình huống:
+A delivery app supports **vi**, **en**, and plans to add a third language. The system has three scenarios:
 
-- Khách cập nhật đơn hàng bằng phiên bản cũ.
-- Người dùng nhập địa chỉ giao hàng rỗng.
-- Dịch vụ báo giá vận chuyển tạm thời không sẵn sàng.
+- Customer updates an order using a stale version.
+- User enters a blank shipping address.
+- Shipping quote service is temporarily unavailable.
 
-Nhóm phát triển hiện trả:
+The team currently returns:
 
 ~~~json
 {"error": "Đơn đã thay đổi", "message": "Hãy tải lại đơn"}
 ~~~
 
-App Android cũ kiểm tra giá trị **error** để quyết định tải lại đơn; app iOS chỉ hiển thị **message**. Hệ thống có Spring API, API gateway trả lỗi 503 khi không có upstream khả dụng, và một worker gửi email thông báo sau khi đặt hàng.
+Legacy Android apps inspect the **error** string to decide whether to reload the order; iOS only displays **message**. The system uses a Spring API, an API gateway returning 503 when no upstream is available, and an email worker notifying users after order placement.
 
-### 15.1. Nhiệm vụ
+### 15.1. Tasks
 
-1. Xác định **HTTP status, problem type URI và code ổn định** cho ba tình huống.
-2. Viết hai payload **application/problem+json** cho lỗi cập nhật đơn, tương ứng tiếng Việt và tiếng Anh; chỉ rõ trường nào đổi.
-3. Thiết kế header **Accept-Language**, **Content-Language**, **Cache-Control**, **Vary**; nêu chính sách khi locale không được hỗ trợ.
-4. Thiết kế validation **violations** để frontend đánh dấu đúng **shippingAddress** mà không phân tích bản dịch.
-5. Đề xuất cách xử lý lỗi 503 do **gateway tự tạo** để client nhận danh tính lỗi ổn định.
-6. Lập kế hoạch nâng cấp Android/iOS mà không gây hỏng app cũ; mô tả khi nào được phép dịch trường error legacy.
-7. Với worker gửi email sau nhiều giờ, chọn locale dựa trên thông tin nào? Những gì phải lưu vào event để không mất danh tính lỗi?
-8. Nêu ít nhất năm kiểm thử chứng minh hai ngôn ngữ khác câu chữ nhưng cùng logic nghiệp vụ.
+1. Specify **HTTP status, problem type URI, and stable code** for all three scenarios.
+2. Write two **application/problem+json** payloads for the order-update conflict in Vietnamese and English; specify which fields change.
+3. Design **Accept-Language**, **Content-Language**, **Cache-Control**, and **Vary** headers; state the policy when a locale is unsupported.
+4. Design validation **violations** so the frontend highlights **shippingAddress** accurately without parsing translations.
+5. Propose how to handle gateway-generated **503** errors so clients still get stable error identities.
+6. Plan Android/iOS upgrades without breaking legacy apps; describe when translating the legacy `error` field becomes safe.
+7. For the email worker running hours later, what determines locale selection? What must be persisted in the event to preserve error identity?
+8. List at least five tests proving two languages differ in wording while preserving identical business logic.
 
-### 15.2. Một lời giải tham khảo
+### 15.2. Reference solution
 
-| Tình huống | HTTP | Type URI | Code |
+| Scenario | HTTP | Type URI | Code |
 |---|---:|---|---|
-| Cập nhật đơn từ phiên bản cũ | **409** | /problems/order-version-conflict | ORDER_VERSION_CONFLICT |
-| Địa chỉ giao hàng rỗng | **400** | /problems/validation-failed | VALIDATION_FAILED |
-| Dịch vụ báo giá tạm không khả dụng | **503** theo hợp đồng được chọn | /problems/temporarily-unavailable | SERVICE_TEMPORARILY_UNAVAILABLE |
+| Updating order with stale version | **409** | /problems/order-version-conflict | ORDER_VERSION_CONFLICT |
+| Blank shipping address | **400** | /problems/validation-failed | VALIDATION_FAILED |
+| Quote service temporarily unavailable | **503** per chosen contract | /problems/temporarily-unavailable | SERVICE_TEMPORARILY_UNAVAILABLE |
 
-Với lỗi version conflict, một response tiếng Việt:
+For version conflict, a Vietnamese response:
 
 ~~~json
 {
@@ -1132,7 +1132,7 @@ Với lỗi version conflict, một response tiếng Việt:
 }
 ~~~
 
-Bản tiếng Anh:
+English version:
 
 ~~~json
 {
@@ -1145,9 +1145,9 @@ Bản tiếng Anh:
 }
 ~~~
 
-Server chỉ trả **currentVersion** nếu người gọi được phép xem phiên bản đó. Các giá trị **409, type, code, currentVersion** không bị dịch. Nếu dùng ETag và If-Match theo hợp đồng HTTP, khi precondition thất bại có thể phù hợp hơn với **412 Precondition Failed**; bài tập chọn 409 cho **business-level version conflict** để minh họa, không phủ nhận 412 trong trường hợp dùng HTTP conditional request.
+The server returns **currentVersion** only if the caller is authorized to view that version. **409, type, code, currentVersion** are never translated. If using ETag and If-Match per HTTP contract, precondition failure may fit **412 Precondition Failed** better; the exercise chooses 409 for a **business-level version conflict** as an example, without contradicting 412 for HTTP conditional requests.
 
-Với validation, danh sách có thể là:
+For validation, the list can be:
 
 ~~~json
 {
@@ -1162,43 +1162,43 @@ Với validation, danh sách có thể là:
 }
 ~~~
 
-Đây là **trích đoạn extension fields**, không phải một Problem Details đầy đủ; khi trả thật cần thêm status/type/title và media type như hợp đồng.
+This is an **extension-field excerpt**, not a full Problem Details object; real responses must include status/type/title and the contracted media type.
 
-Đối với gateway 503, hãy cấu hình lớp gateway phát một **errorCode/type** công khai nếu khả năng cho phép, hoặc dùng gateway error-response mapping đã được kiểm thử; không hy vọng Spring sẽ xử lý lỗi khi request chưa đến nó. Bản dịch có thể được thực hiện ở gateway hoặc ở một lớp xử lý lỗi thống nhất, nhưng phải giữ cùng code.
+For gateway 503s, configure the gateway to emit a public **errorCode/type** if supported, or use a tested gateway error-response mapping; do not expect Spring to handle requests that never reach it. Translation can occur at the gateway or a unified error layer while keeping the exact same code.
 
-Android cũ cần nâng cấp sang đọc **code** trước; trong giai đoạn tương thích giữ **error** cũ theo contract. iOS chỉ hiển thị có thể chấp nhận message được dịch nếu parse và display an toàn, nhưng vẫn phải test các phần màn hình/flow liên quan. Sau khi biết tỷ lệ phiên bản đã được chuyển đổi, mới xác nhận thời hạn bỏ trường legacy.
+Legacy Android must upgrade to read **code** first; keep legacy **error** unchanged during the compatibility window. Display-only iOS can accept translated messages provided parsing and rendering are safe, though screens/flows still require testing. Only after adoption metrics confirm old versions migrated do you set a retirement date for legacy fields.
 
-Worker lưu **event type/error code, tham số có cấu trúc, người nhận và lựa chọn locale theo policy**; không lưu một message tiếng Việt để dùng lại cho mọi người. Cần kiểm tra fallback trong trường hợp người dùng đổi ngôn ngữ sau khi tạo đơn.
+The worker persists **event type/error code, structured parameters, recipient, and locale choice per policy**; never store a single Vietnamese message for all recipients. Verify fallbacks if a user changes language after placing the order.
 
-Kiểm thử tiêu biểu: vi/en trên cùng lỗi; Accept-Language ưu tiên q; locale unsupported; không có header; nhiều request song song; validation giữ field/reason; gateway tạo 503; cache không rò ngôn ngữ/dữ liệu; client cũ và client mới xử lý cùng lỗi.
+Representative tests: vi/en on the same error; Accept-Language q-value priority; unsupported locale; missing header; concurrent requests; validation preserving field/reason; gateway-emitted 503; cache avoiding language/data leaks; old and new clients handling the same error.
 
-## 16. Checklist trước khi phát hành API đa ngôn ngữ
+## 16. Pre-Release Checklist for Multilingual APIs
 
-- [ ] Mỗi lỗi có **HTTP status**, **problem type URI**, **application code** và hành vi client được công bố rõ.
-- [ ] **Type/code/status** và tên JSON property **không đổi** theo locale.
-- [ ] **Title/detail/violation.message** có thể dịch; **field/reason/ID/numeric fields** giữ ngữ nghĩa và kiểu dữ liệu.
-- [ ] Có **Accept-Language**, chính sách locale được hỗ trợ và fallback rõ ràng; **Content-Language** phản ánh nội dung thực tế.
-- [ ] **Accept** và **Content-Type** được xử lý độc lập với lựa chọn ngôn ngữ.
-- [ ] **Cache-Control**, **Vary** và cache key được kiểm chứng trên đường qua CDN/gateway; không lưu lỗi cá nhân nhạy cảm ngoài ý muốn.
-- [ ] Catalog bản dịch có cùng các key, placeholder và quy tắc định dạng; không để lộ key thiếu cho client.
-- [ ] Bản dịch và dữ liệu nội suy không tiết lộ thông tin nội bộ, PII, token hoặc resource không có quyền truy cập.
-- [ ] Spring exception handler không map mọi exception thành cùng mã hoặc làm sai HTTP status.
-- [ ] Validation trả **field/reason** ổn định để frontend xử lý không phụ thuộc câu chữ.
-- [ ] Error do gateway tạo được kiểm thử; không giả định mọi request lỗi đều đến Spring.
-- [ ] Log/trace/metric nhóm theo **error code và route template**, không dùng localized detail làm metric label.
-- [ ] Có test cho **vi/en, fallback, thiếu key, concurrent requests, client cũ, cache, validation và gateway**.
-- [ ] OpenAPI trình bày một schema lỗi ổn định với ví dụ đa ngôn ngữ; SDK có fallback khi gặp code mới.
-- [ ] Khi thay nội dung bản dịch, nhóm kiểm tra UX và security, nhưng **không đổi danh tính lỗi**.
+- [ ] Every error has published **HTTP status**, **problem type URI**, **application code**, and client behavior.
+- [ ] **Type/code/status** and JSON property names **do not vary** by locale.
+- [ ] **Title/detail/violation.message** are translatable; **field/reason/ID/numeric fields** keep their semantics and types.
+- [ ] **Accept-Language**, supported locales, and fallback policies are explicit; **Content-Language** reflects actual content.
+- [ ] **Accept** and **Content-Type** are negotiated independently of language choice.
+- [ ] **Cache-Control**, **Vary**, and cache keys are verified across CDN/gateway paths; private sensitive errors are not inadvertently cached.
+- [ ] Translation catalogs share identical keys, placeholders, and formatting rules; missing keys never leak to clients.
+- [ ] Translations and interpolated values never leak internals, PII, tokens, or unauthorized resources.
+- [ ] Spring exception handlers do not collapse all exceptions into one code or distort HTTP statuses.
+- [ ] Validation returns stable **field/reason** pairs so frontends act independently of prose.
+- [ ] Gateway-generated errors are tested; never assume every failing request reaches Spring.
+- [ ] Logs/traces/metrics group by **error code and route template**, never using localized detail as metric labels.
+- [ ] Tests cover **vi/en, fallbacks, missing keys, concurrent requests, legacy clients, caches, validation, and gateways**.
+- [ ] OpenAPI documents one stable error schema with multilingual examples; SDKs include fallbacks for new codes.
+- [ ] When updating translation copy, teams verify UX and security while **keeping error identity unchanged**.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- **RFC 9457 — Problem Details for HTTP APIs**: chuẩn hóa type, title, status, detail, instance và extension members; https://www.rfc-editor.org/rfc/rfc9457.html
-- **RFC 9110 — HTTP Semantics**: mã trạng thái, content negotiation, Accept-Language và Content-Language; https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 4647 — Matching of Language Tags**: các phương pháp matching language tag; https://www.rfc-editor.org/rfc/rfc4647.html
-- **RFC 5646 — Tags for Identifying Languages**: cấu trúc language tags/BCP 47; https://www.rfc-editor.org/rfc/rfc5646.html
-- **RFC 9111 — HTTP Caching**: cache key, Vary và cache behavior; https://www.rfc-editor.org/rfc/rfc9111.html
-- **Spring Framework — MessageSource**: cơ chế tra và định dạng message theo locale; https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html
-- **Spring Framework — Web MVC**: locale resolution, exception handling và ProblemDetail; https://docs.spring.io/spring-framework/reference/web/webmvc.html
-- **OpenAPI Specification**: mô tả response, schema, examples và parameters; https://spec.openapis.org/oas/latest.html
+- **RFC 9457 — Problem Details for HTTP APIs**: standardizes type, title, status, detail, instance, and extension members; https://www.rfc-editor.org/rfc/rfc9457.html
+- **RFC 9110 — HTTP Semantics**: status codes, content negotiation, Accept-Language, and Content-Language; https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 4647 — Matching of Language Tags**: language-tag matching methods; https://www.rfc-editor.org/rfc/rfc4647.html
+- **RFC 5646 — Tags for Identifying Languages**: structure of language tags / BCP 47; https://www.rfc-editor.org/rfc/rfc5646.html
+- **RFC 9111 — HTTP Caching**: cache keys, Vary, and caching behavior; https://www.rfc-editor.org/rfc/rfc9111.html
+- **Spring Framework — MessageSource**: locale-based message lookup and formatting; https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html
+- **Spring Framework — Web MVC**: locale resolution, exception handling, and ProblemDetail; https://docs.spring.io/spring-framework/reference/web/webmvc.html
+- **OpenAPI Specification**: describing responses, schemas, examples, and parameters; https://spec.openapis.org/oas/latest.html
 
-**Nguyên tắc cốt lõi:** quốc tế hóa chỉ thay đổi **cách diễn đạt lỗi cho người đọc**, không thay đổi **lỗi đó là gì đối với máy**. Khi giữ nguyên HTTP status, problem type, application error code, schema và dữ liệu có cấu trúc, API có thể phục vụ nhiều ngôn ngữ, đổi wording, nâng cấp giao diện hoặc mở rộng thị trường mà không phá vỡ logic client, kiểm thử, phân tích vận hành và hợp đồng tích hợp.
+**Core principle:** internationalization only changes **how an error is phrased for human readers**, never **what the error is to machines**. By keeping HTTP statuses, problem types, application error codes, schemas, and structured data constant, an API can serve multiple languages, refine copy, upgrade UIs, and expand markets without breaking client logic, tests, operational analytics, or integration contracts.

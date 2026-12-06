@@ -1,86 +1,86 @@
-# Định danh tài liệu hoặc bản ghi và chuyển đổi định dạng khóa
+# Document or Record Identifiers and Key Format Conversions
 
-Trong ứng dụng Java truy cập NoSQL, một đối tượng nghiệp vụ có thể có định danh **customerId = 6f9f2d4e-94d3-47bd-94a4-55853e534d35**, nhưng khi đi qua từng kho dữ liệu, định danh đó xuất hiện dưới những dạng khác nhau: trường **_id** của MongoDB, một phần tên key Redis, một cột **uuid** của Cassandra hoặc thuộc tính **customerId** trên node Neo4j. Nếu không quy định rõ cách mã hóa và giải mã, ứng dụng có thể lưu được dữ liệu nhưng không đọc lại được, tạo bản ghi trùng hoặc liên kết sai đối tượng.
+In a Java application accessing NoSQL stores, a business entity may have the identifier **customerId = 6f9f2d4e-94d3-47bd-94a4-55853e534d35**, yet across data stores that identifier appears in different forms: MongoDB's **_id** field, part of a Redis key name, a Cassandra **uuid** column, or a **customerId** property on a Neo4j node. Without explicit encoding and decoding rules, the application may write records it cannot read back, create duplicates, or link the wrong entities.
 
-Bài thuộc chương **Biểu diễn dữ liệu** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trọng tâm là cách Java định danh tài liệu/bản ghi, chuyển đổi khóa giữa bộ nhớ ứng dụng và document, key-value, wide-column, graph; đồng thời cân nhắc chỉ mục, tính duy nhất, nhất quán, giao dịch, mở rộng và xử lý lỗi của MongoDB, Redis, Cassandra, Neo4j.
+This lesson belongs to the **Data Representation** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. It focuses on how Java identifies documents/records and converts keys between application memory and document, key-value, wide-column, and graph stores—while accounting for indexing, uniqueness, consistency, transactions, scaling, and error handling across MongoDB, Redis, Cassandra, and Neo4j.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **định danh nghiệp vụ**, **định danh kỹ thuật**, **khóa lưu trữ** và **khóa phân vùng/truy vấn**.
-- Chọn kiểu định danh Java và quy tắc biểu diễn ổn định ở ranh giới API, message và database.
-- Chuyển đúng kiểu khóa giữa **String**, **UUID**, MongoDB **ObjectId**, Redis key, Cassandra **uuid** và thuộc tính Neo4j.
-- Nhận diện lỗi phát sinh từ sai kiểu BSON, mất số 0 đầu, sai namespace, khóa trùng, chuẩn hóa không nhất quán hoặc dùng ID nội bộ làm ID lâu dài.
-- Thiết kế migration, đối soát và kiểm thử vòng đi–về (round-trip) của định danh.
+- Distinguish **business identifiers**, **technical identifiers**, **storage/lookup keys**, and **partition/query keys**.
+- Choose Java identifier types and stable representations at API, message, and database boundaries.
+- Convert key types cleanly across **String**, **UUID**, MongoDB **ObjectId**, Redis keys, Cassandra **uuid**, and Neo4j properties.
+- Spot bugs caused by mismatched BSON types, dropped leading zeros, missing namespaces, colliding keys, inconsistent normalization, or leaking internal IDs as durable IDs.
+- Design identifier migrations, reconciliation, and round-trip tests.
 
-## 1. Trước hết: một “ID” có thể phục vụ nhiều vai trò
+## 1. First: One "ID" Can Serve Multiple Roles
 
-| Khái niệm | Mục đích | Ví dụ | Độ ổn định cần có |
+| Concept | Purpose | Examples | Required Stability |
 | --- | --- | --- | --- |
-| **Định danh nghiệp vụ (business/domain ID)** | Xác định một thực thể mà nghiệp vụ quan tâm | Mã khách hàng, orderId, accountId | Ổn định theo vòng đời thực thể và các quy tắc nghiệp vụ |
-| **Định danh kỹ thuật** | Tham chiếu một bản ghi/tài liệu cụ thể trong hệ | MongoDB ObjectId, ID tạo bởi ứng dụng | Phụ thuộc cách thiết kế; có thể trùng với domain ID hoặc tách riêng |
-| **Khóa lưu trữ/lookup key** | Cho phép engine tìm phần dữ liệu cần đọc/ghi | MongoDB _id, Redis key, Cassandra primary key, thuộc tính Neo4j được lập chỉ mục | Phải đúng kiểu, phạm vi duy nhất và quy tắc tra cứu của engine |
-| **Partition key** | Quyết định nhóm dữ liệu/đường phân phối trong hệ phân vùng | Cassandra tenant_id, MongoDB shard key nếu sharding | Phù hợp truy vấn và phân bố tải; không nhất thiết là ID của một bản ghi |
-| **Khóa liên kết/tham chiếu** | Nối thực thể giữa các bản ghi/kho dữ liệu | order.customerId, relationship tới Account | Cần thống nhất namespace, loại thực thể, phạm vi tenant và semantics |
-| **Khóa idempotency** | Phát hiện một thao tác bị gửi lặp | requestId, paymentOperationId | Ổn định theo *thao tác*, không thay thế ID của thực thể |
+| **Business / domain ID** | Identifies an entity the business cares about | Customer code, `orderId`, `accountId` | Stable across the entity's lifecycle and business rules |
+| **Technical identifier** | References a specific stored record/document inside a system | MongoDB ObjectId, application-generated ID | Depends on design; may match the domain ID or stay separate |
+| **Storage / lookup key** | Enables the engine to locate data for reads/writes | MongoDB `_id`, Redis key, Cassandra primary key, indexed Neo4j property | Must match the engine's exact type, uniqueness scope, and lookup rules |
+| **Partition key** | Determines data grouping and distribution in partitioned stores | Cassandra `tenant_id`, MongoDB shard key if sharded | Aligned with queries and load distribution; not necessarily a record ID |
+| **Link / reference key** | Connects entities across records or stores | `order.customerId`, relationship to `Account` | Requires consistent namespace, entity type, tenant scope, and semantics |
+| **Idempotency key** | Detects duplicate delivery of an operation | `requestId`, `paymentOperationId` | Stable per *operation*; does not replace the entity's ID |
 
-Ví dụ, một đơn hàng có **orderId** riêng, chứa **customerId** để chỉ khách hàng, còn một thao tác tạo đơn có **requestId** để chống gửi trùng. Ba định danh này giải quyết ba vấn đề khác nhau. Không nên dùng cùng một ID cho tất cả chỉ vì đều có kiểu Java **String**.
+For example, an order has its own **orderId**, holds **customerId** to point to the customer, and an order-creation request carries **requestId** to prevent duplicate creation. These three identifiers solve three separate problems. Never conflate them simply because all three use Java **String**.
 
-**Phạm vi duy nhất** cũng rất quan trọng: mã **C-001** có thể duy nhất toàn hệ thống hoặc chỉ duy nhất **trong một tenant**. Nếu chỉ duy nhất trong tenant, khóa logic thực sự là cặp **(tenantId, customerId)**; bỏ tenant khi lập key Redis hoặc truy vấn Neo4j có thể gây trộn dữ liệu giữa khách hàng của các tổ chức.
+**Uniqueness scope** also matters: a code like **C-001** might be globally unique or unique **only within a tenant**. If scoped to a tenant, the true logical key is the pair **(tenantId, customerId)**; omitting the tenant when constructing a Redis key or querying Neo4j can mix data across customer organizations.
 
-## 2. Một mô hình tổng quát cho quá trình chuyển đổi
+## 2. A General Model for Key Conversion
 
 ~~~mermaid
 flowchart LR
-    A["ID ở API / message"] --> B["Kiểm tra và chuẩn hóa theo hợp đồng"]
-    B --> C["Domain ID trong Java"]
-    C --> D{"Adapter của kho dữ liệu"}
+    A["ID at API / message"] --> B["Validate and normalize per contract"]
+    B --> C["Domain ID in Java"]
+    C --> D{"Datastore adapter"}
     D --> E["MongoDB: _id / BSON"]
     D --> F["Redis: namespace + encoded key"]
     D --> G["Cassandra: partition + clustering key"]
-    D --> H["Neo4j: thuộc tính ID + constraint"]
-    E --> I["Đọc / giải mã lại"]
+    D --> H["Neo4j: ID property + constraint"]
+    E --> I["Read / decode back"]
     F --> I
     G --> I
     H --> I
-    I --> J["Domain ID trong Java"]
+    I --> J["Domain ID in Java"]
 ~~~
 
-Một hợp đồng chuyển đổi tốt cần đáp ứng:
+A sound conversion contract satisfies:
 
-1. **Đơn ánh trong phạm vi đã chọn:** hai định danh hợp lệ khác nhau không bị chuyển thành cùng một khóa.
-2. **Có thể khôi phục hoặc tra cứu lại:** biết cách chuyển ID Java sang giá trị lưu trữ và ngược lại khi cần.
-3. **Ổn định:** quy tắc không phụ thuộc locale, múi giờ, phiên bản ứng dụng hoặc cách nối chuỗi tùy hứng.
-4. **Rõ kiểu:** BSON ObjectId, BSON String và CQL uuid không bị đánh đồng vì có cách hiển thị tương tự.
-5. **Rõ phạm vi duy nhất:** tên loại thực thể, tenant, môi trường và version encoding được xác định.
-6. **Phù hợp truy vấn:** một ID tốt về mặt hiển thị chưa chắc là partition key tốt về mặt phân bố tải.
+1. **Injectivity within scope:** two distinct valid identifiers never collapse into the same storage key.
+2. **Invertibility or deterministic lookup:** you can convert Java IDs to storage values and back as needed.
+3. **Stability:** rules do not depend on locale, time zone, application version, or ad-hoc string concatenation.
+4. **Type explicitness:** BSON ObjectId, BSON String, and CQL `uuid` are never conflated just because they look similar when printed.
+5. **Explicit uniqueness scope:** entity type, tenant, environment, and encoding version are clearly specified.
+6. **Query alignment:** an ID that looks nice in a UI is not necessarily a good partition key for load distribution.
 
-Với domain ID kiểu UUID, ví dụ có thể dùng **UUID** trong Java; ở API JSON biểu diễn bằng chuỗi chuẩn **8-4-4-4-12** ký tự hex, ở Cassandra lưu **uuid**, ở MongoDB lưu chuỗi UUID tại **_id**, ở Neo4j lưu chuỗi thuộc tính **customerId**, và ở Redis mã hóa vào tên key. Đây là **một lựa chọn thiết kế nhất quán**, không phải quy tắc mặc định của mọi hệ NoSQL.
+With UUID domain IDs, for example, you can use **UUID** in Java, canonical **8-4-4-4-12** hex strings in JSON APIs, **uuid** in Cassandra, UUID strings in MongoDB **_id**, **customerId** string properties in Neo4j, and encoded Redis key segments. This is **one consistent design choice**, not an automatic default across every NoSQL system.
 
-## 3. Chọn ID trước khi chọn định dạng lưu trữ
+## 3. Choose the ID Strategy Before Choosing the Storage Format
 
-| Kiểu ID | Ưu điểm | Cần lưu ý |
+| ID Type | Advantages | Considerations |
 | --- | --- | --- |
-| **Số nguyên tăng dần** | Dễ đọc, dễ debug, thường gọn | Cần cơ chế cấp phát duy nhất; có thể lộ thứ tự/tổng lượng; chuyển qua JSON/JavaScript phải tránh mất chính xác với số nguyên lớn |
-| **UUID** | Có thể cấp phát phía ứng dụng, không cần bộ đếm tập trung, có hỗ trợ kiểu tương ứng trong Java/Cassandra | Phân biệt các biến thể UUID; không giả định UUID v4 có thứ tự thời gian; phải quy định kiểu lưu trữ ở từng engine |
-| **MongoDB ObjectId** | Là kiểu BSON 12 byte, có thể được tạo ở client, thường dùng cho MongoDB _id | Không phải String; biểu diễn hex 24 ký tự chỉ là dạng văn bản; không dùng như business ID xuyên hệ một cách mặc định |
-| **Mã nghiệp vụ dạng String** | Có thể mang ý nghĩa với người dùng và phù hợp quy trình hiện có | Cần hợp đồng về hoa/thường, Unicode, dấu cách, ký tự phân cách, độ dài và khả năng đổi mã |
-| **ID có cấu trúc/tổ hợp** | Diễn đạt phạm vi tenant, loại dữ liệu hoặc phiên bản | Không nối chuỗi tùy hứng; cần encoding hoặc cấu trúc rõ để không gây va chạm |
+| **Sequential integer** | Human-readable, easy to debug, compact | Requires centralized/coordinated allocation; may leak order or volume; JSON/JavaScript transport must protect large integers from precision loss |
+| **UUID** | Generated application-side without a central counter; native support in Java/Cassandra | Distinguish UUID variants; do not assume UUID v4 is time-ordered; specify exact storage type per engine |
+| **MongoDB ObjectId** | 12-byte BSON type, client-generatable, standard default for MongoDB `_id` | Not a String; 24-char hex is only text display; avoid treating it as a cross-store business ID by default |
+| **String business code** | Meaningful to users and aligns with existing workflows | Needs contracts for case sensitivity, Unicode, whitespace, delimiters, length, and mutability |
+| **Composite / structured ID** | Expresses tenant scope, data type, or version | Never concatenate arbitrarily; use explicit encoding or length-prefixed framing to avoid collisions |
 
-Một thiết kế thường dễ bảo trì là dùng **ID kỹ thuật bất biến** cho tham chiếu nội bộ và lưu **mã nghiệp vụ hiển thị** thành thuộc tính riêng nếu mã có thể thay đổi. Ví dụ, thay đổi số điện thoại/email không nên buộc mọi đơn hàng và khóa cache phải thay ID.
+A maintainable pattern is using an **immutable technical ID** for internal references and storing any mutable **human-facing business code** as a separate attribute. For example, changing a phone number or email should never force every order and cache key to change IDs.
 
-Các ID có chứa thời gian hoặc dùng để tăng tính cục bộ lưu trữ cần được đánh giá riêng theo engine. Cassandra chú trọng phân bố partition và clustering; MongoDB có ảnh hưởng của chỉ mục và shard key; Redis có cân bằng slot trong cluster; graph cần điểm bắt đầu traversal. Không có một thuật toán tạo ID tối ưu cho mọi access pattern.
+Time-embedded IDs or IDs used for storage locality must be evaluated per engine: Cassandra focuses on partition distribution and clustering; MongoDB is affected by indexes and shard keys; Redis Cluster relies on hash-slot balance; graphs need fast traversal entry points. No single ID generation scheme fits every access pattern.
 
-## 4. Quy tắc biểu diễn UUID trong Java
+## 4. UUID Representation Rules in Java
 
-Nếu nhóm chọn UUID làm domain ID, hãy quy định rõ:
+If the team selects UUIDs as domain IDs, document clearly:
 
-- API nhận UUID ở **dạng chuỗi chuẩn**, chấp nhận hay không chấp nhận chữ hex viết hoa theo hợp đồng.
-- Trong mã Java sử dụng **java.util.UUID** thay vì chuyền một chuỗi không kiểm tra qua nhiều service.
-- Khi chuyển thành String, dùng **uuid.toString()** để có biểu diễn chuẩn chữ thường; tránh **toUpperCase()** hoặc cắt dấu gạch nối tùy ý.
-- Khi nhận đầu vào, kiểm tra cả cú pháp lẫn phạm vi dữ liệu, không dựa vào mọi cách parser nới lỏng cú pháp.
-- Bảo đảm các converter cho cùng loại ID được sử dụng nhất quán ở tất cả các adapter.
+- The API accepts **canonical UUID strings**, specifying whether uppercase hex is accepted.
+- Java code passes **java.util.UUID** rather than passing unvalidated strings across services.
+- When converting to String, use **uuid.toString()** for canonical lowercase formatting; avoid **toUpperCase()** or stripping hyphens arbitrarily.
+- On ingest, validate both syntax and semantic bounds rather than relying on permissive parsers.
+- Ensure identical ID converters are used consistently across all adapters.
 
-Ví dụ codec ở ranh giới API:
+Boundary codec example:
 
 ~~~java
 import java.util.UUID;
@@ -88,20 +88,20 @@ import java.util.UUID;
 public final class CustomerIds {
     private CustomerIds() {}
 
-    /** Nhận UUID chuẩn; cho phép hex hoa nhưng xuất ra dạng chữ thường. */
+    /** Accepts canonical UUID; permits uppercase hex but formats lowercase. */
     public static UUID parse(String input) {
         if (input == null) {
-            throw new IllegalArgumentException("Thiếu customerId");
+            throw new IllegalArgumentException("Missing customerId");
         }
         UUID parsed;
         try {
             parsed = UUID.fromString(input);
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("customerId không hợp lệ", ex);
+            throw new IllegalArgumentException("Invalid customerId", ex);
         }
         if (!parsed.toString().equalsIgnoreCase(input)) {
             throw new IllegalArgumentException(
-                "customerId phải ở dạng UUID chuẩn");
+                "customerId must be in canonical UUID form");
         }
         return parsed;
     }
@@ -112,9 +112,9 @@ public final class CustomerIds {
 }
 ~~~
 
-Giả sử input là **6F9F2D4E-94D3-47BD-94A4-55853E534D35**, hàm parse cho ra cùng UUID và format trả về chuỗi chữ thường **6f9f2d4e-94d3-47bd-94a4-55853e534d35**. Việc chấp nhận hai cách viết hoa/thường chỉ an toàn vì hợp đồng nói ID là UUID; **không tự áp dụng chuẩn hóa chữ thường cho mọi String ID**.
+Given **6F9F2D4E-94D3-47BD-94A4-55853E534D35**, `parse` produces the UUID and `format` outputs lowercase **6f9f2d4e-94d3-47bd-94a4-55853e534d35**. Accepting both cases is safe here only because the contract defines the ID as a UUID; **never apply lowercase normalization blindly to arbitrary String IDs**.
 
-Một record Java có thể dùng:
+A Java domain record might look like:
 
 ~~~java
 import java.util.UUID;
@@ -122,15 +122,15 @@ import java.util.UUID;
 public record Customer(UUID id, String displayName) {}
 ~~~
 
-Khi đi qua database, **adapter** chuyển kiểu cụ thể. Không buộc domain record phải dùng ObjectId chỉ vì một adapter lưu dữ liệu tại MongoDB.
+When crossing into a database, the **adapter** handles store-specific conversion. Never force the domain record to use `ObjectId` just because one adapter writes to MongoDB.
 
-## 5. MongoDB: _id là một giá trị BSON có kiểu
+## 5. MongoDB: `_id` Is a Typed BSON Value
 
-Mỗi document của MongoDB có trường **_id** và có chỉ mục duy nhất tương ứng. MongoDB có thể nhận nhiều loại giá trị _id được hỗ trợ, không bắt buộc mọi document phải dùng ObjectId. Mặc định nhiều đường tạo document/driver sử dụng ObjectId khi ứng dụng không cung cấp _id, nhưng đây không phải quy tắc để ép mọi domain ID về ObjectId.
+Every MongoDB document has an **_id** field backed by a unique index. MongoDB accepts multiple supported types for `_id`—it does not require every document to use `ObjectId`. Many drivers/write paths generate an `ObjectId` by default when `_id` is omitted, yet that does not require forcing every domain ID into `ObjectId`.
 
-### 5.1. Dùng domain UUID lưu thành BSON String
+### 5.1. Storing a Domain UUID as a BSON String
 
-Giả sử collection **customers** được thiết kế để lưu UUID chuẩn dưới dạng **String** trong trường **_id**:
+Suppose the **customers** collection stores canonical UUID **Strings** in **_id**:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -138,7 +138,7 @@ import org.bson.Document;
 import java.util.UUID;
 import static com.mongodb.client.model.Filters.eq;
 
-// customers là MongoCollection<Document> được inject dùng chung.
+// customers is a shared injected MongoCollection<Document>.
 UUID customerId = UUID.randomUUID();
 Document doc = new Document("_id", customerId.toString())
     .append("displayName", "An");
@@ -152,13 +152,13 @@ if (found != null) {
 }
 ~~~
 
-Ở đây **_id là BSON String**, dù nội dung có hình dạng UUID. MongoDB sẽ so sánh theo **kiểu BSON và giá trị thực**, nên truy vấn bằng đối tượng UUID được driver mã hóa thành kiểu nhị phân có thể không khớp với tài liệu có _id dạng String. Tương tự, truy vấn bằng ObjectId sẽ không khớp với _id vốn là chuỗi hex. Phải thống nhất codec đọc/ghi.
+Here **_id is a BSON String**, even though its content looks like a UUID. MongoDB compares by **both BSON type and value**, so querying with a `UUID` object encoded by the driver as BSON Binary will not match documents whose `_id` is a String. Similarly, querying with an `ObjectId` will not match a hex String `_id`. Read and write codecs must align.
 
-Việc lưu UUID thành BSON String phù hợp khi ưu tiên khả năng debug và dễ trao đổi với API; đổi lại, nó có chi phí lưu trữ và đặc điểm chỉ mục khác cách biểu diễn UUID bằng BSON Binary subtype 4. Nếu muốn lưu UUID dưới dạng binary, phải quy định **UUID representation**, cấu hình codec tương thích và thực hiện migration có chủ đích. Không trộn hai dạng trong cùng tập dữ liệu rồi giả định có thể tìm bằng một điều kiện duy nhất.
+Storing UUIDs as BSON Strings works well when debuggability and API symmetry are priorities, at the cost of different storage size and index characteristics compared to BSON Binary subtype 4. If storing UUIDs as binary, specify the **UUID representation**, configure compatible codecs, and migrate intentionally. Never mix both types in one collection and expect a single query predicate to find both.
 
-### 5.2. Dùng ObjectId: phân biệt 12 byte với 24 ký tự hex
+### 5.2. Using ObjectId: Distinguishing 12 Bytes from 24 Hex Characters
 
-Khi hệ thống chọn **ObjectId** làm _id kỹ thuật, một API có thể nhận ID ở dạng hex và adapter chuyển về ObjectId để truy vấn:
+When a system chooses **ObjectId** as a technical `_id`, an API may receive a hex string that the adapter converts to `ObjectId` before querying:
 
 ~~~java
 import org.bson.types.ObjectId;
@@ -172,7 +172,7 @@ public final class MongoObjectIds {
 
     public static ObjectId parseHex(String value) {
         if (value == null || !HEX_24.matcher(value).matches()) {
-            throw new IllegalArgumentException("ObjectId hex không hợp lệ");
+            throw new IllegalArgumentException("Invalid ObjectId hex");
         }
         return new ObjectId(value);
     }
@@ -184,19 +184,19 @@ public final class MongoObjectIds {
 ~~~
 
 ~~~java
-// Collection chứa _id là BSON ObjectId.
+// Collection storing _id as BSON ObjectId.
 String idFromRequest = "673b9f77c4755e63d9b58a31";
 ObjectId id = MongoObjectIds.parseHex(idFromRequest);
 Document found = customers.find(eq("_id", id)).first();
 ~~~
 
-**ObjectId("673b...")** và **String "673b..."** không có cùng kiểu BSON, dù giao diện hiển thị cùng các ký tự. Vì vậy không nên tự động chuyển mọi ID 24 ký tự hex thành ObjectId nếu collection đã lưu _id là String. Schema và hợp đồng API phải xác định kiểu trước.
+**ObjectId("673b...")** and **String "673b..."** do not have the same BSON type, even though they print with identical characters. Therefore, do not automatically convert every 24-character hex string into an `ObjectId` if the collection stores `_id` as a String. Schema and API contracts must fix the type upfront.
 
-MongoDB **_id** là định danh document; nếu doanh nghiệp có **customerCode** có thể đổi, hãy lưu ở field riêng và tạo chỉ mục/ràng buộc phù hợp. Một thao tác cập nhật không thể đơn giản đổi **_id** của document; việc thay định danh kỹ thuật thường đòi hỏi quy trình di chuyển và sửa tất cả tham chiếu.
+MongoDB **_id** is the document's identity; if a business has a mutable **customerCode**, store it in a separate field with its own index/constraint. An update cannot simply mutate a document's `_id`; changing technical IDs typically requires migrating documents and updating all references.
 
-### 5.3. Ánh xạ với Spring Data MongoDB
+### 5.3. Mapping with Spring Data MongoDB
 
-Với Spring Data, annotation và converter có thể ảnh hưởng kiểu trường _id. Nếu yêu cầu _id phải là **String UUID**, một cách tránh chuyển kiểu ngoài dự kiến là khai báo ánh xạ **@MongoId(FieldType.STRING)** (kiểm tra phiên bản Spring Data đang sử dụng):
+With Spring Data, annotations and converters affect `_id` storage types. If `_id` must be a **String UUID**, one way to avoid unexpected type conversion is annotating **@MongoId(FieldType.STRING)** (verify against your Spring Data version):
 
 ~~~java
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -210,21 +210,21 @@ public record CustomerDocument(
 ) {}
 ~~~
 
-Adapter chuyển **Customer.id()** sang **id.toString()** trước khi lưu và dùng **CustomerIds.parse(...)** khi đọc. Cần kiểm tra cách mapping hoạt động trên phiên bản Spring Data cụ thể. Đặc biệt, kiểu **String @Id** trong một số mapping của Spring Data MongoDB có thể được chuyển thành ObjectId nếu chuỗi hợp lệ, nên không nên chỉ nhìn kiểu Java **String** rồi kết luận BSON _id chắc chắn là String.
+The adapter converts **Customer.id()** to **id.toString()** on write and uses **CustomerIds.parse(...)** on read. Always verify mapping behavior on your exact Spring Data version. Notably, a plain **String `@Id`** in some Spring Data MongoDB configurations can be converted to `ObjectId` if the string is valid 24-char hex—so never assume a Java **String** field automatically guarantees a BSON String `_id`.
 
-## 6. Redis: khóa là tên có cấu trúc, không chỉ một trường id
+## 6. Redis: Keys Are Structured Names, Not Just an ID Field
 
-Redis thường tra cứu từ **key**. Key có thể ở dạng chuỗi/byte, và ứng dụng Java cần một quy tắc mã hóa nhất quán để cùng một định danh luôn tạo cùng tên key.
+Redis primarily looks up entries by **key**. Keys are byte/string sequences, and the Java application needs a deterministic encoding rule so the same identifier always produces the same key.
 
-Một quy tắc thực tế:
+A practical convention:
 
-**<loại dữ liệu>:<phiên bản>:<tenant>:<ID đã mã hóa>**
+**<entity-type>:<version>:<tenant>:<encoded-ID>**
 
-Ví dụ, key cho hồ sơ khách hàng có thể là **customer:v1:t:...:id:...**. Phần namespace giúp tránh xung đột với session, cart hoặc counter; phiên bản cho phép chuyển cách biểu diễn theo kế hoạch. Cần quy định quy tắc cho cả **tenantId** và **customerId**, không nối đầu vào chưa kiểm soát bằng ký tự phân cách.
+For example, a customer profile key might look like **customer:v1:t:...:id:...**. Namespaces prevent collisions with sessions, carts, or counters; versions allow planned format transitions. Enforce encoding rules for both **tenantId** and **customerId**, rather than concatenating unvalidated inputs with delimiter characters.
 
-### 6.1. Mã hóa chuỗi thành một thành phần key
+### 6.1. Encoding Strings into a Key Component
 
-Ví dụ dùng Base64 URL-safe không padding để mã hóa UTF-8 của một thành phần ID:
+Example using unpadded URL-safe Base64 to encode UTF-8 bytes of an ID component:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -235,7 +235,7 @@ public final class RedisKeyCodec {
     private RedisKeyCodec() {}
 
     private static String part(String raw) {
-        Objects.requireNonNull(raw, "ID không được null");
+        Objects.requireNonNull(raw, "ID must not be null");
         return Base64.getUrlEncoder()
             .withoutPadding()
             .encodeToString(raw.getBytes(StandardCharsets.UTF_8));
@@ -253,15 +253,15 @@ public final class RedisKeyCodec {
 }
 ~~~
 
-Đối với hai giá trị **tenantId = "north:1"** và **customerId = "C:001"**, dấu **:** bên trong ID sẽ được mã hóa thành ký tự khác, tránh làm parser hiểu nhầm ranh giới namespace. Base64 URL-safe cho ánh xạ có thể đảo ngược của chuỗi UTF-8, **không phải mã hóa bảo mật**. Vì vậy không đưa token bí mật, password hoặc PII nhạy cảm vào key chỉ vì đã Base64 hóa.
+For **tenantId = "north:1"** and **customerId = "C:001"**, the internal **:** characters are encoded away, preventing parsers from misreading namespace boundaries. URL-safe Base64 provides a reversible mapping for UTF-8 strings, **not cryptographic security**. Never place secret tokens, passwords, or sensitive PII into Redis keys just because they are Base64-encoded.
 
-Ví dụ dùng Spring Data Redis:
+Spring Data Redis example:
 
 ~~~java
 import java.time.Duration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-// redis là StringRedisTemplate do Spring quản lý.
+// redis is a Spring-managed StringRedisTemplate.
 String key = RedisKeyCodec.customerKey(
     "tenant-01", "6f9f2d4e-94d3-47bd-94a4-55853e534d35"
 );
@@ -269,28 +269,28 @@ redis.opsForValue().set(key, "active", Duration.ofMinutes(30));
 String loaded = redis.opsForValue().get(key);
 ~~~
 
-TTL ở đây là chính sách của ví dụ, không phải thành phần của định danh. Cùng một key với TTL khác vẫn trỏ tới cùng mục dữ liệu; thay cách mã hóa key cần tính đến key cũ và thời hạn còn lại.
+TTL here is an example caching policy, not part of the identifier. The same key with different TTLs still points to the same entry; changing key encoding requires accounting for existing keys and their remaining lifetimes.
 
-Nếu sử dụng Redis Cluster, chuỗi trong dấu **{...}** có thể được dùng làm **hash tag** để điều khiển hash slot. Chỉ dùng hash tag có chủ đích khi các thao tác nhiều key thực sự cần ở cùng slot; gom quá nhiều key về một slot có thể tạo điểm nóng. Không đưa ký tự từ input chưa kiểm soát trực tiếp vào biểu thức hash tag.
+When using Redis Cluster, substrings wrapped in **{...}** act as **hash tags** controlling hash-slot placement. Use hash tags intentionally only when multi-key operations truly require co-location in the same slot; routing too many keys to one slot creates hotspots. Never insert unchecked user input directly into a hash tag expression.
 
-### 6.2. Những quy tắc namespace cần chốt
+### 6.2. Namespace Rules to Lock Down
 
-| Quyết định | Ví dụ quy ước | Vì sao |
+| Decision | Example Convention | Rationale |
 | --- | --- | --- |
-| Loại đối tượng | **customer**, **session**, **rate-limit** | Tránh một ID trùng tên làm ghi đè dữ liệu khác loại |
-| Phiên bản encoding | **v1**, **v2** | Hỗ trợ migration key format từng giai đoạn |
-| Phạm vi tenant | **t:<encodedTenant>** | Không trộn ID giống nhau giữa các tenant |
-| Định dạng ID | UUID canonical hoặc encoded String | Tránh đổi hoa/thường, dấu phân cách và Unicode tùy hứng |
-| Độ dài key | Giới hạn và kiểm soát input | Key quá dài tăng chi phí bộ nhớ/mạng |
-| Dữ liệu nhạy cảm | Không đưa raw secret/PII vào key; dùng token ngẫu nhiên hoặc phép băm có khóa nếu bài toán cần | Key có thể xuất hiện trong log, metrics, diagnostic |
+| Entity type | **customer**, **session**, **rate-limit** | Prevents identical IDs from overwriting different entity types |
+| Encoding version | **v1**, **v2** | Supports phased key-format migrations |
+| Tenant scope | **t:<encodedTenant>** | Prevents identical IDs from colliding across tenants |
+| ID format | Canonical UUID or encoded String | Prevents ad-hoc case, delimiter, and Unicode drift |
+| Key length | Bounded and input-validated | Overly long keys inflate RAM and network overhead |
+| Sensitive data | No raw secrets/PII in keys; use random tokens or keyed hashes if needed | Keys frequently appear in logs, metrics, and diagnostics |
 
-Không nên chuẩn hóa mọi String ID bằng **trim()** hoặc **toLowerCase()** mà không có hợp đồng. Nếu ID **"A 1"** và **"A1"** có nghĩa khác nhau thì xóa dấu cách sẽ làm mất định danh.
+Never apply **trim()** or **toLowerCase()** to arbitrary String IDs without an explicit contract. If **"A 1"** and **"A1"** represent distinct entities, stripping whitespace destroys identity.
 
-## 7. Cassandra: PRIMARY KEY gồm partition key và clustering columns
+## 7. Cassandra: `PRIMARY KEY` Combines Partition Key and Clustering Columns
 
-Với Cassandra, nói “ID bản ghi” mà không xem **PRIMARY KEY** có thể gây hiểu lầm. Khóa chính CQL có thể gồm **partition key** và **clustering columns**. Partition key quyết định vị trí dữ liệu; clustering columns xác định thứ tự và sự khác biệt của các hàng trong partition.
+In Cassandra, referring to a "record ID" without examining the **PRIMARY KEY** is misleading. A CQL primary key consists of a **partition key** and optional **clustering columns**. The partition key determines node/partition placement; clustering columns determine row ordering and uniqueness within that partition.
 
-Ví dụ thiết kế bảng đọc sự kiện theo tenant và thời gian:
+Example table querying events by tenant and time:
 
 ~~~sql
 CREATE TABLE activity.events_by_tenant (
@@ -302,15 +302,15 @@ CREATE TABLE activity.events_by_tenant (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-Trong bảng này:
+In this table:
 
-- **tenant_id** là partition key.
-- **occurred_at** và **event_id** là clustering columns.
-- Một hàng được định danh bởi **(tenant_id, occurred_at, event_id)**, không chỉ riêng **event_id**.
-- Hai hàng có cùng event_id nhưng khác thời điểm hoặc tenant vẫn có thể cùng tồn tại.
-- Mọi sự kiện của một tenant vào cùng một partition theo schema ví dụ; nếu tenant có khối lượng sự kiện lớn, phải đánh giá kích thước partition/hot partition và có thể thêm bucket thời gian vào partition key.
+- **tenant_id** is the partition key.
+- **occurred_at** and **event_id** are clustering columns.
+- A row is uniquely identified by **(tenant_id, occurred_at, event_id)**, not by **event_id** alone.
+- Two rows sharing the same `event_id` but differing in timestamp or tenant can coexist.
+- Under this example schema, every event for a tenant lands in one partition; if a tenant generates massive event volume, evaluate partition size / hot partitions and add a time bucket to the partition key.
 
-Java Driver nên truyền giá trị **UUID** đúng kiểu CQL **uuid**:
+The Java Driver should pass **UUID** values matching the CQL **uuid** type:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -318,7 +318,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import java.time.Instant;
 import java.util.UUID;
 
-// session là CqlSession dùng chung đã tạo trong bootstrap.
+// session is a shared CqlSession created at bootstrap.
 UUID tenantId = CustomerIds.parse(
     "6f9f2d4e-94d3-47bd-94a4-55853e534d35"
 );
@@ -335,11 +335,11 @@ session.execute(insert.bind(
 ));
 ~~~
 
-Kiểu CQL **uuid** và **text** là khác nhau: một câu truy vấn đặt **String** vào vị trí cột uuid qua driver có thể thất bại khi mã hóa/binding. Cần parse String từ API thành Java UUID *trước* khi bind. Nếu schema dùng **timeuuid**, phải cung cấp giá trị đúng semantics của time-based UUID; **UUID.randomUUID()** thường tạo UUID phiên bản 4 và không được coi là timeuuid chỉ vì cùng class Java UUID.
+CQL **uuid** and **text** are distinct types: binding a **String** to a `uuid` column through the driver can fail during encoding/binding. Parse API strings into Java `UUID` *before* binding. If the schema uses **timeuuid**, supply values satisfying time-based UUID semantics; **UUID.randomUUID()** generates version 4 UUIDs and must not be treated as a `timeuuid` merely because both use Java's `UUID` class.
 
-### 7.1. Truy vấn phải bắt đầu từ access pattern
+### 7.1. Queries Must Start from Access Patterns
 
-Nếu cần lấy sự kiện theo tenant trong khoảng thời gian, bảng trên có thể hỗ trợ:
+To fetch events for a tenant within a time window, the table above supports:
 
 ~~~java
 PreparedStatement select = session.prepare(
@@ -354,11 +354,11 @@ var rows = session.execute(select.bind(
 ));
 ~~~
 
-Giả sử **fromInclusive** và **toExclusive** là **Instant** hợp lệ, và cột thời gian dùng **timestamp**. Việc lấy một sự kiện chỉ bằng **event_id** cần một bảng/đường lookup phù hợp khác; Cassandra không tự biến cột clustering này thành chỉ mục toàn cục. Thay đổi kiểu ID hay partition key là **thay đổi data model và migration**, không chỉ đổi một converter Java.
+Assume **fromInclusive** and **toExclusive** are valid **Instant** values and the time column is **timestamp**. Fetching a single event solely by **event_id** requires a dedicated lookup table/path; Cassandra does not turn a clustering column into a global index. Changing ID types or partition keys is a **data model and migration change**, not merely a Java converter tweak.
 
-## 8. Neo4j: dùng thuộc tính nghiệp vụ ổn định thay vì ID nội bộ
+## 8. Neo4j: Use Stable Business Properties Instead of Internal IDs
 
-Neo4j lưu node và relationship trong property graph. Để định danh một node **Customer** xuyên request và môi trường, có thể dùng thuộc tính **customerId** do ứng dụng sở hữu và tạo constraint duy nhất:
+Neo4j stores nodes and relationships in a property graph. To identify a **Customer** node across requests and environments, use an application-owned **customerId** property backed by a uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
@@ -366,9 +366,9 @@ FOR (c:Customer)
 REQUIRE c.customerId IS UNIQUE;
 ~~~
 
-Constraint bảo đảm không có hai node **Customer** mang cùng giá trị **customerId** trong phạm vi database theo semantics constraint. **Uniqueness** không tự yêu cầu mọi node phải có thuộc tính đó; nếu nghiệp vụ đòi thuộc tính luôn hiện diện, cần kiểm tra khi ghi và dùng ràng buộc phù hợp với edition/phiên bản.
+The constraint guarantees no two **Customer** nodes hold the same **customerId** within the database per constraint semantics. **Uniqueness** alone does not require every node to carry that property; if the domain requires it to always be present, validate on write and add property-existence constraints supported by your edition/version.
 
-Một thao tác Java qua Neo4j Java Driver:
+Java operation via the Neo4j Java Driver:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -376,7 +376,7 @@ import org.neo4j.driver.Session;
 import org.neo4j.driver.Values;
 import java.util.UUID;
 
-// driver là Neo4j Driver dùng chung.
+// driver is a shared Neo4j Driver.
 UUID customerId = UUID.randomUUID();
 try (Session neo4jSession = driver.session()) {
     neo4jSession.executeWrite(tx -> {
@@ -393,11 +393,11 @@ try (Session neo4jSession = driver.session()) {
 }
 ~~~
 
-Nếu toàn hệ thống dùng domain UUID canonical String, thuộc tính **customerId** của Neo4j nên dùng đúng chuỗi đó. Nếu ID chỉ duy nhất **trong tenant**, cần thiết kế khóa logic **(tenantId, customerId)** và ràng buộc duy nhất tương ứng; không tạo constraint riêng trên customerId nếu giá trị được phép trùng giữa các tenant.
+If the system uses canonical UUID strings everywhere, Neo4j's **customerId** property should use that exact string. If IDs are unique only **within a tenant**, design a composite logical key **(tenantId, customerId)** with a corresponding composite uniqueness constraint; never place a standalone uniqueness constraint on `customerId` if different tenants can share the same value.
 
-**Không sử dụng hàm id(n) hay elementId(n) như domain ID bền vững xuyên dữ liệu export/import hoặc thao tác tái tạo node.** Các định danh do Neo4j quản lý có phạm vi và vòng đời riêng; khi dữ liệu được di chuyển hoặc node bị xóa rồi tạo lại, chúng không phải hợp đồng tham chiếu nghiệp vụ. Nếu API gửi ID cho client giữ lâu dài, hãy gửi **customerId** ổn định do ứng dụng quản lý.
+**Never use `id(n)` or `elementId(n)` as durable domain IDs across exports/imports or node recreation.** Neo4j-managed internal identifiers have engine-specific scopes and lifecycles; after data migration or node delete-and-recreate, they are not valid business reference contracts. Whenever an API returns a long-lived ID to clients, return the application-managed **customerId**.
 
-Quan hệ có thể nối các node theo pattern:
+Relationships connect nodes using patterns such as:
 
 ~~~cypher
 MATCH (a:Customer {customerId: $fromId})
@@ -405,120 +405,120 @@ MATCH (b:Customer {customerId: $toId})
 MERGE (a)-[:KNOWS]->(b);
 ~~~
 
-Cách tìm node bắt đầu bằng thuộc tính có constraint/index phù hợp. Khi nhiều thao tác đồng thời tạo quan hệ, phải kiểm tra semantics của MERGE và ranh giới transaction; không dùng giá trị ID như một cách thay thế cho việc kiểm soát cập nhật đồng thời.
+Starting nodes are located using properties with matching constraints/indexes. Under concurrent relationship creation, verify `MERGE` semantics and transaction boundaries; ID values alone never replace concurrency control.
 
-## 9. Cùng một khách hàng trên bốn kho dữ liệu: bản đồ khóa
+## 9. One Customer Across Four Data Stores: Key Map
 
-Giả sử khách hàng có UUID **6f9f2d4e-94d3-47bd-94a4-55853e534d35** và tenant **tenant-01**. Các adapter có thể biểu diễn định danh như sau:
+Suppose a customer has UUID **6f9f2d4e-94d3-47bd-94a4-55853e534d35** and tenant **tenant-01**. Adapters can represent the identifier as follows:
 
-| Nơi lưu | Định danh/khóa tại hệ đó | Kiểu thực tế | Truy vấn theo ID |
+| Store | Identifier / Key in That Store | Actual Type | Lookup by ID |
 | --- | --- | --- | --- |
-| Java domain | **UUID customerId** | java.util.UUID | So sánh UUID đúng kiểu |
-| API JSON | **"6f9f2d4e-94d3-47bd-94a4-55853e534d35"** | JSON string | Parse + validation thành UUID |
-| MongoDB | **_id** chứa chuỗi UUID | BSON String | eq("_id", customerId.toString()) |
-| Redis | **customer:v1:t:<encodedTenant>:id:<encodedId>** | Redis String key | Tạo lại khóa từ cùng codec |
-| Cassandra | **tenant_id** và **customer_id** | CQL uuid/uuid theo schema | Bind UUID theo partition/primary key được thiết kế |
-| Neo4j | **Customer.customerId** và **Customer.tenantId** | Property String | MATCH theo property, dùng unique constraint theo phạm vi |
+| Java domain | **UUID customerId** | `java.util.UUID` | Typed UUID comparison |
+| API JSON | **"6f9f2d4e-94d3-47bd-94a4-55853e534d35"** | JSON string | Parse + validate into UUID |
+| MongoDB | **_id** containing UUID string | BSON String | `eq("_id", customerId.toString())` |
+| Redis | **customer:v1:t:<encodedTenant>:id:<encodedId>** | Redis String key | Rebuild key via same codec |
+| Cassandra | **tenant_id** and **customer_id** | CQL `uuid` per schema | Bind UUID matching designed partition/primary key |
+| Neo4j | **Customer.customerId** and **Customer.tenantId** | String properties | `MATCH` on properties with scoped unique constraint |
 
-Bảng là **một ví dụ kiến trúc có chủ đích**; Cassandra có thể cần bảng theo access pattern khác, và MongoDB có thể dùng ObjectId riêng thay vì UUID tại _id. Nếu lựa chọn khác, phải định nghĩa mapping hai chiều và lưu bảng ánh xạ khi cần. Không thể mong một chuỗi UUID sẽ tự có cùng kiểu dữ liệu và cách truy cập ở mọi engine.
+This table is **one intentional architectural example**; Cassandra may require tables aligned to other access patterns, and MongoDB may use `ObjectId` instead of UUID in `_id`. Whenever formats differ, define bidirectional mappings and maintain a mapping table where required. Never expect a UUID string to automatically share identical types and lookup behavior across every engine.
 
-### Một bản ghi mapping cần tách ID nguồn và ID đích
+### A Mapping Record Must Separate Source ID and Target ID
 
-Khi hệ thống cũ sử dụng MongoDB ObjectId, trong khi domain mới chuyển sang UUID, có thể cần bảng ánh xạ:
+When a legacy system used MongoDB `ObjectId` while the new domain adopts UUIDs, maintain a mapping table:
 
-| oldMongoObjectId | newCustomerUuid | trạng thái |
+| oldMongoObjectId | newCustomerUuid | status |
 | --- | --- | --- |
-| 673b9f77c4755e63d9b58a31 | 6f9f2d4e-94d3-47bd-94a4-55853e534d35 | Đã chuyển |
+| 673b9f77c4755e63d9b58a31 | 6f9f2d4e-94d3-47bd-94a4-55853e534d35 | Migrated |
 
-Bảng này cho phép giữ một UUID ổn định khi nhiều tài liệu cũ tham chiếu cùng ObjectId. **Không tạo UUID mới mỗi lần đọc cùng một ObjectId**. Nếu không duy trì ánh xạ ổn định, các sự kiện, đơn hàng và cache có thể cùng trỏ tới những “khách hàng khác nhau” dù xuất phát từ một hồ sơ.
+This preserves a single stable UUID when multiple legacy documents reference the same `ObjectId`. **Never generate a fresh UUID each time the same `ObjectId` is read.** Failing to keep a stable mapping causes events, orders, and caches to point to "different customers" for the exact same underlying profile.
 
-## 10. Các lỗi chuyển đổi ID thường gặp
+## 10. Common ID Conversion Mistakes
 
-| Lỗi | Ví dụ | Hậu quả | Cách phòng tránh |
+| Mistake | Example | Consequence | Prevention |
 | --- | --- | --- | --- |
-| **Sai kiểu BSON** | MongoDB _id là ObjectId nhưng query bằng String | Không tìm thấy tài liệu | Kiểm tra schema/codec và query đúng kiểu |
-| **Mất số 0 ở đầu** | Mã "00042" bị parse thành số 42 | Không tìm được key hoặc đụng mã khác | Giữ String nếu số 0 có ý nghĩa |
-| **Không nhất quán hoa/thường** | "AC-7" và "ac-7" bị coi giống nhau sau lowercase | Gộp hai ID có nghĩa khác nhau | Chốt quy tắc case-sensitive trước khi chuẩn hóa |
-| **Va chạm khi nối chuỗi** | tenant="a:b", id="c" và tenant="a", id="b:c" | Hai cặp đầu vào tạo tên key giống nhau nếu nối tùy hứng | Mã hóa từng thành phần hoặc dùng cấu trúc có độ dài |
-| **Bỏ tenant trong khóa** | customerId giống nhau ở hai tenant | Rò hoặc ghi đè dữ liệu giữa tenant | Định nghĩa scope đầy đủ và ràng buộc quyền truy cập |
-| **Dùng ID nội bộ Neo4j** | Lưu elementId lâu dài trong hệ khác | Tham chiếu không bền sau thao tác vòng đời/di chuyển | Dùng thuộc tính domain ID ổn định |
-| **Dùng UUID sai CQL type** | Bind String vào cột uuid hoặc UUID v4 cho timeuuid | Lỗi type/binding hay sai semantics | Parse đúng UUID, chọn CQL uuid/timeuuid có chủ đích |
-| **Chuẩn hóa Unicode tùy nơi** | Một service NFC, service khác giữ raw string | Hai key được nhìn “giống” nhưng bytes khác nhau | Quy định normalization và áp dụng trước khi ghi |
-| **Ép số nguyên lớn qua floating point** | ID 64-bit đưa qua JavaScript Number | Mất độ chính xác, có thể đổi định danh | Trao đổi ID lớn dưới dạng chuỗi hoặc kiểu bảo toàn chính xác |
-| **Thay key format không có migration** | v1 ghi một key, v2 chỉ đọc key mới | Mất khả năng tra cứu dữ liệu cũ | Dual-read/migrate/đối soát rồi kết thúc v1 theo kế hoạch |
+| **BSON type mismatch** | MongoDB `_id` is ObjectId, queried as String | Document not found | Inspect schema/codec and query with matching type |
+| **Dropped leading zeros** | Code `"00042"` parsed as number `42` | Key lookup fails or collides with another code | Keep as String whenever leading zeros carry meaning |
+| **Inconsistent casing** | `"AC-7"` and `"ac-7"` collapsed via lowercase | Merges two distinct IDs | Lock down case-sensitivity rules before normalizing |
+| **Concatenation collisions** | `tenant="a:b", id="c"` vs. `tenant="a", id="b:c"` | Different pairs produce identical keys under naive concatenation | Encode each segment or use length-delimited framing |
+| **Omitted tenant in key** | Identical `customerId` across two tenants | Cross-tenant data leak or overwrite | Define full scope and enforce authorization |
+| **Using Neo4j internal IDs** | Persisting `elementId` in external systems | References break across lifecycle ops or migrations | Use stable domain ID properties |
+| **Wrong CQL UUID type** | Binding String to `uuid`, or UUID v4 to `timeuuid` | Binding/type error or broken semantics | Parse to `UUID` properly; choose CQL `uuid`/`timeuuid` intentionally |
+| **Inconsistent Unicode normalization** | One service uses NFC, another keeps raw string | Keys look identical yet differ byte-for-byte | Specify normalization and apply before writing |
+| **Passing large integer IDs through floats** | 64-bit ID sent through JavaScript Number | Precision loss silently alters IDs | Exchange large IDs as strings or exact types |
+| **Changing key formats without migration** | v1 wrote old key; v2 reads only new key | Existing data becomes unreachable | Dual-read/migrate/reconcile, then retire v1 cleanly |
 
-**Bảo mật:** ID không nên bị hiểu là bằng chứng người gọi có quyền truy cập. Dù biết UUID hay ObjectId của người khác, API vẫn phải xác thực và kiểm tra quyền theo tenant/ngữ cảnh. Các ID tuần tự hoặc đoán được làm việc liệt kê dễ hơn nhưng ID ngẫu nhiên cũng không thay được authorization.
+**Security:** an ID must never be treated as proof that the caller is authorized. Even if a caller guesses or knows someone else's UUID or ObjectId, the API must authenticate and authorize by tenant/context. Sequential or predictable IDs simplify enumeration, yet random UUIDs never replace authorization checks.
 
-## 11. Tác động của định danh đến chỉ mục, phân vùng và giao dịch
+## 11. Impact of Identifiers on Indexing, Partitioning, and Transactions
 
-Một khóa dùng đúng kiểu chưa chắc đã là khóa truy cập hiệu quả:
+A properly typed key is not automatically an efficient access key:
 
-- **MongoDB:** _id được index; các lookup theo business code khác cần index riêng. Nếu dùng sharding, lựa chọn shard key ảnh hưởng định tuyến và phân phối tải; không mặc định dùng _id là shard key tối ưu cho mọi query.
-- **Redis:** tên key ảnh hưởng bộ nhớ và cách tổ chức namespace; trong Redis Cluster, hash slot và thao tác nhiều key có các ràng buộc riêng. ID quá dài tăng chi phí và có thể lộ thông tin trong log.
-- **Cassandra:** partition key ảnh hưởng vị trí dữ liệu và kích thước partition. Chọn tenant duy nhất làm partition key trong hệ có tenant khổng lồ có thể tạo hot/large partition; cần bucketing hoặc bảng truy vấn khác.
-- **Neo4j:** business ID cần index/constraint để tìm node bắt đầu. Hiệu năng tìm quan hệ còn phụ thuộc bậc node, hướng relationship, mẫu truy vấn và số bước traversal.
+- **MongoDB:** `_id` is indexed by default; lookups by other business codes need dedicated indexes. Under sharding, shard-key selection drives routing and load distribution; do not assume `_id` is always the optimal shard key for every query.
+- **Redis:** key names impact memory usage and namespace hygiene; in Redis Cluster, hash slots and multi-key commands impose constraints. Overly long keys add overhead and risk leaking info in logs.
+- **Cassandra:** partition keys govern node placement and partition sizes. Using only `tenant_id` for a massive tenant can create hot or oversized partitions; add time bucketing or alternative query tables.
+- **Neo4j:** business IDs require indexes/constraints for fast anchor-node lookup. Relationship traversal performance also depends on node degree, relationship direction, query patterns, and traversal depth.
 
-Tính duy nhất và thao tác tạo dữ liệu cũng khác nhau. MongoDB _id có ràng buộc duy nhất; Redis **SET** thông thường có thể ghi đè key nếu không dùng điều kiện **NX**; Cassandra **INSERT** mặc định có semantics upsert với primary key và không tự cấm ghi lại cùng key; Neo4j **MERGE** phải đi kèm constraint phù hợp nếu cần bảo đảm tính duy nhất dưới cạnh tranh. Không thể chuyển một câu **create-if-absent** từ hệ này sang hệ khác bằng cách đổi cú pháp mà bỏ qua semantics.
+Uniqueness and creation semantics also vary across stores. MongoDB `_id` enforces uniqueness; ordinary Redis **SET** overwrites keys unless **NX** is specified; Cassandra **INSERT** defaults to upsert semantics by primary key and does not automatically forbid overwriting an existing key; Neo4j **MERGE** requires matching constraints to enforce uniqueness under concurrency. You cannot port a **create-if-absent** operation between stores by changing syntax alone without accounting for semantics.
 
-### ID thực thể và ID thao tác khi retry
+### Entity IDs vs. Operation IDs on Retry
 
-Giả sử client gửi request tạo đơn, server đã ghi thành công nhưng phản hồi bị timeout. Nếu thử lại bằng một **orderId mới**, ứng dụng có thể tạo hai đơn. Thiết kế có thể yêu cầu client gửi cùng **idempotencyKey** qua các lần retry, rồi server gắn khóa đó với kết quả thao tác và kiểm tra bằng cơ chế nguyên tử của engine.
+Suppose a client submits an order-creation request, the server writes it successfully, and the response times out. Retrying with a **new `orderId`** can create duplicate orders. A better design has the client send the same **idempotencyKey** across retries, allowing the server to associate that key with the operation outcome using the engine's atomic primitives.
 
-**orderId** chỉ định thực thể; **idempotencyKey** chỉ định *lần yêu cầu nghiệp vụ*. Hai ID có thể khác nhau. Một khóa UUID ngẫu nhiên không tự động làm thao tác an toàn nếu không có ràng buộc duy nhất, xử lý cạnh tranh và chính sách lưu khóa.
+**orderId** identifies the entity; **idempotencyKey** identifies the *business request*. The two can be separate IDs. A random UUID alone does not make retries safe without uniqueness enforcement, concurrency handling, and key-retention policies.
 
-## 12. Quy trình chuyển định dạng khóa khi hệ đang hoạt động
+## 12. Live Key-Format Migration Process
 
-Ví dụ MongoDB đang dùng ObjectId cho customer nhưng API mới muốn UUID chung giữa MongoDB, Redis và Neo4j. Quy trình nên theo các bước:
+Suppose MongoDB uses `ObjectId` for customers while a new API standardizes on UUIDs across MongoDB, Redis, and Neo4j. Follow these steps:
 
-1. **Kiểm kê:** xác định nơi ID cũ xuất hiện — _id, reference field, API URL, event, Redis key, cache, batch, log, khóa ngoại logic ở các hệ khác.
-2. **Chốt hợp đồng ID mới:** định nghĩa ai cấp phát, phạm vi duy nhất, kiểu lưu trữ và biểu diễn ở API; xác định ID cũ có còn tồn tại như alias không.
-3. **Tạo ánh xạ ổn định:** mỗi old ID được gán đúng một new ID, có chỉ mục và điều kiện không trùng. Giữ bảng mapping cho tới khi hết mọi tham chiếu cần dùng.
-4. **Bổ sung đường đọc tương thích:** adapter chấp nhận ID mới và khi cần cho phép tra ID cũ qua mapping; tránh chuyển String thành ObjectId chỉ dựa vào hình dạng.
-5. **Backfill dữ liệu và tham chiếu:** di chuyển theo batch, giới hạn tải, có checkpoint, khôi phục khi lỗi; không bỏ sót dữ liệu phát sinh khi quá trình đang chạy.
-6. **Chuyển đường ghi:** tạo dữ liệu mới bằng ID mới, kiểm soát dual-write nếu có; định nghĩa nguồn dữ liệu chính và xử lý ghi một bên thất bại.
-7. **Đối soát và cutover:** kiểm số lượng, tính duy nhất, liên kết, truy vấn và consistency, thử rollback; dừng đường cũ khi đã đủ bằng chứng.
-8. **Thu hồi key/codec cũ:** chỉ xóa sau khi hết hạn tương thích, dữ liệu cache, message tồn đọng và retention theo chính sách.
+1. **Inventory:** locate every occurrence of the old ID—`_id`, reference fields, API URLs, events, Redis keys, caches, batch jobs, logs, and logical foreign keys across stores.
+2. **Finalize the new ID contract:** define allocation authority, uniqueness scope, storage type, and API format; decide whether old IDs remain accepted as aliases.
+3. **Build a deterministic mapping:** each old ID gets one permanent new ID, backed by unique indexes. Keep the mapping table until all references are resolved.
+4. **Add compatible read paths:** adapters accept the new ID and resolve legacy IDs via the mapping table where needed; avoid guessing `ObjectId` vs. `String` solely by string shape.
+5. **Backfill data and references:** migrate in throttled, checkpointed batches with error recovery; capture concurrent writes occurring during migration.
+6. **Switch write paths:** write new records using the new ID, coordinating any temporary dual-writes with a clear source of truth and partial-failure handling.
+7. **Reconcile and cut over:** verify counts, uniqueness, links, queries, and consistency, and test rollback before retiring the old path.
+8. **Retire legacy keys/codecs:** delete only after compatibility windows, cached entries, queued messages, and retention periods expire.
 
 ~~~mermaid
 flowchart TD
-    A["ObjectId cũ và các tham chiếu"] --> B["Bảng ánh xạ ObjectId ↔ UUID"]
+    A["Legacy ObjectId and references"] --> B["ObjectId ↔ UUID mapping table"]
     B --> C["Backfill MongoDB / Redis / Neo4j"]
-    C --> D["Adapter đọc được ID cũ và mới"]
-    D --> E["Đối soát uniqueness, reference, behavior"]
-    E --> F{"Đạt tiêu chí?"}
-    F -- "Chưa" --> C
-    F -- "Đạt" --> G["Chuyển đường ghi sang ID mới"]
-    G --> H["Theo dõi, kết thúc hỗ trợ ID cũ"]
+    C --> D["Adapters read both old and new IDs"]
+    D --> E["Reconcile uniqueness, links, behavior"]
+    E --> F{"Criteria met?"}
+    F -- "No" --> C
+    F -- "Yes" --> G["Switch write path to new ID"]
+    G --> H["Monitor and retire legacy ID support"]
 ~~~
 
-Việc chuyển khóa chính/định danh có thể ảnh hưởng dữ liệu đang ghi đồng thời. Không nên đổi trực tiếp kiểu trường _id hàng loạt rồi coi mọi tham chiếu đã tự cập nhật. Với các hệ phân tán, phải thử các trường hợp thông điệp đến trễ, ghi lặp và lỗi một phần.
+Changing primary keys/identifiers impacts concurrent writes. Never bulk-mutate `_id` types in place and assume every reference updates automatically. In distributed setups, test delayed messages, duplicate writes, and partial failures.
 
-### Ví dụ đổi Redis key từ v1 sang v2
+### Example: Migrating Redis Keys from v1 to v2
 
-Trong giai đoạn chuyển tiếp, có thể áp dụng **read v2 trước, nếu chưa có thì read v1**, sau đó copy giá trị sang v2 với TTL còn lại phù hợp. Không phải cứ copy giá trị là đủ: cache/session có thể có expiry, version, dữ liệu đang được cập nhật và yêu cầu xóa đồng thời.
+During transition, you can **read v2 first; if missing, read v1**, then copy the entry to v2 with an appropriate remaining TTL. Simply copying values is not enough: caches/sessions involve expirations, versions, concurrent updates, and concurrent deletions.
 
-Nếu v1 chứa thông tin không mã hóa và v2 mã hóa namespace, cần đảm bảo logic tạo key v1 chỉ phục vụ migration, rồi xóa theo chính sách. Bỏ hẳn v1 ngay có thể khiến mọi session/cache cũ không đọc được.
+If v1 lacked segment encoding and v2 encodes namespaces, restrict v1 key generation strictly to migration logic and delete it on retirement. Dropping v1 abruptly can invalidate all existing sessions or caches.
 
-## 13. Kiểm thử chuyển đổi định danh
+## 13. Testing Identifier Conversions
 
-Một bộ test hợp lý cần kiểm chứng ở nhiều tầng:
+A solid test suite verifies multiple layers:
 
-| Cấp độ | Test quan trọng |
+| Layer | Essential Tests |
 | --- | --- |
-| **Codec thuần Java** | ID → encoding → decoding trả đúng giá trị ban đầu; kiểm tra null, Unicode, hoa/thường, dấu phân cách, số 0 đầu |
-| **MongoDB integration** | Ghi với _id BSON String rồi đọc bằng String; ghi ObjectId rồi đọc bằng ObjectId; chứng minh hai kiểu không bị nhầm |
-| **Redis integration** | Hai cặp tenant/id khác nhau tạo key khác nhau; TTL, NX hoặc điều kiện ghi có đúng semantics |
-| **Cassandra integration** | Bind UUID vào cột uuid đúng, hàng nằm đúng partition, truy vấn theo clustering hợp lệ |
-| **Neo4j integration** | Constraint/lookup theo business ID, duplicate create và referential behavior được kiểm soát |
-| **Migration/contract** | Old ID và new ID ánh xạ 1–1; xử lý retry, dual-read, backfill, xóa và rollback |
+| **Pure Java codec** | ID → encode → decode returns original value; verify null, Unicode, casing, delimiters, leading zeros |
+| **MongoDB integration** | Write with BSON String `_id` and query by String; write ObjectId and query by ObjectId; prove types do not cross-match |
+| **Redis integration** | Distinct tenant/id pairs yield distinct keys; TTL, NX, or conditional writes match semantics |
+| **Cassandra integration** | Bind `UUID` to `uuid` column properly; rows land in expected partition; clustering queries work |
+| **Neo4j integration** | Constraints/lookups on business IDs, duplicate creation, and relationship integrity behave properly |
+| **Migration/contract** | 1-to-1 old/new ID mapping; retries, dual-reads, backfills, deletions, and rollbacks |
 
-Ví dụ test unit không cần database cho Redis key codec:
+Unit test example without a database for the Redis key codec:
 
 ~~~java
 String a = RedisKeyCodec.customerKey("a:b", "c");
 String b = RedisKeyCodec.customerKey("a", "b:c");
 if (a.equals(b)) {
-    throw new AssertionError("Va chạm do nối key");
+    throw new AssertionError("Collision from key concatenation");
 }
 
 String original = "khách:hàng/01";
@@ -526,38 +526,38 @@ String encoded = java.util.Base64.getUrlEncoder()
     .withoutPadding()
     .encodeToString(original.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 if (!RedisKeyCodec.decodePart(encoded).equals(original)) {
-    throw new AssertionError("Codec không round-trip");
+    throw new AssertionError("Codec failed round-trip");
 }
 ~~~
 
-Đừng chỉ test “khóa tạo ra có tiền tố customer”. Điều phải chứng minh là **cùng ID tạo cùng khóa, ID khác nhau không đụng nhau trong phạm vi hỗ trợ và mọi adapter nhận đúng kiểu lưu trữ**.
+Never test merely that "generated keys start with `customer`." Prove that **identical IDs yield identical keys, distinct IDs never collide within supported bounds, and every adapter sends the right storage type**.
 
-## 14. Tình huống áp dụng và câu hỏi tự kiểm tra
+## 14. Applied Scenarios and Self-Check Questions
 
-**Tình huống 1 — MongoDB.** Collection có document **_id: ObjectId("673b9f77c4755e63d9b58a31")**, nhưng repository mới tìm bằng String **"673b9f77c4755e63d9b58a31"** và trả rỗng. Nguyên nhân có thể là gì? Cần kiểm tra những gì ở Spring Data mapping?
+**Scenario 1 — MongoDB.** A collection contains `_id: ObjectId("673b9f77c4755e63d9b58a31")`, yet a new repository queries with String `"673b9f77c4755e63d9b58a31"` and gets empty results. What is the likely cause, and what should you check in Spring Data mapping?
 
-**Tình huống 2 — Redis.** Nhóm tạo key bằng cách nối **"customer:" + tenant + ":" + id**. Cho tenant/id lần lượt là **("a:b", "c")** và **("a", "b:c")**. Vì sao hai cặp này nguy hiểm? Đề xuất cách encoding.
+**Scenario 2 — Redis.** A team builds keys by concatenating `"customer:" + tenant + ":" + id`. Given pairs `("a:b", "c")` and `("a", "b:c")`, why is this dangerous? Propose an encoding fix.
 
-**Tình huống 3 — Cassandra.** Bảng dùng **PRIMARY KEY ((tenant_id), occurred_at, event_id)**. Lập trình viên muốn tìm event theo **event_id** từ API và viết **WHERE event_id = ?**. Vì sao đây không phải một lookup tự nhiên của schema?
+**Scenario 3 — Cassandra.** A table uses `PRIMARY KEY ((tenant_id), occurred_at, event_id)`. A developer wants to look up an event by `event_id` from an API and writes `WHERE event_id = ?`. Why is this not a natural lookup for this schema?
 
-**Tình huống 4 — Neo4j.** API trả **elementId(node)** cho client để lưu lâu dài, rồi hệ thống chuyển dữ liệu sang instance Neo4j mới. Có thể giả định các ID cũ vẫn trỏ đúng node không? Cần thiết kế gì?
+**Scenario 4 — Neo4j.** An API returns `elementId(node)` to clients for long-term storage, and later the database migrates to a fresh Neo4j instance. Can old IDs be assumed to still target the same nodes? What design is needed?
 
-**Tình huống 5 — Chuyển đổi key.** Một ứng dụng từ ID chuỗi **"00042"** chuyển sang Java **long 42**, sau đó dùng ID đó để tạo Redis key. Điều gì có thể xảy ra?
+**Scenario 5 — Key conversion.** An application converts string ID `"00042"` into Java `long 42`, then builds Redis keys from it. What can go wrong?
 
-**Tình huống 6 — Tính duy nhất.** Redis dùng **SET key value** và Neo4j dùng **MERGE** cho cùng domain ID; nhóm cho rằng cả hai mặc định bảo đảm không có tạo trùng dưới cạnh tranh. Nhận định này thiếu điều kiện gì?
+**Scenario 6 — Uniqueness.** Redis uses `SET key value` and Neo4j uses `MERGE` for the same domain ID; the team assumes both prevent duplicate creation under concurrency by default. What condition is missing from this assumption?
 
-**Tình huống 7 — Migration.** Có 200.000 tài liệu MongoDB ObjectId đã được tham chiếu trong nhiều order. Nhóm muốn gán UUID mới khi đọc mỗi customer, không lưu mapping. Vì sao cách này không giữ được định danh?
+**Scenario 7 — Migration.** 200,000 MongoDB `ObjectId` documents are referenced across many orders. The team plans to generate a new random UUID every time a customer is read, without storing a mapping. Why does this fail to preserve identity?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Giá trị hiển thị giống nhau nhưng **BSON ObjectId khác BSON String**. Kiểm tra kiểu _id thực tế, annotation và converter của Spring Data, phương thức query và cách chuyển ID ở adapter.
-2. Cùng chuỗi **customer:a:b:c** có thể được tạo từ hai cặp khác nhau. Cần mã hóa từng thành phần độc lập hoặc dùng cấu trúc có độ dài/namespace rõ, đồng thời giữ tenant trong key.
-3. Cassandra phân vùng theo **tenant_id**, thứ tự theo occurred_at/event_id. Chỉ biết event_id không cho phép định tuyến lookup theo partition key; cần thay access pattern hoặc thiết kế bảng tra cứu theo eventId.
-4. Không. Phải dùng thuộc tính domain ID ổn định, lập constraint/index và quản lý mapping của ID cũ nếu đã phát ra ngoài hệ.
-5. Mất các số 0 đầu, key mới khác key cũ; nếu mã dạng chuỗi có ngữ nghĩa riêng, các ID khác có thể bị gộp khi ép sang số.
-6. Redis SET thông thường ghi đè key; muốn create-if-absent phải dùng điều kiện phù hợp. Neo4j MERGE cần constraint duy nhất và xử lý cạnh tranh/transaction đúng thiết kế; cả hai phải định nghĩa phạm vi duy nhất.
-7. Mỗi lần đọc có thể tạo một UUID khác nhau cho cùng customer; mọi reference sẽ không ổn định. Cần ánh xạ một-một bất biến từ ObjectId sang UUID, backfill và đối soát.
+1. Although printed characters match, **BSON ObjectId differs from BSON String**. Inspect the actual `_id` type, Spring Data annotations/converters, query methods, and adapter ID conversions.
+2. Both pairs collapse into **`customer:a:b:c`**. Encode each segment independently or use length-prefixed/structured framing, while keeping tenant in the key.
+3. Cassandra partitions by **`tenant_id`** and orders by `occurred_at`/`event_id`. Knowing only `event_id` cannot route to a partition key; adjust the access pattern or add a lookup table keyed by `eventId`.
+4. No. Use a stable domain ID property with a uniqueness constraint/index, and maintain a mapping for legacy IDs if already exposed externally.
+5. Leading zeros are lost and new keys differ from legacy keys; if string codes carry distinct semantics, distinct IDs can collide when parsed as numbers.
+6. Plain Redis `SET` overwrites keys; create-if-absent requires conditional flags like `NX`. Neo4j `MERGE` needs uniqueness constraints and proper concurrency/transaction design; both require explicit uniqueness scopes.
+7. Each read generates a different UUID for the same customer, breaking all references. You need an immutable 1-to-1 mapping from `ObjectId` to `UUID`, backfill, and reconciliation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Định danh của thực thể phải được xác định ở mức nghiệp vụ; định dạng khóa trong từng engine là quyết định triển khai.** Java nên dùng kiểu có ý nghĩa rõ, chuyển đổi tại adapter và kiểm tra round-trip. MongoDB phân biệt BSON ObjectId với String; Redis cần namespace và encoding không va chạm; Cassandra đòi thiết kế khóa theo partition và clustering; Neo4j nên dựa trên thuộc tính ID ổn định với constraint thích hợp. Khi đổi định dạng hoặc đổi kho dữ liệu, phải bảo toàn ID, phạm vi duy nhất, liên kết và khả năng đọc dữ liệu lịch sử qua một kế hoạch migration có đối soát.
+**Entity identity must be defined at the business level; engine key formats are implementation decisions.** Java should hold meaningful domain types, convert at adapter boundaries, and verify round-trips. MongoDB distinguishes BSON `ObjectId` from String; Redis requires namespacing and collision-free encoding; Cassandra demands partition- and clustering-aware keys; Neo4j should rely on stable ID properties backed by constraints. When changing formats or migrating stores, preserve identity, uniqueness scope, references, and historical readability through a reconciled migration plan.

@@ -1,26 +1,26 @@
-# Phân biệt cú pháp ngắn với cú pháp đầy đủ của cùng thuộc tính trong Docker Compose
+# Distinguishing Short Syntax from Long Syntax for the Same Property in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Cấu trúc Compose YAML  
-> **Chủ đề:** Phân biệt cú pháp ngắn với cú pháp đầy đủ của cùng thuộc tính
+> **Chapter:** Compose YAML Structure  
+> **Topic:** Distinguishing short syntax from long syntax for the same property
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện **short syntax** (cú pháp ngắn) và **long syntax** (cú pháp đầy đủ) trong tệp `compose.yaml`.
-2. Diễn giải đúng ý nghĩa của các trường hợp điển hình: `ports`, `volumes`, `depends_on`, `networks`, `environment`, `build`, `secrets` và `env_file`.
-3. Chuyển một thuộc tính từ dạng ngắn sang dạng đầy đủ **mà giữ nguyên hành vi mong muốn**, đồng thời nhận biết trường bổ sung nào làm thay đổi hành vi.
-4. Sử dụng `docker compose config` để quan sát cấu hình mà Compose phân tích, thay vì chỉ nhìn hình thức YAML.
-5. Tránh các lỗi khó phát hiện về địa chỉ bind, quyền ghi, readiness, đường dẫn tương đối, biến môi trường và secrets khi triển khai stack phát triển/kiểm thử tích hợp.
+1. Identify **short syntax** and **long syntax** in a `compose.yaml` file.
+2. Accurately interpret typical cases: `ports`, `volumes`, `depends_on`, `networks`, `environment`, `build`, `secrets`, and `env_file`.
+3. Convert a property from short form to long form **while preserving the intended behavior**, and recognize which extra fields alter behavior.
+4. Use `docker compose config` to inspect the configuration parsed by Compose, rather than relying only on surface YAML appearance.
+5. Avoid subtle bugs involving bind addresses, write permissions, readiness, relative paths, environment variables, and secrets when deploying development/integration-testing stacks.
 
-## 1. Vì sao cùng một thuộc tính có nhiều cách viết?
+## 1. Why Does the Same Property Have Multiple Ways to Be Written?
 
-Docker Compose dùng YAML để khai báo các service, network, volume, biến môi trường, healthcheck và nhiều tài nguyên khác. Một số thuộc tính hỗ trợ cả biểu diễn **ngắn, súc tích** và biểu diễn **đầy đủ, có cấu trúc**. Điều này giúp file dễ đọc khi nhu cầu đơn giản, đồng thời cho phép khai báo thêm chi tiết khi cần.
+Docker Compose uses YAML to declare services, networks, volumes, environment variables, healthchecks, and other resources. Several properties support both a **short, concise** representation and a **long, structured** representation. This keeps files readable when needs are simple while allowing extra detail when required.
 
-Ví dụ, cả hai biểu diễn sau đều yêu cầu publish cổng **8080 trên máy host** đến cổng **80 trong container**, ràng buộc địa chỉ host là `127.0.0.1`:
+For example, both representations below publish **host port 8080** to **container port 80**, bound to host address `127.0.0.1`:
 
-**Cú pháp ngắn:**
+**Short syntax:**
 
 ~~~yaml
 services:
@@ -30,7 +30,7 @@ services:
       - "127.0.0.1:8080:80"
 ~~~
 
-**Cú pháp đầy đủ:**
+**Long syntax:**
 
 ~~~yaml
 services:
@@ -43,39 +43,39 @@ services:
         protocol: tcp
 ~~~
 
-Trong ví dụ trên, giao thức TCP là mặc định, vì vậy khai báo `protocol: tcp` chỉ làm rõ ý định. Dạng đầy đủ dùng từng khóa riêng nên thuận tiện hơn khi muốn mô tả thêm các thuộc tính hỗ trợ.
+In this example, TCP is the default protocol, so specifying `protocol: tcp` simply makes the intent explicit. Long syntax uses individual keys, making it convenient when you want to describe additional supported attributes.
 
-**Điểm cốt lõi:** “ngắn” và “đầy đủ” mô tả **cách biểu diễn dữ liệu YAML**, không phải hai chế độ chạy Docker khác nhau. Khi hai biểu diễn diễn đạt cùng các lựa chọn, Compose sẽ hướng tới cùng cấu hình chạy. Nhưng nếu bản đầy đủ bổ sung điều kiện, quyền hay tùy chọn khác mặc định, **hành vi sẽ khác**.
+**Core point:** “short” and “long” describe **YAML data representations**, not two different Docker execution modes. When both representations express the same options, Compose produces the same runtime configuration. However, if the long form adds conditions, permissions, or non-default options, **behavior will differ**.
 
-### Phân biệt hình thức trong YAML
+### Distinguishing Forms in YAML
 
-- **Chuỗi:** `"127.0.0.1:8080:80"` là một giá trị scalar, Compose tự phân tích các thành phần bên trong.
-- **Danh sách:** `- backend` là một phần tử trong list, thường dùng khi thuộc tính chỉ cần tên.
-- **Mapping:** `backend: {}` hoặc `target: 80` là các cặp khóa–giá trị, cho phép biểu diễn nhiều trường con.
-- **Mapping lồng nhau:** `depends_on: db: condition: service_healthy` chỉ là cách mô tả ngắn bằng văn bản; trong YAML thực tế phải thụt lề mỗi cấp.
+- **String:** `"127.0.0.1:8080:80"` is a scalar value; Compose parses its internal components itself.
+- **List:** `- backend` is a list item, typically used when a property only needs a name.
+- **Mapping:** `backend: {}` or `target: 80` consists of key–value pairs, allowing multiple subfields to be expressed.
+- **Nested mapping:** `depends_on: db: condition: service_healthy` is merely shorthand in prose; in actual YAML, each level must be indented.
 
-Dù chọn cách nào, YAML vẫn phải đúng cấp thụt lề bằng spaces; không sử dụng tab để thụt lề.
+Regardless of which form you choose, YAML must still be indented accurately with spaces; never use tabs for indentation.
 
-## 2. Bảng đối chiếu các thuộc tính thường gặp
+## 2. Comparison Table of Common Properties
 
-| Thuộc tính | Dạng ngắn thường gặp | Dạng đầy đủ tương ứng | Khi nên dùng đầy đủ |
+| Property | Common short form | Corresponding long form | When to use long form |
 | --- | --- | --- | --- |
-| `ports` | Chuỗi `HOST:CONTAINER` | Mapping `target`, `published`, `host_ip`, `protocol` | Muốn thể hiện rõ IP bind, giao thức, cổng |
-| `volumes` | Chuỗi `SOURCE:TARGET[:MODE]` | Mapping `type`, `source`, `target`, `read_only` và tùy chọn theo loại mount | Muốn diễn đạt chính xác bind/volume, quyền và tùy chọn mount |
-| `depends_on` | Danh sách tên service | Mapping tên service → `condition` và các thuộc tính hỗ trợ | Muốn chờ `service_healthy` hoặc tác vụ hoàn thành |
-| `networks` | Danh sách tên mạng | Mapping tên mạng → options | Muốn aliases hoặc cấu hình kết nối riêng |
-| `environment` | Danh sách `KEY=VALUE` | Mapping `KEY: VALUE` | Muốn dễ đọc và quản lý từng biến |
-| `build` | Đường dẫn context dạng chuỗi | Mapping `context`, `dockerfile`, `args`, ... | Muốn chọn Dockerfile hoặc tham số build riêng |
-| `secrets` | Danh sách tên secret | Danh sách mapping `source`, `target`, ... | Muốn điều khiển tên/đường dẫn tệp secret trong container |
-| `env_file` | Danh sách đường dẫn tệp | Danh sách mapping `path` và các tùy chọn được Compose hỗ trợ | Muốn xử lý tệp tùy chọn hoặc định dạng cụ thể |
+| `ports` | String `HOST:CONTAINER` | Mapping `target`, `published`, `host_ip`, `protocol` | Want to explicitly specify bind IP, protocol, and ports |
+| `volumes` | String `SOURCE:TARGET[:MODE]` | Mapping `type`, `source`, `target`, `read_only`, and mount-type options | Want to precisely express bind/volume, permissions, and mount options |
+| `depends_on` | List of service names | Mapping service name → `condition` and supported attributes | Want to wait for `service_healthy` or task completion |
+| `networks` | List of network names | Mapping network name → options | Want aliases or custom connection settings |
+| `environment` | List of `KEY=VALUE` | Mapping `KEY: VALUE` | Want easier readability and per-variable management |
+| `build` | String context path | Mapping `context`, `dockerfile`, `args`, ... | Want a custom Dockerfile or build arguments |
+| `secrets` | List of secret names | List of mappings `source`, `target`, ... | Want to control the secret filename/path inside the container |
+| `env_file` | List of file paths | List of mappings `path` and Compose-supported options | Want optional file handling or specific format behavior |
 
-**Không phải mọi thuộc tính Compose đều có cả hai biểu diễn.** Ví dụ `healthcheck` chủ yếu là một mapping chứa `test`, `interval`, `timeout` và các trường kiểm tra; không có dạng chuỗi ngắn tương đương cho toàn bộ healthcheck. Cũng không nên nhầm mọi cách viết “một dòng” của YAML với short syntax được Compose Specification hỗ trợ.
+**Not every Compose property has both representations.** For example, `healthcheck` is primarily a mapping containing `test`, `interval`, `timeout`, and probe fields; there is no equivalent single-string short syntax for an entire healthcheck. Nor should any “one-line” YAML flow syntax be confused with short syntax supported by the Compose Specification.
 
-## 3. `ports`: từ chuỗi cổng sang mapping rõ nghĩa
+## 3. `ports`: From Port String to Explicit Mapping
 
-### 3.1. Hai cách biểu diễn tương đương
+### 3.1. Two Equivalent Representations
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -85,7 +85,7 @@ services:
       - "127.0.0.1:8080:80/tcp"
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -98,31 +98,31 @@ services:
         protocol: tcp
 ~~~
 
-Đọc các khóa:
+Reading the keys:
 
-- `target` là cổng **bên trong container** mà ứng dụng lắng nghe.
-- `published` là cổng được công bố trên máy host. Dùng chuỗi để diễn đạt rõ cổng và tránh các quy tắc ép kiểu YAML không cần thiết.
-- `host_ip` là địa chỉ host mà Docker bind cổng; `127.0.0.1` giới hạn giao diện loopback trong cấu hình thông dụng.
-- `protocol` là `tcp` hoặc `udp`; nếu bỏ qua thì mặc định là TCP.
+- `target` is the port **inside the container** where the application listens.
+- `published` is the port exposed on the host machine. Using a string makes ports explicit and avoids unnecessary YAML type-casting rules.
+- `host_ip` is the host address Docker binds the port to; `127.0.0.1` restricts it to the loopback interface in common configurations.
+- `protocol` is `tcp` or `udp`; if omitted, it defaults to TCP.
 
-### 3.2. Lỗi dễ nhầm
+### 3.2. Easy-to-Confuse Mistakes
 
 ~~~yaml
 ports:
   - "8080:80"
 ~~~
 
-Biểu diễn này publish cổng mà không chỉ rõ IP host, nên Docker thường bind trên các giao diện host theo cấu hình Engine. Đây **không tương đương** với `"127.0.0.1:8080:80"` nếu mục tiêu là chỉ cho phép truy cập từ máy cục bộ.
+This representation publishes the port without specifying a host IP, so Docker typically binds across host interfaces per Engine configuration. It is **not equivalent** to `"127.0.0.1:8080:80"` when the goal is restricting access to the local machine.
 
-Không đảo ngược `target` và `published`: trong `"8080:80"`, **8080 là cổng host**, còn **80 là cổng container**. Các service liên lạc với nhau qua mạng Docker thường dùng **tên service + cổng container**, không dùng cổng publish của host.
+Do not swap `target` and `published`: in `"8080:80"`, **8080 is the host port** and **80 is the container port**. Services communicating over a Docker network normally use **service name + container port**, not the host-published port.
 
-Nếu cần publish một cổng UDP, phải khai báo giao thức tương ứng, ví dụ `"127.0.0.1:5353:53/udp"` hoặc `protocol: udp`. Không nên đổi cú pháp và vô tình bỏ qua giao thức.
+If you need to publish a UDP port, declare the corresponding protocol, e.g., `"127.0.0.1:5353:53/udp"` or `protocol: udp`. Do not switch syntax and accidentally drop the protocol.
 
-## 4. `volumes`: từ chuỗi mount sang khai báo loại và quyền
+## 4. `volumes`: From Mount String to Explicit Type and Permissions
 
-### 4.1. Named volume: hai cách tương đương
+### 4.1. Named Volume: Two Equivalent Ways
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -135,7 +135,7 @@ volumes:
   db_data: {}
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -150,11 +150,11 @@ volumes:
   db_data: {}
 ~~~
 
-Cả hai đều mount **named volume** `db_data` vào đường dẫn dữ liệu của PostgreSQL. Docker quản lý vị trí vật lý của named volume; dữ liệu thường còn lại khi container bị xóa và tạo lại.
+Both mount the **named volume** `db_data` at PostgreSQL's data path. Docker manages the physical location of the named volume; data normally persists when the container is deleted and recreated.
 
-### 4.2. Bind mount ở chế độ chỉ đọc
+### 4.2. Read-Only Bind Mount
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -165,7 +165,7 @@ services:
       - "./config:/app/config:ro"
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -179,18 +179,18 @@ services:
         read_only: true
 ~~~
 
-Ở đây:
+Here:
 
-- `type: bind` khẳng định dữ liệu đến từ một đường dẫn trên host.
-- `source: ./config` là đường dẫn nguồn tương đối tới thư mục dự án Compose.
-- `target: /app/config` là đường dẫn bên trong container.
-- `read_only: true` tương ứng với hậu tố `:ro`.
+- `type: bind` states the data comes from a host path.
+- `source: ./config` is the source path relative to the Compose project directory.
+- `target: /app/config` is the path inside the container.
+- `read_only: true` corresponds to the `:ro` suffix.
 
-Mặc định mount có thể ghi nếu không có `:ro` hay `read_only: true`; quyền ở hệ thống file thực tế vẫn có thể giới hạn thêm.
+By default a mount is writable unless `:ro` or `read_only: true` is set; actual host filesystem permissions may still impose additional limits.
 
-### 4.3. Khi đầy đủ biểu đạt được nhiều hơn
+### 4.3. When Long Syntax Expresses More
 
-Cú pháp đầy đủ hỗ trợ những tùy chọn theo từng kiểu mount, chẳng hạn:
+Long syntax supports mount-type-specific options, such as:
 
 ~~~yaml
 services:
@@ -206,25 +206,25 @@ services:
           create_host_path: false
 ~~~
 
-`bind.create_host_path: false` yêu cầu không âm thầm tạo thư mục nguồn nếu đường dẫn trên host không tồn tại. Tùy chọn này hữu ích trong kiểm thử tích hợp vì lỗi thiếu cấu hình phải được phát hiện sớm, thay vì ứng dụng vô tình nhận một thư mục rỗng. Để chạy ví dụ, phải tạo `./config` trước.
+`bind.create_host_path: false` instructs Docker not to silently create the source directory if the host path does not exist. This option is useful in integration testing because missing configuration should be caught early rather than silently handing the app an empty directory. To run this example, create `./config` beforehand.
 
-**Lưu ý:** Cú pháp ngắn của bind mount có thể có hành vi tạo đường dẫn nguồn còn thiếu để tương thích với cách dùng cũ; vì thế hai biểu diễn ở đây **không còn hoàn toàn tương đương** khi thêm `create_host_path: false`.
+**Note:** Short-syntax bind mounts may auto-create missing source paths for backwards compatibility; therefore these two representations **are no longer strictly equivalent** once `create_host_path: false` is added.
 
-### 4.4. Named volume, bind mount và dữ liệu bền vững
+### 4.4. Named Volumes, Bind Mounts, and Persistent Data
 
-| Phân loại | Ví dụ `source` | Phù hợp với |
+| Category | Example `source` | Suitable for |
 | --- | --- | --- |
-| Named volume | `db_data` | Dữ liệu database cần tồn tại khi container được tạo lại |
-| Bind mount | `./config` | Mã nguồn, cấu hình cần sửa trực tiếp trên host |
-| Read-only bind | `./config` + `read_only: true` | Cấp cấu hình cho ứng dụng nhưng tránh ghi từ container |
+| Named volume | `db_data` | Database data that must survive container recreation |
+| Bind mount | `./config` | Source code or configuration edited directly on the host |
+| Read-only bind | `./config` + `read_only: true` | Supplying config to an app while preventing container writes |
 
-Không dùng `docker compose down -v` cho database cần giữ dữ liệu: tùy chọn `-v` có thể xóa named volume. Cú pháp đầy đủ không tự bảo đảm dữ liệu an toàn; cách quản lý backup, migration và vòng đời volume vẫn là vấn đề riêng.
+Do not run `docker compose down -v` for databases whose data must be preserved: `-v` can delete named volumes. Long syntax alone does not guarantee data safety; backups, migrations, and volume lifecycle management remain separate concerns.
 
-## 5. `depends_on`: khác biệt quan trọng nhất là điều kiện sẵn sàng
+## 5. `depends_on`: The Key Difference Is Readiness Conditions
 
-### 5.1. Dạng ngắn và mapping tương đương
+### 5.1. Short Form and Equivalent Mapping
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -238,7 +238,7 @@ services:
       POSTGRES_PASSWORD: local-demo-only
 ~~~
 
-**Đầy đủ có cùng ý nghĩa về thứ tự khởi động:**
+**Long form with the same startup-order meaning:**
 
 ~~~yaml
 services:
@@ -253,13 +253,13 @@ services:
       POSTGRES_PASSWORD: local-demo-only
 ~~~
 
-Cả hai biểu diễn đều yêu cầu Compose xử lý phụ thuộc `db` trước `api` khi khởi động stack. Tuy nhiên, **container được khởi động không đồng nghĩa database đã sẵn sàng nhận kết nối**. Đây là hạn chế chung của hai ví dụ trên.
+Both representations instruct Compose to handle dependency `db` before `api` when starting the stack. However, **a started container does not mean the database is ready to accept connections**. This limitation applies to both examples above.
 
-Mật khẩu viết trực tiếp trong ví dụ này chỉ để rút ngắn hình minh họa cú pháp; trong stack thực hành nên dùng `secrets`.
+The inline password here is solely to keep the syntax illustration brief; in hands-on stacks, use `secrets`.
 
-### 5.2. Dạng đầy đủ thêm readiness
+### 5.2. Long Form Adding Readiness
 
-Khi API phải chờ PostgreSQL sẵn sàng ở thời điểm khởi tạo, dùng `condition: service_healthy` kết hợp healthcheck thực sự ở `db`:
+When the API must wait for PostgreSQL to be ready at startup, use `condition: service_healthy` paired with a real healthcheck on `db`:
 
 ~~~yaml
 services:
@@ -283,15 +283,15 @@ services:
       start_period: 10s
 ~~~
 
-Ký hiệu `$$` được Compose dùng để giữ dấu `$` cho shell bên trong container, tránh nội suy biến `POSTGRES_USER`/`POSTGRES_DB` từ môi trường máy host.
+`$$` is used by Compose to preserve `$` for the shell inside the container, preventing interpolation of `POSTGRES_USER`/`POSTGRES_DB` from the host environment.
 
-Tại đây, dạng đầy đủ **đã thêm hành vi mới**: Compose chờ healthcheck `db` báo healthy trước khi khởi tạo service phụ thuộc. Nó không tương đương với dạng ngắn chỉ chờ service started.
+Here, long syntax **adds new behavior**: Compose waits for `db`'s healthcheck to report healthy before creating the dependent service. It is not equivalent to the short syntax that only waits for the service to start.
 
-**Giới hạn cần hiểu:** `depends_on` không giám sát và đảm bảo kết nối mãi mãi sau khi ứng dụng đã chạy. Database có thể ngắt kết nối ở bất kỳ thời điểm nào; ứng dụng vẫn cần timeout, retry có kiểm soát và xử lý lỗi. Healthcheck `pg_isready` xác nhận PostgreSQL chấp nhận kết nối, nhưng không phải bài kiểm thử đầy đủ về đăng nhập hay tính đúng đắn của nghiệp vụ.
+**Limitations to understand:** `depends_on` does not monitor or guarantee connectivity forever after the application starts. A database can drop connections at any time; applications still need timeouts, controlled retries, and error handling. A `pg_isready` healthcheck confirms PostgreSQL accepts connections, not full authentication or business-logic correctness.
 
-### 5.3. Khi nào dùng `service_completed_successfully`?
+### 5.3. When to Use `service_completed_successfully`?
 
-Với tác vụ chạy một lần, ví dụ job migration cần hoàn tất trước khi API chạy, dạng đầy đủ có thể sử dụng `condition: service_completed_successfully`:
+For one-off tasks—such as a migration job that must finish before the API starts—long syntax can use `condition: service_completed_successfully`:
 
 ~~~yaml
 services:
@@ -306,13 +306,13 @@ services:
     command: ["sh", "-c", "echo 'migration demo completed'"]
 ~~~
 
-Đây chỉ minh họa quan hệ giữa **job hoàn tất thành công** và service phụ thuộc. Lệnh `echo` không thực hiện migration thật; ứng dụng thực tế phải cung cấp chương trình migration và điều kiện kết thúc đúng. Cú pháp ngắn `depends_on: [migrate]` không diễn đạt được yêu cầu chờ job hoàn tất thành công này.
+This only illustrates the relationship between a **successfully completed job** and a dependent service. The `echo` command does not run real migrations; real applications must supply an actual migration program and proper exit codes. Short syntax `depends_on: [migrate]` cannot express waiting for job completion.
 
-## 6. `networks`: danh sách tên mạng và mapping cấu hình mạng
+## 6. `networks`: List of Network Names vs. Network Configuration Mapping
 
-### 6.1. Hai cách tương đương
+### 6.1. Two Equivalent Ways
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -325,7 +325,7 @@ networks:
   backend: {}
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -338,9 +338,9 @@ networks:
   backend: {}
 ~~~
 
-Trong cả hai, service `api` được nối vào mạng `backend`. Compose tạo mạng ở cấp project nếu mạng chưa có và cấu hình không khai báo nó là external.
+In both, service `api` attaches to the `backend` network. Compose creates the network at the project level if it does not yet exist and is not declared external.
 
-### 6.2. Dạng đầy đủ có thể thêm alias
+### 6.2. Long Form Can Add Aliases
 
 ~~~yaml
 services:
@@ -355,22 +355,22 @@ networks:
   backend: {}
 ~~~
 
-Alias cho phép các service khác cùng mạng `backend` phân giải `internal-api` đến service `api`. Việc thêm alias thay đổi khả năng truy cập bằng tên, vì vậy cấu hình này **khác** ví dụ ngắn ở trên.
+Aliases allow other services on the `backend` network to resolve `internal-api` to service `api`. Adding an alias alters name reachability, so this configuration **differs** from the short example above.
 
-Tên service vốn đã là tên DNS thường dùng giữa các container cùng mạng. Alias nên được sử dụng có chủ đích để phục vụ cấu hình của thành phần phụ thuộc, không tự tạo khi không cần thiết.
+The service name itself already acts as the standard DNS name between containers on the same network. Use aliases purposefully for dependent components' requirements rather than creating them unnecessarily.
 
-### Cẩn thận với trường `networks` ở hai cấp
+### Watch Out for `networks` at Two Levels
 
-- `services.api.networks` mô tả **service kết nối với những mạng nào**.
-- `networks` ở cấp gốc khai báo **tài nguyên mạng** của Compose project.
+- `services.api.networks` describes **which networks the service connects to**.
+- Top-level `networks` declares the Compose project's **network resources**.
 
-Đây là hai vị trí cấu hình khác nhau, không phải cú pháp ngắn và đầy đủ của cùng một trường. Lỗi thụt lề khiến `backend` bị đặt sai cấp thường dẫn đến YAML hợp lệ nhưng cấu hình Compose không hợp lệ.
+These are two different configuration locations, not short and long syntax for the same field. Indentation errors putting `backend` at the wrong level often yield valid YAML yet an invalid Compose configuration.
 
-## 7. `environment`: danh sách `KEY=VALUE` và mapping khóa–giá trị
+## 7. `environment`: `KEY=VALUE` List vs. Key–Value Mapping
 
-### 7.1. Hai cách tương đương
+### 7.1. Two Equivalent Ways
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -383,7 +383,7 @@ services:
       - APP_DEBUG=false
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -396,11 +396,11 @@ services:
       APP_DEBUG: "false"
 ~~~
 
-Ở cả hai, ứng dụng nhận ba biến môi trường dưới dạng chuỗi trong container. Mapping dễ đọc khi số biến tăng lên; danh sách `KEY=VALUE` thuận tiện khi chuyển đổi từ các lệnh shell.
+In both, the application receives three environment variables as strings inside the container. Mappings are easier to read as variable counts grow; `KEY=VALUE` lists are convenient when converting from shell commands.
 
-**Bẫy YAML:** Giá trị như `false`, `true`, `123` có thể bị parser hiểu theo kiểu dữ liệu khác chuỗi nếu không có dấu nháy. Để giữ ý nghĩa biến môi trường, nên viết `APP_DEBUG: "false"` và `DB_PORT: "5432"` ở dạng mapping.
+**YAML trap:** Values such as `false`, `true`, and `123` may be parsed as non-string data types if left unquoted. To preserve environment variable semantics, write `APP_DEBUG: "false"` and `DB_PORT: "5432"` in mapping form.
 
-### 7.2. Nội suy biến: cả hai dạng đều có thể dùng
+### 7.2. Variable Interpolation: Usable in Both Forms
 
 ~~~yaml
 services:
@@ -412,23 +412,23 @@ services:
       DB_PORT: "${DB_PORT:-5432}"
 ~~~
 
-`${DB_PORT:-5432}` là biểu thức **nội suy của Compose**. Compose lấy giá trị từ shell hoặc nguồn `.env` phù hợp; nếu biến chưa có hoặc rỗng thì dùng mặc định `5432`. Sau khi nội suy, `environment` là phần đưa giá trị vào container.
+`${DB_PORT:-5432}` is a **Compose interpolation** expression. Compose reads the value from the shell or appropriate `.env` source; if unset or empty, it defaults to `5432`. After interpolation, `environment` passes the value into the container.
 
-Phân biệt ba thứ thường bị nhầm:
+Distinguish three commonly confused items:
 
-| Thành phần | Thời điểm áp dụng | Vai trò |
+| Element | When applied | Role |
 | --- | --- | --- |
-| `.env` cạnh project | Khi Compose phân tích cấu hình | Cung cấp giá trị để nội suy YAML |
-| `environment` trong service | Khi tạo container | Cấp biến môi trường cho tiến trình container |
-| `env_file` trong service | Khi tạo container | Đọc hàng loạt biến từ tệp và đưa vào môi trường container |
+| `.env` next to project | When Compose parses configuration | Supplies values for YAML interpolation |
+| `environment` inside service | When creating the container | Supplies environment variables to the container process |
+| `env_file` inside service | When creating the container | Loads variables in bulk from a file into the container environment |
 
-Biến xuất hiện trong `.env` **không tự động xuất hiện trong mọi container**. Nếu chỉ cần cung cấp giá trị cho một service, có thể dùng `environment` hoặc `env_file`. Tránh đưa password/token nhạy cảm vào bản YAML hoặc cấu hình chia sẻ.
+Variables appearing in `.env` **do not automatically appear in every container**. If you only need to pass values to one service, use `environment` or `env_file`. Avoid placing sensitive passwords/tokens in YAML files or shared configurations.
 
-## 8. `build`: một đường dẫn hay một cấu trúc build
+## 8. `build`: A Path String vs. a Build Structure
 
-### 8.1. Hai cách tương đương trong trường hợp đơn giản
+### 8.1. Two Equivalent Ways in Simple Cases
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -436,7 +436,7 @@ services:
     build: .
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -445,9 +445,9 @@ services:
       context: .
 ~~~
 
-Cả hai dùng thư mục hiện tại làm **build context**, tìm Dockerfile mặc định theo quy tắc build. Build context quyết định những file nào có thể được gửi đến Docker build; nên dùng `.dockerignore` để loại các tệp không cần thiết và secret.
+Both use the current directory as the **build context**, looking for the default Dockerfile according to build rules. The build context determines which files can be sent to the Docker build; use `.dockerignore` to exclude unnecessary files and secrets.
 
-### 8.2. Dạng đầy đủ bổ sung tùy chọn
+### 8.2. Long Form Adds Options
 
 ~~~yaml
 services:
@@ -459,19 +459,19 @@ services:
         APP_MODE: development
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `context: ./api` chỉ định thư mục làm ngữ cảnh build.
-- `dockerfile: Dockerfile.dev` chọn Dockerfile khác mặc định, được phân giải theo ngữ cảnh build.
-- `args` cấp giá trị build-time cho các `ARG` tương ứng trong Dockerfile; nó không tự động cấp biến runtime cho container.
+- `context: ./api` specifies the build context directory.
+- `dockerfile: Dockerfile.dev` selects a non-default Dockerfile, resolved relative to the build context.
+- `args` passes build-time values to matching `ARG` instructions in the Dockerfile; it does not automatically pass runtime variables to the container.
 
-Vì context và Dockerfile đã đổi, **không thể nói** cấu hình mới hoàn toàn tương đương `build: .`. Điều quan trọng là biết mỗi trường mới thay đổi gì. Không truyền secret bằng `build.args` trong dự án thật vì giá trị có thể xuất hiện trong metadata/lịch sử build; dùng cơ chế build secrets phù hợp.
+Because both context and Dockerfile changed, you **cannot say** the new configuration is completely equivalent to `build: .`. What matters is knowing what each added field changes. Never pass secrets via `build.args` in real projects because values can appear in build metadata/history; use proper build secrets instead.
 
-## 9. `secrets` và `env_file`: hai ví dụ dễ bị nhầm với biến môi trường
+## 9. `secrets` and `env_file`: Two Examples Easily Confused with Environment Variables
 
-### 9.1. Secret cấp cho service
+### 9.1. Secrets Granted to a Service
 
-Giả sử ở cấp gốc đã có:
+Suppose the root level already defines:
 
 ~~~yaml
 secrets:
@@ -479,7 +479,7 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**Dạng ngắn trong service:**
+**Short form inside service:**
 
 ~~~yaml
 services:
@@ -489,7 +489,7 @@ services:
       - db_password
 ~~~
 
-**Dạng đầy đủ tương ứng:**
+**Corresponding long form:**
 
 ~~~yaml
 services:
@@ -500,9 +500,9 @@ services:
         target: db_password
 ~~~
 
-Với container Linux, hai cách này cung cấp secret dưới tên `db_password`, mặc định được đọc tại `/run/secrets/db_password`. `source` là tên secret đã khai báo; `target` chỉ định tên hoặc đường dẫn tệp secret trong container theo quy tắc của Compose.
+For Linux containers, both forms provide the secret under the name `db_password`, readable by default at `/run/secrets/db_password`. `source` is the declared secret name; `target` specifies the secret filename or path inside the container per Compose rules.
 
-Dạng đầy đủ có thể dùng `target` khác để đổi vị trí/tên tệp mà ứng dụng đọc. Khi đổi target, hãy cập nhật biến như `POSTGRES_PASSWORD_FILE` cho khớp:
+Long syntax can specify a different `target` to change the filename/location the application reads. When changing `target`, update variables like `POSTGRES_PASSWORD_FILE` to match:
 
 ~~~yaml
 services:
@@ -519,18 +519,18 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ở đây mật khẩu vẫn lấy từ tệp nguồn `./secrets/db_password.txt`, nhưng được mount trong container với tên `postgres_pass`. Việc dùng long syntax không tự mã hóa tệp trên host; chính sách bảo vệ file và hệ thống cấp phát secrets vẫn quan trọng.
+Here the password still comes from `./secrets/db_password.txt`, but is mounted inside the container as `postgres_pass`. Using long syntax does not encrypt the file on the host; file protection policies and secret provisioning systems remain important.
 
-### 9.2. `env_file`: đường dẫn ngắn và cấu trúc `path`
+### 9.2. `env_file`: Short Path vs. `path` Structure
 
-Giả sử có tệp `./api.env` chứa các biến không nhạy cảm:
+Suppose `./api.env` contains non-sensitive variables:
 
 ~~~dotenv
 DB_HOST=db
 DB_PORT=5432
 ~~~
 
-**Ngắn:**
+**Short:**
 
 ~~~yaml
 services:
@@ -540,7 +540,7 @@ services:
       - ./api.env
 ~~~
 
-**Đầy đủ:**
+**Long:**
 
 ~~~yaml
 services:
@@ -550,13 +550,13 @@ services:
       - path: ./api.env
 ~~~
 
-Hai cách đều nạp biến từ cùng tệp vào môi trường container. Trong các phiên bản Compose hỗ trợ cấu trúc đầy đủ cho `env_file`, các trường bổ sung có thể kiểm soát liệu file có bắt buộc tồn tại hoặc cách diễn giải nội dung; khi dùng các trường nâng cao, phải kiểm tra khả năng hỗ trợ của Compose plugin trong môi trường chạy.
+Both load variables from the same file into the container environment. In Compose versions supporting the full `env_file` structure, extra fields can control whether the file is required to exist or how its contents are parsed; when using advanced fields, verify plugin support in your runtime environment.
 
-**Cần nhớ:** `env_file` của service dùng để cấp biến **cho container**. File `.env` mặc định của Compose thường được dùng để **nội suy trong tệp YAML**. Chúng có thể trùng đường dẫn theo lựa chọn của người viết, nhưng là hai cơ chế khác nhau.
+**Remember:** a service's `env_file` supplies variables **to the container**. Compose's default `.env` file is typically used for **interpolation inside the YAML file**. They may point to the same path by author choice, yet they are two distinct mechanisms.
 
-### 9.3. `configs` cũng có cách viết tương tự
+### 9.3. `configs` Follows a Similar Pattern
 
-Khi cần cung cấp tệp cấu hình không nhạy cảm bằng Compose `configs`, có thể cấp bằng tên:
+When supplying non-sensitive configuration files via Compose `configs`, you can grant them by name:
 
 ~~~yaml
 services:
@@ -571,7 +571,7 @@ configs:
     file: ./settings.yaml
 ~~~
 
-Hoặc chỉ rõ source/target:
+Or specify `source`/`target` explicitly:
 
 ~~~yaml
 services:
@@ -587,13 +587,13 @@ configs:
     file: ./settings.yaml
 ~~~
 
-Cách thứ hai **thay đổi vị trí mount** so với vị trí mặc định của cú pháp ngắn; do đó không phải ví dụ chuyển đổi tương đương tuyệt đối. `configs` dành cho dữ liệu cấu hình; không nên dùng để thay thế `secrets` khi có mật khẩu hoặc token nhạy cảm.
+The second form **changes the mount path** compared to the short syntax's default location; therefore it is not a strictly equivalent conversion example. `configs` is for configuration data and should not replace `secrets` when passwords or sensitive tokens are involved.
 
-## 10. Thực hành chuyển đổi một stack nhỏ
+## 10. Hands-On: Converting a Small Stack
 
-Ta bắt đầu với hai service: `db` chạy PostgreSQL, `adminer` cung cấp giao diện quản trị database. Việc đặt cả hai lên một mạng nội bộ, lưu dữ liệu trong volume và chỉ publish giao diện Adminer ra loopback là tình huống thực tế trong môi trường dev.
+We start with two services: `db` running PostgreSQL, and `adminer` providing a database management UI. Placing both on an internal network, storing data in a volume, and publishing Adminer only to loopback is a realistic development setup.
 
-**Phiên bản dùng cú pháp ngắn khi có thể:**
+**Version using short syntax where possible:**
 
 ~~~yaml
 services:
@@ -637,9 +637,9 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Cấu hình sử dụng cú pháp ngắn cho `volumes`, `secrets`, `networks`, `depends_on` và `ports`; `environment` đang ở dạng mapping. Các trường `healthcheck` không có dạng ngắn tương ứng cho toàn bộ khối cấu hình.
+This configuration uses short syntax for `volumes`, `secrets`, `networks`, `depends_on`, and `ports`; `environment` is in mapping form. `healthcheck` fields have no short-syntax equivalent for the entire block.
 
-**Phiên bản chuyển các thuộc tính sang cú pháp đầy đủ, giữ ý nghĩa ban đầu:**
+**Version converting properties to long syntax while preserving original intent:**
 
 ~~~yaml
 services:
@@ -690,18 +690,18 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ở đây, `depends_on.db.condition: service_started` giữ cùng ý nghĩa khởi động như danh sách `- db`. Nếu muốn bảo đảm Adminer chỉ được khởi tạo sau khi database qua healthcheck, **chủ động đổi** thành `condition: service_healthy`; đây là một cải tiến chức năng, không đơn thuần đổi hình thức.
+Here, `depends_on.db.condition: service_started` preserves the exact same startup meaning as the `- db` list. If you want to ensure Adminer is only created after the database passes its healthcheck, **deliberately change** it to `condition: service_healthy`; that is a functional enhancement, not a pure syntax conversion.
 
-### Chuẩn bị và chạy
+### Prepare and Run
 
-Tạo file secret trước khi chạy Compose. Trong Bash/Zsh:
+Create the secret file before running Compose. In Bash/Zsh:
 
 ~~~bash
 mkdir -p secrets
 printf '%s' 'local-demo-only-password' > secrets/db_password.txt
 ~~~
 
-Với PowerShell, tránh BOM khi ghi file:
+In PowerShell, avoid writing a UTF-8 BOM:
 
 ~~~powershell
 New-Item -ItemType Directory -Force secrets | Out-Null
@@ -712,9 +712,9 @@ New-Item -ItemType Directory -Force secrets | Out-Null
 )
 ~~~
 
-Không commit tệp mật khẩu vào Git. Tệp ở trên chỉ phục vụ môi trường phát triển cục bộ.
+Do not commit the password file to Git. The file above is strictly for local development.
 
-Dùng **một phiên bản Compose tại một thời điểm** làm nội dung `compose.yaml`, sau đó:
+Use **one Compose version at a time** as the contents of `compose.yaml`, then run:
 
 ~~~bash
 docker compose config --quiet
@@ -724,56 +724,56 @@ docker compose ps
 docker compose logs --tail=50 db
 ~~~
 
-Kết nối Adminer tại `http://127.0.0.1:8080` với hệ quản trị PostgreSQL, server `db`, người dùng `app`, mật khẩu từ tệp secret, database `appdb`. Đăng nhập thành công sẽ cho thấy service trên cùng mạng Docker có thể giao tiếp bằng tên DNS `db`.
+Connect to Adminer at `http://127.0.0.1:8080` choosing PostgreSQL, server `db`, username `app`, password from the secret file, database `appdb`. A successful login demonstrates that services on the same Docker network can communicate via DNS name `db`.
 
-**Không chạy đồng thời hai phiên bản trên cùng project và cổng host 8080.** Khi thử đổi cú pháp, sửa `compose.yaml` rồi chạy lại Compose với project hiện có. Nếu lưu hai phiên bản ở hai file tách biệt, dùng lệnh `docker compose -f <file> config` để kiểm tra từng tệp; đường dẫn secret trong hai file cần được đặt tương ứng với vị trí file Compose.
+**Do not run both versions simultaneously under the same project and host port 8080.** When testing syntax conversions, edit `compose.yaml` and re-run Compose with the existing project. If saving both versions in two separate files, run `docker compose -f <file> config` to check each file; secret paths in both files must match the Compose file's location.
 
-### Quan sát cấu hình đã được chuẩn hóa
+### Observing the Normalized Configuration
 
-`docker compose config` đọc, kiểm tra, nội suy và hiển thị cấu hình sau khi Compose xử lý. Trong đầu ra, một số thuộc tính ngắn có thể xuất hiện ở dạng mapping dài, giúp hiểu rõ `target`, `published`, `source` hoặc `condition` được Compose suy ra. Đây là cách tốt để rà soát chuyển đổi.
+`docker compose config` reads, validates, interpolates, and prints the configuration after Compose processes it. In the output, several short-syntax properties may appear as long mappings, making it clear which `target`, `published`, `source`, or `condition` values Compose inferred. This is a great way to review conversions.
 
-Tuy nhiên, **không nên so sánh bằng văn bản thuần từng dòng** rồi kết luận hai phiên bản không tương đương: thứ tự, giá trị mặc định và cách công cụ in YAML có thể khác. Hãy đối chiếu ý nghĩa các khóa và kiểm tra hành vi quan trọng như cổng publish, vị trí mount, điều kiện phụ thuộc.
+However, **do not compare line-by-line plain text** and conclude two versions are non-equivalent: field ordering, defaults, and YAML formatting may differ. Compare key semantics and verify critical behaviors such as published ports, mount paths, and dependency conditions.
 
-Nếu chạy trên CI, có thể dùng `docker compose config --quiet` để phát hiện lỗi cú pháp trước khi dựng stack; sau đó cần test kết nối, readiness và dữ liệu bền vững riêng. Phân tích cấu hình không chứng minh image tải được hoặc ứng dụng hoạt động.
+In CI, you can use `docker compose config --quiet` to catch syntax errors before spinning up a stack; afterward, test connectivity, readiness, and persistent data separately. Configuration parsing does not prove images can be pulled or the application works.
 
-Dọn stack sau khi thực hành:
+Clean up the stack after practicing:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này không xóa named volume theo mặc định. **Chỉ dùng `docker compose down -v` nếu chủ động muốn xóa dữ liệu của volume**.
+This command does not remove named volumes by default. **Only use `docker compose down -v` if you intentionally want to delete the volume's data.**
 
-## 11. Những nhầm lẫn phổ biến khi chuyển giữa hai dạng
+## 11. Common Pitfalls When Converting Between Forms
 
-| Tình huống | Sai lầm | Cách hiểu đúng |
+| Situation | Mistake | Right understanding |
 | --- | --- | --- |
-| Chuyển `ports` | Đổi `8080:80` thành `target: 8080, published: 80` | `target` là cổng trong container, `published` là cổng host |
-| Bỏ `127.0.0.1` | Coi `"8080:80"` giống `"127.0.0.1:8080:80"` | Phạm vi địa chỉ host được bind có thể thay đổi |
-| Chuyển `volumes` | Đổi từ `type: bind` sang `type: volume` | Hai loại nguồn lưu trữ khác nhau, không tương đương |
-| Đổi `:ro` | Quên `read_only: true` | Container có thể có quyền ghi vào mount |
-| Chuyển `depends_on` | Coi `service_healthy` giống `service_started` | `service_healthy` cần healthcheck thành công |
-| Chuyển `networks` | Nhầm khai báo mạng cấp gốc và mạng gắn vào service | Cần khai báo đúng ở cả hai cấp khi dùng mạng có tên |
-| Chuyển `environment` | Để `DEBUG: false` hoặc `PORT: 8080` không có nháy | Nên biểu diễn giá trị biến môi trường ở dạng chuỗi |
-| Chuyển `secrets` | Đổi `target` mà không đổi đường dẫn ứng dụng đọc | Tệp secret trong container sẽ có tên/đường dẫn mới |
-| Chuyển `build` | Sửa `context` hoặc `dockerfile` rồi cho rằng tương đương | Build có thể dùng tệp nguồn hoặc Dockerfile khác |
-| So sánh hai file | Chỉ dựa vào số dòng YAML | Cần xem dữ liệu sau `config` và test hành vi quan trọng |
+| Converting `ports` | Turning `8080:80` into `target: 8080, published: 80` | `target` is the container port, `published` is the host port |
+| Dropping `127.0.0.1` | Treating `"8080:80"` the same as `"127.0.0.1:8080:80"` | The bound host interface scope changes |
+| Converting `volumes` | Changing `type: bind` to `type: volume` | Two distinct storage source types, not equivalent |
+| Converting `:ro` | Forgetting `read_only: true` | The container may gain write access to the mount |
+| Converting `depends_on` | Treating `service_healthy` as `service_started` | `service_healthy` requires a passing healthcheck |
+| Converting `networks` | Confusing root network declaration with service network attachment | Both levels must be properly declared when using named networks |
+| Converting `environment` | Leaving `DEBUG: false` or `PORT: 8080` unquoted | Environment variable values should be represented as strings |
+| Converting `secrets` | Changing `target` without updating the path the app reads | The secret file inside the container gets a new name/path |
+| Converting `build` | Changing `context` or `dockerfile` while assuming equivalence | Builds may use different source files or Dockerfiles |
+| Comparing two files | Relying solely on YAML line counts | Inspect data after `config` and test critical behaviors |
 
-**Quy trình an toàn khi chuyển đổi:**
+**Safe conversion workflow:**
 
-1. Đọc giá trị của thuộc tính dạng ngắn và xác định **ý nghĩa từng phần**.
-2. Viết bản đầy đủ với trường bắt buộc và các mặc định cần giữ; không tự thêm tùy chọn chưa được yêu cầu.
-3. Chạy `docker compose config --quiet`, rồi xem `docker compose config` để kiểm tra giá trị đã được phân tích.
-4. Kiểm tra lại điểm có tác động khi vận hành: host IP/cổng, kiểu mount/quyền, hostname trong network, readiness và đường dẫn secret.
-5. Với stack phát triển hoặc kiểm thử, xác minh bằng `docker compose up -d`, `ps`, `logs` và một kiểm thử kết nối thực tế.
+1. Read the short-syntax property value and identify the **meaning of each part**.
+2. Write the long form with required fields and defaults to preserve; do not add unrequested options.
+3. Run `docker compose config --quiet`, then inspect `docker compose config` to verify parsed values.
+4. Re-check operationally impactful details: host IP/port, mount type/permissions, network hostnames, readiness, and secret paths.
+5. For development or test stacks, verify with `docker compose up -d`, `ps`, `logs`, and an actual connectivity test.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Đổi cổng:** Chuyển `"127.0.0.1:8081:8080"` thành long syntax. Chỉ rõ giá trị của `target`, `published` và `host_ip`. Sau đó thử đổi `host_ip` và giải thích phạm vi truy cập thay đổi thế nào.
+**Exercise 1 — Converting Ports:** Convert `"127.0.0.1:8081:8080"` to long syntax. Explicitly state the values of `target`, `published`, and `host_ip`. Then try changing `host_ip` and explain how access scope changes.
 
-**Bài 2 — Quyền mount:** Chuyển `"./config:/etc/app:ro"` sang mapping đầy đủ. Giải thích chuyện gì xảy ra nếu quên `read_only`, và thêm `bind.create_host_path: false` khi muốn phát hiện thiếu thư mục nguồn.
+**Exercise 2 — Mount Permissions:** Convert `"./config:/etc/app:ro"` to a full mapping. Explain what happens if `read_only` is forgotten, and add `bind.create_host_path: false` when wanting to detect a missing source directory.
 
-**Bài 3 — Phụ thuộc:** Hai cấu hình sau có tương đương không?
+**Exercise 3 — Dependencies:** Are the following two configurations equivalent?
 
 ~~~yaml
 # A
@@ -788,9 +788,9 @@ depends_on:
     condition: service_healthy
 ~~~
 
-Trả lời dựa trên thời điểm ứng dụng được tạo và vai trò của healthcheck. Đề xuất phương án xử lý khi DB mất kết nối sau khi API đã chạy.
+Answer based on when the dependent app is created and the role of the healthcheck. Propose how to handle the DB dropping connections after the API is already running.
 
-**Bài 4 — Biến môi trường:** Viết lại:
+**Exercise 4 — Environment Variables:** Rewrite:
 
 ~~~yaml
 environment:
@@ -799,14 +799,14 @@ environment:
   - APP_DEBUG=false
 ~~~
 
-thành mapping bảo đảm các giá trị là chuỗi. Giải thích sự khác nhau giữa `.env`, `env_file` và `environment`.
+into a mapping ensuring all values remain strings. Explain the differences between `.env`, `env_file`, and `environment`.
 
-**Bài 5 — Secrets:** Chuyển `secrets: [db_password]` trong service thành dạng đầy đủ. Sau đó đổi `target` thành `postgres_pass`, cập nhật `POSTGRES_PASSWORD_FILE` và giải thích vì sao đường dẫn trong container thay đổi dù tệp nguồn không đổi.
+**Exercise 5 — Secrets:** Convert `secrets: [db_password]` inside a service to long syntax. Then change `target` to `postgres_pass`, update `POSTGRES_PASSWORD_FILE`, and explain why the path inside the container changes even though the source file did not.
 
-**Bài 6 — Đối chiếu cấu hình:** Dùng hai phiên bản Compose ở mục 10, kiểm tra `config`, xác nhận port publish, named volume, network, secret và thứ tự khởi động có cùng ý nghĩa. Sau đó chỉ đổi `condition` sang `service_healthy`, quan sát khác biệt mong đợi khi database cần thời gian khởi tạo.
+**Exercise 6 — Comparing Configurations:** Using the two Compose versions in section 10, run `config` and confirm that published ports, named volumes, networks, secrets, and startup order share the same meaning. Then change only `condition` to `service_healthy` and observe the expected difference when the database takes time to initialize.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được phần nào là **chuyển đổi biểu diễn tương đương** và phần nào là **thay đổi hành vi**, đọc được cả hai dạng, và biết cách kiểm tra stack thật bằng Compose CLI.
+**Completion criteria:** You can distinguish what is an **equivalent syntax conversion** from what is a **behavior change**, read both forms fluently, and verify real stacks using the Compose CLI.
 
-## Kết luận
+## Conclusion
 
-Cú pháp ngắn tối ưu cho cấu hình đơn giản; cú pháp đầy đủ biểu diễn rõ các thành phần và mở đường cho những lựa chọn vận hành chi tiết hơn. Giá trị của việc hiểu cả hai nằm ở **khả năng đọc đúng và chuyển đổi mà không vô tình đổi hành vi**: một cổng có thể bind ra giao diện khác, một mount có thể trở thành ghi được, hay một dependency có thể chờ readiness thay vì chỉ chờ container started. Khi thiết kế stack nhiều container với service, network, volume, biến môi trường, healthcheck và secrets, hãy chọn cách viết dễ kiểm tra nhất cho nhóm và luôn xác minh bằng `docker compose config` cùng kiểm thử phù hợp.
+Short syntax optimizes simple configurations; long syntax makes each component explicit and opens the door to finer-grained operational options. The value of understanding both lies in **reading accurately and converting without accidentally changing behavior**: a port might bind to a different interface, a mount might become writable, or a dependency might wait for readiness instead of just container startup. When designing multi-container stacks with services, networks, volumes, environment variables, healthchecks, and secrets, choose the clearest form for your team and always verify with `docker compose config` and appropriate runtime tests.

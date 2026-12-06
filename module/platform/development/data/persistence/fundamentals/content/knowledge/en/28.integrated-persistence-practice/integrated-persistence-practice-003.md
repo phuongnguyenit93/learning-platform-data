@@ -1,25 +1,25 @@
-# Lưu và đọc cùng dữ liệu qua tệp và cơ sở dữ liệu để đối chiếu
+# Saving and Reading the Same Data Across Files and Databases for Reconciliation
 
-Một bản ghi đơn hàng có thể được lưu trong tệp trên ổ đĩa hoặc trong một bảng quan hệ. Cả hai cách đều có thể cho phép **ghi dữ liệu, đóng ứng dụng rồi đọc lại**. Tuy nhiên, khả năng lưu được một vài giá trị không có nghĩa hai cách cung cấp cùng bảo đảm về transaction, truy vấn, đồng thời, tính toàn vẹn và phục hồi sau lỗi.
+An order record can be stored in a file on disk or in a relational table. Both approaches allow **writing data, closing the application, and reading it back**. However, being able to store a few values does not mean both approaches provide the same guarantees for transactions, querying, concurrency, integrity, and failure recovery.
 
-Trong chương **Thực hành tổng hợp** của **DATA_PERSISTENCE_FUNDAMENTALS**, bài này xây một bài thực hành có thể kiểm chứng: **tạo một tập dữ liệu chuẩn, lưu tập đó vào tệp UTF-8 và PostgreSQL, đọc dữ liệu từ hai nơi, chuẩn hóa và so sánh từng trường**, rồi thử các tình huống dữ liệu thay đổi, tệp hỏng, giao dịch rollback và cập nhật đồng thời. Bài thực hành gắn các quyết định persistence trong Java với mô hình dữ liệu, schema, SQL, ranh giới transaction, độ bền và kiểm thử.
+In the **Integrated Persistence Practice** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, this lesson builds a verifiable lab exercise: **create a canonical dataset, save it to both a UTF-8 file and PostgreSQL, read the data back from both stores, normalize and compare field by field**, then test scenarios with modified data, corrupted files, rolled-back transactions, and concurrent updates. The exercise connects Java persistence decisions to data modeling, schemas, SQL, transaction boundaries, durability, and testing.
 
-**Mục tiêu:** sau bài học, người học không chỉ thấy hai phương thức “đọc ra giống nhau”, mà còn giải thích được **vì sao giống, khi nào lệch, cách phát hiện lệch, và những bảo đảm mà phép đối chiếu chưa chứng minh**.
+**Goal:** after this lesson, learners will not just see two methods “read back the same data,” but will be able to explain **why they match, when they diverge, how to detect divergence, and which guarantees reconciliation alone does not prove**.
 
-## 1. Xác định cùng một dữ liệu và tiêu chí đúng
+## 1. Defining the Same Data and Correctness Criteria
 
-Giả sử một ứng dụng quản lý đơn hàng cần lưu các trường:
+Suppose an order management application needs to store the following fields:
 
-| Trường | Kiểu logic | Ví dụ | Quy tắc |
+| Field | Logical Type | Example | Rules |
 | --- | --- | --- | --- |
-| `orderId` | Số nguyên 64-bit | `101` | Khóa định danh duy nhất, lớn hơn 0 |
-| `customerId` | Số nguyên 64-bit | `501` | Lớn hơn 0 |
-| `status` | Trạng thái | `PENDING`, `PAID`, `CANCELLED` | Chỉ nằm trong tập giá trị hợp lệ |
-| `totalAmount` | Số thập phân | `125.50` | Không âm, đúng hai chữ số thập phân |
-| `createdAt` | Thời điểm UTC | `2026-11-01T09:30:00Z` | Độ chính xác đến microsecond cho ví dụ PostgreSQL |
-| `version` | Số nguyên 64-bit | `0`, `1` | Không âm, tăng khi thay đổi trạng thái nếu dùng optimistic locking |
+| `orderId` | 64-bit integer | `101` | Unique identifier, greater than 0 |
+| `customerId` | 64-bit integer | `501` | Greater than 0 |
+| `status` | Status | `PENDING`, `PAID`, `CANCELLED` | Must be within the allowed set of values |
+| `totalAmount` | Decimal | `125.50` | Non-negative, exactly two decimal places |
+| `createdAt` | UTC instant | `2026-11-01T09:30:00Z` | Microsecond precision for the PostgreSQL example |
+| `version` | 64-bit integer | `0`, `1` | Non-negative, increments on status change when using optimistic locking |
 
-Ba bản ghi mẫu là:
+Three sample records:
 
 ```text
 orderId customerId status     totalAmount createdAt               version
@@ -28,17 +28,17 @@ orderId customerId status     totalAmount createdAt               version
 103     501       CANCELLED    0.00      2026-11-01T09:32:00Z      2
 ```
 
-Ta gọi đây là **tập dữ liệu chuẩn** (*canonical fixture*). Trong lúc thử nghiệm, nó được đưa vào hai kho lưu trữ độc lập; không suy dữ liệu chuẩn từ một kho rồi mặc nhiên coi kho ấy luôn đúng. Đối chiếu cần trả lời:
+We call this the **canonical fixture**. During testing, it is written to two independent stores; do not infer the canonical data from one store and assume that store is always right. Reconciliation must answer:
 
-1. Hai nơi có cùng **tập khóa `orderId`** không, kể cả bản ghi thiếu hoặc thừa?
-2. Với mỗi khóa chung, **từng trường** có cùng ý nghĩa không?
-3. Định dạng số tiền, múi giờ và thứ tự bản ghi có tạo ra khác biệt bề ngoài không?
-4. Nếu một nơi ghi thất bại, có bị coi nhầm là một lần đồng bộ thành công không?
-5. Khi nhiều request Java cùng thay đổi dữ liệu, nơi nào bảo vệ transaction và version?
+1. Do both stores contain the exact same **set of `orderId` keys**, including detecting missing or extra records?
+2. For each shared key, does **every field** carry the same meaning?
+3. Do money formatting, timezones, and record ordering create superficial differences?
+4. If one write fails, is it mistakenly treated as a successful sync?
+5. When multiple Java requests modify data concurrently, which store protects transactions and versions?
 
-**Không chỉ so số hàng:** hai nguồn đều có ba hàng nhưng một nguồn có IDs `101,102,103` còn nguồn kia có `101,102,999` vẫn lệch. **Không chỉ so chuỗi JSON/TSV nguyên văn:** thứ tự hàng, cách viết số thập phân hoặc biểu diễn thời gian có thể khác dù dữ liệu nghiệp vụ tương đương.
+**Do not compare only row counts:** two sources can both have three rows while one has IDs `101,102,103` and the other has `101,102,999`. **Do not compare raw JSON/TSV strings verbatim:** row ordering, decimal formatting, or timestamp representations may differ even when business data is equivalent.
 
-## 2. Kiến trúc bài thực hành và ranh giới của hai nơi lưu
+## 2. Practice Architecture and Boundaries of the Two Stores
 
 ```text
                      Canonical List<PracticeOrder>
@@ -47,11 +47,11 @@ Ta gọi đây là **tập dữ liệu chuẩn** (*canonical fixture*). Trong l�
                     |                              |
                     v                              v
           FileSnapshotStore                JdbcOrderRepository
-          ghi snapshot UTF-8               INSERT/UPDATE transaction
+          write UTF-8 snapshot             INSERT/UPDATE transaction
                     |                              |
                     v                              v
             orders.snapshot                 PostgreSQL
-         (tệp trên file system)           practice_orders
+         (file on file system)            practice_orders
                     |                              |
                     v                              v
              readSnapshot()                    readAll()
@@ -60,19 +60,19 @@ Ta gọi đây là **tập dữ liệu chuẩn** (*canonical fixture*). Trong l�
                                     |
                                     v
                               OrderComparator
-                              theo orderId/field
+                              by orderId/field
                                     |
                                     v
-                        PASS hoặc báo thiếu/thừa/lệch
+                        PASS or report missing/extra/mismatch
 ```
 
-Tệp và database **không nằm trong cùng một transaction**. Bài thực hành cố tình ghi hai nơi để **quan sát và đối chiếu**. Trong ứng dụng production, nếu cần một nghiệp vụ được commit nguyên tử, không thể chỉ gọi lần lượt `writeFile()` rồi `commitDatabase()` và mong cả hai cùng thành công hoặc cùng rollback.
+The file and the database **do not share a single transaction**. This exercise deliberately writes to both stores to **observe and reconcile**. In a production application, if an operation must commit atomically, you cannot simply call `writeFile()` followed by `commitDatabase()` and expect both to succeed or roll back together.
 
-### Chọn hình thức tệp phù hợp mục tiêu học
+### Choosing a File Format Fit for the Learning Objective
 
-Ta dùng **một tệp snapshot dạng văn bản UTF-8**, gồm phần đầu định danh phiên bản, số bản ghi và sáu trường cách nhau bằng ký tự tab. Định dạng này **chỉ dùng cho bộ dữ liệu có trường được kiểm soát**: số, trạng thái thuộc enum và timestamp chuẩn ISO; không có chuỗi người dùng chứa tab hoặc xuống dòng.
+We use a **UTF-8 plain-text snapshot file** containing a version header, record count, and six tab-separated fields. This format is **strictly for datasets with controlled fields**: numbers, enum statuses, and ISO timestamps—no user-supplied strings containing tabs or newlines.
 
-Nếu cần lưu tên khách hàng, ghi chú tự do, ảnh hoặc payload JSON bất kỳ, phải dùng **serialization có escaping và schema/version đúng** (chẳng hạn thư viện JSON/CSV đã kiểm thử) hoặc thiết kế format nhị phân có length-prefix. Không mở rộng ví dụ bằng cách ghép chuỗi tùy ý rồi coi đó là parser an toàn cho mọi dữ liệu.
+If you need to store customer names, free-form notes, images, or arbitrary JSON payloads, use **serialization with proper escaping and schema/versioning** (e.g., a battle-tested JSON/CSV library) or a length-prefixed binary format. Do not extend this example with ad-hoc string concatenation and treat it as a safe parser for arbitrary data.
 
 ```text
 orders-snapshot-v1
@@ -82,11 +82,11 @@ count=3
 103	501	CANCELLED	0.00	2026-11-01T09:32:00Z	2
 ```
 
-Các dòng dữ liệu được viết theo **thứ tự `orderId` tăng dần**, vì file system không cung cấp quan hệ thứ tự theo khóa cho các record. Định dạng v1 này là **snapshot đầy đủ**, không phải append-only log. Nếu muốn cập nhật liên tục bằng cách ghi nối cuối file, cần thiết kế event log, checksum, record framing và khả năng phục hồi khi bản ghi cuối bị ghi dở dang — đó là bài toán khác.
+Data lines are written in **ascending `orderId` order**, since the filesystem does not provide key-based ordering for records. This v1 format is a **full snapshot**, not an append-only log. Continuously appending updates to the end of a file requires an event log design with checksums, record framing, and recovery for partially written trailing records—that is a separate problem.
 
-## 3. Chuẩn bị PostgreSQL và môi trường thực hành
+## 3. Preparing PostgreSQL and the Lab Environment
 
-Dùng **database test riêng** có thể tạo lại. Ví dụ SQL:
+Use a **dedicated, recreatable test database**. SQL example:
 
 ```sql
 CREATE TABLE practice_orders (
@@ -107,29 +107,29 @@ CREATE INDEX practice_orders_customer_recent
 ON practice_orders (customer_id, created_at DESC, order_id DESC);
 ```
 
-Trong môi trường thực tế, schema thay đổi cần được quản lý bởi migration có version (Flyway, Liquibase hoặc quy trình tương ứng). Đoạn `CREATE TABLE` được trình bày để làm **lab có thể tạo lại**, không phải chỉ thị ứng dụng tự tạo bảng production lúc khởi động.
+In real environments, schema changes must be managed by versioned migrations (Flyway, Liquibase, or an equivalent workflow). This `CREATE TABLE` is provided for a **recreatable lab**, not as a pattern for an application auto-creating production tables at startup.
 
-| Điều kiện | Yêu cầu |
+| Prerequisite | Requirement |
 | --- | --- |
-| Java | Java 17+ để sử dụng `record` và text block |
-| JDBC | PostgreSQL JDBC driver tương thích môi trường |
-| Connection pool (ví dụ) | HikariCP, dùng `DataSource` và đóng pool lúc kết thúc chương trình |
-| Database | PostgreSQL trong container hoặc database lab độc lập |
-| File system | Thư mục riêng để lưu `orders.snapshot`, đủ quyền và dung lượng |
-| Cấu hình | JDBC URL, tên role và credential của **lab** cấp ngoài mã nguồn |
-| An toàn | Không dùng bảng/tài khoản production, không đưa secret vào log hoặc commit |
+| Java | Java 17+ for `record` and text blocks |
+| JDBC | Environment-compatible PostgreSQL JDBC driver |
+| Connection pool (example) | HikariCP, using `DataSource` and closing the pool on shutdown |
+| Database | PostgreSQL in a container or isolated lab database |
+| File system | Dedicated directory for `orders.snapshot`, with sufficient permissions and space |
+| Configuration | Lab JDBC URL, role name, and credentials supplied outside source code |
+| Safety | No production tables/accounts, no secrets in logs or commits |
 
-Khi chạy ví dụ ngoài đời, cần xác định datasource chỉ kết nối tới lab. Đặc biệt vì phần ghi SQL dưới đây có một thao tác **xóa toàn bộ bảng chuyên dùng cho thực hành trong transaction**, không được trỏ nó tới một bảng nghiệp vụ có dữ liệu thật.
+When running this locally, ensure the datasource connects only to the lab. In particular, because the SQL writer below performs a **transaction that deletes the entire dedicated practice table**, never point it at a business table containing real data.
 
-### Tính nhất quán kiểu dữ liệu giữa hai thế giới
+### Data Type Consistency Across Both Worlds
 
-PostgreSQL dùng `NUMERIC(18,2)` cho tiền, nên Java nên dùng `BigDecimal` thay vì `double`. Với thời gian, PostgreSQL `TIMESTAMPTZ` lưu một **thời điểm tuyệt đối** (không bảo tồn tên múi giờ gốc). JDBC có thể đọc nó thành `OffsetDateTime` rồi chuyển về `Instant`. Thực hành này giới hạn timestamp ở **độ chính xác microsecond** để tránh khác biệt khi nguồn Java dùng nanosecond mà PostgreSQL lưu độ chính xác thấp hơn.
+PostgreSQL uses `NUMERIC(18,2)` for money, so Java should use `BigDecimal` instead of `double`. For timestamps, PostgreSQL `TIMESTAMPTZ` stores an **absolute instant** (without preserving the original timezone name). JDBC can read it as `OffsetDateTime` and convert to `Instant`. This practice constrains timestamps to **microsecond precision** to avoid discrepancies when a Java source has nanosecond precision while PostgreSQL stores lower precision.
 
-Một phép so sánh đáng tin **không được tùy tiện cắt phần thập phân hoặc làm tròn thời gian để che lỗi**. Chọn chuẩn ngay từ đầu và từ chối dữ liệu không tuân thủ, hoặc ghi rõ chính sách chuẩn hóa được chấp nhận.
+A trustworthy comparison **must never arbitrarily truncate decimals or round timestamps to hide discrepancies**. Choose a canonical standard upfront and reject non-conforming data, or explicitly document the accepted normalization policy.
 
-## 4. Mô hình Java chung với kiểm tra bất biến
+## 4. Shared Java Model with Invariant Checks
 
-Đặt các class minh họa dưới cùng một package tùy project; các đoạn code dưới đây bỏ dòng `package` để tập trung vào cơ chế persistence. File `PracticeOrder.java`:
+Place the illustrative classes in a package of your choice; the snippets below omit the `package` declaration to focus on persistence mechanics. File `PracticeOrder.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -152,39 +152,39 @@ public record PracticeOrder(
 
     public PracticeOrder {
         if (orderId <= 0 || customerId <= 0 || version < 0) {
-            throw new IllegalArgumentException("ID/version không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID/version");
         }
         if (!STATUSES.contains(Objects.requireNonNull(status))) {
-            throw new IllegalArgumentException("Trạng thái không hợp lệ");
+            throw new IllegalArgumentException("Invalid status");
         }
         totalAmount = Objects.requireNonNull(totalAmount)
                 .setScale(2, RoundingMode.UNNECESSARY);
         if (totalAmount.signum() < 0) {
-            throw new IllegalArgumentException("Số tiền phải >= 0");
+            throw new IllegalArgumentException("Amount must be >= 0");
         }
         Objects.requireNonNull(createdAt);
         if (!createdAt.equals(
                 createdAt.truncatedTo(ChronoUnit.MICROS))) {
             throw new IllegalArgumentException(
-                    "Timestamp phải có độ chính xác microsecond");
+                    "Timestamp must have microsecond precision");
         }
     }
 }
 ```
 
-Compact constructor của `record` chuẩn hóa `totalAmount` về **scale 2**, vì `new BigDecimal("42.0").equals(new BigDecimal("42.00"))` trả `false` (scale khác nhau) dù `compareTo()` bằng 0. Chính sách này phù hợp với `NUMERIC(18,2)` của lab nhưng không phải quy tắc chung cho tỷ giá, lượng đo hoặc tiền cần nhiều chữ số.
+The `record`'s compact constructor normalizes `totalAmount` to **scale 2**, because `new BigDecimal("42.0").equals(new BigDecimal("42.00"))` returns `false` (different scales) even though `compareTo()` returns 0. This policy fits the lab's `NUMERIC(18,2)` but is not a universal rule for exchange rates, measurements, or currencies needing more decimal places.
 
-Record là immutable về các trường của nó và thuận tiện làm DTO đối chiếu. Nó không tự bảo vệ dữ liệu khi đối tượng khác giữ mutable reference; trong ví dụ, `BigDecimal` và `Instant` là immutable. Các kiểm tra trong Java **bổ sung**, không thay thế `CHECK`/`PRIMARY KEY` trong PostgreSQL.
+A `record` is immutable across its fields and convenient as a reconciliation DTO. It does not automatically protect data if another object holds a mutable reference; in this example, `BigDecimal` and `Instant` are immutable. Java checks **complement**, not replace, `CHECK`/`PRIMARY KEY` constraints in PostgreSQL.
 
-## 5. Lưu snapshot ra tệp bằng Java NIO
+## 5. Saving a Snapshot to a File with Java NIO
 
-Với một tệp chứa toàn bộ dữ liệu, không nên ghi trực tiếp từ đầu vào `orders.snapshot`: nếu JVM chết giữa chừng, tệp cũ có thể bị cắt cụt còn tệp mới chưa ghi đủ. Một mẫu an toàn hơn là:
+For a file holding an entire dataset, do not write directly over `orders.snapshot` from the beginning: if the JVM dies mid-write, the old file may be truncated while the new file is incomplete. A safer pattern is:
 
-1. Chuẩn bị nội dung snapshot trong bộ nhớ.
-2. Ghi nội dung ra **tệp tạm cùng thư mục/volume** với tệp đích.
-3. Yêu cầu đồng bộ dữ liệu và metadata cần thiết của tệp tạm bằng `FileChannel.force(true)`.
-4. Đổi tên tệp tạm thành tệp đích bằng **atomic move** nếu file system hỗ trợ.
-5. Nếu thao tác thất bại, báo lỗi thay vì đánh dấu đã lưu thành công.
+1. Prepare the snapshot content in memory.
+2. Write the content to a **temporary file in the same directory/volume** as the target file.
+3. Request flushing the temporary file's data and required metadata via `FileChannel.force(true)`.
+4. Rename the temporary file to the target file using an **atomic move** if supported by the filesystem.
+5. If any step fails, report an error instead of marking the save successful.
 
 File `FileSnapshotStore.java`:
 
@@ -225,7 +225,7 @@ public final class FileSnapshotStore {
         for (PracticeOrder row : rows) {
             if (!ids.add(row.orderId())) {
                 throw new IllegalArgumentException(
-                        "Trùng orderId: " + row.orderId());
+                        "Duplicate orderId: " + row.orderId());
             }
             text.append(row.orderId()).append('\t')
                 .append(row.customerId()).append('\t')
@@ -248,7 +248,7 @@ public final class FileSnapshotStore {
                 channel.force(true);
             }
 
-            // Thử atomic replacement; nếu FS không hỗ trợ, fail.
+            // Attempt atomic replacement; if FS does not support it, fail.
             Files.move(
                     temporary, target,
                     StandardCopyOption.ATOMIC_MOVE,
@@ -263,13 +263,13 @@ public final class FileSnapshotStore {
                 Files.readAllLines(source, StandardCharsets.UTF_8);
         if (lines.size() < 2 || !HEADER.equals(lines.get(0))
                 || !lines.get(1).startsWith("count=")) {
-            throw new IOException("Sai header hoặc phiên bản snapshot");
+            throw new IOException("Invalid snapshot header or version");
         }
 
         try {
             int expected = Integer.parseInt(lines.get(1).substring(6));
             if (expected < 0 || expected != lines.size() - 2) {
-                throw new IOException("Số hàng thực tế khác count header");
+                throw new IOException("Actual row count differs from count header");
             }
             List<PracticeOrder> result = new ArrayList<>();
             Set<Long> ids = new HashSet<>();
@@ -278,7 +278,7 @@ public final class FileSnapshotStore {
                 String[] field = lines.get(lineNo).split("\t", -1);
                 if (field.length != 6) {
                     throw new IOException(
-                            "Thiếu/thừa cột ở dòng " + (lineNo + 1));
+                            "Missing/extra columns on line " + (lineNo + 1));
                 }
                 PracticeOrder row = new PracticeOrder(
                         Long.parseLong(field[0]),
@@ -289,36 +289,36 @@ public final class FileSnapshotStore {
                         Long.parseLong(field[5]));
                 if (!ids.add(row.orderId())) {
                     throw new IOException(
-                            "Trùng orderId ở dòng " + (lineNo + 1));
+                            "Duplicate orderId on line " + (lineNo + 1));
                 }
                 result.add(row);
             }
             return List.copyOf(result);
         } catch (IllegalArgumentException | DateTimeException ex) {
-            throw new IOException("Snapshot chứa dữ liệu không hợp lệ", ex);
+            throw new IOException("Snapshot contains invalid data", ex);
         }
     }
 }
 ```
 
-### Điều được và chưa được bảo đảm khi ghi tệp
+### What Is and Is Not Guaranteed When Writing Files
 
-**Tốt hơn việc ghi đè trực tiếp:** khi atomic move hoạt động đúng, một reader mở tệp đích trước hoặc sau rename thường thấy một phiên bản đầy đủ thay vì một tệp đang ghi dở. Cách dùng file tạm cùng thư mục giảm nguy cơ move xuyên file system.
+**Better than overwriting in place:** when atomic move works properly, a reader opening the target file before or after the rename generally sees a complete version rather than a half-written file. Keeping the temp file in the same directory reduces the risk of cross-filesystem moves.
 
-**Chưa tương đương transaction database:**
+**Still not equivalent to a database transaction:**
 
-- `ATOMIC_MOVE` là tính năng tùy file system/provider; nếu không hỗ trợ, ví dụ **báo lỗi**. Không âm thầm fallback sang move không nguyên tử rồi tuyên bố đã đạt cùng bảo đảm.
-- `force(true)` đồng bộ tệp tạm theo ngữ nghĩa của môi trường, nhưng **không tự bảo đảm directory entry sau rename đã được flush** trong mọi OS/file system. Hệ thống cần bảo đảm durability sau mất điện phải có thêm quy trình đồng bộ directory/khôi phục phù hợp nền tảng và thử bằng fault injection.
-- Tệp snapshot này không có khóa writer. Hai JVM cùng gọi `save()` có thể ghi đè lần lượt; **last writer wins** mà không kiểm tra version. Atomic rename không giải quyết mất cập nhật.
-- Một tệp đơn giản không cung cấp chỉ mục theo customer, foreign key, SQL JOIN hay transaction trên nhiều tệp.
-- `readAllLines()` và xây nội dung với `StringBuilder` thích hợp dữ liệu nhỏ của lab; với hàng triệu hàng cần streaming, quản lý memory, snapshot protocol và validation khác.
-- Header count giúp phát hiện một số tình huống bị cắt/nghẽn, **không phải checksum mã hóa hay bằng chứng không bị sửa nội dung**. Có thể thêm digest, manifest, signature và backup độc lập theo mục tiêu an toàn.
+- `ATOMIC_MOVE` depends on the filesystem/provider; if unsupported, this example **fails**. Do not silently fall back to a non-atomic move and claim the same guarantees.
+- `force(true)` syncs the temporary file per environment semantics, but **does not automatically guarantee the directory entry after rename is flushed** across all OS/filesystems. Systems requiring power-loss durability must add platform-appropriate directory sync/recovery procedures and test via fault injection.
+- This snapshot file has no writer lock. Two JVMs calling `save()` concurrently can overwrite one another in turn; **last writer wins** without version checking. Atomic rename does not solve lost updates.
+- A plain file does not provide customer indexes, foreign keys, SQL JOINs, or multi-file transactions.
+- `readAllLines()` and building content in a `StringBuilder` suit small lab datasets; millions of rows require streaming, memory management, snapshot protocols, and different validation.
+- The `count` header detects some truncation cases, **not cryptographic tampering or corruption**. You can add digests, manifests, signatures, and independent backups depending on security goals.
 
-**Quan trọng:** không bao giờ đồng nhất “`Files.move()` đã trả về” với “đã chống được mọi tình huống mất điện/phần cứng”. Phải định nghĩa failure model và kiểm thử trên hệ thống lưu trữ thực tế.
+**Important:** never equate “`Files.move()` returned” with “protected against every power loss/hardware failure.” Define the failure model and test on the actual storage system.
 
-## 6. Lưu cùng dữ liệu vào PostgreSQL bằng JDBC transaction
+## 6. Saving the Same Data to PostgreSQL with a JDBC Transaction
 
-Ở phía database, ứng dụng dùng `PreparedStatement` để bind từng trường đúng kiểu. Đối với bài thực hành, ta **thay toàn bộ dữ liệu của riêng bảng `practice_orders`** trong một transaction PostgreSQL, rồi đọc lại bằng query có `ORDER BY order_id`.
+On the database side, the application uses `PreparedStatement` to bind each field with the proper type. For this exercise, we **replace all data in the dedicated `practice_orders` table** inside a single PostgreSQL transaction, then read it back with an `ORDER BY order_id` query.
 
 File `JdbcOrderRepository.java`:
 
@@ -341,7 +341,7 @@ public final class JdbcOrderRepository {
         this.dataSource = dataSource;
     }
 
-    // CHỈ dùng trên database lab và bảng practice_orders riêng!
+    // ONLY use on a lab database and dedicated practice_orders table!
     public void replaceLabSnapshot(List<PracticeOrder> orders)
             throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
@@ -413,27 +413,27 @@ public final class JdbcOrderRepository {
 }
 ```
 
-Ở đây `DELETE` và các câu `INSERT` nằm **cùng transaction trên một connection**. Nếu một câu insert lỗi và transaction rollback thành công, dữ liệu cũ của bảng vẫn còn; các reader khác theo mô hình isolation phù hợp không nhìn thấy dữ liệu mới chưa commit. Đây là khác biệt lớn so với việc xóa tệp rồi ghi từng dòng.
+Here `DELETE` and the `INSERT` statements run in the **same transaction on one connection**. If one insert fails and the transaction rolls back cleanly, the old table data remains intact; other readers under appropriate isolation never see uncommitted new rows. This differs sharply from deleting a file and writing line by line.
 
-**Không áp dụng `replaceLabSnapshot()` cho dữ liệu production.** Trên production, thường cần `INSERT ... ON CONFLICT ...` có quy tắc nghiệp vụ, `UPDATE ... WHERE version = ?`, batch hợp lý, chỉ sửa các row đã được xác thực và transaction boundary phù hợp. Xóa rồi chèn toàn bộ một bảng có thể phá khóa ngoại/trigger, tốn WAL và tạo tranh chấp lớn.
+**Never apply `replaceLabSnapshot()` to production data.** In production, you typically need `INSERT ... ON CONFLICT ...` with business rules, `UPDATE ... WHERE version = ?`, bounded batches, modifying only validated rows, and proper transaction boundaries. Deleting and re-inserting an entire table can break foreign keys/triggers, generate massive WAL, and cause heavy contention.
 
-Các điểm tích hợp Java:
+Java integration points:
 
-- `DataSource` nên được tạo một lần cho vòng đời service, thường bởi pool; mọi `Connection` mượn từ pool phải được đóng/trả lại kịp thời.
-- Không tự nối SQL từ giá trị người dùng; bind bằng `PreparedStatement`.
-- Khi dùng JPA/Hibernate hoặc framework có `@Transactional`, **chỉ một tầng sở hữu transaction**; không lồng các câu `commit()` thủ công vào transaction manager.
-- Trong PostgreSQL, `TIMESTAMPTZ` lưu thời điểm; khi lấy bằng `OffsetDateTime` và đổi sang `Instant`, nên so cùng thời điểm UTC chứ không so chuỗi múi giờ.
-- Không đọc từ asynchronous replica ngay sau khi ghi rồi coi kết quả cũ là mất dữ liệu; bước đối chiếu này đọc từ DB lab primary để tránh replication lag.
+- `DataSource` should be created once per service lifecycle, usually via a pool; every `Connection` borrowed from the pool must be closed/returned promptly.
+- Never concatenate user values into SQL; bind via `PreparedStatement`.
+- When using JPA/Hibernate or a framework with `@Transactional`, **only one layer should own the transaction**; never nest manual `commit()` calls inside a managed transaction.
+- In PostgreSQL, `TIMESTAMPTZ` stores an instant; when fetching as `OffsetDateTime` and converting to `Instant`, compare UTC instants rather than timezone-formatted strings.
+- Do not read from an asynchronous replica immediately after a write and mistake stale results for lost data; this reconciliation step reads from the lab primary DB to avoid replication lag.
 
-## 7. So sánh theo khóa và từng trường, không theo vị trí hàng
+## 7. Comparing by Key and Field, Not by Row Position
 
-Phép đối chiếu đúng nên phân biệt ba loại khác biệt:
+A proper comparison should distinguish three kinds of differences:
 
-1. **Chỉ có trong file:** ID tồn tại trong snapshot, không có trong DB.
-2. **Chỉ có trong DB:** ID không tồn tại trong snapshot, nhưng có ở DB.
-3. **Cùng ID nhưng khác trường:** status, số tiền, thời gian, version hoặc customer khác nhau.
+1. **File-only:** ID exists in the snapshot, missing from the DB.
+2. **DB-only:** ID does not exist in the snapshot, present in the DB.
+3. **Same ID, differing fields:** status, amount, timestamp, version, or customer differs.
 
-Mỗi nguồn được biến thành `Map<orderId, PracticeOrder>`; nếu một nguồn có ID trùng, báo lỗi thay vì cho `Map.put()` âm thầm ghi đè. File `OrderComparator.java`:
+Convert each source into a `Map<orderId, PracticeOrder>`; if a source contains duplicate IDs, throw an error instead of letting `Map.put()` silently overwrite entries. File `OrderComparator.java`:
 
 ```java
 import java.util.ArrayList;
@@ -492,7 +492,7 @@ public final class OrderComparator {
         for (PracticeOrder row : rows) {
             if (index.putIfAbsent(row.orderId(), row) != null) {
                 throw new IllegalArgumentException(
-                        "Trùng orderId: " + row.orderId());
+                        "Duplicate orderId: " + row.orderId());
             }
         }
         return index;
@@ -510,15 +510,15 @@ public final class OrderComparator {
 }
 ```
 
-**Vì sao không so theo vị trí?** PostgreSQL không bảo đảm thứ tự hàng nếu câu `SELECT` không có `ORDER BY`; ngay cả khi SQL có `ORDER BY`, file vẫn có thể được export với thứ tự khác. So khóa giúp phân biệt **đảo thứ tự** với **mất bản ghi**.
+**Why not compare by position?** PostgreSQL does not guarantee row order if a `SELECT` omits `ORDER BY`; even with `ORDER BY`, a file might be exported in a different order. Key-based comparison distinguishes **reordering** from **missing records**.
 
-**Vì sao cần chuẩn hóa trước khi so?** Một chuỗi thời gian `2026-11-01T09:30:00Z` và `2026-11-01T16:30:00+07:00` cùng biểu diễn một `Instant`. Tiền `42.0` và `42.00` có cùng giá trị số nhưng không cùng biểu diễn chuỗi. Mô hình `PracticeOrder` chuẩn hóa scale và timestamp, nên `Objects.equals` ở comparator có ý nghĩa nhất quán trong phạm vi lab.
+**Why normalize before comparing?** Strings `2026-11-01T09:30:00Z` and `2026-11-01T16:30:00+07:00` represent the same `Instant`. Amounts `42.0` and `42.00` have the same numeric value but different string representations. `PracticeOrder` normalizes scale and timestamp, so `Objects.equals` in the comparator has consistent meaning within the lab scope.
 
-**Lưu ý:** nếu normalization làm mất một thông tin nghiệp vụ quan trọng (ví dụ chữ ký số phải khớp byte-for-byte), phải dùng phép so riêng cho trường đó; không được bỏ qua khác biệt tùy tiện.
+**Note:** if normalization strips away business-critical detail (for instance, a digital signature that must match byte-for-byte), use a dedicated comparator for that field; never ignore differences arbitrarily.
 
-## 8. Ghép các bước thành một lần chạy thực tế
+## 8. Putting the Steps Together in an Actual Run
 
-File `PracticeRunner.java` dùng HikariCP tạo pool cho database lab, ghi fixture vào cả hai nơi rồi đọc lại. Credential được cấp từ môi trường **chỉ cho lab**, không hardcode trong repository:
+File `PracticeRunner.java` creates a HikariCP pool for the lab database, writes the fixture to both stores, and reads them back. Credentials come from **lab-only** environment configuration, never hardcoded in the repository:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -567,54 +567,54 @@ public final class PracticeRunner {
             if (!differences.isEmpty()) {
                 differences.forEach(System.err::println);
                 throw new IllegalStateException(
-                        "Đối chiếu KHÔNG ĐẠT: " + differences.size()
-                                + " khác biệt");
+                        "Reconciliation FAILED: " + differences.size()
+                                + " differences");
             }
             System.out.println(
-                    "PASS: hai nơi có cùng " + fromFile.size()
-                            + " đơn hàng theo khóa và giá trị");
+                    "PASS: both stores have the same " + fromFile.size()
+                            + " orders by key and values");
         }
     }
 
     private static String required(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu cấu hình: " + key);
+            throw new IllegalStateException("Missing configuration: " + key);
         }
         return value;
     }
 }
 ```
 
-Trước khi chạy, cần tạo database lab, cấp quyền cần thiết cho role test, chạy schema ở mục 3, thêm PostgreSQL JDBC và HikariCP vào dependencies theo build tool của project, rồi cấp `LAB_DB_JDBC_URL`, `LAB_DB_USER` và `LAB_DB_PASSWORD` **qua cơ chế secret của môi trường**. Biến môi trường chỉ là cách minh họa cấu hình ngoài mã; credential vẫn có thể lộ qua log/process diagnostic, nên không log toàn bộ env hoặc giữ credential production trong lab.
+Before running, create the lab database, grant necessary privileges to the test role, apply the schema from section 3, add PostgreSQL JDBC and HikariCP dependencies via your project build tool, and supply `LAB_DB_JDBC_URL`, `LAB_DB_USER`, and `LAB_DB_PASSWORD` **via your environment's secret mechanism**. Environment variables are only an illustration of externalized config; credentials can still leak through logs or process diagnostics, so never log the full environment or keep production credentials in the lab.
 
-**Kết quả kỳ vọng** khi có ba bản ghi và không có lỗi:
+**Expected output** with three valid records and no errors:
 
 ```text
-PASS: hai nơi có cùng 3 đơn hàng theo khóa và giá trị
+PASS: both stores have the same 3 orders by key and values
 ```
 
-Đây là **kết quả dự kiến**, không phải kết quả đã chạy trong bài học. Mẫu code chưa bao gồm xác thực tenant, phân quyền nghiệp vụ, migration runner, metric hoặc lịch trình backup; nó chỉ minh họa một vòng đối chiếu có giới hạn.
+This is the **expected result**, not an execution claimed to have run inside this text. The sample code omits tenant authentication, business authorization, migration runners, metrics, and backup schedules; it illustrates only a bounded reconciliation loop.
 
-### Trình tự thực hiện quan trọng thế nào?
+### How Much Does Execution Order Matter?
 
-Nếu `fileStore.save()` thành công rồi `dbStore.replaceLabSnapshot()` thất bại, file đã chứa fixture mới còn DB vẫn có dữ liệu cũ. Bài tập sẽ báo **không đạt** ở lần so tiếp theo. Nhưng đó không có nghĩa cả hai nơi bị hỏng: nó chứng minh **hai hệ thống không commit nguyên tử cùng nhau**.
+If `fileStore.save()` succeeds and `dbStore.replaceLabSnapshot()` then fails, the file contains the new fixture while the DB still holds old data. The next comparison will report **failure**. Yet that does not mean both stores broke: it proves **the two systems do not commit atomically together**.
 
-Trong một hệ thống thật, cần chọn **nguồn sự thật** rõ ràng (ví dụ database), rồi tạo file export/snapshot **sau commit** từ một snapshot đọc nhất quán. Nếu bắt buộc phân phối trạng thái giữa DB và object storage, cần version/manifest, idempotency và quy trình đối soát hoặc giao thức phối hợp phù hợp, không dựa vào thứ tự gọi hàm như một transaction phân tán.
+In a real system, designate a clear **source of truth** (such as the database), and generate file exports/snapshots **after commit** from a consistent read snapshot. If state must be distributed across a DB and object storage, use versions/manifests, idempotency, and a reconciliation workflow or coordination protocol rather than relying on method call order as a distributed transaction.
 
-## 9. Tạo khác biệt có chủ đích để chứng minh comparator hoạt động
+## 9. Deliberately Introducing Discrepancies to Prove the Comparator Works
 
-Sau một lần chạy thành công, trong **database lab** có thể sửa một hàng và chạy riêng đoạn đọc/đối chiếu (không chạy lại phần `replaceLabSnapshot` vì nó sẽ reset dữ liệu):
+After a successful run, modify one row in the **lab database** and run only the read/compare portion (do not re-run `replaceLabSnapshot`, which resets the data):
 
 ```sql
--- Chỉ chạy trên practice_orders của DB LAB.
+-- Run ONLY on practice_orders in the LAB DB.
 UPDATE practice_orders
 SET total_amount = 126.50,
     version = version + 1
 WHERE order_id = 101;
 ```
 
-Comparator cần phát hiện ít nhất:
+The comparator must detect at least:
 
 ```text
 Difference[orderId=101, field=totalAmount,
@@ -623,51 +623,51 @@ Difference[orderId=101, field=version,
            fileValue=0, dbValue=1]
 ```
 
-Tương tự, thêm `order_id=999` vào DB lab sẽ tạo `missing-in-file`; xóa một bản ghi ở DB sẽ tạo `missing-in-db`. **Nếu thay đổi file** để thử parser, chỉ sửa bản sao snapshot **trong lab**: làm hỏng header, sai số cột hoặc trùng ID phải trả lỗi đọc, không được âm thầm bỏ qua.
+Similarly, inserting `order_id=999` into the lab DB produces `missing-in-file`; deleting a record from the DB produces `missing-in-db`. **When altering the file** to test the parser, edit only the test snapshot copy **inside the lab**: a corrupted header, wrong column count, or duplicate ID must throw a read error rather than being silently ignored.
 
-Để tránh nhầm lẫn trong test, nên lưu **bản fixture đầu vào bất biến** và không reset nó trước mỗi phép so âm tính. Một test không thể phát hiện dữ liệu sai nếu nó luôn ghi đè cả hai nguồn bằng cùng dữ liệu ngay trước lúc kiểm tra.
+To avoid confusion in tests, keep the **input fixture immutable** and never overwrite it right before negative comparisons. A test cannot prove it catches stale data if it unconditionally overwrites both stores with identical data immediately prior to checking.
 
-## 10. So sánh ranh giới consistency, atomicity và durability
+## 10. Comparing Consistency, Atomicity, and Durability Boundaries
 
-| Khía cạnh | Snapshot tệp của ví dụ | PostgreSQL của ví dụ |
+| Aspect | Example Snapshot File | Example PostgreSQL |
 | --- | --- | --- |
-| Đơn vị ghi | Toàn bộ tệp snapshot | Nhiều hàng trong một DB transaction |
-| Khả năng rollback | Trước atomic rename thường giữ bản đích cũ; sau rename không có cơ chế `ROLLBACK` SQL | `ROLLBACK` toàn transaction nếu chưa commit |
-| Kiểm soát đồng thời | Không có lock/version writer trong code mẫu | DB hỗ trợ row locking, isolation và version/constraint |
-| Ghi bền vững | Phụ thuộc file system, `force`, rename, directory sync và thiết bị | Phụ thuộc WAL, commit durability và cấu hình engine |
-| Đọc nhất quán | Một tệp đơn có atomic replacement theo hỗ trợ FS; nhiều tệp không cùng snapshot | MVCC snapshot và transaction theo isolation |
-| Chỉ mục/truy vấn | Phải đọc/parse hoặc tự xây index | SQL, index, planner, aggregate, join |
-| Ràng buộc | Constructor/parser và logic của người viết | PK, CHECK, FK, UNIQUE và transaction |
-| Tiến hóa schema | Header `v1` + code reader/migration format | DDL migration/compatibility giữa app versions |
-| Backup/khôi phục | Tự thiết kế lịch backup, retention và verify | Logical/physical backup, WAL/PITR theo khả năng DB |
-| Quyền truy cập | Quyền file/volume/OS | DB role, table privilege, TLS và network policy |
+| Write unit | Entire snapshot file | Multiple rows in a single DB transaction |
+| Rollback capability | Prior to atomic rename, old target usually remains; after rename, no SQL `ROLLBACK` | Full `ROLLBACK` of transaction before commit |
+| Concurrency control | No writer lock/version in sample code | DB provides row locking, isolation, and version/constraints |
+| Durable writes | Depends on filesystem, `force`, rename, directory sync, and device | Depends on WAL, commit durability, and engine config |
+| Consistent reads | Single file has atomic replacement per FS support; multiple files do not share a snapshot | MVCC snapshots and transactions per isolation level |
+| Indexing/querying | Must read/parse or build custom indexes | SQL, indexes, planner, aggregates, joins |
+| Constraints | Constructor/parser and author logic | PK, CHECK, FK, UNIQUE, and transactions |
+| Schema evolution | `v1` header + reader/migration format code | DDL migrations and compatibility across app versions |
+| Backup/recovery | Must design backup schedule, retention, and verification | Logical/physical backups, WAL/PITR per DB capabilities |
+| Access control | File/volume/OS permissions | DB roles, table privileges, TLS, and network policies |
 
-**Cả file lẫn database đều có thể mất dữ liệu** nếu ứng dụng xác nhận trước khi ghi bền vững, ổ đĩa lỗi hoặc không có backup. PostgreSQL cung cấp công cụ tốt hơn để quản lý những bảo đảm phức tạp, nhưng không có nghĩa chỉ gọi `commit()` là hoàn thành toàn bộ chiến lược khôi phục. Cần biết mức cấu hình WAL, backup, HA và recovery thực tế.
+**Both files and databases can lose data** if the application acknowledges before durable writes, disks fail, or backups are missing. PostgreSQL offers stronger tools to manage complex guarantees, yet merely calling `commit()` does not complete a recovery strategy. You must know actual WAL, backup, HA, and recovery settings.
 
-### Nếu hai snapshot đọc không cùng thời điểm thì sao?
+### What If the Two Snapshots Were Read at Different Times?
 
-Giả sử file được export lúc 10:00; PostgreSQL được đọc để đối chiếu lúc 10:10, sau khi một đơn đã được thanh toán. Comparator báo `status` và `version` lệch là **đúng**. Nó không thể tự phân biệt:
+Suppose the file is exported at 10:00; PostgreSQL is queried for comparison at 10:10 after an order was paid. The comparator reporting mismatched `status` and `version` is **correct**. It cannot by itself distinguish:
 
-- File ghi sai dữ liệu.
-- DB ghi sai dữ liệu.
-- Hai nơi phản ánh **hai thời điểm hợp lệ khác nhau**.
+- The file wrote bad data.
+- The DB wrote bad data.
+- Both stores reflect **two different valid points in time**.
 
-Do đó bản export dùng cho đối chiếu production cần ghi **mốc version/watermark, thời gian snapshot hoặc commit position phù hợp**, kèm giao thức đọc DB tương ứng. Đừng cố làm cho mọi diff biến mất bằng cách liên tục “lấy mới nhất” giữa lúc giao dịch đang diễn ra.
+Therefore, production exports used for reconciliation must record a **version/watermark, snapshot timestamp, or appropriate commit position**, paired with a matching DB read protocol. Never try to make every diff vanish by continuously “fetching the latest” while live transactions are running.
 
-## 11. Cập nhật đồng thời: file và DB sẽ khác nhau ra sao?
+## 11. Concurrent Updates: How Files and DBs Diverge
 
-Với cùng đơn hàng, hai worker cùng đọc `version=0`, `status=PENDING` rồi cùng quyết định đổi trạng thái:
+For the same order, two workers both read `version=0`, `status=PENDING` and both decide to change its status:
 
 ```text
-T1 đọc version 0 ----+
-                     +---- T1 muốn ghi PAID
-T2 đọc version 0 ----+
-                     +---- T2 muốn ghi CANCELLED
+T1 reads version 0 ----+
+                       +---- T1 wants to write PAID
+T2 reads version 0 ----+
+                       +---- T2 wants to write CANCELLED
 ```
 
-**Tệp snapshot hiện tại:** nếu mỗi worker xây một file đầy đủ rồi cùng atomic rename, một file sẽ thắng cuối cùng; thay đổi của worker kia có thể bị ghi đè mà không phát hiện. Atomic rename **không phải optimistic locking**.
+**Current snapshot file:** if each worker builds a complete file and executes an atomic rename, one file wins last; the other worker's update is silently overwritten. Atomic rename **is not optimistic locking**.
 
-**Trong PostgreSQL:** có thể bảo vệ chuyển trạng thái bằng điều kiện:
+**In PostgreSQL:** state transitions can be guarded conditionally:
 
 ```sql
 UPDATE practice_orders
@@ -677,36 +677,36 @@ WHERE order_id = 101
   AND version = 0;
 ```
 
-Ứng dụng kiểm tra affected rows. Nếu T1 đã đổi version trước, T2 dùng version cũ sẽ cập nhật **0 hàng**; khi ấy T2 phải xử lý conflict hoặc bắt đầu transaction mới đọc lại dữ liệu, không ghi đè mù. Nếu có nhiều bảng phải thay đổi atomically, thực hiện mọi lệnh trong cùng transaction và rollback khi một bất biến bị từ chối.
+The application checks affected rows. If `T1` already incremented `version`, `T2` using the stale version updates **0 rows**; `T2` must then handle the conflict or start a new transaction to re-read state rather than blindly overwriting. If multiple tables must change atomically, run all statements in the same transaction and roll back if any invariant fails.
 
-Để có version concurrency trên file, phải thiết kế riêng: lock liên tiến trình đáng tin cậy, kiểm tra expected version, atomic update cả file và cơ chế khôi phục. `synchronized` trên một object Java chỉ bảo vệ các thread dùng **cùng lock trong một JVM**, không bảo vệ hai JVM hay nhiều máy.
+To achieve versioned concurrency on files, you must build dedicated mechanisms: reliable inter-process locks, expected-version checks, atomic full-file updates, and crash recovery. `synchronized` on a Java object only coordinates threads sharing **the same lock inside one JVM**, not two JVMs or multiple hosts.
 
-## 12. Kiểm thử lỗi: chỉ đối chiếu sau khi các bước đã xác định kết quả
+## 12. Failure Testing: Reconcile Only After Step Outcomes Are Clear
 
-Nên kiểm thử ít nhất những tình huống sau:
+At minimum, test the following scenarios:
 
-| Tình huống | Cách gây lỗi an toàn trong lab | Kỳ vọng |
+| Scenario | Safe Way to Trigger in Lab | Expected Outcome |
 | --- | --- | --- |
-| File path không ghi được | Dùng thư mục test có quyền hạn chế hoặc injected I/O error | Lỗi được trả về, không báo snapshot mới đã lưu |
-| File tạm ghi xong nhưng chưa rename | Tiêm lỗi trước `Files.move()` | Tệp đích cũ còn; tệp tạm được dọn theo policy |
-| File header/version sai | Sửa bản sao snapshot test | Reader từ chối, không trả dữ liệu thiếu mà coi thành công |
-| File thiếu một dòng | Cắt dòng sau khi tạo snapshot test | Kiểm tra `count` báo sai số hàng |
-| File sai giá trị vẫn đủ dòng | Sửa `totalAmount` của một đơn | Reader có thể đọc được nhưng comparator chỉ ra diff |
-| SQL insert lỗi giữa batch | Trùng PK/vi phạm CHECK trong fixture lab | Transaction rollback, không có trạng thái nửa chừng |
-| JDBC mất kết nối trước commit | Proxy test/ngắt session có kiểm soát | Không tự đánh dấu command thành công; đọc lại để phân loại |
-| JDBC mất ACK khi commit | Fault injection tại ranh giới network phù hợp | Kết quả commit có thể chưa rõ; đối soát bằng request ID |
-| Hai writer cập nhật cùng order | Barrier trong test trên DB/container | DB guard ngăn lost update; file cần lock/version riêng |
-| DB backup/restore | Restore tại môi trường cô lập, không dùng dữ liệu thật | Khả năng đọc, schema, role và dữ liệu nghiệp vụ phù hợp |
+| Unwritable file path | Restricted test directory or injected I/O error | Error returned; new snapshot not reported as saved |
+| Temp file written, rename aborted | Inject error before `Files.move()` | Old target file intact; temp file cleaned up per policy |
+| Bad file header/version | Modify test snapshot copy | Reader rejects; does not return partial data as success |
+| Missing trailing line | Truncate a line after generating test snapshot | `count` check reports row count mismatch |
+| Wrong field value, valid line count | Edit `totalAmount` on one order | Reader succeeds, comparator pinpoints the diff |
+| SQL insert fails mid-batch | Duplicate PK / `CHECK` violation in lab fixture | Transaction rolls back; no partial state left |
+| JDBC disconnect before commit | Test proxy / controlled session drop | Command not marked successful; read back to classify |
+| JDBC lost ACK on commit | Fault injection at appropriate network boundary | Commit outcome may be unknown; reconcile via request ID |
+| Two writers updating same order | Barrier in DB/container test | DB guard prevents lost update; file needs custom lock/version |
+| DB backup/restore | Restore in isolated environment with synthetic data | Readability, schema, roles, and business data preserved |
 
-Không dùng những lệnh như `kill -9` trên PostgreSQL production hoặc xóa nhầm data directory để “thử độ bền”. Nếu muốn kiểm tra crash durability, dùng DB lab có volume riêng, chuẩn bị dữ liệu và có rollback runbook; phân biệt **kill client session**, **server crash** và **mất điện** vì chúng không tương đương.
+Never use commands like `kill -9` on production PostgreSQL or accidentally wipe data directories to “test durability.” When testing crash durability, use a lab DB with a dedicated volume, prepared fixtures, and a rollback runbook; distinguish **killing a client session**, **server crash**, and **power loss**, because they are not equivalent.
 
-**Khi `commit()` ném exception**, đừng giả định transaction đã rollback: có thể database đã commit nhưng phản hồi bị mất. Một ứng dụng cần request ID/idempotency receipt hoặc cách đối soát đủ nhất quán để không thực thi lại command hai lần.
+**When `commit()` throws an exception**, never assume the transaction rolled back: the database may have committed while the response was lost. An application needs a request ID/idempotency receipt or consistent reconciliation so a command is not executed twice.
 
-## 13. Kiểm thử tự động JUnit 5: điều gì nên assert?
+## 13. Automated JUnit 5 Tests: What Should Be Asserted?
 
-Tách test thành hai nhóm: **test serializer/comparator không cần database** và **integration test với PostgreSQL thật**.
+Split tests into two groups: **serializer/comparator unit tests needing no database** and **integration tests against real PostgreSQL**.
 
-Test đơn vị có thể xác minh mọi khác biệt quan trọng mà không cần container:
+Unit tests can verify every critical difference without a container:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -737,7 +737,7 @@ class FileAndCompareTest {
             store.save(file, initial);
             List<PracticeOrder> restored = store.read(file);
             assertTrue(OrderComparator.compare(initial, restored).isEmpty());
-            assertEquals(101, restored.get(0).orderId()); // đã sắp xếp
+            assertEquals(101, restored.get(0).orderId()); // sorted
 
             List<PracticeOrder> changed =
                     List.of(order(101, "126.50"), order(102, "42.00"));
@@ -753,93 +753,93 @@ class FileAndCompareTest {
 }
 ```
 
-Đoạn test trên dùng file temp và xóa sạch sau khi hoàn tất; nếu file system thử nghiệm không hỗ trợ `ATOMIC_MOVE`, nó sẽ **báo lỗi**, giúp phát hiện giới hạn nền tảng thay vì âm thầm đánh giá pass. Với bộ test lớn, dùng `@TempDir` của JUnit 5 để quản lý đường dẫn thử nghiệm nhất quán hơn.
+This test uses a temporary directory and cleans up afterward; if the test filesystem does not support `ATOMIC_MOVE`, it **fails**, exposing platform limitations rather than silently passing. For larger suites, use JUnit 5 `@TempDir` for more consistent path management.
 
-**Integration test** nên dựng PostgreSQL phiên bản phù hợp bằng Testcontainers hoặc database test độc lập, chạy DDL/fixture rồi:
+**Integration tests** should launch the appropriate PostgreSQL version via Testcontainers or an isolated test database, apply DDL/fixtures, and:
 
-1. Ghi ba `PracticeOrder` giống nhau vào file và bảng.
-2. Đọc lại cả hai, assert `OrderComparator.compare(...).isEmpty()`.
-3. Sửa một trường DB trong transaction, assert comparator báo đúng ID và trường đó.
-4. Thêm fixture vi phạm `CHECK/PRIMARY KEY` vào transaction DB và xác minh rollback giữ dữ liệu cũ.
-5. Với cập nhật đồng thời, chạy hai worker có barrier, assert chỉ một ghi `WHERE version = ?` thành công ở version ban đầu.
+1. Write three identical `PracticeOrder` records to both the file and the table.
+2. Read both back and assert `OrderComparator.compare(...).isEmpty()`.
+3. Modify a field in the DB inside a transaction and assert the comparator reports the exact ID and field.
+4. Include a fixture violating `CHECK`/`PRIMARY KEY` inside a DB transaction and verify rollback preserves prior data.
+5. For concurrent updates, run two barrier-synchronized workers and assert only one `WHERE version = ?` write succeeds from the initial version.
 
-Những test này là **mục tiêu cần triển khai**, không phải bằng chứng đã chạy. Không thay PostgreSQL bằng một DB nhúng khác rồi suy ra khóa, isolation và SQLSTATE chắc chắn giống PostgreSQL.
+These tests are **implementation targets**, not proof that they have already been run. Never swap PostgreSQL for an embedded database and assume locking, isolation, and `SQLSTATE` behave identically.
 
-## 14. Tiến hóa định dạng và schema: bài thực hành nâng cao
+## 14. Format and Schema Evolution: Advanced Practice
 
-Sau một thời gian, nghiệp vụ cần thêm `currency` hoặc `updatedAt`. Hai nơi lưu phải tiến hóa theo cơ chế khác nhau:
+Over time, the business needs to add `currency` or `updatedAt`. Both stores evolve through different mechanisms:
 
-| Vấn đề | Tệp snapshot | PostgreSQL |
+| Issue | Snapshot File | PostgreSQL |
 | --- | --- | --- |
-| Thêm trường | Tạo `orders-snapshot-v2`, quy định default/upgrade từ v1 | DDL migration `ADD COLUMN`/backfill/constraint |
-| Reader cũ | Chỉ hiểu v1; phải từ chối v2 hoặc có khả năng backward compatibility được thiết kế | Query/ORM cũ cần tương thích giai đoạn rolling deploy |
-| Dữ liệu đang ghi | Chuyển format cần atomic replacement và chống concurrent writer | DDL lock, backfill, index build, migration plan |
-| Đối chiếu | Định nghĩa schema canonical chung và mapping v1/v2 | Mapping SQL row sang phiên bản canonical |
+| Adding fields | Create `orders-snapshot-v2`, define defaults/upgrades from v1 | DDL migration `ADD COLUMN`/backfill/constraints |
+| Old readers | Only understand v1; must reject v2 or have designed backward compatibility | Old queries/ORM must stay compatible during rolling deploy |
+| Live writes | Format change needs atomic replacement and concurrent-writer guards | DDL locks, backfill, index builds, migration plan |
+| Reconciliation | Define a shared canonical schema and v1/v2 mappings | Map SQL rows to the canonical version |
 
-Đừng thêm cột rồi im lặng cho reader cũ bỏ qua, hoặc mặc định `currency='USD'` với mọi đơn cũ khi chưa có quy tắc nghiệp vụ. Trong migration, cần chỉ rõ **nguồn dữ liệu cho trường mới** và làm thế nào khôi phục một bản snapshot cũ đúng format.
+Never add a column and silently let old readers ignore it, or default `currency='USD'` for all historical orders without a business rule. In migrations, specify the **data source for the new field** and how old-format snapshots can be restored accurately.
 
-Khi có nhiều nguồn và nhiều phiên bản, comparator nên nêu `snapshot_format_version`, `schema_migration_version` và thời điểm chụp dữ liệu trong report; không chỉ in “PASS” hoặc “FAIL”.
+With multiple sources and versions, the comparator report should include `snapshot_format_version`, `schema_migration_version`, and capture timestamp—never just print “PASS” or “FAIL.”
 
-## 15. Bài tập thực hành và câu hỏi tự kiểm tra
+## 15. Practice Exercises and Self-Check Questions
 
-### Bài tập 1: cùng số lượng nhưng khác khóa
+### Exercise 1: Same Count, Different Keys
 
-File có IDs `101,102,103`; PostgreSQL có `101,102,999`. Cả hai nguồn đều ba hàng. Nếu so `COUNT(*)`, kết luận sẽ sai ở đâu?
+The file has IDs `101, 102, 103`; PostgreSQL has `101, 102, 999`. Both sources have three rows. Where would comparing `COUNT(*)` go wrong?
 
-**Đáp án:** số lượng bằng nhau không chứng minh hai tập dữ liệu bằng nhau. Comparator phải báo `orderId=103` thiếu trong DB và `orderId=999` thiếu trong file.
+**Answer:** equal counts do not prove two datasets are identical. The comparator must report `orderId=103` missing in the DB and `orderId=999` missing in the file.
 
-### Bài tập 2: khác biểu diễn, cùng ý nghĩa
+### Exercise 2: Different Representations, Same Meaning
 
-File chứa số tiền `42.0` và thời gian `2026-11-01T09:31:00Z`; DB đọc được `42.00` và `2026-11-01T16:31:00+07:00`. Có nên đánh dấu dữ liệu khác nhau?
+The file contains amount `42.0` and timestamp `2026-11-01T09:31:00Z`; the DB reads `42.00` and `2026-11-01T16:31:00+07:00`. Should these be flagged as mismatched?
 
-**Đáp án:** không, nếu hợp đồng dữ liệu xem hai số tiền tương đương và hai thời gian cùng một thời điểm. Chuẩn hóa `BigDecimal` theo scale được phê duyệt, chuyển thời gian về `Instant` trước khi so. Không làm tròn hoặc bỏ qua khác biệt ngoài hợp đồng.
+**Answer:** no, if the data contract treats those two amounts as equivalent and both timestamps represent the same instant. Normalize `BigDecimal` to the approved scale and convert timestamps to `Instant` before comparing. Never round or ignore differences outside the contract.
 
-### Bài tập 3: JVM chết trong lúc ghi tệp
+### Exercise 3: JVM Dies While Writing a File
 
-Một chương trình gọi `Files.writeString(destination, veryLargeContent)` trực tiếp rồi chết khi mới ghi nửa tệp. Cách thiết kế tốt hơn là gì?
+A program calls `Files.writeString(destination, veryLargeContent)` directly and dies halfway through writing. What is a better design?
 
-**Đáp án:** ghi vào tệp tạm cùng file system, sync nội dung, atomic move nếu hỗ trợ, có kế hoạch directory sync/recovery theo nền tảng. Với nhiều writer, cần thêm đồng bộ/version. Đây chưa tự trở thành transaction nhiều tệp.
+**Answer:** write to a temporary file on the same filesystem, sync contents, use atomic move if supported, and have platform-appropriate directory sync/recovery. With multiple writers, add synchronization/versioning. Even then, this does not automatically provide multi-file transactions.
 
-### Bài tập 4: batch database lỗi giữa chừng
+### Exercise 4: Database Batch Fails Midway
 
-Một fixture ba hàng hợp lệ được chèn vào PostgreSQL sau `DELETE FROM practice_orders` trong cùng transaction. Hàng thứ ba vi phạm constraint nên `executeBatch()` ném lỗi. Dữ liệu cũ còn không?
+A fixture of three valid-looking rows is inserted into PostgreSQL after `DELETE FROM practice_orders` in the same transaction. The third row violates a constraint so `executeBatch()` throws an error. Does the old data survive?
 
-**Đáp án:** nếu toàn bộ thao tác thực sự dùng cùng transaction và ứng dụng rollback khi lỗi, dữ liệu cũ vẫn còn theo atomicity. Nếu code dùng auto-commit, có thể đã commit một phần; cần kiểm tra ranh giới transaction thay vì chỉ dựa vào số lần gọi JDBC.
+**Answer:** if all operations genuinely share one transaction and the application rolls back on error, old data remains intact via atomicity. If auto-commit was enabled, partial commits may have occurred; inspect transaction boundaries rather than relying on the number of JDBC calls.
 
-### Bài tập 5: đối chiếu giữa hai thời điểm
+### Exercise 5: Comparing Across Two Points in Time
 
-File export lúc 10:00. DB cập nhật version đơn lúc 10:05. Comparator chạy lúc 10:10 và phát hiện khác version. Có thể kết luận database ghi sai không?
+The file is exported at 10:00. The DB updates an order's version at 10:05. The comparator runs at 10:10 and detects a version mismatch. Can you conclude the database wrote bad data?
 
-**Đáp án:** chưa. Hai nguồn được chụp ở những thời điểm khác nhau. Cần mốc snapshot/watermark, đọc nhất quán và tiêu chí thời điểm trước khi quy lỗi cho hệ thống lưu trữ.
+**Answer:** not yet. Both sources were captured at different times. You need snapshot/watermark markers, consistent reads, and time-alignment criteria before blaming the storage engine.
 
-### Bài tập 6: hai JVM ghi snapshot
+### Exercise 6: Two JVMs Writing Snapshots
 
-Hai JVM cùng đọc snapshot version 0, cùng cập nhật đơn 101 theo hai hướng, rồi mỗi JVM `ATOMIC_MOVE` tệp riêng vào cùng tên. Có bảo đảm phát hiện conflict không?
+Two JVMs both read snapshot version 0, update order 101 in different ways, and each `ATOMIC_MOVE`s its own file onto the same target name. Is conflict detection guaranteed?
 
-**Đáp án:** không. Atomic move bảo vệ tính nguyên vẹn của từng lần thay tên, không ngăn last-writer-wins. Cần version check dưới một lock liên tiến trình đáng tin hoặc dùng DB với điều kiện `WHERE version = ?` và transaction.
+**Answer:** no. Atomic move protects the integrity of each individual replacement, not against last-writer-wins. You need a version check under a reliable inter-process lock or a DB with `WHERE version = ?` and transactions.
 
-### Bài tập 7: mất kết nối ở COMMIT
+### Exercise 7: Disconnecting During `COMMIT`
 
-JDBC `commit()` ném lỗi network. Chương trình tự tạo orderId mới rồi retry ghi đơn từ đầu. Rủi ro là gì?
+JDBC `commit()` throws a network error. The program generates a new `orderId` and retries writing the order from scratch. What is the risk?
 
-**Đáp án:** commit cũ có thể đã thành công dù client mất ACK; retry bằng ID mới có thể tạo hai đơn hoặc hai tác động. Cần request/idempotency key ổn định và đối soát trên DB đủ nhất quán.
+**Answer:** the earlier commit may have succeeded even though the client lost the ACK; retrying with a new ID can create two orders or double effects. Keep a stable request/idempotency key and reconcile against a sufficiently consistent DB.
 
-### Bài tập 8: có file snapshot thì không cần backup?
+### Exercise 8: If We Have a Snapshot File, Do We Still Need Backups?
 
-Team mỗi đêm ghi file `orders.snapshot` mới vào cùng thư mục, lần nào cũng thay thế file cũ. Khi phát hiện lỗi xóa dữ liệu từ hai ngày trước, tệp hiện tại có giúp phục hồi đúng mốc không?
+Every night a team writes a new `orders.snapshot` into the same directory, replacing the previous file each time. When an accidental deletion from two days ago is discovered, can the current file restore to the right point?
 
-**Đáp án:** không bảo đảm. Nếu mọi file cũ đã bị ghi đè và không có retention, snapshot mới cũng chứa lỗi. Cần backup lịch sử độc lập, chính sách giữ phiên bản, checksum/restore drill và WAL/PITR nếu yêu cầu.
+**Answer:** not reliably. Once all earlier files are overwritten without retention, the latest snapshot contains the deletion too. You need independent historical backups, version retention policies, checksum/restore drills, and WAL/PITR when required.
 
-### Checklist hoàn thành bài thực hành
+### Practice Completion Checklist
 
-- Có **một mô hình canonical** cho cả file và DB, quy tắc kiểu dữ liệu/scale/múi giờ rõ ràng chưa?
-- File có header phiên bản, record count, validation, deterministic ordering và cơ chế ghi tạm/atomic replacement phù hợp chưa?
-- PostgreSQL có PK/CHECK, transaction boundary, JDBC parameter binding và readback trên nguồn đúng chưa?
-- Comparator có phát hiện **thiếu/thừa ID, trùng ID và lệch từng field**, không chỉ so số hàng hoặc thứ tự chưa?
-- Đã thử dữ liệu cố tình lệch, file hỏng, transaction rollback và writer đồng thời chưa?
-- Kết quả đối chiếu có ghi **mốc snapshot, schema version, nguồn sự thật và phạm vi dữ liệu** chưa?
-- Có xử lý lỗi khi file commit thành công nhưng DB thất bại, không tuyên bố hai hệ thống cùng commit atomically chưa?
-- Có tách database lab khỏi production, bảo vệ credential, không in PII/secret và trả connection về pool chưa?
-- Có kế hoạch backup/restore cho cả dữ liệu thật và định dạng tệp, thay vì dựa vào bản snapshot cuối cùng chưa?
+- Is there **one canonical model** for both file and DB, with clear rules for types, scales, and timezones?
+- Does the file have a version header, record count, validation, deterministic ordering, and proper temp-file/atomic replacement?
+- Does PostgreSQL have PK/CHECK constraints, transaction boundaries, JDBC parameter binding, and primary readback?
+- Does the comparator detect **missing/extra IDs, duplicate IDs, and per-field diffs**, rather than just row counts or positions?
+- Have you tested intentional discrepancies, corrupted files, transaction rollbacks, and concurrent writers?
+- Does the reconciliation report record **snapshot point, schema version, source of truth, and dataset scope**?
+- Do you handle partial failure where file save succeeds and DB write fails without claiming atomic commit across both?
+- Are the lab DB isolated from production, credentials protected, PII/secrets kept out of logs, and connections returned to the pool?
+- Is there a backup/restore plan for both live data and file formats instead of relying solely on the latest snapshot?
 
-**Kết luận:** Lưu và đọc cùng một tập dữ liệu qua tệp và cơ sở dữ liệu là cách thực hành trực tiếp để hiểu **persistence không chỉ là serialization**. File snapshot giúp nhìn thấy byte/format/atomic replacement; PostgreSQL cung cấp transaction, constraint, SQL và kiểm soát đồng thời theo cấu hình. Phép đối chiếu theo khóa và giá trị chuẩn hóa giúp phát hiện sai lệch, nhưng chỉ có ý nghĩa khi biết dữ liệu thuộc **cùng một thời điểm và phạm vi**. Từ bài thực hành này, người học có cơ sở lựa chọn nơi lưu nguồn sự thật, thiết kế xuất dữ liệu, đặt ranh giới transaction và xây kiểm thử phục hồi đáng tin cậy cho ứng dụng Java.
+**Conclusion:** Saving and reading the same dataset across files and databases is a hands-on way to see that **persistence is more than serialization**. Snapshot files reveal bytes, formats, and atomic replacement; PostgreSQL provides transactions, constraints, SQL, and configurable concurrency control. Key- and normalized-value reconciliation exposes divergences, yet it is meaningful only when you know the data belongs to the **same point in time and scope**. From this practice, learners gain the foundation to choose sources of truth, design exports, place transaction boundaries, and build reliable recovery tests for Java applications.

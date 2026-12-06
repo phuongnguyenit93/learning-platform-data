@@ -1,92 +1,92 @@
-# Vai trò MyBatis Generator và phạm vi mã có thể sinh
+# Role of MyBatis Generator and Scope of Generated Code
 
-MyBatis Generator, thường viết tắt là MBG, giúp tạo một phần mã truy cập dữ liệu từ metadata của cơ sở dữ liệu. Nó có thể đọc thông tin bảng, cột, khóa và kiểu dữ liệu rồi sinh model cùng mã mapper theo một cách cấu hình đã chọn.
+MyBatis Generator, often abbreviated as MBG, helps generate part of the data-access layer from database metadata. It can read table, column, key, and data-type metadata and generate models and mapper code according to the chosen configuration.
 
-Giá trị chính của MBG là giảm công việc lặp lại ở lớp lưu trữ. Nó không thay người phát triển xác định quy tắc nghiệp vụ, hợp đồng API, quyền truy cập hoặc cách tối ưu một truy vấn đặc thù. Muốn dùng hiệu quả, cần biết rõ phần nào có thể tái sinh và phần nào phải do ứng dụng sở hữu.
+MBG's main value is reducing repetitive boilerplate in the persistence layer. It does not replace developers in defining business rules, API contracts, access permissions, or query-specific optimizations. To use it effectively, you need to know clearly what can be regenerated and what must remain application-owned.
 
-## 1. MBG nằm ở đâu trong quy trình phát triển?
+## 1. Where does MBG fit in the development workflow?
 
 ```text
-Schema database đã được quản lý
+Managed database schema
             |
-            | JDBC metadata + cấu hình generator
+            | JDBC metadata + generator configuration
             v
      MyBatis Generator
             |
             v
- Model và mapper được sinh
+ Generated models and mappers
             |
-            | Biên dịch, nạp resource, kiểm thử
+            | Compile, load resources, test
             v
-  Ứng dụng sử dụng MyBatis
+  Application using MyBatis
 ```
 
-MBG là công cụ sinh mã trong quy trình phát triển hoặc build. Nó không phải thành phần bắt buộc để một ứng dụng MyBatis đang chạy thực thi từng câu SQL.
+MBG is a code-generation tool used during development or build time. It is not a runtime component required for a running MyBatis application to execute individual SQL statements.
 
-Phân biệt ba vai trò:
+Distinguish three roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Công cụ migration | Quản lý thay đổi schema theo phiên bản |
-| MyBatis Generator | Sinh mã từ schema và cấu hình |
-| MyBatis runtime | Thực thi mapped statement, binding và ánh xạ kết quả khi ứng dụng chạy |
+| Migration tool | Manages schema changes by version |
+| MyBatis Generator | Generates code from schema and configuration |
+| MyBatis runtime | Executes mapped statements, bindings, and result mapping at runtime |
 
-Chạy generator không đồng nghĩa tạo migration. Đổi một field trong lớp Java được sinh cũng không khiến MBG tự thay đổi schema database theo chiều ngược lại.
+Running the generator is not equivalent to creating a migration. Editing a field in a generated Java class does not make MBG alter the database schema in reverse either.
 
-## 2. Đầu vào của generator
+## 2. Generator inputs
 
-Các nhóm đầu vào quan trọng gồm:
+Key input groups include:
 
-- **Kết nối JDBC**: driver, URL và thông tin xác thực phù hợp.
-- **Phạm vi schema**: catalog, schema, bảng hoặc mẫu tên bảng.
-- **Runtime đầu ra**: kiểu mã mapper cần tạo.
-- **Nơi ghi mã**: package và thư mục model, Java mapper, XML nếu có.
-- **Quy tắc ánh xạ**: tên model, đổi tên property, bỏ cột hoặc ghi đè kiểu khi cần.
-- **Tùy chọn bổ sung**: comment, plugin generator, phương thức được bật hoặc tắt.
+- **JDBC connection**: driver, URL, and suitable credentials.
+- **Schema scope**: catalog, schema, tables, or table-name patterns.
+- **Target runtime**: style of mapper code to produce.
+- **Output destinations**: packages and directories for models, Java mappers, and XML if applicable.
+- **Mapping rules**: model names, property renames, ignored columns, or type overrides where needed.
+- **Additional options**: comments, generator plugins, enabled or disabled methods.
 
-Độ chính xác của metadata ảnh hưởng trực tiếp đến kết quả. Ví dụ, generator không nhìn thấy khóa chính thì không thể được kỳ vọng sinh đầy đủ những thao tác dựa trên khóa chính như khi schema đã khai báo đúng.
+Metadata accuracy directly impacts the output. For example, if the generator cannot see a primary key, it cannot be expected to generate the full set of primary-key-based operations as it would when the schema declares one properly.
 
-Phải kiểm tra cả database, schema và tài khoản đang kết nối. Hai schema có bảng cùng tên nhưng cấu trúc khác nhau có thể tạo ra mã hợp lệ về cú pháp mà sai đối với môi trường ứng dụng cần dùng.
+Always verify the database, schema, and connection account. Two schemas with identically named tables but differing structures can yield syntactically valid code that is wrong for the target application environment.
 
-## 3. Phần mã có thể sinh
+## 3. Code that can be generated
 
-Phạm vi cụ thể phụ thuộc runtime và cấu hình. Những nhóm thường gặp là:
+The exact scope depends on target runtime and configuration. Common categories are:
 
-| Nhóm mã | Nội dung có thể được tạo |
+| Code category | Generated contents |
 |---|---|
-| Model | Property Java, getter/setter hoặc cấu trúc model theo tùy chọn |
-| Mapper Java | Chữ ký phương thức đọc, thêm, sửa, xóa |
-| SQL mapping | Statement XML hoặc mã SQL theo runtime lựa chọn |
-| Tiêu chí truy vấn | Các lớp hỗ trợ điều kiện như `Example` trong cấu hình phù hợp |
-| Hỗ trợ SQL DSL | Metadata bảng/cột và mapper dùng MyBatis Dynamic SQL ở runtime tương ứng |
-| Xử lý khóa sinh | Cấu hình hoặc mã liên quan khi đã khai báo phù hợp và database hỗ trợ |
+| Model | Java properties, getters/setters, or model structures per options |
+| Java Mapper | Method signatures for reads, inserts, updates, deletes |
+| SQL mapping | XML statements or SQL code per chosen runtime |
+| Query criteria | Condition-support classes such as `Example` in applicable configurations |
+| SQL DSL support | Table/column metadata and mappers using MyBatis Dynamic SQL in matching runtimes |
+| Generated-key handling | Related configuration or code when declared and supported by the database |
 
-Các bảng có khóa, BLOB hoặc kiểu dữ liệu đặc thù có thể dẫn đến đầu ra khác nhau. Không giả định mọi bảng đều tạo đúng một model với cùng bộ phương thức.
+Tables with composite keys, BLOBs, or specialized types can produce different outputs. Do not assume every table produces a single model with the exact same method set.
 
-MBG có các tùy chọn về cấu trúc model; chẳng hạn cấu hình flat có thể gom dữ liệu vào một lớp thay vì phân chia lớp khóa, lớp cơ bản và lớp chứa BLOB theo các quy tắc khác. Nhóm cần chọn cấu trúc phù hợp và giữ nhất quán, thay vì phụ thuộc vào một mặc định chưa được xác nhận.
+MBG offers model-structure options; for instance, a `flat` configuration groups data into one class rather than splitting primary-key, base, and BLOB classes under other rules. The team should pick an appropriate structure and keep it consistent instead of relying on an unverified default.
 
-## 4. Phân biệt các runtime đầu ra
+## 4. Distinguish target runtimes
 
-Các tên runtime thường gặp gồm:
+Common runtime names include:
 
-| Runtime | Hướng đầu ra |
+| Runtime | Output direction |
 |---|---|
-| `MyBatis3` | Model và mapper theo cách cổ điển; có thể sử dụng XML và các lớp `Example` tùy cấu hình |
-| `MyBatis3Simple` | Tập thao tác đơn giản hơn, không dùng mô hình `Example` như runtime cổ điển đầy đủ |
-| `MyBatis3DynamicSql` | Mapper và cấu trúc hỗ trợ xây dựng câu lệnh bằng MyBatis Dynamic SQL |
+| `MyBatis3` | Classic-style models and mappers; can use XML and `Example` classes depending on config |
+| `MyBatis3Simple` | Simpler set of operations, without the full classic `Example` model |
+| `MyBatis3DynamicSql` | Mappers and support structures for building statements with MyBatis Dynamic SQL |
 
-Đây là mô tả định hướng để đọc cấu hình. Các tùy chọn, tính năng và yêu cầu tương thích phải được kiểm tra với phiên bản MBG mà dự án đã chọn. Không dựa vào giả định runtime mặc định sẽ giống nhau giữa mọi phiên bản hoặc mọi công cụ chạy generator.
+These are directional descriptions for reading configuration. Supported options, features, and compatibility requirements must be verified against the MBG version selected by the project. Do not assume default runtimes behave identically across every version or generator runner.
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- **SQL động XML của MyBatis**: các thẻ như `<if>`, `<where>`, `<foreach>`.
-- **MyBatis Dynamic SQL**: thư viện và mô hình DSL Java để xây dựng SQL, được một runtime generator hỗ trợ.
+- **MyBatis XML dynamic SQL**: tags such as `<if>`, `<where>`, `<foreach>`.
+- **MyBatis Dynamic SQL**: the Java DSL library and model for building SQL, targeted by a dedicated generator runtime.
 
-Hai khái niệm cùng nói đến việc tạo SQL nhưng không phải một API. Chọn runtime Dynamic SQL có thể làm phát sinh yêu cầu dependency runtime tương ứng; thêm công cụ generator vào build không tự bảo đảm ứng dụng đã có mọi thư viện cần thiết cho mã được sinh.
+Both concepts address building SQL, yet they are not the same API. Choosing the Dynamic SQL runtime introduces its corresponding runtime dependency requirements; adding the generator tool to the build does not guarantee the application already has all libraries needed by the generated code.
 
-## 5. Ví dụ cấu hình có phạm vi giới hạn
+## 5. Scoped configuration example
 
-Giả sử dự án muốn sinh mã cổ điển cho một bảng PostgreSQL `public.app_user`, có khóa chính `id`. Ví dụ dùng `MyBatis3`, model dạng flat và không sinh nhóm phương thức `ByExample`.
+Suppose a project wants classic-style code for a PostgreSQL table `public.app_user` with primary key `id`. The example uses `MyBatis3`, `flat` models, and disables `ByExample` methods.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,20 +140,20 @@ Giả sử dự án muốn sinh mã cổ điển cho một bảng PostgreSQL `pu
 </generatorConfiguration>
 ```
 
-Các điểm cần đọc đúng:
+Points to read accurately:
 
-- File `generator.properties` phải được cung cấp theo cách resource loader của công cụ chạy MBG tìm thấy. Không đưa thông tin xác thực thật vào cấu hình được chia sẻ hoặc commit.
-- Driver JDBC phải có trên classpath của tiến trình chạy generator.
-- `targetRuntime` chọn hướng mã sinh; `type="XMLMAPPER"` chọn kiểu client phù hợp với ví dụ này.
-- Bảng được chỉ định rõ thay vì quét toàn bộ schema.
-- Các phương thức `ByExample` bị tắt có chủ đích, không phải vì framework yêu cầu như vậy.
-- `generatedKey` yêu cầu dùng khả năng JDBC cho khóa sinh trong cấu hình này; vẫn phải kiểm chứng bằng database và driver thực tế.
+- `generator.properties` must be supplied where the MBG runner's resource loader can locate it. Never put real credentials in shared or committed configurations.
+- The JDBC driver must be on the classpath of the generator process.
+- `targetRuntime` chooses the generated code family; `type="XMLMAPPER"` chooses the matching client style for this example.
+- Tables are listed explicitly rather than scanning an entire schema.
+- `ByExample` methods are turned off intentionally, not because the framework forbids them.
+- `generatedKey` requests JDBC generated-key handling in this configuration; verify it against the real database and driver.
 
-Các đường dẫn `target/...` là đầu ra build minh họa. Công cụ build cần bảo đảm thư mục tồn tại khi cần, thêm Java vào source set và đưa XML vào runtime resources. Sinh file thành công chưa bảo đảm compiler hoặc MyBatis sẽ tự tìm thấy chúng.
+The `target/...` paths are illustrative build outputs. The build setup must ensure directories exist when needed, add Java paths to source sets, and package XML into runtime resources. Successfully generating files does not guarantee the compiler or MyBatis will find them automatically.
 
-## 6. Kết quả nào có thể kỳ vọng từ ví dụ?
+## 6. What output can you expect from the example?
 
-Với giả định một bảng có khóa chính đơn, model flat và không thêm plugin tùy biến, đầu ra chủ yếu có dạng:
+Assuming a table with a single primary key, flat model, and no custom plugins, the output typically takes the form:
 
 ```text
 target/generated-sources/mbg
@@ -164,7 +164,7 @@ target/generated-resources/mbg
     mappers/generated/AppUserMapper.xml
 ```
 
-Các phương thức điển hình của mapper cổ điển có thể gồm:
+Typical classic mapper methods may include:
 
 ```java
 AppUser selectByPrimaryKey(Long id);
@@ -178,15 +178,15 @@ int updateByPrimaryKeySelective(AppUser row);
 int deleteByPrimaryKey(Long id);
 ```
 
-Đây là hình dạng minh họa, không phải một interface cố định cho mọi schema. Tên kiểu khóa, phương thức, cột được tham gia và model cụ thể phụ thuộc cấu hình cùng metadata của bảng.
+This is an illustrative shape, not a fixed interface for every schema. Key types, method names, included columns, and exact models depend on configuration and table metadata.
 
-Các phương thức `Selective` thường dựa trên những giá trị không `null` để quyết định cột tham gia. Chúng không tự hiểu ý nghĩa “client không gửi field” so với “client muốn xóa giá trị thành null”. Nếu ứng dụng cần biểu diễn hai ý định đó, phải thiết kế lệnh và SQL phù hợp.
+`Selective` methods typically rely on non-`null` values to decide which columns participate. They cannot inherently distinguish "client omitted the field" from "client wants to clear the value to null." If the application must represent both intents, design dedicated commands and SQL.
 
-Khi bật các phương thức `ByExample` trong runtime hỗ trợ, có thể xuất hiện lớp như `AppUserExample` để xây dựng điều kiện. Đó là một kiểu truy vấn thuộc lớp lưu trữ, không phải DTO request nên đưa thẳng ra API bên ngoài.
+When `ByExample` methods are enabled in a supporting runtime, classes like `AppUserExample` may be generated to build predicates. That is a persistence-layer query type, not a request DTO to expose directly on an external API.
 
-## 7. Những thứ MBG không thể tự suy ra từ schema
+## 7. What MBG cannot infer from a schema alone
 
-Một bảng có thể có các cột:
+A table may contain columns:
 
 ```text
 id
@@ -198,46 +198,46 @@ version
 created_at
 ```
 
-Chỉ đọc tên và kiểu cột không đủ để biết:
+Reading column names and types alone cannot tell you:
 
-- Ai được phép xem email hoặc cập nhật trạng thái.
-- Mật khẩu được xử lý ở đâu và trường nào tuyệt đối không được xuất ra ngoài.
-- Mọi truy vấn có bắt buộc lọc `tenant_id` không.
-- `version` có ý nghĩa optimistic locking và khi nào phải tăng.
-- Mã trạng thái nào được phép chuyển sang mã nào.
-- Thời gian được hiểu theo múi giờ hoặc quy ước nào.
-- API cần tên trường, cấu trúc response hoặc lỗi như thế nào.
-- Quy trình nghiệp vụ gồm bao nhiêu câu SQL và cần transaction ra sao.
+- Who is permitted to view emails or change statuses.
+- Where passwords are handled and which fields must never be exposed externally.
+- Whether every query must filter by `tenant_id`.
+- Whether `version` serves optimistic locking and when it must increment.
+- Which status codes can transition to which others.
+- Which time zone or convention governs timestamps.
+- What field names, response shapes, or errors the API requires.
+- How many SQL statements a business flow spans and what transaction boundary it needs.
 
-MBG có thể được mở rộng bằng plugin hoặc cấu hình đặc thù, nhưng khi đó chính nhóm phát triển đang cung cấp thêm quy tắc. Không gọi các quy tắc đó là khả năng tự động được suy ra từ schema.
+MBG can be extended via plugins or specialized configuration, but in that case the development team itself is supplying extra rules. Do not mistake team-configured rules for automatic schema inference.
 
-## 8. Phạm vi không nên giao mặc định cho generator
+## 8. Responsibilities that should not be handed to a generator by default
 
-| Phần việc | Vì sao cần ứng dụng quyết định |
+| Area | Why the application must decide |
 |---|---|
-| Service và use case | Phải hiểu trình tự, nghiệp vụ và giao dịch |
-| Controller hoặc message consumer | Có hợp đồng giao tiếp, validation và xử lý lỗi |
-| DTO request/response | Không được mặc nhiên phản chiếu mọi cột database |
-| Phân quyền | Schema không mô tả đầy đủ ai được làm gì |
-| Lọc tenant | Cần bảo đảm trong mọi đường truy cập liên quan |
-| Optimistic locking | Phải kiểm tra version và phản ứng khi xung đột |
-| SQL báo cáo hoặc join đặc thù | Cần ngữ nghĩa và hiệu năng theo ca sử dụng |
-| Migration database | Là quá trình thay đổi schema có kiểm soát riêng |
-| Chính sách cache | Phụ thuộc dữ liệu, transaction và mức nhất quán |
-| Chỉ mục và tối ưu truy vấn | Cần workload, kế hoạch thực thi và đo đạc |
+| Services and use cases | Must understand orchestration, business rules, and transactions |
+| Controllers or message consumers | Own communication contracts, validation, and error handling |
+| Request/response DTOs | Must not blindly mirror all database columns |
+| Authorization | Schemas do not fully describe who can do what |
+| Tenant filtering | Must be enforced across every relevant access path |
+| Optimistic locking | Must check version and react to conflicts |
+| Reporting SQL or custom joins | Require use-case semantics and performance tuning |
+| Database migrations | Separate controlled schema-evolution process |
+| Cache policy | Depends on data, transactions, and consistency needs |
+| Indexing and query tuning | Requires workload, execution plans, and measurement |
 
-Generator có thể giảm mã CRUD nhưng không tạo ra kiến trúc ứng dụng hoàn chỉnh. Nếu một công cụ mở rộng sinh thêm service hoặc API từ template của nhóm, cần review các hợp đồng đó như mã ứng dụng do nhóm sở hữu.
+A generator reduces CRUD boilerplate, not the need for application architecture. If an extended tool generates services or APIs from team templates, review those contracts as application-owned code.
 
-## 9. Cẩn thận với CRUD theo khóa chính
+## 9. Be careful with primary-key CRUD
 
-Một thao tác sinh tự động có thể có ý nghĩa:
+An auto-generated operation can mean:
 
 ```sql
 DELETE FROM app_user
 WHERE id = ?
 ```
 
-Trong hệ thống nhiều tenant, yêu cầu thực tế có thể là:
+In a multi-tenant system, the real requirement may be:
 
 ```sql
 DELETE FROM app_user
@@ -245,21 +245,21 @@ WHERE id = ?
   AND tenant_id = ?
 ```
 
-Chữ ký `deleteByPrimaryKey(id)` không tự bổ sung tenant chỉ vì bảng có cột `tenant_id`. Tương tự, một câu update không tự có:
+The signature `deleteByPrimaryKey(id)` does not add a tenant filter just because the table has a `tenant_id` column. Similarly, an update does not automatically include:
 
 ```sql
 AND version = ?
 ```
 
-và cũng không tự báo xung đột đúng hợp đồng nếu bạn chưa thiết kế cơ chế optimistic locking.
+nor does it report conflicts per contract unless you design optimistic locking explicitly.
 
-Những phương thức CRUD rộng chỉ nên được dùng tại các vị trí phù hợp. Có thể tắt phương thức không muốn sinh, không để các tầng bên ngoài truy cập trực tiếp mapper hoặc viết mapper riêng cho lệnh nhạy cảm.
+Broad CRUD methods should be used only where appropriate. Disable unwanted generated methods, shield mappers from external layers, or write dedicated mappers for sensitive commands.
 
-Đặc biệt, các thao tác theo điều kiện rộng cần quy tắc về điều kiện rỗng. Không truyền một đối tượng điều kiện trống vào delete/update rồi mặc định rằng generator sẽ tự từ chối thao tác toàn bảng.
+In particular, broad conditional operations need rules for empty conditions. Never pass an empty criteria object into a delete/update method assuming the generator automatically rejects full-table operations.
 
-## 10. Mã sinh và mã viết tay phải có ranh giới
+## 10. Generated code and handwritten code must have clear boundaries
 
-Một cấu trúc có thể là:
+One layout can be:
 
 ```text
 com.example.generated.user
@@ -278,20 +278,20 @@ com.example.user
         UserProfileResponse
 ```
 
-Trong đó:
+Where:
 
-- `AppUser` và `AppUserMapper` được generator sở hữu.
-- `UserProfileMapper` chứa SQL đặc thù do nhóm viết tay.
-- Service quyết định dùng mapper nào cho từng luồng.
-- DTO bên ngoài được thiết kế riêng, không tự dùng model sinh từ bảng.
+- `AppUser` and `AppUserMapper` are owned by the generator.
+- `UserProfileMapper` holds handwritten custom SQL.
+- The service decides which mapper to use for each flow.
+- External DTOs are designed independently rather than reusing generated table models.
 
-Không bắt buộc mỗi dự án có đúng các package này. Điều quan trọng là một file phải có chủ sở hữu rõ: tái sinh từ cấu hình hay sửa như mã ứng dụng.
+Projects do not have to use these exact packages. What matters is that every file has a clear owner: regenerated from config or maintained as application code.
 
-Tránh thêm phương thức nghiệp vụ trực tiếp vào một interface Java sẽ bị sinh lại. Một adapter hoặc mapper riêng thường làm phạm vi tùy chỉnh dễ thấy hơn việc phụ thuộc vào khả năng merge ngầm của một công cụ.
+Avoid adding business methods directly into a Java interface that will be regenerated. A separate adapter or mapper keeps custom scope much clearer than relying on implicit tool merge capabilities.
 
-## 11. Ví dụ một truy vấn nên viết tay
+## 11. Example of a query best handwritten
 
-Endpoint chỉ cần hồ sơ theo tenant, không cần mật khẩu băm hoặc ghi chú nội bộ:
+An endpoint only needs tenant-scoped profile fields, without password hashes or internal notes:
 
 ```java
 public interface UserProfileMapper {
@@ -315,151 +315,151 @@ public interface UserProfileMapper {
 </select>
 ```
 
-Ví dụ này giả định `userProfileMap` được định nghĩa tường minh cho projection `UserProfileRow` trong namespace mapper phù hợp. `@Param` là annotation của MyBatis.
+This example assumes `userProfileMap` is explicitly defined for the `UserProfileRow` projection in the appropriate mapper namespace. `@Param` is MyBatis's annotation.
 
-Dù đã có `AppUserMapper.selectByPrimaryKey`, mapper riêng vẫn có giá trị vì:
+Even when `AppUserMapper.selectByPrimaryKey` exists, a dedicated mapper adds value because:
 
-- Dữ liệu được chọn đúng nhu cầu, không đọc các cột nhạy cảm không cần thiết.
-- Tenant nằm trong điều kiện SQL.
-- Kiểu kết quả không buộc phải chứa toàn bộ cấu trúc bảng.
-- Có thể tối ưu truy vấn theo endpoint mà không sửa mã generator sở hữu.
+- Data is selected precisely as needed without reading unnecessary sensitive columns.
+- Tenant filtering lives directly in the SQL predicate.
+- The result type does not have to match the entire table structure.
+- The query can be tuned for the endpoint without editing generator-owned code.
 
-Không phải mọi truy vấn đều cần viết tay. Mục đích là dùng mã sinh ở chỗ nó phù hợp và giữ khả năng chủ động viết SQL khi yêu cầu khác với CRUD cơ bản.
+Not every query needs to be handwritten. The goal is using generated code where it fits and retaining full control to write SQL whenever requirements diverge from basic CRUD.
 
-## 12. Sinh lại mã không có nghĩa giữ nguyên mọi chỉnh sửa
+## 12. Regenerating code does not guarantee preserving every manual edit
 
-Hành vi ghi đè hoặc merge phụ thuộc công cụ chạy, cấu hình và loại file. Không được giả định rằng mọi thay đổi Java hoặc XML viết tay sẽ tự được giữ lại.
+Overwrite or merge behavior depends on the runner, configuration, and file type. Never assume every handwritten Java or XML change will automatically survive.
 
-Với XML cổ điển, MBG có cơ chế nhận diện các phần do nó sinh, thường qua marker trong comment. Nếu sửa trực tiếp nội dung được generator sở hữu, lần sinh lại có thể thay phần đó. Nếu loại bỏ comment hoặc đổi cơ chế merge, kết quả cũng có thể khác mong đợi.
+For classic XML, MBG uses markers—typically inside comments—to recognize sections it generated. Editing generator-owned sections directly may cause the next regeneration to replace them. Removing comments or changing merge behavior can also yield unexpected results.
 
-Nguyên tắc thực hành:
+Practical guidelines:
 
-1. Không chỉnh tay phần đã xác định sẽ tái sinh.
-2. Không tự xóa marker của generator rồi kỳ vọng merge vẫn hoạt động như trước.
-3. Không bật một tùy chọn bỏ toàn bộ comment mà chưa hiểu ảnh hưởng với workflow đang dùng.
-4. Thử sinh lại trên đầu ra có kiểm soát và xem diff.
-5. Giữ mã tùy chỉnh trong các file do nhóm sở hữu riêng.
+1. Never hand-edit files designated for regeneration.
+2. Never strip generator markers and expect merges to keep working as before.
+3. Never enable an option suppressing all comments without understanding its effect on your workflow.
+4. Test regeneration into a controlled output and inspect diffs.
+5. Keep custom code in separate team-owned files.
 
-Chế độ overwrite chỉ nói công cụ được phép thay file theo quy tắc của nó; không phải cơ chế bảo vệ phần chỉnh tay. Ngược lại, không overwrite cũng không bảo đảm build đang dùng bản mới nhất thay vì một file cũ hoặc một đầu ra có tên khác.
+Overwrite settings only govern whether the tool may replace files under its rules; they do not protect manual edits. Conversely, disabling overwrite does not ensure the build uses the latest version rather than a stale file or differently named output.
 
-## 13. Hai chiến lược quản lý đầu ra
+## 13. Two strategies for managing generated output
 
-### 13.1. Sinh trong build và không commit đầu ra
+### 13.1. Generate during build and do not commit outputs
 
 ```text
-Tạo schema kiểm thử đúng phiên bản
+Provision versioned test schema
             |
             v
-Chạy generator
+     Run generator
             |
             v
-Biên dịch model/mapper + đóng gói XML
+Compile models/mappers + package XML
             |
             v
-Chạy kiểm thử
+       Run tests
 ```
 
-Ưu điểm là đầu ra có thể tái tạo từ cấu hình. Đổi lại, môi trường build phải có schema đầu vào xác định, driver, công cụ và bước nối source/resource đầy đủ. Build không nên phụ thuộc vào một database đang thay đổi tùy ý.
+The advantage is reproducible output straight from configuration. In return, the build environment needs a deterministic input schema, drivers, tools, and proper source/resource wiring. Builds must never depend on an arbitrarily mutating database.
 
-Nếu đầu ra ở `target` hoặc `build`, thao tác clean có thể xóa nó. Pipeline phải chạy generator trước khi biên dịch và đóng gói tài nguyên tương ứng.
+When output sits in `target` or `build`, a clean step deletes it. The pipeline must run generation before compiling and packaging resources.
 
-### 13.2. Commit mã sinh cùng thay đổi schema
+### 13.2. Commit generated code alongside schema changes
 
-Nhóm chạy generator trong một môi trường kiểm soát, review diff rồi commit đầu ra cùng cấu hình hoặc migration liên quan.
+The team runs the generator in a controlled environment, reviews the diff, and commits the generated files with the related configuration or migration.
 
-Ưu điểm là reviewer thấy thay đổi và build ứng dụng có thể không cần kết nối database chỉ để sinh mã. Đổi lại, cần quy trình tránh đầu ra cũ không khớp schema hoặc việc ai đó chỉnh tay file sinh.
+The advantage is that reviewers see changes directly and application builds do not need a database connection just to generate code. The trade-off is needing discipline to prevent stale outputs out of sync with the schema or manual edits inside generated files.
 
-Cả hai cách đều có thể hợp lý. Cần chọn một cách nhất quán, cố định phiên bản công cụ và giữ khả năng tái tạo. Không để mỗi máy tự chạy một phiên bản khác rồi cùng ghi vào một thư mục nguồn chung.
+Both strategies can be valid. Pick one consistently, pin tool versions, and maintain reproducibility. Never let individual machines run different tool versions while writing into a shared source directory.
 
-## 14. Bảo mật đầu vào và giới hạn phạm vi sinh
+## 14. Input security and limiting generation scope
 
-Không cần dùng tài khoản quản trị database chỉ vì generator cần đọc metadata. Cấp quyền phù hợp với database và công cụ đang dùng, đồng thời kiểm tra generator nhìn thấy đúng schema cần thiết.
+You do not need database administrator credentials just to let a generator read metadata. Grant privileges appropriate to the database and tool, and verify the generator sees the intended schema.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-- Dùng schema phát triển hoặc schema dựng từ migration thay vì phụ thuộc trực tiếp vào database vận hành.
-- Không commit mật khẩu trong XML, property file hoặc lệnh chạy được chia sẻ.
-- Không ghi thông tin xác thực vào log build.
-- Chỉ định bảng hoặc phạm vi schema rõ ràng.
-- Xem danh sách file dự kiến trước khi chấp nhận một đợt sinh lớn.
+- Use a development schema or one built from migrations instead of pointing directly at a production database.
+- Never commit passwords in XML, property files, or shared scripts.
+- Never print credentials into build logs.
+- Specify tables or schema scope explicitly.
+- Review the list of expected files before accepting a large generation run.
 
-Tên bảng dạng wildcard có thể hữu ích nhưng cũng làm số file sinh tăng khi schema có bảng mới. Với module có ranh giới rõ, danh sách bảng tường minh giúp thay đổi dễ review hơn.
+Wildcard table names can be convenient, yet they also cause generated files to multiply whenever new tables appear in a schema. For modules with clear boundaries, explicit table lists make changes easier to review.
 
-## 15. Khi schema thay đổi, cần xem những gì?
+## 15. What to check when the schema changes
 
-| Thay đổi schema | Ảnh hưởng có thể có |
+| Schema change | Potential impact |
 |---|---|
-| Thêm cột | Model và statement được sinh có thể thay đổi |
-| Đổi tên cột | Property, SQL, code sử dụng model và mapping tùy chỉnh có thể bị ảnh hưởng |
-| Đổi kiểu cột | Kiểu Java, `JdbcType`, handler và thao tác tính toán có thể thay đổi |
-| Thêm hoặc đổi khóa chính | Chữ ký phương thức theo khóa có thể đổi |
-| Thêm BLOB | Cấu trúc model hoặc nhóm statement có thể đổi theo cấu hình |
-| Đổi nullability hoặc default | Cần xem lại insert/update và validation của ứng dụng |
-| Thêm cột version | Không tự tạo đầy đủ chính sách optimistic locking |
+| Add column | Generated models and statements may change |
+| Rename column | Properties, SQL, caller code, and custom mappings may break |
+| Change column type | Java types, `JdbcType`, handlers, and arithmetic may change |
+| Add or change primary key | Key-based method signatures may change |
+| Add BLOB | Model hierarchy or statement sets may change per config |
+| Change nullability or default | Revisit inserts/updates and application validation |
+| Add version column | Does not automatically create an optimistic-locking policy |
 
-Thêm một property vào model sinh không có nghĩa API phải công bố thêm một field. Đây là một lý do quan trọng để giữ DTO giao tiếp bên ngoài tách khỏi model được tạo từ bảng.
+Adding a property to a generated model does not mean the API should expose a new field. This is an important reason to keep external DTOs separate from table-generated models.
 
-Các thay đổi về default cũng cần kiểm tra bằng SQL thực tế. Một insert luôn liệt kê cột với giá trị `null` có thể khác với insert bỏ cột để database áp dụng default. Tên `insertSelective` không thay cho việc hiểu semantics của schema và dữ liệu đầu vào.
+Default value changes also need verification with real SQL. An insert listing a column with value `null` behaves differently from an insert omitting the column so the database applies its default. The name `insertSelective` is no substitute for understanding schema and input semantics.
 
-## 16. Kiểm thử sau khi sinh
+## 16. Testing after generation
 
-Không cần kiểm thử từng getter/setter do generator tạo. Tập trung vào hợp đồng tích hợp và các giả định quan trọng:
+There is no need to test every generator-created getter and setter. Focus on integration contracts and critical assumptions:
 
-1. Java được sinh biên dịch với dependency runtime đã chọn.
-2. XML có mặt trên classpath và đúng namespace.
-3. Mapper được đăng ký vào đúng `SqlSessionFactory`.
-4. Đọc và ghi đúng kiểu cột, đặc biệt với thời gian, enum, JSON, BLOB hoặc kiểu đặc thù.
-5. Generated key được điền vào đúng property.
-6. Các phương thức selective tạo hành vi đúng với giá trị `null` và default.
-7. SQL do nhóm viết tay vẫn tương thích sau thay đổi schema.
-8. Quy tắc tenant, version và quyền không bị bỏ qua qua một đường mapper khác.
+1. Generated Java compiles with the chosen runtime dependencies.
+2. XML resides on the classpath with matching namespaces.
+3. Mappers are registered in the right `SqlSessionFactory`.
+4. Column types read and write properly, especially timestamps, enums, JSON, BLOBs, or specialized types.
+5. Generated keys populate the right property.
+6. Selective methods behave properly with `null` values and database defaults.
+7. Handwritten SQL remains compatible after schema changes.
+8. Tenant, version, and authorization rules are not bypassed via another mapper path.
 
-Nếu dùng runtime Dynamic SQL, kiểm thử cần bao gồm phần mapper và thư viện DSL thực sự được đóng gói. Nếu dùng XML, cần xác nhận bước đóng gói resource chứ không chỉ việc biên dịch interface Java.
+If using the Dynamic SQL runtime, tests must exercise the packaged mapper and DSL library together. If using XML, verify resource packaging rather than merely Java compilation.
 
-Một vòng tái sinh không thay đổi schema và cấu hình cũng nên cho đầu ra ổn định theo workflow của nhóm. Nếu diff liên tục thay đổi vì môi trường, thời điểm hoặc metadata khác nhau, cần làm rõ nguyên nhân trước khi dựa vào nó trong CI.
+Re-running generation without schema or config changes should produce stable output under your team's workflow. If diffs churn due to environment, timestamps, or fluctuating metadata, identify the cause before relying on it in CI.
 
-## 17. Khi nên dùng và khi lợi ích có thể nhỏ
+## 17. When to use MBG and when benefits may be small
 
-MBG thường hữu ích khi:
+MBG is typically beneficial when:
 
-- Có nhiều bảng và nhiều thao tác lưu trữ cơ bản lặp lại.
-- Schema đã được quản lý rõ và metadata có chất lượng tốt.
-- Nhóm thống nhất một quy trình sinh lại, review và kiểm thử.
-- Các model sinh chỉ phục vụ lớp lưu trữ.
+- Many tables share repetitive basic persistence operations.
+- Schemas are well managed with clean metadata.
+- The team agrees on a clear regeneration, review, and test workflow.
+- Generated models remain confined to the persistence layer.
 
-Lợi ích có thể nhỏ hơn khi:
+Benefits may be smaller when:
 
-- Chỉ có vài truy vấn đặc thù cần tối ưu kỹ.
-- Phần lớn dữ liệu đọc là join hoặc báo cáo có projection riêng.
-- CRUD tổng quát không đáp ứng các điều kiện tenant, trạng thái hoặc version bắt buộc.
-- Nhóm thường xuyên sửa tay mã sinh mà chưa có ranh giới sở hữu.
+- Only a few specialized queries need careful optimization.
+- Most reads are joins or reports with custom projections.
+- Generic CRUD fails required tenant, status, or version constraints.
+- The team frequently edits generated code manually without ownership boundaries.
 
-Không bắt buộc chọn một cách duy nhất cho toàn bộ ứng dụng. Có thể dùng generator cho các phần CRUD phù hợp, đồng thời viết mapper riêng cho truy vấn hoặc lệnh đặc thù.
+You do not have to choose one approach exclusively across the entire application. You can use the generator for suitable CRUD areas while writing dedicated mappers for specialized queries and commands.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common misconceptions
 
-**“Có MyBatis Generator thì không cần viết SQL.”**
+**"With MyBatis Generator, we won't need to write SQL."**
 
-Generator giảm SQL lặp lại. SQL đặc thù, truy vấn tối ưu, count phức tạp và lệnh có điều kiện nghiệp vụ vẫn cần thiết kế.
+The generator reduces repetitive SQL. Specialized SQL, tuned queries, complex counts, and business-conditional commands still require design.
 
-**“Model sinh từ bảng là domain model hoàn chỉnh.”**
+**"A table-generated model is a complete domain model."**
 
-Nó chủ yếu phản ánh dữ liệu lưu trữ. Invariant và hành vi nghiệp vụ không xuất hiện đầy đủ chỉ từ metadata bảng.
+It primarily reflects stored data. Invariants and business behaviors do not emerge fully from table metadata alone.
 
-**“Có cột version nên generated update tự chống ghi đè.”**
+**"Adding a version column makes generated updates overwrite-safe."**
 
-Không được giả định như vậy. Phải có điều kiện version, cách tăng version và xử lý số dòng cập nhật theo một cơ chế đã được cấu hình hoặc viết rõ.
+Never assume that. You need version predicates, version increments, and row-count handling configured or written explicitly.
 
-**“Sinh thành công nghĩa ứng dụng đã tích hợp xong.”**
+**"Generation succeeded, so the application integration is done."**
 
-Còn phải biên dịch, đóng gói resource, đăng ký mapper và kiểm thử database.
+You still need compilation, resource packaging, mapper registration, and database tests.
 
-**“Thêm phương thức vào mapper sinh rồi lần sau tool sẽ giữ.”**
+**"Add a method to a generated mapper and the tool will keep it next time."**
 
-Không có bảo đảm chung. Đặt mã tùy chỉnh vào phạm vi do nhóm sở hữu và hiểu rõ chế độ ghi đè/merge đang dùng.
+There is no universal guarantee. Keep custom code in team-owned areas and understand the exact overwrite/merge mode in use.
 
-**“Generator thay thế migration.”**
+**"The generator replaces migrations."**
 
-Không. Migration quản lý schema; generator sử dụng schema như một đầu vào để tạo mã.
+No. Migrations manage schemas; the generator consumes schemas as input to produce code.
 
-MBG phát huy tác dụng khi đầu vào có kiểm soát, đầu ra có thể tái sinh và trách nhiệm được chia rõ. Dùng nó để tạo phần hạ tầng lặp lại, còn ngữ nghĩa SQL, giao dịch, quyền truy cập và hợp đồng dữ liệu vẫn cần ứng dụng chủ động quyết định.
+MBG works best when inputs are controlled, outputs are reproducible, and responsibilities are cleanly divided. Use it to build repetitive infrastructure while leaving SQL semantics, transactions, access control, and data contracts under explicit application control.

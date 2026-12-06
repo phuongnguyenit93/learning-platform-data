@@ -1,12 +1,12 @@
-# Chẩn đoán redirect sai scheme, host hoặc chuyển tiếp thông tin xác thực trong REST API
+# Diagnosing Redirects with Wrong Scheme, Host, or Credential Forwarding in REST APIs
 
-Khi gọi REST API, client có thể nhận phản hồi `301`, `302`, `303`, `307` hoặc `308` với header `Location` để truy cập một URI khác. Vấn đề xuất hiện khi URI đích dùng **`http` thay vì `https`**, trỏ sang **hostname nội bộ hoặc sai domain**, tạo **vòng lặp chuyển hướng**, hoặc khiến **token/cookie xác thực không còn được gửi theo cách mong đợi**. Những hiện tượng này thường chỉ lộ ra sau khi ứng dụng Java/Spring được triển khai sau API gateway, reverse proxy hoặc bộ cân bằng tải.
+When calling a REST API, a client may receive a `301`, `302`, `303`, `307`, or `308` response with a `Location` header pointing to another URI. Problems arise when the target URI uses **`http` instead of `https`**, points to an **internal hostname or wrong domain**, triggers a **redirect loop**, or causes **authentication tokens/cookies to stop being sent as expected**. These symptoms often surface only after deploying a Java/Spring application behind an API gateway, reverse proxy, or load balancer.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của mô-đun **INTEGRATION_API_REST**. Nó kết nối kiến thức về **resource, URI, phương thức và mã trạng thái HTTP, hợp đồng OpenAPI, xác thực, phân quyền và xử lý lỗi** với một quy trình điều tra có thể dùng trong Spring Boot/Spring MVC hoặc stack tương đương.
+This lesson belongs to the **Troubleshooting** chapter of module **INTEGRATION_API_REST**. It ties together **resources, URIs, HTTP methods and status codes, OpenAPI contracts, authentication, authorization, and error handling** into an investigation workflow usable with Spring Boot/Spring MVC or equivalent stacks.
 
-## 1. Hiểu đúng phản hồi redirect
+## 1. Understanding Redirect Responses Properly
 
-Một phản hồi chuyển hướng thường gồm mã 3xx và header `Location`:
+A redirect response typically contains a `3xx` status code and a `Location` header:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -14,49 +14,49 @@ Location: https://api.example.com/v2/orders/42
 Cache-Control: private, no-store
 ```
 
-`Location` cho biết URI đích; URI có thể **tuyệt đối** (`https://api.example.com/v2/orders/42`) hoặc **tương đối** (`/v2/orders/42`). Với URI tương đối, client phân giải nó theo URI của request ban đầu. `Location` **không đồng nghĩa** với việc phương thức, body, header `Authorization` và cookie đều được gửi lại y nguyên.
+`Location` specifies the target URI, which may be **absolute** (`https://api.example.com/v2/orders/42`) or **relative** (`/v2/orders/42`). For relative URIs, the client resolves them against the original request URI. `Location` **does not imply** that the HTTP method, body, `Authorization` header, and cookies will all be resent unchanged.
 
-| Mã | Ý nghĩa | Hệ quả khi client làm theo |
+| Code | Meaning | Effect when client follows |
 | --- | --- | --- |
-| `301 Moved Permanently` | Tài nguyên được chuyển vĩnh viễn. | Một số client có thể đổi `POST` thành `GET` khi theo redirect. Có thể được lưu cache. |
-| `302 Found` | Tài nguyên tạm thời ở vị trí khác. | Một số client có thể đổi `POST` thành `GET`. |
-| `303 See Other` | Xem kết quả ở URI khác; thường dùng sau một yêu cầu thay đổi trạng thái. | Client thực hiện `GET` hoặc `HEAD` tại URI mới, bất kể phương thức ban đầu, theo quy tắc của HTTP. |
-| `307 Temporary Redirect` | Chuyển tạm thời nhưng giữ ngữ nghĩa request. | **Không đổi phương thức** khi tự động redirect; request body có thể cần gửi lại. |
-| `308 Permanent Redirect` | Chuyển vĩnh viễn và giữ ngữ nghĩa request. | **Không đổi phương thức**; có thể được lưu cache. |
+| `301 Moved Permanently` | Resource moved permanently. | Some clients may change `POST` to `GET` when following. May be cached. |
+| `302 Found` | Resource temporarily at another URI. | Some clients may change `POST` to `GET`. |
+| `303 See Other` | Fetch the result at another URI; often used after state-changing calls. | Client issues `GET` or `HEAD` at the new URI regardless of original method, per HTTP rules. |
+| `307 Temporary Redirect` | Temporary redirect preserving request semantics. | **Does not change the method** on auto-redirect; request body may be resent. |
+| `308 Permanent Redirect` | Permanent redirect preserving request semantics. | **Does not change the method**; may be cached. |
 
-Ví dụ, sau `POST /api/orders`, service có thể phản hồi **`201 Created`** với `Location: /api/orders/42` để mô tả tài nguyên vừa tạo mà **không yêu cầu client theo redirect**. Nếu workflow muốn client xem trang kết quả bằng `GET`, có thể thiết kế **`303 See Other`**. Không tùy tiện thay các mã này bằng `307/308`, vì phương thức `POST` sẽ được giữ và gửi lại ở URI mới.
+For instance, after `POST /api/orders`, the service can return **`201 Created`** with `Location: /api/orders/42` describing the created resource **without asking the client to follow a redirect**. If a workflow wants the client to retrieve a result view via `GET`, it may use **`303 See Other`**. Never arbitrarily swap these codes for `307`/`308`, because `POST` will be preserved and re-sent to the new URI.
 
-**Điểm cần nhớ:** 3xx là một phần của hợp đồng HTTP. Mã trạng thái quyết định cách xử lý phương thức; URI đích quyết định scheme/host; chính sách client và trình duyệt quyết định có gửi credential ở request tiếp theo hay không.
+**Key takeaway:** `3xx` is part of the HTTP contract. The status code determines how methods are handled; the target URI determines scheme/host; and client/browser policies determine whether credentials travel on the follow-up request.
 
-## 2. Vì sao scheme/host bị sai sau reverse proxy?
+## 2. Why Scheme/Host Goes Wrong Behind a Reverse Proxy
 
-Trong kiến trúc thường gặp:
+In a typical architecture:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as Gateway (HTTPS)
-    participant A as Spring service (HTTP nội bộ)
+    participant A as Spring service (internal HTTP)
     C->>P: GET https://api.example.com/api/orders/42
     P->>A: GET http://orders-service:8080/api/orders/42
-    Note over A: Không nhận diện được external scheme/host
+    Note over A: Unaware of external scheme/host
     A-->>P: 302 Location: http://orders-service:8080/login
     P-->>C: 302 Location: http://orders-service:8080/login
-    Note over C: Redirect sai scheme và lộ tên host nội bộ
+    Note over C: Redirects with wrong scheme and leaks internal hostname
 ```
 
-Client thấy **`https://api.example.com`**, nhưng ứng dụng phía sau proxy lại thấy **`http://orders-service:8080`**. Nếu Spring tạo `Location` từ URL request mà không xử lý forwarded headers đúng cách, nó có thể phát sinh địa chỉ nội bộ hoặc scheme `http`.
+The client sees **`https://api.example.com`**, whereas the backend behind the proxy sees **`http://orders-service:8080`**. If Spring builds `Location` from the inbound request URL without handling forwarded headers properly, it emits an internal host or `http` scheme.
 
-Các nguồn gốc thường gặp:
+Common root causes:
 
-- **TLS termination:** gateway kết thúc HTTPS rồi chuyển HTTP nội bộ. Ứng dụng chỉ thấy scheme `http` nếu thiếu thông tin external scheme.
-- **`Host` hoặc forwarded host sai:** proxy chuyển tiếp hostname upstream, rewrite sai hoặc không đặt `X-Forwarded-Host` / `Forwarded` đúng.
-- **Nhiều lớp proxy:** ingress, load balancer và API gateway thêm/ghi đè header không nhất quán; một giá trị có thể bị spoof nếu không có ranh giới tin cậy rõ.
-- **Cấu hình domain cứng:** biến cấu hình `baseUrl`, callback URL, đường dẫn login hoặc service discovery trỏ nhầm sang `localhost`, host staging hoặc host nội bộ.
-- **Hai lớp cùng redirect HTTPS hoặc canonical host:** proxy yêu cầu HTTPS trong khi ứng dụng vẫn nghĩ request là HTTP, gây vòng lặp.
-- **Redirect được cache:** 301/308 hoặc cache trung gian còn giữ `Location` cũ sau khi đổi domain/cấu hình.
+- **TLS termination:** the gateway terminates HTTPS and forwards internal HTTP. The app sees `http` without external scheme metadata.
+- **Wrong `Host` or forwarded host:** the proxy forwards the upstream hostname, rewrites wrongly, or omits valid `X-Forwarded-Host` / `Forwarded` headers.
+- **Multiple proxy layers:** ingress, load balancer, and API gateway append or overwrite headers inconsistently; values can also be spoofed without a clear trust boundary.
+- **Hardcoded domains:** `baseUrl`, callback URLs, login paths, or service discovery values mistakenly point to `localhost`, staging hosts, or internal hosts.
+- **Two layers both enforcing HTTPS or canonical host:** proxy requires HTTPS while the app still thinks traffic is HTTP, causing a redirect loop.
+- **Cached redirects:** `301`/`308` or intermediate caches keep serving stale `Location` headers after domain/config changes.
 
-Các header thường liên quan:
+Relevant headers:
 
 ```http
 Host: api.example.com
@@ -66,90 +66,90 @@ X-Forwarded-Host: api.example.com
 X-Forwarded-Port: 443
 ```
 
-`Forwarded` là header chuẩn theo RFC 7239; nhóm `X-Forwarded-*` là dạng phổ biến trên proxy. Hệ thống có thể dùng một trong hai theo quy ước triển khai. **Đây là dữ liệu chỉ được tin cậy khi được proxy đáng tin cậy làm sạch và đặt lại**, không phải bằng chứng đáng tin chỉ vì client gửi đến.
+`Forwarded` is standardized by RFC 7239; `X-Forwarded-*` are widespread proxy conventions. Systems may use either depending on deployment standards. **Treat these headers as trustworthy only when sanitized and overwritten by trusted proxies**, never simply because a client sent them.
 
-## 3. Dấu hiệu và cách khoanh vùng
+## 3. Symptoms and Isolation Guide
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra đầu tiên | Bằng chứng cần tìm |
+| Symptom | First cause to check | Evidence to look for |
 | --- | --- | --- |
-| Request HTTPS nhưng `Location: http://...` | Ứng dụng không nhận biết external scheme hoặc base URL sai. | `Location` và `X-Forwarded-Proto` / `Forwarded` tại gateway → service. |
-| `Location` trỏ `localhost`, `orders-service`, tên pod hoặc staging host | Host nội bộ lọt vào logic tạo URI; sai Host/Forwarded/base URL. | URL đầu vào ở từng hop, cấu hình host canonical và runtime config. |
-| Trình duyệt báo “too many redirects” | Hai lớp áp quy tắc HTTP ↔ HTTPS hoặc host canonical mâu thuẫn. | Chuỗi `Location` lặp lại cùng vài URI. |
-| API trả `302 Location: /login` thay vì JSON 401 | Security entry point dành cho web session áp vào API. | Security chain, response `Content-Type`, trang login cuối chuỗi. |
-| Request đầu có bearer token, request sau redirect nhận `401` | Client không chuyển `Authorization` sang origin/host khác hoặc token không đúng audience. | Host sau redirect, chính sách SDK, access log không chứa token. |
-| Cookie biến mất sau khi redirect | `Domain` / `Path` / `Secure` / `SameSite` / chính sách credentials không khớp. | `Set-Cookie`, request cookie sau redirect và DevTools Issues. |
-| cURL gọi được nhưng trình duyệt bị CORS/mixed content | Redirect đi qua origin khác, HTTP không an toàn hoặc CORS không cho phép. | Network tab, `Origin`, preflight `OPTIONS` và response headers. |
-| Redirect theo 301/302 làm `POST` thành `GET` | Quy tắc tự động redirect của client. | Phương thức thực ở từng hop; xem cả request đầu và cuối. |
+| HTTPS request gets `Location: http://...` | App unaware of external scheme or wrong base URL. | `Location` and `X-Forwarded-Proto` / `Forwarded` from gateway → service. |
+| `Location` points to `localhost`, `orders-service`, pod name, or staging host | Internal host leaked into URI builder; bad Host/Forwarded/base URL. | Inbound URL at each hop, canonical host config, runtime properties. |
+| Browser reports "too many redirects" | Two layers enforce conflicting HTTP↔HTTPS or canonical-host rules. | Repeating `Location` loop across a few URIs. |
+| API returns `302 Location: /login` instead of JSON `401` | Web-session security entry point applied to API chain. | Security chain config, response `Content-Type`, final login page. |
+| Initial request had Bearer token; post-redirect gets `401` | Client strips `Authorization` across different hosts/origins, or wrong token audience. | Post-redirect host, SDK redirect policy, token-free access logs. |
+| Cookies disappear after redirect | `Domain` / `Path` / `Secure` / `SameSite` / credential policy mismatch. | `Set-Cookie`, post-redirect request cookies, DevTools Issues tab. |
+| `curl` succeeds while browser fails CORS/mixed content | Redirect crosses origins, hits insecure HTTP, or lacks CORS headers. | Network tab, `Origin`, `OPTIONS` preflight, and response headers. |
+| Following `301`/`302` turns `POST` into `GET` | Client auto-redirect behavior. | Actual HTTP method at each hop; inspect both first and last request. |
 
-Không kết luận “lỗi Spring” chỉ vì Spring trả response cuối cùng. Gateway, CDN, WAF, identity provider và HTTP client cũng có thể tạo hoặc xử lý redirect.
+Never jump to "Spring bug" solely because Spring emitted the final response. Gateways, CDNs, WAFs, identity providers, and HTTP clients can also generate or alter redirects.
 
-## 4. Quy trình chẩn đoán từng bước
+## 4. Step-by-Step Diagnostic Workflow
 
-### Bước 1 — Lấy nguyên bản response đầu tiên
+### Step 1 — Capture the Exact Initial Response
 
-Tái hiện bằng URI public đang xảy ra lỗi; **trước tiên tắt việc tự động đi theo redirect** để nhìn đúng mã 3xx và `Location`:
+Reproduce against the failing public URI while **first disabling automatic redirect following** so you observe the exact `3xx` code and `Location`:
 
 ```bash
-# Gọi GET; mặc định curl không tự theo redirect nếu không bật --location.
+# Call GET; curl does not follow redirects unless --location is passed.
 curl --silent --show-error --dump-header - --output /dev/null \
   "https://api.example.com/api/orders/42"
 
-# Hiển thị thông tin request/response của hop đầu.
+# Print full request/response details of the first hop.
 curl --verbose "https://api.example.com/api/orders/42"
 ```
 
-Ghi lại request method, URI, status, `Location`, `Cache-Control`, `Set-Cookie`, `WWW-Authenticate` nếu có, cùng trace ID. `curl -I` gửi **HEAD**, nên không dùng thay cho GET nếu cần phân tích hành vi riêng của GET. Khi xem log của lệnh verbose, **che token, cookie, thông tin cá nhân** trước khi chia sẻ.
+Record request method, URI, status, `Location`, `Cache-Control`, `Set-Cookie`, `WWW-Authenticate` if present, and trace ID. `curl -I` sends **`HEAD`**, so never substitute it for `GET` when analyzing GET-specific behavior. When inspecting verbose logs, **redact tokens, cookies, and personal data** before sharing.
 
-### Bước 2 — Quan sát toàn bộ chuỗi redirect một cách có kiểm soát
+### Step 2 — Observe the Entire Redirect Chain Under Control
 
 ```bash
-# Chỉ dùng với endpoint GET không làm thay đổi dữ liệu.
+# Use only on safe, non-mutating GET endpoints.
 curl --verbose --location --max-redirs 5 \
   "https://api.example.com/api/orders/42"
 ```
 
-Mỗi hop cần ghi rõ `(status, method, scheme, host, path, Location)`. Chú ý dấu hiệu: `https → http`, `api.example.com → internal-host`, `/api/... → /login`, hoặc A → B → A.
+For every hop, record `(status, method, scheme, host, path, Location)`. Watch for `https → http`, `api.example.com → internal-host`, `/api/... → /login`, or `A → B → A`.
 
-Với `POST`, `PATCH` và `DELETE`, không thử theo redirect tự động trên dữ liệu production. `307` / `308` giữ nguyên phương thức và có thể gửi lại body đến URI khác; hãy thử trên môi trường test bằng dữ liệu thử và kiểm tra idempotency khi áp dụng.
+For `POST`, `PATCH`, and `DELETE`, never auto-follow redirects against production data. `307`/`308` preserve the method and may resend the body to another URI; test in a staging/test environment with dummy data and verify idempotency where applicable.
 
-### Bước 3 — Đối chiếu response ở từng lớp
+### Step 3 — Compare Responses Across Each Layer
 
-So sánh request/response qua public gateway với access log gateway và ứng dụng, dùng cùng correlation ID. Nếu 3xx xuất hiện ở gateway nhưng application không nhận được request thì kiểm tra route/redirect rules tại gateway. Nếu ứng dụng trả `Location` sai ngay từ đầu, kiểm tra logic tạo URI, forwarded headers và biến base URL.
+Compare public gateway responses with gateway and application access logs using the same correlation ID. If `3xx` originates at the gateway with no application log hit, inspect gateway routing/redirect rules. If the app emitted a wrong `Location`, inspect URI construction, forwarded headers, and base URL configs.
 
-Những giá trị cần đối chiếu là **Host external**, **scheme external**, **Host/URI sau proxy**, **forwarded headers mà service thực nhận**, **mã 3xx phát ra** và **Location trả về**. Nếu hệ thống có nhiều proxy, ghi nhận quy tắc append/overwrite qua từng hop theo kiến trúc triển khai; không mặc định header cuối cùng là đúng.
+Compare **external Host**, **external scheme**, **post-proxy Host/URI**, **forwarded headers received by the service**, **emitted `3xx` status**, and **returned `Location`**. Across multiple proxies, verify append vs. overwrite behavior per hop—never assume the last header value is automatically valid.
 
-### Bước 4 — Xác định redirect có được thiết kế trong hợp đồng API không
+### Step 4 — Verify Whether the Redirect Is Part of the API Contract
 
-Kiểm tra OpenAPI, route mapping, API gateway và quy tắc authentication. Redirect từ endpoint cũ sang endpoint mới phải có lý do và status rõ ràng. Redirect từ API sang trang HTML login có thể là hành vi đúng cho web page nhưng gây sai hợp đồng của JSON API cần 401/403. Kiểm tra client có thực sự hỗ trợ 3xx theo cách API kỳ vọng hay không.
+Inspect OpenAPI, route mappings, API gateway rules, and authentication configs. Redirecting a deprecated endpoint to a new URI needs an explicit reason and status code. Redirecting to an HTML login page may be right for a web UI while violating a JSON API contract expecting `401`/`403`. Also check whether clients actually support `3xx` as the API intends.
 
-### Bước 5 — Chọn cách sửa theo nguyên nhân
+### Step 5 — Fix According to Root Cause
 
-- **Sai scheme/host từ proxy:** sửa nguồn `Host`/forwarded headers ở proxy, cấu hình Spring xử lý forwarded headers phù hợp và kiểm tra nguồn tin cậy.
-- **Base URL hard-coded:** dùng đúng public base URL theo môi trường hoặc `Location` tương đối cho chuyển hướng cùng origin.
-- **Loop HTTP ↔ HTTPS:** thống nhất một nơi chịu trách nhiệm chuyển sang HTTPS; đảm bảo ứng dụng thấy scheme public chính xác.
-- **Chuyển tiếp credential sai:** dùng endpoint đúng origin khi có thể; xác định rõ quy tắc chuyển credential theo domain và client, tránh chuyển bí mật đến host không được tin cậy.
-- **Sai redirect sau POST:** chọn `201 + Location`, `303` hoặc `307/308` theo hành vi thực tế muốn client thực hiện.
+- **Wrong scheme/host from proxy:** fix `Host`/forwarded headers at the proxy, configure Spring forwarded-header handling, and enforce trust boundaries.
+- **Hardcoded base URL:** inject environment-specific public base URLs or use relative `Location` for same-origin redirects.
+- **HTTP ↔ HTTPS loop:** assign HTTPS redirection to one authoritative layer and ensure the backend sees the true public scheme.
+- **Broken credential forwarding:** serve on the same origin when feasible; specify per-domain/client credential rules without leaking secrets to untrusted hosts.
+- **Wrong redirect after `POST`:** pick `201 + Location`, `303`, or `307`/`308` matching the exact client action intended.
 
-## 5. Cấu hình Spring Boot khi đứng sau gateway
+## 5. Configuring Spring Boot Behind a Gateway
 
-Với Spring Boot 3/Spring MVC, một lựa chọn là bật xử lý forwarded headers ở tầng framework:
+In Spring Boot 3 / Spring MVC, one option is enabling forwarded header support at the framework layer:
 
 ```properties
-# application.properties — chỉ dùng khi proxy đầu vào đáng tin cậy đã
-# loại bỏ header Forwarded/X-Forwarded-* do client không đáng tin gửi tới.
+# application.properties — use ONLY when the ingress proxy reliably
+# strips/overwrites untrusted client-sent Forwarded/X-Forwarded-* headers.
 server.forward-headers-strategy=framework
 ```
 
-Ở chế độ này Spring có thể dùng cơ chế như `ForwardedHeaderFilter` để lấy external scheme, host, port khi tạo URI và redirect. Một số stack/container có cách xử lý native (`server.forward-headers-strategy=native`); lựa chọn nào phù hợp tùy hạ tầng và cách proxy truyền header. **Tránh cấu hình nhiều lớp tự suy diễn scheme/host theo các nguồn mâu thuẫn.**
+In this mode, Spring uses mechanisms such as `ForwardedHeaderFilter` to resolve external scheme, host, and port when constructing URIs and redirects. Some stacks/containers support native handling (`server.forward-headers-strategy=native`); choose according to infrastructure and how proxies emit headers. **Avoid having multiple layers independently infer scheme/host from conflicting sources.**
 
-Ví dụ cấu hình NGINX ở proxy kết thúc TLS (rút gọn để minh họa các header cần thiết; cấu hình TLS, upstream và routing thực tế phải hoàn chỉnh):
+Example Nginx TLS-terminating proxy config (trimmed to illustrate key headers; production requires complete TLS, upstream, and routing configs):
 
 ```nginx
 server {
     listen 443 ssl;
     server_name api.example.com;
 
-    # Cấu hình ssl_certificate/ssl_certificate_key được quản lý riêng.
+    # ssl_certificate / ssl_certificate_key managed separately.
 
     location /api/ {
         proxy_pass http://orders_service;
@@ -162,11 +162,11 @@ server {
 }
 ```
 
-Ví dụ này dành cho một public host cố định: proxy đặt `Host` và `X-Forwarded-Host` bằng giá trị đã xác nhận, đồng thời xóa `Forwarded` inbound để tránh Spring ưu tiên giá trị cũ trái với `X-Forwarded-*`. Gateway nên từ chối host public không được hỗ trợ; hệ thống nhiều domain cần xác minh host theo allowlist trước khi chuyển tiếp. Triển khai thật cần quản lý **toàn bộ các header forwarded có thể ảnh hưởng URI/IP** tại ranh giới tin cậy, xử lý nhiều hop và bảo đảm service không thể bị truy cập trực tiếp bởi client tùy ý. **Không bật tin cậy forwarded headers cho traffic Internet trực tiếp**, vì kẻ tấn công có thể giả `X-Forwarded-Host: attacker.example` rồi khiến ứng dụng phát hành `Location` nguy hiểm.
+This example targets a fixed public host: the proxy sets `Host` and `X-Forwarded-Host` to the verified hostname and clears inbound `Forwarded` so Spring cannot prefer a stale value over `X-Forwarded-*`. Gateways should reject unsupported public hosts; multi-domain setups must validate hosts against an allowlist before forwarding. Production deployments must sanitize **all forwarded headers capable of influencing URIs or client IPs** at the trust boundary, handle multi-hop chains, and block direct untrusted client access to the backend service. **Never trust forwarded headers on direct Internet traffic**, or an attacker can send `X-Forwarded-Host: attacker.example` to make the app emit dangerous `Location` headers.
 
-### Tạo URI tài nguyên mới trong Spring MVC
+### Building New Resource URIs in Spring MVC
 
-Ví dụ controller trả `201 Created` và `Location` theo external request URI:
+Controller example returning `201 Created` and `Location` derived from the external request URI:
 
 ```java
 import java.net.URI;
@@ -181,7 +181,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 class OrderController {
     @PostMapping
     ResponseEntity<Void> createOrder() {
-        // ID giả lập; ứng dụng thật lấy ID từ service/persistence.
+        // Simulated ID; real apps obtain IDs from service/persistence.
         long id = 42L;
         URI location = ServletUriComponentsBuilder
                 .fromCurrentRequestUri()
@@ -194,14 +194,14 @@ class OrderController {
 }
 ```
 
-Nếu reverse proxy đã thiết lập external scheme/host một cách đáng tin cậy, response kỳ vọng là:
+When the reverse proxy reliably supplies external scheme and host, the expected response is:
 
 ```http
 HTTP/1.1 201 Created
 Location: https://api.example.com/api/orders/42
 ```
 
-Nếu mục đích chỉ là chuyển hướng **trong cùng origin**, `Location` tương đối tránh việc phát sinh host từ thông tin không tin cậy:
+When redirecting strictly **within the same origin**, a relative `Location` avoids deriving hosts from untrusted inputs:
 
 ```java
 import java.net.URI;
@@ -212,53 +212,53 @@ import org.springframework.web.bind.annotation.PathVariable;
 
 @GetMapping("/api/legacy-orders/{id}")
 ResponseEntity<Void> redirectOldOrder(@PathVariable long id) {
-    // Ví dụ: chỉ GET được chuyển sang URI mới.
+    // Example: only GET redirects to the new URI.
     return ResponseEntity.status(HttpStatus.PERMANENT_REDIRECT)
             .location(URI.create("/api/orders/" + id))
             .build();
 }
 ```
 
-Đây là hai **đoạn mã minh họa độc lập**; method thứ hai cần đặt trong controller có annotation phù hợp nếu dùng trong project thật. Khi chuyển sang host khác, cần xác thực host đích bằng allowlist/cấu hình tin cậy thay vì xây `Location` từ query parameter không kiểm soát.
+These are two **independent snippets**; the second method must reside in an appropriately annotated controller in a real project. When redirecting to another host, validate the target host against an allowlist or trusted configuration rather than building `Location` from unchecked query parameters.
 
-## 6. Tránh làm lộ hoặc làm mất thông tin xác thực khi redirect
+## 6. Avoiding Credential Leaks or Drops on Redirects
 
 ### `Authorization: Bearer ...`
 
-`Authorization` là thông tin nhạy cảm. Khi chuyển từ `https://api.example.com` sang `https://other.example.com`, client hoặc SDK có thể **loại bỏ header này** để tránh lộ token sang host khác; kết quả ở endpoint mới thường là 401. Không kết luận rằng “gateway làm mất token” trước khi kiểm tra domain và chính sách follow redirect của client.
+`Authorization` is sensitive. When redirected from `https://api.example.com` to `https://other.example.com`, HTTP clients and SDKs normally **drop this header** to avoid leaking tokens to another host, yielding `401` at the new endpoint. Never assume "the gateway stripped the token" before checking target domains and the client's redirect policy.
 
-Không giải quyết bằng cách bật tùy chọn chuyển credential **vô điều kiện tới mọi redirect** (chẳng hạn tùy chọn tương đương `--location-trusted` của cURL) hoặc tự sao chép bearer token qua mọi host. Nếu luồng nghiệp vụ bắt buộc gọi dịch vụ khác, ưu tiên client truy cập trực tiếp endpoint đã biết và có kiểm soát, hoặc sử dụng cơ chế ủy quyền/token phù hợp cho đúng audience và origin.
+Never fix this by enabling **unconditional credential forwarding across all redirects** (such as cURL's `--location-trusted` equivalent) or manually copying Bearer tokens across arbitrary hosts. If a workflow must call another service, prefer having the client call the known, controlled endpoint directly, or use an authorization/token flow scoped to the proper audience and origin.
 
-Không đưa access token, session ID hoặc bí mật vào query string của `Location`; URI dễ lọt vào browser history, access logs và các hệ thống quan sát khác.
+Never place access tokens, session IDs, or secrets in `Location` query strings: URIs leak into browser history, access logs, and telemetry systems.
 
-### Cookies, session và browser
+### Cookies, Sessions, and Browsers
 
-Cookie được trình duyệt chọn theo `Domain`, `Path`, `Secure`, `SameSite` cùng ngữ cảnh request. Ví dụ cookie host-only của `api.example.com` **không tự động được gửi** đến `login.example.com`. Cookie có `Secure` chỉ được gửi trên kết nối an toàn theo quy tắc trình duyệt; redirect sang HTTP dễ làm gián đoạn phiên và tạo rủi ro.
+Browsers select cookies by `Domain`, `Path`, `Secure`, `SameSite`, and request context. A host-only cookie for `api.example.com` is **not automatically sent** to `login.example.com`. `Secure` cookies travel only over secure connections per browser rules; redirecting to `http` breaks sessions and creates exposure risks.
 
-Với `fetch`, chế độ `credentials` cũng ảnh hưởng cookie/các thông tin xác thực được trình duyệt gửi; đối với request cross-origin, còn phải thỏa chính sách CORS phù hợp. Không mở rộng `Domain=.example.com` hoặc đặt `SameSite=None` chỉ để “chữa” 401 mà chưa xác định đúng luồng đăng nhập và phạm vi an toàn.
+In `fetch`, `credentials` mode controls whether browsers send cookies/credentials; cross-origin requests must also satisfy matching CORS policies. Never widen `Domain=.example.com` or set `SameSite=None` just to "fix" a `401` without verifying the login flow and security boundary.
 
-### Redirect đến trang login hay trả mã 401?
+### Redirect to Login Page vs. 401 Status?
 
-Một API trả JSON sử dụng bearer token thường nên thông báo chưa xác thực bằng **401 Unauthorized** (có challenge `WWW-Authenticate` phù hợp), hoặc **403 Forbidden** khi đã xác thực nhưng không được phép. Điều hướng người dùng đến trang login là luồng browser/web app riêng và cần được thiết kế rõ. Nếu Spring Security trả `302 /login` cho request API, kiểm tra cấu hình security chain và authentication entry point; đừng chỉ xử lý lỗi HTML ở phía client.
+A JSON API using Bearer tokens should report unauthenticated calls with **`401 Unauthorized`** (with an appropriate `WWW-Authenticate` challenge), or **`403 Forbidden`** when authenticated without permission. Redirecting users to a login page belongs to browser/web app flows and must be separated explicitly. If Spring Security returns `302 /login` for API requests, fix the security filter chain and authentication entry point rather than catching HTML responses on the client.
 
-### Open redirect và header injection
+### Open Redirect and Header Injection
 
-Code như sau rất nguy hiểm:
+Code like this is dangerous:
 
 ```java
-// KHÔNG dùng: target lấy trực tiếp từ đầu vào người dùng.
+// DO NOT USE: target taken directly from user input.
 return ResponseEntity.status(302)
         .location(URI.create(request.getParameter("next")))
         .build();
 ```
 
-Kẻ tấn công có thể đặt `next=https://attacker.example/collect` khiến client bị điều hướng khỏi domain đáng tin. Hãy cho phép **đường dẫn tương đối nội bộ** đã kiểm tra kỹ hoặc xác thực scheme, host, port theo allowlist khi bắt buộc redirect ra ngoài; ngăn CRLF/header injection, không cho host do client cung cấp tùy ý biến thành `Location`. Đồng thời kiểm tra trạng thái 301/308 đã được cache trước khi thay đổi chính sách.
+An attacker can pass `next=https://attacker.example/collect`, redirecting clients off the trusted domain. Allow only validated **internal relative paths**, or strictly validate scheme, host, and port against an allowlist when external redirects are mandatory; block CRLF/header injection, and never let client-supplied hosts dictate `Location`. Also check for cached `301`/`308` redirects before updating policies.
 
-## 7. Kiểm thử hồi quy bằng MockMvc và HTTP client
+## 7. Regression Testing with MockMvc and HTTP Clients
 
-### Kiểm thử tạo `Location` từ forwarded headers
+### Testing `Location` Generation from Forwarded Headers
 
-Ví dụ dùng JUnit 5 và Spring Test. Test này kiểm tra phần tạo public URI trong bộ lọc Spring MVC, **không kiểm tra độ tin cậy của cấu hình gateway**.
+Example using JUnit 5 and Spring Test. This verifies public URI construction in the Spring MVC filter, **not gateway trust configuration**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -291,49 +291,49 @@ class OrderControllerRedirectTest {
 }
 ```
 
-Với gateway thực, nên bổ sung kiểm thử tích hợp để xác nhận: (1) client không thể spoof `Host`/`Forwarded` và ép `Location` ra ngoài allowlist, (2) mọi redirect hợp lệ đều dùng HTTPS/public host, (3) không có vòng lặp, (4) bearer token không bị chuyển đến host bất kỳ.
+Against a real gateway, add integration tests verifying that: (1) clients cannot spoof `Host`/`Forwarded` to force `Location` outside the allowlist, (2) every valid redirect uses HTTPS and the public host, (3) zero redirect loops exist, and (4) Bearer tokens are never forwarded to arbitrary hosts.
 
-### Ma trận kiểm thử theo hành vi
+### Behavior-Based Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| `GET` qua public HTTPS và redirect cùng origin | `Location` giữ public HTTPS/host; đích truy cập được. |
-| `POST` tạo tài nguyên | Phản hồi đúng hợp đồng, ví dụ 201 và `Location` đúng; không tạo đơn hàng hai lần vì redirect không chủ đích. |
-| Legacy URL chuyển sang URL mới bằng 308 | Client giữ phương thức; redirect URI đúng và được tài liệu hóa. |
-| API chưa có token | Trả 401/`WWW-Authenticate` nếu dùng bearer auth, không trả HTML login 302 ngoài hợp đồng. |
-| `Location` đổi sang host không đáng tin | Client không tự gửi bearer token/cookie ngoài phạm vi; server không cho phép open redirect. |
-| `X-Forwarded-Host` giả từ Internet | Proxy loại bỏ/ghi đè; `Location` không bị attacker điều khiển. |
-| HTTP ↔ HTTPS hoặc host A ↔ B | Không có redirect loop, tối đa số hop theo chính sách client. |
-| Browser gọi API khác origin | Không bị phá bởi preflight CORS, mixed content hoặc chính sách credential ngoài dự kiến. |
+| `GET` over public HTTPS with same-origin redirect | `Location` preserves public HTTPS/host; target is reachable. |
+| `POST` creating a resource | Follows contract, e.g., `201` + valid `Location`; never creates duplicate orders from unintended redirects. |
+| Legacy URL moving via `308` | Client preserves method; redirect URI is accurate and documented. |
+| API call without token | Returns `401`/`WWW-Authenticate` for Bearer auth, not an off-contract HTML `302` login redirect. |
+| `Location` points to untrusted host | Client does not auto-forward Bearer tokens/cookies; server blocks open redirects. |
+| Spoofed `X-Forwarded-Host` from Internet | Proxy strips/overwrites it; attackers cannot control `Location`. |
+| HTTP ↔ HTTPS or host A ↔ B | Zero redirect loops; bounded hop count per client policy. |
+| Browser calling cross-origin API | Does not break on CORS preflight, mixed content, or unexpected credential rules. |
 
-## 8. Tình huống thực hành có đáp án
+## 8. Practice Scenario with Solution
 
-**Bối cảnh:** Frontend gọi `GET https://api.example.com/api/orders/42` và nhận:
+**Context:** Frontend calls `GET https://api.example.com/api/orders/42` and receives:
 
 ```http
 HTTP/1.1 302 Found
 Location: http://orders-service:8080/login
 ```
 
-Trong khi đó ingress đã terminate TLS; service chạy HTTP port 8080 và Spring Security sử dụng cấu hình login dựa trên session.
+Meanwhile, ingress terminates TLS; the service runs HTTP on port 8080, and Spring Security uses a session-based login configuration.
 
-**Phân tích:** Có ít nhất **hai vấn đề độc lập**: (1) URI redirect đang lấy scheme/host nội bộ hoặc base URL không phù hợp; (2) API có thể bị chuyển sang trang đăng nhập thay vì phản hồi 401 đúng hợp đồng của client. Nếu browser theo redirect, nó có thể bị lỗi mixed content hoặc không truy cập được host nội bộ; credential cũng có thể không còn được gửi.
+**Analysis:** There are at least **two independent bugs**: (1) the redirect URI picked up the internal scheme/host or a misconfigured base URL; (2) the API is redirecting to a login page instead of returning `401` per the API client's contract. If a browser follows the redirect, it hits mixed-content blocks or an unreachable internal hostname, and credentials may be dropped.
 
-**Hướng khắc phục:** Xác định lớp tạo 302, sửa entry point của API theo cơ chế xác thực được thiết kế, cấu hình proxy chuẩn hóa forwarded headers và Spring xử lý chúng **chỉ từ upstream tin cậy**. Thử lại request không token và có token, qua public URL, quan sát `Location` (nếu còn redirect), HTTP status, CORS và logs theo cùng trace ID. Đảm bảo kiểm thử tích hợp chặn host spoofing và redirect loop.
+**Remediation:** Identify the layer emitting `302`, fix the API's authentication entry point to match its auth contract, configure the proxy to normalize forwarded headers, and configure Spring to honor them **only from trusted upstreams**. Re-test with and without tokens via the public URL, checking `Location` (if any redirect remains), HTTP status, CORS, and correlated logs by trace ID. Ensure integration tests block host spoofing and redirect loops.
 
-## 9. Checklist điều tra nhanh
+## 9. Quick Investigation Checklist
 
-- [ ] Ghi lại request method, URI public, mã 3xx và `Location` của **từng hop**.
-- [ ] Kiểm tra 301/302/303 có đổi phương thức và 307/308 có giữ body theo thiết kế không.
-- [ ] Đối chiếu external HTTPS/Host với request nội bộ và `Forwarded`/`X-Forwarded-*`.
-- [ ] Xác định thành phần nào trả redirect: CDN, gateway, Spring MVC hay security/OIDC.
-- [ ] Kiểm tra base URL, canonical host, TLS termination, proxy rewrite, cache 301/308 và redirect loop.
-- [ ] Kiểm tra origin sau redirect cùng chính sách `Authorization`, cookie, `SameSite` và CORS.
-- [ ] Kiểm tra ranh giới tin cậy forwarded headers; không cho client giả host đích.
-- [ ] Cập nhật OpenAPI, response 3xx, xác thực và test tích hợp nếu hợp đồng API thay đổi.
-- [ ] Xác minh lại dưới public domain và HTTPS, bằng client thật lẫn kiểm thử Spring.
+- [ ] Recorded request method, public URI, `3xx` code, and `Location` at **every hop**.
+- [ ] Checked whether `301`/`302`/`303` alters the method and `307`/`308` preserves the body as designed.
+- [ ] Compared external HTTPS/Host against internal requests and `Forwarded`/`X-Forwarded-*`.
+- [ ] Identified which component emitted the redirect: CDN, gateway, Spring MVC, or security/OIDC.
+- [ ] Verified base URLs, canonical hosts, TLS termination, proxy rewrites, `301`/`308` caches, and redirect loops.
+- [ ] Checked post-redirect origin along with `Authorization`, cookies, `SameSite`, and CORS rules.
+- [ ] Verified forwarded-header trust boundaries so clients cannot spoof target hosts.
+- [ ] Updated OpenAPI, `3xx` responses, auth configs, and integration tests if the contract changed.
+- [ ] Re-verified under the public domain and HTTPS with both real clients and Spring tests.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110 — HTTP Semantics: Redirection 3xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
 - [RFC 9110 — HTTP Semantics: Location](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.2).

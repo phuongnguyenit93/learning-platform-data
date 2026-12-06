@@ -1,44 +1,44 @@
-# Phương thức không có payload phản hồi và ý nghĩa của kiểu trả về void
+# Methods Without a Response Payload and the Meaning of `void`
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong **Spring Web Services (Spring-WS)**, nhiều endpoint SOAP trả về một object JAXB làm payload của SOAP response. Nhưng cũng có những thao tác chỉ cần tiếp nhận một thông điệp: ghi nhận một sự kiện, gửi thông báo trạng thái, nạp bản ghi kiểm toán hoặc nhận yêu cầu xử lý theo lô. Với những thao tác này, bên gửi có thể **không yêu cầu dữ liệu nghiệp vụ phản hồi**.
+In **Spring Web Services (Spring-WS)**, many SOAP endpoints return a JAXB object as the SOAP response payload. Yet some operations only need to accept an incoming message: recording an event, sending a status notification, ingesting an audit entry, or receiving a batch job request. For such operations, the sender may **not require any business data returned**.
 
-Spring-WS cho phép handler method của `@Endpoint` khai báo kiểu trả về `void`. Điều này có một ý nghĩa cụ thể ở ranh giới endpoint: **phương thức không cung cấp giá trị để Spring-WS xây dựng SOAP response message**. Nó không tự có nghĩa “bất đồng bộ”, “server đã lưu thành công”, “không có giao tiếp HTTP trả về”, “không thể xảy ra lỗi” hoặc “không cần hợp đồng WSDL”.
+Spring-WS allows an `@Endpoint` handler method to declare a `void` return type. This carries a specific meaning at the endpoint boundary: **the method provides no value for Spring-WS to construct a SOAP response message**. By itself, it does not mean "asynchronous", "the server persisted successfully", "there is no HTTP response", "errors cannot happen", or "no WSDL contract is needed".
 
-Trong kiến trúc **contract-first**, quyết định có trả payload hay không phải xuất phát từ **hợp đồng XSD/WSDL và yêu cầu nghiệp vụ**, sau đó mới được phản ánh bằng kiểu trả về Java. Không nên chọn `void` chỉ để bỏ qua việc thiết kế response.
+In a **contract-first** architecture, the decision whether to return a payload must originate from the **XSD/WSDL contract and business requirements**, and only then be reflected in the Java return type. Never pick `void` simply to skip designing a response.
 
-Bài thuộc chương **Xây dựng endpoint** của module **SPRING_WEB_SERVICES**, nối tiếp tư duy thiết kế XSD/WSDL, JAXB, marshalling/unmarshalling, endpoint, SOAP client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích giữa các hệ thống doanh nghiệp.
+This lesson belongs to the **Endpoint Construction** chapter of the **SPRING_WEB_SERVICES** module, continuing the progression across XSD/WSDL design, JAXB, marshalling/unmarshalling, endpoints, SOAP clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác `void` trong một Spring-WS endpoint và vai trò của `@ResponsePayload`.
-2. Phân biệt **không có Java return value**, **không có SOAP response**, **SOAP Body rỗng**, **WSDL one-way** và **HTTP acknowledgement**.
-3. Thiết kế một operation one-way với XSD và WSDL 1.1 document/literal.
-4. Quyết định khi nào cần response có cấu trúc để xác nhận tiếp nhận hoặc kết quả nghiệp vụ.
-5. Xử lý lỗi, timeout, idempotency, retry và processing bất đồng bộ mà không suy đoán từ `void`.
-6. Kiểm thử cả phía endpoint và SOAP client theo đúng message-exchange pattern được công bố.
+1. Explain accurately what `void` means in a Spring-WS endpoint and the role of `@ResponsePayload`.
+2. Distinguish between **no Java return value**, **no SOAP response**, **an empty SOAP Body**, **WSDL one-way**, and **HTTP acknowledgement**.
+3. Design a one-way operation using XSD and document/literal WSDL 1.1.
+4. Decide when a structured response is needed to acknowledge acceptance or return business outcomes.
+5. Handle errors, timeouts, idempotency, retries, and asynchronous processing without making assumptions from `void`.
+6. Test both the endpoint and the SOAP client according to the published message-exchange pattern.
 
-## 2. Các khái niệm dễ bị nhầm
+## 2. Concepts Commonly Confused
 
-| Khái niệm | Ý nghĩa chính xác | Điều không thể suy ra |
+| Concept | Exact Meaning | What Cannot Be Inferred |
 | --- | --- | --- |
-| `void` trong Java | Method hoàn tất mà không trả object. | Không chứng minh nghiệp vụ thành công hoặc chạy nền. |
-| Không có `@ResponsePayload` | Không có return value được chỉ định làm SOAP response payload. | Không thay đổi tự động WSDL đã xuất bản. |
-| Không có SOAP response message | Server không tạo SOAP message trả về cho operation. | Không đồng nghĩa kết nối HTTP không có response/status. |
-| SOAP response với `<soap:Body/>` | Có SOAP Envelope trả về nhưng Body không chứa phần tử nghiệp vụ. | Khác với trường hợp không có SOAP Envelope. |
-| Response có phần tử rỗng `<ack/>` | Có một payload XML và một QName công khai. | Phần tử rỗng vẫn là output theo contract, không phải “không có response”. |
-| WSDL one-way | Operation trong WSDL 1.1 chỉ có input message, không có output message. | Không bảo đảm xử lý bất đồng bộ, exactly-once hay giao hàng thành công. |
-| HTTP 2xx | Phản hồi HTTP thuộc tầng transport. | Không đủ chứng minh thông điệp đã được validate, commit hoặc xử lý. |
-| Fire-and-forget | Cách gọi thường dùng để nói người gửi không đợi kết quả nghiệp vụ. | Không mặc nhiên là một cơ chế giao hàng tin cậy. |
+| `void` in Java | The method completes without returning an object. | Does not prove business success or background execution. |
+| No `@ResponsePayload` | No return value is designated as the SOAP response payload. | Does not automatically alter the published WSDL. |
+| No SOAP response message | The server creates no SOAP message to return for the operation. | Does not mean the HTTP connection lacks a response/status. |
+| SOAP response with `<soap:Body/>` | A SOAP Envelope is returned, though the Body has no business child element. | Different from having no SOAP Envelope at all. |
+| Response with an empty element `<ack/>` | There is an XML payload and a public QName. | An empty element is still contract output, not "no response". |
+| WSDL one-way | A WSDL 1.1 operation has only an input message and no output message. | Does not guarantee asynchronous processing, exactly-once delivery, or successful delivery. |
+| HTTP 2xx | An HTTP transport-level response. | Insufficient to prove the message was validated, committed, or processed. |
+| Fire-and-forget | Informal term meaning the sender does not wait for business results. | Not inherently a reliable delivery guarantee. |
 
-Đây là các khía cạnh **ở những tầng khác nhau**. Trong thiết kế hợp đồng, câu hỏi quan trọng không phải chỉ là “method có return không?” mà là “**bên gọi cần biết điều gì sau khi gửi thông điệp, và điều đó được thể hiện ở đâu?**”.
+These concerns sit at **different architectural layers**. In contract design, the key question is not simply "does the method return something?" but "**what does the caller need to know after sending the message, and where is that expressed?**"
 
-## 3. `void` được Spring-WS hiểu như thế nào?
+## 3. How Does Spring-WS Interpret `void`?
 
-Spring-WS dùng `@Endpoint` để nhận diện endpoint bean, `@PayloadRoot` để định tuyến theo QName của phần tử gốc trong SOAP Body, và `@RequestPayload` để ràng buộc payload đầu vào vào tham số handler.
+Spring-WS uses `@Endpoint` to identify endpoint beans, `@PayloadRoot` to route by the QName of the root element in the SOAP Body, and `@RequestPayload` to bind the incoming payload to a handler parameter.
 
-Một endpoint không có response có thể viết như sau:
+An endpoint with no response can be written as:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -71,25 +71,25 @@ public class ShipmentEventEndpoint {
 }
 ```
 
-Các lớp `NotifyShipmentEventRequest`, `ShipmentEventMapper` và `ShipmentEventUseCase` là thành phần của ví dụ; lớp request được hiểu là JAXB model sinh từ XSD ở mục sau. Chữ ký thực tế phụ thuộc cấu trúc XSD, phiên bản JAXB và endpoint argument resolver của project; một số schema có thể yêu cầu `JAXBElement<T>`.
+`NotifyShipmentEventRequest`, `ShipmentEventMapper`, and `ShipmentEventUseCase` are example components; the request class represents a JAXB model generated from the XSD in the next section. Actual signatures depend on the XSD structure, JAXB version, and project endpoint argument resolvers; some schemas may require `JAXBElement<T>`.
 
-Ở đây:
+Here:
 
-- `@PayloadRoot` quyết định operation theo QName `{urn:example:shipment-events:v1}NotifyShipmentEventRequest`.
-- `@RequestPayload` yêu cầu Spring-WS ánh xạ phần tử Body sang tham số handler bằng một cơ chế được hỗ trợ.
-- `void` cho biết handler **không trả object làm SOAP response message**.
-- Không dùng `@ResponsePayload` vì không có giá trị trả về để gắn vào Body.
-- `useCase.accept(...)` được gọi trong **cùng luồng xử lý method** trừ khi ứng dụng chủ động thiết kế cơ chế bàn giao bất đồng bộ.
+- `@PayloadRoot` selects the operation by QName `{urn:example:shipment-events:v1}NotifyShipmentEventRequest`.
+- `@RequestPayload` tells Spring-WS to bind the Body element to the handler parameter via a supported mechanism.
+- `void` indicates the handler **returns no object for a SOAP response message**.
+- `@ResponsePayload` is omitted because there is no return value to attach to the Body.
+- `useCase.accept(...)` executes in **the same request handling thread** unless the application explicitly hands off work asynchronously.
 
-Tài liệu Spring-WS về endpoint method return types liệt kê `void` cho trường hợp **không cần response message**, được hỗ trợ mặc định; với method trả về payload, `@ResponsePayload` được dùng để yêu cầu ánh xạ return value vào response Body.
+The Spring-WS reference documentation on endpoint method return types lists `void` for **when no response message is required**, supported by default; for methods returning a payload, `@ResponsePayload` binds the return value to the response Body.
 
-### 3.1. Một handler `void` vẫn có thể thất bại
+### 3.1. A `void` Handler Can Still Fail
 
-Nếu `mapper.toCommand(...)` hoặc `useCase.accept(...)` ném exception, quy trình endpoint không hoàn tất bình thường. Spring-WS có cơ chế exception resolver và có thể tạo SOAP Fault tùy chính sách, cấu hình và message-exchange pattern; tuy nhiên client **không nên dựa vào khả năng nhận typed SOAP Fault** khi hợp đồng là WSDL one-way.
+If `mapper.toCommand(...)` or `useCase.accept(...)` throws an exception, endpoint processing does not complete normally. Spring-WS has exception resolvers and can emit a SOAP Fault depending on policy, configuration, and message-exchange pattern; however, clients **should not rely on receiving typed SOAP Faults** when the contract is WSDL one-way.
 
-Điều cần bảo đảm là exception được phân loại, ghi log an toàn và đưa vào đường xử lý lỗi thích hợp của hệ thống. Với tác vụ one-way, những lỗi phát sinh sau khi server chấp nhận thông điệp cần có cơ chế theo dõi/phục hồi **ngoài response cùng lời gọi**.
+Ensure exceptions are categorized, logged safely, and routed to an appropriate system error-handling path. For one-way tasks, failures occurring after the server accepts the message need monitoring/recovery mechanisms **outside the same-call response**.
 
-### 3.2. Method `void` không đồng nghĩa `@Async`
+### 3.2. A `void` Method Is Not `@Async`
 
 ```java
 @PayloadRoot(namespace = NS,
@@ -99,13 +99,13 @@ public void notify(@RequestPayload NotifyShipmentEventRequest request) {
 }
 ```
 
-Nếu `accept` mất 400 ms để xác minh và ghi database, handler vẫn thực thi công việc đó trước khi return. Thêm `void` không đưa công việc vào queue, không tách transaction, không giảm thời gian xử lý và không biến operation thành worker nền.
+If `accept` takes 400 ms to validate and write to the database, the handler still executes that work before returning. Using `void` does not queue work, separate transactions, reduce latency, or turn the operation into a background worker.
 
-Tương tự, việc thêm `@Async` tùy tiện vào endpoint không tự tạo bảo đảm giao hàng, transaction hoặc xử lý lỗi ổn định. Nếu cần bàn giao bất đồng bộ, nên thiết kế **durable acceptance**, queue/inbox/outbox và vòng đời xử lý rõ ràng như trình bày ở mục 11.
+Likewise, slapping `@Async` onto an endpoint does not automatically provide reliable delivery, transaction safety, or sound error handling. If asynchronous handoff is required, design **durable acceptance**, a queue/inbox/outbox, and an explicit processing lifecycle as covered in section 11.
 
-## 4. Bốn kiểu message exchange cần phân biệt
+## 4. Four Message Exchange Patterns to Distinguish
 
-### 4.1. WSDL one-way: chỉ có input message
+### 4.1. WSDL One-Way: Input Message Only
 
 ```mermaid
 sequenceDiagram
@@ -114,13 +114,13 @@ sequenceDiagram
     participant Service as Spring-WS Endpoint
     Client->>Transport: SOAP request
     Transport->>Service: SOAP Body
-    Note over Service: Handler void, không tạo SOAP output
-    Transport-->>Client: HTTP transport response (không có SOAP Envelope)
+    Note over Service: Handler is void, produces no SOAP output
+    Transport-->>Client: HTTP transport response (no SOAP Envelope)
 ```
 
-WSDL 1.1 one-way biểu diễn operation nhận một input message, không có output message và không công bố typed fault trong phần `portType` của operation đó.
+WSDL 1.1 one-way describes an operation accepting one input message, with no output message and no typed faults declared in that operation's `portType`.
 
-### 4.2. Request-response: có output payload
+### 4.2. Request-Response: Output Payload Present
 
 ```mermaid
 sequenceDiagram
@@ -130,11 +130,11 @@ sequenceDiagram
     Server-->>Client: NotifyShipmentEventResponse {receiptId, status}
 ```
 
-Trong mô hình này, handler nên trả JAXB response với `@ResponsePayload`; việc trả `void` sẽ không thực hiện output mà WSDL đã hứa.
+In this pattern, the handler should return a JAXB response with `@ResponsePayload`; returning `void` fails to provide the output promised by the WSDL.
 
-### 4.3. Có SOAP Envelope nhưng Body rỗng
+### 4.3. SOAP Envelope Present with Empty Body
 
-Một response dạng:
+A response like:
 
 ```xml
 <soapenv:Envelope
@@ -143,11 +143,11 @@ Một response dạng:
 </soapenv:Envelope>
 ```
 
-là **một SOAP response message hiện hữu**. Nó khác với HTTP response không có entity-body. Không nên coi đây là cách thay thế phổ quát cho WSDL one-way. Theo **WS-I Basic Profile 1.1**, một HTTP response cho operation one-way **không được chứa SOAP Envelope**.
+is **an actual SOAP response message**. It differs from an HTTP response with no entity-body. Do not treat this as a universal replacement for WSDL one-way. Under **WS-I Basic Profile 1.1**, an HTTP response for a one-way operation **must not contain a SOAP Envelope**.
 
-Nếu một hệ thống cũ dùng request-response với Body rỗng, hãy kiểm tra WSDL, profile và công cụ client thực tế; không được tùy ý đổi thành one-way chỉ vì cả hai trường hợp đều “không có dữ liệu hữu ích”.
+If a legacy system uses request-response with an empty Body, inspect the actual WSDL, profile, and client tooling; do not arbitrarily convert it to one-way merely because neither carries business data.
 
-### 4.4. Có output nhưng nội dung tối giản
+### 4.4. Output Present with Minimal Content
 
 ```xml
 <sh:NotifyShipmentEventResponse
@@ -158,15 +158,15 @@ Nếu một hệ thống cũ dùng request-response với Body rỗng, hãy ki�
 </sh:NotifyShipmentEventResponse>
 ```
 
-Payload này đưa ra một **cam kết công khai**: server đã tiếp nhận theo điều kiện `ACCEPTED` do contract định nghĩa. Nó là một lựa chọn tốt khi caller cần receipt ID để tra cứu trạng thái hoặc cần biết thông điệp đã được lưu bền vững.
+This payload makes an **explicit public commitment**: the server accepted the message under the contract's `ACCEPTED` semantics. It is a strong option when callers need a receipt ID for status lookups or confirmation of durable persistence.
 
-Chú ý: `ACCEPTED` thường chỉ nên có nghĩa “đã tiếp nhận theo định nghĩa contract”; **không tự đồng nghĩa công việc hậu kỳ đã hoàn tất**.
+Note: `ACCEPTED` should normally mean only "accepted as defined by the contract"; **it does not automatically imply downstream work has finished**.
 
-## 5. Thiết kế XSD cho một operation one-way
+## 5. Designing an XSD for a One-Way Operation
 
-Ví dụ hệ thống quản lý vận chuyển nhận sự kiện thay đổi trạng thái vận đơn từ đối tác. Hợp đồng cho phép đối tác gửi `NotifyShipmentEventRequest` nhưng không yêu cầu payload phản hồi trong cùng exchange.
+Suppose a shipment management system receives shipment state-change events from partners. The contract lets partners send `NotifyShipmentEventRequest` without requiring a response payload in the same exchange.
 
-Đặt file ví dụ `shipment-event-v1.xsd`:
+Example file `shipment-event-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -196,16 +196,16 @@ Ví dụ hệ thống quản lý vận chuyển nhận sự kiện thay đổi t
 </xs:schema>
 ```
 
-Những điểm quan trọng:
+Key points:
 
-1. **Global element** `NotifyShipmentEventRequest` giúp WSDL document/literal tham chiếu trực tiếp đến QName ổn định.
-2. `elementFormDefault="qualified"` yêu cầu các phần tử con thuộc namespace `urn:example:shipment-events:v1`.
-3. `NonBlankIdType` dùng `xs:token` để chuẩn hóa whitespace, kết hợp `minLength`/`maxLength`; các ràng buộc khác về ID vẫn cần quy tắc nghiệp vụ.
-4. `occurredAt` dùng `xs:dateTime`. Nên quy định giá trị phải có timezone/offset, ví dụ `2026-11-27T02:00:00Z`; XSD 1.0 không tự buộc một `xs:dateTime` luôn có offset.
-5. `newState` là string vì ví dụ giả định danh mục trạng thái có thể được bổ sung; nếu dùng `xs:enumeration`, client cũ có thể không chấp nhận mã trạng thái mới.
-6. Không khai báo response element vì mẫu hợp đồng này **cố ý lựa chọn one-way**. Nếu cần acknowledgement, đó là một contract khác phải thiết kế rõ.
+1. **Global element** `NotifyShipmentEventRequest` lets document/literal WSDL reference a stable QName directly.
+2. `elementFormDefault="qualified"` places child elements in namespace `urn:example:shipment-events:v1`.
+3. `NonBlankIdType` uses `xs:token` to normalize whitespace along with `minLength`/`maxLength`; further ID rules still require business validation.
+4. `occurredAt` uses `xs:dateTime`. Specify that values must carry a timezone/offset, e.g., `2026-11-27T02:00:00Z`; XSD 1.0 does not automatically require an offset on `xs:dateTime`.
+5. `newState` is a string because the example assumes the status catalog may grow; an `xs:enumeration` could cause older clients to reject new status codes.
+6. No response element is declared because this contract **intentionally chooses one-way**. If acknowledgements are needed, that is a separate contract requiring explicit design.
 
-### 5.1. SOAP request mẫu
+### 5.1. Sample SOAP Request
 
 ```http
 POST /ws/events HTTP/1.1
@@ -229,11 +229,11 @@ SOAPAction: "urn:example:shipment-events:v1/NotifyShipmentEvent"
 </soapenv:Envelope>
 ```
 
-Giá trị SOAPAction và endpoint URI chỉ dùng cho ví dụ; hai bên phải dùng đúng WSDL/binding thực tế. Đây là SOAP 1.1, với namespace Envelope và `Content-Type: text/xml`. SOAP 1.2 dùng namespace và media type khác.
+The `SOAPAction` and endpoint URI are illustrative; both parties must match the actual WSDL/binding. This is SOAP 1.1, using its Envelope namespace and `Content-Type: text/xml`. SOAP 1.2 uses a different namespace and media type.
 
-## 6. Công bố WSDL 1.1 one-way đúng nghĩa
+## 6. Publishing a True One-Way WSDL 1.1
 
-XSD mô tả phần tử dữ liệu; WSDL xác định **kiểu trao đổi thông điệp**. Dưới đây là WSDL 1.1 mẫu theo document/literal cho operation chỉ có input:
+The XSD describes data elements; the WSDL defines the **message exchange pattern**. Below is a document/literal WSDL 1.1 sample for an input-only operation:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -293,7 +293,7 @@ XSD mô tả phần tử dữ liệu; WSDL xác định **kiểu trao đổi th�
 </wsdl:definitions>
 ```
 
-Điểm phân biệt chính nằm ở `wsdl:portType/wsdl:operation`:
+The defining difference lies in `wsdl:portType/wsdl:operation`:
 
 ```xml
 <wsdl:operation name="NotifyShipmentEvent">
@@ -301,97 +301,97 @@ XSD mô tả phần tử dữ liệu; WSDL xác định **kiểu trao đổi th�
 </wsdl:operation>
 ```
 
-**Không có `wsdl:output`**, cũng không khai báo `wsdl:fault` cho one-way operation trong WSDL 1.1. Các typed faults là một phần của dạng request-response operation, nếu hợp đồng có định nghĩa chúng.
+**There is no `wsdl:output`**, nor is `wsdl:fault` declared for a one-way operation in WSDL 1.1. Typed faults belong to request-response operations when defined by the contract.
 
-WSDL này minh họa một operation one-way với SOAP 1.1 document/literal. Khi phát hành, cần đóng gói `shipment-event-v1.xsd` đi kèm và bảo đảm các import resolve được trong toolchain của đối tác. Việc tên method Java trả `void` không tự cập nhật WSDL đã xuất bản hoặc sửa cấu trúc một WSDL sinh động.
+This WSDL illustrates a SOAP 1.1 document/literal one-way operation. When publishing, bundle `shipment-event-v1.xsd` alongside it and ensure imports resolve cleanly in partner toolchains. Making a Java method return `void` does not update an already published WSDL or fix the structure of a dynamically generated WSDL.
 
-### 6.1. WSDL one-way và Java `void` phải khớp nhau
+### 6.1. One-Way WSDL and Java `void` Must Align
 
-| Hợp đồng WSDL | Handler phù hợp | Điều client kỳ vọng |
+| WSDL Contract | Matching Handler | Client Expectation |
 | --- | --- | --- |
-| Chỉ `wsdl:input` | `public void notify(...)` | Không có SOAP output message. |
-| Có `wsdl:input` và `wsdl:output` chứa global response element | Method trả JAXB object với `@ResponsePayload` | Có output payload theo WSDL. |
-| Có request-response và typed `wsdl:fault` | Handler trả response hoặc resolver tạo typed Fault | Client có thể dựa vào nhánh output/Fault theo hợp đồng. |
+| `wsdl:input` only | `public void notify(...)` | No SOAP output message. |
+| `wsdl:input` and `wsdl:output` with global response element | Method returns JAXB object with `@ResponsePayload` | Output payload per WSDL. |
+| Request-response with typed `wsdl:fault` | Handler returns response or resolver emits typed Fault | Client relies on output/Fault branches per contract. |
 
-**Không để WSDL có `NotifyShipmentEventResponse` bắt buộc trong khi endpoint trả `void`.** Lúc đó server và client đang vận hành theo hai hợp đồng khác nhau; một client được sinh từ WSDL có thể chờ body output và báo lỗi dù HTTP status thành công.
+**Never leave a required `NotifyShipmentEventResponse` in the WSDL while the endpoint returns `void`.** Server and client would then follow two different contracts; a client generated from the WSDL will expect an output body and fail even when HTTP status succeeds.
 
-### 6.2. Đừng gộp khái niệm với khả năng sinh WSDL tự động
+### 6.2. Do Not Conflate the Concept with Automatic WSDL Generation
 
-Spring-WS có thể cung cấp WSDL động từ XSD, ví dụ với `DefaultWsdl11Definition`, và một số quy ước Request/Response suffix. Nhưng khi cần operation one-way, hãy **xem WSDL xuất ra thực tế**: operation có đúng một input không, SOAP binding có đúng phiên bản không, có phát sinh output ngoài ý muốn không?
+Spring-WS can generate dynamic WSDLs from XSDs—for example via `DefaultWsdl11Definition` and `Request`/`Response` suffix conventions. When you need a one-way operation, **inspect the actual generated WSDL**: does the operation have only an input, does the SOAP binding match the right version, and is no unintended output emitted?
 
-Nếu hợp đồng phải đúng tuyệt đối hoặc có chính sách đặc thù, có thể công bố WSDL tĩnh đã được kiểm thử. Thiết kế one-way nằm ở **hợp đồng công khai**, không thể chỉ “đổi return type sang void” rồi tin rằng mọi client sẽ tự hiểu.
+When the contract must be exact or involves custom policies, publish a tested static WSDL. One-way design lives in the **public contract**; you cannot merely "change the return type to void" and expect all clients to figure it out.
 
-## 7. HTTP transport vẫn có phản hồi dù SOAP không có output
+## 7. HTTP Transport Still Replies Even Without SOAP Output
 
-Đây là phân biệt quan trọng nhất với operation one-way qua HTTP: **không có SOAP response** không có nghĩa là **không có HTTP response/status line**.
+This is the most critical distinction for one-way over HTTP: **no SOAP response** does not mean **no HTTP response/status line**.
 
-Một HTTP exchange minh họa:
+An illustrative HTTP exchange:
 
 ```http
 HTTP/1.1 202 Accepted
 Content-Length: 0
 ```
 
-Đây là **ví dụ về một transport acknowledgement có body rỗng**, không phải lời hứa rằng Spring-WS luôn trả chính xác HTTP 202. Mã và header thực tế phụ thuộc servlet container, framework, transport configuration và chính sách đối tác; cần xác minh trong integration test.
+This is an **example of an empty-body transport acknowledgement**, not a promise that Spring-WS always returns HTTP 202 specifically. Actual status codes and headers depend on the servlet container, framework, transport configuration, and partner policy; verify them in integration tests.
 
-Theo **WS-I Basic Profile 1.1**, đối với one-way operation:
+Per **WS-I Basic Profile 1.1**, for one-way operations:
 
-- Phần entity-body của HTTP response **không được chứa SOAP Envelope**.
-- Client phải bỏ qua SOAP Envelope nếu một hệ thống gửi kèm trái với profile.
-- HTTP response 2xx **không bảo đảm** rằng message hợp lệ hoặc receiver sẽ xử lý message.
+- The HTTP response entity-body **must not contain a SOAP Envelope**.
+- Clients must ignore a SOAP Envelope if a non-compliant system sends one.
+- An HTTP 2xx response **does not guarantee** that the message was valid or that the receiver will process it.
 
-Như vậy, transport có thể báo rằng việc trao đổi qua HTTP được chấp nhận ở mức nào đó, nhưng **không tạo ra business receipt hoặc trạng thái xử lý**.
+Thus, transport can indicate that the HTTP exchange was accepted at some level, yet it **creates no business receipt or processing status**.
 
-### 7.1. Ba trường hợp client cần phân biệt
+### 7.1. Three Cases Clients Must Distinguish
 
-| Quan sát | Client biết được gì? | Client không thể khẳng định |
+| Observation | What the Client Knows | What the Client Cannot Assert |
 | --- | --- | --- |
-| Nhận HTTP 2xx, body rỗng | Có phản hồi transport thuộc nhóm 2xx. | Nghiệp vụ đã commit, xử lý xong hoặc event đã được lưu bền vững. |
-| Nhận HTTP lỗi hoặc kết nối/TLS thất bại | Có lỗi ở một chặng truyền tải hoặc xử lý trước/đến endpoint. | Event chắc chắn chưa được xử lý ở server. |
-| Timeout sau khi gửi SOAP request | Không nhận được kết quả cuối trong thời gian quy định. | Request đã thất bại hay chưa; server đã xử lý chưa. |
+| Receives HTTP 2xx, empty body | A 2xx transport response arrived. | Business work committed, finished, or event durably stored. |
+| Receives HTTP error or connection/TLS failure | Failure occurred at a transport or pre-endpoint/endpoint stage. | That the event was definitely not processed on the server. |
+| Timeout after sending SOAP request | No final response arrived within the timeout window. | Whether the request failed or the server already processed it. |
 
-Đối với SOAP 1.1 request-response, HTTP 500 có thể mang SOAP Fault theo binding. Tuy nhiên, **không dùng quy tắc này để yêu cầu một one-way operation theo WS-I Basic Profile phải trả SOAP Fault Envelope**. Nếu muốn client nhận lỗi nghiệp vụ có cấu trúc trong cùng lời gọi, nên thiết kế request-response.
+For SOAP 1.1 request-response, HTTP 500 can carry a SOAP Fault per binding. However, **do not invoke that rule to require a WS-I Basic Profile one-way operation to return a SOAP Fault Envelope**. If clients need structured business errors in the same call, design a request-response operation.
 
-### 7.2. Tại sao không nên trả `<soap:Body/>` cho one-way?
+### 7.2. Why Not Return `<soap:Body/>` for One-Way?
 
-Vì response có SOAP Envelope là **một SOAP message**, dù không có phần tử con. Điều đó làm người nhận phải quyết định liệu đây là output thuộc WSDL hay một phản hồi không hợp lệ.
+Because a response containing a SOAP Envelope is **a SOAP message**, even with no child elements. That forces receivers to decide whether it is a WSDL output or an invalid reply.
 
-Với một one-way contract phải tương thích WS-I Basic Profile, response HTTP có thể cần body rỗng. Nếu cần body chứa `<ack/>` hoặc một SOAP Fault có `detail`, hãy chọn hợp đồng request-response và test với đối tác.
+For a one-way contract that must comply with WS-I Basic Profile, the HTTP response may require an empty body. If you need a body containing `<ack/>` or a SOAP Fault with `detail`, choose a request-response contract and test with partners.
 
-## 8. Khi nào nên chọn `void`?
+## 8. When Should You Choose `void`?
 
-Các use case phù hợp gồm:
+Appropriate use cases include:
 
-### 8.1. Gửi sự kiện hoặc thông báo không cần phản hồi nghiệp vụ
+### 8.1. Sending Events or Notifications Requiring No Business Reply
 
-Ví dụ bên A định kỳ gửi `NotifyShipmentEventRequest` cho bên B; B chỉ cần tiếp nhận, lưu dấu và xử lý sau. Hai bên đã có cơ chế quan sát/truy vấn riêng, nên response payload ngay lập tức không mang thêm giá trị.
+For example, Party A periodically sends `NotifyShipmentEventRequest` to Party B; B only needs to accept, record, and process it later. Both sides already have separate observability/query channels, so an immediate response payload adds no value.
 
-**Điều kiện cần:** có giao thức xử lý trùng, lỗi, mất thông điệp và kiểm tra trạng thái ngoài lời gọi nếu nghiệp vụ cần. Không dùng `void` để che mất yêu cầu giao hàng tin cậy.
+**Prerequisite:** have protocols for duplicates, failures, lost messages, and out-of-band status checks when the business requires them. Never use `void` to mask reliable-delivery requirements.
 
-### 8.2. Nạp dữ liệu hoặc telemetry mà bên gửi không cần acknowledgement ứng dụng
+### 8.2. Ingesting Data or Telemetry Without Application-Level Acknowledgements
 
-Ví dụ dữ liệu giám sát có thể được gửi theo lô đến cổng tiếp nhận, trong đó bên gửi chấp nhận xử lý lặp hoặc bổ sung sau. Nếu mất một phần dữ liệu là không thể chấp nhận, vẫn cần bổ sung chiến lược kiểm tra số lượng và bù dữ liệu.
+For example, monitoring telemetry sent in batches to an ingestion gateway where the sender tolerates reprocessing or later backfill. If partial data loss is unacceptable, still add count-verification and reconciliation strategies.
 
-### 8.3. Tác vụ đồng bộ nhưng không có thông tin cần trả
+### 8.3. Synchronous Work With No Data Needed Back
 
-Có trường hợp server xử lý trọn vẹn ngay trong endpoint mà kết quả trả về không cần thiết. `void` vẫn có thể phù hợp về mặt Java và contract one-way, nhưng đối tác **không thể xác minh kết quả nghiệp vụ chỉ qua output cùng lời gọi**. Nếu họ cần biết thao tác đã thực sự hoàn tất, nên dùng request-response với trạng thái cụ thể.
+Sometimes the server completes work directly inside the endpoint and no return value is needed. `void` can still fit both Java and a one-way contract, though partners **cannot verify business completion from the call's output alone**. If they need proof of completion, use request-response with an explicit status.
 
-## 9. Khi nào không nên dùng `void`?
+## 9. When Should You Avoid `void`?
 
-| Yêu cầu nghiệp vụ | Vì sao `void` chưa phù hợp | Thiết kế nên cân nhắc |
+| Business Requirement | Why `void` Falls Short | Design to Consider |
 | --- | --- | --- |
-| Client cần biết record đã được tạo | Không có ID/result trả về. | Response chứa resource ID và trạng thái. |
-| Cần mã từ chối như `LIMIT_EXCEEDED` | One-way không cung cấp typed business fault output cùng exchange. | Response nhánh `accepted/rejected` hoặc typed SOAP Fault qua request-response. |
-| Client cần receipt để đối soát | HTTP 2xx không phải business receipt. | Response `receiptId` sau khi tiếp nhận bền vững. |
-| Thao tác thanh toán có rủi ro nhân đôi | Timeout không cho biết kết quả. | Request ID, idempotency và operation tra cứu; thường có response. |
-| Giao thức đối tác yêu cầu WSDL output | Trả `void` sẽ không đáp ứng hợp đồng. | Method có `@ResponsePayload` với JAXB response. |
-| Cần phân biệt `QUEUED`, `COMPLETED` và `REJECTED` | Không có nơi biểu diễn trạng thái trong cùng response. | Structured response hoặc cơ chế trạng thái/callback chính thức. |
+| Client needs to know the created record ID | No ID/result returned. | Response containing resource ID and state. |
+| Rejection codes like `LIMIT_EXCEEDED` needed | One-way provides no typed business fault output in the same exchange. | Response with `accepted/rejected` branch or typed SOAP Fault via request-response. |
+| Client needs a receipt for reconciliation | HTTP 2xx is not a business receipt. | Response with `receiptId` after durable persistence. |
+| Payment actions with duplication risk | Timeout leaves outcome unknown. | Request ID, idempotency, and lookup operation; usually with a response. |
+| Partner protocol mandates WSDL output | Returning `void` violates the contract. | Method with `@ResponsePayload` and JAXB response. |
+| Must distinguish `QUEUED`, `COMPLETED`, `REJECTED` | Nowhere to express status in the same response. | Structured response or formal status/callback mechanism. |
 
-Không có luật “tác vụ ghi dữ liệu phải trả void” hoặc “tác vụ bất đồng bộ không thể có response”. Một command có thể **được tiếp nhận bất đồng bộ và vẫn trả response ngay** với `receiptId` và `ACCEPTED`. Đây thường là phương án dễ vận hành hơn nếu client cần theo dõi.
+There is no rule saying "write operations must return void" or "asynchronous operations cannot return a response". A command can be **accepted asynchronously and still return an immediate response** with `receiptId` and `ACCEPTED`. This is often far easier to operate when clients require tracking.
 
-## 10. Phương án thay thế: trả acknowledgement có cấu trúc
+## 10. Alternative: Returning a Structured Acknowledgement
 
-Nếu thiết kế yêu cầu một mã tiếp nhận nghiệp vụ, hãy thêm một global XSD response element:
+If the design requires a business receipt code, add a global XSD response element:
 
 ```xml
 <xs:element name="NotifyShipmentEventResponse">
@@ -405,7 +405,7 @@ Nếu thiết kế yêu cầu một mã tiếp nhận nghiệp vụ, hãy thêm 
 </xs:element>
 ```
 
-Đoạn này được thêm vào XSD có namespace `urn:example:shipment-events:v1` từ mục 5 khi **chuyển sang một hợp đồng request-response**. WSDL phải có output message và binding output tương ứng:
+Add this to the XSD in namespace `urn:example:shipment-events:v1` from section 5 when **switching to a request-response contract**. The WSDL must include the matching output message and binding output:
 
 ```xml
 <wsdl:message name="NotifyShipmentEventOutput">
@@ -422,9 +422,9 @@ Nếu thiết kế yêu cầu một mã tiếp nhận nghiệp vụ, hãy thêm 
 </wsdl:portType>
 ```
 
-Đây là trích đoạn thay thế, **không chèn đồng thời** vào cùng WSDL one-way ở mục 6 khi chưa sửa binding tương ứng.
+This is a replacement excerpt—**do not paste it into the one-way WSDL from section 6** without updating the binding accordingly.
 
-Endpoint trả object:
+Endpoint returning an object:
 
 ```java
 @PayloadRoot(
@@ -439,41 +439,41 @@ public NotifyShipmentEventResponse notify(
 }
 ```
 
-Chữ ký cần sửa `useCase.accept(...)` để trả `EventReceipt`. Lớp mapper chịu trách nhiệm xây dựng JAXB response theo XSD. Nếu trạng thái `ACCEPTED` được trả ra, hợp đồng phải định nghĩa **thời điểm được coi là accepted**: trước hay sau khi ghi nhận bền vững, có transaction/queue nào bảo đảm, và cách khách hàng tra cứu receipt.
+The signature updates `useCase.accept(...)` to return `EventReceipt`. The mapper builds the XSD-compliant JAXB response. If `ACCEPTED` is returned, the contract must define **when an event is considered accepted**: before or after durable storage, which transaction/queue guarantees apply, and how clients query receipts.
 
-### 10.1. Phân biệt acknowledged và completed
+### 10.1. Distinguishing `acknowledged` from `completed`
 
 ```mermaid
 flowchart LR
-    A[SOAP request] --> B[Validate và xác thực]
-    B --> C[Ghi bền vững vào inbox/queue]
-    C --> D[Trả receipt ACCEPTED]
-    D --> E[Worker xử lý]
-    E --> F[COMPLETED hoặc FAILED]
+    A[SOAP request] --> B[Validate and authenticate]
+    B --> C[Durably persist to inbox/queue]
+    C --> D[Return receipt ACCEPTED]
+    D --> E[Worker processes]
+    E --> F[COMPLETED or FAILED]
 ```
 
-Response `ACCEPTED` chỉ nên phát ra sau **bước lưu bền vững mà contract cam kết**. Trạng thái `COMPLETED` chỉ có khi nghiệp vụ thực sự kết thúc. Nếu client cần thông báo cuối cùng, có thể sử dụng operation `GetEventStatus` hoặc một callback/event response riêng đã thỏa thuận.
+The `ACCEPTED` response should only be emitted after the **durable persistence step promised by the contract**. `COMPLETED` occurs only once business processing genuinely finishes. If clients need the final outcome, provide a `GetEventStatus` operation or an agreed callback/event mechanism.
 
-## 11. One-way không tự cung cấp xử lý bất đồng bộ
+## 11. One-Way Does Not Provide Asynchronous Processing on Its Own
 
-Một thiết kế thực tế có thể dùng **durable inbox**:
+A practical design can use a **durable inbox**:
 
 ```mermaid
 flowchart TD
-    A[SOAP one-way request] --> B[Transport/TLS và WS-Security]
+    A[SOAP one-way request] --> B[Transport/TLS and WS-Security]
     B --> C[XSD validation]
     C --> D[Endpoint void]
-    D --> E[Ứng dụng kiểm tra quyền và event ID]
-    E --> F[Persist inbox trong transaction]
-    F --> G[Endpoint return]
-    F --> H[Worker lấy inbox record]
-    H --> I[Xử lý nghiệp vụ]
-    I --> J[Đánh dấu COMPLETED/FAILED]
+    D --> E[Application checks permissions and event ID]
+    E --> F[Persist inbox inside transaction]
+    F --> G[Endpoint returns]
+    F --> H[Worker picks up inbox record]
+    H --> I[Execute business logic]
+    I --> J[Mark COMPLETED/FAILED]
 ```
 
-Nếu `@Endpoint` trả `void` sau khi đã lưu inbox bền vững, phần công việc sau đó có thể thực hiện ngoài request thread. Nhưng **bảo đảm lưu bền vững là do application/infra thực thi**, không do `void`.
+If `@Endpoint` returns `void` after durably persisting to the inbox, subsequent work can run off the request thread. Yet **durable persistence is enforced by the application/infrastructure**, not by `void`.
 
-### 11.1. Ví dụ ranh giới nghiệp vụ
+### 11.1. Business Boundary Example
 
 ```java
 public record ShipmentEventCommand(
@@ -487,7 +487,7 @@ public interface ShipmentEventUseCase {
 }
 ```
 
-Một cách triển khai mang tính thiết kế:
+Design-level implementation:
 
 ```java
 @Service
@@ -511,16 +511,16 @@ public class ShipmentEventApplicationService
                 command.shipmentId());
 
         inbox.insertIfAbsentOrValidateSameContent(command);
-        // Worker xử lý sau khi transaction commit.
+        // Worker processes after transaction commits.
     }
 }
 ```
 
-`InboxRepository` và `ShipmentAuthorization` là interface ứng dụng giả định; cần triển khai ràng buộc uniqueness, transactional persistence và chính sách trùng/lệch payload một cách đúng đắn. Trong thực tế, danh tính người gửi phải được lấy từ security context đã xác thực; không tự tin chuỗi event ID hoặc sender do client khai báo.
+`InboxRepository` and `ShipmentAuthorization` are illustrative application interfaces; properly implement uniqueness constraints, transactional persistence, and duplicate/payload-mismatch policies. In production, derive sender identity from the authenticated security context rather than trusting an unverified event ID or sender string supplied by the client.
 
-**Giới hạn của ví dụ:** Nếu application yêu cầu callback/receipt chắc chắn, one-way chưa đáp ứng nhu cầu đó; phải bổ sung cơ chế query/callback hoặc dùng request-response.
+**Example limitation:** If the application requires guaranteed callbacks/receipts, one-way alone does not satisfy that; add query/callback channels or use request-response.
 
-### 11.2. Tránh “fire-and-forget” bằng executor không bền vững
+### 11.2. Avoid "Fire-and-Forget" with an Unbacked In-Memory Executor
 
 ```java
 public void notify(NotifyShipmentEventRequest request) {
@@ -528,41 +528,41 @@ public void notify(NotifyShipmentEventRequest request) {
 }
 ```
 
-Đoạn này có thể làm method trả nhanh, nhưng nếu JVM chết sau khi trả về và trước khi worker chạy, dữ liệu có thể mất. Một queue/inbox được lưu bền vững cùng chính sách retry và dead-letter/recovery thường thích hợp hơn khi cần cam kết xử lý trong doanh nghiệp.
+This makes the method return quickly, but if the JVM crashes after returning and before the worker executes, data is lost. A durably backed queue/inbox with retry and dead-letter/recovery policies is usually far better when enterprise processing guarantees matter.
 
-Không nên gọi executor là cơ chế reliable messaging chỉ vì handler `void`.
+Never call an in-memory executor "reliable messaging" just because the handler is `void`.
 
-## 12. Idempotency và retry khi không có payload phản hồi
+## 12. Idempotency and Retries Without a Response Payload
 
-Với one-way, client rất dễ gặp **trạng thái không biết kết quả**: yêu cầu đã đến server, server đã lưu hoặc xử lý, nhưng kết nối đứt trước khi bên gửi nhận được tín hiệu transport.
+With one-way, clients easily hit **unknown outcome states**: the request reached the server and was saved or processed, yet the connection dropped before the sender received a transport signal.
 
-### 12.1. Khóa idempotency cho một event
+### 12.1. Idempotency Key for an Event
 
-`eventId` có thể là khóa idempotency, nhưng cần quy định phạm vi, ví dụ `(authenticatedProducerId, eventId)`. Server lưu một fingerprint của payload hoặc các trường quan trọng.
+`eventId` can serve as an idempotency key, scoped appropriately—for example `(authenticatedProducerId, eventId)`. The server stores a fingerprint of the payload or critical fields.
 
-| Tình huống | Hành vi an toàn |
+| Scenario | Safe Behavior |
 | --- | --- |
-| Event ID mới | Validate, kiểm quyền, ghi vào inbox và chờ xử lý. |
-| Event ID lặp, cùng nội dung | Trả kết quả tương đương về phía nghiệp vụ, không xử lý tác dụng phụ hai lần. |
-| Event ID lặp, nội dung khác | Ghi nhận conflict, xử lý theo policy; cần kênh báo lỗi nếu one-way không có response nghiệp vụ. |
-| Timeout, không rõ server đã lưu | Retry cùng `eventId` và cùng payload theo quy tắc được thỏa thuận; hoặc tra cứu trạng thái. |
-| Worker lỗi tạm thời | Retry có giới hạn/backoff và lưu trạng thái; tránh xử lý lặp không kiểm soát. |
+| New Event ID | Validate, authorize, record in inbox, and await processing. |
+| Duplicate Event ID, identical content | Treat as equivalent outcome without executing side effects twice. |
+| Duplicate Event ID, different content | Record conflict and apply policy; requires an error channel since one-way lacks a business reply. |
+| Timeout, unknown if server saved | Retry with the same `eventId` and same payload per agreed rules, or query status. |
+| Transient worker failure | Bounded retry with backoff and state tracking; avoid uncontrolled duplicate processing. |
 
-Nếu event được đưa vào một queue có kiểu giao hàng at-least-once, worker phải tự an toàn với event lặp. Không suy ra exactly-once từ SOAP, HTTP, WSDL hay một inbox row nếu downstream side effect không được kiểm soát.
+If events flow through an at-least-once queue, workers themselves must handle duplicate events safely. Never assume exactly-once semantics from SOAP, HTTP, WSDL, or an inbox row if downstream side effects are unprotected.
 
-### 12.2. Tại sao chỉ HTTP retry là chưa đủ?
+### 12.2. Why HTTP-Level Retries Alone Are Insufficient
 
-Một HTTP client có thể nhận timeout sau khi server đã commit; retry tạo event mới có ID mới sẽ làm mất khả năng nhận biết trùng. Nên giữ nguyên idempotency key và đánh giá rằng một lệnh ghi dữ liệu có thể đã thực hiện xong dù caller không nhận response.
+An HTTP client may time out after the server already committed; retrying with a newly generated event ID defeats duplicate detection. Preserve the same idempotency key and assume a write may have succeeded even when the caller got no response.
 
-**Nguyên tắc:** retry là hành vi ứng dụng được công bố theo từng operation, không phải thuộc tính tự phát của kiểu trả về `void`.
+**Rule:** retries are an explicit application behavior published per operation, not an inherent property of `void`.
 
-## 13. Lỗi và SOAP Fault với WSDL one-way
+## 13. Errors and SOAP Faults with One-Way WSDLs
 
-Đây là phần quan trọng với các hệ thống doanh nghiệp.
+This is critical in enterprise integrations.
 
-### 13.1. Request-response có Fault, one-way có giới hạn
+### 13.1. Request-Response Has Faults; One-Way Has Limits
 
-Trong WSDL 1.1, request-response operation có thể khai báo `wsdl:fault`, ví dụ:
+In WSDL 1.1, a request-response operation can declare `wsdl:fault`, such as:
 
 ```xml
 <wsdl:operation name="CreateShipment">
@@ -574,48 +574,48 @@ Trong WSDL 1.1, request-response operation có thể khai báo `wsdl:fault`, ví
 </wsdl:operation>
 ```
 
-Ngược lại, WSDL 1.1 one-way chỉ có `wsdl:input` và **không công bố typed fault output trong cùng operation**. WS-I Basic Profile 1.1 quy định HTTP entity-body trả về cho one-way không chứa SOAP Envelope; do đó không thể dựa vào SOAP Fault của một one-way exchange để báo lỗi nghiệp vụ cho client một cách tương thích profile.
+By contrast, WSDL 1.1 one-way has only `wsdl:input` and **declares no typed fault output on the operation**. WS-I Basic Profile 1.1 specifies that the HTTP response entity-body for one-way must contain no SOAP Envelope; therefore, you cannot rely on a SOAP Fault in a one-way exchange to report business errors to clients in a profile-compliant manner.
 
-Spring-WS vẫn có thể ghi nhận exception, chạy exception resolver hoặc thực hiện hành vi cấu hình riêng khi xử lý lỗi. Nhưng đối với contract one-way, hệ thống cần thiết kế **kênh xử lý lỗi và quan sát ngoài SOAP reply cùng lời gọi**.
+Spring-WS can still catch exceptions, run exception resolvers, or execute configured error behavior. However, for a one-way contract, the system must design **error reporting and observability channels outside the same-call SOAP reply**.
 
-### 13.2. Phân loại lỗi và nơi xử lý
+### 13.2. Error Classification and Handling Locations
 
-| Lỗi | Ví dụ | Cách xử lý ưu tiên |
+| Error | Example | Preferred Handling |
 | --- | --- | --- |
-| Transport | DNS, TLS, timeout, HTTP proxy rejection | Logging/metrics transport; client phục hồi theo policy. |
-| SOAP protocol | Envelope sai version, mustUnderstand header không được hỗ trợ | Chặn tại SOAP stack; không vào nghiệp vụ. |
-| XSD/contract | QName sai, thiếu `eventId`, sai thứ tự phần tử | Validate trước khi sử dụng; ghi nhận lỗi theo policy. |
-| Security | Chữ ký sai, certificate hết hạn, token không hợp lệ | Từ chối tại security boundary, không thực thi nghiệp vụ. |
-| Business validation | Event không được phép cho vận đơn hoặc trạng thái không hợp lệ | Lưu trạng thái rejected/failure và cung cấp cơ chế tra cứu/callback khi cần. |
-| Lỗi xử lý nền | Downstream tạm thời không sẵn sàng | Retry từ inbox/worker, backoff, dead-letter, cảnh báo. |
+| Transport | DNS, TLS, timeout, HTTP proxy rejection | Transport logging/metrics; client recovers per policy. |
+| SOAP protocol | Wrong Envelope version, unsupported `mustUnderstand` header | Reject in SOAP stack; never enter business logic. |
+| XSD/contract | Wrong QName, missing `eventId`, wrong element order | Validate before use; record error per policy. |
+| Security | Bad signature, expired certificate, invalid token | Reject at security boundary without executing business logic. |
+| Business validation | Event forbidden for shipment or invalid state transition | Persist rejected/failure status and expose lookup/callback when needed. |
+| Background processing | Downstream temporarily unavailable | Worker/inbox retries, backoff, dead-letter queue, alerts. |
 
-**Không dùng kiểu trả về `void` để “nuốt” exception** hoặc cố khiến test qua mà không xử lý lỗi. Hệ thống cần log, metrics, trạng thái sự kiện, audit, dead-letter và phương án giải quyết lỗi có chủ đích.
+**Never use `void` to swallow exceptions** or make tests pass by ignoring failures. Systems need structured logs, metrics, event state tracking, auditing, dead-letter handling, and intentional remediation paths.
 
-### 13.3. Khi client cần mã lỗi ngay, hãy đổi hợp đồng
+### 13.3. When Clients Need Immediate Error Codes, Change the Contract
 
-Nếu yêu cầu là “bên gửi phải biết `ACCOUNT_BLOCKED` hay `INVALID_STATE` ngay trong lần gọi”, hãy thiết kế request-response với:
+If the requirement is "the sender must immediately know `ACCOUNT_BLOCKED` or `INVALID_STATE` on the call," design a request-response operation with:
 
-- Response có nhánh `accepted/rejected` và mã lỗi nghiệp vụ có cấu trúc; hoặc
-- SOAP Fault có `detail` được định nghĩa trong XSD và `wsdl:fault` nếu quy tắc lỗi thuộc dạng Fault.
+- A response featuring an `accepted/rejected` branch and structured business error codes; or
+- A SOAP Fault whose `detail` is defined in XSD and `wsdl:fault` if errors follow fault semantics.
 
-Sau đó endpoint trả model có `@ResponsePayload` hoặc sử dụng Fault resolver tương thích. Không thể giải quyết yêu cầu này chỉ bằng cách ghi log server khi method `void`.
+Then let the endpoint return a `@ResponsePayload` model or use a compatible Fault resolver. You cannot satisfy this requirement merely by logging on the server inside a `void` method.
 
-## 14. `void` và các kiểu trả về khác trong Spring-WS
+## 14. `void` vs. Other Return Types in Spring-WS
 
-| Chữ ký endpoint | Ý nghĩa thường gặp | Lưu ý |
+| Endpoint Signature | Typical Meaning | Notes |
 | --- | --- | --- |
-| `public void handle(@RequestPayload Request req)` | Không có Java return và không tạo response message từ method. | Không cần `@ResponsePayload`. |
-| `@ResponsePayload public Response handle(...)` | Trả JAXB/OXM object làm SOAP Body payload. | WSDL cần công bố output tương ứng. |
-| `@ResponsePayload public Source handle(...)` | Trả XML `Source` làm payload. | Phải tạo đúng QName/XSD; không áp dụng cho `void`. |
-| `@ResponsePayload public Element handle(...)` | Trả DOM element làm payload. | Cần xử lý parser an toàn và hợp đồng. |
-| `public Response handle(...)` nhưng không `@ResponsePayload` | Không rõ framework có bind vào payload hay không theo adapter cụ thể. | Đừng dùng để ngầm “bỏ qua” output; cấu hình/coding phải rõ. |
-| `public Response handle(...) { return null; }` | Trả `null` từ method khai báo response type. | Không nên coi tương đương `void`; hành vi adapter tùy cấu hình. |
+| `public void handle(@RequestPayload Request req)` | No Java return value and no response message produced by the method. | No `@ResponsePayload` needed. |
+| `@ResponsePayload public Response handle(...)` | Returns a JAXB/OXM object as the SOAP Body payload. | WSDL should publish matching output. |
+| `@ResponsePayload public Source handle(...)` | Returns an XML `Source` as payload. | Must emit valid QName/XSD; does not apply to `void`. |
+| `@ResponsePayload public Element handle(...)` | Returns a DOM element as payload. | Requires safe parser handling and contract alignment. |
+| `public Response handle(...)` without `@ResponsePayload` | Unclear whether the adapter binds the return value to payload. | Do not use to silently drop output; make config/code explicit. |
+| `public Response handle(...) { return null; }` | Returns `null` from a method declaring a response type. | Not equivalent to `void`; adapter behavior depends on configuration. |
 
-Khi không có reply, hãy biểu diễn rõ bằng `void` và hợp đồng one-way. Khi muốn trả payload, công bố output và ánh xạ bằng `@ResponsePayload`. Không chuyển từ response object sang `void` chỉ để tránh lỗi JAXB marshalling: cần sửa kiểu root, `JAXBElement`, JAXB context, QName hoặc WSDL.
+When there is no reply, express it explicitly with `void` and a one-way contract. When returning a payload, publish the output and annotate with `@ResponsePayload`. Never switch from a response object to `void` just to dodge a JAXB marshalling error: fix the root type, `JAXBElement`, JAXB context, QName, or WSDL.
 
-### 14.1. Void không loại bỏ các tham số kỹ thuật
+### 14.1. `void` Does Not Exclude Technical Parameters
 
-Một endpoint `void` vẫn có thể nhận thông tin SOAP header hoặc các kiểu tham số được adapter hỗ trợ:
+A `void` endpoint can still receive SOAP header details or other adapter-supported parameters:
 
 ```java
 @PayloadRoot(
@@ -625,20 +625,20 @@ public void notify(
         @RequestPayload NotifyShipmentEventRequest request,
         SoapHeader soapHeader) {
 
-    // Đọc metadata theo contract/policy khi thực sự cần.
+    // Read metadata per contract/policy when genuinely required.
     useCase.accept(mapper.toCommand(request));
 }
 ```
 
-`SoapHeader` ở đây thuộc Spring-WS; mẫu này chỉ minh họa khả năng nhận header được hỗ trợ. **Không tự tin** một header tùy ý làm danh tính hoặc quyền truy cập. Với WS-Security, security stack phải kiểm tra token/chữ ký/timestamp và đưa thông tin đáng tin vào security context trước khi nghiệp vụ sử dụng.
+`SoapHeader` here is a Spring-WS type; this snippet only illustrates accepting a supported header parameter. **Never trust** an unverified header as identity or authorization. With WS-Security, the security stack must validate tokens/signatures/timestamps and populate a trusted security context before business logic runs.
 
-## 15. SOAP client gọi operation không có response
+## 15. SOAP Clients Calling Operations Without a Response
 
-Một SOAP client phải được cấu hình theo message-exchange pattern của WSDL. Nếu client dùng API luôn kỳ vọng JAXB response, nó có thể báo lỗi hoặc nhận `null` khi peer đúng hợp đồng one-way.
+A SOAP client must be configured according to the WSDL's message-exchange pattern. If a client uses an API that always expects a JAXB response, it may fail or receive `null` when the peer follows a one-way contract.
 
-### 15.1. Minh họa bằng `WebServiceTemplate`
+### 15.1. Illustrating with `WebServiceTemplate`
 
-Trong Spring-WS, `WebServiceTemplate` có các overload `sendAndReceive(...)` hỗ trợ callback để chuẩn bị request và (nếu có) xử lý SOAP response. Với một message one-way, một ví dụ là:
+In Spring-WS, `WebServiceTemplate` offers `sendAndReceive(...)` overloads accepting callbacks to build the request and (if present) handle the SOAP response. For a one-way message, an example is:
 
 ```java
 import org.springframework.oxm.Marshaller;
@@ -672,7 +672,7 @@ public final class ShipmentEventSoapGateway {
                 }
             },
             message -> {
-                // Theo one-way contract không mong đợi SOAP response.
+                // Under the one-way contract, no SOAP response is expected.
                 throw new IllegalStateException(
                     "Unexpected SOAP response to one-way operation");
             }
@@ -686,52 +686,52 @@ public final class ShipmentEventSoapGateway {
 }
 ```
 
-Ví dụ minh họa ranh giới client, giả định XJC tạo `NotifyShipmentEventRequest` có root JAXB phù hợp. Nếu root yêu cầu `JAXBElement<T>`, adapter phải chuẩn bị wrapper đúng QName. `Marshaller` ở đây là Spring OXM `org.springframework.oxm.Marshaller`; `WebServiceTemplate` cần message factory, transport, timeout, TLS/mTLS, interceptor và policy tương thích.
+This illustrates the client boundary, assuming XJC generated `NotifyShipmentEventRequest` with a matching JAXB root. If the root requires `JAXBElement<T>`, the adapter must wrap it with the proper QName. `Marshaller` here is Spring OXM's `org.springframework.oxm.Marshaller`; `WebServiceTemplate` needs compatible message factory, transport, timeouts, TLS/mTLS, interceptors, and policies.
 
-**Không diễn giải `soapResponseReceived == false` thành “event đã được xử lý thành công”.** Giá trị này chỉ cho biết không nhận được SOAP response message ở cấp framework. Các lỗi kết nối/protocol có thể được ném thành exception trước khi code nhận giá trị.
+**Do not interpret `soapResponseReceived == false` as "the event was processed successfully".** It only indicates no SOAP response message was received at the framework level. Connection/protocol failures may throw exceptions before any boolean is returned.
 
-Phần kiểm tra response bất ngờ là một lựa chọn minh họa để phát hiện sai hợp đồng; trong dự án thật có thể dùng callback kiểm tra và metrics thay vì exception, theo chính sách tương thích. Với WS-I one-way, server không nên trả SOAP Envelope trong HTTP response.
+Checking for an unexpected response is an illustrative way to catch contract drift; in production you might log or emit metrics rather than throwing, depending on interoperability policy. Under WS-I one-way, the server should not include a SOAP Envelope in the HTTP response.
 
-### 15.2. Vì sao không dùng `marshalSendAndReceive` một cách máy móc?
+### 15.2. Why Not Use `marshalSendAndReceive` Blindly?
 
-`marshalSendAndReceive` là API tiện dụng khi caller muốn marshal request và nhận object được unmarshal từ SOAP response. Khi contract **không có output**, không được viết logic phụ thuộc vào việc API này sẽ tạo một object response. Tùy overload/stack, không có SOAP response có thể cho kết quả `null`, nhưng việc nhận `null` **không phải business acknowledgement**.
+`marshalSendAndReceive` is convenient when callers marshal a request and unmarshal an expected SOAP response object. When the contract **has no output**, never write logic assuming this API returns a response object. Depending on the overload/stack, no SOAP response may return `null`, yet receiving `null` **is not a business acknowledgement**.
 
-Chọn API theo pattern và test thực tế với SOAP 1.1/1.2, transport, HTTP status và Fault policy của đối tác. Nếu hợp đồng có response, dùng `marshalSendAndReceive` và kiểm tra kiểu JAXB tương ứng là hợp lý.
+Choose APIs per pattern and test with your partner's actual SOAP 1.1/1.2 version, transport, HTTP statuses, and Fault policies. When the contract has a response, using `marshalSendAndReceive` and validating the JAXB type makes sense.
 
-### 15.3. Không dùng kiểu trả về client để giả định retry an toàn
+### 15.3. Do Not Let a Client `void` Return Type Mask Retry Safety
 
-Một method Java client `void publish(...)` có thể che mất trạng thái không rõ kết quả sau timeout. Thiết kế client adapter phải chuyển lỗi transport thành một tình huống phục hồi có thể quan sát, giữ nguyên `eventId` cho retry và không phát lại dữ liệu mới một cách tùy tiện.
+A client method `void publish(...)` can hide uncertain state after a timeout. Design the client adapter to surface transport failures as observable, recoverable conditions, preserving the same `eventId` for retries instead of fabricating fresh IDs.
 
-## 16. Schema validation, interceptor và WS-Security
+## 16. Schema Validation, Interceptors, and WS-Security
 
-Với endpoint `void`, toàn bộ request vẫn phải đi qua các điểm kiểm soát cần thiết; không có response payload **không làm nhẹ bớt nghĩa vụ xác thực, phân quyền và bảo vệ XML**.
+With a `void` endpoint, every request must still pass through required checkpoints; having no response payload **does not relax authentication, authorization, or XML protection obligations**.
 
-| Kiểm soát | Ở đâu | Vì sao vẫn cần |
+| Control | Where | Why Still Necessary |
 | --- | --- | --- |
-| TLS/mTLS | HTTP transport/server | Bảo vệ kênh, xác minh peer theo policy. |
-| SOAP version và mustUnderstand | SOAP message stack | Từ chối thông điệp/header không đáp ứng binding. |
-| XML parsing an toàn | Parser/message factory/validation | Giảm XXE, entity expansion, payload quá lớn. |
-| XSD validation | Interceptor/OXM/contract boundary | Chặn QName, kiểu dữ liệu, thứ tự và required fields sai. |
-| WS-Security | SOAP security interceptor | Kiểm tra chữ ký, timestamp, token, encryption theo profile. |
-| Authorization | Application/security service | Quyền gửi event cho vận đơn/tài khoản cụ thể. |
-| Replay/idempotency | Application/inbox | Tránh tác dụng phụ lặp lại do gửi trùng. |
-| Observability | Metrics/log/audit | Phát hiện event lỗi dù không có reply nghiệp vụ. |
+| TLS/mTLS | HTTP transport/server | Secures the channel and authenticates peers per policy. |
+| SOAP version and `mustUnderstand` | SOAP message stack | Rejects messages/headers violating the binding. |
+| Safe XML parsing | Parser/message factory/validation | Mitigates XXE, entity expansion, oversized payloads. |
+| XSD validation | Interceptor/OXM/contract boundary | Blocks invalid QNames, types, ordering, and missing required fields. |
+| WS-Security | SOAP security interceptor | Verifies signatures, timestamps, tokens, encryption per profile. |
+| Authorization | Application/security service | Permission to publish events for specific shipments/accounts. |
+| Replay/idempotency | Application/inbox | Prevents duplicate side effects from retransmissions. |
+| Observability | Metrics/logs/audit | Surfaces failing events despite having no business reply. |
 
-Spring-WS hỗ trợ các interceptor như `PayloadValidatingInterceptor` và tích hợp WSS4J tương ứng để xử lý WS-Security trong những cấu hình phù hợp. **Cần khai báo và kiểm thử**; việc dùng `@Endpoint` hoặc kiểu `void` không tự bật các cơ chế này.
+Spring-WS supports interceptors like `PayloadValidatingInterceptor` and WSS4J integration for WS-Security in appropriate configurations. **They must be declared and tested**; `@Endpoint` or `void` does not enable them automatically.
 
-### 16.1. Header cần được hiểu hoặc từ chối theo quy tắc SOAP
+### 16.1. Headers Must Be Understood or Rejected Per SOAP Rules
 
-Nếu message có SOAP header `mustUnderstand`, node xử lý phải thực thi quy tắc của phiên bản SOAP được dùng. Endpoint `void` không phải lý do để bỏ qua header bắt buộc. Khi có WS-Security, không tự sửa message sau khi xác minh chữ ký theo cách làm sai nội dung đã được ký.
+If a message carries a `mustUnderstand` SOAP header, the processing node must enforce the active SOAP version's rules. A `void` endpoint is no excuse to ignore mandatory headers. With WS-Security, never mutate signed parts after signature verification in ways that invalidate the signed content.
 
-### 16.2. Đảm bảo quyền và tránh lộ dữ liệu
+### 16.2. Enforce Authorization and Prevent Data Exposure
 
-Không lấy `producerId` hay `accountId` từ SOAP payload làm nguồn xác thực duy nhất. Danh tính đáng tin cần đến từ transport/security boundary đã được kiểm chứng; application service kiểm tra quyền trên `shipmentId`. Đối với one-way, lỗi permission cần được ghi nhận và báo qua cơ chế quản trị hoặc kênh lỗi mà hợp đồng cung cấp.
+Never treat a `producerId` or `accountId` inside the SOAP payload as sole authentication. Trusted identity must come from the verified transport/security boundary; the application service enforces authorization on `shipmentId`. For one-way operations, permission failures should be recorded and surfaced through administrative or contract-defined error channels.
 
-## 17. Kiểm thử endpoint `void` đúng mức
+## 17. Testing a `void` Endpoint Properly
 
-Một test đủ tốt phải kiểm tra **hành vi không có response** và **tác dụng nghiệp vụ**. Không chỉ assert method trả về bình thường.
+An adequate test must verify **the absence of a response** as well as **business side effects**. Do not merely assert that the method returned without throwing.
 
-### 17.1. Unit test method endpoint
+### 17.1. Unit Testing the Endpoint Method
 
 ```java
 @Test
@@ -755,153 +755,153 @@ void dispatchesValidEventWithoutCreatingResponseObject() {
 }
 ```
 
-Đây là khung test dùng JUnit và Mockito, giả định endpoint, mapper, use case đã được dựng bằng mock và JAXB generated request có setters tương ứng. Nó xác minh **endpoint chỉ dispatch và không tạo response object**; để kiểm tra không có SOAP Envelope, cần test integration tại boundary. Với schema có `occurredAt` bắt buộc, test thuần endpoint giả lập có thể bỏ qua JAXB validation; XML contract test ở mục 17.2 phải gửi timestamp đúng.
+This JUnit/Mockito test outline assumes mocks for endpoint, mapper, and use case, plus matching setters on the JAXB request. It verifies **the endpoint dispatches without creating a response object**; verifying there is no SOAP Envelope requires boundary integration tests. Because the schema marks `occurredAt` required, pure unit tests bypass JAXB/XSD validation; XML contract tests in section 17.2 must supply a valid timestamp.
 
-### 17.2. Test SOAP integration và HTTP response
+### 17.2. Testing SOAP Integration and HTTP Responses
 
-Cần khởi tạo Spring-WS runtime như production và gửi SOAP request thực qua HTTP/SOAP stack. Kiểm tra:
+Boot a production-like Spring-WS runtime and send real SOAP requests over the HTTP/SOAP stack. Verify:
 
-- Request có đúng QName `NotifyShipmentEventRequest` được định tuyến vào handler.
-- Payload XML sai schema bị chặn trước use case theo cấu hình.
-- Một request hợp lệ **không tạo SOAP output message**.
-- Với one-way tuân WS-I, HTTP response entity-body **không có SOAP Envelope**.
-- HTTP status thực tế được ghi nhận theo server/transport configuration; không cố hardcode `202` nếu hệ thống khác.
-- Không có `NotifyShipmentEventResponse` hoặc SOAP Fault body bị phát sinh ngẫu nhiên.
-- Chữ ký WS-Security sai, chứng chỉ không đáng tin và quyền tài khoản không hợp lệ bị xử lý theo security policy mà không phát sinh tác dụng phụ.
+- Requests with the `NotifyShipmentEventRequest` QName route to the handler.
+- Schema-invalid XML payloads are blocked before the use case per configuration.
+- A valid request **produces no SOAP output message**.
+- For WS-I-compliant one-way, the HTTP response entity-body **contains no SOAP Envelope**.
+- Record the actual HTTP status produced by your server/transport configuration; do not hardcode `202` if your stack behaves differently.
+- No unexpected `NotifyShipmentEventResponse` or SOAP Fault body is generated inadvertently.
+- Invalid WS-Security signatures, untrusted certificates, and unauthorized accounts are handled per security policy with zero side effects.
 
-Có thể dùng Spring-WS test utilities như `MockWebServiceClient` để kiểm tra mapping/interceptor ở mức application context; tuy nhiên kiểm tra **HTTP status và absence of HTTP entity-body** đòi hỏi test transport tích hợp hoặc một client quan sát byte/message thực. Một mock payload matcher thông thường chưa chắc xác minh được hành vi này.
+Spring-WS test utilities such as `MockWebServiceClient` can test mapping and interceptors at the application context level; however, verifying **exact HTTP status codes and absence of an HTTP entity-body** requires transport-level integration tests or a client inspecting raw messages/bytes. Standard mock payload matchers alone may not verify this.
 
-### 17.3. Test WSDL và client codegen
+### 17.3. Testing WSDL and Client Codegen
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| WSDL 1.1 parse/validate | `NotifyShipmentEvent` chỉ có `wsdl:input` và binding input. |
-| Client Java sinh từ WSDL | Nhận diện one-way operation, không đòi JAXB response. |
-| Client .NET/khác nền tảng | Không chờ typed business output, xử lý transport rõ. |
-| SOAP 1.1 và SOAPAction | Namespace, HTTP content type, action và request element khớp binding. |
-| No SOAP Envelope response | Tuân one-way profile đã thống nhất. |
-| Request trùng `eventId` | Không tạo tác dụng phụ thứ hai. |
-| Timeout sau khi inbox đã lưu | Retry cùng ID hoặc tra cứu trạng thái theo hợp đồng. |
-| Worker xử lý sau khi endpoint return | Có metrics trạng thái và recovery/dead-letter. |
-| Lỗi nghiệp vụ sau acceptance | Có kênh quan sát/callback/truy vấn; không bị mất trong log không quản lý. |
+| WSDL 1.1 parse/validate | `NotifyShipmentEvent` has only `wsdl:input` and binding input. |
+| Java client generated from WSDL | Recognizes one-way operation; does not expect a JAXB response. |
+| .NET / cross-platform client | Expects no typed business output; handles transport clearly. |
+| SOAP 1.1 and `SOAPAction` | Namespace, HTTP content type, action, and request element match binding. |
+| No SOAP Envelope response | Complies with the agreed one-way profile. |
+| Duplicate `eventId` request | Causes no duplicate side effect. |
+| Timeout after inbox commit | Retries with same ID or queries status per contract. |
+| Worker processes after endpoint return | Emits status metrics and supports recovery/dead-letter. |
+| Business error after acceptance | Observable via query/callback/monitoring rather than lost in unmanaged logs. |
 
-Không phải mọi SOAP client library đều diễn giải one-way giống nhau. Nếu service tích hợp hệ thống doanh nghiệp, hãy test bằng **client thực và WSDL đã công bố**, đặc biệt với .NET, Java/JAXB, ESB và các toolchain của đối tác.
+Not all SOAP client libraries interpret one-way identically. For enterprise integrations, test using **real clients generated from the published WSDL**, especially across .NET, Java/JAXB, ESBs, and partner toolchains.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Misconceptions
 
-### 18.1. “Method trả `void` nên HTTP không có response”
+### 18.1. "The Method Returns `void`, So HTTP Sends No Response"
 
-Sai về tầng. Transport HTTP có trạng thái phản hồi; việc không có SOAP output không loại bỏ HTTP exchange. Hãy đo response của stack đang dùng, đồng thời không nhầm nó với xác nhận nghiệp vụ.
+Wrong layer. HTTP transport always exchanges a status response; omitting SOAP output does not eliminate the HTTP exchange. Measure your stack's actual HTTP response and never mistake it for business confirmation.
 
-### 18.2. “HTTP 2xx nghĩa là event đã xử lý xong”
+### 18.2. "HTTP 2xx Means the Event Finished Processing"
 
-Không đúng cho WSDL one-way, đặc biệt theo WS-I Basic Profile. Nếu cần biết event đã hoàn tất, phải có receipt/status query/callback hoặc một response có cấu trúc trong contract request-response.
+False for WSDL one-way, particularly under WS-I Basic Profile. If callers need confirmation of completion, provide a receipt, status query, callback, or a structured request-response contract.
 
-### 18.3. “`void` nghĩa là asynchronous”
+### 18.3. "`void` Means Asynchronous"
 
-Một method `void` vẫn xử lý đồng bộ cho đến khi return. Muốn async bền vững phải có chặng bàn giao, queue/inbox và worker riêng với quy tắc phục hồi.
+A `void` method executes synchronously until it returns. True asynchronous durability requires an explicit handoff, persistent queue/inbox, and separate worker with recovery semantics.
 
-### 18.4. “Có exception thì client one-way chắc chắn nhận SOAP Fault”
+### 18.4. "If an Exception Happens, the One-Way Client Will Definitely Receive a SOAP Fault"
 
-WSDL 1.1 one-way không định nghĩa typed fault output; WS-I one-way không có SOAP Envelope trả về. Hãy ghi nhận lỗi nội bộ và thiết kế kênh thông báo lỗi riêng nếu cần.
+WSDL 1.1 one-way declares no typed fault output; WS-I one-way returns no SOAP Envelope. Log errors internally and design separate error-notification mechanisms if required.
 
-### 18.5. “WSDL có output nhưng endpoint `void` cũng được”
+### 18.5. "The WSDL Has an Output, But a `void` Endpoint Is Fine"
 
-Đây là mismatch hợp đồng. Client sinh từ WSDL có thể chờ phần tử output mà server không tạo. Sửa endpoint trả `@ResponsePayload` tương ứng, hoặc sửa hợp đồng theo quy trình versioning và phối hợp đối tác.
+That is a contract mismatch. Clients generated from the WSDL may wait for an output element the server never sends. Either update the endpoint to return `@ResponsePayload`, or update the contract via proper versioning and partner coordination.
 
-### 18.6. “Không nhận response nên cứ tạo event ID mới và gửi lại”
+### 18.6. "No Response Came Back, So Generate a Fresh Event ID and Resend"
 
-Rất dễ sinh event trùng; timeout không chứng minh server chưa nhận request. Dùng khóa idempotency ổn định và quy trình tra cứu/retry rõ.
+This easily creates duplicate events; a timeout never proves the server missed the request. Keep a stable idempotency key and follow clear lookup/retry procedures.
 
-### 18.7. “Bỏ `@ResponsePayload` để tránh lỗi marshal”
+### 18.7. "Remove `@ResponsePayload` to Silence Marshalling Errors"
 
-Nếu output cần có, lỗi nằm ở JAXB model/root QName, marshaller, WSDL hoặc adapter. Không dùng `void` để che lỗi contract.
+If output is required, the defect lies in the JAXB model/root QName, marshaller, WSDL, or adapter. Never use `void` to cover up contract errors.
 
-### 18.8. “One-way không cần kiểm thử WS-Security và XML validation”
+### 18.8. "One-Way Does Not Need WS-Security or XML Validation Tests"
 
-Thông điệp one-way vẫn có thể là đầu vào độc hại hoặc không được phép. XSD validation, WS-Security, parser hardening và authorization vẫn phải được kiểm thử.
+One-way messages can still be malicious or unauthorized. XSD validation, WS-Security, parser hardening, and authorization must still be tested thoroughly.
 
-## 19. Khung quyết định thiết kế endpoint
+## 19. Endpoint Design Decision Framework
 
 ```mermaid
 flowchart TD
-    A[Operation SOAP mới] --> B{Client cần kết quả trong cùng lời gọi?}
-    B -->|Có| C[Request-response với output payload]
-    B -->|Không| D{Cần biết đã nhận bền vững?}
-    D -->|Có| E[Request-response với receipt ACCEPTED]
-    D -->|Không| F{Chấp nhận không có business reply?}
-    F -->|Không| E
-    F -->|Có| G[WSDL one-way + endpoint void]
-    G --> H[Idempotency, recovery và giám sát]
+    A[New SOAP operation] --> B{Does client need results in the same call?}
+    B -->|Yes| C[Request-response with output payload]
+    B -->|No| D{Need proof of durable acceptance?}
+    D -->|Yes| E[Request-response with ACCEPTED receipt]
+    D -->|No| F{Acceptable to have no business reply?}
+    F -->|No| E
+    F -->|Yes| G[WSDL one-way + void endpoint]
+    G --> H[Idempotency, recovery, and monitoring]
     E --> H
     C --> H
-    H --> I[Thử WSDL, SOAP client và transport]
+    H --> I[Test WSDL, SOAP client, and transport]
 ```
 
-Trước khi chốt, trả lời những câu hỏi:
+Before finalizing, answer these questions:
 
-1. Client cần biết server **đã nhận**, **đã lưu bền vững**, hay **đã xử lý xong**?
-2. Operation có thay đổi trạng thái không? Nếu có, idempotency key là gì?
-3. Khi timeout, client tra cứu trạng thái bằng cách nào?
-4. Có cần báo lỗi nghiệp vụ có cấu trúc ngay lập tức không?
-5. Đối tác có hỗ trợ WSDL one-way và profile tương ứng không?
-6. Hệ thống xử lý lỗi nền, dead-letter và replay ra sao?
-7. Có yêu cầu WS-Security, mTLS, certificate rotation, signed headers hay SOAPAction cụ thể không?
-8. Kiểm thử đã xác minh cả **contract XML** và **HTTP/SOAP exchange thực tế** chưa?
+1. Does the client need to know the server **received**, **durably stored**, or **finished processing** the message?
+2. Does the operation mutate state? If so, what is the idempotency key?
+3. After a timeout, how does the client check status?
+4. Are immediate structured business error codes needed?
+5. Do partners support WSDL one-way and the chosen profile?
+6. How does the system handle background failures, dead-letter queues, and replay?
+7. Are WS-Security, mTLS, certificate rotation, signed headers, or specific `SOAPAction` values required?
+8. Have tests verified both the **XML contract** and the **real HTTP/SOAP exchange**?
 
-Nếu các câu trả lời đòi trả dữ liệu nghiệp vụ hay fault trong cùng exchange, phương án request-response có output thường phù hợp hơn.
+If the answers call for business data or immediate faults in the same exchange, a request-response design with output is usually the better fit.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] XSD có request element rõ QName, namespace, required fields và version.
-- [ ] WSDL one-way chỉ khai báo input, không có output/fault theo portType one-way WSDL 1.1.
-- [ ] Method Spring-WS `@Endpoint` trả `void` và không có `@ResponsePayload`.
-- [ ] JAXB/`@RequestPayload` nhận đúng global element hoặc `JAXBElement` khi cần.
-- [ ] Endpoint chuyển request thành command; logic domain và persistence nằm ngoài endpoint.
-- [ ] HTTP transport response được kiểm tra; one-way theo WS-I không trả SOAP Envelope.
-- [ ] Không dùng HTTP 2xx làm bằng chứng hoàn tất nghiệp vụ.
-- [ ] Nếu cần receipt/error ngay, đã chuyển sang request-response có JAXB output/Fault thích hợp.
-- [ ] Có khóa idempotency, timeout/retry policy và cơ chế trạng thái đối với thao tác ghi.
-- [ ] Nếu xử lý nền, message được bàn giao bền vững và có worker/recovery/dead-letter.
-- [ ] XSD validation, XML parser security, WS-Security và certificate policy được cấu hình và kiểm thử.
-- [ ] Thử tích hợp với client Java/.NET/ESB thực theo WSDL đã phát hành.
-- [ ] Có metrics số event tiếp nhận, trùng, từ chối, lỗi, pending và completed.
-- [ ] Không ghi dữ liệu nhạy cảm hoặc exception nội bộ ra reply/log công khai.
-- [ ] Thay đổi từ one-way sang request-response (hoặc ngược lại) được coi là thay đổi hợp đồng cần phối hợp nâng version.
+- [ ] XSD defines the request element with clear QName, namespace, required fields, and version.
+- [ ] One-way WSDL declares only input, with no output/fault under WSDL 1.1 one-way `portType`.
+- [ ] Spring-WS `@Endpoint` method returns `void` and has no `@ResponsePayload`.
+- [ ] JAXB/`@RequestPayload` binds the exact global element or `JAXBElement` when required.
+- [ ] Endpoint translates request to command; domain logic and persistence stay outside the endpoint.
+- [ ] HTTP transport response verified; WS-I one-way emits no SOAP Envelope.
+- [ ] HTTP 2xx is never treated as proof of business completion.
+- [ ] If immediate receipts/errors are needed, switched to request-response with JAXB output/Faults.
+- [ ] Idempotency key, timeout/retry policy, and status lookup exist for write operations.
+- [ ] For background work, messages are durably handed off with worker/recovery/dead-letter handling.
+- [ ] XSD validation, XML parser security, WS-Security, and certificate policies are configured and tested.
+- [ ] Tested against real Java/.NET/ESB clients generated from the published WSDL.
+- [ ] Metrics track accepted, duplicate, rejected, errored, pending, and completed events.
+- [ ] Sensitive data and internal exceptions never leak into replies or public logs.
+- [ ] Switching between one-way and request-response is treated as a breaking contract change requiring versioning.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập 1: Đọc ý nghĩa của `void`
+### Exercise 1: Interpreting `void`
 
-Viết một `@Endpoint` nhận `NotifyShipmentEventRequest` bằng JAXB. So sánh khi method trả `void` và khi trả `NotifyShipmentEventResponse` với `@ResponsePayload`. Ghi rõ thay đổi cần thực hiện trong WSDL và cách SOAP client xử lý.
+Write an `@Endpoint` accepting `NotifyShipmentEventRequest` via JAXB. Compare returning `void` versus returning `NotifyShipmentEventResponse` with `@ResponsePayload`. Document the required WSDL changes and how SOAP clients handle each.
 
-### Bài tập 2: Kiểm tra HTTP thực
+### Exercise 2: Inspecting Real HTTP Behavior
 
-Gửi một SOAP 1.1 request hợp lệ vào one-way endpoint qua HTTPS. Ghi lại HTTP status, header, content length và entity-body. Xác định có SOAP Envelope hay không và giải thích vì sao chỉ HTTP 2xx không chứng minh event đã hoàn tất.
+Send a valid SOAP 1.1 request to a one-way endpoint over HTTPS. Record the HTTP status, headers, content length, and entity-body. Confirm whether a SOAP Envelope is present and explain why HTTP 2xx alone does not prove event completion.
 
-### Bài tập 3: Thiết kế durable inbox
+### Exercise 3: Designing a Durable Inbox
 
-Thiết kế bảng inbox gồm producer ID, event ID, payload hash, trạng thái, thời điểm nhận và thời điểm xử lý. Giả lập gửi trùng event ID cùng payload, gửi trùng ID khác payload và timeout sau commit; đề xuất cơ chế phục hồi.
+Design an inbox table with producer ID, event ID, payload hash, status, received timestamp, and processed timestamp. Simulate duplicate event IDs with identical payloads, duplicate IDs with altered payloads, and post-commit timeouts; propose recovery handling.
 
-### Bài tập 4: So sánh WSDL one-way và request-response
+### Exercise 4: Comparing One-Way and Request-Response WSDLs
 
-Từ WSDL ở mục 6, tạo thêm phiên bản request-response trả `receiptId` và `ACCEPTED`. Sinh client bằng hai công cụ khác nhau và so sánh method signature, cách đợi response, Fault handling và khả năng tương thích.
+Starting from the WSDL in section 6, create a request-response variant returning `receiptId` and `ACCEPTED`. Generate clients with two different tools and compare method signatures, response handling, Fault behavior, and interoperability.
 
-### Bài tập 5: Thử security và lỗi
+### Exercise 5: Testing Security and Errors
 
-Tạo XML request có sai namespace, thiếu `eventId`, chữ ký WS-Security không hợp lệ hoặc caller không có quyền. Kiểm tra mỗi trường hợp bị xử lý tại đúng boundary, không ghi tác dụng phụ và có thông tin quan sát phù hợp mà không phụ thuộc SOAP Fault trả về.
+Craft XML requests with wrong namespaces, missing `eventId`, invalid WS-Security signatures, or unauthorized callers. Verify each is blocked at the proper boundary without side effects and emits proper observability without relying on a returned SOAP Fault.
 
-## 22. Tài liệu đối chiếu
+## 22. Reference Materials
 
-- [Spring Web Services — Reference, Endpoint handling methods](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): mô tả `void` là kiểu trả về cho method không cần response và vai trò của `@ResponsePayload`.
-- [Spring Web Services — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): các overload gửi/nhận message và cách xử lý khi không có SOAP response.
-- [W3C — WSDL 1.1, Port Types](https://www.w3.org/TR/wsdl.html): phân biệt one-way với request-response và các thành phần input/output/fault.
-- [WS-I Basic Profile 1.1 — One-Way Operations](https://ws-i.org/Profiles/BasicProfile-1.1.html): ràng buộc về SOAP Envelope trong HTTP response và ý nghĩa giới hạn của status 2xx.
+- [Spring Web Services — Reference, Endpoint handling methods](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): describes `void` as the return type when no response is needed and the role of `@ResponsePayload`.
+- [Spring Web Services — WebServiceTemplate API](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/client/core/WebServiceTemplate.html): send/receive overloads and handling when no SOAP response arrives.
+- [W3C — WSDL 1.1, Port Types](https://www.w3.org/TR/wsdl.html): distinguishes one-way from request-response and input/output/fault elements.
+- [WS-I Basic Profile 1.1 — One-Way Operations](https://ws-i.org/Profiles/BasicProfile-1.1.html): constraints on SOAP Envelopes in HTTP responses and the limited meaning of 2xx statuses.
 
-Khi áp dụng vào dự án, đối chiếu phiên bản Spring-WS, JAXB, SOAP, WSDL và WS-I profile mà cả hai phía thực tế hỗ trợ. Những đường dẫn trên là tài liệu tham khảo; WSDL/XSD đã ký kết với đối tác vẫn là hợp đồng tích hợp cần kiểm thử.
+When applying to your project, cross-check the exact Spring-WS, JAXB, SOAP, WSDL, and WS-I profile versions supported by both sides. These links are reference documentation; the signed WSDL/XSD shared with partners remains the authoritative integration contract to test.
 
-## 23. Tổng kết
+## 23. Summary
 
-**`void` trong một Spring-WS endpoint có nghĩa là handler không tạo return value và không cung cấp SOAP response message.** Với hợp đồng WSDL one-way, service nhận input mà không công bố output. Khi chạy qua HTTP, phía client vẫn có thể nhận trạng thái transport, nhưng trạng thái đó không phải xác nhận rằng sự kiện đã được xử lý thành công.
+**`void` in a Spring-WS endpoint means the handler produces no return value and provides no SOAP response message.** With a one-way WSDL contract, the service accepts input without publishing output. Over HTTP, clients still receive a transport status, though that status does not confirm business processing succeeded.
 
-Nếu client cần receipt, kết quả hay mã lỗi có cấu trúc trong cùng lời gọi, hãy thiết kế **request-response** với XSD/WSDL output và endpoint có `@ResponsePayload`. Nếu chọn one-way, hãy đầu tư vào **idempotency, durable acceptance, phục hồi khi timeout, quan sát trạng thái và kiểm thử tương thích**. Phân biệt rõ Java method, SOAP message pattern, HTTP transport và nghiệp vụ là nền tảng để xây dựng dịch vụ Spring Web Services contract-first an toàn, dễ vận hành và phù hợp tích hợp doanh nghiệp.
+If clients need a receipt, result, or structured error code in the same call, design a **request-response** contract with XSD/WSDL output and an endpoint using `@ResponsePayload`. If you choose one-way, invest in **idempotency, durable acceptance, timeout recovery, status observability, and interoperability testing**. Keeping Java methods, SOAP exchange patterns, HTTP transport, and business logic clearly separated is essential for building safe, maintainable, enterprise-ready contract-first Spring Web Services.

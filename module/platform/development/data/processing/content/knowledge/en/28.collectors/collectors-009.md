@@ -1,11 +1,11 @@
-# Hoàn thiện kết quả bằng collectingAndThen
+# Finalizing Results with collectingAndThen
 
-> **Chương:** Collector  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời kiểm soát trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Collector  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguish batch, streaming, and distributed processing while controlling state, time windows, backpressure, errors, and result verification.
 
-Một pipeline nhận đơn hàng, tra cứu khách hàng, nhóm doanh thu rồi trả báo cáo. Khi thu thập, cấu trúc mutable như `ArrayList`, `HashMap` hoặc accumulator `(count,sum)` rất tiện để cập nhật. Tuy nhiên, bên sử dụng kết quả có thể cần một **snapshot không sửa được**, được sắp xếp, kiểm tra bất biến và có metadata rõ ràng. Nếu trả thẳng collection mutable, code phía sau dễ thay đổi dữ liệu báo cáo; nếu sao chép quá sớm, phép cộng và xử lý song song có thể khó khăn.
+A pipeline receives orders, looks up customers, groups revenue, and returns a report. During accumulation, mutable structures such as `ArrayList`, `HashMap`, or a `(count,sum)` accumulator are convenient to update. Downstream callers, however, may require an **unmodifiable snapshot**, sorted, checked for invariants, and carrying clear metadata. Returning a mutable collection directly lets subsequent code alter report data; copying too early complicates summation and parallel execution.
 
-`Collectors.collectingAndThen(downstream,finisher)` giải quyết chính xác ranh giới này: **thu thập theo một collector đã có, sau đó áp một bước hoàn thiện lên kết quả mà collector ấy tạo ra**.
+`Collectors.collectingAndThen(downstream,finisher)` addresses this exact boundary: **collect using an existing collector, then apply a finishing step to the result produced by that collector**.
 
 ```java
 List<String> ids = Stream.of("o3", "o1", "o2")
@@ -16,40 +16,40 @@ List<String> ids = Stream.of("o3", "o1", "o2")
             return List.copyOf(list);
         }
     ));
-// ["o1", "o2", "o3"], không thể add/remove/set.
+// ["o1", "o2", "o3"], cannot add/remove/set.
 ```
 
-**Điều cần nhớ:** finisher không chạy trên từng phần tử như `map`. Nó được áp vào kết quả của collector tại **đúng phạm vi**: toàn bộ lần collect, hoặc riêng từng nhóm nếu nằm dưới `groupingBy`. Kết quả trong RAM dù immutable vẫn chưa phải dữ liệu đã commit hay publish.
+**Important note:** the finisher does not run per element like `map`. It runs on the collector's result at its **exact scope**: the whole collect pass, or per group when nested inside `groupingBy`. An in-RAM result—even if immutable—is not yet committed or published data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích `Collector<T,A,R>` và chữ ký `collectingAndThen` với kết quả sau hoàn thiện `RR`.
-2. Phân biệt supplier, accumulator, combiner và finisher khi chạy tuần tự hoặc song song.
-3. Hiểu characteristic `IDENTITY_FINISH` bị loại khỏi collector bọc bằng `collectingAndThen`.
-4. Kết hợp `toList`, `toCollection`, `mapping`, `groupingBy`, `partitioningBy`, `counting`, `reducing` và `maxBy`.
-5. Tạo list/map unmodifiable, sort, tính average từ sum/count, kiểm tra invariant và đóng gói DTO nghiệp vụ.
-6. Phân biệt finisher **mỗi group** với finisher **toàn report**.
-7. Nhận biết null, empty, thứ tự, shallow immutability, mutability, chi phí sao chép và khả năng parallel.
-8. Viết ví dụ Java 17 gồm tham chiếu khách hàng, dedup order, grouping nhiều chiều, finisher và đối soát.
-9. Giải thích ranh giới finisher trong batch/streaming/distributed, retry/checkpoint và publication.
-10. Thiết kế kiểm thử, metric và xử lý lỗi cho kết quả đã hoàn thiện nhưng chưa commit.
+1. Explain `Collector<T,A,R>` and the signature of `collectingAndThen` producing finished type `RR`.
+2. Distinguish `supplier`, `accumulator`, `combiner`, and `finisher` in sequential and parallel runs.
+3. Explain why `IDENTITY_FINISH` is stripped from a collector wrapped by `collectingAndThen`.
+4. Combine `toList`, `toCollection`, `mapping`, `groupingBy`, `partitioningBy`, `counting`, `reducing`, and `maxBy`.
+5. Produce unmodifiable lists/maps, sort, compute averages from sum/count, assert invariants, and wrap business DTOs.
+6. Distinguish a **per-group** finisher from a **whole-report** finisher.
+7. Identify risks around nulls, empty inputs, ordering, shallow immutability, mutability, copy costs, and parallelism.
+8. Write a Java 17 example covering customer references, order dedup, multi-dimensional grouping, finishers, and reconciliation.
+9. Explain finisher boundaries in batch/streaming/distributed pipelines, retries/checkpoints, and publication.
+10. Design tests, metrics, and error handling for finalized yet uncommitted results.
 
-## 2. Cấu trúc một Collector
+## 2. Structure of a Collector
 
-`Collector<T,A,R>` dùng ba kiểu:
+`Collector<T,A,R>` uses three type parameters:
 
-- `T` là kiểu phần tử đầu vào.
-- `A` là accumulator state; thường mutable và thuộc quyền quản lý của reduction.
-- `R` là kiểu kết quả cuối sau khi hoàn tất.
+- `T` is the input element type.
+- `A` is the accumulator state, typically mutable and owned by the reduction.
+- `R` is the final result type after finishing.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `supplier()` | Tạo accumulator mới | `ArrayList::new`, `SummaryAcc::new` |
-| `accumulator()` | Đưa một phần tử vào state | `list.add(e)`, `acc.add(e)` |
-| `combiner()` | Gộp hai partial accumulators | `left.addAll(right); return left` |
-| `finisher()` | Chuyển accumulator thành result | `List.copyOf`, `acc.freeze()` |
+| `supplier()` | Create a fresh accumulator | `ArrayList::new`, `SummaryAcc::new` |
+| `accumulator()` | Fold one element into state | `list.add(e)`, `acc.add(e)` |
+| `combiner()` | Merge two partial accumulators | `left.addAll(right); return left` |
+| `finisher()` | Convert accumulator into result | `List.copyOf`, `acc.freeze()` |
 
 ```mermaid
 flowchart LR
@@ -59,9 +59,9 @@ flowchart LR
     F --> R["Final result R"]
 ```
 
-Không được giả định combiner luôn chạy một lần hay supplier chỉ được gọi một lần. Với stream song song, framework có thể tạo nhiều partial accumulators. Collector đúng cần **fresh supplier**, accumulator với ownership phù hợp và combiner giữ nguyên ý nghĩa phép tổng hợp.
+Never assume the combiner runs only once or the supplier is invoked only once. On parallel streams, the framework may allocate many partial accumulators. A valid Collector needs a **fresh supplier**, an accumulator respecting ownership, and a combiner preserving aggregation semantics.
 
-## 3. Chữ ký của collectingAndThen
+## 3. Signature of collectingAndThen
 
 ```java
 public static <T, A, R, RR> Collector<T, A, RR>
@@ -71,12 +71,12 @@ public static <T, A, R, RR> Collector<T, A, RR>
     )
 ```
 
-- `downstream` nhận `T` và hoàn thiện thành `R`.
-- Hàm `finisher` nhận **R cuối**, biến nó thành `RR`.
-- Collector được trả lại có đầu vào `T` và kết quả `RR`.
-- Có thể đổi kiểu: `List<T> → Report`, `Optional<Order> → String`, `SummaryAcc → Summary`, `Map<K,V> → Snapshot`.
+- `downstream` accepts `T` and finishes into `R`.
+- `finisher` receives the **final `R`** and converts it into `RR`.
+- The returned collector accepts `T` and yields `RR`.
+- It can change result types: `List<T> → Report`, `Optional<Order> → String`, `SummaryAcc → Summary`, `Map<K,V> → Snapshot`.
 
-### Không nhầm với map
+### Do Not Confuse with map
 
 ```java
 List<String> a = Stream.of(" hcm ", " hn ")
@@ -90,26 +90,26 @@ List<String> b = Stream.of(" hcm ", " hn ")
     ));
 ```
 
-`map` là phép biến đổi **từng input**; finisher của B chạy trên **danh sách đã thu**. Đẩy toàn bộ phép biến đổi per-element vào finisher có thể materialize thừa một list và khó tách lỗi dữ liệu theo record.
+`map` transforms **each input element**; B's finisher runs on **the already-collected list**. Pushing per-element transformations into a finisher materializes an extra list unnecessarily and makes isolating per-record data errors harder.
 
-### Finisher chạy ở đâu?
+### Where Does the Finisher Run?
 
 ```text
 stream.collect(collectingAndThen(...))
-  → finisher cho kết quả cuối của lần collect
+  → finisher runs on the final result of the collect call
 
 groupingBy(key, collectingAndThen(...))
-  → finisher cho từng key có group
+  → finisher runs once for each populated key
 
 collectingAndThen(groupingBy(...), Map::copyOf)
-  → finisher nhận toàn map đã hoàn thiện
+  → finisher receives the entire finished map
 ```
 
-Khi song song, kết quả các partial accumulators thường được combine trước khi áp finisher. Không dùng finisher để làm hành động cần thực hiện mỗi phần tử.
+When executing in parallel, partial accumulators are combined before the finisher runs. Never use a finisher for work that needs to happen per element.
 
-## 4. Characteristics và IDENTITY_FINISH
+## 4. Characteristics and IDENTITY_FINISH
 
-`Collector.Characteristics.IDENTITY_FINISH` cho phép xem accumulation result đã chính là final result. `Collector.of(supplier,accumulator,combiner)` ba tham số có identity finish.
+`Collector.Characteristics.IDENTITY_FINISH` indicates that the accumulation state can serve directly as the final result. Three-argument `Collector.of(supplier,accumulator,combiner)` carries identity finish.
 
 ```java
 Collector<String, ?, List<String>> result =
@@ -119,17 +119,17 @@ Collector<String, ?, List<String>> result =
     );
 ```
 
-Do phải chuyển accumulator mutable thành output unmodifiable, collector bọc bằng `collectingAndThen` **không giữ `IDENTITY_FINISH`**.
+Because it converts the mutable accumulator into an unmodifiable output, a collector wrapped with `collectingAndThen` **never retains `IDENTITY_FINISH`**.
 
-| Characteristic | Ý nghĩa | Khi bọc |
+| Characteristic | Meaning | When Wrapped |
 | --- | --- | --- |
-| `IDENTITY_FINISH` | Có thể bỏ finisher dạng identity | Bị loại |
-| `UNORDERED` | Collector không cần encounter order | Giữ từ downstream khi có |
-| `CONCURRENT` | Cho phép accumulate đồng thời theo contract | Không tự xuất hiện; phụ thuộc downstream |
+| `IDENTITY_FINISH` | Identity finisher can be skipped | Removed |
+| `UNORDERED` | Collector does not preserve encounter order | Preserved from downstream if present |
+| `CONCURRENT` | Allows concurrent accumulation per contract | Not added automatically; depends on downstream |
 
-Một finisher dùng `List.copyOf` **không** biến collector có mutable accumulator dùng sai thành thread-safe. Nếu finisher cần thứ tự, downstream và nguồn phải có ordering phù hợp.
+Wrapping with `List.copyOf` **does not** make a collector with an unsafe mutable accumulator thread-safe. If the finisher relies on element order, both the downstream collector and source must preserve that order.
 
-## 5. List kết quả: chọn đúng hợp đồng
+## 5. Result Lists: Choosing the Right Contract
 
 ```java
 List<String> result = ids.stream()
@@ -139,20 +139,21 @@ List<String> result = ids.stream()
     ));
 ```
 
-| Cách lấy kết quả | Khả năng sửa | Null policy |
+| Way to Obtain Result | Mutability | Null Policy |
 | --- | --- | --- |
-| `Stream.toList()`, Java 16+ | Không sửa được | Java 17 cho phép null |
-| `Collectors.toList()` | **Không cam kết** mutability/type | Không dùng làm validator |
-| `Collectors.toUnmodifiableList()` | Không sửa được | Từ chối null |
-| `collectingAndThen(toList(),List::copyOf)` | Không sửa được | Từ chối null ở finisher |
-| `toCollection(ArrayList::new)` | Mutable ArrayList | ArrayList nhận null |
-| `Collections.unmodifiableList(backing)` | Unmodifiable **view** | Backing thay thì view cũng đổi |
-| `List.copyOf(source)` | Unmodifiable snapshot cấu trúc | Từ chối null |
+| `Stream.toList()`, Java 16+ | Unmodifiable | Java 17 allows null |
+| `Collectors.toList()` | **No guarantee** on mutability/type | Never use as a validator |
+| `Collectors.toUnmodifiableList()` | Unmodifiable | Rejects null |
+| `collectingAndThen(toList(),List::copyOf)` | Unmodifiable | Rejects null in finisher |
+| `toCollection(ArrayList::new)` | Mutable `ArrayList` | `ArrayList` allows null |
+| `Collections.unmodifiableList(backing)` | Unmodifiable **view** | Changes to backing list show through |
+| `List.copyOf(source)` | Structurally unmodifiable snapshot | Rejects null |
 
-**`List.copyOf` và `Map.copyOf` chỉ bất biến nông:** nếu một value là `MutableOrder`, người giữ tham chiếu khác vẫn có thể thay nội dung của nó. Dùng record với `String`, `BigDecimal`, `Instant`, defensive copy cho collection lồng nhau nếu cần deep immutability.
+**`List.copyOf` and `Map.copyOf` are only shallowly immutable:** if a value is a `MutableOrder`, anyone still holding a reference can mutate its fields. Use records holding `String`, `BigDecimal`, `Instant`, and defensive copies of nested collections when deep immutability is needed.
 
-Nếu chỉ muốn list read-only và không cần logic hoàn thiện, dùng `Stream.toList()` thường rõ hơn. Dùng `collectingAndThen` khi cần thêm sort, validation, summary hoặc DTO cuối.
-## 6. Hoàn thiện danh sách đã sắp xếp
+If you only need a read-only list with no extra finishing logic, `Stream.toList()` is usually cleaner. Use `collectingAndThen` when you also need sorting, validation, summarization, or building a final DTO.
+
+## 6. Finalizing a Sorted List
 
 ```java
 List<String> sortedIds = ids.stream()
@@ -165,9 +166,9 @@ List<String> sortedIds = ids.stream()
     ));
 ```
 
-Finisher có thể sửa **working accumulator** trước khi trả immutable result. Nếu cần sort từng record theo amount, hãy có comparator ổn định và tie-break ID/revision để kết quả tái lập. Không dựa vào thứ tự ngẫu nhiên của `HashMap` hoặc completion order của worker.
+A finisher can sort the **working accumulator** before returning an immutable result. When sorting records by amount, include a deterministic ID/revision tie-breaker so results reproduce cleanly. Never rely on `HashMap` key order or worker completion order.
 
-### Top-K không nên luôn gom và sort toàn bộ
+### Top-K Should Not Always Collect and Sort Everything
 
 ```java
 List<Order> top3 = orders.stream()
@@ -182,9 +183,9 @@ List<Order> top3 = orders.stream()
     ));
 ```
 
-Đây là snippet theo ngữ cảnh. Nó giữ N records, sort O(N log N), rồi lấy T=3. Nếu N rất lớn và T nhỏ, bounded heap O(N log T) thời gian/O(T) bộ nhớ thường tốt hơn. Finisher là **vị trí chuyển đổi kết quả**, không phải lời hứa tối ưu thuật toán.
+This snippet is illustrative. It retains all N records, sorts in O(N log N), and slices T=3. When N is huge and T is small, a bounded heap with O(N log T) time and O(T) memory is far better. A finisher is a **result transformation point**, not an automatic algorithmic optimizer.
 
-## 7. Validation sau khi thu thập
+## 7. Post-Collection Validation
 
 ```java
 record BatchResult(List<String> ids, long count) {}
@@ -205,23 +206,23 @@ BatchResult report = ids.stream()
     ));
 ```
 
-Cần import `Set` và `HashSet`. Trong phạm vi hữu hạn, kiểm uniqueness tại finisher có thể hợp lý, nhưng dựng Set sẽ tốn O(D) state. Với dữ liệu không giới hạn hoặc nhiều partition, một Set RAM không đủ giải quyết replay/dedup bền.
+Import `Set` and `HashSet`. Over a bounded scope, verifying uniqueness in the finisher can work, though building the Set uses O(D) state. For unbounded data or multiple partitions, an in-RAM Set cannot solve durable replay/dedup.
 
-| Kiểm tra | Vị trí nên dùng |
+| Check | Right Place |
 | --- | --- |
-| Parse amount/region một record | `map` sang typed validation decision trước collect |
-| Sort/copy result | Finisher của list |
-| Average count/sum của một group | Finisher của downstream group |
-| Đủ expected groups, tổng count/amount | Finisher ngoài grouping hoặc validation stage |
-| Có đủ source partitions/offsets | Source manifest/barrier ngoài collector |
-| Sink commit/ack nguồn | Transaction/checkpoint protocol ngoài collector |
-| Gửi email/webhook | Durable outbox/worker riêng |
+| Parse single record amount/region | `map` to typed validation decision before `collect` |
+| Sort/copy result | List finisher |
+| Group average from `count/sum` | Group downstream finisher |
+| Verify all expected groups, total count/amount | Outer grouping finisher or validation stage |
+| Verify all source partitions/offsets | Source manifest/barrier outside collector |
+| Sink commit / source ACK | Transaction/checkpoint protocol outside collector |
+| Send email/webhook | Durable outbox/separate worker |
 
-Nếu finisher ném exception vì invariant sai, terminal collect thất bại. **Side effect đã thực hiện ở `map`, `peek` hoặc collector không tự rollback.** Hãy giữ biến đổi/finisher thuần và tách ghi bền sang giai đoạn sau.
+If a finisher throws because an invariant failed, terminal `collect` fails. **Any side effects triggered in `map`, `peek`, or the collector do not automatically roll back.** Keep transforms and finishers pure, and move durable writes to a subsequent stage.
 
-## 8. Kết hợp `mapping`, `groupingBy` và `collectingAndThen`
+## 8. Combining `mapping`, `groupingBy`, and `collectingAndThen`
 
-Bài toán: nhóm order theo region, mỗi nhóm có danh sách ID đã sort và không thể sửa.
+Problem: group orders by region, returning a sorted, unmodifiable list of order IDs per group.
 
 ```java
 Map<String, List<String>> idsByRegion =
@@ -241,14 +242,14 @@ Map<String, List<String>> idsByRegion =
         ));
 ```
 
-Cơ chế:
+Mechanics:
 
-1. `groupingBy` phân nhóm theo khóa.
-2. `mapping` chuyển mỗi `Order` thành ID.
-3. `toCollection` giữ danh sách tạm cho một nhóm.
-4. **Finisher bên trong** sort và tạo danh sách unmodifiable **cho từng nhóm**.
+1. `groupingBy` partitions by key.
+2. `mapping` extracts each `Order`'s ID.
+3. `toCollection` builds a temporary list per group.
+4. The **inner finisher** sorts and freezes the list **for each group**.
 
-Map bên ngoài vẫn không được đảm bảo unmodifiable. Muốn đóng băng cấu trúc ngoài:
+The outer Map is still not guaranteed unmodifiable. To freeze the outer structure as well:
 
 ```java
 Map<String, List<String>> immutable =
@@ -271,11 +272,11 @@ Map<String, List<String>> immutable =
         ));
 ```
 
-**Finisher bên trong** chạy theo từng group; **finisher bên ngoài** chạy trên map đã hoàn thiện. `Map.copyOf` không cam kết iteration order, nên muốn xuất CSV có thứ tự thì sort entries trước khi in.
+The **inner finisher** runs per group; the **outer finisher** runs on the finished map. `Map.copyOf` does not guarantee iteration order, so sort entries explicitly before exporting CSVs.
 
-## 9. Một group vắng mặt không được tự tạo
+## 9. Absent Groups Are Not Created Automatically
 
-Một sai lầm phổ biến là viết `if(count==0) throw` trong finisher từng group rồi tin rằng nó sẽ phát hiện group thiếu. `groupingBy` chỉ tạo key khi có phần tử thuộc key. Nếu group HN/VND bắt buộc nhưng không có input, **không có finisher nào được gọi cho key ấy**.
+A common mistake is writing `if(count==0) throw` inside a per-group finisher expecting it to catch missing groups. `groupingBy` creates a key only when an element maps to it. If group `HN/VND` is mandatory yet receives zero inputs, **no finisher is ever called for that key**.
 
 ```mermaid
 flowchart TD
@@ -289,15 +290,15 @@ flowchart TD
     M --> V["Outer finisher with expected manifest"]
 ```
 
-Để kiểm tra **đủ group**, cần `expectedKeys` hoặc manifest ở finisher ngoài hoặc bước đối soát. Để kiểm tra `sum,count,average` trong một group, finisher bên trong là đúng phạm vi.
+To verify **group completeness**, check `expectedKeys` or manifests in an outer finisher or reconciliation step. Checking `sum,count,average` inside a single group belongs in the inner finisher.
 
-### Map copy không phải deep freeze
+### Map Copy Is Not a Deep Freeze
 
-`Map.copyOf(map)` khóa cấu trúc map nhưng không làm `List<MutableOrder>` hay `MutableSummary` trong value trở thành bất biến. Nếu cần snapshot sâu, hãy hoàn thiện **từng value** trước, rồi hoàn thiện **map ngoài**.
+`Map.copyOf(map)` freezes map structure without freezing mutable values such as `List<MutableOrder>` or `MutableSummary`. When a deep snapshot is required, finalize **every value** first, then freeze the **outer map**.
 
-## 10. `partitioningBy` có nhánh rỗng
+## 10. `partitioningBy` and Empty Branches
 
-`partitioningBy(predicate,downstream)` tạo hai nhánh Boolean trong kết quả, kể cả khi một nhánh không có phần tử.
+`partitioningBy(predicate,downstream)` creates both Boolean branches in the result even when one branch has zero elements.
 
 ```java
 Map<Boolean, List<Integer>> result =
@@ -311,9 +312,9 @@ Map<Boolean, List<Integer>> result =
 // true=[2,4,6], false=[].
 ```
 
-Nếu dùng `maxBy` + `Optional::orElseThrow` trong downstream của `partitioningBy`, nhánh trống có thể làm finisher ném. Điều đó chỉ hợp lý nếu business contract bắt cả hai nhánh không rỗng. Khác biệt cần nhớ: **`groupingBy` không tạo group cho khóa vắng mặt, còn `partitioningBy` tạo cả hai nhánh**.
+Using `maxBy` + `Optional::orElseThrow` inside `partitioningBy` causes the empty branch's finisher to throw. That makes sense only if the business contract forbids empty branches. Key distinction: **`groupingBy` creates no group for absent keys, whereas `partitioningBy` creates both branches**.
 
-## 11. Hoàn thiện `Optional` sau `maxBy`
+## 11. Finalizing `Optional` After `maxBy`
 
 ```java
 String biggestId = orders.stream()
@@ -326,9 +327,9 @@ String biggestId = orders.stream()
     ));
 ```
 
-`maxBy` cho `Optional<Order>`; finisher chuyển sang `String` theo empty policy. Nếu stream rỗng có ý nghĩa, dùng `Optional<String>` hoặc một typed result có reason. Nếu luôn phải có winner, `orElseThrow` có thể hợp lệ nhưng phải có test đầu vào rỗng.
+`maxBy` produces `Optional<Order>`; the finisher converts it to `String` per empty policy. If an empty stream is meaningful, return `Optional<String>` or a typed result with a reason. If a winner is always mandatory, `orElseThrow` is fine provided empty inputs are tested.
 
-Với hai order cùng amount, comparator chỉ theo amount có thể chưa định nghĩa winner tái lập. Thêm tie-break theo ID/revision:
+When two orders tie on amount, comparing only by amount yields non-deterministic winners. Add an ID/revision tie-breaker:
 
 ```java
 Comparator<Order> ranking =
@@ -336,11 +337,11 @@ Comparator<Order> ranking =
         .thenComparing(Order::orderId);
 ```
 
-Theo comparator này, `maxBy` chọn ID lớn hơn khi amount bằng nhau. Nếu nghiệp vụ muốn ưu tiên ID nhỏ hơn, định nghĩa comparator theo ý đó.
+With this comparator, `maxBy` chooses the larger ID on ties. If business logic wants the smaller ID on ties, adjust the comparator accordingly.
 
-## 12. Count, sum rồi average ở finisher
+## 12. Count and Sum, Then Average in the Finisher
 
-Tính average chính xác cần giữ `(sum,count)`, không lấy average của các worker rồi chia đều.
+Exact averaging must keep `(sum,count)` instead of taking the unweighted mean of worker averages:
 
 ```text
 worker A: count=100, sum=1000, avg=10
@@ -352,7 +353,7 @@ worker B: count=1,   sum=100,  avg=100
 =\frac{1100}{101}\approx 10.89.
 \]
 
-Trung bình các average `(10+100)/2=55` là sai.
+Averaging the averages `(10+100)/2=55` is wrong.
 
 ```java
 record Summary(long count, BigDecimal sum, BigDecimal avg) {}
@@ -387,7 +388,7 @@ static final class Acc {
 }
 ```
 
-Snippet cần import `BigDecimal`, `RoundingMode` và nằm trong class. Scale 2 và `HALF_UP` là policy minh họa; dữ liệu tài chính thật cần quy tắc rounding/precision và currency version cụ thể.
+This snippet requires importing `BigDecimal` and `RoundingMode` inside a class. Scale 2 and `HALF_UP` illustrate the policy; real financial systems need pinned rounding/precision rules and currency versions.
 
 ```java
 Collector<BigDecimal, ?, Summary> collector =
@@ -401,16 +402,17 @@ Collector<BigDecimal, ?, Summary> collector =
     );
 ```
 
-`Collector.of` ba tham số có identity finish ở accumulator; `collectingAndThen` tạo result `Summary` với finisher mới. Nếu input rỗng, `freeze` trên đây ném theo policy; hãy dùng empty summary hoặc Optional nếu rỗng hợp lệ.
-## 13. Java 17: ví dụ tổng hợp, finisher và đối soát
+Three-argument `Collector.of` has identity finish on the accumulator; `collectingAndThen` produces `Summary` with the new finisher. On empty inputs, `freeze` above throws per policy; return an empty summary or `Optional` if emptiness is valid.
 
-Ví dụ chạy độc lập, không cần DB/broker: **5 dòng customer reference** (một c1/RETAIL lặp giống hệt) thành **4 khách hàng unique**; **11 dòng orders** có một replay o02, một CANCELLED, một PAID không tìm thấy customer c9, còn **8 đơn hàng được nhận** vào **4 groups** theo `(region,currency,segment)`.
+## 13. Java 17: Full Aggregation, Finisher, and Reconciliation Example
 
-Một collector dùng `MutableSummary` và finisher để xuất `Summary(count,sum,average)`; collector khác dùng `mapping` để sắp xếp và đóng băng danh sách order ID từng group; finisher ngoài đóng băng toàn Map. Các bất biến được đối chiếu với `Collectors.counting()` và tổng tiền theo currency.
+This standalone example needs no DB or broker: **5 customer reference rows** (with one identical duplicate `c1/RETAIL`) become **4 unique customers**; **11 order rows** include one replay `o02`, one `CANCELLED`, and one `PAID` referencing missing customer `c9`, leaving **8 accepted orders** across **4 groups** keyed by `(region,currency,segment)`.
 
-**Giới hạn:** chương trình chỉ xử lý một batch trong RAM. Đây không phải kiểm chứng durability hay exactly-once xuyên crash. Các phần sau tách riêng sink/transaction/checkpoint.
+One collector uses `MutableSummary` and a finisher to emit `Summary(count,sum,average)`; another uses `mapping` to sort and freeze each group's order ID list; an outer finisher freezes the entire Map. Invariants are verified against `Collectors.counting()` and per-currency totals.
 
-Lưu `CollectingAndThenDemo.java` và dùng Java 17+.
+**Limitation:** the program runs a single batch in RAM. It does not prove durability or exactly-once behavior across crashes. Later sections cover sinks, transactions, and checkpoints separately.
+
+Save as `CollectingAndThenDemo.java` and run on Java 17+.
 
 ```java
 import java.math.BigDecimal;
@@ -625,7 +627,7 @@ public class CollectingAndThenDemo {
                 "200.00", "PAID")
         );
 
-        // Sau đây phân loại rồi chạy collectingAndThen.
+        // Classify inputs first, then run collectingAndThen.
         Map<String, Order> seen = new HashMap<>();
         List<Enriched> accepted = new ArrayList<>();
         int replay = 0;
@@ -668,7 +670,7 @@ public class CollectingAndThenDemo {
                 && accepted.size() == 8,
             "Input classification mismatch");
 
-        // Accumulator mutable, kết quả Summary immutable.
+        // Mutable accumulator, immutable Summary result.
         Collector<Enriched, ?, Summary> summaryCollector =
             Collectors.collectingAndThen(
                 Collector.of(
@@ -679,7 +681,7 @@ public class CollectingAndThenDemo {
                 MutableSummary::freeze
             );
 
-        // Inner finisher theo group, outer finisher trên map.
+        // Inner finisher per group, outer finisher on the map.
         Map<GroupKey, Summary> summaries =
             accepted.stream().collect(
                 Collectors.collectingAndThen(
@@ -691,7 +693,7 @@ public class CollectingAndThenDemo {
             );
         check(summaries.size() == 4, "Wrong group count");
 
-        // mapping Order -> ID, sort và freeze từng group.
+        // Map Order -> ID, sort and freeze per group.
         Collector<Enriched, ?, List<String>> idsCollector =
             Collectors.collectingAndThen(
                 Collectors.mapping(
@@ -729,7 +731,7 @@ public class CollectingAndThenDemo {
             ).add("o99"),
             "Inner List must reject mutation");
 
-        // Oracle đếm độc lập bằng groupingBy/counting.
+        // Independent count oracle using groupingBy/counting.
         Map<GroupKey, Long> countOracle =
             accepted.stream()
                 .collect(Collectors.groupingBy(
@@ -762,7 +764,7 @@ public class CollectingAndThenDemo {
                     new BigDecimal("15.00")) == 0,
             "Currency totals disagree");
 
-        // Finisher TOÀN CỤC, sort N trước khi lấy top-3.
+        // GLOBAL finisher, sorts all N before slicing top-3.
         List<String> top3 =
             accepted.stream().collect(
                 Collectors.collectingAndThen(
@@ -787,7 +789,7 @@ public class CollectingAndThenDemo {
         check(top3.equals(List.of("o02", "o01", "o08")),
             "Wrong top3");
 
-        // Finisher xử lý Optional khi collection rỗng.
+        // Finisher handles Optional when collection is empty.
         String largest = accepted.stream()
             .collect(Collectors.collectingAndThen(
                 Collectors.maxBy(
@@ -839,7 +841,7 @@ public class CollectingAndThenDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 References=5 unique=4 duplicateEquivalent=1
@@ -856,61 +858,62 @@ Collectors counting reconciliation: PASS
 Validation: PASS
 ```
 
-### 13.1. Phạm vi các finisher trong demo
+### 13.1. Scope of Finishers in the Demo
 
-- `summaryCollector` tạo một `Summary` sau khi mọi `Enriched` thuộc **một group** đã được tích lũy và combine.
-- `idsCollector` tạo một `List<String>` đã sort, unmodifiable, **cho từng group**.
-- Finisher `Map::copyOf` bên ngoài nhận **Map hoàn chỉnh**, không chạy mỗi phần tử.
-- Collector top-3 sort **toàn bộ tám accepted records**, vì vậy không tiết kiệm bộ nhớ bằng heap.
-- `maxBy` tạo `Optional<Enriched>`, finisher chuyển sang ID hoặc giá trị `"NONE"` theo chính sách.
+- `summaryCollector` builds one `Summary` after all `Enriched` items for **one group** are accumulated and combined.
+- `idsCollector` builds one sorted, unmodifiable `List<String>` **per group**.
+- Outer finisher `Map::copyOf` receives the **complete Map**, not per element.
+- The top-3 collector sorts **all eight accepted records**, so it does not save memory like a heap.
+- `maxBy` produces `Optional<Enriched>`, and its finisher converts it to an ID or `"NONE"` per policy.
 
-### 13.2. Vì sao demo vẫn cần dedup trước collector?
+### 13.2. Why Does the Demo Still Need Dedup Before the Collector?
 
-Nếu order `o02` replay được đưa vào collector hai lần, finisher vẫn hoạt động đúng **về kỹ thuật** nhưng doanh thu sẽ bị cộng thêm 200 VND. Bài toán dedup phải giải theo logical ID và conflict policy **trước khi tổng hợp**, kể cả khi source gửi lại bản giống hệt.
+If replayed order `o02` enters the collector twice, the finisher still executes properly **technically**, yet revenue increases by an extra 200 VND. Deduplication must be solved by logical ID and conflict policy **before aggregating**, even when the source sends identical copies.
 
-### 13.3. Vì sao Map không được in trực tiếp?
+### 13.3. Why Is the Map Not Printed Directly?
 
-`Map.copyOf` không bảo đảm thứ tự keys. Mã tạo `orderedKeys` và sort bằng comparator `region/currency/segment`, cho output tái lập. Nếu nguồn là unordered/parallel, không dùng order ngẫu nhiên để giải quyết revision hay chọn winner.
+`Map.copyOf` does not guarantee key order. The code creates `orderedKeys` and sorts by `region/currency/segment` for reproducible output. When sources are unordered or parallel, never use random order to resolve revisions or pick winners.
 
-### 13.4. Vì sao số tiền có hai đơn vị riêng?
+### 13.4. Why Are Monetary Totals Split into Two Units?
 
-Tám accepted orders có:
+The eight accepted orders total:
 
 \[
 \mathrm{VND}=150+280+90=520,\qquad
 \mathrm{USD}=15.
 \]
 
-Không cộng 520 VND và 15 USD thành “535 tiền” không có currency. Average được tính **trong từng group** từ count/sum, không lấy average của các nhóm rồi chia đều.
+Never combine `520 VND` and `15 USD` into "535 money" lacking currency. Averages are computed **within each group** from count and sum, never by averaging group averages equally.
 
-### 13.5. Demo có đảm bảo output bền không?
+### 13.5. Does the Demo Guarantee Durable Output?
 
-Không. `Map.copyOf` và `Summary` chỉ là giá trị trong RAM. Nếu process chết trước sink commit, dữ liệu có thể mất. Nếu source ack trước commit, replay có thể không khôi phục đủ. Bước publication phải được thiết kế riêng.
-## 14. Khi nào nên dùng collectingAndThen, khi nào không?
+No. `Map.copyOf` and `Summary` live only in RAM. If the process dies before sink commit, in-RAM results vanish. If the source ACKs before commit, replay may fail to recover everything. Publication must be designed separately.
 
-Không nên biến `collectingAndThen` thành giải pháp mặc định cho mọi terminal operation.
+## 14. When to Use collectingAndThen vs. When Not To
 
-| Mục tiêu | Lựa chọn thường rõ nghĩa hơn |
+Do not make `collectingAndThen` your default for every terminal operation.
+
+| Goal | Often Clearer Alternative |
 | --- | --- |
-| Chỉ cần list unmodifiable, Java 17 cho phép null | `Stream.toList()` |
-| Cần list unmodifiable và không có null | `Collectors.toUnmodifiableList()` |
-| Cần mutable ArrayList | `Collectors.toCollection(ArrayList::new)` |
-| Cần sort và đóng băng sau collect | `collectingAndThen(toCollection(...),sortAndCopy)` |
-| Chỉ cần count theo key | `groupingBy(key,counting())` |
-| Chỉ cần sum theo key | `groupingBy(key,reducing(...))` |
-| Cần count/sum/average DTO cuối | Accumulator `(count,sum)` + finisher |
-| Cần map kết quả không thể sửa | `collectingAndThen(groupingBy(...),Map::copyOf)` |
-| Cần max với chính sách empty | `collectingAndThen(maxBy(...),resolveOptional)` |
-| Cần chọn top-T từ N rất lớn | Bounded heap thay vì full-sort N trong finisher |
-| Cần chặn dữ liệu sai riêng từng record | Typed validation trước collect |
-| Cần ghi file/DB và ack nguồn | Giao thức sink/checkpoint riêng |
-| Cần giữ keyed state xuyên nhiều batch | State store/engine streaming, không chỉ collector |
+| Simply want an unmodifiable list, Java 17 allows null | `Stream.toList()` |
+| Want an unmodifiable list rejecting null | `Collectors.toUnmodifiableList()` |
+| Want a mutable `ArrayList` | `Collectors.toCollection(ArrayList::new)` |
+| Need sort and freeze after collect | `collectingAndThen(toCollection(...),sortAndCopy)` |
+| Only need per-key counts | `groupingBy(key,counting())` |
+| Only need per-key sums | `groupingBy(key,reducing(...))` |
+| Need final count/sum/average DTO | `(count,sum)` accumulator + finisher |
+| Need unmodifiable result map | `collectingAndThen(groupingBy(...),Map::copyOf)` |
+| Need max with empty policy | `collectingAndThen(maxBy(...),resolveOptional)` |
+| Need top-T from huge N | Bounded heap instead of full-sort N inside finisher |
+| Need per-record error isolation | Typed validation prior to `collect` |
+| Need file/DB writes and source ACK | Dedicated sink/checkpoint protocol |
+| Need keyed state across multiple batches | State store/streaming engine, not just a collector |
 
-Finisher hữu ích nhất khi **kết quả thu thập cần một chuyển đổi cuối có ý nghĩa nghiệp vụ**: freeze, validate, tính một đại lượng phụ thuộc toàn nhóm, gắn metadata hoặc đổi kiểu kết quả. Một phép `map` thuần cho mỗi phần tử vẫn nên nằm ở intermediate stage.
+A finisher is most valuable when the **collected result needs a meaningful final transformation**: freezing, validating, computing a group-wide metric, attaching metadata, or changing result types. Pure per-element transformations belong in intermediate `map` stages.
 
-### `Collectors.teeing` là một lựa chọn khác
+### `Collectors.teeing` Is Another Option
 
-Trên Java 12+, `Collectors.teeing(downstream1,downstream2,merger)` cho phép thu hai đại lượng rồi hợp nhất kết quả, ví dụ count và sum. Nếu `merger` đã trả đúng DTO cuối, không nhất thiết phải bọc thêm `collectingAndThen`. Dùng cái nào làm code dễ đọc và kiểm chứng hơn.
+On Java 12+, `Collectors.teeing(downstream1,downstream2,merger)` gathers two quantities and merges them, e.g., count and sum. If `merger` already returns the desired final DTO, there is no need to wrap it in `collectingAndThen`. Pick whichever yields clearer, more testable code.
 
 ```java
 record CountAndSum(long count, BigDecimal sum) {}
@@ -926,11 +929,11 @@ CountAndSum result = amounts.stream()
     ));
 ```
 
-Đây là snippet theo ngữ cảnh; `amounts` là `Stream/Collection<BigDecimal>` thích hợp, import cần thiết. Nếu cần kiểm tra count/sum và tính average sau đó, có thể dùng `collectingAndThen(teeing(...),finishSummary)`, nhưng đừng thêm wrapper vô ích.
+This snippet is contextual; `amounts` is an appropriate `Stream/Collection<BigDecimal>` with required imports. If you need post-check validation on count/sum and then compute an average, `collectingAndThen(teeing(...),finishSummary)` works, though avoid redundant wrappers.
 
-## 15. Null, empty, order và ownership
+## 15. Null, Empty, Order, and Ownership
 
-### Null policy thay đổi tại finisher
+### Null Policy Can Change at the Finisher
 
 ```java
 List<String> withNull =
@@ -939,12 +942,12 @@ List<String> withNull =
             Collectors.toCollection(ArrayList::new),
             List::copyOf
         ));
-// List.copyOf ném NullPointerException.
+// List.copyOf throws NullPointerException.
 ```
 
-Accumulator `ArrayList` nhận null, nhưng finisher `List.copyOf` từ chối. **Đây là behavior của List.copyOf, không phải một phép kiểm tra chất lượng dữ liệu đầy đủ.** Nếu region bắt buộc, hãy validate trước grouping, gắn reason và source position; đừng để record sai gây NPE mơ hồ ở cuối job.
+The `ArrayList` accumulator accepts null, whereas finisher `List.copyOf` rejects it. **That is `List.copyOf`'s behavior, not a complete data-quality check.** If `region` is mandatory, validate before grouping with explicit reasons and source positions instead of letting bad records cause vague NPEs at the end of a job.
 
-### Empty scope có thể hợp lệ
+### Empty Scope Can Be Valid
 
 ```java
 List<String> empty = Stream.<String>empty()
@@ -955,31 +958,31 @@ List<String> empty = Stream.<String>empty()
 // []
 ```
 
-Nhưng `collectingAndThen(maxBy(...),Optional::orElseThrow)` có thể ném khi rỗng. Phân biệt **source snapshot thực sự rỗng** với **đọc nguồn lỗi nên không fetch được event**. Cả hai có thể tạo danh sách rỗng trong RAM nhưng không có cùng ý nghĩa nghiệp vụ.
+By contrast, `collectingAndThen(maxBy(...),Optional::orElseThrow)` throws when empty. Distinguish a **genuinely empty source snapshot** from a **failed source read yielding zero events**. Both produce empty lists in RAM, yet carry opposite business meanings.
 
-### Thứ tự
+### Ordering
 
-`List.copyOf` giữ encounter order của danh sách đầu vào. `Map.copyOf` **không bảo đảm** thứ tự iteration. `groupingBy` có thể dùng map không có thứ tự xác định theo contract. Muốn báo cáo có thứ tự, sort entries/rows bằng comparator có tie-break.
+`List.copyOf` preserves the input list's encounter order. `Map.copyOf` **does not guarantee** iteration order. `groupingBy` may use a map without deterministic order per contract. For ordered reports, sort entries/rows with a tie-breaking comparator.
 
-### Quyền sở hữu
+### Ownership
 
-Không trả direct reference tới mutable accumulator cho consumer khác rồi tự xem nó đã frozen. Nếu cần đưa qua nhiều thread, dùng immutable DTO, defensive copy và cơ chế publication/happens-before hợp lệ. `Map.copyOf` không tự tạo memory barrier cho các object mutable được thay đổi đồng thời.
+Never return a direct reference to a mutable accumulator to another consumer while pretending it is frozen. Across threads, pass immutable DTOs, defensive copies, and valid publication/happens-before mechanisms. `Map.copyOf` does not provide memory barriers for concurrently mutated inner objects.
 
-## 16. Parallel streams và finisher có side effect
+## 16. Parallel Streams and Side-Effecting Finishers
 
-Trong `parallelStream`, framework có thể tạo nhiều accumulators, gọi combiner rồi áp finisher lên accumulation result cuối của collector tương ứng. **Số lần gọi supplier và combiner không cố định**; việc giả định chúng gọi đúng một lần là nguy hiểm.
+In `parallelStream`, the framework may create many accumulators, invoke combiners, and then run the finisher on the final combined accumulation result of each collector scope. **How often `supplier` and `combiner` run is unspecified**; assuming they run once is dangerous.
 
-### Các yêu cầu của accumulator và combiner
+### Requirements on Accumulator and Combiner
 
-- Supplier trả state mới, không dùng `static MutableSummary` chung cho mọi task.
-- Accumulator cập nhật đúng state được giao; không sửa source đang traverse.
-- Combiner hợp nhất hai partials theo phép toán kết hợp, có identity phù hợp.
-- Không dùng side effect ngoại vi trong `combiner` hoặc `finisher`.
-- Finisher tạo result đúng, không phụ thuộc clock, random hoặc order không có cam kết.
-- Không tự khai báo `CONCURRENT` khi state không thread-safe.
+- Supplier returns fresh state—never a `static MutableSummary` shared across tasks.
+- Accumulator updates only its assigned state; never mutates the traversed source.
+- Combiner merges two partials using an associative operation with a valid identity.
+- Never place external side effects inside `combiner` or `finisher`.
+- Finisher produces deterministic results without relying on clocks, randomness, or unguaranteed ordering.
+- Never declare `CONCURRENT` when state is not thread-safe.
 
 ```java
-// PHẢN VÍ DỤ: side effect không có retry/idempotency.
+// ANTI-PATTERN: side effect lacking retries/idempotency.
 List<ReportRow> rows = stream.collect(
     Collectors.collectingAndThen(
         Collectors.toList(),
@@ -991,15 +994,15 @@ List<ReportRow> rows = stream.collect(
 );
 ```
 
-Đây chỉ là snippet minh họa. Nếu webhook đã nhận nhưng phản hồi mất, collector có thể ném dù side effect đã xảy ra. Chạy lại job có thể gửi trùng. **Cách ly gửi thông báo ra durable outbox/worker riêng**; để finisher thuần tạo một giá trị dễ kiểm thử.
+This is an illustrative snippet. If the webhook receives the payload yet the response drops, the collector may throw even though the effect occurred. Rerunning the job sends duplicates. **Isolate notifications into a durable outbox/worker**, keeping finishers pure and easily testable.
 
-### Song song không tự đúng cho số thực
+### Parallelism Does Not Automatically Fix Floating-Point Arithmetic
 
-`BigDecimal.add` phù hợp để cộng decimal cùng currency khi có rule nhất quán. `double` có thể tạo khác biệt rounding theo merge tree. Average phải từ `sum/count`, không từ average partial đã làm tròn. Nếu có correction/retraction, cần protocol state/version ngoài collector.
+`BigDecimal.add` handles exact decimals of the same currency under consistent rules. `double` introduces merge-tree-dependent rounding differences. Compute averages from `sum/count`, not rounded partial averages. Corrections/retractions require state/version protocols outside the collector.
 
-## 17. Batch: hoàn thiện rồi mới stage và commit
+## 17. Batch: Finalize First, Then Stage and Commit
 
-Một batch hữu hạn có thể sử dụng collector để tạo snapshot theo phạm vi chunk:
+A finite batch can use collectors to produce per-chunk snapshots:
 
 ```mermaid
 flowchart TD
@@ -1014,28 +1017,28 @@ flowchart TD
     K --> O["PUBLISHED"]
 ```
 
-**Finisher không phải transaction.** Nếu JVM chết sau khi `collectingAndThen` trả result nhưng trước `sink.commit`, output trong RAM mất. Nếu source đã được ack sớm, hệ thống có thể không replay event. Vì thế phải lưu state/decision và ack theo đúng giao thức sink/source.
+**A finisher is not a transaction.** If the JVM dies after `collectingAndThen` returns but before `sink.commit`, the in-RAM output is lost. If the source was ACKed early, events may not replay. Persist state/decisions and ACK according to proper sink/source protocols.
 
-### Atomic publication có thể cần manifest
+### Atomic Publication May Require a Manifest
 
-Nếu báo cáo gồm 20 output parts, consumer không nên quét staging và đọc 19 part rồi coi đó là kết quả cuối. Dùng final manifest/transaction marker sau khi mọi part và checksum đạt validation. Nếu finisher của một chunk thành công, điều đó chưa chứng minh toàn bộ batch đã publish.
+If a report consists of 20 output parts, consumers must not scan staging and read 19 parts as final. Use a final manifest or transaction marker once all parts and checksums pass validation. One chunk's finisher succeeding does not prove the entire batch is published.
 
-### Giới hạn bộ nhớ
+### Memory Limits
 
-Nếu mỗi group chứa hàng triệu IDs để sort rồi freeze, finisher có thể là nơi phát sinh peak heap lớn. Có thể dùng:
+If each group holds millions of IDs to sort and freeze, the finisher can become a huge heap spike. Options include:
 
-- Chunk và spill partials ra disk.
-- Preaggregate `(count,sum)` thay vì giữ full List khi chỉ cần số.
-- External sort/merge cho output cần thứ tự.
-- Bounded heap cho top-K nhỏ.
-- Quota cho `group_key_count`, bytes và oldest pending range.
-- Backpressure/rejection rõ khi không đủ RAM/disk.
+- Chunking and spilling partials to disk.
+- Pre-aggregating `(count,sum)` instead of retaining full Lists when only numbers are needed.
+- External sort/merge when ordered output is required.
+- Bounded heaps for small top-K.
+- Quotas on `group_key_count`, bytes, and oldest pending range.
+- Explicit backpressure/rejection when RAM/disk budgets are exceeded.
 
-## 18. Streaming: finisher không quản lý watermark
+## 18. Streaming: Finishers Do Not Manage Watermarks
 
-Một pipeline streaming liên tục không có điểm kết thúc chung. Không thể gọi `collectingAndThen(toList(),...)` trên một nguồn vô hạn mà mong có toàn bộ list hữu hạn.
+A continuous streaming pipeline has no global end. You cannot run `collectingAndThen(toList(),...)` over an unbounded source expecting a finite list.
 
-Hãy giới hạn scope: **micro-batch**, **checkpoint epoch**, hoặc **event-time window** đã có trigger.
+Bound the scope: **micro-batches**, **checkpoint epochs**, or **triggered event-time windows**.
 
 ```text
 (source, partition, offset)
@@ -1043,24 +1046,24 @@ Hãy giới hạn scope: **micro-batch**, **checkpoint epoch**, hoặc **event-t
  → dedup by event ID/revision
  → keyBy(region,currency,window)
  → update keyed count/sum state
- → trigger theo watermark
+ → trigger by watermark
  → finalize snapshot version vN
  → sink upsert / checkpoint
 ```
 
-### Window on-time chưa chắc là final historical result
+### On-Time Windows Are Not Always Final Historical Results
 
-Một cửa sổ `[10:00,10:05)` phát tổng `100`; sau đó late event hợp lệ làm tổng thành `120`. Có thể hoàn thiện snapshot v1=100 rồi v2=120, nhưng sink phải **upsert version 2** hoặc áp delta +20 đúng một lần. Nếu downstream cộng cả hai snapshot sẽ ra 220 — sai.
+Window `[10:00,10:05)` emits total `100`; later a valid late event brings the total to `120`. You can finalize snapshot `v1=100` then `v2=120`, provided the sink **upserts version 2** or applies a `+20` delta once. If downstream sums both snapshots, it gets `220`—wrong.
 
-Finisher của một micro-batch không tự hiểu watermark/allowed lateness, TTL, replay horizon hay output version. Những trạng thái đó thuộc keyed/window state và source/sink protocol. Không dùng `takeWhile(eventTime<cutoff)` làm watermark khi event đến lệch thứ tự.
+A micro-batch finisher knows nothing about watermarks, allowed lateness, TTL, replay horizons, or output versions. Those belong to keyed/window state and source/sink protocols. Never use `takeWhile(eventTime<cutoff)` as a watermark when events arrive out of order.
 
-### Checkpoint không dựa trên List.size()
+### Checkpoints Cannot Rely on `List.size()`
 
-Ngay cả khi finisher trả đủ N records trong RAM, có thể còn offset chưa ghi bền. Không ack nguồn vượt lỗ hổng chưa giải quyết; giữ identity và quyết định durable/transaction để replay không nhân kết quả.
+Even when a finisher returns N records in RAM, earlier offsets may remain uncommitted durably. Never advance source ACKs past unresolved gaps; keep identities and durable/transactional decisions so replays never duplicate outputs.
 
-## 19. Phân tán: merge partials trước khi finalization
+## 19. Distributed Processing: Merge Partials Before Finalization
 
-Trong hệ thống nhiều worker:
+In multi-worker systems:
 
 ```text
 Worker A -> (HCM,VND,count=2,sum=150)
@@ -1069,60 +1072,61 @@ Global   -> (HCM,VND,count=5,sum=450)
 Finisher -> Summary(count=5,sum=450,avg=90)
 ```
 
-Nếu local finisher chỉ giữ `avg` rồi bỏ count/sum, global không thể tính average đúng. Nếu local finisher giữ đủ `count,sum`, có thể thiết kế global merge bằng những trường đó rồi hoàn thiện lại.
+If local finishers kept only `avg` and discarded count/sum, the global stage cannot compute the right average. Keeping `count,sum` locally allows merging globally and finishing once at the end.
 
-**Tính kết hợp/giao hoán không đồng nghĩa idempotent.** Worker A retry và gửi lại cùng partial thì global cộng hai lần nếu không có logical partial identity. Dùng `(jobId,sourcePartition,range,epoch,ruleVersion)`, checkpoint và owner/fencing hoặc transaction thích hợp.
+**Associativity/commutativity does not equal idempotency.** If Worker A retries and resends its partial, global totals double-count unless partials carry logical identity. Use `(jobId,sourcePartition,range,epoch,ruleVersion)`, checkpoints, and owner fencing or transactions.
 
-Một `parallelStream` trong một JVM không tự tạo network shuffle, distributed checkpoint hay exactly-once. Đừng gọi `Map.copyOf` hay immutable `Summary` là bằng chứng chống replay toàn cluster.
+`parallelStream` inside one JVM provides neither network shuffling, distributed checkpoints, nor exactly-once semantics. Never call `Map.copyOf` or an immutable `Summary` proof against cluster-wide replay.
 
-## 20. Lỗi và khôi phục tại từng ranh giới
+## 20. Failures and Recovery at Each Boundary
 
-| Nơi lỗi | Ví dụ | Quyết định an toàn |
+| Failure Point | Example | Safe Decision |
 | --- | --- | --- |
-| Parse | Amount không parse được | FAILED_DATA / quarantine theo contract |
-| Normalize | Region không hợp lệ | Reason rõ, không gán giá trị ngẫu nhiên |
-| Reference lookup | DB timeout | Retry/budget, không coi là missing |
-| Index | Cùng ID khác reference payload | Conflict/resolver version |
-| Accumulator | Overflow count/invariant sai | Fail scope, không tạo summary giả |
-| Combiner | Merge cùng partial hai lần | Phát hiện double count/idempotency |
-| Finisher | `List.copyOf` gặp null | Validation per-record để tìm nguồn |
-| Finisher | Average count=0 | Empty policy rõ |
-| Finisher | Tổng không khớp | Chặn publication và đối soát |
-| Sink | Ghi lỗi trước commit | Retry có giới hạn, giữ progress |
-| Sink | Commit rồi mất response | COMMIT_UNKNOWN/reconcile/idempotent retry |
-| Source ack | Ack trước sink commit | Nguy cơ mất đóng góp khi crash |
-| Remote webhook | Timeout sau gửi | Outbox/retry với operation ID |
-| Worker rebalance | Stale attempt còn gửi partial | Fencing/owner epoch |
+| Parse | Unparseable amount | `FAILED_DATA` / quarantine per contract |
+| Normalize | Invalid region | Explicit reason, no fabricated defaults |
+| Reference lookup | DB timeout | Retry within budget; do not treat as missing |
+| Index | Same ID with differing reference payload | Conflict / versioned resolver |
+| Accumulator | Count overflow / broken invariant | Fail scope; never emit fake summary |
+| Combiner | Same partial merged twice | Detect double counting / enforce idempotency |
+| Finisher | `List.copyOf` encounters null | Per-record validation upstream to pinpoint record |
+| Finisher | Average with `count=0` | Explicit empty policy |
+| Finisher | Totals mismatch | Block publication and reconcile |
+| Sink | Write error before commit | Bounded retry, preserve progress |
+| Sink | Commit succeeded, response lost | `COMMIT_UNKNOWN` / reconcile / idempotent retry |
+| Source ACK | ACK before sink commit | Risk of losing contributions on crash |
+| Remote webhook | Timeout after send | Outbox/retry with operation ID |
+| Worker rebalance | Stale attempt still sends partial | Fencing / owner epoch |
 
-Không bắt mọi exception từ collector rồi trả `List.of()` nếu empty result cũng là một trạng thái nghiệp vụ hợp lệ. Điều đó che mất lỗi và làm báo cáo thiếu dữ liệu nhưng nhìn như thành công.
-## 21. Độ phức tạp theo N, K, D và T
+Never catch all collector exceptions and return `List.of()` when an empty result is also a valid business outcome. Doing so masks errors and makes incomplete reports look successful.
 
-Đặt:
+## 21. Complexity in Terms of N, K, D, and T
 
-- `N`: số accepted input records trong một phạm vi hữu hạn.
-- `K`: số group keys.
-- `N_g`: số phần tử thuộc một group `g`.
-- `D`: số ID khác nhau cần kiểm uniqueness/dedup.
-- `T`: số kết quả cần chọn top-T.
-- `P`: số partial accumulators do parallel reduction tạo.
-- `B`: byte thực tế của các result/payload được giữ trong bộ nhớ.
+Let:
 
-| Collector/finisher | Thời gian thường gặp | Bộ nhớ phụ |
+- `N`: accepted input records in a finite scope.
+- `K`: number of group keys.
+- `N_g`: elements in group `g`.
+- `D`: distinct IDs tracked for uniqueness/dedup.
+- `T`: top-T elements selected.
+- `P`: partial accumulators created during parallel reduction.
+- `B`: actual bytes of results/payloads retained in memory.
+
+| Collector / Finisher | Typical Time | Auxiliary Memory |
 | --- | --- | --- |
-| `counting()` rồi format trong finisher | O(N), hoàn thiện O(1) | O(1) |
-| `toList()` rồi `List.copyOf` | O(N) thu + O(N) copy cấu trúc khi cần | O(N) |
-| `toCollection(ArrayList::new)` rồi sort/copy | O(N log N) sort | O(N) |
-| `groupingBy(key,counting())` | Hash grouping O(N) kỳ vọng | O(K) |
-| `groupingBy(key,summaryCollector)` | O(N) kỳ vọng nếu summary nhỏ/khóa | O(K) |
-| Grouping danh sách rồi sort mỗi group | O(N + ΣN_g log N_g) | Có thể O(N) |
-| Finisher ngoài `Map.copyOf` | Thêm O(K) theo cấu trúc | O(K) |
-| `maxBy` rồi resolve Optional | O(N) | O(1) accumulator |
-| Finisher kiểm uniqueness bằng `HashSet` | O(N) kỳ vọng | O(D) ngoài list |
-| Heap top-T | O(N log T) | O(T), khác full-sort |
+| `counting()` formatted in finisher | O(N), finish O(1) | O(1) |
+| `toList()` then `List.copyOf` | O(N) collect + O(N) structural copy when needed | O(N) |
+| `toCollection(ArrayList::new)` then sort/copy | O(N log N) sort | O(N) |
+| `groupingBy(key,counting())` | Expected O(N) hash grouping | O(K) |
+| `groupingBy(key,summaryCollector)` | Expected O(N) for small per-key summaries | O(K) |
+| Group lists then sort each group | O(N + ΣN_g log N_g) | Up to O(N) |
+| Outer finisher `Map.copyOf` | Additional O(K) for structure | O(K) |
+| `maxBy` then resolve Optional | O(N) | O(1) accumulator |
+| Finisher checking uniqueness via `HashSet` | Expected O(N) | O(D) beyond list |
+| Heap top-T | O(N log T) | O(T), unlike full sort |
 
-Các Big-O này giả định hash/comparator có chi phí hợp lý, không phải SLA latency. Khi `K≈N`, grouping ít giảm số dòng. Khi một hot group có hàng triệu IDs, sort/copy của chính group đó có thể tạo peak heap/GC đáng kể.
+These Big-O bounds assume reasonable hash/comparator costs and are not latency SLAs. When `K≈N`, grouping barely reduces row counts. When a hot group holds millions of IDs, sorting and copying that single group creates large heap/GC spikes.
 
-### Một collector gọn chưa chắc rẻ
+### Concise Code Is Not Necessarily Cheap
 
 ```java
 List<Order> result = orders.stream()
@@ -1135,99 +1139,99 @@ List<Order> result = orders.stream()
     ));
 ```
 
-Code ít dòng nhưng vẫn phải giữ và sắp toàn bộ N. Nếu chỉ cần tổng doanh thu thì nên dùng một collector aggregate nhỏ theo key; nếu chỉ cần top-10, dùng heap/partial selection phù hợp.
+Few lines of code, yet it still retains and sorts all N elements. If only revenue is needed, use a compact per-key aggregating collector; if only top-10 is needed, use a bounded heap/partial selection.
 
-### Benchmark có ý nghĩa
+### Meaningful Benchmarks
 
-Đo **sau khi terminal operation thực sự hoàn tất** trên cùng snapshot, cùng Java 17/JVM, warm-up và kiểm tra kết quả bằng oracle. So cả p95/p99, allocation, GC pause, peak heap, throughput, kích thước materialized output và số business contributions đã commit. Không benchmark mỗi bước dựng pipeline lazy rồi gọi đó là thời gian xử lý dữ liệu.
+Measure **after the terminal operation actually finishes** over the same snapshot, same Java 17/JVM, after warm-up, verifying outputs against an oracle. Track p95/p99 latency, allocations, GC pauses, peak heap, throughput, materialized output size, and committed business contributions. Never benchmark lazy pipeline construction alone and call it processing time.
 
-## 22. Quan sát hệ thống: finisher không phải chỉ số published
+## 22. Observability: Finisher Completion Does Not Equal Published
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `raw_input_total` | Số record nguồn trong range/epoch |
-| `accepted_contributions_total` | Số logical accepted events sau filter/dedup |
-| `duplicate_replay_total` | Lượt raw record trùng, không tạo business effect mới |
-| `duplicate_conflict_total` | Cùng identity khác payload/version |
-| `reference_missing_total` | Không match trong reference snapshot đầy đủ |
-| `reference_lookup_error_total` | Lookup thất bại vì hạ tầng |
-| `collector_groups` | Số group keys K |
-| `collector_accumulator_bytes` | Bộ nhớ accumulation state |
-| `collector_finisher_duration_seconds` | Chi phí finalization |
-| `collector_result_bytes` | Kích thước dữ liệu sau finisher |
-| `group_size_p99` | Hot keys, sort/copy per group tốn kém |
-| `collector_validation_failures_total{reason}` | Phân loại lỗi tại finisher |
-| `sum_group_counts_gap` | Sai lệch giữa ΣgroupCount và accepted contributions |
-| `amount_gap_by_currency` | Chênh lệch tổng tiền trước/sau aggregation |
-| `parallel_combine_total` | Thông tin merge nếu được instrument |
-| `sink_committed_unique_total` | Số logical contributions đã ghi bền |
-| `source_checkpoint_lag` | Tiến độ nguồn chưa ack an toàn |
-| `outbox_pending_total` | Nghĩa vụ gửi thông báo còn tồn |
-| `watermark_lag_seconds` | Tiến độ event-time streaming |
-| `manifest_publish_status` | STAGED/VALIDATED/PUBLISHED |
+| `raw_input_total` | Source records in range/epoch |
+| `accepted_contributions_total` | Logical accepted events after filter/dedup |
+| `duplicate_replay_total` | Duplicate raw records creating no new business effect |
+| `duplicate_conflict_total` | Same identity with differing payload/version |
+| `reference_missing_total` | Unmatched keys against complete reference snapshot |
+| `reference_lookup_error_total` | Infrastructure lookup failures |
+| `collector_groups` | Group key count K |
+| `collector_accumulator_bytes` | Accumulation state memory |
+| `collector_finisher_duration_seconds` | Finalization cost |
+| `collector_result_bytes` | Post-finisher data size |
+| `group_size_p99` | Hot keys with expensive per-group sort/copy |
+| `collector_validation_failures_total{reason}` | Finisher failure breakdown |
+| `sum_group_counts_gap` | Discrepancy between ΣgroupCount and accepted contributions |
+| `amount_gap_by_currency` | Pre/post-aggregation monetary difference |
+| `parallel_combine_total` | Merge count when instrumented |
+| `sink_committed_unique_total` | Durably written logical contributions |
+| `source_checkpoint_lag` | Un-ACKed source progress |
+| `outbox_pending_total` | Remaining notification obligations |
+| `watermark_lag_seconds` | Streaming event-time progress |
+| `manifest_publish_status` | `STAGED`/`VALIDATED`/`PUBLISHED` |
 
-Một `groupingBy` có K groups có thể hoàn thiện K summaries; vì vậy **số finisher invocations không bằng số input records**. Mặt khác, một finisher có thể hoàn tất nhưng sink chưa commit. Không xem metric `collector_finished` như chứng cứ đã published.
+A `groupingBy` with K groups finalizes K summaries; hence **finisher invocations do not equal input record count**. Meanwhile, a finisher can finish before the sink commits. Never treat a `collector_finished` metric as proof of publication.
 
-Không dùng từng `orderId` hay `eventId` làm label time-series có cardinality cao; lưu ID chi tiết trong log/trace/audit với retention/quyền phù hợp.
+Never use individual `orderId` or `eventId` values as high-cardinality time-series labels; store detailed IDs in logs/traces/audits with proper retention and access controls.
 
-## 23. Ma trận kiểm thử và fault injection
+## 23. Test Matrix and Fault Injection
 
-| Test | Thiết lập | Hợp đồng mong muốn |
+| Test | Setup | Expected Contract |
 | --- | --- | --- |
-| Stream rỗng + List.copyOf | Không có phần tử | Kết quả rỗng unmodifiable |
-| `counting()` + finisher | Input rỗng | 0, không âm thầm lỗi |
-| `maxBy` + fallback | Input rỗng | Optional được xử lý đúng policy |
-| Partition false rỗng | Mọi phần tử đều true | Không ném ngoài dự kiến |
-| Group key không xuất hiện | Expected có key nhưng input không | Outer validation phát hiện thiếu |
-| Classifier trả null | Region thiếu | Data validation trước collect |
-| List chứa null | `List.copyOf` finisher | NPE, có kiểm soát dữ liệu upstream |
-| Một group | N items cùng key | count=N, sum đúng |
-| N group | Mỗi item key riêng | K=N, tài nguyên được đo |
-| Mutable working accumulator | N phần tử | Final immutable DTO |
-| `List.copyOf` output | Thử `add/set` | UnsupportedOperationException |
-| Map ngoài unmodifiable | Thử `put/clear` | UnsupportedOperationException |
-| Nested list unmodifiable | Thử `add` vào group list | UnsupportedOperationException |
-| Mutable element | Thay object gốc | Nhận diện shallow immutability |
-| Map iteration order | Hash input | Không dựa vào key order chưa sort |
-| Sort tie-break | Hai amount bằng | Rank xác định theo comparator |
-| Accumulator partial combine | Nhiều partial không trùng | count/sum merge đúng |
-| Average từ partial | Count rất khác nhau | sum/count, không avg-of-avg |
-| Parallel stream | N lớn, nhiều groups | Kết quả ngữ nghĩa bằng tuần tự |
-| Finisher có side effect | Retry job | Test phát hiện nguy cơ duplicate, thiết kế lại |
-| Duplicate event giống | Replay cùng ID/payload | Một business contribution |
-| Duplicate event conflict | Cùng ID khác amount | FAIL hoặc resolver có version |
-| Reference duplicate | c1/RETAIL lặp | Index giữ một, duplicate metric tăng |
-| Reference conflict | c1/RETAIL và c1/VIP | Phát hiện, không ghi đè mù |
-| Missing lookup | customer c9 không có | Unmatched theo policy |
-| Reference timeout | DB lỗi khi tải snapshot | Không coi là missing |
-| Cross-currency | USD và VND cùng region | Tách totals theo currency |
-| Join one-to-many | Một order có ba matches | Fan-out count đúng, không nhân revenue sai |
-| Snapshot v1/v2 | Late correction | Upsert/retraction, không cộng hai snapshots |
-| Checkpoint mismatch | Source ack cao hơn durable sink | Bắt lỗi mất dữ liệu |
-| Crash sau sink commit | Ack nguồn mất | Replay idempotent |
-| Stale worker | Worker A gửi partial sau rebalance | Fencing ngăn áp trùng |
-| Source rỗng do lỗi | Kết nối fail | Không coi batch rỗng thành công |
-| Quota đầy | Một hot group rất lớn | Backpressure/spill/fail minh bạch |
-| Characteristic inspection | Bọc collector IDENTITY_FINISH | Wrapper mất IDENTITY_FINISH |
+| Empty stream + `List.copyOf` | Zero elements | Empty unmodifiable result |
+| `counting()` + finisher | Empty input | `0`, no unexpected error |
+| `maxBy` + fallback | Empty input | Optional resolved per policy |
+| Empty `false` partition | All elements `true` | Does not throw unexpectedly |
+| Missing group key | Expected key absent in input | Outer validation catches missing group |
+| Classifier returns null | Missing region | Data validation catches before collect |
+| List containing null | `List.copyOf` finisher | NPE; caught cleanly upstream via validation |
+| Single group | N items sharing key | `count=N`, accurate sum |
+| N groups | Unique key per item | `K=N`, resources measured |
+| Mutable working accumulator | N elements | Immutable final DTO |
+| `List.copyOf` output | Attempt `add/set` | `UnsupportedOperationException` |
+| Unmodifiable outer map | Attempt `put/clear` | `UnsupportedOperationException` |
+| Unmodifiable nested list | Attempt `add` on group list | `UnsupportedOperationException` |
+| Mutable element | Mutate original object | Shallow immutability identified |
+| Map iteration order | Hashed input | No reliance on unsorted key order |
+| Sort tie-break | Equal amounts | Deterministic rank per comparator |
+| Partial accumulator combine | Disjoint partials | `count/sum` merge accurately |
+| Average from partials | Disparate counts | `sum/count`, not avg-of-avgs |
+| Parallel stream | Large N, many groups | Semantically identical to sequential |
+| Side-effecting finisher | Job retry | Test exposes duplication risk; redesigned |
+| Exact duplicate event | Replay same ID/payload | Single business contribution |
+| Conflicting duplicate event | Same ID, different amount | FAIL or versioned resolver |
+| Reference duplicate | `c1/RETAIL` repeated | Index keeps one, duplicate metric increments |
+| Reference conflict | `c1/RETAIL` and `c1/VIP` | Caught rather than blindly overwritten |
+| Missing lookup | Customer `c9` absent | Unmatched per policy |
+| Reference timeout | DB failure loading snapshot | Not treated as missing |
+| Cross-currency | USD and VND in same region | Totals separated by currency |
+| One-to-many join | One order matches three rows | Fanout counted properly without inflating revenue |
+| Snapshot v1/v2 | Late correction | Upsert/retraction, never sums two snapshots |
+| Checkpoint mismatch | Source ACK ahead of durable sink | Data-loss risk caught |
+| Crash after sink commit | Source ACK lost | Replay is idempotent |
+| Stale worker | Worker A sends partial post-rebalance | Fencing rejects stale write |
+| Empty source due to error | Connection fails | Empty batch not marked succeeded |
+| Quota exceeded | Giant hot group | Backpressure/spill/explicit failure |
+| Characteristic check | Wrap `IDENTITY_FINISH` collector | Wrapper strips `IDENTITY_FINISH` |
 
-### Bất biến đếm của ví dụ
+### Count Invariant of the Example
 
-Với 11 raw orders:
+With 11 raw orders:
 
 \[
 11=8_{\mathrm{accepted}}+1_{\mathrm{rejected}}
 +1_{\mathrm{missingRef}}+1_{\mathrm{replay}}.
 \]
 
-Với mỗi accepted order đóng góp **một lần cho một group**:
+When each accepted order contributes **once to one group**:
 
 \[
 \sum_{g\in G}\mathrm{count}(g)=8.
 \]
 
-Nếu `flatMap`, join one-to-many hoặc sliding windows, vế phải phải là **số contributions sau fan-out** chứ không nhất thiết bằng số input raw.
+With `flatMap`, one-to-many joins, or sliding windows, the right-hand side must be **post-fanout contributions**, not necessarily raw input count.
 
-### Bất biến tiền tệ
+### Monetary Invariant
 
 \[
 \sum_{g:\,\mathrm{currency}(g)=\mathrm{VND}}
@@ -1237,41 +1241,41 @@ Nếu `flatMap`, join one-to-many hoặc sliding windows, vế phải phải là
 \mathrm{sum}(g)=15.00.
 \]
 
-Không được gộp hai currency không có conversion policy. Nếu có correction, phải trừ/thay đóng góp cũ theo revision và event time trước khi đối soát.
+Never combine currencies without an explicit conversion policy. When corrections exist, retract/replace old contributions by revision and event time prior to reconciliation.
 
-### Bất biến nguồn/sink
+### Source/Sink Invariant
 
-Với một nguồn phân vùng, checkpoint không được vượt qua logical record chưa có effect/decision bền theo contract. Một collector đã hoàn thiện trong RAM không thể thay proof từ transaction/manifest; replay cùng logical identity không được nhân output đã commit.
+On a partitioned source, checkpoints must never advance past logical records lacking durable effects/decisions per contract. A finalized in-RAM collector result does not replace transaction/manifest proof; replaying the same logical identity must never duplicate committed outputs.
 
-## 24. Những sai lầm cần tránh
+## 24. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xem finisher là `map` mỗi record | Sai phạm vi/chi phí | Finisher nhận kết quả downstream |
-| Nghĩ finisher trong grouping chạy một lần toàn job | Đặt validation sai cấp | Inner per-group, outer per-map |
-| Nghĩ finisher chạy trên từng partial song song | Logic đếm sai | Tôn trọng reduction lifecycle |
-| Bỏ qua combiner | Parallel count/sum sai | Phép merge associative, đúng identity |
-| Giữ `IDENTITY_FINISH` sau wrapper | Hiểu sai contract | Nhận biết characteristic bị loại |
-| Dùng static mutable accumulator | Lẫn state giữa runs/threads | Fresh supplier/ownership |
-| Gửi HTTP/DB trong finisher | Retry gây duplicate, commit unknown | Tách sink/outbox/transaction |
-| `List.copyOf` với null không validate | NPE cuối job không có reason | Per-record validation trước |
-| Dùng `Map.copyOf` để deep-freeze value | Mutable elements vẫn đổi | Immutable DTO/defensive copy |
-| Dựa vào Map iteration order | CSV không tái lập | Sort entries với tie-break |
-| Sort N để lấy top-3 | RAM/time quá cao | Bounded heap/selection |
-| Tính average từ local averages | Sai khi group sizes khác | Giữ sum/count rồi finish |
-| Dùng maxBy orElseThrow khi empty hợp lệ | Lỗi không cần thiết | Optional/typed empty |
-| Nghĩ missing group vẫn có finisher | Không phát hiện thiếu group | Expected set/outer validation |
-| Trộn currency trong một key | Tổng tiền vô nghĩa | Composite key có currency |
-| Giữ raw List khi chỉ cần count | OOM | Count/sum downstream collector |
-| Catch mọi lỗi rồi trả empty List | Che mất lỗi | Fail/typed decision rõ |
-| Local distinct đủ cho global | Duplicate xuyên partitions | Durable global key state |
-| Retry partial rồi cộng lại | Nhân doanh thu | Logical partial ID/idempotency |
-| Coi final DTO trong RAM là published | Crash mất result | Stage/commit/manifest |
-| Đóng window sau lần on-time fire | Bỏ late correction | Watermark/allowed lateness/versions |
+| Treating finisher like per-record `map` | Wrong scope/cost | Finisher receives downstream result |
+| Assuming inner grouping finisher runs once globally | Validation placed at wrong level | Inner is per-group, outer is per-map |
+| Assuming finisher runs per parallel partial | Wrong counting logic | Respect reduction lifecycle |
+| Ignoring the combiner | Wrong parallel count/sum | Associative merge with valid identity |
+| Keeping `IDENTITY_FINISH` on wrapped collector | Misunderstands contract | Recognize stripped characteristic |
+| Using static mutable accumulator | Cross-run/thread state corruption | Fresh supplier / strict ownership |
+| Calling HTTP/DB inside finisher | Retries duplicate, unknown commits | Separate sink/outbox/transaction |
+| `List.copyOf` on unvalidated nulls | Late NPE without reason | Validate per record upfront |
+| Using `Map.copyOf` expecting deep freeze | Mutable elements still change | Immutable DTOs / defensive copies |
+| Relying on Map iteration order | Non-reproducible CSVs | Sort entries with tie-breakers |
+| Sorting all N for top-3 | Excessive RAM/time | Bounded heap / partial selection |
+| Averaging local averages | Wrong when group sizes differ | Keep `sum/count` then divide |
+| Using `maxBy` `orElseThrow` when empty is valid | Spurious failures | `Optional` / typed empty state |
+| Expecting missing groups to trigger finisher | Missing groups go undetected | Expected set / outer validation |
+| Mixing currencies in one key | Meaningless totals | Composite key with currency |
+| Retaining raw List when only count is needed | OOM | `count/sum` downstream collectors |
+| Catching all errors and returning empty List | Masks failures | Fail / emit typed decisions explicitly |
+| Treating local distinct as global | Cross-partition duplicates | Durable global key state |
+| Retrying partials and adding again | Double-counted revenue | Logical partial ID / idempotency |
+| Treating in-RAM final DTO as published | Crash loses result | Stage/commit/manifest |
+| Closing window right on first on-time fire | Drops late corrections | Watermarks / allowed lateness / versions |
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-Một hệ thống DATA_PROCESSING chạy Java 17 nhận order events từ 8 partitions. Mỗi record có:
+A Java 17 `DATA_PROCESSING` system receives order events from 8 partitions. Each record contains:
 
 ```text
 tenantId, orderId, revision, customerId, status,
@@ -1279,50 +1283,43 @@ region, currency, amount, eventTime,
 sourcePartition, sourceOffset
 ```
 
-Bảng customer reference có `(tenantId,customerId,segment,validFrom,referenceVersion)`. Pipeline chuẩn hóa → validate → dedup/revision resolver → reference join → grouping theo `(tenant,region,currency,5-minute-window)` → count/sum/average → validate/publish. Một số kết quả cần danh sách ID sắp xếp; số liệu cuối cần DTO không thể sửa và metadata snapshot.
+The customer reference table has `(tenantId,customerId,segment,validFrom,referenceVersion)`. The pipeline normalizes → validates → deduplicates/resolves revisions → joins reference → groups by `(tenant,region,currency,5-minute-window)` → computes count/sum/average → validates/publishes. Some outputs require sorted ID lists; final numbers require unmodifiable DTOs and snapshot metadata.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết chữ ký generic `collectingAndThen`, giải thích `T,A,R,RR` và khi nào finisher được gọi.
-2. Viết sơ đồ supplier/accumulator/combiner/finisher trong sequential và parallel.
-3. Viết collector thu ID vào `ArrayList`, sort rồi `List.copyOf`; kiểm tra `add` thất bại.
-4. So collector đó với `Stream.toList` và `toUnmodifiableList`, bao gồm null policy.
-5. Bọc `counting()` bằng finisher tạo `Metric(name,value)` bất biến.
-6. Viết `groupingBy(region, collectingAndThen(mapping(orderId,toCollection(...)),sortAndCopy))`.
-7. Bọc `groupingBy` bằng `Map::copyOf`; test cả map và value lists không sửa được.
-8. Giải thích tại sao `Map.copyOf` không đảm bảo deep immutable snapshot khi value mutable.
-9. Thiết kế accumulator `(count,sum)` và finisher average với `BigDecimal`/rounding policy.
-10. Cho hai partial có sizes khác nhau, chứng minh average-of-averages sai.
-11. Viết finisher cho `maxBy` xử lý empty và tie-break theo ID.
-12. So hành vi `groupingBy` thiếu key với `partitioningBy` có nhánh rỗng.
-13. Tạo `Report` record chứa source snapshot ID, rule version, groups và accepted count; validation toàn report ở finisher ngoài.
-14. Chọn top-10 qua full-sort finisher và bounded heap; phân tích O(N log N) vs O(N log 10).
-15. So output sequential và parallel với cùng snapshot; không dựa vào thứ tự task hoàn thành.
-16. Kiểm tra characteristic `IDENTITY_FINISH` của `Collector.of` trước/sau khi bọc.
-17. Phân biệt việc có thể đặt trong finisher (sort/validate/freeze) với việc không nên (HTTP/DB/ack).
-18. Tạo `null` trong input rồi giải thích vì sao phải có error reason trước finisher.
-19. Thiết kế policy khi group hot có hàng triệu IDs: quota, spill, partial aggregation, backpressure.
-20. Chia input cho bốn worker, định nghĩa logical partial ID và cách chống double count sau retry.
-21. Thiết kế cửa sổ event-time có late correction v1/v2; sink dùng upsert/retraction.
-22. Đối soát raw → duplicate/rejected/missing → accepted → group contributions theo currency.
-23. Thiết kế fault injection ở finisher, sink commit unknown, checkpoint và rebalance.
-24. Đề xuất dashboard cho group count, finisher duration, peak heap, oldest gap, amount mismatch, replay và publish status.
-25. Viết mười hai unit tests với expected outcomes cho empty/null/duplicate/parallel/mutability/average/recovery.
-26. Viết một **decision record**: khi nào dùng `collectingAndThen`, khi nào collector sẵn có đủ, khi nào cần state store hoặc thuật toán ngoài bộ nhớ.
+1. Write the generic signature of `collectingAndThen`, explaining `T,A,R,RR` and when the finisher runs.
+2. Draw the `supplier/accumulator/combiner/finisher` flow for sequential and parallel execution.
+3. Write a collector gathering IDs into `ArrayList`, sorting, and calling `List.copyOf`; test that `add` fails.
+4. Compare that collector with `Stream.toList` and `toUnmodifiableList`, including null policies.
+5. Wrap `counting()` with a finisher returning an immutable `Metric(name,value)`.
+6. Write `groupingBy(region, collectingAndThen(mapping(orderId,toCollection(...)),sortAndCopy))`.
+7. Wrap `groupingBy` with `Map::copyOf`; test that both the map and value lists reject mutation.
+8. Explain why `Map.copyOf` does not ensure a deeply immutable snapshot when values are mutable.
+9. Design a `(count,sum)` accumulator and an average finisher with `BigDecimal`/rounding policy.
+10. Given two partials of different sizes, prove average-of-averages is wrong.
+11. Write a `maxBy` finisher handling empty streams and ID tie-breaking.
+12. Compare `groupingBy` missing-key behavior against `partitioningBy` empty-branch behavior.
+13. Create a `Report` record containing source snapshot ID, rule version, groups, and accepted count; validate the full report in an outer finisher.
+14. Select top-10 via a full-sort finisher vs. a bounded heap; analyze O(N log N) vs. O(N log 10).
+15. Compare sequential and parallel outputs on the same snapshot without relying on task completion order.
+16. Inspect the `IDENTITY_FINISH` characteristic of `Collector.of` before and after wrapping.
+17. Distinguish work suitable for a finisher (sort/validate/freeze) from work that does not belong there (HTTP/DB/ACK).
+18. Inject `null` into the input and explain why an error reason must be captured before the finisher.
+19. Design a policy when a hot group accumulates millions of IDs: quotas, spill, partial aggregation, backpressure.
+20. Split input across four workers; define logical partial IDs and explain how to stop double counting on retry.
+21. Design an event-time window with late corrections v1/v2 where the sink uses upserts/retractions.
+22. Reconcile `raw → duplicate/rejected/missing → accepted → per-currency group contributions`.
+23. Design fault injection at the finisher, unknown sink commit, checkpoint, and rebalance boundaries.
+24. Propose dashboard metrics for group count, finisher duration, peak heap, oldest gap, amount mismatch, replays, and publish status.
+25. Write twelve unit tests with expected outcomes for empty, null, duplicate, parallel, mutability, average, and recovery cases.
+26. Write a **decision record**: when to use `collectingAndThen`, when built-in collectors suffice, and when a state store or external-memory algorithm is required.
 
-**Tiêu chí hoàn thành:** reviewer giải thích được collector tích lũy gì, finisher áp ở phạm vi nào, result có mutable hay không, phép tính count/sum/average có được đối soát, và vì sao collector hoàn tất chưa đủ để công bố kết quả bền.
+**Completion criteria:** a reviewer can explain what the collector accumulates, at what scope the finisher applies, whether results are mutable, how count/sum/average are reconciled, and why collector completion alone is insufficient for durable publication.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`Collectors.collectingAndThen(downstream,finisher)` thu bằng một collector đã có rồi hoàn thiện kết quả của collector ấy.** Finisher **không** xử lý từng phần tử như `map`. Bên trong `groupingBy` nó hoàn thiện **từng group**; bên ngoài `groupingBy` nó nhận **toàn map**.
+**`Collectors.collectingAndThen(downstream,finisher)` collects with an existing collector and then finalizes that collector's result.** The finisher does **not** process individual elements like `map`. Inside `groupingBy`, it finalizes **each group**; outside `groupingBy`, it receives the **entire map**.
 
-Hãy giữ accumulation state mutable trong phạm vi sở hữu của collector, rồi xuất immutable DTO/list/map có chủ đích. `List.copyOf` và `Map.copyOf` hữu ích nhưng cần xét null, iteration order và shallow immutability. Khi tính trung bình, merge `sum/count` trước khi chia; khi chọn top-K, đừng sort toàn N nếu không cần.
+Keep mutable accumulation state scoped strictly inside the collector, then return deliberate immutable DTOs/lists/maps. `List.copyOf` and `Map.copyOf` are convenient, yet require accounting for nulls, iteration order, and shallow immutability. For averages, merge `sum/count` before dividing; for top-K, avoid sorting all N elements unnecessarily.
 
-Trong DATA_PROCESSING, collector giúp **hoàn thiện giá trị** chứ không thay thế source identity, reference version, watermark, checkpoint, idempotent sink hay transaction/manifest. **Đúng collector contract là một phần của pipeline đáng tin, không phải bằng chứng output đã được publish an toàn.**
-
-
-
-
-
-
-
+In `DATA_PROCESSING`, collectors **finalize values**, never replacing source identity, reference versions, watermarks, checkpoints, idempotent sinks, or transactions/manifests. **Complying with the Collector contract is one pillar of a trustworthy pipeline—not proof that outputs were safely published.**

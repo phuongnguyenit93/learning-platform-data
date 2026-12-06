@@ -1,29 +1,29 @@
-# Thiết kế dữ liệu mẫu cho đọc và ghi độc lập
+# Designing Test Fixtures for Independent Read and Write Testing
 
-Kiểm thử Jackson cần dữ liệu mẫu để xác nhận hai hợp đồng riêng: dữ liệu bên ngoài được đọc thành object Java như thế nào, và object Java được ghi ra định dạng bên ngoài như thế nào. Hai chiều này liên quan với nhau nhưng không nên phụ thuộc vào cùng một lần round-trip.
+Testing Jackson requires test fixtures to verify two separate contracts: how external data is read into Java objects, and how Java objects are written to an external format. These two directions are related, but they should not depend on the same round-trip execution.
 
-Một test chỉ serialize object rồi deserialize lại bằng cùng ObjectMapper có thể thành công ngay cả khi cả hai chiều cùng sai. Ví dụ, mapper ghi tên property thành `user_name` trong khi hợp đồng yêu cầu `userName`; mapper cũng đọc được chính `user_name` đó nên round-trip vẫn qua. Test độc lập cần có fixture đầu vào và đầu ra được xác định từ hợp đồng hoặc nguồn tham chiếu bên ngoài.
+A test that only serializes an object and deserializes it back using the same `ObjectMapper` can pass even when both directions are wrong. For example, the mapper might write a property name as `user_name` while the contract requires `userName`; because the same mapper also reads `user_name`, the round-trip still passes. Independent tests require input and output fixtures defined from the contract or an external reference source.
 
-Thiết kế fixture tốt giúp phát hiện lỗi đổi tên property, sai kiểu số, thiếu field, null handling, thứ tự collection, polymorphism, custom serializer và thay đổi cấu hình mapper. Bài này trình bày cách tổ chức dữ liệu mẫu riêng cho deserialize và serialize, cách chọn giá trị đại diện, cách so sánh output theo ngữ nghĩa định dạng và cách duy trì fixture qua các phiên bản.
+Good fixture design helps catch renamed properties, wrong numeric types, missing fields, null handling issues, collection ordering bugs, polymorphism defects, custom serializer issues, and mapper configuration changes. This lesson covers how to organize separate fixtures for deserialization and serialization, how to select representative values, how to compare output by format semantics, and how to maintain fixtures across versions.
 
-## 1. Hai chiều kiểm thử cần hai nguồn dữ liệu kỳ vọng
+## 1. Two Test Directions Require Two Expected Data Sources
 
-Jackson thường thực hiện hai hướng chuyển đổi:
+Jackson typically performs two conversion directions:
 
 ~~~text
-Đọc / Deserialize
+Read / Deserialize
 Wire data  ---------------------->  Java object
              ObjectMapper.readValue(...)
 
-Ghi / Serialize
+Write / Serialize
 Java object --------------------->  Wire data
              ObjectMapper.writeValue(...)
 ~~~
 
-Với kiểm thử độc lập:
+For independent testing:
 
 ~~~text
-Fixture đầu vào đã biết
+Known input fixture
           |
           v
       ObjectMapper
@@ -32,29 +32,29 @@ Fixture đầu vào đã biết
      Java object
           |
           v
-     Assertions
+      Assertions
 
-Java object được tạo độc lập
+Independently constructed Java object
           |
           v
       ObjectMapper
           |
           v
-   Wire output thực tế
+    Actual wire output
           |
           v
-So sánh với fixture đầu ra chuẩn
+Compare against canonical output fixture
 ~~~
 
-**Test đọc** bắt đầu từ một tài liệu JSON/XML/binary được chuẩn bị trước. Test xác nhận object Java có đúng giá trị, kiểu, trạng thái null và cấu trúc lồng nhau hay không.
+**Read tests** start from a pre-prepared JSON/XML/binary document. The test verifies whether the Java object has the expected values, types, null states, and nested structure.
 
-**Test ghi** bắt đầu từ một object Java được tạo độc lập. Test xác nhận output có đúng tên field, kiểu wire, cấu trúc, null policy, format ngày giờ và các quy tắc serialization hay không.
+**Write tests** start from an independently constructed Java object. The test verifies whether the output has the expected field names, wire types, structure, null policy, date/time format, and serialization rules.
 
-Không tạo fixture kỳ vọng bằng cách gọi chính mapper đang được kiểm thử trong cùng test. Nếu dùng mapper để sinh expected output, test chỉ chứng minh mapper nhất quán với chính nó.
+Do not generate expected fixtures by calling the same mapper under test within the test itself. Using the mapper to produce expected output only proves that the mapper is consistent with itself.
 
-## 2. Vì sao chỉ kiểm thử round-trip là chưa đủ?
+## 2. Why Round-Trip Testing Alone Is Not Enough
 
-Một round-trip cơ bản:
+A basic round-trip test:
 
 ~~~java
 String json = mapper.writeValueAsString(user);
@@ -62,9 +62,9 @@ User restored = mapper.readValue(json, User.class);
 assertEquals(user, restored);
 ~~~
 
-Test này hữu ích để kiểm tra một số đặc tính nội bộ, nhưng có thể bỏ sót lỗi hợp đồng.
+This test is useful for checking certain internal properties, but it can miss contract bugs.
 
-Ví dụ class:
+Consider this class:
 
 ~~~java
 public class User {
@@ -73,45 +73,45 @@ public class User {
 }
 ~~~
 
-Nếu hợp đồng thực tế yêu cầu `userName`, mapper vẫn ghi `user_name` rồi đọc lại `user_name` thành công. Round-trip không phát hiện sai tên field.
+If the actual contract requires `userName`, the mapper still writes `user_name` and reads `user_name` back successfully. The round-trip does not detect the wrong field name.
 
-Một số lỗi khác cũng có thể bị che:
+Other bugs can also be masked:
 
-- Serializer và deserializer cùng dùng một naming strategy sai.
-- Serializer ghi enum theo ordinal và deserializer cũng đọc ordinal đó, trong khi hợp đồng yêu cầu tên enum.
-- Serializer làm tròn BigDecimal rồi deserializer đọc lại giá trị đã làm tròn.
-- Cả hai chiều cùng bỏ qua một property quan trọng.
-- Date serializer và deserializer cùng dùng timezone không đúng nhưng test chỉ so sánh object sau round-trip.
-- Serializer và deserializer cùng áp dụng sai discriminator của subtype.
+- The serializer and deserializer both use the same wrong naming strategy.
+- The serializer writes an enum by ordinal and the deserializer reads that ordinal back, while the contract requires the enum name.
+- The serializer rounds a `BigDecimal` and the deserializer reads back the rounded value.
+- Both directions ignore an important property.
+- The date serializer and deserializer both use an incorrect timezone, while the test only compares objects after a round-trip.
+- The serializer and deserializer both apply an incorrect subtype discriminator.
 
-Round-trip nên là một lớp kiểm thử bổ sung. Nó không thay thế fixture độc lập cho từng chiều.
+Round-trip testing should serve as a supplementary test layer. It does not replace independent fixtures for each direction.
 
-## 3. Fixture phải đại diện cho hợp đồng bên ngoài
+## 3. Fixtures Must Represent the External Contract
 
-Fixture là dữ liệu mẫu có tên, vị trí và mục đích rõ ràng. Nó có thể là:
+A fixture is sample data with a clear name, location, and purpose. It can be:
 
 - JSON text.
-- XML document.
-- Smile hoặc CBOR binary.
-- BSON document.
-- Avro payload đi cùng writer schema.
-- Protobuf payload đi cùng message descriptor.
-- File dữ liệu do đối tác hoặc hệ thống cũ phát hành.
+- An XML document.
+- Smile or CBOR binary data.
+- A BSON document.
+- An Avro payload accompanied by a writer schema.
+- A Protobuf payload accompanied by a message descriptor.
+- A data file issued by a partner or legacy system.
 
-Một fixture tốt phải trả lời được:
+A good fixture must answer:
 
-1. Nó đại diện cho phiên bản hợp đồng nào?
-2. Dùng để kiểm tra deserialize hay serialize?
-3. Giá trị nào là quan trọng đối với test?
-4. Nguồn kỳ vọng đến từ đâu?
-5. Có field nào cố ý thiếu, null, lạ hoặc ở giá trị biên không?
-6. Fixture có phụ thuộc thứ tự, encoding, schema hay timezone không?
+1. Which contract version does it represent?
+2. Is it used to test deserialization or serialization?
+3. Which values are significant to the test?
+4. Where does the expected source come from?
+5. Are any fields intentionally missing, null, unknown, or at boundary values?
+6. Does the fixture depend on ordering, encoding, schema, or timezone?
 
-Không nên đặt một file `sample.json` dùng cho mọi test mà không nói rõ nó đại diện cho tình huống nào. Tên fixture nên thể hiện mục tiêu như `user-v1-minimal.json`, `user-v2-with-extensions.json` hoặc `payment-decimal-boundary.json`.
+Do not place a single `sample.json` file for all tests without specifying which scenario it represents. Fixture names should convey their purpose, such as `user-v1-minimal.json`, `user-v2-with-extensions.json`, or `payment-decimal-boundary.json`.
 
-## 4. Tổ chức fixture trong source tree
+## 4. Organizing Fixtures in the Source Tree
 
-Với Maven/Gradle project thông thường, dữ liệu test có thể nằm trong `src/test/resources`:
+In a typical Maven/Gradle project, test data can reside under `src/test/resources`:
 
 ~~~text
 src/
@@ -155,20 +155,20 @@ src/
           protobuf/
 ~~~
 
-Tách `read` và `write` giúp người đọc biết fixture nào là input bên ngoài và fixture nào là expected output. Không nên dùng chung một file cho cả hai mục tiêu chỉ để tiết kiệm vài dòng test.
+Separating `read` and `write` helps readers know which fixtures are external inputs and which are expected outputs. Do not share a single file for both purposes just to save a few lines of test code.
 
-Với dự án lớn, có thể nhóm theo bounded context, message type hoặc schema version. Điều quan trọng là vị trí phải ổn định và không phụ thuộc thứ tự chạy test.
+For large projects, fixtures can be grouped by bounded context, message type, or schema version. What matters is that locations remain stable and independent of test execution order.
 
-## 5. Đặt tên fixture theo mục đích và phiên bản
+## 5. Naming Fixtures by Purpose and Version
 
-Tên fixture nên cho biết:
+Fixture names should indicate:
 
-- Kiểu dữ liệu hoặc message: `user`, `payment`, `order-created`.
-- Hướng kiểm thử: `read`, `write`, `invalid` hoặc `roundtrip`.
-- Phiên bản hợp đồng nếu có: `v1`, `v2`.
-- Trường hợp cụ thể: `minimal`, `complete`, `unknown-field`, `decimal-boundary`.
+- Data type or message: `user`, `payment`, `order-created`.
+- Test direction: `read`, `write`, `invalid`, or `roundtrip`.
+- Contract version if applicable: `v1`, `v2`.
+- Specific scenario: `minimal`, `complete`, `unknown-field`, `decimal-boundary`.
 
-Ví dụ:
+Examples:
 
 ~~~text
 user/read/v1-minimal.json
@@ -178,11 +178,11 @@ user/write/v1-expected-defaults.json
 user/write/v1-expected-omitted-null.json
 ~~~
 
-Tránh tên chung chung như `test1.json`, `new.json`, `final.json` hoặc `sample-latest.json`. Tên chung khiến fixture khó tìm và dễ bị ghi đè khi hợp đồng tiến hóa.
+Avoid generic names like `test1.json`, `new.json`, `final.json`, or `sample-latest.json`. Generic names make fixtures hard to find and easy to overwrite as contracts evolve.
 
-## 6. Fixture đọc: dữ liệu wire được chuẩn bị trước
+## 6. Read Fixtures: Pre-Prepared Wire Data
 
-Một fixture đọc phải được xem như một message thực sự mà ứng dụng có thể nhận:
+A read fixture must be treated as an actual message that the application could receive:
 
 ~~~json
 {
@@ -193,7 +193,7 @@ Một fixture đọc phải được xem như một message thực sự mà ứn
 }
 ~~~
 
-Test deserialize:
+Deserialization test:
 
 ~~~java
 @Test
@@ -209,13 +209,13 @@ void readsUserDocument() throws Exception {
 }
 ~~~
 
-Fixture được lưu như dữ liệu đầu vào độc lập. Assertions kiểm tra object Java sau khi Jackson bind.
+The fixture is stored as an independent input. Assertions verify the Java object after Jackson binds it.
 
-Không tạo JSON input từ `mapper.writeValueAsString(new User(...))` trong test đọc. Làm như vậy sẽ biến test đọc thành một nửa của round-trip và có thể tái sử dụng lỗi serializer.
+Do not generate JSON input from `mapper.writeValueAsString(new User(...))` in a read test. Doing so turns the read test into half of a round-trip and can reuse serializer bugs.
 
-## 7. Fixture ghi: expected wire data được xác định độc lập
+## 7. Write Fixtures: Independently Defined Expected Wire Data
 
-Test ghi bắt đầu bằng object Java được tạo từ constructor, builder hoặc factory test:
+A write test starts with a Java object constructed via constructor, builder, or test factory:
 
 ~~~java
 @Test
@@ -236,13 +236,13 @@ void writesUserDocument() throws Exception {
 }
 ~~~
 
-Fixture expected phải được viết từ hợp đồng JSON, ví dụ tài liệu API, mẫu do đối tác cung cấp hoặc một wire example được duyệt. Không sinh nó bằng cùng ObjectMapper rồi chép lại mà không có kiểm chứng độc lập.
+The expected fixture must be authored from the JSON contract, such as API documentation, partner-supplied samples, or an approved wire example. Do not generate it with the same `ObjectMapper` and copy it over without independent verification.
 
-Test ghi nên kiểm tra cả property bắt buộc phải xuất hiện và property không được xuất hiện. Chỉ kiểm tra `actual` không rỗng hoặc deserialize lại thành object không đủ để xác nhận wire contract.
+Write tests should check both required properties that must appear and properties that must not appear. Merely checking that `actual` is non-empty or deserializes back into an object is insufficient to verify the wire contract.
 
-## 8. Đọc fixture từ classpath
+## 8. Reading Fixtures from the Classpath
 
-Fixture trong `src/test/resources` nên được đọc qua classpath để test chạy được từ IDE, Gradle, Maven và CI:
+Fixtures in `src/test/resources` should be loaded via the classpath so tests run reliably from the IDE, Gradle, Maven, and CI:
 
 ~~~java
 static String readFixture(String resourceName) throws IOException {
@@ -261,9 +261,9 @@ static String readFixture(String resourceName) throws IOException {
 }
 ~~~
 
-Không dùng đường dẫn tuyệt đối trên máy cá nhân như `C:\Users\... ` hoặc `/home/... `. Đường dẫn tuyệt đối làm test phụ thuộc môi trường và dễ hỏng trên CI.
+Do not use absolute paths on a personal machine such as `C:\Users\... ` or `/home/... `. Absolute paths make tests environment-dependent and prone to breaking in CI.
 
-Nếu fixture binary, đọc trực tiếp byte:
+If the fixture is binary, read bytes directly:
 
 ~~~java
 static byte[] readBinaryFixture(String resourceName) throws IOException {
@@ -273,11 +273,11 @@ static byte[] readBinaryFixture(String resourceName) throws IOException {
 }
 ~~~
 
-Trong ví dụ trên, `resource(...)` là helper trả về InputStream và ném lỗi rõ nếu không tìm thấy file. Không chuyển binary bytes thành String để đọc vì có thể làm hỏng dữ liệu.
+In the example above, `resource(...)` is a helper that returns an `InputStream` and throws a clear error if the file is not found. Do not convert binary bytes into a `String` for reading, as that can corrupt the data.
 
-## 9. Helper đọc resource nên báo lỗi rõ ràng
+## 9. Resource Reading Helpers Should Report Clear Errors
 
-Một helper dùng chung:
+A shared helper:
 
 ~~~java
 static InputStream resource(String name) throws IOException {
@@ -294,7 +294,7 @@ static InputStream resource(String name) throws IOException {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 static String readUtf8(String name) throws IOException {
@@ -304,11 +304,11 @@ static String readUtf8(String name) throws IOException {
 }
 ~~~
 
-Tên resource nên dùng dấu `/` và không có tiền tố `src/test/resources`, vì thư mục resources đã nằm trên classpath.
+Resource names should use `/` separators and omit the `src/test/resources` prefix, because the resources directory is already on the classpath.
 
-## 10. Kiểm tra JSON theo cấu trúc thay vì raw string
+## 10. Checking JSON Structurally Instead of by Raw String
 
-Hai JSON object sau tương đương về cấu trúc dữ liệu:
+The following two JSON objects are equivalent in data structure:
 
 ~~~json
 {"id":42,"name":"Mai"}
@@ -321,9 +321,9 @@ Hai JSON object sau tương đương về cấu trúc dữ liệu:
 }
 ~~~
 
-Thứ tự property trong object không nên được dùng làm một phần hợp đồng JSON thông thường. Nếu test so sánh chuỗi nguyên văn, thay đổi indentation hoặc thứ tự key có thể làm test thất bại dù dữ liệu tương đương.
+Property order in an object should not be treated as part of a standard JSON contract. If a test compares raw strings verbatim, changes in indentation or key order can break the test even though the data is equivalent.
 
-Có thể parse cả expected và actual thành JsonNode:
+You can parse both expected and actual into `JsonNode`:
 
 ~~~java
 static void assertJsonEquals(
@@ -338,33 +338,33 @@ static void assertJsonEquals(
 }
 ~~~
 
-JsonNode equality so sánh cấu trúc object và array. Object field order không quan trọng; array order vẫn quan trọng. Kiểu node cũng có thể quan trọng: số nguyên và số thập phân không nên bị coi là giống nhau nếu contract phân biệt.
+`JsonNode` equality compares object and array structures. Object field order does not matter; array order still matters. Node types can also matter: integers and decimals should not be treated as identical if the contract distinguishes them.
 
-Nếu test cần xác nhận chính xác lexical representation như `1.00` so với `1.0`, cần assertion bổ sung hoặc so sánh raw output theo mục tiêu đó.
+If a test must verify an exact lexical representation such as `1.00` versus `1.0`, add an explicit assertion or compare raw output specifically for that goal.
 
-## 11. Khi nào cần so sánh raw bytes?
+## 11. When Is Raw Byte Comparison Needed?
 
-Raw byte comparison phù hợp khi byte sequence là một phần hợp đồng:
+Raw byte comparison is appropriate when the byte sequence itself is part of the contract:
 
-- Chữ ký số được tính trên byte canonical.
-- Hash hoặc checksum phụ thuộc byte.
-- Một giao thức yêu cầu encoding/canonicalization cụ thể.
-- Golden binary fixture phải giữ nguyên chính xác.
-- Test cần xác nhận header, magic bytes hoặc framing.
+- Digital signatures computed over canonical bytes.
+- Byte-dependent hashes or checksums.
+- A protocol requiring a specific encoding or canonicalization.
+- Golden binary fixtures that must remain byte-exact.
+- Tests verifying headers, magic bytes, or framing.
 
-Không nên so sánh raw bytes chỉ vì output là binary. Một số format cho phép nhiều cách mã hóa tương đương; serializer có thể thay đổi encoding hợp lệ giữa phiên bản mà không đổi dữ liệu.
+Do not compare raw bytes just because the output is binary. Some formats permit multiple equivalent encodings; a serializer may change to another valid encoding across versions without changing the data.
 
-Với binary format, có thể cần kiểm tra cả:
+For binary formats, you may need to check:
 
-- Bytes chính xác khi yêu cầu byte-stability.
-- Wire token/type marker khi cần xác nhận kiểu.
-- Giá trị sau decode bằng parser độc lập.
+- Exact bytes when byte-stability is required.
+- Wire tokens/type markers when type verification is needed.
+- Decoded values using an independent parser.
 
-Chọn mức assertion theo hợp đồng thực tế.
+Choose the assertion level based on the actual contract.
 
-## 12. Fixture cho trường hợp tối thiểu
+## 12. Fixtures for the Minimal Case
 
-Một fixture minimal chỉ chứa field bắt buộc:
+A minimal fixture contains only required fields:
 
 ~~~json
 {
@@ -372,25 +372,25 @@ Một fixture minimal chỉ chứa field bắt buộc:
 }
 ~~~
 
-Test đọc cần xác nhận:
+Read tests should verify:
 
-- Jackson tạo được object.
-- Field bắt buộc được gán đúng.
-- Optional field có default hoặc null theo thiết kế.
-- Không vô tình gán giá trị từ trạng thái trước đó.
+- Jackson can instantiate the object.
+- Required fields are populated correctly.
+- Optional fields have defaults or null as designed.
+- Values are not accidentally populated from prior state.
 
-Test ghi minimal cần xác nhận:
+Minimal write tests should verify:
 
-- Các field mặc định có được ghi hay không.
-- Null field có bị bỏ qua không.
-- Empty collection có được ghi không.
-- Giá trị default có được phát ra theo hợp đồng không.
+- Whether default fields are written or not.
+- Whether null fields are omitted.
+- Whether empty collections are written.
+- Whether default values are emitted according to the contract.
 
-Fixture minimal đặc biệt hữu ích khi DTO có nhiều property optional. Nó giúp phát hiện việc vô tình biến field mới thành required.
+Minimal fixtures are especially useful when a DTO has many optional properties. They help detect accidentally turning a new field into a required one.
 
-## 13. Fixture cho trường hợp đầy đủ
+## 13. Fixtures for the Complete Case
 
-Fixture complete nên có tất cả field quan trọng:
+A complete fixture should include all important fields:
 
 ~~~json
 {
@@ -406,13 +406,13 @@ Fixture complete nên có tất cả field quan trọng:
 }
 ~~~
 
-Nó giúp kiểm tra mapping đồng thời giữa property, nested object, collection và scalar.
+This helps test simultaneous mapping across properties, nested objects, collections, and scalars.
 
-Không nên chỉ dùng một fixture complete cho tất cả test. Một fixture lớn có thể khiến test khó xác định nguyên nhân khi lỗi xảy ra. Hãy giữ một số fixture nhỏ theo mục tiêu và thêm complete fixture như một bài kiểm tra tích hợp.
+Do not rely solely on one complete fixture for every test. A large fixture can make it harder to pinpoint the root cause when a failure occurs. Keep several small, targeted fixtures and add a complete fixture as an integration check.
 
-## 14. Fixture cho missing, null và empty
+## 14. Fixtures for Missing, Null, and Empty
 
-Ba trạng thái thường bị nhầm:
+Three states are frequently confused:
 
 **Missing:**
 
@@ -440,7 +440,7 @@ Ba trạng thái thường bị nhầm:
 }
 ~~~
 
-Collection cũng có các trạng thái tương tự:
+Collections have similar states:
 
 ~~~json
 {"roles": []}
@@ -454,30 +454,30 @@ Collection cũng có các trạng thái tương tự:
 {}
 ~~~
 
-Mỗi trạng thái có thể tạo kết quả khác nhau trong Java:
+Each state can produce different results in Java:
 
-- Missing có thể giữ initializer hoặc default constructor.
-- Null có thể gọi setter với null.
-- Empty string là một giá trị String có độ dài 0.
-- Empty array thường tạo collection rỗng.
-- Null collection có thể tạo null reference.
-- Missing collection có thể giữ default hoặc null tùy cách tạo object.
+- Missing may preserve an initializer or default constructor value.
+- Null may invoke the setter with `null`.
+- Empty string is a `String` value of length 0.
+- Empty array typically produces an empty collection.
+- Null collection may produce a `null` reference.
+- Missing collection may preserve a default or `null` depending on how the object is constructed.
 
-Hãy tạo fixture riêng nếu hợp đồng phân biệt các trạng thái này.
+Create separate fixtures if the contract distinguishes these states.
 
-## 15. Fixture cho giá trị số biên
+## 15. Fixtures for Numeric Boundary Values
 
-Không chỉ dùng số nhỏ như 1, 2 hoặc 100. Hãy tạo các fixture kiểm tra:
+Do not use only small numbers like 1, 2, or 100. Create fixtures that test:
 
-- Integer.MIN_VALUE và Integer.MAX_VALUE.
-- Long.MIN_VALUE và Long.MAX_VALUE.
-- Số nguyên vượt 64-bit nếu target là BigInteger.
-- Decimal có nhiều chữ số.
-- Decimal có trailing zeros.
-- Decimal exponent dương/âm.
-- Float/double có giá trị gần biên.
+- `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
+- `Long.MIN_VALUE` and `Long.MAX_VALUE`.
+- Integers exceeding 64 bits if the target is `BigInteger`.
+- Decimals with many digits.
+- Decimals with trailing zeros.
+- Decimals with positive/negative exponents.
+- Floats/doubles with near-boundary values.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -487,9 +487,9 @@ Ví dụ:
 }
 ~~~
 
-Lưu ý JSON number có thể được parser xử lý theo kiểu Number khác nhau tùy target type và feature. Nếu fixture có BigDecimal precision lớn, cần chắc chắn parser không đi qua double.
+Note that JSON numbers can be handled by the parser as different `Number` types depending on target type and features. If a fixture has high `BigDecimal` precision, ensure the parser does not go through `double`.
 
-Với BigDecimal, test cả giá trị số học và scale nếu scale là một phần yêu cầu:
+For `BigDecimal`, test both numeric value and scale if scale is part of the requirement:
 
 ~~~java
 assertEquals(4, result.getAmount().scale());
@@ -499,17 +499,17 @@ assertEquals(
 );
 ~~~
 
-## 16. Fixture cho ngày giờ và timezone
+## 16. Fixtures for Date/Time and Timezone
 
-Ngày giờ là nguồn lỗi phổ biến khi đọc/ghi. Fixture cần nói rõ:
+Date and time values are a common source of read/write bugs. Fixtures need to make clear:
 
-- Instant hay LocalDateTime?
-- Có timezone/offset không?
-- Precision đến giây, millisecond hay nanosecond?
-- Format ISO-8601 hay format tùy chỉnh?
-- Có cho phép null không?
+- `Instant` or `LocalDateTime`?
+- Is there a timezone/offset?
+- Precision to seconds, milliseconds, or nanoseconds?
+- ISO-8601 format or a custom format?
+- Is `null` allowed?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -519,19 +519,19 @@ Ví dụ:
 }
 ~~~
 
-Không dùng `new Date()` hoặc `Instant.now()` trong test expected. Giá trị thay đổi theo thời điểm chạy khiến test không ổn định.
+Do not use `new Date()` or `Instant.now()` in expected test values. Values that change with execution time make tests flaky.
 
-Object ghi nên được tạo bằng thời điểm cố định:
+Objects for write tests should be constructed with fixed timestamps:
 
 ~~~java
 Instant createdAt = Instant.parse("2026-11-12T10:15:30Z");
 ~~~
 
-Fixture expected phải được viết theo format hợp đồng và không được sinh bằng serializer đang test.
+Expected fixtures must be written according to the contract format and must not be generated by the serializer under test.
 
-## 17. Fixture cho enum
+## 17. Fixtures for Enums
 
-Nếu hợp đồng dùng enum name:
+If the contract uses enum names:
 
 ~~~json
 {
@@ -539,7 +539,7 @@ Nếu hợp đồng dùng enum name:
 }
 ~~~
 
-Nếu dùng `@JsonValue` hoặc custom serializer, wire value có thể khác tên Java:
+If `@JsonValue` or a custom serializer is used, the wire value may differ from the Java name:
 
 ~~~json
 {
@@ -547,20 +547,20 @@ Nếu dùng `@JsonValue` hoặc custom serializer, wire value có thể khác t�
 }
 ~~~
 
-Test đọc cần kiểm tra wire value được chuyển thành enum đúng. Test ghi cần kiểm tra enum Java được ghi ra đúng string contract.
+Read tests must verify that wire values map to the correct enum. Write tests must verify that Java enums serialize to the expected contract string.
 
-Thêm fixture cho:
+Add fixtures for:
 
-- Mỗi giá trị hợp lệ quan trọng.
-- Giá trị không biết.
-- Chữ hoa/chữ thường nếu contract quy định.
-- Null và missing.
+- Every important valid value.
+- Unknown values.
+- Uppercase/lowercase if specified by the contract.
+- Null and missing.
 
-Không tạo expected bằng `status.name()` trong test ghi nếu mục tiêu là xác nhận tên wire; hãy ghi expected string trong fixture hoặc một constant độc lập đã được review.
+Do not build expected values with `status.name()` in write tests if the goal is to verify the wire name; write the expected string in the fixture or an independently reviewed constant.
 
-## 18. Fixture cho polymorphic type
+## 18. Fixtures for Polymorphic Types
 
-Nếu dùng `@JsonTypeInfo`, fixture cần kiểm tra discriminator:
+If `@JsonTypeInfo` is used, fixtures must verify the discriminator:
 
 ~~~json
 {
@@ -570,7 +570,7 @@ Nếu dùng `@JsonTypeInfo`, fixture cần kiểm tra discriminator:
 }
 ~~~
 
-Một fixture khác:
+Another fixture:
 
 ~~~json
 {
@@ -580,25 +580,25 @@ Một fixture khác:
 }
 ~~~
 
-Test đọc phải xác nhận subtype thực tế:
+Read tests must assert the actual subtype:
 
 ~~~java
 Payment payment = mapper.readValue(json, Payment.class);
 assertInstanceOf(CardPayment.class, payment);
 ~~~
 
-Test ghi cần xác nhận discriminator và field subtype:
+Write tests must verify the discriminator and subtype fields:
 
 ~~~java
 String actual = mapper.writeValueAsString(cardPayment);
 assertJsonEquals(mapper, expectedFixture, actual);
 ~~~
 
-Không chỉ kiểm tra object sau round-trip vì serializer và deserializer có thể cùng dùng sai discriminator.
+Do not check only the object after a round-trip, because the serializer and deserializer could both use the wrong discriminator.
 
-## 19. Fixture cho unknown property
+## 19. Fixtures for Unknown Properties
 
-Một fixture có field chưa biết:
+A fixture with an unknown field:
 
 ~~~json
 {
@@ -610,17 +610,17 @@ Một fixture có field chưa biết:
 }
 ~~~
 
-Test cần phản ánh policy:
+Tests must reflect the policy:
 
-- Mapper strict: kỳ vọng `UnrecognizedPropertyException`.
-- Mapper tolerant: đọc được field đã biết.
-- DTO có `@JsonAnySetter`: field chưa biết được giữ lại.
+- Strict mapper: expect `UnrecognizedPropertyException`.
+- Tolerant mapper: known fields are read successfully.
+- DTO with `@JsonAnySetter`: unknown fields are preserved.
 
-Không dùng cùng một expected behavior cho mọi mapper. Chính sách unknown field là một phần của contract.
+Do not expect the same behavior across all mappers. Unknown-field policy is part of the contract.
 
-## 20. Fixture cho lỗi cú pháp và lỗi kiểu
+## 20. Fixtures for Syntax Errors and Type Errors
 
-Tách fixture malformed syntax khỏi fixture JSON hợp lệ nhưng sai kiểu.
+Separate malformed-syntax fixtures from syntactically valid JSON fixtures with the wrong type.
 
 Malformed:
 
@@ -630,7 +630,7 @@ Malformed:
   "name": "Mai",
 ~~~
 
-Sai shape nhưng đúng cú pháp:
+Wrong shape but valid syntax:
 
 ~~~json
 {
@@ -641,19 +641,19 @@ Sai shape nhưng đúng cú pháp:
 }
 ~~~
 
-Test đầu kiểm tra parser exception. Test thứ hai kiểm tra mapping exception. Nếu gom hai trường hợp vào một fixture invalid duy nhất, test khó xác nhận chính xác tầng xử lý lỗi.
+The first test checks parser exceptions. The second checks mapping exceptions. Merging both cases into a single `invalid` fixture makes it hard for tests to verify the exact error-handling layer.
 
-## 21. Fixture cho custom serializer/deserializer
+## 21. Fixtures for Custom Serializers/Deserializers
 
-Custom serializer thường tồn tại để giữ wire format đặc biệt:
+Custom serializers typically exist to preserve special wire formats:
 
-- Money thành object `{ "amount": ..., "currency": ... }`.
-- Identifier thành string.
-- Date dùng format riêng.
-- Enum dùng code ngắn.
-- Một kiểu domain được flatten thành scalar.
+- `Money` as an object `{ "amount": ..., "currency": ... }`.
+- Identifiers as strings.
+- Dates using a custom format.
+- Enums using short codes.
+- A domain type flattened into a scalar.
 
-Với mỗi custom serializer/deserializer, nên có fixture độc lập:
+For each custom serializer/deserializer, maintain independent fixtures:
 
 ~~~json
 {
@@ -664,13 +664,13 @@ Với mỗi custom serializer/deserializer, nên có fixture độc lập:
 }
 ~~~
 
-Test đọc xác nhận object Money có đúng amount/currency. Test ghi xác nhận object Money tạo ra đúng JSON trên. Không để custom serializer và deserializer chỉ kiểm tra output của nhau.
+Read tests verify that the `Money` object has the right amount/currency. Write tests verify that the `Money` object produces the exact JSON above. Do not let a custom serializer and deserializer only validate each other's output.
 
-Nếu serializer có nhiều nhánh theo null, subtype hoặc precision, hãy có fixture riêng cho từng nhánh quan trọng.
+If a serializer has multiple branches for null, subtypes, or precision, maintain dedicated fixtures for each important branch.
 
-## 22. Fixture XML cần phản ánh cấu trúc XML
+## 22. XML Fixtures Must Reflect XML Structure
 
-Với XmlMapper, fixture phải thể hiện đúng root element, attribute, child element, namespace và wrapper:
+With `XmlMapper`, fixtures must accurately reflect root elements, attributes, child elements, namespaces, and wrappers:
 
 ~~~xml
 <user id="42" xmlns="urn:people">
@@ -682,20 +682,20 @@ Với XmlMapper, fixture phải thể hiện đúng root element, attribute, chi
 </user>
 ~~~
 
-Test đọc phải xác nhận:
+Read tests must verify:
 
-- Root có đúng local name và namespace URI.
-- id được bind từ attribute.
-- name được bind từ child element.
-- roles được đọc từ wrapper và các item.
+- The root has the right local name and namespace URI.
+- `id` is bound from an attribute.
+- `name` is bound from a child element.
+- `roles` is read from the wrapper and items.
 
-Test ghi bắt đầu từ Java object và so sánh XML theo cấu trúc, không nên phụ thuộc whitespace hoặc prefix nếu contract không yêu cầu.
+Write tests start from a Java object and compare XML structurally without depending on whitespace or prefixes unless required by the contract.
 
-## 23. So sánh XML theo cấu trúc
+## 23. Comparing XML Structurally
 
-XML có thứ tự child element, nhưng thứ tự attribute không mang ý nghĩa. Prefix namespace cũng có thể thay đổi trong khi URI không đổi.
+XML has ordered child elements, whereas attribute order is not significant. Namespace prefixes can also change while the URI stays the same.
 
-Vì vậy, expected XML nên được parse và so sánh theo cấu trúc hoặc kiểm tra XPath:
+Therefore, expected XML should be parsed and compared structurally or verified with XPath:
 
 ~~~java
 String id = xpath.evaluate("/p:user/@id", document);
@@ -705,13 +705,13 @@ String name = xpath.evaluate(
 );
 ~~~
 
-Namespace prefix `p` trong XPath cần được ánh xạ tới đúng URI bằng NamespaceContext. Không dùng raw prefix từ tài liệu làm định danh.
+Namespace prefix `p` in XPath must be mapped to the correct URI via a `NamespaceContext`. Do not use raw prefixes from the document as identifiers.
 
-Nếu thứ tự child element là một phần của XSD sequence, test phải xác nhận thứ tự đó. Nếu chỉ kiểm tra các node có tồn tại mà không kiểm tra thứ tự, test có thể bỏ sót lỗi schema.
+If child element ordering is part of an XSD sequence, tests must assert that order. Checking only that nodes exist without verifying order can miss schema errors.
 
-## 24. Fixture binary phải được lưu dưới dạng bytes
+## 24. Binary Fixtures Must Be Stored as Bytes
 
-Với Smile, CBOR hoặc BSON, fixture là file nhị phân:
+For Smile, CBOR, or BSON, fixtures are binary files:
 
 ~~~text
 binary/
@@ -723,9 +723,9 @@ binary/
     user-v1.bson
 ~~~
 
-Không mở binary fixture như UTF-8 text và không chỉnh sửa bằng text editor. Lưu đúng byte sequence.
+Do not open binary fixtures as UTF-8 text and do not edit them in a text editor. Store the exact byte sequence.
 
-Test đọc:
+Read test:
 
 ~~~java
 byte[] payload = readBinaryFixture(
@@ -735,19 +735,19 @@ byte[] payload = readBinaryFixture(
 User user = cborMapper.readValue(payload, User.class);
 ~~~
 
-Test ghi:
+Write test:
 
 ~~~java
 byte[] actual = cborMapper.writeValueAsBytes(user);
 ~~~
 
-Nếu encoding có thể thay đổi nhưng semantics không đổi, decode actual bằng parser phù hợp và so sánh cấu trúc/giá trị. Nếu byte stability là yêu cầu, dùng golden bytes được tạo bởi một nguồn tham chiếu độc lập và review rõ.
+If the encoding may vary while semantics remain unchanged, decode `actual` with an appropriate parser and compare structure/values. If byte stability is required, use golden bytes generated by an independent reference source and reviewed explicitly.
 
-## 25. Fixture Avro phải đi cùng schema
+## 25. Avro Fixtures Must Be Paired with Schemas
 
-Avro binary thường cần writer schema để giải mã. Chỉ lưu một file `.avro` hoặc raw payload mà không lưu schema tương ứng sẽ làm fixture khó hiểu và khó tái hiện.
+Avro binary typically requires a writer schema to decode. Storing only a `.avro` file or raw payload without its corresponding schema makes fixtures hard to understand and reproduce.
 
-Có thể tổ chức:
+You can organize them as:
 
 ~~~text
 avro/
@@ -759,15 +759,15 @@ avro/
       expected.json
 ~~~
 
-Test phải dùng writer schema chính xác của payload. Nếu đang kiểm tra schema evolution, giữ riêng writer schema và reader schema để xác nhận resolution.
+Tests must use the exact writer schema of the payload. When testing schema evolution, keep the writer schema and reader schema separate to verify resolution.
 
-Không dùng schema mới nhất để đọc một fixture cũ nếu mục tiêu là kiểm tra behavior của schema version cũ.
+Do not use the latest schema to read an old fixture if the goal is to test the behavior of the old schema version.
 
-## 26. Fixture Protobuf phải đi cùng message definition
+## 26. Protobuf Fixtures Must Be Paired with Message Definitions
 
-Protobuf binary payload cần descriptor/message definition để biết field number và kiểu dữ liệu. Giữ file `.proto` hoặc generated descriptor version tương ứng trong repository.
+Protobuf binary payloads require a descriptor/message definition to know field numbers and data types. Keep the corresponding `.proto` file or generated descriptor version in the repository.
 
-Ví dụ:
+Example:
 
 ~~~text
 protobuf/
@@ -778,26 +778,26 @@ protobuf/
       expected.json
 ~~~
 
-Khi test schema evolution, dùng generated message hoặc DynamicMessage theo descriptor cụ thể. Đừng đổi `.proto` cũ tại chỗ rồi giả định fixture cũ vẫn đại diện cho version cũ.
+When testing schema evolution, use the generated message or `DynamicMessage` according to the specific descriptor. Do not modify an old `.proto` in place and assume the old fixture still represents the old version.
 
-## 27. Fixture phải có provenance
+## 27. Fixtures Must Have Provenance
 
-Provenance là thông tin cho biết fixture đến từ đâu và tại sao được xem là chuẩn.
+Provenance records where a fixture came from and why it is considered canonical.
 
-Nguồn có thể là:
+Sources can include:
 
-- Ví dụ trong API contract đã được duyệt.
-- Payload do hệ thống đối tác cung cấp.
-- Message đã ẩn danh từ môi trường staging.
-- Tài liệu schema hoặc specification.
-- Golden output được tạo bởi implementation độc lập.
-- Một payload versioned đã phát hành trong production.
+- Examples in an approved API contract.
+- Payloads provided by a partner system.
+- Anonymized messages from a staging environment.
+- Schema documentation or specifications.
+- Golden output produced by an independent implementation.
+- A versioned payload released in production.
 
-Không nên ghi "expected output" nếu không ai biết ai xác nhận nó. Khi fixture thay đổi, reviewer cần hiểu thay đổi đó đến từ schema mới, bug fix hay vô tình cập nhật snapshot.
+Do not label something "expected output" when nobody knows who verified it. When a fixture changes, reviewers need to know whether the change comes from a new schema, a bug fix, or an accidental snapshot update.
 
-Có thể lưu provenance trong comment Markdown, README cạnh fixture hoặc metadata test riêng. Không nhúng metadata không thuộc contract vào JSON payload nếu consumer sẽ đọc nó như dữ liệu thật.
+Provenance can be stored in Markdown comments, a README alongside the fixtures, or separate test metadata. Do not embed non-contract metadata inside a JSON payload if consumers will read it as real data.
 
-## 28. Không sinh expected fixture bằng code đang kiểm thử
+## 28. Do Not Generate Expected Fixtures with the Code Under Test
 
 Anti-pattern:
 
@@ -807,26 +807,26 @@ String actual = mapper.writeValueAsString(user);
 assertEquals(expected, actual);
 ~~~
 
-Test này luôn so sánh cùng một kết quả với chính nó.
+This test always compares the exact same result against itself.
 
-Một dạng tinh vi hơn:
+A subtler form:
 
 ~~~java
 Files.writeString(expectedPath, mapper.writeValueAsString(user));
 ~~~
 
-Nếu chạy trong test, expected fixture sẽ tự cập nhật mỗi lần chạy và không còn là oracle độc lập.
+If run inside a test, the expected fixture updates itself on every run and is no longer an independent oracle.
 
-Có thể dùng tool riêng để sinh fixture ban đầu, nhưng cần:
+You may use a separate tool to generate initial fixtures, provided that:
 
-- Tool/implementation độc lập hoặc một nguồn contract có thẩm quyền.
-- Review expected output trước khi commit.
-- Ghi provenance và version.
-- Không tự động ghi đè golden fixture trong test thường ngày.
+- It uses an independent tool/implementation or an authoritative contract source.
+- Expected output is reviewed before committing.
+- Provenance and version are documented.
+- Golden fixtures are never automatically overwritten in regular test runs.
 
-## 29. Tạo object test độc lập với fixture expected
+## 29. Construct Test Objects Independently of Expected Fixtures
 
-Object đầu vào cho test ghi có thể tạo bằng factory:
+The input object for a write test can be constructed by a factory:
 
 ~~~java
 static User aCompleteUser() {
@@ -840,7 +840,7 @@ static User aCompleteUser() {
 }
 ~~~
 
-Expected JSON nằm trong file resource:
+Expected JSON lives in a resource file:
 
 ~~~json
 {
@@ -852,13 +852,13 @@ Expected JSON nằm trong file resource:
 }
 ~~~
 
-Factory tạo object Java theo ý nghĩa nghiệp vụ. Fixture mô tả wire contract. Hai nguồn không được tạo ra từ cùng một phép serialize.
+The factory creates the Java object according to domain semantics. The fixture describes the wire contract. Neither source is derived from the same serialization step.
 
-Nếu factory và fixture có giá trị lặp lại, đó không phải vấn đề. Sự lặp lại có chủ đích giúp test độc lập và dễ đọc.
+If the factory and fixture repeat values, that is not a problem. Intentional repetition keeps tests independent and readable.
 
-## 30. Tránh dùng builder có logic giống serializer
+## 30. Avoid Builders That Duplicate Serializer Logic
 
-Một builder test có thể vô tình sao chép logic production:
+A test builder can accidentally duplicate production logic:
 
 ~~~java
 User user = User.builder()
@@ -867,13 +867,13 @@ User user = User.builder()
     .build();
 ~~~
 
-Nếu builder tự chuẩn hóa tên field hoặc giá trị wire, test có thể không còn độc lập với serializer.
+If the builder normalizes field names or wire values itself, the test may no longer be independent of the serializer.
 
-Builder nên tạo domain state hoặc DTO state. Quy tắc mapping wire format phải nằm ở Jackson annotations/module/custom serializer được kiểm thử, không được lặp lại trong test factory.
+Builders should create domain state or DTO state. Wire-format mapping rules belong in the Jackson annotations/modules/custom serializers under test, not duplicated in test factories.
 
-## 31. Kiểm tra property presence, không chỉ giá trị
+## 31. Assert Property Presence, Not Just Values
 
-Trong test ghi, cần xác nhận field có mặt hay không:
+In write tests, verify whether fields are present or absent:
 
 ~~~java
 JsonNode actual = mapper.readTree(
@@ -885,24 +885,24 @@ assertFalse(actual.has("internalNote"));
 assertTrue(actual.has("email"));
 ~~~
 
-Nếu `email` được phép null nhưng vẫn phải xuất hiện:
+If `email` is allowed to be null but must still appear:
 
 ~~~java
 assertTrue(actual.has("email"));
 assertTrue(actual.get("email").isNull());
 ~~~
 
-Nếu null phải bị loại bỏ:
+If null must be omitted:
 
 ~~~java
 assertFalse(actual.has("email"));
 ~~~
 
-`has()` và `hasNonNull()` có ý nghĩa khác nhau. `has()` trả true khi property tồn tại dù giá trị là null; `hasNonNull()` chỉ true khi node tồn tại và không null.
+`has()` and `hasNonNull()` have different meanings. `has()` returns `true` when the property is present even if its value is `null`; `hasNonNull()` is only `true` when the node exists and is not `null`.
 
-## 32. Kiểm tra field không mong muốn
+## 32. Check for Unexpected Fields
 
-Một serializer có thể vô tình phát thêm field nội bộ:
+A serializer can accidentally emit internal fields:
 
 ~~~json
 {
@@ -912,19 +912,19 @@ Một serializer có thể vô tình phát thêm field nội bộ:
 }
 ~~~
 
-Nếu contract không cho phép passwordHash xuất hiện, test ghi cần xác nhận field đó không có:
+If the contract prohibits `passwordHash` from appearing, the write test must assert that the field is absent:
 
 ~~~java
 assertFalse(actual.has("passwordHash"));
 ~~~
 
-Fixture expected đầy đủ có thể phát hiện field thừa khi so sánh JsonNode. Assertion riêng giúp thông điệp lỗi dễ hiểu hơn đối với property nhạy cảm hoặc property có ý nghĩa bảo mật.
+A complete expected fixture catches extra fields during `JsonNode` comparison. Explicit assertions make failure messages clearer for sensitive or security-relevant properties.
 
-Không đưa dữ liệu thật hoặc bí mật vào fixture. Dùng giá trị giả nhưng có hình dạng đủ đại diện.
+Do not put real data or secrets in fixtures. Use fake values with a representative shape.
 
-## 33. Kiểm tra thứ tự array và collection
+## 33. Verify Array and Collection Ordering
 
-JSON array có thứ tự. Nếu List Java có thứ tự nghiệp vụ, fixture phải giữ đúng thứ tự:
+JSON arrays are ordered. If a Java `List` has business ordering, the fixture must preserve that exact order:
 
 ~~~json
 {
@@ -932,17 +932,17 @@ JSON array có thứ tự. Nếu List Java có thứ tự nghiệp vụ, fixture
 }
 ~~~
 
-Test ghi phải xác nhận đúng thứ tự. Nếu thay List bằng Set hoặc serializer sắp xếp ngoài ý muốn, test cần phát hiện.
+Write tests must assert the exact order. If someone replaces a `List` with a `Set` or a serializer unintentionally reorders elements, the test should catch it.
 
-Với collection không có thứ tự nghiệp vụ, hãy xác định contract có yêu cầu canonical order hay không. Không nên so sánh collection như Set nếu thứ tự trên wire vẫn có ý nghĩa với consumer.
+For collections without business ordering, determine whether the contract requires a canonical order. Do not compare collections as a `Set` if wire order still matters to consumers.
 
-## 34. Kiểm tra Map và property order
+## 34. Verify Maps and Property Order
 
-JSON object là tập property. Nếu contract không quy định canonical JSON, thứ tự key thường không nên là assertion chính.
+A JSON object is an unordered set of properties. Unless the contract mandates canonical JSON, key order should generally not be the primary assertion.
 
-Map implementation có thể giữ insertion order hoặc không. Nếu chữ ký số, hash hoặc canonicalization phụ thuộc byte, cần một quy tắc canonical JSON riêng thay vì dựa vào HashMap hoặc thứ tự tình cờ.
+A `Map` implementation may or may not preserve insertion order. If digital signatures, hashes, or canonicalization depend on bytes, use a dedicated canonical JSON rule instead of relying on `HashMap` or incidental ordering.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, Object> values = new LinkedHashMap<>();
@@ -950,11 +950,11 @@ values.put("first", 1);
 values.put("second", 2);
 ~~~
 
-Nếu order không quan trọng, so sánh JsonNode. Nếu order là một phần của canonical wire contract, test byte/string theo quy tắc canonical đã công bố.
+If order does not matter, compare `JsonNode`. If order is part of a published canonical wire contract, test bytes/strings against that canonical specification.
 
-## 35. Kiểm tra naming strategy và tên field
+## 35. Verify Naming Strategies and Field Names
 
-Một fixture ghi cần chứa các tên wire chính xác:
+A write fixture should contain exact wire names:
 
 ~~~json
 {
@@ -963,13 +963,13 @@ Một fixture ghi cần chứa các tên wire chính xác:
 }
 ~~~
 
-Nếu mapper dùng SNAKE_CASE, test cần xác nhận cả hai property. Nếu một property có JsonProperty override, expected phải phản ánh override đó.
+If the mapper uses `SNAKE_CASE`, tests must verify both properties. If a property has a `@JsonProperty` override, the expected fixture must reflect that override.
 
-Test đọc nên có fixture với đúng tên bên ngoài. Không tạo fixture bằng cách serialize object trước vì serializer có thể đang áp dụng cùng naming strategy sai.
+Read tests should use fixtures with the exact external names. Do not build fixtures by serializing an object first, because the serializer might be applying the same wrong naming strategy.
 
-## 36. Kiểm tra constructor, record và immutable type
+## 36. Verify Constructors, Records, and Immutable Types
 
-Với record:
+With a record:
 
 ~~~java
 public record User(
@@ -980,7 +980,7 @@ public record User(
 }
 ~~~
 
-Fixture đọc xác nhận Jackson gọi creator với đúng property name và kiểu:
+Read fixtures verify that Jackson invokes the creator with the right property names and types:
 
 ~~~json
 {
@@ -990,20 +990,20 @@ Fixture đọc xác nhận Jackson gọi creator với đúng property name và 
 }
 ~~~
 
-Fixture ghi xác nhận record được serialize theo wire contract đã công bố. Đặc biệt kiểm tra constructor property thiếu, null và default logic nếu record có compact constructor.
+Write fixtures verify that the record serializes according to the published wire contract. In particular, test missing constructor properties, null, and default logic if the record has a compact constructor.
 
-Không chỉ kiểm tra record round-trip vì property name inference có thể khiến cả hai chiều cùng đồng thuận trên một tên ngoài ý muốn.
+Do not rely solely on record round-trip tests, because property name inference can cause both directions to agree on an unintended name.
 
-## 37. Kiểm tra mix-in và cấu hình mapper theo profile
+## 37. Test Mix-Ins and Per-Profile Mapper Configurations
 
-Một class có thể được ánh xạ khác nhau trên mapper khác nhau:
+A class may be mapped differently on different mappers:
 
-- Mapper public API.
-- Mapper đọc payload đối tác.
-- Mapper ghi event.
-- Mapper lưu snapshot nội bộ.
+- Public API mapper.
+- Partner payload reader mapper.
+- Event writer mapper.
+- Internal snapshot mapper.
 
-Mỗi profile nên có fixture riêng nếu wire contract khác nhau:
+Each profile should have its own fixtures if its wire contract differs:
 
 ~~~text
 user/
@@ -1018,26 +1018,26 @@ user/
     write/
 ~~~
 
-Không dùng một expected fixture chung nếu mix-in, naming strategy, visibility hoặc custom module khác nhau. Test phải lấy đúng mapper factory/bean mà luồng production sử dụng.
+Do not reuse a single expected fixture if mix-ins, naming strategies, visibility rules, or custom modules differ. Tests must obtain the exact mapper factory/bean used by the production flow.
 
-## 38. Không thay đổi ObjectMapper dùng chung trong test
+## 38. Do Not Mutate Shared ObjectMappers in Tests
 
-ObjectMapper thường được cấu hình xong rồi tái sử dụng. Test không nên mutate mapper dùng chung giữa các test:
+`ObjectMapper` is typically configured once and reused. Tests should not mutate a shared mapper between tests:
 
 ~~~java
 mapper.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 ~~~
 
-Nếu test khác dùng cùng instance, kết quả có thể phụ thuộc thứ tự chạy.
+If other tests share the same instance, results may become dependent on execution order.
 
-Hãy tạo mapper riêng cho mỗi profile:
+Create separate mappers for each profile:
 
 ~~~java
 ObjectMapper strictMapper = createStrictMapper();
 ObjectMapper tolerantMapper = createTolerantMapper();
 ~~~
 
-Hoặc dùng ObjectReader/ObjectWriter với cấu hình per-operation khi feature phù hợp:
+Or use `ObjectReader`/`ObjectWriter` with per-operation configuration when appropriate:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(User.class)
@@ -1047,29 +1047,29 @@ ObjectWriter writer = mapper.writer()
     .with(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-ObjectReader và ObjectWriter là immutable configuration views; chúng giúp test một số tùy chọn mà không thay đổi cấu hình gốc.
+`ObjectReader` and `ObjectWriter` are immutable configuration views; they let you test specific options without altering the base configuration.
 
-## 39. Dùng mapper production configuration trong test
+## 39. Use Production Mapper Configuration in Tests
 
-Một test tạo `new ObjectMapper()` có thể không phản ánh production nếu ứng dụng đăng ký:
+A test that calls `new ObjectMapper()` may not reflect production if the application registers:
 
-- JavaTimeModule.
-- ParameterNamesModule.
+- `JavaTimeModule`.
+- `ParameterNamesModule`.
 - Kotlin module.
 - Custom serializers/deserializers.
 - Mix-ins.
-- Naming strategy.
+- Naming strategies.
 - Visibility rules.
 - Deserialization/serialization features.
-- Module tự viết.
+- Custom modules.
 
-Nên có một factory/configuration duy nhất tạo mapper production và được gọi trong test. Nếu dùng Spring Boot, có thể inject ObjectMapper đã auto-configure trong test context hoặc dùng `@JsonTest` để kiểm tra Jackson slice theo cấu hình Spring.
+Maintain a single factory/configuration that constructs the production mapper and call it in tests. If using Spring Boot, you can inject the auto-configured `ObjectMapper` in a test context or use `@JsonTest` to test the Jackson slice with Spring's configuration.
 
-Đừng copy một danh sách feature vào test rồi hy vọng nó luôn đồng bộ với production. Cấu hình mapper cần có một nguồn quản lý rõ ràng.
+Do not copy a list of features into tests and hope it stays in sync with production. Mapper configuration needs a single, clear source of truth.
 
-## 40. Ví dụ test đọc và ghi với JUnit 5
+## 40. Read and Write Test Examples with JUnit 5
 
-Test đọc:
+Read test:
 
 ~~~java
 class UserReadTest {
@@ -1105,7 +1105,7 @@ class UserReadTest {
 }
 ~~~
 
-Test ghi:
+Write test:
 
 ~~~java
 class UserWriteTest {
@@ -1140,11 +1140,11 @@ class UserWriteTest {
 }
 ~~~
 
-Hai class test dùng hai fixture corpus riêng. Test đọc không phụ thuộc serializer; test ghi không phụ thuộc deserializer.
+The two test classes use two separate fixture corpora. The read test does not depend on the serializer; the write test does not depend on the deserializer.
 
-## 41. Ví dụ test đọc với TypeReference
+## 41. Read Test Example with TypeReference
 
-Khi đọc collection hoặc generic type, fixture vẫn nên độc lập:
+When reading collections or generic types, fixtures should still remain independent:
 
 ~~~json
 [
@@ -1165,11 +1165,11 @@ assertEquals(2, users.size());
 assertEquals("Mai", users.get(0).getName());
 ~~~
 
-Không dùng raw `List.class` nếu test cần xác nhận kiểu phần tử. Type erasure khiến Jackson không biết generic element type khi chỉ truyền List.class.
+Do not use raw `List.class` if the test needs to verify element types. Type erasure prevents Jackson from knowing the generic element type when only `List.class` is passed.
 
-## 42. Ví dụ kiểm tra serialization bằng JsonNode
+## 42. Serialization Verification Example Using JsonNode
 
-Một helper:
+A helper:
 
 ~~~java
 static JsonNode toTree(
@@ -1190,11 +1190,11 @@ JsonNode expected = mapper.readTree(
 assertEquals(expected, actual);
 ~~~
 
-Helper chỉ chuyển output thực tế thành tree để so sánh. Expected vẫn được đọc từ fixture độc lập.
+The helper only parses actual output into a tree for comparison. Expected output is still loaded from an independent fixture.
 
-## 43. Parameterized tests cho nhiều fixture
+## 43. Parameterized Tests for Multiple Fixtures
 
-JUnit 5 có thể chạy cùng một test trên nhiều fixture:
+JUnit 5 can run the same test across multiple fixtures:
 
 ~~~java
 static Stream<Arguments> userReadCases() {
@@ -1229,13 +1229,13 @@ void readsUserFixtures(
 }
 ~~~
 
-Nếu mỗi fixture có các assertion khác nhau, test riêng có thể rõ ràng hơn. Parameterized test phù hợp khi các case có cùng cấu trúc kiểm tra.
+If each fixture requires different assertions, separate test methods can be clearer. Parameterized tests work best when cases share the same verification structure.
 
-## 44. Dùng Spring Boot @JsonTest khi cần kiểm tra slice Jackson
+## 44. Using Spring Boot @JsonTest for Jackson Slice Testing
 
-Trong ứng dụng Spring Boot, `@JsonTest` tạo test slice tập trung vào JSON serialization/deserialization và có thể cung cấp JacksonTester.
+In Spring Boot applications, `@JsonTest` creates a test slice focused on JSON serialization/deserialization and can provide `JacksonTester`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonTest
@@ -1267,13 +1267,13 @@ class UserJsonTest {
 }
 ~~~
 
-API cụ thể của JacksonTester và AssertJ JSON assertion phụ thuộc Spring Boot version và test dependencies. Mục tiêu vẫn là giữ input fixture và expected output độc lập.
+The exact APIs of `JacksonTester` and AssertJ JSON assertions depend on the Spring Boot version and test dependencies. The goal remains keeping input fixtures and expected outputs independent.
 
-Nếu test cần XML hoặc binary format khác, `@JsonTest` không tự thay thế test cho mọi mapper. Hãy cấu hình XmlMapper/SmileMapper/CBOR mapper riêng theo module.
+If tests require XML or another binary format, `@JsonTest` does not automatically replace tests for all mappers. Configure `XmlMapper`/Smile/CBOR mappers separately per module.
 
-## 45. Fixture cho XML ghi độc lập
+## 45. Independent XML Write Fixtures
 
-Object Java:
+Java object:
 
 ~~~java
 User user = new User(42L, "Mai");
@@ -1287,28 +1287,28 @@ Expected XML:
 </user>
 ~~~
 
-Test ghi:
+Write test:
 
-1. Serialize object bằng XmlMapper.
-2. Parse expected XML và actual XML.
-3. So sánh root name, namespace, attribute và child element.
-4. Kiểm tra thứ tự child element nếu XSD yêu cầu.
-5. Không phụ thuộc whitespace hoặc prefix nếu không thuộc contract.
+1. Serialize the object with `XmlMapper`.
+2. Parse both expected XML and actual XML.
+3. Compare root name, namespace, attributes, and child elements.
+4. Check child element ordering if required by XSD.
+5. Do not depend on whitespace or prefixes if they are not part of the contract.
 
-Test đọc dùng fixture XML độc lập do schema/đối tác cung cấp và xác nhận object Java. Không dùng XML vừa serialize ở test ghi làm input cho test đọc.
+Read tests use an independent XML fixture provided by the schema/partner and verify the Java object. Do not feed XML serialized by the write test as input into the read test.
 
-## 46. Fixture binary và nguồn tham chiếu
+## 46. Binary Fixtures and Reference Sources
 
-Binary fixture khó review bằng mắt. Vì vậy, cần lưu thêm thông tin giúp hiểu nó:
+Binary fixtures are hard to review visually. Therefore, store accompanying metadata to make them understandable:
 
-- File schema hoặc message definition nếu format cần.
-- Text rendering tương đương nếu có thể.
-- Version của format/module dùng để tạo fixture.
-- Mô tả từng giá trị số/field.
-- Nguồn fixture.
-- Hash để phát hiện thay đổi byte ngoài ý muốn nếu cần.
+- Schema file or message definition if required by the format.
+- Equivalent text rendering if possible.
+- Format/module version used to create the fixture.
+- Description of each numeric value/field.
+- Fixture provenance.
+- Hash to detect unintended byte changes if needed.
 
-Ví dụ:
+Example:
 
 ~~~text
 cbor/
@@ -1317,24 +1317,24 @@ cbor/
   README.md
 ~~~
 
-`expected.json` giúp người review hiểu dữ liệu. Tuy nhiên, nó không thay thế binary fixture và không chứng minh byte sequence hợp lệ; test cần thực sự decode binary.
+`expected.json` helps reviewers understand the data. However, it does not replace the binary fixture and does not prove the byte sequence is valid; the test must actually decode the binary payload.
 
-## 47. Không tạo binary golden file từ mapper đang kiểm thử
+## 47. Do Not Generate Binary Golden Files from the Mapper Under Test
 
-Nếu test ghi binary cần expected bytes, không nên tạo expected trong setup bằng chính SmileFactory hoặc CBORFactory đang được test.
+If a binary write test needs expected bytes, do not generate expected bytes in setup using the exact `SmileFactory` or `CBORFactory` under test.
 
-Golden bytes nên đến từ:
+Golden bytes should come from:
 
-- Một implementation độc lập theo specification.
-- Một phiên bản đã phát hành và được xác nhận.
-- Fixture do đối tác cung cấp.
-- Một tool chuyên dụng đã được review.
+- An independent implementation following the specification.
+- A released and verified version.
+- A partner-supplied fixture.
+- A dedicated, reviewed tool.
 
-Nếu không có byte-stability requirement, tốt hơn là test wire semantics bằng parser/consumer độc lập thay vì đóng đinh toàn bộ bytes. Điều này tránh test thất bại chỉ vì serializer đổi một encoding hợp lệ.
+If there is no byte-stability requirement, it is better to test wire semantics with an independent parser/consumer rather than pinning all bytes. This prevents tests from failing simply because the serializer switched to another valid encoding.
 
-## 48. Fixture cho schema version cũ và mới
+## 48. Fixtures for Old and New Schema Versions
 
-Khi schema tiến hóa, giữ fixture theo version:
+As schemas evolve, keep fixtures organized by version:
 
 ~~~text
 order/
@@ -1346,18 +1346,18 @@ order/
     write/
 ~~~
 
-Test có thể kiểm tra:
+Tests can verify:
 
-- Reader mới đọc được payload v1.
-- Reader cũ xử lý payload v2 theo policy.
-- Writer v2 phát đúng schema v2.
-- Writer v1 tiếp tục giữ wire contract cũ nếu cần.
+- The new reader can read `v1` payloads.
+- The old reader handles `v2` payloads according to policy.
+- The `v2` writer emits the `v2` schema correctly.
+- The `v1` writer continues to preserve the old wire contract if needed.
 
-Không sửa fixture v1 để thêm field v2. Hãy tạo fixture mới và giữ payload cũ để bảo vệ backward compatibility.
+Do not edit `v1` fixtures to add `v2` fields. Create new fixtures and retain old payloads to protect backward compatibility.
 
-## 49. Fixture không hợp lệ nên có mục đích rõ
+## 49. Invalid Fixtures Should Have Clear Intent
 
-Thay vì một folder `bad`, phân nhóm lỗi:
+Instead of a single `bad` folder, group by failure category:
 
 ~~~text
 invalid/
@@ -1373,17 +1373,17 @@ invalid/
     missing-required-business-field.json
 ~~~
 
-Các nhóm này giúp test đúng tầng:
+These groups help test the right layer:
 
-- Syntax: parser không thể đọc JSON.
-- Mapping: parser đọc được nhưng không tạo được target type.
-- Validation: Jackson tạo object nhưng dữ liệu vi phạm quy tắc nghiệp vụ.
+- Syntax: the parser cannot read the JSON.
+- Mapping: the parser can read it, but cannot instantiate the target type.
+- Validation: Jackson builds the object, but the data violates business rules.
 
-Không dùng exception Jackson để kiểm tra mọi lỗi nghiệp vụ. Validation nên có test riêng sau khi deserialize thành công.
+Do not use Jackson exceptions to test every business error. Validation should have separate tests after deserialization succeeds.
 
-## 50. Fixture cho default và constructor behavior
+## 50. Fixtures for Defaults and Constructor Behavior
 
-Nếu DTO có field initializer:
+If a DTO has a field initializer:
 
 ~~~java
 public class User {
@@ -1391,7 +1391,7 @@ public class User {
 }
 ~~~
 
-Fixture thiếu locale cần xác nhận default còn nguyên:
+A fixture missing `locale` should verify that the default remains intact:
 
 ~~~json
 {
@@ -1399,7 +1399,7 @@ Fixture thiếu locale cần xác nhận default còn nguyên:
 }
 ~~~
 
-Fixture có null:
+A fixture with null:
 
 ~~~json
 {
@@ -1408,19 +1408,19 @@ Fixture có null:
 }
 ~~~
 
-Hai test có thể cho kết quả khác nhau. Hãy ghi tên fixture rõ như `missing-locale.json` và `null-locale.json`.
+These two tests can produce different results. Name fixtures clearly, such as `missing-locale.json` and `null-locale.json`.
 
-Với constructor-based DTO, test thêm:
+For constructor-based DTOs, also test:
 
-- Property bị thiếu.
-- Property explicit null.
-- Property sai kiểu.
-- Creator property required.
-- Default do constructor tự áp dụng.
+- Missing properties.
+- Explicit null properties.
+- Properties with wrong types.
+- Required creator properties.
+- Defaults applied by the constructor itself.
 
-## 51. Fixture cho custom date/time format
+## 51. Fixtures for Custom Date/Time Formats
 
-Nếu serializer ghi `LocalDate` theo `dd/MM/yyyy`, fixture expected nên có đúng chuỗi wire:
+If a serializer formats `LocalDate` as `dd/MM/yyyy`, the expected fixture should contain the exact wire string:
 
 ~~~json
 {
@@ -1428,7 +1428,7 @@ Nếu serializer ghi `LocalDate` theo `dd/MM/yyyy`, fixture expected nên có đ
 }
 ~~~
 
-Test ghi:
+Write test:
 
 ~~~java
 record DatePayload(LocalDate date) {}
@@ -1444,27 +1444,27 @@ assertJsonEquals(
 );
 ~~~
 
-Test đọc dùng fixture riêng với cùng contract. Không lấy `actual` từ test ghi để feed sang test đọc.
+Read tests use a separate fixture with the same contract. Do not take `actual` from the write test and feed it into the read test.
 
-Nếu format phụ thuộc locale, timezone hoặc zone database, cố định cấu hình và giá trị trong test. Không dùng system default.
+If the format depends on locale, timezone, or zone database, pin the configuration and values in the test. Do not rely on system defaults.
 
-## 52. Fixture cho binary number và decimal
+## 52. Fixtures for Binary Numbers and Decimals
 
-Nếu định dạng nhị phân hỗ trợ số nguyên lớn hoặc decimal, cần fixture được tạo độc lập với giá trị biên:
+If a binary format supports large integers or decimals, prepare independently created fixtures with boundary values:
 
-- Integer lớn hơn 64-bit.
-- Decimal precision cao.
-- Decimal có scale khác nhau.
-- Float/double đặc biệt.
-- Unsigned integer vượt signed range.
+- Integers larger than 64 bits.
+- High-precision decimals.
+- Decimals with different scales.
+- Special float/double values.
+- Unsigned integers exceeding signed ranges.
 
-Fixture đọc xác nhận parser trả đúng Java type/giá trị. Fixture ghi xác nhận writer phát đúng wire representation hoặc consumer độc lập đọc đúng.
+Read fixtures verify that the parser returns the expected Java type/value. Write fixtures verify that the writer emits the right wire representation or that an independent consumer reads it accurately.
 
-Với BSON Decimal128, fixture phải phản ánh giới hạn precision của Decimal128. Với Avro decimal, fixture cần schema precision/scale. Với Protobuf, fixture cần `.proto` và quy tắc decimal message nếu có.
+For BSON `Decimal128`, fixtures must reflect `Decimal128` precision limits. For Avro decimals, fixtures need schema precision/scale. For Protobuf, fixtures need the `.proto` file and any decimal message conventions.
 
-## 53. Tạo bộ dữ liệu biên có thể tái sử dụng
+## 53. Creating Reusable Boundary Test Data
 
-Có thể định nghĩa các factory test cho giá trị Java:
+You can define test factories for Java values:
 
 ~~~java
 final class NumericCases {
@@ -1487,48 +1487,48 @@ final class NumericCases {
 }
 ~~~
 
-Factory này phục vụ test ghi. Với test đọc, fixture wire tương ứng vẫn phải là file được lưu độc lập. Không dùng factory để tự serialize ra fixture expected trong mỗi lần test.
+This factory serves write tests. For read tests, corresponding wire fixtures must still be stored as independent files. Do not use the factory to auto-serialize expected fixtures during every test run.
 
-## 54. Property-based test bổ sung cho fixture
+## 54. Property-Based Tests Complement Fixtures
 
-Fixture cố định kiểm tra những ví dụ có ý nghĩa hợp đồng. Property-based testing bổ sung bằng cách sinh nhiều giá trị trong miền:
+Fixed fixtures verify examples that are meaningful to the contract. Property-based testing complements them by generating many values across the domain:
 
-- Số nguyên trong phạm vi target.
-- Chuỗi Unicode.
-- Collection có độ dài ngẫu nhiên.
-- Decimal với precision/scale trong giới hạn.
-- Nested object với optional fields.
+- Integers within target ranges.
+- Unicode strings.
+- Collections of random lengths.
+- Decimals with bounded precision/scale.
+- Nested objects with optional fields.
 
-Một property test có thể kiểm tra round-trip hoặc invariant chung. Tuy nhiên, nó không thay thế fixture golden vì dữ liệu sinh tự động không chứng minh tên property, discriminator hay wire format cụ thể đúng contract.
+A property test can verify round-trips or general invariants. However, it does not replace golden fixtures because auto-generated data does not prove that specific property names, discriminators, or wire formats match the contract.
 
-Kết hợp:
+Combine:
 
-- Fixture tests: bảo vệ các ví dụ wire đã công bố.
-- Property tests: tìm lỗi ở nhiều tổ hợp dữ liệu.
-- Round-trip tests: kiểm tra tính nhất quán nội bộ.
-- Interoperability tests: xác nhận consumer độc lập.
+- Fixture tests: protect published wire examples.
+- Property tests: uncover bugs across diverse data combinations.
+- Round-trip tests: check internal consistency.
+- Interoperability tests: verify independent consumers.
 
-## 55. Không dùng random value không cố định trong fixture test
+## 55. Do Not Use Unseeded Random Values in Fixture Tests
 
-Random test data có thể hữu ích nhưng phải có seed cố định nếu cần tái hiện:
+Random test data can be helpful, but it must use a fixed seed if reproducibility is required:
 
 ~~~java
 Random random = new Random(12345L);
 ~~~
 
-Đối với test fixture và expected output, tốt nhất dùng dữ liệu xác định. Tránh:
+For fixture and expected-output tests, deterministic data is best. Avoid:
 
-- UUID.randomUUID() trong expected JSON.
-- Instant.now().
-- Random number không seed.
-- Giá trị lấy từ database hoặc network.
-- Locale/timezone hệ điều hành.
+- `UUID.randomUUID()` in expected JSON.
+- `Instant.now()`.
+- Unseeded random numbers.
+- Values fetched from a database or network.
+- OS locale/timezone settings.
 
-Test cần cho cùng kết quả trên máy developer và CI.
+Tests must produce the same results on developer machines and in CI.
 
-## 56. Giữ fixture nhỏ nhưng có mục tiêu
+## 56. Keep Fixtures Small and Focused
 
-Một fixture có hàng trăm field có thể kiểm tra nhiều thứ cùng lúc nhưng khó tìm nguyên nhân lỗi. Hãy chia theo behavior:
+A fixture with hundreds of fields may test many things at once but makes pinpointing failures difficult. Split by behavior:
 
 - Minimal.
 - Complete.
@@ -1539,77 +1539,77 @@ Một fixture có hàng trăm field có thể kiểm tra nhiều thứ cùng lú
 - Numeric boundary.
 - Polymorphic subtype.
 
-Một fixture complete vẫn hữu ích như contract sample tổng thể. Nhưng mỗi edge case quan trọng nên có fixture nhỏ và test tập trung.
+A complete fixture remains useful as an overall contract sample. However, each important edge case should have a small fixture and a focused test.
 
-Không cần tạo file riêng cho mọi tổ hợp Cartesian có thể xảy ra. Chọn các trường hợp đại diện theo rủi ro và hợp đồng.
+You do not need a separate file for every possible Cartesian combination. Choose representative cases based on risk and contract requirements.
 
-## 57. Tránh fixture phụ thuộc thứ tự chạy
+## 57. Avoid Execution-Order-Dependent Fixtures
 
-Fixture test phải độc lập:
+Fixture tests must be isolated:
 
-- Không sửa file resource trong lúc chạy.
-- Không ghi output vào cùng path expected.
-- Không dùng static mutable ObjectMapper thay đổi giữa test.
-- Không dùng một DTO static bị chia sẻ trạng thái.
-- Không dùng thư mục tạm chung với tên cố định nếu test chạy song song.
+- Do not modify resource files during execution.
+- Do not write outputs to the same path as expected fixtures.
+- Do not use a static mutable `ObjectMapper` that changes between tests.
+- Do not share a stateful static DTO across tests.
+- Do not use a shared temporary directory with a fixed name if tests run in parallel.
 
-Nếu test cần ghi file tạm, tạo temporary directory riêng cho từng test và dọn bằng JUnit @TempDir.
+If a test must write temporary files, create a dedicated temporary directory per test and clean it up using JUnit `@TempDir`.
 
-## 58. Fixture và dữ liệu nhạy cảm
+## 58. Fixtures and Sensitive Data
 
-Không đưa payload production nguyên bản vào repository nếu có dữ liệu cá nhân hoặc bí mật:
+Do not commit raw production payloads to the repository if they contain personal data or secrets:
 
-- Tên, email, số điện thoại thật.
-- Token, mật khẩu, API key.
-- Địa chỉ hoặc thông tin tài khoản.
-- Dữ liệu thanh toán.
-- ID nội bộ có thể truy ngược người dùng.
+- Real names, emails, or phone numbers.
+- Tokens, passwords, or API keys.
+- Addresses or account details.
+- Payment data.
+- Internal IDs traceable to real users.
 
-Hãy tạo synthetic data có hình dạng tương tự hoặc ẩn danh hóa có kiểm tra. Đừng chỉ thay tên nhưng để lại token, ID hoặc metadata nhạy cảm trong nested object.
+Create synthetic data with a similar shape or perform verified anonymization. Do not replace just the top-level name while leaving tokens, IDs, or sensitive metadata inside nested objects.
 
-Fixture được commit vào repository thường tồn tại lâu và có thể được sao chép sang nhiều môi trường. Xem nó như dữ liệu source code.
+Fixtures committed to a repository tend to stay around for a long time and get copied to many environments. Treat them like source code.
 
-## 59. Cập nhật fixture khi contract thay đổi
+## 59. Updating Fixtures When the Contract Changes
 
-Khi contract thay đổi:
+When a contract changes:
 
-1. Xác định thay đổi có backward/forward compatible không.
-2. Tạo fixture version mới nếu wire contract mới.
-3. Giữ fixture cũ nếu cần hỗ trợ payload lịch sử.
-4. Cập nhật expected output theo tài liệu/schema được duyệt.
-5. Thêm test đọc fixture cũ bằng reader mới.
-6. Thêm test writer mới phát đúng output mới.
-7. Nếu cần, thêm test consumer cũ xử lý payload mới.
-8. Ghi rõ lý do fixture thay đổi trong commit/PR.
+1. Determine whether the change is backward/forward compatible.
+2. Create a new versioned fixture if the wire contract is new.
+3. Keep old fixtures if historical payloads must still be supported.
+4. Update expected outputs based on approved documentation/schemas.
+5. Add tests reading old fixtures with the new reader.
+6. Add tests verifying the new writer emits the new output.
+7. If needed, add tests verifying how old consumers handle new payloads.
+8. Document why the fixture changed in the commit/PR.
 
-Không cập nhật snapshot hàng loạt chỉ để test xanh. Mỗi thay đổi expected phải có lý do contract.
+Do not bulk-update snapshots just to make tests pass. Every change to an expected fixture must have a contract justification.
 
-## 60. Review thay đổi fixture như review code
+## 60. Review Fixture Changes Like Code Changes
 
-Khi một fixture thay đổi, reviewer nên biết:
+When a fixture changes, reviewers should know:
 
-- Field nào được thêm/xóa/đổi tên.
-- Kiểu wire có thay đổi không.
-- Null/missing behavior có thay đổi không.
-- Decimal/date format có thay đổi không.
-- Có thay đổi thứ tự array/element không.
-- Schema version có đổi không.
-- Fixture mới có đến từ nguồn tham chiếu đáng tin không.
+- Which fields were added, removed, or renamed.
+- Whether wire types changed.
+- Whether null/missing behavior changed.
+- Whether decimal/date formats changed.
+- Whether array/element ordering changed.
+- Whether the schema version changed.
+- Whether the new fixture comes from a trusted reference source.
 
-Với binary fixture, diff text có thể không hữu ích. Hãy kèm một bản mô tả hoặc decoded view có thể tái tạo, cùng hash nếu byte identity quan trọng.
+For binary fixtures, text diffs may be unhelpful. Include a human-readable description or reproducible decoded view, along with a hash if byte identity matters.
 
-## 61. Kiểm thử mapper profile riêng biệt
+## 61. Test Mapper Profiles Independently
 
-Nếu ứng dụng có mapper JSON public và mapper JSON nội bộ:
+If the application has a public JSON mapper and an internal JSON mapper:
 
 ~~~java
 ObjectMapper publicMapper = MapperConfiguration.publicApiMapper();
 ObjectMapper internalMapper = MapperConfiguration.internalMapper();
 ~~~
 
-Không dùng fixture public API để khẳng định internal mapper đúng nếu hai contract khác nhau.
+Do not use a public API fixture to verify the internal mapper if their contracts differ.
 
-Tổ chức test theo profile:
+Organize tests by profile:
 
 ~~~text
 serialization/
@@ -1624,11 +1624,11 @@ serialization/
     write/
 ~~~
 
-Mỗi test lấy đúng mapper factory và fixture tương ứng. Điều này giúp phát hiện việc một module hoặc mix-in vô tình được đăng ký vào sai mapper.
+Each test uses the corresponding mapper factory and fixtures. This helps catch modules or mix-ins accidentally registered on the wrong mapper.
 
-## 62. Test read và write có thể dùng chung DTO nhưng không dùng chung expected data
+## 62. Read and Write Tests Can Share DTOs but Not Expected Data
 
-Cùng một Java class có thể tham gia hai chiều:
+The same Java class can participate in both directions:
 
 ~~~java
 User userFromReadFixture =
@@ -1638,17 +1638,17 @@ String outputFromWriteObject =
     mapper.writeValueAsString(writeFixtureObject);
 ~~~
 
-Nhưng hai test có dữ liệu nguồn độc lập:
+However, the two tests have independent source data:
 
-- Read fixture mô tả wire data nhận vào.
-- Write object mô tả trạng thái Java muốn phát ra.
-- Write expected fixture mô tả wire data phải phát ra.
+- The read fixture describes incoming wire data.
+- The write object describes the Java state to emit.
+- The write expected fixture describes the wire data that must be emitted.
 
-Không yêu cầu hai input phải có cùng nội dung nếu mục tiêu của chúng khác nhau. Có thể dùng cùng một ví dụ nghiệp vụ, nhưng vẫn phải chuẩn bị nguồn expected độc lập.
+The two inputs do not need identical content if their test goals differ. You may use the same business example, but you must still prepare independent expected sources.
 
-## 63. Kiểm tra serializer không làm mất dữ liệu
+## 63. Verify Serializers Do Not Drop Data
 
-Với DTO có field mở rộng:
+For DTOs with extension fields:
 
 ~~~java
 public class Event {
@@ -1657,7 +1657,7 @@ public class Event {
 }
 ~~~
 
-Fixture expected nên xác nhận extension fields được phát đúng vị trí và không bị lồng sai:
+Expected fixtures should verify that extension fields are emitted in the right place and not nested incorrectly:
 
 ~~~json
 {
@@ -1669,7 +1669,7 @@ Fixture expected nên xác nhận extension fields được phát đúng vị tr
 }
 ~~~
 
-Nếu contract muốn extension fields ở root, test phải xác nhận flattening behavior. Nếu serializer tạo:
+If the contract expects extension fields at the root, tests must verify flattening behavior. If the serializer produces:
 
 ~~~json
 {
@@ -1680,17 +1680,17 @@ Nếu contract muốn extension fields ở root, test phải xác nhận flatten
 }
 ~~~
 
-thì đó là một cấu trúc khác.
+then that is a different structure.
 
-## 64. Kiểm tra serialization của null và default
+## 64. Verify Serialization of Nulls and Defaults
 
-Một object có:
+An object constructed as:
 
 ~~~java
 new User(42L, "Mai", null, List.of())
 ~~~
 
-có thể được serialize thành nhiều hình dạng tùy cấu hình:
+can be serialized into multiple shapes depending on configuration:
 
 ~~~json
 {
@@ -1701,7 +1701,7 @@ có thể được serialize thành nhiều hình dạng tùy cấu hình:
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -1711,84 +1711,84 @@ hoặc:
 }
 ~~~
 
-Fixture expected phải phản ánh inclusion policy đã công bố. Đừng chỉ kiểm tra object sau khi deserialize vì reader có thể tự áp dụng default và che việc writer phát sai.
+Expected fixtures must reflect the published inclusion policy. Do not check only the object after deserialization, because the reader might apply defaults and mask writer bugs.
 
-## 65. Kiểm tra custom naming và root wrapping
+## 65. Verify Custom Naming and Root Wrapping
 
-Với JSON root object, tên class không xuất hiện như một wrapper mặc định. Với XML hoặc một số binary/message schema, root/container có thể là một phần wire contract.
+For JSON root objects, the class name does not appear as a wrapper by default. For XML or certain binary/message schemas, the root/container may be part of the wire contract.
 
-Fixture ghi nên xác nhận:
+Write fixtures should verify:
 
-- Root type/record name nếu format dùng.
-- Field name và field number nếu schema-based.
-- Wrapper collection.
-- Type discriminator.
-- Namespace hoặc tag.
+- Root type/record name if used by the format.
+- Field names and field numbers if schema-based.
+- Collection wrappers.
+- Type discriminators.
+- Namespaces or tags.
 
-Đừng chỉ kiểm tra field value. Một payload có đúng value nhưng sai root/container vẫn có thể bị consumer từ chối.
+Do not check only field values. A payload with correct values but the wrong root/container can still be rejected by consumers.
 
-## 66. Dùng schema làm nguồn tham chiếu cho fixture
+## 66. Use Schemas as Reference Sources for Fixtures
 
-Nếu contract được mô tả bằng OpenAPI, JSON Schema, XSD, Avro schema hoặc `.proto`, fixture nên bám theo schema version tương ứng.
+If the contract is described with OpenAPI, JSON Schema, XSD, Avro schema, or `.proto`, fixtures should align with the corresponding schema version.
 
-Schema giúp kiểm tra:
+Schemas help verify:
 
-- Field required/optional.
-- Kiểu dữ liệu.
+- Required/optional fields.
+- Data types.
 - Cardinality.
 - Decimal precision/scale.
 - Enum values.
-- Namespace và sequence.
-- Field number hoặc logical type.
+- Namespaces and sequences.
+- Field numbers or logical types.
 
-Nhưng schema không thay thế fixture. Schema mô tả tập dữ liệu hợp lệ; fixture cung cấp các ví dụ cụ thể và giúp test mapping thực tế.
+However, schemas do not replace fixtures. A schema describes the set of valid payloads; fixtures provide concrete examples and test real mapping behavior.
 
-## 67. Tách test serialization khỏi validation nghiệp vụ
+## 67. Separate Serialization Tests from Business Validation
 
-Test đọc có thể xác nhận Jackson tạo DTO đúng. Validation nghiệp vụ là bước sau:
+Read tests verify that Jackson constructs the DTO properly. Business validation is a subsequent step:
 
 ~~~java
 Request request = mapper.readValue(json, Request.class);
 validator.validate(request);
 ~~~
 
-Fixture JSON hợp lệ về cú pháp và mapping nhưng có thể chứa amount âm. Test Jackson nên xác nhận amount được bind đúng; test validation xác nhận quy tắc amount không âm.
+A JSON fixture may be valid in syntax and mapping while containing a negative amount. Jackson tests should confirm the amount is bound accurately; validation tests confirm the non-negative amount rule.
 
-Không làm cho fixture invalid mơ hồ bằng cách gộp malformed JSON, mapping mismatch và business invalid vào một nhóm.
+Do not make invalid fixtures ambiguous by mixing malformed JSON, mapping mismatches, and business validation errors into one bucket.
 
-## 68. Bảo đảm fixture không phụ thuộc locale và môi trường
+## 68. Ensure Fixtures Are Locale- and Environment-Independent
 
-Đặt cố định:
+Pin the following:
 
-- Charset UTF-8 cho text fixture.
-- Timezone/ZoneId.
-- Locale nếu format phụ thuộc locale.
-- Jackson version và module version.
+- UTF-8 charset for text fixtures.
+- Timezone/`ZoneId`.
+- Locale if formatting depends on locale.
+- Jackson version and module versions.
 - Schema version.
-- Numeric rounding mode nếu có.
+- Numeric rounding mode if applicable.
 
-Không dựa vào Locale.getDefault() hoặc ZoneId.systemDefault() trong serializer test nếu contract cần một format cố định.
+Do not rely on `Locale.getDefault()` or `ZoneId.systemDefault()` in serializer tests if the contract requires a fixed format.
 
-## 69. Một bộ fixture tối thiểu cho mỗi kiểu message
+## 69. A Minimal Fixture Set per Message Type
 
-Với một message có cấu trúc trung bình, có thể bắt đầu bằng:
+For a moderately structured message, you can start with:
 
-| Fixture | Chiều | Mục đích |
+| Fixture | Direction | Purpose |
 |---|---|---|
-| `minimal` | Read | Field bắt buộc và default |
-| `complete` | Read | Tất cả field quan trọng |
-| `missing-optional` | Read | Field vắng mặt |
+| `minimal` | Read | Required fields and defaults |
+| `complete` | Read | All important fields |
+| `missing-optional` | Read | Absent fields |
 | `explicit-null` | Read | Null handling |
 | `unknown-property` | Read | Strict/tolerant policy |
-| `nested-collection` | Read | Object lồng nhau và List |
-| `numeric-boundary` | Read | Overflow và precision |
-| `expected-minimal` | Write | Output tối thiểu |
-| `expected-complete` | Write | Wire contract đầy đủ |
+| `nested-collection` | Read | Nested objects and Lists |
+| `numeric-boundary` | Read | Overflow and precision |
+| `expected-minimal` | Write | Minimal output |
+| `expected-complete` | Write | Full wire contract |
 | `expected-null-policy` | Write | Null inclusion |
 
-Không phải message nào cũng cần tất cả fixture. Chọn theo đặc điểm kiểu dữ liệu và rủi ro của contract.
+Not every message needs all fixtures. Choose based on the data types and contract risks.
 
-## 70. Ví dụ cấu trúc test hoàn chỉnh
+## 70. Complete Test Structure Example
 
 ~~~text
 src/test/java/com/example/serialization/
@@ -1811,113 +1811,113 @@ src/test/resources/jackson/user/
     v1-expected-null-policy.json
 ~~~
 
-Trách nhiệm:
+Responsibilities:
 
-- Fixtures: đọc resource.
-- TestMappers: cung cấp mapper profile được cấu hình giống production.
-- UserFixtures: tạo Java object cho test ghi.
-- UserReadTest: fixture wire → object.
-- UserWriteTest: object → expected wire fixture.
-- UserRoundTripTest: kiểm tra thêm tính nhất quán nội bộ.
+- `Fixtures`: reads classpath resources.
+- `TestMappers`: provides mapper profiles configured like production.
+- `UserFixtures`: constructs Java objects for write tests.
+- `UserReadTest`: wire fixture → object.
+- `UserWriteTest`: object → expected wire fixture.
+- `UserRoundTripTest`: checks additional internal consistency.
 
-Không đặt toàn bộ logic tạo expected output trong UserFixtures. Factory chỉ tạo object Java.
+Do not place all expected-output construction logic inside `UserFixtures`. The factory only constructs Java objects.
 
-## 71. Round-trip test nên được giữ ở vai trò bổ sung
+## 71. Keep Round-Trip Tests in a Supplementary Role
 
-Round-trip vẫn hữu ích cho:
+Round-trip testing remains useful for:
 
-- Kiểu dữ liệu phức tạp.
-- Collection lồng nhau.
-- Custom serializer/deserializer có yêu cầu đối xứng.
-- Binary format.
-- Đối tượng có extension fields.
+- Complex data types.
+- Nested collections.
+- Custom serializers/deserializers with symmetry requirements.
+- Binary formats.
+- Objects with extension fields.
 
-Nhưng cần hiểu giới hạn:
+However, understand its limitations:
 
-- Nó không xác nhận tên wire property độc lập.
-- Nó không xác nhận payload tương thích với consumer khác.
-- Nó không phát hiện mọi sai số nếu cả hai chiều cùng chuyển đổi.
-- Nó không thay thế fixture version cũ.
+- It does not independently verify wire property names.
+- It does not verify compatibility with other consumers.
+- It does not detect precision loss if both directions convert the value identically.
+- It does not replace old-version fixtures.
 
-Giữ round-trip test, nhưng đừng xem một test round-trip xanh là bằng chứng duy nhất cho contract.
+Keep round-trip tests, but never treat a green round-trip test as sole proof of the contract.
 
-## 72. Các lỗi thường gặp khi thiết kế fixture
+## 72. Common Pitfalls When Designing Fixtures
 
-| Cách làm | Vấn đề | Cách tốt hơn |
+| Practice | Problem | Better Approach |
 |---|---|---|
-| Dùng output serializer làm input test đọc | Hai chiều phụ thuộc cùng mapper | Lưu fixture đọc độc lập |
-| Sinh expected bằng mapper đang test | Expected không độc lập | Viết theo contract hoặc implementation tham chiếu |
-| Chỉ so sánh raw JSON string | Nhạy với whitespace và key order | So sánh JsonNode khi phù hợp |
-| Chỉ test một JSON complete | Bỏ sót missing/null/edge cases | Tạo fixture theo mục tiêu |
-| Dùng new ObjectMapper() trong test production | Cấu hình khác thực tế | Dùng mapper factory/config production |
-| Dùng đường dẫn file tuyệt đối | Hỏng trên CI | Đọc classpath resource |
-| Đọc binary fixture như text | Hỏng bytes | Dùng byte[] |
-| Không lưu Avro schema/Protobuf definition | Không thể diễn giải payload | Version schema cùng fixture |
-| Ghi đè snapshot tự động | Che giấu thay đổi contract | Review expected fixture có chủ đích |
-| Dùng dữ liệu production thật | Rò rỉ dữ liệu | Synthetic hoặc anonymized fixture |
-| Chỉ test round-trip | Có thể cùng sai hai chiều | Read, write và interoperability tests |
+| Using serializer output as read test input | Both directions depend on the same mapper | Store independent read fixtures |
+| Generating expected output with the mapper under test | Expected output is not independent | Author from contract or reference implementation |
+| Comparing raw JSON strings only | Brittle to whitespace and key order | Compare `JsonNode` where appropriate |
+| Testing only one complete JSON | Misses missing/null/edge cases | Create targeted fixtures |
+| Using `new ObjectMapper()` in production tests | Configuration differs from reality | Use production mapper factory/config |
+| Using absolute file paths | Breaks in CI | Read classpath resources |
+| Reading binary fixtures as text | Corrupts bytes | Use `byte[]` |
+| Omitting Avro schema/Protobuf definition | Cannot interpret payload | Version schemas alongside fixtures |
+| Overwriting snapshots automatically | Hides contract changes | Review expected fixture updates deliberately |
+| Using real production data | Data leakage | Synthetic or anonymized fixtures |
+| Testing only round-trip | Both directions may fail identically | Read, write, and interoperability tests |
 
-## 73. Quy trình tạo và duy trì fixture
+## 73. Process for Creating and Maintaining Fixtures
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định message type và schema version.
-2. Xác định các hành vi cần kiểm thử riêng cho read và write.
-3. Lấy input fixture từ contract, đối tác hoặc payload tham chiếu đã ẩn danh.
-4. Tạo expected output từ contract hoặc implementation độc lập.
-5. Lưu fixture đúng định dạng, đúng encoding và đúng thư mục.
-6. Viết test đọc từ fixture vào kiểu Java.
-7. Viết test ghi từ object Java độc lập sang fixture expected.
-8. Thêm fixture cho missing/null/unknown/boundary nếu hợp đồng có các trường hợp đó.
-9. Kiểm tra bằng mapper profile giống production.
-10. Với binary/schema-based format, lưu schema và kiểm tra wire type.
-11. Review mọi thay đổi fixture như thay đổi contract.
-12. Giữ fixture version cũ khi cần bảo vệ dữ liệu lịch sử.
+1. Identify the message type and schema version.
+2. Identify behaviors to test separately for read and write.
+3. Obtain input fixtures from the contract, partners, or anonymized reference payloads.
+4. Create expected outputs from the contract or an independent implementation.
+5. Store fixtures in the right format, encoding, and directory.
+6. Write read tests from fixtures into Java types.
+7. Write write tests from independent Java objects to expected fixtures.
+8. Add fixtures for missing/null/unknown/boundary cases if covered by the contract.
+9. Verify using mapper profiles matching production.
+10. For binary/schema-based formats, store schemas and verify wire types.
+11. Review every fixture change like a contract change.
+12. Retain old-version fixtures when historical data needs protection.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Contract / schema / payload tham chiếu
+Contract / schema / reference payload
                  |
                  v
-        Fixture đọc độc lập
+       Independent read fixture
                  |
                  v
              Read tests
 
-Java object được tạo độc lập
+Independently constructed Java object
                  |
                  v
-           Write tests
+            Write tests
                  |
                  v
-       Expected fixture chuẩn
+      Canonical expected fixture
                  |
                  v
-      Review và version control
+      Review and version control
 ~~~
 
-## 74. Nguyên tắc thực hành
+## 74. Practical Guidelines
 
-- Thiết kế test đọc và test ghi thành hai hướng độc lập.
-- Không dùng output của mapper đang test làm fixture đầu vào hoặc expected output.
-- Dùng fixture đọc phản ánh payload thực tế theo contract.
-- Dùng Java factory để tạo object cho test ghi.
-- Lưu expected wire output riêng và review nguồn gốc của nó.
-- Tổ chức fixture theo message type, hướng kiểm thử và schema version.
-- Đặt tên file thể hiện mục đích và edge case.
-- Đọc text fixture từ classpath với UTF-8.
-- Đọc binary fixture bằng byte array.
-- So sánh JSON theo cấu trúc khi byte/string identity không thuộc contract.
-- So sánh XML theo namespace và node structure; kiểm tra child order nếu schema yêu cầu.
-- Lưu Avro schema và Protobuf definition cùng fixture.
-- Test missing, null, empty, unknown property và giá trị biên.
-- Test enum, polymorphism, custom serializer và naming strategy bằng wire example độc lập.
-- Dùng đúng mapper configuration của production.
-- Không mutate mapper dùng chung giữa các test.
-- Không ghi đè golden fixture tự động trong test.
-- Không đưa dữ liệu nhạy cảm vào repository.
-- Giữ fixture version cũ để kiểm tra schema evolution.
-- Bổ sung round-trip và interoperability tests, nhưng không dùng chúng thay fixture độc lập.
+- Design read tests and write tests as two independent directions.
+- Never use output from the mapper under test as input fixtures or expected outputs.
+- Use read fixtures that reflect real contract payloads.
+- Use Java factories to construct objects for write tests.
+- Store expected wire output separately and review its provenance.
+- Organize fixtures by message type, test direction, and schema version.
+- Name files to convey purpose and edge cases.
+- Read text fixtures from the classpath as UTF-8.
+- Read binary fixtures as byte arrays.
+- Compare JSON structurally when byte/string identity is not part of the contract.
+- Compare XML by namespace and node structure; verify child order if required by schema.
+- Store Avro schemas and Protobuf definitions alongside fixtures.
+- Test missing, null, empty, unknown properties, and boundary values.
+- Test enums, polymorphism, custom serializers, and naming strategies with independent wire examples.
+- Use the exact production mapper configuration.
+- Do not mutate shared mappers between tests.
+- Do not automatically overwrite golden fixtures in tests.
+- Do not commit sensitive data to the repository.
+- Retain old-version fixtures to test schema evolution.
+- Supplement with round-trip and interoperability tests, but do not use them to replace independent fixtures.
 
-Fixture đọc và ghi độc lập biến kiểm thử Jackson thành việc xác nhận hai hợp đồng có thể quan sát được. Fixture đọc cho biết ứng dụng hiểu payload bên ngoài ra sao; fixture ghi cho biết ứng dụng phát ra payload nào. Khi hai nguồn kỳ vọng được chuẩn bị độc lập, đặt tên rõ, version hóa và kiểm tra bằng đúng mapper production, test sẽ phát hiện được những lỗi mà một lần round-trip với cùng mapper có thể che giấu.
+Independent read and write fixtures turn Jackson testing into verification of two observable contracts. Read fixtures show how the application interprets external payloads; write fixtures show what payloads the application emits. When both expected sources are prepared independently, clearly named, versioned, and verified with the exact production mapper, tests catch bugs that a single round-trip with the same mapper would hide.

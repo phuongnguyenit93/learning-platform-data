@@ -1,49 +1,49 @@
-# Xem thay đổi lớp ghi bằng `docker diff`
+# Viewing Writable Layer Changes with `docker diff`
 
-Khi một container đã chạy trong vài giờ, ứng dụng có thể tạo file log, cache, sửa file cấu hình hoặc xóa một file vốn có trong image. Những thay đổi ấy thường nằm trong **lớp ghi riêng của container** (*container writable layer*), khác với các lớp chỉ đọc của image. Lệnh **`docker diff`** giúp nhận diện nhanh những **đường dẫn** đã được thêm, thay đổi hoặc xóa so với trạng thái filesystem của image lúc tạo container.
+Once a container has been running for a few hours, the application may create log files, caches, modify configuration files, or delete files that originally came with the image. Those changes usually live in the **container writable layer**, separate from the read-only layers of the image. The **`docker diff`** command lets you quickly identify which **paths** have been added, changed, or deleted relative to the image filesystem state at container creation time.
 
-Bài thuộc chương **Kiểm tra và nhật ký** của mô-đun Docker. Bạn sẽ tìm hiểu `A`, `C`, `D` trong kết quả `docker diff`, làm một bài lab có thể lặp lại, phân biệt thay đổi trong writable layer với dữ liệu ở volume/bind mount/tmpfs, và kết hợp `docker ps`, `docker inspect`, `docker logs` để tìm nguyên nhân sai lệch khi vận hành. Ví dụ sử dụng Docker Engine chạy **Linux container**.
+This lesson belongs to the **Inspection and Logs** chapter of the Docker module. You will learn what `A`, `C`, and `D` mean in `docker diff` output, complete a repeatable lab, distinguish writable-layer changes from data in volumes/bind mounts/tmpfs, and combine `docker ps`, `docker inspect`, and `docker logs` to pinpoint operational drift. Examples use Docker Engine running **Linux containers**.
 
-## 1. Docker ghi dữ liệu ở đâu khi container hoạt động?
+## 1. Where Does Docker Write Data While a Container Runs?
 
-Image Docker thường có nhiều layer chỉ đọc. Khi tạo container, Docker cung cấp thêm một **lớp ghi** riêng để lưu những thay đổi filesystem không được chuyển sang mount khác. Các tiến trình bên trong container nhìn thấy một cây thư mục thống nhất, trong khi cơ chế lưu trữ phía dưới phân biệt các lớp.
+A Docker image typically consists of read-only layers. When creating a container, Docker adds a dedicated **writable layer** on top to store filesystem changes not directed to another mount. Processes inside the container see one unified directory tree, while the underlying storage driver separates the layers.
 
 ```mermaid
 flowchart TB
-    I["Image: các layer chỉ đọc"] --> V["Filesystem mà tiến trình container nhìn thấy"]
-    W["Writable layer riêng của container"] --> V
-    V --> P["Ứng dụng: đọc, tạo, sửa, xóa file"]
+    I["Image: read-only layers"] --> V["Filesystem seen by container processes"]
+    W["Container's own writable layer"] --> V
+    V --> P["Application: reads, creates, modifies, deletes files"]
     M["Volume / bind mount / tmpfs"] --> V
-    D["docker diff"] -.->|Liệt kê thay đổi lớp ghi| W
+    D["docker diff"] -.->|Lists writable layer changes| W
 ```
 
-Ví dụ, image có sẵn `/app/config.yml` với nội dung `mode: basic`. Sau khi container chạy, tiến trình sửa file này thành `mode: advanced`. Với driver dùng cơ chế **copy-on-write**, phần cần sửa được đưa vào lớp ghi của container; các layer của image vẫn không đổi. Một container khác được tạo từ cùng image không tự nhận thay đổi của container thứ nhất.
+For example, suppose an image ships `/app/config.yml` containing `mode: basic`. After the container starts, a process edits that file to `mode: advanced`. With a **copy-on-write** storage driver, the modified file is copied into the container's writable layer while the image layers stay unchanged. Another container started from the same image does not inherit changes from the first container.
 
-Nếu ứng dụng tạo file `/app/cache.json` và vị trí `/app` không được gắn mount riêng, file mới thường nằm trong writable layer. Nhưng nếu `/data` là Docker volume, dữ liệu ghi vào `/data` nằm **trên volume**, không phải lớp ghi của container.
+If the application creates `/app/cache.json` and `/app` has no separate mount, the new file lives in the writable layer. Conversely, if `/data` is a Docker volume, writes to `/data` go **onto the volume**, not into the container's writable layer.
 
-| Vị trí ghi | Dữ liệu thuộc về | Khi xóa container | `docker diff` có liệt kê nội dung đã thay đổi? |
+| Write Location | Data Belongs To | When Container Is Removed | Does `docker diff` List Changed Contents? |
 | --- | --- | --- | --- |
-| `/app/cache.json`, không có mount | Writable layer riêng của container | Bị xóa cùng container | **Có**, nếu đường dẫn tạo ra thay đổi trong lớp ghi |
-| `/data/result.db` trên named volume | Volume do Docker quản lý | Thường vẫn tồn tại cho đến khi xóa volume | **Không** hiển thị các file thay đổi chỉ nằm trên volume |
-| `/workspace/main.go` trên bind mount | Filesystem của host | Phụ thuộc file host, độc lập với việc xóa container | **Không** hiển thị các file thay đổi chỉ nằm trên bind mount |
-| `/tmp/session.tmp` trên tmpfs | Vùng lưu trữ tạm được mount | Không còn sau khi tmpfs bị tháo | **Không** hiển thị các file thay đổi chỉ nằm trên tmpfs |
+| `/app/cache.json`, no mount | Container's own writable layer | Deleted with the container | **Yes**, if the path modifies the writable layer |
+| `/data/result.db` on a named volume | Docker-managed volume | Usually persists until the volume is removed | **No**; changes solely on volumes are not shown |
+| `/workspace/main.go` on a bind mount | Host filesystem | Depends on host files, independent of container removal | **No**; changes solely on bind mounts are not shown |
+| `/tmp/session.tmp` on tmpfs | Mounted temporary storage | Gone once tmpfs is unmounted | **No**; changes solely on tmpfs are not shown |
 
-Đây là ranh giới quan trọng nhất khi sử dụng `docker diff`: **lệnh phản ánh thay đổi filesystem của container được quản lý bởi lớp ghi**, không phải nhật ký đầy đủ của mọi thao tác trên tất cả nơi lưu dữ liệu mà tiến trình có thể truy cập.
+This is the most important boundary when using `docker diff`: **the command reflects filesystem changes managed by the container's writable layer**, not a complete audit log of every write across all storage mounts accessible to the process.
 
-## 2. Cú pháp và ý nghĩa ba ký hiệu `A`, `C`, `D`
+## 2. Syntax and Meaning of `A`, `C`, `D`
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker diff CONTAINER
 
-# Dạng lệnh đầy đủ tương đương:
+# Equivalent full subcommand form:
 docker container diff CONTAINER
 ```
 
-`CONTAINER` có thể là **tên**, **ID đầy đủ** hoặc **tiền tố ID đủ để phân biệt duy nhất**. Docker CLI gửi yêu cầu tới Docker daemon của context hiện tại; vì thế lệnh chỉ kiểm tra container thuộc daemon đang được chọn.
+`CONTAINER` can be a **name**, **full ID**, or **unique ID prefix**. The Docker CLI queries the Docker daemon of the active context, so it only inspects containers belonging to that daemon.
 
-Kết quả gồm các dòng có dạng:
+Output lines have the format:
 
 ```text
 A /path/to/new-file
@@ -51,41 +51,41 @@ C /path/to/changed-file
 D /path/to/removed-file
 ```
 
-| Ký hiệu | Từ gốc | Ý nghĩa trong `docker diff` | Ví dụ |
+| Code | Meaning | Description in `docker diff` | Example |
 | --- | --- | --- | --- |
-| **`A`** | Added | File hoặc thư mục được thêm vào filesystem của container | `A /app/generated.json` |
-| **`C`** | Changed | File hoặc thư mục có thay đổi so với trạng thái gốc được ghi nhận | `C /app/config.yml` |
-| **`D`** | Deleted | File hoặc thư mục có trong image đã bị xóa khỏi góc nhìn của container | `D /app/old.cfg` |
+| **`A`** | Added | File or directory added to the container filesystem | `A /app/generated.json` |
+| **`C`** | Changed | File or directory modified relative to the initial recorded state | `C /app/config.yml` |
+| **`D`** | Deleted | File or directory present in the image that was deleted from the container's view | `D /app/old.cfg` |
 
-**`C` không có nghĩa nội dung văn bản chắc chắn khác.** Thay đổi metadata như quyền truy cập hoặc sở hữu file có thể làm filesystem ghi nhận thay đổi. Ngược lại, `docker diff` không hiển thị các dòng nội dung cũ/mới như `git diff`.
+**`C` does not guarantee that text content actually changed.** Metadata updates such as permissions or file ownership can cause the filesystem driver to record a change. Likewise, `docker diff` does not display old vs. new line diffs like `git diff`.
 
-Một kết quả thực tế có thể chứa các thư mục cha, chẳng hạn:
+Real output often includes parent directories, such as:
 
 ```text
 C /app
 A /app/output.txt
 ```
 
-`C /app` không khẳng định bản thân file ở `/app` đã đổi (vì `/app` là thư mục): nó có thể phản ánh thay đổi trạng thái hoặc các entry của thư mục. Khi đọc danh sách, ưu tiên xem **đường dẫn cụ thể và ngữ cảnh**.
+`C /app` does not mean `/app` changed as a regular file (it is a directory): it typically reflects updated directory entries or metadata. When reading output, focus on **specific leaf paths and context**.
 
-### `docker diff` kiểm tra container đang chạy hay đã dừng?
+### Does `docker diff` Work on Running or Stopped Containers?
 
-Có thể dùng với container còn tồn tại trong daemon, kể cả **container đã thoát**:
+It works on any container still existing in the daemon, including **exited containers**:
 
 ```bash
 docker ps -a
 docker diff my-container
 ```
 
-Đây là lợi thế khi chẩn đoán container gặp lỗi và dừng bất thường. Tuy nhiên, nếu container đã được **xóa** (ví dụ chạy với `--rm` rồi tiến trình kết thúc), Docker không còn đối tượng để `docker diff` kiểm tra. Writable layer tương ứng thông thường cũng đã bị xóa.
+This is a major advantage when diagnosing containers that crashed or exited abnormally. However, once a container is **removed** (e.g., started with `--rm` and exited), Docker no longer has an object for `docker diff` to inspect, and its writable layer is normally deleted as well.
 
-## 3. Lab 1 — Tạo đủ ba kiểu thay đổi: thêm, sửa, xóa
+## 3. Lab 1 — Creating All Three Change Types: Add, Change, Delete
 
-Lab này tạo một image có ba file ban đầu, sau đó dùng một container để thay đổi đúng các đường dẫn cần quan sát. Các tên `diff-lab` và `diff-lab:1.0` chỉ dành cho thực hành; tránh dùng nếu chúng đã thuộc một ứng dụng khác trong Docker daemon.
+This lab builds an image with three initial files, then uses a container to modify those exact paths. The names `diff-lab` and `diff-lab:1.0` are for practice only; avoid them if another application already uses them in your Docker daemon.
 
-### Bước 1. Tạo Dockerfile
+### Step 1. Create the Dockerfile
 
-Trong một thư mục thực hành mới, tạo file `Dockerfile`:
+In a new lab directory, create `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.23
@@ -98,22 +98,22 @@ RUN mkdir -p /lesson \
 CMD ["sleep", "3600"]
 ```
 
-Image chứa sẵn:
+The image initially contains:
 
 ```text
 /lesson/
-├── modify.txt    # nội dung ban đầu: before
-├── delete.txt    # nội dung ban đầu: remove-me
-└── keep.txt      # nội dung ban đầu: keep-me
+├── modify.txt    # initial content: before
+├── delete.txt    # initial content: remove-me
+└── keep.txt      # initial content: keep-me
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t diff-lab:1.0 .
 ```
 
-### Bước 2. Tạo container và quan sát trạng thái ban đầu
+### Step 2. Start a Container and Observe Initial State
 
 ```bash
 docker run -d \
@@ -125,9 +125,9 @@ docker ps --filter 'name=diff-lab'
 docker diff diff-lab
 ```
 
-Ở thời điểm mới tạo, `docker diff diff-lab` có thể có ít hoặc không có dòng liên quan đến `/lesson`. Một số thành phần hoặc tiến trình runtime có thể tạo thay đổi ở đường dẫn khác; do đó không nên yêu cầu **toàn bộ kết quả phải rỗng** để xem lab là thành công.
+Right after creation, `docker diff diff-lab` should show few or no lines under `/lesson`. Certain runtime components may touch other paths, so do not require **completely empty output** to consider the lab valid.
 
-### Bước 3. Thêm, sửa và xóa
+### Step 3. Add, Modify, and Delete
 
 ```bash
 docker exec diff-lab sh -c \
@@ -136,19 +136,19 @@ docker exec diff-lab sh -c \
    rm /lesson/delete.txt'
 ```
 
-Ba thao tác:
+Three operations:
 
-1. Ghi đè `/lesson/modify.txt` vốn đã có trong image.
-2. Tạo mới `/lesson/new.txt`.
-3. Xóa `/lesson/delete.txt` vốn đã có trong image.
+1. Overwrite `/lesson/modify.txt`, which came from the image.
+2. Create a new file `/lesson/new.txt`.
+3. Delete `/lesson/delete.txt`, which came from the image.
 
-### Bước 4. Đọc danh sách thay đổi
+### Step 4. Read the List of Changes
 
 ```bash
 docker diff diff-lab
 ```
 
-Những dòng quan trọng được kỳ vọng:
+Expected key lines:
 
 ```text
 C /lesson
@@ -157,45 +157,45 @@ A /lesson/new.txt
 D /lesson/delete.txt
 ```
 
-Thứ tự xuất hiện và các entry bổ sung có thể khác theo runtime, hệ điều hành và storage backend. Điều cần kiểm tra là **ba file mục tiêu** có trạng thái `C`, `A`, `D` tương ứng; không dùng thứ tự dòng làm tiêu chí kiểm thử.
+Line ordering and extra entries may vary across runtimes, OSes, and storage drivers. Verify that the **three target files** show `C`, `A`, and `D` respectively; do not rely on exact line order in tests.
 
-Nếu muốn thu hẹp phần hiển thị trong shell Linux, có thể lọc theo đường dẫn:
+To narrow display output in a Linux shell, filter by path:
 
 ```bash
 docker diff diff-lab | grep '/lesson'
 ```
 
-Trên PowerShell, câu lệnh tương đương để lọc kết quả hiển thị:
+In PowerShell, an equivalent filter is:
 
 ```powershell
 docker diff diff-lab | Select-String '/lesson'
 ```
 
-Đây là thao tác **lọc văn bản sau khi lệnh chạy**, vì `docker diff` không phải công cụ truy vấn regex và không cung cấp tùy chọn `--format` giống `docker ps`.
+This is **post-command text filtering**, because `docker diff` is not a regex query engine and does not support `--format` like `docker ps`.
 
-### Bước 5. Đối chiếu nội dung file
+### Step 5. Compare File Contents
 
-`docker diff` chỉ nêu **đường dẫn và loại thay đổi**. Để thấy nội dung file, cần công cụ bổ sung.
+`docker diff` shows only **paths and change types**. To inspect file contents, use additional tools.
 
 ```bash
-# Nội dung hiện tại trong container:
+# Current content inside the container:
 docker exec diff-lab cat /lesson/modify.txt
 
-# Nội dung ban đầu trong image (tạo một container khác):
+# Original content in the image (using a fresh container):
 docker run --rm diff-lab:1.0 cat /lesson/modify.txt
 ```
 
-Lệnh đầu in `after`; lệnh thứ hai in `before`. Cần phân biệt hai đối tượng: container mới tạo từ image có filesystem gốc, còn container `diff-lab` có writable layer riêng. Không có thao tác nào trong lab sửa image `diff-lab:1.0`.
+The first command prints `after`; the second prints `before`. Distinguish the two objects: a fresh container from the image starts with the original filesystem, while `diff-lab` has its own writable layer. Nothing in this lab modified the `diff-lab:1.0` image.
 
-Kiểm tra file không bị thay đổi:
+Check the untouched file:
 
 ```bash
 docker exec diff-lab cat /lesson/keep.txt
 ```
 
-File `keep.txt` còn nguyên trong container và thường **không xuất hiện** trong danh sách diff. Đây là cách xác minh `docker diff` không liệt kê toàn bộ filesystem, mà tập trung vào các đường dẫn được đánh dấu có thay đổi.
+`keep.txt` remains intact inside the container and normally **does not appear** in the diff output. This confirms `docker diff` lists only modified paths rather than the entire filesystem.
 
-### Bước 6. Dừng container nhưng giữ lại để điều tra
+### Step 6. Stop the Container Without Removing It for Investigation
 
 ```bash
 docker stop diff-lab
@@ -203,50 +203,50 @@ docker ps -a --filter 'name=^/diff-lab$'
 docker diff diff-lab
 ```
 
-Sau `docker stop`, container chuyển sang trạng thái `exited` nhưng **chưa bị xóa**, nên vẫn có thể kiểm tra danh sách thay đổi. Chỉ sau khi hoàn tất các bài lab liên quan mới dùng `docker rm diff-lab` để xóa đối tượng.
+After `docker stop`, the container is `exited` yet **not deleted**, so `docker diff` still works. Only after completing the remaining labs should you run `docker rm diff-lab` to clean up.
 
-## 4. Đọc kết quả đúng: `docker diff` không phải lịch sử thao tác
+## 4. Reading Output Accurately: `docker diff` Is Not an Operation History
 
-Lệnh `docker diff` trả về một **ảnh chụp trạng thái các đường dẫn khác biệt**, không phải chuỗi sự kiện theo thời gian.
+`docker diff` returns a **snapshot of differing paths**, not a chronological event log.
 
-| Hành động xảy ra trong container | Điều có thể thấy trong kết quả | Điều không thể suy ra |
+| Action Inside Container | What Appears in Output | What Cannot Be Inferred |
 | --- | --- | --- |
-| Tạo file mới và file vẫn còn | `A /path/file` | Thời điểm, người tạo, nội dung file |
-| Sửa file có sẵn từ image | `C /path/file` | Những dòng nào đổi, nguyên nhân đổi |
-| Xóa file có sẵn từ image | `D /path/file` | Ai xóa hoặc lệnh nào xóa |
-| Tạo file mới rồi xóa ngay | Có thể **không còn** entry khác biệt của file | Không thể kết luận file chưa từng tồn tại |
-| Đổi tên file thuộc image | Có thể hiện qua các thay đổi kiểu xóa/thêm hoặc metadata | Không có ký hiệu riêng `R` để khẳng định thao tác rename |
-| Sửa quyền sở hữu/quyền truy cập | Có thể có `C`, ngay cả khi nội dung không đổi | Không thể suy ra file đã đổi nội dung |
-| Ghi đè file rồi khôi phục nội dung | Tùy cơ chế lưu trữ, vẫn có thể xuất hiện `C` | Không thể kết luận nội dung cuối cùng còn khác chỉ từ `C` |
-| Ghi vào named volume | Không liệt kê các file chỉ thay đổi trên volume | Không có nghĩa volume không nhận dữ liệu |
+| New file created and still present | `A /path/file` | Creation time, creator, or file contents |
+| Image file modified | `C /path/file` | Which lines changed or why |
+| Image file deleted | `D /path/file` | Who deleted it or which command ran |
+| File created then deleted immediately | Diff entry **may disappear** | Cannot prove the file never existed |
+| Image file renamed | May appear as delete/add or metadata changes | No dedicated `R` code confirming a rename |
+| Permissions or ownership changed | May appear as `C`, even with identical content | Cannot conclude content changed |
+| File overwritten then restored to original bytes | Depending on storage driver, `C` may still appear | Cannot prove final bytes still differ from `C` alone |
+| Writes to a named volume | Files changed solely on the volume are omitted | Does not mean the volume received no writes |
 
-`docker diff` không gắn timestamp cho từng thay đổi, không cung cấp danh tính tiến trình gây ra, không lưu lịch sử và không cho biết có bao nhiêu lần một file đã bị sửa. Nếu ứng dụng ghi file nhiều lần, bạn chỉ thấy trạng thái khác biệt hiện tại.
+`docker diff` records no timestamps per change, no responsible process identity, no history, and no edit counts. If an app edits a file ten times, you see only the current net difference.
 
-### Thay đổi file trong image không xóa image gốc
+### Modifying Image Files Does Not Alter the Base Image
 
-Khi xóa `/lesson/delete.txt` trong container, filesystem có thể dùng kỹ thuật **whiteout** để che file thuộc layer thấp hơn. Điều đó khiến container không còn nhìn thấy file, nhưng image và container mới tạo từ image **vẫn có file gốc**.
+Deleting `/lesson/delete.txt` inside a container can use a filesystem **whiteout** entry to hide the file from lower layers. The container no longer sees the file, yet the image and new containers started from it **still have the original file**.
 
 ```bash
-# File đã bị xóa trong diff-lab: lệnh dưới cần chạy khi container còn hoạt động.
-# Nếu container vừa được stop ở Lab 1, khởi động lại trước:
+# File is deleted in diff-lab: the command below requires the container to be running.
+# If stopped in Lab 1, start it first:
 docker start diff-lab
 docker exec diff-lab sh -c 'test ! -e /lesson/delete.txt && echo "absent in container"'
 
-# File vẫn tồn tại trong image ban đầu:
+# File still exists in the original image:
 docker run --rm diff-lab:1.0 cat /lesson/delete.txt
 ```
 
-Không dùng `docker diff` để “khôi phục nội dung” vì lệnh không thực hiện rollback. Khi cần trạng thái sạch, thông thường **tạo container mới từ image chuẩn** và gắn lại dữ liệu bền vững đúng vị trí.
+Do not try to use `docker diff` to "roll back files"—it performs no rollback. To return to a clean state, normally **start a new container from the clean image** and reattach persistent storage properly.
 
-### Thay đổi ở thư mục cha
+### Parent Directory Changes
 
-Nếu file mới `/lesson/new.txt` được tạo, Docker có thể báo cả `C /lesson`. Thư mục có thay đổi entry hoặc metadata không đồng nghĩa mọi file con đều đổi. Nếu cần lập báo cáo, nên ưu tiên loại và đường dẫn của **entry cuối cùng** cùng kết quả kiểm tra thực tế.
+When `/lesson/new.txt` is created, Docker may also report `C /lesson`. A directory showing modified entries or metadata does not mean every child file changed. When reporting findings, prioritize the type and path of **leaf entries** verified by inspection.
 
-## 5. Lab 2 — Vì sao thay đổi trên volume và tmpfs không xuất hiện?
+## 5. Lab 2 — Why Don't Changes on Volumes and `tmpfs` Appear?
 
-Volume/bind mount/tmpfs được Docker trình bày **bên trong** cây thư mục của container nhưng có cơ chế lưu dữ liệu độc lập với writable layer. Vì vậy có thể thấy file bằng `docker exec cat` mà `docker diff` không liệt kê file đó.
+Volumes, bind mounts, and tmpfs are presented **inside** the container's directory tree, yet their storage lives independently of the writable layer. Consequently, `docker exec cat` can read a file that `docker diff` never lists.
 
-### Bước 1. Tạo named volume và container có hai mount
+### Step 1. Create a Named Volume and a Container with Two Mounts
 
 ```bash
 docker volume create diff-lab-data
@@ -258,13 +258,13 @@ docker run -d \
   diff-lab:1.0
 ```
 
-Ở đây:
+Here:
 
-- `/data` gắn named volume `diff-lab-data` để giữ dữ liệu khi container bị xóa.
-- `/scratch` là vùng tmpfs tạm, dùng làm chỗ lưu dữ liệu trong vòng đời container.
-- `/lesson` vẫn thuộc filesystem của container vì không bị gắn mount.
+- `/data` mounts named volume `diff-lab-data` to persist data across container removal.
+- `/scratch` is a temporary tmpfs mount for in-memory scratch data during the container lifecycle.
+- `/lesson` remains part of the container's root filesystem because no mount covers it.
 
-### Bước 2. Ghi cùng một kiểu file vào ba vị trí
+### Step 2. Write the Same Kind of File to All Three Locations
 
 ```bash
 docker exec diff-mounted sh -c \
@@ -276,15 +276,15 @@ docker exec diff-mounted sh -c \
   'cat /data/mounted.txt /scratch/temp.txt /lesson/from-container.txt'
 ```
 
-Ba file đều có thể được đọc bên trong container. Nhưng khi chạy:
+All three files are readable inside the container. Yet when you run:
 
 ```bash
 docker diff diff-mounted
 ```
 
-Bạn sẽ thấy thay đổi của `/lesson/from-container.txt`, chẳng hạn `A /lesson/from-container.txt`; **không có các entry `A /data/mounted.txt` và `A /scratch/temp.txt` từ việc ghi dữ liệu lên các mount**. Một số mục thư mục do Docker/runtime chuẩn bị có thể xuất hiện tùy backend; hãy phân biệt **đường dẫn dữ liệu nằm trên mount** với thay đổi của lớp ghi.
+you will see the change for `/lesson/from-container.txt`, such as `A /lesson/from-container.txt`, while **no `A /data/mounted.txt` or `A /scratch/temp.txt` entries appear from writing into the mounts**. Certain directory stubs created by Docker/runtime at mountpoints may appear depending on backend; distinguish **data paths inside mounts** from writable-layer changes.
 
-### Bước 3. Đối chiếu cấu hình mount
+### Step 3. Cross-Check Mount Configuration
 
 ```bash
 docker inspect --format '{{json .Mounts}}' diff-mounted
@@ -292,39 +292,39 @@ docker inspect --format '{{json .HostConfig.Tmpfs}}' diff-mounted
 docker volume inspect diff-lab-data
 ```
 
-Trong `.Mounts`, kiểm tra `Type`, `Source`, `Destination`, `RW` của các mount được liệt kê. Tmpfs còn có thể được mô tả qua `HostConfig.Tmpfs`. Không nên kết luận filesystem không đổi chỉ vì `docker diff` rỗng; cần xem **nơi ứng dụng thực sự ghi**.
+In `.Mounts`, check `Type`, `Source`, `Destination`, and `RW`. Tmpfs mounts can also appear in `HostConfig.Tmpfs`. Never conclude no data was written simply because `docker diff` is empty; check **where the application actually writes**.
 
-### Bước 4. Xóa container, kiểm tra vòng đời volume
+### Step 4. Remove the Container and Verify Volume Persistence
 
 ```bash
 docker rm -f diff-mounted
 
-# Tạo container khác gắn lại volume cũ:
+# Start another container mounting the same volume:
 docker run --rm \
   --mount type=volume,src=diff-lab-data,dst=/data,readonly \
   alpine:3.23 cat /data/mounted.txt
 ```
 
-Lệnh cuối vẫn in `volume` dù `diff-mounted` đã bị xóa. File `/scratch/temp.txt` không còn vì tmpfs đã bị tháo, còn `/lesson/from-container.txt` bị xóa cùng writable layer của container cũ. **Volume là tài nguyên có vòng đời riêng**, nên cần chính sách backup, quyền truy cập và dọn dẹp của nó.
+The last command still prints `volume` even though `diff-mounted` was removed. `/scratch/temp.txt` is gone because tmpfs unmounted, and `/lesson/from-container.txt` vanished with the old container's writable layer. **Volumes have an independent lifecycle**, requiring their own backup, permission, and cleanup policies.
 
-### Bind mount cũng nằm ngoài phạm vi nội dung của diff
+### Bind Mounts Are Also Outside `docker diff` Scope
 
-Giả sử host có thư mục `/home/me/config` được mount vào `/config` trong container:
+Suppose the host directory `/home/me/config` is mounted to `/config` inside a container:
 
 ```bash
-# Ví dụ Linux host; chỉ chạy nếu đường dẫn nguồn thực sự tồn tại.
+# Linux host example; run only if the source path actually exists.
 docker run --rm \
   --mount type=bind,src=/home/me/config,dst=/config \
   alpine:3.23 sh -c 'ls -la /config'
 ```
 
-File được sửa qua `/config` đi vào filesystem của host, không nằm trong writable layer. Nếu mount **đọc/ghi**, container có thể sửa dữ liệu host; `docker diff` không phải công cụ để kiểm toán các thao tác đó. Nếu chỉ cần đọc cấu hình, gắn `readonly` hoặc `ro` trên bind mount.
+Files modified through `/config` go straight to the host filesystem, not the writable layer. If mounted **read-write**, the container can modify host files, and `docker diff` will not audit those changes. If only read access is needed, mark bind mounts `readonly` or `ro`.
 
-## 6. Lab 3 — Kết hợp `--read-only` với vùng ghi hợp lệ
+## 6. Lab 3 — Combining `--read-only` with Authorized Writable Mounts
 
-Một cách giảm thay đổi không mong muốn trong container là bật **root filesystem chỉ đọc**. Khi đó các thao tác tạo/sửa file ở phần root thông thường sẽ thất bại, nhưng các mount được cấu hình ghi vẫn có thể nhận dữ liệu.
+One way to minimize unexpected container modifications is enabling a **read-only root filesystem**. Creating or modifying files on the standard root filesystem fails, while explicitly mounted writable paths continue accepting data.
 
-Giữ volume `diff-lab-data` từ Lab 2, rồi chạy:
+Keeping the `diff-lab-data` volume from Lab 2, run:
 
 ```bash
 docker run -d \
@@ -335,13 +335,13 @@ docker run -d \
   diff-lab:1.0
 ```
 
-Thử ghi vào thư mục `/lesson` thuộc root filesystem:
+Attempt to write inside `/lesson` on the root filesystem:
 
 ```bash
 docker exec diff-readonly sh -c 'echo blocked > /lesson/blocked.txt'
 ```
 
-Lệnh **được kỳ vọng thất bại** với lỗi tương tự `Read-only file system`. Cùng container đó, hai mount vẫn có thể ghi:
+This command is **expected to fail** with an error like `Read-only file system`. Meanwhile, the two mounts in the same container remain writable:
 
 ```bash
 docker exec diff-readonly sh -c \
@@ -351,15 +351,15 @@ docker diff diff-readonly
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' diff-readonly
 ```
 
-`HostConfig.ReadonlyRootfs` được kỳ vọng là `true`. Các file vừa ghi trong `/tmp` và `/data` sẽ **không xuất hiện như file A trong lớp ghi**. Kết quả `docker diff` vẫn có thể chứa một số entry do cách runtime chuẩn bị container; không nên coi kết quả rỗng tuyệt đối là tiêu chí an toàn duy nhất.
+`HostConfig.ReadonlyRootfs` is expected to be `true`. The files written to `/tmp` and `/data` will **not appear as `A` entries in the writable layer**. `docker diff` may still show minor runtime setup entries depending on container initialization; do not treat an absolute empty diff as the sole security check.
 
-Ví dụ này chứng minh:
+This example demonstrates:
 
-1. `--read-only` và `docker diff` liên quan đến **root filesystem/writable layer**.
-2. Mount có quy tắc quyền ghi riêng; `--read-only` không tự chuyển volume thành `ro`.
-3. Nếu ứng dụng cần file tạm và dữ liệu lâu dài, nên gắn **tmpfs cho dữ liệu tạm** và **volume cho dữ liệu bền vững** thay vì ghi tùy tiện vào root.
+1. `--read-only` and `docker diff` both apply to the **root filesystem / writable layer**.
+2. Mounts govern their own write permissions; `--read-only` does not automatically make volumes `ro`.
+3. If an application needs temporary scratch space and durable data, attach **tmpfs for scratch** and **volumes for durable state** instead of writing arbitrarily to root.
 
-Sau khi đã kiểm tra, có thể dọn ba đối tượng phòng lab:
+Once finished verifying, clean up all three lab objects:
 
 ```bash
 docker rm -f diff-readonly
@@ -367,24 +367,24 @@ docker rm -f diff-lab
 docker volume rm diff-lab-data
 ```
 
-**Chỉ chạy phần dọn dẹp nếu chính bạn đã tạo các đối tượng trên và không cần dữ liệu lab nữa.** `docker volume rm` xóa dữ liệu trong volume; việc dọn lab này không yêu cầu chạy các lệnh dọn toàn hệ thống như `docker system prune --volumes`.
+**Run cleanup only if you created these exact objects and no longer need the lab data.** `docker volume rm` deletes volume contents; finishing this lab never requires host-wide cleanup like `docker system prune --volumes`.
 
-## 7. Phân biệt `docker diff` với các lệnh quan sát khác
+## 7. Distinguishing `docker diff` from Other Inspection Commands
 
-Khi điều tra sự cố, mỗi lệnh trả lời một câu hỏi khác nhau. Không nên ép `docker diff` trở thành công cụ kiểm tra log, CPU/RAM hoặc nội dung file.
+During incident investigation, each command answers a different question. Never force `docker diff` to act as a log viewer, resource monitor, or file content reader.
 
-| Câu hỏi | Lệnh phù hợp | Giới hạn cần nhớ |
+| Question | Suitable Command | Limit to Remember |
 | --- | --- | --- |
-| Container nào còn tồn tại, trạng thái ra sao? | `docker ps -a` | Không liệt kê đường dẫn filesystem đã đổi |
-| Đường dẫn nào được thêm, thay đổi, xóa sau khi container được tạo? | `docker diff CONTAINER` | Không trả nội dung/timestamp/tiến trình thực hiện |
-| Image, CWD, mount, env và cấu hình container là gì? | `docker inspect CONTAINER` | Metadata không thay thế việc đọc dữ liệu thực tế |
-| Ứng dụng ghi gì ra stdout/stderr? | `docker logs CONTAINER` | Tùy logging driver/cấu hình; không nhất thiết có log của file ứng dụng |
-| CPU/RAM, I/O đang dùng bao nhiêu? | `docker stats CONTAINER` | Không cho biết file nào đã đổi |
-| File hiện có nội dung gì? | `docker exec ... cat FILE` hoặc `docker cp` | Cần quyền đọc và công cụ phù hợp; `docker exec` yêu cầu container đang chạy |
-| Image được build từ những layer/lệnh nào? | `docker image history IMAGE` | Mô tả lịch sử image, không phải thao tác runtime trong container |
-| Layer ghi ước tính chiếm bao nhiêu dung lượng? | `docker ps -s` | Kích thước không thay thế danh sách đường dẫn đã đổi |
+| Which containers exist and what are their statuses? | `docker ps -a` | Does not list changed filesystem paths |
+| Which paths were added, changed, or deleted since container creation? | `docker diff CONTAINER` | Does not show content, timestamps, or responsible process |
+| What are the container's image, CWD, mounts, env, and config? | `docker inspect CONTAINER` | Metadata does not replace reading actual file contents |
+| What did the app write to stdout/stderr? | `docker logs CONTAINER` | Depends on logging driver/config; omits private log files |
+| How much CPU/RAM/I/O is used? | `docker stats CONTAINER` | Does not show which files changed |
+| What does a file currently contain? | `docker exec ... cat FILE` or `docker cp` | Needs read permissions and tools; `exec` requires a running container |
+| Which layers/instructions built the image? | `docker image history IMAGE` | Describes image build history, not container runtime edits |
+| Roughly how large is the writable layer? | `docker ps -s` | Size does not replace the list of modified paths |
 
-Ví dụ một quy trình đọc nhanh:
+Example quick inspection sequence:
 
 ```bash
 docker ps -a --filter 'name=my-service'
@@ -396,25 +396,25 @@ docker diff my-service
 docker logs --tail 100 my-service
 ```
 
-Đọc theo thứ tự này giúp xác định **đúng đối tượng**, hiểu mount/cấu hình, rồi mới diễn giải thay đổi filesystem và log.
+Following this order confirms the **right object**, clarifies mounts and config, and then puts filesystem changes and logs in proper context.
 
-### `docker diff` khác `git diff`
+### `docker diff` vs. `git diff`
 
-`git diff` đối chiếu nội dung và metadata trong ngữ cảnh repository Git. `docker diff` chỉ liệt kê **loại và đường dẫn thay đổi** trong filesystem của **một container**. Không có patch dòng thêm/dòng xóa, commit, branch, author hoặc lịch sử thay đổi.
+`git diff` compares file contents and metadata within a Git repository. `docker diff` lists only **change types and paths** inside **one container's** filesystem—with no added/removed line patches, commits, branches, authors, or change history.
 
-Nếu thật sự cần so sánh nội dung của một file, phải lấy dữ liệu từ container và từ một bản tham chiếu đáng tin cậy (image, artifact build hoặc snapshot/backup), rồi dùng công cụ so sánh riêng. Không tự giả định file được báo `C` chắc chắn bị chỉnh bằng tay.
+To compare actual file contents, extract the file from the container and compare it against a trusted reference (original image, build artifact, or snapshot/backup) using a dedicated diff tool. Never assume a `C` entry automatically means manual tampering.
 
-### `docker diff` khác `docker commit`
+### `docker diff` vs. `docker commit`
 
-`docker commit` tạo **image mới từ các thay đổi của container** tại thời điểm commit. Nó không phải chức năng của `docker diff` và không thay thế cách phát hành có thể lặp lại bằng Dockerfile/BuildKit. Khi commit container, nội dung nhạy cảm trong writable layer có nguy cơ được đưa vào image mới; dữ liệu bên trong volume không được đưa vào theo cách commit thông thường.
+`docker commit` creates a **new image from a container's changes** at that moment. That is not what `docker diff` does, nor does committing replace reproducible releases via Dockerfile/BuildKit. Committing a container risks baking sensitive data from the writable layer into an image, while mounted volume data is excluded by normal commits.
 
-Trong quy trình build và phát hành chuẩn, hãy sửa **Dockerfile, cấu hình ứng dụng hoặc pipeline**, build image mới và triển khai lại. Chỉ dùng commit có chủ đích cho tình huống nghiên cứu, lưu bản chẩn đoán hoặc quy trình đã kiểm soát.
+In standard build and release workflows, update the **Dockerfile, application config, or pipeline**, build a fresh image, and redeploy. Reserve `commit` only for deliberate debugging, forensic capture, or controlled workflows.
 
-## 8. Kết hợp với Docker Compose
+## 8. Combining with Docker Compose
 
-Compose quản lý nhiều service/container, nhưng `docker diff` vẫn hoạt động trên **từng container cụ thể**, không phải trực tiếp trên toàn bộ Compose project bằng một lệnh tổng hợp.
+Compose manages multiple services/containers, yet `docker diff` still operates on **one individual container**, not an entire Compose project in a single aggregated command.
 
-Ví dụ file `compose.yaml` trong thư mục Dockerfile của Lab 1:
+Example `compose.yaml` in the Lab 1 Dockerfile directory:
 
 ```yaml
 services:
@@ -428,7 +428,7 @@ volumes:
   worker-data:
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose up -d --build
@@ -436,44 +436,44 @@ docker compose ps
 docker compose ps -q worker
 ```
 
-Lệnh `docker compose ps -q worker` trả về ID của container thuộc service `worker`. Nếu service có nhiều replica, lệnh có thể trả về **nhiều ID**. Chọn **một ID thực tế** để kiểm tra với `docker diff`.
+`docker compose ps -q worker` outputs container IDs for the `worker` service. If scaled to multiple replicas, it returns **multiple IDs**. Pick **one actual ID** to pass to `docker diff`.
 
-Ví dụ tạo hai thay đổi trong container của service:
+Example creating two changes inside the service container:
 
 ```bash
 docker compose exec -T worker sh -c \
   'echo compose-layer > /lesson/compose.txt; \
    echo compose-volume > /data/compose.txt'
 
-# Thay CONTAINER_ID bằng một ID từ docker compose ps -q worker:
+# Replace CONTAINER_ID with an ID from docker compose ps -q worker:
 docker diff CONTAINER_ID
 ```
 
-Kết quả sẽ thể hiện file được thêm trong `/lesson`, nhưng không liệt kê file mới chỉ nằm trên volume `/data`. Để xem mount:
+The output will show the added file in `/lesson`, without listing the new file written solely to the `/data` volume. Inspect mounts with:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 ```
 
-Một vài điểm vận hành:
+Operational notes:
 
-- `docker compose up --force-recreate` có thể tạo **container mới với writable layer mới**. `docker diff` của container cũ không thể được xem sau khi container cũ bị xóa.
-- `docker compose run --rm worker ...` xóa container sau khi chạy xong; nếu cần điều tra bằng `docker diff`, tránh xóa đối tượng trước khi thu thập thông tin.
-- Dữ liệu trong `worker-data` có vòng đời riêng. Lệnh `docker compose down` thông thường giữ named volume; `docker compose down -v` có thể xóa volume đó và dữ liệu bên trong.
+- `docker compose up --force-recreate` creates a **new container with a fresh writable layer**. `docker diff` for the old container is gone once the old container is deleted.
+- `docker compose run --rm worker ...` deletes the container upon exit; if you need to inspect with `docker diff`, avoid auto-removing the object before gathering evidence.
+- Data in `worker-data` has an independent lifecycle. Regular `docker compose down` keeps named volumes; `docker compose down -v` deletes those volumes and their data.
 
-Khi kết thúc **bài lab Compose riêng biệt** và xác nhận không cần dữ liệu, có thể dùng:
+When finishing this **isolated Compose lab** and confirming no data needs to be kept, run:
 
 ```bash
 docker compose down -v
 ```
 
-Trong môi trường thật, không chạy `down -v` chỉ để xóa container; hãy quản lý dữ liệu bền vững theo quy trình backup và dọn volume rõ ràng.
+In real environments, never run `down -v` just to delete containers; manage persistent data with explicit backup and volume cleanup procedures.
 
-## 9. Quy trình điều tra container có thay đổi bất thường
+## 9. Workflow for Investigating Unexpected Container Changes
 
-Giả sử một container chạy API đột nhiên đọc cấu hình khác với bản phát hành. Nhóm vận hành nghi ngờ có file bị sửa trong container. Một quy trình có chứng cứ:
+Suppose a running API container suddenly reads a config different from the released artifact, and ops suspects a file was modified inside the container. An evidence-based workflow:
 
-### Bước 1. Xác nhận đúng Docker daemon và container
+### Step 1. Confirm the Right Docker Daemon and Container
 
 ```bash
 docker context show
@@ -481,9 +481,9 @@ docker ps -a --filter 'name=api'
 docker inspect --format '{{.Name}} {{.Id}} {{.Image}} {{.State.Status}}' CONTAINER
 ```
 
-Đừng suy ra container có tên giống nhau trên các máy hay các lần triển khai là cùng một đối tượng. Khi container bị xóa/tạo lại, **ID và writable layer thay đổi**.
+Never assume containers sharing a name across hosts or deployments are the same instance. When a container is deleted and recreated, **its ID and writable layer change**.
 
-### Bước 2. Xác định image gốc và vị trí mount
+### Step 2. Identify the Base Image and Mount Locations
 
 ```bash
 docker inspect --format '{{.Image}}' CONTAINER
@@ -491,145 +491,145 @@ docker inspect --format '{{json .Mounts}}' CONTAINER
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' CONTAINER
 ```
 
-Nếu đường dẫn nghi vấn nằm trên mount, cần kiểm tra **volume, bind mount hoặc kho dữ liệu bên ngoài**. `docker diff` không cho biết dữ liệu trên mount đã đổi ra sao.
+If the suspect path sits on a mount, inspect the **volume, bind mount, or external storage**. `docker diff` will not show changes inside mounts.
 
-### Bước 3. Lấy danh sách khác biệt
+### Step 3. Retrieve the Diff List
 
 ```bash
 docker diff CONTAINER
 ```
 
-Phân nhóm theo mục đích:
+Group paths by purpose:
 
-| Loại đường dẫn | Ví dụ | Cách diễn giải ban đầu |
+| Path Category | Example | Initial Interpretation |
 | --- | --- | --- |
-| Cấu hình | `C /etc/myapp/config.yml` | Có thay đổi cấu hình trong layer; cần đối chiếu nội dung và nguồn cấu hình |
-| File runtime | `A /run/myapp.pid` | Có thể là file PID sinh ra khi khởi động, chưa chắc bất thường |
-| Cache | `A /var/cache/app/index` | Ứng dụng có thể tạo cache hợp lệ; cần đánh giá vòng đời và dung lượng |
-| File dữ liệu | `A /var/lib/app/data.db` | Cần xem ứng dụng có đang ghi dữ liệu bền vào writable layer không |
-| File hệ thống | `C /usr/bin/tool` | Có khả năng runtime sửa binary; cần đối chiếu artifact và quy trình cập nhật |
-| File bị xóa | `D /app/default.cfg` | Có thể là cleanup hợp lệ hoặc cấu hình bị xóa không mong muốn |
+| Configuration | `C /etc/myapp/config.yml` | Config changed in writable layer; compare contents against expected config |
+| Runtime files | `A /run/myapp.pid` | Likely a startup PID file; not necessarily abnormal |
+| Cache | `A /var/cache/app/index` | Legitimate app cache; assess lifecycle and disk footprint |
+| Data files | `A /var/lib/app/data.db` | Check whether the app is writing durable data to the writable layer by mistake |
+| System files | `C /usr/bin/tool` | Possible runtime binary modification; verify against build artifact and update logs |
+| Deleted files | `D /app/default.cfg` | Could be valid cleanup or accidental config removal |
 
-**Không gán nhãn “bị tấn công” chỉ vì thấy `C` hoặc `A`.** Nhiều ứng dụng có hành vi ghi file hợp lệ. Cần dựa trên baseline triển khai, nội dung file, lịch sử phát hành, log, events và hoạt động của ứng dụng.
+**Do not label an incident a "compromise" solely because `C` or `A` appears.** Many applications legitimately write runtime files. Evaluate against deployment baselines, file contents, release history, logs, events, and application behavior.
 
-### Bước 4. Đối chiếu nội dung hoặc metadata để tìm nguyên nhân
+### Step 4. Compare Contents or Metadata to Find Root Cause
 
-Với container đang chạy:
+For a running container:
 
 ```bash
 docker exec CONTAINER sh -c 'ls -l /app/config.yml; cat /app/config.yml'
 ```
 
-Nếu container đã dừng, `docker exec` không hoạt động. Có thể dùng `docker cp` để **sao chép file hiện có** từ container sang host phục vụ điều tra:
+If the container has stopped, `docker exec` will not run. Use `docker cp` to **copy the existing file** out to the host for inspection:
 
 ```bash
-# Lấy file từ container đã dừng hoặc đang chạy nếu file tồn tại:
+# Retrieve a file from a stopped or running container if it exists:
 docker cp CONTAINER:/app/config.yml ./config-from-container.yml
 ```
 
-Tên và đường dẫn trên chỉ là ví dụ; điều chỉnh theo trường hợp thực tế. `docker cp` cần quyền truy cập Docker daemon và vị trí đích ghi được trên host. File cấu hình có thể chứa bí mật, vì vậy phải quản lý file trích xuất theo quy định bảo vệ dữ liệu. Nếu file đã bị xóa, không thể `docker cp` trực tiếp nội dung đã xóa chỉ dựa vào `docker diff`.
+Adjust names and paths to your real scenario. `docker cp` requires Docker daemon access and a writable local destination. Config files may hold secrets, so safeguard extracted files per data-protection rules. If a file was deleted (`D`), you cannot directly `docker cp` its deleted contents using `docker diff` alone.
 
-### Bước 5. Kiểm tra tác động, sửa nguồn phát hành
+### Step 5. Assess Impact and Fix the Release Source
 
 ```bash
 docker logs --tail 200 CONTAINER
 docker ps -s --filter 'name=api'
 ```
 
-Nếu ứng dụng liên tục ghi database/cache/log lớn vào writable layer, cần sửa cấu hình đường dẫn ghi, thêm volume đúng mục đích hoặc chuyển log sang stdout/stderr. Nếu chương trình tự sửa code/config ở runtime, cần xác định lý do và chuyển thay đổi có chủ đích vào Dockerfile hoặc cấu hình triển khai để bảo đảm có thể tái tạo.
+If the app continuously writes large databases, caches, or logs into the writable layer, fix the write paths, attach proper volumes, or route logs to stdout/stderr. If the program modifies its own code/config at runtime, identify why and move intentional changes into the Dockerfile or deployment configuration for reproducibility.
 
-Đừng biến `docker diff` thành một bước “đồng bộ file ngược về image” tự động. Với hệ thống quan trọng, thay đổi phải đi qua source control, review, build và phát hành có kiểm soát.
+Never turn `docker diff` into an automated "sync container edits back to image" step. For critical systems, changes must flow through version control, review, build, and controlled deployment.
 
-## 10. Các lỗi và hiểu nhầm thường gặp
+## 10. Common Errors and Misconceptions
 
-| Hiện tượng | Giải thích khả dĩ | Bước xác minh |
+| Symptom | Likely Explanation | Verification Step |
 | --- | --- | --- |
-| `docker diff` báo không tìm thấy container | Sai daemon/context, sai tên/ID hoặc đối tượng đã bị xóa | `docker context show`; `docker ps -a` |
-| `docker diff` rỗng nhưng ứng dụng có ghi dữ liệu | Dữ liệu nằm trên volume, bind mount hoặc tmpfs | `docker inspect --format '{{json .Mounts}}' CONTAINER` và kiểm tra nơi ghi |
-| Có `C /etc` và nhiều mục khác khi mới chạy | Tiến trình/runtime có thể tự tạo hoặc cập nhật file lúc khởi động | Đối chiếu baseline của image và hành vi ứng dụng |
-| `C` nhưng so sánh nội dung không thấy đổi | Có thể thay đổi metadata hoặc filesystem đã copy-up file | Kiểm tra metadata và driver; không suy diễn `C` luôn là diff nội dung |
-| Có `A /app/log.txt` nhưng `docker logs` rỗng | Ứng dụng ghi file thay vì stdout/stderr | Kiểm tra cấu hình logging và nội dung file |
-| `D /app/file` nhưng image khác vẫn có file | Xóa trong container không xóa layer gốc của image | Tạo container mới từ image và kiểm tra |
-| Dừng container rồi vẫn xem được `docker diff` | Container còn tồn tại ở trạng thái `exited` | `docker ps -a`; chỉ mất khi container bị xóa |
-| Chạy với `--rm` xong không xem được diff | Container đã tự xóa sau khi kết thúc | Chạy lại không dùng `--rm` khi cần giữ chứng cứ |
-| Sau deploy mới không thấy file từng được báo `A` | Container mới có writable layer mới | Kiểm tra ID triển khai, volume và chính sách lưu dữ liệu |
-| `docker diff` báo nhiều file nhưng `docker ps -s` rất nhỏ hoặc ngược lại | Danh sách entry không phản ánh kích thước; mức chiếm chỗ phụ thuộc nội dung/driver | Kiểm tra dung lượng, mounts và loại file thực tế |
-| Dữ liệu biến mất sau `docker rm` | File chỉ nằm trong writable layer, chưa đưa vào volume/storage bền vững | Xem Dockerfile/mount/backup; sửa kiến trúc lưu trữ |
+| `docker diff` reports container not found | Wrong daemon/context, wrong name/ID, or object was deleted | `docker context show`; `docker ps -a` |
+| `docker diff` is empty yet app wrote data | Data went to a volume, bind mount, or tmpfs | `docker inspect --format '{{json .Mounts}}' CONTAINER` and check write path |
+| `C /etc` and multiple items appear right after start | Startup processes/runtime initialized or updated files | Compare against image baseline and app startup behavior |
+| `C` appears yet file content looks identical | Metadata changed or storage driver performed copy-up | Check file metadata and storage driver; do not equate `C` with content diff |
+| `A /app/log.txt` appears while `docker logs` is empty | App logs to a file instead of stdout/stderr | Inspect logging config and file contents |
+| `D /app/file` appears yet another image/container still has it | Deleting inside a container never deletes the image's read-only layer | Run a fresh container from the image and verify |
+| `docker diff` still works after stopping container | Container still exists in `exited` state | `docker ps -a`; lost only when container is removed |
+| Cannot inspect diff after running with `--rm` | Container automatically deleted upon exit | Re-run without `--rm` when preserving evidence |
+| File previously marked `A` disappeared after redeploy | New container received a fresh writable layer | Check deployment ID, volumes, and persistence policy |
+| `docker diff` shows many entries yet `docker ps -s` is tiny (or vice versa) | Entry count does not reflect byte size; disk usage depends on file sizes/driver | Inspect file sizes, mounts, and actual disk usage |
+| Data lost after `docker rm` | Files lived only in the writable layer, not a persistent volume/storage | Review Dockerfile/mounts/backups; fix storage architecture |
 
-### Vì sao `docker diff` không hiển thị nội dung thay đổi?
+### Why Doesn't `docker diff` Show Changed Line Contents?
 
-Đầu ra của lệnh là **danh sách entry và mã trạng thái**, không phải patch. Ví dụ `C /etc/app.conf` không cho biết thay đổi từ `port=8080` sang `port=9090`. Cần đọc file đang tồn tại, đối chiếu bản gốc từ image hoặc artifact, rồi dùng công cụ so sánh nội dung.
+The command outputs a **list of path entries and status codes**, not a file patch. For instance, `C /etc/app.conf` does not show `port=8080` changing to `port=9090`. Extract or read the current file, compare it against the original image or artifact, and use a file-comparison tool.
 
-### Vì sao không nên xem kết quả `docker diff` là nhật ký kiểm toán?
+### Why Shouldn't `docker diff` Output Be Treated as an Audit Log?
 
-Một tác nhân có quyền thay đổi file có thể tạo và xóa file trước khi bạn kiểm tra, hoặc ghi dữ liệu vào volume thay vì writable layer. `docker diff` không lưu **ai thực hiện**, **lúc nào**, **lệnh gì** và **mục đích gì**. Để có chứng cứ theo thời gian, cần log ứng dụng, log truy cập/điều phối, audit ở host và hệ thống giám sát phù hợp với mô hình bảo mật.
+An actor with file access can create and delete a file before you inspect, or write into a volume outside the writable layer. `docker diff` stores **no user identity**, **no timestamp**, **no command**, and **no intent**. Time-ordered audit evidence requires application logs, orchestrator/access logs, host auditing, and proper security monitoring.
 
-## 11. Thực hành tốt về vận hành và bảo mật
+## 11. Operational and Security Best Practices
 
-### 11.1. Xem writable layer là dữ liệu tạm
+### 11.1. Treat the Writable Layer as Ephemeral
 
-Writable layer tiện cho file phát sinh khi chạy nhưng **không phải kho dữ liệu bền vững**. Các file quan trọng như database, upload, file cần backup phải được thiết kế lưu trữ thích hợp; khi container bị xóa, writable layer thường cũng bị xóa.
+The writable layer is handy for runtime scratch files, yet it is **not durable storage**. Critical data such as databases, user uploads, and backed-up files belong on proper storage; when a container is deleted, its writable layer normally disappears with it.
 
-### 11.2. Hạn chế khả năng sửa file hệ thống
+### 11.2. Restrict System File Modifications
 
-Nếu ứng dụng chỉ cần đọc mã nguồn và cấu hình, có thể bật `--read-only` và cấp các vùng ghi được kiểm soát bằng tmpfs/volume. Kết hợp chạy user không đặc quyền, hạn chế capabilities, thiết lập quyền volume phù hợp và không chạy privileged nếu không cần thiết. **Không có một lệnh `docker diff` nào thay cho cơ chế ngăn ngừa thay đổi.**
+When an application only needs to read code and configuration, enable `--read-only` and grant controlled writable mounts via tmpfs/volumes. Combine this with non-root users, dropped capabilities, tight volume permissions, and avoiding `--privileged`. **No `docker diff` check replaces preventing unauthorized writes upfront.**
 
-### 11.3. Giữ image có thể tái tạo
+### 11.3. Keep Images Reproducible
 
-Sửa code/config trong container rồi dùng `docker commit` tạo image mới có thể giúp thí nghiệm nhanh, nhưng khó tái hiện và dễ mang theo file nhạy cảm. Với Dockerfile/BuildKit, nên xây lại artifact từ source/lockfile và kiểm tra dependency, image digest/SBOM theo yêu cầu chuỗi cung ứng.
+Editing code/configs in a container and calling `docker commit` may work for quick experiments, yet it breaks reproducibility and risks baking secrets into images. With Dockerfile/BuildKit, rebuild artifacts from source/lockfiles and track dependencies, image digests, and SBOMs for supply-chain assurance.
 
-### 11.4. Thu thập chứng cứ trước khi xóa container lỗi
+### 11.4. Capture Evidence Before Deleting a Failed Container
 
-Khi sự cố xảy ra, nếu quy trình cho phép, thu thập ID, image ID, cấu hình mount, `docker diff`, log, exit code và những file cần điều tra **trước khi xóa hoặc tái tạo container**. Việc restart cùng container có thể phát sinh thêm thay đổi; việc recreate có thể làm mất layer cũ.
+During an incident, if policy allows, collect the container ID, image ID, mount config, `docker diff`, logs, exit code, and relevant files **before removing or recreating the container**. Restarting the same container can introduce further diffs; recreating it discards the old layer.
 
-### 11.5. Hiểu giới hạn của điểm quan sát
+### 11.5. Understand Observation Scope Limits
 
-Khi chạy `docker diff` trên container còn hoạt động, ứng dụng vẫn có thể tiếp tục ghi file trong lúc kiểm tra. Kết quả phản ánh tình trạng được daemon quan sát ở thời điểm thực hiện, **không phải snapshot bất biến nhất quán cho mục đích pháp chứng**. Khi cần chứng cứ chính xác, thiết kế quy trình snapshot/backup và audit theo khả năng nền tảng.
+Running `docker diff` on a live container happens while the application may still be writing files. The output reflects what the daemon sees at query time—**not a frozen forensic snapshot**. When strict evidence integrity is required, use platform-supported snapshot/backup and auditing mechanisms.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `docker diff` dùng để làm gì? Ký hiệu `A`, `C`, `D` có nghĩa gì?
+**Question 1.** What is `docker diff` used for? What do `A`, `C`, and `D` mean?
 
-**Câu 2.** Image có file `/app/settings.yml`. Trong container, ứng dụng sửa nội dung file. Docker diff có khả năng hiển thị ký hiệu nào? Có cho biết chính xác dòng YAML nào thay đổi không?
+**Question 2.** An image ships `/app/settings.yml`. Inside the container, the application edits the file. Which code will `docker diff` likely show? Does it show which YAML lines changed?
 
-**Câu 3.** Container tạo rồi xóa `/tmp/test.txt` trong vòng vài giây. Sau đó `docker diff` không có dòng cho file này. Có thể kết luận file chưa từng tồn tại không?
+**Question 3.** A container creates and deletes `/tmp/test.txt` within seconds. Afterward, `docker diff` has no line for that file. Can you conclude the file never existed?
 
-**Câu 4.** Ứng dụng tạo `/data/orders.db` trên named volume. Vì sao `docker diff` có thể không có dòng nào liên quan đến database dù dữ liệu được ghi liên tục?
+**Question 4.** An application writes `/data/orders.db` onto a named volume. Why might `docker diff` show no database lines even though writes happen constantly?
 
-**Câu 5.** Khi đã `docker stop` container, có thể dùng `docker diff` nữa không? Nếu trước đó chạy container bằng `--rm` thì điều gì có thể xảy ra?
+**Question 5.** After `docker stop`, can you still run `docker diff`? What happens if the container was started with `--rm`?
 
-**Câu 6.** Một container có `C /etc/myapp.conf`. Có thể xác định ai đã sửa file và lúc nào chỉ bằng `docker diff` không? Nêu hai nguồn thông tin cần kết hợp thêm.
+**Question 6.** A container shows `C /etc/myapp.conf`. Can `docker diff` alone tell you who modified it and when? Name two additional evidence sources to combine.
 
-**Câu 7.** Vì sao `docker ps -s` và `docker diff` không thay thế nhau? Khi điều tra writable layer ngày càng lớn nên phối hợp hai lệnh thế nào?
+**Question 7.** Why don't `docker ps -s` and `docker diff` replace each other? How should you pair them when investigating a growing writable layer?
 
-**Câu 8.** Bạn muốn đặt root filesystem chỉ đọc nhưng ứng dụng vẫn phải ghi file tạm và database. Hãy đề xuất các mount và giải thích kết quả `docker diff` sẽ phản ánh những gì.
+**Question 8.** You want a read-only root filesystem while allowing the application to write temporary files and a database. Propose the mounts and explain what `docker diff` will show.
 
-**Câu 9.** Trong Compose, service `worker` có ba bản sao. Vì sao phải lấy ID của từng container trước khi dùng `docker diff`?
+**Question 9.** In Compose, service `worker` runs three replicas. Why must you fetch each container's ID before running `docker diff`?
 
-**Câu 10.** Nếu phát hiện thay đổi hợp lệ trong `/app/config.yml` ở production, cách phát hành thay đổi bền vững hơn là gì?
+**Question 10.** If a legitimate configuration change is discovered in `/app/config.yml` in production, what is the more durable way to roll it out?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Liệt kê đường dẫn được **thêm (`A`), thay đổi (`C`), xóa (`D`)** trong filesystem của container so với image.
-2. Thường là `C /app/settings.yml`; không có phần nội dung dòng cũ/mới. Phải đọc/so sánh file bằng công cụ khác.
-3. **Không.** `docker diff` là danh sách trạng thái hiện tại, không lưu lịch sử các thao tác đã xảy ra.
-4. Dữ liệu của volume được lưu ngoài writable layer của container; cần kiểm tra volume hoặc hệ thống lưu trữ tương ứng.
-5. **Có**, nếu container vẫn tồn tại. Với `--rm`, container có thể tự bị xóa sau khi dừng nên không còn đối tượng để diff.
-6. Không. Kết hợp log ứng dụng, audit ở host, log triển khai/sự kiện hệ thống và đối chiếu artifact.
-7. `docker ps -s` giúp ước lượng dung lượng writable layer; `docker diff` cho biết **đường dẫn và loại thay đổi**. Kết hợp để định vị file tạo dung lượng lớn.
-8. Bật `--read-only`; tmpfs cho dữ liệu tạm, volume hoặc storage phù hợp cho database. `docker diff` không liệt kê nội dung chỉ thay đổi trên các mount đó.
-9. Mỗi bản sao có **ID và writable layer riêng**, có thể khác nhau dù cùng image. `docker diff` nhận một container cho mỗi lần gọi.
-10. Đưa cấu hình vào source/config quản lý có phiên bản, review, build/triển khai artifact mới và dùng mount/secret management nếu là dữ liệu cấu hình runtime.
+1. Lists paths **Added (`A`)**, **Changed (`C`)**, and **Deleted (`D`)** in the container filesystem relative to the image.
+2. Typically `C /app/settings.yml`; no old/new line diffs are shown. Inspect/compare contents with other tools.
+3. **No.** `docker diff` reports current net differences, not a historical log of past operations.
+4. Volume data resides outside the container's writable layer; inspect the volume or underlying storage instead.
+5. **Yes**, while the container object still exists. With `--rm`, the container auto-deletes on stop, leaving nothing to diff.
+6. No. Combine application logs, host audit logs, deployment logs/system events, and artifact comparisons.
+7. `docker ps -s` estimates writable layer byte size; `docker diff` identifies **changed paths and change types**. Together they pinpoint which files consume space.
+8. Enable `--read-only`; mount tmpfs for scratch files and a volume or appropriate storage for the database. `docker diff` omits changes made solely on those mounts.
+9. Each replica has **its own ID and writable layer**, which can diverge even from the same image. `docker diff` inspects one container per call.
+10. Commit the change to version-controlled source/config, review, build/deploy a new artifact, or supply runtime configs via proper mounts/secret management.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker container diff](https://docs.docker.com/reference/cli/docker/container/diff/): cú pháp và ba loại thay đổi `A`, `D`, `C`.
-- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): quan hệ giữa writable layer và các loại mount.
-- [Docker Docs — Storage drivers](https://docs.docker.com/engine/storage/drivers/): image layers, writable layer và cơ chế copy-on-write.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): vòng đời volume và dữ liệu nằm ngoài layer.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): bind mount và tác động tới dữ liệu trên host.
-- [Docker Docs — Tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): lưu trữ tạm thời cho Linux container.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): đọc cấu hình và mount của container.
-- [Docker Docs — docker container commit](https://docs.docker.com/reference/cli/docker/container/commit/): tạo image từ thay đổi của container và phạm vi dữ liệu.
+- [Docker Docs — docker container diff](https://docs.docker.com/reference/cli/docker/container/diff/): syntax and the three change codes `A`, `D`, `C`.
+- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): relationship between writable layers and mount types.
+- [Docker Docs — Storage drivers](https://docs.docker.com/engine/storage/drivers/): image layers, writable layers, and copy-on-write behavior.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): volume lifecycle and data outside container layers.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): bind mounts and impact on host files.
+- [Docker Docs — Tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): ephemeral in-memory storage for Linux containers.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): reading container configuration and mounts.
+- [Docker Docs — docker container commit](https://docs.docker.com/reference/cli/docker/container/commit/): creating an image from container changes and data scope.
 
-**Điểm cần nhớ:** `docker diff` là phép quan sát nhanh **các đường dẫn khác biệt trong lớp ghi của một container**; nó không cho biết nội dung đã đổi, lịch sử thao tác hay dữ liệu thay đổi trong volume/bind mount/tmpfs. Hãy đọc kết quả cùng cấu hình mount, image gốc, log và mục tiêu lưu trữ của ứng dụng để xác định thay đổi nào là hợp lệ và thay đổi nào cần xử lý.
+**Key takeaway:** `docker diff` is a quick check of **modified paths in a container's writable layer**; it does not show changed file contents, operation history, or modifications inside volumes, bind mounts, or tmpfs. Always read its output alongside mount configurations, the base image, logs, and the application's storage design to tell expected runtime files from unwanted drift.

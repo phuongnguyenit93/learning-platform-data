@@ -1,100 +1,100 @@
-# Luân chuyển bí mật, thu hồi quyền và diễn tập ứng phó sự cố
+# Secret Rotation, Access Revocation, and Incident Response Drills
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các loại secret và credential mà Backstage sử dụng.
-- Lập inventory để biết secret nào được dùng ở plugin, provider, pipeline và môi trường nào.
-- Lưu secret trong secret manager hoặc runtime environment, tránh đưa vào Git, frontend và log.
-- Luân chuyển token, OAuth client secret, integration credential và signing key theo quy trình có kiểm soát.
-- Thu hồi quyền của người dùng, service account, plugin và hệ thống tích hợp khi không còn nhu cầu hoặc có dấu hiệu bị xâm phạm.
-- Hiểu giới hạn của việc revoke Backstage offline session và thời gian sống của access token đã phát hành.
-- Phân biệt Backstage user authentication, permission policy và service-to-service authentication.
-- Điều phối containment, eradication, recovery và lessons learned khi secret bị lộ.
-- Tổ chức tabletop exercise và diễn tập kỹ thuật cho DEVOPS_BACKSTAGE.
+- Identify the types of secrets and credentials used by Backstage.
+- Build an inventory showing where each secret is used across plugins, providers, pipelines, and environments.
+- Store secrets in a secret manager or runtime environment, keeping them out of Git, the frontend, and logs.
+- Rotate tokens, OAuth client secrets, integration credentials, and signing keys through a controlled process.
+- Revoke privileges for users, service accounts, plugins, and integrated systems when no longer needed or upon signs of compromise.
+- Understand the limitations of revoking Backstage offline sessions and the lifetime of already-issued access tokens.
+- Distinguish Backstage user authentication, permission policies, and service-to-service authentication.
+- Coordinate containment, eradication, recovery, and lessons learned when a secret leaks.
+- Run tabletop exercises and technical drills for DEVOPS_BACKSTAGE.
 
-## 1. Vì sao cần quản lý vòng đời secret?
+## 1. Why Manage the Secret Lifecycle?
 
-DEVOPS_BACKSTAGE kết nối Software Catalog, Software Templates, TechDocs, Git provider, CI/CD, monitoring, incident management và các dịch vụ nội bộ. Những tích hợp này cần credential để xác thực với hệ thống đích. Nếu một token có quyền rộng bị lộ, người khác có thể đọc repository, tạo hoặc sửa tài nguyên, chạy workflow, truy cập dữ liệu vận hành hoặc gọi API dưới danh nghĩa Backstage.
+DEVOPS_BACKSTAGE connects the Software Catalog, Software Templates, TechDocs, Git providers, CI/CD, monitoring, incident management, and internal services. These integrations need credentials to authenticate with target systems. If a broadly privileged token leaks, someone could read repositories, create or modify resources, run workflows, access operational data, or invoke APIs on Backstage's behalf.
 
-Quản lý secret gồm bốn hoạt động liên tục:
+Secret management consists of four continuous activities:
 
-1. **Tạo và cấp phát:** tạo credential riêng cho một mục đích, cấp quyền tối thiểu và đưa tới đúng workload.
-2. **Luân chuyển:** thay credential cũ bằng credential mới trước khi hết hạn hoặc theo lịch quản trị.
-3. **Thu hồi:** vô hiệu hóa credential hoặc quyền truy cập khi không còn cần thiết hoặc có dấu hiệu bị xâm phạm.
-4. **Hết hạn và kiểm toán:** theo dõi ngày hết hạn, lịch sử sử dụng, người sở hữu và mọi thao tác thay đổi.
+1. **Creation and provisioning:** issue a dedicated credential for a single purpose, grant least privilege, and deliver it to the exact workload.
+2. **Rotation:** replace the old credential with a new one before expiration or on a governance schedule.
+3. **Revocation:** disable credentials or access rights when no longer needed or upon signs of compromise.
+4. **Expiration and auditing:** track expiration dates, usage history, owners, and all modifications.
 
-Luân chuyển định kỳ giúp rút ngắn thời gian một credential bị đánh cắp còn có thể sử dụng. Khi có dấu hiệu xâm phạm, thu hồi phải được ưu tiên theo mức độ rủi ro; không chờ tới lịch rotation tiếp theo.
+Scheduled rotation shortens the window during which a stolen credential remains usable. When signs of compromise appear, revocation must take priority based on risk; never wait for the next scheduled rotation window.
 
-## 2. Hiểu ranh giới bảo mật của Backstage
+## 2. Understanding Backstage Security Boundaries
 
-Backstage có các nhóm thành phần và credential khác nhau. Trước khi thay secret, cần biết credential đó bảo vệ luồng nào và ai có thể sử dụng.
+Backstage has distinct component categories and credentials. Before rotating a secret, know which flow that credential protects and who can use it.
 
-### 2.1. Các loại credential thường gặp
+### 2.1. Common Credential Categories
 
-| Loại | Ví dụ trong DEVOPS_BACKSTAGE | Nơi quản lý |
+| Category | Examples in DEVOPS_BACKSTAGE | Where managed |
 | --- | --- | --- |
-| OAuth/OIDC client secret | Client secret để Auth plugin trao đổi với identity provider. | Identity provider và secret manager của backend. |
-| SCM integration credential | GitHub PAT, GitHub App private key, GitLab token hoặc Bitbucket credential. | Git provider và secret manager. |
-| External access token | Token cho CI/CD hoặc webhook gọi Backstage backend. | Secret manager của caller và cấu hình backend.auth.externalAccess. |
-| Backend service credential | Credential để backend plugin gọi API của hệ thống nội bộ. | Auth Service hoặc secret manager tùy cơ chế tích hợp. |
-| Static plugin signing key | Private key cho plugin-to-plugin auth trong một số kiến trúc đặc biệt. | Secret manager và cấu hình backend.auth.pluginKeyStore. |
-| Infrastructure credential | Database password, object storage key, Kubernetes credential. | Secret manager của hạ tầng hoặc workload identity. |
-| User refresh token | Offline session do Auth backend lưu để cấp access token mới. | Auth backend database và luồng revocation. |
-| Backstage signing key | Khóa Auth backend dùng để ký user token. | Cơ chế quản lý khóa của Auth plugin. |
+| OAuth/OIDC client secret | Client secret used by the Auth plugin to exchange tokens with the identity provider. | Identity provider and backend secret manager. |
+| SCM integration credential | GitHub PAT, GitHub App private key, GitLab token, or Bitbucket credential. | Git provider and secret manager. |
+| External access token | Token for CI/CD or webhooks calling the Backstage backend. | Caller's secret manager and `backend.auth.externalAccess` config. |
+| Backend service credential | Credential used by a backend plugin to call internal system APIs. | Auth Service or secret manager depending on integration mechanism. |
+| Static plugin signing key | Private key for plugin-to-plugin auth in specialized architectures. | Secret manager and `backend.auth.pluginKeyStore` config. |
+| Infrastructure credential | Database password, object storage key, Kubernetes credential. | Infrastructure secret manager or workload identity. |
+| User refresh token | Offline session stored by Auth backend to issue new access tokens. | Auth backend database and revocation flow. |
+| Backstage signing key | Key used by Auth backend to sign user tokens. | Auth plugin key management mechanism. |
 
-Không gộp tất cả credential vào một token dùng chung. Ví dụ, token chỉ đọc Catalog không nên có quyền tạo repository hoặc chạy workflow. Credential của từng môi trường production, staging và development cũng nên tách biệt.
+Never consolidate all credentials into one shared token. For example, a token meant only for Catalog reads must not have permission to create repositories or run workflows. Production, staging, and development credentials should also be separated.
 
-### 2.2. Backstage token và secret bên ngoài không giống nhau
+### 2.2. Backstage Tokens and External Secrets Are Different
 
-Backstage Auth plugin phát hành user token có thời hạn ngắn. Các khóa ký token của Auth plugin được xoay vòng liên tục và riêng cho từng installation. Operator không cần tự sao chép khóa ký giữa các installation hoặc lên lịch xoay thủ công cơ chế mặc định này.
+The Backstage Auth plugin issues short-lived user tokens. Signing keys for the Auth plugin rotate continuously and are unique per installation. Operators do not need to manually copy signing keys across installations or schedule manual rotation for this default mechanism.
 
-Backend plugin cũng có cơ chế ký token service-to-service. Với cơ chế mặc định, mỗi plugin công bố public key để plugin đích xác minh token. Nếu triển khai static key store trong một số kiến trúc đặc biệt, operator phải tự quản lý rotation theo cấu hình khóa.
+Backend plugins also use a service-to-service token signing mechanism. Under the default setup, each plugin publishes a public key so destination plugins can verify tokens. If a static key store is deployed in specialized architectures, operators must manage rotation manually per key configuration.
 
-OAuth client secret, GitHub token, external access token và database credential là credential của hệ thống bên ngoài hoặc cấu hình triển khai. Chúng có vòng đời riêng và cần quy trình rotation/revocation tương ứng.
+OAuth client secrets, GitHub tokens, external access tokens, and database credentials belong to external systems or deployment configs. They have independent lifecycles and require corresponding rotation/revocation procedures.
 
-### 2.3. Authentication không thay thế authorization
+### 2.3. Authentication Does Not Replace Authorization
 
-Authentication trả lời câu hỏi người dùng hoặc service là ai. Authorization quyết định danh tính đó được phép làm gì và trên tài nguyên nào.
+Authentication answers who a user or service is. Authorization decides what that identity may do and on which resources.
 
-Backstage Threat Model lưu ý rằng người dùng đã đăng nhập thường có thể truy cập nhiều thông tin và thao tác. Nếu cần phân quyền chi tiết, tổ chức phải bật và cấu hình Permission Framework; plugin backend cũng phải thực thi các permission mà nó khai báo.
+The Backstage Threat Model notes that signed-in users can typically access broad information and operations. When granular permissions are required, organizations must enable and configure the Permission Framework, and backend plugins must enforce the permissions they declare.
 
-Vì vậy, thu hồi quyền cần kiểm tra đồng thời:
+Therefore, access revocation must inspect all of these simultaneously:
 
-- Tài khoản và group ở identity provider.
-- User/Group entity và ownership trong Catalog.
-- Backstage session và token.
-- Permission policy và quyền trên resource.
-- Credential/service account tại hệ thống đích.
+- Accounts and groups in the identity provider.
+- User/Group entities and ownership in the Catalog.
+- Backstage sessions and tokens.
+- Permission policies and resource rights.
+- Credentials/service accounts on target systems.
 
-Chỉ ẩn một nút trên frontend hoặc xóa một link trong Catalog không thu hồi được quyền truy cập API.
+Merely hiding a button on the frontend or removing a link in the Catalog does not revoke API access.
 
-## 3. Lập inventory và quản lý nơi lưu secret
+## 3. Building an Inventory and Managing Secret Storage
 
-### 3.1. Tạo secret inventory
+### 3.1. Creating a Secret Inventory
 
-Mỗi secret cần có hồ sơ tối thiểu:
+Every secret needs a minimal record:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 | --- | --- |
-| Secret ID | Mã định danh không chứa giá trị secret. |
-| Purpose | Credential được dùng để làm gì. |
-| Owner | Nhóm hoặc service chịu trách nhiệm. |
-| Consumer | Backend plugin, deployment, workflow hoặc hệ thống nào sử dụng. |
-| Provider | GitHub, GitLab, OIDC provider, database, cloud hoặc API nội bộ. |
-| Scope | Repository, organization, API, environment hoặc permission được cấp. |
-| Storage | Secret manager, Kubernetes Secret, workload identity hoặc nguồn runtime. |
-| Created/rotated/expiry | Thời điểm tạo, lần xoay gần nhất và ngày hết hạn. |
-| Rotation procedure | Cách tạo credential mới, cập nhật consumer và thu hồi credential cũ. |
-| Dependencies | Các workload cần được cập nhật cùng lúc. |
-| Incident contact | Nhóm nhận thông báo khi credential bị lộ. |
+| Secret ID | Identifier containing no secret value. |
+| Purpose | What the credential is used for. |
+| Owner | Responsible team or service. |
+| Consumer | Which backend plugin, deployment, workflow, or system uses it. |
+| Provider | GitHub, GitLab, OIDC provider, database, cloud, or internal API. |
+| Scope | Repositories, organizations, APIs, environments, or granted permissions. |
+| Storage | Secret manager, Kubernetes Secret, workload identity, or runtime source. |
+| Created/rotated/expiry | Creation timestamp, last rotation date, and expiration date. |
+| Rotation procedure | How to mint the new credential, update consumers, and revoke the old one. |
+| Dependencies | Workloads that must be updated together. |
+| Incident contact | Group notified if the credential leaks. |
 
-Không lưu giá trị secret trong inventory, ticket, wiki hoặc spreadsheet. Chỉ lưu secret ID, đường dẫn tham chiếu tới secret manager và metadata vận hành.
+Never store secret values in inventories, tickets, wikis, or spreadsheets. Record only secret IDs, secret manager paths, and operational metadata.
 
-### 3.2. Lưu secret bên ngoài source control
+### 3.2. Storing Secrets Outside Source Control
 
-Backstage cấu hình tích hợp qua YAML, nhưng giá trị nhạy cảm phải được nạp từ environment variable hoặc secret manager. Ví dụ:
+Backstage configures integrations via YAML, yet sensitive values must be loaded from environment variables or a secret manager. Example:
 
 ```yaml
 auth:
@@ -110,34 +110,34 @@ integrations:
       token: ${GITHUB_INTEGRATION_TOKEN}
 ```
 
-Environment variable trong ví dụ được cấp cho backend process bởi Kubernetes Secret, Vault, cloud secret manager hoặc cơ chế tương đương. File YAML chỉ chứa tên biến tham chiếu; không commit giá trị thật.
+Environment variables in this example are provided to the backend process via Kubernetes Secrets, Vault, a cloud secret manager, or an equivalent mechanism. The YAML file holds only variable reference names; never commit real values.
 
-Các quy tắc:
+Rules:
 
-- Không đưa secret vào app-config.yaml đã commit, catalog-info.yaml, TechDocs, frontend config hoặc source code.
-- Không đưa secret vào URL query string, annotation Catalog, log, error message hoặc telemetry attribute.
-- Không dùng cùng một token cho nhiều plugin hoặc nhiều môi trường.
-- Giới hạn người và workload có quyền đọc secret manager.
-- Bật audit log cho thao tác đọc, cập nhật, xóa và tạo secret.
-- Đặt ngày hết hạn khi provider hỗ trợ và theo dõi trước ngày hết hạn.
+- Never put secrets in committed `app-config.yaml`, `catalog-info.yaml`, TechDocs, frontend config, or source code.
+- Never put secrets in URL query strings, Catalog annotations, logs, error messages, or telemetry attributes.
+- Never reuse the same token across multiple plugins or environments.
+- Restrict which users and workloads can read the secret manager.
+- Enable audit logging for read, update, delete, and create operations on secrets.
+- Set expirations when supported by providers and monitor upcoming expirations.
 
-Backstage có thể đọc cấu hình từ file và environment variable. Tuy nhiên, thay đổi cấu hình của một số provider/integration không được hot reload; backend cần restart để nạp credential mới.
+Backstage can load configuration from files and environment variables. However, config changes for some providers/integrations are not hot-reloaded; the backend must restart to load new credentials.
 
-### 3.3. Ưu tiên credential có scope hẹp và thời hạn ngắn
+### 3.3. Prefer Narrowly Scoped, Short-Lived Credentials
 
-Với GitHub organization, GitHub App thường có mô hình quyền rõ ràng hơn và rate limit cao hơn so với việc dùng một tài khoản bot cùng PAT rộng. Chỉ cấp các permission mà chức năng thực tế cần, ví dụ đọc repository chỉ cần Contents read-only và Metadata read-only. Tác vụ publish template mới cần quyền ghi tương ứng.
+For GitHub organizations, GitHub Apps usually offer cleaner permission models and higher rate limits than a bot account paired with a broad PAT. Grant only permissions actually needed—for instance, reading repositories requires only `Contents` read-only and `Metadata` read-only. Template publishing tasks require corresponding write permissions.
 
-Nếu vẫn dùng PAT:
+When PATs must still be used:
 
-- Dùng token riêng cho từng consumer.
-- Chọn fine-grained scope/repository access nhỏ nhất.
-- Đặt expiration.
-- Ghi rõ owner và workflow chịu trách nhiệm rotation.
-- Thu hồi ngay token cũ sau khi xác minh consumer đã chuyển sang token mới.
+- Issue separate tokens per consumer.
+- Pick the narrowest fine-grained scope/repository access.
+- Set an expiration.
+- Document the owner and workflow responsible for rotation.
+- Immediately revoke the old token after verifying consumers switched to the new token.
 
-Đối với CI/CD gọi Backstage, dùng một external access entry riêng cho mỗi caller hoặc workload. Cấu hình accessRestrictions để giới hạn plugin đích và permission nếu endpoint đã bật Permission Framework.
+For CI/CD calling Backstage, create a separate external access entry for each caller or workload. Configure `accessRestrictions` to restrict target plugins and enforce permissions when endpoints integrate the Permission Framework.
 
-Ví dụ:
+Example:
 
 ```yaml
 backend:
@@ -151,97 +151,97 @@ backend:
           - plugin: events
 ```
 
-Nếu bỏ accessRestrictions, static access entry có thể truy cập mọi chức năng của các plugin. Không dùng một token quản trị chung cho mọi pipeline.
+If `accessRestrictions` is omitted, a static access entry can access functionality across all plugins. Never share one global admin token across all pipelines.
 
-## 4. Quy trình luân chuyển secret an toàn
+## 4. Safe Secret Rotation Procedures
 
-### 4.1. Rotation định kỳ và rotation khẩn cấp
+### 4.1. Scheduled Rotation vs. Emergency Rotation
 
-Rotation định kỳ là thay credential trước khi hết hạn hoặc theo lịch đã phê duyệt. Rotation khẩn cấp được kích hoạt khi:
+Scheduled rotation replaces credentials prior to expiration or on an approved cadence. Emergency rotation is triggered when:
 
-- Token xuất hiện trong Git, log, ticket, screenshot hoặc frontend bundle.
-- Có đăng nhập hoặc API call bất thường.
-- Một nhân sự có quyền cao rời tổ chức hoặc thiết bị bị mất.
-- Secret manager, CI runner, build artifact hoặc máy chủ có dấu hiệu bị xâm nhập.
-- Nhà cung cấp thông báo credential bị lộ hoặc thu hồi.
+- A token appears in Git, logs, tickets, screenshots, or frontend bundles.
+- Anomalous logins or API calls occur.
+- A highly privileged employee departs or a device is lost.
+- A secret manager, CI runner, build artifact, or server shows signs of compromise.
+- A provider notifies that a credential was exposed or revoked.
 
-Với rotation khẩn cấp, ưu tiên vô hiệu hóa credential bị lộ và giới hạn blast radius. Có thể cần chấp nhận gián đoạn ngắn nếu provider không hỗ trợ hai credential hoạt động đồng thời.
+In emergency rotation, prioritize invalidating the exposed credential and limiting blast radius. Brief downtime may be acceptable if the provider does not support two active credentials simultaneously.
 
-### 4.2. Trình tự rotation có overlap
+### 4.2. Rotation Sequence with Overlap
 
-Nếu provider cho phép hai credential cùng hợp lệ trong một khoảng chuyển tiếp, thực hiện theo thứ tự:
+When a provider allows two credentials to remain valid simultaneously during transition, follow this order:
 
-1. Xác định secret ID, consumer, quyền và owner.
-2. Tạo credential mới với scope tối thiểu cần thiết.
-3. Lưu credential mới vào secret manager và cập nhật tham chiếu runtime.
-4. Deploy/restart backend hoặc workload cần credential mới.
-5. Kiểm tra tất cả replica và consumer đã sử dụng credential mới.
-6. Kiểm tra API call, integration lookup, scheduled task và log lỗi xác thực.
-7. Thu hồi credential cũ tại provider.
-8. Xác minh credential cũ không còn hoạt động và audit log ghi nhận việc thu hồi.
-9. Cập nhật inventory, ngày rotation và runbook.
+1. Identify secret ID, consumers, privileges, and owner.
+2. Create the new credential with minimal required scope.
+3. Store the new credential in the secret manager and update runtime references.
+4. Deploy/restart the backend or workloads needing the new credential.
+5. Verify all replicas and consumers are using the new credential.
+6. Check API calls, integration lookups, scheduled tasks, and auth error logs.
+7. Revoke the old credential at the provider.
+8. Verify the old credential no longer works and audit logs record the revocation.
+9. Update the inventory, rotation date, and runbook.
 
-Không thu hồi credential cũ ngay sau khi chỉ cập nhật một pod. Khi chạy nhiều replica, phải xác nhận toàn bộ replica đã nạp giá trị mới.
+Never revoke the old credential immediately after updating only one pod. When running multiple replicas, confirm every replica loaded the new value.
 
-### 4.3. Khi provider không hỗ trợ overlap
+### 4.3. When Providers Do Not Support Overlap
 
-Một số provider chỉ cho phép một client secret hoặc private key hoạt động tại một thời điểm. Khi đó:
+Some providers allow only one active client secret or private key at a time. In that case:
 
-- Chọn cửa sổ thay đổi có người trực và có thể rollback.
-- Chuẩn bị giá trị mới trong secret manager.
-- Xác định chính xác backend/plugin cần restart.
-- Cập nhật credential ở provider và runtime theo thứ tự mà provider yêu cầu.
-- Kiểm tra callback URL, scopes, app installation và endpoint sau khi đổi.
-- Có kế hoạch khôi phục nếu credential mới không hoạt động.
+- Pick a change window with on-call coverage and rollback readiness.
+- Stage the new value in the secret manager.
+- Identify exact backends/plugins requiring restarts.
+- Update credentials at the provider and runtime in the provider's required sequence.
+- Verify callback URLs, scopes, app installations, and endpoints after the swap.
+- Have a recovery plan ready if the new credential fails.
 
-Không giả định mọi OAuth provider đều hỗ trợ hai client secret đồng thời. Kiểm tra khả năng overlap, grace period và quy trình revoke của chính provider đó.
+Never assume every OAuth provider supports two concurrent client secrets. Verify overlap support, grace periods, and revocation mechanics for that specific provider.
 
-### 4.4. Cập nhật Backstage sau khi đổi credential
+### 4.4. Updating Backstage After Changing Credentials
 
-Backstage Connections Service quản lý cấu hình endpoint và thông tin xác thực tĩnh. Nó không tự kiểm tra token có còn hợp lệ, không tự refresh token tĩnh và không tự nạp lại giá trị secret đã thay đổi bên ngoài process đang chạy.
+Backstage Connections Service manages endpoint configurations and static credentials. It does not automatically check whether tokens remain valid, refresh static tokens, or reload secret values changed outside the running process.
 
-Khi thay credential tĩnh trong connections hoặc integrations:
+When rotating static credentials in `connections` or `integrations`:
 
-1. Cập nhật nguồn cấu hình của môi trường.
-2. Cập nhật secret được tham chiếu.
-3. Restart backend để service nạp và kiểm tra lại toàn bộ connection.
-4. Thử thao tác lookup tới provider bằng plugin tiêu thụ connection.
+1. Update the environment's configuration source.
+2. Update the referenced secret.
+3. Restart the backend so the service loads and re-checks all connections.
+4. Test a lookup against the provider via the consuming plugin.
 
-Nếu nhiều file cấu hình cùng khai báo mảng connections, mảng ở nguồn ưu tiên cao hơn sẽ thay thế toàn bộ mảng thấp hơn. Phải giữ đầy đủ danh sách connection cần thiết trong file override.
+If multiple configuration files declare a `connections` array, the array in the higher-precedence source replaces the entire lower-precedence array. Retain the full list of needed connections in override files.
 
-Với Kubernetes, cập nhật Secret được mount dưới dạng environment variable không tự thay đổi environment của process đang chạy. Cần rollout/restart pod để backend nhận giá trị mới.
+On Kubernetes, updating a Secret mounted as environment variables does not automatically change the environment of already-running processes. Roll out/restart pods so the backend receives the new value.
 
-### 4.5. Rotation cho GitHub App
+### 4.5. Rotating GitHub App Credentials
 
-GitHub App tách private key của ứng dụng khỏi installation access token ngắn hạn:
+GitHub Apps separate the application's private key from short-lived installation access tokens:
 
-- Private key là credential dài hạn cần được lưu và rotation trong secret manager.
-- Installation token được cấp theo app installation và có thời hạn ngắn; credential provider có thể tạo mới khi cần.
-- Khi rotate private key, thêm key mới theo quy trình của GitHub App, cập nhật backend, xác minh lấy được installation token mới rồi xóa key cũ.
-- Nếu app bị xâm phạm, có thể thu hồi key, gỡ installation hoặc giảm quyền app tùy phạm vi sự cố.
+- The private key is a long-lived credential requiring storage and rotation in a secret manager.
+- Installation tokens are issued per app installation with short lifetimes; credential providers can mint fresh ones as needed.
+- To rotate the private key, add a new key via GitHub App workflows, update the backend, confirm fresh installation tokens succeed, then delete the old key.
+- If the app is compromised, revoke keys, uninstall the app, or narrow app permissions depending on incident scope.
 
-Không nhầm private key của GitHub App với installation token. Nếu chỉ xóa một token ngắn hạn đã hết hạn, private key bị lộ vẫn có thể tạo token mới.
+Do not confuse a GitHub App's private key with an installation token. Deleting a short-lived expired token leaves an exposed private key able to mint new tokens.
 
-## 5. Thu hồi quyền và credential
+## 5. Revoking Privileges and Credentials
 
-### 5.1. Thu hồi quyền của người dùng
+### 5.1. Revoking User Access
 
-Khi một nhân sự rời tổ chức, chuyển nhóm hoặc tài khoản có dấu hiệu bị chiếm quyền:
+When an employee leaves, changes teams, or an account shows signs of takeover:
 
-1. Vô hiệu hóa tài khoản hoặc phiên đăng nhập tại identity provider.
-2. Thu hồi session tại identity provider nếu provider hỗ trợ.
-3. Loại người dùng khỏi các group/role cấp quyền cao.
-4. Cập nhật User/Group và membership trong Catalog theo nguồn dữ liệu tổ chức.
-5. Thu hồi Backstage offline sessions nếu tính năng này đang bật.
-6. Kiểm tra quyền trong Permission Framework và các hệ thống đích.
-7. Thu hồi PAT, SSH key, API key hoặc token cá nhân tại Git provider/cloud/CI nếu người dùng sở hữu chúng.
-8. Kiểm tra hoạt động gần đây của danh tính đó và các service credential mà người dùng có thể đã truy cập.
+1. Disable the account or login session at the identity provider.
+2. Revoke sessions at the identity provider if supported.
+3. Remove the user from privileged groups/roles.
+4. Update User/Group entities and memberships in the Catalog from authoritative organizational sources.
+5. Revoke Backstage offline sessions if enabled.
+6. Check permissions in the Permission Framework and target systems.
+7. Revoke personal PATs, SSH keys, API keys, or tokens in Git providers/cloud/CI if owned by the user.
+8. Audit recent activity of that identity and any service credentials the user could access.
 
-Xóa User entity khỏi Catalog có thể khiến Auth backend từ chối refresh session khi token được làm mới, trừ khi dangerouslyDisableCatalogPresenceCheck được bật. Tuy nhiên, không xem đây là thao tác revoke tức thời cho mọi access token đang tồn tại.
+Removing a User entity from the Catalog can cause the Auth backend to deny session refreshes when tokens refresh, unless `dangerouslyDisableCatalogPresenceCheck` is enabled. However, do not treat this as instant revocation for all existing access tokens.
 
-### 5.2. Revoke tất cả offline sessions của một user
+### 5.2. Revoking All Offline Sessions of a User
 
-Backstage hỗ trợ endpoint:
+Backstage provides the endpoint:
 
 ```http
 POST /api/auth/v1/offline-sessions/revoke
@@ -252,398 +252,398 @@ Content-Type: application/json
 }
 ```
 
-Endpoint chỉ chấp nhận service credentials. Service gọi endpoint phải tự kiểm tra authorization, ví dụ chỉ cho phép một admin service đã xác thực thực hiện thao tác này. Mỗi lần revoke được ghi thành audit event; response chứa số session đã thu hồi.
+This endpoint accepts only service credentials. The service calling it must enforce its own authorization—for example, allowing only an authenticated admin service to execute this operation. Each revocation is recorded as an audit event; the response includes the count of revoked sessions.
 
-Offline access bị tắt mặc định. Nếu bật auth.experimentalRefreshToken.enabled, refresh token được quản lý thành session trong Auth backend database. Người dùng/client có thể revoke refresh token của chính mình qua endpoint /api/auth/v1/revoke; admin service có thể revoke mọi offline session của một user qua endpoint trên.
+Offline access is disabled by default. When `auth.experimentalRefreshToken.enabled` is turned on, refresh tokens are managed as sessions in the Auth backend database. Users/clients can revoke their own refresh tokens via `/api/auth/v1/revoke`; admin services can revoke all offline sessions for a user via the endpoint above.
 
-**Giới hạn quan trọng:** revoke session ngăn client lấy access token mới. Access token đã phát hành vẫn hợp lệ cho tới khi hết hạn. Nếu cần giảm cửa sổ này, cấu hình thời hạn auth.backstageTokenExpiration phù hợp và đồng thời vô hiệu hóa tài khoản tại identity provider.
+**Important limitation:** revoking sessions prevents clients from minting new access tokens. Already-issued access tokens remain valid until expiration. To shrink this window, configure an appropriate `auth.backstageTokenExpiration` lifetime and simultaneously disable the account at the identity provider.
 
-### 5.3. Thu hồi external access token của CI/CD
+### 5.3. Revoking CI/CD External Access Tokens
 
-Khi một token trong backend.auth.externalAccess bị lộ:
+When a token in `backend.auth.externalAccess` leaks:
 
-- Xác định subject, caller, plugin đích và quyền được cấp.
-- Thu hồi token tại hệ thống quản lý secret/caller.
-- Tạo token mới với scope nhỏ nhất cần thiết.
-- Cập nhật secret của pipeline và cấu hình Backstage.
-- Restart backend để nạp static token mới.
-- Thu hồi entry cũ khỏi externalAccess.
-- Kiểm tra request bằng token cũ bị từ chối và token mới chỉ gọi được plugin được phép.
+- Identify subject, caller, target plugin, and granted privileges.
+- Revoke the token in the secret/caller management system.
+- Mint a new token with the narrowest required scope.
+- Update the pipeline secret and Backstage configuration.
+- Restart the backend to load the new static token.
+- Remove the old entry from `externalAccess`.
+- Verify requests using the old token are rejected and the new token reaches only permitted plugins.
 
-Với static access token, nếu không có accessRestrictions, caller có thể truy cập mọi plugin. Sau sự cố, kiểm tra lại toàn bộ restriction, không chỉ thay giá trị token.
+With static access tokens, omitting `accessRestrictions` lets callers access every plugin. After an incident, audit all restrictions rather than swapping only the token value.
 
-### 5.4. Thu hồi service-to-service credential
+### 5.4. Revoking Service-to-Service Credentials
 
-Trong cấu hình mặc định, Backstage tự tạo và công bố signing key cho từng backend plugin; các key được xoay vòng liên tục. Không cần tạo static key riêng nếu kiến trúc không có yêu cầu đặc biệt.
+Under default configuration, Backstage automatically generates and publishes signing keys for each backend plugin; keys rotate continuously. Custom static keys are unnecessary unless specialized architecture dictates otherwise.
 
-Nếu hệ thống dùng backend.auth.pluginKeyStore.type: static, key array hỗ trợ rotation theo thứ tự:
+If a system uses `backend.auth.pluginKeyStore.type: static`, the key array supports ordered rotation:
 
-- Entry đầu tiên dùng để ký token mới.
-- Các entry tiếp theo vẫn được dùng để xác minh token đã ký bằng key cũ.
-- Thêm key pair mới ở đầu danh sách và giữ public key cũ trong giai đoạn chuyển tiếp.
-- Deploy cùng cấu hình key set tới mọi backend node.
-- Sau khi token cũ đã hết hạn và các node đã chuyển sang key mới, loại public key cũ khỏi danh sách xác minh. Private key cũ không còn cần cho việc xác minh.
+- The first entry signs new tokens.
+- Subsequent entries remain valid for verifying tokens signed with old keys.
+- Prepend the new key pair at the front of the list and keep old public keys during transition.
+- Deploy the identical key set config across all backend nodes.
+- Once old tokens expire and all nodes use the new key, remove old public keys from verification. Old private keys are no longer required for verification.
 
-Không xóa public key cũ ngay khi vừa thêm key mới, vì các node khác có thể vẫn đang nhận token được ký bằng key cũ.
+Do not delete old public keys the instant a new key is added, as sibling nodes may still receive tokens signed with the old key.
 
-### 5.5. Thu hồi quyền của plugin và service account
+### 5.5. Revoking Plugin and Service Account Privileges
 
-Plugin Backstage chạy trên cùng host hoặc chia sẻ database thường không có ranh giới cô lập bảo mật với plugin khác. Khi một plugin bị nghi ngờ xâm phạm:
+Backstage plugins running on the same host or sharing databases generally lack security isolation from one another. When a plugin is suspected of compromise:
 
-- Tạm ngừng deploy hoặc disable plugin theo quy trình vận hành.
-- Xem lại quyền truy cập database, cache, filesystem, network và secret mà plugin có thể đọc.
-- Thu hồi credential ngoài mà plugin đã sử dụng.
-- Xem xét tách plugin sang service/database riêng nếu cần ranh giới bảo mật thực sự.
-- Kiểm tra package, dependency, build artifact và nguồn phát hành plugin.
+- Halt deployments or disable the plugin per operational procedures.
+- Audit database, cache, filesystem, network, and secret access reachable by the plugin.
+- Revoke external credentials used by the plugin.
+- Evaluate moving the plugin to a dedicated service/database if real security boundaries are needed.
+- Inspect packages, dependencies, build artifacts, and release origins.
 
-Không giả định chỉ gỡ plugin khỏi navigation là đã thu hồi quyền. Backend plugin vẫn có thể chạy và xử lý request nếu package còn được đăng ký trong backend.
+Never assume removing a plugin from navigation revokes its privileges. Backend plugins remain active and handle requests as long as their packages stay registered in the backend.
 
-## 6. Kiểm soát authorization trong Backstage
+## 6. Controlling Authorization in Backstage
 
-### 6.1. Bật Permission Framework
+### 6.1. Enable the Permission Framework
 
-Authentication xác nhận danh tính; Permission Framework kiểm soát hành động. Backstage có thể dùng policy dựa trên RBAC, ABAC hoặc logic riêng. Policy quyết định ALLOW/DENY; plugin backend chịu trách nhiệm thực thi permission tại endpoint và resource.
+Authentication verifies identity; the Permission Framework governs actions. Backstage supports policies based on RBAC, ABAC, or custom logic. Policies return `ALLOW`/`DENY`; backend plugins enforce permissions on endpoints and resources.
 
-Ví dụ cấu hình bật permission framework:
+Example configuration enabling the permission framework:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Kiểm tra policy mặc định của workspace. Một số template khởi tạo allow-all policy để phát triển; cấu hình này không phải policy production. Hãy thay bằng policy phù hợp, kiểm tra từng plugin có tích hợp permission hay không và thử trực tiếp API backend.
+Audit the workspace's default policy. Some starter templates initialize an allow-all policy for development; this is not a production policy. Replace it with an appropriate policy, confirm each plugin integrates permissions, and test backend APIs directly.
 
-### 6.2. Nguyên tắc khi thu hồi quyền
+### 6.2. Principles When Revoking Access
 
-- Thu hồi group membership ở nguồn identity trước, sau đó xác minh đồng bộ vào Catalog.
-- Kiểm tra policy có dùng membership từ Catalog hay claim từ identity provider.
-- Thu hồi quyền ở provider đích; Backstage permission không tự thu hồi GitHub/Cloud role.
-- Kiểm tra cả API route, tác vụ Scaffolder, Catalog mutation và plugin endpoint.
-- Dùng deny-by-default cho hành động nhạy cảm khi policy và plugin hỗ trợ.
-- Không dùng một service token có quyền admin để phục vụ mọi frontend request.
+- Revoke group memberships at the identity source first, then verify synchronization into the Catalog.
+- Check whether policies read memberships from the Catalog or claims from the identity provider.
+- Revoke privileges at target providers; Backstage permissions do not revoke GitHub/Cloud roles.
+- Verify API routes, Scaffolder tasks, Catalog mutations, and plugin endpoints.
+- Apply deny-by-default to sensitive actions where supported by policies and plugins.
+- Never use one admin-privileged service token to serve all frontend requests.
 
-### 6.3. Kiểm tra sign-in resolver và identity mapping
+### 6.3. Auditing Sign-In Resolvers and Identity Mapping
 
-Sign-in resolver quyết định external identity nào được ánh xạ thành Backstage user. Resolver sai hoặc quá rộng có thể cho phép account không được phép đăng nhập dưới danh tính nội bộ khác.
+Sign-in resolvers determine which external identities map to Backstage users. Misconfigured or overly permissive resolvers can allow unauthorized accounts to sign in as another internal user.
 
-Chỉ bật provider cần dùng và số resolver tối thiểu. Khi thay đổi email, username hoặc group mapping, kiểm tra tính ổn định của định danh và đảm bảo một account không thể giả mạo user khác thông qua metadata có thể bị người dùng sửa.
+Enable only needed providers and minimal resolvers. When changing emails, usernames, or group mappings, verify identifier stability and ensure no account can impersonate another user via user-editable metadata.
 
-## 7. Quy trình ứng phó khi secret bị lộ
+## 7. Incident Response Procedure for Leaked Secrets
 
-Quy trình dưới đây là cách vận hành cụ thể cho sự cố credential. Có thể ánh xạ nó vào NIST CSF 2.0: Govern, Identify và Protect hỗ trợ chuẩn bị; Detect, Respond và Recover tạo thành các hoạt động ứng phó; Improvement dùng kết quả diễn tập và sự cố để cập nhật kiểm soát.
+The procedure below provides concrete operational steps for credential incidents. It maps onto NIST CSF 2.0: Govern, Identify, and Protect support readiness; Detect, Respond, and Recover form active response; Improvement uses drill and incident findings to update controls.
 
-### 7.1. Phân loại và xác nhận sự cố
+### 7.1. Triage and Confirmation
 
-Khi phát hiện secret có thể bị lộ, ghi nhận:
+When a potential secret leak is detected, record:
 
-- Secret ID và loại credential; không sao chép giá trị secret vào ticket.
-- Nguồn phát hiện: Git scan, CI log, alert, provider audit hoặc báo cáo người dùng.
-- Thời điểm sớm nhất có thể bị lộ và thời điểm phát hiện.
-- Consumer, scope, quyền và tài nguyên bị ảnh hưởng.
-- Credential có thể đã được sử dụng bởi caller khác hay chưa.
-- Các log/audit source cần bảo toàn.
+- Secret ID and credential type; never copy the secret value into tickets.
+- Detection source: Git scan, CI logs, alert, provider audit, or user report.
+- Earliest possible exposure timestamp and detection timestamp.
+- Affected consumers, scopes, privileges, and resources.
+- Whether the credential may have been used by another caller.
+- Log/audit sources requiring preservation.
 
-Đánh giá mức độ theo quyền của secret và bằng chứng sử dụng. Token đọc một repository public có mức ảnh hưởng khác token có quyền quản trị organization, tạo repository hoặc truy cập production.
+Assess severity based on the secret's privileges and evidence of use. A read-only token for a public repository carries a different impact than an organization-admin token able to create repositories or touch production.
 
 ### 7.2. Containment
 
-Mục tiêu đầu tiên là ngăn credential bị lộ tiếp tục tạo truy cập trái phép:
+The immediate priority is stopping the exposed credential from enabling further unauthorized access:
 
-1. Thu hồi hoặc disable credential tại provider.
-2. Disable user/service account hoặc app installation nếu cần.
-3. Chặn caller hoặc giới hạn plugin/API đích.
-4. Tạm dừng pipeline, scheduled task hoặc integration có thể tiếp tục dùng credential.
-5. Bảo toàn audit log, access log, CI log và metadata liên quan; thực hiện song song với revoke khi có thể và không trì hoãn containment để chờ thu thập đủ mọi bằng chứng.
-6. Thông báo incident commander, platform owner, security và owner của hệ thống đích.
+1. Revoke or disable the credential at the provider.
+2. Disable the user/service account or app installation if needed.
+3. Block callers or restrict target plugins/APIs.
+4. Pause pipelines, scheduled tasks, or integrations that might keep using the credential.
+5. Preserve audit logs, access logs, CI logs, and relevant metadata; run in parallel with revocation when possible and never delay containment waiting to collect every piece of evidence.
+6. Notify the incident commander, platform owner, security, and target system owners.
 
-Nếu credential có quyền rộng hoặc đang bị sử dụng bất thường, containment có thể cần thực hiện trước khi hoàn thành toàn bộ điều tra.
+If a credential holds broad rights or shows anomalous usage, containment may need to occur before full investigation finishes.
 
-### 7.3. Eradication và rotation
+### 7.3. Eradication and Rotation
 
-- Tạo credential mới từ provider tin cậy với scope tối thiểu.
-- Cập nhật secret manager và consumer.
-- Xóa secret khỏi file/config hiện hành, build artifact, CI variable và nơi lưu trữ có thể truy cập.
-- Tìm kiếm các bản sao trong Git history, fork, log, cache, artifact và bản sao lưu.
-- Xử lý lịch sử Git theo quy trình riêng nếu cần rewrite; việc rewrite không thay thế revoke credential.
-- Kiểm tra plugin, workflow hoặc package có thể đã bị sửa để lấy secret mới.
+- Mint a new credential from a trusted provider with least privilege.
+- Update the secret manager and consumers.
+- Remove the secret from current files/configs, build artifacts, CI variables, and accessible storage.
+- Search for copies in Git history, forks, logs, caches, artifacts, and backups.
+- Remediate Git history via a dedicated rewrite process if required; rewriting history never substitutes for credential revocation.
+- Check whether plugins, workflows, or packages were tampered with to harvest the new secret.
 
-Không đưa secret mới vào cùng kênh đã làm lộ secret cũ. Không gửi token qua chat công khai hoặc dán vào log để test nhanh.
+Never pass the new secret through the same channel that leaked the old one. Never send tokens in public chat or paste them into logs for quick testing.
 
 ### 7.4. Recovery
 
-- Khôi phục tích hợp bằng credential mới.
-- Chạy smoke test từ Backstage tới provider.
-- Xác nhận mọi backend replica đã nhận cấu hình mới.
-- Chạy lại job bị gián đoạn với dữ liệu đầu vào đã xác minh.
-- Kiểm tra Catalog sync, Scaffolder, TechDocs, Search và plugin DevOps liên quan.
-- Theo dõi lỗi 401/403, request bất thường và hoạt động của credential cũ.
-- Chỉ mở lại quyền hoặc pipeline sau khi owner và incident commander xác nhận.
+- Restore integrations using the new credential.
+- Run smoke tests from Backstage to providers.
+- Confirm every backend replica received the updated configuration.
+- Re-run interrupted jobs with verified inputs.
+- Verify Catalog sync, Scaffolder, TechDocs, Search, and relevant DevOps plugins.
+- Monitor `401`/`403` errors, anomalous requests, and any activity from the old credential.
+- Reopen permissions or pipelines only after owner and incident commander sign-off.
 
-### 7.5. Lessons learned
+### 7.5. Lessons Learned
 
-Sau khi sự cố được kiểm soát:
+After the incident is contained:
 
-- Xác định nguyên nhân gốc và đường đi của secret.
-- Đánh giá thời gian từ phát hiện đến revoke và khôi phục.
-- Xác định audit log nào có/thiếu và alert nào không phát hiện.
-- Cập nhật secret inventory, rotation schedule và runbook.
-- Bổ sung scan secret trong pull request, CI và repository history.
-- Điều chỉnh scope, expiry, access restriction và owner.
-- Ghi nhận hành động khắc phục có người phụ trách và hạn hoàn thành.
+- Identify root cause and the secret's leak path.
+- Measure time from detection to revocation and recovery.
+- Identify which audit logs existed or were missing and which alerts failed to fire.
+- Update the secret inventory, rotation schedule, and runbooks.
+- Add secret scanning across pull requests, CI, and repository history.
+- Tighten scopes, expirations, access restrictions, and ownership.
+- Record corrective action items with assigned owners and due dates.
 
-## 8. Diễn tập ứng phó sự cố
+## 8. Incident Response Drills
 
-### 8.1. Mục tiêu diễn tập
+### 8.1. Drill Objectives
 
-Diễn tập không chỉ kiểm tra câu lệnh kỹ thuật. Nhóm cần chứng minh rằng có thể nhận biết, quyết định, thu hồi, luân chuyển, phục hồi và thông báo đúng người trong thời gian chấp nhận được.
+Drills test more than technical commands. The team must demonstrate it can detect, decide, revoke, rotate, recover, and notify the right stakeholders within acceptable timeframes.
 
-Các vai trò:
+Roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident commander | Điều phối, quyết định mức độ và ưu tiên containment. |
-| Security responder | Đánh giá credential, điều tra audit và xác nhận revoke. |
-| Backstage operator | Cập nhật cấu hình, secret, rollout và kiểm tra plugin. |
-| Provider owner | Thu hồi credential tại Git/IdP/cloud/CI provider. |
-| Service owner | Kiểm tra ảnh hưởng tới plugin, pipeline và service. |
-| Scribe | Ghi timeline, quyết định, bằng chứng và action item. |
+| Incident commander | Coordinates, sets severity, and prioritizes containment. |
+| Security responder | Assesses credential, investigates audits, and verifies revocation. |
+| Backstage operator | Updates configs, secrets, rollouts, and verifies plugins. |
+| Provider owner | Revokes credentials at Git/IdP/cloud/CI providers. |
+| Service owner | Assesses impact on plugins, pipelines, and services. |
+| Scribe | Records timeline, decisions, evidence, and action items. |
 
-### 8.2. Kịch bản A: GitHub token bị commit vào repository
+### 8.2. Scenario A: GitHub Token Committed to Repository
 
-**Tình huống:** Secret scanning phát hiện token dùng cho GitHub integration trong một commit của repository chứa Backstage config.
+**Situation:** Secret scanning detects a GitHub integration token in a commit inside the Backstage config repository.
 
-Việc nhóm cần thực hiện:
+Team actions required:
 
-1. Xác định token thuộc GitHub user, PAT hay GitHub App.
-2. Tìm repository, workflow và plugin đã sử dụng token.
-3. Thu hồi token tại GitHub, đánh giá API activity từ thời điểm nghi ngờ bị lộ.
-4. Tạo credential mới có scope tối thiểu.
-5. Cập nhật secret manager, rollout backend và kiểm tra GitHub integration.
-6. Xử lý bản sao trong Git history, fork, log và artifact.
-7. Xác minh token cũ bị từ chối và token mới không có quyền ngoài nhu cầu.
+1. Determine whether the token belongs to a GitHub user, PAT, or GitHub App.
+2. Locate repositories, workflows, and plugins using the token.
+3. Revoke the token on GitHub and audit API activity since suspected exposure.
+4. Create a new credential with minimal scope.
+5. Update the secret manager, roll out the backend, and test GitHub integration.
+6. Clean copies from Git history, forks, logs, and artifacts.
+7. Verify the old token is rejected and the new token holds no excess rights.
 
-**Câu hỏi điều phối:** Ai có quyền revoke token? Có GitHub App hoặc token thay thế? Làm sao xác minh mọi replica đã nạp secret mới? Có workflow nào dùng cùng token nhưng chưa được inventory ghi nhận?
+**Facilitation prompts:** Who holds authority to revoke the token? Is a GitHub App or replacement token available? How do we verify all replicas loaded the new secret? Do any workflows use the same token without appearing in the inventory?
 
-### 8.3. Kịch bản B: tài khoản operator bị xâm phạm
+### 8.3. Scenario B: Operator Account Compromised
 
-**Tình huống:** Có cảnh báo đăng nhập bất thường vào tài khoản operator có quyền quản trị Backstage và secret manager.
+**Situation:** Anomalous sign-in alerts fire for an operator account holding Backstage admin and secret manager access.
 
-Việc nhóm cần thực hiện:
+Team actions required:
 
-1. Disable account và revoke session tại identity provider.
-2. Thu hồi offline sessions của Backstage nếu tính năng đang bật.
-3. Kiểm tra thời hạn của access token đã phát hành và các API call gần đây.
-4. Loại bỏ quyền admin/group membership và xác minh Catalog/permission policy.
-5. Xác định secret nào tài khoản có thể đọc; rotate credential có nguy cơ bị truy cập.
-6. Kiểm tra thay đổi cấu hình, plugin, permission policy, secret manager và deployment trong khoảng thời gian liên quan.
-7. Khôi phục quyền cho tài khoản sạch theo quy trình cấp lại quyền.
+1. Disable the account and revoke sessions at the identity provider.
+2. Revoke Backstage offline sessions if enabled.
+3. Inspect remaining lifetimes of issued access tokens and recent API calls.
+4. Strip admin rights/group memberships and verify Catalog/permission policies.
+5. Identify which secrets the account could read; rotate potentially accessed credentials.
+6. Audit changes to configs, plugins, permission policies, secret manager, and deployments during the relevant timeframe.
+7. Restore privileges to a clean account via standard access re-provisioning.
 
-**Câu hỏi điều phối:** Ai có thể gọi offline-session revocation endpoint? Endpoint đó có bị lộ ra người dùng thường không? Nhóm xử lý access token đã phát hành như thế nào trong thời gian chờ hết hạn?
+**Facilitation prompts:** Who can call the offline-session revocation endpoint? Is that endpoint exposed to regular users? How does the team handle already-issued access tokens before expiration?
 
-### 8.4. Kịch bản C: CI token có quyền quá rộng bị lộ
+### 8.4. Scenario C: Overly Broad CI Token Leaked
 
-**Tình huống:** Token của pipeline gọi Backstage bị tìm thấy trong log build. Token được khai báo trong backend.auth.externalAccess nhưng không có accessRestrictions.
+**Situation:** A pipeline token calling Backstage is discovered in build logs. The token is declared in `backend.auth.externalAccess` without `accessRestrictions`.
 
-Việc nhóm cần thực hiện:
+Team actions required:
 
-1. Xác định subject, pipeline và quyền thực tế của token.
-2. Disable token tại CI secret store và revoke entry ở Backstage.
-3. Kiểm tra audit log của các plugin trong phạm vi token có thể truy cập.
-4. Tạo token mới với subject riêng và restriction tới đúng plugin/permission.
-5. Cập nhật secret CI, cấu hình Backstage và restart backend.
-6. Kiểm tra token cũ bị từ chối, token mới bị từ chối khi gọi plugin ngoài allowlist.
-7. Thêm masking và secret scanning cho log/pipeline.
+1. Identify the token's subject, pipeline, and effective privileges.
+2. Disable the token in the CI secret store and revoke its entry in Backstage.
+3. Inspect audit logs across all plugins reachable by the token.
+4. Mint a new token with a dedicated subject and restrictions targeting only required plugins/permissions.
+5. Update the CI secret, Backstage config, and restart the backend.
+6. Verify the old token is rejected and the new token fails against plugins outside the allowlist.
+7. Add log masking and secret scanning to logs/pipelines.
 
-### 8.5. Đánh giá sau diễn tập
+### 8.5. Post-Drill Evaluation
 
-| Chỉ số | Cách đo |
+| Metric | How measured |
 | --- | --- |
-| Time to detect | Từ lúc secret bị lộ giả lập tới lúc alert được tạo. |
-| Time to revoke | Từ lúc xác nhận sự cố tới khi provider xác nhận credential vô hiệu. |
-| Time to rotate | Từ lúc bắt đầu cấp credential mới tới khi mọi consumer dùng credential mới. |
-| Coverage | Tỷ lệ consumer, replica và hệ thống đích được xác định đầy đủ. |
-| Blast radius | Số plugin, repository, resource và môi trường có thể bị truy cập. |
-| Audit completeness | Có thể xác định ai dùng secret, khi nào, từ đâu và thực hiện hành động gì. |
-| Recovery time | Thời gian khôi phục chức năng chính sau containment. |
+| Time to detect | From simulated secret leak to alert creation. |
+| Time to revoke | From incident confirmation to provider confirming credential invalidation. |
+| Time to rotate | From starting new credential issuance until all consumers use the new credential. |
+| Coverage | Percentage of consumers, replicas, and target systems accurately identified. |
+| Blast radius | Number of plugins, repositories, resources, and environments reachable. |
+| Audit completeness | Ability to determine who used the secret, when, from where, and what actions ran. |
+| Recovery time | Time to restore core functionality after containment. |
 
-Đặt mục tiêu thời gian dựa trên mức độ rủi ro của tổ chức. Ghi rõ khoảng trống phát hiện, phê duyệt hoặc quyền truy cập ngăn cản thao tác revoke.
+Set target times aligned with organizational risk appetite. Document gaps in detection, approvals, or permissions that slowed revocation.
 
-## 9. Kiểm tra và giám sát thường xuyên
+## 9. Routine Audits and Monitoring
 
-### 9.1. Kiểm tra secret inventory
+### 9.1. Secret Inventory Checks
 
-- [ ] Mọi credential production có owner và consumer.
-- [ ] Có ngày hết hạn hoặc rotation policy.
-- [ ] Secret có scope tối thiểu.
-- [ ] Không có credential không rõ nguồn gốc hoặc không còn consumer.
-- [ ] Có runbook revoke và contact khi xảy ra sự cố.
-- [ ] Có bằng chứng audit cho thao tác tạo, đọc, cập nhật và thu hồi.
+- [ ] Every production credential has an owner and consumer.
+- [ ] Expiration dates or rotation policies exist.
+- [ ] Secrets hold least-privilege scope.
+- [ ] No orphan credentials or unused consumers exist.
+- [ ] Revocation runbooks and incident contacts exist.
+- [ ] Audit evidence exists for create, read, update, and revoke operations.
 
-### 9.2. Kiểm tra Backstage
+### 9.2. Backstage Checks
 
-- [ ] Chỉ bật auth provider cần thiết.
-- [ ] Sign-in resolver ánh xạ identity ổn định và từ chối user không được phép.
-- [ ] Permission Framework được bật và policy không còn allow-all ngoài môi trường phát triển.
-- [ ] Plugin endpoint nhạy cảm thực thi permission ở backend.
-- [ ] Static external access entry có accessRestrictions.
-- [ ] Không bật backend.auth.dangerouslyDisableDefaultAuthPolicy trong production.
-- [ ] Không để secret trong frontend bundle hoặc proxy header được chia sẻ rộng.
-- [ ] Các Git integration dùng GitHub App hoặc token scope hẹp, có expiry.
-- [ ] Backend config thay đổi được rollout có kiểm soát.
-- [ ] Secret scanning chạy trên Git, CI log và artifact.
+- [ ] Only necessary auth providers are enabled.
+- [ ] Sign-in resolvers map identities stably and reject unauthorized users.
+- [ ] Permission Framework is enabled and non-dev policies are no longer allow-all.
+- [ ] Sensitive plugin endpoints enforce permissions on the backend.
+- [ ] Static external access entries include `accessRestrictions`.
+- [ ] `backend.auth.dangerouslyDisableDefaultAuthPolicy` is not enabled in production.
+- [ ] No secrets reside in frontend bundles or broadly shared proxy headers.
+- [ ] Git integrations use GitHub Apps or narrowly scoped, expiring tokens.
+- [ ] Backend config changes roll out under change control.
+- [ ] Secret scanning runs across Git, CI logs, and artifacts.
 
-### 9.3. Alert nên có
+### 9.3. Recommended Alerts
 
-- Secret sắp hết hạn nhưng chưa có rotation plan.
-- Credential bị revoke nhưng vẫn có request sử dụng.
-- Nhiều lần 401/403 bất thường từ một subject/service account.
-- Token mới được tạo hoặc scope được mở rộng ngoài change window.
-- Thay đổi permission policy, auth provider hoặc externalAccess.
-- Secret được đọc từ workload hoặc principal không thuộc inventory.
-- Plugin mới được cài hoặc dependency có advisory bảo mật.
+- Secrets approaching expiration without a rotation plan.
+- Requests continuing to use a revoked credential.
+- Anomalous bursts of `401`/`403` from a subject/service account.
+- New tokens minted or scopes expanded outside change windows.
+- Changes to permission policies, auth providers, or `externalAccess`.
+- Secrets read by workloads or principals outside the inventory.
+- New plugins installed or dependencies receiving security advisories.
 
-Không log giá trị secret để phục vụ điều tra. Audit log nên ghi secret ID, caller, action, resource, timestamp, kết quả và correlation ID.
+Never log secret values for investigative convenience. Audit logs should capture secret ID, caller, action, resource, timestamp, outcome, and correlation ID.
 
 ## 10. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Backend vẫn dùng token cũ sau khi secret manager cập nhật | Process chưa reload environment/config. | Rollout/restart backend và xác minh từng replica. |
-| GitHub integration trả 401 sau rotation | Token mới sai, hết hạn hoặc chưa được cấp cho đúng host. | Kiểm tra provider, host, scope và secret reference. |
-| GitHub integration trả 403 | Token hợp lệ nhưng thiếu repository/org permission. | Cấp quyền tối thiểu cần thiết và kiểm tra app installation. |
-| OAuth sign-in lỗi sau đổi client secret | Provider config chưa restart hoặc secret mới chưa khớp client ID. | Kiểm tra auth provider config và restart backend. |
-| Một số replica vẫn xác minh plugin token cũ thất bại | Static key set chưa đồng nhất hoặc public key cũ bị xóa quá sớm. | Triển khai cùng key array; giữ public key cũ qua giai đoạn chuyển tiếp. |
-| User vẫn gọi được API sau khi revoke offline session | Access token đã phát hành vẫn còn hạn. | Vô hiệu hóa user ở IdP, kiểm tra token expiry và giảm lifetime phù hợp. |
-| Offline-session revoke trả 401 | Request thiếu service credentials. | Gọi từ backend service được phép với service credential. |
-| Offline-session revoke trả 403 | Caller hợp lệ nhưng endpoint wrapper không cho phép admin thực hiện. | Kiểm tra authorization của service gọi và audit log. |
-| CI token vẫn gọi được plugin khác | External access entry không có accessRestrictions hoặc restriction quá rộng. | Thu hồi token và cấu hình restriction theo plugin/permission. |
-| User bị xóa khỏi Catalog nhưng session vẫn hoạt động | Session chưa refresh hoặc presence check bị disable. | Kiểm tra cấu hình và revoke offline sessions; xử lý access token đang tồn tại theo expiry. |
-| User đã rời group nhưng vẫn có quyền | Group membership hoặc permission policy chưa đồng bộ. | Kiểm tra identity resolver, Catalog provider, policy và quyền tại provider đích. |
-| Secret xuất hiện trong log | Logger ghi header, config hoặc URL nhạy cảm. | Dừng phát tán log, rotate credential và bổ sung redaction. |
-| Secret đã xóa khỏi Git nhưng vẫn bị sử dụng | Credential chưa bị revoke hoặc còn bản sao ở fork/artifact. | Revoke tại provider; tìm mọi bản sao và kiểm tra audit. |
-| Tích hợp hỏng sau khi đổi connections | Mảng config bị file ưu tiên cao ghi đè hoặc auth method không tương thích. | Kiểm tra toàn bộ connection list, consumer và restart backend. |
+| Backend still uses old token after secret manager update | Process has not reloaded environment/config. | Roll out/restart backend and verify every replica. |
+| GitHub integration returns `401` after rotation | New token invalid, expired, or issued for wrong host. | Check provider, host, scope, and secret reference. |
+| GitHub integration returns `403` | Token valid yet lacks repository/org permission. | Grant minimal required permissions and verify app installation. |
+| OAuth sign-in fails after rotating client secret | Provider config not restarted or new secret mismatches client ID. | Check auth provider config and restart backend. |
+| Some replicas fail verifying old plugin tokens | Static key set inconsistent or old public key removed too early. | Deploy identical key array across nodes; retain old public key through transition. |
+| User still calls API after offline session revocation | Already-issued access token has not expired yet. | Disable user at IdP, check token expiry, and shorten lifetime appropriately. |
+| Offline-session revoke returns `401` | Request lacks service credentials. | Call from an authorized backend service with service credentials. |
+| Offline-session revoke returns `403` | Valid caller yet wrapper endpoint denies admin execution. | Check caller service authorization and audit logs. |
+| CI token still calls other plugins | External access entry lacks `accessRestrictions` or restriction too broad. | Revoke token and restrict by plugin/permission. |
+| User deleted from Catalog yet session still works | Session has not refreshed or presence check disabled. | Check config and revoke offline sessions; let existing access tokens expire per TTL. |
+| User left group yet retains privileges | Group membership or permission policy out of sync. | Check identity resolver, Catalog provider, policies, and target provider permissions. |
+| Secret appears in logs | Logger writes sensitive headers, config, or URLs. | Stop log propagation, rotate credential, and add redaction. |
+| Secret deleted from Git yet still in use | Credential never revoked or copies exist in forks/artifacts. | Revoke at provider; locate all copies and inspect audits. |
+| Integration breaks after updating connections | Config array overwritten by higher-priority file or incompatible auth method. | Inspect full connection list, consumers, and restart backend. |
 
-## 11. Bài thực hành: diễn tập rotation và revoke cho DEVOPS_BACKSTAGE
+## 11. Hands-On Exercise: Rotation and Revocation Drill for DEVOPS_BACKSTAGE
 
-### Đề bài
+### Prompt
 
-DEVOPS_BACKSTAGE có ba credential giả lập:
+DEVOPS_BACKSTAGE has three simulated credentials:
 
-- GitHub integration token chỉ đọc repository runbook.
-- CI external access token chỉ được gọi plugin events.
-- User offline session của một operator.
+- A GitHub integration token with read-only access to the runbook repository.
+- A CI external access token restricted to calling only the `events` plugin.
+- An operator's user offline session.
 
-Hãy thực hiện rotation và revoke trên môi trường lab với token thử nghiệm, không dùng credential production.
+Practice rotation and revocation in a lab environment using test tokens—never use production credentials.
 
-### Bước 1. Chuẩn bị inventory
+### Step 1. Prepare Inventory
 
-- Ghi secret ID, owner, consumer, scope và nơi lưu.
-- Xác định provider nào có quyền revoke.
-- Ghi lại quy trình cập nhật config và restart backend.
-- Xác định người được phép phê duyệt và thực hiện thao tác.
+- Record secret ID, owner, consumer, scope, and storage location.
+- Identify which provider holds revocation authority.
+- Document steps to update config and restart the backend.
+- Identify who is authorized to approve and perform the operation.
 
-### Bước 2. Luân chuyển GitHub integration token
+### Step 2. Rotate the GitHub Integration Token
 
-- Tạo token thử nghiệm mới với quyền chỉ đọc repository runbook.
-- Đưa token vào secret manager/environment variable.
-- Cập nhật config tham chiếu.
-- Restart backend và kiểm tra đọc repository.
-- Revoke token cũ và xác minh token cũ bị từ chối.
+- Create a new test token with read-only access to the runbook repository.
+- Place the token into the secret manager/environment variable.
+- Update config references.
+- Restart the backend and verify repository reading.
+- Revoke the old token and confirm the old token is rejected.
 
-### Bước 3. Thu hẹp CI external access
+### Step 3. Scope Down CI External Access
 
-- Tạo static token thử nghiệm riêng.
-- Khai báo subject dễ nhận diện.
-- Giới hạn access tới plugin events.
-- Gọi endpoint được phép và endpoint không được phép.
-- Xác minh endpoint ngoài restriction trả về lỗi từ chối.
-- Thu hồi token và kiểm tra token cũ không còn dùng được.
+- Create a dedicated test static token.
+- Declare a recognizable `subject`.
+- Restrict access to the `events` plugin.
+- Call a permitted endpoint and a disallowed endpoint.
+- Confirm out-of-restriction endpoints return a denial error.
+- Revoke the token and verify the old token no longer works.
 
-### Bước 4. Revoke offline sessions
+### Step 4. Revoke Offline Sessions
 
-- Dùng user thử nghiệm có offline session.
-- Gọi admin service endpoint để revoke toàn bộ session của user.
-- Kiểm tra revokedCount và audit event.
-- Xác minh refresh token không cấp access token mới.
-- Kiểm tra thời gian sống của access token đã phát hành trước đó.
+- Use a test user holding an offline session.
+- Call the admin service endpoint to revoke all sessions for the user.
+- Check `revokedCount` and audit events.
+- Confirm the refresh token can no longer mint new access tokens.
+- Observe the remaining lifetime of previously issued access tokens.
 
-### Bước 5. Diễn tập sự cố
+### Step 5. Run Incident Drill
 
-- Giả lập secret bị lộ trong log.
-- Ghi nhận thời điểm phát hiện.
-- Thu hồi credential tại provider.
-- Tạo credential mới, cập nhật runtime và xác minh.
-- Ghi timeline, người thực hiện và bằng chứng.
-- Tổ chức review để tìm khoảng trống trong inventory, alert và quyền admin.
+- Simulate a secret leaked in logs.
+- Record detection timestamp.
+- Revoke the credential at the provider.
+- Mint a new credential, update runtime, and verify.
+- Document timeline, actors, and evidence.
+- Conduct a review to spot gaps in inventory, alerts, and admin permissions.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Có inventory cho cả ba credential thử nghiệm.
-- [ ] GitHub token mới có scope tối thiểu và backend đã nạp token.
-- [ ] Token GitHub cũ bị revoke tại provider.
-- [ ] CI token chỉ gọi được plugin events.
-- [ ] CI token cũ bị từ chối sau revoke.
-- [ ] Offline session của user thử nghiệm bị thu hồi.
-- [ ] Nhóm hiểu access token đã phát hành còn hiệu lực tới expiry.
-- [ ] Secret không xuất hiện trong Git, log hoặc frontend.
-- [ ] Có audit evidence và timeline cho toàn bộ thao tác.
-- [ ] Có action item và owner sau diễn tập.
+- [ ] Inventory documented for all three test credentials.
+- [ ] New GitHub token holds minimal scope and backend loaded it.
+- [ ] Old GitHub token revoked at the provider.
+- [ ] CI token calls only the `events` plugin.
+- [ ] Old CI token is rejected after revocation.
+- [ ] Test user's offline sessions are revoked.
+- [ ] Team understands already-issued access tokens stay valid until expiry.
+- [ ] No secrets appear in Git, logs, or frontend.
+- [ ] Audit evidence and timeline captured for all operations.
+- [ ] Action items and owners assigned post-drill.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Rotation khác revocation như thế nào?**
+**1. How does rotation differ from revocation?**
 
-Rotation thay credential đang sử dụng bằng credential mới. Revocation vô hiệu hóa credential cũ để nó không thể tiếp tục truy cập.
+Rotation replaces an active credential with a new one. Revocation invalidates an old credential so it can no longer grant access.
 
-**2. Vì sao phải inventory trước khi rotation?**
+**2. Why inventory secrets before rotating?**
 
-Để biết consumer, owner, scope và dependency; tránh bỏ sót replica hoặc pipeline vẫn đang sử dụng credential cũ.
+To know consumers, owners, scopes, and dependencies—preventing missed replicas or pipelines still using the old credential.
 
-**3. Vì sao nên tạo credential mới trước khi revoke credential cũ khi rotation định kỳ?**
+**3. Why create the new credential before revoking the old one during scheduled rotation?**
 
-Nếu provider hỗ trợ overlap, cách này cho phép cập nhật và kiểm tra consumer trước khi thu hồi credential cũ, giảm gián đoạn. Với credential bị lộ, cần ưu tiên revoke khẩn cấp.
+When the provider supports overlap, this allows updating and testing consumers before revoking the old credential, minimizing disruption. For exposed credentials, emergency revocation takes priority.
 
-**4. Backstage có tự xoay mọi secret tích hợp không?**
+**4. Does Backstage automatically rotate all integration secrets?**
 
-Không. Auth signing key mặc định được xoay liên tục; token tích hợp, OAuth client secret, external access token và database credential có quy trình riêng tại provider/secret manager.
+No. Default Auth signing keys rotate continuously; integration tokens, OAuth client secrets, external access tokens, and database credentials follow separate procedures at providers/secret managers.
 
-**5. Vì sao thay token trong secret manager chưa đủ?**
+**5. Why is updating a token in the secret manager insufficient?**
 
-Backend có thể vẫn giữ giá trị cũ trong process. Cần reload/restart theo cơ chế cấu hình và xác minh tất cả replica.
+The backend may still hold the old value in process memory. Reload/restart per configuration mechanics and verify all replicas.
 
-**6. Revoke offline session có lập tức vô hiệu hóa access token đang tồn tại không?**
+**6. Does revoking offline sessions immediately invalidate existing access tokens?**
 
-Không. Nó ngăn refresh token cấp access token mới; access token đã phát hành còn hợp lệ tới khi hết hạn.
+No. It prevents refresh tokens from minting new access tokens; already-issued access tokens remain valid until expiration.
 
-**7. Vì sao static external access token cần accessRestrictions?**
+**7. Why do static external access tokens require `accessRestrictions`?**
 
-Nếu không giới hạn, token có thể gọi mọi chức năng của mọi plugin. Restriction giảm blast radius khi token bị lộ.
+Without restrictions, the token can invoke any functionality across any plugin. Restrictions contain blast radius if the token leaks.
 
-**8. Plugin-to-plugin signing key mặc định có cần operator tự rotate không?**
+**8. Must operators manually rotate default plugin-to-plugin signing keys?**
 
-Không. Cơ chế mặc định của Backstage tự quản lý key và xoay vòng liên tục. Chỉ static key store trong kiến trúc đặc biệt mới cần operator thực hiện rotation thủ công.
+No. Backstage's default mechanism manages and continuously rotates keys automatically. Only static key stores in specialized architectures require manual operator rotation.
 
-**9. Permission Framework có thay thế việc thu hồi GitHub token không?**
+**9. Does the Permission Framework replace revoking GitHub tokens?**
 
-Không. Permission Framework kiểm soát hành động trong Backstage; credential tại GitHub phải được thu hồi tại GitHub.
+No. The Permission Framework governs actions inside Backstage; GitHub credentials must be revoked on GitHub.
 
-**10. Vì sao cần diễn tập thay vì chỉ viết runbook?**
+**10. Why run drills rather than merely writing runbooks?**
 
-Diễn tập chứng minh người trực có thể tìm đúng secret, revoke đúng nơi, cập nhật consumer, kiểm tra quyền và phục hồi trong thời gian mục tiêu.
+Drills prove responders can locate the exact secret, revoke it in the right place, update consumers, verify permissions, and recover within target timelines.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): ranh giới tin cậy, operator responsibilities, authentication, permission, plugin isolation và secret handling.
-- [Backstage — Offline Access](https://backstage.io/docs/auth/offline-access/): refresh session, session revocation, audit event và thời hạn access token.
-- [Backstage — Service-to-Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin signing key, static key rotation, external static token và accessRestrictions.
-- [Backstage — Authentication](https://backstage.io/docs/auth/): user identity, sign-in provider và delegated access.
-- [Backstage — GitHub Apps](https://backstage.io/docs/integrations/github/github-apps/): permission model và tích hợp GitHub App.
-- [Backstage — Connections](https://backstage.io/docs/backend-system/core-services/connections/configuring-connections/): cập nhật credential, restart backend và cấu hình connection.
-- [Backstage — Permission Overview](https://backstage.io/docs/permissions/overview/): authorization trong Backstage.
-- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): policy decision, enforcement và resource permissions.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): vòng đời secret, rotation, revocation, audit và incident response.
-- [NIST — SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final): khuyến nghị ứng phó sự cố theo Cybersecurity Framework 2.0.
+- [Backstage — Threat Model](https://backstage.io/docs/overview/threat-model/): trust boundaries, operator responsibilities, authentication, permissions, plugin isolation, and secret handling.
+- [Backstage — Offline Access](https://backstage.io/docs/auth/offline-access/): refresh sessions, session revocation, audit events, and access token lifetimes.
+- [Backstage — Service-to-Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin signing keys, static key rotation, external static tokens, and `accessRestrictions`.
+- [Backstage — Authentication](https://backstage.io/docs/auth/): user identities, sign-in providers, and delegated access.
+- [Backstage — GitHub Apps](https://backstage.io/docs/integrations/github/github-apps/): permission model and GitHub App integration.
+- [Backstage — Connections](https://backstage.io/docs/backend-system/core-services/connections/configuring-connections/): updating credentials, restarting backend, and connection configuration.
+- [Backstage — Permission Overview](https://backstage.io/docs/permissions/overview/): authorization in Backstage.
+- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): policy decisions, enforcement, and resource permissions.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle, rotation, revocation, auditing, and incident response.
+- [NIST — SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident response recommendations aligned with Cybersecurity Framework 2.0.
 
-## Kết luận
+## Conclusion
 
-Luân chuyển bí mật và thu hồi quyền trong DEVOPS_BACKSTAGE cần dựa trên inventory rõ ràng về credential, owner, consumer và phạm vi truy cập. Secret được lưu ngoài source control, cấp quyền tối thiểu, cập nhật theo quy trình có kiểm tra và thu hồi tại chính provider phát hành. Backstage có cơ chế tự xoay Auth signing key mặc định và hỗ trợ revoke offline session, nhưng access token đã phát hành vẫn còn hiệu lực tới expiry. Permission Framework kiểm soát hành động trong portal; nó không thay thế việc thu hồi credential ở Git, CI, cloud hoặc identity provider. Diễn tập định kỳ giúp nhóm xác minh thời gian phát hiện, revoke, rotation và recovery trước khi sự cố thật xảy ra.
+Secret rotation and access revocation in DEVOPS_BACKSTAGE rely on an accurate inventory of credentials, owners, consumers, and access scopes. Secrets belong outside source control, with least-privilege scopes, verified rollout updates, and revocation at the issuing provider. Backstage automatically rotates default Auth signing keys and supports offline session revocation, yet already-issued access tokens remain valid until expiration. The Permission Framework governs actions within the portal; it does not replace revoking credentials at Git, CI, cloud, or identity providers. Regular drills enable teams to validate detection, revocation, rotation, and recovery times before real incidents occur.

@@ -1,21 +1,21 @@
-# Quản lý lỗi, timeout, log và dữ liệu phản hồi
+# Managing Errors, Timeouts, Logs, and Response Data
 
-## 1. Mục tiêu vận hành của backend plugin
+## 1. Operational Goals of a Backend Plugin
 
-Backend plugin là ranh giới giữa frontend Backstage, các dịch vụ nội bộ và hệ thống bên ngoài. Một request có thể đi qua HTTP router, permission check, Catalog lookup, database query rồi gọi tiếp Git provider, Argo CD hoặc CI service. Chỉ một dependency chậm hoặc trả dữ liệu sai cũng có thể khiến request thất bại.
+A backend plugin sits at the boundary between the Backstage frontend, internal services, and external systems. A single request may traverse the HTTP router, permission checks, Catalog lookups, database queries, and external calls to a Git provider, Argo CD, or a CI service. Even a single slow dependency or malformed payload can cause the entire request to fail.
 
-Một backend plugin đáng tin cậy cần xử lý nhất quán bốn việc:
+A reliable backend plugin must handle four concerns consistently:
 
-- **Lỗi:** phân loại nguyên nhân, trả HTTP status phù hợp và giữ nguyên ngữ cảnh khi lỗi đi qua nhiều lớp.
-- **Timeout:** giới hạn thời gian chờ ở từng tầng để request không chiếm tài nguyên vô hạn.
-- **Log:** ghi đủ thông tin để truy vết nhưng không làm lộ token, secret hoặc dữ liệu nhạy cảm.
-- **Response:** trả cấu trúc dữ liệu ổn định, dễ hiểu và không tiết lộ chi tiết nội bộ.
+- **Errors:** classify root causes, return appropriate HTTP statuses, and preserve context across layers.
+- **Timeouts:** bound wait times at every layer so requests do not hold resources indefinitely.
+- **Logs:** record enough detail for traceability without leaking tokens, secrets, or sensitive data.
+- **Responses:** return stable, clear data structures without exposing internal implementation details.
 
-Trong module **DEVOPS_BACKSTAGE**, các ví dụ dùng backend plugin deployment để lấy trạng thái Argo CD của Component. Cùng nguyên tắc có thể áp dụng cho API Catalog, TechDocs, CI/CD, Kubernetes và các plugin nội bộ.
+In the **DEVOPS_BACKSTAGE** module, examples use a deployment backend plugin fetching Argo CD status for a Component. The same principles apply to API Catalog, TechDocs, CI/CD, Kubernetes, and internal plugins.
 
-## 2. Luồng request và các điểm có thể phát sinh lỗi
+## 2. Request Flow and Potential Failure Points
 
-Một request đi qua nhiều tầng; cần ghi nhận lỗi ở tầng phát sinh và chuyển tiếp có kiểm soát:
+A request passes through multiple layers; errors must be captured where they occur and propagated cleanly:
 
 ~~~mermaid
 flowchart TD
@@ -38,54 +38,54 @@ flowchart TD
     H -. errors .-> X
 ~~~
 
-| Tầng | Ví dụ lỗi | Cách xử lý |
+| Layer | Example Error | Handling |
 | --- | --- | --- |
-| HTTP router | Route không tồn tại, request quá lớn | HTTP middleware và status chuẩn |
-| Authentication | Thiếu token, token không hợp lệ | Từ chối request trước business logic |
-| Validation | Entity reference sai định dạng | InputError hoặc lỗi request tương ứng |
-| Authorization | User không có quyền xem deployment | NotAllowedError |
-| Domain service | Application không tồn tại | NotFoundError |
-| Database/cache | Connection timeout, constraint conflict | Retry có giới hạn hoặc lỗi dependency |
-| External API | 401, 429, 5xx, network timeout | Map lỗi upstream thành lỗi plugin an toàn |
-| Serialization | Response không đúng schema | Không trả payload sai; log và trả lỗi server |
+| HTTP router | Route not found, payload too large | HTTP middleware and standard status codes |
+| Authentication | Missing token, invalid token | Reject request before business logic |
+| Validation | Malformed entity reference | InputError or corresponding request error |
+| Authorization | User lacks permission to view deployment | NotAllowedError |
+| Domain service | Application does not exist | NotFoundError |
+| Database/cache | Connection timeout, constraint conflict | Bounded retry or dependency error |
+| External API | 401, 429, 5xx, network timeout | Map upstream errors into safe plugin errors |
+| Serialization | Response violates schema | Never send malformed payloads; log and return server error |
 
-Không nên để mỗi route tự chọn status và response body theo cách riêng. Hãy thống nhất error contract ở tầng plugin và để HTTP layer chuyển lỗi thành response theo quy ước của Backstage.
+Avoid letting each route invent its own status codes and error body formats. Standardize error contracts at the plugin layer and let the HTTP layer translate errors into responses following Backstage conventions.
 
-## 3. Phân loại lỗi theo bản chất
+## 3. Classifying Errors by Nature
 
-Phân loại đúng giúp chọn cách phản hồi và biết có nên thử lại hay không:
+Accurate classification guides both how to respond and whether retrying is safe:
 
-| Nhóm | Ví dụ | Có thể retry? |
+| Category | Examples | Retryable? |
 | --- | --- | --- |
-| Input/client error | Thiếu entityRef, query sai định dạng | Không; client phải sửa request |
-| Authentication | Token hết hạn hoặc không được gửi | Không; cần xác thực lại |
-| Authorization | User không có quyền | Không; cần thay đổi quyền |
-| Resource state | Resource không tồn tại hoặc trạng thái xung đột | Thường không; cần xử lý nghiệp vụ |
-| Dependency transient | Network reset, DNS tạm lỗi, upstream 503 | Có thể; retry có giới hạn |
-| Rate limit | Upstream trả 429 | Có thể sau thời gian chờ theo Retry-After |
-| Timeout | Upstream không phản hồi trong deadline | Có thể với request idempotent |
-| Programming/configuration | Sai mapping, thiếu config, schema mismatch | Không; cần sửa code/config |
+| Input/client error | Missing entityRef, malformed query | No; the client must fix the request |
+| Authentication | Expired or missing token | No; requires re-authentication |
+| Authorization | User lacks permission | No; requires permission change |
+| Resource state | Missing resource or state conflict | Usually no; requires business handling |
+| Dependency transient | Network reset, transient DNS failure, upstream 503 | Possibly; bounded retries |
+| Rate limit | Upstream returns 429 | Possibly after waiting per Retry-After |
+| Timeout | Upstream fails to respond before deadline | Possibly for idempotent requests |
+| Programming/configuration | Mapping bug, missing config, schema mismatch | No; fix code or configuration |
 
-Không retry mọi exception. Retry lỗi input, permission hoặc thao tác ghi không idempotent có thể làm tăng tải hoặc tạo dữ liệu trùng.
+Do not retry every exception blindly. Retrying input errors, permission denials, or non-idempotent writes amplifies load or creates duplicate records.
 
-## 4. Dùng các error type chuẩn của Backstage
+## 4. Using Standard Backstage Error Types
 
-Package @backstage/errors cung cấp các loại lỗi dùng chung giữa frontend và backend:
+The @backstage/errors package provides shared error types across frontend and backend:
 
-| Error type | Khi sử dụng |
+| Error type | When to use |
 | --- | --- |
-| InputError | Input không hợp lệ hoặc không thể xử lý |
-| AuthenticationError | Thiếu hoặc sai thông tin xác thực |
-| NotAllowedError | Caller đã xác thực nhưng không được phép thực hiện |
-| NotFoundError | Resource được yêu cầu không tồn tại |
-| ConflictError | Hành động xung đột với trạng thái hiện tại |
-| NotModifiedError | Resource không thay đổi so với version trước |
-| NotImplementedError | Tính năng chưa được hỗ trợ |
-| ServiceUnavailableError | Service chưa sẵn sàng hoặc dependency không thể phục vụ |
-| ForwardedError | Bổ sung ngữ cảnh nhưng giữ nguyên loại lỗi gốc |
-| ResponseError | Biểu diễn response HTTP thất bại từ service khác |
+| InputError | Input is invalid or cannot be processed |
+| AuthenticationError | Missing or invalid authentication credentials |
+| NotAllowedError | Caller is authenticated but unauthorized |
+| NotFoundError | Requested resource does not exist |
+| ConflictError | Action conflicts with current state |
+| NotModifiedError | Resource has not changed since previous version |
+| NotImplementedError | Feature is not yet supported |
+| ServiceUnavailableError | Service is not ready or dependency cannot serve requests |
+| ForwardedError | Adds context while preserving the original error type |
+| ResponseError | Represents a failed HTTP response from another service |
 
-Ví dụ:
+Example:
 
 ~~~ts
 import {
@@ -95,24 +95,24 @@ import {
 
 function validateEntityRef(entityRef: string) {
   if (!entityRef.startsWith('component:')) {
-    throw new InputError('entityRef phải là một Component reference');
+    throw new InputError('entityRef must be a Component reference');
   }
 }
 
 async function getDeployment(entityRef: string) {
   const deployment = await deploymentStore.get(entityRef);
   if (!deployment) {
-    throw new NotFoundError('Không tìm thấy deployment cho Component');
+    throw new NotFoundError('Deployment not found for Component');
   }
   return deployment;
 }
 ~~~
 
-Chọn error type theo ý nghĩa nghiệp vụ. Không dùng NotFoundError để che lỗi database hoặc InputError cho mọi lỗi upstream.
+Choose error types according to domain semantics. Never use NotFoundError to hide database failures or InputError for every upstream error.
 
-## 5. Giữ nguyên nguyên nhân khi bổ sung ngữ cảnh
+## 5. Preserving Root Causes When Adding Context
 
-Khi một service gọi nhiều lớp, thông báo gốc đôi khi thiếu ngữ cảnh. ForwardedError cho phép thêm thông tin nhưng vẫn nhận diện được error type ở cause:
+When services call across multiple layers, low-level messages often lack context. ForwardedError lets you attach context while keeping the original cause recognizable:
 
 ~~~ts
 import {
@@ -126,7 +126,7 @@ async function loadDeployment(entityRef: string) {
   } catch (error) {
     if (NotFoundError.is(error)) {
       throw new ForwardedError(
-        'Không tải được deployment của ' + entityRef,
+        'Failed to load deployment for ' + entityRef,
         error,
       );
     }
@@ -135,11 +135,11 @@ async function loadDeployment(entityRef: string) {
 }
 ~~~
 
-Không bọc mọi lỗi thành Error mới mà bỏ mất cause. Nếu tầng trên cần phân biệt NotFoundError, NotAllowedError hoặc lỗi upstream thì giữ lại nguyên nhân để xử lý đúng.
+Never wrap errors in a plain Error that discards the cause. If upper layers need to distinguish NotFoundError, NotAllowedError, or upstream failures, preserve the cause chain.
 
-## 6. Nhận diện lỗi có kiểu khi bắt unknown
+## 6. Identifying Typed Errors When Catching unknown
 
-Trong TypeScript, catch nên được xem là unknown. Không giả định mọi giá trị bắt được đều có message hoặc stack.
+In TypeScript, caught values should be typed as unknown. Never assume every thrown value has a message or stack.
 
 ~~~ts
 import {
@@ -164,31 +164,31 @@ function safeErrorMessage(value: unknown): string {
 }
 ~~~
 
-Các static guard như NotFoundError.is(value) dựa trên name và cấu trúc error, nên vẫn hoạt động khi lỗi đi qua serialization hoặc có nhiều bản sao package. Đây là lựa chọn tốt hơn so sánh constructor bằng instanceof giữa nhiều package copies.
+Static guards like NotFoundError.is(value) inspect the error name and structure, so they continue working across serialization boundaries or multiple package copies. This is more reliable than instanceof checks across duplicate package instances.
 
-## 7. Chuẩn hóa HTTP status và response error
+## 7. Standardizing HTTP Status Codes and Error Responses
 
-Các error type mô tả lỗi ứng dụng; HTTP layer quyết định status code và định dạng response. Với API plugin, có thể dùng bảng sau làm quy ước:
+Error types describe application-level failures; the HTTP layer determines status codes and response formats. For plugin APIs, you can adopt this convention:
 
-| HTTP status | Ý nghĩa | Error type/tình huống |
+| HTTP Status | Meaning | Error Type / Situation |
 | --- | --- | --- |
-| 400 | Request không hợp lệ | InputError |
-| 401 | Chưa xác thực hoặc credential không hợp lệ | AuthenticationError / auth middleware |
-| 403 | Không được phép | NotAllowedError / permission policy |
-| 404 | Resource không tồn tại | NotFoundError |
-| 409 | Xung đột trạng thái | ConflictError |
-| 304 | Không có thay đổi | NotModifiedError trong luồng conditional request |
-| 501 | Tính năng chưa hỗ trợ | NotImplementedError |
-| 503 | Plugin/dependency chưa thể phục vụ | ServiceUnavailableError |
-| 500 | Lỗi không dự kiến trong plugin | Unexpected exception |
+| 400 | Invalid request | InputError |
+| 401 | Unauthenticated or invalid credentials | AuthenticationError / auth middleware |
+| 403 | Forbidden | NotAllowedError / permission policy |
+| 404 | Resource not found | NotFoundError |
+| 409 | State conflict | ConflictError |
+| 304 | Not modified | NotModifiedError in conditional request flows |
+| 501 | Feature not supported | NotImplementedError |
+| 503 | Plugin/dependency unavailable | ServiceUnavailableError |
+| 500 | Unexpected internal plugin error | Unexpected exception |
 
-Đây là bảng hướng dẫn thiết kế contract; hãy xác minh status thực tế qua HTTP router/error middleware và test của Backstage version đang chạy. Với timeout gateway, nếu API contract cần 504 Gateway Timeout, hãy ánh xạ rõ tại HTTP boundary hoặc gateway layer; ServiceUnavailableError thường biểu thị service không sẵn sàng và không nên mặc định coi nó là 504.
+This table serves as a contract design guide; verify actual status mappings in your Backstage version's HTTP router/error middleware and tests. For gateway timeouts, if your API contract specifies 504 Gateway Timeout, map it explicitly at the HTTP boundary or gateway layer; ServiceUnavailableError denotes service unavailability and should not be assumed to map to 504 by default.
 
-Không trả 200 OK kèm { success: false } cho lỗi request. Status code cần phản ánh kết quả để frontend, proxy, monitoring và client có thể xử lý đúng.
+Never return 200 OK with { success: false } for failed requests. Status codes must reflect outcomes so frontends, proxies, monitoring, and clients react properly.
 
-## 8. Tạo route có validation và error propagation
+## 8. Building Routes with Validation and Error Propagation
 
-Trong New Backend System, plugin đăng ký route qua coreServices.httpRouter. Route mặc định yêu cầu Backstage authentication; chỉ mở unauthenticated cho endpoint thực sự công khai và không chứa dữ liệu nhạy cảm.
+In the New Backend System, plugins register routes via coreServices.httpRouter. Routes require Backstage authentication by default; open unauthenticated access only for genuinely public endpoints containing no sensitive data.
 
 ~~~ts
 import {
@@ -213,7 +213,7 @@ export const deploymentPlugin = createBackendPlugin({
           try {
             const entityRef = req.query.entityRef;
             if (typeof entityRef !== 'string' || entityRef.length === 0) {
-              throw new InputError('Thiếu query parameter entityRef');
+              throw new InputError('Missing entityRef query parameter');
             }
 
             const result = await deploymentService.getStatus(entityRef);
@@ -231,13 +231,13 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Đây là skeleton minh họa; deploymentService cần được inject qua dependency hoặc tạo từ factory phù hợp thay vì dùng biến global. next(error) chuyển lỗi sang error middleware của HTTP stack. Không tự gửi raw error.message về client trong catch.
+This is an illustrative skeleton; deploymentService should be injected as a dependency or constructed via a factory rather than referenced as a global variable. next(error) forwards the error to the HTTP stack's error middleware. Never send raw error.message directly to clients inside catch blocks.
 
-Nếu framework/router của phiên bản đang dùng hỗ trợ promise-aware route handlers, lỗi async có thể được chuyển tiếp tự động. Dùng try/catch và next(error) như trên là cách tường minh để route Express không làm rơi rejected Promise.
+If your framework/router version supports promise-aware route handlers, async errors may forward automatically. Using try/catch with next(error) as above makes Express error forwarding explicit so rejected promises are never dropped.
 
-## 9. Xử lý lỗi upstream HTTP
+## 9. Handling Upstream HTTP Errors
 
-Khi backend plugin gọi một dịch vụ ngoài, không nên trả nguyên response upstream cho frontend. Dùng ResponseError.fromResponse để giữ thông tin response và cause trong backend:
+When a backend plugin calls an external service, never forward raw upstream responses to the frontend. Use ResponseError.fromResponse to capture response details and preserve the cause on the backend:
 
 ~~~ts
 import {
@@ -258,7 +258,7 @@ async function fetchApplicationStatus(url: string, token: string) {
     });
   } catch (cause) {
     throw new ServiceUnavailableError(
-      'Không thể kết nối deployment provider',
+      'Unable to connect to deployment provider',
       cause,
     );
   }
@@ -268,13 +268,13 @@ async function fetchApplicationStatus(url: string, token: string) {
 
     if (upstreamError.statusCode === 404) {
       throw new NotFoundError(
-        'Không tìm thấy Application được yêu cầu',
+        'Requested Application was not found',
         upstreamError,
       );
     }
 
     throw new ServiceUnavailableError(
-      'Deployment provider không thể xử lý yêu cầu',
+      'Deployment provider could not process the request',
       upstreamError,
     );
   }
@@ -283,30 +283,30 @@ async function fetchApplicationStatus(url: string, token: string) {
 }
 ~~~
 
-Chỉ map upstream 404 thành NotFoundError khi 404 thật sự có nghĩa Application không tồn tại trong domain của plugin. Nếu upstream 404 vì sai route/config, đó là lỗi tích hợp và cần được xử lý như lỗi server. Upstream 401/403 có thể là credential của backend bị cấu hình sai; đừng biến nó thành 401/403 của user Backstage nếu user đã xác thực hợp lệ.
+Map upstream 404 to NotFoundError only when 404 genuinely means the Application does not exist in the plugin's domain. If upstream 404 is caused by a wrong route or misconfiguration, that is an integration bug and must be treated as a server error. Upstream 401/403 often indicates misconfigured backend credentials; do not turn it into a 401/403 for an already authenticated Backstage user.
 
-ResponseError.fromResponse đọc và tiêu thụ response body. Nếu cần đọc body riêng, hãy clone response trước hoặc dùng ResponseError làm nguồn thông tin lỗi.
+ResponseError.fromResponse reads and consumes the response body. If you also need to inspect the body separately, clone the response first or rely on ResponseError as the error detail source.
 
-## 10. Không làm lộ lỗi nội bộ qua response
+## 10. Preventing Internal Error Leakage in Responses
 
-Các thông tin sau không nên xuất hiện trong response gửi browser:
+The following must never appear in responses sent to the browser:
 
-- Stack trace và đường dẫn filesystem.
-- SQL query, connection string, hostname nội bộ.
-- Authorization header, cookie, API key hoặc access token.
-- Raw response body từ upstream có thể chứa dữ liệu nhạy cảm.
-- Chi tiết cấu hình, tên secret hoặc biến môi trường.
-- Payload request chứa thông tin cá nhân hoặc dữ liệu nghiệp vụ không cần thiết.
+- Stack traces and filesystem paths.
+- SQL queries, connection strings, or internal hostnames.
+- Authorization headers, cookies, API keys, or access tokens.
+- Raw upstream response bodies that may contain sensitive details.
+- Configuration internals, secret names, or environment variables.
+- Request payloads containing personal data or unnecessary business data.
 
-Client cần một thông báo có thể hành động, ví dụ “Deployment provider tạm thời không phản hồi” cùng request ID để hỗ trợ điều tra. Log nội bộ có thể giữ cause và stack theo policy truy cập log.
+Clients need an actionable message—such as "Deployment provider is temporarily unavailable"—along with a request ID for investigation. Internal logs may retain causes and stack traces under appropriate log access policies.
 
-Backstage serializeError(error) mặc định không đưa stack trace vào bản serialized; nếu bật includeStack: true, chỉ làm trong kênh debug được kiểm soát. Bỏ stack không tự động loại secret khỏi message hoặc các field khác, vì vậy vẫn phải kiểm tra nội dung lỗi trước khi trả về client.
+By default, Backstage's serializeError(error) omits stack traces from serialized output; if includeStack: true is enabled, restrict it strictly to controlled debug channels. Omitting stack traces does not automatically scrub secrets from error messages or other fields, so always inspect error content before returning it to clients.
 
-## 11. Thiết kế response DTO ổn định
+## 11. Designing Stable Response DTOs
 
-Response nên biểu diễn dữ liệu nghiệp vụ đã chuẩn hóa, không trả nguyên object SDK hoặc object nội bộ của upstream.
+Responses should present normalized business data rather than raw SDK or internal upstream objects.
 
-Ví dụ response cho deployment:
+Example deployment response:
 
 ~~~json
 {
@@ -324,43 +324,43 @@ Ví dụ response cho deployment:
 }
 ~~~
 
-Quy ước:
+Conventions:
 
-- data chứa dữ liệu nghiệp vụ.
-- meta chứa thông tin phục vụ client như request ID, source hoặc pagination.
-- Field có kiểu ổn định; không đổi string thành object hoặc null thành missing mà không có versioning.
-- Chỉ trả field frontend cần; không trả toàn bộ upstream object.
-- Dùng ISO 8601 cho timestamp và quy ước UTC rõ ràng.
-- Với danh sách, có cursor/page metadata và giới hạn page size.
+- data holds business payload.
+- meta holds client-facing metadata such as request ID, source, or pagination.
+- Fields keep stable types; never switch a string to an object or null to missing without versioning.
+- Return only the fields the frontend needs; never dump entire upstream objects.
+- Use ISO 8601 for timestamps with clear UTC conventions.
+- For lists, include cursor/page metadata and enforce page size limits.
 
-Không nhất thiết mọi plugin phải dùng đúng envelope này, nhưng cùng một plugin nên giữ response schema nhất quán giữa các endpoint.
+Not every plugin must use this exact envelope, yet endpoints within the same plugin should share a consistent response schema.
 
-## 12. Chuẩn hóa lỗi trả về
+## 12. Standardizing Error Responses
 
-Lỗi nên có thông tin đủ để client xử lý mà không tiết lộ nội bộ. Có thể thống nhất các khái niệm:
+Errors should provide enough context for clients to react without revealing internals. You can standardize these fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| error | Mã lỗi ổn định cho client, ví dụ DEPLOYMENT_PROVIDER_UNAVAILABLE |
-| message | Thông báo an toàn, dành cho người dùng |
-| requestId | ID để tìm log tương ứng |
-| details | Chi tiết validation không nhạy cảm, nếu cần |
+| error | Stable client error code, e.g. DEPLOYMENT_PROVIDER_UNAVAILABLE |
+| message | Safe, user-friendly message |
+| requestId | ID used to locate matching logs |
+| details | Non-sensitive validation details, if needed |
 
-Ví dụ body ở tầng API do plugin tự định nghĩa:
+Example custom plugin API error body:
 
 ~~~json
 {
   "error": "DEPLOYMENT_PROVIDER_UNAVAILABLE",
-  "message": "Không thể tải trạng thái triển khai lúc này.",
+  "message": "Unable to load deployment status right now.",
   "requestId": "8e2d8b12-72d9-4b62-9d25-9d0e4e8d9b21"
 }
 ~~~
 
-Nếu dùng error response convention mặc định của Backstage, giữ đúng schema mà HTTP middleware tạo ra và không tự tạo một format cạnh tranh. Ví dụ trên là hợp đồng minh họa cho API tự quản lý; cần đồng bộ với frontend client và OpenAPI definition.
+If relying on Backstage's default error response convention, adhere to the schema produced by the HTTP middleware instead of inventing a competing format. The example above illustrates a self-managed API contract; keep it aligned with the frontend client and OpenAPI definition.
 
-## 13. Đặt timeout cho outbound HTTP request
+## 13. Setting Timeouts for Outbound HTTP Requests
 
-Timeout của request tới upstream nên được đặt ở client gọi upstream. Với Node runtime hỗ trợ AbortSignal.timeout, có thể giới hạn thời gian chờ:
+Timeouts for upstream calls should be enforced in the client calling the upstream. On Node runtimes supporting AbortSignal.timeout, bound wait times cleanly:
 
 ~~~ts
 import { ServiceUnavailableError } from '@backstage/errors';
@@ -373,7 +373,7 @@ async function readDeploymentProvider(url: string) {
 
     if (!response.ok) {
       throw new ServiceUnavailableError(
-        'Deployment provider trả về lỗi HTTP ' + response.status,
+        'Deployment provider returned HTTP error ' + response.status,
       );
     }
 
@@ -384,7 +384,7 @@ async function readDeploymentProvider(url: string) {
       (error.name === 'TimeoutError' || error.name === 'AbortError')
     ) {
       throw new ServiceUnavailableError(
-        'Deployment provider vượt quá thời gian chờ',
+        'Deployment provider timed out',
         error,
       );
     }
@@ -393,29 +393,29 @@ async function readDeploymentProvider(url: string) {
 }
 ~~~
 
-Kiểm tra Node.js runtime mà Backstage app hỗ trợ trước khi dùng AbortSignal.timeout. Nếu cần tương thích runtime cũ, tạo AbortController, đặt timer và luôn clear timer trong finally.
+Verify which Node.js runtime your Backstage app targets before using AbortSignal.timeout. For compatibility with older runtimes, create an AbortController, schedule a timer, and always clear the timer in finally.
 
-Timeout phải phản ánh SLA của upstream và tổng thời gian request. Không đặt 60 giây cho mọi call nếu frontend chỉ chờ 5 giây; cũng không đặt quá thấp khiến request bình thường liên tục bị hủy.
+Timeouts must reflect upstream SLAs and overall request budgets. Do not set 60 seconds on every call if the frontend waits only 5 seconds; equally, do not set timeouts so low that normal requests are continually aborted.
 
-## 14. Phân biệt các loại timeout
+## 14. Distinguishing Types of Timeouts
 
-Backstage có nhiều tầng timeout với mục đích khác nhau:
+Backstage has multiple timeout layers serving distinct purposes:
 
-| Timeout | Phạm vi | Mục đích |
+| Timeout | Scope | Purpose |
 | --- | --- | --- |
-| Client timeout | Browser hoặc caller | Giới hạn thời gian user chờ |
-| Upstream timeout | fetch/HTTP client của plugin | Dừng chờ một dependency |
-| Database query timeout | Driver/query cụ thể | Giới hạn truy vấn DB |
-| Application deadline | Business operation | Giới hạn tổng thời gian xử lý của plugin |
-| Node HTTP server timeout | Root HTTP server | Quản lý socket/header/request lifecycle |
-| Startup pause timeout | Backend lifecycle | Chờ plugin sẵn sàng sau startup |
-| Shutdown delay | Backend lifecycle | Cho phép load balancer drain traffic khi shutdown |
+| Client timeout | Browser or caller | Limits how long the user waits |
+| Upstream timeout | Plugin fetch/HTTP client | Stops waiting on a single dependency |
+| Database query timeout | Specific driver/query | Bounds DB query execution |
+| Application deadline | Business operation | Bounds total plugin processing time |
+| Node HTTP server timeout | Root HTTP server | Manages socket/header/request lifecycles |
+| Startup pause timeout | Backend lifecycle | Waits for plugins to become ready after startup |
+| Shutdown delay | Backend lifecycle | Lets load balancers drain traffic on shutdown |
 
-requestTimeout của Node HTTP server là thời gian nhận toàn bộ request từ client; nó không thay thế timeout cho truy vấn Argo CD hoặc database. headersTimeout, keepAliveTimeout và socket timeout cũng có semantics riêng. Hãy đặt deadline ở đúng tầng.
+Node HTTP server's requestTimeout bounds receiving the entire client request; it does not replace timeouts for Argo CD or database queries. headersTimeout, keepAliveTimeout, and socket timeouts each have their own semantics. Enforce deadlines at the appropriate layer.
 
-## 15. Cấu hình timeout của Root HTTP Server
+## 15. Configuring Root HTTP Server Timeouts
 
-Root HTTP Router service cho phép cấu hình các timeout ở cấp Node server:
+The Root HTTP Router service lets you configure Node server-level timeouts:
 
 ~~~yaml
 backend:
@@ -429,42 +429,42 @@ backend:
     serverShutdownDelay: { seconds: 20 }
 ~~~
 
-Giá trị trên chỉ là ví dụ để minh họa format. Chọn con số theo reverse proxy, load balancer, request body size và thời gian startup/shutdown của hệ thống. Tránh đặt backend timeout dài hơn toàn bộ timeout chain của ingress/proxy/client vì client có thể đã đóng kết nối trong khi backend vẫn tiếp tục xử lý.
+These values are format examples only. Choose values matching your reverse proxy, load balancer, request body sizes, and system startup/shutdown times. Avoid setting backend timeouts longer than the ingress/proxy/client timeout chain, or clients may close connections while the backend keeps working.
 
-## 16. Xây dựng timeout budget xuyên suốt request
+## 16. Building an End-to-End Request Timeout Budget
 
-Một request gọi nhiều dependency nên có ngân sách thời gian tổng. Ví dụ tổng deadline nội bộ 8 giây:
+A request calling multiple dependencies needs an overall time budget. Example 8-second internal deadline:
 
-| Công đoạn | Ngân sách ví dụ |
+| Stage | Example Budget |
 | --- | ---: |
-| Validation và permission | 300 ms |
+| Validation and permissions | 300 ms |
 | Catalog lookup | 1.5 s |
 | Argo CD API | 4 s |
 | Mapping/serialization | 500 ms |
-| Dự phòng | 1.7 s |
+| Buffer | 1.7 s |
 
-Các timeout của dependency phải nằm trong deadline tổng. Nếu Catalog mất 1.5 giây và Argo CD mất 4 giây, plugin vẫn cần thời gian để xử lý lỗi, ghi log và trả response.
+Dependency timeouts must fit inside the overall deadline. If Catalog takes 1.5 seconds and Argo CD takes 4 seconds, the plugin still needs time to handle errors, write logs, and return the response.
 
-Nếu request có nhiều upstream calls song song, dùng Promise.all chỉ khi các call độc lập; cân nhắc giới hạn concurrency và hủy các call còn lại khi kết quả không còn cần thiết. Không tạo hàng trăm request đồng thời chỉ vì chúng được viết bằng Promise.
+When making parallel upstream calls, use Promise.all only for independent calls; bound concurrency and abort remaining calls once results are no longer needed. Avoid spawning hundreds of concurrent requests merely because Promises make it easy.
 
-## 17. Retry, backoff và idempotency
+## 17. Retries, Backoff, and Idempotency
 
-Retry chỉ có ích khi lỗi có khả năng tạm thời và thao tác an toàn để lặp lại.
+Retries help only when failures are likely transient and the operation is safe to repeat.
 
-| Loại request | Chính sách gợi ý |
+| Request Type | Recommended Policy |
 | --- | --- |
-| GET trạng thái | Có thể retry 1–2 lần cho network/5xx với backoff |
-| GET có rate limit | Tôn trọng Retry-After, giới hạn tổng thời gian |
-| POST tạo resource | Chỉ retry khi có idempotency key hoặc upstream bảo đảm idempotency |
-| PUT cập nhật trạng thái | Kiểm tra semantics và version trước khi retry |
-| DELETE | Không retry mù; xác nhận kết quả và trạng thái resource |
-| User-triggered deploy/retry | Trả trạng thái operation và dùng idempotency/concurrency control |
+| Status GET | Safe to retry 1–2 times on network/5xx errors with backoff |
+| Rate-limited GET | Respect Retry-After and cap total elapsed time |
+| Resource-creating POST | Retry only with an idempotency key or upstream idempotency guarantee |
+| State-updating PUT | Check semantics and version before retrying |
+| DELETE | Never retry blindly; confirm outcome and resource state |
+| User-triggered deploy/retry | Return operation status and enforce idempotency/concurrency controls |
 
-Backoff có jitter tránh nhiều instance retry cùng lúc. Không retry 400, 401, 403 hoặc validation errors. Không lồng retry ở nhiều tầng vì có thể nhân số request theo cấp số nhân.
+Backoff with jitter prevents synchronized retry storms across instances. Never retry 400, 401, 403, or validation errors. Never stack retries across multiple layers, which multiplies request counts exponentially.
 
-## 18. Xử lý rate limit và bảo vệ backend
+## 18. Handling Rate Limits and Protecting the Backend
 
-HTTP Router service hỗ trợ rate limiting. Ví dụ bật giới hạn chung và ghi đè riêng cho plugin:
+The HTTP Router service supports rate limiting. Example enabling a global limit and a plugin-specific override:
 
 ~~~yaml
 backend:
@@ -478,15 +478,15 @@ backend:
         incomingRequestLimit: 30
 ~~~
 
-Đây là ví dụ cấu hình; kiểm tra schema của Backstage version đang dùng trước khi áp dụng. Mặc định rate limit được lưu trong memory theo từng backend instance. Nếu chạy nhiều replicas và cần giới hạn chia sẻ, cấu hình store dùng Redis hoặc backend store phù hợp.
+This is an illustrative configuration; verify the schema for your Backstage version before applying. By default, rate limits are stored in memory per backend instance. When running multiple replicas that need shared limits, configure a Redis or suitable shared store.
 
-Nếu backend chạy sau reverse proxy, chỉ bật backend.trustProxy khi proxy được tin cậy và đã cấu hình đúng. Nếu tin nhầm header forwarded từ client, IP dùng để rate limit có thể bị giả mạo.
+If the backend sits behind a reverse proxy, enable backend.trustProxy only when the proxy is trusted and properly configured. Trusting forwarded headers from untrusted clients lets callers spoof IP addresses used for rate limiting.
 
-Rate limit ở Backstage bảo vệ plugin khỏi request quá dày; upstream cũng có thể có quota riêng. Hai lớp cần được thiết kế đồng bộ để plugin không làm cạn quota Git/Argo CD/CI service.
+Backstage rate limiting protects your plugin from bursts; upstream systems often enforce their own quotas too. Align both layers so the plugin does not exhaust Git, Argo CD, or CI service quotas.
 
-## 19. Logging bằng Logger Service
+## 19. Logging with the Logger Service
 
-Backstage cung cấp coreServices.logger. Logger được gắn với plugin ID để log có ngữ cảnh nguồn phát sinh:
+Backstage provides coreServices.logger. Loggers are bound to the plugin ID so entries carry their source context:
 
 ~~~ts
 import {
@@ -510,20 +510,20 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Các mức log thường dùng:
+Common log levels:
 
-| Level | Dùng cho |
+| Level | Used For |
 | --- | --- |
-| debug | Chi tiết phục vụ điều tra, không bật rộng trong production |
-| info | Sự kiện vận hành bình thường như startup hoặc hoàn tất job |
-| warn | Tình huống bất thường nhưng plugin vẫn tiếp tục phục vụ |
-| error | Thao tác thất bại cần điều tra hoặc có ảnh hưởng người dùng |
+| debug | Troubleshooting details; do not leave broadly enabled in production |
+| info | Normal operational events such as startup or job completion |
+| warn | Abnormal conditions where the plugin continues serving |
+| error | Failed operations requiring investigation or impacting users |
 
-Không log một dòng error ở mọi tầng cho cùng một exception. Tầng tạo lỗi nên thêm ngữ cảnh; boundary xử lý request nên ghi một log tổng hợp với request ID và kết quả.
+Do not log an error line at every layer for the same exception. The layer creating the error adds context; the request boundary logs one consolidated summary with the request ID and outcome.
 
-## 20. Structured logging và correlation ID
+## 20. Structured Logging and Correlation IDs
 
-Log có cấu trúc giúp tìm kiếm theo plugin, entity, request ID, upstream và status. Có thể tạo child logger để gắn metadata cho toàn bộ log của một operation:
+Structured logs make it easy to search by plugin, entity, request ID, upstream, and status. You can create a child logger to attach metadata across all logs in an operation:
 
 ~~~ts
 import { randomUUID } from 'node:crypto';
@@ -552,21 +552,21 @@ async function handleDeploymentRequest(
 }
 ~~~
 
-Trong HTTP route, có thể gửi request ID qua response header X-Request-Id để người dùng cung cấp khi báo lỗi. Nếu nhận request ID từ header bên ngoài, validate độ dài và ký tự trước khi dùng; không đưa chuỗi tùy ý của client vào log mà không kiểm tra. Có thể tạo ID mới ở backend và giữ trace ID do tracing system quản lý riêng.
+In HTTP routes, you can return the request ID via the X-Request-Id response header so users can include it in bug reports. If accepting a request ID from an incoming header, validate its length and characters before use; never write arbitrary client strings into logs unvalidated. You can generate a fresh backend ID and keep trace IDs managed separately by your tracing system.
 
-Các field hữu ích gồm requestId, pluginId, route, entityRef, operation, upstream, durationMs, statusCode và errorType. Chỉ thêm user identity khi thật sự cần và theo chính sách bảo vệ dữ liệu của tổ chức.
+Useful fields include requestId, pluginId, route, entityRef, operation, upstream, durationMs, statusCode, and errorType. Include user identity only when genuinely necessary and permitted by organizational data protection policies.
 
-## 21. Log an toàn và cấu hình log level
+## 21. Safe Logging and Configuring Log Levels
 
-Không ghi:
+Never log:
 
-- Authorization, cookie, access token, refresh token hoặc API key.
-- Secret/config values và database connection string.
-- Toàn bộ request body nếu body có thông tin cá nhân hoặc dữ liệu nghiệp vụ.
-- Response upstream không được lọc.
-- Query string chứa token hoặc thông tin nhạy cảm.
+- Authorization headers, cookies, access tokens, refresh tokens, or API keys.
+- Secret/config values and database connection strings.
+- Full request bodies containing personal data or sensitive business payloads.
+- Unfiltered upstream responses.
+- Query strings containing tokens or sensitive parameters.
 
-Có thể cấu hình log level ở root logger:
+You can configure log levels on the root logger:
 
 ~~~yaml
 backend:
@@ -577,32 +577,32 @@ backend:
       environment: sandbox
 ~~~
 
-Biến môi trường LOG_LEVEL có thể ghi đè level trong config theo tài liệu Root Logger. Dùng debug có thời hạn trong môi trường điều tra; không để log debug vô hạn trong production vì có thể tăng chi phí và lộ dữ liệu.
+The LOG_LEVEL environment variable overrides the config level per Root Logger documentation. Use debug temporarily during investigations; never leave debug logging enabled indefinitely in production due to cost and exposure risks.
 
-## 22. Response time, health và observability
+## 22. Response Time, Health, and Observability
 
-Log cho biết sự kiện đã xảy ra; metrics cho biết tần suất và xu hướng; trace cho biết request đi qua những dependency nào. Nên theo dõi ít nhất:
+Logs tell you an event happened; metrics show rates and trends; traces show which dependencies a request traversed. Track at least:
 
-| Tín hiệu | Chỉ số gợi ý |
+| Signal | Recommended Metrics |
 | --- | --- |
-| Availability | Tỷ lệ request thành công, tỷ lệ 5xx |
-| Latency | p50, p95, p99 theo route |
-| Dependency | Thời gian và lỗi theo upstream |
-| Timeout | Số request bị abort theo dependency |
-| Rate limit | Số request bị 429 |
+| Availability | Success rate, 5xx rate |
+| Latency | p50, p95, p99 per route |
+| Dependencies | Duration and errors per upstream |
+| Timeouts | Aborted requests per dependency |
+| Rate limits | Count of 429 responses |
 | Database | Query latency, pool usage, connection errors |
-| Resource | CPU, memory, event-loop lag |
-| Queue/background jobs | Queue depth, task duration, retry count |
+| Resources | CPU, memory, event-loop lag |
+| Queues/background jobs | Queue depth, task duration, retry counts |
 
-Đặt alert dựa trên SLO và xu hướng thay vì một log đơn lẻ. Với plugin có job nền, tách metric job khỏi HTTP request để phân biệt người dùng đang chờ với lịch đồng bộ.
+Alert on SLOs and trends rather than single log lines. For plugins with background jobs, separate job metrics from HTTP request metrics to distinguish user-facing latency from scheduled syncs.
 
-Backstage có Metrics Service ở trạng thái alpha trong một số phiên bản; nếu sử dụng, kiểm tra API stability và exporter tương thích. Có thể dùng OpenTelemetry hoặc nền tảng observability hiện có của tổ chức để thu thập metrics/traces. Không tự đặt tên metric có cardinality cao như entityRef làm label nếu có hàng nghìn entity.
+Backstage includes an alpha Metrics Service in some versions; if used, verify API stability and compatible exporters. You can use OpenTelemetry or your organization's existing observability platform to collect metrics and traces. Never use high-cardinality fields like entityRef as metric labels when thousands of entities exist.
 
-## 23. Xử lý lỗi trong background task và scheduled job
+## 23. Handling Errors in Background Tasks and Scheduled Jobs
 
-Lỗi trong scheduled task không có HTTP caller để trả status. Task cần ghi log, đánh dấu lần chạy thất bại, áp dụng retry có giới hạn và tiếp tục chu kỳ tiếp theo theo chính sách.
+Failures in scheduled tasks have no HTTP caller to receive a status code. Tasks must log errors, mark failed runs, apply bounded retries, and continue subsequent cycles per policy.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const task = scheduler.createScheduledTaskRunner({
@@ -624,15 +624,15 @@ await task.run({
 });
 ~~~
 
-Đây là skeleton minh họa; đăng ký task theo lifecycle và API Scheduler của plugin. timeout của scheduled task giới hạn thời gian task runner chờ thực thi; nó không tự đảm bảo mọi upstream request đã bị abort. Mỗi outbound call vẫn cần deadline riêng.
+This is an illustrative skeleton; register tasks following your plugin's lifecycle and Scheduler API. Scheduled task timeout limits how long the task runner waits for execution; it does not automatically abort every upstream request. Each outbound call still needs its own deadline.
 
-Task nên idempotent, checkpoint khi xử lý nhiều bản ghi và tránh ghi đè kết quả mới bằng lần chạy cũ. Ghi nhận lần chạy cuối thành công và lỗi cuối cùng để vận hành có thể phát hiện dữ liệu đã stale.
+Tasks should be idempotent, checkpoint when processing large batches, and avoid overwriting newer results with stale runs. Record the last successful run and last error so operators can detect stale data.
 
-## 24. Kiểm thử lỗi, timeout và response
+## 24. Testing Errors, Timeouts, and Responses
 
-Dùng startTestBackend để khởi động backend test harness, supertest để gọi HTTP route và mock core services. Dùng MSW để intercept outbound HTTP; registerMswTestHooks giúp reset handler và từ chối request không có mock.
+Use startTestBackend to launch the backend test harness, supertest to invoke HTTP routes, and mock core services. Use MSW to intercept outbound HTTP calls; registerMswTestHooks resets handlers and rejects unmatched requests.
 
-Ví dụ test lỗi upstream:
+Example testing upstream errors:
 
 ~~~ts
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
@@ -654,105 +654,105 @@ describe('deployment provider errors', () => {
       ),
     );
 
-    // Gọi service/plugin thật và xác minh error type/status contract.
+    // Invoke the real service/plugin and verify the error type/status contract.
   });
 });
 ~~~
 
-Ma trận test nên có:
+Recommended test matrix:
 
-- Input thiếu/sai định dạng → 400, không gọi upstream.
-- User chưa xác thực → 401; user không có quyền → 403.
-- Resource không tồn tại → 404.
-- Trạng thái xung đột → 409.
-- Upstream 401/403/404/429/5xx → map đúng theo domain.
-- Upstream timeout/network failure → lỗi có thể điều tra, không treo request.
-- Response JSON sai schema → không trả payload không hợp lệ.
-- Log có request ID và error type nhưng không chứa token.
-- Rate limit kích hoạt đúng ở ngưỡng cấu hình.
+- Missing/malformed input → 400, no upstream call made.
+- Unauthenticated user → 401; unauthorized user → 403.
+- Missing resource → 404.
+- State conflict → 409.
+- Upstream 401/403/404/429/5xx → mapped cleanly to domain errors.
+- Upstream timeout/network failure → traceable error, request does not hang.
+- Malformed JSON response → never returns invalid payload.
+- Logs include request ID and error type without tokens.
+- Rate limits trigger at configured thresholds.
 
-Với timeout test, dùng fake timers hoặc MSW handler có delay có kiểm soát. Không dùng sleep dài không ổn định. Kiểm tra request đã bị abort và test không còn timer/socket mở sau khi kết thúc.
+For timeout tests, use fake timers or MSW handlers with controlled delays. Avoid flaky long sleeps. Confirm requests abort cleanly and no timers or sockets remain open after tests complete.
 
 ## 25. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mọi lỗi đều trả 500 | Lỗi domain bị bọc thành Error hoặc middleware không nhận diện | Dùng error type chuẩn, giữ cause, test status thực tế |
-| Client nhận raw stack trace | Error response hoặc custom middleware lộ stack | Dùng response an toàn, kiểm tra serializeError và production config |
-| Request treo khi upstream down | Không có outbound timeout hoặc cancellation | Dùng AbortSignal/HTTP client timeout |
-| Retry làm upstream quá tải | Retry không giới hạn hoặc lồng nhiều tầng | Giới hạn attempts, backoff+jitter và deadline tổng |
-| Request bị timeout ở ingress trước backend | Timeout chain không đồng bộ | So sánh client, ingress, root server và upstream budgets |
-| Log không nối được frontend/backend | Thiếu request ID hoặc mỗi tầng tạo ID mới | Propagate correlation ID đã validate |
-| Log có token hoặc payload | Ghi nguyên headers/body/error object | Redact và log field allowlist |
-| Không biết lỗi từ dependency nào | Log không có upstream/operation field | Thêm structured metadata |
-| 401 từ upstream dù Backstage user đăng nhập | Service credential của plugin sai/hết hạn | Kiểm tra secret và upstream service account |
-| 403 bị trả nhầm cho user | Plugin chuyển nguyên status upstream | Phân biệt lỗi credential backend với quyền user |
-| Rate limit không nhất quán giữa replicas | Store mặc định chỉ ở memory từng instance | Dùng shared store và trust proxy đúng |
-| Job nền chạy quá lâu | Task timeout không hủy HTTP/DB call | Thêm cancellation/deadline cho từng dependency |
-| Response schema thay đổi ngoài dự kiến | Trả raw upstream object | Dùng DTO, runtime validation và contract tests |
+| Every error returns 500 | Domain errors wrapped in plain Error or unrecognized by middleware | Use standard error types, preserve cause, test actual status codes |
+| Client receives raw stack trace | Error response or custom middleware exposes stack | Return safe responses; check serializeError and production config |
+| Requests hang when upstream is down | Missing outbound timeout or cancellation | Use AbortSignal/HTTP client timeouts |
+| Retries overload upstream | Unbounded retries or multi-layer retry stacking | Cap attempts, add backoff+jitter, and enforce total deadline |
+| Ingress times out before backend | Misaligned timeout chain | Compare client, ingress, root server, and upstream budgets |
+| Logs cannot correlate frontend and backend | Missing request ID or each layer generates a new ID | Propagate validated correlation IDs |
+| Logs contain tokens or payloads | Logging raw headers/bodies/error objects | Redact and log an allowlist of fields |
+| Unclear which dependency failed | Logs omit upstream/operation fields | Add structured metadata |
+| 401 from upstream despite logged-in Backstage user | Plugin's service credentials are wrong or expired | Inspect secrets and upstream service account |
+| 403 wrongly returned to user | Plugin forwards raw upstream status | Separate backend credential errors from user permissions |
+| Rate limit inconsistent across replicas | Default store is in-memory per instance | Use a shared store and configure trust proxy carefully |
+| Background job runs too long | Task timeout does not cancel HTTP/DB calls | Enforce cancellation/deadlines on every dependency |
+| Response schema changes unexpectedly | Returning raw upstream objects | Use DTOs, runtime validation, and contract tests |
 
-Thứ tự điều tra nên là **HTTP status/response → request ID → plugin log → dependency log → timeout budget → auth/permission → upstream response → database/query**. Ghi lại thời điểm, route, request ID và môi trường để tái hiện.
+Recommended investigation order: **HTTP status/response → request ID → plugin logs → dependency logs → timeout budget → auth/permissions → upstream response → database/queries**. Record timestamp, route, request ID, and environment to reproduce.
 
-## 26. Bài thực hành
+## 26. Hands-on Exercise
 
-Xây dựng và vận hành backend plugin deployment cho DEVOPS_BACKSTAGE:
+Build and operate the deployment backend plugin for DEVOPS_BACKSTAGE:
 
-1. Tạo route GET /api/deployment/status và validate entityRef.
-2. Dùng InputError, NotFoundError, NotAllowedError và ServiceUnavailableError đúng ngữ nghĩa.
-3. Gọi Argo CD test endpoint với outbound timeout 5 giây.
-4. Dùng ResponseError.fromResponse để đọc lỗi upstream và map lỗi theo domain.
-5. Chuẩn hóa response DTO với data và meta.requestId.
-6. Tạo request ID, gắn vào child logger và response header.
-7. Thử upstream 404, 401, 429, 503 và timeout.
-8. Cấu hình rate limit riêng cho plugin deployment.
-9. Kiểm tra log không chứa token hoặc Authorization header.
-10. Viết backend test bằng startTestBackend/supertest và mock upstream bằng MSW.
-11. Kiểm tra status code, response schema, cancellation và error propagation.
-12. Đo latency p95 với dataset giả lập và xác định dependency chậm.
-13. Thử restart backend khi có request đang chạy và xác nhận shutdown/drain theo cấu hình.
-14. Ghi lại runbook xử lý lỗi và tiêu chí alert.
+1. Create GET /api/deployment/status and validate entityRef.
+2. Use InputError, NotFoundError, NotAllowedError, and ServiceUnavailableError with accurate semantics.
+3. Call an Argo CD test endpoint with a 5-second outbound timeout.
+4. Use ResponseError.fromResponse to inspect upstream errors and map them to domain errors.
+5. Standardize the response DTO with data and meta.requestId.
+6. Generate a request ID, attach it to a child logger, and return it in a response header.
+7. Test upstream 404, 401, 429, 503, and timeout cases.
+8. Configure a plugin-specific rate limit for deployment.
+9. Verify logs contain no tokens or Authorization headers.
+10. Write backend tests with startTestBackend/supertest and mock upstreams using MSW.
+11. Verify status codes, response schemas, cancellation, and error propagation.
+12. Measure p95 latency against mock datasets and identify slow dependencies.
+13. Restart the backend while requests are in flight and verify shutdown/drain behavior per config.
+14. Document an error-handling runbook and alert criteria.
 
-Bảng ghi nhận:
+Verification log table:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Criteria to Verify | Notes |
 | --- | --- | --- |
-| Error taxonomy | Lỗi input/authz/not-found/dependency được phân loại đúng | ... |
-| HTTP mapping | Status code khớp error contract | ... |
-| Upstream handling | Response lỗi không lộ raw payload | ... |
-| Timeout | Outbound request bị hủy đúng deadline | ... |
-| Retry | Chỉ retry request an toàn, có giới hạn | ... |
-| Logging | Có request ID, plugin ID, operation và duration | ... |
-| Redaction | Không log credential hoặc dữ liệu nhạy cảm | ... |
-| Rate limiting | Ngưỡng theo plugin hoạt động đúng | ... |
-| Response DTO | Schema ổn định và đã validate | ... |
-| Tests | Unit, integration, MSW và timeout tests pass | ... |
+| Error taxonomy | Input/authz/not-found/dependency errors classified cleanly | ... |
+| HTTP mapping | Status codes match error contract | ... |
+| Upstream handling | Error responses never leak raw payloads | ... |
+| Timeout | Outbound requests abort at deadline | ... |
+| Retry | Only safe requests retried with bounds | ... |
+| Logging | Includes request ID, plugin ID, operation, and duration | ... |
+| Redaction | No credentials or sensitive data logged | ... |
+| Rate limiting | Plugin thresholds enforce properly | ... |
+| Response DTO | Schema is stable and validated | ... |
+| Tests | Unit, integration, MSW, and timeout tests pass | ... |
 
-## 27. Checklist production
+## 27. Production Checklist
 
-- [ ] Route validate path/query/body trước khi gọi database hoặc upstream.
-- [ ] Authentication và authorization được thực thi ở backend.
-- [ ] Domain errors dùng các error types chuẩn của @backstage/errors.
-- [ ] Unexpected errors giữ cause và được chuyển tới error middleware.
-- [ ] HTTP status phản ánh đúng lỗi; không trả 200 cho lỗi nghiệp vụ.
-- [ ] Error response không chứa stack trace, secret, SQL hoặc raw upstream body.
-- [ ] Outbound HTTP có timeout và hỗ trợ cancellation.
-- [ ] Database/query và background task có deadline phù hợp.
-- [ ] Tổng timeout budget nhỏ hơn hoặc tương thích với client/ingress budget.
-- [ ] Retry có giới hạn, backoff+jitter và chỉ áp dụng cho thao tác an toàn.
-- [ ] Rate limit được cấu hình theo mức tải; multi-instance dùng shared store khi cần.
-- [ ] backend.trustProxy chỉ bật khi request đi qua proxy tin cậy.
-- [ ] Logger Service được dùng với level phù hợp và metadata có cấu trúc.
-- [ ] Request/correlation ID nối được log giữa frontend, backend và upstream.
-- [ ] Log không chứa token, cookie, Authorization header hoặc payload nhạy cảm.
-- [ ] Metrics theo dõi latency, error rate, timeout, dependency và rate limit.
-- [ ] Response DTO có schema ổn định, pagination và timestamp rõ ràng.
-- [ ] Scheduled task có retry, checkpoint, timeout và trạng thái lần chạy.
-- [ ] Tests bao phủ error mapping, timeout, cancellation, rate limit và response contract.
-- [ ] Có runbook, alert owner và quy trình xử lý dependency outage.
+- [ ] Routes validate path/query/body before hitting databases or upstreams.
+- [ ] Authentication and authorization are enforced on the backend.
+- [ ] Domain errors use standard @backstage/errors types.
+- [ ] Unexpected errors preserve causes and propagate to error middleware.
+- [ ] HTTP statuses accurately reflect failures; never return 200 for domain errors.
+- [ ] Error responses omit stack traces, secrets, SQL, and raw upstream bodies.
+- [ ] Outbound HTTP calls enforce timeouts and support cancellation.
+- [ ] Database queries and background tasks enforce appropriate deadlines.
+- [ ] Total timeout budget fits within client/ingress budgets.
+- [ ] Retries are bounded, use backoff+jitter, and apply only to safe operations.
+- [ ] Rate limits are tuned to load; multi-instance setups use shared stores when needed.
+- [ ] backend.trustProxy is enabled only behind trusted proxies.
+- [ ] Logger Service is used with proper levels and structured metadata.
+- [ ] Request/correlation IDs connect frontend, backend, and upstream logs.
+- [ ] Logs exclude tokens, cookies, Authorization headers, and sensitive payloads.
+- [ ] Metrics track latency, error rates, timeouts, dependencies, and rate limits.
+- [ ] Response DTOs use stable schemas, pagination, and clear timestamps.
+- [ ] Scheduled tasks support retries, checkpoints, timeouts, and run status tracking.
+- [ ] Tests cover error mapping, timeouts, cancellation, rate limits, and response contracts.
+- [ ] Runbooks, alert owners, and dependency outage procedures are documented.
 
-Người học hoàn thành chủ đề **Plugin backend — Quản lý lỗi, timeout, log và dữ liệu phản hồi** khi có thể phân loại lỗi theo domain, chuyển lỗi thành HTTP response an toàn, đặt timeout đúng tầng, kiểm soát retry/rate limit, ghi log có cấu trúc và thiết kế response DTO ổn định. Đây là nền tảng để **DEVOPS_BACKSTAGE** vận hành backend plugins có khả năng chẩn đoán, chống lỗi dây chuyền và bảo vệ thông tin khi tích hợp Catalog, Argo CD, CI/CD cùng các hệ thống nội bộ.
+Learners complete the **Plugin backend — Managing errors, timeouts, logs, and response data** topic when they can classify errors by domain, translate failures into safe HTTP responses, enforce layered timeouts, control retries and rate limits, write structured logs, and design stable response DTOs. This establishes the foundation for **DEVOPS_BACKSTAGE** to operate backend plugins that are diagnosable, resilient against cascading failures, and protective of sensitive data when integrating Catalog, Argo CD, CI/CD, and internal systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Error Handling](https://backstage.io/docs/common-libraries/errors/)
 - [Backstage — HTTP Router Service](https://backstage.io/docs/backend-system/core-services/http-router/)

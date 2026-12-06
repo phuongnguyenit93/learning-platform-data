@@ -1,61 +1,61 @@
-# Đánh giá khả năng phục vụ khi kho nguồn mất kết nối
+# Evaluating Availability When the Upstream Repository Loses Connectivity
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong hệ thống build/phát hành, **Sonatype Nexus Repository** thường đóng vai trò điểm truy cập chung tới dependency và artifact. Nexus có thể vận hành **hosted repository** để lưu gói nội bộ, **proxy repository** để truy cập và cache nội dung từ kho nguồn (*upstream repository*), hoặc **group repository** để cung cấp một endpoint đọc hợp nhất cho Maven, npm, Docker/OCI và các định dạng được phiên bản đang chạy hỗ trợ.
+In build and release pipelines, **Sonatype Nexus Repository** typically serves as the shared access point for dependencies and artifacts. Nexus can operate **hosted repositories** for internal packages, **proxy repositories** to fetch and cache content from an *upstream repository*, or **group repositories** to expose a unified read endpoint for Maven, npm, Docker/OCI, and other formats supported by the running version.
 
-Proxy giúp giảm tải kho nguồn và hạn chế phụ thuộc vào đường mạng bên ngoài, nhưng **proxy cache không đồng nghĩa với bản sao ngoại tuyến đầy đủ**. Nếu Maven Central, npm registry hoặc một Docker registry upstream mất kết nối, một số request có thể vẫn được Nexus phục vụ; những request khác sẽ thất bại hoặc bị trì hoãn. Kết quả phụ thuộc vào tài nguyên đã cache, metadata, chính sách làm mới, trạng thái kết nối và cách client giải quyết dependency.
+Proxies reduce upstream load and limit dependence on external network links, yet **a proxy cache is not a complete offline replica**. If Maven Central, an npm registry, or an upstream Docker registry loses connectivity, Nexus may still serve certain requests while others fail or stall. Outcomes depend on cached assets, metadata, refresh policies, connection status, and how clients resolve dependencies.
 
-Bài học thuộc chương **Proxy và cache** giúp người học:
+This lesson in the **Proxy and Cache** chapter helps learners:
 
-1. Phân biệt **cache hit**, **cache miss**, **cache còn hạn** và **cache cần làm mới** khi upstream gặp sự cố.
-2. Đánh giá khả năng truy cập artifact theo **repository, định dạng gói và điều kiện đã cache thực tế**, không suy đoán chỉ từ việc Nexus còn chạy.
-3. Hiểu ảnh hưởng của **Content Maximum Age**, **Metadata Maximum Age** và **negative cache** trong Nexus Repository 3.
-4. Thiết kế phép thử có kiểm soát để đo tỷ lệ build thành công khi upstream tạm thời không truy cập được.
-5. Xây dựng quy trình giảm thiểu sự cố, bảo vệ toàn vẹn artifact và phục hồi khi upstream hoạt động trở lại.
+1. Distinguish **cache hits**, **cache misses**, **fresh cache**, and **cache needing revalidation** during an upstream outage.
+2. Assess artifact reachability by **repository, package format, and actual cached state**, rather than assuming availability just because Nexus is up.
+3. Understand the impact of **Content Maximum Age**, **Metadata Maximum Age**, and **negative cache** in Nexus Repository 3.
+4. Design controlled tests to measure build success rates when an upstream is temporarily unreachable.
+5. Build incident-mitigation procedures, protect artifact integrity, and recover once the upstream comes back online.
 
-Ví dụ xuyên suốt giả định Nexus được truy cập tại <code>https://nexus.example.internal</code> với các proxy như <code>maven-central-proxy</code>, <code>npm-proxy</code> và <code>dockerhub-proxy</code>. **Tên repository, địa chỉ và đường dẫn trong bài chỉ là minh họa**; phải thay theo instance, edition và định dạng thực tế.
+Examples throughout assume Nexus is reached at <code>https://nexus.example.internal</code> with proxies such as <code>maven-central-proxy</code>, <code>npm-proxy</code>, and <code>dockerhub-proxy</code>. **Repository names, addresses, and paths here are illustrative only**; adapt them to your actual instance, edition, and formats.
 
-## 2. Một request qua Nexus proxy được xử lý như thế nào?
+## 2. How Is a Request Through a Nexus Proxy Processed?
 
-Nexus proxy không đơn giản chuyển tiếp mọi request ra Internet. Nó có thể sử dụng nội dung đã lưu trong **blob store** cùng metadata trong database và các thông tin cache liên quan.
+A Nexus proxy does not simply forward every request straight to the Internet. It uses content stored in the **blob store**, metadata in the database, and associated cache state.
 
 ~~~mermaid
 flowchart TD
-    C["Maven / npm / Docker / CI"] --> G["Nexus group hoặc proxy endpoint"]
-    G --> P["Nexus proxy: kiểm tra asset và trạng thái cache"]
-    P --> H{"Dữ liệu có thể được phục vụ trực tiếp từ cache?"}
-    H -- "Có" --> R["Trả nội dung đã lưu"]
-    H -- "Không / phải kiểm tra lại" --> U{"Upstream truy cập được?"}
-    U -- "Có" --> V["Tải / kiểm tra metadata hoặc nội dung"]
-    V --> S["Cập nhật cache nếu cần và trả cho client"]
-    U -- "Không" --> F["Lỗi / trì hoãn / xử lý theo cache và chính sách"]
+    C["Maven / npm / Docker / CI"] --> G["Nexus group or proxy endpoint"]
+    G --> P["Nexus proxy: check asset and cache state"]
+    P --> H{"Can data be served directly from cache?"}
+    H -- "Yes" --> R["Return stored content"]
+    H -- "No / must recheck" --> U{"Is upstream reachable?"}
+    U -- "Yes" --> V["Fetch / check metadata or content"]
+    V --> S["Update cache if needed and return to client"]
+    U -- "No" --> F["Error / delay / handle per cache and policy"]
     R --> C
     S --> C
     F --> C
 ~~~
 
-Sơ đồ thể hiện **quyết định ở mức khái niệm**. Nội bộ Nexus thay đổi theo phiên bản, loại repository và request; không được suy rằng một object đã lưu thì **luôn** được trả thành công khi upstream mất kết nối. Một số request phải xác minh lại metadata hoặc cần tệp chưa có; cache có thể đã hết thời hạn làm mới.
+This diagram shows **conceptual decision flow**. Nexus internals vary by version, repository type, and request; never assume a stored object is **always** returned successfully when the upstream disconnects. Some requests must revalidate metadata or require missing files; cache entries may also have expired past their refresh window.
 
-### Các thuật ngữ cần nhớ
+### Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Upstream** | Kho nguồn mà proxy kết nối tới | Maven Central, npm registry, Docker registry |
-| **Warm cache** | Nội dung đã được tải qua proxy trước sự cố | JAR <code>slf4j-api-2.0.16.jar</code> đã được CI tải |
-| **Cold cache** | Nội dung chưa từng được lưu tại proxy | Version mới của một package chưa ai yêu cầu |
-| **Cache hit** | Nexus có thể phục vụ request nhờ dữ liệu cache | Yêu cầu lại một binary đã được lưu |
-| **Cache miss** | Không có nội dung cần thiết trong cache | Pull image/tag mới chưa được sử dụng |
-| **Freshness** | Trạng thái còn hợp lệ theo chính sách kiểm tra lại | Metadata chưa đến kỳ refresh |
-| **Stale** | Đã đến kỳ kiểm tra lại theo chính sách | Metadata Maven hoặc npm cần tái xác minh |
-| **Negative cache** | Lưu trạng thái không tìm thấy trong một khoảng thời gian | Upstream từng trả 404 cho version không tồn tại |
-| **Availability** | Khả năng phục vụ request đúng và kịp thời | 95/100 dependency request từ mạng CI thành công |
+| **Upstream** | Remote source the proxy connects to | Maven Central, npm registry, Docker registry |
+| **Warm cache** | Content already fetched through the proxy prior to the outage | JAR <code>slf4j-api-2.0.16.jar</code> previously downloaded by CI |
+| **Cold cache** | Content never stored in the proxy | New package version never requested yet |
+| **Cache hit** | Nexus can satisfy the request from cached data | Re-requesting an already-stored binary |
+| **Cache miss** | Required content is absent from cache | Pulling a newly requested image/tag |
+| **Freshness** | Still valid under revalidation policy | Metadata not yet due for refresh |
+| **Stale** | Due for revalidation under policy | Maven or npm metadata needing re-verification |
+| **Negative cache** | Remembers a not-found result for a set window | Upstream previously returned 404 for a nonexistent version |
+| **Availability** | Ability to serve accurate requests in a timely manner | 95/100 dependency requests from the CI network succeed |
 
-Một **cache hit** không thể được suy ra từ HTTP 200 đơn lẻ. Nexus có thể trả 200 sau khi **đã liên hệ upstream**; để biết thực sự được phục vụ ngoại tuyến, cần kiểm thử trong điều kiện upstream không thể kết nối và quan sát log/metrics phù hợp.
+A **cache hit** cannot be inferred from a single HTTP 200 response. Nexus can return 200 after **contacting the upstream**; to prove offline serving capability, test with the upstream unreachable and inspect relevant logs/metrics.
 
-## 3. Phân biệt ba tầng cache trong chuỗi build
+## 3. Distinguishing Three Cache Layers in the Build Pipeline
 
-Khi Maven hoặc npm cài dependency thành công, chưa chắc Nexus có thể phục vụ gói đó khi upstream mất mạng. Client thường có **cache cục bộ riêng**.
+When Maven or npm installs a dependency cleanly, that does not guarantee Nexus can serve it during an upstream outage. Clients maintain **their own local caches**.
 
 ~~~text
 Developer / CI runner
@@ -65,216 +65,216 @@ Developer / CI runner
                  |
                  v
         Nexus group / proxy
-          ├─ Cache metadata
-          └─ Blob/asset đã lưu
+          ├─ Metadata cache
+          └─ Stored blobs/assets
                  |
                  v
         Maven Central / npm / Docker upstream
 ~~~
 
-Nếu CI runner đã có JAR trong <code>~/.m2</code>, build có thể thành công mà **không gửi request nào tới Nexus**. Nếu Docker daemon đã có image, lệnh chạy container có thể không cần pull. Điều này khác hoàn toàn với việc Nexus proxy có warm cache.
+If a CI runner already has a JAR in <code>~/.m2</code>, a build can pass **without sending a single request to Nexus**. If a Docker daemon already holds an image locally, running a container may skip pulling entirely. This is completely different from a Nexus proxy having a warm cache.
 
-**Khi kiểm thử tính sẵn sàng của Nexus lúc upstream outage**, phải:
+**When testing Nexus availability during an upstream outage**, you must:
 
-1. Kiểm soát hoặc cô lập cache client.
-2. Chứng minh request thực sự đi tới **đúng Nexus proxy/group endpoint**.
-3. Xác nhận Nexus không truy cập được upstream trong thử nghiệm.
-4. Kiểm chứng byte, checksum hoặc digest của nội dung nhận được.
+1. Control or isolate client caches.
+2. Prove requests actually hit the **target Nexus proxy/group endpoint**.
+3. Confirm Nexus cannot reach the upstream during the test.
+4. Verify bytes, checksums, or digests of the received content.
 
-Ngược lại, nếu mục tiêu đánh giá **khả năng pipeline tiếp tục hoàn thành** thì có thể đo thêm lợi ích của cache client, nhưng phải **tách riêng kết luận** về từng tầng.
+Conversely, if your goal is measuring **overall pipeline completion capability**, you may include client-cache benefits—provided you **report findings separately per layer**.
 
-## 4. Bốn trạng thái quan trọng khi upstream mất kết nối
+## 4. Four Critical States When Upstream Loses Connectivity
 
-Giả sử một upstream không thể truy cập trong khoảng thời gian thử nghiệm. Những tình huống khác nhau sẽ có kết quả khác nhau:
+Suppose an upstream is unreachable during a test window. Different situations produce different outcomes:
 
-| Trạng thái tại Nexus | Tình huống | Khả năng phục vụ |
+| State in Nexus | Scenario | Servability |
 |---|---|---|
-| **Đã cache binary và thông tin cần thiết, cache chưa cần kiểm tra lại** | Client tải một Maven release JAR quen thuộc | Thường có thể phục vụ từ cache nếu Nexus và storage khỏe |
-| **Đã cache binary, nhưng metadata hoặc cache cần xác minh lại** | Client resolve dynamic version/snapshot, npm package metadata hoặc Docker tag | **Phụ thuộc phiên bản/chính sách**; có thể trả dữ liệu cũ, thử upstream hoặc lỗi |
-| **Chỉ cache một phần** | Có Maven POM nhưng thiếu JAR, hoặc Docker có một số layer nhưng thiếu manifest | Không bảo đảm client hoàn tất thao tác; có thể lỗi |
-| **Chưa cache** | Version mới/tarball/image chưa từng tải | Thường không thể phục vụ từ proxy nếu upstream hoàn toàn không sẵn sàng |
+| **Binary and required metadata cached, not yet due for recheck** | Client downloads a familiar Maven release JAR | Usually servable from cache while Nexus and storage are healthy |
+| **Binary cached, yet metadata or cache requires revalidation** | Client resolves dynamic versions/snapshots, npm package metadata, or Docker tags | **Depends on version/policy**; may return stale data, try upstream, or fail |
+| **Partially cached** | Maven POM is cached while JAR is missing, or Docker has some layers without the manifest | Cannot guarantee client completion; likely fails |
+| **Uncached** | Never-downloaded new version/tarball/image | Generally cannot be served from proxy while upstream is completely unavailable |
 
-Ví dụ Maven:
+Maven example:
 
 ~~~text
 com.example:catalog-api:2.4.0
-  POM đã cache: Có
-  JAR đã cache: Không
-  Maven metadata cần dùng: Tùy cách resolve
-  Upstream: Mất kết nối
+  POM cached: Yes
+  JAR cached: No
+  Maven metadata needed: Depends on resolution mode
+  Upstream: Disconnected
 
-Kết luận: không thể coi dependency là "đã có cache đủ";
-consumer có thể không tải được JAR.
+Conclusion: this dependency cannot be treated as "fully cached";
+consumers may fail to download the JAR.
 ~~~
 
-**Nguyên tắc:** điều cần đánh giá là **tập asset hoàn chỉnh mà workload cần**, không phải chỉ tên component hay một record trong Nexus Search UI.
+**Rule:** evaluate the **complete set of assets required by the workload**, not just a component name or an entry in the Nexus Search UI.
 
-### Mất kết nối không phải lỗi duy nhất
+### Disconnection Is Not the Only Failure Mode
 
-Cần phân biệt:
+Distinguish among:
 
-- Upstream thật sự down (service không trả lời).
-- DNS của Nexus không phân giải được host upstream.
-- TLS certificate bị lỗi/CA không tin cậy.
-- Firewall/proxy công ty chặn outbound.
-- Upstream rate-limit hoặc trả 401/403 do token hết hạn.
-- Nexus proxy bị người quản trị tắt **Online**.
-- Nexus còn online nhưng blob store hoặc database bị lỗi.
+- Upstream genuinely down (service unresponsive).
+- Nexus DNS failing to resolve the upstream hostname.
+- Invalid TLS certificate or untrusted CA.
+- Corporate firewall/proxy blocking outbound traffic.
+- Upstream rate-limiting or returning 401/403 due to expired tokens.
+- An administrator turning off **Online** on the Nexus proxy.
+- Nexus online while its blob store or database fails.
 
-**Tắt Online của repository** là một phép thử khác với **mất kết nối upstream**: khi repository bị tắt, Nexus có thể không phục vụ request ngay cả khi asset đã cache. Để đánh giá tính sẵn sàng offline, cần mô phỏng **upstream không truy cập được trong khi Nexus, proxy repository và storage vẫn hoạt động**.
+**Turning off repository Online** tests something different from an **upstream outage**: when the repository is offline, Nexus refuses requests even for cached items. To assess offline availability properly, simulate **an unreachable upstream while Nexus, the proxy repository, and storage remain operational**.
 
-## 5. Ba thiết lập cache cần kiểm tra trên Nexus
+## 5. Three Cache Settings to Inspect in Nexus
 
-Trong giao diện quản trị Nexus Repository 3, khi chỉnh một proxy repository có thể gặp các trường như **Maximum component age**, **Maximum metadata age**, cùng phần **Negative cache / Not found cache**. Tên menu và cách biểu diễn có thể thay đổi tùy version và format; xem tài liệu ứng với instance đang dùng.
+In Nexus Repository 3 administration, proxy repository settings typically include **Maximum component age**, **Maximum metadata age**, and **Negative cache / Not found cache**. Exact menu labels and units vary by version and format; consult documentation for your running instance.
 
 ### 5.1 Content/Component Maximum Age
 
-Đây là khoảng thời gian trước khi Nexus cần **xem xét làm mới/kiểm tra lại nội dung đã cache** theo cơ chế của format. Nó không phải thời gian tự động xóa object khỏi blob store.
+This defines how long Nexus waits before **considering refreshing/rechecking cached content** according to format rules. It is not a schedule for deleting objects from the blob store.
 
-Ví dụ: tổ chức để component age cao hơn đối với Maven release bất biến nhằm giảm lượt kiểm tra upstream; nhưng đối với registry có nội dung/tag thay đổi, việc tăng quá cao có thể làm client thấy dữ liệu cũ.
+For example, organizations often configure a high component age for immutable Maven releases to minimize upstream checks; for registries with mutable content/tags, setting it too high can expose clients to stale data.
 
-**Không kết luận rằng tăng thời hạn cache luôn tăng availability.** Nếu một request yêu cầu metadata mới hoặc gói chưa có, một cache age dài không tự tạo ra artifact đó. Giá trị <code>0</code>, <code>-1</code> và hành vi mặc định có thể mang ngữ nghĩa đặc biệt theo version; không tự dùng chúng làm “chế độ offline vĩnh viễn” nếu chưa tra tài liệu chính thức.
+**Do not assume increasing cache ages always increases availability.** If a request requires fresh metadata or an uncached package, a long cache age cannot conjure that artifact into existence. Values `0`, `-1`, and defaults carry version-specific semantics; never treat them as a “permanent offline mode” without consulting official documentation.
 
 ### 5.2 Metadata Maximum Age
 
-Metadata mô tả phiên bản, dependency hoặc tag đang được công bố. Một số ví dụ:
+Metadata describes available versions, dependencies, or tags. Examples:
 
-- <code>maven-metadata.xml</code> của Maven snapshot/version list.
-- Metadata của package npm (thường gọi là packument) gồm versions, dist-tags và URL tarball.
-- Manifest/tag hoặc thông tin liên quan ở Docker/OCI registry.
+- <code>maven-metadata.xml</code> for Maven snapshots and version lists.
+- npm package metadata (packument) listing versions, dist-tags, and tarball URLs.
+- Manifests/tags and related descriptors in Docker/OCI registries.
 
-Metadata age tác động đến **độ mới** và khả năng nhận biết version vừa được upstream xuất bản. Khi upstream down, metadata đã cache có thể giúp một số request tiếp tục hoạt động, nhưng **nội dung cần tải chưa có vẫn là cache miss**. Với Maven snapshot hoặc npm dist-tag, stale metadata có thể chỉ về phiên bản **không còn là mới nhất**; phải ghi rõ rủi ro này.
+Metadata age governs **freshness** and discovery of newly published upstream versions. When upstream is down, cached metadata can allow certain requests to keep working, yet **uncached payloads remain cache misses**. For Maven snapshots or npm dist-tags, stale metadata can point to a version **no longer the latest**; document that risk clearly.
 
 ### 5.3 Negative Cache
 
-Negative cache giúp Nexus tránh gửi liên tục lên upstream những request đã được xác nhận **không tồn tại**, thường liên quan HTTP 404, trong thời gian TTL được cấu hình.
+Negative cache prevents Nexus from repeatedly forwarding lookups to upstream after confirming an item **does not exist** (typically HTTP 404) during the configured TTL.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00  CI yêu cầu foo:9.9.9 -> upstream trả 404
-09:01  CI yêu cầu lại -> Nexus có thể dùng negative cache
-09:05  Foo 9.9.9 được upstream công bố
-09:06  Client vẫn có thể gặp "không thấy" nếu TTL chưa hết
+09:00  CI requests foo:9.9.9 -> upstream returns 404
+09:01  CI retries -> Nexus may serve negative cache
+09:05  Foo 9.9.9 is published upstream
+09:06  Client may still get "not found" until TTL expires
 ~~~
 
-Các mốc thời gian trên chỉ minh họa. **Negative cache không phải cache artifact thành công.** Nó không giúp phục vụ một version chưa từng tải khi upstream mất kết nối. Khi điều tra “version vừa publish nhưng Nexus vẫn báo 404”, phải xét TTL và quy trình **invalidate cache** được hỗ trợ, không xóa trực tiếp metadata/blob.
+Timestamps above are illustrative. **Negative cache does not cache successful artifacts.** It cannot help serve an uncached version during an upstream outage. When investigating “version just published yet Nexus still returns 404,” check TTLs and supported **invalidate cache** workflows rather than deleting metadata or blobs directly.
 
-| Thiết lập | Vấn đề chính giải quyết | Rủi ro nếu chỉnh thiếu kiểm soát |
+| Setting | Primary Problem Solved | Risk If Adjusted Uncontrolled |
 |---|---|---|
-| Component age | Giảm tần suất phải kiểm tra/tải lại nội dung | Quá cao: nội dung cũ nếu upstream cho phép thay đổi |
-| Metadata age | Cân bằng độ mới và khả năng dùng metadata cache | Quá cao: version list/dist-tag/snapshot stale |
-| Negative cache TTL | Giảm request lặp lại cho tài nguyên không tồn tại | Giữ kết quả not-found cũ sau khi version mới xuất hiện |
+| Component age | Reduces frequency of content rechecks/re-downloads | Too high: stale content if upstream permits overwrites |
+| Metadata age | Balances freshness against metadata cache reuse | Too high: stale version lists/dist-tags/snapshots |
+| Negative cache TTL | Cuts repeated queries for nonexistent resources | Holds stale not-found results after new versions appear |
 
-Các tham số cache liên quan **freshness**, không thay thế kiểm tra **checksum, chữ ký, nguồn gốc và tính bất biến** của artifact.
+Cache parameters govern **freshness**, and do not replace **checksum, signature, provenance, and immutability** verification.
 
-## 6. Proxy trạng thái remote, retry và HTTP error
+## 6. Proxy Remote Status, Retries, and HTTP Errors
 
-Nexus Repository có cơ chế quản lý tình trạng kết nối tới remote; trong nhiều phiên bản, một proxy có thể bị **auto-blocked** khi các yêu cầu ra upstream liên tiếp không thành công và sau đó được thử phục hồi theo chính sách. Trạng thái/biểu tượng UI có thể khác phiên bản và cơ chế loại repository.
+Nexus Repository tracks remote connection health; in many versions, a proxy can become **auto-blocked** after consecutive upstream failures and then periodically probe for recovery per policy. UI status strings and icons vary by version and repository type.
 
-Không nên nhầm:
+Avoid confusion:
 
-| Trạng thái | Ý nghĩa vận hành | Có bảo đảm cached artifact đọc được? |
+| Status | Operational Meaning | Guarantees Cached Artifacts Are Readable? |
 |---|---|---|
-| **Proxy online, upstream bình thường** | Nexus có thể dùng cache hoặc kiểm tra upstream | Không bảo đảm nếu asset/metadata/permissions có vấn đề |
-| **Proxy online, upstream unreachable** | Nexus vẫn nhận request; remote không trả lời | **Tùy asset và trạng thái cache**, không bảo đảm mọi request |
-| **Remote auto-blocked** | Nexus hạn chế các thử kết nối ra remote theo cơ chế bảo vệ | Hành vi cached response cần kiểm chứng thực tế |
-| **Repository bị đặt Offline/Online tắt** | Chính repository Nexus không sẵn sàng phục vụ thông thường | Không coi đây là cách mô phỏng upstream outage |
-| **Blob store/database lỗi** | Hệ thống Nexus không đọc được dữ liệu đã lưu | Warm cache cũng có thể không phục vụ được |
+| **Proxy online, upstream healthy** | Nexus can use cache or query upstream | Not guaranteed if assets/metadata/permissions have issues |
+| **Proxy online, upstream unreachable** | Nexus accepts requests; remote does not respond | **Depends on asset and cache state**, not guaranteed for all requests |
+| **Remote auto-blocked** | Nexus limits outbound connection attempts per protection rules | Cached response behavior must be verified experimentally |
+| **Repository set Offline / Online unchecked** | Nexus repository itself is unavailable for normal serving | Never use this to simulate an upstream outage |
+| **Blob store/database error** | Nexus cannot read stored data | Even warm caches may fail to serve |
 
-HTTP status trên đường client → Nexus là tín hiệu khoanh vùng, **không đủ để khẳng định nguyên nhân**:
+Client → Nexus HTTP status codes are triage signals, **insufficient alone to pinpoint root cause**:
 
-| Kết quả client | Khả năng ban đầu cần xét |
+| Client Outcome | Initial Possibilities to Check |
 |---|---|
-| 200/206 | Nội dung được phục vụ; cần chứng minh là đúng byte và có/không liên hệ upstream |
-| 401/403 | Quyền client tại Nexus hoặc xác thực upstream/proxy; xem log và realm |
-| 404 | Asset không tồn tại, negative cache, sai URL/group, hoặc policy khác |
-| 429 | Rate limit tại upstream/gateway; xem header và bối cảnh |
-| 500/502/503/504 | Nexus, gateway, remote, timeout hoặc backend; cần đối chiếu log |
-| Timeout | Kết nối client–Nexus, Nexus–upstream hoặc backend lưu trữ có thể bị chậm |
+| 200/206 | Content served; verify exact bytes and whether upstream was contacted |
+| 401/403 | Client permissions in Nexus or upstream/proxy auth; inspect logs and realms |
+| 404 | Missing asset, negative cache, wrong URL/group, or other policy |
+| 429 | Rate limit at upstream/gateway; inspect headers and context |
+| 500/502/503/504 | Nexus, gateway, remote, timeout, or backend fault; correlate logs |
+| Timeout | Client–Nexus, Nexus–upstream, or storage backend stall |
 
-Nếu upstream trả lỗi nhưng Nexus có cached object, tùy request/format/cache policy mà Nexus có thể hoặc không phục vụ object đó. **Không suy đoán tính sẵn sàng từ tài liệu cấu hình mà không kiểm thử thực tế.**
+When an upstream errors while Nexus holds a cached object, depending on the request, format, and cache policy, Nexus may or may not serve it. **Do not infer availability from configuration docs alone without empirical testing.**
 
-## 7. Cách đánh giá theo từng định dạng artifact
+## 7. Evaluating by Artifact Format
 
-### 7.1 Maven release: thử cả POM, JAR và dependency bắc cầu
+### 7.1 Maven Releases: Test POMs, JARs, and Transitive Dependencies
 
-Maven release với version cố định thường là trường hợp thuận lợi để dùng cache; nhưng một build có thể yêu cầu nhiều POM/JAR/plugin chưa được tải trước đây.
+Immutable Maven releases are usually cache-friendly; however, a single build can require many previously unrequested POMs, JARs, and plugins.
 
 ~~~text
 com.example:catalog-client:1.3.0
   ├─ catalog-client-1.3.0.pom
   └─ catalog-client-1.3.0.jar
 
-Dependency bắc cầu:
+Transitive dependencies:
   ├─ org.slf4j:slf4j-api:2.x (POM + JAR)
   └─ org.example:another-lib:1.x (POM + JAR)
 
-Build plugin:
-  └─ maven-compiler-plugin và dependency của plugin
+Build plugins:
+  └─ maven-compiler-plugin and plugin dependencies
 ~~~
 
-Mỗi mắt xích có thể là **cache hit riêng biệt hoặc cache miss**. Nếu chỉ warm một JAR mà quên plugin/parent POM/transitive dependency, build trên runner sạch vẫn có thể thất bại trong lúc upstream outage.
+Each node can be an **independent cache hit or cache miss**. Warming only one JAR while forgetting plugins, parent POMs, or transitive dependencies will still break clean-runner builds during an upstream outage.
 
-**Kiểm thử đúng:** dùng Maven local repository riêng, chỉ định đúng Nexus endpoint, chạy build/resolve ở môi trường cô lập. Ghi dependency tree và plugin resolution. Phân biệt plugin repository với dependency repository khi kiểm tra mirror/settings.
+**Proper testing:** use an isolated Maven local repository, point explicitly to the Nexus endpoint, and run builds/resolution in isolation. Record the dependency tree and plugin resolution. Distinguish plugin repositories from dependency repositories when auditing mirrors/settings.
 
-### 7.2 Maven snapshot và version động
+### 7.2 Maven Snapshots and Dynamic Versions
 
-Maven snapshot có metadata và unique timestamp/build number; version động hoặc version range cần metadata để quyết định bản được chọn. Khi upstream mất kết nối:
+Maven snapshots rely on metadata and unique timestamps/build numbers; dynamic versions or ranges require metadata to select the right candidate. When upstream disconnects:
 
-- Nếu client đã biết **exact timestamped asset** và Nexus có đủ POM/JAR tương ứng, một số truy cập có thể tiếp tục.
-- Nếu client phải lấy metadata mới để biết snapshot hiện tại, đường refresh có thể gặp lỗi hoặc trả dữ liệu cũ tùy chính sách.
-- Nếu upstream vừa có snapshot mới nhưng chưa qua Nexus, proxy **không thể tự tạo** bản mới đó.
+- If the client already knows an **exact timestamped asset** and Nexus holds both its POM and JAR, some accesses may continue.
+- If the client must fetch fresh metadata to locate the latest snapshot, refresh paths can error or return stale data depending on policy.
+- If upstream just published a new snapshot that never passed through Nexus, the proxy **cannot invent** that new build.
 
-Vì tính không bất biến, **không coi snapshot là nền tảng bảo đảm offline build**. Với phát hành cần tái hiện, nên dùng release đã phê duyệt và lưu checksum/tọa độ chính xác; snapshot chỉ phù hợp một số môi trường phát triển/QA có chính sách riêng.
+Because snapshots are mutable, **never rely on snapshots to guarantee offline builds**. For reproducible releases, use approved releases with recorded checksums and exact coordinates; snapshots belong in development/QA workflows governed by clear policies.
 
-### 7.3 npm: metadata package, dist-tags và tarball
+### 7.3 npm: Package Metadata, Dist-Tags, and Tarballs
 
-Một <code>npm install</code> không chỉ tải tarball. npm cần metadata package để phân giải phiên bản theo semver, dist-tag và dependency graph.
+An <code>npm install</code> does more than download tarballs. npm relies on package metadata to resolve semver ranges, dist-tags, and dependency graphs.
 
-Ví dụ package <code>left-pad</code> đã có tarball cho version cố định nhưng metadata cache đã cũ; một client hỏi <code>latest</code> có thể yêu cầu metadata refresh. Nếu upstream mất kết nối, yêu cầu có thể không lấy được phiên bản mới hoặc gặp lỗi tùy cấu hình.
+For example, `left-pad` might have a fixed-version tarball cached while package metadata cache is stale; a client querying `latest` may require metadata refresh. During an upstream outage, requests may fail to pick up new versions or error depending on settings.
 
-Đánh giá từng phần:
+Evaluate piece by piece:
 
-1. Metadata package (packument) có trong Nexus và dùng được không?
-2. Tarball của **exact version** có trong blob store không?
-3. Transitive dependencies và optional dependencies có đủ không?
-4. <code>package-lock.json</code>/<code>npm-shrinkwrap.json</code> có khóa version và integrity không?
-5. Registry URL của npm client có đang trỏ vào Nexus thay vì registry công khai trực tiếp không?
+1. Is package metadata (packument) cached in Nexus and usable?
+2. Is the tarball for the **exact version** present in the blob store?
+3. Are all transitive and optional dependencies present?
+4. Do <code>package-lock.json</code>/<code>npm-shrinkwrap.json</code> lock exact versions and integrity hashes?
+5. Is the npm client's registry URL pointing to Nexus rather than directly to the public registry?
 
-Một lockfile tốt giảm dao động phiên bản và tăng khả năng tái hiện, nhưng **không tải sẵn tất cả tarball**. Cần warm cache cho toàn bộ dependency graph đã khóa và xác minh bằng runner sạch.
+A good lockfile limits version drift and aids reproducibility, yet **does not pre-download tarballs**. Warm the entire locked dependency graph and verify on a clean runner.
 
-### 7.4 Docker/OCI: manifest, config và layer blobs
+### 7.4 Docker/OCI: Manifests, Configs, and Layer Blobs
 
-Một Docker image có thể gồm manifest hoặc OCI index, config blob và nhiều layer. Cache có thể chỉ chứa một số layer, trong khi manifest hoặc digest mới chưa được lấy từ upstream.
+A Docker image consists of a manifest or OCI index, config blob, and multiple layers. A cache might hold certain layers while lacking the manifest or a newly referenced digest from upstream.
 
 ~~~text
 myapp:2.4.0
-  manifest/index digest  (bắt buộc để phân giải image)
+  manifest/index digest  (required to resolve image)
   ├─ config blob digest
   ├─ layer digest A
   └─ layer digest B
 ~~~
 
-Đánh giá cần phân biệt:
+Distinguish clearly:
 
-- **Tag:** tên như <code>2.4.0</code> hoặc <code>latest</code>, có thể được tái gán nếu registry cho phép.
-- **Manifest/index digest:** định danh nội dung; multi-platform index khác manifest của từng platform.
-- **Blob/layer digest:** từng thành phần image, không thay thế manifest/index.
+- **Tag:** label such as <code>2.4.0</code> or <code>latest</code>, which can be reassigned if the registry permits.
+- **Manifest/index digest:** content identifier; multi-platform indexes differ from single-platform manifests.
+- **Blob/layer digest:** individual image pieces, never a substitute for the manifest/index.
 
-Một <code>docker pull</code> thành công trên máy đã có image/layer không chứng minh Nexus proxy đã warm đủ. Hãy thử pull qua **Docker proxy connector** của Nexus từ Docker client sạch hoặc môi trường thử nghiệm với image store tách biệt. Khi muốn tái hiện chính xác, ghim digest và kiểm tra platform tương ứng.
+A `docker pull` succeeding on a machine that already has the image/layers proves nothing about Nexus proxy warming. Pull through Nexus's **Docker proxy connector** from a clean Docker client or test daemon with a separate image store. For exact reproducibility, pin digests and test matching target platforms.
 
-**Docker Registry API** có bước HTTP 401 challenge/Bearer token ngay cả khi workflow pull hợp lệ; đừng dùng riêng kết quả <code>curl -I /v2/</code> để kết luận cached image có thể hay không thể pull.
+The **Docker Registry API** uses HTTP 401 challenge/Bearer token flows even on valid pulls; never judge whether a cached image can be pulled solely from `curl -I /v2/`.
 
-## 8. Group repository có thể che giấu vấn đề upstream
+## 8. Group Repositories Can Mask Upstream Issues
 
-Nhiều tổ chức cấu hình Maven client chỉ đọc từ <code>maven-public</code>, là group gồm các hosted nội bộ và proxy Maven Central. Khi upstream Maven Central mất mạng, một build vẫn có thể thành công vì:
+Many organizations configure Maven clients to read solely from `maven-public`, a group combining internal hosted repos and a Maven Central proxy. When Maven Central goes down, a build might still pass because:
 
-- Artifact nội bộ đến từ **hosted**, không phụ thuộc upstream.
-- Dependency công khai đã có sẵn trong **proxy cache**.
-- Maven local cache đã có nội dung và không gửi request đến Nexus.
+- Internal artifacts come from **hosted**, independent of upstream.
+- Public dependencies already sit in **proxy cache**.
+- Maven's local cache already holds the files and skips contacting Nexus.
 
-Do đó cần ghi rõ thành viên group và thứ tự/phạm vi cấu hình. Hai package cùng tọa độ ở nhiều member có thể khiến kết quả khó hiểu; tránh kiểm tra group rồi kết luận một **proxy cụ thể** đã hoạt động ngoại tuyến.
+Document group members, ordering, and scope explicitly. Overlapping coordinates across members can obscure results; never test a group and conclude a **specific proxy** works offline.
 
 ~~~mermaid
 flowchart LR
@@ -282,52 +282,52 @@ flowchart LR
     G --> H["maven-releases (hosted)"]
     G --> P["maven-central-proxy (proxy)"]
     P --> U["Maven Central (upstream DOWN)"]
-    H --> R["Artifact nội bộ còn phục vụ"]
-    P --> S["Cache warm: tùy freshness và asset"]
-    P --> F["Cache miss: không tải được upstream"]
+    H --> R["Internal artifacts still served"]
+    P --> S["Warm cache: depends on freshness and assets"]
+    P --> F["Cache miss: cannot download from upstream"]
 ~~~
 
-**Bài kiểm thử nên gồm hai lớp:** kiểm tra **proxy trực tiếp** để biết năng lực cache, rồi kiểm tra **group endpoint** để biết trải nghiệm thực của client. Hai kết quả bổ trợ nhau, không thay thế nhau.
+**Tests should cover two layers:** test the **direct proxy** to measure raw cache capability, then test the **group endpoint** to reflect real CI/CD client experience. Both complement each other and are not interchangeable.
 
-## 9. Chuẩn bị thí nghiệm outage an toàn
+## 9. Preparing a Safe Outage Experiment
 
-Không cắt Internet của Nexus production hoặc thay DNS toàn hệ thống chỉ để thử cache. Thực hiện trong **lab/staging** với Nexus proxy riêng và upstream test hoặc một cơ chế chặn kết nối **chỉ áp dụng cho đường Nexus → upstream** đã được phê duyệt.
+Never cut production Nexus Internet access or alter global DNS just to test caching. Run tests in **lab/staging** with a dedicated Nexus proxy and test upstream, or an approved firewall block scoped **strictly to the Nexus → upstream path**.
 
-### Những thông tin cần chốt
+### Checklist of Details to Lock Down
 
-| Hạng mục | Câu hỏi |
+| Item | Questions |
 |---|---|
-| **Phiên bản Nexus** | Đang dùng release/edition nào? Cấu hình cache và proxy status ở đâu? |
-| **Endpoint** | Proxy, hosted và group nào sẽ kiểm tra? URL HTTP(S) thật là gì? |
-| **Upstream** | Host/port nào; có xác thực, giới hạn rate hay proxy mạng công ty không? |
-| **Storage** | Data directory, database, blob store có khỏe và đủ dung lượng không? |
-| **Credentials** | Client đọc Nexus với user nào; account có quyền read đúng repository không? |
-| **Cache configuration** | Component age, metadata age, negative cache TTL và giá trị hiện tại? |
-| **Workload** | Tập artifact từ lockfile, Maven dependency tree hoặc danh sách image digest? |
-| **Thử nghiệm** | Mức downtime, cách rollback chặn upstream, quyền tác động và giám sát? |
+| **Nexus version** | Which release/edition is running? Where are cache settings and proxy statuses? |
+| **Endpoints** | Which proxy, hosted, and group repos will be tested? Exact HTTP(S) URLs? |
+| **Upstream** | Host/port, authentication, rate limits, or corporate egress proxy? |
+| **Storage** | Are data directory, database, and blob store healthy with free capacity? |
+| **Credentials** | Which user reads from Nexus; does the account have read rights on target repos? |
+| **Cache configuration** | Component age, metadata age, negative cache TTL, and current values? |
+| **Workload** | Artifact set from lockfiles, Maven dependency trees, or image digest lists? |
+| **Test controls** | Outage duration, rollback steps for upstream block, change authority, and monitoring? |
 
-Chọn ít nhất hai artifact test:
+Select at least two test artifacts:
 
-- **Asset A — đã cache:** một release immutable với exact version/path và SHA-256 đã xác nhận bằng cách tải qua Nexus trước khi mất kết nối.
-- **Asset B — chưa cache:** một version/path khác nhưng tồn tại ở upstream, **chưa từng được proxy này tải**, được ghi rõ để thử cache miss.
+- **Asset A — cached:** an immutable release with exact version/path and SHA-256 confirmed by downloading through Nexus before the outage.
+- **Asset B — uncached:** a different version/path existing on upstream, **never yet downloaded by this proxy**, designated to test a cache miss.
 
-Lý tưởng cần có thêm:
+Ideally also include:
 
-- **Asset C — metadata cần làm mới:** snapshot/version list hoặc npm package metadata đã đến kỳ refresh.
-- **Asset D — negative cached:** path ban đầu không tồn tại, sau đó tạo ở test upstream để khảo sát tác động TTL.
+- **Asset C — metadata needing refresh:** snapshot/version list or npm package metadata past its refresh window.
+- **Asset D — negative cached:** a initially nonexistent path created afterward on the test upstream to inspect TTL behavior.
 
-Không sử dụng package private hay production credential làm dữ liệu demo nếu không cần thiết.
+Avoid using private packages or production credentials as demo payloads unnecessarily.
 
-## 10. Bước 1: xác lập baseline trước khi cô lập upstream
+## 10. Step 1: Establish a Baseline Before Isolating Upstream
 
-### Đảm bảo Nexus thật sự đang dùng upstream test
+### Ensure Nexus Actually Uses the Test Upstream
 
-Trong UI quản trị Nexus Repository, xác nhận proxy repo **Online**, Remote storage URL đúng, storage health tốt và không có thông báo lỗi. Sau đó ghi thông số cache, thời gian thử và đường client.
+In the Nexus Repository admin UI, confirm the proxy repo is **Online**, Remote storage URL is accurate, storage health is good, and no errors appear. Record cache parameters, test timestamps, and client routes.
 
-Với Maven proxy thử nghiệm, chọn đường asset release cố định đã biết:
+For a Maven test proxy, select a known fixed release asset path:
 
 ~~~bash
-# Các URL chỉ là ví dụ; thay bằng asset đã có ở test upstream.
+# URLs are illustrative; substitute an asset present on your test upstream.
 PROXY_BASE="https://nexus.example.internal/repository/maven-central-proxy"
 WARM_PATH="org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
 WARM_URL="$PROXY_BASE/$WARM_PATH"
@@ -341,49 +341,49 @@ curl --fail --show-error --silent \
 sha256sum ./proxy-outage-test/warm-before.jar
 ~~~
 
-Trước khi chạy, xác nhận version minh họa thực sự tồn tại tại upstream được chọn. Nếu repository private, bổ sung credential qua cơ chế an toàn được tổ chức cho phép; không thêm password vào URL hoặc log. Xác minh response là JAR đúng định dạng và byte, không phải trang HTML đăng nhập.
+Before running, verify the illustrative version actually exists on the chosen upstream. If the repository is private, supply credentials safely per organizational policy; never embed passwords in URLs or logs. Confirm the downloaded file is a valid JAR rather than an HTML login page.
 
-**Cần chứng minh Nexus đã cache artifact:** kiểm tra log request, thông tin asset/component trên proxy hoặc metrics phù hợp. HTTP 200 qua proxy cho thấy tải thành công, nhưng nếu đây là lần đầu, Nexus có thể vừa lấy từ upstream.
+**Prove Nexus cached the artifact:** inspect request logs, proxy asset/component entries, or relevant metrics. An HTTP 200 via proxy shows a successful download, yet on the first run Nexus may have just pulled it from upstream.
 
-### Lưu bằng chứng baseline
+### Save Baseline Evidence
 
 ~~~yaml
 test_run:
-  nexus_version: "CAN_XAC_MINH"
+  nexus_version: "VERIFY_ACTUAL"
   repository: "maven-central-proxy"
   warm_asset: "org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar"
-  warm_sha256: "SHA256_LAY_TU_LENH_THUC_TE"
+  warm_sha256: "SHA256_FROM_ACTUAL_COMMAND"
   upstream_reachable_before: true
-  cold_asset: "VERSION_KHAC_DA_XAC_NHAN_CHUA_CACHE"
-  component_age_minutes: "GIA_TRI_THUC_TE"
-  metadata_age_minutes: "GIA_TRI_THUC_TE"
-  negative_cache_ttl_minutes: "GIA_TRI_THUC_TE"
+  cold_asset: "OTHER_VERSION_CONFIRMED_UNCACHED"
+  component_age_minutes: "ACTUAL_VALUE"
+  metadata_age_minutes: "ACTUAL_VALUE"
+  negative_cache_ttl_minutes: "ACTUAL_VALUE"
   test_environment: "STAGING"
 ~~~
 
-Đây là **mẫu ghi kết quả**, không phải file cấu hình Nexus. Không tự suy luận TTL hoặc checksum từ tên artifact. Nếu Nexus dùng group, ghi cả group member và thực tế request có đi qua proxy nào.
+This is a **result record template**, not a Nexus config file. Never guess TTLs or checksums from artifact names. If Nexus uses a group, also record group members and which proxy actually handled the request.
 
-## 11. Bước 2: cô lập upstream nhưng giữ Nexus hoạt động
+## 11. Step 2: Isolate Upstream While Keeping Nexus Running
 
-Người vận hành thực hiện một trong các phương án trong **lab**:
+Perform one of these options in the **lab**:
 
-1. Dùng upstream giả/test server do nhóm sở hữu, tạm dừng server đó.
-2. Dùng firewall/network policy **chỉ chặn egress** từ Nexus test tới đúng hostname/port upstream.
-3. Dùng proxy/gateway test trả lỗi/timeout ở đường upstream; không thay đổi tuyến client → Nexus.
+1. Stop a team-owned mock/test upstream server.
+2. Apply a firewall/network policy **blocking egress only** from test Nexus to the exact upstream host/port.
+3. Point to a test proxy/gateway returning errors/timeouts upstream without touching the client → Nexus path.
 
-Trước và sau thao tác phải đảm bảo:
+Before and after, verify:
 
-- Nexus UI/API và repository endpoint còn truy cập được từ client.
-- DB và blob store của Nexus vẫn khỏe.
-- Host upstream không thể truy cập **từ môi trường chạy Nexus**, không chỉ từ laptop người kiểm thử.
-- Cache client đã được kiểm soát hoặc dùng công cụ HTTP trực tiếp thay vì dựa vào cache Maven/npm/Docker.
-- Có cách **khôi phục kết nối upstream ngay** khi kết thúc thí nghiệm.
+- Nexus UI/API and repository endpoints remain reachable from clients.
+- Nexus DB and blob store remain healthy.
+- Upstream host is unreachable **from Nexus's runtime environment**, not just from the tester's laptop.
+- Client caches are isolated or direct HTTP tools are used instead of relying on Maven/npm/Docker local caches.
+- **Immediate rollback** of the upstream block is ready when the test finishes.
 
-Không dùng việc **chuyển repository sang Offline** làm thay thế cho mô phỏng remote outage. Điều đó thay đổi tính khả dụng của chính Nexus repository, khiến kết quả không phản ánh warm-cache behavior khi mạng tới upstream mất.
+Never **toggle the repository Offline** as a substitute for simulating a remote outage. That changes the availability of Nexus itself and prevents observing warm-cache behavior during an upstream link loss.
 
-## 12. Bước 3: so sánh warm cache và cold cache
+## 12. Step 3: Compare Warm Cache and Cold Cache
 
-### Thử lại asset đã warm
+### Retest the Warm Asset
 
 ~~~bash
 curl --show-error --silent \
@@ -394,9 +394,9 @@ curl --show-error --silent \
 sha256sum ./proxy-outage-test/warm-during.jar
 ~~~
 
-Chỉ đánh dấu **PASS** khi HTTP status thể hiện trả đúng asset, file tải được và SHA-256 **khớp baseline**. Nếu trả 401/403/5xx hoặc body HTML, không coi file đó là JAR hợp lệ dù lệnh <code>sha256sum</code> vẫn tính ra một hash.
+Mark **PASS** only if HTTP status shows proper asset delivery, the file downloads intact, and SHA-256 **matches baseline**. If 401/403/5xx or an HTML error body returns, never count it as a valid JAR just because <code>sha256sum</code> computes a hash.
 
-Trong Bash, có thể so byte của hai file sau khi xác nhận HTTP success:
+In Bash, compare exact bytes after verifying HTTP success:
 
 ~~~bash
 cmp -s \
@@ -404,11 +404,11 @@ cmp -s \
   ./proxy-outage-test/warm-during.jar
 ~~~
 
-Exit code 0 nghĩa là hai file giống byte. Nếu fail, kiểm tra endpoint, cache freshness, reverse proxy/CDN, nội dung upstream đã đổi hay chưa và các lớp cache khác.
+Exit code 0 means identical bytes. If it fails, check endpoints, cache freshness, reverse proxies/CDNs, whether upstream content changed, and other cache layers.
 
-### Thử asset chưa cache
+### Test the Uncached Asset
 
-Với một URL **cold asset** được chuẩn bị độc lập trước outage:
+Using a **cold asset** URL prepared independently prior to the outage:
 
 ~~~bash
 COLD_URL="https://nexus.example.internal/repository/maven-central-proxy/REPLACE_WITH_COLD_ASSET_PATH"
@@ -419,26 +419,26 @@ curl --show-error --silent \
   "$COLD_URL"
 ~~~
 
-Kết quả thường sẽ không có artifact đầy đủ do Nexus không tải được từ upstream. Tuy nhiên, cần xem body/status và log để phân biệt **not found, upstream unreachable, timeout, auth failure** và cache negative. Không được coi HTTP 404 là bằng chứng rằng upstream thật sự không có artifact, khi upstream đang bị cô lập.
+Requests typically fail to retrieve the full artifact because Nexus cannot fetch from upstream. Inspect body/status and logs to distinguish **not found, upstream unreachable, timeout, auth failure**, and negative caching. Never treat HTTP 404 as proof the artifact does not exist upstream while the upstream is isolated.
 
-### Đo khi cache đã đến hạn refresh
+### Measure When Cache Reaches Refresh Age
 
-Một phép thử khác là điều chỉnh tuổi cache **ở môi trường test** hoặc chờ quá thời điểm cần refresh theo cấu hình; sau đó yêu cầu lại asset/metadata khi upstream vẫn down. Ghi kết quả thực tế, vì hành vi có thể khác theo loại nội dung, version Nexus và kiểm soát TTL.
+Another test is adjusting cache ages **in the test environment** or waiting past the configured refresh window, then re-requesting assets/metadata while upstream remains down. Record actual behavior, as outcomes vary by content type, Nexus version, and TTL controls.
 
-**Không thay đổi TTL trên production để thử nghiệm mà không có phê duyệt**, đặc biệt với snapshot, npm dist-tag và tag Docker có thể đổi theo thời gian.
+**Never alter production TTLs for ad-hoc experiments without approval**, especially for snapshots, npm dist-tags, and mutable Docker tags.
 
-## 13. Bước 4: kiểm thử Maven build trên runner sạch
+## 13. Step 4: Test Maven Builds on a Clean Runner
 
-Sau phép thử asset đơn, cần kiểm tra một build dùng nhiều dependency/plugin. Ví dụ chỉ định Maven local repo riêng để tránh cache workstation:
+Beyond single-asset checks, test a multi-dependency/plugin build. Specify an isolated Maven local repo to avoid workstation caches:
 
 ~~~bash
-# Giả định settings-nexus.xml chỉ mirror/resolve qua Nexus được kiểm thử.
+# Assumes settings-nexus.xml mirrors/resolves strictly through the tested Nexus.
 mvn -B -ntp -s settings-nexus.xml \
   -Dmaven.repo.local=./proxy-outage-test/m2-clean \
   dependency:go-offline
 ~~~
 
-Lệnh trên có thể tải nhiều plugin và dependency theo khai báo dự án. **<code>dependency:go-offline</code> không bảo đảm mọi plugin động, classifier hoặc bước build tùy biến đều được giải quyết trước**. Do vậy, tiếp tục chạy build/verify thực tế:
+This fetches many declared project plugins and dependencies. **<code>dependency:go-offline</code> does not guarantee every dynamic plugin, classifier, or custom build step is pre-resolved.** Follow up with an actual build/verify run:
 
 ~~~bash
 mvn -B -ntp -s settings-nexus.xml \
@@ -446,15 +446,15 @@ mvn -B -ntp -s settings-nexus.xml \
   verify
 ~~~
 
-**Giải thích quan trọng:** <code>mvn -o</code> là chế độ offline của chính **Maven client**, thường yêu cầu file đã có ở local Maven repository; nó **không** phải phép thử khả năng phục vụ của Nexus proxy khi upstream down. Để đo Nexus cache, client vẫn cần được phép gửi request đến Nexus và local repo phải được cô lập.
+**Important clarification:** <code>mvn -o</code> is **Maven client offline mode**, requiring files in the local Maven repository; it is **not** a test of Nexus proxy serving during an upstream outage. To measure Nexus cache, clients must still talk to Nexus while their local repo is isolated.
 
-Nếu build thất bại, ghi package/plugin đầu tiên không resolve, chính xác URL/client response, proxy status và cache condition; phân biệt file chưa cache với metadata cần refresh.
+If the build fails, record the first unresolved package/plugin, exact URL/client response, proxy status, and cache condition; separate uncached files from stale metadata needing refresh.
 
-## 14. Bước 5: đo npm và Docker theo workload thật
+## 14. Step 5: Measure npm and Docker Under Realistic Workloads
 
-### npm với lockfile và cache riêng
+### npm with Lockfile and Isolated Cache
 
-Trên môi trường thử nghiệm có <code>package-lock.json</code> đáng tin cậy, cấu hình registry URL về **Nexus npm proxy/group** rồi dùng cache riêng:
+In a test workspace with a trusted <code>package-lock.json</code>, point the registry URL to the **Nexus npm proxy/group** using an isolated cache:
 
 ~~~bash
 npm ci \
@@ -463,232 +463,232 @@ npm ci \
   --prefer-online
 ~~~
 
-Lưu ý: npm configuration có thể chứa scope registry riêng trong <code>.npmrc</code>; xác minh mọi dependency thực sự dùng endpoint Nexus. Tùy npm version, <code>--prefer-online</code> thay đổi hành vi kiểm tra cache; mục tiêu ở đây là buộc client liên hệ registry khi cần thay vì tin vào cache cũ. **Không chạy <code>npm cache clean --force</code> trên workstation dùng chung** chỉ để phục vụ bài thử.
+Note: npm configuration may define scope-specific registries in <code>.npmrc</code>; verify every dependency hits the Nexus endpoint. Depending on npm version, <code>--prefer-online</code> adjusts client cache revalidation; the goal here is forcing the client to contact the registry instead of trusting stale local cache. **Never run <code>npm cache clean --force</code> on a shared workstation** solely for a test.
 
-Đo số package được cài thành công, package nào thiếu tarball, lỗi metadata và thời gian xử lý.
+Measure installed package count, missing tarballs, metadata errors, and runtime.
 
-### Docker với môi trường image cache tách biệt
+### Docker with Isolated Image Cache
 
-Với Docker proxy connector/hostname đã cấu hình, một ví dụ:
+With a configured Docker proxy connector/hostname, an example:
 
 ~~~bash
 docker pull "docker-proxy.example.internal/library/alpine:3.20"
 ~~~
 
-Tên image, hostname, tag chỉ minh họa. Để phép thử có giá trị, cần image store mới hoặc isolated daemon/runner, và đảm bảo **tag/manifest + mọi layer cần thiết** đã được yêu cầu qua Nexus ở baseline. Nếu Docker daemon đã có image local, kết quả success không nói gì về Nexus.
+Image name, host, and tag are illustrative. For a valid test, use a fresh image store or isolated daemon/runner, ensuring the **tag/manifest + all required layers** were pulled through Nexus during baseline. If the Docker daemon already cached the image locally, success says nothing about Nexus.
 
-Khi làm việc với đa kiến trúc, chỉ rõ platform đang pull, ví dụ amd64/arm64; cùng tag có thể tham chiếu **manifest list/index** và nhiều platform manifest riêng. Một warm cache cho amd64 **không chứng minh** đủ các layer cho arm64.
+For multi-architecture images, specify the target platform (e.g., amd64/arm64); one tag can point to a **manifest list/index** covering multiple platform manifests. A warm cache for amd64 **does not prove** arm64 layers are cached.
 
-Nếu registry yêu cầu Bearer token, kiểm tra realm và flow xác thực theo cấu hình Nexus; phản hồi HTTP 401 challenge ở request đầu không nhất thiết là lỗi.
+If the registry requires Bearer tokens, verify realms and auth flow under your Nexus config; an initial HTTP 401 challenge is not necessarily an error.
 
-## 15. Ma trận kiểm thử và tiêu chí đánh giá
+## 15. Test Matrix and Evaluation Criteria
 
-Một bài test cần kết luận theo **loại request**, không chỉ “Nexus sống/chết”:
+A test must conclude per **request category**, not merely “Nexus alive/dead”:
 
-| Test case | Điều kiện chuẩn bị | Tiêu chí PASS |
+| Test Case | Preparation | PASS Criterion |
 |---|---|---|
-| Warm Maven release JAR | Byte và SHA-256 đã ghi trước outage | Lấy lại được đúng JAR, hash khớp |
-| Warm Maven POM | POM đã cache | Download POM hợp lệ, đúng tọa độ/dependency |
-| Cold Maven artifact | Chưa có trong proxy cache, có ở upstream test | Ghi đúng failure hoặc kết quả thực tế, không kết luận nhầm là cache hit |
-| Maven build mới trên runner sạch | Tất cả dependency/plugin phải đi qua Nexus | Build/verify thành công khi upstream bị cô lập, nếu các asset thật sự đủ |
-| Maven snapshot metadata cũ | Có snapshot cache, upstream không truy cập | Ghi nhận metadata/asset thực được phục vụ; không tuyên bố fresh nếu chưa xác minh |
-| npm package với lockfile | Package + transitive tarball được warm | <code>npm ci</code> thành công, integrity hợp lệ |
-| Docker exact manifest digest | Manifest, config, layers đã warm | Pull thành công từ client sạch, digest đúng |
-| Docker tag mới chưa cache | Upstream có tag nhưng proxy chưa từng pull | Ghi failure dự kiến và phân loại nguyên nhân |
-| Negative cache | Một path test từng trả 404 | Phân biệt 404 cũ do TTL và kết quả sau invalidate/expiry |
-| Phục hồi upstream | Gỡ block egress/test upstream trở lại | Artifact cold tải thành công, proxy status hồi phục |
+| Warm Maven release JAR | Bytes and SHA-256 recorded pre-outage | Exact JAR retrieved, hash matches |
+| Warm Maven POM | POM cached | Valid POM downloaded, coordinates/deps intact |
+| Cold Maven artifact | Absent from proxy cache, present on test upstream | Failure accurately recorded, never mislabeled a cache hit |
+| New Maven build on clean runner | All dependencies/plugins route via Nexus | Build/verify passes during upstream isolation when assets suffice |
+| Stale Maven snapshot metadata | Snapshot cached, upstream unreachable | Actual served metadata/assets recorded; never claim fresh unverified |
+| npm package with lockfile | Package + transitive tarballs warmed | <code>npm ci</code> succeeds, integrity valid |
+| Docker exact manifest digest | Manifest, config, layers warmed | Pull succeeds from clean client, digest matches |
+| Uncached new Docker tag | Upstream has tag, never pulled via proxy | Expected failure recorded and categorized |
+| Negative cache | Test path previously returned 404 | Distinguish TTL-held 404 from post-invalidate/expiry behavior |
+| Upstream recovery | Remove egress block / restore test upstream | Cold artifact downloads cleanly, proxy status recovers |
 
-### Chỉ số đo gợi ý
+### Suggested Metrics
 
-**Tỷ lệ phục vụ yêu cầu trong outage**:
+**Outage request servability rate**:
 
 ~~~text
 Availability (%) =
-  100 × (số request test thành công và đúng nội dung)
-        / (tổng số request test hợp lệ)
+  100 × (valid test requests succeeded with accurate content)
+        / (total valid test requests)
 ~~~
 
-**Tỷ lệ hoàn thành build trong outage**:
+**Outage build completion rate**:
 
 ~~~text
 Offline-upstream build success (%) =
-  100 × (số CI build hoàn tất khi upstream bị cô lập)
-        / (tổng số CI build chạy trong thử nghiệm)
+  100 × (CI builds completed during upstream isolation)
+        / (total CI builds executed in test)
 ~~~
 
-Đây là **chỉ số thực nghiệm**, không phải SLA tự động của Nexus. Phải mô tả mẫu workload, thời gian, version Nexus, điều kiện TTL, tỷ lệ cache warm, endpoint, trạng thái client cache và topology. Một tỷ lệ cao với 10 request được lựa chọn sẵn **không** chứng minh mọi build trong tổ chức đều sống sót khi upstream mất kết nối.
+These are **empirical metrics**, not automatic Nexus SLAs. Document workload sample, duration, Nexus version, TTL conditions, cache warm ratio, endpoints, client cache state, and topology. A high score across 10 cherry-picked requests does **not** prove every organizational build survives an upstream outage.
 
-Nên theo dõi thêm:
+Also monitor:
 
-- P50/P95/P99 latency của download, kể cả timeout.
-- HTTP status theo repo/format/path và số lần thử remote.
-- Cache hit/miss từ log/metrics nếu deployment có cung cấp.
-- Số asset cần có nhưng chưa cache (*coverage gap*).
-- Kích thước blob store và số lượng download dẫn đến cache tăng.
-- Thời điểm nhận biết outage, thời gian auto-blocked và thời gian phục hồi sau khi upstream trở lại.
+- P50/P95/P99 download latency, including timeouts.
+- HTTP status codes per repo/format/path and remote attempt counts.
+- Cache hit/miss counters from logs/metrics where exposed by deployment.
+- Uncached needed assets (*coverage gaps*).
+- Blob store growth and downloads expanding cache size.
+- Outage detection time, auto-block duration, and recovery time after upstream returns.
 
-## 16. Những cách tăng khả năng phục vụ khi upstream mất kết nối
+## 16. Ways to Improve Servability During Upstream Outages
 
-### 16.1 Pin phiên bản, dùng lockfile và artifact bất biến
+### 16.1 Pin Versions, Use Lockfiles, and Enforce Immutability
 
-Một CI build sử dụng version cố định, dependency lock và checksum sẽ dễ **warm toàn bộ dependency graph** hơn so với dùng version range, <code>latest</code>, <code>SNAPSHOT</code> hoặc image tag có thể bị thay đổi. Điều này cũng giúp kiểm soát rủi ro supply-chain.
+CI builds using pinned versions, dependency lockfiles, and checksums make it far easier to **warm the entire dependency graph** than using version ranges, <code>latest</code>, <code>SNAPSHOT</code>, or mutable image tags. This also reduces supply chain risk.
 
-**Không biến proxy cache thành nguồn tin cậy duy nhất về bản release.** Nếu artifact quan trọng cần lưu dài hạn hoặc có chính sách bất biến, cân nhắc copy/promote bản đã được phép vào **hosted nội bộ**, với quy trình kiểm tra nguồn, license và checksum. Hosted phục vụ dữ liệu mà tổ chức quản lý và không cần đi upstream cho đúng asset đó.
+**Do not treat a proxy cache as your sole trusted store for releases.** If critical artifacts need long-term retention or strict immutability, consider copying/promoting approved versions into an **internal hosted repository** with origin, license, and checksum verification. Hosted serves organization-managed artifacts without needing upstream access for those assets.
 
-### 16.2 Warm cache có chủ đích
+### 16.2 Purposeful Cache Warming
 
-Khi sắp có release lớn, chạy job trên môi trường có upstream hoạt động để:
+Ahead of major releases, run a job while upstreams are healthy to:
 
-1. Resolve dependency Maven/Gradle từ Nexus bằng local cache sạch.
-2. Cài <code>npm ci</code> với lockfile từ registry Nexus.
-3. Pull chính xác Docker manifest/index và platform layer cần thiết.
-4. Ghi danh sách asset/digest thực đã được tải và kiểm tra.
-5. Diễn tập lại khi test upstream bị cô lập để xác nhận **không còn cache miss**.
+1. Resolve Maven/Gradle dependencies through Nexus using a clean local cache.
+2. Run <code>npm ci</code> with lockfiles against the Nexus registry.
+3. Pull exact required Docker manifests/indexes and platform layers.
+4. Inventory actual downloaded assets/digests and verify checksums.
+5. Rehearse with test upstream isolated to confirm **zero cache misses**.
 
-**Prewarm không phải đồng bộ toàn kho upstream.** Những version mới phát sinh sau prewarm hoặc optional dependency chưa gặp sẽ vẫn không có.
+**Prewarming does not sync the entire upstream.** Versions released after prewarming or previously unhit optional dependencies will still be absent.
 
-### 16.3 Thiết kế thời hạn cache hợp lý
+### 16.3 Design Sensible Cache Expiration
 
-Đánh đổi thường gặp:
+Common trade-offs:
 
-| Ưu tiên | Điều chỉnh cân nhắc | Cái giá phải trả |
+| Priority | Consideration | Cost |
 |---|---|---|
-| Độ mới của snapshot/tag | Làm mới metadata thường xuyên | Phụ thuộc upstream hơn khi refresh |
-| Khả năng đọc release bất biến | Cho phép cache nội dung đủ lâu theo policy | Cần xác nhận checksum và khả năng bất biến |
-| Giảm request not-found | Bật negative cache với TTL phù hợp | Version vừa xuất hiện có thể bị 404 tạm |
-| Giảm thời gian fail khi remote lỗi | Timeout hợp lý, giám sát và auto-blocking | Timeout quá ngắn có thể tạo lỗi giả khi upstream chậm |
+| Snapshot/tag freshness | Refresh metadata frequently | Higher upstream dependence during refreshes |
+| Immutable release readability | Cache content long enough per policy | Requires checksum verification and immutability assurance |
+| Reduce not-found traffic | Enable negative cache with fitting TTL | Newly published versions may return temporary 404s |
+| Fail fast on remote faults | Reasonable timeouts, monitoring, and auto-blocking | Too short a timeout risks false failures on slow upstreams |
 
-Không có một TTL tối ưu cho mọi Maven/npm/Docker repository. Áp dụng theo loại nội dung và tỷ lệ update; thử nghiệm với version Nexus thực tế và theo dõi kết quả.
+No single TTL is optimal for all Maven/npm/Docker repositories. Tailor by content type and update cadence; validate against your Nexus version and monitor outcomes.
 
-### 16.4 Xác định mức độ sẵn sàng theo nhu cầu kinh doanh
+### 16.4 Define Availability Tiers by Business Need
 
-Phân loại workload:
+Classify workloads:
 
-- **Mức cần thiết để triển khai rollback:** phải bảo đảm artifact release có thể lấy từ hosted hoặc cache được xác minh, có backup và khả năng phục hồi.
-- **Mức phục vụ build định kỳ:** có thể chấp nhận trì hoãn một số dependency mới khi upstream outage.
-- **Mức thử nghiệm snapshot/nightly:** chấp nhận rủi ro freshness cao hơn, dùng thông báo rõ ràng khi tạm ngừng.
+- **Deployment & rollback critical:** release artifacts must be guaranteed via hosted repos or verified caches, backed up and restorable.
+- **Routine builds:** can tolerate delays on brand-new dependencies during upstream outages.
+- **Experimental snapshots/nightlies:** accept higher freshness variance with clear disruption notices.
 
-Nexus proxy chỉ là một phần của chiến lược; vẫn phải thiết kế storage, database, backup/restore, quyền read, TLS, rate limit và CI runner availability.
+Nexus proxies are only one layer; you still need sound storage, database, backup/restore, read RBAC, TLS, rate-limit management, and CI runner availability.
 
-## 17. Runbook khi upstream thật sự mất kết nối
+## 17. Runbook for a Real Upstream Outage
 
-### Phát hiện
+### Detection
 
-Những tín hiệu thường gặp:
+Common signals:
 
-- Nhiều CI job đồng loạt báo lỗi resolve dependency hoặc pull image.
-- Nexus proxy ghi lỗi remote connection, timeout hoặc auto-blocked.
-- Request artifact **đã từng tải** vẫn hoạt động trong khi version mới thất bại.
-- Maven Central/npm/Docker upstream có sự cố hoặc kết nối egress bị gián đoạn.
+- Multiple CI jobs fail dependency resolution or image pulls simultaneously.
+- Nexus proxies log remote connection errors, timeouts, or auto-blocked status.
+- **Previously downloaded** artifacts still work while new versions fail.
+- Maven Central/npm/Docker upstream reports an outage or egress links drop.
 
-**Đầu tiên xác minh Nexus thực sự khỏe:** UI/API, database, blob store, network ingress và account access. Đừng đổ lỗi upstream khi chính Nexus không đọc được cache.
+**Verify Nexus itself is healthy first:** UI/API, database, blob store, ingress networking, and account access. Do not blame upstream when Nexus itself cannot read its cache.
 
-### Phân loại tác động
+### Impact Triage
 
-1. Ghi proxy repository, URL upstream và khoảng thời gian lỗi.
-2. Phân loại request theo **hosted vs proxy vs group** và định dạng Maven/npm/Docker.
-3. Tách lỗi **cache miss** khỏi lỗi **refresh metadata**, quyền 401/403, negative cache 404 và lỗi storage.
-4. Xác định pipeline nào có thể dùng artifact được pin/version cố định; pipeline nào cần dependency mới.
-5. Đánh giá khả năng dùng **hosted nội bộ** cho artifact đã được phê duyệt, tránh chuyển URL sang nguồn không kiểm soát.
+1. Record affected proxy repositories, upstream URLs, and failure window.
+2. Separate requests by **hosted vs. proxy vs. group** and Maven/npm/Docker format.
+3. Distinguish **cache misses** from **metadata refreshes**, 401/403 permissions, 404 negative caches, and storage errors.
+4. Identify which pipelines can rely on pinned/cached artifacts and which require new dependencies.
+5. Assess using **internal hosted** repos for approved artifacts instead of switching URLs to unvetted sources.
 
-### Ổn định dịch vụ
+### Stabilizing the Service
 
-- Tránh lặp vô hạn request từ hàng nghìn CI job khiến Nexus và upstream tăng tải.
-- Có thể tạm dừng job cần dependency **chưa cache** hoặc thay đổi lịch release; không tự chỉnh TTL toàn bộ repository trong lúc khẩn cấp.
-- Giữ endpoint Nexus ổn định cho các client đang dùng; không đổi group member/order hoặc mở anonymous access chỉ để “cho build chạy”.
-- Không vô hiệu xác minh TLS, tải artifact từ mirror không tin cậy hoặc bỏ qua checksum.
-- Phối hợp với network/DBA để xác định DNS, CA, firewall, proxy outbound, quota và thời gian timeout.
+- Prevent infinite retry loops across thousands of CI jobs that overload Nexus and upstream.
+- Pause jobs requiring **uncached** dependencies or adjust release windows; never globally rewrite TTLs during an emergency.
+- Keep Nexus endpoints stable for clients; do not reorder group members or open anonymous access just to “keep builds green.”
+- Never disable TLS verification, point to untrusted mirrors, or skip checksum verification.
+- Coordinate with network/DBA teams on DNS, CAs, firewalls, outbound proxies, quotas, and timeouts.
 
-### Phục hồi và xác minh
+### Recovery and Verification
 
-1. Khôi phục kết nối Nexus → upstream theo quy trình thay đổi.
-2. Xác nhận proxy trở về trạng thái remote hoạt động, không còn lỗi auth/TLS.
-3. Đọc lại một **warm asset** và tải một **cold asset** vốn thất bại trong outage.
-4. Kiểm tra snapshot/npm metadata mới nếu workload cần; khi áp dụng invalidate cache, chỉ dùng thao tác quản trị được Nexus hỗ trợ.
-5. Chạy lại Maven verify, npm ci và Docker pull ở runner sạch cho đúng nhóm dependency.
-6. Kiểm tra checksum/digest và log, xác nhận không có artifact sai do thay đổi cache/group.
-7. Ghi timeline, tác động, cache coverage, nguyên nhân và hành động phòng ngừa.
+1. Restore Nexus → upstream connectivity under change control.
+2. Confirm proxies return to healthy remote status without auth/TLS errors.
+3. Re-read a **warm asset** and fetch a **cold asset** that failed during the outage.
+4. Verify updated snapshot/npm metadata if workloads require it; when invalidating cache, use only Nexus-supported admin actions.
+5. Re-run Maven verify, npm ci, and Docker pull on clean runners for the affected dependency sets.
+6. Check checksums/digests and logs to ensure no wrong artifacts entered via cache/group changes.
+7. Document timeline, impact, cache coverage, root cause, and preventive actions.
 
-**Tránh “xóa toàn bộ proxy cache rồi tải lại” như cách chữa lỗi đầu tiên.** Nếu upstream chưa ổn định, hành động đó làm mất chính khả năng phục vụ nội dung đã warm. Xóa blob store trực tiếp còn có thể phá tính nhất quán metadata và gây mất dữ liệu.
+**Avoid “wiping the whole proxy cache and re-downloading” as a first response.** If upstream remains unstable, wiping destroys your ability to serve warm content. Deleting blob store files directly can also corrupt metadata consistency and lose data.
 
-## 18. Các lỗi phổ biến và cách suy luận
+## 18. Common Errors and Diagnostic Reasoning
 
-| Triệu chứng | Có thể do | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Một số JAR tải được, một số trả 502/504 | Warm cache so với miss/refresh upstream | Test exact JAR/POM, log remote request, kiểm tra TTL |
-| CI Maven thành công trên laptop nhưng fail runner sạch | Laptop có local Maven cache | Dùng <code>-Dmaven.repo.local</code> riêng, kiểm tra request tới Nexus |
-| Maven POM đọc được nhưng JAR không | POM có cache, JAR chưa cache hoặc blob lỗi | Test từng asset và storage/log |
-| Snapshot không cập nhật sau upstream hồi phục | Metadata TTL, negative cache hoặc cache Maven client | Đối chiếu metadata Nexus/upstream, client update policy |
-| npm trả bản cũ dù package mới đã publish | Packument/dist-tag stale, TTL hoặc client cache | Xem <code>npm view</code>, lockfile, registry URL |
-| Docker pull thất bại dù máy khác chạy được | Máy khác đã có layer/image local; proxy thiếu manifest/layer | Thử daemon sạch, ghi tag/digest/platform |
-| Proxy trả 404 dù upstream vừa có package | Negative cache còn hiệu lực, URL sai hoặc upstream không chứa package | Kiểm tra TTL, invalidate theo UI/tài liệu và thử lại |
-| Nexus báo auto-blocked | Remote/TLS/DNS/rate limit/network lỗi | Kiểm tra proxy status và log, sửa nguyên nhân kết nối |
-| Toàn bộ asset đã cache vẫn không đọc được | Repository bị Offline, quyền, DB/blob store hoặc ingress lỗi | Kiểm tra Online, RBAC, backend storage và HTTP status |
-| Cache tăng nhanh và disk đầy | Prewarm quá nhiều version/layer hoặc lưu giữ không kiểm soát | Đo blob store, cleanup policy, compact được hỗ trợ |
+| Some JARs work, others return 502/504 | Warm cache vs. upstream miss/refresh | Test exact JAR/POM, remote request logs, TTLs |
+| Maven CI passes on laptop yet fails on clean runner | Laptop holds local Maven cache | Use isolated <code>-Dmaven.repo.local</code>, trace requests to Nexus |
+| Maven POM downloads yet JAR fails | POM cached, JAR uncached or blob error | Test individual assets and storage/logs |
+| Snapshots do not update after upstream recovers | Metadata TTL, negative cache, or Maven client cache | Compare Nexus/upstream metadata, client update policy |
+| npm returns old copy despite new upstream publish | Stale packument/dist-tag, TTL, or client cache | Inspect <code>npm view</code>, lockfile, registry URL |
+| Docker pull fails while another host works | Other host had local images/layers; proxy lacks manifest/layers | Test on clean daemon, record tag/digest/platform |
+| Proxy returns 404 though upstream has package | Active negative cache, wrong URL, or package absent upstream | Check TTL, invalidate per UI/docs, and retry |
+| Nexus reports auto-blocked | Remote/TLS/DNS/rate-limit/network failure | Inspect proxy status and logs, fix connectivity root cause |
+| All cached assets fail to read | Repository Offline, permissions, DB/blob store, or ingress fault | Check Online state, RBAC, backend storage, and HTTP codes |
+| Cache grows rapidly and fills disk | Over-aggressive prewarming or unbounded retention | Measure blob store, supported cleanup policy, and compaction |
 
-**Phân tích theo asset + trạng thái cache + nguồn request** luôn hữu ích hơn việc chỉ hỏi “Nexus có đang bật cache không?”.
+**Analyzing per asset + cache state + request origin** is always far more useful than merely asking “Does Nexus have caching enabled?”.
 
-## 19. Tình huống thực hành tổng hợp: Maven và Docker khi upstream down
+## 19. Capstone Practice Scenario: Maven and Docker During an Upstream Outage
 
-**Bối cảnh:** một đội sử dụng Nexus cho CI Java và deploy container. Nexus có:
+**Context:** a team uses Nexus for Java CI and container deployments. Nexus hosts:
 
 ~~~text
 maven-central-proxy  -> Maven Central
-maven-releases       -> hosted nội bộ
+maven-releases       -> internal hosted
 maven-public         -> group(maven-releases, maven-central-proxy)
 dockerhub-proxy      -> Docker Hub
 ~~~
 
-Trong tuần trước, các runner đã tải <code>slf4j-api</code>, một số Maven plugin và base image <code>alpine</code>. Hôm nay kết nối từ Nexus tới Maven Central và Docker Hub bị mất.
+Last week, runners downloaded <code>slf4j-api</code>, several Maven plugins, and base image <code>alpine</code>. Today, connectivity from Nexus to Maven Central and Docker Hub drops.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chứng minh Nexus vẫn trả artifact hosted nội bộ.
-2. Kiểm tra một release JAR đã warm qua proxy; lưu SHA-256 trước và trong outage.
-3. Kiểm tra một plugin/dependency **chưa warm** bằng runner Maven local repository sạch.
-4. Kiểm tra một Docker image đã warm đủ manifest/layer và một image/tag mới chưa warm bằng daemon thử nghiệm.
-5. Ghi số lượng thành công, HTTP status, latency, cache state và nguyên nhân.
-6. Đánh giá nên ưu tiên prewarm, pin digest, hosted nội bộ hay thay đổi chính sách TTL.
-7. Sau khi upstream trở lại, xác minh cold package pull thành công và không có sai lệch checksum.
+1. Prove Nexus still serves internal hosted artifacts.
+2. Test a warm release JAR through the proxy; compare SHA-256 before and during the outage.
+3. Test an **uncached** plugin/dependency using a clean Maven local repository runner.
+4. Test a Docker image with fully warm manifests/layers and an uncached new image/tag on a test daemon.
+5. Record success counts, HTTP codes, latencies, cache states, and causes.
+6. Evaluate whether to prioritize prewarming, digest pinning, internal hosted repos, or TTL tuning.
+7. After upstream recovers, confirm cold package pulls succeed with matching checksums.
 
-**Tiêu chí hoàn thành:**
+**Completion criteria:**
 
-- Có phân biệt **Nexus khỏe** và **upstream không khỏe**.
-- Có bằng chứng chính xác asset nào được Nexus phục vụ từ cache.
-- Có ghi rõ **một asset thành công không đại diện cho toàn bộ build**.
-- Các cache miss hoặc stale metadata được giải thích theo trạng thái thực, không tùy tiện chấp nhận 404 như “không tồn tại ở upstream”.
-- Không gây gián đoạn production hay xóa dữ liệu thực trong quá trình thí nghiệm.
+- Clearly separate **Nexus health** from **upstream health**.
+- Provide evidence showing which exact assets Nexus served from cache.
+- Explicitly note **one succeeding asset does not represent an entire build**.
+- Explain cache misses and stale metadata from actual state rather than misinterpreting 404 as “absent upstream.”
+- Cause zero production disruption and delete no real data during testing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một Maven build đã chạy trên laptop vẫn có thể thành công khi Nexus proxy không có warm cache?
-2. Cache hit khác cache miss và stale metadata như thế nào?
-3. Nếu Maven POM đã cache nhưng JAR chưa cache, điều gì xảy ra khi upstream down?
-4. Vì sao không nên tắt cờ Online của Nexus proxy để mô phỏng mất kết nối upstream?
-5. Negative cache giúp giảm tải trong trường hợp nào và có thể gây 404 cũ khi nào?
-6. Vì sao npm có lockfile vẫn cần prewarm transitive tarball?
-7. Vì sao Docker layer tồn tại không đủ chứng minh image có thể pull qua Nexus?
-8. Một Docker tag đã được cache cho amd64 có bảo đảm build arm64 không? Vì sao?
-9. Trong outage, khi nào nên dùng artifact từ hosted nội bộ thay vì tiếp tục chờ proxy?
-10. Tiêu chí nào cho phép kết luận “khả năng phục vụ trong outage đạt yêu cầu của đội”?
+1. Why can a Maven build that ran on a laptop still succeed when the Nexus proxy lacks a warm cache?
+2. How does a cache hit differ from a cache miss and stale metadata?
+3. If a Maven POM is cached while its JAR is uncached, what happens when the upstream goes down?
+4. Why should you not uncheck Online on a Nexus proxy to simulate an upstream outage?
+5. When does negative cache reduce load, and when can it cause stale 404s?
+6. Why does npm with a lockfile still require prewarming transitive tarballs?
+7. Why is the existence of Docker layers insufficient to guarantee an image can pull via Nexus?
+8. Does a Docker tag cached for amd64 guarantee arm64 builds succeed? Why?
+9. During an outage, when should you promote artifacts to internal hosted rather than waiting on a proxy?
+10. Which criteria justify concluding “outage availability meets the team's requirements”?
 
-## 20. Checklist đánh giá khả năng phục vụ
+## 20. Availability Assessment Checklist
 
-- [ ] Đã xác định **Nexus version/edition**, proxy/group/hosted và upstream đúng.
-- [ ] Đã ghi Content/Component Maximum Age, Metadata Maximum Age, Negative Cache TTL.
-- [ ] Thử nghiệm giữ **Nexus repository Online**; chỉ cô lập đường tới upstream trong môi trường được phép.
-- [ ] Có **asset warm**, **asset cold** và **metadata cần refresh** được chuẩn bị trước.
-- [ ] Đã kiểm tra khác biệt **client local cache** và **Nexus proxy cache**.
-- [ ] Đã tải lại warm artifact, so SHA-256 hoặc OCI manifest digest.
-- [ ] Đã kiểm tra đủ Maven POM/JAR/plugin/transitive dependency hoặc npm tarball/metadata hay Docker manifest/layer.
-- [ ] Đã thử cả proxy trực tiếp và group endpoint để đánh giá đúng trải nghiệm CI/CD.
-- [ ] Đã ghi HTTP status, latency, cache hit/miss/remote error và kết quả từng workload.
-- [ ] Đã xác định giới hạn thực tế của proxy: cache chưa có không tự sinh artifact khi upstream down.
-- [ ] Đã có runbook xử lý outage, kế hoạch prewarm/immutable release/backup và tiêu chí phục hồi.
-- [ ] Đã khôi phục kết nối upstream, xác minh cold artifact và metadata, không xóa cache thiếu kiểm soát.
+- [ ] Identified exact **Nexus version/edition**, proxy/group/hosted repos, and upstreams.
+- [ ] Recorded Content/Component Maximum Age, Metadata Maximum Age, and Negative Cache TTL.
+- [ ] Kept **Nexus repository Online** during testing; isolated only the upstream link in an authorized environment.
+- [ ] Prepared **warm assets**, **cold assets**, and **metadata needing refresh** beforehand.
+- [ ] Separated **client local caches** from **Nexus proxy caches**.
+- [ ] Re-downloaded warm artifacts and verified SHA-256 or OCI manifest digests.
+- [ ] Verified full Maven POMs/JARs/plugins/transitive dependencies, npm tarballs/metadata, or Docker manifests/layers.
+- [ ] Tested both direct proxy and group endpoints to validate real CI/CD behavior.
+- [ ] Logged HTTP statuses, latencies, cache hits/misses/remote errors, and per-workload results.
+- [ ] Recognized actual proxy limits: missing caches cannot synthesize artifacts while upstream is down.
+- [ ] Prepared an outage runbook, prewarming/immutable-release/backup plan, and recovery criteria.
+- [ ] Restored upstream connectivity, verified cold artifacts and metadata, without reckless cache deletion.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Nexus proxy có thể giúp hệ thống build tiếp tục hoạt động khi kho nguồn mất kết nối, nhưng chỉ với những nội dung và metadata thật sự có thể phục vụ theo trạng thái cache và chính sách hiện hành.** Availability không phải thuộc tính “bật/tắt” của proxy. Nó phụ thuộc vào **cache coverage, freshness, loại artifact, phiên bản Nexus, network, DB/blob store và hành vi của client**.
+**A Nexus proxy can keep build pipelines running when an upstream loses connectivity, but only for content and metadata genuinely servable under current cache state and policies.** Availability is not a binary “on/off” switch on a proxy. It depends on **cache coverage, freshness, artifact types, Nexus version, networking, DB/blob store health, and client behavior**.
 
-Đánh giá đúng cần có thử nghiệm có kiểm soát: **warm trước → cô lập upstream nhưng giữ Nexus online → thử lại bằng client sạch → so checksum/digest → thử cold asset và metadata → khôi phục upstream**. Khi kết hợp ghim phiên bản, prewarm đúng dependency graph, sử dụng hosted cho artifact quan trọng và theo dõi cache hit/miss, đội DevOps có thể giảm tác động của outage mà không đánh đổi tính toàn vẹn hay khả năng truy vết artifact.
+Accurate evaluation requires controlled testing: **warm beforehand → isolate upstream while keeping Nexus online → retest with clean clients → verify checksums/digests → test cold assets and metadata → restore upstream**. By combining pinned versions, dependency-graph prewarming, hosted storage for critical artifacts, and cache hit/miss monitoring, DevOps teams can limit outage blast radius without sacrificing artifact integrity or traceability.

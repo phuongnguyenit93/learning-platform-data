@@ -1,102 +1,102 @@
-# Thiết kế bản nháp lưu bền và cơ chế tiếp tục theo nghiệp vụ
+# Designing Durable Drafts and Business-Level Resume Mechanisms
 
-## 1. Vì sao cần bản nháp lưu bền?
+## 1. Why are durable drafts needed?
 
-Một hành trình Spring Web Flow thường kéo dài qua nhiều HTTP request. Người dùng có thể nhập thông tin, rời trang, đóng trình duyệt, hết phiên đăng nhập hoặc quay lại sau vài giờ. Nếu dữ liệu chỉ nằm trong bộ nhớ của flow execution, ứng dụng có thể không còn đủ thông tin để tiếp tục hành trình khi execution hoặc session hết hạn.
+A Spring Web Flow journey often spans multiple HTTP requests. Users may enter information, leave the page, close the browser, let their login session expire, or return hours later. If data lives solely in a flow execution's memory, the application may no longer have enough information to continue the journey when the execution or session expires.
 
-Với các nghiệp vụ như đặt chỗ, đăng ký hồ sơ, tạo đơn hàng hoặc khai báo nhiều bước, người dùng thường cần khả năng:
+For workflows such as bookings, profile registration, order creation, or multi-step declarations, users typically need the ability to:
 
-- Lưu phần thông tin đã nhập và tiếp tục sau.
-- Đăng nhập lại rồi mở đúng bản nháp của mình.
-- Tiếp tục từ một bước nghiệp vụ hợp lệ sau khi flow execution cũ không còn.
-- Tránh mất dữ liệu khi request bị gửi lại hoặc hai tab cùng chỉnh sửa.
-- Ngăn người dùng khác đoán ID bản nháp và truy cập dữ liệu.
+- Save entered information and continue later.
+- Sign back in and open their exact draft.
+- Resume from a valid business step after the old flow execution is gone.
+- Prevent data loss when requests are retried or two tabs edit concurrently.
+- Prevent other users from guessing a draft ID and accessing the data.
 
-Giải pháp là lưu **bản nháp nghiệp vụ** vào kho dữ liệu bền vững và dùng Spring Web Flow để điều phối giao diện, state và event. Flow execution có thể được tiếp tục nếu repository còn giữ trạng thái; nếu execution đã hết hạn, ứng dụng có thể tạo execution mới từ bản nháp đã lưu sau khi kiểm tra quyền và trạng thái nghiệp vụ.
+The solution is to persist a **business draft** in a durable data store and use Spring Web Flow to orchestrate views, states, and events. A flow execution can resume if the repository still holds its state; if the execution expired, the application can create a new execution from the saved draft after verifying permissions and business state.
 
-Bài học này thuộc chương **Dữ liệu và giao dịch** của module **SPRING_WEB_FLOW**. Khi mô hình hóa hành trình nhiều bước bằng state, event, transition và subflow, cần phân biệt trạng thái điều phối của flow với dữ liệu nghiệp vụ cần tồn tại lâu dài. Việc tách hai loại trạng thái giúp tích hợp Spring MVC, quản lý phiên, xử lý giao dịch và phục hồi luồng có thể dự đoán.
+This lesson belongs to the **Data and Transactions** chapter of the **SPRING_WEB_FLOW** module. When modeling a multi-step journey with states, events, transitions, and subflows, distinguish flow orchestration state from long-lived business data. Separating the two makes Spring MVC integration, session management, transaction handling, and workflow recovery predictable.
 
-## 2. Phân biệt flow execution với bản nháp nghiệp vụ
+## 2. Distinguishing flow execution from business draft
 
-Hai loại dữ liệu này phục vụ hai mục đích khác nhau:
+These two types of data serve different purposes:
 
-| Thành phần | Nội dung | Vòng đời |
+| Component | Contents | Lifecycle |
 | --- | --- | --- |
-| Flow execution | State hiện tại, event, scope, dữ liệu điều phối và vị trí tiếp tục flow | Theo repository và chính sách lưu execution của Web Flow |
-| Bản nháp nghiệp vụ | Dữ liệu người dùng đã nhập, chủ sở hữu, trạng thái nghiệp vụ, phiên bản và thời hạn | Theo chính sách nghiệp vụ, có thể tồn tại sau khi flow hoặc HTTP session kết thúc |
+| Flow execution | Current state, events, scopes, orchestration data, and continuation position | Governed by Web Flow's repository and execution retention policy |
+| Business draft | User-entered data, owner, business status, version, and expiration | Governed by business policy; can outlive the flow or HTTP session |
 
-**FlowExecutionRepository** của Spring Web Flow quản lý việc lưu và khôi phục trạng thái execution theo cấu hình ứng dụng. Repository có thể dùng cơ chế lưu trữ phía máy chủ hoặc continuation theo cấu hình. Khả năng tiếp tục một execution phụ thuộc vào repository, session, execution key và thời hạn lưu trạng thái.
+Spring Web Flow's **`FlowExecutionRepository`** manages saving and restoring execution state as configured. The repository may use server-side storage or continuation-based storage depending on configuration. Whether an execution can be resumed depends on the repository, session, execution key, and retention limits.
 
-Bản nháp nghiệp vụ nên được lưu riêng trong cơ sở dữ liệu hoặc kho dữ liệu bền vững. Nó không biến mất chỉ vì flow execution không còn được lưu. Khi người dùng quay lại, ứng dụng có thể tải bản nháp, kiểm tra trạng thái và mở một flow execution mới để tiếp tục từ bước phù hợp.
+Business drafts should be stored separately in a database or durable store. They do not vanish just because a flow execution is no longer retained. When the user returns, the application can load the draft, verify its status, and open a new flow execution to continue from the right step.
 
-Không nên coi flow execution key là ID bản nháp, hoặc coi việc còn execution key là bằng chứng người dùng có quyền truy cập. Execution key phục vụ định vị trạng thái flow; quyền truy cập bản nháp phải được xác minh ở tầng nghiệp vụ.
+Never treat a flow execution key as a draft ID, or treat possessing an execution key as proof of authorization. Execution keys locate flow state; draft access control must be verified at the business layer.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng mở hành trình"] --> B["Spring Web Flow"]
+    A["User opens journey"] --> B["Spring Web Flow"]
     B --> C["Flow execution repository"]
-    C --> D["Lưu/khôi phục state và continuation"]
+    C --> D["Save/restore state and continuation"]
     B --> E["BookingService"]
-    E --> F["Kho bản nháp bền vững"]
-    F --> G["Bản nháp, chủ sở hữu, trạng thái, version"]
-    H["Người dùng quay lại"] --> I["Xác thực và kiểm tra quyền"]
+    E --> F["Durable draft store"]
+    F --> G["Draft, owner, status, version"]
+    H["User returns"] --> I["Authenticate and check permissions"]
     I --> F
-    F --> J["Tạo hoặc tiếp tục flow phù hợp"]
+    F --> J["Create or resume appropriate flow"]
     J --> B
 ~~~
 
-Flow điều khiển hành trình; kho dữ liệu nghiệp vụ giữ nội dung cần phục hồi. Hai cơ chế phối hợp với nhau nhưng không thay thế nhau.
+The flow drives the journey; the business data store holds recoverable content. The two mechanisms work together without replacing each other.
 
-## 3. Thiết kế vòng đời của bản nháp
+## 3. Designing the draft lifecycle
 
-Trước khi triển khai, hãy xác định rõ các trạng thái nghiệp vụ và những chuyển đổi được phép. Một bản nháp đặt chỗ có thể có vòng đời:
+Before implementing, define business statuses and allowed transitions clearly. A booking draft might follow this lifecycle:
 
-| Trạng thái | Ý nghĩa | Hành động được phép |
+| Status | Meaning | Allowed actions |
 | --- | --- | --- |
-| **DRAFT** | Đang nhập, chưa xác nhận | Sửa, lưu, tiếp tục hoặc hủy |
-| **SUBMITTED** | Đã gửi yêu cầu chính thức | Xem kết quả; không sửa như bản nháp |
-| **CANCELLED** | Người dùng đã hủy | Xem thông tin hoặc tạo bản mới |
-| **EXPIRED** | Quá thời hạn nghiệp vụ | Bắt đầu lại hoặc yêu cầu hỗ trợ theo chính sách |
+| **DRAFT** | In progress, unconfirmed | Edit, save, resume, or cancel |
+| **SUBMITTED** | Official request submitted | View outcome; no longer editable as a draft |
+| **CANCELLED** | Cancelled by user | View info or start a new one |
+| **EXPIRED** | Past business deadline | Restart or request support per policy |
 
-Không để giao diện quyết định trạng thái chỉ bằng một hidden field. Trạng thái phải được quản lý bởi service/domain ở phía máy chủ. Mỗi command cần kiểm tra trạng thái hiện tại trước khi thay đổi.
+Never let the UI determine status solely via a hidden field. Status must be managed by the server-side service/domain. Every command must check the current status before mutating it.
 
-Một cấu trúc dữ liệu bản nháp có thể gồm:
+A draft data structure might include:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| **id** | Định danh bản nháp |
-| **ownerId** | Chủ sở hữu được xác định từ ngữ cảnh xác thực |
-| **status** | Trạng thái nghiệp vụ hiện tại |
-| **version** | Phát hiện cập nhật đồng thời |
-| **createdAt**, **updatedAt** | Theo dõi thời điểm tạo và lưu |
-| **expiresAt** | Thời hạn bản nháp theo chính sách |
-| Các trường nghiệp vụ | Dữ liệu đã nhập cần thiết để tiếp tục |
-| **submittedAt** hoặc **completedAt** | Thời điểm hoàn tất nếu có |
+| **id** | Draft identifier |
+| **ownerId** | Owner determined from authenticated context |
+| **status** | Current business status |
+| **version** | Detects concurrent updates |
+| **createdAt**, **updatedAt** | Tracks creation and save timestamps |
+| **expiresAt** | Draft deadline per policy |
+| Business fields | Entered data needed to continue |
+| **submittedAt** or **completedAt** | Completion timestamp if applicable |
 
-Chỉ lưu dữ liệu cần để tiếp tục nghiệp vụ. Không lưu mật khẩu, access token, thông tin thẻ thanh toán hoặc bí mật tích hợp trong bản nháp. Nếu cần tham chiếu tới dữ liệu nhạy cảm, hãy dùng ID hoặc token an toàn được quản lý bởi hệ thống chuyên trách.
+Store only the data needed to resume business work. Never store passwords, access tokens, payment card details, or integration secrets in a draft. If sensitive data must be referenced, use an ID or secure token managed by a dedicated vault/system.
 
-## 4. Lưu bản nháp theo các checkpoint nghiệp vụ
+## 4. Saving drafts at business checkpoints
 
-Không nhất thiết phải ghi cơ sở dữ liệu sau mỗi lần người dùng thay đổi một ký tự. Hãy xác định các checkpoint có ý nghĩa, chẳng hạn:
+You do not need to write to the database every time a user types a character. Define meaningful checkpoints, such as:
 
-- Người dùng chọn “Lưu bản nháp”.
-- Người dùng chuyển từ bước thông tin cá nhân sang bước dịch vụ.
-- Người dùng hoàn tất một phần quan trọng của biểu mẫu.
-- Flow sắp chuyển sang bước xác nhận và cần lưu trạng thái mới nhất.
+- The user clicks "Save draft".
+- The user moves from the personal details step to the service selection step.
+- The user completes a major section of the form.
+- The flow is about to enter the confirmation step and needs the latest state persisted.
 
-Mỗi lần lưu nên là một giao dịch ngắn, hoàn tất trước khi phản hồi request. Không mở một transaction cơ sở dữ liệu rồi giữ nó trong suốt thời gian người dùng đọc form hoặc chờ xác nhận. Người dùng có thể dừng nhiều phút hoặc nhiều giờ; transaction dài sẽ giữ lock và tài nguyên kết nối không cần thiết.
+Each save should be a short transaction completing before the request responds. Never open a database transaction and hold it while the user reads forms or waits to confirm. Users may pause for minutes or hours; long transactions hold locks and connection resources unnecessarily.
 
-Một luồng lưu điển hình:
+A typical save flow:
 
-1. Nhận form model đã được binding.
-2. Xác thực cấu trúc và quy tắc nghiệp vụ.
-3. Xác định người dùng hiện tại từ security context.
-4. Tải bản nháp theo cả ID và chủ sở hữu.
-5. Kiểm tra bản nháp còn ở trạng thái có thể sửa.
-6. Áp dụng các trường được phép và lưu trong transaction.
-7. Trả về version mới cùng thông tin cần hiển thị.
+1. Receive the bound form model.
+2. Validate structure and business rules.
+3. Identify the current user from the security context.
+4. Load the draft by both ID and owner.
+5. Verify the draft is still in an editable status.
+6. Apply allowed fields and save inside a transaction.
+7. Return the new version along with display information.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Service
@@ -144,13 +144,13 @@ public class BookingDraftService {
 }
 ~~~
 
-Ví dụ giả định entity dùng optimistic locking và repository có truy vấn theo cả ID lẫn owner ID. Phương thức updateFrom chỉ áp dụng những trường được phép của form model; nó không sao chép toàn bộ request vào entity. Việc kiểm tra version tường minh giúp trả lỗi xung đột dễ hiểu; annotation @Version ở entity vẫn cần để cơ sở dữ liệu phát hiện race condition xảy ra giữa lúc đọc và lúc ghi.
+This example assumes the entity uses optimistic locking and the repository queries by both ID and owner ID. `updateFrom` applies only permitted fields from the form model; it does not copy the entire request onto the entity. Explicit version checking yields clear conflict errors; `@Version` on the entity is still required so the database catches races occurring between read and write.
 
-## 5. Chống ghi đè khi nhiều tab hoặc nhiều request cùng sửa
+## 5. Preventing overwrites when multiple tabs or requests edit concurrently
 
-Người dùng có thể mở cùng bản nháp ở hai tab. Tab A và tab B đều đọc version 4. Sau đó tab A lưu trước, tạo version 5. Nếu tab B tiếp tục ghi mà không kiểm tra version, dữ liệu mới của A có thể bị ghi đè.
+A user may open the same draft in two tabs. Tab A and Tab B both read version 4. Tab A saves first, creating version 5. If Tab B proceeds to write without checking the version, A's newer data can be overwritten.
 
-Dùng optimistic locking để phát hiện trường hợp này:
+Use optimistic locking to detect this case:
 
 ~~~java
 @Entity
@@ -167,26 +167,26 @@ public class BookingDraft {
     @Version
     private long version;
 
-    // Các trường dữ liệu nghiệp vụ và phương thức domain.
+    // Business fields and domain methods.
 }
 ~~~
 
-Form hoặc command gửi kèm version đã đọc. Khi lưu, service kiểm tra version mong đợi và cập nhật trong transaction. Nếu version không còn khớp, ứng dụng nên:
+The form or command carries the read version. On save, the service verifies the expected version and updates within a transaction. If the version no longer matches, the application should:
 
-- Giữ bản nháp đã lưu trước đó.
-- Thông báo rằng dữ liệu đã được cập nhật ở nơi khác.
-- Cho phép tải lại dữ liệu mới và người dùng quyết định chỉnh sửa lại.
-- Tránh tự động ghi đè mà không có quy tắc hợp nhất rõ ràng.
+- Preserve the previously saved draft.
+- Notify the user that the data was updated elsewhere.
+- Allow reloading the new data so the user can decide how to re-edit.
+- Avoid silent overwrites without explicit merge rules.
 
-@Version không thay thế kiểm tra quyền sở hữu hoặc kiểm tra trạng thái. Nó chỉ giúp phát hiện xung đột cập nhật đồng thời.
+`@Version` does not replace ownership checks or status checks. It only detects concurrent update conflicts.
 
-Nếu nghiệp vụ cho phép nhiều người cùng chỉnh sửa, cần thiết kế chính sách cộng tác riêng, ví dụ khóa chỉnh sửa, phân vùng trường dữ liệu hoặc cơ chế hợp nhất. Không mặc định rằng một bản nháp có thể được nhiều người sửa an toàn chỉ vì mỗi request đều có transaction.
+If business rules allow multiple collaborators to edit together, design explicit collaboration policies—such as edit locks, field partitioning, or merge rules. Never assume a draft is safe for multi-user editing simply because each request runs in a transaction.
 
-## 6. Tổ chức flow để lưu và tiếp tục bản nháp
+## 6. Structuring the flow to save and resume drafts
 
-Flow nên giữ ID bản nháp và các dữ liệu tạm cần thiết để điều phối. Nội dung bền vững được đọc và ghi qua service. Một form DTO nhỏ giúp giới hạn dữ liệu binding.
+The flow should retain the draft ID and temporary orchestration data. Durable content is read and written via services. A small form DTO restricts bound input.
 
-Ví dụ minh họa flow:
+Illustrative flow example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -238,78 +238,78 @@ Ví dụ minh họa flow:
 </flow>
 ~~~
 
-Đây là ví dụ mô tả cấu trúc, cần điều chỉnh cú pháp expression, mapping form và cách xử lý validation theo phiên bản Web Flow của dự án. Các action-state tách event người dùng khỏi thao tác persistence. Trong triển khai thực tế, service cần nhận version mong đợi, trả kết quả hoặc phát sinh lỗi nghiệp vụ phù hợp; flow phải có nhánh xử lý validation và conflict.
+This structural example requires adapting expression syntax, form mappings, and validation handling to your project's Web Flow version. Action-states decouple user events from persistence operations. In real implementations, the service takes the expected version, returns results or throws appropriate business errors, and the flow includes validation and conflict branches.
 
-## 7. Tiếp tục theo nghiệp vụ khi flow execution còn tồn tại
+## 7. Resuming by business logic while the flow execution still exists
 
-Khi người dùng quay lại và flow execution cũ vẫn còn trong repository, ứng dụng có thể tiếp tục execution đó theo cơ chế Web Flow. Execution key hoặc continuation được sử dụng để tìm trạng thái tương ứng, tùy cấu hình repository.
+When a user returns and the old flow execution still lives in the repository, the application can resume that execution via Web Flow's mechanism. An execution key or continuation locates the corresponding state depending on repository settings.
 
-Tuy nhiên, trước khi xử lý request tiếp tục, ứng dụng vẫn cần bảo đảm:
+However, before processing a resume request, the application still must ensure:
 
-- Người dùng đã xác thực và session còn hợp lệ.
-- Bản nháp thuộc người dùng hiện tại hoặc người dùng có quyền truy cập.
-- Trạng thái nghiệp vụ vẫn cho phép tiếp tục.
-- Thời hạn bản nháp chưa hết.
-- Các điều kiện có thể thay đổi từ lần lưu trước đã được kiểm tra lại.
+- The user is authenticated and the session is valid.
+- The draft belongs to the current user or the user has access permission.
+- Business status still permits continuing.
+- The draft has not expired.
+- Preconditions that could have changed since the last save are re-checked.
 
-Flow state có thể đã được lưu từ trước, trong khi bản nháp trong cơ sở dữ liệu đã thay đổi bởi một request khác hoặc một quy trình nền. Vì vậy, không nên tin tuyệt đối dữ liệu snapshot trong flow scope cho những quyết định nghiệp vụ quan trọng. Trước khi xác nhận, service cần tải hoặc kiểm tra lại trạng thái bền vững.
+Flow state may have been saved earlier while the database draft changed via another request or a background process. Therefore, never place blind trust in snapshot data inside flow scope for critical business decisions. Before confirming, the service must reload or re-verify durable state.
 
-## 8. Khôi phục khi flow execution đã hết hạn
+## 8. Recovering when the flow execution has expired
 
-Nếu session hết hạn, execution bị xóa hoặc continuation không còn hợp lệ, người dùng có thể không tiếp tục được flow cũ. Đây không nhất thiết là mất bản nháp. Nếu bản nháp đã được lưu bền vững, ứng dụng có thể bắt đầu một flow execution mới.
+If the session expires, the execution is evicted, or the continuation becomes invalid, the user cannot resume the old flow. That does not have to mean losing the draft. If the draft was durably persisted, the application can start a fresh flow execution.
 
-Quy trình tiếp tục từ bản nháp:
+Draft resume workflow:
 
-1. Người dùng mở danh sách bản nháp hoặc liên kết tiếp tục.
-2. Ứng dụng xác thực người dùng.
-3. Service tải bản nháp bằng ID và owner ID; không chỉ tìm theo ID.
-4. Service kiểm tra trạng thái, thời hạn và quyền tiếp tục.
-5. Ứng dụng xác định state nghiệp vụ phù hợp để bắt đầu flow mới.
-6. Flow mới tải form model từ bản nháp và tiếp tục hành trình.
-7. Trước thao tác quan trọng, service kiểm tra lại version và trạng thái.
+1. User opens the drafts list or a resume link.
+2. Application authenticates the user.
+3. Service loads the draft by ID and owner ID—never by ID alone.
+4. Service checks status, expiration, and permission to resume.
+5. Application determines the appropriate business state to start the new flow.
+6. New flow loads the form model from the draft and continues the journey.
+7. Before critical operations, the service re-checks version and status.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng chọn Tiếp tục bản nháp"] --> B{"Execution cũ còn hợp lệ?"}
-    B -- "Có" --> C["Khôi phục flow execution"]
-    B -- "Không" --> D["Xác thực người dùng"]
-    D --> E["Tải bản nháp theo ID và owner"]
-    E --> F{"Còn hạn và được phép tiếp tục?"}
-    F -- "Không" --> G["Thông báo hết hạn hoặc không có quyền"]
-    F -- "Có" --> H["Tạo flow execution mới"]
-    H --> I["Nạp dữ liệu từ bản nháp"]
-    C --> J["Kiểm tra trạng thái nghiệp vụ"]
+    A["User chooses Resume draft"] --> B{"Old execution still valid?"}
+    B -- "Yes" --> C["Restore flow execution"]
+    B -- "No" --> D["Authenticate user"]
+    D --> E["Load draft by ID and owner"]
+    E --> F{"Unexpired and permitted to resume?"}
+    F -- "No" --> G["Notify expired or unauthorized"]
+    F -- "Yes" --> H["Create new flow execution"]
+    H --> I["Populate data from draft"]
+    C --> J["Verify business status"]
     I --> J
-    J --> K["Tiếp tục từ bước phù hợp"]
+    J --> K["Continue from appropriate step"]
 ~~~
 
-Không nên cố tái tạo chính xác state UI cũ bằng cách đọc dữ liệu tùy ý từ URL. Bản nháp bền vững nên mô tả tiến trình nghiệp vụ, ví dụ DETAILS_COMPLETED hoặc WAITING_FOR_REVIEW, rồi flow mới chọn state dựa trên trạng thái đó. Cách này giúp thay đổi giao diện hoặc flow definition mà không làm dữ liệu bản nháp phụ thuộc vào ID state cũ.
+Do not attempt to reconstruct exact old UI states by reading arbitrary parameters from URLs. A durable draft should record business progress—such as `DETAILS_COMPLETED` or `WAITING_FOR_REVIEW`—and the new flow selects its starting state from that status. This lets you refactor UI screens or flow definitions without coupling draft records to old state IDs.
 
-Nếu flow definition thay đổi giữa hai lần người dùng quay lại, cần cân nhắc workflowVersion hoặc schemaVersion trong bản nháp. Khi phiên bản cũ không còn tương thích, service có thể chuyển đổi dữ liệu, yêu cầu người dùng xác nhận lại hoặc đưa bản nháp vào trạng thái cần hỗ trợ.
+If the flow definition changes between visits, consider storing a `workflowVersion` or `schemaVersion` on the draft. When an older version is no longer compatible, the service can migrate data, ask the user to re-confirm, or route the draft for support.
 
-## 9. Hết hạn, dọn dẹp và chính sách lưu giữ
+## 9. Expiration, cleanup, and retention policy
 
-Bản nháp cần có thời hạn nghiệp vụ. Ví dụ, một báo giá có thể chỉ có hiệu lực trong 24 giờ; một đơn đăng ký có thể được giữ 30 ngày. Thời hạn cần được lưu ở server và kiểm tra khi tiếp tục hoặc submit.
+Drafts need business lifetimes. For example, a price quote may remain valid for 24 hours; an application form may be kept for 30 days. Expiration must be stored on the server and checked on resume or submit.
 
-Một tác vụ dọn dẹp có thể đánh dấu bản nháp quá hạn thành EXPIRED, sau đó xóa hoặc ẩn dữ liệu theo chính sách lưu giữ. Không nên chỉ dựa vào việc xóa HTTP session để dọn bản nháp, vì bản nháp bền vững có vòng đời độc lập.
+A cleanup job can mark overdue drafts as `EXPIRED`, then delete or archive data per retention policy. Do not rely solely on HTTP session eviction to clean up drafts, since durable drafts have an independent lifecycle.
 
-Chính sách lưu giữ nên xác định:
+A retention policy should define:
 
-- Thời gian bản nháp có thể được tiếp tục.
-- Dữ liệu nào được giữ sau khi hết hạn.
-- Khi nào xóa dữ liệu cá nhân không còn cần thiết.
-- Cách xử lý bản nháp đã gửi hoặc đã hủy.
-- Cách thông báo cho người dùng khi không thể tiếp tục.
+- How long a draft can be resumed.
+- Which data is kept after expiration.
+- When unnecessary personal data is purged.
+- How submitted or cancelled drafts are handled.
+- How users are notified when resumption is no longer possible.
 
-Khi người dùng mở một bản nháp đã hết hạn, không khôi phục nó vào flow như thể vẫn hợp lệ. Hãy hiển thị trạng thái rõ ràng và cung cấp hành động phù hợp, ví dụ tạo yêu cầu mới hoặc liên hệ hỗ trợ.
+When a user opens an expired draft, do not restore it into the flow as if it were still valid. Clearly display its status and offer appropriate next actions, such as starting a new request or contacting support.
 
-## 10. Giao dịch khi xác nhận và tránh xử lý trùng
+## 10. Transactions on confirmation and preventing duplicate processing
 
-Lưu bản nháp và xác nhận nghiệp vụ là hai thao tác khác nhau. Người dùng có thể bấm xác nhận nhiều lần, trình duyệt gửi lại request hoặc mạng bị ngắt sau khi server đã xử lý nhưng trước khi phản hồi đến trình duyệt.
+Saving a draft and confirming a business operation are two distinct operations. Users may click confirm multiple times, browsers may retry requests, or networks may drop after the server finished processing but before the response reached the browser.
 
-Service xác nhận cần có tính idempotent: cùng một yêu cầu xác nhận được gửi lặp lại không tạo nhiều đơn hàng hoặc nhiều khoản thanh toán. Có thể dùng một request ID/idempotency key được tạo và quản lý phía server, cùng ràng buộc duy nhất trong kho dữ liệu.
+The confirmation service must be idempotent: repeated submission of the same confirmation request must not create multiple orders or multiple charges. Use a server-generated and server-managed request ID/idempotency key combined with a unique constraint in the data store.
 
-Ví dụ về nguyên tắc xử lý:
+Conceptual handling example:
 
 ~~~java
 @Transactional
@@ -340,79 +340,78 @@ public SubmissionResult submitDraft(
 }
 ~~~
 
-Đây là ví dụ khái niệm. Trong triển khai thực tế, cần ràng buộc unique cho idempotency key và xử lý xung đột đồng thời trong transaction. Không chỉ dựa vào câu lệnh kiểm tra trước vì hai request có thể cùng kiểm tra “chưa tồn tại” rồi cùng tạo bản ghi.
+This is a conceptual example. In production, enforce a unique constraint on the idempotency key and handle concurrent conflicts inside the transaction. Never rely solely on a pre-check query, since two requests can both see "not found" and both attempt insertion.
 
-Nếu bước xác nhận cần gọi hệ thống ngoài như cổng thanh toán hoặc gửi thông báo, không giữ transaction cơ sở dữ liệu mở trong lúc chờ mạng. Có thể lưu trạng thái yêu cầu và outbox event trong cùng transaction, sau đó worker xử lý tác vụ ngoài theo cơ chế retry/idempotency. Flow chỉ chuyển tới trạng thái hoàn tất khi kết quả nghiệp vụ đạt điều kiện tương ứng.
+If confirmation must invoke external systems such as a payment gateway or notifications, never hold a database transaction open while waiting on the network. Persist request state and an outbox event inside the same transaction, then let a worker handle external calls with retry/idempotency. Transition the flow to completion only once business outcomes satisfy acceptance conditions.
 
-## 11. Bảo mật khi tiếp tục bản nháp
+## 11. Security when resuming drafts
 
-ID bản nháp không phải bí mật và cũng không phải bằng chứng quyền sở hữu. Một người dùng có thể sửa ID trong URL hoặc gửi request thủ công. Mọi thao tác đọc, lưu, tiếp tục, hủy và submit đều phải kiểm tra quyền ở service.
+A draft ID is neither a secret nor proof of ownership. A user can edit an ID in a URL or craft manual requests. Every read, save, resume, cancel, and submit operation must check permissions in the service.
 
-Các nguyên tắc quan trọng:
+Key rules:
 
-- Lấy ownerId từ danh tính đã xác thực ở server.
-- Truy vấn bản nháp bằng cả ID và owner ID hoặc thực hiện authorization tương đương.
-- Không tin owner ID, status, giá tiền hay bước hiện tại do client gửi.
-- Dùng CSRF protection cho request thay đổi dữ liệu theo cấu hình bảo mật của ứng dụng.
-- Không đưa dữ liệu cá nhân hoặc bí mật vào query string, execution key hoặc log.
-- Kiểm tra quyền lại khi người dùng tiếp tục flow sau một khoảng thời gian dài.
-- Không để flow key thay thế kiểm tra quyền truy cập bản nháp.
+- Derive `ownerId` from server-authenticated identity.
+- Query drafts by both ID and owner ID, or enforce equivalent authorization.
+- Never trust client-supplied owner IDs, statuses, prices, or current step names.
+- Enforce CSRF protection on state-changing requests per application security config.
+- Never place personal data or secrets into query strings, execution keys, or logs.
+- Re-verify permissions when a user resumes a flow after a long interval.
+- Never let a flow key substitute for draft access authorization.
 
-Với liên kết tiếp tục được gửi qua email, cần dùng token ngẫu nhiên khó đoán, có thời hạn, có thể thu hồi và chỉ cho phép hành động được giới hạn. Sau khi token được sử dụng, vẫn nên yêu cầu đăng nhập hoặc thực hiện bước xác minh phù hợp với mức độ nhạy cảm của nghiệp vụ.
+For resume links sent by email, use unpredictable random tokens that are time-limited, revocable, and scoped strictly to limited actions. Even after consuming a token, still require login or step-up verification commensurate with business sensitivity.
 
-## 12. Kiểm thử lưu bền và tiếp tục theo nghiệp vụ
+## 12. Testing durable persistence and business-level resume
 
-Kiểm thử cần bao phủ cả flow execution và kho bản nháp.
+Tests must cover both the flow execution and the draft store.
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test case | Setup | Expected result |
 | --- | --- | --- |
-| Lưu và tiếp tục bình thường | Lưu bản nháp, mở lại trong cùng phiên | Form được nạp với dữ liệu đã lưu |
-| Tiếp tục sau khi session hết hạn | Giữ bản nháp trong DB, làm execution cũ không còn | Flow mới được tạo từ bản nháp sau kiểm tra quyền |
-| Người dùng khác mở ID bản nháp | Đăng nhập bằng tài khoản khác | Không đọc hoặc sửa được bản nháp |
-| Bản nháp hết hạn | expiresAt đã qua | Không cho tiếp tục hoặc submit |
-| Hai tab cùng lưu | Cả hai đọc cùng version rồi lần lượt cập nhật | Lần ghi cũ nhận xung đột, không ghi đè âm thầm |
-| Submit bị gửi lặp | Gửi cùng idempotency key nhiều lần | Chỉ có một kết quả nghiệp vụ |
-| Flow definition đổi phiên bản | Bản nháp có workflow version cũ | Chuyển đổi hoặc xử lý tương thích theo chính sách |
-| Lỗi hệ thống ngoài | Gateway lỗi sau khi ghi yêu cầu | Có thể retry an toàn, không tạo giao dịch trùng |
+| Normal save and resume | Save draft, reopen in same session | Form loads with saved data |
+| Resume after session expiration | Keep draft in DB, expire old execution | New flow created from draft after permission check |
+| Another user opens draft ID | Log in with another account | Cannot read or modify the draft |
+| Expired draft | `expiresAt` has passed | Resume and submit rejected |
+| Two tabs save concurrently | Both read same version, then update sequentially | Stale write receives conflict, no silent overwrite |
+| Duplicate submit | Send same idempotency key multiple times | Only one business outcome created |
+| Flow definition changes version | Draft carries older workflow version | Migrated or handled compatibly per policy |
+| External system failure | Gateway fails after recording request | Safe retry possible without creating duplicate transactions |
 
-Nên có các nhóm kiểm thử riêng:
+Include dedicated test groups:
 
-- **Unit test service:** kiểm tra quyền sở hữu, trạng thái, version, thời hạn và idempotency.
-- **Flow test:** kiểm tra state, event, transition và hành vi gọi service lưu/tiếp tục.
-- **Integration test repository:** xác nhận @Version, unique constraint và transaction thực sự hoạt động với cơ sở dữ liệu kiểm thử.
-- **MVC/security test:** kiểm tra đăng nhập, CSRF và quyền truy cập khi mở liên kết tiếp tục.
-- **Recovery test:** mô phỏng execution không còn, sau đó tạo flow mới từ bản nháp.
+- **Service unit tests:** verify ownership, status, version, expiration, and idempotency.
+- **Flow tests:** verify states, events, transitions, and calls to save/resume services.
+- **Repository integration tests:** verify `@Version`, unique constraints, and transactions really work against a test database.
+- **MVC/security tests:** verify login, CSRF, and authorization when opening resume links.
+- **Recovery tests:** simulate missing execution, then launch a new flow from the draft.
 
-Đừng chỉ kiểm tra rằng trang được render. Cần xác nhận dữ liệu đúng chủ sở hữu, đúng version, trạng thái nghiệp vụ hợp lệ và các thao tác không bị thực hiện lặp.
+Do not merely check that a page rendered. Verify data belongs to the right owner, matches the right version, has valid business status, and avoids duplicate execution.
 
-## 13. Quy trình thiết kế cơ chế lưu và tiếp tục
+## 13. Design process for save and resume mechanisms
 
-Khi thêm khả năng lưu bản nháp cho một flow, hãy thực hiện theo trình tự:
+When adding draft-saving capabilities to a flow, follow this order:
 
-1. **Xác định dữ liệu cần phục hồi.** Phân biệt dữ liệu nghiệp vụ bền vững với dữ liệu điều phối UI tạm thời.
-2. **Định nghĩa vòng đời bản nháp.** Chọn status, thời hạn, quyền tiếp tục và điều kiện submit.
-3. **Thiết kế schema và version.** Lưu owner, version, thời điểm cập nhật và workflow/schema version nếu cần.
-4. **Tạo service giao dịch ngắn.** Lưu từng checkpoint qua transaction riêng; không giữ transaction trong lúc người dùng suy nghĩ.
-5. **Giới hạn dữ liệu đầu vào.** Dùng form model riêng, validate phía server và ánh xạ trường được phép.
-6. **Bảo vệ truy cập.** Kiểm tra owner và quyền ở mọi thao tác với bản nháp.
-7. **Tạo đường tiếp tục.** Nếu execution còn hợp lệ thì khôi phục; nếu không, tải bản nháp và tạo flow mới từ trạng thái nghiệp vụ.
-8. **Xử lý đồng thời và gửi lặp.** Dùng optimistic locking, idempotency key và ràng buộc dữ liệu phù hợp.
-9. **Định nghĩa chính sách hết hạn.** Đánh dấu, dọn dẹp và thông báo theo vòng đời nghiệp vụ.
-10. **Kiểm thử phục hồi.** Bao gồm session hết hạn, execution mất, người dùng khác, hai tab và request submit lặp.
+1. **Identify recoverable data.** Separate durable business data from ephemeral UI orchestration state.
+2. **Define the draft lifecycle.** Pick statuses, expiration, resume rights, and submission preconditions.
+3. **Design schema and versioning.** Store owner, version, update timestamps, and workflow/schema version if needed.
+4. **Build short-transaction services.** Persist checkpoints in separate transactions; never hold transactions open while users think.
+5. **Restrict input data.** Use dedicated form models, validate server-side, and map only allowed fields.
+6. **Protect access.** Enforce owner and permission checks on every draft operation.
+7. **Build resume paths.** If the execution is still valid, restore it; otherwise load the draft and start a new flow from its business status.
+8. **Handle concurrency and retries.** Use optimistic locking, idempotency keys, and proper data constraints.
+9. **Define expiration policies.** Mark, clean up, and notify per business lifecycle.
+10. **Test recovery.** Cover expired sessions, lost executions, other users, two tabs, and duplicate submit requests.
 
-Ví dụ, một flow đặt chỗ lưu draftId và draftForm trong flow scope. Mỗi checkpoint gọi BookingDraftService để ghi dữ liệu vào cơ sở dữ liệu. Khi người dùng quay lại, service tải bản nháp theo ID và người dùng hiện tại. Nếu execution cũ đã hết hạn, flow mới được khởi chạy từ bản nháp và chọn state phù hợp theo trạng thái nghiệp vụ. Khi xác nhận, service kiểm tra version, quyền, thời hạn và idempotency trước khi tạo kết quả chính thức.
+For example, a booking flow keeps `draftId` and `draftForm` in flow scope. Each checkpoint invokes `BookingDraftService` to persist data to the database. When the user returns, the service loads the draft by ID and current user. If the old execution expired, a new flow launches from the draft and picks the matching state from its business status. On confirmation, the service checks version, permissions, expiration, and idempotency before creating the official outcome.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-- FlowExecutionRepository và kho bản nháp có cùng nhiệm vụ không? Không. Repository của Web Flow lưu/khôi phục execution; kho bản nháp lưu dữ liệu nghiệp vụ cần tồn tại lâu dài.
-- Vì sao không nên giữ transaction trong toàn bộ flow? Vì flow có thể chờ người dùng lâu, làm giữ connection và lock không cần thiết.
-- Dữ liệu bản nháp nên được lưu khi nào? Tại các checkpoint nghiệp vụ đã xác định hoặc khi người dùng chủ động lưu.
-- Làm sao ngăn hai tab ghi đè nhau? Dùng optimistic locking/version và xử lý xung đột rõ ràng.
-- Có thể tiếp tục khi flow execution đã hết hạn không? Có, nếu bản nháp còn hợp lệ; xác thực người dùng, kiểm tra quyền và tạo execution mới từ dữ liệu bền vững.
-- Chỉ biết ID bản nháp có đủ để truy cập không? Không. Service phải kiểm tra owner và quyền nghiệp vụ.
-- Vì sao submit cần idempotency? Để request gửi lặp không tạo nhiều kết quả nghiệp vụ.
-- Có nên tin state hoặc giá trị trong flow scope khi xác nhận không? Không cho các quyết định quan trọng; service cần kiểm tra lại dữ liệu bền vững và điều kiện hiện tại.
-- Bản nháp hết hạn nên xử lý thế nào? Từ chối tiếp tục theo chính sách, thông báo rõ và cung cấp bước tiếp theo phù hợp.
+- Do `FlowExecutionRepository` and a draft store share the same job? No. Web Flow's repository saves/restores executions; the draft store persists long-lived business data.
+- Why avoid holding a transaction across the entire flow? Because flows can wait on users for a long time, holding connections and locks unnecessarily.
+- When should draft data be persisted? At defined business checkpoints or when the user explicitly saves.
+- How do you stop two tabs from overwriting each other? Use optimistic locking/versions and explicit conflict handling.
+- Can a user resume after the flow execution expires? Yes, if the draft is still valid; authenticate the user, check permissions, and create a new execution from durable data.
+- Is knowing the draft ID enough to grant access? No. The service must verify owner and business permissions.
+- Why does submit need idempotency? So retried requests never produce multiple business outcomes.
+- Should critical confirmation decisions trust states or values in flow scope? No; the service must re-verify durable data and current preconditions.
+- How should expired drafts be handled? Reject resumption per policy, notify clearly, and offer an appropriate next step.
 
-Thiết kế bản nháp lưu bền tách vòng đời nghiệp vụ khỏi vòng đời của flow execution. Khi kết hợp transaction ngắn, kiểm tra quyền, optimistic locking, idempotency và cơ chế khởi tạo flow mới từ bản nháp, Spring Web Flow có thể hỗ trợ người dùng tiếp tục hành trình an toàn ngay cả khi phiên hoặc execution cũ không còn.
-
+Designing durable drafts separates the business lifecycle from the flow execution lifecycle. By combining short transactions, authorization checks, optimistic locking, idempotency, and launching new flows from drafts, Spring Web Flow can safely resume user journeys even when the old session or execution is gone.

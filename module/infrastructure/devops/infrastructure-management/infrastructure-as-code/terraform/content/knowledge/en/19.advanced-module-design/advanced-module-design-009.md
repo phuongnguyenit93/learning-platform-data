@@ -1,38 +1,38 @@
-# Kiểm thử tương thích và chuẩn bị hướng dẫn nâng cấp cho người dùng
+# Testing Compatibility and Preparing Upgrade Guides for Users
 
-## 1. Vì sao module cần kiểm thử tương thích?
+## 1. Why do modules need compatibility testing?
 
-Terraform module thường được nhiều root module và nhiều nhóm sử dụng. Một thay đổi nhỏ trong input, output, provider constraint hoặc địa chỉ resource có thể ảnh hưởng đến những môi trường đã triển khai từ trước. Module vẫn có thể vượt qua `terraform validate` trong repository của tác giả nhưng gây lỗi khi được gọi từ một root module khác, dùng provider version khác hoặc nâng cấp state hiện hữu.
+Terraform modules are often consumed by multiple root modules and multiple teams. A minor change to inputs, outputs, provider constraints, or resource addresses can affect environments deployed long ago. A module may pass `terraform validate` in the author's repository yet fail when called from another root module, executed with a different provider version, or upgrading existing state.
 
-Kiểm thử tương thích giúp xác nhận module hoạt động trong phạm vi phiên bản đã công bố và giữ được hợp đồng mà người dùng đang phụ thuộc. Hướng dẫn nâng cấp giúp người dùng hiểu điều gì thay đổi, cần chỉnh cấu hình nào, state có cần migration không và phải kiểm tra gì trước khi apply.
+Compatibility testing verifies that the module works within its published version range and honors the contract users depend on. Upgrade guides help users understand what changed, which configurations need adjustment, whether state requires migration, and what to check before applying.
 
-Hai hoạt động cần đi cùng nhau:
+Both activities must go hand in hand:
 
-- **Compatibility testing** cung cấp bằng chứng kỹ thuật rằng module hoạt động với các phiên bản Terraform/provider và các cách gọi được hỗ trợ.
-- **Upgrade guidance** chuyển các thay đổi kỹ thuật thành các bước cụ thể để người dùng nâng cấp an toàn.
+- **Compatibility testing** provides technical evidence that the module works across supported Terraform/provider versions and calling patterns.
+- **Upgrade guidance** translates technical changes into concrete steps users follow to upgrade safely.
 
-Một bản phát hành chỉ có changelog ngắn mà không nêu tác động đến state hoặc resource lifecycle thường chưa đủ cho module quản lý hạ tầng quan trọng.
+A release featuring only a brief changelog without noting impacts on state or resource lifecycles is rarely sufficient for modules managing critical infrastructure.
 
-## 2. Xác định các chiều tương thích
+## 2. Identifying compatibility dimensions
 
-Không nên xem tương thích chỉ là việc cấu hình có parse được hay không. Một module có nhiều hợp đồng khác nhau cần được kiểm tra:
+Compatibility should not be reduced to whether configurations parse cleanly. A module carries multiple contracts that require verification:
 
-| Chiều tương thích | Nội dung cần xác nhận | Ví dụ rủi ro |
+| Compatibility dimension | What to confirm | Risk example |
 | --- | --- | --- |
-| Terraform CLI | Phiên bản CLI thấp nhất và các phiên bản được hỗ trợ | Dùng cú pháp hoặc tính năng chỉ có ở CLI mới hơn |
-| Provider | Source address và dải phiên bản provider | Thuộc tính resource đổi tên hoặc thay đổi hành vi |
-| Module interface | Tên, kiểu, default và validation của input/output | Đổi input bắt buộc làm root module cũ không validate |
-| Resource address | Địa chỉ resource/module trong state | Đổi tên resource khiến Terraform đề xuất destroy/create |
-| Hành vi hạ tầng | Kết quả tạo, cập nhật, thay thế và xóa | Thay default khiến nhiều máy chủ bị replacement |
-| Examples | Cách gọi module của người dùng | Ví dụ không còn hoạt động với giao diện mới |
-| Nền tảng/API | Dịch vụ, region hoặc tính năng provider sử dụng | API thay đổi hoặc tính năng không có ở một region |
-| Vận hành | Backup, migration, rollback và deprecation | Người dùng không thể quay lại phiên bản trước một cách an toàn |
+| Terraform CLI | Minimum CLI version and supported versions | Using syntax or features only available in newer CLIs |
+| Provider | Source address and provider version range | Resource attributes renamed or behavior altered |
+| Module interface | Names, types, defaults, and validations of inputs/outputs | Making an input required causes old root modules to fail validation |
+| Resource address | Resource/module addresses in state | Renaming a resource prompts Terraform to propose destroy/create |
+| Infrastructure behavior | Create, update, replace, and delete outcomes | Changing a default forces server replacement |
+| Examples | How users call the module | Examples no longer work with the new interface |
+| Platform/API | Services, regions, or provider features used | API changed or feature unavailable in a region |
+| Operations | Backup, migration, rollback, and deprecation | Users cannot safely revert to the previous version |
 
-Trước khi thiết kế test, hãy viết rõ module hỗ trợ phiên bản Terraform và provider nào, input/output công khai nào được cam kết, cũng như những thay đổi nào có thể ảnh hưởng đến tài nguyên đã tồn tại.
+Before designing tests, explicitly write down which Terraform and provider versions the module supports, which public inputs/outputs are committed, and which changes can affect existing resources.
 
-## 3. Công bố phạm vi phiên bản được hỗ trợ
+## 3. Publishing supported version ranges
 
-Module khai báo phiên bản Terraform và provider trong khối `terraform`:
+Modules declare Terraform and provider versions inside the `terraform` block:
 
 ```hcl
 terraform {
@@ -47,47 +47,47 @@ terraform {
 }
 ```
 
-Các ràng buộc trên chỉ là ví dụ minh họa. Dải phiên bản thực tế phải dựa trên phiên bản thấp nhất đã kiểm thử và phiên bản provider mà module thật sự hỗ trợ. Không khai báo một dải rộng chỉ vì cấu hình hiện tại tình cờ validate được.
+The constraints above are illustrative examples. Actual version ranges must be grounded in the lowest tested version and the provider versions the module genuinely supports. Do not declare an overly broad range simply because the current configuration happens to validate.
 
-`required_version` mô tả phạm vi Terraform CLI có thể sử dụng module. `required_providers` mô tả provider source và các phiên bản provider được chấp nhận. Root module tiêu thụ module cần thỏa mãn đồng thời ràng buộc của chính nó và tất cả module con.
+`required_version` describes the range of Terraform CLI versions that can run the module. `required_providers` describes provider sources and accepted provider versions. Consuming root modules must satisfy both their own constraints and those of all child modules simultaneously.
 
-Với module tái sử dụng, nên tránh ràng buộc quá hẹp nếu không có lý do kỹ thuật. Ràng buộc quá rộng lại có thể cho phép phiên bản chưa được kiểm thử. Hãy chọn phạm vi có bằng chứng, ghi rõ trong README và mở rộng sau khi bổ sung kiểm thử.
+For reusable modules, avoid overly narrow constraints without technical justification. Overly broad constraints, conversely, can allow untested versions. Select evidence-backed ranges, document them in the README, and expand them only after adding tests.
 
-## 4. Xây dựng ma trận tương thích
+## 4. Building a compatibility matrix
 
-Ma trận giúp nhóm xác định tổ hợp phiên bản nào cần kiểm tra. Không nhất thiết phải chạy mọi tổ hợp có thể có; ưu tiên các điểm biên và các phiên bản mà người dùng thực sự được cam kết hỗ trợ.
+A matrix helps teams determine which version combinations to test. You do not need to run every conceivable combination; prioritize boundary points and versions explicitly committed to users.
 
-Ví dụ ma trận cho một module AWS:
+Example matrix for an AWS module:
 
-| Terraform CLI | AWS provider | Mục đích |
+| Terraform CLI | AWS provider | Purpose |
 | --- | --- | --- |
-| Phiên bản tối thiểu công bố | Phiên bản thấp nhất trong dải | Xác nhận module chạy với cấu hình tối thiểu được hỗ trợ |
-| Phiên bản tối thiểu công bố | Phiên bản mới nhất được hỗ trợ | Kiểm tra thay đổi provider trong khi giữ CLI ở ngưỡng thấp |
-| Phiên bản CLI ổn định hiện hành của nhóm | Phiên bản thấp nhất | Phát hiện khác biệt giữa CLI cũ và mới |
-| Phiên bản CLI ổn định hiện hành của nhóm | Phiên bản mới nhất được hỗ trợ | Kiểm tra tổ hợp mục tiêu thường dùng |
-| Phiên bản CLI mới đang đánh giá | Provider mới dự kiến hỗ trợ | Phát hiện sớm thay đổi trước khi mở rộng constraint |
+| Minimum published version | Lowest version in range | Verify module runs on the minimum supported setup |
+| Minimum published version | Latest supported version | Check provider changes while keeping CLI at lower bound |
+| Team's current stable CLI version | Lowest version | Catch differences between older and newer CLIs |
+| Team's current stable CLI version | Latest supported version | Test the common target combination |
+| New CLI version under evaluation | Upcoming provider version | Detect changes early before widening constraints |
 
-Ma trận cần ghi rõ tổ hợp nào là bắt buộc, tổ hợp nào chỉ là thử nghiệm trước phát hành. Nếu một provider major version chưa được hỗ trợ, không nên để người dùng suy luận rằng module đã tương thích chỉ vì version constraint cho phép cài đặt.
+The matrix should indicate which combinations are mandatory versus pre-release experimental checks. If a major provider version is not yet supported, do not let users assume compatibility merely because version constraints allow installing it.
 
-Khi số provider hoặc phiên bản tăng, có thể dùng chiến lược kiểm thử theo biên: phiên bản tối thiểu, phiên bản khuyến nghị và phiên bản mới nhất trong dải hỗ trợ. Những tổ hợp có lịch sử lỗi hoặc thay đổi API lớn nên được bổ sung riêng.
+As provider or version counts grow, test boundaries: minimum version, recommended version, and latest version in the supported range. Combinations with a history of bugs or major API changes should be added explicitly.
 
-## 5. Kiểm tra lock file và cách chọn provider version
+## 5. Checking lock files and provider version selection
 
-Root module tiêu thụ module thường có `.terraform.lock.hcl` ghi lại provider version cụ thể và checksum. Tệp này giúp các lần khởi tạo trong cùng root module dùng lựa chọn provider nhất quán.
+Consuming root modules usually have a `.terraform.lock.hcl` recording specific provider versions and checksums. This file keeps provider selections consistent across initializations within that root module.
 
-Trong kiểm thử tương thích:
+During compatibility testing:
 
-- Dùng `terraform init` để kiểm tra tổ hợp được khóa trong lock file.
-- Dùng `terraform init -upgrade` trong một job hoặc nhánh kiểm thử riêng để đánh giá phiên bản mới trong constraint.
-- Review thay đổi lock file thay vì tự động commit mọi nâng cấp.
-- Kiểm tra provider source address, không chỉ local name như `aws`.
-- Không chia sẻ lock file của một root module như thể nó khóa phiên bản module Registry; provider và module source có cơ chế chọn phiên bản khác nhau.
+- Use `terraform init` to test combinations pinned in the lock file.
+- Run `terraform init -upgrade` in a separate test job or branch to evaluate newer versions within constraints.
+- Review lock file changes instead of blindly committing every upgrade.
+- Check provider source addresses, not just local names like `aws`.
+- Do not share a root module's lock file as if it locked Registry module versions; providers and module sources use different version-selection mechanisms.
 
-Một module Registry có `version` trong module block; module Git thường được pin bằng tag hoặc commit ref. Provider version được giải quyết theo `required_providers` và lock file của root module tiêu thụ.
+Registry modules accept `version` in the `module` block; Git modules are typically pinned via tags or commit refs. Provider versions are resolved via `required_providers` and the consuming root module's lock file.
 
-## 6. Kiểm thử cấu hình và giao diện module
+## 6. Testing module configuration and interfaces
 
-Các kiểm tra tĩnh là lớp đầu tiên:
+Static checks form the first layer:
 
 ```bash
 terraform fmt -check -recursive
@@ -95,32 +95,32 @@ terraform init -backend=false
 terraform validate
 ```
 
-`terraform fmt -check -recursive` kiểm tra định dạng các tệp Terraform trong cây thư mục. `terraform init -backend=false` khởi tạo provider/module mà không kết nối backend state của môi trường thật. `terraform validate` kiểm tra cấu trúc và tính hợp lệ nội bộ của cấu hình.
+`terraform fmt -check -recursive` checks Terraform file formatting across the directory tree. `terraform init -backend=false` initializes providers/modules without connecting to a live state backend. `terraform validate` validates syntax and internal configuration correctness.
 
-Những lệnh này không chứng minh resource có thể được tạo thành công trên cloud, không xác nhận mọi giá trị đầu vào thực tế và không thay thế plan hoặc integration test. Cần kết hợp với các kiểm tra khác.
+These commands do not prove cloud resources will succeed in creation, validate all real-world inputs, or replace `plan` or integration tests. Combine them with deeper checks.
 
-### 6.1. Kiểm tra input contract
+### 6.1. Checking the input contract
 
-Với mỗi input, kiểm tra:
+For each input, verify:
 
-- Tên và kiểu dữ liệu có đúng với README không?
-- Biến bắt buộc có validation phù hợp không?
-- Default có an toàn và có thể dự đoán không?
-- Map/list có xử lý đúng trường hợp rỗng, một phần tử và nhiều phần tử không?
-- Các khóa định danh có duy nhất và ổn định không?
-- Thông báo lỗi có giúp người dùng sửa đầu vào không?
+- Do the name and data type match the README?
+- Do required variables have appropriate validations?
+- Are defaults safe and predictable?
+- Do maps/lists handle empty, single-element, and multi-element cases properly?
+- Are identifier keys unique and stable?
+- Do error messages help users fix bad inputs?
 
-Ví dụ biến CIDR cần từ chối chuỗi không hợp lệ hoặc giá trị không thuộc phạm vi module hỗ trợ. Với các quy tắc phức tạp, có thể kiểm tra bằng Terraform test hoặc test harness bên ngoài.
+For example, CIDR variables should reject invalid strings or values outside the module's supported scope. Complex rules can be verified using Terraform tests or an external test harness.
 
-### 6.2. Kiểm tra output contract
+### 6.2. Checking the output contract
 
-Kiểm tra output có tên và kiểu như tài liệu công bố. Nếu người dùng tham chiếu `module.network.vpc_id`, đổi tên output có thể làm cấu hình downstream không validate. Output nhạy cảm cần được đánh dấu và tài liệu phải nhắc rằng state vẫn chứa dữ liệu cần bảo vệ.
+Verify outputs carry the names and types published in documentation. If users reference `module.network.vpc_id`, renaming that output can break validation for downstream configurations. Sensitive outputs must be marked `sensitive`, and documentation must note that state still stores data requiring protection.
 
-Nếu output là map theo khóa `for_each`, giữ ổn định ý nghĩa khóa qua các phiên bản. Thay đổi từ list sang map hoặc ngược lại có thể là thay đổi phá vỡ hợp đồng dù tên output không đổi.
+If an output is a map keyed by `for_each`, keep key semantics consistent across versions. Switching between list and map can break contracts even if the output name remains identical.
 
-## 7. Kiểm thử các examples như root module của người dùng
+## 7. Testing examples as user root modules
 
-Mỗi example nên được kiểm tra từ chính thư mục của nó, vì đó là cách người dùng thực sự gọi module:
+Each example should be tested from inside its own directory, since that mirrors how users invoke the module:
 
 ```text
 examples/
@@ -134,23 +134,23 @@ examples/
     outputs.tf
 ```
 
-Với từng example, kiểm tra:
+For each example, verify:
 
-1. Source path hoặc Registry/Git ref có hợp lệ không?
-2. Provider requirements và version constraint có đầy đủ không?
-3. Input có thể cung cấp bằng biến hoặc giá trị mặc định an toàn không?
-4. Output có được tham chiếu đúng tên và kiểu không?
-5. Ví dụ có phụ thuộc credential hoặc tệp cục bộ không được công bố không?
-6. Plan có tạo đúng phạm vi resource như mô tả không?
-7. Hướng dẫn destroy có giải thích tác động và dữ liệu cần giữ không?
+1. Are source paths or Registry/Git refs valid?
+2. Are provider requirements and version constraints complete?
+3. Can inputs be supplied via variables or safe defaults?
+4. Are outputs referenced with the right names and types?
+5. Does the example depend on undocumented credentials or local files?
+6. Does the plan create the resource scope described?
+7. Do destroy instructions explain impacts and data to preserve?
 
-Examples không nên chỉ là đoạn HCL trong README không thể chạy. Một root module độc lập cho phép nhóm kiểm tra chính xác giao diện công khai và phát hiện khi module thay đổi làm ví dụ cũ không còn hợp lệ.
+Examples should not be unrunnable HCL snippets inside a README. Standalone root modules allow the team to test the public interface accurately and catch module changes that break legacy examples.
 
-## 8. Dùng terraform test để kiểm tra hành vi
+## 8. Using terraform test to verify behavior
 
-Terraform có framework `terraform test`, sử dụng các tệp `.tftest.hcl` hoặc `.tftest.json`. Framework được giới thiệu từ Terraform 1.6.0. Test có thể chạy lệnh plan hoặc apply và kiểm tra điều kiện bằng các khối `assert`.
+Terraform provides the `terraform test` framework using `.tftest.hcl` or `.tftest.json` files. Introduced in Terraform 1.6.0, tests can run `plan` or `apply` and verify conditions with `assert` blocks.
 
-Ví dụ tệp `tests/network.tftest.hcl`:
+Example `tests/network.tftest.hcl`:
 
 ```hcl
 run "validates_network_configuration" {
@@ -166,20 +166,20 @@ run "validates_network_configuration" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.60.0.0/16"
-    error_message = "VPC phải dùng đúng CIDR đầu vào."
+    error_message = "VPC must use the exact input CIDR."
   }
 }
 ```
 
-Test minh họa giả định module có biến `name`, `cidr_block`, `tags` và resource `aws_vpc.main`. Cần điều chỉnh địa chỉ và biến theo module thực tế.
+This illustrative test assumes the module defines `name`, `cidr_block`, `tags` variables and an `aws_vpc.main` resource. Adjust addresses and variables to match your actual module.
 
-Chạy test bằng:
+Run tests with:
 
 ```bash
 terraform test
 ```
 
-Test có thể dùng provider thật, nên một số cấu hình cần credential hoặc kết nối dịch vụ. Với Terraform 1.7 trở lên, framework hỗ trợ mock provider để kiểm tra nhiều trường hợp mà không gọi API cloud thật:
+Tests can run against real providers, so some configurations require credentials or service connectivity. From Terraform 1.7 onward, the framework supports mock providers to test scenarios without calling live cloud APIs:
 
 ```hcl
 mock_provider "aws" {}
@@ -194,53 +194,53 @@ run "plans_network_without_cloud_credentials" {
 
   assert {
     condition     = aws_vpc.main.cidr_block == "10.60.0.0/16"
-    error_message = "CIDR của VPC phải khớp với đầu vào."
+    error_message = "VPC CIDR must match the input."
   }
 }
 ```
 
-Mock provider phù hợp để kiểm tra cấu hình và logic trong plan; nó không chứng minh API thật chấp nhận mọi thuộc tính hoặc dịch vụ có thể tạo resource. Cần giữ một số integration test với provider thật ở môi trường được kiểm soát.
+Mock providers fit testing configuration and plan logic; they do not prove real APIs accept every attribute or that services can create resources. Keep real-provider integration tests in controlled environments.
 
-### 8.1. Phân biệt plan test và apply test
+### 8.1. Distinguishing plan tests and apply tests
 
-Test dùng `command = plan` kiểm tra kết quả lập kế hoạch mà không yêu cầu triển khai tài nguyên thật. Test dùng `command = apply` có thể tạo tài nguyên thật nếu không mock provider hoặc không dùng môi trường kiểm thử phù hợp.
+Tests using `command = plan` check planning output without deploying real resources. Tests using `command = apply` can create live resources unless mocked or run in an isolated test environment.
 
-Terraform test quản lý state riêng cho lần test và có cơ chế cleanup các tài nguyên do apply test tạo. Dù vậy, không nên giả định cleanup sẽ luôn thành công trong mọi sự cố API hoặc môi trường. Hãy kiểm tra kỹ test trước khi chạy, dùng account/project riêng và theo dõi tài nguyên sau test.
+`terraform test` manages dedicated state per test run and cleans up resources created by apply tests. Even so, never assume cleanup always succeeds during API failures or environmental issues. Inspect tests carefully before running, use dedicated accounts/projects, and monitor leftover resources afterward.
 
-Không chạy apply test trên production. Tài nguyên test cần có tên/tag dễ nhận diện, giới hạn quyền và chính sách dọn dẹp rõ ràng.
+Never run apply tests against production. Test resources must carry identifiable names/tags, scoped permissions, and clear cleanup policies.
 
-## 9. Kiểm thử tích hợp với provider thật
+## 9. Integration testing with real providers
 
-Một số hành vi chỉ có thể xác nhận khi gọi API thật: quyền IAM, quy tắc mạng, thuộc tính được dịch vụ chấp nhận, import, cập nhật tại chỗ và replacement. Integration test nên chạy trong tài khoản hoặc project sandbox.
+Some behaviors can only be verified against live APIs: IAM permissions, networking rules, service-accepted attributes, imports, in-place updates, and replacements. Integration tests should run in sandbox accounts or projects.
 
-Một quy trình có thể gồm:
+A typical workflow includes:
 
-1. Cấp danh tính test có quyền tối thiểu cần thiết.
-2. Khởi tạo backend/state riêng cho test hoặc dùng cơ chế test cô lập.
-3. Chạy plan và review phạm vi tạo tài nguyên.
-4. Apply trong môi trường sandbox.
-5. Kiểm tra outputs, resource attributes và API/service health.
-6. Thử thay đổi input quan trọng để kiểm tra update/replacement behavior.
-7. Kiểm tra destroy và xác nhận tài nguyên test được dọn.
-8. Lưu log, provider version, Terraform version và kết quả.
+1. Provisioning a test identity with least-privilege permissions.
+2. Initializing a dedicated test backend/state or using isolated test mechanisms.
+3. Running `plan` and reviewing resource creation scope.
+4. Applying in the sandbox environment.
+5. Verifying outputs, resource attributes, and API/service health.
+6. Modifying key inputs to test update/replacement behavior.
+7. Testing `destroy` and confirming test resources are cleaned up.
+8. Recording logs, provider version, Terraform version, and outcomes.
 
-Không nên dùng state production cho integration test. Dữ liệu test, quyền cloud và tài nguyên cần được cô lập để test thất bại không ảnh hưởng dịch vụ thật.
+Never use production state for integration testing. Test data, cloud permissions, and resources must be isolated so test failures cannot affect live services.
 
-## 10. Kiểm thử tính tương thích của state và resource address
+## 10. Testing state and resource address compatibility
 
-Module có thể thay đổi cấu trúc nội bộ trong khi người dùng đã có resource instance trong state. Vì vậy, compatibility test cần kiểm tra nâng cấp từ cấu hình cũ sang cấu hình mới, không chỉ test một lần triển khai mới.
+A module may evolve its internal structure while users already hold resource instances in state. Therefore, compatibility testing must check upgrades from old configurations to new configurations, not just fresh deployments.
 
-Các thay đổi cần chú ý:
+Changes requiring attention:
 
-- Đổi tên resource hoặc data source.
-- Chuyển resource vào module con hoặc ra khỏi module.
-- Đổi khóa `for_each` hoặc cách dùng `count`.
-- Đổi kiểu input/output.
-- Thay đổi default làm resource bị replacement.
-- Đổi provider source hoặc yêu cầu provider version mới.
-- Thay đổi cách tạo hoặc quản lý một resource đã tồn tại.
+- Renaming resources or data sources.
+- Moving resources into or out of child modules.
+- Changing `for_each` keys or `count` usage.
+- Changing input/output types.
+- Changing defaults that trigger resource replacement.
+- Changing provider sources or requiring newer provider versions.
+- Changing how an existing resource is created or managed.
 
-Khi đổi địa chỉ resource mà muốn giữ đối tượng hiện hữu, dùng `moved` block:
+When renaming resource addresses while keeping existing objects, use `moved` blocks:
 
 ```hcl
 moved {
@@ -249,178 +249,178 @@ moved {
 }
 ```
 
-Với module đã phát hành, giữ `moved` block trong các phiên bản mà người dùng cần đi qua để Terraform có thể chuyển địa chỉ state. Nếu có nhiều bước đổi cấu trúc, cung cấp đường dẫn migration theo phiên bản và kiểm tra plan từ state cũ.
+For published modules, retain `moved` blocks across the versions users must traverse so Terraform can migrate state addresses. When multiple structural steps exist, provide versioned upgrade paths and test `plan` from legacy states.
 
-Không dùng `terraform state mv` như một bước tự động trong mọi lần nâng cấp nếu có thể cung cấp `moved` block. Nếu phải dùng thao tác state thủ công, hướng dẫn cần yêu cầu backup, đúng backend/workspace, locking và review plan sau migration.
+Avoid making `terraform state mv` a routine step for every upgrade when `moved` blocks can handle it. If manual state manipulation is unavoidable, instructions must require backups, exact backend/workspace verification, locking, and post-migration plan review.
 
-## 11. Phân loại thay đổi theo mức độ tương thích
+## 11. Classifying changes by compatibility level
 
-Semantic Versioning (SemVer) cung cấp quy ước để người dùng hiểu mức độ thay đổi của module:
+Semantic Versioning (SemVer) provides a convention helping users gauge module change scope:
 
-| Loại phiên bản | Thay đổi thường gặp | Ví dụ |
+| Version type | Common changes | Example |
 | --- | --- | --- |
-| Patch `x.y.Z` | Sửa lỗi không thay đổi hợp đồng công khai | Sửa lỗi mô tả, điều kiện validation hoặc logic không phá vỡ hành vi cam kết |
-| Minor `x.Y.0` | Thêm chức năng tương thích ngược | Thêm input tùy chọn, output mới hoặc example mới |
-| Major `X.0.0` | Thay đổi phá vỡ tương thích | Xóa/đổi tên input hoặc output, đổi kiểu, đổi default gây tác động lớn |
+| Patch `x.y.Z` | Bug fixes without altering the public contract | Fixing descriptions, validation conditions, or logic without breaking committed behavior |
+| Minor `x.Y.0` | Backward-compatible feature additions | Adding optional inputs, new outputs, or new examples |
+| Major `X.0.0` | Breaking changes | Removing/renaming inputs or outputs, changing types, changing defaults with major impact |
 
-Terraform module có thể có breaking change về state hoặc hạ tầng ngay cả khi tên input/output không đổi. Ví dụ đổi resource address mà không có migration có thể làm Terraform đề xuất destroy/create; thay đổi thuộc tính bất biến có thể thay thế resource; đổi default có thể tác động mọi consumer.
+Terraform modules can introduce state or infrastructure breaking changes even when input/output names stay untouched. For example, changing resource addresses without migration causes Terraform to propose destroy/create; altering immutable attributes replaces resources; changing defaults can impact every consumer.
 
-Vì vậy, khi chọn SemVer, hãy đánh giá cả API HCL, địa chỉ state, hành vi resource và yêu cầu vận hành. Không dùng patch version cho thay đổi có thể làm mất dữ liệu hoặc buộc người dùng sửa cấu hình.
+Thus, when selecting SemVer levels, assess HCL APIs, state addresses, resource behavior, and operational requirements together. Never use a patch release for changes that risk data loss or force users to rewrite configurations.
 
-## 12. Chuẩn bị changelog cho mỗi lần phát hành
+## 12. Preparing changelogs for each release
 
-Changelog nên mô tả thay đổi theo tác động tới người tiêu thụ, không chỉ liệt kê tệp đã sửa. Có thể chia thành:
+Changelogs should describe changes in terms of consumer impact rather than just listing modified files. Sections can include:
 
-- **Added:** input/output hoặc tính năng mới.
-- **Changed:** hành vi, default, provider constraint hoặc cách tạo resource được điều chỉnh.
-- **Deprecated:** giao diện cũ vẫn còn nhưng sẽ bị loại bỏ ở phiên bản tương lai.
-- **Fixed:** lỗi được sửa và ảnh hưởng của bản sửa.
-- **Removed:** thành phần bị loại bỏ và cách thay thế.
-- **Migration:** bước bắt buộc để chuyển state hoặc cấu hình.
+- **Added:** new inputs/outputs or capabilities.
+- **Changed:** adjusted behaviors, defaults, provider constraints, or resource creation methods.
+- **Deprecated:** old interfaces still present that will be removed in a future release.
+- **Fixed:** resolved bugs and fix impacts.
+- **Removed:** dropped components and their replacements.
+- **Migration:** mandatory steps to transition state or configuration.
 
-Ví dụ mục changelog:
+Example changelog entry:
 
 ```markdown
 ## 3.0.0 - 2026-11-30
 
 ### Changed
-- Đổi input `subnet_cidrs` từ list(string) sang map(object(...)) để giữ khóa ổn định.
+- Changed input `subnet_cidrs` from `list(string)` to `map(object(...))` to preserve stable keys.
 
 ### Migration
-- Chuyển cấu hình đầu vào sang map theo tên subnet.
-- Các địa chỉ instance được ánh xạ bằng moved blocks trong module.
-- Chạy plan ở môi trường test và kiểm tra không có destroy ngoài dự kiến.
+- Convert input configuration to a map keyed by subnet name.
+- Instance addresses are mapped via `moved` blocks inside the module.
+- Run `plan` in a test environment and confirm zero unintended destroys.
 
 ### Compatibility
 - Terraform >= 1.5.0
 - AWS provider >= 5.0, < 7.0
 ```
 
-Ngày, phiên bản và nội dung ở đây chỉ là ví dụ. Changelog thực tế phải phản ánh đúng release được phát hành.
+Dates, versions, and details here are examples. Actual changelogs must accurately reflect the released artifact.
 
-## 13. Viết upgrade guide theo từng đường nâng cấp
+## 13. Writing upgrade guides per upgrade path
 
-Upgrade guide nên cho người dùng biết điểm xuất phát, phiên bản đích, các thay đổi cần làm và cách xác nhận thành công. Không nên chỉ viết “đổi version trong module block rồi chạy init”.
+Upgrade guides should tell users their starting point, target version, required edits, and how to verify success. Never write merely "bump the version in the module block and run init".
 
-Một hướng dẫn nâng cấp cần có:
+An upgrade guide should cover:
 
-1. **Phạm vi:** phiên bản nguồn nào được hỗ trợ và phiên bản đích nào đang hướng dẫn.
-2. **Điều kiện trước:** Terraform CLI, provider, quyền, backup và trạng thái backend/workspace.
-3. **Thay đổi giao diện:** input/output đổi tên, đổi kiểu, thêm hoặc xóa.
-4. **Thay đổi resource:** resource address, `count`/`for_each`, provider mapping và lifecycle.
-5. **Migration state:** `moved` blocks, thao tác state cần thiết hoặc thay đổi không thể tự động chuyển.
-6. **Các bước thực hiện:** chỉnh HCL, init, validate, plan và review.
-7. **Kiểm tra sau nâng cấp:** output, resource ID, health check và drift.
-8. **Phương án xử lý lỗi:** dừng ở bước nào, giữ artifact nào và liên hệ ai.
-9. **Giới hạn rollback:** trường hợp nào có thể quay lại version cũ và trường hợp cần forward-fix.
+1. **Scope:** which source versions are supported and which target version is covered.
+2. **Prerequisites:** Terraform CLI, providers, permissions, backups, and backend/workspace state.
+3. **Interface changes:** renamed, retyped, added, or removed inputs/outputs.
+4. **Resource changes:** resource addresses, `count`/`for_each`, provider mappings, and lifecycles.
+5. **State migration:** `moved` blocks, required state commands, or changes that cannot migrate automatically.
+6. **Execution steps:** HCL edits, `init`, `validate`, `plan`, and review.
+7. **Post-upgrade checks:** outputs, resource IDs, health checks, and drift.
+8. **Failure handling:** where to stop, which artifacts to keep, and whom to contact.
+9. **Rollback limits:** when reverting to the previous version is safe vs. when forward-fixing is required.
 
-Nếu hỗ trợ nâng cấp từ nhiều major version cũ, nên viết đường nâng cấp riêng hoặc bảng đường đi. Ví dụ `1.x -> 2.x -> 3.x` có thể cần hai bước migration khác nhau; không mặc định người dùng có thể nhảy thẳng từ mọi phiên bản cũ lên bản mới.
+When supporting upgrades across multiple old major versions, write separate upgrade paths or a migration path table. For instance, `1.x -> 2.x -> 3.x` may require two distinct migration steps; never assume users can jump directly from any old release to the newest one.
 
-## 14. Mẫu upgrade guide cho người dùng
+## 14. Sample user upgrade guide
 
-Ví dụ mẫu cho thay đổi từ module `2.x` lên `3.0.0`:
+Sample template for upgrading a module from `2.x` to `3.0.0`:
 
 ```markdown
 # Upgrade guide: 2.x to 3.0.0
 
 ## Before you begin
-- Xác nhận Terraform >= 1.5.0.
-- Tạo backup state theo quy trình của backend.
-- Ghi lại workspace và môi trường đang nâng cấp.
-- Đọc changelog 3.0.0 và xác định các input đang dùng.
+- Confirm Terraform >= 1.5.0.
+- Create a state backup following backend procedures.
+- Record the workspace and environment being upgraded.
+- Read the 3.0.0 changelog and identify inputs currently in use.
 
 ## Breaking changes
-- `subnet_cidrs` dạng list(string) được thay bằng `subnets` dạng map(object(...)).
-- Output `subnet_ids` nay là map theo khóa subnet.
+- `subnet_cidrs` (`list(string)`) is replaced by `subnets` (`map(object(...))`).
+- Output `subnet_ids` is now a map keyed by subnet key.
 
 ## Update configuration
-1. Chuyển list CIDR thành map có khóa ổn định.
-2. Cập nhật tham chiếu output trong root module.
-3. Đổi module version sang 3.0.0.
+1. Convert the CIDR list into a map with stable keys.
+2. Update output references in the root module.
+3. Bump the module version to `3.0.0`.
 
 ## Migrate and review
-1. Chạy terraform init -upgrade.
-2. Chạy terraform validate.
-3. Chạy terraform plan -out=tfplan.
-4. Kiểm tra moved block và xác nhận không có destroy ngoài dự kiến.
-5. Review/approve plan theo quy trình môi trường.
-6. Apply saved plan đã duyệt.
+1. Run `terraform init -upgrade`.
+2. Run `terraform validate`.
+3. Run `terraform plan -out=tfplan`.
+4. Verify `moved` blocks and confirm zero unintended destroys.
+5. Review/approve the plan per environment workflow.
+6. Apply the approved saved plan.
 
 ## Verify
-- Kiểm tra VPC/subnet IDs và route table associations.
-- Chạy health check cho workload phụ thuộc.
-- Xác nhận không còn drift ngoài dự kiến.
+- Check VPC/subnet IDs and route table associations.
+- Run health checks for dependent workloads.
+- Confirm no unexpected drift remains.
 ```
 
-Ví dụ trên là khuôn mẫu; các bước migration phải được thay bằng đúng input/output, resource address và điều kiện của module thực tế. Không hướng dẫn người dùng apply nếu chưa xác định rõ thao tác destroy/replacement.
+The example above is a template; migration steps must be filled in with the actual inputs/outputs, resource addresses, and conditions of your module. Never instruct users to run `apply` before clearly identifying destroy/replacement actions.
 
-## 15. Thiết kế lộ trình deprecation
+## 15. Designing a deprecation roadmap
 
-Khi muốn loại bỏ input hoặc output, nên có giai đoạn deprecation nếu có thể:
+When retiring inputs or outputs, provide a deprecation window whenever possible:
 
-1. Công bố giao diện mới và cách thay thế giao diện cũ.
-2. Đánh dấu phần cũ trong README và changelog là deprecated.
-3. Giữ tương thích trong một hoặc nhiều minor release nếu thiết kế cho phép.
-4. Thêm cảnh báo hoặc validation phù hợp nếu người dùng còn truyền cấu hình cũ.
-5. Nêu phiên bản dự kiến loại bỏ và thời gian chuyển đổi.
-6. Loại bỏ trong major release cùng migration guide.
+1. Announce the new interface and how to replace the old one.
+2. Mark old elements as deprecated in the README and changelog.
+3. Maintain backward compatibility across one or more minor releases if design allows.
+4. Add warnings or suitable validations if users still pass legacy configurations.
+5. State the target removal version and transition timeline.
+6. Remove them in a major release accompanied by a migration guide.
 
-Không phải mọi thay đổi đều có thể hỗ trợ song song hai giao diện. Nếu không thể duy trì tương thích, hãy nói rõ lý do, phạm vi ảnh hưởng và phương án chuyển đổi.
+Not every change can support two interfaces side by side. When compatibility cannot be preserved, explain why, clarify impact scope, and document the migration path.
 
-Deprecation không chỉ áp dụng cho input/output. Nó cũng có thể liên quan provider alias, resource type, module source, output shape, cách tổ chức state hoặc một tính năng cloud sắp ngừng hỗ trợ.
+Deprecation does not apply only to inputs and outputs. It can also apply to provider aliases, resource types, module sources, output shapes, state layouts, or retiring cloud features.
 
-## 16. Rollback và giới hạn khi nâng cấp
+## 16. Rollback and upgrade limitations
 
-Rollback module không phải lúc nào cũng chỉ là đổi version về bản cũ. Sau khi apply phiên bản mới, state có thể đã được chuyển địa chỉ, resource đã bị thay thế hoặc thuộc tính hạ tầng đã thay đổi. Phiên bản cũ có thể không hiểu state mới hoặc lập kế hoạch thay đổi ngược ngoài ý muốn.
+Rolling back a module is not always as simple as reverting the version constraint. After applying a new version, state may have moved addresses, resources may have been replaced, or infrastructure attributes may have changed. Older module versions may not understand newer state or may plan unintended reverse changes.
 
-Trước khi phát hành, hãy xác định:
+Before releasing, determine:
 
-- Có thể quay lại version cũ trước apply hay không?
-- Sau khi apply, có migration state một chiều nào không?
-- `moved` block của phiên bản mới có cần giữ lại để consumer nâng cấp từ các phiên bản cũ hơn không?
-- Có thể phục hồi bằng forward-fix thay vì downgrade không?
-- Backup state và snapshot dữ liệu nào cần có trước khi triển khai?
-- Resource replacement có làm mất dữ liệu hoặc thay đổi endpoint không?
+- Can users revert to the old version before applying?
+- After applying, are there any one-way state migrations?
+- Must new `moved` blocks stay in place so consumers upgrading from older versions can migrate?
+- Can recovery be achieved via a forward-fix instead of downgrading?
+- Which state backups and data snapshots are required prior to deployment?
+- Do resource replacements risk data loss or endpoint changes?
 
-Nếu migration đã được áp dụng, hướng dẫn nên nói rõ downgrade có được hỗ trợ hay không. Khi không thể rollback an toàn, nêu phương án forward-fix, khôi phục backup hoặc chuyển state có kiểm soát. Không hứa rằng đổi module version về cũ sẽ tự đảo ngược các thay đổi trên cloud.
+Once a migration is applied, the guide should explicitly state whether downgrading is supported. When safe rollback is impossible, describe forward-fix options, backup restoration, or controlled state recovery. Never promise that reverting a module version automatically reverses cloud changes.
 
-## 17. Tự động hóa compatibility checks trong CI
+## 17. Automating compatibility checks in CI
 
-CI có thể chia kiểm tra thành nhiều tầng để phản hồi nhanh và kiểm soát chi phí:
+CI can tier checks for fast feedback and cost control:
 
-| Tầng | Kiểm tra | Khi nào chạy |
+| Tier | Checks | When to run |
 | --- | --- | --- |
-| Nhanh | Format, validate, kiểm tra cấu trúc và tài liệu | Mỗi pull request |
-| Module tests | `terraform test` với plan và mock provider khi phù hợp | Mỗi pull request |
-| Example tests | Init/validate/plan các example độc lập | Mỗi pull request hoặc trước release |
-| Version matrix | CLI/provider tối thiểu và phiên bản khuyến nghị | Pull request quan trọng và lịch định kỳ |
-| Integration | Provider thật trong sandbox, apply/verify/destroy | Trước release hoặc thay đổi rủi ro cao |
-| Upgrade test | Nâng state/config từ phiên bản cũ sang mới | Trước major release hoặc migration |
+| Fast | Format, validate, structural and documentation checks | Every pull request |
+| Module tests | `terraform test` with `plan` and mock providers where fitting | Every pull request |
+| Example tests | Init/validate/plan standalone examples | Every pull request or pre-release |
+| Version matrix | Minimum and recommended CLI/provider versions | Major pull requests and scheduled runs |
+| Integration | Real provider in sandbox, apply/verify/destroy | Pre-release or high-risk changes |
+| Upgrade test | Upgrading state/config from older version to new version | Before major releases or migrations |
 
-Pipeline nên lưu Terraform version, provider version, lock file, test result và log theo từng job. Nếu một tổ hợp phiên bản không còn được hỗ trợ, cập nhật ma trận và README trong cùng thay đổi.
+Pipelines should archive the Terraform version, provider version, lock file, test results, and logs per job. If a version combination loses support, update the matrix and README in the same change.
 
-Không nên chạy mọi integration test trên mỗi commit nếu chi phí hoặc thời gian quá lớn. Có thể chạy lớp kiểm tra nhanh thường xuyên và chạy kiểm thử provider thật theo lịch, trước release hoặc khi thay đổi resource quan trọng.
+Do not run every integration test on every commit if cost or runtime is prohibitive. Run fast checks frequently and schedule real-provider tests periodically, prior to releases, or when modifying critical resources.
 
-## 18. Checklist trước khi phát hành phiên bản mới
+## 18. Pre-release checklist
 
-- [ ] Phạm vi Terraform CLI và provider version được công bố rõ.
-- [ ] Ma trận tương thích đã kiểm tra các phiên bản biên quan trọng.
-- [ ] Format, init và validate đều đạt.
-- [ ] Input/output contract có kiểm thử và tài liệu đồng bộ.
-- [ ] Examples độc lập được khởi tạo và lập plan thành công.
-- [ ] Terraform tests bao phủ logic và trường hợp lỗi quan trọng.
-- [ ] Integration tests được chạy cho thay đổi cần provider thật.
-- [ ] Resource address và state migration đã được đánh giá.
-- [ ] Moved blocks được cung cấp và giữ lại khi cần.
-- [ ] SemVer phản ánh đúng mức độ breaking change.
-- [ ] Changelog mô tả tác động đến người dùng.
-- [ ] Upgrade guide có bước trước/sau, migration và kiểm tra.
-- [ ] Deprecation và thời điểm loại bỏ được công bố.
-- [ ] Rollback/forward-fix và backup requirements được giải thích.
-- [ ] Artifact, log và test evidence được lưu theo chính sách.
+- [ ] Supported Terraform CLI and provider version ranges are clearly published.
+- [ ] Compatibility matrix tested key boundary versions.
+- [ ] Format, init, and validate all pass.
+- [ ] Input/output contracts have matching tests and documentation.
+- [ ] Standalone examples initialize and plan successfully.
+- [ ] Terraform tests cover core logic and important failure cases.
+- [ ] Integration tests ran for changes requiring live providers.
+- [ ] Resource addresses and state migrations have been assessed.
+- [ ] `moved` blocks are provided and retained as required.
+- [ ] SemVer accurately reflects breaking-change severity.
+- [ ] Changelog explains consumer impact.
+- [ ] Upgrade guide includes pre/post steps, migration, and verification.
+- [ ] Deprecations and removal timelines are announced.
+- [ ] Rollback/forward-fix options and backup requirements are explained.
+- [ ] Artifacts, logs, and test evidence are retained per policy.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Kiểm thử tương thích cần bao phủ Terraform CLI, provider, input/output contract, resource address, hành vi hạ tầng, examples và state migration. Ma trận phiên bản giúp xác định tổ hợp tối thiểu và khuyến nghị; `terraform validate`, `terraform test`, example tests và integration tests cung cấp bằng chứng ở các mức khác nhau.
+Compatibility testing must cover Terraform CLI, providers, input/output contracts, resource addresses, infrastructure behavior, examples, and state migrations. A version matrix defines minimum and recommended combinations; `terraform validate`, `terraform test`, example checks, and integration tests supply evidence across levels.
 
-Hướng dẫn nâng cấp cần chỉ rõ phiên bản nguồn/đích, breaking changes, cách cập nhật input/output, migration state, quy trình plan/review/apply, kiểm tra sau triển khai và giới hạn rollback. Kết hợp SemVer, changelog, deprecation policy và CI compatibility checks giúp người dùng nâng cấp module có dự đoán, giữ được tài nguyên hiện hữu và giảm nguy cơ thay đổi ngoài ý muốn.
+Upgrade guides must clearly state source/target versions, breaking changes, input/output updates, state migrations, plan/review/apply procedures, post-deployment checks, and rollback limits. Combining SemVer, changelogs, deprecation policies, and CI compatibility checks helps users upgrade modules predictably, preserve existing resources, and reduce the risk of unintended changes.

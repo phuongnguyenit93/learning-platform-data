@@ -1,129 +1,129 @@
-# Phân biệt độ tin cậy truyền tải, tiếp tục phiên và lưu trữ bền vững
+# Distinguishing Transport Reliability, Session Resumption, and Durable Storage
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một kết nối RSocket có thể truyền frame đáng tin cậy trong khi transport còn hoạt động, có thể tiếp tục một session sau gián đoạn ngắn nếu bật resumption, và vẫn có thể mất một lệnh nghiệp vụ nếu ứng dụng chưa lưu lệnh đó vào nơi lưu trữ bền vững. Ba khả năng này giải quyết ba lớp vấn đề khác nhau.
+An RSocket connection can deliver frames reliably while the transport is active, can resume a session after a brief interruption if resumption is enabled, and can still lose a business command if the application has not persisted that command to durable storage. These three capabilities solve three different layers of problems.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác nhận ở tầng TCP, vòng đời frame RSocket và xác nhận nghiệp vụ.
-- Giải thích RSocket session resumption giúp tiếp tục kết nối bị gián đoạn như thế nào.
-- Nhận biết giới hạn của resume buffer và trạng thái session trong bộ nhớ.
-- Thiết kế lưu trữ bền vững bằng database, inbox/outbox hoặc message broker.
-- Xử lý kết quả chưa xác định khi client mất kết nối sau khi server đã thực hiện nghiệp vụ.
-- Dùng idempotency key, command ID, sequence và trạng thái nghiệp vụ để tránh tác dụng phụ trùng.
-- Kết hợp reconnect, resumption, retry và durable delivery thành một quy trình có thể kiểm soát.
+- Distinguish TCP-layer acknowledgement, the RSocket frame lifecycle, and business acknowledgement.
+- Explain how RSocket session resumption helps continue an interrupted connection.
+- Recognize the limits of the resume buffer and in-memory session state.
+- Design durable storage using a database, inbox/outbox, or message broker.
+- Handle unknown outcomes when the client loses connection after the server has executed the business operation.
+- Use idempotency keys, command IDs, sequences, and business state to avoid duplicate side effects.
+- Combine reconnect, resumption, retry, and durable delivery into a controllable workflow.
 
-## Ba lớp độ tin cậy khác nhau
+## Three Different Reliability Layers
 
-Khi nói một hệ thống realtime “đáng tin cậy”, cần hỏi chính xác dữ liệu được bảo vệ ở lớp nào. RSocket chạy trên transport như TCP hoặc WebSocket, quản lý các session và stream, còn nghiệp vụ nằm trong ứng dụng và hệ thống lưu trữ.
+When calling a realtime system "reliable", you must ask precisely which layer protects the data. RSocket runs on a transport such as TCP or WebSocket, manages sessions and streams, while business logic resides in the application and storage systems.
 
 ~~~mermaid
 flowchart TB
-    A[Độ tin cậy nghiệp vụ]
-    A --> B[Lưu trữ bền vững]
+    A[Business reliability]
+    A --> B[Durable storage]
     B --> C[Database / Outbox / Broker / Inbox]
-    A --> D[Tiếp tục phiên RSocket]
-    D --> E[Resume token và frame buffer]
-    A --> F[Độ tin cậy truyền tải]
-    F --> G[TCP hoặc WebSocket]
+    A --> D[RSocket session resumption]
+    D --> E[Resume token and frame buffer]
+    A --> F[Transport reliability]
+    F --> G[TCP or WebSocket]
 ~~~
 
-| Lớp | Câu hỏi được giải quyết | Cơ chế điển hình | Điều không được bảo đảm |
+| Layer | Question addressed | Typical mechanism | What is not guaranteed |
 |---|---|---|---|
-| Truyền tải | Byte/frame có đi qua kết nối đang hoạt động không? | TCP reliability, WebSocket framing, kiểm tra lỗi transport | Server đã xử lý hoặc commit nghiệp vụ |
-| Phiên RSocket | Có thể tiếp tục session sau gián đoạn ngắn không? | RSocket resumption, resume token và buffer | Dữ liệu sống sót qua restart hoặc được lưu bền vững |
-| Nghiệp vụ | Lệnh và kết quả có tồn tại qua lỗi process/máy chủ không? | Database transaction, inbox/outbox, durable broker, idempotency | Exactly-once end-to-end nếu các hệ thống không phối hợp transaction |
+| Transport | Do bytes/frames cross an active connection? | TCP reliability, WebSocket framing, transport error checking | That the server has processed or committed the business operation |
+| RSocket session | Can a session continue after a brief interruption? | RSocket resumption, resume token, and buffer | That data survives a restart or is stored durably |
+| Business | Do commands and results survive process/server failures? | Database transaction, inbox/outbox, durable broker, idempotency | End-to-end exactly-once if systems do not coordinate transactions |
 
-Không nên dùng một từ “acknowledged” cho cả ba lớp. TCP ACK, việc một stream hoàn tất, phản hồi `ACCEPTED` và việc transaction đã commit là những sự kiện khác nhau.
+Do not use a single word "acknowledged" for all three layers. A TCP ACK, the completion of a stream, an `ACCEPTED` response, and a committed transaction are different events.
 
-## Độ tin cậy truyền tải: TCP ACK không phải xác nhận nghiệp vụ
+## Transport Reliability: TCP ACK Is Not Business Acknowledgement
 
-TCP cung cấp byte stream có thứ tự và retransmit các segment bị mất khi kết nối còn có thể phục hồi. TCP ACK cho biết TCP stack phía nhận đã nhận được một vùng byte. Nó không chứng minh:
+TCP provides an ordered byte stream and retransmits lost segments while the connection is still recoverable. A TCP ACK indicates that the receiving TCP stack has received a range of bytes. It does not prove:
 
-- Ứng dụng server đã đọc các byte đó.
-- RSocket đã giải mã và chấp nhận frame.
-- Handler Spring đã được gọi.
-- Database đã commit thay đổi.
-- Một tác vụ nền đã hoàn thành.
+- That the server application has read those bytes.
+- That RSocket has decoded and accepted the frame.
+- That the Spring handler has been invoked.
+- That the database has committed the change.
+- That a background task has completed.
 
-Ví dụ, client gửi một lệnh tạo đơn hàng. TCP có thể xác nhận toàn bộ byte của frame đã tới máy server. Ngay sau đó process server bị dừng trước khi handler ghi đơn hàng vào database. Client đã thấy TCP ACK nhưng đơn hàng chưa tồn tại.
+For example, a client sends an order creation command. TCP may acknowledge that all bytes of the frame have arrived at the server machine. Immediately afterward, the server process terminates before the handler writes the order to the database. The client saw the TCP ACK, yet the order does not exist.
 
-Tương tự, WebSocket chạy trên TCP có framing và giữ thứ tự dữ liệu, nhưng việc WebSocket send hoàn tất cũng không phải bằng chứng server đã commit nghiệp vụ.
+Similarly, WebSocket runs over TCP with framing and preserves data ordering, but completion of a WebSocket send is not proof that the server has committed the business operation either.
 
-### RSocket request completion cũng có phạm vi riêng
+### RSocket request completion also has its own scope
 
-Các interaction type có ngữ nghĩa khác nhau:
+Interaction types have different semantics:
 
-- **Request-response:** responder phát tối đa một response. Nếu handler commit transaction trước khi trả response, response có thể được dùng làm xác nhận nghiệp vụ. Nếu handler trả response trước khi commit hoặc chỉ xác nhận đã đưa việc vào queue, ý nghĩa phải được ghi rõ.
-- **Fire-and-forget:** requester không nhận response nghiệp vụ. Việc publisher gửi hoàn tất không chứng minh server đã xử lý thành công.
-- **Request-stream:** response Flux phát nhiều payload; complete cho biết luồng response đã kết thúc bình thường, không tự chứng minh mọi event đã được lưu bền vững.
-- **Request-channel:** hai chiều có thể hoàn tất độc lập. Complete một chiều không phải xác nhận commit của mọi command đã gửi.
+- **Request-response:** the responder emits at most one response. If the handler commits the transaction before returning the response, the response can be used as a business acknowledgement. If the handler returns the response before committing or only confirms that the work was queued, that meaning must be clearly documented.
+- **Fire-and-forget:** the requester receives no business response. Completion of the sending publisher does not prove that the server processed the request successfully.
+- **Request-stream:** the response `Flux` emits multiple payloads; completion indicates that the response stream ended normally, not by itself that every event was stored durably.
+- **Request-channel:** the two directions can complete independently. Completing one direction is not a commit confirmation for every command sent.
 
-Nếu cần xác nhận server đã nhận lệnh, hãy định nghĩa một acknowledgement ở tầng ứng dụng. Nếu cần xác nhận đã commit, hãy phát trạng thái sau khi transaction commit thành công.
+If you need confirmation that the server received a command, define an application-layer acknowledgement. If you need confirmation that it committed, emit the status after the transaction commits successfully.
 
-## Tiếp tục phiên RSocket bằng resumption
+## Continuing an RSocket Session with Resumption
 
-RSocket có extension resumption cho phép hai peer tiếp tục một session sau khi transport bị gián đoạn tạm thời. Thay vì tạo một session mới hoàn toàn, peer kết nối lại và trao đổi thông tin resume để xác định session cũ và vị trí frame đã được trao đổi.
+RSocket has a resumption extension that allows two peers to continue a session after a temporary transport interruption. Instead of creating a brand-new session, the peer reconnects and exchanges resume information to identify the old session and the frame position already exchanged.
 
-Các thành phần quan trọng:
+Key components:
 
-- **Resume token:** định danh session mà peer muốn tiếp tục.
-- **Resume position:** vị trí trong luồng frame được dùng để xác định dữ liệu đã nhận và phần cần phát lại.
-- **Resume buffer:** giữ các frame cần thiết để có thể truyền lại sau khi kết nối gián đoạn.
-- **Session state:** trạng thái giao thức cần được giữ để peer tiếp tục trao đổi.
+- **Resume token:** identifies the session that the peer wants to continue.
+- **Resume position:** the position in the frame stream used to determine already-received data and what needs to be replayed.
+- **Resume buffer:** holds the frames needed so they can be retransmitted after the connection interruption.
+- **Session state:** the protocol state that must be retained for the peers to continue exchanging frames.
 
 ~~~mermaid
 sequenceDiagram
     participant C as RSocket Client
     participant S as RSocket Server
-    C->>S: SETUP (session hỗ trợ resume)
-    S-->>C: Session sẵn sàng
+    C->>S: SETUP (resumable session)
+    S-->>C: Session ready
     C->>S: REQUEST / PAYLOAD
-    Note over C,S: Transport bị gián đoạn
+    Note over C,S: Transport interrupted
     C->>S: RESUME (token + position)
     S-->>C: RESUME_OK
-    Note over C,S: Tiếp tục session, phát lại frame còn thiếu
-    C->>S: REQUEST / PAYLOAD tiếp theo
+    Note over C,S: Resume session, replay missing frames
+    C->>S: Subsequent REQUEST / PAYLOAD
 ~~~
 
-Resumption chỉ hoạt động khi cả hai phía và transport implementation hỗ trợ, đồng thời được cấu hình phù hợp. Các giới hạn quan trọng gồm:
+Resumption only works when both peers and the transport implementation support it and are configured appropriately. Important limitations include:
 
-- Session cũ phải còn được peer giữ lại.
-- Resume token phải xác định đúng session.
-- Buffer còn đủ dữ liệu cần truyền lại.
-- Khoảng gián đoạn không vượt quá thời gian giữ session.
-- Hai phía phải có trạng thái giao thức tương thích để tiếp tục.
+- The old session must still be retained by the peer.
+- The resume token must identify the exact session.
+- The buffer must still hold enough data to retransmit.
+- The interruption duration must not exceed the session retention time.
+- Both peers must have compatible protocol state to continue.
 
-Nếu peer đã xóa session state, process khởi động lại và mất resume buffer, hoặc buffer không còn đủ dữ liệu, resume có thể thất bại. Ứng dụng khi đó cần tạo session mới và khôi phục trạng thái nghiệp vụ bằng cơ chế riêng.
+If the peer has already evicted the session state, the process restarted and lost the resume buffer, or the buffer no longer holds enough data, resume may fail. The application then needs to establish a new session and recover business state via its own mechanism.
 
-### Resumption không phải durable storage
+### Resumption is not durable storage
 
-Resume buffer thường là trạng thái phục vụ việc tiếp tục session, không phải kho lưu trữ nghiệp vụ. Không được xem buffer trong RAM như một hàng đợi bền vững.
+The resume buffer is typically state serving session continuity, not a business datastore. An in-RAM buffer must not be treated as a durable queue.
 
-| Tình huống | Resumption có thể giúp? | Cần lưu trữ bền vững? |
+| Scenario | Can resumption help? | Is durable storage needed? |
 |---|---|---|
-| Wi-Fi chập chờn trong thời gian ngắn, process vẫn sống | Có, nếu session và buffer còn hợp lệ | Không nhất thiết cho dữ liệu tạm thời |
-| TCP connection bị reset nhưng hai peer còn session state | Có thể | Tùy yêu cầu nghiệp vụ |
-| Server process restart và mất session state trong RAM | Thường không thể tiếp tục session cũ | Có, nếu lệnh/kết quả phải tồn tại |
-| Client restart và mất dữ liệu chưa gửi trong RAM | Không thể khôi phục dữ liệu đó chỉ bằng server resume | Có, ở client hoặc một durable producer |
-| Một request đã commit nhưng response bị mất | Resume có thể giúp khôi phục frame nếu còn buffer; không thay thế kiểm tra trạng thái nghiệp vụ | Cần idempotency/status khi kết quả chưa rõ |
+| Brief Wi-Fi flicker, process still alive | Yes, if session and buffer are still valid | Not necessarily for transient data |
+| TCP connection reset while both peers still hold session state | Possibly | Depends on business requirements |
+| Server process restarts and loses in-RAM session state | Usually cannot resume the old session | Yes, if commands/results must survive |
+| Client restarts and loses unsent data in RAM | Cannot recover that data via server resume alone | Yes, on the client or a durable producer |
+| A request committed but the response was lost | Resume may recover the frame if still in buffer; does not replace business status check | Idempotency/status is needed when outcome is unclear |
 
-Resumption giảm gián đoạn và nhu cầu mở lại tương tác. Nó không thay thế transaction, outbox, inbox, broker hoặc cơ chế replay từ event store.
+Resumption reduces disruptions and the need to reopen interactions. It does not replace transactions, outbox, inbox, a broker, or replay mechanisms from an event store.
 
-## Ba loại xác nhận nghiệp vụ cần định nghĩa rõ
+## Three Types of Business Acknowledgement to Define Clearly
 
-Ứng dụng nên đặt tên trạng thái theo điều thực sự đã xảy ra:
+Applications should name states according to what actually happened:
 
-| Trạng thái | Ý nghĩa chính xác | Có thể trả khi nào? |
+| State | Exact meaning | When can it be returned? |
 |---|---|---|
-| RECEIVED | Server đã nhận payload vào bộ nhớ hoặc handler | Sau khi decode/validate cơ bản |
-| ACCEPTED | Server đã ghi nhận lệnh vào hàng đợi bền vững hoặc transaction | Sau khi durable write/commit thành công |
-| COMPLETED | Công việc nghiệp vụ đã thực hiện và kết quả đã commit | Sau khi transaction nghiệp vụ hoàn tất |
+| RECEIVED | Server received the payload into memory or handler | After basic decoding/validation |
+| ACCEPTED | Server recorded the command into a durable queue or transaction | After a successful durable write/commit |
+| COMPLETED | Business work executed and the result committed | After the business transaction finishes |
 
-Không dùng `ACCEPTED` nếu server chỉ đưa lệnh vào một queue trong RAM. Nếu process crash, lệnh có thể mất. Hãy định nghĩa rõ “accepted” là đã lưu vào database, broker hoặc storage bền vững nào.
+Do not use `ACCEPTED` if the server only placed the command into an in-RAM queue. If the process crashes, the command can be lost. Define clearly which database, broker, or durable storage "accepted" means it was saved to.
 
-Một response `ACCEPTED` từ request-response chỉ có giá trị bền vững nếu handler phát response sau khi thao tác lưu trữ đã commit. Ví dụ:
+An `ACCEPTED` response from request-response only carries durable value if the handler emits the response after the storage operation has committed. For example:
 
 ~~~java
 record SubmitCommand(
@@ -147,33 +147,33 @@ Mono<CommandReceipt> submit(SubmitCommand command) {
 }
 ~~~
 
-Trong ví dụ, `persist()` phải hoàn tất sau commit. Nếu nó chỉ ghi vào một queue in-memory, response không thể được hiểu là xác nhận durable acceptance.
+In this example, `persist()` must complete after commit. If it only writes to an in-memory queue, the response cannot be interpreted as a durable acceptance confirmation.
 
-## Lưu trữ bền vững: database, outbox và broker
+## Durable Storage: Database, Outbox, and Broker
 
-Khi một lệnh phải sống sót qua restart, hãy ghi nó vào storage bền vững trước khi xác nhận đã tiếp nhận.
+When a command must survive restarts, write it to durable storage before acknowledging receipt.
 
-Có một số lựa chọn:
+There are several options:
 
-- **Database transaction:** phù hợp khi thay đổi nghiệp vụ và trạng thái lệnh nằm trong cùng database.
-- **Transactional outbox:** ghi thay đổi nghiệp vụ và event cần phát vào cùng transaction; một publisher nền gửi outbox ra RSocket hoặc broker.
-- **Inbox/deduplication table:** ghi nhận command/event đã xử lý để loại bỏ lần gửi trùng.
-- **Durable message broker:** giữ message trên storage bền vững, hỗ trợ consumer acknowledgement và redelivery theo cấu hình.
-- **Event store:** lưu chuỗi event có sequence để replay hoặc tái dựng trạng thái.
+- **Database transaction:** suitable when the business change and command state reside in the same database.
+- **Transactional outbox:** writes the business change and the event to be emitted in the same transaction; a background publisher sends the outbox out to RSocket or a broker.
+- **Inbox/deduplication table:** records processed commands/events to eliminate duplicate deliveries.
+- **Durable message broker:** persists messages on durable storage, supporting consumer acknowledgement and redelivery as configured.
+- **Event store:** stores a sequenced stream of events for replay or state reconstruction.
 
-RSocket là giao thức giao tiếp realtime; nó không tự cung cấp một durable broker hay transaction log cho nghiệp vụ.
+RSocket is a realtime communication protocol; it does not provide a durable broker or business transaction log by itself.
 
-### Mẫu Transactional Outbox
+### Transactional Outbox pattern
 
-Giả sử một service cập nhật trạng thái đơn hàng và cần phát event `OrderPaid` sang service khác. Nếu ghi database rồi gửi RSocket riêng rẽ, có một khoảng lỗi:
+Suppose a service updates an order status and needs to emit an `OrderPaid` event to another service. If it writes to the database and then sends over RSocket separately, a failure window opens:
 
-1. Database commit thành công.
-2. Process crash trước khi gửi RSocket.
-3. Trạng thái đơn hàng đã đổi nhưng service nhận không bao giờ thấy event.
+1. Database commits successfully.
+2. Process crashes before sending over RSocket.
+3. Order status has changed, but the receiving service never sees the event.
 
-Nếu gửi RSocket trước rồi mới commit database, lỗi ngược lại có thể xảy ra: consumer xử lý event trong khi transaction nguồn rollback.
+If it sends over RSocket first and commits to the database afterward, the opposite failure can happen: the consumer processes the event while the source transaction rolls back.
 
-Transactional Outbox giải quyết khoảng lỗi này bằng cách ghi trạng thái nghiệp vụ và outbox record trong cùng một transaction:
+Transactional Outbox closes this failure window by writing the business state and the outbox record within the same transaction:
 
 ~~~mermaid
 sequenceDiagram
@@ -185,30 +185,30 @@ sequenceDiagram
     A->>DB: UPDATE orders
     A->>DB: INSERT outbox event
     A->>DB: COMMIT
-    P->>DB: Đọc event chưa gửi
-    P->>R: Gửi event qua RSocket
-    R-->>P: ACK đã lưu/tiếp nhận
-    P->>DB: Đánh dấu event đã gửi
+    P->>DB: Read unsent events
+    P->>R: Send event via RSocket
+    R-->>P: ACK saved/accepted
+    P->>DB: Mark event as sent
 ~~~
 
-Bảng outbox thường có các trường:
+An outbox table typically has these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| event_id | ID duy nhất của event |
-| aggregate_id | ID đơn hàng hoặc aggregate |
-| sequence | Thứ tự event trong aggregate |
-| event_type | Loại event |
-| payload | Nội dung event đã serialize |
-| created_at | Thời điểm tạo |
-| published_at | Thời điểm publisher xác nhận đã gửi |
-| status / attempts | Trạng thái và số lần thử |
+| event_id | Unique ID of the event |
+| aggregate_id | Order or aggregate ID |
+| sequence | Order of the event within the aggregate |
+| event_type | Event type |
+| payload | Serialized event content |
+| created_at | Creation timestamp |
+| published_at | Timestamp when the publisher confirmed delivery |
+| status / attempts | Status and attempt count |
 
-Publisher đọc các record chưa gửi, gửi lại khi lỗi và đánh dấu đã gửi sau khi nhận acknowledgement phù hợp. Nếu process crash sau khi consumer xử lý nhưng trước khi publisher đánh dấu published, event có thể được gửi lại. Do đó consumer phải idempotent.
+The publisher reads unsent records, retries on error, and marks them sent after receiving an appropriate acknowledgement. If the process crashes after the consumer processes the event but before the publisher marks it published, the event may be resent. Therefore, the consumer must be idempotent.
 
-Nếu publisher cần biết consumer đã lưu event bền vững, hãy dùng một request-response có receipt hoặc một hợp đồng acknowledgement tương đương. Fire-and-forget không cung cấp response nghiệp vụ để publisher xác nhận durable acceptance. Nếu request-response timeout sau khi consumer đã commit inbox, publisher gửi lại cùng `event_id`; consumer nhận diện duplicate và trả receipt đã có.
+If the publisher needs to know that the consumer has durably saved the event, use a request-response with a receipt or an equivalent acknowledgement contract. Fire-and-forget does not provide a business response for the publisher to confirm durable acceptance. If a request-response times out after the consumer has committed its inbox, the publisher resends the same `event_id`; the consumer detects the duplicate and returns the existing receipt.
 
-Ví dụ luồng gửi và nhận receipt:
+Example flow for sending and receiving a receipt:
 
 ~~~java
 Mono<Void> publish(Event event) {
@@ -227,11 +227,11 @@ Mono<Void> publish(Event event) {
 }
 ~~~
 
-Đoạn code là phác thảo; `markPublished` chỉ chạy sau khi nhận receipt có ý nghĩa đã được consumer commit. Publisher cũng cần giữ outbox record nếu response lỗi hoặc timeout để lần quét sau gửi lại cùng event ID.
+This snippet is a sketch; `markPublished` only runs after receiving a receipt that signifies the consumer has committed. The publisher also needs to keep the outbox record if the response errors or times out so the next scan can resend with the same event ID.
 
-### Mẫu Inbox và idempotent consumer
+### Inbox pattern and idempotent consumer
 
-Consumer lưu event ID đã xử lý cùng với thay đổi nghiệp vụ trong một transaction:
+The consumer saves the processed event ID together with the business change in one transaction:
 
 ~~~java
 @Transactional
@@ -247,28 +247,28 @@ public ProcessingResult handle(OrderPaid event) {
 }
 ~~~
 
-`insertIfAbsent` đại diện cho thao tác insert nguyên tử, được bảo vệ bởi unique constraint trên `event_id` (ví dụ `INSERT ... ON CONFLICT DO NOTHING`). Không dùng cặp `SELECT exists` rồi `INSERT` như hai thao tác không được bảo vệ: hai consumer đồng thời có thể cùng thấy event chưa tồn tại. Việc ghi inbox và cập nhật projection phải nằm trong cùng transaction. Nếu cập nhật projection thất bại, transaction rollback cả inbox record để event có thể được thử lại.
+`insertIfAbsent` represents an atomic insert operation protected by a unique constraint on `event_id` (for example, `INSERT ... ON CONFLICT DO NOTHING`). Do not use an unprotected pair of `SELECT exists` followed by `INSERT`: two concurrent consumers can both observe that the event does not exist yet. Writing the inbox and updating the projection must be in the same transaction. If updating the projection fails, the transaction rolls back the inbox record too so the event can be retried.
 
-Nếu consumer cần gửi response `ACCEPTED`, chỉ trả sau khi transaction lưu inbox và cập nhật trạng thái cần thiết đã commit. Publisher outbox chỉ đánh dấu event đã được consumer tiếp nhận sau acknowledgement đó.
+If the consumer needs to send an `ACCEPTED` response, only return it after the transaction saving the inbox and updating the required state has committed. The outbox publisher only marks the event as accepted by the consumer after that acknowledgement.
 
-## At-most-once, at-least-once và exactly-once
+## At-Most-Once, At-Least-Once, and Exactly-Once
 
-Các thuật ngữ delivery guarantee cần được gắn với phạm vi cụ thể:
+Delivery guarantee terms need to be tied to a specific scope:
 
-| Guarantee | Ý nghĩa | Đánh đổi |
+| Guarantee | Meaning | Trade-off |
 |---|---|---|
-| At-most-once | Không gửi lại sau khi thử một lần | Có thể mất message nếu lỗi xảy ra |
-| At-least-once | Retry cho đến khi có acknowledgement theo chính sách | Có thể nhận trùng |
-| Effectively-once | Có thể nhận trùng nhưng deduplicate để tác dụng phụ chỉ áp dụng một lần theo khóa | Cần idempotency và lưu trạng thái |
-| Exactly-once end-to-end | Mọi thành phần cùng phối hợp để một nghiệp vụ chỉ xảy ra đúng một lần | Rất khó nếu qua nhiều hệ thống độc lập; thường cần transaction hoặc protocol chuyên biệt |
+| At-most-once | No resend after a single attempt | Messages may be lost if an error occurs |
+| At-least-once | Retry until acknowledged per policy | Duplicates may be received |
+| Effectively-once | Duplicates may arrive, but deduplication ensures side effects apply only once per key | Requires idempotency and state persistence |
+| End-to-end exactly-once | All components coordinate so a business action occurs strictly once | Very difficult across independent systems; usually requires specialized transactions or protocols |
 
-Không nên tuyên bố RSocket hoặc TCP cung cấp exactly-once cho nghiệp vụ. Một response bị mất không cho client biết server đã commit hay chưa. Một lần retry có thể tạo tác dụng phụ trùng nếu server không nhận diện command cũ.
+Do not claim that RSocket or TCP provides exactly-once for business operations. A lost response leaves the client unsure whether the server committed. A retry can cause duplicate side effects if the server does not recognize the previous command.
 
-Trong nhiều hệ thống, mục tiêu thực tế là at-least-once delivery kết hợp idempotent consumer để đạt effectively-once effect.
+In many systems, the practical goal is at-least-once delivery combined with an idempotent consumer to achieve an effectively-once effect.
 
-## Cửa sổ lỗi: request đã gửi nhưng response bị mất
+## Failure Window: Request Sent but Response Lost
 
-Đây là tình huống quan trọng nhất khi thiết kế retry.
+This is the most important scenario when designing retries.
 
 ~~~mermaid
 sequenceDiagram
@@ -278,25 +278,25 @@ sequenceDiagram
     C->>S: Submit commandId=cmd-42
     S->>DB: Commit payment
     DB-->>S: Commit OK
-    Note over S,C: Connection lost trước response
-    C->>C: Không biết lệnh đã commit hay chưa
+    Note over S,C: Connection lost before response
+    C->>C: Unknown whether command committed
     C->>S: Retry commandId=cmd-42
-    S->>DB: Kiểm tra commandId
-    DB-->>S: Đã xử lý trước đó
-    S-->>C: Trả lại receipt cũ
+    S->>DB: Check commandId
+    DB-->>S: Already processed previously
+    S-->>C: Return stored receipt
 ~~~
 
-Client nhìn thấy timeout hoặc connection error, nhưng không thể suy ra server chưa thực hiện lệnh. Trạng thái này gọi là **unknown outcome**.
+The client observes a timeout or connection error, yet cannot deduce that the server did not execute the command. This state is called **unknown outcome**.
 
-Cách xử lý:
+How to handle it:
 
-1. Mỗi lệnh nghiệp vụ có một command ID/idempotency key ổn định.
-2. Client giữ nguyên ID đó qua mọi lần retry.
-3. Server lưu ID và kết quả xử lý trong transaction.
-4. Nếu nhận lại cùng ID, server trả receipt/kết quả đã lưu thay vì thực hiện tác dụng phụ lần nữa.
-5. Nếu client vẫn không biết kết quả, cung cấp route truy vấn trạng thái theo command ID.
+1. Every business command has a stable command ID/idempotency key.
+2. The client keeps that same ID across all retries.
+3. The server stores the ID and processing result inside a transaction.
+4. If the same ID arrives again, the server returns the stored receipt/result instead of executing the side effect again.
+5. If the client still does not know the outcome, provide a status query route by command ID.
 
-Ví dụ handler idempotent:
+Example idempotent handler:
 
 ~~~java
 @MessageMapping("payments.submit")
@@ -308,33 +308,33 @@ Mono<PaymentReceipt> submit(PaymentCommand command) {
 }
 ~~~
 
-`submitIdempotently()` phải kiểm tra và ghi command ID một cách atomic. Chỉ kiểm tra trước bằng một câu SELECT rồi mới INSERT mà không có unique constraint hoặc transaction bảo vệ sẽ vẫn có race condition khi hai request trùng đến đồng thời.
+`submitIdempotently()` must check and record the command ID atomically. Checking first with a `SELECT` and then running `INSERT` without a protecting unique constraint or transaction still leaves a race condition when two duplicate requests arrive concurrently.
 
-## Chọn RSocket interaction type theo mức xác nhận cần thiết
+## Choosing an RSocket Interaction Type Based on Required Confirmation
 
-| Nhu cầu | Interaction phù hợp | Điều cần bổ sung |
+| Need | Suitable interaction | What to add |
 |---|---|---|
-| Gửi telemetry best-effort | Fire-and-forget | Chấp nhận mất hoặc có buffer bền vững nếu cần |
-| Gửi command và nhận receipt đã commit | Request-response | Handler chỉ trả sau durable commit |
-| Gửi command rồi theo dõi tiến độ | Request-response lấy job ID, sau đó request-stream | Lưu trạng thái job và replay/cursor |
-| Trao đổi command và event hai chiều | Request-channel | Command ID, sequence, durable inbox/outbox nếu cần |
-| Phát event tới nhiều consumer | RSocket hoặc broker tùy kiến trúc | Durable subscription/retention nếu cần replay |
+| Send best-effort telemetry | Fire-and-forget | Accept loss or add a durable buffer if needed |
+| Send command and receive committed receipt | Request-response | Handler returns only after durable commit |
+| Send command then track progress | Request-response for job ID, then request-stream | Persist job state and replay/cursor |
+| Exchange commands and events bidirectionally | Request-channel | Command ID, sequence, durable inbox/outbox if needed |
+| Broadcast events to multiple consumers | RSocket or broker depending on architecture | Durable subscription/retention if replay is needed |
 
-Fire-and-forget có thể phù hợp cho tín hiệu có thể mất. Với lệnh thanh toán, tạo đơn hàng hoặc thay đổi quyền truy cập, cần acknowledgement có ý nghĩa rõ ràng và lưu trạng thái bền vững.
+Fire-and-forget can be suitable for signals that may be dropped. For payment commands, order creation, or access permission changes, clear acknowledgement semantics and durable state persistence are required.
 
-Một mẫu thường dùng cho tác vụ lâu:
+A common pattern for long-running tasks:
 
-1. Client gửi request-response `jobs.submit`.
-2. Server ghi job và command ID vào database, commit.
-3. Server trả `ACCEPTED` kèm job ID.
-4. Client mở request-stream `jobs.watch` để nhận tiến độ.
-5. Nếu mất kết nối, client reconnect/resume nếu có thể; nếu session không còn, truy vấn hoặc subscribe lại theo job ID và cursor.
+1. Client sends request-response `jobs.submit`.
+2. Server writes the job and command ID to the database and commits.
+3. Server returns `ACCEPTED` along with the job ID.
+4. Client opens request-stream `jobs.watch` to receive progress updates.
+5. If disconnected, the client reconnects/resumes if possible; if the session is gone, it queries or resubscribes by job ID and cursor.
 
-## Replay và sequence cho stream nghiệp vụ
+## Replay and Sequence for Business Streams
 
-Khi stream có thể bị gián đoạn lâu hơn thời gian giữ session, ứng dụng cần khả năng tiếp tục từ vị trí nghiệp vụ.
+When a stream can be interrupted longer than the session retention duration, the application needs the ability to resume from a business position.
 
-Một event có thể có dạng:
+An event can take the form:
 
 ~~~java
 record DomainEvent(
@@ -346,7 +346,7 @@ record DomainEvent(
 ) {}
 ~~~
 
-Client lưu sequence cuối đã xử lý. Khi mở lại stream, nó gửi cursor để yêu cầu event sau sequence đó:
+The client stores the last processed sequence. When reopening the stream, it sends a cursor to request events after that sequence:
 
 ~~~java
 record EventSubscription(
@@ -360,108 +360,107 @@ Flux<DomainEvent> events = requester
     .retrieveFlux(DomainEvent.class);
 ~~~
 
-Server đọc event từ event store hoặc log bền vững và phát từ sequence tiếp theo. Nếu client nhận lại event đã xử lý do acknowledgement bị mất, event ID hoặc sequence giúp deduplicate.
+The server reads events from an event store or durable log and emits from the next sequence. If the client receives an already-processed event again due to a lost acknowledgement, the event ID or sequence enables deduplication.
 
-Cần xác định rõ:
+Define clearly:
 
-- Sequence tăng theo aggregate, partition hay toàn hệ thống?
-- Có bảo đảm không có gap không?
-- Event retention trong bao lâu?
-- Nếu cursor quá cũ, server trả lỗi, snapshot hay bắt đầu lại?
-- Client commit sequence đã xử lý ở thời điểm nào?
+- Does the sequence increment per aggregate, per partition, or system-wide?
+- Is it guaranteed to have no gaps?
+- How long is event retention?
+- If the cursor is too old, does the server return an error, a snapshot, or restart?
+- At what point does the client commit the processed sequence?
 
-Không cập nhật cursor trước khi tác dụng phụ của event đã commit. Nếu lưu cursor trước rồi process crash trước khi cập nhật nghiệp vụ, event sẽ bị bỏ qua khi replay.
+Do not update the cursor before the event's side effect has committed. If you save the cursor first and the process crashes before updating the business state, the event will be skipped on replay.
 
-## Reconnect, resume và durable replay phối hợp ra sao?
+## How Do Reconnect, Resume, and Durable Replay Work Together?
 
-Ba chiến lược có thể được xếp theo thời gian gián đoạn:
+The three strategies can be ordered by interruption duration:
 
-| Tình huống | Cơ chế ưu tiên |
+| Situation | Preferred mechanism |
 |---|---|
-| Kết nối vẫn hoạt động | Tiếp tục trao đổi trên session hiện tại |
-| Mất transport ngắn, session state còn giữ | Thử RSocket resumption |
-| Resume thất bại hoặc session hết hạn | Reconnect và tạo session mới |
-| Cần khôi phục command/event qua process restart | Đọc durable outbox, inbox hoặc event store |
-| Kết quả command chưa rõ | Query theo command ID hoặc retry idempotent |
-| Client bỏ lỡ event lâu hơn retention của session | Replay từ cursor nghiệp vụ nếu event còn được lưu |
+| Connection is still active | Continue exchanging on the current session |
+| Brief transport loss, session state still retained | Try RSocket resumption |
+| Resume fails or session expired | Reconnect and create a new session |
+| Need to recover commands/events across a process restart | Read durable outbox, inbox, or event store |
+| Command outcome is unknown | Query by command ID or perform idempotent retry |
+| Client missed events longer than session retention | Replay from business cursor if events are still retained |
 
-Quy trình tổng quát:
+Overall workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Transport bị gián đoạn] --> B{Resume session còn hợp lệ?}
-    B -->|Có| C[Thử RSocket RESUME]
-    C -->|Thành công| D[Tiếp tục session]
-    C -->|Thất bại| E[Tạo session mới]
-    B -->|Không| E
-    E --> F[Khôi phục command/job/event từ storage]
-    F --> G[Deduplicate bằng ID/sequence]
-    G --> H[Tiếp tục nghiệp vụ]
+    A[Transport interrupted] --> B{Resume session still valid?}
+    B -->|Yes| C[Try RSocket RESUME]
+    C -->|Succeeded| D[Continue session]
+    C -->|Failed| E[Create new session]
+    B -->|No| E
+    E --> F[Recover commands/jobs/events from storage]
+    F --> G[Deduplicate by ID/sequence]
+    G --> H[Continue business workflow]
 ~~~
 
-Resumption là tối ưu cho continuity ở tầng session. Durable replay là cơ chế khôi phục ở tầng nghiệp vụ. Có thể dùng cả hai: resume trước để giảm gián đoạn, rồi fallback sang durable replay nếu session cũ không còn.
+Resumption optimizes continuity at the session layer. Durable replay is the recovery mechanism at the business layer. Both can be used together: try resume first to minimize disruption, then fall back to durable replay if the old session is gone.
 
-## Lập kế hoạch lưu trữ bền vững
+## Planning Durable Storage
 
-Không phải mọi payload đều cần lưu bền vững. Hãy phân loại theo hậu quả nếu dữ liệu mất:
+Not every payload needs to be stored durably. Classify by the consequence if data is lost:
 
-| Loại dữ liệu | Nếu mất thì sao? | Chính sách gợi ý |
+| Data type | What if lost? | Recommended policy |
 |---|---|---|
-| Mouse movement, telemetry tần suất cao | Có thể chấp nhận mất một số mẫu | Best-effort, gộp hoặc drop có giới hạn |
-| Trạng thái UI tạm thời | Có thể tái dựng từ snapshot | Reconnect và tải snapshot mới |
-| Lệnh tạo đơn hàng/thanh toán | Có tác dụng phụ và nghĩa vụ nghiệp vụ | Durable command record, idempotency, receipt |
-| Event trạng thái đơn hàng | Consumer cần replay và không bỏ sót | Outbox/event log, sequence và retention |
-| Job chạy lâu | Cần theo dõi sau khi client rời đi | Lưu job state, job ID và event history |
+| Mouse movement, high-frequency telemetry | Losing some samples is acceptable | Best-effort, coalesce, or bounded drop |
+| Ephemeral UI state | Can be reconstructed from a snapshot | Reconnect and fetch a fresh snapshot |
+| Order creation / payment commands | Has side effects and business obligations | Durable command record, idempotency, receipt |
+| Order status events | Consumers need replay and cannot miss updates | Outbox/event log, sequence, and retention |
+| Long-running jobs | Must remain trackable after client leaves | Persist job state, job ID, and event history |
 
-Đặt retention phù hợp. Lưu mọi telemetry vô thời hạn làm tăng chi phí storage và khiến replay khó kiểm soát. Ngược lại, xóa outbox hoặc event quá sớm có thể khiến consumer offline không thể bắt kịp.
+Set appropriate retention. Storing all telemetry indefinitely increases storage cost and makes replay harder to manage. Conversely, purging outbox records or events too early can prevent offline consumers from catching up.
 
-## Kiểm thử độ tin cậy qua các điểm lỗi
+## Testing Reliability Across Failure Points
 
-Để xác nhận thiết kế, hãy thử dừng kết nối hoặc process ở từng cửa sổ:
+To validate the design, test stopping connections or processes at each window:
 
-1. Client mất kết nối trước khi request được gửi.
-2. Request đã được TCP nhận nhưng server chưa gọi handler.
-3. Handler đã bắt đầu nhưng chưa commit.
-4. Database đã commit nhưng response chưa tới client.
-5. Consumer đã commit inbox nhưng acknowledgement gửi về bị mất.
-6. Publisher nhận acknowledgement nhưng crash trước khi đánh dấu outbox event đã gửi.
-7. Session resume buffer đầy hoặc session hết hạn.
-8. Server restart và mất in-memory resume state.
-9. Client replay từ cursor cũ, khiến event được gửi lại.
-10. Hai bản sao cùng command ID đến đồng thời.
+1. Client disconnects before the request is sent.
+2. Request is received by TCP, but the server has not invoked the handler yet.
+3. Handler has started, but has not committed yet.
+4. Database committed, but the response has not reached the client.
+5. Consumer committed inbox, but the returning acknowledgement was lost.
+6. Publisher received acknowledgement, but crashed before marking the outbox event sent.
+7. Session resume buffer is full or session expired.
+8. Server restarts and loses in-memory resume state.
+9. Client replays from an old cursor, causing events to be resent.
+10. Two copies with the same command ID arrive concurrently.
 
-Mỗi test phải có assertion ở database hoặc durable store, không chỉ assertion trên log hoặc response Flux. Xác minh số lần tác dụng phụ xảy ra, trạng thái command, event ID, sequence và khả năng replay.
+Each test must assert against the database or durable store, not just logs or the response `Flux`. Verify how many times the side effect occurred, the command status, event IDs, sequences, and replay capability.
 
-## Quan sát và vận hành
+## Observability and Operations
 
-Các metric cần theo dõi:
+Metrics to track:
 
-- Số kết nối bị ngắt và số lần resume thành công/thất bại.
-- Số session hết hạn hoặc resume buffer không đủ.
-- Số command đang ở trạng thái RECEIVED, ACCEPTED, PROCESSING, COMPLETED hoặc FAILED.
-- Độ sâu và tuổi của outbox queue.
-- Số lần publish retry và số event chưa được acknowledgement.
-- Số duplicate bị inbox/idempotency loại bỏ.
-- Consumer lag và sequence gap.
-- Tỷ lệ command có unknown outcome sau timeout.
-- Thời gian từ durable acceptance tới completion.
+- Number of dropped connections and successful/failed resumes.
+- Number of expired sessions or insufficient resume buffers.
+- Number of commands in `RECEIVED`, `ACCEPTED`, `PROCESSING`, `COMPLETED`, or `FAILED` states.
+- Depth and age of the outbox queue.
+- Publish retry counts and unacknowledged event counts.
+- Number of duplicates eliminated by inbox/idempotency.
+- Consumer lag and sequence gaps.
+- Rate of commands with unknown outcomes after timeout.
+- Time from durable acceptance to completion.
 
-Log nên có connection/session ID, stream ID, command ID, event ID, aggregate ID và sequence khi phù hợp. Không dùng stream ID làm ID nghiệp vụ lâu dài: stream ID chỉ có ý nghĩa trong session RSocket và có thể thay đổi khi tạo tương tác mới.
+Logs should include connection/session ID, stream ID, command ID, event ID, aggregate ID, and sequence when appropriate. Do not use stream ID as a long-term business ID: stream ID only has meaning within an RSocket session and can change when a new interaction is created.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi tuyên bố một luồng RSocket có độ tin cậy nghiệp vụ, hãy trả lời:
+Before declaring an RSocket flow to have business reliability, answer:
 
-1. “Đã gửi” nghĩa là TCP nhận byte, peer nhận frame, handler nhận request hay database đã commit?
-2. Client nhận acknowledgement ở giai đoạn RECEIVED, ACCEPTED hay COMPLETED?
-3. Nếu transport đứt sau commit nhưng trước response, client tra cứu kết quả bằng ID nào?
-4. RSocket resumption có bật ở cả hai phía và buffer/session retention đủ không?
-5. Điều gì xảy ra khi process restart làm mất session state?
-6. Command/event nào phải được lưu bền vững?
-7. Có Transactional Outbox hoặc durable broker cho event cần phát không?
-8. Consumer có inbox hoặc unique idempotency key để chống xử lý trùng không?
-9. Stream có sequence/cursor và chính sách replay không?
-10. Các failure window đã được kiểm thử bằng trạng thái database thực tế chưa?
+1. Does "sent" mean TCP received bytes, peer received frame, handler received request, or database committed?
+2. Does the client receive acknowledgement at `RECEIVED`, `ACCEPTED`, or `COMPLETED`?
+3. If transport breaks after commit but before response, which ID does the client use to look up the result?
+4. Is RSocket resumption enabled on both sides with sufficient buffer/session retention?
+5. What happens when a process restart wipes session state?
+6. Which commands/events must be stored durably?
+7. Is there a Transactional Outbox or durable broker for emitted events?
+8. Does the consumer have an inbox or unique idempotency key to prevent duplicate processing?
+9. Do streams have sequences/cursors and a replay policy?
+10. Have the failure windows been tested against actual database state?
 
-Độ tin cậy truyền tải giúp byte đến peer trên kết nối đang hoạt động. RSocket resumption giúp tiếp tục một session khi gián đoạn còn trong giới hạn trạng thái được giữ. Lưu trữ bền vững bảo vệ lệnh và kết quả qua lỗi process hoặc máy chủ. Khi kết hợp acknowledgement có ý nghĩa rõ ràng, outbox/inbox, idempotency và replay theo sequence, ứng dụng RSocket mới có thể đáp ứng yêu cầu độ tin cậy nghiệp vụ thay vì chỉ dựa vào một kết nối mạng ổn định.
-
+Transport reliability gets bytes to the peer over an active connection. RSocket resumption continues a session when an interruption remains within the retained state limits. Durable storage protects commands and results across process or host failures. Only by combining meaningful acknowledgements, outbox/inbox, idempotency, and sequenced replay can an RSocket application meet business reliability requirements instead of relying solely on a stable network connection.

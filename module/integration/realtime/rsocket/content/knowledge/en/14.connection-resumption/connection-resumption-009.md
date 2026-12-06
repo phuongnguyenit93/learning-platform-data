@@ -1,14 +1,14 @@
-# Tránh lặp tác dụng phụ khi phục hồi yêu cầu đang dang dở
+# Avoiding duplicate side effects when recovering in-flight requests
 
-Khi kết nối RSocket bị gián đoạn, client có thể không biết request cuối cùng đã được server xử lý đến đâu. Server có thể chưa nhận request, đang xử lý, đã commit thay đổi nhưng response chưa đến client, hoặc đã gửi response nhưng kết nối mất trước khi client nhận được. Nếu client lập tức mở một request mới để thực hiện lại lệnh, một tác dụng phụ như trừ tiền, giữ chỗ hoặc tạo đơn hàng có thể xảy ra hai lần.
+When an RSocket connection is interrupted, the client may not know how far the server got in processing the last request. The server might not have received the request, might be processing it, might have committed changes while the response never reached the client, or might have sent the response before the connection dropped ahead of client receipt. If the client immediately opens a new request to re-execute the command, a side effect such as charging money, reserving inventory, or creating an order could happen twice.
 
-RSocket có cơ chế connection resumption để tiếp tục một phiên đã tồn tại và phát lại những frame chưa được xác nhận trong phạm vi dữ liệu còn lưu. Cơ chế này giúp khôi phục phiên giao thức và stream đang hoạt động. Tuy nhiên, nó không tự tạo ra bảo đảm exactly-once cho nghiệp vụ hoặc cho các hệ thống bên ngoài như database, payment gateway và message broker. Muốn tránh lặp tác dụng phụ, ứng dụng cần kết hợp resumption với idempotency key, lưu trạng thái lệnh bền vững, deduplication và quy tắc retry rõ ràng.
+RSocket provides connection resumption to continue an existing session and replay unacknowledged frames within the retained data window. This mechanism helps restore the protocol session and active streams. However, it does not automatically create an exactly-once guarantee for business logic or external systems such as databases, payment gateways, and message brokers. To prevent duplicate side effects, the application must combine resumption with idempotency keys, durable command-state persistence, deduplication, and explicit retry rules.
 
-## 1. Vì sao kết nối mất tạo ra kết quả không chắc chắn?
+## 1. Why does connection loss produce ambiguous outcomes?
 
-Một request có thể đi qua nhiều bước: client gửi frame, server nhận và giải mã, handler chạy nghiệp vụ, database commit, server tạo response và response được truyền về client. Kết nối có thể mất ở bất kỳ thời điểm nào trong chuỗi đó.
+A request passes through multiple stages: the client sends a frame, the server receives and decodes it, the handler runs business logic, the database commits, the server builds a response, and the response travels back to the client. The connection can drop at any point in that chain.
 
-Ví dụ client gửi lệnh `payment.authorize`:
+Example of a client sending a `payment.authorize` command:
 
 ```mermaid
 sequenceDiagram
@@ -18,76 +18,76 @@ sequenceDiagram
     C->>S: REQUEST_RESPONSE (authorize payment)
     S->>DB: Commit authorization
     DB-->>S: Authorization created
-    S--xC: Response bị mất do connection drop
-    Note over C: Client không biết lệnh đã commit hay chưa
-    C->>S: Kết nối lại và gửi lệnh mới
-    Note over S,DB: Có nguy cơ tạo authorization lần thứ hai
+    S--xC: Response lost due to connection drop
+    Note over C: Client does not know whether the command committed
+    C->>S: Reconnect and send a new command
+    Note over S,DB: Risk of creating a second authorization
 ```
 
-Sau khi timeout hoặc mất kết nối, client chỉ biết mình chưa nhận được response. Client không thể suy ra rằng server chưa xử lý request. Đây là *kết quả không chắc chắn* (ambiguous outcome), khác với một lỗi validation được trả về rõ ràng hoặc một `NOT_FOUND` đã được xác nhận.
+After a timeout or connection drop, the client knows only that it has not received a response. It cannot infer that the server did not process the request. This is an *ambiguous outcome*, distinct from an explicitly returned validation error or a confirmed `NOT_FOUND`.
 
-| Thời điểm kết nối mất | Trạng thái có thể có ở server | Điều client biết |
+| Moment of connection loss | Possible state on the server | What the client knows |
 |---|---|---|
-| Trước khi request đến server | Chưa xử lý | Không nhận được response; chưa biết chắc frame đã đến nơi chưa |
-| Sau khi server nhận request, trước commit | Đang xử lý hoặc đã dừng | Không biết tác vụ có tiếp tục hay không |
-| Sau khi commit, trước khi gửi response | Tác dụng phụ đã xảy ra | Client vẫn không có kết quả |
-| Sau khi gửi response, trước khi client nhận | Server đã trả kết quả | Client vẫn không có kết quả |
+| Before request reaches server | Not processed yet | No response received; unsure whether frame arrived |
+| After server receives request, before commit | Processing or aborted | Unsure whether the task will proceed |
+| After commit, before sending response | Side effect already occurred | Client still has no result |
+| After sending response, before client receipt | Server already returned the result | Client still has no result |
 
-Với lệnh có tác động phụ, không được xem timeout, socket close hoặc cancellation là bằng chứng thao tác thất bại. Cần một cách nhận diện ý định nghiệp vụ để có thể hỏi lại trạng thái hoặc gửi lại an toàn.
+For commands with side effects, never treat a timeout, socket closure, or cancellation as proof that the operation failed. You need a way to identify the business intent so you can query status or resend safely.
 
-## 2. RSocket connection resumption làm gì?
+## 2. What does RSocket connection resumption do?
 
-RSocket resumption cho phép hai peer tiếp tục một phiên logic sau khi transport connection bị gián đoạn, nếu cả hai phía hỗ trợ và đã cấu hình cơ chế này. Client mở một transport connection mới và gửi thông tin resume, bao gồm resume token cùng vị trí dữ liệu đã nhận. Server kiểm tra phiên còn được giữ hay không và trả vị trí tương ứng. Hai phía có thể phát lại các frame còn nằm trong resume buffer để tiếp tục trao đổi.
+RSocket resumption lets two peers continue a logical session after a transport connection is interrupted, provided both sides support and configure the mechanism. The client opens a new transport connection and sends resume details, including a resume token and received data positions. The server checks whether the session is still retained and returns its corresponding position. Both sides can replay frames still in the resume buffer to continue exchanging data.
 
-Các khái niệm chính:
+Key concepts:
 
-- **Resume token:** định danh phiên logic cần tiếp tục. Token phải được xử lý như dữ liệu nhạy cảm và gắn với đúng phiên/principal.
-- **Position:** vị trí byte/frame trong luồng giao thức mà peer đã nhận hoặc lưu giữ. Nó giúp xác định phần dữ liệu cần phát lại.
-- **Resume buffer:** vùng lưu các frame đã gửi nhưng chưa được xác nhận để có thể phát lại khi reconnect.
-- **Session state:** trạng thái cần thiết để khôi phục các stream đang tồn tại, bao gồm thông tin giao thức và các bộ đếm liên quan.
-- **Resume timeout / retention:** khoảng thời gian server giữ phiên và dữ liệu phục hồi. Khi hết hạn hoặc buffer không còn đủ dữ liệu, phiên không thể tiếp tục.
+- **Resume token:** identifies the logical session to continue. Tokens must be handled as sensitive data and bound to the right session/principal.
+- **Position:** byte/frame position in the protocol stream received or retained by the peer. It determines which data needs replay.
+- **Resume buffer:** storage holding sent but unacknowledged frames so they can be replayed on reconnect.
+- **Session state:** state needed to restore existing streams, including protocol details and related counters.
+- **Resume timeout / retention:** how long the server retains the session and recovery data. Once expired or once the buffer no longer holds sufficient data, the session cannot continue.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: SETUP (resume được bật, token ban đầu)
-    Note over C,S: Phiên RSocket hoạt động
-    C->>S: REQUEST_* và các PAYLOAD
-    Note over C,S: Transport connection bị gián đoạn
-    C->>S: RESUME (token, vị trí đã nhận)
-    S-->>C: RESUME_OK (vị trí phía server)
-    S-->>C: Phát lại frame còn thiếu trong resume buffer
-    C-->>S: Tiếp tục trao đổi trên các stream cũ
+    C->>S: SETUP (resume enabled, initial token)
+    Note over C,S: Active RSocket session
+    C->>S: REQUEST_* and PAYLOAD frames
+    Note over C,S: Transport connection interrupted
+    C->>S: RESUME (token, received position)
+    S-->>C: RESUME_OK (server-side position)
+    S-->>C: Replay missing frames in resume buffer
+    C-->>S: Continue exchange on existing streams
 ```
 
-Resumption là tiếp tục phiên hiện có, không phải tạo một phiên nghiệp vụ mới. Khi resume thành công, ứng dụng có thể tiếp tục các stream còn sống theo trạng thái giao thức đã được phục hồi. Khi resume thất bại, ví dụ token hết hạn hoặc buffer không còn dữ liệu cần thiết, client phải tạo kết nối/session mới và áp dụng quy tắc phục hồi nghiệp vụ riêng.
+Resumption continues an existing session, rather than creating a new business session. When resume succeeds, the application can continue live streams according to restored protocol state. When resume fails—for instance if the token expired or the buffer lost needed data—the client must establish a new connection/session and apply separate business recovery rules.
 
-## 3. Phân biệt replay ở tầng giao thức và retry ở tầng nghiệp vụ
+## 3. Distinguishing protocol-layer replay from business-layer retry
 
-Hai hành vi này thường bị nhầm lẫn:
+These two behaviors are often confused:
 
-| Tiêu chí | RSocket resumption / frame replay | Application retry |
+| Criterion | RSocket resumption / frame replay | Application retry |
 |---|---|---|
-| Mục tiêu | Tiếp tục phiên và truyền lại frame chưa được xác nhận | Thực hiện lại một ý định nghiệp vụ |
-| Định danh | Resume token, position, stream ID của phiên | Operation ID hoặc idempotency key |
-| Phạm vi | Phiên RSocket và frame trong resume buffer | Database, service và tác dụng phụ nghiệp vụ |
-| Điều kiện | Phiên còn được giữ, token hợp lệ, buffer đủ dữ liệu | Chính sách retry và trạng thái nghiệp vụ cho phép |
-| Nguy cơ | Không thể tiếp tục nếu session/buffer đã hết hạn | Có thể lặp tác dụng phụ nếu không deduplicate |
+| Goal | Continue a session and retransmit unacknowledged frames | Re-execute a business intent |
+| Identifier | Session resume token, position, stream ID | Operation ID or idempotency key |
+| Scope | RSocket session and frames in the resume buffer | Database, services, and business side effects |
+| Preconditions | Session still retained, valid token, buffer holds enough data | Retry policy and business state permit it |
+| Risk | Cannot continue if session/buffer expired | Can repeat side effects unless deduplicated |
 
-Khi resumption thành công, protocol dùng position để nhận biết dữ liệu đã nhận và dữ liệu cần replay. Cơ chế này không thể tự bảo đảm một transaction database và việc cập nhật vị trí giao thức luôn commit nguyên tử với nhau. Nó cũng không thể điều khiển một hệ thống bên ngoài không tham gia giao thức RSocket.
+When resumption succeeds, the protocol uses positions to recognize received data and data needing replay. This mechanism cannot by itself guarantee that a database transaction and a protocol position update always commit atomically together. Nor can it control an external system that does not participate in the RSocket protocol.
 
-Nếu client không thể resume và tạo một session mới, việc gửi lại `payment.authorize` là một request nghiệp vụ mới, ngay cả khi payload giống request trước. Nếu không có idempotency, server có thể thực hiện tác dụng phụ lần nữa.
+If the client cannot resume and opens a new session, resending `payment.authorize` is a new business request, even with an identical payload. Without idempotency, the server may execute the side effect a second time.
 
-Không nên dùng khái niệm “exactly once” cho toàn bộ chuỗi client → RSocket → handler → database → dịch vụ ngoài nếu ứng dụng không có cơ chế giao dịch và deduplication bao phủ tất cả các ranh giới đó. Thiết kế thực tế thường là giao nhận có thể lặp (at-least-once) kết hợp xử lý idempotent để đạt kết quả nghiệp vụ tương đương một lần.
+Avoid claiming "exactly once" across the entire chain of client → RSocket → handler → database → external service unless your application has transactions and deduplication spanning every boundary. Practical design usually relies on at-least-once delivery combined with idempotent processing to achieve an effectively once business outcome.
 
-## 4. Gắn idempotency key với ý định nghiệp vụ
+## 4. Binding an idempotency key to the business intent
 
-Idempotency key là mã duy nhất đại diện cho một ý định nghiệp vụ, chẳng hạn “giữ 2 sản phẩm SKU-42 cho đơn ORD-1008”. Client tạo key trước lần gửi đầu tiên và giữ nguyên key cho mọi lần thử lại của cùng ý định đó.
+An idempotency key is a unique identifier representing a single business intent—for example, "reserve 2 units of SKU-42 for order ORD-1008." The client generates the key before the first send and keeps the exact same key across every retry of that intent.
 
-Ví dụ request:
+Example request:
 
 ```java
 public record ReserveInventoryCommand(
@@ -100,7 +100,7 @@ public record ReserveInventoryCommand(
 public record IdempotencyMetadata(String key) {}
 ```
 
-Client tạo key một lần và dùng lại khi cần retry:
+The client generates the key once and reuses it whenever retrying:
 
 ```java
 String key = commandIdGenerator.newKey();
@@ -112,64 +112,64 @@ Mono<ReservationResult> attempt = requester
     .retrieveMono(ReservationResult.class);
 ```
 
-Nếu request bị timeout, lần thử lại phải dùng cùng `key` và cùng nội dung command. Không tạo key mới chỉ vì kết nối mới được thiết lập. Một key mới có nghĩa là một ý định mới và có thể tạo thêm tác dụng phụ.
+If the request times out, the retry must use the same `key` and the same command content. Never generate a new key simply because a new connection was established. A new key signifies a new intent and can trigger an extra side effect.
 
-Key nên có phạm vi rõ ràng, thường kết hợp tenant hoặc principal, tên thao tác và key do client tạo. Server không nên dùng key toàn cục mà không xác thực người gửi, vì một client khác có thể vô tình hoặc cố ý dò kết quả của client đầu tiên.
+The key should be clearly scoped, typically combining the tenant or principal, operation name, and client-generated key. The server should not use a global key without authenticating the sender, because another client might accidentally or intentionally probe the first client's result.
 
-Nếu cùng một key được gửi với payload khác, server phải từ chối thay vì trả lại kết quả cũ hoặc thực hiện lệnh mới. Có thể lưu hash của payload đã chuẩn hóa để kiểm tra tính nhất quán.
+If the same key arrives with a different payload, the server must reject it instead of returning the old result or running a new command. A normalized payload hash can be stored to verify consistency.
 
-## 5. Lưu trạng thái lệnh bền vững ở server
+## 5. Persisting command state durably on the server
 
-Idempotency chỉ hiệu quả nếu server lưu trạng thái đủ lâu và có thể tra cứu sau khi process hoặc connection thay đổi. Một bảng operation có thể gồm các trường:
+Idempotency is effective only if the server stores state long enough and can look it up after a process or connection change. An operations table might contain these columns:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `scope` | Tenant/principal và loại thao tác |
-| `idempotency_key` | Khóa duy nhất cho ý định nghiệp vụ |
-| `request_hash` | Phát hiện key bị dùng với payload khác |
-| `operation_id` | Mã tham chiếu bền vững để client truy vấn |
-| `status` | `IN_PROGRESS`, `SUCCEEDED`, `REJECTED`, `FAILED_RETRYABLE` hoặc trạng thái cần thiết khác |
-| `response_body` | Kết quả đã tạo để trả lại cho lần gửi trùng |
-| `created_at`, `updated_at` | Thời điểm tạo và cập nhật |
+| `scope` | Tenant/principal and operation type |
+| `idempotency_key` | Unique key for the business intent |
+| `request_hash` | Detects key reuse with a different payload |
+| `operation_id` | Durable reference ID for client queries |
+| `status` | `IN_PROGRESS`, `SUCCEEDED`, `REJECTED`, `FAILED_RETRYABLE`, or other needed states |
+| `response_body` | Generated result to return on duplicate submissions |
+| `created_at`, `updated_at` | Creation and update timestamps |
 
-Ràng buộc unique nên áp dụng trên cặp phạm vi và key, ví dụ `(scope, idempotency_key)`. Việc kiểm tra key, chiếm quyền xử lý và ghi kết quả cần được bảo vệ bằng transaction hoặc thao tác nguyên tử ở database.
+Apply a unique constraint on the scope-and-key pair, such as `(scope, idempotency_key)`. Checking the key, claiming execution ownership, and writing the result must be protected by a database transaction or atomic operation.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận command + idempotency key] --> B[Xác thực principal và validate]
-    B --> C[Tìm hoặc tạo operation atomically]
-    C --> D{Key đã tồn tại?}
-    D -- Không --> E[Ghi IN_PROGRESS và thực hiện nghiệp vụ]
-    D -- Có --> F{Request hash có khớp?}
-    F -- Không --> G[Từ chối: key conflict]
-    F -- Có --> H{Operation đã hoàn tất?}
-    H -- Có --> I[Trả lại kết quả đã lưu]
-    H -- Chưa --> J[Trả trạng thái đang xử lý hoặc operation ID]
-    E --> K{Kết quả nghiệp vụ}
-    K -- Thành công --> L[Commit tác dụng phụ và kết quả]
-    K -- Từ chối --> M[Lưu kết quả REJECTED]
-    K -- Lỗi có thể thử lại --> N[Lưu trạng thái retryable theo chính sách]
-    L --> O[Trả response]
+    A[Receive command + idempotency key] --> B[Authenticate principal and validate]
+    B --> C[Find or create operation atomically]
+    C --> D{Key already exists?}
+    D -- No --> E[Record IN_PROGRESS and execute business logic]
+    D -- Yes --> F{Request hash matches?}
+    F -- No --> G[Reject: key conflict]
+    F -- Yes --> H{Operation completed?}
+    H -- Yes --> I[Return stored result]
+    H -- No --> J[Return in-progress status or operation ID]
+    E --> K{Business outcome}
+    K -- Success --> L[Commit side effect and result]
+    K -- Rejected --> M[Save REJECTED result]
+    K -- Retryable error --> N[Save retryable state per policy]
+    L --> O[Return response]
     M --> O
-    N --> P[Client tra cứu hoặc thử lại cùng key]
+    N --> P[Client queries or retries with same key]
 ```
 
-Khi nhận lại cùng key:
+When receiving the same key again:
 
-- Nếu operation đã `SUCCEEDED` hoặc `REJECTED`, trả lại kết quả đã lưu.
-- Nếu operation đang `IN_PROGRESS`, không chạy tác dụng phụ lần nữa. Có thể trả `ACCEPTED` kèm `operationId`, chờ có giới hạn hoặc cho client truy vấn trạng thái.
-- Nếu request hash khác, trả lỗi conflict theo contract.
-- Nếu lần trước thất bại trước khi có tác dụng phụ và trạng thái được đánh dấu retryable, cho phép tiếp tục xử lý theo quy tắc đồng bộ hóa.
+- If the operation is already `SUCCEEDED` or `REJECTED`, return the stored result.
+- If the operation is `IN_PROGRESS`, do not execute the side effect again. Return `ACCEPTED` with `operationId`, wait briefly within bounds, or let the client poll status.
+- If the request hash differs, return a conflict error per contract.
+- If the prior attempt failed before any side effect occurred and its state was marked retryable, allow processing to proceed under synchronization rules.
 
-Không nên xóa idempotency record ngay sau khi trả response. Client có thể reconnect hoặc retry sau một khoảng thời gian. Thời hạn lưu key phải dài hơn cửa sổ retry/recovery mà hệ thống cam kết; với nghiệp vụ tài chính hoặc đơn hàng, có thể cần lưu lịch sử operation lâu hơn để audit.
+Do not delete idempotency records immediately after returning a response. The client might reconnect or retry after some delay. Key retention must exceed the retry/recovery window committed by the system; for financial or order workflows, operation history may need longer retention for auditing.
 
-## 6. Commit kết quả và tác dụng phụ trong cùng ranh giới
+## 6. Committing result and side effects in the same boundary
 
-Với tác dụng phụ nằm trong cùng database, cách an toàn là lưu trạng thái idempotency, cập nhật dữ liệu nghiệp vụ và lưu response trong cùng transaction. Khi transaction commit, cả tác dụng phụ lẫn kết quả deduplication cùng tồn tại. Nếu transaction rollback, cả hai cùng không được xem là hoàn tất.
+For side effects living in the same database, the safest approach is persisting idempotency state, updating business data, and storing the response within the same transaction. When the transaction commits, both the side effect and the deduplication result exist together. If the transaction rolls back, neither is considered complete.
 
-Ví dụ pseudocode ở tầng service:
+Service-layer pseudocode example:
 
 ```java
 Mono<ReservationResult> reserveOnce(
@@ -193,21 +193,21 @@ Mono<ReservationResult> reserveOnce(
 }
 ```
 
-Đây là khung minh họa; `claim` phải xử lý unique conflict và trạng thái hiện có một cách nguyên tử. Không thể chỉ gọi `findByKey()` rồi sau đó `insert()` bằng hai thao tác tách rời mà không có unique constraint hoặc khóa phù hợp: hai request đồng thời có thể cùng thấy key chưa tồn tại và cùng thực hiện lệnh.
+This is an illustrative skeleton; `claim` must handle unique conflicts and existing state atomically. You cannot simply call `findByKey()` followed by `insert()` in two separate operations without a unique constraint or proper lock: two concurrent requests could both observe the key missing and both execute the command.
 
-Nếu tác dụng phụ nằm ở hệ thống ngoài transaction database, ví dụ gọi cổng thanh toán hoặc gửi lệnh đến thiết bị, transaction local không thể commit nguyên tử với hệ thống đó. Khi ấy cần thêm một cơ chế phối hợp:
+If the side effect resides in an external system outside the database transaction—such as calling a payment gateway or sending a device command—a local transaction cannot commit atomically with that system. An additional coordination mechanism is needed:
 
-- Ghi operation và outbox event trong cùng transaction local.
-- Worker gửi lệnh ra hệ thống ngoài bằng idempotency key ổn định.
-- Hệ thống đích deduplicate theo key nếu hỗ trợ.
-- Ghi lại kết quả hoặc trạng thái cần đối soát.
-- Khi mất response từ hệ thống đích, tra cứu theo reference/key trước khi gửi lại.
+- Write the operation and an outbox event within the same local transaction.
+- A worker dispatches the command to the external system using a stable idempotency key.
+- The target system deduplicates by key if supported.
+- Record the outcome or status needing reconciliation.
+- If the response from the target system is lost, query by reference/key before resending.
 
-Outbox thường giao event ít nhất một lần. Consumer của outbox vẫn phải idempotent. Nếu hệ thống ngoài không hỗ trợ idempotency hoặc truy vấn trạng thái, cần thiết kế reconciliation/manual review cho các kết quả không chắc chắn; không thể tuyên bố exactly-once chỉ bằng transaction local.
+An outbox typically delivers events at least once. The outbox consumer must still be idempotent. If the external system lacks idempotency or status lookup, design reconciliation/manual review for ambiguous outcomes; never claim exactly-once based solely on a local transaction.
 
-## 7. Dùng operation ID cho công việc dài
+## 7. Using an operation ID for long-running work
 
-Với công việc có thể kéo dài hơn timeout request hợp lý, hãy tách việc chấp nhận lệnh khỏi việc hoàn tất lệnh. Request-response đầu tiên có thể trả `operationId` và trạng thái `ACCEPTED`. Client dùng operation ID để truy vấn trạng thái sau khi reconnect, hoặc mở request-stream để theo dõi tiến độ.
+For work that can outlast a reasonable request timeout, decouple command acceptance from command completion. The initial request-response can return an `operationId` and status `ACCEPTED`. The client uses the operation ID to query status after reconnecting, or opens a request-stream to track progress.
 
 ```java
 public record OperationAccepted(
@@ -223,62 +223,62 @@ public record OperationStatus(
 ) {}
 ```
 
-Các route có thể được thiết kế như sau:
+Routes can be designed as follows:
 
-| Route | Interaction model | Mục đích |
+| Route | Interaction model | Purpose |
 |---|---|---|
-| `reports.generate` | Request-response | Chấp nhận lệnh và trả operation ID |
-| `operations.get` | Request-response | Truy vấn trạng thái hiện tại |
-| `operations.watch` | Request-stream | Theo dõi cập nhật trạng thái |
-| `operations.cancel` | Request-response | Yêu cầu hủy nếu operation còn có thể hủy |
+| `reports.generate` | Request-response | Accept command and return operation ID |
+| `operations.get` | Request-response | Query current status |
+| `operations.watch` | Request-stream | Watch status updates |
+| `operations.cancel` | Request-response | Request cancellation if operation is still cancelable |
 
-Operation ID là định danh tra cứu, còn idempotency key là định danh ý định gửi lệnh. Có thể lưu quan hệ giữa hai giá trị. Khi client không biết request đầu tiên đã được chấp nhận chưa, client gửi lại cùng idempotency key hoặc truy vấn theo key để lấy operation ID hiện có.
+The operation ID is a lookup identifier, whereas the idempotency key identifies command submission intent. Store the mapping between the two values. When the client does not know whether the initial request was accepted, it resends the same idempotency key or queries by key to retrieve the existing operation ID.
 
-## 8. Quy trình phục hồi ở client
+## 8. Client-side recovery workflow
 
-Khi phát hiện connection bị gián đoạn, client nên thực hiện theo thứ tự có kiểm soát:
+Upon detecting a connection interruption, the client should follow a controlled sequence:
 
-1. Đánh dấu các request đang chờ là `OUTCOME_UNKNOWN`; không tự kết luận chúng thất bại.
-2. Nếu phiên RSocket hỗ trợ resumption, thử resume phiên hiện tại trong cửa sổ retention đã cấu hình.
-3. Nếu resume thành công, để session phục hồi các stream và frame theo trạng thái giao thức; không đồng thời mở một request nghiệp vụ mới cho cùng thao tác.
-4. Nếu resume không thể thực hiện, thiết lập session mới.
-5. Với mỗi lệnh có tác động phụ, tra cứu operation bằng idempotency key hoặc operation ID.
-6. Nếu chưa có operation và chính sách cho phép gửi lại, gửi cùng command với cùng idempotency key.
-7. Nếu trạng thái vẫn không xác định, giữ operation ở trạng thái chờ đối soát; không tạo key mới để ép thao tác chạy lại.
+1. Mark pending requests as `OUTCOME_UNKNOWN`; do not assume they failed.
+2. If the RSocket session supports resumption, attempt to resume the current session within the configured retention window.
+3. If resume succeeds, let the session restore streams and frames via protocol state; do not simultaneously open a new business request for the same operation.
+4. If resume is not possible, establish a new session.
+5. For every command with side effects, look up the operation by idempotency key or operation ID.
+6. If no operation exists and policy permits resending, send the same command with the same idempotency key.
+7. If status remains unknown, keep the operation in a pending-reconciliation state; do not generate a new key to force re-execution.
 
 ```mermaid
 flowchart TD
-    A[Connection lost] --> B[Đánh dấu request đang chờ là OUTCOME_UNKNOWN]
-    B --> C{Có thể resume session?}
-    C -- Có --> D[Thực hiện RESUME]
-    D --> E{Resume thành công?}
-    E -- Có --> F[Tiếp tục stream/session cũ]
-    E -- Không --> G[Tạo session mới]
-    C -- Không --> G
-    G --> H[Tra cứu operation bằng key / operation ID]
-    H --> I{Đã có kết quả?}
-    I -- Có --> J[Dùng kết quả đã lưu]
-    I -- Đang xử lý --> K[Theo dõi trạng thái]
-    I -- Chưa có --> L[Retry cùng key nếu an toàn]
+    A[Connection lost] --> B[Mark pending requests OUTCOME_UNKNOWN]
+    B --> C{Can resume session?}
+    C -- Yes --> D[Execute RESUME]
+    D --> E{Resume succeeded?}
+    E -- Yes --> F[Continue old streams/session]
+    E -- No --> G[Create new session]
+    C -- No --> G
+    G --> H[Look up operation by key / operation ID]
+    H --> I{Result exists?}
+    I -- Yes --> J[Use stored result]
+    I -- In progress --> K[Monitor status]
+    I -- Not found --> L[Retry with same key if safe]
 ```
 
-Đối với truy vấn đọc, retry thường đơn giản hơn nếu chấp nhận dữ liệu có thể thay đổi giữa hai lần đọc. Đối với command có tác động phụ, cần idempotency và trạng thái bền vững trước khi retry.
+For read queries, retrying is usually simpler if data changes between reads are acceptable. For commands with side effects, idempotency and durable state are required before retrying.
 
-## 9. Retry policy không được tạo thêm ý định mới
+## 9. Retry policy must not create a new intent
 
-Retry policy nên phân loại lỗi và bảo toàn idempotency key:
+The retry policy should classify errors and preserve the idempotency key:
 
-| Tình huống | Hành động |
+| Situation | Action |
 |---|---|
-| Validation hoặc authorization bị từ chối | Không retry tự động; sửa request hoặc credential theo chính sách |
-| Kết nối mất, kết quả không rõ | Thử resume; nếu không được, tra cứu operation trước |
-| Lỗi tạm thời trước khi tác dụng phụ xảy ra | Có thể retry cùng key với backoff |
-| Operation đã hoàn tất | Trả lại kết quả đã lưu, không chạy lại |
-| Operation đang xử lý | Theo dõi hoặc trả `ACCEPTED`; không tạo worker xử lý trùng |
-| Cùng key nhưng payload khác | Từ chối conflict |
-| Hệ thống ngoài không xác định kết quả | Tra cứu/reconcile trước khi gửi lệnh mới |
+| Validation or authorization rejected | Do not retry automatically; fix request or credentials per policy |
+| Connection lost, outcome unknown | Attempt resume; if unavailable, look up operation first |
+| Transient failure before side effect occurred | Can retry with the same key and backoff |
+| Operation already completed | Return stored result, do not re-run |
+| Operation in progress | Monitor or return `ACCEPTED`; do not spawn a duplicate worker |
+| Same key with different payload | Reject conflict |
+| External system outcome indeterminate | Query/reconcile before sending a new command |
 
-Ví dụ retry có giới hạn cho một command đã có idempotency key:
+Bounded retry example for a command already carrying an idempotency key:
 
 ```java
 Mono<ReservationResult> result = sendReserve(command, key)
@@ -287,69 +287,69 @@ Mono<ReservationResult> result = sendReserve(command, key)
         .filter(this::isRetryableTransportOrTransientFailure));
 ```
 
-Đoạn mã chỉ an toàn khi server thực thi deduplication theo `key` và client không đổi key giữa các lần subscribe/retry. Không retry tất cả `Throwable`; lỗi nghiệp vụ, lỗi phân quyền và key conflict không thể khắc phục bằng cách gửi lại. Cũng cần giới hạn tổng thời gian retry để không vượt deadline nghiệp vụ.
+This snippet is safe only when the server enforces deduplication by `key` and the client does not change the key across subscriptions/retries. Do not retry every `Throwable`; business errors, permission errors, and key conflicts cannot be resolved by resending. Also bound total retry time so it does not exceed the business deadline.
 
-## 10. Hạn chế và vận hành RSocket resumption
+## 10. Limitations and operations of RSocket resumption
 
-Resumption chỉ hoạt động trong các điều kiện mà phiên còn khả năng khôi phục:
+Resumption works only under conditions where the session remains recoverable:
 
-- Cả client và server phải hỗ trợ và bật resumption.
-- Resume token phải hợp lệ và phiên tương ứng vẫn được giữ.
-- Resume buffer phải còn chứa frame cần phát lại.
-- Thời gian gián đoạn không vượt giới hạn retention/timeout đã cấu hình.
-- Với server cluster, node nhận yêu cầu resume phải truy cập được session state và buffer tương ứng; cần sticky routing hoặc cơ chế chia sẻ state phù hợp với implementation.
+- Both client and server must support and enable resumption.
+- The resume token must be valid and the corresponding session still retained.
+- The resume buffer must still contain frames needing replay.
+- The outage duration must not exceed configured retention/timeout limits.
+- In a server cluster, the node receiving the resume request must have access to the corresponding session state and buffer; sticky routing or implementation-compatible state sharing is required.
 
-Khi buffer đầy, phiên hết hạn, process restart làm mất state hoặc token không còn hợp lệ, resume có thể thất bại. Ứng dụng cần fallback sang session mới và phục hồi nghiệp vụ bằng operation ID/idempotency key. Không nên đặt buffer vô hạn để tránh lỗi resume; buffer tiêu thụ bộ nhớ theo lượng dữ liệu gửi và thời gian peer chưa xác nhận.
+When the buffer fills, the session expires, a process restart wipes state, or the token becomes invalid, resume can fail. The application must fall back to a new session and recover business work via operation ID/idempotency key. Do not configure an unbounded buffer to avoid resume failures; buffers consume memory proportional to sent volume and unacknowledged duration.
 
-Resume token có thể cho phép tiếp tục một phiên đã xác thực. Hãy bảo vệ token như credential: truyền qua transport được bảo vệ, không ghi vào log, giới hạn thời hạn và ràng buộc với principal/session phù hợp. Khi quyền của người dùng bị thu hồi, chính sách server phải quyết định phiên cũ có được tiếp tục hay không.
+A resume token can permit continuing an authenticated session. Protect tokens like credentials: transmit over protected transports, do not log them, limit lifetimes, and bind them to the right principal/session. When a user's permissions are revoked, server policy must govern whether the old session is allowed to continue.
 
-Keepalive và resumption có vai trò khác nhau. Keepalive giúp phát hiện peer hoặc đường truyền không còn phản hồi; resumption là cách tiếp tục session sau khi transport gián đoạn. Tăng tần suất keepalive không thay thế resume buffer, và bật resumption không có nghĩa client sẽ không bao giờ cần tạo session mới.
+Keepalive and resumption play distinct roles. Keepalive detects when a peer or link becomes unresponsive; resumption continues a session after a transport interruption. Increasing keepalive frequency does not replace a resume buffer, and enabling resumption does not mean a client will never need to open a new session.
 
-## 11. Kiểm thử tránh lặp tác dụng phụ
+## 11. Testing duplicate side-effect prevention
 
-Không chỉ kiểm thử trường hợp reconnect thành công. Hãy mô phỏng các điểm mất kết nối khác nhau:
+Do not test only successful reconnects. Simulate different disconnect points:
 
-1. Ngắt kết nối trước khi server nhận request.
-2. Ngắt sau khi server nhận request nhưng trước khi bắt đầu transaction.
-3. Ngắt trong lúc transaction đang chạy.
-4. Ngắt ngay sau commit nhưng trước khi response đến client.
-5. Ngắt sau khi response được gửi nhưng trước khi client xác nhận nhận.
-6. Resume thành công trong khi stream còn hoạt động.
-7. Resume thất bại do token hết hạn hoặc buffer không còn frame cần thiết.
-8. Client gửi lại cùng idempotency key tuần tự và đồng thời.
-9. Client gửi cùng key nhưng payload khác.
-10. Process server restart hoặc request resume đến node khác trong cluster.
-11. Hệ thống ngoài thực hiện tác dụng phụ nhưng response của nó bị mất.
+1. Disconnect before the server receives the request.
+2. Disconnect after the server receives the request but before the transaction starts.
+3. Disconnect mid-transaction.
+4. Disconnect right after commit but before the response reaches the client.
+5. Disconnect after the response is sent but before the client acknowledges receipt.
+6. Successful resume while streams are active.
+7. Failed resume due to expired token or buffer missing needed frames.
+8. Client resends the same idempotency key sequentially and concurrently.
+9. Client sends the same key with a different payload.
+10. Server process restarts or resume request hits a different cluster node.
+11. External system executes the side effect, yet its response is lost.
 
-Với mỗi tình huống, xác minh số tác dụng phụ thực tế, operation state, response được trả lại và khả năng tra cứu sau reconnect. Ví dụ lệnh giữ hàng có thể được gọi nhiều lần với cùng key nhưng chỉ tạo một reservation; mọi lần gọi sau trả cùng `reservationId`.
+For each case, verify the actual count of side effects, operation state, returned response, and post-reconnect lookup capability. For example, an inventory reservation command may be invoked multiple times with the same key yet create only one reservation; every subsequent call returns the same `reservationId`.
 
-Ở tầng ứng dụng, dùng `StepVerifier` để kiểm tra trạng thái reactive và lỗi. Ở tầng tích hợp, dùng RSocket client/server thật cùng transport để kiểm tra resumption, sau đó kiểm tra database hoặc mock service ngoài để xác minh số lần side effect. Một unit test chỉ xác minh `retryWhen` chạy hai lần không thể chứng minh nghiệp vụ không bị thực hiện hai lần.
+At the application layer, use `StepVerifier` to verify reactive state and errors. At the integration layer, use a real RSocket client/server with transport to test resumption, then inspect the database or mocked external service to verify side-effect counts. A unit test verifying only that `retryWhen` runs twice cannot prove business logic did not execute twice.
 
-## 12. Metric và dấu vết cần theo dõi
+## 12. Metrics and traces to monitor
 
-Để điều tra lỗi phục hồi, nên theo dõi:
+To investigate recovery failures, monitor:
 
-- Số lần transport disconnect, resume attempt, resume success và resume failure.
-- Lý do resume thất bại: token không hợp lệ, session hết hạn, buffer thiếu hoặc lỗi transport.
-- Số frame được replay và dung lượng resume buffer đang sử dụng nếu thư viện cung cấp.
-- Số operation ở trạng thái `IN_PROGRESS`, `OUTCOME_UNKNOWN` hoặc quá thời gian xử lý.
-- Số lần idempotency hit, key conflict và request được deduplicate.
-- Tỷ lệ retry theo route, thời gian hoàn tất operation và số lần reconciliation.
-- Các tác dụng phụ được tạo theo operation ID để phát hiện trường hợp trùng.
+- Counts of transport disconnects, resume attempts, resume successes, and resume failures.
+- Resume failure reasons: invalid token, expired session, insufficient buffer, or transport error.
+- Replayed frame count and current resume buffer usage if exposed by the library.
+- Operations in `IN_PROGRESS`, `OUTCOME_UNKNOWN`, or timed-out states.
+- Idempotency hits, key conflicts, and deduplicated requests.
+- Retry rate by route, operation completion time, and reconciliation counts.
+- Side effects created per operation ID to detect duplicates.
 
-Log nên liên kết `traceId`, `operationId`, idempotency key đã che hoặc hash, route và session correlation ID. Không ghi resume token, access token hoặc payload chứa dữ liệu nhạy cảm. Khi client retry, giữ correlation nghiệp vụ ổn định để các lần thử có thể được nhìn như một ý định duy nhất.
+Logs should link `traceId`, `operationId`, masked or hashed idempotency key, route, and session correlation ID. Never log resume tokens, access tokens, or payloads containing sensitive data. When the client retries, keep business correlation stable so attempts appear as a single intent.
 
-## 13. Quy tắc thiết kế
+## 13. Design rules
 
-1. Thử resume phiên RSocket hiện tại trước khi tạo một request nghiệp vụ mới, nếu resumption đã được bật và còn khả dụng.
-2. Xem timeout hoặc disconnect khi command đang chạy là kết quả chưa xác định.
-3. Tạo idempotency key trước lần gửi đầu và giữ nguyên key cùng payload cho mọi lần retry của cùng ý định.
-4. Lưu operation state và kết quả bền vững; dùng unique constraint hoặc thao tác nguyên tử để xử lý request đồng thời.
-5. Commit tác dụng phụ và kết quả idempotency trong cùng transaction khi chúng cùng nằm trong một database.
-6. Với dịch vụ ngoài, dùng outbox, downstream idempotency key và reconciliation; không giả định transaction local bao phủ hệ thống ngoài.
-7. Dùng operation ID cho công việc dài để client có thể truy vấn hoặc theo dõi sau reconnect.
-8. Khi resume thất bại, tra cứu trạng thái trước khi retry; không tạo key mới để chạy lại command cũ.
-9. Bảo vệ resume token, giới hạn buffer và retention, đồng thời tính đến session state khi triển khai cluster.
-10. Kiểm thử mất kết nối ngay sau commit và xác minh tác dụng phụ chỉ xảy ra một lần về mặt nghiệp vụ.
+1. Try resuming the current RSocket session before creating a new business request, if resumption is enabled and still available.
+2. Treat timeouts or disconnects while a command is in flight as unknown outcomes.
+3. Generate an idempotency key before the first send and keep the exact same key and payload for every retry of that intent.
+4. Persist operation state and outcomes durably; use unique constraints or atomic operations to handle concurrent requests.
+5. Commit side effects and idempotency outcomes in the same transaction when both live in the same database.
+6. For external services, use outbox, downstream idempotency keys, and reconciliation; never assume a local transaction spans external systems.
+7. Use an operation ID for long-running work so clients can query or watch progress after reconnecting.
+8. When resume fails, query status before retrying; never generate a new key to re-run an old command.
+9. Protect resume tokens, bound buffers and retention, and account for session state in clustered deployments.
+10. Test disconnects right after commit and verify side effects occur only once in business terms.
 
-RSocket resumption giúp tiếp tục phiên và phục hồi frame trong giới hạn session/buffer được giữ. Idempotency và operation state giúp bảo vệ tác dụng phụ khi ứng dụng phải gửi lại command ở một session mới. Kết hợp hai lớp này, client có thể phục hồi kết nối mà vẫn giữ được một ý định nghiệp vụ nhất quán, kể cả khi response bị mất sau lúc server đã commit.
+RSocket resumption continues sessions and recovers frames within retained session/buffer limits. Idempotency and operation state protect side effects when the application must resend commands on a new session. Combining both layers lets clients recover connections while maintaining a single consistent business intent, even if a response is lost after the server commits.

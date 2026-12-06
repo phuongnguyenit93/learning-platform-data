@@ -1,31 +1,31 @@
-# Quy ước tên trường, cấu trúc lồng và biểu diễn quan hệ
+# Field Naming Conventions, Nested Structures, and Representing Relationships
 
-Một REST API cần giúp client hiểu tên trường có nghĩa gì, object lồng thuộc về resource nào và cách truy cập dữ liệu liên quan. JSON hợp lệ về cú pháp chưa đủ để tạo ra một hợp đồng dễ sử dụng và ổn định.
+A REST API must help clients understand what field names mean, which resource a nested object belongs to, and how to access related data. Syntactically valid JSON alone is not enough to build an easy-to-use, stable contract.
 
-Trong module `INTEGRATION_API_REST`, bài này tập trung vào hợp đồng biểu diễn dữ liệu giữa client và server. Ví dụ dùng hệ thống đặt hàng và có thể triển khai bằng Java/Spring hoặc công nghệ tương đương. REST không bắt buộc JSON, `camelCase` hay một cách biểu diễn quan hệ duy nhất. Những lựa chọn dưới đây là quy ước của API ví dụ, cần được công bố trong tài liệu hợp đồng.
+In the `INTEGRATION_API_REST` module, this lesson focuses on the data representation contract between client and server. Examples use an order system and can be implemented with Java/Spring or equivalent technologies. REST does not mandate JSON, `camelCase`, or a single way to represent relationships. The choices below are conventions of the example API, which must be published in contract documentation.
 
-Sau bài học, bạn có thể đặt tên trường nhất quán; phân biệt giá trị lồng với resource độc lập; chọn giữa ID, bản tóm tắt và liên kết; thiết kế riêng request và response; nhận diện thay đổi cấu trúc có thể làm hỏng client.
+After this lesson, you will be able to name fields consistently; distinguish nested values from independent resources; choose among IDs, summaries, and links; design requests and responses separately; and identify structural changes that can break clients.
 
-## 1. Biểu diễn công khai không phải cấu trúc lưu trữ
+## 1. Public representations are not storage structures
 
-Resource là khái niệm mà API cung cấp, chẳng hạn đơn hàng tại `/orders/ord_8f2`. JSON trả về là một biểu diễn của resource tại thời điểm đọc. Nó không nhất thiết giống bản ghi database hoặc đối tượng ORM.
+A resource is a concept exposed by the API, such as an order at `/orders/ord_8f2`. The returned JSON is a representation of the resource at read time. It does not have to mirror a database record or an ORM object.
 
-Ví dụ, bảng có `order_id`, `customer_fk`, `created_at` và `risk_score`. API có thể công bố `id`, một object `customer`, `createdAt`, đồng thời không công bố điểm đánh giá rủi ro. Database đổi tên cột không cần buộc client đổi code nếu hợp đồng API giữ nguyên.
+For example, a table may have `order_id`, `customer_fk`, `created_at`, and `risk_score`. The API can expose `id`, a `customer` object, `createdAt`, while omitting the risk score. Renaming a database column does not need to force clients to change code if the API contract remains unchanged.
 
-| Khía cạnh | Cấu trúc nội bộ | Hợp đồng API |
+| Aspect | Internal structure | API contract |
 | --- | --- | --- |
-| Tên | Theo database hoặc quy ước code | Theo khái niệm mà client sử dụng |
-| Quan hệ | Khóa ngoại, bảng nối, tham chiếu object | ID, summary, liên kết hoặc collection |
-| Thuộc tính | Có thể gồm dữ liệu vận hành nhạy cảm | Chỉ công bố trường nằm trong hợp đồng và được phép đọc |
-| Thay đổi | Theo nhu cầu triển khai | Phải xét khả năng tương thích với client |
+| Names | Follow database or code conventions | Follow concepts clients use |
+| Relationships | Foreign keys, join tables, object references | IDs, summaries, links, or collections |
+| Properties | May include sensitive operational data | Expose only fields in the contract and permitted to read |
+| Changes | Driven by implementation needs | Must evaluate client compatibility |
 
-Mô hình miền có một đồ thị quan hệ lớn không có nghĩa response phải chứa toàn bộ đồ thị. Mỗi biểu diễn cần một ranh giới dữ liệu có chủ đích.
+Having a large relationship graph in the domain model does not mean responses must contain the entire graph. Every representation needs an intentional data boundary.
 
-## 2. Quy ước tên trường
+## 2. Field naming conventions
 
-### 2.1. Chọn một kiểu viết
+### 2.1. Pick one casing style
 
-API ví dụ dùng `camelCase` cho các trường JSON:
+The example API uses `camelCase` for JSON fields:
 
 ```json
 {
@@ -37,40 +37,40 @@ API ví dụ dùng `camelCase` cho các trường JSON:
 }
 ```
 
-Một API có thể dùng `snake_case` nếu đó là quy ước chung. Điều quan trọng là áp dụng nhất quán ở request, response và các object con. Tránh trộn `customer_id`, `createdAt`, `TotalAmount` trong một biểu diễn.
+An API may use `snake_case` if that is the shared convention. What matters is applying it consistently across requests, responses, and child objects. Avoid mixing `customer_id`, `createdAt`, and `TotalAmount` within a representation.
 
-Tên JSON không buộc phải trùng tên thuộc tính Java. Nếu khác nhau, ánh xạ rõ tại DTO hoặc lớp chuyển đổi. Không để việc đổi tên property nội bộ vô tình thay hợp đồng công khai.
+JSON names do not have to match Java property names. If they differ, map explicitly in DTOs or converters. Never let renaming an internal property accidentally change the public contract.
 
-### 2.2. Đặt tên theo nghĩa nghiệp vụ
+### 2.2. Name by business meaning
 
-| Mục đích | Tên gợi ý | Tên nên tránh | Lý do |
+| Purpose | Suggested name | Name to avoid | Reason |
 | --- | --- | --- | --- |
-| Định danh resource hiện tại | `id` | `pk`, `rowKey` | Không gắn client với cách lưu trữ |
-| Tham chiếu bằng định danh | `customerId` | `customer` là chuỗi nhưng không được giải thích | Phân biệt ID với object |
-| Object liên quan | `customer` | `customerDataObject` | Dùng danh từ nghiệp vụ |
-| Collection | `items`, `members` | `itemListArray` | Tên số nhiều đã thể hiện tập phần tử |
-| Trạng thái nhiều giá trị | `status` | `isDone` | Boolean không biểu đạt đủ các bước nghiệp vụ |
-| Khả năng thao tác | `canCancel` | `flag1` | Thể hiện điều client cần biết |
-| Thời điểm | `createdAt`, `expiresAt` | `date`, `time` | Phân biệt sự kiện và loại giá trị |
-| Đại lượng có đơn vị cố định | `timeoutSeconds` | `timeout` | Tránh client tự đoán đơn vị |
+| Current resource identifier | `id` | `pk`, `rowKey` | Avoid tying clients to storage mechanisms |
+| Reference by identifier | `customerId` | `customer` as an unexplained string | Distinguish IDs from objects |
+| Related object | `customer` | `customerDataObject` | Use domain nouns |
+| Collection | `items`, `members` | `itemListArray` | Plural names already convey a collection of elements |
+| Multi-value state | `status` | `isDone` | Booleans cannot express multi-step workflows |
+| Action capability | `canCancel` | `flag1` | Expresses what the client needs to know |
+| Timestamp | `createdAt`, `expiresAt` | `date`, `time` | Distinguish events and value types |
+| Quantity with fixed unit | `timeoutSeconds` | `timeout` | Prevent clients from guessing units |
 
-Tên ngắn chỉ có ích khi vẫn rõ nghĩa. `amount` bên trong object `price` có thể đủ rõ; ở cấp gốc với nhiều khoản phí, nó thường cần tên cụ thể hơn.
+Short names are helpful only when still clear. `amount` inside a `price` object may be clear enough; at the root level with multiple fees, it usually needs a more specific name.
 
-Với boolean, có thể chọn `active`, `hasAttachments`, `canCancel` tùy nghĩa, không cần ép mọi trường có tiền tố `is`. Tránh phủ định kép như `isNotDisabled`. Phân biệt trạng thái đã lưu với quyền thao tác hiện tại: `canCancel` có thể phụ thuộc người gọi, quyền và trạng thái đơn. Server vẫn phải kiểm tra lại khi nhận yêu cầu hủy.
+For booleans, choose `active`, `hasAttachments`, or `canCancel` by meaning rather than forcing an `is` prefix on every field. Avoid double negatives like `isNotDisabled`. Distinguish stored state from current action permission: `canCancel` may depend on the caller, permissions, and order state. The server must still re-validate when receiving a cancel request.
 
-### 2.3. Tên cần đi cùng kiểu, đơn vị và miền giá trị
+### 2.3. Names must pair with types, units, and value ranges
 
-- **ID:** bài này dùng chuỗi opaque; client lưu và gửi lại, không phân tích tiền tố để suy nghiệp vụ hoặc thực hiện phép tính. Đây là lựa chọn hợp đồng, không phải yêu cầu của REST. ID khó đoán không thay thế kiểm tra quyền.
-- **Thời điểm:** dùng chuỗi có UTC hoặc offset, chẳng hạn `2026-11-17T08:30:00Z`. Phân biệt với ngày thuần túy `deliveryDate: "2026-11-20"`, vốn chưa xác định một thời điểm trong múi giờ.
-- **Tiền:** xác định đơn vị và độ chính xác. Ví dụ dùng chuỗi thập phân `"500000"` cùng `currency: "VND"`. Một API khác có thể chọn số nguyên theo đơn vị nhỏ nhất, nhưng phải công bố cách diễn giải và giới hạn.
-- **Trạng thái nghiệp vụ:** mô tả tập giá trị như `pending`, `confirmed`, `cancelled`; tránh bắt client đoán nghĩa của mã số nội bộ.
-- **Số lượng:** quy định miền hợp lệ, chẳng hạn `quantity` là số nguyên dương trong request tạo dòng hàng.
+- **ID:** this lesson uses opaque strings; clients store and send them back without parsing prefixes to infer business logic or performing arithmetic. This is a contract choice, not a REST requirement. Hard-to-guess IDs do not replace authorization checks.
+- **Timestamp:** use strings with UTC or offset, such as `2026-11-17T08:30:00Z`. Distinguish from calendar dates like `deliveryDate: "2026-11-20"`, which do not identify a timezone-bound instant.
+- **Money:** specify unit and precision. For example, use decimal string `"500000"` with `currency: "VND"`. Another API may choose minor-unit integers, provided it publishes interpretation rules and bounds.
+- **Business status:** describe the value set such as `pending`, `confirmed`, `cancelled`; avoid forcing clients to guess internal numeric codes.
+- **Quantity:** specify valid range, such as `quantity` being a positive integer in line-item creation requests.
 
-Không đổi ID từ chuỗi sang số hoặc đổi tiền từ chuỗi sang JSON number chỉ vì dữ liệu mẫu trông tương đương. Client có thể đã sinh kiểu dữ liệu, validate và lưu giá trị theo hợp đồng cũ.
+Never change IDs from strings to numbers or money from strings to JSON numbers merely because sample values look equivalent. Clients may have generated types, validation, and storage per the old contract.
 
-## 3. Trường vắng mặt, `null` và mảng rỗng
+## 3. Absent fields, `null`, and empty arrays
 
-Ba biểu diễn này không tự động mang cùng nghĩa:
+These three representations do not automatically carry the same meaning:
 
 ```json
 {}
@@ -84,15 +84,15 @@ Ba biểu diễn này không tự động mang cùng nghĩa:
 
 ```json
 {
-  "deliveryInstructions": "Gọi trước khi giao"
+  "deliveryInstructions": "Call before delivery"
 }
 ```
 
-Trong response mặc định của ví dụ, `deliveryInstructions` luôn hiện diện; `null` nghĩa là chưa có hướng dẫn giao hàng. Nếu hỗ trợ lựa chọn trường, nó có thể vắng mặt vì client không yêu cầu. Tài liệu phải phân biệt hai trường hợp.
+In this example's default response, `deliveryInstructions` is always present; `null` means no delivery instructions yet. If field selection is supported, it may be absent because the client did not request it. Documentation must distinguish the two cases.
 
-Tính bắt buộc xuất hiện và khả năng nhận `null` là hai câu hỏi độc lập. Một trường có thể bắt buộc xuất hiện nhưng cho phép `null`.
+Required presence and nullability are two independent questions. A field can be required to appear while permitting `null`.
 
-Với collection đã được đưa vào response, dùng mảng rỗng để biểu diễn không có phần tử:
+For collections included in a response, use an empty array to represent zero elements:
 
 ```json
 {
@@ -100,17 +100,17 @@ Với collection đã được đưa vào response, dùng mảng rỗng để bi
 }
 ```
 
-Nếu collection chưa được tải hoặc chỉ được biểu diễn bằng liên kết, không dùng `[]` để giả làm dữ liệu đã tải nhưng rỗng. Client có thể hiểu sai rằng không có tệp đính kèm. Trường bị lược bỏ vì quyền truy cập cũng cần quy tắc rõ; tránh vô tình tiết lộ dữ liệu nhạy cảm thông qua sự hiện diện của một trường.
+If a collection has not been loaded or is represented only by a link, do not use `[]` as a placeholder for loaded-and-empty data. Clients might misread it as having no attachments. Fields omitted due to access rights also need clear rules; avoid leaking sensitive information merely through whether a field is present.
 
-### Ý nghĩa trong cập nhật từng phần
+### Semantics in partial updates
 
-Với JSON Merge Patch và media type `application/merge-patch+json`, thuộc tính bị bỏ qua không được thay đổi; thuộc tính có giá trị `null` yêu cầu loại bỏ thuộc tính khỏi tài liệu đích. API phải kiểm tra thao tác theo quy tắc resource, chẳng hạn từ chối loại bỏ trường bắt buộc. Nếu cần lưu `null` thực sự với một nghĩa riêng, phải chọn cách cập nhật diễn đạt được điều đó.
+With JSON Merge Patch and media type `application/merge-patch+json`, omitted properties are left unchanged; properties with `null` request removing the property from the target document. The API must validate operations against resource rules, such as rejecting removal of required fields. If storing an explicit `null` with its own meaning is needed, choose an update format capable of expressing it.
 
-Nếu dùng DTO cập nhật riêng qua `application/json`, hãy định nghĩa ngữ nghĩa của chính API. Không mặc định mọi request `PATCH` đều theo JSON Merge Patch. Một DTO Java chỉ có trường `String` nhận `null` thường không đủ để phân biệt thuộc tính không được gửi và thuộc tính được gửi rõ là `null`; cơ chế binding cần bảo toàn thông tin về sự hiện diện khi nghiệp vụ cần phân biệt.
+If using dedicated update DTOs over `application/json`, define the API's own semantics. Do not assume every `PATCH` request follows JSON Merge Patch. A Java DTO with only a `String` field receiving `null` is usually insufficient to distinguish an omitted property from an explicitly sent `null`; binding must preserve presence when the domain needs to distinguish them.
 
-## 4. Khi nào nên lồng object?
+## 4. When should objects be nested?
 
-Lồng object hữu ích khi một nhóm thuộc tính tạo thành khái niệm gắn kết:
+Nesting objects is helpful when a group of properties forms a cohesive concept:
 
 ```json
 {
@@ -123,9 +123,9 @@ Lồng object hữu ích khi một nhóm thuộc tính tạo thành khái niệm
 }
 ```
 
-Trong ví dụ, `shippingAddress` là bản chụp địa chỉ thuộc đơn hàng tại lúc đặt. Khách sửa địa chỉ hồ sơ sau đó không tự sửa địa chỉ của đơn đã xác nhận.
+In this example, `shippingAddress` is a snapshot of the address belonging to the order at placement time. A customer editing their profile address later does not automatically alter a confirmed order's shipping address.
 
-So với các trường phẳng `shippingRecipientName`, `shippingAddressLine1`, `shippingLocality`, object lồng giữ được nhóm ý nghĩa và giúp tránh lặp tiền tố. Tuy vậy, lồng thêm tầng chỉ để tạo cấu trúc có thể làm client khó sử dụng:
+Compared to flat fields like `shippingRecipientName`, `shippingAddressLine1`, `shippingLocality`, a nested object preserves semantic grouping and avoids repeated prefixes. However, adding nesting layers purely for structure can make clients harder to work with:
 
 ```json
 {
@@ -143,35 +143,35 @@ So với các trường phẳng `shippingRecipientName`, `shippingAddressLine1`,
 }
 ```
 
-Các tầng `details`, `information` không giải thích thêm khái niệm nghiệp vụ. Nếu representation đã là một đơn, không cần bọc thêm `order`, trừ khi envelope đó có mục đích được quy định, chẳng hạn chứa metadata ngoài resource.
+Layers like `details` and `information` add no business concept. If the representation is already an order, there is no need to wrap it in `order` unless that envelope serves a defined purpose, such as holding out-of-resource metadata.
 
-Không có độ sâu tối đa đúng cho mọi API. Hãy xét:
+There is no universal maximum depth for all APIs. Evaluate:
 
-1. Mỗi tầng có đại diện cho khái niệm mà client hiểu không?
-2. Object con phụ thuộc vòng đời của cha hay được quản lý độc lập?
-3. Payload có tăng mạnh khi quan hệ tăng không?
-4. Client có thực sự dùng các tầng dữ liệu sâu không?
-5. Cập nhật, phân quyền và cache dữ liệu con có cần tách khỏi cha không?
+1. Does each layer represent a concept clients understand?
+2. Does the child object depend on the parent's lifecycle, or is it managed independently?
+3. Will payloads grow sharply as relationships grow?
+4. Do clients actually consume deeply nested layers?
+5. Do updates, authorization, and caching for child data need separation from the parent?
 
-## 5. Phân biệt giá trị, bản chụp và resource liên quan
+## 5. Distinguish values, snapshots, and related resources
 
-Một object nằm trong JSON chưa đủ để kết luận nó là resource độc lập.
+An object appearing inside JSON is not enough to conclude it is an independent resource.
 
-| Dạng dữ liệu | Ví dụ | Đặc điểm hợp đồng |
+| Data kind | Example | Contract characteristics |
 | --- | --- | --- |
-| Giá trị thuộc resource | Kích thước kiện hàng | Không nhất thiết có ID hoặc URI riêng |
-| Bản chụp nghiệp vụ | Địa chỉ giao hàng đã chốt | Giữ dữ liệu lịch sử theo thời điểm xác định |
-| Bản tóm tắt resource khác | Khách trong response đơn | Có định danh riêng; chỉ chứa một phần dữ liệu |
-| Resource con | Dòng hàng của đơn | Có thể có ID trong phạm vi đơn và thao tác qua URI con |
-| Collection liên quan | Lịch sử thanh toán | Có thể lớn, cần endpoint và phân trang riêng |
+| Value owned by resource | Package dimensions | Needs no separate ID or URI |
+| Business snapshot | Confirmed shipping address | Preserves historical data as of a defined time |
+| Summary of another resource | Customer inside order response | Has its own ID; contains only a subset of fields |
+| Child resource | Order line item | May have an order-scoped ID and operations via child URI |
+| Related collection | Payment history | Can be large; needs dedicated endpoint and pagination |
 
-Trong hợp đồng minh họa, `customer.displayName` phản ánh tên hiện tại mà người gọi được phép xem khi đọc đơn, không phải tên lịch sử trên hóa đơn. Nếu cần tên lịch sử, dùng trường có nghĩa riêng như `billingCustomerName` và công bố thời điểm chụp dữ liệu.
+In the illustrative contract, `customer.displayName` reflects the current name the caller is permitted to see when reading the order, not the historical name printed on an invoice. If a historical name is needed, use a dedicated field such as `billingCustomerName` and document the snapshot timing.
 
-Tên sản phẩm hiện tại và tên tại thời điểm mua cũng có thể khác nhau. Một trường `name` không được giải thích sẽ khiến client không biết dữ liệu có thể thay đổi sau khi đơn hoàn tất hay không. Hãy mô hình hóa rõ nhu cầu hiển thị hiện tại và nhu cầu giữ lịch sử.
+A product's current name and its name at purchase time can also differ. An unexplained `name` field leaves clients unsure whether data can change after order completion. Model current display needs and historical retention needs explicitly.
 
-## 6. Ba cách biểu diễn quan hệ
+## 6. Three ways to represent relationships
 
-### 6.1. Chỉ đưa ID
+### 6.1. Include only the ID
 
 ```json
 {
@@ -180,13 +180,13 @@ Tên sản phẩm hiện tại và tên tại thời điểm mua cũng có thể
 }
 ```
 
-Cách này gọn và thường thích hợp trong request tạo hoặc thay đổi quan hệ. Client cần tài liệu hoặc quy ước endpoint để lấy khách hàng tương ứng.
+This approach is compact and typically suits create or relationship-update requests. Clients rely on docs or endpoint conventions to fetch the corresponding customer.
 
-Nó phù hợp khi client đã có dữ liệu liên quan hoặc chỉ cần định danh. Đổi lại, màn hình cần tên của nhiều khách có thể phải gọi thêm nhiều request nếu API không có cách lấy dữ liệu phù hợp.
+It fits well when clients already have related data or need only the identifier. On the flip side, a screen showing names of many customers might trigger extra requests if the API lacks an appropriate bulk/summary mechanism.
 
-Với quan hệ đa hình có thể trỏ tới nhiều loại resource, ID đơn lẻ có thể chưa đủ. Hợp đồng cần loại resource hoặc liên kết có thể truy cập; không buộc client suy loại từ định dạng ID.
+For polymorphic relationships pointing to multiple resource types, a bare ID alone may be insufficient. The contract needs a resource type or resolvable link; never force clients to infer types from ID prefixes.
 
-### 6.2. Nhúng bản tóm tắt
+### 6.2. Embed a summary
 
 ```json
 {
@@ -198,13 +198,13 @@ Với quan hệ đa hình có thể trỏ tới nhiều loại resource, ID đơ
 }
 ```
 
-Bản tóm tắt phục vụ hiển thị thường gặp mà không tải toàn bộ hồ sơ. Tài liệu nên định nghĩa một schema như `CustomerSummary`, với tập trường và quy tắc hiện diện rõ ràng.
+Summaries serve common display needs without fetching the full profile. Documentation should define a schema such as `CustomerSummary` with clear fields and presence rules.
 
-Tránh để `customer` lúc là chuỗi, lúc là object tùy endpoint hoặc tham số mà không có hợp đồng kiểu hợp rõ ràng. Có thể giữ kiểu object nhất quán, hoặc tách `customerId` và `customer` với mục đích riêng.
+Avoid making `customer` a string in some endpoints/parameters and an object in others without an explicit union contract. Keep the object type consistent, or separate `customerId` and `customer` with distinct purposes.
 
-Nhúng summary không có nghĩa client được sửa khách hàng bằng cách gửi lại object ấy vào endpoint cập nhật đơn.
+Embedding a summary does not mean clients can edit the customer by sending that object back to an order update endpoint.
 
-### 6.3. Cung cấp liên kết
+### 6.3. Provide links
 
 ```json
 {
@@ -220,31 +220,31 @@ Nhúng summary không có nghĩa client được sửa khách hàng bằng cách
 }
 ```
 
-Liên kết chỉ ra nơi truy cập resource liên quan. `_links` ở đây là quy ước của API ví dụ; dùng key này không tự làm API tuân thủ một chuẩn hypermedia cụ thể. Nếu chọn chuẩn có sẵn, phải tuân thủ cấu trúc và media type của chuẩn đó.
+Links indicate where to access related resources. `_links` here is a convention of the example API; using this key alone does not make an API compliant with a specific hypermedia standard. When adopting an existing standard, follow its exact structure and media type.
 
-Các `href` bắt đầu bằng `/` trong bài là URI-reference được giải quyết theo origin của API. Có thể công bố URI tuyệt đối khi cần, nhưng phải quy định nhất quán cách giải quyết liên kết.
+`href` values starting with `/` in this lesson are URI-references resolved against the API origin. Absolute URIs may be published when needed, provided link resolution rules are consistent.
 
-Client nên coi URL là giá trị để sử dụng, không phân tích đường dẫn nhằm suy quan hệ nội bộ. URL không thay thế phân quyền: truy cập `/customers/cus_42` vẫn phải kiểm tra theo người gọi.
+Clients should treat URLs as opaque targets to follow rather than parsing path segments to infer internal relationships. URLs do not replace authorization: accessing `/customers/cus_42` must still check the caller's permissions.
 
-### 6.4. Kết hợp có chủ đích
+### 6.4. Combine deliberately
 
-Response có thể vừa nhúng summary để hiển thị, vừa cung cấp liên kết để lấy thêm dữ liệu.
+A response can both embed a summary for display and provide links to fetch additional data.
 
-| Nhu cầu | Lựa chọn thường phù hợp | Điều cần mô tả |
+| Need | Typically suitable choice | What must be documented |
 | --- | --- | --- |
-| Gán khách cho đơn mới | `customerId` trong request | Tồn tại, quyền truy cập và điều kiện được phép gán |
-| Hiển thị tên khách trên trang đơn | `customer` dạng summary | Tên hiện tại hay bản chụp |
-| Mở chi tiết khách hàng | Liên kết `customer` | Endpoint đích có quyền và hợp đồng riêng |
-| Đọc toàn bộ thanh toán | Liên kết collection | Phân trang và giới hạn tải |
-| Thể hiện địa chỉ đã chốt | Object bản chụp lồng | Không thay theo địa chỉ hồ sơ |
+| Assign customer to new order | `customerId` in request | Existence, access rights, and assignment rules |
+| Show customer name on order page | `customer` as summary | Current name vs. snapshot |
+| Open customer details | `customer` link | Target endpoint has its own permissions and contract |
+| Read all payments | Collection link | Pagination and payload bounds |
+| Represent confirmed shipping address | Nested snapshot object | Does not change with profile address |
 
-Không cần công bố đồng thời `customerId`, `customer.id` và nhiều URL chỉ để dự phòng. Nếu có giá trị lặp, phải xác định nguồn chuẩn và bảo đảm nhất quán.
+There is no need to publish `customerId`, `customer.id`, and multiple redundant URLs simultaneously just in case. When values repeat, designate the canonical source and keep them consistent.
 
-## 7. Collection và các loại quan hệ
+## 7. Collections and relationship cardinalities
 
-### 7.1. Một–nhiều có kích thước được giới hạn
+### 7.1. Bounded one-to-many
 
-Có thể nhúng dòng hàng nếu số lượng có giới hạn nghiệp vụ hợp lý và client cần nó để đọc đơn:
+Line items can be embedded when counts have reasonable business bounds and clients need them to read an order:
 
 ```json
 {
@@ -264,13 +264,13 @@ Có thể nhúng dòng hàng nếu số lượng có giới hạn nghiệp vụ 
 }
 ```
 
-Giá mỗi đơn vị ở đây dùng cùng `currency` cấp đơn hàng. Nếu cho phép nhiều loại tiền trong một đơn, quy ước này không đủ; tiền tệ phải xuất hiện ở phạm vi phù hợp.
+Unit prices here share the order-level `currency`. If multiple currencies are allowed in one order, this convention is insufficient; currency must appear at the appropriate scope.
 
-Dòng hàng có `id` ổn định trong phạm vi đơn. Không dùng vị trí mảng làm định danh vì thêm hoặc sắp xếp phần tử sẽ đổi vị trí. Nếu thứ tự có ý nghĩa nghiệp vụ, công bố quy tắc sắp xếp hoặc trường `position` riêng.
+Line items carry a stable `id` within the order. Never use array index as an identifier because inserting or reordering elements shifts indices. If element order carries business meaning, publish the ordering rule or a dedicated `position` field.
 
-### 7.2. Collection lớn hoặc tăng liên tục
+### 7.2. Large or unbounded collections
 
-Lịch sử sự kiện, bình luận hoặc thanh toán có thể tăng theo thời gian. Nhúng toàn bộ vào mọi response làm tải mạng và chi phí truy vấn khó kiểm soát. Có thể dùng liên kết:
+Event histories, comments, or payments grow over time. Embedding them all in every response makes network payloads and query costs hard to control. Links can be used instead:
 
 ```json
 {
@@ -283,13 +283,13 @@ Lịch sử sự kiện, bình luận hoặc thanh toán có thể tăng theo th
 }
 ```
 
-Endpoint collection tự quy định phân trang và thứ tự. Nếu có `paymentCount`, cần nói rõ nó đếm phạm vi nào, tại thời điểm nào và có cùng phạm vi quyền với collection hay không.
+The collection endpoint defines its own pagination and ordering. If `paymentCount` is exposed, state what scope it counts, as of when, and whether it respects the same visibility permissions as the collection.
 
-Một mảng preview vài phần tử không được trình bày như toàn bộ collection. Tên trường và metadata phải cho client biết dữ liệu chưa đầy đủ, đồng thời cung cấp cách đọc tiếp.
+A preview array of a few elements must not be presented as the entire collection. Field names and metadata must inform clients that the data is partial and provide a way to read further.
 
-### 7.3. Nhiều–nhiều có thuộc tính riêng
+### 7.3. Many-to-many with attributes of its own
 
-Người dùng có thể thuộc nhiều nhóm; mỗi lần tham gia có vai trò và ngày tham gia. Đây không chỉ là mảng `groupIds`:
+A user can belong to multiple groups, with a role and join date for each membership. This is more than a `groupIds` array:
 
 ```json
 {
@@ -305,11 +305,11 @@ Người dùng có thể thuộc nhiều nhóm; mỗi lần tham gia có vai tr�
 }
 ```
 
-Có thể mô hình hóa `membership` thành resource nếu cần định danh, cập nhật vai trò, phân quyền hoặc theo dõi vòng đời riêng. Quyết định dựa trên nghiệp vụ và thao tác của client, không phải sao chép máy móc bảng nối.
+`membership` can be modeled as a resource when it needs its own identity, role updates, authorization, or independent lifecycle. Decide based on domain operations and client needs rather than copying join tables mechanically.
 
-### 7.4. Quan hệ tùy chọn
+### 7.4. Optional relationships
 
-Đơn chưa có người xử lý có thể dùng:
+An unassigned order can use:
 
 ```json
 {
@@ -318,11 +318,11 @@ Có thể mô hình hóa `membership` thành resource nếu cần định danh, 
 }
 ```
 
-Khi được gán, `assignee` là object summary. Tài liệu phải nói `null` nghĩa là chưa gán, thay vì chưa tải hoặc không có quyền xem. Nếu các trạng thái đó cần cách xử lý khác nhau, không gom tất cả vào cùng một giá trị mơ hồ.
+When assigned, `assignee` is a summary object. Docs must specify that `null` means unassigned, rather than unloaded or unauthorized to view. If those states require different client handling, do not collapse them into one ambiguous value.
 
-## 8. Một response hoàn chỉnh
+## 8. A complete response
 
-Biểu diễn mặc định của đơn hàng trong API ví dụ:
+Default representation of an order in the example API:
 
 ```json
 {
@@ -367,22 +367,22 @@ Biểu diễn mặc định của đơn hàng trong API ví dụ:
 }
 ```
 
-JSON đơn lẻ chưa mô tả hết hợp đồng. Cần công bố thêm:
+Raw JSON alone does not express the full contract. Also publish:
 
-- `customer`, `product` là summary của resource độc lập, không phải toàn bộ hồ sơ.
-- `shippingAddress` là bản chụp lưu cùng đơn; thay đổi hồ sơ không cập nhật ngược bản chụp.
-- `items` là collection đầy đủ theo giới hạn số dòng hàng của API; ID dòng hàng chỉ cần duy nhất trong phạm vi đơn tương ứng.
-- `unitPriceAmount` là giá đã chốt; `product.name` trong ví dụ là tên hiện tại. Nhu cầu tên lịch sử cần trường bản chụp riêng.
-- `deliveryInstructions` bắt buộc hiện diện trong biểu diễn mặc định nhưng cho phép `null`.
-- `totalAmount` do server tính. Ví dụ chưa có phí và giảm giá nên tổng bằng hai lần đơn giá.
-- Các trường tiền là chuỗi thập phân theo cùng `currency`, không phải số dấu phẩy động JSON.
-- Liên kết khách phải trỏ tới đúng ID trong summary; thanh toán được đọc qua collection riêng.
+- `customer` and `product` are summaries of independent resources, not full records.
+- `shippingAddress` is a snapshot stored with the order; profile edits do not retroactively update it.
+- `items` is the complete collection within the API's line-item cap; line IDs only need uniqueness within the parent order.
+- `unitPriceAmount` is the locked-in price; `product.name` in this example is the current name. Historical naming requires a dedicated snapshot field.
+- `deliveryInstructions` is required to be present in the default representation while allowing `null`.
+- `totalAmount` is computed by the server. The example has no fees or discounts, so total equals twice the unit price.
+- Monetary fields are decimal strings in the same `currency`, not JSON floating-point numbers.
+- The customer link must point to the exact ID in the summary; payments are read via a separate collection.
 
-Đưa tên trường, kiểu, trường bắt buộc, khả năng nhận `null`, giới hạn mảng và các schema như `CustomerSummary` vào OpenAPI hoặc tài liệu tương đương. Ý nghĩa bản chụp, thời điểm đọc và cách tính tổng cần mô tả bằng lời. Chỉ khai báo kiểu `object` chưa đủ để tạo hợp đồng rõ ràng.
+Put field names, types, required fields, nullability, array bounds, and schemas like `CustomerSummary` in OpenAPI or equivalent docs. Describe snapshot semantics, read timing, and total calculation in prose. Declaring type `object` alone is insufficient for a clear contract.
 
-## 9. Request và response có trách nhiệm khác nhau
+## 9. Requests and responses have different responsibilities
 
-Response trên không phải mẫu để client gửi ngược toàn bộ khi tạo đơn. Request có thể chỉ gồm:
+The response above is not a template for clients to send back verbatim when creating an order. A create request may contain only:
 
 ```http
 POST /orders
@@ -407,19 +407,19 @@ Content-Type: application/json
 }
 ```
 
-`customerId`, `productId` là tham chiếu client đề nghị sử dụng. Server kiểm tra tồn tại, quyền truy cập, trạng thái sử dụng và ràng buộc nghiệp vụ; không chỉ kiểm tra kiểu chuỗi.
+`customerId` and `productId` are references the client proposes using. The server checks existence, access rights, active status, and business constraints—not merely string syntax.
 
-Trong thao tác này, server quyết định `id`, `createdAt`, giá đã chốt và `totalAmount`. API cần chính sách rõ với trường input ngoài hợp đồng: từ chối hoặc xử lý theo quy tắc đã công bố. DTO input riêng giúp tránh vô tình cho phép client sửa thuộc tính nội bộ.
+In this operation, the server determines `id`, `createdAt`, locked prices, and `totalAmount`. The API needs an explicit policy for out-of-contract input fields: reject or handle per published rules. Separate input DTOs prevent accidentally letting clients overwrite internal attributes.
 
-Không coi object lồng là chỉ thị cập nhật lan truyền. Nếu endpoint đơn nhận `customer.displayName`, client cần biết nó có đổi tên khách hay không. Cách dễ kiểm soát là endpoint đơn chỉ nhận giá trị thuộc đơn và tham chiếu được phép thay đổi; sửa hồ sơ khách qua thao tác riêng, với kiểm tra quyền riêng.
+Never treat nested objects as cascading update instructions. If an order endpoint accepted `customer.displayName`, clients would need to know whether it renames the customer. A more controllable design accepts only order-owned values and mutable references on the order endpoint; edit customer profiles through their own operations with their own permission checks.
 
-Ý nghĩa cập nhật collection cũng cần rõ. Một mảng `items` có thể mang nghĩa thay toàn bộ, thêm mới hoặc sửa phần tử theo ID. Hình dạng JSON không tự xác định hành vi và tính idempotency. Hợp đồng phải nói cách xác định phần tử, phạm vi thay thế và cách xử lý phần tử bị bỏ qua.
+Collection update semantics must also be clear. An `items` array can mean replace all, append, or patch items by ID. JSON shape alone does not determine behavior or idempotency. The contract must state how items are matched, replacement scope, and how omitted items are handled.
 
-## 10. Ánh xạ DTO trong Java/Spring
+## 10. Mapping DTOs in Java/Spring
 
-Không nên trả trực tiếp entity ORM có đồ thị `Order → Customer → Orders → Customer ...`. Serialize theo đồ thị có thể gây vòng lặp, truy vấn ngoài dự kiến hoặc lộ trường ngoài hợp đồng. Annotation ngăn vòng lặp không tự thiết kế ranh giới API.
+Do not return ORM entities directly with graphs like `Order → Customer → Orders → Customer ...`. Graph serialization risks infinite loops, unintended queries, or leaking out-of-contract fields. Loop-breaking annotations alone do not design an API boundary.
 
-Ví dụ sau dùng Java record và Jackson để mô tả response, không phải entity:
+The example below uses Java records and Jackson to describe the response, not an entity:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -467,111 +467,111 @@ record OrderResponse(
 ) {}
 ```
 
-Các điểm cần giữ khi triển khai:
+Implementation practices to preserve:
 
-1. Lớp application hoặc mapper dựng DTO từ dữ liệu phù hợp sau kiểm tra quyền. Serializer không tự đi theo mọi quan hệ ORM.
-2. `@JsonProperty("_links")` ánh xạ tên Java `links` sang key công khai.
-3. Cấu hình serialize thời gian phải xuất chuỗi đã cam kết. Chỉ chọn `OffsetDateTime` chưa bảo đảm hình dạng JSON khi cấu hình mapper thay đổi.
-4. Annotation include thể hiện chủ đích giữ `deliveryInstructions` ngay cả khi `null`; kiểm thử JSON thực tế vẫn cần khi có cấu hình hoặc serializer tùy biến.
-5. Dựng trường tiền từ kiểu thập phân chính xác như `BigDecimal`, theo quy tắc scale rõ ràng, rồi xuất chuỗi theo hợp đồng; tránh tính tiền bằng `double`.
-6. `items` là danh sách đã tải trong phạm vi cho phép; không trả `null` khi hợp đồng yêu cầu mảng.
+1. Application layer or mapper builds DTOs from authorized data after permission checks. Serializers should not traverse arbitrary ORM relations.
+2. `@JsonProperty("_links")` maps Java field `links` to the public JSON key.
+3. Timestamp serialization must output the committed string format. Choosing `OffsetDateTime` alone does not guarantee JSON format if mapper settings change.
+4. The include annotation signals intent to retain `deliveryInstructions` even when `null`; actual JSON tests are still needed when custom configurations or serializers exist.
+5. Build monetary fields from exact decimal types like `BigDecimal` under clear scale rules, then format strings per contract; avoid computing money with `double`.
+6. `items` is a list loaded within authorized scope; never return `null` when the contract mandates an array.
 
-Request tạo đơn cần các DTO khác như `CreateOrderRequest`, `CreateOrderItemRequest`. Chúng không có trường do server quản lý chỉ vì response có trường đó. Validation input và kiểm tra quyền quan hệ phải diễn ra trước khi ghi dữ liệu.
+Order creation requests need separate DTOs such as `CreateOrderRequest` and `CreateOrderItemRequest`. They do not include server-managed fields simply because the response does. Input validation and relationship authorization must happen before persisting data.
 
-## 11. Mở rộng quan hệ và độ mới của biểu diễn
+## 11. Relationship expansion and representation freshness
 
-Một số API hỗ trợ mở rộng có giới hạn:
+Some APIs support bounded expansion:
 
 ```http
 GET /orders/ord_8f2?expand=items.product
 ```
 
-`expand` là tham số riêng của API ví dụ, không phải cú pháp mặc định của REST. Nếu hỗ trợ, cần công bố:
+`expand` is a custom parameter of this example API, not a built-in REST syntax. If supported, publish:
 
-- Các đường dẫn hợp lệ và phản hồi lỗi khi giá trị không được hỗ trợ.
-- Độ sâu, số phần tử và chi phí tối đa.
-- Những trường được thêm và kiểu dữ liệu có giữ ổn định không.
-- Quyền cần có với resource và trường được mở rộng.
-- Hành vi khi dữ liệu liên quan bị xóa hoặc không còn được phép truy cập.
+- Valid expansion paths and error responses for unsupported values.
+- Maximum depth, item count, and cost limits.
+- Which fields are added and whether existing types remain stable.
+- Required permissions for expanded resources and fields.
+- Behavior when related data is deleted or unauthorized.
 
-Có thể giữ `product` dạng summary và bổ sung `productDetails` theo schema riêng, hoặc giữ cấu trúc object nền tảng rồi thêm các trường đã mô tả. Tránh tự đổi `product` từ chuỗi sang object chỉ vì thêm tham số nếu điều đó làm client phải xử lý kiểu bất ngờ.
+You can keep `product` as a summary and add `productDetails` with its own schema, or keep the base object structure and append documented fields. Avoid changing `product` from a string into an object solely when a parameter is passed if that forces clients to handle unexpected type shifts.
 
-Nếu response đơn chứa tên hiện tại của khách, tên khách đổi có thể làm biểu diễn đơn đổi dù bản ghi đơn không đổi. ETag hoặc cơ chế xác định độ mới phải xét dữ liệu thực sự có trong biểu diễn. Nếu chỉ xét thời điểm sửa đơn, server có thể xác nhận cache còn mới trong khi phần dữ liệu nhúng đã thay đổi.
+If an order response embeds the customer's current name, a customer rename changes the order representation even if the order record did not change. ETags or freshness checks must reflect the data actually included in the representation. Checking only the order's `updatedAt` timestamp can cause the server to validate a cache as fresh while embedded data has changed.
 
-Cache ứng dụng cũng cần phân biệt lựa chọn biểu diễn như `expand`, lựa chọn trường và phạm vi người dùng nếu nội dung phụ thuộc quyền. Đây là hệ quả của hợp đồng dữ liệu, không chỉ là tối ưu truy vấn.
+Application caches must also isolate representation choices like `expand`, field selection, and user scope when content depends on permissions. This is a consequence of the data contract, not just query optimization.
 
-## 12. Thay đổi hợp đồng và khả năng tương thích
+## 12. Contract changes and compatibility
 
-| Thay đổi | Rủi ro với client | Hướng xử lý |
+| Change | Client risk | Handling approach |
 | --- | --- | --- |
-| `customerId` thành `customer.id` | Đường dẫn truy cập thay đổi | Giữ hợp đồng cũ trong giai đoạn chuyển tiếp hoặc phát hành hợp đồng mới |
-| `items: []` thành `items: null` | Code lặp mảng có thể lỗi | Giữ quy tắc mảng đã công bố |
-| ID chuỗi thành số | Sai kiểu hoặc mất chính xác | Giữ kiểu ID công khai ổn định |
-| Tiền chuỗi thành JSON number | Bộ giải mã và cách tính thay đổi | Dùng trường hoặc phiên bản hợp đồng mới khi cần |
-| Bản chụp thành dữ liệu hiện tại | Lịch sử thay đổi ý nghĩa | Dùng trường có tên và mô tả riêng |
-| Bắt buộc input trước đây tùy chọn | Request cũ bị từ chối | Giá trị mặc định hợp lý hoặc kế hoạch chuyển đổi |
+| `customerId` to `customer.id` | Access path changes | Keep old contract during transition or release new contract version |
+| `items: []` to `items: null` | Array iteration code can fail | Keep published array rule |
+| String ID to number | Type mismatch or precision loss | Keep public ID type stable |
+| String money to JSON number | Decoders and arithmetic change | Introduce new field or contract version when needed |
+| Snapshot to live current data | Historical meaning shifts | Use a separately named and documented field |
+| Making previously optional input required | Old requests get rejected | Reasonable default or migration plan |
 
-Thêm trường response thường dễ tương thích nếu client bỏ qua trường chưa biết, nhưng client dùng schema đóng hoặc bộ giải mã nghiêm ngặt vẫn có thể lỗi. Thêm giá trị enum cũng có thể phá vỡ client dùng tập giá trị đóng.
+Adding response fields is usually compatible if clients ignore unknown fields, though clients with closed schemas or strict decoders can still fail. Adding enum values can also break clients using closed value sets.
 
-Quy định cách xử lý trường và giá trị chưa biết, đồng thời kiểm thử với client thực tế. Giữ nguyên URI không bảo đảm tương thích nếu cấu trúc hoặc nghĩa dữ liệu đã đổi.
+Specify how unknown fields and values are handled, and test against actual clients. Keeping the URI unchanged does not guarantee compatibility if structure or data semantics changed.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common mistakes and fixes
 
-### Trả thẳng entity rồi sửa dần bằng annotation
+### Returning entities directly and patching gradually with annotations
 
-Dấu hiệu: thêm quan hệ ORM làm response tự xuất hiện object mới; đổi tên property Java làm key JSON đổi. Hãy xác định schema công khai, tạo DTO và ánh xạ tường minh. Annotation phục vụ hợp đồng đã chọn.
+Symptom: adding an ORM relationship automatically introduces a new object in responses; renaming a Java property changes a JSON key. Define the public schema, create DTOs, and map explicitly. Annotations serve the chosen contract.
 
-### Nhúng hai chiều không có điểm dừng
+### Unbounded bidirectional nesting
 
-Dấu hiệu: `order.customer.orders[0].customer...` hoặc payload tăng mạnh theo dữ liệu thật. Chọn một hướng nhúng có giới hạn; dùng summary hoặc liên kết cho chiều còn lại. Danh sách đơn của khách cần collection với phạm vi và phân trang rõ.
+Symptom: `order.customer.orders[0].customer...` or payloads growing unboundedly on real data. Choose one bounded nesting direction; use summaries or links for the reverse direction. A customer's orders belong in a scoped, paginated collection.
 
-### Một trường có nhiều hình dạng không được mô tả
+### One field taking multiple undocumented shapes
 
-Dấu hiệu: `customer` khi là chuỗi, khi là object hoặc mảng. Giữ kiểu ổn định. Nếu miền thực sự cần kiểu hợp, mô tả các biến thể và dấu phân loại trong schema; không tạo nhiều hình dạng chỉ vì tiện serialize.
+Symptom: `customer` is sometimes a string, sometimes an object or array. Keep types stable. If a domain genuinely needs a union type, document its variants and discriminator in the schema; do not emit multiple shapes merely for serialization convenience.
 
-### Preview bị hiểu là toàn bộ collection
+### Treating a preview as the whole collection
 
-Dấu hiệu: response có năm bình luận mà không cho biết còn dữ liệu khác. Công bố tính đầy đủ, metadata phân trang hoặc liên kết đọc tiếp; không khiến client hiểu thiếu dữ liệu thành không có dữ liệu.
+Symptom: response includes five comments without indicating more exist. Publish completeness, pagination metadata, or continuation links; do not lead clients to mistake truncated data for complete data.
 
-### Nhận toàn bộ object lồng để cập nhật
+### Accepting an entire nested object for updates
 
-Dấu hiệu: client không biết sửa tên khách trong JSON đơn có đổi hồ sơ khách không. Định nghĩa DTO theo thao tác; phân biệt thay quan hệ, sửa giá trị thuộc đơn và cập nhật resource độc lập, với quyền và quy tắc tương ứng.
+Symptom: clients do not know whether editing a customer name inside order JSON updates the customer profile. Define DTOs per operation; separate changing relationships, editing order-owned values, and updating independent resources, each with matching permissions and rules.
 
-## 14. Bài thực hành
+## 14. Practice exercise
 
-Thiết kế `/projects/{projectId}` với các yêu cầu:
+Design `/projects/{projectId}` with these requirements:
 
-- Dự án có tên, chủ sở hữu và ngày tạo.
-- Dự án sở hữu cấu hình giới hạn lưu trữ.
-- Thành viên có vai trò, ngày tham gia; collection có thể rất lớn.
-- Trang tổng quan chỉ cần tên chủ và số thành viên người gọi được phép xem.
-- Có thể chuyển chủ nếu đủ quyền, nhưng không sửa hồ sơ người mới qua request dự án.
+- A project has a name, owner, and creation date.
+- A project owns a storage-limit configuration.
+- Members have roles and join dates; the collection can be very large.
+- An overview page needs only the owner's name and the count of members the caller is permitted to see.
+- Ownership can be transferred with sufficient permissions, without editing the new owner's profile through the project request.
 
-Thực hiện:
+Tasks:
 
-1. Viết response mặc định; phân loại object giá trị, summary và quan hệ độc lập.
-2. Chọn cách biểu diễn thành viên và giải thích quyết định nhúng hoặc dùng liên kết.
-3. Viết request chuyển chủ; xác định trường không được cập nhật và kiểm tra quan hệ cần thực hiện.
-4. Định nghĩa quan hệ chủ sở hữu không tồn tại nếu nghiệp vụ cho phép trạng thái đó.
-5. Nêu một thay đổi tương thích và một thay đổi cần kế hoạch chuyển đổi client.
+1. Write the default response; classify value objects, summaries, and independent relationships.
+2. Choose how to represent members and explain the decision to embed or link.
+3. Write the ownership transfer request; identify non-updatable fields and relationship checks needed.
+4. Define an absent-owner relationship if the domain allows that state.
+5. Name one compatible change and one change requiring a client migration plan.
 
-Một hướng là `owner` dạng summary, `storagePolicy` dạng object giá trị, `visibleMemberCount` có phạm vi quyền rõ và liên kết tới `/projects/{projectId}/memberships`. Request chuyển chủ nhận `ownerId`; server kiểm tra quyền, tính hợp lệ của người mới và quy tắc chuyển giao. Nếu nghiệp vụ bắt buộc có chủ, không thêm trạng thái `null` chỉ để làm JSON linh hoạt hơn.
+One approach is `owner` as a summary, `storagePolicy` as a value object, `visibleMemberCount` with clear permission scope, and a link to `/projects/{projectId}/memberships`. The ownership transfer request takes `ownerId`; the server verifies permissions, eligibility of the new owner, and transfer rules. If the domain requires an owner, do not add a `null` state just to make JSON more flexible.
 
-## 15. Tự kiểm tra thiết kế
+## 15. Design self-check
 
-Trước khi bàn giao schema, đối chiếu:
+Before handing off a schema, verify:
 
-- Tên, kiểu, đơn vị và nghĩa nghiệp vụ có nhất quán không?
-- Tính bắt buộc xuất hiện và khả năng nhận `null` đã tách riêng chưa?
-- Collection là đầy đủ, preview hay một trang; client phân biệt bằng gì?
-- Object lồng là giá trị, bản chụp, summary hay resource độc lập?
-- Thời điểm chụp và thời điểm đọc dữ liệu hiện tại có rõ không?
-- Cấu trúc có tránh vòng lặp và payload tăng không giới hạn không?
-- Client có đường đọc dữ liệu liên quan khi summary chưa đủ không?
-- Request có giới hạn đúng thao tác và trường được ghi không?
-- Quyền có được kiểm tra với cả resource chính, quan hệ và trường nhúng không?
-- Dữ liệu liên quan thay đổi có ảnh hưởng đến độ mới và cache không?
+- Are names, types, units, and business semantics consistent?
+- Are required presence and nullability separated?
+- Is each collection complete, a preview, or a page; how do clients tell?
+- Is each nested object a value, snapshot, summary, or independent resource?
+- Are snapshot timing and live read timing clear?
+- Does the structure avoid cycles and unbounded payload growth?
+- Do clients have a path to read related data when summaries are insufficient?
+- Do requests scope strictly to the operation and writable fields?
+- Are permissions checked on the primary resource, relationships, and embedded fields?
+- Do changes in related data affect freshness and caching?
 
-Khi triển khai, các kiểm thử hợp đồng hữu ích gồm: kiểm tra key và kiểu JSON thực tế; trường nullable vẫn hiện diện khi bắt buộc; collection rỗng vẫn là mảng; summary không lộ trường nhạy cảm; liên kết và ID trỏ cùng resource; request không sửa được trường server quản lý; kiểu quan hệ giữ ổn định khi bật mở rộng.
+When implementing, useful contract tests include: checking actual JSON keys and types; nullable required fields stay present; empty collections remain arrays; summaries leak no sensitive fields; links and IDs target the same resource; requests cannot overwrite server-managed fields; relationship types remain stable when expansion is enabled.
 
-Quy ước tên tạo tính nhất quán, ranh giới lồng tạo ý nghĩa, còn cách biểu diễn quan hệ xác định client đọc và thao tác với dữ liệu liên quan như thế nào. Những quyết định này cần xuất hiện trong hợp đồng và ví dụ, thay vì buộc client suy đoán từ dữ liệu tình cờ nhận được.
+Naming conventions create consistency, nesting boundaries create meaning, and relationship representations determine how clients read and act on related data. Those decisions belong in the contract and examples rather than forcing clients to guess from incidental payloads.

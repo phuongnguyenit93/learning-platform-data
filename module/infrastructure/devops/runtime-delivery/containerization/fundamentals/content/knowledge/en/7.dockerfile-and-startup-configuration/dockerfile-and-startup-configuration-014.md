@@ -1,33 +1,33 @@
-# Khai báo STOPSIGNAL phù hợp với tiến trình ứng dụng
+# Declaring STOPSIGNAL Appropriate for the Application Process
 
-> **Chương:** Viết Dockerfile và cấu hình khởi chạy ứng dụng
+> **Chapter:** Writing Dockerfiles and Startup Configuration
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi container cần dừng, container engine phải thông báo cho tiến trình chính để ứng dụng có cơ hội hoàn tất công việc, đóng kết nối và giải phóng tài nguyên.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. When a container needs to stop, the container engine must notify the main process so the application has a chance to finish work, close connections, and release resources.
 
-Dockerfile cung cấp chỉ thị **STOPSIGNAL** để khai báo tín hiệu dừng mặc định của image. Chọn đúng tín hiệu giúp ứng dụng thực hiện shutdown theo cách mà chính nó hỗ trợ. Tuy nhiên, chỉ khai báo tín hiệu không tự làm cho ứng dụng xử lý được tín hiệu đó; tiến trình chính, entrypoint và mã ứng dụng phải phối hợp để hoàn tất quá trình dừng an toàn.
+Dockerfiles provide the **STOPSIGNAL** instruction to declare the image's default stop signal. Choosing the right signal enables the application to perform shutdown in the manner it supports. However, merely declaring a signal does not automatically make the application handle that signal; the main process, entrypoint, and application code must work together to complete a safe shutdown.
 
-## 1. STOPSIGNAL giải quyết vấn đề gì?
+## 1. What problem does STOPSIGNAL solve?
 
-Một container thường kết thúc khi tiến trình chính của nó kết thúc. Khi người vận hành chạy lệnh **docker stop**, Docker gửi một tín hiệu đến tiến trình chính để yêu cầu tiến trình dừng. Nếu tiến trình không kết thúc trong khoảng thời gian chờ, Docker gửi **SIGKILL** để kết thúc nó.
+A container normally terminates when its main process terminates. When an operator runs **docker stop**, Docker sends a signal to the main process asking it to exit. If the process does not exit within the timeout period, Docker sends **SIGKILL** to terminate it.
 
-Mặc định, tín hiệu dừng là **SIGTERM**. Đây là lựa chọn phù hợp với nhiều ứng dụng vì nhiều runtime và framework hỗ trợ xử lý tín hiệu này. Tuy vậy, mỗi chương trình có thể định nghĩa hành vi shutdown khác nhau:
+By default, the stop signal is **SIGTERM**. This is a suitable choice for many applications because many runtimes and frameworks handle this signal. However, individual programs may define different shutdown behaviors:
 
-- Một web server có thể hỗ trợ tín hiệu riêng để đóng kết nối đang xử lý một cách nhẹ nhàng.
-- Một tiến trình nền có thể xử lý SIGTERM bằng cách ngừng nhận công việc mới, hoàn tất hàng đợi và thoát.
-- Một ứng dụng Java có thể dùng shutdown hook để đóng pool kết nối, flush dữ liệu và giải phóng tài nguyên khi nhận SIGTERM.
-- Một ứng dụng chỉ xử lý SIGINT hoặc một tín hiệu khác có thể không phản ứng như mong đợi nếu container engine gửi SIGTERM.
+- A web server may support a specific signal to drain active connections gracefully.
+- A background worker may handle SIGTERM by stopping new job intake, finishing in-flight queues, and exiting.
+- A Java application may run shutdown hooks to close connection pools, flush data, and free resources upon receiving SIGTERM.
+- An application that only handles SIGINT or another signal may not respond as expected if the container engine sends SIGTERM.
 
-STOPSIGNAL cho phép image khai báo tín hiệu phù hợp với cách ứng dụng được thiết kế. Chỉ thị này lưu thông tin cấu hình trong image để runtime có thể sử dụng khi yêu cầu dừng container.
+STOPSIGNAL allows an image to declare the signal matching how the application was designed. This instruction stores the configuration in the image so the runtime can use it when stopping the container.
 
-## 2. Cú pháp và giá trị mặc định
+## 2. Syntax and default value
 
-Cú pháp Dockerfile:
+Dockerfile syntax:
 
 ```dockerfile
 STOPSIGNAL signal
 ```
 
-Giá trị có thể là tên tín hiệu, chẳng hạn SIGTERM, SIGINT hoặc SIGQUIT, hoặc số tương ứng theo hệ điều hành. Ví dụ:
+The value can be a signal name, such as `SIGTERM`, `SIGINT`, or `SIGQUIT`, or the corresponding OS signal number. Example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -37,42 +37,42 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Nếu Dockerfile không khai báo STOPSIGNAL, tín hiệu dừng mặc định thường là SIGTERM. Khai báo rõ ràng giúp người đọc biết ý định shutdown của image, đặc biệt khi ứng dụng cần một tín hiệu khác với mặc định.
+If a Dockerfile does not declare STOPSIGNAL, the default stop signal is normally SIGTERM. Declaring it explicitly communicates the image's shutdown intent clearly, especially when the application needs a signal other than the default.
 
-Nên ưu tiên tên tín hiệu thay vì số. Tên như SIGTERM thể hiện ý nghĩa rõ ràng và dễ đọc hơn số như 15. Số hiệu tín hiệu có thể khác giữa một số kiến trúc hoặc hệ điều hành; tên tín hiệu giúp Dockerfile dễ hiểu và ít phụ thuộc hơn.
+Prefer signal names over numbers. Names like `SIGTERM` express clear meaning and are easier to read than numbers like `15`. Signal numbers can vary across certain architectures or operating systems; signal names keep the Dockerfile clearer and less platform-dependent.
 
-STOPSIGNAL là chỉ thị cấu hình image. Nó không phải lệnh chạy trong container và không tự đăng ký signal handler trong ứng dụng.
+STOPSIGNAL is an image configuration instruction. It is not a command executed inside the container and does not register a signal handler in the application.
 
-## 3. Phân biệt các tín hiệu thường gặp
+## 3. Distinguishing common signals
 
-Trên Linux, các tín hiệu thường được cân nhắc khi dừng ứng dụng gồm:
+On Linux, signals commonly considered when stopping applications include:
 
-| Tín hiệu | Ý nghĩa thường gặp | Đặc điểm khi shutdown |
+| Signal | Common meaning | Shutdown characteristics |
 |---|---|---|
-| SIGTERM | Yêu cầu tiến trình kết thúc | Tín hiệu mặc định phổ biến; ứng dụng có thể xử lý để shutdown nhẹ nhàng |
-| SIGINT | Ngắt tiến trình, thường tương ứng thao tác Ctrl+C | Nhiều ứng dụng CLI xử lý; hành vi phụ thuộc chương trình |
-| SIGQUIT | Yêu cầu thoát; một số server dùng cho graceful shutdown | Có thể có hành vi riêng như hoàn tất request đang xử lý |
-| SIGHUP | Hangup hoặc yêu cầu reload tùy ứng dụng | Thường được server dùng để nạp lại cấu hình; không phải lựa chọn dừng phổ quát |
-| SIGKILL | Kết thúc tiến trình ngay lập tức | Không thể bắt, chặn hoặc xử lý; không cho ứng dụng cleanup |
-| SIGSTOP | Tạm dừng tiến trình | Không thể bắt hoặc xử lý; không phải tín hiệu shutdown |
+| SIGTERM | Request process termination | Common default signal; applications can handle it for graceful shutdown |
+| SIGINT | Interrupt process, typically corresponding to Ctrl+C | Handled by many CLI apps; behavior depends on the program |
+| SIGQUIT | Request quit; used by some servers for graceful shutdown | May trigger specific behavior such as draining in-flight requests |
+| SIGHUP | Hangup or reload request depending on the app | Often used by servers to reload configuration; not a universal stop signal |
+| SIGKILL | Terminate process immediately | Cannot be caught, blocked, or handled; allows no application cleanup |
+| SIGSTOP | Pause process | Cannot be caught or handled; not a shutdown signal |
 
-Tên tín hiệu chỉ mô tả loại sự kiện mà kernel chuyển đến tiến trình. Hành vi thực tế do chương trình quyết định. Ví dụ, SIGQUIT có thể yêu cầu graceful shutdown ở một server nhưng không có ý nghĩa tương tự ở ứng dụng khác.
+Signal names describe the event type delivered by the kernel to the process. Actual behavior is determined by the program itself. For example, `SIGQUIT` can trigger graceful shutdown in one server while meaning something completely different in another application.
 
-Không chọn SIGKILL làm STOPSIGNAL cho một ứng dụng cần shutdown an toàn. Nếu tiến trình nhận SIGKILL, nó không thể chạy shutdown hook, flush buffer, đóng kết nối hoặc xóa trạng thái tạm. SIGSTOP cũng không phù hợp vì nó chỉ tạm dừng tiến trình.
+Never choose `SIGKILL` as STOPSIGNAL for an application that needs a safe shutdown. If a process receives `SIGKILL`, it cannot run shutdown hooks, flush buffers, close connections, or clean up temporary state. `SIGSTOP` is also unsuitable because it merely suspends the process.
 
-## 4. Chọn tín hiệu dựa trên hành vi ứng dụng
+## 4. Choosing a signal based on application behavior
 
-Nguyên tắc quan trọng nhất là đọc tài liệu của server, runtime hoặc framework để biết tín hiệu nào được hỗ trợ và tín hiệu đó thực hiện hành động gì. Không nên chọn tín hiệu chỉ dựa trên tên nghe có vẻ phù hợp.
+The most important rule is to read the server, runtime, or framework documentation to learn which signals are supported and what each signal does. Do not pick a signal merely because its name sounds right.
 
-### 4.1. Dùng SIGTERM cho ứng dụng hỗ trợ shutdown thông thường
+### 4.1. Using SIGTERM for applications supporting standard shutdown
 
-Nhiều ứng dụng được thiết kế để nhận SIGTERM và bắt đầu quá trình dừng:
+Many applications are designed to receive SIGTERM and initiate a shutdown sequence:
 
-1. Ngừng nhận request hoặc công việc mới.
-2. Cho các request hoặc tác vụ đang xử lý hoàn tất trong giới hạn thời gian.
-3. Đóng kết nối database, message broker và các dịch vụ bên ngoài.
-4. Flush log hoặc dữ liệu còn trong buffer.
-5. Giải phóng tài nguyên và kết thúc tiến trình.
+1. Stop accepting new requests or jobs.
+2. Allow in-flight requests or tasks to finish within a time limit.
+3. Close database connections, message brokers, and external services.
+4. Flush logs or buffered data.
+5. Release resources and exit the process.
 
 Dockerfile:
 
@@ -84,28 +84,28 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Với ứng dụng Java, JVM thường thực thi shutdown hook khi nhận SIGTERM. Ứng dụng cần đăng ký hook hoặc cơ chế shutdown phù hợp và bảo đảm các bước cleanup hoàn tất trước khi tiến trình thoát.
+With Java applications, the JVM typically executes shutdown hooks upon receiving SIGTERM. The application should register appropriate hooks or shutdown mechanisms and ensure cleanup finishes before exiting.
 
-### 4.2. Chọn tín hiệu đặc thù cho server
+### 4.2. Choosing server-specific signals
 
-Một số server phân biệt tín hiệu dừng nhanh và dừng nhẹ nhàng. Nginx trên Linux là ví dụ thường gặp:
+Some servers distinguish fast shutdown from graceful shutdown. Nginx on Linux is a classic example:
 
-- SIGQUIT yêu cầu graceful shutdown: master process chờ worker xử lý các request đang có rồi kết thúc theo cơ chế của Nginx.
-- SIGTERM hoặc SIGINT yêu cầu shutdown nhanh hơn.
-- SIGHUP thường dùng để reload cấu hình và quản lý worker.
+- `SIGQUIT` requests graceful shutdown: the master process waits for workers to finish active requests before shutting down per Nginx's mechanism.
+- `SIGTERM` or `SIGINT` requests faster shutdown.
+- `SIGHUP` is commonly used to reload configuration and manage workers.
 
-Nếu image chạy Nginx và mục tiêu là graceful shutdown theo hành vi của Nginx, có thể khai báo:
+If an image runs Nginx and the goal is graceful shutdown per Nginx's design, you can declare:
 
 ```dockerfile
 FROM nginx:stable
 STOPSIGNAL SIGQUIT
 ```
 
-Đây là lựa chọn dựa trên hành vi riêng của Nginx. Không áp dụng SIGQUIT cho mọi web server hoặc mọi ứng dụng. Hãy xác minh tài liệu của phiên bản server đang đóng gói.
+This choice is based on Nginx's specific behavior. Do not apply `SIGQUIT` blindly to every web server or application. Verify documentation for the exact server version being packaged.
 
-### 4.3. Với ứng dụng Node.js hoặc Python
+### 4.3. With Node.js or Python applications
 
-Ứng dụng Node.js có thể đăng ký handler cho SIGTERM hoặc SIGINT để ngừng nhận request, gọi đóng server và chờ tác vụ đang xử lý hoàn tất. Ví dụ khái quát:
+A Node.js application can register handlers for `SIGTERM` or `SIGINT` to stop accepting requests, close the server, and wait for in-flight work to finish. Conceptual example:
 
 ```javascript
 const server = app.listen(3000);
@@ -117,19 +117,19 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Đoạn mã minh họa ý tưởng. Trong ứng dụng thực tế, cần thêm xử lý timeout cho các kết nối hoặc tác vụ không kết thúc, đóng dependency và ghi nhận lỗi cleanup.
+This snippet illustrates the idea. In real applications, add timeout handling for lingering connections or tasks, close dependencies, and log cleanup errors.
 
-Với Python, có thể dùng module signal để đăng ký handler, đặt cờ shutdown và để vòng lặp chính kết thúc có kiểm soát. Handler không nên thực hiện quá nhiều thao tác blocking hoặc gọi các hàm không an toàn trong ngữ cảnh xử lý tín hiệu; thường nên thông báo cho luồng chính thực hiện cleanup.
+In Python, you can use the `signal` module to register a handler, set a shutdown flag, and let the main loop exit cleanly. Signal handlers should avoid heavy blocking operations or calling non-async-signal-safe functions inside signal context; usually, notify the main thread to perform cleanup.
 
-Nếu ứng dụng đã hỗ trợ SIGTERM đúng cách, giữ mặc định hoặc khai báo tường minh STOPSIGNAL SIGTERM là lựa chọn dễ hiểu. Chỉ đổi sang tín hiệu khác khi ứng dụng có tài liệu và handler tương ứng.
+If an application already handles `SIGTERM` properly, keeping the default or explicitly declaring `STOPSIGNAL SIGTERM` is straightforward. Only switch to another signal when the application documents and implements a handler for it.
 
-## 5. STOPSIGNAL, tiến trình PID 1 và ENTRYPOINT
+## 5. STOPSIGNAL, PID 1, and ENTRYPOINT
 
-Tín hiệu dừng được container engine gửi đến tiến trình chính của container. Trong PID namespace của container, tiến trình này thường là PID 1. Vì vậy, cách viết ENTRYPOINT và wrapper script ảnh hưởng trực tiếp đến việc ứng dụng có nhận được tín hiệu hay không.
+Stop signals are sent by the container engine to the container's main process. Inside the container's PID namespace, this process is normally PID 1. Therefore, how ENTRYPOINT and wrapper scripts are written directly determines whether the application ever receives the signal.
 
-### 5.1. Ưu tiên exec form
+### 5.1. Prefer exec form
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -139,28 +139,28 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Với exec form, Docker khởi chạy trực tiếp tiến trình Java làm tiến trình chính. Khi container nhận tín hiệu dừng, tín hiệu được gửi đến tiến trình ứng dụng theo cấu hình runtime.
+With exec form, Docker launches the Java process directly as the main process. When the container receives a stop signal, the signal goes to the application process per runtime configuration.
 
-Shell form như:
+Shell form such as:
 
 ```dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-có thể tạo shell trung gian chạy ứng dụng như tiến trình con. Shell không nhất thiết chuyển tiếp tín hiệu theo cách ứng dụng mong đợi. Khi đó, dù STOPSIGNAL được khai báo đúng, ứng dụng vẫn có thể không nhận được tín hiệu hoặc không shutdown đúng hạn.
+can create an intermediate shell running the application as a child process. The shell does not necessarily forward signals the way the application expects. Even when STOPSIGNAL is declared accurately, the application may miss the signal or fail to shut down in time.
 
-### 5.2. Dùng wrapper script thì cần exec
+### 5.2. Using a wrapper script requires exec
 
-Một wrapper script có thể chuẩn bị thư mục, quyền hoặc cấu hình trước khi chạy ứng dụng. Khi hoàn tất phần chuẩn bị, dùng exec để thay thế shell bằng ứng dụng:
+A wrapper script can prepare directories, permissions, or configuration before starting the application. Once preparation finishes, use `exec` to replace the shell with the application:
 
 ```sh
 #!/bin/sh
 set -eu
 
-# Chuẩn bị cấu hình hoặc thư mục cần thiết
+# Prepare required configuration or directories
 mkdir -p /var/lib/myapp
 
-# Thay shell bằng tiến trình ứng dụng
+# Replace shell with the application process
 exec "$@"
 ```
 
@@ -177,70 +177,70 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["java", "-jar", "/app/app.jar"]
 ```
 
-Với cấu hình trên, Docker truyền command mặc định vào script. Lệnh exec "$@" thay shell bằng tiến trình Java, giúp Java trở thành tiến trình chính và nhận tín hiệu dừng trực tiếp.
+With this configuration, Docker passes the default command to the script. `exec "$@"` replaces the shell with the Java process, making Java the main process so it receives stop signals directly.
 
-Nếu wrapper cần tiếp tục chạy như một supervisor để quản lý nhiều tiến trình con, script phải chủ động cài signal trap, chuyển tiếp tín hiệu đến đúng tiến trình, chờ tiến trình con và trả lại exit code phù hợp. Khi đó, chỉ dùng exec có thể không đáp ứng yêu cầu giám sát nhiều tiến trình.
+If a wrapper must continue running as a supervisor managing multiple child processes, the script must actively install signal traps, forward signals to the right processes, wait on child processes, and return an appropriate exit code. In that scenario, `exec` alone cannot fulfill multi-process supervision needs.
 
-### 5.3. Vai trò của init nhỏ
+### 5.3. Role of a minimal init process
 
-Ứng dụng có thể tạo nhiều tiến trình con và không tự thu gom chúng. Có thể dùng init nhỏ như tini hoặc tùy chọn --init của Docker để làm PID 1, chuyển tiếp tín hiệu và thu gom tiến trình mồ côi.
+An application may spawn child processes without reaping them itself. You can use a minimal init like `tini` or Docker's `--init` option as PID 1 to forward signals and reap orphan processes.
 
-Khi dùng init, cần hiểu tiến trình nào nhận tín hiệu đầu tiên và init chuyển tiếp tín hiệu ra sao. Kiểm tra tài liệu của init được chọn và thử nghiệm shutdown trong đúng cấu hình chạy thực tế. STOPSIGNAL vẫn cần khớp với tín hiệu mà tiến trình chính hoặc init có thể xử lý và chuyển tiếp.
+When using an init process, understand which process receives signals first and how the init forwards them. Check the chosen init's documentation and test shutdown under the real runtime configuration. STOPSIGNAL must still match a signal that the main process or init can handle and forward.
 
-## 6. STOPSIGNAL ảnh hưởng thế nào đến docker stop?
+## 6. How does STOPSIGNAL affect docker stop?
 
-Khi chạy:
+When running:
 
 ```bash
 docker stop --time 30 api-service
 ```
 
-Docker yêu cầu container dừng bằng stop signal đã cấu hình. Nếu tiến trình kết thúc trong thời gian chờ, container chuyển sang trạng thái exited. Nếu tiến trình chưa kết thúc khi hết thời gian, Docker gửi SIGKILL để buộc kết thúc.
+Docker requests the container to stop using the configured stop signal. If the process exits within the timeout, the container transitions to `exited`. If the process has not exited when time expires, Docker sends `SIGKILL` to force termination.
 
-Có thể hình dung trình tự:
+This sequence can be visualized as:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant D as Docker Engine
-    participant P as Tiến trình chính
+    participant P as Main process
     participant K as Linux kernel
     U->>D: docker stop --time 30
-    D->>P: Gửi STOPSIGNAL
-    P->>P: Ngừng nhận việc mới và cleanup
-    alt Tiến trình kết thúc trong 30 giây
-        P-->>D: Tiến trình thoát
+    D->>P: Send STOPSIGNAL
+    P->>P: Stop taking new work and clean up
+    alt Process exits within 30 seconds
+        P-->>D: Process exits
         D-->>U: Container stopped
-    else Hết thời gian chờ
-        D->>K: Gửi SIGKILL
-        K-->>P: Kết thúc tiến trình
+    else Timeout expires
+        D->>K: Send SIGKILL
+        K-->>P: Terminate process
         D-->>U: Container stopped
     end
 ```
 
-Thời gian chờ có thể cấu hình theo workload. Một ứng dụng web nhỏ có thể dừng nhanh; worker cần hoàn tất công việc hoặc ứng dụng ghi dữ liệu lớn có thể cần khoảng grace period dài hơn. Thời gian chờ quá ngắn có thể khiến Docker phải gửi SIGKILL trước khi cleanup hoàn tất.
+The timeout can be tuned per workload. A small web app may stop quickly; a worker finishing jobs or an application flushing large datasets may need a longer grace period. Too short a timeout forces Docker to send `SIGKILL` before cleanup finishes.
 
-docker kill có hành vi khác với quy trình graceful stop thông thường. Mặc định, lệnh này gửi SIGKILL; có thể chỉ định tín hiệu khác để kiểm thử hoặc điều khiển trực tiếp. Không dùng nó thay cho quy trình shutdown có thời gian chờ khi cần ứng dụng cleanup.
+`docker kill` behaves differently from a standard graceful stop. By default, it sends `SIGKILL`; you can specify another signal for testing or direct control. Do not use it in place of a timed shutdown when the application needs to clean up.
 
-## 7. Ghi đè stop signal khi chạy container
+## 7. Overriding the stop signal when running a container
 
-STOPSIGNAL đặt giá trị mặc định trong image. Docker cho phép điều chỉnh tín hiệu ở thời điểm tạo container hoặc trong lệnh dừng, tùy nhu cầu vận hành.
+STOPSIGNAL sets the default value in the image. Docker lets you adjust the signal at container creation time or in the stop command, depending on operational needs.
 
-Ghi đè khi tạo container:
+Override when creating a container:
 
 ```bash
 docker run -d --name api-service --stop-signal SIGINT api-image:1.0
 ```
 
-Ghi đè tín hiệu cho một lần dừng:
+Override the signal for a single stop command:
 
 ```bash
 docker stop --signal SIGQUIT --time 30 api-service
 ```
 
-Chỉ sử dụng giá trị ghi đè khi đã xác nhận ứng dụng hỗ trợ tín hiệu đó. Nếu Dockerfile khai báo SIGTERM nhưng lệnh vận hành ghi đè thành SIGQUIT, lần dừng đó sẽ dùng tín hiệu được chỉ định trên lệnh.
+Only use override values after confirming the application supports that signal. If the Dockerfile declares `SIGTERM` yet the operational command overrides it with `SIGQUIT`, that stop operation uses the signal specified on the command.
 
-Khi dùng Docker Compose, có thể khai báo tín hiệu dừng và thời gian chờ ở service:
+With Docker Compose, you can declare the stop signal and grace period on the service:
 
 ```yaml
 services:
@@ -250,33 +250,33 @@ services:
     stop_grace_period: 30s
 ```
 
-stop_signal cho biết tín hiệu Compose dùng khi dừng service; stop_grace_period quy định thời gian chờ trước khi buộc kết thúc. Hãy giữ cấu hình Compose nhất quán với hành vi ứng dụng và cấu hình image để người vận hành không phải đoán tín hiệu thực tế.
+`stop_signal` specifies the signal Compose uses when stopping the service; `stop_grace_period` specifies how long to wait before forcing termination. Keep Compose configuration consistent with application behavior and image config so operators never have to guess the active signal.
 
-## 8. Kiểm tra stop signal trong image và container
+## 8. Inspecting stop signal in images and containers
 
-Sau khi build image, có thể đọc cấu hình stop signal bằng docker image inspect:
+After building an image, inspect the stop signal configuration using `docker image inspect`:
 
 ```bash
 docker image inspect --format '{{.Config.StopSignal}}' api-image:1.0
 ```
 
-Nếu image không khai báo giá trị riêng, trường có thể rỗng hoặc không thể hiện stop signal tùy phiên bản và cách runtime hiển thị; khi đó Docker dùng mặc định phù hợp, thường là SIGTERM.
+If the image did not declare a custom value, the field may be empty or unset depending on the version and runtime formatting; in that case Docker uses the appropriate default, typically `SIGTERM`.
 
-Có thể xem cấu hình của container đã tạo:
+Inspect an existing container's configuration:
 
 ```bash
 docker inspect --format 'Image={{.Config.Image}} StopSignal={{.Config.StopSignal}}' api-service
 ```
 
-Cấu hình container có thể phản ánh giá trị được kế thừa từ image hoặc giá trị ghi đè lúc tạo container. Khi điều tra, hãy kiểm tra cả image và container, đồng thời xem lệnh tạo container hoặc Compose file để hiểu cấu hình có bị override hay không.
+Container configuration reflects either the inherited image value or an override applied when creating the container. When troubleshooting, inspect both the image and container, and check the container creation command or Compose file to see if anything was overridden.
 
-## 9. Thực hành kiểm tra graceful shutdown
+## 9. Lab: testing graceful shutdown
 
-Bài thực hành sau giúp xác nhận tín hiệu đã chọn thực sự được ứng dụng xử lý.
+The following lab verifies that the chosen signal is genuinely handled by the application.
 
-### Bước 1: Chuẩn bị ứng dụng có log khi nhận tín hiệu
+### Step 1: Prepare an application that logs when receiving a signal
 
-Dùng một ứng dụng mẫu có thể ghi log khi nhận SIGTERM và đợi cleanup hoàn tất. Ví dụ Node.js:
+Use a sample application that logs upon receiving `SIGTERM` and waits for cleanup to finish. Node.js example:
 
 ```javascript
 const http = require("http");
@@ -298,9 +298,9 @@ process.on("SIGTERM", () => {
 });
 ```
 
-Đoạn mã minh họa ý tưởng. Trong ứng dụng thực tế, cần thêm xử lý timeout cho các kết nối hoặc tác vụ không kết thúc, đóng dependency và ghi nhận lỗi cleanup.
+This snippet demonstrates the concept. In real applications, add timeouts for lingering connections or tasks, close dependencies, and log cleanup errors.
 
-### Bước 2: Khai báo Dockerfile
+### Step 2: Write the Dockerfile
 
 ```dockerfile
 FROM node:22-alpine
@@ -311,21 +311,21 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ```
 
-### Bước 3: Build và chạy
+### Step 3: Build and run
 
 ```bash
 docker build -t signal-demo:1.0 .
 docker run -d --name signal-demo -p 3000:3000 signal-demo:1.0
 ```
 
-Kiểm tra cấu hình:
+Check configuration:
 
 ```bash
 docker image inspect --format '{{.Config.StopSignal}}' signal-demo:1.0
 docker inspect --format '{{.State.Status}}' signal-demo
 ```
 
-### Bước 4: Gửi yêu cầu dừng
+### Step 4: Send a stop request
 
 ```bash
 docker stop --time 20 signal-demo
@@ -333,71 +333,70 @@ docker logs signal-demo
 docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} FinishedAt={{.State.FinishedAt}}' signal-demo
 ```
 
-Kết quả mong đợi: log cho thấy ứng dụng nhận SIGTERM, đóng server và thoát trước khi hết thời gian chờ. Container chuyển sang exited với mã thoát phù hợp.
+Expected result: logs show the application received `SIGTERM`, closed the server, and exited before the timeout elapsed. The container transitions to `exited` with the appropriate exit code.
 
-### Bước 5: Thử nghiệm tín hiệu khác trong môi trường lab
+### Step 5: Experiment with another signal in a lab environment
 
-Nếu ứng dụng có handler cho SIGINT, có thể tạo container thử nghiệm với --stop-signal SIGINT rồi quan sát log. Không thay đổi tín hiệu production chỉ để thử nghiệm nếu chưa xác nhận hành vi cleanup và thời gian chờ.
+If the application implements a handler for `SIGINT`, you can start a test container with `--stop-signal SIGINT` and inspect logs. Never change production signals solely for experimentation without verifying cleanup behavior and timeouts first.
 
-Sau khi kiểm tra, xóa container thử nghiệm:
+After testing, remove the test container:
 
 ```bash
 docker rm signal-demo
 ```
 
-## 10. Lựa chọn grace period theo công việc của ứng dụng
+## 10. Choosing a grace period based on application workload
 
-STOPSIGNAL và thời gian chờ dừng là hai cấu hình liên quan nhưng khác nhau:
+STOPSIGNAL and stop timeout are related yet distinct settings:
 
-- STOPSIGNAL xác định loại tín hiệu yêu cầu tiến trình dừng.
-- Grace period xác định thời gian tiến trình có để hoàn tất trước khi runtime buộc kết thúc.
+- STOPSIGNAL specifies which signal requests the process to exit.
+- Grace period specifies how long the process has to finish before the runtime forces termination.
 
-Một tín hiệu đúng nhưng grace period quá ngắn vẫn có thể dẫn đến SIGKILL. Ngược lại, thời gian chờ dài không giúp ích nếu ứng dụng không xử lý tín hiệu hoặc wrapper không chuyển tiếp tín hiệu đến ứng dụng.
+The right signal with too short a grace period can still end in `SIGKILL`. Conversely, a long timeout does not help if the application does not handle the signal or a wrapper fails to forward it.
 
-Khi lựa chọn grace period, cân nhắc:
+When picking a grace period, consider:
 
-| Loại workload | Điều cần hoàn tất trước khi thoát |
+| Workload type | What must finish before exiting |
 |---|---|
-| HTTP API | Ngừng nhận request mới, hoàn tất request đang xử lý, đóng kết nối |
-| Worker hàng đợi | Ngừng lấy job mới, hoàn tất hoặc trả lại job đang xử lý |
-| Ứng dụng Java | Chạy shutdown hook, đóng thread pool và connection pool |
-| Tiến trình ghi dữ liệu | Flush buffer, hoàn tất transaction và đồng bộ dữ liệu |
-| Server proxy | Ngừng nhận kết nối mới, drain kết nối đang hoạt động |
+| HTTP API | Stop accepting new requests, finish in-flight requests, close connections |
+| Queue worker | Stop pulling new jobs, finish or requeue in-flight jobs |
+| Java application | Run shutdown hooks, close thread pools and connection pools |
+| Data-writing process | Flush buffers, complete transactions, and sync data |
+| Proxy server | Stop accepting new connections, drain active connections |
 
-Đặt thời gian chờ dựa trên thời gian cleanup thực tế và yêu cầu nền tảng. Có thể đo thời gian dừng qua log, metric hoặc thời gian từ lúc gửi tín hiệu đến lúc container exited.
+Set timeouts based on measured cleanup durations and platform constraints. Measure stop durations using logs, metrics, or the interval from signal delivery until the container enters `exited`.
 
-## 11. Lỗi thường gặp khi cấu hình STOPSIGNAL
+## 11. Common mistakes when configuring STOPSIGNAL
 
-**Container vẫn bị SIGKILL dù đã khai báo STOPSIGNAL.** Kiểm tra ứng dụng có handler cho tín hiệu đó không, tiến trình có nhận được tín hiệu không, wrapper có chuyển tiếp không và grace period có đủ dài không.
+**Container still gets hit with SIGKILL despite declaring STOPSIGNAL.** Check whether the application has a handler for that signal, whether the process actually receives it, whether any wrapper forwards it, and whether the grace period is long enough.
 
-**Ứng dụng không nhận tín hiệu dù Dockerfile khai báo đúng.** Kiểm tra ENTRYPOINT có dùng shell form hoặc wrapper script giữ vai trò PID 1 hay không. Dùng exec form hoặc exec trong script nếu phù hợp.
+**Application misses the signal despite a valid Dockerfile.** Check if ENTRYPOINT uses shell form or a wrapper script sitting at PID 1. Use exec form or `exec` inside the script where appropriate.
 
-**Chọn SIGQUIT khiến ứng dụng thoát bất thường.** Tín hiệu này có ý nghĩa riêng theo từng chương trình. Đọc tài liệu server và thử nghiệm trong môi trường lab trước khi dùng.
+**Choosing SIGQUIT causes abnormal application exit.** Signal semantics vary by program. Read the server documentation and test in a lab environment before adopting it.
 
-**Ứng dụng thoát ngay, không có thời gian cleanup.** Kiểm tra code xử lý signal có gọi thoát ngay lập tức hay không, hoặc có lỗi trong shutdown hook. Thiết kế cleanup theo từng bước và có timeout.
+**Application exits immediately with no cleanup time.** Check whether the signal handler exits immediately or throws an error inside a shutdown hook. Design cleanup step by step with timeouts.
 
-**Container dừng chậm hơn dự kiến.** Có thể ứng dụng đang chờ request hoặc job chưa kết thúc. Kiểm tra log shutdown, thời gian chờ và các dependency. Nếu tiến trình bị treo, cần xác định nguyên nhân thay vì chỉ tăng grace period vô hạn.
+**Container stops slower than expected.** The application may be waiting on unfinished requests, jobs, or dependencies. Check shutdown logs, timeouts, and downstream dependencies. If the process is hung, find the root cause instead of raising the grace period indefinitely.
 
-**Cấu hình trong Docker Compose khác Dockerfile.** Kiểm tra stop_signal, stop_grace_period, tùy chọn --stop-signal khi tạo container và tín hiệu ghi đè trong lệnh docker stop.
+**Docker Compose config differs from the Dockerfile.** Check `stop_signal`, `stop_grace_period`, `--stop-signal` flags at container creation, and signal overrides passed to `docker stop`.
 
-**Nhầm SIGTERM với SIGKILL.** SIGTERM là yêu cầu kết thúc có thể xử lý; SIGKILL buộc kernel kết thúc tiến trình và không chạy handler. Không thể dùng handler để bắt SIGKILL.
+**Confusing SIGTERM with SIGKILL.** `SIGTERM` is a catchable termination request; `SIGKILL` forces the kernel to terminate the process without running handlers. No handler can catch `SIGKILL`.
 
-## 12. Checklist thiết kế shutdown cho image
+## 12. Image shutdown design checklist
 
-Trước khi phát hành image, xác nhận các điểm sau:
+Before releasing an image, verify these points:
 
-1. Đã đọc tài liệu của ứng dụng để xác định tín hiệu shutdown được hỗ trợ.
-2. STOPSIGNAL được khai báo đúng với tín hiệu mà ứng dụng xử lý.
-3. ENTRYPOINT dùng exec form hoặc wrapper script chuyển tiếp tín hiệu đúng cách.
-4. Tiến trình chính có thể hoàn tất công việc đang xử lý và đóng dependency.
-5. Grace period đủ dài cho workload nhưng vẫn đáp ứng thời gian triển khai.
-6. Đã thử docker stop và xác nhận log, exit code, thời gian dừng.
-7. Đã kiểm tra các cấu hình ghi đè từ Docker CLI hoặc Compose.
-8. Không dùng SIGKILL hoặc SIGSTOP làm tín hiệu shutdown mặc định.
+1. Consulted application documentation to identify supported shutdown signals.
+2. Declared STOPSIGNAL matching the signal the application handles.
+3. ENTRYPOINT uses exec form or a wrapper script that properly forwards signals.
+4. Main process can finish in-flight work and close dependencies.
+5. Grace period is long enough for the workload while meeting deployment timing needs.
+6. Tested `docker stop` and verified logs, exit code, and shutdown duration.
+7. Checked for overrides from the Docker CLI or Compose.
+8. Avoided using `SIGKILL` or `SIGSTOP` as default shutdown signals.
 
-## 13. Kết luận
+## 13. Conclusion
 
-STOPSIGNAL khai báo tín hiệu mà container runtime sử dụng để yêu cầu tiến trình chính dừng. Mặc định phổ biến là SIGTERM; chỉ nên chọn SIGINT, SIGQUIT hoặc tín hiệu khác khi ứng dụng có hành vi shutdown được tài liệu hóa và kiểm thử rõ ràng.
+STOPSIGNAL declares the signal the container runtime uses to ask the main process to exit. The common default is `SIGTERM`; select `SIGINT`, `SIGQUIT`, or another signal only when the application documents and tests that shutdown behavior explicitly.
 
-Để shutdown an toàn, cần phối hợp ba yếu tố: tín hiệu phù hợp, tiến trình chính nhận được tín hiệu và grace period đủ cho cleanup. Hãy dùng exec form hoặc wrapper có chuyển tiếp tín hiệu đúng cách, kiểm tra cấu hình image/container bằng inspect và thử dừng container trong môi trường lab trước khi áp dụng vào triển khai thực tế.
-
+Safe shutdown requires three pieces working together: the right signal, the main process receiving the signal, and an adequate grace period for cleanup. Use exec form or a wrapper with proper signal forwarding, inspect image and container configs with `docker inspect`, and test container shutdown in a lab environment before deploying to production.

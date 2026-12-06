@@ -1,10 +1,10 @@
-# responses, response headers và nhiều media type
+# responses, Response Headers, and Multiple Media Types
 
-## 1. Vì sao response là một phần quan trọng của hợp đồng?
+## 1. Why Are Responses a Critical Part of the Contract?
 
-Client không chỉ cần biết **URI, HTTP method, query parameter và request body**. Client còn cần biết **mã HTTP**, **response headers**, **body schema** và **media type** sẽ nhận. Nếu API chỉ nói “trả JSON”, client khó xử lý trường hợp tài nguyên chưa đổi, lỗi xác thực, tải CSV hoặc thao tác không trả body.
+Clients do not only need to know **URIs, HTTP methods, query parameters, and request bodies**. Clients also need to know the **HTTP status codes**, **response headers**, **body schemas**, and **media types** they will receive. If an API only says "returns JSON", clients struggle to handle unmodified resources, authentication errors, CSV downloads, or operations that return no body.
 
-Ví dụ cùng collection sản phẩm:
+For example, on the same products collection:
 
 ~~~http
 GET /api/v1/products?page=0&size=2 HTTP/1.1
@@ -16,15 +16,15 @@ GET /api/v1/products?page=0&size=2 HTTP/1.1
 Accept: text/csv
 ~~~
 
-Cả hai có thể nhận **200 OK** với representation khác nhau. Một GET có **If-None-Match** hợp lệ có thể nhận **304 Not Modified** không body. Nếu client chỉ chấp nhận định dạng không hỗ trợ, server có thể trả **406 Not Acceptable**.
+Both can receive **200 OK** with different representations. A GET with a valid **If-None-Match** can receive **304 Not Modified** with no body. If a client only accepts an unsupported format, the server can return **406 Not Acceptable**.
 
-Bài thuộc chương **Hợp đồng OpenAPI** trong module **INTEGRATION_API_REST**: thiết kế resource/URI, phương thức và mã HTTP, hợp đồng dữ liệu, cache, phân quyền, lỗi và kiểm thử với Java/Spring. Trọng tâm là **OpenAPI 3.1**, nơi một response được diễn đạt bằng **responses → status → description/headers/content**.
+This lesson belongs to the **OpenAPI Contracts** chapter in the **INTEGRATION_API_REST** module: designing resources/URIs, HTTP methods and status codes, data contracts, caching, authorization, errors, and testing with Java/Spring. The focus is **OpenAPI 3.1**, where a response is expressed via **responses → status → description/headers/content**.
 
-Sau bài, bạn có thể: khai báo đúng nhiều nhánh response; mô tả response header; đặt nhiều media type trong **content** của một status; phân biệt **Accept** với **Content-Type**; xử lý **201, 204, 304, 400, 406, 415**; triển khai Spring và viết contract tests. Dữ liệu sản phẩm và giá VND trong bài là giả định.
+After this lesson, you will be able to: declare multiple response branches properly; document response headers; place multiple media types under **content** of a single status; distinguish **Accept** from **Content-Type**; handle **201, 204, 304, 400, 406, 415**; implement them in Spring; and write contract tests. Product data and VND prices in this lesson are illustrative.
 
-## 2. Responses Object và Response Object
+## 2. Responses Object and Response Object
 
-Một operation có ánh xạ **responses**, từ mã trạng thái tới **Response Object**:
+An operation has a **responses** map from status codes to **Response Objects**:
 
 ~~~yaml
 paths:
@@ -32,55 +32,55 @@ paths:
     get:
       responses:
         '200':
-          description: Trang sản phẩm được trả thành công
+          description: Product page returned successfully
           headers:
             X-Total-Count:
-              description: Tổng số phần tử khớp điều kiện
+              description: Total number of matching items
               schema: { type: integer, minimum: 0 }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProductPage'
         '400':
-          description: Tham số truy vấn không hợp lệ
+          description: Invalid query parameters
         '406':
-          description: Không có representation được hỗ trợ
+          description: No supported representation available
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **responses** | Các trạng thái mà operation công bố. |
-| **'200'**, **'400'** | Mã HTTP cụ thể, viết dưới dạng key chuỗi YAML. |
-| **description** | Thuộc tính **bắt buộc** của Response Object. |
-| **headers** | Ánh xạ tên response header tới Header Object hoặc Reference Object. |
-| **content** | Ánh xạ media type sang Media Type Object với schema, example(s), encoding khi phù hợp. |
-| **links** | OpenAPI Link Object định nghĩa quan hệ giữa operations; **khác** HTTP header **Link**. |
+| **responses** | The status codes published by the operation. |
+| **'200'**, **'400'** | Specific HTTP status codes, written as YAML string keys. |
+| **description** | **Required** property of a Response Object. |
+| **headers** | Maps response header names to Header Objects or Reference Objects. |
+| **content** | Maps media types to Media Type Objects with schema, example(s), and encoding where appropriate. |
+| **links** | OpenAPI Link Object defining relationships between operations; **different from** the HTTP **Link** header. |
 
-Có thể dùng **default** cho status chưa liệt kê hoặc patterned response key như **'4XX'**. Khi một mã status cụ thể và pattern cùng khớp, response cụ thể có ưu tiên. Với API công khai, nên ghi rõ những mã buộc client có hành vi khác, thay vì thay toàn bộ 4xx/5xx bằng một lỗi chung.
+You can use **default** for unlisted statuses or patterned response keys such as **'4XX'**. When both a specific status code and a pattern match, the specific response takes precedence. For public APIs, explicitly document status codes that require different client behavior rather than collapsing all 4xx/5xx into a single generic error.
 
-**Response Object không tự sinh HTTP header hoặc body.** OpenAPI là hợp đồng; implementation và kiểm thử phải làm cho runtime khớp mô tả.
+**A Response Object does not automatically emit HTTP headers or bodies.** OpenAPI is a contract; implementation and testing must ensure runtime matches the description.
 
-## 3. Chọn HTTP status trước body và header
+## 3. Choose HTTP Status Codes Before Bodies and Headers
 
-| Tình huống | Mã HTTP | Có body? | Header đáng chú ý |
+| Scenario | HTTP Status | Has Body? | Notable Headers |
 | --- | --- | --- | --- |
-| GET collection thành công | **200 OK** | JSON hoặc CSV | Content-Type, ETag, Vary, X-Total-Count |
-| GET validator khớp | **304 Not Modified** | **Không** | ETag, Cache-Control, Vary |
-| GET chỉ Accept media type không hỗ trợ | **406 Not Acceptable** | Theo contract | Có thể không body |
-| Page/size không hợp lệ | **400 Bad Request** | Problem Details | Content-Type |
-| POST tạo resource xong | **201 Created** | Có thể JSON | Location |
-| POST nhận tác vụ chưa hoàn tất | **202 Accepted** | Có thể operation status | Location của operation |
-| DELETE thành công | **204 No Content** | **Không** | Không có body |
-| POST Content-Type không hỗ trợ | **415 Unsupported Media Type** | Lỗi tùy contract | Content-Type |
-| Xung đột nghiệp vụ | **409 Conflict** | Problem Details | Content-Type |
-| Chưa xác thực | **401 Unauthorized** | Lỗi tùy scheme | WWW-Authenticate |
-| Quá giới hạn gọi | **429 Too Many Requests** | Theo contract | Retry-After nếu có |
+| Collection GET succeeds | **200 OK** | JSON or CSV | Content-Type, ETag, Vary, X-Total-Count |
+| GET validator matches | **304 Not Modified** | **No** | ETag, Cache-Control, Vary |
+| GET only Accepts unsupported media type | **406 Not Acceptable** | Per contract | May have no body |
+| Invalid page/size | **400 Bad Request** | Problem Details | Content-Type |
+| POST finishes creating resource | **201 Created** | Optional JSON | Location |
+| POST accepts incomplete async task | **202 Accepted** | Optional operation status | Location of operation |
+| DELETE succeeds | **204 No Content** | **No** | No body |
+| POST unsupported Content-Type | **415 Unsupported Media Type** | Error per contract | Content-Type |
+| Business conflict | **409 Conflict** | Problem Details | Content-Type |
+| Unauthenticated | **401 Unauthorized** | Error per scheme | WWW-Authenticate |
+| Rate limit exceeded | **429 Too Many Requests** | Per contract | Retry-After if present |
 
-**204 và 304 không mang message body** nên thường không khai báo **content**. GET collection lọc hợp lệ nhưng rỗng thường vẫn là **200 với items=[]**, không phải 404. **206 Partial Content** gắn với HTTP Range, không phải mặc định của page/size.
+**204 and 304 carry no message body**, so they normally do not declare **content**. A valid collection GET filter that yields empty results usually still returns **200 with items=[]**, not 404. **206 Partial Content** is tied to HTTP Range requests, not the default for page/size pagination.
 
-## 4. Một 200 có thể có JSON và CSV
+## 4. A Single 200 Can Have Both JSON and CSV
 
-### JSON cho ứng dụng
+### JSON for Applications
 
 ~~~http
 GET /api/v1/products?page=0&size=2 HTTP/1.1
@@ -107,7 +107,7 @@ Link: </api/v1/products?page=1&size=2>; rel="next"
 }
 ~~~
 
-### CSV cho công cụ phân tích
+### CSV for Analytics Tools
 
 ~~~http
 GET /api/v1/products?page=0&size=2 HTTP/1.1
@@ -128,18 +128,18 @@ prod-101,BOOK-42,120000,ACTIVE
 prod-102,BOOK-43,150000,ACTIVE
 ~~~
 
-Hai response biểu diễn cùng dữ liệu trang đầu nhưng CSV không mang object metadata trong body. **X-Total-Count** bù thông tin tổng số, còn URI và Link có thể mô tả trang kế. **Vary: Accept** cho cache biết định dạng phụ thuộc Accept; strong ETag phải dựa trên đúng bytes của từng representation, không dùng chung cho JSON và CSV có bytes khác nhau.
+Both responses represent the same first-page data, but CSV cannot carry object metadata in the body. **X-Total-Count** supplies the total count, while the URI and `Link` header can describe the next page. **Vary: Accept** informs caches that the format depends on `Accept`; strong ETags must be computed over the exact bytes of each representation—never reuse the same ETag across JSON and CSV representations that have different bytes.
 
-## 5. Header Object: mô tả header đúng vị trí
+## 5. Header Object: Describing Headers in the Right Place
 
-Trong OpenAPI, **headers** là map tên header → Header Object:
+In OpenAPI, **headers** is a map from header name → Header Object:
 
 ~~~yaml
 '200':
-  description: Trang sản phẩm
+  description: Product page
   headers:
     ETag:
-      description: Validator của representation
+      description: Representation validator
       schema: { type: string }
       example: '"products-json-3fda"'
     Cache-Control:
@@ -149,7 +149,7 @@ Trong OpenAPI, **headers** là map tên header → Header Object:
       schema: { type: string }
       example: Accept
     X-Total-Count:
-      description: Tổng phần tử sau lọc
+      description: Total items after filtering
       schema: { type: integer, minimum: 0 }
       example: 34
     Link:
@@ -157,32 +157,32 @@ Trong OpenAPI, **headers** là map tên header → Header Object:
       example: '</api/v1/products?page=1&size=2>; rel="next"'
 ~~~
 
-Header Object hỗ trợ **description, required, deprecated, schema, example/examples** và một số thuộc tính serialization. **Không khai báo name hoặc in: header** trong Header Object vì tên đã nằm ở key của map. Tên HTTP header không phân biệt hoa thường. Với **schema: integer** cho X-Total-Count, client vẫn nhận một giá trị header dạng chữ số và phải parse.
+Header Object supports **description, required, deprecated, schema, example/examples**, and certain serialization properties. **Do not declare `name` or `in: header`** inside a Header Object because the name is already the map key. HTTP header names are case-insensitive. Even with **schema: integer** for `X-Total-Count`, clients receive header values as digit strings over HTTP and must parse them.
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 | --- | --- |
-| **Location** | URI tài nguyên mới khi 201 hoặc operation URI khi 202 theo contract. |
-| **ETag** | Validator của đúng representation, dùng trong conditional GET. |
-| **Cache-Control** | Điều khiển lưu và freshness, tùy chính sách dữ liệu. |
-| **Vary** | Header request ảnh hưởng lựa chọn representation. |
-| **Link** | Next/previous; khác thuộc tính **links** của OpenAPI. |
-| **Content-Disposition** | Gợi ý tải và filename; phải kiểm soát dữ liệu đầu vào. |
-| **Retry-After** | Thời gian chờ khi 429/503 và tình huống phù hợp. |
-| **WWW-Authenticate** | Challenge theo scheme khi 401. |
-| **Allow** | Phương thức được phép ở 405. |
+| **Location** | URI of the new resource on 201 or operation URI on 202 per contract. |
+| **ETag** | Validator of the exact representation, used in conditional GET. |
+| **Cache-Control** | Controls storage and freshness according to data policy. |
+| **Vary** | Request headers affecting representation selection. |
+| **Link** | Next/previous links; distinct from OpenAPI's **links** property. |
+| **Content-Disposition** | Download hint and filename; must sanitize input data. |
+| **Retry-After** | Wait duration on 429/503 and applicable scenarios. |
+| **WWW-Authenticate** | Scheme-specific challenge on 401. |
+| **Allow** | Permitted methods on 405. |
 
-**Content-Type là ngoại lệ quan trọng:** định nghĩa Header Object tên **Content-Type** dưới **responses.*.headers** sẽ **bị bỏ qua** theo OpenAPI. Định nghĩa media type trong **content**, còn runtime vẫn cần gửi Content-Type chính xác.
+**`Content-Type` is an important exception:** defining a Header Object named **Content-Type** under **responses.*.headers** is **ignored** according to OpenAPI. Define media types under **content**, while runtime must still emit the accurate `Content-Type` header.
 
-**required: true** chỉ nên dùng khi header luôn được gửi theo contract nhánh đó. Ví dụ Location có thể được cam kết ở 201, nhưng Link trang kế có thể không tồn tại ở trang cuối.
+**`required: true`** should only be used when the header is always sent on that contract branch. For instance, `Location` can be guaranteed on 201, whereas a `Link` to the next page may not exist on the final page.
 
-## 6. Một status có nhiều media type
+## 6. One Status Code with Multiple Media Types
 
-Đúng:
+Right:
 
 ~~~yaml
 responses:
   '200':
-    description: Trang sản phẩm theo representation
+    description: Product page in requested representation
     content:
       application/json:
         schema:
@@ -194,26 +194,26 @@ responses:
           prod-101,BOOK-42,120000,ACTIVE
 ~~~
 
-**Sai** là khai báo hai key **'200'** ở cùng cấp rồi mong YAML giữ cả hai. Một map có key trùng có thể bị công cụ ghi đè và làm mất một nhánh. Media Type Object hỗ trợ **schema, example/examples, encoding** khi phù hợp.
+**Wrong** is declaring two **'200'** keys at the same level and expecting YAML to keep both. A map with duplicate keys can have one branch overwritten and lost by tools. Media Type Object supports **schema, example/examples, encoding** where applicable.
 
-- **application/json** dùng Schema Object cho JSON object/array.
-- **text/csv** thường mô tả là string; prose xác định delimiter, UTF-8, header row, quote và newline.
-- **application/pdf** là representation nhị phân; với OAS 3.1 có thể mô tả bằng schema và contentMediaType thích hợp, phụ thuộc tooling.
-- **application/problem+json** dùng cho lỗi có cấu trúc theo Problem Details.
+- **application/json** uses a Schema Object for JSON objects/arrays.
+- **text/csv** is usually described as `string`; prose specifies delimiter, UTF-8, header row, quoting, and newline rules.
+- **application/pdf** is a binary representation; in OAS 3.1 it can be described with a schema and appropriate `contentMediaType`, depending on tooling.
+- **application/problem+json** is used for structured errors following Problem Details.
 
-Dùng media type cụ thể giúp sinh client và test ít nhập nhằng. **OpenAPI không tự tạo CSV/PDF** từ JSON: backend phải serialize thật và trả đúng bytes.
+Using concrete media types makes client generation and testing unambiguous. **OpenAPI does not automatically convert JSON into CSV/PDF**: the backend must genuinely serialize and return the right bytes.
 
-## 7. Accept khác request Content-Type: 406 khác 415
+## 7. `Accept` vs. Request `Content-Type`: 406 vs. 415
 
-**Accept** của request nói client muốn nhận representation nào:
+**Accept** on the request tells the server which representation the client wants back:
 
 ~~~http
 Accept: text/csv;q=0.9, application/json;q=0.7
 ~~~
 
-Khi client không gửi Accept hoặc gửi **Accept: */***, server có thể chọn định dạng mặc định (ví dụ JSON), nhưng phải công bố và kiểm thử. Thứ tự trong OpenAPI **content** không phải thuật toán chọn định dạng.
+When a client omits `Accept` or sends **Accept: \*/\***, the server can choose a default format (such as JSON), but this must be documented and tested. Key order in OpenAPI **content** is not a content-negotiation algorithm.
 
-**Content-Type của request** nói body client gửi là gì:
+**Request `Content-Type`** states what the body sent by the client is:
 
 ~~~http
 POST /api/v1/products HTTP/1.1
@@ -223,26 +223,26 @@ Accept: application/json
 {"sku":"BOOK-44","priceVnd":180000,"status":"ACTIVE"}
 ~~~
 
-| Trường hợp | Kết quả |
+| Case | Result |
 | --- | --- |
-| GET Accept: text/csv | 200 với text/csv nếu hỗ trợ |
-| GET chỉ Accept: application/xml, API chỉ có JSON/CSV | **406** nếu strict negotiation |
-| POST chỉ nhận JSON nhưng Content-Type: text/plain | **415 Unsupported Media Type** |
-| POST JSON đúng media type nhưng nội dung sai | 400/validation error theo contract |
-| Accept nhiều loại và q-value | Chọn loại hỗ trợ theo ưu tiên và chính sách |
+| GET `Accept: text/csv` | 200 with `text/csv` if supported |
+| GET only `Accept: application/xml`, API only supports JSON/CSV | **406** under strict negotiation |
+| POST only accepts JSON but `Content-Type: text/plain` | **415 Unsupported Media Type** |
+| POST JSON with right media type but invalid content | 400/validation error per contract |
+| `Accept` with multiple types and q-values | Select supported type by priority and policy |
 
-Không mô tả **Accept, Content-Type, Authorization** như header parameter thường trong OpenAPI. Dùng **responses.content**, **requestBody.content** và **securitySchemes**. Lỗi khi client chỉ Accept CSV nhưng request sai cũng cần chính sách response media type rõ, vì không phải client nào cũng parse được Problem Details JSON.
+Do not describe **Accept, Content-Type, or Authorization** as regular header parameters in OpenAPI. Use **responses.content**, **requestBody.content**, and **securitySchemes**. Error responses when a client only Accepts CSV yet sends an invalid request also need a clear response media type policy, because not every client parses Problem Details JSON.
 
-## 8. Phản hồi không có body: 204 và 304
+## 8. Bodyless Responses: 204 and 304
 
-**204 No Content** và **304 Not Modified** không mang body. OpenAPI chỉ cần description và headers:
+**204 No Content** and **304 Not Modified** carry no body. OpenAPI only needs `description` and `headers`:
 
 ~~~yaml
 '204':
-  description: Xóa thành công, không có body
+  description: Deleted successfully, no body
 
 '304':
-  description: Representation chưa thay đổi
+  description: Representation has not changed
   headers:
     ETag:
       schema: { type: string }
@@ -252,7 +252,7 @@ Không mô tả **Accept, Content-Type, Authorization** như header parameter th
       schema: { type: string }
 ~~~
 
-Không đưa **content: application/json** hoặc object rỗng vào 204/304. Ví dụ conditional GET:
+Do not place **content: application/json** or an empty object under 204/304. Conditional GET example:
 
 ~~~http
 GET /api/v1/products?page=0&size=2 HTTP/1.1
@@ -267,13 +267,13 @@ Cache-Control: public, max-age=30
 Vary: Accept
 ~~~
 
-Cache/client dùng representation đã lưu theo cơ chế HTTP caching. **ETag không quyết định TTL**, mà hỗ trợ revalidation. ETag phải phản ánh đúng variant, page/filter và quyền khi chúng thay đổi bytes.
+Caches/clients reuse the stored representation according to HTTP caching rules. **ETag does not determine TTL**; it enables revalidation. ETags must reflect the exact variant, page/filters, and permissions whenever they affect the bytes.
 
-**201 Created** có thể có body và Location:
+**201 Created** can include a body and `Location`:
 
 ~~~yaml
 '201':
-  description: Đã tạo sản phẩm
+  description: Product created
   headers:
     Location:
       required: true
@@ -284,11 +284,11 @@ Cache/client dùng representation đã lưu theo cơ chế HTTP caching. **ETag 
         $ref: '#/components/schemas/Product'
 ~~~
 
-HTTP không bắt buộc mọi 201 có JSON body, nhưng contract này cam kết. **202 Accepted** chỉ là đã nhận xử lý, chưa có kết quả cuối; Location có thể trỏ đến operation/status resource.
+HTTP does not mandate a JSON body on every 201, but this contract promises one. **202 Accepted** only means accepted for processing with no final result yet; `Location` can point to an operation/status resource.
 
-## 9. Body lỗi cần schema riêng
+## 9. Error Bodies Need Their Own Schema
 
-Một response lỗi nên có media type **application/problem+json** theo RFC 9457, thay vì mượn schema sản phẩm thành công:
+An error response should use media type **application/problem+json** per RFC 9457, rather than reusing the success product schema:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -298,14 +298,14 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/invalid-query",
   "title": "Invalid query",
   "status": 400,
-  "detail": "size phải nằm trong khoảng 1..100",
+  "detail": "size must be within 1..100",
   "invalidParams": [
-    {"name":"size","reason":"Giá trị 200 vượt giới hạn"}
+    {"name":"size","reason":"Value 200 exceeds limit"}
   ]
 }
 ~~~
 
-**invalidParams** là extension do API định nghĩa, không phải trường bắt buộc của RFC. Một schema đơn giản:
+**invalidParams** is an API-defined extension, not a mandatory RFC field. A simple schema:
 
 ~~~yaml
 Problem:
@@ -324,11 +324,11 @@ Problem:
           reason: { type: string }
 ~~~
 
-Có thể đặt response lỗi dùng chung trong **components.responses** rồi tham chiếu với **$ref**, nhưng **401/403/409/429** vẫn cần mô tả ngữ nghĩa riêng. 401 cần challenge thích hợp qua **WWW-Authenticate**, 429 có thể kèm **Retry-After**. Không đưa SQL, stack trace, token hoặc thông tin nội bộ vào error body.
+Shared error responses can live under **components.responses** and be referenced with **$ref**, yet **401/403/409/429** still need distinct semantics documented. 401 needs an appropriate **WWW-Authenticate** challenge, and 429 can include **Retry-After**. Never expose SQL, stack traces, tokens, or internal details in error bodies.
 
-## 10. OpenAPI 3.1: hợp đồng kết hợp JSON, CSV và headers
+## 10. OpenAPI 3.1: Combining JSON, CSV, and Headers
 
-Ví dụ mô tả GET collection với hai media type, POST tạo và DELETE không body. Phần security minh họa Bearer cho thao tác ghi; GET catalog là dữ liệu công khai.
+This example describes a collection GET with two media types, a POST create, and a bodyless DELETE. Security illustrates Bearer auth for writes; catalog GET is public data.
 
 ~~~yaml
 openapi: 3.1.0
@@ -339,11 +339,11 @@ paths:
   /api/v1/products:
     get:
       operationId: listProducts
-      summary: Liệt kê sản phẩm
+      summary: List products
       description: >
-        page bắt đầu từ 0, size tối đa 100.
-        JSON là representation mặc định.
-        CSV xuất các dòng sản phẩm, không gồm metadata page trong body.
+        page starts at 0, max size 100.
+        JSON is the default representation.
+        CSV exports product rows without page metadata in the body.
       parameters:
         - in: query
           name: page
@@ -356,10 +356,10 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Trang sản phẩm theo representation yêu cầu
+          description: Product page in requested representation
           headers:
             ETag:
-              description: Validator cho representation này
+              description: Validator for this representation
               schema: { type: string }
             Cache-Control:
               schema: { type: string }
@@ -370,10 +370,10 @@ paths:
             X-Total-Count:
               schema: { type: integer, minimum: 0 }
             Link:
-              description: URI trang tiếp nếu còn
+              description: Next page URI if available
               schema: { type: string }
             Content-Disposition:
-              description: Filename gợi ý với CSV khi có
+              description: Suggested filename for CSV when present
               schema: { type: string }
           content:
             application/json:
@@ -393,7 +393,7 @@ paths:
                 id,sku,priceVnd,status
                 prod-101,BOOK-42,120000,ACTIVE
         '304':
-          description: Không thay đổi, không có body
+          description: Not modified, no body
           headers:
             ETag:
               schema: { type: string }
@@ -402,15 +402,15 @@ paths:
             Vary:
               schema: { type: string }
         '400':
-          description: Query không hợp lệ
+          description: Invalid query
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '406':
-          description: Không có media type đáp ứng Accept
+          description: No media type satisfies Accept
     post:
       operationId: createProduct
-      summary: Tạo một sản phẩm
+      summary: Create a product
       security:
         - bearerAuth: []
       requestBody:
@@ -420,7 +420,7 @@ paths:
             schema: { $ref: '#/components/schemas/CreateProduct' }
       responses:
         '201':
-          description: Đã tạo sản phẩm
+          description: Product created
           headers:
             Location:
               required: true
@@ -429,22 +429,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Product' }
         '400':
-          description: JSON hoặc dữ liệu không hợp lệ
+          description: Invalid JSON or data
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
           headers:
             WWW-Authenticate:
               schema: { type: string }
-        '403': { description: Không có quyền }
-        '409': { description: SKU xung đột }
-        '415': { description: Request Content-Type không hỗ trợ }
+        '403': { description: Forbidden }
+        '409': { description: SKU conflict }
+        '415': { description: Unsupported request Content-Type }
   /api/v1/products/{id}:
     delete:
       operationId: deleteProduct
-      summary: Xóa sản phẩm
+      summary: Delete product
       security:
         - bearerAuth: []
       parameters:
@@ -454,10 +454,10 @@ paths:
           schema: { type: string }
       responses:
         '204':
-          description: Xóa thành công, không có body
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '404': { description: Không tìm thấy sản phẩm }
+          description: Deleted successfully, no body
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Product not found }
 components:
   securitySchemes:
     bearerAuth:
@@ -503,11 +503,11 @@ components:
         detail: { type: string }
 ~~~
 
-**Điểm cần kiểm chứng:** 200 chỉ có **một Response Object** nhưng **hai entry content**; 204/304 không có body; 201 có Location theo contract; 400 trả Problem Details. OpenAPI có thể tái sử dụng **components.headers** và **components.responses** qua $ref khi cùng ngữ nghĩa. Không coi việc khai báo schema và security scheme là bằng chứng code đã triển khai đúng.
+**Points to verify:** 200 has only **one Response Object** with **two content entries**; 204/304 have no body; 201 includes `Location` per contract; 400 returns Problem Details. OpenAPI can reuse **components.headers** and **components.responses** via `$ref` when semantics match. Do not treat declaring schemas and security schemes as proof that code implements them properly.
 
-## 11. Java/Spring: hai GET theo Accept, một hợp đồng
+## 11. Java/Spring: Two GETs by `Accept`, One Contract
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Jackson. **ProductService** và **CsvEncoder** là thành phần ứng dụng tự xây dựng.
+Example using Java 17+, Spring Boot 3.x, Jackson. **ProductService** and **CsvEncoder** are custom application components.
 
 ~~~java
 public record ProductView(
@@ -523,7 +523,7 @@ public class ProductController {
     private final ObjectMapper mapper;
     private final CsvEncoder csv;
 
-    // Constructor injection được lược bỏ.
+    // Constructor injection omitted.
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<byte[]> json(
@@ -596,11 +596,11 @@ public class ProductController {
 }
 ~~~
 
-Cần các import Spring MVC/HTTP, Java Duration, HexFormat, MessageDigest, Jackson và collection; đoạn mã minh họa không phải project hoàn chỉnh. Hai handler khác nhau ở **produces**, cùng URI. HTTP response được serialize trước rồi băm **đúng bytes** để tính strong ETag từng biến thể, tránh dùng validator của JSON cho CSV.
+Spring MVC/HTTP, Java `Duration`, `HexFormat`, `MessageDigest`, Jackson, and collection imports are required; this illustrative snippet is not a complete project. The two handlers differ in **produces** while sharing the same URI. The HTTP response is serialized first and then hashed over the **exact bytes** to compute a strong ETag per variant, avoiding sharing JSON's validator with CSV.
 
-Cần kiểm thử mặc định JSON khi Accept không chỉ rõ và 406 khi không có định dạng hỗ trợ. Nếu collection lớn, serialize/băm mỗi lần vẫn có chi phí; có thể dùng một representation version đáng tin khi đảm bảo nó đổi với bất kỳ thay đổi body nào. Không áp **public, max-age=30** cho dữ liệu riêng tư theo user/tenant.
+Test the default JSON behavior when `Accept` is unspecified and 406 when no supported format matches. For large collections, serializing and hashing on every request has a cost; you can use a reliable representation version provided it is guaranteed to change on any body modification. Never apply **public, max-age=30** to user/tenant-private data.
 
-### Tạo và xóa resource
+### Creating and Deleting Resources
 
 ~~~java
 @PostMapping(
@@ -623,11 +623,11 @@ public ResponseEntity<Void> delete(
 }
 ~~~
 
-**CreateProductRequest** và các service dùng authorization phải cài đặt trong ứng dụng thực tế. Trả 201 chỉ sau khi transaction tạo resource đã thành công; Location phải hợp lệ, không ghép host không đáng tin. **204 không có JSON body**.
+**CreateProductRequest** and the authorization-enforcing services must be implemented in the real application. Return 201 only after the creation transaction has committed; `Location` must be valid and never built from an untrusted host. **204 has no JSON body**.
 
-## 12. CSV, phân quyền và caching cần đi cùng response
+## 12. CSV, Authorization, and Caching Must Accompany Responses
 
-CSV không chỉ là nối chuỗi bằng dấu phẩy. Text có dấu phẩy/nháy kép/newline phải được quote và escape; nội dung đầu vào không đáng tin bắt đầu bằng **=, +, -, @** có thể bị spreadsheet hiểu là công thức. Helper đơn giản:
+CSV is not simply joining strings with commas. Text containing commas, quotes, or newlines must be quoted and escaped; untrusted input starting with **=, +, -, @** can be interpreted as formulas by spreadsheets. Simple helper:
 
 ~~~java
 static String csvCell(String text) {
@@ -640,15 +640,15 @@ static String csvCell(String text) {
 }
 ~~~
 
-Đây chỉ là lớp phòng vệ ban đầu, cần kiểm thử với spreadsheet/consumer đích, Unicode, whitespace, control chars và policy xuất dữ liệu. Không coi một hàm quote là bảo đảm chống CSV injection tuyệt đối.
+This is only an initial defense layer and must be tested against target spreadsheets/consumers, Unicode, whitespace, control characters, and data export policies. Never treat a single quoting helper as absolute protection against CSV injection.
 
-**Header cũng có thể rò dữ liệu:** X-Total-Count đếm sai phạm vi; Location/Link để lộ ID tenant khác; ETag/cache key trộn response của người dùng; Content-Disposition chứa filename không an toàn. Bảo đảm authz trước count/pagination và trước replay response. Dữ liệu riêng tư nên có **Cache-Control: private/no-store** phù hợp, không dùng cache public chung chỉ vì URI giống nhau.
+**Headers can also leak data:** `X-Total-Count` counting out-of-scope records; `Location`/`Link` revealing another tenant's ID; `ETag`/cache keys mixing responses across users; `Content-Disposition` containing unsafe filenames. Enforce authorization before counting/pagination and before replaying cached responses. Private data should use appropriate **Cache-Control: private/no-store**, never shared public caching just because URIs match.
 
-Với frontend cross-origin, JS không tự đọc mọi response header. Nếu client cần **Location, ETag, X-Total-Count**, cấu hình **Access-Control-Expose-Headers** và CORS theo origin đáng tin. **securitySchemes** trong OpenAPI chỉ mô tả phương thức xác thực, không tự thực thi phân quyền.
+For cross-origin frontends, JS cannot read every response header automatically. If clients need **Location, ETag, X-Total-Count**, configure **Access-Control-Expose-Headers** and CORS for trusted origins. **securitySchemes** in OpenAPI only describe authentication methods and do not enforce authorization.
 
-## 13. Kiểm thử HTTP response với MockMvc
+## 13. Testing HTTP Responses with MockMvc
 
-Contract test phải kiểm tra **status, Content-Type, header, schema và body/no-body** trên server thật, không chỉ gọi serializer.
+Contract tests must verify **status, Content-Type, headers, schemas, and body/no-body** against a real server, not just invoke serializers.
 
 ~~~java
 @Test
@@ -696,23 +696,23 @@ void matchingEtagGets304WithoutBody() throws Exception {
 }
 ~~~
 
-Các ví dụ cần fixtures, imports và Spring configuration thật. Một phần test khác phải xác nhận **201 có Location**, **204 không body**, **415 khi POST sai Content-Type**, **409 khi SKU trùng** và **400 trả Problem Details** nếu hợp đồng công bố. Với Spring Security, tạo principal có role hợp lệ; không tắt phân quyền để làm test pass.
+These examples require real fixtures, imports, and Spring configuration. Additional tests must confirm **201 with `Location`**, **204 with no body**, **415 on POST with wrong `Content-Type`**, **409 on duplicate SKU**, and **400 returning Problem Details** when published in the contract. With Spring Security, create a principal with valid roles; never disable authorization just to make tests pass.
 
-| Test bổ sung | Bất biến cần chứng minh |
+| Additional Test | Invariant to Prove |
 | --- | --- |
-| ETag JSON gửi khi request CSV | Không trả 304 sai do trộn biến thể |
-| Page rỗng | 200 với items rỗng/CSV header row theo contract |
-| Dữ liệu CSV chứa dấu phẩy/quote hoặc công thức | Encoder và spreadsheet handling an toàn |
-| Hai tenant | Không lộ count, Location, Link, cache hoặc body trái quyền |
-| Browser cross-origin | Chỉ expose header đúng chính sách CORS |
-| Tích hợp CDN/proxy | Cache tôn trọng Vary, ETag và quyền |
-| OpenAPI so với runtime | Mọi mã, header, media type và schema khớp |
+| JSON ETag sent on a CSV request | Does not erroneously return 304 by mixing variants |
+| Empty page | 200 with empty `items` / CSV header row per contract |
+| CSV data containing commas/quotes or formulas | Encoder and spreadsheet handling remain safe |
+| Two tenants | No leakage of counts, `Location`, `Link`, cache, or unauthorized bodies |
+| Cross-origin browser | Only exposes headers permitted by CORS policy |
+| CDN/proxy integration | Cache respects `Vary`, `ETag`, and permissions |
+| OpenAPI vs. runtime | Every status code, header, media type, and schema matches |
 
-Chạy **OpenAPI linter/schema validator** trong CI, kết hợp integration test qua HTTP server. Nếu code bổ sung media type hoặc đổi status, spec và tests phải được cập nhật cùng lúc.
+Run an **OpenAPI linter/schema validator** in CI combined with HTTP server integration tests. Whenever code adds media types or changes status codes, update the spec and tests together.
 
-## 14. Bài tập: trả đơn hàng bằng JSON và CSV
+## 14. Exercise: Returning Orders as JSON and CSV
 
-Thiết kế hợp đồng đa tenant:
+Design a multi-tenant contract:
 
 ~~~text
 GET /api/v1/orders?status=PAID&page=0&size=25
@@ -720,30 +720,22 @@ POST /api/v1/orders
 DELETE /api/v1/orders/{id}
 ~~~
 
-GET hỗ trợ **application/json** và **text/csv**; POST nhận JSON, trả **201 + Location**; DELETE trả **204**. Đơn hàng thuộc tenant, CSV có tên người nhận do client nhập.
+GET supports **application/json** and **text/csv**; POST accepts JSON and returns **201 + Location**; DELETE returns **204**. Orders belong to a tenant, and CSV includes a client-supplied recipient name.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết **responses** cho 200, 201, 204, 304 và lỗi 400/401/403/404/406/409/415 phù hợp.
-2. Mô tả **hai media type dưới một response 200**, schema JSON, CSV UTF-8/quote/header row.
-3. Khai báo **Location, ETag, Cache-Control, Vary, X-Total-Count, Content-Disposition**, không đặt Content-Type trong headers map.
-4. Thiết kế ETag theo **tenant, filter, page, media type** và policy **private/no-store** cho dữ liệu riêng tư; 304 không có body.
-5. Viết Spring controller **produces JSON/CSV**, POST **consumes JSON**, DELETE trả 204 và phân quyền đúng.
-6. Viết ít nhất 8 test: 200 JSON/CSV, 406, 415, 201 Location, 204, 304, và chống rò thông tin T1/T2; bổ sung CSV injection test.
-7. Validate tài liệu OpenAPI bằng công cụ kiểm tra schema và so với response runtime.
+1. Write **responses** for 200, 201, 204, 304, and appropriate errors 400/401/403/404/406/409/415.
+2. Describe **two media types under one 200 response**, including JSON schema and CSV UTF-8/quoting/header-row rules.
+3. Declare **Location, ETag, Cache-Control, Vary, X-Total-Count, Content-Disposition**, without placing `Content-Type` inside the headers map.
+4. Design ETags scoped by **tenant, filter, page, media type** and a **private/no-store** policy for private data; 304 has no body.
+5. Write a Spring controller with **produces JSON/CSV**, POST **consumes JSON**, DELETE returning 204, and proper authorization.
+6. Write at least 8 tests: 200 JSON/CSV, 406, 415, 201 `Location`, 204, 304, and cross-tenant isolation T1/T2; include a CSV injection test.
+7. Validate the OpenAPI document with a schema checker and compare it against runtime responses.
 
-**Sản phẩm:** OpenAPI 3.1, ví dụ HTTP, mã Java/Spring, ma trận kiểm thử và nhận xét bảo mật/cache.
+**Deliverables:** OpenAPI 3.1 spec, HTTP examples, Java/Spring code, test matrix, and security/caching notes.
 
-## 15. Checklist và kết luận
+## 15. Checklist and Conclusion
 
-Trước khi công bố API, xác nhận: **description đúng cho từng status**, các **header** có schema/điều kiện xuất hiện rõ, các **media type nằm dưới cùng response code**, **204/304 không khai báo content**, **Accept/Content-Type phân biệt rõ**, có test **406/415**, Problem Details không lộ dữ liệu, **Vary/ETag/cache** giữ đúng biến thể và scope quyền.
+Before publishing an API, verify: **accurate descriptions per status**, **headers** with clear schemas and presence conditions, **media types grouped under the same response code**, **no content declared on 204/304**, **Accept/Content-Type clearly distinguished**, **406/415** tested, Problem Details free of data leaks, and **Vary/ETag/cache** preserving variants and permission scopes.
 
-**Cốt lõi:** OpenAPI mô tả phản hồi qua **responses → status → headers + content[media type]**. Khi implementation Spring và kiểm thử HTTP tuân cùng cấu trúc, client biết chính xác **khi nào đọc body, khi nào chỉ đọc header, định dạng nào đang được trả và mã lỗi nào cần xử lý**.
-
-
-
-
-
-
-
-
+**Core takeaway:** OpenAPI describes responses via **responses → status → headers + content[media type]**. When Spring implementations and HTTP tests follow that exact structure, clients know precisely **when to read a body, when to read only headers, which format is being returned, and which error codes to handle**.

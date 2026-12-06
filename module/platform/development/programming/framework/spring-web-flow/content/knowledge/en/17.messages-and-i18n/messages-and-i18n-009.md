@@ -1,26 +1,26 @@
-# Thông báo thành công khi flow trả kết quả
+# Success Messages When a Flow Returns a Result
 
-Trong chương **Thông báo và ngôn ngữ**, thông báo thành công giúp người dùng hiểu kết quả của một hành trình nhiều bước. Với **SPRING_WEB_FLOW**, flow có thể hoàn tất một thao tác, trả outcome từ subflow hoặc chuyển đến view kết quả. Ta cần gắn thông báo với kết quả nghiệp vụ đã được xác nhận, chọn scope phù hợp để giữ thông báo đến đúng màn hình và dùng message code để hiển thị theo ngôn ngữ hiện tại.
+In the **Messages and Internationalization** chapter, success messages help users understand the outcome of a multi-step journey. With **SPRING_WEB_FLOW**, a flow can complete an operation, return an outcome from a subflow, or transition to a result view. We need to tie messages to confirmed business outcomes, pick the right scope to carry the message to the target screen, and use message codes to render in the active language.
 
-Bài học dùng quy trình đặt chỗ làm ví dụ: sau khi service xác nhận đặt chỗ thành công, flow hiển thị mã xác nhận và thông báo tương ứng. Nếu người dùng hủy hoặc thao tác thất bại, flow không được phát thông báo thành công.
+This lesson uses a booking process as its example: after the service confirms the booking successfully, the flow displays the confirmation reference and corresponding message. If the user cancels or the operation fails, the flow must not emit a success message.
 
-## 1. Thông báo phải phản ánh kết quả nghiệp vụ
+## 1. Messages Must Reflect Actual Business Outcomes
 
-Một thông báo như “Đặt chỗ thành công” chỉ nên xuất hiện sau khi thao tác nghiệp vụ đã hoàn tất. Việc người dùng nhấn nút Xác nhận mới chỉ tạo ra một event; nó chưa chứng minh dữ liệu đã được lưu hoặc dịch vụ bên ngoài đã xử lý thành công.
+A message like "Booking confirmed" should only appear after the business operation has completed. Clicking the Confirm button only fires an event; it does not prove that data was saved or that an external service processed the request successfully.
 
-Trình tự hợp lý là:
+A sound sequence is:
 
-1. Flow nhận event `confirm`.
-2. Action gọi service để xác nhận đặt chỗ.
-3. Service trả kết quả thành công và mã tham chiếu.
-4. Flow lưu mã kết quả cùng message code.
-5. Flow chuyển đến view xác nhận hoặc trả outcome cho flow cha.
+1. The flow receives the `confirm` event.
+2. An action calls the service to confirm the booking.
+3. The service returns a success result and a reference code.
+4. The flow stores the result code alongside a message code.
+5. The flow transitions to a confirmation view or returns an outcome to a parent flow.
 
-Nếu service từ chối thao tác, phát sinh lỗi nghiệp vụ hoặc không thể hoàn tất giao dịch, flow phải đi theo nhánh lỗi phù hợp. Không đặt message thành công trước khi service hoàn thành vì người dùng có thể nhìn thấy thông báo sai khi giao dịch thất bại.
+If the service rejects the operation, raises a business error, or cannot finish the transaction, the flow must follow an appropriate error branch. Never set a success message before the service finishes, because users could see the wrong message when a transaction fails.
 
-## 2. Lưu message code trong flow scope
+## 2. Storing the Message Code in Flow Scope
 
-Khi view kết quả là một phần của cùng flow, có thể lưu message code trong `flowScope`. Cách này giữ thông tin kết quả qua các state và cho phép view cuối đọc được mã thông báo.
+When the result view is part of the same flow, you can store the message code in `flowScope`. This preserves outcome information across states and allows the final view to read the message code.
 
 ```xml
 <view-state id="reviewBooking">
@@ -41,24 +41,24 @@ Khi view kết quả là một phần của cùng flow, có thể lưu message c
 <end-state id="cancelled" view="booking/cancelled" />
 ```
 
-Ở ví dụ này, `bookingService.confirm(booking)` phải trả về sau khi thao tác xác nhận đã thành công; nếu thất bại, action cần đưa lỗi vào cơ chế xử lý lỗi hoặc nhánh phù hợp thay vì đi tiếp như thành công. Transition không có `on` là transition không điều kiện sau khi action state hoàn tất bình thường.
+In this example, `bookingService.confirm(booking)` must return only after confirmation succeeds; if it fails, the action must route the error to an error-handling mechanism or matching branch instead of continuing as if it succeeded. A transition without `on` is an unconditional transition after the action-state finishes normally.
 
-`successMessageCode` là mã ổn định, chẳng hạn `booking.confirmed`, không phải câu tiếng Việt được hard-code trong flow. `bookingResult` có thể chứa mã tham chiếu do service trả về. View cuối có thể hiển thị cả thông báo và dữ liệu kết quả:
+`successMessageCode` is a stable code, such as `booking.confirmed`, not a sentence hardcoded in the flow. `bookingResult` can hold the reference returned by the service. The final view can render both the message and the result data:
 
 ```jsp
 <%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
 
 <section class="booking-result" role="status">
     <h1><spring:message code="${flowScope.successMessageCode}" /></h1>
-    <p>Mã xác nhận: ${flowScope.bookingResult.reference}</p>
+    <p>Confirmation code: ${flowScope.bookingResult.reference}</p>
 </section>
 ```
 
-View `booking/confirmation` được render như view kết thúc của flow. Trong trường hợp này, dữ liệu flow scope còn có thể được dùng trong lúc render view cuối. Không nên giả định dữ liệu đó sẽ tự xuất hiện trong một request mới sau khi trình duyệt được redirect ra khỏi flow.
+The `booking/confirmation` view renders as the flow's ending view. Here, flow scope data is still available while rendering the final view. Do not assume that data will automatically appear in a brand-new request after the browser redirects out of the flow.
 
-## 3. Thông báo một lần khi chuyển sang view kế tiếp
+## 3. One-Time Notices When Moving to the Next View
 
-Nếu flow vẫn tiếp tục sau thao tác thành công, thông báo thường chỉ cần hiển thị ở màn hình kế tiếp. Có thể dùng `flashScope` để giữ message code cho lần flow resume tiếp theo:
+If the flow continues after a successful operation, the notice usually only needs to appear on the next screen. Use `flashScope` to hold a message code until the next flow resume:
 
 ```xml
 <action-state id="saveDraft">
@@ -69,7 +69,7 @@ Nếu flow vẫn tiếp tục sau thao tác thành công, thông báo thường 
 </action-state>
 ```
 
-View `editBooking` đọc thông báo trong flash scope:
+The `editBooking` view reads the notice from flash scope:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -82,16 +82,16 @@ View `editBooking` đọc thông báo trong flash scope:
 </c:if>
 ```
 
-`flashScope` phù hợp với thông báo ngắn hạn cần đi qua lần chuyển tiếp kế tiếp. Sau khi flow được resume, dữ liệu flash được tiêu thụ theo vòng đời của nó. Không dùng flash scope để lưu mã xác nhận hoặc dữ liệu nghiệp vụ cần truy cập lâu dài.
+`flashScope` fits short-lived notices that need to cross the next transition. After the flow resumes, flash data is consumed according to its lifecycle. Do not use flash scope to store confirmation codes or business data needed long-term.
 
-Nếu view kết quả được render trực tiếp bởi `end-state`, hãy lưu thông tin cần hiển thị trong flow scope trước khi kết thúc. Flash scope chủ yếu phù hợp khi flow tiếp tục và có request resume để nhận dữ liệu flash.
+If the result view is rendered directly by an `end-state`, store the information to display in flow scope before ending. Flash scope primarily fits cases where the flow continues and has a subsequent resume request to receive flash data.
 
-## 4. Trả kết quả từ subflow và tạo thông báo ở flow cha
+## 4. Returning Results from a Subflow and Creating Messages in the Parent Flow
 
-Trong một hành trình lớn, subflow thường chỉ nên trả outcome và dữ liệu kết quả; flow cha quyết định thông báo cuối cùng. Ví dụ, subflow thanh toán trả mã giao dịch khi thanh toán thành công:
+In a larger journey, a subflow should usually return only an outcome and result data; the parent flow decides the final message. For example, a payment subflow returns a transaction reference when payment succeeds:
 
 ```xml
-<!-- Flow payment -->
+<!-- Payment flow -->
 <end-state id="paid">
     <output name="paymentReference" value="payment.reference" />
 </end-state>
@@ -99,7 +99,7 @@ Trong một hành trình lớn, subflow thường chỉ nên trả outcome và d
 <end-state id="paymentFailed" />
 ```
 
-Flow đặt chỗ nhận outcome `paid`, lưu mã giao dịch và thiết lập thông báo cho màn hình kết quả:
+The booking flow receives the `paid` outcome, stores the transaction reference, and sets the message for the result screen:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -116,15 +116,15 @@ Flow đặt chỗ nhận outcome `paid`, lưu mã giao dịch và thiết lập 
 <view-state id="paymentProblem" />
 ```
 
-Các output của subflow được cung cấp cho flow cha qua event attributes; tên và cách ánh xạ cần khớp với output đã khai báo. Nhánh `paymentFailed` không đặt message code thành công. Flow cha có thể ghép thông tin thanh toán với mã đặt chỗ để tạo một thông báo hoàn chỉnh.
+Subflow outputs are exposed to the parent flow via event attributes; names and mappings must match the declared outputs. The `paymentFailed` branch sets no success message code. The parent flow can combine payment details with the booking code to present a complete message.
 
-Giữ message code ở flow cha giúp thông điệp nhất quán với kết quả của toàn bộ hành trình. Subflow thanh toán có thể được dùng ở nhiều quy trình khác nhau, vì vậy nó không nên tự quyết định câu thông báo tổng kết cho từng nghiệp vụ cha.
+Keeping the message code in the parent flow ensures wording matches the outcome of the whole journey. A payment subflow might be reused across several processes, so it should not dictate the final summary wording for every parent workflow.
 
-## 5. Tổ chức message code theo ngôn ngữ
+## 5. Organizing Message Codes by Language
 
-Không nên đặt nguyên câu hiển thị trực tiếp trong flow definition hoặc Java action. Hãy lưu message code trong message bundle để cùng một kết quả có thể được hiển thị bằng nhiều ngôn ngữ.
+Do not place full display sentences directly inside flow definitions or Java actions. Store message codes in message bundles so the same outcome can render in multiple languages.
 
-Ví dụ, file `messages_vi.properties`:
+For example, `messages_vi.properties`:
 
 ```properties
 booking.confirmed=Đặt chỗ của bạn đã được xác nhận.
@@ -142,7 +142,7 @@ booking.paymentReceived=Your booking has been confirmed and paid.
 booking.cancelled=Your booking has been cancelled.
 ```
 
-Đăng ký `MessageSource` để Spring có thể phân giải mã thông báo:
+Register a `MessageSource` so Spring can resolve message codes:
 
 ```xml
 <bean id="messageSource"
@@ -152,22 +152,22 @@ booking.cancelled=Your booking has been cancelled.
 </bean>
 ```
 
-Đặt các bundle trong classpath, ví dụ `src/main/resources/messages_vi.properties` và `src/main/resources/messages_en.properties`. Locale được chọn theo cấu hình locale của ứng dụng, chẳng hạn locale resolver của Spring MVC hoặc locale được xác định từ request. Cần bảo đảm cấu hình Web Flow và Spring MVC cùng sử dụng cơ chế phân giải message phù hợp để view nhận đúng ngôn ngữ.
+Place bundles on the classpath, such as `src/main/resources/messages_vi.properties` and `src/main/resources/messages_en.properties`. Locale is selected by the application's locale configuration, such as Spring MVC's locale resolver or a locale determined from the request. Ensure Web Flow and Spring MVC share a consistent message-resolution setup so views render in the right language.
 
-Trong JSP, thẻ `<spring:message>` nhận message code và phân giải nội dung theo locale hiện tại. Có thể truyền tham số cho thông báo, chẳng hạn tên người nhận hoặc mã tham chiếu, bằng thuộc tính `arguments` của thẻ hoặc bằng message format trong bundle. Chỉ đưa dữ liệu không nhạy cảm vào nội dung thông báo.
+In JSP, `<spring:message>` accepts a message code and resolves content for the active locale. Arguments such as a recipient name or reference code can be passed via the tag's `arguments` attribute or bundle formatting. Only include non-sensitive data in message content.
 
-## 6. Thông báo khi flow redirect sang Spring MVC
+## 6. Messages When a Flow Redirects to Spring MVC
 
-Khi `end-state` dùng `externalRedirect:`, trình duyệt tạo request mới đến URL đích. Flow scope của flow đã kết thúc không tự động trở thành model của controller đích. Vì vậy, không nên dựa vào `${flowScope.successMessageCode}` trong trang MVC sau redirect.
+When an `end-state` uses `externalRedirect:`, the browser issues a new request to the target URL. The finished flow's flow scope does not automatically become the target controller's model. Therefore, do not rely on `${flowScope.successMessageCode}` inside an MVC page after redirect.
 
-Một cách bền vững là lưu kết quả nghiệp vụ trước khi kết thúc flow, sau đó chuyển một mã tham chiếu không nhạy cảm đến trang MVC:
+A durable pattern is persisting the business outcome before ending the flow, then passing a non-sensitive reference code to the MVC page:
 
 ```xml
 <end-state id="completed"
            view="externalRedirect:/booking/confirmation?reference=#{flowScope.bookingResult.reference}" />
 ```
 
-Controller đích tra cứu kết quả từ service và render message code tương ứng:
+The target controller looks up the result from the service and renders the corresponding message code:
 
 ```java
 @Controller
@@ -189,67 +189,67 @@ public class BookingConfirmationController {
 }
 ```
 
-`findVisibleResult` cần kiểm tra người dùng hiện tại có quyền xem kết quả đó. Mã tham chiếu trên URL không được xem là bằng chứng xác thực hoặc quyền truy cập. Nếu ứng dụng muốn thông báo chỉ xuất hiện một lần sau redirect, có thể dùng cơ chế one-time notice phía máy chủ hoặc Spring MVC flash attribute do một controller tạo ra trong chính request redirect của nó. Không có cơ chế tự động chuyển `flashScope` của Web Flow thành `RedirectAttributes` của Spring MVC.
+`findVisibleResult` must verify that the current user has permission to view that result. A reference code in the URL must never be treated as proof of authentication or authorization. If the app wants a notice to appear only once after redirect, use a server-side one-time notice mechanism or Spring MVC flash attributes created by a controller during its own redirect request. There is no automatic mechanism that converts Web Flow's `flashScope` into Spring MVC `RedirectAttributes`.
 
-## 7. Phân biệt success message với validation message
+## 7. Distinguishing Success Messages from Validation Messages
 
-Thông báo thành công và thông báo validation có mục đích khác nhau:
+Success messages and validation messages serve different purposes:
 
-| Loại thông báo | Thời điểm | Ví dụ | Vòng đời phù hợp |
+| Message type | Timing | Example | Appropriate lifecycle |
 |---|---|---|---|
-| Validation error | Trước khi transition được thực hiện, khi dữ liệu không hợp lệ. | “Email không đúng định dạng.” | Message context của lần xử lý view hiện tại để hiển thị lại form. |
-| Business error | Service từ chối thao tác hoặc quy tắc nghiệp vụ không thỏa mãn. | “Phòng vừa được người khác đặt.” | Nhánh lỗi và message context hoặc message code của view lỗi. |
-| Success notice | Sau khi thao tác nghiệp vụ hoàn tất. | “Đặt chỗ của bạn đã được xác nhận.” | `flowScope` cho view kết thúc; `flashScope` cho view kế tiếp; dữ liệu bền vững cho request sau redirect. |
+| Validation error | Before a transition executes, when input is invalid. | "Email format is invalid." | Message context of the current view pass to re-render the form. |
+| Business error | Service rejects the operation or a business rule fails. | "The room was just booked by someone else." | Error branch and message context or error view's message code. |
+| Success notice | After the business operation completes. | "Your booking has been confirmed." | `flowScope` for ending view; `flashScope` for next view; durable state for post-redirect requests. |
 
-Không dùng success notice để thay thế trạng thái thực tế của giao dịch. Nếu thao tác được xử lý bất đồng bộ, chỉ thông báo “đã tiếp nhận yêu cầu” khi mới tạo yêu cầu; chỉ thông báo “đã hoàn tất” sau khi nhận được kết quả cuối cùng từ hệ thống xử lý.
+Never use a success notice as a substitute for actual transaction state. If the operation runs asynchronously, announce only "request received" upon submission; announce "completed" only after receiving the final outcome from the processing system.
 
-## 8. Kiểm thử thông báo và kết quả flow
+## 8. Testing Messages and Flow Outcomes
 
-Kiểm thử nên xác nhận thông báo được tạo đúng thời điểm và đúng nhánh:
+Tests should verify that messages are created at the right time and on the right branch:
 
-- Khi service xác nhận thành công, flow lưu message code `booking.confirmed` và đi đến state kết quả.
-- Khi service trả lỗi nghiệp vụ, flow đi đến nhánh lỗi và không có success code.
-- Khi subflow trả outcome `paid`, flow cha nhận đúng mã giao dịch và đặt message code tương ứng.
-- Khi dùng `flashScope`, thông báo có ở request resume kế tiếp và không được dùng như dữ liệu lâu dài.
-- Khi redirect ra Spring MVC, controller tải lại kết quả từ nguồn bền vững thay vì đọc flow scope đã kết thúc.
-- Khi locale là tiếng Việt hoặc tiếng Anh, cùng message code được phân giải thành nội dung tương ứng.
+- When the service confirms successfully, the flow stores message code `booking.confirmed` and moves to the result state.
+- When the service returns a business error, the flow takes the error branch with no success code.
+- When the subflow returns outcome `paid`, the parent flow receives the transaction reference and sets the matching message code.
+- When using `flashScope`, the notice exists on the very next resume request and is not treated as long-lived data.
+- When redirecting out to Spring MVC, the controller reloads the outcome from durable storage instead of reading an ended flow scope.
+- Under Vietnamese or English locales, the same message code resolves to the corresponding wording.
 
-Ví dụ ma trận kiểm thử:
+Example test matrix:
 
-| Kịch bản | Kết quả nghiệp vụ | Message code mong đợi | State hoặc trang đích |
+| Scenario | Business outcome | Expected message code | Target state or page |
 |---|---|---|---|
-| Xác nhận đặt chỗ | Thành công, có reference | `booking.confirmed` | `completed` |
-| Lưu bản nháp | Thành công | `booking.draftSaved` | View chỉnh sửa kế tiếp |
-| Thanh toán qua subflow | Outcome `paid` | `booking.paymentReceived` | `bookingCompleted` |
-| Hủy đặt chỗ | Hủy thành công | `booking.cancelled` | `cancelled` |
-| Thanh toán thất bại | Outcome `paymentFailed` | Không có success code | `paymentProblem` |
+| Confirm booking | Success, with reference | `booking.confirmed` | `completed` |
+| Save draft | Success | `booking.draftSaved` | Next edit view |
+| Pay via subflow | Outcome `paid` | `booking.paymentReceived` | `bookingCompleted` |
+| Cancel booking | Cancelled successfully | `booking.cancelled` | `cancelled` |
+| Payment failed | Outcome `paymentFailed` | No success code | `paymentProblem` |
 
-Với flow test, dùng `MockExternalContext` để gửi event và kiểm tra state/outcome. Có thể đăng ký một bean probe trong test để ghi lại message code hoặc dữ liệu kết quả được chuyển qua transition. Test message bundle riêng bằng `MessageSource` với các locale khác nhau; test flow và test phân giải ngôn ngữ nên kiểm tra hai phần độc lập.
+In flow tests, use `MockExternalContext` to send events and assert states/outcomes. You can register a probe bean in tests to record message codes or result data passed across transitions. Test message bundles separately via `MessageSource` across locales; flow tests and language-resolution tests should verify both parts independently.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Hiện thông báo thành công dù lưu thất bại | Message code được đặt trước khi service xác nhận thành công hoặc exception bị nuốt và flow vẫn đi tiếp. |
-| View kết quả không có thông báo | Message code không được lưu trong scope còn tồn tại khi render; kiểm tra tên thuộc tính và state đích. |
-| Thông báo xuất hiện lặp lại | Dùng `flowScope` hoặc `conversationScope` cho thông báo chỉ cần một lần; cân nhắc `flashScope` hoặc xóa sau khi hiển thị. |
-| Sau redirect không tìm thấy message code | Flow scope đã kết thúc và không được chia sẻ với request MVC mới. Hãy tải kết quả từ nguồn bền vững hoặc dùng cơ chế one-time notice phía máy chủ. |
-| Luôn hiển thị tiếng Việt dù người dùng chọn tiếng Anh | Locale resolver, `MessageSource` hoặc tên file bundle chưa được cấu hình đúng. |
-| Subflow báo thành công nhưng flow cha không có mã giao dịch | Output name, event outcome hoặc mapping của `subflow-state` không khớp. |
+| Success message appears even when saving failed | Message code was set before the service confirmed success, or an exception was swallowed and the flow kept advancing. |
+| Result view shows no message | Message code was not stored in a scope still alive at render time; check attribute names and target state. |
+| Message appears repeatedly | Used `flowScope` or `conversationScope` for a one-time notice; consider `flashScope` or clearing after display. |
+| Message code missing after redirect | Flow scope has ended and is not shared with the new MVC request. Reload from durable storage or use a server-side one-time notice. |
+| Always shows Vietnamese even when English is chosen | `LocaleResolver`, `MessageSource`, or bundle filenames are misconfigured. |
+| Subflow succeeds but parent flow lacks transaction code | Output name, event outcome, or `subflow-state` mapping mismatch. |
 
-Khi debug, hãy kiểm tra thứ tự: service đã hoàn tất chưa, flow đang đi qua outcome nào, message code được đặt ở scope nào, view có đọc đúng key không và locale hiện tại là gì. Cách này giúp phân biệt lỗi nghiệp vụ với lỗi hiển thị hoặc lỗi phân giải ngôn ngữ.
+When debugging, check in order: did the service finish, which outcome did the flow follow, which scope holds the message code, is the view reading the right key, and what is the active locale? This helps separate business bugs from rendering or localization bugs.
 
-## 10. Thực hành
+## 10. Practice
 
-Hoàn thiện flow đặt chỗ có hai nhánh xác nhận và hủy.
+Complete a booking flow with two branches: confirm and cancel.
 
-1. Tạo action state gọi `bookingService.confirm(booking)` và chỉ đặt `booking.confirmed` sau khi service trả thành công.
-2. Hiển thị message code trong view cuối bằng `<spring:message>`.
-3. Thêm message bundle tiếng Việt và tiếng Anh cho `booking.confirmed`, `booking.cancelled` và `booking.draftSaved`.
-4. Thêm một transition lưu bản nháp, đặt `booking.draftSaved` vào `flashScope` và xác nhận thông báo chỉ xuất hiện ở view kế tiếp.
-5. Nếu có subflow thanh toán, trả outcome cùng `paymentReference`; để flow cha chọn message code cho kết quả toàn bộ đặt chỗ.
-6. Thử nhánh thanh toán thất bại và xác nhận không có success message.
-7. Thử redirect đến Spring MVC; lưu kết quả trước khi kết thúc flow và để controller tra cứu theo reference cùng kiểm tra quyền truy cập.
-8. Chạy test với locale Việt và Anh để xác nhận cùng message code cho ra nội dung đúng ngôn ngữ.
+1. Create an `action-state` calling `bookingService.confirm(booking)` and set `booking.confirmed` only after the service returns success.
+2. Render the message code in the ending view using `<spring:message>`.
+3. Add Vietnamese and English message bundles for `booking.confirmed`, `booking.cancelled`, and `booking.draftSaved`.
+4. Add a save-draft transition placing `booking.draftSaved` into `flashScope` and verify the notice appears only on the next view.
+5. If a payment subflow is present, return an outcome with `paymentReference`; let the parent flow pick the message code for the overall booking result.
+6. Test the payment-failed branch and verify no success message is shown.
+7. Test redirecting to Spring MVC; save the outcome before ending the flow and have the controller look it up by reference with an authorization check.
+8. Run tests with Vietnamese and English locales to verify the same message code produces the right language wording.
 
-Bạn hoàn thành bài khi giải thích được vì sao success message chỉ được tạo sau kết quả nghiệp vụ, chọn đúng scope cho view cuối hoặc thông báo một lần, và phân giải message code theo locale mà không phụ thuộc vào câu chữ hard-code trong flow.
+You complete this exercise when you can explain why success messages are created only after business outcomes, choose the right scope for ending views vs. one-time notices, and resolve message codes by locale without hardcoding wording in the flow.

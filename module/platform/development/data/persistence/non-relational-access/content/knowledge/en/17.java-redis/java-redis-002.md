@@ -1,100 +1,100 @@
-# RedisTemplate, StringRedisTemplate và các nhóm thao tác dữ liệu
+# RedisTemplate, StringRedisTemplate, and Data Operation Groups
 
-## 1. Redis trong một ứng dụng Java có vai trò gì?
+## 1. What Role Does Redis Play in a Java Application?
 
-Redis là hệ thống lưu trữ dữ liệu theo khóa, cung cấp các cấu trúc như **String, Hash, List, Set, Sorted Set, Stream, Bitmap, HyperLogLog và Geo**. Điểm mạnh của Redis không chỉ nằm ở việc lưu giá trị nhanh; mỗi cấu trúc đi kèm **tập lệnh và ngữ nghĩa cập nhật riêng**. Một lệnh `INCR` có thể tăng bộ đếm trên server; `SADD` ngăn trùng một phần tử trong Set; `ZADD` cập nhật điểm xếp hạng; `XADD` thêm sự kiện vào Stream.
+Redis is a key-value data store providing structures such as **String, Hash, List, Set, Sorted Set, Stream, Bitmap, HyperLogLog, and Geo**. Redis's strength is not limited to fast value storage; each structure comes with **its own command set and update semantics**. An `INCR` command increments a counter server-side; `SADD` prevents duplicates in a Set; `ZADD` updates ranking scores; `XADD` appends an event to a Stream.
 
-Khi làm việc bằng Java và Spring Data Redis, hai abstraction thông dụng là:
+When working with Java and Spring Data Redis, two common abstractions are:
 
-- **`RedisTemplate<K, V>`:** một template tổng quát, chuyển kiểu key/value Java sang byte thông qua `RedisSerializer`, cung cấp các nhóm `opsFor...`.
-- **`StringRedisTemplate`:** biến thể chuyên dụng của RedisTemplate cho **key/value String**, dùng String serializer để dữ liệu đọc được dưới dạng văn bản.
+- **`RedisTemplate<K, V>`:** a general-purpose template that converts Java key/value types to bytes via `RedisSerializer`, exposing `opsFor...` groups.
+- **`StringRedisTemplate`:** a specialized variant of RedisTemplate for **String keys and values**, using a String serializer so data remains human-readable as text.
 
-Bài thuộc chương **Java và Redis** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách ứng dụng Java truy cập lưu trữ NoSQL gồm MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đồng thời đánh giá driver, đọc/ghi, chỉ mục, consistency, transaction, mở rộng và xử lý lỗi. Riêng bài này tập trung vào cách dùng **Spring Data Redis template** và lựa chọn nhóm thao tác đúng ngữ nghĩa; các hệ khác được nhắc tới để xác định **nguồn dữ liệu có thẩm quyền** và giới hạn của cache/read model.
+This lesson belongs to the **Java and Redis** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module examines how Java applications access NoSQL stores including MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), while evaluating drivers, read/write paths, indexing, consistency, transactions, scaling, and error handling. This lesson specifically focuses on using **Spring Data Redis templates** and choosing operation groups with the right semantics; other stores are referenced to identify the **authoritative data source** and the limits of caches/read models.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `StringRedisTemplate` hay `RedisTemplate<K,V>` dựa trên kiểu dữ liệu và hợp đồng serialization.
-2. Cấu hình key/value/hash serializers có kiểm soát, hiểu vì sao hai template có thể “không thấy” cùng một key.
-3. Thực hành nhóm API cho String, Hash, List, Set, Sorted Set và nhận biết trường hợp nên dùng Geo, HyperLogLog, Bitmap hoặc Stream.
-4. Dùng TTL, `setIfAbsent`, pipeline, transaction và Lua script đúng giới hạn.
-5. Xây cache-aside và projection có version, không nhầm cache miss với kết quả **NOT_FOUND** ở MongoDB nguồn.
-6. Phân loại `null`, `false`, timeout, unknown outcome và duplicate event; kiểm thử kết nối, serializer, TTL và concurrency.
+1. Choose between `StringRedisTemplate` and `RedisTemplate<K,V>` based on data types and serialization contracts.
+2. Configure key/value/hash serializers deliberately and understand why two templates may fail to “see” the same key.
+3. Work with API groups for String, Hash, List, Set, and Sorted Set, and recognize when to use Geo, HyperLogLog, Bitmap, or Stream.
+4. Apply TTL, `setIfAbsent`, pipelining, transactions, and Lua scripts within their proper boundaries.
+5. Build versioned cache-aside and projections without mistaking a cache miss for a **NOT_FOUND** in the authoritative MongoDB source.
+6. Classify `null`, `false`, timeouts, unknown outcomes, and duplicate events; test connectivity, serializers, TTL, and concurrency.
 
-## 2. Từ đối tượng Java tới Redis bytes: hiểu luồng dữ liệu
+## 2. From Java Objects to Redis Bytes: Understanding the Data Flow
 
 ~~~mermaid
 flowchart LR
-    A["Java service / repository"] --> T["RedisTemplate hoặc StringRedisTemplate"]
+    A["Java service / repository"] --> T["RedisTemplate or StringRedisTemplate"]
     T --> S["Key / Value / Hash serializers"]
     S --> C["RedisConnectionFactory: Lettuce/Jedis"]
-    C --> W["RESP commands qua TCP/TLS"]
+    C --> W["RESP commands over TCP/TLS"]
     W --> R[("Redis server / cluster")]
 ~~~
 
-Redis lưu dữ liệu dưới dạng byte. Nhóm lệnh quyết định **kiểu dữ liệu Redis** của key, còn serializer quyết định **byte biểu diễn nội dung** của key, value, hash field và hash value.
+Redis stores data as raw bytes. The command group determines a key's **Redis data type**, while the serializer determines the **byte representation** of keys, values, hash fields, and hash values.
 
-Ví dụ hai thao tác có vẻ dùng cùng chuỗi key trong Java:
+Consider two operations that appear to use the same key string in Java:
 
 ~~~java
 stringRedisTemplate.opsForValue().set("order:42", "PAID");
 objectRedisTemplate.opsForValue().get("order:42");
 ~~~
 
-Nếu `objectRedisTemplate` dùng **JDK serializer cho key** còn `stringRedisTemplate` dùng UTF-8 text, hai template sẽ gửi **hai dãy byte key khác nhau** lên Redis. Kết quả đọc có thể là `null` dù key văn bản `order:42` đã tồn tại.
+If `objectRedisTemplate` uses the **JDK serializer for keys** while `stringRedisTemplate` uses UTF-8 text, the two templates send **two different key byte sequences** to Redis. The read may return `null` even though the text key `order:42` exists.
 
-### 2.1. Bốn serializer cần đặc biệt chú ý
+### 2.1. Four Serializers That Require Special Attention
 
-| Serializer | Đối tượng được mã hóa | Rủi ro nếu cấu hình khác |
+| Serializer | What It Encodes | Risk If Configured Differently |
 |---|---|---|
-| `keySerializer` | Redis key ở các lệnh thông thường | Không tìm được key dù cùng tên Java |
-| `valueSerializer` | Value của String key hoặc kiểu value phù hợp | Dữ liệu đọc ra sai kiểu/không giải mã được |
-| `hashKeySerializer` | Field name trong Redis Hash | `HGET` không thấy field hoặc xuất hiện field lạ |
-| `hashValueSerializer` | Value của Redis Hash | Lỗi giải mã hash value, khác format giữa các service |
+| `keySerializer` | Redis keys in standard commands | Key cannot be found despite identical Java string |
+| `valueSerializer` | Value of a String key or matching value type | Data read back has wrong type / fails to decode |
+| `hashKeySerializer` | Field name inside a Redis Hash | `HGET` misses fields or unexpected fields appear |
+| `hashValueSerializer` | Value inside a Redis Hash | Hash value decode failure, format mismatch across services |
 
-`RedisTemplate` mặc định thường sử dụng Java native serialization cho nhiều giá trị khi không cấu hình khác. **Không nên dựa vào mặc định này**, nhất là với dữ liệu do thành phần không tin cậy có thể ghi; Java native deserialization có rủi ro bảo mật và làm giảm khả năng tương tác với CLI/ứng dụng khác. Hãy cấu hình rõ serializer và kiểm thử byte format. `StringRedisTemplate` dùng string serializer nên các key/value text thông thường dễ quan sát.
+`RedisTemplate` often defaults to Java native serialization for several values unless configured otherwise. **Do not rely on this default**, especially for data that untrusted components might write; Java native deserialization carries security risks and hurts interoperability with CLI tools or other languages. Configure serializers explicitly and test byte formats. `StringRedisTemplate` uses string serializers so ordinary text keys/values are easy to inspect.
 
-**Lưu ý phiên bản:** Spring Data Redis 4.x có `JacksonJsonRedisSerializer` dựa trên Jackson 3; nhiều dự án Spring Data Redis 3.x dùng `Jackson2JsonRedisSerializer` dựa trên Jackson 2. Khi triển khai, chọn đúng serializer **được bản Spring Data và Spring Boot thực tế hỗ trợ**, không trộn import hoặc ObjectMapper từ hai thế hệ.
+**Version note:** Spring Data Redis 4.x introduces `JacksonJsonRedisSerializer` based on Jackson 3; many Spring Data Redis 3.x projects use `Jackson2JsonRedisSerializer` based on Jackson 2. When implementing, pick the exact serializer **supported by your actual Spring Data and Spring Boot versions**, without mixing imports or ObjectMappers from two generations.
 
-## 3. Khi nào chọn RedisTemplate, khi nào chọn StringRedisTemplate?
+## 3. When to Choose RedisTemplate vs StringRedisTemplate?
 
-| Nhu cầu | Phương án đề xuất | Giải thích |
+| Need | Recommended Approach | Explanation |
 |---|---|---|
-| Key và value đơn giản: counter, session token giả định, trạng thái text | `StringRedisTemplate` | Dễ dùng, đọc được với Redis CLI |
-| Hash chứa các field text | `StringRedisTemplate.opsForHash()` | Kiểm soát field/value dưới dạng chuỗi |
-| Cache DTO có schema ổn định | `RedisTemplate<String, OrderSummary>` với JSON serializer tường minh | Java nhận object đúng kiểu, nhưng phải quản lý schema version |
-| Dữ liệu nhị phân nhỏ | Template với byte serializer hoặc API tương ứng | Tránh Base64 thừa nếu không cần JSON |
-| Nhiều service ngôn ngữ khác nhau | String hoặc JSON/format liên thông có version | Tránh Java native serialization |
-| Dữ liệu không đáng tin từ bên ngoài | Chỉ nhận/validate format an toàn | Không bật deserialize đa hình tùy ý |
+| Simple keys and values: counters, opaque session tokens, text status | `StringRedisTemplate` | Easy to use, readable via Redis CLI |
+| Hash containing text fields | `StringRedisTemplate.opsForHash()` | Full control over fields/values as strings |
+| Caching DTOs with stable schemas | `RedisTemplate<String, OrderSummary>` with explicit JSON serializer | Java receives typed objects, but schema versions must be managed |
+| Small binary payloads | Template with byte serializer or matching API | Avoids unnecessary Base64 if JSON is not required |
+| Multiple services in different languages | String or versioned interoperable JSON/format | Avoids Java native serialization |
+| External untrusted data | Accept/validate only safe formats | Never enable arbitrary polymorphic deserialization |
 
-**Một Redis key chỉ có một Redis data type tại mỗi thời điểm.** Nếu `order:42` là Hash, gọi `opsForValue().get("order:42")` sẽ gây lỗi kiểu, không tự ánh xạ Hash thành một String. Chọn key namespace để cấu trúc và ý định nhất quán.
+**A single Redis key has only one Redis data type at any given time.** If `order:42` is a Hash, calling `opsForValue().get("order:42")` triggers a type error rather than automatically mapping the Hash to a String. Design key namespaces so structure and intent stay consistent.
 
-## 4. Kết nối và cấu hình bằng Spring Boot
+## 4. Connecting and Configuring with Spring Boot
 
-Với ứng dụng Spring Boot sử dụng Spring Data Redis, cấu hình phổ biến là `spring-boot-starter-data-redis`; Spring Boot thường cung cấp `RedisConnectionFactory` và `StringRedisTemplate` khi các điều kiện auto-configuration thỏa.
+In Spring Boot applications using Spring Data Redis, the common dependency is `spring-boot-starter-data-redis`; Spring Boot typically provides `RedisConnectionFactory` and `StringRedisTemplate` when auto-configuration conditions are satisfied.
 
-Ví dụ cấu hình **minh họa**:
+**Illustrative** configuration:
 
 ~~~properties
 spring.data.redis.host=redis.internal.example
 spring.data.redis.port=6379
 spring.data.redis.timeout=2s
-# Với TLS, authentication, Sentinel hoặc Cluster:
-# cấu hình thêm theo topology và phiên bản Spring Boot.
+# For TLS, authentication, Sentinel, or Cluster:
+# configure additionally per topology and Spring Boot version.
 ~~~
 
-Hostname chỉ là placeholder. **Không đưa mật khẩu/credential thật vào file được commit**; dùng secret store, môi trường triển khai và TLS xác minh chứng chỉ khi truy cập qua mạng không tin cậy. Với Redis Cluster, cấu hình danh sách node/redirects theo client và hạn chế multi-key operation.
+The hostname is only a placeholder. **Never put real passwords/credentials in committed files**; use secret stores, deployment environment variables, and certificate-verified TLS across untrusted networks. With Redis Cluster, configure node lists/redirects per client and limit multi-key operations.
 
-### 4.1. Spring Data Redis: connection factory và vòng đời
+### 4.1. Spring Data Redis: Connection Factory and Lifecycle
 
-- **`RedisConnectionFactory`** quản lý cách tạo/thuê connection tới Redis. Lettuce là client phổ biến trong Spring Boot; Jedis có thể được sử dụng với cấu hình tương thích.
-- **`RedisTemplate`** là đối tượng **dùng chung sau khi được cấu hình/khởi tạo**; tránh tạo template/connection factory mới ở mỗi HTTP request.
-- **`StringRedisTemplate`** không có một Redis server riêng: nó dùng connection factory chung, khác biệt ở serialization.
-- **Client timeout, command timeout, pool/concurrency và reconnect policy** ảnh hưởng p95/p99; chúng không thay đổi ngữ nghĩa atomic của lệnh Redis.
-- **ReactiveRedisTemplate/ReactiveStringRedisTemplate** có publisher không blocking khi dùng đúng reactive client. Không gọi blocking template trong event loop.
+- **`RedisConnectionFactory`** manages creating/borrowing connections to Redis. Lettuce is the common default in Spring Boot; Jedis can be used with compatible configuration.
+- **`RedisTemplate`** is **thread-safe and shared once configured/initialized**; avoid creating new templates or connection factories per HTTP request.
+- **`StringRedisTemplate`** does not point to a separate Redis server: it shares the same connection factory and differs in serialization.
+- **Client timeouts, command timeouts, pooling/concurrency, and reconnect policies** affect p95/p99 latency; they do not change the atomic semantics of Redis commands.
+- **`ReactiveRedisTemplate`/`ReactiveStringRedisTemplate`** return non-blocking publishers when backed by a proper reactive client. Do not call blocking templates on an event loop.
 
-### 4.2. Service Java dùng StringRedisTemplate
+### 4.2. Java Service Using StringRedisTemplate
 
 ~~~java
 import java.time.Duration;
@@ -110,7 +110,7 @@ public class GreetingStore {
     }
 
     public void put(String userId, String message) {
-        // userId phải được chuẩn hóa/ủy quyền ở application boundary.
+        // userId must be normalized/authorized at the application boundary.
         String key = "greeting:user:" + userId;
         redis.opsForValue().set(key, message, Duration.ofMinutes(5));
     }
@@ -121,11 +121,11 @@ public class GreetingStore {
 }
 ~~~
 
-`get` có thể trả `null` vì key chưa có, hết TTL hoặc bị eviction. Nó **không phải bằng chứng** user không tồn tại trong database có thẩm quyền. Lỗi truy cập Redis được Spring Data phản ánh qua exception thích hợp, không được biến mọi exception thành `null`.
+`get` may return `null` because the key was never written, its TTL expired, or it was evicted. It is **not proof** that the user does not exist in the authoritative database. Redis access failures are surfaced by Spring Data as appropriate exceptions; do not turn every exception into `null`.
 
-## 5. Cấu hình RedisTemplate cho một DTO
+## 5. Configuring RedisTemplate for a DTO
 
-Để cache một tóm tắt đơn hàng có cấu trúc rõ ràng, có thể dùng JSON serializer typed. Ví dụ **Spring Data Redis 4.x**:
+To cache a structured order summary, you can use a typed JSON serializer. **Spring Data Redis 4.x** example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -162,11 +162,11 @@ class OrderRedisConfiguration {
 }
 ~~~
 
-Khi đang dùng **Spring Data Redis 3.x**, đối chiếu với `Jackson2JsonRedisSerializer<OrderSummary>` và Jackson 2 theo tài liệu bản đó. Đừng đổi serializer khi dữ liệu cũ vẫn còn trong Redis mà chưa xác định **khả năng đọc ngược, schema và phương án xóa/cache warm-up**.
+When using **Spring Data Redis 3.x**, consult the corresponding documentation for `Jackson2JsonRedisSerializer<OrderSummary>` and Jackson 2. Never switch serializers while old data still resides in Redis without verifying **backward readability, schema compatibility, and cache eviction/warm-up plans**.
 
-Tại sao đặt `hashKeySerializer`/`hashValueSerializer` rõ dù template này chủ yếu đọc value? Vì template cho phép nhiều nhóm lệnh và một service có thể vô tình gọi `opsForHash`. Trong code thật, **mỗi nhóm dữ liệu nên có template/adapter phù hợp**; không dùng serializer value kiểu `OrderSummary` để giải mã các field String của Hash nếu chưa có hợp đồng riêng.
+Why set `hashKeySerializer`/`hashValueSerializer` explicitly even if this template mainly reads values? Because a template exposes all operation groups and a service might accidentally invoke `opsForHash`. In real code, **each data group should have its own dedicated template/adapter**; do not use an `OrderSummary` value serializer to decode plain String Hash fields without an explicit contract.
 
-### 5.1. Ghi và đọc DTO với TTL
+### 5.1. Writing and Reading a DTO with TTL
 
 ~~~java
 import java.time.Duration;
@@ -194,33 +194,33 @@ final class OrderSummaryCache {
 }
 ~~~
 
-Tóm tắt được cache theo version **không nên là nguồn quyết định đơn đã thanh toán hay chưa**; MongoDB Order Service vẫn có quyền xác nhận trạng thái. Đối với nhiều tenant, key và kiểm tra quyền phải mang phạm vi tenant theo chính sách dữ liệu, không chỉ ghép untrusted `orderId`.
+A versioned cached summary **should not be the authoritative source deciding whether an order is paid**; the MongoDB Order Service retains authority to confirm state. For multi-tenant systems, keys and authorization checks must be tenant-scoped per data policy rather than concatenating untrusted `orderId` values.
 
-### 5.2. Phân biệt serialization và Redis data type
+### 5.2. Distinguishing Serialization from Redis Data Types
 
-Một JSON object lưu bằng `opsForValue().set` vẫn là **Redis String data type chứa bytes JSON**, không phải Redis Hash. Để truy cập từng field bằng `HGET/HSET`, phải thực sự dùng `opsForHash`, hoặc sử dụng một Redis module được cài đặt riêng (ví dụ RedisJSON) với API tương thích.
+A JSON object stored via `opsForValue().set` is still a **Redis String data type containing JSON bytes**, not a Redis Hash. To access individual fields with `HGET/HSET`, you must actually use `opsForHash`, or deploy a separate Redis module (such as RedisJSON) with compatible APIs.
 
-Không kỳ vọng `opsForHash().get("cache:order:42","status")` đọc được JSON String chỉ vì JSON có field `status`.
+Do not expect `opsForHash().get("cache:order:42","status")` to read a JSON String merely because the JSON contains a `status` field.
 
-## 6. Đặt key name và TTL trước khi viết thao tác
+## 6. Defining Key Names and TTL Before Writing Operations
 
-Một quy ước minh họa:
+An illustrative convention:
 
 ~~~text
-cache:order:T-01:O-1024         -> String JSON, TTL 2 phút
-order:status:T-01:O-1024        -> Hash, TTL theo nghiệp vụ
-counter:login:T-01:2026-11-29   -> String integer, TTL 48 giờ
+cache:order:T-01:O-1024         -> String JSON, TTL 2 minutes
+order:status:T-01:O-1024        -> Hash, business-defined TTL
+counter:login:T-01:2026-11-29   -> String integer, TTL 48 hours
 set:product:BOOK-01:tags        -> Set
 rank:campaign:autumn            -> Sorted Set
-queue:notification:demo         -> List (chỉ khi chấp nhận giới hạn)
+queue:notification:demo         -> List (only when limitations are acceptable)
 stream:orders                    -> Stream
 geo:stores                       -> Geo / sorted set encoding
 hll:daily-users:2026-11-29      -> HyperLogLog
 ~~~
 
-**Cần thống nhất data type theo namespace.** Redis không quản lý schema tương ứng với từng prefix giúp bạn; ứng dụng phải bảo vệ qua convention, test và monitoring.
+**Keep data types consistent per namespace.** Redis does not enforce schemas per prefix for you; the application must protect them via conventions, tests, and monitoring.
 
-### 6.1. TTL không tự đi kèm mọi kiểu lưu
+### 6.1. TTL Does Not Automatically Follow Every Write
 
 ~~~java
 import java.time.Duration;
@@ -246,31 +246,31 @@ final class TtlInspector {
 }
 ~~~
 
-Trong Redis, lệnh `TTL` có các giá trị đặc biệt: `-2` thường nghĩa key không tồn tại, `-1` nghĩa key tồn tại nhưng không có hạn hết hạn; giá trị không âm là thời gian còn lại. API Java có thể trả wrapper `Long` hoặc giá trị khác khi thao tác được queue/pipeline tùy ngữ cảnh. **Không tự coi `null` luôn là TTL đã hết.**
+In Redis, `TTL` has special values: `-2` typically means the key does not exist, `-1` means the key exists with no expiration; non-negative values indicate remaining time. Java APIs may return boxed `Long` or null in queued/pipelined contexts. **Do not blindly interpret `null` as an expired TTL.**
 
-Lưu ý **TTL nằm trên key**, không phải mặc định trên từng field Hash hay phần tử Set/List. Việc ghi lại key bằng các lệnh khác nhau có thể giữ hoặc xóa TTL theo ngữ nghĩa lệnh Redis cụ thể; luôn kiểm tra rule trước khi dựa vào TTL cho giới hạn phiên hoặc cache.
+Note that **TTL lives on the key**, not by default on individual Hash fields or Set/List elements. Rewriting a key with different commands may preserve or drop its TTL depending on the specific Redis command semantics; always verify the rule before relying on TTL for session limits or caching.
 
-### 6.2. Cân nhắc key cardinality và dữ liệu cá nhân
+### 6.2. Consider Key Cardinality and Personal Data
 
-Không đặt raw token, mật khẩu, email, số điện thoại hoặc thông tin nhạy cảm trong key vì key dễ lộ qua log/metrics/administration tools. ID nhận từ client cần validate ký tự, độ dài và tenant, tránh biến key namespace thành chỗ ghi tùy ý. Dùng suffix/phiên bản key có chủ đích khi thay đổi schema.
+Do not place raw tokens, passwords, emails, phone numbers, or sensitive information inside keys, as keys easily leak through logs, metrics, and administrative tools. Client-supplied IDs must be validated for characters, length, and tenant to prevent turning key namespaces into arbitrary injection targets. Use intentional key suffixes/versions when changing schemas.
 
-## 7. String / ValueOperations: cache, cờ và bộ đếm
+## 7. String / ValueOperations: Caches, Flags, and Counters
 
-Nhóm `opsForValue()` tương ứng nhiều lệnh trên Redis String như `GET`, `SET`, `INCR`, `DECR` và các lệnh điều kiện.
+The `opsForValue()` group maps to Redis String commands such as `GET`, `SET`, `INCR`, `DECR`, and conditional writes.
 
-| Spring Data Redis | Tư duy Redis | Ngữ nghĩa |
+| Spring Data Redis | Redis Command | Semantics |
 |---|---|---|
-| `get(key)` | `GET` | Đọc bytes/value; key không có thường trả null |
-| `set(key,value)` | `SET` | Ghi/ghi đè value, tác động TTL theo ngữ nghĩa lệnh |
-| `set(key,value,Duration)` | `SET ... EX/PX` | Ghi value với thời hạn |
-| `setIfAbsent(key,value,Duration)` | `SET ... NX ...` | Chỉ tạo khi key chưa tồn tại, atomic theo lệnh |
-| `setIfPresent(key,value)` | `SET ... XX` | Chỉ ghi khi key đang tồn tại |
-| `increment(key)` | `INCR` | Tăng giá trị số nguyên trên Redis |
-| `increment(key,delta)` | `INCRBY` | Tăng theo delta hợp lệ |
-| `decrement(key)` | `DECR` | Giảm số nguyên |
-| `multiGet(keys)` | `MGET` | Lấy nhiều String key, có thể có kết quả null |
+| `get(key)` | `GET` | Read bytes/value; missing key usually returns null |
+| `set(key,value)` | `SET` | Write/overwrite value; affects TTL per command semantics |
+| `set(key,value,Duration)` | `SET ... EX/PX` | Write value with expiration |
+| `setIfAbsent(key,value,Duration)` | `SET ... NX ...` | Create only if key does not exist, atomic per command |
+| `setIfPresent(key,value)` | `SET ... XX` | Write only if key already exists |
+| `increment(key)` | `INCR` | Increment integer value on Redis |
+| `increment(key,delta)` | `INCRBY` | Increment by valid delta |
+| `decrement(key)` | `DECR` | Decrement integer |
+| `multiGet(keys)` | `MGET` | Fetch multiple String keys; results may contain null |
 
-### 7.1. Tạo-if-absent không phải cứ trả false là lỗi hạ tầng
+### 7.1. Set-If-Absent Returning False Is Not an Infrastructure Error
 
 ~~~java
 import java.time.Duration;
@@ -290,7 +290,7 @@ final class OneTimeMarkerStore {
             Duration.ofHours(12)
         );
         if (applied == null) {
-            // Null có thể xuất hiện trong ngữ cảnh pipeline/transaction.
+            // Null may occur in pipeline/transaction contexts.
             throw new IllegalStateException("No immediate Redis result");
         }
         return applied;
@@ -298,11 +298,11 @@ final class OneTimeMarkerStore {
 }
 ~~~
 
-Trong một call thông thường có kết quả được trả về, `true` là đã tạo key; `false` là key đã tồn tại. Timeout/connection failure không tương đương với `false`. Sau timeout, **có thể lệnh đã áp dụng** nhưng client chưa nhận ACK; thiết kế cần giữ event ID và có cách đối soát.
+In a normal call returning a result, `true` means the key was created; `false` means the key already existed. Timeouts/connection failures are not equivalent to `false`. After a timeout, **the command may have been applied** while the client missed the ACK; the design must retain the event ID and support reconciliation.
 
-**Cảnh báo:** một marker `SET NX` có TTL không đủ làm idempotency bền vững cho thanh toán hoặc outbox xuyên database, vì Redis có thể mất marker khi TTL hết, eviction hoặc failover. Nếu hiệu ứng nghiệp vụ ở MongoDB hoặc payment provider, hãy lưu idempotency receipt trong **phạm vi nguồn có transaction** khi cần.
+**Warning:** A `SET NX` marker with TTL is insufficient as durable idempotency for payments or cross-database outboxes, because Redis can lose the marker through TTL expiry, eviction, or failover. When business effects live in MongoDB or a payment provider, store the idempotency receipt within the **transactional source boundary** when required.
 
-### 7.2. Counter: một lệnh atomic nhưng retry có thể nhân đôi
+### 7.2. Counters: Atomic Command, Yet Retries Can Double-Count
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -326,13 +326,13 @@ final class PageViewCounter {
 }
 ~~~
 
-`INCR` tự nó là thao tác nguyên tử trên server, nhưng nếu request bị timeout sau khi tăng và application **gửi lại INCR**, bộ đếm có thể tăng hai lần. Nếu chỉ cần số lượt xem xấp xỉ, có thể chấp nhận trùng theo đặc tả; nếu cần đếm đúng theo event duy nhất, cần thiết kế dedup riêng.
+`INCR` itself is atomic on the server, but if a request times out after incrementing and the application **resends `INCR`**, the counter increments twice. If approximate view counts suffice, duplicates may be acceptable by spec; if exact per-unique-event counting is required, build dedicated deduplication.
 
-Tránh dùng Value String chứa JSON trên cùng key rồi gọi `increment`: Redis sẽ báo lỗi kiểu/giá trị không phải số. Với cùng một key, mọi writer phải nhất trí format.
+Avoid storing JSON in a String value on the same key and then calling `increment`: Redis will raise a non-integer/type error. All writers on the same key must agree on the format.
 
-## 8. HashOperations: thay đổi từng field mà không thay cả object
+## 8. HashOperations: Updating Individual Fields Without Replacing the Whole Object
 
-Redis Hash phù hợp cho đối tượng nhỏ có nhiều field, đặc biệt khi ứng dụng cần `HGET`/`HSET` từng trường:
+Redis Hash suits small objects with multiple fields, especially when the application needs field-level `HGET`/`HSET`:
 
 ~~~text
 key: order:status:T-01:O-1024
@@ -341,7 +341,7 @@ key: order:status:T-01:O-1024
   source        -> mongodb
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Map;
@@ -372,9 +372,9 @@ final class OrderStatusHash {
 }
 ~~~
 
-`putAll` giúp ghi nhiều field vào Hash trong một thao tác tương ứng với `HSET` nhiều cặp field/value theo phiên bản hỗ trợ, nhưng **không tự bảo vệ expected version**. Một consumer nhận sự kiện v7 sau v8 vẫn có thể ghi đè status nếu không kiểm tra.
+`putAll` writes multiple fields to a Hash in one operation matching multi-field `HSET` per supported Redis version, yet **does not guard an expected version**. A consumer receiving event v7 after v8 can still overwrite the status if unchecked.
 
-### 8.1. Tăng một field
+### 8.1. Incrementing a Field
 
 ~~~java
 Long next = redis.opsForHash().increment(
@@ -382,18 +382,18 @@ Long next = redis.opsForHash().increment(
 );
 ~~~
 
-Nhóm Hash có thể chứa số dưới dạng string bytes để Redis xử lý bằng `HINCRBY`. Mọi writer phải thống nhất field này là số nguyên hợp lệ. **Đừng trộn Java object serialization với field số dạng text** trong cùng namespace rồi mong lệnh `HINCRBY` tự hiểu.
+A Hash field can hold a number as string bytes so Redis can process it with `HINCRBY`. Every writer must agree that this field holds a valid integer. **Never mix Java object serialization with text numeric fields** in the same namespace expecting `HINCRBY` to interpret it.
 
-### 8.2. Khi nào không nên dùng Hash?
+### 8.2. When Should Hash Not Be Used?
 
-- Cần truyền nguyên một snapshot JSON có schema riêng, ít thao tác field → String JSON có thể đơn giản.
-- Cần nhiều bản ghi lồng nhau/array phức tạp → Hash chỉ có field/value, không tự trở thành document database.
-- Cần cập nhật hai Hash keys cùng một transaction với MongoDB → Hash không giải quyết transaction xuyên hai kho.
-- Cần giữ lịch sử mọi trạng thái → Hash dạng latest-state không phải event log; cân nhắc Stream hoặc nguồn sự kiện.
+- Need to pass a whole JSON snapshot with its own schema and few partial field edits → String JSON may be simpler.
+- Need deeply nested records or complex arrays → Hash only holds flat field/values and does not become a document database.
+- Need to update two Hash keys in the same transaction as MongoDB → Hash does not solve cross-store transactions.
+- Need to retain full state history → A latest-state Hash is not an event log; consider Stream or an event source.
 
-## 9. ListOperations: danh sách có thứ tự, stack và queue đơn giản
+## 9. ListOperations: Ordered Lists, Stacks, and Simple Queues
 
-Redis List giữ thứ tự phần tử theo vị trí; các lệnh điển hình là `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LRANGE`.
+Redis List maintains element order by position; typical commands are `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, and `LRANGE`.
 
 ~~~java
 import java.util.List;
@@ -420,15 +420,15 @@ final class SimpleWorkList {
 }
 ~~~
 
-`RPUSH` thêm bên phải, `LPOP` lấy bên trái → hàng đợi FIFO theo thứ tự đã thêm, trong điều kiện không có thao tác khác làm thay đổi thứ tự.
+`RPUSH` appends on the right, `LPOP` pops from the left → a FIFO queue in insertion order, provided no other operations alter order.
 
-**Giới hạn quan trọng:** khi worker lấy phần tử bằng `LPOP`, phần tử bị xóa ngay khỏi List. Nếu worker chết trước khi xử lý xong, hệ không tự có ACK/redelivery như một durable queue. Với tác vụ cần quản lý **pending, consumer group, ACK và claim**, Redis Streams thường phù hợp hơn. Nếu vẫn chọn List, phải thiết kế processing list, thao tác chuyển atomic và recovery, không chỉ gọi `leftPop`.
+**Important limitation:** When a worker pops an item via `LPOP`, the element is immediately removed from the List. If the worker crashes before finishing, there is no built-in ACK/redelivery like a durable queue. For workloads needing **pending tracking, consumer groups, ACK, and claiming**, Redis Streams are generally more suitable. If you still choose List, design a processing list, atomic move operations, and recovery—not just `leftPop`.
 
-`range(key, 0, -1)` đọc cả danh sách có thể gây response lớn và block thời gian đáng kể; ưu tiên giới hạn kết quả và quan sát memory usage.
+`range(key, 0, -1)` reads the entire list, risking huge responses and significant blocking; prefer bounded ranges and monitor memory usage.
 
-## 10. SetOperations: phần tử duy nhất, không bảo đảm thứ tự
+## 10. SetOperations: Unique Elements Without Guaranteed Ordering
 
-Redis Set thích hợp cho tag, quan hệ membership hoặc tập khóa cần loại trùng **trong phạm vi một key**:
+Redis Set fits tags, membership relations, or key collections needing deduplication **within a single key**:
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -448,7 +448,7 @@ final class ProductTags {
         if (added == null) {
             throw new IllegalStateException("No immediate result");
         }
-        return added; // 1 nếu mới thêm, 0 nếu đã tồn tại.
+        return added; // 1 if newly added, 0 if already present.
     }
 
     boolean hasTag(String productId, String tag) {
@@ -460,13 +460,13 @@ final class ProductTags {
 }
 ~~~
 
-`SADD` cùng member lặp lại thường trả 0, **không phải duplicate-key exception**. Nếu mục tiêu là “đảm bảo sản phẩm có tag”, thêm trùng có thể được coi là idempotent success. Tuy nhiên **Set không có thứ tự duyệt ổn định**: `members` không được dùng như một API pagination có thứ tự. Với tập lớn, xem xét `SSCAN` và các giới hạn của scan cursor (có thể thấy trùng/thay đổi khi collection bị cập nhật).
+`SADD` with an existing member typically returns 0, **not a duplicate-key exception**. If the goal is “ensure the product has this tag”, duplicate adds can be treated as idempotent success. However, **Sets have no stable iteration order**: `members` must not be used as a deterministic paginated API. For large sets, consider `SSCAN` and scan cursor caveats (possible duplicates or mutations during traversal).
 
-Các phép giao/hợp/hiệu (`SINTER`/`SUNION`/`SDIFF`) hữu ích cho membership nhưng có thể tốn CPU/memory trên Set rất lớn. Đừng vô tình tải hàng triệu phần tử về JVM trong mỗi request.
+Intersection/union/difference (`SINTER`/`SUNION`/`SDIFF`) are useful for membership queries, but can consume heavy CPU/memory on huge Sets. Never accidentally load millions of elements into the JVM on every request.
 
-## 11. ZSetOperations: xếp hạng theo score
+## 11. ZSetOperations: Score-Based Ranking
 
-**Sorted Set (ZSet)** chứa member duy nhất và một score số thực cho mỗi member. Nó thích hợp cho leaderboard, top-N và lịch sử hoạt động có điểm sắp thứ tự.
+**Sorted Set (ZSet)** holds unique members with a floating-point score per member. It fits leaderboards, top-N queries, and score-ordered activity logs.
 
 ~~~java
 import java.util.Set;
@@ -493,23 +493,23 @@ final class Leaderboard {
 }
 ~~~
 
-Nhóm phương thức còn có `range`, `rangeByScore`, `reverseRank` và `incrementScore`. Một member có **một score hiện tại**; `ZADD` cập nhật score của member đã có, không thêm thêm một bản ghi member trùng.
+Other methods include `range`, `rangeByScore`, `reverseRank`, and `incrementScore`. Each member has **one current score**; `ZADD` updates an existing member's score rather than adding a duplicate member entry.
 
-### 11.1. Score không phải số tiền chính xác
+### 11.1. Scores Are Not Exact Monetary Amounts
 
-Score Redis Sorted Set là số thực double; không dùng nó để lưu tiền cần độ chính xác thập phân hoặc số nguyên vượt phạm vi biểu diễn chính xác. Nếu dùng timestamp millisecond như score, phải xét giới hạn biểu diễn, timezone và tie-break. Với nhiều member cùng score, thứ tự theo member bytes/lexicographic của Redis có thể ảnh hưởng kết quả; định nghĩa thứ tự ứng dụng cần rõ.
+Redis Sorted Set scores are double-precision floats; do not use them to store money requiring exact decimal precision or integers exceeding exact float representation. When using millisecond timestamps as scores, account for representation limits, timezones, and tie-breaking. When multiple members share the same score, Redis's lexicographical byte ordering affects results; define application ordering explicitly.
 
-### 11.2. Khi dùng ZSet thay List?
+### 11.2. When to Use ZSet Instead of List?
 
-- **List:** thứ tự đến trước/sau, push/pop, không xếp hạng theo score.
-- **ZSet:** truy vấn theo score/rank và lấy top-N. Thêm/cập nhật score có chi phí khác List.
-- **Stream:** lưu chuỗi event với ID và cơ chế consumer groups, không thay thế bằng leaderboard.
+- **List:** arrival order, push/pop, no score-based ranking.
+- **ZSet:** queries by score/rank and top-N lookups. Adding/updating scores has different performance costs than List.
+- **Stream:** storing event sequences with IDs and consumer groups; not replaced by a leaderboard.
 
-## 12. Các nhóm thao tác khác: Geo, HyperLogLog, Bitmap
+## 12. Other Operation Groups: Geo, HyperLogLog, Bitmap
 
 ### 12.1. GeoOperations
 
-Redis Geo lưu tọa độ trong cấu trúc tương thích sorted set và hỗ trợ tìm kiếm theo vị trí. Spring Data Redis cung cấp `opsForGeo()`:
+Redis Geo stores coordinates in a sorted-set-compatible structure and supports location lookups. Spring Data Redis exposes `opsForGeo()`:
 
 ~~~java
 import org.springframework.data.geo.Point;
@@ -532,11 +532,11 @@ final class StoreGeoIndex {
 }
 ~~~
 
-Kinh độ/latitude phải được validate theo giới hạn và hệ tọa độ được Redis hỗ trợ; Redis Geo phù hợp cho một số tìm kiếm khoảng cách, không thay thế hệ GIS tổng quát. Khi đọc kết quả gần nhất, chọn đúng Redis version/API (ví dụ GEOSEARCH) và kiểm tra bán kính, đơn vị, sort/limit.
+Longitude/latitude must be validated within Redis's supported bounds and coordinate system; Redis Geo suits certain distance searches, not general-purpose GIS engines. When querying nearest locations, select the right Redis version/API (e.g. GEOSEARCH) and verify radius, units, sorting, and limits.
 
 ### 12.2. HyperLogLogOperations
 
-HyperLogLog ước lượng **số lượng phần tử khác nhau** với bộ nhớ nhỏ; không lưu đầy đủ danh sách ID để sau này lấy ra:
+HyperLogLog estimates **distinct element cardinality** with tiny memory usage; it does not retain the full list of IDs for later retrieval:
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -556,11 +556,11 @@ final class UniqueVisitEstimator {
 }
 ~~~
 
-`PFADD` / `PFCOUNT` dùng ước lượng, **không thích hợp** khi nghiệp vụ cần tập user chính xác, quyền truy cập hoặc thanh toán theo từng người. Không lưu PII thô trong key/metrics; xem xét hash/identifier đã xử lý theo chính sách.
+`PFADD` / `PFCOUNT` are probabilistic estimates, **unsuitable** when business logic requires exact user sets, access control, or per-user billing. Avoid putting raw PII in keys/metrics; consider policy-compliant hashed/processed identifiers.
 
-### 12.3. Bitmap/bit operations
+### 12.3. Bitmap / Bit Operations
 
-Redis String có thao tác bit để đánh dấu cờ theo offset:
+Redis Strings support bit operations to flip flags at offsets:
 
 ~~~java
 String key = "bitmap:feature-enabled:demo";
@@ -568,13 +568,13 @@ redis.opsForValue().setBit(key, 3, true);
 Boolean enabled = redis.opsForValue().getBit(key, 3);
 ~~~
 
-Bitmap có thể hiệu quả cho tập cờ lớn và offset hữu hạn, nhưng một offset quá lớn có thể làm key phình to. Phải validate miền offset, mô hình ID và giới hạn kích thước. `BITCOUNT` đếm bit được bật, nhưng không tương đương HyperLogLog.
+Bitmaps are efficient for large flag sets with bounded offsets, but a huge offset can inflate the key enormously. Validate offset ranges, ID models, and size limits. `BITCOUNT` counts enabled bits, which is not equivalent to HyperLogLog.
 
-## 13. StreamOperations: event log, consumer groups và ACK
+## 13. StreamOperations: Event Logs, Consumer Groups, and ACK
 
-**Redis Streams** dùng các entry có ID và danh sách field/value. Chúng khác List ở chỗ hỗ trợ **consumer group**, theo dõi entry đã giao nhưng chưa được ACK và cơ chế đọc lại/claim để xử lý sau khi worker lỗi. Streams vẫn cần thiết kế retention, persistence, idempotency và recovery; không tự biến Redis thành hệ thống exactly-once xuyên database.
+**Redis Streams** store entries with IDs and field/value lists. They differ from Lists by supporting **consumer groups**, tracking delivered-but-unacknowledged pending entries, and reclaiming entries after worker failures. Streams still require retention, persistence, idempotency, and recovery design; they do not automatically make Redis an exactly-once cross-database system.
 
-### 13.1. Ghi event bằng Java
+### 13.1. Writing Events from Java
 
 ~~~java
 import java.util.Map;
@@ -602,13 +602,13 @@ final class OrderEventPublisher {
 }
 ~~~
 
-`opsForStream().add(record)` gửi entry vào Stream và trả ID Redis của entry nếu thành công. **Redis Stream ID** và **domain eventId** là hai danh tính khác nhau: Stream ID giúp điều hướng/ACK trong Stream; eventId định danh sự kiện nghiệp vụ và giúp deduplicate giữa các lần publish/retry.
+`opsForStream().add(record)` appends the entry to the Stream and returns the Redis entry ID on success. **Redis Stream ID** and **domain eventId** are two distinct identities: the Stream ID drives Stream positioning/ACK; the eventId identifies the business event and enables deduplication across publish retries.
 
-Nếu MongoDB đã commit thay đổi đơn nhưng tiến trình Java chết trước lời gọi `publish`, event sẽ mất khỏi Redis. Khi nguồn là MongoDB và cần phát sự kiện đáng tin, hãy ghi **MongoDB outbox trong cùng transaction** rồi relay tới Redis Stream sau commit, thay vì dual-write trực tiếp.
+If MongoDB commits an order change and the Java process crashes before `publish`, the event is lost from Redis. When MongoDB is the source and reliable event publishing is needed, write a **MongoDB outbox record in the same transaction** and relay to Redis Stream post-commit instead of dual-writing directly.
 
-### 13.2. Consumer group: từ XREADGROUP tới XACK
+### 13.2. Consumer Groups: From XREADGROUP to XACK
 
-Ví dụ CLI chỉ để diễn giải cơ chế:
+CLI example solely to illustrate the mechanics:
 
 ~~~redis
 XGROUP CREATE stream:orders order-indexers $ MKSTREAM
@@ -617,43 +617,43 @@ XACK stream:orders order-indexers 1710000000000-0
 XPENDING stream:orders order-indexers
 ~~~
 
-- `XGROUP CREATE ... $ MKSTREAM` tạo group bắt đầu từ **các entry mới sau thời điểm tạo group**; nếu cần xử lý lại lịch sử, chọn starting ID khác theo quy trình replay.
-- `XREADGROUP ... >` đọc các entry mới được giao cho group, với thông tin pending entry khi đã giao nhưng chưa ACK.
-- `XACK` đánh dấu một entry đã xử lý theo group; ID trong ví dụ chỉ là placeholder.
-- `XPENDING` giúp quan sát entry còn pending; cơ chế `XCLAIM`/`XAUTOCLAIM` có thể dùng để chuyển quyền xử lý entry bị kẹt theo điều kiện hỗ trợ.
+- `XGROUP CREATE ... $ MKSTREAM` creates a group starting from **new entries arriving after group creation**; if historical replay is needed, pick a different starting ID per replay procedure.
+- `XREADGROUP ... >` reads newly delivered entries for the group, tracking pending entries delivered but not yet ACKed.
+- `XACK` marks an entry as processed for the group; the ID in the example is just a placeholder.
+- `XPENDING` inspects unacknowledged entries; `XCLAIM`/`XAUTOCLAIM` can reassign stalled entries under supported conditions.
 
-Chỉ ACK sau khi consumer đã lưu hiệu ứng được phép **một cách idempotent** ở đích hoặc ghi bền trạng thái cần thiết. Nếu worker ghi Redis projection rồi chết trước ACK, entry có thể được gửi lại. Consumer phải nhận diện duplicate và tránh ghi lùi version hoặc lặp side effect.
+Only ACK after the consumer has **idempotently** applied the allowed effect at the destination or persisted required state. If a worker updates a Redis projection and crashes before ACK, the entry can be redelivered. Consumers must detect duplicates and prevent version regressions or repeated side effects.
 
-### 13.3. Stream retention và failure mode
+### 13.3. Stream Retention and Failure Modes
 
-| Vấn đề | Hệ quả | Thiết kế |
+| Issue | Consequence | Design |
 |---|---|---|
-| Không giới hạn kích thước Stream | RAM tăng liên tục | Trimming/retention có chính sách, giám sát pending |
-| Trim quá sớm | Consumer chậm mất dữ liệu chưa xử lý | Định nghĩa replay window và quan sát lag |
-| Consumer crash trước ACK | Entry pending, có thể được claim xử lý lại | Idempotent consumer và retry |
-| Publish thành công nhưng ACK mất | Producer có thể publish duplicate | Domain eventId, dedup ở consumer |
-| Poison event | Worker retry mãi không tiến | Quarantine/DLQ có kiểm soát |
-| Failover hoặc persistence chưa phù hợp | Có rủi ro mất event chưa bền | Chọn topology/persistence/SLO và đối soát nguồn |
+| Unbounded Stream growth | RAM grows continuously | Explicit trimming/retention policy, monitor pending |
+| Trimming too aggressively | Slow consumers lose unprocessed data | Define replay window and monitor lag |
+| Consumer crashes before ACK | Entry stays pending, can be reclaimed and reprocessed | Idempotent consumer and retries |
+| Publish succeeds but ACK lost | Producer may publish duplicate | Domain eventId, consumer deduplication |
+| Poison event | Worker retries endlessly without progress | Controlled quarantine/DLQ |
+| Inadequate failover or persistence | Risk of losing unpersisted events | Align topology/persistence/SLO and source reconciliation |
 
-Các phép đọc Stream và API `StreamMessageListenerContainer`/`StreamReceiver` có cấu hình khác nhau theo imperative/reactive stack. Đừng suy rằng nghe Stream cũng giống Pub/Sub; Stream cho phép giữ entry và pending theo semantics riêng.
+Stream reads and `StreamMessageListenerContainer`/`StreamReceiver` APIs differ across imperative and reactive stacks. Do not assume listening to a Stream is identical to Pub/Sub; Streams retain entries and pending states with distinct semantics.
 
-## 14. Redis Pub/Sub khác Redis Streams như thế nào?
+## 14. How Does Redis Pub/Sub Differ from Redis Streams?
 
-Redis Pub/Sub cung cấp mô hình publish/subscribe theo channel. Khi subscriber không kết nối/không nhận được message đúng lúc, **Pub/Sub không lưu một hàng đợi bền cho subscriber đó**. Nó phù hợp với thông báo tức thời chấp nhận mất khi offline, không phù hợp làm bằng chứng duy nhất cho thanh toán hoặc event nghiệp vụ bắt buộc lưu.
+Redis Pub/Sub provides a channel-based publish/subscribe model. When a subscriber is disconnected or misses a message at the moment of publication, **Pub/Sub does not keep a durable queue for that subscriber**. It suits real-time notifications where offline drops are acceptable, not sole proof of payments or mandatory business events.
 
-| Khía cạnh | Pub/Sub | Streams |
+| Aspect | Pub/Sub | Streams |
 |---|---|---|
-| Địa chỉ | Channel | Stream key |
-| Lưu lại message để đọc sau | Không theo semantics Pub/Sub thông thường | Có cho tới khi entry bị xóa/trim và dữ liệu còn bền |
-| Consumer group / ACK | Không | Có |
-| Replay | Không mặc định | Có theo ID/retention, khi dữ liệu còn |
-| Đối tượng phù hợp | Tín hiệu live, invalidation best-effort | Work/event log cần pending/redelivery có thiết kế |
+| Address | Channel | Stream key |
+| Retains messages for later reading | No under standard Pub/Sub semantics | Yes until deleted/trimmed and while persisted |
+| Consumer group / ACK | No | Yes |
+| Replay | Not by default | Yes by ID/retention while data remains |
+| Best suited for | Live signals, best-effort invalidation | Work/event logs needing designed pending/redelivery |
 
-Spring Data Redis có các abstraction cho Pub/Sub như `RedisMessageListenerContainer`. Với tín hiệu invalidation, cần xác định rõ yêu cầu chịu mất: nếu mất một notification có thể khiến cache sai lâu, phải kết hợp TTL/version hoặc cơ chế cập nhật bền; đừng dùng Pub/Sub đơn độc để hứa cache luôn đúng.
+Spring Data Redis offers Pub/Sub abstractions like `RedisMessageListenerContainer`. For invalidation signals, define loss tolerance explicitly: if dropping one notification leaves caches stale too long, combine with TTL/versioning or durable updates; never rely solely on Pub/Sub to promise cache freshness.
 
-## 15. BoundOperations và các view của RedisTemplate
+## 15. BoundOperations and RedisTemplate Views
 
-Khi thao tác nhiều lần trên **cùng key**, Spring Data Redis cung cấp `boundValueOps`, `boundHashOps`, `boundListOps`, `boundSetOps` và `boundZSetOps`. Chúng giúp giảm lặp truyền key và làm code theo đúng Redis data type.
+When operating repeatedly on **the same key**, Spring Data Redis provides `boundValueOps`, `boundHashOps`, `boundListOps`, `boundSetOps`, and `boundZSetOps`. They reduce repetitive key passing and keep code aligned with the Redis data type.
 
 ~~~java
 import java.time.Duration;
@@ -675,19 +675,19 @@ final class SimpleSessionFlag {
 }
 ~~~
 
-Bound operations **không khóa key**, không tự gộp nhiều lệnh thành transaction và không thay đổi concurrency. Chúng chỉ là một API tiện lợi cho nhóm lệnh của key đó.
+Bound operations **do not lock the key**, do not combine commands into a transaction, and do not alter concurrency. They are merely a convenient API wrapper scoped to that key.
 
-Một số mã phiên/session yêu cầu bảo mật cao không nên tự xây trên một cờ Redis đơn giản: cần chính sách authentication, refresh/rotation/revocation và failover phù hợp. TTL chỉ giúp quản lý vòng đời key, không thay thế authentication.
+High-security session tokens should not be built on a bare Redis flag alone: proper authentication, refresh/rotation/revocation, and failover policies are required. TTL only manages key lifetime; it does not replace authentication.
 
-## 16. Pipeline: giảm round trip, không tự tạo transaction
+## 16. Pipelining: Fewer Round Trips, Not Automatic Transactions
 
-Pipelining gửi nhiều lệnh Redis mà không đợi phản hồi từng lệnh trước khi gửi tiếp. Điều này có thể giảm overhead network round trip khi cần làm nhiều thao tác độc lập.
+Pipelining sends multiple Redis commands without waiting for each individual response before sending the next. This reduces network round-trip overhead for batches of independent operations.
 
 ~~~mermaid
 sequenceDiagram
     participant J as Java Service
     participant R as Redis Server
-    Note over J,R: Không pipeline
+    Note over J,R: Without pipeline
     J->>R: SET A
     R-->>J: OK
     J->>R: SET B
@@ -699,7 +699,7 @@ sequenceDiagram
     R-->>J: OK D
 ~~~
 
-### 16.1. `executePipelined` bằng StringRedisTemplate
+### 16.1. `executePipelined` with StringRedisTemplate
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -723,28 +723,28 @@ final class PipelineCounterSeed {
                     byte[] value = "0".getBytes(StandardCharsets.UTF_8);
                     connection.stringCommands().set(key, value);
                 }
-                return null; // executePipelined yêu cầu callback trả null.
+                return null; // executePipelined requires the callback to return null.
             }
         );
     }
 }
 ~~~
 
-Ở ví dụ trên, callback dùng **low-level RedisConnection** nên thao tác nhận byte[] đã encode; lệnh thực thi qua connection được template cấp. `executePipelined` trả danh sách kết quả sau khi pipeline kết thúc. Chi tiết serializer giải mã các response phụ thuộc template và dạng lệnh.
+In the example above, the callback uses the **low-level RedisConnection**, so operations take encoded `byte[]`; commands execute on the template-provided connection. `executePipelined` returns a list of results once the pipeline completes. How serializers decode responses depends on the template and command form.
 
-**Pipeline không phải atomic batch**: worker khác có thể xen lệnh giữa các command trong pipeline, và nếu kết nối mất giữa chừng, có thể chỉ một phần lệnh được server xử lý. Nó cũng không tự đảm bảo các lệnh đã được lưu bền khi failover.
+**A pipeline is not an atomic batch**: other workers can interleave commands between pipelined commands, and if the connection drops midway, only a subset of commands may execute on the server. Nor does it guarantee durability across failovers.
 
-### 16.2. Khi nào pipeline có ích?
+### 16.2. When Is Pipelining Useful?
 
-- Nạp nhiều key cache **độc lập**, có giới hạn batch size.
-- Đọc/ghi các thống kê không cần tất cả cập nhật như một giao dịch.
-- Giảm số vòng network trong một API có nhiều Redis commands.
+- Populating many **independent** cache keys with bounded batch sizes.
+- Reading/writing statistics that do not need all updates to behave as a single transaction.
+- Reducing network round trips in an API executing many Redis commands.
 
-Không dùng pipeline để xây thao tác “kiểm tra version rồi ghi” gồm hai lệnh có thể bị xen ngang. Với CAS, dùng một lệnh điều kiện, Lua script hoặc transaction có `WATCH` phù hợp.
+Do not use pipelining to implement “check version then write” as two commands that can be interleaved. For CAS, use a conditional command, a Lua script, or an appropriate `WATCH` transaction.
 
-## 17. Redis transaction: MULTI/EXEC/WATCH và giới hạn
+## 17. Redis Transactions: MULTI/EXEC/WATCH and Limits
 
-Redis hỗ trợ `MULTI`, `EXEC`, `DISCARD` và `WATCH`. Trong một transaction Redis, các command sau `MULTI` được queue để chạy khi `EXEC`; các command được thực thi theo thứ tự mà không có command client khác xen vào giữa chuỗi thực thi `EXEC` tương ứng.
+Redis supports `MULTI`, `EXEC`, `DISCARD`, and `WATCH`. In a Redis transaction, commands after `MULTI` are queued to run on `EXEC`; the queued commands execute sequentially without commands from other clients interleaving during that `EXEC` execution.
 
 ~~~redis
 MULTI
@@ -753,35 +753,35 @@ HINCRBY order:status:demo sourceVersion 1
 EXEC
 ~~~
 
-Điều này **không đồng nghĩa rollback ACID kiểu database quan hệ**: nếu một command trong transaction Redis gặp lỗi khi thực thi, Redis không tự khôi phục tất cả tác động của những command khác đã chạy. Phải hiểu command validation, dữ liệu hiện tại và đặc tả transaction của Redis.
+This **does not mean relational-database ACID rollback**: if a command inside a Redis transaction fails at execution time, Redis does not roll back the effects of the other commands that already ran. Understand command validation, current data, and Redis transaction specifications.
 
-### 17.1. WATCH cho optimistic concurrency
+### 17.1. WATCH for Optimistic Concurrency
 
 ~~~redis
 WATCH order:status:demo
 HGET order:status:demo sourceVersion
-# Client kiểm tra version mong đợi.
+# Client checks expected version.
 MULTI
 HSET order:status:demo status PAID
 HINCRBY order:status:demo sourceVersion 1
 EXEC
 ~~~
 
-Nếu key được watch bị một writer khác sửa theo điều kiện khiến transaction không thể commit, `EXEC` không thực hiện nhóm lệnh. Client cần nhận diện aborted transaction, tải lại dữ liệu và retry **có giới hạn**.
+If a watched key is modified by another writer under conditions aborting the transaction, `EXEC` does not execute the queued commands. The client must detect the aborted transaction, reload data, and perform **bounded** retries.
 
-Mã CLI chỉ diễn giải luồng; ở Java, các thao tác `WATCH → đọc → MULTI → EXEC` phải ở **cùng connection**, nên Spring Data Redis có `SessionCallback`. Không gọi các lệnh trên những connection được lấy ngẫu nhiên qua nhiều template invocations rồi mặc định cùng transaction.
+CLI commands illustrate the flow; in Java, `WATCH → read → MULTI → EXEC` must run on the **same connection**, which is why Spring Data Redis provides `SessionCallback`. Never invoke these commands across random connections fetched from separate template calls and assume they share a transaction.
 
-### 17.2. Spring `@Transactional` không biến Redis thành transaction MongoDB
+### 17.2. Spring `@Transactional` Does Not Turn Redis into a MongoDB Transaction
 
-`RedisTemplate` **không mặc định tự tham gia** mọi Spring-managed transaction. Khi muốn tham gia giao dịch Redis trong ngữ cảnh Spring phù hợp, cần cấu hình transaction support cho template, ví dụ `setEnableTransactionSupport(true)`, đồng thời hiểu connection binding và transaction manager thực tế.
+`RedisTemplate` **does not automatically participate** in every Spring-managed transaction by default. To join a Redis transaction in an appropriate Spring context, you must enable transaction support on the template (e.g. `setEnableTransactionSupport(true)`) while understanding connection binding and the active transaction manager.
 
-Kể cả khi application có `@Transactional` của MongoDB và Redis template đã bật transaction support, **điều đó không tạo một distributed ACID transaction phối hợp giữa MongoDB và Redis**. Khi cần phát cache event sau MongoDB commit, dùng outbox và xử lý projection/idempotency thay vì dựa vào việc hai API đều nằm trong một phương thức có annotation.
+Even when an application uses MongoDB `@Transactional` and a Redis template with transaction support enabled, **that does not create a coordinated distributed ACID transaction across MongoDB and Redis**. When cache events must be published after a MongoDB commit, use an outbox and idempotent projection handling rather than relying on both APIs appearing inside one annotated method.
 
-**Hạn chế Redis Cluster:** multi-key operation, script hoặc transaction phải tuân thủ yêu cầu hash slot/cross-slot của command liên quan. Nếu cần các key cùng slot, có thể dùng Redis hash tags có kiểm soát, ví dụ `order:{O-42}:status` và `order:{O-42}:version`. Việc dùng hash tag tập trung quá nhiều hot keys vào một slot cũng có thể gây mất cân bằng tải.
+**Redis Cluster constraints:** Multi-key operations, scripts, or transactions must satisfy the command's hash-slot/cross-slot rules. To keep keys in the same slot, controlled Redis hash tags such as `order:{O-42}:status` and `order:{O-42}:version` can be used. Overusing hash tags to pack too many hot keys into a single slot can skew load distribution.
 
-## 18. Lua script: kiểm tra–ghi nguyên tử theo version
+## 18. Lua Scripts: Version-Based Atomic Check-and-Write
 
-Giả sử Redis Hash là projection trạng thái mới nhất của một đơn:
+Suppose a Redis Hash holds the latest status projection of an order:
 
 ~~~text
 key = order:status:T-01:O-1024
@@ -789,11 +789,11 @@ status = PENDING
 sourceVersion = 7
 ~~~
 
-Hai lệnh `HGET version` rồi `HSET status` tách biệt có **race condition**. Với Redis, có thể thực hiện check-and-update trên **một key trong Lua script**:
+Two separate `HGET version` then `HSET status` commands have a **race condition**. In Redis, a check-and-update on **one key** can run inside a Lua script:
 
 ~~~lua
 -- KEYS[1] = Redis Hash key
--- ARGV[1] = expectedVersion dạng chuỗi
+-- ARGV[1] = expectedVersion as string
 -- ARGV[2] = nextStatus
 if redis.call('EXISTS', KEYS[1]) == 0 then
     return -1
@@ -810,9 +810,9 @@ redis.call('HSET', KEYS[1], 'status', ARGV[2])
 return 1
 ~~~
 
-Kết quả: `1` = đã cập nhật; `0` = version không khớp; `-1` = key thiếu; `-2` = field version thiếu. Các dạng lỗi dữ liệu khác như field version không chứa số nguyên hợp lệ sẽ gây **Redis error**, không phải condition-not-met.
+Results: `1` = updated; `0` = version mismatch; `-1` = missing key; `-2` = missing version field. Other data errors, such as a non-integer version field, raise a **Redis error** rather than condition-not-met.
 
-### 18.1. Gọi script với StringRedisTemplate
+### 18.1. Invoking the Script with StringRedisTemplate
 
 ~~~java
 import java.util.List;
@@ -855,19 +855,19 @@ final class RedisOrderCas {
 }
 ~~~
 
-Ví dụ Java 17+ sử dụng text block. Trong ứng dụng thực, **đăng ký `DefaultRedisScript` thành bean dùng chung** để giảm việc khởi tạo/tính SHA mỗi request. Template truyền `KEYS` qua key serializer và `ARGV` qua value serializer; vì vậy `StringRedisTemplate` phù hợp khi key và args là text.
+Java 17+ example using a text block. In real applications, **register `DefaultRedisScript` as a shared bean** to avoid re-initializing and hashing SHA per request. The template encodes `KEYS` via the key serializer and `ARGV` via the value serializer; thus `StringRedisTemplate` works cleanly when keys and arguments are text.
 
-**Cảnh báo quan trọng:** Lua chạy atomic theo khả năng thực thi của Redis trên server, nhưng nếu script gặp lỗi sau một lệnh ghi, Redis **không rollback các lệnh đã thực hiện trước đó**. Script đặt `HINCRBY` trước `HSET` để lỗi kiểu số không xảy ra sau khi status đã được ghi; vẫn cần validate schema và không thực hiện nhiều tác dụng phụ phức tạp không kiểm soát. Khi timeout sau `EVAL`, client vẫn có thể **UNKNOWN_OUTCOME**. Version guard giúp tránh một số ghi lặp, nhưng không xác định chắc ai đã thực hiện lần trước.
+**Important warning:** Lua executes atomically per Redis's server execution model, but if a script errors after a write command, Redis **does not roll back prior executed commands**. The script places `HINCRBY` before `HSET` so numeric type errors cannot occur after the status is written; schema validation is still required and complex uncontrolled side effects should be avoided. On timeout after `EVAL`, the client can still hit `UNKNOWN_OUTCOME`. Version guards prevent some duplicate writes, but do not identify for certain who performed the previous write.
 
-### 18.2. Redis projection mới nhất khác command trên nguồn
+### 18.2. Latest-State Redis Projection Differs from Source Commands
 
-Một consumer nhận `OrderPaid(version=8)` thường muốn **chỉ áp dụng event mới hơn** thay vì yêu cầu expected version đúng bằng 7; khi event v8 tới trước v7, quy tắc phù hợp là `incomingVersion > currentVersion`, không phải cứ đòi version tăng đúng 1 nếu read model được phép nạp snapshot mới. Timeline/audit cần quy tắc khác để không mất event.
+A consumer receiving `OrderPaid(version=8)` usually wants to **apply only newer events** rather than insisting expected version equals 7; if event v8 arrives before v7, the right rule is `incomingVersion > currentVersion`, rather than requiring exact increments of 1 when the read model is allowed to ingest newer snapshots. Timelines/audit logs need different rules so events are not dropped.
 
-Script phía trên minh họa CAS kiểu command; với latest-state projection nên thay guard bằng **compare incoming sourceVersion lớn hơn** và update status/version cùng một script hoặc lệnh atomic. Nếu event có thể thiếu khoảng version và nghiệp vụ yêu cầu thứ tự đầy đủ, cần phát hiện gap/replay.
+The script above illustrates command-style CAS; for a latest-state projection, replace the guard with **compare incoming sourceVersion greater than current** and update status/version in one script or atomic command. If events can have version gaps and business logic requires strict completeness, implement gap detection/replay.
 
-## 19. Cache-aside, stale read và nguồn có thẩm quyền
+## 19. Cache-Aside, Stale Reads, and the Authoritative Source
 
-Trong module, giả sử **MongoDB** là nguồn trạng thái đơn hàng; Redis giữ cache tóm tắt; Cassandra giữ timeline; Neo4j chứa read model quan hệ. Một thao tác đọc cache-aside:
+In this module, suppose **MongoDB** is the authoritative order status store; Redis holds a summary cache; Cassandra holds timelines; Neo4j holds relationship read models. A cache-aside read flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -875,152 +875,152 @@ sequenceDiagram
     participant RED as Redis cache
     participant M as MongoDB source
     API->>RED: GET cache:order:O-1024
-    alt Cache hit và đủ mới
+    alt Cache hit and fresh enough
         RED-->>API: OrderSummary
     else Cache miss / stale
-        RED-->>API: null hoặc v7
+        RED-->>API: null or v7
         API->>M: Read authoritative order
         M-->>API: PAID, v8
-        API->>RED: Cache v8 với TTL
+        API->>RED: Cache v8 with TTL
     end
 ~~~
 
-### 19.1. Cache miss không có nghĩa tài nguyên không tồn tại
+### 19.1. A Cache Miss Does Not Mean the Resource Does Not Exist
 
-Nếu `get` trả `null`:
+If `get` returns `null`:
 
-- Key chưa được tạo.
-- TTL đã hết.
-- Redis đã evict key do chính sách memory.
-- Writer dùng serializer/namespace khác nên đang đọc **byte key khác**.
-- Projection chưa nhận event mới.
+- The key has not been created yet.
+- The TTL expired.
+- Redis evicted the key under memory pressure.
+- A writer used a different serializer/namespace and wrote **different key bytes**.
+- The projection has not yet received the latest event.
 
-Vì vậy, một `GET /orders/{id}` cần **404 có thẩm quyền** không được trả 404 chỉ vì Redis miss. Phải đọc từ nguồn có thẩm quyền hoặc theo read policy đã công bố.
+Therefore, a `GET /orders/{id}` needing an **authoritative 404** must never return 404 solely because Redis missed. It must read from the authoritative source or follow the published read policy.
 
-### 19.2. Cache-aside có race khi hai request cùng nạp dữ liệu
+### 19.2. Cache-Aside Races When Two Requests Populate Concurrently
 
 ~~~text
-T1 Reader A đọc MongoDB version 7
-T2 Writer B commit MongoDB version 8
-T3 Reader C đọc MongoDB version 8, ghi Redis v8
-T4 Reader A ghi Redis v7 (nếu không có version guard)
+T1 Reader A reads MongoDB version 7
+T2 Writer B commits MongoDB version 8
+T3 Reader C reads MongoDB version 8, writes Redis v8
+T4 Reader A writes Redis v7 (if no version guard exists)
 ~~~
 
-Kết quả Redis bị **lùi về v7** dù nguồn đã là v8. Chỉ dùng TTL ngắn không ngăn sai lệch tức thời; hãy lưu `sourceVersion` và áp dụng **conditional write** tại Redis hoặc invalidation đúng quy tắc. Một thao tác `SET` vô điều kiện là nguy hiểm nếu nhiều reader cùng populate cache.
+Redis ends up **regressing to v7** even though the source is at v8. Short TTLs alone do not prevent instantaneous staleness; store `sourceVersion` and enforce **conditional writes** in Redis or proper invalidation rules. An unconditional `SET` is dangerous when concurrent readers populate the cache.
 
-### 19.3. Trả kết quả ngay sau command
+### 19.3. Returning Results Immediately After a Command
 
-Nếu POST thanh toán trả `status=PAID,version=8` từ MongoDB commit, giao diện có thể dùng kết quả này thay vì GET lại cache v7. Nếu GET sau đó cần mức bảo đảm **read-your-writes**, truyền `minVersion=8` và chỉ nhận Redis nếu cache đạt version tương ứng; nếu chưa, fallback/đợi có giới hạn hoặc trả trạng thái chờ theo contract.
+If a payment POST returns `status=PAID,version=8` from the MongoDB commit, the UI can use that result directly instead of re-reading a v7 cache. If a subsequent GET requires **read-your-writes**, pass `minVersion=8` and accept Redis only if the cache reaches that version; otherwise, fall back, wait boundedly, or return a pending status per contract.
 
-Redis cache không thay thế MongoDB source trong các quyết định thanh toán, chuyển trạng thái hoặc quyền truy cập đòi tính đúng mạnh.
+Redis cache does not replace the MongoDB source for payment decisions, state transitions, or access checks demanding strong correctness.
 
-### 19.4. Cache stampede và negative caching
+### 19.4. Cache Stampede and Negative Caching
 
-Một hot key hết TTL có thể khiến nhiều request cùng fallback về MongoDB:
+When a hot key's TTL expires, concurrent requests can stampede MongoDB:
 
-- Dùng TTL có jitter để tránh hàng loạt key hết hạn cùng lúc.
-- Có thể áp dụng single-flight/local coalescing cho một instance hoặc chiến lược refresh phù hợp.
-- Negative caching cho not found **chỉ khi read policy cho phép**, với TTL ngắn và cơ chế invalidation khi resource mới xuất hiện.
-- Không dùng khóa Redis với TTL rồi tự xem đó là distributed lock hoàn chỉnh cho side effect quan trọng; nếu dùng lease/fencing, cần giao thức rõ.
+- Add TTL jitter so batches of keys do not expire simultaneously.
+- Apply local single-flight/request coalescing per instance or an appropriate refresh strategy.
+- Negative caching for not-found **only when read policy allows**, with short TTLs and invalidation when the resource appears.
+- Do not use a Redis key with TTL and treat it as a complete distributed lock for critical side effects; if using leases/fencing, use an explicit protocol.
 
-## 20. Phân loại kết quả và lỗi Redis trong Java
+## 20. Classifying Redis Results and Errors in Java
 
-Kết quả Redis không luôn được biểu diễn bằng exception. Một số phép kiểm tra hợp lệ trả `null` hoặc `false`:
+Redis outcomes are not always expressed via exceptions. Several valid checks return `null` or `false`:
 
-| Trường hợp | Tín hiệu thường gặp | Diễn giải đúng |
+| Scenario | Common Signal | Proper Interpretation |
 |---|---|---|
-| `GET` key không có | `null` | Cache miss/key absent ở read path đó |
-| `HGET` field không có | `null` | Field absent, có thể key cũng absent |
-| `SET NX` không tạo | `false` | Key đã tồn tại tại lúc thực thi được xác nhận |
-| `SADD` member đã có | `0` | Không có member mới |
-| `ZADD` member đang có | Result phụ thuộc lệnh/semantics | Có thể update score chứ không phải thêm member mới |
-| `LPOP` List rỗng | `null` | Không có phần tử để pop |
-| Pipeline/transaction đang queue | Kết quả tức thời có thể `null` | Chưa phải kết quả lệnh sau khi pipeline/EXEC hoàn tất |
-| Connection/TLS/auth timeout | Exception Spring Data/driver | Lỗi hạ tầng, không được biến thành miss |
-| Wrong Redis data type | Redis error được ánh xạ thành exception | Dùng sai nhóm lệnh/schema, không phải not found |
-| Timeout sau lệnh ghi | Exception, outcome chưa chắc | Có thể server đã áp dụng, cần idempotency |
+| `GET` missing key | `null` | Cache miss / absent key on that read path |
+| `HGET` missing field | `null` | Absent field; the key itself may also be absent |
+| `SET NX` did not create | `false` | Key already existed when executed |
+| `SADD` existing member | `0` | No new member added |
+| `ZADD` existing member | Result depends on flags/semantics | May update score rather than adding a new member |
+| `LPOP` empty List | `null` | No element to pop |
+| Pipelined/transactional queue | Immediate return may be `null` | Not the command result until pipeline/EXEC finishes |
+| Connection/TLS/auth timeout | Spring Data/driver exception | Infrastructure error; must not be turned into a miss |
+| Wrong Redis data type | Redis error mapped to exception | Wrong command group/schema; not not-found |
+| Timeout after write command | Exception, uncertain outcome | Server may have applied it; needs idempotency |
 
-### 20.1. Không bắt tất cả RuntimeException để trả null
+### 20.1. Never Catch All RuntimeExceptions and Return Null
 
 ~~~java
-// PHẢN VÍ DỤ — KHÔNG dùng trong production.
+// ANTI-PATTERN — DO NOT use in production.
 try {
     return redis.opsForValue().get(key);
 } catch (RuntimeException failure) {
-    return null; // Sai: timeout bị coi thành cache miss.
+    return null; // Wrong: timeouts get treated as cache misses.
 }
 ~~~
 
-Nếu đọc cache gặp lỗi, application có thể chọn **fallback về nguồn** cho chức năng được phép degrade, nhưng phải ghi nhận `CACHE_UNAVAILABLE` trong telemetry và bảo vệ nguồn khỏi thundering herd. Không để fallback vô hạn gây quá tải MongoDB khi Redis mất toàn cụm.
+If a cache read fails, the application may **fall back to the source** for degradable features, but must record `CACHE_UNAVAILABLE` in telemetry and shield the source from thundering herds. Do not let unbounded fallbacks overload MongoDB during a full Redis cluster outage.
 
-### 20.2. Retry phải theo ngữ nghĩa thao tác
+### 20.2. Retries Must Follow Operation Semantics
 
-| Thao tác | Retry có an toàn tuyệt đối không? | Vì sao |
+| Operation | Is Retry Unconditionally Safe? | Why |
 |---|---|---|
-| `GET`, `HGET` | Thường retry bounded được khi lỗi tạm thời | Không có side effect ghi nhưng vẫn tốn deadline |
-| `SET key same value` | Có thể idempotent về bytes value | TTL, concurrency và side effect khác cần xét |
-| `INCR`, `HINCRBY` | **Không** khi cần đếm đúng | Lặp có thể tăng hai lần |
-| `LPOP` | **Không** | Có thể lấy/phá hủy một phần tử rồi mất response |
-| `XADD` | **Không** nếu mỗi lần tạo entry ID mới | Duplicate events khi mất ACK |
-| CAS script theo version | Chặn một số replay nhưng outcome vẫn có thể không rõ | Retry có thể trả version conflict do lần trước |
-| Consumer ACK | Phải phối hợp hiệu ứng idempotent | ACK lặp và redelivery có ngữ nghĩa riêng |
+| `GET`, `HGET` | Usually bounded-retryable on transient errors | No write side effects, though still consumes deadline |
+| `SET key same value` | Byte-value idempotent | TTL, concurrency, and other side effects must be considered |
+| `INCR`, `HINCRBY` | **No** when exact counts are required | Re-execution can double-increment |
+| `LPOP` | **No** | May pop/remove an element whose response is lost |
+| `XADD` | **No** if generating a new entry ID each time | Duplicate events on lost ACK |
+| Versioned CAS script | Blocks some replays, yet outcome can remain unknown | Retry may return version conflict caused by the first attempt |
+| Consumer ACK | Must pair with idempotent effects | Repeated ACKs and redeliveries have specific semantics |
 
-Khi caller không biết lệnh đã chạy hay chưa, lưu/tái sử dụng **commandId/eventId** ở phạm vi nguồn thích hợp và thực hiện reconciliation thay vì retry mù.
+When the caller does not know whether a command ran, persist/reuse a **commandId/eventId** at the appropriate source scope and reconcile instead of retrying blindly.
 
-## 21. Performance, cluster và vận hành
+## 21. Performance, Clustering, and Operations
 
-### 21.1. Độ trễ end-to-end khác thời gian server xử lý lệnh
+### 21.1. End-to-End Latency Differs from Server Execution Time
 
-Redis nhanh không có nghĩa một endpoint luôn nhanh. Độ trễ còn gồm **connection acquisition, TLS, serialization JSON, số round trip, network RTT, blocking calls và contention ở key nóng**. Đo p50/p95/p99, throughput và timeout theo operation; so sánh `GET` đơn với Lua script, `SMEMBERS` lớn, `ZRANGE` sâu hoặc hàng nghìn command cùng request.
+Fast Redis execution does not guarantee every endpoint is fast. Latency also includes **connection acquisition, TLS, JSON serialization, round trips, network RTT, blocking calls, and hot-key contention**. Measure p50/p95/p99, throughput, and timeouts per operation; compare single `GET` against Lua scripts, large `SMEMBERS`, deep `ZRANGE`, or thousands of commands in one request.
 
-### 21.2. Đừng dùng KEYS để khám phá dữ liệu lớn ở production
+### 21.2. Never Use KEYS to Explore Large Production Datasets
 
-`KEYS pattern` có thể gây công việc lớn trên server khi keyspace rộng. Dùng `SCAN` hoặc API scan cursor khi cần duyệt từng phần; chú ý SCAN **không tự tạo snapshot bất biến** khi keyspace đang đổi và có thể có kết quả trùng trong một số tình huống.
+`KEYS pattern` can cause massive server work on large keyspaces. Use `SCAN` or cursor-based scanning when incremental iteration is required; note that SCAN **does not provide a consistent snapshot** over changing keyspaces and may emit duplicates.
 
-Các thao tác lấy toàn bộ nội dung như `SMEMBERS`, `HGETALL`, `LRANGE 0 -1` hoặc `ZRANGE` không giới hạn có thể trả khối lượng lớn. Cần bound size, cursor/range và giới hạn API.
+Full-collection reads like `SMEMBERS`, `HGETALL`, `LRANGE 0 -1`, or unbounded `ZRANGE` can return huge payloads. Bound sizes, use cursors/ranges, and enforce API limits.
 
-### 21.3. Redis Cluster và multi-key commands
+### 21.3. Redis Cluster and Multi-Key Commands
 
-Redis Cluster chia keyspace theo **hash slot**. Với nhiều multi-key operations, transaction và script, các key phải tương thích cùng slot; nếu không Redis có thể trả `CROSSSLOT`. Dùng hash tag có chủ đích cho một nhóm key phải phối hợp nhưng không dồn toàn hệ vào một slot.
+Redis Cluster shards the keyspace into **hash slots**. For most multi-key operations, transactions, and scripts, keys must share a compatible slot; otherwise Redis returns `CROSSSLOT`. Use hash tags deliberately for groups of keys that must coordinate, without cramming the whole system into one slot.
 
-Replication/failover Redis có thể bất đồng bộ; một primary xác nhận ghi **không có nghĩa tất cả replica đã theo kịp**, và các bảo đảm độ bền phụ thuộc persistence/replication policy. Với dữ liệu nguồn có yêu cầu độ bền cao, đừng coi Redis cache là nguồn duy nhất chỉ vì template trả thành công.
+Redis replication/failover can be asynchronous; a primary acknowledging a write **does not mean every replica has caught up**, and durability guarantees depend on persistence/replication policies. For durable source data, never treat Redis cache as the sole source just because the template returned normally.
 
-### 21.4. Bộ metric gợi ý
+### 21.4. Suggested Metrics
 
-| Metric | Điều cần theo dõi |
+| Metric | What to Monitor |
 |---|---|
-| `redis_command_latency_p95/p99` | Thời gian nhóm GET/SET/HGET/SCRIPT/STREAM |
-| `redis_timeout_total` | Lỗi timeout, tách read/write |
-| `redis_pool_wait` | Chờ connection, busy connections |
-| `cache_hit_ratio` | Mức tải được cache hấp thụ |
-| `cache_stale_read_total` | Lần đọc không đạt minVersion |
-| `redis_evicted_keys` | Áp lực bộ nhớ làm mất key cache |
-| `redis_memory_used` | Tăng trưởng RAM, fragment và TTL coverage |
-| `stream_pending_count` | Consumer chậm/không ACK |
-| `stream_oldest_pending_age` | Thời gian entry pending lâu nhất |
-| `consumer_redelivery_total` | Duplicate/retry trong workflow |
-| `crossslot_error_total` | Multi-key operation không hợp topology |
-| `serialization_failure_total` | Schema/codec không tương thích |
+| `redis_command_latency_p95/p99` | Latency by GET/SET/HGET/SCRIPT/STREAM groups |
+| `redis_timeout_total` | Timeout errors, split by read/write |
+| `redis_pool_wait` | Connection wait times, busy connections |
+| `cache_hit_ratio` | Load absorbed by the cache |
+| `cache_stale_read_total` | Reads failing minVersion |
+| `redis_evicted_keys` | Memory pressure evicting cache keys |
+| `redis_memory_used` | RAM growth, fragmentation, and TTL coverage |
+| `stream_pending_count` | Slow/non-ACKing consumers |
+| `stream_oldest_pending_age` | Age of oldest pending entry |
+| `consumer_redelivery_total` | Duplicates/retries in workflows |
+| `crossslot_error_total` | Multi-key operations incompatible with topology |
+| `serialization_failure_total` | Schema/codec incompatibilities |
 
-Không dùng raw `userId`, `orderId`, `eventId` làm metric labels; dùng nhãn hữu hạn như `operation`, `result`, `serializer`, `dataType` và `databaseRole`. Trace/log có kiểm soát truy cập mới phù hợp để điều tra một key cụ thể.
+Never use raw `userId`, `orderId`, or `eventId` as metric labels; use bounded labels like `operation`, `result`, `serializer`, `dataType`, and `databaseRole`. Access-controlled traces/logs are appropriate for inspecting a specific key.
 
-## 22. Kiểm thử serialization, TTL, cấu trúc dữ liệu và concurrency
+## 22. Testing Serialization, TTL, Data Structures, and Concurrency
 
-### 22.1. Vì sao test mock không đủ?
+### 22.1. Why Mock Tests Are Not Enough
 
-Mock `StringRedisTemplate` có thể kiểm tra tên method được gọi, nhưng không chứng minh Redis thật sẽ:
+Mocking `StringRedisTemplate` verifies which method name was called, but cannot prove real Redis will:
 
-- Lưu key/value thành byte như mong muốn.
-- Từ chối phép `GET` trên một Hash key.
-- Áp dụng `SET NX` atomic khi hai writer cùng chạy.
-- Đếm TTL đúng và hết hạn key.
-- Thực thi Lua/CAS không bị xen lệnh.
-- Báo `CROSSSLOT` trong Redis Cluster.
-- Có pending/redelivery và `XACK` như thiết kế.
+- Store keys/values in the expected byte layout.
+- Reject a `GET` against a Hash key.
+- Apply `SET NX` atomically with two concurrent writers.
+- Count TTL accurately and expire keys.
+- Execute Lua/CAS without interleaved commands.
+- Raise `CROSSSLOT` in Redis Cluster.
+- Exhibit pending/redelivery and `XACK` behavior as designed.
 
-Tích hợp nên dùng Redis test instance hoặc container cô lập, đúng phiên bản/topology phù hợp; không dùng dữ liệu production làm nơi test eviction/failover.
+Integration tests should run against an isolated test Redis instance or container matching the target version/topology; never test evictions or failovers against production data.
 
-### 22.2. Ví dụ kiểm tra tương thích String serializer
+### 22.2. String Serializer Compatibility Test Example
 
 ~~~java
 import java.time.Duration;
@@ -1050,101 +1050,101 @@ class RedisStringTemplateIT {
 }
 ~~~
 
-Đây là **integration test skeleton**: cần Redis test instance đã cấu hình, test isolation, key namespace riêng cho từng execution để tránh cạnh tranh và môi trường Spring Boot đúng phiên bản. Nó **chưa được chạy** trong bước soạn nội dung này.
+This is an **integration test skeleton**: it requires a configured test Redis instance, test isolation, distinct key namespaces per execution to avoid interference, and the matching Spring Boot environment. It **has not been executed** while authoring this lesson.
 
-### 22.3. Ma trận kiểm thử cần có
+### 22.3. Required Test Matrix
 
-| Bài thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| String template SET/GET text | Redis CLI nhìn thấy bytes text đúng format |
-| Typed RedisTemplate JSON round-trip | Đọc lại DTO đúng schema/version, không còn Java serialization |
-| Hai template khác keySerializer | Chứng minh key byte khác và nguyên nhân cache miss |
-| Value có TTL | Key hết hạn; phân biệt -1/-2 của TTL |
-| Hai client `SET NX` cùng key | Một lần tạo thành công, lần kia bị từ chối |
-| `INCR` retry sau mất ACK | Có nguy cơ đếm lặp; ứng dụng phản ánh chính sách |
-| Hash field thiếu/key thiếu | `HGET` không bị suy nhầm thành lỗi hạ tầng |
-| Lua CAS version 7 | Một update thành công; snapshot cũ không ghi đè |
-| Lua field version sai kiểu | Exception dữ liệu không bị đổi thành conflict |
-| List `LPOP` và crash | Phát hiện yêu cầu pending/recovery nếu dùng làm queue |
-| Set add trùng | Member không nhân đôi; return count được diễn giải đúng |
-| Sorted Set score cùng member | Member được cập nhật score thay vì thêm duplicate |
-| Stream consumer crash trước ACK | Có pending/redelivery; consumer idempotent |
-| Cache populate v7 sau v8 | Version guard ngăn cache rollback |
-| Redis downtime | Fallback giới hạn, không biến technical error thành 404 |
-| Cluster cross-slot | Multi-key command/script bị từ chối khi key khác slot |
+| String template SET/GET text | Redis CLI shows expected text bytes format |
+| Typed RedisTemplate JSON round-trip | Reads DTO back with exact schema/version, no Java serialization |
+| Two templates with different keySerializers | Demonstrates distinct key bytes and cause of cache miss |
+| Value with TTL | Key expires; distinguishes -1/-2 TTL values |
+| Two clients `SET NX` on same key | One succeeds creating, the other is rejected |
+| `INCR` retry after lost ACK | Risk of double-counting; app reflects policy |
+| Missing Hash field / missing key | `HGET` is not mistaken for infrastructure failure |
+| Lua CAS version 7 | One update succeeds; stale snapshot cannot overwrite |
+| Lua version field wrong type | Data exception is not converted to conflict |
+| List `LPOP` and crash | Exposes pending/recovery requirement if used as a queue |
+| Set duplicate add | Member is not duplicated; return count interpreted properly |
+| Sorted Set same-member score | Updates member's score instead of adding duplicate |
+| Stream consumer crash before ACK | Entry remains pending/redelivered; idempotent consumer |
+| Cache populate v7 after v8 | Version guard prevents cache rollback |
+| Redis downtime | Bounded fallback; technical error is not turned into 404 |
+| Cluster cross-slot | Multi-key command/script rejected across different slots |
 
-### 22.4. Kiểm thử idempotency cần hai điểm lỗi
+### 22.4. Idempotency Testing Requires Two Failure Points
 
-**Điểm A:** server đã áp dụng lệnh nhưng ACK trả cho Java bị mất. **Điểm B:** consumer đã ghi hiệu ứng vào Redis hoặc kho đích nhưng ACK broker/Stream chưa được gửi. Đây là hai cách message/command bị thực thi lại; một test chỉ gọi `setIfAbsent` hai lần tuần tự chưa đủ chứng minh ứng dụng xử lý được cả hai.
+**Point A:** the server applied the command, yet the ACK back to Java was lost. **Point B:** the consumer wrote the effect to Redis or destination store, yet the broker/Stream ACK was not sent. These are the two paths where messages/commands re-execute; a test merely calling `setIfAbsent` twice sequentially does not prove the application handles both.
 
-## 23. Bài tập thực hành: thiết kế Redis adapter cho Order Service
+## 23. Lab Exercise: Designing a Redis Adapter for Order Service
 
-**Bối cảnh:** dịch vụ Java lưu đơn có thẩm quyền trong MongoDB. Redis phục vụ:
+**Context:** A Java service stores authoritative orders in MongoDB. Redis serves as:
 
-- Cache tóm tắt đơn cho màn hình.
-- Hash lưu `status` và `sourceVersion` cho một số truy vấn nhanh.
-- Set lưu tag của sản phẩm.
-- Sorted Set lưu top khách hàng theo điểm.
-- Stream làm kênh cập nhật read model; Cassandra giữ timeline, Neo4j giữ quan hệ mua hàng.
+- Order summary cache for UI views.
+- Hash storing `status` and `sourceVersion` for fast lookups.
+- Set storing product tags.
+- Sorted Set storing top customers by points.
+- Stream acting as a read-model update channel; Cassandra holds timelines, Neo4j holds purchase relationships.
 
-### Yêu cầu
+### Requirements
 
-1. Viết cấu hình `StringRedisTemplate` và một `RedisTemplate<String,OrderSummary>` có serializer key/value tường minh. Mô tả **byte format** của từng template.
-2. Tạo key `cache:order:T-01:O-42` chứa JSON `OrderSummary(status=PAID,sourceVersion=8)` với TTL 2 phút. Thử đọc key đó bằng một template key serializer khác và giải thích kết quả.
-3. Dùng `opsForValue().setIfAbsent` với TTL để đánh dấu một event đã thấy. Phân biệt `true`, `false` và **timeout**. Vì sao marker Redis chưa đủ làm idempotency cho payment?
-4. Dùng Hash lưu `status` và `sourceVersion`. Viết Lua CAS cập nhật trạng thái nếu expectedVersion còn đúng, rồi thử hai writer đồng thời.
-5. Dùng `opsForList` tạo FIFO demo. Giải thích điều xảy ra khi worker chết **sau LPOP trước khi xử lý**; so sánh với Streams.
-6. Dùng `opsForSet` thêm tag `gift` hai lần. Kết quả lần hai có phải exception không?
-7. Dùng `opsForZSet` lưu một leaderboard và lấy top 10. Nếu hai khách cùng score, cần kiểm tra tie-break thế nào?
-8. Dùng `StreamRecords.string` phát event `OrderPaid` gồm `eventId` và `sourceVersion`; mô tả cách consumer group ACK và xử lý redelivery.
-9. Giả sử MongoDB đã có version 8 còn Redis version 7. Thiết kế `GET /orders/O-42?minVersion=8` và đường fallback an toàn.
-10. Khi event version 7 đến **sau** version 8, viết nguyên tắc cập nhật Redis latest-state để không lùi trạng thái. Cassandra timeline có được bỏ event version 7 không?
-11. Dùng `executePipelined` seed 100 key độc lập. Giải thích vì sao pipeline không phải transaction và batch size nên bị giới hạn.
-12. Lập metric và integration tests cho TTL, serializer mismatch, Redis timeout sau lệnh ghi, script lỗi schema, cache stampede và Stream redelivery.
+1. Configure `StringRedisTemplate` and a `RedisTemplate<String,OrderSummary>` with explicit key/value serializers. Describe the **byte format** of each template.
+2. Create key `cache:order:T-01:O-42` containing JSON `OrderSummary(status=PAID,sourceVersion=8)` with a 2-minute TTL. Try reading that key with a template using a different key serializer and explain the outcome.
+3. Use `opsForValue().setIfAbsent` with TTL to mark an event as seen. Distinguish `true`, `false`, and **timeout**. Why is a Redis marker insufficient as payment idempotency?
+4. Use a Hash to store `status` and `sourceVersion`. Write a Lua CAS script updating status when expectedVersion matches, then test two concurrent writers.
+5. Use `opsForList` to build a FIFO demo. Explain what happens when a worker dies **after LPOP before processing**; compare with Streams.
+6. Use `opsForSet` to add tag `gift` twice. Does the second call throw an exception?
+7. Use `opsForZSet` to store a leaderboard and fetch the top 10. If two customers have the same score, how should tie-breaking be verified?
+8. Use `StreamRecords.string` to publish an `OrderPaid` event with `eventId` and `sourceVersion`; describe how the consumer group ACKs and handles redelivery.
+9. Suppose MongoDB already has version 8 while Redis has version 7. Design `GET /orders/O-42?minVersion=8` and a safe fallback path.
+10. When event version 7 arrives **after** version 8, write the Redis latest-state update rule so state does not regress. Should Cassandra timeline drop event version 7?
+11. Use `executePipelined` to seed 100 independent keys. Explain why pipelining is not a transaction and why batch sizes should be bounded.
+12. Define metrics and integration tests for TTL, serializer mismatch, Redis timeout after write, script schema error, cache stampede, and Stream redelivery.
 
-### Hướng giải và tiêu chí đánh giá
+### Solution Guidelines and Evaluation Criteria
 
-- **Template/serializer:** key của StringRedisTemplate là UTF-8 string; DTO dùng serializer JSON tường minh theo Spring Data version. Cần test round-trip trên Redis thật.
-- **SET NX:** một lệnh điều kiện atomic trên một key; `false` là điều kiện không thỏa, không phải lỗi mạng; timeout có thể là unknown outcome.
-- **Hash CAS:** dùng `KEYS[1]`, `ARGV` trong Lua; kiểm tra sourceVersion và cập nhật status/version trong một script. Với latest-state, dùng quy tắc **incomingVersion mới hơn**.
-- **List/Stream:** List pop không cung cấp ACK/durable pending theo mặc định; Stream consumer group có pending và ACK nhưng vẫn cần idempotent consumer.
-- **Cache consistency:** cache miss hoặc version cũ không chứng minh MongoDB thiếu đơn; fallback nguồn và dùng TTL/invalidation theo SLO.
-- **Projection:** Redis latest-state chỉ giữ bản mới; Cassandra timeline phải lưu các event lịch sử hợp lệ theo eventId, không xóa mọi event cũ chỉ vì đã nhận v8.
-- **Performance:** pipeline giảm RTT nhưng không atomic, tránh tải nguyên Hash/Set/List quá lớn; đo p95/p99, memory, backlog và lỗi serialization.
+- **Templates/serializers:** StringRedisTemplate keys are UTF-8 strings; DTOs use explicit JSON serializers matching the Spring Data version. Requires round-trip tests on real Redis.
+- **SET NX:** Atomic conditional command on one key; `false` means condition not met, not network failure; timeout is an indeterminate outcome.
+- **Hash CAS:** Use `KEYS[1]`, `ARGV` in Lua; check sourceVersion and update status/version in one script. For latest-state projections, enforce **incomingVersion is newer**.
+- **List/Stream:** List pops offer no built-in ACK/durable pending tracking; Stream consumer groups provide pending entries and ACK, yet still require idempotent consumers.
+- **Cache consistency:** Cache miss or stale version does not prove MongoDB lacks the order; fall back to source and configure TTL/invalidation per SLO.
+- **Projections:** Redis latest-state keeps only the newest state; Cassandra timelines must preserve valid historical events by eventId rather than deleting older events just because v8 arrived.
+- **Performance:** Pipelining cuts RTTs but is non-atomic; avoid fetching giant Hashes/Sets/Lists wholesale; measure p95/p99, memory, backlog, and serialization errors.
 
-## 24. Checklist khi triển khai Spring Data Redis
+## 24. Spring Data Redis Deployment Checklist
 
-1. **Mục đích:** Redis là cache, nguồn có thẩm quyền, rate limiter, leaderboard hay event transport? Đã công bố mức consistency/durability chưa?
-2. **Template:** chọn `StringRedisTemplate` hay `RedisTemplate<K,V>` theo format rõ ràng?
-3. **Serializer:** key/value/hashKey/hashValue đều được cấu hình tường minh, có test cross-service?
-4. **Version API:** Spring Data Redis 3.x/4.x, Jackson 2/3 và driver Lettuce/Jedis đã tương thích?
-5. **Key namespace:** có tenant scope, định danh an toàn, data type ổn định, giới hạn cardinality?
-6. **TTL:** key nào cần hạn; tạo/update có giữ hay xóa TTL; test -1/-2 và eviction?
-7. **Value:** `GET/SET/INCR` có đúng kiểu bytes; retry counter đã xét duplicate?
-8. **Hash:** field serializers và schema được thống nhất; nhiều lệnh HGET/HSET có cần CAS?
-9. **List:** có cần ACK/recovery? Nếu có, List pop đơn thuần có đủ không?
-10. **Set:** không suy Set có thứ tự; dùng SCAN/range và giới hạn dữ liệu lớn?
-11. **ZSet:** score double có phù hợp; tie-break và top-N đúng nghiệp vụ?
-12. **Geo/HLL/Bitmap:** có hiểu tính xấp xỉ, phạm vi offset hoặc giới hạn tọa độ?
-13. **Stream:** có eventId, consumer group, pending, ACK, replay, retention và poison handling?
-14. **Pipeline/transaction:** đã phân biệt batch giảm RTT với nhóm lệnh atomic; connection/SessionCallback đúng?
-15. **Lua:** script có validate dữ liệu, xử lý error/unknown outcome, giới hạn số key/slot?
-16. **Cache:** read source, invalidation, cache stampede, negative caching và minVersion có hợp đồng rõ?
-17. **Cluster/HA:** cross-slot, failover, replica lag, persistence và topology được kiểm thử?
-18. **Errors:** phân biệt null/false/0 với exception và timeout không xác định kết quả?
-19. **Security:** TLS, credential, key/PII, deserialization, log redaction và phân quyền Redis ACL?
-20. **Operations:** p95/p99, pool wait, memory, evictions, hit ratio, Stream lag và error rate?
-21. **Testing:** có integration test Redis thật, concurrent writers, script, TTL, serializer và crash/retry?
+1. **Purpose:** Is Redis a cache, authoritative store, rate limiter, leaderboard, or event transport? Are consistency/durability guarantees documented?
+2. **Templates:** Chosen `StringRedisTemplate` or `RedisTemplate<K,V>` with an explicit format?
+3. **Serializers:** Are key/value/hashKey/hashValue all explicitly configured and cross-service tested?
+4. **API Versions:** Are Spring Data Redis 3.x/4.x, Jackson 2/3, and Lettuce/Jedis drivers compatible?
+5. **Key Namespace:** Tenant-scoped, safe identifiers, stable data type, bounded cardinality?
+6. **TTL:** Which keys need expiration; do writes/updates preserve or wipe TTL; tested -1/-2 and eviction?
+7. **Values:** Do `GET/SET/INCR` match byte formats; do counter retries account for duplicates?
+8. **Hash:** Are field serializers and schemas agreed upon; do multi-command HGET/HSET flows need CAS?
+9. **List:** Is ACK/recovery needed? If so, is raw List pop sufficient?
+10. **Set:** Not assuming Set order; using SCAN/ranges and bounding large sets?
+11. **ZSet:** Is double-precision score appropriate; tie-break and top-N match business rules?
+12. **Geo/HLL/Bitmap:** Are approximation error, offset bounds, or coordinate limits understood?
+13. **Stream:** Are eventId, consumer groups, pending, ACK, replay, retention, and poison handling addressed?
+14. **Pipelining/Transactions:** Distinguished RTT-reducing batches from atomic command groups; proper connection/SessionCallback?
+15. **Lua:** Does the script validate data, handle errors/unknown outcomes, and respect key/slot limits?
+16. **Cache:** Are source reads, invalidation, cache stampede, negative caching, and minVersion contracted?
+17. **Cluster/HA:** Cross-slot, failover, replica lag, persistence, and topology tested?
+18. **Errors:** Distinguished null/false/0 from exceptions and indeterminate timeouts?
+19. **Security:** TLS, credentials, key/PII hygiene, safe deserialization, log redaction, and Redis ACL permissions?
+20. **Operations:** Monitoring p95/p99, pool wait, memory, evictions, hit ratio, Stream lag, and error rates?
+21. **Testing:** Integration tests against real Redis covering concurrent writers, scripts, TTL, serializers, and crash/retry?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**`StringRedisTemplate`** là lựa chọn thuận tiện cho các key/value text; **`RedisTemplate<K,V>`** cung cấp khả năng ánh xạ kiểu Java linh hoạt hơn, nhưng yêu cầu **serializer nhất quán**. Redis không biết POJO của bạn; key, value và hash fields cuối cùng đều là bytes, còn data type Redis quyết định nhóm lệnh có thể thực hiện.
+**`StringRedisTemplate`** is a convenient choice for text keys/values; **`RedisTemplate<K,V>`** offers more flexible Java type mapping, but demands **consistent serializers**. Redis knows nothing about your POJOs; keys, values, and hash fields are ultimately raw bytes, and the Redis data type dictates which command group applies.
 
-Hãy chọn **`opsForValue`, `opsForHash`, `opsForList`, `opsForSet`, `opsForZSet`** theo đúng ngữ nghĩa thay vì biến mọi dữ liệu thành JSON String. Khi cần, áp dụng **Geo, HyperLogLog, Bitmap, Streams**, nhưng nhớ rằng thứ tự, uniqueness, độ chính xác, ACK và retention **khác nhau giữa các cấu trúc**.
+Pick **`opsForValue`, `opsForHash`, `opsForList`, `opsForSet`, and `opsForZSet`** by their true semantics instead of flattening everything into JSON Strings. When appropriate, use **Geo, HyperLogLog, Bitmap, or Streams**, remembering that ordering, uniqueness, accuracy, ACK, and retention **differ across structures**.
 
-Redis có thể thực thi **lệnh đơn atomic**, Lua script, transaction và pipeline; song chúng **không tạo transaction xuyên MongoDB, Cassandra, Neo4j hoặc dịch vụ ngoài**. Thiết kế key namespace, TTL, version, idempotency, fallback và quan sát lỗi ngay từ đầu. Một Redis adapter tốt không chỉ đọc/ghi nhanh: nó phải **đúng kiểu dữ liệu, rõ serialization, chống được cập nhật sai thứ tự và phục hồi được khi timeout, failover hoặc consumer xử lý lặp**.
+Redis executes **single atomic commands**, Lua scripts, transactions, and pipelines; yet none of them **create cross-store transactions spanning MongoDB, Cassandra, Neo4j, or external services**. Design key namespaces, TTLs, versions, idempotency, fallbacks, and error observability up front. A solid Redis adapter is not merely fast at reading and writing: it **uses the right data types, enforces explicit serialization, rejects out-of-order updates, and recovers cleanly from timeouts, failovers, and duplicate deliveries**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Data Redis – Working with Objects through RedisTemplate](https://docs.spring.io/spring-data/redis/reference/redis/template.html)
 - [Spring Data Redis – Redis Streams](https://docs.spring.io/spring-data/redis/reference/redis/redis-streams.html)

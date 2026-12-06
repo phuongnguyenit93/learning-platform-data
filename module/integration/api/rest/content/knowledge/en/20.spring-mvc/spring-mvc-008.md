@@ -1,12 +1,12 @@
-# ResponseEntity để kiểm soát status, header và nội dung
+# ResponseEntity for Controlling Status, Headers, and Body
 
-> **Module:** INTEGRATION_API_REST — học thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP, cùng hợp đồng dữ liệu rõ ràng. Người học thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.  
-> **Chương:** Spring MVC.  
-> **Trọng tâm:** Sử dụng `ResponseEntity<T>` để kiểm soát **HTTP status**, **response headers** và **response body** một cách nhất quán, không nhầm metadata giao thức với kết quả nghiệp vụ.
+> **Module:** INTEGRATION_API_REST — learn REST API design by resource, URI, HTTP methods and status codes, with clear data contracts. Practice pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent stacks.  
+> **Chapter:** Spring MVC.  
+> **Focus:** Use `ResponseEntity<T>` to control **HTTP status**, **response headers**, and **response body** consistently without confusing protocol metadata with business outcomes.
 
-## 1. Một response REST API có ba phần phải thiết kế cùng nhau
+## 1. A REST API Response Has Three Parts Designed Together
 
-Giả sử backend nhận yêu cầu tạo đơn hàng:
+Suppose the backend receives an order creation request:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -18,7 +18,7 @@ Content-Type: application/json
 {"sku":"KB-01","quantity":2}
 ```
 
-Nếu tạo thành công, phản hồi có thể là:
+Upon successful creation, the response might be:
 
 ```http
 HTTP/1.1 201 Created
@@ -29,15 +29,15 @@ Cache-Control: no-store
 {"id":"ord-901","sku":"KB-01","quantity":2,"status":"NEW"}
 ```
 
-Mỗi phần có hợp đồng riêng:
+Each part carries its own contract:
 
-- **Status `201 Created`:** request đã tạo ra tài nguyên mới.
-- **Header `Location`:** cho client biết URI của tài nguyên được tạo. `Content-Type` nói body là JSON; `Cache-Control` quy định chính sách lưu cache.
-- **Body JSON:** representation mà client có thể sử dụng ngay, theo schema được công bố.
+- **Status `201 Created`:** the request created a new resource.
+- **Header `Location`:** tells the client the URI of the created resource. `Content-Type` states the body is JSON; `Cache-Control` defines caching policy.
+- **JSON Body:** a representation the client can immediately use, matching the published schema.
 
-Dùng `200 OK` cho mọi thao tác có thể khiến client không phân biệt “đã tạo”, “đang chạy” hay “không có nội dung”. Chỉ trả JSON `{"success":true}` không bù được việc HTTP status/header sai.
+Returning `200 OK` for every operation prevents clients from distinguishing "created," "in progress," or "no content." Returning `{"success":true}` in JSON does not compensate for wrong HTTP statuses or headers.
 
-Trong Spring MVC, `ResponseEntity<T>` cho controller kiểm soát ba thành phần ấy:
+In Spring MVC, `ResponseEntity<T>` lets controllers control all three components:
 
 ```java
 return ResponseEntity
@@ -46,11 +46,11 @@ return ResponseEntity
         .body(new OrderView("ord-901", "KB-01", 2, "NEW"));
 ```
 
-**Đây không phải cách thay thế toàn bộ nghiệp vụ bằng code controller.** Service vẫn chịu trách nhiệm giao dịch, phân quyền, idempotency, dữ liệu và lỗi; `ResponseEntity` mô tả kết quả HTTP của nghiệp vụ đã được xử lý.
+**This does not replace business logic inside the controller.** The service remains responsible for transactions, authorization, idempotency, data, and errors; `ResponseEntity` expresses the HTTP outcome of processed business logic.
 
-## 2. ResponseEntity hoạt động ở đâu trong Spring MVC?
+## 2. Where Does ResponseEntity Fit in Spring MVC?
 
-`ResponseEntity<T>` là giá trị trả về ở **biên HTTP** của controller, mở rộng `HttpEntity<T>` bằng status. Sau khi controller chạy, Spring MVC dùng `HttpMessageConverter` phù hợp để ghi body. Nó không thay transaction, validation hay Spring Security.
+`ResponseEntity<T>` is a return value at the controller's **HTTP boundary**, extending `HttpEntity<T>` with a status code. After the controller runs, Spring MVC uses a matching `HttpMessageConverter` to write the body. It does not replace transactions, validation, or Spring Security.
 
 ```mermaid
 flowchart LR
@@ -61,45 +61,45 @@ flowchart LR
     M --> C
 ```
 
-| Kiểu trả về | Cách sử dụng |
+| Return Type | Usage |
 |---|---|
-| DTO trực tiếp trong `@RestController` | 200 + body khi không cần tùy biến |
-| `@ResponseStatus` | Status cố định, ít metadata |
-| `ResponseEntity<OrderView>` | Chọn status/headers/body rõ ràng |
-| `ResponseEntity<Void>` | Chỉ status và headers, không body |
-| `ResponseEntity<ProblemDetail>` | Lỗi có cấu trúc theo RFC 9457 |
+| Direct DTO in `@RestController` | `200` + body when no customization is needed |
+| `@ResponseStatus` | Fixed status, minimal metadata |
+| `ResponseEntity<OrderView>` | Explicit control over status/headers/body |
+| `ResponseEntity<Void>` | Status and headers only, no body |
+| `ResponseEntity<ProblemDetail>` | Structured errors per RFC 9457 |
 
-### 2.1. Builder hay dùng
+### 2.1. Common Builders
 
 ```java
 ResponseEntity.ok(order);                     // 200 + JSON
 ResponseEntity.created(location).body(order); // 201 + Location
 ResponseEntity.accepted().body(job);          // 202 + job
-ResponseEntity.noContent().build();           // 204, không body
-ResponseEntity.notFound().build();            // 404, không body
+ResponseEntity.noContent().build();           // 204, no body
+ResponseEntity.notFound().build();            // 404, no body
 ResponseEntity.status(HttpStatus.CONFLICT)
-              .body(problem);                 // 409 + lỗi
+              .body(problem);                 // 409 + error
 ```
 
-`ok().body(null)` vẫn là **200**, không phải `204`. `notFound().build()` không tự tạo Problem Details. Dùng generic cụ thể cho success; lỗi nên qua `@RestControllerAdvice` thay vì mọi controller đều trả `ResponseEntity<Object>`.
+`ok().body(null)` is still **200**, not `204`. `notFound().build()` does not automatically emit Problem Details. Use concrete generic types for successes; errors should flow through `@RestControllerAdvice` rather than having every controller return `ResponseEntity<Object>`.
 
-## 3. Chọn status theo kết quả nghiệp vụ
+## 3. Choosing Status Codes by Business Outcome
 
-| Trường hợp | Status | Điều quan trọng |
+| Case | Status | Key Requirement |
 |---|---|---|
-| GET có representation | `200 OK` | Body đúng schema |
-| POST tạo tài nguyên | `201 Created` | `Location` + body tùy hợp đồng |
-| POST nhận xử lý nền | `202 Accepted` | URI/status job để theo dõi |
-| PATCH/DELETE xong, không trả body | `204 No Content` | Body **phải rỗng** |
-| GET revalidation hợp lệ | `304 Not Modified` | Body rỗng, cache metadata |
-| Request sai | `400` / `422` theo policy | Problem Details |
-| Không xác thực / không quyền | `401` / `403` | Bảo vệ dữ liệu |
-| Không tìm thấy | `404` | Không trả 200 giả |
-| Conflict domain | `409` | Phân biệt với precondition |
-| ETag cũ / thiếu điều kiện bắt buộc | `412` / `428` | Không ghi đè dữ liệu |
-| Quá giới hạn / hệ thống tạm quá tải | `429` / `503` | Có thể gửi `Retry-After` |
+| GET with representation | `200 OK` | Body matches schema |
+| POST creating a resource | `201 Created` | `Location` + body per contract |
+| POST accepted for background work | `202 Accepted` | Job URI/status for tracking |
+| PATCH/DELETE completed, no body | `204 No Content` | Body **must be empty** |
+| Valid GET revalidation | `304 Not Modified` | Empty body, cache metadata |
+| Invalid request | `400` / `422` per policy | Problem Details |
+| Unauthenticated / unauthorized | `401` / `403` | Protect data |
+| Not found | `404` | Never fake 200 |
+| Domain conflict | `409` | Distinguish from preconditions |
+| Stale ETag / missing required precondition | `412` / `428` | Do not overwrite data |
+| Rate limited / temporary overload | `429` / `503` | Can send `Retry-After` |
 
-### 3.1. Tạo tài nguyên: 201 và Location
+### 3.1. Creating a Resource: 201 and Location
 
 ```java
 OrderView saved = orders.create(request);
@@ -109,9 +109,9 @@ return ResponseEntity.created(
     .body(saved);
 ```
 
-`Location` trỏ đến URI tài nguyên mới. Chỉ dùng ID/host đáng tin cậy, tránh ghép URI từ `Host` do client tùy ý khai. `ResponseEntity` không tự tạo transaction hay xử lý `Idempotency-Key`.
+`Location` points to the new resource's URI. Use trusted IDs/hosts only, avoiding building URIs from arbitrary client-supplied `Host` headers. `ResponseEntity` does not create transactions or handle `Idempotency-Key` on its own.
 
-### 3.2. Xử lý nền: 202 chưa phải hoàn tất
+### 3.2. Background Processing: 202 Is Not Complete Yet
 
 ```http
 HTTP/1.1 202 Accepted
@@ -121,15 +121,15 @@ Content-Type: application/json
 {"jobId":"job-17","status":"QUEUED"}
 ```
 
-API cần endpoint theo dõi trạng thái. `202` không chứng minh report đã có. Với cập nhật hoàn tất nhưng không cần body:
+The API needs a status tracking endpoint. `202` does not guarantee the report already exists. For completed updates needing no response body:
 
 ```java
 return ResponseEntity.noContent().build(); // 204
 ```
 
-Không ghi JSON vào response 204 hoặc 304. Với DELETE lặp, trả 204 hay 404 tùy contract; idempotency của method không bắt các lần gọi có cùng status.
+Never write JSON into a `204` or `304` response. For repeated DELETEs, returning 204 or 404 depends on contract; method idempotency does not require identical status codes across repeated calls.
 
-## 4. Header: chọn đúng chuẩn và đúng phạm vi
+## 4. Headers: Standard-Compliant and Properly Scoped
 
 ```java
 return ResponseEntity.ok()
@@ -138,18 +138,18 @@ return ResponseEntity.ok()
         .body(view);
 ```
 
-| Header | Mục đích | Lỗi cần tránh |
+| Header | Purpose | Pitfalls to Avoid |
 |---|---|---|
-| `Location` | URI tài nguyên/job | URI sai version hoặc bị host injection |
-| `Content-Type` | Loại body | Body không khớp JSON đã công bố |
-| `Cache-Control` | Lưu cache/revalidation | `public` cho dữ liệu tenant |
-| `ETag`, `Last-Modified` | Validator | Không thay khi representation đổi |
-| `Vary` | Biến thể theo request headers | CDN trộn ngôn ngữ/version |
-| `Content-Disposition` | Tải file | Filename chưa lọc |
-| `Retry-After` | Gợi ý retry | Hứa sai thời điểm hoàn tất |
-| `WWW-Authenticate` | Challenge của 401 | Thiếu khi auth scheme yêu cầu |
+| `Location` | URI of created resource/job | Wrong API version or host header injection |
+| `Content-Type` | Payload media type | Body mismatching published JSON |
+| `Cache-Control` | Caching/revalidation policy | `public` on tenant-specific data |
+| `ETag`, `Last-Modified` | Validators | Failing to change when representation changes |
+| `Vary` | Variants by request headers | CDN mixing languages or versions |
+| `Content-Disposition` | File downloads | Unsanitized filenames |
+| `Retry-After` | Retry hint | Misleading completion guarantees |
+| `WWW-Authenticate` | 401 challenge | Omitting when required by auth scheme |
 
-### 4.1. Builder chuyên biệt và HttpHeaders
+### 4.1. Specialized Builders and HttpHeaders
 
 ```java
 HttpHeaders headers = new HttpHeaders();
@@ -162,9 +162,9 @@ return ResponseEntity.ok()
     .body(publicArticle);
 ```
 
-`HttpHeaders.set` thay giá trị; `header(name, ...)` có thể thêm giá trị. Đừng tạo header đơn trị bị trùng ở filter và controller. `Vary` giúp cache phân biệt variant nhưng **không thay thế `private/no-store`** cho response cá nhân.
+`HttpHeaders.set` replaces the value; `header(name, ...)` can append values. Avoid emitting duplicate single-value headers across filters and controllers. `Vary` helps caches separate variants, yet **never replaces `private`/`no-store`** for personal responses.
 
-### 4.2. Validator cần phản ánh đúng dữ liệu
+### 4.2. Validators Must Accurately Reflect Data
 
 ```java
 return ResponseEntity.ok()
@@ -174,17 +174,17 @@ return ResponseEntity.ok()
     .body(product);
 ```
 
-ETag strong phải tuân ngữ nghĩa representation/bytes, không chỉ là nhãn version bất kỳ; có thể dùng weak ETag khi chỉ cam kết tương đương ngữ nghĩa. `Last-Modified` theo ngày HTTP có độ phân giải giây. Gắn ETag **không tự khiến Spring trả 304**: phải đánh giá conditional request theo đúng HTTP.
+Strong ETags must obey representation/byte-level semantics, not just arbitrary version labels; use weak ETags when only semantic equivalence holds. `Last-Modified` in HTTP dates has one-second resolution. Setting an ETag **does not automatically make Spring return 304**: conditional requests must be evaluated per HTTP rules.
 
-## 5. Body và content negotiation
+## 5. Body and Content Negotiation
 
-`ResponseEntity<T>` chọn body; **Spring HttpMessageConverter** chuyển `T` thành bytes theo cấu hình converter và media type:
+`ResponseEntity<T>` selects the body; **Spring's `HttpMessageConverter`** converts `T` into bytes per converter config and media type:
 
-- DTO như `OrderView` thường được Jackson chuyển thành JSON.
-- `String` thường là text; đừng tự nối chuỗi JSON rồi chỉ ép `Content-Type`.
-- `byte[]` có thể dùng cho payload nhỏ, nhưng tốn RAM khi file lớn.
-- `Resource`/`StreamingResponseBody` phù hợp với download/streaming có kiểm soát.
-- `ProblemDetail` tạo lỗi có cấu trúc khi converter hỗ trợ.
+- DTOs such as `OrderView` are typically serialized to JSON by Jackson.
+- `String` defaults to plain text; do not manually concatenate JSON strings and force `Content-Type`.
+- `byte[]` works for small payloads, yet wastes RAM for large files.
+- `Resource`/`StreamingResponseBody` suit controlled downloads/streaming.
+- `ProblemDetail` produces structured errors when converters support it.
 
 ```java
 @PostMapping(
@@ -198,15 +198,15 @@ ResponseEntity<OrderView> create(
 }
 ```
 
-`consumes` xác định kiểu request `Content-Type` được chấp nhận; `produces` là kiểu response có thể tạo; `Accept` của client tham gia content negotiation. Không hỗ trợ request body type thường dẫn tới **415**, không đáp ứng `Accept` theo policy thường là **406**.
+`consumes` constrains accepted request `Content-Type`; `produces` constrains producible response types; client `Accept` participates in content negotiation. Unsupported request body types typically yield **415**; unsatisfiable `Accept` per policy typically yields **406**.
 
-**Trả DTO, không trả entity JPA**: tránh lộ trường nội bộ, quan hệ lazy hoặc circular reference. Trường vắng, null và enum phải khớp OpenAPI. `204`, `304` và response `HEAD` không mang body dù generic Java cho phép khai báo một kiểu; đừng ghi payload cho chúng.
+**Return DTOs, never JPA entities**: avoid leaking internal fields, lazy relationships, or circular references. Omitted fields, nulls, and enums must align with OpenAPI. `204`, `304`, and `HEAD` responses carry no body even when Java generics allow a type parameter; never write payloads for them.
 
-## 6. Một controller Spring MVC quản lý HTTP contract
+## 6. A Spring MVC Controller Managing the HTTP Contract
 
-Ví dụ tập trung vào **status, headers và body**. Các interface/domain service chỉ là dependency minh họa, cần được hiện thực với database, giao dịch, kiểm tra quyền và cơ chế idempotency phù hợp.
+The example focuses on **status, headers, and body**. Domain interfaces/services are illustrative dependencies requiring real database, transactions, authorization, and idempotency implementations.
 
-### 6.1. DTO và contract của service
+### 6.1. DTOs and Service Contract
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -253,9 +253,9 @@ interface OrderService {
 }
 ```
 
-Service phải kiểm tra tenant/authorization, tồn tại, trạng thái nghiệp vụ, version và giao dịch. `strongEtag` phải là validator hợp lệ, ví dụ `"order-901-v7"`, dựa trên biểu diễn thực, không chỉ là số ngẫu nhiên.
+The service must enforce tenant/authorization, existence, business state, versioning, and transactions. `strongEtag` must be a valid validator, e.g., `"order-901-v7"`, reflecting the actual representation rather than a random number.
 
-### 6.2. Controller với bốn tình huống tiêu biểu
+### 6.2. Controller with Four Representative Scenarios
 
 ```java
 import jakarta.validation.Valid;
@@ -291,7 +291,7 @@ class OrderController {
             @Valid @RequestBody CreateOrder body,
             Authentication actor) {
         CreatedOrder result = orders.create(actor, key, body);
-        // ID do server sinh, phải URL-safe.
+        // Server-generated ID, must be URL-safe.
         URI location = URI.create("/api/orders/" + result.id());
 
         return ResponseEntity.status(HttpStatus.CREATED)
@@ -331,29 +331,29 @@ class OrderController {
 }
 ```
 
-**Giả định và giới hạn của ví dụ:**
+**Assumptions and limits of the example:**
 
-1. Service chịu trách nhiệm authorization và idempotency; controller không chỉ cần trả `201` là đã chống tạo đơn trùng.
-2. `PATCH` ở đây dùng **định dạng lệnh JSON do API định nghĩa**, không tự nhận là JSON Patch hay JSON Merge Patch chuẩn. `ChangeOrderStatus` cần validation giá trị status hợp lệ ở service.
-3. `If-Match` chỉ được xem là precondition thành công nếu **strong validator hiện tại khớp**, và việc ghi cần atomic version check/optimistic locking. Nếu cũ, service ném ngoại lệ được map thành `412`; không trả 204 rồi bỏ qua conflict.
-4. `UpdatedOrder.strongEtag()` phải mô tả đúng representation mới. Với PUT thành công, HTTP còn ràng buộc riêng đối với gửi validator khi server biến đổi representation; ví dụ dùng PATCH để tránh đánh đồng hai trường hợp.
-5. `no-store` là policy minh họa cho dữ liệu đơn hàng của người dùng. Nếu nghiệp vụ cho phép private cache, phải thiết kế riêng theo auth, ETag, cache key và dữ liệu nhạy cảm.
-6. Không có logic validation/error handler ở controller này ngoài `@Valid`; lớp xử lý lỗi thống nhất nằm ở mục tiếp theo.
+1. The service owns authorization and idempotency; returning `201` in the controller does not by itself prevent duplicate orders.
+2. `PATCH` here uses an **API-defined JSON command format**, not claiming standard JSON Patch or JSON Merge Patch. `ChangeOrderStatus` needs valid-status checks in the service.
+3. `If-Match` passes only when the **current strong validator matches**, paired with atomic version checks/optimistic locking on write. If stale, the service throws an exception mapped to `412`; never return 204 and ignore conflicts.
+4. `UpdatedOrder.strongEtag()` must describe the new representation accurately. For successful PUTs, HTTP imposes further rules on emitting validators when the server transforms the representation; the example uses PATCH to avoid conflating the two.
+5. `no-store` is an illustrative policy for user order data. If private caching is desired, design explicitly around auth, ETags, cache keys, and sensitivity.
+6. No validation/error handler logic lives in this controller beyond `@Valid`; centralized error handling is covered next.
 
-### 6.3. Hợp đồng HTTP mong đợi
+### 6.3. Expected HTTP Contract
 
-| Endpoint | Thành công | Thất bại chính |
+| Endpoint | Success | Primary Failures |
 |---|---|---|
-| `GET /api/orders/{id}` | 200 + JSON | 401/403/404 |
-| `POST /api/orders` | 201 + Location + JSON | 400/401/403/409 |
-| `PATCH /api/orders/{id}` | 204, không body, ETag mới | 400/401/403/404/412/428 |
-| `DELETE /api/orders/{id}` | 204, không body | 401/403/404/409 theo policy |
+| `GET /api/orders/{id}` | `200` + JSON | `401/403/404` |
+| `POST /api/orders` | `201` + `Location` + JSON | `400/401/403/409` |
+| `PATCH /api/orders/{id}` | `204`, no body, new ETag | `400/401/403/404/412/428` |
+| `DELETE /api/orders/{id}` | `204`, no body | `401/403/404/409` per policy |
 
-Số trạng thái được chọn **phải phản ánh kết quả thật**. Ví dụ `DELETE` cần kiểm tra ràng buộc nghiệp vụ (đơn đã thanh toán không thể xóa) trước khi trả 204; nếu chưa được phép xóa, trả mã lỗi phù hợp thay vì giả thành công.
+The chosen status code **must reflect the actual outcome**. For instance, `DELETE` must verify business constraints (a paid order cannot be deleted) before returning 204; if deletion is disallowed, return an appropriate error code instead of faking success.
 
-## 7. Problem Details và xử lý lỗi tập trung
+## 7. Problem Details and Centralized Error Handling
 
-Lỗi cần **status đúng** cùng representation thống nhất; không trả `200` kèm `{"error":"not found"}`. Ví dụ precondition đã cũ:
+Errors need **accurate statuses** with a consistent representation; never return `200` with `{"error":"not found"}`. Stale precondition example:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -361,11 +361,11 @@ Content-Type: application/problem+json
 Cache-Control: no-store
 
 {"type":"https://api.example.com/problems/stale-version",
- "title":"Phiên bản đã thay đổi","status":412,
- "detail":"Hãy tải lại trước khi cập nhật."}
+ "title":"Version changed","status":412,
+ "detail":"Reload before updating."}
 ```
 
-Spring `ProblemDetail` hỗ trợ RFC 9457. Nên để `@RestControllerAdvice` chuyển exception domain thành `ResponseEntity<ProblemDetail>`:
+Spring's `ProblemDetail` supports RFC 9457. Let `@RestControllerAdvice` translate domain exceptions into `ResponseEntity<ProblemDetail>`:
 
 ```java
 @RestControllerAdvice
@@ -375,8 +375,8 @@ class ApiErrorHandler {
     ResponseEntity<ProblemDetail> notFound(OrderNotFoundException ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.NOT_FOUND,
-            "Đơn hàng không tồn tại hoặc không thể xem.");
-        p.setTitle("Không tìm thấy đơn hàng");
+            "Order does not exist or is not visible.");
+        p.setTitle("Order not found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
             .contentType(MediaType.valueOf("application/problem+json"))
             .cacheControl(CacheControl.noStore())
@@ -387,7 +387,7 @@ class ApiErrorHandler {
     ResponseEntity<ProblemDetail> stale(StaleOrderVersionException ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_FAILED,
-            "Tài nguyên đã thay đổi; không thực hiện cập nhật.");
+            "Resource changed; update was not applied.");
         return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
             .contentType(MediaType.valueOf("application/problem+json"))
             .cacheControl(CacheControl.noStore())
@@ -396,20 +396,20 @@ class ApiErrorHandler {
 }
 ```
 
-`PreconditionRequiredException` có thể map thành `428` theo cách tương tự. Cấu hình thêm handler cho `MethodArgumentNotValidException`/`ResponseEntityExceptionHandler` để validation có cùng error format; không tiết lộ SQL, stack trace hay dữ liệu tenant khác.
+`PreconditionRequiredException` can map to `428` similarly. Add handlers for `MethodArgumentNotValidException`/`ResponseEntityExceptionHandler` so validation shares the same error format; never expose SQL, stack traces, or other tenants' data.
 
-**Lưu ý:** 401/403 từ Spring Security thường được quyết định ở **filter chain trước MVC**, bởi `AuthenticationEntryPoint` và `AccessDeniedHandler`. `@RestControllerAdvice` không tự bắt tất cả lỗi auth; nếu muốn Problem Details thống nhất, cấu hình security handlers tương ứng.
+**Note:** 401/403 responses from Spring Security are typically decided in the **filter chain before MVC**, via `AuthenticationEntryPoint` and `AccessDeniedHandler`. `@RestControllerAdvice` does not automatically catch all auth errors; configure the corresponding security handlers for uniform Problem Details.
 
-## 8. Conditional GET: ETag, 304 và ResponseEntity
+## 8. Conditional GET: ETag, 304, and ResponseEntity
 
-Client đã lưu representation với `ETag: "article-42-v7"`:
+The client cached a representation with `ETag: "article-42-v7"`:
 
 ```http
 GET /api/articles/42 HTTP/1.1
 If-None-Match: "article-42-v7"
 ```
 
-Nếu chưa đổi, server trả `304 Not Modified` **không có body** cùng metadata cache; client dùng body đã lưu. Spring có thể đánh giá conditional request bằng `WebRequest.checkNotModified`:
+If unchanged, the server returns `304 Not Modified` **with no body** and cache metadata; the client reuses its cached body. Spring can evaluate conditional requests via `WebRequest.checkNotModified`:
 
 ```java
 @GetMapping("/api/articles/{id}")
@@ -422,12 +422,12 @@ ResponseEntity<ArticleView> getArticle(
     String etag = "\"article-" + a.id() + "-v" + a.version() + "\"";
     long modified = a.updatedAt().toEpochMilli();
 
-    // Đặt trước để response 304 vẫn có cache metadata.
+    // Set early so 304 responses still carry cache metadata.
     servletResponse.setHeader(HttpHeaders.CACHE_CONTROL,
         "public, max-age=60, must-revalidate");
 
     if (request.checkNotModified(etag, modified)) {
-        return null; // Framework đã set 304/validators, không body.
+        return null; // Framework sets 304/validators, no body.
     }
     return ResponseEntity.ok().eTag(etag)
         .lastModified(modified)
@@ -437,11 +437,11 @@ ResponseEntity<ArticleView> getArticle(
 }
 ```
 
-`ArticleSnapshot` và service là lớp minh họa; bổ sung imports theo dự án. **Kiểm tra existence, quyền và variant trước ETag**; không so `If-None-Match` bằng phép bằng chuỗi thô. Với GET/HEAD, `If-None-Match` ưu tiên hơn `If-Modified-Since`. Chỉ dùng `ResponseEntity.status(304).eTag(...).build()` khi precondition thực sự đã được đánh giá đúng.
+`ArticleSnapshot` and the service are illustrative; add imports per project. **Verify existence, permissions, and variant before checking ETag**; never compare `If-None-Match` with naive string equality. For GET/HEAD, `If-None-Match` takes precedence over `If-Modified-Since`. Only use `ResponseEntity.status(304).eTag(...).build()` when preconditions have actually been evaluated properly.
 
-## 9. Download: Resource, Content-Disposition và Range
+## 9. Downloads: Resource, Content-Disposition, and Range
 
-Download PDF cần trả đúng bytes và metadata:
+PDF downloads must emit accurate bytes and metadata:
 
 ```http
 HTTP/1.1 200 OK
@@ -475,22 +475,22 @@ ResponseEntity<Resource> download(
 }
 ```
 
-Cần quản lý lifecycle stream, xác thực quyền, size đúng và filename an toàn. Với file lớn, cân nhắc `StreamingResponseBody` hoặc signed URL; không dùng `ResponseEntity<byte[]>` để nạp toàn file vào RAM. **206 Partial Content** yêu cầu xử lý `Range`/`If-Range`, `Content-Range` và byte ranges thực; không chỉ đổi status sang 206.
+Manage stream lifecycles, verify permissions, supply accurate size, and sanitize filenames. For large files, consider `StreamingResponseBody` or signed URLs; never use `ResponseEntity<byte[]>` to buffer whole files in RAM. **206 Partial Content** requires proper `Range`/`If-Range`, `Content-Range`, and actual byte-range slicing—not merely changing the status to 206.
 
-## 10. Bảo mật: ResponseEntity không thay chính sách truy cập
+## 10. Security: ResponseEntity Does Not Replace Access Policies
 
-- **AuthN/AuthZ:** Spring Security xác minh caller; service kiểm tra tenant/resource trước khi tạo DTO hoặc ETag.
-- **Data minimization:** không serialize JPA entity, secrets, trường nội bộ hoặc thông tin tenant khác.
-- **Private cache:** `no-store` hoặc `private` theo chính sách; `Vary` không cho phép chia sẻ dữ liệu cá nhân.
-- **Safe headers:** không phản xạ `Host`, filename, path không tin cậy vào `Location`/`Content-Disposition`; không log token, cookie, signed URL.
-- **Safe errors:** `ProblemDetail` không lộ stack trace/SQL; 401/403 phải nhất quán dù filter chạy trước controller.
-- **Web security:** CORS/CSRF và security headers nên quản lý tập trung; `Access-Control-Allow-Origin: *` không an toàn cho response có credentials.
+- **AuthN/AuthZ:** Spring Security verifies the caller; the service checks tenant/resource permissions before constructing DTOs or ETags.
+- **Data minimization:** never serialize JPA entities, secrets, internal fields, or cross-tenant data.
+- **Private caching:** `no-store` or `private` per policy; `Vary` does not authorize sharing personal data.
+- **Safe headers:** never reflect untrusted `Host`, filenames, or paths into `Location`/`Content-Disposition`; never log tokens, cookies, or signed URLs.
+- **Safe errors:** `ProblemDetail` leaks no stack traces/SQL; 401/403 stay consistent even when filters run before controllers.
+- **Web security:** manage CORS/CSRF and security headers centrally; `Access-Control-Allow-Origin: *` is unsafe for credentialed responses.
 
-Ví dụ `ResponseEntity.ok(orderJpaEntity)` có thể trả `internalNote` không thuộc quyền. Sửa **DTO và authorization**, không phải chỉ sửa status.
+For example, `ResponseEntity.ok(orderJpaEntity)` could leak an unauthorized `internalNote`. Fix **DTOs and authorization**, not merely the status code.
 
-## 11. OpenAPI mô tả status, headers và body
+## 11. OpenAPI Describing Status, Headers, and Body
 
-Ví dụ rút gọn cho `POST /api/orders` và `PATCH /api/orders/{id}`:
+Abbreviated example for `POST /api/orders` and `PATCH /api/orders/{id}`:
 
 ```yaml
 openapi: 3.1.2
@@ -515,15 +515,15 @@ paths:
                 quantity: {type: integer, minimum: 1}
       responses:
         "201":
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               schema: {type: string}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/OrderView"}
-        "400": {description: Request sai}
-        "409": {description: Xung đột}
+        "400": {description: Invalid request}
+        "409": {description: Conflict}
   /api/orders/{id}:
     patch:
       parameters:
@@ -537,12 +537,12 @@ paths:
           schema: {type: string}
       responses:
         "204":
-          description: Đã cập nhật, không có body
+          description: Updated, no body
           headers:
             ETag:
               schema: {type: string}
-        "412": {description: ETag không khớp}
-        "428": {description: Thiếu điều kiện}
+        "412": {description: ETag mismatch}
+        "428": {description: Precondition missing}
 components:
   schemas:
     OrderView:
@@ -555,11 +555,11 @@ components:
         status: {type: string}
 ```
 
-Mẫu trên giản lược body PATCH để tập trung vào response; tài liệu hoàn chỉnh phải bổ sung request body, security và `application/problem+json`. **204 không khai báo `content`.** Công cụ sinh OpenAPI từ Spring có thể bỏ sót 201/Location, 204, ETag và domain errors: cần kiểm tra artifact và contract tests.
+The snippet omits the PATCH request body to focus on responses; complete docs must include request bodies, security schemes, and `application/problem+json`. **`204` declares no `content`.** Spring-based OpenAPI generators may omit 201/`Location`, `204`, `ETag`, and domain errors: inspect the generated artifact and run contract tests.
 
-## 12. Kiểm thử ba phần của response bằng MockMvc
+## 12. Testing All Three Parts of a Response with MockMvc
 
-`ResponseEntity` cần test **status + headers + body cùng nhau**, không chỉ `status().isOk()`. Ví dụ sau giả định có dữ liệu, service và security fixture phù hợp; **chưa chạy** trong dự án:
+`ResponseEntity` tests must assert **status + headers + body together**, not merely `status().isOk()`. The examples below assume suitable data, services, and security fixtures; **not executed** inside a project:
 
 ```java
 @SpringBootTest
@@ -603,47 +603,47 @@ class OrderResponseContractTest {
 }
 ```
 
-Cần imports JUnit/MockMvc, cấu hình Spring Security principal hoặc JWT giả, fixtures và exception handler. Không vô hiệu hóa auth chỉ để test status thuận tiện.
+Include JUnit/MockMvc imports, Spring Security principals or test JWTs, fixtures, and exception handlers. Never disable auth just to make status assertions convenient.
 
-| Test | Cần assert |
+| Test | What to Assert |
 |---|---|
-| RESP-01 GET | 200, JSON đúng schema, không lộ trường nội bộ |
-| RESP-02 POST | 201 + Location, body có ID, idempotency không tạo trùng |
-| RESP-03 async | 202 + job URL và trạng thái |
-| RESP-04 PATCH/DELETE | 204, body rỗng |
-| RESP-05 If-Match cũ/thiếu | 412/428, không ghi DB, Problem Details |
-| RESP-06 conditional GET | 304 rỗng khi khớp; 200 + ETag mới khi đổi |
-| RESP-07 negotiation | 406/415 theo policy |
-| RESP-08 security | 401/403/404 và tenant isolation |
-| RESP-09 download | MIME, disposition, size, bytes/Range đúng |
-| RESP-10 cache/proxy | Private data không lộ, gateway không sửa hỏng Location/ETag |
+| RESP-01 GET | 200, JSON matches schema, no internal fields leaked |
+| RESP-02 POST | 201 + Location, body has ID, idempotency prevents duplicates |
+| RESP-03 async | 202 + job URL and status |
+| RESP-04 PATCH/DELETE | 204, empty body |
+| RESP-05 stale/missing `If-Match` | 412/428, DB unchanged, Problem Details |
+| RESP-06 conditional GET | Empty 304 on match; 200 + new ETag on change |
+| RESP-07 negotiation | 406/415 per policy |
+| RESP-08 security | 401/403/404 and tenant isolation |
+| RESP-09 download | Accurate MIME, disposition, size, bytes/Range |
+| RESP-10 cache/proxy | Private data never leaked; gateway does not corrupt Location/ETag |
 
-MockMvc không kiểm tra hết reverse proxy/CDN; có cache, download hoặc 401 từ gateway thì bổ sung **integration test qua đường HTTP thật**.
+MockMvc does not exercise reverse proxies/CDNs fully; when caching, downloads, or gateway 401s matter, add **integration tests over the real HTTP path**.
 
-## 13. Phản mẫu thường gặp
+## 13. Common Anti-Patterns
 
-| Phản mẫu | Cách đúng |
+| Anti-Pattern | Right Approach |
 |---|---|
-| `ok(null)` cho resource không tồn tại | 404, Problem Details nếu cần |
-| `204`/`304` nhưng gửi JSON | Không có body; muốn body chọn status khác |
-| POST tạo resource trả 200 mặc định | 201 + Location khi thực sự tạo |
-| `202` nhưng coi job đã hoàn tất | Trả job/status URL theo hợp đồng |
-| JPA entity làm response | DTO được kiểm tra quyền và schema |
-| Tự ghép JSON trong String | Dùng converter/Jackson |
-| ETag cố định/không xét precondition | Validator theo biểu diễn + kiểm tra chuẩn HTTP |
-| Mọi exception đều thành 500/403 | Map 400/404/409/412/428 và auth đúng |
-| Cache `public` cho tenant | `private/no-store`, test CDN |
-| 206 chỉ bằng cách đổi status | Implement Range, Content-Range, bytes đúng |
+| `ok(null)` for missing resources | `404`, Problem Details as needed |
+| `204`/`304` sending JSON | No body; pick another status if a body is needed |
+| POST creating a resource returning default 200 | `201 + Location` when actually created |
+| `202` assuming the job already finished | Return job/status URL per contract |
+| JPA entity as response | DTO verified for permissions and schema |
+| Hand-building JSON in `String` | Use converters/Jackson |
+| Static ETag / ignoring preconditions | Representation-based validator + HTTP-compliant checks |
+| Mapping all exceptions to 500/403 | Map 400/404/409/412/428 and auth cleanly |
+| `public` cache for tenant data | `private`/`no-store`, test CDN |
+| `206` merely by changing status code | Implement `Range`, `Content-Range`, and exact byte slices |
 
-Giữ `ResponseEntity` ở HTTP adapter; service/repository trả **domain outcome** để nghiệp vụ không phụ thuộc Spring MVC.
+Keep `ResponseEntity` in the HTTP adapter; let services/repositories return **domain outcomes** so business logic stays independent of Spring MVC.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài A — Chọn status, header, body
+### Exercise A — Choosing Status, Headers, and Body
 
-Viết `ResponseEntity` cho: GET đơn hàng (200), POST tạo đơn (201 + Location), báo cáo chạy nền (202 + job link), PATCH thành công không body (204), `If-Match` cũ (412 + Problem Details), GET với ETag không đổi (304 không body). Phân biệt `ok(null)` và `noContent()`.
+Write `ResponseEntity` expressions for: GET order (200), POST create order (201 + Location), background report (202 + job link), successful PATCH without body (204), stale `If-Match` (412 + Problem Details), GET with unchanged ETag (304 no body). Contrast `ok(null)` and `noContent()`.
 
-### Bài B — Review controller
+### Exercise B — Controller Review
 
 ```java
 @PostMapping("/api/orders")
@@ -652,31 +652,31 @@ ResponseEntity<?> create(@RequestBody OrderEntity entity) {
 }
 ```
 
-Chỉ ra lỗi liên quan DTO, validation, tenant authorization, idempotency, 201/Location và transaction. Viết lại theo `controller → service → ResponseEntity`.
+Identify flaws regarding DTOs, validation, tenant authorization, idempotency, 201/Location, and transactions. Rewrite following `controller → service → ResponseEntity`.
 
-### Bài C — Conditional GET và bảo mật
+### Exercise C — Conditional GET and Security
 
-Thiết kế `GET /api/articles/{id}` có ETag/Last-Modified, 304 không body và hai MockMvc tests cho 200/304. Thêm `PATCH /api/orders/{id}` dùng `If-Match`, trả 428 khi thiếu, 412 khi cũ; chứng minh DB không đổi và tenant khác không truy cập được.
+Design `GET /api/articles/{id}` with ETag/`Last-Modified`, bodyless 304, and two MockMvc tests for 200/304. Add `PATCH /api/orders/{id}` using `If-Match`, returning 428 when missing and 412 when stale; prove DB stays unchanged and other tenants cannot access it.
 
-### Bài D — Download
+### Exercise D — Download
 
-API trả PDF 200 MB: chọn `Resource`, `StreamingResponseBody` hoặc signed URL. Nêu Content-Type, Content-Disposition, size, cache policy, quyền và kiểm thử streaming. Vì sao không nên dùng `byte[]`? Khi nào cần thực thi Range để trả 206?
+An API serves a 200 MB PDF: choose among `Resource`, `StreamingResponseBody`, or signed URL. Specify `Content-Type`, `Content-Disposition`, size, cache policy, permissions, and streaming tests. Why avoid `byte[]`? When must `Range` be implemented to return 206?
 
-## 15. Checklist trước production
+## 15. Pre-Production Checklist
 
-- [ ] Mỗi endpoint có **status, headers, body** và OpenAPI tương ứng.
-- [ ] 201 có Location; 202 có cơ chế theo dõi; 204/304 **không body**.
-- [ ] DTO không lộ entity/PII; validation và content negotiation được kiểm thử.
-- [ ] Headers Location/ETag/Cache-Control/Vary/Content-Disposition đúng semantics.
-- [ ] Conditional GET đánh giá validator đúng; PATCH có 412/428 và atomic version check.
-- [ ] Spring Security và error advice cho 401/403/Problem Details nhất quán.
-- [ ] Response tenant không bị shared cache; kiểm tra CDN/gateway khi áp dụng.
-- [ ] Download không nạp toàn file vào RAM; chỉ công bố Range nếu hỗ trợ thật.
-- [ ] MockMvc assert **status + headers + body** cùng side effect, security và lỗi.
-- [ ] `ResponseEntity` chỉ nằm ở HTTP layer, không đưa vào domain/repository.
+- [ ] Every endpoint has matching **status, headers, body**, and OpenAPI docs.
+- [ ] `201` includes `Location`; `202` includes tracking; `204/304` have **no body**.
+- [ ] DTOs leak no entities/PII; validation and content negotiation are tested.
+- [ ] `Location`/`ETag`/`Cache-Control`/`Vary`/`Content-Disposition` headers match HTTP semantics.
+- [ ] Conditional GET evaluates validators accurately; PATCH enforces 412/428 and atomic version checks.
+- [ ] Spring Security and error advice deliver consistent 401/403/Problem Details.
+- [ ] Tenant responses are not shared-cached; CDN/gateway verified where applicable.
+- [ ] Downloads never load whole files into RAM; advertise `Range` only if genuinely supported.
+- [ ] MockMvc asserts **status + headers + body** alongside side effects, security, and errors.
+- [ ] `ResponseEntity` stays in the HTTP layer, out of domain/repository layers.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**`ResponseEntity<T>` là công cụ ở biên HTTP** để thể hiện chính xác một kết quả API: **status nói điều gì đã xảy ra, headers cung cấp metadata/điều khiển giao thức, body mang biểu diễn khi được phép**. Nó hỗ trợ `201 + Location`, `202 + job link`, `204 không body`, `ETag/Cache-Control`, download và Problem Details; nhưng **không tự bảo đảm** transaction, phân quyền, idempotency hay tính đúng của validator.
+**`ResponseEntity<T>` is the HTTP-boundary tool** for expressing an API outcome accurately: **status tells what happened, headers carry metadata/protocol controls, and body holds the representation when permitted**. It supports `201 + Location`, `202 + job link`, `bodyless 204`, `ETag/Cache-Control`, downloads, and Problem Details; yet it **does not automatically guarantee** transactions, authorization, idempotency, or validator correctness.
 
-Với REST API được thiết kế tốt, `ResponseEntity` chỉ là bước chuyển **kết quả nghiệp vụ đã xác thực** sang một HTTP contract rõ ràng. Hãy kiểm chứng cả ba phần bằng test và giữ một chính sách lỗi/bảo mật thống nhất — đó mới là giá trị của việc kiểm soát response trong Spring MVC.
+In a well-designed REST API, `ResponseEntity` is simply the adapter translating a **verified business outcome** into an explicit HTTP contract. Verify all three parts with tests and maintain a unified error/security policy—that is the real payoff of controlling responses in Spring MVC.

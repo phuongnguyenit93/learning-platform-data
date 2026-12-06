@@ -1,79 +1,79 @@
-# Gom nhóm, lấy mẫu và giảm tần suất khi truyền dữ liệu thời gian thực
+# Batching, Sampling, and Throttling for Realtime Data Transmission
 
-Trong hệ thống realtime, nguồn dữ liệu có thể phát hàng nghìn sự kiện mỗi giây trong khi client chỉ cần cập nhật màn hình vài lần mỗi giây. Nếu gửi từng sự kiện, hệ thống phải trả chi phí cho nhiều frame, metadata, callback, encode/decode và lần xử lý nhỏ. Nếu gom quá nhiều sự kiện hoặc giảm tần suất quá mạnh, dữ liệu đến chậm và có thể mất những thay đổi quan trọng.
+In a realtime system, a data source can emit thousands of events per second while a client only needs screen updates a few times per second. Sending every single event incurs the overhead of many frames, metadata, callbacks, encode/decode steps, and tiny processing cycles. Batching too many events or throttling too aggressively delays data and risks missing important changes.
 
-Ba kỹ thuật thường dùng để cân bằng chi phí và độ trễ là:
+Three common techniques to balance cost and latency are:
 
-- **Gom nhóm (batching)**: kết hợp nhiều sự kiện thành một payload hoặc một đơn vị xử lý.
-- **Lấy mẫu (sampling)**: chỉ chọn một phần dữ liệu đại diện theo thời gian, số lượng hoặc quy tắc nghiệp vụ.
-- **Giảm tần suất (throttling/rate control)**: giới hạn số lần phát hoặc xử lý trong một khoảng thời gian.
+- **Batching**: combining multiple events into a single payload or processing unit.
+- **Sampling**: selecting only a representative subset of data by time, count, or business rule.
+- **Throttling / rate control**: limiting how often items are emitted or processed within a time interval.
 
-Các kỹ thuật này có mục tiêu khác nhau và có thể kết hợp. Ví dụ, hệ thống telemetry có thể gom tối đa 100 mẫu hoặc chờ 200 ms, sau đó chỉ gửi trạng thái mới nhất mỗi 250 ms cho dashboard. Trong khi đó, cảnh báo vượt ngưỡng vẫn phải được gửi ngay và không được loại bỏ bởi sampling.
+These techniques serve different goals and can be combined. For example, a telemetry system might batch up to 100 samples or wait 200 ms, then send only the latest state every 250 ms to a dashboard. Meanwhile, threshold-breach alerts must still be sent immediately and must not be dropped by sampling.
 
-## 1. Khi nào cần tối ưu luồng dữ liệu?
+## 1. When Should You Optimize a Data Stream?
 
-Giả sử một thiết bị gửi 2.000 phép đo mỗi giây. Mỗi phép đo chỉ có vài trường, nhưng nếu mỗi phép đo tạo một request riêng, server phải xử lý 2.000 lần định tuyến, decode, dispatch và phản hồi. Nếu dashboard chỉ vẽ biểu đồ 4 lần mỗi giây, phần lớn cập nhật trung gian có thể không tạo thêm giá trị hiển thị.
+Suppose a device sends 2,000 measurements per second. Each measurement has only a few fields, yet if every measurement triggers a separate request, the server has to perform routing, decoding, dispatching, and responding 2,000 times. If a dashboard only renders a chart 4 times per second, most intermediate updates add no display value.
 
-Một số tình huống phổ biến:
+Common situations:
 
-- Telemetry, cảm biến, CPU, memory hoặc network metrics phát dữ liệu liên tục.
-- Bảng giá hoặc trạng thái tồn kho thay đổi nhanh hơn tốc độ màn hình cần cập nhật.
-- Vị trí xe hoặc thiết bị được cập nhật nhiều lần trong một giây.
-- Log và sự kiện vận hành có lưu lượng lớn, cần gom trước khi chuyển sang dịch vụ phân tích.
-- Client di động hoặc mạng yếu không thể tiêu thụ mọi sự kiện nguồn.
+- Telemetry, sensors, CPU, memory, or network metrics emitting continuously.
+- Price boards or inventory states changing faster than the screen needs to refresh.
+- Vehicle or device locations updating multiple times per second.
+- High-volume operational logs and events that should be batched before forwarding to analytics services.
+- Mobile clients or weak networks unable to consume every source event.
 
-Trước khi tối ưu, hãy xác định mục tiêu: giảm số message, giảm byte truyền, giảm tải xử lý, giới hạn độ trễ, hay giữ lại các sự kiện quan trọng. Một kỹ thuật không thể tối ưu tất cả mục tiêu cùng lúc.
+Before optimizing, clarify the goal: reducing message count, reducing bytes transmitted, reducing processing load, bounding latency, or preserving critical events. No single technique optimizes all goals at once.
 
-## 2. Phân biệt batching, sampling và throttling
+## 2. Distinguishing Batching, Sampling, and Throttling
 
-| Kỹ thuật | Cách hoạt động | Dữ liệu bị bỏ? | Tác động chính |
+| Technique | How It Works | Data Dropped? | Primary Effect |
 |---|---|---|---|
-| Batching | Gom nhiều event thành một batch | Không, nếu batch được giữ nguyên đầy đủ | Giảm số lần gửi và overhead trên mỗi event |
-| Sampling | Chọn một phần event hoặc giá trị đại diện | Có thể có | Giảm lượng dữ liệu cần truyền/xử lý |
-| Throttling | Giới hạn số lần phát trong một khoảng thời gian | Tùy chính sách: có thể bỏ, giữ đầu tiên hoặc giữ mới nhất | Giới hạn tần suất cập nhật |
-| Aggregation | Tính min/max/avg/count hoặc trạng thái tổng hợp từ nhiều event | Không giữ từng event riêng lẻ; giữ thông tin tổng hợp | Giảm dữ liệu nhưng bảo toàn một số đặc tính thống kê |
-| Backpressure | Consumer yêu cầu số phần tử mà nó có thể xử lý | Không nhất thiết; upstream được điều tiết nếu hỗ trợ | Điều phối tốc độ producer/consumer |
+| Batching | Groups multiple events into one batch | No, if the batch is kept intact | Reduces send frequency and per-event overhead |
+| Sampling | Selects a subset of events or representative values | Possibly | Reduces volume of data to transmit/process |
+| Throttling | Limits emission count within a time window | Depends on policy: may drop, keep first, or keep latest | Limits update frequency |
+| Aggregation | Computes min/max/avg/count or summary state from many events | Does not keep individual events; keeps summary info | Reduces data while preserving some statistical properties |
+| Backpressure | Consumer requests how many elements it can process | Not necessarily; upstream is throttled if supported | Coordinates producer/consumer speeds |
 
-Ví dụ: 500 phép đo trong một giây có thể được gom thành 5 batch, mỗi batch 100 mẫu. Nếu dashboard chỉ cần một điểm mỗi 250 ms, có thể lấy mẫu trạng thái mới nhất 4 lần/giây. Nếu mục tiêu là phân tích chất lượng tín hiệu, thay vì bỏ mẫu, hãy gửi `min`, `max`, `average`, `count` và `last` của từng cửa sổ.
+Example: 500 measurements in one second can be grouped into 5 batches of 100 samples each. If a dashboard only needs one point every 250 ms, it can sample the latest state 4 times/second. If the goal is analyzing signal quality, rather than dropping samples, send `min`, `max`, `average`, `count`, and `last` for each window.
 
-## 3. Chọn chính sách theo loại dữ liệu
+## 3. Choosing a Policy by Data Type
 
-Không phải dữ liệu realtime nào cũng được phép giảm. Hãy phân loại trước khi áp dụng operator:
+Not all realtime data may be reduced. Classify data before applying operators:
 
-| Loại dữ liệu | Chiến lược phù hợp | Vì sao |
+| Data Type | Appropriate Strategy | Why |
 |---|---|---|
-| Trạng thái hiện tại như nhiệt độ hoặc vị trí mới nhất | Sampling giữ giá trị mới nhất | Client thường chỉ cần trạng thái gần nhất |
-| Telemetry cần xu hướng | Aggregation theo cửa sổ thời gian | Giữ min/max/avg/count thay vì mọi mẫu |
-| Log hoặc metric số lượng lớn | Batching theo số lượng và thời gian | Giảm overhead nhưng vẫn giữ từng event |
-| Cập nhật UI có thể gộp | Throttling hoặc debounce | Tránh render quá thường xuyên |
-| Cảnh báo an toàn, thanh toán, lệnh điều khiển | Không sampling/drop; dùng delivery và acknowledgement phù hợp | Mất một event có thể gây hậu quả nghiệp vụ |
-| Sự kiện cần kiểm toán | Lưu bền vững rồi phân phối theo batch | Không được thay thế bản ghi gốc bằng mẫu đại diện |
+| Current state such as latest temperature or location | Sampling keeping the latest value | Clients usually only need the most recent state |
+| Telemetry needing trends | Time-window aggregation | Keeps min/max/avg/count instead of every sample |
+| High-volume logs or metrics | Count-and-time batching | Cuts overhead while preserving individual events |
+| Mergeable UI updates | Throttling or debounce | Avoids overly frequent re-renders |
+| Safety alerts, payments, control commands | No sampling/dropping; use appropriate delivery and acknowledgements | Losing one event can have business consequences |
+| Auditable events | Persist durably, then distribute in batches | Original records must not be replaced by representative samples |
 
-Một thiết kế thường tách hai luồng: luồng đầy đủ được lưu hoặc chuyển tới hệ thống xử lý tin cậy; luồng đã sampling/aggregation phục vụ dashboard. Không dùng dữ liệu đã giảm tần suất làm nguồn dữ liệu kiểm toán hoặc đối soát.
+A common design separates two streams: the full stream is persisted or forwarded to reliable processing; the sampled/aggregated stream serves dashboards. Never use rate-reduced data as the source for auditing or reconciliation.
 
-## 4. Batching theo số lượng và thời gian
+## 4. Batching by Count and Time
 
-Nếu chỉ gom theo số lượng, batch có thể chờ rất lâu khi lưu lượng thấp. Nếu chỉ gom theo thời gian, batch có thể chứa quá nhiều phần tử khi lưu lượng tăng đột biến. Thực tế thường dùng hai điều kiện cùng lúc:
+If you batch only by count, a batch can wait too long during low traffic. If you batch only by time, a batch can hold too many elements during traffic spikes. In practice, both conditions are used together:
 
-- Gửi khi đủ `maxBatchSize` phần tử.
-- Hoặc gửi khi đã hết `maxWait`, dù batch chưa đầy.
+- Send when `maxBatchSize` elements are reached.
+- Or send when `maxWait` expires, even if the batch is not full.
 
-Ví dụ: tối đa 100 event hoặc 200 ms, điều kiện nào tới trước sẽ kích hoạt batch. Điều này giới hạn cả kích thước batch và độ trễ chờ gom nhóm.
+For example: up to 100 events or 200 ms, whichever comes first triggers the batch. This bounds both batch size and batching wait latency.
 
-### Dùng Reactor bufferTimeout
+### Using Reactor bufferTimeout
 
-`bufferTimeout(maxSize, maxTime)` gom các phần tử thành `List<T>`. Batch được phát khi đạt kích thước tối đa hoặc hết thời gian chờ:
+`bufferTimeout(maxSize, maxTime)` collects elements into a `List<T>`. A batch is emitted when the max size is reached or the wait time expires:
 
 ```java
 Flux<List<MetricEvent>> batches = metricSource
     .bufferTimeout(100, Duration.ofMillis(200));
 ```
 
-Nếu nguồn phát đều, batch thường đầy trước khi hết 200 ms. Nếu nguồn thưa, timer giúp batch nhỏ vẫn được gửi để không chờ vô hạn. Cần đặt `maxSize` và `maxTime` theo kích thước payload, tốc độ nguồn và SLA độ trễ.
+If the source emits steadily, batches usually fill before 200 ms elapses. If the source is sparse, the timer ensures small batches still get sent instead of waiting forever. Tune `maxSize` and `maxTime` to payload size, source rate, and latency SLAs.
 
-### Tạo DTO đại diện cho một batch
+### Creating a DTO Representing a Batch
 
-Nên có schema rõ ràng cho batch thay vì gửi một `List` không có ngữ cảnh:
+Use an explicit schema for a batch rather than sending a contextless `List`:
 
 ```java
 public record MetricEvent(
@@ -89,7 +89,7 @@ public record MetricBatch(
 ) {}
 ```
 
-Tạo batch từ luồng event:
+Create batches from the event stream:
 
 ```java
 Flux<MetricBatch> batches = metricSource
@@ -102,11 +102,11 @@ Flux<MetricBatch> batches = metricSource
     ));
 ```
 
-Ví dụ dùng `List.getFirst()` yêu cầu Java 21. Nếu project dùng Java 17, thay bằng `events.get(0)`. Đoạn mã giả định `metricSource` đã được giới hạn vào một device/partition. Trong thực tế, chỉ gom event cùng device/tenant/partition vào một batch; không lấy device ID từ phần tử đầu tiên nếu batch có thể chứa nhiều thiết bị. Nếu cần gom nhiều partition, hãy tách luồng theo khóa trước khi buffer và đặt giới hạn cho số partition hoạt động.
+This example uses `List.getFirst()`, which requires Java 21. If the project uses Java 17, replace it with `events.get(0)`. The snippet assumes `metricSource` is already scoped to one device/partition. In practice, only batch events from the same device/tenant/partition together; do not take the device ID from the first element if a batch might contain multiple devices. If you need to batch across multiple partitions, split the stream by key before buffering and cap the number of active partitions.
 
-### Dùng windowTimeout khi cần xử lý theo cửa sổ
+### Using windowTimeout for Windowed Processing
 
-`windowTimeout(maxSize, maxTime)` tạo các `Flux<T>` con thay vì gom ngay thành `List<T>`. Cách này hữu ích khi muốn xử lý từng phần tử trong cửa sổ bằng pipeline reactive:
+`windowTimeout(maxSize, maxTime)` creates inner `Flux<T>` windows instead of immediately collecting into `List<T>`. This is useful when you want to process elements in a window with reactive pipelines:
 
 ```java
 Flux<MetricSummary> summaries = metricSource
@@ -116,37 +116,37 @@ Flux<MetricSummary> summaries = metricSource
         .map(this::summarize));
 ```
 
-`bufferTimeout` thuận tiện khi service cần một collection; `windowTimeout` phù hợp khi muốn áp dụng pipeline lên từng cửa sổ. Dù dùng operator nào, vẫn cần giới hạn số phần tử và kích thước byte của batch.
+`bufferTimeout` is convenient when the service needs a collection; `windowTimeout` fits when applying a pipeline to each window. Whichever operator you use, bound both the element count and byte size of the batch.
 
-Các cửa sổ của `bufferTimeout`/`windowTimeout` dựa trên processing time của subscription, không tự căn theo mốc đồng hồ như đầu mỗi phút. Nếu cần bucket căn theo wall clock hoặc event time, hãy tính bucket key từ timestamp và quản lý cửa sổ tương ứng ở tầng ứng dụng.
+The windows of `bufferTimeout`/`windowTimeout` are based on subscription processing time, not aligned to wall-clock boundaries like the top of every minute. If you need buckets aligned to wall clock or event time, compute the bucket key from the timestamp and manage windows at the application layer.
 
-## 5. Giới hạn kích thước byte của batch
+## 5. Bounding Batch Byte Size
 
-Giới hạn số phần tử chưa chắc giới hạn được dung lượng. Một batch gồm 100 ID ngắn khác rất nhiều so với 100 payload JSON chứa văn bản dài hoặc dữ liệu nhị phân.
+Bounding element count does not necessarily bound size. A batch of 100 short IDs differs vastly from 100 JSON payloads containing long text or binary data.
 
-Khi thiết kế batch, cần đặt:
+When designing batches, specify:
 
-- `maxBatchSize`: số event tối đa.
-- `maxBatchBytes`: tổng dung lượng encode tối đa.
-- `maxWait`: thời gian tối đa một event chờ trong batch.
-- Giới hạn kích thước từng event và metadata.
-- Chính sách cho event vượt giới hạn: từ chối, gửi riêng nếu hợp lệ, hoặc ghi vào kho bền vững.
+- `maxBatchSize`: maximum event count.
+- `maxBatchBytes`: maximum total encoded size.
+- `maxWait`: maximum time an event waits in a batch.
+- Size limits for individual events and metadata.
+- Policy for oversized events: reject, send individually if valid, or write to durable storage.
 
-Ví dụ, nếu payload inbound tối đa là 64 KB, không nên cấu hình batch mục tiêu đúng 64 KB vì còn overhead serialization, metadata và framing. Hãy dành khoảng trống an toàn và kiểm tra kích thước sau encode ở nơi phù hợp. `bufferTimeout` chỉ giới hạn số phần tử và thời gian; nó không tự giới hạn tổng byte.
+For example, if the max inbound payload is 64 KB, do not set the target batch size to exactly 64 KB because of serialization, metadata, and framing overhead. Leave headroom and check encoded size where appropriate. `bufferTimeout` only limits element count and time; it does not bound total bytes automatically.
 
-Nếu một event có thể rất lớn, hãy kiểm tra kích thước event trước khi đưa vào batch. Không chia một payload tùy ý thành nhiều event mà không có giao thức ghép lại, vì server có thể không biết thứ tự, tính toàn vẹn hoặc ranh giới dữ liệu ban đầu.
+If an event can be very large, check its size before adding it to a batch. Do not arbitrarily split a payload across multiple events without a reassembly protocol, because the server may not know the original order, integrity, or data boundaries.
 
-## 6. Aggregation: giữ thông tin thay vì giữ mọi mẫu
+## 6. Aggregation: Keeping Information Instead of Every Sample
 
-Sampling bỏ một phần event; aggregation tính giá trị đại diện cho một nhóm event. Với telemetry, các thống kê thường hữu ích là:
+Sampling discards a portion of events; aggregation computes a representative value for a group of events. For telemetry, useful statistics commonly include:
 
-- `count`: số mẫu trong cửa sổ.
-- `min` và `max`: biên độ biến động.
-- `average`: giá trị trung bình.
-- `last`: giá trị mới nhất.
-- `sum`: tổng, phù hợp với counter hoặc lượng tích lũy.
+- `count`: number of samples in the window.
+- `min` and `max`: range of variation.
+- `average`: mean value.
+- `last`: most recent value.
+- `sum`: total, suitable for counters or cumulative quantities.
 
-Ví dụ DTO tổng hợp:
+Example summary DTO:
 
 ```java
 public record MetricSummary(
@@ -161,7 +161,7 @@ public record MetricSummary(
 ) {}
 ```
 
-Tính summary cho một batch:
+Computing the summary for a batch:
 
 ```java
 MetricSummary summarize(List<MetricEvent> events) {
@@ -183,49 +183,49 @@ MetricSummary summarize(List<MetricEvent> events) {
 }
 ```
 
-Ví dụ trên giả định event đã được sắp xếp theo timestamp và cùng một device. Nếu dữ liệu đến trễ hoặc không đúng thứ tự, cần xác định rõ `windowStart`, `windowEnd` theo event time và chính sách xử lý late event; không mặc định phần tử cuối cùng luôn là event mới nhất theo thời gian.
+This example assumes events are already sorted by timestamp and belong to the same device. If data can arrive late or out of order, explicitly define `windowStart`, `windowEnd` by event time, and a late-event handling policy; do not assume the last element in the list is always the newest chronologically.
 
-Aggregation phù hợp với dashboard và phân tích xu hướng. Nếu cần điều tra chi tiết từng sự kiện, hãy lưu raw event ở một luồng riêng trước khi tổng hợp.
+Aggregation suits dashboards and trend analysis. If detailed investigation of individual events is needed, persist raw events on a separate stream before aggregating.
 
-## 7. Sampling theo thời gian với Reactor
+## 7. Time-Based Sampling with Reactor
 
-Với trạng thái thay đổi nhanh nhưng client chỉ cần giá trị mới nhất định kỳ, `sample(Duration)` là lựa chọn phù hợp. Operator lấy giá trị gần nhất trong mỗi khoảng lấy mẫu:
+For fast-changing state where clients only need the latest value periodically, `sample(Duration)` is a suitable choice. The operator picks the most recent value in each sampling interval:
 
 ```java
 Flux<MetricEvent> latestEvery250ms = metricSource
     .sample(Duration.ofMillis(250));
 ```
 
-Ví dụ, nếu nguồn phát 50 giá trị trong 250 ms, client nhận giá trị mới nhất của khoảng đó. Đây là lựa chọn cho trạng thái hiển thị, không phù hợp cho event mà từng lần phát đều quan trọng.
+For example, if the source emits 50 values within 250 ms, the client receives the latest value of that interval. This fits display state, not events where every emission matters.
 
-Nếu cần giữ event đầu tiên sau mỗi khoảng thời gian rồi bỏ các event đến trong thời gian còn lại, có thể dùng `sampleFirst`:
+If you need to keep the first event in each interval and drop subsequent events for the rest of the window, use `sampleFirst`:
 
 ```java
 Flux<MetricEvent> firstEvery250ms = metricSource
     .sampleFirst(signal -> Mono.delay(Duration.ofMillis(250)));
 ```
 
-Hai chính sách khác nhau:
+Two different policies:
 
-| Operator | Giữ lại | Trường hợp phù hợp |
+| Operator | Retains | Appropriate Use Case |
 |---|---|---|
-| `sample(Duration)` | Giá trị mới nhất của mỗi khoảng | Trạng thái mới nhất cho UI |
-| `sampleFirst(...)` | Giá trị đầu tiên, rồi bỏ các giá trị trong cửa sổ | Chỉ cần biết một lần xuất hiện trong mỗi khoảng |
+| `sample(Duration)` | Latest value of each interval | Latest state for UI |
+| `sampleFirst(...)` | First value, then drops values during the window | Only need to know an occurrence once per interval |
 
-Sampling theo thời gian thường phát ít phần tử hơn nguồn. Nó không bảo đảm phát đúng một phần tử mỗi cửa sổ nếu cửa sổ không có dữ liệu.
+Time-based sampling generally emits fewer elements than the source. It does not guarantee emitting one element per window if no data arrived during that window.
 
-## 8. Throttle, debounce và distinctUntilChanged
+## 8. Throttle, Debounce, and distinctUntilChanged
 
-Các operator giảm tần suất thường bị nhầm lẫn:
+Rate-reduction operators are often confused:
 
-| Kỹ thuật | Hành vi | Ví dụ sử dụng |
+| Technique | Behavior | Usage Example |
 |---|---|---|
-| Throttle-first | Cho event đầu tiên đi qua, bỏ event tiếp theo trong khoảng khóa | Không xử lý nút bấm lặp liên tục |
-| Sample/throttle-last | Định kỳ phát event mới nhất | Cập nhật trạng thái UI |
-| Debounce | Chỉ phát event khi không có event mới trong một khoảng chờ | Chờ người dùng ngừng nhập tìm kiếm |
-| `distinctUntilChanged` | Bỏ các giá trị liên tiếp không thay đổi | Không gửi lại trạng thái giống hệt |
+| Throttle-first | Lets the first event through, drops subsequent events during the cooldown window | Ignoring repeated rapid button clicks |
+| Sample/throttle-last | Periodically emits the latest event | Updating UI state |
+| Debounce | Emits an event only when no new events arrive within a quiet window | Waiting for a user to stop typing a search query |
+| `distinctUntilChanged` | Drops consecutive unchanged values | Avoiding resending identical state |
 
-Ví dụ debounce với `sampleTimeout`:
+Debounce example with `sampleTimeout`:
 
 ```java
 Flux<String> searchTerms = keyStrokes
@@ -233,32 +233,32 @@ Flux<String> searchTerms = keyStrokes
     .sampleTimeout(term -> Mono.delay(Duration.ofMillis(300)));
 ```
 
-Mỗi ký tự mới tạo một timer. Nếu có ký tự tiếp theo trước khi timer hoàn tất, timer trước bị thay thế; chỉ giá trị cuối cùng sau 300 ms yên lặng được phát. Debounce phù hợp cho tìm kiếm, nhưng không phù hợp cho telemetry liên tục vì khi nguồn không ngừng phát, giá trị có thể không bao giờ được phát.
+Each new character starts a timer. If another character arrives before the timer finishes, the previous timer is replaced; only the final value after 300 ms of silence is emitted. Debounce fits search input, but not continuous telemetry because if the source never stops emitting, values may never be emitted.
 
-Ví dụ loại bỏ trạng thái trùng liên tiếp:
+Example eliminating consecutive duplicate states:
 
 ```java
 Flux<DeviceState> stateChanges = deviceStateSource
     .distinctUntilChanged();
 ```
 
-Với record, `distinctUntilChanged()` so sánh theo `equals`. Nó chỉ loại bỏ phần tử giống phần tử liền trước; không phải cơ chế deduplicate mọi event từng xuất hiện. Nếu cần chống event gửi lại sau reconnect, hãy dùng event ID và kho dedup có TTL hoặc lưu bền vững, tránh giữ một tập ID vô hạn trong bộ nhớ.
+For records, `distinctUntilChanged()` compares using `equals`. It only removes elements identical to the immediately preceding element; it is not a mechanism to deduplicate every event ever seen. If you need protection against resent events after reconnects, use event IDs and a TTL-bounded or durable dedup store, avoiding an unbounded set of IDs in memory.
 
-## 9. Giảm tần suất không giống giới hạn tốc độ cứng
+## 9. Rate Reduction Is Not a Hard Rate Limiter
 
-Một số operator có tên gần giống nhau nhưng tác động khác nhau:
+Several similarly named operators have different effects:
 
-- `sample`/`sampleFirst` chọn hoặc bỏ event theo cửa sổ thời gian.
-- `limitRate(n)` điều chỉnh số phần tử Reactor yêu cầu upstream trong các đợt prefetch; nó không đặt giới hạn cố định theo giây.
-- `delayElements(d)` tạo khoảng cách thời gian giữa các phần tử được phát nhưng có thể làm tăng backlog và độ trễ.
-- Rate limiter token bucket/sliding window từ chối hoặc trì hoãn request khi vượt quota trong một khoảng thời gian.
-- RSocket `REQUEST_N` là credit-based flow control cho stream, giới hạn số payload responder được phép phát theo demand; nó không giới hạn request mới mỗi giây hoặc số byte của payload.
+- `sample`/`sampleFirst` select or drop events by time window.
+- `limitRate(n)` adjusts how many elements Reactor requests from upstream in prefetch batches; it does not enforce a fixed per-second rate limit.
+- `delayElements(d)` inserts time spacing between emitted elements but can increase backlog and latency.
+- Token-bucket / sliding-window rate limiters reject or delay requests when a quota in a time window is exceeded.
+- RSocket `REQUEST_N` is credit-based flow control for a stream, capping how many payloads the responder may emit per demand; it does not limit new requests per second or payload byte size.
 
-Nếu yêu cầu là “mỗi user tối đa 20 request/giây”, hãy dùng rate limiter theo principal/tenant/route. Nếu yêu cầu là “dashboard chỉ nhận trạng thái mới nhất 4 lần/giây”, hãy dùng sampling. Nếu yêu cầu là “mỗi lần gửi tối đa 100 event”, hãy dùng batching.
+If the requirement is "at most 20 requests/second per user", use a rate limiter keyed by principal/tenant/route. If the requirement is "dashboard receives the latest state 4 times/second", use sampling. If the requirement is "at most 100 events per send", use batching.
 
-## 10. Kết hợp batching và sampling trước khi gửi qua RSocket
+## 10. Combining Batching and Sampling Before Sending Over RSocket
 
-Một pipeline telemetry có thể gom các event thành batch rồi gửi qua `request-channel`:
+A telemetry pipeline can group events into batches and send them over `request-channel`:
 
 ```java
 Flux<MetricBatch> batches = metricSource
@@ -276,9 +276,9 @@ Flux<BatchAck> acknowledgements = requester
     .retrieveFlux(BatchAck.class);
 ```
 
-Luồng `metricSource` trong ví dụ cần được giới hạn vào một device/partition trước khi gom. Nếu nguồn trộn nhiều thiết bị, hãy tách theo khóa và giới hạn số group đang hoạt động; nếu không, batch có thể chứa event của nhiều thiết bị nhưng chỉ mang `deviceId` của phần tử đầu tiên.
+The `metricSource` stream in this example should be scoped to one device/partition before batching. If the source mixes multiple devices, split by key and cap active groups; otherwise a batch might contain events from multiple devices while carrying only the first element's `deviceId`.
 
-Server nhận stream các batch và xử lý tuần tự để giữ thứ tự:
+The server receives the stream of batches and processes them sequentially to preserve order:
 
 ```java
 @Controller
@@ -292,9 +292,9 @@ public class MetricsController {
 }
 ```
 
-Ở đây, một phần tử của request-channel là một `MetricBatch`; responder trả một `BatchAck` cho mỗi batch được xử lý. `concatMap` bảo đảm chỉ xử lý batch tiếp theo sau khi batch trước hoàn tất. Nếu cần throughput cao hơn, có thể dùng `flatMap(..., concurrency)` nhưng cần chấp nhận thứ tự phản hồi có thể khác thứ tự đầu vào.
+Here, one element of the request-channel is a `MetricBatch`; the responder returns one `BatchAck` per processed batch. `concatMap` ensures the next batch is processed only after the previous batch completes. If higher throughput is needed, `flatMap(..., concurrency)` can be used while accepting that response order may differ from input order.
 
-Nếu dashboard chỉ cần trạng thái mới nhất, sampling có thể diễn ra trước batching:
+If a dashboard only needs the latest state, sampling can happen before batching:
 
 ```java
 Flux<MetricEvent> reduced = metricSource
@@ -306,95 +306,95 @@ Flux<MetricBatch> dashboardBatches = reduced
     .map(this::toMetricBatch);
 ```
 
-Pipeline này phù hợp với dữ liệu hiển thị có thể bỏ bớt mẫu. Không áp dụng nó cho lệnh điều khiển, cảnh báo hoặc event cần lưu đầy đủ.
+This pipeline suits display data where samples may be dropped. Do not apply it to control commands, alerts, or events requiring full persistence.
 
-## 11. Backpressure và giới hạn buffer trong RSocket
+## 11. Backpressure and Buffer Limits in RSocket
 
-RSocket dùng `REQUEST_N` để requester cấp credit cho responder trong `request-stream` và `request-channel`. Khi client xử lý chậm, demand giảm và nguồn reactive có thể được điều tiết nếu hỗ trợ backpressure.
+RSocket uses `REQUEST_N` so the requester grants credit to the responder in `request-stream` and `request-channel`. When the client processes slowly, demand drops and reactive sources can be throttled if they support backpressure.
 
-Credit được tính theo số payload RSocket, không theo số event bên trong DTO. Nếu một payload là `MetricBatch` chứa 100 event thì nó tiêu thụ một đơn vị demand; vì vậy `REQUEST_N` cần được kết hợp với giới hạn số event và tổng byte của từng batch.
+Credit is counted in RSocket payloads, not events inside a DTO. If one payload is a `MetricBatch` containing 100 events, it consumes one unit of demand; therefore `REQUEST_N` must be combined with limits on event count and total bytes per batch.
 
-Tuy nhiên, backpressure không tự động làm cho mọi nguồn dữ liệu chậm lại. Một hot publisher như sensor callback hoặc event bus có thể tiếp tục phát ngay cả khi subscriber không yêu cầu thêm. Khi đó cần chính sách rõ ràng:
+However, backpressure does not automatically slow down every data source. A hot publisher such as a sensor callback or event bus can keep emitting even when the subscriber requests no more. In that case, an explicit policy is required:
 
-- Buffer có giới hạn và từ chối khi đầy.
-- Drop event cũ nếu chỉ cần trạng thái mới nhất.
-- Sampling hoặc aggregation trước khi gửi.
-- Ghi vào broker bền vững nếu không được phép mất event.
-- Tách luồng critical và best-effort để một consumer chậm không chặn cảnh báo.
+- Bounded buffer and reject when full.
+- Drop old events if only latest state is needed.
+- Sample or aggregate before sending.
+- Write to a durable broker if events must not be lost.
+- Separate critical and best-effort streams so a slow consumer does not block alerts.
 
-Không dùng buffer không giới hạn để che giấu tốc độ producer lớn hơn consumer. Buffer chỉ trì hoãn thời điểm hết bộ nhớ; nó không làm tăng năng lực xử lý thật.
+Do not use an unbounded buffer to hide a producer rate higher than the consumer rate. Buffers only delay out-of-memory failure; they do not increase actual processing capacity.
 
-## 12. Batch acknowledgement, retry và chống trùng
+## 12. Batch Acknowledgements, Retries, and Deduplication
 
-Khi gửi batch qua request-channel, cần xác định rõ acknowledgement biểu thị điều gì:
+When sending batches over request-channel, clearly define what an acknowledgement represents:
 
-- `RECEIVED`: server đã nhận payload.
-- `ACCEPTED`: server đã chấp nhận và có thể xử lý sau.
-- `PERSISTED`: batch đã được lưu bền vững.
-- `PROCESSED`: các event đã được xử lý nghiệp vụ.
+- `RECEIVED`: the server received the payload.
+- `ACCEPTED`: the server accepted it and may process it later.
+- `PERSISTED`: the batch was saved durably.
+- `PROCESSED`: the events underwent business processing.
 
-Không dùng chung một từ “success” cho các trạng thái này nếu caller cần biết độ bền dữ liệu. Nếu client retry batch sau timeout, server có thể đã lưu batch nhưng acknowledgement bị mất. Vì vậy:
+Do not reuse a single word like "success" for all these states if callers need to know data durability. If a client retries a batch after a timeout, the server may already have persisted the batch while the acknowledgement was lost. Therefore:
 
-- Gắn `batchId` duy nhất và `eventId` cho từng event.
-- Lưu idempotency key cùng kết quả xử lý.
-- Xác định batch nào đã được xác nhận bền vững.
-- Chỉ retry lỗi tạm thời và dùng backoff.
-- Không coi sampling là cơ chế chống trùng; hai kỹ thuật giải quyết vấn đề khác nhau.
+- Attach a unique `batchId` and an `eventId` to each event.
+- Store idempotency keys alongside processing results.
+- Track which batches have been durably acknowledged.
+- Only retry transient errors and use backoff.
+- Do not treat sampling as deduplication; the two techniques solve different problems.
 
-Với dữ liệu telemetry best-effort, có thể chấp nhận mất một số batch và ghi metric về số mẫu bị drop. Với dữ liệu nghiệp vụ, cần durable queue/outbox và acknowledgement phù hợp.
+For best-effort telemetry, losing a few batches may be acceptable while recording metrics on dropped samples. For business data, use durable queues/outboxes and appropriate acknowledgements.
 
-## 13. Chọn cửa sổ thời gian và xử lý dữ liệu đến trễ
+## 13. Choosing Time Windows and Handling Late Data
 
-Batch theo thời gian cần định nghĩa rõ thời gian nào được dùng:
+Time-based batching must clearly define which clock is used:
 
-- **Processing time**: thời điểm server/client nhận và xử lý event.
-- **Event time**: timestamp do nguồn tạo ra, phản ánh thời điểm sự kiện thực sự xảy ra.
+- **Processing time**: when the server/client receives and processes the event.
+- **Event time**: the timestamp generated by the source, reflecting when the event actually occurred.
 
-`bufferTimeout` và `windowTimeout` vận hành theo thời gian xử lý của pipeline. Chúng không tự sắp xếp hoặc gom theo event timestamp. Nếu thiết bị có thể gửi trễ hoặc đồng hồ không đồng bộ, cần xử lý event time ở tầng ứng dụng:
+`bufferTimeout` and `windowTimeout` operate on pipeline processing time. They do not sort or group by event timestamp. If devices can send late data or clocks are unsynchronized, handle event time at the application layer:
 
-- Gắn timestamp và sequence number từ nguồn.
-- Chấp nhận một khoảng trễ (lateness) đã định nghĩa.
-- Cập nhật lại bucket nếu event tới muộn trong thời hạn cho phép.
-- Ghi nhận hoặc loại event quá trễ theo chính sách.
-- Đồng bộ đồng hồ thiết bị nếu cần so sánh thời gian tuyệt đối.
+- Attach timestamps and sequence numbers at the source.
+- Allow a defined lateness window.
+- Re-update buckets if events arrive late within the allowed grace period.
+- Record or discard excessively late events per policy.
+- Synchronize device clocks if absolute time comparisons are required.
 
-Không dùng timestamp của client làm căn cứ bảo mật hoặc thứ tự tuyệt đối nếu client không đáng tin cậy. Với thứ tự trong một thiết bị, sequence number tăng dần thường dễ phát hiện mất hoặc lặp event hơn.
+Do not rely on client timestamps for security or absolute ordering if clients are untrusted. For ordering within a single device, monotonically increasing sequence numbers usually make detecting missing or duplicate events easier.
 
-## 14. Kiểm thử batching và sampling
+## 14. Testing Batching and Sampling
 
-Nên kiểm thử cả tải thấp, tải cao và tình huống nguồn ngừng đột ngột:
+Test low traffic, high traffic, and abrupt source termination:
 
-1. Phát ít event hơn `maxBatchSize` và xác nhận batch được flush theo `maxWait`.
-2. Phát nhanh để batch đầy trước timeout và xác nhận kích thước không vượt ngưỡng.
-3. Hoàn tất nguồn khi batch chưa đầy và kiểm tra chính sách flush phần còn lại của pipeline.
-4. Gửi event có kích thước lớn để xác nhận giới hạn byte, không chỉ giới hạn số phần tử.
-5. Kiểm tra sampling giữ giá trị đầu tiên hoặc mới nhất đúng chính sách.
-6. Kiểm tra debounce khi event tiếp tục đến và khi nguồn yên lặng.
-7. Mô phỏng consumer chậm để kiểm tra `REQUEST_N`, buffer và overflow.
-8. Hủy request-channel giữa chừng và xác nhận tài nguyên được giải phóng.
-9. Retry một batch sau khi mất acknowledgement và xác nhận idempotency.
-10. Đưa event đến trễ hoặc sai thứ tự để kiểm tra event-time policy.
+1. Emit fewer events than `maxBatchSize` and verify the batch flushes per `maxWait`.
+2. Emit rapidly so the batch fills before the timeout and verify size does not exceed the threshold.
+3. Complete the source with a partial batch and verify the pipeline's remaining-item flush behavior.
+4. Send large events to verify byte limits, not just element-count limits.
+5. Verify sampling keeps the first or latest value according to policy.
+6. Verify debounce when events keep arriving and when the source goes quiet.
+7. Simulate a slow consumer to test `REQUEST_N`, buffers, and overflow.
+8. Cancel a request-channel mid-stream and verify resources are released.
+9. Retry a batch after a lost acknowledgement and verify idempotency.
+10. Feed late or out-of-order events to test the event-time policy.
 
-Với Reactor, dùng `StepVerifier.withVirtualTime(...)` để kiểm tra các operator dựa trên thời gian mà không phải chờ thời gian thực. Bổ sung load test để đo throughput, p95/p99 latency, batch size, queue depth, số event bị drop và bộ nhớ heap/direct memory.
+With Reactor, use `StepVerifier.withVirtualTime(...)` to test time-based operators without waiting in real time. Add load tests to measure throughput, p95/p99 latency, batch size, queue depth, dropped event counts, and heap/direct memory.
 
-## 15. Checklist thiết kế luồng realtime
+## 15. Realtime Stream Design Checklist
 
-- [ ] Phân loại event nào được phép sampling/drop và event nào phải giữ đầy đủ.
-- [ ] Chọn `maxBatchSize`, `maxBatchBytes` và `maxWait` theo SLA.
-- [ ] Chỉ gom event cùng partition/device/tenant khi hợp đồng yêu cầu.
-- [ ] Có batch ID, event ID và sequence number nếu cần retry hoặc phát hiện mất/lặp.
-- [ ] Chọn aggregation giữ các thống kê cần thiết như min/max/avg/count/last.
-- [ ] Dùng `sample` cho giá trị mới nhất; dùng debounce cho input cần chờ yên lặng.
-- [ ] Không nhầm `limitRate` hoặc `REQUEST_N` với rate limiter theo giây.
-- [ ] Giới hạn concurrency, buffer theo số phần tử và tổng byte.
-- [ ] Xác định semantics của acknowledgement: received, accepted, persisted hay processed.
-- [ ] Có chính sách event-time, late event và thứ tự dữ liệu.
-- [ ] Kiểm thử slow consumer, cancellation, retry và overflow.
-- [ ] Theo dõi batch size, flush delay, dropped events, queue depth và latency.
+- [ ] Classify which events may be sampled/dropped and which must be preserved in full.
+- [ ] Choose `maxBatchSize`, `maxBatchBytes`, and `maxWait` per SLA.
+- [ ] Only batch events from the same partition/device/tenant when required by contract.
+- [ ] Include batch ID, event ID, and sequence numbers if retries or gap/duplicate detection are needed.
+- [ ] Choose aggregations retaining required statistics such as min/max/avg/count/last.
+- [ ] Use `sample` for latest values; use debounce for input waiting on quiet periods.
+- [ ] Do not confuse `limitRate` or `REQUEST_N` with a per-second rate limiter.
+- [ ] Bound concurrency and buffers by both element count and total bytes.
+- [ ] Define acknowledgement semantics: received, accepted, persisted, or processed.
+- [ ] Have policies for event time, late events, and data ordering.
+- [ ] Test slow consumers, cancellation, retries, and overflow.
+- [ ] Monitor batch size, flush delay, dropped events, queue depth, and latency.
 
-Gom nhóm giúp giảm overhead khi gửi nhiều event; sampling và throttling giảm số cập nhật khi consumer chỉ cần một phần dữ liệu; aggregation giữ lại thông tin thống kê thay vì từng mẫu. Kết hợp đúng các kỹ thuật này với backpressure, buffer hữu hạn và acknowledgement rõ ràng sẽ giúp luồng RSocket realtime đạt throughput tốt mà vẫn kiểm soát độ trễ, bộ nhớ và tính toàn vẹn dữ liệu.
+Batching reduces overhead when sending many events; sampling and throttling reduce updates when consumers only need a subset of data; aggregation retains statistical summaries rather than individual samples. Combining these techniques properly with backpressure, bounded buffers, and explicit acknowledgements enables realtime RSocket streams to achieve strong throughput while controlling latency, memory, and data integrity.
 
-## Tài liệu tham khảo
+## References
 
 - [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html)
 - [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/)

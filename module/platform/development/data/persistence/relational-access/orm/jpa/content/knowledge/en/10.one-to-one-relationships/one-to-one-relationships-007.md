@@ -1,19 +1,19 @@
-# Cập nhật hoặc thay thế đối tượng liên quan đúng phía sở hữu trong quan hệ một–một JPA
+# Updating or Replacing Related Objects on the Right Owning Side in JPA One-to-One Relationships
 
-Trong Jakarta Persistence (JPA), một quan hệ `@OneToOne` nối hai entity theo quy tắc: **mỗi bản ghi ở phía này liên kết với tối đa một bản ghi ở phía kia, và ngược lại**. Ví dụ một tài khoản có tối đa một hồ sơ người dùng, một hồ sơ thuộc đúng một tài khoản. Ở Java, hai entity có thể cùng giữ tham chiếu đến nhau; ở cơ sở dữ liệu quan hệ, mối liên kết thường được lưu bằng **một cột khóa ngoại (foreign key, FK) có ràng buộc duy nhất**.
+In Jakarta Persistence (JPA), a `@OneToOne` relationship connects two entities under the rule: **each record on one side associates with at most one record on the other side, and vice versa**. For example, an account has at most one user profile, and a profile belongs to exactly one account. In Java, both entities can hold references to each other; in a relational database, the link is typically stored using **a foreign key (FK) column with a uniqueness constraint**.
 
-Khi cập nhật hoặc thay thế đối tượng liên quan, câu hỏi quyết định là: **phía nào sở hữu quan hệ (owning side)?** Trong một quan hệ hai chiều, JPA dùng trạng thái ở owning side để đồng bộ khóa ngoại. Thay đổi riêng tham chiếu trên phía ngược (*inverse side*) có thể làm các object trong bộ nhớ trông như đã được liên kết nhưng dữ liệu SQL vẫn không đổi.
+When updating or replacing a related object, the decisive question is: **which side owns the relationship (the owning side)?** In a bidirectional relationship, JPA uses the state on the owning side to synchronize the foreign key. Changing only the reference on the *inverse side* can make objects in memory look linked while the SQL data remains unchanged.
 
-Bài học này trình bày cách nhận diện owning side, cập nhật thuộc tính của đối tượng liên quan, chuyển liên kết, thay thế một bản ghi bằng bản ghi mới và xử lý những vấn đề thường gặp với `UNIQUE`, `orphanRemoval`, `cascade`, `@MapsId`, transaction và persistence context.
+This lesson explains how to identify the owning side, update properties of a related object, transfer a link, replace one record with a new record, and handle common issues involving `UNIQUE`, `orphanRemoval`, `cascade`, `@MapsId`, transactions, and persistence contexts.
 
-## 1. Phân biệt quan hệ trong Java với liên kết trong cơ sở dữ liệu
+## 1. Distinguishing Java References from Database Links
 
-Giả sử ứng dụng có hai entity:
+Suppose an application has two entities:
 
-- `UserAccount`: tài khoản đăng nhập.
-- `UserProfile`: thông tin hồ sơ mở rộng của một tài khoản.
+- `UserAccount`: login account.
+- `UserProfile`: extended profile information for an account.
 
-Trong Java, ta muốn điều hướng được cả hai chiều:
+In Java, we want to navigate in both directions:
 
 ~~~text
 UserAccount                               UserProfile
@@ -25,7 +25,7 @@ profile ----------------------┐     ┌---- account
                               └─────┘
 ~~~
 
-Trong database, một thiết kế phổ biến là để bảng `user_profiles` giữ FK `account_id`:
+In the database, a common design places the `account_id` FK in the `user_profiles` table:
 
 ~~~text
 user_accounts                          user_profiles
@@ -35,40 +35,40 @@ id (PK) | email                        id (PK) | account_id (FK, UNIQUE) | name
 20      | binh@example.com            502     | 20                      | Binh
 ~~~
 
-Tại đây:
+Here:
 
-1. `user_profiles.account_id` trỏ tới `user_accounts.id`.
-2. `FOREIGN KEY` bảo đảm một profile chỉ trỏ tới account tồn tại.
-3. `UNIQUE(account_id)` bảo đảm một account không bị hai profile cùng tham chiếu.
-4. `NOT NULL(account_id)` bảo đảm mỗi profile có account, nếu nghiệp vụ yêu cầu.
-5. Việc tồn tại FK ở bảng profile khiến **`UserProfile.account` là phía sở hữu quan hệ** trong mapping JPA tương ứng.
+1. `user_profiles.account_id` points to `user_accounts.id`.
+2. `FOREIGN KEY` ensures a profile only points to an existing account.
+3. `UNIQUE(account_id)` ensures one account is not referenced by two profiles simultaneously.
+4. `NOT NULL(account_id)` ensures every profile has an account, if business rules require it.
+5. Having the FK in the profile table makes **`UserProfile.account` the owning side of the relationship** in the corresponding JPA mapping.
 
-Điểm số 5 không phụ thuộc vào việc tài khoản có phương thức `setProfile()` hay màn hình chỉnh sửa được đặt ở lớp nào. “Owning” là thuật ngữ **sở hữu việc ánh xạ liên kết**, không có nghĩa entity đó sở hữu toàn bộ vòng đời nghiệp vụ của entity còn lại.
+Point 5 does not depend on whether account has a `setProfile()` method or which class hosts the editing screen. "Owning" is a term for **owning the link mapping**, not meaning that entity owns the entire business lifecycle of the other entity.
 
-## 2. Nhận diện owning side bằng `@JoinColumn` và `mappedBy`
+## 2. Identifying the Owning Side via `@JoinColumn` and `mappedBy`
 
-Trong quan hệ một–một hai chiều:
+In a bidirectional one-to-one relationship:
 
-- Phía dùng `@JoinColumn` để mô tả FK thường là **owning side**.
-- Phía dùng `@OneToOne(mappedBy = "...")` là **inverse side**.
-- Giá trị của `mappedBy` là **tên field hoặc property Java ở owning side**, không phải tên cột SQL.
+- The side using `@JoinColumn` to describe the FK is typically the **owning side**.
+- The side using `@OneToOne(mappedBy = "...")` is the **inverse side**.
+- The value of `mappedBy` is the **Java field or property name on the owning side**, not the SQL column name.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Trong UserProfile: owning side
+// In UserProfile: owning side
 @OneToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "account_id", nullable = false, unique = true)
 private UserAccount account;
 ~~~
 
 ~~~java
-// Trong UserAccount: inverse side
+// In UserAccount: inverse side
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private UserProfile profile;
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
                     mappedBy = "account"
@@ -89,15 +89,15 @@ UserAccount.profile --------------------------+
                                     user_accounts.id
 ~~~
 
-**Một quan hệ Java hai chiều không có nghĩa database chứa hai khóa ngoại.** Trong ví dụ trên, hai field Java cùng mô tả *một* liên kết được lưu ở *một* cột FK.
+**A bidirectional Java relationship does not mean the database contains two foreign keys.** In the example above, two Java fields describe *one* link stored in *one* FK column.
 
-Nếu một entity chỉ khai báo `@OneToOne` không có `mappedBy`, không thể tự giả định nó là phía ngược. Phải nhìn toàn bộ mapping và cách provider được cấu hình lưu liên kết. Hai phía đều tự khai báo `@JoinColumn` một cách độc lập có thể tạo ra hai mapping quan hệ khác nhau, trái với ý định một quan hệ hai chiều.
+If an entity merely declares `@OneToOne` without `mappedBy`, you cannot blindly assume it is the inverse side. Look at the entire mapping and how the provider is configured to store the link. Both sides independently declaring `@JoinColumn` can create two separate relationship mappings, contradicting the intent of one bidirectional relationship.
 
-## 3. Một mô hình JPA nhất quán để thực hành
+## 3. A Consistent JPA Model for Practice
 
-Các ví dụ bên dưới dùng **field access**, vì `@Id` và annotation ánh xạ đều đặt trên field. Mối quan hệ do `UserProfile` sở hữu, bảng profile có surrogate PK riêng. Các đoạn Java minh họa sử dụng API `jakarta.persistence`.
+The examples below use **field access**, since `@Id` and mapping annotations are placed on fields. The relationship is owned by `UserProfile`, and the profile table has its own surrogate PK. The Java snippets use the `jakarta.persistence` API.
 
-### 3.1. Entity `UserAccount` ở inverse side
+### 3.1. `UserAccount` Entity on the Inverse Side
 
 ~~~java
 package com.example.persistence;
@@ -144,17 +144,17 @@ public class UserAccount {
         return profile;
     }
 
-    // Duy trì tham chiếu Java ở phía ngược.
-    // Việc ghi account_id vẫn phải thực hiện qua UserProfile.account.
+    // Maintains the Java reference on the inverse side.
+    // Writing account_id must still be done through UserProfile.account.
     void synchronizeProfile(UserProfile profile) {
         this.profile = profile;
     }
 }
 ~~~
 
-Phương thức `synchronizeProfile()` có phạm vi package-private để mã nghiệp vụ cùng package đồng bộ trạng thái trong bộ nhớ. Nó **không phải thao tác thay FK**. Có thể đặt phương thức này trong một aggregate helper khác, miễn sao trách nhiệm cập nhật owning side được thực hiện nhất quán.
+`synchronizeProfile()` is package-private so business code in the same package can synchronize in-memory state. It **is not an FK update operation**. This method can live in another aggregate helper as long as the responsibility of updating the owning side is carried out consistently.
 
-### 3.2. Entity `UserProfile` ở owning side
+### 3.2. `UserProfile` Entity on the Owning Side
 
 ~~~java
 package com.example.persistence;
@@ -232,11 +232,11 @@ public class UserProfile {
 }
 ~~~
 
-`@Version` giúp phát hiện một số xung đột cập nhật cùng profile qua cơ chế optimistic locking. Nó **không tự bảo đảm** hai transaction đồng thời thay toàn bộ profile của một account sẽ được tuần tự hóa; trường hợp đó cần xem xét thêm khóa trên account hoặc cơ chế phối hợp khác.
+`@Version` helps detect some concurrent updates to the same profile via optimistic locking. It **does not guarantee** that two concurrent transactions replacing an account's entire profile will be serialized; that case may require locking on account or another coordination mechanism.
 
-### 3.3. Schema SQL tương ứng
+### 3.3. Corresponding SQL Schema
 
-Ví dụ DDL theo cú pháp PostgreSQL:
+Example DDL in PostgreSQL syntax:
 
 ~~~sql
 CREATE TABLE user_accounts (
@@ -256,82 +256,82 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-`unique = true` trong `@JoinColumn` là metadata của JPA; ràng buộc `UNIQUE(account_id)` **phải thực sự tồn tại tại database** để ngăn dữ liệu trùng từ mọi đường ghi, kể cả JDBC và công cụ ngoài ORM. Nếu schema được tạo bằng migration, chính migration mới xác lập ràng buộc vật lý.
+`unique = true` in `@JoinColumn` is JPA metadata; the `UNIQUE(account_id)` constraint **must physically exist in the database** to prevent duplicate data from all write paths, including JDBC and tools outside the ORM. If the schema is created by migrations, the migrations themselves establish the physical constraint.
 
-## 4. Sai lầm điển hình: chỉ cập nhật phía `mappedBy`
+## 4. Classic Mistake: Updating Only the `mappedBy` Side
 
-Giả sử đang có một tài khoản chưa có profile. Đoạn mã sau thể hiện *ý định* gắn profile nhưng chỉ thay inverse side:
+Suppose an account currently has no profile. The following code expresses the *intent* to attach a profile, yet only modifies the inverse side:
 
 ~~~java
 UserAccount account = em.find(UserAccount.class, 10L);
-UserProfile profile = new UserProfile("An", "Lập trình Java");
+UserProfile profile = new UserProfile("An", "Java programming");
 
-account.synchronizeProfile(profile); // Chỉ đổi field phía inverse.
-em.persist(profile);                // Chưa thiết lập profile.account.
+account.synchronizeProfile(profile); // Changes only the inverse-side field.
+em.persist(profile);                // profile.account was never set.
 ~~~
 
-Vì `UserProfile.account` chưa được gán:
+Because `UserProfile.account` has not been assigned:
 
-- Owning side chưa có giá trị FK hợp lệ để ghi.
-- Với `optional = false` và `account_id NOT NULL`, provider/database có thể báo lỗi khi flush.
-- Dù bỏ các ràng buộc đó, chỉ sửa `UserAccount.profile` cũng không phải là cách chuẩn để ghi liên kết.
+- The owning side has no valid FK value to write.
+- With `optional = false` and `account_id NOT NULL`, the provider/database may raise an error on flush.
+- Even if those constraints were absent, editing `UserAccount.profile` alone is not the proper way to persist the link.
 
-Đoạn đúng về mặt liên kết phải thiết lập **owning side**:
+The correct link setup must assign the **owning side**:
 
 ~~~java
 UserAccount account = em.find(UserAccount.class, 10L);
-UserProfile profile = new UserProfile("An", "Lập trình Java");
+UserProfile profile = new UserProfile("An", "Java programming");
 
-profile.assignTo(account);          // OWNING SIDE: quyết định account_id.
-account.synchronizeProfile(profile); // INVERSE SIDE: đồng bộ object graph.
+profile.assignTo(account);          // OWNING SIDE: determines account_id.
+account.synchronizeProfile(profile); // INVERSE SIDE: syncs object graph.
 em.persist(profile);
 ~~~
 
-Khi transaction được commit, provider có thể phát INSERT vào `user_profiles` với `account_id = 10`. Vì `UserAccount` đã được tìm bằng `find`, đây là entity managed; ví dụ không cần persist lại account.
+When the transaction commits, the provider can emit an INSERT into `user_profiles` with `account_id = 10`. Since `UserAccount` was retrieved via `find`, it is already a managed entity; the example does not need to re-persist account.
 
-**Quy tắc:** để database lưu liên kết đúng, phải thay trạng thái của bên sở hữu. Để mã Java không nhìn thấy hai hình ảnh quan hệ mâu thuẫn trong cùng persistence context, nên cập nhật cả hai tham chiếu.
+**Rule:** for the database to save the link properly, you must update the state of the owning side. So that Java code does not see contradictory views of the relationship within the same persistence context, update both references.
 
-## 5. Cập nhật dữ liệu profile khác với thay thế chính profile
+## 5. Updating Profile Data vs. Replacing the Profile Itself
 
-Cụm từ “cập nhật profile” có thể chỉ hai yêu cầu rất khác nhau:
+The phrase "update profile" can refer to two very different requirements:
 
-1. **Sửa thuộc tính của cùng profile:** đổi tên hiển thị hoặc tiểu sử; profile ID và FK không thay đổi.
-2. **Thay bản ghi profile bằng bản ghi khác:** xóa hoặc tách profile cũ rồi gắn profile mới; có thể tạo ID mới, thay đổi vòng đời và ảnh hưởng unique constraint.
+1. **Editing attributes of the same profile:** changing display name or biography; profile ID and FK remain unchanged.
+2. **Replacing the profile record with another record:** deleting or detaching the old profile and attaching a new one; this can generate a new ID, alter lifecycles, and impact unique constraints.
 
-Nếu nghiệp vụ chỉ yêu cầu đổi tên hoặc tiểu sử, phương án thứ nhất thường rõ ràng và ít tốn kém hơn:
+If the business only requires changing name or biography, the first option is usually clearer and less costly:
 
 ~~~java
 UserAccount account = em.find(UserAccount.class, accountId);
 if (account == null) {
-    throw new IllegalArgumentException("Không tìm thấy tài khoản");
+    throw new IllegalArgumentException("Account not found");
 }
 
 UserProfile profile = account.getProfile();
 if (profile == null) {
-    throw new IllegalStateException("Tài khoản chưa có profile");
+    throw new IllegalStateException("Account has no profile yet");
 }
 
-profile.updateDetails("Nguyễn An", "Thông tin đã cập nhật");
-// Khi profile còn managed, provider theo dõi thay đổi.
-// Transaction commit sẽ đồng bộ UPDATE theo quy tắc flush.
+profile.updateDetails("Nguyễn An", "Updated details");
+// While profile remains managed, the provider tracks changes.
+// Transaction commit will sync UPDATE per flush rules.
 ~~~
 
-Thao tác này **không cần tạo đối tượng `UserProfile` mới, không cần gọi `merge` trên entity đang managed và không cần sửa `account_id`**. Database thường cần UPDATE các cột dữ liệu và version của hàng profile, không cần DELETE/INSERT.
+This operation **does not create a new `UserProfile` object, does not call `merge` on the managed entity, and does not touch `account_id`**. The database typically only needs to UPDATE data columns and version on the profile row, with no DELETE/INSERT needed.
 
-### Khi nào thực sự cần thay thế entity?
+### When Is Replacing the Entity Genuinely Needed?
 
-Thay thế bằng một bản ghi mới có thể là yêu cầu hợp lệ khi:
+Replacing with a new record can be a valid requirement when:
 
-- Profile cũ đã thuộc một phiên bản tài liệu cần đóng vòng đời.
-- Có yêu cầu tạo mã/ID mới rõ ràng.
-- Cần xóa dữ liệu cũ và xây dựng đối tượng mới với quy tắc vòng đời khác.
-- Domain định nghĩa đây là hai thực thể khác nhau, không phải cùng một profile được chỉnh sửa.
+- The old profile belonged to a document version whose lifecycle must be closed.
+- There is an explicit requirement to allocate a new code/ID.
+- Old data must be deleted and a new object built under different lifecycle rules.
+- The domain defines them as two distinct entities rather than the same edited profile.
 
-Nếu các bảng khác còn tham chiếu profile cũ, xóa nó có thể bị foreign key chặn. Khi đó phải cân nhắc cập nhật tại chỗ, lưu lịch sử hoặc chuyển tham chiếu trước khi xóa. Không dùng “thay entity” như cách mặc định để cập nhật vài field.
+If other tables still reference the old profile, deleting it may be blocked by foreign keys. In that case, consider updating in place, storing history, or migrating references before deleting. Do not use "replace entity" as the default way to update a few fields.
 
-## 6. Tạo profile lần đầu: thao tác phía sở hữu và transaction
+## 6. Creating a Profile Initially: Owning-Side Operations and Transactions
 
-Ví dụ service thực hiện trong một transaction có thể viết:
+A service method running inside a transaction can be written as:
 
 ~~~java
 public UserProfile createProfile(
@@ -342,26 +342,26 @@ public UserProfile createProfile(
 
     UserAccount account = em.find(UserAccount.class, accountId);
     if (account == null) {
-        throw new IllegalArgumentException("Không tìm thấy account");
+        throw new IllegalArgumentException("Account not found");
     }
     if (account.getProfile() != null) {
-        throw new IllegalStateException("Account đã có profile");
+        throw new IllegalStateException("Account already has a profile");
     }
 
     UserProfile profile = new UserProfile(displayName, biography);
-    profile.assignTo(account);            // Cột FK ở owning side.
-    account.synchronizeProfile(profile);  // Đồng bộ inverse side.
+    profile.assignTo(account);            // FK column on owning side.
+    account.synchronizeProfile(profile);  // Sync inverse side.
 
     em.persist(profile);
     return profile;
 }
 ~~~
 
-Trong trường hợp này, `account.getProfile() == null` là kiểm tra nghiệp vụ hữu ích, **không phải biện pháp chống trùng tuyệt đối**. Hai request đồng thời có thể cùng thấy account chưa có profile. Ràng buộc `UNIQUE(account_id)` của database sẽ bảo vệ tính duy nhất; ứng dụng phải xử lý xung đột và rollback đúng cách.
+In this case, `account.getProfile() == null` is a useful business check, **not an absolute duplicate-prevention measure**. Two concurrent requests can both observe an account without a profile. The database's `UNIQUE(account_id)` constraint protects uniqueness; the application must handle conflicts and roll back properly.
 
-Với chiến lược `GenerationType.IDENTITY`, provider có thể phải gửi INSERT trước commit để lấy ID. Đừng suy ra rằng `persist` luôn chờ đến commit mới phát SQL; nhưng cũng đừng coi `persist` thành công là giao dịch đã được commit.
+With `GenerationType.IDENTITY`, the provider may have to send the INSERT before commit to obtain the ID. Do not infer that `persist` always waits until commit to emit SQL; equally, do not treat `persist` succeeding as meaning the transaction is committed.
 
-### Một transaction Java SE tối giản
+### A Minimal Java SE Transaction
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -369,7 +369,7 @@ EntityTransaction tx = em.getTransaction();
 
 try {
     tx.begin();
-    createProfile(em, 10L, "An", "Lập trình Java");
+    createProfile(em, 10L, "An", "Java programming");
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -381,31 +381,31 @@ try {
 }
 ~~~
 
-Ví dụ này dành cho `RESOURCE_LOCAL` transaction. Trong Spring hoặc Jakarta EE, transaction thường do framework/container quản lý và service được gọi trong một ranh giới transaction tương ứng.
+This example is for a `RESOURCE_LOCAL` transaction. In Spring or Jakarta EE, transactions are usually managed by the framework/container and the service is called within an appropriate transaction boundary.
 
-## 7. Thay thế profile cũ bằng bản ghi mới khi FK có UNIQUE
+## 7. Replacing an Old Profile with a New Record When the FK Is UNIQUE
 
-Giả sử account 10 đang trỏ tới profile 501:
+Suppose account 10 currently points to profile 501:
 
 ~~~text
 user_profiles
 id=501, account_id=10, display_name="An"
 ~~~
 
-Ta muốn thay bằng profile 700:
+We want to replace it with profile 700:
 
 ~~~text
 user_profiles
 id=700, account_id=10, display_name="Nguyễn An"
 ~~~
 
-Nếu đơn giản tạo profile mới rồi gọi `persist` khi profile cũ vẫn còn, database sẽ gặp hai hàng cùng `account_id = 10`. Ràng buộc `UNIQUE(account_id)` từ chối thao tác đó.
+If we simply create a new profile and call `persist` while the old profile remains, the database encounters two rows with `account_id = 10`. The `UNIQUE(account_id)` constraint rejects that operation.
 
-Ngay cả khi code đánh dấu profile cũ để xóa và profile mới để chèn trong cùng transaction, **không nên giả định provider luôn phát DELETE trước INSERT**. Thứ tự flush phụ thuộc provider và các thao tác đang chờ; INSERT có thể được thực thi khi hàng cũ vẫn tồn tại và gây lỗi unique constraint.
+Even if code marks the old profile for removal and the new profile for insertion in the same transaction, **do not assume the provider always executes DELETE before INSERT**. Flush order depends on the provider and pending operations; INSERT may execute while the old row still exists and trigger a unique constraint error.
 
-### Phương án rõ ràng: xóa cũ, flush, rồi tạo mới
+### Clear Pattern: Remove Old, Flush, Then Create New
 
-Với mapping ở mục 3 **chưa khai báo `orphanRemoval` tự động**, có thể dùng một đơn vị công việc như sau:
+With the mapping in Section 3 **not declaring automatic `orphanRemoval`**, a unit of work can be written as:
 
 ~~~java
 public UserProfile replaceProfile(
@@ -416,19 +416,19 @@ public UserProfile replaceProfile(
 
     UserAccount account = em.find(UserAccount.class, accountId);
     if (account == null) {
-        throw new IllegalArgumentException("Không tìm thấy account");
+        throw new IllegalArgumentException("Account not found");
     }
 
     UserProfile oldProfile = account.getProfile();
     if (oldProfile != null) {
-        em.remove(oldProfile);              // Old profile đang managed.
-        account.synchronizeProfile(null);   // Đồng bộ phía inverse.
-        em.flush();                         // Đưa DELETE xuống DB trước INSERT.
+        em.remove(oldProfile);              // Old profile is managed.
+        account.synchronizeProfile(null);   // Sync inverse side.
+        em.flush();                         // Push DELETE to DB before INSERT.
     }
 
     UserProfile replacement =
             new UserProfile(newDisplayName, newBiography);
-    replacement.assignTo(account);         // Owning side có account_id.
+    replacement.assignTo(account);         // Owning side sets account_id.
     account.synchronizeProfile(replacement);
     em.persist(replacement);
 
@@ -436,19 +436,19 @@ public UserProfile replaceProfile(
 }
 ~~~
 
-Mọi thao tác trên phải nằm trong **cùng một transaction**. Lệnh `flush()` đảm bảo provider đồng bộ các thay đổi đang chờ đến điểm đó, bao gồm DELETE đã được lên lịch; nó **không commit**. Nếu INSERT mới thất bại, transaction có thể rollback cả việc xóa profile cũ và việc tạo profile mới.
+All operations above must execute within the **same transaction**. `flush()` ensures the provider synchronizes pending changes up to that point, including the scheduled DELETE; it **does not commit**. If the new INSERT fails, the transaction can roll back both deleting the old profile and creating the new one.
 
-Trình tự ý nghĩa:
+Conceptual sequence:
 
 ~~~text
-Transaction bắt đầu
+Transaction begins
        |
        v
-Tìm account, nạp oldProfile
+Find account, load oldProfile
        |
        v
 em.remove(oldProfile)
-account.profile = null (đồng bộ bộ nhớ)
+account.profile = null (sync memory)
        |
        v
 em.flush() --> DELETE old profile
@@ -458,25 +458,25 @@ replacement.account = account (OWNING SIDE)
 account.profile = replacement (INVERSE SIDE)
        |
        v
-em.persist(replacement) --> INSERT khi provider cần
+em.persist(replacement) --> INSERT when provider needs
        |
        v
-COMMIT --> hoàn tất transaction
+COMMIT --> transaction completes
 ~~~
 
-**Điều kiện của mẫu này:**
+**Preconditions for this pattern:**
 
-- Profile cũ phải được phép xóa theo nghiệp vụ và không còn FK khác ngăn xóa.
-- Không khai báo một cơ chế cascade hoặc orphan removal khác gây xóa trùng/hành vi khó kiểm soát trong cùng thao tác.
-- Transaction bao trùm cả DELETE và INSERT; lỗi ở giữa phải dẫn đến rollback.
-- Account có thể được nạp cùng với profile trong context hiện tại; ở đây `synchronizeProfile()` giữ trạng thái Java nhất quán.
-- Các transaction thay profile đồng thời vẫn phải xử lý xung đột do khóa/unique constraint hoặc có cơ chế đồng bộ thích hợp.
+- The old profile must be allowed to be deleted by business rules, with no other FKs blocking deletion.
+- No other cascade or orphan removal mechanism causes duplicate deletes or unpredictable behavior during the same operation.
+- The transaction spans both DELETE and INSERT; an error in between must trigger a rollback.
+- Account may have been loaded with profile in the current context; here `synchronizeProfile()` keeps Java state consistent.
+- Concurrent profile-replacement transactions must still handle lock/unique constraint conflicts or use appropriate coordination.
 
-Sau khi commit, ID profile mới **khác** ID profile cũ. Nếu API hoặc bảng khác phụ thuộc ID cũ, đây có thể là thay đổi không phù hợp; hãy xem xét sửa tại chỗ hoặc versioning.
+After commit, the new profile ID **differs** from the old profile ID. If APIs or other tables depend on the old ID, this may be an unsuitable change; consider in-place editing or versioning.
 
-## 8. Trường hợp owning side nằm ở `UserAccount`
+## 8. When the Owning Side Resides on `UserAccount`
 
-Không phải mọi quan hệ một–một đều có FK ở bảng profile. Có thể thiết kế bảng `user_accounts` giữ `profile_id`:
+Not every one-to-one relationship puts the FK in the profile table. The `user_accounts` table could hold `profile_id`:
 
 ~~~sql
 CREATE TABLE user_profiles (
@@ -492,44 +492,44 @@ CREATE TABLE user_accounts (
 );
 ~~~
 
-Mapping tương ứng:
+Corresponding mapping:
 
 ~~~java
-// Trong UserAccount: OWNING SIDE vì bảng account giữ profile_id.
+// In UserAccount: OWNING SIDE because accounts table holds profile_id.
 @OneToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "profile_id", unique = true)
 private UserProfile profile;
 ~~~
 
 ~~~java
-// Trong UserProfile: INVERSE SIDE.
+// In UserProfile: INVERSE SIDE.
 @OneToOne(mappedBy = "profile")
 private UserAccount account;
 ~~~
 
-Với cách này, gọi `account.setProfile(newProfile)` hoặc sửa trực tiếp field mapped của `UserAccount` mới là thao tác quyết định cập nhật FK `user_accounts.profile_id`. Thay riêng `profile.account` ở phía `mappedBy` không phải cách ghi FK.
+With this layout, calling `account.setProfile(newProfile)` or modifying the mapped field on `UserAccount` is what updates FK `user_accounts.profile_id`. Modifying `profile.account` alone on the `mappedBy` side will not write the FK.
 
-### Thay liên kết khác với xóa đối tượng cũ
+### Changing the Link Differs from Deleting the Old Object
 
-Nếu account đang tham chiếu profile 501 và chuyển sang profile 700:
+If account currently references profile 501 and switches to profile 700:
 
 ~~~text
-Trước:
+Before:
 user_accounts.id=10, profile_id=501
 
-Sau:
+After:
 user_accounts.id=10, profile_id=700
 ~~~
 
-Lúc này UPDATE tại bảng `user_accounts` có thể là đủ để đổi liên kết. **Bản ghi profile 501 không tự bị xóa** trừ khi nghiệp vụ hoặc cấu hình vòng đời yêu cầu. Nếu muốn nó bị xóa, phải có chính sách rõ về ownership vòng đời, orphanRemoval hoặc thao tác remove thích hợp.
+Here an UPDATE on `user_accounts` suffices to switch the link. **Profile record 501 is not automatically deleted** unless business rules or lifecycle configuration require it. If you want it deleted, establish a clear lifecycle ownership policy, orphanRemoval, or appropriate remove operation.
 
-Một chiều trong Java có thể chỉ có `UserAccount.profile`; không cần tạo field `UserProfile.account` nếu nghiệp vụ không cần điều hướng ngược. Điều quyết định vẫn là FK được lưu ở đâu.
+A unidirectional Java model might only have `UserAccount.profile`; there is no need to create `UserProfile.account` if business logic does not require reverse navigation. What matters remains where the FK is stored.
 
-## 9. `cascade` có thay thế việc cập nhật owning side không?
+## 9. Does `cascade` Replace Updating the Owning Side?
 
-**Không.** Cascade chỉ lan truyền một số thao tác quản lý entity giữa các đối tượng liên quan. Nó không đảo ngược hướng sở hữu liên kết.
+**No.** Cascade only propagates certain entity management operations between related objects. It does not reverse relationship ownership.
 
-Ví dụ:
+Example:
 
 ~~~java
 @OneToOne(
@@ -538,24 +538,24 @@ Ví dụ:
 private UserProfile profile;
 ~~~
 
-Nếu gọi `em.persist(account)` và có profile mới được gắn vào account, cascade có thể giúp persist profile. Nhưng **profile.account vẫn phải trỏ đúng account** để provider có thể lưu `account_id`, vì `UserProfile` mới là owning side.
+When calling `em.persist(account)` with a new profile attached to account, cascade can help persist the profile. Still, **`profile.account` must point to the right account** so the provider can save `account_id`, because `UserProfile` is the owning side.
 
-| Cơ chế | Mục đích | Điều không tự bảo đảm |
+| Mechanism | Purpose | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| `CascadeType.PERSIST` | Lan lệnh persist | Không tự gán FK nếu owning side chưa thiết lập |
-| `CascadeType.MERGE` | Lan thao tác merge | Không biến inverse side thành owner |
-| `CascadeType.REMOVE` | Lan thao tác remove | Không tương đương chính sách xóa của database |
-| `CascadeType.ALL` | Gộp các thao tác cascade chuẩn | Không có nghĩa mọi liên kết sẽ tự đồng bộ hai chiều |
-| `orphanRemoval = true` | Xóa đối tượng con khi bị loại khỏi quan hệ sở hữu vòng đời | Không cam kết thứ tự SQL thuận lợi cho unique FK |
+| `CascadeType.PERSIST` | Propagates persist | Does not assign FK if owning side is unset |
+| `CascadeType.MERGE` | Propagates merge | Does not turn inverse side into owner |
+| `CascadeType.REMOVE` | Propagates remove | Not equivalent to database delete policy |
+| `CascadeType.ALL` | Combines standard cascades | Does not mean all links auto-sync bidirectionally |
+| `orphanRemoval = true` | Deletes child when removed from lifecycle-owning relationship | Does not guarantee SQL order favorable to unique FK |
 
-Đặc biệt, dùng `CascadeType.ALL` cho mọi quan hệ theo thói quen có thể khiến thao tác xóa hoặc cập nhật lan rộng ngoài ý định. Chỉ bật cascade khi **vòng đời nghiệp vụ** thật sự yêu cầu.
+In particular, putting `CascadeType.ALL` on every relationship out of habit can cause deletions or updates to propagate farther than intended. Only enable cascades when the **business lifecycle** genuinely requires them.
 
-## 10. `orphanRemoval` khi thay một–một
+## 10. `orphanRemoval` When Replacing in One-to-One
 
-Với một đối tượng con gắn chặt vào vòng đời của cha, có thể khai báo:
+For a child tightly bound to the parent's lifecycle, you can declare:
 
 ~~~java
-// Trong UserAccount
+// In UserAccount
 @OneToOne(
     mappedBy = "account",
     cascade = CascadeType.ALL,
@@ -563,48 +563,48 @@ Với một đối tượng con gắn chặt vào vòng đời của cha, có th
 private UserProfile profile;
 ~~~
 
-Nếu profile cũ bị loại khỏi quan hệ, provider có thể đánh dấu nó để xóa theo ngữ nghĩa orphan removal. Tuy nhiên, cần nhớ:
+If the old profile is removed from the relationship, the provider may mark it for deletion per orphan removal semantics. However, remember:
 
-1. **`orphanRemoval` là hành vi quản lý vòng đời entity.** Nó khác với FK `ON DELETE CASCADE` tại database.
-2. **Bên sở hữu FK vẫn là `UserProfile.account`**, nên code phải đồng bộ hai phía.
-3. Khi thay một profile cũ bằng profile mới có cùng `account_id`, provider có thể phải thực hiện DELETE và INSERT; **unique constraint có thể thất bại nếu INSERT xảy ra trước DELETE**.
-4. Orphan removal phù hợp với đối tượng con thuộc sở hữu vòng đời của cha, không phù hợp nếu profile được chia sẻ hoặc tồn tại độc lập.
+1. **`orphanRemoval` is entity lifecycle management behavior.** It differs from database FK `ON DELETE CASCADE`.
+2. **The FK owner remains `UserProfile.account`**, so code must keep both sides synchronized.
+3. When replacing an old profile with a new profile sharing `account_id`, the provider may have to perform DELETE and INSERT; **unique constraints can fail if INSERT happens before DELETE**.
+4. Orphan removal fits child objects owned by the parent's lifecycle, not profiles that are shared or exist independently.
 
-Ví dụ về thay đổi trạng thái đối tượng:
+Example of changing object state:
 
 ~~~java
 UserProfile old = account.getProfile();
-UserProfile next = new UserProfile("Tên mới", "Tiểu sử mới");
+UserProfile next = new UserProfile("New Name", "New Bio");
 
-// Chỉ là mô tả ý định đổi trong object graph:
+// Merely illustrates intent to change in the object graph:
 account.synchronizeProfile(next);
 next.assignTo(account);
-// old được loại khỏi tham chiếu của account.
+// old is removed from account's reference.
 ~~~
 
-Nếu mapping có orphan removal, thao tác bỏ liên kết có thể dẫn đến xóa old khi flush. **Không coi đoạn trên là phương án bảo đảm tương thích với mọi database có UNIQUE(account_id).** Cần hiểu SQL order của provider, trạng thái managed và constraint hiện có. Nếu ưu tiên tính di động và thứ tự rõ ràng, có thể chọn chiến lược xóa/flush rồi insert trong cùng transaction với mapping được thiết kế cho thao tác đó, hoặc cập nhật nội dung của profile cũ thay vì tạo hàng mới.
+If the mapping has orphan removal, unlinking can lead to deleting `old` on flush. **Do not assume the snippet above is guaranteed portable across every database with `UNIQUE(account_id)`.** Understand provider SQL ordering, managed state, and existing constraints. If portability and explicit ordering matter, choose a delete/flush-then-insert strategy in the same transaction with a mapping designed for it, or update the old profile's content instead of creating a new row.
 
-### Orphan removal không nhất thiết đồng nghĩa “chuyển sang parent mới”
+### Orphan Removal Does Not Automatically Mean "Move to a New Parent"
 
-Với child được quản lý như một thành phần sở hữu vòng đời, việc gỡ nó khỏi parent cũ rồi gắn vào parent khác là tình huống nhạy cảm. JPA quy định ý nghĩa orphan removal cho entity bị tách khỏi quan hệ; **không nên giả định có thể tái gắn một orphan sắp bị xóa cho parent khác mà mọi provider đều diễn giải như nhau**.
+With a child managed as a lifecycle-owned component, detaching it from the old parent and attaching it to another parent is delicate. JPA specifies orphan removal semantics for entities detached from the relationship; **do not assume you can reattach a soon-to-be-deleted orphan to another parent and get identical behavior across providers**.
 
-Nếu business yêu cầu *chuyển* profile còn nguyên danh tính sang account khác, nên mô hình hóa rõ quyền sở hữu và tránh cấu hình orphan removal tự động nếu nó xung đột với ý định chuyển.
+If the business requires *moving* a profile with its identity intact to another account, model ownership clearly and avoid automatic orphan removal if it conflicts with transfer intent.
 
-## 11. Chuyển profile hiện có sang account khác
+## 11. Moving an Existing Profile to Another Account
 
-Giả sử profile 501 đang liên kết với account 10, sau đó nghiệp vụ yêu cầu liên kết profile này sang account 20 mà **không tạo profile mới**.
+Suppose profile 501 is linked to account 10, and the business then requires linking this profile to account 20 **without creating a new profile**.
 
-Với mapping FK ở `user_profiles.account_id`, thao tác ghi chính là thay owning side:
+With the FK mapped on `user_profiles.account_id`, the write operation is changing the owning side:
 
 ~~~java
 UserProfile profile = em.find(UserProfile.class, 501L);
 UserAccount destination = em.find(UserAccount.class, 20L);
 
 if (profile == null || destination == null) {
-    throw new IllegalArgumentException("Không tìm thấy đối tượng");
+    throw new IllegalArgumentException("Object not found");
 }
 if (destination.getProfile() != null) {
-    throw new IllegalStateException("Account đích đã có profile");
+    throw new IllegalStateException("Destination account already has a profile");
 }
 
 UserAccount previousAccount = profile.getAccount();
@@ -612,11 +612,11 @@ if (previousAccount != null) {
     previousAccount.synchronizeProfile(null);
 }
 
-profile.assignTo(destination);              // Owning side thay account_id.
-destination.synchronizeProfile(profile);    // Đồng bộ inverse side.
+profile.assignTo(destination);              // Owning side changes account_id.
+destination.synchronizeProfile(profile);    // Sync inverse side.
 ~~~
 
-Khi profile còn managed trong transaction, provider có thể thực hiện một câu UPDATE có ý nghĩa:
+While profile remains managed in the transaction, the provider can execute a conceptual UPDATE:
 
 ~~~sql
 UPDATE user_profiles
@@ -624,18 +624,18 @@ SET account_id = 20
 WHERE id = 501;
 ~~~
 
-Điều cần chú ý:
+Points to watch:
 
-- `UNIQUE(account_id)` ở database ngăn destination có hơn một profile, nhưng kiểm tra trong Java vẫn cần để cung cấp thông báo hợp lý.
-- Nếu hai transaction đồng thời cùng thao tác, cần khóa hoặc chiến lược phát hiện xung đột; kiểm tra Java không đủ chống race condition.
-- Nếu app không cho phép chuyển profile theo nghiệp vụ, nên từ chối operation ngay tại domain service.
-- Nếu `account_id` còn là **primary key** của profile theo `@MapsId`, việc chuyển account cũng thay đổi định danh của profile, không còn là một UPDATE quan hệ đơn giản.
+- `UNIQUE(account_id)` in the database prevents destination from having more than one profile, yet Java checks remain useful for clear messages.
+- If two transactions perform this concurrently, locking or conflict detection is required; Java checks cannot stop race conditions.
+- If the app disallows transferring profiles per business rules, reject the operation right in the domain service.
+- If `account_id` is also the **primary key** of profile via `@MapsId`, switching accounts also alters profile's identifier, making it no longer a simple relationship UPDATE.
 
-Một quan hệ một–một hai chiều phải được đồng bộ nhất quán trong object graph, vì phía ngược có thể đã được nạp trong persistence context. Nếu không cập nhật tham chiếu Java, `previousAccount.getProfile()` có thể tạm thời vẫn trả về profile đã chuyển cho tới khi trạng thái được refresh/clear.
+A bidirectional one-to-one must stay consistent in the object graph, because the inverse side may already be loaded in the persistence context. Without updating Java references, `previousAccount.getProfile()` might temporarily still return the moved profile until state is refreshed/cleared.
 
-## 12. Shared primary key: `@MapsId` thay đổi cách thay thế
+## 12. Shared Primary Key: `@MapsId` Changes Replacement
 
-Một thiết kế một–một khác là **profile có cùng khóa chính với account**. Lúc này cột `user_profiles.account_id` vừa là PK vừa là FK:
+Another one-to-one design gives **profile the same primary key as account**. Here `user_profiles.account_id` is both PK and FK:
 
 ~~~sql
 CREATE TABLE user_profiles (
@@ -647,7 +647,7 @@ CREATE TABLE user_profiles (
 );
 ~~~
 
-Mapping minh họa:
+Illustrative mapping:
 
 ~~~java
 @Entity
@@ -670,31 +670,31 @@ public class UserProfile {
 }
 ~~~
 
-Ở đây, `UserProfile.account` vẫn là owning side vì field giữ `@JoinColumn`, nhưng ID của profile **được suy ra từ ID của account liên kết**. Thao tác lưu đòi hỏi account có định danh phù hợp và profile được gán đúng account.
+Here `UserProfile.account` remains the owning side since the field holds `@JoinColumn`, yet the profile's ID **is derived from the linked account's ID**. Saving requires account to have an appropriate identifier and profile to be assigned the right account.
 
-### Hệ quả khi cập nhật/thay thế
+### Consequences for Updating/Replacing
 
-- **Sửa thuộc tính profile:** cập nhật cùng hàng theo PK `account_id`, thường là lựa chọn tự nhiên.
-- **Tạo profile lần đầu:** cần gán `profile.account = account` trước khi persist.
-- **Chuyển profile sang account khác:** sẽ đổi chính primary key, vi phạm giả định bất biến định danh của entity managed; không thực hiện như một setter thông thường.
-- **Xóa rồi tạo profile mới cho cùng account:** cả hàng cũ và hàng mới có cùng PK `account_id`; cần xử lý delete và persistence context cẩn thận, vì cùng identity JPA không thể có hai managed entity độc lập đồng thời trong một context.
+- **Editing profile attributes:** updating the same row by PK `account_id`, usually the natural choice.
+- **Creating profile initially:** `profile.account = account` must be assigned before persist.
+- **Moving profile to another account:** changes the primary key itself, violating the immutable-identity assumption of managed entities; do not implement as an ordinary setter.
+- **Deleting then creating a new profile for the same account:** both the old row and the new row share PK `account_id`; handle deletion and the persistence context carefully, because two independent managed entities with the same JPA identity cannot coexist simultaneously in one context.
 
-Với shared PK, việc tạo một object Java mới nhưng vẫn giữ cùng `account_id` **không mang lại danh tính khác cho profile**. Nếu nghiệp vụ thực chất là cập nhật hồ sơ, thay đổi trực tiếp entity managed hiện hữu thường ít bất ngờ hơn.
+With a shared PK, instantiating a new Java object while keeping the same `account_id` **does not give the profile a different identity**. If the business goal is really updating the profile, modifying the existing managed entity in place usually causes far fewer surprises.
 
-## 13. Hai dạng schema one-to-one và hệ quả của “thay thế”
+## 13. One-to-One Schema Variations and Replacement Implications
 
-| Thiết kế | PK profile | Cột liên kết | Phía sở hữu JPA | Thay mới cần chú ý |
+| Design | Profile PK | Link Column | JPA Owning Side | Replacement Caveats |
 | --- | --- | --- | --- | --- |
-| FK ở profile, PK riêng | `user_profiles.id` | `user_profiles.account_id UNIQUE` | `UserProfile.account` | Xóa hàng cũ và xử lý UNIQUE trước khi INSERT mới |
-| FK ở account, PK riêng | `user_profiles.id` | `user_accounts.profile_id UNIQUE` | `UserAccount.profile` | UPDATE FK, profile cũ vẫn tồn tại nếu không được xóa |
-| Shared PK | `user_profiles.account_id` | Cùng cột vừa PK vừa FK | `UserProfile.account` với `@MapsId` | Cùng PK không thể cùng lúc có hai entity managed; sửa tại chỗ thường phù hợp |
-| Liên kết qua bảng trung gian | PK riêng từng bên | Join table với FK và ràng buộc UNIQUE theo bội số | Phía khai báo `@JoinTable` | Cập nhật hàng liên kết, lưu ý uniqueness của cả hai phía |
+| FK on profile, separate PK | `user_profiles.id` | `user_profiles.account_id UNIQUE` | `UserProfile.account` | Delete old row and clear UNIQUE conflict before inserting new |
+| FK on account, separate PK | `user_profiles.id` | `user_accounts.profile_id UNIQUE` | `UserAccount.profile` | UPDATE FK; old profile remains unless explicitly deleted |
+| Shared PK | `user_profiles.account_id` | Same column is both PK and FK | `UserProfile.account` with `@MapsId` | Cannot have two managed entities with same PK at once; in-place edit usually fits |
+| Link via intermediate table | Separate PK on each side | Join table with FKs and UNIQUE constraints matching multiplicity | Side declaring `@JoinTable` | Update link row, mind uniqueness of both sides |
 
-Sơ đồ của bảng trên giúp thấy: **`@OneToOne` không tự chỉ ra cột cần UPDATE**. Phải xác định cấu trúc lưu liên kết rồi mới biết field nào đóng vai trò owning side.
+The table above shows: **`@OneToOne` does not by itself tell you which column needs an UPDATE**. Identify the storage structure first, then determine which field acts as the owning side.
 
-## 14. Một–một qua `@JoinTable`
+## 14. One-to-One via `@JoinTable`
 
-Đôi khi schema cũ không đặt FK trực tiếp ở cả hai bảng, mà sử dụng bảng liên kết:
+Sometimes legacy schemas do not put FKs directly on either table, using a link table instead:
 
 ~~~text
 user_accounts            account_profile_links            user_profiles
@@ -703,7 +703,7 @@ id                       account_id | profile_id           id
 20                       20         | 502                  502
 ~~~
 
-JPA có thể dùng:
+JPA can use:
 
 ~~~java
 @OneToOne(fetch = FetchType.LAZY)
@@ -715,9 +715,9 @@ JPA có thể dùng:
 private UserProfile profile;
 ~~~
 
-Giả sử annotation này đặt trong `UserAccount`, nó là owning side. Các cột `account_id` và `profile_id` nằm trong **bảng trung gian**, không nằm trực tiếp trong bảng account hoặc profile.
+Assuming this annotation sits in `UserAccount`, that entity is the owning side. The `account_id` and `profile_id` columns live in the **intermediate table**, not directly in the account or profile table.
 
-Để schema đúng cardinality một–một, thường cần:
+For the schema to enforce one-to-one cardinality, you typically need:
 
 ~~~sql
 CREATE TABLE account_profile_links (
@@ -728,13 +728,13 @@ CREATE TABLE account_profile_links (
 );
 ~~~
 
-Nếu bỏ `UNIQUE(account_id)`, một account có thể có nhiều hàng liên kết; nếu bỏ `UNIQUE(profile_id)`, một profile có thể gắn với nhiều account. Sử dụng `@JoinTable` không tự miễn trừ trách nhiệm thiết kế constraint tại DB.
+If `UNIQUE(account_id)` is omitted, one account could have multiple link rows; if `UNIQUE(profile_id)` is omitted, one profile could attach to multiple accounts. Using `@JoinTable` does not exempt you from designing DB constraints.
 
-Khi đổi profile ở owning side, provider cập nhật **hàng liên kết** theo mapping; không nên mặc định nó luôn UPDATE FK ở bảng account hoặc profile.
+When changing profile on the owning side, the provider updates the **link row** per the mapping; do not assume it always updates an FK on the account or profile table.
 
-## 15. `optional`, `nullable`, `unique` và phạm vi bảo đảm
+## 15. `optional`, `nullable`, `unique`, and Scope of Guarantees
 
-Giả sử mapping sở hữu FK ở profile:
+Suppose the FK-owning mapping is on profile:
 
 ~~~java
 @OneToOne(optional = false)
@@ -745,57 +745,57 @@ Giả sử mapping sở hữu FK ở profile:
 private UserAccount account;
 ~~~
 
-Ý nghĩa từng thành phần:
+Meaning of each component:
 
-| Khai báo | Ý nghĩa ở tầng JPA/schema | Điều kiện vật lý cần có |
+| Declaration | Meaning at JPA/Schema Layer | Physical Requirement |
 | --- | --- | --- |
-| `optional = false` | Quan hệ ở entity này được mô tả là bắt buộc | Kết hợp kiểm tra và ràng buộc phù hợp |
-| `nullable = false` | Metadata cột không được NULL khi sinh DDL | `account_id NOT NULL` tại DB |
-| `unique = true` | Metadata cột phải duy nhất khi sinh DDL | `UNIQUE(account_id)` tại DB |
-| `@ForeignKey(name = ...)` | Tùy chỉnh metadata FK khi sinh DDL | Constraint FOREIGN KEY thực tế |
+| `optional = false` | Relationship on this entity is described as mandatory | Combine with appropriate checks and constraints |
+| `nullable = false` | Column metadata disallows NULL during DDL generation | `account_id NOT NULL` in DB |
+| `unique = true` | Column metadata must be unique during DDL generation | `UNIQUE(account_id)` in DB |
+| `@ForeignKey(name = ...)` | Customizes FK metadata during DDL generation | Actual FOREIGN KEY constraint |
 
-**Điểm tinh tế:** `UserProfile.account` là quan hệ bắt buộc không có nghĩa *mọi UserAccount đều phải có UserProfile*. Ràng buộc FK ở bảng profile chỉ bảo đảm **mỗi profile thuộc một account tồn tại**; nó không tự bắt mọi account phải có hàng profile. Nếu yêu cầu tất cả tài khoản đều có profile, nghiệp vụ phải có quy trình tạo đồng thời hoặc mô hình/constraint bổ sung phù hợp.
+**Subtlety:** `UserProfile.account` being a mandatory relationship does not mean *every UserAccount must have a UserProfile*. The FK constraint on the profile table only guarantees **every profile belongs to an existing account**; it does not force every account to have a profile row. If the business requires every account to have a profile, there must be a simultaneous creation flow or appropriate supplementary model/constraints.
 
-Một–một có thể là `0..1 ↔ 1`, `0..1 ↔ 0..1` hoặc có quy định khác về tính bắt buộc. Hãy mô tả **cardinality từ cả hai phía** và kiểm tra xem schema thực sự bảo đảm những gì.
+A one-to-one can be `0..1 ↔ 1`, `0..1 ↔ 0..1`, or follow other mandatory rules. Describe **cardinality from both sides** and verify what the schema actually guarantees.
 
-## 16. Lỗi UNIQUE khi thay đối tượng: nguyên nhân và hướng giải quyết
+## 16. UNIQUE Errors When Replacing Objects: Causes and Solutions
 
-Một lỗi điển hình:
+A classic error:
 
 ~~~text
-Trước transaction:
+Before transaction:
 user_profiles(id=501, account_id=10)
 
-Trong transaction:
+During transaction:
 remove(profile 501)
 persist(profile 700, account_id=10)
 
-SQL thực tế nếu INSERT trước DELETE:
+Actual SQL if INSERT runs before DELETE:
 INSERT (... account_id=10 ...)     --> UNIQUE violation
 DELETE FROM user_profiles WHERE id=501
 ~~~
 
-Đây không nhất thiết là lỗi của `@OneToOne`. Nó thường là hệ quả của **ràng buộc UNIQUE hợp lệ** và **thứ tự SQL không phù hợp với ý định thay thế**.
+This is not necessarily a bug in `@OneToOne`. It is usually a consequence of a **valid UNIQUE constraint** and **SQL ordering mismatched with replacement intent**.
 
-Các hướng xử lý:
+Solutions:
 
-1. **Ưu tiên cập nhật tại chỗ** nếu đối tượng vẫn là cùng profile: thay đổi field của entity managed, giữ ID.
-2. **Xóa rồi flush trước khi insert** trong cùng transaction khi thật sự muốn thay hàng và không bị các FK khác ngăn cản.
-3. **Thiết kế quan hệ có thể đổi FK thay vì thay hàng** nếu ownership ở account và domain cho phép profile tồn tại độc lập.
-4. **Dùng versioning/lịch sử** nếu cần bảo toàn profile cũ thay vì xóa vật lý.
-5. **Đặt ranh giới transaction và quy tắc cạnh tranh rõ ràng** để tránh hai thao tác thay thế đồng thời.
+1. **Prefer in-place updates** if the object is conceptually the same profile: modify fields of the managed entity, preserving ID.
+2. **Delete then flush before inserting** within the same transaction when truly replacing the row and unblocked by other FKs.
+3. **Design the relationship to swap the FK instead of replacing rows** if ownership sits on account and the domain permits profiles to exist independently.
+4. **Use versioning/history** if old profiles must be preserved rather than physically deleted.
+5. **Define clear transaction boundaries and concurrency rules** to prevent two concurrent replacement operations.
 
-Không nên “sửa” lỗi bằng cách bỏ UNIQUE nếu nghiệp vụ vẫn yêu cầu một–một. Bỏ constraint có thể khiến nhiều profile cùng thuộc một account dù JPA khai báo `@OneToOne`.
+Do not "fix" the error by dropping UNIQUE if the business still requires one-to-one. Dropping the constraint allows multiple profiles to belong to the same account even when JPA declares `@OneToOne`.
 
-## 17. Transaction, `flush` và rollback khi thay thế
+## 17. Transactions, `flush`, and Rollback During Replacement
 
-Sự khác nhau giữa ba thao tác:
+The difference among the three operations:
 
-- **`persist()`:** đưa entity mới vào phạm vi quản lý để lưu; SQL có thể được phát ngay hoặc khi flush theo provider/chiến lược sinh ID.
-- **`flush()`:** đồng bộ các thay đổi đang chờ của persistence context xuống database trong transaction hiện tại.
-- **`commit()`:** kết thúc transaction và xác nhận các thay đổi đã commit theo cơ chế DBMS.
+- **`persist()`:** brings a new entity under management to be saved; SQL may execute immediately or upon flush depending on provider/ID generation strategy.
+- **`flush()`:** synchronizes pending persistence context changes down to the database within the current transaction.
+- **`commit()`:** ends the transaction and confirms committed changes per DBMS semantics.
 
-Một luồng thay thế an toàn về mặt ranh giới giao dịch:
+A transaction-boundary-safe replacement flow:
 
 ~~~text
 BEGIN
@@ -806,26 +806,26 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu INSERT mới thất bại, rollback phải đưa database về trạng thái trước transaction. **Flush không làm dữ liệu trở thành kết quả đã commit**.
+If the new INSERT fails, rollback restores the database to its pre-transaction state. **Flush does not turn data into a committed outcome.**
 
-Sau một lỗi persistence, không nên cố tiếp tục sử dụng cùng transaction hoặc EntityManager như thể chưa có lỗi. Trong các tình huống rollback, nên kết thúc transaction và xử lý một đơn vị công việc mới với context phù hợp.
+After a persistence error, do not try to keep using the same transaction or EntityManager as if no error occurred. In rollback scenarios, finish the transaction and process a new unit of work with an appropriate context.
 
-### Tránh câu SQL UPDATE FK thành NULL khi schema không cho phép
+### Avoiding SQL `UPDATE` Setting FK to `NULL` When the Schema Disallows It
 
-Với FK `user_profiles.account_id NOT NULL`, nếu code làm:
+With FK `user_profiles.account_id NOT NULL`, if code executes:
 
 ~~~java
 oldProfile.assignTo(null);
 em.flush();
 ~~~
 
-provider có thể cố UPDATE `account_id = NULL`, vi phạm NOT NULL. Điều này khác với việc **xóa** bản ghi old profile. Khi quy tắc là thay hàng, sử dụng delete rõ ràng hoặc mô hình vòng đời phù hợp; đừng mặc định có thể “tách” old profile bằng cách gán null cho FK bắt buộc rồi mới chuyển tiếp.
+the provider may attempt to UPDATE `account_id = NULL`, violating NOT NULL. This differs from **deleting** the old profile record. When the rule is replacing the row, use explicit delete or an appropriate lifecycle model; do not assume you can "detach" the old profile by setting a mandatory FK to null before proceeding.
 
-Trong ví dụ replace ở mục 7, code gọi `em.remove(oldProfile)` và đồng bộ inverse reference mà không cần đưa old owning FK về null.
+In the replacement example in Section 7, the code calls `em.remove(oldProfile)` and updates the inverse reference without setting the old owning FK to null.
 
-## 18. Hai request đồng thời cập nhật hoặc thay thế profile
+## 18. Two Concurrent Requests Updating or Replacing a Profile
 
-Giả sử cả request A và B cùng đọc account 10 chưa có profile:
+Suppose both request A and request B read account 10 with no profile yet:
 
 ~~~text
 Request A                     Request B
@@ -835,12 +835,12 @@ create profile A              create profile B
 account_id = 10               account_id = 10
 INSERT                        INSERT
              UNIQUE(account_id)
-       Một thao tác phải chịu xung đột
+       One operation must hit a conflict
 ~~~
 
-Đây là **race condition** mà kiểm tra `if (account.getProfile() == null)` không giải quyết được. Unique constraint ở database là lớp bảo vệ cuối cùng.
+This is a **race condition** that checking `if (account.getProfile() == null)` cannot solve. The database unique constraint is the last line of defense.
 
-Với trường hợp **hai request cùng thay** một profile hiện hữu, có thể phát sinh xung đột xóa, cập nhật version hoặc UNIQUE tùy thứ tự transaction. Một chiến lược là khóa account trước khi thay, với điều kiện mọi đường ghi tham gia cùng giao thức khóa:
+When **two requests concurrently replace** an existing profile, delete conflicts, version conflicts, or UNIQUE errors can occur depending on transaction ordering. One strategy is locking the account before replacing, provided all write paths participate in the same locking protocol:
 
 ~~~java
 UserAccount account = em.find(
@@ -849,29 +849,29 @@ UserAccount account = em.find(
         LockModeType.PESSIMISTIC_WRITE);
 ~~~
 
-Đoạn trên yêu cầu transaction và import `jakarta.persistence.LockModeType`. Provider thường yêu cầu DB lock phù hợp, chẳng hạn qua một biến thể SELECT FOR UPDATE; khả năng thực thi và nguy cơ deadlock phụ thuộc DBMS.
+The snippet above requires a transaction and importing `jakarta.persistence.LockModeType`. The provider typically requests an appropriate DB lock, such as via a `SELECT FOR UPDATE` variant; execution capability and deadlock risk depend on the DBMS.
 
-Một lựa chọn khác là optimistic locking với `@Version` trên **aggregate root** và cơ chế tăng version phù hợp, chẳng hạn yêu cầu `OPTIMISTIC_FORCE_INCREMENT` khi nhiều thao tác thay child cần tranh chấp trên cùng parent. Chỉ đặt `@Version` trên profile cũ **không đảm bảo bảo vệ** trường hợp hai request đồng thời tạo profile đầu tiên.
+Another option is optimistic locking with `@Version` on the **aggregate root** and an appropriate version increment mechanism, such as requesting `OPTIMISTIC_FORCE_INCREMENT` when multiple child-replacement operations must contend on the same parent. Placing `@Version` only on the old profile **does not protect** against two requests concurrently creating the initial profile.
 
-Sau khi nhận lỗi locking hoặc unique constraint, ứng dụng nên:
+After catching a locking or unique constraint error, the application should:
 
-1. Rollback transaction lỗi.
-2. Phân biệt conflict dự kiến với lỗi hạ tầng.
-3. Trả trạng thái nghiệp vụ phù hợp hoặc thử lại **trong transaction mới** nếu thao tác an toàn để retry.
-4. Không tự động thử lại vô hạn hoặc lặp các side effect như gửi email bên ngoài transaction.
+1. Roll back the failed transaction.
+2. Distinguish expected business conflicts from infrastructure failures.
+3. Return an appropriate business status or retry **in a new transaction** if the operation is idempotent/safe to retry.
+4. Avoid infinite automatic retries or repeating side effects like sending emails outside the transaction.
 
-## 19. Entity managed, detached và `merge()` khi cập nhật quan hệ
+## 19. Managed, Detached Entities, and `merge()` When Updating Relationships
 
-JPA phân biệt entity **new**, **managed**, **detached**, **removed**. Khi xử lý một–một:
+JPA distinguishes **new**, **managed**, **detached**, and **removed** entities. When handling one-to-one relationships:
 
-- Entity được `em.find(...)` trả về thường là managed trong context đó.
-- Entity vừa `new UserProfile(...)` là new/transient, phải được persist nếu muốn tạo hàng.
-- Entity detached có thể chứa tham chiếu profile cũ hoặc trạng thái chưa đồng bộ, không nên dùng nó như bản sao luôn phản ánh database.
-- Entity removed đang chờ xóa trong context; không nên tái sử dụng instance ấy như một profile mới.
+- An entity returned by `em.find(...)` is typically managed in that context.
+- A freshly created `new UserProfile(...)` is new/transient and must be persisted to create a row.
+- A detached entity may hold stale profile references or out-of-sync state; do not treat it as always reflecting the database.
+- A removed entity is pending deletion in the context; do not reuse that instance as a new profile.
 
-### `merge()` không phải “thay thế quan hệ” tự động
+### `merge()` Is Not Automatic "Relationship Replacement"
 
-Giả sử API tạo một graph detached:
+Suppose an API constructs a detached graph:
 
 ~~~java
 UserAccount detachedAccount = ...;
@@ -879,37 +879,37 @@ UserProfile detachedProfile = ...;
 detachedAccount.synchronizeProfile(detachedProfile);
 ~~~
 
-Nếu `UserProfile.account` chưa được thiết lập, gọi `em.merge(detachedAccount)` không biến inverse side thành owning side. Hơn nữa, kết quả của `merge` là một instance **managed được trả về**, không nên mặc định object detached truyền vào đã trở thành managed.
+If `UserProfile.account` has not been set, calling `em.merge(detachedAccount)` does not turn the inverse side into the owning side. Furthermore, the return value of `merge` is a **returned managed instance**; do not assume the passed-in detached object itself becomes managed.
 
-Trong các API sửa hồ sơ, cách dễ kiểm soát thường là:
+In profile-editing APIs, a more controllable pattern is usually:
 
-1. Nhận DTO chứa các field được phép sửa.
-2. Mở transaction.
-3. Tìm entity managed theo ID và kiểm tra quyền truy cập.
-4. Cập nhật đúng thuộc tính hoặc owning side theo quy tắc nghiệp vụ.
-5. Để JPA đồng bộ thay đổi tại flush/commit.
+1. Receive a DTO containing editable fields.
+2. Open a transaction.
+3. Fetch managed entities by ID and check access permissions.
+4. Update the right properties or owning side per business rules.
+5. Let JPA synchronize changes at flush/commit.
 
-Việc merge toàn bộ object graph từ dữ liệu đầu vào còn có nguy cơ ghi đè field không được phép sửa, nạp hoặc cascade những entity không chủ đích. Đây là lý do tốt để phân biệt **DTO nhận từ API** với **entity đang được quản lý**.
+Merging an entire input object graph also risks overwriting uneditable fields, loading, or cascading unintended entities. That is a good reason to separate **APIs' incoming DTOs** from **managed entities**.
 
-## 20. Fetch type không quyết định phía sở hữu
+## 20. Fetch Type Does Not Determine Ownership
 
-Mặc định của `@OneToOne` trong JPA là `FetchType.EAGER`; có thể cấu hình:
+The default for `@OneToOne` in JPA is `FetchType.EAGER`; you can configure:
 
 ~~~java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private UserProfile profile;
 ~~~
 
-`LAZY` chỉ liên quan đến kế hoạch nạp dữ liệu; nó không khiến inverse side được quyền ghi FK. Một số provider có giới hạn hoặc cần bytecode enhancement để lazy-load quan hệ one-to-one ở phía inverse. Vì vậy, `account.getProfile()` có thể kích hoạt truy vấn và behavior thực tế phụ thuộc provider.
+`LAZY` pertains only to the data-loading plan; it does not grant the inverse side authority to write the FK. Some providers have limitations or require bytecode enhancement to lazy-load inverse-side one-to-one relationships. Thus, `account.getProfile()` may trigger queries and actual behavior depends on the provider.
 
-Khi service thay profile:
+When a service replaces a profile:
 
-- Truy cập `account.getProfile()` nên diễn ra trong transaction/persistence context đang hợp lệ.
-- Không dựa vào một detached entity để biết profile mới nhất của account.
-- Nếu cần tải profile cùng account, có thể dùng JPQL `LEFT JOIN FETCH` hoặc entity graph.
-- Không để chiến lược fetch che khuất yêu cầu cập nhật owning side.
+- Accessing `account.getProfile()` should happen inside a valid transaction/persistence context.
+- Do not rely on a detached entity to know the account's latest profile.
+- If profile needs to be loaded with account, use JPQL `LEFT JOIN FETCH` or an entity graph.
+- Do not let fetch strategies obscure the requirement to update the owning side.
 
-Ví dụ JPQL:
+JPQL example:
 
 ~~~java
 UserAccount account = em.createQuery(
@@ -921,13 +921,13 @@ UserAccount account = em.createQuery(
     .getSingleResult();
 ~~~
 
-Truy vấn fetch chỉ giúp nạp quan hệ; thao tác thay FK vẫn được quyết định theo metadata owning side.
+Fetch queries only help load relationships; FK modifications are still governed by owning-side metadata.
 
-## 21. API thay thế profile và ý nghĩa HTTP PUT/PATCH
+## 21. Profile Replacement APIs and HTTP PUT/PATCH Semantics
 
-Trong REST API, một request `PUT /accounts/10/profile` có thể có ý nghĩa **thay toàn bộ nội dung biểu diễn của profile** mà vẫn giữ nguyên identity của resource. Điều đó không bắt buộc database phải DELETE hàng cũ và INSERT hàng mới.
+In a REST API, a `PUT /accounts/10/profile` request may mean **replacing the entire representation content of the profile** while keeping the same resource identity. It does not force the database to DELETE the old row and INSERT a new row.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record UpdateProfileRequest(
@@ -936,7 +936,7 @@ public record UpdateProfileRequest(
 }
 ~~~
 
-Service có thể nạp profile managed rồi gọi:
+The service can load the managed profile and call:
 
 ~~~java
 profile.updateDetails(
@@ -944,13 +944,13 @@ profile.updateDetails(
         request.biography());
 ~~~
 
-Ngược lại, một yêu cầu nghiệp vụ kiểu “đóng hồ sơ cũ và tạo hồ sơ mới có ID mới” mới thực sự đòi hỏi thay entity. **Từ “replace” ở giao thức API không tự quyết định chiến lược persistence.** Cần xác định identity và vòng đời của domain object trước khi sửa mapping.
+Conversely, a business requirement such as "close the old profile and create a new profile with a new ID" truly demands replacing the entity. **The word "replace" in an API protocol does not dictate the persistence strategy.** Determine the domain object's identity and lifecycle before changing mappings.
 
-Trong API nhiều tenant, phải kiểm tra account thuộc tenant và người gọi có quyền thay đổi. Một ID profile khó đoán hoặc unique FK không thay thế authorization.
+In multi-tenant APIs, verify that the account belongs to the tenant and the caller has permission to modify it. An unpredictable profile ID or unique FK does not replace authorization.
 
-## 22. Chuyển từ FK một–một sang shared PK hoặc ngược lại
+## 22. Switching from FK One-to-One to Shared PK or Vice Versa
 
-Giả sử hệ thống đang dùng:
+Suppose a system currently uses:
 
 ~~~sql
 user_profiles(
@@ -959,7 +959,7 @@ user_profiles(
 )
 ~~~
 
-Sau này nhóm phát triển muốn chuyển thành:
+Later the team wants to switch to:
 
 ~~~sql
 user_profiles(
@@ -967,106 +967,106 @@ user_profiles(
 )
 ~~~
 
-Đây là **thay đổi mô hình định danh**, không chỉ thêm `@MapsId` vào mã Java. Cần:
+This is an **identity model change**, not just adding `@MapsId` in Java code. You must:
 
-1. Kiểm tra hàng hiện có, trùng FK và các ràng buộc tham chiếu tới `user_profiles.id`.
-2. Xác định liệu những hệ thống khác đang dùng profile ID độc lập không.
-3. Thiết kế migration PK, FK của các bảng liên quan và dữ liệu lịch sử.
-4. Đồng bộ mapping JPA, API và truy vấn với schema mới.
-5. Xác định lại ngữ nghĩa thay thế: với shared PK, tạo profile mới cho cùng account không sinh identity khác.
+1. Inspect existing rows, duplicate FKs, and foreign keys referencing `user_profiles.id`.
+2. Determine whether other systems rely on the independent profile ID.
+3. Design migrations for PKs, FKs on related tables, and historical data.
+4. Align JPA mappings, APIs, and queries with the new schema.
+5. Re-evaluate replacement semantics: with a shared PK, creating a new profile for the same account does not yield a different identity.
 
-Tương tự, chuyển FK từ `user_profiles.account_id` sang `user_accounts.profile_id` sẽ **đảo owning side**. Cần migration dữ liệu liên kết, cập nhật ràng buộc và sửa toàn bộ logic cập nhật/thay thế theo phía mới.
+Similarly, moving the FK from `user_profiles.account_id` to `user_accounts.profile_id` **reverses the owning side**. Link data migration, constraint updates, and rewriting all update/replacement logic around the new owning side are required.
 
-Một bug “đổi profile mà DB không thay” sau khi migration có thể đến từ việc mã vẫn đang sửa phía inverse theo mapping cũ.
+A "profile updated yet DB didn't change" bug after migration can stem from code still updating the inverse side from the old mapping.
 
-## 23. Các lỗi thường gặp khi cập nhật một–một
+## 23. Common Errors When Updating One-to-One Relationships
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Gán `account.profile = p` nhưng FK không đổi | `UserAccount.profile` có `mappedBy`, là inverse side | Gán `p.account = account` ở owning side; đồng bộ cả hai tham chiếu |
-| INSERT profile mới lỗi UNIQUE `account_id` | Profile cũ vẫn còn liên kết tại DB | Cập nhật old tại chỗ hoặc xóa/flush old rồi mới insert |
-| INSERT lỗi NOT NULL `account_id` | Profile mới chưa có owning reference | Gán `profile.account` trước persist |
-| Xóa old profile nhưng bị FK khác chặn | Các bảng khác còn tham chiếu profile ID | Chọn chính sách vòng đời, cập nhật liên kết hoặc không xóa |
-| Đổi field ở inverse side nhưng mã Java lại thấy đúng | Object graph trong memory khác database | Tránh coi getter là bằng chứng FK đã ghi; sửa owner |
-| Thay một profile gây xóa đối tượng không mong đợi | Cấu hình cascade/remove quá rộng | Chỉ cascade theo ownership vòng đời |
-| Chuyển child sang parent mới nhưng bị xóa | Orphan removal trên quan hệ sở hữu vòng đời | Thiết kế rõ move vs delete; không tái gắn orphan tùy tiện |
-| `em.merge(detached)` không ghi liên kết mong đợi | Detached graph hoặc owning side không nhất quán | Nạp managed entity, cập nhật owner có chủ đích |
-| Hai request cùng tạo profile | Kiểm tra “chưa tồn tại” bị race | Unique constraint và chiến lược concurrency |
-| `@MapsId` nhưng cố thay account cho profile managed | Thay FK đồng thời đổi primary key | Xem shared PK là định danh phụ thuộc; không sửa ID trực tiếp |
-| `@OneToOne(fetch=LAZY)` vẫn tạo SELECT ngoài dự kiến | Provider có giới hạn lazy cho inverse one-to-one | Xem SQL thật, cân nhắc fetch plan/enhancement |
-| `@JoinColumn(unique=true)` nhưng DB cho phép trùng | Schema vật lý chưa có UNIQUE | Migration constraint, kiểm tra dữ liệu hiện hữu |
+| Setting `account.profile = p` leaves FK unchanged | `UserAccount.profile` has `mappedBy` (inverse side) | Set `p.account = account` on owning side; sync both references |
+| Inserting new profile fails with UNIQUE `account_id` | Old profile is still linked in the DB | Update old in place or delete/flush old before inserting |
+| INSERT fails with NOT NULL `account_id` | New profile lacks owning reference | Set `profile.account` before persisting |
+| Deleting old profile is blocked by another FK | Other tables still reference profile ID | Pick lifecycle policy, update links, or avoid deletion |
+| Updating inverse field looks right in Java code | In-memory object graph differs from database | Never rely on getters as proof FK was written; update owner |
+| Replacing a profile deletes unexpected objects | Overly broad cascade/remove config | Cascade only according to lifecycle ownership |
+| Moving child to new parent deletes it | Orphan removal on lifecycle-owning relationship | Clarify move vs. delete; do not casually reattach orphans |
+| `em.merge(detached)` fails to save expected link | Detached graph or inconsistent owning side | Load managed entity, update owner intentionally |
+| Two requests create profiles concurrently | "Does not exist" check suffered a race | Unique constraint and concurrency strategy |
+| `@MapsId` yet trying to change account on managed profile | Changing FK also alters primary key | Treat shared PK as dependent identity; do not alter ID directly |
+| `@OneToOne(fetch=LAZY)` still runs unexpected SELECTs | Provider lazy limitations for inverse one-to-one | Check real SQL, consider fetch plan/enhancement |
+| `@JoinColumn(unique=true)` yet DB allows duplicates | Physical schema lacks UNIQUE | Migrate constraint, inspect existing data |
 
-## 24. Quy trình thực hành để cập nhật đúng phía sở hữu
+## 24. Practical Workflow for Updating the Right Owning Side
 
-Với bất kỳ quan hệ `@OneToOne` nào, hãy lần lượt xác định:
+For any `@OneToOne` relationship, verify in sequence:
 
-1. **Quan hệ được lưu ở đâu?** FK ở bảng A, bảng B, shared PK hay join table?
-2. **Mapping nào là owning side?** Tìm `@JoinColumn`/`@JoinTable`; phía có `mappedBy` là inverse.
-3. **Yêu cầu đang sửa cái gì?** Chỉ nội dung của cùng entity, thay liên kết đến entity khác, hay xóa entity cũ để tạo entity mới?
-4. **Đối tượng còn managed không?** Nếu là detached, nên nạp lại hoặc sử dụng merge có kiểm soát.
-5. **Cập nhật owning side trước.** Đây là nơi provider lấy thông tin FK phải ghi.
-6. **Đồng bộ inverse side trong memory.** Giữ hai chiều tham chiếu nhất quán để mã nghiệp vụ không đọc nhầm.
-7. **Xác định vòng đời.** Có `cascade`, `orphanRemoval` hoặc FK ngoài nào ảnh hưởng xóa/thay?
-8. **Kiểm tra constraint.** UNIQUE, NOT NULL, FK có cho phép trạng thái trung gian không?
-9. **Chọn trình tự SQL và transaction.** Khi thay hàng có UNIQUE, cân nhắc flush xóa trước insert trong cùng transaction.
-10. **Xử lý đồng thời.** Unique constraint, optimistic/pessimistic locking và phản hồi conflict rõ ràng.
+1. **Where is the relationship stored?** FK in table A, table B, shared PK, or join table?
+2. **Which mapping is the owning side?** Look for `@JoinColumn`/`@JoinTable`; the side with `mappedBy` is inverse.
+3. **What is the requirement actually changing?** Content of the same entity, switching the link to another entity, or deleting the old entity to create a new one?
+4. **Are the objects managed?** If detached, reload or merge with tight control.
+5. **Update the owning side first.** This is where the provider reads the FK to write.
+6. **Synchronize the inverse side in memory.** Keep both reference directions consistent so business code doesn't read stale state.
+7. **Clarify lifecycle behavior.** Do `cascade`, `orphanRemoval`, or external FKs affect deletion/replacement?
+8. **Check constraints.** Do UNIQUE, NOT NULL, and FKs allow intermediate states?
+9. **Choose SQL order and transactions.** When replacing a row with UNIQUE, consider flushing the delete before inserting within the same transaction.
+10. **Handle concurrency.** Unique constraints, optimistic/pessimistic locking, and clear conflict responses.
 
-Quy trình này giúp chuyển câu hỏi mơ hồ “vì sao setter không lưu quan hệ?” thành các vấn đề cụ thể: **setter ở phía nào, DB lưu FK ở đâu và trạng thái giao dịch là gì**.
+This workflow turns vague questions like "why didn't the setter save the relationship?" into concrete checks: **which side's setter was called, where the DB stores the FK, and what state the transaction is in**.
 
-## 25. Câu hỏi và tình huống vận dụng
+## 25. Applied Questions and Scenarios
 
-### Tình huống 1 — Chỉ đổi tiểu sử
+### Scenario 1 — Only Updating Biography
 
-Account 10 có profile 501. Người dùng chỉ sửa `biography`. Có cần xóa 501 và tạo profile khác không?
+Account 10 has profile 501. The user only edits `biography`. Do we need to delete 501 and create another profile?
 
-**Gợi ý:** không. Đây là cập nhật thuộc tính của cùng entity. Tìm profile managed rồi sửa field trong transaction, giữ ID và FK.
+**Hint:** No. That is updating an attribute of the same entity. Fetch the managed profile and edit its field inside a transaction, keeping ID and FK intact.
 
-### Tình huống 2 — Chỉ gán phía `mappedBy`
+### Scenario 2 — Assigning Only the `mappedBy` Side
 
-Mapping `UserAccount.profile` có `mappedBy = "account"`. Ứng dụng gán profile mới vào account rồi persist profile nhưng quên thiết lập `profile.account`. Vì sao thất bại?
+`UserAccount.profile` has `mappedBy = "account"`. The application attaches a new profile to account and persists profile, forgetting to set `profile.account`. Why does it fail?
 
-**Gợi ý:** owning side không chứa account để ghi FK; có thể gặp NOT NULL/FK error. Phải thiết lập profile.account và đồng bộ account.profile.
+**Hint:** The owning side holds no account to write the FK; a NOT NULL/FK error can occur. You must set `profile.account` and sync `account.profile`.
 
-### Tình huống 3 — Thay mới gặp UNIQUE
+### Scenario 3 — Replacing Hits UNIQUE
 
-Code gọi `em.remove(old)` rồi `em.persist(next)` trong cùng transaction. DB báo trùng `account_id`. Nguyên nhân có thể là gì?
+Code calls `em.remove(old)` then `em.persist(next)` in the same transaction. The DB reports duplicate `account_id`. What is the likely cause?
 
-**Gợi ý:** INSERT mới có thể được thực hiện trước DELETE cũ. Nếu domain thật sự cần hàng mới và schema cho phép xóa cũ, cân nhắc flush DELETE trước INSERT; hoặc sửa old tại chỗ nếu identity không đổi.
+**Hint:** The new INSERT may be running before the old DELETE. If the domain genuinely needs a new row and the schema allows deleting the old one, consider flushing DELETE before INSERT; or edit `old` in place if identity need not change.
 
-### Tình huống 4 — Có `orphanRemoval = true`
+### Scenario 4 — With `orphanRemoval = true`
 
-Người dùng muốn chuyển một profile từ account A sang B mà giữ nguyên ID. Mapping trên A có orphan removal. Có nên chỉ gỡ profile khỏi A rồi gắn B?
+A user wants to transfer a profile from account A to B while keeping its ID. The mapping on A has orphan removal. Should we just remove the profile from A and attach it to B?
 
-**Gợi ý:** không nên giả định thao tác đó di động; orphanRemoval có thể xóa entity bị gỡ. Cần xem lại ownership vòng đời và chọn mô hình cho phép chuyển rõ ràng.
+**Hint:** Do not assume that operation is portable; orphanRemoval may delete the detached entity. Review lifecycle ownership and pick a model that explicitly supports transferring.
 
-### Tình huống 5 — Shared PK
+### Scenario 5 — Shared PK
 
-`UserProfile.accountId` vừa là PK vừa là FK qua `@MapsId`. Có thể đổi `profile.account` từ account 10 sang account 20 như đổi một cột bình thường không?
+`UserProfile.accountId` is both PK and FK via `@MapsId`. Can `profile.account` be changed from account 10 to account 20 like editing an ordinary column?
 
-**Gợi ý:** không. Giá trị FK là một phần của định danh entity. Chuyển account đồng nghĩa thay primary key, trái với giả định identity ổn định của JPA.
+**Hint:** No. The FK value is part of the entity's identifier. Switching accounts amounts to changing the primary key, violating JPA's stable-identity assumption.
 
-### Tình huống 6 — FK ở bảng Account
+### Scenario 6 — FK in the Account Table
 
-Schema có `user_accounts.profile_id UNIQUE`. Mapping `UserAccount.profile` có `@JoinColumn(name = "profile_id")`. Phải đổi object nào để gắn profile 700?
+The schema has `user_accounts.profile_id UNIQUE`. `UserAccount.profile` has `@JoinColumn(name = "profile_id")`. Which object must be updated to attach profile 700?
 
-**Gợi ý:** account là owning side; sửa `UserAccount.profile`, đồng bộ tham chiếu ngược nếu có. Profile 501 không tự bị xóa trừ khi quy tắc vòng đời yêu cầu.
+**Hint:** Account is the owning side; modify `UserAccount.profile` and sync any reverse reference. Profile 501 will not be deleted automatically unless lifecycle rules require it.
 
-### Tình huống 7 — Hai request tạo profile đồng thời
+### Scenario 7 — Two Requests Create Profiles Concurrently
 
-Cả hai request đều thấy account chưa có profile và gọi persist profile mới. Một request thất bại UNIQUE. Có phải bỏ UNIQUE để giải quyết?
+Both requests see an account without a profile and persist a new profile. One request fails with UNIQUE. Should we drop UNIQUE to fix it?
 
-**Gợi ý:** không. UNIQUE là ràng buộc đúng của quan hệ một–một. Xử lý conflict và cân nhắc khóa/điều phối transaction.
+**Hint:** No. UNIQUE is the rightful constraint for a one-to-one relationship. Handle the conflict and consider locking/transaction coordination.
 
-### Tình huống 8 — Dữ liệu không nhất quán sau khi đổi
+### Scenario 8 — Inconsistent Data After Switching
 
-`profile.account` đã được chuyển từ A sang B; database UPDATE thành công, nhưng trong cùng persistence context, `A.getProfile()` vẫn trả profile cũ. Tại sao?
+`profile.account` was switched from A to B; the database UPDATE succeeded, yet in the same persistence context, `A.getProfile()` still returns the old profile. Why?
 
-**Gợi ý:** JPA không tự bảo đảm mọi tham chiếu ở hai chiều object graph được đồng bộ khi chỉ sửa một field. Ứng dụng nên cập nhật cả inverse side trong bộ nhớ.
+**Hint:** JPA does not guarantee all references on both sides of the object graph stay synchronized when only one field changes. The application should also update the inverse side in memory.
 
-## Kết luận
+## Conclusion
 
-**Trong quan hệ một–một hai chiều, phía sở hữu là phía quyết định cách JPA ghi liên kết**, thường được nhận diện bằng `@JoinColumn` hoặc `@JoinTable`; phía có `mappedBy` chỉ là chiều ngược của cùng quan hệ. Muốn đổi liên kết thì phải cập nhật owning side, đồng thời duy trì tham chiếu inverse trong bộ nhớ để entity graph nhất quán.
+**In a bidirectional one-to-one relationship, the owning side decides how JPA writes the link**, usually identified by `@JoinColumn` or `@JoinTable`; the side with `mappedBy` is merely the reverse view of the same relationship. To change the link, you must update the owning side while maintaining the inverse reference in memory so the entity graph remains consistent.
 
-Khi thay một đối tượng liên quan, cần phân biệt **cập nhật nội dung của cùng entity** với **xóa bản ghi cũ và tạo một bản ghi mới**. Trường hợp thứ hai liên quan trực tiếp tới `UNIQUE` trên FK, thứ tự SQL, `orphanRemoval`, cascade, identity và transaction. Nếu schema dùng shared PK qua `@MapsId`, việc thay đổi quan hệ còn là vấn đề thay đổi định danh, nên thường không được xử lý như một setter thông thường.
+When replacing a related object, distinguish **updating the content of the same entity** from **deleting the old record and creating a new record**. The latter directly interacts with `UNIQUE` on the FK, SQL ordering, `orphanRemoval`, cascades, identity, and transactions. If the schema uses a shared PK via `@MapsId`, changing the relationship is also an identity change, so it should generally not be handled like an ordinary setter.
 
-Một thao tác one-to-one đáng tin cậy phải đồng bộ ba thứ: **đúng owning side trong JPA, đúng ràng buộc FK/UNIQUE trong database và đúng quy tắc vòng đời nghiệp vụ**.
+A reliable one-to-one operation keeps three things in sync: **the right owning side in JPA, the right FK/UNIQUE constraints in the database, and the right business lifecycle rules**.

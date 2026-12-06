@@ -1,277 +1,277 @@
-# Thiết kế webhook và bot có xác thực, phân quyền và nhật ký
+# Designing Webhooks and Bots with Authentication, Authorization, and Audit Logging
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích vai trò của webhook và bot trong hệ sinh thái quản lý sự cố, đồng thời xác định trust boundary khi sự kiện đi từ hệ thống ngoài vào công cụ nội bộ.
-2. Phân biệt authentication, authorization, validation, integrity, replay protection và auditability; hiểu vì sao chữ ký hợp lệ không đồng nghĩa payload được phép kích hoạt mọi hành động.
-3. Thiết kế xác thực webhook bằng HMAC signature, chữ ký bất đối xứng, mTLS hoặc OAuth phù hợp với khả năng của sender/receiver.
-4. Xác minh chữ ký trên raw request body, kiểm tra timestamp, key identifier và chống replay trước khi chấp nhận sự kiện.
-5. Xử lý duplicate delivery, retry, event ordering và idempotency để một sự kiện gửi nhiều lần không tạo ra hành động lặp nguy hiểm.
-6. Xây dựng authorization theo least privilege, role/scope, tenant boundary và policy; tách danh tính người yêu cầu khỏi danh tính bot thực thi.
-7. Thiết kế bot identity, credential lifecycle, secret rotation, revocation và separation of duties cho thao tác nhạy cảm.
-8. Kiểm soát lệnh ChatOps bằng allowlist, parameter validation, dry run, approval, explicit confirmation, guardrails và rollback/stop conditions.
-9. Xác thực schema, event type, version, source, tenant và payload fields; coi nội dung từ webhook/chat là dữ liệu không đáng tin cho tới khi kiểm tra.
-10. Thiết kế audit log có thể truy vết ai yêu cầu, bot nào thực thi, ai phê duyệt, hành động nào xảy ra, trên tài nguyên nào và kết quả ra sao.
-11. Bảo vệ audit log khỏi sửa/xóa trái phép, đồng thời tránh ghi lộ secret, token, dữ liệu cá nhân hoặc payload nhạy cảm không cần thiết.
-12. Vận hành webhook/bot an toàn qua rate limiting, network controls, queue, retry policy, monitoring, alerting và failure handling.
-13. Kiểm thử authentication, authorization, replay, idempotency, tenant isolation, approval bypass và audit completeness.
-14. Tích hợp webhook/bot vào quy trình incident mà vẫn giữ quyền quyết định, trách nhiệm và khả năng kiểm tra của Incident Command.
+1. Explain the role of webhooks and bots in the incident management ecosystem, and identify trust boundaries as events cross from external systems into internal tools.
+2. Distinguish authentication, authorization, validation, integrity, replay protection, and auditability; understand why a valid signature does not automatically authorize a payload to trigger any action.
+3. Design webhook authentication using HMAC signatures, asymmetric signatures, mTLS, or OAuth suited to sender/receiver capabilities.
+4. Verify signatures against raw request bodies, check timestamps and key identifiers, and enforce replay protection before accepting events.
+5. Handle duplicate delivery, retries, event ordering, and idempotency so repeated deliveries never cause dangerous duplicate actions.
+6. Build authorization using least privilege, roles/scopes, tenant boundaries, and policies; separate requester identity from executing bot identity.
+7. Design bot identities, credential lifecycles, secret rotation, revocation, and separation of duties for sensitive operations.
+8. Control ChatOps commands via allowlists, parameter validation, dry runs, approvals, explicit confirmations, guardrails, and rollback/stop conditions.
+9. Validate schemas, event types, versions, sources, tenants, and payload fields; treat webhook/chat content as untrusted data until verified.
+10. Design audit logs that trace who requested, which bot executed, who approved, what action occurred on which resource, and what the outcome was.
+11. Protect audit logs against unauthorized modification/deletion while avoiding exposing secrets, tokens, personal data, or unnecessary sensitive payloads.
+12. Operate webhooks/bots safely through rate limiting, network controls, queues, retry policies, monitoring, alerting, and failure handling.
+13. Test authentication, authorization, replay, idempotency, tenant isolation, approval bypasses, and audit completeness.
+14. Integrate webhooks/bots into incident workflows while preserving Incident Command authority, accountability, and verifiability.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **thiết kế webhook và bot có xác thực, phân quyền và nhật ký** để tự động hóa hoạt động incident mà vẫn bảo đảm an toàn, quyền hạn và khả năng truy vết.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **designing webhooks and bots with authentication, authorization, and audit logging** to automate incident activities while preserving safety, authority, and traceability.
 
-> **Nguyên tắc:** Xác thực cho biết request có đến từ nguồn được tin cậy hay không; phân quyền quyết định nguồn/người đó được phép làm gì; validation xác định dữ liệu có đúng schema và ngữ cảnh; audit ghi lại điều đã xảy ra. Không thay thế lớp nào bằng một lớp khác.
+> **Principle:** Authentication tells you whether a request came from a trusted source; authorization determines what that source or user is permitted to do; validation checks whether data matches schema and context; auditing records what happened. Never substitute one layer for another.
 
-Tên dịch vụ, endpoint, event, role, secret name, policy và ví dụ trong bài là **giả định phục vụ đào tạo**. Không dùng các snippet như cấu hình production hoàn chỉnh. Thuật toán, thư viện, key storage, network policy, retention và approval thực tế phải theo tiêu chuẩn bảo mật của tổ chức và hệ sinh thái đang sử dụng.
+Service names, endpoints, events, roles, secret names, policies, and examples in this lesson are **hypothetical for training purposes**. Do not use these snippets as complete production configurations. Actual algorithms, libraries, key storage, network policies, retention, and approvals must follow your organization's security standards and target ecosystem.
 
 ---
 
-## 1. Vì sao webhook và bot cần được thiết kế an toàn?
+## 1. Why Must Webhooks and Bots Be Designed Securely?
 
-Webhook cho phép một hệ thống gửi sự kiện tới hệ thống khác khi có điều kiện xảy ra. Bot nhận lệnh hoặc sự kiện từ chat/platform và có thể truy vấn, cập nhật hoặc kích hoạt workflow. Trong incident management, chúng giúp:
-- Tạo incident từ alert.
-- Đồng bộ severity và service state.
-- Gửi thông báo tới incident channel.
-- Tạo task và handoff.
-- Tra cứu runbook hoặc dashboard.
-- Thu thập acknowledgement.
-- Điều phối escalation.
-- Kích hoạt automation đã được phê duyệt.
+Webhooks allow one system to push events to another when conditions arise. Bots receive commands or events from chat/platforms and can query, update, or trigger workflows. In incident management, they help:
+- Create incidents from alerts.
+- Synchronize severity and service state.
+- Post updates to incident channels.
+- Create tasks and handoffs.
+- Look up runbooks or dashboards.
+- Collect acknowledgements.
+- Coordinate escalations.
+- Trigger approved automation.
 
-Nhưng webhook/bot cũng là điểm vào có thể làm thay đổi trạng thái hệ thống. Nếu endpoint tin payload mà không xác thực, người ngoài có thể giả mạo alert hoặc incident. Nếu bot có quyền quá rộng, một lệnh sai hoặc tài khoản bị chiếm quyền có thể gây thay đổi production. Nếu không có audit, tổ chức khó xác định ai đã yêu cầu và bot đã làm gì.
+However, webhooks and bots are also entry points capable of mutating system state. If an endpoint trusts payloads without authentication, outsiders can spoof alerts or incidents. If a bot holds overly broad permissions, a mistyped command or compromised account can alter production. Without auditing, the organization struggles to determine who requested an action and what the bot executed.
 
-### 1.1. Automation mở rộng cả tốc độ và blast radius
+### 1.1. Automation Amplifies Both Speed and Blast Radius
 
-Một bot có thể thực hiện thao tác trong vài giây trên nhiều service. Điều này giảm toil, nhưng một lỗi policy có thể được nhân rộng nhanh hơn thao tác thủ công.
+A bot can execute actions in seconds across many services. While this reduces toil, a policy flaw can propagate faster than manual operations.
 
-Ví dụ:
-- Webhook giả mạo tạo hàng trăm incident.
-- Duplicate event khiến bot mở nhiều bridge hoặc page lặp.
-- Bot có quyền admin tắt nhầm alert toàn tổ chức.
-- Một lệnh trong chat bị hiểu thành command dù chỉ là văn bản thảo luận.
-- Payload chứa tenant ID khác khiến bot cập nhật nhầm customer record.
-- Token bị lộ trong log cho phép người khác gọi API.
+Examples:
+- A spoofed webhook creates hundreds of incidents.
+- Duplicate events cause a bot to open multiple bridges or send repeated pages.
+- A bot with admin rights accidentally silences alerts org-wide.
+- A message in chat is misinterpreted as a command even though it was casual discussion.
+- A payload carrying another tenant ID tricks a bot into updating the wrong customer record.
+- A token leaked in logs lets unauthorized actors call APIs.
 
-Vì vậy, automation cần thiết kế trust, quyền hạn, guardrail và audit ngay từ đầu.
+Therefore, automation requires designing trust, permissions, guardrails, and auditing from the start.
 
-### 1.2. Không phải mọi thao tác incident đều nên tự động
+### 1.2. Not Every Incident Operation Should Be Automated
 
-Tự động hóa thường phù hợp với:
-- Thu thập context.
-- Tạo bản ghi nháp.
-- Gửi thông báo theo template đã duyệt.
-- Đính kèm dashboard/runbook.
-- Cập nhật trạng thái có policy rõ.
-- Tạo task với owner được xác định.
+Automation is usually well suited for:
+- Collecting context.
+- Creating draft records.
+- Sending notifications from approved templates.
+- Attaching dashboards/runbooks.
+- Updating state under explicit policies.
+- Creating tasks with identified owners.
 
-Các thao tác có thể gây tác động lớn như deploy, rollback, failover, disable feature, thay đổi access, xóa dữ liệu hoặc phát thông báo công khai cần authority và kiểm soát tương ứng. Có thể tự động hóa một phần quy trình, nhưng không tự động bỏ qua approval hoặc safety checks.
+High-impact operations such as deploys, rollbacks, failovers, feature disables, access changes, data deletions, or public notices require appropriate authority and controls. Workflows can be partially automated, but they must never automatically bypass approvals or safety checks.
 
-## 2. Phân biệt các lớp kiểm soát
+## 2. Distinguishing Control Layers
 
-Một thiết kế webhook/bot an toàn cần nhiều lớp độc lập.
+A secure webhook/bot design requires multiple independent layers.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Ai hoặc hệ thống nào đang gửi request? | HMAC signature, mTLS, OAuth client identity. |
-| **Integrity** | Nội dung có bị thay đổi trên đường truyền không? | Chữ ký trên raw body. |
-| **Freshness/replay protection** | Request có cũ hoặc bị phát lại không? | Signed timestamp, nonce, delivery ID. |
-| **Validation** | Payload có đúng schema, source, event và scope không? | Schema validation, event allowlist. |
-| **Authorization** | Actor được phép làm hành động nào trên resource nào? | RBAC, scopes, tenant policy. |
-| **Approval** | Hành động có cần người có thẩm quyền chấp thuận? | Two-person approval cho failover. |
-| **Execution guardrails** | Hành động có giới hạn và có thể dừng/đảo ngược không? | Dry run, blast-radius limit, rollback. |
-| **Auditability** | Có thể truy vết ai yêu cầu và điều gì xảy ra? | Append-only audit events. |
-| **Observability** | Có thể biết tích hợp đang hoạt động hay lỗi? | Delivery metrics, failure alerts. |
+| **Authentication** | Which user or system is sending the request? | HMAC signature, mTLS, OAuth client identity. |
+| **Integrity** | Was content modified in transit? | Signature over the raw body. |
+| **Freshness/replay protection** | Is the request stale or replayed? | Signed timestamp, nonce, delivery ID. |
+| **Validation** | Does the payload match schema, source, event, and scope? | Schema validation, event allowlist. |
+| **Authorization** | Is the actor permitted to perform this action on this resource? | RBAC, scopes, tenant policy. |
+| **Approval** | Does the action require sign-off from an authorized person? | Two-person approval for failover. |
+| **Execution guardrails** | Is the action bounded and stoppable/reversible? | Dry run, blast-radius limit, rollback. |
+| **Auditability** | Can we trace who requested what and what occurred? | Append-only audit events. |
+| **Observability** | Can we tell whether the integration is healthy or failing? | Delivery metrics, failure alerts. |
 
-### 2.1. Chữ ký hợp lệ không cấp quyền
+### 2.1. A Valid Signature Does Not Grant Authorization
 
-Một hệ thống gửi webhook có thể được xác thực đúng nhưng gửi một event type mà receiver không hỗ trợ. Một bot có thể đăng nhập thành công nhưng không có quyền tắt alert hoặc thay đổi severity.
+A webhook sender may authenticate cleanly yet send an event type the receiver does not allow. A bot may sign in successfully yet lack permission to silence alerts or alter severity.
 
-Authentication và authorization phải được kiểm tra riêng.
+Authentication and authorization must be verified separately.
 
-### 2.2. Payload hợp lệ không có nghĩa hành động hợp lệ
+### 2.2. A Valid Payload Does Not Mean a Valid Action
 
-Payload đúng schema vẫn có thể:
-- Nhắm tới tenant ngoài scope.
-- Chỉ định service không thuộc owner.
-- Yêu cầu hành động không được policy cho phép.
-- Chứa giá trị vượt giới hạn.
-- Đến từ event cũ hoặc duplicate.
+A schema-valid payload can still:
+- Target an out-of-scope tenant.
+- Reference a service outside the owner's boundary.
+- Request a policy-prohibited action.
+- Contain out-of-bounds parameters.
+- Stem from a stale or duplicate event.
 
-Validation kiểm tra cấu trúc/ngữ nghĩa dữ liệu; authorization kiểm tra quyền; business rules kiểm tra điều kiện thực thi.
+Validation checks data structure and semantics; authorization checks permissions; business rules verify execution preconditions.
 
-### 2.3. Audit không thay thế prevention
+### 2.3. Auditing Does Not Replace Prevention
 
-Ghi lại một thao tác sai không làm thao tác đó an toàn. Audit cần đi cùng least privilege, validation, approval và guardrails.
+Logging an unauthorized operation does not make it safe. Auditing must work alongside least privilege, validation, approval, and guardrails.
 
-## 3. Xác định trust boundary và threat model
+## 3. Defining Trust Boundaries and Threat Models
 
-Trước khi chọn thư viện hoặc viết endpoint, xác định hệ thống nào nằm ở hai phía của kết nối và điều gì được phép đi qua.
+Before picking libraries or writing endpoints, map which systems sit on each side of the connection and what is allowed across.
 
-### 3.1. Vẽ luồng dữ liệu
+### 3.1. Mapping Data Flow
 
-Ví dụ:
-1. Monitoring platform tạo alert event.
-2. Webhook gateway nhận request.
-3. Gateway xác thực sender và kiểm tra freshness.
-4. Event được validate và ghi nhận idempotency key.
-5. Event được đưa vào queue.
-6. Incident service xử lý event.
-7. Bot gửi thông tin vào incident channel.
-8. Người có quyền phê duyệt thao tác nhạy cảm.
-9. Action service thực thi theo scope.
-10. Audit service ghi request, approval, execution và result.
+Example:
+1. Monitoring platform generates an alert event.
+2. Webhook gateway receives the request.
+3. Gateway authenticates the sender and verifies freshness.
+4. Event is validated and its idempotency key recorded.
+5. Event is enqueued.
+6. Incident service processes the event.
+7. Bot posts updates into the incident channel.
+8. An authorized person approves sensitive actions.
+9. Action service executes within scope.
+10. Audit service logs request, approval, execution, and result.
 
-### 3.2. Tài sản cần bảo vệ
+### 3.2. Assets to Protect
 
-- API credentials và signing secrets.
-- Incident data và customer information.
-- Production controls và automation actions.
+- API credentials and signing secrets.
+- Incident data and customer information.
+- Production controls and automation actions.
 - Chat platform tokens.
 - Tenant/service identifiers.
 - Audit records.
 - Queue/event integrity.
 - Approval records.
-- Runbook và operational configuration.
+- Runbooks and operational configurations.
 
-### 3.3. Threat scenarios
+### 3.3. Threat Scenarios
 
-- Forged webhook: request giả mạo nguồn gửi.
-- Payload tampering: nội dung bị thay đổi.
-- Replay: request hợp lệ bị gửi lại.
-- Duplicate delivery: sender retry tạo event trùng.
-- Unauthorized command: user không có quyền gọi bot action.
-- Privilege escalation: bot dùng quyền rộng hơn cần thiết.
-- Cross-tenant access: dữ liệu/hành động vượt tenant boundary.
-- Secret leakage: token xuất hiện trong URL, log hoặc chat.
-- Injection: nội dung payload được đưa vào shell/query/message mà không xử lý.
-- Denial of service: request flood làm cạn tài nguyên.
-- Audit tampering: người thực thi sửa hoặc xóa dấu vết.
-- Approval bypass: action được chạy trước khi phê duyệt.
-- Confused deputy: bot có quyền cao bị lợi dụng để làm thay user không có quyền.
+- Forged webhook: request impersonating a sender.
+- Payload tampering: content altered in transit.
+- Replay: valid request re-sent later.
+- Duplicate delivery: sender retry creates duplicate events.
+- Unauthorized command: user without permission invokes a bot action.
+- Privilege escalation: bot uses broader permissions than needed.
+- Cross-tenant access: data/actions cross tenant boundaries.
+- Secret leakage: tokens appear in URLs, logs, or chat.
+- Injection: payload content passed raw into shells/queries/messages.
+- Denial of service: request flood exhausts resources.
+- Audit tampering: executor alters or deletes traces.
+- Approval bypass: action executes prior to approval.
+- Confused deputy: high-privilege bot exploited to act on behalf of an unprivileged user.
 
-### 3.4. Threat model phải gắn với action
+### 3.4. Threat Models Must Bind to Actions
 
-Một webhook chỉ tạo notification có risk khác webhook kích hoạt rollback. Bot chỉ đọc dashboard có risk khác bot có quyền sửa production. Phân loại theo khả năng gây tác động, dữ liệu truy cập và phạm vi quyền.
+A webhook that only triggers notifications carries different risk than one triggering a rollback. A bot that reads dashboards carries different risk than one modifying production. Classify by impact potential, data sensitivity, and permission scope.
 
-## 4. Chọn mô hình webhook phù hợp
+## 4. Choosing the Right Webhook Pattern
 
-Webhook thường là HTTP callback nhưng có thể triển khai qua event gateway, queue hoặc integration platform.
+Webhooks are typically HTTP callbacks, though they can also be implemented via event gateways, queues, or integration platforms.
 
-### 4.1. Synchronous receiver
+### 4.1. Synchronous Receiver
 
-Sender gọi receiver trực tiếp. Phù hợp khi:
-- Xác thực và validate nhanh.
-- Chỉ cần xác nhận nhận request.
-- Công việc nặng được xử lý bất đồng bộ.
+The sender calls the receiver directly. Suitable when:
+- Authentication and validation are fast.
+- Only receipt confirmation is needed immediately.
+- Heavy work runs asynchronously.
 
-Không nên giữ request mở trong khi bot thực hiện nhiều API calls hoặc chờ người duyệt.
+Never hold a request open while a bot makes multiple downstream API calls or waits for human approval.
 
-### 4.2. Gateway và queue
+### 4.2. Gateway and Queue
 
-Mô hình phổ biến:
-- Gateway xử lý TLS, authentication, rate limit và basic validation.
-- Event handler kiểm tra schema/business rules.
-- Idempotency store chống xử lý trùng.
-- Queue tách ingress khỏi worker.
-- Worker thực hiện tác vụ theo authorization.
-- Audit service ghi kết quả.
+Common architecture:
+- Gateway handles TLS, authentication, rate limiting, and basic validation.
+- Event handler validates schema/business rules.
+- Idempotency store prevents duplicate processing.
+- Queue decouples ingress from workers.
+- Workers execute tasks under authorization policies.
+- Audit service logs outcomes.
 
-Queue giúp hấp thụ burst và retry có kiểm soát, nhưng cần quản lý poison message, ordering và duplicate.
+Queues absorb bursts and support controlled retries, but require managing poison messages, ordering, and duplicates.
 
-### 4.3. Webhook push và polling
+### 4.3. Webhook Push vs. Polling
 
-Webhook push giảm độ trễ và traffic polling. Polling có thể phù hợp khi sender không hỗ trợ callback hoặc cần kiểm tra trạng thái định kỳ. Cả hai đều cần authentication, authorization, rate control và audit.
+Webhook push lowers latency and polling traffic. Polling works when senders lack callback support or for periodic state checks. Both require authentication, authorization, rate limits, and auditing.
 
-### 4.4. Không tin IP allowlist là lớp duy nhất
+### 4.4. Do Not Rely on IP Allowlists as the Sole Layer
 
-IP allowlist có thể bổ sung bảo vệ network nhưng không thay signature hoặc client identity. IP có thể thay đổi, bị chia sẻ qua NAT hoặc không đủ để xác minh payload. Dùng nhiều lớp phù hợp.
+IP allowlists add network defense-in-depth, yet cannot replace signatures or client identity. IPs can change, be shared behind NAT, or fail to verify payload integrity. Combine appropriate layers.
 
-## 5. Xác thực webhook bằng HMAC signature
+## 5. Authenticating Webhooks with HMAC Signatures
 
-HMAC dùng secret chia sẻ giữa sender và receiver để tạo message authentication code. Receiver tính lại chữ ký trên đúng nội dung và so sánh với chữ ký nhận được.
+HMAC uses a shared secret between sender and receiver to compute a message authentication code. The receiver recomputes the signature over the exact payload and compares it with the received signature.
 
-### 5.1. Mô hình cơ bản
+### 5.1. Basic Flow
 
 Sender:
 1. Serialize payload.
-2. Tạo timestamp/delivery ID.
-3. Tính HMAC trên chuỗi canonical theo specification.
-4. Gửi raw body cùng signature headers.
+2. Generate timestamp/delivery ID.
+3. Compute HMAC over the canonical string per specification.
+4. Send raw body alongside signature headers.
 
 Receiver:
-1. Đọc raw body.
-2. Lấy key ID, timestamp và signature.
-3. Chọn secret tương ứng từ secret manager.
-4. Tính HMAC trên đúng canonical input.
-5. So sánh constant-time.
-6. Kiểm tra timestamp/replay.
-7. Sau đó mới parse và validate payload.
+1. Read raw body.
+2. Extract key ID, timestamp, and signature.
+3. Fetch the matching secret from the secret manager.
+4. Compute HMAC over the exact canonical input.
+5. Perform constant-time comparison.
+6. Verify timestamp/replay checks.
+7. Only then parse and validate the payload.
 
-### 5.2. Vì sao phải dùng raw body?
+### 5.2. Why Must Raw Body Be Used?
 
-Nếu receiver parse JSON rồi serialize lại, khoảng trắng, thứ tự field, encoding hoặc escaping có thể thay đổi. Chữ ký được tính trên bytes khác với sender sẽ không còn tương đương. Xác minh trên raw bytes đúng theo specification của provider.
+If the receiver parses JSON and re-serializes it, whitespace, field ordering, encoding, or escaping may differ. A signature computed over altered bytes will no longer match the sender's. Verify against raw bytes exactly per the provider's specification.
 
-### 5.3. Không tự phát minh canonicalization
+### 5.3. Do Not Invent Custom Canonicalization
 
-Mỗi provider có thể ký:
+Providers may sign:
 - Raw body.
 - Timestamp + raw body.
 - Method/path/body.
 - Delivery ID + timestamp + body.
-- Một canonical string cụ thể.
+- A provider-specific canonical string.
 
-Phải dùng đúng specification. Không tự bỏ header, trim body hoặc đổi encoding để “làm chữ ký khớp”.
+Follow the exact specification. Never strip headers, trim bodies, or alter encodings just to "make signatures match."
 
-### 5.4. Constant-time comparison
+### 5.4. Constant-Time Comparison
 
-Không so sánh chữ ký bằng phép so sánh chuỗi thông thường nếu thư viện cung cấp constant-time comparison. So sánh thông thường có thể tiết lộ thông tin qua timing side-channel trong một số bối cảnh.
+Avoid standard string equality for signatures when your library provides constant-time comparison. Standard comparison can leak timing side-channel information in certain contexts.
 
-### 5.5. Key identifier và rotation
+### 5.5. Key Identifiers and Rotation
 
-Nếu provider hỗ trợ key ID:
-- Dùng key ID để chọn secret.
-- Chấp nhận key hiện tại và key cũ trong cửa sổ rotation đã định nghĩa.
-- Ghi key ID, không ghi secret.
-- Thu hồi key cũ khi hết thời gian chuyển tiếp.
-- Có quy trình xử lý khi key bị lộ.
+If the provider supports key IDs:
+- Use the key ID to select the secret.
+- Accept both current and prior keys during a defined rotation window.
+- Log the key ID, never the secret.
+- Revoke old keys once the transition window closes.
+- Maintain a compromise-response procedure.
 
-Không thử tất cả secrets vô hạn hoặc lưu secret trong source code.
+Never brute-force across all secrets indefinitely or store secrets in source code.
 
-## 6. Timestamp, nonce và chống replay
+## 6. Timestamps, Nonces, and Replay Protection
 
-Một chữ ký hợp lệ có thể bị phát lại. Replay protection giới hạn việc dùng lại một request hợp lệ ngoài ngữ cảnh ban đầu.
+Even a valid signature can be replayed. Replay protection limits reuse of valid requests outside their original context.
 
-### 6.1. Signed timestamp
+### 6.1. Signed Timestamps
 
-Sender đưa timestamp vào nội dung được ký. Receiver:
-- Kiểm tra format và đơn vị thời gian.
-- Kiểm tra timestamp nằm trong cửa sổ chấp nhận theo policy.
-- Đồng bộ clock.
-- Reject request quá cũ hoặc ở tương lai quá xa.
-- Không dựa timestamp không được ký.
+The sender includes the timestamp in the signed content. The receiver:
+- Checks format and time units.
+- Verifies the timestamp falls within the policy acceptance window.
+- Keeps clocks synchronized.
+- Rejects requests that are too old or too far in the future.
+- Never relies on unsigned timestamps.
 
-Cửa sổ thời gian phải cân bằng clock skew và retry semantics của provider; không dùng một giá trị chung cho mọi integration.
+The acceptance window must balance clock skew and provider retry semantics; avoid a single hardcoded number for every integration.
 
-### 6.2. Delivery ID hoặc nonce
+### 6.2. Delivery IDs or Nonces
 
-Dùng delivery ID/nonce duy nhất và lưu trong replay/idempotency store với TTL phù hợp. Việc kiểm tra và ghi ID phải atomic để hai request đồng thời không cùng vượt qua.
+Use a unique delivery ID/nonce stored in a replay/idempotency store with an appropriate TTL. Checking and recording the ID must be atomic so two concurrent requests cannot both pass.
 
-### 6.3. Replay và duplicate delivery khác nhau
+### 6.3. Replay vs. Duplicate Delivery
 
-- Replay có thể là request hợp lệ bị kẻ khác cố ý phát lại.
-- Duplicate delivery thường là sender retry vì không nhận response.
-- Cả hai có thể mang cùng delivery ID.
+- Replay may be a valid request intentionally re-sent by an attacker.
+- Duplicate delivery is typically a sender retry after missing a response.
+- Both may carry the same delivery ID.
 
-Receiver nên trả kết quả idempotent cho duplicate hợp lệ đã xử lý, đồng thời không thực thi action lần hai. Request có signature invalid hoặc timestamp không hợp lệ phải bị reject.
+Receivers should return an idempotent result for already-processed valid duplicates without executing the action a second time. Requests with invalid signatures or invalid timestamps must be rejected.
 
-### 6.4. Chống replay không chỉ dựa vào timestamp
+### 6.4. Replay Protection Cannot Rely on Timestamps Alone
 
-Hai request có timestamp hợp lệ trong cửa sổ vẫn có thể giống nhau. Cần delivery ID/nonce hoặc idempotency key và lưu trạng thái xử lý.
+Two identical requests with valid timestamps inside the window can still arrive. Use delivery IDs/nonces or idempotency keys and persist processing state.
 
-## 7. Ví dụ xác minh chữ ký an toàn
+## 7. Secure Signature Verification Example
 
-Đoạn mã sau minh họa một pattern HMAC ở mức khái niệm cho Node.js. Canonical input, header và thuật toán thực tế phải theo tài liệu của sender. Code không bao gồm framework middleware, secret manager hoặc persistence production.
+The code below illustrates a conceptual Node.js HMAC pattern. Actual canonical inputs, headers, and algorithms must follow the sender's documentation. This snippet omits framework middleware, secret manager integration, and production persistence.
 
 ```typescript
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -323,71 +323,71 @@ function verifyWebhook(input: VerificationInput): boolean {
 }
 ```
 
-Lưu ý:
-- Middleware phải cung cấp raw body trước JSON parsing.
-- Header format/encoding phải được xác minh đúng specification.
-- maxSkewSeconds là policy/config, không hard-code theo ví dụ.
-- Cần kiểm tra key ID, replay/delivery ID, schema, event type và authorization ở các bước tiếp theo.
-- Không log raw signature nếu không cần; tuyệt đối không log secret.
-- Rate limit và request size limit phải được áp dụng ở ingress.
+Notes:
+- Middleware must supply the raw body prior to JSON parsing.
+- Header format/encoding must match the specification.
+- `maxSkewSeconds` belongs in policy/config, not hardcoded from the example.
+- Subsequent stages must still verify key ID, replay/delivery ID, schema, event type, and authorization.
+- Avoid logging raw signatures unnecessarily; never log secrets.
+- Enforce rate limits and request size limits at ingress.
 
-### 7.1. Những lỗi phổ biến
+### 7.1. Common Mistakes
 
-- Ký parsed JSON thay vì raw body.
-- Không đưa timestamp vào signed content.
-- Dùng string comparison không constant-time.
-- Chấp nhận signature header thiếu hoặc sai format.
-- Bỏ qua key ID.
-- Không kiểm tra replay.
-- Parse/execute payload trước khi verify.
-- Cho phép fallback sang unsigned request.
-- Ghi secret hoặc token vào log khi debug.
+- Signing parsed JSON instead of raw body.
+- Omitting timestamp from signed content.
+- Using non-constant-time string comparison.
+- Accepting missing or malformed signature headers.
+- Ignoring key IDs.
+- Skipping replay checks.
+- Parsing/executing payloads prior to verification.
+- Allowing fallback to unsigned requests.
+- Logging secrets or tokens while debugging.
 
-## 8. Các phương án authentication khác
+## 8. Alternative Authentication Mechanisms
 
-Không phải sender nào cũng hỗ trợ HMAC. Chọn phương thức theo khả năng, threat model và quản trị credential.
+Not every sender supports HMAC. Choose an approach based on capabilities, threat model, and credential management.
 
-| Phương thức | Cách hoạt động | Điểm cần kiểm soát |
+| Method | How it works | Key controls needed |
 | --- | --- | --- |
-| **HMAC shared secret** | Hai bên dùng secret chung để ký/xác minh | Secret distribution, rotation, raw-body canonicalization. |
-| **Asymmetric signature** | Sender ký bằng private key, receiver xác minh bằng public key | Key discovery, rotation, algorithm allowlist, key revocation. |
-| **mTLS** | Hai bên xác thực certificate trong TLS handshake | Certificate issuance, trust chain, expiry, revocation. |
-| **OAuth 2.0 client credentials** | Client lấy access token theo client identity/scope | Token audience, scope, expiry, rotation, issuer validation. |
-| **Signed JWT** | Token chứa claims được ký | Algorithm allowlist, issuer, audience, expiry, key ID, claim validation. |
+| **HMAC shared secret** | Both sides share a secret to sign/verify | Secret distribution, rotation, raw-body canonicalization. |
+| **Asymmetric signature** | Sender signs with private key; receiver verifies with public key | Key discovery, rotation, algorithm allowlist, key revocation. |
+| **mTLS** | Mutual certificate verification during TLS handshake | Certificate issuance, trust chain, expiry, revocation. |
+| **OAuth 2.0 client credentials** | Client obtains access token per client identity/scope | Token audience, scope, expiry, rotation, issuer validation. |
+| **Signed JWT** | Token containing signed claims | Algorithm allowlist, issuer, audience, expiry, key ID, claim validation. |
 
-### 8.1. Authentication không nên đặt trong URL
+### 8.1. Authentication Must Not Be Placed in URLs
 
-Không truyền bearer token, API key hoặc secret trong query string. URL thường bị lưu trong proxy logs, browser history, analytics và referrer. Dùng header hoặc cơ chế transport được thiết kế cho credential.
+Never pass bearer tokens, API keys, or secrets in query strings. URLs are frequently stored in proxy logs, browser history, analytics, and referrers. Use headers or transport mechanisms designed for credentials.
 
-### 8.2. Kiểm tra audience và issuer
+### 8.2. Validating Audience and Issuer
 
-Với token/JWT, kiểm tra:
-- Issuer đúng.
-- Audience đúng receiver.
-- Expiry/not-before.
-- Algorithm được cho phép.
-- Key ID và key trust.
+For tokens/JWTs, verify:
+- Valid issuer.
+- Audience matches receiver.
+- Expiry/not-before claims.
+- Allowed algorithm.
+- Key ID and key trust.
 - Subject/client identity.
-- Scope/roles.
-- Tenant/organization claims nếu có.
+- Scopes/roles.
+- Tenant/organization claims if present.
 
-Không chỉ decode JWT rồi tin claims; phải verify signature và policy.
+Never simply decode a JWT and trust its claims; verify the signature and policy.
 
-### 8.3. mTLS và certificate lifecycle
+### 8.3. mTLS and Certificate Lifecycle
 
-mTLS hữu ích cho service-to-service identity. Cần:
-- CA/trust store được quản lý.
+mTLS is effective for service-to-service identity. Requires:
+- Managed CA/trust store.
 - Certificate rotation.
 - Revocation/compromise response.
 - Identity mapping.
-- Không tắt certificate verification để xử lý lỗi tạm thời.
-- Monitoring expiry và handshake failures.
+- Never disabling certificate verification to work around transient errors.
+- Monitoring expiry and handshake failures.
 
-## 9. Validation payload và event contract
+## 9. Payload Validation and Event Contracts
 
-Sau authentication, payload vẫn là dữ liệu không đáng tin. Cần kiểm tra schema và ngữ nghĩa trước khi đưa vào workflow.
+Even after authentication, the payload remains untrusted data. Validate schema and semantics before entering workflows.
 
-### 9.1. Validate các trường cốt lõi
+### 9.1. Core Fields to Validate
 
 - Event ID/delivery ID.
 - Event type.
@@ -402,224 +402,224 @@ Sau authentication, payload vẫn là dữ liệu không đáng tin. Cần kiể
 - Required fields.
 - Maximum string/array lengths.
 
-### 9.2. Event allowlist
+### 9.2. Event Allowlists
 
-Không xử lý event type chỉ vì tên bắt đầu bằng incident hoặc alert. Dùng allowlist cụ thể, ví dụ:
-- monitor.alert.created
-- monitor.alert.resolved
-- incident.severity.changed
-- incident.owner.acknowledged
+Never handle an event type just because its name starts with `incident` or `alert`. Use an explicit allowlist, such as:
+- `monitor.alert.created`
+- `monitor.alert.resolved`
+- `incident.severity.changed`
+- `incident.owner.acknowledged`
 
-Mỗi event type cần handler và policy riêng. Event không biết phải reject hoặc quarantine theo policy, không đoán handler.
+Each event type needs its own handler and policy. Unknown events must be rejected or quarantined per policy rather than guessing a handler.
 
-### 9.3. Schema versioning
+### 9.3. Schema Versioning
 
-- Có version rõ trong payload/header.
-- Hỗ trợ compatibility window có kiểm soát.
-- Reject schema không hỗ trợ.
-- Log version và validation result.
-- Không bỏ qua field bắt buộc khi nâng version.
-- Có test producer/consumer contract.
+- Require explicit version in payload/header.
+- Support a controlled compatibility window.
+- Reject unsupported schemas.
+- Log version and validation outcome.
+- Never silently ignore missing required fields when bumping versions.
+- Maintain producer/consumer contract tests.
 
-### 9.4. Không tin các trường định danh do sender tự khai
+### 9.4. Do Not Trust Self-Declared Identity Fields from Senders
 
-tenant_id, actor, role hoặc approved_by trong payload không tự cấp quyền. Map identity từ authenticated client và trusted source; kiểm tra resource ownership phía receiver.
+`tenant_id`, `actor`, `role`, or `approved_by` inside a payload do not grant authority on their own. Map identity from the authenticated client and trusted sources; verify resource ownership on the receiver side.
 
-### 9.5. Giới hạn payload và parser
+### 9.5. Payload and Parser Limits
 
-Đặt request body size limit, content type, encoding, nesting depth và timeout. Cẩn trọng với JSON/XML parser, decompression và payload có cấu trúc bất thường. Không cho phép payload khổng lồ làm cạn bộ nhớ hoặc CPU.
+Enforce request body size limits, content types, encoding, nesting depth, and timeouts. Be cautious with JSON/XML parsers, decompression, and malformed structures. Never allow oversized payloads to exhaust memory or CPU.
 
-## 10. Idempotency và xử lý duplicate
+## 10. Idempotency and Duplicate Handling
 
-Webhook thường được gửi theo mô hình at-least-once: sender retry khi timeout hoặc không nhận acknowledgement. Receiver phải thiết kế để duplicate không gây side effect lặp.
+Webhooks commonly use at-least-once delivery: senders retry on timeouts or missing acknowledgements. Receivers must ensure duplicates cause no repeated side effects.
 
-### 10.1. Idempotency key
+### 10.1. Idempotency Keys
 
-Ưu tiên event/delivery ID duy nhất do sender cấp và được bảo vệ bằng signature. Nếu không có, có thể tạo key từ source + event identity theo contract; không chỉ hash payload nếu hai event giống nội dung nhưng khác ý nghĩa.
+Prefer a unique sender-supplied event/delivery ID protected by signature. Otherwise, construct a key from `source + event identity` per contract; avoid hashing payloads alone if two distinct events share identical bodies.
 
-### 10.2. Atomic processing
+### 10.2. Atomic Processing
 
-1. Nhận request đã xác thực.
+1. Receive authenticated request.
 2. Validate event.
-3. Tạo/claim idempotency record bằng unique constraint hoặc atomic insert.
-4. Nếu key đã hoàn tất, trả response tương ứng mà không chạy lại side effect.
-5. Nếu key đang xử lý, trả trạng thái theo contract.
-6. Nếu mới, enqueue hoặc xử lý theo workflow.
-7. Cập nhật outcome và audit.
+3. Create/claim idempotency record via unique constraint or atomic insert.
+4. If key is already completed, return the corresponding response without re-running side effects.
+5. If key is in progress, return status per contract.
+6. If new, enqueue or process per workflow.
+7. Update outcome and audit.
 
-Nếu bước claim và enqueue không atomic, có thể xảy ra mất event hoặc thực thi hai lần. Cần outbox/inbox pattern hoặc transaction phù hợp với kiến trúc.
+If claim and enqueue are not atomic, events can be lost or executed twice. Use an outbox/inbox pattern or appropriate transaction boundaries.
 
-### 10.3. Idempotency không có nghĩa bỏ qua mọi duplicate
+### 10.3. Idempotency Does Not Mean Ignoring All Duplicates
 
-Nếu cùng ID nhưng payload khác, đó có thể là lỗi sender hoặc tấn công. So sánh payload digest/metadata theo policy và quarantine conflict. Không âm thầm coi chúng là cùng một event.
+If the same ID arrives with a different payload, it may indicate a sender bug or attack. Compare payload digests/metadata per policy and quarantine conflicts. Never silently treat them as identical events.
 
-### 10.4. TTL và retention
+### 10.4. TTL and Retention
 
-TTL phải dài đủ so với retry window, replay threat và business process. Một event tài chính hoặc state transition có thể cần dedup record lâu hơn một alert thông thường. Xác định theo semantics và retention policy.
+TTL must outlast the retry window, replay threat horizon, and business process. Financial or state-transition events may need longer dedup records than routine alerts. Define retention per semantics and policy.
 
-## 11. Event ordering, retry và dead-letter handling
+## 11. Event Ordering, Retries, and Dead-Letter Handling
 
-Một số sender không bảo đảm event đến đúng thứ tự. Bot phải xử lý event đến muộn mà không làm state quay lùi.
+Some senders do not guarantee in-order delivery. Bots must handle late events without regressing state.
 
 ### 11.1. Ordering
 
-Nếu có sequence/version:
-- Kiểm tra sequence theo resource.
-- Từ chối hoặc giữ event stale.
-- Không áp dụng state transition lùi.
-- Xử lý gap/sequence missing theo policy.
-- Ghi event ordering conflict.
+If sequences/versions exist:
+- Check sequence per resource.
+- Reject or hold stale events.
+- Never apply backward state transitions.
+- Handle missing sequences/gaps per policy.
+- Log ordering conflicts.
 
-Không dùng timestamp client làm thứ tự duy nhất nếu clock có thể lệch.
+Do not rely on client timestamps as the sole ordering authority when clocks can skew.
 
-### 11.2. Retry policy
+### 11.2. Retry Policy
 
-Retry nên:
-- Có exponential backoff và jitter.
-- Giới hạn số lần/thời gian.
-- Phân biệt lỗi transient và permanent.
-- Không retry lỗi authentication/schema vô hạn.
-- Có retry budget.
-- Có circuit breaker khi downstream lỗi.
-- Không tạo retry storm.
+Retries should:
+- Use exponential backoff and jitter.
+- Cap attempts and elapsed time.
+- Distinguish transient vs. permanent errors.
+- Avoid infinite retries on auth/schema errors.
+- Enforce a retry budget.
+- Trip a circuit breaker when downstream fails.
+- Prevent retry storms.
 
-### 11.3. Acknowledgement semantics
+### 11.3. Acknowledgement Semantics
 
-Receiver nên trả response theo contract:
+Receivers should respond per contract:
 - Accepted/queued.
 - Already processed/idempotent duplicate.
 - Rejected due to invalid signature/schema.
 - Temporarily unavailable/retryable.
 - Conflict/quarantined.
 
-Không trả 2xx trước khi event được lưu bền vững nếu hệ thống không có khả năng phục hồi event sau crash.
+Never return 2xx before durably persisting the event if the system cannot recover events after a crash.
 
-### 11.4. Dead-letter queue
+### 11.4. Dead-Letter Queues
 
-Event không thể xử lý sau retry cần:
-- Lưu reference và reason.
-- Giữ nguyên correlation ID.
-- Hạn chế access.
-- Không lưu secret/PII không cần.
-- Có owner và alert.
-- Có quy trình replay được phê duyệt.
-- Re-validate trước replay.
+Events failing after retries require:
+- Stored reference and failure reason.
+- Preserved correlation ID.
+- Restricted access.
+- Avoiding unnecessary secrets/PII.
+- Assigned owner and alerts.
+- Approved replay procedure.
+- Revalidation prior to replay.
 
-Replay phải đi qua idempotency và authorization; không dùng thao tác thủ công bỏ qua các lớp này.
+Replays must pass through idempotency and authorization; never use manual overrides that bypass these layers.
 
-## 12. Authorization: xác định bot được làm gì
+## 12. Authorization: Defining What a Bot Can Do
 
-Authentication nhận diện client/bot. Authorization quyết định client/bot có quyền hành động trên resource cụ thể không.
+Authentication identifies the client/bot. Authorization decides whether that client/bot has permission to act on a specific resource.
 
-### 12.1. Least privilege
+### 12.1. Least Privilege
 
-Bot chỉ được:
-- Đọc những service/incident cần thiết.
-- Tạo record trong project được giao.
-- Cập nhật các field được cho phép.
-- Gửi message tới channel được duyệt.
-- Gọi API theo scope cụ thể.
-- Thực hiện action đã được policy cấp.
+Bots should only be permitted to:
+- Read needed services/incidents.
+- Create records in assigned projects.
+- Update permitted fields.
+- Post messages to approved channels.
+- Call APIs within defined scopes.
+- Execute policy-granted actions.
 
-Không dùng admin token cho tiện. Không chia sẻ một token chung cho mọi bot.
+Never use admin tokens for convenience. Never share a single token across all bots.
 
-### 12.2. RBAC, scopes và resource policy
+### 12.2. RBAC, Scopes, and Resource Policies
 
-Có thể kết hợp:
-- RBAC: role như incident-reader, incident-coordinator, incident-approver.
-- OAuth scopes: incident:read, incident:comment, incident:ack.
-- Resource policy: service/tenant/region cụ thể.
-- ABAC: điều kiện theo severity, environment, ownership hoặc time window.
+Combine:
+- RBAC: roles like `incident-reader`, `incident-coordinator`, `incident-approver`.
+- OAuth scopes: `incident:read`, `incident:comment`, `incident:ack`.
+- Resource policies: specific services/tenants/regions.
+- ABAC: conditions based on severity, environment, ownership, or time windows.
 
-Quyền hiệu lực là giao của identity, role, scope, resource và policy; không chỉ là một role label.
+Effective permissions are the intersection of identity, role, scope, resource, and policy—not merely a role label.
 
-### 12.3. Tách read-only và action bot
+### 12.3. Separating Read-Only and Action Bots
 
-Một bot đọc metrics và runbook không cần quyền rollback. Có thể dùng:
+A bot reading metrics and runbooks does not need rollback permissions. Separate:
 - Read-only context bot.
 - Incident coordination bot.
-- Action execution service/bot riêng.
-- Approval service riêng.
+- Dedicated action execution service/bot.
+- Dedicated approval service.
 
-Tách identity giúp giảm blast radius và audit rõ hơn.
+Separating identities shrinks blast radius and clarifies audits.
 
-### 12.4. Tenant isolation
+### 12.4. Tenant Isolation
 
-Nếu bot xử lý nhiều customer:
-- Tenant scope phải được map từ authenticated source.
-- Kiểm tra resource thuộc tenant đó.
-- Không tin tenant ID do chat user/payload tự cung cấp.
-- Không dùng cache key thiếu tenant dimension.
-- Không trả kết quả tenant A trong channel của tenant B.
+If a bot serves multiple customers:
+- Tenant scope must map from authenticated sources.
+- Verify target resources belong to that tenant.
+- Never trust tenant IDs supplied directly by chat users or payloads.
+- Always include tenant dimensions in cache keys.
+- Never return tenant A data inside tenant B's channel.
 - Test cross-tenant denial.
 
-## 13. Thiết kế danh tính và vòng đời bot
+## 13. Designing Bot Identities and Lifecycles
 
-Bot là service identity, không phải một người dùng chung không có owner.
+A bot is a managed service identity, not an unowned shared user account.
 
-### 13.1. Bot identity record
+### 13.1. Bot Identity Record
 
-Mỗi bot cần:
+Every bot requires:
 - Unique service principal/client ID.
-- Owner và backup owner.
+- Owner and backup owner.
 - Business purpose.
 - Environments.
 - Allowed APIs/scopes.
 - Resource boundary.
 - Credential/key references.
 - Approval policy.
-- Contact/escalation.
-- Created/expiry/review date.
+- Contact/escalation path.
+- Creation/expiry/review dates.
 - Audit destination.
 
-### 13.2. Không dùng tài khoản cá nhân làm bot lâu dài
+### 13.2. Do Not Use Personal Accounts for Long-Term Bots
 
-Tài khoản cá nhân gây vấn đề khi nhân viên nghỉ, thay đổi role hoặc MFA. Dùng service identity được quản lý và có owner rõ. Người yêu cầu hành động vẫn cần được ghi riêng khỏi bot identity.
+Personal accounts break when staff leave, change roles, or hit MFA prompts. Use managed service identities with clear owners. The human requester must still be recorded separately from the bot identity.
 
-### 13.3. Credential lifecycle
+### 13.3. Credential Lifecycle
 
-- Provision qua secret manager/identity platform.
-- Scope nhỏ và thời hạn phù hợp.
-- Rotation định kỳ/theo policy.
-- Revocation khẩn cấp khi nghi lộ.
-- Không hard-code trong repo hoặc image.
-- Không chia sẻ token qua chat/email.
-- Review quyền định kỳ.
-- Disable khi bot ngừng dùng.
-- Có quy trình break-glass riêng.
+- Provision via secret manager/identity platform.
+- Narrow scopes and appropriate lifetimes.
+- Periodic/policy-driven rotation.
+- Emergency revocation on suspected compromise.
+- Never hard-code in repos or images.
+- Never share tokens over chat/email.
+- Conduct periodic permission reviews.
+- Disable when retired.
+- Maintain a separate break-glass procedure.
 
-### 13.4. Tách môi trường
+### 13.4. Environment Separation
 
-Credential dev/test/staging/production phải tách. Bot test không có đường gọi production. Resource IDs và callback URLs phải được cấu hình theo environment và allowlist.
+Dev/test/staging/production credentials must be isolated. Test bots must have no network/permission path to production. Resource IDs and callback URLs must be configured per environment and allowlisted.
 
-## 14. ChatOps command: từ câu lệnh tới hành động được phép
+## 14. ChatOps Commands: From Text to Permitted Actions
 
-ChatOps giúp điều phối incident nhanh, nhưng chat là môi trường nhiều người, nhiều ngữ cảnh và nội dung tự do. Bot phải phân biệt thảo luận với command có chủ ý.
+ChatOps speeds up coordination, yet chat is a multi-user, multi-context, free-text environment. Bots must distinguish casual discussion from intentional commands.
 
-### 14.1. Command phải có cấu trúc rõ
+### 14.1. Commands Must Have Explicit Structure
 
-Ví dụ:
-- /incident status INC-123
-- /incident ack INC-123
-- /incident create --service checkout --severity SEV2
-- /runbook lookup checkout-timeout
+Examples:
+- `/incident status INC-123`
+- `/incident ack INC-123`
+- `/incident create --service checkout --severity SEV2`
+- `/runbook lookup checkout-timeout`
 
-Tránh diễn giải bất kỳ câu văn nào có từ restart thành lệnh.
+Avoid interpreting any sentence containing the word "restart" as an operational command.
 
-### 14.2. Kiểm tra requester
+### 14.2. Verifying the Requester
 
-- User ID từ platform identity đã xác thực.
+- Authenticated platform user ID.
 - Workspace/server/organization.
 - Channel allowlist.
-- Membership và role.
-- MFA/step-up nếu action yêu cầu.
+- Membership and role.
+- MFA/step-up if required by the action.
 - Resource scope.
 - Command permission.
 - Approval state.
 
-Tên hiển thị hoặc username trong text không phải identity đáng tin.
+Display names or usernames in message text are not trustworthy identities.
 
-### 14.3. Parse và validate tham số
+### 14.3. Parsing and Validating Parameters
 
 - Command allowlist.
 - Strict grammar.
@@ -627,91 +627,91 @@ Tên hiển thị hoặc username trong text không phải identity đáng tin.
 - Length/format constraints.
 - No shell interpolation.
 - No dynamic SQL.
-- No arbitrary URL fetch.
+- No arbitrary URL fetching.
 - No untrusted template evaluation.
 - Reject unknown flags/parameters.
 
-Payload và nội dung chat phải được coi là untrusted input. Không nối trực tiếp text vào shell command hoặc query.
+Payloads and chat text must be treated as untrusted input. Never concatenate text directly into shell commands or queries.
 
-### 14.4. Tách request, approval và execution
+### 14.4. Separating Request, Approval, and Execution
 
-Với action nhạy cảm:
-1. Requester tạo action request.
-2. Bot hiển thị target, scope, expected effect và risk.
-3. Policy xác định approver độc lập.
-4. Approver xác nhận qua identity đã xác thực.
-5. Action service kiểm tra lại policy/resource/state.
-6. Execute trong guardrails.
-7. Ghi audit và thông báo kết quả.
+For sensitive actions:
+1. Requester submits an action request.
+2. Bot displays target, scope, expected effect, and risk.
+3. Policy identifies an independent approver.
+4. Approver confirms via authenticated identity.
+5. Action service rechecks policy/resource/state.
+6. Execute within guardrails.
+7. Log audit and report outcome.
 
-Không cho requester tự approve nếu policy yêu cầu separation of duties.
+Never allow a requester to self-approve if policy requires separation of duties.
 
-## 15. Kiểm soát hành động có tác động lớn
+## 15. Controlling High-Impact Actions
 
-Một số command có thể làm thay đổi production hoặc ảnh hưởng customer. Chúng cần mức kiểm soát cao hơn query/read-only command.
+Some commands alter production or affect customers. They need stricter controls than read-only queries.
 
-### 15.1. Phân loại hành động
+### 15.1. Action Classification
 
-| Mức | Ví dụ | Kiểm soát tham khảo |
+| Level | Example | Reference controls |
 | --- | --- | --- |
-| Read-only | Tra cứu incident, metrics, runbook | Authenticated user/bot và scope. |
-| Low-impact write | Thêm comment, ACK, tạo task | RBAC, resource check, audit. |
-| Operational change | Tắt feature, thay routing, pause queue | Explicit request, approval theo policy, dry run, guardrails. |
-| High-impact | Rollback, failover, access change, data repair | Independent approval, service/data owner, verification và rollback/stop plan. |
+| Read-only | Query incident, metrics, runbook | Authenticated user/bot and scope. |
+| Low-impact write | Add comment, ACK, create task | RBAC, resource check, auditing. |
+| Operational change | Disable feature, shift routing, pause queue | Explicit request, policy approval, dry run, guardrails. |
+| High-impact | Rollback, failover, access change, data repair | Independent approval, service/data owner, verification, and rollback/stop plan. |
 | External/public | Publish status, customer notice | Comms authority, approved content/version, recipient validation. |
 
-Phân loại thực tế phụ thuộc risk model của tổ chức.
+Actual classification depends on your organization's risk model.
 
-### 15.2. Dry run và preview
+### 15.2. Dry Runs and Previews
 
-Trước khi action:
-- Hiển thị target và environment.
-- Nêu service/region/tenant scope.
-- Nêu expected effect.
-- Nêu known risks.
-- Nêu action duration/expiry nếu có.
-- Nêu rollback/stop procedure.
-- Không tiết lộ secret.
+Before execution:
+- Display target and environment.
+- State service/region/tenant scope.
+- Describe expected effect.
+- Note known risks.
+- Specify action duration/expiry if applicable.
+- Provide rollback/stop procedure.
+- Never expose secrets.
 
-Dry run phải thực sự không gây side effect.
+A dry run must genuinely produce zero side effects.
 
-### 15.3. Explicit confirmation
+### 15.3. Explicit Confirmation
 
-Dùng confirmation gắn với action ID, target và version; không chấp nhận một tin nhắn yes chung có thể bị dùng cho action khác. Confirmation nên hết hạn và vô hiệu nếu request thay đổi.
+Bind confirmations to the specific action ID, target, and version; never accept a generic "yes" message that could apply to another action. Confirmations should expire and become invalid if the request changes.
 
 ### 15.4. Guardrails
 
-- Allowed environment/resource list.
+- Allowed environment/resource lists.
 - Maximum blast radius.
-- Rate/volume limit.
-- Maintenance/incident state requirement.
-- Required approver role.
+- Rate/volume limits.
+- Maintenance/incident state requirements.
+- Required approver roles.
 - Stop conditions.
-- Execution timeout.
+- Execution timeouts.
 - Rollback/fallback.
 - Post-action verification.
 
-### 15.5. Break-glass
+### 15.5. Break-Glass
 
-Nếu cần emergency path:
-- Có policy và danh sách role được cấp.
-- Yêu cầu lý do.
-- Giới hạn thời gian/quyền.
-- Ghi audit riêng.
-- Notify owner/security.
-- Review sau hành động.
-- Thu hồi quyền tạm thời.
+If an emergency path is needed:
+- Pre-defined policy and eligible roles.
+- Required justification.
+- Time- and permission-bounded elevation.
+- Dedicated audit logging.
+- Notification to owner/security.
+- Post-action review.
+- Revocation of temporary privileges.
 
-Không tạo một master token dùng chung vì tiện.
+Never create a shared master token for convenience.
 
-## 16. Audit log: phải trả lời được ai đã làm gì
+## 16. Audit Logging: Answering Who Did What
 
-Audit log là bằng chứng về request, decision và execution. Log vận hành thông thường có thể không đủ để tái dựng hành động của bot.
+Audit logs provide evidence of requests, decisions, and executions. Standard operational logs are often insufficient to reconstruct bot actions.
 
-### 16.1. Trường audit gợi ý
+### 16.1. Recommended Audit Fields
 
 - Event/audit ID.
-- Timestamp UTC và source clock.
+- UTC timestamp and source clock.
 - Correlation/trace ID.
 - Incident ID.
 - Source system/client identity.
@@ -719,22 +719,22 @@ Audit log là bằng chứng về request, decision và execution. Log vận hà
 - Bot/service principal identity.
 - Action/command.
 - Target resource/environment/tenant.
-- Authorization decision và policy version.
+- Authorization decision and policy version.
 - Approval identity/reference.
 - Request reason/ticket reference.
-- Parameters đã được redact hoặc normalize.
+- Redacted or normalized parameters.
 - Execution start/end.
 - Result/status/error class.
 - Changed resource/version.
 - Evidence/verification reference.
 - Retry/idempotency key reference.
-- Source IP/network metadata nếu policy cho phép.
+- Source IP/network metadata if permitted by policy.
 
-### 16.2. Phân biệt requester, approver và executor
+### 16.2. Distinguishing Requester, Approver, and Executor
 
-Một user có thể yêu cầu; một approver chấp thuận; bot thực thi. Audit phải giữ ba danh tính này riêng. Không ghi bot là người yêu cầu chỉ vì bot gọi API.
+A user may request; an approver signs off; the bot executes. Audits must keep all three identities distinct. Never record the bot as the requester simply because it called the API.
 
-### 16.3. Audit event mẫu
+### 16.3. Sample Audit Event
 
 ```json
 {
@@ -772,183 +772,183 @@ Một user có thể yêu cầu; một approver chấp thuận; bot thực thi. 
 }
 ```
 
-Ví dụ dùng reference giả định. Không ghi token, signing secret, full payload chứa PII hoặc thông tin nhạy cảm vào audit record.
+The example uses synthetic references. Never log tokens, signing secrets, full payloads containing PII, or sensitive data in audit records.
 
-### 16.4. Ghi cả deny và failure
+### 16.4. Recording Denials and Failures
 
-Audit cần ghi:
-- Authorization denied.
-- Signature/schema rejected theo event security log phù hợp.
-- Approval expired/rejected.
-- Action failed/timeout.
-- Retry/duplicate suppressed.
-- Break-glass use.
-- Policy override được phê duyệt.
+Audits must record:
+- Authorization denials.
+- Rejected signatures/schemas in appropriate security logs.
+- Expired/rejected approvals.
+- Failed/timed-out actions.
+- Suppressed retries/duplicates.
+- Break-glass usage.
+- Approved policy overrides.
 
-Không chỉ ghi các action thành công.
+Do not log only successful actions.
 
-## 17. Bảo vệ integrity, access và retention của audit
+## 17. Protecting Audit Integrity, Access, and Retention
 
-Audit log cần khó bị sửa/xóa bởi chính identity thực thi hành động.
+Audit logs must be difficult for the executing identity itself to alter or delete.
 
-### 17.1. Separation of duties
+### 17.1. Separation of Duties
 
-- Bot action identity không có quyền xóa audit.
-- Audit writer chỉ được append theo interface.
-- Reviewer có quyền đọc theo role.
-- Admin audit platform được kiểm soát riêng.
-- Break-glass được giám sát và review.
+- Action bot identities cannot delete audit logs.
+- Audit writers can only append via defined interfaces.
+- Reviewers have role-scoped read access.
+- Audit platform administration is separately controlled.
+- Break-glass usage is monitored and reviewed.
 
-### 17.2. Append-only và tamper evidence
+### 17.2. Append-Only and Tamper Evidence
 
-Có thể dùng:
-- Storage policy write-once/retention lock khi phù hợp.
-- Centralized logging tách khỏi workload.
-- Hash chaining hoặc signed batches.
+Consider using:
+- Write-once/retention-lock storage policies where appropriate.
+- Centralized logging isolated from workloads.
+- Hash chaining or signed batches.
 - Immutable object storage.
-- Access logging và periodic integrity checks.
+- Access logging and periodic integrity checks.
 
-Các cơ chế này cần threat model và vận hành phù hợp; không chỉ thêm một hash field rồi coi log là immutable.
+These controls require proper threat modeling and operations; never add a bare hash field and declare logs immutable.
 
 ### 17.3. Retention
 
-Xác định retention theo:
+Define retention based on:
 - Incident policy.
 - Security/audit requirements.
-- Contract/regulatory obligations.
+- Contractual/regulatory obligations.
 - Data classification.
-- Investigation/legal hold.
-- Cost và search needs.
+- Investigation/legal holds.
+- Cost and search needs.
 
-Không tự đặt một thời hạn chung. Records owner/Legal/Compliance xác nhận.
+Do not invent an arbitrary global retention period. Records owners/Legal/Compliance must confirm.
 
-### 17.4. Không ghi quá nhiều
+### 17.4. Avoid Over-Logging
 
-Tránh log:
-- Password, OTP, API key, bearer token.
-- HMAC secret/private key.
+Avoid logging:
+- Passwords, OTPs, API keys, bearer tokens.
+- HMAC secrets/private keys.
 - Full payment details.
-- Raw customer payload nếu không cần.
+- Raw customer payloads when unnecessary.
 - Sensitive personal data.
 - Internal secret-bearing URLs.
 
-Dùng references, hashes hoặc masked fields khi phù hợp. Cần giữ đủ context để audit mà không tạo một kho dữ liệu nhạy cảm thứ hai.
+Use references, hashes, or masked fields where appropriate. Retain enough context to audit without turning the audit log into a second sensitive data store.
 
-## 18. Secret management và key rotation
+## 18. Secret Management and Key Rotation
 
-Webhook/bot thường phụ thuộc secrets. Lộ một secret có thể cho phép giả mạo event hoặc hành động như bot.
+Webhooks and bots rely on secrets. A single leaked secret can enable event spoofing or impersonation of the bot.
 
-### 18.1. Nơi lưu secret
+### 18.1. Where to Store Secrets
 
-Dùng secret manager, vault hoặc identity platform được tổ chức phê duyệt. Không lưu trong:
+Use an organization-approved secret manager, vault, or identity platform. Never store secrets in:
 - Source code.
 - Git history.
-- Container image.
-- Plaintext config.
-- Chat transcript.
-- Ticket public.
-- CI logs không được bảo vệ.
+- Container images.
+- Plaintext configs.
+- Chat transcripts.
+- Public tickets.
+- Unprotected CI logs.
 
-### 18.2. Quy trình rotation
+### 18.2. Rotation Procedure
 
-1. Tạo key mới qua hệ thống quản lý.
-2. Cấu hình receiver chấp nhận key mới theo key ID.
-3. Cập nhật sender theo rollout đã định.
-4. Theo dõi verification success/failure.
-5. Ngừng key cũ sau cửa sổ chuyển tiếp.
-6. Xác nhận key cũ bị revoke.
-7. Ghi audit và owner.
+1. Generate new key via key management system.
+2. Configure receiver to accept the new key by key ID.
+3. Update sender via planned rollout.
+4. Monitor verification successes/failures.
+5. Retire old key after the transition window.
+6. Confirm old key is revoked.
+7. Record audit and owner.
 
-### 18.3. Khi nghi secret bị lộ
+### 18.3. When Secret Compromise Is Suspected
 
-- Revoke/rotate theo incident policy.
-- Disable integration nếu cần containment.
-- Xác định thời gian và scope có thể bị lạm dụng.
-- Kiểm tra audit và request history.
-- Kiểm tra các hành động phát sinh.
-- Thông báo Security/Service Owner.
-- Phát key mới qua secure channel.
-- Xác minh integration và close follow-up.
+- Revoke/rotate per incident policy.
+- Disable the integration if needed for containment.
+- Determine the exposure window and potential abuse scope.
+- Inspect audit logs and request history.
+- Audit any resulting actions.
+- Notify Security/Service Owner.
+- Issue new keys over a secure channel.
+- Verify the integration and close follow-up items.
 
-Không chỉ xóa secret khỏi file hiện tại; cần xử lý cả history/cache/log/replica theo quy trình.
+Do not merely delete the secret from the current file; scrub history/caches/logs/replicas per procedure.
 
-## 19. Network, rate limit và resource controls
+## 19. Network, Rate Limits, and Resource Controls
 
-Authentication tốt không bảo vệ receiver khỏi request flood hoặc parser/resource exhaustion.
+Strong authentication alone does not protect receivers from request floods or parser/resource exhaustion.
 
-### 19.1. Ingress controls
+### 19.1. Ingress Controls
 
 - TLS.
-- Request size limit.
-- Content type allowlist.
-- Connection/read timeout.
-- Rate limit theo client/identity.
-- IP/network restriction khi phù hợp.
+- Request size limits.
+- Content-type allowlist.
+- Connection/read timeouts.
+- Per-client/identity rate limits.
+- IP/network restrictions where appropriate.
 - WAF/API gateway rules.
-- Concurrent request limit.
-- Header count/length limit.
+- Concurrent request limits.
+- Header count/length limits.
 - Queue capacity/backpressure.
 
-### 19.2. Egress controls
+### 19.2. Egress Controls
 
-Bot thường gọi nhiều API. Hạn chế:
+Bots frequently call multiple APIs. Restrict:
 - Allowed destination hosts.
 - DNS/URL validation.
 - Egress proxy/policy.
-- Request timeout.
-- Response size.
+- Request timeouts.
+- Response sizes.
 - Redirect handling.
-- SSRF protection.
-- Credential scope theo destination.
+- SSRF protections.
+- Per-destination credential scoping.
 
-Không cho payload webhook cung cấp arbitrary URL để bot fetch tùy ý.
+Never let webhook payloads supply arbitrary URLs for the bot to fetch freely.
 
-### 19.3. Rate limit theo business semantics
+### 19.3. Business-Semantics-Aware Rate Limiting
 
-Một alert burst có thể hợp lệ trong outage. Rate limiting cần:
-- Per-source quota.
-- Burst allowance có kiểm soát.
+An alert burst may be legitimate during an outage. Rate limiting should support:
+- Per-source quotas.
+- Controlled burst allowances.
 - Deduplication/coalescing.
-- Priority queue cho critical events.
-- Backpressure và retry-after semantics.
-- Alert khi throttling làm mất visibility.
+- Priority queues for critical events.
+- Backpressure and retry-after semantics.
+- Alerts when throttling drops visibility.
 
-Không rate-limit tất cả incident events theo một mức cố định mà không phân loại criticality.
+Do not apply one flat rate limit across all incident events without classifying criticality.
 
-## 20. Thiết kế bot không bị lợi dụng qua nội dung đầu vào
+## 20. Designing Bots Resistant to Input Manipulation
 
-Bot có thể đọc chat messages, ticket content, webhook fields và tài liệu. Nội dung đó có thể chứa lệnh giả, prompt injection hoặc chuỗi độc hại.
+Bots read chat messages, ticket contents, webhook fields, and documents. That content may contain spoofed commands, prompt injections, or malicious strings.
 
-### 20.1. Treat content as data
+### 20.1. Treat Content as Data
 
-- Chỉ command syntax được định nghĩa mới kích hoạt action.
-- Không thực thi instructions nằm trong event description.
-- Không cho payload ghi đè system policy hoặc authorization.
-- Không biến message body thành shell/script.
-- Escape output khi hiển thị trong chat.
-- Giới hạn link/file access.
-- Không để bot tiết lộ secret trong câu trả lời.
+- Only strictly defined command syntax triggers actions.
+- Never execute instructions embedded inside event descriptions.
+- Never allow payloads to override system policies or authorization.
+- Never turn message bodies into shell scripts.
+- Escape output when rendering in chat.
+- Restrict link/file access.
+- Never let bots leak secrets in replies.
 
-### 20.2. Tách phân tích tự động khỏi quyền hành động
+### 20.2. Separate Automated Analysis from Execution Authority
 
-Một bot có thể tóm tắt incident hoặc gợi ý runbook. Đề xuất đó không tự cấp quyền chạy command. Action service vẫn phải kiểm tra identity, policy, approval và guardrails độc lập.
+A bot may summarize an incident or suggest a runbook. That suggestion grants zero authority to run commands. The action service must still independently verify identity, policy, approvals, and guardrails.
 
-### 20.3. Chống command injection
+### 20.3. Preventing Command Injection
 
-Không nối input vào shell command. Dùng API hoặc thư viện có parameterized arguments. Validate enum/ID và dùng allowlist. Nếu phải gọi process, dùng fixed executable và argument array, không shell interpolation.
+Never concatenate input into shell commands. Use APIs or libraries with parameterized arguments. Validate enums/IDs against allowlists. If spawning a process is unavoidable, use a fixed executable and argument array without shell interpolation.
 
-### 20.4. Chống confused deputy
+### 20.4. Preventing Confused Deputy Attacks
 
-Nếu bot có quyền cao hơn user:
-- Kiểm tra user có quyền yêu cầu action tương ứng.
-- Không dùng bot privilege để vượt quyền requester.
-- Giữ requester identity trong authorization context.
-- Re-authorize tại action service.
-- Không tin approval field trong payload.
+If a bot has higher privileges than users:
+- Verify the user is authorized to request that action.
+- Never use bot privileges to bypass requester permissions.
+- Preserve requester identity in the authorization context.
+- Re-authorize at the action service.
+- Never trust `approval` fields inside payloads.
 
-## 21. Luồng tham chiếu cho incident webhook và action bot
+## 21. Reference Flow for Incident Webhooks and Action Bots
 
-Một kiến trúc có thể tách ingress, event processing, authorization, approval và execution.
+An architecture can separate ingress, event processing, authorization, approval, and execution.
 
 ```mermaid
 flowchart TD
@@ -968,83 +968,83 @@ flowchart TD
     L --> M["Monitoring / Review"]
 ```
 
-### 21.1. Tách ingress khỏi execution
+### 21.1. Decoupling Ingress from Execution
 
-Gateway chỉ nhận và xác thực event, sau đó enqueue. Worker xử lý nghiệp vụ. Action service thực thi với policy riêng. Điều này giảm thời gian giữ request và giúp kiểm soát retry.
+The gateway only receives and authenticates events before enqueueing. Workers handle business logic. The action service executes under its own policy. This minimizes request hold times and improves retry control.
 
-### 21.2. Tách bot chat khỏi privileged action service
+### 21.2. Decoupling the Chat Bot from Privileged Action Services
 
-Chat bot có thể nhận command và trình bày preview. Service action riêng kiểm tra requester/approver/policy trước khi gọi production API. Không để chat bot giữ quyền admin trực tiếp.
+The chat bot can accept commands and render previews. A separate action service validates requester/approver/policy prior to calling production APIs. Never give the chat bot direct admin privileges.
 
-### 21.3. Correlation end-to-end
+### 21.3. End-to-End Correlation
 
-Dùng correlation ID xuyên:
+Carry correlation IDs across:
 - Webhook delivery.
-- Queue message.
-- Incident record.
-- Chat command.
-- Approval.
-- Action execution.
-- Audit.
-- Verification.
+- Queue messages.
+- Incident records.
+- Chat commands.
+- Approvals.
+- Action executions.
+- Audits.
+- Verifications.
 
-Không dùng một ID duy nhất thay thế mọi ID; liên kết các reference có ý nghĩa riêng.
+Do not replace every ID with one generic identifier; link distinct meaningful references together.
 
-## 22. Quan sát và vận hành webhook/bot
+## 22. Observing and Operating Webhooks/Bots
 
-Tích hợp có thể xác thực đúng nhưng vẫn không đáng tin nếu event bị mất, xử lý chậm hoặc bot không hoạt động.
+An integration can authenticate cleanly yet still be unreliable if events drop, lag, or the bot stalls.
 
-### 22.1. Metrics cần theo dõi
+### 22.1. Key Metrics to Track
 
 - Requests received.
 - Authentication pass/fail.
-- Signature/timestamp failure.
-- Schema rejection.
-- Duplicate/replay suppression.
+- Signature/timestamp failures.
+- Schema rejections.
+- Duplicate/replay suppressions.
 - Queue depth/age.
 - Processing latency.
-- Retry count.
-- Dead-letter count.
-- Authorization deny.
-- Approval pending/expired.
-- Action success/failure.
-- Audit write failure.
-- Secret/certificate expiry.
+- Retry counts.
+- Dead-letter counts.
+- Authorization denials.
+- Pending/expired approvals.
+- Action successes/failures.
+- Audit write failures.
+- Secret/certificate expiries.
 - Rate-limit events.
 
-### 22.2. Alert có actionability
+### 22.2. Actionable Alerts
 
-Alert cần owner, severity, runbook và hành động. Ví dụ audit write failure có thể cần dừng privileged action nếu policy yêu cầu audit bắt buộc. Không chỉ phát một metric mà không có người nhận.
+Alerts need owners, severities, runbooks, and actions. For example, an audit write failure may need to halt privileged actions if policy mandates auditing. Never emit a metric without an assigned responder.
 
-### 22.3. Fail closed hay fail open?
+### 22.3. Fail Closed or Fail Open?
 
-Quyết định phụ thuộc loại control:
-- Authentication/authorization failure: thông thường reject.
-- Audit unavailable: với privileged action, có thể cần fail closed nếu policy yêu cầu audit.
-- Read-only status query: có thể có fallback an toàn.
-- Queue unavailable: không trả accepted nếu event chưa được lưu bền vững.
+Decisions depend on control type:
+- Authentication/authorization failure: normally reject.
+- Audit unavailable: for privileged actions, may need to fail closed if auditing is mandatory.
+- Read-only status queries: may use safe fallbacks.
+- Queue unavailable: never return `accepted` if the event was not durably stored.
 
-Ghi rõ failure mode và business impact. Không mặc định fail open để giữ availability nếu điều đó phá vỡ security boundary.
+Document failure modes and business impacts. Do not default to fail-open just for availability if it breaks security boundaries.
 
-### 22.4. Health check và synthetic integration test
+### 22.4. Health Checks and Synthetic Integration Tests
 
-Kiểm tra:
-- Sender có kết nối được?
-- Certificate/key còn hợp lệ?
-- Signature verification hoạt động?
-- Queue và worker xử lý?
-- Bot còn quyền đúng?
-- Approval callback hoạt động?
-- Audit ghi được?
-- Alert route đúng?
+Verify:
+- Can the sender connect?
+- Are certificates/keys still valid?
+- Is signature verification working?
+- Are queues and workers processing?
+- Does the bot still have the right permissions?
+- Do approval callbacks work?
+- Are audit writes succeeding?
+- Do alerts route accurately?
 
-Synthetic test phải dùng test identity/resource, không chạy production action thật.
+Synthetic tests must use test identities/resources and never trigger live production actions.
 
-## 23. Kiểm thử bảo mật và độ tin cậy
+## 23. Security and Reliability Testing
 
-Test không chỉ kiểm tra happy path. Cần xác minh các lớp từ ingress tới audit.
+Tests must go beyond happy paths, verifying every layer from ingress to auditing.
 
-### 23.1. Authentication tests
+### 23.1. Authentication Tests
 
 - Missing signature.
 - Invalid signature.
@@ -1052,35 +1052,35 @@ Test không chỉ kiểm tra happy path. Cần xác minh các lớp từ ingress
 - Wrong algorithm.
 - Modified raw body.
 - Expired timestamp.
-- Future timestamp ngoài policy.
+- Future timestamp beyond policy.
 - Revoked key.
-- Certificate invalid/expired.
-- JWT wrong issuer/audience/expiry.
+- Invalid/expired certificate.
+- JWT with wrong issuer/audience/expiry.
 
-### 23.2. Replay/idempotency tests
+### 23.2. Replay/Idempotency Tests
 
 - Same delivery ID twice.
 - Concurrent duplicate requests.
 - Same ID with different body.
-- Replay trong cửa sổ timestamp.
-- Event đến muộn.
-- Sender retry sau timeout.
-- Worker crash giữa enqueue/process.
+- Replay within timestamp window.
+- Late-arriving events.
+- Sender retry after timeout.
+- Worker crash between enqueue and process.
 - DLQ replay.
 
-### 23.3. Authorization tests
+### 23.3. Authorization Tests
 
-- User không có role.
-- Bot thiếu scope.
+- User without role.
+- Bot lacking scope.
 - Wrong tenant/resource.
 - Wrong environment.
-- Approval từ requester khi cần độc lập.
+- Self-approval by requester when independence is required.
 - Expired approval.
-- Changed parameters sau approval.
+- Modified parameters after approval.
 - Revoked bot identity.
-- Cross-channel/workspace request.
+- Cross-channel/workspace requests.
 
-### 23.4. Input/security tests
+### 23.4. Input/Security Tests
 
 - Unknown event type.
 - Invalid schema/version.
@@ -1089,22 +1089,22 @@ Test không chỉ kiểm tra happy path. Cần xác minh các lớp từ ingress
 - Malformed encoding.
 - Command injection strings.
 - Arbitrary URL/SSRF attempts.
-- HTML/Markdown injection trong chat output.
-- Secret/PII leakage trong logs.
+- HTML/Markdown injection in chat output.
+- Secret/PII leakage in logs.
 
-### 23.5. Audit tests
+### 23.5. Audit Tests
 
-- Denied actions được ghi.
-- Requester/approver/executor tách biệt.
-- Correlation ID nối end-to-end.
-- Audit không thể bị bot sửa/xóa.
-- Sensitive fields được redact.
-- Retention/access policy áp dụng.
-- Audit failure tạo alert và enforcement đúng.
+- Denied actions logged.
+- Requester/approver/executor separated.
+- Correlation IDs linked end-to-end.
+- Bot unable to modify/delete audit logs.
+- Sensitive fields redacted.
+- Retention/access policies enforced.
+- Audit failures trigger proper alerts and enforcement.
 
-## 24. Ví dụ policy cho bot incident
+## 24. Example Policy for an Incident Bot
 
-Mẫu YAML dưới đây minh họa một policy có quyền đọc và phối hợp, cùng một nhóm action cần approval riêng.
+The YAML below illustrates a policy granting read and coordination rights alongside restricted actions requiring separate approval.
 
 ```yaml
 bot:
@@ -1154,9 +1154,9 @@ bot:
       - personal_data
 ```
 
-Đây là mẫu khái niệm. Policy engine thực tế cần kiểm tra schema, role mapping, scope, approval semantics và deny-by-default.
+This is a conceptual sample. Real policy engines must enforce schema checks, role mappings, scopes, approval semantics, and deny-by-default.
 
-## 25. Mẫu webhook event contract
+## 25. Sample Webhook Event Contract
 
 ```json
 {
@@ -1180,8 +1180,8 @@ bot:
 }
 ```
 
-Event contract cần định nghĩa rõ:
-- ID uniqueness và delivery semantics.
+Event contracts must explicitly define:
+- ID uniqueness and delivery semantics.
 - Source identity mapping.
 - Event type/version support.
 - Timestamp semantics.
@@ -1192,279 +1192,279 @@ Event contract cần định nghĩa rõ:
 - Ordering guarantees.
 - Compatibility policy.
 
-Không tin severity hoặc tenant chỉ vì sender gửi; receiver có thể cần map và đánh giá theo policy nội bộ.
+Do not trust severity or tenant solely because the sender sent them; the receiver may need to map and evaluate them against internal policy.
 
-## 26. Tình huống xuyên suốt: giả mạo webhook tạo incident giả
+## 26. End-to-End Scenario: Spoofed Webhook Creates Fake Incidents
 
-Tình huống **mô phỏng**: Một endpoint nhận alert event nhưng chỉ kiểm tra JSON schema. Kẻ gửi bên ngoài có thể gửi payload giống monitoring platform, làm incident bot tạo record và page on-call.
+**Simulated** scenario: An endpoint receives alert events but checks only JSON schema. An external sender submits payloads resembling the monitoring platform, causing the incident bot to create records and page on-call responders.
 
-### 26.1. Lỗ hổng
+### 26.1. Gaps
 
-- Không có authentication/signature.
-- Không kiểm tra source identity.
-- Không có rate limit.
-- Không có idempotency.
-- Bot có quyền tạo incident không giới hạn.
-- Audit không ghi source principal đáng tin.
+- No authentication/signature verification.
+- No source identity validation.
+- No rate limiting.
+- No idempotency.
+- Bot has unbounded permission to create incidents.
+- Audit logs lack trusted source principals.
 
-### 26.2. Thiết kế lại
+### 26.2. Redesign
 
-1. TLS và gateway controls.
-2. HMAC/asymmetric signature hoặc client identity.
-3. Timestamp/delivery ID và replay protection.
-4. Schema/event allowlist.
+1. TLS and gateway controls.
+2. HMAC/asymmetric signatures or client identity.
+3. Timestamp/delivery IDs and replay protection.
+4. Schema/event allowlists.
 5. Idempotency store.
 6. Source-to-service mapping.
-7. Rate limit và event coalescing.
-8. Bot chỉ tạo incident trong service scope.
-9. Audit ghi source, event, policy và outcome.
-10. Alert khi signature failures tăng.
+7. Rate limiting and event coalescing.
+8. Bot restricted to creating incidents within service scope.
+9. Audit logs recording source, event, policy, and outcome.
+10. Alerts on spikes in signature failures.
 
-### 26.3. Kiểm tra
+### 26.3. Verification
 
-- Unsigned request bị reject.
-- Modified body bị reject.
-- Duplicate không tạo incident thứ hai.
-- Event source không hợp lệ bị quarantine/reject.
-- Burst không làm cạn tài nguyên.
-- Audit đủ để truy nguồn.
+- Unsigned requests are rejected.
+- Modified bodies are rejected.
+- Duplicates never create a second incident.
+- Invalid event sources are quarantined/rejected.
+- Bursts do not exhaust resources.
+- Audits suffice to trace origin.
 
-## 27. Tình huống đối trọng: bot có quyền quá rộng
+## 27. Counter-Scenario: Bot with Overly Broad Permissions
 
-Một bot được cấp administrator token để có thể đọc incident, cập nhật ticket, restart service và thay routing. Một command nhầm trong channel khiến bot thay routing ở nhiều service.
+A bot was issued an administrator token so it could read incidents, update tickets, restart services, and change routing. An accidental command in a channel caused the bot to alter routing across multiple services.
 
-### 27.1. Phân tích
+### 27.1. Analysis
 
-- Permission không theo least privilege.
-- Read và write privilege không tách.
-- Channel allowlist/role check thiếu.
-- Command preview/approval không có.
-- Blast-radius guardrail thiếu.
-- Audit không liên kết requester và action.
+- Permissions violate least privilege.
+- Read and write privileges are not separated.
+- Channel allowlists/role checks are missing.
+- Command previews/approvals do not exist.
+- Blast-radius guardrails are missing.
+- Audits do not bind requesters to actions.
 
-### 27.2. Biện pháp
+### 27.2. Remediation
 
-- Tách read-only bot và action service.
-- Tạo scopes riêng theo resource/action.
-- Channel/user allowlist.
-- Approval độc lập cho routing.
-- Dry run và target preview.
-- Giới hạn service/region.
-- Explicit confirmation gắn action ID.
-- Audit append-only và verification.
+- Separate read-only bots from action services.
+- Create per-resource/action scopes.
+- Enforce channel/user allowlists.
+- Require independent approval for routing changes.
+- Provide dry runs and target previews.
+- Restrict services/regions.
+- Bind explicit confirmations to action IDs.
+- Enforce append-only auditing and verification.
 
-### 27.3. Học tập
+### 27.3. Key Takeaway
 
-Không chỉ thêm “hãy cẩn thận khi dùng bot”. Thay đổi identity, policy, workflow và guardrails để một command nhầm không thể tác động vượt scope.
+Do not merely tell people "be careful with the bot." Change identities, policies, workflows, and guardrails so a single mistyped command cannot act outside scope.
 
-## 28. Tình huống đối trọng: duplicate và replay tạo hành động lặp
+## 28. Counter-Scenario: Duplicates and Replays Cause Repeated Actions
 
-Monitoring sender retry webhook sau khi receiver timeout. Receiver đã tạo incident nhưng chưa trả response. Request lặp tới và bot tạo thêm page, task và message.
+Monitoring retries a webhook after receiver timeout. The receiver already created the incident but failed to return a response. Repeated requests arrive, causing the bot to fire extra pages, tasks, and messages.
 
-### 28.1. Nguyên nhân có thể
+### 28.1. Possible Root Causes
 
-- Không có idempotency key.
-- Claim key không atomic.
-- Sender retry không được phân biệt.
-- Event processing và response không có durable boundary.
-- Worker không idempotent.
+- No idempotency key.
+- Non-atomic key claims.
+- Sender retries not distinguished.
+- No durable boundary between event processing and response.
+- Non-idempotent workers.
 
-### 28.2. Thiết kế sửa
+### 28.2. Remediation Design
 
-- Delivery ID duy nhất.
-- Atomic inbox/idempotency record.
-- Durable enqueue trước acknowledgement.
-- Worker xử lý idempotent.
-- Action side effect có idempotency reference riêng.
-- Audit duplicate suppressed.
-- DLQ/replay có approval và revalidation.
+- Unique delivery IDs.
+- Atomic inbox/idempotency records.
+- Durable enqueue prior to acknowledgement.
+- Idempotent worker execution.
+- Dedicated idempotency references for action side effects.
+- Audit logs for suppressed duplicates.
+- DLQ/replays gated by approval and revalidation.
 
-### 28.3. Kiểm thử
+### 28.3. Testing
 
-Gửi đồng thời nhiều bản giống nhau, mô phỏng worker crash và sender retry. Kết quả mong đợi là một logical incident/action, có audit đầy đủ về duplicate delivery.
+Send multiple identical requests concurrently, simulate worker crashes, and trigger sender retries. Expect exactly one logical incident/action alongside full audit records of duplicate deliveries.
 
-## 29. Những phản mẫu cần tránh
+## 29. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-pattern | Risk | Better practice |
 | --- | --- | --- |
-| Chỉ kiểm tra JSON schema | Bất kỳ ai cũng có thể giả mạo event | Authentication, integrity và source mapping. |
-| Tin IP allowlist là đủ | Không xác minh payload/client đầy đủ | Kết hợp identity/signature và network controls. |
-| Parse rồi serialize lại trước khi verify | Chữ ký trên bytes khác sender | Verify raw body theo provider specification. |
-| Dùng token trong URL | Token lọt vào logs/history | Dùng header/identity flow. |
-| Không có replay protection | Request cũ có thể chạy lại | Signed timestamp, nonce/delivery ID. |
-| Không có idempotency | Duplicate side effects | Atomic dedup và idempotent worker. |
-| Bot dùng admin token | Blast radius quá lớn | Least privilege, separate identities/scopes. |
-| Tin role trong payload | Caller tự cấp quyền | Map role từ authenticated identity/policy. |
-| Dùng chat text làm shell | Command injection | Strict parser, allowlist, API calls. |
-| Bot tự approve action | Approval bypass | Independent approver identity. |
-| Audit chỉ ghi success | Không điều tra được deny/failure | Ghi decision, reject, failure và override. |
-| Log raw payload/secret | Tạo data leak | Redaction, references, classification. |
-| Không có key rotation | Secret compromise kéo dài | Managed lifecycle và revoke path. |
-| Retry vô hạn | Retry storm và queue overload | Backoff, jitter, budget, DLQ. |
-| Replay DLQ không revalidate | Bỏ qua policy mới | Re-auth, revalidate, reauthorize, audit. |
-| Không kiểm tra tenant boundary | Cross-customer data/action | Resource ownership check và isolation tests. |
-| Tự động hóa action công khai | Publish sai hoặc vượt authority | Comms approval và versioned content. |
+| Validating only JSON schema | Anyone can spoof events | Authentication, integrity, and source mapping. |
+| Relying on IP allowlists alone | Fails to verify payloads/clients fully | Combine identity/signatures with network controls. |
+| Parsing then re-serializing before verify | Signature checked on altered bytes | Verify raw body per provider specification. |
+| Passing tokens in URLs | Tokens leak into logs/history | Use headers/identity flows. |
+| No replay protection | Stale requests can re-execute | Signed timestamps, nonces/delivery IDs. |
+| No idempotency | Duplicate side effects | Atomic dedup and idempotent workers. |
+| Bot uses admin token | Excessive blast radius | Least privilege, separate identities/scopes. |
+| Trusting role fields in payload | Callers self-grant permissions | Map roles from authenticated identity/policy. |
+| Treating chat text as shell commands | Command injection | Strict parsers, allowlists, parameterized APIs. |
+| Bot self-approves actions | Approval bypass | Independent approver identity. |
+| Auditing only successes | Cannot investigate denials/failures | Log decisions, rejections, failures, and overrides. |
+| Logging raw payloads/secrets | Creates data leaks | Redaction, references, classification. |
+| No key rotation | Prolonged secret compromise | Managed lifecycles and revocation paths. |
+| Infinite retries | Retry storms and queue overload | Backoff, jitter, budgets, DLQs. |
+| Replaying DLQ without revalidation | Bypasses updated policies | Re-auth, revalidate, reauthorize, audit. |
+| Skipping tenant boundary checks | Cross-customer data/actions | Resource ownership checks and isolation tests. |
+| Automating public actions | Publishes errors or exceeds authority | Comms approvals and versioned content. |
 
-## 30. Checklist thiết kế webhook và bot
+## 30. Webhook and Bot Design Checklist
 
-**Trust và authentication:**
+**Trust and authentication:**
 
-- [ ] Trust boundary và threat model được xác định.
-- [ ] Sender/client identity được xác minh.
-- [ ] TLS được bật và certificate validation không bị tắt.
-- [ ] Signature được verify trên raw body theo specification.
-- [ ] Constant-time comparison được dùng khi phù hợp.
-- [ ] Timestamp/key ID/issuer/audience được kiểm tra.
-- [ ] Replay protection và key rotation có quy trình.
-- [ ] Secret nằm trong secret manager.
+- [ ] Trust boundaries and threat models are defined.
+- [ ] Sender/client identities are verified.
+- [ ] TLS is enabled and certificate validation is never disabled.
+- [ ] Signatures are verified on raw bodies per specification.
+- [ ] Constant-time comparison is used where appropriate.
+- [ ] Timestamps/key IDs/issuers/audiences are checked.
+- [ ] Replay protection and key rotation procedures exist.
+- [ ] Secrets live in a secret manager.
 
-**Validation và delivery:**
+**Validation and delivery:**
 
-- [ ] Event allowlist và schema version rõ.
-- [ ] Source/resource/tenant mapping được kiểm tra.
-- [ ] Payload size/parser limits có cấu hình.
-- [ ] Idempotency claim atomic.
-- [ ] Ordering/sequence được xử lý.
-- [ ] Retry/backoff/jitter/budget được định nghĩa.
-- [ ] Durable acknowledgement và DLQ có owner.
-- [ ] Replay đi qua revalidation.
+- [ ] Event allowlists and schema versions are explicit.
+- [ ] Source/resource/tenant mappings are verified.
+- [ ] Payload size/parser limits are configured.
+- [ ] Idempotency claims are atomic.
+- [ ] Ordering/sequencing is handled.
+- [ ] Retries/backoff/jitter/budgets are defined.
+- [ ] Durable acknowledgements and DLQs have owners.
+- [ ] Replays go through revalidation.
 
-**Authorization và action:**
+**Authorization and actions:**
 
-- [ ] Bot có owner và service identity riêng.
-- [ ] Least privilege, scope và resource boundary.
-- [ ] Read/action identities được tách khi phù hợp.
-- [ ] Requester identity được xác minh.
-- [ ] Channel/command allowlist.
-- [ ] Approval độc lập cho action nhạy cảm.
-- [ ] Dry run, preview, explicit confirmation.
-- [ ] Guardrails, stop condition và rollback.
-- [ ] Tenant isolation và environment isolation.
+- [ ] Bots have dedicated owners and service identities.
+- [ ] Least privilege, scopes, and resource boundaries enforced.
+- [ ] Read/action identities separated where appropriate.
+- [ ] Requester identities are verified.
+- [ ] Channel/command allowlists active.
+- [ ] Independent approvals required for sensitive actions.
+- [ ] Dry runs, previews, and explicit confirmations enforced.
+- [ ] Guardrails, stop conditions, and rollbacks exist.
+- [ ] Tenant and environment isolation verified.
 
-**Audit và vận hành:**
+**Auditing and operations:**
 
-- [ ] Requester/approver/executor được ghi riêng.
-- [ ] Audit có correlation ID, target, policy và result.
-- [ ] Deny/failure/replay/override được ghi.
-- [ ] Audit append-only/tamper-evident theo yêu cầu.
-- [ ] Secret/PII được redact.
-- [ ] Retention/access policy được duyệt.
-- [ ] Metrics/alerts cho ingress, queue, worker, action và audit.
-- [ ] Revocation/break-glass được diễn tập.
-- [ ] Security tests và failure exercises được chạy.
+- [ ] Requester/approver/executor recorded separately.
+- [ ] Audits include correlation ID, target, policy, and result.
+- [ ] Denials/failures/replays/overrides are logged.
+- [ ] Audits are append-only/tamper-evident as required.
+- [ ] Secrets/PII are redacted.
+- [ ] Retention/access policies are approved.
+- [ ] Metrics/alerts cover ingress, queues, workers, actions, and audits.
+- [ ] Revocation/break-glass procedures are rehearsed.
+- [ ] Security tests and failure exercises are executed.
 
-## 31. Bài tập thực hành và gợi ý đáp án
+## 31. Practice Exercises and Suggested Answers
 
-### Bài tập A — Webhook không chữ ký
+### Exercise A — Unsigned Webhook
 
-Một endpoint nhận incident.created JSON từ monitoring provider nhưng không xác thực sender.
+An endpoint receives `incident.created` JSON from a monitoring provider without authenticating the sender.
 
-**Yêu cầu:** Thiết kế các bước kiểm soát ingress.
+**Task:** Design ingress controls.
 
-*Gợi ý đáp án:* TLS, HMAC/asymmetric signature hoặc client identity, raw-body verification, timestamp/key ID, replay/delivery ID, schema/event allowlist, rate limit, idempotency, source mapping và audit.
+*Suggested answer:* TLS, HMAC/asymmetric signatures or client identity, raw-body verification, timestamp/key ID checks, replay/delivery IDs, schema/event allowlists, rate limits, idempotency, source mapping, and auditing.
 
-### Bài tập B — Signature hợp lệ nhưng tenant sai
+### Exercise B — Valid Signature but Wrong Tenant
 
-Webhook có signature hợp lệ nhưng payload chỉ định tenant không thuộc source integration.
+A webhook has a valid signature, yet the payload specifies a tenant outside the integration's scope.
 
-**Yêu cầu:** Có xử lý event không?
+**Task:** Should the event be processed?
 
-*Gợi ý đáp án:* Không thực hiện action. Authentication chỉ xác minh source; receiver cần map source-to-tenant/resource và authorization. Reject/quarantine, audit và alert theo policy.
+*Suggested answer:* Do not execute actions. Authentication only verifies the sender; the receiver must map source-to-tenant/resource and enforce authorization. Reject/quarantine, audit, and alert per policy.
 
-### Bài tập C — Duplicate delivery
+### Exercise C — Duplicate Delivery
 
-Sender gửi cùng delivery ID ba lần vì timeout.
+A sender transmits the same delivery ID three times due to timeouts.
 
-**Yêu cầu:** Thiết kế kết quả idempotent.
+**Task:** Design idempotent handling.
 
-*Gợi ý đáp án:* Atomic inbox record; một logical event/action; duplicate trả acknowledgement theo contract; audit duplicate suppressed. Cùng ID nhưng body khác phải xử lý conflict.
+*Suggested answer:* Atomic inbox record; a single logical event/action; duplicates return contract-compliant acknowledgements; audit suppressed duplicates. Same ID with different body must be flagged as a conflict.
 
-### Bài tập D — Bot có admin token
+### Exercise D — Bot with Admin Token
 
-Một bot vừa đọc incident vừa restart service và thay routing.
+One bot both reads incidents and restarts services/changes routing.
 
-**Yêu cầu:** Tách identity và quyền.
+**Task:** Separate identities and permissions.
 
-*Gợi ý đáp án:* Read-only bot riêng; action service với scope/resource cụ thể; requester authorization; independent approval; dry run/guardrails; audit requester/approver/executor.
+*Suggested answer:* Separate read-only bot; dedicated action service with narrow resource/action scopes; requester authorization; independent approvals; dry runs/guardrails; audit requester/approver/executor separately.
 
-### Bài tập E — Approval trong chat
+### Exercise E — In-Chat Approval
 
-User gửi /failover region-b, bot nhận lệnh và cùng user trả lời approve.
+A user types `/failover region-b`; the bot prompts, and the same user replies `approve`.
 
-**Yêu cầu:** Chỉ ra rủi ro và thiết kế lại.
+**Task:** Identify the risk and redesign.
 
-*Gợi ý đáp án:* Requester không tự approve nếu policy yêu cầu separation. Xác minh platform identity, preview action, yêu cầu approver độc lập, bind approval với action ID/parameters/expiry, reauthorize lúc execute.
+*Suggested answer:* Requesters must not self-approve when policy requires separation. Verify platform identity, preview the action, require an independent approver, bind approval to action ID/parameters/expiry, and re-authorize at execution time.
 
-### Bài tập F — Audit log chứa token
+### Exercise F — Audit Log Contains Tokens
 
-Debug log ghi nguyên header Authorization và webhook signature.
+Debug logs recorded full `Authorization` headers and webhook signatures.
 
-**Yêu cầu:** Xử lý và phòng ngừa.
+**Task:** Handle and prevent.
 
-*Gợi ý đáp án:* Restrict access, đánh giá exposure, revoke/rotate credential nếu có nguy cơ, redact log, cập nhật logging policy và test secret scanning. Không chỉ xóa dòng log nếu cần giữ audit evidence.
+*Suggested answer:* Restrict access, assess exposure, revoke/rotate credentials if at risk, redact logs, update logging policies, and test secret scanning. Do not simply delete log lines if audit evidence must be preserved.
 
-### Bài tập G — DLQ replay
+### Exercise G — DLQ Replay
 
-Một event nằm trong DLQ hai ngày và được yêu cầu replay sau khi policy authorization thay đổi.
+An event sat in the DLQ for two days and a replay is requested after authorization policies changed.
 
-**Yêu cầu:** Các bước trước replay.
+**Task:** Steps before replay.
 
-*Gợi ý đáp án:* Xác minh event/source/schema, re-check signature/reference provenance, freshness/replay policy, idempotency, current authorization, approval, scope và audit. Không dùng quyền cũ hoặc bỏ qua policy mới.
+*Suggested answer:* Verify event/source/schema, re-check signature/reference provenance, check freshness/replay policy, enforce idempotency, verify current authorization, obtain approval, verify scope, and audit. Never rely on stale permissions or bypass updated policies.
 
-### Bài tập H — Diễn tập end-to-end webhook/ChatOps
+### Exercise H — End-to-End Webhook/ChatOps Drill
 
-Chia nhóm thành Integration Owner, Security Engineer, Incident Commander, Bot Owner, Approver, Operations, Audit Reviewer và Scribe. Người hướng dẫn đưa các lượt:
+Divide participants into Integration Owner, Security Engineer, Incident Commander, Bot Owner, Approver, Operations, Audit Reviewer, and Scribe. The facilitator injects these turns:
 
-1. Monitoring gửi alert event.
-2. Signature header bị thay đổi.
-3. Sender retry cùng delivery ID.
-4. Payload đúng signature nhưng event type không allowlist.
-5. Event hợp lệ chỉ định tenant ngoài scope.
-6. User không có role gọi /incident ack.
-7. User có quyền yêu cầu /queue pause nhưng approval chưa có.
-8. Approver xác nhận action, sau đó parameters bị thay đổi.
-9. Bot thực thi action nhưng audit service tạm unavailable.
-10. Worker crash sau khi action thành công nhưng trước acknowledgement.
-11. Secret rotation diễn ra trong lúc sender đang chuyển key.
-12. DLQ event được yêu cầu replay.
+1. Monitoring sends an alert event.
+2. Signature header is tampered with.
+3. Sender retries the same delivery ID.
+4. Payload has a valid signature, but event type is not allowlisted.
+5. Valid event targets an out-of-scope tenant.
+6. User without a role runs `/incident ack`.
+7. Authorized user requests `/queue pause`, awaiting approval.
+8. Approver confirms action, then parameters are modified.
+9. Bot executes action while the audit service is temporarily unavailable.
+10. Worker crashes after action succeeds but before acknowledgement.
+11. Secret rotation occurs while sender is transitioning keys.
+12. DLQ event is requested for replay.
 
-Nhóm phải:
-- Phân biệt authentication/validation/authorization.
-- Xử lý replay/idempotency.
+The team must:
+- Separate authentication/validation/authorization.
+- Handle replay/idempotency.
 - Enforce requester/approver separation.
-- Giữ tenant/resource boundary.
-- Áp dụng fail-closed/fallback theo policy.
-- Ghi audit và correlation.
-- Xử lý key rotation, retry và DLQ.
-- Xác minh không có side effect lặp.
+- Maintain tenant/resource boundaries.
+- Apply fail-closed/fallback behavior per policy.
+- Log audits and correlation.
+- Handle key rotation, retries, and DLQs.
+- Confirm zero duplicate side effects.
 
-**Tiêu chí đánh giá:** Request giả mạo bị reject; duplicate không tạo side effect thứ hai; event ngoài scope bị chặn; approval gắn với đúng action; audit đủ và không lộ secret; replay tuân policy hiện hành.
+**Evaluation criteria:** Spoofed requests are rejected; duplicates cause no second side effect; out-of-scope events are blocked; approvals bind strictly to specific actions; audits are complete and free of leaked secrets; replays follow current policies.
 
-## 32. Câu hỏi ôn tập
+## 32. Review Questions
 
-1. Webhook và bot hỗ trợ incident management ở những bước nào?
-2. Authentication, integrity, validation và authorization khác nhau thế nào?
-3. Vì sao chữ ký hợp lệ không đồng nghĩa payload được phép thực hiện action?
-4. Trust boundary và threat model cần xác định những gì?
-5. HMAC webhook cần verify trên raw body vì sao?
-6. Constant-time comparison có vai trò gì?
-7. Timestamp, nonce và delivery ID giúp chống replay thế nào?
-8. Replay khác duplicate delivery ra sao?
-9. HMAC, asymmetric signature, mTLS và OAuth có ưu/nhược điểm gì?
-10. Vì sao không truyền token trong URL?
-11. Event allowlist và schema versioning giúp ngăn lỗi nào?
-12. Làm sao kiểm tra tenant/resource scope?
-13. Idempotency key cần atomic processing ra sao?
-14. Event ordering và retry policy ảnh hưởng incident automation thế nào?
-15. Least privilege áp dụng cho bot identity ra sao?
-16. Vì sao cần tách read-only bot và action service?
-17. ChatOps command cần xác minh requester và channel thế nào?
-18. Khi nào cần independent approval và explicit confirmation?
-19. Audit log cần phân biệt requester, approver và executor ra sao?
-20. Làm thế nào bảo vệ audit integrity và retention?
-21. Secret rotation/revocation cần quy trình nào?
-22. Fail closed và fail open cần quyết định theo risk ra sao?
-23. Những security tests nào cần có ngoài happy path?
-24. Làm sao bảo đảm webhook/bot không làm suy yếu quyền quyết định của Incident Command?
+1. At which steps do webhooks and bots support incident management?
+2. How do authentication, integrity, validation, and authorization differ?
+3. Why does a valid signature not mean a payload is authorized to run an action?
+4. What must trust boundaries and threat models identify?
+5. Why must HMAC webhooks verify against the raw body?
+6. What role does constant-time comparison play?
+7. How do timestamps, nonces, and delivery IDs prevent replay?
+8. How does a replay differ from a duplicate delivery?
+9. What are the trade-offs between HMAC, asymmetric signatures, mTLS, and OAuth?
+10. Why must tokens never be passed in URLs?
+11. What failures do event allowlists and schema versioning prevent?
+12. How do you enforce tenant/resource scopes?
+13. Why do idempotency keys require atomic processing?
+14. How do event ordering and retry policies affect incident automation?
+15. How does least privilege apply to bot identities?
+16. Why separate read-only bots from action services?
+17. How should ChatOps commands verify requesters and channels?
+18. When are independent approvals and explicit confirmations required?
+19. How should audit logs distinguish requester, approver, and executor?
+20. How do you protect audit integrity and retention?
+21. What steps are needed for secret rotation/revocation?
+22. How should fail-closed vs. fail-open decisions be weighed against risk?
+23. Which security tests are needed beyond happy paths?
+24. How do you ensure webhooks/bots never undermine Incident Command authority?
 
-**Kết quả mong đợi:** Người học có thể **thiết kế webhook và bot có xác thực, phân quyền và nhật ký** bằng cách xác định trust boundary, xác minh sender và integrity, chống replay/duplicate, validate event, áp dụng least privilege và approval đúng authority, thực thi với guardrails và lưu audit có thể truy vết. Webhook/bot trở thành một phần đáng tin cậy của quy trình incident: nhanh, có giới hạn, có thể kiểm tra và không làm mất quyền kiểm soát của con người đối với hành động có tác động lớn.
+**Expected outcome:** Learners can **design webhooks and bots with authentication, authorization, and audit logging** by defining trust boundaries, verifying senders and integrity, preventing replays/duplicates, validating events, enforcing least privilege and proper approvals, executing within guardrails, and recording traceable audit trails. Webhooks and bots become a reliable pillar of the incident process: fast, bounded, verifiable, and respectful of human control over high-impact actions.
